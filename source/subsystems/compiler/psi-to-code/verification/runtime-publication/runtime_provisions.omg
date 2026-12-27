@@ -194,22 +194,25 @@ machine digest32_eq(
         byte_index: u64
     ) -> bool8
         requires left_bytes.length == 32u64 && right_bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
                     true -> scan(left_bytes, right_bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 machine digest32_is_zero(
     depth: @[u8]
 ) -> bool8
-    requires depth.length == 32u64 {
+    requires depth.length == 32u64
+{
     scan(depth, 0u64)
 
     machine scan(
@@ -217,15 +220,17 @@ machine digest32_is_zero(
         byte_index: u64
     ) -> bool8
         requires bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> scan(bytes, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -236,7 +241,7 @@ public machine require_native_providers(
     provider_scope_hash: u64,
     bindings_digest: [u8; 32]
 ) -> u8 {
-    match !provider_artifact_matches {
+    let outcome: u8 = match !provider_artifact_matches {
         true -> PROV_ERR_ARTIFACT_MISMATCH,
         false ->
             match !input.has_native_scope {
@@ -247,7 +252,8 @@ public machine require_native_providers(
                         false -> PROV_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_provisions.rs::capture_scalar_applications`.
@@ -259,7 +265,7 @@ public machine capture_scalar_applications(
 ) -> u8 {
     let bad_target: bool8 = !digest32_eq(input.psi_identity, expected_psi) || !input.has_target_context || !digest32_eq(input.target_context_psi, expected_psi)
         || input.target_name_hash != expected_target_hash;
-    match bad_target {
+    let outcome: u8 = match bad_target {
         true -> PROV_ERR_CAPTURE_TARGET_MISMATCH,
         false ->
             match !input.has_scalar_apps {
@@ -271,7 +277,8 @@ public machine capture_scalar_applications(
                         false -> PROV_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalRuntimeHostProvision::from_settlement`:
@@ -289,7 +296,7 @@ public machine admit_runtime_foreign_call(
     scalar_types: @[u8],
     out_scalars: @mutable [ScalarFormalPos]
 ) -> ForeignCallAdmissionResult {
-    match !param_order_valid(param_order, 0u64) {
+    let outcome: ForeignCallAdmissionResult = match !param_order_valid(param_order, 0u64) {
         true -> ForeignCallAdmissionResult {
                 status: PROV_ERR_INVALID_PARAM_ORDER,
                 formal_count: 0u64,
@@ -321,15 +328,17 @@ public machine admit_runtime_foreign_call(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine param_order_valid(
         order: @[u8],
         param_index: u64
     ) -> bool8
         requires param_index <= order.length
-        terminates by order.length - param_index {
-        transition param_index < order.length {
+        terminates by order.length - param_index
+    {
+        let outcome: bool8 = match param_index < order.length {
             false -> true,
             true -> {
                 let kind: u8 = order[param_index];
@@ -338,7 +347,8 @@ public machine admit_runtime_foreign_call(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_scalars(
@@ -347,15 +357,17 @@ public machine admit_runtime_foreign_call(
         scalar_count: u64
     ) -> u64
         requires param_index <= order.length && scalar_count <= param_index
-        terminates by order.length - param_index {
-        transition param_index < order.length {
+        terminates by order.length - param_index
+    {
+        let outcome: u64 = match param_index < order.length {
             true ->
                 match order[param_index] == PARAM_KIND_SCALAR {
                     true -> count_scalars(order, param_index + 1u64, scalar_count + 1u64),
                     false -> count_scalars(order, param_index + 1u64, scalar_count)
                 },
             false -> scalar_count
-        }
+        };
+        outcome
     }
 
     machine extract_loop(
@@ -366,8 +378,9 @@ public machine admit_runtime_foreign_call(
         scalar_index: u64
     )
         requires param_index <= order.length && scalar_index <= types.length && types.length <= destination.length
-        terminates by order.length - param_index {
-        transition param_index < order.length {
+        terminates by order.length - param_index
+    {
+        match param_index < order.length {
             true ->
                 match order[param_index] == PARAM_KIND_SCALAR {
                     true ->
@@ -381,7 +394,7 @@ public machine admit_runtime_foreign_call(
                     false -> extract_loop(order, types, destination, param_index + 1u64, scalar_index)
                 },
             false -> done()
-        }
+        };
 
         machine done() {
         }
@@ -394,14 +407,14 @@ public machine lookup_unique_boundary_sorted(
     sorted_boundary_ids: @[u64],
     boundary_id: u64
 ) -> u8 {
-    match ids_non_decreasing(sorted_boundary_ids, 0u64) {
+    let outcome: u8 = match ids_non_decreasing(sorted_boundary_ids, 0u64) {
         false -> lookup_unique_boundary_linear(sorted_boundary_ids, boundary_id, 0u64, 0u64),
         true -> {
             let start: u64 = lower_bound(sorted_boundary_ids, boundary_id, 0u64, sorted_boundary_ids.length);
-            transition start < sorted_boundary_ids.length && sorted_boundary_ids[start] == boundary_id {
+            match start < sorted_boundary_ids.length && sorted_boundary_ids[start] == boundary_id {
                 true -> {
                     let next_index: u64 = start + 1u64;
-                    transition next_index < sorted_boundary_ids.length && sorted_boundary_ids[next_index] == boundary_id {
+                    match next_index < sorted_boundary_ids.length && sorted_boundary_ids[next_index] == boundary_id {
                         true -> PROV_ERR_DUPLICATE_BOUNDARY,
                         false -> PROV_OK
                     }
@@ -409,22 +422,25 @@ public machine lookup_unique_boundary_sorted(
                 false -> PROV_ERR_MISSING_BOUNDARY
             }
         }
-    }
+    };
+    outcome
 
     machine ids_non_decreasing(
         ids: @[u64],
         index: u64
     ) -> bool8
         requires index <= ids.length
-        terminates by ids.length - index {
-        transition ids.length > 1u64 && index < ids.length - 1u64 {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match ids.length > 1u64 && index < ids.length - 1u64 {
             false -> true,
             true ->
                 match ids[index] <= ids[index + 1u64] {
                     true -> ids_non_decreasing(ids, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine lookup_unique_boundary_linear(
@@ -434,8 +450,9 @@ public machine lookup_unique_boundary_sorted(
         hits: u64
     ) -> u8
         requires index <= ids.length && hits <= 2u64
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: u8 = match index < ids.length {
             false ->
                 match hits == 1u64 {
                     true -> PROV_OK,
@@ -454,7 +471,8 @@ public machine lookup_unique_boundary_sorted(
                         },
                     false -> lookup_unique_boundary_linear(ids, target_id, index + 1u64, hits)
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -465,11 +483,12 @@ public machine lookup_unique_boundary_sorted(
     ) -> u64
         requires low_index <= ids.length && remaining_span <= ids.length - low_index
         ensures result <= ids.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < ids.length - low_index {
+                match half_span < remaining_span && half_span < ids.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -477,7 +496,7 @@ public machine lookup_unique_boundary_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
+                                match next_low <= ids.length && next_span <= ids.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(ids, target_id, next_low, next_span),
                                     false -> low_index
                                 }
@@ -488,7 +507,8 @@ public machine lookup_unique_boundary_sorted(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -496,7 +516,7 @@ machine admit_host_provision_after_boundary(
     input: @RuntimeInputSummary,
     provision: @mutable HostProvisionInput
 ) -> u8 {
-    match provision.mechanism_kind {
+    let outcome: u8 = match provision.mechanism_kind {
         0u8 -> {
             let exit_ok: bool8 = input.has_target_context && input.target_name_hash == provision.import_target_hash && provision.selected_row_plan_matches
                 && provision.boundary_identity_matches_req && provision.valid_entry_mechanism && provision.hosted_primitive_present;
@@ -511,13 +531,14 @@ machine admit_host_provision_after_boundary(
         1u8 -> check_foreign_or_native(input, provision),
         2u8 -> check_foreign_or_native(input, provision),
         _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
-    }
+    };
+    outcome
 
     machine check_foreign_or_native(
         inp: @RuntimeInputSummary,
         prov: @mutable HostProvisionInput
     ) -> u8 {
-        match prov.native_binding_match_count > 1u64 {
+        let outcome: u8 = match prov.native_binding_match_count > 1u64 {
             true -> PROV_ERR_COMPETING_NATIVE_BINDINGS,
             false -> {
                 let branch_status: u8 = match prov.native_binding_match_count == 1u64 {
@@ -558,7 +579,8 @@ machine admit_host_provision_after_boundary(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -569,7 +591,7 @@ public machine admit_host_provision_entry(
     boundary_ids: @[u64],
     provision: @mutable HostProvisionInput
 ) -> u8 {
-    match provision.realization_kind {
+    let outcome: u8 = match provision.realization_kind {
         0u8 -> PROV_OK,
         2u8 -> PROV_OK,
         1u8 -> {
@@ -580,7 +602,8 @@ public machine admit_host_provision_entry(
             }
         },
         _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
-    }
+    };
+    outcome
 
     machine check_boundary_unique(
         ids: @[u64],
@@ -589,8 +612,9 @@ public machine admit_host_provision_entry(
         seen: bool8
     ) -> u8
         requires boundary_index <= ids.length
-        terminates by ids.length - boundary_index {
-        transition boundary_index < ids.length {
+        terminates by ids.length - boundary_index
+    {
+        let outcome: u8 = match boundary_index < ids.length {
             true ->
                 match ids[boundary_index] == target_id {
                     true ->
@@ -605,7 +629,8 @@ public machine admit_host_provision_entry(
                     true -> PROV_OK,
                     false -> PROV_ERR_MISSING_BOUNDARY
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -615,7 +640,7 @@ public machine admit_host_provision_entry_sorted(
     sorted_boundary_ids: @[u64],
     provision: @mutable HostProvisionInput
 ) -> u8 {
-    match provision.realization_kind {
+    let outcome: u8 = match provision.realization_kind {
         0u8 -> PROV_OK,
         2u8 -> PROV_OK,
         1u8 -> {
@@ -626,7 +651,8 @@ public machine admit_host_provision_entry_sorted(
             }
         },
         _ -> PROV_ERR_NATIVE_EXECUTION_MISMATCH
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `requirements_sorted_by_boundary` check on `TerminalRuntimeHostProvisions`.
@@ -643,15 +669,17 @@ public machine host_requirements_sorted_by_boundary(
         row_index: u64
     ) -> bool8
         requires 1u64 <= row_index && row_index <= requirements.length
-        terminates by requirements.length - row_index {
-        transition row_index < requirements.length {
+        terminates by requirements.length - row_index
+    {
+        let outcome: bool8 = match row_index < requirements.length {
             true ->
                 match requirements[row_index].boundary_id < requirements[row_index - 1u64].boundary_id {
                     true -> false,
                     false -> check(requirements, row_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -661,15 +689,16 @@ public machine lookup_host_requirement_sorted(
     sorted_rows: @[HostRequirementRow],
     boundary_id: u64
 ) -> HostRequirementLookupResult
-    ensures result.status != PROV_OK || result.row_index < sorted_rows.length {
-    match host_requirements_sorted_by_boundary(sorted_rows) {
+    ensures result.status != PROV_OK || result.row_index < sorted_rows.length
+{
+    let outcome: HostRequirementLookupResult = match host_requirements_sorted_by_boundary(sorted_rows) {
         false -> lookup_linear(sorted_rows, boundary_id, 0u64, false, 0u64),
         true -> {
             let start: u64 = lower_bound(sorted_rows, boundary_id, 0u64, sorted_rows.length);
-            transition start < sorted_rows.length && sorted_rows[start].boundary_id == boundary_id {
+            match start < sorted_rows.length && sorted_rows[start].boundary_id == boundary_id {
                 true -> {
                     let next_index: u64 = start + 1u64;
-                    transition next_index < sorted_rows.length && sorted_rows[next_index].boundary_id == boundary_id {
+                    match next_index < sorted_rows.length && sorted_rows[next_index].boundary_id == boundary_id {
                         true -> HostRequirementLookupResult { status: PROV_ERR_DUPLICATE_BOUNDARY, row_index: 0u64 },
                         false -> HostRequirementLookupResult { status: PROV_OK, row_index: start }
                     }
@@ -677,7 +706,8 @@ public machine lookup_host_requirement_sorted(
                 false -> HostRequirementLookupResult { status: PROV_ERR_MISSING_BOUNDARY, row_index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 
     machine lookup_linear(
         requirements: @[HostRequirementRow],
@@ -689,8 +719,9 @@ public machine lookup_host_requirement_sorted(
         requires index <= requirements.length
         requires !seen || found_idx < requirements.length
         ensures result.status != PROV_OK || result.row_index < requirements.length
-        terminates by requirements.length - index {
-        transition index < requirements.length {
+        terminates by requirements.length - index
+    {
+        let outcome: HostRequirementLookupResult = match index < requirements.length {
             false ->
                 match seen {
                     true -> HostRequirementLookupResult { status: PROV_OK, row_index: found_idx },
@@ -705,7 +736,8 @@ public machine lookup_host_requirement_sorted(
                         },
                     false -> lookup_linear(requirements, target_boundary, index + 1u64, seen, found_idx)
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -716,11 +748,12 @@ public machine lookup_host_requirement_sorted(
     ) -> u64
         requires low_index <= requirements.length && remaining_span <= requirements.length - low_index
         ensures result <= requirements.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < requirements.length - low_index {
+                match half_span < remaining_span && half_span < requirements.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -728,7 +761,7 @@ public machine lookup_host_requirement_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= requirements.length && next_span <= requirements.length - next_low && next_span < remaining_span {
+                                match next_low <= requirements.length && next_span <= requirements.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(requirements, target_boundary, next_low, next_span),
                                     false -> low_index
                                 }
@@ -739,7 +772,8 @@ public machine lookup_host_requirement_sorted(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -768,8 +802,9 @@ public machine matches_host_requirement(
         first_ok: bool8
     ) -> bool8
         requires row_index <= requirements.length && found_count <= row_index
-        terminates by requirements.length - row_index {
-        transition row_index < requirements.length {
+        terminates by requirements.length - row_index
+    {
+        let outcome: bool8 = match row_index < requirements.length {
             true ->
                 match requirements[row_index].boundary_id == target_boundary {
                     true ->
@@ -808,7 +843,8 @@ public machine matches_host_requirement(
             false -> {
                 found_count == 1u64 && first_ok
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -822,7 +858,7 @@ public machine matches_host_requirement_sorted(
     binding_hash: u64
 ) -> bool8 {
     let found: HostRequirementLookupResult = lookup_host_requirement_sorted(sorted_rows, boundary_id);
-    transition found.status == PROV_OK {
+    let outcome: bool8 = match found.status == PROV_OK {
         true -> {
             let row: HostRequirementRow = sorted_rows[found.row_index];
             row.boundary_identity_hash == boundary_identity_hash && row.selected_requirement_hash == selected_requirement_hash && digest32_eq(
@@ -831,7 +867,8 @@ public machine matches_host_requirement_sorted(
             ) && row.binding_hash == binding_hash
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine external_binding_key_lt(
@@ -842,7 +879,7 @@ machine external_binding_key_lt(
     right_has_plan: bool8,
     right_plan: u64
 ) -> bool8 {
-    match left_req != right_req {
+    let outcome: bool8 = match left_req != right_req {
         true -> left_req < right_req,
         false ->
             match left_has_plan != right_has_plan {
@@ -853,7 +890,8 @@ machine external_binding_key_lt(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors linear `external_bindings` target matching against `(requirement_hash, provider_plan_identity)`.
@@ -875,8 +913,9 @@ public machine external_binding_unique_match_linear(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index {
-        transition entry_index < targets.length {
+        terminates by targets.length - entry_index
+    {
+        let outcome: ExternalBindingMatchResult = match entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
                 let matches: bool8 = row.requirement_hash == req_hash && (!row.has_plan_identity || row.plan_identity == plan_id);
@@ -894,7 +933,8 @@ public machine external_binding_unique_match_linear(
                 }
             },
             false -> ExternalBindingMatchResult { status: PROV_OK, found: seen, row_index: found_row_index }
-        }
+        };
+        outcome
     }
 }
 
@@ -911,7 +951,7 @@ public machine external_binding_unique_match_sorted(
         true -> true,
         false -> rows_sorted(sorted_rows, 1u64)
     };
-    match is_sorted {
+    let outcome: ExternalBindingMatchResult = match is_sorted {
         false -> external_binding_unique_match_linear(sorted_rows, requirement_hash, provider_plan_identity),
         true -> {
             let wild_start: u64 = lower_bound(sorted_rows, requirement_hash, false, 0u64, 0u64, sorted_rows.length);
@@ -924,15 +964,17 @@ public machine external_binding_unique_match_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine rows_sorted(
         targets: @[ExternalBindingTargetRow],
         index: u64
     ) -> bool8
         requires 1u64 <= index && index <= targets.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        let outcome: bool8 = match index < targets.length {
             false -> true,
             true -> {
                 let prev: ExternalBindingTargetRow = targets[index - 1u64];
@@ -949,7 +991,8 @@ public machine external_binding_unique_match_sorted(
                     false -> rows_sorted(targets, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -962,11 +1005,12 @@ public machine external_binding_unique_match_sorted(
     ) -> u64
         requires low_index <= targets.length && remaining_span <= targets.length - low_index
         ensures result <= targets.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < targets.length - low_index {
+                match half_span < remaining_span && half_span < targets.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -975,7 +1019,7 @@ public machine external_binding_unique_match_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= targets.length && next_span <= targets.length - next_low && next_span < remaining_span {
+                                match next_low <= targets.length && next_span <= targets.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(targets, req_hash, target_has_plan, target_plan, next_low, next_span),
                                     false -> low_index
                                 }
@@ -986,7 +1030,8 @@ public machine external_binding_unique_match_sorted(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 
     machine scan_wildcard(
@@ -997,8 +1042,9 @@ public machine external_binding_unique_match_sorted(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index {
-        transition entry_index < targets.length {
+        terminates by targets.length - entry_index
+    {
+        let outcome: ExternalBindingMatchResult = match entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
                 match row.requirement_hash != req_hash || row.has_plan_identity {
@@ -1015,7 +1061,8 @@ public machine external_binding_unique_match_sorted(
                 }
             },
             false -> ExternalBindingMatchResult { status: PROV_OK, found: seen, row_index: found_row_index }
-        }
+        };
+        outcome
     }
 
     machine scan_pinned(
@@ -1027,8 +1074,9 @@ public machine external_binding_unique_match_sorted(
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
-        terminates by targets.length - entry_index {
-        transition entry_index < targets.length {
+        terminates by targets.length - entry_index
+    {
+        let outcome: ExternalBindingMatchResult = match entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
                 match row.requirement_hash != req_hash || !row.has_plan_identity || row.plan_identity != plan_id {
@@ -1045,7 +1093,8 @@ public machine external_binding_unique_match_sorted(
                 }
             },
             false -> ExternalBindingMatchResult { status: PROV_OK, found: seen, row_index: found_row_index }
-        }
+        };
+        outcome
     }
 }
 
@@ -1069,7 +1118,7 @@ public machine admit_callable_runtime_provisions(
         has_scalar_apps: false
     };
     let bad_entry: bool8 = !entry_exists_in_module || input.entry_machine != entry_machine || (has_installation && !digest32_eq(installation_psi, artifact_psi));
-    match bad_entry {
+    let outcome: CallableAdmitResult = match bad_entry {
         true -> CallableAdmitResult { status: PROV_ERR_CALLABLE_ENTRY_MISMATCH, provisions: empty },
         false -> {
             let capacity: u8 = capture_scalar_applications(input, artifact_psi, target_name_hash, has_installation);
@@ -1095,7 +1144,8 @@ public machine admit_callable_runtime_provisions(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeRuntimePlan::admit`.
@@ -1117,7 +1167,7 @@ public machine admit_native_runtime_plan(
         target_slot_id: 0u64,
         has_scalar_apps: false
     };
-    match !req.has_checked_entry {
+    let outcome: NativePlanAdmitResult = match !req.has_checked_entry {
         true -> NativePlanAdmitResult { status: PROV_ERR_MISSING_CHECKED_ENTRY, plan: empty },
         false -> {
             let native_entry: u64 = match req.has_physical_adapter {
@@ -1162,7 +1212,8 @@ public machine admit_native_runtime_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeRuntimePlan::matches_retained_program`.

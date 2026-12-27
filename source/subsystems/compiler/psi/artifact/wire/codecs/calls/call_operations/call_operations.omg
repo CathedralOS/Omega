@@ -168,7 +168,7 @@ public machine software_interrupt_tag(
 public machine sysreg_is_writable(
     reg_id: u8
 ) -> bool8 {
-    match reg_id <= SYSREG_CR4 {
+    let outcome: bool8 = match reg_id <= SYSREG_CR4 {
         false -> false,
         true ->
             match reg_id == SYSREG_ESR_EL1 {
@@ -179,14 +179,15 @@ public machine sysreg_is_writable(
                         false -> reg_id != SYSREG_CR2
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_catalog_tag(
     tag: u16
 ) -> CatalogInfo {
     // Software interrupt: 0x0700..=0x07ff
-    match tag >= 0x0700u16 && tag <= 0x07ffu16 {
+    let outcome: CatalogInfo = match tag >= 0x0700u16 && tag <= 0x07ffu16 {
         true -> CatalogInfo {
                 known: true,
                 requires_service: true,
@@ -214,13 +215,14 @@ public machine classify_catalog_tag(
                         false -> classify_non_descriptor_tag(tag)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine classify_non_descriptor_tag(
     tag: u16
 ) -> CatalogInfo {
-    match tag >= 0x0500u16 && tag <= 0x0506u16 {
+    let outcome: CatalogInfo = match tag >= 0x0500u16 && tag <= 0x0506u16 {
         true -> CatalogInfo {
                 known: true,
                 requires_service: false,
@@ -246,13 +248,14 @@ machine classify_non_descriptor_tag(
                         false -> classify_low_tag(tag)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine classify_low_tag(
     tag: u16
 ) -> CatalogInfo {
-    match tag == TAG_RDTSC {
+    let outcome: CatalogInfo = match tag == TAG_RDTSC {
         true -> CatalogInfo {
                 known: true,
                 requires_service: false,
@@ -287,7 +290,8 @@ machine classify_low_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine classify_sysreg_tag(
@@ -295,7 +299,7 @@ machine classify_sysreg_tag(
 ) -> CatalogInfo {
     let hi: u16 = tag >> 8u16;
     let lo: u8 = (tag & 0x00ffu16) as u8;
-    match lo <= SYSREG_CR4 {
+    let outcome: CatalogInfo = match lo <= SYSREG_CR4 {
         false -> CatalogInfo {
                 known: false,
                 requires_service: false,
@@ -326,7 +330,8 @@ machine classify_sysreg_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine write_u8(
@@ -334,13 +339,14 @@ machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buffer.length {
+    let outcome: WireCursor = match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u16_le(
@@ -348,7 +354,7 @@ machine write_u16_le(
     offset: u64,
     value: u16
 ) -> WireCursor {
-    match buffer.length < 2u64 {
+    let outcome: WireCursor = match buffer.length < 2u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 2u64 {
@@ -359,7 +365,8 @@ machine write_u16_le(
                     WireCursor { code: OK, offset: offset + 2u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_u64_le(
@@ -367,7 +374,7 @@ machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match buffer.length < 8u64 {
+    let outcome: WireCursor = match buffer.length < 8u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 8u64 {
@@ -384,14 +391,15 @@ machine write_u64_le(
                     WireCursor { code: OK, offset: offset + 8u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buffer.length {
+    transition offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -401,7 +409,7 @@ machine read_u16_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU16 {
-    match buffer.length < 2u64 {
+    let outcome: ReadU16 = match buffer.length < 2u64 {
         true -> ReadU16 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u16 },
         false ->
             match offset > buffer.length - 2u64 {
@@ -413,14 +421,15 @@ machine read_u16_le(
                     ReadU16 { code: OK, offset: offset + 2u64, value: value }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_id(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match buffer.length < 8u64 {
+    let outcome: ReadU64 = match buffer.length < 8u64 {
         true -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         false ->
             match offset > buffer.length - 8u64 {
@@ -441,14 +450,15 @@ machine read_id(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_encode_row(
     row: RegisterAccessRow,
     info: CatalogInfo
 ) -> u32 {
-    match info.known {
+    let outcome: u32 = match info.known {
         false -> ERR_UNKNOWN_CATALOG_TAG,
         true ->
             match info.descriptor_table {
@@ -463,14 +473,15 @@ machine validate_encode_row(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_operands(
     row: RegisterAccessRow,
     shape: u8
 ) -> u32 {
-    match shape == SHAPE_NONE {
+    let outcome: u32 = match shape == SHAPE_NONE {
         true -> OK,
         false ->
             match row.operand0 == 0u64 {
@@ -485,7 +496,8 @@ machine validate_operands(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_register_access(
@@ -495,7 +507,7 @@ public machine encode_register_access(
 ) -> WireCursor {
     let info: CatalogInfo = classify_catalog_tag(row.catalog_tag);
     let check: u32 = validate_encode_row(row, info);
-    match check != OK {
+    transition check != OK {
         true -> WireCursor { code: check, offset: offset },
         false -> encode_register_access_validated(buffer, offset, row, info)
     }
@@ -517,7 +529,7 @@ machine encode_register_access_validated(
         },
         false -> write_u8(buffer, offset, OP_REGISTER_ACCESS_UNPRIVILEGED)
     };
-    match head.code != OK {
+    let outcome: WireCursor = match head.code != OK {
         true -> head,
         false -> {
             let c_tag: WireCursor = write_u16_le(buffer, head.offset, row.catalog_tag);
@@ -526,7 +538,8 @@ machine encode_register_access_validated(
                 false -> encode_operands(buffer, c_tag.offset, row, info.operand_shape)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_operands(
@@ -535,7 +548,7 @@ machine encode_operands(
     row: RegisterAccessRow,
     shape: u8
 ) -> WireCursor {
-    match shape == SHAPE_NONE {
+    let outcome: WireCursor = match shape == SHAPE_NONE {
         true -> WireCursor { code: OK, offset: offset },
         false -> {
             let c0: WireCursor = write_u64_le(buffer, offset, row.operand0);
@@ -548,7 +561,8 @@ machine encode_operands(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_register_access_with_opcode(
@@ -556,7 +570,7 @@ public machine decode_register_access_with_opcode(
     offset: u64
 ) -> DecodedRegisterAccess {
     let r_op: ReadU8 = read_u8(buffer, offset);
-    match r_op.code != OK {
+    let outcome: DecodedRegisterAccess = match r_op.code != OK {
         true -> DecodedRegisterAccess { code: r_op.code, offset: offset, row: empty_row() },
         false ->
             match r_op.value == OP_REGISTER_ACCESS_SERVICE {
@@ -567,7 +581,8 @@ public machine decode_register_access_with_opcode(
                         false -> DecodedRegisterAccess { code: ERR_INVALID_OPCODE, offset: offset, row: empty_row() }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_register_access(
@@ -575,7 +590,7 @@ public machine decode_register_access(
     offset: u64,
     requires_service: bool8
 ) -> DecodedRegisterAccess {
-    match requires_service {
+    let outcome: DecodedRegisterAccess = match requires_service {
         true -> {
             let r_svc: ReadU64 = read_id(buffer, offset);
             match r_svc.code != OK {
@@ -584,7 +599,8 @@ public machine decode_register_access(
             }
         },
         false -> decode_after_service(buffer, offset, false, 0u64)
-    }
+    };
+    outcome
 }
 
 machine decode_after_service(
@@ -594,7 +610,7 @@ machine decode_after_service(
     service_id: u64
 ) -> DecodedRegisterAccess {
     let r_tag: ReadU16 = read_u16_le(buffer, offset);
-    match r_tag.code != OK {
+    let outcome: DecodedRegisterAccess = match r_tag.code != OK {
         true -> DecodedRegisterAccess { code: r_tag.code, offset: offset, row: empty_row() },
         false -> {
             let info: CatalogInfo = classify_catalog_tag(r_tag.value);
@@ -623,7 +639,8 @@ machine decode_after_service(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_operands(
@@ -634,7 +651,7 @@ machine decode_operands(
     catalog_tag: u16,
     shape: u8
 ) -> DecodedRegisterAccess {
-    match shape == SHAPE_NONE {
+    let outcome: DecodedRegisterAccess = match shape == SHAPE_NONE {
         true -> DecodedRegisterAccess {
                 code: OK,
                 offset: offset,
@@ -667,5 +684,6 @@ machine decode_operands(
                     }
             }
         }
-    }
+    };
+    outcome
 }

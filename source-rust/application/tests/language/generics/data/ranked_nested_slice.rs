@@ -44,7 +44,7 @@ machine main() crashes? Trap {
     let others: [Binding<5u64>; 1] = [c];
     let first: u64 = walk::<3u64>(@items[..], 0u64);
     let second: u64 = walk::<5u64>(@others[..], 1u64);
-    match first == 18u64 && second == 22u64 {
+    transition first == 18u64 && second == 22u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -95,7 +95,7 @@ machine main() crashes? Trap {
     let b: Binding<3u64> = Binding { code: 11u64 };
     mutable items: [Binding<3u64>; 2] = [a, b];
     walk::<3u64>(@mutable items[..], 2u64);
-    match items[0u64].code == 9u64 && items[1u64].code == 13u64 {
+    transition items[0u64].code == 9u64 && items[1u64].code == 13u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -145,7 +145,7 @@ machine main() crashes? Trap {
     let items: [Binding<3u64>; 2] = [a, b];
     mutable dst: Boxed<3u64> = Boxed { items: [0u64, 0u64, 0u64] };
     walk::<3u64>(@items[..], @mutable dst);
-    match dst.items[0u64] == 18u64 {
+    transition dst.items[0u64] == 18u64 {
         true -> {},
         false -> { crash Trap; },
     }

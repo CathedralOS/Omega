@@ -17,7 +17,8 @@ public trait VectorSsaTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         _ -> {
@@ -75,7 +76,7 @@ machine is_memory_reason_eq(
     decision: |adm|::VectorResidencyDecision,
     expected_tag: u8
 ) -> bool8 {
-    match decision {
+    let outcome: bool8 = match decision {
         |adm|::VectorResidencyDecision::RegisterSsa { spec as _ } -> false,
         |adm|::VectorResidencyDecision::MemoryRequired { reason } ->
             match reason {
@@ -101,14 +102,15 @@ machine is_memory_reason_eq(
                 |adm|::VectorMemoryReason::UnsupportedConsumerInstruction -> false,
                 |adm|::VectorMemoryReason::UnsupportedPackedOperation -> false
             }
-    }
+    };
+    outcome
 }
 
 machine is_res_err_eq(
     actual: |rv|::ResidencyError,
     expected_tag: u8
 ) -> bool8 {
-    match actual {
+    transition actual {
         |rv|::ResidencyError::Ok -> expected_tag == 0u8,
         |rv|::ResidencyError::UnclassifiedVectorPlace -> expected_tag == 1u8,
         |rv|::ResidencyError::SlotReasonMismatch -> expected_tag == 2u8,
@@ -125,7 +127,8 @@ machine is_res_err_eq(
 
 public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
     satisfies VectorSsaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let caps: |adm|::VectorConstraintCaps = full_caps();
     // 48B is vector-sized only on AArch64; 64B picks ZMM when preferred and AVX-512F admitted.
     require_true(|vssa|::is_vector_byte_size(|adm|::ARCH_AARCH64, 48u32));
@@ -228,7 +231,8 @@ public machine test_vector_ssa_spec_selection_and_memory_leaf_load()
 
 public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
     satisfies VectorSsaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let caps: |adm|::VectorConstraintCaps = full_caps();
     let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
 
@@ -408,7 +412,8 @@ public machine test_staged_scalar_lane_read_cap_and_emission_chunks()
 
 public machine test_residency_verifier_float_vector_and_operand_classes()
     satisfies VectorSsaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
     let empty_dec: [|vssa|::VectorPlaceDecisionRow; 0] = [];
     let empty_vregs: [|rv|::VregClassRow; 0] = [];
@@ -559,7 +564,8 @@ public machine test_residency_verifier_float_vector_and_operand_classes()
 
 public machine test_block_vector_features_and_memory_backed_record_fields()
     satisfies VectorSsaTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let caps: |adm|::VectorConstraintCaps = full_caps();
     let spec16: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 16u32, chunk_bytes: 16u32 };
     let spec32: |adm|::VectorSsaSpec = |adm|::VectorSsaSpec { total_bytes: 32u32, chunk_bytes: 32u32 };

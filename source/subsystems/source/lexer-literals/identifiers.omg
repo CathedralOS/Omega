@@ -39,21 +39,23 @@ public machine identifier_end(
 ) -> u64
     requires position <= source.length
     ensures result >= position, result <= source.length
-    terminates by source.length - position {
-    transition {
+    terminates by source.length - position
+{
+    let outcome: u64 = match {
         source.length - position >= 8u64 -> {
             let stops: u64 = |words|::identifier_stops(|byte_obs|::load_u64_le(source, position));
-            transition stops == 0u64 {
+            match stops == 0u64 {
                 true -> identifier_end(source, position + 8u64),
                 false -> |words|::first_offset(position, source.length, stops)
             }
         },
         position < source.length -> {
-            transition IDENT_CLASS[source[position] as u64] != 0u8 {
+            match IDENT_CLASS[source[position] as u64] != 0u8 {
                 true -> identifier_end(source, position + 1u64),
                 false -> position
             }
         },
         _ -> position
-    }
+    };
+    outcome
 }

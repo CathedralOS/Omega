@@ -81,8 +81,9 @@ public machine admit_projected_integer(
     bits: u16,
     value: i64
 ) -> u8
-    reaches none {
-    match (sign != SIGN_SIGNED && sign != SIGN_UNSIGNED) || bits == 0u16 || bits > 64u16 {
+    reaches none
+{
+    let outcome: u8 = match (sign != SIGN_SIGNED && sign != SIGN_UNSIGNED) || bits == 0u16 || bits > 64u16 {
         true -> PROJ_ERR_UNSUPPORTED_WIDTH,
         false ->
             match sign == SIGN_UNSIGNED {
@@ -130,7 +131,8 @@ public machine admit_projected_integer(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Strips any leading `...::` qualifier and trailing `)` or `\` bytes, then
@@ -139,17 +141,19 @@ machine match_prefixed_digits_tail(
     text: @[u8],
     prefix: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let start: u64 = find_after_last_colon_pair(text, 0u64, 0u64);
     let end: u64 = trim_trailing_delims(text, text.length);
-    match end <= text.length && start <= end && prefix.length < end - start {
+    let outcome: bool8 = match end <= text.length && start <= end && prefix.length < end - start {
         false -> false,
         true ->
             match prefix_eq(text, start, prefix, 0u64) {
                 false -> false,
                 true -> all_ascii_digits(text, start + prefix.length, end)
             }
-    }
+    };
+    outcome
 
     machine find_after_last_colon_pair(
         slice: @[u8],
@@ -157,15 +161,17 @@ machine match_prefixed_digits_tail(
         last_after: u64
     ) -> u64
         requires index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: u64 = match index < slice.length {
             false -> last_after,
             true ->
                 match index + 1u64 < slice.length && slice[index] == 58u8 && slice[index + 1u64] == 58u8 {
                     true -> find_after_last_colon_pair(slice, index + 2u64, index + 2u64),
                     false -> find_after_last_colon_pair(slice, index + 1u64, last_after)
                 }
-        }
+        };
+        outcome
     }
 
     machine trim_trailing_delims(
@@ -173,8 +179,9 @@ machine match_prefixed_digits_tail(
         end: u64
     ) -> u64
         requires end <= slice.length
-        terminates by end {
-        transition end == 0u64 {
+        terminates by end
+    {
+        let outcome: u64 = match end == 0u64 {
             true -> 0u64,
             false -> {
                 let byte: u8 = slice[end - 1u64];
@@ -183,7 +190,8 @@ machine match_prefixed_digits_tail(
                     false -> end
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_eq(
@@ -193,15 +201,17 @@ machine match_prefixed_digits_tail(
         index: u64
     ) -> bool8
         requires index <= position.length
-        terminates by position.length - index {
-        transition index < position.length {
+        terminates by position.length - index
+    {
+        let outcome: bool8 = match index < position.length {
             false -> true,
             true ->
                 match index <= 18446744073709551615u64 - offset && offset + index < slice.length && slice[offset + index] == position[index] {
                     false -> false,
                     true -> prefix_eq(slice, offset, position, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_ascii_digits(
@@ -210,8 +220,9 @@ machine match_prefixed_digits_tail(
         end: u64
     ) -> bool8
         requires index <= end && end <= slice.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             false -> true,
             true -> {
                 let byte: u8 = slice[index];
@@ -220,7 +231,8 @@ machine match_prefixed_digits_tail(
                     true -> all_ascii_digits(slice, index + 1u64, end)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -231,7 +243,8 @@ const PREFIX_ROW: [u8; 4] = "row_";
 public machine is_finite_family_type_name(
     type_name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     match_prefixed_digits_tail(type_name, @PREFIX_FINITE_FAMILY[..])
 }
 
@@ -239,7 +252,8 @@ public machine is_finite_family_type_name(
 public machine is_finite_family_row_name(
     field_name: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     match_prefixed_digits_tail(field_name, @PREFIX_ROW[..])
 }
 
@@ -249,7 +263,8 @@ public machine is_finite_family_row_name(
 public machine project_finite_family_rows(
     rows: @[FamilyRowSummary]
 ) -> FamilyProjectionResult
-    reaches none {
+    reaches none
+{
     scan(rows, 0u64, false, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -261,8 +276,9 @@ public machine project_finite_family_rows(
         sel_req: u64
     ) -> FamilyProjectionResult
         requires index <= rs.length
-        terminates by rs.length - index {
-        transition index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: FamilyProjectionResult = match index < rs.length {
             false ->
                 match has_sel {
                     false -> FamilyProjectionResult {
@@ -317,7 +333,8 @@ public machine project_finite_family_rows(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -333,23 +350,26 @@ machine has_duplicate_declared_field_before(
     requires limit <= decls.length
     requires index <= limit
     terminates by limit - index
-    reaches none {
-    transition index < limit {
+    reaches none
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true ->
             match decls[index].name_hash == name {
                 true -> true,
                 false -> has_duplicate_declared_field_before(decls, name, limit, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_field_roster_projection(
     declared: @[FieldDeclSummary],
     supplied_names: @[u64]
 ) -> u8
-    reaches none {
-    match declared.length != supplied_names.length {
+    reaches none
+{
+    transition declared.length != supplied_names.length {
         true -> PROJ_ERR_FIELD_COUNT,
         false -> check_each(declared, supplied_names, 0u64)
     }
@@ -360,8 +380,9 @@ public machine validate_field_roster_projection(
         index: u64
     ) -> u8
         requires index <= decls.length
-        terminates by decls.length - index {
-        transition index < decls.length {
+        terminates by decls.length - index
+    {
+        let outcome: u8 = match index < decls.length {
             false -> PROJ_OK,
             true ->
                 match decls[index].is_erased {
@@ -382,7 +403,8 @@ public machine validate_field_roster_projection(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine count_matches(
@@ -392,8 +414,9 @@ public machine validate_field_roster_projection(
         accumulator: u64
     ) -> u64
         requires inner_index <= supplied.length
-        terminates by supplied.length - inner_index {
-        transition inner_index < supplied.length {
+        terminates by supplied.length - inner_index
+    {
+        let outcome: u64 = match inner_index < supplied.length {
             false -> accumulator,
             true ->
                 match supplied[inner_index] == name {
@@ -404,7 +427,8 @@ public machine validate_field_roster_projection(
                         },
                     false -> count_matches(supplied, name, inner_index + 1u64, accumulator)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -416,8 +440,9 @@ public machine validate_sorted_field_roster_projection(
     declared: @[FieldDeclSummary],
     sorted_supplied_names: @[u64]
 ) -> u8
-    reaches none {
-    match declared.length != sorted_supplied_names.length {
+    reaches none
+{
+    let outcome: u8 = match declared.length != sorted_supplied_names.length {
         true -> PROJ_ERR_FIELD_COUNT,
         false -> {
             let ordered: bool8 = match sorted_supplied_names.length <= 1u64 {
@@ -429,22 +454,25 @@ public machine validate_sorted_field_roster_projection(
                 true -> check_declared_field(declared, sorted_supplied_names, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine is_non_decreasing_names(
         names: @[u64],
         scan_index: u64
     ) -> bool8
         requires scan_index >= 1u64 && scan_index <= names.length
-        terminates by names.length - scan_index {
-        transition scan_index < names.length {
+        terminates by names.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < names.length {
             false -> true,
             true ->
                 match names[scan_index - 1u64] <= names[scan_index] {
                     false -> false,
                     true -> is_non_decreasing_names(names, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound_name(
@@ -453,8 +481,9 @@ public machine validate_sorted_field_roster_projection(
         low_index: u64,
         remaining_span: u64
     ) -> u64
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -478,7 +507,8 @@ public machine validate_sorted_field_roster_projection(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_declared_field(
@@ -487,8 +517,9 @@ public machine validate_sorted_field_roster_projection(
         declared_index: u64
     ) -> u8
         requires declared_index <= declared_fields.length
-        terminates by declared_fields.length - declared_index {
-        transition declared_index < declared_fields.length {
+        terminates by declared_fields.length - declared_index
+    {
+        let outcome: u8 = match declared_index < declared_fields.length {
             false -> PROJ_OK,
             true ->
                 match declared_fields[declared_index].is_erased {
@@ -537,7 +568,8 @@ public machine validate_sorted_field_roster_projection(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -547,7 +579,8 @@ public machine select_sum_case_by_name(
     case_name_hashes: @[u64],
     requested_variant_hash: u64
 ) -> SumCaseSelectionResult
-    reaches none {
+    reaches none
+{
     scan_cases(case_name_hashes, requested_variant_hash, 0u64, false, 0u64)
 
     machine scan_cases(
@@ -558,8 +591,9 @@ public machine select_sum_case_by_name(
         matched_case_index: u64
     ) -> SumCaseSelectionResult
         requires case_index <= hashes.length
-        terminates by hashes.length - case_index {
-        transition case_index < hashes.length {
+        terminates by hashes.length - case_index
+    {
+        let outcome: SumCaseSelectionResult = match case_index < hashes.length {
             false ->
                 match has_match {
                     false -> SumCaseSelectionResult { status: PROJ_ERR_MISSING_SUM_CASE, case_index: 0u64 },
@@ -574,7 +608,8 @@ public machine select_sum_case_by_name(
                             false -> scan_cases(hashes, target_hash, case_index + 1u64, true, case_index)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -587,8 +622,9 @@ public machine admit_result_integer(
     is_signed: bool8,
     fits_carrier_range: bool8
 ) -> u8
-    reaches none {
-    match has_published_width && (published_bits == 0u16 || published_bits > 64u16) {
+    reaches none
+{
+    let outcome: u8 = match has_published_width && (published_bits == 0u16 || published_bits > 64u16) {
         true -> PROJ_ERR_RESULT_WIDTH,
         false ->
             match fits_carrier_range {
@@ -599,7 +635,8 @@ public machine admit_result_integer(
                         false -> PROJ_ERR_RESULT_UNSIGNED_OVERFLOW
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine key_less(
@@ -625,16 +662,17 @@ machine same_custody(
     let second: u64 = observed.custody_start;
     let first_end: u64 = input.custody_end;
     let second_end: u64 = observed.custody_end;
-    transition first <= first_end && first_end <= custody.length && second <= second_end && second_end <= custody.length {
+    let outcome: bool8 = match first <= first_end && first_end <= custody.length && second <= second_end && second_end <= custody.length {
         false -> false,
         true -> {
-            transition {
+            match {
                 first_end - first != second_end - second -> false,
                 first == second -> true,
                 _ -> equal_records(custody[first..first_end], custody[second..second_end], 0)
             }
         }
-    }
+    };
+    outcome
 
     machine equal_records(
         left: @[u8],
@@ -642,7 +680,8 @@ machine same_custody(
         index: u64
     ) -> bool8
         requires index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             index == left.length -> true,
             index >= right.length -> false,
@@ -659,20 +698,22 @@ public machine lookup_invocation_input(
     observed: OpaqueValue,
     custody: @[u8]
 ) -> OpaqueLookupResult
-    reaches none {
+    reaches none
+{
     let identity: u64 = observed.opaque_identity;
-    transition identity > 0 && identity <= arguments.length && observed.structural_type != 0 {
+    let outcome: OpaqueLookupResult = match identity > 0 && identity <= arguments.length && observed.structural_type != 0 {
         false -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, .. },
         true -> {
             let slot: u64 = identity - 1;
             let input: OpaqueValue = arguments[slot];
-            transition {
+            match {
                 !same_key(input, observed) -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_ABSENT, .. },
                 !same_custody(input, observed, custody) -> OpaqueLookupResult { status: PROJ_ERR_OPAQUE_CUSTODY_MISMATCH, .. },
                 _ -> OpaqueLookupResult { status: PROJ_OK, value_slot: slot }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate sparse inputs once per projection. Publish the output slots only
@@ -683,12 +724,13 @@ public machine lookup_opaque_bindings(
     custody: @[u8],
     results: @mutable [u64]
 ) -> u8
-    requires results.length >= observations.length {
-    transition ordered(bindings, 0) {
+    requires results.length >= observations.length
+{
+    let outcome: u8 = match ordered(bindings, 0) {
         false -> PROJ_ERR_NONCANONICAL_OPAQUE,
         true -> {
             let status: u8 = validate_observations(bindings, observations, custody, 0);
-            transition status != PROJ_OK {
+            match status != PROJ_OK {
                 true -> status,
                 false -> {
                     write_results(bindings, observations, results, 0);
@@ -696,20 +738,23 @@ public machine lookup_opaque_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ordered(
         bindings: @[OpaqueBinding],
         index: u64
     ) -> bool8
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition {
+        terminates by bindings.length - index
+    {
+        let outcome: bool8 = match {
             index == bindings.length -> true,
             bindings[index].input.structural_type == 0 -> false,
             index > 0 && !key_less(bindings[index - 1].input, bindings[index].input) -> false,
             _ -> ordered(bindings, index + 1)
-        }
+        };
+        outcome
     }
 
     machine validate_observations(
@@ -719,24 +764,26 @@ public machine lookup_opaque_bindings(
         index: u64
     ) -> u8
         requires index <= observations.length
-        terminates by observations.length - index {
-        transition index < observations.length {
+        terminates by observations.length - index
+    {
+        let outcome: u8 = match index < observations.length {
             false -> PROJ_OK,
             true -> {
                 let observed: OpaqueValue = observations[index];
                 let handle: u64 = binding_handle(bindings, observed);
-                transition handle > 0 && handle <= bindings.length {
+                match handle > 0 && handle <= bindings.length {
                     false -> PROJ_ERR_OPAQUE_ABSENT,
                     true -> {
                         let binding: OpaqueBinding = bindings[handle - 1];
-                        transition same_custody(binding.input, observed, custody) {
+                        match same_custody(binding.input, observed, custody) {
                             false -> PROJ_ERR_OPAQUE_CUSTODY_MISMATCH,
                             true -> validate_observations(bindings, observations, custody, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_results(
@@ -746,13 +793,14 @@ public machine lookup_opaque_bindings(
         index: u64
     )
         requires index <= observations.length, observations.length <= results.length
-        terminates by observations.length - index {
-        transition index < observations.length {
+        terminates by observations.length - index
+    {
+        match index < observations.length {
             false -> {},
             true -> {
                 let observed: OpaqueValue = observations[index];
                 let handle: u64 = binding_handle(bindings, observed);
-                transition handle > 0 && handle <= bindings.length {
+                match handle > 0 && handle <= bindings.length {
                     true -> {
                         results[index] = bindings[handle - 1].value_slot;
                         write_results(bindings, observations, results, index + 1)
@@ -760,27 +808,28 @@ public machine lookup_opaque_bindings(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine binding_handle(
         bindings: @[OpaqueBinding],
         observed: OpaqueValue
     ) -> u64 {
-        transition bindings.length > 0 {
+        let outcome: u64 = match bindings.length > 0 {
             false -> 0,
             true -> {
                 let last: u64 = bindings.length - 1;
                 let first_input: OpaqueValue = bindings[0].input;
                 let last_input: OpaqueValue = bindings[last].input;
-                transition {
+                match {
                     same_key(first_input, observed) -> 1,
                     same_key(last_input, observed) -> bindings.length,
                     last <= 1 || key_less(observed, first_input) || key_less(last_input, observed) -> 0,
                     _ -> search(bindings, observed, 1, last - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine search(
@@ -789,20 +838,22 @@ public machine lookup_opaque_bindings(
         start: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
+        terminates by remaining
+    {
         let half: u64 = remaining / 2;
-        transition half < remaining && half <= 18446744073709551615u64 - start {
+        let outcome: u64 = match half < remaining && half <= 18446744073709551615u64 - start {
             false -> 0,
             true -> {
                 let middle: u64 = start + half;
                 let right_span: u64 = remaining - half;
-                transition {
+                match {
                     middle >= bindings.length -> 0,
                     same_key(bindings[middle].input, observed) -> middle + 1,
                     key_less(bindings[middle].input, observed) && right_span > 0 -> search(bindings, observed, middle + 1, right_span - 1),
                     _ -> search(bindings, observed, start, half)
                 }
             }
-        }
+        };
+        outcome
     }
 }

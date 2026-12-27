@@ -59,7 +59,7 @@ public machine validate_ordered_record_inventory(
     expected: @[u64],
     observed: @[u64]
 ) -> u32 {
-    match expected.length != observed.length {
+    transition expected.length != observed.length {
         true -> ERR_RECORD_INVENTORY,
         false -> walk(expected, observed, 0u64, false, 0u64)
     }
@@ -73,8 +73,9 @@ public machine validate_ordered_record_inventory(
     ) -> u32
         requires expected.length == observed.length
         requires index <= expected.length
-        terminates by expected.length - index {
-        match index >= expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: u32 = match index >= expected.length {
             true -> ERR_OK,
             false -> {
                 let entry: u64 = expected[index];
@@ -84,7 +85,8 @@ public machine validate_ordered_record_inventory(
                     false -> walk(expected, observed, index + 1u64, true, offset)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -94,7 +96,7 @@ public machine slot_identity_matches(
     decl_bytes: @[u8],
     fingerprint: u64
 ) -> bool8 {
-    match slot_bytes.length < 17u64 {
+    let outcome: bool8 = match slot_bytes.length < 17u64 {
         true -> false,
         false ->
             match decl_bytes.length != slot_bytes.length - 17u64 {
@@ -109,7 +111,8 @@ public machine slot_identity_matches(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine prefix_eq(
         slot_bytes: @[u8],
@@ -118,22 +121,24 @@ public machine slot_identity_matches(
     ) -> bool8
         requires decl_bytes.length <= slot_bytes.length
         requires index <= decl_bytes.length
-        terminates by decl_bytes.length - index {
-        match index >= decl_bytes.length {
+        terminates by decl_bytes.length - index
+    {
+        let outcome: bool8 = match index >= decl_bytes.length {
             true -> true,
             false ->
                 match slot_bytes[index] != decl_bytes[index] {
                     true -> false,
                     false -> prefix_eq(slot_bytes, decl_bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine hex_digit(
         nibble: u64
     ) -> u8 {
         let masked: u64 = nibble & 15u64;
-        match masked < 10u64 {
+        transition masked < 10u64 {
             true -> (48u64 +% masked) as u8,
             false -> (87u64 +% masked) as u8
         }
@@ -148,8 +153,9 @@ public machine slot_identity_matches(
         requires base <= slot_bytes.length
         requires 16u64 <= slot_bytes.length - base
         requires remaining <= 16u64
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let position: u64 = base +% (remaining - 1u64);
@@ -164,7 +170,8 @@ public machine slot_identity_matches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -181,7 +188,7 @@ public machine validate_native_layout_record(
     semantic_targets: @[TargetFacts],
     realizations: @[RealizationSpec]
 ) -> u32 {
-    match !nominal_identities_valid {
+    let outcome: u32 = match !nominal_identities_valid {
         true -> ERR_NOMINAL_IDENTITY_RANGE,
         false ->
             match !all_field_decl_ids_valid || nominal_field_ids.length != record_field_ids.length || !fields_eq(nominal_field_ids, record_field_ids, 0u64) {
@@ -227,7 +234,8 @@ public machine validate_native_layout_record(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine fields_eq(
         left_slice: @[u64],
@@ -236,15 +244,17 @@ public machine validate_native_layout_record(
     ) -> bool8
         requires left_slice.length == bytes.length
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        match index >= left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index >= left_slice.length {
             true -> true,
             false ->
                 match left_slice[index] != bytes[index] {
                     true -> false,
                     false -> fields_eq(left_slice, bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine roster_eq(
@@ -254,8 +264,9 @@ public machine validate_native_layout_record(
     ) -> bool8
         requires expected.length == actual.length
         requires index <= expected.length
-        terminates by expected.length - index {
-        match index >= expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: bool8 = match index >= expected.length {
             true -> true,
             false -> {
                 let left: RealizationSpec = actual[index];
@@ -264,7 +275,8 @@ public machine validate_native_layout_record(
                     false -> roster_eq(expected, actual, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_target_realizations(
@@ -274,8 +286,9 @@ public machine validate_native_layout_record(
     ) -> u32
         requires expected.length == actual.length
         requires index <= expected.length
-        terminates by expected.length - index {
-        match index >= expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: u32 = match index >= expected.length {
             true -> ERR_OK,
             false -> {
                 let entry: TargetFacts = expected[index];
@@ -290,7 +303,8 @@ public machine validate_native_layout_record(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,14 +312,15 @@ public machine validate_slot_placements(
     placements: @[PlacementEntry],
     physical_byte_size: u64
 ) -> u32 {
-    match placements.length == 0u64 {
+    let outcome: u32 = match placements.length == 0u64 {
         true -> ERR_PLACEMENTS_UNORDERED,
         false ->
             match placements.length >= 2u64 && !keys_strictly_increasing(placements, 1u64) {
                 true -> ERR_PLACEMENTS_UNORDERED,
                 false -> check_entries(placements, physical_byte_size, 0u64)
             }
-    }
+    };
+    outcome
 
     machine keys_strictly_increasing(
         placements: @[PlacementEntry],
@@ -313,15 +328,17 @@ public machine validate_slot_placements(
     ) -> bool8
         requires index >= 1u64
         requires index <= placements.length
-        terminates by placements.length - index {
-        match index >= placements.length {
+        terminates by placements.length - index
+    {
+        let outcome: bool8 = match index >= placements.length {
             true -> true,
             false ->
                 match placements[index - 1u64].sort_key < placements[index].sort_key {
                     false -> false,
                     true -> keys_strictly_increasing(placements, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_entries(
@@ -330,8 +347,9 @@ public machine validate_slot_placements(
         index: u64
     ) -> u32
         requires index <= placements.length
-        terminates by placements.length - index {
-        match index >= placements.length {
+        terminates by placements.length - index
+    {
+        let outcome: u32 = match index >= placements.length {
             true -> ERR_OK,
             false -> {
                 let place: PlacementEntry = placements[index];
@@ -340,6 +358,7 @@ public machine validate_slot_placements(
                     false -> check_entries(placements, physical_byte_size, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

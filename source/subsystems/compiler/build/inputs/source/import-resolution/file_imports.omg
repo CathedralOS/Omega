@@ -121,16 +121,18 @@ machine has_prefix(
     ) -> bool8
         requires index <= prefix.length
         requires prefix.length <= bytes.length
-        terminates by prefix.length - index {
-        transition index == prefix.length {
+        terminates by prefix.length - index
+    {
+        let outcome: bool8 = match index == prefix.length {
             true -> true,
             false -> {
-                transition bytes[index] != prefix[index] {
+                match bytes[index] != prefix[index] {
                     true -> false,
                     false -> walk(bytes, prefix, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,13 +151,13 @@ public machine core_relative_strip(
 ) -> CoreRelativeResult {
     let build_prefix: [u8; 6] = "build/";
     let core_prefix: [u8; 14] = "language/core/";
-    transition has_prefix(relative, @build_prefix[..]) {
+    let outcome: CoreRelativeResult = match has_prefix(relative, @build_prefix[..]) {
         true -> CoreRelativeResult {
                 status: CORE_STRIP_ERR_BUILD_ONLY_IN_BUILD,
                 prefix_offset: 0u64
             },
         false -> {
-            transition has_prefix(relative, @core_prefix[..]) {
+            match has_prefix(relative, @core_prefix[..]) {
                 true -> CoreRelativeResult { status: CORE_STRIP_OK, prefix_offset: 14u64 },
                 false -> CoreRelativeResult {
                         status: CORE_STRIP_ERR_EXPECTED_CORE_PREFIX,
@@ -163,7 +165,8 @@ public machine core_relative_strip(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `files.rs::FileImport::toolchain`.
@@ -173,9 +176,9 @@ public machine select_toolchain_import(
     captured_file_found: bool8
 ) -> FileSelectionOutcome {
     let build_prefix: [u8; 6] = "build/";
-    transition source_scope == SCOPE_BUILD && has_prefix(relative, @build_prefix[..]) {
+    let outcome: FileSelectionOutcome = match source_scope == SCOPE_BUILD && has_prefix(relative, @build_prefix[..]) {
         true -> {
-            transition captured_file_found {
+            match captured_file_found {
                 true -> FileSelectionOutcome {
                         kind: SELECTION_SELECTED,
                         target_kind: ROOT_TARGET_TOOLCHAIN_BUILD,
@@ -192,7 +195,7 @@ public machine select_toolchain_import(
         },
         false -> {
             let core_res: CoreRelativeResult = core_relative_strip(relative);
-            transition core_res.status != CORE_STRIP_OK {
+            match core_res.status != CORE_STRIP_OK {
                 true ->
                     FileSelectionOutcome {
                         kind: SELECTION_ERR_TOOLCHAIN_INVALID,
@@ -201,7 +204,7 @@ public machine select_toolchain_import(
                         is_foreign: false
                     },
                 false -> {
-                    transition captured_file_found {
+                    match captured_file_found {
                         true ->
                             FileSelectionOutcome {
                                 kind: SELECTION_SELECTED,
@@ -210,7 +213,7 @@ public machine select_toolchain_import(
                                 is_foreign: false
                             },
                         false -> {
-                            transition source_scope == SCOPE_BUILD {
+                            match source_scope == SCOPE_BUILD {
                                 true ->
                                     FileSelectionOutcome {
                                         kind: SELECTION_UNBOUND,
@@ -231,7 +234,8 @@ public machine select_toolchain_import(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `files.rs::FileImport::standalone`.
@@ -239,7 +243,7 @@ public machine file_import_select_standalone(
     input: StandaloneImportInput,
     relative: @[u8]
 ) -> FileSelectionOutcome {
-    transition !input.used_in_scope {
+    let outcome: FileSelectionOutcome = match !input.used_in_scope {
         true -> FileSelectionOutcome {
                 kind: SELECTION_UNBOUND,
                 target_kind: ROOT_TARGET_LOCAL,
@@ -247,10 +251,10 @@ public machine file_import_select_standalone(
                 is_foreign: false
             },
         false -> {
-            transition input.has_root_alias && input.root_is_omega {
+            match input.has_root_alias && input.root_is_omega {
                 true -> select_toolchain_import(input.source_scope, relative, input.captured_file_found),
                 false -> {
-                    transition !input.has_current_root {
+                    match !input.has_current_root {
                         true ->
                             FileSelectionOutcome {
                                 kind: SELECTION_ERR_NO_PACKAGE_ROOT,
@@ -259,11 +263,11 @@ public machine file_import_select_standalone(
                                 is_foreign: false
                             },
                         false -> {
-                            transition input.has_root_alias {
+                            match input.has_root_alias {
                                 true -> {
-                                    transition input.has_mounted_inputs {
+                                    match input.has_mounted_inputs {
                                         true -> {
-                                            transition input.mounted_has_package_root {
+                                            match input.mounted_has_package_root {
                                                 true ->
                                                     FileSelectionOutcome {
                                                         kind: SELECTION_PACKAGE,
@@ -281,7 +285,7 @@ public machine file_import_select_standalone(
                                             }
                                         },
                                         false -> {
-                                            transition input.source_scope == SCOPE_BUILD {
+                                            match input.source_scope == SCOPE_BUILD {
                                                 true ->
                                                     FileSelectionOutcome {
                                                         kind: SELECTION_UNBOUND,
@@ -301,7 +305,7 @@ public machine file_import_select_standalone(
                                     }
                                 },
                                 false -> {
-                                    transition input.captured_file_found {
+                                    match input.captured_file_found {
                                         true ->
                                             FileSelectionOutcome {
                                                 kind: SELECTION_SELECTED,
@@ -310,7 +314,7 @@ public machine file_import_select_standalone(
                                                 is_foreign: false
                                             },
                                         false -> {
-                                            transition input.source_scope == SCOPE_BUILD {
+                                            match input.source_scope == SCOPE_BUILD {
                                                 true ->
                                                     FileSelectionOutcome {
                                                         kind: SELECTION_UNBOUND,
@@ -335,7 +339,8 @@ public machine file_import_select_standalone(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `files.rs::FileImport::reconciled` and `FileImport::package_owner`.
@@ -343,7 +348,7 @@ public machine file_import_select_reconciled(
     input: ReconciledImportInput,
     relative: @[u8]
 ) -> FileSelectionOutcome {
-    transition !input.used_in_scope {
+    let outcome: FileSelectionOutcome = match !input.used_in_scope {
         true -> FileSelectionOutcome {
                 kind: SELECTION_UNBOUND,
                 target_kind: ROOT_TARGET_LOCAL,
@@ -351,12 +356,12 @@ public machine file_import_select_reconciled(
                 is_foreign: false
             },
         false -> {
-            transition input.has_root_alias && input.root_is_omega {
+            match input.has_root_alias && input.root_is_omega {
                 true -> select_toolchain_import(input.source_scope, relative, input.captured_file_found),
                 false -> {
-                    transition !input.has_requester {
+                    match !input.has_requester {
                         true -> {
-                            transition !input.has_contract_root && !input.source_under_core_root {
+                            match !input.has_contract_root && !input.source_under_core_root {
                                 true ->
                                     FileSelectionOutcome {
                                         kind: SELECTION_ERR_NO_PACKAGE_OWNER,
@@ -382,9 +387,9 @@ public machine file_import_select_reconciled(
                             }
                         },
                         false -> {
-                            transition !input.has_root_alias {
+                            match !input.has_root_alias {
                                 true -> {
-                                    transition input.owner_has_package_root {
+                                    match input.owner_has_package_root {
                                         true ->
                                             FileSelectionOutcome {
                                                 kind: SELECTION_PACKAGE,
@@ -402,9 +407,9 @@ public machine file_import_select_reconciled(
                                     }
                                 },
                                 false -> {
-                                    transition input.has_purpose_dependency_target {
+                                    match input.has_purpose_dependency_target {
                                         true -> {
-                                            transition input.owner_has_package_root {
+                                            match input.owner_has_package_root {
                                                 true ->
                                                     FileSelectionOutcome {
                                                         kind: SELECTION_PACKAGE,
@@ -422,7 +427,7 @@ public machine file_import_select_reconciled(
                                             }
                                         },
                                         false -> {
-                                            transition input.purpose == PURPOSE_BUILD {
+                                            match input.purpose == PURPOSE_BUILD {
                                                 true ->
                                                     FileSelectionOutcome {
                                                         kind: SELECTION_UNBOUND,
@@ -431,7 +436,7 @@ public machine file_import_select_reconciled(
                                                         is_foreign: true
                                                     },
                                                 false -> {
-                                                    transition input.has_build_dependency_target {
+                                                    match input.has_build_dependency_target {
                                                         true ->
                                                             FileSelectionOutcome {
                                                                 kind: SELECTION_ERR_UNAVAILABLE_IN_SCOPE,
@@ -458,7 +463,8 @@ public machine file_import_select_reconciled(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine segment_is_normal(
@@ -467,17 +473,18 @@ machine segment_is_normal(
     end: u64
 ) -> bool8
     requires start <= end
-    requires end <= bytes.length {
-    transition start < end {
+    requires end <= bytes.length
+{
+    let outcome: bool8 = match start < end {
         true -> {
             let s1: u64 = start + 1u64;
-            transition s1 == end {
+            match s1 == end {
                 true -> {
                     bytes[start] != 46u8
                 },
                 false -> {
                     let s2: u64 = s1 + 1u64;
-                    transition s2 == end {
+                    match s2 == end {
                         true -> {
                             !(bytes[start] == 46u8 && bytes[s1] == 46u8)
                         },
@@ -487,13 +494,14 @@ machine segment_is_normal(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_omg_extension(
     bytes: @[u8]
 ) -> bool8 {
-    transition bytes.length < 5u64 {
+    let outcome: bool8 = match bytes.length < 5u64 {
         true -> false,
         false -> {
             let end: u64 = bytes.length;
@@ -505,21 +513,23 @@ machine has_omg_extension(
             let prev: u8 = bytes[end - 5u64];
             prev != 47u8 && s0 == 46u8 && s1 == 111u8 && s2 == 109u8 && s3 == 103u8
         }
-    }
+    };
+    outcome
 }
 
 public machine is_normal_relative_omg(
     relative: @[u8]
 ) -> bool8 {
-    transition relative.length == 0u64 || !has_omg_extension(relative) {
+    let outcome: bool8 = match relative.length == 0u64 || !has_omg_extension(relative) {
         true -> false,
         false -> {
-            transition relative[0u64] == 47u8 {
+            match relative[0u64] == 47u8 {
                 true -> false,
                 false -> walk(relative, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         relative: @[u8],
@@ -528,17 +538,18 @@ public machine is_normal_relative_omg(
     ) -> bool8
         requires seg_start <= index
         requires index <= relative.length
-        terminates by relative.length - index {
-        transition index == relative.length {
+        terminates by relative.length - index
+    {
+        let outcome: bool8 = match index == relative.length {
             true -> segment_is_normal(relative, seg_start, index),
             false -> {
                 let byte: u8 = relative[index];
-                transition byte == 92u8 || byte == 0u8 {
+                match byte == 92u8 || byte == 0u8 {
                     true -> false,
                     false -> {
-                        transition byte == 47u8 {
+                        match byte == 47u8 {
                             true -> {
-                                transition segment_is_normal(relative, seg_start, index) {
+                                match segment_is_normal(relative, seg_start, index) {
                                     true -> walk(relative, index + 1u64, index + 1u64),
                                     false -> false
                                 }
@@ -548,7 +559,8 @@ public machine is_normal_relative_omg(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -557,22 +569,22 @@ public machine captured_file_validate(
     relative: @[u8],
     check: CapturedFileCheckInput
 ) -> u8 {
-    transition !is_normal_relative_omg(relative) {
+    let outcome: u8 = match !is_normal_relative_omg(relative) {
         true -> CAPTURE_ERR_NOT_RELATIVE_OMG,
         false -> {
-            transition !check.has_captured_namespace {
+            match !check.has_captured_namespace {
                 true -> CAPTURE_ERR_NO_CAPTURED_NAMESPACE,
                 false -> {
-                    transition check.canonicalize_not_found {
+                    match check.canonicalize_not_found {
                         true -> CAPTURE_OK_ABSENT,
                         false -> {
-                            transition check.canonicalize_io_error {
+                            match check.canonicalize_io_error {
                                 true -> CAPTURE_ERR_RESOLVE_IO,
                                 false -> {
-                                    transition !check.resolved_within_root {
+                                    match !check.resolved_within_root {
                                         true -> CAPTURE_ERR_OUTSIDE_PACKAGE_ROOT,
                                         false -> {
-                                            transition check.resolved_has_omg_ext && check.resolved_is_file {
+                                            match check.resolved_has_omg_ext && check.resolved_is_file {
                                                 true -> CAPTURE_OK_FOUND,
                                                 false -> CAPTURE_OK_ABSENT
                                             }
@@ -585,31 +597,32 @@ public machine captured_file_validate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `package_selection.rs::ReconciledPackageImportRequest::exact_file`.
 public machine reconciled_request_check_exact_file(
     input: ReconciledExactFileInput
 ) -> u8 {
-    transition input.dependency_build_forbidden && input.selected_is_dep_build_file {
+    let outcome: u8 = match input.dependency_build_forbidden && input.selected_is_dep_build_file {
         true -> RECONCILED_ERR_DEPENDENCY_BUILD_FILE,
         false -> {
-            transition !input.selected_owner_matches {
+            match !input.selected_owner_matches {
                 true -> RECONCILED_ERR_FOREIGN_SOURCE_OWNER,
                 false -> {
-                    transition input.capture_status == CAPTURE_OK_ABSENT {
+                    match input.capture_status == CAPTURE_OK_ABSENT {
                         true -> RECONCILED_OK_ABSENT,
                         false -> {
-                            transition input.capture_status != CAPTURE_OK_FOUND {
+                            match input.capture_status != CAPTURE_OK_FOUND {
                                 true -> RECONCILED_ERR_CAPTURE_FAILED,
                                 false -> {
-                                    transition input.resolved_differs_from_selected {
+                                    match input.resolved_differs_from_selected {
                                         true -> {
-                                            transition !input.resolved_owner_matches {
+                                            match !input.resolved_owner_matches {
                                                 true -> RECONCILED_ERR_FOREIGN_SOURCE_OWNER,
                                                 false -> {
-                                                    transition input.dependency_build_forbidden && input.resolved_is_dep_build_file {
+                                                    match input.dependency_build_forbidden && input.resolved_is_dep_build_file {
                                                         true -> RECONCILED_ERR_DEPENDENCY_BUILD_FILE,
                                                         false -> RECONCILED_OK_FOUND
                                                     }
@@ -625,7 +638,8 @@ public machine reconciled_request_check_exact_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `package_selection.rs::source_import_scope`.
@@ -634,13 +648,14 @@ public machine source_import_scope(
     instance_scope: u8,
     requester_selection_purpose_for_build: u8
 ) -> u8 {
-    transition !has_requester {
+    let outcome: u8 = match !has_requester {
         true -> PURPOSE_PRODUCT,
         false -> {
-            transition instance_scope == SCOPE_PRODUCT {
+            match instance_scope == SCOPE_PRODUCT {
                 true -> PURPOSE_PRODUCT,
                 false -> requester_selection_purpose_for_build
             }
         }
-    }
+    };
+    outcome
 }

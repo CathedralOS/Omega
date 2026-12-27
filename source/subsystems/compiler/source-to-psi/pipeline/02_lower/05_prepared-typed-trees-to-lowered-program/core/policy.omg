@@ -127,7 +127,7 @@ public machine empty_shift_node(
 public machine suffix(
     written: u8
 ) -> u8 {
-    match written {
+    transition written {
         0u8 -> SUFFIX_UNWRITTEN,
         1u8 -> SUFFIX_TOTAL_WRAPPING,
         2u8 -> SUFFIX_TOTAL_SATURATING,
@@ -141,7 +141,7 @@ public machine suffix(
 public machine suffixed(
     operator: u8
 ) -> u8 {
-    match operator {
+    transition operator {
         0u8 -> STRICT_ADD,
         1u8 -> STRICT_SUBTRACT,
         2u8 -> STRICT_MULTIPLY,
@@ -176,7 +176,7 @@ public machine total_operation(
     operation: u8,
     policy: u8
 ) -> u8 {
-    match policy {
+    let outcome: u8 = match policy {
         1u8 ->
             match operation {
                 1u8 -> TOTAL_OP_WRAPPING_ADD,
@@ -194,7 +194,8 @@ public machine total_operation(
                 _ -> TOTAL_OP_NONE
             },
         _ -> TOTAL_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Maps a contract arithmetic/shift/bitwise operation + optional policy to its
@@ -204,7 +205,7 @@ public machine contract_term_kind(
     has_policy: bool8,
     policy: u8
 ) -> u8 {
-    match has_policy {
+    let outcome: u8 = match has_policy {
         false ->
             match operation {
                 1u8 -> TERM_EXACT_ADD,
@@ -245,7 +246,8 @@ public machine contract_term_kind(
                     },
                 _ -> TERM_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Emits the branchless saturating left-shift DAG into `nodes` (needs 16 slots).
@@ -254,7 +256,8 @@ public machine build_saturating_shift_left_dag(
     is_signed: bool8,
     nodes: @mutable [ShiftDagNode]
 ) -> SaturatingShiftPlan
-    requires nodes.length >= 16u64 {
+    requires nodes.length >= 16u64
+{
     // Slot 2: zero
     nodes[0] = ShiftDagNode { op: DAG_OP_CONST_ZERO, left: 0u8, right: 0u8 };
     // Slot 3: highest = bits - 1
@@ -276,7 +279,7 @@ public machine build_saturating_shift_left_dag(
     // Slot 9: sign = exact_shr(either, highest)
     nodes[7] = ShiftDagNode { op: DAG_OP_EXACT_SHR, left: 8u8, right: 3u8 };
 
-    match is_signed {
+    let outcome: SaturatingShiftPlan = match is_signed {
         true -> {
             // Slot 10: maximum = (1 << (bits - 1)) - 1
             nodes[8] = ShiftDagNode { op: DAG_OP_CONST_MAXIMUM, left: 0u8, right: 0u8 };
@@ -305,14 +308,16 @@ public machine build_saturating_shift_left_dag(
             nodes[12] = ShiftDagNode { op: DAG_OP_XOR, left: 4u8, right: 13u8 };
             SaturatingShiftPlan { node_count: 13u8, result_slot: 14u8 }
         }
-    }
+    };
+    outcome
 }
 
 machine width_mask(
     bits: u64
 ) -> u64
-    requires bits >= 1u64 && bits <= 64u64 {
-    match bits == 64u64 {
+    requires bits >= 1u64 && bits <= 64u64
+{
+    transition bits == 64u64 {
         true -> 18446744073709551615u64,
         false -> (1u64 << bits) - 1u64
     }
@@ -324,19 +329,21 @@ machine arithmetic_shr_width(
     bits: u64
 ) -> u64
     requires bits >= 1u64 && bits <= 64u64
-    requires count < bits {
+    requires count < bits
+{
     let mask: u64 = width_mask(bits);
     let masked: u64 = value & mask;
     let sign_bit: u64 = 1u64 << (bits - 1u64);
     let shifted: u64 = masked >> count;
-    match (masked & sign_bit) != 0u64 && count > 0u64 {
+    let outcome: u64 = match (masked & sign_bit) != 0u64 && count > 0u64 {
         true -> {
             let fill_shift: u64 = bits - count;
             let fill: u64 = mask ^ ((1u64 << fill_shift) - 1u64);
             (shifted | fill) & mask
         },
         false -> shifted & mask
-    }
+    };
+    outcome
 }
 
 // Evaluates a saturating-shift DAG emitted by `build_saturating_shift_left_dag`
@@ -354,7 +361,8 @@ public machine eval_saturating_shift_left_dag(
     requires count < bits
     requires nodes.length >= 16u64
     requires (plan.node_count as u64) <= 14u64
-    requires (plan.result_slot as u64) < 16u64 {
+    requires (plan.result_slot as u64) < 16u64
+{
     let mask: u64 = width_mask(bits);
     let highest: u64 = bits - 1u64;
     let maximum: u64 = match is_signed {
@@ -366,22 +374,7 @@ public machine eval_saturating_shift_left_dag(
         false -> mask
     };
     mutable slots: [u64; 16] = [
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64,
-        0u64
+        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
     ];
     slots[0] = value_bits & mask;
     slots[1] = count;
@@ -405,8 +398,9 @@ public machine eval_saturating_shift_left_dag(
         requires slots.length >= 16u64
         requires limit <= 14u64 && index <= limit
         requires result_slot < 16u64
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true -> {
                 let node: ShiftDagNode = nodes[index];
                 let lhs_idx: u64 = (node.left as u64) & 15u64;
@@ -441,6 +435,7 @@ public machine eval_saturating_shift_left_dag(
                 step(is_signed, bits, mask, highest, maximum, nodes, slots, index + 1u64, limit, result_slot)
             },
             _ -> slots[result_slot]
-        }
+        };
+        outcome
     }
 }

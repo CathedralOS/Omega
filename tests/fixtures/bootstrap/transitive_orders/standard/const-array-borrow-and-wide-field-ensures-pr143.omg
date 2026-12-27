@@ -15,5 +15,5 @@ machine main() -> u8 {
     let hdr: Header = decode_header(40u64);
     let narrow: u32 = hdr.count as u32;
     let magic0: u8 = read_first(@MAGIC);
-    match narrow == 40u32 && magic0 == 42u8 { true -> 42u8, _ -> 1u8 }
+    transition narrow == 40u32 && magic0 == 42u8 { true -> 42u8, _ -> 1u8 }
 }

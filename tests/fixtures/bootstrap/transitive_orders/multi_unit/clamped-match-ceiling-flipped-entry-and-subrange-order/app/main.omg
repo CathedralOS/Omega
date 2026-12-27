@@ -28,7 +28,7 @@ machine check_flipped_and_subrange(
 {
     let a: u64 = need_len_le(@buf[0u64..n], dst);
     let b: u64 = x - 10u64;
-    match a <= 256u64 {
+    transition a <= 256u64 {
         true -> a + b + (tag - 42u64),
         _ -> 0u64
     }
@@ -83,7 +83,7 @@ machine main() -> u8 terminates? {
     let r2: u64 = check_flipped_and_subrange(@buf[..], @dst[..], 12u64, 42u64, 3u64);
     let sp: Span = Span { start: 1u64, count: 0u64 };
     let r3: u64 = scan_span(sp, 0u64);
-    match r1 == 37u64 && r2 == 5u64 && r3 == 0u64 {
+    transition r1 == 37u64 && r2 == 5u64 && r3 == 0u64 {
         true -> 42u8,
         _ -> 1u8
     }

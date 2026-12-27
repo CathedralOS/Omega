@@ -35,7 +35,7 @@ public data TypeIssue [copy] {
 public machine type_message(
     issue: TypeIssue
 ) -> @[u8] {
-    match issue {
+    transition issue {
         TypeIssue::ExpectedStaticArgument -> "expected static argument expression",
         TypeIssue::ExpectedScopedTypeSelection -> "expected a scoped type selection",
         TypeIssue::LateLifetime -> "lifetime arguments precede type, const, and machine arguments",
@@ -93,7 +93,7 @@ public data ExpressionError [copy] {
 public machine error_message(
     issue: ExpressionError
 ) -> @[u8] {
-    match issue {
+    transition issue {
         ExpressionError::Unary { issue as problem } -> |unary|::message(problem),
         ExpressionError::CastTarget { issue as problem } -> type_message(problem),
         ExpressionError::RetiredCastDomain -> "cast syntax `as T in D` has been removed; use `as +D` to add a domain, or `as T +D` to also change the base type",
@@ -258,16 +258,16 @@ public machine expression_stack_create(
 ) -> ExpressionStackCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |generic|::pending_create() {
+    let outcome: ExpressionStackCreateOutcome = match |generic|::pending_create() {
         |generic|::PendingCreateOutcome::Failed -> ExpressionStackCreateOutcome::Failed,
         |generic|::PendingCreateOutcome::Ok { pending as static_lists } -> {
-            transition |arms|::pending_create() {
+            match |arms|::pending_create() {
                 |arms|::PendingCreateOutcome::Failed -> {
                     |generic|::pending_release(move static_lists);
                     ExpressionStackCreateOutcome::Failed
                 },
                 |arms|::PendingCreateOutcome::Ok { pending as matches } -> {
-                    transition |named_fields|::pending_create() {
+                    match |named_fields|::pending_create() {
                         |named_fields|::PendingCreateOutcome::Failed -> {
                             |arms|::pending_release(move matches);
                             |generic|::pending_release(move static_lists);
@@ -279,7 +279,8 @@ public machine expression_stack_create(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine create_frame_buffers(
         static_lists: |generic|::Pending,
@@ -288,7 +289,7 @@ public machine expression_stack_create(
     ) -> ExpressionStackCreateOutcome
         reaches |vm|::OsPageMemory
     {
-        transition |dyn|::allocate::<u32>(0u64) {
+        let outcome: ExpressionStackCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
             |dyn|::CreateOutcome::Failed -> {
                 |named_fields|::pending_release(move match_fields);
                 |arms|::pending_release(move matches);
@@ -296,7 +297,7 @@ public machine expression_stack_create(
                 ExpressionStackCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as starts } -> {
-                transition |dyn|::allocate::<Frame>(0u64) {
+                match |dyn|::allocate::<Frame>(0u64) {
                     |dyn|::CreateOutcome::Failed -> {
                         |dyn|::release::<u32>(move starts);
                         |named_fields|::pending_release(move match_fields);
@@ -305,7 +306,7 @@ public machine expression_stack_create(
                         ExpressionStackCreateOutcome::Failed
                     },
                     |dyn|::CreateOutcome::Ok { buffer as frames } -> {
-                        transition |dyn|::allocate::<|arms|::Frame>(0u64) {
+                        match |dyn|::allocate::<|arms|::Frame>(0u64) {
                             |dyn|::CreateOutcome::Failed -> {
                                 |dyn|::release::<Frame>(move frames);
                                 |dyn|::release::<u32>(move starts);
@@ -320,7 +321,8 @@ public machine expression_stack_create(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine create_cold_buffers(
@@ -333,7 +335,7 @@ public machine expression_stack_create(
     ) -> ExpressionStackCreateOutcome
         reaches |vm|::OsPageMemory
     {
-        transition |dyn|::allocate::<|values|::TableDestructurePattern>(0u64) {
+        let outcome: ExpressionStackCreateOutcome = match |dyn|::allocate::<|values|::TableDestructurePattern>(0u64) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<|arms|::Frame>(move match_frames);
                 |dyn|::release::<Frame>(move frames);
@@ -344,7 +346,7 @@ public machine expression_stack_create(
                 ExpressionStackCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as match_decompositions } -> {
-                transition |dyn|::allocate::<|named_fields|::TestField>(0u64) {
+                match |dyn|::allocate::<|named_fields|::TestField>(0u64) {
                     |dyn|::CreateOutcome::Failed -> {
                         |dyn|::release::<|values|::TableDestructurePattern>(move match_decompositions);
                         |dyn|::release::<|arms|::Frame>(move match_frames);
@@ -356,7 +358,7 @@ public machine expression_stack_create(
                         ExpressionStackCreateOutcome::Failed
                     },
                     |dyn|::CreateOutcome::Ok { buffer as field_value_frames } -> {
-                        transition |dyn|::allocate::<CallFrame>(0u64) {
+                        match |dyn|::allocate::<CallFrame>(0u64) {
                             |dyn|::CreateOutcome::Failed -> {
                                 |dyn|::release::<|named_fields|::TestField>(move field_value_frames);
                                 |dyn|::release::<|values|::TableDestructurePattern>(move match_decompositions);
@@ -384,7 +386,8 @@ public machine expression_stack_create(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine create_tail_buffers(
@@ -400,7 +403,7 @@ public machine expression_stack_create(
     ) -> ExpressionStackCreateOutcome
         reaches |vm|::OsPageMemory
     {
-        transition |dyn|::allocate::<|constructors|::StructLiteralFrame>(0u64) {
+        let outcome: ExpressionStackCreateOutcome = match |dyn|::allocate::<|constructors|::StructLiteralFrame>(0u64) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<CallFrame>(move call_frames);
                 |dyn|::release::<|named_fields|::TestField>(move field_value_frames);
@@ -414,7 +417,7 @@ public machine expression_stack_create(
                 ExpressionStackCreateOutcome::Failed
             },
             |dyn|::CreateOutcome::Ok { buffer as struct_frames } -> {
-                transition |dyn|::allocate::<PrefixFrame>(0u64) {
+                match |dyn|::allocate::<PrefixFrame>(0u64) {
                     |dyn|::CreateOutcome::Failed -> {
                         |dyn|::release::<|constructors|::StructLiteralFrame>(move struct_frames);
                         |dyn|::release::<CallFrame>(move call_frames);
@@ -429,7 +432,7 @@ public machine expression_stack_create(
                         ExpressionStackCreateOutcome::Failed
                     },
                     |dyn|::CreateOutcome::Ok { buffer as prefix_frames } -> {
-                        transition |dyn|::allocate::<|rel|::PageHandle>(0u64) {
+                        match |dyn|::allocate::<|rel|::PageHandle>(0u64) {
                             |dyn|::CreateOutcome::Failed -> {
                                 |dyn|::release::<PrefixFrame>(move prefix_frames);
                                 |dyn|::release::<|constructors|::StructLiteralFrame>(move struct_frames);
@@ -485,7 +488,8 @@ public machine expression_stack_create(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -577,13 +581,14 @@ public machine set_frame(
     reaches none
 {
     let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_match_frame(
@@ -594,13 +599,14 @@ public machine set_match_frame(
     reaches none
 {
     let frames: @mutable [|arms|::Frame] = |dyn|::as_mut_slice::<|arms|::Frame>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_decomp(
@@ -611,13 +617,14 @@ public machine set_decomp(
     reaches none
 {
     let decomps: @mutable [|values|::TableDestructurePattern] = |dyn|::as_mut_slice::<|values|::TableDestructurePattern>(decomps_buffer);
-    transition depth < decomps.length {
+    let outcome: bool8 = match depth < decomps.length {
         false -> false,
         true -> {
             decomps[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_start(
@@ -628,13 +635,14 @@ public machine set_start(
     reaches none
 {
     let starts: @mutable [u32] = |dyn|::as_mut_slice::<u32>(starts_buffer);
-    transition depth < starts.length {
+    let outcome: bool8 = match depth < starts.length {
         false -> false,
         true -> {
             starts[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_prefix_frame(
@@ -645,13 +653,14 @@ public machine set_prefix_frame(
     reaches none
 {
     let frames: @mutable [PrefixFrame] = |dyn|::as_mut_slice::<PrefixFrame>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_field_value_frame(
@@ -662,13 +671,14 @@ public machine set_field_value_frame(
     reaches none
 {
     let frames: @mutable [|named_fields|::TestField] = |dyn|::as_mut_slice::<|named_fields|::TestField>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_call_frame(
@@ -679,13 +689,14 @@ public machine set_call_frame(
     reaches none
 {
     let frames: @mutable [CallFrame] = |dyn|::as_mut_slice::<CallFrame>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_struct_frame(
@@ -696,13 +707,14 @@ public machine set_struct_frame(
     reaches none
 {
     let frames: @mutable [|constructors|::StructLiteralFrame] = |dyn|::as_mut_slice::<|constructors|::StructLiteralFrame>(frames_buffer);
-    transition depth < frames.length {
+    let outcome: bool8 = match depth < frames.length {
         false -> false,
         true -> {
             frames[depth] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine set_pending(
@@ -713,13 +725,14 @@ public machine set_pending(
     reaches none
 {
     let pending: @mutable [|rel|::PageHandle] = |dyn|::as_mut_slice::<|rel|::PageHandle>(pending_buffer);
-    transition index < pending.length {
+    let outcome: bool8 = match index < pending.length {
         false -> false,
         true -> {
             pending[index] = value;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_frame_slot(
@@ -742,7 +755,7 @@ public machine ensure_prefix_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         depth < stack.frames.length && depth < stack.prefix_frames.length -> true,
         depth == 18446744073709551615u64 -> false,
         _ -> {
@@ -750,7 +763,8 @@ public machine ensure_prefix_slot(
             (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.prefix_frames.length
                 || |dyn|::ensure_len_zeroed_in_place::<PrefixFrame>(@mutable stack.prefix_frames, needed))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_match_slot(
@@ -759,7 +773,7 @@ public machine ensure_match_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         depth < stack.frames.length && depth < stack.match_frames.length && depth < stack.match_decompositions.length -> true,
         depth == 18446744073709551615u64 -> false,
         _ -> {
@@ -768,7 +782,8 @@ public machine ensure_match_slot(
                 || |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)) && (depth < stack.match_decompositions.length
                 || |dyn|::ensure_len_zeroed_in_place::<|values|::TableDestructurePattern>(@mutable stack.match_decompositions, needed))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_field_value_slot(
@@ -777,7 +792,7 @@ public machine ensure_field_value_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         depth < stack.frames.length && depth < stack.match_frames.length && depth < stack.field_value_frames.length -> true,
         depth == 18446744073709551615u64 -> false,
         _ -> {
@@ -786,7 +801,8 @@ public machine ensure_field_value_slot(
                 || |dyn|::ensure_len_zeroed_in_place::<|arms|::Frame>(@mutable stack.match_frames, needed)) && (depth < stack.field_value_frames.length
                 || |dyn|::ensure_len_zeroed_in_place::<|named_fields|::TestField>(@mutable stack.field_value_frames, needed))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_call_slot(
@@ -795,7 +811,7 @@ public machine ensure_call_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         depth < stack.frames.length && depth < stack.call_frames.length -> true,
         depth == 18446744073709551615u64 -> false,
         _ -> {
@@ -803,7 +819,8 @@ public machine ensure_call_slot(
             (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.call_frames.length
                 || |dyn|::ensure_len_zeroed_in_place::<CallFrame>(@mutable stack.call_frames, needed))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_struct_slot(
@@ -812,7 +829,7 @@ public machine ensure_struct_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         depth < stack.frames.length && depth < stack.struct_frames.length -> true,
         depth == 18446744073709551615u64 -> false,
         _ -> {
@@ -820,7 +837,8 @@ public machine ensure_struct_slot(
             (depth < stack.frames.length || |dyn|::ensure_len_zeroed_in_place::<Frame>(@mutable stack.frames, needed)) && (depth < stack.struct_frames.length
                 || |dyn|::ensure_len_zeroed_in_place::<|constructors|::StructLiteralFrame>(@mutable stack.struct_frames, needed))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_pending_slot(
@@ -906,7 +924,7 @@ public data Goal [copy] {
 public machine allows_logical_subject(
     goal: Goal
 ) -> bool8 {
-    match goal {
+    transition goal {
         Goal::ProofFact { logical } -> logical,
         Goal::NoStructLiteral { logical } -> logical,
         _ -> false
@@ -931,7 +949,7 @@ public machine fast_next_pos_slice(
     requires position <= limit && limit <= kinds.length
     ensures result <= limit
 {
-    transition position < limit {
+    let outcome: u64 = match position < limit {
         false -> limit,
         true -> {
             let step_one: u64 = position + 1u64;
@@ -958,7 +976,8 @@ public machine fast_next_pos_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_trivia_slice(
         kinds: @[u8],
@@ -985,7 +1004,7 @@ public machine fast_next_pos(
     ensures result <= limit
 {
     let step_one: u64 = position + 1u64;
-    match step_one < limit {
+    let outcome: u64 = match step_one < limit {
         false -> limit,
         true -> {
             let kind_one: u8 = |tokens|::stream_kind(stream, step_one);
@@ -1006,7 +1025,8 @@ public machine fast_next_pos(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fast_copy_handles(
@@ -1024,13 +1044,13 @@ public machine fast_copy_handles(
         && count <= source.length - src_base
     terminates by count - index
 {
-    transition index < count {
+    match index < count {
         false -> {},
         true -> {
             destination[dst_base + index] = source[src_base + index];
             fast_copy_handles(destination, dst_base, source, src_base, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine fast_scan_decimal(
@@ -1042,16 +1062,17 @@ public machine fast_scan_decimal(
     requires index <= limit && limit <= source.length
     terminates by limit - index
 {
-    transition index < limit {
+    let outcome: u64 = match index < limit {
         false -> accumulated,
         true -> {
             let byte_value: u8 = source[index];
-            transition byte_value >= 48u8 && byte_value <= 57u8 {
+            match byte_value >= 48u8 && byte_value <= 57u8 {
                 false -> accumulated,
                 true -> fast_scan_decimal(source, index + 1u64, limit, accumulated *% 10u64 +% ((byte_value - 48u8) as u64))
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fast_decimal_end(
@@ -1063,22 +1084,23 @@ public machine fast_decimal_end(
     ensures result >= index && result <= limit
     terminates by limit - index
 {
-    transition index < limit {
+    let outcome: u64 = match index < limit {
         false -> index,
         true -> {
             let byte_value: u8 = source[index];
-            transition byte_value >= 48u8 && byte_value <= 57u8 {
+            match byte_value >= 48u8 && byte_value <= 57u8 {
                 false -> index,
                 true -> fast_decimal_end(source, index + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fast_common_int_suffix(
     suffix: @[u8]
 ) -> |numbers|::LandedIntegerType {
-    match suffix.length {
+    let outcome: |numbers|::LandedIntegerType = match suffix.length {
         2u64 ->
             match suffix[1u64] == 56u8 {
                 false -> |numbers|::landed_none(),
@@ -1110,7 +1132,8 @@ public machine fast_common_int_suffix(
             }
         },
         _ -> |numbers|::landed_none()
-    }
+    };
+    outcome
 }
 
 public machine fast_emit_plain_call(
@@ -1121,17 +1144,17 @@ public machine fast_emit_plain_call(
     location: |rel|::SyntaxSourceSpan
 ) -> |rel|::PageHandle {
     let callee_index: u64 = callee.arena_index as u64;
-    transition callee_index > 0u64 && callee_index <= table.count && callee_index <= table.nodes.length {
+    let outcome: |rel|::PageHandle = match callee_index > 0u64 && callee_index <= table.count && callee_index <= table.nodes.length {
         false -> |rel|::PageHandle { .. },
         true -> {
-            transition |values|::expr_nodes_get(table, callee_index - 1u64) {
+            match |values|::expr_nodes_get(table, callee_index - 1u64) {
                 |values|::ExpressionNode::Name { members, extra } -> {
                     let is_single_name: bool8 = members.count == 1u32 && extra == 0u32 && members.start.arena_index > 0u32 && ((members.start.arena_index - 1u32) as u64) < table.path_members.length;
                     let name: |identifiers|::Identifier = match is_single_name {
                         true -> |dyn|::as_slice::<|identifiers|::Identifier>(@table.path_members)[(members.start.arena_index - 1u32) as u64],
                         false -> |identifiers|::ident_missing()
                     };
-                    transition is_single_name && name.kind != |identifiers|::IDENT_KIND_MISSING {
+                    match is_single_name && name.kind != |identifiers|::IDENT_KIND_MISSING {
                         false ->
                             |calls|::build_call_expression_handle(
                                 source,
@@ -1176,7 +1199,7 @@ public machine fast_emit_plain_call(
                 |values|::ExpressionNode::Member { slot as member_slot } -> {
                     let value: |values|::TableMemberExpression = |values|::member_at(table, member_slot);
                     let recv_index: u64 = value.receiver.arena_index as u64;
-                    transition (member_slot as u64) < table.member_expressions.length && recv_index > 0u64 && recv_index <= table.count && recv_index <= table.nodes.length
+                    match (member_slot as u64) < table.member_expressions.length && recv_index > 0u64 && recv_index <= table.count && recv_index <= table.nodes.length
                             && value.receiver.generation == callee.generation {
                         false -> |rel|::PageHandle { .. },
                         true -> {
@@ -1209,7 +1232,8 @@ public machine fast_emit_plain_call(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public const FAST_DOT_DOT: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT;
@@ -1243,7 +1267,7 @@ public machine fast_status_to_step(
     stack: @ExpressionStack,
     status: u8
 ) -> Step {
-    transition {
+    let outcome: Step = match {
         status == FAST_PARSED -> {
             mutable rest: |input|::ParserCursor = cursor;
             rest.pos = |input|::bounded_pos(stack.fast_pos);
@@ -1267,7 +1291,8 @@ public machine fast_status_to_step(
         },
         status == FAST_HANDOFF -> stack.handoff,
         _ -> Step::Stop { result: ExpressionResult::Incomplete }
-    }
+    };
+    outcome
 }
 
 public machine descend(
@@ -1278,14 +1303,15 @@ public machine descend(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition ensure_frame_slot(stack, depth) {
+    let outcome: Step = match ensure_frame_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
             let frames: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable stack.frames);
             frames[depth] = frame;
             Step::Operand { cursor: cursor, depth: depth + 1 }
         }
-    }
+    };
+    outcome
 }
 
 public machine descend_prefix(
@@ -1297,10 +1323,10 @@ public machine descend_prefix(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition depth < 18446744073709551615u64 && ensure_prefix_slot(stack, depth) {
+    let outcome: Step = match depth < 18446744073709551615u64 && ensure_prefix_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_prefix_frame(@mutable stack.prefix_frames, depth, PrefixFrame { prefix: prefix, location: location }) && set_frame(
+            match set_prefix_frame(@mutable stack.prefix_frames, depth, PrefixFrame { prefix: prefix, location: location }) && set_frame(
                     @mutable stack.frames,
                     depth,
                     Frame::Prefix
@@ -1309,7 +1335,8 @@ public machine descend_prefix(
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine descend_match(
@@ -1320,15 +1347,16 @@ public machine descend_match(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition depth < 18446744073709551615u64 && ensure_match_slot(stack, depth) {
+    let outcome: Step = match depth < 18446744073709551615u64 && ensure_match_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_match_frame(@mutable stack.match_frames, depth, state) && set_frame(@mutable stack.frames, depth, Frame::Match) {
+            match set_match_frame(@mutable stack.match_frames, depth, state) && set_frame(@mutable stack.frames, depth, Frame::Match) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine descend_field_value(
@@ -1340,16 +1368,17 @@ public machine descend_field_value(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition depth < 18446744073709551615u64 && ensure_field_value_slot(stack, depth) {
+    let outcome: Step = match depth < 18446744073709551615u64 && ensure_field_value_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_match_frame(@mutable stack.match_frames, depth, state) && set_field_value_frame(@mutable stack.field_value_frames, depth, field)
+            match set_match_frame(@mutable stack.match_frames, depth, state) && set_field_value_frame(@mutable stack.field_value_frames, depth, field)
                     && set_frame(@mutable stack.frames, depth, Frame::FieldValue) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine descend_arguments(
@@ -1362,16 +1391,20 @@ public machine descend_arguments(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition depth < 18446744073709551615u64 && ensure_call_slot(stack, depth) {
+    let outcome: Step = match depth < 18446744073709551615u64 && ensure_call_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_call_frame(@mutable stack.call_frames, depth, CallFrame { purpose: purpose, items: items, value_base: value_base })
-                    && set_frame(@mutable stack.frames, depth, Frame::Arguments) {
+            match set_call_frame(@mutable stack.call_frames, depth, CallFrame { purpose: purpose, items: items, value_base: value_base }) && set_frame(
+                    @mutable stack.frames,
+                    depth,
+                    Frame::Arguments
+                ) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine descend_struct_literal(
@@ -1382,15 +1415,16 @@ public machine descend_struct_literal(
 ) -> Step
     reaches |vm|::OsPageMemory
 {
-    transition depth < 18446744073709551615u64 && ensure_struct_slot(stack, depth) {
+    let outcome: Step = match depth < 18446744073709551615u64 && ensure_struct_slot(stack, depth) {
         false -> Step::Stop { result: ExpressionResult::Incomplete },
         true -> {
-            transition set_struct_frame(@mutable stack.struct_frames, depth, literal_frame) && set_frame(@mutable stack.frames, depth, Frame::StructLiteral) {
+            match set_struct_frame(@mutable stack.struct_frames, depth, literal_frame) && set_frame(@mutable stack.frames, depth, Frame::StructLiteral) {
                 false -> Step::Stop { result: ExpressionResult::Incomplete },
                 true -> Step::Operand { cursor: cursor, depth: depth + 1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine member(
@@ -1400,7 +1434,7 @@ public machine member(
     handle: |rel|::PageHandle,
     rest: |input|::ParserCursor
 ) -> ExpressionResult {
-    transition |postfix|::parse_member_suffix(source, stream, rest, handle, table) {
+    let outcome: ExpressionResult = match |postfix|::parse_member_suffix(source, stream, rest, handle, table) {
         |postfix|::MemberResult::Full -> ExpressionResult::Incomplete,
         |postfix|::MemberResult::ExpectedIdentifier { site } -> ExpressionResult::Expected { code: |tokens|::KIND_IDENTIFIER, site: site },
         |postfix|::MemberResult::Parsed { value, after } -> {
@@ -1410,7 +1444,8 @@ public machine member(
                 false -> ExpressionResult::Parsed { handle: header, rest: after }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine refuse(
@@ -1439,7 +1474,7 @@ public machine begin_array(
         true -> |tokens|::stream_kinds_range(stream, 0u64, (opening.end as u64)),
         false -> |tokens|::stream_kinds_range(stream, 0u64, 0u64)
     };
-    transition {
+    let outcome: Step = match {
         // A static value probe cannot start a type expression. Let its
         // array parser reject a semicolon so the enclosing list can rewind.
         !(stack.goal in Goal::ConstInteger) && opening.pos < opening.end && opening.end <= |tokens|::stream_kinds_len(stream) && (opening.pos as u64) <= kinds_view.length && |lookahead|::starts_fixed_array_type(kinds_view, (opening.pos as u64)) -> {
@@ -1451,7 +1486,8 @@ public machine begin_array(
         |input|::cursor_code(stream, after) == |input|::PUNCT_RIGHT_BRACKET ->
             finish_array(stream, generation, table, stack, depth, span.start as u64, base, after),
         _ -> descend(stack, depth, Frame::ArrayLiteral { byte_start: span.start as u64, value_base: base }, after)
-    }
+    };
+    outcome
 }
 
 public machine missing_bracket(
@@ -1460,12 +1496,13 @@ public machine missing_bracket(
 ) -> Step {
     let code: u8 = |input|::cursor_code(stream, cursor);
     // Leave unported continuations such as generic calls to the expression parser.
-    transition delimiter(cursor, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
+    let outcome: Step = match delimiter(cursor, code) || |tokens|::compact_is_numeric(code) || code == |tokens|::KIND_STRING_LITERAL {
         true -> Step::Stop {
                 result: ExpressionResult::Expected { code: |input|::PUNCT_RIGHT_BRACKET, site: cursor }
             },
         false -> Step::Stop { result: ExpressionResult::Incomplete }
-    }
+    };
+    outcome
 }
 
 // Both calls and arrays publish only their own suffix. Nested arrays,
@@ -1485,7 +1522,7 @@ public machine publish_values(
     let reserved: bool8 = |values|::reserve_handles(table, end -| base);
     let used: u64 = table.handle_count as u64;
     let pending: @[|rel|::PageHandle] = |dyn|::as_slice::<|rel|::PageHandle>(@stack.pending);
-    transition base <= end && end <= pending.length && reserved && used <= table.expression_handles.length && end - base <= table.expression_handles.length - used
+    let outcome: Published = match base <= end && end <= pending.length && reserved && used <= table.expression_handles.length && end - base <= table.expression_handles.length - used
             && end - base <= 4294967295u64 - used {
         false -> Published::Full,
         true -> {
@@ -1495,7 +1532,8 @@ public machine publish_values(
             table.handle_count = lists.page_used;
             Published::List { handles: handles }
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_array(
@@ -1508,10 +1546,10 @@ public machine finish_array(
     base: u64,
     closing: |input|::ParserCursor
 ) -> Step {
-    transition |input|::cursor_code(stream, closing) == |input|::PUNCT_RIGHT_BRACKET {
+    let outcome: Step = match |input|::cursor_code(stream, closing) == |input|::PUNCT_RIGHT_BRACKET {
         false -> missing_bracket(stream, closing),
         true -> {
-            transition publish_values(generation, table, stack, base) {
+            match publish_values(generation, table, stack, base) {
                 Published::Full -> Step::Stop { result: ExpressionResult::Incomplete },
                 Published::List { handles } -> {
                     let location: |rel|::SyntaxSourceSpan = list_span(
@@ -1530,7 +1568,8 @@ public machine finish_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine list_span(
@@ -1559,7 +1598,7 @@ public machine insert(
     rest: |input|::ParserCursor
 ) -> ExpressionResult {
     let handle: |rel|::PageHandle = |values|::insert(table, generation, location, node);
-    match handle.arena_index == 0u32 {
+    transition handle.arena_index == 0u32 {
         true -> ExpressionResult::Incomplete,
         false -> ExpressionResult::Parsed { handle: handle, rest: rest }
     }
@@ -1579,10 +1618,10 @@ public machine push_value_in_place(
     reaches |vm|::OsPageMemory
 {
     let index: u64 = stack.lists.pending_count;
-    transition ensure_pending_slot(stack, index) {
+    let outcome: bool8 = match ensure_pending_slot(stack, index) {
         false -> false,
         true -> {
-            transition set_pending(@mutable stack.pending, index, value) {
+            match set_pending(@mutable stack.pending, index, value) {
                 false -> false,
                 true -> {
                     stack.lists.pending_count = index + 1u64;
@@ -1590,7 +1629,8 @@ public machine push_value_in_place(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine push_value(
@@ -1599,14 +1639,15 @@ public machine push_value(
     value: |rel|::PageHandle
 ) -> bool8 {
     let index: u64 = lists.pending_count;
-    transition index < pending.length {
+    let outcome: bool8 = match index < pending.length {
         true -> {
             pending[index] = value;
             lists.pending_count = index + 1u64;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // A frame saves pending_count as value_base on entry. After validating
@@ -1635,10 +1676,11 @@ public machine after_comma(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> |input|::ParserCursor {
-    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
+    let outcome: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
-    }
+    };
+    outcome
 }
 
 public const ARROW: u8 = |tokens|::PUNCT_BASE + |punctuation|::PUNCT_ARROW;

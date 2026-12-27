@@ -11,8 +11,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,24 +23,10 @@ machine require_true(
 
 public machine test_operator_display_and_direct_path_joining()
     satisfies DisplayAndRootBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 16] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
     ];
 
     // Binary operators: Add (+), GreaterOrEqual (>=), ShiftLeft (<<), invalid (18)
@@ -75,7 +62,8 @@ public machine test_operator_display_and_direct_path_joining()
 
 public machine test_root_binding_candidate_and_operands()
     satisfies DisplayAndRootBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good_call: |rbr|::CallCandidate = |rbr|::CallCandidate {
         target_is_static: true,
         has_receiver: true,
@@ -116,7 +104,8 @@ public machine test_root_binding_candidate_and_operands()
 
 public machine test_wired_all_display_and_root_bindings_entrypoints()
     satisfies DisplayAndRootBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // operator_display.omg through facade
     require_true(|ep|::binary_operator_len(0u8) == 1u64);
     require_true(|ep|::binary_operator_len(18u8) == 0u64);

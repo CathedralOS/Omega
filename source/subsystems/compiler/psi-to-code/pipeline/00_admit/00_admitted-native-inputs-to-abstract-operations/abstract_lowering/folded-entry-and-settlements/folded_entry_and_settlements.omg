@@ -34,14 +34,15 @@ machine contains_call_site(
     site_index: u64
 ) -> bool8
     requires site_index <= call_sites.length
-    terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending {
-    transition site_index >= call_sites.length {
+    terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match site_index >= call_sites.length {
         true -> {
             false
         },
         false -> {
             let current_site: CallSiteRecord = call_sites[site_index];
-            transition current_site.machine_identifier == target_site.machine_identifier && current_site.operation_identifier == target_site.operation_identifier {
+            match current_site.machine_identifier == target_site.machine_identifier && current_site.operation_identifier == target_site.operation_identifier {
                 true -> {
                     true
                 },
@@ -50,7 +51,8 @@ machine contains_call_site(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_retained_settlements(
@@ -62,8 +64,9 @@ machine count_retained_settlements(
 ) -> u64
     requires settlement_index <= settlements.length
     requires retained_count <= settlement_index
-    terminates by (settlements.length - settlement_index) -> |nat|::Nat::Descending {
-    transition settlement_index >= settlements.length {
+    terminates by (settlements.length - settlement_index) -> |nat|::Nat::Descending
+{
+    let outcome: u64 = match settlement_index >= settlements.length {
         true -> {
             retained_count
         },
@@ -75,7 +78,7 @@ machine count_retained_settlements(
                 settlement.matched_boundary_identifier,
                 0u64
             );
-            transition demanded && boundary_executed {
+            match demanded && boundary_executed {
                 true -> {
                     count_retained_settlements(settlements, demands, executed_boundaries, settlement_index + 1u64, retained_count + 1u64)
                 },
@@ -84,7 +87,8 @@ machine count_retained_settlements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CallbackScopeResult [copy] {
@@ -103,8 +107,9 @@ machine scope_callbacks_loop(
     requires callback_index <= callbacks.length
     requires retained_callback_count <= callback_index
     requires module_fallback_lookup_count <= callback_index
-    terminates by (callbacks.length - callback_index) -> |nat|::Nat::Descending {
-    transition callback_index >= callbacks.length {
+    terminates by (callbacks.length - callback_index) -> |nat|::Nat::Descending
+{
+    let outcome: CallbackScopeResult = match callback_index >= callbacks.length {
         true -> {
             CallbackScopeResult {
                 retained_callback_count: retained_callback_count,
@@ -113,7 +118,7 @@ machine scope_callbacks_loop(
         },
         false -> {
             let callback_site: CallSiteRecord = callbacks[callback_index];
-            transition contains_call_site(plan_call_sites, callback_site, 0u64) {
+            match contains_call_site(plan_call_sites, callback_site, 0u64) {
                 true -> {
                     scope_callbacks_loop(
                         callbacks,
@@ -141,7 +146,8 @@ machine scope_callbacks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scope_prepared_provider_admission(

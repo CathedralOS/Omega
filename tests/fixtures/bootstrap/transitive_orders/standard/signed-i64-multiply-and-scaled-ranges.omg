@@ -1,7 +1,7 @@
 
 machine acc_exp(eval: i64, d: i64) -> i64
 requires d >= 0, d < 10 terminates? {
-    match eval >= 0 && eval < 100000 {
+    transition eval >= 0 && eval < 100000 {
         true -> eval * 10 + d,
         _ -> 100000
     }

@@ -57,7 +57,7 @@ public machine plan_byte_concatenation_establish(
     right_len_is_u64: bool8
 ) -> ByteConcatEstablishPlan {
     let ok: bool8 = capacity_valid && !pointer_exists && left_len_is_u64 && right_len_is_u64 && capacity <= 4294967287u64;
-    match ok {
+    transition ok {
         true -> ByteConcatEstablishPlan {
                 valid: true,
                 slot_bytes: capacity + 8u64,
@@ -80,7 +80,7 @@ public machine plan_concat_operand_pointer(
     path_is_empty: bool8,
     has_active_view: bool8
 ) -> u64 {
-    match !is_whole {
+    let outcome: u64 = match !is_whole {
         true -> CONCAT_PTR_FIELD_PAYLOAD,
         false ->
             match !path_is_empty {
@@ -91,7 +91,8 @@ public machine plan_concat_operand_pointer(
                         false -> CONCAT_PTR_DIRECT_BACKING
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_concat_operand_span_offset(
@@ -100,7 +101,7 @@ public machine plan_concat_operand_span_offset(
     geometry_offset: u64,
     field_offset: u64
 ) -> ConcatSpanOffsetPlan {
-    match !is_whole {
+    let outcome: ConcatSpanOffsetPlan = match !is_whole {
         true -> ConcatSpanOffsetPlan { valid: true, byte_offset: field_offset },
         false ->
             match is_bounded_owned {
@@ -111,7 +112,8 @@ public machine plan_concat_operand_span_offset(
                     },
                 false -> ConcatSpanOffsetPlan { valid: true, byte_offset: geometry_offset }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_subslice_create(
@@ -131,7 +133,7 @@ public machine plan_subslice_create(
         false -> spec.source_matches_kind && spec.has_view_access && spec.projected_quals_ok
     };
     let common_ok: bool8 = kind_ok && !spec.already_registered && !spec.has_scalar_result && !spec.has_quals_or_claims && spec.indices_are_u64;
-    match !common_ok {
+    let outcome: SubsliceCreatePlan = match !common_ok {
         true -> invalid,
         false -> {
             let reuses_parent: bool8 = spec.source_path_is_empty && spec.has_parent_view;
@@ -174,5 +176,6 @@ public machine plan_subslice_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -15,7 +15,8 @@ machine row_index(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         type_id == 0 || index >= rows.length -> rows.length,
         rows[index].header.type_id == type_id -> index,
@@ -36,11 +37,12 @@ machine shared_element(
     type_id: u64
 ) -> u64 {
     let view: u64 = row_index(rows, type_id, 0);
-    transition {
+    let outcome: u64 = match {
         view >= rows.length -> 0,
         rows[view].header.shape.shape_tag != |types|::TAG_ELEMENT_VIEW || !shared(rows[view].target_access) || rows[view].header.owns_linear_claim -> 0,
         _ -> rows[view].target_type
-    }
+    };
+    outcome
 }
 
 machine readable_bytes(
@@ -49,11 +51,11 @@ machine readable_bytes(
     type_id: u64
 ) -> bool8 {
     let element: u64 = row_index(rows, type_id, 0);
-    transition {
+    let outcome: bool8 = match {
         element >= rows.length -> false,
         _ -> {
             let row: |catalog|::StructuralRow = rows[element];
-            transition {
+            match {
                 row.header.shape.shape_tag != |types|::TAG_BYTE_SEQUENCE || row.header.owns_linear_claim -> false,
                 !row.header.no_code_affine_cleanup || !row.header.descriptor_cleanup -> false,
                 _ -> {
@@ -63,7 +65,8 @@ machine readable_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check span contiguity and bounds before growing any VM buffer so a rejected
@@ -75,7 +78,8 @@ machine validate_spans(
     index: u64
 ) -> bool8
     requires index <= spans.length
-    terminates by spans.length - index {
+    terminates by spans.length - index
+{
     transition {
         index == spans.length -> used == end,
         used > end -> false,
@@ -96,8 +100,9 @@ machine descriptors(
     index: u64
 ) -> bool8
     requires index <= spans.length
-    terminates by spans.length - index {
-    transition {
+    terminates by spans.length - index
+{
+    let outcome: bool8 = match {
         index == spans.length -> used == end,
         index >= cells.length || used > end || start > 18446744073709551615u64 || end > 18446744073709551615u64 - start -> false,
         spans[index].offset != used || spans[index].length > end - used -> false,
@@ -118,7 +123,8 @@ machine descriptors(
             cells[index] = |st|::ByteFieldCell { root_id: sequence.root_id, path: path, binding: bytes };
             descriptors(cells, sequence, spans, start, end, used + length, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 public machine stage_byte_sequence_field(
@@ -131,23 +137,25 @@ public machine stage_byte_sequence_field(
     spans: @[|views|::FieldSpan],
     backing: @[u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let position: u64 = argument_index as u64;
     let index: u64 = |st|::staged_field_index(vm, zeroed, position, |st|::empty_path(), field_id);
     let tmp_places: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     let meta: @[|st|::FieldMeta] = |st|::opt_as_slice::<|st|::FieldMeta>(@vm.field_meta);
-    transition {
+    let outcome: bool8 = match {
         index >= vm.field_map_count || index >= meta.length || position >= tmp_places.length -> false,
         _ -> {
             let root: u64 = tmp_places[position].root_id;
             let field: |st|::PathKey = |st|::path_append(|st|::empty_path(), |st|::SEG_KIND_FIELD, meta[index].identity as u64);
             let element: u64 = shared_element(rows, meta[index].target_type);
-            transition {
+            match {
                 root == 0 || |st|::byte_field_get(vm, root, field).found || !readable_bytes(semantic, rows, element) -> false,
                 _ -> stage_byte_sequence(vm, element, root, field, spans, backing)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The CLI parameter is itself the list. A Build receiver instead reserves
@@ -160,12 +168,13 @@ machine stage_byte_sequence(
     spans: @[|views|::FieldSpan],
     backing: @[u8]
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let count: u64 = vm.byte_field_count;
     let start: u64 = vm.byte_arena_used;
     let last_root: u64 = vm.next_root_id;
     let max_u64: u64 = 18446744073709551615u64;
-    transition {
+    let outcome: bool8 = match {
         element == 0 || count >= max_u64 - 1u64 -> false,
         backing.length > max_u64 - start -> false,
         last_root == max_u64 -> false,
@@ -183,12 +192,12 @@ machine stage_byte_sequence(
                 cap: spans.length,
                 ..
             };
-            transition spans.length <= max_u64 - first && validate_spans(spans, backing.length, 0u64, 0u64) {
+            match spans.length <= max_u64 - first && validate_spans(spans, backing.length, 0u64, 0u64) {
                 false -> false,
                 true -> {
                     let needed_views: u64 = first + spans.length;
                     let needed_arena: u64 = start + backing.length;
-                    transition |dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |dyn|::ensure_len_zeroed_in_place::<u8>(
+                    match |dyn|::ensure_len_zeroed_in_place::<|st|::ByteFieldCell>(@mutable vm.byte_fields, needed_views) && |dyn|::ensure_len_zeroed_in_place::<u8>(
                             @mutable vm.byte_arena,
                             needed_arena
                         ) && (root != 0u64 || |st|::ensure_tmp_place_slots(vm, 1u64)) {
@@ -196,14 +205,14 @@ machine stage_byte_sequence(
                         true -> {
                             let views_mut: @mutable [|st|::ByteFieldCell] = |dyn|::as_mut_slice::<|st|::ByteFieldCell>(@mutable vm.byte_fields);
                             let arena_mut: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-                            transition first <= views_mut.length && needed_views <= views_mut.length && start <= arena_mut.length && backing.length <= arena_mut.length - start
+                            match first <= views_mut.length && needed_views <= views_mut.length && start <= arena_mut.length && backing.length <= arena_mut.length - start
                                     && descriptors(@mutable views_mut[first..], sequence, spans, start, backing.length, 0, 0) {
                                 false -> false,
                                 true -> {
                                     |st|::copy_slice_to_out(backing, arena_mut, start, 0u64);
                                     match root == 0u64 {
                                         true -> {
-                                            transition |st|::set_tmp_place_plain(vm, 0u64, sequence) {
+                                            match |st|::set_tmp_place_plain(vm, 0u64, sequence) {
                                                 false -> false,
                                                 true -> {
                                                     vm.byte_arena_used = needed_arena;
@@ -214,7 +223,7 @@ machine stage_byte_sequence(
                                             }
                                         },
                                         false -> {
-                                            transition count < views_mut.length {
+                                            match count < views_mut.length {
                                                 false -> false,
                                                 true -> {
                                                     views_mut[count] = |st|::ByteFieldCell { root_id: root, path: field, binding: sequence };
@@ -233,5 +242,6 @@ machine stage_byte_sequence(
                 }
             }
         }
-    }
+    };
+    outcome
 }

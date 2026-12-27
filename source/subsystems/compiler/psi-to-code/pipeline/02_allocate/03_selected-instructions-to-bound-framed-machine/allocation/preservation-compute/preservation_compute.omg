@@ -114,9 +114,10 @@ machine sift_down_u16(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -131,7 +132,7 @@ machine sift_down_u16(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
+            match heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
                 false -> {},
                 true -> {
                     let saved_root: u16 = values[root_index];
@@ -141,7 +142,7 @@ machine sift_down_u16(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u16_heap(
@@ -150,7 +151,8 @@ machine build_u16_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -158,7 +160,7 @@ machine build_u16_heap(
             sift_down_u16(values, root_index, value_count);
             build_u16_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u16_heap(
@@ -166,7 +168,8 @@ machine drain_u16_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -177,21 +180,22 @@ machine drain_u16_heap(
             sift_down_u16(values, 0u64, last_index);
             drain_u16_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u16_heapsort(
     values: @mutable [u16],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u16_heap(values, value_count / 2u64, value_count);
             drain_u16_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine dedup_u16_loop(
@@ -202,8 +206,9 @@ machine dedup_u16_loop(
 ) -> u64
     requires byte_length <= buffer.length && read_idx <= byte_length && write_idx <= read_idx
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    transition (read_idx < byte_length) {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match (read_idx < byte_length) {
         false -> write_idx,
         true -> {
             let value: u16 = buffer[read_idx];
@@ -219,7 +224,8 @@ machine dedup_u16_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_filter_loop(
@@ -231,8 +237,9 @@ machine build_filter_loop(
     high_len: u64
 ) -> CalleeSavedFilter
     requires byte_length <= callee_saved.length && index <= byte_length && high_len <= high_out.length
-    terminates by byte_length - index {
-    transition (index < byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: CalleeSavedFilter = match (index < byte_length) {
         false -> {
             match high_len > 1u64 {
                 true -> {
@@ -258,7 +265,8 @@ machine build_filter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_callee_saved_filter(
@@ -266,7 +274,8 @@ public machine build_callee_saved_filter(
     byte_length: u64,
     high_out: @mutable [u16]
 ) -> CalleeSavedFilter
-    requires byte_length <= callee_saved.length {
+    requires byte_length <= callee_saved.length
+{
     build_filter_loop(callee_saved, byte_length, 0u64, 0u64, high_out, 0u64)
 }
 
@@ -277,8 +286,9 @@ machine binary_search_u16_span(
     span: u64
 ) -> bool8
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -300,7 +310,8 @@ machine binary_search_u16_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_callee_saved(
@@ -308,7 +319,7 @@ public machine is_callee_saved(
     high_units: @[u16],
     unit: u16
 ) -> bool8 {
-    match filter.overflow {
+    let outcome: bool8 = match filter.overflow {
         true -> true,
         false ->
             match unit < 64u16 {
@@ -320,7 +331,8 @@ public machine is_callee_saved(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_homes(
@@ -329,9 +341,10 @@ machine sift_down_homes(
     heap_count: u64
 )
     requires heap_count <= homes.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -346,7 +359,7 @@ machine sift_down_homes(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && homes[root_index].virtual_register < homes[best_child].virtual_register {
+            match heap_count - best_child < heap_count - root_index && homes[root_index].virtual_register < homes[best_child].virtual_register {
                 false -> {},
                 true -> {
                     let saved_root: HomeRow = homes[root_index];
@@ -356,7 +369,7 @@ machine sift_down_homes(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_homes_heap(
@@ -365,7 +378,8 @@ machine build_homes_heap(
     home_count: u64
 )
     requires home_count <= homes.length && remaining_roots <= home_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -373,7 +387,7 @@ machine build_homes_heap(
             sift_down_homes(homes, root_index, home_count);
             build_homes_heap(homes, root_index, home_count)
         }
-    }
+    };
 }
 
 machine drain_homes_heap(
@@ -381,7 +395,8 @@ machine drain_homes_heap(
     heap_count: u64
 )
     requires heap_count <= homes.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -392,21 +407,22 @@ machine drain_homes_heap(
             sift_down_homes(homes, 0u64, last_index);
             drain_homes_heap(homes, last_index)
         }
-    }
+    };
 }
 
 machine sort_homes_heapsort(
     homes: @mutable [HomeRow],
     home_count: u64
 )
-    requires home_count <= homes.length {
+    requires home_count <= homes.length
+{
     match home_count <= 1u64 {
         true -> {},
         false -> {
             build_homes_heap(homes, home_count / 2u64, home_count);
             drain_homes_heap(homes, home_count)
         }
-    }
+    };
 }
 
 machine copy_homes_loop(
@@ -417,14 +433,15 @@ machine copy_homes_loop(
     destination: @mutable [HomeRow]
 )
     requires start <= source.length && count <= source.length - start && count <= destination.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    match (index < count) {
         false -> {},
         true -> {
             destination[index] = source[start + index];
             copy_homes_loop(source, start, count, index + 1u64, destination)
         }
-    }
+    };
 }
 
 machine has_dup_home_loop(
@@ -433,8 +450,9 @@ machine has_dup_home_loop(
     index: u64
 ) -> bool8
     requires byte_length <= homes.length && index <= byte_length
-    terminates by byte_length - index {
-    transition (byte_length > 1u64 && index < byte_length - 1u64) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (byte_length > 1u64 && index < byte_length - 1u64) {
         false -> false,
         true -> {
             match homes[index].virtual_register == homes[index + 1u64].virtual_register {
@@ -442,7 +460,8 @@ machine has_dup_home_loop(
                 false -> has_dup_home_loop(homes, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_home_span(
@@ -452,8 +471,9 @@ machine find_home_span(
     span: u64
 ) -> u64
     requires lo <= homes.length && span <= homes.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> homes.length,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -475,7 +495,8 @@ machine find_home_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_home_index(
@@ -483,9 +504,10 @@ machine lookup_home_index(
     home_count: u64,
     vreg: u32
 ) -> u64
-    requires home_count <= homes.length {
+    requires home_count <= homes.length
+{
     let direct: u64 = vreg as u64;
-    match direct < home_count && homes[direct].virtual_register == vreg {
+    transition direct < home_count && homes[direct].virtual_register == vreg {
         true -> direct,
         false -> find_home_span(homes, vreg, 0u64, home_count)
     }
@@ -497,8 +519,9 @@ machine find_view_loop(
     index: u64
 ) -> u64
     requires index <= views.length
-    terminates by views.length - index {
-    transition (index < views.length) {
+    terminates by views.length - index
+{
+    let outcome: u64 = match (index < views.length) {
         false -> views.length,
         true -> {
             match views[index].view_id == view_id {
@@ -506,7 +529,8 @@ machine find_view_loop(
                 false -> find_view_loop(views, view_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_view_index(
@@ -514,7 +538,7 @@ machine lookup_view_index(
     view_id: u16
 ) -> u64 {
     let direct: u64 = view_id as u64;
-    match direct < views.length && views[direct].view_id == view_id {
+    transition direct < views.length && views[direct].view_id == view_id {
         true -> direct,
         false -> find_view_loop(views, view_id, 0u64)
     }
@@ -525,15 +549,17 @@ machine views_are_identity_loop(
     index: u64
 ) -> bool8
     requires index <= views.length
-    terminates by views.length - index {
-    transition (index < views.length) {
+    terminates by views.length - index
+{
+    let outcome: bool8 = match (index < views.length) {
         false -> true,
         true ->
             match (views[index].view_id as u64) == index {
                 true -> views_are_identity_loop(views, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine views_have_unique_ids_loop(
@@ -541,15 +567,17 @@ machine views_have_unique_ids_loop(
     index: u64
 ) -> bool8
     requires index <= views.length
-    terminates by views.length - index {
-    transition (index < views.length) {
+    terminates by views.length - index
+{
+    let outcome: bool8 = match (index < views.length) {
         false -> true,
         true ->
             match find_view_loop(views, views[index].view_id, index + 1u64) == views.length {
                 true -> views_have_unique_ids_loop(views, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine unit_recorded_loop(
@@ -559,8 +587,9 @@ machine unit_recorded_loop(
     index: u64
 ) -> bool8
     requires count <= units.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count) {
         false -> false,
         true -> {
             match units[index] == target {
@@ -568,7 +597,8 @@ machine unit_recorded_loop(
                 false -> unit_recorded_loop(units, count, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ScanCounts [copy] {
@@ -594,9 +624,10 @@ machine step_scan_unit_write(
     fn_units_out: @mutable [u16]
 ) -> ScanCounts
     requires counts.write_count < 1000000000000u64 && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length) {
+    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length)
+{
     let next_writes: u64 = counts.write_count + 1u64;
-    match {
+    let outcome: ScanCounts = match {
         !is_callee_saved(filter, high_units, unit_value) ->
             ScanCounts {
                 status: PRES_OK,
@@ -649,7 +680,8 @@ machine step_scan_unit_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_unit_slice_loop(
@@ -670,8 +702,9 @@ machine scan_unit_slice_loop(
     fn_units_out: @mutable [u16]
 ) -> ScanCounts
     requires write_end <= writes.length && write_index <= write_end && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    terminates by write_end - write_index {
-    match {
+    terminates by write_end - write_index
+{
+    let outcome: ScanCounts = match {
         write_index >= write_end -> counts,
         counts.write_count >= 1000000000000u64 ->
             ScanCounts {
@@ -718,7 +751,8 @@ machine scan_unit_slice_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public data InstCounts [copy] {
@@ -736,7 +770,8 @@ machine inst_counts_with_status(
     witness_count: u64,
     fn_unit_count: u64
 ) -> InstCounts
-    ensures result.status == status && result.witness_count == witness_count && result.fn_unit_count == fn_unit_count {
+    ensures result.status == status && result.witness_count == witness_count && result.fn_unit_count == fn_unit_count
+{
     InstCounts {
         status: status,
         operand_count: operand_count,
@@ -760,9 +795,10 @@ machine step_scan_operand_view(
     fn_units_out: @mutable [u16]
 ) -> InstCounts
     requires counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length) {
+    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length)
+{
     let view_pos: u64 = lookup_view_index(views, home.view_id);
-    match view_pos < views.length {
+    let outcome: InstCounts = match view_pos < views.length {
         false -> inst_counts_with_status(PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW, next_ops, counts.write_count, counts.witness_count, counts.fn_unit_count),
         true -> {
             let view: PhysicalViewRow = views[view_pos];
@@ -807,7 +843,8 @@ machine step_scan_operand_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_scan_operand(
@@ -825,8 +862,9 @@ machine step_scan_operand(
     fn_units_out: @mutable [u16]
 ) -> InstCounts
     requires home_count <= sorted_homes.length && counts.witness_count <= witness_out.length && counts.fn_unit_count <= fn_units_out.length
-    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length) {
-    match {
+    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length)
+{
+    let outcome: InstCounts = match {
         operation.access != ACCESS_USE && operation.access != ACCESS_DEF && operation.access != ACCESS_USE_DEF ->
             inst_counts_with_status(PRES_ERR_UNKNOWN_OR_INCOMPATIBLE_VIEW, next_ops, counts.write_count, counts.witness_count, counts.fn_unit_count),
         operation.access == ACCESS_USE -> inst_counts_with_status(PRES_OK, next_ops, counts.write_count, counts.witness_count, counts.fn_unit_count),
@@ -864,7 +902,8 @@ machine step_scan_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_operands_loop(
@@ -887,8 +926,9 @@ machine scan_operands_loop(
         && home_count <= sorted_homes.length
         && counts.witness_count <= witness_out.length
         && counts.fn_unit_count <= fn_units_out.length
-    terminates by op_end - op_idx {
-    match {
+    terminates by op_end - op_idx
+{
+    let outcome: InstCounts = match {
         op_idx >= op_end -> counts,
         counts.operand_count >= 1000000000000u64 ->
             inst_counts_with_status(PRES_ERR_WORK_OVERFLOW, counts.operand_count, counts.write_count, counts.witness_count, counts.fn_unit_count),
@@ -927,7 +967,8 @@ machine scan_operands_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FnScanState [copy] {
@@ -947,7 +988,8 @@ machine fn_scan_state(
     witness_count: u64,
     fn_unit_count: u64
 ) -> FnScanState
-    ensures result.status == status && result.witness_count == witness_count && result.fn_unit_count == fn_unit_count {
+    ensures result.status == status && result.witness_count == witness_count && result.fn_unit_count == fn_unit_count
+{
     FnScanState {
         status: status,
         instruction_count: instruction_count,
@@ -975,8 +1017,9 @@ machine scan_optional_unit_slice(
     requires slice_start <= slice_end
         && slice_end <= units.length
         && initial.witness_count <= witness_out.length
-        && initial.fn_unit_count <= fn_units_out.length {
-    match slice_start == slice_end {
+        && initial.fn_unit_count <= fn_units_out.length
+{
+    transition slice_start == slice_end {
         true -> initial,
         false ->
             scan_unit_slice_loop(
@@ -1016,10 +1059,11 @@ machine step_scan_instruction(
     fn_units_out: @mutable [u16]
 ) -> FnScanState
     requires home_count <= sorted_homes.length && state.witness_count <= witness_out.length && state.fn_unit_count <= fn_units_out.length
-    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length) {
+    ensures result.status != PRES_OK || (result.witness_count <= witness_out.length && result.fn_unit_count <= fn_units_out.length)
+{
     let ranges_ok: bool8 = inst.operand_start <= inst.operand_end && inst.operand_end <= operands.length && inst.implicit_def_start <= inst.implicit_def_end
         && inst.implicit_def_end <= implicit_units.length && inst.clobber_start <= inst.clobber_end && inst.clobber_end <= implicit_units.length;
-    match ranges_ok {
+    let outcome: FnScanState = match ranges_ok {
         false -> fn_scan_state(PRES_ERR_CAPACITY_EXCEEDED, next_insts, state.operand_count, state.write_count, state.witness_count, state.fn_unit_count),
         true -> {
             let op_counts: InstCounts = match inst.operand_start == inst.operand_end {
@@ -1123,7 +1167,8 @@ machine step_scan_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_instructions_loop(
@@ -1148,8 +1193,9 @@ machine scan_instructions_loop(
         && home_count <= sorted_homes.length
         && state.witness_count <= witness_out.length
         && state.fn_unit_count <= fn_units_out.length
-    terminates by inst_end - inst_idx {
-    match {
+    terminates by inst_end - inst_idx
+{
+    let outcome: FnScanState = match {
         inst_idx >= inst_end -> state,
         state.instruction_count >= 1000000000000u64 ->
             fn_scan_state(PRES_ERR_WORK_OVERFLOW, state.instruction_count, state.operand_count, state.write_count, state.witness_count, state.fn_unit_count),
@@ -1192,7 +1238,8 @@ machine scan_instructions_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_work_usage(
@@ -1247,7 +1294,7 @@ machine finish_preservation_totals(
     let extent_ok: bool8 = fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
         && write_total <= 1000000000000u64;
     let commits_ok: bool8 = fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64;
-    match extent_ok && commits_ok {
+    let outcome: PreservationResult = match extent_ok && commits_ok {
         false -> preservation_error_result(PRES_ERR_WORK_OVERFLOW, fn_count, block_total, inst_total, op_total, write_total, witness_total, modified_unit_total),
         true -> {
             let safe_extent: u64 = fn_count + block_total + inst_total + op_total + write_total;
@@ -1271,7 +1318,8 @@ machine finish_preservation_totals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data FunctionWalkStep [copy] {
@@ -1293,7 +1341,8 @@ machine function_walk_step(
     witness_total: u64,
     modified_unit_total: u64
 ) -> FunctionWalkStep
-    ensures result.status == status && result.witness_total == witness_total {
+    ensures result.status == status && result.witness_total == witness_total
+{
     FunctionWalkStep {
         status: status,
         block_total: block_total,
@@ -1327,8 +1376,9 @@ machine step_walk_function(
     fn_units_scratch: @mutable [u16]
 ) -> FunctionWalkStep
     requires witness_total <= witness_out.length
-    ensures result.status != PRES_OK || result.witness_total <= witness_out.length {
-    match {
+    ensures result.status != PRES_OK || result.witness_total <= witness_out.length
+{
+    let outcome: FunctionWalkStep = match {
         function.machine_id != function.home_machine_id ->
             function_walk_step(PRES_ERR_HOME_ROSTER_MISMATCH, block_total, inst_total, op_total, write_total, witness_total, modified_unit_total),
         !(function.home_start <= function.home_end && function.home_end <= homes.length) ->
@@ -1424,7 +1474,8 @@ machine step_walk_function(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_functions_loop(
@@ -1450,8 +1501,9 @@ machine walk_functions_loop(
     fn_units_scratch: @mutable [u16]
 ) -> PreservationResult
     requires fn_count <= functions.length && fn_idx <= fn_count && witness_total <= witness_out.length
-    terminates by fn_count - fn_idx {
-    transition (fn_idx < fn_count) {
+    terminates by fn_count - fn_idx
+{
+    let outcome: PreservationResult = match (fn_idx < fn_count) {
         false -> finish_preservation_totals(fn_count, block_total, inst_total, op_total, write_total, witness_total, modified_unit_total),
         true -> {
             let step: FunctionWalkStep = step_walk_function(
@@ -1512,7 +1564,8 @@ machine walk_functions_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_callee_saved_requirements(
@@ -1535,8 +1588,9 @@ public machine derive_callee_saved_requirements(
     witness_out: @mutable [WitnessRow],
     fn_units_scratch: @mutable [u16]
 ) -> PreservationResult
-    requires selected_fn_count <= functions.length && callee_saved_count <= callee_saved_units.length {
-    match {
+    requires selected_fn_count <= functions.length && callee_saved_count <= callee_saved_units.length
+{
+    let selected_outcome: PreservationResult = match {
         policy != POLICY_ALLOCATED_WRITES_INTERSECT_ABI_V1 -> preservation_zero_error(PRES_ERR_UNSUPPORTED_POLICY),
         !roots_match -> preservation_zero_error(PRES_ERR_ROOT_MISMATCH),
         selected_fn_count != home_fn_count -> preservation_zero_error(PRES_ERR_FUNCTION_ROSTER_MISMATCH),
@@ -1586,7 +1640,8 @@ public machine derive_callee_saved_requirements(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine u16_span_sorted_loop(
@@ -1595,15 +1650,17 @@ machine u16_span_sorted_loop(
     index: u64
 ) -> bool8
     requires end <= values.length && index >= 1u64 && index <= end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> true,
         true ->
             match values[index - 1u64] <= values[index] {
                 true -> u16_span_sorted_loop(values, end, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine u16_span_sorted(
@@ -1611,8 +1668,9 @@ machine u16_span_sorted(
     start: u64,
     end: u64
 ) -> bool8
-    requires start <= end && end <= values.length {
-    match end - start <= 1u64 {
+    requires start <= end && end <= values.length
+{
+    transition end - start <= 1u64 {
         true -> true,
         false -> u16_span_sorted_loop(values, end, start + 1u64)
     }
@@ -1632,14 +1690,16 @@ public machine sorted_units_overlap_csr(
         && left_end <= write_units.length
         && right_start <= right_end
         && right_end <= write_units.length
-        && write_units.length <= 1048576u64 {
-    match !u16_span_sorted(write_units, left_start, left_end) || !u16_span_sorted(write_units, right_start, right_end) {
+        && write_units.length <= 1048576u64
+{
+    let outcome: bool8 = match !u16_span_sorted(write_units, left_start, left_end) || !u16_span_sorted(write_units, right_start, right_end) {
         true -> true,
         false -> {
             let total_steps: u64 = (left_end - left_start) + (right_end - right_start);
             scan_overlap(write_units, left_start, left_end, right_start, right_end, total_steps)
         }
-    }
+    };
+    outcome
 
     machine scan_overlap(
         write_units: @[u16],
@@ -1654,8 +1714,9 @@ public machine sorted_units_overlap_csr(
             && right_index <= right_end
             && right_end <= write_units.length
             && write_units.length <= 1048576u64
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && left_index < left_end && right_index < right_end {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match remaining_steps > 0u64 && left_index < left_end && right_index < right_end {
             false -> false,
             true -> {
                 let left_unit: u16 = write_units[left_index];
@@ -1669,7 +1730,8 @@ public machine sorted_units_overlap_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1683,7 +1745,8 @@ public machine mark_used_preserved_views_csr(
     preserved_views: @[u64],
     used_out: @mutable [bool8]
 )
-    requires write_units.length <= 1048576u64 {
+    requires write_units.length <= 1048576u64
+{
     match selected_view < write_unit_offsets.length && write_unit_offsets.length > 0u64 && selected_view < write_unit_offsets.length - 1u64 {
         false -> {},
         true -> {
@@ -1711,8 +1774,9 @@ public machine mark_used_preserved_views_csr(
             && selected_end <= write_units.length
             && write_units.length <= 1048576u64
             && preserved_cursor <= preserved_views.length
-        terminates by preserved_views.length - preserved_cursor {
-        transition preserved_cursor < preserved_views.length {
+        terminates by preserved_views.length - preserved_cursor
+    {
+        match preserved_cursor < preserved_views.length {
             false -> {},
             true -> {
                 let other_view: u64 = preserved_views[preserved_cursor];
@@ -1742,6 +1806,6 @@ public machine mark_used_preserved_views_csr(
                 };
                 mark_preserved_loop(write_unit_offsets, write_units, preserved_views, selected_start, selected_end, preserved_cursor + 1u64, used_out)
             }
-        }
+        };
     }
 }

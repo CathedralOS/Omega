@@ -101,7 +101,7 @@ public machine view_subslice_guarded(
             ))),
         false -> compatible(input, storage, descriptor, mutable_view)
     };
-    transition {
+    let outcome: u64 = match {
         operation == 0 || operation >= input.ops.length || item == 0 || item >= input.struct_ops.length -> 0,
         source == 0 || source > input.structural_place_count || source > input.structural_places.length -> 0,
         !shape_ok || !source_type(input, source, storage, descriptor, mutable_view) -> 0,
@@ -109,7 +109,7 @@ public machine view_subslice_guarded(
             let previous: |scalar|::ScalarOperation = input.ops[operation - 1];
             let measure: |publish|::PublishedStructOp = input.struct_ops[item - 1];
             let first: u64 = measure.first_a as u64;
-            transition {
+            match {
                 previous.kind != |publish|::OP_STRUCTURAL_DISPATCH || previous.constant != item - 1 || previous.id == 0 || previous.id >= producer -> 0,
                 previous.result.id != length || !|scalar|::same_type(previous.result.scalar_type, |scalar|::unsigned_type(64)) -> 0,
                 measure.op_tag != expected_measure || measure.result_kind != |blocks|::TAG_OP_RESULT_SCALAR -> 0,
@@ -119,7 +119,7 @@ public machine view_subslice_guarded(
                 _ -> {
                     let count: u64 = input.evidence_seal_count;
                     let used: u64 = input.evidence_payload_len;
-                    transition push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, guarded) {
+                    match push_range_guarded(input, machine_id, obligation, start, end, length, offset, limit, extent, guarded) {
                         false -> 0,
                         true -> {
                             let id: u64 = |publish|::push_structural_home(
@@ -149,7 +149,8 @@ public machine view_subslice_guarded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A formal stores the slice type. A temporary produced by a previous
@@ -165,18 +166,19 @@ machine source_type(
         true -> |access|::ACCESS_MUTABLE_BORROW,
         false -> |access|::ACCESS_SHARED_BORROW
     };
-    transition source > 0 && source <= input.structural_place_count && source <= input.structural_places.length {
+    let outcome: bool8 = match source > 0 && source <= input.structural_place_count && source <= input.structural_places.length {
         false -> false,
         true -> {
             let row: |publish|::PublishedStructuralPlace = input.structural_places[source - 1];
-            transition {
+            match {
                 row.place_id != source -> false,
                 row.kind.tag == |places|::PLACE_OPERATION_RESULT -> row.kind.id_b == descriptor,
                 row.kind.tag != |places|::PLACE_PARAMETER || input.structural_param_count > input.structural_params.length -> false,
                 _ -> parameter(@input.structural_params[..input.structural_param_count], source, storage, expected_access, 0)
             }
         }
-    }
+    };
+    outcome
 
     machine parameter(
         rows: @[|publish|::PublishedStructuralParam],
@@ -202,14 +204,15 @@ machine compatible_byte(
     expected_access: u8,
     expected_multiplicity: u8
 ) -> bool8 {
-    transition storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
+    let outcome: bool8 = match storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length {
         true -> false,
         false -> {
             let view: |publish|::PublishedStructuralTypeSpec = input.structural_types[storage - 1];
             view.id == storage && view.shape_tag == |types|::TAG_BYTE_SEQUENCE && view.has_target_access == (expected_access != 0) && view.target_access == expected_access
                 && view.multiplicity == expected_multiplicity && !view.owns_linear_claim
         }
-    }
+    };
+    outcome
 }
 
 machine compatible(
@@ -226,7 +229,7 @@ machine compatible(
         true -> |access|::MULTIPLICITY_AFFINE,
         false -> |access|::MULTIPLICITY_UNRESTRICTED
     };
-    transition {
+    let outcome: bool8 = match {
         storage == 0 || storage > input.structural_type_count || storage > input.structural_types.length -> false,
         descriptor == 0 || descriptor > input.structural_type_count || descriptor > input.structural_types.length -> false,
         _ -> {
@@ -237,7 +240,8 @@ machine compatible(
                 && view.multiplicity == expected_mult && !view.owns_linear_claim && view.target_type > 0 && view.target_type < storage && view.target_type < descriptor
                 && view.target_type == base.target_type
         }
-    }
+    };
+    outcome
 }
 
 public machine push_suffix(
@@ -265,7 +269,7 @@ public machine push_suffix_guarded(
     let upper: |integer|::Witness = |integer|::checked_endpoint(offset, true, 0, 18446744073709551615i128);
     let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
     let interval_ok: bool8 = upper.known && lower.known && !lower.constant && upper.endpoint <= lower.endpoint;
-    transition {
+    let outcome: bool8 = match {
         machine_id == 0 || obligation == 0 || start == 0 || length == 0 || start == length -> false,
         !interval_ok && !guarded -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
@@ -280,12 +284,13 @@ public machine push_suffix_guarded(
                 false -> encode_guarded_suffix(@mutable payload, input.evidence_seal_count + 1)
             };
             let used: u64 = payload.cursor.next_pos;
-            transition payload.cursor.ok && used <= payload.bytes.length {
+            match payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine push_range(
@@ -314,7 +319,7 @@ public machine push_range_guarded(
     extent: |integer|::OperandFact,
     guarded: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         end == length -> push_suffix_guarded(input, machine_id, obligation, start, length, offset, extent, guarded),
         machine_id == 0 || obligation == 0 || start == 0 || end == 0 || length == 0 || start == length -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
@@ -322,7 +327,7 @@ public machine push_range_guarded(
             let end_upper: |integer|::Witness = |integer|::checked_endpoint(limit, true, 0, 18446744073709551615i128);
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
             let interval_ok: bool8 = end_upper.known && len_lower.known && !len_lower.constant && end_upper.endpoint <= len_lower.endpoint;
-            transition !interval_ok && !guarded {
+            match !interval_ok && !guarded {
                 true -> false,
                 false -> {
                     mutable payload: |integer|::Payload;
@@ -335,7 +340,7 @@ public machine push_range_guarded(
                         false -> encode_guarded_empty_range(@mutable payload, input.evidence_seal_count + 1)
                     };
                     let used: u64 = payload.cursor.next_pos;
-                    transition payload.cursor.ok && used <= payload.bytes.length {
+                    match payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                         false -> false
                     }
@@ -349,7 +354,7 @@ public machine push_range_guarded(
             let len_lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
             let interval_ok: bool8 = start_upper.known && end_lower.known && end_upper.known && len_lower.known && !len_lower.constant && end_lower.constant == end_upper.constant
                 && start_upper.endpoint <= end_lower.endpoint && end_upper.endpoint <= len_lower.endpoint;
-            transition !interval_ok && !guarded {
+            match !interval_ok && !guarded {
                 true -> false,
                 false -> {
                     mutable payload: |integer|::Payload;
@@ -362,14 +367,15 @@ public machine push_range_guarded(
                         false -> encode_guarded_range(@mutable payload, input.evidence_seal_count + 1, start, end, length)
                     };
                     let used: u64 = payload.cursor.next_pos;
-                    transition payload.cursor.ok && used <= payload.bytes.length {
+                    match payload.cursor.ok && used <= payload.bytes.length {
                         true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_guarded_suffix(

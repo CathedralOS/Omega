@@ -53,7 +53,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         _ -> right
     }
@@ -107,27 +107,29 @@ public machine budget_charge_context(
     right: @mutable Budget,
     amount: u64
 ) -> u8 {
-    match amount <= U64_MAX - right.context && right.context + amount <= right.limits.maximum_context_bytes {
+    let outcome: u8 = match amount <= U64_MAX - right.context && right.context + amount <= right.limits.maximum_context_bytes {
         true -> {
             right.context = right.context + amount;
             CMP_OK
         },
         _ -> CMP_ERR_LIMIT_CONTEXT
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_package_slots(
     right: @mutable Budget,
     count: u64
 ) -> u8 {
-    match count > right.limits.maximum_packages {
+    let outcome: u8 = match count > right.limits.maximum_packages {
         true -> CMP_ERR_LIMIT_PACKAGES,
         _ ->
             match count <= U64_MAX / PACKAGE_CHANGE_SLOT_BYTES {
                 false -> CMP_ERR_ALLOC_OVERFLOW,
                 _ -> budget_charge_context(right, count * PACKAGE_CHANGE_SLOT_BYTES)
             }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_projected(
@@ -136,7 +138,7 @@ public machine budget_charge_projected(
     owned_bytes: u64,
     sequence_elements: u64
 ) -> u8 {
-    match rows <= U64_MAX - right.rows && right.rows + rows <= right.limits.maximum_rows {
+    let outcome: u8 = match rows <= U64_MAX - right.rows && right.rows + rows <= right.limits.maximum_rows {
         false -> CMP_ERR_LIMIT_ROWS,
         _ ->
             match owned_bytes <= U64_MAX - right.owned && right.owned + owned_bytes <= right.limits.maximum_projection_owned_bytes {
@@ -152,7 +154,8 @@ public machine budget_charge_projected(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_changed(
@@ -160,7 +163,7 @@ public machine budget_charge_changed(
     rows: u64,
     bytes: u64
 ) -> u8 {
-    match rows <= U64_MAX - right.changed_rows && right.changed_rows + rows <= right.limits.maximum_changed_rows {
+    let outcome: u8 = match rows <= U64_MAX - right.changed_rows && right.changed_rows + rows <= right.limits.maximum_changed_rows {
         false -> CMP_ERR_LIMIT_CHANGED_ROWS,
         _ ->
             match rows <= U64_MAX / ROW_CHANGE_SLOT_BYTES {
@@ -183,18 +186,20 @@ public machine budget_charge_changed(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine budget_charge_source_replacements(
     right: @mutable Budget,
     count: u64
 ) -> u8 {
-    match count <= U64_MAX - right.changed_rows && right.changed_rows + count <= right.limits.maximum_changed_rows {
+    let outcome: u8 = match count <= U64_MAX - right.changed_rows && right.changed_rows + count <= right.limits.maximum_changed_rows {
         true -> {
             right.changed_rows = right.changed_rows + count;
             CMP_OK
         },
         _ -> CMP_ERR_LIMIT_CHANGED_ROWS
-    }
+    };
+    outcome
 }

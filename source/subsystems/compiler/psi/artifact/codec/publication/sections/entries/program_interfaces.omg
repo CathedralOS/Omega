@@ -100,7 +100,7 @@ public machine valid_policy_slice(
     index: u64
 ) -> bool8 {
     let count: u64 = entries.length;
-    transition {
+    let outcome: bool8 = match {
         count > 9223372036854775807u64 || index >= count -> false,
         signatures.length != count * 2 -> false,
         entries[index].schema_index >= schemas.length -> false,
@@ -110,7 +110,7 @@ public machine valid_policy_slice(
             let callable: |wire|::ByteSpan = schema.policy_callable;
             let first: u64 = index * 2;
             let second: u64 = first + 1;
-            transition {
+            match {
                 schema.custody.kind != |publication|::CUSTODY_TOOLCHAIN_CONTRACT -> false,
                 !valid_span(schema.declaration, pool_size) || !valid_span(schema.application, pool_size) -> false,
                 !valid_span(schema.policy_machine, pool_size) || !valid_span(schema.policy_entry, pool_size) -> false,
@@ -121,7 +121,8 @@ public machine valid_policy_slice(
                 _ -> signatures[first] == schema.entry_signatures.first.id && signatures[second] == schema.entry_signatures.second.id
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine valid_policy(
@@ -152,18 +153,19 @@ machine valid_program_slice(
     program: PolicyProgram,
     limit: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         program.selected == 0 -> program.base == 0 && program.end == 0,
         program.base >= program.selected || program.selected > program.end || program.end > limit -> false,
         index >= entry_count || index >= entries.length -> false,
         entries[index].machine_id == 0 || entries[index].machine_id > program.base -> false,
         _ -> {
-            transition index > 0 && (entries[index - 1].policy.selected == 0 || entries[index - 1].policy.end > program.base) {
+            match index > 0 && (entries[index - 1].policy.selected == 0 || entries[index - 1].policy.end > program.base) {
                 true -> false,
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_programs_slice(
@@ -179,12 +181,14 @@ public machine validate_programs_slice(
         count: u64
     ) -> bool8
         requires count <= entries.length
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 -> true,
             !valid_program_slice(entries, entry_count, count - 1, entries[count - 1].policy, limit) -> false,
             _ -> check(entries, entry_count, limit, count - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -193,13 +197,15 @@ public machine validate_programs(
     limit: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > interfaces.entries.length -> false,
         !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, count - 1, interfaces.entries[count - 1].policy, limit) -> false,
         _ -> validate_programs(interfaces, limit, count - 1)
-    }
+    };
+    outcome
 }
 
 // An installed target contributes one policy instance in entry order.
@@ -213,7 +219,7 @@ public machine bind_policy(
     program: PolicyProgram
 ) -> bool8 {
     let machine_id: u64 = program.selected;
-    transition {
+    let outcome: bool8 = match {
         machine_id == 0 || machine_id > |modules|::MAX_MACHINES || !valid_program_slice(@interfaces.entries[..], interfaces.entry_count, index, program, |modules|::MAX_MACHINES) ->
             false,
         interfaces.entry_count > interfaces.entries.length || index >= interfaces.entry_count || index >= interfaces.entries.length -> false,
@@ -224,7 +230,7 @@ public machine bind_policy(
         _ -> {
             let schema: ServiceSchema = interfaces.schemas[interfaces.entries[index].schema_index];
             let first: u64 = index * 2;
-            transition {
+            match {
                 interfaces.entries[index].policy.selected != 0 || !valid_policy(interfaces, pool_size, index) -> false,
                 _ -> {
                     interfaces.calling.requests[index] = |policies|::Request {
@@ -248,7 +254,8 @@ public machine bind_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the selected callable uses the schema's declaration identity.
@@ -264,7 +271,8 @@ public machine policy_entry_slice(
         count: u64
     ) -> u64
         requires count <= entries.length
-        terminates by count {
+        terminates by count
+    {
         transition {
             machine_id == 0 || count == 0 -> entries.length,
             entries[count - 1].policy.selected == machine_id -> count - 1,
@@ -278,7 +286,8 @@ public machine policy_entry(
     machine_id: u64,
     count: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         machine_id == 0 || count == 0 || count > interfaces.entries.length -> interfaces.entry_count,
         interfaces.entries[count - 1].policy.selected == machine_id -> count - 1,
@@ -300,17 +309,19 @@ public machine policy_member_slice(
         count: u64
     ) -> bool8
         requires count <= entries.length
-        terminates by count {
-        transition count == 0 {
+        terminates by count
+    {
+        let outcome: bool8 = match count == 0 {
             true -> false,
             false -> {
                 let program: PolicyProgram = entries[count - 1].policy;
-                transition {
+                match {
                     id > program.base && id <= program.end -> true,
                     _ -> scan(entries, id, count - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -330,14 +341,15 @@ public machine insert_schema_key_slice(
     index: u64,
     key: SchemaKey
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index >= rows.length || key.declaration == 0 || key.application == 0 -> false,
         !unique(@rows[..index], key, 0) -> false,
         _ -> {
             rows[index] = key;
             true
         }
-    }
+    };
+    outcome
 
     machine unique(
         previous: @[SchemaKey],
@@ -345,7 +357,8 @@ public machine insert_schema_key_slice(
         index: u64
     ) -> bool8
         requires index <= previous.length
-        terminates by previous.length - index {
+        terminates by previous.length - index
+    {
         transition {
             index == previous.length -> true,
             previous[index].declaration == key.declaration && previous[index].application == key.application -> false,
@@ -379,18 +392,18 @@ public machine write_slice(
     let entry_count: u64 = entries.length;
     let provider_count: u64 = providers.length;
     let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         schema_count > 4294967295u64 || entry_count > 4294967295u64 || provider_count > 4294967295u64 -> bad,
         schema_keys.length != schema_count || provider_keys.length != provider_count -> bad,
         _ -> {
             let count: |bytes|::WriteResult = |bytes|::write_u32(output, offset, schema_count as u32);
             let rows: |bytes|::WriteResult = write_schemas(output, count, text, schemas, schema_keys, surface_names, surface_indices, 0);
-            transition rows.ok {
+            match rows.ok {
                 false -> bad,
                 true -> {
                     let total_count: |bytes|::WriteResult = |bytes|::write_u32(output, rows.next_pos, entry_count as u32);
                     let end: |bytes|::WriteResult = write_entries(output, total_count, text, entries, schema_keys, machines, 0);
-                    transition end.ok {
+                    match end.ok {
                         false -> bad,
                         true -> {
                             let count_providers: |bytes|::WriteResult = |bytes|::write_u32(output, end.next_pos, provider_count as u32);
@@ -404,7 +417,8 @@ public machine write_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -419,7 +433,7 @@ public machine write(
     let entries: u64 = interfaces.entry_count;
     let selected: u64 = interfaces.provider_count;
     let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: offset };
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         selected > interfaces.providers.length || selected > keys.providers.length -> bad,
         schemas > interfaces.schemas.length || schemas > keys.rows.length || entries > interfaces.entries.length -> bad,
         _ -> {
@@ -439,7 +453,8 @@ public machine write(
                 machines
             )
         }
-    }
+    };
+    outcome
 }
 
 machine write_schemas(
@@ -453,8 +468,9 @@ machine write_schemas(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= rows.length && keys.length == rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: |bytes|::WriteResult = match {
         !cursor.ok || index == rows.length -> cursor,
         _ -> {
             let wrote: |method|::Written = |schema|::encode_surface(
@@ -474,7 +490,8 @@ machine write_schemas(
             };
             write_schemas(output, next, text, rows, keys, names, indices, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine write_entries(
@@ -487,13 +504,14 @@ machine write_entries(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: |bytes|::WriteResult = match {
         !cursor.ok || index == entries.length -> cursor,
         _ -> {
             let row: EntryContract = entries[index];
             let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
-            transition {
+            match {
                 row.schema_index >= keys.length || row.machine_id == 0 || row.machine_id > machines -> bad,
                 !valid_span(row.target, text.length) || !unique_target(text, row.target, @entries[..index], 0) -> bad,
                 !|publication|::digest_is_nonzero(@row.physical_source_digest) -> bad,
@@ -512,7 +530,8 @@ machine write_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine unique_target(
         text: @[u8],
@@ -521,13 +540,15 @@ machine write_entries(
         inner_index: u64
     ) -> bool8
         requires inner_index <= previous.length
-        terminates by previous.length - inner_index {
-        transition {
+        terminates by previous.length - inner_index
+    {
+        let outcome: bool8 = match {
             inner_index == previous.length -> true,
             previous[inner_index].target.len == target.len && |wire|::spans_equal_loop(text, previous[inner_index].target.start, target.start, target.len) ->
                 false,
             _ -> unique_target(text, target, previous, inner_index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -539,7 +560,7 @@ public machine write_owners(
     calling: @|policies|::IdentityKeys,
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         interfaces.entry_count > interfaces.entries.length || interfaces.schema_count > interfaces.schemas.length -> false,
         interfaces.calling.request_count > interfaces.calling.requests.length -> false,
         !collect_entries(interfaces, keys, metadata, interfaces.entry_count) -> false,
@@ -548,7 +569,8 @@ public machine write_owners(
             |publication|::pub_canonicalize(metadata);
             true
         }
-    }
+    };
+    outcome
 
     machine collect_entries(
         interfaces: @ProgramInterfaces,
@@ -557,18 +579,20 @@ public machine write_owners(
         remaining: u64
     ) -> bool8
         requires remaining <= interfaces.entries.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let slot: u64 = interfaces.entries[remaining - 1].schema_index;
-                transition {
+                match {
                     slot >= interfaces.schema_count || slot >= interfaces.schemas.length || slot >= keys.rows.length -> false,
                     !record(metadata, keys.rows[slot].declaration, interfaces.schemas[slot].custody, false) -> false,
                     _ -> collect_entries(interfaces, keys, metadata, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_policies(
@@ -578,17 +602,19 @@ public machine write_owners(
         remaining: u64
     ) -> bool8
         requires remaining <= rows.requests.length
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             _ -> {
                 let row: |policies|::Request = rows.requests[remaining - 1];
-                transition row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
+                match row.declaration_refused || record(metadata, keys.declarations[remaining - 1], row.custody, true) {
                     false -> false,
                     true -> collect_policies(rows, keys, metadata, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record(
@@ -602,7 +628,7 @@ public machine write_owners(
             true -> metadata.calling_custody_count,
             false -> metadata.entry_custody_count
         };
-        transition {
+        let outcome: bool8 = match {
             declaration == 0 || owner.kind > |publication|::CUSTODY_TOOLCHAIN_CONTRACT || owner.kind == |publication|::CUSTODY_MISSING -> false,
             package != |publication|::digest_is_nonzero(@owner.package_digest) -> false,
             count > metadata.calling_custody.length || count > metadata.entry_custody.length -> false,
@@ -611,7 +637,7 @@ public machine write_owners(
                     true -> lookup(@metadata.calling_custody[..count], declaration, 0),
                     false -> lookup(@metadata.entry_custody[..count], declaration, 0)
                 };
-                transition index < count {
+                match index < count {
                     true -> {
                         let prior: |publication|::DeclarationCustody = match calling {
                             true -> metadata.calling_custody[index].custody,
@@ -633,7 +659,8 @@ public machine write_owners(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup(
@@ -642,7 +669,8 @@ public machine write_owners(
         index: u64
     ) -> u64
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length || rows[index].declaration == declaration -> index,
             _ -> lookup(rows, declaration, index + 1)
@@ -655,7 +683,8 @@ public machine write_owners(
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> true,
             left_slice[index] != right_slice[index] -> false,

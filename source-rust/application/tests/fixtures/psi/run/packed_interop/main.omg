@@ -29,13 +29,23 @@ machine receive(
 {
     transition offset == input.length {
         true -> 0u64,
-        false -> {
-            let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable input[offset..]);
-            transition read {
-                |fs|::IoResult::Ok { count } if count == 0 -> offset,
-                |fs|::IoResult::Ok { count } if count > 0 && count <= input.length - offset -> blocks? receive(input, offset + count),
-                _ -> 0u64
-            }
+        false -> blocks? receive_advance(input, offset)
+    }
+
+    machine receive_advance(
+        input: @mutable [u8],
+        offset: u64
+    ) -> u64
+        requires offset < input.length
+        reaches |process|::StandardInput
+        blocks?
+        terminates by input.length - offset
+    {
+        let read: |fs|::IoResult = blocks? |console|::Console::read_stdin_bytes(@mutable input[offset..]);
+        transition read {
+            |fs|::IoResult::Ok { count } if count == 0 -> offset,
+            |fs|::IoResult::Ok { count } if count > 0 && count <= input.length - offset -> blocks? receive(input, offset + count),
+            _ -> 0u64
         }
     }
 }
@@ -54,7 +64,7 @@ machine reencode(
     let offsets: |columns|::Columns = |columns|::read(@buffers.input[..size], arena, dictionary, model, stream);
     let ordered: bool8 = offsets.declarations <= offsets.proofs && offsets.proofs <= offsets.machines && offsets.machines <= offsets.blocks && offsets.blocks <= offsets.operations
         && offsets.operations <= offsets.end;
-    transition {
+    let outcome: bool8 = match {
         !offsets.ok || !ordered || offsets.end > arena.length -> false,
         _ -> {
             let output: @mutable [u8] = @mutable buffers.output[..];
@@ -71,7 +81,7 @@ machine reencode(
                 model,
                 stream
             );
-            transition written > 0 && written <= output.length - 8 {
+            match written > 0 && written <= output.length - 8 {
                 false -> false,
                 true ->
                     match |console|::Console::write_stdout_bytes(@output[..8 + written]) {
@@ -80,7 +90,8 @@ machine reencode(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run(
@@ -89,17 +100,18 @@ machine run(
     reaches |process|::StandardInput + |process|::StandardOutput
     blocks?
 {
-    transition storage.length == 0 {
+    let outcome: i32 = match storage.length == 0 {
         true -> 1i32,
         false -> {
             let size: u64 = blocks? receive(@mutable storage[0].input[..], 0);
-            transition {
+            match {
                 size == 0 || size > storage[0].input.length -> 2i32,
                 !reencode(@mutable storage[0], size) -> 3i32,
                 _ -> 0i32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main()

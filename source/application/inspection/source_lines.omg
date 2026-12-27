@@ -23,31 +23,33 @@ machine visit(
     total: u64
 ) -> Count
     requires index <= files.length
-    terminates by files.length - index {
-    transition {
+    terminates by files.length - index
+{
+    let outcome: Count = match {
         index == files.length -> Count { available: true, lines: total },
         files[index].dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || |custody|::source_origin_is_toolchain(files[index].origin) ->
             visit(files, bytes, index + 1, total),
         _ -> {
             let span: |custody|::TextSpan = files[index].source;
-            transition {
+            match {
                 span.start > bytes.length || span.len > bytes.length - span.start -> Count { .. },
                 _ -> {
                     let lines: u64 = count_source_lines(@bytes[span.start..span.start + span.len]);
-                    transition total > 18446744073709551615u64 - lines {
+                    match total > 18446744073709551615u64 - lines {
                         true -> Count { .. },
                         false -> visit(files, bytes, index + 1, total + lines)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_source_lines(
     source: @[u8]
 ) -> u64 {
-    transition source.length == 0u64 {
+    let outcome: u64 = match source.length == 0u64 {
         true -> 0u64,
         false -> {
             let newline_count: u64 = count_newlines(source, 0u64, 0u64);
@@ -56,7 +58,8 @@ machine count_source_lines(
                 false -> newline_count +| 1u64
             }
         }
-    }
+    };
+    outcome
 
     machine count_newlines(
         bytes: @[u8],
@@ -64,14 +67,16 @@ machine count_source_lines(
         total: u64
     ) -> u64
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index == bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u64 = match index == bytes.length {
             true -> total,
             false ->
                 match bytes[index] == 10u8 {
                     true -> count_newlines(bytes, index + 1u64, total +| 1u64),
                     false -> count_newlines(bytes, index + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 }

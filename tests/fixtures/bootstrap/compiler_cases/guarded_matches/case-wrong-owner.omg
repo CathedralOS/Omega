@@ -3,7 +3,7 @@ data Mode [copy] { case Build; case Host; }
 data Other [copy] { case Build; case Host; }
 
 machine choose(mode: Mode) -> u8 {
-    match {
+    transition {
         mode in Other::Host -> 42,
         _ -> 7
     }

@@ -10,7 +10,8 @@ public trait LockfileTargetAndAcceptanceTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -30,7 +31,8 @@ machine empty_nb(
 
 public machine test_policy_occurrence_and_acceptance_projection()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // DomainIssuance requires no initial/update decision or present audit; change audit always true.
     assert_true(|oa|::row_initial_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
     assert_true(|oa|::row_update_requires_decision(|oa|::ROW_KIND_DOMAIN_ISSUANCE) == 0u64);
@@ -179,7 +181,8 @@ public machine test_policy_occurrence_and_acceptance_projection()
 
 public machine test_lock_target_validation_and_lazy_identity_index()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c0: |ltv|::CatalogInputRow = |ltv|::CatalogInputRow { has_member: 1u64, has_preparation: 0u64 };
     // Precedence check: entry 0 has_preparation=1, entry 1 has_member=0 -> WorkspaceRootInput wins!
     let bad_cats: [|ltv|::CatalogInputRow; 2] = [
@@ -366,7 +369,8 @@ public machine test_lock_target_validation_and_lazy_identity_index()
 
 public machine test_package_lock_multi_target_validation_and_lookup()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |ltv|::PackageLockLimits = |ltv|::PackageLockLimits {
         maximum_targets: 8u64,
         maximum_packages: 100u64,
@@ -546,7 +550,8 @@ public machine test_package_lock_multi_target_validation_and_lookup()
 
 public machine test_wired_target_and_acceptance_entrypoints()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let targets: [|ltv|::LockTargetSummary; 1] = [|ltv|::LockTargetSummary { target_identity: 7u64, source_graph_hash: 1u64, pkg_count: 1u64, dep_request_count: 0u64, authored_request_sum: 0u64, decision_count: 0u64, target_valid: 1u64 }];
     assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 7u64) == 0u64);
     assert_true(|ep|::target_and_acceptance_lookup_lock_target_in_slice(@targets[..], 1u64, 99u64) == |ltv|::LOCK_TARGET_NOT_FOUND);
@@ -561,8 +566,9 @@ machine fill_unsorted_rows_loop(
     index: u64
 )
     requires count <= 100u64 && count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             let kind: u64 = (count - 1u64 - index) % 4u64;
@@ -570,7 +576,7 @@ machine fill_unsorted_rows_loop(
             rows[index] = |oa|::AcceptanceRow { kind: kind, key_id: key_id, text_hash: index + 1u64 };
             fill_unsorted_rows_loop(rows, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_rows_sorted_loop(
@@ -579,24 +585,26 @@ machine verify_rows_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index >= count) {
         true -> true,
         false -> {
-            transition (index == 0u64) {
+            match (index == 0u64) {
                 true -> verify_rows_sorted_loop(rows, count, 1u64),
                 false -> {
                     let prev: |oa|::AcceptanceRow = rows[index - 1u64];
                     let current: |oa|::AcceptanceRow = rows[index];
                     let ok: bool8 = prev.kind < current.kind || (prev.kind == current.kind && prev.key_id <= current.key_id);
-                    transition (ok) {
+                    match (ok) {
                         true -> verify_rows_sorted_loop(rows, count, index + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_native_bindings_loop(
@@ -605,8 +613,9 @@ machine fill_native_bindings_loop(
     index: u64
 )
     requires count <= nbs.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             nbs[index] = |oa|::NativeBindingRow {
@@ -616,12 +625,13 @@ machine fill_native_bindings_loop(
             };
             fill_native_bindings_loop(nbs, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_project_acceptance_rows_in_slice_40_rows()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|oa|::AcceptanceRow; 40];
     fill_unsorted_rows_loop(@mutable rows[..], 40u64, 0u64);
 
@@ -667,8 +677,9 @@ machine fill_lock_target_40_loop(
         && count <= sbs.length
         && count <= pkgs.length
         && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             let pkg_id: u64 = 1000u64 + index;
@@ -692,12 +703,13 @@ machine fill_lock_target_40_loop(
             pkgs[index] = rev_pkg_id;
             fill_lock_target_40_loop(cats, roster, occs, sbs, pkgs, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_validate_lock_target_with_scratch_40_items()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cats: [|ltv|::CatalogInputRow; 40];
     mutable roster: [|ltv|::RosterSlot; 40];
     mutable occs: [|oa|::PolicyOccurrenceInfo; 40];
@@ -774,8 +786,9 @@ machine fill_sorted_targets_loop(
     index: u64
 )
     requires count <= 100u64 && count <= targets.length && index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             targets[index] = |ltv|::LockTargetSummary {
@@ -789,12 +802,13 @@ machine fill_sorted_targets_loop(
             };
             fill_sorted_targets_loop(targets, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_validate_and_lookup_package_lock_in_slice_40_targets()
     satisfies LockfileTargetAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable targets: [|ltv|::LockTargetSummary; 40];
     fill_sorted_targets_loop(@mutable targets[..], 40u64, 0u64);
 

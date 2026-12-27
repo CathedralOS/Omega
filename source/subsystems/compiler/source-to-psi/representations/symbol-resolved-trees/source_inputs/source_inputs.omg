@@ -48,7 +48,7 @@ public machine source_is_selected(
     explicit_flags: @[bool8],
     source_id: u64
 ) -> bool8 {
-    match source_id < file_count {
+    let outcome: bool8 = match source_id < file_count {
         false -> false,
         true ->
             match select_all {
@@ -59,14 +59,15 @@ public machine source_is_selected(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine same_package_files(
     left: SourceFileMeta,
     right: SourceFileMeta
 ) -> bool8 {
-    match left.source_id == right.source_id {
+    let outcome: bool8 = match left.source_id == right.source_id {
         true -> true,
         false ->
             match left.has_package_identity && right.has_package_identity {
@@ -74,24 +75,26 @@ public machine same_package_files(
                 false ->
                     !left.has_package_identity && !right.has_package_identity && left.origin == right.origin && left.package_root_id == right.package_root_id
             }
-    }
+    };
+    outcome
 }
 
 public machine same_checked_instance_files(
     left: SourceFileMeta,
     right: SourceFileMeta
 ) -> bool8 {
-    match left.source_id == right.source_id {
+    let outcome: bool8 = match left.source_id == right.source_id {
         true -> true,
         false -> left.dependency_scope == right.dependency_scope && same_package_files(left, right)
-    }
+    };
+    outcome
 }
 
 public machine reference_can_see_stratum_at(
     reference_scope: u8,
     declaration_stratum: u8
 ) -> bool8 {
-    match declaration_stratum {
+    transition declaration_stratum {
         0u8 -> true,
         1u8 -> reference_scope == SCOPE_PRODUCT,
         2u8 -> true,
@@ -115,7 +118,7 @@ public machine file_visibility(
     let scope: u8 = reference.dependency_scope;
     let valid: bool8 = (scope == |provenance|::DEP_SCOPE_PRODUCT || scope == |provenance|::DEP_SCOPE_BUILD) && scope == declaration.dependency_scope
         && declaration.resolution_stratum <= |custody|::STRATUM_DEP_ACTIVATION_EXT;
-    transition valid {
+    let outcome: FileVisibility = match valid {
         false -> FileVisibility { .. },
         true -> {
             let selected: u8 = match scope == |provenance|::DEP_SCOPE_PRODUCT {
@@ -132,7 +135,8 @@ public machine file_visibility(
                 same_instance: same
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reference_can_see_declaration(
@@ -153,7 +157,7 @@ public machine reference_can_see_declaration(
                 reference_source_id
             ))
     };
-    match selection_ok {
+    let outcome: bool8 = match selection_ok {
         false -> false,
         true ->
             match !reference_span_nonempty {
@@ -171,7 +175,8 @@ public machine reference_can_see_declaration(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -182,15 +187,17 @@ machine contains_u64_loop(
 ) -> bool8
     requires byte_length <= values.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match values[index] == target {
                 true -> true,
                 false -> contains_u64_loop(values, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine product_description_visible(
@@ -201,8 +208,9 @@ public machine product_description_visible(
     supplier_dependency_targets: @[u64],
     target_count: u64
 ) -> bool8
-    requires target_count <= supplier_dependency_targets.length {
-    match declaration.dependency_scope == SCOPE_PRODUCT && declaration_selected {
+    requires target_count <= supplier_dependency_targets.length
+{
+    let outcome: bool8 = match declaration.dependency_scope == SCOPE_PRODUCT && declaration_selected {
         false -> false,
         true -> {
             let own_package: bool8 = declaration.has_package_identity && declaration.package_identity == supplier;
@@ -215,7 +223,8 @@ public machine product_description_visible(
             );
             own_package || public_toolchain || public_dependency
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_rejoin_loop(
@@ -229,8 +238,9 @@ machine lookup_rejoin_loop(
 ) -> RejoinLookup
     requires byte_length <= rejoins.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: RejoinLookup = match index < byte_length {
         false -> RejoinLookup { found: false, source_id: 0u64 },
         true -> {
             let row: SourceRejoin = rejoins[index];
@@ -239,7 +249,8 @@ machine lookup_rejoin_loop(
                 false -> lookup_rejoin_loop(rejoins, byte_length, file_count, select_all, explicit_flags, original, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rejoined_source_id(
@@ -250,9 +261,11 @@ public machine rejoined_source_id(
     rejoin_len: u64,
     original: u64
 ) -> RejoinLookup
-    requires rejoin_len <= rejoins.length {
-    match source_is_selected(file_count, select_all, explicit_flags, original) {
+    requires rejoin_len <= rejoins.length
+{
+    let outcome: RejoinLookup = match source_is_selected(file_count, select_all, explicit_flags, original) {
         true -> RejoinLookup { found: true, source_id: original },
         false -> lookup_rejoin_loop(rejoins, rejoin_len, file_count, select_all, explicit_flags, original, 0u64)
-    }
+    };
+    outcome
 }

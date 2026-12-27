@@ -57,7 +57,7 @@ public machine is_valid_effort(
         requires remaining <= effort.length && index == effort.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let byte: u8 = effort[index];
@@ -68,7 +68,8 @@ public machine is_valid_effort(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -76,14 +77,15 @@ public machine clamp_exit_code_u8(
     exit_code: i32
 ) -> i32
     reaches none {
-    transition exit_code == 0i32 {
+    let outcome: i32 = match exit_code == 0i32 {
         true -> 0i32,
         false ->
             match exit_code >= 1i32 && exit_code <= 255i32 {
                 true -> exit_code,
                 false -> 1i32
             }
-    }
+    };
+    outcome
 }
 
 data CodexParseState {
@@ -109,14 +111,15 @@ public machine run_cli(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition arg_start >= arguments.count {
+    let outcome: i32 = match arg_start >= arguments.count {
         true -> {
             |stderr|::ErrorConsole::write("codex-run: ");
             |stderr|::ErrorConsole::write_line(usage_text());
             2i32
         },
         false -> blocks? parse_and_execute(arguments, arg_start)
-    }
+    };
+    outcome
 
     machine alloc_buffer(
         min_cap: u64
@@ -124,12 +127,13 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(min_cap) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(min_cap) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-        }
+        };
+        outcome
     }
 
     machine set_buffer(
@@ -141,10 +145,11 @@ public machine run_cli(
         reaches |virtual_memory|::OsPageMemory {
         mutable target: |bytes|::DynamicBytes = move buffer;
         |bytes|::buffer_clear(@mutable target);
-        transition |bytes|::buffer_append_bytes(move target, text) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move target, text) {
             |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
             |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-        }
+        };
+        outcome
     }
 
     machine parse_and_execute(
@@ -236,7 +241,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates by arguments.count - index {
-        transition index >= arguments.count {
+        let outcome: CodexParseState = match index >= arguments.count {
             true -> state,
             false -> {
                 let list_raw_text_7: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -268,7 +273,8 @@ public machine run_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine with_status(
             state: CodexParseState,
@@ -348,7 +354,7 @@ public machine run_cli(
             let is_effort: bool8 = |bytes|::slice_equal(flag_name, "--effort");
             let is_out_file: bool8 = |bytes|::slice_equal(flag_name, "--out-file");
             let is_known: bool8 = is_lane || is_prompt || is_prompt_file || is_model || is_effort || is_out_file;
-            transition is_known {
+            let outcome: CodexParseState = match is_known {
                 false -> {
                     |stderr|::ErrorConsole::write("codex-run: unknown argument `");
                     |stderr|::ErrorConsole::write(raw_arg);
@@ -376,7 +382,8 @@ public machine run_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
 
             machine apply_flag_value(
                 flag_name: @[u8],
@@ -399,7 +406,7 @@ public machine run_cli(
                     has_out_file,
                     out_file_storage
                 } = move state;
-                transition |bytes|::slice_equal(flag_name, "--lane") {
+                let outcome: CodexParseState = match |bytes|::slice_equal(flag_name, "--lane") {
                     true ->
                         CodexParseState {
                             parse_status: parse_status,
@@ -578,7 +585,8 @@ public machine run_cli(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -600,7 +608,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition !has_lane {
+        let outcome: i32 = match !has_lane {
             true -> {
                 |stderr|::ErrorConsole::write("codex-run: missing required `--lane`\n\n");
                 |stderr|::ErrorConsole::write_line(usage_text());
@@ -648,7 +656,8 @@ public machine run_cli(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_prompt_and_exec(
@@ -759,7 +768,7 @@ public machine run_cli(
         let fetch_out: |execution|::CommandOutput = blocks? |repo|::with_git_fetch(wt_path, @fetch_args[..], alloc_buffer(512u64), alloc_buffer(512u64));
         let fetch_ok: bool8 = fetch_out.succeeded;
         |execution|::release_command_output(move fetch_out);
-        transition fetch_ok {
+        let outcome: i32 = match fetch_ok {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: `git fetch origin main` failed in `");
                 |stderr|::ErrorConsole::write(wt_path);
@@ -781,7 +790,8 @@ public machine run_cli(
                     true -> blocks? launch_codex(lane, wt_path, prompt_bytes, model, effort, has_out_file, explicit_out_file)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_out_file_buffer(
@@ -793,7 +803,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_list|::ProcessListHost + |virtual_memory|::OsPageMemory {
-        transition has_out_file {
+        let outcome: |bytes|::DynamicBytes = match has_out_file {
             true -> set_buffer(alloc_buffer(512u64), explicit_out_file),
             false -> {
                 let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
@@ -835,7 +845,8 @@ public machine run_cli(
                 |bytes|::buffer_release(move temp_dir_buffer);
                 out
             }
-        }
+        };
+        outcome
     }
 
     machine launch_codex(
@@ -860,7 +871,7 @@ public machine run_cli(
             |fs_helpers|::WriteOutcome::InvalidPath -> false,
             |fs_helpers|::WriteOutcome::Failed -> false
         };
-        transition parent_dir_ok {
+        let selected_outcome: i32 = match parent_dir_ok {
             false -> {
                 |stderr|::ErrorConsole::write("codex-run: cannot create output directory for `");
                 |stderr|::ErrorConsole::write(out_file_slice);
@@ -926,7 +937,8 @@ public machine run_cli(
                 |bytes|::buffer_release(move out_file_buffer);
                 code
             }
-        }
+        };
+        selected_outcome
 
         machine print_receipt(
             worktree_path: @[u8],
@@ -1002,7 +1014,7 @@ public machine run_cli(
                         }
                     };
                 }
-            }
+            };
         }
     }
 }

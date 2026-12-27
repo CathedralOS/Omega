@@ -88,34 +88,31 @@ public machine snapshot(
     rows: @[Row; 16]
 ) -> Certificate
     ensures result.first.first.lower == rows[0].lower, result.first.first.upper == rows[0].upper, result.first.first.discarded == rows[0].discarded, result.first.first.added == rows[0].added, result.first.second.lower == rows[1].lower, result.first.second.upper == rows[1].upper, result.first.second.discarded == rows[1].discarded, result.first.second.added == rows[1].added, result.first.third.lower == rows[2].lower, result.first.third.upper == rows[2].upper, result.first.third.discarded == rows[2].discarded, result.first.third.added == rows[2].added, result.first.fourth.lower == rows[3].lower, result.first.fourth.upper == rows[3].upper, result.first.fourth.discarded == rows[3].discarded, result.first.fourth.added == rows[3].added, result.second.first.lower == rows[4].lower, result.second.first.upper == rows[4].upper, result.second.first.discarded == rows[4].discarded, result.second.first.added == rows[4].added, result.second.second.lower == rows[5].lower, result.second.second.upper == rows[5].upper, result.second.second.discarded == rows[5].discarded, result.second.second.added == rows[5].added, result.second.third.lower == rows[6].lower, result.second.third.upper == rows[6].upper, result.second.third.discarded == rows[6].discarded, result.second.third.added == rows[6].added, result.second.fourth.lower == rows[7].lower, result.second.fourth.upper == rows[7].upper, result.second.fourth.discarded == rows[7].discarded, result.second.fourth.added == rows[7].added, result.third.first.lower == rows[8].lower, result.third.first.upper == rows[8].upper, result.third.first.discarded == rows[8].discarded, result.third.first.added == rows[8].added, result.third.second.lower == rows[9].lower, result.third.second.upper == rows[9].upper, result.third.second.discarded == rows[9].discarded, result.third.second.added == rows[9].added, result.third.third.lower == rows[10].lower, result.third.third.upper == rows[10].upper, result.third.third.discarded == rows[10].discarded, result.third.third.added == rows[10].added, result.third.fourth.lower == rows[11].lower, result.third.fourth.upper == rows[11].upper, result.third.fourth.discarded == rows[11].discarded, result.third.fourth.added == rows[11].added, result.fourth.first.lower == rows[12].lower, result.fourth.first.upper == rows[12].upper, result.fourth.first.discarded == rows[12].discarded, result.fourth.first.added == rows[12].added, result.fourth.second.lower == rows[13].lower, result.fourth.second.upper == rows[13].upper, result.fourth.second.discarded == rows[13].discarded, result.fourth.second.added == rows[13].added, result.fourth.third.lower == rows[14].lower, result.fourth.third.upper == rows[14].upper, result.fourth.third.discarded == rows[14].discarded, result.fourth.third.added == rows[14].added, result.fourth.fourth.lower == rows[15].lower, result.fourth.fourth.upper == rows[15].upper, result.fourth.fourth.discarded == rows[15].discarded, result.fourth.fourth.added == rows[15].added {
-    transition {
-        _ ->
-            Certificate {
-                first: Block {
-                    first: copy_row(@rows[0]),
-                    second: copy_row(@rows[1]),
-                    third: copy_row(@rows[2]),
-                    fourth: copy_row(@rows[3])
-                },
-                second: Block {
-                    first: copy_row(@rows[4]),
-                    second: copy_row(@rows[5]),
-                    third: copy_row(@rows[6]),
-                    fourth: copy_row(@rows[7])
-                },
-                third: Block {
-                    first: copy_row(@rows[8]),
-                    second: copy_row(@rows[9]),
-                    third: copy_row(@rows[10]),
-                    fourth: copy_row(@rows[11])
-                },
-                fourth: Block {
-                    first: copy_row(@rows[12]),
-                    second: copy_row(@rows[13]),
-                    third: copy_row(@rows[14]),
-                    fourth: copy_row(@rows[15])
-                }
-            }
+    Certificate {
+        first: Block {
+            first: copy_row(@rows[0]),
+            second: copy_row(@rows[1]),
+            third: copy_row(@rows[2]),
+            fourth: copy_row(@rows[3])
+        },
+        second: Block {
+            first: copy_row(@rows[4]),
+            second: copy_row(@rows[5]),
+            third: copy_row(@rows[6]),
+            fourth: copy_row(@rows[7])
+        },
+        third: Block {
+            first: copy_row(@rows[8]),
+            second: copy_row(@rows[9]),
+            third: copy_row(@rows[10]),
+            fourth: copy_row(@rows[11])
+        },
+        fourth: Block {
+            first: copy_row(@rows[12]),
+            second: copy_row(@rows[13]),
+            third: copy_row(@rows[14]),
+            fourth: copy_row(@rows[15])
+        }
     }
 }
 
@@ -419,15 +416,26 @@ machine inside(
         lower > upper -> invalid_certificate(),
         center + 1 > lower * lower + half -> invalid_certificate(),
         upper * upper + 1 > center + half -> invalid_certificate(),
-        _ -> Checked {
-                valid: true,
-                evidence: Evidence {
-                    gap: gap,
-                    lower: lower,
-                    upper: upper,
-                    gaps: margins(answer, lower, upper)
-                }
-            }
+        _ -> valid_certificate(lower, upper, answer, gap)
+    }
+}
+
+machine valid_certificate(
+    lower: u128,
+    upper: u128,
+    answer: u128,
+    gap: u64
+) -> Checked
+    requires answer <= 9000000000, lower <= 100000000000000000, upper <= 100000000000000000, answer * 1000000000000000000000 + 1 <= lower * lower + 500000000000000000000, upper * upper + 1 <= answer * 1000000000000000000000 + 500000000000000000000
+    ensures result.valid, result.evidence.gap == gap, result.evidence.lower == lower, result.evidence.upper == upper, |equations|::LowerMargin(embed(lower) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.left)) as |nat|::Nat), |equations|::UpperMargin(embed(upper) as |nat|::Nat, 500000000000000000000 as |nat|::Nat, (embed(answer) * 1000000000000000000000) as |nat|::Nat, (1 + embed(result.evidence.gaps.right)) as |nat|::Nat) {
+    Checked {
+        valid: true,
+        evidence: Evidence {
+            gap: gap,
+            lower: lower,
+            upper: upper,
+            gaps: margins(answer, lower, upper)
+        }
     }
 }
 

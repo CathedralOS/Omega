@@ -9,7 +9,7 @@ data Lookup [copy] {
 }
 
 machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u64) -> bool8 {
-    match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
+    let outcome: bool8 = match stack_len.length > 0u64 && stack_len[0u64] < stack.length {
         false -> false,
         true -> {
             let sp: u64 = stack_len[0u64];
@@ -17,26 +17,28 @@ machine push_guarded(stack: @mutable [u64], stack_len: @mutable [u64], value: u6
             stack_len[0u64] = sp + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine read_span(input: @[u8], off: u64) -> Span
     ensures result.next_offset <= input.length
 {
-    match off <= input.length {
+    transition off <= input.length {
         true -> Span { next_offset: off },
         false -> Span { next_offset: input.length }
     }
 }
 
 machine guarded_field_slice_add(input: @[u8]) -> u64 {
-    match input.length > 1073741824u64 {
+    let outcome: u64 = match input.length > 1073741824u64 {
         true -> 0u64,
         false -> {
             let s: Span = read_span(input, 2u64);
             s.next_offset + 12u64
         }
-    }
+    };
+    outcome
 }
 
 machine bounded_span_exit(input: @[u8]) -> Span
@@ -52,24 +54,30 @@ machine euler_wcd(sp: u64, clock: u64, acc: u64) -> u64
 {
     transition sp > 0u64 {
         false -> acc,
-        true -> match clock < 2u64 && sp < 65u64 && acc < 1000u64 {
+        true -> euler_wcd_advance(sp, clock, acc)
+    }
+
+    machine euler_wcd_advance(sp: u64, clock: u64, acc: u64) -> u64
+    requires sp <= 65u64 && clock <= 256u64 && acc <= 1000u64
+    terminates by 2u64 * (256u64 - clock) + sp
+        requires sp > 0u64 { transition clock < 2u64 && sp < 65u64 && acc < 1000u64 {
             true -> euler_wcd(sp + 1u64, clock + 1u64, acc + 1u64),
             false -> euler_wcd(sp - 1u64, clock, acc)
-        }
-    }
+        } }
 }
 
 machine diff_exit_lookup(blocks: @[u64], count: u64, target: u64) -> Lookup
     requires count <= blocks.length
     ensures !result.found || result.position < count
 {
-    match count == 0u64 {
+    let outcome: Lookup = match count == 0u64 {
         true -> Lookup { found: false, position: 0u64 },
         _ -> match target > 0u64 && target - 1u64 < count && blocks[target - 1u64] == target {
             true -> Lookup { found: true, position: target - 1u64 },
             _ -> Lookup { found: false, position: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

@@ -39,17 +39,18 @@ machine opt_u32_eq(
     has_b: bool8,
     right: u32
 ) -> bool8 {
-    transition (has_a != has_b) {
+    let outcome: bool8 = match (has_a != has_b) {
         true -> false,
         false -> {
-            transition (!has_a) {
+            match (!has_a) {
                 true -> true,
                 false -> {
                     left == right
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_checked_body_iter(
@@ -65,10 +66,11 @@ machine find_checked_body_iter(
     first_idx: u64
 ) -> CheckedBodySelectionOutcome
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition (index >= candidates.length) {
+    terminates by candidates.length - index
+{
+    let outcome: CheckedBodySelectionOutcome = match (index >= candidates.length) {
         true -> {
-            transition (found_count == 1u64) {
+            match (found_count == 1u64) {
                 true -> CheckedBodySelectionOutcome { status: BODY_OK, candidate_index: first_idx },
                 false -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 }
             }
@@ -79,7 +81,7 @@ machine find_checked_body_iter(
             let matched: bool8 = cand.body_machine_id != 0u32 && cand.requirement_id == requirement_id && cand.application_id == application_id
                 && cand.selection_identity_id == callable_id && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id)
                 && target_ok;
-            transition (!matched) {
+            match (!matched) {
                 true ->
                     find_checked_body_iter(
                         candidates,
@@ -94,7 +96,7 @@ machine find_checked_body_iter(
                         first_idx
                     ),
                 false -> {
-                    transition (found_count == 0u64) {
+                    match (found_count == 0u64) {
                         true ->
                             find_checked_body_iter(
                                 candidates,
@@ -113,7 +115,8 @@ machine find_checked_body_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_terminal_checked_body(
@@ -123,14 +126,14 @@ public machine select_terminal_checked_body(
     plan: |ep|::PlanSummary,
     row: |ep|::PlanRowSummary
 ) -> CheckedBodySelectionOutcome {
-    transition (row.binding_kind != |ep|::BINDING_CHECKED_ADAPTER) {
+    let outcome: CheckedBodySelectionOutcome = match (row.binding_kind != |ep|::BINDING_CHECKED_ADAPTER) {
         true -> CheckedBodySelectionOutcome { status: BODY_ERR_NOT_CHECKED_ADAPTER, candidate_index: 0u64 },
         false -> {
             let pkg_ok: bool8 = opt_u32_eq(row.has_adapter_package, row.adapter_package_id, plan.has_origin_package, plan.origin_package_id);
-            transition (!pkg_ok) {
+            match (!pkg_ok) {
                 true -> CheckedBodySelectionOutcome { status: BODY_ERR_PACKAGE_MISMATCH, candidate_index: 0u64 },
                 false -> {
-                    transition (requirement_id == 0u32 || row.machine_or_adapter_id == 0u32 || plan.target_id == 0u32) {
+                    match (requirement_id == 0u32 || row.machine_or_adapter_id == 0u32 || plan.target_id == 0u32) {
                         true -> CheckedBodySelectionOutcome { status: BODY_ERR_NO_UNIQUE_CANDIDATE, candidate_index: 0u64 },
                         false ->
                             find_checked_body_iter(
@@ -149,7 +152,8 @@ public machine select_terminal_checked_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selected_external_execution(
@@ -170,21 +174,21 @@ public machine selected_external_execution(
         plan,
         row
     );
-    transition (sealed_sel.status != |ep|::EXT_OK) {
+    let outcome: |ep|::ExecutionOutcome = match (sealed_sel.status != |ep|::EXT_OK) {
         true -> |ep|::ExecutionOutcome {
                 status: sealed_sel.status,
                 has_execution: false,
                 execution_id: |ep|::EXEC_NONE
             },
         false -> {
-            transition (sealed_sel.found && sealed_sel.provider_index < external_providers.length) {
+            match (sealed_sel.found && sealed_sel.provider_index < external_providers.length) {
                 true -> {
                     let cand: |ep|::ExternalProviderRecord = external_providers[sealed_sel.provider_index];
                     let expected: |ep|::ExecutionOutcome = |ep|::canonical_external_execution(cand, plan.target_id, plan.target_kind);
-                    transition (expected.status != |ep|::EXT_OK) {
+                    match (expected.status != |ep|::EXT_OK) {
                         true -> expected,
                         false -> {
-                            transition (!expected.has_execution) {
+                            match (!expected.has_execution) {
                                 true -> |ep|::ExecutionOutcome {
                                         status: BODY_ERR_LOST_SEALED_MEANING,
                                         has_execution: false,
@@ -204,17 +208,17 @@ public machine selected_external_execution(
                         plan,
                         row
                     );
-                    transition (num_sel.status != |ep|::EXT_OK) {
+                    match (num_sel.status != |ep|::EXT_OK) {
                         true -> |ep|::ExecutionOutcome {
                                 status: num_sel.status,
                                 has_execution: false,
                                 execution_id: |ep|::EXEC_NONE
                             },
                         false -> {
-                            transition (!num_sel.found || num_sel.provider_index >= external_providers.length) {
+                            match (!num_sel.found || num_sel.provider_index >= external_providers.length) {
                                 true -> {
                                     let nonnumeric_retained: bool8 = has_retained && !|ep|::execution_is_numeric(retained_exec);
-                                    transition (nonnumeric_retained) {
+                                    match (nonnumeric_retained) {
                                         true ->
                                             |ep|::ExecutionOutcome {
                                                 status: BODY_ERR_NONNUMERIC_RETAINED_WITHOUT_EXTERNAL,
@@ -223,7 +227,7 @@ public machine selected_external_execution(
                                             },
                                         false -> {
                                             let rec_status: u32 = |ep|::reconcile_numeric_meaning(false, 0u32, false, has_retained, retained_exec);
-                                            transition (rec_status != |ep|::EXT_OK) {
+                                            match (rec_status != |ep|::EXT_OK) {
                                                 true -> |ep|::ExecutionOutcome {
                                                         status: rec_status,
                                                         has_execution: false,
@@ -244,7 +248,7 @@ public machine selected_external_execution(
                                 },
                                 false -> {
                                     let cand: |ep|::ExternalProviderRecord = external_providers[num_sel.provider_index];
-                                    transition (cand.sealed_intrinsic != |ep|::SEALED_NONE) {
+                                    match (cand.sealed_intrinsic != |ep|::SEALED_NONE) {
                                         true ->
                                             |ep|::ExecutionOutcome {
                                                 status: |ep|::EXT_ERR_DUAL_CANONICAL_MEANINGS,
@@ -252,7 +256,7 @@ public machine selected_external_execution(
                                                 execution_id: |ep|::EXEC_NONE
                                             },
                                         false -> {
-                                            transition (!cand.has_numeric_intrinsic) {
+                                            match (!cand.has_numeric_intrinsic) {
                                                 true ->
                                                     |ep|::ExecutionOutcome {
                                                         status: BODY_ERR_NUMERIC_MISSING_MEANING,
@@ -261,7 +265,7 @@ public machine selected_external_execution(
                                                     },
                                                 false -> {
                                                     let exec_id: u32 = |ep|::numeric_to_execution(cand.numeric_intrinsic_id);
-                                                    transition (exec_id == |ep|::EXEC_NONE) {
+                                                    match (exec_id == |ep|::EXEC_NONE) {
                                                         true ->
                                                             |ep|::ExecutionOutcome {
                                                                 status: |ep|::EXT_ERR_INVALID_RECORD,
@@ -269,9 +273,9 @@ public machine selected_external_execution(
                                                                 execution_id: |ep|::EXEC_NONE
                                                             },
                                                         false -> {
-                                                            transition (!has_retained) {
+                                                            match (!has_retained) {
                                                                 true -> {
-                                                                    transition (!cand.numeric_has_signature) {
+                                                                    match (!cand.numeric_has_signature) {
                                                                         true ->
                                                                             |ep|::ExecutionOutcome {
                                                                                 status: |ep|::EXT_ERR_NUMERIC_MEANING_DISAGREES,
@@ -294,7 +298,7 @@ public machine selected_external_execution(
                                                                         true,
                                                                         retained_exec
                                                                     );
-                                                                    transition (rec_status != |ep|::EXT_OK) {
+                                                                    match (rec_status != |ep|::EXT_OK) {
                                                                         true ->
                                                                             |ep|::ExecutionOutcome {
                                                                                 status: rec_status,
@@ -323,5 +327,6 @@ public machine selected_external_execution(
                 }
             }
         }
-    }
+    };
+    outcome
 }

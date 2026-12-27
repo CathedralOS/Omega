@@ -28,7 +28,7 @@ machine cell_less_than(
     left: SnapshotCell,
     right: SnapshotCell
 ) -> bool8 {
-    match left.prefix_key < right.prefix_key {
+    let outcome: bool8 = match left.prefix_key < right.prefix_key {
         true -> true,
         false ->
             match left.prefix_key == right.prefix_key {
@@ -37,7 +37,8 @@ machine cell_less_than(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine check_strictly_ordered_loop(
@@ -47,29 +48,32 @@ machine check_strictly_ordered_loop(
 ) -> bool8
     requires last < cells.length
     requires cell_index <= last
-    terminates by last - cell_index {
-    match cell_index < last {
+    terminates by last - cell_index
+{
+    let outcome: bool8 = match cell_index < last {
         true ->
             match cell_less_than(cells[cell_index], cells[cell_index + 1u64]) {
                 true -> check_strictly_ordered_loop(cells, last, cell_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine snapshot_is_strictly_ordered(
     cells: @[SnapshotCell],
     count: u64
 ) -> bool8 {
-    match count <= cells.length {
+    let outcome: bool8 = match count <= cells.length {
         true ->
             match count <= 1u64 {
                 true -> true,
                 false -> check_strictly_ordered_loop(cells, count - 1u64, 0u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_cell_bsearch(
@@ -81,8 +85,9 @@ machine find_cell_bsearch(
 ) -> u64
     requires low_index <= high_index
     requires high_index <= cells.length
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             let current: SnapshotCell = cells[middle_index];
@@ -114,7 +119,8 @@ machine find_cell_bsearch(
             }
         },
         false -> U64_MAX
-    }
+    };
+    outcome
 }
 
 machine find_cell_fast(
@@ -123,8 +129,9 @@ machine find_cell_fast(
     prefix_key: u64,
     element_index: u64
 ) -> u64
-    requires cell_count <= cells.length {
-    match cell_count == 0u64 {
+    requires cell_count <= cells.length
+{
+    let outcome: u64 = match cell_count == 0u64 {
         true -> U64_MAX,
         false -> {
             let target: SnapshotCell = SnapshotCell {
@@ -164,7 +171,8 @@ machine find_cell_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extract_contiguous_loop(
@@ -180,8 +188,9 @@ machine extract_contiguous_loop(
     requires start_pos < cell_count
     requires width <= out_bytes.length
     requires byte_index <= width
-    terminates by width - byte_index {
-    match byte_index < width {
+    terminates by width - byte_index
+{
+    let outcome: u8 = match byte_index < width {
         true -> {
             let remaining: u64 = cell_count - start_pos;
             let position: u64 = match byte_index < remaining {
@@ -214,7 +223,8 @@ machine extract_contiguous_loop(
             }
         },
         false -> SNAP_OK
-    }
+    };
+    outcome
 }
 
 machine validate_contiguous_loop(
@@ -228,8 +238,9 @@ machine validate_contiguous_loop(
     requires cell_count <= cells.length
     requires start_pos < cell_count
     requires byte_index <= width
-    terminates by width - byte_index {
-    match byte_index < width {
+    terminates by width - byte_index
+{
+    let outcome: u8 = match byte_index < width {
         true -> {
             let remaining: u64 = cell_count - start_pos;
             let position: u64 = match byte_index < remaining {
@@ -255,7 +266,8 @@ machine validate_contiguous_loop(
             }
         },
         false -> SNAP_OK
-    }
+    };
+    outcome
 }
 
 // Extract a fixed-width `u8` array with one binary search for index 0 followed by
@@ -267,7 +279,7 @@ public machine extract_fixed_byte_array(
     width: u64,
     out_bytes: @mutable [u8]
 ) -> u8 {
-    match cell_count <= cells.length && width <= out_bytes.length {
+    let outcome: u8 = match cell_count <= cells.length && width <= out_bytes.length {
         false -> SNAP_ERR_CAPACITY,
         true ->
             match snapshot_is_strictly_ordered(cells, cell_count) {
@@ -290,14 +302,15 @@ public machine extract_fixed_byte_array(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine checked_add_u64(
     left: u64,
     right: u64
 ) -> BudgetResult {
-    match right > U64_MAX - left {
+    transition right > U64_MAX - left {
         true -> BudgetResult { status: SNAP_ERR_OVERFLOW, total_bytes: 0u64 },
         false -> BudgetResult { status: SNAP_OK, total_bytes: left + right }
     }
@@ -309,7 +322,7 @@ public machine compute_widths_budget(
     w2: u64
 ) -> BudgetResult {
     let s1: BudgetResult = checked_add_u64(w0, w1);
-    match s1.status == SNAP_OK {
+    transition s1.status == SNAP_OK {
         true -> checked_add_u64(s1.total_bytes, w2),
         false -> s1
     }
@@ -323,8 +336,9 @@ machine sum_snapshot_bytes_loop(
 ) -> BudgetResult
     requires count <= cells.length
     requires cell_index <= count
-    terminates by count - cell_index {
-    match cell_index < count {
+    terminates by count - cell_index
+{
+    let outcome: BudgetResult = match cell_index < count {
         true -> {
             let next: BudgetResult = checked_add_u64(accumulator, cells[cell_index].byte_len);
             match next.status == SNAP_OK {
@@ -333,14 +347,15 @@ machine sum_snapshot_bytes_loop(
             }
         },
         false -> BudgetResult { status: SNAP_OK, total_bytes: accumulator }
-    }
+    };
+    outcome
 }
 
 public machine compute_snapshot_byte_budget(
     cells: @[SnapshotCell],
     count: u64
 ) -> BudgetResult {
-    match count <= cells.length {
+    transition count <= cells.length {
         true -> sum_snapshot_bytes_loop(cells, count, 0u64, 0u64),
         false -> BudgetResult { status: SNAP_ERR_CAPACITY, total_bytes: 0u64 }
     }

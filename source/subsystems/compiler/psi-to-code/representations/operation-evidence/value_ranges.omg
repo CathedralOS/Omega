@@ -94,14 +94,15 @@ public machine i128_from_u64(
 public machine i128_from_i64(
     value: i64
 ) -> I128 {
-    match value < 0i64 {
+    let outcome: I128 = match value < 0i64 {
         true -> {
             let negated_minus_one: i64 = -(value + 1i64);
             let magnitude_minus_one: u64 = negated_minus_one as u64;
             I128 { hi: -1i64, lo: 18446744073709551615u64 - magnitude_minus_one }
         },
         false -> I128 { hi: 0i64, lo: value as u64 }
-    }
+    };
+    outcome
 }
 
 public machine i128_min_val(
@@ -146,7 +147,7 @@ machine i128_checked_add1(
     value: I128
 ) -> I128 {
     let max_u64: u64 = 18446744073709551615u64;
-    match value.lo == max_u64 {
+    transition value.lo == max_u64 {
         true -> I128 { hi: value.hi +% 1i64, lo: 0u64 },
         false -> I128 { hi: value.hi, lo: value.lo + 1u64 }
     }
@@ -156,7 +157,7 @@ machine i128_checked_sub1(
     value: I128
 ) -> I128 {
     let max_u64: u64 = 18446744073709551615u64;
-    match value.lo == 0u64 {
+    transition value.lo == 0u64 {
         true -> I128 { hi: value.hi -% 1i64, lo: max_u64 },
         false -> I128 { hi: value.hi, lo: value.lo - 1u64 }
     }
@@ -174,17 +175,18 @@ public machine value_range_new(
     min: I128,
     max: I128
 ) -> OptValueRange {
-    match i128_le(min, max) {
+    let outcome: OptValueRange = match i128_le(min, max) {
         true -> OptValueRange { some: true, value: ValueRange { min: min, max: max } },
         false -> vr_none()
-    }
+    };
+    outcome
 }
 
 public machine value_range_from_scalar_type(
     kind: u8,
     bits: u8
 ) -> OptValueRange {
-    match kind {
+    let outcome: OptValueRange = match kind {
         0u8 -> OptValueRange {
                 some: true,
                 value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(1u64) }
@@ -219,7 +221,8 @@ public machine value_range_from_scalar_type(
                 false -> vr_none()
             },
         _ -> vr_none()
-    }
+    };
+    outcome
 }
 
 public machine value_range_intersect(
@@ -254,20 +257,22 @@ machine i128_min2(
     left: I128,
     right: I128
 ) -> I128 {
-    match i128_lt(left, right) {
+    let outcome: I128 = match i128_lt(left, right) {
         true -> left,
         false -> right
-    }
+    };
+    outcome
 }
 
 machine i128_max2(
     left: I128,
     right: I128
 ) -> I128 {
-    match i128_gt(left, right) {
+    let outcome: I128 = match i128_gt(left, right) {
         true -> left,
         false -> right
-    }
+    };
+    outcome
 }
 
 machine i128_min4(
@@ -293,14 +298,15 @@ machine i128_clamp(
     low_bound: I128,
     high_bound: I128
 ) -> I128 {
-    match i128_lt(value, low_bound) {
+    let outcome: I128 = match i128_lt(value, low_bound) {
         true -> low_bound,
         false ->
             match i128_gt(value, high_bound) {
                 true -> high_bound,
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 machine i128_none(
@@ -320,7 +326,7 @@ public machine i128_checked_add(
     let high_word: i64 = (left.hi +% right.hi) +% carry;
     let overflow_pos: bool8 = left.hi >= 0i64 && right.hi >= 0i64 && high_word < 0i64;
     let overflow_neg: bool8 = left.hi < 0i64 && right.hi < 0i64 && high_word >= 0i64;
-    match overflow_pos || overflow_neg {
+    transition overflow_pos || overflow_neg {
         true -> i128_none(),
         false -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
     }
@@ -338,7 +344,7 @@ public machine i128_checked_sub(
     let high_word: i64 = (left.hi -% right.hi) -% borrow;
     let overflow_pos: bool8 = left.hi >= 0i64 && right.hi < 0i64 && high_word < 0i64;
     let overflow_neg: bool8 = left.hi < 0i64 && right.hi >= 0i64 && high_word >= 0i64;
-    match overflow_pos || overflow_neg {
+    transition overflow_pos || overflow_neg {
         true -> i128_none(),
         false -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
     }
@@ -349,14 +355,15 @@ public machine i128_saturating_add(
     right: I128
 ) -> I128 {
     let checked_sum: OptI128 = i128_checked_add(left, right);
-    match checked_sum.some {
+    let outcome: I128 = match checked_sum.some {
         true -> checked_sum.value,
         false ->
             match left.hi >= 0i64 {
                 true -> i128_max_val(),
                 false -> i128_min_val()
             }
-    }
+    };
+    outcome
 }
 
 public machine i128_saturating_sub(
@@ -364,14 +371,15 @@ public machine i128_saturating_sub(
     right: I128
 ) -> I128 {
     let checked_diff: OptI128 = i128_checked_sub(left, right);
-    match checked_diff.some {
+    let outcome: I128 = match checked_diff.some {
         true -> checked_diff.value,
         false ->
             match left.hi >= 0i64 {
                 true -> i128_max_val(),
                 false -> i128_min_val()
             }
-    }
+    };
+    outcome
 }
 
 machine u64_mul_wide(
@@ -396,33 +404,35 @@ machine u64_mul_wide(
 machine i64_to_u64_bits(
     value: i64
 ) -> u64 {
-    match value < 0i64 {
+    let outcome: u64 = match value < 0i64 {
         true -> {
             let negated_minus_one: i64 = -(value + 1i64);
             let magnitude_minus_one: u64 = negated_minus_one as u64;
             18446744073709551615u64 - magnitude_minus_one
         },
         false -> value as u64
-    }
+    };
+    outcome
 }
 
 machine u64_to_i64_bits(
     value: u64
 ) -> i64 {
     let sign_bit: u64 = 9223372036854775808u64;
-    match value >= sign_bit {
+    let outcome: i64 = match value >= sign_bit {
         true -> {
             let offset_from_sign: u64 = value - sign_bit;
             (-9223372036854775807i64 -% 1i64) +% (offset_from_sign as i64)
         },
         false -> value as i64
-    }
+    };
+    outcome
 }
 
 machine i128_abs_u128(
     value: I128
 ) -> U128 {
-    match value.hi >= 0i64 {
+    let outcome: U128 = match value.hi >= 0i64 {
         true -> U128 { hi: value.hi as u64, lo: value.lo },
         false -> {
             let max_u64: u64 = 18446744073709551615u64;
@@ -433,7 +443,8 @@ machine i128_abs_u128(
                 false -> U128 { hi: inverted_high, lo: inverted_low +% 1u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u128_to_i128(
@@ -442,7 +453,7 @@ machine u128_to_i128(
 ) -> OptI128 {
     let sign_bit: u64 = 9223372036854775808u64;
     let max_u64: u64 = 18446744073709551615u64;
-    match is_negative {
+    let outcome: OptI128 = match is_negative {
         false ->
             match magnitude.hi < sign_bit {
                 true -> OptI128 {
@@ -472,7 +483,8 @@ machine u128_to_i128(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine i128_checked_mul(
@@ -482,7 +494,7 @@ public machine i128_checked_mul(
     let left_magnitude: U128 = i128_abs_u128(left);
     let right_magnitude: U128 = i128_abs_u128(right);
     let is_negative: bool8 = (left.hi < 0i64) != (right.hi < 0i64);
-    match left_magnitude.hi != 0u64 && right_magnitude.hi != 0u64 {
+    let outcome: OptI128 = match left_magnitude.hi != 0u64 && right_magnitude.hi != 0u64 {
         true -> i128_none(),
         false -> {
             let base_product: U128 = u64_mul_wide(left_magnitude.lo, right_magnitude.lo);
@@ -502,7 +514,8 @@ public machine i128_checked_mul(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u128_ge(
@@ -528,7 +541,7 @@ machine u128_div(
     numerator: U128,
     denominator: U128
 ) -> U128 {
-    match numerator.hi == 0u64 && denominator.hi == 0u64 && denominator.lo > 0u64 {
+    transition numerator.hi == 0u64 && denominator.hi == 0u64 && denominator.lo > 0u64 {
         true -> U128 { hi: 0u64, lo: numerator.lo / denominator.lo },
         false -> div_loop(numerator, denominator, U128 { hi: 0u64, lo: 0u64 }, U128 { hi: 0u64, lo: 0u64 }, 0u8)
     }
@@ -541,8 +554,9 @@ machine u128_div(
         bit_step: u8
     ) -> U128
         requires bit_step <= 128u8
-        terminates by 128u8 - bit_step {
-        transition bit_step < 128u8 {
+        terminates by 128u8 - bit_step
+    {
+        let outcome: U128 = match bit_step < 128u8 {
             true -> {
                 let top_bit: u64 = dividend.hi >> 63u64;
                 let next_dividend: U128 = U128 {
@@ -570,7 +584,8 @@ machine u128_div(
                 }
             },
             false -> quotient
-        }
+        };
+        outcome
     }
 }
 
@@ -581,7 +596,7 @@ machine saturating_quotient(
 ) -> I128 {
     let magnitude: U128 = u128_div(i128_abs_u128(dividend), i128_abs_u128(divisor));
     let quotient: OptI128 = u128_to_i128(magnitude, (dividend.hi < 0i64) != (divisor.hi < 0i64));
-    match quotient.some {
+    transition quotient.some {
         true -> quotient.value,
         false -> i128_max_val()
     }
@@ -591,7 +606,7 @@ machine i128_shr_arith(
     value: I128,
     shift_bits: u8
 ) -> I128 {
-    match shift_bits == 0u8 || shift_bits >= 64u8 {
+    let outcome: I128 = match shift_bits == 0u8 || shift_bits >= 64u8 {
         true -> value,
         false -> {
             let shift_amount: u64 = shift_bits as u64;
@@ -605,14 +620,15 @@ machine i128_shr_arith(
             let next_high_bits: u64 = (high_bits >> shift_amount) | sign_fill;
             I128 { hi: u64_to_i64_bits(next_high_bits), lo: low_word }
         }
-    }
+    };
+    outcome
 }
 
 machine i128_shl_nonneg(
     value: I128,
     shift_bits: u8
 ) -> I128 {
-    match shift_bits == 0u8 || shift_bits >= 64u8 {
+    let outcome: I128 = match shift_bits == 0u8 || shift_bits >= 64u8 {
         true -> value,
         false -> {
             let shift_amount: u64 = shift_bits as u64;
@@ -621,7 +637,8 @@ machine i128_shl_nonneg(
             let low_word: u64 = value.lo <<% shift_amount;
             I128 { hi: u64_to_i64_bits(high_bits), lo: low_word }
         }
-    }
+    };
+    outcome
 }
 
 machine next_pow2_minus_1_nonneg(
@@ -629,7 +646,7 @@ machine next_pow2_minus_1_nonneg(
 ) -> I128 {
     let zero: I128 = i128_from_u64(0u64);
     let max_u64_i128: I128 = i128_from_u64(18446744073709551615u64);
-    match i128_le(value, zero) {
+    let outcome: I128 = match i128_le(value, zero) {
         true -> zero,
         false ->
             match i128_gt(value, max_u64_i128) {
@@ -646,7 +663,8 @@ machine next_pow2_minus_1_nonneg(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine exclude_point(
@@ -655,7 +673,7 @@ machine exclude_point(
 ) -> OptValueRange {
     let min_matches: bool8 = i128_eq(range.min, excluded_value);
     let max_matches: bool8 = i128_eq(range.max, excluded_value);
-    match min_matches && max_matches {
+    let outcome: OptValueRange = match min_matches && max_matches {
         true -> vr_none(),
         false ->
             match min_matches {
@@ -674,7 +692,8 @@ machine exclude_point(
                         false -> OptValueRange { some: true, value: range }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Sound convex-hull union (least upper bound) at CFG joins: NEVER intersects!
@@ -699,7 +718,7 @@ public machine value_range_refine_word(
 ) -> ValueRange {
     let span: ValueRange = value_range_union(current, bound);
     let max_u64: I128 = i128_from_u64(18446744073709551615u64);
-    match i128_gt(i128_saturating_sub(span.max, span.min), max_u64) {
+    let outcome: ValueRange = match i128_gt(i128_saturating_sub(span.max, span.min), max_u64) {
         true -> current,
         false -> {
             let inter: OptValueRange = value_range_intersect(current, bound);
@@ -708,7 +727,8 @@ public machine value_range_refine_word(
                 false -> current
             }
         }
-    }
+    };
+    outcome
 }
 
 // Widening operator for loop-header fixpoint convergence within `carrier`.
@@ -736,7 +756,7 @@ public machine value_range_add_exact(
 ) -> OptValueRange {
     let low_sum: OptI128 = i128_checked_add(left.min, right.min);
     let high_sum: OptI128 = i128_checked_add(left.max, right.max);
-    match low_sum.some && high_sum.some {
+    let outcome: OptValueRange = match low_sum.some && high_sum.some {
         true -> {
             let sum_range: OptValueRange = value_range_new(low_sum.value, high_sum.value);
             match sum_range.some {
@@ -745,7 +765,8 @@ public machine value_range_add_exact(
             }
         },
         false -> OptValueRange { some: true, value: carrier }
-    }
+    };
+    outcome
 }
 
 // Wrapping integer addition within `carrier`.
@@ -756,10 +777,11 @@ public machine value_range_add_wrapping(
 ) -> ValueRange {
     let low_sum: OptI128 = i128_checked_add(left.min, right.min);
     let high_sum: OptI128 = i128_checked_add(left.max, right.max);
-    match low_sum.some && high_sum.some && !i128_lt(low_sum.value, carrier.min) && i128_le(high_sum.value, carrier.max) {
+    let outcome: ValueRange = match low_sum.some && high_sum.some && !i128_lt(low_sum.value, carrier.min) && i128_le(high_sum.value, carrier.max) {
         true -> ValueRange { min: low_sum.value, max: high_sum.value },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 // Exact (Stage-03 overflow-checked) integer subtraction within `carrier`.
@@ -770,7 +792,7 @@ public machine value_range_sub_exact(
 ) -> OptValueRange {
     let low_diff: OptI128 = i128_checked_sub(left.min, right.max);
     let high_diff: OptI128 = i128_checked_sub(left.max, right.min);
-    match low_diff.some && high_diff.some {
+    let outcome: OptValueRange = match low_diff.some && high_diff.some {
         true -> {
             let diff_range: OptValueRange = value_range_new(low_diff.value, high_diff.value);
             match diff_range.some {
@@ -779,7 +801,8 @@ public machine value_range_sub_exact(
             }
         },
         false -> OptValueRange { some: true, value: carrier }
-    }
+    };
+    outcome
 }
 
 // Wrapping integer subtraction within `carrier`.
@@ -790,10 +813,11 @@ public machine value_range_sub_wrapping(
 ) -> ValueRange {
     let low_diff: OptI128 = i128_checked_sub(left.min, right.max);
     let high_diff: OptI128 = i128_checked_sub(left.max, right.min);
-    match low_diff.some && high_diff.some && !i128_lt(low_diff.value, carrier.min) && i128_le(high_diff.value, carrier.max) {
+    let outcome: ValueRange = match low_diff.some && high_diff.some && !i128_lt(low_diff.value, carrier.min) && i128_le(high_diff.value, carrier.max) {
         true -> ValueRange { min: low_diff.value, max: high_diff.value },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 // Exact (Stage-03 overflow-checked) integer multiplication within `carrier`.
@@ -806,7 +830,7 @@ public machine value_range_mul_exact(
     let corner_min_max: OptI128 = i128_checked_mul(left.min, right.max);
     let corner_max_min: OptI128 = i128_checked_mul(left.max, right.min);
     let corner_max_max: OptI128 = i128_checked_mul(left.max, right.max);
-    match corner_min_min.some && corner_min_max.some && corner_max_min.some && corner_max_max.some {
+    let outcome: OptValueRange = match corner_min_min.some && corner_min_max.some && corner_max_min.some && corner_max_max.some {
         true -> {
             let low_bound: I128 = i128_min4(corner_min_min.value, corner_min_max.value, corner_max_min.value, corner_max_max.value);
             let high_bound: I128 = i128_max4(corner_min_min.value, corner_min_max.value, corner_max_min.value, corner_max_max.value);
@@ -817,7 +841,8 @@ public machine value_range_mul_exact(
             }
         },
         false -> OptValueRange { some: true, value: carrier }
-    }
+    };
+    outcome
 }
 
 // Wrapping integer multiplication within `carrier`.
@@ -830,7 +855,7 @@ public machine value_range_mul_wrapping(
     let corner_min_max: OptI128 = i128_checked_mul(left.min, right.max);
     let corner_max_min: OptI128 = i128_checked_mul(left.max, right.min);
     let corner_max_max: OptI128 = i128_checked_mul(left.max, right.max);
-    match corner_min_min.some && corner_min_max.some && corner_max_min.some && corner_max_max.some {
+    let outcome: ValueRange = match corner_min_min.some && corner_min_max.some && corner_max_min.some && corner_max_max.some {
         true -> {
             let low_bound: I128 = i128_min4(corner_min_min.value, corner_min_max.value, corner_max_min.value, corner_max_max.value);
             let high_bound: I128 = i128_max4(corner_min_min.value, corner_min_max.value, corner_max_min.value, corner_max_max.value);
@@ -840,7 +865,8 @@ public machine value_range_mul_wrapping(
             }
         },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 // Truncating integer division by a provably positive divisor (`divisor.min > 0`).
@@ -850,7 +876,7 @@ public machine value_range_div_by_positive(
     carrier: ValueRange
 ) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match i128_le(divisor.min, zero) {
+    let outcome: OptValueRange = match i128_le(divisor.min, zero) {
         true -> vr_none(),
         false -> {
             let quot_min_min: I128 = saturating_quotient(dividend.min, divisor.min);
@@ -865,7 +891,8 @@ public machine value_range_div_by_positive(
                 false -> vr_none()
             }
         }
-    }
+    };
+    outcome
 }
 
 // Truncating integer remainder by a provably positive divisor (`divisor.min > 0`).
@@ -875,10 +902,11 @@ public machine value_range_rem_by_positive(
     carrier: ValueRange
 ) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match i128_le(divisor.min, zero) {
+    let outcome: OptValueRange = match i128_le(divisor.min, zero) {
         true -> vr_none(),
         false -> remainder_with_limit(dividend, i128_checked_sub1(divisor.max), carrier)
-    }
+    };
+    outcome
 }
 
 machine remainder_with_limit(
@@ -901,7 +929,7 @@ machine remainder_with_limit(
         false -> i128_min2(dividend.max, max_magnitude)
     };
     let remainder_range: OptValueRange = value_range_new(low_bound, high_bound);
-    match remainder_range.some {
+    transition remainder_range.some {
         true -> value_range_intersect(remainder_range.value, carrier),
         false -> vr_none()
     }
@@ -916,7 +944,7 @@ public machine value_range_bitwise_and(
     let zero: I128 = i128_from_u64(0u64);
     let left_non_negative: bool8 = !i128_lt(left.min, zero);
     let right_non_negative: bool8 = !i128_lt(right.min, zero);
-    match left_non_negative && right_non_negative {
+    let outcome: ValueRange = match left_non_negative && right_non_negative {
         true -> {
             let tightened: OptValueRange = value_range_intersect(ValueRange { min: zero, max: i128_min2(left.max, right.max) }, carrier);
             match tightened.some {
@@ -945,7 +973,8 @@ public machine value_range_bitwise_and(
                         false -> carrier
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Bitwise OR transfer function for non-negative intervals within `carrier`.
@@ -955,7 +984,7 @@ public machine value_range_bitwise_or(
     carrier: ValueRange
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match !i128_lt(left.min, zero) && !i128_lt(right.min, zero) {
+    let outcome: ValueRange = match !i128_lt(left.min, zero) && !i128_lt(right.min, zero) {
         true -> {
             let low_bound: I128 = i128_max2(left.min, right.min);
             let combined_high_bits: u64 = i64_to_u64_bits(left.max.hi) | i64_to_u64_bits(right.max.hi);
@@ -970,7 +999,8 @@ public machine value_range_bitwise_or(
             }
         },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 // Bitwise XOR transfer function for non-negative intervals within `carrier`.
@@ -980,7 +1010,7 @@ public machine value_range_bitwise_xor(
     carrier: ValueRange
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match !i128_lt(left.min, zero) && !i128_lt(right.min, zero) {
+    let outcome: ValueRange = match !i128_lt(left.min, zero) && !i128_lt(right.min, zero) {
         true -> {
             let combined_high_bits: u64 = i64_to_u64_bits(left.max.hi) | i64_to_u64_bits(right.max.hi);
             let combined_max: I128 = I128 {
@@ -994,7 +1024,8 @@ public machine value_range_bitwise_xor(
             }
         },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 // Right-shift transfer function for a shift count strictly within `0..carrier_bits`.
@@ -1006,7 +1037,7 @@ public machine value_range_shift_right(
 ) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
     let carrier_bit_limit: I128 = i128_from_u64(carrier_bits as u64);
-    match carrier_bits == 0u8 || carrier_bits > 64u8 || i128_lt(shift.min, zero) || !i128_lt(shift.max, carrier_bit_limit) {
+    let outcome: OptValueRange = match carrier_bits == 0u8 || carrier_bits > 64u8 || i128_lt(shift.min, zero) || !i128_lt(shift.max, carrier_bit_limit) {
         true -> vr_none(),
         false -> {
             let min_shift: u8 = match shift.min.lo < 64u64 {
@@ -1029,7 +1060,8 @@ public machine value_range_shift_right(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Left-shift transfer function for a non-negative value and shift count within `0..carrier_bits`.
@@ -1041,8 +1073,8 @@ public machine value_range_shift_left_checked(
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
     let carrier_bit_limit: I128 = i128_from_u64(carrier_bits as u64);
-    match carrier_bits >= 1u8 && carrier_bits <= 64u8 && !i128_lt(value_range.min, zero) && !i128_lt(shift.min, zero) && i128_lt(shift.max, carrier_bit_limit)
-            && !i128_lt(carrier.max, zero) {
+    let outcome: ValueRange = match carrier_bits >= 1u8 && carrier_bits <= 64u8 && !i128_lt(value_range.min, zero) && !i128_lt(shift.min, zero)
+            && i128_lt(shift.max, carrier_bit_limit) && !i128_lt(carrier.max, zero) {
         true -> {
             let min_shift: u8 = match shift.min.lo < 64u64 {
                 true -> shift.min.lo as u8,
@@ -1066,7 +1098,8 @@ public machine value_range_shift_left_checked(
             }
         },
         false -> carrier
-    }
+    };
+    outcome
 }
 
 machine saturating_product(
@@ -1074,14 +1107,15 @@ machine saturating_product(
     right: I128
 ) -> I128 {
     let product: OptI128 = i128_checked_mul(left, right);
-    match product.some {
+    let outcome: I128 = match product.some {
         true -> product.value,
         false ->
             match (left.hi < 0i64) != (right.hi < 0i64) {
                 true -> i128_min_val(),
                 false -> i128_max_val()
             }
-    }
+    };
+    outcome
 }
 
 // Saturation is monotone. Clamp both extrema so an interval entirely
@@ -1119,7 +1153,7 @@ public machine value_range_saturating_div(
     carrier: ValueRange
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
+    let outcome: ValueRange = match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
         true -> carrier,
         false ->
             clamped_corners(
@@ -1129,7 +1163,8 @@ public machine value_range_saturating_div(
                 saturating_quotient(dividend.max, divisor.min),
                 saturating_quotient(dividend.max, divisor.max)
             )
-    }
+    };
+    outcome
 }
 
 public machine value_range_saturating_rem(
@@ -1138,7 +1173,7 @@ public machine value_range_saturating_rem(
     carrier: ValueRange
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
+    let outcome: ValueRange = match i128_le(divisor.min, zero) && i128_le(zero, divisor.max) {
         true -> carrier,
         false -> {
             // Subtract one from the magnitude without negating I128::MIN.
@@ -1152,7 +1187,8 @@ public machine value_range_saturating_rem(
                 false -> carrier
             }
         }
-    }
+    };
+    outcome
 }
 
 // Saturating addition clamped to `carrier`.
@@ -1185,7 +1221,7 @@ public machine value_range_refine_equal(
     right_range: ValueRange,
     branch_taken: bool8
 ) -> RefinePair {
-    match branch_taken {
+    let outcome: RefinePair = match branch_taken {
         true -> {
             let common: OptValueRange = value_range_intersect(left_range, right_range);
             RefinePair {
@@ -1211,7 +1247,8 @@ public machine value_range_refine_equal(
                 right: refined_right.value
             }
         }
-    }
+    };
+    outcome
 }
 
 // Refines `(left, right)` along the `branch_taken` edge of `left < right`.
@@ -1220,7 +1257,7 @@ public machine value_range_refine_less_than(
     right_range: ValueRange,
     branch_taken: bool8
 ) -> RefinePair {
-    match branch_taken {
+    let outcome: RefinePair = match branch_taken {
         true -> {
             let refined_left: OptValueRange = match !i128_eq(right_range.max, i128_min_val()) {
                 true -> value_range_intersect(left_range, ValueRange { min: i128_min_val(), max: i128_checked_sub1(right_range.max) }),
@@ -1248,7 +1285,8 @@ public machine value_range_refine_less_than(
                 right: refined_right.value
             }
         }
-    }
+    };
+    outcome
 }
 
 // Refines `(left, right)` along the `branch_taken` edge of `left <= right`.
@@ -1257,7 +1295,7 @@ public machine value_range_refine_less_or_equal(
     right_range: ValueRange,
     branch_taken: bool8
 ) -> RefinePair {
-    match branch_taken {
+    let outcome: RefinePair = match branch_taken {
         true -> {
             let refined_left: OptValueRange = value_range_intersect(left_range, ValueRange { min: i128_min_val(), max: right_range.max });
             let refined_right: OptValueRange = value_range_intersect(right_range, ValueRange { min: left_range.min, max: i128_max_val() });
@@ -1285,7 +1323,8 @@ public machine value_range_refine_less_or_equal(
                 right: refined_right.value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_bit_width(
@@ -1298,7 +1337,8 @@ machine u64_bit_width(
         bit_count: u8
     ) -> u8
         requires bit_count <= 64u8
-        terminates by 64u8 - bit_count {
+        terminates by 64u8 - bit_count
+    {
         transition remaining != 0u64 && bit_count < 64u8 {
             true -> count_bits(remaining >> 1u64, bit_count + 1u8),
             false -> bit_count
@@ -1312,16 +1352,17 @@ public machine value_range_unsigned_bit_width(
 ) -> OptWidth {
     let zero: I128 = i128_from_u64(0u64);
     let max_u64_i128: I128 = i128_from_u64(18446744073709551615u64);
-    match i128_lt(range.min, zero) || i128_gt(range.max, max_u64_i128) {
+    let outcome: OptWidth = match i128_lt(range.min, zero) || i128_gt(range.max, max_u64_i128) {
         true -> OptWidth { some: false, bits: 0u8 },
         false -> OptWidth { some: true, bits: u64_bit_width(range.max.lo) }
-    }
+    };
+    outcome
 }
 
 machine signed_bits_of_i128(
     value: I128
 ) -> u8 {
-    match value.hi < 0i64 {
+    let outcome: u8 = match value.hi < 0i64 {
         true -> {
             let inverted: u64 = value.lo ^ 18446744073709551615u64;
             let width_bits: u8 = u64_bit_width(inverted);
@@ -1341,7 +1382,8 @@ machine signed_bits_of_i128(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Minimum signed two's-complement bit width sb in 1..=64 such that [min, max] fits in i{sb}.
@@ -1350,7 +1392,7 @@ public machine value_range_signed_bit_width(
 ) -> OptWidth {
     let min_i64_i128: I128 = i128_from_i64(-9223372036854775807i64 -% 1i64);
     let max_i64_i128: I128 = i128_from_i64(9223372036854775807i64);
-    match i128_lt(range.min, min_i64_i128) || i128_gt(range.max, max_i64_i128) {
+    let outcome: OptWidth = match i128_lt(range.min, min_i64_i128) || i128_gt(range.max, max_i64_i128) {
         true -> OptWidth { some: false, bits: 0u8 },
         false -> {
             let min_bits: u8 = signed_bits_of_i128(range.min);
@@ -1361,7 +1403,8 @@ public machine value_range_signed_bit_width(
             };
             OptWidth { some: true, bits: required_bits }
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_ranges_init(
@@ -1384,14 +1427,15 @@ public machine machine_ranges_push_param(
     range: ValueRange
 ) -> bool8 {
     let param_index: u64 = ranges.param_count;
-    match param_index < VR_MAX_PARAMS {
+    let outcome: bool8 = match param_index < VR_MAX_PARAMS {
         true -> {
             ranges.params[param_index] = ParamRangeEntry { value_id: value_id, has_range: true, range: range };
             ranges.param_count = param_index + 1u64;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine machine_ranges_sort_params(
@@ -1407,7 +1451,8 @@ public machine machine_ranges_sort_params(
         ranges: @mutable MachineValueRanges,
         param_count: u64
     )
-        requires param_count <= VR_MAX_PARAMS {
+        requires param_count <= VR_MAX_PARAMS
+    {
         match param_count > 1u64 {
             true -> {
                 let already_sorted: bool8 = params_are_sorted(ranges, param_count, 1u64);
@@ -1428,15 +1473,17 @@ public machine machine_ranges_sort_params(
             param_index: u64
         ) -> bool8
             requires param_count <= VR_MAX_PARAMS && param_index >= 1u64 && param_index <= param_count
-            terminates by param_count - param_index {
-            transition param_index < param_count {
+            terminates by param_count - param_index
+        {
+            let outcome: bool8 = match param_index < param_count {
                 false -> true,
                 true ->
                     match ranges.params[param_index - 1u64].value_id <= ranges.params[param_index].value_id {
                         false -> false,
                         true -> params_are_sorted(ranges, param_count, param_index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine sift_down_params(
@@ -1445,9 +1492,10 @@ public machine machine_ranges_sort_params(
             root_index: u64
         )
             requires heap_count <= VR_MAX_PARAMS && root_index < heap_count
-            terminates by heap_count - root_index {
+            terminates by heap_count - root_index
+        {
             let tail_count: u64 = heap_count - root_index;
-            transition tail_count > root_index + 1u64 {
+            match tail_count > root_index + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root_index + 1u64);
                     let left_child: u64 = heap_count - rem_after_left;
@@ -1472,7 +1520,7 @@ public machine machine_ranges_sort_params(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine build_params_heap(
@@ -1481,15 +1529,16 @@ public machine machine_ranges_sort_params(
             remaining_roots: u64
         )
             requires heap_count <= VR_MAX_PARAMS && remaining_roots <= heap_count
-            terminates by remaining_roots {
-            transition remaining_roots > 0u64 {
+            terminates by remaining_roots
+        {
+            match remaining_roots > 0u64 {
                 true -> {
                     let next_root: u64 = remaining_roots - 1u64;
                     sift_down_params(ranges, heap_count, next_root);
                     build_params_heap(ranges, heap_count, next_root)
                 },
                 false -> {}
-            }
+            };
         }
 
         machine drain_params_heap(
@@ -1497,8 +1546,9 @@ public machine machine_ranges_sort_params(
             heap_count: u64
         )
             requires heap_count <= VR_MAX_PARAMS
-            terminates by heap_count {
-            transition heap_count > 1u64 {
+            terminates by heap_count
+        {
+            match heap_count > 1u64 {
                 true -> {
                     let last_index: u64 = heap_count - 1u64;
                     let top_entry: ParamRangeEntry = ranges.params[0u64];
@@ -1508,7 +1558,7 @@ public machine machine_ranges_sort_params(
                     drain_params_heap(ranges, last_index)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -1518,7 +1568,7 @@ public machine machine_ranges_parameter(
     value_id: u64
 ) -> OptValueRange {
     let param_count: u64 = ranges.param_count;
-    match param_count <= VR_MAX_PARAMS {
+    transition param_count <= VR_MAX_PARAMS {
         true -> binary_search_param(ranges, value_id, 0u64, param_count, param_count),
         false -> vr_none()
     }
@@ -1531,8 +1581,9 @@ public machine machine_ranges_parameter(
         param_count: u64
     ) -> OptValueRange
         requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: OptValueRange = match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1557,7 +1608,8 @@ public machine machine_ranges_parameter(
                 }
             },
             false -> vr_none()
-        }
+        };
+        outcome
     }
 }
 
@@ -1581,8 +1633,9 @@ machine tighten_param(
         param_count: u64
     )
         requires low_index <= param_count && span <= param_count - low_index && param_count <= VR_MAX_PARAMS
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1611,7 +1664,7 @@ machine tighten_param(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1680,7 +1733,7 @@ public machine apply_constraints(
                         },
                     _ -> tighten_param(ranges, constraint.value_id, ValueRange { min: constraint.constant, max: constraint.constant })
                 }
-        }
+        };
     }
 
     machine apply_constraint_loop(
@@ -1689,14 +1742,15 @@ public machine apply_constraints(
         constraint_index: u64
     )
         requires constraint_index <= constraints.length
-        terminates by constraints.length - constraint_index {
-        transition constraint_index < constraints.length {
+        terminates by constraints.length - constraint_index
+    {
+        match constraint_index < constraints.length {
             true -> {
                 apply_one(ranges, constraints[constraint_index]);
                 apply_constraint_loop(ranges, constraints, constraint_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1705,7 +1759,8 @@ public machine proved_ranges_from_entries(
     out_proved: @mutable ProvedValueRanges,
     rows: @mutable [MachineRangesRow]
 )
-    requires entries.length <= rows.length {
+    requires entries.length <= rows.length
+{
     out_proved.count = 0u64;
     retain_nonempty(entries, out_proved, rows, 0u64);
     let machine_count: u64 = out_proved.count;
@@ -1721,8 +1776,9 @@ public machine proved_ranges_from_entries(
         entry_index: u64
     )
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        match entry_index < entries.length {
             true -> {
                 let row: MachineRangesRow = entries[entry_index];
                 let write_count: u64 = out_proved.count;
@@ -1736,14 +1792,15 @@ public machine proved_ranges_from_entries(
                 retain_nonempty(entries, out_proved, rows, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_machines(
         rows: @mutable [MachineRangesRow],
         machine_count: u64
     )
-        requires machine_count <= rows.length {
+        requires machine_count <= rows.length
+    {
         match machine_count > 1u64 {
             true -> {
                 let already_sorted: bool8 = machines_are_sorted(rows, machine_count, 1u64);
@@ -1764,15 +1821,17 @@ public machine proved_ranges_from_entries(
             row_index: u64
         ) -> bool8
             requires machine_count <= rows.length && row_index >= 1u64 && row_index <= machine_count
-            terminates by machine_count - row_index {
-            transition row_index < machine_count {
+            terminates by machine_count - row_index
+        {
+            let outcome: bool8 = match row_index < machine_count {
                 false -> true,
                 true ->
                     match rows[row_index - 1u64].machine_id <= rows[row_index].machine_id {
                         false -> false,
                         true -> machines_are_sorted(rows, machine_count, row_index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine sift_down_machines(
@@ -1781,9 +1840,10 @@ public machine proved_ranges_from_entries(
             root_index: u64
         )
             requires heap_count <= rows.length && root_index < heap_count
-            terminates by heap_count - root_index {
+            terminates by heap_count - root_index
+        {
             let tail_count: u64 = heap_count - root_index;
-            transition tail_count > root_index + 1u64 {
+            match tail_count > root_index + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root_index + 1u64);
                     let left_child: u64 = heap_count - rem_after_left;
@@ -1808,7 +1868,7 @@ public machine proved_ranges_from_entries(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine build_machines_heap(
@@ -1817,15 +1877,16 @@ public machine proved_ranges_from_entries(
             remaining_roots: u64
         )
             requires heap_count <= rows.length && remaining_roots <= heap_count
-            terminates by remaining_roots {
-            transition remaining_roots > 0u64 {
+            terminates by remaining_roots
+        {
+            match remaining_roots > 0u64 {
                 true -> {
                     let next_root: u64 = remaining_roots - 1u64;
                     sift_down_machines(rows, heap_count, next_root);
                     build_machines_heap(rows, heap_count, next_root)
                 },
                 false -> {}
-            }
+            };
         }
 
         machine drain_machines_heap(
@@ -1833,8 +1894,9 @@ public machine proved_ranges_from_entries(
             heap_count: u64
         )
             requires heap_count <= rows.length
-            terminates by heap_count {
-            transition heap_count > 1u64 {
+            terminates by heap_count
+        {
+            match heap_count > 1u64 {
                 true -> {
                     let last_index: u64 = heap_count - 1u64;
                     let top_row: MachineRangesRow = rows[0u64];
@@ -1844,7 +1906,7 @@ public machine proved_ranges_from_entries(
                     drain_machines_heap(rows, last_index)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -1855,7 +1917,7 @@ public machine proved_ranges_find_machine_idx(
     machine_id: u64
 ) -> u64 {
     let machine_count: u64 = proved.count;
-    match machine_count <= rows.length {
+    transition machine_count <= rows.length {
         true -> binary_search_machine(rows, machine_id, 0u64, machine_count, machine_count),
         false -> rows.length
     }
@@ -1868,8 +1930,9 @@ public machine proved_ranges_find_machine_idx(
         machine_count: u64
     ) -> u64
         requires low_index <= machine_count && span <= machine_count - low_index && machine_count <= rows.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_minus_one: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1890,7 +1953,8 @@ public machine proved_ranges_find_machine_idx(
                 }
             },
             false -> rows.length
-        }
+        };
+        outcome
     }
 }
 
@@ -1984,7 +2048,7 @@ public machine value_order_decides(
     known: ValueOrder,
     predicate: ValueOrder
 ) -> u8 {
-    match known.bits == 0u8 || known.bits > VALUE_ORDER_ANY || predicate.bits > VALUE_ORDER_ANY {
+    let outcome: u8 = match known.bits == 0u8 || known.bits > VALUE_ORDER_ANY || predicate.bits > VALUE_ORDER_ANY {
         true -> ORDER_DECISION_NONE,
         false -> {
             let common: u8 = known.bits & predicate.bits;
@@ -1997,7 +2061,8 @@ public machine value_order_decides(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine value_range_from_signed(
@@ -2020,14 +2085,15 @@ public machine value_range_compare_equal(
     left: ValueRange,
     right: ValueRange
 ) -> u8 {
-    match i128_eq(left.min, left.max) && i128_eq(right.min, right.max) && i128_eq(left.min, right.min) {
+    let outcome: u8 = match i128_eq(left.min, left.max) && i128_eq(right.min, right.max) && i128_eq(left.min, right.min) {
         true -> ORDER_DECISION_TRUE,
         false ->
             match i128_lt(left.max, right.min) || i128_lt(right.max, left.min) {
                 true -> ORDER_DECISION_FALSE,
                 false -> ORDER_DECISION_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Statically decides `left < right`.
@@ -2035,14 +2101,15 @@ public machine value_range_compare_less_than(
     left: ValueRange,
     right: ValueRange
 ) -> u8 {
-    match i128_lt(left.max, right.min) {
+    let outcome: u8 = match i128_lt(left.max, right.min) {
         true -> ORDER_DECISION_TRUE,
         false ->
             match !i128_lt(left.min, right.max) {
                 true -> ORDER_DECISION_FALSE,
                 false -> ORDER_DECISION_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Statically decides `left <= right`.
@@ -2050,14 +2117,15 @@ public machine value_range_compare_less_or_equal(
     left: ValueRange,
     right: ValueRange
 ) -> u8 {
-    match i128_le(left.max, right.min) {
+    let outcome: u8 = match i128_le(left.max, right.min) {
         true -> ORDER_DECISION_TRUE,
         false ->
             match i128_gt(left.min, right.max) {
                 true -> ORDER_DECISION_FALSE,
                 false -> ORDER_DECISION_NONE
             }
-    }
+    };
+    outcome
 }
 
 public data OptValueOrder [copy] {
@@ -2100,7 +2168,7 @@ public machine value_order_ordered(
     left_value_id: u64,
     right_value_id: u64
 ) -> ParameterOrder {
-    match left_value_id <= right_value_id {
+    let outcome: ParameterOrder = match left_value_id <= right_value_id {
         true -> ParameterOrder {
                 machine_id: machine_id,
                 left_value_id: left_value_id,
@@ -2113,7 +2181,8 @@ public machine value_order_ordered(
                 right_value_id: left_value_id,
                 order: value_order_reversed(order)
             }
-    }
+    };
+    outcome
 }
 
 machine machine_ranges_has_param(
@@ -2121,7 +2190,7 @@ machine machine_ranges_has_param(
     target_value_id: u64
 ) -> bool8 {
     let param_count: u64 = ranges.param_count;
-    match param_count <= VR_MAX_PARAMS {
+    transition param_count <= VR_MAX_PARAMS {
         true -> search(ranges, target_value_id, 0u64, param_count),
         false -> false
     }
@@ -2133,8 +2202,9 @@ machine machine_ranges_has_param(
         span: u64
     ) -> bool8
         requires low_index <= VR_MAX_PARAMS && span <= VR_MAX_PARAMS - low_index
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -2155,7 +2225,8 @@ machine machine_ranges_has_param(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2181,7 +2252,7 @@ public machine apply_parameter_order_constraints(
             2u8 -> VALUE_ORDER_EQUAL,
             _ -> VALUE_ORDER_NONE
         };
-        match base_bits == VALUE_ORDER_NONE {
+        let outcome: OptValueOrder = match base_bits == VALUE_ORDER_NONE {
             true -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } },
             false -> {
                 let base_order: ValueOrder = ValueOrder { bits: base_bits };
@@ -2191,7 +2262,8 @@ public machine apply_parameter_order_constraints(
                 };
                 OptValueOrder { some: true, value: final_order }
             }
-        }
+        };
+        outcome
     }
 
     machine loop_constraints(
@@ -2203,8 +2275,9 @@ public machine apply_parameter_order_constraints(
         constraint_index: u64
     ) -> bool8
         requires constraint_index <= constraints.length
-        terminates by constraints.length - constraint_index {
-        transition constraint_index < constraints.length {
+        terminates by constraints.length - constraint_index
+    {
+        let outcome: bool8 = match constraint_index < constraints.length {
             true -> {
                 let constraint: ParameterOrderConstraint = constraints[constraint_index];
                 let opt_order: OptValueOrder = order_for_op(constraint.op, constraint.negated);
@@ -2225,7 +2298,8 @@ public machine apply_parameter_order_constraints(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -2255,14 +2329,15 @@ public machine canonicalize_parameter_orders(
         true -> order_count,
         false -> orders.length
     };
-    match limit <= 1u64 {
+    let outcome: u64 = match limit <= 1u64 {
         true -> limit,
         false -> {
             build_heap(orders, limit, limit / 2u64);
             drain_heap(orders, limit);
             dedup_sorted(orders, limit, 1u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         orders: @mutable [ParameterOrder],
@@ -2270,9 +2345,10 @@ public machine canonicalize_parameter_orders(
         root_index: u64
     )
         requires heap_count <= orders.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let tail_count: u64 = heap_count - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_count - rem_after_left;
@@ -2300,7 +2376,7 @@ public machine canonicalize_parameter_orders(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -2309,15 +2385,16 @@ public machine canonicalize_parameter_orders(
         cursor: u64
     )
         requires heap_count <= orders.length && cursor <= heap_count
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
                 sift_down(orders, heap_count, next_root);
                 build_heap(orders, heap_count, next_root)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -2325,8 +2402,9 @@ public machine canonicalize_parameter_orders(
         remaining: u64
     )
         requires remaining <= orders.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let max_entry: ParameterOrder = orders[0];
@@ -2336,7 +2414,7 @@ public machine canonicalize_parameter_orders(
                 drain_heap(orders, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -2346,8 +2424,9 @@ public machine canonicalize_parameter_orders(
         write_index: u64
     ) -> u64
         requires total_count <= orders.length && write_index < total_count && read_index <= total_count
-        terminates by total_count - read_index {
-        transition read_index < total_count {
+        terminates by total_count - read_index
+    {
+        let outcome: u64 = match read_index < total_count {
             true -> {
                 let current_entry: ParameterOrder = orders[read_index];
                 let prev_entry: ParameterOrder = orders[write_index];
@@ -2378,7 +2457,8 @@ public machine canonicalize_parameter_orders(
             false -> {
                 write_index + 1u64
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2407,8 +2487,9 @@ public machine parameter_order_lookup(
         span: u64
     ) -> OptValueOrder
         requires low_index <= orders.length && span <= orders.length - low_index
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: OptValueOrder = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -2435,7 +2516,8 @@ public machine parameter_order_lookup(
                 }
             },
             false -> OptValueOrder { some: false, value: ValueOrder { bits: VALUE_ORDER_NONE } }
-        }
+        };
+        outcome
     }
 }
 
@@ -2451,8 +2533,9 @@ machine digest32_compare(
         byte_index: u64
     ) -> u8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: u8 = match byte_index < 32u64 {
             true -> {
                 let left_byte: u8 = left[byte_index];
                 let right_byte: u8 = right[byte_index];
@@ -2466,7 +2549,8 @@ machine digest32_compare(
                 }
             },
             false -> 0u8
-        }
+        };
+        outcome
     }
 }
 
@@ -2480,15 +2564,17 @@ machine digest32_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match digest[byte_index] != 0u8 {
                     true -> false,
                     false -> check_bytes(digest, byte_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -2496,7 +2582,7 @@ machine sealed_index_order_lt(
     left: SealedIndexOrder,
     right: SealedIndexOrder
 ) -> bool8 {
-    match left.machine_id != right.machine_id {
+    let outcome: bool8 = match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         false ->
             match left.operation_id != right.operation_id {
@@ -2517,7 +2603,8 @@ machine sealed_index_order_lt(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Sorts `orders[0..order_count]` in O(N log N) into canonical `SealedIndexOrder` order.
@@ -2543,9 +2630,10 @@ public machine canonicalize_sealed_index_orders(
         root_index: u64
     )
         requires heap_count <= orders.length && root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let tail_count: u64 = heap_count - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_count - rem_after_left;
@@ -2573,7 +2661,7 @@ public machine canonicalize_sealed_index_orders(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -2582,15 +2670,16 @@ public machine canonicalize_sealed_index_orders(
         cursor: u64
     )
         requires heap_count <= orders.length && cursor <= heap_count
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             true -> {
                 let next_root: u64 = cursor - 1u64;
                 sift_down(orders, heap_count, next_root);
                 build_heap(orders, heap_count, next_root)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -2598,8 +2687,9 @@ public machine canonicalize_sealed_index_orders(
         remaining: u64
     )
         requires remaining <= orders.length
-        terminates by remaining {
-        transition remaining > 1u64 {
+        terminates by remaining
+    {
+        match remaining > 1u64 {
             true -> {
                 let last_index: u64 = remaining - 1u64;
                 let max_entry: SealedIndexOrder = orders[0];
@@ -2609,7 +2699,7 @@ public machine canonicalize_sealed_index_orders(
                 drain_heap(orders, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2645,8 +2735,9 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low_index <= orders.length && span <= orders.length - low_index
         ensures result <= orders.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -2662,7 +2753,8 @@ public machine sealed_index_orders_span(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -2673,8 +2765,9 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low_index <= orders.length && span <= orders.length - low_index
         ensures result <= orders.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -2690,7 +2783,8 @@ public machine sealed_index_orders_span(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -2701,7 +2795,7 @@ public machine verify_proved_ranges_transport_integrity(
     sealed_orders: @[SealedIndexOrder],
     sealed_count: u64
 ) -> TransportIntegrityCheck {
-    match proved.count > rows.length || sealed_count > sealed_orders.length {
+    let outcome: TransportIntegrityCheck = match proved.count > rows.length || sealed_count > sealed_orders.length {
         true ->
             TransportIntegrityCheck {
                 status: TRANSPORT_INTEGRITY_CAPACITY_EXCEEDED,
@@ -2723,7 +2817,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ok_check(
     ) -> TransportIntegrityCheck {
@@ -2742,8 +2837,9 @@ public machine verify_proved_ranges_transport_integrity(
         row_index: u64
     ) -> TransportIntegrityCheck
         requires machine_count <= rows.length && row_index <= machine_count
-        terminates by machine_count - row_index {
-        transition row_index < machine_count && row_index + 1u64 < machine_count {
+        terminates by machine_count - row_index
+    {
+        let outcome: TransportIntegrityCheck = match row_index < machine_count && row_index + 1u64 < machine_count {
             true -> {
                 let first_id: u64 = rows[row_index].machine_id;
                 let second_id: u64 = rows[row_index + 1u64].machine_id;
@@ -2771,7 +2867,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> ok_check()
-        }
+        };
+        outcome
     }
 
     machine check_duplicate_params(
@@ -2781,8 +2878,9 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> TransportIntegrityCheck
         requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index {
-        transition param_index + 1u64 < param_count {
+        terminates by param_count - param_index
+    {
+        let outcome: TransportIntegrityCheck = match param_index + 1u64 < param_count {
             true -> {
                 let first_val: u64 = ranges.params[param_index].value_id;
                 let second_val: u64 = ranges.params[param_index + 1u64].value_id;
@@ -2810,7 +2908,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> ok_check()
-        }
+        };
+        outcome
     }
 
     machine check_param_ranges(
@@ -2820,8 +2919,9 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> TransportIntegrityCheck
         requires param_count <= VR_MAX_PARAMS && param_index <= param_count
-        terminates by param_count - param_index {
-        transition param_index < param_count {
+        terminates by param_count - param_index
+    {
+        let outcome: TransportIntegrityCheck = match param_index < param_count {
             true -> {
                 let entry: ParamRangeEntry = ranges.params[param_index];
                 match entry.has_range && i128_gt(entry.range.min, entry.range.max) {
@@ -2837,7 +2937,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> ok_check()
-        }
+        };
+        outcome
     }
 
     machine check_machines(
@@ -2846,8 +2947,9 @@ public machine verify_proved_ranges_transport_integrity(
         row_index: u64
     ) -> TransportIntegrityCheck
         requires machine_count <= rows.length && row_index <= machine_count
-        terminates by machine_count - row_index {
-        transition row_index < machine_count {
+        terminates by machine_count - row_index
+    {
+        let outcome: TransportIntegrityCheck = match row_index < machine_count {
             true -> {
                 let row: MachineRangesRow = rows[row_index];
                 match row.ranges.param_count > VR_MAX_PARAMS {
@@ -2862,7 +2964,7 @@ public machine verify_proved_ranges_transport_integrity(
                     false -> {
                         let dup_param: TransportIntegrityCheck = check_duplicate_params(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
                         let invalid_param: TransportIntegrityCheck = check_param_ranges(@row.ranges, row.machine_id, row.ranges.param_count, 0u64);
-                        transition {
+                        match {
                             dup_param.status != TRANSPORT_INTEGRITY_OK -> dup_param,
                             invalid_param.status != TRANSPORT_INTEGRITY_OK -> invalid_param,
                             row.ranges.has_return_range && i128_gt(row.ranges.return_range.min, row.ranges.return_range.max) ->
@@ -2879,7 +2981,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> ok_check()
-        }
+        };
+        outcome
     }
 
     machine check_sealed_orders(
@@ -2888,8 +2991,9 @@ public machine verify_proved_ranges_transport_integrity(
         order_index: u64
     ) -> TransportIntegrityCheck
         requires sealed_limit <= sealed_orders.length && order_index <= sealed_limit
-        terminates by sealed_limit - order_index {
-        transition order_index < sealed_limit {
+        terminates by sealed_limit - order_index
+    {
+        let outcome: TransportIntegrityCheck = match order_index < sealed_limit {
             true -> {
                 let order: SealedIndexOrder = sealed_orders[order_index];
                 match digest32_is_zero(@order.accepted_fact) || order.index_value_id == order.length_value_id {
@@ -2905,7 +3009,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> ok_check()
-        }
+        };
+        outcome
     }
 }
 
@@ -2929,10 +3034,11 @@ public machine selected_value_ranges_set(
     value_id: u64,
     range: ValueRange
 ) -> bool8 {
-    match ranges.count <= entries.length && value_id > 0u64 && i128_le(range.min, range.max) {
+    let outcome: bool8 = match ranges.count <= entries.length && value_id > 0u64 && i128_le(range.min, range.max) {
         true -> set_or_append(ranges, entries, value_id, range, 0u64),
         false -> false
-    }
+    };
+    outcome
 
     machine set_or_append(
         ranges: @mutable SelectedValueRanges,
@@ -2942,8 +3048,9 @@ public machine selected_value_ranges_set(
         entry_index: u64
     ) -> bool8
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < ranges.count && entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < ranges.count && entry_index < entries.length {
             true -> {
                 match entries[entry_index].value_id == value_id {
                     true -> {
@@ -2964,7 +3071,8 @@ public machine selected_value_ranges_set(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2987,8 +3095,9 @@ public machine selected_value_ranges_invalidate_val(
         entry_index: u64
     )
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < ranges.count && entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        match entry_index < ranges.count && entry_index < entries.length {
             true -> {
                 match entries[entry_index].value_id == value_id {
                     true -> {
@@ -2999,7 +3108,7 @@ public machine selected_value_ranges_invalidate_val(
                 clear_value_range(ranges, entries, value_id, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -3014,13 +3123,14 @@ public machine selected_value_ranges_lookup(
     entries: @[ParamRangeEntry],
     value_id: u64
 ) -> OptValueRange {
-    match ranges.ok && ranges.count <= entries.length && value_id > 0u64 {
+    let outcome: OptValueRange = match ranges.ok && ranges.count <= entries.length && value_id > 0u64 {
         true -> find_value_range(ranges, entries, value_id, 0u64),
         false -> OptValueRange {
                 some: false,
                 value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
             }
-    }
+    };
+    outcome
 
     machine find_value_range(
         ranges: @SelectedValueRanges,
@@ -3029,8 +3139,9 @@ public machine selected_value_ranges_lookup(
         entry_index: u64
     ) -> OptValueRange
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < ranges.count && entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: OptValueRange = match entry_index < ranges.count && entry_index < entries.length {
             true -> {
                 let entry: ParamRangeEntry = entries[entry_index];
                 match entry.value_id == value_id && entry.has_range {
@@ -3042,6 +3153,7 @@ public machine selected_value_ranges_lookup(
                     some: false,
                     value: ValueRange { min: i128_from_u64(0u64), max: i128_from_u64(0u64) }
                 }
-        }
+        };
+        outcome
     }
 }

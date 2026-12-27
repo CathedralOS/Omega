@@ -107,7 +107,7 @@ machine write_targets(
     realized: bool8
 ) -> u8 {
     let status: u8 = |wire|::write_len(writer, bytes, targets.length);
-    match status == |codec|::CODEC_OK {
+    transition status == |codec|::CODEC_OK {
         true -> walk(writer, bytes, targets, names, fields, retired, storage, fragments, realized, 0),
         false -> status
     }
@@ -125,8 +125,9 @@ machine write_targets(
         index: u64
     ) -> u8
         requires index <= targets.length
-        terminates by targets.length - index {
-        transition index == targets.length {
+        terminates by targets.length - index
+    {
+        let outcome: u8 = match index == targets.length {
             true -> |codec|::CODEC_OK,
             false -> {
                 let row: RecordRealization = targets[index];
@@ -139,7 +140,8 @@ machine write_targets(
                     true -> walk(writer, bytes, targets, names, fields, retired, storage, fragments, realized, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -151,11 +153,11 @@ machine write_input(
 ) -> u8 {
     let first: u64 = row.target_start;
     let byte_length: u64 = row.target_len;
-    transition {
+    let outcome: u8 = match {
         byte_length == 0 || first > names.length || byte_length > names.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let status: u8 = |wire|::write_string(writer, bytes, @names[first..first + byte_length]);
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 |wire|::write_u64(writer, bytes, row.pointer_size) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
                 |wire|::write_u64(writer, bytes, row.pointer_alignment) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
@@ -164,7 +166,8 @@ machine write_input(
                 _ -> |wire|::write_bool(writer, bytes, row.little_endian)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_realization(
@@ -182,7 +185,7 @@ machine write_realization(
     let count: u64 = row.field_count;
     let start: u64 = row.first_retired;
     let byte_length: u64 = row.retired_count;
-    transition {
+    let outcome: u8 = match {
         first > fields.length || count > fields.length - first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         stored > storage.length || count > storage.length - stored -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         start > retired.length || byte_length > retired.length - start -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -197,14 +200,15 @@ machine write_realization(
                 true -> write_input(writer, bytes, names, row),
                 false -> removed
             };
-            transition {
+            match {
                 input != |codec|::CODEC_OK -> input,
                 |wire|::write_u64(writer, bytes, row.byte_size) != |codec|::CODEC_OK || |wire|::write_u64(writer, bytes, row.byte_alignment) != |codec|::CODEC_OK ->
                     |codec|::CODEC_ERR_UNEXPECTED_END,
                 _ -> write_storage(writer, bytes, @storage[stored..stored + count], fragments, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_fields(
@@ -214,16 +218,17 @@ machine write_fields(
     index: u64
 ) -> u8
     requires index <= fields.length
-    terminates by fields.length - index {
+    terminates by fields.length - index
+{
     let count: u8 = match index == 0 {
         true -> |wire|::write_len(writer, bytes, fields.length),
         false -> |codec|::CODEC_OK
     };
-    transition {
+    let outcome: u8 = match {
         count != |codec|::CODEC_OK || index == fields.length -> count,
         _ -> {
             let field: SchemaField = fields[index];
-            transition {
+            match {
                 field.record_field == 0 || field.schema_field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
                 field.kind > |layouts|::SCHEMA_FIELD_KIND_REPEATED || field.layout_source > |layouts|::FIELD_LAYOUT_SOURCE_EXPLICIT ->
                     |codec|::CODEC_ERR_INVALID_TAG,
@@ -239,7 +244,8 @@ machine write_fields(
                 _ -> write_fields(writer, bytes, fields, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_retired(
@@ -249,16 +255,18 @@ machine write_retired(
     index: u64
 ) -> u8
     requires index <= retired.length
-    terminates by retired.length - index {
+    terminates by retired.length - index
+{
     let status: u8 = match index == 0 {
         true -> |wire|::write_len(writer, bytes, retired.length),
         false -> |codec|::CODEC_OK
     };
-    transition {
+    let outcome: u8 = match {
         status != |codec|::CODEC_OK || index == retired.length -> status,
         |wire|::write_u64(writer, bytes, retired[index]) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         _ -> write_retired(writer, bytes, retired, index + 1)
-    }
+    };
+    outcome
 }
 
 machine write_storage(
@@ -269,18 +277,19 @@ machine write_storage(
     index: u64
 ) -> u8
     requires index <= storage.length
-    terminates by storage.length - index {
+    terminates by storage.length - index
+{
     let status: u8 = match index == 0 {
         true -> |wire|::write_len(writer, bytes, storage.length),
         false -> |codec|::CODEC_OK
     };
-    transition {
+    let outcome: u8 = match {
         status != |codec|::CODEC_OK || index == storage.length -> status,
         _ -> {
             let row: RequiredStorage = storage[index];
             let start: u64 = row.first_fragment;
             let byte_length: u64 = row.fragment_count;
-            transition {
+            match {
                 row.field == 0 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
                 row.tag == |types|::FIELD_STORAGE_NONE || (row.tag == |types|::FIELD_STORAGE_FRAGMENTED) != (byte_length != 0) ->
                     |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -303,5 +312,6 @@ machine write_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }

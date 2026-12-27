@@ -4,5 +4,5 @@ machine relay(view:@mutable [u8]) requires view.length>=3 {
 }
 machine main()->u8 {mutable a:[u8;4]; a[0]=4;a[3]=9;
     relay(@mutable a[..]);
-    match a[0]==4 && a[3]==9 {true->a[1],_->7}
+    transition a[0]==4 && a[3]==9 {true->a[1],_->7}
 }

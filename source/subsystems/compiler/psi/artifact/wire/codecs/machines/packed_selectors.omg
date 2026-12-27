@@ -28,7 +28,7 @@ public machine read_selector(
 ) -> Operands {
     let selector: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let value: u8 = selector.value;
-    transition {
+    let outcome: Operands = match {
         selector.status != |codec|::CODEC_OK -> Operands { status: selector.status, .. },
         tag == INTEGER_UNARY && value <= 87 -> Operands { status: read_unary_immediate(reader, bytes, value), count: 1 },
         tag == INTEGER_BINARY && value <= 208 -> Operands {
@@ -46,7 +46,8 @@ public machine read_selector(
         tag == FLOAT_BINARY && value <= 30 && value != 3 && value != 7 -> Operands { status: |codec|::CODEC_OK, count: 2 },
         tag == FLOAT_TERNARY && (value == 0 || value == 3 || (value >= 5 && value <= 8)) -> Operands { status: |codec|::CODEC_OK, count: 3 },
         _ -> Operands { status: |codec|::CODEC_ERR_INVALID_TAG, .. }
-    }
+    };
+    outcome
 }
 
 machine read_binary_immediate(
@@ -54,15 +55,15 @@ machine read_binary_immediate(
     bytes: @[u8],
     selector: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         selector == 2 -> {
             // ShuffleI16x8 has eight byte indexes into sixteen input lanes.
             // Read the whole array first. Each index must fit in four bits.
             let lanes: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-            transition {
+            match {
                 lanes.status != |codec|::CODEC_OK -> lanes.status,
                 _ -> {
-                    transition (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 {
+                    match (lanes.value & 0xf0f0f0f0f0f0f0f0u64) != 0 {
                         true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         false -> |codec|::CODEC_OK
                     }
@@ -71,12 +72,13 @@ machine read_binary_immediate(
         },
         selector == 67 || selector == 148 -> read_bounded_count(reader, bytes, 15),
         _ -> {
-            transition selector == 149 {
+            match selector == 149 {
                 true -> |wire|::read_u8(reader, bytes).status,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_unary_immediate(
@@ -84,7 +86,7 @@ machine read_unary_immediate(
     bytes: @[u8],
     selector: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         selector == 0 || selector == 23 || selector == 24 || selector == 29 || selector == 30 || selector == 37 || selector == 73 || selector == 86 ->
             read_bounded_count(reader, bytes, 15),
         selector == 7 || selector == 15 || selector == 20 || selector == 21 || selector == 32 || selector == 33 || selector == 38 || selector == 71 ->
@@ -92,12 +94,13 @@ machine read_unary_immediate(
         selector == 25 || selector == 26 -> read_bounded_count(reader, bytes, 63),
         selector == 36 || selector == 41 -> read_bounded_count(reader, bytes, 8),
         _ -> {
-            transition selector == 31 {
+            match selector == 31 {
                 true -> |wire|::read_u8(reader, bytes).status,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_bounded_count(
@@ -106,13 +109,14 @@ machine read_bounded_count(
     maximum: u8
 ) -> u8 {
     let count: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         count.status != |codec|::CODEC_OK -> count.status,
         _ -> {
-            transition count.value > maximum {
+            match count.value > maximum {
                 true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }

@@ -106,7 +106,8 @@ public machine shared(
             partition.site_y[rival]
         );
         let length: f64 = |geometry|::distance(first_value, second_value, end_x, end_y);
-        transition |geometry|::absolute(start_difference) <= 0.000001 && |geometry|::absolute(end_difference) <= 0.000001 && length > 0.000000000001 {
+        let selected_branch: bool8 = |geometry|::absolute(start_difference) <= 0.000001 && |geometry|::absolute(end_difference) <= 0.000001 && length > 0.000000000001;
+        transition selected_branch {
             true -> (true),
             false -> edge(partition, owner, rival, index + 1)
         }
@@ -216,10 +217,10 @@ public machine verify(
     )
         terminates? {
         let expected: f64 = |geometry|::area(@partition.boundary);
-        transition |geometry|::absolute(partition.total - expected) <= 0.000001 {
+        match |geometry|::absolute(partition.total - expected) <= 0.000001 {
             true -> done(),
             false -> fail(partition)
-        }
+        };
     }
 
     machine fail(

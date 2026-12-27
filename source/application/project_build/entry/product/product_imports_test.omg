@@ -32,7 +32,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -45,7 +46,8 @@ machine span(
     start: u64,
     end: u64
 ) -> |rel|::SyntaxSourceSpan
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |rel|::SyntaxSourceSpan {
         source_id: 0,
         span: |rel|::SyntaxSpan { start: start as u32, end: end as u32 }
@@ -56,14 +58,16 @@ machine name(
     start: u64,
     end: u64
 ) -> |ids|::Identifier
-    requires start <= 4294967295u64 && end <= 4294967295u64 {
+    requires start <= 4294967295u64 && end <= 4294967295u64
+{
     |ids|::ident_source_backed(1, span(start, end))
 }
 
 public machine test_only_the_executed_alias_selects_a_deferred_local_file()
     satisfies ProductImportTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use old.omg; use src/main.omg as app; bind";
     mutable roots: |executed|::Executed;
     mutable output: |authored|::EntryImports;
@@ -131,7 +135,8 @@ machine refused(
     roots: @|executed|::Executed,
     output: @mutable |authored|::EntryImports
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(|product|::select_local(source, 0, 1, items, members, roots, output) in |product|::Selection::Refused);
     check(output.count == 0 && output.local_count == 0 && output.used == 0);
 }
@@ -139,8 +144,9 @@ machine refused(
 public machine test_query_uses_the_exact_spelling_and_issuing_page()
     satisfies ProductImportTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition |companion_names|::companion_names_create() {
+    crashes? Trap
+{
+    match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -149,14 +155,15 @@ public machine test_query_uses_the_exact_spelling_and_issuing_page()
             run_query_spelling_checks(@mutable names);
             |companion_names|::companion_names_release(move names);
         }
-    }
+    };
 }
 
 machine run_query_spelling_checks(
     names: @mutable |companion_names|::CompanionNames
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use old.omg; use src/main.omg as app; |reflect|::parameter(|app|::Ops::run::this)";
     mutable output: |authored|::EntryImports;
     output.entry_length = 3;
@@ -293,7 +300,8 @@ machine facts_name_path<'view>(
 public machine test_child_uses_installed_path_from_the_issuing_import()
     satisfies ProductImportTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use old.omg; use {omega}/language/core/process/process_exit.omg as proc;";
     mutable output: |authored|::EntryImports;
     let members: [|ids|::Identifier; 5] = [
@@ -331,7 +339,8 @@ public machine test_child_uses_installed_path_from_the_issuing_import()
 public machine test_service_import_belongs_to_the_returning_build()
     satisfies ProductImportTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use {sys}/clock.omg as s;";
     let members: [|ids|::Identifier; 1] = [name(10, 15)];
     mutable items: [|imports|::Row; 1];
@@ -430,7 +439,8 @@ public machine test_service_import_belongs_to_the_returning_build()
 public machine test_product_path_ranges_reject_overflow_and_truncation()
     satisfies ProductImportTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let span: |custody|::TextSpan = |product|::member("|app|::member", "app");
     check(span.start == 7 && span.len == 6);
     check(|bytes|::bytes_equal(|product|::text("|app|::member", span), "member"));

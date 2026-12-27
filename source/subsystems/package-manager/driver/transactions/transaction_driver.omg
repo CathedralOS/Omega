@@ -203,7 +203,8 @@ public machine format_published_footer(
     target_count: u64,
     output: @mutable [u8]
 ) -> PathWriteOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let out: |tx_life|::FooterWriteOutcome = |txe|::tx_format_published_footer(package_count, target_count, output);
     PathWriteOutcome { ok: out.ok, written: out.written }
 }
@@ -212,25 +213,27 @@ public machine format_review_document_rel_path(
     target_id: u64,
     output: @mutable [u8]
 ) -> PathWriteOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let short_name: @[u8] = target_short_name(target_id);
-    transition short_name.length == 0u64 || output.length < 22u64 {
+    let outcome: PathWriteOutcome = match short_name.length == 0u64 || output.length < 22u64 {
         true -> PathWriteOutcome { ok: false, written: 0u64 },
         false -> {
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
             let prefix_ok: bool8 = |review_render|::writer_push(@mutable writer, output, "build/package-manager/") == |review_render|::RENDER_OK;
-            transition !prefix_ok || writer.len != 22u64 {
+            match !prefix_ok || writer.len != 22u64 {
                 true -> PathWriteOutcome { ok: false, written: 0u64 },
                 false -> {
                     let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable output[22u64..]);
-                    transition name_out.ok && name_out.written <= output.length - 22u64 {
+                    match name_out.ok && name_out.written <= output.length - 22u64 {
                         true -> PathWriteOutcome { ok: true, written: 22u64 + name_out.written },
                         false -> PathWriteOutcome { ok: false, written: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine format_review_document_display_path(
@@ -238,14 +241,15 @@ public machine format_review_document_display_path(
     target_id: u64,
     output: @mutable [u8]
 ) -> PathWriteOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     let short_name: @[u8] = target_short_name(target_id);
-    transition short_name.length == 0u64 {
+    let outcome: PathWriteOutcome = match short_name.length == 0u64 {
         true -> PathWriteOutcome { ok: false, written: 0u64 },
         false -> {
             mutable doc_name: [u8; 64];
             let name_out: |cdr|::FormatPathOutcome = |txe|::tx_format_review_document_name(short_name, @mutable doc_name[..]);
-            transition name_out.ok && name_out.written <= doc_name.length {
+            match name_out.ok && name_out.written <= doc_name.length {
                 false -> PathWriteOutcome { ok: false, written: 0u64 },
                 true -> {
                     let out: |cdr|::FormatPathOutcome = |txe|::tx_format_state_document_path(project_root, @doc_name[0u64..name_out.written], output);
@@ -253,7 +257,8 @@ public machine format_review_document_display_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_mask_targets_loop(
@@ -265,12 +270,13 @@ machine collect_mask_targets_loop(
     requires candidate_id <= MAX_LOCK_TARGET_ID + 1u64
     requires count <= out_targets.length
     ensures result <= out_targets.length
-    terminates by MAX_LOCK_TARGET_ID + 1u64 - candidate_id {
-    transition candidate_id > MAX_LOCK_TARGET_ID {
+    terminates by MAX_LOCK_TARGET_ID + 1u64 - candidate_id
+{
+    let outcome: u64 = match candidate_id > MAX_LOCK_TARGET_ID {
         true -> count,
         false -> {
             let present: bool8 = |pm_driver|::lock_accepts_target(summary, candidate_id);
-            transition present && count < out_targets.length {
+            match present && count < out_targets.length {
                 true -> {
                     out_targets[count] = candidate_id;
                     collect_mask_targets_loop(summary, candidate_id + 1u64, out_targets, count + 1u64)
@@ -278,7 +284,8 @@ machine collect_mask_targets_loop(
                 false -> collect_mask_targets_loop(summary, candidate_id + 1u64, out_targets, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_accepted_target_ids(
@@ -286,17 +293,19 @@ public machine extract_accepted_target_ids(
     lock_bytes: @[u8],
     out_targets: @mutable [u64]
 ) -> u64
-    ensures result <= out_targets.length {
-    transition !has_lock {
+    ensures result <= out_targets.length
+{
+    let outcome: u64 = match !has_lock {
         true -> 0u64,
         false -> {
             let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(lock_bytes, |pm_driver|::default_lockfile_limits());
-            transition |pm_driver|::is_lockfile_valid(summary.status) {
+            match |pm_driver|::is_lockfile_valid(summary.status) {
                 false -> 0u64,
                 true -> collect_mask_targets_loop(@summary, 1u64, out_targets, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_transaction_targets_with_scratch(
@@ -309,7 +318,8 @@ public machine resolve_transaction_targets_with_scratch(
     sorted_req_scratch: @mutable [u64],
     out_targets: @mutable [u64]
 ) -> TargetListOutcome
-    ensures result.count <= out_targets.length {
+    ensures result.count <= out_targets.length
+{
     let accepted_count: u64 = extract_accepted_target_ids(has_lock, lock_bytes, accepted_ids_scratch);
     let resolved: |tx_life|::TargetResolveOutcome = |txe|::tx_resolve_command_targets(
         requested_ids,
@@ -319,7 +329,7 @@ public machine resolve_transaction_targets_with_scratch(
         sorted_req_scratch,
         out_targets
     );
-    transition resolved.status != |tx_life|::TARGET_RESOLVE_OK || resolved.count == 0u64 || resolved.count > out_targets.length {
+    let outcome: TargetListOutcome = match resolved.status != |tx_life|::TARGET_RESOLVE_OK || resolved.count == 0u64 || resolved.count > out_targets.length {
         true -> TargetListOutcome { ok: false, status: resolved.status, count: 0u64 },
         false -> {
             let first_target: u64 = out_targets[0u64];
@@ -337,7 +347,8 @@ public machine resolve_transaction_targets_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_lf(
@@ -346,15 +357,17 @@ machine find_lf(
 ) -> u64
     requires offset <= bytes.length
     ensures result >= offset && result <= bytes.length
-    terminates by bytes.length - offset {
-    transition offset < bytes.length {
+    terminates by bytes.length - offset
+{
+    let outcome: u64 = match offset < bytes.length {
         false -> bytes.length,
         true ->
             match bytes[offset] == NEWLINE_BYTE {
                 true -> offset,
                 false -> find_lf(bytes, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine starts_with(
@@ -376,8 +389,9 @@ machine extract_proposal_targets_scan(
     requires cursor <= proposal_bytes.length
     requires count <= out_targets.length
     ensures result <= out_targets.length
-    terminates by proposal_bytes.length - cursor {
-    transition cursor < proposal_bytes.length {
+    terminates by proposal_bytes.length - cursor
+{
+    let outcome: u64 = match cursor < proposal_bytes.length {
         false -> count,
         true -> {
             let lf: u64 = find_lf(proposal_bytes, cursor);
@@ -386,13 +400,13 @@ machine extract_proposal_targets_scan(
                 true -> lf + 1u64,
                 false -> proposal_bytes.length
             };
-            transition starts_with(line, "refresh ") {
+            match starts_with(line, "refresh ") {
                 true -> count,
                 false -> {
-                    transition starts_with(line, "target ") && line.length > 7u64 {
+                    match starts_with(line, "target ") && line.length > 7u64 {
                         true -> {
                             let target_id: u64 = |pm_driver|::parse_target_profile_id(@line[7u64..line.length]);
-                            transition target_id > 0u64 && count < out_targets.length {
+                            match target_id > 0u64 && count < out_targets.length {
                                 true -> {
                                     out_targets[count] = target_id;
                                     extract_proposal_targets_scan(proposal_bytes, next_cursor, out_targets, count + 1u64)
@@ -405,7 +419,8 @@ machine extract_proposal_targets_scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Extracts the strictly ordered target profile IDs from a verified `omega-package-proposal 3` record.
@@ -413,7 +428,8 @@ public machine extract_proposal_target_ids(
     proposal_bytes: @[u8],
     out_targets: @mutable [u64]
 ) -> u64
-    ensures result <= out_targets.length {
+    ensures result <= out_targets.length
+{
     extract_proposal_targets_scan(proposal_bytes, 0u64, out_targets, 0u64)
 }
 
@@ -421,9 +437,10 @@ machine encode_minimal_source_closure(
     target_id: u64,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let identity: @[u8] = |prop_encode|::target_profile_identity_bytes(target_id);
-    transition identity.length == 0u64 {
+    let outcome: u64 = match identity.length == 0u64 {
         true -> 0u64,
         false -> {
             mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
@@ -438,7 +455,8 @@ machine encode_minimal_source_closure(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // Builds and round-trip verifies a canonical `omega-package-proposal 3` record
@@ -452,8 +470,9 @@ public machine build_canonical_proposal(
     target_ids: @[u64],
     output: @mutable [u8]
 ) -> ProposalBuildOutcome
-    ensures result.written <= output.length {
-    transition target_ids.length == 0u64 {
+    ensures result.written <= output.length
+{
+    let outcome: ProposalBuildOutcome = match target_ids.length == 0u64 {
         true -> ProposalBuildOutcome { ok: false, written: 0u64 },
         false -> {
             let before_build_hash: |blake3|::Hash = |blake3|::hash(before_build);
@@ -463,7 +482,7 @@ public machine build_canonical_proposal(
             };
             mutable source_closure: [u8; 256];
             let source_len: u64 = encode_minimal_source_closure(target_ids[0u64], @mutable source_closure[..]);
-            transition source_len == 0u64 || source_len > source_closure.length {
+            match source_len == 0u64 || source_len > source_closure.length {
                 true -> ProposalBuildOutcome { ok: false, written: 0u64 },
                 false -> {
                     let header: |prop_encode|::ProposalEncodeHeader = |prop_encode|::ProposalEncodeHeader {
@@ -493,11 +512,11 @@ public machine build_canonical_proposal(
                         @mutable prefix_stack[..],
                         output
                     );
-                    transition !encoded.ok || encoded.written == 0u64 || encoded.written > output.length {
+                    match !encoded.ok || encoded.written == 0u64 || encoded.written > output.length {
                         true -> ProposalBuildOutcome { ok: false, written: 0u64 },
                         false -> {
                             let verified: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(@output[0u64..encoded.written]);
-                            transition verified.ok {
+                            match verified.ok {
                                 true -> ProposalBuildOutcome { ok: true, written: encoded.written },
                                 false -> ProposalBuildOutcome { ok: false, written: 0u64 }
                             }
@@ -506,7 +525,8 @@ public machine build_canonical_proposal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Renders a canonical `omega-policy-decisions 2` review document with
@@ -519,7 +539,8 @@ public machine render_policy_review_document(
     accepted: bool8,
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let src_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $source_digest });
     let cmp_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $comparison_digest });
     mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
@@ -554,7 +575,7 @@ public machine render_policy_review_document(
         @cmp_hex.bytes[..]
     ) == |review_render|::RENDER_OK && |review_render|::writer_push(@mutable writer, output, "\ndecisions 1\n") == |review_render|::RENDER_OK
         && |review_render|::writer_push(@mutable writer, output, decision_line) == |review_render|::RENDER_OK;
-    match tail_ok && writer.len <= output.length {
+    transition tail_ok && writer.len <= output.length {
         true -> writer.len,
         false -> 0u64
     }
@@ -573,9 +594,10 @@ machine review_line(
 ) -> ReviewLine
     requires cursor < document.length
     ensures cursor <= result.body_end && result.body_end <= result.next_cursor
-    ensures cursor < result.next_cursor && result.next_cursor <= document.length {
+    ensures cursor < result.next_cursor && result.next_cursor <= document.length
+{
     let newline: u64 = find_lf(document, cursor);
-    transition newline < document.length {
+    let outcome: ReviewLine = match newline < document.length {
         false -> ReviewLine { body_end: document.length, next_cursor: document.length },
         true -> {
             let body_end: u64 = match newline > cursor && document[newline - 1u64] == CR_BYTE {
@@ -584,7 +606,8 @@ machine review_line(
             };
             ReviewLine { body_end: body_end, next_cursor: newline + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // The two delimiters must enclose a nonempty subject.
@@ -592,12 +615,14 @@ machine has_decision_value(
     body: @[u8],
     value: @[u8]
 ) -> bool8
-    ensures !result || value.length <= body.length {
+    ensures !result || value.length <= body.length
+{
     let prefix: @[u8] = "decision ";
-    transition body.length > prefix.length && body.length - prefix.length > value.length {
+    let outcome: bool8 = match body.length > prefix.length && body.length - prefix.length > value.length {
         false -> false,
         true -> starts_with(body, prefix) && |review_render|::bytes_eq(@body[body.length - value.length..], value)
-    }
+    };
+    outcome
 }
 
 // The hosted transaction currently renders one required root-role decision.
@@ -633,7 +658,7 @@ machine verify_root_review(
         @mutable sorted_subjects[..],
         @mutable out_decisions[..]
     );
-    match verified.status {
+    transition verified.status {
         |pm_driver|::ReviewVerificationStatus::Accepted -> REVIEW_ALL_ACCEPTED,
         |pm_driver|::ReviewVerificationStatus::RejectedByReviewer -> REVIEW_SOME_REJECTED,
         |pm_driver|::ReviewVerificationStatus::UnresolvedDecision -> REVIEW_UNRESOLVED,
@@ -651,24 +676,21 @@ public machine recover_root_review(
     accept_all: bool8,
     edited: @mutable [u8]
 ) -> ReviewRecovery
-    ensures result.edited_bytes <= edited.length {
+    ensures result.edited_bytes <= edited.length
+{
     mutable expected: [u8; ROOT_REVIEW_BYTES];
     let length: u64 = render_policy_review_document(source_digest, has_baseline, baseline_digest, source_digest, false, @mutable expected[..]);
-    transition length == 0u64 {
+    let selected_outcome: ReviewRecovery = match length == 0u64 {
         true -> zero_value::<ReviewRecovery>(),
         false -> {
             let template: @[u8] = @expected[..length];
             let outcome: u64 = verify_root_review(source_digest, template, document);
-            transition {
+            match {
                 outcome == REVIEW_PARSE_ERROR -> zero_value::<ReviewRecovery>(),
                 !accept_all || outcome != REVIEW_UNRESOLVED -> ReviewRecovery { ok: true, outcome: outcome, edited_bytes: 0u64 },
                 _ -> {
                     let edit: AcceptDecisionsOutcome = accept_pending_decisions_in_bytes(document, edited);
-                    transition edit.ok && edit.accepted_count == 1u64 && edit.written > 0u64 && verify_root_review(
-                            source_digest,
-                            template,
-                            @edited[..edit.written]
-                        ) == REVIEW_ALL_ACCEPTED {
+                    match edit.ok && edit.accepted_count == 1u64 && edit.written > 0u64 && verify_root_review(source_digest, template, @edited[..edit.written]) == REVIEW_ALL_ACCEPTED {
                         true -> ReviewRecovery {
                                 ok: true,
                                 outcome: REVIEW_ALL_ACCEPTED,
@@ -679,7 +701,8 @@ public machine recover_root_review(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine accept_pending_loop(
@@ -692,8 +715,9 @@ machine accept_pending_loop(
     requires cursor <= document.length
     requires accepted_count <= cursor
     ensures result.written <= output.length
-    terminates by document.length - cursor {
-    transition {
+    terminates by document.length - cursor
+{
+    let outcome: AcceptDecisionsOutcome = match {
         writer.len > output.length -> zero_value::<AcceptDecisionsOutcome>(),
         cursor == document.length -> AcceptDecisionsOutcome {
                 ok: true,
@@ -716,7 +740,7 @@ machine accept_pending_loop(
                     ) == |review_render|::RENDER_OK && |review_render|::writer_push(writer, output, @document[line.body_end..line.next_cursor]) == |review_render|::RENDER_OK
                 }
             };
-            transition written {
+            match written {
                 false -> zero_value::<AcceptDecisionsOutcome>(),
                 true -> {
                     let next_count: u64 = match edit {
@@ -727,7 +751,8 @@ machine accept_pending_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Rust `commands/packages/packages.rs::accept_pending_decisions`:
@@ -737,7 +762,8 @@ public machine accept_pending_decisions_in_bytes(
     doc_bytes: @[u8],
     output: @mutable [u8]
 ) -> AcceptDecisionsOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     mutable writer: |review_render|::TextWriter = |review_render|::TextWriter { len: 0u64 };
     accept_pending_loop(doc_bytes, 0u64, @mutable writer, output, 0u64)
 }
@@ -747,9 +773,10 @@ machine encode_compilation_section(
     package_digest: @[u8; 32],
     output: @mutable [u8]
 ) -> u64
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let identity: @[u8] = |prop_encode|::target_profile_identity_bytes(target_id);
-    transition identity.length == 0u64 {
+    let outcome: u64 = match identity.length == 0u64 {
         true -> 0u64,
         false -> {
             let pkg_hex: |blake3|::HexDigest = |blake3|::hash_to_hex(@|blake3|::Hash { bytes: $package_digest });
@@ -775,7 +802,8 @@ machine encode_compilation_section(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_lock_targets_loop(
@@ -792,17 +820,18 @@ machine build_lock_targets_loop(
     requires target_ids.length <= targets_out.length
     requires target_ids.length <= occs_out.length
     requires target_cursor <= target_ids.length
-    terminates by target_ids.length - target_cursor {
-    transition target_cursor < target_ids.length {
+    terminates by target_ids.length - target_cursor
+{
+    let outcome: bool8 = match target_cursor < target_ids.length {
         false -> true,
         true -> {
             let target_id: u64 = target_ids[target_cursor];
             let src_off: u64 = pool_writer.len;
-            transition src_off > pool.length {
+            match src_off > pool.length {
                 true -> false,
                 false -> {
                     let src_len: u64 = encode_minimal_source_closure(target_id, @mutable pool[src_off..]);
-                    transition src_len == 0u64 || src_len > pool.length - src_off {
+                    match src_len == 0u64 || src_len > pool.length - src_off {
                         true -> false,
                         false -> {
                             let acc_off: u64 = src_off + src_len;
@@ -814,7 +843,7 @@ machine build_lock_targets_loop(
                                 pool.length - acc_off,
                                 @mutable pool[acc_off..]
                             );
-                            transition section.status == |budget|::TEXT_OK && section.written <= pool.length - acc_off {
+                            match section.status == |budget|::TEXT_OK && section.written <= pool.length - acc_off {
                                 false -> false,
                                 true -> {
                                     pool_writer.len = acc_off + section.written;
@@ -841,7 +870,8 @@ machine build_lock_targets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_target_tail(
         target_ids: @[u64],
@@ -861,13 +891,14 @@ machine build_lock_targets_loop(
     ) -> bool8
         requires target_ids.length <= targets_out.length
         requires target_ids.length <= occs_out.length
-        requires target_cursor < target_ids.length {
+        requires target_cursor < target_ids.length
+    {
         let cmp_off: u64 = pool_writer.len;
-        transition cmp_off > pool.length {
+        let outcome: bool8 = match cmp_off > pool.length {
             true -> false,
             false -> {
                 let cmp_len: u64 = encode_compilation_section(target_id, package_digest, @mutable pool[cmp_off..]);
-                transition cmp_len == 0u64 {
+                match cmp_len == 0u64 {
                     true -> false,
                     false -> {
                         pool_writer.len = cmp_off + cmp_len;
@@ -880,7 +911,7 @@ machine build_lock_targets_loop(
                             true,
                             @mutable pool[dec_off..]
                         );
-                        transition dec_len == 0u64 || dec_len > pool.length - dec_off {
+                        match dec_len == 0u64 || dec_len > pool.length - dec_off {
                             true -> false,
                             false -> {
                                 pool_writer.len = dec_off + dec_len;
@@ -919,7 +950,8 @@ machine build_lock_targets_loop(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -935,8 +967,9 @@ public machine encode_published_lock_v4_with_scratch(
     occs_scratch: @mutable [|lfw|::LockOccurrenceWireRecord],
     output: @mutable [u8]
 ) -> LockEncodeOutcome
-    ensures result.written <= output.length {
-    transition target_ids.length == 0u64 || target_ids.length > targets_scratch.length || target_ids.length > occs_scratch.length {
+    ensures result.written <= output.length
+{
+    let outcome: LockEncodeOutcome = match target_ids.length == 0u64 || target_ids.length > targets_scratch.length || target_ids.length > occs_scratch.length {
         true -> LockEncodeOutcome { ok: false, written: 0u64 },
         false -> {
             let pkg_hash: |blake3|::Hash = |blake3|::hash(proposed_build);
@@ -956,7 +989,7 @@ public machine encode_published_lock_v4_with_scratch(
                 targets_scratch,
                 occs_scratch
             );
-            transition !built || pool_writer.len > pool_scratch.length {
+            match !built || pool_writer.len > pool_scratch.length {
                 true -> LockEncodeOutcome { ok: false, written: 0u64 },
                 false -> {
                     let wire_limits: |lfw|::LockWireLimits = |lfw|::LockWireLimits {
@@ -972,14 +1005,14 @@ public machine encode_published_lock_v4_with_scratch(
                         wire_limits,
                         output
                     );
-                    transition encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                    match encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
                         true -> LockEncodeOutcome { ok: false, written: 0u64 },
                         false -> {
                             let summary: |pm_driver|::LockfileInspectionSummary = |pm_driver|::inspect_lockfile_v4(
                                 @output[0u64..encoded.written],
                                 |pm_driver|::default_lockfile_limits()
                             );
-                            transition |pm_driver|::is_lockfile_valid(summary.status) && summary.target_count == target_ids.length {
+                            match |pm_driver|::is_lockfile_valid(summary.status) && summary.target_count == target_ids.length {
                                 true -> LockEncodeOutcome { ok: true, written: encoded.written },
                                 false -> LockEncodeOutcome { ok: false, written: 0u64 }
                             }
@@ -988,7 +1021,8 @@ public machine encode_published_lock_v4_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes canonical `omega_lock 4` bytes via `lockfile_wire::encode_omega_lock_v4`
@@ -1002,7 +1036,8 @@ public machine encode_published_lock_v4(
     before_lock: @[u8],
     output: @mutable [u8]
 ) -> LockEncodeOutcome
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     // Fast path (2 KiB vs 32 KiB): covers ordinary lockfile publications with zero syscalls.
     let small_outcome: LockEncodeOutcome = encode_small(target_ids, proposed_build, has_before_lock, before_lock, output);
     transition small_outcome.ok {
@@ -1017,7 +1052,8 @@ public machine encode_published_lock_v4(
         before_lock: @[u8],
         output: @mutable [u8]
     ) -> LockEncodeOutcome
-        ensures result.written <= output.length {
+        ensures result.written <= output.length
+    {
         mutable pool: [u8; SMALL_LOCK_POOL_BYTES];
         mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
         mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
@@ -1040,7 +1076,8 @@ public machine encode_published_lock_v4(
         before_lock: @[u8],
         output: @mutable [u8]
     ) -> LockEncodeOutcome
-        ensures result.written <= output.length {
+        ensures result.written <= output.length
+    {
         mutable pool: [u8; 32768];
         mutable targets_buf: [|lfw|::LockTargetWireRecord; 16];
         mutable occs_buf: [|lfw|::LockOccurrenceWireRecord; 16];
@@ -1065,14 +1102,15 @@ machine fill_receipts_loop(
 )
     requires target_ids.length <= receipts.length
     requires receipt_cursor <= target_ids.length
-    terminates by target_ids.length - receipt_cursor {
-    transition receipt_cursor < target_ids.length {
+    terminates by target_ids.length - receipt_cursor
+{
+    match receipt_cursor < target_ids.length {
         false -> {},
         true -> {
             receipts[receipt_cursor] = |tx_life|::CompletionReviewReceipt { identity_token: token, target_id: target_ids[receipt_cursor] };
             fill_receipts_loop(target_ids, token, receipt_cursor + 1u64, receipts)
         }
-    }
+    };
 }
 
 machine fill_review_rows_loop(
@@ -1088,8 +1126,9 @@ machine fill_review_rows_loop(
     requires row_count <= review_outcomes.length
     requires row_count <= rows_out.length
     requires row_cursor <= row_count
-    terminates by row_count - row_cursor {
-    transition row_cursor < row_count {
+    terminates by row_count - row_cursor
+{
+    match row_cursor < row_count {
         false -> {},
         true -> {
             rows_out[row_cursor] = |txn_state|::TargetReviewRow {
@@ -1100,7 +1139,7 @@ machine fill_review_rows_loop(
             };
             fill_review_rows_loop(review_present, review_bytes, review_outcomes, row_count, row_cursor + 1u64, rows_out)
         }
-    }
+    };
 }
 
 // Unbounded slice-backed wrapper taking plain review status/size slices so
@@ -1126,8 +1165,9 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
-    transition review_row_count > review_present.length || review_row_count > review_bytes.length || review_row_count > review_outcomes.length
+    ensures result.journal_written <= journal_out.length
+{
+    let outcome: JournalPrepareOutcome = match review_row_count > review_present.length || review_row_count > review_bytes.length || review_row_count > review_outcomes.length
             || review_row_count > review_rows_scratch.length {
         true ->
             JournalPrepareOutcome {
@@ -1156,7 +1196,8 @@ public machine plan_and_encode_publication_from_outcomes_with_slices(
                 journal_out
             )
         }
-    }
+    };
+    outcome
 }
 
 // Convenience wrapper taking plain review status/size arrays so hosted CLI
@@ -1179,7 +1220,8 @@ public machine plan_and_encode_publication_from_outcomes(
     maximum_journal_bytes: u64,
     journal_out: @mutable [u8]
 ) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
+    ensures result.journal_written <= journal_out.length
+{
     mutable rows_buf: [|txn_state|::TargetReviewRow; 8];
     mutable matched_keys_buf: [u64; 16];
     mutable receipts_buf: [|tx_life|::CompletionReviewReceipt; 16];
@@ -1228,8 +1270,9 @@ public machine plan_and_encode_publication_journal_with_slices(
     receipts_scratch: @mutable [|tx_life|::CompletionReviewReceipt],
     journal_out: @mutable [u8]
 ) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
-    transition target_ids.length == 0u64 || target_ids.length > receipts_scratch.length {
+    ensures result.journal_written <= journal_out.length
+{
+    let outcome: JournalPrepareOutcome = match target_ids.length == 0u64 || target_ids.length > receipts_scratch.length {
         true ->
             JournalPrepareOutcome {
                 plan_status: |pub_lifecycle|::PUBLICATION_PLAN_INVALID_TARGETS,
@@ -1266,7 +1309,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                 true,
                 matched_keys_scratch
             );
-            transition {
+            match {
                 plan.status == |pub_lifecycle|::PUBLICATION_PLAN_DECISIONS_BLOCKED ->
                     JournalPrepareOutcome {
                         plan_status: plan.status,
@@ -1294,7 +1337,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                 _ -> {
                     fill_receipts_loop(target_ids, 1u64, 0u64, receipts_scratch);
                     let receipt_status: u8 = |txe|::tx_validate_completion_reviews(@receipts_scratch[0u64..target_ids.length], target_ids, 1u64);
-                    transition receipt_status != |tx_life|::COMPLETE_REVIEWS_OK {
+                    match receipt_status != |tx_life|::COMPLETE_REVIEWS_OK {
                         true -> JournalPrepareOutcome {
                                 plan_status: plan.status,
                                 error_code: TX_ERR_COMPLETION_RECEIPT,
@@ -1315,7 +1358,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                                 maximum_journal_bytes,
                                 journal_out
                             );
-                            transition encoded.status != |pub_journal|::JOURNAL_OK || encoded.bytes_written == 0u64 || encoded.bytes_written > journal_out.length {
+                            match encoded.status != |pub_journal|::JOURNAL_OK || encoded.bytes_written == 0u64 || encoded.bytes_written > journal_out.length {
                                 true -> JournalPrepareOutcome {
                                         plan_status: plan.status,
                                         error_code: TX_ERR_JOURNAL_ENCODE,
@@ -1327,7 +1370,7 @@ public machine plan_and_encode_publication_journal_with_slices(
                                         maximum_file_bytes,
                                         maximum_journal_bytes
                                     );
-                                    transition verified.valid {
+                                    match verified.valid {
                                         true ->
                                             JournalPrepareOutcome {
                                                 plan_status: plan.status,
@@ -1347,7 +1390,8 @@ public machine plan_and_encode_publication_journal_with_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Gates publication via `plan_publication_transaction`, validates completion
@@ -1369,7 +1413,8 @@ public machine plan_and_encode_publication_journal(
     maximum_journal_bytes: u64,
     journal_out: @mutable [u8]
 ) -> JournalPrepareOutcome
-    ensures result.journal_written <= journal_out.length {
+    ensures result.journal_written <= journal_out.length
+{
     mutable matched_keys_buf: [u64; 16];
     mutable receipts_buf: [|tx_life|::CompletionReviewReceipt; 16];
     plan_and_encode_publication_journal_with_slices(
@@ -1457,7 +1502,8 @@ machine verified_lock_err(
     detail_code: u64,
     failed_target_index: u64
 ) -> VerifiedLockOutcome
-    ensures result.written == 0u64 {
+    ensures result.written == 0u64
+{
     VerifiedLockOutcome {
         ok: false,
         status: status,
@@ -1482,11 +1528,12 @@ public machine verify_compiler_identity_pair(
     before: @[u8; 32],
     after: @[u8; 32]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         !|cw|::digest_is_nonzero(expected) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
         !|cw|::digests_equal(expected, before) || !|cw|::digests_equal(expected, after) -> LOCK_VERIFY_ERR_COMPILER_IDENTITY,
         _ -> LOCK_VERIFY_OK
-    }
+    };
+    outcome
 }
 
 machine assemble_verified_inputs_loop(
@@ -1500,8 +1547,9 @@ machine assemble_verified_inputs_loop(
     requires inputs.length <= targets_out.length
     requires inputs.length <= occs_out.length
     ensures result.written == 0u64
-    terminates by inputs.length - index {
-    transition index >= inputs.length {
+    terminates by inputs.length - index
+{
+    let outcome: VerifiedLockOutcome = match index >= inputs.length {
         true ->
             VerifiedLockOutcome {
                 ok: true,
@@ -1524,7 +1572,7 @@ machine assemble_verified_inputs_loop(
                 item.decisions_length,
                 pool_len
             );
-            transition {
+            match {
                 id_err != LOCK_VERIFY_OK -> verified_lock_err(id_err, 0u64, index),
                 !item.all_required_changes_accepted -> verified_lock_err(LOCK_VERIFY_ERR_REJECTED_CHANGES, 0u64, index),
                 !spans_ok -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, index),
@@ -1552,7 +1600,8 @@ machine assemble_verified_inputs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_recovered_occurrence_sections_loop(
@@ -1581,8 +1630,9 @@ machine verify_recovered_occurrence_sections_loop(
 ) -> VerifiedLockOutcome
     requires occ_idx <= occ_end
     requires occ_end <= occurrences.length
-    terminates by occ_end - occ_idx {
-    transition occ_idx >= occ_end {
+    terminates by occ_end - occ_idx
+{
+    let outcome: VerifiedLockOutcome = match occ_idx >= occ_end {
         true ->
             VerifiedLockOutcome {
                 ok: true,
@@ -1596,12 +1646,12 @@ machine verify_recovered_occurrence_sections_loop(
         false -> {
             let occ: |lfw|::LockOccurrenceWireRecord = occurrences[occ_idx];
             let cov: u64 = |lf|::lockfile_verify_occurrence_package_coverage(source_header, @occ);
-            transition cov != |lfw|::LOCK_WIRE_OK {
+            match cov != |lfw|::LOCK_WIRE_OK {
                 true -> verified_lock_err(LOCK_VERIFY_ERR_COVERAGE, cov, target_index),
                 false -> {
-                    transition occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset
-                            && occ.compilation_offset <= lock_text.length && occ.compilation_length <= lock_text.length - occ.compilation_offset
-                            && target_record.decisions_offset <= lock_text.length && target_record.decisions_length <= lock_text.length - target_record.decisions_offset {
+                    match occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset && occ.compilation_offset <= lock_text.length
+                            && occ.compilation_length <= lock_text.length - occ.compilation_offset && target_record.decisions_offset <= lock_text.length
+                            && target_record.decisions_length <= lock_text.length - target_record.decisions_offset {
                         false -> verified_lock_err(LOCK_VERIFY_ERR_INVALID_SPAN, 0u64, target_index),
                         true -> {
                             let acc_slice: @[u8] = @lock_text[occ.acceptance_offset..occ.acceptance_offset + occ.acceptance_length];
@@ -1611,7 +1661,7 @@ machine verify_recovered_occurrence_sections_loop(
                                 maximum_acceptance_owned,
                                 acc_rows_out
                             );
-                            transition acc_res.status != 0u64 {
+                            match acc_res.status != 0u64 {
                                 true -> verified_lock_err(LOCK_VERIFY_ERR_ACCEPTANCE, acc_res.status, target_index),
                                 false -> {
                                     let comp_slice: @[u8] = @lock_text[occ.compilation_offset..occ.compilation_offset + occ.compilation_length];
@@ -1634,7 +1684,7 @@ machine verify_recovered_occurrence_sections_loop(
                                         comp_perms_out,
                                         comp_native_out
                                     );
-                                    transition {
+                                    match {
                                         comp_res.status != |ct|::COMP_OK -> verified_lock_err(LOCK_VERIFY_ERR_COMPILATION, comp_res.status, target_index),
                                         !|cw|::digest_is_nonzero(@comp_res.compiler_identity) || !|cw|::digests_equal(@comp_res.compiler_identity, expected_compiler_identity) ->
                                             verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 1u64, target_index),
@@ -1671,7 +1721,8 @@ machine verify_recovered_occurrence_sections_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine verify_decisions_and_continue(
         lock_text: @[u8],
@@ -1699,7 +1750,8 @@ machine verify_recovered_occurrence_sections_loop(
     ) -> VerifiedLockOutcome
         requires occ_idx < occ_end && occ_end <= occurrences.length
         requires target_record.decisions_offset <= lock_text.length
-        requires target_record.decisions_length <= lock_text.length - target_record.decisions_offset {
+        requires target_record.decisions_length <= lock_text.length - target_record.decisions_offset
+    {
         let dec_slice: @[u8] = @lock_text[target_record.decisions_offset..target_record.decisions_offset + target_record.decisions_length];
         let dec_res: |dtc|::DecisionsTextRecoveryResult = |dtc|::recover_decisions_text(
             dec_slice,
@@ -1708,7 +1760,7 @@ machine verify_recovered_occurrence_sections_loop(
             dec_maximum_owned,
             dec_rows_out
         );
-        transition {
+        let outcome: VerifiedLockOutcome = match {
             dec_res.status != |hd|::DEC_OK -> verified_lock_err(LOCK_VERIFY_ERR_DECISIONS, dec_res.status, target_index),
             check_comparison && !|dtc|::digests_equal(@dec_res.comparison, expected_comparison) ->
                 verified_lock_err(LOCK_VERIFY_ERR_COMPARISON_MISMATCH, 0u64, target_index),
@@ -1737,7 +1789,8 @@ machine verify_recovered_occurrence_sections_loop(
                     comp_native_out,
                     dec_rows_out
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1771,8 +1824,9 @@ machine verify_recovered_targets_loop(
     requires target_count <= targets.length
     requires target_count <= expectations.length
     requires occ_count <= occurrences.length
-    terminates by target_count - index {
-    transition index >= target_count {
+    terminates by target_count - index
+{
+    let outcome: VerifiedLockOutcome = match index >= target_count {
         true ->
             VerifiedLockOutcome {
                 ok: true,
@@ -1786,7 +1840,7 @@ machine verify_recovered_targets_loop(
         false -> {
             let target_rec: |lfw|::LockTargetWireRecord = targets[index];
             let exp: VerifiedLockExpectation = expectations[index];
-            transition {
+            match {
                 target_rec.target_id != exp.target_id -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, target_rec.target_id, index),
                 !|cw|::digest_is_nonzero(@exp.expected_compiler_identity) -> verified_lock_err(LOCK_VERIFY_ERR_COMPILER_IDENTITY, 0u64, index),
                 !(target_rec.occurrence_offset <= occ_count && target_rec.occurrence_count <= occ_count - target_rec.occurrence_offset) ->
@@ -1803,7 +1857,7 @@ machine verify_recovered_targets_loop(
                         catalogs_out,
                         pool_out
                     );
-                    transition src_res.status != |lfw|::LOCK_WIRE_OK {
+                    match src_res.status != |lfw|::LOCK_WIRE_OK {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE, src_res.status, index),
                         false -> {
                             let occ_end: u64 = target_rec.occurrence_offset + target_rec.occurrence_count;
@@ -1831,7 +1885,7 @@ machine verify_recovered_targets_loop(
                                 comp_native_out,
                                 dec_rows_out
                             );
-                            transition !occ_res.ok {
+                            match !occ_res.ok {
                                 true -> occ_res,
                                 false ->
                                     verify_recovered_targets_loop(
@@ -1866,7 +1920,8 @@ machine verify_recovered_targets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Recovers an existing `omega.lock` v4 document and verifies every target's
@@ -1898,11 +1953,11 @@ public machine recover_and_verify_lock_v4_with_scratch(
     comp_native_out: @mutable [u8],
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord]
 ) -> VerifiedLockOutcome {
-    transition expectations.length == 0u64 || expectations.length > targets_scratch.length {
+    let outcome: VerifiedLockOutcome = match expectations.length == 0u64 || expectations.length > targets_scratch.length {
         true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
         false -> {
             let record: |lfw|::LockWireRecoveryResult = |lf|::lockfile_recover_omega_lock_v4(lock_text, wire_limits, targets_scratch, occs_scratch);
-            transition {
+            match {
                 record.status != |lfw|::LOCK_WIRE_OK -> verified_lock_err(LOCK_VERIFY_ERR_RECOVER, record.status, 0u64),
                 record.target_count != expectations.length -> verified_lock_err(LOCK_VERIFY_ERR_TARGET_MISMATCH, record.target_count, 0u64),
                 _ -> {
@@ -1911,7 +1966,7 @@ public machine recover_and_verify_lock_v4_with_scratch(
                         @targets_scratch[0u64..record.target_count],
                         record.target_count
                     );
-                    transition same_graph != |lfw|::LOCK_WIRE_OK {
+                    match same_graph != |lfw|::LOCK_WIRE_OK {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_SOURCE_GRAPH_MISMATCH, same_graph, 0u64),
                         false ->
                             verify_recovered_targets_loop(
@@ -1944,7 +1999,8 @@ public machine recover_and_verify_lock_v4_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_expectations_from_inputs_loop(
@@ -1954,8 +2010,9 @@ machine fill_expectations_from_inputs_loop(
 )
     requires index <= inputs.length
     requires inputs.length <= expectations_out.length
-    terminates by inputs.length - index {
-    transition index >= inputs.length {
+    terminates by inputs.length - index
+{
+    match index >= inputs.length {
         true -> {},
         false -> {
             let item: VerifiedLockTargetInput = inputs[index];
@@ -1969,7 +2026,7 @@ machine fill_expectations_from_inputs_loop(
             };
             fill_expectations_from_inputs_loop(inputs, index + 1u64, expectations_out)
         }
-    }
+    };
 }
 
 // Publishes a real `omega.lock` v4 document from caller-supplied verified
@@ -2002,12 +2059,14 @@ public machine publish_verified_lock_v4_with_scratch(
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
     output: @mutable [u8]
 ) -> VerifiedLockOutcome
-    ensures result.written <= output.length {
-    transition inputs.length == 0u64 || inputs.length > targets_scratch.length || inputs.length > occs_scratch.length || inputs.length > expectations_scratch.length {
+    ensures result.written <= output.length
+{
+    let outcome: VerifiedLockOutcome = match inputs.length == 0u64 || inputs.length > targets_scratch.length || inputs.length > occs_scratch.length
+            || inputs.length > expectations_scratch.length {
         true -> verified_lock_err(LOCK_VERIFY_ERR_EMPTY_TARGETS, 0u64, 0u64),
         false -> {
             let assembled: VerifiedLockOutcome = assemble_verified_inputs_loop(inputs, 0u64, payload_pool.length, targets_scratch, occs_scratch);
-            transition !assembled.ok {
+            match !assembled.ok {
                 true -> assembled,
                 false -> {
                     let encoded: |lfw|::LockWireEncodeResult = |lf|::lockfile_encode_omega_lock_v4(
@@ -2018,7 +2077,7 @@ public machine publish_verified_lock_v4_with_scratch(
                         wire_limits,
                         output
                     );
-                    transition encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
+                    match encoded.status != |lfw|::LOCK_WIRE_OK || encoded.written == 0u64 || encoded.written > output.length {
                         true -> verified_lock_err(LOCK_VERIFY_ERR_ENCODE, encoded.status, 0u64),
                         false -> {
                             fill_expectations_from_inputs_loop(inputs, 0u64, expectations_scratch);
@@ -2046,7 +2105,7 @@ public machine publish_verified_lock_v4_with_scratch(
                                 comp_native_out,
                                 dec_rows_out
                             );
-                            transition !verified.ok {
+                            match !verified.ok {
                                 true -> verified_lock_err(verified.status, verified.detail_code, verified.failed_target_index),
                                 false ->
                                     VerifiedLockOutcome {
@@ -2064,5 +2123,6 @@ public machine publish_verified_lock_v4_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

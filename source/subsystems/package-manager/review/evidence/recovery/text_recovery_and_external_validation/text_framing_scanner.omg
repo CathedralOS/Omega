@@ -22,7 +22,7 @@ public machine is_valid_label(
     start: u64,
     end: u64
 ) -> bool8 {
-    match start >= end || end > source.length {
+    let outcome: bool8 = match start >= end || end > source.length {
         true -> false,
         false -> {
             let byte_length: u64 = end - start;
@@ -37,7 +37,8 @@ public machine is_valid_label(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         source: @[u8],
@@ -46,8 +47,9 @@ public machine is_valid_label(
     ) -> bool8
         requires end <= source.length
         requires index <= end
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             false -> true,
             true -> {
                 let byte: u8 = source[index];
@@ -57,21 +59,23 @@ public machine is_valid_label(
                     true -> walk(source, end, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine hex_nibble(
     byte: u8
 ) -> u8 {
-    match byte >= 48u8 && byte <= 57u8 {
+    let outcome: u8 = match byte >= 48u8 && byte <= 57u8 {
         true -> byte - 48u8,
         false ->
             match byte >= 97u8 && byte <= 102u8 {
                 true -> (byte - 97u8) + 10u8,
                 false -> 255u8
             }
-    }
+    };
+    outcome
 }
 
 public machine scan_and_decode_quoted(
@@ -80,7 +84,7 @@ public machine scan_and_decode_quoted(
     out: @mutable [u8],
     out_start: u64
 ) -> QuotedScanResult {
-    match out_start > out.length {
+    let outcome: QuotedScanResult = match out_start > out.length {
         true -> QuotedScanResult { status: 4u8, next_pos: position, decoded_len: 0u64 },
         false ->
             match position >= source.length {
@@ -98,7 +102,8 @@ public machine scan_and_decode_quoted(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine precheck(
         source: @[u8],
@@ -107,8 +112,9 @@ public machine scan_and_decode_quoted(
         decoded_len: u64
     ) -> QuotedScanResult
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: QuotedScanResult = match index < source.length {
             false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
             true -> {
                 let byte: u8 = source[index];
@@ -177,7 +183,8 @@ public machine scan_and_decode_quoted(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -188,8 +195,9 @@ public machine scan_and_decode_quoted(
         decoded_len: u64
     ) -> QuotedScanResult
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: QuotedScanResult = match index < source.length {
             false -> QuotedScanResult { status: 2u8, next_pos: source.length, decoded_len: 0u64 },
             true -> {
                 let byte: u8 = source[index];
@@ -279,7 +287,8 @@ public machine scan_and_decode_quoted(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,14 +298,15 @@ public machine decode_hex_digest(
     out: @mutable [u8],
     out_start: u64
 ) -> bool8 {
-    match start > source.length || source.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
+    let outcome: bool8 = match start > source.length || source.length - start < 64u64 || out_start > out.length || out.length - out_start < 32u64 {
         true -> false,
         false ->
             match check_hex(source, start, 0u64) {
                 false -> false,
                 true -> walk(source, start, out, out_start, 0u64)
             }
-    }
+    };
+    outcome
 
     machine check_hex(
         source: @[u8],
@@ -304,8 +314,9 @@ public machine decode_hex_digest(
         step: u64
     ) -> bool8
         requires step <= 64u64
-        terminates by 64u64 - step {
-        transition step < 64u64 {
+        terminates by 64u64 - step
+    {
+        let outcome: bool8 = match step < 64u64 {
             false -> true,
             true ->
                 match s_idx < source.length {
@@ -316,7 +327,8 @@ public machine decode_hex_digest(
                             true -> check_hex(source, s_idx + 1u64, step + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -327,8 +339,9 @@ public machine decode_hex_digest(
         step: u64
     ) -> bool8
         requires step <= 32u64
-        terminates by 32u64 - step {
-        transition step < 32u64 {
+        terminates by 32u64 - step
+    {
+        let outcome: bool8 = match step < 32u64 {
             false -> true,
             true ->
                 match s_idx < source.length && o_idx < out.length {
@@ -351,7 +364,8 @@ public machine decode_hex_digest(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -372,7 +386,7 @@ public machine scope_open(
     state: @mutable ScopeBitset,
     permits_scalar: bool8
 ) -> u8 {
-    match state.depth >= 1024u64 {
+    let outcome: u8 = match state.depth >= 1024u64 {
         true -> 1u8,
         false -> {
             let word: u64 = state.depth >> 6u64;
@@ -385,13 +399,14 @@ public machine scope_open(
             state.depth = state.depth + 1u64;
             0u8
         }
-    }
+    };
+    outcome
 }
 
 public machine scope_scalar(
     state: @mutable ScopeBitset
 ) -> u8 {
-    match state.depth == 0u64 || state.depth > 1024u64 {
+    let outcome: u8 = match state.depth == 0u64 || state.depth > 1024u64 {
         true -> 3u8,
         false -> {
             let top: u64 = state.depth - 1u64;
@@ -407,13 +422,14 @@ public machine scope_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scope_close(
     state: @mutable ScopeBitset
 ) -> u8 {
-    match state.depth == 0u64 {
+    let outcome: u8 = match state.depth == 0u64 {
         true -> 2u8,
         false ->
             match state.depth > 1024u64 {
@@ -423,5 +439,6 @@ public machine scope_close(
                     0u8
                 }
             }
-    }
+    };
+    outcome
 }

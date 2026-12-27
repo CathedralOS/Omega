@@ -17,8 +17,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine check(
 
 public machine test_static_names_commit_the_qualifier_with_the_complete_path()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -59,7 +61,8 @@ public machine test_static_names_commit_the_qualifier_with_the_complete_path()
 
 public machine test_static_name_capacity_and_reuse()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -99,8 +102,9 @@ public machine test_static_name_capacity_and_reuse()
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 let prefix: [u8; 14] = "data Row = Key";
                 let member: [u8; 5] = "::Key";
@@ -108,8 +112,11 @@ public machine test_static_name_capacity_and_reuse()
                     true -> prefix[index],
                     false -> member[(index - 14) % 5]
                 };
-                write_path(source, index + 1)
             },
+            false -> {}
+        };
+        transition index < source.length {
+            true -> write_path(source, index + 1),
             false -> {}
         }
     }
@@ -117,7 +124,8 @@ public machine test_static_name_capacity_and_reuse()
 
 public machine test_type_nodes_fill_across_declarations()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -153,20 +161,23 @@ public machine test_type_nodes_fill_across_declarations()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
+        let next: u64 = match remaining == 0 {
+            true -> start,
+            false -> |src|::append_bytes(output, start, "data A = [[[[[[[T]]]]]]];")
+        };
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let next: u64 = |src|::append_bytes(output, start, "data A = [[[[[[[T]]]]]]];");
-                aliases(output, next, remaining - 1)
-            }
+            false -> aliases(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_nested_applications_keep_order_and_qualifiers()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -203,7 +214,8 @@ public machine test_nested_applications_keep_order_and_qualifiers()
 
 public machine test_parenthesized_static_applications_keep_their_display_spelling()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -241,11 +253,12 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
         expected: @[u8],
         borrowed: bool8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|syntax|::parse_text(source, file) in |syntax|::ParseResult::Complete);
         let slot: u64 = file.roots.tables.type_references.used;
         let count: u64 = file.roots.tables.type_references.count;
-        transition slot > 0 && slot <= file.roots.tables.type_references.names.length && count >= 2 && count <= file.roots.tables.type_references.nodes.length {
+        match slot > 0 && slot <= file.roots.tables.type_references.names.length && count >= 2 && count <= file.roots.tables.type_references.nodes.length {
             false -> check(false),
             true -> {
                 match |types|::tref_nodes_get(@file.roots.tables.type_references, count - 2) {
@@ -254,7 +267,7 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
                 };
                 let identifier: |ids|::Identifier = |types|::tref_names_get(@file.roots.tables.type_references, slot - 1);
                 check(identifier.source_span.span.start == 22 && identifier.source_span.span.end == end);
-                transition borrowed {
+                match borrowed {
                     true -> check(identifier.kind == |ids|::IDENT_KIND_SOURCE_BACKED && file.roots.tables.type_references.generated_names.owned_len == 0),
                     false -> {
                         check(identifier.kind == |ids|::IDENT_KIND_OWNED && identifier.owned_start == 0 && identifier.owned_len == expected.length);
@@ -265,13 +278,14 @@ public machine test_parenthesized_static_applications_keep_their_display_spellin
                     }
                 }
             }
-        }
+        };
     }
 }
 
 public machine test_parenthesized_static_applications_restore_short_name_storage()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -304,7 +318,8 @@ public machine test_parenthesized_static_applications_restore_short_name_storage
 
 public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -348,7 +363,8 @@ public machine test_parenthesized_static_names_keep_paths_and_inner_spans()
 
 public machine test_qualified_static_arguments_distinguish_members_from_types()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -375,7 +391,8 @@ public machine test_qualified_static_arguments_distinguish_members_from_types()
 
 public machine test_selected_types_keep_applications_on_their_own_names()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -453,7 +470,8 @@ public machine test_selected_types_keep_applications_on_their_own_names()
 
 public machine test_selected_types_use_type_argument_delimiters()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -487,7 +505,8 @@ public machine test_selected_types_use_type_argument_delimiters()
 
 public machine test_domain_chain_can_fill_the_constraint_page()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -530,20 +549,23 @@ public machine test_domain_chain_can_fill_the_constraint_page()
     ) -> u64
         requires start <= output.length
         ensures result <= output.length
-        terminates by remaining {
+        terminates by remaining
+    {
+        let next: u64 = match remaining == 0 {
+            true -> start,
+            false -> |src|::append_bytes(output, start, " & Policy")
+        };
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let next: u64 = |src|::append_bytes(output, start, " & Policy");
-                append_policies(output, next, remaining - 1)
-            }
+            false -> append_policies(output, next, remaining - 1)
         }
     }
 }
 
 public machine test_nested_domains_share_argument_storage()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -572,7 +594,8 @@ public machine test_nested_domains_share_argument_storage()
 
 public machine test_nested_domains_and_generics_keep_their_own_arguments()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -618,7 +641,8 @@ public machine test_nested_domains_and_generics_keep_their_own_arguments()
 
 public machine test_nested_type_arguments_keep_their_own_closing_handles()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -664,7 +688,8 @@ public machine test_nested_type_arguments_keep_their_own_closing_handles()
 
 public machine test_argument_positions_and_failed_parse_reuse()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -688,7 +713,8 @@ public machine test_argument_positions_and_failed_parse_reuse()
 
 public machine test_static_argument_expression_probe()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -716,7 +742,8 @@ public machine test_static_argument_expression_probe()
 
 public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -743,7 +770,8 @@ public machine test_angles_close_lists_and_grouped_shifts_stay_operators()
 
 public machine test_type_arguments_accumulate_across_declarations()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -769,20 +797,23 @@ public machine test_type_arguments_accumulate_across_declarations()
     ) -> u64
         requires start <= out.length
         ensures result <= out.length
-        terminates by remaining {
+        terminates by remaining
+    {
+        let next: u64 = match remaining == 0 {
+            true -> start,
+            false -> |src|::append_bytes(out, start, "data A = Pair<u8, u64>;")
+        };
         transition remaining == 0 {
             true -> start,
-            false -> {
-                let next: u64 = |src|::append_bytes(out, start, "data A = Pair<u8, u64>;");
-                write_aliases(out, next, remaining - 1)
-            }
+            false -> write_aliases(out, next, remaining - 1)
         }
     }
 }
 
 public machine test_equality_owns_type_operands()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -812,7 +843,8 @@ public machine test_equality_owns_type_operands()
 
 public machine test_grouped_and_qualified_type_operands()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -830,7 +862,8 @@ public machine test_grouped_and_qualified_type_operands()
 
 public machine test_type_operands_do_not_consume_comparisons()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -849,7 +882,8 @@ public machine test_type_operands_do_not_consume_comparisons()
 
 public machine test_type_probe_leaves_range_and_case_facts()
     satisfies GenericTypeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

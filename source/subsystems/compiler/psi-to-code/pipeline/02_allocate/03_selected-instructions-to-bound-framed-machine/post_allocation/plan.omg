@@ -97,7 +97,7 @@ public data PlanRootFacts [copy] {
 public machine validate_roots(
     field_value: PlanRootFacts
 ) -> u8 {
-    match !field_value.effects_selected_matches || !field_value.ranges_selected_matches {
+    let outcome: u8 = match !field_value.effects_selected_matches || !field_value.ranges_selected_matches {
         true -> ERR_SELECTED_ROOT_MISMATCH,
         false ->
             match field_value.effects_opt_unit != field_value.selected_opt_unit || field_value.ranges_opt_unit != field_value.selected_opt_unit {
@@ -126,7 +126,8 @@ public machine validate_roots(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_roots_tail(
@@ -135,7 +136,7 @@ machine validate_roots_tail(
     let pres_mismatch: bool8 = !field_value.preservation_selected_matches || !field_value.preservation_homes_matches || !field_value.preservation_manifest_matches
         || field_value.preservation_register_environment != field_value.register_environment || field_value.preservation_physical_model != field_value.physical_model_id
         || field_value.preservation_target != field_value.selected_target || field_value.preservation_budget != field_value.publication_budget;
-    match pres_mismatch {
+    let outcome: u8 = match pres_mismatch {
         true -> ERR_PRESERVATION_ROOT_MISMATCH,
         false ->
             match field_value.effects_target != field_value.selected_target {
@@ -150,7 +151,8 @@ machine validate_roots_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -178,8 +180,9 @@ machine is_homes_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= homes.length
-    terminates by homes.length - index {
-    transition homes.length > 0u64 && index < homes.length - 1u64 {
+    terminates by homes.length - index
+{
+    let outcome: bool8 = match homes.length > 0u64 && index < homes.length - 1u64 {
         true -> {
             match homes[index].virtual_register <= homes[index + 1u64].virtual_register {
                 true -> is_homes_sorted_loop(homes, index + 1u64),
@@ -187,7 +190,8 @@ machine is_homes_sorted_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine is_homes_sorted(
@@ -201,7 +205,7 @@ machine home_order_lt(
     left_orig: u64,
     right_orig: u64
 ) -> bool8 {
-    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+    let outcome: bool8 = match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
             let left_reg: u32 = copy_scratch[left_orig].virtual_register;
@@ -215,7 +219,8 @@ machine home_order_lt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_home_scratch_loop(
@@ -226,7 +231,8 @@ machine init_home_scratch_loop(
     index: u64
 )
     requires count <= homes.length && count <= order_scratch.length && count <= copy_scratch.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -234,7 +240,7 @@ machine init_home_scratch_loop(
             copy_scratch[index] = homes[index];
             init_home_scratch_loop(homes, count, order_scratch, copy_scratch, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_home_order(
@@ -244,9 +250,10 @@ machine sift_down_home_order(
     root_index: u64
 )
     requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -261,7 +268,7 @@ machine sift_down_home_order(
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && home_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_len - best_child < heap_len - root_index && home_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
@@ -271,7 +278,7 @@ machine sift_down_home_order(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_home_order_heap(
@@ -281,7 +288,8 @@ machine build_home_order_heap(
     next_root: u64
 )
     requires heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -289,7 +297,7 @@ machine build_home_order_heap(
             sift_down_home_order(order_scratch, copy_scratch, heap_len, root);
             build_home_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
-    }
+    };
 }
 
 machine extract_home_order_heap(
@@ -298,7 +306,8 @@ machine extract_home_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -309,7 +318,7 @@ machine extract_home_order_heap(
             sift_down_home_order(order_scratch, copy_scratch, last, 0u64);
             extract_home_order_heap(order_scratch, copy_scratch, last)
         }
-    }
+    };
 }
 
 machine scatter_homes_loop(
@@ -320,8 +329,9 @@ machine scatter_homes_loop(
     index: u64
 ) -> bool8
     requires count <= homes.length && count <= order_scratch.length && count <= copy_scratch.length && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let source: u64 = order_scratch[index];
@@ -333,7 +343,8 @@ machine scatter_homes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(N) sorted fast-path + O(N log N) stable index-heapsort preserving order across duplicate virtual registers.
@@ -344,7 +355,7 @@ public machine prepare_homes_stable_sort(
     copy_scratch: @mutable [VirtualRegisterHome]
 ) -> bool8 {
     let count: u64 = homes.length;
-    match order_scratch.length < count || copy_scratch.length < count {
+    let outcome: bool8 = match order_scratch.length < count || copy_scratch.length < count {
         true -> false,
         false ->
             match count <= 1u64 || is_homes_sorted(@homes[..]) {
@@ -356,7 +367,8 @@ public machine prepare_homes_stable_sort(
                     scatter_homes_loop(homes, count, @order_scratch[..], @copy_scratch[..], 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine homes_partition_point(
@@ -367,15 +379,16 @@ machine homes_partition_point(
 ) -> u64
     requires lo <= homes.length && span <= homes.length - lo
     ensures result <= homes.length
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= homes.length - lo {
+            match half < span && half <= homes.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition remaining >= 1u64 {
+                    match remaining >= 1u64 {
                         true -> {
                             let right_span: u64 = remaining - 1u64;
                             match homes[mid].virtual_register < target {
@@ -390,7 +403,8 @@ machine homes_partition_point(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 // First-match lookup in a sorted `VirtualRegisterHome` slice, with O(1) dense
@@ -400,7 +414,7 @@ public machine lookup_home_sorted(
     homes: @[VirtualRegisterHome],
     vreg: u32
 ) -> HomeLookupResult {
-    match is_homes_sorted(homes) {
+    let outcome: HomeLookupResult = match is_homes_sorted(homes) {
         false -> HomeLookupResult { found: false, home: empty_home() },
         true -> {
             let dense: u64 = vreg as u64;
@@ -423,7 +437,8 @@ public machine lookup_home_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -466,8 +481,9 @@ machine find_unique_view_loop(
     matched: PhysicalViewDesc
 ) -> ViewLookupResult
     requires index <= views.length
-    terminates by views.length - index {
-    transition index < views.length {
+    terminates by views.length - index
+{
+    let outcome: ViewLookupResult = match index < views.length {
         true -> {
             match views[index].view_id == view_id {
                 true ->
@@ -479,7 +495,8 @@ machine find_unique_view_loop(
             }
         },
         false -> ViewLookupResult { found: found_one, view: matched }
-    }
+    };
+    outcome
 }
 
 public machine find_view(
@@ -501,7 +518,7 @@ machine check_views_alias(
     right_id: u16
 ) -> ViewAliasCheck {
     let lv: ViewLookupResult = find_view(views, left_id);
-    match lv.found {
+    let outcome: ViewAliasCheck = match lv.found {
         false -> ViewAliasCheck { both_found: false, missing_view: left_id, aliases: false },
         true -> {
             let rv: ViewLookupResult = find_view(views, right_id);
@@ -514,7 +531,8 @@ machine check_views_alias(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine views_alias(
@@ -586,7 +604,7 @@ public machine resolve_operand_footprint(
     sorted_homes: @[VirtualRegisterHome],
     views: @[PhysicalViewDesc]
 ) -> OperandResolutionResult {
-    match operation.access > ACCESS_USE_DEF {
+    let outcome: OperandResolutionResult = match operation.access > ACCESS_USE_DEF {
         true ->
             OperandResolutionResult {
                 status: plan_err(ERR_HOME_CLASS_MISMATCH, operation.virtual_register, operation.access as u32),
@@ -655,7 +673,8 @@ public machine resolve_operand_footprint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -696,8 +715,9 @@ machine find_unique_operand_view_loop(
     matched_view: u16
 ) -> OperandViewLookup
     requires index <= operands.length
-    terminates by operands.length - index {
-    transition index < operands.length {
+    terminates by operands.length - index
+{
+    let outcome: OperandViewLookup = match index < operands.length {
         true -> {
             match operands[index].operand == operand_num {
                 true ->
@@ -709,7 +729,8 @@ machine find_unique_operand_view_loop(
             }
         },
         false -> OperandViewLookup { found: found_one, view_id: matched_view }
-    }
+    };
+    outcome
 }
 
 machine find_operand_view(
@@ -730,7 +751,7 @@ public machine is_applicable(
     appl: AlternativeApplicability,
     views: @[PhysicalViewDesc]
 ) -> ApplicabilityResult {
-    match appl.kind {
+    let outcome: ApplicabilityResult = match appl.kind {
         0u8 -> ApplicabilityResult { status: plan_ok(), applicable: true },
         6u8 -> ApplicabilityResult { status: plan_ok(), applicable: false },
         1u8 -> {
@@ -813,7 +834,8 @@ public machine is_applicable(
                         applicable: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_applicable_three_operand(
@@ -823,7 +845,7 @@ machine is_applicable_three_operand(
     views: @[PhysicalViewDesc]
 ) -> ApplicabilityResult {
     let rv: OperandViewLookup = find_operand_view(operands, appl.arg0);
-    match rv.found {
+    let outcome: ApplicabilityResult = match rv.found {
         false -> ApplicabilityResult {
                 status: plan_err(ERR_MISSING_APPLICABILITY_OPERAND, instruction_id, appl.arg0 as u32),
                 applicable: false
@@ -886,7 +908,8 @@ machine is_applicable_three_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data AlternativeChoiceResult [copy] {
@@ -909,8 +932,9 @@ machine choose_alternative_loop(
     ambiguous: bool8
 ) -> AlternativeChoiceResult
     requires index <= alternatives.length
-    terminates by alternatives.length - index {
-    transition index < alternatives.length {
+    terminates by alternatives.length - index
+{
+    let selected_outcome: AlternativeChoiceResult = match index < alternatives.length {
         true -> {
             let alt: AlternativeDesc = alternatives[index];
             let outcome: ApplicabilityResult = is_applicable(instruction_id, operands, alt.applicability, views);
@@ -979,7 +1003,8 @@ machine choose_alternative_loop(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine choose_alternative(
@@ -1030,8 +1055,9 @@ machine resolve_operands_loop(
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> ResolveOperandsAcc
     requires index <= selected_ops.length && selected_ops.length <= out_footprints.length
-    terminates by selected_ops.length - index {
-    transition index < selected_ops.length {
+    terminates by selected_ops.length - index
+{
+    let selected_outcome: ResolveOperandsAcc = match index < selected_ops.length {
         true -> {
             let outcome: OperandResolutionResult = resolve_operand_footprint(selected_ops[index], sorted_homes, views);
             match outcome.status.error_code != PLAN_OK {
@@ -1056,7 +1082,8 @@ machine resolve_operands_loop(
                 read_mask: read_acc,
                 write_mask: write_acc
             }
-    }
+    };
+    selected_outcome
 }
 
 machine empty_built_plan(
@@ -1084,8 +1111,9 @@ public machine build_instruction_plan(
     views: @[PhysicalViewDesc],
     out_footprints: @mutable [PhysicalOperandFootprint]
 ) -> BuiltInstructionPlan
-    requires selected_ops.length <= out_footprints.length {
-    match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != selected.tag {
+    requires selected_ops.length <= out_footprints.length
+{
+    let outcome: BuiltInstructionPlan = match effect_hdr.instruction_id != instruction_id || effect_hdr.kind_tag != selected.tag {
         true -> empty_built_plan(plan_err(ERR_INSTRUCTION_MISMATCH, instruction_id, 0u32)),
         false ->
             match |memory|::resolve(selected) {
@@ -1115,5 +1143,6 @@ public machine build_instruction_plan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

@@ -49,7 +49,7 @@ public machine projection_matches(
     left: StructuralStorageProjection,
     right: StructuralStorageProjection
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> false,
         _ ->
             match left.kind {
@@ -61,7 +61,8 @@ public machine projection_matches(
                 4u8 -> left.access_or_scalar == right.access_or_scalar, // PROJ_SCALAR_FIELD
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_step(
@@ -72,7 +73,7 @@ machine resolve_step(
     payload_range: |sch|::PoolRange,
     seg: |sch|::PathSegment
 ) -> |sch|::OptTypeId {
-    match seg.kind {
+    let outcome: |sch|::OptTypeId = match seg.kind {
         6u8 -> // SEG_REPRESENTATION_VIEW
             match current.shape_kind == |sch|::SHAPE_REFERENCE {
                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
@@ -121,7 +122,8 @@ machine resolve_step(
                 _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
             },
         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Resolves a structural path while caching the current declaration across FixedRange and Case steps.
@@ -133,7 +135,7 @@ public machine resolve_path(
     path: @[|sch|::PathSegment]
 ) -> |sch|::OptTypeId {
     let start: |sch|::OptIndex = |sch|::unique_decl_index(decls, root);
-    match start.found && start.index < decls.length {
+    transition start.found && start.index < decls.length {
         false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
         _ -> resolve_path_loop(decls, fields, cases, start.index, false, |sch|::PoolRange { start: 0u64, end: 0u64 }, path, 0u64)
     }
@@ -150,8 +152,9 @@ machine resolve_path_loop(
     entry_index: u64
 ) -> |sch|::OptTypeId
     requires cur_idx < decls.length && entry_index <= path.length
-    terminates by path.length - entry_index {
-    match entry_index < path.length {
+    terminates by path.length - entry_index
+{
+    let outcome: |sch|::OptTypeId = match entry_index < path.length {
         false ->
             match has_payload {
                 true -> |sch|::OptTypeId { found: false, type_id: 0u64 },
@@ -233,7 +236,8 @@ machine resolve_path_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_leaf_field(
@@ -243,7 +247,7 @@ machine resolve_leaf_field(
     root: u64,
     path: @[|sch|::PathSegment]
 ) -> StructuralStorageProjection {
-    match path.length == 0u64 {
+    let outcome: StructuralStorageProjection = match path.length == 0u64 {
         true -> proj_none(),
         _ -> {
             let last: |sch|::PathSegment = path[path.length - 1u64];
@@ -333,7 +337,8 @@ machine resolve_leaf_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine structural_storage_projection(
@@ -343,7 +348,7 @@ public machine structural_storage_projection(
     root: u64,
     path: @[|sch|::PathSegment]
 ) -> StructuralStorageProjection {
-    match path.length > 0u64 && path[path.length - 1u64].kind == |sch|::SEG_FIXED_RANGE {
+    let outcome: StructuralStorageProjection = match path.length > 0u64 && path[path.length - 1u64].kind == |sch|::SEG_FIXED_RANGE {
         true -> {
             let last: |sch|::PathSegment = path[path.length - 1u64];
             let backing: |sch|::OptTypeId = resolve_path(decls, fields, cases, root, @path[0u64..path.length - 1u64]);
@@ -383,7 +388,8 @@ public machine structural_storage_projection(
                 _ -> resolve_leaf_field(decls, fields, cases, root, path)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine structural_borrowed_storage_projection(

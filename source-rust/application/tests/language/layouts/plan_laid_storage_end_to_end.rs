@@ -63,13 +63,13 @@ machine main() crashes? Trap {
     words[1] = 42u64;
     words[2] = 9u64;
     let mapped: @|c_layout|::CLayout<Record> = @words as @|c_layout|::CLayout<Record>;
-    transition local.first == 17u8 && local.second == 42u64 && local.last == 9u16
+    match local.first == 17u8 && local.second == 42u64 && local.last == 9u16
         && mapped.first == 17u8 && mapped.second == 42u64 && mapped.last == 9u16
         && size_of::<|c_layout|::CLayout<Record>>() == 24u64
         && align_of::<|c_layout|::CLayout<Record>>() == 8u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

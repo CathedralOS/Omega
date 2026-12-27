@@ -49,10 +49,10 @@ public machine metadata_is_unchanged(
 ) -> bool8 {
     let base_ok: bool8 = expected.is_file && observed.is_file && expected.byte_length == observed.byte_length && expected.permissions_mode == observed.permissions_mode
         && expected.modified_secs == observed.modified_secs && expected.modified_nanos == observed.modified_nanos && expected.is_unix == observed.is_unix;
-    transition !base_ok {
+    let outcome: bool8 = match !base_ok {
         true -> false,
         _ -> {
-            transition expected.is_unix {
+            match expected.is_unix {
                 true -> {
                     expected.dev == observed.dev && expected.ino == observed.ino && expected.ctime_secs == observed.ctime_secs && expected.ctime_nanos == observed.ctime_nanos
                 },
@@ -61,7 +61,8 @@ public machine metadata_is_unchanged(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `file_read.rs::hash_canonical_source_file` + `read_canonical_file_chunks`
@@ -78,40 +79,40 @@ public machine hash_canonical_source_file_checked(
     chunk_bytes: u64
 ) -> DriftCheckedHashResult {
     mutable fail: DriftCheckedHashResult;
-    transition chunk_bytes == 0u64 {
+    let outcome: DriftCheckedHashResult = match chunk_bytes == 0u64 {
         true -> {
             fail.status = FILE_READ_ERR_BAD_CHUNK_SIZE;
             fail
         },
         _ -> {
-            transition !metadata_is_unchanged(initial_meta, opened_meta) {
+            match !metadata_is_unchanged(initial_meta, opened_meta) {
                 true -> {
                     fail.status = FILE_READ_ERR_CHANGED_BEFORE_READ;
                     fail
                 },
                 _ -> {
-                    transition streamed_bytes.length > initial_meta.byte_length {
+                    match streamed_bytes.length > initial_meta.byte_length {
                         true -> {
                             fail.status = FILE_READ_ERR_GREW_DURING_READ;
                             fail.observed_bytes = precheck_grew_observed(streamed_bytes.length, initial_meta.byte_length, chunk_bytes, 0u64);
                             fail
                         },
                         _ -> {
-                            transition streamed_bytes.length != initial_meta.byte_length {
+                            match streamed_bytes.length != initial_meta.byte_length {
                                 true -> {
                                     fail.status = FILE_READ_ERR_SIZE_MISMATCH_AT_EOF;
                                     fail.observed_bytes = streamed_bytes.length;
                                     fail
                                 },
                                 _ -> {
-                                    transition !metadata_is_unchanged(opened_meta, completed_meta) {
+                                    match !metadata_is_unchanged(opened_meta, completed_meta) {
                                         true -> {
                                             fail.status = FILE_READ_ERR_CHANGED_AT_EOF;
                                             fail.observed_bytes = streamed_bytes.length;
                                             fail
                                         },
                                         _ -> {
-                                            transition !metadata_is_unchanged(completed_meta, final_meta) {
+                                            match !metadata_is_unchanged(completed_meta, final_meta) {
                                                 true -> {
                                                     fail.status = FILE_READ_ERR_CHANGED_FINAL_STAT;
                                                     fail.observed_bytes = streamed_bytes.length;
@@ -136,7 +137,8 @@ public machine hash_canonical_source_file_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine precheck_grew_observed(
         remaining: u64,
@@ -145,20 +147,22 @@ public machine hash_canonical_source_file_checked(
         observed: u64
     ) -> u64
         requires chunk_bytes >= 1u64
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> observed,
             _ -> {
                 let step: u64 = match remaining < chunk_bytes {
                     true -> remaining,
                     _ -> chunk_bytes
                 };
-                transition observed > limit_len || step > limit_len - observed {
+                match observed > limit_len || step > limit_len - observed {
                     true -> observed,
                     _ -> precheck_grew_observed(remaining - step, limit_len, chunk_bytes, observed + step)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_chunks(
@@ -171,8 +175,9 @@ public machine hash_canonical_source_file_checked(
         requires position <= streamed_bytes.length
         requires remaining == streamed_bytes.length - position
         requires chunk_bytes >= 1u64
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             _ -> {
                 let step: u64 = match remaining < chunk_bytes {
@@ -182,6 +187,6 @@ public machine hash_canonical_source_file_checked(
                 |dde|::dde_raw(enc, @streamed_bytes[position..position + step]);
                 stream_chunks(enc, streamed_bytes, chunk_bytes, position + step, remaining - step)
             }
-        }
+        };
     }
 }

@@ -23,8 +23,9 @@ public trait AutoVectorizePipelineTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> ok(),
         false -> fail()
     }
@@ -33,7 +34,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -85,7 +87,8 @@ machine full_x86_keys(
 
 public machine test_straight_line_pack_gates_and_forms()
     satisfies AutoVectorizePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let keys: |sl|::StraightLineConstraintKeys = full_sl_keys();
     let neon: |sl|::StraightLinePack = |sl|::straight_line_pack_new(|avmod|::LOOP_ISA_NEON, 0u32, 16u8, 4u8, keys);
     require_true(neon.valid && neon.width == |sl|::VEC_WIDTH_128);
@@ -113,7 +116,8 @@ public machine test_straight_line_pack_gates_and_forms()
 
 public machine test_x86_planning_opcodes_and_f32_nan_order()
     satisfies AutoVectorizePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let keys: |x86|::X86ConstraintKeys = full_x86_keys();
     let dag_int: [|x86|::X86DagNode; 2] = [
         |x86|::X86DagNode {
@@ -229,7 +233,8 @@ public machine test_x86_planning_opcodes_and_f32_nan_order()
 
 public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
     satisfies AutoVectorizePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let own_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 7u32, units: 1u32 }];
     let other_work: [|ava|::AbsWorkSettlement; 1] = [|ava|::AbsWorkSettlement { site_kind: |ava|::ABS_SITE_EDGE, site_id: 8u32, units: 1u32 }];
     let edge_own: |ava|::AbsEdgeDesc = |ava|::AbsEdgeDesc {
@@ -361,7 +366,8 @@ public machine test_eacfaf6f_sad_edge_work_preheader_and_batch_header()
 
 public machine test_bc280661_f32_packed_store32_and_unroll_transform()
     satisfies AutoVectorizePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // `bc280661`: PackedStore32Indexed recognized as 4-byte unit-stride element store for f32 loops.
     let insts: [|analyze|::AvBodyInstRow; 2] = [
         |analyze|::AvBodyInstRow {
@@ -590,7 +596,8 @@ public machine test_bc280661_f32_packed_store32_and_unroll_transform()
 
 public machine test_ea5c44df_forwarded_bases_disjointness_and_header_reloads()
     satisfies AutoVectorizePipelineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. forwarded_slot_for_register: unique match vs ambiguous duplicate.
     let slots_unique: [|red|::ForwardedBaseSlot; 2] = [
         |red|::ForwardedBaseSlot { slot_id: 1u32, result_vreg: 10u32 },

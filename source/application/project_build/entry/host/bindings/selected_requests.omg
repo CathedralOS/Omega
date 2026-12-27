@@ -35,13 +35,13 @@ machine collect_providers_small(
     requires index <= rows.count
     terminates by rows.count - index
 {
-    transition {
+    let outcome: bool8 = match {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
         calls.length - count < 2 -> false,
         _ -> {
             let row: |providers|::Binding = rows.rows[index];
-            transition {
+            match {
                 row.prepare.machine_id != row.select.machine_id || row.prepare.operation_id >= row.select.operation_id || row.prepare.boundary_id == row.select.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
@@ -51,7 +51,8 @@ machine collect_providers_small(
                 _ -> collect_providers_small(rows, provider_names, calls, count +| 2, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_and_append_providers(
@@ -66,14 +67,14 @@ machine check_and_append_providers(
     requires count <= calls.length
     terminates by rows.count - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == rows.count -> true,
         calls.length < 2 || count > calls.length - 2 -> false,
         _ -> {
             let row: |providers|::Binding = rows.rows[index];
             let first: |requests|::Site = |bindings|::request_site(row.prepare);
             let second: |requests|::Site = |bindings|::request_site(row.select);
-            transition {
+            match {
                 row.prepare.machine_id != row.select.machine_id || row.prepare.operation_id >= row.select.operation_id || row.prepare.boundary_id == row.select.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
@@ -87,7 +88,8 @@ machine check_and_append_providers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_providers(
@@ -99,12 +101,12 @@ machine collect_providers(
 ) -> bool8
     requires index <= rows.count
 {
-    transition {
+    let outcome: bool8 = match {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
         _ -> {
             let remaining: u64 = rows.count - index;
-            transition {
+            match {
                 remaining >(calls.length - count) / 2 -> false,
                 (count +| remaining) +| remaining <= 16 -> collect_providers_small(rows, provider_names, calls, count, index),
                 !|bindings|::check_existing_sites_valid(@calls[..count], 0) -> false,
@@ -112,7 +114,8 @@ machine collect_providers(
                 _ -> |bindings|::sort_and_verify_sites(calls, (count +| remaining) +| remaining)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The entry receiver is first known when an instruction actually pauses.
@@ -137,12 +140,12 @@ machine start(
     let receiver: u64 = host.receiver_type;
     let count: u64 = companion.count;
     let selections: u64 = companion.providers.count;
-    transition {
+    let selected_outcome: bool8 = match {
         count > companion.calls.length || host.site_count > count || selections > companion.providers.rows.length -> false,
         !|bindings|::start(@companion.roots, @mutable host.roots, buffers, invocation, companion.fingerprint, receiver, step) -> false,
         selections == 0 && host.site_count == count && companion.groups.count == 0 -> true,
         _ -> {
-            transition step {
+            match step {
                 |engine|::RecordStart::Finished { invocation as outcome } ->
                     match outcome.event in |engine|::RunEvent::CompleteUnit {
                         false -> true,
@@ -171,7 +174,7 @@ machine start(
                             ),
                         false -> {}
                     };
-                    transition {
+                    match {
                         !host.roots.active -> false,
                         host.site_count != count && !|services|::install(@mutable host.roots, buffers, companion, @companion_names.services, summary, tables, semantic, names) ->
                             false,
@@ -184,7 +187,8 @@ machine start(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine install_providers(
         host: @mutable |tickets|::Activation,
@@ -196,11 +200,12 @@ machine start(
         reaches |os_vm|::OsPageMemory
         terminates by rows.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == rows.length -> true,
             !|provider|::install(host, buffers, index, @rows[index]) -> false,
             _ -> install_providers(host, buffers, rows, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -213,16 +218,16 @@ machine find_companion_call(
     requires first <= end && end <= rows.length
     terminates by end - first
 {
-    transition first == end {
+    let outcome: u64 = match first == end {
         true -> rows.length,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> rows.length,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> rows.length,
                 _ -> {
                     let mid_row: |source|::Call = rows[middle];
-                    transition {
+                    match {
                         mid_row.machine_id < site.machine_id || (mid_row.machine_id == site.machine_id && mid_row.operation_id < site.operation_id) ->
                             find_companion_call(rows, site, middle + 1, end),
                         mid_row.machine_id > site.machine_id || mid_row.operation_id > site.operation_id -> find_companion_call(rows, site, first, middle),
@@ -231,7 +236,8 @@ machine find_companion_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine setting_from_row(
@@ -288,7 +294,7 @@ machine response_checked(
     let call: |requests|::Pending = vm.waiting.call;
     let count: u64 = companion.count;
     let selections: u64 = companion.providers.count;
-    transition {
+    let outcome: |requests|::Response = match {
         start > artifact.length || length > artifact.length - start -> |binding_response|::refuse(),
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |binding_response|::refuse(),
         count > companion.calls.length || selections > companion.providers.rows.length -> |binding_response|::refuse(),
@@ -313,7 +319,8 @@ machine response_checked(
                 count,
                 selections
             )
-    }
+    };
+    outcome
 }
 
 machine response_after_groups(
@@ -344,7 +351,7 @@ machine response_after_groups(
         true -> setting_from_row(companion.calls[call_index], call.site),
         false -> |group_response|::Setting::Other
     };
-    transition {
+    let outcome: |requests|::Response = match {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && host.site_count != count ->
             structural_at(@companion.calls[..count], call_index, host, host_bufs, buffers, dep_bufs, semantic, vm),
         !(setting in |group_response|::Setting::Other) -> {
@@ -372,7 +379,8 @@ machine response_after_groups(
                 call_index
             ),
         _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
-    }
+    };
+    outcome
 }
 
 machine response_unit(
@@ -450,10 +458,10 @@ machine response_unit_binding(
         false -> false
     };
     let try_native: bool8 = host.native_bindings.count > 0 && is_native_commit;
-    transition try_native {
+    let outcome: |requests|::Response = match try_native {
         true -> {
             let invocation: u64 = host.registrations.owner.activation_id;
-            transition |native|::commit(@mutable host.native_bindings, native_bufs, @mutable host.roots, buffers, invocation, semantic, identities, types, vm) {
+            match |native|::commit(@mutable host.native_bindings, native_bufs, @mutable host.roots, buffers, invocation, semantic, identities, types, vm) {
                 |native|::Outcome::Other ->
                     commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, semantic, vm),
                 |native|::Outcome::Refused -> |binding_response|::refuse(),
@@ -468,7 +476,8 @@ machine response_unit_binding(
                 true -> commit_provider(@companion.providers.rows[..selections], providers_sorted, host, host_bufs, buffers, dep_bufs, semantic, vm),
                 false -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
             }
-    }
+    };
+    outcome
 }
 
 data UnitOutcome [copy] {
@@ -487,7 +496,7 @@ machine unit_request_row(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition {
+    let outcome: UnitOutcome = match {
         row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> UnitOutcome::Refused,
         row.request in |source|::Request::ArtifactOnly -> {
             host.last_serial = call.serial;
@@ -511,7 +520,8 @@ machine unit_request_row(
             }
         },
         _ -> UnitOutcome::Other
-    }
+    };
+    outcome
 }
 
 machine structural_at(
@@ -527,11 +537,11 @@ machine structural_at(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition index >= rows.length {
+    let outcome: |requests|::Response = match index >= rows.length {
         true -> |binding_response|::refuse(),
         false -> {
             let row: |source|::Call = rows[index];
-            transition {
+            match {
                 row.boundary_id != call.site.boundary_id || call.result_scalar != 0 -> |binding_response|::refuse(),
                 row.request in |source|::Request::InheritNetwork -> {
                     host.last_serial = call.serial;
@@ -561,7 +571,8 @@ machine structural_at(
                 _ -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_provider_sorted(
@@ -573,16 +584,16 @@ machine find_provider_sorted(
     requires first <= end && end <= rows.length
     terminates by end - first
 {
-    transition first == end {
+    let outcome: u64 = match first == end {
         true -> rows.length,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> rows.length,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> rows.length,
                 _ -> {
                     let mid_row: |providers|::Binding = rows[middle];
-                    transition {
+                    match {
                         mid_row.select.machine_id < site.machine_id || (mid_row.select.machine_id == site.machine_id && mid_row.select.operation_id < site.operation_id) ->
                             find_provider_sorted(rows, site, middle + 1, end),
                         mid_row.select.machine_id > site.machine_id || mid_row.select.operation_id > site.operation_id ->
@@ -592,7 +603,8 @@ machine find_provider_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_provider_at(
@@ -608,7 +620,7 @@ machine commit_provider_at(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition {
+    let outcome: |requests|::Response = match {
         index >= rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm),
         call.receiver_root != host.roots.original.root || call.result_scalar != 0 -> |binding_response|::refuse(),
         _ -> {
@@ -623,12 +635,13 @@ machine commit_provider_at(
                 boundary_id: call.site.boundary_id
             };
             let argument: |tickets|::Arguments = |provider|::arguments(@rows[index], vm);
-            transition |tickets|::dispatch(@mutable host.roots, buffers, owner, site, argument) {
+            match |tickets|::dispatch(@mutable host.roots, buffers, owner, site, argument) {
                 |tickets|::Result::Unit -> |requests|::Response::Unit { serial: call.serial },
                 _ -> |binding_response|::refuse()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_provider(
@@ -643,13 +656,14 @@ machine commit_provider(
 ) -> |requests|::Response
     reaches |os_vm|::OsPageMemory
 {
-    transition providers_sorted {
+    let outcome: |requests|::Response = match providers_sorted {
         true -> {
             let index: u64 = find_provider_sorted(rows, vm.waiting.call.site, 0, rows.length);
             commit_provider_at(rows, index, host, host_bufs, buffers, dep_bufs, semantic, vm)
         },
         false -> commit(rows, host, host_bufs, buffers, dep_bufs, semantic, vm, 0)
-    }
+    };
+    outcome
 }
 
 machine commit(
@@ -667,7 +681,7 @@ machine commit(
     terminates by rows.length - index
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition {
+    let outcome: |requests|::Response = match {
         index == rows.length -> |dependencies|::response(host, host_bufs, buffers, dep_bufs, semantic, vm),
         rows[index].select.machine_id != call.site.machine_id || rows[index].select.operation_id != call.site.operation_id ->
             commit(rows, host, host_bufs, buffers, dep_bufs, semantic, vm, index + 1),
@@ -684,12 +698,13 @@ machine commit(
                 boundary_id: call.site.boundary_id
             };
             let argument: |tickets|::Arguments = |provider|::arguments(@rows[index], vm);
-            transition |tickets|::dispatch(@mutable host.roots, buffers, owner, site, argument) {
+            match |tickets|::dispatch(@mutable host.roots, buffers, owner, site, argument) {
                 |tickets|::Result::Unit -> |requests|::Response::Unit { serial: call.serial },
                 _ -> |binding_response|::refuse()
             }
         }
-    }
+    };
+    outcome
 }
 
 // A query has no registration slot. Its author and the result layout are
@@ -704,12 +719,13 @@ machine can_pause(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = waiting.call;
-    transition {
+    let outcome: bool8 = match {
         !call.aggregate || call.serial <= host.last_serial || !host.roots.active -> false,
         host.roots.owner.invocation != host.registrations.owner.activation_id || host.receiver_type != host.roots.original.record_type -> false,
         call.receiver_root != host.roots.original.root -> false,
         _ -> |queries|::select(companion, service_names, companion.entry_id, calls, waiting) in |queries|::Selection::Selected
-    }
+    };
+    outcome
 }
 
 // Keep the checked source call list, artifact and interpreter together
@@ -760,10 +776,10 @@ machine drive_verified(
     reaches |os_vm|::OsPageMemory
     terminates?
 {
-    transition step {
+    let outcome: |engine|::RecordStart = match step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
-            transition call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
+            match call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
                 true -> {
                     // The declaration adapter advances last_serial only
                     // after matching the acquired Product to this receiver.
@@ -814,7 +830,8 @@ machine drive_verified(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine drive_session(
@@ -842,14 +859,14 @@ public machine drive_session(
     reaches |os_vm|::OsPageMemory
     terminates?
 {
-    transition step {
+    let outcome: |engine|::RecordStart = match step {
         |engine|::RecordStart::Finished { invocation } -> finish_step(host, buffers, semantic, identities, types, invocation, vm),
         |engine|::RecordStart::Requested { call } -> {
-            transition call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
+            match call.serial == vm.waiting.serial && can_pause(companion, service_names, host, calls, @vm.waiting) {
                 true -> |engine|::RecordStart::Requested { call: vm.waiting.call },
                 false -> {
                     let saved_binding: [u8; 32] = $request_binding;
-                    transition $request_binding_ready && |closed|::digest32_eq(@saved_binding, @vm.waiting.binding) {
+                    match $request_binding_ready && |closed|::digest32_eq(@saved_binding, @vm.waiting.binding) {
                         true -> {
                             let reply: |requests|::Response = match vm.waiting.call.aggregate {
                                 true -> |binding_response|::refuse(),
@@ -972,7 +989,8 @@ public machine drive_session(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine drive(

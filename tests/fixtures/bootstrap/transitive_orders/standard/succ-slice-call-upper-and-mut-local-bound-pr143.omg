@@ -7,7 +7,7 @@ machine need_small(frame: @Frame) -> u64
 machine clamp_upper(value: u64, limit: u64) -> u64
     ensures result <= limit
 {
-    match value <= limit {
+    transition value <= limit {
         true -> value,
         false -> limit
     }
@@ -27,7 +27,7 @@ machine step_counts(items: @[u64], cursor: u64, total: u64, flag: bool8, frame_i
     };
     mutable frame: Frame = frame_in;
     let kept: u64 = need_small(@frame);
-    match next_cursor == 2u64 && next_total == 2u64 && bumped == 2u64 && kept == 3u64 {
+    transition next_cursor == 2u64 && next_total == 2u64 && bumped == 2u64 && kept == 3u64 {
         true -> 42u64,
         false -> 1u64
     }
@@ -36,5 +36,5 @@ machine main() -> u8 {
     let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];
     let fr: Frame = Frame { count: 3u64 };
     let r: u64 = step_counts(@arr[..], 1u64, 1u64, true, fr);
-    match r == 42u64 { true -> 42u8, _ -> 1u8 }
+    transition r == 42u64 { true -> 42u8, _ -> 1u8 }
 }

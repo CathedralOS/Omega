@@ -29,7 +29,7 @@ machine checked_add_i64(
     right: i64
 ) -> CheckedI64 {
     let sum: i128 = (left as i128) + (right as i128);
-    match sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
+    transition sum >= (I64_MIN_VAL as i128) && sum <= (I64_MAX_VAL as i128) {
         true -> CheckedI64 { ok: true, value: sum as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
@@ -40,7 +40,7 @@ machine checked_sub_i64(
     right: i64
 ) -> CheckedI64 {
     let diff: i128 = (left as i128) - (right as i128);
-    match diff >= (I64_MIN_VAL as i128) && diff <= (I64_MAX_VAL as i128) {
+    transition diff >= (I64_MIN_VAL as i128) && diff <= (I64_MAX_VAL as i128) {
         true -> CheckedI64 { ok: true, value: diff as i64 },
         false -> CheckedI64 { ok: false, value: 0i64 }
     }
@@ -50,7 +50,7 @@ machine checked_mul_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    match left == 0i64 || right == 0i64 {
+    let outcome: CheckedI64 = match left == 0i64 || right == 0i64 {
         true -> CheckedI64 { ok: true, value: 0i64 },
         false ->
             match left == I64_MIN_VAL {
@@ -108,14 +108,15 @@ machine checked_mul_i64(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine saturating_budget_4x_plus_8(
     length: u64
 ) -> u64 {
     let wide: u128 = (length as u128) * 4u128 + 8u128;
-    match wide <= 18446744073709551615u128 {
+    transition wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64
     }
@@ -125,7 +126,7 @@ machine saturating_budget_2x_plus_4(
     length: u64
 ) -> u64 {
     let wide: u128 = (length as u128) * 2u128 + 4u128;
-    match wide <= 18446744073709551615u128 {
+    transition wide <= 18446744073709551615u128 {
         true -> wide as u64,
         false -> 18446744073709551615u64
     }
@@ -283,7 +284,7 @@ public machine carriers_equal(
     left: ConstCarrier,
     right: ConstCarrier
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         ConstCarrier::FixedI64 ->
             match right {
                 ConstCarrier::FixedI64 -> true,
@@ -304,13 +305,14 @@ public machine carriers_equal(
                 ConstCarrier::Boolean -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine is_integer_carrier(
     count: ConstCarrier
 ) -> bool8 {
-    match count {
+    transition count {
         ConstCarrier::FixedI64 -> true,
         ConstCarrier::FixedU64 -> true,
         ConstCarrier::UnboundedInt -> true,
@@ -327,8 +329,9 @@ machine lower_bound_key(
     requires low_index <= keys.length
     requires remaining_span <= keys.length - low_index
     ensures result <= keys.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -343,7 +346,8 @@ machine lower_bound_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search for the unique constant at `key` in a sorted span-key array.
@@ -352,9 +356,10 @@ public machine find_forest_constant(
     sorted_keys: @[u64],
     key: u64
 ) -> FoundOrdinal
-    ensures !result.found || result.ordinal < sorted_keys.length {
+    ensures !result.found || result.ordinal < sorted_keys.length
+{
     let first: u64 = lower_bound_key(sorted_keys, key, 0u64, sorted_keys.length);
-    match first < sorted_keys.length {
+    let outcome: FoundOrdinal = match first < sorted_keys.length {
         false -> FoundOrdinal { found: false, ordinal: 0u64 },
         true ->
             match sorted_keys[first] == key {
@@ -370,7 +375,8 @@ public machine find_forest_constant(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_const_loop(
@@ -391,8 +397,9 @@ machine eval_const_loop(
     requires const_values.length == const_carriers.length
     requires sp <= step_is_apply.length
     requires op_len <= op_is_anon.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: EvalConstResult = match budget == 0u64 {
         true -> EvalConstResult {
                 status: EvalConstStatus::ErrInvalid,
                 value: 0i64,
@@ -697,7 +704,8 @@ machine eval_const_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Iterative post-order evaluation of a closed scalar constant initializer.
@@ -716,8 +724,9 @@ public machine evaluate_closed_const_expr(
 ) -> EvalConstResult
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
-    requires const_values.length == const_carriers.length {
-    match step_is_apply.length == 0u64 || root >= nodes.length {
+    requires const_values.length == const_carriers.length
+{
+    let outcome: EvalConstResult = match step_is_apply.length == 0u64 || root >= nodes.length {
         true -> EvalConstResult {
                 status: EvalConstStatus::ErrInvalid,
                 value: 0i64,
@@ -740,13 +749,14 @@ public machine evaluate_closed_const_expr(
                 saturating_budget_4x_plus_8(nodes.length)
             )
         }
-    }
+    };
+    outcome
 }
 
 machine subject_mode_for_carrier(
     is_generic: bool8
 ) -> FactSubjectMode {
-    match is_generic {
+    transition is_generic {
         true -> FactSubjectMode::GenericShadowed,
         false -> FactSubjectMode::FixedScalar
     }
@@ -755,7 +765,7 @@ machine subject_mode_for_carrier(
 machine fact_eval_tag_code(
     target: FactEvalTag
 ) -> u8 {
-    match target {
+    transition target {
         FactEvalTag::Undecided -> 0u8,
         FactEvalTag::KnownInt -> 1u8,
         FactEvalTag::KnownBool -> 2u8
@@ -772,8 +782,9 @@ machine scan_const_deps_loop(
 ) -> DepScanResult
     requires decls.length == folds.length
     requires sp <= work.length
-    terminates by budget {
-    match sp == 0u64 {
+    terminates by budget
+{
+    let outcome: DepScanResult = match sp == 0u64 {
         true -> DepScanResult { kind: 0u8, dep_ordinal: 0u64 },
         false ->
             match budget == 0u64 {
@@ -828,7 +839,8 @@ machine scan_const_deps_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_const_dependencies(
@@ -838,14 +850,16 @@ machine scan_const_dependencies(
     folds: @[FoldState],
     work: @mutable [u64]
 ) -> DepScanResult
-    requires decls.length == folds.length {
-    match work.length == 0u64 || root >= nodes.length {
+    requires decls.length == folds.length
+{
+    let outcome: DepScanResult = match work.length == 0u64 || root >= nodes.length {
         true -> DepScanResult { kind: 2u8, dep_ordinal: 0u64 },
         false -> {
             work[0u64] = root;
             scan_const_deps_loop(nodes, decls, folds, work, 1u64, saturating_budget_2x_plus_4(nodes.length))
         }
-    }
+    };
+    outcome
 }
 
 machine init_forest_carriers(
@@ -859,8 +873,9 @@ machine init_forest_carriers(
     requires decls.length == resolved_values.length
     requires decls.length == resolved_carriers.length
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: u64 = match index < decls.length {
         false -> index,
         true -> {
             folds[index] = FoldState::Unvisited;
@@ -868,7 +883,8 @@ machine init_forest_carriers(
             resolved_carriers[index] = decls[index].carrier;
             init_forest_carriers(decls, folds, resolved_values, resolved_carriers, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine any_forest_demanded(
@@ -876,15 +892,17 @@ machine any_forest_demanded(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index < decls.length {
         false -> false,
         true ->
             match !decls[index].already_normalized && decls[index].requires_eval {
                 true -> true,
                 false -> any_forest_demanded(decls, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine settle_forest_dfs(
@@ -908,8 +926,9 @@ machine settle_forest_dfs(
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
     requires sp <= dfs_stack.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let selected_outcome: FoldForestSummary = match budget == 0u64 {
         true -> FoldForestSummary {
                 outcome: FoldOutcome::ErrInvalid,
                 closed_count: 0u64,
@@ -1133,13 +1152,14 @@ machine settle_forest_dfs(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine fold_state_tag(
     st: FoldState
 ) -> u8 {
-    match st {
+    transition st {
         FoldState::Unvisited -> 0u8,
         FoldState::Active -> 1u8,
         FoldState::Carried -> 2u8,
@@ -1150,7 +1170,7 @@ machine fold_state_tag(
 machine outcome_is_settled_ok(
     offset: FoldOutcome
 ) -> bool8 {
-    match offset {
+    transition offset {
         FoldOutcome::SettledOk -> true,
         _ -> false
     }
@@ -1164,8 +1184,9 @@ machine count_forest_results(
 ) -> FoldForestSummary
     requires index <= folds.length
     requires closed <= index && carried <= index
-    terminates by folds.length - index {
-    match index < folds.length {
+    terminates by folds.length - index
+{
+    let selected_outcome: FoldForestSummary = match index < folds.length {
         false -> FoldForestSummary {
                 outcome: FoldOutcome::SettledOk,
                 closed_count: closed,
@@ -1178,7 +1199,8 @@ machine count_forest_results(
                 2u8 -> count_forest_results(folds, index + 1u64, closed, carried + 1u64),
                 _ -> count_forest_results(folds, index + 1u64, closed, carried)
             }
-    }
+    };
+    selected_outcome
 }
 
 machine visit_forest_roots(
@@ -1201,8 +1223,9 @@ machine visit_forest_roots(
     requires step_is_apply.length == step_node.length
     requires op_is_anon.length == op_val.length
     requires root <= decls.length
-    terminates by decls.length - root {
-    match root < decls.length {
+    terminates by decls.length - root
+{
+    let selected_outcome: FoldForestSummary = match root < decls.length {
         false -> count_forest_results(folds, 0u64, 0u64, 0u64),
         true ->
             match fold_state_tag(folds[root]) == 0u8 {
@@ -1267,7 +1290,8 @@ machine visit_forest_roots(
                         root + 1u64
                     )
             }
-    }
+    };
+    selected_outcome
 }
 
 // Iterative DFS fold across an entire forest of constant declarations.
@@ -1289,9 +1313,10 @@ public machine fold_const_forest(
     requires decls.length == resolved_values.length
     requires decls.length == resolved_carriers.length
     requires step_is_apply.length == step_node.length
-    requires op_is_anon.length == op_val.length {
+    requires op_is_anon.length == op_val.length
+{
     _ = init_forest_carriers(decls, folds, resolved_values, resolved_carriers, 0u64);
-    match any_forest_demanded(decls, 0u64) {
+    let selected_outcome: FoldForestSummary = match any_forest_demanded(decls, 0u64) {
         false -> FoldForestSummary {
                 outcome: FoldOutcome::SettledOk,
                 closed_count: 0u64,
@@ -1313,7 +1338,8 @@ public machine fold_const_forest(
                 op_val,
                 0u64
             )
-    }
+    };
+    selected_outcome
 }
 
 machine eval_fact_loop(
@@ -1337,8 +1363,9 @@ machine eval_fact_loop(
     requires val_tag.length == val_bool.length
     requires sp <= step_is_apply.length
     requires vp <= val_tag.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: FactEvalValue = match budget == 0u64 {
         true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
         false ->
             match sp == 0u64 {
@@ -1643,7 +1670,8 @@ machine eval_fact_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Iterative const-fact expression evaluator matching `facts.rs::evaluate_const_fact_expression_at`.
@@ -1665,8 +1693,9 @@ public machine evaluate_const_fact_tree(
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length
     requires val_tag.length == val_int.length
-    requires val_tag.length == val_bool.length {
-    match step_is_apply.length == 0u64 || root >= nodes.length {
+    requires val_tag.length == val_bool.length
+{
+    let outcome: FactEvalValue = match step_is_apply.length == 0u64 || root >= nodes.length {
         true -> FactEvalValue { tag: FactEvalTag::Undecided, int_val: 0i64, bool_val: false },
         false -> {
             step_is_apply[0u64] = false;
@@ -1687,7 +1716,8 @@ public machine evaluate_const_fact_tree(
                 saturating_budget_4x_plus_8(nodes.length)
             )
         }
-    }
+    };
+    outcome
 }
 
 machine visiting_contains(
@@ -1698,15 +1728,17 @@ machine visiting_contains(
 ) -> bool8
     requires byte_length <= visiting.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match visiting[index] == target {
                 true -> true,
                 false -> visiting_contains(visiting, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data PushAliasesOutcome [copy] {
@@ -1725,8 +1757,9 @@ machine push_domain_aliases(
     requires end <= alias_targets.length
     requires sp <= domain_stack.length
     ensures result.sp <= domain_stack.length
-    terminates by end - start {
-    match start < end {
+    terminates by end - start
+{
+    let outcome: PushAliasesOutcome = match start < end {
         false -> PushAliasesOutcome { ok: true, sp: sp },
         true ->
             match sp < domain_stack.length {
@@ -1737,7 +1770,8 @@ machine push_domain_aliases(
                     push_domain_aliases(alias_targets, start, rev, domain_stack, sp + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_domains_loop(
@@ -1766,8 +1800,9 @@ machine eval_domains_loop(
     requires val_tag.length == val_bool.length
     requires sp <= domain_stack.length
     requires visit_len <= visiting_ids.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: DomainFactProof = match budget == 0u64 {
         true -> DomainFactProof::Undecided,
         false ->
             match sp == 0u64 {
@@ -1909,7 +1944,8 @@ machine eval_domains_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Iterative evaluation of a selected domain declaration (including alias constituent
@@ -1936,8 +1972,9 @@ public machine evaluate_selected_domain(
     requires param_present.length == param_values.length
     requires step_is_apply.length == step_node.length
     requires val_tag.length == val_int.length
-    requires val_tag.length == val_bool.length {
-    match domain_stack.length == 0u64 || root_domain >= domains.length {
+    requires val_tag.length == val_bool.length
+{
+    let outcome: DomainFactProof = match domain_stack.length == 0u64 || root_domain >= domains.length {
         true -> DomainFactProof::Undecided,
         false -> {
             domain_stack[0u64] = root_domain;
@@ -1962,5 +1999,6 @@ public machine evaluate_selected_domain(
                 saturating_budget_4x_plus_8(domains.length)
             )
         }
-    }
+    };
+    outcome
 }

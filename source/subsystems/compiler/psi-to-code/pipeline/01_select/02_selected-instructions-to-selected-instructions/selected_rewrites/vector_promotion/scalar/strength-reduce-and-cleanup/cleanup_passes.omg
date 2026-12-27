@@ -51,7 +51,8 @@ public machine registers_redefined_between(
     source_first: u32,
     source_second: u32
 ) -> bool8
-    requires producer_index <= insts.length && consumer_index <= insts.length {
+    requires producer_index <= insts.length && consumer_index <= insts.length
+{
     transition source_count == 0u8 || producer_index >= consumer_index || producer_index + 1u64 >= consumer_index {
         true -> false,
         false -> scan_redefs(insts, producer_index + 1u64, consumer_index, source_count, source_first, source_second)
@@ -66,8 +67,9 @@ public machine registers_redefined_between(
         second_reg: u32
     ) -> bool8
         requires current_index <= end_index && end_index <= rows.length
-        terminates by end_index - current_index {
-        transition current_index < end_index {
+        terminates by end_index - current_index
+    {
+        let outcome: bool8 = match current_index < end_index {
             false -> false,
             true -> {
                 let target_dst: u32 = rows[current_index].dst;
@@ -78,7 +80,8 @@ public machine registers_redefined_between(
                     false -> scan_redefs(rows, current_index + 1u64, end_index, check_count, first_reg, second_reg)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -91,14 +94,15 @@ public machine clobbers_safe_at(
     unknown_fixed_view: bool8,
     new_clobbers: @[u32]
 ) -> bool8 {
-    transition new_clobbers.length == 0u64 {
+    let outcome: bool8 = match new_clobbers.length == 0u64 {
         true -> true,
         false ->
             match unknown_fixed_view {
                 true -> false,
                 false -> check_clobbers(pinned_or_implicit_units, new_clobbers, 0u64)
             }
-    }
+    };
+    outcome
 
     machine contains_unit(
         units: @[u32],
@@ -106,15 +110,17 @@ public machine clobbers_safe_at(
         search_index: u64
     ) -> bool8
         requires search_index <= units.length
-        terminates by units.length - search_index {
-        transition search_index < units.length {
+        terminates by units.length - search_index
+    {
+        let outcome: bool8 = match search_index < units.length {
             false -> false,
             true ->
                 match units[search_index] == target_unit {
                     true -> true,
                     false -> contains_unit(units, target_unit, search_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_clobbers(
@@ -125,15 +131,17 @@ public machine clobbers_safe_at(
         requires clobber_index <=
         clobbers.length
         terminates by
-        clobbers.length - clobber_index {
-        transition clobber_index < clobbers.length {
+        clobbers.length - clobber_index
+    {
+        let outcome: bool8 = match clobber_index < clobbers.length {
             false -> true,
             true ->
                 match contains_unit(pinned_units, clobbers[clobber_index], 0u64) {
                     true -> false,
                     false -> check_clobbers(pinned_units, clobbers, clobber_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -143,7 +151,8 @@ public machine fuse_packed_reg_ops_in_block(
     producers: @mutable [ProducerEntry],
     gen: u32
 ) -> PackedFusionStats
-    requires gen > 0u32 {
+    requires gen > 0u32
+{
     let empty_units: [u32; 0] = [];
     let empty_multi_defs: [bool8; 0] = [];
     fuse_packed_reg_ops_in_block_checked(is_aarch64, insts, producers, gen, @empty_multi_defs[..], @empty_units[..], false, @empty_units[..])
@@ -159,7 +168,8 @@ public machine fuse_packed_reg_ops_in_block_checked(
     unknown_fixed_view: bool8,
     fusion_clobbers: @[u32]
 ) -> PackedFusionStats
-    requires gen > 0u32 {
+    requires gen > 0u32
+{
     let clobbers_ok: bool8 = clobbers_safe_at(pinned_or_implicit_units, unknown_fixed_view, fusion_clobbers);
     walk(is_aarch64, insts, producers, gen, multi_def_vregs, clobbers_ok, 0u64, 0u32, 0u32)
 
@@ -167,7 +177,7 @@ public machine fuse_packed_reg_ops_in_block_checked(
         row: PackedInstRow,
         multi_defs: @[bool8]
     ) -> bool8 {
-        match multi_defs.length == 0u64 {
+        let outcome: bool8 = match multi_defs.length == 0u64 {
             true -> row.multi_def_any,
             false -> {
                 let dst_slot: u64 = row.dst as u64;
@@ -176,7 +186,8 @@ public machine fuse_packed_reg_ops_in_block_checked(
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -192,8 +203,9 @@ public machine fuse_packed_reg_ops_in_block_checked(
     ) -> PackedFusionStats
         requires gen > 0u32
         requires position <= insts.length
-        terminates by insts.length - position {
-        transition position < insts.length {
+        terminates by insts.length - position
+    {
+        let outcome: PackedFusionStats = match position < insts.length {
             true -> {
                 let row: PackedInstRow = insts[position];
                 let dst_idx: u64 = row.dst as u64;
@@ -702,7 +714,8 @@ public machine fuse_packed_reg_ops_in_block_checked(
                 }
             },
             _ -> PackedFusionStats { fused_count: fused, provenance_transfers: transfers }
-        }
+        };
+        outcome
     }
 }
 
@@ -731,12 +744,13 @@ public machine plan_compare_zero_branch_fusion(
     let eligible: bool8 = inp.is_compare_zero && inp.flags_dead_into_successors && !inp.has_pinned_or_tied_operand && !inp.has_origin_dep && !inp.has_obligations
         && !inp.has_edges && !(inp.has_op_continuation && inp.has_work) && !inp.is_mem_access && !inp.blocked_by_settlement && inp.reg_matches_class
         && !inp.term_has_operands;
-    match eligible {
+    let outcome: u8 = match eligible {
         false -> 0u8,
         true ->
             match inp.term_kind == 1u8 || inp.term_kind == 2u8 {
                 true -> inp.term_kind,
                 false -> 0u8
             }
-    }
+    };
+    outcome
 }

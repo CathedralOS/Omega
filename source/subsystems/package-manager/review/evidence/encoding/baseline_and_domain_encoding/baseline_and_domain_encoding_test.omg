@@ -8,8 +8,9 @@ public trait BaselineAndDomainEncodingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_restricted_build_request_and_terminal_authority()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify zero-allocation IPv4 stack formatter across 1-, 2-, and 3-digit octets.
     let ip: |enc|::Ipv4StackBuf = |enc|::format_ipv4_stack([127u8, 0u8, 10u8, 254u8]);
     assert_true(ip.len == 12u64);
@@ -125,7 +127,8 @@ public machine test_restricted_build_request_and_terminal_authority()
 
 public machine test_semantic_dependency_and_domain_issuance_streaming()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Carried-type semantic dependency encodes tag 2 + 8-byte nominal + 32-byte digest + 1-byte exposure = 42 bytes.
     mutable digest: [u8; 32];
     digest[0u64] = 0xabu8;
@@ -226,7 +229,8 @@ public machine test_semantic_dependency_and_domain_issuance_streaming()
 
 public machine test_rollback_and_sticky_overflow_status()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: [u8; 256];
     // Overflow during wire_slice_push_u64_le restores st.len instead of leaving partial bytes.
     mutable small_st: |enc|::WireSliceState = |enc|::wire_slice_new(5u64);
@@ -280,8 +284,9 @@ machine fill_grants_12(
     index: u64
 )
     requires grants.length == 12u64 && index <= 12u64
-    terminates by 12u64 - index {
-    transition index < 12u64 {
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
         false -> {},
         true -> {
             grants[index] = |enc|::RestrictedBuildGrant {
@@ -292,7 +297,7 @@ machine fill_grants_12(
             };
             fill_grants_12(grants, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_domain_atoms_20_csr(
@@ -301,8 +306,9 @@ machine fill_domain_atoms_20_csr(
     index: u64
 )
     requires atoms.length == 20u64 && routes.length == 120u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         false -> {},
         true -> {
             // 20 atoms (> fixed 8), 6 routes per atom (> fixed 4), flat CSR of 120 u64 routes.
@@ -321,7 +327,7 @@ machine fill_domain_atoms_20_csr(
             };
             fill_domain_atoms_20_csr(atoms, routes, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_domain_uses_120(
@@ -329,8 +335,9 @@ machine fill_domain_uses_120(
     index: u64
 )
     requires uses.length == 120u64 && index <= 120u64
-    terminates by 120u64 - index {
-    transition index < 120u64 {
+    terminates by 120u64 - index
+{
+    match index < 120u64 {
         false -> {},
         true -> {
             uses[index] = |enc|::DomainUse {
@@ -340,12 +347,13 @@ machine fill_domain_uses_120(
             };
             fill_domain_uses_120(uses, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_baseline_and_domain_slice_encoding()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. RestrictedBuildRequest with 12 read grants and 12 write grants (> fixed 4 cap).
     mutable grants12: [|enc|::RestrictedBuildGrant; 12];
     fill_grants_12(@mutable grants12[..], 0u64);
@@ -450,7 +458,8 @@ public machine test_unbounded_baseline_and_domain_slice_encoding()
 
 public machine test_required_outputs_csr_encode_and_direct_flat_decode()
     satisfies BaselineAndDomainEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Build a 5-item PackagePolicyRequiredOutputs CSR pool including an empty entry.
     mutable pool_bytes: [u8; 128];
     mutable pool_ends: [u64; 8];

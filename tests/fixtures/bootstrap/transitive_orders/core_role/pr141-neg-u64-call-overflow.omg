@@ -3,12 +3,13 @@ machine count_lits(flags: @[bool8]) -> u64
     ensures result <= flags.length
 { flags.length }
 machine bad(def_count: u64, flags: @[bool8]) -> u64 {
-    transition def_count != flags.length || def_count > MAX_TOO_BIG {
+    let outcome: u64 = match def_count != flags.length || def_count > MAX_TOO_BIG {
         true -> 0u64,
         false -> {
             let lits: u64 = count_lits(flags);
             def_count + lits
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 { let f: [bool8; 1] = [true]; let _: u64 = bad(1u64, @f[..]); 0u8 }

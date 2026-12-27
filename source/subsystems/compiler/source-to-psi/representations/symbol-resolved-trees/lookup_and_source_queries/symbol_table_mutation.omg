@@ -62,7 +62,7 @@ public machine validate_record_declaration_owner(
     previous_owner: u32,
     new_owner: u32
 ) -> OwnerRecordDecision {
-    match !declaration_valid || !owner_valid || declaration_kind != SYM_KIND_MACHINE || owner_kind != SYM_KIND_CONFORMANCE {
+    let outcome: OwnerRecordDecision = match !declaration_valid || !owner_valid || declaration_kind != SYM_KIND_MACHINE || owner_kind != SYM_KIND_CONFORMANCE {
         true -> OwnerRecordDecision { error: OWNER_ERR_INVALID_DECL_OR_OWNER, needs_write: false },
         false ->
             match previous_owner != INVALID_HANDLE && previous_owner != new_owner {
@@ -72,7 +72,8 @@ public machine validate_record_declaration_owner(
                         needs_write: previous_owner != new_owner
                     }
             }
-    }
+    };
+    outcome
 }
 
 /*

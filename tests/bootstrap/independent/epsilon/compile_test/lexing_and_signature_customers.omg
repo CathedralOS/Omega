@@ -19,10 +19,11 @@ machine push_u32_pair_le(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_u32_le(move output, first) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move output, first) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_first } -> |byte_buffer|::buffer_push_u32_le(move after_first, second)
-    }
+    };
+    outcome
 }
 
 machine find_owner_span(
@@ -36,7 +37,7 @@ machine find_owner_span(
     crashes? Abort {
     $start_out = 0u64;
     $end_out = 0u64;
-    match |byte_buffer|::buffer_open(128u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as pat_init } ->
             match |byte_buffer|::buffer_push_slice(move pat_init, "data ") {
@@ -59,7 +60,7 @@ machine find_owner_span(
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pat_buf } -> {
                                     let pat_raw: @[u8] = |pages|::as_slice::<u8>(@pat_buf.run);
                                     let pat_limit: u64 = |byte_buffer|::min_u64(pat_buf.length, pat_raw.length);
-                                    transition |byte_buffer|::bytes_find_from(source, @pat_raw[0..pat_limit], 0u64) {
+                                    match |byte_buffer|::bytes_find_from(source, @pat_raw[0..pat_limit], 0u64) {
                                         |byte_buffer|::FindOutcome::Missing -> {
                                             |byte_buffer|::buffer_close(move pat_buf);
                                             false
@@ -82,7 +83,8 @@ machine find_owner_span(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_case_span(
@@ -99,7 +101,7 @@ machine find_case_span(
     $end_out = 0u64;
     mutable owner_start: u64 = 0u64;
     mutable owner_end: u64 = 0u64;
-    transition find_owner_span(source, owner_name, @mutable owner_start, @mutable owner_end) {
+    let outcome: bool8 = match find_owner_span(source, owner_name, @mutable owner_start, @mutable owner_end) {
         false -> false,
         true ->
             match owner_start <= source.length {
@@ -114,7 +116,8 @@ machine find_case_span(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine search_case_in_block(
         prefix_slice: @[u8],
@@ -127,7 +130,7 @@ machine find_case_span(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(128u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
                 match |byte_buffer|::buffer_push_slice(move decl_init, "case ") {
@@ -151,7 +154,7 @@ machine find_case_span(
                                         let raw: @[u8] = |pages|::as_slice::<u8>(@decl_buf.run);
                                         let limit: u64 = |byte_buffer|::min_u64(decl_buf.length, raw.length);
                                         let decl_slice: @[u8] = @raw[0..limit];
-                                        transition |byte_buffer|::bytes_find_from(prefix_slice, decl_slice, block_start) {
+                                        match |byte_buffer|::bytes_find_from(prefix_slice, decl_slice, block_start) {
                                             |byte_buffer|::FindOutcome::Missing -> {
                                                 |byte_buffer|::buffer_close(move decl_buf);
                                                 false
@@ -173,7 +176,8 @@ machine find_case_span(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -189,18 +193,27 @@ machine lowercase_into(
     crashes? Abort {
     transition cursor >= source_bytes.length {
         true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-        false -> {
+        false -> lowercase_into_advance(source_bytes, cursor, move output)
+    }
+
+    machine lowercase_into_advance(source_bytes: @[u8], cursor: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+    requires cursor <= source_bytes.length
+    terminates by source_bytes.length - cursor
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires cursor < source_bytes.length {
             let byte_value: u8 = source_bytes[cursor];
             let lower_byte: u8 = match byte_value >= 65u8 && byte_value <= 90u8 {
                 true -> byte_value + 32u8,
                 false -> byte_value
             };
-            match |byte_buffer|::buffer_push_byte(move output, lower_byte) {
+            let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, lower_byte);
+            transition selected_branch {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> lowercase_into(source_bytes, cursor + 1u64, move pushed)
             }
         }
-    }
 }
 
 machine keyword_spelling_for_case(
@@ -212,7 +225,7 @@ machine keyword_spelling_for_case(
     crashes? Abort {
     mutable active_output: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_output);
-    transition |byte_buffer|::bytes_equal(case_name, "CallingConvention") {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_equal(case_name, "CallingConvention") {
         true -> |byte_buffer|::buffer_push_slice(move active_output, "calling_convention"),
         false ->
             match |byte_buffer|::bytes_equal(case_name, "Pub") {
@@ -227,7 +240,8 @@ machine keyword_spelling_for_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_lexer_diagnostic(
@@ -247,7 +261,7 @@ machine verify_lexer_diagnostic(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
             match blocks? |helpers|::read_omega_compiler_file(repo_root, "source-to-tokens/scan.epsilon", move lex_init) {
@@ -273,7 +287,8 @@ machine verify_lexer_diagnostic(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine build_diagnostic_source_and_run(
         repo_root: @[u8],
@@ -296,7 +311,7 @@ machine verify_lexer_diagnostic(
         let scan_raw: @[u8] = |pages|::as_slice::<u8>(@scan_buf.run);
         let scan_limit: u64 = |byte_buffer|::min_u64(scan_buf.length, scan_raw.length);
         let scan_slice: @[u8] = @scan_raw[0..scan_limit];
-        transition |byte_buffer|::bytes_find_from(scan_slice, "machine OmegaLexScan::scan_whitespace(", 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(scan_slice, "machine OmegaLexScan::scan_whitespace(", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as ws_offset } ->
                 match ws_offset <= scan_slice.length {
@@ -329,7 +344,8 @@ machine verify_lexer_diagnostic(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_diag_source(
@@ -343,7 +359,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
                 match |byte_buffer|::buffer_push_slice(move s1, scan_prefix) {
@@ -355,7 +371,8 @@ machine verify_lexer_diagnostic(
                                 blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_diagnostic_main.epsilon", move s3)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_exercise_diag(
@@ -378,7 +395,7 @@ machine verify_lexer_diagnostic(
         let src_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let src_limit: u64 = |byte_buffer|::min_u64(src_buf.length, src_raw.length);
         let diag_source: @[u8] = @src_raw[0..src_limit];
-        transition |byte_buffer|::bytes_find_from(diag_source, "Main::main(", 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(diag_source, "Main::main(", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as main_start } ->
                 match |byte_buffer|::buffer_open(4096u64) {
@@ -408,7 +425,8 @@ machine verify_lexer_diagnostic(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_diag_entry(
@@ -422,7 +440,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_case_driver.delta", move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_case_driver.delta", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as d1 } ->
                 match |byte_buffer|::buffer_push_slice(move d1, "(def main ((input Bytes)) Bytes (test_lexer_entry (EpsilonNamedType ") {
@@ -443,7 +461,8 @@ machine verify_lexer_diagnostic(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_decimal_pair(
@@ -454,14 +473,15 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_u64_decimal(move output, first) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u64_decimal(move output, first) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_first } ->
                 match |byte_buffer|::buffer_push_byte(move after_first, 32u8) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> |byte_buffer|::buffer_push_u64_decimal(move after_space, second)
                 }
-        }
+        };
+        outcome
     }
 
     machine run_with_diag_entry(
@@ -484,7 +504,7 @@ machine verify_lexer_diagnostic(
         crashes? Abort {
         let e_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buf.run);
         let e_limit: u64 = |byte_buffer|::min_u64(entry_buf.length, e_raw.length);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
                 match blocks? |helpers|::compile_storage_program(
@@ -512,7 +532,8 @@ machine verify_lexer_diagnostic(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_diag_cases_and_twins(
@@ -537,7 +558,7 @@ machine verify_lexer_diagnostic(
         mutable id_end: u64 = 0u64;
         let found_kw: bool8 = find_case_span(diag_source, "OmegaTokenKind", "Keyword", @mutable kw_start, @mutable kw_end);
         let found_id: bool8 = find_case_span(diag_source, "OmegaTokenKind", "Identifier", @mutable id_start, @mutable id_end);
-        transition found_kw && found_id {
+        let outcome: bool8 = match found_kw && found_id {
             false -> false,
             true -> {
                 let kw_bytes: [u8; 8] = [
@@ -565,12 +586,13 @@ machine verify_lexer_diagnostic(
                     false -> false,
                     true -> blocks? check_all_keyword_cases(work_dir, diag_exe, evaluator_exe, closure, diag_source, @kw_bytes[..])
                 };
-                transition keywords_ok {
+                match keywords_ok {
                     false -> false,
                     true -> blocks? check_diag_negative_twins(work_dir, compiler_exe, evaluator_exe, closure, diag_source)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_diag_fixed_cases(
@@ -681,7 +703,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_find_from(diag_source, "data OmegaKeywordKind {", 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(diag_source, "data OmegaKeywordKind {", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as block_start } ->
                 match block_start <= diag_source.length {
@@ -706,7 +728,8 @@ machine verify_lexer_diagnostic(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_keyword_decls(
@@ -725,20 +748,63 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_find_from(block_prefix, "case ", cursor) {
+        let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(block_prefix, "case ", cursor);
+        transition selected_branch {
             |byte_buffer|::FindOutcome::Missing -> true,
-            |byte_buffer|::FindOutcome::Found { offset as case_start } -> {
+            |byte_buffer|::FindOutcome::Found { offset as case_start } -> blocks? scan_keyword_decls_advance(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start)
+        }
+
+        machine scan_keyword_decls_advance(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64) -> bool8
+        requires cursor <= block_prefix.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
                 let name_start: u64 = case_start +| 5u64;
                 transition name_start < block_prefix.length {
                     false -> false,
                     true ->
-                        match |byte_buffer|::bytes_find_from(block_prefix, ";", name_start) {
+                        blocks? scan_keyword_decls_step_2(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start)
+                }
+
+                machine scan_keyword_decls_step_2(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64) -> bool8
+        requires cursor <= block_prefix.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+                    requires name_start < block_prefix.length { let selected_branch: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(block_prefix, ";", name_start);
+                    transition selected_branch {
                             |byte_buffer|::FindOutcome::Missing -> false,
                             |byte_buffer|::FindOutcome::Found { offset as semi_offset } ->
-                                match block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
+                                blocks? scan_keyword_decls_step_3(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset)
+                        }
+
+                    machine scan_keyword_decls_step_3(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64) -> bool8
+        requires cursor <= block_prefix.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+                    requires name_start < block_prefix.length { transition block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
                                         && semi_offset <= 4294967294u64 && name_start < semi_offset {
                                     false -> false,
-                                    true -> {
+                                    true -> blocks? scan_keyword_decls_step_4(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset)
+                                }
+
+                    machine scan_keyword_decls_step_4(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64) -> bool8
+        requires cursor <= block_prefix.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+                    requires name_start < block_prefix.length
+                        requires block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
+                                        && semi_offset <= 4294967294u64 && name_start < semi_offset {
                                         let case_end: u64 = semi_offset + 1u64;
                                         let case_name: @[u8] = @block_prefix[name_start..semi_offset];
                                         let checked: bool8 = blocks? run_one_keyword_case(
@@ -755,7 +821,20 @@ machine verify_lexer_diagnostic(
                                         transition checked {
                                             false -> false,
                                             true ->
-                                                match case_end > cursor && case_end <= block_prefix.length {
+                                                blocks? scan_keyword_decls_step_5(work_dir, diag_exe, evaluator_exe, closure, diag_source, block_prefix, cursor, kw_bytes, case_start, name_start, semi_offset, checked, case_end)
+                                        }
+
+                                        machine scan_keyword_decls_step_5(work_dir: @[u8], diag_exe: @[u8], evaluator_exe: @[u8], closure: @[u8], diag_source: @[u8], block_prefix: @[u8], cursor: u64, kw_bytes: @[u8], case_start: u64, name_start: u64, semi_offset: u64, checked: bool8, case_end: u64) -> bool8
+        requires cursor <= block_prefix.length
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+                    requires name_start < block_prefix.length
+                        requires block_prefix.length >= 1u64 && semi_offset <= block_prefix.length - 1u64 && case_start <= 4294967294u64
+                                        && semi_offset <= 4294967294u64 && name_start < semi_offset
+                                            requires checked { transition case_end > cursor && case_end <= block_prefix.length {
                                                     false -> false,
                                                     true ->
                                                         blocks? scan_keyword_decls(
@@ -768,14 +847,9 @@ machine verify_lexer_diagnostic(
                                                             case_end,
                                                             kw_bytes
                                                         )
-                                                }
-                                        }
-                                    }
-                                }
-                        }
-                }
+                                                } }
+                                    } } }
             }
-        }
     }
 
     machine run_one_keyword_case(
@@ -804,7 +878,7 @@ machine verify_lexer_diagnostic(
             ((case_end >> 16u32) & 255u32) as u8,
             ((case_end >> 24u32) & 255u32) as u8
         ];
-        match |byte_buffer|::buffer_open(64u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sp_init } ->
                 match keyword_spelling_for_case(case_name, move sp_init) {
@@ -827,7 +901,8 @@ machine verify_lexer_diagnostic(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_ref_name_and_check(
@@ -848,7 +923,7 @@ machine verify_lexer_diagnostic(
         let w_raw: @[u8] = |pages|::as_slice::<u8>(@word_buf.run);
         let w_limit: u64 = |byte_buffer|::min_u64(word_buf.length, w_raw.length);
         let word_slice: @[u8] = @w_raw[0..w_limit];
-        match |byte_buffer|::buffer_open(64u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_init } ->
                 match |byte_buffer|::buffer_push_slice(move ref_init, "lexer-diagnostic-") {
@@ -909,7 +984,8 @@ machine verify_lexer_diagnostic(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_diag_case(
@@ -930,7 +1006,7 @@ machine verify_lexer_diagnostic(
         crashes? Trap
         crashes? Abort {
         let ref_ok: bool8 = blocks? |helpers|::check_reference_equal(work_dir, evaluator_exe, closure, diag_source, word, reference_name, expected_head);
-        transition ref_ok {
+        let outcome: bool8 = match ref_ok {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(64u64) {
@@ -948,7 +1024,8 @@ machine verify_lexer_diagnostic(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_diag_prefix_and_size(
@@ -963,12 +1040,12 @@ machine verify_lexer_diagnostic(
         let o_raw: @[u8] = |pages|::as_slice::<u8>(@out_buf.run);
         let o_limit: u64 = |byte_buffer|::min_u64(out_buf.length, o_raw.length);
         let output: @[u8] = @o_raw[0..o_limit];
-        match output.length >= expected_head.length {
+        let outcome: bool8 = match output.length >= expected_head.length {
             false -> false,
             true -> {
                 let tail_bytes: u64 = output.length - expected_head.length;
                 let valid_len: bool8 = tail_bytes == 8u64 || tail_bytes == 16u64 || tail_bytes == 24u64;
-                transition valid_len {
+                match valid_len {
                     false -> false,
                     true ->
                         match |byte_buffer|::buffer_open(64u64) {
@@ -1004,7 +1081,8 @@ machine verify_lexer_diagnostic(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_diag_negative_twins(
@@ -1082,7 +1160,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::bytes_find_from(diag_source, needle, 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(diag_source, needle, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as needle_offset } ->
                 match needle_offset <= diag_source.length && needle.length <= diag_source.length - needle_offset {
@@ -1112,7 +1190,7 @@ machine verify_lexer_diagnostic(
                                                         let inv_raw: @[u8] = |pages|::as_slice::<u8>(@invalid_buf.run);
                                                         let inv_limit: u64 = |byte_buffer|::min_u64(invalid_buf.length, inv_raw.length);
                                                         let invalid_slice: @[u8] = @inv_raw[0..inv_limit];
-                                                        transition |byte_buffer|::bytes_equal(needle, site_in_orig) {
+                                                        match |byte_buffer|::bytes_equal(needle, site_in_orig) {
                                                             true -> {
                                                                 let checked: bool8 = blocks? dispatch_search_slice(
                                                                     work_dir,
@@ -1152,7 +1230,8 @@ machine verify_lexer_diagnostic(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch_search_slice(
@@ -1172,7 +1251,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_equal(site_in_orig, "\\x0g") {
+        let outcome: bool8 = match |byte_buffer|::bytes_equal(site_in_orig, "\\x0g") {
             true ->
                 blocks? check_offset_with_slice(
                     work_dir,
@@ -1197,7 +1276,8 @@ machine verify_lexer_diagnostic(
                     reason_code,
                     reference_name
                 )
-        }
+        };
+        outcome
     }
 
     machine check_offset_with_slice(
@@ -1216,7 +1296,7 @@ machine verify_lexer_diagnostic(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_find_from(search_slice, site_target, 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(search_slice, site_target, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as expected_offset } ->
                 blocks? |helpers|::check_rejection_pair(
@@ -1229,7 +1309,8 @@ machine verify_lexer_diagnostic(
                     expected_offset,
                     reference_name
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1250,7 +1331,7 @@ machine verify_digit_scanner(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
             match blocks? |helpers|::read_omega_compiler_file(repo_root, "source-to-tokens/scan.epsilon", move lex_init) {
@@ -1276,7 +1357,8 @@ machine verify_digit_scanner(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine build_digits_source_and_run(
         repo_root: @[u8],
@@ -1304,7 +1386,7 @@ machine verify_digit_scanner(
         let o_span: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(lexer, "machine OmegaLexScan::span_equals(", 0u64);
         let o_digits: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(lexer, "machine OmegaLexScan::consume_digits(", 0u64);
         let o_punct: |byte_buffer|::FindOutcome = |byte_buffer|::bytes_find_from(lexer, "machine OmegaLexScan::set_punctuation(", 0u64);
-        match o_rej {
+        let outcome: bool8 = match o_rej {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as rej_offset } ->
                 match o_emit {
@@ -1321,7 +1403,7 @@ machine verify_digit_scanner(
                                             |byte_buffer|::FindOutcome::Found { offset as punct_start } -> {
                                                 let valid_spans: bool8 = rej_offset <= lexer.length && emit_start <= span_start && span_start <= lexer.length
                                                     && digits_start <= punct_start && punct_start <= lexer.length;
-                                                transition valid_spans {
+                                                match valid_spans {
                                                     false -> false,
                                                     true ->
                                                         match |byte_buffer|::buffer_open(65536u64) {
@@ -1363,7 +1445,8 @@ machine verify_digit_scanner(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine assemble_digits_source(
@@ -1379,7 +1462,7 @@ machine verify_digit_scanner(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_omega_compiler_file(repo_root, "representations.epsilon", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
                 match blocks? |helpers|::read_omega_compiler_file(repo_root, "source-to-tokens/byte_classes.epsilon", move s1) {
@@ -1406,7 +1489,8 @@ machine verify_digit_scanner(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_digits_suite(
@@ -1431,7 +1515,7 @@ machine verify_digit_scanner(
         let digits_source: @[u8] = @d_raw[0..d_limit];
         mutable main_start: u64 = 0u64;
         mutable main_end: u64 = 0u64;
-        transition find_owner_span(digits_source, "Main", @mutable main_start, @mutable main_end) {
+        let outcome: bool8 = match find_owner_span(digits_source, "Main", @mutable main_start, @mutable main_end) {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(4096u64) {
@@ -1461,7 +1545,8 @@ machine verify_digit_scanner(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_digits_entry(
@@ -1475,7 +1560,7 @@ machine verify_digit_scanner(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_digits_driver.delta", move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/lexer_digits_driver.delta", move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as d1 } ->
                 match |byte_buffer|::buffer_push_slice(move d1, "(def main ((input Bytes)) Bytes (test_digits_entry (EpsilonNamedType 0 0 (EpsilonNameSpan ") {
@@ -1496,7 +1581,8 @@ machine verify_digit_scanner(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_check_digits(
@@ -1519,7 +1605,7 @@ machine verify_digit_scanner(
         crashes? Abort {
         let e_raw: @[u8] = |pages|::as_slice::<u8>(@entry_buf.run);
         let e_limit: u64 = |byte_buffer|::min_u64(entry_buf.length, e_raw.length);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
                 match blocks? |helpers|::compile_storage_program(
@@ -1547,7 +1633,8 @@ machine verify_digit_scanner(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_digits_vectors(
@@ -1601,7 +1688,7 @@ machine verify_digit_scanner(
         crashes? Abort {
         let needle: @[u8] = "omega_digit_in_base(49, copy[0])";
         let replacement: @[u8] = "omega_digit_in_base(49, self.other)";
-        match |byte_buffer|::bytes_find_from(digits_source, needle, 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(digits_source, needle, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as expected_offset } ->
                 match expected_offset <= digits_source.length && needle.length <= digits_source.length - expected_offset {
@@ -1651,7 +1738,8 @@ machine verify_digit_scanner(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_target_interface_cases(
@@ -1693,7 +1781,7 @@ machine verify_digit_scanner(
             @mutable obin_start,
             @mutable obin_end
         );
-        transition found_owners && num_start <= digits_source.length {
+        let outcome: bool8 = match found_owners && num_start <= digits_source.length {
             false -> false,
             true ->
                 match |byte_buffer|::bytes_find_from(digits_source, "}", num_start) {
@@ -1788,13 +1876,14 @@ machine verify_digit_scanner(
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 5u8, num_start, num_end, @internal_frame[..])
                         };
-                        transition ok11 {
+                        match ok11 {
                             false -> false,
                             true -> blocks? check_span_probe(target_exe, 6u8, num_start, num_end, @internal_frame[..])
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_span_probe(
@@ -1841,7 +1930,7 @@ machine verify_literal_bytes_and_runs(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as fix_init } ->
             match blocks? |helpers|::read_epsilon_fixture(repo_root, "lexing/literal_bytes_main.epsilon", move fix_init) {
@@ -1867,7 +1956,8 @@ machine verify_literal_bytes_and_runs(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine run_literal_cases_with_fixture(
         repo_root: @[u8],
@@ -1890,7 +1980,7 @@ machine verify_literal_bytes_and_runs(
         let f_raw: @[u8] = |pages|::as_slice::<u8>(@fix_buf.run);
         let f_limit: u64 = |byte_buffer|::min_u64(fix_buf.length, f_raw.length);
         let fixture: @[u8] = @f_raw[0..f_limit];
-        transition |byte_buffer|::bytes_count(fixture, "\"test bytes\"") == 1u64 {
+        let outcome: bool8 = match |byte_buffer|::bytes_count(fixture, "\"test bytes\"") == 1u64 {
             false -> false,
             true -> {
                 let ok_256: bool8 = blocks? verify_256_octets_case(
@@ -1923,12 +2013,13 @@ machine verify_literal_bytes_and_runs(
                             fixture
                         )
                 };
-                transition ok_mixed {
+                match ok_mixed {
                     false -> false,
                     true -> blocks? verify_256k_indexed_runs(compiler_exe, console_boundary, fixture)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_hex_octet_escapes(
@@ -1942,19 +2033,28 @@ machine verify_literal_bytes_and_runs(
         crashes? Abort {
         transition byte_index >= 256u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false -> {
+            false -> push_hex_octet_escapes_advance(byte_index, move output)
+        }
+
+        machine push_hex_octet_escapes_advance(byte_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires byte_index <= 256u64
+        terminates by 256u64 - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < 256u64 {
                 let escape_four: [u8; 4] = [
                     92u8,
                     120u8,
                     |byte_buffer|::lower_hex_digit(((byte_index >> 4u64) & 15u64) as u8),
                     |byte_buffer|::lower_hex_digit((byte_index & 15u64) as u8)
                 ];
-                match |byte_buffer|::buffer_push_slice(move output, @escape_four[..]) {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @escape_four[..]);
+                transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_octet_escapes(byte_index + 1u64, move pushed)
                 }
             }
-        }
     }
 
     machine push_raw_octets(
@@ -1969,11 +2069,20 @@ machine verify_literal_bytes_and_runs(
         transition byte_index >= 256u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             false ->
-                match |byte_buffer|::buffer_push_byte(move output, byte_index as u8) {
+                push_raw_octets_advance(byte_index, move output)
+        }
+
+        machine push_raw_octets_advance(byte_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires byte_index <= 256u64
+        terminates by 256u64 - byte_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < 256u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, byte_index as u8);
+            transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_raw_octets(byte_index + 1u64, move pushed)
-                }
-        }
+                } }
     }
 
     machine build_console_fixture_replaced(
@@ -1986,7 +2095,7 @@ machine verify_literal_bytes_and_runs(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, console_boundary) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, console_boundary) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
                 match |byte_buffer|::buffer_push_slice(move s1, "data Main { console: Console; }\n") {
@@ -2010,7 +2119,8 @@ machine verify_literal_bytes_and_runs(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_256_octets_case(
@@ -2031,7 +2141,7 @@ machine verify_literal_bytes_and_runs(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(2048u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(2048u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as enc_init } ->
                 match |byte_buffer|::buffer_push_byte(move enc_init, 34u8) {
@@ -2072,7 +2182,8 @@ machine verify_literal_bytes_and_runs(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_with_encoded_octets(
@@ -2096,7 +2207,7 @@ machine verify_literal_bytes_and_runs(
         crashes? Abort {
         let q_raw: @[u8] = |pages|::as_slice::<u8>(@quoted_buf.run);
         let q_limit: u64 = |byte_buffer|::min_u64(quoted_buf.length, q_raw.length);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match build_console_fixture_replaced(console_boundary, fixture, "\"test bytes\"", @q_raw[0..q_limit], move src_init) {
@@ -2121,7 +2232,8 @@ machine verify_literal_bytes_and_runs(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_check_octets_output(
@@ -2142,7 +2254,7 @@ machine verify_literal_bytes_and_runs(
         crashes? Trap
         crashes? Abort {
         let exit_42: [u8; 5] = [0u8, 42u8, 0u8, 0u8, 0u8];
-        match |byte_buffer|::buffer_open(512u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(512u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                 match |byte_buffer|::buffer_push_slice(move exp_init, @exit_42[..]) {
@@ -2177,7 +2289,8 @@ machine verify_literal_bytes_and_runs(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_mixed_literal_case(
@@ -2236,7 +2349,7 @@ machine verify_literal_bytes_and_runs(
             105u8,
             120u8
         ];
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match build_console_fixture_replaced(console_boundary, fixture, "\"test bytes\"", spelling, move src_init) {
@@ -2264,7 +2377,8 @@ machine verify_literal_bytes_and_runs(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_compare_storage(
@@ -2329,7 +2443,7 @@ machine verify_literal_bytes_and_runs(
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
         let source_slice: @[u8] = @s_raw[0..s_limit];
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
                 match blocks? |helpers|::compile_storage_program(
@@ -2368,7 +2482,8 @@ machine verify_literal_bytes_and_runs(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_hex_run_repeats(
@@ -2383,11 +2498,20 @@ machine verify_literal_bytes_and_runs(
         transition repeat_index >= 16384u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             false ->
-                match |byte_buffer|::buffer_push_slice(move output, "0123456789abcdef") {
+                push_hex_run_repeats_advance(repeat_index, move output)
+        }
+
+        machine push_hex_run_repeats_advance(repeat_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires repeat_index <= 16384u64
+        terminates by 16384u64 - repeat_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires repeat_index < 16384u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "0123456789abcdef");
+            transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as pushed } -> push_hex_run_repeats(repeat_index + 1u64, move pushed)
-                }
-        }
+                } }
     }
 
     machine verify_256k_indexed_runs(
@@ -2400,7 +2524,7 @@ machine verify_literal_bytes_and_runs(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(262144u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(262144u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as run_init } ->
                 match push_hex_run_repeats(0u64, move run_init) {
@@ -2414,7 +2538,8 @@ machine verify_literal_bytes_and_runs(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_both_256k_spellings(
@@ -2431,11 +2556,11 @@ machine verify_literal_bytes_and_runs(
         let r_raw: @[u8] = |pages|::as_slice::<u8>(@run_buf.run);
         let r_limit: u64 = |byte_buffer|::min_u64(run_buf.length, r_raw.length);
         let run_slice: @[u8] = @r_raw[0..r_limit];
-        transition run_slice.length >= 131073u64 {
+        let outcome: bool8 = match run_slice.length >= 131073u64 {
             false -> false,
             true -> {
                 let ok_plain: bool8 = blocks? check_single_256k_run(compiler_exe, console_boundary, fixture, run_slice, run_slice);
-                transition ok_plain {
+                match ok_plain {
                     false -> false,
                     true ->
                         match |byte_buffer|::buffer_open(run_slice.length +| 16u64) {
@@ -2477,7 +2602,8 @@ machine verify_literal_bytes_and_runs(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_single_256k_run(
@@ -2492,7 +2618,7 @@ machine verify_literal_bytes_and_runs(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(spelling.length +| 4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(spelling.length +| 4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as src_init } ->
                 match build_console_fixture_replaced(console_boundary, fixture, "test bytes", spelling, move src_init) {
@@ -2506,7 +2632,8 @@ machine verify_literal_bytes_and_runs(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_check_run_needle(
@@ -2521,7 +2648,7 @@ machine verify_literal_bytes_and_runs(
         crashes? Abort {
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(src_buf.length, s_raw.length);
-        match |byte_buffer|::buffer_open(524288u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(524288u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
                 match blocks? |helpers|::observe_executable(compiler_exe, @s_raw[0..s_limit], move obs_init) {
@@ -2535,7 +2662,8 @@ machine verify_literal_bytes_and_runs(
                         matched
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_generated_run_occurrence(
@@ -2548,7 +2676,7 @@ machine verify_literal_bytes_and_runs(
         let o_raw: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
         let o_limit: u64 = |byte_buffer|::min_u64(obs_buf.length, o_raw.length);
         let obs_slice: @[u8] = @o_raw[0..o_limit];
-        transition |composition_mod|::decode_module(obs_slice) {
+        let outcome: bool8 = match |composition_mod|::decode_module(obs_slice) {
             |composition_mod|::DecodeModuleOutcome::Ok { module_start, runtime } ->
                 match runtime == |composition_mod|::RUNTIME_STORAGE && module_start <= obs_slice.length {
                     false -> false,
@@ -2590,7 +2718,8 @@ machine verify_literal_bytes_and_runs(
                 },
             |composition_mod|::DecodeModuleOutcome::Refused { is_rejected as _ } -> false,
             |composition_mod|::DecodeModuleOutcome::Invalid -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2611,7 +2740,7 @@ machine verify_compiler_signature(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as lib_init } ->
             match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources", false, "", move lib_init) {
@@ -2637,7 +2766,8 @@ machine verify_compiler_signature(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine build_sig_source_and_verify(
         repo_root: @[u8],
@@ -2660,7 +2790,7 @@ machine verify_compiler_signature(
         let l_raw: @[u8] = |pages|::as_slice::<u8>(@lib_buf.run);
         let l_limit: u64 = |byte_buffer|::min_u64(lib_buf.length, l_raw.length);
         let wrote_lib: bool8 = blocks? |helpers|::write_suffixed_file(work_dir, "omega-compiler", ".epsilon", @l_raw[0..l_limit]);
-        transition wrote_lib {
+        let outcome: bool8 = match wrote_lib {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(65536u64) {
@@ -2690,7 +2820,8 @@ machine verify_compiler_signature(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_signature_program(
@@ -2714,7 +2845,7 @@ machine verify_compiler_signature(
         let s_raw: @[u8] = |pages|::as_slice::<u8>(@sig_src_buf.run);
         let s_limit: u64 = |byte_buffer|::min_u64(sig_src_buf.length, s_raw.length);
         let sig_source: @[u8] = @s_raw[0..s_limit];
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exe_init } ->
                 match blocks? |helpers|::compile_storage_program(
@@ -2751,7 +2882,7 @@ machine verify_compiler_signature(
                             @expected_sig[..]
                         );
                         |byte_buffer|::buffer_close(move exe_buf);
-                        transition main_ok {
+                        match main_ok {
                             false -> false,
                             true ->
                                 blocks? |helpers|::check_alpha_cross_check(
@@ -2766,7 +2897,8 @@ machine verify_compiler_signature(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 

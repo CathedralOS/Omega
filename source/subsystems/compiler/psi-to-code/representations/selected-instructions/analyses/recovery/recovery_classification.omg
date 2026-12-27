@@ -63,9 +63,9 @@ public machine classify_victim_role(
     resident_found: bool8,
     resident_current_view: u16
 ) -> VictimRoleResult {
-    transition (selected_victim == incoming) {
+    let outcome: VictimRoleResult = match (selected_victim == incoming) {
         true -> {
-            transition (contender_has_reclaimed) {
+            match (contender_has_reclaimed) {
                 true -> VictimRoleResult {
                         role: ROLE_ERR_MISMATCH,
                         current_view: 0u16,
@@ -79,7 +79,7 @@ public machine classify_victim_role(
             }
         },
         false -> {
-            transition (!resident_found || !contender_has_reclaimed) {
+            match (!resident_found || !contender_has_reclaimed) {
                 true -> VictimRoleResult {
                         role: ROLE_ERR_MISMATCH,
                         current_view: 0u16,
@@ -92,13 +92,14 @@ public machine classify_victim_role(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_immediate_u64_eligibility(
     input: VictimEligibilityInput
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !is_fixed_unsigned_u64(input.scalar) -> CLASS_NO_UNSUPPORTED_SCALAR_TYPE,
         input.origin == ORIGIN_ENTRY_PARAMETER -> CLASS_NO_ENTRY_PARAMETER,
         input.origin != ORIGIN_INSTRUCTION_RESULT -> CLASS_NO_UNSUPPORTED_RANGE_SHAPE,
@@ -109,5 +110,6 @@ public machine classify_immediate_u64_eligibility(
         input.def_kind != DEF_KIND_MATERIALIZE_I64 -> CLASS_NO_NON_MATERIALIZE_DEF,
         input.future_use_count == 0u64 -> CLASS_NO_FUTURE_USE,
         _ -> CLASS_ADMITTED_IMMEDIATE_U64_REMAT
-    }
+    };
+    outcome
 }

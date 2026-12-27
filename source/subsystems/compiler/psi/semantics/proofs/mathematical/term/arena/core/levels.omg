@@ -72,7 +72,7 @@ machine push_node(
     node: LevelNode
 ) -> LevelAllocResult {
     let index: u64 = byte_length as u64;
-    match index < nodes.length && byte_length < U32_MAX {
+    let outcome: LevelAllocResult = match index < nodes.length && byte_length < U32_MAX {
         true -> {
             nodes[index] = node;
             LevelAllocResult {
@@ -88,7 +88,8 @@ machine push_node(
                 next_len: byte_length,
                 unbound_param: 0u32
             }
-    }
+    };
+    outcome
 }
 
 // Inference repeatedly asks for the same universe. Reuse a live
@@ -108,7 +109,8 @@ public machine intern_constant(
         cursor: u32
     ) -> LevelAllocResult
         requires cursor <= byte_length
-        terminates by byte_length - cursor {
+        terminates by byte_length - cursor
+    {
         let index: u64 = cursor as u64;
         transition {
             (byte_length as u64) > nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
@@ -143,7 +145,7 @@ public machine level_successor(
     inner: u32
 ) -> LevelAllocResult {
     let index: u64 = inner as u64;
-    match inner < byte_length && index < nodes.length {
+    let outcome: LevelAllocResult = match inner < byte_length && index < nodes.length {
         true -> {
             let count: LevelNode = nodes[index];
             match count.tag == LEVEL_CONSTANT {
@@ -166,7 +168,8 @@ public machine level_successor(
                 next_len: byte_length,
                 unbound_param: 0u32
             }
-    }
+    };
+    outcome
 }
 
 // Closed constant maxima fold immediately, matching `Level::maximum`.
@@ -178,7 +181,8 @@ public machine level_maximum(
 ) -> LevelAllocResult {
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
-    match (byte_length as u64) <= nodes.length && left < byte_length && right < byte_length && li < nodes.length && ri < nodes.length {
+    let outcome: LevelAllocResult = match (byte_length as u64) <= nodes.length && left < byte_length && right < byte_length && li < nodes.length
+            && ri < nodes.length {
         true -> {
             let ln: LevelNode = nodes[li];
             let rn: LevelNode = nodes[ri];
@@ -199,7 +203,8 @@ public machine level_maximum(
                 next_len: byte_length,
                 unbound_param: 0u32
             }
-    }
+    };
+    outcome
 }
 
 // One row per input handle. An unfinished row with a dispatched child
@@ -244,7 +249,7 @@ machine index_range(
     let count: u64 = byte_length as u64;
     let start: u64 = roots.first as u64;
     let end: u64 = start + (roots.count as u64);
-    transition {
+    let outcome: u8 = match {
         count > nodes.length || start > end || end > count -> LEVEL_ERR_INVALID_HANDLE,
         roots.count == 0 -> LEVEL_OK,
         count > visits.length -> LEVEL_ERR_STACK_OVERFLOW,
@@ -253,7 +258,8 @@ machine index_range(
             fill(@nodes[..count], @mutable visits[..count], start, end);
             LEVEL_OK
         }
-    }
+    };
+    outcome
 
     machine fill(
         nodes: @[LevelNode],
@@ -262,8 +268,9 @@ machine index_range(
         end: u64
     )
         requires nodes.length == visits.length && nodes.length <= 4294967295u64 && index <= end && end <= nodes.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             false -> {},
             true -> {
                 match !visits[index].done && visits[index].dispatched == 0 {
@@ -276,7 +283,7 @@ machine index_range(
                 };
                 fill(nodes, visits, index + 1, end)
             }
-        }
+        };
     }
 }
 
@@ -284,7 +291,7 @@ machine maximum_arity(
     left: u32,
     right: u32
 ) -> u32 {
-    match left > right {
+    transition left > right {
         true -> left,
         false -> right
     }
@@ -295,14 +302,15 @@ machine clear_level_visits(
     index: u64
 )
     requires index <= visits.length
-    terminates by visits.length - index {
-    transition index < visits.length {
+    terminates by visits.length - index
+{
+    match index < visits.length {
         false -> {},
         true -> {
             visits[index] = LevelVisit { .. };
             clear_level_visits(visits, index + 1)
         }
-    }
+    };
 }
 
 machine index_root(
@@ -314,9 +322,10 @@ machine index_root(
     remaining: u64
 ) -> LevelGraph
     requires nodes.length == visits.length
-    terminates by remaining {
+    terminates by remaining
+{
     let entry_index: u64 = current as u64;
-    transition {
+    let outcome: LevelGraph = match {
         remaining == 0 || entry_index >= nodes.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
         _ -> {
             let node: LevelNode = nodes[entry_index];
@@ -329,7 +338,7 @@ machine index_root(
                         false -> 0
                     }
             };
-            transition {
+            match {
                 node.tag > LEVEL_MAXIMUM -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
                 row.dispatched < children -> {
                     let child: u32 = match row.dispatched == 0 {
@@ -338,7 +347,7 @@ machine index_root(
                     };
                     let index: u64 = child as u64;
                     visits[entry_index].dispatched = row.dispatched + 1;
-                    transition {
+                    match {
                         index >= visits.length -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
                         visits[index].done -> {
                             visits[entry_index].arity = maximum_arity(row.arity, visits[index].arity);
@@ -359,11 +368,11 @@ machine index_root(
                     visits[entry_index].arity = needed;
                     visits[entry_index].done = true;
                     visits[entry_index].link = head;
-                    transition current == root {
+                    match current == root {
                         true -> LevelGraph { status: LEVEL_OK, arity: needed },
                         false -> {
                             let parent: u64 = row.link as u64;
-                            transition parent < visits.length {
+                            match parent < visits.length {
                                 true -> {
                                     visits[parent].arity = maximum_arity(visits[parent].arity, needed);
                                     index_root(nodes, visits, root, row.link, current, remaining - 1)
@@ -375,7 +384,8 @@ machine index_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine normal_params_strictly_sorted(
@@ -384,15 +394,17 @@ machine normal_params_strictly_sorted(
     count: u64
 ) -> bool8
     requires count <= params.length && index >= 1u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match params[index - 1u64].param < params[index].param {
                 false -> false,
                 true -> normal_params_strictly_sorted(params, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine normal_params_sift_down(
@@ -401,9 +413,10 @@ machine normal_params_sift_down(
     heap_len: u64
 )
     requires heap_len <= params.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -428,7 +441,7 @@ machine normal_params_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine normal_params_build_heap(
@@ -437,15 +450,16 @@ machine normal_params_build_heap(
     next_root: u64
 )
     requires count <= params.length && next_root <= count
-    terminates by next_root {
-    transition next_root > 0u64 {
+    terminates by next_root
+{
+    match next_root > 0u64 {
         false -> {},
         true -> {
             let root: u64 = next_root - 1u64;
             normal_params_sift_down(params, root, count);
             normal_params_build_heap(params, count, root)
         }
-    }
+    };
 }
 
 machine normal_params_drain_heap(
@@ -453,8 +467,9 @@ machine normal_params_drain_heap(
     end: u64
 )
     requires end <= params.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         false -> {},
         true -> {
             let last: u64 = end - 1u64;
@@ -464,7 +479,7 @@ machine normal_params_drain_heap(
             normal_params_sift_down(params, 0u64, last);
             normal_params_drain_heap(params, last)
         }
-    }
+    };
 }
 
 machine normal_params_dedup_max(
@@ -475,8 +490,9 @@ machine normal_params_dedup_max(
 ) -> u64
     requires count <= params.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         false -> write_idx,
         true -> {
             let cur_p: u32 = params[read_idx].param;
@@ -499,7 +515,8 @@ machine normal_params_dedup_max(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_normal_params(
@@ -507,8 +524,9 @@ machine compact_normal_params(
     count: u64
 ) -> u64
     requires count <= params.length
-    ensures result <= count {
-    transition count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match normal_params_strictly_sorted(@params[..], 1u64, count) {
@@ -519,7 +537,8 @@ machine compact_normal_params(
                     normal_params_dedup_max(params, 1u64, 1u64, count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_param(
@@ -530,8 +549,9 @@ machine lower_bound_param(
 ) -> u64
     requires start <= params.length && span <= params.length - start
     ensures result <= params.length
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         false -> start,
         true -> {
             let remaining: u64 = span - 1u64;
@@ -547,7 +567,8 @@ machine lower_bound_param(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_parameter(
@@ -556,7 +577,8 @@ machine record_parameter(
     param: u32,
     offset: u64
 )
-    requires form.count <= params.length {
+    requires form.count <= params.length
+{
     match offset > form.max_param_offset {
         true -> {
             form.max_param_offset = offset;
@@ -566,7 +588,7 @@ machine record_parameter(
     // Compact on filling the last slot. If the buffer stays full, all
     // subsequent duplicate parameters can be located by binary search.
     let total_count: u64 = form.count;
-    transition total_count < params.length {
+    match total_count < params.length {
         true -> {
             params[total_count] = NormalParameter { param: param, offset: offset };
             form.count = match total_count + 1 == params.length {
@@ -576,7 +598,7 @@ machine record_parameter(
         },
         false -> {
             let position: u64 = lower_bound_param(@params[..], param, 0, total_count);
-            transition {
+            match {
                 position >= params.length || params[position].param != param -> {
                     form.status = LEVEL_ERR_STACK_OVERFLOW;
                 },
@@ -589,7 +611,7 @@ machine record_parameter(
                 }
             }
         }
-    }
+    };
 }
 
 // A parent always precedes its children in the linked order. Propagate
@@ -605,7 +627,7 @@ machine propagate(
             visits[index].offset = offset;
         },
         false -> {}
-    }
+    };
 }
 
 public machine normalize_level(
@@ -617,7 +639,7 @@ public machine normalize_level(
 ) -> NormalLevel {
     let graph: LevelGraph = index_level(nodes, byte_length, root, visits);
     mutable form: NormalLevel = NormalLevel { status: graph.status, .. };
-    match graph.status == LEVEL_OK {
+    let outcome: NormalLevel = match graph.status == LEVEL_OK {
         false -> form,
         true -> {
             collect(nodes, visits, params, root, @mutable form, byte_length as u64);
@@ -635,7 +657,8 @@ public machine normalize_level(
             };
             form
         }
-    }
+    };
+    outcome
 
     machine collect(
         nodes: @[LevelNode],
@@ -645,9 +668,10 @@ public machine normalize_level(
         form: @mutable NormalLevel,
         remaining: u64
     )
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = current as u64;
-        transition {
+        match {
             current == U32_MAX || form.status != LEVEL_OK -> {},
             remaining == 0 || index >= nodes.length || index >= visits.length || form.count > params.length -> {
                 form.status = LEVEL_ERR_INVALID_HANDLE;
@@ -681,7 +705,7 @@ public machine normalize_level(
                 };
                 collect(nodes, visits, params, row.link, form, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -700,26 +724,28 @@ machine compare_parameters(
     inner_index: u64
 ) -> bool8
     requires index <= left.length && inner_index <= right.length
-    terminates by right.length - inner_index {
-    transition {
+    terminates by right.length - inner_index
+{
+    let outcome: bool8 = match {
         index == left.length -> !exact || inner_index == right.length,
         inner_index == right.length -> false,
         _ -> {
             let first: NormalParameter = left[index];
             let second: NormalParameter = right[inner_index];
-            transition {
+            match {
                 !exact && second.param < first.param -> compare_parameters(left, right, exact, index, inner_index + 1),
                 first.param != second.param || first.offset > second.offset || (exact && first.offset != second.offset) -> false,
                 _ -> compare_parameters(left, right, exact, index + 1, inner_index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine floor(
     form: NormalLevel
 ) -> u64 {
-    match form.max_param_offset > form.constant {
+    transition form.max_param_offset > form.constant {
         true -> form.max_param_offset,
         false -> form.constant
     }
@@ -737,12 +763,12 @@ public machine compare_levels(
     let li: u64 = left as u64;
     let ri: u64 = right as u64;
     let exact: bool8 = relation in Relation::Equal;
-    transition {
+    let outcome: LevelCompareResult = match {
         left >= byte_length || right >= byte_length || (byte_length as u64) > nodes.length -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
         _ -> {
             let first: LevelNode = nodes[li];
             let second: LevelNode = nodes[ri];
-            transition {
+            match {
                 first.tag == LEVEL_CONSTANT && second.tag == LEVEL_CONSTANT ->
                     LevelCompareResult {
                         status: LEVEL_OK,
@@ -751,12 +777,12 @@ public machine compare_levels(
                 first.tag == LEVEL_PARAMETER && second.tag == LEVEL_PARAMETER -> LevelCompareResult { status: LEVEL_OK, holds: first.payload == second.payload },
                 _ -> {
                     let left_bound: NormalLevel = normalize_level(nodes, byte_length, left, visits, params);
-                    transition {
+                    match {
                         left_bound.status != LEVEL_OK -> LevelCompareResult { status: left_bound.status, .. },
                         left_bound.count > params.length -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
                         _ -> {
                             let range_value: NormalLevel = normalize_level(nodes, byte_length, right, visits, @mutable params[left_bound.count..]);
-                            transition {
+                            match {
                                 range_value.status != LEVEL_OK -> LevelCompareResult { status: range_value.status, .. },
                                 range_value.count > params.length - left_bound.count -> LevelCompareResult { status: LEVEL_ERR_STACK_OVERFLOW, .. },
                                 (exact && left_bound.constant != range_value.constant) || floor(left_bound) > floor(range_value) ->
@@ -778,7 +804,8 @@ public machine compare_levels(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_sorts(
@@ -789,7 +816,7 @@ public machine compare_sorts(
     visits: @mutable [LevelVisit],
     params: @mutable [NormalParameter]
 ) -> LevelCompareResult {
-    match (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind {
+    transition (left.kind == SORT_TYPE || left.kind == SORT_STRICT) && left.kind == right.kind {
         false -> LevelCompareResult { status: LEVEL_OK, holds: false },
         true -> compare_levels(nodes, length, left.level, right.level, Relation::Equal, visits, params)
     }
@@ -810,7 +837,7 @@ public machine append_parameters(
     count: u32
 ) -> LevelAllocResult {
     let end: u64 = (byte_length as u64) + (count as u64);
-    transition {
+    let outcome: LevelAllocResult = match {
         (byte_length as u64) > nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
         end > nodes.length || end >(U32_MAX as u64) -> LevelAllocResult { status: LEVEL_ERR_ARENA_FULL, next_len: byte_length, .. },
         _ -> {
@@ -822,7 +849,8 @@ public machine append_parameters(
                 ..
             }
         }
-    }
+    };
+    outcome
 
     machine fill(
         nodes: @mutable [LevelNode],
@@ -831,14 +859,15 @@ public machine append_parameters(
         first: u32
     )
         requires index <= end && end <= nodes.length && end <= 4294967295u64 && (first as u64) <= index
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             false -> {},
             true -> {
                 nodes[index] = LevelNode { tag: LEVEL_PARAMETER, payload: first, .. };
                 fill(nodes, index + 1, end, first + 1)
             }
-        }
+        };
     }
 }
 
@@ -859,7 +888,7 @@ public machine level_instantiate(
     step_budget: u64
 ) -> LevelAllocResult {
     let ri: u64 = root as u64;
-    transition {
+    let outcome: LevelAllocResult = match {
         input_len > byte_length || root >= input_len || ri >= nodes.length || (byte_length as u64) > nodes.length || !valid_arguments(args, input_len) ->
             LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
         step_budget == 0 -> LevelAllocResult { status: LEVEL_ERR_STACK_OVERFLOW, next_len: byte_length, .. },
@@ -867,13 +896,14 @@ public machine level_instantiate(
         nodes[ri].tag == LEVEL_CONSTANT -> LevelAllocResult { status: LEVEL_OK, handle: root, next_len: byte_length, .. },
         _ -> {
             let graph: LevelGraph = index_level(@nodes[..], input_len, root, visits);
-            transition {
+            match {
                 graph.status != LEVEL_OK -> LevelAllocResult { status: graph.status, next_len: byte_length, .. },
                 graph.arity == 0 -> LevelAllocResult { status: LEVEL_OK, handle: root, next_len: byte_length, .. },
                 _ -> reverse(nodes, byte_length, args, visits, root, U32_MAX, step_budget)
             }
         }
-    }
+    };
+    outcome
 
     machine argument(
         args: Arguments,
@@ -908,20 +938,22 @@ public machine level_instantiate(
         previous: u32,
         remaining: u64
     ) -> LevelAllocResult
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = current as u64;
-        transition {
+        let outcome: LevelAllocResult = match {
             remaining == 0 -> LevelAllocResult { status: LEVEL_ERR_STACK_OVERFLOW, next_len: byte_length, .. },
             index >= visits.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
             _ -> {
                 let next: u32 = visits[index].link;
                 visits[index].link = previous;
-                transition next == U32_MAX {
+                match next == U32_MAX {
                     true -> rebuild(nodes, byte_length, args, visits, current, remaining),
                     false -> reverse(nodes, byte_length, args, visits, next, current, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rebuild(
@@ -932,9 +964,10 @@ public machine level_instantiate(
         current: u32,
         remaining: u64
     ) -> LevelAllocResult
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = current as u64;
-        transition {
+        let outcome: LevelAllocResult = match {
             remaining == 0 -> LevelAllocResult { status: LEVEL_ERR_STACK_OVERFLOW, next_len: byte_length, .. },
             index >= nodes.length || index >= visits.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
             _ -> {
@@ -950,7 +983,7 @@ public machine level_instantiate(
                     _ -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. }
                 };
                 let next: u32 = visits[index].link;
-                transition mapped.status != LEVEL_OK || next == U32_MAX {
+                match mapped.status != LEVEL_OK || next == U32_MAX {
                     true -> mapped,
                     false -> {
                         visits[index].image = mapped.handle;
@@ -958,7 +991,8 @@ public machine level_instantiate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -983,11 +1017,12 @@ public machine indexed_arity(
     status: u8,
     args: Arguments
 ) -> LevelGraph {
-    transition {
+    let outcome: LevelGraph = match {
         !valid_arguments(args, byte_length) -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
         args.count > 0 && status != LEVEL_OK -> LevelGraph { status: status, .. },
         _ -> scan(levels, args.first as u64, args.count, 0)
-    }
+    };
+    outcome
 
     machine scan(
         levels: @[LevelVisit],
@@ -995,12 +1030,14 @@ public machine indexed_arity(
         count: u32,
         arity: u32
     ) -> LevelGraph
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: LevelGraph = match {
             count == 0 -> LevelGraph { status: LEVEL_OK, arity: arity },
             index >= levels.length || !levels[index].done -> LevelGraph { status: LEVEL_ERR_INVALID_HANDLE, .. },
             _ -> scan(levels, index + 1, count - 1, maximum_arity(arity, levels[index].arity))
-        }
+        };
+        outcome
     }
 }
 
@@ -1015,13 +1052,13 @@ public machine instantiate_arguments(
     visits: @mutable [LevelVisit],
     steps: u64
 ) -> LevelAllocResult {
-    transition {
+    let outcome: LevelAllocResult = match {
         input_len > byte_length || (byte_length as u64) > nodes.length || !valid_arguments(roots, input_len) || !valid_arguments(args, input_len) ->
             LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: byte_length, .. },
         roots.count == 1 -> level_instantiate(nodes, input_len, byte_length, roots.first, args, visits, steps),
         _ -> {
             let graph: LevelGraph = argument_arity(@nodes[..], input_len, roots, visits);
-            transition {
+            match {
                 graph.status != LEVEL_OK -> LevelAllocResult { status: graph.status, next_len: byte_length, .. },
                 graph.arity == 0 -> LevelAllocResult {
                         status: LEVEL_OK,
@@ -1034,7 +1071,8 @@ public machine instantiate_arguments(
                 _ -> fill(nodes, input_len, byte_length + roots.count, roots.first, byte_length, byte_length, roots.count, args, visits, steps)
             }
         }
-    }
+    };
+    outcome
 
     machine fill(
         nodes: @mutable [LevelNode],
@@ -1048,15 +1086,16 @@ public machine instantiate_arguments(
         visits: @mutable [LevelVisit],
         steps: u64
     ) -> LevelAllocResult
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: LevelAllocResult = match {
             count == 0 -> LevelAllocResult { status: LEVEL_OK, handle: first, next_len: byte_length, .. },
             target >= byte_length || (target as u64) >= nodes.length || source >= input_len ->
                 LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: first, .. },
             _ -> {
                 let image: LevelAllocResult = level_instantiate(nodes, input_len, byte_length, source, args, visits, steps);
                 let index: u64 = image.handle as u64;
-                transition {
+                match {
                     image.status != LEVEL_OK -> image,
                     index >= nodes.length -> LevelAllocResult { status: LEVEL_ERR_INVALID_HANDLE, next_len: first, .. },
                     _ -> {
@@ -1065,7 +1104,8 @@ public machine instantiate_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1079,11 +1119,12 @@ public machine identity_arguments(
     visits: @mutable [LevelVisit],
     params: @mutable [NormalParameter]
 ) -> LevelCompareResult {
-    transition {
+    let outcome: LevelCompareResult = match {
         (byte_length as u64) > nodes.length || !valid_arguments(args, byte_length) -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
         args.count != arity -> LevelCompareResult { status: LEVEL_OK, holds: false },
         _ -> check(nodes, byte_length, args.first, arity, 0, visits, params)
-    }
+    };
+    outcome
 
     machine check(
         nodes: @[LevelNode],
@@ -1095,8 +1136,9 @@ public machine identity_arguments(
         params: @mutable [NormalParameter]
     ) -> LevelCompareResult
         requires index <= arity
-        terminates by arity - index {
-        transition {
+        terminates by arity - index
+    {
+        let outcome: LevelCompareResult = match {
             index == arity -> LevelCompareResult { status: LEVEL_OK, holds: true },
             row >= byte_length || (row as u64) >= nodes.length -> LevelCompareResult { status: LEVEL_ERR_INVALID_HANDLE, .. },
             _ -> {
@@ -1112,11 +1154,12 @@ public machine identity_arguments(
                         }
                     }
                 };
-                transition matches.holds {
+                match matches.holds {
                     true -> check(nodes, byte_length, row + 1, arity, index + 1, visits, params),
                     false -> matches
                 }
             }
-        }
+        };
+        outcome
     }
 }

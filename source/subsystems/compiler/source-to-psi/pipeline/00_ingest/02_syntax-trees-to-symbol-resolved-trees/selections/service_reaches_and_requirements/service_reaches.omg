@@ -85,14 +85,15 @@ public machine validate_service_application(
     has_lifetime_arguments: bool8
 ) -> u32 {
     let is_applied: bool8 = has_arguments || has_lifetime_arguments;
-    match is_applied && service_is_generic == false {
+    let outcome: u32 = match is_applied && service_is_generic == false {
         true -> REACH_ERR_APPLIED_NON_GENERIC_SERVICE,
         false ->
             match is_applied == false && service_is_generic {
                 true -> REACH_ERR_BARE_GENERIC_SERVICE,
                 false -> REACH_OK
             }
-    }
+    };
+    outcome
 }
 
 machine bitmap_is_set(
@@ -101,7 +102,7 @@ machine bitmap_is_set(
 ) -> bool8 {
     let word_index: u64 = (service_id / 64u32) as u64;
     let bit_offset: u64 = (service_id % 64u32) as u64;
-    match word_index < bitmap.length {
+    transition word_index < bitmap.length {
         false -> false,
         true -> (((bitmap[word_index] >> bit_offset) & 1u64) != 0u64)
     }
@@ -118,7 +119,7 @@ machine bitmap_mark(
             bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
         },
         false -> {}
-    }
+    };
 }
 
 machine expand_service_closure(
@@ -140,8 +141,9 @@ machine expand_service_closure(
         remaining_count: u64,
         queue_tail: u64
     ) -> u64
-        terminates by remaining_count {
-        transition remaining_count == 0u64 || edge_index >= edges.length {
+        terminates by remaining_count
+    {
+        let outcome: u64 = match remaining_count == 0u64 || edge_index >= edges.length {
             true -> queue_tail,
             false -> {
                 let parent_service_id: u32 = edges[edge_index];
@@ -157,7 +159,8 @@ machine expand_service_closure(
                 };
                 enqueue_parents(service_table, edges, visited, queue, edge_index + 1u64, remaining_count - 1u64, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_step(
@@ -171,8 +174,9 @@ machine expand_service_closure(
         written_count: u64
     ) -> u64
         requires queue_head <= queue.length
-        terminates by queue.length - queue_head {
-        transition queue_head >= queue_tail || queue_head >= queue.length {
+        terminates by queue.length - queue_head
+    {
+        let outcome: u64 = match queue_head >= queue_tail || queue_head >= queue.length {
             true -> written_count,
             false -> {
                 let current_service_id: u32 = queue[queue_head];
@@ -201,7 +205,8 @@ machine expand_service_closure(
                 };
                 bfs_step(service_table, edges, visited, queue, output, queue_head + 1u64, next_tail, next_written)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -216,16 +221,16 @@ public machine resolve_authored_service_reaches_single_pass(
     work_queue: @mutable [u32],
     closure_out: @mutable [u32]
 ) -> ServiceReachResolutionOutcome {
-    transition is_external_realization_leaf && has_keyword_span {
+    let outcome: ServiceReachResolutionOutcome = match is_external_realization_leaf && has_keyword_span {
         true -> ServiceReachResolutionOutcome {
                 status: REACH_ERR_EXTERNAL_LEAF_REPEATS_REACHES,
                 has_authored_row: false,
                 closure_member_count: 0u64
             },
         false -> {
-            transition has_keyword_span == false {
+            match has_keyword_span == false {
                 true -> {
-                    transition authored_references.length == 0u64 {
+                    match authored_references.length == 0u64 {
                         true -> ServiceReachResolutionOutcome {
                                 status: REACH_OK,
                                 has_authored_row: false,
@@ -241,7 +246,8 @@ public machine resolve_authored_service_reaches_single_pass(
                 false -> validate_and_seed(authored_references, services, parent_edges, visited_bitmap, work_queue, closure_out, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine validate_and_seed(
         references: @[AuthoredReachReference],
@@ -254,8 +260,9 @@ public machine resolve_authored_service_reaches_single_pass(
         seeded_count: u64
     ) -> ServiceReachResolutionOutcome
         requires reference_index <= references.length
-        terminates by references.length - reference_index {
-        transition reference_index == references.length {
+        terminates by references.length - reference_index
+    {
+        let outcome: ServiceReachResolutionOutcome = match reference_index == references.length {
             true -> {
                 let closure_count: u64 = expand_service_closure(service_table, edges, visited, queue, output, seeded_count);
                 ServiceReachResolutionOutcome {
@@ -267,7 +274,7 @@ public machine resolve_authored_service_reaches_single_pass(
             false -> {
                 let reference: AuthoredReachReference = references[reference_index];
                 let service_slot: u64 = reference.resolved_service_id as u64;
-                transition reference.resolved_service_id == STAGE02_ABSENT || service_slot >= service_table.length {
+                match reference.resolved_service_id == STAGE02_ABSENT || service_slot >= service_table.length {
                     true -> ServiceReachResolutionOutcome {
                             status: REACH_ERR_UNKNOWN_BOUNDARY_SERVICE,
                             has_authored_row: false,
@@ -280,7 +287,7 @@ public machine resolve_authored_service_reaches_single_pass(
                             reference.has_arguments,
                             reference.has_lifetime_arguments
                         );
-                        transition app_status != REACH_OK {
+                        match app_status != REACH_OK {
                             true -> ServiceReachResolutionOutcome {
                                     status: app_status,
                                     has_authored_row: false,
@@ -302,7 +309,8 @@ public machine resolve_authored_service_reaches_single_pass(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -318,16 +326,18 @@ machine name_hash_in_slice(
         item_index: u64
     ) -> bool8
         requires item_index <= values.length
-        terminates by values.length - item_index {
-        transition item_index == values.length {
+        terminates by values.length - item_index
+    {
+        let outcome: bool8 = match item_index == values.length {
             true -> false,
             false -> {
-                transition values[item_index] == target {
+                match values[item_index] == target {
                     true -> true,
                     false -> scan_loop(values, target, item_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -339,9 +349,9 @@ public machine resolve_invocation_reference(
 ) -> InvocationBindingOutcome {
     let is_parameter: bool8 = name_hash_in_slice(parameter_name_hashes, invocation.name_hash);
     let is_applied: bool8 = invocation.has_arguments || invocation.has_lifetime_arguments;
-    transition is_parameter {
+    let outcome: InvocationBindingOutcome = match is_parameter {
         true -> {
-            transition is_applied {
+            match is_applied {
                 true ->
                     InvocationBindingOutcome {
                         status: REACH_ERR_APPLIED_NON_SERVICE_INVOCATION,
@@ -357,9 +367,9 @@ public machine resolve_invocation_reference(
         },
         false -> {
             let service_slot: u64 = invocation.resolved_service_id as u64;
-            transition invocation.resolved_service_id == STAGE02_ABSENT || service_slot >= services.length {
+            match invocation.resolved_service_id == STAGE02_ABSENT || service_slot >= services.length {
                 true -> {
-                    transition is_applied {
+                    match is_applied {
                         true ->
                             InvocationBindingOutcome {
                                 status: REACH_ERR_APPLIED_NON_SERVICE_INVOCATION,
@@ -381,7 +391,7 @@ public machine resolve_invocation_reference(
                         invocation.has_arguments,
                         invocation.has_lifetime_arguments
                     );
-                    transition app_status != REACH_OK {
+                    match app_status != REACH_OK {
                         true ->
                             InvocationBindingOutcome {
                                 status: app_status,
@@ -398,7 +408,8 @@ public machine resolve_invocation_reference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_state_symbol_in_range(
@@ -415,17 +426,19 @@ machine find_state_symbol_in_range(
         remaining: u64,
         target_hash: u64
     ) -> u32
-        terminates by remaining {
-        transition remaining == 0u64 || state_index >= rows.length {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 || state_index >= rows.length {
             true -> STAGE02_ABSENT,
             false -> {
                 let row: MachineStateSummary = rows[state_index];
-                transition row.state_name_hash == target_hash {
+                match row.state_name_hash == target_hash {
                     true -> row.state_symbol,
                     false -> scan_states(rows, state_index + 1u64, remaining - 1u64, target_hash)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -443,16 +456,18 @@ machine has_requires_binding_in_range(
         remaining: u64,
         target_hash: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0u64 || binding_index >= hashes.length {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 || binding_index >= hashes.length {
             true -> false,
             false -> {
-                transition hashes[binding_index] == target_hash {
+                match hashes[binding_index] == target_hash {
                     true -> true,
                     false -> scan_requires(hashes, binding_index + 1u64, remaining - 1u64, target_hash)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -471,8 +486,9 @@ machine lookup_sorted_conformance_alias(
     ) -> u32
         requires high <= rows.length
         requires low <= high
-        terminates by high - low {
-        match low == high {
+        terminates by high - low
+    {
+        let outcome: u32 = match low == high {
             true -> STAGE02_ABSENT,
             false -> {
                 let midpoint: u64 = low + ((high - low) / 2u64);
@@ -496,7 +512,8 @@ machine lookup_sorted_conformance_alias(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -524,8 +541,9 @@ public machine bind_evidence_forwarding_owners(
         forwarding_index: u64
     )
         requires forwarding_index <= rows.length
-        terminates by rows.length - forwarding_index {
-        transition forwarding_index == rows.length {
+        terminates by rows.length - forwarding_index
+    {
+        match forwarding_index == rows.length {
             true -> {},
             false -> {
                 let forwarding: EvidenceForwardingRow = rows[forwarding_index];
@@ -576,6 +594,6 @@ public machine bind_evidence_forwarding_owners(
                 };
                 bind_step(machine_table, state_table, requires_hashes, aliases, rows, forwarding_index + 1u64)
             }
-        }
+        };
     }
 }

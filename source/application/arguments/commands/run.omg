@@ -29,7 +29,7 @@ machine finalize_run(
     inputs: @|capture|::Inventory
 ) -> |request|::Invocation {
     let issue: |capture|::Issue = |capture|::finish(inputs);
-    transition {
+    let outcome: |request|::Invocation = match {
         state.help -> |request|::Invocation::RunHelp,
         !state.has_root -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingRootPath },
         !(issue in |capture|::Issue::None) -> |request|::Invocation::InputUsage { issue: issue, run: true },
@@ -74,7 +74,8 @@ machine finalize_run(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine finish_arguments(
@@ -96,30 +97,31 @@ machine parse_run_loop(
     state: @mutable RunParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
-    transition next {
+    let outcome: |request|::Invocation = match next {
         |argv|::ArgumentRead::End -> finalize_run(state, inputs),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "--build-input") || |tokens|::bytes_equal(token, "--optional-build-input") -> {
                             let optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             let missing: |request|::Invocation = |request|::Invocation::InputUsage {
                                 issue: |capture|::Issue::Missing { optional: optional },
                                 run: true
                             };
-                            transition |cursor|::next_value(args, scratch) {
+                            match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::End -> missing,
                                 |argv|::ArgumentRead::Ok { length as size } -> {
-                                    transition size <= scratch.length {
+                                    match size <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true -> {
                                             let value: @[u8] = @scratch[..size];
-                                            transition |policies|::option_value_admissible(value) {
+                                            match |policies|::option_value_admissible(value) {
                                                 false -> missing,
                                                 true -> {
                                                     |capture|::add(inputs, value, optional);
@@ -133,7 +135,7 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--build-args") -> {
-                            transition {
+                            match {
                                 !state.has_root -> |request|::Invocation::SectionUsage {
                                         issue: |section|::Issue::BeforeRoot { short: false },
                                         run: true
@@ -164,7 +166,7 @@ machine parse_run_loop(
                             }
                         },
                         |tokens|::bytes_equal(token, "--tests") -> {
-                            transition state.tests {
+                            match state.tests {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::DuplicateTests },
                                 false -> {
                                     state.tests = true;
@@ -180,7 +182,7 @@ machine parse_run_loop(
                                     let val_index: u64 = args.index;
                                     match |cursor|::next_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            transition val_len <= scratch.length {
+                                            match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
                                                     match |build_profile|::retain(@mutable inputs.profile, @scratch[..val_len]) {
@@ -204,7 +206,7 @@ machine parse_run_loop(
                                 |tokens|::bytes_equal(token, "--tag") -> |filters|::Kind::Tag,
                                 _ -> |filters|::Kind::ExcludeTag
                             };
-                            transition |cursor|::take_test_selector(args, scratch, kind, @mutable inputs.test_selection) {
+                            match |cursor|::take_test_selector(args, scratch, kind, @mutable inputs.test_selection) {
                                 |filters|::Result::Accepted -> parse_run_loop(args, output, scratch, inputs, state),
                                 |filters|::Result::InvalidName -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::MissingValue },
                                 |filters|::Result::Capacity -> |request|::Invocation::ReadError
@@ -215,17 +217,20 @@ machine parse_run_loop(
                                 token,
                                 "--build-directories-readwrite"
                             );
-                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(token, "--run-directories-readwrite");
+                            let writable: bool8 = |tokens|::bytes_equal(token, "--build-directories-readwrite") || |tokens|::bytes_equal(
+                                token,
+                                "--run-directories-readwrite"
+                            );
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    transition val_len <= scratch.length && |policies|::option_value_admissible(@scratch[..val_len]) {
+                                    match val_len <= scratch.length && |policies|::option_value_admissible(@scratch[..val_len]) {
                                         false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
                                         true -> {
                                             let accepted: bool8 = match is_build_dir {
                                                 true -> |directories|::retain(@mutable args.build_directories, @scratch[..val_len], writable),
                                                 false -> |directories|::retain(@mutable args.product_directories, @scratch[..val_len], writable)
                                             };
-                                            transition accepted {
+                                            match accepted {
                                                 false -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::InvalidDirectoryMapping },
                                                 true -> {
                                                     state.options.build_dir_mapping_count = args.build_directories.header.count;
@@ -243,7 +248,7 @@ machine parse_run_loop(
                         |tokens|::bytes_equal(token, "--run-allow") -> {
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                    transition val_len <= scratch.length {
+                                    match val_len <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true ->
                                             match |tokens|::classify_grant_service(|tokens|::GrantScope::RuntimeProduct, @scratch[0u64..val_len]) {
@@ -272,7 +277,7 @@ machine parse_run_loop(
                                 false ->
                                     match |cursor|::take_option_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            transition val_len <= scratch.length {
+                                            match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
                                                     let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[0u64..val_len]);
@@ -298,7 +303,7 @@ machine parse_run_loop(
                                 false ->
                                     match |cursor|::take_option_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            transition val_len <= scratch.length {
+                                            match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true -> {
                                                     let budget_slice: @[u8] = @scratch[0u64..val_len];
@@ -326,7 +331,7 @@ machine parse_run_loop(
                                     let val_index: u64 = args.index;
                                     match |cursor|::take_option_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as val_len } -> {
-                                            transition val_len <= scratch.length {
+                                            match val_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
                                                     match |policies|::trusted_artifact_digest_valid(@scratch[0u64..val_len]) {
@@ -352,7 +357,7 @@ machine parse_run_loop(
                                     let val_index: u64 = args.index;
                                     match |cursor|::next_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as target_len } -> {
-                                            transition target_len <= scratch.length {
+                                            match target_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
                                                     match |tokens|::validate_run_target_name(@scratch[0u64..target_len]) {
@@ -378,7 +383,7 @@ machine parse_run_loop(
                             match state.has_root {
                                 true -> |request|::Invocation::RunUsage { reason: |request|::RunUsageReason::UnexpectedPositional },
                                 false -> {
-                                    transition length <= output.length {
+                                    match length <= output.length {
                                         false -> |request|::Invocation::ReadError,
                                         true -> {
                                             |cursor|::copy_bytes_loop(token, output, 0u64);
@@ -396,7 +401,8 @@ machine parse_run_loop(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine parse_run(
@@ -405,7 +411,8 @@ public machine parse_run(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     mutable scratch: [u8; 4096];
     mutable state: RunParseState = RunParseState {
         help: false,

@@ -18,14 +18,15 @@ machine bitand_probe(words: @[u64], pos: u64, mask: u64) -> u64
 machine bsearch_step(arr: @[u64], lo: u64, hi: u64) -> u64
     requires hi <= arr.length
 {
-    match lo < hi {
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             let v: u64 = arr[mid];
             match v == 3u64 { true -> mid + 1u64, _ -> 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine joined_diff(flag: bool8, a: u64, b: u64) -> u64 {
@@ -42,20 +43,21 @@ machine joined_diff(flag: bool8, a: u64, b: u64) -> u64 {
 machine need_le(s: @[u64], n: u64) -> u64 requires n <= s.length { n }
 
 machine transitive_compound(s: @[u64], a: u64, b: u64) -> u64 {
-    match (a <= b) && (b <= s.length) {
+    transition (a <= b) && (b <= s.length) {
         true -> need_le(s, a),
         false -> 0u64
     }
 }
 
 machine transitive_nested(s: @[u64], a: u64, b: u64) -> u64 {
-    match b <= s.length {
+    let outcome: u64 = match b <= s.length {
         false -> 0u64,
         true -> match a <= b {
             true -> need_le(s, a),
             false -> 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
@@ -67,7 +69,7 @@ machine main() -> u8 {
     let r4: u64 = joined_diff(false, 10u64, 52u64);
     let r5: u64 = transitive_compound(@arr[..], 3u64, 4u64);
     let r6: u64 = transitive_nested(@arr[..], 3u64, 4u64);
-    match (r1 == 0u64) && (r2 == 42u64) && (r3 == 3u64) && (r4 == 42u64) && (r5 == 3u64) && (r6 == 3u64) {
+    transition (r1 == 0u64) && (r2 == 42u64) && (r3 == 3u64) && (r4 == 42u64) && (r5 == 3u64) && (r6 == 3u64) {
         true -> 42,
         _ -> 1
     }

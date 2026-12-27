@@ -9,11 +9,16 @@ machine publish_invokes(source: @[u64], dest: @mutable [u64], idx: u64)
     terminates by source.length - idx {
     transition idx < source.length {
         false -> {},
-        true -> {
+        true -> publish_invokes_advance(source, dest, idx)
+    }
+
+    machine publish_invokes_advance(source: @[u64], dest: @mutable [u64], idx: u64)
+    requires source.length == dest.length, idx <= source.length
+    terminates by source.length - idx
+        requires idx < source.length {
             dest[idx] = source[source.length - 1 - idx];
             publish_invokes(source, dest, idx + 1)
         }
-    }
 }
 
 machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool8 {
@@ -21,7 +26,7 @@ machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool8 
     let invokes: u64 = pending.invoke_count;
     let first: u64 = table.type_references.argument_count;
     let capacity: u64 = table.type_references.arguments.length;
-    transition {
+    let outcome: bool8 = match {
         first > capacity || reaches > capacity || invokes > capacity -> false,
         first + reaches + invokes > capacity -> false,
         _ -> {
@@ -30,7 +35,8 @@ machine publish_pair(pending: @mutable Pending, table: @mutable Table) -> bool8 
             publish_invokes(@pending.handles.arguments[capacity - invokes..], @mutable table.type_references.arguments[invoke_start..end], 0);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -41,8 +47,9 @@ public machine main() -> u8 {
     mutable table: Table = Table {
         type_references: TypeRefs { arguments: [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64], argument_count: 0u64 }
     };
-    match publish_pair(@mutable pending, @mutable table) && table.type_references.arguments[1] == 42u64 && table.type_references.arguments[2] == 10u64 {
+    let outcome: u8 = match publish_pair(@mutable pending, @mutable table) && table.type_references.arguments[1] == 42u64 && table.type_references.arguments[2] == 10u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

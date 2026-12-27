@@ -18,7 +18,7 @@ machine move_byte<'read, 'write>(
             transfer.output[0u64] = transfer.source[0u64];
         },
         false -> {}
-    }
+    };
 }
 
 public machine check_mutable_view_field()
@@ -29,7 +29,7 @@ public machine check_mutable_view_field()
     mutable bytes: [u8; 4] = [11u8, 12u8, 13u8, 14u8];
     move_byte(@source[..], @mutable bytes[1u64..3u64]);
     bytes[2u64] = 19u8;
-    match bytes[0] == 11u8 && bytes[1] == 42u8 && bytes[2] == 19u8 && bytes[3] == 14u8 {
+    transition bytes[0] == 11u8 && bytes[1] == 42u8 && bytes[2] == 19u8 && bytes[3] == 14u8 {
         true -> {},
         false -> {
             crash Trap;

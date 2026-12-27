@@ -202,10 +202,11 @@ machine file_tail_equals(
     expected_consumer: @[u8]
 ) -> bool8
     reaches none {
-    transition file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
+    let outcome: bool8 = match file.length >= owner.length && |byte_buffers|::starts_with(file, owner) {
         true -> |byte_buffers|::slice_equal(@file[owner.length..file.length], expected_consumer),
         false -> |byte_buffers|::slice_equal(@file[file.length..file.length], expected_consumer)
-    }
+    };
+    outcome
 }
 
 machine reads_from(
@@ -234,7 +235,7 @@ machine counts_output(
         consumer,
         "psi-to-code/pipeline/01_select/02_selected-instructions-to-selected-instructions/aegraph/egraph"
     );
-    transition direct_match {
+    let outcome: bool8 = match direct_match {
         true -> true,
         false -> {
             let passes_prefix: @[u8] = passes_path();
@@ -255,7 +256,8 @@ machine counts_output(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine permits_arena(
@@ -267,7 +269,7 @@ machine permits_arena(
 ) -> bool8
     reaches none {
     let type_prefix: @[u8] = type_analysis_path();
-    transition consumer.length >= type_prefix.length && |byte_buffers|::starts_with(consumer, type_prefix) {
+    let outcome: bool8 = match consumer.length >= type_prefix.length && |byte_buffers|::starts_with(consumer, type_prefix) {
         false -> false,
         true -> {
             let suffix: @[u8] = @consumer[type_prefix.length..consumer.length];
@@ -288,7 +290,8 @@ machine permits_arena(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_codec_portable_propositions_consumer(
@@ -309,7 +312,7 @@ machine permits_interpreter_owner(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") {
         true ->
             |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/psi/semantics/structural/projections") && reads_one(
                 has_imported,
@@ -364,7 +367,8 @@ machine permits_interpreter_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Only the native packages that own a hosted slab may import its allocator.
@@ -388,7 +392,10 @@ machine permits_non_compiler_provider(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(consumer, "facade/geometry") && |byte_buffers|::slice_equal(provider, "source/subsystems/source/analysis") {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/geometry") && |byte_buffers|::slice_equal(
+            provider,
+            "source/subsystems/source/analysis"
+        ) {
         true -> reads_one(has_imported, imported, "layout/ordering.omg"),
         false ->
             match |byte_buffers|::slice_equal(consumer, "source-to-psi") && |byte_buffers|::slice_equal(provider, "source/subsystems/source/complexity") {
@@ -428,7 +435,8 @@ machine permits_non_compiler_provider(
                                 && uses_page_slab(consumer)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine permits_facade_modular_proof_pipeline(
@@ -450,7 +458,7 @@ machine permits_facade_installed_entry(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(consumer, "facade/installed_entry") {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/installed_entry") {
         false -> false,
         true ->
             match |byte_buffers|::slice_equal(input, "source-to-psi") {
@@ -516,7 +524,8 @@ machine permits_facade_installed_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine permits_facade_geometry_and_test_support(
@@ -526,7 +535,7 @@ machine permits_facade_geometry_and_test_support(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(consumer, "facade/test_support") {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(consumer, "facade/test_support") {
         true ->
             match |byte_buffers|::slice_equal(input, "source-to-psi") {
                 true -> reads_one(has_imported, imported, "driver/source_batch/entry/test_entry.omg"),
@@ -583,7 +592,8 @@ machine permits_facade_geometry_and_test_support(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Terminal provider admission checks the candidate against its own artifact.
@@ -607,7 +617,7 @@ machine reads_provider_contract(
         tail,
         "/conservation.omg"
     ) || |byte_buffers|::slice_equal(tail, "/logical_providers_test.omg"));
-    transition {
+    let outcome: bool8 = match {
         |byte_buffers|::slice_equal(input, "psi/interfaces/provider-contracts") ->
             (admission || conservation) && reads_one(has_imported, imported, "providers.omg"),
         |byte_buffers|::slice_equal(input, "psi/semantics/structural/content_transformations/forwarding-and-shape") ->
@@ -620,7 +630,8 @@ machine reads_provider_contract(
                 "verdict.omg"
             ))),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Native admission and structural queries use the same PSI view contracts
@@ -634,7 +645,7 @@ machine reads_view_contract(
 ) -> bool8
     reaches none {
     let lifecycles: bool8 = |byte_buffers|::slice_equal(input, "psi/semantics/access/lifecycles");
-    transition {
+    let outcome: bool8 = match {
         |byte_buffers|::slice_equal(consumer, "psi-to-code/representations/structural-storage/queries") ->
             (!has_imported || |byte_buffers|::slice_equal(tail, "/access_reference_validation.omg") || |byte_buffers|::slice_equal(tail, "/queries_test.omg"))
                 && ((lifecycles && reads_one(has_imported, imported, "result_contract.omg")) || (|byte_buffers|::slice_equal(
@@ -642,7 +653,8 @@ machine reads_view_contract(
                 "psi/semantics/access/view-plans"
             ) && reads_one(has_imported, imported, "access_view_plans.omg"))),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Native binding admission shares the execution and caller-stack vocabulary
@@ -972,7 +984,7 @@ public machine permits(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") || |byte_buffers|::slice_equal(
+    let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/memory/memory-custody") || |byte_buffers|::slice_equal(
             owner,
             "source/subsystems/interpreter/memory/memory-references"
         ) || |byte_buffers|::slice_equal(owner, "source/subsystems/interpreter/instructions/structural/structural-copy-observe") || |byte_buffers|::slice_equal(
@@ -1020,5 +1032,6 @@ public machine permits(
                 }
             }
         }
-    }
+    };
+    outcome
 }

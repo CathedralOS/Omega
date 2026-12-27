@@ -133,13 +133,14 @@ machine append_bytes_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_bytes(move target, slice) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move target, slice) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine append_byte_safe(
@@ -149,13 +150,14 @@ machine append_byte_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_byte(move target, byte_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move target, byte_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_safe(
@@ -165,13 +167,14 @@ machine append_u64_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_u64(move target, number_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move target, number_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_string_list_checked(
@@ -179,12 +182,13 @@ machine new_string_list_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Ok { list } -> move list,
         |dyn|::StringListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_u64_list_checked(
@@ -193,12 +197,13 @@ machine new_u64_list_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::u64_list_new(initial_capacity) {
+    let outcome: |dyn|::U64List = match |dyn|::u64_list_new(initial_capacity) {
         |dyn|::U64ListOutcome::Ok { list } -> move list,
         |dyn|::U64ListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_string_map_checked(
@@ -206,12 +211,13 @@ machine new_string_map_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Ok { map } -> move map,
         |dyn|::StringMapOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_string_safe(
@@ -221,13 +227,14 @@ machine push_string_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_push(move list, text) {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move list, text) {
         |dyn|::StringListPushOutcome::Ok { list as updated } -> move updated,
         |dyn|::StringListPushOutcome::Failed { list as unchanged } -> {
             |dyn|::string_list_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_u64_safe(
@@ -237,13 +244,14 @@ machine push_u64_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::u64_list_push(move list, number_value) {
+    let outcome: |dyn|::U64List = match |dyn|::u64_list_push(move list, number_value) {
         |dyn|::U64ListPushOutcome::Ok { list as updated } -> move updated,
         |dyn|::U64ListPushOutcome::Failed { list as unchanged } -> {
             |dyn|::u64_list_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine insert_map_safe(
@@ -254,14 +262,15 @@ machine insert_map_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
         |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
         |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
         |dyn|::MapInsertOutcome::Failed { map as unchanged } -> {
             |dyn|::string_map_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 public machine row_list_new(
@@ -342,7 +351,7 @@ public machine row_list_push(
         crashes? Abort
         terminates by HOSTED_TARGET_COUNT - target_index
         reaches |vm_api|::OsPageMemory {
-        transition target_index < HOSTED_TARGET_COUNT {
+        let outcome: |byte_helpers|::DynamicBytes = match target_index < HOSTED_TARGET_COUNT {
             false -> move target,
             true -> {
                 let bit_set: bool8 = ((mask >> target_index) & 1) == 1;
@@ -358,7 +367,8 @@ public machine row_list_push(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -370,7 +380,7 @@ machine row_list_sort(
     terminates?
     reaches |vm_api|::OsPageMemory {
     let total: u64 = rows.services.count;
-    transition total <= 1 {
+    let outcome: RowList = match total <= 1 {
         true -> move rows,
         false -> {
             let order0: |dyn|::U64List = fill_indices(new_u64_list_checked(total), 0, total);
@@ -380,7 +390,8 @@ machine row_list_sort(
             release_row_list(move rows);
             move out_rows
         }
-    }
+    };
+    outcome
 
     machine fill_indices(
         list: |dyn|::U64List,
@@ -391,10 +402,11 @@ machine row_list_sort(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < total {
+        let outcome: |dyn|::U64List = match position < total {
             false -> move list,
             true -> fill_indices(push_u64_safe(move list, position), position + 1, total)
-        }
+        };
+        outcome
     }
 
     machine compare_targets_masks(
@@ -410,7 +422,7 @@ machine row_list_sort(
         let next_right: u64 = next_set_bit(right_mask, right_bit);
         let left_has: bool8 = next_left < HOSTED_TARGET_COUNT;
         let right_has: bool8 = next_right < HOSTED_TARGET_COUNT;
-        transition left_has {
+        let outcome: i8 = match left_has {
             false ->
                 match !right_has {
                     true -> 0,
@@ -427,7 +439,8 @@ machine row_list_sort(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine next_set_bit(
@@ -438,14 +451,15 @@ machine row_list_sort(
         ensures result >= bit_index && result <= HOSTED_TARGET_COUNT
         terminates by HOSTED_TARGET_COUNT - bit_index
         reaches none {
-        transition bit_index < HOSTED_TARGET_COUNT {
+        let outcome: u64 = match bit_index < HOSTED_TARGET_COUNT {
             false -> HOSTED_TARGET_COUNT,
             true ->
                 match ((mask >> bit_index) & 1) == 1 {
                     true -> bit_index,
                     false -> next_set_bit(mask, bit_index + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_rows(
@@ -463,7 +477,7 @@ machine row_list_sort(
             @rs_text_view[ls_span.start..ls_span.end_offset],
             @rs_text_view[rs_span.start..rs_span.end_offset]
         );
-        transition service_cmp != 0 {
+        let outcome: i8 = match service_cmp != 0 {
             true -> service_cmp,
             false -> {
                 let lm_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@rows.members, left_index, rm_text_view.length);
@@ -494,7 +508,8 @@ machine row_list_sort(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -506,7 +521,7 @@ machine row_list_sort(
         terminates by heap_end -| root_position
         reaches none {
         let left_child: u64 = (root_position *| 2) +| 1;
-        transition left_child < heap_end {
+        match left_child < heap_end {
             false -> {},
             true -> {
                 mutable largest: u64 = root_position;
@@ -547,7 +562,7 @@ machine row_list_sort(
                         }
                 }
             }
-        }
+        };
     }
 
     machine heapsort_order(
@@ -569,13 +584,13 @@ machine row_list_sort(
         )
             terminates by remaining
             reaches none {
-            transition remaining == 0 {
+            match remaining == 0 {
                 true -> {},
                 false -> {
                     sift_down(rows, order, remaining - 1, total);
                     heapify(rows, order, remaining - 1, total)
                 }
-            }
+            };
         }
 
         machine extract_max(
@@ -585,7 +600,7 @@ machine row_list_sort(
         )
             terminates by heap_size
             reaches none {
-            transition heap_size <= 1 {
+            match heap_size <= 1 {
                 true -> {},
                 false -> {
                     let tail_position: u64 = heap_size - 1;
@@ -596,7 +611,7 @@ machine row_list_sort(
                     sift_down(rows, order, 0, tail_position);
                     extract_max(rows, order, tail_position)
                 }
-            }
+            };
         }
     }
 
@@ -610,7 +625,7 @@ machine row_list_sort(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < order.count {
+        let outcome: RowList = match position < order.count {
             false -> move destination,
             true -> {
                 let row_index: u64 = |dyn|::u64_list_get(order, position);
@@ -632,7 +647,8 @@ machine row_list_sort(
                 };
                 reorder_rows(source, order, position + 1, move next_dest)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -655,7 +671,7 @@ public machine concern_headings(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringMap = match offset < text.length {
             false -> move out_headings,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -671,7 +687,8 @@ public machine concern_headings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -702,7 +719,7 @@ public machine parse_baseline(
     let errors_initial: |dyn|::StringList = new_string_list_checked();
     let result: BaselineScanState = scan_lines(text, 0, 1, headings, move baseline0, move errors_initial);
     let BaselineScanState { baseline as parsed_baseline, errors as parsed_errors } = move result;
-    transition parsed_errors.count == 0 {
+    let outcome: ParseBaselineOutcome = match parsed_errors.count == 0 {
         true -> {
             |dyn|::string_list_release(move parsed_errors);
             ParseBaselineOutcome::Ok { baseline: move parsed_baseline }
@@ -711,7 +728,8 @@ public machine parse_baseline(
             release_baseline(move parsed_baseline);
             ParseBaselineOutcome::Failed { errors: move parsed_errors }
         }
-    }
+    };
+    outcome
 
     machine push_line_error(
         errors: |dyn|::StringList,
@@ -753,7 +771,7 @@ public machine parse_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: BaselineScanState = match offset < text.length {
             false -> BaselineScanState { baseline: move baseline, errors: move errors },
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -773,7 +791,8 @@ public machine parse_baseline(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine split_pipe_fields(
@@ -786,13 +805,14 @@ public machine parse_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::find_subslice_from(line, " | ", offset) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::find_subslice_from(line, " | ", offset) {
             |byte_helpers|::FindOutcome::NotFound -> push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..line.length])),
             |byte_helpers|::FindOutcome::Found { index as sep_at } -> {
                 let next_fields: |dyn|::StringList = push_string_safe(move fields, |byte_helpers|::trim_ascii_whitespace(@line[offset..sep_at]));
                 split_pipe_fields(line, sep_at + 3, move next_fields)
             }
-        }
+        };
+        outcome
     }
 
     machine parse_row_line(
@@ -807,7 +827,7 @@ public machine parse_baseline(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let fields: |dyn|::StringList = split_pipe_fields(line, 0, new_string_list_checked());
-        match fields.count == 5 {
+        let outcome: BaselineScanState = match fields.count == 5 {
             false -> {
                 |dyn|::string_list_release(move fields);
                 let next_errors: |dyn|::StringList = push_line_error(
@@ -888,7 +908,8 @@ public machine parse_baseline(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_fields_expand(
@@ -911,7 +932,7 @@ public machine parse_baseline(
         let fe_span2: |byte_helpers|::ByteSpan = |dyn|::string_list_span(fields, 2, fe_text_view.length);
         let field2: @[u8] = @fe_text_view[fe_span2.start..fe_span2.end_offset];
         let names_start: u64 = dot_at +| 1;
-        match dot_at < field0.length && names_start <= field0.length {
+        let outcome: BaselineScanState = match dot_at < field0.length && names_start <= field0.length {
             false -> BaselineScanState { baseline: move baseline, errors: move errors },
             true -> {
                 let service: @[u8] = @field0[0..dot_at];
@@ -940,7 +961,8 @@ public machine parse_baseline(
                     move errors
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine expand_members(
@@ -969,7 +991,7 @@ public machine parse_baseline(
         let member: @[u8] = @members_text[offset..comma_position];
         let valid_ident: bool8 = service.length > 0 && |byte_helpers|::slice_equal(|facts_mod|::ident(service), service) && member.length > 0
             && |byte_helpers|::slice_equal(|facts_mod|::ident(member), member) && !(names_has_comma && !has_braces);
-        match valid_ident {
+        let outcome: BaselineScanState = match valid_ident {
             false -> {
                 let next_errors: |dyn|::StringList = push_line_error(move errors, line_number, "invalid service member `", field0_view, "`");
                 BaselineScanState { baseline: move baseline, errors: move next_errors }
@@ -1024,7 +1046,8 @@ public machine parse_baseline(
                     false -> BaselineScanState { baseline: move next_baseline, errors: move next_errors }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1074,14 +1097,15 @@ public machine compare_rows_with_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < rendered_keys.count {
+        let outcome: |dyn|::StringMap = match position < rendered_keys.count {
             false -> move map,
             true -> {
                 let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
                 let rk_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(rendered_keys, position, rk_text_view.length);
                 populate_current_set(rendered_keys, position + 1, insert_map_safe(move map, @rk_text_view[rk_span.start..rk_span.end_offset], 1))
             }
-        }
+        };
+        outcome
     }
 
     machine collect_new_rows(
@@ -1093,7 +1117,7 @@ public machine compare_rows_with_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_sorted_indices(current_set) {
+        let outcome: |dyn|::StringList = match |dyn|::string_map_sorted_indices(current_set) {
             |dyn|::SortedIndicesOutcome::Failed { indices as failed_indices } -> {
                 |dyn|::u64_list_release(move failed_indices);
                 move out_new
@@ -1103,7 +1127,8 @@ public machine compare_rows_with_baseline(
                 |dyn|::u64_list_release(move sorted);
                 move filled
             }
-        }
+        };
+        outcome
 
         machine loop_current(
             current_set: @|dyn|::StringMap,
@@ -1116,7 +1141,7 @@ public machine compare_rows_with_baseline(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition position < sorted.count {
+            let outcome: |dyn|::StringList = match position < sorted.count {
                 false -> move out_new,
                 true -> {
                     let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
@@ -1133,7 +1158,8 @@ public machine compare_rows_with_baseline(
                     };
                     loop_current(current_set, sorted, position + 1, baseline, move next_new)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1147,7 +1173,7 @@ public machine compare_rows_with_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_sorted_indices(@baseline.rows_map) {
+        let outcome: StaleRowsPair = match |dyn|::string_map_sorted_indices(@baseline.rows_map) {
             |dyn|::SortedIndicesOutcome::Failed { indices as failed_indices } -> {
                 |dyn|::u64_list_release(move failed_indices);
                 StaleRowsPair { keys: move out_keys, lines: move out_lines }
@@ -1157,7 +1183,8 @@ public machine compare_rows_with_baseline(
                 |dyn|::u64_list_release(move sorted);
                 move call_outcome
             }
-        }
+        };
+        outcome
 
         machine loop_baseline(
             current_set: @|dyn|::StringMap,
@@ -1171,7 +1198,7 @@ public machine compare_rows_with_baseline(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition position < sorted.count {
+            let outcome: StaleRowsPair = match position < sorted.count {
                 false -> StaleRowsPair { keys: move out_keys, lines: move out_lines },
                 true -> {
                     let entry_index: u64 = |dyn|::u64_list_get(sorted, position);
@@ -1197,7 +1224,8 @@ public machine compare_rows_with_baseline(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1239,7 +1267,7 @@ public machine render_comparison(
         }
     };
 
-    match comparison.stale_keys.count > 0 {
+    let outcome: |byte_helpers|::DynamicBytes = match comparison.stale_keys.count > 0 {
         false -> move out8,
         true -> {
             let section_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out8, "\n");
@@ -1249,7 +1277,8 @@ public machine render_comparison(
             let section_out4: |byte_helpers|::DynamicBytes = append_bytes_safe(move section_out3, ":\n");
             append_stale_rows(move section_out4, @comparison.stale_keys, @comparison.stale_lines, 0)
         }
-    }
+    };
+    outcome
 
     machine count_reasons(
         rows_map: @|dyn|::StringMap,
@@ -1260,7 +1289,7 @@ public machine render_comparison(
         requires counts.length >= 3
         terminates?
         reaches none {
-        transition slot_position < reasons.count {
+        match slot_position < reasons.count {
             false -> {},
             true -> {
                 let code: u64 = |dyn|::u64_list_get(reasons, slot_position);
@@ -1272,7 +1301,7 @@ public machine render_comparison(
                 };
                 count_reasons(rows_map, reasons, slot_position + 1, counts)
             }
-        }
+        };
     }
 
     machine append_reason_counts(
@@ -1286,7 +1315,7 @@ public machine render_comparison(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition reason_code < 3 {
+        let outcome: |byte_helpers|::DynamicBytes = match reason_code < 3 {
             false -> move out,
             true -> {
                 let reason_count: u64 = counts[reason_code];
@@ -1304,7 +1333,8 @@ public machine render_comparison(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_new_rows(
@@ -1316,7 +1346,7 @@ public machine render_comparison(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < new_rows.count {
+        let outcome: |byte_helpers|::DynamicBytes = match position < new_rows.count {
             false -> move out,
             true -> {
                 let nr_text_view: @[u8] = |pages|::as_slice::<u8>(@new_rows.text.run);
@@ -1326,7 +1356,8 @@ public machine render_comparison(
                 let next_out: |byte_helpers|::DynamicBytes = append_bytes_safe(move next_out1, " | <reason> | <why>\n");
                 append_new_rows(move next_out, new_rows, position + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine append_stale_rows(
@@ -1339,7 +1370,7 @@ public machine render_comparison(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < stale_keys.count {
+        let outcome: |byte_helpers|::DynamicBytes = match position < stale_keys.count {
             false -> move out,
             true -> {
                 let next_out0: |byte_helpers|::DynamicBytes = append_bytes_safe(move out, "  line ");
@@ -1351,7 +1382,8 @@ public machine render_comparison(
                 let next_out: |byte_helpers|::DynamicBytes = append_byte_safe(move next_out3, 10);
                 append_stale_rows(move next_out, stale_keys, stale_lines, position + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1363,7 +1395,7 @@ public machine collect_rows(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition blocks? |facts_mod|::system_selections(system_root) {
+    let outcome: CollectRowsOutcome = match blocks? |facts_mod|::system_selections(system_root) {
         |facts_mod|::SelectionTableOutcome::Failed { error_message } -> CollectRowsOutcome::Failed { error_message: move error_message },
         |facts_mod|::SelectionTableOutcome::Ok { table as selections } -> {
             let loaded: LoadedFamiliesOutcome = blocks? load_all_families(system_root, @selections);
@@ -1390,7 +1422,8 @@ public machine collect_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine borrow_family<'a>(
         families: @'a LoadedFamilies,
@@ -1433,7 +1466,7 @@ public machine collect_rows(
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let target: @[u8] = hosted_target_name(target_index);
-        transition blocks? |family_mod|::family_load(system_root, target, selections) {
+        let outcome: |family_mod|::FamilyOutcome = match blocks? |family_mod|::family_load(system_root, target, selections) {
             |family_mod|::FamilyOutcome::Failed { error_message } -> |family_mod|::FamilyOutcome::Failed { error_message: move error_message },
             |family_mod|::FamilyOutcome::Ok { family } -> {
                 let mut_outcome: |family_mod|::FamilyMutationOutcome = select_all_for_target(move family, target, selections, 0);
@@ -1453,7 +1486,8 @@ public machine collect_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine select_all_for_target(
             family: |family_mod|::Family,
@@ -1465,7 +1499,7 @@ public machine collect_rows(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition service_position < selections.distinct_services.count {
+            let outcome: |family_mod|::FamilyMutationOutcome = match service_position < selections.distinct_services.count {
                 false -> |family_mod|::FamilyMutationOutcome::Ok { family: move family },
                 true -> {
                     let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
@@ -1497,7 +1531,8 @@ public machine collect_rows(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1506,13 +1541,14 @@ public machine collect_rows(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |family_mod|::family_new() {
+        let outcome: |family_mod|::Family = match |family_mod|::family_new() {
             |family_mod|::FamilyOutcome::Ok { family } -> move family,
             |family_mod|::FamilyOutcome::Failed { error_message } -> {
                 |byte_helpers|::buffer_release(move error_message);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine load_all_families(
@@ -1525,7 +1561,7 @@ public machine collect_rows(
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let fam0_outcome: |family_mod|::FamilyOutcome = blocks? load_single_family(system_root, 0, selections);
-        match fam0_outcome {
+        let outcome: LoadedFamiliesOutcome = match fam0_outcome {
             |family_mod|::FamilyOutcome::Failed { error_message } ->
                 LoadedFamiliesOutcome {
                     ok: false,
@@ -1642,7 +1678,8 @@ public machine collect_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine service_covers_all_hosted(
@@ -1654,7 +1691,7 @@ public machine collect_rows(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition target_index < HOSTED_TARGET_COUNT {
+        let outcome: bool8 = match target_index < HOSTED_TARGET_COUNT {
             false -> true,
             true -> {
                 let scratch: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("");
@@ -1675,7 +1712,8 @@ public machine collect_rows(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine evaluate_services(
@@ -1688,7 +1726,7 @@ public machine collect_rows(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition service_position < selections.distinct_services.count {
+        let outcome: CollectRowsOutcome = match service_position < selections.distinct_services.count {
             false -> CollectRowsOutcome::Ok { rows: move rows },
             true -> {
                 let ds_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.distinct_services.text.run);
@@ -1705,7 +1743,8 @@ public machine collect_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine evaluate_one_service(
@@ -1728,7 +1767,7 @@ public machine collect_rows(
             pair_masks as acc_masks,
             member_len_map as acc_lens
         } = move accumulator;
-        match acc_ok {
+        let outcome: CollectRowsOutcome = match acc_ok {
             false -> {
                 |dyn|::string_map_release(move acc_masks);
                 |dyn|::string_map_release(move acc_lens);
@@ -1742,7 +1781,8 @@ public machine collect_rows(
                 |dyn|::string_map_release(move acc_lens);
                 CollectRowsOutcome::Ok { rows: move populated }
             }
-        }
+        };
+        outcome
 
         machine accumulate_target_facts(
             families: @LoadedFamilies,
@@ -1755,7 +1795,7 @@ public machine collect_rows(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition target_index < HOSTED_TARGET_COUNT {
+            let outcome: AccumulateFactsOutcome = match target_index < HOSTED_TARGET_COUNT {
                 false ->
                     AccumulateFactsOutcome {
                         ok: true,
@@ -1790,7 +1830,8 @@ public machine collect_rows(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine walk_selected_members(
@@ -1804,7 +1845,7 @@ public machine collect_rows(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition node_id == 18446744073709551615u64 {
+            let outcome: AccumulateFactsOutcome = match node_id == 18446744073709551615u64 {
                 true ->
                     AccumulateFactsOutcome {
                         ok: true,
@@ -1836,7 +1877,8 @@ public machine collect_rows(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine record_member_facts(
@@ -1851,7 +1893,7 @@ public machine collect_rows(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition slot_position < facts_map.count {
+            let outcome: PairMasksPair = match slot_position < facts_map.count {
                 false -> PairMasksPair {
                         pair_masks: move pair_masks,
                         member_len_map: move member_len_map
@@ -1874,7 +1916,8 @@ public machine collect_rows(
                     |byte_helpers|::buffer_release(move pair_key);
                     record_member_facts(member_name, facts_map, slot_position + 1, target_bit, move next_masks, move next_lens)
                 }
-            }
+            };
+            outcome
         }
 
         machine emit_subset_rows(
@@ -1888,7 +1931,7 @@ public machine collect_rows(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition slot_position < pair_masks.count {
+            let outcome: RowList = match slot_position < pair_masks.count {
                 false -> move rows,
                 true -> {
                     let mask: u64 = |dyn|::string_map_value(pair_masks, slot_position);
@@ -1912,7 +1955,8 @@ public machine collect_rows(
                     };
                     emit_subset_rows(service, pair_masks, member_len_map, slot_position + 1, move next_rows)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1945,7 +1989,7 @@ public machine run_cli_from_list(
         crashes? Abort
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        transition position < arguments.count {
+        let outcome: i32 = match position < arguments.count {
             false -> blocks? execute(observe, list_mode),
             true -> {
                 let arg_text_view: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -1973,7 +2017,8 @@ public machine run_cli_from_list(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_repo_file(
@@ -1999,7 +2044,7 @@ public machine run_cli_from_list(
             move storage
         );
         |byte_helpers|::buffer_release(move full_path);
-        match call_outcome {
+        let outcome: |dyn|::FileReadOutcome = match call_outcome {
             |dyn|::FileReadOutcome::Failed { buffer as failed_read } -> {
                 |byte_helpers|::buffer_release(move failed_read);
                 |dyn|::FileReadOutcome::Failed { buffer: |facts_mod|::make_bytes("read failed") }
@@ -2014,7 +2059,8 @@ public machine run_cli_from_list(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine print_all_rows(
@@ -2024,7 +2070,7 @@ public machine run_cli_from_list(
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput {
-        transition position < rendered_keys.count {
+        match position < rendered_keys.count {
             false -> {},
             true -> {
                 let rk_text_view: @[u8] = |pages|::as_slice::<u8>(@rendered_keys.text.run);
@@ -2032,7 +2078,7 @@ public machine run_cli_from_list(
                 |stdout_api|::Console::write_line(@rk_text_view[rk_span.start..rk_span.end_offset]);
                 blocks? print_all_rows(rendered_keys, position + 1)
             }
-        }
+        };
     }
 
     machine print_baseline_errors(
@@ -2042,7 +2088,7 @@ public machine run_cli_from_list(
         blocks?
         terminates?
         reaches |proc_auth|::StandardError {
-        transition position < errors.count {
+        match position < errors.count {
             false -> {},
             true -> {
                 let er_text_view: @[u8] = |pages|::as_slice::<u8>(@errors.text.run);
@@ -2052,7 +2098,7 @@ public machine run_cli_from_list(
                 |stderr_api|::ErrorConsole::write_line(@er_text_view[er_span.start..er_span.end_offset]);
                 blocks? print_baseline_errors(errors, position + 1)
             }
-        }
+        };
     }
 
     machine print_elapsed_seconds(
@@ -2094,7 +2140,7 @@ public machine run_cli_from_list(
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
         let root_storage0: |byte_helpers|::DynamicBytes = |facts_mod|::make_bytes("");
-        transition blocks? |byte_helpers|::discover_current_repository(move root_storage0) {
+        let outcome: i32 = match blocks? |byte_helpers|::discover_current_repository(move root_storage0) {
             |byte_helpers|::RepoDiscoverOutcome::NotFound { root_buffer as not_found } -> {
                 |byte_helpers|::buffer_release(move not_found);
                 |stderr_api|::ErrorConsole::write_line("check-portable-services: cannot find repository root");
@@ -2202,7 +2248,8 @@ public machine run_cli_from_list(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2228,9 +2275,10 @@ public machine run_cli(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < arguments.length {
+        let outcome: |dyn|::StringList = match position < arguments.length {
             false -> move list,
             true -> push_slices(arguments, position + 1, push_string_safe(move list, arguments[position]))
-        }
+        };
+        outcome
     }
 }

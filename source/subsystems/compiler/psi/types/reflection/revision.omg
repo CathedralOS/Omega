@@ -9,10 +9,11 @@ machine hash_span_framed_slice(
     bytes: @[u8],
     sp: |n|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     let start: u64 = sp.start as u64;
     let length: u64 = sp.len as u64;
-    match start <= bytes.length && length <= bytes.length - start {
+    transition start <= bytes.length && length <= bytes.length - start {
         true -> |f|::fnv1a_bytes_framed(handle, @bytes[start..(start + length)]),
         false -> |f|::fnv1a_u64(handle, 0u64)
     }
@@ -23,9 +24,10 @@ machine hash_opt_text_slice(
     bytes: @[u8],
     sp: |n|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     |f|::fnv1a_flag(handle, sp.some);
-    match sp.some {
+    transition sp.some {
         true -> hash_span_framed_slice(handle, bytes, sp),
         false -> {}
     }
@@ -36,9 +38,10 @@ machine hash_opt_u64(
     present: bool8,
     value: u64
 )
-    reaches none {
+    reaches none
+{
     |f|::fnv1a_flag(handle, present);
-    match present {
+    transition present {
         true -> |f|::fnv1a_u64(handle, value),
         false -> {}
     }
@@ -49,11 +52,12 @@ machine hash_handles_slice(
     handles: @[u32],
     range: |n|::RangeSpan
 )
-    reaches none {
+    reaches none
+{
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(handle, length);
-    match start <= handles.length && length <= handles.length - start {
+    transition start <= handles.length && length <= handles.length - start {
         true -> walk(handle, handles, start, length, 0u64),
         false -> {}
     }
@@ -67,14 +71,15 @@ machine hash_handles_slice(
     )
         requires handle_index <= length && start <= handles.length && length <= handles.length - start
         reaches none
-        terminates by length - handle_index {
-        transition handle_index < length {
+        terminates by length - handle_index
+    {
+        match handle_index < length {
             true -> {
                 |f|::fnv1a_u64(handle, handles[start + handle_index] as u64);
                 walk(handle, handles, start, length, handle_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -83,11 +88,12 @@ machine hash_u64s_slice(
     u64s: @[u64],
     range: |n|::RangeSpan
 )
-    reaches none {
+    reaches none
+{
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(handle, length);
-    match start <= u64s.length && length <= u64s.length - start {
+    transition start <= u64s.length && length <= u64s.length - start {
         true -> walk(handle, u64s, start, length, 0u64),
         false -> {}
     }
@@ -101,14 +107,15 @@ machine hash_u64s_slice(
     )
         requires value_index <= length && start <= u64s.length && length <= u64s.length - start
         reaches none
-        terminates by length - value_index {
-        transition value_index < length {
+        terminates by length - value_index
+    {
+        match value_index < length {
             true -> {
                 |f|::fnv1a_u64(handle, u64s[start + value_index]);
                 walk(handle, u64s, start, length, value_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -118,11 +125,12 @@ machine hash_tparams_slice(
     tparams: @[|n|::TypeParamRow],
     range: |n|::RangeSpan
 )
-    reaches none {
+    reaches none
+{
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(handle, length);
-    match start <= tparams.length && length <= tparams.length - start {
+    transition start <= tparams.length && length <= tparams.length - start {
         true -> walk(handle, bytes, tparams, start, length, 0u64),
         false -> {}
     }
@@ -137,8 +145,9 @@ machine hash_tparams_slice(
     )
         requires parameter_index <= length && start <= tparams.length && length <= tparams.length - start
         reaches none
-        terminates by length - parameter_index {
-        transition parameter_index < length {
+        terminates by length - parameter_index
+    {
+        match parameter_index < length {
             true -> {
                 let param: |n|::TypeParamRow = tparams[start + parameter_index];
                 hash_span_framed_slice(handle, bytes, param.name);
@@ -148,7 +157,7 @@ machine hash_tparams_slice(
                 walk(handle, bytes, tparams, start, length, parameter_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -158,11 +167,12 @@ machine hash_lifetimes_slice(
     lifetimes: @[|n|::TextSpan],
     range: |n|::RangeSpan
 )
-    reaches none {
+    reaches none
+{
     let start: u64 = range.start as u64;
     let length: u64 = range.len as u64;
     |f|::fnv1a_u64(handle, length);
-    match start <= lifetimes.length && length <= lifetimes.length - start {
+    transition start <= lifetimes.length && length <= lifetimes.length - start {
         true -> walk(handle, bytes, lifetimes, start, length, 0u64),
         false -> {}
     }
@@ -177,14 +187,15 @@ machine hash_lifetimes_slice(
     )
         requires lifetime_index <= length && start <= lifetimes.length && length <= lifetimes.length - start
         reaches none
-        terminates by length - lifetime_index {
-        transition lifetime_index < length {
+        terminates by length - lifetime_index
+    {
+        match lifetime_index < length {
             true -> {
                 hash_span_framed_slice(handle, bytes, lifetimes[start + lifetime_index]);
                 walk(handle, bytes, lifetimes, start, length, lifetime_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -197,7 +208,8 @@ public machine schema_graph_revision_slice(
     tparams: @[|n|::TypeParamRow],
     lifetimes: @[|n|::TextSpan]
 ) -> u64
-    reaches none {
+    reaches none
+{
     mutable handle: |f|::Fnv1a = |f|::fnv1a_new();
     let domain: [u8; 23] = "omega.reflect.schema.v2";
     |f|::fnv1a_bytes(@mutable handle, @domain[..]);
@@ -228,14 +240,15 @@ public machine schema_graph_revision_slice(
     )
         requires node_index <= node_count && node_count <= nodes.length
         reaches none
-        terminates by node_count - node_index {
-        transition node_index < node_count {
+        terminates by node_count - node_index
+    {
+        match node_index < node_count {
             true -> {
                 hash_node(handle, bytes, handles, u64s, tparams, lifetimes, nodes[node_index]);
                 walk_nodes(handle, nodes, bytes, handles, u64s, tparams, lifetimes, node_index + 1u64, node_count)
             },
             false -> {}
-        }
+        };
     }
 
     machine hash_node(
@@ -247,7 +260,8 @@ public machine schema_graph_revision_slice(
         lifetimes: @[|n|::TextSpan],
         nd: |n|::SchemaNode
     )
-        reaches none {
+        reaches none
+    {
         match nd.kind {
             0u8 -> |f|::fnv1a_byte(handle, 0u8),
             1u8 -> {
@@ -313,6 +327,6 @@ public machine schema_graph_revision_slice(
                 hash_span_framed_slice(handle, bytes, nd.text_b);
                 hash_span_framed_slice(handle, bytes, nd.text_c);
             }
-        }
+        };
     }
 }

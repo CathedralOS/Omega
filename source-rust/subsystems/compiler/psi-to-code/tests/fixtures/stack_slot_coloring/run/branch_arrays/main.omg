@@ -7,7 +7,7 @@ machine choose(
 ) -> i64
     requires index < 48
 {
-    match flag {
+    let outcome: i64 = match flag {
         true -> {
             let first: [i64; 48] = [
                 x,
@@ -114,7 +114,8 @@ machine choose(
             ];
             second[index]
         }
-    }
+    };
+    outcome
 }
 
 machine main()

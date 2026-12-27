@@ -34,7 +34,7 @@ public machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> walk(left_slice, bytes, 0u64),
         false -> false
     }
@@ -45,11 +45,12 @@ public machine bytes_eq(
         index: u64
     ) -> bool8
         requires first_value.length == second_value.length && index <= first_value.length
-        terminates by first_value.length - index {
-        transition index < first_value.length {
+        terminates by first_value.length - index
+    {
+        let outcome: bool8 = match index < first_value.length {
             false -> true,
             true -> {
-                transition {
+                match {
                     first_value.length >= 8u64 && index <= first_value.length - 8u64 ->
                         match |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) {
                             true -> walk(first_value, second_value, index + 8u64),
@@ -67,7 +68,8 @@ public machine bytes_eq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -80,7 +82,7 @@ public machine bytes_eq(
 public machine critical_class(
     vocabulary: |cv|::CoreVocabulary
 ) -> u8 {
-    match vocabulary.tag {
+    let outcome: u8 = match vocabulary.tag {
         |cv|::CV_NETWORK_SERVICE ->
             match vocabulary.sub == |cv|::NET_SVC_NETWORK {
                 true -> DANGEROUS_CLASS_NETWORK,
@@ -102,14 +104,15 @@ public machine critical_class(
                 false -> DANGEROUS_CLASS_NONE
             },
         _ -> DANGEROUS_CLASS_NONE
-    }
+    };
+    outcome
 }
 
 // Mirrors the semantic-binding role classification at the end of `authority.rs::critical_services`.
 public machine semantic_binding_critical_class(
     role: u8
 ) -> u8 {
-    match role {
+    transition role {
         |acc|::ROLE_PROCESS_EXIT -> DANGEROUS_CLASS_PROCESS,
         |acc|::ROLE_FILESYSTEM_HOST -> DANGEROUS_CLASS_FILESYSTEM,
         _ -> DANGEROUS_CLASS_NONE
@@ -161,7 +164,7 @@ public machine hosted_supplier(
         supplier: zero_digest(),
         role: |acc|::ROLE_INVALID
     };
-    match plan.has_provider_pkg && plan.has_origin_pkg {
+    let outcome: HostedSupplierResult = match plan.has_provider_pkg && plan.has_origin_pkg {
         true ->
             match bytes_eq(@plan.provider_pkg[..], @plan.origin_pkg[..]) {
                 true -> {
@@ -187,7 +190,8 @@ public machine hosted_supplier(
                 false -> none_res
             },
         false -> none_res
-    }
+    };
+    outcome
 }
 
 // Mirrors the `(role, method.name)` match in `hosted_services.rs::nominations`.
@@ -202,7 +206,7 @@ public machine hosted_method_expectation(
     };
     let m_exit: [u8; 12] = "exit_process";
     let m_write: [u8; 10] = "write_byte";
-    match role {
+    let outcome: HostedMethodExpectation = match role {
         1u8 ->
             match bytes_eq(method_name, @m_exit[..]) {
                 true ->
@@ -223,7 +227,8 @@ public machine hosted_method_expectation(
                 false -> none_exp
             },
         _ -> none_exp
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -274,7 +279,8 @@ machine callable_slot(
     nodes: @[CallableNode],
     target: CallableNode
 ) -> u64
-    ensures result <= nodes.length {
+    ensures result <= nodes.length
+{
     search(nodes, target, 0, nodes.length)
 
     machine search(
@@ -285,15 +291,16 @@ machine callable_slot(
     ) -> u64
         requires start <= end, end <= nodes.length
         ensures result <= nodes.length
-        terminates by end - start {
-        transition start < end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start < end {
             false -> nodes.length,
             true -> {
                 let middle: u64 = start + (end - start) / 2;
-                transition middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
+                match middle >= start && middle < end && middle - start < end - start && end - (middle + 1) < end - start {
                     false -> nodes.length,
                     true -> {
-                        transition {
+                        match {
                             callable_node_eq(nodes[middle], target) -> middle,
                             callable_lt(nodes[middle], target) -> search(nodes, target, middle + 1, end),
                             _ -> search(nodes, target, start, middle)
@@ -301,7 +308,8 @@ machine callable_slot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -313,7 +321,8 @@ machine csr_build(
     vertices: @mutable [CallVertex],
     neighbors: @mutable [u64]
 ) -> bool8
-    requires nodes.length == vertices.length, edges.length <= neighbors.length {
+    requires nodes.length == vertices.length, edges.length <= neighbors.length
+{
     initialize(nodes, vertices, 0) && count_degrees(nodes, edges, vertices, 0) && assign_offsets(vertices, 0, 0, edges.length) && fill_neighbors(
         nodes,
         edges,
@@ -328,8 +337,9 @@ machine csr_build(
         index: u64
     ) -> bool8
         requires nodes.length == vertices.length, index <= nodes.length
-        terminates by nodes.length - index {
-        transition {
+        terminates by nodes.length - index
+    {
+        let outcome: bool8 = match {
             index == nodes.length -> true,
             nodes[index].id == 0 -> false,
             index > 0 && !callable_lt(nodes[index - 1], nodes[index]) -> false,
@@ -337,7 +347,8 @@ machine csr_build(
                 vertices[index] = CallVertex { .. };
                 initialize(nodes, vertices, index + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine count_degrees(
@@ -347,16 +358,17 @@ machine csr_build(
         index: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
-        transition index < edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match index < edges.length {
             false -> true,
             true -> {
                 let source: u64 = callable_slot(nodes, edges[index].from);
-                transition source < vertices.length {
+                match source < vertices.length {
                     false -> false,
                     true -> {
                         let degree: u64 = vertices[source].edge_end;
-                        transition degree < edges.length {
+                        match degree < edges.length {
                             false -> false,
                             true -> {
                                 vertices[source].edge_end = degree + 1;
@@ -366,7 +378,8 @@ machine csr_build(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assign_offsets(
@@ -376,12 +389,13 @@ machine csr_build(
         edge_count: u64
     ) -> bool8
         requires index <= vertices.length, offset <= edge_count
-        terminates by vertices.length - index {
-        transition index < vertices.length {
+        terminates by vertices.length - index
+    {
+        let outcome: bool8 = match index < vertices.length {
             false -> offset == edge_count,
             true -> {
                 let degree: u64 = vertices[index].edge_end;
-                transition degree <= edge_count - offset {
+                match degree <= edge_count - offset {
                     false -> false,
                     true -> {
                         vertices[index].edge_start = offset;
@@ -390,7 +404,8 @@ machine csr_build(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_neighbors(
@@ -401,17 +416,18 @@ machine csr_build(
         index: u64
     ) -> bool8
         requires index <= edges.length, edges.length <= neighbors.length
-        terminates by edges.length - index {
-        transition index < edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match index < edges.length {
             false -> true,
             true -> {
                 let source: u64 = callable_slot(nodes, edges[index].from);
                 let destination: u64 = callable_slot(nodes, edges[index].to);
-                transition source < vertices.length && destination < vertices.length {
+                match source < vertices.length && destination < vertices.length {
                     false -> false,
                     true -> {
                         let offset: u64 = vertices[source].edge_end;
-                        transition offset < edges.length {
+                        match offset < edges.length {
                             false -> false,
                             true -> {
                                 neighbors[offset] = destination;
@@ -422,7 +438,8 @@ machine csr_build(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -433,13 +450,14 @@ machine install_targets(
     index: u64
 ) -> bool8
     requires index <= targets.length
-    terminates by targets.length - index {
-    transition index < targets.length {
+    terminates by targets.length - index
+{
+    let outcome: bool8 = match index < targets.length {
         false -> true,
         true -> {
             let target: CallableNode = CallableNode { is_boundary: true, id: targets[index] };
             let slot: u64 = callable_slot(nodes, target);
-            transition slot < vertices.length {
+            match slot < vertices.length {
                 false -> false,
                 true -> {
                     match vertices[slot].target_handle == 0 {
@@ -452,7 +470,8 @@ machine install_targets(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The queue always contains the root, so zero signals an invalid expansion.
@@ -468,12 +487,13 @@ machine expand_neighbors(
 ) -> u64
     requires offset <= end, end <= neighbors.length, current < vertices.length, tail <= queue.length
     ensures result <= queue.length
-    terminates by end - offset {
-    transition offset < end {
+    terminates by end - offset
+{
+    let outcome: u64 = match offset < end {
         false -> tail,
         true -> {
             let next: u64 = neighbors[offset];
-            transition {
+            match {
                 next >= vertices.length -> 0,
                 vertices[next].generation == generation -> expand_neighbors(vertices, neighbors, queue, tail, current, generation, offset + 1, end),
                 tail < queue.length -> {
@@ -485,7 +505,8 @@ machine expand_neighbors(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Append the parent chain directly to the shared step storage and reverse
@@ -501,12 +522,12 @@ machine record_path(
 ) -> bool8 {
     let start: u64 = traces.step_count;
     let path_index: u64 = traces.path_count;
-    transition {
+    let outcome: bool8 = match {
         target_handle == 0 -> true,
         path_index >= paths.length || start >= steps.length || leaf >= nodes.length -> false,
         _ -> {
             let end: u64 = unwind(nodes, vertices, leaf + 1, steps, start);
-            transition start < end && end <= steps.length {
+            match start < end && end <= steps.length {
                 false -> false,
                 true -> {
                     reverse(steps, start, end);
@@ -521,7 +542,8 @@ machine record_path(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine unwind(
         nodes: @[CallableNode],
@@ -531,15 +553,17 @@ machine record_path(
         index: u64
     ) -> u64
         requires index <= steps.length
-        terminates by steps.length - index {
-        transition {
+        terminates by steps.length - index
+    {
+        let outcome: u64 = match {
             handle == 0 -> index,
             index < steps.length && handle - 1 < nodes.length && handle - 1 < vertices.length -> {
                 steps[index] = nodes[handle - 1];
                 unwind(nodes, vertices, vertices[handle - 1].parent_handle, steps, index + 1)
             },
             _ -> 0
-        }
+        };
+        outcome
     }
 
     machine reverse(
@@ -548,8 +572,9 @@ machine record_path(
         end: u64
     )
         requires end <= steps.length
-        terminates by end {
-        transition start < end && start + 1 < end {
+        terminates by end
+    {
+        match start < end && start + 1 < end {
             false -> {},
             true -> {
                 let first: CallableNode = steps[start];
@@ -557,7 +582,7 @@ machine record_path(
                 steps[end - 1] = first;
                 reverse(steps, start + 1, end - 1)
             }
-        }
+        };
     }
 }
 
@@ -574,23 +599,24 @@ machine bfs_collect_boundary_paths(
     traces: @mutable FlatBoundaryCallTraces
 ) -> bool8
     requires head <= queue.length, tail <= queue.length
-    terminates by queue.length - head {
-    transition head < tail {
+    terminates by queue.length - head
+{
+    let outcome: bool8 = match head < tail {
         false -> true,
         true -> {
             let current: u64 = queue[head];
-            transition current < vertices.length {
+            match current < vertices.length {
                 false -> false,
                 true -> {
                     let vertex: CallVertex = vertices[current];
                     let start: u64 = vertex.edge_start;
                     let end: u64 = vertex.edge_end;
-                    transition {
+                    match {
                         start > end || end > neighbors.length -> false,
                         !record_path(nodes, @vertices[..], current, vertex.target_handle, steps, paths, traces) -> false,
                         _ -> {
                             let next_tail: u64 = expand_neighbors(vertices, neighbors, queue, tail, current, generation, start, end);
-                            transition next_tail == 0 {
+                            match next_tail == 0 {
                                 true -> false,
                                 false -> bfs_collect_boundary_paths(nodes, vertices, neighbors, queue, head + 1, next_tail, generation, steps, paths, traces)
                             }
@@ -599,7 +625,8 @@ machine bfs_collect_boundary_paths(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Supply the strictly sorted callable roster (machines then boundaries), a
@@ -616,9 +643,10 @@ public machine collect_raw_boundary_call_paths(
     steps: @mutable [CallableNode],
     paths: @mutable [DiscoveredBoundaryCallSpan]
 ) -> FlatBoundaryCallTraces
-    ensures result.step_count <= steps.length, result.path_count <= paths.length {
+    ensures result.step_count <= steps.length, result.path_count <= paths.length
+{
     mutable traces: FlatBoundaryCallTraces;
-    transition {
+    let outcome: FlatBoundaryCallTraces = match {
         roots.length == 0 || targets.length == 0 -> FlatBoundaryCallTraces { ok: true, .. },
         nodes.length > vertices.length || nodes.length > queue.length || edges.length > neighbors.length -> FlatBoundaryCallTraces { .. },
         _ -> {
@@ -630,12 +658,13 @@ public machine collect_raw_boundary_call_paths(
             ) && walk_roots(nodes, roots, 0, @mutable vertices[0..nodes.length], @neighbors[0..edges.length], queue, steps, paths, @mutable traces);
             let written: u64 = traces.step_count;
             let count: u64 = traces.path_count;
-            transition valid && written <= steps.length && count <= paths.length {
+            match valid && written <= steps.length && count <= paths.length {
                 true -> FlatBoundaryCallTraces { ok: true, path_count: count, step_count: written },
                 false -> FlatBoundaryCallTraces { .. }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_roots(
         nodes: @[CallableNode],
@@ -649,27 +678,29 @@ public machine collect_raw_boundary_call_paths(
         traces: @mutable FlatBoundaryCallTraces
     ) -> bool8
         requires index <= roots.length
-        terminates by roots.length - index {
-        transition index < roots.length {
+        terminates by roots.length - index
+    {
+        let outcome: bool8 = match index < roots.length {
             false -> true,
             true -> {
                 let root: CallableNode = CallableNode { is_boundary: false, id: roots[index] };
                 let start: u64 = callable_slot(nodes, root);
-                transition start < vertices.length && queue.length > 0 {
+                match start < vertices.length && queue.length > 0 {
                     false -> false,
                     true -> {
                         let generation: u64 = index + 1;
                         vertices[start].generation = generation;
                         vertices[start].parent_handle = 0;
                         queue[0] = start;
-                        transition bfs_collect_boundary_paths(nodes, vertices, neighbors, queue, 0, 1, generation, steps, paths, traces) {
+                        match bfs_collect_boundary_paths(nodes, vertices, neighbors, queue, 0, 1, generation, steps, paths, traces) {
                             false -> false,
                             true -> walk_roots(nodes, roots, index + 1, vertices, neighbors, queue, steps, paths, traces)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -696,7 +727,7 @@ machine callable_lt(
     left: CallableNode,
     right: CallableNode
 ) -> bool8 {
-    match left.is_boundary == right.is_boundary {
+    transition left.is_boundary == right.is_boundary {
         true -> left.id < right.id,
         false -> !left.is_boundary
     }
@@ -708,13 +739,14 @@ public machine unsafe_admission_range_for_callable(
     callable: CallableNode
 ) -> AdmissionRange {
     let start: u64 = lower_bound(rows, callable, 0u64, rows.length);
-    match callable.id != 0 && start <= rows.length {
+    let outcome: AdmissionRange = match callable.id != 0 && start <= rows.length {
         true -> {
             let end: u64 = scan_end(rows, callable, start);
             AdmissionRange { start: start, end: end }
         },
         false -> AdmissionRange { start: rows.length, end: rows.length }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rs: @[UnsafeAdmissionRow],
@@ -723,8 +755,9 @@ public machine unsafe_admission_range_for_callable(
         span: u64
     ) -> u64
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 match half < span {
@@ -745,7 +778,8 @@ public machine unsafe_admission_range_for_callable(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 
     machine scan_end(
@@ -754,15 +788,17 @@ public machine unsafe_admission_range_for_callable(
         index: u64
     ) -> u64
         requires index <= rs.length
-        terminates by rs.length - index {
-        transition index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: u64 = match index < rs.length {
             true ->
                 match callable_node_eq(rs[index].origin, target) {
                     true -> scan_end(rs, target, index + 1u64),
                     false -> index
                 },
             false -> index
-        }
+        };
+        outcome
     }
 }
 
@@ -784,7 +820,7 @@ public machine review_build_request_for_target(
     req: ScopedBuildRequest,
     target: u8
 ) -> TargetScopeResult {
-    match req.has_selected_target && req.selected_target != target {
+    transition req.has_selected_target && req.selected_target != target {
         true -> TargetScopeResult { ok: false, scoped: req },
         false ->
             TargetScopeResult {

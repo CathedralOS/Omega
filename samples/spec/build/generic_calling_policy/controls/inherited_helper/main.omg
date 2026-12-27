@@ -19,7 +19,7 @@ SysVValuePlan satisfies ValuePlan {
         allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
-        transition LocalEntry::value() == 42 {
+        let outcome: |calling|::BoundaryPlanResult = match LocalEntry::value() == 42 {
             true -> scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 0),
             false ->
                 |calling|::BoundaryPlanResult::Rejected {
@@ -27,7 +27,8 @@ SysVValuePlan satisfies ValuePlan {
                         reason: "selected helper returned the wrong scalar" as + |calling|::Utf8
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 MicrosoftValuePlan satisfies ValuePlan {
@@ -36,7 +37,7 @@ MicrosoftValuePlan satisfies ValuePlan {
         allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
-        transition LocalEntry::value() == 42 {
+        let outcome: |calling|::BoundaryPlanResult = match LocalEntry::value() == 42 {
             true -> scalar_plan(signature, allow_vectors, width, |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 32),
             false ->
                 |calling|::BoundaryPlanResult::Rejected {
@@ -44,7 +45,8 @@ MicrosoftValuePlan satisfies ValuePlan {
                         reason: "selected helper returned the wrong scalar" as + |calling|::Utf8
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 AapcsValuePlan satisfies ValuePlan {
@@ -53,7 +55,7 @@ AapcsValuePlan satisfies ValuePlan {
         allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
-        transition LocalEntry::value() == 42 {
+        let outcome: |calling|::BoundaryPlanResult = match LocalEntry::value() == 42 {
             true ->
                 scalar_plan(
                     signature,
@@ -69,7 +71,8 @@ AapcsValuePlan satisfies ValuePlan {
                         reason: "selected helper returned the wrong scalar" as + |calling|::Utf8
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 

@@ -1,14 +1,15 @@
 machine bad(a: @[u8], b: @[u8], i: u64) -> bool8
     requires i <= a.length && i <= b.length
 {
-    transition b.length <= a.length {
+    let outcome: bool8 = match b.length <= a.length {
         false -> false,
         true -> {
-            transition i == a.length {
+            match i == a.length {
                 true -> true,
                 false -> a[i] != b[i]
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 reaches none { 42u8 }

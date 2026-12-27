@@ -18,7 +18,7 @@ machine pick_u64(v: u64) -> u64
 
 machine run_step(stack: @mutable Stack) -> u8 {
     let depth: u64 = stack.depth;
-    transition depth > 0 && depth <= stack.frames.length {
+    let outcome: u8 = match depth > 0 && depth <= stack.frames.length {
         false -> 1u8,
         true -> {
             let pending: Frame = stack.frames[depth - 1];
@@ -26,7 +26,7 @@ machine run_step(stack: @mutable Stack) -> u8 {
                 Frame::TypePrimary { level, fallback as selected_fallback } -> {
                     let fallback: Fallback = selected_fallback;
                     stack.depth = depth - 1;
-                    transition fallback {
+                    match fallback {
                         Fallback::Required -> level,
                         Fallback::Name { a } -> {
                             let bump: u64 = match a < 100u64 {
@@ -44,7 +44,8 @@ machine run_step(stack: @mutable Stack) -> u8 {
                 false -> 2u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

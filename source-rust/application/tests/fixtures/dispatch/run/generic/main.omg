@@ -3,7 +3,8 @@ Fixed<Item> satisfies Read<Item> { machine read(item: @Item) -> u64 reaches none
 machine inspect<const Source: Read<u8>>(item: @u8) -> u64 { Source::read(item) }
 machine main() crashes? Trap {
     let number: u8 = 1;
-    transition inspect::<Fixed<u8>>(@number) == 91 {
+    let valid: bool8 = inspect::<Fixed<u8>>(@number) == 91;
+    transition valid {
         true -> done(),
         false -> wrong()
     }

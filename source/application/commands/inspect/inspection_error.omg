@@ -18,7 +18,8 @@ public machine report_safe_message(
     prefix_text: @[u8],
     message: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let diagnostic_summary: |diag_policy|::InspectionDiagnosticSummary = |diag_policy|::classify_inspection_failure(
         |diag_policy|::InspectionRefusalKind::ProfileError,
         false,
@@ -29,7 +30,7 @@ public machine report_safe_message(
     mutable sanitized: [u8; 512];
     let written_length: u64 = |diag_policy|::format_diagnostic_line_safe(message, @mutable sanitized[..]);
     |err|::ErrorConsole::write(prefix_text);
-    match diagnostic_summary.displayed_count > 0u64 && written_length <= sanitized.length {
+    transition diagnostic_summary.displayed_count > 0u64 && written_length <= sanitized.length {
         true -> |err|::ErrorConsole::write_line(@sanitized[0u64..written_length]),
         false -> |err|::ErrorConsole::write_line("inspection failed")
     }
@@ -39,7 +40,8 @@ public machine report_safe_message(
 public machine report(
     refusal: |mi|::ModuleInspection
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let refusal_kind: |diag_policy|::InspectionRefusalKind = match refusal {
         |mi|::ModuleInspection::Module { summary as _ } -> |diag_policy|::InspectionRefusalKind::MalformedModule,
         |mi|::ModuleInspection::InvalidCatalog { status as _, failed_section as _, failed_offset as _ } -> |diag_policy|::InspectionRefusalKind::MalformedModule,
@@ -83,7 +85,7 @@ public machine report(
                 |records|::InspectionRecords::InvalidEvidence -> |err|::ErrorConsole::write_line("invalid PSIART evidence seal"),
                 |records|::InspectionRecords::ResourceLimit -> |err|::ErrorConsole::write_line("PSIART inspection exceeded a decoder resource limit")
             }
-    }
+    };
 }
 
 machine report_catalog_error(
@@ -91,7 +93,8 @@ machine report_catalog_error(
     failed_section: u8,
     failed_offset: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable section_digits: [u8; 20];
     mutable status_digits: [u8; 20];
     mutable offset_digits: [u8; 20];
@@ -109,8 +112,9 @@ machine report_catalog_error(
 machine report_envelope(
     reason: |records|::EnvelopeError
 )
-    reaches |process|::StandardError {
-    match reason {
+    reaches |process|::StandardError
+{
+    transition reason {
         |records|::EnvelopeError::UnexpectedEnd -> |err|::ErrorConsole::write_line("Envelope(UnexpectedEnd)"),
         |records|::EnvelopeError::InvalidMagic -> |err|::ErrorConsole::write_line("Envelope(InvalidMagic)"),
         |records|::EnvelopeError::NonCanonicalSections -> |err|::ErrorConsole::write_line("Envelope(NonCanonicalSections)"),
@@ -123,8 +127,9 @@ machine report_envelope(
 machine report_header(
     reason: |prefix|::SemanticHeaderError
 )
-    reaches |process|::StandardError {
-    match reason {
+    reaches |process|::StandardError
+{
+    transition reason {
         |prefix|::SemanticHeaderError::InvalidMagic -> |err|::ErrorConsole::write_line("Semantic(InvalidMagic)"),
         |prefix|::SemanticHeaderError::UnexpectedEnd -> |err|::ErrorConsole::write_line("Semantic(UnexpectedEnd)"),
         |prefix|::SemanticHeaderError::UnsupportedFormatMarker { marker } -> report_value("Semantic(UnsupportedFormatMarker(", marker as u64),
@@ -136,7 +141,8 @@ machine report_value(
     label: @[u8],
     value: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable decimal: [u8; 20];
     let length: u64 = |src|::append_u64_decimal(@mutable decimal[..], 0u64, value);
     |err|::ErrorConsole::write(label);

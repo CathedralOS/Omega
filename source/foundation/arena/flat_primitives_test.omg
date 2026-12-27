@@ -27,7 +27,8 @@ public trait FlatPrimitivesTests {
 public data FlatPrimitivesTestFn = machine(bufs: @mutable FlatPrimitivesTestBufs) crashes? Trap;
 
 public machine with_flat_primitives_bufs<const Test: FlatPrimitivesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FlatPrimitivesTestBufs;
     Test(@mutable bufs);
 }
@@ -35,7 +36,8 @@ public machine with_flat_primitives_bufs<const Test: FlatPrimitivesTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         _ -> {
@@ -48,7 +50,8 @@ public machine test_epoch_marks_and_wrap(
     bufs: @mutable FlatPrimitivesTestBufs
 )
     satisfies FlatPrimitivesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |em|::EpochMarksHeader = |em|::epoch_marks_init(@mutable bufs.marks[..], 4u64);
     require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 0u32));
     require_true(!|em|::epoch_marks_is_marked(@header, @bufs.marks[..], 2u32));
@@ -95,7 +98,8 @@ public machine test_csr_stable_scatter_and_refusals(
     bufs: @mutable FlatPrimitivesTestBufs
 )
     satisfies FlatPrimitivesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows_in: [u32; 5] = [3u32, 1u32, 3u32, 1u32, 3u32];
     let vals_in: [u32; 5] = [30u32, 10u32, 31u32, 9u32, 29u32];
     require_true(|csr|::csr_begin_count(5u32, @mutable bufs.offsets[..]).code == |csr|::CSR_OK);
@@ -143,13 +147,26 @@ public machine test_csr_stable_scatter_and_refusals(
     )
         requires index <= keys.length
         terminates by keys.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < keys.length {
-            true -> {
-                require_true(|csr|::csr_count(rows, offsets, keys[index]).code == |csr|::CSR_OK);
-                count_loop(rows, offsets, keys, index + 1u64)
-            },
+            true -> count_loop_advance(rows, offsets, keys, index),
             false -> {}
+        }
+
+        machine count_loop_advance(
+            rows: u32,
+            offsets: @mutable [u32],
+            keys: @[u32],
+            index: u64
+        )
+            requires index <= keys.length
+            terminates by keys.length - index
+            crashes? Trap
+            requires index < keys.length
+        {
+            require_true(|csr|::csr_count(rows, offsets, keys[index]).code == |csr|::CSR_OK);
+            count_loop(rows, offsets, keys, index + 1u64)
         }
     }
 
@@ -164,13 +181,29 @@ public machine test_csr_stable_scatter_and_refusals(
     )
         requires index <= keys.length && keys.length == vals.length
         terminates by keys.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < keys.length {
-            true -> {
-                require_true(|csr|::csr_fill_push_u32(header, offsets, cursors, items, keys[index], vals[index]).code == |csr|::CSR_OK);
-                fill_loop(header, offsets, cursors, items, keys, vals, index + 1u64)
-            },
+            true -> fill_loop_advance(header, offsets, cursors, items, keys, vals, index),
             false -> {}
+        }
+
+        machine fill_loop_advance(
+            header: @|csr|::CsrHeader,
+            offsets: @[u32],
+            cursors: @mutable [u32],
+            items: @mutable [u32],
+            keys: @[u32],
+            vals: @[u32],
+            index: u64
+        )
+            requires index <= keys.length && keys.length == vals.length
+            terminates by keys.length - index
+            crashes? Trap
+            requires index < keys.length
+        {
+            require_true(|csr|::csr_fill_push_u32(header, offsets, cursors, items, keys[index], vals[index]).code == |csr|::CSR_OK);
+            fill_loop(header, offsets, cursors, items, keys, vals, index + 1u64)
         }
     }
 }
@@ -179,7 +212,8 @@ public machine test_direct_probe_wrap_and_epoch_clear(
     bufs: @mutable FlatPrimitivesTestBufs
 )
     satisfies FlatPrimitivesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |dp|::DirectProbeHeader = |dp|::direct_probe_u64_u32_init(@mutable bufs.probe_slots[..], 16u64);
     require_true(header.slot_count == 16u64 && header.len == 0u64);
     require_true(!|dp|::direct_probe_u64_u32_get(@header, @bufs.probe_slots[..], 7u64).found);
@@ -234,14 +268,26 @@ public machine test_direct_probe_wrap_and_epoch_clear(
     )
         requires index <= 8u64
         terminates by 8u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 8u64 {
-            true -> {
-                let outcome: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert_hashed(header, slots, index, index as u32, 18446744073709551615u64);
-                require_true(outcome.status == |dp|::DIRECT_PROBE_OK && !outcome.replaced);
-                collide_insert(header, slots, index + 1u64)
-            },
+            true -> collide_insert_advance(header, slots, index),
             false -> {}
+        }
+
+        machine collide_insert_advance(
+            header: @mutable |dp|::DirectProbeHeader,
+            slots: @mutable [|dp|::DirectProbeSlotU64U32],
+            index: u64
+        )
+            requires index <= 8u64
+            terminates by 8u64 - index
+            crashes? Trap
+            requires index < 8u64
+        {
+            let outcome: |dp|::DirectProbeInsertU32 = |dp|::direct_probe_u64_u32_insert_hashed(header, slots, index, index as u32, 18446744073709551615u64);
+            require_true(outcome.status == |dp|::DIRECT_PROBE_OK && !outcome.replaced);
+            collide_insert(header, slots, index + 1u64)
         }
     }
 
@@ -252,14 +298,26 @@ public machine test_direct_probe_wrap_and_epoch_clear(
     )
         requires index <= 8u64
         terminates by 8u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 8u64 {
-            true -> {
-                let got: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get_hashed(header, slots, index, 18446744073709551615u64);
-                require_true(got.found && got.value == (index as u32));
-                collide_check(header, slots, index + 1u64)
-            },
+            true -> collide_check_advance(header, slots, index),
             false -> {}
+        }
+
+        machine collide_check_advance(
+            header: @|dp|::DirectProbeHeader,
+            slots: @[|dp|::DirectProbeSlotU64U32],
+            index: u64
+        )
+            requires index <= 8u64
+            terminates by 8u64 - index
+            crashes? Trap
+            requires index < 8u64
+        {
+            let got: |dp|::DirectProbeLookupU32 = |dp|::direct_probe_u64_u32_get_hashed(header, slots, index, 18446744073709551615u64);
+            require_true(got.found && got.value == (index as u32));
+            collide_check(header, slots, index + 1u64)
         }
     }
 }
@@ -268,7 +326,8 @@ public machine test_flat_slab_round_trip_and_refusals(
     bufs: @mutable FlatPrimitivesTestBufs
 )
     satisfies FlatPrimitivesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let magic: [u8; 8] = [80u8, 83u8, 73u8, 84u8, 69u8, 83u8, 84u8, 0u8]; // "PSITEST\0"
     let bad_magic: [u8; 8] = [80u8, 83u8, 73u8, 65u8, 76u8, 78u8, 0u8, 0u8]; // "PSIALN\0\0"
     let zero4: [u8; 4] = [0u8, 0u8, 0u8, 0u8];

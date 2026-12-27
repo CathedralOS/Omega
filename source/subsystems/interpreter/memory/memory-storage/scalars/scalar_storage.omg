@@ -93,16 +93,18 @@ machine find_cell_row_loop(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition (index >= count || index >= rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match (index >= count || index >= rows.length) {
         true -> count,
         false -> {
-            transition (rows[index].key == key) {
+            match (rows[index].key == key) {
                 true -> index,
                 false -> find_cell_row_loop(rows, count, key, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_original_residents_covered_loop(
@@ -113,17 +115,19 @@ machine check_original_residents_covered_loop(
     index: u64
 ) -> bool8
     requires index <= original.length
-    terminates by original.length - index {
-    transition (index >= orig_count || index >= original.length) {
+    terminates by original.length - index
+{
+    let outcome: bool8 = match (index >= orig_count || index >= original.length) {
         true -> true,
         false -> {
             let row: CellRow = original[index];
-            transition (row.cell.kind == CELL_RESIDENT && find_cell_row_loop(incoming, inc_count, row.key, 0u64) >= inc_count) {
+            match (row.cell.kind == CELL_RESIDENT && find_cell_row_loop(incoming, inc_count, row.key, 0u64) >= inc_count) {
                 true -> false,
                 false -> check_original_residents_covered_loop(original, orig_count, incoming, inc_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_resident_writes_loop(
@@ -136,23 +140,24 @@ machine count_resident_writes_loop(
 ) -> ReplacementPreflight
     requires index <= incoming.length
     requires writes <= index
-    terminates by incoming.length - index {
-    transition (index >= inc_count || index >= incoming.length) {
+    terminates by incoming.length - index
+{
+    let outcome: ReplacementPreflight = match (index >= inc_count || index >= incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_OK, write_count: writes },
         false -> {
             let inc: CellRow = incoming[index];
             let position: u64 = find_cell_row_loop(original, orig_count, inc.key, 0u64);
-            transition (position >= orig_count || position >= original.length) {
+            match (position >= orig_count || position >= original.length) {
                 true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                 false -> {
                     let orig_cell: ScalarCellMeta = original[position].cell;
-                    transition (orig_cell.kind != CELL_RESIDENT) {
+                    match (orig_cell.kind != CELL_RESIDENT) {
                         true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                         false -> {
-                            transition (inc.cell.kind == CELL_RESIDENT && inc.cell.backing_id == orig_cell.backing_id) {
+                            match (inc.cell.kind == CELL_RESIDENT && inc.cell.backing_id == orig_cell.backing_id) {
                                 true -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes),
                                 false -> {
-                                    transition (inc.cell.scalar_type != orig_cell.scalar_type) {
+                                    match (inc.cell.scalar_type != orig_cell.scalar_type) {
                                         true -> ReplacementPreflight { status: REPLACE_TYPE_MISMATCH, write_count: writes },
                                         false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, index + 1u64, writes + 1u64)
                                     }
@@ -163,7 +168,8 @@ machine count_resident_writes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const ROWS_OK: u8 = 0u8;
@@ -226,15 +232,15 @@ public machine scalar_rows_insert_local(
     scalar_type: u64,
     value: u64
 ) -> ScalarRowsOpResult {
-    transition (state.count > rows.length) {
+    let outcome: ScalarRowsOpResult = match (state.count > rows.length) {
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
             let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (position < state.count && position < rows.length) {
+            match (position < state.count && position < rows.length) {
                 true -> {
                     let existing: ScalarCellMeta = rows[position].cell;
-                    transition (existing.kind == CELL_RESIDENT && existing.scalar_type != scalar_type) {
+                    match (existing.kind == CELL_RESIDENT && existing.scalar_type != scalar_type) {
                         true ->
                             ScalarRowsOpResult {
                                 status: ROWS_TYPE_MISMATCH,
@@ -268,7 +274,7 @@ public machine scalar_rows_insert_local(
                     }
                 },
                 false -> {
-                    transition (state.count >= rows.length) {
+                    match (state.count >= rows.length) {
                         true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
                         false -> {
                             let entry_index: u64 = state.count;
@@ -290,7 +296,8 @@ public machine scalar_rows_insert_local(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::write_existing`: ordinary stores cannot promote
@@ -302,7 +309,7 @@ public machine scalar_rows_write_existing(
     scalar_type: u64,
     value: u64
 ) -> ScalarRowsOpResult {
-    transition (state.count > rows.length) {
+    let outcome: ScalarRowsOpResult = match (state.count > rows.length) {
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
@@ -312,11 +319,11 @@ public machine scalar_rows_write_existing(
                 version: next_ver
             };
             let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (position >= state.count || position >= rows.length) {
+            match (position >= state.count || position >= rows.length) {
                 true -> ScalarRowsOpResult { status: ROWS_MISSING, state: bumped, index: 0u64 },
                 false -> {
                     let existing: ScalarCellMeta = rows[position].cell;
-                    transition (existing.scalar_type != scalar_type) {
+                    match (existing.scalar_type != scalar_type) {
                         true -> ScalarRowsOpResult { status: ROWS_TYPE_MISMATCH, state: bumped, index: position },
                         false -> {
                             rows[position] = CellRow {
@@ -334,7 +341,8 @@ public machine scalar_rows_write_existing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::insert_cell`: installing a resident cell marks
@@ -345,17 +353,17 @@ public machine scalar_rows_insert_cell(
     key: u64,
     cell: ScalarCellMeta
 ) -> ScalarRowsOpResult {
-    transition (state.count > rows.length || (cell.kind != CELL_LOCAL && cell.kind != CELL_RESIDENT)) {
+    let outcome: ScalarRowsOpResult = match (state.count > rows.length || (cell.kind != CELL_LOCAL && cell.kind != CELL_RESIDENT)) {
         true -> ScalarRowsOpResult { status: ROWS_MALFORMED, state: state, index: 0u64 },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
             let position: u64 = find_cell_row_loop(@rows[..], state.count, key, 0u64);
-            transition (position < state.count && position < rows.length) {
+            match (position < state.count && position < rows.length) {
                 true -> {
                     let existing: ScalarCellMeta = rows[position].cell;
-                    transition (existing.kind == CELL_RESIDENT && cell.kind == CELL_LOCAL) {
+                    match (existing.kind == CELL_RESIDENT && cell.kind == CELL_LOCAL) {
                         true -> {
-                            transition (existing.scalar_type != cell.scalar_type) {
+                            match (existing.scalar_type != cell.scalar_type) {
                                 true ->
                                     ScalarRowsOpResult {
                                         status: ROWS_TYPE_MISMATCH,
@@ -403,7 +411,7 @@ public machine scalar_rows_insert_cell(
                     }
                 },
                 false -> {
-                    transition (state.count >= rows.length) {
+                    match (state.count >= rows.length) {
                         true -> ScalarRowsOpResult { status: ROWS_CAPACITY_EXCEEDED, state: state, index: 0u64 },
                         false -> {
                             let entry_index: u64 = state.count;
@@ -422,7 +430,8 @@ public machine scalar_rows_insert_cell(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::get_mut`: mutable access to an existing cell
@@ -432,12 +441,12 @@ public machine scalar_rows_get_mut_cell(
     state: ScalarRowsState,
     key: u64
 ) -> ScalarRowsLookupResult {
-    transition (state.count > rows.length) {
+    let outcome: ScalarRowsLookupResult = match (state.count > rows.length) {
         true -> ScalarRowsLookupResult { found: false, index: 0u64, state: state },
         false -> {
             let next_ver: u64 = state.version +% 1u64;
             let position: u64 = find_cell_row_loop(rows, state.count, key, 0u64);
-            transition (position >= state.count || position >= rows.length) {
+            match (position >= state.count || position >= rows.length) {
                 true ->
                     ScalarRowsLookupResult {
                         found: false,
@@ -460,7 +469,8 @@ public machine scalar_rows_get_mut_cell(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::take`: moves `may_have_residents` to the taken
@@ -494,19 +504,20 @@ machine append_rows_loop(
     requires src_count <= source.length
     requires index <= src_count
     ensures result.count <= destination.length
-    terminates by src_count - index {
-    transition (index >= src_count) {
+    terminates by src_count - index
+{
+    let outcome: AppendLoopResult = match (index >= src_count) {
         true -> AppendLoopResult { ok: true, count: dst_count },
         false -> {
             let item: CellRow = source[index];
             let position: u64 = find_cell_row_loop(@destination[..], dst_count, item.key, 0u64);
-            transition (position < dst_count && position < destination.length) {
+            match (position < dst_count && position < destination.length) {
                 true -> {
                     destination[position] = item;
                     append_rows_loop(destination, dst_count, source, src_count, index + 1u64)
                 },
                 false -> {
-                    transition (dst_count >= destination.length) {
+                    match (dst_count >= destination.length) {
                         true -> AppendLoopResult { ok: false, count: dst_count },
                         false -> {
                             destination[dst_count] = item;
@@ -516,7 +527,8 @@ machine append_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_new_append_keys_loop(
@@ -532,19 +544,21 @@ machine count_new_append_keys_loop(
     requires index <= src_count
     requires new_keys <= index
     ensures result <= src_count
-    terminates by src_count - index {
-    transition (index >= src_count) {
+    terminates by src_count - index
+{
+    let outcome: u64 = match (index >= src_count) {
         true -> new_keys,
         false -> {
             let key: u64 = source[index].key;
             let in_dst: bool8 = find_cell_row_loop(destination, dst_count, key, 0u64) < dst_count;
             let in_prev_src: bool8 = find_cell_row_loop(source, index, key, 0u64) < index;
-            transition (in_dst || in_prev_src) {
+            match (in_dst || in_prev_src) {
                 true -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys),
                 false -> count_new_append_keys_loop(destination, dst_count, source, src_count, index + 1u64, new_keys + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::append`: propagates `may_have_residents` from
@@ -555,14 +569,14 @@ public machine scalar_rows_append(
     source: @[CellRow],
     src_state: ScalarRowsState
 ) -> ScalarRowsAppendResult {
-    transition (dst_state.count > destination.length || src_state.count > source.length) {
+    let outcome: ScalarRowsAppendResult = match (dst_state.count > destination.length || src_state.count > source.length) {
         true -> ScalarRowsAppendResult { status: ROWS_MALFORMED, dst: dst_state, src: src_state },
         false -> {
-            transition (src_state.count == 0u64) {
+            match (src_state.count == 0u64) {
                 true -> ScalarRowsAppendResult { status: ROWS_OK, dst: dst_state, src: src_state },
                 false -> {
                     let needed_new: u64 = count_new_append_keys_loop(@destination[..], dst_state.count, source, src_state.count, 0u64, 0u64);
-                    transition (needed_new > destination.length - dst_state.count) {
+                    match (needed_new > destination.length - dst_state.count) {
                         true -> ScalarRowsAppendResult {
                                 status: ROWS_CAPACITY_EXCEEDED,
                                 dst: dst_state,
@@ -570,7 +584,7 @@ public machine scalar_rows_append(
                             },
                         false -> {
                             let merged: AppendLoopResult = append_rows_loop(destination, dst_state.count, source, src_state.count, 0u64);
-                            transition (!merged.ok) {
+                            match (!merged.ok) {
                                 true -> ScalarRowsAppendResult {
                                         status: ROWS_CAPACITY_EXCEEDED,
                                         dst: dst_state,
@@ -592,7 +606,8 @@ public machine scalar_rows_append(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarStorageRows::prepare_resident_replacement` with our empty-table fast path.
@@ -603,20 +618,21 @@ public machine prepare_resident_replacement(
     inc_count: u64,
     require_full_root_coverage: bool8
 ) -> ReplacementPreflight {
-    transition (orig_count > original.length || inc_count > incoming.length) {
+    let outcome: ReplacementPreflight = match (orig_count > original.length || inc_count > incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_MALFORMED, write_count: 0u64 },
         false -> {
-            transition (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
+            match (!require_full_root_coverage && (orig_count == 0u64 || inc_count == 0u64)) {
                 true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
                 false -> {
-                    transition (require_full_root_coverage && !check_original_residents_covered_loop(original, orig_count, incoming, inc_count, 0u64)) {
+                    match (require_full_root_coverage && !check_original_residents_covered_loop(original, orig_count, incoming, inc_count, 0u64)) {
                         true -> ReplacementPreflight { status: REPLACE_MISSING_ACTIVE_RESIDENT, write_count: 0u64 },
                         false -> count_resident_writes_loop(original, orig_count, incoming, inc_count, 0u64, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Residency-tracked preflight: skips scanning local-only scalar tables in O(1)
@@ -628,13 +644,14 @@ public machine prepare_resident_replacement_tracked(
     inc_count: u64,
     require_full_root_coverage: bool8
 ) -> ReplacementPreflight {
-    transition (orig_state.count > original.length || inc_count > incoming.length) {
+    let outcome: ReplacementPreflight = match (orig_state.count > original.length || inc_count > incoming.length) {
         true -> ReplacementPreflight { status: REPLACE_MALFORMED, write_count: 0u64 },
         false -> {
-            transition (!scalar_rows_may_have_residents(orig_state)) {
+            match (!scalar_rows_may_have_residents(orig_state)) {
                 true -> ReplacementPreflight { status: REPLACE_OK, write_count: 0u64 },
                 false -> prepare_resident_replacement(original, orig_state.count, incoming, inc_count, require_full_root_coverage)
             }
         }
-    }
+    };
+    outcome
 }

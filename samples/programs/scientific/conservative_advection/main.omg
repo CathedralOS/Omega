@@ -33,10 +33,10 @@ machine main(
         field: @mutable |transport|::Field
     )
         terminates? {
-        transition |transport|::initialize(input, field) {
+        match |transport|::initialize(input, field) {
             true -> execute(field),
             false -> bad_data()
-        }
+        };
     }
 
     machine execute(
@@ -44,10 +44,10 @@ machine main(
     )
         terminates? {
         |transport|::evolve(field);
-        transition |transport|::finite(field.mass) && |transport|::finite(field.minimum) && |transport|::finite(field.maximum) {
+        match |transport|::finite(field.mass) && |transport|::finite(field.minimum) && |transport|::finite(field.maximum) {
             true -> output(field),
             false -> bad_data()
-        }
+        };
     }
 
     machine output(

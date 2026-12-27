@@ -41,14 +41,15 @@ machine is_policy_base(
 machine has_policy_suffix(
     symbol: @[u8]
 ) -> bool8 {
-    match symbol.length > 1u64 {
+    let outcome: bool8 = match symbol.length > 1u64 {
         false -> false,
         true -> {
             let last: u64 = symbol.length - 1u64;
             let suffix: u8 = symbol[last];
             (suffix == 37u8 || suffix == 124u8 || suffix == 33u8) && is_policy_base(@symbol[..last])
         }
-    }
+    };
+    outcome
 }
 
 // The cursor supplies raw kinds starting at the first semantic token and
@@ -58,7 +59,7 @@ public machine scan_operator_spelling(
     kinds: @[u8],
     starts: @[u32]
 ) -> OperatorSliceResult {
-    match kinds.length == 0u64 || starts.length <= kinds.length {
+    let outcome: OperatorSliceResult = match kinds.length == 0u64 || starts.length <= kinds.length {
         true -> OperatorSliceResult { .. },
         false -> {
             let start: u64 = starts[0u64] as u64;
@@ -67,7 +68,8 @@ public machine scan_operator_spelling(
                 false -> OperatorSliceResult { .. }
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         source: @[u8],
@@ -78,10 +80,11 @@ public machine scan_operator_spelling(
         count: u64
     ) -> OperatorSliceResult
         requires count <= codes.length, codes.length < offsets.length, start <= end, end <= source.length
-        terminates by codes.length - count {
+        terminates by codes.length - count
+    {
         let code: u8 = |tokens|::code_at(codes, count);
         let symbol: @[u8] = @source[start..end];
-        transition count < codes.length && continues_operator(code, symbol) {
+        let outcome: OperatorSliceResult = match count < codes.length && continues_operator(code, symbol) {
             true -> {
                 let next: u64 = offsets[count + 1u64] as u64;
                 match start <= next && next > end && next <= source.length {
@@ -104,14 +107,15 @@ public machine scan_operator_spelling(
                     spelling: spelling.op
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continues_operator(
         code: u8,
         symbol: @[u8]
     ) -> bool8 {
-        match !|tokens|::compact_is_punctuation(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON {
+        let outcome: bool8 = match !|tokens|::compact_is_punctuation(code) || code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_SEMICOLON {
             true -> false,
             false ->
                 match symbol.length == 0u64 {
@@ -126,7 +130,8 @@ public machine scan_operator_spelling(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -134,7 +139,7 @@ public machine scan_operator_spelling(
 public machine classify_range_separator(
     punctuation_kind: u8
 ) -> u8 {
-    match {
+    transition {
         punctuation_kind == |punctuation|::PUNCT_DOT_DOT_EQUAL -> RANGE_SEP_INCLUSIVE,
         punctuation_kind == |punctuation|::PUNCT_DOT_DOT -> RANGE_SEP_EXCLUSIVE,
         _ -> RANGE_SEP_NONE
@@ -148,7 +153,7 @@ public machine call_path_target_and_receiver(
     generation: u32,
     path: |relocation|::PageHandleSpan
 ) -> CallPath {
-    transition {
+    let outcome: CallPath = match {
         path.count == 0u32 || path.start.arena_index == 0u32 || path.start.generation != generation -> CallPath { .. },
         _ -> {
             let first: u64 = (path.start.arena_index as u64) - 1u64;
@@ -168,7 +173,8 @@ public machine call_path_target_and_receiver(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only plain, unapplied names supply a receiver path. Return the owner
@@ -181,7 +187,7 @@ public machine spell_test_group_facet(
     call: CallPath,
     machine_argument_count: u64
 ) -> CallPath {
-    transition {
+    let outcome: CallPath = match {
         machine_argument_count == 0u64 || call.receiver.count < 2u32 || !spelled(source, text, call.target, "group") -> CallPath { .. },
         _ -> {
             let facet: CallPath = call_path_target_and_receiver(page, generation, call.receiver);
@@ -190,7 +196,8 @@ public machine spell_test_group_facet(
                 false -> CallPath { .. }
             }
         }
-    }
+    };
+    outcome
 
     machine spelled(
         source: @[u8],
@@ -199,18 +206,19 @@ public machine spell_test_group_facet(
         word: @[u8]
     ) -> bool8 {
         let span: |relocation|::SyntaxSpan = name.source_span.span;
-        transition {
+        let outcome: bool8 = match {
             name.kind == |identifiers|::IDENT_KIND_SOURCE_BACKED && span.start <= span.end && span.end <= source.length ->
                 |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], word),
             name.kind == |identifiers|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && (name.owned_start as u64) <= arena.owned_len && (name.owned_len as u64) <= arena.owned_len - (name.owned_start as u64) -> {
                 let start: u64 = name.owned_start as u64;
                 let end: u64 = start + (name.owned_len as u64);
-                transition start <= end && end <= arena.owned_bytes.length {
+                match start <= end && end <= arena.owned_bytes.length {
                     true -> |keywords|::lexeme_equals(@arena.owned_bytes[start..end], word),
                     false -> false
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }

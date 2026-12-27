@@ -37,7 +37,7 @@ machine describe(
     signature.count = 0;
     signature.result = Scalar { .. };
     let count: u64 = core.entry_param_count;
-    transition {
+    let outcome: bool8 = match {
         signature.command -> count == 0,
         count > sig_params.length || count > core.entry_parameters.length -> false,
         _ -> {
@@ -48,12 +48,13 @@ machine describe(
                 },
                 false -> {}
             };
-            transition !core.entry_has_result || signature.result.primitive != 0 {
+            match !core.entry_has_result || signature.result.primitive != 0 {
                 true -> describe_params(@core.entry_parameters[..count], sig_params, 0),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scalar(
@@ -61,7 +62,7 @@ machine scalar(
 ) -> Scalar {
     let type_entry: |emit|::ScalarValTypeMapping = |emit|::classify_scalar_type_for_wasm32(value);
     let width: u16 = type_entry.bit_width;
-    transition {
+    let outcome: Scalar = match {
         !type_entry.ok || type_entry.is_unit -> Scalar { .. },
         type_entry.scalar_kind == |layout|::SCALAR_KIND_BOOL -> Scalar {
                 primitive: |model|::COMP_PRIM_BOOL,
@@ -85,7 +86,8 @@ machine scalar(
             };
             Scalar { primitive: primitive, kind: kind }
         }
-    }
+    };
+    outcome
 }
 
 machine describe_params(
@@ -94,8 +96,9 @@ machine describe_params(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    transition {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match {
         index == params.length -> true,
         index >= sig_params.length || index >= 100 -> false,
         _ -> {
@@ -110,12 +113,13 @@ machine describe_params(
                         scalar: ty
                     }
             };
-            transition ty.primitive == 0 {
+            match ty.primitive == 0 {
                 true -> false,
                 false -> describe_params(params, sig_params, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render(
@@ -127,7 +131,7 @@ machine render(
     out: @mutable [u8]
 ) -> |leb|::EncodeResult {
     let header: |leb|::EncodeResult = |wit|::render_wit_world_header(package, out, 0, scratch);
-    transition {
+    let outcome: |leb|::EncodeResult = match {
         header.status != |leb|::CODEC_OK || header.next_cursor > out.length -> header,
         signature.command -> {
             let run: |leb|::EncodeResult = |wit|::render_wit_export_run(out, header.next_cursor);
@@ -138,7 +142,7 @@ machine render(
             let named: |leb|::EncodeResult = append(out, prefix, name);
             let open: |leb|::EncodeResult = append(out, named, ": func(");
             let args: |leb|::EncodeResult = write_params(signature, sig_params, 0, out, open);
-            transition signature.result.primitive == 0 {
+            match signature.result.primitive == 0 {
                 true -> append(out, args, ");\n}\n"),
                 false -> {
                     let arrow: |leb|::EncodeResult = append(out, args, ") -> ");
@@ -147,7 +151,8 @@ machine render(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -180,13 +185,14 @@ machine write_params(
     cursor: |leb|::EncodeResult
 ) -> |leb|::EncodeResult
     requires index <= sig_params.length
-    terminates by sig_params.length - index {
-    transition {
+    terminates by sig_params.length - index
+{
+    let outcome: |leb|::EncodeResult = match {
         cursor.status != |leb|::CODEC_OK || index == signature.count -> cursor,
         index >= sig_params.length -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
         _ -> {
             let parameter: Parameter = sig_params[index];
-            transition parameter.length <= parameter.name.length {
+            match parameter.length <= parameter.name.length {
                 false -> |leb|::EncodeResult { status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL, .. },
                 true -> {
                     let sep: |leb|::EncodeResult = match index == 0 {
@@ -200,5 +206,6 @@ machine write_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }

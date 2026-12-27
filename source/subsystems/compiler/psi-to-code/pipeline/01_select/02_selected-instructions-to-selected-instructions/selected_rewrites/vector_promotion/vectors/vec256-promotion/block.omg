@@ -61,8 +61,9 @@ machine reset_registers(
     requires index <=
     registers.length
     terminates by
-    registers.length - index {
-    transition index < registers.length {
+    registers.length - index
+{
+    match index < registers.length {
         false -> {},
         true -> {
             registers[index] = Register {
@@ -73,7 +74,7 @@ machine reset_registers(
             };
             reset_registers(registers, fresh, index + 1)
         }
-    }
+    };
 }
 
 machine identify(
@@ -82,13 +83,14 @@ machine identify(
     index: u64
 ) -> bool8
     requires index <= instructions.length
-    terminates by instructions.length - index {
-    transition index < instructions.length {
+    terminates by instructions.length - index
+{
+    let outcome: bool8 = match index < instructions.length {
         false -> true,
         true -> {
             let operation: |vp|::InstOp = instructions[index];
             let destination: u64 = operation.dst as u64;
-            transition {
+            match {
                 |vp|::is_store(operation.kind) && ((operation.src1 as u64) >= registers.length || operation.src1 == |vp|::NO_VREG) -> false,
                 !|vp|::valid_width(operation) -> false,
                 !defines(operation.kind) -> identify(instructions, registers, index + 1),
@@ -100,7 +102,8 @@ machine identify(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset_chunks(
@@ -108,14 +111,15 @@ machine reset_chunks(
     index: u64
 )
     requires index <= states.length
-    terminates by states.length - index {
-    transition index < states.length {
+    terminates by states.length - index
+{
+    match index < states.length {
         false -> {},
         true -> {
             states[index] = value(|vp|::NO_VREG);
             reset_chunks(states, index + 1)
         }
-    }
+    };
 }
 
 // The plan names parameter positions. Resolve these through this block's
@@ -129,18 +133,19 @@ machine seed(
     index: u64
 ) -> bool8
     requires index <= plan.length
-    terminates by plan.length - index {
-    transition {
+    terminates by plan.length - index
+{
+    let outcome: bool8 = match {
         index == plan.length -> true,
         plan[index].block_index != block_id -> seed(block_id, plan, arguments, states, registers, index + 1),
         _ -> {
             let count: u64 = plan[index].chunk_index as u64;
             let position: u64 = plan[index].parameter_index as u64;
-            transition {
+            match {
                 count >= states.length || position >= arguments.length || states[count].pending -> false,
                 _ -> {
                     let entry_value: u64 = arguments[position] as u64;
-                    transition {
+                    match {
                         entry_value >= registers.length || arguments[position] == |vp|::NO_VREG || registers[entry_value].defined -> false,
                         _ -> {
                             registers[entry_value].defined = true;
@@ -152,7 +157,8 @@ machine seed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine flush(
@@ -163,7 +169,7 @@ machine flush(
     before: u64
 ) -> bool8 {
     let count: u64 = summary.flushes;
-    transition {
+    let outcome: bool8 = match {
         index >= states.length -> false,
         !states[index].pending -> true,
         count >= flushes.length || states[index].vector == |vp|::NO_VREG -> false,
@@ -173,7 +179,8 @@ machine flush(
             summary.flushes = count + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine part_write(
@@ -182,8 +189,7 @@ machine part_write(
     offset: u32,
     size: u32
 ) {
-    transition source.vector != |vp|::NO_VREG && source.offset == offset && source.bytes == size && (size == 8 || size == 16) && offset % 8 == 0
-            && offset <= 32 - size {
+    match source.vector != |vp|::NO_VREG && source.offset == offset && source.bytes == size && (size == 8 || size == 16) && offset % 8 == 0 && offset <= 32 - size {
         false -> {
             $state = value(|vp|::NO_VREG);
         },
@@ -202,13 +208,12 @@ machine part_write(
                 },
                 false -> {}
             };
-            state.vector = match
-            state.lanes[0] == entry_value && state.lanes[1] == entry_value && state.lanes[2] == entry_value && state.lanes[3] == entry_value {
-                true -> entry_value, false -> |vp|::NO_VREG
-            }
-            ;
+            state.vector = match state.lanes[0] == entry_value && state.lanes[1] == entry_value && state.lanes[2] == entry_value && state.lanes[3] == entry_value {
+                true -> entry_value,
+                false -> |vp|::NO_VREG
+            };
         }
-    }
+    };
 }
 
 machine transfer(
@@ -222,12 +227,13 @@ machine transfer(
     summary: @mutable Summary,
     before: u64
 ) -> bool8
-    requires index < states.length {
+    requires index < states.length
+{
     let vector: u32 = states[index].vector;
     let source: u64 = operation.src1 as u64;
     let destination: u64 = operation.dst as u64;
     let whole: bool8 = operation.offset == chunk.chunk_offset && operation.access_bytes == 32;
-    transition {
+    let selected_outcome: bool8 = match {
         operation.kind == |vp|::OP_PACKED_STORE256 && whole && source < registers.length -> {
             states[index] = value(
                 match registers[source].multiple {
@@ -254,7 +260,7 @@ machine transfer(
             let offset: u32 = operation.offset -% chunk.chunk_offset;
             let part: bool8 = operation.offset >= chunk.chunk_offset && operation.access_bytes <= 32 && offset <= 32 -% operation.access_bytes
                 && offset % 8 == 0;
-            transition {
+            match {
                 |vp|::is_store(operation.kind) && part && source < registers.length && !registers[source].multiple -> {
                     part_write(@mutable states[index], registers[source], offset, operation.access_bytes);
                     true
@@ -272,7 +278,8 @@ machine transfer(
                 _ -> |vp|::is_load(operation.kind)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine access_chunks(
@@ -287,8 +294,9 @@ machine access_chunks(
     index: u64
 ) -> bool8
     requires index <= chunks.length && states.length == chunks.length
-    terminates by chunks.length - index {
-    transition {
+    terminates by chunks.length - index
+{
+    let selected_outcome: bool8 = match {
         index == chunks.length || chunks[index].slot_id != operation.slot_id -> true,
         (chunks[index].chunk_offset as u64) >= (operation.offset as u64) + (operation.access_bytes as u64) -> true,
         _ -> {
@@ -298,7 +306,8 @@ machine access_chunks(
                 false -> access_chunks(operation, chunks, states, registers, outcome, flushes, summary, before, index + 1)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine barrier(
@@ -309,15 +318,17 @@ machine barrier(
     index: u64
 ) -> bool8
     requires index <= states.length
-    terminates by states.length - index {
-    transition {
+    terminates by states.length - index
+{
+    let outcome: bool8 = match {
         index == states.length -> true,
         !flush(summary, flushes, states, index, before) -> false,
         _ -> {
             states[index] = value(|vp|::NO_VREG);
             barrier(states, flushes, summary, before, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine apply_op(
@@ -331,11 +342,12 @@ machine apply_op(
     index: u64
 ) -> bool8
     requires index <
-    outcomes.length && states.length == chunks.length {
+    outcomes.length && states.length == chunks.length
+{
     let source: u64 = operation.src0 as u64;
     let destination: u64 = operation.dst as u64;
     outcomes[index] = Outcome { copy_from: |vp|::NO_VREG };
-    transition {
+    let outcome: bool8 = match {
         |vp|::is_load(operation.kind) || |vp|::is_store(operation.kind) || operation.kind == |vp|::OP_SCALAR_CLOBBER -> {
             let first: u64 = |wide|::lower_bound(chunks, operation.slot_id, 0, chunks.length);
             access_chunks(operation, chunks, states, registers, @mutable outcomes[index], flushes, summary, index, first)
@@ -345,7 +357,7 @@ machine apply_op(
                 true -> 8,
                 false -> 16
             };
-            transition {
+            match {
                 source >= registers.length || destination >= registers.length -> false,
                 registers[source].multiple || registers[destination].multiple || registers[source].bytes != size -> true,
                 _ -> {
@@ -359,7 +371,8 @@ machine apply_op(
             reset_registers(registers, false, 0);
             barrier(states, flushes, summary, index, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite(
@@ -374,8 +387,9 @@ machine rewrite(
 ) -> bool8
     requires index <= instructions.length && instructions.length <=
     outcomes.length && states.length == chunks.length
-    terminates by instructions.length - index {
-    transition index < instructions.length {
+    terminates by instructions.length - index
+{
+    let outcome: bool8 = match index < instructions.length {
         false -> true,
         true -> {
             let operation: |vp|::InstOp = instructions[index];
@@ -385,7 +399,8 @@ machine rewrite(
                 true -> rewrite(instructions, chunks, states, registers, outcomes, flushes, summary, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish(
@@ -402,13 +417,15 @@ machine finish(
     index: u64
 ) -> bool8
     requires index <= chunks.length && states.length == chunks.length && chunks.length <= 4294967295
-    terminates by chunks.length - index {
-    transition {
+    terminates by chunks.length - index
+{
+    let outcome: bool8 = match {
         index == chunks.length -> true,
         states[index].pending && |params|::chunk_needs_exit_flush(index as u32, block_id, successors, inherits, chunks, words, plan) && !flush(summary, flushes, states, index, before) ->
             false,
         _ -> finish(block_id, chunks, plan, successors, inherits, words, states, flushes, summary, before, index + 1)
-    }
+    };
+    outcome
 }
 
 // Consume one solved block. The caller commits the outcomes and the ordered
@@ -428,7 +445,7 @@ public machine promote_block(
     flushes: @mutable [Flush]
 ) -> Summary {
     let invalid: Summary = Summary { valid: false, .. };
-    transition {
+    let outcome: Summary = match {
         states.length != chunks.length || chunks.length > 4294967295 || outcomes.length < instructions.length -> invalid,
         (block_id as u64) >= inherits.length || !|wide|::ordered(chunks, 0) -> invalid,
         !|wide|::valid_shape(inherits.length, |wide|::word_stride(chunks.length), words.length) -> invalid,
@@ -436,7 +453,7 @@ public machine promote_block(
             reset_registers(registers, true, 0);
             reset_chunks(states, 0);
             mutable summary: Summary = Summary { valid: true, .. };
-            transition {
+            match {
                 !identify(instructions, registers, 0) -> invalid,
                 !seed(block_id, plan, arguments, states, registers, 0) -> invalid,
                 !rewrite(instructions, chunks, states, registers, outcomes, flushes, @mutable summary, 0) -> invalid,
@@ -444,5 +461,6 @@ public machine promote_block(
                 _ -> summary
             }
         }
-    }
+    };
+    outcome
 }

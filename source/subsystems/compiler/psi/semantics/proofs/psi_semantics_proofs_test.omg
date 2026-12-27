@@ -27,7 +27,8 @@ public trait PsiSemanticsProofsTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -38,7 +39,8 @@ machine require_ok(
 
 public machine test_bounded_proof_rules()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|rules|::accepted_rule_foundation(|rules|::RULE_ASSUMPTION) == |rules|::FOUNDATION_CONSTRUCTIVE);
     require_ok(|floats|::is_finite_nonzero_f32(0x3f800000u32));
     require_ok(!|floats|::is_finite_nonzero_f32(0u32));
@@ -61,7 +63,8 @@ public machine test_bounded_proof_rules()
 
 public machine test_arithmetic_and_cast_limits()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let image: |prefix|::BitwisePrefixImage = |prefix|::bitwise_prefix_image(2u64, 7u64, 3u64, true);
     require_ok(image.valid && image.lower <= image.upper);
     require_ok(!|prefix|::bitwise_prefix_image(2u64, 1u64, 3u64, true).valid);
@@ -83,7 +86,8 @@ public machine test_arithmetic_and_cast_limits()
 
 public machine test_closed_claims_and_theorems()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|closed_conf|::binder_category_matches(|closed_conf|::ARG_CONST, |closed_conf|::ARG_FINITE_CONST));
     require_ok(!|closed_conf|::binder_category_matches(|closed_conf|::ARG_TYPE, |closed_conf|::ARG_MACHINE));
 
@@ -107,7 +111,8 @@ public machine test_closed_claims_and_theorems()
 
 public machine test_membership_routes_and_paths()
     satisfies PsiSemanticsProofsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(membership_analysis_join_count(2u64) == 1u64);
     require_ok(membership_analysis_join_count(3u64) == 0u64);
 
@@ -143,7 +148,7 @@ machine closed_reach_telescope_status(
         |closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_CONST, const_is_canonical: true }
     ];
     let params_short: [|closed_reach|::TelescopeParam; 1] = [|closed_reach|::TelescopeParam { kind: |closed_reach|::PARAM_TYPE, const_is_canonical: true }];
-    match match_length {
+    transition match_length {
         true -> |closed_reach|::validate_telescope(@kinds[..], @params_ok[..]),
         false -> |closed_reach|::validate_telescope(@kinds[..], @params_short[..])
     }
@@ -221,7 +226,7 @@ machine membership_analysis_join_count(
     mutable is_join: [bool8; 4];
     mutable counts: [u64; 4];
     let outcome: |mem_analysis|::JoinCountResult = |mem_analysis|::identify_join_blocks_into(0u64, @targets[..], @mutable is_join[..], @mutable counts[..]);
-    match outcome.ok {
+    transition outcome.ok {
         true -> outcome.count,
         false -> 0u64
     }
@@ -270,7 +275,7 @@ machine membership_inputs_binds_scalar(
         @actual_values[..],
         @actual_places[..]
     );
-    match outcome.ok {
+    transition outcome.ok {
         true -> outcome.actual_id,
         false -> 0u64
     }

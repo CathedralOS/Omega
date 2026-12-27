@@ -123,7 +123,7 @@ machine bytes_match(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length != right_bytes.length {
+    transition left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_bytes(left_bytes, right_bytes, 0u64)
     }
@@ -135,22 +135,24 @@ machine bytes_match(
     ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index < first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < first_slice.length {
             true ->
                 match first_slice[byte_index] != second_slice[byte_index] {
                     true -> false,
                     false -> scan_bytes(first_slice, second_slice, byte_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 machine ascii_lowercase_byte(
     raw_byte: u8
 ) -> u8 {
-    match raw_byte >= 65u8 && raw_byte <= 90u8 {
+    transition raw_byte >= 65u8 && raw_byte <= 90u8 {
         true -> raw_byte + 32u8,
         false -> raw_byte
     }
@@ -160,7 +162,7 @@ machine bytes_match_ascii_case_insensitive(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length != right_bytes.length {
+    transition left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_folded(left_bytes, right_bytes, 0u64)
     }
@@ -172,15 +174,17 @@ machine bytes_match_ascii_case_insensitive(
     ) -> bool8
         requires first_slice.length == second_slice.length
         requires byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index < first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < first_slice.length {
             true ->
                 match ascii_lowercase_byte(first_slice[byte_index]) != ascii_lowercase_byte(second_slice[byte_index]) {
                     true -> false,
                     false -> scan_folded(first_slice, second_slice, byte_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -197,66 +201,17 @@ public machine matches_c_integer_word_locator(
     let sym_abs_macho: [u8; 4] = [95u8, 97u8, 98u8, 115u8];
     let sym_toupper_macho: [u8; 8] = [95u8, 116u8, 111u8, 117u8, 112u8, 112u8, 101u8, 114u8];
     let lib_system_full: [u8; 26] = [
-        47u8,
-        117u8,
-        115u8,
-        114u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        47u8,
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        47u8, 117u8, 115u8, 114u8, 47u8, 108u8, 105u8, 98u8, 47u8, 108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8,
+        108u8, 105u8, 98u8
     ];
     let lib_system_short: [u8; 17] = [
-        108u8,
-        105u8,
-        98u8,
-        83u8,
-        121u8,
-        115u8,
-        116u8,
-        101u8,
-        109u8,
-        46u8,
-        66u8,
-        46u8,
-        100u8,
-        121u8,
-        108u8,
-        105u8,
-        98u8
+        108u8, 105u8, 98u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 46u8, 66u8, 46u8, 100u8, 121u8, 108u8, 105u8, 98u8
     ];
     let lib_msvcrt: [u8; 10] = [
-        109u8,
-        115u8,
-        118u8,
-        99u8,
-        114u8,
-        116u8,
-        46u8,
-        100u8,
-        108u8,
-        108u8
+        109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ];
 
-    match locator_kind == PLATFORM_LOCATOR_ELF_LIBC {
+    let outcome: u8 = match locator_kind == PLATFORM_LOCATOR_ELF_LIBC {
         true ->
             match bytes_match(symbol_name, @sym_abs[..]) {
                 true -> C_INT_FUNC_ABS,
@@ -301,7 +256,8 @@ public machine matches_c_integer_word_locator(
                         false -> C_INT_FUNC_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine signed_i32_admits(
@@ -317,7 +273,7 @@ public machine evaluate_c_integer_word(
     function_kind: u8,
     argument_value: i64
 ) -> CIntegerWordEvalOutcome {
-    match function_kind == C_INT_FUNC_ABS {
+    let outcome: CIntegerWordEvalOutcome = match function_kind == C_INT_FUNC_ABS {
         true ->
             match argument_value <= I32_MIN_VALUE || argument_value > I32_MAX_VALUE {
                 true -> CIntegerWordEvalOutcome { status: C_INT_ERR_ABS_UNREPRESENTABLE, value: 0i64 },
@@ -344,7 +300,8 @@ public machine evaluate_c_integer_word(
                     },
                 false -> CIntegerWordEvalOutcome { status: C_INT_ERR_INVALID_EFFECT_OPERANDS, value: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CIntegerWordImport::admit` (`c_integer_word.rs:78-179`).
@@ -354,7 +311,7 @@ public machine admit_c_integer_word(
     symbol_name: @[u8]
 ) -> CIntegerWordAdmissionOutcome {
     let function_kind: u8 = matches_c_integer_word_locator(admission_input.locator_kind, library_name, symbol_name);
-    match function_kind == C_INT_FUNC_NONE {
+    let outcome: CIntegerWordAdmissionOutcome = match function_kind == C_INT_FUNC_NONE {
         true -> CIntegerWordAdmissionOutcome {
                 status: C_INT_STATUS_NOT_APPLICABLE,
                 admitted: empty_c_integer_word_import()
@@ -451,7 +408,8 @@ public machine admit_c_integer_word(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CIntegerWordImport::storage_requirements` (`c_integer_word.rs:187-196`).
@@ -466,7 +424,7 @@ public machine handle_c_integer_word_effect(
     adapter: CIntegerWordImport,
     effect_input: CIntegerWordEffectInput
 ) -> CIntegerWordEffectOutcome {
-    match effect_input.result_is_unit != adapter.result_is_unit || effect_input.byte_buffer_count != 0u64 {
+    let outcome: CIntegerWordEffectOutcome = match effect_input.result_is_unit != adapter.result_is_unit || effect_input.byte_buffer_count != 0u64 {
         true -> CIntegerWordEffectOutcome {
                 status: C_INT_ERR_INVALID_EFFECT_OPERANDS,
                 scalar_value: 0i64
@@ -513,5 +471,6 @@ public machine handle_c_integer_word_effect(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -534,7 +534,8 @@ public machine simd_scratch_init(
     first_local_index: u32,
     is_memory64: bool8
 ) -> SimdScratchState
-    ensures result.allocated_local_count == 0u64 {
+    ensures result.allocated_local_count == 0u64
+{
     SimdScratchState {
         next_local_index: first_local_index,
         allocated_local_count: 0u64,
@@ -546,7 +547,8 @@ public machine simd_scratch_from_result(
     previous_result: SimdEmitResult,
     is_memory64: bool8
 ) -> SimdScratchState
-    ensures result.allocated_local_count == previous_result.allocated_local_count {
+    ensures result.allocated_local_count == previous_result.allocated_local_count
+{
     SimdScratchState {
         next_local_index: previous_result.next_local_index,
         allocated_local_count: previous_result.allocated_local_count,
@@ -621,8 +623,9 @@ public machine clamp_u8(
     value: u8,
     max_value: u8
 ) -> u8
-    ensures result <= max_value {
-    match value <= max_value {
+    ensures result <= max_value
+{
+    transition value <= max_value {
         true -> value,
         _ -> max_value
     }
@@ -633,7 +636,8 @@ public machine stream_start(
     out_byte_capacity: u64
 ) -> SimdByteStream
     requires start_cursor <= out_byte_capacity
-    ensures result.cursor <= out_byte_capacity {
+    ensures result.cursor <= out_byte_capacity
+{
     SimdByteStream { status: SIMD_STATUS_OK, cursor: start_cursor }
 }
 
@@ -647,7 +651,8 @@ public machine finish_emit(
     requires stream.cursor <= out_byte_capacity
     requires allocated_local_count <= local_capacity
     ensures result.next_cursor <= out_byte_capacity
-    ensures result.allocated_local_count <= local_capacity {
+    ensures result.allocated_local_count <= local_capacity
+{
     SimdEmitResult {
         status: stream.status,
         next_cursor: stream.cursor,
@@ -666,7 +671,8 @@ public machine fail_emit(
     requires start_cursor <= out_byte_capacity
     requires scratch.allocated_local_count <= local_capacity
     ensures result.next_cursor <= out_byte_capacity
-    ensures result.allocated_local_count <= local_capacity {
+    ensures result.allocated_local_count <= local_capacity
+{
     SimdEmitResult {
         status: error_status,
         next_cursor: start_cursor,
@@ -682,8 +688,9 @@ public machine allocate_scratch_local(
     value_type: u8
 ) -> ScratchAllocOutcome
     requires allocated_local_count <= allocated_local_types.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
-    match (allocated_local_count < allocated_local_types.length) && (next_local_index < 0xFFFFFFFFu32) {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
+    let outcome: ScratchAllocOutcome = match (allocated_local_count < allocated_local_types.length) && (next_local_index < 0xFFFFFFFFu32) {
         false -> ScratchAllocOutcome {
                 ok: false,
                 local_index: 0u32,
@@ -699,7 +706,8 @@ public machine allocate_scratch_local(
                 allocated_local_count: allocated_local_count + 1u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine allocate_chained_local(
@@ -708,8 +716,9 @@ public machine allocate_chained_local(
     value_type: u8
 ) -> ScratchAllocOutcome
     requires previous_alloc.allocated_local_count <= allocated_local_types.length
-    ensures result.allocated_local_count <= allocated_local_types.length {
-    match previous_alloc.ok {
+    ensures result.allocated_local_count <= allocated_local_types.length
+{
+    transition previous_alloc.ok {
         false -> previous_alloc,
         _ -> allocate_scratch_local(allocated_local_types, previous_alloc.next_local_index, previous_alloc.allocated_local_count, value_type)
     }
@@ -721,8 +730,9 @@ public machine emit_byte(
     byte_value: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ ->
             match stream.cursor < out_bytes.length {
@@ -732,7 +742,8 @@ public machine emit_byte(
                     SimdByteStream { status: SIMD_STATUS_OK, cursor: stream.cursor + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_uleb_u32(
@@ -741,8 +752,9 @@ machine emit_uleb_u32(
     value: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
             let encoded: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, stream.cursor, value);
@@ -751,7 +763,8 @@ machine emit_uleb_u32(
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_uleb_u64(
@@ -760,8 +773,9 @@ machine emit_uleb_u64(
     value: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
             let encoded: |leb|::EncodeResult = |leb|::encode_u64(out_bytes, stream.cursor, value);
@@ -770,7 +784,8 @@ machine emit_uleb_u64(
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_sleb_i32_bits(
@@ -779,8 +794,9 @@ machine emit_sleb_i32_bits(
     value_bits: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
             let encoded: |leb|::EncodeResult = |leb|::encode_i32_bits(out_bytes, stream.cursor, value_bits);
@@ -789,7 +805,8 @@ machine emit_sleb_i32_bits(
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_sleb_i64_bits(
@@ -798,8 +815,9 @@ machine emit_sleb_i64_bits(
     value_bits: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
             let encoded: |leb|::EncodeResult = |leb|::encode_i64_bits(out_bytes, stream.cursor, value_bits);
@@ -808,7 +826,8 @@ machine emit_sleb_i64_bits(
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_prefixed(
@@ -817,8 +836,9 @@ machine emit_prefixed(
     prefixed_op: |simd|::WasmPrefixedOp
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
-    match stream.status != SIMD_STATUS_OK {
+    ensures result.cursor <= out_bytes.length
+{
+    let outcome: SimdByteStream = match stream.status != SIMD_STATUS_OK {
         true -> stream,
         _ -> {
             let encoded: |leb|::EncodeResult = |simd|::encode_prefixed_op(out_bytes, stream.cursor, prefixed_op);
@@ -827,7 +847,8 @@ machine emit_prefixed(
                 _ -> SimdByteStream { status: SIMD_STATUS_BUFFER_TOO_SMALL, cursor: stream.cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_local_get(
@@ -836,7 +857,8 @@ public machine emit_local_get(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_GET);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -847,7 +869,8 @@ public machine emit_local_set(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_SET);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -858,7 +881,8 @@ public machine emit_local_tee(
     local_index: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOCAL_TEE);
     emit_uleb_u32(out_bytes, after_opcode, local_index)
 }
@@ -869,7 +893,8 @@ public machine emit_i32_const(
     value_bits: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I32_CONST);
     emit_sleb_i32_bits(out_bytes, after_opcode, value_bits)
 }
@@ -880,7 +905,8 @@ public machine emit_i64_const(
     value_bits: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_I64_CONST);
     emit_sleb_i64_bits(out_bytes, after_opcode, value_bits)
 }
@@ -893,7 +919,8 @@ public machine emit_mem_instruction(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, opcode);
     let after_align: SimdByteStream = emit_uleb_u32(out_bytes, after_opcode, align_log2);
     emit_uleb_u64(out_bytes, after_align, byte_offset)
@@ -904,7 +931,8 @@ public machine emit_if_empty(
     stream: SimdByteStream
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_IF);
     emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
 }
@@ -914,7 +942,8 @@ public machine emit_loop_empty(
     stream: SimdByteStream
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_LOOP);
     emit_byte(out_bytes, after_opcode, |am|::BLOCK_EMPTY)
 }
@@ -925,7 +954,8 @@ public machine emit_br_if(
     label_depth: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let after_opcode: SimdByteStream = emit_byte(out_bytes, stream, WASM_OPCODE_BR_IF);
     emit_uleb_u32(out_bytes, after_opcode, label_depth)
 }
@@ -936,7 +966,8 @@ public machine emit_simd_op(
     subopcode: u32
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::simd_op(subopcode))
 }
 
@@ -947,7 +978,8 @@ public machine emit_simd_lane_op(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::simd_lane_op(subopcode, lane_index))
 }
 
@@ -957,7 +989,8 @@ public machine emit_v128_load(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_load(byte_offset))
 }
 
@@ -967,7 +1000,8 @@ public machine emit_v128_load32_zero(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_load32_zero(byte_offset))
 }
 
@@ -977,7 +1011,8 @@ public machine emit_v128_load64_zero(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_load64_zero(byte_offset))
 }
 
@@ -987,7 +1022,8 @@ public machine emit_v128_load32_splat(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_load32_splat(byte_offset))
 }
 
@@ -997,7 +1033,8 @@ public machine emit_v128_load64_splat(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_load64_splat(byte_offset))
 }
 
@@ -1007,7 +1044,8 @@ public machine emit_v128_store(
     byte_offset: u64
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_store(byte_offset))
 }
 
@@ -1018,7 +1056,8 @@ public machine emit_v128_store32_lane(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_store32_lane(byte_offset, lane_index))
 }
 
@@ -1029,7 +1068,8 @@ public machine emit_v128_store64_lane(
     lane_index: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::v128_store64_lane(byte_offset, lane_index))
 }
 
@@ -1039,7 +1079,8 @@ public machine emit_v128_const_splat_byte(
     fill_byte: u8
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     let payload: [u8; 16] = [
         fill_byte,
         fill_byte,
@@ -1067,6 +1108,7 @@ public machine emit_i8x16_shuffle(
     lane_mask: [u8; 16]
 ) -> SimdByteStream
     requires stream.cursor <= out_bytes.length
-    ensures result.cursor <= out_bytes.length {
+    ensures result.cursor <= out_bytes.length
+{
     emit_prefixed(out_bytes, stream, |simd|::i8x16_shuffle(lane_mask))
 }

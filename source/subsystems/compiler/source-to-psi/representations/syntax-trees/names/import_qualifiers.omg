@@ -24,7 +24,8 @@ public machine file_qualifiers(
     generation: u32,
     span: |rel|::PageHandleSpan
 ) -> @[FileQualifier]
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     transition {
@@ -46,8 +47,9 @@ public machine insert_file_qualifiers(
     qualifiers: @[FileQualifier]
 ) -> |rel|::PageHandleSpan
     requires (used as u64) <= page.length, qualifiers.length <= page.length - (used as u64)
-    requires qualifiers.length <= 4294967295u64 - (used as u64) {
-    match used < 4294967295u32 && qualifiers.length > 0u64 {
+    requires qualifiers.length <= 4294967295u64 - (used as u64)
+{
+    let outcome: |rel|::PageHandleSpan = match used < 4294967295u32 && qualifiers.length > 0u64 {
         false -> |rel|::PageHandleSpan { .. },
         true -> {
             append(@mutable page[(used as u64)..], qualifiers, 0u64);
@@ -56,7 +58,8 @@ public machine insert_file_qualifiers(
                 count: qualifiers.length as u32
             }
         }
-    }
+    };
+    outcome
 
     machine append(
         output: @mutable [FileQualifier],
@@ -64,13 +67,24 @@ public machine insert_file_qualifiers(
         index: u64
     )
         requires index <= qualifiers.length, qualifiers.length <= output.length
-        terminates by qualifiers.length - index {
+        terminates by qualifiers.length - index
+    {
         transition index < qualifiers.length {
-            true -> {
-                output[index] = qualifiers[index];
-                append(output, qualifiers, index + 1u64)
-            },
+            true -> append_advance(output, qualifiers, index),
             false -> {}
+        }
+
+        machine append_advance(
+            output: @mutable [FileQualifier],
+            qualifiers: @[FileQualifier],
+            index: u64
+        )
+            requires index <= qualifiers.length, qualifiers.length <= output.length
+            terminates by qualifiers.length - index
+            requires index < qualifiers.length
+        {
+            output[index] = qualifiers[index];
+            append(output, qualifiers, index + 1u64)
         }
     }
 }
@@ -82,7 +96,8 @@ public machine used_in_build(
     has_target_root: bool8,
     qualifiers: @[FileQualifier]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(has_target_root, qualifiers, 0u64)
 
     machine scan(
@@ -92,16 +107,28 @@ public machine used_in_build(
     ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index {
-        match qualifier_index == qualifiers.length {
+        terminates by qualifiers.length - qualifier_index
+    {
+        transition qualifier_index == qualifiers.length {
             true -> false,
-            false -> {
-                let role: FileQualifierRole = qualifiers[qualifier_index].role;
-                let counts: bool8 = role in FileQualifierRole::Code || (role in FileQualifierRole::Description && has_target_root);
-                match counts {
-                    true -> true,
-                    false -> scan(has_target_root, qualifiers, qualifier_index + 1u64)
-                }
+            false -> scan_advance(has_target_root, qualifiers, qualifier_index)
+        }
+
+        machine scan_advance(
+            has_target_root: bool8,
+            qualifiers: @[FileQualifier],
+            qualifier_index: u64
+        ) -> bool8
+            reaches none
+            requires qualifier_index <= qualifiers.length
+            terminates by qualifiers.length - qualifier_index
+            requires qualifier_index != qualifiers.length
+        {
+            let role: FileQualifierRole = qualifiers[qualifier_index].role;
+            let counts: bool8 = role in FileQualifierRole::Code || (role in FileQualifierRole::Description && has_target_root);
+            transition counts {
+                true -> true,
+                false -> scan(has_target_root, qualifiers, qualifier_index + 1u64)
             }
         }
     }

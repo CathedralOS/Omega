@@ -127,7 +127,7 @@ machine observe_payload<'backing>(
 ) -> u64 {
     let saved: |option|::Optional<Decoded<'backing>> = SelectedDecode::decode(backing);
     let holder: Saved<'backing> = Saved { value: saved };
-    match holder.value {
+    transition holder.value {
         |option|::Optional::Some { value as decoded } -> consume(decoded.value),
         |option|::Optional::None -> 0u64
     }
@@ -170,10 +170,10 @@ machine check_selected(
     crashes? Trap {
     let valid: u64 = roundtrip(42u64);
     let rejected: u64 = roundtrip(41u64);
-    transition valid == 1u64 && rejected == 0u64 && SelectedDecode::marker() == expected_tag {
+    match valid == 1u64 && rejected == 0u64 && SelectedDecode::marker() == expected_tag {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

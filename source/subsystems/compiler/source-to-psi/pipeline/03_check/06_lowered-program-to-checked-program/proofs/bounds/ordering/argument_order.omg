@@ -25,14 +25,14 @@ machine at_most(
     right: u64
 ) -> bool8 {
     let owner: u64 = (machine_id as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         machine_id == 0 || machine_id > program.machine_count || owner >= program.machines.length -> false,
         left <= inst_base || left > program.insts.length || (left - 1u64 - inst_base) >= definitions.length || left > program.inst_count as u64 -> false,
         right == 0 || right > program.insts.length || right > program.inst_count as u64 -> false,
         |ir|::insts_at(program, left - 1).type_id != |types|::TYPE_U64 || |ir|::insts_at(program, right - 1).type_id != |types|::TYPE_U64 -> false,
         _ -> {
             let upper: |branches|::Operand = |branches|::affine_operand(program, facts, verdict, right as u32);
-            transition {
+            match {
                 upper.local == 0 -> false,
                 |ir|::insts_at(program, left - 1).op != |ir|::OP_BLOCK_PARAM -> ordered(program, facts, verdict, owner, left as u32, upper),
                 _ -> {
@@ -40,7 +40,7 @@ machine at_most(
                     let tag: u64 = definitions[left - 1u64 - inst_base] as u64;
                     let join: u64 = (row.block_start as u64) + tag;
                     let previous: u64 = tag -| 1;
-                    transition {
+                    match {
                         tag == 0 || tag > row.block_count as u64 || tag >= offsets.length || previous >= offsets.length -> false,
                         join == 0 || join > program.blocks.length || join == row.entry_block as u64 || |ir|::blocks_at(program, join - 1).inst_start as u64 != left - 1 ->
                             false,
@@ -53,7 +53,8 @@ machine at_most(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ordered(
@@ -90,18 +91,19 @@ machine all_arrivals(
     end: u64
 ) -> bool8
     requires edge <= end && end <= sources.length
-    terminates by end - edge {
-    transition edge == end {
+    terminates by end - edge
+{
+    let outcome: bool8 = match edge == end {
         true -> true,
         false -> {
             let source: u64 = sources[edge];
             let slot: u64 = (row.block_start as u64) +| source;
-            transition {
+            match {
                 source >= row.block_count as u64 || slot >= program.blocks.length -> false,
                 _ -> {
                     let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
                     let value: u64 = jump.term_val_a as u64;
-                    transition {
+                    match {
                         jump.terminator_kind != |ir|::TERM_JUMP || value == 0 || value > program.insts.length || value > program.inst_count as u64 -> false,
                         |ir|::insts_at(program, value - 1).type_id != |types|::TYPE_U64 || !ordered(program, facts, verdict, owner, jump.term_val_a, upper) ->
                             false,
@@ -110,7 +112,8 @@ machine all_arrivals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A dominating comparison is a directed edge from its lesser value
@@ -142,12 +145,13 @@ data SearchCreate {
 machine search_create(
     block_slots: u64
 ) -> SearchCreate
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let queue_slots: u64 = block_slots *| 2u64;
-    transition |dyn|::allocate_zeroed::<u8>(block_slots) {
+    let outcome: SearchCreate = match |dyn|::allocate_zeroed::<u8>(block_slots) {
         |dyn|::CreateOutcome::Failed -> SearchCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as seen } -> {
-            transition |dyn|::allocate_zeroed::<Step>(queue_slots) {
+            match |dyn|::allocate_zeroed::<Step>(queue_slots) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move seen);
                     SearchCreate::Failed
@@ -157,13 +161,15 @@ machine search_create(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_release(
     search: Search
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { seen, queue, count as _ } = move search;
     |dyn|::release::<Step>(move queue);
     |dyn|::release::<u8>(move seen);
@@ -174,7 +180,7 @@ machine search_seen_at(
     slot: u64
 ) -> u8 {
     let items: @[u8] = |dyn|::as_slice::<u8>(@search.seen);
-    match slot < items.length {
+    transition slot < items.length {
         true -> items[slot],
         false -> 255u8
     }
@@ -191,7 +197,7 @@ machine search_set_seen(
             items[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine search_queue_at(
@@ -199,7 +205,7 @@ machine search_queue_at(
     slot: u64
 ) -> Step {
     let items: @[Step] = |dyn|::as_slice::<Step>(@search.queue);
-    match slot < items.length {
+    transition slot < items.length {
         true -> items[slot],
         false -> Step { .. }
     }
@@ -216,7 +222,7 @@ machine search_set_queue(
             items[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine guarded(
@@ -230,11 +236,12 @@ machine guarded(
     right_length: bool8,
     strict: bool8
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition left == 0 || right == 0 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match left == 0 || right == 0 {
         true -> false,
         false -> {
-            transition search_create(branches.length) {
+            match search_create(branches.length) {
                 SearchCreate::Failed -> false,
                 SearchCreate::Ok { search as created } -> {
                     mutable search: Search = move created;
@@ -246,7 +253,8 @@ machine guarded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine follow(
@@ -260,15 +268,17 @@ machine follow(
     next: u64
 ) -> bool8
     requires next <= |flow|::MAX_MACHINE_EDGES
-    terminates by |flow|::MAX_MACHINE_EDGES - next {
-    transition {
+    terminates by |flow|::MAX_MACHINE_EDGES - next
+{
+    let outcome: bool8 = match {
         extend(program, branches, history, path, current, goal, search, 0) -> true,
         next >= search.count || next >= |flow|::MAX_MACHINE_EDGES -> false,
         _ -> {
             let item: Step = search_queue_at(search, next);
             follow(program, branches, history, path, item, goal, search, next + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine extend(
@@ -282,8 +292,9 @@ machine extend(
     slot: u64
 ) -> bool8
     requires slot <= |flow|::MAX_MACHINE_BLOCKS
-    terminates by |flow|::MAX_MACHINE_BLOCKS - slot {
-    transition slot < branches.length && slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
+    terminates by |flow|::MAX_MACHINE_BLOCKS - slot
+{
+    let outcome: bool8 = match slot < branches.length && slot < |flow|::MAX_MACHINE_BLOCKS && (slot < path.positive.limit || slot < path.negative.limit) {
         false -> false,
         true -> {
             let yes: bool8 = |branches|::has_block(@path.positive, slot);
@@ -304,11 +315,11 @@ machine extend(
                 true -> 2,
                 false -> 1
             };
-            transition edge.low != 0 && edge.high != 0 && search_seen_at(search, slot) < strength && same(program, history, edge.low, current.read) {
+            match edge.low != 0 && edge.high != 0 && search_seen_at(search, slot) < strength && same(program, history, edge.low, current.read) {
                 false -> extend(program, branches, history, path, current, goal, search, slot + 1),
                 true -> {
                     search_set_seen(search, slot, strength);
-                    transition {
+                    match {
                         (!goal.strict || strict) && same(program, history, edge.high, goal.read) -> true,
                         search.count >= search.queue.length -> false,
                         _ -> {
@@ -321,7 +332,8 @@ machine extend(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A length may arrive either as the collection for a length
@@ -331,7 +343,7 @@ machine argument(
     id: u32,
     length: bool8
 ) -> Read {
-    match length {
+    transition length {
         true -> Read { id: id, length: true },
         false -> read(program, id)
     }
@@ -342,7 +354,7 @@ machine read(
     id: u32
 ) -> Read {
     let row: |ir|::LoweredInst = |records|::instruction(program, id);
-    match row.op == |ir|::OP_COLLECTION_LENGTH {
+    transition row.op == |ir|::OP_COLLECTION_LENGTH {
         true -> Read { id: row.arg_a, length: true },
         false -> Read { id: id, length: false }
     }
@@ -354,12 +366,13 @@ machine same_leaf(
     value: Read,
     actual: Read
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         value.length != actual.length || value.id == 0 || actual.id == 0 -> false,
         value.id == actual.id -> true,
         value.length -> |projections|::same_collection(program, history, value.id, actual.id),
         _ -> |projections|::same_index(program, value.id, actual.id) || |projections|::same_path(program, history, value.id, actual.id, 0, program.insts.length)
-    }
+    };
+    outcome
 }
 
 machine same_subtraction(
@@ -385,9 +398,10 @@ machine same(
     actual: Read
 ) -> bool8 {
     let value: Read = read(program, observed);
-    transition {
+    let outcome: bool8 = match {
         same_leaf(program, history, value, actual) -> true,
         !value.length && !actual.length && value.id != 0 && actual.id != 0 -> same_subtraction(program, history, value.id, actual.id),
         _ -> false
-    }
+    };
+    outcome
 }

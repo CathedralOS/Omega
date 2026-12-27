@@ -73,10 +73,10 @@ machine main(
     )
         terminates?
         blocks? {
-        transition |bytes|::valid_utf8(@output[..]) {
+        match |bytes|::valid_utf8(@output[..]) {
             true -> blocks? show_valid(output),
             _ -> blocks? wrong()
-        }
+        };
     }
 
     machine show_valid(

@@ -255,14 +255,15 @@ machine fail_section(
     out: @mutable |prep|::BoundedOutput,
     code: u8
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             out.failed = true;
             out.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine push_span(
@@ -271,10 +272,11 @@ machine push_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -282,7 +284,7 @@ machine push_span(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_quoted_span(
@@ -291,10 +293,11 @@ machine push_quoted_span(
     pool: @[u8],
     span: |ren|::TextSpan
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition span.start <= pool.length && span.len <= pool.length - span.start {
+            match span.start <= pool.length && span.len <= pool.length - span.start {
                 true -> {
                     _ = |prep|::bounded_push_quoted(out, buffer, @pool[span.start..span.start + span.len]);
                 },
@@ -302,7 +305,7 @@ machine push_quoted_span(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_bool(
@@ -310,7 +313,8 @@ machine push_bool(
     buffer: @mutable [u8],
     value: bool8
 )
-    reaches none {
+    reaches none
+{
     match value {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "true");
@@ -318,7 +322,7 @@ machine push_bool(
         false -> {
             _ = |prep|::bounded_push(out, buffer, "false");
         }
-    }
+    };
 }
 
 machine push_opt_bool_debug(
@@ -326,7 +330,8 @@ machine push_opt_bool_debug(
     buffer: @mutable [u8],
     value: u8
 )
-    reaches none {
+    reaches none
+{
     match value {
         1u8 -> {
             _ = |prep|::bounded_push(out, buffer, "Some(false)");
@@ -337,7 +342,7 @@ machine push_opt_bool_debug(
         _ -> {
             _ = |prep|::bounded_push(out, buffer, "None");
         }
-    }
+    };
 }
 
 machine push_nominal_id(
@@ -347,10 +352,11 @@ machine push_nominal_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
-            transition ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
+            match ident.symbol_path.start <= pool.length && ident.symbol_path.len <= pool.length - ident.symbol_path.start {
                 true -> {
                     _ = |prep|::render_nominal_owner_name_indexed(
                         out,
@@ -366,7 +372,7 @@ machine push_nominal_id(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine push_service_id(
@@ -376,7 +382,8 @@ machine push_service_id(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     push_nominal_id(out, buffer, @service.declaration, display_entries, pool);
     match service.has_application {
         true -> {
@@ -385,7 +392,7 @@ machine push_service_id(
             _ = |prep|::bounded_push(out, buffer, ")");
         },
         false -> {}
-    }
+    };
 }
 
 machine push_exposure_label(
@@ -393,7 +400,8 @@ machine push_exposure_label(
     buffer: @mutable [u8],
     exposure: u8
 )
-    reaches none {
+    reaches none
+{
     match exposure == |pol|::EXP_BINDING_PRIVATE {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "binding_private");
@@ -401,7 +409,7 @@ machine push_exposure_label(
         false -> {
             _ = |prep|::bounded_push(out, buffer, "exported");
         }
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -414,7 +422,8 @@ public machine render_contracts(
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -429,7 +438,7 @@ public machine render_contracts(
                 false -> render_contracts_inner(out, buffer, contract_debugs, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_contracts_inner(
@@ -438,7 +447,8 @@ machine render_contracts_inner(
     contract_debugs: @[|ren|::TextSpan],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     emit_loop(out, buffer, contract_debugs, pool, 0u64)
 
     machine emit_loop(
@@ -450,8 +460,9 @@ machine render_contracts_inner(
     )
         requires item_index <= items.length
         reaches none
-        terminates by items.length - item_index {
-        transition item_index < items.length && !inner_out.failed {
+        terminates by items.length - item_index
+    {
+        match item_index < items.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    contract ");
                 push_span(inner_out, inner_buf, inner_pool, items[item_index]);
@@ -459,7 +470,7 @@ machine render_contracts_inner(
                 emit_loop(inner_out, inner_buf, items, inner_pool, item_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -474,7 +485,8 @@ machine push_establishment_route(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match route.kind {
         0u8 -> {
             _ = |prep|::bounded_push(out, buffer, "checked requirement ");
@@ -499,7 +511,8 @@ public machine render_domain_issuance(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -514,7 +527,7 @@ public machine render_domain_issuance(
                 false -> render_domain_issuance_inner(out, buffer, indent, has_routes, routes, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_domain_issuance_inner(
@@ -526,7 +539,8 @@ machine render_domain_issuance_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             match !has_routes {
@@ -549,7 +563,7 @@ machine render_domain_issuance_inner(
             }
         },
         false -> {}
-    }
+    };
 
     machine emit_routes(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -562,8 +576,9 @@ machine render_domain_issuance_inner(
     )
         requires route_index <= all_routes.length
         reaches none
-        terminates by all_routes.length - route_index {
-        transition route_index < all_routes.length && !inner_out.failed {
+        terminates by all_routes.length - route_index
+    {
+        match route_index < all_routes.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, inner_indent);
                 _ = |prep|::bounded_push(inner_out, inner_buf, "  ");
@@ -572,7 +587,7 @@ machine render_domain_issuance_inner(
                 emit_routes(inner_out, inner_buf, inner_indent, all_routes, entries, inner_pool, route_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -587,7 +602,8 @@ machine render_domain_access_caller_rule(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, indent);
@@ -632,7 +648,7 @@ machine render_domain_access_caller_rule(
             }
         },
         false -> {}
-    }
+    };
 
     machine emit_callers(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -645,8 +661,9 @@ machine render_domain_access_caller_rule(
     )
         requires caller_index <= callers.length
         reaches none
-        terminates by callers.length - caller_index {
-        transition caller_index < callers.length && !inner_out.failed {
+        terminates by callers.length - caller_index
+    {
+        match caller_index < callers.length && !inner_out.failed {
             true -> {
                 let caller: DomainAccessCallerEntry = callers[caller_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, inner_indent);
@@ -665,7 +682,7 @@ machine render_domain_access_caller_rule(
                 emit_callers(inner_out, inner_buf, inner_indent, callers, entries, inner_pool, caller_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -681,7 +698,8 @@ public machine render_domain_access_plan(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -696,7 +714,7 @@ public machine render_domain_access_plan(
                 false -> render_domain_access_plan_inner(out, buffer, indent, plan, all_rules, all_callers, all_observations, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_domain_access_plan_inner(
@@ -710,7 +728,8 @@ machine render_domain_access_plan_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, indent);
@@ -761,7 +780,7 @@ machine render_domain_access_plan_inner(
             }
         },
         false -> {}
-    }
+    };
 
     machine emit_axis_rules(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -776,14 +795,15 @@ machine render_domain_access_plan_inner(
     )
         requires rule_index <= rules.length
         reaches none
-        terminates by rules.length - rule_index {
-        transition rule_index < rules.length && !inner_out.failed {
+        terminates by rules.length - rule_index
+    {
+        match rule_index < rules.length && !inner_out.failed {
             true -> {
                 render_domain_access_caller_rule(inner_out, inner_buf, inner_indent, axis, @rules[rule_index], callers, entries, inner_pool);
                 emit_axis_rules(inner_out, inner_buf, inner_indent, axis, rules, callers, entries, inner_pool, rule_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_observations(
@@ -796,8 +816,9 @@ machine render_domain_access_plan_inner(
     )
         requires obs_index <= observations.length
         reaches none
-        terminates by observations.length - obs_index {
-        transition obs_index < observations.length && !inner_out.failed {
+        terminates by observations.length - obs_index
+    {
+        match obs_index < observations.length && !inner_out.failed {
             true -> {
                 let obs: DomainObservationRow = observations[obs_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, inner_indent);
@@ -856,7 +877,7 @@ machine render_domain_access_plan_inner(
                 emit_observations(inner_out, inner_buf, inner_indent, observations, inner_pool, obs_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -876,7 +897,8 @@ public machine render_domain(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -935,7 +957,7 @@ public machine render_domain(
                     )
             },
         false -> {}
-    }
+    };
 }
 
 machine render_domain_inner(
@@ -953,7 +975,8 @@ machine render_domain_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  domain ");
@@ -1042,7 +1065,7 @@ machine render_domain_inner(
             };
         },
         false -> {}
-    }
+    };
 
     machine emit_atom_args(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -1053,8 +1076,9 @@ machine render_domain_inner(
     )
         requires arg_index <= args.length
         reaches none
-        terminates by args.length - arg_index {
-        transition arg_index < args.length && !inner_out.failed {
+        terminates by args.length - arg_index
+    {
+        match arg_index < args.length && !inner_out.failed {
             true -> {
                 match arg_index > 0u64 {
                     true -> {
@@ -1066,7 +1090,7 @@ machine render_domain_inner(
                 emit_atom_args(inner_out, inner_buf, args, inner_pool, arg_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_atoms(
@@ -1085,8 +1109,9 @@ machine render_domain_inner(
     )
         requires atom_index <= atoms.length
         reaches none
-        terminates by atoms.length - atom_index {
-        transition atom_index < atoms.length && !inner_out.failed {
+        terminates by atoms.length - atom_index
+    {
+        match atom_index < atoms.length && !inner_out.failed {
             true -> {
                 let atom: DomainRequirementAtomRow = atoms[atom_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    requires ");
@@ -1142,7 +1167,7 @@ machine render_domain_inner(
                 emit_atoms(inner_out, inner_buf, atoms, atom_args, routes, plans, rules, callers, observations, entries, inner_pool, atom_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_uses(
@@ -1156,8 +1181,9 @@ machine render_domain_inner(
     ) -> bool8
         requires use_index <= uses.length
         reaches none
-        terminates by uses.length - use_index {
-        transition use_index < uses.length && !inner_out.failed {
+        terminates by uses.length - use_index
+    {
+        let outcome: bool8 = match use_index < uses.length && !inner_out.failed {
             true -> {
                 let unit_value: DomainUseSiteIdentityRow = uses[use_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    used in ");
@@ -1188,7 +1214,8 @@ machine render_domain_inner(
                 emit_uses(inner_out, inner_buf, uses, entries, inner_pool, use_index + 1u64, saw_boundary || unit_value.at_boundary_or_service)
             },
             false -> saw_boundary
-        }
+        };
+        outcome
     }
 }
 
@@ -1207,7 +1234,8 @@ public machine render_service_reach_line(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -1222,7 +1250,7 @@ public machine render_service_reach_line(
                 false -> render_service_reach_line_inner(out, buffer, label, present, services, absent, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_service_reach_line_inner(
@@ -1235,7 +1263,8 @@ machine render_service_reach_line_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "    ");
@@ -1256,7 +1285,7 @@ machine render_service_reach_line_inner(
             _ = |prep|::bounded_push(out, buffer, "\n");
         },
         false -> {}
-    }
+    };
 
     machine emit_services(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -1268,8 +1297,9 @@ machine render_service_reach_line_inner(
     )
         requires service_index <= items.length
         reaches none
-        terminates by items.length - service_index {
-        transition service_index < items.length && !inner_out.failed {
+        terminates by items.length - service_index
+    {
+        match service_index < items.length && !inner_out.failed {
             true -> {
                 match service_index > 0u64 {
                     true -> {
@@ -1281,7 +1311,7 @@ machine render_service_reach_line_inner(
                 emit_services(inner_out, inner_buf, items, entries, inner_pool, service_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1296,7 +1326,8 @@ public machine render_service_invocations_line(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -1311,7 +1342,7 @@ public machine render_service_invocations_line(
                 false -> render_service_invocations_line_inner(out, buffer, label, present, invocations, absent, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_service_invocations_line_inner(
@@ -1324,7 +1355,8 @@ machine render_service_invocations_line_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "    ");
@@ -1345,7 +1377,7 @@ machine render_service_invocations_line_inner(
             _ = |prep|::bounded_push(out, buffer, "\n");
         },
         false -> {}
-    }
+    };
 
     machine emit_invocations(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -1357,8 +1389,9 @@ machine render_service_invocations_line_inner(
     )
         requires inv_index <= items.length
         reaches none
-        terminates by items.length - inv_index {
-        transition inv_index < items.length && !inner_out.failed {
+        terminates by items.length - inv_index
+    {
+        match inv_index < items.length && !inner_out.failed {
             true -> {
                 match inv_index > 0u64 {
                     true -> {
@@ -1382,7 +1415,7 @@ machine render_service_invocations_line_inner(
                 emit_invocations(inner_out, inner_buf, items, entries, inner_pool, inv_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1396,7 +1429,8 @@ public machine render_service_method(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -1411,7 +1445,7 @@ public machine render_service_method(
                 false -> render_service_method_inner(out, buffer, method, all_services, all_invocations, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_service_method_inner(
@@ -1423,7 +1457,8 @@ machine render_service_method_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "    method ");
@@ -1472,7 +1507,7 @@ machine render_service_method_inner(
             _ = |prep|::bounded_push(out, buffer, " (--details)\n");
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `callables.rs::Names::callable`.
@@ -1488,7 +1523,8 @@ public machine render_callable(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -1538,7 +1574,7 @@ public machine render_callable(
                     )
             },
         false -> {}
-    }
+    };
 }
 
 machine render_callable_inner(
@@ -1553,7 +1589,8 @@ machine render_callable_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  callable ");
@@ -1781,7 +1818,7 @@ machine render_callable_inner(
             }
         },
         false -> {}
-    }
+    };
 
     machine emit_flows(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -1794,8 +1831,9 @@ machine render_callable_inner(
     )
         requires flow_index <= flows.length
         reaches none
-        terminates by flows.length - flow_index {
-        transition flow_index < flows.length && !inner_out.failed {
+        terminates by flows.length - flow_index
+    {
+        match flow_index < flows.length && !inner_out.failed {
             true -> {
                 let flow: CapabilityFlowRow = flows[flow_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    ");
@@ -1808,7 +1846,7 @@ machine render_callable_inner(
                 emit_flows(inner_out, inner_buf, label, flows, entries, inner_pool, flow_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_installations(
@@ -1822,8 +1860,9 @@ machine render_callable_inner(
     )
         requires install_index <= installs.length
         reaches none
-        terminates by installs.length - install_index {
-        transition install_index < installs.length && !inner_out.failed {
+        terminates by installs.length - install_index
+    {
+        match install_index < installs.length && !inner_out.failed {
             true -> {
                 let inst: UnresolvedInstallationRow = installs[install_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    unresolved-installation ");
@@ -1846,7 +1885,7 @@ machine render_callable_inner(
                 emit_installations(inner_out, inner_buf, installs, services, entries, inner_pool, install_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1867,7 +1906,8 @@ public machine render_selected_providers(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -1920,7 +1960,7 @@ public machine render_selected_providers(
                     )
             },
         false -> {}
-    }
+    };
 }
 
 machine render_selected_providers_inner(
@@ -1936,7 +1976,8 @@ machine render_selected_providers_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  providers ");
@@ -1948,7 +1989,7 @@ machine render_selected_providers_inner(
             emit_families(out, buffer, families, all_coordinates, display_entries, pool, 0u64)
         },
         false -> {}
-    }
+    };
 
     machine emit_bindings(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -1961,8 +2002,9 @@ machine render_selected_providers_inner(
     )
         requires binding_index <= bindings.length
         reaches none
-        terminates by bindings.length - binding_index {
-        transition binding_index < bindings.length && !inner_out.failed {
+        terminates by bindings.length - binding_index
+    {
+        match binding_index < bindings.length && !inner_out.failed {
             true -> {
                 let row: ProviderPlanBindingRow = bindings[binding_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    binding ");
@@ -2013,7 +2055,7 @@ machine render_selected_providers_inner(
                 emit_bindings(inner_out, inner_buf, bindings, services, entries, inner_pool, binding_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_plan_methods(
@@ -2028,14 +2070,15 @@ machine render_selected_providers_inner(
     )
         requires method_index <= methods.length
         reaches none
-        terminates by methods.length - method_index {
-        transition method_index < methods.length && !inner_out.failed {
+        terminates by methods.length - method_index
+    {
+        match method_index < methods.length && !inner_out.failed {
             true -> {
                 render_service_method_inner(inner_out, inner_buf, @methods[method_index], services, invocations, entries, inner_pool);
                 emit_plan_methods(inner_out, inner_buf, methods, services, invocations, entries, inner_pool, method_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_plans(
@@ -2052,8 +2095,9 @@ machine render_selected_providers_inner(
     )
         requires plan_index <= all_plans.length
         reaches none
-        terminates by all_plans.length - plan_index {
-        transition plan_index < all_plans.length && !inner_out.failed {
+        terminates by all_plans.length - plan_index
+    {
+        match plan_index < all_plans.length && !inner_out.failed {
             true -> {
                 let plan: ProviderPlanRow = all_plans[plan_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    provider-plan ");
@@ -2116,7 +2160,7 @@ machine render_selected_providers_inner(
                 emit_plans(inner_out, inner_buf, all_plans, bindings, methods, services, invocations, entries, inner_pool, plan_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_coordinates(
@@ -2129,8 +2173,9 @@ machine render_selected_providers_inner(
     )
         requires coord_index <= coords.length
         reaches none
-        terminates by coords.length - coord_index {
-        transition coord_index < coords.length && !inner_out.failed {
+        terminates by coords.length - coord_index
+    {
+        match coord_index < coords.length && !inner_out.failed {
             true -> {
                 let coord: ProviderFamilyCoordinateRow = coords[coord_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    coordinate ");
@@ -2141,7 +2186,7 @@ machine render_selected_providers_inner(
                 emit_coordinates(inner_out, inner_buf, coords, entries, inner_pool, coord_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_families(
@@ -2155,8 +2200,9 @@ machine render_selected_providers_inner(
     )
         requires family_index <= all_families.length
         reaches none
-        terminates by all_families.length - family_index {
-        transition family_index < all_families.length && !inner_out.failed {
+        terminates by all_families.length - family_index
+    {
+        match family_index < all_families.length && !inner_out.failed {
             true -> {
                 let fam: ProviderFamilyRow = all_families[family_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    family ");
@@ -2183,7 +2229,7 @@ machine render_selected_providers_inner(
                 emit_families(inner_out, inner_buf, all_families, coords, entries, inner_pool, family_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -2201,7 +2247,8 @@ public machine render_representation(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true ->
             match !out.measure_only {
@@ -2216,7 +2263,7 @@ public machine render_representation(
                 false -> render_representation_inner(out, buffer, declarations, candidates, selections, demands, display_entries, pool)
             },
         false -> {}
-    }
+    };
 }
 
 machine render_representation_inner(
@@ -2229,7 +2276,8 @@ machine render_representation_inner(
     display_entries: @[|prep|::PackageDisplayEntry],
     pool: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !out.failed {
         true -> {
             _ = |prep|::bounded_push(out, buffer, "  opaque-representation declarations ");
@@ -2247,7 +2295,7 @@ machine render_representation_inner(
             emit_demands(out, buffer, demands, display_entries, pool, 0u64)
         },
         false -> {}
-    }
+    };
 
     machine emit_declarations(
         inner_out: @mutable |prep|::BoundedOutput,
@@ -2259,8 +2307,9 @@ machine render_representation_inner(
     )
         requires decl_index <= decls.length
         reaches none
-        terminates by decls.length - decl_index {
-        transition decl_index < decls.length && !inner_out.failed {
+        terminates by decls.length - decl_index
+    {
+        match decl_index < decls.length && !inner_out.failed {
             true -> {
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    opaque ");
                 push_nominal_id(inner_out, inner_buf, @decls[decl_index], entries, inner_pool);
@@ -2268,7 +2317,7 @@ machine render_representation_inner(
                 emit_declarations(inner_out, inner_buf, decls, entries, inner_pool, decl_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_candidates(
@@ -2281,8 +2330,9 @@ machine render_representation_inner(
     )
         requires cand_index <= cands.length
         reaches none
-        terminates by cands.length - cand_index {
-        transition cand_index < cands.length && !inner_out.failed {
+        terminates by cands.length - cand_index
+    {
+        match cand_index < cands.length && !inner_out.failed {
             true -> {
                 let cand: OpaqueCandidateRow = cands[cand_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    candidate ");
@@ -2293,7 +2343,7 @@ machine render_representation_inner(
                 emit_candidates(inner_out, inner_buf, cands, entries, inner_pool, cand_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_selections(
@@ -2306,8 +2356,9 @@ machine render_representation_inner(
     )
         requires sel_index <= sels.length
         reaches none
-        terminates by sels.length - sel_index {
-        transition sel_index < sels.length && !inner_out.failed {
+        terminates by sels.length - sel_index
+    {
+        match sel_index < sels.length && !inner_out.failed {
             true -> {
                 let sel: OpaqueSelectionRow = sels[sel_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    selected ");
@@ -2324,7 +2375,7 @@ machine render_representation_inner(
                 emit_selections(inner_out, inner_buf, sels, entries, inner_pool, sel_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_demands(
@@ -2337,8 +2388,9 @@ machine render_representation_inner(
     )
         requires dem_index <= dems.length
         reaches none
-        terminates by dems.length - dem_index {
-        transition dem_index < dems.length && !inner_out.failed {
+        terminates by dems.length - dem_index
+    {
+        match dem_index < dems.length && !inner_out.failed {
             true -> {
                 let dem: OpaqueDemandRow = dems[dem_index];
                 _ = |prep|::bounded_push(inner_out, inner_buf, "    demand ");
@@ -2349,6 +2401,6 @@ machine render_representation_inner(
                 emit_demands(inner_out, inner_buf, dems, entries, inner_pool, dem_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

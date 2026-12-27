@@ -26,5 +26,5 @@ machine main() crashes? Trap {
         && item.value == -4096i13 && item.right == 222u8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }

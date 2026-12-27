@@ -23,8 +23,9 @@ public data SourceFilesTestFn = machine(bufs: @mutable SourceFilesTestBufs) reac
 
 public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |sf|::loaded_sources_create() {
+    crashes? Trap
+{
+    match |sf|::loaded_sources_create() {
         |sf|::LoadedSourcesCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -34,13 +35,14 @@ public machine with_source_files_bufs<const Test: SourceFilesTestFn>()
             let { sources as done } = move bufs;
             |sf|::loaded_sources_release(move done);
         }
-    }
+    };
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -50,7 +52,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -64,11 +67,12 @@ machine push_many(
 ) -> |sf|::LoadedSources
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: |sf|::LoadedSources = match remaining == 0u64 {
         true -> move sources,
         false -> {
-            transition |sf|::loaded_sources_push(move sources, next_id, path, text, |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
+            match |sf|::loaded_sources_push(move sources, next_id, path, text, |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
                 |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
                     |sf|::loaded_sources_release(move failed);
                     crash Trap;
@@ -76,7 +80,8 @@ machine push_many(
                 |sf|::LoadedSourcesPushOutcome::Ok { sources as grown } -> push_many(move grown, remaining - 1u64, next_id +% 1u32, path, text)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_loaded_sources_and_origin_classification(
@@ -84,7 +89,8 @@ public machine test_loaded_sources_and_origin_classification(
 )
     satisfies SourceFilesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // SourceOrigin::is_toolchain parity
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_NONE));
     require_true(!|sf|::source_origin_is_toolchain(|sf|::SOURCE_ORIGIN_USER));
@@ -108,18 +114,18 @@ public machine test_loaded_sources_and_origin_classification(
     |sf|::loaded_sources_clear(@mutable bufs.sources);
     require_true(bufs.sources.batch.start == 0u64 && bufs.sources.batch.len == 0u64);
 
-    transition |sf|::loaded_sources_create() {
+    match |sf|::loaded_sources_create() {
         |sf|::LoadedSourcesCreateOutcome::Failed -> {
             crash Trap;
         },
         |sf|::LoadedSourcesCreateOutcome::Ok { sources as empty } -> {
-            transition |sf|::loaded_sources_push(move empty, 1u32, @first_param[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
+            match |sf|::loaded_sources_push(move empty, 1u32, @first_param[..], @t0[..], |sf|::SOURCE_ORIGIN_USER, |sf|::DEPENDENCY_SCOPE_PRODUCT) {
                 |sf|::LoadedSourcesPushOutcome::Failed { sources as failed } -> {
                     |sf|::loaded_sources_release(move failed);
                     crash Trap;
                 },
                 |sf|::LoadedSourcesPushOutcome::Ok { sources as one } -> {
-                    transition |sf|::loaded_sources_push(
+                    match |sf|::loaded_sources_push(
                             move one,
                             2u32,
                             @second_param[..],
@@ -140,7 +146,7 @@ public machine test_loaded_sources_and_origin_classification(
                             require_true(|sf|::loaded_sources_text_matches(@two, 1u64, @t1[..]));
                             require_true(!|sf|::loaded_sources_text_matches(@two, 0u64, @t1[..]));
                             let items: @[|sf|::LoadedSourceRecord] = |sf|::loaded_sources_items(@two);
-                            transition items.length == 2u64 {
+                            match items.length == 2u64 {
                                 false -> {
                                     |sf|::loaded_sources_release(move two);
                                     crash Trap;
@@ -161,14 +167,15 @@ public machine test_loaded_sources_and_origin_classification(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_wired_bundled_declarations_and_custody_entrypoints(
     _bufs: @mutable SourceFilesTestBufs
 )
     satisfies SourceFilesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. bundled-declarations: exact bundled core file recognition (positive + tampered/wrong path fail-closed).
     let core_path: [u8; 20] = "proof/foundation.omg";
     let wrong_path: [u8; 9] = "other.omg";

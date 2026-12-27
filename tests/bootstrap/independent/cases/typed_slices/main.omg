@@ -23,11 +23,18 @@ machine find_eol(
     transition cursor < source_bytes.length {
         false -> cursor,
         true ->
-            match source_bytes[cursor] == 10u8 {
+            find_eol_advance(source_bytes, cursor)
+    }
+
+    machine find_eol_advance(source_bytes: @[u8], cursor: u64) -> u64
+    requires cursor <= source_bytes.length
+    ensures result <= source_bytes.length && result >= cursor
+    terminates by source_bytes.length - cursor
+    reaches none
+        requires cursor < source_bytes.length { transition source_bytes[cursor] == 10u8 {
                 true -> cursor,
                 false -> find_eol(source_bytes, cursor + 1u64)
-            }
-    }
+            } }
 }
 
 machine push_matching_two(
@@ -45,7 +52,16 @@ machine push_matching_two(
     crashes? Abort {
     transition offset < source_bytes.length {
         false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
-        true -> {
+        true -> push_matching_two_advance(source_bytes, prefix_a, prefix_b, offset, wrote_any, move output)
+    }
+
+    machine push_matching_two_advance(source_bytes: @[u8], prefix_a: @[u8], prefix_b: @[u8], offset: u64, wrote_any: bool8, output: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires offset <= source_bytes.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires offset < source_bytes.length {
             let line_end: u64 = find_eol(source_bytes, offset);
             let next_off: u64 = match line_end < source_bytes.length {
                 true -> line_end + 1u64,
@@ -56,18 +72,37 @@ machine push_matching_two(
             transition matched {
                 false -> push_matching_two(source_bytes, prefix_a, prefix_b, next_off, wrote_any, move output),
                 true ->
-                    match wrote_any {
+                    push_matching_two_step_2(source_bytes, prefix_a, prefix_b, offset, wrote_any, move output, matched, next_off, line_end)
+            }
+
+            machine push_matching_two_step_2(source_bytes: @[u8], prefix_a: @[u8], prefix_b: @[u8], offset: u64, wrote_any: bool8, output: |buf|::ByteBuffer, matched: bool8, next_off: u64, line_end: u64) -> |buf|::BufferGrowOutcome
+    requires offset <= source_bytes.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires offset < source_bytes.length
+                requires matched { transition wrote_any {
                         true ->
-                            match |buf|::buffer_push_byte(move output, 10u8) {
+                            push_matching_two_step_3(source_bytes, prefix_a, prefix_b, offset, wrote_any, move output, matched, next_off, line_end),
+                        false -> append_and_next(source_bytes, prefix_a, prefix_b, offset, line_end, next_off, move output)
+                    }
+
+                machine push_matching_two_step_3(source_bytes: @[u8], prefix_a: @[u8], prefix_b: @[u8], offset: u64, wrote_any: bool8, output: |buf|::ByteBuffer, matched: bool8, next_off: u64, line_end: u64) -> |buf|::BufferGrowOutcome
+    requires offset <= source_bytes.length
+    terminates?
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires offset < source_bytes.length
+                requires matched
+                    requires wrote_any { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move output, 10u8);
+                    transition selected_branch {
                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                 |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
                                     append_and_next(source_bytes, prefix_a, prefix_b, offset, line_end, next_off, move b1)
-                            },
-                        false -> append_and_next(source_bytes, prefix_a, prefix_b, offset, line_end, next_off, move output)
-                    }
-            }
+                            } } }
         }
-    }
 
     machine append_and_next(
         source_bytes: @[u8],
@@ -83,7 +118,8 @@ machine push_matching_two(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_slice(move output, @source_bytes[line_start..line_end]) {
+        let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, @source_bytes[line_start..line_end]);
+        transition selected_branch {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> push_matching_two(source_bytes, prefix_a, prefix_b, next_off, true, move b2)
         }
@@ -100,7 +136,7 @@ machine build_kernel_lookup(
     crashes? Abort {
     let sp_res: |src|::Span = |src|::declaration_span(levels_src, "public data LevelRes");
     let lp_start: |buf|::FindOutcome = |buf|::bytes_find_from(levels_src, "    machine lookup_param(", 0u64);
-    transition sp_res.ok && sp_res.start <= sp_res.end && sp_res.end <= levels_src.length {
+    let outcome: |buf|::BufferGrowOutcome = match sp_res.ok && sp_res.start <= sp_res.end && sp_res.end <= levels_src.length {
         false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
         true ->
             match lp_start {
@@ -158,7 +194,8 @@ machine build_kernel_lookup(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine add_lookup_variants(
@@ -170,13 +207,13 @@ machine add_lookup_variants(
     crashes? Trap
     crashes? Abort {
     let raw: @[u8] = |pages|::as_slice::<u8>(@lookup_buf.run);
-    transition lookup_buf.length <= raw.length {
+    let outcome: |run|::StoreAndEncoderOutcome = match lookup_buf.length <= raw.length {
         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         true -> {
             let lookup: @[u8] = @raw[0..lookup_buf.length];
-            let widened: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    match buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 0 && ((sp - 1) as u64) < buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
-            let widened_mismatch: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    match buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 1 && ((sp - 2) as u64) < buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
-            let widened_weak: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    match buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 0 && ((sp - 1) as u64) <= buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
+            let widened: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    transition buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 0 && ((sp - 1) as u64) < buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
+            let widened_mismatch: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    transition buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 1 && ((sp - 2) as u64) < buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
+            let widened_weak: @[u8] = "\nmachine pop(buf: @mutable [u32], idx: u32) -> u8 requires (idx as u64) < buf.length {\n    transition buf[idx as u64] == 42 { true -> 42, _ -> 7 }\n}\nmachine step(buf: @mutable [u32], sp: u32) -> u8 {\n    transition sp > 0 && ((sp - 1) as u64) <= buf.length {\n        true -> pop(buf, sp - 1),\n        _ -> 0\n    }\n}\nmachine main() -> u8 {\n    mutable buf: [u32; 4];\n    buf[1] = 42;\n    step(@mutable buf[..], 2)\n}\n";
             match |run|::case_store_add_single_exit(move store, move encoder, "kernel-parameter-lookup", lookup, 42i32) {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
@@ -199,7 +236,8 @@ machine add_lookup_variants(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine add_bad_index(
         lookup: @[u8],
@@ -209,7 +247,7 @@ machine add_lookup_variants(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buf|::buffer_open(16384u64) {
+        let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(16384u64) {
             |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
                 match |buf|::buffer_replace_all(lookup, "ret_arg(args, pu)", "ret_arg(args, 99)", move b_init) {
@@ -223,7 +261,8 @@ machine add_lookup_variants(
                         res
                     }
                 }
-        }
+        };
+        outcome
 
         machine finish_bad(
             bad_buf: @|buf|::ByteBuffer,
@@ -252,7 +291,7 @@ machine run_with_levels(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
     let lev_raw: @[u8] = |pages|::as_slice::<u8>(@levels_buf.run);
-    transition levels_buf.length <= lev_raw.length {
+    let outcome: i32 = match levels_buf.length <= lev_raw.length {
         false -> 1i32,
         true ->
             match |buf|::buffer_open(16384u64) {
@@ -270,7 +309,8 @@ machine run_with_levels(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_loaded(
         root: @[u8],
@@ -281,7 +321,7 @@ machine run_with_levels(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-        transition |run|::case_store_open() {
+        let outcome: i32 = match |run|::case_store_open() {
             |run|::CaseStoreOutcome::Failed -> 1i32,
             |run|::CaseStoreOutcome::Ok { store } ->
                 match |wire|::encoder_open() {
@@ -312,7 +352,8 @@ machine run_with_levels(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -345,11 +386,11 @@ public machine main()
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
         let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
-        transition root_buf.length <= root_raw.length {
+        let outcome: i32 = match root_buf.length <= root_raw.length {
             false -> 1i32,
             true -> {
                 let root: @[u8] = @root_raw[0..root_buf.length];
-                transition |buf|::buffer_open(16384u64) {
+                match |buf|::buffer_open(16384u64) {
                     |buf|::BufferOpenOutcome::Failed -> 1i32,
                     |buf|::BufferOpenOutcome::Ok { buffer as lv_init } ->
                         match blocks? |src|::read_repo_file(root, "tests/fixtures/bootstrap/kernel_terms/kernel/levels.omg", move lv_init) {
@@ -365,6 +406,7 @@ public machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

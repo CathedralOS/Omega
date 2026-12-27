@@ -31,7 +31,7 @@ public data ForwardingSubjects [copy] {
 public machine projection_subjects(
     law: ContentLaw
 ) -> ForwardingSubjects {
-    transition (law.left.is_projection && law.right.is_projection) {
+    let outcome: ForwardingSubjects = match (law.left.is_projection && law.right.is_projection) {
         false ->
             ForwardingSubjects {
                 ok: false,
@@ -45,9 +45,9 @@ public machine projection_subjects(
                 output_has_case: false
             },
         true -> {
-            transition (law.left.version == 0u64 && law.right.version == 1u64) {
+            match (law.left.version == 0u64 && law.right.version == 1u64) {
                 true -> {
-                    transition (law.left.projection == law.right.projection) {
+                    match (law.left.projection == law.right.projection) {
                         true ->
                             ForwardingSubjects {
                                 ok: true,
@@ -75,9 +75,9 @@ public machine projection_subjects(
                     }
                 },
                 false -> {
-                    transition (law.left.version == 1u64 && law.right.version == 0u64) {
+                    match (law.left.version == 1u64 && law.right.version == 0u64) {
                         true -> {
-                            transition (law.left.projection == law.right.projection) {
+                            match (law.left.projection == law.right.projection) {
                                 true ->
                                     ForwardingSubjects {
                                         ok: true,
@@ -120,7 +120,8 @@ public machine projection_subjects(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // BodyOpKind:
@@ -138,13 +139,14 @@ public data ForwardingOp [copy] {
 public machine operation_allowed_in_forwarding(
     operation: ForwardingOp
 ) -> bool8 {
-    transition (operation.kind) {
+    let outcome: bool8 = match (operation.kind) {
         0u64 -> true,
         1u64 -> {
             operation.has_structural_result && operation.all_structural_args_owned
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine all_ops_allowed_loop(
@@ -152,16 +154,18 @@ machine all_ops_allowed_loop(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition (index >= ops.length) {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match (index >= ops.length) {
         true -> true,
         false -> {
-            transition (operation_allowed_in_forwarding(ops[index])) {
+            match (operation_allowed_in_forwarding(ops[index])) {
                 true -> all_ops_allowed_loop(ops, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public data EntryClaimRow [copy] {
@@ -189,14 +193,15 @@ machine find_unique_entry_claim_loop(
     count: u64
 ) -> ClaimLookup
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition (index >= rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: ClaimLookup = match (index >= rows.length) {
         true -> ClaimLookup { count: count, claim: found_claim },
         false -> {
             let row: EntryClaimRow = rows[index];
-            transition (row.input_place == place && row.path_tag == path_tag && row.projection == projection && row.algebra == algebra && row.owned_entry_matches) {
+            match (row.input_place == place && row.path_tag == path_tag && row.projection == projection && row.algebra == algebra && row.owned_entry_matches) {
                 true -> {
-                    transition (count == 0u64) {
+                    match (count == 0u64) {
                         true -> find_unique_entry_claim_loop(rows, place, path_tag, projection, algebra, index + 1u64, row.claim, 1u64),
                         false -> ClaimLookup { count: 2u64, claim: found_claim }
                     }
@@ -204,7 +209,8 @@ machine find_unique_entry_claim_loop(
                 false -> find_unique_entry_claim_loop(rows, place, path_tag, projection, algebra, index + 1u64, found_claim, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // BlockTermKind:
@@ -233,26 +239,27 @@ machine check_blocks_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition (index >= blocks.length) {
+    blocks.length - index
+{
+    let outcome: ForwardingOutcome = match (index >= blocks.length) {
         true -> {
-            transition (saw_return) {
+            match (saw_return) {
                 true -> ForwardingOutcome { ok: true, code: 0u64, claim: expected_claim },
                 false -> ForwardingOutcome { ok: false, code: 10u64, claim: 0u64 }
             }
         },
         false -> {
             let block: ForwardingBlockTerm = blocks[index];
-            transition (block.has_invoked_cleanup) {
+            match (block.has_invoked_cleanup) {
                 true -> ForwardingOutcome { ok: false, code: 7u64, claim: 0u64 },
                 false -> {
-                    transition (block.kind) {
+                    match (block.kind) {
                         0u64 -> check_blocks_loop(blocks, expected_claim, index + 1u64, saw_return),
                         1u64 -> {
-                            transition (block.has_unique_returned_claim_at_path) {
+                            match (block.has_unique_returned_claim_at_path) {
                                 false -> ForwardingOutcome { ok: false, code: 8u64, claim: 0u64 },
                                 true -> {
-                                    transition (block.returned_single_root_claim == expected_claim) {
+                                    match (block.returned_single_root_claim == expected_claim) {
                                         true -> check_blocks_loop(blocks, expected_claim, index + 1u64, true),
                                         false -> ForwardingOutcome { ok: false, code: 9u64, claim: 0u64 }
                                     }
@@ -264,7 +271,8 @@ machine check_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_forwarding_body(
@@ -276,13 +284,13 @@ public machine check_forwarding_body(
     blocks: @[ForwardingBlockTerm]
 ) -> ForwardingOutcome {
     let sub: ForwardingSubjects = projection_subjects(law);
-    transition (sub.ok) {
+    let outcome: ForwardingOutcome = match (sub.ok) {
         false -> ForwardingOutcome { ok: false, code: sub.code, claim: 0u64 },
         true -> {
-            transition (sub.output_place == result_place && formal_is_owned) {
+            match (sub.output_place == result_place && formal_is_owned) {
                 false -> ForwardingOutcome { ok: false, code: 4u64, claim: 0u64 },
                 true -> {
-                    transition (sub.entry_has_case || sub.output_has_case) {
+                    match (sub.entry_has_case || sub.output_has_case) {
                         true -> ForwardingOutcome { ok: false, code: 5u64, claim: 0u64 },
                         false -> {
                             let lu: ClaimLookup = find_unique_entry_claim_loop(
@@ -295,10 +303,10 @@ public machine check_forwarding_body(
                                 0u64,
                                 0u64
                             );
-                            transition (lu.count == 1u64) {
+                            match (lu.count == 1u64) {
                                 false -> ForwardingOutcome { ok: false, code: 6u64, claim: 0u64 },
                                 true -> {
-                                    transition (all_ops_allowed_loop(ops, 0u64)) {
+                                    match (all_ops_allowed_loop(ops, 0u64)) {
                                         false -> ForwardingOutcome { ok: false, code: 12u64, claim: 0u64 },
                                         true -> check_blocks_loop(blocks, lu.claim, 0u64, false)
                                     }
@@ -309,7 +317,8 @@ public machine check_forwarding_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CalleeGuaranteeRow [copy] {
@@ -328,24 +337,25 @@ machine select_call_input_loop(
     found_claim: u64
 ) -> ForwardingOutcome
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition (index >= rows.length) {
+    terminates by rows.length - index
+{
+    let outcome: ForwardingOutcome = match (index >= rows.length) {
         true -> {
-            transition (has_found) {
+            match (has_found) {
                 true -> ForwardingOutcome { ok: true, code: 0u64, claim: found_claim },
                 false -> ForwardingOutcome { ok: false, code: 20u64, claim: 0u64 }
             }
         },
         false -> {
             let row: CalleeGuaranteeRow = rows[index];
-            transition (row.is_conservation) {
+            match (row.is_conservation) {
                 false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, index + 1u64, has_found, found_claim),
                 true -> {
                     let sub: ForwardingSubjects = projection_subjects(row.law);
-                    transition (sub.ok && sub.projection == wanted_projection && sub.output_place == result_place && sub.output_path_tag == wanted_path_tag) {
+                    match (sub.ok && sub.projection == wanted_projection && sub.output_place == result_place && sub.output_path_tag == wanted_path_tag) {
                         false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, index + 1u64, has_found, found_claim),
                         true -> {
-                            transition (has_found && found_claim != row.proved_claim) {
+                            match (has_found && found_claim != row.proved_claim) {
                                 true -> ForwardingOutcome { ok: false, code: 21u64, claim: 0u64 },
                                 false -> select_call_input_loop(rows, result_place, wanted_path_tag, wanted_projection, index + 1u64, true, row.proved_claim)
                             }
@@ -354,7 +364,8 @@ machine select_call_input_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_call_input(

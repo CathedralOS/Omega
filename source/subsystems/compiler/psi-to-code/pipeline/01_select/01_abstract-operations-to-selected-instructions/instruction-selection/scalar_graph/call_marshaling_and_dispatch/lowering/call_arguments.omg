@@ -104,7 +104,7 @@ public data PointerPlacementPlan [copy] {
 public machine classify_invocation_provenance(
     site_kind: u64
 ) -> u64 {
-    match site_kind == |dispatch|::SITE_OPERATION {
+    transition site_kind == |dispatch|::SITE_OPERATION {
         true -> PROVENANCE_OPERATION,
         false -> PROVENANCE_EDGE
     }
@@ -114,7 +114,7 @@ public machine plan_scalar_argument_transfer(
     request: ScalarArgumentRequest
 ) -> u64 {
     let bridge_float_to_vec128: bool8 = request.use_vector128_bank && request.is_aarch64 && request.is_register_float_placement;
-    match bridge_float_to_vec128 {
+    let outcome: u64 = match bridge_float_to_vec128 {
         true ->
             match request.has_packed_copy_128_key && request.has_float64_to_vector128_key {
                 false -> SCALAR_ARG_REJECT,
@@ -169,13 +169,14 @@ public machine plan_scalar_argument_transfer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_structural_argument_route(
     request: StructuralArgumentRequest
 ) -> u64 {
-    match request.place_matches && request.path_matches && request.access_matches {
+    let outcome: u64 = match request.place_matches && request.path_matches && request.access_matches {
         false -> STRUCTURAL_ARG_REJECT,
         true ->
             match request.is_owned_access {
@@ -197,13 +198,14 @@ public machine plan_structural_argument_route(
                         false -> STRUCTURAL_ARG_BORROWED_POINTER
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_referent_pointer_steps(
     request: ReferentPointerRequest
 ) -> ReferentPointerPlan {
-    match request.has_explicit_referent_segment && !request.has_reference {
+    let outcome: ReferentPointerPlan = match request.has_explicit_referent_segment && !request.has_reference {
         true ->
             ReferentPointerPlan {
                 valid: false,
@@ -288,14 +290,15 @@ public machine plan_referent_pointer_steps(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_pointer_argument_placement(
     has_stack_pointer_offset: bool8,
     stack_byte_offset: u64
 ) -> PointerPlacementPlan {
-    match has_stack_pointer_offset {
+    transition has_stack_pointer_offset {
         false ->
             PointerPlacementPlan {
                 placement_kind: POINTER_PLACE_REGISTER_COPY,
@@ -318,15 +321,17 @@ machine order_is_identity_loop(
     order_index: u64
 ) -> bool8
     requires order_index <= order.length
-    terminates by order.length - order_index {
-    match order_index >= order.length {
+    terminates by order.length - order_index
+{
+    let outcome: bool8 = match order_index >= order.length {
         true -> true,
         false ->
             match order[order_index] == order_index {
                 false -> false,
                 true -> order_is_identity_loop(order, order_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine operands_sorted_below_limit_loop(
@@ -336,8 +341,9 @@ machine operands_sorted_below_limit_loop(
     order_length: u64
 ) -> bool8
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index {
-    match operand_index >= operands.length {
+    terminates by operands.length - operand_index
+{
+    let outcome: bool8 = match operand_index >= operands.length {
         true -> true,
         false -> {
             let current_argument_index: u64 = operands[operand_index].arg_index;
@@ -346,7 +352,8 @@ machine operands_sorted_below_limit_loop(
                 true -> operands_sorted_below_limit_loop(operands, operand_index + 1u64, current_argument_index, order_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_operand_registers_loop(
@@ -355,14 +362,15 @@ machine copy_operand_registers_loop(
     out_registers: @mutable [u64]
 )
     requires operand_index <= operands.length && operands.length <= out_registers.length
-    terminates by operands.length - operand_index {
+    terminates by operands.length - operand_index
+{
     match operand_index >= operands.length {
         true -> {},
         false -> {
             out_registers[operand_index] = operands[operand_index].vreg;
             copy_operand_registers_loop(operands, operand_index + 1u64, out_registers)
         }
-    }
+    };
 }
 
 public machine register_ordered_operands_fast(
@@ -370,7 +378,7 @@ public machine register_ordered_operands_fast(
     operands: @[|dispatch|::ArgRegPair],
     out_registers: @mutable [u64]
 ) -> |dispatch|::OrderedOperandsResult {
-    match operands.length == 0u64 {
+    let outcome: |dispatch|::OrderedOperandsResult = match operands.length == 0u64 {
         true -> |dispatch|::OrderedOperandsResult { ok: true, count: 0u64 },
         false ->
             match operands.length <= out_registers.length && order_is_identity_loop(order, 0u64) && operands_sorted_below_limit_loop(
@@ -385,5 +393,6 @@ public machine register_ordered_operands_fast(
                 },
                 false -> |dispatch|::register_ordered_operands(order, operands, out_registers)
             }
-    }
+    };
+    outcome
 }

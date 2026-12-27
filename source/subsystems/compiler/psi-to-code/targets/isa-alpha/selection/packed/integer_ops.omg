@@ -58,8 +58,9 @@ machine load_words_loop(
     index: u64
 )
     requires index <= count && count <= 8u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let dst_reg: u8 = (128u64 + index) as u8;
@@ -70,7 +71,7 @@ machine load_words_loop(
             };
             load_words_loop(table, out, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine store_words_loop(
@@ -80,8 +81,9 @@ machine store_words_loop(
     index: u64
 )
     requires index <= count && count <= 8u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let src_reg: u8 = (128u64 + index) as u8;
@@ -92,7 +94,7 @@ machine store_words_loop(
             };
             store_words_loop(table, out, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Alias-safe copy of `word_count` (2, 4, or 8) 64-bit words starting at
@@ -107,7 +109,7 @@ public machine emit_packed_copy_words(
     src_word_offset: u64,
     word_count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         (word_count != 2u64 && word_count != 4u64 && word_count != 8u64) || src_word_offset > 6u64 -> false,
         _ -> {
@@ -125,7 +127,8 @@ public machine emit_packed_copy_words(
             store_words_loop(table, out, word_count, 0u64);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Generalized bitwise AND/OR/XOR (with optional left inversion for AND_NOT)
@@ -141,7 +144,7 @@ public machine emit_packed_bitwise_words(
     right_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(left_ptr_reg) || !|pk|::is_alloc_reg(right_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         bit_op > ALPHA_PACKED_BIT_XOR || !valid_word_count(word_count) -> false,
         _ -> {
@@ -178,7 +181,8 @@ public machine emit_packed_bitwise_words(
             |tape|::resolve(table, out, done_loop);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Generalized MSB movemask into a 4-byte LE `u32` at `dst_ptr_reg`.
@@ -192,7 +196,7 @@ public machine emit_packed_movemask(
     src_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         (lane_bytes != 1u8 && lane_bytes != 2u8 && lane_bytes != 4u8 && lane_bytes != 8u8) || lane_count == 0u64 || lane_count > 32u64 -> false,
         _ -> {
@@ -226,7 +230,8 @@ public machine emit_packed_movemask(
             |pk|::emit_store_le_lane(table, out, dst_ptr_reg, 129u8, 4u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Generalized lane-wise unary op (`ABS`, `SHL`, `SHR_LOGICAL`, `SHR_ARITH`)
@@ -245,7 +250,7 @@ public machine emit_packed_lane_unary(
     let is_shift: bool8 = unary_op != ALPHA_PACKED_LUN_ABS;
     let lane_bits: u8 = lane_bytes *% 8u8;
     let signed_load: bool8 = unary_op == ALPHA_PACKED_LUN_ABS || unary_op == ALPHA_PACKED_LUN_SHR_ARITH;
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         !valid_lane_bytes(lane_bytes) || lane_count == 0u64 || unary_op > ALPHA_PACKED_LUN_SHR_ARITH -> false,
         is_shift && shift_count >= lane_bits -> false,
@@ -270,7 +275,8 @@ public machine emit_packed_lane_unary(
             |tape|::resolve(table, out, done_loop);
             true
         }
-    }
+    };
+    outcome
 
     machine emit_lane_unary_body(
         table: @mutable |tape|::Tape,
@@ -279,7 +285,7 @@ public machine emit_packed_lane_unary(
         shift_count: u8,
         lane_bytes: u8
     ) {
-        transition {
+        match {
             unary_op == ALPHA_PACKED_LUN_ABS -> {
                 |tape|::immediate(table, out, 3u8, 0u64);
                 |tape|::pair(table, out, |tape|::JLT, 131u8, 3u8);
@@ -331,7 +337,7 @@ public machine emit_packed_lane_unary(
                 |tape|::immediate(table, out, 3u8, divisor);
                 |tape|::pair(table, out, |tape|::DIV, 131u8, 3u8);
             }
-        }
+        };
     }
 }
 
@@ -347,7 +353,7 @@ public machine emit_packed_lane_reduce(
     src_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         !valid_lane_bytes(lane_bytes) || lane_count == 0u64 || reduce_op > ALPHA_PACKED_REDUCE_MAX -> false,
         _ -> {
@@ -394,7 +400,8 @@ public machine emit_packed_lane_reduce(
             |pk|::emit_store_le_lane(table, out, dst_ptr_reg, 130u8, lane_bytes);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Extended lane-wise binary ops missing from `packed.omg`:
@@ -413,7 +420,7 @@ public machine emit_packed_lane_binary_ext(
 ) -> bool8 {
     let need_u16: bool8 = ext_op == ALPHA_PACKED_LBIN_MUL_HIGH || ext_op == ALPHA_PACKED_LBIN_MUL_HIGH_ROUND_SCALE;
     let need_le4: bool8 = ext_op == ALPHA_PACKED_LBIN_ABS_DIFF || ext_op == ALPHA_PACKED_LBIN_AVG || ext_op == ALPHA_PACKED_LBIN_SUB_HALVING;
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(left_ptr_reg) || !|pk|::is_alloc_reg(right_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         !valid_lane_bytes(lane_bytes) || lane_count == 0u64 || ext_op > ALPHA_PACKED_LBIN_SUB_HALVING -> false,
         need_u16 && lane_bytes != 2u8 -> false,
@@ -443,7 +450,8 @@ public machine emit_packed_lane_binary_ext(
             |tape|::resolve(table, out, done_loop);
             true
         }
-    }
+    };
+    outcome
 
     machine emit_ext_body(
         table: @mutable |tape|::Tape,
@@ -452,7 +460,7 @@ public machine emit_packed_lane_binary_ext(
         lane_bytes: u8,
         signed: bool8
     ) {
-        transition {
+        match {
             ext_op == ALPHA_PACKED_LBIN_CMP_GE -> {
                 let need_u64_bias: bool8 = !signed && lane_bytes == 8u8;
                 |tape|::pair(table, out, |tape|::MOV, 3u8, 132u8);
@@ -561,7 +569,7 @@ public machine emit_packed_lane_binary_ext(
                 |tape|::immediate(table, out, 3u8, 2u64);
                 |tape|::pair(table, out, |tape|::DIV, 134u8, 3u8);
             }
-        }
+        };
     }
 }
 
@@ -578,7 +586,7 @@ public machine emit_packed_dot_add(
     c_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(a_ptr_reg) || !|pk|::is_alloc_reg(b_ptr_reg) || !|pk|::is_alloc_reg(c_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         groups == 0u64 -> false,
         _ -> {
@@ -619,7 +627,8 @@ public machine emit_packed_dot_add(
             |tape|::resolve(table, out, done_dot);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Binary `UdotU8x16ToU32x4` (no accumulator input; sums 4 unsigned byte products per u32 lane).
@@ -631,7 +640,7 @@ public machine emit_packed_udot_u8x16_to_u32x4(
     right_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition !|pk|::is_alloc_reg(left_ptr_reg) || !|pk|::is_alloc_reg(right_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) {
+    let outcome: bool8 = match !|pk|::is_alloc_reg(left_ptr_reg) || !|pk|::is_alloc_reg(right_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 128u8, left_ptr_reg);
@@ -669,7 +678,8 @@ public machine emit_packed_udot_u8x16_to_u32x4(
             |tape|::resolve(table, out, done_udot);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Extended ternary packed integer operations: `MulAddI16x8`, `MulSubI16x8`,
@@ -685,7 +695,7 @@ public machine emit_packed_integer_ternary_ext(
     c_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(a_ptr_reg) || !|pk|::is_alloc_reg(b_ptr_reg) || !|pk|::is_alloc_reg(c_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         op_kind == ALPHA_PACKED_TERN_EXT_MUL_ADD_I16X8 || op_kind == ALPHA_PACKED_TERN_EXT_MUL_SUB_I16X8 -> {
             let is_sub: bool8 = op_kind == ALPHA_PACKED_TERN_EXT_MUL_SUB_I16X8;
@@ -754,7 +764,8 @@ public machine emit_packed_integer_ternary_ext(
         op_kind == ALPHA_PACKED_TERN_EXT_USDOT_ADD_U8I8X64_TO_I32X16 ->
             emit_packed_dot_add(table, out, 16u64, false, true, a_ptr_reg, b_ptr_reg, c_ptr_reg, dst_ptr_reg),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Emits `RoundingShiftRightArithmeticI32x4` (rejecting `shift_count > 31`).
@@ -766,7 +777,7 @@ public machine emit_packed_rsra_i32x4(
     src_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) || shift_count > 31u8 {
+    let outcome: bool8 = match !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) || shift_count > 31u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 128u8, src_ptr_reg);
@@ -808,5 +819,6 @@ public machine emit_packed_rsra_i32x4(
             |tape|::resolve(table, out, done_rsra);
             true
         }
-    }
+    };
+    outcome
 }

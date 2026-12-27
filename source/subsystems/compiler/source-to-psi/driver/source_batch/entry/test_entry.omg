@@ -56,8 +56,9 @@ machine direct_clauses(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         first == 0 || first > roots.clauses.used as u64 || first > roots.clauses.items.length -> false,
         _ -> {
@@ -74,12 +75,13 @@ machine direct_clauses(
                     clause.facts.count == 0 && modality == |semantics|::MODALITY_MAY && (cause == |ir|::CRASH_TRAP || cause == |ir|::CRASH_ABORT),
                 _ -> false
             };
-            transition allowed {
+            match allowed {
                 true -> direct_clauses(roots, typed, fact_values, expr_types, expr_const, first + 1, count - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Direct execution admits no arguments. A checked adapter may instead
@@ -97,7 +99,7 @@ machine permitted(
     binders: u32
 ) -> bool8 {
     let at: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         symbol == 0 || at >= typed.sym_types.length || at >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, at) != 0 -> false,
         body.boundary || body.parameters.count != arity || body.native_callback_parameters.count != 0 || body.return_type.arena_index != 0 -> false,
         body.generics.type_parameters.count != binders || body.generics.lifetime_parameters.count != 0 || body.invokes.count != 0 -> false,
@@ -112,7 +114,8 @@ machine permitted(
                 signature
             ) == |types|::TYPE_UNIT
         }
-    }
+    };
+    outcome
 }
 
 machine trait_name(
@@ -122,17 +125,18 @@ machine trait_name(
     table: @|symbols|::ResolvedSyntaxSideTable,
     node: |references|::TypeReferenceNode
 ) -> u32 {
-    transition node {
+    let outcome: u32 = match node {
         |references|::TypeReferenceNode::Named { name as target } -> {
             let part: u64 = target.path.start.arena_index as u64;
-            transition {
+            match {
                 target.qualifier.kind != |ids|::IDENT_KIND_MISSING || target.path.count != 1 || target.path.start.generation != binding.generation -> 0,
                 part == 0 || part > roots.tables.type_references.used || part > roots.tables.type_references.names.length -> 0,
                 _ -> name(source, binding, table, |references|::tref_names_get(@roots.tables.type_references, part - 1))
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 data Requirement [copy] {
@@ -183,13 +187,13 @@ machine requirement(
     let missing: Requirement = Requirement { .. };
     let handle: |syntax|::PageHandle = body.satisfies_clause;
     let clause: u64 = handle.arena_index as u64;
-    transition {
+    let outcome: Requirement = match {
         handle.generation != binding.generation || clause == 0 || clause >(roots.clauses.realization_count as u64) || clause > roots.clauses.realizations.length ->
             missing,
         _ -> {
             let edge: |machines|::SatisfiesClause = |machines|::clause_realizations_get(@roots.clauses, clause - 1);
             let reference: u64 = edge.trait_reference.arena_index as u64;
-            transition {
+            match {
                 edge.alias.kind != |ids|::IDENT_KIND_MISSING || edge.trait_reference.generation != binding.generation -> missing,
                 reference == 0 || reference > roots.tables.type_references.count || reference > roots.tables.type_references.nodes.length || reference > binding.type_syms.length ->
                     missing,
@@ -203,7 +207,7 @@ machine requirement(
                     let key: u32 = name(source, binding, table, edge.requirement);
                     let id: u32 = |symbols|::find_child_by_name_and_kind(table, owner, key, |symbols|::KIND_STATE);
                     let at: u64 = (id as u64) -| 1;
-                    transition {
+                    match {
                         key == 0 || owner <= |symbols|::ROOT_SYMBOL || owner > table.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> missing,
                         |symbols|::symbol_kind_get(table, slot) != |symbols|::KIND_TRAIT || |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::symbol_is_boundary_trait_get(table, slot) ->
                             missing,
@@ -213,7 +217,7 @@ machine requirement(
                             missing,
                         _ -> {
                             let index: u64 = |symbols|::symbol_decl_index_get(table, at) as u64;
-                            transition {
+                            match {
                                 index >= (roots.signatures.used as u64) || index >= roots.signatures.items.length -> missing,
                                 !|machines|::mach_items_get(@roots.signatures, index).bodyless -> missing,
                                 _ ->
@@ -237,7 +241,8 @@ machine requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine checked_requirement(
@@ -246,7 +251,7 @@ machine checked_requirement(
     table: @|symbols|::ResolvedSyntaxSideTable,
     member: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         edge == 0 || edge > page.realization_count || edge as u64 > page.realizations.length -> false,
         member <= |symbols|::ROOT_SYMBOL || member > table.symbol_count || member as u64 > |symbols|::MAX_SYMBOLS -> false,
         _ -> {
@@ -257,7 +262,8 @@ machine checked_requirement(
                 slot
             ) > |symbols|::ROOT_SYMBOL && |symbols|::symbol_parent_get(table, slot) == |symbols|::type_syms_get(table, reference - 1)
         }
-    }
+    };
+    outcome
 }
 
 // Publishing an ordinary application does not invoke a neighboring
@@ -275,7 +281,7 @@ public machine application_sibling(
 ) -> bool8 {
     let edge: |syntax|::PageHandle = declaration.satisfies_clause;
     let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, |symbols|::ROOT_SYMBOL, index, |symbols|::KIND_MACHINE);
-    transition {
+    let outcome: bool8 = match {
         !table.has_file_selection || entry_name == 0 || roots.tables.text.count != 1 || edge.arena_index == 0 || edge.generation != roots.tables.text.sources[0].generation ->
             false,
         symbol <= |symbols|::ROOT_SYMBOL || symbol > table.symbol_count || symbol as u64 > |symbols|::MAX_SYMBOLS -> false,
@@ -283,7 +289,7 @@ public machine application_sibling(
         _ -> {
             let spec: u32 = |preparation|::find_monomorphic_spec(@prepared.specs, symbol);
             let id: u64 = |ir|::find_machine_by_spec(program, spec) as u64;
-            transition {
+            match {
                 spec == 0 || id == 0 || id > program.machine_count as u64 || id > program.machines.length || id > program.machine_meta.length -> false,
                 |ir|::machines_at(program, id - 1).sym_id != symbol || !checked_requirement(@roots.clauses, edge.arena_index, table, |ir|::machine_requirement_at(program, id - 1)) ->
                     false,
@@ -303,7 +309,8 @@ public machine application_sibling(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine discover(
@@ -345,13 +352,14 @@ machine checked_page(
     program: @|ir|::LoweredProgram,
     verdict: @|checking|::CheckedProgramVerdict
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|symbols|::is_ok(table) || !|types|::is_ok(typed) || !|preparation|::is_ok(prepared) || !|ir|::is_ok(program) || !|checking|::is_admitted(verdict) ->
             false,
         verdict.checked_machine_count != program.machine_count || !table.has_file_selection || |symbols|::module_in_build_scope_get(table, 0) -> false,
         binding.generation == 0 || roots.tables.text.count != 1 || roots.tables.text.sources[0].generation != binding.generation -> false,
         _ -> (roots.tables.text.sources[0].text_len as u64) == source.length
-    }
+    };
+    outcome
 }
 
 machine discover_page(
@@ -368,11 +376,12 @@ machine discover_page(
     verdict: @|checking|::CheckedProgramVerdict,
     output: @mutable [Entry]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !checked_page(source, roots, binding, table, typed, prepared, program, verdict) -> false,
         roots.count > output.length || roots.count > roots.items.length || roots.count > binding.root_syms.length -> false,
         _ -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, 0)
-    }
+    };
+    outcome
 }
 
 machine walk(
@@ -390,8 +399,9 @@ machine walk(
     index: u64
 ) -> bool8
     requires index <= roots.count && roots.count <= roots.items.length && roots.count <= binding.root_syms.length && roots.count <= output.length
-    terminates by roots.count - index {
-    transition index == roots.count {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match index == roots.count {
         true -> true,
         false -> {
             output[index] = Entry { .. };
@@ -460,12 +470,13 @@ machine walk(
                 |parser|::Root::Package { .. } -> true,
                 |parser|::Root::Use { .. } -> true
             };
-            transition accepted {
+            match accepted {
                 false -> false,
                 true -> walk(source, roots, binding, table, typed, prepared, fact_values, expr_types, expr_const, program, output, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Discovery uses one checked product. Its roots, lowered bodies and verdict
@@ -491,16 +502,16 @@ machine registered_body(
     let typed: @|types|::TypedSyntaxSideTable = @product.typed;
     let index: u64 = |adapter_requests|::root(roots, binding, table, symbol);
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         index >= roots.count || index >= roots.items.length || slot >= |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_parent_get(table, slot) != binding.module_scope || |symbols|::machine_attached_data_get(table, slot) != 0 || |symbols|::machine_name_spans_get(table, slot).source_id != binding.source_id ->
             false,
         _ -> {
-            transition |parser|::root_items_get(roots, index) {
+            match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Machine { declaration } -> {
                     let path: |syntax|::PageHandleSpan = declaration.path;
                     let part: u64 = path.start.arena_index as u64;
-                    transition {
+                    match {
                         declaration.bodyless || path.count != 1 || path.start.generation != binding.generation -> false,
                         part == 0 || part >(roots.used as u64) || part > roots.members.length || name(source, binding, table, |parser|::root_members_get(roots, part - 1)) != |symbols|::symbol_name_get(table, slot) ->
                             false,
@@ -538,7 +549,8 @@ machine registered_body(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lowered_id(
@@ -548,11 +560,12 @@ machine lowered_id(
 ) -> u32 {
     let id: u32 = |ir|::find_machine_by_spec(program, spec);
     let slot: u64 = (id as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         spec == 0 || id == 0 || id > program.machine_count || slot >= program.machines.length -> 0,
         |ir|::machines_at(program, slot).sym_id != symbol || |ir|::machines_at(program, slot).spec_id != spec -> 0,
         _ -> id
-    }
+    };
+    outcome
 }
 
 // Neither a declaration ordinal nor a source generation is unique
@@ -565,7 +578,7 @@ machine imported_page(
 ) -> bool8 {
     let scope: u32 = binding.module_scope;
     let slot: u64 = (scope as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         binding.source_id == 0 || binding.declarations_only || binding.headers_only || binding.member_owner != 0 || page.headers_only || page.member_owner != 0 ->
             false,
         page.source_id != binding.source_id || facts.source_id != binding.source_id || page.generation != binding.generation || facts.generation != binding.generation ->
@@ -577,7 +590,8 @@ machine imported_page(
                 table,
                 slot
             ) == |symbols|::SYMBOL_NONE && !|symbols|::module_in_build_scope_get(table, slot) && |symbols|::module_filename_get(table, slot) != 0
-    }
+    };
+    outcome
 }
 
 // Stage 04 authorized this exact static argument. A template symbol alone
@@ -598,7 +612,7 @@ machine page_adapter_id(
 ) -> u32 {
     let program: @|ir|::LoweredProgram = @product.lowered;
     let slot: u64 = (machine_id as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         machine_id == 0 || machine_symbol == adapter_symbol || required_symbol == 0 -> 0,
         !checked_page(source, roots, binding, @product.resolved, @product.typed, @product.prepared, program, @product.verdict) -> 0,
         roots.count > roots.items.length || roots.count > binding.root_syms.length -> 0,
@@ -607,7 +621,8 @@ machine page_adapter_id(
         !registered_body(source, roots, binding, product, facts, expr_types, values, machine_symbol, required_symbol) -> 0,
         !registered_body(source, roots, binding, product, facts, expr_types, values, adapter_symbol, 0) -> 0,
         _ -> lowered_id(program, |adapter_requests|::specialization(@product.prepared, adapter_symbol, machine_symbol), adapter_symbol)
-    }
+    };
+    outcome
 }
 
 public machine adapter_id(
@@ -619,7 +634,7 @@ public machine adapter_id(
     required_symbol: u32,
     adapter_symbol: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         binding.module_scope != |symbols|::ROOT_SYMBOL || binding.headers_only || binding.declarations_only || binding.member_owner != 0 -> 0,
         _ ->
             page_adapter_id(
@@ -635,7 +650,8 @@ public machine adapter_id(
                 required_symbol,
                 adapter_symbol
             )
-    }
+    };
+    outcome
 }
 
 public machine imported_adapter_id(
@@ -650,7 +666,7 @@ public machine imported_adapter_id(
     required_symbol: u32,
     adapter_symbol: u32
 ) -> u32 {
-    transition imported_page(binding, page, facts, @product.resolved) {
+    let outcome: u32 = match imported_page(binding, page, facts, @product.resolved) {
         false -> 0,
         true ->
             page_adapter_id(
@@ -666,7 +682,8 @@ public machine imported_adapter_id(
                 required_symbol,
                 adapter_symbol
             )
-    }
+    };
+    outcome
 }
 
 public data Discovery [copy] {
@@ -680,10 +697,21 @@ public machine discover_product(
     product: @CheckedProduct,
     entries: @mutable [Entry]
 ) -> Discovery {
-    transition discover(source, @product.parsed.roots, page, @product.resolved, @product.typed, @product.prepared, @product.lowered, @product.verdict, entries) {
+    let outcome: Discovery = match discover(
+            source,
+            @product.parsed.roots,
+            page,
+            @product.resolved,
+            @product.typed,
+            @product.prepared,
+            @product.lowered,
+            @product.verdict,
+            entries
+        ) {
         false -> Discovery::Refused,
         true -> Discovery::Discovered { count: product.parsed.roots.count }
-    }
+    };
+    outcome
 }
 
 // A registered file in the same Product has its own source bindings and
@@ -697,10 +725,10 @@ public machine discover_imported(
     product: @CheckedProduct,
     entries: @mutable [Entry]
 ) -> Discovery {
-    transition {
+    let outcome: Discovery = match {
         !imported_page(binding, page, facts, @product.resolved) -> Discovery::Refused,
         _ -> {
-            transition discover_page(
+            match discover_page(
                     source,
                     roots,
                     binding,
@@ -718,7 +746,8 @@ public machine discover_imported(
                 false -> Discovery::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_product_published_symbol(
@@ -737,14 +766,15 @@ public machine checked_product_remove_requirement(
     machine_id: u64
 ) -> bool8 {
     let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
-    transition machine_id > 0 && machine_id <= rows.length {
+    let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {
             let present: bool8 = rows[machine_id - 1].machine_requirement != 0;
             rows[machine_id - 1].machine_requirement = 0;
             present
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_product_leave_precondition(
@@ -752,13 +782,14 @@ public machine checked_product_leave_precondition(
     machine_id: u64
 ) -> bool8 {
     let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
-    transition machine_id > 0 && machine_id <= rows.length {
+    let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {
             rows[machine_id - 1].residual_requires = true;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_product_leave_postcondition(
@@ -766,11 +797,12 @@ public machine checked_product_leave_postcondition(
     machine_id: u64
 ) -> bool8 {
     let rows: @mutable [|ir|::MachineContractRow] = |ir|::machine_meta_mut_slice(@mutable product.lowered);
-    transition machine_id > 0 && machine_id <= rows.length {
+    let outcome: bool8 = match machine_id > 0 && machine_id <= rows.length {
         false -> false,
         true -> {
             rows[machine_id - 1].residual_ensures = true;
             true
         }
-    }
+    };
+    outcome
 }

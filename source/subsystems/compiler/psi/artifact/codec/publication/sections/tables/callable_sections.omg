@@ -27,7 +27,7 @@ machine proof_callable(
     ordinal: u64
 ) -> ProofCallable {
     let at: u64 = ordinal -| input.machine_count;
-    transition {
+    let outcome: ProofCallable = match {
         ordinal < input.machine_count && ordinal < |canon|::CANONICAL_MAX_MACHINES -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[ordinal];
             let flow: |scalar|::ControlFlow = |machine_graph|::classify_machine_cfg(input, spec);
@@ -44,7 +44,7 @@ machine proof_callable(
         at >= scratch.checked_boundary_count || at >= scratch.checked_boundaries.length -> ProofCallable { .. },
         _ -> {
             let slot: u64 = scratch.checked_boundaries[at];
-            transition slot < input.boundary_machine_count && slot < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+            match slot < input.boundary_machine_count && slot < |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
                 false -> ProofCallable { .. },
                 true -> {
                     let boundary: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
@@ -59,7 +59,8 @@ machine proof_callable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_boundary_decls(
@@ -70,13 +71,14 @@ machine write_boundary_decls(
     index: u64,
     remaining: u64
 ) -> |codec_bytes|::WriteResult
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: |codec_bytes|::WriteResult = match {
         remaining == 0 -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         index >= scratch.checked_boundaries.length -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
         _ -> {
             let slot: u64 = scratch.checked_boundaries[index];
-            transition {
+            match {
                 slot >= input.boundary_machine_count || slot >= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES ->
                     |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
@@ -84,7 +86,7 @@ machine write_boundary_decls(
                     let first: u64 = spec.first_param_order;
                     let count: u64 = spec.param_order_count;
                     let tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, offset, 2);
-                    transition {
+                    match {
                         !tag.ok || first > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER || count > |canon|::CANONICAL_MAX_BOUNDARY_PARAM_ORDER - first ->
                             |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         _ -> {
@@ -94,7 +96,7 @@ machine write_boundary_decls(
                                 @scratch.boundary_sources[slot].source,
                                 @scratch.boundary_parameter_types[first..first + count]
                             );
-                            transition body.status == |machine_decl|::CALLABLE_OK {
+                            match body.status == |machine_decl|::CALLABLE_OK {
                                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                                 true -> write_boundary_decls(input, scratch, semantic_out, body.next_offset, index +| 1, remaining - 1)
                             }
@@ -103,7 +105,8 @@ machine write_boundary_decls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_checked_decls(
@@ -114,8 +117,9 @@ machine write_checked_decls(
     machine_index: u64
 ) -> |codec_bytes|::WriteResult
     requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    terminates by input.machine_count - machine_index {
-    transition machine_index == input.machine_count {
+    terminates by input.machine_count - machine_index
+{
+    let outcome: |codec_bytes|::WriteResult = match machine_index == input.machine_count {
         true -> {
             let remaining: u64 = scratch.checked_boundary_count;
             write_boundary_decls(input, scratch, semantic_out, offset, 0, remaining)
@@ -123,7 +127,7 @@ machine write_checked_decls(
         _ -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
             let w_tag: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(semantic_out, offset, 2u8);
-            transition !w_tag.ok || spec.name_start > |canon|::CANONICAL_MAX_NAMES || spec.name_len > |canon|::CANONICAL_MAX_NAMES - spec.name_start
+            match !w_tag.ok || spec.name_start > |canon|::CANONICAL_MAX_NAMES || spec.name_len > |canon|::CANONICAL_MAX_NAMES - spec.name_start
                     || spec.first_param > |canon|::CANONICAL_MAX_PARAMS || spec.param_count > |canon|::CANONICAL_MAX_PARAMS - spec.first_param {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
@@ -183,14 +187,15 @@ machine write_checked_decls(
                         }
                     };
                     scratch.decl_end[machine_index] = enc.next_offset;
-                    transition enc.status == |machine_decl|::CALLABLE_OK {
+                    match enc.status == |machine_decl|::CALLABLE_OK {
                         true -> write_checked_decls(input, scratch, semantic_out, enc.next_offset, machine_index + 1u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fill_decl_mixed_param_types(
         input: @|canon|::CanonicalPublishInput,
@@ -209,12 +214,13 @@ machine write_checked_decls(
         requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
         requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
         requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by order_count - order_off {
-        transition order_off == order_count {
+        terminates by order_count - order_off
+    {
+        let outcome: bool8 = match order_off == order_count {
             true -> scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64),
             _ -> {
                 let kind: u8 = input.machine_param_order[order_first + order_off];
-                transition {
+                match {
                     kind == |contract|::PARAM_KIND_SCALAR && scalar_off < spec.param_count -> {
                         out_types[order_off] = scratch.param_type_idx[spec.first_param + scalar_off];
                         fill_decl_mixed_param_types(input, scratch, spec, order_first, order_count, order_off + 1u64, scalar_off + 1u64, struct_off, out_types)
@@ -222,13 +228,13 @@ machine write_checked_decls(
                     kind == |contract|::PARAM_KIND_STRUCTURAL -> {
                         let sp_first: u64 = spec.first_structural_param as u64;
                         let sp_cnt: u64 = spec.structural_param_count as u64;
-                        transition struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
+                        match struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
                                 && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
                             false -> false,
                             true -> {
                                 let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
                                 let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, sp.structural_type, 0u64);
-                                transition tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                                match tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
                                     false -> false,
                                     true -> {
                                         out_types[order_off] = scratch.structural_type_id_idx[tslot];
@@ -251,7 +257,8 @@ machine write_checked_decls(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -264,21 +271,22 @@ machine write_service_string_items(
     remaining: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= ids.length, remaining <= ids.length - index
-    terminates by remaining {
-    transition remaining == 0u64 || index >= ids.length {
+    terminates by remaining
+{
+    let outcome: |codec_bytes|::WriteResult = match remaining == 0u64 || index >= ids.length {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         false -> {
             let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, ids[index]);
-            transition slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+            match slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
                 false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 true -> {
                     let text: @[u8] = @scratch.identity_text[slot.start..slot.end];
                     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u32(semantic_out, offset, text.length as u32);
-                    transition w0.ok {
+                    match w0.ok {
                         false -> w0,
                         true -> {
                             let w1: |codec_bytes|::WriteResult = |codec_bytes|::write_bytes(semantic_out, w0.next_pos, text);
-                            transition w1.ok {
+                            match w1.ok {
                                 true -> write_service_string_items(scratch, semantic_out, w1.next_pos, ids, index + 1u64, remaining - 1u64),
                                 false -> w1
                             }
@@ -287,7 +295,8 @@ machine write_service_string_items(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_machine_service_strings(
@@ -297,7 +306,7 @@ machine write_machine_service_strings(
     offset: u64,
     spec: |canon|::PublishedMachineSpec
 ) -> |codec_bytes|::WriteResult {
-    match spec.service_reach_count == 0u64 {
+    let outcome: |codec_bytes|::WriteResult = match spec.service_reach_count == 0u64 {
         true -> |codec_bytes|::write_u32(semantic_out, offset, 0u32),
         false -> {
             mutable sorted_svcs: [u32; |canon|::CANONICAL_MAX_SERVICES];
@@ -319,7 +328,8 @@ machine write_machine_service_strings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_callable_headers(
@@ -331,13 +341,14 @@ machine write_callable_headers(
     ordinal: u64
 ) -> |codec_bytes|::WriteResult
     requires ordinal <= total, total <= 4294967295
-    terminates by total - ordinal {
-    transition ordinal == total {
+    terminates by total - ordinal
+{
+    let outcome: |codec_bytes|::WriteResult = match ordinal == total {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let row: ProofCallable = proof_callable(input, scratch, ordinal);
             let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, row.identity);
-            transition slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT {
+            match slot.start >= slot.end || slot.end > |canon|::CANONICAL_MAX_ID_TEXT {
                 true -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                 _ -> {
                     let name: @[u8] = @scratch.identity_text[slot.start..slot.end];
@@ -440,14 +451,15 @@ machine write_callable_headers(
                         true -> |codec_bytes|::write_bytes(semantic_out, w9b.next_pos, @eval_tail[..]),
                         _ -> w9b
                     };
-                    transition w10.ok {
+                    match w10.ok {
                         true -> write_callable_headers(input, scratch, semantic_out, w10.next_pos, total, ordinal + 1u64),
                         _ -> w10
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_associations(
@@ -459,8 +471,9 @@ machine write_associations(
     ordinal: u64
 ) -> |codec_bytes|::WriteResult
     requires ordinal <= total, total <= 4294967295
-    terminates by total - ordinal {
-    transition ordinal == total {
+    terminates by total - ordinal
+{
+    let outcome: |codec_bytes|::WriteResult = match ordinal == total {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let at: u64 = ordinal -| input.machine_count;
@@ -488,10 +501,11 @@ machine write_associations(
                 true -> |codec_bytes|::write_u64(out, w1.next_pos, target),
                 _ -> w1
             };
-            transition w2.ok {
+            match w2.ok {
                 true -> write_associations(input, boundaries, out, w2.next_pos, total, ordinal + 1u64),
                 _ -> w2
             }
         }
-    }
+    };
+    outcome
 }

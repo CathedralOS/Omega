@@ -88,7 +88,7 @@ machine p_miss(
 public machine punctuation_matching_prefix(
     source: @[u8]
 ) -> PunctuationMatch {
-    match source.length == 0u64 {
+    let outcome: PunctuationMatch = match source.length == 0u64 {
         true -> p_miss(),
         _ -> {
             let b0: u8 = source[0u64];
@@ -255,7 +255,8 @@ public machine punctuation_matching_prefix(
                 _ -> p_miss()
             }
         }
-    }
+    };
+    outcome
 }
 
 // Indexed by the compact offsets above, in the same order as punctuation.rs.

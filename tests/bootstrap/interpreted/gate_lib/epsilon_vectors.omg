@@ -44,7 +44,7 @@ public machine observation_list_open(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(65536u64) {
+    let outcome: ObservationListOpenOutcome = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListOpenOutcome::Failed,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as data_buffer } ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -60,7 +60,8 @@ public machine observation_list_open(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine observation_list_close(
@@ -89,7 +90,7 @@ public machine observation_list_meta(
     let offset: u64 = index *| OBSERVATION_RECORD_BYTES;
     let valid_index: bool8 = list.index_buffer.length <= raw.length && raw.length >= OBSERVATION_RECORD_BYTES && list.index_buffer.length >= OBSERVATION_RECORD_BYTES
         && offset <= list.index_buffer.length - OBSERVATION_RECORD_BYTES && offset <= raw.length - OBSERVATION_RECORD_BYTES && offset <= 0x7FFFFFFFFFFFFFFFu64;
-    transition valid_index {
+    let outcome: ObservationMeta = match valid_index {
         false ->
             ObservationMeta {
                 ok: false,
@@ -112,7 +113,8 @@ public machine observation_list_meta(
                 expected_len: |byte_buffer|::read_u64_le(raw, offset + 40u64),
                 expected_status: |byte_buffer|::read_u64_le(raw, offset + 48u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine observation_list_push(
@@ -126,7 +128,7 @@ public machine observation_list_push(
     crashes? Trap
     crashes? Abort {
     let label_start: u64 = list.data_buffer.length;
-    transition |byte_buffer|::buffer_push_slice(move list.data_buffer, label) {
+    let outcome: ObservationListStepOutcome = match |byte_buffer|::buffer_push_slice(move list.data_buffer, label) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_data } ->
             ObservationListStepOutcome::Failed {
                 list: ObservationList {
@@ -136,7 +138,7 @@ public machine observation_list_push(
             },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_label } -> {
             let request_start: u64 = after_label.length;
-            transition |byte_buffer|::buffer_push_slice(move after_label, request_bytes) {
+            match |byte_buffer|::buffer_push_slice(move after_label, request_bytes) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_data } ->
                     ObservationListStepOutcome::Failed {
                         list: ObservationList {
@@ -146,7 +148,7 @@ public machine observation_list_push(
                     },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_request } -> {
                     let expected_start: u64 = after_request.length;
-                    transition |byte_buffer|::buffer_push_slice(move after_request, expected_bytes) {
+                    match |byte_buffer|::buffer_push_slice(move after_request, expected_bytes) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_data } ->
                             ObservationListStepOutcome::Failed {
                                 list: ObservationList {
@@ -166,7 +168,7 @@ public machine observation_list_push(
                                 expected_status
                             ];
                             store_row_words(@mutable row[..], words, 0u64);
-                            transition |byte_buffer|::buffer_push_slice(move list.index_buffer, @row[..]) {
+                            match |byte_buffer|::buffer_push_slice(move list.index_buffer, @row[..]) {
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_index } ->
                                     ObservationListStepOutcome::Failed {
                                         list: ObservationList {
@@ -187,7 +189,8 @@ public machine observation_list_push(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine store_row_words(
         row: @mutable [u8],
@@ -199,7 +202,14 @@ public machine observation_list_push(
         reaches none {
         transition index < 7u64 {
             false -> {},
-            true -> {
+            true -> store_row_words_advance(row, words, index)
+        }
+
+        machine store_row_words_advance(row: @mutable [u8], words: [u64; 7], index: u64)
+        requires row.length == 56u64 && index <= 7u64
+        terminates by 7u64 - index
+        reaches none
+            requires index < 7u64 {
                 let offset: u64 = index * 8u64;
                 let value: u64 = words[index];
                 row[offset] = (value & 255u64) as u8;
@@ -212,7 +222,6 @@ public machine observation_list_push(
                 row[offset + 7u64] = ((value >> 56u64) & 255u64) as u8;
                 store_row_words(row, words, index + 1u64)
             }
-        }
     }
 }
 
@@ -227,7 +236,7 @@ public machine push_epsilon_console(
     let part1: @[u8] = "boundary trait Console {\n  machine exit_process(return_code: i32) -> never;\n  machine write_byte(value: i32);\n  machine read_byte() -> i32;\n  machine write_line(text: ";
     let part2: @[u8] = ");\n}\ndata Main { console: Console; }\nmachine Main::main(";
     let part3: @[u8] = ") {\n";
-    transition |byte_buffer|::buffer_push_slice(move buffer, part1) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move buffer, part1) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_part1 } ->
             match |byte_buffer|::buffer_push_slice(move after_part1, view) {
@@ -244,7 +253,8 @@ public machine push_epsilon_console(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_request_and_record(
@@ -260,7 +270,7 @@ public machine push_request_and_record(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let selected_outcome: ObservationListStepOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListStepOutcome::Failed { list: move list },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as request_init } ->
             match |wire_frames|::push_eereq_with_digest(move request_init, closure_digest, source_bytes, stdin_bytes) {
@@ -270,7 +280,7 @@ public machine push_request_and_record(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as request_buffer } -> {
                     let req_raw: @[u8] = |pages|::as_slice::<u8>(@request_buffer.run);
-                    transition request_buffer.length <= req_raw.length {
+                    match request_buffer.length <= req_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move request_buffer);
                             ObservationListStepOutcome::Failed { list: move list }
@@ -289,7 +299,8 @@ public machine push_request_and_record(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine push_rejection_u8(
@@ -304,7 +315,7 @@ public machine push_rejection_u8(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition coordinate > 0xFFFFFFFFu64 {
+    let outcome: ObservationListStepOutcome = match coordinate > 0xFFFFFFFFu64 {
         true -> ObservationListStepOutcome::Failed { list: move list },
         false -> {
             let coord_u32: u32 = coordinate as u32;
@@ -318,7 +329,8 @@ public machine push_rejection_u8(
             ];
             push_request_and_record(move list, label, closure_digest, source_bytes, "", 0u64, @rejection[..])
         }
-    }
+    };
+    outcome
 }
 
 public machine read_epsilon_fixture(
@@ -331,7 +343,7 @@ public machine read_epsilon_fixture(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(repo_root.length +| 64u64) {
+    let outcome: |source_lib|::ReadFileOutcome = match |byte_buffer|::buffer_open(repo_root.length +| 64u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> blocks? fail_read_blocking(move output),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as base_init } ->
             match |source_lib|::join_path(repo_root, "tests/bootstrap/conformance/epsilon", move base_init) {
@@ -341,7 +353,7 @@ public machine read_epsilon_fixture(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as base_path } -> {
                     let base_raw: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
-                    transition base_path.length <= base_raw.length {
+                    match base_path.length <= base_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move base_path);
                             blocks? fail_read_blocking(move output)
@@ -362,7 +374,7 @@ public machine read_epsilon_fixture(
                                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                                             |byte_buffer|::buffer_close(move base_path);
                                             let full_raw: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                                            transition full_path.length <= full_raw.length {
+                                            match full_path.length <= full_raw.length {
                                                 false -> {
                                                     |byte_buffer|::buffer_close(move full_path);
                                                     blocks? fail_read_blocking(move output)
@@ -382,7 +394,8 @@ public machine read_epsilon_fixture(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine fail_read_blocking(
         buffer: |byte_buffer|::ByteBuffer
@@ -400,13 +413,14 @@ public machine closure_digest_bytes(
     reaches none {
     mutable state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable state, closure_bytes);
-    transition state.bad {
+    let outcome: bool8 = match state.bad {
         true -> false,
         false -> {
             |byte_buffer|::copy_bytes(@mutable out_digest[..], 0u64, @state.out32[..]);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine append_program_cases(
@@ -419,7 +433,7 @@ machine append_program_cases(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let selected_outcome: ObservationListStepOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListStepOutcome::Failed { list: move list },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as console_init } ->
             match push_epsilon_console(move console_init, view, receiver) {
@@ -429,7 +443,7 @@ machine append_program_cases(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as console_buffer } -> {
                     let console_raw: @[u8] = |pages|::as_slice::<u8>(@console_buffer.run);
-                    transition console_buffer.length <= console_raw.length {
+                    match console_buffer.length <= console_raw.length {
                         false -> {
                             |byte_buffer|::buffer_close(move console_buffer);
                             ObservationListStepOutcome::Failed { list: move list }
@@ -442,7 +456,8 @@ machine append_program_cases(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine add_with_suffix(
         list: ObservationList,
@@ -457,7 +472,7 @@ machine append_program_cases(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: ObservationListStepOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListStepOutcome::Failed { list: move list },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as source_init } ->
                 match |byte_buffer|::buffer_push_two(move source_init, console_prefix, suffix) {
@@ -467,7 +482,7 @@ machine append_program_cases(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as source_buffer } -> {
                         let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
-                        transition source_buffer.length <= raw.length {
+                        match source_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move source_buffer);
                                 ObservationListStepOutcome::Failed { list: move list }
@@ -488,7 +503,8 @@ machine append_program_cases(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine add_five(
@@ -500,7 +516,7 @@ machine append_program_cases(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_request_and_record(move list, "empty source", closure_digest, "", "", 0u64, "\x02\x08\x00\x00\x00\x00") {
+        let outcome: ObservationListStepOutcome = match push_request_and_record(move list, "empty source", closure_digest, "", "", 0u64, "\x02\x08\x00\x00\x00\x00") {
             ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
             ObservationListStepOutcome::Ok { list as after_empty } ->
                 match add_with_suffix(
@@ -546,7 +562,7 @@ machine append_program_cases(
                                                     },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as mal_buffer } -> {
                                                         let mal_raw: @[u8] = |pages|::as_slice::<u8>(@mal_buffer.run);
-                                                        transition mal_buffer.length <= mal_raw.length {
+                                                        match mal_buffer.length <= mal_raw.length {
                                                             false -> {
                                                                 |byte_buffer|::buffer_close(move mal_buffer);
                                                                 ObservationListStepOutcome::Failed { list: move after_trap }
@@ -569,7 +585,8 @@ machine append_program_cases(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -581,10 +598,11 @@ public machine append_epsilon_observations(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition closure_digest_bytes(closure_bytes, @mutable digest) {
+    let outcome: ObservationListStepOutcome = match closure_digest_bytes(closure_bytes, @mutable digest) {
         false -> ObservationListStepOutcome::Failed { list: move list },
         true -> append_program_cases(move list, @digest[..], "@[u8]", "@mutable self")
-    }
+    };
+    outcome
 }
 
 public machine append_epsilon_historical_at_observations(
@@ -595,10 +613,11 @@ public machine append_epsilon_historical_at_observations(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition closure_digest_bytes(closure_bytes, @mutable digest) {
+    let outcome: ObservationListStepOutcome = match closure_digest_bytes(closure_bytes, @mutable digest) {
         false -> ObservationListStepOutcome::Failed { list: move list },
         true -> append_program_cases(move list, @digest[..], "@[u8]", "@mut self")
-    }
+    };
+    outcome
 }
 
 public machine append_epsilon_envelope_observations(
@@ -609,7 +628,7 @@ public machine append_epsilon_envelope_observations(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition closure_digest_bytes(closure_bytes, @mutable digest) {
+    let outcome: ObservationListStepOutcome = match closure_digest_bytes(closure_bytes, @mutable digest) {
         false -> ObservationListStepOutcome::Failed { list: move list },
         true ->
             match |byte_buffer|::buffer_open(256u64) {
@@ -622,7 +641,7 @@ public machine append_epsilon_envelope_observations(
                         },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as header_buffer } -> {
                             let header_raw: @[u8] = |pages|::as_slice::<u8>(@header_buffer.run);
-                            transition header_buffer.length == 52u64 && header_buffer.length <= header_raw.length {
+                            match header_buffer.length == 52u64 && header_buffer.length <= header_raw.length {
                                 false -> {
                                     |byte_buffer|::buffer_close(move header_buffer);
                                     ObservationListStepOutcome::Failed { list: move list }
@@ -636,7 +655,8 @@ public machine append_epsilon_envelope_observations(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_refusal_case(
         list: ObservationList,
@@ -650,7 +670,7 @@ public machine append_epsilon_envelope_observations(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(64u64) {
+        let outcome: ObservationListStepOutcome = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListStepOutcome::Failed { list: move list },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as frame_init } ->
                 match |wire_frames|::push_eeout_failure(move frame_init, 1u8, 1u8, code, coordinate, limit, requested) {
@@ -660,7 +680,7 @@ public machine append_epsilon_envelope_observations(
                     },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as frame_buffer } -> {
                         let raw: @[u8] = |pages|::as_slice::<u8>(@frame_buffer.run);
-                        transition frame_buffer.length <= raw.length {
+                        match frame_buffer.length <= raw.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move frame_buffer);
                                 ObservationListStepOutcome::Failed { list: move list }
@@ -679,7 +699,8 @@ public machine append_epsilon_envelope_observations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine identity_loop(
@@ -694,19 +715,28 @@ public machine append_epsilon_envelope_observations(
         crashes? Abort {
         transition offset < 8u64 {
             false -> ObservationListStepOutcome::Ok { list: move list },
-            true -> {
+            true -> identity_loop_advance(move list, header, offset)
+        }
+
+        machine identity_loop_advance(list: ObservationList, header: @[u8], offset: u64) -> ObservationListStepOutcome
+        requires header.length == 52u64 && offset <= 8u64
+        terminates by 8u64 - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < 8u64 {
                 mutable mutated: [u8; 52];
                 |byte_buffer|::copy_bytes(@mutable mutated[..], 0u64, header);
                 mutated[offset] = mutated[offset] ^ 255u8;
                 mutable label_full: [u8; 25];
                 |byte_buffer|::copy_bytes(@mutable label_full[..], 0u64, "incorrect identity byte ");
                 label_full[24] = (48u64 + offset) as u8;
-                match push_refusal_case(move list, @label_full[..], @mutated[..], 2u32, offset, 0u64, 0u64) {
+                let selected_branch: ObservationListStepOutcome = push_refusal_case(move list, @label_full[..], @mutated[..], 2u32, offset, 0u64, 0u64);
+                transition selected_branch {
                     ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
                     ObservationListStepOutcome::Ok { list as next_list } -> identity_loop(move next_list, header, offset + 1u64)
                 }
             }
-        }
     }
 
     machine digest_loop(
@@ -721,33 +751,115 @@ public machine append_epsilon_envelope_observations(
         crashes? Abort {
         transition index < 32u64 {
             false -> ObservationListStepOutcome::Ok { list: move list },
-            true -> {
+            true -> digest_loop_advance(move list, header, index)
+        }
+
+        machine digest_loop_advance(list: ObservationList, header: @[u8], index: u64) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
                 let offset: u64 = 20u64 + index;
                 mutable mutated: [u8; 52];
                 |byte_buffer|::copy_bytes(@mutable mutated[..], 0u64, header);
                 mutated[offset] = mutated[offset] ^ 255u8;
-                match |byte_buffer|::buffer_open(64u64) {
+                let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(64u64);
+                transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> ObservationListStepOutcome::Failed { list: move list },
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as label_init } ->
-                        match |byte_buffer|::buffer_push_slice(move label_init, "incorrect digest byte ") {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                        digest_loop_step_2(move list, header, index, move label_init, mutated, offset)
+                }
+
+                machine digest_loop_step_2(list: ObservationList, header: @[u8], index: u64, label_init: |byte_buffer|::ByteBuffer, initial_mutated: [u8; 52], offset: u64) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
+                    mutable mutated: [u8; 52] = initial_mutated;
+                 let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move label_init, "incorrect digest byte ");
+                 transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> digest_loop_step_3(move list, header, index, move kept_buffer),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } ->
+                                digest_loop_step_4(move list, header, index, offset, move after_head, mutated)
+                        }
+
+                 machine digest_loop_step_3(list: ObservationList, header: @[u8], index: u64, kept_buffer: |byte_buffer|::ByteBuffer) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
                                 |byte_buffer|::buffer_close(move kept_buffer);
                                 ObservationListStepOutcome::Failed { list: move list }
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } ->
-                                match |byte_buffer|::buffer_push_u64_decimal(move after_head, index) {
-                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            }
+
+                 machine digest_loop_step_4(list: ObservationList, header: @[u8], index: u64, offset: u64, after_head: |byte_buffer|::ByteBuffer, initial_mutated: [u8; 52]) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
+                     mutable mutated: [u8; 52] = initial_mutated;
+                  let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u64_decimal(move after_head, index);
+                  transition selected_branch {
+                                    |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> digest_loop_step_5(move list, header, index, move kept_buffer),
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as label_buffer } -> digest_loop_step_6(move list, header, index, offset, move label_buffer, mutated)
+                                }
+
+                  machine digest_loop_step_5(list: ObservationList, header: @[u8], index: u64, kept_buffer: |byte_buffer|::ByteBuffer) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
                                         |byte_buffer|::buffer_close(move kept_buffer);
                                         ObservationListStepOutcome::Failed { list: move list }
-                                    },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as label_buffer } -> {
+                                    }
+
+                  machine digest_loop_step_6(list: ObservationList, header: @[u8], index: u64, offset: u64, label_buffer: |byte_buffer|::ByteBuffer, initial_mutated: [u8; 52]) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64 {
+                      mutable mutated: [u8; 52] = initial_mutated;
+
                                         let label_raw: @[u8] = |pages|::as_slice::<u8>(@label_buffer.run);
                                         transition label_buffer.length <= label_raw.length {
-                                            false -> {
+                                            false -> digest_loop_step_7(move list, header, index, move label_buffer, label_raw),
+                                            true -> digest_loop_step_8(move list, header, index, offset, move label_buffer, label_raw, mutated)
+                                        }
+
+                                        machine digest_loop_step_7(list: ObservationList, header: @[u8], index: u64, label_buffer: |byte_buffer|::ByteBuffer, label_raw: @[u8]) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64
+                                            requires label_buffer.length > label_raw.length {
                                                 |byte_buffer|::buffer_close(move label_buffer);
                                                 ObservationListStepOutcome::Failed { list: move list }
-                                            },
-                                            true -> {
+                                            }
+
+                                        machine digest_loop_step_8(list: ObservationList, header: @[u8], index: u64, offset: u64, label_buffer: |byte_buffer|::ByteBuffer, label_raw: @[u8], initial_mutated: [u8; 52]) -> ObservationListStepOutcome
+        requires header.length == 52u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < 32u64
+                                            requires label_buffer.length <= label_raw.length {
+                                            mutable mutated: [u8; 52] = initial_mutated;
+
                                                 let step: ObservationListStepOutcome = push_refusal_case(
                                                     move list,
                                                     @label_raw[0..label_buffer.length],
@@ -764,13 +876,8 @@ public machine append_epsilon_envelope_observations(
                                                     ObservationListStepOutcome::Ok { list as next_list } -> digest_loop(move next_list, header, index + 1u64)
                                                 }
                                             }
-                                        }
-                                    }
-                                }
-                        }
-                }
+                                    } } }
             }
-        }
     }
 
     machine build_all_envelope(
@@ -781,7 +888,7 @@ public machine append_epsilon_envelope_observations(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition observation_list_push(move list, "exact envelope admits empty source", header, 0u64, "\x02\x08\x00\x00\x00\x00") {
+        let outcome: ObservationListStepOutcome = match observation_list_push(move list, "exact envelope admits empty source", header, 0u64, "\x02\x08\x00\x00\x00\x00") {
             ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
             ObservationListStepOutcome::Ok { list as after_admit } ->
                 match identity_loop(move after_admit, header, 0u64) {
@@ -800,7 +907,8 @@ public machine append_epsilon_envelope_observations(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine add_fault_order_cases(
@@ -816,7 +924,7 @@ public machine append_epsilon_envelope_observations(
         case1[1] = case1[1] ^ 255u8;
         case1[7] = case1[7] ^ 255u8;
         case1[8] = case1[8] ^ 255u8;
-        transition push_refusal_case(move list, "first identity byte before profile", @case1[..], 2u32, 1u64, 0u64, 0u64) {
+        let outcome: ObservationListStepOutcome = match push_refusal_case(move list, "first identity byte before profile", @case1[..], 2u32, 1u64, 0u64, 0u64) {
             ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
             ObservationListStepOutcome::Ok { list as step1 } -> {
                 mutable case2: [u8; 52];
@@ -824,21 +932,21 @@ public machine append_epsilon_envelope_observations(
                 case2[8] = case2[8] ^ 255u8;
                 case2[15] = case2[15] ^ 255u8;
                 case2[19] = case2[19] ^ 255u8;
-                transition push_refusal_case(move step1, "profile before lengths", @case2[..], 3u32, 8u64, 0u64, 0u64) {
+                match push_refusal_case(move step1, "profile before lengths", @case2[..], 3u32, 8u64, 0u64, 0u64) {
                     ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
                     ObservationListStepOutcome::Ok { list as step2 } -> {
                         mutable case3: [u8; 52];
                         |byte_buffer|::copy_bytes(@mutable case3[..], 0u64, header);
                         case3[15] = case3[15] ^ 255u8;
                         case3[19] = case3[19] ^ 255u8;
-                        transition push_refusal_case(move step2, "source length before stdin length", @case3[..], 4u32, 15u64, 0u64, 0u64) {
+                        match push_refusal_case(move step2, "source length before stdin length", @case3[..], 4u32, 15u64, 0u64, 0u64) {
                             ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
                             ObservationListStepOutcome::Ok { list as step3 } -> {
                                 mutable case4: [u8; 52];
                                 |byte_buffer|::copy_bytes(@mutable case4[..], 0u64, header);
                                 case4[19] = case4[19] ^ 255u8;
                                 case4[20] = case4[20] ^ 255u8;
-                                transition push_refusal_case(move step3, "stdin length before digest", @case4[..], 4u32, 19u64, 0u64, 0u64) {
+                                match push_refusal_case(move step3, "stdin length before digest", @case4[..], 4u32, 19u64, 0u64, 0u64) {
                                     ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
                                     ObservationListStepOutcome::Ok { list as step4 } -> {
                                         mutable case5: [u8; 52];
@@ -846,14 +954,14 @@ public machine append_epsilon_envelope_observations(
                                         case5[12] = case5[12] ^ 255u8;
                                         case5[21] = case5[21] ^ 255u8;
                                         case5[51] = case5[51] ^ 255u8;
-                                        transition push_refusal_case(move step4, "first digest byte before extent", @case5[..], 5u32, 21u64, 0u64, 0u64) {
+                                        match push_refusal_case(move step4, "first digest byte before extent", @case5[..], 5u32, 21u64, 0u64, 0u64) {
                                             ObservationListStepOutcome::Failed { list as kept } -> ObservationListStepOutcome::Failed { list: move kept },
                                             ObservationListStepOutcome::Ok { list as step5 } -> {
                                                 mutable case6: [u8; 52];
                                                 |byte_buffer|::copy_bytes(@mutable case6[..], 0u64, header);
                                                 case6[12] = case6[12] ^ 255u8;
                                                 case6[16] = case6[16] ^ 255u8;
-                                                transition push_refusal_case(
+                                                match push_refusal_case(
                                                         move step5,
                                                         "source extent before stdin extent",
                                                         @case6[..],
@@ -880,6 +988,7 @@ public machine append_epsilon_envelope_observations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

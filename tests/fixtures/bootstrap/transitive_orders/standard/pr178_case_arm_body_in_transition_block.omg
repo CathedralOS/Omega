@@ -5,7 +5,7 @@ data Tag [copy] {
 }
 
 machine classify(t: Tag, x: u64) -> u64 reaches none {
-    transition x == 0u64 {
+    let outcome: u64 = match x == 0u64 {
         true -> {
             let v: u64 = match t {
                 Tag::A -> 42u64,
@@ -14,12 +14,13 @@ machine classify(t: Tag, x: u64) -> u64 reaches none {
             v
         },
         false -> 7u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     let out: u64 = classify(Tag::A, 0u64);
-    match out == 42u64 {
+    transition out == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

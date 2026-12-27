@@ -17,7 +17,8 @@ public trait EngineResultTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -50,8 +51,9 @@ machine outcome(
     native: |results|::Native
 ) -> |diagnostic|::Failure
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |streams|::allocate(4u64, 16u64) {
+    crashes? Trap
+{
+    let outcome: |diagnostic|::Failure = match |streams|::allocate(4u64, 16u64) {
         |streams|::ExpectationsOutcome::Failed -> {
             crash Trap;
         },
@@ -74,13 +76,15 @@ machine outcome(
             |streams|::release(move expected);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine only_comparison_requires_equal_observations()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), observed(0i32)) in |diagnostic|::Failure::None);
     check(outcome(plan, true, returned(), observed(0i32)) in |diagnostic|::Failure::StdoutDiffers);
@@ -93,7 +97,8 @@ public machine only_comparison_requires_equal_observations()
 public machine optional_does_not_hide_a_started_failure()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, .. };
     check(outcome(plan, false, returned(), |results|::Native::SpawnFailed) in |diagnostic|::Failure::None);
     |messages|::verify(
@@ -118,14 +123,15 @@ public machine optional_does_not_hide_a_started_failure()
 public machine native_only_checks_authored_bytes()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
     check(outcome(plan, false, |results|::Psi::Disabled, observed(0i32)) in |diagnostic|::Failure::None);
     |messages|::verify(
         outcome(plan, false, |results|::Psi::Disabled, |results|::Native::SpawnFailed),
         "not run on native: could not start executable; not run on Psi interpreter: explicitly disabled by the Build group"
     );
-    transition |streams|::allocate(4u64, 16u64) {
+    match |streams|::allocate(4u64, 16u64) {
         |streams|::ExpectationsOutcome::Failed -> {
             crash Trap;
         },
@@ -149,13 +155,14 @@ public machine native_only_checks_authored_bytes()
             |streams|::release(move expected);
             check(mismatch in |diagnostic|::Failure::Expectations);
         }
-    }
+    };
 }
 
 public machine required_and_disabled_engines_stay_distinct()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let must: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native: true, native_required: true, .. };
     |messages|::verify(
         outcome(must, false, returned(), |results|::Native::SpawnFailed),
@@ -173,7 +180,8 @@ public machine required_and_disabled_engines_stay_distinct()
 public machine missing_required_native_preserves_the_psi_result()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let required: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_required: true, .. };
     let optional: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, .. };
     let unavailable: |results|::Native = |results|::Native::Unavailable;
@@ -204,7 +212,8 @@ public machine missing_required_native_preserves_the_psi_result()
 public machine comparison_keeps_a_psi_result_when_native_is_disabled()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { psi: true, native_disabled: true, .. };
     let trap: |results|::Psi = |results|::Psi::Ran {
         capture: |engine|::CapturedExecution { event: |engine|::RunEvent::Crashed { cause: 1u8 }, .. }
@@ -222,7 +231,8 @@ public machine comparison_keeps_a_psi_result_when_native_is_disabled()
 public machine comparison_keeps_a_native_result_when_psi_is_disabled()
     satisfies EngineResultTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |engine_plan|::Plan = |engine_plan|::Plan { native: true, .. };
     |messages|::verify(
         outcome(plan, true, |results|::Psi::Disabled, observed(0i32)),

@@ -32,14 +32,15 @@ public machine visit(
     steps: u64
 ) -> Schedule {
     let count: u64 = byte_length as u64;
-    transition {
+    let outcome: Schedule = match {
         root >= byte_length || count > nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
         count > marks.length || pending.length == 0 -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
         _ -> {
             pending[0] = Visit { term: root, .. };
             walk(@nodes[..count], marks, pending, order, 1, 0, steps)
         }
-    }
+    };
+    outcome
 
     machine walk(
         nodes: @[|tw|::TermNode],
@@ -51,23 +52,24 @@ public machine visit(
         steps: u64
     ) -> Schedule
         requires nodes.length <= marks.length && top <= pending.length
-        terminates by steps {
-        transition {
+        terminates by steps
+    {
+        let outcome: Schedule = match {
             top == 0 -> Schedule { status: |tw|::KERNEL_OK, count: count },
             steps == 0 -> Schedule { status: |tw|::KERNEL_ERR_STEP_CEILING, .. },
             _ -> {
                 let visit: Visit = pending[top - 1];
                 let slot: u64 = visit.term as u64;
-                transition {
+                match {
                     slot >= nodes.length -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
                     marks[slot].done -> walk(nodes, marks, pending, order, top - 1, count, steps - 1),
                     visit.child == 0 && marks[slot].active -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
                     _ -> {
                         let node: |tw|::TermNode = nodes[slot];
-                        transition {
+                        match {
                             node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT -> Schedule { status: |tw|::KERNEL_ERR_INVALID_HANDLE, .. },
                             visit.child < |tw|::term_child_count(node.tag) -> {
-                                transition top < pending.length && visit.child < 4 {
+                                match top < pending.length && visit.child < 4 {
                                     false -> Schedule { status: |tw|::KERNEL_ERR_STACK_OVERFLOW, .. },
                                     true -> {
                                         marks[slot].active = true;
@@ -87,7 +89,8 @@ public machine visit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -96,12 +99,13 @@ public machine clear(
     count: u64
 )
     requires count <= marks.length
-    terminates by count {
+    terminates by count
+{
     match count > 0 {
         true -> {
             marks[count - 1] = Mark { .. };
             clear(marks, count - 1)
         },
         false -> {}
-    }
+    };
 }

@@ -4,7 +4,7 @@ use packed_integer_and_float.omg as pif_core;
 public machine f32x8_operation_spec(
     operation: |pif_core|::PackedF32x8Operation
 ) -> |pif_core|::PackedOpLoweringSpec {
-    match operation {
+    transition operation {
         |pif_core|::PackedF32x8Operation::SplatF32x8 -> unary_f32x8(501u32, 4u32, 32u32, false),
         |pif_core|::PackedF32x8Operation::HsumF32x8 -> unary_f32x8(502u32, 32u32, 4u32, true),
         |pif_core|::PackedF32x8Operation::ConvertF32x8ToI32x8Saturating -> unary_f32x8(503u32, 32u32, 32u32, false),
@@ -237,13 +237,14 @@ machine checked_add_offset_u32(
     base_offset: u32,
     delta_offset: u32
 ) -> u32 {
-    match base_offset <= |pif_core|::MAX_U32 - delta_offset {
+    let outcome: u32 = match base_offset <= |pif_core|::MAX_U32 - delta_offset {
         true -> base_offset + delta_offset,
         false -> {
             state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
             0u32
         }
-    }
+    };
+    outcome
 }
 
 machine emit_load_256_chunk(
@@ -292,8 +293,9 @@ machine emit_avx2_256_chunk_loop(
     requires vector_bytes >= 32u32
     requires vector_bytes <= 64u32
     requires chunk_offset <= vector_bytes
-    terminates by vector_bytes - chunk_offset {
-    transition (chunk_offset < vector_bytes) {
+    terminates by vector_bytes - chunk_offset
+{
+    let outcome: |pif_core|::LoweringDiagnostic = match (chunk_offset < vector_bytes) {
         false -> {
             state.result_register = destination;
             state.diagnostic
@@ -652,10 +654,10 @@ machine emit_avx2_256_chunk_loop(
                 }
             };
             let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
-            transition |pif_core|::diagnostic_is_ok(current_status) {
+            match |pif_core|::diagnostic_is_ok(current_status) {
                 false -> current_status,
                 true -> {
-                    transition (chunk_offset <= vector_bytes - 32u32) {
+                    match (chunk_offset <= vector_bytes - 32u32) {
                         false -> {
                             state.result_register = destination;
                             state.diagnostic
@@ -677,7 +679,8 @@ machine emit_avx2_256_chunk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_splat_f32x8_scalar_stores(
@@ -691,8 +694,9 @@ machine emit_splat_f32x8_scalar_stores(
     state: @mutable |pif_core|::EmissionState
 ) -> |pif_core|::LoweringDiagnostic
     requires lane_index <= 8u32
-    terminates by 8u32 - lane_index {
-    transition (lane_index < 8u32) {
+    terminates by 8u32 - lane_index
+{
+    let outcome: |pif_core|::LoweringDiagnostic = match (lane_index < 8u32) {
         false -> {
             state.result_register = destination;
             state.diagnostic
@@ -717,7 +721,7 @@ machine emit_splat_f32x8_scalar_stores(
                 |pif_core|::make_instruction_2(|pif_core|::SelectedOpTag::StoreBytes, 4u32, destination, scalar_register, lane_offset as u64)
             );
             let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
-            transition |pif_core|::diagnostic_is_ok(current_status) {
+            match |pif_core|::diagnostic_is_ok(current_status) {
                 false -> current_status,
                 true ->
                     emit_splat_f32x8_scalar_stores(
@@ -732,7 +736,8 @@ machine emit_splat_f32x8_scalar_stores(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_hsum_f32x8_load_lanes(
@@ -747,8 +752,9 @@ machine emit_hsum_f32x8_load_lanes(
 ) -> |pif_core|::LoweringDiagnostic
     requires lane_index <= 8u32
     requires lane_registers.length >= 8u64
-    terminates by 8u32 - lane_index {
-    transition (lane_index < 8u32) {
+    terminates by 8u32 - lane_index
+{
+    let outcome: |pif_core|::LoweringDiagnostic = match (lane_index < 8u32) {
         false -> state.diagnostic,
         true -> {
             let lane_offset: u32 = lane_index * 4u32;
@@ -774,7 +780,7 @@ machine emit_hsum_f32x8_load_lanes(
             let lane_slot: u64 = lane_index as u64;
             lane_registers[lane_slot] = lane_register;
             let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
-            transition |pif_core|::diagnostic_is_ok(current_status) {
+            match |pif_core|::diagnostic_is_ok(current_status) {
                 false -> current_status,
                 true ->
                     emit_hsum_f32x8_load_lanes(
@@ -789,7 +795,8 @@ machine emit_hsum_f32x8_load_lanes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scalar_f32_add(
@@ -853,8 +860,9 @@ machine emit_f32_chunks_128_loop(
     requires vector_bytes >= 16u32
     requires vector_bytes <= 64u32
     requires half_offset <= vector_bytes
-    terminates by vector_bytes - half_offset {
-    transition (half_offset < vector_bytes) {
+    terminates by vector_bytes - half_offset
+{
+    let outcome: |pif_core|::LoweringDiagnostic = match (half_offset < vector_bytes) {
         false -> {
             state.result_register = destination;
             state.diagnostic
@@ -1103,10 +1111,10 @@ machine emit_f32_chunks_128_loop(
                 }
             };
             let current_status: |pif_core|::LoweringDiagnostic = state.diagnostic;
-            transition |pif_core|::diagnostic_is_ok(current_status) {
+            match |pif_core|::diagnostic_is_ok(current_status) {
                 false -> current_status,
                 true -> {
-                    transition (half_offset <= vector_bytes - 16u32) {
+                    match (half_offset <= vector_bytes - 16u32) {
                         false -> {
                             state.result_register = destination;
                             state.diagnostic
@@ -1128,7 +1136,8 @@ machine emit_f32_chunks_128_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_f32_chunks_128_fallback(
@@ -1144,8 +1153,9 @@ machine emit_f32_chunks_128_fallback(
     state: @mutable |pif_core|::EmissionState
 ) -> |pif_core|::LoweringDiagnostic
     requires vector_bytes >= 16u32
-    requires vector_bytes <= 64u32 {
-    match capabilities.has_vector128_load_store_keys {
+    requires vector_bytes <= 64u32
+{
+    let outcome: |pif_core|::LoweringDiagnostic = match capabilities.has_vector128_load_store_keys {
         false -> {
             state.diagnostic = |pif_core|::LoweringDiagnostic::MissingConstraintKey;
             |pif_core|::LoweringDiagnostic::MissingConstraintKey
@@ -1393,5 +1403,6 @@ machine emit_f32_chunks_128_fallback(
                     },
                 _ -> emit_f32_chunks_128_loop(request, pointer_0, pointer_1, pointer_2, destination, vector_bytes, 0u32, instructions, memory_accesses, state)
             }
-    }
+    };
+    outcome
 }

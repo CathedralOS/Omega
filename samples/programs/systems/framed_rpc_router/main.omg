@@ -16,12 +16,17 @@ machine hexadecimal(
     terminates by remaining {
     let alphabet: @[u8] = "0123456789abcdef";
     transition remaining > 0 && alphabet.length == 16 {
-        true -> {
-            output[remaining - 1] = alphabet[value % 16u64];
-            hexadecimal(output, remaining - 1, value >> 4u64)
-        },
+        true -> hexadecimal_advance(output, remaining, value, alphabet),
         false -> {}
     }
+
+    machine hexadecimal_advance(output: @mutable [u8; 16], remaining: u64, value: u64, alphabet: @[u8])
+    requires remaining <= 16
+    terminates by remaining
+        requires remaining > 0 && alphabet.length == 16 {
+            output[remaining - 1] = alphabet[value % 16u64];
+            hexadecimal(output, remaining - 1, value >> 4u64)
+        }
 }
 
 machine rejects_damage(
@@ -62,7 +67,7 @@ machine entry_start()
         && receiver.wrapped == 6 && !receiver.failed && receiver.bad_crc == 0 && receiver.bad_tag == 0 && receiver.connection.checksum == 0x0202ccf6051a3823u64
         && |codec|::crc32("123456789") == 0xcbf43926u64 && |codec|::tag("") == 0x726fdb47dd0e0e31u64 && rejects_damage() && checks_capacity()
         && rejects_magic();
-    transition valid {
+    match valid {
         true -> {
             mutable output: [u8; 16];
             hexadecimal(@mutable output, 16, receiver.connection.checksum);
@@ -72,7 +77,7 @@ machine entry_start()
         false -> {
             |process_exit|::ProcessExit::exit_process(1);
         }
-    }
+    };
 }
 
 machine checks_capacity(

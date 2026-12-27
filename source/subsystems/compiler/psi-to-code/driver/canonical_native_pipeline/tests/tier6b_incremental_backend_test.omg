@@ -61,7 +61,7 @@ public machine with_tier6b_bufs<const Test: Tier6bTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait Tier6bIncrementalBackendTests {
@@ -78,7 +78,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -105,14 +105,15 @@ machine bytes32_eq(
         requires index <= 32u64
         terminates by 32u64 - index
     {
-        transition index >= 32u64 {
+        let outcome: bool8 = match index >= 32u64 {
             true -> true,
             false ->
                 match left[index] != right[index] {
                     true -> false,
                     false -> loop (left, right, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -123,7 +124,7 @@ machine image_sha256(
 ) -> [u8; 32]
     crashes? Trap
 {
-    match byte_length <= image.length {
+    transition byte_length <= image.length {
         true -> |de|::dde_content(enc, "omega-tier6b-test-image-sha\0", @image[..byte_length]),
         false -> {
             crash Trap;
@@ -248,7 +249,7 @@ machine seed_24_machine_program(
             && ad_ops.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         terminates by TEST_MACHINES - index
     {
-        transition index >= TEST_MACHINES {
+        match index >= TEST_MACHINES {
             true -> {},
             false -> {
                 let mid: u64 = index + 1u64;
@@ -350,7 +351,7 @@ machine seed_24_machine_program(
                 drt[index] = false;
                 seed_loop(prog, ad_fns, ad_blks, ad_ops, sums, digs, drt, leaf_val, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -363,13 +364,13 @@ machine copy_snap(
     requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
     terminates by byte_length - index
 {
-    transition index >= byte_length {
+    match index >= byte_length {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_snap(source, destination, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_tier6b_cold_compile(

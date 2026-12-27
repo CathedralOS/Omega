@@ -7,7 +7,7 @@ machine inner_range(edges: @[u64], len: u64, target: u64) -> Range
     requires len <= edges.length
     ensures result.start <= len, result.count <= len - result.start
 {
-    transition {
+    let outcome: Range = match {
         len == 0u64 || target == 0u64 -> Range { start: 0u64, count: 0u64 },
         _ -> {
             let last: u64 = len - 1u64;
@@ -15,7 +15,7 @@ machine inner_range(edges: @[u64], len: u64, target: u64) -> Range
                 true -> 0u64,
                 false -> part(edges, target, 1u64, last)
             };
-            transition {
+            match {
                 edges[start] != target -> Range { start: start, count: 0u64 },
                 edges[last] == target -> Range { start: start, count: len - start },
                 len - start >= 1u64 && (start + 1u64 >= last || edges[start + 1u64] != target) ->
@@ -27,7 +27,8 @@ machine inner_range(edges: @[u64], len: u64, target: u64) -> Range
                 }
             }
         }
-    }
+    };
+    outcome
 }
 machine wrap_range(edges: @[u64], len: u64, target: u64) -> Range
     requires len <= edges.length
@@ -52,7 +53,7 @@ machine main() -> u8 {
     let r1: Range = wrap_range(@a[..], 5u64, 1u64);
     let r2: Range = slice_diff_wrap(@a[..]);
     let r3: Range = strict_wrap(5u64);
-    match r1.start == 1u64 && r1.count == 2u64 && r2.count == 2u64 && r3.count == 0u64 {
+    transition r1.start == 1u64 && r1.count == 2u64 && r2.count == 2u64 && r3.count == 0u64 {
         true -> 42u8,
         false -> 1u8
     }

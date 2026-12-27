@@ -95,8 +95,9 @@ public data ModPoly4 [copy] {
 machine wrap_mask(
     bits: u16
 ) -> u64
-    requires bits >= 1u16 && bits <= 64u16 {
-    match bits == 64u16 {
+    requires bits >= 1u16 && bits <= 64u16
+{
+    transition bits == 64u16 {
         true -> 18446744073709551615u64,
         false -> (1u64 << (bits as u32)) - 1u64
     }
@@ -145,7 +146,7 @@ data CheckedI64 [copy] {
 machine i128_to_checked_i64(
     value: i128
 ) -> CheckedI64 {
-    match value < I64_MIN_128 || value > I64_MAX_128 {
+    transition value < I64_MIN_128 || value > I64_MAX_128 {
         true -> CheckedI64 { ok: false, val: 0i64 },
         false -> CheckedI64 { ok: true, val: value as i64 }
     }
@@ -176,7 +177,7 @@ machine i64_to_u64_mod(
     value: i64,
     mask: u64
 ) -> u64 {
-    match value >= 0i64 {
+    let outcome: u64 = match value >= 0i64 {
         true -> (value as u64) & mask,
         false ->
             match value == I64_MIN {
@@ -186,7 +187,8 @@ machine i64_to_u64_mod(
                     u64_sub_mod(0u64, position, mask)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine poly_add(
@@ -271,7 +273,7 @@ public machine project_wrap_ring_poly_into(
     bits: u16,
     table: @mutable [ModPoly4]
 ) -> ModPoly4 {
-    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (root as u64) >= nodes.length {
+    let outcome: ModPoly4 = match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (root as u64) >= nodes.length {
         true -> ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 },
         false -> {
             let mask: u64 = wrap_mask(bits);
@@ -279,7 +281,8 @@ public machine project_wrap_ring_poly_into(
             eval_dag(nodes, mask, table, 0u64);
             table[root as u64]
         }
-    }
+    };
+    outcome
 
     machine init_table(
         table: @mutable [ModPoly4],
@@ -287,14 +290,15 @@ public machine project_wrap_ring_poly_into(
         index: u64
     )
         requires byte_length <= table.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             true -> {
                 table[index] = ModPoly4 { ok: false, c: 0u64, k0: 0u64, k1: 0u64, k2: 0u64, k3: 0u64 };
                 init_table(table, byte_length, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine eval_dag(
@@ -304,8 +308,9 @@ public machine project_wrap_ring_poly_into(
         index: u64
     )
         requires nodes.length <= table.length && index <= nodes.length
-        terminates by nodes.length - index {
-        transition index < nodes.length {
+        terminates by nodes.length - index
+    {
+        match index < nodes.length {
             true -> {
                 let count: WrapRingNode = nodes[index];
                 let outcome: ModPoly4 = match count.kind {
@@ -398,7 +403,7 @@ public machine project_wrap_ring_poly_into(
                 eval_dag(nodes, mask, table, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -410,14 +415,16 @@ public machine decide_wrapping_equality_into(
     bits: u16,
     table: @mutable [ModPoly4]
 ) -> bool8 {
-    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (left as u64) >= nodes.length || (right as u64) >= nodes.length {
+    let outcome: bool8 = match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (left as u64) >= nodes.length
+            || (right as u64) >= nodes.length {
         true -> false,
         false -> {
             let lp: ModPoly4 = project_wrap_ring_poly_into(nodes, left, bits, table);
             let rp: ModPoly4 = table[right as u64];
             poly_eq(lp, rp)
         }
-    }
+    };
+    outcome
 }
 
 public machine decide_wrapping_implication_into(
@@ -429,8 +436,8 @@ public machine decide_wrapping_implication_into(
     bits: u16,
     table: @mutable [ModPoly4]
 ) -> bool8 {
-    match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (prem_l as u64) >= nodes.length || (prem_r as u64) >= nodes.length
-            || (conc_l as u64) >= nodes.length || (conc_r as u64) >= nodes.length {
+    let outcome: bool8 = match bits < 1u16 || bits > 64u16 || nodes.length == 0u64 || table.length < nodes.length || (prem_l as u64) >= nodes.length
+            || (prem_r as u64) >= nodes.length || (conc_l as u64) >= nodes.length || (conc_r as u64) >= nodes.length {
         true -> false,
         false -> {
             let mask: u64 = wrap_mask(bits);
@@ -442,7 +449,8 @@ public machine decide_wrapping_implication_into(
             let goal: ModPoly4 = poly_sub(count, depth, mask);
             poly_eq(diff, goal) || poly_eq(diff, poly_neg(goal, mask))
         }
-    }
+    };
+    outcome
 }
 
 // Compose reverse-ordered exact affine steps (`target = coeff * root + offset`),
@@ -450,7 +458,7 @@ public machine decide_wrapping_implication_into(
 public machine compose_affine_branch(
     steps: @[AffineBranchStep]
 ) -> AffineForm {
-    match steps.length == 0u64 {
+    transition steps.length == 0u64 {
         true -> AffineForm { ok: false, coeff: 0i64, offset: 0i64 },
         false -> walk(steps, steps.length, 1i64, 0i64)
     }
@@ -462,8 +470,9 @@ public machine compose_affine_branch(
         offset: i64
     ) -> AffineForm
         requires remaining <= steps.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: AffineForm = match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
                 let st: AffineBranchStep = steps[index];
@@ -499,7 +508,8 @@ public machine compose_affine_branch(
                 }
             },
             false -> AffineForm { ok: true, coeff: coeff, offset: offset }
-        }
+        };
+        outcome
     }
 }
 
@@ -513,16 +523,18 @@ machine solve_affine_root(
     offset: i64,
     target: i64
 ) -> AffineRootHit
-    requires coeff != 0i64 {
+    requires coeff != 0i64
+{
     let number: i128 = (target as i128) - (offset as i128);
     let denom: i128 = coeff as i128;
-    match (number % denom) != 0i128 {
+    let outcome: AffineRootHit = match (number % denom) != 0i128 {
         true -> AffineRootHit { hit: false, root: 0i64 },
         false -> {
             let root_checked: CheckedI64 = i128_to_checked_i64(number / denom);
             AffineRootHit { hit: root_checked.ok, root: root_checked.val }
         }
-    }
+    };
+    outcome
 }
 
 // Correlated signed division forbidden-root analysis over bounded interval
@@ -538,7 +550,7 @@ public machine analyze_correlated_forbidden_roots(
     iv_max: i64,
     carrier_min: i64
 ) -> ForbiddenRootVerdict {
-    match div_coeff == 0i64 || dvs_coeff == 0i64 {
+    let outcome: ForbiddenRootVerdict = match div_coeff == 0i64 || dvs_coeff == 0i64 {
         true ->
             ForbiddenRootVerdict {
                 status: FORBIDDEN_ERR_CONSTANT_BRANCH,
@@ -595,7 +607,8 @@ public machine analyze_correlated_forbidden_roots(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clamp_i128_to_i64(
@@ -603,23 +616,26 @@ machine clamp_i128_to_i64(
     lo: i64,
     hi: i64
 ) -> i64
-    requires lo <= hi {
-    match value < (lo as i128) {
+    requires lo <= hi
+{
+    let outcome: i64 = match value < (lo as i128) {
         true -> lo,
         false ->
             match value >(hi as i128) {
                 true -> hi,
                 false -> value as i64
             }
-    }
+    };
+    outcome
 }
 
 machine floor_shr_i64(
     value: i64,
     shift: u32
 ) -> i64
-    requires shift < 64u32 {
-    match shift == 0u32 {
+    requires shift < 64u32
+{
+    let outcome: i64 = match shift == 0u32 {
         true -> value,
         false ->
             match shift == 63u32 {
@@ -648,7 +664,8 @@ machine floor_shr_i64(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Compute total-image truth bounds across endpoint steps for a fixed carrier
@@ -660,7 +677,7 @@ public machine compute_affine_truth_bounds(
     carrier_max: i64,
     steps: @[TruthImageStep]
 ) -> TruthBoundsResult {
-    match carrier_min > carrier_max {
+    transition carrier_min > carrier_max {
         true -> TruthBoundsResult {
                 status: TRUTH_ERR_OUTSIDE_CARRIER,
                 min_val: 0i64,
@@ -680,8 +697,9 @@ public machine compute_affine_truth_bounds(
         saw_total: bool8
     ) -> TruthBoundsResult
         requires index <= steps.length && cmin <= cmax
-        terminates by steps.length - index {
-        transition index < steps.length {
+        terminates by steps.length - index
+    {
+        let outcome: TruthBoundsResult = match index < steps.length {
             true -> {
                 let st: TruthImageStep = steps[index];
                 match st.kind {
@@ -859,6 +877,7 @@ public machine compute_affine_truth_bounds(
                             false -> TruthBoundsResult { status: TRUTH_OK, min_val: min_v, max_val: max_v }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

@@ -8,10 +8,10 @@ machine expose(
 machine main()
     crashes? Trap {
     let value: u64 = 7;
-    transition expose(@value) == expose(@value) {
+    match expose(@value) == expose(@value) {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

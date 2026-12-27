@@ -158,7 +158,7 @@ public machine empty_program_handle(
 public machine terminal_program_retain_authorized(
     artifact: @CanonicalTerminalArtifactView
 ) -> TerminalProgramHandle {
-    match !artifact.host_authorized || artifact.artifact_identity == 0u64 {
+    transition !artifact.host_authorized || artifact.artifact_identity == 0u64 {
         true -> empty_program_handle(ARTIFACT_ERR_UNAUTHORIZED),
         false ->
             TerminalProgramHandle {
@@ -182,7 +182,7 @@ public machine terminal_program_retain_authorized(
 public machine terminal_program_borrow_produced(
     artifact: @CanonicalTerminalArtifactView
 ) -> TerminalProgramHandle {
-    match !artifact.produced_trust || !artifact.host_authorized || artifact.artifact_identity == 0u64 {
+    transition !artifact.produced_trust || !artifact.host_authorized || artifact.artifact_identity == 0u64 {
         true -> empty_program_handle(ARTIFACT_ERR_UNTRUSTED_REOPENED),
         false ->
             TerminalProgramHandle {
@@ -206,7 +206,7 @@ public machine terminal_program_borrow_produced(
 public machine terminal_program_admit_contained(
     artifact: @CanonicalTerminalArtifactView
 ) -> TerminalProgramHandle {
-    match !artifact.contained_admitted || artifact.artifact_identity == 0u64 {
+    transition !artifact.contained_admitted || artifact.artifact_identity == 0u64 {
         true -> empty_program_handle(ARTIFACT_ERR_UNTRUSTED_REOPENED),
         false ->
             TerminalProgramHandle {
@@ -233,7 +233,7 @@ public machine terminal_execution_start_artifact(
     work_budget: u64
 ) -> TerminalExecutionSession {
     let program: TerminalProgramHandle = terminal_program_retain_authorized(artifact);
-    match program.status != ARTIFACT_ERR_OK {
+    let outcome: TerminalExecutionSession = match program.status != ARTIFACT_ERR_OK {
         true ->
             TerminalExecutionSession {
                 status: STATUS_ABORTED,
@@ -280,14 +280,15 @@ public machine terminal_execution_start_artifact(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine min_step_count(
     left_steps: u64,
     right_steps: u64
 ) -> u64 {
-    match left_steps <= right_steps {
+    transition left_steps <= right_steps {
         true -> left_steps,
         false -> right_steps
     }
@@ -298,7 +299,7 @@ public machine terminal_execution_step_quantum(
     session: @mutable TerminalExecutionSession,
     quantum_steps: u64
 ) -> TerminalExecutionStepOutcome {
-    match quantum_steps == 0u64 {
+    let outcome: TerminalExecutionStepOutcome = match quantum_steps == 0u64 {
         true ->
             TerminalExecutionStepOutcome {
                 status: session.status,
@@ -393,7 +394,8 @@ public machine terminal_execution_step_quantum(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public const EMBEDDED_OK: u8 = 0u8;
@@ -443,7 +445,7 @@ public machine embedded_runtime_admit_and_start(
     boundary_request: @|admit|::BoundaryMarshalingRequest
 ) -> EmbeddedRuntimeSession {
     let base: TerminalExecutionSession = terminal_execution_start_artifact(artifact, scalar_argument_count, structural_input_count, work_budget);
-    match base.status != STATUS_RUNNING {
+    let outcome: EmbeddedRuntimeSession = match base.status != STATUS_RUNNING {
         true ->
             EmbeddedRuntimeSession {
                 base_session: base,
@@ -543,7 +545,8 @@ public machine embedded_runtime_admit_and_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Executes one work-metered VM dispatch, call-frame lifecycle, and block/terminator
@@ -555,7 +558,7 @@ public machine embedded_runtime_execute_vm_frame_step(
     frame_request: @|disp|::CallFrameLifecycleRequest,
     terminator_request: @|disp|::BlockAndTerminatorRequest
 ) -> EmbeddedRuntimeStepOutcome {
-    match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
+    let outcome: EmbeddedRuntimeStepOutcome = match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
         true ->
             EmbeddedRuntimeStepOutcome {
                 status: session.base_session.status,
@@ -622,7 +625,8 @@ public machine embedded_runtime_execute_vm_frame_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Executes one work-metered memory extent/home, memory custody/slots, record construction,
@@ -637,7 +641,7 @@ public machine embedded_runtime_execute_memory_record_step(
     record_request: @|memrec|::RecordConstructionRequest,
     structural_request: @|memrec|::StructuralStorageAndMutateRequest
 ) -> EmbeddedRuntimeStepOutcome {
-    match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
+    let outcome: EmbeddedRuntimeStepOutcome = match session.base_session.status != STATUS_RUNNING || session.runtime_error != EMBEDDED_OK {
         true ->
             EmbeddedRuntimeStepOutcome {
                 status: session.base_session.status,
@@ -713,5 +717,6 @@ public machine embedded_runtime_execute_memory_record_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }

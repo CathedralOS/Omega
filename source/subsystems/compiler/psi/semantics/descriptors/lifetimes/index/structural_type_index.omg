@@ -16,7 +16,8 @@ public machine type_slot_record(
     slot: TypeSlot,
     index: u64
 ) -> TypeSlot
-    requires index < POSITION_MASK {
+    requires index < POSITION_MASK
+{
     transition slot.bits == 0u64 {
         true -> TypeSlot { bits: index + 1u64 },
         false -> mark_duplicate(slot)
@@ -52,7 +53,8 @@ public machine use_dense_type_table(
     type_count: u64,
     max_id: u64
 ) -> bool8
-    requires type_count <= 1000000u64 {
+    requires type_count <= 1000000u64
+{
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     max_id <= dense_limit
 }
@@ -64,7 +66,8 @@ public machine use_shifted_dense_type_table(
     min_id: u64,
     max_id: u64
 ) -> bool8
-    requires type_count <= 1000000u64 {
+    requires type_count <= 1000000u64
+{
     let dense_limit: u64 = (type_count * 4u64) + 64u64;
     type_count > 0u64 && min_id <= max_id && (max_id - min_id) <= dense_limit
 }
@@ -75,16 +78,17 @@ public machine shifted_dense_type_slot(
     dense_slots: @[TypeSlot],
     type_id: u64
 ) -> TypeSlot {
-    transition type_id < base_id {
+    let outcome: TypeSlot = match type_id < base_id {
         true -> type_slot_empty(),
         false -> {
             let slot_offset: u64 = type_id - base_id;
-            transition slot_offset < dense_slots.length {
+            match slot_offset < dense_slots.length {
                 true -> dense_slots[slot_offset],
                 false -> type_slot_empty()
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SparseTypeSlot [copy] {
@@ -102,17 +106,18 @@ machine preflight_sorted_type_slots(
     position: u64
 ) -> bool8
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position == rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position == rows.length {
         true -> true,
         false -> {
             let current: SparseTypeSlot = rows[position];
-            transition {
+            match {
                 current.type_id == 0u64 || !type_slot_is_unique(current.slot) || type_slot_handle(current.slot) > rows.length -> false,
                 position == 0u64 -> preflight_sorted_type_slots(rows, position + 1u64),
                 _ -> {
                     let prev: SparseTypeSlot = rows[position - 1u64];
-                    transition {
+                    match {
                         prev.type_id < current.type_id -> preflight_sorted_type_slots(rows, position + 1u64),
                         prev.type_id == current.type_id && type_slot_handle(prev.slot) < type_slot_handle(current.slot) ->
                             preflight_sorted_type_slots(rows, position + 1u64),
@@ -121,7 +126,8 @@ machine preflight_sorted_type_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_slots_strictly_ascending(
@@ -129,18 +135,20 @@ machine sparse_slots_strictly_ascending(
     position: u64
 ) -> bool8
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position == rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position == rows.length {
         true -> true,
         false -> {
             let current: SparseTypeSlot = rows[position];
-            transition {
+            match {
                 current.type_id == 0u64 -> false,
                 position > 0u64 && rows[position - 1u64].type_id >= current.type_id -> false,
                 _ -> sparse_slots_strictly_ascending(rows, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Consume one unique slot per declaration, sorted by ID then position.
@@ -149,10 +157,11 @@ machine sparse_slots_strictly_ascending(
 public machine compact_sorted_type_slots(
     rows: @mutable [SparseTypeSlot]
 ) -> SparseTypeTable {
-    transition preflight_sorted_type_slots(@rows[..], 0u64) {
+    let outcome: SparseTypeTable = match preflight_sorted_type_slots(@rows[..], 0u64) {
         false -> SparseTypeTable::Invalid,
         true -> scan(rows, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @mutable [SparseTypeSlot],
@@ -160,20 +169,21 @@ public machine compact_sorted_type_slots(
         kept: u64
     ) -> SparseTypeTable
         requires kept <= position && position <= rows.length
-        terminates by rows.length - position {
-        transition position == rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: SparseTypeTable = match position == rows.length {
             true -> SparseTypeTable::Ready { count: kept },
             false -> {
                 let current: SparseTypeSlot = rows[position];
-                transition {
+                match {
                     current.type_id == 0u64 || !type_slot_is_unique(current.slot) || type_slot_handle(current.slot) > rows.length -> SparseTypeTable::Invalid,
                     kept == 0u64 -> scan(rows, position + 1u64, 1u64),
                     _ -> {
                         let previous: SparseTypeSlot = rows[kept - 1u64];
-                        transition {
+                        match {
                             previous.type_id == current.type_id -> {
                                 let last_input: SparseTypeSlot = rows[position - 1u64];
-                                transition type_slot_handle(last_input.slot) < type_slot_handle(current.slot) {
+                                match type_slot_handle(last_input.slot) < type_slot_handle(current.slot) {
                                     false -> SparseTypeTable::Invalid,
                                     true -> {
                                         rows[kept - 1u64] = SparseTypeSlot {
@@ -193,7 +203,8 @@ public machine compact_sorted_type_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -202,10 +213,11 @@ public machine sparse_type_slot(
     rows: @[SparseTypeSlot],
     type_id: u64
 ) -> TypeSlot {
-    transition type_id != 0u64 && sparse_slots_strictly_ascending(rows, 0u64) {
+    let outcome: TypeSlot = match type_id != 0u64 && sparse_slots_strictly_ascending(rows, 0u64) {
         false -> type_slot_empty(),
         true -> search(rows, type_id, 0u64, rows.length)
-    }
+    };
+    outcome
 
     machine search(
         rows: @[SparseTypeSlot],
@@ -215,18 +227,19 @@ public machine sparse_type_slot(
     ) -> TypeSlot
         requires start <= rows.length
         requires count <= rows.length - start
-        terminates by count {
-        transition count == 0u64 {
+        terminates by count
+    {
+        let outcome: TypeSlot = match count == 0u64 {
             true -> type_slot_empty(),
             false -> {
                 let remaining: u64 = count - 1u64;
                 let half: u64 = count / 2u64;
-                transition half <= remaining && half < rows.length - start {
+                match half <= remaining && half < rows.length - start {
                     false -> type_slot_empty(),
                     true -> {
                         let middle: u64 = start + half;
                         let entry: SparseTypeSlot = rows[middle];
-                        transition {
+                        match {
                             entry.type_id == type_id -> entry.slot,
                             entry.type_id < type_id -> search(rows, type_id, middle + 1u64, remaining - half),
                             _ -> search(rows, type_id, start, half)
@@ -234,7 +247,8 @@ public machine sparse_type_slot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -244,7 +258,8 @@ public machine slot_inventory_cell_index(
     key: u64
 ) -> u64
     requires position <= 1000000u64
-    requires key < 8u64 {
+    requires key < 8u64
+{
     (position * 8u64) + key
 }
 
@@ -272,14 +287,15 @@ public machine borrow_flag_record(
     value_bit: u64,
     value: bool8
 ) -> u64 {
-    transition (value) {
+    let outcome: u64 = match (value) {
         true -> {
             bits | known_bit | value_bit
         },
         false -> {
             (bits | known_bit) & (18446744073709551615u64 ^ value_bit)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors fixed_element_paths interval validation:
@@ -325,13 +341,14 @@ public machine view_element_descriptor_prefix(
         capture_end: u64
     ) -> ViewPrefixResult
         requires capture_end <= position && position <= path.length
-        terminates by path.length - position {
-        transition position == path.length {
+        terminates by path.length - position
+    {
+        let outcome: ViewPrefixResult = match position == path.length {
             true -> finish(capture_end),
             false -> {
                 let step: ViewPathStep = path[position];
                 let next: u64 = position + 1u64;
-                transition {
+                match {
                     step == ViewPathStep::Invalid -> ViewPrefixResult::Invalid,
                     step == ViewPathStep::Extent -> finish(capture_end),
                     step == ViewPathStep::ViewIndex && capture_end != 0u64 && !allow_chained_captures -> ViewPrefixResult::ChainedView,
@@ -341,7 +358,8 @@ public machine view_element_descriptor_prefix(
                     _ -> scan(path, allow_chained_captures, next, capture_end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish(
@@ -363,7 +381,7 @@ public const SHAPE_BYTE_SEQUENCE: u8 = 12u8;
 public machine shape_is_leaf_declaration(
     shape_kind: u8
 ) -> bool8 {
-    match {
+    transition {
         shape_kind == SHAPE_PRIMITIVE_SCALAR || shape_kind == SHAPE_BYTE_SEQUENCE || shape_kind == SHAPE_ATOMIC_CELL -> true,
         _ -> false
     }
@@ -377,7 +395,8 @@ public machine collect_leaf_indices(
     out_indices: @mutable [u64]
 ) -> u64
     requires shape_kinds.length <= out_indices.length
-    ensures result <= shape_kinds.length {
+    ensures result <= shape_kinds.length
+{
     scan(shape_kinds, out_indices, 0u64, 0u64)
 
     machine scan(
@@ -389,8 +408,9 @@ public machine collect_leaf_indices(
         requires shape_kinds.length <= out_indices.length
         requires written <= position && position <= shape_kinds.length
         ensures result <= shape_kinds.length
-        terminates by shape_kinds.length - position {
-        transition position == shape_kinds.length {
+        terminates by shape_kinds.length - position
+    {
+        let outcome: u64 = match position == shape_kinds.length {
             true -> written,
             false ->
                 match shape_is_leaf_declaration(shape_kinds[position]) {
@@ -400,6 +420,7 @@ public machine collect_leaf_indices(
                     },
                     false -> scan(shape_kinds, out_indices, position + 1u64, written)
                 }
-        }
+        };
+        outcome
     }
 }

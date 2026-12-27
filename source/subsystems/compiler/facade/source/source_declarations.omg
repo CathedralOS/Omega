@@ -28,18 +28,19 @@ public machine free_machines(
         count: u64
     ) -> Listing
         requires index <= NAME_CAPACITY
-        terminates by NAME_CAPACITY - index {
-        transition |driver|::declaration(page, index) {
+        terminates by NAME_CAPACITY - index
+    {
+        let outcome: Listing = match |driver|::declaration(page, index) {
             |driver|::Declaration::Invalid -> Listing::Invalid,
             |driver|::Declaration::End -> Listing::Ready { count: count },
             |driver|::Declaration::Other -> {
-                transition index < NAME_CAPACITY {
+                match index < NAME_CAPACITY {
                     true -> collect(page, output, index + 1, count),
                     false -> Listing::Invalid
                 }
             },
             |driver|::Declaration::FreeMachine { source_id, start, end } -> {
-                transition index < NAME_CAPACITY && count < output.length {
+                match index < NAME_CAPACITY && count < output.length {
                     false -> Listing::Invalid,
                     true -> {
                         output[count] = Name { source_id: source_id, start: start, end: end };
@@ -47,7 +48,8 @@ public machine free_machines(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -66,16 +68,17 @@ public machine page_import(
     product: bool8,
     capture_only: bool8
 ) -> Import {
-    transition |driver|::page_import(page, source_id, generation, index) {
+    let outcome: Import = match |driver|::page_import(page, source_id, generation, index) {
         |driver|::Import::Invalid -> Import::Invalid,
         |driver|::Import::End -> Import::End,
         |driver|::Import::Components { begin, end, qualified, product_only } -> {
-            transition (product && !qualified) || (!product && !capture_only && product_only) {
+            match (product && !qualified) || (!product && !capture_only && product_only) {
                 true -> Import::Skip,
                 false -> Import::Request { begin: begin, end: end }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_page(

@@ -39,7 +39,7 @@ machine is_ascii_alpha_numeric(
 public machine is_valid_application_name(
     application_name: @[u8]
 ) -> bool8 {
-    match application_name.length == 0u64 {
+    transition application_name.length == 0u64 {
         true -> false,
         false -> scan_name(application_name, 0u64)
     }
@@ -49,8 +49,9 @@ public machine is_valid_application_name(
         byte_index: u64
     ) -> bool8
         requires byte_index <= name_bytes.length
-        terminates by name_bytes.length - byte_index {
-        match byte_index < name_bytes.length {
+        terminates by name_bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < name_bytes.length {
             false -> true,
             true -> {
                 let current_byte: u8 = name_bytes[byte_index];
@@ -60,7 +61,8 @@ public machine is_valid_application_name(
                     true -> scan_name(name_bytes, byte_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -69,7 +71,7 @@ public machine is_valid_application_name(
 public machine is_valid_application_identifier(
     identifier: @[u8]
 ) -> bool8 {
-    match identifier.length == 0u64 {
+    transition identifier.length == 0u64 {
         true -> false,
         false -> scan_identifier(identifier, 0u64, 0u64)
     }
@@ -80,8 +82,9 @@ public machine is_valid_application_identifier(
         segment_len: u64
     ) -> bool8
         requires byte_index <= text.length
-        terminates by text.length - byte_index {
-        match byte_index < text.length {
+        terminates by text.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < text.length {
             false -> segment_len > 0u64,
             true -> {
                 let current_byte: u8 = text[byte_index];
@@ -98,7 +101,8 @@ public machine is_valid_application_identifier(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -106,7 +110,7 @@ public machine is_valid_application_identifier(
 public machine ios_supported_platform_name(
     platform: u8
 ) -> @[u8] {
-    match {
+    transition {
         platform == APPLE_PLATFORM_IOS -> "iPhoneOS",
         platform == APPLE_PLATFORM_IOS_SIMULATOR -> "iPhoneSimulator",
         _ -> ""
@@ -125,15 +129,17 @@ machine append_bytes(
     source: @[u8]
 ) -> BundleWriteResult
     requires position <= out.length
-    ensures result.len <= out.length {
-    match source.length <= out.length - position && position <= U64_MAX - source.length {
+    ensures result.len <= out.length
+{
+    let outcome: BundleWriteResult = match source.length <= out.length - position && position <= U64_MAX - source.length {
         false -> BundleWriteResult { status: BUNDLE_ERR_BUFFER_SMALL, len: position },
         true -> {
             let end_pos: u64 = position + source.length;
             |cw|::copy_bytes(@mutable out[position..end_pos], source, 0u64);
             BundleWriteResult { status: BUNDLE_OK, len: end_pos }
         }
-    }
+    };
+    outcome
 }
 
 machine append_if_ok(
@@ -142,8 +148,9 @@ machine append_if_ok(
     source: @[u8]
 ) -> BundleWriteResult
     requires prior.len <= out.length
-    ensures result.len <= out.length {
-    match prior.status != BUNDLE_OK {
+    ensures result.len <= out.length
+{
+    transition prior.status != BUNDLE_OK {
         true -> prior,
         false -> append_bytes(out, prior.len, source)
     }
@@ -155,7 +162,7 @@ public machine format_app_root_path(
     application_name: @[u8],
     out: @mutable [u8]
 ) -> BundleWriteResult {
-    match !is_valid_application_name(application_name) {
+    let outcome: BundleWriteResult = match !is_valid_application_name(application_name) {
         true -> BundleWriteResult { status: BUNDLE_ERR_INVALID_APP_NAME, len: 0u64 },
         false -> {
             let needs_sep: bool8 = build_dir.length > 0u64 && build_dir[build_dir.length - 1u64] != 47u8;
@@ -171,7 +178,8 @@ public machine format_app_root_path(
                 false -> BundleWriteResult { status: step_ext.status, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `Contents/Info.plist` (macOS) or `Info.plist` (iOS / iOS Simulator).
@@ -184,7 +192,7 @@ public machine format_bundle_plist_relpath(
         platform == APPLE_PLATFORM_IOS || platform == APPLE_PLATFORM_IOS_SIMULATOR -> "Info.plist",
         _ -> ""
     };
-    match relpath.length == 0u64 {
+    let outcome: BundleWriteResult = match relpath.length == 0u64 {
         true -> BundleWriteResult { status: BUNDLE_ERR_INVALID_PLATFORM, len: 0u64 },
         false -> {
             let written: BundleWriteResult = append_bytes(out, 0u64, relpath);
@@ -193,7 +201,8 @@ public machine format_bundle_plist_relpath(
                 false -> BundleWriteResult { status: written.status, len: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formats `Contents/MacOS/<application_name>` (macOS) or `<application_name>` (iOS / iOS Simulator).
@@ -202,7 +211,7 @@ public machine format_bundle_executable_relpath(
     application_name: @[u8],
     out: @mutable [u8]
 ) -> BundleWriteResult {
-    match !is_known_apple_platform(platform) {
+    let outcome: BundleWriteResult = match !is_known_apple_platform(platform) {
         true -> BundleWriteResult { status: BUNDLE_ERR_INVALID_PLATFORM, len: 0u64 },
         false ->
             match !is_valid_application_name(application_name) {
@@ -219,7 +228,8 @@ public machine format_bundle_executable_relpath(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Emits deterministic `Info.plist` XML matching `package_publication.rs::info_plist_bytes`.
@@ -229,7 +239,7 @@ public machine format_info_plist(
     identifier: @[u8],
     out: @mutable [u8]
 ) -> BundleWriteResult {
-    match !is_known_apple_platform(platform) {
+    let outcome: BundleWriteResult = match !is_known_apple_platform(platform) {
         true -> BundleWriteResult { status: BUNDLE_ERR_INVALID_PLATFORM, len: 0u64 },
         false ->
             match !is_valid_application_name(application_name) {
@@ -240,7 +250,8 @@ public machine format_info_plist(
                         false -> write_plist_body(platform, application_name, identifier, out)
                     }
             }
-    }
+    };
+    outcome
 
     machine write_plist_body(
         target_platform: u8,
@@ -257,7 +268,7 @@ public machine format_info_plist(
             true -> write_macos_tail(buffer, step_4, name_bytes),
             false -> write_ios_tail(buffer, step_4, name_bytes, ios_supported_platform_name(target_platform))
         };
-        match step_5.status == BUNDLE_OK {
+        transition step_5.status == BUNDLE_OK {
             true -> step_5,
             false -> BundleWriteResult { status: step_5.status, len: 0u64 }
         }
@@ -269,7 +280,8 @@ public machine format_info_plist(
         name_bytes: @[u8]
     ) -> BundleWriteResult
         requires prior.len <= buffer.length
-        ensures result.len <= buffer.length {
+        ensures result.len <= buffer.length
+    {
         let step_1: BundleWriteResult = append_if_ok(buffer, prior, "</string>\n\t<key>CFBundleName</key>\n\t<string>");
         let step_2: BundleWriteResult = append_if_ok(buffer, step_1, name_bytes);
         append_if_ok(buffer, step_2, "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n</dict>\n</plist>\n")
@@ -282,7 +294,8 @@ public machine format_info_plist(
         supported_platform: @[u8]
     ) -> BundleWriteResult
         requires prior.len <= buffer.length
-        ensures result.len <= buffer.length {
+        ensures result.len <= buffer.length
+    {
         let mid_a: @[u8] = "</string>\n\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n\t<key>CFBundleName</key>\n\t<string>";
         let mid_b: @[u8] = "</string>\n\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n\t<key>CFBundleShortVersionString</key>\n\t<string>1.0</string>\n\t<key>CFBundleSupportedPlatforms</key>\n\t<array>\n\t\t<string>";
         let mid_c: @[u8] = "</string>\n\t</array>\n\t<key>CFBundleVersion</key>\n\t<string>1</string>\n\t<key>LSRequiresIPhoneOS</key>\n\t<true/>\n\t<key>MinimumOSVersion</key>\n\t<string>17.0</string>\n</dict>\n</plist>\n";
@@ -300,9 +313,10 @@ machine find_subslice(
     start_index: u64
 ) -> PlistIdentifierSpan
     requires start_index <= haystack.length
-    terminates by haystack.length - start_index {
+    terminates by haystack.length - start_index
+{
     let remaining: u64 = haystack.length - start_index;
-    match start_index < haystack.length && needle.length > 0u64 && needle.length <= remaining {
+    let outcome: PlistIdentifierSpan = match start_index < haystack.length && needle.length > 0u64 && needle.length <= remaining {
         false -> PlistIdentifierSpan { found: false, start: 0u64, len: 0u64 },
         true -> {
             let match_end: u64 = start_index + needle.length;
@@ -311,7 +325,8 @@ machine find_subslice(
                 false -> find_subslice(haystack, needle, start_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `package_publication.rs::plist_identifier`.
@@ -321,7 +336,7 @@ public machine extract_plist_identifier(
     let key_marker: @[u8] = "<key>CFBundleIdentifier</key>\n\t<string>";
     let close_tag: @[u8] = "</string>";
     let key_hit: PlistIdentifierSpan = find_subslice(plist, key_marker, 0u64);
-    match !key_hit.found || key_hit.start > plist.length || key_hit.len > plist.length - key_hit.start {
+    let outcome: PlistIdentifierSpan = match !key_hit.found || key_hit.start > plist.length || key_hit.len > plist.length - key_hit.start {
         true -> PlistIdentifierSpan { found: false, start: 0u64, len: 0u64 },
         false -> {
             let value_start: u64 = key_hit.start + key_hit.len;
@@ -335,7 +350,8 @@ public machine extract_plist_identifier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_plist_identifier(
@@ -343,14 +359,15 @@ public machine verify_plist_identifier(
     expected_identifier: @[u8]
 ) -> u8 {
     let extracted: PlistIdentifierSpan = extract_plist_identifier(plist);
-    match !extracted.found || extracted.start > plist.length || extracted.len > plist.length - extracted.start {
+    let outcome: u8 = match !extracted.found || extracted.start > plist.length || extracted.len > plist.length - extracted.start {
         true -> BUNDLE_ERR_MISSING_PLIST_IDENTIFIER,
         false ->
             match |cw|::bytes_eq(@plist[extracted.start..extracted.start + extracted.len], expected_identifier) {
                 true -> BUNDLE_OK,
                 false -> BUNDLE_ERR_IDENTIFIER_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 machine package_root_matches_app_name(
@@ -363,13 +380,14 @@ machine package_root_matches_app_name(
         false -> 0u64
     };
     let leaf: @[u8] = @package_root[leaf_start..package_root.length];
-    match leaf.length < 4u64 || application_name.length != leaf.length - 4u64 {
+    let outcome: bool8 = match leaf.length < 4u64 || application_name.length != leaf.length - 4u64 {
         true -> false,
         false -> {
             let name_end: u64 = leaf.length - 4u64;
             |cw|::bytes_eq(@leaf[0u64..name_end], application_name) && |cw|::bytes_eq(@leaf[name_end..leaf.length], ".app")
         }
-    }
+    };
+    outcome
 
     machine find_last_slash(
         path: @[u8],
@@ -378,8 +396,9 @@ machine package_root_matches_app_name(
     ) -> u64
         requires byte_index <= path.length
         requires best <= path.length
-        terminates by path.length - byte_index {
-        match byte_index < path.length {
+        terminates by path.length - byte_index
+    {
+        let outcome: u64 = match byte_index < path.length {
             false -> best,
             true -> {
                 let next_best: u64 = match path[byte_index] == 47u8 {
@@ -388,7 +407,8 @@ machine package_root_matches_app_name(
                 };
                 find_last_slash(path, byte_index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -401,7 +421,7 @@ public machine verify_bundle_contract_paths(
     plist_relpath: @[u8],
     executable_relpath: @[u8]
 ) -> bool8 {
-    match !is_known_apple_platform(platform) || !is_valid_application_name(application_name) {
+    let outcome: bool8 = match !is_known_apple_platform(platform) || !is_valid_application_name(application_name) {
         true -> false,
         false -> {
             let root_ok: bool8 = package_root_matches_app_name(package_root, application_name);
@@ -417,5 +437,6 @@ public machine verify_bundle_contract_paths(
             };
             root_ok && members_ok
         }
-    }
+    };
+    outcome
 }

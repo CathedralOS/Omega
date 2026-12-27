@@ -1,6 +1,6 @@
 machine use_radix(r: u8) -> u8 requires r == 2u8 || r == 8u8 || r == 10u8 || r == 16u8 { r }
 machine check_radix(r: u8) -> u8 {
-    match r <= 16u8 {
+    transition r <= 16u8 {
         true -> use_radix(r),
         _ -> 0u8
     }

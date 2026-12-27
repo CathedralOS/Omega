@@ -92,7 +92,7 @@ public data OptAlternativeFamily [copy] {
 public machine alternative_family_is_valid(
     family: AlternativeFamilyDesc
 ) -> bool8 {
-    transition family.tag == MAF_UNKNOWN || family.tag > MAF_ACCESSOR_SCALAR_ACCESS {
+    let outcome: bool8 = match family.tag == MAF_UNKNOWN || family.tag > MAF_ACCESSOR_SCALAR_ACCESS {
         true -> false,
         false ->
             match family.tag == MAF_ACCESSOR_SCALAR_ACCESS {
@@ -103,7 +103,8 @@ public machine alternative_family_is_valid(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Whether this instruction family carries an external hardware, MMIO, PortIo,
@@ -113,17 +114,18 @@ public machine alternative_family_is_valid(
 public machine is_external_effect_barrier(
     family: AlternativeFamilyDesc
 ) -> bool8 {
-    transition !alternative_family_is_valid(family) {
+    let outcome: bool8 = match !alternative_family_is_valid(family) {
         true -> true,
         false ->
             (family.tag >= MAF_GLOBAL_DESCRIPTOR_TABLE_LOAD && family.tag <= MAF_TAIL_CALL) || family.tag == MAF_ATOMIC_ACCESS || family.tag == MAF_ACCESSOR_SCALAR_ACCESS
-    }
+    };
+    outcome
 }
 
 public machine alternative_family_from_semantic(
     semantic: |sk|::SemanticKindDesc
 ) -> OptAlternativeFamily {
-    transition !|sk|::semantic_kind_is_valid(semantic) {
+    let outcome: OptAlternativeFamily = match !|sk|::semantic_kind_is_valid(semantic) {
         true ->
             OptAlternativeFamily {
                 some: false,
@@ -146,5 +148,6 @@ public machine alternative_family_from_semantic(
                     float_policy_form: semantic.float_policy_form
                 }
             }
-    }
+    };
+    outcome
 }

@@ -69,11 +69,11 @@ public machine main()
     let ready_byte: bool8 = ready(State::Ready);
     let done_bit: bool1 = ready_bit(State::Done);
     let wide: bool16 = ready_at::<16>(State::Ready);
-    transition enabled(ready_byte) && !done_bit && wide && small(3u32) && !small(10u32) && same(State::Done, State::Done) && bit && high && flags[0]
+    match enabled(ready_byte) && !done_bit && wide && small(3u32) && !small(10u32) && same(State::Done, State::Done) && bit && high && flags[0]
             && !flags[1] && flags[2] && size_of::<bool9>() == 2u64 && size_of::<[bool16; 3]>() == 6u64 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

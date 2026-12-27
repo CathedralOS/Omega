@@ -15,7 +15,8 @@ public trait PsiSemanticsStructuralProjectionsTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -26,7 +27,8 @@ machine expect(
 
 public machine runtime_index_selection_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let maximum: u64 = 18446744073709551615u64;
     let zero: |sp|::IntegerBits = |sp|::IntegerBits { low: 0u64, high: 0u64 };
     let wide: |sp|::IntegerBits = |sp|::IntegerBits { low: 0u64, high: 1u64 };
@@ -63,7 +65,7 @@ public machine runtime_index_selection_test()
     machine invalid_index(
         result: |sp|::RuntimeIndex
     ) -> bool8 {
-        match result {
+        transition result {
             |sp|::RuntimeIndex::Invalid -> true,
             _ -> false
         }
@@ -73,7 +75,7 @@ public machine runtime_index_selection_test()
         result: |sp|::RuntimeIndex,
         expected: u64
     ) -> bool8 {
-        match result {
+        transition result {
             |sp|::RuntimeIndex::Selected { value } -> value == expected,
             _ -> false
         }
@@ -82,7 +84,8 @@ public machine runtime_index_selection_test()
 
 public machine measured_root_length_cannot_cross_an_operation()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
     let path: [|sp|::PathSegment; 1] = [|sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 4, b: 10 }];
     let selected: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
@@ -109,7 +112,8 @@ public machine measured_root_length_cannot_cross_an_operation()
 
 public machine measured_index_tracks_the_selected_view()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
     let wrong: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_SIGNED, 64);
     let shared: |place|::LengthOperand = |place|::LengthOperand::View { access: |capabilities|::StructuralAccess::SharedBorrow };
@@ -167,7 +171,8 @@ public machine measured_index_tracks_the_selected_view()
 
 public machine byte_field_length_requires_the_exact_prefix_and_leaf()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let count: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 64);
     let field: u64 = 4294967300;
     let source: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 1 };
@@ -199,7 +204,8 @@ public machine byte_field_length_requires_the_exact_prefix_and_leaf()
 
 public machine fixed_index_checks_keep_the_declared_width()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let upper: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, false, 8, 255);
     let none: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, false, 8, 256);
     let both: |place|::FixedIndexChecks = |place|::fixed_index_checks(1, true, 8, 127);
@@ -214,7 +220,8 @@ public machine fixed_index_checks_keep_the_declared_width()
 
 public machine runtime_index_bounds_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let subject: u64 = 4294967303u64;
     let maximum: u64 = 18446744073709551615u64;
     let byte: |integers|::OptIntegerType = |integers|::int_type_new(|carrier|::SIGN_UNSIGNED, 8u16);
@@ -254,7 +261,7 @@ public machine runtime_index_bounds_test()
     machine invalid(
         bound: |sp|::RuntimeIndexBound
     ) -> bool8 {
-        match bound {
+        transition bound {
             |sp|::RuntimeIndexBound::Invalid -> true,
             _ -> false
         }
@@ -263,7 +270,7 @@ public machine runtime_index_bounds_test()
     machine truth(
         bound: |sp|::RuntimeIndexBound
     ) -> bool8 {
-        match bound {
+        transition bound {
             |sp|::RuntimeIndexBound::Truth -> true,
             _ -> false
         }
@@ -275,10 +282,11 @@ public machine runtime_index_bounds_test()
         limit: u64
     ) -> bool8 {
         let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
-        match bound {
+        let outcome: bool8 = match bound {
             |sp|::RuntimeIndexBound::Nonnegative { index, integer } -> index == subject && |integers|::int_type_eq(integer, selector.value),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine both(
@@ -287,17 +295,19 @@ public machine runtime_index_bounds_test()
         limit: u64
     ) -> bool8 {
         let bound: |sp|::RuntimeIndexBound = |sp|::runtime_index_bound(subject, selector, limit);
-        match bound {
+        let outcome: bool8 = match bound {
             |sp|::RuntimeIndexBound::Conjunction { index, integer, extent } ->
                 index == subject && |integers|::int_type_eq(integer, selector.value) && extent == limit,
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
 public machine structural_path_overlap_and_disjoint_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable segs: [|sp|::PathSegment; 8];
     // [0..2]: Field(1), FixedRange(2..5)
     segs[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
@@ -333,7 +343,8 @@ public machine structural_path_overlap_and_disjoint_test()
 
 public machine projected_overlap_preserves_prefix_decisions_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_CASE, a: 1u64, b: 0u64 };
     let range: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_RANGE, a: 2u64, b: 5u64 };
     let inside: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: 4u64, b: 0u64 };
@@ -364,7 +375,8 @@ public machine projected_overlap_preserves_prefix_decisions_test()
 
 public machine canonical_projection_and_qualification_carrier_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1: Sum with Case(10) -> Field(100) -> 2
     // 2: FixedArray[4] of 3
     // 3: Reference -> 4 (Leaf)
@@ -456,7 +468,8 @@ public machine canonical_projection_and_qualification_carrier_test()
 
 public machine projection_requires_unique_nonzero_types_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|sp|::StructuralTypeRow; 4];
     types[0u64] = |sp|::StructuralTypeRow {
         type_id: 7u64,
@@ -496,7 +509,8 @@ public machine projection_requires_unique_nonzero_types_test()
 
 public machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The pairs of type, case and field IDs agree in their low 32 bits.
     let root: u64 = 4294967297u64;
     let leaf: u64 = 4294967298u64;
@@ -564,7 +578,8 @@ public machine projection_keeps_full_width_ids_and_runtime_field_indexes_test()
 
 public machine structural_window_child_origins_and_policy_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable path: [|sp|::PathSegment; 2];
     path[0u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 1u64, b: 0u64 };
     path[1u64] = |sp|::PathSegment { kind: |sp|::SP_SEG_REFERENT, a: 0u64, b: 0u64 };
@@ -619,7 +634,8 @@ public machine structural_window_child_origins_and_policy_test()
 
 public machine primitive_place_and_record_field_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Custody preservation: Referent always preserves; Linear(2) without Referent never does;
     // Affine(1) preserves only on non-empty path without claims.
     mutable ref_path: [|sp|::PathSegment; 2];
@@ -662,7 +678,8 @@ machine matches_suffix(
 
 public machine storage_selection_relative_path_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
     let runtime: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
     let selected: [|sp|::PathSegment; 2] = [field, runtime];
@@ -685,7 +702,8 @@ public machine storage_selection_relative_path_test()
 
 public machine stored_descriptor_paths_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let runtime: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 9u64, b: 1u64 };
     let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 2u64, b: 0u64 };
     let path: [|sp|::PathSegment; 3] = [runtime, field, runtime];
@@ -719,8 +737,9 @@ public machine stored_descriptor_paths_test()
     )
         crashes? Trap
         requires ordinal <= 8u64 && output.length >= 24u64
-        terminates by 8u64 - ordinal {
-        transition ordinal < 8u64 {
+        terminates by 8u64 - ordinal
+    {
+        match ordinal < 8u64 {
             false -> {},
             true -> {
                 let start: u64 = ordinal * 3u64;
@@ -729,13 +748,14 @@ public machine stored_descriptor_paths_test()
                 expect(output[start + 2u64].kind == |sp|::SP_SEG_FIXED_INDEX && output[start + 2u64].a == ordinal % 4u64);
                 check_order(output, ordinal + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_wired_structural_projections_entrypoints()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ib_z: |sp|::IntegerBits = zero_value::<|sp|::IntegerBits>();
     let ri_ok: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 4u64);
     let ri_bad: |sp|::RuntimeIndex = |spe|::proj_runtime_index_selects(ib_z, 0u64);
@@ -759,7 +779,8 @@ public machine test_wired_structural_projections_entrypoints()
 
 public machine test_nominal_member_requires_unique_declaration_and_field_type()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|sp|::StructuralTypeRow; 2] = [
         |sp|::StructuralTypeRow {
             type_id: 10,
@@ -820,7 +841,8 @@ public machine test_nominal_member_requires_unique_declaration_and_field_type()
 
 public machine test_custody_requires_exact_runtime_selectors()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable steps: [|sp|::PathSegment; 3] = [
         |sp|::PathSegment { kind: |sp|::SP_SEG_RUNTIME_INDEX, a: 7, b: 1 },
         |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 11, b: 0 },
@@ -846,7 +868,8 @@ public machine test_custody_requires_exact_runtime_selectors()
 
 public machine test_observed_contract_field_and_erased_scalar_read_type()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|rfs|::ContractFieldDeclaration; 4] = [
         |rfs|::ContractFieldDeclaration {
             field_id: 1u64,
@@ -905,7 +928,8 @@ public machine test_observed_contract_field_and_erased_scalar_read_type()
 
 public machine borrowed_storage_field_type_resolves_atomic_leaves_test()
     satisfies PsiSemanticsStructuralProjectionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let owned_bytes: |place|::BorrowedStorageFieldResult = |spe|::proj_borrowed_storage_field_type(|place|::BorrowedStorageField {
         kind: |place|::BORROWED_FIELD_PREDICATE_BYTE_SEQUENCE,
         scalar_tag: 0u32,

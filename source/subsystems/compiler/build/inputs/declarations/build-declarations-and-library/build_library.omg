@@ -109,11 +109,12 @@ public machine prepare_build_prelude(
         program_declares_data: bool8
     ) -> BuildPreludeDecision
         requires index <= roots.length
-        terminates by roots.length - index {
-        transition index == roots.length {
+        terminates by roots.length - index
+    {
+        let outcome: BuildPreludeDecision = match index == roots.length {
             true -> {
                 let inject: bool8 = has_build_machine && !build_declares_data;
-                transition !inject {
+                match !inject {
                     true -> BuildPreludeDecision { inject: false, has_alias_for: false, alias_source_id: 0u64 },
                     false ->
                         BuildPreludeDecision {
@@ -134,7 +135,8 @@ public machine prepare_build_prelude(
                 let next_prog_data: bool8 = program_declares_data || (row.declares_build_data && !is_build_file);
                 walk(roots, has_build_source_id, build_source_id, index + 1u64, next_has_build, next_build_data, next_prog_data)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -143,20 +145,20 @@ public machine validate_supplied_build_library(
     spec: SuppliedLibrarySpec,
     alias: @[u8]
 ) -> u8 {
-    transition spec.root_role != |bd|::BUILD_DECL_PACKAGE || spec.purpose != |bd|::PURPOSE_BUILD {
+    let outcome: u8 = match spec.root_role != |bd|::BUILD_DECL_PACKAGE || spec.purpose != |bd|::PURPOSE_BUILD {
         true -> SUPPLIED_ERR_NOT_BUILD_PACKAGE,
         false -> {
-            transition !spec.all_closure_sources_captured {
+            match !spec.all_closure_sources_captured {
                 true -> SUPPLIED_ERR_MISSING_CAPTURED_SOURCE,
                 false -> {
-                    transition !spec.has_handoff {
+                    match !spec.has_handoff {
                         true -> SUPPLIED_ERR_MISSING_HANDOFF,
                         false -> {
                             let ok_handoff: bool8 = spec.handoff_package == spec.root_package && spec.handoff_purpose == |bd|::PURPOSE_BUILD && spec.handoff_closure_digest == spec.closure_digest;
-                            transition !ok_handoff {
+                            match !ok_handoff {
                                 true -> SUPPLIED_ERR_HANDOFF_MISMATCH,
                                 false -> {
-                                    transition !|bd|::project_name_is_valid(alias) {
+                                    match !|bd|::project_name_is_valid(alias) {
                                         true -> SUPPLIED_ERR_INVALID_ALIAS,
                                         false -> SUPPLIED_OK
                                     }
@@ -167,7 +169,8 @@ public machine validate_supplied_build_library(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `supplied_library.rs::SuppliedBuildLibrary::require_execution_profile`.
@@ -176,7 +179,7 @@ public machine supplied_library_require_execution_profile(
     profile: u64
 ) -> u8 {
     let ok: bool8 = spec.handoff_target_profile == profile && spec.has_handoff_exec_profile && spec.handoff_exec_profile == profile;
-    match ok {
+    transition ok {
         true -> SUPPLIED_OK,
         false -> SUPPLIED_ERR_PROFILE_MISMATCH
     }
@@ -189,7 +192,7 @@ public machine supplied_library_attenuate_reach(
 ) -> u8 {
     // requested_mask is a subset of max_reach_mask iff (requested_mask & !max_reach_mask) == 0.
     let allowed: bool8 = (requested_mask & spec.max_reach_mask) == requested_mask;
-    match allowed {
+    transition allowed {
         true -> SUPPLIED_OK,
         false -> SUPPLIED_ERR_REACH_EXCEEDED
     }
@@ -208,17 +211,19 @@ public machine supplied_library_validate_handoff(
         index: u64
     ) -> u8
         requires index <= joined_handoffs.length
-        terminates by joined_handoffs.length - index {
-        transition index == joined_handoffs.length {
+        terminates by joined_handoffs.length - index
+    {
+        let outcome: u8 = match index == joined_handoffs.length {
             true -> SUPPLIED_ERR_HANDOFF_NOT_IN_JOIN,
             false -> {
                 let row: ProviderHandoffRow = joined_handoffs[index];
-                transition row.purpose == |bd|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
+                match row.purpose == |bd|::PURPOSE_BUILD && row.handoff_id == expected_handoff_id {
                     true -> SUPPLIED_OK,
                     false -> walk(expected_handoff_id, joined_handoffs, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,17 +245,19 @@ public machine supplied_library_provider_handoff(
         index: u64
     ) -> ProviderHandoffLookup
         requires index <= dep_handoffs.length
-        terminates by dep_handoffs.length - index {
-        transition index == dep_handoffs.length {
+        terminates by dep_handoffs.length - index
+    {
+        let outcome: ProviderHandoffLookup = match index == dep_handoffs.length {
             true -> ProviderHandoffLookup { found: false, handoff_id: 0u64 },
             false -> {
                 let row: ProviderHandoffRow = dep_handoffs[index];
-                transition row.purpose == |bd|::PURPOSE_PRODUCT && row.package_id == owner {
+                match row.purpose == |bd|::PURPOSE_PRODUCT && row.package_id == owner {
                     true -> ProviderHandoffLookup { found: true, handoff_id: row.handoff_id },
                     false -> walk(dep_handoffs, owner, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -275,7 +282,7 @@ public machine supplied_library_validate_join(
     same_shared_product_sources: bool8
 ) -> u8 {
     let ok: bool8 = has_joined_target && joined_target == library_root && joined_closure_digest == library_closure_digest && same_shared_product_sources;
-    match ok {
+    transition ok {
         true -> SUPPLIED_OK,
         false -> SUPPLIED_ERR_JOIN_MISMATCH
     }
@@ -293,7 +300,7 @@ public machine collect_supplied_library_declaration_scope(
     out_packages: @mutable [u64],
     out_edges: @mutable [ClosureEdge]
 ) -> ScopeCollectResult {
-    transition library_roots.length == 0u64 {
+    let outcome: ScopeCollectResult = match library_roots.length == 0u64 {
         true -> ScopeCollectResult {
                 has_scope: false,
                 packages_len: 0u64,
@@ -311,7 +318,7 @@ public machine collect_supplied_library_declaration_scope(
             };
             let pkgs_fit: bool8 = owner_pkg <= out_packages.length && closure_packages.length <= out_packages.length - owner_pkg;
             let edges_fit: bool8 = closure_edges.length <= out_edges.length && owner_edges <= out_edges.length - closure_edges.length;
-            transition !pkgs_fit || !edges_fit {
+            match !pkgs_fit || !edges_fit {
                 true -> ScopeCollectResult {
                         has_scope: true,
                         packages_len: 0u64,
@@ -319,7 +326,7 @@ public machine collect_supplied_library_declaration_scope(
                         overflow: true
                     },
                 false -> {
-                    transition has_check_owner {
+                    match has_check_owner {
                         true -> {
                             out_packages[0u64] = check_owner;
                             copy_packages(library_roots, closure_packages, closure_edges, has_check_owner, check_owner, out_packages, out_edges, 0u64, 1u64)
@@ -330,7 +337,8 @@ public machine collect_supplied_library_declaration_scope(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_packages(
         library_roots: @[u64],
@@ -345,11 +353,12 @@ public machine collect_supplied_library_declaration_scope(
     ) -> ScopeCollectResult
         requires src_idx <= closure_packages.length
         requires dst_len <= out_packages.length
-        terminates by closure_packages.length - src_idx {
-        transition src_idx == closure_packages.length {
+        terminates by closure_packages.length - src_idx
+    {
+        let outcome: ScopeCollectResult = match src_idx == closure_packages.length {
             true -> copy_edges(library_roots, closure_edges, has_check_owner, check_owner, out_edges, 0u64, dst_len, 0u64),
             false -> {
-                transition dst_len == out_packages.length {
+                match dst_len == out_packages.length {
                     true -> ScopeCollectResult {
                             has_scope: true,
                             packages_len: dst_len,
@@ -372,7 +381,8 @@ public machine collect_supplied_library_declaration_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_edges(
@@ -387,11 +397,12 @@ public machine collect_supplied_library_declaration_scope(
     ) -> ScopeCollectResult
         requires src_idx <= closure_edges.length
         requires dst_len <= out_edges.length
-        terminates by closure_edges.length - src_idx {
-        transition src_idx == closure_edges.length {
+        terminates by closure_edges.length - src_idx
+    {
+        let outcome: ScopeCollectResult = match src_idx == closure_edges.length {
             true -> append_owner_edges(library_roots, has_check_owner, check_owner, out_edges, 0u64, pkgs_len, dst_len),
             false -> {
-                transition dst_len == out_edges.length {
+                match dst_len == out_edges.length {
                     true -> ScopeCollectResult {
                             has_scope: true,
                             packages_len: pkgs_len,
@@ -404,7 +415,8 @@ public machine collect_supplied_library_declaration_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_owner_edges(
@@ -418,8 +430,9 @@ public machine collect_supplied_library_declaration_scope(
     ) -> ScopeCollectResult
         requires lib_idx <= library_roots.length
         requires dst_len <= out_edges.length
-        terminates by library_roots.length - lib_idx {
-        transition !has_check_owner || lib_idx == library_roots.length {
+        terminates by library_roots.length - lib_idx
+    {
+        let outcome: ScopeCollectResult = match !has_check_owner || lib_idx == library_roots.length {
             true -> ScopeCollectResult {
                     has_scope: true,
                     packages_len: pkgs_len,
@@ -427,7 +440,7 @@ public machine collect_supplied_library_declaration_scope(
                     overflow: false
                 },
             false -> {
-                transition dst_len == out_edges.length {
+                match dst_len == out_edges.length {
                     true -> ScopeCollectResult {
                             has_scope: true,
                             packages_len: pkgs_len,
@@ -440,7 +453,8 @@ public machine collect_supplied_library_declaration_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -463,16 +477,18 @@ public machine supplied_library_allows_selection(
         index: u64
     ) -> bool8
         requires index <= libraries.length
-        terminates by libraries.length - index {
-        transition index == libraries.length {
+        terminates by libraries.length - index
+    {
+        let outcome: bool8 = match index == libraries.length {
             true -> false,
             false -> {
                 let lib: SuppliedLibraryBinding = libraries[index];
-                transition lib.root_package == file.package_identity && lib.has_package_root && lib.package_root_id == file.package_root_id {
+                match lib.root_package == file.package_identity && lib.has_package_root && lib.package_root_id == file.package_root_id {
                     true -> true,
                     false -> walk(file, libraries, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -21,7 +21,7 @@ public machine build_full_syntax_unit(
         false -> "use representations/tokens/numeric.omg;",
         true -> "use representations/tokens/numeric.omg;\nuse representations/source_files/source.omg;"
     };
-    match |buf|::buffer_push_slice(move output, hdr) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_slice(move output, hdr) {
         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
             match scan_public_data(syntax_defs, 0u64, move b1) {
@@ -32,7 +32,8 @@ public machine build_full_syntax_unit(
                         true -> |buf|::buffer_push_two(move b2, "\n", extra_ops)
                     }
             }
-    }
+    };
+    outcome
 
     machine find_line_end(
         bytes: @[u8],
@@ -45,11 +46,18 @@ public machine build_full_syntax_unit(
         transition cursor < bytes.length {
             false -> cursor,
             true ->
-                match bytes[cursor] == 10u8 {
+                find_line_end_advance(bytes, cursor)
+        }
+
+        machine find_line_end_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        ensures result >= cursor && result <= bytes.length
+        terminates by bytes.length - cursor
+        reaches none
+            requires cursor < bytes.length { transition bytes[cursor] == 10u8 {
                     true -> cursor,
                     false -> find_line_end(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine scan_public_data(
@@ -64,16 +72,36 @@ public machine build_full_syntax_unit(
         crashes? Abort {
         transition offset < defs.length {
             false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
-            true -> {
+            true -> scan_public_data_advance(defs, offset, move output)
+        }
+
+        machine scan_public_data_advance(defs: @[u8], offset: u64, output: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires offset <= defs.length
+        terminates by defs.length - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < defs.length {
                 let line_end: u64 = find_line_end(defs, offset);
                 let next_off: u64 = match line_end < defs.length {
                     true -> line_end + 1u64,
                     false -> defs.length
                 };
                 let line: @[u8] = @defs[offset..line_end];
-                transition |buf|::bytes_starts_with(line, "public data ") {
+                let selected_branch: bool8 = |buf|::bytes_starts_with(line, "public data ");
+                transition selected_branch {
                     false -> scan_public_data(defs, next_off, move output),
-                    true -> {
+                    true -> scan_public_data_step_2(defs, offset, move output, selected_branch, next_off, line_end)
+                }
+
+                machine scan_public_data_step_2(defs: @[u8], offset: u64, output: |buf|::ByteBuffer, selected_branch: bool8, next_off: u64, line_end: u64) -> |buf|::BufferGrowOutcome
+        requires offset <= defs.length
+        terminates by defs.length - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < defs.length
+                    requires selected_branch {
                         let hdr_end: u64 = match line_end < defs.length {
                             true -> line_end + 1u64,
                             false -> line_end
@@ -82,20 +110,40 @@ public machine build_full_syntax_unit(
                         transition sp.ok && sp.start <= sp.end && sp.end <= defs.length {
                             false -> scan_public_data(defs, next_off, move output),
                             true ->
-                                match |buf|::buffer_push_byte(move output, 10u8) {
+                                scan_public_data_step_3(defs, offset, move output, selected_branch, next_off, move sp)
+                        }
+
+                        machine scan_public_data_step_3(defs: @[u8], offset: u64, output: |buf|::ByteBuffer, selected_branch: bool8, next_off: u64, sp: |src|::Span) -> |buf|::BufferGrowOutcome
+        requires offset <= defs.length
+        terminates by defs.length - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < defs.length
+                    requires selected_branch
+                            requires sp.ok && sp.start <= sp.end && sp.end <= defs.length { let selected_branch_next: |buf|::BufferGrowOutcome = |buf|::buffer_push_byte(move output, 10u8);
+                            transition selected_branch_next {
                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                     |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                                        match |buf|::buffer_push_slice(move b1, @defs[sp.start..sp.end]) {
+                                        scan_public_data_step_4(defs, offset, selected_branch, next_off, move sp, move b1)
+                                }
+
+                            machine scan_public_data_step_4(defs: @[u8], offset: u64, selected_branch: bool8, next_off: u64, sp: |src|::Span, b1: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires offset <= defs.length
+        terminates by defs.length - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < defs.length
+                    requires selected_branch
+                            requires sp.ok && sp.start <= sp.end && sp.end <= defs.length { let selected_branch_next: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b1, @defs[sp.start..sp.end]);
+                            transition selected_branch_next {
                                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                 |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                             |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> scan_public_data(defs, next_off, move b2)
-                                        }
-                                }
-                        }
+                                        } } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -111,7 +159,7 @@ public machine build_source_spans_unit(
     let s3: |src|::Span = |src|::declaration_span(source_defs, "public data SourceSpan [copy] {");
     let ok: bool8 = s1.ok && s1.start <= s1.end && s1.end <= source_defs.length && s2.ok && s2.start <= s2.end && s2.end <= source_defs.length
         && s3.ok && s3.start <= s3.end && s3.end <= source_defs.length;
-    transition ok {
+    let outcome: |buf|::BufferGrowOutcome = match ok {
         false -> |buf|::BufferGrowOutcome::Failed { buffer: move output },
         true ->
             match |buf|::buffer_push_two(move output, @source_defs[s1.start..s1.end], "\n") {
@@ -122,7 +170,8 @@ public machine build_source_spans_unit(
                         |buf|::BufferGrowOutcome::Ok { buffer as b2 } -> |buf|::buffer_push_slice(move b2, @source_defs[s3.start..s3.end])
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine populate_sum_and_storage(
@@ -165,7 +214,7 @@ machine populate_nominal_sums(
         crashes? Abort {
         let main_src: @[u8] = "use {numeric}/numeric.omg;use {numeric}/classify.omg;machine main()->u8{let b:|numeric|::NumericBase=|numeric|::NumericBase::Hexadecimal;let s:|numeric|::IntegerSuffix=|numeric|::IntegerSuffix::U8;|classify|::classify(b,s)}";
         let classify_raw: @[u8] = "public machine classify(base:NumericBase,suffix:IntegerSuffix)->u8{transition base{NumericBase::Hexadecimal->hex(suffix),_->0}machine hex(value:IntegerSuffix)->u8{transition value{IntegerSuffix::U8->42,_->0}}}";
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -193,7 +242,7 @@ machine populate_nominal_sums(
                                             |buf|::BufferGrowOutcome::Ok { buffer as cls_a } -> {
                                                 let cls_res: |buf|::BufferGrowOutcome = finish_q2(@q1, move cls_a);
                                                 |buf|::buffer_close(move q1);
-                                                transition cls_res {
+                                                match cls_res {
                                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                         |buf|::buffer_close(move kept_buffer);
                                                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -215,7 +264,8 @@ machine populate_nominal_sums(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_q2(
             q1: @|buf|::ByteBuffer,
@@ -242,12 +292,12 @@ machine populate_nominal_sums(
             crashes? Trap
             crashes? Abort {
             let cr: @[u8] = |pages|::as_slice::<u8>(@cls_buf.run);
-            transition cls_buf.length <= cr.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match cls_buf.length <= cr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     mutable enc: |wire|::PacketEncoder = move encoder;
                     |wire|::encoder_reset(@mutable enc);
-                    transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    match |wire|::encoder_add_package(move enc, "app", 0u32) {
                         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                         |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
@@ -292,7 +342,8 @@ machine populate_nominal_sums(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -305,7 +356,7 @@ machine populate_nominal_sums(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -324,7 +375,8 @@ machine populate_nominal_sums(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_vb(
             sym_buf: @|buf|::ByteBuffer,
@@ -351,7 +403,7 @@ machine populate_nominal_sums(
             crashes? Abort {
             let select_raw: @[u8] = "public machine select(flag:bool8,handle:u64 in Trapping)->ValueBinding{transition flag{false->ValueBinding::Unresolved,_->ValueBinding::Machine{handle:handle}}}";
             let obs_raw: @[u8] = "public machine observe(value:ValueBinding)->u8{transition value{ValueBinding::Machine{handle as h}->check(h),_->0}machine check(h:u64 in Trapping)->u8{transition (h as -Trapping)==42{true->42,_->7}}}";
-            match |buf|::buffer_open(1024u64) {
+            let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(1024u64) {
                 |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 |buf|::BufferOpenOutcome::Ok { buffer as sel_init } ->
                     match |dir|::push_import_types_one(select_raw, "ValueBinding", "ValueBinding", move sel_init) {
@@ -474,7 +526,8 @@ machine populate_nominal_sums(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine apply_rep(
@@ -488,7 +541,7 @@ machine populate_nominal_sums(
             crashes? Trap
             crashes? Abort {
             let source_slice: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
-            transition src_buf.length <= source_slice.length {
+            let outcome: |buf|::BufferGrowOutcome = match src_buf.length <= source_slice.length {
                 false -> |buf|::BufferGrowOutcome::Failed { buffer: move out_init },
                 true ->
                     match hdr.length > 0u64 {
@@ -500,7 +553,8 @@ machine populate_nominal_sums(
                                     |dir|::push_ident_prefix(@source_slice[0..src_buf.length], sym, alias, move buf_with_header)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine apply_step(
@@ -513,7 +567,7 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition prev {
+            let outcome: |buf|::BufferGrowOutcome = match prev {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                     |buf|::buffer_close(move kept_buffer);
                     |buf|::BufferGrowOutcome::Failed { buffer: move out_init }
@@ -523,7 +577,8 @@ machine populate_nominal_sums(
                     |buf|::buffer_close(move p_buf);
                     res
                 }
-            }
+            };
+            outcome
         }
 
         machine finish_vb_encode(
@@ -540,20 +595,20 @@ machine populate_nominal_sums(
             let sr: @[u8] = |pages|::as_slice::<u8>(@sel_buf.run);
             let obr: @[u8] = |pages|::as_slice::<u8>(@obs_buf.run);
             let vbr: @[u8] = |pages|::as_slice::<u8>(@vb_buf.run);
-            transition sel_buf.length <= sr.length && obs_buf.length <= obr.length && vb_buf.length <= vbr.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match sel_buf.length <= sr.length && obs_buf.length <= obr.length && vb_buf.length <= vbr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
-                    let main_s: @[u8] = "use {psi}/ValueBinding.omg;use {psi}/select.omg;use {psi}/observe.omg;machine main()->u8{let h:u64 in Trapping=42 as u64 +Trapping;let yes:|ValueBinding|::ValueBinding=|select|::select(true,h);let no:|ValueBinding|::ValueBinding=|select|::select(false,h);transition |observe|::observe(yes)==42&&|observe|::observe(no)==0{true->42,_->7}}";
+                    let main_s: @[u8] = "use {psi}/ValueBinding.omg;use {psi}/select.omg;use {psi}/observe.omg;machine main()->u8{let h:u64 in Trapping=42 as u64 +Trapping;let yes:|ValueBinding|::ValueBinding=|select|::select(true,h);let no:|ValueBinding|::ValueBinding=|select|::select(false,h);let selected_subject: bool8 = |observe|::observe(yes)==42&&|observe|::observe(no)==0; transition selected_subject {true->42,_->7}}";
                     let vo_sp: |src|::Span = |src|::declaration_span(defs, "public data VisibleOverloads [copy] {");
                     let bp_sp: |src|::Span = |src|::declaration_span(defs, "public data BytePredicate [copy] {");
                     let lq_sp: |src|::Span = |src|::declaration_span(defs, "public data LayoutQuery [copy] {");
-                    transition vo_sp.ok && vo_sp.start <= vo_sp.end && vo_sp.end <= defs.length && bp_sp.ok && bp_sp.start <= bp_sp.end && bp_sp.end <= defs.length
+                    match vo_sp.ok && vo_sp.start <= vo_sp.end && vo_sp.end <= defs.length && bp_sp.ok && bp_sp.start <= bp_sp.end && bp_sp.end <= defs.length
                             && lq_sp.ok && lq_sp.start <= lq_sp.end && lq_sp.end <= defs.length {
                         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                         true -> {
                             mutable enc: |wire|::PacketEncoder = move encoder;
                             |wire|::encoder_reset(@mutable enc);
-                            transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                            match |wire|::encoder_add_package(move enc, "app", 0u32) {
                                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                 |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
@@ -655,7 +710,8 @@ machine populate_nominal_sums(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -688,13 +744,13 @@ machine populate_nominal_sums(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition state {
+            let outcome: |run|::StoreAndEncoderOutcome = match state {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
                 |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                     mutable enc: |wire|::PacketEncoder = move encoder;
                     |wire|::encoder_reset(@mutable enc);
-                    transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    match |wire|::encoder_add_package(move enc, "app", 0u32) {
                         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                         |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
@@ -755,7 +811,8 @@ machine populate_nominal_sums(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -777,7 +834,7 @@ machine populate_sum_equality(
     let s02: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s01,
         "sum-equality-reused-call-result",
-        "data Mode [copy]{case First;case Second;}machine echo(value:Mode)->Mode{value}machine main()->u8{transition echo(Mode::First)!=echo(Mode::Second) && echo(Mode::Second)==echo(Mode::Second){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}machine echo(value:Mode)->Mode{value}machine main()->u8{let selected_subject: bool8 = echo(Mode::First)!=echo(Mode::Second) && echo(Mode::Second)==echo(Mode::Second); transition selected_subject {true->42,_->7}}",
         42i32
     );
     let s03: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
@@ -789,19 +846,19 @@ machine populate_sum_equality(
     let s04: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s03,
         "sum-equality-evaluation-order",
-        "data Mode [copy]{case First;case Second;}data Counter{value:u8;}machine first(counter:@mutable Counter)->Mode{counter.value=1;Mode::First}machine second(counter:@mutable Counter)->Mode{transition counter.value==1{true->Mode::Second,_->Mode::First}}machine main()->u8{mutable counter:Counter;transition first(@mutable counter)!=second(@mutable counter){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}data Counter{value:u8;}machine first(counter:@mutable Counter)->Mode{counter.value=1;Mode::First}machine second(counter:@mutable Counter)->Mode{transition counter.value==1{true->Mode::Second,_->Mode::First}}machine main()->u8{mutable counter:Counter;let selected_subject: bool8 = first(@mutable counter)!=second(@mutable counter); transition selected_subject {true->42,_->7}}",
         42i32
     );
     let s05: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s04,
         "sum-equality-authorized-effect",
-        "data Mode [copy]{case First;case Second;}machine risky()->Mode crashes? Trap{Mode::First}machine compare()->bool8 crashes? Trap{Mode::First==risky()}machine main()->u8 crashes? Trap{transition compare(){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}machine risky()->Mode crashes? Trap{Mode::First}machine compare()->bool8 crashes? Trap{Mode::First==risky()}machine main()->u8 crashes? Trap{let selected_subject: bool8 = compare(); transition selected_subject {true->42,_->7}}",
         42i32
     );
     let s06: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s05,
         "sum-equality-loan-independent-place",
-        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,Mode::First==Mode::First)}machine next(holder:@mutable Holder,answer:bool8)->bool8{answer}}machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,Mode::First==Mode::First)}machine next(holder:@mutable Holder,answer:bool8)->bool8{answer}}machine main()->u8{mutable holder:Holder;let selected_subject: bool8 = blocked(@mutable holder); transition selected_subject {true->42,_->7}}",
         42i32
     );
 
@@ -855,13 +912,13 @@ machine populate_sum_equality(
     let read: |run|::StoreAndEncoderOutcome = |dir|::add_single_exit(
         move s14,
         "sum-equality-before-activation",
-        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,holder.mode==Mode::First)}machine next(holder:@mutable Holder,answer:bool8)->bool8{answer}}machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,holder.mode==Mode::First)}machine next(holder:@mutable Holder,answer:bool8)->bool8{answer}}machine main()->u8{mutable holder:Holder;let selected_subject: bool8 = blocked(@mutable holder); transition selected_subject {true->42,_->7}}",
         42i32
     );
     let s15: |run|::StoreAndEncoderOutcome = |dir|::add_single_refuse_at(
         move read,
         "sum-equality-retains-loans",
-        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,holder.mode==Mode::First,holder)}machine next(holder:@mutable Holder,answer:bool8,other:@Holder)->bool8{answer}}machine main()->u8{mutable holder:Holder;transition blocked(@mutable holder){true->42,_->7}}",
+        "data Mode [copy]{case First;case Second;}data Holder{mode:Mode;}machine blocked(holder:@mutable Holder)->bool8{transition{_->next(holder,holder.mode==Mode::First,holder)}machine next(holder:@mutable Holder,answer:bool8,other:@Holder)->bool8{answer}}machine main()->u8{mutable holder:Holder;let selected_subject: bool8 = blocked(@mutable holder); transition selected_subject {true->42,_->7}}",
         1i32,
         "machine blocked"
     );
@@ -886,7 +943,7 @@ machine populate_sum_equality(
         let fn_sp: |src|::Span = |src|::declaration_span(syntax_defs, "public machine static_integer_is_valid(");
         let ok: bool8 = suf_sp.ok && suf_sp.start <= suf_sp.end && suf_sp.end <= numeric_defs.length && lit_sp.ok && lit_sp.start <= lit_sp.end
             && lit_sp.end <= syntax_defs.length && fn_sp.ok && fn_sp.start <= fn_sp.end && fn_sp.end <= syntax_defs.length;
-        transition ok {
+        let outcome: |run|::StoreAndEncoderOutcome = match ok {
             false ->
                 match state {
                     |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
@@ -926,7 +983,8 @@ machine populate_sum_equality(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine run_si(
             syn_buf: @|buf|::ByteBuffer,
@@ -938,7 +996,7 @@ machine populate_sum_equality(
             crashes? Trap
             crashes? Abort {
             let sr: @[u8] = |pages|::as_slice::<u8>(@syn_buf.run);
-            transition syn_buf.length <= sr.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match syn_buf.length <= sr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let syn_unit: @[u8] = @sr[0..syn_buf.length];
@@ -975,7 +1033,8 @@ machine populate_sum_equality(
                     );
                     one_si(move s3, "sum-equality-product-static-integer-suffixed", "true", "false", "U8", "!", syn_unit, num_unit)
                 }
-            }
+            };
+            outcome
         }
 
         machine one_si(
@@ -991,7 +1050,7 @@ machine populate_sum_equality(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition state {
+            let outcome: |run|::StoreAndEncoderOutcome = match state {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
                 |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -1052,7 +1111,8 @@ machine populate_sum_equality(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine finish_one_si(
@@ -1067,12 +1127,12 @@ machine populate_sum_equality(
             crashes? Trap
             crashes? Abort {
             let mr: @[u8] = |pages|::as_slice::<u8>(@m_buf.run);
-            transition m_buf.length <= mr.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match m_buf.length <= mr.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     mutable enc: |wire|::PacketEncoder = move encoder;
                     |wire|::encoder_reset(@mutable enc);
-                    transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                    match |wire|::encoder_add_package(move enc, "app", 0u32) {
                         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                         |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
@@ -1099,7 +1159,8 @@ machine populate_sum_equality(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1112,7 +1173,7 @@ machine populate_sum_equality(
         crashes? Abort {
         let k_sp: |src|::Span = |src|::declaration_span(syntax_defs, "public data TypeReferenceKind [copy] {");
         let a_sp: |src|::Span = |src|::declaration_span(syntax_defs, "public data ReferenceAccess [copy] {");
-        transition k_sp.ok && k_sp.start <= k_sp.end && k_sp.end <= syntax_defs.length && a_sp.ok && a_sp.start <= a_sp.end && a_sp.end <= syntax_defs.length {
+        let outcome: |run|::StoreAndEncoderOutcome = match k_sp.ok && k_sp.start <= k_sp.end && k_sp.end <= syntax_defs.length && a_sp.ok && a_sp.start <= a_sp.end && a_sp.end <= syntax_defs.length {
             false ->
                 match state {
                     |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
@@ -1135,7 +1196,7 @@ machine populate_sum_equality(
                                     |buf|::BufferGrowOutcome::Ok { buffer as t1 } ->
                                         match |buf|::buffer_push_slice(
                                                 move t1,
-                                                "data TypeReference [copy]{kind:TypeReferenceKind;access:ReferenceAccess;argument_count:u8;}machine same_type_form(left:TypeReference,right:TypeReference)->bool8{transition left.kind!=right.kind || left.access!=right.access || left.argument_count!=right.argument_count{true->false,_->true}}machine main()->u8{let a:TypeReference=TypeReference{kind:TypeReferenceKind::Reference,access:ReferenceAccess::Shared,argument_count:0};let b:TypeReference=TypeReference{kind:TypeReferenceKind::Reference,access:ReferenceAccess::Mutable,argument_count:0};let c:TypeReference=TypeReference{kind:TypeReferenceKind::Array,access:ReferenceAccess::Shared,argument_count:0};transition same_type_form(a,a) && !same_type_form(a,b) && !same_type_form(a,c){true->42,_->7}}"
+                                                "data TypeReference [copy]{kind:TypeReferenceKind;access:ReferenceAccess;argument_count:u8;}machine same_type_form(left:TypeReference,right:TypeReference)->bool8{transition left.kind!=right.kind || left.access!=right.access || left.argument_count!=right.argument_count{true->false,_->true}}machine main()->u8{let a:TypeReference=TypeReference{kind:TypeReferenceKind::Reference,access:ReferenceAccess::Shared,argument_count:0};let b:TypeReference=TypeReference{kind:TypeReferenceKind::Reference,access:ReferenceAccess::Mutable,argument_count:0};let c:TypeReference=TypeReference{kind:TypeReferenceKind::Array,access:ReferenceAccess::Shared,argument_count:0};let selected_subject: bool8 = same_type_form(a,a) && !same_type_form(a,b) && !same_type_form(a,c); transition selected_subject {true->42,_->7}}"
                                             ) {
                                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                 |buf|::buffer_close(move kept_buffer);
@@ -1150,7 +1211,8 @@ machine populate_sum_equality(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_tf(
             tf_buf: @|buf|::ByteBuffer,
@@ -1280,7 +1342,7 @@ machine populate_storage_windows(
     );
 
     let suf_sp: |src|::Span = |src|::declaration_span(numeric_defs, "public data IntegerSuffix [copy] {");
-    transition suf_sp.ok && suf_sp.start <= suf_sp.end && suf_sp.end <= numeric_defs.length {
+    let outcome: |run|::StoreAndEncoderOutcome = match suf_sp.ok && suf_sp.start <= suf_sp.end && suf_sp.end <= numeric_defs.length {
         false ->
             match s11 {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
@@ -1330,7 +1392,8 @@ machine populate_storage_windows(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine encode_two_trees(
         syn_buf: @|buf|::ByteBuffer,
@@ -1344,13 +1407,13 @@ machine populate_storage_windows(
         crashes? Abort {
         let syn_r: @[u8] = |pages|::as_slice::<u8>(@syn_buf.run);
         let src_r: @[u8] = |pages|::as_slice::<u8>(@src_buf.run);
-        let main_s: @[u8] = "use representations/syntax_trees/syntax_trees.omg as syntax;\nmachine mark(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=true;tree.root_count=42;}machine poison(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=false;tree.root_count=7;}machine inspect(a:@|syntax|::SyntaxTrees,b:@|syntax|::SyntaxTrees)->bool8{a.accepted && !b.accepted && a.root_count==42 && b.root_count==7}machine main()->u8{mutable a:|syntax|::SyntaxTrees;mutable b:|syntax|::SyntaxTrees;mark(@mutable a);poison(@mutable b);transition inspect(@a,@b){true->42,_->7}}";
-        transition syn_buf.length <= syn_r.length && src_buf.length <= src_r.length {
+        let main_s: @[u8] = "use representations/syntax_trees/syntax_trees.omg as syntax;\nmachine mark(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=true;tree.root_count=42;}machine poison(tree:@mutable |syntax|::SyntaxTrees){tree.accepted=false;tree.root_count=7;}machine inspect(a:@|syntax|::SyntaxTrees,b:@|syntax|::SyntaxTrees)->bool8{a.accepted && !b.accepted && a.root_count==42 && b.root_count==7}machine main()->u8{mutable a:|syntax|::SyntaxTrees;mutable b:|syntax|::SyntaxTrees;mark(@mutable a);poison(@mutable b);let selected_subject: bool8 = inspect(@a,@b); transition selected_subject {true->42,_->7}}";
+        let outcome: |run|::StoreAndEncoderOutcome = match syn_buf.length <= syn_r.length && src_buf.length <= src_r.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e0, index as _ } ->
@@ -1392,6 +1455,7 @@ machine populate_storage_windows(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

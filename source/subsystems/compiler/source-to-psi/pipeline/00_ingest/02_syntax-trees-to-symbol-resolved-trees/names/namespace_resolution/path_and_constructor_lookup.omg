@@ -91,8 +91,9 @@ machine find_probe_by_prefix_length(
     probe_index: u64
 ) -> PrefixLookupProbe
     requires probe_index <= probes.length
-    terminates by probes.length - probe_index {
-    transition probe_index >= probes.length {
+    terminates by probes.length - probe_index
+{
+    let outcome: PrefixLookupProbe = match probe_index >= probes.length {
         true ->
             PrefixLookupProbe {
                 prefix_length: target_length,
@@ -107,7 +108,8 @@ machine find_probe_by_prefix_length(
                 false -> find_probe_by_prefix_length(probes, target_length, probe_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extend_nested_data_head(
@@ -118,8 +120,9 @@ machine extend_nested_data_head(
     current_prefix_length: u32
 ) -> PathHeadResult
     requires current_prefix_length <= total_segments
-    terminates by total_segments - current_prefix_length {
-    transition current_role != SYMBOL_ROLE_DATA || current_prefix_length >= total_segments {
+    terminates by total_segments - current_prefix_length
+{
+    let outcome: PathHeadResult = match current_role != SYMBOL_ROLE_DATA || current_prefix_length >= total_segments {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_UNIQUE,
                 head_symbol: current_head,
@@ -137,15 +140,17 @@ machine extend_nested_data_head(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_longest_certified_prefix(
     probes: @[PrefixLookupProbe],
     candidate_length: u32
 ) -> PathHeadResult
-    terminates by candidate_length {
-    transition candidate_length < 2u32 {
+    terminates by candidate_length
+{
+    let outcome: PathHeadResult = match candidate_length < 2u32 {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_NOT_FOUND,
                 head_symbol: RESOLUTION_ABSENT,
@@ -162,7 +167,8 @@ machine try_longest_certified_prefix(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve a path's head: preserve ambiguity on segment 0 (never bypass it with a longer
@@ -172,7 +178,7 @@ public machine resolve_path_head_lookup(
     probes: @[PrefixLookupProbe],
     total_segments: u32
 ) -> PathHeadResult {
-    transition total_segments == 0u32 {
+    let outcome: PathHeadResult = match total_segments == 0u32 {
         true -> PathHeadResult {
                 lookup_status: LOOKUP_STATUS_NOT_FOUND,
                 head_symbol: RESOLUTION_ABSENT,
@@ -190,7 +196,8 @@ public machine resolve_path_head_lookup(
                 _ -> try_longest_certified_prefix(probes, total_segments)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_direct_child(
@@ -200,8 +207,9 @@ machine find_direct_child(
     child_index: u64
 ) -> u32
     requires child_index <= children.length
-    terminates by children.length - child_index {
-    transition child_index >= children.length {
+    terminates by children.length - child_index
+{
+    let outcome: u32 = match child_index >= children.length {
         true -> RESOLUTION_ABSENT,
         false -> {
             let row: ChildLookupRow = children[child_index];
@@ -210,7 +218,8 @@ machine find_direct_child(
                 false -> find_direct_child(children, parent_symbol, member_name_hash, child_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_fallback_owner(
@@ -219,8 +228,9 @@ machine find_fallback_owner(
     fallback_index: u64
 ) -> u32
     requires fallback_index <= fallbacks.length
-    terminates by fallbacks.length - fallback_index {
-    transition fallback_index >= fallbacks.length {
+    terminates by fallbacks.length - fallback_index
+{
+    let outcome: u32 = match fallback_index >= fallbacks.length {
         true -> RESOLUTION_ABSENT,
         false -> {
             let row: ParentFallbackRow = fallbacks[fallback_index];
@@ -229,7 +239,8 @@ machine find_fallback_owner(
                 false -> find_fallback_owner(fallbacks, symbol, fallback_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_child_or_fallback(
@@ -239,7 +250,7 @@ machine resolve_child_or_fallback(
     member_name_hash: u64
 ) -> u32 {
     let direct: u32 = find_direct_child(children, parent_symbol, member_name_hash, 0u64);
-    transition direct != RESOLUTION_ABSENT {
+    let outcome: u32 = match direct != RESOLUTION_ABSENT {
         true -> direct,
         false -> {
             let fallback_owner: u32 = find_fallback_owner(fallbacks, parent_symbol, 0u64);
@@ -248,7 +259,8 @@ machine resolve_child_or_fallback(
                 false -> RESOLUTION_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_member_suffix(
@@ -260,8 +272,9 @@ machine walk_member_suffix(
     segment_index: u64
 ) -> ScopedPathPair
     requires segment_index <= suffix_hashes.length
-    terminates by suffix_hashes.length - segment_index {
-    transition segment_index >= suffix_hashes.length {
+    terminates by suffix_hashes.length - segment_index
+{
+    let outcome: ScopedPathPair = match segment_index >= suffix_hashes.length {
         true -> ScopedPathPair { head_symbol: head_symbol, leaf_symbol: current_symbol },
         false -> {
             let next_symbol: u32 = resolve_child_or_fallback(children, fallbacks, current_symbol, suffix_hashes[segment_index]);
@@ -270,7 +283,8 @@ machine walk_member_suffix(
                 false -> walk_member_suffix(children, fallbacks, suffix_hashes, head_symbol, next_symbol, segment_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_scoped_path_suffix(
@@ -298,7 +312,7 @@ public machine select_constructor_type(
     case_first_symbol: u32,
     case_second_symbol: u32
 ) -> ConstructorSelectionResult {
-    match record_status {
+    let selected_outcome: ConstructorSelectionResult = match record_status {
         2u32 -> ConstructorSelectionResult {
                 outcome: CONSTRUCTOR_OUTCOME_AMBIGUOUS,
                 selected_symbol: record_first,
@@ -345,7 +359,8 @@ public machine select_constructor_type(
                         competing_symbol: case_second_symbol
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // Allocation-free two-slot domain membership lookup: stops as soon as two distinct
@@ -357,8 +372,9 @@ machine scan_domain_candidates(
     first_domain: u32
 ) -> DomainMembershipResult
     requires candidate_index <= candidates.length
-    terminates by candidates.length - candidate_index {
-    transition candidate_index >= candidates.length {
+    terminates by candidates.length - candidate_index
+{
+    let outcome: DomainMembershipResult = match candidate_index >= candidates.length {
         true ->
             match first_domain == RESOLUTION_ABSENT {
                 true -> DomainMembershipResult {
@@ -388,7 +404,8 @@ machine scan_domain_candidates(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_membership_domain(
@@ -399,7 +416,7 @@ public machine lookup_membership_domain(
     leaf_candidates: @[DomainCandidateRow],
     target_leaf_hash: u64
 ) -> DomainMembershipResult {
-    transition direct_status == LOOKUP_STATUS_AMBIGUOUS {
+    let outcome: DomainMembershipResult = match direct_status == LOOKUP_STATUS_AMBIGUOUS {
         true -> DomainMembershipResult {
                 status: LOOKUP_STATUS_AMBIGUOUS,
                 first_domain: direct_first,
@@ -427,7 +444,8 @@ public machine lookup_membership_domain(
                 false -> scan_domain_candidates(leaf_candidates, target_leaf_hash, 0u64, initial_first)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine combine_membership_selection(
@@ -437,7 +455,7 @@ public machine combine_membership_selection(
     case_first_symbol: u32,
     case_second_symbol: u32
 ) -> MembershipSelectionResult {
-    match case_status {
+    let selected_outcome: MembershipSelectionResult = match case_status {
         2u32 -> MembershipSelectionResult {
                 outcome: MEMBERSHIP_OUTCOME_AMBIGUOUS,
                 primary_symbol: case_first_symbol,
@@ -477,7 +495,8 @@ public machine combine_membership_selection(
                         secondary_symbol: domain_result.second_domain
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine find_alias_expansion(
@@ -486,8 +505,9 @@ machine find_alias_expansion(
     alias_index: u64
 ) -> AliasExpansionRow
     requires alias_index <= aliases.length
-    terminates by aliases.length - alias_index {
-    transition alias_index >= aliases.length {
+    terminates by aliases.length - alias_index
+{
+    let outcome: AliasExpansionRow = match alias_index >= aliases.length {
         true -> AliasExpansionRow {
                 alias_symbol: RESOLUTION_ABSENT,
                 expanded_target_symbol: RESOLUTION_ABSENT,
@@ -500,7 +520,8 @@ machine find_alias_expansion(
                 false -> find_alias_expansion(aliases, alias_symbol, alias_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Expand up to 64 transparent type-alias hops until reaching a Data carrier that
@@ -524,8 +545,9 @@ public machine follow_transparent_alias_case_carrier(
         case_name_hash: u64,
         remaining_hops: u32
     ) -> u32
-        terminates by remaining_hops {
-        transition remaining_hops == 0u32 || current_symbol == RESOLUTION_ABSENT {
+        terminates by remaining_hops
+    {
+        let outcome: u32 = match remaining_hops == 0u32 || current_symbol == RESOLUTION_ABSENT {
             true -> RESOLUTION_ABSENT,
             false ->
                 match current_role {
@@ -549,6 +571,7 @@ public machine follow_transparent_alias_case_carrier(
                     },
                     _ -> RESOLUTION_ABSENT
                 }
-        }
+        };
+        outcome
     }
 }

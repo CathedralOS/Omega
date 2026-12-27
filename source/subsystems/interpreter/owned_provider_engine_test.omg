@@ -30,7 +30,8 @@ machine expect_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -173,9 +174,10 @@ machine step_loop(
     catalog_bufs: @|st|::CatalogBuffers,
     vm: @mutable |st|::InterpreterState
 ) -> |eng|::RunEvent
-    terminates? {
+    terminates?
+{
     let frames: @[|st|::CallFrame] = |dyn|::as_slice::<|st|::CallFrame>(@vm.frames);
-    transition vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
+    let selected_outcome: |eng|::RunEvent = match vm.frame_depth == 0u64 || vm.frame_depth > frames.length {
         true -> |eng|::RunEvent::CompleteUnit,
         false -> {
             let fidx: u64 = vm.frame_depth - 1u64;
@@ -185,12 +187,13 @@ machine step_loop(
                 active_frame.ops_remaining > 0u64 -> |eng|::exec_one_op(semantic, summary, tables, catalog_bufs, vm),
                 _ -> |eng|::exec_terminator(semantic, summary, tables, catalog_bufs, vm)
             };
-            transition outcome.kind >= 2u8 {
+            match outcome.kind >= 2u8 {
                 true -> outcome.event,
                 false -> step_loop(semantic, summary, tables, catalog_bufs, vm)
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine bind_semantic_slice_place(
@@ -232,7 +235,8 @@ machine run_load_provider_once(
     contained_ok: bool8
 ) -> |eng|::RunEvent
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     |st|::reset_interpreter_state(@mutable bufs.vm);
     bufs.vm.contained = contained;
     let cat_237: @mutable [|st|::CatalogBoundaryRow] = |fixtures|::test_boundary_machines_mut(@mutable bufs.catalog_bufs);
@@ -290,7 +294,8 @@ public machine test_load_provider_boundary_positive_and_fail_closed_twins(
 )
     satisfies OwnedProviderEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sem_buf: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;
@@ -474,7 +479,8 @@ public machine test_owned_provider_custody_borrow_replace_retire_and_frame_fast_
 )
     satisfies OwnedProviderEngineTests::run
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sem_buf: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0u64, role: |wire|::ROLE_CLOSED_PUBLICATION };
     let empty_off: u64 = writer.offset;

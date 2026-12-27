@@ -257,7 +257,7 @@ public machine violations(
         selection_representation_at(24u64)
     ];
     let entry_reason: @[u8] = "entry reachability uses the checked program entry and selected providers";
-    transition |dependency_rules|::transitive_exact_violations(
+    let outcome: |dependencies|::ViolationListOutcome = match |dependency_rules|::transitive_exact_violations(
             metadata,
             @execution_scope[..],
             |paths|::verified_optimization_input(),
@@ -414,5 +414,6 @@ public machine violations(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

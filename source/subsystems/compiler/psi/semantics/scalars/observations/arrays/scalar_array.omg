@@ -76,16 +76,18 @@ machine find_sa_type_step(
     type_id: u32
 ) -> u64
     requires index <= types.length
-    terminates by types.length - index {
-    transition index == types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index == types.length {
         true -> types.length,
         false -> {
-            transition types[index].type_id == type_id {
+            match types[index].type_id == type_id {
                 true -> index,
                 false -> find_sa_type_step(types, index + 1u64, type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine packed_op_lane_spec(
@@ -94,9 +96,9 @@ public machine packed_op_lane_spec(
 ) -> LaneSpec {
     let is_first_or_second: bool8 = role == ROLE_INPUT || role == ROLE_RIGHT_INPUT;
     let is_third_or_result: bool8 = role == ROLE_THIRD_INPUT || role == ROLE_RESULT;
-    transition operation {
+    let outcome: LaneSpec = match operation {
         0u16 -> {
-            transition role == ROLE_THIRD_INPUT {
+            match role == ROLE_THIRD_INPUT {
                 true -> LaneSpec {
                         valid: false,
                         scalar_kind: SCALAR_NONE,
@@ -114,7 +116,7 @@ public machine packed_op_lane_spec(
             }
         },
         1u16 -> {
-            transition is_first_or_second {
+            match is_first_or_second {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -123,7 +125,7 @@ public machine packed_op_lane_spec(
                         lanes: 16u64
                     },
                 false -> {
-                    transition role == ROLE_RESULT {
+                    match role == ROLE_RESULT {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_INTEGER,
@@ -143,7 +145,7 @@ public machine packed_op_lane_spec(
             }
         },
         2u16 -> {
-            transition role == ROLE_RIGHT_INPUT {
+            match role == ROLE_RIGHT_INPUT {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -152,7 +154,7 @@ public machine packed_op_lane_spec(
                         lanes: 8u64
                     },
                 false -> {
-                    transition role == ROLE_INPUT || role == ROLE_RESULT {
+                    match role == ROLE_INPUT || role == ROLE_RESULT {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_INTEGER,
@@ -172,7 +174,7 @@ public machine packed_op_lane_spec(
             }
         },
         3u16 -> {
-            transition is_first_or_second {
+            match is_first_or_second {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -181,7 +183,7 @@ public machine packed_op_lane_spec(
                         lanes: 16u64
                     },
                 false -> {
-                    transition role == ROLE_RESULT {
+                    match role == ROLE_RESULT {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_INTEGER,
@@ -201,7 +203,7 @@ public machine packed_op_lane_spec(
             }
         },
         4u16 -> {
-            transition is_first_or_second {
+            match is_first_or_second {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -210,7 +212,7 @@ public machine packed_op_lane_spec(
                         lanes: 16u64
                     },
                 false -> {
-                    transition is_third_or_result {
+                    match is_third_or_result {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_INTEGER,
@@ -230,7 +232,7 @@ public machine packed_op_lane_spec(
             }
         },
         5u16 -> {
-            transition is_first_or_second {
+            match is_first_or_second {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -239,7 +241,7 @@ public machine packed_op_lane_spec(
                         lanes: 16u64
                     },
                 false -> {
-                    transition is_third_or_result {
+                    match is_third_or_result {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_INTEGER,
@@ -259,7 +261,7 @@ public machine packed_op_lane_spec(
             }
         },
         6u16 -> {
-            transition role == ROLE_INPUT {
+            match role == ROLE_INPUT {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_F32,
@@ -268,7 +270,7 @@ public machine packed_op_lane_spec(
                         lanes: 1u64
                     },
                 false -> {
-                    transition role == ROLE_RESULT {
+                    match role == ROLE_RESULT {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_F32,
@@ -288,7 +290,7 @@ public machine packed_op_lane_spec(
             }
         },
         7u16 -> {
-            transition role == ROLE_INPUT {
+            match role == ROLE_INPUT {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_F64,
@@ -297,7 +299,7 @@ public machine packed_op_lane_spec(
                         lanes: 2u64
                     },
                 false -> {
-                    transition role == ROLE_RESULT {
+                    match role == ROLE_RESULT {
                         true -> LaneSpec {
                                 valid: true,
                                 scalar_kind: SCALAR_F64,
@@ -317,7 +319,7 @@ public machine packed_op_lane_spec(
             }
         },
         8u16 -> {
-            transition role == ROLE_INPUT {
+            match role == ROLE_INPUT {
                 true -> LaneSpec {
                         valid: true,
                         scalar_kind: SCALAR_INTEGER,
@@ -341,7 +343,8 @@ public machine packed_op_lane_spec(
                 int_bits: 0u16,
                 lanes: 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_array_lane_type` / `plain_float_array_type`:
@@ -353,23 +356,23 @@ public machine validate_packed_array_role(
     role: u8
 ) -> bool8 {
     let spec: LaneSpec = packed_op_lane_spec(operation, role);
-    transition !spec.valid {
+    let outcome: bool8 = match !spec.valid {
         true -> false,
         false -> {
             let arr_pos: u64 = find_sa_type_step(types, 0u64, root);
-            transition arr_pos < types.length {
+            match arr_pos < types.length {
                 false -> false,
                 true -> {
                     let array: ScalarArrayTypeRow = types[arr_pos];
-                    transition array.shape != SA_SHAPE_FIXED_ARRAY || !array.has_literal_len || array.literal_len != spec.lanes || !is_plain_packed_type(array) {
+                    match array.shape != SA_SHAPE_FIXED_ARRAY || !array.has_literal_len || array.literal_len != spec.lanes || !is_plain_packed_type(array) {
                         true -> false,
                         false -> {
                             let leaf_pos: u64 = find_sa_type_step(types, 0u64, array.element_type);
-                            transition leaf_pos < types.length {
+                            match leaf_pos < types.length {
                                 false -> false,
                                 true -> {
                                     let leaf: ScalarArrayTypeRow = types[leaf_pos];
-                                    transition leaf.shape != SA_SHAPE_PRIMITIVE_SCALAR || leaf.scalar_kind != spec.scalar_kind {
+                                    match leaf.shape != SA_SHAPE_PRIMITIVE_SCALAR || leaf.scalar_kind != spec.scalar_kind {
                                         true -> false,
                                         false -> {
                                             let carrier_ok: bool8 = spec.scalar_kind != SCALAR_INTEGER || (leaf.int_sign == spec.int_sign && leaf.int_bits == spec.int_bits);
@@ -383,7 +386,8 @@ public machine validate_packed_array_role(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass walk collecting dimensions + leaf count (mirrors optimized `scalar_array_leaf_path_with`).
@@ -398,25 +402,26 @@ machine collect_dims_step(
     overflowed: bool8
 ) -> LeafCountResult
     requires depth <= dims.length
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: LeafCountResult = match steps_left == 0u64 {
         true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
         false -> {
             let position: u64 = find_sa_type_step(types, 0u64, current);
-            transition position < types.length {
+            match position < types.length {
                 false -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
                 true -> {
                     let row: ScalarArrayTypeRow = types[position];
-                    transition row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len {
+                    match row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len {
                         true -> {
-                            transition depth < dims.length {
+                            match depth < dims.length {
                                 false -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
                                 true -> {
                                     dims[depth] = row.literal_len;
-                                    transition row.literal_len == 0u64 {
+                                    match row.literal_len == 0u64 {
                                         true -> collect_dims_step(types, row.element_type, steps_left - 1u64, dims, depth + 1u64, 0u64, true, overflowed),
                                         false -> {
-                                            transition overflowed || saw_zero {
+                                            match overflowed || saw_zero {
                                                 true ->
                                                     collect_dims_step(
                                                         types,
@@ -429,11 +434,11 @@ machine collect_dims_step(
                                                         overflowed
                                                     ),
                                                 false -> {
-                                                    transition acc_count <= 4294967295u64 {
+                                                    match acc_count <= 4294967295u64 {
                                                         false ->
                                                             collect_dims_step(types, row.element_type, steps_left - 1u64, dims, depth + 1u64, 0u64, false, true),
                                                         true -> {
-                                                            transition row.literal_len <= 4294967295u64 {
+                                                            match row.literal_len <= 4294967295u64 {
                                                                 false ->
                                                                     collect_dims_step(
                                                                         types,
@@ -467,13 +472,13 @@ machine collect_dims_step(
                             }
                         },
                         false -> {
-                            transition row.shape == SA_SHAPE_PRIMITIVE_SCALAR && depth > 0u64 {
+                            match row.shape == SA_SHAPE_PRIMITIVE_SCALAR && depth > 0u64 {
                                 false -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
                                 true -> {
-                                    transition saw_zero {
+                                    match saw_zero {
                                         true -> LeafCountResult { valid: true, leaf_type_id: row.type_id, count: 0u64 },
                                         false -> {
-                                            transition overflowed {
+                                            match overflowed {
                                                 true -> LeafCountResult { valid: false, leaf_type_id: 0u32, count: 0u64 },
                                                 false -> LeafCountResult { valid: true, leaf_type_id: row.type_id, count: acc_count }
                                             }
@@ -486,7 +491,8 @@ machine collect_dims_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_dims_depth_step(
@@ -496,19 +502,20 @@ machine count_dims_depth_step(
     depth: u64
 ) -> u64
     requires depth <= 16u64
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: u64 = match steps_left == 0u64 {
         true -> 0u64,
         false -> {
             let position: u64 = find_sa_type_step(types, 0u64, current);
-            transition position < types.length {
+            match position < types.length {
                 false -> 0u64,
                 true -> {
                     let row: ScalarArrayTypeRow = types[position];
-                    transition row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len && depth < 16u64 {
+                    match row.shape == SA_SHAPE_FIXED_ARRAY && row.has_literal_len && depth < 16u64 {
                         true -> count_dims_depth_step(types, row.element_type, steps_left - 1u64, depth + 1u64),
                         false -> {
-                            transition row.shape == SA_SHAPE_PRIMITIVE_SCALAR {
+                            match row.shape == SA_SHAPE_PRIMITIVE_SCALAR {
                                 true -> depth,
                                 false -> 0u64
                             }
@@ -517,7 +524,8 @@ machine count_dims_depth_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decompose_ordinal_step(
@@ -528,13 +536,14 @@ machine decompose_ordinal_step(
 ) -> bool8
     requires position <= dims.length
     requires dims.length <= out_indices.length
-    terminates by position {
-    transition position == 0u64 {
+    terminates by position
+{
+    let outcome: bool8 = match position == 0u64 {
         true -> true,
         false -> {
             let index: u64 = position - 1u64;
             let dim_len: u64 = dims[index];
-            transition dim_len == 0u64 {
+            match dim_len == 0u64 {
                 true -> false,
                 false -> {
                     out_indices[index] = rem_ordinal % dim_len;
@@ -542,7 +551,8 @@ machine decompose_ordinal_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_array_leaf_count(
@@ -560,16 +570,17 @@ public machine scalar_array_leaf_path(
     dims_scratch: @mutable [u64],
     out_indices: @mutable [u64]
 ) -> LeafPathResult
-    requires dims_scratch.length <= out_indices.length {
+    requires dims_scratch.length <= out_indices.length
+{
     let info: LeafCountResult = collect_dims_step(types, root, types.length, dims_scratch, 0u64, 1u64, false, false);
-    transition !info.valid || ordinal >= info.count {
+    let outcome: LeafPathResult = match !info.valid || ordinal >= info.count {
         true -> LeafPathResult { valid: false, depth: 0u64 },
         false -> {
             let depth: u64 = count_dims_depth_step(types, root, types.length, 0u64);
-            transition depth == 0u64 || depth > dims_scratch.length {
+            match depth == 0u64 || depth > dims_scratch.length {
                 true -> LeafPathResult { valid: false, depth: 0u64 },
                 false -> {
-                    transition depth == 1u64 {
+                    match depth == 1u64 {
                         true -> {
                             out_indices[0u64] = ordinal;
                             LeafPathResult { valid: true, depth: 1u64 }
@@ -582,5 +593,6 @@ public machine scalar_array_leaf_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }

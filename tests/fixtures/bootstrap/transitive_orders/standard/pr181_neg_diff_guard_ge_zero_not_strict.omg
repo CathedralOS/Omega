@@ -24,7 +24,7 @@ machine check_atom_bad(text: @[u8], pos: u64) -> u8
 {
     let raw: RawSpan = scan_raw(text, pos);
     let colon: u64 = find_sep(text, raw.start, raw.end);
-    match colon >= raw.end {
+    let outcome: u8 = match colon >= raw.end {
         true -> 1u8,
         false -> {
             let len_len: u64 = colon - raw.start;
@@ -33,7 +33,8 @@ machine check_atom_bad(text: @[u8], pos: u64) -> u8
                 false -> 2u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

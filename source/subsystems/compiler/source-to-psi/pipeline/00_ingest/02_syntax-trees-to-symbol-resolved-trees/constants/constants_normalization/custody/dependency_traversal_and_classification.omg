@@ -77,7 +77,7 @@ public machine classify_constant_call_target(
     input: CallTargetInput
 ) -> CallDispatchAction {
     let trait_req: bool8 = input.symbol_kind == SYM_KIND_STATE && input.is_trait_requirement;
-    match trait_req {
+    let outcome: CallDispatchAction = match trait_req {
         true ->
             CallDispatchAction {
                 action: CALL_ACTION_LOGICAL_ONLY,
@@ -149,7 +149,8 @@ public machine classify_constant_call_target(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_constant_call_query(
@@ -159,7 +160,7 @@ public machine classify_constant_call_query(
     deferred_mode: bool8
 ) -> u8 {
     let native_query: bool8 = builtin_kind == BUILTIN_CODE_LAYOUT && !has_receiver;
-    match native_query && !deferred_mode {
+    let outcome: u8 = match native_query && !deferred_mode {
         true -> CALL_QUERY_ERROR_CODE_LAYOUT,
         false -> {
             let address_query: bool8 = builtin_kind == BUILTIN_ADDRESS_OF && !has_receiver;
@@ -172,7 +173,8 @@ public machine classify_constant_call_query(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ChoiceScanResult [copy] {
@@ -183,7 +185,7 @@ data ChoiceScanResult [copy] {
 machine sat_inc_u32(
     value: u32
 ) -> u32 {
-    match value < 4294967295u32 {
+    transition value < 4294967295u32 {
         true -> value + 1u32,
         false -> 4294967295u32
     }
@@ -194,7 +196,7 @@ machine sat_add_u64(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left <= max_u64 - right {
+    transition left <= max_u64 - right {
         true -> left + right,
         false -> max_u64
     }
@@ -210,8 +212,9 @@ machine scan_selected_call_choices(
 ) -> ChoiceScanResult
     requires selected_spans.length == selected_decls.length
     requires index <= selected_spans.length
-    terminates by selected_spans.length - index {
-    match index < selected_spans.length {
+    terminates by selected_spans.length - index
+{
+    let outcome: ChoiceScanResult = match index < selected_spans.length {
         false -> ChoiceScanResult { count: count, declaration: found_decl },
         true ->
             match selected_spans[index] == target_span {
@@ -222,7 +225,8 @@ machine scan_selected_call_choices(
                         false -> ChoiceScanResult { count: 2u32, declaration: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data CandidateScanResult [copy] {
@@ -240,8 +244,9 @@ machine scan_matching_family_candidates(
 ) -> CandidateScanResult
     requires candidates.length == candidate_decls.length
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    match index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: CandidateScanResult = match index < candidates.length {
         false -> CandidateScanResult { count: count, candidate: found_candidate },
         true ->
             match candidate_decls[index] == target_decl {
@@ -252,7 +257,8 @@ machine scan_matching_family_candidates(
                         false -> CandidateScanResult { count: 2u32, candidate: 0u32 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_unique_constant_overload(
@@ -263,9 +269,10 @@ public machine select_unique_constant_overload(
     target_span: u64
 ) -> OverloadSelectionResult
     requires candidates.length == candidate_decls.length
-    requires selected_spans.length == selected_decls.length {
+    requires selected_spans.length == selected_decls.length
+{
     let choices: ChoiceScanResult = scan_selected_call_choices(selected_spans, selected_decls, target_span, 0u64, 0u32, 0u64);
-    match choices.count == 0u32 {
+    let outcome: OverloadSelectionResult = match choices.count == 0u32 {
         true -> OverloadSelectionResult { status: OVERLOAD_NO_CHOICE, selected_candidate: 0u32 },
         false ->
             match choices.count == 1u32 {
@@ -281,7 +288,8 @@ public machine select_unique_constant_overload(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine clear_dep_visited(
@@ -289,14 +297,16 @@ machine clear_dep_visited(
     index: u64
 ) -> u64
     requires index <= visited.length
-    terminates by visited.length - index {
-    match index < visited.length {
+    terminates by visited.length - index
+{
+    let outcome: u64 = match index < visited.length {
         false -> index,
         true -> {
             visited[index] = 0u8;
             clear_dep_visited(visited, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine push_dep_children(
@@ -307,8 +317,9 @@ machine push_dep_children(
     top: u64
 ) -> u64
     requires child_start <= 4294967295u64 && remaining <= 4294967295u64
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> top,
         false -> {
             let offset: u64 = remaining - 1u64;
@@ -321,7 +332,8 @@ machine push_dep_children(
                 false -> push_dep_children(child_edges, child_start, offset, work_stack, top)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine should_follow_type_decl(
@@ -329,7 +341,7 @@ machine should_follow_type_decl(
     follow_dependencies: bool8,
     declaration_readiness: bool8
 ) -> u8 {
-    match follow_dependencies {
+    let outcome: u8 = match follow_dependencies {
         false -> 0u8,
         true -> {
             let is_math_or_prop: bool8 = node.symbol_kind == SYM_KIND_MATH_DEF || node.symbol_kind == SYM_KIND_PROPOSITION;
@@ -348,7 +360,8 @@ machine should_follow_type_decl(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine traverse_dep_loop(
@@ -365,8 +378,9 @@ machine traverse_dep_loop(
     followed_math_or_prop: u32,
     followed_data_or_alias: u32
 ) -> DepClosureSummary
-    terminates by budget {
-    match budget == 0u64 || top == 0u64 {
+    terminates by budget
+{
+    let outcome: DepClosureSummary = match budget == 0u64 || top == 0u64 {
         true ->
             DepClosureSummary {
                 visited_nodes: visited_nodes,
@@ -509,7 +523,8 @@ machine traverse_dep_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine traverse_constant_dependency_closure(
@@ -522,7 +537,7 @@ public machine traverse_constant_dependency_closure(
     work_stack: @mutable [u32]
 ) -> DepClosureSummary {
     _ = clear_dep_visited(visited, 0u64);
-    match work_stack.length > 0u64 {
+    let outcome: DepClosureSummary = match work_stack.length > 0u64 {
         false -> DepClosureSummary {
                 visited_nodes: 0u32,
                 recorded_operators: 0u32,
@@ -534,5 +549,6 @@ public machine traverse_constant_dependency_closure(
             let budget: u64 = sat_add_u64(sat_add_u64(nodes.length, child_edges.length), 2u64);
             traverse_dep_loop(nodes, child_edges, follow_dependencies, declaration_readiness, visited, work_stack, 1u64, budget, 0u32, 0u32, 0u32, 0u32)
         }
-    }
+    };
+    outcome
 }

@@ -18,7 +18,7 @@ public machine skip_json_whitespace(
     ensures result >= position && result <= text.length
     reaches none
     terminates by text.length - position {
-    transition position < text.length {
+    let outcome: u64 = match position < text.length {
         false -> text.length,
         true -> {
             let byte: u8 = text[position];
@@ -27,7 +27,8 @@ public machine skip_json_whitespace(
                 false -> position
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_json_string_end(
@@ -47,7 +48,7 @@ machine scan_json_string_end(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position >= text.length {
+        let outcome: u64 = match position >= text.length {
             true -> text.length,
             false -> {
                 let byte: u8 = text[position];
@@ -64,7 +65,8 @@ machine scan_json_string_end(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -75,7 +77,7 @@ machine scan_json_value_end(
     requires start <= text.length
     ensures result >= start && result <= text.length
     reaches none {
-    transition start >= text.length {
+    let outcome: u64 = match start >= text.length {
         true -> text.length,
         false -> {
             let first: u8 = text[start];
@@ -104,7 +106,8 @@ machine scan_json_value_end(
                 _ -> scan_scalar_end(text, start)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_balanced_container(
         text: @[u8],
@@ -115,7 +118,7 @@ machine scan_json_value_end(
         ensures result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length {
+        let outcome: u64 = match position < text.length {
             false -> text.length,
             true -> {
                 let byte: u8 = text[position];
@@ -142,7 +145,8 @@ machine scan_json_value_end(
                     _ -> scan_balanced_container(text, position + 1u64, depth)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_scalar_end(
@@ -153,7 +157,7 @@ machine scan_json_value_end(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position >= text.length {
+        let outcome: u64 = match position >= text.length {
             true -> text.length,
             false -> {
                 let byte: u8 = text[position];
@@ -162,7 +166,8 @@ machine scan_json_value_end(
                     false -> scan_scalar_end(text, position + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -173,7 +178,7 @@ machine hex_four_value(
 ) -> i32
     requires start <= end_pos && end_pos <= raw_quoted.length
     reaches none {
-    transition end_pos >= 4u64 && start <= end_pos - 4u64 {
+    let outcome: i32 = match end_pos >= 4u64 && start <= end_pos - 4u64 {
         false -> -1i32,
         true -> {
             let nibble_0: i8 = |bytes|::hex_nibble_value(raw_quoted[start]);
@@ -185,7 +190,8 @@ machine hex_four_value(
                 true -> ((nibble_0 as i32) << 12) | ((nibble_1 as i32) << 8) | ((nibble_2 as i32) << 4) | (nibble_3 as i32)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_codepoint_utf8(
@@ -197,7 +203,7 @@ machine encode_codepoint_utf8(
     ensures $out_len <= 4u64
     reaches none {
     $out_len = 0u64;
-    transition codepoint < 128u64 {
+    let outcome: bool8 = match codepoint < 128u64 {
         true -> {
             output[0] = codepoint as u8;
             $out_len = 1u64;
@@ -234,7 +240,8 @@ machine encode_codepoint_utf8(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_unicode_escape_utf8(
@@ -251,7 +258,7 @@ machine decode_unicode_escape_utf8(
     $out_len = 0u64;
     $out_next_pos = after_u;
     let high_unit: i32 = hex_four_value(raw_quoted, after_u, end_pos);
-    transition high_unit < 0i32 || end_pos < 4u64 || after_u > end_pos - 4u64 {
+    let outcome: bool8 = match high_unit < 0i32 || end_pos < 4u64 || after_u > end_pos - 4u64 {
         true -> false,
         false -> {
             let after_first: u64 = after_u + 4u64;
@@ -278,7 +285,8 @@ machine decode_unicode_escape_utf8(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_json_string_to_slice(
@@ -303,7 +311,7 @@ public machine decode_json_string_to_slice(
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
-        transition position >= end_pos {
+        let outcome: bool8 = match position >= end_pos {
             true -> true,
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -373,7 +381,8 @@ public machine decode_json_string_to_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -397,7 +406,7 @@ public machine is_json_string_equal(
         requires position <= end_pos && end_pos <= raw_quoted.length && exp_index <= expected.length
         reaches none
         terminates by end_pos - position {
-        transition position >= end_pos {
+        let outcome: bool8 = match position >= end_pos {
             true -> exp_index == expected.length,
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -459,7 +468,8 @@ public machine is_json_string_equal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -483,7 +493,7 @@ public machine find_object_field_raw(
         reaches none
         terminates by text.length - position {
         let key_start: u64 = skip_json_whitespace(text, position);
-        transition key_start < text.length {
+        let outcome: JsonSpan = match key_start < text.length {
             false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
             true ->
                 match text[key_start] == 125u8 || text[key_start] != 34u8 {
@@ -516,7 +526,8 @@ public machine find_object_field_raw(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -525,7 +536,7 @@ machine json_string_ends_with(
     suffix: @[u8]
 ) -> bool8
     reaches none {
-    transition raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
+    let outcome: bool8 = match raw_quoted.length >= 2u64 && raw_quoted[0] == 34u8 && raw_quoted[raw_quoted.length - 1u64] == 34u8 {
         false -> false,
         true -> {
             let inner_end: u64 = raw_quoted.length - 1u64;
@@ -539,7 +550,8 @@ machine json_string_ends_with(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine measure_decoded_length(
         raw_quoted: @[u8],
@@ -550,7 +562,7 @@ machine json_string_ends_with(
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
-        transition position >= end_pos {
+        let outcome: bool8 = match position >= end_pos {
             true -> true,
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -601,7 +613,8 @@ machine json_string_ends_with(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_chunk_at(
@@ -615,7 +628,7 @@ machine json_string_ends_with(
         requires chunk_length <= chunk.length && chunk_index <= chunk_length
         reaches none
         terminates by chunk_length - chunk_index {
-        transition chunk_index >= chunk_length {
+        let outcome: bool8 = match chunk_index >= chunk_length {
             true -> true,
             false -> {
                 let current_decoded: u64 = decoded_offset +| chunk_index;
@@ -630,7 +643,8 @@ machine json_string_ends_with(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine match_decoded_tail(
@@ -644,7 +658,7 @@ machine json_string_ends_with(
         requires position <= end_pos && end_pos <= raw_quoted.length
         reaches none
         terminates by end_pos - position {
-        transition position >= end_pos {
+        let outcome: bool8 = match position >= end_pos {
             true -> decoded_offset == target_start +| suffix.length,
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -705,7 +719,8 @@ machine json_string_ends_with(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -729,7 +744,7 @@ public machine find_array_string_by_suffix_span(
         reaches none
         terminates by text.length - position {
         let item_start: u64 = skip_json_whitespace(text, position);
-        transition item_start < text.length {
+        let outcome: JsonSpan = match item_start < text.length {
             false -> JsonSpan { found: false, start: 0u64, end: 0u64 },
             true ->
                 match text[item_start] == 93u8 {
@@ -752,7 +767,8 @@ public machine find_array_string_by_suffix_span(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -773,14 +789,15 @@ public machine append_indent(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: |bytes|::BufferAppendOutcome = match remaining > 0 {
             true ->
                 match |bytes|::buffer_append_bytes(move buffer, "  ") {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> step(move next_buffer, remaining - 1)
                 },
             false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer }
-        }
+        };
+        outcome
     }
 }
 
@@ -791,14 +808,15 @@ public machine append_json_string(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_append_byte(move buffer, 34) {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_byte(move buffer, 34) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as opened } ->
             match append_escaped(move opened, text, 0, text.length) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as body } -> |bytes|::buffer_append_byte(move body, 34)
             }
-    }
+    };
+    outcome
 
     machine append_escaped(
         buffer: |bytes|::DynamicBytes,
@@ -811,14 +829,15 @@ public machine append_json_string(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: |bytes|::BufferAppendOutcome = match remaining > 0 {
             false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
             true ->
                 match append_one_escaped_byte(move buffer, text[index]) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_buffer } -> append_escaped(move next_buffer, text, index + 1, remaining - 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_one_escaped_byte(
@@ -828,7 +847,7 @@ public machine append_json_string(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition byte {
+        let outcome: |bytes|::BufferAppendOutcome = match byte {
             34 -> |bytes|::buffer_append_bytes(move buffer, "\\\""),
             92 -> |bytes|::buffer_append_bytes(move buffer, "\\\\"),
             8 -> |bytes|::buffer_append_bytes(move buffer, "\\b"),
@@ -853,7 +872,8 @@ public machine append_json_string(
                     },
                     false -> |bytes|::buffer_append_byte(move buffer, byte)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -865,14 +885,15 @@ public machine append_json_key_prefix(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_indent(move buffer, depth) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_indent(move buffer, depth) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as indented } ->
             match append_json_string(move indented, key) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as keyed } -> |bytes|::buffer_append_bytes(move keyed, ": ")
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_string_field(
@@ -885,14 +906,15 @@ public machine append_json_string_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match append_json_string(move prefix, value) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_u64_field(
@@ -905,14 +927,15 @@ public machine append_json_u64_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match |bytes|::buffer_append_u64(move prefix, value) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_i64_field(
@@ -925,14 +948,15 @@ public machine append_json_i64_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match |bytes|::buffer_append_i64(move prefix, value) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_bool_field(
@@ -949,14 +973,15 @@ public machine append_json_bool_field(
         true -> "true",
         false -> "false"
     };
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match |bytes|::buffer_append_bytes(move prefix, literal) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_null_field(
@@ -968,14 +993,15 @@ public machine append_json_null_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match |bytes|::buffer_append_bytes(move prefix, "null") {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_json_string_array_field(
@@ -988,7 +1014,7 @@ public machine append_json_string_array_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match items.length == 0 {
@@ -1022,7 +1048,8 @@ public machine append_json_string_array_field(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_items(
         buffer: |bytes|::DynamicBytes,
@@ -1036,7 +1063,7 @@ public machine append_json_string_array_field(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: |bytes|::BufferAppendOutcome = match remaining > 0 {
             false -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
             true ->
                 match append_indent(move buffer, depth) {
@@ -1052,7 +1079,8 @@ public machine append_json_string_array_field(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1128,7 +1156,7 @@ public machine json_array_element_at(
     position: u64
 ) -> JsonArrayStep
     reaches none {
-    transition position <= array_json.length {
+    let outcome: JsonArrayStep = match position <= array_json.length {
         false -> JsonArrayStep {
                 found: false,
                 item_start: 0u64,
@@ -1169,7 +1197,8 @@ public machine json_array_element_at(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine json_object_first_entry(
@@ -1195,7 +1224,7 @@ public machine json_object_entry_at(
     position: u64
 ) -> JsonObjectEntryStep
     reaches none {
-    transition position <= object_json.length {
+    let outcome: JsonObjectEntryStep = match position <= object_json.length {
         false -> JsonObjectEntryStep {
                 found: false,
                 key_start: 0u64,
@@ -1263,7 +1292,8 @@ public machine json_object_entry_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_json_string_to_buffer(
@@ -1285,7 +1315,7 @@ public machine decode_json_string_to_buffer(
     ) -> i32
         requires start <= end_pos && end_pos <= raw_quoted.length
         reaches none {
-        transition end_pos >= 4u64 && start <= end_pos - 4u64 {
+        let outcome: i32 = match end_pos >= 4u64 && start <= end_pos - 4u64 {
             false -> -1i32,
             true -> {
                 let nibble_0: i8 = |bytes|::hex_nibble_value(raw_quoted[start]);
@@ -1297,7 +1327,8 @@ public machine decode_json_string_to_buffer(
                     true -> ((nibble_0 as i32) << 12) | ((nibble_1 as i32) << 8) | ((nibble_2 as i32) << 4) | (nibble_3 as i32)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_codepoint_utf8(
@@ -1307,7 +1338,7 @@ public machine decode_json_string_to_buffer(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition codepoint < 128u64 {
+        let outcome: |bytes|::BufferAppendOutcome = match codepoint < 128u64 {
             true -> |bytes|::buffer_append_byte(move destination, codepoint as u8),
             false ->
                 match codepoint < 2048u64 {
@@ -1343,7 +1374,8 @@ public machine decode_json_string_to_buffer(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -1357,7 +1389,7 @@ public machine decode_json_string_to_buffer(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by end_pos - position {
-        transition position >= end_pos {
+        let outcome: |bytes|::BufferAppendOutcome = match position >= end_pos {
             true -> |bytes|::BufferAppendOutcome::Ok { buffer: move destination },
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -1445,7 +1477,8 @@ public machine decode_json_string_to_buffer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1458,7 +1491,7 @@ public machine parse_object_string_field_to_buffer(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let span: JsonSpan = find_object_field_raw(object_json, key);
-    transition span.found && span.end <= object_json.length && span.start <= span.end {
+    let outcome: JsonStringFieldOutcome = match span.found && span.end <= object_json.length && span.start <= span.end {
         false -> JsonStringFieldOutcome::Missing { buffer: move destination },
         true -> {
             let raw_slice: @[u8] = @object_json[span.start..span.end];
@@ -1471,7 +1504,8 @@ public machine parse_object_string_field_to_buffer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_object_u64_field(
@@ -1480,14 +1514,15 @@ public machine parse_object_u64_field(
 ) -> JsonOptionalU64
     reaches none {
     let span: JsonSpan = find_object_field_raw(object_json, key);
-    transition span.found && span.end <= object_json.length && span.start < span.end {
+    let outcome: JsonOptionalU64 = match span.found && span.end <= object_json.length && span.start < span.end {
         false -> JsonOptionalU64 { found: false, value: 0u64 },
         true ->
             match |bytes|::parse_u64_decimal(@object_json[span.start..span.end]) {
                 |bytes|::U64ParseOutcome::Ok { value } -> JsonOptionalU64 { found: true, value: value },
                 |bytes|::U64ParseOutcome::Invalid -> JsonOptionalU64 { found: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_object_i64_field(
@@ -1496,14 +1531,15 @@ public machine parse_object_i64_field(
 ) -> JsonOptionalI64
     reaches none {
     let span: JsonSpan = find_object_field_raw(object_json, key);
-    transition span.found && span.end <= object_json.length && span.start < span.end {
+    let outcome: JsonOptionalI64 = match span.found && span.end <= object_json.length && span.start < span.end {
         false -> JsonOptionalI64 { found: false, value: 0i64 },
         true ->
             match |bytes|::parse_i64_decimal(@object_json[span.start..span.end]) {
                 |bytes|::I64ParseOutcome::Ok { value } -> JsonOptionalI64 { found: true, value: value },
                 |bytes|::I64ParseOutcome::Invalid -> JsonOptionalI64 { found: false, value: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_object_bool_field(
@@ -1512,7 +1548,7 @@ public machine parse_object_bool_field(
 ) -> JsonOptionalBool
     reaches none {
     let span: JsonSpan = find_object_field_raw(object_json, key);
-    transition span.found && span.end <= object_json.length && span.start < span.end {
+    let outcome: JsonOptionalBool = match span.found && span.end <= object_json.length && span.start < span.end {
         false -> JsonOptionalBool { found: false, value: false },
         true -> {
             let raw_slice: @[u8] = @object_json[span.start..span.end];
@@ -1525,7 +1561,8 @@ public machine parse_object_bool_field(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_json_nullable_string_field(
@@ -1539,7 +1576,7 @@ public machine append_json_nullable_string_field(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |bytes|::BufferAppendOutcome = match append_json_key_prefix(move buffer, depth, key) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
             match present {
@@ -1554,5 +1591,6 @@ public machine append_json_nullable_string_field(
                         |bytes|::BufferAppendOutcome::Ok { buffer as written } -> append_field_end(move written, trailing_comma)
                     }
             }
-    }
+    };
+    outcome
 }

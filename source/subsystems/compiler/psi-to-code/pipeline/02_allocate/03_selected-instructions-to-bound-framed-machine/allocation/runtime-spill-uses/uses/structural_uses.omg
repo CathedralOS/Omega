@@ -114,7 +114,7 @@ public machine encode_definition_anchor(
     has_anchor: bool8,
     index: u64
 ) -> AnchorEncodeOutcome {
-    match has_anchor {
+    let outcome: AnchorEncodeOutcome = match has_anchor {
         false -> AnchorEncodeOutcome { status: SU_OK, encoded: SU_NO_DEFINITION_ANCHOR },
         true ->
             match index >= (SU_NO_DEFINITION_ANCHOR as u64) {
@@ -124,13 +124,14 @@ public machine encode_definition_anchor(
                     },
                 false -> AnchorEncodeOutcome { status: SU_OK, encoded: index as u32 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_definition_anchor(
     slot: u32
 ) -> AnchorDecodeOutcome {
-    match slot == SU_NO_DEFINITION_ANCHOR {
+    transition slot == SU_NO_DEFINITION_ANCHOR {
         true -> AnchorDecodeOutcome { present: false, index: 0u64 },
         false -> AnchorDecodeOutcome { present: true, index: slot as u64 }
     }
@@ -147,7 +148,7 @@ public machine register_inst_span_from_detail(
     end: u64,
     has_interior: bool8
 ) -> SpanEncodeOutcome {
-    match present {
+    let outcome: SpanEncodeOutcome = match present {
         false -> SpanEncodeOutcome { status: SU_OK, span: register_inst_span_none() },
         true ->
             match start >= (SU_U32_MAX as u64) || end >(SU_U32_MAX as u64) {
@@ -164,7 +165,8 @@ public machine register_inst_span_from_detail(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine register_inst_span_is_present(
@@ -197,7 +199,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match left > 18446744073709551615u64 - right {
+    transition left > 18446744073709551615u64 - right {
         true -> CheckedU64 { ok: false, val: 0u64 },
         false -> CheckedU64 { ok: true, val: left + right }
     }
@@ -207,14 +209,15 @@ machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match left == 0u64 || right == 0u64 {
+    let outcome: CheckedU64 = match left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, val: 0u64 },
         false ->
             match left > 18446744073709551615u64 / right {
                 true -> CheckedU64 { ok: false, val: 0u64 },
                 false -> CheckedU64 { ok: true, val: left *% right }
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_derivation_work_steps(
@@ -273,7 +276,7 @@ public machine compute_derivation_work_steps(
         false -> CheckedU64 { ok: false, val: 0u64 },
         true -> checked_add_u64(s6.val, m_mem.val)
     };
-    match s7.ok {
+    let outcome: WorkBudgetOutcome = match s7.ok {
         false -> WorkBudgetOutcome {
                 status: SU_ERR_IDENTITY_OVERFLOW,
                 steps: 0u64,
@@ -296,7 +299,8 @@ public machine compute_derivation_work_steps(
                     WorkBudgetOutcome { status: SU_OK, steps: s7.val, reuse_slots: reuse }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data StoreWriteMask [copy] {
@@ -311,8 +315,9 @@ machine accumulate_write_units(
     accumulator: StoreWriteMask
 ) -> StoreWriteMask
     requires index <= units.length
-    terminates by units.length - index {
-    match index < units.length {
+    terminates by units.length - index
+{
+    let outcome: StoreWriteMask = match index < units.length {
         false -> accumulator,
         true -> {
             let unit_value: u32 = units[index];
@@ -335,7 +340,8 @@ machine accumulate_write_units(
             };
             accumulate_write_units(units, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 machine unit_in_slice(
@@ -344,15 +350,17 @@ machine unit_in_slice(
     target: u32
 ) -> bool8
     requires index <= units.length
-    terminates by units.length - index {
-    match index < units.length {
+    terminates by units.length - index
+{
+    let outcome: bool8 = match index < units.length {
         false -> false,
         true ->
             match units[index] == target {
                 true -> true,
                 false -> unit_in_slice(units, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine unit_written_by_store(
@@ -363,7 +371,7 @@ machine unit_written_by_store(
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
 ) -> bool8 {
-    match unit_value < 64u32 {
+    let outcome: bool8 = match unit_value < 64u32 {
         true -> (mask.lo & (1u64 << (unit_value as u64))) != 0u64,
         false ->
             match unit_value < 128u32 {
@@ -375,7 +383,8 @@ machine unit_written_by_store(
                         unit_value
                     ) || unit_in_slice(addr_imp_defs, 0u64, unit_value))
             }
-    }
+    };
+    outcome
 }
 
 machine any_unit_in_range_written(
@@ -390,15 +399,17 @@ machine any_unit_in_range_written(
 ) -> bool8
     requires end <= pool.length
     requires index <= end
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> false,
         true ->
             match unit_written_by_store(pool[index], mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs) {
                 true -> true,
                 false -> any_unit_in_range_written(pool, index + 1u64, end, mask, store_clobbers, addr_clobbers, store_imp_defs, addr_imp_defs)
             }
-    }
+    };
+    outcome
 }
 
 machine any_class_view_written(
@@ -414,8 +425,9 @@ machine any_class_view_written(
     addr_imp_defs: @[u32]
 ) -> bool8
     requires index <= class_view_ids.length
-    terminates by class_view_ids.length - index {
-    match index < class_view_ids.length {
+    terminates by class_view_ids.length - index
+{
+    let outcome: bool8 = match index < class_view_ids.length {
         false -> false,
         true -> {
             let vid: u32 = class_view_ids[index];
@@ -467,7 +479,8 @@ machine any_class_view_written(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine store_writes_victim_class(
@@ -481,7 +494,7 @@ public machine store_writes_victim_class(
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
 ) -> bool8 {
-    match class_found {
+    let outcome: bool8 = match class_found {
         false -> true,
         true -> {
             let m0: StoreWriteMask = StoreWriteMask { lo: 0u64, hi: 0u64, has_high: false };
@@ -506,7 +519,8 @@ public machine store_writes_victim_class(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -517,7 +531,7 @@ public machine next_chunk_width(
     byte_size: u32,
     offset: u32
 ) -> u8 {
-    match offset >= byte_size {
+    let outcome: u8 = match offset >= byte_size {
         true -> 0u8,
         false -> {
             let remaining: u32 = byte_size - offset;
@@ -528,13 +542,14 @@ public machine next_chunk_width(
                 _ -> 1u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine expected_load_kind_for_chunk(
     width: u8
 ) -> u8 {
-    match {
+    transition {
         width == 8u8 -> SU_INST_LOAD64,
         width == 4u8 -> SU_INST_LOAD32,
         width == 2u8 -> SU_INST_LOAD16,
@@ -550,15 +565,17 @@ machine slice_contains_u32(
 ) -> bool8
     requires byte_length <= buffer.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match buffer[index] == target {
                 true -> true,
                 false -> slice_contains_u32(buffer, index + 1u64, byte_length, target)
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_chunks_step(
@@ -577,8 +594,9 @@ machine resolve_chunks_step(
     requires index <= accesses.length
     requires loads_len <= out_loads.length
     requires seen_len <= seen_reads.length
-    terminates by accesses.length - index {
-    match index < accesses.length {
+    terminates by accesses.length - index
+{
+    let outcome: StructuralUseOutcome = match index < accesses.length {
         false ->
             match offset == req.byte_size && has_first {
                 false ->
@@ -752,7 +770,8 @@ machine resolve_chunks_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_structural_use_chunks(
@@ -761,7 +780,7 @@ public machine resolve_structural_use_chunks(
     out_loads: @mutable [u32],
     seen_reads_scratch: @mutable [u32]
 ) -> StructuralUseOutcome {
-    match req.byte_size == 0u32 {
+    let outcome: StructuralUseOutcome = match req.byte_size == 0u32 {
         true -> StructuralUseOutcome {
                 status: SU_OK,
                 loads_len: 0u64,
@@ -781,5 +800,6 @@ public machine resolve_structural_use_chunks(
                     },
                 false -> resolve_chunks_step(req, accesses, 0u64, 0u32, false, false, 0u64, out_loads, 0u64, seen_reads_scratch, 0u64)
             }
-    }
+    };
+    outcome
 }

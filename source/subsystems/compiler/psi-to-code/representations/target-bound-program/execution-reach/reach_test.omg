@@ -10,7 +10,8 @@ public trait ExecutionReachTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -20,14 +21,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_execution_reach_sorts_and_queries()
     satisfies ExecutionReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machines: [u64; 4] = [30u64, 10u64, 40u64, 20u64];
     mutable boundaries: [u64; 3] = [9u64, 3u64, 6u64];
     let cbs: [|er|::ReachedCallback; 2] = [
@@ -61,7 +64,8 @@ public machine test_execution_reach_sorts_and_queries()
 
 public machine test_execution_reach_only_sorts_and_searches_live_prefixes()
     satisfies ExecutionReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machines: [u64; 4] = [50u64, 10u64, 30u64, 20u64];
     mutable boundaries: [u64; 3] = [90u64, 12u64, 50u64];
     let callbacks: [|er|::ReachedCallback; 0] = [];
@@ -81,14 +85,15 @@ machine fill_dense_ids(
     count: u64
 )
     requires count <= out_ids.length && index <= count && count <= 1024u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             out_ids[index] = index + 1u64;
             fill_dense_ids(out_ids, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_sparse_descending_ids(
@@ -97,15 +102,16 @@ machine fill_sparse_descending_ids(
     count: u64
 )
     requires count <= out_ids.length && index <= count && count <= 1024u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let rev: u64 = count - 1u64 - index;
             out_ids[index] = rev * 3u64 + 5u64;
             fill_sparse_descending_ids(out_ids, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_callbacks(
@@ -114,8 +120,9 @@ machine fill_callbacks(
     count: u64
 )
     requires count <= out_cbs.length && index <= count && count <= 1024u64
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             out_cbs[index] = |er|::ReachedCallback {
@@ -124,12 +131,13 @@ machine fill_callbacks(
             };
             fill_callbacks(out_cbs, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_dense_and_sparse_execution_reach()
     satisfies ExecutionReachTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable src_machines: [u64; 160];
     mutable src_boundaries: [u64; 160];
     mutable src_callbacks: [|er|::ReachedCallback; 80];

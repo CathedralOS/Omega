@@ -129,10 +129,10 @@ machine main(
     machine check_wrap()
         terminates?
         blocks? {
-        transition wrap_at_capacity() {
+        match wrap_at_capacity() {
             true -> blocks? good(),
             _ -> blocks? bad_wrap()
-        }
+        };
     }
 
     machine bad_wrap()

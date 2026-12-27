@@ -241,15 +241,16 @@ public machine pair_survivor_operand(
 public machine pair_result_operand(
     rule: SelectedInstructionPairRule
 ) -> OptionalU16 {
-    transition rule.result == RESULT_IMPLICIT_UNITS {
+    let outcome: OptionalU16 = match rule.result == RESULT_IMPLICIT_UNITS {
         true -> OptionalU16 { some: false, value: 0u16 },
         false -> {
-            transition rule.operand_shape.position == POS_SOLE {
+            match rule.operand_shape.position == POS_SOLE {
                 true -> OptionalU16 { some: true, value: 1u16 },
                 false -> OptionalU16 { some: true, value: 2u16 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedInstructionPairRule::rewritten_row_roles`.
@@ -258,13 +259,13 @@ public machine pair_rewritten_row_roles(
 ) -> RowRoles {
     let rk: u8 = rule.operand_shape.result_kind;
     let outcome: u8 = rule.result;
-    transition rk == OP_RES_SURVIVING && outcome == RESULT_SCALAR_REGISTER {
+    let selected_outcome: RowRoles = match rk == OP_RES_SURVIVING && outcome == RESULT_SCALAR_REGISTER {
         true -> RowRoles { valid: true, has_surviving_use: true, has_scalar_def: true },
         false -> {
-            transition (rk == OP_RES_SURVIVING || rk == OP_RES_SWAPPED) && outcome == RESULT_IMPLICIT_UNITS {
+            match (rk == OP_RES_SURVIVING || rk == OP_RES_SWAPPED) && outcome == RESULT_IMPLICIT_UNITS {
                 true -> RowRoles { valid: true, has_surviving_use: true, has_scalar_def: false },
                 false -> {
-                    transition (rk == OP_RES_CONSTANT_OF_LITERAL || rk == OP_RES_LITERAL_RECOMPUTE) && outcome == RESULT_SCALAR_REGISTER {
+                    match (rk == OP_RES_CONSTANT_OF_LITERAL || rk == OP_RES_LITERAL_RECOMPUTE) && outcome == RESULT_SCALAR_REGISTER {
                         true -> RowRoles { valid: true, has_surviving_use: false, has_scalar_def: true },
                         false -> RowRoles {
                                 valid: false,
@@ -275,7 +276,8 @@ public machine pair_rewritten_row_roles(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `SelectedInstructionPairRule::admits_immediate`.
@@ -309,17 +311,17 @@ public machine pair_fold_immediate(
     rule: SelectedInstructionPairRule,
     literal: u64
 ) -> FoldImmediateResult {
-    transition rule.operand_shape.result_kind {
+    let outcome: FoldImmediateResult = match rule.operand_shape.result_kind {
         0u8 -> FoldImmediateResult { ok: true, value: literal }, // OP_RES_SURVIVING
         2u8 -> FoldImmediateResult { ok: true, value: literal }, // OP_RES_SWAPPED
         1u8 -> { // OP_RES_CONSTANT_OF_LITERAL
-            transition rule.consumer == SEM_SATURATING_ADD {
+            match rule.consumer == SEM_SATURATING_ADD {
                 true -> FoldImmediateResult { ok: true, value: carrier_maximum_bits(rule.consumer_carrier) },
                 false -> FoldImmediateResult { ok: true, value: 0u64 }
             }
         },
         3u8 -> { // OP_RES_LITERAL_RECOMPUTE
-            transition rule.consumer {
+            match rule.consumer {
                 17u8 -> FoldImmediateResult { ok: true, value: literal }, // SEM_COPY_I64
                 11u8 -> FoldImmediateResult { ok: true, value: literal & 255u64 }, // SEM_ZERO_EXTEND_U8
                 12u8 -> FoldImmediateResult { ok: true, value: literal & 65535u64 }, // SEM_ZERO_EXTEND_U16
@@ -343,7 +345,8 @@ public machine pair_fold_immediate(
             }
         },
         _ -> FoldImmediateResult { ok: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_rule.rs::scalar_materialize_value`: verifies `bits` fits in a
@@ -356,14 +359,14 @@ public machine scalar_materialize_value_admits(
     width_bits: u16,
     is_signed: bool8
 ) -> bool8 {
-    transition !is_integer || is_address || !has_fixed_width || width_bits == 0u16 || width_bits > 64u16 {
+    let outcome: bool8 = match !is_integer || is_address || !has_fixed_width || width_bits == 0u16 || width_bits > 64u16 {
         true -> false,
         false -> {
-            transition width_bits == 64u16 {
+            match width_bits == 64u16 {
                 true -> true,
                 false -> {
                     let shift: u64 = (width_bits as u64) & 63u64;
-                    transition !is_signed {
+                    match !is_signed {
                         true -> {
                             let limit: u64 = (1u64 << shift) - 1u64;
                             bits <= limit
@@ -372,7 +375,7 @@ public machine scalar_materialize_value_admits(
                             let half_shift: u64 = ((width_bits - 1u16) as u64) & 63u64;
                             let max_pos: u64 = (1u64 << half_shift) - 1u64;
                             let neg_mask: u64 = MAX_U64 - max_pos;
-                            transition (bits & SIGN_BIT_U64) == 0u64 {
+                            match (bits & SIGN_BIT_U64) == 0u64 {
                                 true -> bits <= max_pos,
                                 false -> (bits & neg_mask) == neg_mask
                             }
@@ -381,7 +384,8 @@ public machine scalar_materialize_value_admits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admits_consumer_ops_loop(
@@ -391,18 +395,20 @@ machine admits_consumer_ops_loop(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         false -> true,
         true -> {
             let operation: RuleOperandMeta = ops[index];
             let ok: bool8 = !operation.has_tied_to && (admits_fixed || !operation.has_fixed_view) && (admits_early || !operation.early_clobber);
-            transition !ok {
+            match !ok {
                 true -> false,
                 false -> admits_consumer_ops_loop(ops, admits_fixed, admits_early, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PairUnitEffects::admits_consumer`.
@@ -434,13 +440,14 @@ public machine pair_admits_consumer_obligation(
     consumer_sem: u8,
     provenance_has_obligation: bool8
 ) -> bool8 {
-    transition me.fault != FAULT_DISCHARGED_BY_OBLIGATION {
+    let outcome: bool8 = match me.fault != FAULT_DISCHARGED_BY_OBLIGATION {
         true -> true,
         false -> {
             let obligation_kind: bool8 = consumer_sem == SEM_WRAPPING_REMAINDER_I64 || consumer_sem == SEM_EXACT_DIVIDE_U64 || consumer_sem == SEM_SATURATING_DIVIDE;
             obligation_kind && provenance_has_obligation
         }
-    }
+    };
+    outcome
 }
 
 machine ue_isolated(
@@ -760,13 +767,14 @@ machine push_rule(
     current: CollectRulesResult,
     rule: SelectedInstructionPairRule
 ) -> CollectRulesResult {
-    transition !current.ok || current.count >= out.length {
+    let outcome: CollectRulesResult = match !current.ok || current.count >= out.length {
         true -> CollectRulesResult { ok: false, count: current.count },
         false -> {
             out[current.count] = rule;
             CollectRulesResult { ok: true, count: current.count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine sat_add_zero_carrier_order(
@@ -807,8 +815,9 @@ machine emit_sat_add_zero_loop(
     index: u64
 ) -> CollectRulesResult
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index < 8u64 {
+    terminates by 8u64 - index
+{
+    let outcome: CollectRulesResult = match index < 8u64 {
         false -> current,
         true -> {
             let byte: u8 = sat_add_zero_carrier_order(index);
@@ -860,7 +869,8 @@ machine emit_sat_add_zero_loop(
             );
             emit_sat_add_zero_loop(out, s2, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_sat_sub_zero_loop(
@@ -869,8 +879,9 @@ machine emit_sat_sub_zero_loop(
     index: u64
 ) -> CollectRulesResult
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index < 8u64 {
+    terminates by 8u64 - index
+{
+    let outcome: CollectRulesResult = match index < 8u64 {
         false -> current,
         true -> {
             let byte: u8 = all_carrier_order(index);
@@ -904,7 +915,8 @@ machine emit_sat_sub_zero_loop(
             );
             emit_sat_sub_zero_loop(out, s1, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_sat_div_loop(
@@ -915,8 +927,9 @@ machine emit_sat_div_loop(
     index: u64
 ) -> CollectRulesResult
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index < 8u64 {
+    terminates by 8u64 - index
+{
+    let outcome: CollectRulesResult = match index < 8u64 {
         false -> current,
         true -> {
             let byte: u8 = all_carrier_order(index);
@@ -965,7 +978,8 @@ machine emit_sat_div_loop(
             let s1: CollectRulesResult = push_rule(out, current, rule);
             emit_sat_div_loop(out, s1, opt_row, zero_dividend, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_unsigned_sat_const_loop(
@@ -976,8 +990,9 @@ machine emit_unsigned_sat_const_loop(
     index: u64
 ) -> CollectRulesResult
     requires index <= 4u64
-    terminates by 4u64 - index {
-    transition index < 4u64 {
+    terminates by 4u64 - index
+{
+    let outcome: CollectRulesResult = match index < 4u64 {
         false -> current,
         true -> {
             let byte: u8 = all_carrier_order(index);
@@ -1071,7 +1086,8 @@ machine emit_unsigned_sat_const_loop(
             };
             emit_unsigned_sat_const_loop(out, next, opt_row, kind, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_row_rules(
@@ -1081,7 +1097,7 @@ machine emit_row_rules(
 ) -> CollectRulesResult {
     let iso_u: PairUnitEffects = ue_isolated();
     let iso_m: PairMachineEffects = me_isolated();
-    transition row_index {
+    let outcome: CollectRulesResult = match row_index {
         9u64 -> {
             let s1: CollectRulesResult = push_rule(
                 out,
@@ -1690,7 +1706,8 @@ machine emit_row_rules(
             ),
         31u64 -> emit_unsigned_sat_const_loop(out, current, 31u8, 2u8, 0u64),
         _ -> current
-    }
+    };
+    outcome
 }
 
 machine collect_catalog_loop(
@@ -1700,8 +1717,9 @@ machine collect_catalog_loop(
     current: CollectRulesResult
 ) -> CollectRulesResult
     requires row_idx <= CATALOG_LEN
-    terminates by CATALOG_LEN - row_idx {
-    transition row_idx < CATALOG_LEN {
+    terminates by CATALOG_LEN - row_idx
+{
+    let outcome: CollectRulesResult = match row_idx < CATALOG_LEN {
         false -> current,
         true -> {
             let row: CatalogRow = catalog_row(row_idx);
@@ -1712,7 +1730,8 @@ machine collect_catalog_loop(
             };
             collect_catalog_loop(policy_bits, row_idx + 1u64, out, next)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `catalog.rs::enabled_pair_rules_by_optimization`: emits all enabled

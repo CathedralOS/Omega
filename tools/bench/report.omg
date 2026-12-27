@@ -45,10 +45,10 @@ public machine push_stage_label(
     width: u64
 )
     terminates? {
-    transition |text|::bytes_starts_with(raw, "Source acquisition:") {
+    match |text|::bytes_starts_with(raw, "Source acquisition:") {
         true -> push_truncated_left(buffer, "Source acquisition", width),
         false -> s0(buffer, raw, width)
-    }
+    };
 
     machine s0(
         buffer: @mutable |text|::TextBuf,
@@ -56,10 +56,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 00:") {
+        match |text|::bytes_starts_with(raw, "Psi 00:") {
             true -> push_truncated_left(buffer, "Psi 00: lex (bytes -> tokens)", width),
             false -> s1(buffer, raw, width)
-        }
+        };
     }
 
     machine s1(
@@ -68,10 +68,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 01:") {
+        match |text|::bytes_starts_with(raw, "Psi 01:") {
             true -> push_truncated_left(buffer, "Psi 01: parse (tokens -> syntax)", width),
             false -> s2(buffer, raw, width)
-        }
+        };
     }
 
     machine s2(
@@ -80,10 +80,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 02:") {
+        match |text|::bytes_starts_with(raw, "Psi 02:") {
             true -> push_truncated_left(buffer, "Psi 02: resolve (syntax -> symbols)", width),
             false -> s3(buffer, raw, width)
-        }
+        };
     }
 
     machine s3(
@@ -92,10 +92,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 03:") {
+        match |text|::bytes_starts_with(raw, "Psi 03:") {
             true -> push_truncated_left(buffer, "Psi 03: type (symbols -> typed)", width),
             false -> s4(buffer, raw, width)
-        }
+        };
     }
 
     machine s4(
@@ -104,10 +104,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 04:") || |text|::bytes_starts_with(raw, "typed-source-preparation:") {
+        match |text|::bytes_starts_with(raw, "Psi 04:") || |text|::bytes_starts_with(raw, "typed-source-preparation:") {
             true -> push_truncated_left(buffer, "Psi 04: prepare (typed -> bodies)", width),
             false -> s5(buffer, raw, width)
-        }
+        };
     }
 
     machine s5(
@@ -116,10 +116,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 05:") {
+        match |text|::bytes_starts_with(raw, "Psi 05:") {
             true -> push_truncated_left(buffer, "Psi 05: lower (bodies -> lowered)", width),
             false -> s6(buffer, raw, width)
-        }
+        };
     }
 
     machine s6(
@@ -128,10 +128,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 06:") {
+        match |text|::bytes_starts_with(raw, "Psi 06:") {
             true -> push_truncated_left(buffer, "Psi 06: check (lowered -> checked)", width),
             false -> s7(buffer, raw, width)
-        }
+        };
     }
 
     machine s7(
@@ -140,10 +140,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Psi 07:") || |text|::bytes_starts_with(raw, "terminal-production/publication:") {
+        match |text|::bytes_starts_with(raw, "Psi 07:") || |text|::bytes_starts_with(raw, "terminal-production/publication:") {
             true -> push_truncated_left(buffer, "Psi 07: publish (checked -> psi)", width),
             false -> n00(buffer, raw, width)
-        }
+        };
     }
 
     machine n00(
@@ -152,10 +152,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 00") {
+        match |text|::bytes_starts_with(raw, "Native 00") {
             true -> push_truncated_left(buffer, "Native 00: admit (psi -> demand)", width),
             false -> n01(buffer, raw, width)
-        }
+        };
     }
 
     machine n01(
@@ -164,10 +164,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 01") {
+        match |text|::bytes_starts_with(raw, "Native 01") {
             true -> push_truncated_left(buffer, "Native 01: bind (admit -> bound)", width),
             false -> n02(buffer, raw, width)
-        }
+        };
     }
 
     machine n02(
@@ -176,10 +176,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 02") {
+        match |text|::bytes_starts_with(raw, "Native 02") {
             true -> push_truncated_left(buffer, "Native 02: lower (psi -> abstract)", width),
             false -> n03(buffer, raw, width)
-        }
+        };
     }
 
     machine n03(
@@ -188,10 +188,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 03:") {
+        match |text|::bytes_starts_with(raw, "Native 03:") {
             true -> push_truncated_left(buffer, "Native 03: legalize (abstract -> tgt)", width),
             false -> n04(buffer, raw, width)
-        }
+        };
     }
 
     machine n04(
@@ -200,10 +200,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 04:") {
+        match |text|::bytes_starts_with(raw, "Native 04:") {
             true -> push_truncated_left(buffer, "Native 04: select (tgt -> insns)", width),
             false -> n05(buffer, raw, width)
-        }
+        };
     }
 
     machine n05(
@@ -212,10 +212,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 05:") {
+        match |text|::bytes_starts_with(raw, "Native 05:") {
             true -> push_truncated_left(buffer, "Native 05: optimize (insns -> opt)", width),
             false -> n06(buffer, raw, width)
-        }
+        };
     }
 
     machine n06(
@@ -224,10 +224,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 06:") {
+        match |text|::bytes_starts_with(raw, "Native 06:") {
             true -> push_truncated_left(buffer, "Native 06: allocate (opt -> homes)", width),
             false -> n07(buffer, raw, width)
-        }
+        };
     }
 
     machine n07(
@@ -236,10 +236,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 07:") {
+        match |text|::bytes_starts_with(raw, "Native 07:") {
             true -> push_truncated_left(buffer, "Native 07: encode (bound -> encoded)", width),
             false -> n08(buffer, raw, width)
-        }
+        };
     }
 
     machine n08(
@@ -248,10 +248,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 08:") {
+        match |text|::bytes_starts_with(raw, "Native 08:") {
             true -> push_truncated_left(buffer, "Native 08: layout (enc -> layout)", width),
             false -> n09(buffer, raw, width)
-        }
+        };
     }
 
     machine n09(
@@ -260,10 +260,10 @@ public machine push_stage_label(
         width: u64
     )
         terminates? {
-        transition |text|::bytes_starts_with(raw, "Native 09:") {
+        match |text|::bytes_starts_with(raw, "Native 09:") {
             true -> push_truncated_left(buffer, "Native 09: link (objs -> image)", width),
             false -> push_truncated_left(buffer, raw, width)
-        }
+        };
     }
 }
 
@@ -397,7 +397,7 @@ public machine render_workload_screen(
         buffer: @mutable |text|::TextBuf
     )
         terminates? {
-        transition meas.outcome_kind {
+        match meas.outcome_kind {
             0 -> {
                 |text|::buf_push_bytes(buffer, "FAIL (exit=");
                 |text|::buf_push_u64(buffer, meas.exit_code as u64);
@@ -407,7 +407,7 @@ public machine render_workload_screen(
             2 -> |text|::buf_push_bytes(buffer, "FAIL (AbnormalExit)"),
             4 -> |text|::buf_push_bytes(buffer, "FAIL (stage order or work counts changed between instrumented runs)"),
             _ -> |text|::buf_push_bytes(buffer, "FAIL (TimedOut)")
-        }
+        };
     }
 
     machine render_table(
@@ -453,12 +453,16 @@ public machine render_workload_screen(
         let slen: u64 = profile.rows[index].scope_len;
         let tlen: u64 = profile.rows[index].stage_len;
         transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> {
-                emit_row(ms_only, profile, @profile.rows[index], slen, tlen, buffer);
-                walk_rows(ms_only, profile, index + 1, buffer)
-            },
+            true -> step_row_finish(ms_only, profile, index, buffer, tlen, slen),
             false -> walk_rows(ms_only, profile, index + 1, buffer)
         }
+
+        machine step_row_finish(ms_only: bool8, profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
+        requires index < |tsv|::MAX_STAGE_ROWS
+        terminates? {
+                emit_row(ms_only, profile, @profile.rows[index], slen, tlen, buffer);
+                walk_rows(ms_only, profile, index + 1, buffer)
+            }
     }
 
     machine emit_row(
@@ -539,7 +543,7 @@ public machine render_workload_screen(
         buffer: @mutable |text|::TextBuf
     )
         terminates? {
-        transition count.present {
+        match count.present {
             true -> {
                 |text|::buf_push_bytes(buffer, "  counters: kernel_verifications=");
                 |text|::buf_push_u64(buffer, count.kernel_verifications);
@@ -556,7 +560,7 @@ public machine render_workload_screen(
                 |text|::buf_push(buffer, 10);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -728,12 +732,16 @@ public machine render_tsv_workload(
         let ilen: u64 = profile.rows[index].input_kind_len;
         let olen: u64 = profile.rows[index].output_kind_len;
         transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP && ilen <= |tsv|::KIND_CAP && olen <= |tsv|::KIND_CAP {
-            true -> {
-                write_s(name, @profile.rows[index], slen, tlen, ilen, olen, buffer);
-                walk_stages(name, profile, index + 1, buffer)
-            },
+            true -> step_stage_finish(name, profile, index, buffer, olen, ilen, tlen, slen),
             false -> walk_stages(name, profile, index + 1, buffer)
         }
+
+        machine step_stage_finish(name: @[u8], profile: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, olen: u64, ilen: u64, tlen: u64, slen: u64)
+        requires index < |tsv|::MAX_STAGE_ROWS
+        terminates? {
+                write_s(name, @profile.rows[index], slen, tlen, ilen, olen, buffer);
+                walk_stages(name, profile, index + 1, buffer)
+            }
     }
 
     machine write_s(
@@ -831,10 +839,11 @@ machine find_stage_us(
     ) -> u64
         requires hint < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
         terminates? {
-        transition row_matches_stage(@profile.rows[hint], slen, tlen, scope, stage) {
+        let outcome: u64 = match row_matches_stage(@profile.rows[hint], slen, tlen, scope, stage) {
             true -> profile.rows[hint].elapsed_us,
             false -> walk(profile, scope, stage, 0)
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -877,7 +886,8 @@ machine find_stage_us(
     ) -> u64
         requires index < |tsv|::MAX_STAGE_ROWS && slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP
         terminates? {
-        transition row_matches_stage(@profile.rows[index], slen, tlen, scope, stage) {
+        let selected_branch: bool8 = row_matches_stage(@profile.rows[index], slen, tlen, scope, stage);
+        transition selected_branch {
             true -> profile.rows[index].elapsed_us,
             false -> walk(profile, scope, stage, index + 1)
         }
@@ -956,12 +966,16 @@ public machine render_scaling_summary(
         let slen: u64 = p16.rows[index].scope_len;
         let tlen: u64 = p16.rows[index].stage_len;
         transition slen <= |tsv|::SCOPE_CAP && tlen <= |tsv|::STAGE_CAP {
-            true -> {
-                emit_row(second_param, p4, @p16.rows[index], index, slen, tlen, buffer);
-                walk(second_param, p4, p16, index + 1, buffer)
-            },
+            true -> step_finish(second_param, p4, p16, index, buffer, tlen, slen),
             false -> walk(second_param, p4, p16, index + 1, buffer)
         }
+
+        machine step_finish(second_param: @|tsv|::TimingsProfile, p4: @|tsv|::TimingsProfile, p16: @|tsv|::TimingsProfile, index: u64, buffer: @mutable |text|::TextBuf, tlen: u64, slen: u64)
+        requires index < |tsv|::MAX_STAGE_ROWS
+        terminates? {
+                emit_row(second_param, p4, @p16.rows[index], index, slen, tlen, buffer);
+                walk(second_param, p4, p16, index + 1, buffer)
+            }
     }
 
     machine emit_row(
@@ -1021,7 +1035,7 @@ public machine render_scaling_summary(
     )
         requires width >= 1
         terminates? {
-        transition valid {
+        match valid {
             true -> {
                 mutable temporary: [u8; 32];
                 let count: u64 = |text|::format_tenths_into(tenths, @mutable temporary);
@@ -1029,6 +1043,6 @@ public machine render_scaling_summary(
                 |text|::buf_push(buffer, 120);
             },
             false -> |text|::buf_push_padded_right(buffer, "-", width)
-        }
+        };
     }
 }

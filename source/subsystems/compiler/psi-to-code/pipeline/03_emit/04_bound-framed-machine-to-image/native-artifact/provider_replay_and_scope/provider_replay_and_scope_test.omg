@@ -8,15 +8,17 @@ public trait ProviderReplayAndScopeTests {
 public data ProviderReplayAndScopeTestFn = machine() crashes? Trap;
 
 public machine run_provider_replay_and_scope_test<const Test: ProviderReplayAndScopeTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_provider_execution_roster_and_stack_contribution()
     satisfies ProviderReplayAndScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reqs: [u64; 3] = [10u64, 20u64, 30u64];
     let plans_ok: [|prs|::SelectedPlanSummary; 2] = [
         |prs|::SelectedPlanSummary {
@@ -99,7 +102,8 @@ public machine test_provider_execution_roster_and_stack_contribution()
 
 public machine test_optimized_scope_survivors_and_private_originals()
     satisfies ProviderReplayAndScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let refs: [|prs|::D29ReferenceRow; 2] = [
         |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 10u64 },
         |prs|::D29ReferenceRow { terminal_id: 1u64, operation_id: 12u64 }

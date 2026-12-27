@@ -330,10 +330,10 @@ machine windows_loop(
         device: u64
     ) {
         let released: i32 = |windows_gui_host|::WindowsGuiHost::release_dc(window, device);
-        transition (released == 1 || released != 1) && |windows_gui_host|::WindowsGuiHost::is_window(window) {
+        match (released == 1 || released != 1) && |windows_gui_host|::WindowsGuiHost::is_window(window) {
             true -> destroy(window),
             _ -> done()
-        }
+        };
 
         machine destroy(
             window: u64

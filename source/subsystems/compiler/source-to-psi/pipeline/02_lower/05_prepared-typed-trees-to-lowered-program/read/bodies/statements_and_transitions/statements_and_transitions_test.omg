@@ -10,8 +10,9 @@ public trait Stage05StatementsAndTransitionsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_type_const_checks_unary_peel_and_generic_walk()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Nodes:
     // 0: Named (u64)
     // 1: Reference -> 0 (@u64) — peels cleanly with zero work stack!
@@ -144,7 +146,8 @@ public machine test_type_const_checks_unary_peel_and_generic_walk()
 
 public machine test_cite_theorem_whole_replacement_and_write_refusal()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|stmts|::can_cite_theorem(false, true, false, false, false, false, false, false, true));
     assert_true(!|stmts|::can_cite_theorem(true, true, false, false, false, false, false, false, true));
     assert_true(!|stmts|::can_cite_theorem(false, true, false, false, false, false, false, true, true));
@@ -160,7 +163,8 @@ public machine test_cite_theorem_whole_replacement_and_write_refusal()
 
 public machine test_transition_arm_labels_and_header_validation()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|trans|::transition_arm_label(false, 0u64, false, false) == |trans|::LABEL_WILDCARD);
     assert_true(|trans|::transition_arm_label(true, 1u64, true, true) == |trans|::LABEL_TRUE);
     assert_true(|trans|::transition_arm_label(true, 1u64, true, false) == |trans|::LABEL_FALSE);
@@ -173,7 +177,8 @@ public machine test_transition_arm_labels_and_header_validation()
 
 public machine test_transition_condition_plan_and_case_arm_dispatch()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let all_none: [bool8; 2] = [false, false];
     let mixed: [bool8; 3] = [true, false, true];
 
@@ -203,7 +208,8 @@ public machine test_transition_condition_plan_and_case_arm_dispatch()
 // annotations also enforce exact region identity.
 public machine test_reference_capture_inferred_field_lifetimes()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let declared_shared: |stmts|::ReferenceCaptureType = |stmts|::ReferenceCaptureType {
         access: |stmts|::BORROW_SHARED,
         erased_carrier: 100u64,
@@ -258,7 +264,8 @@ public machine test_reference_capture_inferred_field_lifetimes()
 
 public machine test_wired_all_statements_and_transitions_entrypoints()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // statements.omg through facade
     assert_true(|ep|::check_whole_replacement(false, false, false) == |stmts|::STMT_OK);
     assert_true(|ep|::check_whole_replacement(true, false, false) == |stmts|::STMT_REJECT);
@@ -282,7 +289,8 @@ machine init_wide_generic_const_nodes_step(
     requires arg_count + 2u64 <= nodes.length
     requires arg_count <= args.length
     requires index <= arg_count
-    terminates by arg_count - index {
+    terminates by arg_count - index
+{
     match index == arg_count {
         true -> {},
         false -> {
@@ -298,7 +306,7 @@ machine init_wide_generic_const_nodes_step(
             args[index] = node_idx;
             init_wide_generic_const_nodes_step(nodes, args, arg_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_bools_step(
@@ -307,19 +315,21 @@ machine fill_bools_step(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
+    terminates by destination.length - index
+{
     match index == destination.length {
         true -> {},
         false -> {
             destination[index] = value;
             fill_bools_step(destination, value, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_type_const_checks_unbounded_work_and_visited_twins()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 82 nodes: Reference(0) -> Generic(1) with 80 (>64) open ConstExpr args [2..82].
     mutable nodes: [|stmts|::TypeRefNode; 82];
     nodes[0u64] = |stmts|::TypeRefNode {
@@ -416,19 +426,21 @@ machine init_200_test_present(
     index: u64
 )
     requires flags.length == 200u64 && index <= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    match index < 200u64 {
         false -> {},
         true -> {
             flags[index] = (index % 4u64) == 0u64;
             init_200_test_present(flags, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_plan_transition_condition_above_128_tests()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 200 test flags (> old 128-entry cap): 50 present tests (indices 0, 4, ..., 196).
     mutable flags: [bool8; 200];
     init_200_test_present(@mutable flags[..], 0u64);
@@ -452,7 +464,8 @@ public machine test_plan_transition_condition_above_128_tests()
 // and borrowed single-subject capture mutability twins.
 public machine test_dispatch_hoist_block_reachability_and_borrowed_captures()
     satisfies Stage05StatementsAndTransitionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // #23894: single-subject suspending/blocking dispatch is hoisted; pure or multi-subject is not.
     assert_true(|trans|::should_hoist_single_subject_dispatch(1u64, true, false));
     assert_true(|trans|::should_hoist_single_subject_dispatch(1u64, false, true));

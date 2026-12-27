@@ -32,7 +32,7 @@ public machine forwards_result(
     index: u64
 ) -> bool8 {
     let end: u64 = block.first_op +| block.op_count;
-    transition {
+    let outcome: bool8 = match {
         index >= ops.length || |scalar|::final_call(ops, block.first_op, end) != index -> false,
         _ ->
             match |scalar|::return_path(blocks, first, count, block) {
@@ -43,7 +43,8 @@ public machine forwards_result(
                         && source == |scalar|::get_record_result(record_results, rr_rows, operation.record_result_slot).place,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // InvokeNoNormal has no output binder, even when the target declares a
@@ -52,14 +53,15 @@ machine call_result(
     operation: |scalar|::ScalarOperation,
     callee: @|scalar|::ScalarBodyResult
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         operation.invoke_no_normal ->
             callee.declared_must_crash && callee.record_result.storage == 0 && operation.kind == |scalar|::UNIT_CALL && operation.result.id == 0
                 && |scalar|::same_qualified_type(operation.result.scalar_type, |scalar|::unit_result_type()),
         _ ->
             |scalar|::direct_call(operation.kind) && (operation.kind == |scalar|::UNIT_CALL) == (callee.result.id == 0 && callee.record_result.storage == 0)
                 && |scalar|::same_qualified_type(operation.result.scalar_type, callee.result.scalar_type)
-    }
+    };
+    outcome
 }
 
 // A projected loan names a field of the caller's storage, while the
@@ -76,15 +78,16 @@ machine projected_loans(
     recursive: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = (actual.first as u64) +| (remaining -| 1);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         index >= table.count || index >= record_rows.length -> false,
         _ -> {
             let row: |inputs|::Input = record_rows[index];
             let projection: |inputs|::Projection = row.projection;
-            transition {
+            match {
                 row.element.fixed_extent != 0 && callee.record_result.reference -> false,
                 projection.position != 0 && row.array_extent != 0 && |inputs|::writable(row.access) && (callee.record_result.reference || !|obligations|::restores_array(changes, bindings, bytes, caller, callee, row, remaining, recursive)) ->
                     false,
@@ -99,7 +102,7 @@ machine projected_loans(
                         count: projection.owner_width,
                         ..
                     };
-                    transition projected_record_fields(changes, bindings, bytes, caller, callee, check, row.place, field, remaining, row.count, recursive, 0) {
+                    match projected_record_fields(changes, bindings, bytes, caller, callee, check, row.place, field, remaining, row.count, recursive, 0) {
                         false -> false,
                         true -> projected_loans(changes, bindings, bytes, caller, callee, table, record_rows, actual, recursive, remaining - 1)
                     }
@@ -128,7 +131,7 @@ machine projected_loans(
                                 callee.result_bound.exit_conditions.count
                             )
                     };
-                    transition {
+                    match {
                         ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, remaining, 0)) -> false,
                         // Scalar elements occupy no flattened record slots. Their
                         // qualified type was checked above and the owner has no clauses.
@@ -139,7 +142,8 @@ machine projected_loans(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine projected_record_fields(
         changes: @mutable [|predicates|::Field],
@@ -156,8 +160,9 @@ machine projected_loans(
         offset: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
             true -> true,
             false -> {
                 let caller_field: u64 = base_field +| offset;
@@ -173,13 +178,14 @@ machine projected_loans(
                             callee.result_bound.exit_conditions.count
                         )
                 };
-                transition {
+                match {
                     ty.tag == 0 || !|scalar|::same_qualified_type(ty, |field_layout|::local_field_type(@callee.layout, formal_place, offset)) -> false,
                     !|obligations|::restores_with_scratch(changes, bindings, bytes, caller, check, caller_field, output) -> false,
                     _ -> projected_record_fields(changes, bindings, bytes, caller, callee, check, place, base_field, formal_place, count, recursive, offset + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -238,12 +244,12 @@ machine call_route(
         block_rows[block].id,
         cause
     );
-    transition {
+    let outcome: bool8 = match {
         !|crash_guards|::declared_crash(callee.crash_mask, cause) -> actual.subject in |conditions|::Term::Invalid,
         route.subject in |conditions|::Term::Invalid -> actual.subject in |conditions|::Term::Invalid && covered,
         _ -> {
             let at: u64 = first +| |scalar|::parameter_position(expected, callee.parameter_count, |conditions|::formal_id(route.subject));
-            transition {
+            match {
                 at >= arguments.length || at -| first >= callee.parameter_count || arguments[at] == 0 -> false,
                 _ -> {
                     mutable substituted: |crash_routes|::RoutePredicate = route;
@@ -263,7 +269,7 @@ machine call_route(
                         },
                         _ -> |conditions|::Term::Value { id: arguments[at] }
                     };
-                    transition {
+                    match {
                         substituted.subject in |conditions|::Term::Invalid || !|crash_routes|::same(actual, substituted) -> false,
                         covered || |crash_routes|::same(permission, actual) -> true,
                         _ -> {
@@ -302,7 +308,8 @@ machine call_route(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve the call and all its continuations with the same actuals.
@@ -419,7 +426,7 @@ public machine call_at_with_scratch(
 ) -> bool8 {
     mutable none: [|prelude|::Coercion; 0];
     let block: u64 = |scalar|::operation_block(block_rows, caller, op_index, caller.block_count);
-    transition {
+    let outcome: bool8 = match {
         !caller.ok || !callee.ok || block >= block_rows.length -> false,
         op_index >= caller.operation_count || op_index >= ops.length || caller.parameter_count > params.length || callee.parameter_count > expected.length ->
             false,
@@ -484,7 +491,8 @@ public machine call_at_with_scratch(
                 ops,
                 op_index
             )
-    }
+    };
+    outcome
 }
 
 // The field ranges are machine-local. Compare the actual declarations
@@ -511,12 +519,14 @@ machine matching_record_results(
         expected: @[|scalar|::ScalarType],
         count: u64
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 -> true,
             count > actual.length || count > expected.length || !|scalar|::same_qualified_type(actual[count - 1], expected[count - 1]) -> false,
             _ -> matches(actual, expected, count - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -536,15 +546,16 @@ public machine argument_types(
     arg_index: u64
 ) -> bool8
     requires arg_index <= count
-    terminates by count - arg_index {
-    transition {
+    terminates by count - arg_index
+{
+    let outcome: bool8 = match {
         arg_index == count -> true,
         arg_index >= expected.length || arg_index >= arguments.length -> false,
         _ -> {
             let source: u64 = arguments[arg_index];
             let actual: |scalar|::ScalarType = |value_checks|::visible_type(block_rows, block_params, block_slot, params, body, ops, at, source);
             let dest: |scalar|::ScalarValue = expected[arg_index];
-            transition |scalar|::same_type(actual, dest.scalar_type) && |policies|::transfer(
+            match |scalar|::same_type(actual, dest.scalar_type) && |policies|::transfer(
                     changes,
                     edge,
                     arg_index,
@@ -557,7 +568,8 @@ public machine argument_types(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine satisfies_range(
@@ -592,7 +604,7 @@ machine satisfies_bounds(
 ) -> bool8 {
     let ty: |scalar|::ScalarType = goal.ty;
     let same: bool8 = |conditions|::same(goal.left, goal.right);
-    transition {
+    let outcome: bool8 = match {
         !left.valid || !right.valid || !|scalar|::same_type(left.ty, ty) || !|scalar|::same_type(right.ty, ty) -> false,
         |ranges|::satisfy(left, right, same, goal.relation) -> true,
         |range_evidence|::exact_cast_order(prior, goal) -> true,
@@ -606,7 +618,8 @@ machine satisfies_bounds(
                 same,
                 goal.relation
             )
-    }
+    };
+    outcome
 }
 
 // Requirements and result equations use the same formal-to-actual binding.
@@ -624,7 +637,7 @@ public machine substitute(
     inputs: |inputs|::Span,
     prior: @[|scalar|::ScalarOperation]
 ) -> |conditions|::Term {
-    match term {
+    let outcome: |conditions|::Term = match term {
         |conditions|::Term::Value { id } ->
             match bind(
                     |conditions|::Operand::Value { id: id },
@@ -705,13 +718,14 @@ public machine substitute(
         |conditions|::Term::Additive { left, right, subtract } -> {
             let first: |conditions|::Operand = bind(left, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior);
             let second: |conditions|::Operand = bind(right, params, args, table, block_rows, record_rows, rt_rows, rr_rows, caller, arguments, inputs, prior);
-            transition first in |conditions|::Operand::Invalid || second in |conditions|::Operand::Invalid {
+            match first in |conditions|::Operand::Invalid || second in |conditions|::Operand::Invalid {
                 true -> |conditions|::Term::Invalid,
                 false -> |conditions|::Term::Additive { left: first, right: second, subtract: subtract }
             }
         },
         _ -> |conditions|::Term::Invalid
-    }
+    };
+    outcome
 
     machine bind(
         operand: |conditions|::Operand,
@@ -727,10 +741,10 @@ public machine substitute(
         inputs: |inputs|::Span,
         prior: @[|scalar|::ScalarOperation]
     ) -> |conditions|::Operand {
-        match operand {
+        let outcome: |conditions|::Operand = match operand {
             |conditions|::Operand::Value { id } -> {
                 let at: u64 = |scalar|::parameter_position(params, params.length, id);
-                transition at < params.length && at < args.length && args[at] != 0 {
+                match at < params.length && at < args.length && args[at] != 0 {
                     true -> |conditions|::Operand::Value { id: args[at] },
                     false -> |conditions|::Operand::Invalid
                 }
@@ -761,7 +775,8 @@ public machine substitute(
             },
             |conditions|::Operand::Constant { .. } -> operand,
             _ -> |conditions|::Operand::Invalid
-        }
+        };
+        outcome
     }
 }
 
@@ -801,7 +816,7 @@ public machine scalar_actual(
     source: u64,
     value: u64
 ) -> |conditions|::Term {
-    match source < prior.length && (prior[source].kind == |scalar|::INTEGER_CONSTANT || prior[source].kind == |scalar|::BOOLEAN_CONSTANT) {
+    transition source < prior.length && (prior[source].kind == |scalar|::INTEGER_CONSTANT || prior[source].kind == |scalar|::BOOLEAN_CONSTANT) {
         true -> |conditions|::Term::Constant { bits: prior[source].constant },
         false -> |conditions|::Term::Value { id: value }
     }
@@ -828,8 +843,9 @@ machine proves_call(
     ops: @[|scalar|::ScalarOperation],
     at: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count > callee.length || at >= ops.length -> false,
         count == 0 -> callee.length == ops[at].requirements.count,
         _ -> {
@@ -890,7 +906,7 @@ machine proves_call(
                         false -> 0
                     }
             };
-            transition {
+            match {
                 end < count || end > callee.length -> false,
                 _ ->
                     proves_call(
@@ -916,7 +932,8 @@ machine proves_call(
                     )
             }
         }
-    }
+    };
+    outcome
 
     // Evaluate the checked postorder table on the actual arguments.
     // An unknown antecedent cannot by itself prove an implication.
@@ -986,14 +1003,14 @@ machine proves_call(
         arguments: |inputs|::Span
     ) -> bool8 {
         let roots: u64 = requirements.count +| requirements.additional;
-        transition {
+        let outcome: bool8 = match {
             goal.length == 0 || requirements.nested == 0 || roots > entry.length || requirements.nested != entry.length - roots -> false,
             _ -> {
                 let subject: |conditions|::Term = match goal[0].left in |conditions|::Term::ArrayElement {
                     true -> goal[0].left,
                     false -> goal[0].right
                 };
-                transition subject {
+                match subject {
                     |conditions|::Term::ArrayElement { place, extent,.. } -> {
                         let actual: |inputs|::Input = record_input(records, record_rows, arguments, place, 0, extent);
                         let owner: |inputs|::Input = record_input(records, record_rows, parameters, actual.place, 0, extent);
@@ -1005,7 +1022,8 @@ machine proves_call(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
 
         machine contains_clause(
             entry: @[|conditions|::Comparison],
@@ -1016,8 +1034,9 @@ machine proves_call(
             index: u64
         ) -> bool8
             requires index <= roots
-            terminates by roots - index {
-            transition {
+            terminates by roots - index
+        {
+            let outcome: bool8 = match {
                 index == roots || index >= entry.length -> false,
                 _ -> {
                     let found: bool8 = match entry[index].left {
@@ -1031,12 +1050,13 @@ machine proves_call(
                             ),
                         _ -> false
                     };
-                    transition found {
+                    match found {
                         true -> true,
                         false -> contains_clause(entry, goal, place, owner, roots, index + 1)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine same_formula(
@@ -1047,8 +1067,9 @@ machine proves_call(
             index: u64
         ) -> bool8
             requires index <= goal.length
-            terminates by goal.length - index {
-            transition {
+            terminates by goal.length - index
+        {
+            let outcome: bool8 = match {
                 index == goal.length -> true,
                 index >= entry.length || goal[index].relation != entry[index].relation -> false,
                 _ -> {
@@ -1060,12 +1081,13 @@ machine proves_call(
                             },
                         _ -> |conditions|::same_array_comparison(goal[index], entry[index], place, owner)
                     };
-                    transition same {
+                    match same {
                         false -> false,
                         true -> same_formula(entry, goal, place, owner, index + 1)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1092,8 +1114,9 @@ machine proves_call(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match {
             index == rows.length -> live == 1 && proofs.length != 0 && proofs[0] == |conditions|::PROVED,
             live > proofs.length -> false,
             _ -> {
@@ -1102,7 +1125,7 @@ machine proves_call(
                     |conditions|::Term::Children { count } -> count,
                     _ -> 0
                 };
-                transition {
+                match {
                     children > live || live - children >= proofs.length -> false,
                     _ -> {
                         let slot: u64 = live - children;
@@ -1118,7 +1141,7 @@ machine proves_call(
                                 |conditions|::DISPROVED,
                             _ -> |conditions|::UNKNOWN_PROOF
                         };
-                        transition result == |conditions|::INVALID_PROOF {
+                        match result == |conditions|::INVALID_PROOF {
                             true -> false,
                             false -> {
                                 proofs[slot] = result;
@@ -1149,7 +1172,8 @@ machine proves_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prove_leaf(
@@ -1171,7 +1195,7 @@ machine proves_call(
         at: u64,
         original: |conditions|::Comparison
     ) -> bool8 {
-        transition at < ops.length {
+        let outcome: bool8 = match at < ops.length {
             false -> false,
             true -> {
                 mutable goal: |conditions|::Comparison = original;
@@ -1187,7 +1211,7 @@ machine proves_call(
                     true -> |range_evidence|::order_premise(prior, goal),
                     false -> |conditions|::Comparison { .. }
                 };
-                transition {
+                match {
                     direct -> true,
                     (original.left in |conditions|::Term::ArrayElement || original.right in |conditions|::Term::ArrayElement) && forwarded_element(table, block_rows, record_rows, caller, block, span, ops, prior, original) ->
                         true,
@@ -1249,7 +1273,8 @@ machine proves_call(
                         ) || prove_upper_from_scaled_sum(table, block_rows, block_params, caller, block, arguments, caller_params, prior, goal)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A mutable input can keep an element range even though its original
@@ -1270,7 +1295,7 @@ machine proves_call(
             true -> original.left,
             false -> original.right
         };
-        transition formal {
+        let outcome: bool8 = match formal {
             |conditions|::Term::ArrayElement { place, extent, index } -> {
                 let input: |inputs|::Input = record_input(@table.records, rows, span, place, 0, extent);
                 let actual: |conditions|::Term = |conditions|::Term::ArrayElement { place: input.place, extent: extent, index: index };
@@ -1295,7 +1320,8 @@ machine proves_call(
                 )))
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     // A field argument is a read at the call site. Apply the declaration
@@ -1320,7 +1346,7 @@ machine proves_call(
         actual: |conditions|::Term,
         ty: |scalar|::ScalarType
     ) -> |ranges|::ScalarInterval {
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             at >= ops.length -> |ranges|::ScalarInterval { .. },
             _ -> {
                 let known: |ranges|::ScalarInterval = |range_evidence|::term_range(
@@ -1350,12 +1376,12 @@ machine proves_call(
                     ty,
                     known
                 );
-                transition formal {
+                match formal {
                     |conditions|::Term::Field { place, slot } -> {
                         let input: |inputs|::Input = record_input(@table.records, records, ops[at].record_arguments, place, slot, 1);
                         let field: u64 = slot +| (input.projection.position -| 1);
                         let owner: u64 = input.place;
-                        transition {
+                        match {
                             owner == 0 || owner > caller.layout.first.length || input.reference || input.via != 0 -> guarded,
                             // A prior store can substitute the producing SSA value.
                             // A later test of the stored field still constrains
@@ -1363,7 +1389,7 @@ machine proves_call(
                             !|scalar|::same_type(|field_layout|::local_field_type(@caller.layout, owner, field), ty) -> guarded,
                             _ -> {
                                 let position: u64 = (caller.layout.first[owner - 1] as u64) +| field;
-                                transition position < caller.layout.field_cases.length && caller.layout.field_cases[position] == 0 {
+                                match position < caller.layout.field_cases.length && caller.layout.field_cases[position] == 0 {
                                     false -> guarded,
                                     true ->
                                         |range_evidence|::parameter_range(
@@ -1389,7 +1415,8 @@ machine proves_call(
                     _ -> guarded
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_add_op(
@@ -1409,7 +1436,7 @@ machine proves_call(
         id: u64
     ) -> i128 {
         let index: u64 = |crash_guards|::producer(prior, prior.length, id);
-        match index < prior.length && prior[index].kind == |scalar|::INTEGER_CONSTANT && !prior[index].result.scalar_type.signed {
+        transition index < prior.length && prior[index].kind == |scalar|::INTEGER_CONSTANT && !prior[index].result.scalar_type.signed {
             true -> prior[index].constant as i128,
             false -> -1i128
         }
@@ -1425,10 +1452,11 @@ machine proves_call(
         endpoint: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let ai: u64 = |crash_guards|::producer(prior, prior.length, addend);
         let fi: u64 = |crash_guards|::producer(prior, prior.length, factor);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0u64 || remaining > caller.requirements.rows.length -> false,
             _ -> {
                 let fact: |conditions|::Comparison = caller.requirements.rows[remaining - 1u64];
@@ -1448,7 +1476,7 @@ machine proves_call(
                                             },
                                             false -> false
                                         };
-                                        transition direct || step_ok {
+                                        match direct || step_ok {
                                             true -> true,
                                             false -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
                                         }
@@ -1460,7 +1488,8 @@ machine proves_call(
                     false -> prove_scaled_sum_delta(caller, prior, addend, factor, scale, width, endpoint, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prove_scaled_sum_goal(
@@ -1474,7 +1503,7 @@ machine proves_call(
         prior: @[|scalar|::ScalarOperation],
         goal: |conditions|::Comparison
     ) -> bool8 {
-        transition goal.relation != |proposition|::LESS_OR_EQUAL {
+        let outcome: bool8 = match goal.relation != |proposition|::LESS_OR_EQUAL {
             true -> false,
             false ->
                 match goal.left {
@@ -1534,7 +1563,8 @@ machine proves_call(
                         },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine prove_upper_from_scaled_sum(
@@ -1548,7 +1578,7 @@ machine proves_call(
         prior: @[|scalar|::ScalarOperation],
         goal: |conditions|::Comparison
     ) -> bool8 {
-        transition goal.relation != |proposition|::LESS_OR_EQUAL && goal.relation != |proposition|::LESS {
+        let outcome: bool8 = match goal.relation != |proposition|::LESS_OR_EQUAL && goal.relation != |proposition|::LESS {
             true -> false,
             false ->
                 match goal.right {
@@ -1589,7 +1619,8 @@ machine proves_call(
                         },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_upper_scaled_sum(
@@ -1607,8 +1638,9 @@ machine proves_call(
         strict: bool8,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0u64 || remaining > caller.requirements.rows.length -> false,
             _ -> {
                 let fact: |conditions|::Comparison = caller.requirements.rows[remaining - 1u64];
@@ -1627,7 +1659,7 @@ machine proves_call(
                     limit,
                     strict
                 );
-                transition ok {
+                match ok {
                     true -> true,
                     false ->
                         scan_upper_scaled_sum(
@@ -1647,7 +1679,8 @@ machine proves_call(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fact_matches_upper_scaled_sum(
@@ -1665,7 +1698,7 @@ machine proves_call(
         limit: u128,
         strict: bool8
     ) -> bool8 {
-        transition fact.relation == |proposition|::LESS_OR_EQUAL {
+        let outcome: bool8 = match fact.relation == |proposition|::LESS_OR_EQUAL {
             false -> false,
             true ->
                 match fact.left {
@@ -1711,7 +1744,8 @@ machine proves_call(
                         },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     // A returned descriptor may select storage other than its borrowed
@@ -1724,20 +1758,22 @@ machine proves_call(
         mask: u8,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             input.view_element == 0 || input.element.index != 0 || input.place == 0 || remaining == 0 || remaining > ops.length -> false,
             _ -> {
                 let operation: |scalar|::ScalarOperation = ops[remaining - 1];
                 let result: |inputs|::RecordResult = |scalar|::get_record_result(@table.record_results, outputs, operation.record_result_slot);
-                transition result.place == input.place {
+                match result.place == input.place {
                     true ->
                         |scalar|::direct_call(operation.kind) && operation.callee != 0 && result.view && result.count == 2 && result.storage == input.storage
                             && (operation.returned_bytes & mask) == mask,
                     false -> returned_predicate(table, outputs, ops, input, mask, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine actual(
@@ -1755,14 +1791,14 @@ machine proves_call(
         args: @[u64],
         prior: @[|scalar|::ScalarOperation]
     ) -> |conditions|::Term {
-        transition term {
+        let outcome: |conditions|::Term = match term {
             |conditions|::Term::Invalid -> |conditions|::Term::Invalid,
             |conditions|::Term::Formula { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Children { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::Returned { .. } -> |conditions|::Term::Invalid,
             |conditions|::Term::BytePredicate { place, mask } -> {
                 let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, 0, 2);
-                transition input.place != 0 && input.count == 2 && input.projection.position == 0 && input.via == 0 && !input.reference && mask != 0
+                match input.place != 0 && input.count == 2 && input.projection.position == 0 && input.via == 0 && !input.reference && mask != 0
                         && ((input.element.byte_predicates & mask) == mask || returned_predicate(table, rr_rows, prior, input, mask, prior.length)) {
                     true -> |conditions|::Term::Constant { bits: 1 },
                     false -> |conditions|::Term::Invalid
@@ -1772,7 +1808,7 @@ machine proves_call(
                 let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, 0, extent);
                 let owner: u64 = input.place;
                 let parameter: u64 = (caller.layout.parameters.span.first as u64) +| (owner -| 1);
-                transition {
+                match {
                     owner == 0 || index >= extent || input.array_extent != extent || input.via != 0 || input.reference -> |conditions|::Term::Invalid,
                     // A local array is initialized by a checked span of
                     // argument values. As with a projected array, follow
@@ -1808,16 +1844,16 @@ machine proves_call(
             },
             _ -> {
                 let index: u64 = |scalar|::parameter_position(params, params.length, |conditions|::formal_id(term));
-                transition {
+                match {
                     index >= params.length || index >= args.length || args[index] == 0 -> |conditions|::Term::Invalid,
                     _ -> {
                         let value: u64 = args[index];
                         let source: u64 = |crash_guards|::producer(prior, prior.length, value);
-                        transition term {
+                        match term {
                             |conditions|::Term::Indexed { place, first, count, width,.. } -> {
                                 let input: |inputs|::Input = record_input(@table.records, record_rows, inputs, place, first, count);
                                 let start: u64 = first +| (input.projection.position -| 1);
-                                transition {
+                                match {
                                     input.place == 0 -> |conditions|::Term::Invalid,
                                     source < prior.length && prior[source].kind == |scalar|::INTEGER_CONSTANT && prior[source].constant < count ->
                                         |field_sources|::source(
@@ -1868,6 +1904,7 @@ machine proves_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

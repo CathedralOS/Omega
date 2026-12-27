@@ -18,7 +18,8 @@ public trait ObservationOperationTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -29,7 +30,8 @@ machine require_true(
 
 public machine test_operation_boundaries_and_scalar_result()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 84];
     // A port write with an optional trailing identity.
     bytes[0] = 7;
@@ -81,7 +83,8 @@ public machine test_operation_boundaries_and_scalar_result()
 
 public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable semantic: [u8; 102450];
     write_constants(@mutable semantic, 0, 0);
     let starts: [u64; 2] = [0, 102400];
@@ -103,8 +106,9 @@ public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
         start: u64
     )
         requires index <= 2049
-        terminates by 2049 - index {
-        transition index == 2049 || start > 102400 {
+        terminates by 2049 - index
+    {
+        match index == 2049 || start > 102400 {
             true -> {},
             false -> {
                 let identity: u64 = index + 1;
@@ -124,13 +128,14 @@ public machine test_literal_index_keeps_machine_local_rows_beyond_2048()
                 };
                 write_constants(semantic, index + 1, start + 50)
             }
-        }
+        };
     }
 }
 
 public machine test_literal_index_rejects_partial_tables_and_bounds_probing()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable semantic: [u8; 62];
     semantic[0] = 1;
     semantic[10] = |blocks|::TAG_OP_RESULT_SCALAR;
@@ -161,7 +166,8 @@ public machine test_literal_index_rejects_partial_tables_and_bounds_probing()
 
 public machine test_scalar_literals_require_matching_result_types_and_complete_payloads()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 50];
     bytes[0] = 7;
     bytes[10] = |blocks|::TAG_OP_RESULT_SCALAR;
@@ -211,7 +217,8 @@ public machine test_scalar_literals_require_matching_result_types_and_complete_p
 
 public machine test_operation_keeps_the_exact_claim_range_and_crossing()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 70];
     bytes[0] = 7;
     bytes[10] = |blocks|::TAG_OP_RESULT_STRUCTURAL;
@@ -243,7 +250,8 @@ public machine test_operation_keeps_the_exact_claim_range_and_crossing()
 
 public machine test_structural_operation_publishes_both_identities_only_when_complete()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 50];
     bytes[0] = 7;
     bytes[10] = |blocks|::TAG_OP_RESULT_STRUCTURAL;
@@ -266,7 +274,8 @@ public machine test_structural_operation_publishes_both_identities_only_when_com
 
 public machine test_internal_hint_unsupported_control_and_malformed_record()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 21];
     bytes[0] = 11;
     bytes[11] = |blocks|::OP_REGISTER_ACCESS_PLAIN;
@@ -305,7 +314,8 @@ machine check_observation_tag(
     tag: u8
 )
     terminates by tag
-    crashes? Trap {
+    crashes? Trap
+{
     let operation: |rows|::Operation = |rows|::Operation { identity: 1, tag: tag, .. };
     let payload_required: bool8 = tag == |tags|::OP_BOUNDARY_CALL || tag == 36 || tag == |tags|::OP_TRAPPING_INTEGER || tag == |tags|::OP_FLOAT_RESULT_POLICY
         || tag == |blocks|::OP_REGISTER_ACCESS_SERVICE || tag == |blocks|::OP_REGISTER_ACCESS_PLAIN;
@@ -327,6 +337,7 @@ machine check_observation_tag(
 
 public machine test_only_classified_operations_are_internal()
     satisfies ObservationOperationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_observation_tag(255);
 }

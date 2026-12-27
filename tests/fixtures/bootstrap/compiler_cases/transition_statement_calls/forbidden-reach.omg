@@ -1,5 +1,5 @@
 boundary trait Device {}
 machine touch() reaches Device {}
 machine main() -> u8 reaches none {
-    transition true { true -> { touch(); 42 }, _ -> 7 }
+    let outcome: u8 = match true { true -> { touch(); 42 }, _ -> 7 }; outcome
 }

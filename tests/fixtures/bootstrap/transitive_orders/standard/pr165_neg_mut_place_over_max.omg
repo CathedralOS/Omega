@@ -5,13 +5,14 @@ public machine bad_push_byte(buf: @mutable CodeBuf, v: u8) -> u8
     requires buf.len <= MAX_BUF
     ensures buf.len <= MAX_BUF
 {
-    match buf.ok {
+    let outcome: u8 = match buf.ok {
         true -> {
             buf.len = MAX_BUF + 1u64;
             v
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

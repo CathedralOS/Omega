@@ -16,8 +16,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -37,7 +39,8 @@ machine write_bytes_field(
     buffer: @mutable [u8],
     payload: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_len(writer, buffer, payload.length));
     require_ok(|wire|::write_bytes(writer, buffer, payload));
 }
@@ -53,7 +56,8 @@ machine write_minimal_domain(
     subject_identity: u32,
     byte_predicate_mask: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, domain_id));
     require_ok(|wire|::write_id(writer, buffer, semantic_domain));
     require_ok(|wire|::write_bool(writer, buffer, false));
@@ -75,7 +79,8 @@ machine write_route(
     declaration_identity: u32,
     target_identity: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_u8(writer, buffer, route_tag));
     require_ok(|wire|::write_u32(writer, buffer, declaration_identity));
     require_ok(|wire|::write_u32(writer, buffer, target_identity));
@@ -92,7 +97,8 @@ machine write_domain_caller(
     declaration_identity: u32,
     target_identity: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_bool(writer, buffer, required));
     write_bytes_field(writer, buffer, first_bytes);
     write_bytes_field(writer, buffer, second_bytes);
@@ -104,12 +110,13 @@ machine expect_single_domain_status(
     bytes: @[u8],
     expected_status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|domain_catalog|::StructuralDomainRow; 1];
     mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 4];
     let result: |domain_catalog|::DomainCatalogResult = |domain_catalog|::decode_structural_domain_catalog(bytes, 0u64, @mutable rows[..], @mutable scratch[..]);
     require_true(result.status == expected_status);
-    match expected_status == |codec|::CODEC_OK {
+    transition expected_status == |codec|::CODEC_OK {
         true -> require_true(result.domain_count == 1u64 && result.next == bytes.length),
         false -> require_true(result.domain_count == 0u64 && result.next == 0u64)
     }
@@ -117,7 +124,8 @@ machine expect_single_domain_status(
 
 public machine test_domain_catalog_empty_minimal_and_boundaries()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|domain_catalog|::StructuralDomainRow; 2];
     mutable scratch: [|structural_fields|::CanonicalStructuralSegment; 2];
 
@@ -198,7 +206,8 @@ public machine test_domain_catalog_empty_minimal_and_boundaries()
 
 public machine test_domain_memberships_predicates_and_byte_masks()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 224];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -346,12 +355,13 @@ public machine test_domain_memberships_predicates_and_byte_masks()
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_domain_content_projections_and_establishment_routes()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 288];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -523,12 +533,13 @@ public machine test_domain_content_projections_and_establishment_routes()
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_domain_access_policy_and_observations()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -701,12 +712,13 @@ public machine test_domain_access_policy_and_observations()
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_encode_structural_domain_minimal_roundtrip_and_refusals()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let reqs: [u64; 2] = [100u64, 102u64];
@@ -921,7 +933,8 @@ public machine test_encode_structural_domain_minimal_roundtrip_and_refusals()
 
 public machine test_domain_access_consumers_and_auto_cleanup_variants()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let payload: @[u8] = "commitrollbackdrop";
     let consumer_callers: [|domain_catalog|::DomainCallerWire; 2] = [
         |domain_catalog|::DomainCallerWire {
@@ -1035,7 +1048,8 @@ public machine test_domain_access_consumers_and_auto_cleanup_variants()
         semantic_domain: u64,
         carrier: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|wire|::write_id(writer, buffer, domain_id));
         require_ok(|wire|::write_id(writer, buffer, semantic_domain));
         require_ok(|wire|::write_bool(writer, buffer, false));
@@ -1057,7 +1071,8 @@ public machine test_domain_access_consumers_and_auto_cleanup_variants()
 
 public machine test_domain_predicate_framed_equality_and_invalid_tag_twins()
     satisfies StructuralDomainCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -1111,5 +1126,5 @@ public machine test_domain_predicate_framed_equality_and_invalid_tag_twins()
         false -> {
             crash Trap;
         }
-    }
+    };
 }

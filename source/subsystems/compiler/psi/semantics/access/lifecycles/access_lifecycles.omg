@@ -77,16 +77,16 @@ machine plan_key_lt(
     left: PlanOrderKey,
     right: PlanOrderKey
 ) -> bool8 {
-    transition left.boundary < right.boundary {
+    let outcome: bool8 = match left.boundary < right.boundary {
         true -> true,
         false -> {
-            transition left.boundary > right.boundary {
+            match left.boundary > right.boundary {
                 true -> false,
                 false -> {
-                    transition !left.has_target && right.has_target {
+                    match !left.has_target && right.has_target {
                         true -> true,
                         false -> {
-                            transition left.has_target && !right.has_target {
+                            match left.has_target && !right.has_target {
                                 true -> false,
                                 false -> {
                                     left.has_target && left.target_rank < right.target_rank
@@ -97,7 +97,8 @@ machine plan_key_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_ordering_step(
@@ -105,16 +106,18 @@ machine plan_ordering_step(
     index: u64
 ) -> bool8
     requires index < keys.length
-    terminates by keys.length - index {
-    transition index + 1u64 == keys.length {
+    terminates by keys.length - index
+{
+    let outcome: bool8 = match index + 1u64 == keys.length {
         true -> true,
         false -> {
-            transition plan_key_lt(keys[index], keys[index + 1u64]) {
+            match plan_key_lt(keys[index], keys[index + 1u64]) {
                 false -> false,
                 true -> plan_ordering_step(keys, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors uniqueness & ordering check on `(plan.boundary, plan.target)` in `validate_access_lifecycle_plans`.
@@ -143,10 +146,11 @@ public machine validate_operation_signature(
     p1_access: u8,
     profile_matches: bool8
 ) -> bool8 {
-    match operation {
+    let outcome: bool8 = match operation {
         0u8 -> param_count == 2u64 && is_reading_borrow(p0_access) && p1_access == ACCESS_SHARED_BORROW && has_profile && profile_matches,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine bsearch_vc_type(
@@ -155,26 +159,27 @@ machine bsearch_vc_type(
     span: u64,
     type_id: u32
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> types.length,
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
+            match half < span && half <= 18446744073709551615u64 - lo {
                 false -> types.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition mid < types.length {
+                    match mid < types.length {
                         false -> types.length,
                         true -> {
                             let mid_id: u32 = types[mid].type_id;
-                            transition mid_id == type_id {
+                            match mid_id == type_id {
                                 true -> mid,
                                 false -> {
-                                    transition mid_id < type_id {
+                                    match mid_id < type_id {
                                         true -> {
-                                            transition remaining >= 1u64 {
+                                            match remaining >= 1u64 {
                                                 true -> bsearch_vc_type(types, mid + 1u64, remaining - 1u64, type_id),
                                                 false -> types.length
                                             }
@@ -188,7 +193,8 @@ machine bsearch_vc_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const VC_MARK_WHITE: u8 = 0u8;
@@ -202,14 +208,15 @@ machine clear_vc_marks(
     index: u64
 )
     requires count <= marks.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             marks[index] = VC_MARK_WHITE;
             clear_vc_marks(marks, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine sum_vc_record_fields(
@@ -219,8 +226,9 @@ machine sum_vc_record_fields(
 ) -> u64
     requires index <= types.length && accumulator <= MAX_VC_BUDGET_COMPONENT
     ensures result <= MAX_VC_BUDGET_COMPONENT
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index < types.length {
         false -> accumulator,
         true -> {
             let row: ViewContentTypeRow = types[index];
@@ -228,12 +236,13 @@ machine sum_vc_record_fields(
                 true -> row.fields_len,
                 false -> 0u64
             };
-            transition add <= MAX_VC_BUDGET_COMPONENT - accumulator {
+            match add <= MAX_VC_BUDGET_COMPONENT - accumulator {
                 true -> sum_vc_record_fields(types, index + 1u64, accumulator + add),
                 false -> MAX_VC_BUDGET_COMPONENT
             }
         }
-    }
+    };
+    outcome
 }
 
 data ViewContentStep [copy] {
@@ -248,7 +257,8 @@ machine vc_step_err(
     status: u8
 ) -> ViewContentStep
     requires status != VC_OK
-    ensures result.status != VC_OK && result.done {
+    ensures result.status != VC_OK && result.done
+{
     ViewContentStep {
         status: status,
         done: true,
@@ -263,7 +273,8 @@ machine vc_step_continue(
     next_has_pending: bool8,
     next_pending_id: u32
 ) -> ViewContentStep
-    ensures result.status == VC_OK && !result.done && result.next_sp == next_sp {
+    ensures result.status == VC_OK && !result.done && result.next_sp == next_sp
+{
     ViewContentStep {
         status: VC_OK,
         done: false,
@@ -282,9 +293,10 @@ machine step_view_content_pending(
     pending_id: u32
 ) -> ViewContentStep
     requires sp <= stack.length && types.length <= marks.length
-    ensures result.done || result.next_sp <= stack.length {
+    ensures result.done || result.next_sp <= stack.length
+{
     let position: u64 = bsearch_vc_type(types, 0u64, types.length, pending_id);
-    match position < types.length {
+    let outcome: ViewContentStep = match position < types.length {
         false -> vc_step_err(VC_ERR_MISSING),
         true -> {
             let color: u8 = marks[position];
@@ -336,7 +348,8 @@ machine step_view_content_pending(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_view_content_stack(
@@ -347,8 +360,9 @@ machine step_view_content_stack(
     sp: u64
 ) -> ViewContentStep
     requires sp <= stack.length && types.length <= marks.length
-    ensures result.done || result.next_sp <= stack.length {
-    match sp == 0u64 {
+    ensures result.done || result.next_sp <= stack.length
+{
+    let outcome: ViewContentStep = match sp == 0u64 {
         true -> ViewContentStep {
                 status: VC_OK,
                 done: true,
@@ -384,7 +398,8 @@ machine step_view_content_stack(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive 3-color explicit-stack DFS mirroring `validate_access_view_content`.
@@ -401,8 +416,9 @@ machine view_content_loop_3color(
     budget: u64
 ) -> u8
     requires sp <= stack.length && types.length <= marks.length
-    terminates by budget {
-    transition budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u8 = match budget == 0u64 {
         true -> VC_ERR_CYCLE,
         false -> {
             let step: ViewContentStep = match has_pending {
@@ -414,7 +430,8 @@ machine view_content_loop_3color(
                 false -> view_content_loop_3color(types, fields, stack, marks, step.next_sp, step.next_has_pending, step.next_pending_id, budget - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine vc_types_strictly_sorted_loop(
@@ -422,22 +439,24 @@ machine vc_types_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= types.length
-    terminates by types.length - index {
-    transition index >= types.length {
+    terminates by types.length - index
+{
+    let outcome: bool8 = match index >= types.length {
         true -> true,
         false -> {
             let next_idx: u64 = index + 1u64;
-            transition next_idx >= types.length {
+            match next_idx >= types.length {
                 true -> true,
                 false -> {
-                    transition types[index].type_id < types[next_idx].type_id {
+                    match types[index].type_id < types[next_idx].type_id {
                         true -> vc_types_strictly_sorted_loop(types, next_idx),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// The mark table covers every type. Stack space tracks the active path
@@ -449,10 +468,10 @@ public machine validate_access_view_content(
     stack: @mutable [VcFrame],
     marks: @mutable [u8]
 ) -> u8 {
-    transition vc_types_strictly_sorted_loop(types, 0u64) {
+    let outcome: u8 = match vc_types_strictly_sorted_loop(types, 0u64) {
         false -> VC_ERR_MISSING,
         true -> {
-            transition types.length <= marks.length && types.length <= MAX_VC_BUDGET_COMPONENT {
+            match types.length <= marks.length && types.length <= MAX_VC_BUDGET_COMPONENT {
                 false -> VC_ERR_SCRATCH,
                 true -> {
                     clear_vc_marks(marks, types.length, 0u64);
@@ -462,7 +481,8 @@ public machine validate_access_view_content(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_exists_unique_step(
@@ -474,22 +494,24 @@ machine domain_exists_unique_step(
     carrier_ok: bool8
 ) -> bool8
     requires index <= domains.length
-    terminates by domains.length - index {
-    transition index == domains.length {
+    terminates by domains.length - index
+{
+    let outcome: bool8 = match index == domains.length {
         true -> found_count == 1u64 && carrier_ok,
         false -> {
             let declaration: DomainDeclRow = domains[index];
-            transition declaration.domain_id == domain_id {
+            match declaration.domain_id == domain_id {
                 false -> domain_exists_unique_step(domains, index + 1u64, domain_id, carrier, found_count, carrier_ok),
                 true -> {
-                    transition found_count == 0u64 {
+                    match found_count == 0u64 {
                         true -> domain_exists_unique_step(domains, index + 1u64, domain_id, carrier, 1u64, declaration.carrier == carrier),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_exists_step(
@@ -498,7 +520,8 @@ machine domain_exists_step(
     domain_id: u32,
     carrier: u32
 ) -> bool8
-    requires index <= domains.length {
+    requires index <= domains.length
+{
     transition domain_id == 0u32 {
         true -> false,
         false -> domain_exists_unique_step(domains, index, domain_id, carrier, 0u64, false)
@@ -516,7 +539,7 @@ public machine validate_storage_roles(
     region_carrier: u32,
     domains: @[DomainDeclRow]
 ) -> bool8 {
-    match operation {
+    let outcome: bool8 = match operation {
         0u8 -> {
             let expected_carrier: u32 = match has_region_field {
                 true -> region_carrier,
@@ -528,7 +551,8 @@ public machine validate_storage_roles(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public data StorageProjectedQualRow [copy] {
@@ -545,15 +569,17 @@ machine u32_slice_contains_loop(
 ) -> bool8
     requires value_index <= values.length
     reaches none
-    terminates by values.length - value_index {
-    match value_index == values.length {
+    terminates by values.length - value_index
+{
+    let outcome: bool8 = match value_index == values.length {
         true -> false,
         false ->
             match values[value_index] == target {
                 true -> true,
                 false -> u32_slice_contains_loop(values, target, value_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine projected_path_contains_domain_loop(
@@ -566,8 +592,9 @@ machine projected_path_contains_domain_loop(
 ) -> bool8
     requires row_index <= projected.length
     reaches none
-    terminates by projected.length - row_index {
-    match row_index == projected.length {
+    terminates by projected.length - row_index
+{
+    let outcome: bool8 = match row_index == projected.length {
         true -> false,
         false -> {
             let row: StorageProjectedQualRow = projected[row_index];
@@ -581,7 +608,8 @@ machine projected_path_contains_domain_loop(
                 false -> projected_path_contains_domain_loop(projected, expected_len, seg0, seg1, granted, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `backing_path_segments[..backing_path_len]` selection in `validate_storage_with` (`aeb5fc202f`):
@@ -596,8 +624,9 @@ public machine validate_storage_backing_qualification(
     root_qualifications: @[u32],
     projected_qualifications: @[StorageProjectedQualRow]
 ) -> bool8
-    reaches none {
-    match granted == 0u32 || (extracting && backing_field_identity == 0u64) || (has_region_field && region_field_identity == 0u64) {
+    reaches none
+{
+    let outcome: bool8 = match granted == 0u32 || (extracting && backing_field_identity == 0u64) || (has_region_field && region_field_identity == 0u64) {
         true -> false,
         false ->
             match extracting {
@@ -613,7 +642,8 @@ public machine validate_storage_backing_qualification(
                         false -> u32_slice_contains_loop(root_qualifications, granted, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_target_realization_unique_step(
@@ -629,10 +659,11 @@ machine find_target_realization_unique_step(
     first_idx: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index == rows.length {
         true -> {
-            transition found_count == 1u64 {
+            match found_count == 1u64 {
                 true -> first_idx,
                 false -> rows.length
             }
@@ -641,7 +672,7 @@ machine find_target_realization_unique_step(
             let row: TargetRealizationRow = rows[index];
             let matched: bool8 = row.target_id == target_id && row.pointer_size == pointer_size && row.pointer_alignment == pointer_alignment
                 && row.case_tag_size == case_tag_size && row.case_tag_alignment == case_tag_alignment && row.little_endian == little_endian;
-            transition matched {
+            match matched {
                 false ->
                     find_target_realization_unique_step(
                         rows,
@@ -656,7 +687,7 @@ machine find_target_realization_unique_step(
                         first_idx
                     ),
                 true -> {
-                    transition found_count == 0u64 {
+                    match found_count == 0u64 {
                         true ->
                             find_target_realization_unique_step(
                                 rows,
@@ -675,7 +706,8 @@ machine find_target_realization_unique_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_target_realization_step(
@@ -688,7 +720,8 @@ machine find_target_realization_step(
     case_tag_alignment: u64,
     little_endian: bool8
 ) -> u64
-    requires index <= rows.length {
+    requires index <= rows.length
+{
     find_target_realization_unique_step(
         rows,
         index,
@@ -710,17 +743,19 @@ machine all_realizations_agree_step(
     byte_alignment: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: TargetRealizationRow = rows[index];
-            transition row.byte_size == byte_size && row.byte_alignment == byte_alignment {
+            match row.byte_size == byte_size && row.byte_alignment == byte_alignment {
                 false -> false,
                 true -> all_realizations_agree_step(rows, index + 1u64, byte_size, byte_alignment)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LifecycleTargetStorage::realization`: returns matched index or `rows.length` if unresolved.
@@ -734,19 +769,20 @@ public machine resolve_target_realization(
     case_tag_alignment: u64,
     little_endian: bool8
 ) -> u64 {
-    transition has_target {
+    let outcome: u64 = match has_target {
         true -> find_target_realization_step(rows, 0u64, target_id, pointer_size, pointer_alignment, case_tag_size, case_tag_alignment, little_endian),
         false -> {
-            transition rows.length == 0u64 {
+            match rows.length == 0u64 {
                 true -> 0u64,
                 false -> {
                     let first: TargetRealizationRow = rows[0u64];
-                    transition all_realizations_agree_step(rows, 1u64, first.byte_size, first.byte_alignment) {
+                    match all_realizations_agree_step(rows, 1u64, first.byte_size, first.byte_alignment) {
                         true -> 0u64,
                         false -> rows.length
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -57,19 +57,20 @@ public machine eval_body_before_invocation(
     visited: @mutable [bool8],
     block_pending: @mutable [u32]
 ) -> BeforeInvocation
-    requires machine_count <= summaries.length {
+    requires machine_count <= summaries.length
+{
     let b_start: u64 = body.block_start as u64;
     let b_end: u64 = body.block_end as u64;
-    transition body.has_body && b_start <= b_end && b_end <= blocks.length {
+    let outcome: BeforeInvocation = match body.has_body && b_start <= b_end && b_end <= blocks.length {
         false -> BeforeInvocation { enters: false, returns: false },
         true -> {
             let b_count: u64 = b_end - b_start;
             let entry: u64 = body.entry as u64;
-            transition b_count > 0u64 && b_count <= visited.length && b_count <= block_pending.length && entry < b_count && entry < visited.length {
+            match b_count > 0u64 && b_count <= visited.length && b_count <= block_pending.length && entry < b_count && entry < visited.length {
                 false -> BeforeInvocation { enters: false, returns: false },
                 true -> {
                     clear_bools(visited, b_count, 0u64);
-                    transition entry < visited.length && 0u64 < block_pending.length {
+                    match entry < visited.length && 0u64 < block_pending.length {
                         false -> BeforeInvocation { enters: false, returns: false },
                         true -> {
                             visited[entry] = true;
@@ -94,7 +95,8 @@ public machine eval_body_before_invocation(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_bools(
         flags: @mutable [bool8],
@@ -102,14 +104,15 @@ public machine eval_body_before_invocation(
         index: u64
     )
         requires limit <= flags.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 flags[index] = false;
                 clear_bools(flags, limit, index + 1u64)
             }
-        }
+        };
     }
 
     machine check_block_calls(
@@ -122,8 +125,9 @@ public machine eval_body_before_invocation(
     ) -> CallCheckOutcome
         requires cursor <= end_cursor && end_cursor <= calls.length
         requires machine_count <= summaries.length
-        terminates by end_cursor - cursor {
-        transition cursor < end_cursor {
+        terminates by end_cursor - cursor
+    {
+        let outcome: CallCheckOutcome = match cursor < end_cursor {
             false -> CallCheckOutcome { enters: enters, all_return: true },
             true -> {
                 let callee: u64 = calls[cursor] as u64;
@@ -139,7 +143,8 @@ public machine eval_body_before_invocation(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_unvisited_succs(
@@ -155,12 +160,13 @@ public machine eval_body_before_invocation(
         requires b_count <= visited.length && b_count <= block_pending.length
         requires stack_len <= b_count
         ensures result <= b_count
-        terminates by end_cursor - cursor {
-        transition cursor < end_cursor {
+        terminates by end_cursor - cursor
+    {
+        let outcome: u64 = match cursor < end_cursor {
             false -> stack_len,
             true -> {
                 let succ: u64 = successors[cursor] as u64;
-                transition succ < b_count && !visited[succ] && stack_len < b_count {
+                match succ < b_count && !visited[succ] && stack_len < b_count {
                     true -> {
                         visited[succ] = true;
                         block_pending[stack_len] = succ as u32;
@@ -169,7 +175,8 @@ public machine eval_body_before_invocation(
                     false -> push_unvisited_succs(successors, cursor + 1u64, end_cursor, b_count, visited, block_pending, stack_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dfs_blocks(
@@ -194,8 +201,9 @@ public machine eval_body_before_invocation(
         requires machine_count <= summaries.length
         requires b_count <= visited.length && b_count <= block_pending.length
         requires stack_len <= b_count
-        terminates by steps {
-        transition stack_len == 0u64 || steps == 0u64 {
+        terminates by steps
+    {
+        let selected_outcome: BeforeInvocation = match stack_len == 0u64 || steps == 0u64 {
             true -> BeforeInvocation { enters: enters, returns: returns },
             false -> {
                 let next_len: u64 = stack_len - 1u64;
@@ -204,7 +212,7 @@ public machine eval_body_before_invocation(
                     true -> b_start + local_idx,
                     false -> blocks.length
                 };
-                transition local_idx < b_count && abs_idx < blocks.length {
+                match local_idx < b_count && abs_idx < blocks.length {
                     false ->
                         dfs_blocks(
                             b_start,
@@ -274,7 +282,8 @@ public machine eval_body_before_invocation(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -305,8 +314,9 @@ public machine invocation_on_return(
     requires calls.length <= 4294967295u64
     requires machine_count <= summaries.length
     requires machine_count <= queued.length
-    requires machine_count <= machine_pending.length {
-    match root_machine < machine_count && required_machine < machine_count {
+    requires machine_count <= machine_pending.length
+{
+    let outcome: Invocation = match root_machine < machine_count && required_machine < machine_count {
         false -> Invocation::Incomplete,
         true -> {
             init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, 0u64);
@@ -350,7 +360,8 @@ public machine invocation_on_return(
                 false -> Invocation::Incomplete
             }
         }
-    }
+    };
+    outcome
 
     machine init_machines(
         bodies: @[DirectBodySpan],
@@ -366,8 +377,9 @@ public machine invocation_on_return(
         requires machine_count <= summaries.length
         requires machine_count <= queued.length
         requires index <= machine_count
-        terminates by machine_count - index {
-        transition index < machine_count {
+        terminates by machine_count - index
+    {
+        match index < machine_count {
             false -> {},
             true -> {
                 caller_head[index] = NO_INDEX;
@@ -384,7 +396,7 @@ public machine invocation_on_return(
                 };
                 init_machines(bodies, machine_count, required_machine, caller_head, summaries, queued, index + 1u64)
             }
-        }
+        };
     }
 
     machine link_calls_range(
@@ -407,12 +419,13 @@ public machine invocation_on_return(
         requires calls.length <= caller_nodes_next.length
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by end_cursor - cursor {
-        transition cursor < end_cursor {
+        terminates by end_cursor - cursor
+    {
+        let outcome: u64 = match cursor < end_cursor {
             false -> node_count,
             true -> {
                 let callee: u64 = calls[cursor] as u64;
-                transition callee < machine_count && node_count < calls.length {
+                match callee < machine_count && node_count < calls.length {
                     false ->
                         link_calls_range(
                             calls,
@@ -437,7 +450,7 @@ public machine invocation_on_return(
                                 }
                             }
                         };
-                        transition is_dup {
+                        match is_dup {
                             true ->
                                 link_calls_range(
                                     calls,
@@ -470,7 +483,8 @@ public machine invocation_on_return(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine link_body_blocks(
@@ -495,8 +509,9 @@ public machine invocation_on_return(
         requires calls.length <= caller_nodes_next.length
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by end_cursor - cursor {
-        transition cursor < end_cursor {
+        terminates by end_cursor - cursor
+    {
+        let outcome: u64 = match cursor < end_cursor {
             false -> node_count,
             true -> {
                 let block: DirectBlockSpan = blocks[cursor];
@@ -519,7 +534,8 @@ public machine invocation_on_return(
                     next_count
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine link_all_callers(
@@ -543,8 +559,9 @@ public machine invocation_on_return(
         requires m_idx <= machine_count
         requires node_count <= calls.length
         ensures result <= calls.length
-        terminates by machine_count - m_idx {
-        transition m_idx < machine_count {
+        terminates by machine_count - m_idx
+    {
+        let outcome: u64 = match m_idx < machine_count {
             false -> node_count,
             true -> {
                 let body: DirectBodySpan = bodies[m_idx];
@@ -568,7 +585,8 @@ public machine invocation_on_return(
                     next_count
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine seed_pending(
@@ -587,12 +605,13 @@ public machine invocation_on_return(
         requires index <= machine_count
         requires p_len <= index
         ensures result <= machine_count
-        terminates by machine_count - index {
-        transition index < machine_count {
+        terminates by machine_count - index
+    {
+        let outcome: u64 = match index < machine_count {
             false -> p_len,
             true -> {
                 let active: bool8 = index != required_machine && bodies[index].has_body;
-                transition active {
+                match active {
                     true -> {
                         queued[index] = true;
                         machine_pending[p_len] = index as u32;
@@ -601,7 +620,8 @@ public machine invocation_on_return(
                     false -> seed_pending(bodies, machine_count, required_machine, queued, machine_pending, index + 1u64, p_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine notify_callers(
@@ -621,12 +641,13 @@ public machine invocation_on_return(
         requires machine_count <= machine_pending.length
         requires p_len <= machine_count
         ensures result <= machine_count
-        terminates by steps {
-        transition node == NO_INDEX || steps == 0u64 {
+        terminates by steps
+    {
+        let outcome: u64 = match node == NO_INDEX || steps == 0u64 {
             true -> p_len,
             false -> {
                 let n_idx: u64 = node as u64;
-                transition n_idx < node_count {
+                match n_idx < node_count {
                     false -> p_len,
                     true -> {
                         let caller: u64 = caller_nodes_caller[n_idx] as u64;
@@ -653,7 +674,8 @@ public machine invocation_on_return(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine body_fits(
@@ -695,14 +717,15 @@ public machine invocation_on_return(
         requires machine_count <= queued.length
         requires machine_count <= machine_pending.length
         requires p_len <= machine_count
-        terminates by steps {
-        transition {
+        terminates by steps
+    {
+        let outcome: bool8 = match {
             p_len == 0u64 -> true,
             steps == 0u64 -> false,
             _ -> {
                 let popped_len: u64 = p_len - 1u64;
                 let m_idx: u64 = machine_pending[popped_len] as u64;
-                transition {
+                match {
                     m_idx >= machine_count -> false,
                     !body_fits(bodies[m_idx], blocks.length, visited.length, block_pending.length) -> false,
                     _ -> {
@@ -757,6 +780,7 @@ public machine invocation_on_return(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -24,20 +24,20 @@ machine validate_path_steps_loop(
     requires cursor <= steps.length
     terminates by steps.length - cursor
 {
-    transition cursor == steps.length {
+    let outcome: bool8 = match cursor == steps.length {
         true -> true,
         false -> {
             let step: AlphaPathStep = steps[cursor];
-            transition {
+            match {
                 step.step_kind == ALPHA_PATH_STATIC_OFFSET -> {
-                    transition step.static_offset > 18446744073709551615u64 - pending_static {
+                    match step.static_offset > 18446744073709551615u64 - pending_static {
                         true -> false,
                         false -> validate_path_steps_loop(steps, cursor + 1u64, pending_static + step.static_offset)
                     }
                 },
                 step.step_kind == ALPHA_PATH_DEREF_PTR -> validate_path_steps_loop(steps, cursor + 1u64, 0u64),
                 step.step_kind == ALPHA_PATH_RUNTIME_INDEX -> {
-                    transition step.index_reg >= 32u8 {
+                    match step.index_reg >= 32u8 {
                         true -> false,
                         false -> validate_path_steps_loop(steps, cursor + 1u64, 0u64)
                     }
@@ -45,7 +45,8 @@ machine validate_path_steps_loop(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Every input, including a later runtime index, may be in any of R0..R31.
@@ -101,13 +102,13 @@ machine emit_projected_path_loop(
     requires cursor <= steps.length
     terminates by steps.length - cursor
 {
-    transition cursor == steps.length {
+    match cursor == steps.length {
         true -> {
             emit_flush_static_offset(table, out, ADDRESS, pending_static);
         },
         false -> {
             let step: AlphaPathStep = steps[cursor];
-            transition {
+            match {
                 step.step_kind == ALPHA_PATH_STATIC_OFFSET -> emit_projected_path_loop(table, out, steps, cursor + 1u64, pending_static +% step.static_offset),
                 step.step_kind == ALPHA_PATH_DEREF_PTR -> {
                     emit_flush_static_offset(table, out, ADDRESS, pending_static);
@@ -121,7 +122,7 @@ machine emit_projected_path_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `#19906` / `#19935` / `#19992` `resolve_path_from_address`: folds
@@ -137,10 +138,10 @@ public machine emit_projected_path(
     steps: @[AlphaPathStep],
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+    let outcome: bool8 = match base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
-            transition !validate_path_steps_loop(steps, 0u64, 0u64) {
+            match !validate_path_steps_loop(steps, 0u64, 0u64) {
                 true -> false,
                 false -> {
                     |tape|::pair(table, out, |tape|::MOV, ADDRESS, base_ptr_reg);
@@ -150,7 +151,8 @@ public machine emit_projected_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both descriptor words may come from the destination itself. Callers
@@ -186,13 +188,14 @@ public machine emit_element_view_establish(
     data_ptr_reg: u8,
     length_reg: u8
 ) -> bool8 {
-    transition dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
+    let outcome: bool8 = match dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
         true -> false,
         false -> {
             store_descriptor(table, out, dst_view_ptr_reg, data_ptr_reg, length_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_element_view_length(
@@ -201,13 +204,14 @@ public machine emit_element_view_length(
     view_ptr_reg: u8,
     dst_len_reg: u8
 ) -> bool8 {
-    transition view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
+    let outcome: bool8 = match view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
         true -> false,
         false -> {
             load_length(table, out, view_ptr_reg, dst_len_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // ADDRESS holds the source pointer. A subslice also has its source
@@ -260,7 +264,7 @@ public machine emit_element_view_subslice(
     end_reg: u8,
     element_stride: u64
 ) -> bool8 {
-    transition dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
+    let outcome: bool8 = match dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::LOAD, ADDRESS, src_view_ptr_reg);
@@ -268,7 +272,8 @@ public machine emit_element_view_subslice(
             store_range(table, out, dst_view_ptr_reg, start_reg, end_reg, element_stride, true);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_element_view_establish_from_bounded_bytes(
@@ -277,7 +282,7 @@ public machine emit_element_view_establish_from_bounded_bytes(
     dst_view_ptr_reg: u8,
     bounded_bytes_ptr_reg: u8
 ) -> bool8 {
-    transition dst_view_ptr_reg >= 32u8 || bounded_bytes_ptr_reg >= 32u8 {
+    let outcome: bool8 = match dst_view_ptr_reg >= 32u8 || bounded_bytes_ptr_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::LOAD, LENGTH, bounded_bytes_ptr_reg);
@@ -286,7 +291,8 @@ public machine emit_element_view_establish_from_bounded_bytes(
             store_descriptor(table, out, dst_view_ptr_reg, ADDRESS, LENGTH);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `element_views.rs::establish_element_view` region handling:
@@ -307,10 +313,10 @@ public machine emit_element_view_establish_representation(
     src_stride: u64,
     dst_stride: u64
 ) -> bool8 {
-    transition dst_view_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || arg1_reg >= 32u8 || arg2_reg >= 32u8 {
+    let outcome: bool8 = match dst_view_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || arg1_reg >= 32u8 || arg2_reg >= 32u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 region_kind == ALPHA_VIEW_REGION_WHOLE_COLLECTION ->
                     match dst_stride == 0u64 || src_stride != dst_stride {
                         true -> false,
@@ -345,7 +351,8 @@ public machine emit_element_view_establish_representation(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Leave the address in R32 through any subsequent field projection. In
@@ -385,14 +392,15 @@ public machine emit_element_view_element_address(
     dst_ptr_reg: u8,
     check_bounds: bool8
 ) -> bool8 {
-    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_ptr_reg >= 32u8 {
+    let outcome: bool8 = match view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
             resolve_element(table, out, view_ptr_reg, index_reg, element_stride, check_bounds);
             |tape|::pair(table, out, |tape|::MOV, dst_ptr_reg, ADDRESS);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_element_view_read(
@@ -437,11 +445,8 @@ public machine emit_element_view_projected_read(
     dst_val_reg: u8,
     check_bounds: bool8
 ) -> bool8 {
-    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 || !validate_path_steps_loop(
-            steps,
-            0u64,
-            0u64
-        ) {
+    let outcome: bool8 = match view_ptr_reg >= 32u8 || index_reg >= 32u8 || dst_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16
+            || !validate_path_steps_loop(steps, 0u64, 0u64) {
         true -> false,
         false -> {
             resolve_element(table, out, view_ptr_reg, index_reg, element_stride, check_bounds);
@@ -454,7 +459,8 @@ public machine emit_element_view_projected_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve the complete path before using low scratch for the memory transfer.
@@ -469,11 +475,8 @@ public machine emit_element_view_projected_write(
     src_val_reg: u8,
     check_bounds: bool8
 ) -> bool8 {
-    transition view_ptr_reg >= 32u8 || index_reg >= 32u8 || src_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16 || !validate_path_steps_loop(
-            steps,
-            0u64,
-            0u64
-        ) {
+    let outcome: bool8 = match view_ptr_reg >= 32u8 || index_reg >= 32u8 || src_val_reg >= 32u8 || |memory|::atomic_width_bits(width_bytes) == 0u16
+            || !validate_path_steps_loop(steps, 0u64, 0u64) {
         true -> false,
         false -> {
             resolve_element(table, out, view_ptr_reg, index_reg, element_stride, check_bounds);
@@ -481,5 +484,6 @@ public machine emit_element_view_projected_write(
             |tape|::pair(table, out, |tape|::MOV, 13u8, src_val_reg);
             |memory|::store_le_from_reg(table, out, ADDRESS, 13u8, width_bytes)
         }
-    }
+    };
+    outcome
 }

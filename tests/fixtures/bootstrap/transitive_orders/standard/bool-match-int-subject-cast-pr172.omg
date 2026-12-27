@@ -14,8 +14,9 @@ machine narrow_byte_count(byte_count: u32, has1: bool8, has2: bool8, has4: bool8
 }
 
 public machine main() -> u8 {
-    match narrow_byte_count(8u32, true, true, true, true) == 8u8 {
+    let outcome: u8 = match narrow_byte_count(8u32, true, true, true, true) == 8u8 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

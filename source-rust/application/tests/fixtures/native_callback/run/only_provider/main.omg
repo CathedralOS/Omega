@@ -19,10 +19,11 @@ public Handler satisfies Compare {
         right: u64
     ) -> i32
         reaches none {
-        match Numbers::magnitude(-7) == 7 {
+        let outcome: i32 = match Numbers::magnitude(-7) == 7 {
             true -> 0,
             false -> 1
-        }
+        };
+        outcome
     }
 }
 public boundary trait Search {

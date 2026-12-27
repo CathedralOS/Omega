@@ -63,7 +63,7 @@ data BatchCause [copy] {
 machine source_origin<'stage>(
     origin: Origin<'stage>
 ) -> SourceFile {
-    match origin {
+    transition origin {
         Origin::Unbound -> SourceFile { .. },
         Origin::Bound { author,.. } -> author
     }
@@ -118,10 +118,16 @@ machine read_selected<'stage>(
 ) -> bool8
     blocks? {
     captured.used = name.length;
-    match origin {
+    transition origin {
         Origin::Bound { inputs,.. } -> pool.length >= captured.used && inputs.packages.count == graph.count && graph.count < buffers.paths.length,
         Origin::Unbound -> owner <= inventory.count
     }
+}
+
+data ReadStep [copy] {
+    case Complete;
+    case Failed(cause: BatchCause, path: TextSpan);
+    case Next(next: u64);
 }
 
 machine read_product(
@@ -143,16 +149,16 @@ machine read_product(
     let names: @[TextSpan] = |db|::as_slice::<TextSpan>(@requests.local_paths);
     let owners: @[u64] = |db|::as_slice::<u64>(@requests.owners);
     let index: u64 = slot +| 1;
-    transition {
-        slot == header.local_count -> BatchResult::Complete { count: index },
+    let step: ReadStep = match {
+        slot == header.local_count -> ReadStep::Complete,
         slot >= names.length || slot >= owners.length || slot >= executable.length || index >= files.length || workspace.captured.used > pool.length ->
-            batch_failure(workspace, BatchCause::Incomplete, index, TextSpan { .. }, true, header),
+            ReadStep::Failed { cause: BatchCause::Incomplete, path: TextSpan { .. } },
         _ -> {
             let path: TextSpan = names[slot];
             let owner: u64 = owners[slot];
-            transition {
+            match {
                 header.used > paths.length || path.start > header.used || path.len == 0 || path.len > header.used - path.start ->
-                    batch_failure(workspace, BatchCause::Path, index, path, true, header),
+                    ReadStep::Failed { cause: BatchCause::Path, path: path },
                 _ -> {
                     let name: @[u8] = @paths[path.start..path.start + path.len];
                     // The loop carries capture by address. Registered loads a
@@ -175,8 +181,8 @@ machine read_product(
                                 slot
                             )
                     };
-                    transition {
-                        !stored -> batch_failure(workspace, BatchCause::Capture, index, path, true, header),
+                    match {
+                        !stored -> ReadStep::Failed { cause: BatchCause::Capture, path: path },
                         _ -> {
                             mutable file: SourceFile = workspace.captured.files[0];
                             match owner == 0 && capture.origin in Origin::Bound {
@@ -190,12 +196,17 @@ machine read_product(
                             file.index = index;
                             files[index] = file;
                             executable[slot] = workspace.captured.executable[0];
-                            blocks? read_product(capture, inventory, prefix, workspace, pool, requests, files, executable, slot + 1)
+                            ReadStep::Next { next: slot + 1 }
                         }
                     }
                 }
             }
         }
+    };
+    transition step {
+        ReadStep::Complete -> BatchResult::Complete { count: index },
+        ReadStep::Failed { cause, path } -> batch_failure(workspace, cause, index, path, true, header),
+        ReadStep::Next { next } -> blocks? read_product(capture, inventory, prefix, workspace, pool, requests, files, executable, next)
     }
 }
 
@@ -203,12 +214,13 @@ machine allocate<T [copy]>(
 ) -> |db|::DynamicBuffer<T>
     reaches |vm|::OsPageMemory
     crashes? Trap {
-    transition |db|::allocate_zeroed::<T>(1) {
+    let outcome: |db|::DynamicBuffer<T> = match |db|::allocate_zeroed::<T>(1) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
         },
         |db|::CreateOutcome::Ok { buffer } -> move buffer
-    }
+    };
+    outcome
 }
 
 machine main()

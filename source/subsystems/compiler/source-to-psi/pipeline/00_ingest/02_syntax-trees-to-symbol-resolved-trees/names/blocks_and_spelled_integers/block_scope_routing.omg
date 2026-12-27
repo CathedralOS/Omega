@@ -23,7 +23,7 @@ public data DiscoveredStatementBlock [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -36,15 +36,17 @@ machine block_already_recorded(
     block_expression: u32
 ) -> bool8
     requires range_start <= range_end
-    terminates by range_end - range_start {
-    transition range_start >= range_end || range_start >= recorded.length {
+    terminates by range_end - range_start
+{
+    let outcome: bool8 = match range_start >= range_end || range_start >= recorded.length {
         true -> false,
         false ->
             match recorded[range_start].block_expression == block_expression {
                 true -> true,
                 false -> block_already_recorded(recorded, range_start + 1u64, range_end, block_expression)
             }
-    }
+    };
+    outcome
 }
 
 // Collect direct `Block` expression handles reachable from `root_expression`,
@@ -61,8 +63,9 @@ machine append_direct_blocks_for_operand(
     output_count: u64
 ) -> u64
     requires statement_output_start <= output_count
-    ensures result >= output_count {
-    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
+    ensures result >= output_count
+{
+    let outcome: u64 = match (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
             || visited.length > 16384u64 {
         true -> output_count,
         false -> {
@@ -83,21 +86,23 @@ machine append_direct_blocks_for_operand(
                 output_count
             )
         }
-    }
+    };
+    outcome
 
     machine zero_bitmap(
         bm: @mutable [u64],
         index: u64
     )
         requires index <= bm.length
-        terminates by bm.length - index {
-        transition index == bm.length {
+        terminates by bm.length - index
+    {
+        match index == bm.length {
             true -> {},
             false -> {
                 bm[index] = 0u64;
                 zero_bitmap(bm, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_expression_children(
@@ -107,14 +112,16 @@ machine append_direct_blocks_for_operand(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates by child_remaining {
-        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+        terminates by child_remaining
+    {
+        let outcome: u64 = match child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
                 push_expression_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_operand_stack(
@@ -137,15 +144,16 @@ machine append_direct_blocks_for_operand(
         requires rem_unvisited <= visited_cap
         requires statement_output_start <= output_count
         ensures result >= output_count
-        terminates by 1048577u64 * rem_unvisited + stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by 1048577u64 * rem_unvisited + stack_depth
+    {
+        let outcome: u64 = match stack_depth == 0u64 {
             true -> output_count,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 let expression_slot: u64 = expression_index as u64;
                 let word_idx: u64 = expression_slot >> 6u64;
-                transition expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
+                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
                     true ->
                         drain_operand_stack(
                             expressions,
@@ -163,7 +171,7 @@ machine append_direct_blocks_for_operand(
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
                         let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
-                        transition already_seen {
+                        match already_seen {
                             true ->
                                 drain_operand_stack(
                                     expressions,
@@ -219,7 +227,7 @@ machine append_direct_blocks_for_operand(
                                             work_stack,
                                             popped_depth
                                         );
-                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                        match rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
                                             true ->
                                                 drain_operand_stack(
                                                     expressions,
@@ -243,7 +251,8 @@ machine append_direct_blocks_for_operand(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -290,8 +299,9 @@ public machine discover_outer_statement_blocks_with_visited(
         output_count: u64
     ) -> u64
         requires statement_output_start <= output_count
-        terminates by operand_remaining {
-        transition operand_remaining == 0u64 || operand_offset >= statement_operands.length {
+        terminates by operand_remaining
+    {
+        let outcome: u64 = match operand_remaining == 0u64 || operand_offset >= statement_operands.length {
             true -> output_count,
             false -> {
                 let operand_expression: u32 = statement_operands[operand_offset];
@@ -320,7 +330,8 @@ public machine discover_outer_statement_blocks_with_visited(
                     next_output
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine walk_statements(
@@ -335,8 +346,9 @@ public machine discover_outer_statement_blocks_with_visited(
         output_count: u64
     ) -> u64
         requires statement_index <= statements.length
-        terminates by statements.length - statement_index {
-        transition statement_index >= statements.length {
+        terminates by statements.length - statement_index
+    {
+        let outcome: u64 = match statement_index >= statements.length {
             true -> output_count,
             false -> {
                 let range: StatementOperandRange = statements[statement_index];
@@ -365,7 +377,8 @@ public machine discover_outer_statement_blocks_with_visited(
                     next_output
                 )
             }
-        }
+        };
+        outcome
     }
 }
 

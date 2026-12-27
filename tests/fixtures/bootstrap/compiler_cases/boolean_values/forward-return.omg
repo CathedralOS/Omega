@@ -2,4 +2,4 @@ machine first() -> bool8 { second() }
 
 machine second() -> bool8 { true }
 
-machine main() -> u8 { transition first() { true -> 42, _ -> 0 } }
+machine main() -> u8 { let outcome: u8 = match first() { true -> 42, _ -> 0 }; outcome }

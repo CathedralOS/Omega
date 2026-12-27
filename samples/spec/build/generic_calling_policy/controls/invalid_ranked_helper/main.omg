@@ -167,10 +167,10 @@ machine main()
     crashes? Trap {
     let delivered: u64 = LocalEntry::value();
     let value: u64 = delivered;
-    transition value == 42 && counted_width(2, 6) == 8 && counted_width(0, 17) == 17 {
+    match value == 42 && counted_width(2, 6) == 8 && counted_width(0, 17) == 17 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

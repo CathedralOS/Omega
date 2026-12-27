@@ -15,8 +15,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +28,8 @@ machine assert_true(
 // 1. fall_back_or_defect and reference_end_refusal_reason separate IR defects from Unsupported/Reject.
 public machine test_refusal_and_reference_end_classification()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_CYCLIC_ANCESTRY) == |vd|::REASON_UNSUPPORTED);
     assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_INFINITE_SLOTS) == |vd|::REASON_UNSUPPORTED);
     assert_true(|vd|::reference_end_refusal_reason(|vd|::REF_END_NO_LIVE_BACKING) == |vd|::REASON_UNSUPPORTED);
@@ -94,7 +96,8 @@ public machine test_refusal_and_reference_end_classification()
 // 2. Restated published-guarantee dropping preserves Incomplete, while structural failures force Rejected.
 public machine test_restated_clauses_and_verdict_precedence()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Obligation 0: NormalGuarantee(published_target = 100), is_incomplete = true
     // Obligation 1: PublishedGuarantee(source_obligation = 100), is_incomplete = false (restated -> MUST drop!)
     // Obligation 2: PublishedGuarantee(source_obligation = 200), is_incomplete = true (not restated -> keep!)
@@ -219,7 +222,8 @@ public machine test_restated_clauses_and_verdict_precedence()
 // 3. Unsupported tracker keeps first refusal per machine and upgrades Program site to Machine site.
 public machine test_unsupported_dedup_and_site_upgrade()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|vd|::UnsupportedEntry; 4];
     let c1: u64 = |vd|::note_unsupported(
         @mutable entries[..],
@@ -271,7 +275,8 @@ public machine test_unsupported_dedup_and_site_upgrade()
 // 4. Witness scheduling partitions small/large (>= 500 blocks), sorts descending, and maps carried forms via CSR.
 public machine test_witness_scheduling_and_carried_forms()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let block_counts: [u64; 5] = [120u64, 650u64, 499u64, 500u64, 30u64];
     mutable small: [|wt|::WitnessItem; 5];
     mutable large: [|wt|::WitnessItem; 5];
@@ -332,7 +337,8 @@ public machine test_witness_scheduling_and_carried_forms()
 
 public machine test_wired_verdict_checks_entrypoints()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ep|::verdict_reference_end_refusal_reason(|vd|::REF_END_CYCLIC_ANCESTRY) == |vd|::REASON_UNSUPPORTED);
     assert_true(|ep|::verdict_reference_end_refusal_reason(|vd|::REF_END_MISSING_DECL) != |vd|::REASON_UNSUPPORTED);
     let forms: [|wt|::GenericFormRow; 1] = [|wt|::GenericFormRow { kind: |wt|::FORM_EXAMINED, template_id: 42u64, form_id: 1u64 }];
@@ -346,7 +352,8 @@ public machine test_wired_verdict_checks_entrypoints()
 
 public machine test_each_custody_remainder_zero_and_core_boundary_verdicts()
     satisfies VerdictTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. each_custody refusal maps valid non-OK codes (1..=13) to REASON_UNESTABLISHED -> VERDICT_REJECTED.
     let valid_refusal: |vd|::Refusal = |ep|::verdict_each_custody_refusal(7u64, 42u64, 6u8);
     assert_true(valid_refusal.reason == |vd|::REASON_UNESTABLISHED && valid_refusal.site_kind == |vd|::SITE_MACHINE);

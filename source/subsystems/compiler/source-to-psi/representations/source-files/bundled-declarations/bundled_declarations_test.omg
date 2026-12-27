@@ -25,7 +25,8 @@ public trait BundledDeclarationsTests {
 public data BundledTestFn = machine(bufs: @mutable BundledTestBufs) crashes? Trap;
 
 public machine with_bundled_bufs<const Test: BundledTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BundledTestBufs;
     Test(@mutable bufs);
 }
@@ -34,8 +35,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,7 +49,8 @@ machine verify_classifier(
     declaration: @[u8],
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "// bundled core fixture\n";
     let result: |cv|::CoreVocabularyResult = |bd|::classify_core_vocabulary("numeric/integer.omg", declaration, source, source);
     assert_true(result.found && result.vocab.tag == |cv|::CV_INTEGER_CARRIER && result.vocab.sub == expected);
@@ -58,7 +61,8 @@ machine verify_classifier(
 machine verify_service_vocab(
     value: |cv|::CoreVocabulary
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let coord: |cv|::BundledDeclarationCoord = |cv|::core_vocabulary_bundled_file(value);
     assert_true(coord.found);
     let file: @[u8] = |bf|::bundled_file_core_relative_path(coord.bundled_file);
@@ -85,7 +89,8 @@ public machine test_core_services_require_exact_bundled_declaration(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_fs_loop(0u8);
     verify_net_loop(0u8);
     verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_UNSAFE_SERVICE, 0u8));
@@ -125,14 +130,15 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires index <= 6u8
         crashes? Trap
-        terminates by 6u8 - index {
-        transition index < 6u8 {
+        terminates by 6u8 - index
+    {
+        match index < 6u8 {
             true -> {
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_FILESYSTEM_SERVICE, index));
                 verify_fs_loop(index + 1u8)
             },
             _ -> {}
-        }
+        };
     }
 
     machine verify_net_loop(
@@ -140,14 +146,15 @@ public machine test_core_services_require_exact_bundled_declaration(
     )
         requires index <= 6u8
         crashes? Trap
-        terminates by 6u8 - index {
-        transition index < 6u8 {
+        terminates by 6u8 - index
+    {
+        match index < 6u8 {
             true -> {
                 verify_service_vocab(|cv|::core_vocabulary_new(|cv|::CV_NETWORK_SERVICE, index));
                 verify_net_loop(index + 1u8)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -157,7 +164,8 @@ public machine test_core_vocabulary_rows_and_sources(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source_value: [u8; 16] = "// core source\n\0";
     let edited: [u8; 6] = "edited";
 
@@ -230,7 +238,8 @@ public machine test_sealed_intrinsics_recognition_and_rejection(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: [u8; 16] = "// sealed src!\n\0";
     let edited: [u8; 17] = "// sealed src!\n\0 ";
 
@@ -349,7 +358,8 @@ public machine test_wired_all_bundled_declarations_entrypoints(
     bufs: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // bundled_declarations.omg through facade
     assert_true(|bd|::foundation_bytes().length > 0u64);
     assert_true(|bd|::float_operations_path().length > 0u64);
@@ -363,7 +373,8 @@ public machine test_cpu_supports_requires_the_installed_architecture_source(
     buffers: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let x86: @[u8] = |hardware|::x86_64_bytes();
     let arm: @[u8] = |hardware|::aarch64_bytes();
     verify(@mutable buffers.enc, |bf|::BF_CORE_X86_64, |cpu|::CPU_ARCH_X86_64, x86, arm);
@@ -376,7 +387,8 @@ public machine test_cpu_supports_requires_the_installed_architecture_source(
         installed: @[u8],
         other: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let path: @[u8] = |bf|::bundled_file_core_relative_path(file);
         let digest: [u8; 32] = |sp|::source_content_digest(encoder, installed);
         let result: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic_by_digest(encoder, path, "cpu_supports", installed, installed.length, digest);
@@ -390,7 +402,8 @@ public machine test_process_exit_requires_both_exact_declarations(
     buffers: @mutable BundledTestBufs
 )
     satisfies BundledDeclarationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify(|bf|::BF_CORE_PROCESS_EXIT, "ProcessExit::exit_process", |bd|::process_exit_bytes(), |si|::SI_HOSTED_REQUIREMENT);
     verify(|bf|::BF_CORE_PROCESS_EXIT_NATIVE, "ProcessExitPrimitive", |bd|::process_exit_native_bytes(), |si|::SI_HOSTED_PRIMITIVE);
 
@@ -400,7 +413,8 @@ public machine test_process_exit_requires_both_exact_declarations(
         installed: @[u8],
         tag: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let path: @[u8] = |bf|::bundled_file_core_relative_path(file);
         let result: |si|::SealedIntrinsicResult = |bd|::classify_sealed_intrinsic(path, name, installed, installed);
         assert_true(result.found && result.intrinsic.tag == tag && result.intrinsic.sub == |si|::HOSTED_OP_PROCESS_EXIT);

@@ -32,7 +32,8 @@ public trait LocalLifetimesTests {
 public data LocalLifetimesTestFn = machine(bufs: @mutable LocalLifetimesTestBufs) crashes? Trap;
 
 public machine with_local_lifetimes_bufs<const Test: LocalLifetimesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: LocalLifetimesTestBufs;
     Test(@mutable bufs);
 }
@@ -41,8 +42,9 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -54,7 +56,8 @@ public machine test_exclusive_arms_loop_carried_and_unestablished_read(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. exclusive_arms_and_dead_writes: CFG 0 -> {1, 2}.
     //    Predecessors: B0=[], B1=[0], B2=[0].
     let pred_off_arms: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
@@ -261,7 +264,8 @@ public machine test_shared_storage_checks_geometry_and_pinned_homes(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors Rust `shared_storage_checks_all_members_geometry_and_pinned_homes`:
     // slots: [(384, 16), (16, 8), (32, 8), (512, 16), (8, 32), (8, 8)]
     // lives: [(0,1), (3,5), (4,6), (7,8), (9,10), (11,12) pinned]
@@ -319,7 +323,8 @@ public machine test_uniform_interval_coloring_peak_storage_and_pins(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors Rust `uniform_storage_respects_pins_and_later_live_ranges`:
     //    3 equal-geometry slots (64, 16); slot 0 has two ranges {[0,0], [5,5]},
     //    slot 1 has [4,6], slot 2 is pinned [2,2] -> no sharing.
@@ -465,7 +470,8 @@ public machine test_confined_address_reads_and_escape_rejection(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch_b: u64 = bufs.slots.length;
     let ops: [|au|::CsrAddressOperand; 3] = [
         // 0: pointer def/overwrite
@@ -705,7 +711,8 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: bool8 = bufs.pinned[0u64];
     // 1. Flat CSR predecessors for diamond+loop CFG:
     //    0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1 (5 edges, 4 blocks)
@@ -824,7 +831,8 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.slots.length <= 1000000u64);
     // 1. 24-block CFG (> legacy MAX_LIFETIME_BLOCKS = 16):
     //    chain 0 -> 1 -> ... -> 23 plus loop backedge 23 -> 1 (24 directed edges).
@@ -988,8 +996,9 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         index: u64
     )
         requires edge_src.length == 24u64 && edge_dst.length == 24u64 && block_offsets.length == 25u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 block_offsets[index] = index * 8u64;
@@ -1005,7 +1014,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
                 };
                 init_24_block_cfg(edge_src, edge_dst, block_offsets, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_24_slots(
@@ -1015,8 +1024,9 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         index: u64
     )
         requires starts.length == 24u64 && ends.length == 24u64 && eligible.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let stage: u64 = index / 3u64;
@@ -1026,7 +1036,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
                 eligible[index] = true;
                 init_24_slots(starts, ends, eligible, index + 1u64)
             }
-        }
+        };
     }
 
     machine check_21_overlaid(
@@ -1034,15 +1044,17 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
         index: u64
     ) -> bool8
         requires backing.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        let outcome: bool8 = match index < 24u64 {
             false -> true,
             true ->
                 match backing[index] < 3u64 {
                     true -> check_21_overlaid(backing, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1050,7 +1062,8 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ptr_mask: u64 = 1u64 << 3u64;
     let other_mask: u64 = 1u64 << 5u64;
     let view_id: u32 = 7u32;
@@ -1286,8 +1299,9 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         other_mask: u64
     )
         requires operands.length == 10u64 && index >= 1u64 && index <= 6u64
-        terminates by 6u64 - index {
-        transition index < 6u64 {
+        terminates by 6u64 - index
+    {
+        match index < 6u64 {
             false -> {},
             true -> {
                 operands[index] = |au|::CsrAddressOperand {
@@ -1301,7 +1315,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                 };
                 init_other_operands(operands, index + 1u64, other_mask)
             }
-        }
+        };
     }
 
     machine init_origin_reads(
@@ -1311,8 +1325,9 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         other_mask: u64
     )
         requires insts.length == 114u64 && index >= 2u64 && index <= 41u64
-        terminates by 41u64 - index {
-        transition index < 41u64 {
+        terminates by 41u64 - index
+    {
+        match index < 41u64 {
             false -> {},
             true -> {
                 insts[index] = |au|::CsrAddressInstruction {
@@ -1327,7 +1342,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                 };
                 init_origin_reads(insts, index + 1u64, ptr_mask, other_mask)
             }
-        }
+        };
     }
 
     machine init_origin_edges(
@@ -1335,8 +1350,9 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
         index: u64
     )
         requires edges.length == 78u64 && index <= 6u64
-        terminates by 6u64 - index {
-        transition index < 6u64 {
+        terminates by 6u64 - index
+    {
+        match index < 6u64 {
             false -> {},
             true -> {
                 edges[index] = |au|::CsrAddressEdge {
@@ -1346,7 +1362,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                 };
                 init_origin_edges(edges, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_succ_blocks(
@@ -1359,8 +1375,9 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
     )
         requires
         blocks.length == 72u64 && insts.length == 114u64 && edges.length == 78u64 && block >= 1u64 && block <= 72u64
-        terminates by 72u64 - block {
-        transition block < 72u64 {
+        terminates by 72u64 - block
+    {
+        match block < 72u64 {
             false -> {},
             true -> {
                 let inst_pos: u64 = 40u64 + block;
@@ -1418,7 +1435,7 @@ public machine test_address_uses_csr_72_blocks_40_reads_and_fail_closed(
                 };
                 init_succ_blocks(blocks, insts, edges, block + 1u64, ptr_mask, other_mask)
             }
-        }
+        };
     }
 }
 
@@ -1426,7 +1443,8 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
     bufs: @mutable LocalLifetimesTestBufs
 )
     satisfies LocalLifetimesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.slots.length <= 1000000u64);
 
     // 1. 24-block linear chain 0 -> 1 -> ... -> 23 with block-local accesses only.
@@ -1624,8 +1642,9 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
         block: u64
     )
         requires pred_offsets.length == 25u64 && pred_blocks.length == 24u64 && block_offsets.length == 25u64 && block_state.length == 24u64 && block <= 24u64
-        terminates by 24u64 - block {
-        transition block < 24u64 {
+        terminates by 24u64 - block
+    {
+        match block < 24u64 {
             false -> {
                 pred_offsets[24u64] = 23u64;
                 block_offsets[24u64] = 240u64;
@@ -1644,7 +1663,7 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
                 };
                 init_chain_24(pred_offsets, pred_blocks, block_offsets, block_state, block + 1u64)
             }
-        }
+        };
     }
 
     machine init_mixed_slots_24(
@@ -1655,8 +1674,9 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
         index: u64
     )
         requires slots.length == 24u64 && pinned.length == 24u64 && occ_offsets.length == 25u64 && occ_ranges.length == 25u64 && index >= 1u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let r_pos: u64 = index + 1u64;
@@ -1692,6 +1712,6 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
                 };
                 init_mixed_slots_24(slots, pinned, occ_offsets, occ_ranges, index + 1u64)
             }
-        }
+        };
     }
 }

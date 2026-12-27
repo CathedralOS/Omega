@@ -25,7 +25,7 @@ machine fill(output: @mutable [u8], start: u64) -> u64
 public machine main() -> u8 {
     mutable output: [u8; 52];
     let end: u64 = fill(@mutable output[..], 4u64);
-    match end == 52u64 {
+    transition end == 52u64 {
         true -> output[51u64],
         _ -> 1u8
     }

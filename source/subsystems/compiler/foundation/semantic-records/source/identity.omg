@@ -63,7 +63,7 @@ public machine invocation_site_from_tagged(
     tag: u8,
     identity: u64
 ) -> OptInvocationSite {
-    match identity != 0u64 && tag <= INVOC_SITE_INVOKE_NO_NORMAL {
+    transition identity != 0u64 && tag <= INVOC_SITE_INVOKE_NO_NORMAL {
         true -> OptInvocationSite {
                 some: true,
                 site: InvocationSite { kind: tag, id: identity, action_ordinal: 0u32 }
@@ -78,7 +78,7 @@ public machine invocation_site_from_tagged(
 public machine invocation_site_operation_id(
     site: InvocationSite
 ) -> u64 {
-    match site.kind == INVOC_SITE_OPERATION {
+    transition site.kind == INVOC_SITE_OPERATION {
         true -> site.id,
         false -> 0u64
     }
@@ -89,8 +89,9 @@ public machine invocation_site_encode_identity(
     out: @mutable [u8],
     position: u64
 ) -> |cb|::WriteResult
-    requires position <= out.length {
-    match site.kind <= INVOC_SITE_CLEANUP {
+    requires position <= out.length
+{
+    transition site.kind <= INVOC_SITE_CLEANUP {
         false -> |cb|::WriteResult { ok: false, next_pos: position },
         true -> write_site(site, out, position)
     }
@@ -100,9 +101,10 @@ public machine invocation_site_encode_identity(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let w1: |cb|::WriteResult = |cb|::write_byte(out, position, site.kind);
-        match w1.ok && w1.next_pos <= out.length {
+        transition w1.ok && w1.next_pos <= out.length {
             false -> |cb|::WriteResult { ok: false, next_pos: position },
             true -> write_id(site, out, w1.next_pos)
         }
@@ -113,16 +115,18 @@ public machine invocation_site_encode_identity(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let w2: |cb|::WriteResult = |cb|::write_u64(out, position, site.id);
-        match w2.ok && w2.next_pos <= out.length {
+        let outcome: |cb|::WriteResult = match w2.ok && w2.next_pos <= out.length {
             false -> |cb|::WriteResult { ok: false, next_pos: position },
             true ->
                 match site.kind == INVOC_SITE_CLEANUP {
                     true -> |cb|::write_u32(out, w2.next_pos, site.action_ordinal),
                     false -> w2
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -132,7 +136,7 @@ public machine calling_abi_validate(
     operands: @[CallingStaticOperandView],
     pool: @[u8]
 ) -> bool8 {
-    match requirement.length == 0u64 || declaring_application.length == 0u64 {
+    transition requirement.length == 0u64 || declaring_application.length == 0u64 {
         true -> false,
         false -> check_ops(operands, pool, 0u64, false, 0u32)
     }
@@ -145,19 +149,32 @@ public machine calling_abi_validate(
         prev_ord: u32
     ) -> bool8
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index {
+        terminates by operands.length - operand_index
+    {
         transition operand_index < operands.length {
-            true -> {
-                let operation: CallingStaticOperandView = operands[operand_index];
-                let range_ok: bool8 = operation.id_len > 0u64 && operation.id_start <= pool.length && operation.id_len <= pool.length - operation.id_start
-                    && operation.kind <= CALL_OPERAND_PROOF;
-                let ord_ok: bool8 = !has_prev || operation.ordinal > prev_ord;
-                match range_ok && ord_ok {
-                    true -> check_ops(operands, pool, operand_index + 1u64, true, operation.ordinal),
-                    false -> false
-                }
-            },
+            true -> check_ops_advance(operands, pool, operand_index, has_prev, prev_ord),
             false -> true
+        }
+
+        machine check_ops_advance(
+            operands: @[CallingStaticOperandView],
+            pool: @[u8],
+            operand_index: u64,
+            has_prev: bool8,
+            prev_ord: u32
+        ) -> bool8
+            requires operand_index <= operands.length
+            terminates by operands.length - operand_index
+            requires operand_index < operands.length
+        {
+            let operation: CallingStaticOperandView = operands[operand_index];
+            let range_ok: bool8 = operation.id_len > 0u64 && operation.id_start <= pool.length && operation.id_len <= pool.length - operation.id_start
+                && operation.kind <= CALL_OPERAND_PROOF;
+            let ord_ok: bool8 = !has_prev || operation.ordinal > prev_ord;
+            transition range_ok && ord_ok {
+                true -> check_ops(operands, pool, operand_index + 1u64, true, operation.ordinal),
+                false -> false
+            }
         }
     }
 }
@@ -183,21 +200,33 @@ public machine calling_signature_id_for_application(
         operand_index: u64
     )
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index {
+        terminates by operands.length - operand_index
+    {
         transition operand_index < operands.length {
-            true -> {
-                let operation: CallingStaticOperandView = operands[operand_index];
-                let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(operation.ordinal);
-                let tag_bytes: [u8; 1] = [operation.kind];
-                |fnv|::fnv1a_bytes_framed(handle, @ord_bytes[..]);
-                |fnv|::fnv1a_bytes_framed(handle, @tag_bytes[..]);
-                match operation.id_start <= pool.length && operation.id_len <= pool.length - operation.id_start {
-                    true -> |fnv|::fnv1a_bytes_framed(handle, @pool[operation.id_start..(operation.id_start + operation.id_len)]),
-                    false -> done()
-                };
-                hash_ops(handle, operands, pool, operand_index + 1u64)
-            },
+            true -> hash_ops_advance(handle, operands, pool, operand_index),
             false -> done()
+        }
+
+        machine hash_ops_advance(
+            handle: @mutable |fnv|::Fnv1a,
+            operands: @[CallingStaticOperandView],
+            pool: @[u8],
+            operand_index: u64
+        )
+            requires operand_index <= operands.length
+            terminates by operands.length - operand_index
+            requires operand_index < operands.length
+        {
+            let operation: CallingStaticOperandView = operands[operand_index];
+            let ord_bytes: [u8; 4] = |cb|::u32_to_le_bytes(operation.ordinal);
+            let tag_bytes: [u8; 1] = [operation.kind];
+            |fnv|::fnv1a_bytes_framed(handle, @ord_bytes[..]);
+            |fnv|::fnv1a_bytes_framed(handle, @tag_bytes[..]);
+            match operation.id_start <= pool.length && operation.id_len <= pool.length - operation.id_start {
+                true -> |fnv|::fnv1a_bytes_framed(handle, @pool[operation.id_start..(operation.id_start + operation.id_len)]),
+                false -> done()
+            };
+            hash_ops(handle, operands, pool, operand_index + 1u64)
         }
     }
 

@@ -84,7 +84,7 @@ public machine bind_with_deferred(
 ) -> Result {
     let used: u64 = prepared.import_count;
     let count: u64 = imports.package_count;
-    transition {
+    let selected_outcome: Result = match {
         !children.checked || children.pending != plan.dependency_count || roots.length != children.pending -> Result::Refused,
         prepared.file_count == 0 || prepared.file_count > files.length || generations.length != prepared.file_count || prepared.byte_count > pool.length ->
             Result::Refused,
@@ -112,7 +112,7 @@ public machine bind_with_deferred(
                 next,
                 0
             );
-            transition outcome {
+            match outcome {
                 Result::Bound { count as bound } -> {
                     ensure_imports_sorted(@mutable next.prepared.imports[..], next.prepared.import_count);
                     Result::Bound { count: bound }
@@ -120,7 +120,8 @@ public machine bind_with_deferred(
                 _ -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine collect(
@@ -141,17 +142,18 @@ machine collect(
     index: u64
 ) -> Result
     requires index <= imports.package_count && imports.package_count <= imports.packages.length
-    terminates by imports.package_count - index {
+    terminates by imports.package_count - index
+{
     let used: u64 = next.prepared.import_count;
     let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
-    transition {
+    let outcome: Result = match {
         index >= imports.package_count -> Result::Bound { count: index },
         used >= next.prepared.imports.length -> Result::Capacity,
         _ -> {
-            transition |aliases|::select(plan, plan_buffers, imports, index) {
+            match |aliases|::select(plan, plan_buffers, imports, index) {
                 |aliases|::Selection::Direct { dependency, request } -> {
                     let id: u64 = request.source_id;
-                    transition {
+                    match {
                         !(catalog in |libraries|::Catalog::Request) && dependency < plan.dependency_count && dependency < plan_deps.length && plan_deps[dependency].source_kind == |planner|::DEP_SOURCE_PATH && index < deferred.length && deferred[index] ->
                             collect(
                                 plan,
@@ -191,11 +193,11 @@ machine collect(
                                 snapshot,
                                 inventory
                             );
-                            transition {
+                            match {
                                 root.len == 0 || limit > names.length || root.start > limit || limit - root.start != root.len -> Result::Refused,
                                 source in |libraries|::Selection::Absent -> Result::Absent { index: index },
                                 _ -> {
-                                    transition |pages|::install(
+                                    match |pages|::install(
                                             source,
                                             snapshot,
                                             @names[root.start..limit],
@@ -259,7 +261,8 @@ machine collect(
                 _ -> Result::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 // The prelude groups rows by importer. Keep each use's own ordinal.
@@ -275,8 +278,9 @@ machine imports_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    match rows.length <= 1 || index >= rows.length - 1 {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match rows.length <= 1 || index >= rows.length - 1 {
         true -> true,
         false ->
             match rows[index].importer_source_id > rows[index + 1].importer_source_id || (rows[index].importer_source_id == rows[index + 1].importer_source_id
@@ -284,7 +288,8 @@ machine imports_sorted_loop(
                 true -> false,
                 false -> imports_sorted_loop(rows, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_edges(
@@ -294,9 +299,10 @@ machine sift_down_edges(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let tail_count: u64 = heap_length - root_index;
-    transition tail_count > root_index + 1 {
+    match tail_count > root_index + 1 {
         false -> {},
         true -> {
             let remaining_after_left: u64 = tail_count - (root_index + 1);
@@ -311,7 +317,7 @@ machine sift_down_edges(
                 },
                 false -> left_child_index
             };
-            transition best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && edge_less(
+            match best_child_index > root_index && heap_length - best_child_index < heap_length - root_index && edge_less(
                     rows[root_index],
                     rows[best_child_index]
                 ) {
@@ -324,7 +330,7 @@ machine sift_down_edges(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_edges_loop(
@@ -334,7 +340,8 @@ machine heapify_edges_loop(
 )
     requires heap_length <= rows.length
     requires remaining_roots <= heap_length
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0 {
         true -> {},
         false -> {
@@ -342,7 +349,7 @@ machine heapify_edges_loop(
             sift_down_edges(rows, heap_length, root_index);
             heapify_edges_loop(rows, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine heapsort_edges_extract_loop(
@@ -350,7 +357,8 @@ machine heapsort_edges_extract_loop(
     heap_end: u64
 )
     requires heap_end <= rows.length
-    terminates by heap_end {
+    terminates by heap_end
+{
     match heap_end <= 1 {
         true -> {},
         false -> {
@@ -361,19 +369,19 @@ machine heapsort_edges_extract_loop(
             sift_down_edges(rows, last_index, 0);
             heapsort_edges_extract_loop(rows, last_index)
         }
-    }
+    };
 }
 
 machine ensure_imports_sorted(
     rows: @mutable [|selected|::SourceImportBinding],
     count: u64
 ) {
-    transition {
+    match {
         count <= 1 || count > rows.length -> {},
         imports_sorted_loop(@rows[..count], 0) -> {},
         _ -> {
             heapify_edges_loop(@mutable rows[..count], count, count / 2);
             heapsort_edges_extract_loop(@mutable rows[..count], count)
         }
-    }
+    };
 }

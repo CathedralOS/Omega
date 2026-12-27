@@ -1,5 +1,5 @@
 machine bad_pat(number: i64) -> u8 {
-    match number {
+    transition number {
         1u64 -> 1u8,
         _ -> 42u8
     }

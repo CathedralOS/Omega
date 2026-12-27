@@ -29,17 +29,17 @@ public machine parse_proof_output_binding(
 ) -> Result {
     let first: |input|::ParserCursor = |input|::cursor_advance(stream, opening);
     let base: u32 = table.statements.selector_count;
-    transition {
+    let outcome: Result = match {
         |input|::cursor_code(stream, opening) != |input|::PUNCT_LEFT_PAREN -> Result::NoMatch,
         |input|::cursor_code(stream, first) == |input|::PUNCT_SEMICOLON ->
             proofs(source, stream, |input|::cursor_advance(stream, first), generation, table, stack, base, base),
         _ -> {
-            transition |input|::take_identifier(stream, first, generation) {
+            match |input|::take_identifier(stream, first, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Result::NoMatch,
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let field: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.statements.generated_names, "value", |spans|::SyntaxSourceSpan { .. });
                     let output: |flow|::TableProofOutputSelector = |flow|::TableProofOutputSelector { output_field: field, binding: member };
-                    transition {
+                    match {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON -> Result::NoMatch,
                         field.kind == |ids|::IDENT_KIND_MISSING || base == 4294967295u32 || !|flow|::insert_proof_output_selector(@mutable table.statements, output) ->
                             Result::Incomplete,
@@ -48,7 +48,8 @@ public machine parse_proof_output_binding(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine proofs(
@@ -64,11 +65,11 @@ machine proofs(
     requires base <= index
     terminates by 4294967295u32 - index
 {
-    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN {
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN {
         true -> {
             let equal: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let count: u64 = (index - base) as u64;
-            transition {
+            match {
                 count == 0 || |input|::cursor_code(stream, equal) != |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> Result::NoMatch,
                 _ ->
                     parse_call(
@@ -83,12 +84,12 @@ machine proofs(
             }
         },
         false -> {
-            transition selector(stream, cursor, generation) {
+            match selector(stream, cursor, generation) {
                 Selector::Invalid -> Result::NoMatch,
                 Selector::Taken { field, binding, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let output: |flow|::TableProofOutputSelector = |flow|::TableProofOutputSelector { output_field: field, binding: binding };
-                    transition {
+                    match {
                         code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_PAREN -> Result::NoMatch,
                         index == 4294967295u32 || !|flow|::insert_proof_output_selector(@mutable table.statements, output) -> Result::Incomplete,
                         _ -> {
@@ -102,7 +103,8 @@ machine proofs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Selector [copy] {
@@ -115,20 +117,21 @@ machine selector(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> Selector {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Selector = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Selector::Invalid,
         |input|::IdentifierResult::Taken { member as field, rest as colon } -> {
-            transition |input|::cursor_code(stream, colon) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
+            match |input|::cursor_code(stream, colon) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
                 false -> Selector::Invalid,
                 true -> {
-                    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, colon), generation) {
+                    match |input|::take_identifier(stream, |input|::cursor_advance(stream, colon), generation) {
                         |input|::IdentifierResult::Refused { .. } -> Selector::Invalid,
                         |input|::IdentifierResult::Taken { member, rest } -> Selector::Taken { field: field, binding: member, rest: rest }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_call(
@@ -140,12 +143,14 @@ machine parse_call(
     stack: @mutable |refs|::Stack,
     bindings: |spans|::PageHandleSpan
 ) -> Result {
-    transition |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expr_state|::Goal::Expression, table, stack) {
+    let outcome: Result = match |refs|::parse_expression_handle_with_stack(source, stream, start, generation, |expr_state|::Goal::Expression, table, stack) {
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let id: u64 = handle.arena_index as u64;
-            transition id > 0 && id <= table.expressions.nodes.length && (|values|::expr_kind(@table.expressions, id - 1) == |values|::EXPR_CALL)
-                    && |input|::cursor_code(stream, rest) == |input|::PUNCT_SEMICOLON {
+            match id > 0 && id <= table.expressions.nodes.length && (|values|::expr_kind(@table.expressions, id - 1) == |values|::EXPR_CALL) && |input|::cursor_code(
+                    stream,
+                    rest
+                ) == |input|::PUNCT_SEMICOLON {
                 false -> Result::NoMatch,
                 true -> Result::Parsed {
                         value: |flow|::TableProofOutputBindingStatement { bindings: bindings, call: handle },
@@ -154,5 +159,6 @@ machine parse_call(
             }
         },
         _ -> Result::NoMatch
-    }
+    };
+    outcome
 }

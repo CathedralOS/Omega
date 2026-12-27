@@ -56,14 +56,15 @@ public machine push_field(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition payload.length > 0xFFFFFFFFu64 {
+    let outcome: |byte_arena|::BufferGrowOutcome = match payload.length > 0xFFFFFFFFu64 {
         true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
         false ->
             match |byte_arena|::buffer_push_u32_le(move buffer, payload.length as u32) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as after_length } -> |byte_arena|::buffer_push_slice(move after_length, payload)
             }
-    }
+    };
+    outcome
 }
 
 public machine push_owner(
@@ -77,7 +78,7 @@ public machine push_owner(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_arena|::buffer_push_u32_le(move buffer, owner_kind) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, owner_kind) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_kind } ->
             match |byte_arena|::buffer_push_u32_le(move after_kind, build_mode) {
@@ -92,7 +93,8 @@ public machine push_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine fill_repeated_32(
@@ -111,12 +113,18 @@ public machine fill_repeated_32(
         terminates by 32u64 - byte_index
         reaches none {
         transition byte_index < 32u64 {
-            true -> {
-                target [byte_index] = byte_value;
-                step(target, byte_value, byte_index + 1u64)
-            },
+            true -> step_advance(target, byte_value, byte_index),
             false -> {}
         }
+
+        machine step_advance(target: @mutable [u8; 32], byte_value: u8, byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+            requires byte_index < 32u64 {
+                target [byte_index] = byte_value;
+                step(target, byte_value, byte_index + 1u64)
+            }
     }
 }
 
@@ -134,12 +142,18 @@ public machine fill_sequence_32(
         terminates by 32u64 - byte_index
         reaches none {
         transition byte_index < 32u64 {
-            true -> {
-                target [byte_index] = byte_index as u8;
-                step(target, byte_index + 1u64)
-            },
+            true -> step_advance(target, byte_index),
             false -> {}
         }
+
+        machine step_advance(target: @mutable [u8; 32], byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+            requires byte_index < 32u64 {
+                target [byte_index] = byte_index as u8;
+                step(target, byte_index + 1u64)
+            }
     }
 }
 
@@ -176,7 +190,7 @@ public machine push_invocation_custom(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition subject.length > OCREQ_SUBJECT_LIMIT || (has_commitment_override && commitment_override.length != 32u64) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match subject.length > OCREQ_SUBJECT_LIMIT || (has_commitment_override && commitment_override.length != 32u64) {
         true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
         false -> {
             mutable commitment: [u8; 32];
@@ -198,7 +212,8 @@ public machine push_invocation_custom(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wrap_ocreq_subject(
@@ -223,7 +238,7 @@ public machine wrap_ocreq_subject_custom(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition subject.length > OCREQ_SUBJECT_LIMIT {
+    let outcome: |byte_arena|::BufferGrowOutcome = match subject.length > OCREQ_SUBJECT_LIMIT {
         true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
         false ->
             match |byte_arena|::buffer_open(target_profile.length +| 64u64) {
@@ -251,7 +266,8 @@ public machine wrap_ocreq_subject_custom(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine assemble_frame(
         output: |byte_arena|::ByteBuffer,
@@ -261,7 +277,7 @@ public machine wrap_ocreq_subject_custom(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition subject.length > 0xFFFFFFFFu64 || invocation.length > 0xFFFFFFFFu64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match subject.length > 0xFFFFFFFFu64 || invocation.length > 0xFFFFFFFFu64 {
             true -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
             false ->
                 match |byte_arena|::buffer_push_slice(move output, "OCREQ\x01\x00\x00") {
@@ -277,7 +293,8 @@ public machine wrap_ocreq_subject_custom(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -295,7 +312,7 @@ public machine push_ocreq_request(
     mutable default_build: [u8; 32];
     fill_repeated_32(@mutable default_core, 67u8);
     fill_repeated_32(@mutable default_build, 68u8);
-    transition |byte_arena|::buffer_open(source.length +| snapshot_path.length +| custom_lineage_field.length +| 512u64) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_open(source.length +| snapshot_path.length +| custom_lineage_field.length +| 512u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as subject_init } ->
             match build_subject(move subject_init, @default_core, @default_build, source, snapshot_path, has_custom_lineage, custom_lineage_field) {
@@ -311,7 +328,8 @@ public machine push_ocreq_request(
                     step
                 }
             }
-    }
+    };
+    outcome
 
     machine push_lineage_field(
         buffer: |byte_arena|::ByteBuffer,
@@ -321,7 +339,7 @@ public machine push_ocreq_request(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition has_custom_lineage {
+        let outcome: |byte_arena|::BufferGrowOutcome = match has_custom_lineage {
             true -> |byte_arena|::buffer_push_slice(move buffer, custom_lineage_field),
             false -> {
                 mutable workspace: [u8; 32];
@@ -358,7 +376,8 @@ public machine push_ocreq_request(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_subject(
@@ -373,7 +392,7 @@ public machine push_ocreq_request(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u32_le(move buffer, 1u32) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, 1u32) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
                 match push_owner(move step0, 1u32, 2u32, @core_digest[..], @build_digest[..]) {
@@ -394,7 +413,8 @@ public machine push_ocreq_request(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_four_empty_fields(
@@ -415,7 +435,7 @@ public machine push_ocreq_request(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u32_le(move buffer, 2u32) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, 2u32) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as after_role } ->
                 match |byte_arena|::buffer_push_u32_le(move after_role, 1u32) {
@@ -451,7 +471,8 @@ public machine push_ocreq_request(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -463,7 +484,7 @@ public machine blake3_package_key(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_arena|::buffer_open(128u64 +| package_name.length +| lineage_payload.length) {
+    let outcome: bool8 = match |byte_arena|::buffer_open(128u64 +| package_name.length +| lineage_payload.length) {
         |byte_arena|::BufferOpenOutcome::Failed -> false,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as init_buffer } ->
             match push_hash_field_be(move init_buffer, "omega-package-key-identity-v1") {
@@ -493,7 +514,8 @@ public machine blake3_package_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_hash_field_be(
         buffer: |byte_arena|::ByteBuffer,
@@ -502,10 +524,11 @@ public machine blake3_package_key(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u64_be(move buffer, payload.length) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u64_be(move buffer, payload.length) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as with_count } -> |byte_arena|::buffer_push_slice(move with_count, payload)
-        }
+        };
+        outcome
     }
 
     machine take_u32_field_end(
@@ -513,17 +536,18 @@ public machine blake3_package_key(
         cursor: u64
     ) -> u64
         reaches none {
-        transition payload.length >= 4u64 && cursor <= payload.length - 4u64 {
+        let outcome: u64 = match payload.length >= 4u64 && cursor <= payload.length - 4u64 {
             false -> 18446744073709551615u64,
             true -> {
                 let count: u64 = |byte_arena|::read_u32_le(payload, cursor) as u64;
                 let start: u64 = cursor + 4u64;
-                transition start <= payload.length && count <= payload.length - start {
+                match start <= payload.length && count <= payload.length - start {
                     false -> 18446744073709551615u64,
                     true -> start +| count
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_lineage_parts(
@@ -533,7 +557,7 @@ public machine blake3_package_key(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition lineage_payload.length >= 1u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match lineage_payload.length >= 1u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true ->
                 match lineage_payload[0] {
@@ -545,7 +569,8 @@ public machine blake3_package_key(
                     5u8 -> append_digest_path(move buffer, lineage_payload, "bundled"),
                     _ -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_github(
@@ -556,11 +581,11 @@ public machine blake3_package_key(
         crashes? Trap
         crashes? Abort {
         let owner_end: u64 = take_u32_field_end(payload, 1u64);
-        transition payload.length >= 4u64 && owner_end <= payload.length - 4u64 && owner_end >= 5u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match payload.length >= 4u64 && owner_end <= payload.length - 4u64 && owner_end >= 5u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true -> {
                 let repo_end: u64 = take_u32_field_end(payload, owner_end);
-                transition repo_end == payload.length && repo_end >= owner_end + 4u64 {
+                match repo_end == payload.length && repo_end >= owner_end + 4u64 {
                     false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
                     true ->
                         match push_hash_field_be(move buffer, "github") {
@@ -574,7 +599,8 @@ public machine blake3_package_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_gitlab(
@@ -585,14 +611,15 @@ public machine blake3_package_key(
         crashes? Trap
         crashes? Abort {
         let path_end: u64 = take_u32_field_end(payload, 1u64);
-        transition path_end == payload.length && path_end >= 5u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match path_end == payload.length && path_end >= 5u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true ->
                 match push_hash_field_be(move buffer, "gitlab") {
                     |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } -> push_hash_field_be(move step0, @payload[5u64..path_end])
                 }
-        }
+        };
+        outcome
     }
 
     machine append_digest_path(
@@ -603,11 +630,11 @@ public machine blake3_package_key(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition payload.length >= 37u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match payload.length >= 37u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true -> {
                 let path_end: u64 = take_u32_field_end(payload, 33u64);
-                transition path_end == payload.length && path_end >= 37u64 {
+                match path_end == payload.length && path_end >= 37u64 {
                     false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
                     true ->
                         match push_hash_field_be(move buffer, tag) {
@@ -620,7 +647,8 @@ public machine blake3_package_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_git(
@@ -630,7 +658,7 @@ public machine blake3_package_key(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition payload.length >= 3u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match payload.length >= 3u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true -> {
                 let transport_tag: @[u8] = match payload[1] {
@@ -639,7 +667,7 @@ public machine blake3_package_key(
                     2u8 -> "scp-like",
                     _ -> ""
                 };
-                transition transport_tag.length > 0u64 {
+                match transport_tag.length > 0u64 {
                     false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
                     true ->
                         match push_hash_field_be(move buffer, "git") {
@@ -652,7 +680,8 @@ public machine blake3_package_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_git_user(
@@ -663,12 +692,12 @@ public machine blake3_package_key(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition cursor < payload.length {
+        let outcome: |byte_arena|::BufferGrowOutcome = match cursor < payload.length {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true -> {
                 let has_user: u8 = payload[cursor];
                 let next_cursor: u64 = cursor + 1u64;
-                transition has_user == 0u8 || has_user == 1u8 {
+                match has_user == 0u8 || has_user == 1u8 {
                     false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
                     true ->
                         match |byte_arena|::buffer_push_byte(move buffer, has_user) {
@@ -693,7 +722,8 @@ public machine blake3_package_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_git_host(
@@ -705,7 +735,7 @@ public machine blake3_package_key(
         crashes? Trap
         crashes? Abort {
         let host_end: u64 = take_u32_field_end(payload, cursor);
-        transition payload.length >= 4u64 && cursor <= payload.length - 4u64 && host_end < payload.length && host_end >= cursor + 4u64 {
+        let outcome: |byte_arena|::BufferGrowOutcome = match payload.length >= 4u64 && cursor <= payload.length - 4u64 && host_end < payload.length && host_end >= cursor + 4u64 {
             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move buffer },
             true ->
                 match push_hash_field_be(move buffer, @payload[cursor + 4u64..host_end]) {
@@ -713,7 +743,7 @@ public machine blake3_package_key(
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as with_host } -> {
                         let has_port: u8 = payload[host_end];
                         let after_flag: u64 = host_end + 1u64;
-                        transition has_port == 0u8 || has_port == 1u8 {
+                        match has_port == 0u8 || has_port == 1u8 {
                             false -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move with_host },
                             true ->
                                 match |byte_arena|::buffer_push_byte(move with_host, has_port) {
@@ -741,7 +771,8 @@ public machine blake3_package_key(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_git_repo(
@@ -767,10 +798,11 @@ public machine push_snapshot_dir(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_push_u32_le(move buffer, 1u32) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, 1u32) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_kind } -> push_field(move after_kind, path)
-    }
+    };
+    outcome
 }
 
 public machine push_snapshot_file(
@@ -782,7 +814,7 @@ public machine push_snapshot_file(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_push_u32_le(move buffer, 2u32) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, 2u32) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_kind } ->
             match push_field(move after_kind, path) {
@@ -793,7 +825,8 @@ public machine push_snapshot_file(
                         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_exec } -> push_field(move after_exec, content)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_snapshot_symlink(
@@ -804,14 +837,15 @@ public machine push_snapshot_symlink(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_push_u32_le(move buffer, 3u32) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, 3u32) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_arena|::BufferGrowOutcome::Ok { buffer as after_kind } ->
             match push_field(move after_kind, path) {
                 |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_arena|::BufferGrowOutcome::Ok { buffer as after_path } -> push_field(move after_path, target)
             }
-    }
+    };
+    outcome
 }
 
 public machine ocreq_multi_builder_open(
@@ -819,7 +853,7 @@ public machine ocreq_multi_builder_open(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_arena|::buffer_open(4096u64) {
+    let outcome: OcreqMultiBuilderOpenOutcome = match |byte_arena|::buffer_open(4096u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> OcreqMultiBuilderOpenOutcome::Failed,
         |byte_arena|::BufferOpenOutcome::Ok { buffer as packages_buffer } ->
             match |byte_arena|::buffer_open(4096u64) {
@@ -846,7 +880,8 @@ public machine ocreq_multi_builder_open(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine ocreq_multi_builder_close(
@@ -896,7 +931,7 @@ public machine ocreq_multi_builder_add_package(
     crashes? Trap
     crashes? Abort {
     let row_offset: u64 = 20u64 +| builder.packages_buffer.length;
-    transition |byte_arena|::buffer_push_u64_le(move builder.row_offsets_buffer, row_offset) {
+    let outcome: OcreqMultiBuilderStepOutcome = match |byte_arena|::buffer_push_u64_le(move builder.row_offsets_buffer, row_offset) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_offsets } ->
             OcreqMultiBuilderStepOutcome::Failed {
                 builder: OcreqMultiBuilder {
@@ -945,7 +980,8 @@ public machine ocreq_multi_builder_add_package(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_row(
         buffer: |byte_arena|::ByteBuffer,
@@ -967,7 +1003,7 @@ public machine ocreq_multi_builder_add_package(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match push_owner(move buffer, owner_kind, build_mode, core_digest, default_digest) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match push_owner(move buffer, owner_kind, build_mode, core_digest, default_digest) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as after_owner } ->
                 match owner_kind == 1u32 {
@@ -1003,7 +1039,8 @@ public machine ocreq_multi_builder_add_package(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_role_and_snapshots(
@@ -1015,14 +1052,15 @@ public machine ocreq_multi_builder_add_package(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u32_le(move buffer, role) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, role) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as after_role } ->
                 match |byte_arena|::buffer_push_u32_le(move after_role, snapshot_count) {
                     |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as after_count } -> |byte_arena|::buffer_push_slice(move after_count, snapshot_entries)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1074,7 +1112,7 @@ public machine ocreq_multi_builder_add_edge(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match push_edge(move builder.edges_buffer, requester, scope, alias, target) {
+    let outcome: OcreqMultiBuilderStepOutcome = match push_edge(move builder.edges_buffer, requester, scope, alias, target) {
         |byte_arena|::BufferGrowOutcome::Failed { buffer as kept_edges } ->
             OcreqMultiBuilderStepOutcome::Failed {
                 builder: OcreqMultiBuilder {
@@ -1095,7 +1133,8 @@ public machine ocreq_multi_builder_add_edge(
                     edge_count: builder.edge_count +| 1u32
                 }
             }
-    }
+    };
+    outcome
 
     machine push_edge(
         buffer: |byte_arena|::ByteBuffer,
@@ -1107,7 +1146,7 @@ public machine ocreq_multi_builder_add_edge(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u32_le(move buffer, requester) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, requester) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
                 match |byte_arena|::buffer_push_u32_le(move step0, scope) {
@@ -1118,7 +1157,8 @@ public machine ocreq_multi_builder_add_edge(
                             |byte_arena|::BufferGrowOutcome::Ok { buffer as step2 } -> |byte_arena|::buffer_push_u32_le(move step2, target)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1139,7 +1179,7 @@ public machine ocreq_multi_builder_finish(
     let edge_raw: @[u8] = |pages|::as_slice::<u8>(@builder.edges_buffer.run);
     let safe_pkg: u64 = |byte_arena|::min_u64(builder.packages_buffer.length, pkg_raw.length);
     let safe_edge: u64 = |byte_arena|::min_u64(builder.edges_buffer.length, edge_raw.length);
-    transition |byte_arena|::buffer_open(safe_pkg +| safe_edge +| 64u64) {
+    let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_open(safe_pkg +| safe_edge +| 64u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as subject_init } ->
             match assemble_subject(
@@ -1170,7 +1210,8 @@ public machine ocreq_multi_builder_finish(
                     step
                 }
             }
-    }
+    };
+    outcome
 
     machine assemble_subject(
         buffer: |byte_arena|::ByteBuffer,
@@ -1184,7 +1225,7 @@ public machine ocreq_multi_builder_finish(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::buffer_push_u32_le(move buffer, package_count) {
+        let outcome: |byte_arena|::BufferGrowOutcome = match |byte_arena|::buffer_push_u32_le(move buffer, package_count) {
             |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_arena|::BufferGrowOutcome::Ok { buffer as step0 } ->
                 match |byte_arena|::buffer_push_slice(move step0, packages_slice) {
@@ -1204,6 +1245,7 @@ public machine ocreq_multi_builder_finish(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

@@ -50,5 +50,5 @@ machine main()
         false -> {
             crash Trap;
         }
-    }
+    };
 }

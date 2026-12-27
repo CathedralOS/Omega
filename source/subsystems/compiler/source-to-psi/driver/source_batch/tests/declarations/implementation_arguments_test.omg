@@ -12,7 +12,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -46,12 +47,14 @@ machine refers(
     declaration: u32,
     end: u64
 ) -> bool8
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: bool8 = match {
         declaration == 0 || end == 0 || end > page.type_syms.length -> false,
         |resolve_batch|::symbol_at(symbols, page.type_syms, end - 1) == declaration -> true,
         _ -> refers(symbols, page, declaration, end - 1)
-    }
+    };
+    outcome
 }
 
 machine check_application(
@@ -59,7 +62,8 @@ machine check_application(
     refusal_at: u64
 )
     requires 429 <= bytes.length
-    crashes? Trap {
+    crashes? Trap
+{
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 171), file(1, 171, 258)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
     let imports: [|sources|::SourceImportBinding; 1] = [|sources|::SourceImportBinding { importer_source_id: 0, import_ordinal: 0, declaration_source_id: 1 }];
@@ -137,7 +141,8 @@ machine check_application(
 
 public machine test_imported_const_roles_select_exact_implementations()
     satisfies ImplementationArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source: [u8; 429] = "use policy.omg as p; public boundary trait Device: |p|::Calling<|p|::Chosen> {} public Local satisfies |p|::Layout<u8> {} public data DeviceView = |p|::Storage<u8, Local>;public trait Policy {} public trait Wrong {} public trait Layout<T> {} public trait Calling<const P: Policy> {} public trait Mapping<T> {} public boundary data Storage<T, const P: Layout<T>>; public Chosen satisfies Policy {} public Reject satisfies Wrong {}";
     check_application(@source[..], 0);
     // Reject is a different policy, although its name resolves in this file.

@@ -64,7 +64,8 @@ public machine abi_shape_eq(
     left: AbiValueShape,
     right: AbiValueShape
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.value_class == right.value_class && left.byte_size == right.byte_size && left.alignment == right.alignment
 }
 
@@ -72,7 +73,8 @@ public machine abi_shape_integer(
     byte_size: u32,
     alignment: u16
 ) -> AbiValueShape
-    reaches none {
+    reaches none
+{
     AbiValueShape {
         value_class: |cabi|::CLASS_INTEGER,
         byte_size: byte_size,
@@ -84,7 +86,8 @@ public machine abi_shape_borrowed_ref(
     byte_size: u32,
     alignment: u16
 ) -> AbiValueShape
-    reaches none {
+    reaches none
+{
     AbiValueShape {
         value_class: |cabi|::CLASS_BORROWED_REF,
         byte_size: byte_size,
@@ -96,8 +99,9 @@ public machine abi_shape_borrowed_ref(
 public machine entry_family(
     mechanism: u8
 ) -> u8
-    reaches none {
-    match mechanism {
+    reaches none
+{
+    transition mechanism {
         0u8 -> FAMILY_CALL,
         1u8 -> FAMILY_CALL,
         2u8 -> FAMILY_CALL,
@@ -125,9 +129,10 @@ public machine select_call_key(
     mechanism: u8,
     rows: @[ForeignCallKeyRow]
 ) -> OptKeyId
-    reaches none {
+    reaches none
+{
     let fam: u8 = entry_family(mechanism);
-    match fam == FAMILY_INVALID {
+    transition fam == FAMILY_INVALID {
         true -> OptKeyId { found: false, key_id: 0u64 },
         false -> scan(rows, fam, 0u64)
     }
@@ -139,8 +144,9 @@ public machine select_call_key(
     ) -> OptKeyId
         requires index <= rs.length
         terminates by rs.length - index
-        reaches none {
-        match index >= rs.length {
+        reaches none
+    {
+        let outcome: OptKeyId = match index >= rs.length {
             true -> OptKeyId { found: false, key_id: 0u64 },
             false -> {
                 let row: ForeignCallKeyRow = rs[index];
@@ -149,7 +155,8 @@ public machine select_call_key(
                     false -> scan(rs, target_fam, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,15 +261,17 @@ machine is_nondecreasing_u64(
 ) -> bool8
     requires count <= values.length && scan_index <= count
     terminates by count - scan_index
-    reaches none {
-    transition scan_index < count {
+    reaches none
+{
+    let outcome: bool8 = match scan_index < count {
         false -> true,
         true ->
             match scan_index > 0u64 && values[scan_index - 1u64] > values[scan_index] {
                 true -> false,
                 false -> is_nondecreasing_u64(values, count, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_heap(
@@ -272,9 +281,10 @@ machine sift_down_u64_heap(
 )
     requires heap_size <= values.length && root_index < heap_size
     terminates by heap_size - root_index
-    reaches none {
+    reaches none
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -289,7 +299,7 @@ machine sift_down_u64_heap(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+            match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
                     let saved_value: u64 = values[root_index];
@@ -299,7 +309,7 @@ machine sift_down_u64_heap(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_u64_heapsort(
@@ -307,14 +317,15 @@ machine sort_u64_heapsort(
     count: u64
 )
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     match count <= 1u64 || is_nondecreasing_u64(@values[..], count, 1u64) {
         true -> {},
         false -> {
             build_heap(values, count, count / 2u64);
             drain_heap(values, count);
         }
-    }
+    };
 
     machine build_heap(
         heap_values: @mutable [u64],
@@ -323,15 +334,16 @@ machine sort_u64_heapsort(
     )
         requires heap_size <= heap_values.length && remaining_roots <= heap_size
         terminates by remaining_roots
-        reaches none {
-        transition remaining_roots == 0u64 {
+        reaches none
+    {
+        match remaining_roots == 0u64 {
             true -> {},
             false -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down_u64_heap(heap_values, heap_size, root_index);
                 build_heap(heap_values, heap_size, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -340,8 +352,9 @@ machine sort_u64_heapsort(
     )
         requires heap_size <= heap_values.length
         terminates by heap_size
-        reaches none {
-        transition heap_size <= 1u64 {
+        reaches none
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -351,7 +364,7 @@ machine sort_u64_heapsort(
                 sift_down_u64_heap(heap_values, last_index, 0u64);
                 drain_heap(heap_values, last_index)
             }
-        }
+        };
     }
 }
 
@@ -361,7 +374,8 @@ machine sorted_contains_u64(
     target: u64
 ) -> bool8
     requires count <= array.length
-    reaches none {
+    reaches none
+{
     search(array, 0u64, count, target)
 
     machine search(
@@ -372,8 +386,9 @@ machine sorted_contains_u64(
     ) -> bool8
         requires low_index <= high_index && high_index <= values.length
         terminates by high_index - low_index
-        reaches none {
-        transition low_index < high_index {
+        reaches none
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -397,7 +412,8 @@ machine sorted_contains_u64(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -408,7 +424,8 @@ public machine collect_private_callback_ordinals(
     ordinals_out: @mutable [u64]
 ) -> u64
     ensures result <= ordinals_out.length
-    reaches none {
+    reaches none
+{
     let written: u64 = walk(callbacks, ordinals_out, 0u64, 0u64);
     sort_u64_heapsort(ordinals_out, written);
     written
@@ -422,8 +439,9 @@ public machine collect_private_callback_ordinals(
         requires index <= cbs.length && written <= out.length
         ensures result <= out.length
         terminates by cbs.length - index
-        reaches none {
-        match index >= cbs.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= cbs.length {
             true -> written,
             false -> {
                 let cb: CallbackEntry = cbs[index];
@@ -435,7 +453,8 @@ public machine collect_private_callback_ordinals(
                     false -> walk(cbs, out, index + 1u64, written)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -446,15 +465,17 @@ machine scalar_args_contain_param(
 ) -> bool8
     requires index <= scalars.length
     terminates by scalars.length - index
-    reaches none {
-    match index >= scalars.length {
+    reaches none
+{
+    let outcome: bool8 = match index >= scalars.length {
         true -> false,
         false ->
             match scalars[index].parameter_index == param_pos {
                 true -> true,
                 false -> scalar_args_contain_param(scalars, param_pos, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `normalized_foreign.rs::structural_parameter_positions`: yields every
@@ -469,7 +490,8 @@ public machine collect_structural_parameter_positions(
 ) -> u64
     requires private_count <= sorted_private_ordinals.length
     ensures result <= positions_out.length
-    reaches none {
+    reaches none
+{
     walk(0u64, operand_count, sorted_private_ordinals, private_count, scalars, positions_out, 0u64)
 
     machine walk(
@@ -484,8 +506,9 @@ public machine collect_structural_parameter_positions(
         requires position <= limit && priv_n <= priv_ords.length && written <= out.length
         ensures result <= out.length
         terminates by limit - position
-        reaches none {
-        match position >= limit {
+        reaches none
+    {
+        let outcome: u64 = match position >= limit {
             true -> written,
             false -> {
                 let is_priv: bool8 = sorted_contains_u64(priv_ords, priv_n, position);
@@ -498,7 +521,8 @@ public machine collect_structural_parameter_positions(
                     false -> walk(position + 1u64, limit, priv_ords, priv_n, sc, out, written)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -518,8 +542,9 @@ public machine validate_callbacks(
     private_ordinals_out: @mutable [u64]
 ) -> ValidateCallbacksResult
     ensures result.private_count <= private_ordinals_out.length
-    reaches none {
-    match callbacks.length != plan_callback_count {
+    reaches none
+{
+    let outcome: ValidateCallbacksResult = match callbacks.length != plan_callback_count {
         true -> ValidateCallbacksResult { status: NF_ERR_CALLBACK_COUNT, private_count: 0u64 },
         false ->
             match callbacks.length == 0u64 {
@@ -537,7 +562,8 @@ public machine validate_callbacks(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 
     machine has_prior_duplicate(
         cbs: @[CallbackEntry],
@@ -546,8 +572,9 @@ public machine validate_callbacks(
     ) -> bool8
         requires scan_idx <= cur_idx && cur_idx < cbs.length
         terminates by cur_idx - scan_idx
-        reaches none {
-        match scan_idx >= cur_idx {
+        reaches none
+    {
+        let outcome: bool8 = match scan_idx >= cur_idx {
             true -> false,
             false -> {
                 let prior: CallbackEntry = cbs[scan_idx];
@@ -559,7 +586,8 @@ public machine validate_callbacks(
                     false -> has_prior_duplicate(cbs, cur_idx, scan_idx + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -576,8 +604,9 @@ public machine validate_callbacks(
         requires index <= cbs.length && priv_written <= out.length
         ensures result.private_count <= out.length
         terminates by cbs.length - index
-        reaches none {
-        match index >= cbs.length {
+        reaches none
+    {
+        let outcome: ValidateCallbacksResult = match index >= cbs.length {
             true -> {
                 sort_u64_heapsort(out, priv_written);
                 ValidateCallbacksResult { status: NF_OK, private_count: priv_written }
@@ -611,7 +640,8 @@ public machine validate_callbacks(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -623,7 +653,8 @@ public machine validate_scalar_arguments(
     scalars: @[ScalarArgEntry]
 ) -> bool8
     requires private_count <= sorted_private_ordinals.length
-    reaches none {
+    reaches none
+{
     walk(operand_count, sorted_private_ordinals, private_count, scalars, 0u64, false, 0u64)
 
     machine walk(
@@ -637,8 +668,9 @@ public machine validate_scalar_arguments(
     ) -> bool8
         requires index <= sc.length && priv_n <= priv_ords.length
         terminates by sc.length - index
-        reaches none {
-        match index >= sc.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= sc.length {
             true -> true,
             false -> {
                 let arg: ScalarArgEntry = sc[index];
@@ -650,21 +682,24 @@ public machine validate_scalar_arguments(
                     false -> walk(op_count, priv_ords, priv_n, sc, index + 1u64, true, arg.parameter_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine is_reading_borrow(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == ACCESS_SHARED_BORROW
 }
 
 machine is_borrow_access(
     access: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -676,8 +711,9 @@ public machine validate_structural_argument(
     has_structural_signature: bool8,
     arg: StructuralArgEntry
 ) -> bool8
-    reaches none {
-    match !has_structural_signature || arg.has_opened_referent || arg.source_kind == SRC_UNKNOWN {
+    reaches none
+{
+    let outcome: bool8 = match !has_structural_signature || arg.has_opened_referent || arg.source_kind == SRC_UNKNOWN {
         true -> false,
         false -> {
             let source_gate_ok: bool8 = match arg.source_kind {
@@ -739,15 +775,17 @@ public machine validate_structural_argument(
                 && arg.fixed_array_length_matches && arg.element_stride_matches && arg.runtime_indices_match && arg.target_indices_match && arg.source_matches_expected
                 && arg.dest_matches_operand
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `normalized_foreign.rs::validate` result contract checks (lines 547-601).
 public machine validate_result(
     header: ForeignCallHeader
 ) -> bool8
-    reaches none {
-    match header.result_kind {
+    reaches none
+{
+    transition header.result_kind {
         0u8 -> !header.plan_has_result && !header.has_scalar_result,
         1u8 ->
             header.plan_has_result && header.has_scalar_result && header.result_scalar_shape_ok && header.has_invocation_op && header.result_defining_op_matches
@@ -773,10 +811,11 @@ public machine validate_normalized_foreign_call(
     structurals: @[StructuralArgEntry],
     private_ordinals_scratch: @mutable [u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let non_op_bad: bool8 = !header.has_invocation_op && (header.result_kind != RESULT_UNIT || header.has_scalar_result || callbacks.length != 0u64
         || structurals.length != 0u64);
-    match non_op_bad {
+    let outcome: u8 = match non_op_bad {
         true -> NF_ERR_NON_OP_SITE,
         false -> {
             let binding_ok: bool8 = entry_family(header.mechanism) != FAMILY_INVALID && header.target_matches && header.valid_entry_mechanism
@@ -828,7 +867,8 @@ public machine validate_normalized_foreign_call(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_structurals(
         hdr: ForeignCallHeader,
@@ -837,14 +877,16 @@ public machine validate_normalized_foreign_call(
     ) -> bool8
         requires index <= args.length
         terminates by args.length - index
-        reaches none {
-        match index >= args.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= args.length {
             true -> true,
             false ->
                 match !validate_structural_argument(hdr.mechanism, hdr.pointer_size, hdr.pointer_alignment, hdr.has_structural_signature, args[index]) {
                     true -> false,
                     false -> walk_structurals(hdr, args, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

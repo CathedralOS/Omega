@@ -16,7 +16,8 @@ public data EntryWrapperTestBufs {
 public data EntryWrapperTestFn = machine(bufs: @mutable EntryWrapperTestBufs) crashes? Trap;
 
 public machine with_entry_wrapper_bufs<const Test: EntryWrapperTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: EntryWrapperTestBufs;
     Test(@mutable bufs);
 }
@@ -32,8 +33,9 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -45,7 +47,8 @@ public machine test_wasm_f64_const_codec_and_peephole_float_drops(
     bufs: @mutable EntryWrapperTestBufs
 )
     satisfies WasmEntryWrapperTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Canonical binary encoding of OP_F64_CONST (0x44 + 8 little-endian IEEE-754 bytes for 1.0 = 0x3FF0000000000000).
     let f64_one: |am|::WasmOp = |am|::wasm_op_i64(|am|::OP_F64_CONST, 0x3FF0000000000000u64);
     let e_f64: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes[..], 0u64, f64_one);
@@ -71,7 +74,8 @@ public machine test_wasm_entry_wrapper_materialized_extents_and_epilogues(
     bufs: @mutable EntryWrapperTestBufs
 )
     satisfies WasmEntryWrapperTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two 16-byte Extent slots on wasm32 (`frame_bytes = 32`, `init_extent_base = true`).
     bufs.param_types[0u64] = |am|::VALTYPE_I32;
     bufs.param_types[1u64] = |am|::VALTYPE_I32;
@@ -150,7 +154,8 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
     bufs: @mutable EntryWrapperTestBufs
 )
     satisfies WasmEntryWrapperTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. try_zero_value_instruction supports V128 (v128.const) and rejects FuncRef / ExternRef / unknown.
     let v128_z: |ew|::ZeroValueResult = |ew|::try_zero_value_instruction(|ew|::VALTYPE_V128);
     require_ok(v128_z.ok && v128_z.op.kind == |am|::OP_PREFIXED && v128_z.op.prefix == |am|::PREFIX_SIMD_FD && v128_z.op.subopcode == 0x0Cu32);
@@ -202,15 +207,17 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
         cursor: u64
     ) -> u64
         requires cursor <= ops.length
-        terminates by ops.length - cursor {
-        transition cursor >= ops.length {
+        terminates by ops.length - cursor
+    {
+        let outcome: u64 = match cursor >= ops.length {
             true -> ops.length,
             false ->
                 match ops[cursor].kind == |am|::OP_I64_CONST && ops[cursor].imm_u64 == target {
                     true -> cursor,
                     false -> find_i64_const(ops, target, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_op_kind(
@@ -219,14 +226,16 @@ public machine test_wasm_start_epilogue_v128_and_memory64_grow_clamp(
         cursor: u64
     ) -> u64
         requires cursor <= ops.length
-        terminates by ops.length - cursor {
-        transition cursor >= ops.length {
+        terminates by ops.length - cursor
+    {
+        let outcome: u64 = match cursor >= ops.length {
             true -> ops.length,
             false ->
                 match ops[cursor].kind == kind {
                     true -> cursor,
                     false -> find_op_kind(ops, kind, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

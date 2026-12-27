@@ -19,7 +19,7 @@ const EMPTY_PLANNED_CALL: PlannedCallKey = PlannedCallKey {
 
 machine main() -> u8 {
     let key: PlannedCallKey = EMPTY_PLANNED_CALL;
-    match key.program_kind == 2u8 && key.requester_symbol.arena_index == 0u32 &&
+    transition key.program_kind == 2u8 && key.requester_symbol.arena_index == 0u32 &&
         key.requester_symbol.generation == 7u32 && key.target_symbol.generation == 7u32 &&
         key.argument_fingerprint == 9u64 {
         true -> 42u8,

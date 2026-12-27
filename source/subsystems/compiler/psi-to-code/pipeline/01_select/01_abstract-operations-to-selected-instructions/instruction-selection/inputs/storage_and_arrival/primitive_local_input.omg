@@ -163,7 +163,8 @@ public machine find_primitive_local(
     candidates: @[PrimitiveLocalCand],
     place: u64
 ) -> OptPrimitiveLocal
-    reaches none {
+    reaches none
+{
     scan(candidates, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -175,8 +176,9 @@ public machine find_primitive_local(
     ) -> OptPrimitiveLocal
         requires index <= cs.length && (matches == 0u64 || first_idx < cs.length)
         terminates by cs.length - index
-        reaches none {
-        match index >= cs.length {
+        reaches none
+    {
+        let outcome: OptPrimitiveLocal = match index >= cs.length {
             true ->
                 match matches == 1u64 {
                     false ->
@@ -234,7 +236,8 @@ public machine find_primitive_local(
                     false -> scan(cs, target, index + 1u64, matches, first_idx)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -244,7 +247,8 @@ public machine find_block_arrival(
     arrivals: @[BlockArrivalRow],
     place: u64
 ) -> OptParam
-    reaches none {
+    reaches none
+{
     scan(entry_block, arrivals, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -257,8 +261,9 @@ public machine find_block_arrival(
     ) -> OptParam
         requires index <= rows.length && (matches == 0u64 || first_idx < rows.length)
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: OptParam = match index >= rows.length {
             true ->
                 match matches == 1u64 {
                     false -> OptParam {
@@ -299,7 +304,8 @@ public machine find_block_arrival(
                         },
                     false -> scan(entry_blk, rows, target, index + 1u64, matches, first_idx)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -310,9 +316,10 @@ public machine find_read_parameter(
     arrivals: @[BlockArrivalRow],
     place: u64
 ) -> OptParam
-    reaches none {
+    reaches none
+{
     let index: u64 = find_sig(sig_params, place, 0u64);
-    match index < sig_params.length {
+    let outcome: OptParam = match index < sig_params.length {
         true -> {
             let parameter: ParamRow = sig_params[index];
             OptParam {
@@ -323,7 +330,8 @@ public machine find_read_parameter(
             }
         },
         false -> find_block_arrival(entry_block, arrivals, place)
-    }
+    };
+    outcome
 
     machine find_sig(
         ps: @[ParamRow],
@@ -333,15 +341,17 @@ public machine find_read_parameter(
         requires index <= ps.length
         ensures result <= ps.length
         terminates by ps.length - index
-        reaches none {
-        match index >= ps.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= ps.length {
             true -> ps.length,
             false ->
                 match ps[index].place_id == target {
                     true -> index,
                     false -> find_sig(ps, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -353,15 +363,17 @@ machine find_op_result(
     requires index <= op_results.length
     ensures result <= op_results.length
     terminates by op_results.length - index
-    reaches none {
-    match index >= op_results.length {
+    reaches none
+{
+    let outcome: u64 = match index >= op_results.length {
         true -> op_results.length,
         false ->
             match op_results[index].place_id == place {
                 true -> index,
                 false -> find_op_result(op_results, place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_local_input.rs::projected_read_root` (lines 85-92).
@@ -372,9 +384,10 @@ public machine find_projected_read_root(
     op_results: @[OpResultRow],
     place: u64
 ) -> OptTypeId
-    reaches none {
+    reaches none
+{
     let op_idx: u64 = find_op_result(op_results, place, 0u64);
-    match op_idx < op_results.length {
+    let outcome: OptTypeId = match op_idx < op_results.length {
         true -> OptTypeId { found: true, type_id: op_results[op_idx].structural_type },
         false -> {
             let parameter: OptParam = find_read_parameter(entry_block, sig_params, arrivals, place);
@@ -383,7 +396,8 @@ public machine find_projected_read_root(
                 false -> OptTypeId { found: false, type_id: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_local_input.rs::read_storage_codec` (lines 94-122).
@@ -398,8 +412,9 @@ public machine resolve_read_storage_codec(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> CodecResolution
-    reaches none {
-    match !has_scalar_result || !has_structural_signature {
+    reaches none
+{
+    let outcome: CodecResolution = match !has_scalar_result || !has_structural_signature {
         true -> CodecResolution { source_kind: CODEC_NONE, root_type: 0u64 },
         false ->
             match read_kind {
@@ -423,7 +438,8 @@ public machine resolve_read_storage_codec(
                 },
                 _ -> CodecResolution { source_kind: CODEC_FROM_SCALAR, root_type: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_local_input.rs::read_storage_fragments` (lines 124-148).
@@ -436,8 +452,9 @@ public machine resolve_read_storage_fragments(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> FragmentsResolution
-    reaches none {
-    match !has_structural_signature {
+    reaches none
+{
+    let outcome: FragmentsResolution = match !has_structural_signature {
         true -> FragmentsResolution { source_kind: FRAGS_NONE, root_type: 0u64 },
         false ->
             match read_kind {
@@ -457,7 +474,8 @@ public machine resolve_read_storage_fragments(
                 },
                 _ -> FragmentsResolution { source_kind: FRAGS_NONE, root_type: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `primitive_local_input.rs::length_count_matches` (lines 150-164).
@@ -465,14 +483,16 @@ public machine length_count_matches(
     result_is_u64: bool8,
     runtime_indices_match: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     result_is_u64 && runtime_indices_match
 }
 
 machine is_reading_borrow(
     access: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     access == |sa|::ACCESS_SHARED_BORROW || access == |sa|::ACCESS_MUTABLE_BORROW
 }
 
@@ -485,14 +505,15 @@ public machine resolve_read_geometry(
     arrivals: @[BlockArrivalRow],
     op_results: @[OpResultRow]
 ) -> ReadGeometryResult
-    reaches none {
+    reaches none
+{
     let fail: ReadGeometryResult = ReadGeometryResult {
         found: false,
         place_id: 0u64,
         byte_offset: 0u32,
         pointer_slot_count: 0u64
     };
-    match spec.read_kind == READ_KIND_GDT_OR_FX_STATE {
+    let outcome: ReadGeometryResult = match spec.read_kind == READ_KIND_GDT_OR_FX_STATE {
         true ->
             match spec.has_structural_signature && spec.has_ref_root_type && spec.storage_addr_geom_ok && spec.runtime_indices_match {
                 true ->
@@ -612,7 +633,8 @@ public machine resolve_read_geometry(
                         _ -> fail
                     }
             }
-    }
+    };
+    outcome
 
     machine check_structural_field_read(
         entry_blk: u64,
@@ -622,8 +644,9 @@ public machine resolve_read_geometry(
         op_res: @[OpResultRow],
         err_val: ReadGeometryResult
     ) -> ReadGeometryResult
-        reaches none {
-        match !sp.has_structural_signature {
+        reaches none
+    {
+        let outcome: ReadGeometryResult = match !sp.has_structural_signature {
             true -> err_val,
             false -> {
                 let param: OptParam = find_read_parameter(entry_blk, s_params, arrs, sp.place_id);
@@ -657,6 +680,7 @@ public machine resolve_read_geometry(
                     false -> err_val
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -28,7 +28,7 @@ public machine retain(
     let start: u64 = pool.used;
     // The signature table is sparse by symbol. Its length only covers
     // previously visited symbols, including on the first header pass.
-    transition {
+    let outcome: bool8 = match {
         member == 0 || first > 4294967294u64 || count + reach_count > 4294967294u64 - first -> false,
         !|dyn|::ensure_len_zeroed_in_place::<|types|::DeclaredBoundary>(@mutable pool.methods, member as u64) -> false,
         !|dyn|::ensure_len_zeroed_in_place::<|rel|::SyntaxSpan>(@mutable pool.spellings, first + count + reach_count) -> false,
@@ -72,7 +72,8 @@ public machine retain(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine spellings(
@@ -87,7 +88,7 @@ machine spellings(
 {
     let index: u64 = pool.count;
     let start: u64 = pool.used;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         at == 0 || index >= pool.spellings.length -> false,
         service && (at > roots.tables.type_references.argument_count || at > roots.tables.type_references.arguments.length) -> false,
@@ -99,7 +100,7 @@ machine spellings(
             };
             let ok: bool8 = render(source, roots, reference, pool);
             let used_end: u64 = pool.used;
-            transition ok && start < used_end && used_end <= 4294967295u64 {
+            match ok && start < used_end && used_end <= 4294967295u64 {
                 false -> false,
                 true -> {
                     |types|::bnd_spellings_set(pool, index, |rel|::SyntaxSpan { start: start as u32, end: used_end as u32 });
@@ -108,7 +109,8 @@ machine spellings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -127,7 +129,7 @@ machine append(
         terminates by text.length - index
     {
         let at: u64 = pool.used;
-        transition {
+        let outcome: bool8 = match {
             index == text.length -> true,
             at >= pool.bytes.length -> false,
             _ -> {
@@ -135,7 +137,8 @@ machine append(
                 pool.used = at + 1;
                 write(pool, text, index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -159,11 +162,12 @@ machine name(
 ) -> bool8 {
     let first: u64 = path.path.start.arena_index as u64;
     let count: u64 = path.path.count as u64;
-    transition {
+    let outcome: bool8 = match {
         first == 0 || first > page.used || count == 0 || count > page.used - first + 1 -> false,
         path.qualifier.kind != |ids|::IDENT_KIND_MISSING && !(append(pool, "|") && identifier(source, path.qualifier, pool) && append(pool, "|::")) -> false,
         _ -> components(source, page, pool, first - 1, count)
-    }
+    };
+    outcome
 
     machine components(
         source: @[u8],
@@ -174,12 +178,13 @@ machine name(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             index >= page.names.length || !identifier(source, |refs|::tref_names_get(page, index), pool) -> false,
             remaining <= 1 -> true,
             !append(pool, "::") -> false,
             _ -> components(source, page, pool, index + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -215,14 +220,15 @@ machine render(
     pool: @mutable |types|::BoundaryTypes
 ) -> bool8 {
     let saved_used: u64 = pool.used;
-    match render_small(source, roots, node, pool) {
+    let outcome: bool8 = match render_small(source, roots, node, pool) {
         RenderAttempt::Ok -> true,
         RenderAttempt::Failed -> false,
         RenderAttempt::Overflow -> {
             pool.used = saved_used;
             render_wide(source, roots, node, pool)
         }
-    }
+    };
+    outcome
 
     // Fast path (1 KiB vs 112 KiB): covers ordinary type spellings with zero syscalls.
     machine render_small(
@@ -252,7 +258,7 @@ machine render(
             true -> roots.tables.type_references.count *| 2u64,
             false -> 2u64 * |refs|::TYPE_NODE_CAPACITY
         };
-        transition |dyn|::allocate_zeroed::<Frame>(initial_cap) {
+        let outcome: bool8 = match |dyn|::allocate_zeroed::<Frame>(initial_cap) {
             |dyn|::CreateOutcome::Failed -> false,
             |dyn|::CreateOutcome::Ok { buffer as owned_stack } -> {
                 mutable stack: |dyn|::DynamicBuffer<Frame> = move owned_stack;
@@ -260,7 +266,8 @@ machine render(
                 |dyn|::release::<Frame>(move stack);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine render_wide_grow(
@@ -278,7 +285,7 @@ machine render(
     {
         let saved_used: u64 = pool.used;
         let stack_mut: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(stack);
-        transition stack_mut.length == 0u64 {
+        let outcome: bool8 = match stack_mut.length == 0u64 {
             true -> false,
             false -> {
                 stack_mut[0u64] = Frame { node: node, .. };
@@ -287,11 +294,11 @@ machine render(
                     RenderAttempt::Failed -> false,
                     RenderAttempt::Overflow -> {
                         pool.used = saved_used;
-                        transition attempts_left == 0u64 {
+                        match attempts_left == 0u64 {
                             true -> false,
                             false -> {
                                 let next_cap: u64 = cap +| cap;
-                                transition next_cap > cap && |dyn|::resize_zeroed_in_place::<Frame>(stack, next_cap) {
+                                match next_cap > cap && |dyn|::resize_zeroed_in_place::<Frame>(stack, next_cap) {
                                     false -> false,
                                     true -> render_wide_grow(source, roots, node, pool, stack, next_cap, step_budget, attempts_left - 1u64)
                                 }
@@ -300,7 +307,8 @@ machine render(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine visit(
@@ -313,13 +321,13 @@ machine render(
     ) -> RenderAttempt
         terminates by remaining
     {
-        transition {
+        let outcome: RenderAttempt = match {
             depth == 0 -> RenderAttempt::Ok,
             depth > stack.length || remaining == 0 -> RenderAttempt::Failed,
             _ -> {
                 let frame: Frame = stack[depth - 1];
                 let at: u64 = frame.node.arena_index as u64;
-                transition {
+                match {
                     at == 0 || at > roots.tables.type_references.count || at > roots.tables.type_references.nodes.length || frame.node.generation != roots.tables.text.sources[0].generation ->
                         RenderAttempt::Failed,
                     _ -> {
@@ -360,7 +368,7 @@ machine render(
                             |refs|::TypeReferenceNode::ConstExpression { expression } -> literal(source, @roots.tables.expressions, expression, pool),
                             _ -> false
                         };
-                        transition {
+                        match {
                             !ok -> RenderAttempt::Failed,
                             child.arena_index == 0 -> visit(source, roots, pool, stack, depth - 1, remaining - 1),
                             depth >= stack.length -> RenderAttempt::Overflow,
@@ -373,7 +381,8 @@ machine render(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -385,7 +394,7 @@ machine argument(
     pool: @mutable |types|::BoundaryTypes
 ) -> bool8 {
     let at: u64 = ((span.start.arena_index as u64) -| 1) +| index;
-    transition {
+    let outcome: bool8 = match {
         index == (span.count as u64) -> append(pool, ">"),
         span.start.arena_index == 0 || at >= page.argument_count || at >= page.arguments.length -> false,
         _ -> {
@@ -393,7 +402,8 @@ machine argument(
             $child = item;
             item.arena_index != 0 && (index == 0 || append(pool, ", "))
         }
-    }
+    };
+    outcome
 }
 
 machine mode(
@@ -427,11 +437,11 @@ machine literal(
     pool: @mutable |types|::BoundaryTypes
 ) -> bool8 {
     let at: u64 = expression.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         at == 0 || at > expressions.count || at > expressions.nodes.length -> false,
         _ -> {
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(expressions, at - 1);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Integer { slot as int_slot } if (int_slot as u64) < expressions.integer_expressions.length -> {
                     let entry: |exprs|::TableIntegerExpression = |exprs|::expr_integer_expressions_get(expressions, int_slot as u64);
                     let value: |numbers|::IntegerLiteral = entry.value;
@@ -447,7 +457,8 @@ machine literal(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 
     machine suffix(
         source: @[u8],

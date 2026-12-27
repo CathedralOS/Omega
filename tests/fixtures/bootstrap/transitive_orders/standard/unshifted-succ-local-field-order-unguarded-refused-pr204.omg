@@ -9,12 +9,17 @@ machine step(table: @Tbl, cur: u64, count: u64) -> u64
     terminates by table.pkg_count - count
 {
     transition cur != table.root_idx {
-        true -> {
-            let next_count: u64 = count + 1u64;
-            step(table, 0u64, next_count)
-        },
+        true -> step_advance(table, cur, count),
         _ -> count
     }
+
+    machine step_advance(table: @Tbl, cur: u64, count: u64) -> u64
+    requires table.pkg_count <= 64u64 && count <= table.pkg_count
+    terminates by table.pkg_count - count
+        requires cur != table.root_idx {
+            let next_count: u64 = count + 1u64;
+            step(table, 0u64, next_count)
+        }
 }
 
 public machine main() -> u8 { 42u8 }

@@ -6,10 +6,10 @@ data Record [copy] { first: u8; second: u64; last: u16; }
 data Nested [copy] { inner: Record; tail: u8; }
 machine main() crashes? Trap {
     let bytes: u64 = size_of::<|c_layout|::CLayout<Nested>>();
-    transition bytes == 24u64 && align_of::<|c_layout|::CLayout<Nested>>() == 8u64 {
+    match bytes == 24u64 && align_of::<|c_layout|::CLayout<Nested>>() == 8u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

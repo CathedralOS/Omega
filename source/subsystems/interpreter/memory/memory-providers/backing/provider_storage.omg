@@ -61,24 +61,24 @@ public machine live_binding_and_base(
     let allocation_slot: u64 = binding.allocation_slot;
     let window_offset: u64 = binding.offset;
     let window_length: u64 = binding.length;
-    transition (allocation_slot >= allocations.length || window_offset > U64_MAX_PS - window_length) {
+    let outcome: LiveBindingCheck = match (allocation_slot >= allocations.length || window_offset > U64_MAX_PS - window_length) {
         true -> LiveBindingCheck { live: false, base_address: 0u64 },
         false -> {
             let allocation: AllocationSlotMeta = allocations[allocation_slot];
             let extent_base: u64 = allocation.extent_base;
             let extent_length: u64 = allocation.extent_length;
-            transition (!allocation.live || extent_base > U64_MAX_PS - extent_length || window_offset + window_length > extent_length || extent_base > U64_MAX_PS - window_offset) {
+            match (!allocation.live || extent_base > U64_MAX_PS - extent_length || window_offset + window_length > extent_length || extent_base > U64_MAX_PS - window_offset) {
                 true -> LiveBindingCheck { live: false, base_address: 0u64 },
                 false -> {
-                    transition (!binding.has_resident) {
+                    match (!binding.has_resident) {
                         true -> LiveBindingCheck { live: true, base_address: extent_base + window_offset },
                         false -> {
                             let resident_slot: u64 = binding.resident_slot;
-                            transition (resident_slot >= residents.length) {
+                            match (resident_slot >= residents.length) {
                                 true -> LiveBindingCheck { live: false, base_address: 0u64 },
                                 false -> {
                                     let resident: ResidentSlotMeta = residents[resident_slot];
-                                    transition (!resident.live || resident.window_alloc_slot != allocation_slot || resident.window_offset != window_offset
+                                    match (!resident.live || resident.window_alloc_slot != allocation_slot || resident.window_offset != window_offset
                                             || resident.window_length != window_length) {
                                         true -> LiveBindingCheck { live: false, base_address: 0u64 },
                                         false -> LiveBindingCheck { live: true, base_address: extent_base + window_offset }
@@ -90,7 +90,8 @@ public machine live_binding_and_base(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `RuntimeProviderStorage::prepare_view` validation order over unbounded caller-owned slices:
@@ -109,23 +110,23 @@ public machine prepare_view_admission(
     admitted_residue: u64
 ) -> PrepareViewResult {
     let check: LiveBindingCheck = live_binding_and_base(allocations, residents, binding);
-    transition (!check.live) {
+    let outcome: PrepareViewResult = match (!check.live) {
         true -> PrepareViewResult { status: VIEW_ERR_NOT_LIVE, base_address: 0u64 },
         false -> {
-            transition (required_size > binding.length) {
+            match (required_size > binding.length) {
                 true -> PrepareViewResult { status: VIEW_ERR_RANGE_TOO_SMALL, base_address: 0u64 },
                 false -> {
-                    transition (!supplied_compatible) {
+                    match (!supplied_compatible) {
                         true -> PrepareViewResult { status: VIEW_ERR_INCOMPATIBLE_SUPPLY, base_address: 0u64 },
                         false -> {
                             let base_address: u64 = check.base_address;
-                            transition (supplied_modulus == 0u64 || base_address % supplied_modulus != supplied_residue) {
+                            match (supplied_modulus == 0u64 || base_address % supplied_modulus != supplied_residue) {
                                 true -> PrepareViewResult { status: VIEW_ERR_MISALIGNED, base_address: 0u64 },
                                 false -> {
-                                    transition (!admitted_compatible) {
+                                    match (!admitted_compatible) {
                                         true -> PrepareViewResult { status: VIEW_ERR_INCOMPATIBLE_SUPPLY, base_address: 0u64 },
                                         false -> {
-                                            transition (admitted_modulus == 0u64 || base_address % admitted_modulus != admitted_residue) {
+                                            match (admitted_modulus == 0u64 || base_address % admitted_modulus != admitted_residue) {
                                                 true -> PrepareViewResult { status: VIEW_ERR_MISALIGNED, base_address: 0u64 },
                                                 false -> PrepareViewResult { status: VIEW_OK, base_address: base_address }
                                             }
@@ -138,7 +139,8 @@ public machine prepare_view_admission(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProjectedClaimRow [copy] {
@@ -163,19 +165,21 @@ machine receipts_match_projected_step(
     requires entry_count <= projected_claims.length
     requires entry_count <= supplied_receipts.length
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition (entry_index >= entry_count) {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match (entry_index >= entry_count) {
         true -> true,
         false -> {
             let expected_claim: ProjectedClaimRow = projected_claims[entry_index];
             let supplied_receipt: CompletionReceiptRow = supplied_receipts[entry_index];
             let order_invalid: bool8 = has_previous_claim && expected_claim.claim_id <= previous_claim_id;
-            transition (order_invalid || supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
+            match (order_invalid || supplied_receipt.argument_index != 1u32 || supplied_receipt.claim_id != expected_claim.claim_id || supplied_receipt.path_tag != expected_claim.path_tag) {
                 true -> false,
                 false -> receipts_match_projected_step(projected_claims, supplied_receipts, entry_count, entry_index + 1u64, true, expected_claim.claim_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the zero-alloc lockstep fast path in `validate_replacement_receipts`
@@ -187,7 +191,8 @@ public machine validate_replacement_receipts_sorted(
     supplied_count: u64
 ) -> bool8
     requires projected_count <= projected_claims.length
-    requires supplied_count <= supplied_receipts.length {
+    requires supplied_count <= supplied_receipts.length
+{
     transition (projected_count != supplied_count) {
         true -> false,
         false -> receipts_match_projected_step(projected_claims, supplied_receipts, projected_count, 0u64, false, 0u64)

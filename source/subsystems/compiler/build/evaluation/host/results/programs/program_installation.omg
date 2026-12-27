@@ -103,15 +103,17 @@ machine imports_contain(
     index: u64
 ) -> bool8
     requires index <= imports.length
-    terminates by imports.length - index {
-    transition index < imports.length {
+    terminates by imports.length - index
+{
+    let outcome: bool8 = match index < imports.length {
         true ->
             match imports[index] == boundary_id {
                 true -> true,
                 false -> imports_contain(imports, boundary_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine shapes_equal(
@@ -147,8 +149,9 @@ machine scan_admission_calls(
     accumulator: ProgramAdmissionOutcome
 ) -> ProgramAdmissionOutcome
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: ProgramAdmissionOutcome = match index < calls.length {
         true -> {
             let call: BuildCallSite = calls[index];
             match !imports_contain(imports, call.boundary_id, 0u64) {
@@ -211,7 +214,8 @@ machine scan_admission_calls(
             }
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 machine check_grant_files(
@@ -219,8 +223,9 @@ machine check_grant_files(
     index: u64
 ) -> u8
     requires index <= grants.length
-    terminates by grants.length - index {
-    transition index < grants.length {
+    terminates by grants.length - index
+{
+    let outcome: u8 = match index < grants.length {
         true -> {
             let group: ProgramGrantSummary = grants[index];
             match group.has_forwarded_files {
@@ -237,7 +242,8 @@ machine check_grant_files(
             }
         },
         false -> ADMIT_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors `programs/admission.rs::ProgramInstallation::admit`.
@@ -251,7 +257,7 @@ public machine admit_program_installation(
     has_worker: bool8,
     worker_host_ready: bool8
 ) -> ProgramAdmissionOutcome {
-    match !has_demand_source {
+    let outcome: ProgramAdmissionOutcome = match !has_demand_source {
         true -> empty_admission(ADMIT_ERR_LOST_DEMAND_SOURCE),
         false -> {
             let scanned: ProgramAdmissionOutcome = match imports.length == 0u64 {
@@ -285,7 +291,8 @@ public machine admit_program_installation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -298,14 +305,15 @@ public machine select_used_table_mode(
     reaches_launch: bool8,
     delegates_programs: bool8
 ) -> u8 {
-    match launched_count > 0u64 {
+    let outcome: u8 = match launched_count > 0u64 {
         true -> USED_TABLE_LAUNCHED,
         false ->
             match reaches_launch || delegates_programs {
                 true -> USED_TABLE_ALL_HELD,
                 false -> USED_TABLE_EMPTY
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProgramInstallation::requests` emission gate.
@@ -327,8 +335,9 @@ public machine installation_uses_files(
         index: u64
     ) -> bool8
         requires index <= gs.length
-        terminates by gs.length - index {
-        transition index < gs.length {
+        terminates by gs.length - index
+    {
+        let outcome: bool8 = match index < gs.length {
             true -> {
                 let group: ProgramGrantSummary = gs[index];
                 match !group.has_forwarded_files && (group.readable_count > 0u32 || group.writable_count > 0u32) {
@@ -337,7 +346,8 @@ public machine installation_uses_files(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -354,8 +364,9 @@ public machine record_launch_idempotent(
     path_id: u64
 ) -> RecordLaunchResult
     requires count <= launched.length
-    ensures result.count <= launched.length {
-    match contains_u64(@launched[..], count, path_id, 0u64) {
+    ensures result.count <= launched.length
+{
+    let outcome: RecordLaunchResult = match contains_u64(@launched[..], count, path_id, 0u64) {
         true -> RecordLaunchResult { ok: true, count: count },
         false ->
             match count < launched.length {
@@ -365,7 +376,8 @@ public machine record_launch_idempotent(
                 },
                 false -> RecordLaunchResult { ok: false, count: count }
             }
-    }
+    };
+    outcome
 
     machine contains_u64(
         xs: @[u64],
@@ -374,15 +386,17 @@ public machine record_launch_idempotent(
         index: u64
     ) -> bool8
         requires index <= count && count <= xs.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match xs[index] == needle {
                     true -> true,
                     false -> contains_u64(xs, count, needle, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -411,15 +425,17 @@ machine find_parent_grant(
     index: u64
 ) -> u64
     requires index <= grants.length
-    terminates by grants.length - index {
-    transition index < grants.length {
+    terminates by grants.length - index
+{
+    let outcome: u64 = match index < grants.length {
         true ->
             match grants[index].path_id == path_id {
                 true -> index,
                 false -> find_parent_grant(grants, path_id, index + 1u64)
             },
         false -> grants.length
-    }
+    };
+    outcome
 }
 
 machine child_has_path(
@@ -429,15 +445,17 @@ machine child_has_path(
     index: u64
 ) -> bool8
     requires index <= count && count <= children.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match children[index].child_path_id == child_path_id {
                 true -> true,
                 false -> child_has_path(children, count, child_path_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine req_has_remapped_path(
@@ -447,15 +465,17 @@ machine req_has_remapped_path(
     index: u64
 ) -> bool8
     requires index <= count && count <= reqs.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match reqs[index].remapped_path_id == child_path_id {
                 true -> true,
                 false -> req_has_remapped_path(reqs, count, child_path_id, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProgramInstallation::delegate`.
@@ -464,7 +484,7 @@ public machine delegate_program_grants(
     requests: @[DelegatePathRequest],
     out: @mutable [DelegatedGrantRow]
 ) -> DelegateGrantsOutcome {
-    match requests.length == 0u64 {
+    let outcome: DelegateGrantsOutcome = match requests.length == 0u64 {
         true -> DelegateGrantsOutcome { status: DELEGATE_OK, count: 0u64 },
         false ->
             match requests.length > out.length {
@@ -477,7 +497,8 @@ public machine delegate_program_grants(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine validate_reqs(
         parents: @[ProgramGrantSummary],
@@ -485,8 +506,9 @@ public machine delegate_program_grants(
         index: u64
     ) -> u8
         requires index <= reqs.length
-        terminates by reqs.length - index {
-        transition index < reqs.length {
+        terminates by reqs.length - index
+    {
+        let outcome: u8 = match index < reqs.length {
             true -> {
                 let req: DelegatePathRequest = reqs[index];
                 match !req.logical_path_valid {
@@ -516,7 +538,8 @@ public machine delegate_program_grants(
                 }
             },
             false -> DELEGATE_OK
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -526,8 +549,9 @@ public machine delegate_program_grants(
         index: u64
     ) -> DelegateGrantsOutcome
         requires index <= reqs.length && reqs.length <= destination.length
-        terminates by reqs.length - index {
-        transition index < reqs.length {
+        terminates by reqs.length - index
+    {
+        let outcome: DelegateGrantsOutcome = match index < reqs.length {
             true -> {
                 let req: DelegatePathRequest = reqs[index];
                 match !req.logical_path_valid {
@@ -572,7 +596,8 @@ public machine delegate_program_grants(
                 }
             },
             false -> DelegateGrantsOutcome { status: DELEGATE_OK, count: reqs.length }
-        }
+        };
+        outcome
     }
 }
 
@@ -590,7 +615,7 @@ public machine validate_program_run_dispatch(
     expected_output_paths: u64,
     returned_output_count: u64
 ) -> u8 {
-    match !path_is_utf8 {
+    let outcome: u8 = match !path_is_utf8 {
         true -> RUN_DISPATCH_ERR_NON_UTF8_PATH,
         false ->
             match !has_grant {
@@ -625,5 +650,6 @@ public machine validate_program_run_dispatch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

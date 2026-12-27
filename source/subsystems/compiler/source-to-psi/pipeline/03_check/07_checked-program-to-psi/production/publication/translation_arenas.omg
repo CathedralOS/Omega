@@ -48,8 +48,9 @@ data BlockAllocation {
 machine create_block_scratch(
     place_slots: u64
 ) -> BlockAllocation
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<bool8>(place_slots) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BlockAllocation = match |dyn|::allocate_zeroed::<bool8>(place_slots) {
         |dyn|::CreateOutcome::Failed -> BlockAllocation::Failed,
         |dyn|::CreateOutcome::Ok { buffer as changed_homes } ->
             match |dyn|::allocate_zeroed::<u8>(0u64) {
@@ -76,7 +77,8 @@ machine create_block_scratch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data TranslationArenasCreateOutcome {
@@ -93,9 +95,10 @@ public machine encode_providers(
     output: @mutable [u8],
     source: bool8
 ) -> |codec|::CanonicalPublishResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = input.candidate_count;
-    transition {
+    let outcome: |codec|::CanonicalPublishResult = match {
         count > input.boundary_machine_count || input.boundary_machine_count > input.boundary_machines.length -> |codec|::CanonicalPublishResult { .. },
         count == 0 ->
             match source {
@@ -109,7 +112,7 @@ public machine encode_providers(
                     |codec|::CanonicalPublishResult { .. }
                 },
                 |dyn|::CreateOutcome::Ok { buffer as rows_owned } -> {
-                    transition |dyn|::allocate_zeroed::<|candidates|::Edge>(count) {
+                    match |dyn|::allocate_zeroed::<|candidates|::Edge>(count) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<|candidates|::Row>(move rows_owned);
                             input.exhausted = true;
@@ -135,7 +138,8 @@ public machine encode_providers(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine collect(
         input: @|codec|::CanonicalPublishInput,
@@ -144,13 +148,14 @@ public machine encode_providers(
         used: u64
     ) -> bool8
         requires boundary <= input.boundary_machine_count
-        terminates by input.boundary_machine_count - boundary {
-        transition {
+        terminates by input.boundary_machine_count - boundary
+    {
+        let outcome: bool8 = match {
             boundary == input.boundary_machine_count -> used == rows.length,
             boundary >= input.boundary_machines.length -> false,
             _ -> {
                 let selection: |candidates|::Candidate = input.boundary_machines[boundary].selected_provider;
-                transition {
+                match {
                     selection.boundary == 0 && selection.candidate == 0 -> collect(input, rows, boundary + 1, used),
                     selection.boundary != boundary + 1 || used >= rows.length -> false,
                     _ -> {
@@ -159,7 +164,8 @@ public machine encode_providers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -177,11 +183,13 @@ public data BoundaryMapOutcome {
 public machine create_boundary_map(
     count: u64
 ) -> BoundaryMapOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u32>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BoundaryMapOutcome = match |dyn|::allocate_zeroed::<u32>(count) {
         |dyn|::CreateOutcome::<u32>::Failed -> BoundaryMapOutcome::Failed,
         |dyn|::CreateOutcome::<u32>::Ok { buffer } -> BoundaryMapOutcome::Ok { mapping: BoundaryMap { ids: move buffer } }
-    }
+    };
+    outcome
 }
 
 public machine boundary_ids(
@@ -193,7 +201,8 @@ public machine boundary_ids(
 public machine release_boundary_map(
     mapping: BoundaryMap
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ids } = move mapping;
     |dyn|::release::<u32>(move ids);
 }
@@ -201,7 +210,7 @@ public machine release_boundary_map(
 machine clamp_min_one(
     count: u64
 ) -> u64 {
-    match count == 0u64 {
+    transition count == 0u64 {
         true -> 1u64,
         false -> count
     }
@@ -215,16 +224,18 @@ public machine create(
     max_machine_blocks: u64,
     place_slots: u64
 ) -> TranslationArenasCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let inst_cap: u64 = clamp_min_one(inst_count);
     let local_cap: u64 = clamp_min_one(local_count);
     let type_cap: u64 = clamp_min_one(type_count);
     let machine_cap: u64 = clamp_min_one(machine_count);
     let block_cap: u64 = clamp_min_one(max_machine_blocks);
-    match |boolean_edges|::create(block_cap) {
+    let outcome: TranslationArenasCreateOutcome = match |boolean_edges|::create(block_cap) {
         |boolean_edges|::LayoutCreateOutcome::Failed -> TranslationArenasCreateOutcome::Failed,
         |boolean_edges|::LayoutCreateOutcome::Ok { layout } -> with_ownership(place_slots, move layout, inst_cap, local_cap, type_cap, machine_cap, block_cap)
-    }
+    };
+    outcome
 
     machine with_ownership(
         place_slots: u64,
@@ -235,15 +246,17 @@ public machine create(
         machine_cap: u64,
         block_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |cleanup|::create(block_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |cleanup|::create(block_cap) {
             |cleanup|::ParameterFlowCreateOutcome::Failed -> {
                 |boolean_edges|::release(move layout);
                 TranslationArenasCreateOutcome::Failed
             },
             |cleanup|::ParameterFlowCreateOutcome::Ok { flow as ownership } ->
                 with_storage_types(place_slots, move layout, move ownership, inst_cap, local_cap, type_cap, machine_cap)
-        }
+        };
+        outcome
     }
 
     machine with_storage_types(
@@ -255,8 +268,9 @@ public machine create(
         type_cap: u64,
         machine_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |storage|::create_type_map(type_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |storage|::create_type_map(type_cap) {
             |storage|::TypeMapCreateOutcome::Failed -> {
                 |cleanup|::release(move ownership);
                 |boolean_edges|::release(move layout);
@@ -264,7 +278,8 @@ public machine create(
             },
             |storage|::TypeMapCreateOutcome::Ok { map as storage_types } ->
                 with_callbacks(place_slots, move layout, move ownership, move storage_types, inst_cap, local_cap, machine_cap)
-        }
+        };
+        outcome
     }
 
     machine with_callbacks(
@@ -276,8 +291,9 @@ public machine create(
         local_cap: u64,
         machine_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |callbacks|::create(local_cap, machine_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |callbacks|::create(local_cap, machine_cap) {
             |callbacks|::BindingsCreateOutcome::Failed -> {
                 |storage|::release_type_map(move storage_types);
                 |cleanup|::release(move ownership);
@@ -286,7 +302,8 @@ public machine create(
             },
             |callbacks|::BindingsCreateOutcome::Ok { bindings as callbacks } ->
                 with_callers(place_slots, move layout, move ownership, move storage_types, move callbacks, inst_cap, local_cap, machine_cap)
-        }
+        };
+        outcome
     }
 
     machine with_callers(
@@ -299,8 +316,9 @@ public machine create(
         local_cap: u64,
         machine_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<|call_arguments|::Caller>(machine_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<|call_arguments|::Caller>(machine_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |callbacks|::release(move callbacks);
                 |storage|::release_type_map(move storage_types);
@@ -310,7 +328,8 @@ public machine create(
             },
             |dyn|::CreateOutcome::Ok { buffer as callers } ->
                 with_value_places(place_slots, move layout, move ownership, move storage_types, move callbacks, move callers, inst_cap, local_cap)
-        }
+        };
+        outcome
     }
 
     machine with_value_places(
@@ -323,8 +342,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<|projection|::Place>(inst_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<|projection|::Place>(inst_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<|call_arguments|::Caller>(move callers);
                 |callbacks|::release(move callbacks);
@@ -345,7 +365,8 @@ public machine create(
                     inst_cap,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_last_storage_use(
@@ -359,8 +380,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u32>(local_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<u32>(local_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<|projection|::Place>(move value_places);
                 |dyn|::release::<|call_arguments|::Caller>(move callers);
@@ -383,7 +405,8 @@ public machine create(
                     inst_cap,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_needs_value(
@@ -398,8 +421,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<bool8>(inst_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<bool8>(inst_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<u32>(move last_storage_use);
                 |dyn|::release::<|projection|::Place>(move value_places);
@@ -424,7 +448,8 @@ public machine create(
                     inst_cap,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_local_places(
@@ -440,8 +465,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<|projection|::Place>(local_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<|projection|::Place>(local_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<bool8>(move needs_value);
                 |dyn|::release::<u32>(move last_storage_use);
@@ -468,7 +494,8 @@ public machine create(
                     inst_cap,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_val_remap(
@@ -485,8 +512,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u64>(inst_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<u64>(inst_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<|projection|::Place>(move local_places);
                 |dyn|::release::<bool8>(move needs_value);
@@ -515,7 +543,8 @@ public machine create(
                     inst_cap,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_val_types(
@@ -533,8 +562,9 @@ public machine create(
         inst_cap: u64,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u16>(inst_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<u16>(inst_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<u64>(move val_remap);
                 |dyn|::release::<|projection|::Place>(move local_places);
@@ -564,7 +594,8 @@ public machine create(
                     move val_types,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_local_val(
@@ -582,8 +613,9 @@ public machine create(
         val_types: |dyn|::DynamicBuffer<u16>,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u64>(local_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<u64>(local_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<u16>(move val_types);
                 |dyn|::release::<u64>(move val_remap);
@@ -615,7 +647,8 @@ public machine create(
                     move local_val,
                     local_cap
                 )
-        }
+        };
+        outcome
     }
 
     machine with_local_types(
@@ -634,8 +667,9 @@ public machine create(
         local_val: |dyn|::DynamicBuffer<u64>,
         local_cap: u64
     ) -> TranslationArenasCreateOutcome
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<u16>(local_cap) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: TranslationArenasCreateOutcome = match |dyn|::allocate_zeroed::<u16>(local_cap) {
             |dyn|::CreateOutcome::Failed -> {
                 |dyn|::release::<u64>(move local_val);
                 |dyn|::release::<u16>(move val_types);
@@ -710,14 +744,16 @@ public machine create(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine release(
     arenas: Stage07TranslationArenas
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         layout,
         ownership,
@@ -758,126 +794,144 @@ public machine release(
 public machine callers_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[|call_arguments|::Caller]
-    ensures result.length == arenas.callers.length {
+    ensures result.length == arenas.callers.length
+{
     |dyn|::as_slice::<|call_arguments|::Caller>(@arenas.callers)
 }
 
 public machine callers_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [|call_arguments|::Caller]
-    ensures result.length == arenas.callers.length {
+    ensures result.length == arenas.callers.length
+{
     |dyn|::as_mut_slice::<|call_arguments|::Caller>(@mutable arenas.callers)
 }
 
 public machine value_places_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[|projection|::Place]
-    ensures result.length == arenas.value_places.length {
+    ensures result.length == arenas.value_places.length
+{
     |dyn|::as_slice::<|projection|::Place>(@arenas.value_places)
 }
 
 public machine value_places_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [|projection|::Place]
-    ensures result.length == arenas.value_places.length {
+    ensures result.length == arenas.value_places.length
+{
     |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.value_places)
 }
 
 public machine local_places_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[|projection|::Place]
-    ensures result.length == arenas.local_places.length {
+    ensures result.length == arenas.local_places.length
+{
     |dyn|::as_slice::<|projection|::Place>(@arenas.local_places)
 }
 
 public machine local_places_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [|projection|::Place]
-    ensures result.length == arenas.local_places.length {
+    ensures result.length == arenas.local_places.length
+{
     |dyn|::as_mut_slice::<|projection|::Place>(@mutable arenas.local_places)
 }
 
 public machine val_remap_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[u64]
-    ensures result.length == arenas.val_remap.length {
+    ensures result.length == arenas.val_remap.length
+{
     |dyn|::as_slice::<u64>(@arenas.val_remap)
 }
 
 public machine val_remap_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [u64]
-    ensures result.length == arenas.val_remap.length {
+    ensures result.length == arenas.val_remap.length
+{
     |dyn|::as_mut_slice::<u64>(@mutable arenas.val_remap)
 }
 
 public machine val_types_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[u16]
-    ensures result.length == arenas.val_types.length {
+    ensures result.length == arenas.val_types.length
+{
     |dyn|::as_slice::<u16>(@arenas.val_types)
 }
 
 public machine val_types_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [u16]
-    ensures result.length == arenas.val_types.length {
+    ensures result.length == arenas.val_types.length
+{
     |dyn|::as_mut_slice::<u16>(@mutable arenas.val_types)
 }
 
 public machine local_val_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[u64]
-    ensures result.length == arenas.local_val.length {
+    ensures result.length == arenas.local_val.length
+{
     |dyn|::as_slice::<u64>(@arenas.local_val)
 }
 
 public machine local_val_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [u64]
-    ensures result.length == arenas.local_val.length {
+    ensures result.length == arenas.local_val.length
+{
     |dyn|::as_mut_slice::<u64>(@mutable arenas.local_val)
 }
 
 public machine local_types_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[u16]
-    ensures result.length == arenas.local_types.length {
+    ensures result.length == arenas.local_types.length
+{
     |dyn|::as_slice::<u16>(@arenas.local_types)
 }
 
 public machine local_types_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [u16]
-    ensures result.length == arenas.local_types.length {
+    ensures result.length == arenas.local_types.length
+{
     |dyn|::as_mut_slice::<u16>(@mutable arenas.local_types)
 }
 
 public machine needs_value_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[bool8]
-    ensures result.length == arenas.needs_value.length {
+    ensures result.length == arenas.needs_value.length
+{
     |dyn|::as_slice::<bool8>(@arenas.needs_value)
 }
 
 public machine needs_value_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [bool8]
-    ensures result.length == arenas.needs_value.length {
+    ensures result.length == arenas.needs_value.length
+{
     |dyn|::as_mut_slice::<bool8>(@mutable arenas.needs_value)
 }
 
 public machine last_storage_use_slice(
     arenas: @Stage07TranslationArenas
 ) -> @[u32]
-    ensures result.length == arenas.last_storage_use.length {
+    ensures result.length == arenas.last_storage_use.length
+{
     |dyn|::as_slice::<u32>(@arenas.last_storage_use)
 }
 
 public machine last_storage_use_mut_slice(
     arenas: @mutable Stage07TranslationArenas
 ) -> @mutable [u32]
-    ensures result.length == arenas.last_storage_use.length {
+    ensures result.length == arenas.last_storage_use.length
+{
     |dyn|::as_mut_slice::<u32>(@mutable arenas.last_storage_use)
 }
 
@@ -886,7 +940,7 @@ public machine val_remap_at(
     slot: u64
 ) -> u64 {
     let slice: @[u64] = |dyn|::as_slice::<u64>(@arenas.val_remap);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u64
     }
@@ -903,7 +957,7 @@ public machine set_val_remap(
             slice[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine val_types_at(
@@ -911,7 +965,7 @@ public machine val_types_at(
     slot: u64
 ) -> u16 {
     let slice: @[u16] = |dyn|::as_slice::<u16>(@arenas.val_types);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u16
     }
@@ -928,7 +982,7 @@ public machine set_val_types(
             slice[slot] = code;
         },
         false -> {}
-    }
+    };
 }
 
 public machine value_places_at(
@@ -936,7 +990,7 @@ public machine value_places_at(
     slot: u64
 ) -> |projection|::Place {
     let slice: @[|projection|::Place] = |dyn|::as_slice::<|projection|::Place>(@arenas.value_places);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> |projection|::Place { .. }
     }
@@ -953,7 +1007,7 @@ public machine set_value_places(
             slice[slot] = place;
         },
         false -> {}
-    }
+    };
 }
 
 public machine set_value_place_resident_source(
@@ -967,7 +1021,7 @@ public machine set_value_place_resident_source(
             slice[slot].resident_source = resident_source;
         },
         false -> {}
-    }
+    };
 }
 
 public machine needs_value_at(
@@ -975,7 +1029,7 @@ public machine needs_value_at(
     slot: u64
 ) -> bool8 {
     let slice: @[bool8] = |dyn|::as_slice::<bool8>(@arenas.needs_value);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> false
     }
@@ -986,7 +1040,7 @@ public machine local_places_at(
     slot: u64
 ) -> |projection|::Place {
     let slice: @[|projection|::Place] = |dyn|::as_slice::<|projection|::Place>(@arenas.local_places);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> |projection|::Place { .. }
     }
@@ -1003,7 +1057,7 @@ public machine set_local_places(
             slice[slot] = place;
         },
         false -> {}
-    }
+    };
 }
 
 public machine local_val_at(
@@ -1011,7 +1065,7 @@ public machine local_val_at(
     slot: u64
 ) -> u64 {
     let slice: @[u64] = |dyn|::as_slice::<u64>(@arenas.local_val);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u64
     }
@@ -1028,7 +1082,7 @@ public machine set_local_val(
             slice[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine local_types_at(
@@ -1036,7 +1090,7 @@ public machine local_types_at(
     slot: u64
 ) -> u16 {
     let slice: @[u16] = |dyn|::as_slice::<u16>(@arenas.local_types);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u16
     }
@@ -1053,7 +1107,7 @@ public machine set_local_types(
             slice[slot] = code;
         },
         false -> {}
-    }
+    };
 }
 
 public machine last_storage_use_at(
@@ -1061,7 +1115,7 @@ public machine last_storage_use_at(
     slot: u64
 ) -> u32 {
     let slice: @[u32] = |dyn|::as_slice::<u32>(@arenas.last_storage_use);
-    match slot < slice.length {
+    transition slot < slice.length {
         true -> slice[slot],
         false -> 0u32
     }
@@ -1078,7 +1132,7 @@ public machine set_caller(
             slice[slot] = caller;
         },
         false -> {}
-    }
+    };
 }
 
 public machine set_value_place_access(
@@ -1092,7 +1146,7 @@ public machine set_value_place_access(
             slice[slot].access = access;
         },
         false -> {}
-    }
+    };
 }
 
 public machine set_value_place_storage(
@@ -1106,5 +1160,5 @@ public machine set_value_place_storage(
             slice[slot].storage = storage;
         },
         false -> {}
-    }
+    };
 }

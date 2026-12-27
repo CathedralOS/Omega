@@ -58,9 +58,10 @@ public machine align_up_8(
 ) -> u64
     reaches none
     requires value <= 1000000000u64
-    ensures result >= value && result <= value + 8u64 {
+    ensures result >= value && result <= value + 8u64
+{
     let remaining: u64 = value % 8u64;
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (8u64 - remaining)
     }
@@ -76,9 +77,10 @@ public machine plan_function_meta_signature(
 ) -> FunctionSignatureSummary
     reaches none
     requires scalar_param_count <= 1000u64
-    requires structural_param_count <= 1000u64 {
+    requires structural_param_count <= 1000u64
+{
     let base_params: u64 = scalar_param_count + structural_param_count;
-    match result_kind == RESULT_UNIT {
+    let outcome: FunctionSignatureSummary = match result_kind == RESULT_UNIT {
         true -> FunctionSignatureSummary {
                 ok: true,
                 wasm_param_count: base_params,
@@ -134,7 +136,8 @@ public machine plan_function_meta_signature(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Table slot zero is null. A machine keeps its original one-based slot.
@@ -143,13 +146,14 @@ public machine register_indirect_table_target(
     count: @mutable u64,
     target: IndirectTarget
 ) -> u64
-    reaches none {
+    reaches none
+{
     let used: u64 = $count;
-    transition {
+    let outcome: u64 = match {
         used > entries.length -> 0u64,
         _ -> {
             let slot: u64 = find_slot(@entries[..used], target.machine_id, 0u64);
-            transition {
+            match {
                 slot != 0u64 -> slot,
                 used == entries.length -> 0u64,
                 _ -> {
@@ -159,7 +163,8 @@ public machine register_indirect_table_target(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_slot(
         entries: @[IndirectTarget],
@@ -168,7 +173,8 @@ public machine register_indirect_table_target(
     ) -> u64
         reaches none
         requires index <= entries.length
-        terminates by entries.length - index {
+        terminates by entries.length - index
+    {
         transition {
             index == entries.length -> 0u64,
             entries[index].machine_id == id -> index + 1u64,
@@ -185,14 +191,15 @@ public machine plan_coroutine_arg_result_layout(
 ) -> CoroutineArgResultLayout
     reaches none
     requires scalar_param_count <= 1000u64
-    requires sret_size_bytes <= 1000000u64 {
+    requires sret_size_bytes <= 1000000u64
+{
     let invalid: CoroutineArgResultLayout = CoroutineArgResultLayout {
         ok: false,
         result_offset_bytes: 0u64,
         result_size_bytes: 0u64,
         reply_offset_bytes: 0u64
     };
-    match result_kind > RESULT_STRUCTURAL {
+    let outcome: CoroutineArgResultLayout = match result_kind > RESULT_STRUCTURAL {
         true -> invalid,
         false -> {
             let after_scalars: u64 = CORO_HEADER_BYTES + (scalar_param_count * 8u64);
@@ -223,7 +230,8 @@ public machine plan_coroutine_arg_result_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine advance_struct_args(
         sizes: @[u64],
@@ -232,8 +240,9 @@ public machine plan_coroutine_arg_result_layout(
     ) -> u64
         reaches none
         requires param_index <= sizes.length
-        terminates by sizes.length - param_index {
-        match param_index < sizes.length {
+        terminates by sizes.length - param_index
+    {
+        let outcome: u64 = match param_index < sizes.length {
             false -> cursor,
             true -> {
                 let raw_sz: u64 = sizes[param_index];
@@ -249,7 +258,8 @@ public machine plan_coroutine_arg_result_layout(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -258,14 +268,15 @@ public machine compute_atomic_scalar_geometry(
     int_bit_width: u64,
     int_is_signed: bool8
 ) -> AtomicScalarGeometry
-    reaches none {
+    reaches none
+{
     let invalid: AtomicScalarGeometry = AtomicScalarGeometry {
         byte_size: 0u8,
         align_log2: 0u32,
         is_64_bit: false,
         is_signed: false
     };
-    match scalar_kind == SCALAR_BOOLEAN {
+    let outcome: AtomicScalarGeometry = match scalar_kind == SCALAR_BOOLEAN {
         true -> AtomicScalarGeometry {
                 byte_size: 1u8,
                 align_log2: 0u32,
@@ -322,7 +333,8 @@ public machine compute_atomic_scalar_geometry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decide_atomic_result_adapt(
@@ -331,8 +343,9 @@ public machine decide_atomic_result_adapt(
     target_is_i64: bool8,
     target_is_i32: bool8
 ) -> u64
-    reaches none {
-    match !is_64_bit && target_is_i64 {
+    reaches none
+{
+    let outcome: u64 = match !is_64_bit && target_is_i64 {
         true ->
             match is_signed {
                 true -> ATOMIC_ADAPT_EXTEND_I32_S,
@@ -343,7 +356,8 @@ public machine decide_atomic_result_adapt(
                 true -> ATOMIC_ADAPT_TRUNC_U64_TO_I32,
                 false -> ATOMIC_ADAPT_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Workers and their dependency lists arrive in machine-ID order, as in
@@ -369,14 +383,16 @@ public machine order_workers(
     stack: @mutable [WorkerVisit],
     order: @mutable [u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let count: u64 = workers.length;
-    transition {
+    let outcome: bool8 = match {
         count > seen.length || count > stack.length || count > order.length -> false,
         targets.length > 18446744073709551615u64 - count -> false,
         !prepare(workers, targets.length, seen, 0u64, 0u64) -> false,
         _ -> roots(workers, targets, seen, stack, order, 0u64, 0u64, count + targets.length)
-    }
+    };
+    outcome
 
     machine prepare(
         workers: @[Worker],
@@ -387,8 +403,9 @@ public machine order_workers(
     ) -> bool8
         reaches none
         requires index <= workers.length && workers.length <= seen.length
-        terminates by workers.length - index {
-        transition {
+        terminates by workers.length - index
+    {
+        let outcome: bool8 = match {
             index >= workers.length -> first == edges,
             workers[index].dependency_end < first || workers[index].dependency_end > edges -> false,
             index > 0u64 && workers[index - 1u64].worker_id >= workers[index].worker_id -> false,
@@ -396,7 +413,8 @@ public machine order_workers(
                 seen[index] = false;
                 prepare(workers, edges, seen, index + 1u64, workers[index].dependency_end)
             }
-        }
+        };
+        outcome
     }
 
     machine enter(
@@ -407,7 +425,8 @@ public machine order_workers(
         worker: u64
     )
         reaches none
-        requires worker < workers.length && worker < seen.length && depth < stack.length {
+        requires worker < workers.length && worker < seen.length && depth < stack.length
+    {
         let first: u64 = match worker == 0u64 {
             true -> 0u64,
             false -> workers[worker - 1u64].dependency_end
@@ -428,19 +447,21 @@ public machine order_workers(
     ) -> bool8
         reaches none
         requires root <= workers.length && workers.length <= seen.length && workers.length <= stack.length
-        terminates by workers.length - root {
-        transition {
+        terminates by workers.length - root
+    {
+        let outcome: bool8 = match {
             root >= workers.length -> written == workers.length,
             seen[root] -> roots(workers, targets, seen, stack, order, root + 1u64, written, steps),
             _ -> {
                 enter(workers, seen, stack, 0u64, root);
                 mutable count: u64 = written;
-                transition visit(workers, targets, seen, stack, order, 1u64, @mutable count, steps) {
+                match visit(workers, targets, seen, stack, order, 1u64, @mutable count, steps) {
                     false -> false,
                     true -> roots(workers, targets, seen, stack, order, root + 1u64, count, steps)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Each iteration either advances one edge or finishes one worker.
@@ -455,18 +476,19 @@ public machine order_workers(
         remaining: u64
     ) -> bool8
         reaches none
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             depth == 0u64 -> true,
             remaining == 0u64 || depth > stack.length -> false,
             _ -> {
                 let top: u64 = depth - 1u64;
                 let frame: WorkerVisit = stack[top];
-                transition {
+                match {
                     frame.worker >= workers.length -> false,
                     frame.next == workers[frame.worker].dependency_end -> {
                         let slot: u64 = $written;
-                        transition slot < order.length {
+                        match slot < order.length {
                             false -> false,
                             true -> {
                                 order[slot] = workers[frame.worker].worker_id;
@@ -479,7 +501,7 @@ public machine order_workers(
                     _ -> {
                         let child: u64 = targets[frame.next];
                         stack[top].next = frame.next + 1u64;
-                        transition {
+                        match {
                             child >= workers.length || child >= seen.length -> false,
                             seen[child] -> visit(workers, targets, seen, stack, order, depth, written, remaining - 1u64),
                             depth >= stack.length -> false,
@@ -491,6 +513,7 @@ public machine order_workers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

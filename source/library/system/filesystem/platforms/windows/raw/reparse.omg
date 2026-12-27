@@ -20,20 +20,22 @@ machine windows_open_reparse_small(
 ) -> i64
     ensures result != -1
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 2048];
     let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
-    transition units > 0 {
+    let outcome: i64 = match units > 0 {
         true -> {
             let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<2048>(@wide, 128, 7, 0, 3, 36700160, 0);
-            transition handle != 0 && handle != -1 {
+            match handle != 0 && handle != -1 {
                 true -> handle,
                 false -> 0
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine windows_open_reparse_large(
@@ -41,27 +43,30 @@ machine windows_open_reparse_large(
 ) -> i64
     ensures result != -1
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let units: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition units > 0 {
+    let outcome: i64 = match units > 0 {
         true -> {
             let handle: i64 = blocks? |metadata_io|::WindowsFilesystemMetadataIo::open_attributes::<32768>(@wide, 128, 7, 0, 3, 36700160, 0);
-            transition handle != 0 && handle != -1 {
+            match handle != 0 && handle != -1 {
                 true -> handle,
                 false -> 0
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine windows_open_reparse(
     raw_path: @[u8]
 ) -> i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let handle: i64 = match raw_path.length < 2048 {
         true -> blocks? windows_open_reparse_small(raw_path),
         false -> blocks? windows_open_reparse_large(raw_path)
@@ -75,18 +80,20 @@ machine windows_filesystem_native_read_link(
     count: u64
 ) -> i64
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
-    transition count > 0 && count <= output.length && raw_path.length < 32768 {
+    let outcome: i64 = match count > 0 && count <= output.length && raw_path.length < 32768 {
         true -> {
             let handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? windows_open_reparse(raw_path);
-            transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
+            match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
                 true -> blocks? query(handle, output, count),
                 false -> (|control|::windows_filesystem_native_failure_i64())
             }
         },
         false -> (-87)
-    }
+    };
+    outcome
 
     machine query(
         handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent,
@@ -94,7 +101,8 @@ machine windows_filesystem_native_read_link(
         count: u64
     ) -> i64
         requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && count > 0 && count <= output.length
-        blocks? {
+        blocks?
+    {
         let result: i64 = blocks? windows_reparse_query(handle, output, count);
         let released: i32 = blocks? |control|::windows_filesystem_native_close_handle(|numeric|::narrow_i64_to_u64_wrapping(handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent));
         transition result < 0 {
@@ -121,7 +129,8 @@ machine windows_reparse_query(
 ) -> i64
     requires (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 && count > 0 && count <= output.length
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     mutable data: |reparse_io|::WindowsNativeReparseData;
     mutable returned: u32 = 0;
     let succeeded: i32 = blocks? |reparse_io|::WindowsFilesystemReparseIo::query(handle, 589992, 0, 0, @mutable data, 16384, @mutable returned, 0);
@@ -136,9 +145,10 @@ machine windows_reparse_query(
         output: @mutable [u8],
         count: u64
     ) -> i64
-        requires count > 0 && count <= output.length {
+        requires count > 0 && count <= output.length
+    {
         let span: |reparse_data|::ReparseTargetSpan = |reparse_data|::windows_reparse_target_span(data, returned);
-        transition span.status == 0 && span.start <= 8184 && span.units > 0 && span.units <= 8184 - span.start {
+        let outcome: i64 = match span.status == 0 && span.start <= 8184 && span.units > 0 && span.units <= 8184 - span.start {
             true -> {
                 match span.rewrite_nt_prefix && span.units > 4 && span.start <= 8180 {
                     true -> {
@@ -153,7 +163,8 @@ machine windows_reparse_query(
                     true -> span.status,
                     false -> (-31)
                 }
-        }
+        };
+        outcome
     }
 
     machine encode_prefix(
@@ -161,8 +172,9 @@ machine windows_reparse_query(
         output: @mutable [u8],
         count: u64
     ) -> i64
-        requires count > 0 && count <= output.length {
-        match |utf16|::to_utf8(units, @mutable output[0..count]) {
+        requires count > 0 && count <= output.length
+    {
+        let outcome: i64 = match |utf16|::to_utf8(units, @mutable output[0..count]) {
             |utf16|::Conversion::Ok { length } ->
                 match length <= count && length <= 24576 {
                     true -> |numeric|::narrow_u64_to_i64_exact(length),
@@ -175,6 +187,7 @@ machine windows_reparse_query(
                 },
             |utf16|::Conversion::InvalidEncoding -> (-1113),
             |utf16|::Conversion::Overflow -> (-31)
-        }
+        };
+        outcome
     }
 }

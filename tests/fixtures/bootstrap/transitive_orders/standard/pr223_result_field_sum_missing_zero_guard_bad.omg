@@ -15,5 +15,5 @@ machine bad_sum_missing_zero(arena_len: u64, src: SpanSlice) -> Out
 
 public machine main() -> u8 {
     let r: Out = bad_sum_missing_zero(1u64, SpanSlice { start: 0u64, len: 0u64 });
-    match r.arena_len == 1u64 { true -> 42u8, false -> 1u8 }
+    transition r.arena_len == 1u64 { true -> 42u8, false -> 1u8 }
 }

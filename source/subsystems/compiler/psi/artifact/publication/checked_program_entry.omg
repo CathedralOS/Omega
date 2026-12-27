@@ -25,7 +25,7 @@ public machine receipt_new(
     terminal_entry: u64,
     out: @mutable CheckedProgramEntryTerminalReceipt
 ) -> bool8 {
-    match terminal_entry != 0u64 && source_machine_name.length <= RECEIPT_MAX_NAME {
+    let outcome: bool8 = match terminal_entry != 0u64 && source_machine_name.length <= RECEIPT_MAX_NAME {
         true -> {
             out.source_signature_identity = source_signature_identity;
             out.source_machine_name_len = source_machine_name.length;
@@ -36,7 +36,8 @@ public machine receipt_new(
             true
         },
         false -> false
-    }
+    };
+    outcome
 
     machine copy_name(
         out: @mutable CheckedProgramEntryTerminalReceipt,
@@ -44,14 +45,15 @@ public machine receipt_new(
         byte_index: u64
     )
         requires byte_index <= source_bytes.length && source_bytes.length <= RECEIPT_MAX_NAME
-        terminates by source_bytes.length - byte_index {
-        transition byte_index < source_bytes.length {
+        terminates by source_bytes.length - byte_index
+    {
+        match byte_index < source_bytes.length {
             true -> {
                 out.source_machine_name[byte_index] = source_bytes[byte_index];
                 copy_name(out, source_bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -61,7 +63,7 @@ public machine receipt_write(
     out: @mutable [u8]
 ) -> |rlim|::RecordStatus {
     let st0: |rlim|::RecordStatus = |rw|::rw_enter_record(writer);
-    match st0.code != |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
         true -> st0,
         false -> {
             let nlen: u64 = record.source_machine_name_len;
@@ -114,7 +116,8 @@ public machine receipt_write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine receipt_read(
@@ -123,7 +126,7 @@ public machine receipt_read(
     out: @mutable CheckedProgramEntryTerminalReceipt
 ) -> |rlim|::RecordStatus {
     let st0: |rlim|::RecordStatus = |rr|::rr_enter_record(reader);
-    match st0.code != |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
         true -> st0,
         false -> {
             let sig_tk: |rr|::TakeResult = |rr|::rr_take(reader, bytes, 32u64);
@@ -199,7 +202,8 @@ public machine receipt_read(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_sig(
         out: @mutable CheckedProgramEntryTerminalReceipt,
@@ -207,14 +211,15 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= 32u64 && source_bytes.length == 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 out.source_signature_identity[byte_index] = source_bytes[byte_index];
                 copy_sig(out, source_bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_fp(
@@ -223,14 +228,15 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= 32u64 && source_bytes.length == 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 out.program_fingerprint[byte_index] = source_bytes[byte_index];
                 copy_fp(out, source_bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_name_in(
@@ -241,13 +247,14 @@ public machine receipt_read(
         byte_index: u64
     )
         requires byte_index <= byte_length && byte_length <= RECEIPT_MAX_NAME && start <= bytes.length && byte_length <= bytes.length - start
-        terminates by byte_length - byte_index {
-        transition byte_index < byte_length {
+        terminates by byte_length - byte_index
+    {
+        match byte_index < byte_length {
             true -> {
                 out.source_machine_name[byte_index] = bytes[start + byte_index];
                 copy_name_in(out, bytes, start, byte_length, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

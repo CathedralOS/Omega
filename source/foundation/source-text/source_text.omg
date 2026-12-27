@@ -27,7 +27,7 @@ public machine span_eq(
 public machine span_len(
     span: Span
 ) -> u64 {
-    match span.end >= span.start {
+    transition span.end >= span.start {
         true -> span.end - span.start,
         _ -> 0
     }
@@ -122,14 +122,15 @@ public machine line_cursor_advance_to(
         false -> {}
     };
     let start_offset: u64 = cursor.offset;
-    match start_offset < target {
+    let outcome: SourcePosition = match start_offset < target {
         false -> cursor.position,
         true -> {
             let updated: LineCursor = scan_forward(source, start_offset, target, cursor.position.line, cursor.position.column);
             $cursor = updated;
             updated.position
         }
-    }
+    };
+    outcome
 
     machine scan_forward(
         source_bytes: @[u8],
@@ -139,21 +140,49 @@ public machine line_cursor_advance_to(
         column_number: u64
     ) -> LineCursor
         requires byte_index <= limit && limit <= source_bytes.length
-        terminates by limit - byte_index {
+        terminates by limit - byte_index
+    {
         transition byte_index >= limit {
             true -> LineCursor {
                     offset: byte_index,
                     position: SourcePosition { line: line_number, column: column_number }
                 },
-            _ -> {
-                let byte: u8 = source_bytes[byte_index];
-                match byte == 10u8 {
-                    true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number +| 1u64, 1u64),
-                    _ ->
-                        match (byte & 192u8) != 128u8 {
-                            true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number +| 1u64),
-                            _ -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number)
-                        }
+            _ -> scan_forward_advance(source_bytes, byte_index, limit, line_number, column_number)
+        }
+
+        machine scan_forward_advance(
+            source_bytes: @[u8],
+            byte_index: u64,
+            limit: u64,
+            line_number: u64,
+            column_number: u64
+        ) -> LineCursor
+            requires byte_index <= limit && limit <= source_bytes.length
+            terminates by limit - byte_index
+            requires byte_index < limit
+        {
+            let byte: u8 = source_bytes[byte_index];
+            transition byte == 10u8 {
+                true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number +| 1u64, 1u64),
+                _ -> scan_forward_step_2(source_bytes, byte_index, limit, line_number, column_number, byte)
+            }
+
+            machine scan_forward_step_2(
+                source_bytes: @[u8],
+                byte_index: u64,
+                limit: u64,
+                line_number: u64,
+                column_number: u64,
+                byte: u8
+            ) -> LineCursor
+                requires byte_index <= limit && limit <= source_bytes.length
+                terminates by limit - byte_index
+                requires byte_index < limit
+                requires byte != 10u8
+            {
+                transition (byte & 192u8) != 128u8 {
+                    true -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number +| 1u64),
+                    _ -> scan_forward(source_bytes, byte_index + 1u64, limit, line_number, column_number)
                 }
             }
         }
@@ -188,7 +217,7 @@ public machine source_byte_range_from_shared(
 public machine source_byte_range_len(
     range: SourceByteRange
 ) -> u64 {
-    match range.end >= range.start {
+    transition range.end >= range.start {
         true -> range.end - range.start,
         _ -> 0
     }
@@ -207,12 +236,12 @@ public machine source_bytes_eq(
     right_storage: @[u8],
     right: SourceByteRange
 ) -> bool8 {
-    transition left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
+    let outcome: bool8 = match left.start <= left.end && left.end <= left_storage.length && right.start <= right.end && right.end <= right_storage.length {
         false -> false,
         true -> {
             let left_len: u64 = left.end - left.start;
             let right_len: u64 = right.end - right.start;
-            transition left_len == right_len && left_len <= right_storage.length - right.start {
+            match left_len == right_len && left_len <= right_storage.length - right.start {
                 false -> false,
                 true ->
                     match left_len == 0u64 {
@@ -221,7 +250,8 @@ public machine source_bytes_eq(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine compare_words(
         left_slice: @[u8],
@@ -229,24 +259,60 @@ public machine source_bytes_eq(
         byte_index: u64
     ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
-        terminates by left_slice.length - byte_index {
+        terminates by left_slice.length - byte_index
+    {
         transition {
-            left_slice.length - byte_index >= 8u64 ->
-                match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(right_slice, byte_index) {
-                    true -> compare_words(left_slice, right_slice, byte_index + 8u64),
-                    _ -> false
-                },
-            left_slice.length - byte_index >= 4u64 ->
-                match |byte_obs|::load_u32_le(left_slice, byte_index) == |byte_obs|::load_u32_le(right_slice, byte_index) {
-                    true -> compare_words(left_slice, right_slice, byte_index + 4u64),
-                    _ -> false
-                },
-            byte_index < left_slice.length ->
-                match left_slice[byte_index] == right_slice[byte_index] {
-                    true -> compare_words(left_slice, right_slice, byte_index + 1u64),
-                    _ -> false
-                },
+            left_slice.length - byte_index >= 8u64 -> compare_words_advance(left_slice, right_slice, byte_index),
+            left_slice.length - byte_index >= 4u64 -> compare_words_advance_2(left_slice, right_slice, byte_index),
+            byte_index < left_slice.length -> compare_words_advance_3(left_slice, right_slice, byte_index),
             _ -> true
+        }
+
+        machine compare_words_advance(
+            left_slice: @[u8],
+            right_slice: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+            terminates by left_slice.length - byte_index
+            requires left_slice.length - byte_index >= 8u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(right_slice, byte_index);
+            transition selected_branch {
+                true -> compare_words(left_slice, right_slice, byte_index + 8u64),
+                _ -> false
+            }
+        }
+
+        machine compare_words_advance_2(
+            left_slice: @[u8],
+            right_slice: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+            terminates by left_slice.length - byte_index
+            requires left_slice.length - byte_index >= 4u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u32_le(left_slice, byte_index) == |byte_obs|::load_u32_le(right_slice, byte_index);
+            transition selected_branch {
+                true -> compare_words(left_slice, right_slice, byte_index + 4u64),
+                _ -> false
+            }
+        }
+
+        machine compare_words_advance_3(
+            left_slice: @[u8],
+            right_slice: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left_slice.length == right_slice.length && byte_index <= left_slice.length
+            terminates by left_slice.length - byte_index
+            requires byte_index < left_slice.length
+        {
+            transition left_slice[byte_index] == right_slice[byte_index] {
+                true -> compare_words(left_slice, right_slice, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -269,8 +335,9 @@ public data DisplayLiteralResult [copy] {
 machine hex_lower_digit(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8 {
-    match nibble < 10u8 {
+    requires nibble < 16u8
+{
+    transition nibble < 10u8 {
         true -> 48u8 + nibble,
         _ -> 87u8 + nibble
     }
@@ -286,7 +353,7 @@ machine plain_literal_byte(
 machine short_escape_code(
     byte: u8
 ) -> u8 {
-    match byte {
+    transition byte {
         92u8 -> 92u8,
         34u8 -> 34u8,
         10u8 -> 110u8,
@@ -299,14 +366,15 @@ machine short_escape_code(
 machine escaped_byte_width(
     byte: u8
 ) -> u64 {
-    match plain_literal_byte(byte) {
+    let outcome: u64 = match plain_literal_byte(byte) {
         true -> 1u64,
         false ->
             match short_escape_code(byte) == 0u8 {
                 true -> 4u64,
                 false -> 2u64
             }
-    }
+    };
+    outcome
 }
 
 // Compute the exact output byte length of `display_literal_bytes(bytes)`.
@@ -321,16 +389,27 @@ public machine display_literal_bytes_len(
         total_len: u64
     ) -> u64
         requires byte_index <= source_bytes.length
-        terminates by source_bytes.length - byte_index {
+        terminates by source_bytes.length - byte_index
+    {
         transition byte_index < source_bytes.length {
-            true -> {
-                let escaped_width: u64 = escaped_byte_width(source_bytes[byte_index]);
-                match escaped_width <= 18446744073709551615u64 - total_len {
-                    true -> scan(source_bytes, byte_index + 1u64, total_len + escaped_width),
-                    _ -> 18446744073709551615u64
-                }
-            },
+            true -> scan_advance(source_bytes, byte_index, total_len),
             _ -> total_len
+        }
+
+        machine scan_advance(
+            source_bytes: @[u8],
+            byte_index: u64,
+            total_len: u64
+        ) -> u64
+            requires byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires byte_index < source_bytes.length
+        {
+            let escaped_width: u64 = escaped_byte_width(source_bytes[byte_index]);
+            transition escaped_width <= 18446744073709551615u64 - total_len {
+                true -> scan(source_bytes, byte_index + 1u64, total_len + escaped_width),
+                _ -> 18446744073709551615u64
+            }
         }
     }
 }
@@ -341,16 +420,27 @@ machine escaped_bytes_fit(
     remaining: u64
 ) -> bool8
     requires byte_index <= source_bytes.length
-    terminates by source_bytes.length - byte_index {
+    terminates by source_bytes.length - byte_index
+{
     transition byte_index < source_bytes.length {
-        true -> {
-            let width: u64 = escaped_byte_width(source_bytes[byte_index]);
-            match width <= remaining {
-                true -> escaped_bytes_fit(source_bytes, byte_index + 1u64, remaining - width),
-                _ -> false
-            }
-        },
+        true -> escaped_bytes_fit_advance(source_bytes, byte_index, remaining),
         _ -> true
+    }
+
+    machine escaped_bytes_fit_advance(
+        source_bytes: @[u8],
+        byte_index: u64,
+        remaining: u64
+    ) -> bool8
+        requires byte_index <= source_bytes.length
+        terminates by source_bytes.length - byte_index
+        requires byte_index < source_bytes.length
+    {
+        let width: u64 = escaped_byte_width(source_bytes[byte_index]);
+        transition width <= remaining {
+            true -> escaped_bytes_fit(source_bytes, byte_index + 1u64, remaining - width),
+            _ -> false
+        }
     }
 }
 
@@ -362,7 +452,7 @@ public machine write_escaped_bytes(
     output: @mutable [u8],
     write_offset: u64
 ) -> DisplayLiteralResult {
-    match write_offset <= output.length {
+    let outcome: DisplayLiteralResult = match write_offset <= output.length {
         false -> DisplayLiteralResult { ok: false, out_len: write_offset },
         true -> {
             let available: u64 = output.length - write_offset;
@@ -371,7 +461,8 @@ public machine write_escaped_bytes(
                 true -> emit_loop(bytes, 0u64, output, write_offset)
             }
         }
-    }
+    };
+    outcome
 
     machine emit_loop(
         source_bytes: @[u8],
@@ -381,29 +472,90 @@ public machine write_escaped_bytes(
     ) -> DisplayLiteralResult
         requires byte_index <= source_bytes.length
         requires write_offset <= output.length
-        terminates by source_bytes.length - byte_index {
+        terminates by source_bytes.length - byte_index
+    {
         transition byte_index < source_bytes.length {
-            true -> {
-                let byte_value: u8 = source_bytes[byte_index];
-                match plain_literal_byte(byte_value) {
-                    true ->
-                        match write_offset < output.length {
-                            true -> {
-                                output[write_offset] = byte_value;
-                                emit_loop(source_bytes, byte_index + 1u64, output, write_offset + 1u64)
-                            },
-                            _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
-                        },
-                    _ -> {
-                        let step: DisplayLiteralResult = write_escaped_byte(byte_value, output, write_offset);
-                        transition step.ok {
-                            true -> emit_loop(source_bytes, byte_index + 1u64, output, step.out_len),
-                            _ -> step
-                        }
-                    }
-                }
-            },
+            true -> emit_loop_advance(source_bytes, byte_index, output, write_offset),
             _ -> DisplayLiteralResult { ok: true, out_len: write_offset }
+        }
+
+        machine emit_loop_advance(
+            source_bytes: @[u8],
+            byte_index: u64,
+            output: @mutable [u8],
+            write_offset: u64
+        ) -> DisplayLiteralResult
+            requires byte_index <= source_bytes.length
+            requires write_offset <= output.length
+            terminates by source_bytes.length - byte_index
+            requires byte_index < source_bytes.length
+        {
+            let byte_value: u8 = source_bytes[byte_index];
+            let selected_branch: bool8 = plain_literal_byte(byte_value);
+            transition selected_branch {
+                true -> emit_loop_step_2(source_bytes, byte_index, output, write_offset, selected_branch, byte_value),
+                _ -> emit_loop_step_3(source_bytes, byte_index, output, write_offset, selected_branch, byte_value)
+            }
+
+            machine emit_loop_step_2(
+                source_bytes: @[u8],
+                byte_index: u64,
+                output: @mutable [u8],
+                write_offset: u64,
+                selected_branch: bool8,
+                byte_value: u8
+            ) -> DisplayLiteralResult
+                requires byte_index <= source_bytes.length
+                requires write_offset <= output.length
+                terminates by source_bytes.length - byte_index
+                requires byte_index < source_bytes.length
+                requires selected_branch
+            {
+                transition write_offset < output.length {
+                    true -> emit_loop_step_4(source_bytes, byte_index, output, write_offset, selected_branch, byte_value),
+                    _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
+                }
+
+                machine emit_loop_step_4(
+                    source_bytes: @[u8],
+                    byte_index: u64,
+                    output: @mutable [u8],
+                    write_offset: u64,
+                    selected_branch: bool8,
+                    byte_value: u8
+                ) -> DisplayLiteralResult
+                    requires byte_index <= source_bytes.length
+                    requires write_offset <= output.length
+                    terminates by source_bytes.length - byte_index
+                    requires byte_index < source_bytes.length
+                    requires selected_branch
+                    requires write_offset < output.length
+                {
+                    output[write_offset] = byte_value;
+                    emit_loop(source_bytes, byte_index + 1u64, output, write_offset + 1u64)
+                }
+            }
+
+            machine emit_loop_step_3(
+                source_bytes: @[u8],
+                byte_index: u64,
+                output: @mutable [u8],
+                write_offset: u64,
+                selected_branch: bool8,
+                byte_value: u8
+            ) -> DisplayLiteralResult
+                requires byte_index <= source_bytes.length
+                requires write_offset <= output.length
+                terminates by source_bytes.length - byte_index
+                requires byte_index < source_bytes.length
+                requires !(selected_branch)
+            {
+                let step: DisplayLiteralResult = write_escaped_byte(byte_value, output, write_offset);
+                transition step.ok {
+                    true -> emit_loop(source_bytes, byte_index + 1u64, output, step.out_len),
+                    _ -> step
+                }
+            }
         }
     }
 
@@ -413,9 +565,10 @@ public machine write_escaped_bytes(
         write_offset: u64
     ) -> DisplayLiteralResult
         requires write_offset <= output.length
-        ensures result.out_len <= output.length {
+        ensures result.out_len <= output.length
+    {
         let code: u8 = short_escape_code(byte);
-        match code == 0u8 {
+        transition code == 0u8 {
             true -> write_hex_escape(byte, output, write_offset),
             false -> write_two_byte_escape(code, output, write_offset)
         }
@@ -427,15 +580,17 @@ public machine write_escaped_bytes(
         write_offset: u64
     ) -> DisplayLiteralResult
         requires write_offset <= output.length
-        ensures result.out_len <= output.length {
-        transition output.length >= 2u64 && write_offset <= output.length - 2u64 {
+        ensures result.out_len <= output.length
+    {
+        let outcome: DisplayLiteralResult = match output.length >= 2u64 && write_offset <= output.length - 2u64 {
             true -> {
                 output[write_offset] = 92u8;
                 output[write_offset + 1u64] = escape_code;
                 DisplayLiteralResult { ok: true, out_len: write_offset + 2u64 }
             },
             _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
-        }
+        };
+        outcome
     }
 
     machine write_hex_escape(
@@ -444,8 +599,9 @@ public machine write_escaped_bytes(
         write_offset: u64
     ) -> DisplayLiteralResult
         requires write_offset <= output.length
-        ensures result.out_len <= output.length {
-        transition output.length >= 4u64 && write_offset <= output.length - 4u64 {
+        ensures result.out_len <= output.length
+    {
+        let outcome: DisplayLiteralResult = match output.length >= 4u64 && write_offset <= output.length - 4u64 {
             true -> {
                 let high_nibble: u8 = (byte >> 4) & 15u8;
                 let low_nibble: u8 = byte & 15u8;
@@ -456,7 +612,8 @@ public machine write_escaped_bytes(
                 DisplayLiteralResult { ok: true, out_len: write_offset + 4u64 }
             },
             _ -> DisplayLiteralResult { ok: false, out_len: write_offset }
-        }
+        };
+        outcome
     }
 }
 
@@ -466,7 +623,7 @@ public machine display_literal_bytes(
     bytes: @[u8],
     output: @mutable [u8]
 ) -> DisplayLiteralResult {
-    match output.length >= 2u64 {
+    let outcome: DisplayLiteralResult = match output.length >= 2u64 {
         false -> DisplayLiteralResult { ok: false, out_len: 0u64 },
         true -> {
             // Leave room for both quotes. The body writer checks capacity
@@ -482,7 +639,8 @@ public machine display_literal_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Strict RFC 3629 UTF-8 validation matching `std::str::from_utf8`: the first bad
@@ -506,39 +664,80 @@ public machine validate_utf8_at(
     byte_index: u64
 ) -> Utf8ValidationOutcome
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
+    terminates by bytes.length - byte_index
+{
     transition byte_index < bytes.length {
-        true -> {
-            let lead_byte: u8 = bytes[byte_index];
-            transition {
-                lead_byte < 128u8 -> validate_utf8_at(bytes, byte_index + 1u64),
-                lead_byte < 194u8 || lead_byte > 244u8 || byte_index + 1u64 >= bytes.length -> invalid_utf8(byte_index, byte_index + 1u64),
-                _ -> {
-                    let second_index: u64 = byte_index + 1u64;
-                    transition {
-                        !is_valid_second_byte(lead_byte, bytes[second_index]) -> invalid_utf8(byte_index, second_index),
-                        lead_byte < 224u8 -> validate_utf8_at(bytes, second_index + 1u64),
-                        second_index + 1u64 >= bytes.length -> invalid_utf8(byte_index, second_index + 1u64),
-                        _ -> {
-                            let third_index: u64 = second_index + 1u64;
-                            transition {
-                                !is_continuation_byte(bytes[third_index]) -> invalid_utf8(byte_index, third_index),
-                                lead_byte < 240u8 -> validate_utf8_at(bytes, third_index + 1u64),
-                                third_index + 1u64 >= bytes.length -> invalid_utf8(byte_index, third_index + 1u64),
-                                _ -> {
-                                    let fourth_index: u64 = third_index + 1u64;
-                                    transition is_continuation_byte(bytes[fourth_index]) {
-                                        true -> validate_utf8_at(bytes, fourth_index + 1u64),
-                                        _ -> invalid_utf8(byte_index, fourth_index)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        },
+        true -> read_lead(bytes, byte_index),
         _ -> Utf8ValidationOutcome { ok: true, valid_up_to: bytes.length, span_end: bytes.length }
+    }
+
+    machine read_lead(
+        bytes: @[u8],
+        start: u64
+    ) -> Utf8ValidationOutcome
+        requires start < bytes.length
+        terminates by bytes.length - start
+    {
+        let lead: u8 = bytes[start];
+        let second: u64 = start + 1u64;
+        transition {
+            lead < 128u8 -> validate_utf8_at(bytes, second),
+            lead < 194u8 || lead > 244u8 || second >= bytes.length -> invalid_utf8(start, second),
+            _ -> read_second(bytes, start, lead, second)
+        }
+    }
+
+    machine read_second(
+        bytes: @[u8],
+        start: u64,
+        lead: u8,
+        index: u64
+    ) -> Utf8ValidationOutcome
+        requires start < index && index < bytes.length
+        terminates by bytes.length - index
+    {
+        let valid: bool8 = is_valid_second_byte(lead, bytes[index]);
+        let third: u64 = index + 1u64;
+        transition {
+            !valid -> invalid_utf8(start, index),
+            lead < 224u8 -> validate_utf8_at(bytes, third),
+            third >= bytes.length -> invalid_utf8(start, third),
+            _ -> read_third(bytes, start, lead, third)
+        }
+    }
+
+    machine read_third(
+        bytes: @[u8],
+        start: u64,
+        lead: u8,
+        index: u64
+    ) -> Utf8ValidationOutcome
+        requires start < index && index < bytes.length
+        terminates by bytes.length - index
+    {
+        let valid: bool8 = is_continuation_byte(bytes[index]);
+        let fourth: u64 = index + 1u64;
+        transition {
+            !valid -> invalid_utf8(start, index),
+            lead < 240u8 -> validate_utf8_at(bytes, fourth),
+            fourth >= bytes.length -> invalid_utf8(start, fourth),
+            _ -> read_fourth(bytes, start, fourth)
+        }
+    }
+
+    machine read_fourth(
+        bytes: @[u8],
+        start: u64,
+        index: u64
+    ) -> Utf8ValidationOutcome
+        requires start < index && index < bytes.length
+        terminates by bytes.length - index
+    {
+        let valid: bool8 = is_continuation_byte(bytes[index]);
+        transition valid {
+            true -> validate_utf8_at(bytes, index + 1u64),
+            false -> invalid_utf8(start, index)
+        }
     }
 
     machine invalid_utf8(
@@ -559,7 +758,7 @@ public machine validate_utf8_at(
         second_byte: u8
     ) -> bool8 {
         // Exclude overlong encodings, UTF-16 surrogates, and scalars above U+10FFFF.
-        match lead_byte {
+        transition lead_byte {
             224u8 -> second_byte >= 160u8 && second_byte <= 191u8,
             237u8 -> second_byte >= 128u8 && second_byte <= 159u8,
             240u8 -> second_byte >= 144u8 && second_byte <= 191u8,
@@ -574,10 +773,11 @@ public machine is_valid_utf8_range(
     start: u64,
     end: u64
 ) -> bool8 {
-    match start <= end && end <= bytes.length {
+    let outcome: bool8 = match start <= end && end <= bytes.length {
         true -> validate_utf8_at(@bytes[start..end], 0u64).ok,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine append_bytes(
@@ -586,7 +786,8 @@ public machine append_bytes(
     source: @[u8]
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     let remaining: u64 = output.length - cursor;
     let copy_length: u64 = match source.length <= remaining {
         true -> source.length,
@@ -601,21 +802,52 @@ public machine append_bytes(
         read_index: u64
     )
         requires destination.length == source_bytes.length && read_index <= source_bytes.length
-        terminates by source_bytes.length - read_index {
+        terminates by source_bytes.length - read_index
+    {
         transition {
-            source_bytes.length - read_index >= 8u64 -> {
-                |byte_obs|::store_u64_le(destination, read_index, |byte_obs|::load_u64_le(source_bytes, read_index));
-                copy_words(destination, source_bytes, read_index + 8u64)
-            },
-            source_bytes.length - read_index >= 4u64 -> {
-                |byte_obs|::store_u32_le(destination, read_index, |byte_obs|::load_u32_le(source_bytes, read_index));
-                copy_words(destination, source_bytes, read_index + 4u64)
-            },
-            read_index < source_bytes.length -> {
-                destination[read_index] = source_bytes[read_index];
-                copy_words(destination, source_bytes, read_index + 1u64)
-            },
+            source_bytes.length - read_index >= 8u64 -> copy_words_advance(destination, source_bytes, read_index),
+            source_bytes.length - read_index >= 4u64 -> copy_words_advance_2(destination, source_bytes, read_index),
+            read_index < source_bytes.length -> copy_words_advance_3(destination, source_bytes, read_index),
             _ -> {}
+        }
+
+        machine copy_words_advance(
+            destination: @mutable [u8],
+            source_bytes: @[u8],
+            read_index: u64
+        )
+            requires destination.length == source_bytes.length && read_index <= source_bytes.length
+            terminates by source_bytes.length - read_index
+            requires source_bytes.length - read_index >= 8u64
+        {
+            |byte_obs|::store_u64_le(destination, read_index, |byte_obs|::load_u64_le(source_bytes, read_index));
+            copy_words(destination, source_bytes, read_index + 8u64)
+        }
+
+        machine copy_words_advance_2(
+            destination: @mutable [u8],
+            source_bytes: @[u8],
+            read_index: u64
+        )
+            requires destination.length == source_bytes.length && read_index <= source_bytes.length
+            terminates by source_bytes.length - read_index
+            requires source_bytes.length - read_index >= 4u64
+        {
+            |byte_obs|::store_u32_le(destination, read_index, |byte_obs|::load_u32_le(source_bytes, read_index));
+            copy_words(destination, source_bytes, read_index + 4u64)
+        }
+
+        machine copy_words_advance_3(
+            destination: @mutable [u8],
+            source_bytes: @[u8],
+            read_index: u64
+        )
+            requires destination.length == source_bytes.length && read_index <= source_bytes.length
+            terminates by source_bytes.length - read_index
+            requires read_index < source_bytes.length
+        {
+            destination[read_index] = source_bytes[read_index];
+            copy_words(destination, source_bytes, read_index + 1u64)
         }
     }
 }
@@ -626,7 +858,8 @@ public machine append_u64_decimal(
     value: u64
 ) -> u64
     requires cursor <= output.length
-    ensures result <= output.length {
+    ensures result <= output.length
+{
     mutable digits: [u8; 20];
     let digit_count: u64 = extract_digits(value, @mutable digits[..], 0u64);
     emit_reversed(output, cursor, @digits[..], digit_count)
@@ -639,17 +872,30 @@ public machine append_u64_decimal(
         requires digit_buffer.length == 20u64
         requires written_count <= 20u64
         ensures result <= 20u64
-        terminates by 20u64 - written_count {
-        match written_count >= 20u64 {
+        terminates by 20u64 - written_count
+    {
+        transition written_count >= 20u64 {
             true -> written_count,
-            false -> {
-                let digit_byte: u8 = 48u8 + ((remaining % 10u64) as u8);
-                digit_buffer[written_count] = digit_byte;
-                let quotient: u64 = remaining / 10u64;
-                match quotient == 0u64 {
-                    true -> written_count + 1u64,
-                    false -> extract_digits(quotient, digit_buffer, written_count + 1u64)
-                }
+            false -> extract_digits_advance(remaining, digit_buffer, written_count)
+        }
+
+        machine extract_digits_advance(
+            remaining: u64,
+            digit_buffer: @mutable [u8],
+            written_count: u64
+        ) -> u64
+            requires digit_buffer.length == 20u64
+            requires written_count <= 20u64
+            ensures result <= 20u64
+            terminates by 20u64 - written_count
+            requires written_count < 20u64
+        {
+            let digit_byte: u8 = 48u8 + ((remaining % 10u64) as u8);
+            digit_buffer[written_count] = digit_byte;
+            let quotient: u64 = remaining / 10u64;
+            transition quotient == 0u64 {
+                true -> written_count + 1u64,
+                false -> extract_digits(quotient, digit_buffer, written_count + 1u64)
             }
         }
     }
@@ -663,14 +909,28 @@ public machine append_u64_decimal(
         requires write_cursor <= destination.length
         requires remaining_digits <= digit_buffer.length
         ensures result <= destination.length
-        terminates by remaining_digits {
+        terminates by remaining_digits
+    {
         transition remaining_digits > 0u64 && write_cursor < destination.length {
-            true -> {
-                let next_remaining: u64 = remaining_digits - 1u64;
-                destination[write_cursor] = digit_buffer[next_remaining];
-                emit_reversed(destination, write_cursor + 1u64, digit_buffer, next_remaining)
-            },
+            true -> emit_reversed_advance(destination, write_cursor, digit_buffer, remaining_digits),
             false -> write_cursor
+        }
+
+        machine emit_reversed_advance(
+            destination: @mutable [u8],
+            write_cursor: u64,
+            digit_buffer: @[u8],
+            remaining_digits: u64
+        ) -> u64
+            requires write_cursor <= destination.length
+            requires remaining_digits <= digit_buffer.length
+            ensures result <= destination.length
+            terminates by remaining_digits
+            requires remaining_digits > 0u64 && write_cursor < destination.length
+        {
+            let next_remaining: u64 = remaining_digits - 1u64;
+            destination[write_cursor] = digit_buffer[next_remaining];
+            emit_reversed(destination, write_cursor + 1u64, digit_buffer, next_remaining)
         }
     }
 }

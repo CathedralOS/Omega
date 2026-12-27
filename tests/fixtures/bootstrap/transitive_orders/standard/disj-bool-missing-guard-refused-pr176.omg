@@ -11,7 +11,7 @@ public machine run(slots: @mutable [u64], row_count: u64, flag: bool8) -> u8
 {
     let next_count: u64 = row_count + 1u64;
     let needs_open: bool8 = flag || next_count > LIMIT;
-    match needs_open && slots.length < next_count {
+    transition needs_open && slots.length < next_count {
         true -> 1u8,
         false -> need_pos(slots)
     }

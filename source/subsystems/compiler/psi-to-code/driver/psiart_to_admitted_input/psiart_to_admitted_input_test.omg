@@ -82,7 +82,8 @@ machine lower_test_input(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     let no_places: [|retained|::Place; 0] = [];
     let no_fields: [|retained|::Field; 0] = [];
     let no_keys: [u64; 0] = [];
@@ -122,7 +123,8 @@ machine lower_test_input(
 
 public machine with_bridge_lookup_bufs<const Test: BridgeLookupTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BridgeLookupTestBufs;
     Test(@mutable bufs);
 }
@@ -138,8 +140,9 @@ public trait PsiartToAdmittedInputTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -154,7 +157,8 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable encoder: |de|::DomainDigestEncoder;
     require_ok(|semantics|::FLOAT_SEMANTIC_FIXED_OP_COUNT == |catalogue|::FIXED_OPERATIONS);
     require_ok(|catalogue|::fixed(|catalogue|::FIXED_OPERATIONS).result == 0);
@@ -167,7 +171,8 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
         encoder: @mutable |de|::DomainDigestEncoder,
         format: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let expected: |projection|::FloatProjectionContractIdentity = |projection|::float_proj_contract_identity(encoder, format);
         let row: |catalogue|::Projection = |catalogue|::projection(format);
         require_ok(expected.catalog_version == |catalogue|::PROJECTION_VERSION && expected.format == row.format);
@@ -180,8 +185,9 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
         remaining: u8
     )
         crashes? Trap
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 let index: u8 = remaining - 1;
@@ -203,7 +209,7 @@ public machine test_wire_float_catalogue_matches_all_fixed_contracts(
                 require_ok(|slices|::bytes_equal(@expected.commitment[..], @row.commitment[..]));
                 check_operations(encoder, index)
             }
-        }
+        };
     }
 }
 
@@ -212,7 +218,8 @@ public machine test_contains_machine_and_block_slot_fast_and_fallback_paths(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
@@ -434,7 +441,8 @@ public machine test_hoisted_scratch_isolates_consecutive_machines(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
@@ -566,7 +574,8 @@ public machine test_native_machine_summary_stream_reads_aligned_rows(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
     mutable fp: [u8; 32];
     fp[0u64] = 3u8;
@@ -627,7 +636,8 @@ public machine test_recursive_count_down_and_multi_entry_group_fold(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
@@ -958,7 +968,8 @@ public machine test_field_runtime_index_record_array_write_and_read(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(8u16);
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
@@ -1245,7 +1256,8 @@ public machine test_scalar_ieee_float_and_numeric_primitive_bridge_twins(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let i32_ty: |scalar_body|::ScalarType = |scalar_body|::signed_type(32u16);
     let f64_ty: |scalar_body|::ScalarType = |scalar_body|::float_type(64u16);
     let bool_ty: |scalar_body|::ScalarType = |scalar_body|::boolean_type();
@@ -1462,7 +1474,8 @@ public machine test_move_fields_preserves_moved_record_field_bytes_twins(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(32u16);
     let u64_ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64u16);
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
@@ -1547,7 +1560,8 @@ public machine test_zeroed_record_fields_float_twins(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locals: |record_fields|::LocalFields;
     locals.next_register = 10u64;
     locals.layout.place_count = 2u64;
@@ -1719,7 +1733,8 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let unit_ty: |scalar_body|::ScalarType = |scalar_body|::unit_result_type();
     let imports: |publication|::ExternalImportTable = |publication|::ExternalImportTable { .. };
     bufs.program.identity.vocabulary_marker = 143u16;
@@ -1832,7 +1847,7 @@ public machine test_dynamic_buffer_unbounded_slice_and_large_literal_pool_twins(
             require_ok(!short_fns.ok && short_fns.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE);
             |dyn|::release::<u8>(move lit_buf);
         }
-    }
+    };
 }
 
 // Positive + negative twins: DynamicInspectionBuffers starts at capacity 1 across
@@ -1843,7 +1858,8 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
 )
     satisfies PsiartToAdmittedInputTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused: u64 = bufs.program.count;
     match |hosted|::alloc_dynamic_inspection_buffers(1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64, 1u64) {
         |hosted|::DynamicInspectionBuffersOutcome::Failed -> {
@@ -1953,7 +1969,7 @@ public machine test_dynamic_inspection_buffers_growth_and_fail_closed_twins(
             require_ok(tables.field_count == 2 && tables.key_segment_count == 10);
             |hosted|::release_dynamic_inspection_buffers(move dyn_bufs);
         }
-    }
+    };
 }
 
 machine retain_test_layout(

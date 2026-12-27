@@ -25,8 +25,9 @@ public trait WireCodecTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -36,7 +37,8 @@ machine assert_true(
 
 public machine test_wire_codecs()
     satisfies WireCodecTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // interface_summary: valid machine summary passes; zero decl_id fails closed.
     mutable ms: |sec6|::MachineSummary = |sec6|::machine_summary_zero();
     assert_true(!|sec6|::machine_summary_valid(ms));

@@ -1201,14 +1201,16 @@ public machine count_succ(
     remaining: u32,
     value: u32
 ) -> u32
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0 {
         true -> value,
         false -> {
             let next_value: u32 = |ico|::term_apply1(arena, terms, successor, value);
             count_succ(arena, terms, successor, remaining - 1, next_value)
         }
-    }
+    };
+    outcome
 }
 
 // Widen a subnormal by removing its top one, adjusting the exponent and
@@ -1249,7 +1251,8 @@ machine widen_cases(
     remaining: u32
 ) -> u32
     requires width <= 22
-    terminates by width {
+    terminates by width
+{
     let exponent: u32 = |literals|::bin_pos_literal(arena, terms, bin, 874 + (width as u128));
     let pad: u32 = count_literal(arena, terms, ops, 52 - width);
     let tail: u32 = |ico|::term_variable(arena, terms, 0);
@@ -1312,8 +1315,9 @@ machine narrow_leaves(
     low: u64
 )
     requires low <= 128
-    terminates by 128 - low {
-    transition low < 128 {
+    terminates by 128 - low
+{
+    match low < 128 {
         false -> {},
         true -> {
             // The fraction is outside the tail and induction hypothesis
@@ -1337,7 +1341,7 @@ machine narrow_leaves(
             cases[low] = leaf;
             narrow_leaves(arena, terms, bin, ops, result, zero, cases, low + 1)
         }
-    }
+    };
 }
 
 machine narrow_levels(
@@ -1352,14 +1356,15 @@ machine narrow_levels(
     place: u64
 )
     requires place <= 64
-    terminates by place {
-    transition place == 0 {
+    terminates by place
+{
+    match place == 0 {
         true -> {},
         false -> {
             narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, 0);
             narrow_levels(arena, terms, bits, result, record, motive, zero, cases, place / 2)
         }
-    }
+    };
 }
 
 machine narrow_level(
@@ -1376,8 +1381,9 @@ machine narrow_level(
 )
     requires place <= 64
     requires low <= place
-    terminates by place - low {
-    transition low < place {
+    terminates by place - low
+{
+    match low < place {
         false -> {},
         true -> {
             let node: u32 = match low + (128 - place) < 105 {
@@ -1393,5 +1399,5 @@ machine narrow_level(
             cases[low] = node;
             narrow_level(arena, terms, bits, result, record, motive, zero, cases, place, low + 1)
         }
-    }
+    };
 }

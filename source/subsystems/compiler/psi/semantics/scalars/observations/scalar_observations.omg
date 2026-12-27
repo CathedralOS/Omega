@@ -254,12 +254,13 @@ machine find_application(
 ) -> u64
     requires index <= entries.length && found <= entries.length
     ensures result <= entries.length
-    terminates by entries.length - index {
-    transition (index == entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match (index == entries.length) {
         true -> found,
         false -> {
             let hit: bool8 = entries[index].application_id == id;
-            transition (hit && found < entries.length) {
+            match (hit && found < entries.length) {
                 true -> entries.length,
                 false -> {
                     let next: u64 = match hit {
@@ -270,7 +271,8 @@ machine find_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_application_read_equation`: links a ReadScalarApplication
@@ -284,7 +286,7 @@ public machine scalar_application_read_equation(
     result_has_scalar: bool8,
     result_carrier: ScalarType
 ) -> ReadEquationResult {
-    transition (!is_read_op) {
+    let outcome: ReadEquationResult = match (!is_read_op) {
         true -> {
             ReadEquationResult {
                 ok: true,
@@ -297,7 +299,7 @@ public machine scalar_application_read_equation(
         },
         false -> {
             let index: u64 = find_application(entries, 0u64, application_id, entries.length);
-            transition (index >= entries.length) {
+            match (index >= entries.length) {
                 true -> {
                     ReadEquationResult {
                         ok: false,
@@ -310,7 +312,7 @@ public machine scalar_application_read_equation(
                 },
                 false -> {
                     let declared: ScalarType = entries[index].carrier;
-                    transition (!result_has_scalar || !scalar_type_eq(result_carrier, declared)) {
+                    match (!result_has_scalar || !scalar_type_eq(result_carrier, declared)) {
                         true -> {
                             ReadEquationResult {
                                 ok: false,
@@ -335,7 +337,8 @@ public machine scalar_application_read_equation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `layout_observation_bound`: returns `>= 1` only for LayoutAlignment
@@ -347,7 +350,7 @@ public machine layout_observation_bound(
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact {
     let index: u64 = find_application(entries, 0u64, application_id, entries.length);
-    transition (index >= entries.length) {
+    let outcome: AlignmentBoundFact = match (index >= entries.length) {
         true -> {
             AlignmentBoundFact {
                 has_fact: false,
@@ -358,7 +361,7 @@ public machine layout_observation_bound(
         },
         false -> {
             let entry: ScalarApplicationEntry = entries[index];
-            transition (entry.measurement != LAYOUT_ALIGNMENT || subject_carrier.kind != SCALAR_INTEGER || !scalar_type_eq(entry.carrier, subject_carrier)) {
+            match (entry.measurement != LAYOUT_ALIGNMENT || subject_carrier.kind != SCALAR_INTEGER || !scalar_type_eq(entry.carrier, subject_carrier)) {
                 true -> {
                     AlignmentBoundFact {
                         has_fact: false,
@@ -377,7 +380,8 @@ public machine layout_observation_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `storage_alignment_proposition`: requires u64 result, emits lower
@@ -388,7 +392,7 @@ public machine storage_alignment_proposition(
     has_cap: bool8,
     capacity: u64
 ) -> AlignmentBoundFact {
-    transition (!is_u64_count(subject_carrier)) {
+    let outcome: AlignmentBoundFact = match (!is_u64_count(subject_carrier)) {
         true -> {
             AlignmentBoundFact {
                 has_fact: false,
@@ -398,7 +402,7 @@ public machine storage_alignment_proposition(
             }
         },
         false -> {
-            transition (has_cap && capacity >= minimum) {
+            match (has_cap && capacity >= minimum) {
                 true -> {
                     AlignmentBoundFact {
                         has_fact: true,
@@ -417,7 +421,8 @@ public machine storage_alignment_proposition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_observation_bound`: alignment reads carry intrinsic `>= 1`
@@ -426,7 +431,7 @@ public machine structural_observation_bound(
     path: @[ReadProjection],
     subject_carrier: ScalarType
 ) -> AlignmentBoundFact {
-    transition (path.length == 0u64) {
+    let outcome: AlignmentBoundFact = match (path.length == 0u64) {
         true -> {
             AlignmentBoundFact {
                 has_fact: false,
@@ -437,7 +442,7 @@ public machine structural_observation_bound(
         },
         false -> {
             let last: ReadProjection = path[path.length - 1u64];
-            transition (last.kind != PROJ_ALIGNMENT) {
+            match (last.kind != PROJ_ALIGNMENT) {
                 true -> {
                     AlignmentBoundFact {
                         has_fact: false,
@@ -451,7 +456,8 @@ public machine structural_observation_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_producer(
@@ -462,12 +468,13 @@ machine find_producer(
 ) -> u64
     requires index <= producers.length && found <= producers.length
     ensures result <= producers.length
-    terminates by producers.length - index {
-    transition (index == producers.length) {
+    terminates by producers.length - index
+{
+    let outcome: u64 = match (index == producers.length) {
         true -> found,
         false -> {
             let hit: bool8 = producers[index].place_id == id;
-            transition (hit && found < producers.length) {
+            match (hit && found < producers.length) {
                 true -> producers.length,
                 false -> {
                     let next: u64 = match hit {
@@ -478,20 +485,22 @@ machine find_producer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sat_inc_u64(
     first_value: u64
 ) -> u64 {
-    transition (first_value < 18446744073709551615u64) {
+    let outcome: u64 = match (first_value < 18446744073709551615u64) {
         true -> {
             first_value + 1u64
         },
         false -> {
             first_value
         }
-    }
+    };
+    outcome
 }
 
 // The cap may narrow an exact guarantee. A cap alone never proves freshness.
@@ -515,7 +524,7 @@ machine fresh_bounds(
     base_alignment: u64
 ) -> StorageAlignment {
     let guarantee: u64 = |geometry|::region_alignment_at(location.byte_offset, base_alignment);
-    transition (guarantee == 0u64 || !location.stays_inline || location.cap == 0u64) {
+    let outcome: StorageAlignment = match (guarantee == 0u64 || !location.stays_inline || location.cap == 0u64) {
         true -> baseline(location.cap),
         false -> {
             let minimum: u64 = match guarantee < location.cap {
@@ -524,13 +533,14 @@ machine fresh_bounds(
             };
             StorageAlignment { fresh: true, minimum: minimum, maximum: location.cap }
         }
-    }
+    };
+    outcome
 }
 
 machine fixed_index(
     step: PathStep
 ) -> bool8 {
-    match step {
+    transition step {
         PathStep::FixedIndex -> true,
         PathStep::RuntimeIndex { has_constant } -> has_constant,
         PathStep::Field -> false,
@@ -541,7 +551,7 @@ machine fixed_index(
 machine referent(
     step: PathStep
 ) -> bool8 {
-    match step {
+    transition step {
         PathStep::Referent -> true,
         PathStep::FixedIndex -> false,
         PathStep::RuntimeIndex { .. } -> false,
@@ -556,14 +566,15 @@ machine prepend(
 )
     requires cursor <= path.length
     requires prefix.length <= cursor
-    terminates by prefix.length {
-    transition (prefix.length == 0u64) {
+    terminates by prefix.length
+{
+    match (prefix.length == 0u64) {
         true -> {},
         false -> {
             path[cursor - 1u64] = prefix[prefix.length - 1u64];
             prepend(@prefix[0u64..prefix.length - 1u64], path, cursor - 1u64)
         }
-    }
+    };
 }
 
 data Forward [copy] {
@@ -577,27 +588,28 @@ machine forwarding(
     path: @[PathStep],
     cursor: u64
 ) -> Forward {
-    match producer {
+    let outcome: Forward = match producer {
         Producer::FreshInline { base_alignment } -> Forward::Origin { base_alignment: base_alignment },
         Producer::Move { source } -> {
-            transition (source.start == source.end) {
+            match (source.start == source.end) {
                 true -> Forward::Continue { source: source, cursor: cursor },
                 false -> Forward::Stop
             }
         },
         Producer::WholeView { source } -> {
-            transition (cursor < path.length && fixed_index(path[cursor])) {
+            match (cursor < path.length && fixed_index(path[cursor])) {
                 true -> Forward::Continue { source: source, cursor: cursor },
                 false -> Forward::Stop
             }
         },
         Producer::LocalReference { source } -> {
-            transition (cursor < path.length && referent(path[cursor])) {
+            match (cursor < path.length && referent(path[cursor])) {
                 true -> Forward::Continue { source: source, cursor: cursor + 1u64 },
                 false -> Forward::Stop
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_alignment(
@@ -609,16 +621,17 @@ machine walk_alignment(
     place: u64,
     remaining: u64
 ) -> StorageAlignment
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = find_producer(producers, 0u64, place, producers.length);
-    transition (remaining == 0u64 || place == 0u64 || index >= producers.length || start > path.length) {
+    let outcome: StorageAlignment = match (remaining == 0u64 || place == 0u64 || index >= producers.length || start > path.length) {
         true -> baseline(location.cap),
         false -> {
             match forwarding(producers[index].operation, @path[..], start) {
                 Forward::Origin { base_alignment } -> fresh_bounds(location, base_alignment),
                 Forward::Stop -> baseline(location.cap),
                 Forward::Continue { source, cursor } -> {
-                    transition (!source.immutable || source.start > source.end || source.end > source_paths.length || cursor > path.length || source.end - source.start > cursor) {
+                    match (!source.immutable || source.start > source.end || source.end > source_paths.length || cursor > path.length || source.end - source.start > cursor) {
                         true -> baseline(location.cap),
                         false -> {
                             let count: u64 = source.end - source.start;
@@ -629,7 +642,8 @@ machine walk_alignment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The query occupies path[start..]. The prefix is caller-owned workspace
@@ -642,10 +656,11 @@ public machine storage_alignment_bounds(
     path: @mutable [PathStep],
     start: u64
 ) -> StorageAlignment {
-    transition (|geometry|::is_power_of_two(location.cap)) {
+    let outcome: StorageAlignment = match (|geometry|::is_power_of_two(location.cap)) {
         true -> walk_alignment(producers, source_paths, location, path, start, location.place, producers.length),
         false -> baseline(0u64)
-    }
+    };
+    outcome
 }
 
 machine find_unique_type_slice_loop(
@@ -657,10 +672,11 @@ machine find_unique_type_slice_loop(
 ) -> u64
     requires index <= types.length && found_idx <= types.length && hits <= index
     ensures result <= types.length
-    terminates by types.length - index {
-    transition (index == types.length) {
+    terminates by types.length - index
+{
+    let outcome: u64 = match (index == types.length) {
         true -> {
-            transition (hits == 1u64) {
+            match (hits == 1u64) {
                 true -> {
                     found_idx
                 },
@@ -670,9 +686,9 @@ machine find_unique_type_slice_loop(
             }
         },
         false -> {
-            transition (types[index].type_id == type_id) {
+            match (types[index].type_id == type_id) {
                 true -> {
-                    transition (hits >= 1u64) {
+                    match (hits >= 1u64) {
                         true -> {
                             types.length
                         },
@@ -686,7 +702,8 @@ machine find_unique_type_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_field_slice_loop(
@@ -700,10 +717,11 @@ machine find_unique_field_slice_loop(
 ) -> u64
     requires index <= fields.length && found_idx <= fields.length && hits <= index
     ensures result <= fields.length
-    terminates by fields.length - index {
-    transition (index == fields.length) {
+    terminates by fields.length - index
+{
+    let outcome: u64 = match (index == fields.length) {
         true -> {
-            transition (hits == 1u64) {
+            match (hits == 1u64) {
                 true -> {
                     found_idx
                 },
@@ -714,9 +732,9 @@ machine find_unique_field_slice_loop(
         },
         false -> {
             let row: FieldDecl = fields[index];
-            transition (row.owner_type_id == owner_type_id && row.case_id == case_id && row.field_id == field_id) {
+            match (row.owner_type_id == owner_type_id && row.case_id == case_id && row.field_id == field_id) {
                 true -> {
-                    transition (hits >= 1u64) {
+                    match (hits >= 1u64) {
                         true -> {
                             fields.length
                         },
@@ -730,7 +748,8 @@ machine find_unique_field_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_case_slice_loop(
@@ -740,14 +759,15 @@ machine has_case_slice_loop(
     case_id: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition (index == fields.length) {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match (index == fields.length) {
         true -> {
             false
         },
         false -> {
             let row: FieldDecl = fields[index];
-            transition (row.owner_type_id == owner_type_id && row.case_id == case_id) {
+            match (row.owner_type_id == owner_type_id && row.case_id == case_id) {
                 true -> {
                     true
                 },
@@ -756,7 +776,8 @@ machine has_case_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_walk(
@@ -786,15 +807,15 @@ machine step_alignment(
     st: WalkState,
     is_last: bool8
 ) -> WalkState {
-    transition (!is_last || st.has_case) {
+    let outcome: WalkState = match (!is_last || st.has_case) {
         true -> {
             fail_walk(st)
         },
         false -> {
-            transition (st.target_kind == TARGET_DECL) {
+            match (st.target_kind == TARGET_DECL) {
                 true -> {
                     let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (index >= types.length) {
+                    match (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
@@ -840,7 +861,8 @@ machine step_alignment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine readable_view_access(
@@ -861,7 +883,7 @@ machine step_extent_bytes(
     carrier: u8,
     access: u8
 ) -> WalkState {
-    transition (!readable_byte_carrier(carrier, access)) {
+    let outcome: WalkState = match (!readable_byte_carrier(carrier, access)) {
         true -> {
             fail_walk(st)
         },
@@ -884,7 +906,8 @@ machine step_extent_bytes(
                 last_crossing_access: st.last_crossing_access
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_extent(
@@ -892,26 +915,26 @@ machine step_extent(
     st: WalkState,
     is_last: bool8
 ) -> WalkState {
-    transition (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
+    let outcome: WalkState = match (!is_last || st.has_case || st.target_kind == TARGET_SCALAR) {
         true -> {
             fail_walk(st)
         },
         false -> {
-            transition (st.target_kind == TARGET_BYTES) {
+            match (st.target_kind == TARGET_BYTES) {
                 true -> {
                     step_extent_bytes(st, st.byte_carrier, st.byte_access)
                 },
                 false -> {
                     let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (index >= types.length) {
+                    match (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
                         false -> {
                             let decl: TypeDecl = types[index];
-                            transition (decl.shape == SHAPE_ELEMENT_VIEW) {
+                            match (decl.shape == SHAPE_ELEMENT_VIEW) {
                                 true -> {
-                                    transition (!readable_view_access(decl.access)) {
+                                    match (!readable_view_access(decl.access)) {
                                         true -> {
                                             fail_walk(st)
                                         },
@@ -937,7 +960,7 @@ machine step_extent(
                                     }
                                 },
                                 false -> {
-                                    transition (decl.shape == SHAPE_BYTE_SEQUENCE) {
+                                    match (decl.shape == SHAPE_BYTE_SEQUENCE) {
                                         true -> {
                                             step_extent_bytes(st, decl.byte_carrier, decl.access)
                                         },
@@ -952,26 +975,27 @@ machine step_extent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_referent(
     types: @[TypeDecl],
     st: WalkState
 ) -> WalkState {
-    transition (st.has_case || st.target_kind != TARGET_DECL) {
+    let outcome: WalkState = match (st.has_case || st.target_kind != TARGET_DECL) {
         true -> {
             fail_walk(st)
         },
         false -> {
             let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-            transition (index >= types.length) {
+            match (index >= types.length) {
                 true -> {
                     fail_walk(st)
                 },
                 false -> {
                     let decl: TypeDecl = types[index];
-                    transition (decl.shape != SHAPE_REFERENCE || !access_is_readable_borrow(decl.access)) {
+                    match (decl.shape != SHAPE_REFERENCE || !access_is_readable_borrow(decl.access)) {
                         true -> {
                             fail_walk(st)
                         },
@@ -999,7 +1023,8 @@ machine step_referent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_case(
@@ -1008,20 +1033,20 @@ machine step_case(
     st: WalkState,
     case_id: u64
 ) -> WalkState {
-    transition (st.has_case || st.target_kind != TARGET_DECL || case_id == 0u64) {
+    let outcome: WalkState = match (st.has_case || st.target_kind != TARGET_DECL || case_id == 0u64) {
         true -> {
             fail_walk(st)
         },
         false -> {
             let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-            transition (index >= types.length) {
+            match (index >= types.length) {
                 true -> {
                     fail_walk(st)
                 },
                 false -> {
                     let decl: TypeDecl = types[index];
                     let is_sum: bool8 = decl.shape == SHAPE_SUM || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-                    transition (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
+                    match (!is_sum || !has_case_slice_loop(fields, 0u64, st.decl_id, case_id)) {
                         true -> {
                             fail_walk(st)
                         },
@@ -1048,7 +1073,8 @@ machine step_case(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_field_row(
@@ -1059,15 +1085,15 @@ machine resolve_field_row(
     is_last: bool8
 ) -> WalkState {
     let fidx: u64 = find_unique_field_slice_loop(fields, 0u64, st.decl_id, case_id, field_id, fields.length, 0u64);
-    transition (fidx >= fields.length) {
+    let outcome: WalkState = match (fidx >= fields.length) {
         true -> {
             fail_walk(st)
         },
         false -> {
             let field: FieldDecl = fields[fidx];
-            transition (field.is_erased) {
+            match (field.is_erased) {
                 true -> {
-                    transition (!is_last || field.kind != FIELD_ERASED || field.scalar.bits == 0u64) {
+                    match (!is_last || field.kind != FIELD_ERASED || field.scalar.bits == 0u64) {
                         true -> {
                             fail_walk(st)
                         },
@@ -1093,7 +1119,7 @@ machine resolve_field_row(
                     }
                 },
                 false -> {
-                    transition (field.kind == FIELD_STRUCTURAL) {
+                    match (field.kind == FIELD_STRUCTURAL) {
                         true -> {
                             WalkState {
                                 ok: true,
@@ -1114,7 +1140,7 @@ machine resolve_field_row(
                             }
                         },
                         false -> {
-                            transition (field.kind == FIELD_BYTE_SEQUENCE || field.kind == FIELD_PREDICATE_BYTE_SEQUENCE) {
+                            match (field.kind == FIELD_BYTE_SEQUENCE || field.kind == FIELD_PREDICATE_BYTE_SEQUENCE) {
                                 true -> {
                                     WalkState {
                                         ok: true,
@@ -1135,7 +1161,7 @@ machine resolve_field_row(
                                     }
                                 },
                                 false -> {
-                                    transition (field.kind == FIELD_SCALAR) {
+                                    match (field.kind == FIELD_SCALAR) {
                                         true -> {
                                             WalkState {
                                                 ok: true,
@@ -1166,7 +1192,8 @@ machine resolve_field_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_field(
@@ -1176,25 +1203,25 @@ machine step_field(
     field_id: u64,
     is_last: bool8
 ) -> WalkState {
-    transition (st.target_kind != TARGET_DECL) {
+    let outcome: WalkState = match (st.target_kind != TARGET_DECL) {
         true -> {
             fail_walk(st)
         },
         false -> {
-            transition (st.has_case) {
+            match (st.has_case) {
                 true -> {
                     resolve_field_row(fields, st, st.active_case_id, field_id, is_last)
                 },
                 false -> {
                     let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-                    transition (index >= types.length) {
+                    match (index >= types.length) {
                         true -> {
                             fail_walk(st)
                         },
                         false -> {
                             let decl: TypeDecl = types[index];
                             let is_rec: bool8 = decl.shape == SHAPE_RECORD || decl.shape == SHAPE_MIXED || decl.shape == SHAPE_TARGET_SUM;
-                            transition (!is_rec) {
+                            match (!is_rec) {
                                 true -> {
                                     fail_walk(st)
                                 },
@@ -1207,7 +1234,8 @@ machine step_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_index_bytes(
@@ -1219,7 +1247,7 @@ machine step_index_bytes(
     fixed_index: u64
 ) -> WalkState {
     let is_bounded: bool8 = carrier == CARRIER_BOUNDED_VIEW || carrier == CARRIER_BOUNDED_OWNED;
-    transition (!readable_byte_carrier(carrier, access) || (is_bounded && is_fixed && fixed_index >= capacity)) {
+    let outcome: WalkState = match (!readable_byte_carrier(carrier, access) || (is_bounded && is_fixed && fixed_index >= capacity)) {
         true -> {
             fail_walk(st)
         },
@@ -1243,7 +1271,8 @@ machine step_index_bytes(
                 last_crossing_access: st.last_crossing_access
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_index(
@@ -1252,17 +1281,17 @@ machine step_index(
     proj: ReadProjection,
     is_fixed: bool8
 ) -> WalkState {
-    transition {
+    let outcome: WalkState = match {
         st.has_case || (!is_fixed && (proj.kind != PROJ_RUNTIME_INDEX || !proj.index_is_valid_integer || proj.index_is_address)) || st.target_kind == TARGET_SCALAR ->
             fail_walk(st),
         st.target_kind == TARGET_BYTES -> step_index_bytes(st, st.byte_carrier, st.byte_access, st.byte_capacity, is_fixed, proj.target_id),
         _ -> {
             let index: u64 = find_unique_type_slice_loop(types, 0u64, st.decl_id, types.length, 0u64);
-            transition index >= types.length {
+            match index >= types.length {
                 true -> fail_walk(st),
                 false -> {
                     let decl: TypeDecl = types[index];
-                    transition {
+                    match {
                         decl.shape == SHAPE_FIXED_ARRAY && decl.has_literal_length && is_fixed && proj.target_id >= decl.array_length -> fail_walk(st),
                         decl.shape == SHAPE_FIXED_ARRAY ->
                             WalkState {
@@ -1307,7 +1336,8 @@ machine step_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_read_path(
@@ -1318,8 +1348,9 @@ machine walk_read_path(
     st: WalkState
 ) -> WalkState
     requires position <= path.length
-    terminates by path.length - position {
-    transition (!st.ok || st.done_early || position == path.length) {
+    terminates by path.length - position
+{
+    let outcome: WalkState = match (!st.ok || st.done_early || position == path.length) {
         true -> {
             st
         },
@@ -1329,7 +1360,8 @@ machine walk_read_path(
             let next: WalkState = dispatch_projection(types, fields, st, proj, is_last);
             walk_read_path(types, fields, path, position + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 machine dispatch_projection(
@@ -1371,7 +1403,7 @@ machine scalar_endpoint(
     is_primitive: bool8,
     declaration_id: u64
 ) -> ReadEndpointResult {
-    transition (scalar.kind == SCALAR_BOOLEAN || scalar.kind == SCALAR_INTEGER || scalar.kind == SCALAR_FLOAT || scalar.kind == SCALAR_CALLABLE) {
+    let outcome: ReadEndpointResult = match (scalar.kind == SCALAR_BOOLEAN || scalar.kind == SCALAR_INTEGER || scalar.kind == SCALAR_FLOAT || scalar.kind == SCALAR_CALLABLE) {
         true -> {
             ReadEndpointResult {
                 found: true,
@@ -1388,7 +1420,8 @@ machine scalar_endpoint(
         false -> {
             no_endpoint()
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_read_endpoint` / `structural_read_scalar_type` /
@@ -1418,24 +1451,24 @@ public machine scalar_read_endpoint(
         last_crossing_access: ACCESS_OWNED
     };
     let final_st: WalkState = walk_read_path(types, fields, path, 0u64, init);
-    transition (!final_st.ok || final_st.has_case) {
+    let outcome: ReadEndpointResult = match (!final_st.ok || final_st.has_case) {
         true -> {
             no_endpoint()
         },
         false -> {
-            transition (final_st.target_kind == TARGET_SCALAR) {
+            match (final_st.target_kind == TARGET_SCALAR) {
                 true -> {
                     scalar_endpoint(final_st, final_st.scalar, false, 0u64)
                 },
                 false -> {
                     let index: u64 = find_unique_type_slice_loop(types, 0u64, final_st.decl_id, types.length, 0u64);
-                    transition (final_st.target_kind != TARGET_DECL || index >= types.length) {
+                    match (final_st.target_kind != TARGET_DECL || index >= types.length) {
                         true -> {
                             no_endpoint()
                         },
                         false -> {
                             let decl: TypeDecl = types[index];
-                            transition (decl.shape == SHAPE_PRIMITIVE_SCALAR) {
+                            match (decl.shape == SHAPE_PRIMITIVE_SCALAR) {
                                 true -> {
                                     scalar_endpoint(final_st, decl.scalar, true, decl.type_id)
                                 },
@@ -1448,5 +1481,6 @@ public machine scalar_read_endpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }

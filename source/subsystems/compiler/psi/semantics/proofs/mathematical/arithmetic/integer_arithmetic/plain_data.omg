@@ -26,7 +26,8 @@ public machine emit(
     recursive: @mutable [|rules|::RecursiveField]
 ) -> u32
     requires ends.length < (|ico|::U32_MAXIMUM as u64)
-    requires ctors.length == ends.length {
+    requires ctors.length == ends.length
+{
     let count: u64 = ends.length;
     let sort: u32 = |ico|::term_sort_type(arena, terms, |ico|::TYPE_ZERO);
     let base: u32 = |ico|::publish(
@@ -45,7 +46,7 @@ public machine emit(
     );
     let family: u32 = |ico|::term_constant_zero(arena, terms, base);
     let nrec: u64 = constructors(arena, terms, decls, base, family, ends, fields, ctors, domains, recursive, 0, 0, 0);
-    transition {
+    let outcome: u32 = match {
         arena.status != |ico|::ARITH_STATUS_OK -> |ico|::U32_MAXIMUM,
         nrec > recursive.length -> invalid(arena),
         _ -> {
@@ -54,7 +55,7 @@ public machine emit(
             let layout: |rec|::Layout = |rec|::Layout { base: base, members: 1, motive_sort: motive, .. };
             mutable state: |builder|::State = |builder|::State { term_count: arena.term_count, .. };
             let ty: u32 = |rec|::derive(@mutable state, terms, memo, work, arena.shift_steps, layout, @members[..], @ctors[..], @recursive[..], @domains[..], 0);
-            transition state.status == |tw|::KERNEL_OK {
+            match state.status == |tw|::KERNEL_OK {
                 false -> {
                     arena.status = |ico|::arithmetic_status(state.status);
                     |ico|::U32_MAXIMUM
@@ -78,7 +79,8 @@ public machine emit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalid(
@@ -104,8 +106,9 @@ machine constructors(
     next: u64
 ) -> u64
     requires index <= ends.length
-    terminates by ends.length - index {
-    transition {
+    terminates by ends.length - index
+{
+    let outcome: u64 = match {
         arena.status != |ico|::ARITH_STATUS_OK -> next,
         index == ends.length && start == fields.length -> next,
         index >= ends.length || index >= ctors.length || index >= (|ico|::U32_MAXIMUM as u64) -> {
@@ -114,7 +117,7 @@ machine constructors(
         },
         _ -> {
             let end: u64 = ends[index];
-            transition start <= end && end <= fields.length && end <= domains.length && end <= (|ico|::U32_MAXIMUM as u64) {
+            match start <= end && end <= fields.length && end <= domains.length && end <= (|ico|::U32_MAXIMUM as u64) {
                 false -> {
                     _ = invalid(arena);
                     next
@@ -145,7 +148,8 @@ machine constructors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine describe(
@@ -164,8 +168,9 @@ machine describe(
     requires end <= fields.length
     requires end <= domains.length
     requires end <= (|ico|::U32_MAXIMUM as u64)
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: u64 = match {
         index == end -> next,
         _ ->
             match fields[index] {
@@ -174,7 +179,7 @@ machine describe(
                     describe(arena, fields, family, domains, recursive, start, index + 1, end, next)
                 },
                 Field::Recursive -> {
-                    transition next < recursive.length {
+                    match next < recursive.length {
                         false -> {
                             _ = invalid(arena);
                             next
@@ -187,7 +192,8 @@ machine describe(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine bind(
@@ -196,13 +202,15 @@ machine bind(
     domains: @[u32],
     body: u32
 ) -> u32
-    terminates by domains.length {
-    transition domains.length == 0 {
+    terminates by domains.length
+{
+    let outcome: u32 = match domains.length == 0 {
         true -> body,
         false -> {
             let index: u64 = domains.length - 1;
             let ty: u32 = |ico|::term_pi(arena, terms, domains[index], body);
             bind(arena, terms, @domains[..index], ty)
         }
-    }
+    };
+    outcome
 }

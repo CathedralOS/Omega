@@ -157,7 +157,7 @@ public machine test_mut_slice()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "machine update(bytes: @mutable [u8]) { match bytes.length >= 2u64 { true -> { bytes[1u64] = 34u8; }, false -> {} } } machine main() -> u8 { mutable bytes: [u8; 4] = [1u8, 3u8, 7u8, 4u8]; update(@mutable bytes[1u64..3u64]); bytes[0u64] +% bytes[1u64] +% bytes[2u64] +% bytes[3u64] }"
+        "machine update(bytes: @mutable [u8]) { match bytes.length >= 2u64 { true -> { bytes[1u64] = 34u8; }, false -> {} }; } machine main() -> u8 { mutable bytes: [u8; 4] = [1u8, 3u8, 7u8, 4u8]; update(@mutable bytes[1u64..3u64]); bytes[0u64] +% bytes[1u64] +% bytes[2u64] +% bytes[3u64] }"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -171,7 +171,7 @@ public machine test_tag_record()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Row [copy] { key: u64; count: u64; } data Item [copy] { case Missing; case Found(row: Row); } machine find(key: u64) -> Item { Item::Found { row: Row { key: key, count: 30u64 } } } machine main() -> u64 { match find(12u64) { Item::Missing -> 0u64, Item::Found { row } -> row.count +% row.key } }"
+        "data Row [copy] { key: u64; count: u64; } data Item [copy] { case Missing; case Found(row: Row); } machine find(key: u64) -> Item { Item::Found { row: Row { key: key, count: 30u64 } } } machine main() -> u64 { let value: u64 = match find(12u64) { Item::Missing -> 0u64, Item::Found { row } -> row.count +% row.key }; value }"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -215,7 +215,7 @@ public machine test_tail_call_read()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) }"
+        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { let value: u64 = match rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 }; value } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) }"
     );
     expect_exit(move buffers, 33u32);
 }
@@ -229,7 +229,7 @@ public machine test_tail_call_read_then_add()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) +% 9u64 }"
+        "data Row [copy] { kind: u8; offset: u8; count: u8; } machine inspect(rows: @[Row]) -> u64 { let value: u64 = match rows.length == 2u64 { true -> { let row: Row = rows[1u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 }; value } machine main() -> u64 { mutable row: Row = Row { kind: 11u8, offset: 15u8, count: 7u8 }; let rows: [Row; 2] = [Row {..}, row]; inspect(@rows[..]) +% 9u64 }"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -243,7 +243,7 @@ public machine test_tail_call_write()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Row [copy] { kind:u8; offset:u8; count:u8; } machine read(rows:@[Row], result_cell:@mutable [u8;1]) { match rows.length == 2 { true -> { let row:Row=rows[1]; result_cell[0]=row.kind +% row.offset +% row.count; },false -> {} } } machine send(result_cell:@mutable [u8;1]) { let row:Row=Row{kind:10,offset:20,count:12}; let rows:[Row;2]=[row,row]; read(@rows[..],result_cell); } machine main()->u8 { mutable result_cell:[u8;1]=[0]; send(@mutable result_cell); result_cell[0] }"
+        "data Row [copy] { kind:u8; offset:u8; count:u8; } machine read(rows:@[Row], result_cell:@mutable [u8;1]) { match rows.length == 2 { true -> { let row:Row=rows[1]; result_cell[0]=row.kind +% row.offset +% row.count; },false -> {} }; } machine send(result_cell:@mutable [u8;1]) { let row:Row=Row{kind:10,offset:20,count:12}; let rows:[Row;2]=[row,row]; read(@rows[..],result_cell); } machine main()->u8 { mutable result_cell:[u8;1]=[0]; send(@mutable result_cell); result_cell[0] }"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -257,7 +257,7 @@ public machine test_tail_call_read_first()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Row [copy] { kind: u32; offset: u32; count: u32; } machine inspect(rows: @[Row]) -> u64 { transition rows.length == 2u64 { true -> { let row: Row = rows[0u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 } } machine main() -> u64 { mutable row: Row = Row { kind: 11u32, offset: 15u32, count: 7u32 }; let rows: [Row; 2] = [row, Row {..}]; inspect(@rows[..]) }"
+        "data Row [copy] { kind: u32; offset: u32; count: u32; } machine inspect(rows: @[Row]) -> u64 { let value: u64 = match rows.length == 2u64 { true -> { let row: Row = rows[0u64]; (row.kind as u64) +% (row.offset as u64) +% (row.count as u64) }, false -> 0u64 }; value } machine main() -> u64 { mutable row: Row = Row { kind: 11u32, offset: 15u32, count: 7u32 }; let rows: [Row; 2] = [row, Row {..}]; inspect(@rows[..]) }"
     );
     expect_exit(move buffers, 33u32);
 }
@@ -273,7 +273,7 @@ public machine test_stack_argument_rotation()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "machine spin(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,eight:u64) -> u64 terminates by depth {transition depth>0{true -> spin(depth - 1,eight,one,two,three,four,five,six,seven),false -> one +% (two *% 2) +% (three *% 3) +% (four *% 4) +% (five *% 5) +% (six *% 6) +% (seven *% 7) +% (eight *% 8)}} machine main() -> u8 {transition spin(7001,1,2,3,4,5,6,7,8)==176{true -> 42,false -> 7}}"
+        "machine spin(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,eight:u64) -> u64 terminates by depth {transition depth>0{true -> spin(depth - 1,eight,one,two,three,four,five,six,seven),false -> one +% (two *% 2) +% (three *% 3) +% (four *% 4) +% (five *% 5) +% (six *% 6) +% (seven *% 7) +% (eight *% 8)}} machine main() -> u8 {let rotated:u64=spin(7001,1,2,3,4,5,6,7,8);transition rotated==176{true -> 42,false -> 7}}"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -288,7 +288,7 @@ public machine test_mixed_width_stack_arguments()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "machine count(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,byte:u8,word:u32) -> u64 terminates by depth {transition depth>0{true -> count(depth - 1,two,three,four,five,six,seven,one,byte,word),false -> one +% (byte as u64) +% (word as u64)}} machine main() -> u8 {transition count(17,1,2,3,4,5,6,7,251,65537)==65792{true -> 42,false -> 7}}"
+        "machine count(depth:u64,one:u64,two:u64,three:u64,four:u64,five:u64,six:u64,seven:u64,byte:u8,word:u32) -> u64 terminates by depth {transition depth>0{true -> count(depth - 1,two,three,four,five,six,seven,one,byte,word),false -> one +% (byte as u64) +% (word as u64)}} machine main() -> u8 {let rotated:u64=count(17,1,2,3,4,5,6,7,251,65537);transition rotated==65792{true -> 42,false -> 7}}"
     );
     expect_exit(move buffers, 42u32);
 }
@@ -332,7 +332,7 @@ public machine test_mutable_bool8_field_slice()
     mutable buffers: |fixture|::AlphaEntryTestBufs = |fixture|::allocate_alpha_entry_bufs();
     |fixture|::assert_alpha_tape_compiles(
         @mutable buffers,
-        "data Cache { valid:[bool8;3]; } machine update(flags:@mutable [bool8]) { match flags.length==3 { true->{ flags[0]=true; flags[1]=false; },false->{} } } machine main()->u8 { mutable cache:Cache=Cache{valid:[false,true,true]}; update(@mutable cache.valid[..]); transition cache.valid[0] && !cache.valid[1] && cache.valid[2] {true->42,false->7} }"
+        "data Cache { valid:[bool8;3]; } machine update(flags:@mutable [bool8]) { match flags.length==3 { true->{ flags[0]=true; flags[1]=false; },false->{} }; } machine main()->u8 { mutable cache:Cache=Cache{valid:[false,true,true]}; update(@mutable cache.valid[..]); transition cache.valid[0] && !cache.valid[1] && cache.valid[2] {true->42,false->7} }"
     );
     expect_exit(move buffers, 42u32);
 }

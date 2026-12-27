@@ -103,15 +103,17 @@ machine slot_present_loop(
     index: u64
 ) -> bool8
     requires byte_length <= slots.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match slots[index].slot_id == slot_id {
                 true -> true,
                 false -> slot_present_loop(slots, byte_length, slot_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine parse_forwarded_pairs_loop(
@@ -121,8 +123,9 @@ machine parse_forwarded_pairs_loop(
     count: u64
 ) -> ForwardedParseResult
     requires pairs.length <= 1073741824u64 && index <= pairs.length && count <= out_slots.length && count <= index
-    terminates by pairs.length - index {
-    transition index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: ForwardedParseResult = match index < pairs.length {
         false -> ForwardedParseResult {
                 ok: true,
                 slot_count: count,
@@ -141,7 +144,7 @@ machine parse_forwarded_pairs_loop(
                     match !valid_pair {
                         true -> ForwardedParseResult { ok: false, slot_count: 0u64, instruction_count: 0u64 },
                         false -> {
-                            transition count < out_slots.length {
+                            match count < out_slots.length {
                                 false -> ForwardedParseResult { ok: false, slot_count: 0u64, instruction_count: 0u64 },
                                 true -> {
                                     out_slots[count] = ForwardedBaseSlot {
@@ -155,14 +158,16 @@ machine parse_forwarded_pairs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_forwarded_bases_into(
     pairs: @[ForwardedHeaderPair],
     out_slots: @mutable [ForwardedBaseSlot]
 ) -> ForwardedParseResult
-    requires pairs.length <= 1073741824u64 {
+    requires pairs.length <= 1073741824u64
+{
     parse_forwarded_pairs_loop(pairs, 0u64, out_slots, 0u64)
 }
 
@@ -174,15 +179,17 @@ machine forwarded_slot_matches_loop(
     index: u64
 ) -> bool8
     requires byte_length <= slots.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match slots[index].slot_id == slot_id {
                 true -> slots[index].result_vreg == source_vreg,
                 false -> forwarded_slot_matches_loop(slots, byte_length, slot_id, source_vreg, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine forwarded_bases_preserves(
@@ -193,19 +200,20 @@ public machine forwarded_bases_preserves(
     destination_slot: u32,
     source_vreg: u32
 ) -> bool8 {
-    match transport_kind == STRUCT_TRANSPORT_UNUSED {
+    let outcome: bool8 = match transport_kind == STRUCT_TRANSPORT_UNUSED {
         true -> true,
         false ->
             match transport_kind == STRUCT_TRANSPORT_REG_ADDR_ZERO && source_indices_empty {
                 true -> {
-                    transition slot_count <= slots.length {
+                    match slot_count <= slots.length {
                         true -> forwarded_slot_matches_loop(slots, slot_count, destination_slot, source_vreg, 0u64),
                         false -> forwarded_slot_matches_loop(slots, slots.length, destination_slot, source_vreg, 0u64)
                     }
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public data ForwardedSlotLookup [copy] {
@@ -235,8 +243,9 @@ public machine forwarded_slot_for_register(
         matched_slot: u32
     ) -> ForwardedSlotLookup
         requires limit <= items.length && index <= limit
-        terminates by limit - index {
-        transition index >= limit {
+        terminates by limit - index
+    {
+        let outcome: ForwardedSlotLookup = match index >= limit {
             true -> ForwardedSlotLookup { found: matched, slot_id: matched_slot },
             false ->
                 match items[index].result_vreg == target {
@@ -247,7 +256,8 @@ public machine forwarded_slot_for_register(
                             false -> scan(items, limit, target, index + 1u64, true, items[index].slot_id)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,19 +273,20 @@ public machine forwarded_bases_preserves_invariant(
     destination_slot: u32,
     source_vreg: u32
 ) -> bool8 {
-    match transport_kind == STRUCT_TRANSPORT_UNUSED {
+    let outcome: bool8 = match transport_kind == STRUCT_TRANSPORT_UNUSED {
         true -> source_indices_empty && arg_place == param_place && arg_path_empty,
         false ->
             match transport_kind == STRUCT_TRANSPORT_REG_ADDR_ZERO && source_indices_empty {
                 true -> {
-                    transition slot_count <= slots.length {
+                    match slot_count <= slots.length {
                         true -> forwarded_slot_matches_loop(slots, slot_count, destination_slot, source_vreg, 0u64),
                         false -> forwarded_slot_matches_loop(slots, slots.length, destination_slot, source_vreg, 0u64)
                     }
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine has_candidate_binding_loop(
@@ -284,8 +295,9 @@ machine has_candidate_binding_loop(
     index: u64
 ) -> bool8
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    transition index < bindings.length {
+    terminates by bindings.length - index
+{
+    let outcome: bool8 = match index < bindings.length {
         false -> false,
         true -> {
             let flag: bool8 = bindings[index].is_register_transport && bindings[index].parameter != index_vreg && bindings[index].parameter != bindings[index].argument;
@@ -294,7 +306,8 @@ machine has_candidate_binding_loop(
                 false -> has_candidate_binding_loop(bindings, index_vreg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_originals_identity_loop(
@@ -303,14 +316,15 @@ machine init_originals_identity_loop(
     index: u64
 )
     requires vreg_count <= originals.length && vreg_count <= 4294967295u64 && index <= vreg_count
-    terminates by vreg_count - index {
-    transition index < vreg_count {
+    terminates by vreg_count - index
+{
+    match index < vreg_count {
         false -> {},
         true -> {
             originals[index] = index as u32;
             init_originals_identity_loop(originals, vreg_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine lookup_original(
@@ -318,7 +332,8 @@ machine lookup_original(
     vreg_count: u64,
     vreg: u32
 ) -> u32
-    requires vreg_count <= originals.length {
+    requires vreg_count <= originals.length
+{
     let index: u64 = vreg as u64;
     transition index < vreg_count {
         true -> originals[index],
@@ -332,15 +347,16 @@ machine record_copy_original(
     src_vreg: u32,
     dst_vreg: u32
 )
-    requires vreg_count <= originals.length {
+    requires vreg_count <= originals.length
+{
     let dst_idx: u64 = dst_vreg as u64;
-    transition dst_idx < vreg_count {
+    match dst_idx < vreg_count {
         false -> {},
         true -> {
             let orig: u32 = lookup_original(@originals[..], vreg_count, src_vreg);
             originals[dst_idx] = orig;
         }
-    }
+    };
 }
 
 machine collect_copy_originals_loop(
@@ -350,8 +366,9 @@ machine collect_copy_originals_loop(
     index: u64
 )
     requires vreg_count <= originals.length && index <= body.length
-    terminates by body.length - index {
-    transition index < body.length {
+    terminates by body.length - index
+{
+    match index < body.length {
         false -> {},
         true -> {
             match body[index].kind == RED_INST_COPY_I64 && body[index].has_def {
@@ -360,7 +377,7 @@ machine collect_copy_originals_loop(
             };
             collect_copy_originals_loop(body, vreg_count, originals, index + 1u64)
         }
-    }
+    };
 }
 
 data SingleCarriedResult {
@@ -380,8 +397,9 @@ machine find_single_carried_loop(
     outcome: u32
 ) -> SingleCarriedResult
     requires vreg_count <= originals.length && index <= bindings.length
-    terminates by bindings.length - index {
-    transition index < bindings.length {
+    terminates by bindings.length - index
+{
+    let selected_outcome: SingleCarriedResult = match index < bindings.length {
         false -> SingleCarriedResult { ok: found, accumulator: accumulated, result_vreg: outcome },
         true -> {
             let param: u32 = bindings[index].parameter;
@@ -396,7 +414,8 @@ machine find_single_carried_loop(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine recurrence_fail(
@@ -430,8 +449,9 @@ machine scan_recurrence_rev_loop(
     term_vreg: u32
 ) -> RecurrenceResult
     requires remaining <= body.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: RecurrenceResult = match remaining == 0u64 {
         true ->
             match found {
                 true ->
@@ -453,7 +473,7 @@ machine scan_recurrence_rev_loop(
                     let defines_result: bool8 = !found && body[index].has_def && body[index].def_vreg == result_vreg;
                     match defines_result {
                         true -> {
-                            transition {
+                            match {
                                 body[index].kind == RED_INST_COPY_I64 && inst_uses_vreg(@body[index], accumulator) -> recurrence_fail(),
                                 body[index].kind == RED_INST_COPY_I64 ->
                                     scan_recurrence_rev_loop(
@@ -531,7 +551,8 @@ machine scan_recurrence_rev_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recognize_reduction_recurrence_with_scratch(
@@ -546,8 +567,9 @@ public machine recognize_reduction_recurrence_with_scratch(
     vreg_count: u64,
     originals_scratch: @mutable [u32]
 ) -> RecurrenceResult
-    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64 {
-    match !has_candidate_binding_loop(bindings, index_vreg, 0u64) || has_boundary_settlement {
+    requires vreg_count <= originals_scratch.length && vreg_count <= 4294967295u64
+{
+    let outcome: RecurrenceResult = match !has_candidate_binding_loop(bindings, index_vreg, 0u64) || has_boundary_settlement {
         true -> recurrence_fail(),
         false -> {
             init_originals_identity_loop(originals_scratch, vreg_count, 0u64);
@@ -569,7 +591,8 @@ public machine recognize_reduction_recurrence_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine leaves_valid_loop(
@@ -579,8 +602,9 @@ machine leaves_valid_loop(
     seen_load: bool8
 ) -> bool8
     requires leaf_len <= dag.length && index <= leaf_len
-    terminates by leaf_len - index {
-    transition index < leaf_len {
+    terminates by leaf_len - index
+{
+    let outcome: bool8 = match index < leaf_len {
         false -> seen_load,
         true ->
             match dag[index].kind == RED_NODE_LOAD {
@@ -591,7 +615,8 @@ machine leaves_valid_loop(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine leaves_use_base_loop(
@@ -601,15 +626,17 @@ machine leaves_use_base_loop(
     index: u64
 ) -> bool8
     requires leaf_len <= dag.length && index <= leaf_len
-    terminates by leaf_len - index {
-    transition index < leaf_len {
+    terminates by leaf_len - index
+{
+    let outcome: bool8 = match index < leaf_len {
         false -> false,
         true ->
             match dag[index].kind == RED_NODE_LOAD && dag[index].base_root_vreg == defined_vreg {
                 true -> true,
                 false -> leaves_use_base_loop(dag, leaf_len, defined_vreg, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine header_conflicts_loop(
@@ -621,8 +648,9 @@ machine header_conflicts_loop(
     index: u64
 ) -> bool8
     requires leaf_len <= dag.length && index <= header_defs.length
-    terminates by header_defs.length - index {
-    transition index < header_defs.length {
+    terminates by header_defs.length - index
+{
+    let outcome: bool8 = match index < header_defs.length {
         false -> false,
         true -> {
             let depth: u32 = header_defs[index].def_vreg;
@@ -632,7 +660,8 @@ machine header_conflicts_loop(
                 false -> header_conflicts_loop(header_defs, dag, leaf_len, accumulator, reloads, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_fail(
@@ -656,9 +685,10 @@ public machine finish_reduction_into(
     reloads: u64,
     accumulator: u32
 ) -> ReductionFinishResult
-    requires dag_len <= dag.length && root < dag_len {
+    requires dag_len <= dag.length && root < dag_len
+{
     let base_caps_ok: bool8 = (caps & CAP_RED_MATERIALIZE_ZERO) != 0u32 && (caps & CAP_RED_ADD_U32X4) != 0u32 && (caps & CAP_RED_REDUCE_INT) != 0u32;
-    match !base_caps_ok {
+    let outcome: ReductionFinishResult = match !base_caps_ok {
         true -> finish_fail(dag_len),
         false ->
             match dag[root].kind == RED_NODE_LOAD && dag_len == 1u64 {
@@ -705,5 +735,6 @@ public machine finish_reduction_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

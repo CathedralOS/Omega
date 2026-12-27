@@ -17,8 +17,11 @@ terminates by a
 {
     transition a {
         Peano::Zero -> (b),
-        Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
+        Peano::Succ { pred } -> plus_advance(a, b, pred)
     }
+
+    machine plus_advance(a: Peano, b: Peano, pred: Peano) -> Peano
+terminates by a { Peano::Succ { pred: plus(pred, b) } }
 }
 
 machine plus_assoc(a: Peano, b: Peano, c: Peano) -> Peano
@@ -28,8 +31,13 @@ ensures
 {
     transition a {
         Peano::Zero -> Peano::Zero,
-        Peano::Succ { pred } -> Peano::Succ { pred: plus_assoc(pred, b, c) }
+        Peano::Succ { pred } -> plus_assoc_advance(a, b, c, pred)
     }
+
+    machine plus_assoc_advance(a: Peano, b: Peano, c: Peano, pred: Peano) -> Peano
+terminates by a
+ensures
+    |proof|::Identity::<Peano>((plus(plus(a, b), c)), (plus(a, plus(b, c)))) { Peano::Succ { pred: plus_assoc(pred, b, c) } }
 }
 
 // A shuffle only rearrangement could bridge -- with no conformance
@@ -42,8 +50,13 @@ ensures
 {
     transition a {
         Peano::Zero -> Peano::Zero,
-        Peano::Succ { pred } -> Peano::Succ { pred: needs_rearrange(pred, b, c) }
+        Peano::Succ { pred } -> needs_rearrange_advance(a, b, c, pred)
     }
+
+    machine needs_rearrange_advance(a: Peano, b: Peano, c: Peano, pred: Peano) -> Peano
+terminates by a
+ensures
+    |proof|::Identity::<Peano>((plus(b, plus(a, c))), (plus(a, plus(b, c)))) { Peano::Succ { pred: needs_rearrange(pred, b, c) } }
 }
 
 data Main { }

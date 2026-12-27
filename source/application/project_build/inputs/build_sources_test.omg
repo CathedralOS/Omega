@@ -27,7 +27,8 @@ public trait CapturedSourceTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -45,7 +46,8 @@ public trait SourceBatchTests {
 public machine test_hosted_source_batch_growth_and_refusals()
     satisfies SourceBatchTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     discovery_parses_large_batches_and_reports_the_bad_page();
     tight_product_pool_grows_for_installed_imports();
     import_and_selection_buffers_cross_inline_limits();
@@ -53,7 +55,8 @@ public machine test_hosted_source_batch_growth_and_refusals()
 
 machine discovery_parses_large_batches_and_reports_the_bad_page()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let owned: |slabs|::Scratch = match |slabs|::create_scratch() {
         |slabs|::ScratchOutcome::Failed -> {
             crash Trap;
@@ -61,7 +64,7 @@ machine discovery_parses_large_batches_and_reports_the_bad_page()
         |slabs|::ScratchOutcome::Ok { scratch } -> move scratch
     };
     mutable scratch: |slabs|::Scratch = move owned;
-    transition |packed|::block_create() {
+    match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             |slabs|::release_scratch(move scratch);
             crash Trap;
@@ -114,7 +117,7 @@ machine discovery_parses_large_batches_and_reports_the_bad_page()
             |packed|::block_release(move additional);
             |slabs|::release_scratch(move scratch);
         }
-    }
+    };
 
     machine fill(
         files: @mutable [|custody|::SourceFile],
@@ -122,8 +125,9 @@ machine discovery_parses_large_batches_and_reports_the_bad_page()
         index: u64
     )
         requires index <= files.length
-        terminates by files.length - index {
-        transition index < files.length {
+        terminates by files.length - index
+    {
+        match index < files.length {
             true -> {
                 files[index].source_id.index = index;
                 files[index].source.len = width;
@@ -131,13 +135,14 @@ machine discovery_parses_large_batches_and_reports_the_bad_page()
                 fill(files, width, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
 machine tight_product_pool_grows_for_installed_imports()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use {omega}/language/core/types/drop.omg as first;";
     let path: @[u8] = "main.omg";
     let owned: |slabs|::Scratch = match |slabs|::create_scratch() {
@@ -155,7 +160,7 @@ machine tight_product_pool_grows_for_installed_imports()
         |packed|::BlockCreateOutcome::Ok { block } -> move block
     };
     mutable additional: |packed|::Block = move allocated;
-    transition |db|::allocate_zeroed::<u8>(source.length +| path.length) {
+    match |db|::allocate_zeroed::<u8>(source.length +| path.length) {
         |db|::CreateOutcome::Failed -> {
             |packed|::block_release(move additional);
             |slabs|::release_scratch(move scratch);
@@ -210,13 +215,14 @@ machine tight_product_pool_grows_for_installed_imports()
             |packed|::block_release(move additional);
             |slabs|::release_scratch(move scratch);
         }
-    }
+    };
 }
 
 machine import_and_selection_buffers_cross_inline_limits()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |slabs|::allocate_source_rows() {
+    crashes? Trap
+{
+    match |slabs|::allocate_source_rows() {
         |slabs|::SourceRowsAllocation::Failed -> {
             crash Trap;
         },
@@ -225,14 +231,15 @@ machine import_and_selection_buffers_cross_inline_limits()
             grow_import_and_selection_rows(@mutable rows);
             |slabs|::release_source_rows(move rows);
         }
-    }
+    };
 }
 
 machine grow_import_and_selection_rows(
     rows: @mutable |slabs|::SourceRows
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|custody|::SourceFile; 2];
     entries[1].path = |custody|::TextSpan { start: 0, len: 9 };
     check(|sources|::reserve_entries(@entries[..], "first.omg", 0, rows, 0));
@@ -253,7 +260,8 @@ machine grow_import_and_selection_rows(
 
 public machine test_selected_build_inputs_stop_at_component_boundaries()
     satisfies CapturedSourceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable inputs: |capture|::Inventory;
     |capture|::add(@mutable inputs, "src", false);
     |capture|::add(@mutable inputs, "build.omg", false);
@@ -272,7 +280,8 @@ public machine test_selected_build_inputs_stop_at_component_boundaries()
 
 public machine test_hosted_build_and_product_keep_distinct_import_policies()
     satisfies CapturedSourceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(|hosted|::stage_origin(|hosted|::Stage::Build) in |sources|::Origin::Build);
     check(|hosted|::stage_origin(|hosted|::Stage::Product) in |sources|::Origin::Product);
 }
@@ -281,7 +290,8 @@ public machine test_hosted_build_and_product_keep_distinct_import_policies()
 public machine test_request_root_uses_only_its_own_members()
     satisfies CapturedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "a.omgAa.omgB";
     let root: [|member|::Entry; 1] = [|member|::Entry { start: 0, end: 5, body: 5, limit: 6,.. }];
     let other: [|member|::Entry; 1] = [|member|::Entry { start: 6, end: 11, body: 11, limit: 12,.. }];
@@ -357,8 +367,9 @@ public machine test_request_root_uses_only_its_own_members()
 public machine test_resolution_storage_follows_the_selected_file_count()
     satisfies CapturedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |slabs|::empty_bindings() {
+    crashes? Trap
+{
+    match |slabs|::empty_bindings() {
         |pages|::ZeroedAllocation::Failed -> {
             crash Trap;
         },
@@ -385,14 +396,15 @@ public machine test_resolution_storage_follows_the_selected_file_count()
             check(retained.length > 2432u64 && retained[2432u64].source_id == 2433u64);
             |pages|::release_plain::<|resolver|::ResolvedPage>(move bindings);
         }
-    }
+    };
 }
 
 public machine test_capture_grows_without_losing_prior_source_bytes()
     satisfies CapturedSourceTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |db|::allocate_zeroed::<u8>(0u64) {
+    crashes? Trap
+{
+    match |db|::allocate_zeroed::<u8>(0u64) {
         |db|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -407,5 +419,5 @@ public machine test_capture_grows_without_losing_prior_source_bytes()
             check(captured.used == 65548u64 && captured.files[1].source.start == 11u64);
             |db|::release::<u8>(move pool);
         }
-    }
+    };
 }

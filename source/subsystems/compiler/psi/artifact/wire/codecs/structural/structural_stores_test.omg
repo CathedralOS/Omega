@@ -13,8 +13,9 @@ public trait StructuralStoreTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -24,7 +25,8 @@ machine assert_true(
 
 public machine test_structural_store_optional_field_and_value()
     satisfies StructuralStoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 64];
     mutable store: |stores|::StructuralStore;
     store.disposition = |so|::DISPOSITION_VACANT;
@@ -59,7 +61,8 @@ public machine test_structural_store_optional_field_and_value()
 
 public machine test_structural_store_runtime_index_and_truncations()
     satisfies StructuralStoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // First generics_heavy Rust store, between two unrelated bytes.
     mutable bytes: [u8; 58];
     bytes[1] = 118;
@@ -114,11 +117,13 @@ public machine test_structural_store_runtime_index_and_truncations()
         length: u64
     ) -> bool8
         requires length <= input.length
-        terminates by length {
-        transition {
+        terminates by length
+    {
+        let outcome: bool8 = match {
             length == 0 -> true,
             !reject(@input[..length], |codec|::CODEC_ERR_UNEXPECTED_END) -> false,
             _ -> reject_prefixes(input, length - 1)
-        }
+        };
+        outcome
     }
 }

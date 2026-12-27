@@ -14,7 +14,7 @@ public machine snapshot(
     typed: @|types|::TypedSyntaxSideTable
 ) -> |types|::IndexValue {
     let id: u64 = handle.arena_index as u64;
-    transition id > 0 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
+    let outcome: |types|::IndexValue = match id > 0 && id <= expressions.count && id <= expressions.nodes.length && id <= resolved.expr_syms.length {
         false -> |types|::IndexValue::Unknown,
         true ->
             match |exprs|::expr_nodes_get(expressions, id - 1) {
@@ -52,7 +52,8 @@ public machine snapshot(
                 },
                 _ -> |types|::IndexValue::Unknown
             }
-    }
+    };
+    outcome
 
     machine binding_value(
         typed: @|types|::TypedSyntaxSideTable,
@@ -75,7 +76,7 @@ machine receiver_binding(
     receiver: |rel|::PageHandle
 ) -> u64 {
     let row: u64 = receiver.arena_index as u64;
-    transition {
+    let outcome: u64 = match {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length || row > resolved.expr_syms.length -> 0,
         |exprs|::expr_kind(expressions, row - 1) == |exprs|::EXPR_NAME -> {
             let symbol: u32 = |symbols|::expr_syms_get(resolved, row - 1);
@@ -86,7 +87,8 @@ machine receiver_binding(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine capture_index(
@@ -97,7 +99,7 @@ machine capture_index(
 ) -> u32 {
     let receiver: |rel|::PageHandle = projection.receiver;
     let row: u64 = receiver.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         receiver.generation == 0 || row == 0 || row > expressions.count || row > expressions.nodes.length -> 0,
         projection.record_projection ->
             match row <= 4294967295u64 - |exprs|::SUBJECT_CAPTURE_CAPACITY {
@@ -122,7 +124,8 @@ machine capture_index(
                 },
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 data Source [copy] {
@@ -195,7 +198,7 @@ machine bind_indices(
     let first: u64 = |types|::type_data_b(@typed.pool, declared) as u64;
     let count: u64 = |types|::type_data_c(@typed.pool, declared) as u64;
     let start: u64 = typed.pool.args_count as u64;
-    transition {
+    let outcome: u32 = match {
         !|types|::is_ok(typed) || |types|::type_kind(@typed.pool, declared) != |types|::TY_KIND_GENERIC_INSTANCE -> declared,
         first > start || start > typed.pool.args.length || count > start - first -> {
             |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
@@ -215,7 +218,8 @@ machine bind_indices(
             let owner: u32 = |types|::type_data_a(@typed.pool, declared);
             |type_declarations|::finish_instance(owner, start as u32, count as u32, typed)
         }
-    }
+    };
+    outcome
 
     machine has_flat_input_index(
         pool: @|types|::TypePool,
@@ -224,12 +228,13 @@ machine bind_indices(
     ) -> bool8
         terminates by count
     {
-        transition {
+        let outcome: bool8 = match {
             count == 0u64 -> false,
             first >= pool.args.length -> false,
             |types|::type_kind(pool, |types|::pool_args_get(pool, first)) == |types|::TY_KIND_INPUT_INDEX -> true,
             _ -> has_flat_input_index(pool, first +| 1u64, count - 1u64)
-        }
+        };
+        outcome
     }
 
     machine needs_binding(
@@ -239,20 +244,21 @@ machine bind_indices(
     ) -> bool8
         terminates by count
     {
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> false,
             first >= pool.args.length -> true,
             _ -> {
                 let arg: u32 = |types|::pool_args_get(pool, first);
                 let kind: u8 = |types|::type_kind(pool, arg);
-                transition {
+                match {
                     kind == |types|::TY_KIND_INPUT_INDEX -> true,
                     kind == |types|::TY_KIND_GENERIC_INSTANCE && has_flat_input_index(pool, |types|::type_data_b(pool, arg) as u64, |types|::type_data_c(pool, arg) as u64) ->
                         true,
                     _ -> needs_binding(pool, first +| 1u64, count - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bind_leaf(
@@ -276,7 +282,7 @@ machine bind_indices(
                 ) == callee,
             _ -> kind == |symbols|::KIND_FIELD && position == 0
         };
-        transition bind {
+        let outcome: u32 = match bind {
             false -> original,
             true -> {
                 let captured: |types|::IndexValue = match source {
@@ -303,7 +309,8 @@ machine bind_indices(
                     _ -> |type_declarations|::index_argument(typed, captured)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bind_flat_instance(
@@ -317,7 +324,7 @@ machine bind_indices(
         let nested_first: u64 = |types|::type_data_b(@typed.pool, nested) as u64;
         let nested_count: u64 = |types|::type_data_c(@typed.pool, nested) as u64;
         let nested_start: u64 = typed.pool.args_count as u64;
-        transition {
+        let outcome: u32 = match {
             !|types|::is_ok(typed) || |types|::type_kind(@typed.pool, nested) != |types|::TY_KIND_GENERIC_INSTANCE -> nested,
             nested_first > nested_start || nested_start > typed.pool.args.length || nested_count > nested_start - nested_first -> nested,
             !has_flat_input_index(@typed.pool, nested_first, nested_count) -> nested,
@@ -326,7 +333,8 @@ machine bind_indices(
                 let owner: u32 = |types|::type_data_a(@typed.pool, nested);
                 |type_declarations|::finish_instance(owner, nested_start as u32, nested_count as u32, typed)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_outer_args(
@@ -343,11 +351,11 @@ machine bind_indices(
         requires offset <= count && count <= out_args.length
         terminates by count - offset
     {
-        transition {
+        match {
             offset == count || !|types|::is_ok(typed) -> {},
             _ -> {
                 let slot: u64 = first +| offset;
-                transition slot >= typed.pool.args.length {
+                match slot >= typed.pool.args.length {
                     true -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
                     false -> {
                         let original: u32 = |types|::pool_args_get(@typed.pool, slot);
@@ -357,7 +365,7 @@ machine bind_indices(
                             kind == |types|::TY_KIND_GENERIC_INSTANCE -> bind_flat_instance(expressions, resolved, source, fields, original, typed),
                             _ -> original
                         };
-                        transition bound == |types|::TYPE_NONE {
+                        match bound == |types|::TYPE_NONE {
                             true -> {},
                             false -> {
                                 out_args[offset] = bound;
@@ -367,7 +375,7 @@ machine bind_indices(
                     }
                 }
             }
-        }
+        };
     }
 
     machine append_resolved_args(
@@ -379,11 +387,11 @@ machine bind_indices(
         requires offset <= count && count <= out_args.length
         terminates by count - offset
     {
-        transition {
+        match {
             offset == count || !|types|::is_ok(typed) -> {},
             |types|::append_type_arg(@mutable typed.pool, out_args[offset]) -> append_resolved_args(out_args, count, offset + 1u64, typed),
             _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
-        }
+        };
     }
 
     machine substitute(
@@ -397,7 +405,7 @@ machine bind_indices(
     )
         terminates by count
     {
-        transition {
+        match {
             count == 0 || !|types|::is_ok(typed) -> {},
             first >= typed.pool.args.length -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
@@ -406,14 +414,14 @@ machine bind_indices(
                     false -> original,
                     true -> bind_leaf(expressions, resolved, source, fields, original, typed)
                 };
-                transition {
+                match {
                     bound == |types|::TYPE_NONE -> {},
                     |types|::append_type_arg(@mutable typed.pool, bound) ->
                         substitute(expressions, resolved, source, fields, first +| 1u64, count - 1u64, typed),
                     _ -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
                 }
             }
-        }
+        };
     }
 
     machine capture_operand(
@@ -422,10 +430,11 @@ machine bind_indices(
         handle: u64,
         typed: @|types|::TypedSyntaxSideTable
     ) -> |types|::IndexValue {
-        transition handle > 0 && handle <= expressions.handle_count as u64 && handle <= expressions.expression_handles.length {
+        let outcome: |types|::IndexValue = match handle > 0 && handle <= expressions.handle_count as u64 && handle <= expressions.expression_handles.length {
             true -> snapshot(expressions, resolved, |exprs|::expr_expression_handles_get(expressions, handle - 1), typed),
             false -> |types|::IndexValue::Unknown
-        }
+        };
+        outcome
     }
 
     machine capture_field(
@@ -440,11 +449,12 @@ machine bind_indices(
         terminates by count
     {
         let slot: u64 = base +| (count -| 1);
-        transition {
+        let outcome: |types|::IndexValue = match {
             count == 0 || count > fields.length || slot >= expressions.fields.length -> |types|::IndexValue::Unknown,
             fields[count - 1] == symbol -> snapshot(expressions, resolved, |exprs|::expr_fields_get(expressions, slot).value, typed),
             _ -> capture_field(expressions, resolved, fields, base, count - 1, symbol, typed)
-        }
+        };
+        outcome
     }
 }
 
@@ -460,7 +470,7 @@ public machine unused_input(
 ) -> bool8 {
     let owner: u64 = caller as u64;
     let target: u64 = callee as u64;
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > resolved.symbol_parent.length || target == 0 || target > resolved.machine_overloads.length -> false,
         |symbols|::symbol_kind_get(resolved, target -1) != |symbols|::KIND_MACHINE || |symbols|::symbol_parent_get(resolved, owner - 1) != |symbols|::symbol_parent_get(resolved, target -1) ->
             false,
@@ -468,7 +478,7 @@ public machine unused_input(
         _ -> {
             let declaration: |symbols|::MachineOverload = |symbols|::machine_overloads_get(resolved, target -1);
             let slot: u64 = (declaration.parameters as u64) + (position as u64);
-            transition declaration.free && declaration.has_body && declaration.parameters > 0 && position < declaration.parameter_count && slot > 0
+            match declaration.free && declaration.has_body && declaration.parameters > 0 && position < declaration.parameter_count && slot > 0
                     && slot <= 4294967295 {
                 false -> false,
                 true -> {
@@ -477,7 +487,8 @@ public machine unused_input(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine absent(
         bindings: @[u32],
@@ -503,14 +514,14 @@ public machine invalidate_place(
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let row: u64 = target.arena_index as u64;
-    transition row > 0 && row <= expressions.count && row <= expressions.nodes.length {
+    match row > 0 && row <= expressions.count && row <= expressions.nodes.length {
         true ->
             match |exprs|::expr_nodes_get(expressions, row - 1) {
                 |exprs|::ExpressionNode::Member { slot as member_slot } -> invalidate(resolved, |exprs|::member_at(expressions, member_slot).receiver, typed),
                 _ -> invalidate(resolved, target, typed)
             },
         false -> {}
-    }
+    };
 }
 
 public machine invalidate(
@@ -519,21 +530,21 @@ public machine invalidate(
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let id: u64 = target.arena_index as u64;
-    transition id > 0 && id <= resolved.expr_syms.length {
+    match id > 0 && id <= resolved.expr_syms.length {
         true -> clear(typed, |symbols|::expr_syms_get(resolved, id - 1) as u64),
         false -> {}
-    }
+    };
 
     machine clear(
         typed: @mutable |types|::TypedSyntaxSideTable,
         binding: u64
     ) {
-        transition binding > 0 && binding <= typed.index_values.length {
+        match binding > 0 && binding <= typed.index_values.length {
             true -> {
                 |types|::index_values_set(typed, binding - 1, |types|::IndexValue::Unknown);
                 |types|::receiver_captures_set(typed, binding - 1, 0);
             },
             false -> {}
-        }
+        };
     }
 }

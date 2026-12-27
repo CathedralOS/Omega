@@ -27,7 +27,8 @@ public machine convert<Source, Destination, Error, const Selected: TryFrom<Sourc
 public machine compose<Source, Intermediate, Destination, Error, const First: TryFrom<Source, Intermediate, Error>, const Second: TryFrom<Intermediate, Destination, Error>>(
     source: Source
 ) -> Result<Destination, Error> {
-    transition First::try_from(source) {
+    let intermediate: Result<Intermediate, Error> = First::try_from(source);
+    transition intermediate {
         Result::Err { error as failure } -> Result::Err { error: failure },
         Result::Ok { value as value } -> Second::try_from(value)
     }

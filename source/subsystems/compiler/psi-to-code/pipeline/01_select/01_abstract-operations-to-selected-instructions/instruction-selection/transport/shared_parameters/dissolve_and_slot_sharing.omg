@@ -125,8 +125,9 @@ machine mark_slot_promotions(
 ) -> u64
     requires roots.length == slots.length && promoted_out.length == slots.length
     requires slot_index <= slots.length && promoted_count <= slot_index
-    terminates by slots.length - slot_index {
-    transition (slot_index < slots.length) {
+    terminates by slots.length - slot_index
+{
+    let outcome: u64 = match (slot_index < slots.length) {
         false -> promoted_count,
         true -> {
             let slot: SlotLayoutInfo = slots[slot_index];
@@ -139,7 +140,8 @@ machine mark_slot_promotions(
             };
             mark_slot_promotions(slots, roots, promoted_out, slot_index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 const KEY_CMP_LESS: u8 = 0u8;
@@ -150,7 +152,7 @@ machine canonical_entry_key_compare(
     left: CanonicalInvariantEntry,
     right: CanonicalInvariantEntry
 ) -> u8 {
-    match left.invariant_id != right.invariant_id {
+    let outcome: u8 = match left.invariant_id != right.invariant_id {
         true ->
             match left.invariant_id < right.invariant_id {
                 true -> KEY_CMP_LESS,
@@ -192,7 +194,8 @@ machine canonical_entry_key_compare(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine canonical_entry_sort_less(
@@ -200,14 +203,15 @@ machine canonical_entry_sort_less(
     right: CanonicalInvariantEntry
 ) -> bool8 {
     let key_cmp: u8 = canonical_entry_key_compare(left, right);
-    match key_cmp == KEY_CMP_LESS {
+    let outcome: bool8 = match key_cmp == KEY_CMP_LESS {
         true -> true,
         false ->
             match key_cmp == KEY_CMP_GREATER {
                 true -> false,
                 false -> left.canonical_slot_index < right.canonical_slot_index
             }
-    }
+    };
+    outcome
 }
 
 machine build_sorted_canonical_invariant_index(
@@ -218,9 +222,10 @@ machine build_sorted_canonical_invariant_index(
 ) -> u64
     requires roots.length == slots.length && promoted.length == slots.length
     requires slots.length <= canonical_table.length
-    ensures result <= canonical_table.length {
+    ensures result <= canonical_table.length
+{
     let collected: u64 = collect_entries(slots, roots, promoted, canonical_table, 0u64, 0u64);
-    transition collected <= 1u64 {
+    let outcome: u64 = match collected <= 1u64 {
         true -> collected,
         false -> {
             match is_sorted(@canonical_table[..], collected, 1u64) {
@@ -232,7 +237,8 @@ machine build_sorted_canonical_invariant_index(
             };
             dedup_first_per_key(canonical_table, collected, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine collect_entries(
         slots: @[SlotLayoutInfo],
@@ -246,8 +252,9 @@ machine build_sorted_canonical_invariant_index(
         requires slots.length <= table.length
         requires slot_index <= slots.length && out_count <= slot_index
         ensures result <= table.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: u64 = match slot_index < slots.length {
             false -> out_count,
             true -> {
                 let slot: SlotLayoutInfo = slots[slot_index];
@@ -267,7 +274,8 @@ machine build_sorted_canonical_invariant_index(
                     false -> collect_entries(slots, roots, promoted, table, slot_index + 1u64, out_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_sorted(
@@ -276,15 +284,17 @@ machine build_sorted_canonical_invariant_index(
         index: u64
     ) -> bool8
         requires count <= table.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match canonical_entry_sort_less(table[index], table[index - 1u64]) {
                     true -> false,
                     false -> is_sorted(table, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -293,7 +303,8 @@ machine build_sorted_canonical_invariant_index(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -320,7 +331,7 @@ machine build_sorted_canonical_invariant_index(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -329,15 +340,16 @@ machine build_sorted_canonical_invariant_index(
         remaining_roots: u64
     )
         requires heap_size <= heap.length && remaining_roots <= heap_size
-        terminates by remaining_roots {
-        transition remaining_roots > 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining_roots - 1u64;
                 sift_down(heap, heap_size, root_index);
                 build_max_heap(heap, heap_size, root_index)
             }
-        }
+        };
     }
 
     machine drain_max_heap(
@@ -345,8 +357,9 @@ machine build_sorted_canonical_invariant_index(
         heap_size: u64
     )
         requires heap_size <= heap.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -356,7 +369,7 @@ machine build_sorted_canonical_invariant_index(
                 sift_down(heap, last_index, 0u64);
                 drain_max_heap(heap, last_index)
             }
-        }
+        };
     }
 
     machine dedup_first_per_key(
@@ -367,8 +380,9 @@ machine build_sorted_canonical_invariant_index(
     ) -> u64
         requires count <= table.length && write_index >= 1u64 && write_index <= read_index && read_index <= count
         ensures result <= table.length
-        terminates by count - read_index {
-        transition read_index < count {
+        terminates by count - read_index
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let prev: CanonicalInvariantEntry = table[write_index - 1u64];
@@ -381,7 +395,8 @@ machine build_sorted_canonical_invariant_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -391,7 +406,8 @@ machine lookup_sorted_canonical_invariant(
     invariant_id: u32,
     slot: SlotLayoutInfo
 ) -> CanonicalLookupResult
-    requires table_count <= table.length {
+    requires table_count <= table.length
+{
     let needle: CanonicalInvariantEntry = CanonicalInvariantEntry {
         invariant_id: invariant_id,
         byte_size: slot.byte_size,
@@ -412,12 +428,13 @@ machine lookup_sorted_canonical_invariant(
         requires count <= table.length
         requires low_index <= count
         requires remaining_span <= count - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: CanonicalLookupResult = match remaining_span == 0u64 {
             true -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < count - low_index {
+                match half_span < remaining_span && half_span < count - low_index {
                     false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 },
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -433,7 +450,7 @@ machine lookup_sorted_canonical_invariant(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= count && next_span <= count - next_low && next_span < remaining_span {
+                                        match next_low <= count && next_span <= count - next_low && next_span < remaining_span {
                                             true -> bsearch(table, count, needle, next_low, next_span),
                                             false -> CanonicalLookupResult { found: false, canonical_slot_index: 0u64 }
                                         }
@@ -444,7 +461,8 @@ machine lookup_sorted_canonical_invariant(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -456,14 +474,16 @@ machine maybe_append_rename(
     to_slot_id: u32
 ) -> u64
     requires rename_count <= renames_out.length
-    ensures result <= renames_out.length {
-    transition should_append && rename_count < renames_out.length {
+    ensures result <= renames_out.length
+{
+    let outcome: u64 = match should_append && rename_count < renames_out.length {
         true -> {
             renames_out[rename_count] = SlotRenamePair { from_slot_id: from_slot_id, to_slot_id: to_slot_id };
             rename_count + 1u64
         },
         false -> rename_count
-    }
+    };
+    outcome
 }
 
 // Unbounded 1:1 port of `share` Phase 1 (address promotion selection) and Phase 2
@@ -481,7 +501,8 @@ public machine plan_slot_sharing_and_promotions_euler(
     requires roots.length == slots.length
     requires promoted_out.length == slots.length
     requires slots.length <= canonical_table.length
-    requires dom_tin.length == dom_tout.length {
+    requires dom_tin.length == dom_tout.length
+{
     let promoted_count: u64 = mark_slot_promotions(slots, roots, promoted_out, 0u64, 0u64);
     let canonical_count: u64 = build_sorted_canonical_invariant_index(slots, roots, @promoted_out[..], canonical_table);
     let rename_count: u64 = collect_renames_euler(
@@ -518,8 +539,9 @@ public machine plan_slot_sharing_and_promotions_euler(
         requires canonical_count <= canonical_table.length
         requires rename_count <= renames_out.length
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: u64 = match slot_index < slots.length {
             false -> rename_count,
             true -> {
                 match promoted[slot_index] {
@@ -614,7 +636,8 @@ public machine plan_slot_sharing_and_promotions_euler(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -624,15 +647,17 @@ machine u32_slice_contains(
     value_index: u64
 ) -> bool8
     requires value_index <= values.length
-    terminates by values.length - value_index {
-    transition (value_index < values.length) {
+    terminates by values.length - value_index
+{
+    let outcome: bool8 = match (value_index < values.length) {
         false -> false,
         true ->
             match values[value_index] == target {
                 true -> true,
                 false -> u32_slice_contains(values, target, value_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `SlotWriteSummary::new` + `is_unwritten` / `unwritten` for a
@@ -647,10 +672,11 @@ public machine classify_slot_unwritten(
     dissolved_operations: @[u32],
     memory_accesses: @[MemoryAccessRow]
 ) -> bool8 {
-    match !is_block_param_slot || has_direct_store64 {
+    let outcome: bool8 = match !is_block_param_slot || has_direct_store64 {
         true -> false,
         false -> check_accesses(slot_id, owner_block_id, place_id, is_descriptor_access(access_kind), dissolved_operations, memory_accesses, 0u64)
-    }
+    };
+    outcome
 
     machine check_accesses(
         slot_id: u32,
@@ -662,8 +688,9 @@ public machine classify_slot_unwritten(
         access_index: u64
     ) -> bool8
         requires access_index <= memory_accesses.length
-        terminates by memory_accesses.length - access_index {
-        transition (access_index < memory_accesses.length) {
+        terminates by memory_accesses.length - access_index
+    {
+        let outcome: bool8 = match (access_index < memory_accesses.length) {
             false -> true,
             true -> {
                 let row: MemoryAccessRow = memory_accesses[access_index];
@@ -686,7 +713,8 @@ public machine classify_slot_unwritten(
                     true -> check_accesses(slot_id, owner_block_id, place_id, is_descriptor, dissolved_operations, memory_accesses, access_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -700,8 +728,9 @@ machine check_copy_accesses_rows(
     access_index: u64
 ) -> bool8
     requires access_index <= memory_accesses.length
-    terminates by memory_accesses.length - access_index {
-    transition (access_index < memory_accesses.length) {
+    terminates by memory_accesses.length - access_index
+{
+    let outcome: bool8 = match (access_index < memory_accesses.length) {
         false -> true,
         true -> {
             let row: MemoryAccessRow = memory_accesses[access_index];
@@ -722,7 +751,8 @@ machine check_copy_accesses_rows(
                 true -> check_copy_accesses_rows(copy_slot_id, copy_operation_id, copy_place_id, range_start, range_end, memory_accesses, access_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match the entire range in one block. Checking consecutive instruction
@@ -738,12 +768,13 @@ machine check_copy_sequence(
     copy_slot_id: u32
 ) -> bool8
     requires index <= instructions.length && range_start < range_end
-    terminates by instructions.length - index {
-    transition index < instructions.length {
+    terminates by instructions.length - index
+{
+    let outcome: bool8 = match index < instructions.length {
         false -> false,
         true -> {
             let first: CopyInstRow = instructions[index];
-            transition {
+            match {
                 first.instruction_id != range_start ->
                     check_copy_sequence(instructions, index + 1u64, range_start, range_end, copy_byte_size, copy_source_register, copy_slot_id),
                 first.opcode_class != COPY_INST_BYTE_COUNT -> check_inline(instructions, index, first.block_id, range_start, range_end),
@@ -756,7 +787,8 @@ machine check_copy_sequence(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_inline(
         instructions: @[CopyInstRow],
@@ -766,19 +798,21 @@ machine check_copy_sequence(
         range_end: u32
     ) -> bool8
         requires index <= instructions.length && expected_id <= range_end
-        terminates by instructions.length - index {
-        transition {
+        terminates by instructions.length - index
+    {
+        let outcome: bool8 = match {
             expected_id == range_end -> true,
             index >= instructions.length -> false,
             _ -> {
                 let row: CopyInstRow = instructions[index];
-                transition row.instruction_id == expected_id && row.block_id == block_id && (row.opcode_class == COPY_INST_LOAD_OR_STORE_OR_OFFSET
+                match row.instruction_id == expected_id && row.block_id == block_id && (row.opcode_class == COPY_INST_LOAD_OR_STORE_OR_OFFSET
                         || row.opcode_class == COPY_INST_PACKED_LOAD_OR_STORE) {
                     false -> false,
                     true -> check_inline(instructions, index + 1u64, block_id, expected_id + 1u32, range_end)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -799,7 +833,7 @@ public machine check_owned_copy_dissolvable(
     instructions: @[CopyInstRow],
     memory_accesses: @[MemoryAccessRow]
 ) -> bool8 {
-    transition from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !exposure.store_or_address_use
+    let outcome: bool8 = match from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !exposure.store_or_address_use
             && !exposure.case_or_reference_edge && !exposure.pending_edge_uses_either_slot && from_is_unwritten {
         false -> false,
         true ->
@@ -812,5 +846,6 @@ public machine check_owned_copy_dissolvable(
                 memory_accesses,
                 0u64
             )
-    }
+    };
+    outcome
 }

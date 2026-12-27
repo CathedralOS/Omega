@@ -7,15 +7,17 @@ requires values[0u64] == 47u32
 { values[0u64] }
 
 machine when_enabled(values: @[u32; 2], enabled: bool8) -> u32 {
-    match enabled && values[0u64] == 47u32 {
+    let outcome: u32 = match enabled && values[0u64] == 47u32 {
         true -> need(values), false -> 0u32,
-    }
+    };
+    outcome
 }
 
 machine unless_disabled(values: @[u32; 2], disabled: bool8) -> u32 {
-    match disabled || values[0u64] != 47u32 {
+    let outcome: u32 = match disabled || values[0u64] != 47u32 {
         false -> need(values), true -> 0u32,
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {
@@ -25,7 +27,7 @@ machine main() crashes? Trap {
         && when_enabled(@good, false) == 0u32 && unless_disabled(@good, false) == 47u32
         && unless_disabled(@other, false) == 0u32 && unless_disabled(@good, true) == 0u32 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
 
 #[test]
@@ -54,14 +56,16 @@ machine next_bit(bits: @mutable u64) -> bool8 {
 }
 machine stop() -> bool8 crashes Trap { crash Trap; }
 machine conjunction(bits: @mutable u64) -> u32 crashes? Trap {
-    match next_bit(bits) && next_bit(bits) && stop() {
+    let outcome: u32 = match next_bit(bits) && next_bit(bits) && stop() {
         false -> 11u32, true -> 19u32,
-    }
+    };
+    outcome
 }
 machine disjunction(bits: @mutable u64) -> u32 crashes? Trap {
-    match next_bit(bits) || next_bit(bits) || stop() {
+    let outcome: u32 = match next_bit(bits) || next_bit(bits) || stop() {
         true -> 17u32, false -> 23u32,
-    }
+    };
+    outcome
 }
 machine main() crashes? Trap {
     mutable a: u64 = 13u64;
@@ -69,7 +73,7 @@ machine main() crashes? Trap {
     match conjunction(@mutable a) == 11u32 && a == 3u64
         && disjunction(@mutable b) == 17u32 && b == 2u64 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }
 ";
     let (output, report) = program::invoke(source, &["--check"]);
@@ -95,9 +99,10 @@ machine through_local(start: f64, end: f64) -> f64
 requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
 {
     let difference: f64 = start - end;
-    match difference >= 0.5 && difference <= 8.0 {
+    let outcome: f64 = match difference >= 0.5 && difference <= 8.0 {
         true -> admit(start, difference), false -> 0.0,
-    }
+    };
+    outcome
 }
 
 machine through_field(start: f64, end: f64) -> f64
@@ -105,16 +110,17 @@ requires start >= 0.0 && start <= 4.0 && end >= -4.0 && end <= 4.0
 {
     mutable gap: Gap;
     gap.difference = start - end;
-    match gap.difference >= 0.5 && gap.difference <= 8.0 {
+    let outcome: f64 = match gap.difference >= 0.5 && gap.difference <= 8.0 {
         true -> admit(start, gap.difference), false -> 0.0,
-    }
+    };
+    outcome
 }
 
 machine main() crashes? Trap {
     match through_local(1.0, -1.0) == 0.5 && through_field(1.0, -1.0) == 0.5
         && through_local(1.0, 1.0) == 0.0 && through_field(1.0, 1.0) == 0.0 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
 
 #[test]

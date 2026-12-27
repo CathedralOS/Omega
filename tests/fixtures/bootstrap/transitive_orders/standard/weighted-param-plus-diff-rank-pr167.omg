@@ -5,13 +5,20 @@ machine sweep(buf: @mutable [u64], cur_len: u64, cursor: u64) -> u8
     requires cursor <= cur_len
     terminates by 65537u64 * cur_len + (cur_len - cursor)
 {
-    match cursor == cur_len {
+    transition cursor == cur_len {
         true -> 42u8,
-        false -> match buf[cursor] == 0u64 {
+        false -> sweep_advance(buf, cur_len, cursor)
+    }
+
+    machine sweep_advance(buf: @mutable [u64], cur_len: u64, cursor: u64) -> u8
+    requires buf.length <= MAX_ITEMS
+    requires cur_len <= buf.length
+    requires cursor <= cur_len
+    terminates by 65537u64 * cur_len + (cur_len - cursor)
+        requires cursor != cur_len { transition buf[cursor] == 0u64 {
             true -> sweep(buf, cur_len - 1u64, cursor),
             false -> sweep(buf, cur_len, cursor + 1u64)
-        }
-    }
+        } }
 }
 public machine main() -> u8 {
     mutable buf: [u64; 3] = [1u64, 0u64, 2u64];

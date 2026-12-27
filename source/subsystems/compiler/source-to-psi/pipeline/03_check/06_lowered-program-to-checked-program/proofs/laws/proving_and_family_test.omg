@@ -35,8 +35,9 @@ machine assert_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -48,8 +49,9 @@ machine read_node_checked(
     nodes: @[|ar|::LawTermNode],
     handle: u64
 ) -> |ar|::LawTermNode
-    crashes? Trap {
-    match handle < nodes.length {
+    crashes? Trap
+{
+    transition handle < nodes.length {
         true -> nodes[handle],
         false -> {
             crash Trap;
@@ -61,8 +63,9 @@ machine read_u64_checked(
     values: @[u64],
     index: u64
 ) -> u64
-    crashes? Trap {
-    match index < values.length {
+    crashes? Trap
+{
+    transition index < values.length {
         true -> values[index],
         false -> {
             crash Trap;
@@ -92,7 +95,8 @@ machine make_empty_entry(
 
 public machine test_term_arena_shift_instantiate_abstract_and_tuple_component()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     // Build `Lambda(Const(10), Apply(Var(0), Var(1)))`.
     let const_type: |ar|::TermWriteResult = |ar|::arena_push_node(@mutable workspace.nodes[..], 0u64, |ar|::make_constant_node(10u64, 0u64));
@@ -264,7 +268,8 @@ public machine test_term_arena_shift_instantiate_abstract_and_tuple_component()
 
 public machine test_family_over_data_rename_law_frame_and_prove_family_and_integers()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     let raw_positions: |fam|::IntegerPositionsSpec = |fam|::IntegerPositionsSpec {
         carrier: 10u64,
@@ -589,7 +594,8 @@ public machine test_family_over_data_rename_law_frame_and_prove_family_and_integ
 
 public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     // Build goal `Box(Squash(Pi(A, Target)))` where:
     //   hyp_0: Squash(P), hyp_1: Box(Q)
@@ -824,7 +830,8 @@ public machine test_pointwise_lifting_declared_equivalence_and_theorem_retention
 
 public machine test_proving_held_lift_points_and_fallback_precedence()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     // Entries:
     // 0: Record with 2 strict conditions
@@ -1178,7 +1185,8 @@ public machine test_proving_held_lift_points_and_fallback_precedence()
 
 public machine test_proving_split_value_guard_motive_and_mutual_induction()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     let data_a: |ar|::TermWriteResult = |ar|::arena_push_node(@mutable workspace.nodes[..], 0u64, |ar|::make_constant_node(0u64, 0u64));
     let data_b: |ar|::TermWriteResult = |ar|::arena_push_node(@mutable workspace.nodes[..], data_a.next_length, |ar|::make_constant_node(1u64, 0u64));
@@ -1404,7 +1412,8 @@ public machine test_proving_split_value_guard_motive_and_mutual_induction()
 
 public machine test_judge_signature_laws_orchestration()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     let _unused_len: u64 = workspace.nodes.length;
     let entries: [|judg|::SignatureEntrySpec; 2] = [
@@ -1521,7 +1530,8 @@ public machine test_judge_signature_laws_orchestration()
 
 public machine test_standalone_pointwise_under_strict_goal_gate()
     satisfies ProvingAndFamilyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: ProvingFamilyWorkspace;
     let sq_push: |ar|::TermWriteResult = |ar|::arena_push_node(@mutable workspace.nodes[..], 0u64, |ar|::make_unary_node(|ar|::TERM_SQUASH, 0u64));
     let bx_push: |ar|::TermWriteResult = |ar|::arena_push_node(@mutable workspace.nodes[..], sq_push.next_length, |ar|::make_unary_node(|ar|::TERM_BOX, 0u64));

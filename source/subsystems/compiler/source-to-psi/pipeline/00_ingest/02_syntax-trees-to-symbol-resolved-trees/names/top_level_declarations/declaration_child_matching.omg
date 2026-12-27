@@ -37,7 +37,7 @@ public data ChildCursorMatchResult [copy] {
 public machine expected_trait_or_callable_binder_kind(
     binder_kind: u32
 ) -> u32 {
-    match binder_kind {
+    transition binder_kind {
         1u32 -> SYMBOL_KIND_CONFORMANCE_PARAMETER,
         2u32 -> SYMBOL_KIND_PROPOSITION_PARAMETER,
         3u32 -> SYMBOL_KIND_MACHINE_PARAMETER,
@@ -49,7 +49,7 @@ public machine expected_trait_or_callable_binder_kind(
 public machine expected_machine_binder_kind(
     binder_kind: u32
 ) -> u32 {
-    match binder_kind {
+    transition binder_kind {
         3u32 -> SYMBOL_KIND_MACHINE_PARAMETER,
         _ -> SYMBOL_KIND_TYPE_PARAMETER
     }
@@ -63,11 +63,11 @@ public machine match_next_child_of_kind(
     expected_kind: u32,
     skip_nested_machines: bool8
 ) -> ChildCursorMatchResult {
-    transition cursor >= children.length {
+    let outcome: ChildCursorMatchResult = match cursor >= children.length {
         true -> ChildCursorMatchResult { matched_symbol: DECLARATION_ABSENT, next_cursor: cursor },
         false -> {
             let aligned_cursor: u64 = advance_past_skipped(children, cursor, skip_nested_machines);
-            transition aligned_cursor >= children.length {
+            match aligned_cursor >= children.length {
                 true -> ChildCursorMatchResult {
                         matched_symbol: DECLARATION_ABSENT,
                         next_cursor: aligned_cursor
@@ -82,7 +82,8 @@ public machine match_next_child_of_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine advance_past_skipped(
         children: @[ChildSymbolRow],
@@ -90,15 +91,17 @@ public machine match_next_child_of_kind(
         skip_nested_machines: bool8
     ) -> u64
         requires current_cursor <= children.length
-        terminates by children.length - current_cursor {
-        transition current_cursor < children.length && skip_nested_machines {
+        terminates by children.length - current_cursor
+    {
+        let outcome: u64 = match current_cursor < children.length && skip_nested_machines {
             false -> current_cursor,
             true ->
                 match children[current_cursor].symbol_kind == SYMBOL_KIND_MACHINE {
                     true -> advance_past_skipped(children, current_cursor + 1u64, skip_nested_machines),
                     false -> current_cursor
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -109,7 +112,7 @@ machine bitmap_contains_symbol(
     let word_index: u64 = (symbol as u64) >> 6u64;
     let bit_offset: u64 = (symbol as u64) & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
-    match symbol != DECLARATION_ABSENT && word_index < bitmap.length {
+    transition symbol != DECLARATION_ABSENT && word_index < bitmap.length {
         true -> (bitmap[word_index] & bit_mask) != 0u64,
         false -> false
     }
@@ -123,14 +126,15 @@ public machine validate_trait_refinement_edge(
     target_trait_symbol: u32,
     is_refines_clause: bool8
 ) -> u32 {
-    match bitmap_contains_symbol(refinement_bitmap, target_trait_symbol) {
+    let outcome: u32 = match bitmap_contains_symbol(refinement_bitmap, target_trait_symbol) {
         false -> REFINEMENT_CHECK_OK,
         true ->
             match is_refines_clause {
                 true -> REFINEMENT_CHECK_REFINES_REFINEMENT,
                 false -> REFINEMENT_CHECK_REQUIRES_REFINEMENT
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of Stage 02 `names/declarations/top_level/data.rs::TemplateSubjects`:
@@ -172,14 +176,15 @@ machine template_subjects_clear_slots_slice(
     slot_index: u64
 )
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index == slots.length {
+    terminates by slots.length - slot_index
+{
+    match slot_index == slots.length {
         true -> {},
         false -> {
             slots[slot_index] = TEMPLATE_SUBJECTS_EMPTY_SLOT;
             template_subjects_clear_slots_slice(slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine template_subjects_place_slot_slice(
@@ -191,8 +196,9 @@ machine template_subjects_place_slot_slice(
     requires slots.length > 0u64
     requires slot_index < slots.length
     requires probe_step <= slots.length
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    let outcome: bool8 = match probe_step == slots.length {
         true -> false,
         false ->
             match slots[slot_index] == TEMPLATE_SUBJECTS_EMPTY_SLOT {
@@ -208,7 +214,8 @@ machine template_subjects_place_slot_slice(
                     template_subjects_place_slot_slice(slots, probe_step + 1u64, next_slot, row_position)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine template_subjects_rebuild_slots_slice_step(
@@ -220,8 +227,9 @@ machine template_subjects_rebuild_slots_slice_step(
     requires slots.length > 0u64
     requires row_count <= rows.length
     requires row_position <= row_count
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    let outcome: bool8 = match row_position == row_count {
         true -> true,
         false -> {
             let start_slot: u64 = rows[row_position].name_hash % slots.length;
@@ -230,7 +238,8 @@ machine template_subjects_rebuild_slots_slice_step(
                 true -> template_subjects_rebuild_slots_slice_step(rows, slots, row_position + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine template_subjects_find_linear_slice(
@@ -243,15 +252,17 @@ machine template_subjects_find_linear_slice(
     requires row_count <= rows.length
     requires row_position <= row_count
     ensures result <= row_count
-    terminates by row_count - row_position {
-    transition row_position == row_count {
+    terminates by row_count - row_position
+{
+    let outcome: u64 = match row_position == row_count {
         true -> row_count,
         false ->
             match rows[row_position].name_hash == name_hash && rows[row_position].name_id == name_id {
                 true -> row_position,
                 false -> template_subjects_find_linear_slice(rows, row_position + 1u64, row_count, name_hash, name_id)
             }
-    }
+    };
+    outcome
 }
 
 machine template_subjects_find_open_slice(
@@ -268,8 +279,9 @@ machine template_subjects_find_open_slice(
     requires slot_index < slots.length
     requires probe_step <= slots.length
     ensures result <= row_count
-    terminates by slots.length - probe_step {
-    transition probe_step == slots.length {
+    terminates by slots.length - probe_step
+{
+    let outcome: u64 = match probe_step == slots.length {
         true -> row_count,
         false -> {
             let candidate_row: u64 = slots[slot_index];
@@ -288,7 +300,8 @@ machine template_subjects_find_open_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine template_subjects_find_row_slices(
@@ -300,8 +313,9 @@ machine template_subjects_find_row_slices(
     name_id: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count {
-    match using_open_slots {
+    ensures result <= row_count
+{
+    let outcome: u64 = match using_open_slots {
         true ->
             match slots.length == 0u64 {
                 true -> row_count,
@@ -311,7 +325,8 @@ machine template_subjects_find_row_slices(
                 }
             },
         false -> template_subjects_find_linear_slice(rows, 0u64, row_count, name_hash, name_id)
-    }
+    };
+    outcome
 }
 
 public machine template_subjects_get_slices(
@@ -320,7 +335,7 @@ public machine template_subjects_get_slices(
     slots: @[u64],
     name_id: u64
 ) -> u32 {
-    match state.row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
+    let outcome: u32 = match state.row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
         true -> DECLARATION_ABSENT,
         false -> {
             let row_position: u64 = template_subjects_find_row_slices(
@@ -336,7 +351,8 @@ public machine template_subjects_get_slices(
                 false -> DECLARATION_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 // Inserts or overwrites `(name_id -> subject_symbol)` in caller-owned `rows` and
@@ -349,9 +365,10 @@ public machine template_subjects_insert_slices(
     name_id: u64,
     subject_symbol: u32
 ) -> TemplateSubjectsInsertResult
-    ensures result.state.row_count <= rows.length || !result.ok {
+    ensures result.state.row_count <= rows.length || !result.ok
+{
     let row_count: u64 = state.row_count;
-    match row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
+    let outcome: TemplateSubjectsInsertResult = match row_count > rows.length || (state.using_open_slots && slots.length == 0u64) {
         true -> TemplateSubjectsInsertResult { ok: false, state: state },
         false -> {
             let name_hash: u64 = template_subject_hash(name_id);
@@ -413,5 +430,6 @@ public machine template_subjects_insert_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 }

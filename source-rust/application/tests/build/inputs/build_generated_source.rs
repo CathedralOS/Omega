@@ -55,7 +55,7 @@ fn handwritten_product_calls_a_generated_file() {
 use unused.omg;
 public machine preparing() -> u8 { 1u8 }
 public machine launch() crashes? Trap {
-    transition |generated|::read() == 17u8 { true -> done(), false -> wrong() }
+    match |generated|::read() == 17u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;

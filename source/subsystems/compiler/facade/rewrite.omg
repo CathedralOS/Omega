@@ -28,12 +28,14 @@ public machine plan(
     output: @mutable [|edits|::PlannedEditRow],
     replacement: @mutable [u8]
 ) -> Outcome
-    reaches |vm|::OsPageMemory {
-    transition |driver|::plan_checked(source, rule_mask, checked, workspace, output, replacement) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Outcome = match |driver|::plan_checked(source, rule_mask, checked, workspace, output, replacement) {
         |driver|::Outcome::Unchanged -> Outcome::Unchanged,
         |driver|::Outcome::Changed { edit_count, written_length } -> Outcome::Changed { edit_count: edit_count, written_length: written_length },
         |driver|::Outcome::Refused { reason } -> Outcome::Refused { reason: refusal(reason) }
-    }
+    };
+    outcome
 }
 
 machine refusal(

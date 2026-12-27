@@ -117,7 +117,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
     summary.counts.callable_contract_count = 1;
     summary.counts.callable_descriptor_count = 1;
     summary.expanded_length = length;
-    transition length <= bufs.semantic.length {
+    match length <= bufs.semantic.length {
         false -> {
             crash Trap;
         },
@@ -174,7 +174,7 @@ public machine test_closed_descriptor_call_enters_selected_machine(
                 0
             ));
         }
-    }
+    };
 }
 
 // The call, descriptor contract and target all use distinct result places.
@@ -274,7 +274,7 @@ public machine test_closed_descriptor_call_places_owned_result(
                 _ = |wire|::write_u32(out, bytes, 0);
             },
             false -> {}
-        }
+        };
     }
 }
 

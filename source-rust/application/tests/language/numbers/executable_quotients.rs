@@ -218,8 +218,8 @@ fn a_generic_stored_quotient_rejects_a_witness_at_a_different_carrier() {
 fn two_generic_stored_quotient_applications_keep_their_own_carrier() {
     let run = fixture("run", "generic_stored");
     let mut source = run.replace(
-        "transition inspect(classify(a))",
-        "take_wide(classify_wide(Tagged::<u64> { key: Key { value: 8 }, payload: 300u64 }));\n    transition inspect(classify(a))",
+        "match inspect(classify(a))",
+        "take_wide(classify_wide(Tagged::<u64> { key: Key { value: 8 }, payload: 300u64 }));\n    match inspect(classify(a))",
     );
     assert_ne!(source, run);
     source.push_str("\nmachine classify_wide(a: Tagged<u64>) -> ByKey<u64> { a as ByKey<u64> }\nmachine take_wide(value: ByKey<u64>) { }\n");

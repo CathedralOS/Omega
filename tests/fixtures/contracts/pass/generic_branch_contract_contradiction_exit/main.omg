@@ -9,7 +9,7 @@ requires count >= 10
     }
 }
 machine main() crashes? Trap {
-    transition pick::<10>(12) == 2 && pick::<3>(15) == 5 { true -> done(), _ -> bad() }
+    match pick::<10>(12) == 2 && pick::<3>(15) == 5 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

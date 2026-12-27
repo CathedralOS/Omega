@@ -19,7 +19,8 @@ public trait CompilerIdentityTests {
 public data CompilerIdentityTestFn = machine(bufs: @mutable CompilerIdentityTestBufs) crashes? Trap;
 
 public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CompilerIdentityTestBufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_compiler_identity_bufs<const Test: CompilerIdentityTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -37,7 +39,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -46,7 +49,8 @@ public machine test_cargo_outputs_and_input_classification(
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 32-byte identity comparison and zero check
     require_true(|ci|::compiler_identity_is_zero(@bufs.id_a));
     require_true(|ci|::compiler_identity_equals(@bufs.id_a, @bufs.id_b));
@@ -192,7 +196,8 @@ public machine test_cargo_env_prefix_matching(
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "CARGO_CFG_X" (11 bytes)
     bufs.path_bytes[0u64] = 67u8;
     bufs.path_bytes[1u64] = 65u8;
@@ -229,13 +234,24 @@ machine fill_byte_slice(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     transition index < buffer.length {
-        true -> {
-            buffer[index] = value;
-            fill_byte_slice(buffer, value, index + 1u64)
-        },
+        true -> fill_byte_slice_advance(buffer, value, index),
         _ -> {}
+    }
+
+    machine fill_byte_slice_advance(
+        buffer: @mutable [u8],
+        value: u8,
+        index: u64
+    )
+        requires index <= buffer.length
+        terminates by buffer.length - index
+        requires index < buffer.length
+    {
+        buffer[index] = value;
+        fill_byte_slice(buffer, value, index + 1u64)
     }
 }
 
@@ -243,7 +259,8 @@ public machine test_unbounded_path_separator_normalization_and_env_prefix_slices
     bufs: @mutable CompilerIdentityTestBufs
 )
     satisfies CompilerIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 200-byte relative path (> MAX_PATH_BYTES = 128) with backslashes across the boundary.
     mutable long_path: [u8; 200];
     fill_byte_slice(@mutable long_path[..], 97u8, 0u64);

@@ -23,7 +23,8 @@ public trait PropositionsEdgesTests {
 public data PropEdgeTestFn = machine(bufs: @mutable PropEdgeTestBufs) crashes? Trap;
 
 public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PropEdgeTestBufs;
     Test(@mutable bufs);
 }
@@ -31,7 +32,8 @@ public machine with_prop_edge_bufs<const Test: PropEdgeTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -41,7 +43,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -50,7 +53,8 @@ public machine test_propositions_interning_inputs_and_conjuncts(
     bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.header = |pr|::mp_header_init();
     let truth_id: u64 = |pr|::mp_intern_truth_slice(@mutable bufs.header, @mutable bufs.nodes[..], @mutable bufs.inputs[..]);
     let eq_12: u64 = |pr|::mp_intern_binary_values_slice(
@@ -201,7 +205,8 @@ public machine test_edge_dispositions_and_invocation_rows(
     _bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let block_dest: |ed|::Destination = |ed|::Destination { kind: |ed|::DEST_BLOCK, block_id: 2u64 };
     mutable normal_disps: [|ed|::Disposition; 16];
     mutable slots: [u64; 16];
@@ -282,14 +287,15 @@ machine fill_u8_dirty(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index == buffer.length {
+    terminates by buffer.length - index
+{
+    match index == buffer.length {
         true -> {},
         _ -> {
             buffer[index] = value;
             fill_u8_dirty(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine intern_many_binary_props(
@@ -304,8 +310,9 @@ machine intern_many_binary_props(
     requires count <= parts.length
     requires count <= 1000u64
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         _ -> {
             let left_val: u64 = 100u64 + index;
@@ -319,14 +326,16 @@ machine intern_many_binary_props(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_propositions_unbounded_slice_arena_and_fail_closed_bounds(
     _bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |pr|::MachinePropositionsHeader = |pr|::mp_header_init();
     mutable nodes: [|pr|::PropNode; 96];
     mutable inputs: [|pr|::PropInputs; 96];
@@ -514,7 +523,8 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     _bufs: @mutable PropEdgeTestBufs
 )
     satisfies PropositionsEdgesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 61 dispositions (> legacy 16 cap, including obligation 0) checked in O(N) with 61 prime slots at 100% load.
     mutable disps: [|ed|::Disposition; 61];
     mutable slots: [u64; 61];
@@ -583,14 +593,15 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
+        terminates by buffer.length - index
+    {
         match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 888u64;
                 fill_dirty_u64(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_dispositions(
@@ -601,8 +612,9 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 61u64
         terminates by limit - step
-        crashes? Trap {
-        match step < limit {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
                 let outcome: |ed|::PushSliceOutcome = |lpe|::lp_edge_push_disposition_slice(
@@ -614,7 +626,8 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
                 require_true(outcome.ok);
                 push_dispositions(buffer, outcome.next_len, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine push_actuals(
@@ -625,8 +638,9 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap {
-        match step < limit {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
                 let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_actual_slice(
@@ -637,7 +651,8 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
                 require_true(outcome.ok);
                 push_actuals(buffer, outcome.next_len, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine push_reqs(
@@ -648,14 +663,16 @@ public machine test_edge_and_invocation_slices_prime_indexed_and_fail_closed(
     ) -> u64
         requires step <= limit && limit <= 40u64
         terminates by limit - step
-        crashes? Trap {
-        match step < limit {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step < limit {
             false -> cur_len,
             true -> {
                 let outcome: |ed|::PushSliceOutcome = |lpe|::lp_invocation_push_requirement_slice(buffer, cur_len, 100u64 + step);
                 require_true(outcome.ok);
                 push_reqs(buffer, outcome.next_len, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 }

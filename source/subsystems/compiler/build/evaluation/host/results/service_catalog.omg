@@ -38,15 +38,17 @@ public machine allocate_dynamic(
     initial_services: u64,
     initial_parents: u64
 ) -> DynamicCatalogOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let initial_slots: u64 = match initial_services <= 9223372036854775807u64 {
         true -> initial_services * 2u64,
         false -> 0u64
     };
-    transition |dynamic_buffer|::allocate::<u64>(initial_services) {
+    let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<u64>(initial_services) {
         |dynamic_buffer|::CreateOutcome::Failed -> DynamicCatalogOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as ids_buf } -> allocate_slots(ids_buf, initial_services, initial_slots, initial_parents)
-    }
+    };
+    outcome
 
     machine allocate_slots(
         ids_buf: |dynamic_buffer|::DynamicBuffer<u64>,
@@ -54,14 +56,16 @@ public machine allocate_dynamic(
         initial_slots: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate::<u64>(initial_slots) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<u64>(initial_slots) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u64>(move ids_buf);
                 DynamicCatalogOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as slots_buf } -> allocate_services(ids_buf, slots_buf, initial_services, initial_parents)
-        }
+        };
+        outcome
     }
 
     machine allocate_services(
@@ -70,8 +74,9 @@ public machine allocate_dynamic(
         initial_services: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate::<|options|::ServiceNode>(initial_services) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<|options|::ServiceNode>(initial_services) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<u64>(move slots_buf);
                 |dynamic_buffer|::release::<u64>(move ids_buf);
@@ -79,7 +84,8 @@ public machine allocate_dynamic(
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as services_buf } ->
                 allocate_names(ids_buf, slots_buf, services_buf, initial_services, initial_parents)
-        }
+        };
+        outcome
     }
 
     machine allocate_names(
@@ -89,8 +95,9 @@ public machine allocate_dynamic(
         initial_services: u64,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate::<|paths|::PathSpan>(initial_services) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<|paths|::PathSpan>(initial_services) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
                 |dynamic_buffer|::release::<u64>(move slots_buf);
@@ -98,7 +105,8 @@ public machine allocate_dynamic(
                 DynamicCatalogOutcome::Failed
             },
             |dynamic_buffer|::CreateOutcome::Ok { buffer as names_buf } -> allocate_parents(ids_buf, slots_buf, services_buf, names_buf, initial_parents)
-        }
+        };
+        outcome
     }
 
     machine allocate_parents(
@@ -108,8 +116,9 @@ public machine allocate_dynamic(
         names_buf: |dynamic_buffer|::DynamicBuffer<|paths|::PathSpan>,
         initial_parents: u64
     ) -> DynamicCatalogOutcome
-        reaches |vm|::OsPageMemory {
-        match |dynamic_buffer|::allocate::<u64>(initial_parents) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: DynamicCatalogOutcome = match |dynamic_buffer|::allocate::<u64>(initial_parents) {
             |dynamic_buffer|::CreateOutcome::Failed -> {
                 |dynamic_buffer|::release::<|paths|::PathSpan>(move names_buf);
                 |dynamic_buffer|::release::<|options|::ServiceNode>(move services_buf);
@@ -127,14 +136,16 @@ public machine allocate_dynamic(
                         parents: move parents_buf
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine release_dynamic(
     catalog: DynamicCatalog
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ids, index_slots, services, names, parents } = move catalog;
     |dynamic_buffer|::release::<u64>(move ids);
     |dynamic_buffer|::release::<u64>(move index_slots);
@@ -147,7 +158,8 @@ public machine identity_dynamic(
     catalog: @DynamicCatalog,
     service: u64
 ) -> u32
-    reaches none {
+    reaches none
+{
     let ids: @[u64] = |dynamic_buffer|::as_slice::<u64>(@catalog.ids);
     let services: @[|options|::ServiceNode] = |dynamic_buffer|::as_slice::<|options|::ServiceNode>(@catalog.services);
     let slots: @[u64] = |dynamic_buffer|::as_slice::<u64>(@catalog.index_slots);
@@ -160,15 +172,16 @@ public machine load_dynamic(
     parents: @[u64],
     identity_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::len::<u64>(@catalog.ids) != 0u64 || |dynamic_buffer|::len::<u64>(@catalog.parents) != 0u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |dynamic_buffer|::len::<u64>(@catalog.ids) != 0u64 || |dynamic_buffer|::len::<u64>(@catalog.parents) != 0u64 {
         true -> false,
         false -> {
             let slot_count: u64 = match rows.length <= 9223372036854775807u64 {
                 true -> rows.length * 2u64,
                 false -> 0u64
             };
-            transition rows.length > 0u64 && slot_count == 0u64 {
+            match rows.length > 0u64 && slot_count == 0u64 {
                 true -> false,
                 false ->
                     match |dynamic_buffer|::resize_zeroed_in_place::<u64>(@mutable catalog.ids, rows.length) && |dynamic_buffer|::resize_zeroed_in_place::<|options|::ServiceNode>(
@@ -196,7 +209,7 @@ public machine load_dynamic(
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable catalog.parents),
                                 |dynamic_buffer|::as_mut_slice::<u64>(@mutable catalog.index_slots)
                             );
-                            transition ok {
+                            match ok {
                                 true -> true,
                                 false -> {
                                     |dynamic_buffer|::clear::<u64>(@mutable catalog.ids);
@@ -211,7 +224,8 @@ public machine load_dynamic(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 const MAX_U64: u64 = 18446744073709551615u64;
@@ -230,14 +244,15 @@ machine clear_index_slots(
     index: u64
 )
     requires index <= index_slots.length
-    terminates by index_slots.length - index {
+    terminates by index_slots.length - index
+{
     match index == index_slots.length {
         true -> {},
         false -> {
             index_slots[index] = 0u64;
             clear_index_slots(index_slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine insert_id_index_slot(
@@ -251,8 +266,9 @@ machine insert_id_index_slot(
     requires entry_index < ids.length && entry_index < MAX_U64
     requires index_slots.length > 0u64
     requires position < index_slots.length
-    terminates by probes_left {
-    transition {
+    terminates by probes_left
+{
+    let outcome: bool8 = match {
         probes_left == 0u64 -> false,
         _ -> {
             let raw: u64 = index_slots[position];
@@ -276,7 +292,8 @@ machine insert_id_index_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_id_index_loop(
@@ -287,8 +304,9 @@ machine build_id_index_loop(
     requires index <= ids.length
     requires ids.length < MAX_U64
     requires index_slots.length > 0u64
-    terminates by ids.length - index {
-    transition {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match {
         index == ids.length -> true,
         _ -> {
             let service: u64 = ids[index];
@@ -303,7 +321,8 @@ machine build_id_index_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Builds an arbitrary-capacity (prime or non-power-of-two allowed) open-addressed
@@ -313,7 +332,7 @@ machine build_id_index(
     ids: @[u64],
     index_slots: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         ids.length > index_slots.length || ids.length == MAX_U64 -> false,
         ids.length == 0u64 -> {
             clear_index_slots(index_slots, 0u64);
@@ -323,7 +342,8 @@ machine build_id_index(
             clear_index_slots(index_slots, 0u64);
             build_id_index_loop(ids, index_slots, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine probe_slot_indexed(
@@ -335,8 +355,9 @@ machine probe_slot_indexed(
 ) -> u64
     requires index_slots.length > 0u64
     requires position < index_slots.length
-    terminates by probes_left {
-    transition {
+    terminates by probes_left
+{
+    let outcome: u64 = match {
         probes_left == 0u64 -> ids.length,
         _ -> {
             let raw: u64 = index_slots[position];
@@ -361,7 +382,8 @@ machine probe_slot_indexed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_slot_indexed(
@@ -369,13 +391,14 @@ public machine lookup_slot_indexed(
     index_slots: @[u64],
     service: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         service == 0u64 || ids.length == 0u64 || index_slots.length == 0u64 -> ids.length,
         _ -> {
             let start: u64 = hash_service_id(service) % index_slots.length;
             probe_slot_indexed(ids, index_slots, service, start, index_slots.length)
         }
-    }
+    };
+    outcome
 }
 
 public machine identity_indexed(
@@ -384,7 +407,7 @@ public machine identity_indexed(
     index_slots: @[u64],
     service: u64
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         service == 0u64 || ids.length != services.length || index_slots.length == 0u64 -> 0u32,
         _ -> {
             let index: u64 = lookup_slot_indexed(ids, index_slots, service);
@@ -393,7 +416,8 @@ public machine identity_indexed(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine identity(
@@ -419,12 +443,13 @@ machine validate_and_copy_rows(
 ) -> bool8
     requires index <= rows.length
     requires rows.length <= dst_ids.length && rows.length <= dst_services.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> first == parent_count,
         _ -> {
             let row: |wire|::ServiceDeclarationRow = rows[index];
-            transition {
+            match {
                 row.service_id <= previous || row.identity == 0 || (row.identity as u64) >= identities -> false,
                 row.parents_start != first || first > parent_count || row.parents_count > parent_count - first -> false,
                 _ -> {
@@ -438,7 +463,8 @@ machine validate_and_copy_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine swap_service_entries(
@@ -448,7 +474,8 @@ machine swap_service_entries(
     right: u64
 )
     requires left < ids.length && right < ids.length
-    requires left < services.length && right < services.length {
+    requires left < services.length && right < services.length
+{
     let tmp_id: u64 = ids[left];
     ids[left] = ids[right];
     ids[right] = tmp_id;
@@ -465,9 +492,10 @@ machine sift_down_services(
 )
     requires root_index < heap_size
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -482,7 +510,7 @@ machine sift_down_services(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && services[largest_child].identity_index > services[root_index].identity_index {
+            match heap_size - largest_child < heap_size - root_index && services[largest_child].identity_index > services[root_index].identity_index {
                 false -> {},
                 true -> {
                     swap_service_entries(ids, services, root_index, largest_child);
@@ -490,7 +518,7 @@ machine sift_down_services(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_services(
@@ -501,15 +529,16 @@ machine heapify_services(
 )
     requires remaining_roots <= heap_size
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by remaining_roots {
-    transition remaining_roots == 0u64 {
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
             sift_down_services(ids, services, heap_size, root_index);
             heapify_services(ids, services, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine extract_heap_services(
@@ -518,8 +547,9 @@ machine extract_heap_services(
     heap_size: u64
 )
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -527,7 +557,7 @@ machine extract_heap_services(
             sift_down_services(ids, services, last_index, 0u64);
             extract_heap_services(ids, services, last_index)
         }
-    }
+    };
 }
 
 machine heapsort_services(
@@ -535,14 +565,15 @@ machine heapsort_services(
     services: @mutable [|options|::ServiceNode],
     byte_length: u64
 )
-    requires byte_length <= ids.length && byte_length <= services.length {
+    requires byte_length <= ids.length && byte_length <= services.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             heapify_services(ids, services, byte_length, byte_length / 2u64);
             extract_heap_services(ids, services, byte_length)
         }
-    }
+    };
 }
 
 machine identities_strictly_increasing(
@@ -551,7 +582,8 @@ machine identities_strictly_increasing(
 ) -> bool8
     requires index >= 1u64
     requires index <= services.length
-    terminates by services.length - index {
+    terminates by services.length - index
+{
     transition {
         index == services.length -> true,
         services[index - 1u64].identity_index >= services[index].identity_index -> false,
@@ -568,12 +600,13 @@ machine resolve_parents(
     index: u64
 ) -> bool8
     requires index <= parents.length && parents.length <= output.length
-    terminates by parents.length - index {
-    transition {
+    terminates by parents.length - index
+{
+    let outcome: bool8 = match {
         index == parents.length -> true,
         _ -> {
             let slot: u64 = lookup_slot_indexed(ids, slots, parents[index]);
-            transition {
+            match {
                 slot == ids.length -> false,
                 _ -> {
                     output[index] = slot;
@@ -581,7 +614,8 @@ machine resolve_parents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // On success ids and services have rows.length entries in identity order.
@@ -596,18 +630,19 @@ public machine load_into(
     dst_parents: @mutable [u64],
     slots: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         rows.length > dst_ids.length || rows.length > dst_services.length || rows.length > slots.length || parents.length > dst_parents.length -> false,
         !validate_and_copy_rows(rows, parents.length, identity_count, dst_ids, dst_services, 0, 0, 0) -> false,
         _ -> {
             heapsort_services(dst_ids, dst_services, rows.length);
-            transition {
+            match {
                 rows.length > 1 && !identities_strictly_increasing(@dst_services[..rows.length], 1) -> false,
                 !build_id_index(@dst_ids[..rows.length], slots) -> false,
                 _ -> resolve_parents(@dst_ids[..rows.length], slots, parents, dst_parents, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine load(
@@ -616,7 +651,7 @@ public machine load(
     parents: @[u64],
     identity_count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         catalog.count != 0 || catalog.parent_count != 0 -> false,
         !load_into(rows, parents, identity_count, @mutable catalog.ids[..], @mutable catalog.services[..], @mutable catalog.parents[..], @mutable catalog.index_slots[..]) ->
             false,
@@ -625,5 +660,6 @@ public machine load(
             catalog.parent_count = parents.length;
             true
         }
-    }
+    };
+    outcome
 }

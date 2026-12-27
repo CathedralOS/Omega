@@ -8,8 +8,9 @@ machine membership_root_symbol_loop(
     remaining_steps: u64
 ) -> |reflection|::SymbolKey
     reaches none
-    terminates by remaining_steps {
-    transition remaining_steps > 0u64 && current_expr != |demanded|::INVALID_HANDLE {
+    terminates by remaining_steps
+{
+    let outcome: |reflection|::SymbolKey = match remaining_steps > 0u64 && current_expr != |demanded|::INVALID_HANDLE {
         false -> |reflection|::invalid_symbol_key(),
         true -> {
             let position: u64 = current_expr as u64;
@@ -32,7 +33,8 @@ machine membership_root_symbol_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine params_contain_symbol_loop(
@@ -45,15 +47,17 @@ machine params_contain_symbol_loop(
     reaches none
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
-    terminates by params_length - param_offset {
-    transition param_offset < params_length {
+    terminates by params_length - param_offset
+{
+    let outcome: bool8 = match param_offset < params_length {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(params[params_start + param_offset].symbol, target_symbol) {
                 true -> true,
                 false -> params_contain_symbol_loop(params, params_start, params_length, param_offset + 1u64, target_symbol)
             }
-    }
+    };
+    outcome
 }
 
 machine all_facts_plain_param_membership_loop(
@@ -70,8 +74,9 @@ machine all_facts_plain_param_membership_loop(
     requires facts_start <= proof_facts.length && facts_length <= proof_facts.length - facts_start
     requires fact_offset <= facts_length
     requires params_start <= params.length && params_length <= params.length - params_start
-    terminates by facts_length - fact_offset {
-    transition fact_offset < facts_length {
+    terminates by facts_length - fact_offset
+{
+    let outcome: bool8 = match fact_offset < facts_length {
         false -> true,
         true -> {
             let fact: |demanded|::ProofFactRecord = proof_facts[facts_start + fact_offset];
@@ -100,7 +105,8 @@ machine all_facts_plain_param_membership_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demanded.rs::signature_requires_all_parameters`.
@@ -115,8 +121,9 @@ machine signature_requires_all_parameters_loop(
     reaches none
     requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
     requires contract_offset <= signature.contracts_length
-    terminates by signature.contracts_length - contract_offset {
-    transition contract_offset < signature.contracts_length {
+    terminates by signature.contracts_length - contract_offset
+{
+    let outcome: bool8 = match contract_offset < signature.contracts_length {
         false -> false,
         true -> {
             let contract: |demanded|::SignatureContractRecord = contracts[signature.contracts_start + contract_offset];
@@ -149,5 +156,6 @@ machine signature_requires_all_parameters_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }

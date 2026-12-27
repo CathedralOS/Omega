@@ -53,15 +53,16 @@ machine active_overlays_strictly_sorted(
     overlays: @[|rv|::SliceRange],
     pool: @[u8]
 ) -> bool8 {
-    transition overlays.length == 0u64 {
+    let outcome: bool8 = match overlays.length == 0u64 {
         true -> true,
         false -> {
-            transition overlays.length == 1u64 {
+            match overlays.length == 1u64 {
                 true -> overlays[0u64].start <= overlays[0u64].end && overlays[0u64].end <= pool.length,
                 false -> walk(overlays, pool, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         overlays: @[|rv|::SliceRange],
@@ -69,17 +70,18 @@ machine active_overlays_strictly_sorted(
         overlay_index: u64
     ) -> bool8
         requires overlays.length >= 2u64 && overlay_index <= overlays.length - 1u64
-        terminates by overlays.length - overlay_index {
-        transition overlay_index < overlays.length - 1u64 {
+        terminates by overlays.length - overlay_index
+    {
+        let outcome: bool8 = match overlay_index < overlays.length - 1u64 {
             true -> {
                 let left: |rv|::SliceRange = overlays[overlay_index];
                 let right: |rv|::SliceRange = overlays[overlay_index + 1u64];
-                transition left.start <= left.end && left.end <= pool.length {
+                match left.start <= left.end && left.end <= pool.length {
                     true -> {
-                        transition right.start <= right.end && right.end <= pool.length {
+                        match right.start <= right.end && right.end <= pool.length {
                             true -> {
                                 let cmp: i8 = |rv|::bytes_cmp(pool[left.start..left.end], pool[right.start..right.end]);
-                                transition cmp < 0i8 {
+                                match cmp < 0i8 {
                                     true -> walk(overlays, pool, overlay_index + 1u64),
                                     false -> false
                                 }
@@ -91,7 +93,8 @@ machine active_overlays_strictly_sorted(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -102,13 +105,14 @@ machine find_reservation_by_name(
     reservation_index: u64
 ) -> u64
     requires reservation_index <= reservations.length
-    terminates by reservations.length - reservation_index {
-    transition reservation_index < reservations.length {
+    terminates by reservations.length - reservation_index
+{
+    let outcome: u64 = match reservation_index < reservations.length {
         true -> {
             let range_value: |rv|::SliceRange = reservations[reservation_index].name;
-            transition range_value.start <= range_value.end && range_value.end <= model_name_pool.length {
+            match range_value.start <= range_value.end && range_value.end <= model_name_pool.length {
                 true -> {
-                    transition |rv|::bytes_eq(name, model_name_pool[range_value.start..range_value.end]) {
+                    match |rv|::bytes_eq(name, model_name_pool[range_value.start..range_value.end]) {
                         true -> reservation_index,
                         false -> find_reservation_by_name(name, reservations, model_name_pool, reservation_index + 1u64)
                     }
@@ -117,7 +121,8 @@ machine find_reservation_by_name(
             }
         },
         false -> reservations.length
-    }
+    };
+    outcome
 }
 
 data AppendU16Result [copy] {
@@ -133,10 +138,11 @@ machine append_u16_slice(
 ) -> AppendU16Result
     requires dst_len <= destination.length && element_index <= source.length
     ensures !result.ok || result.next_len <= destination.length
-    terminates by source.length - element_index {
-    transition element_index < source.length {
+    terminates by source.length - element_index
+{
+    let outcome: AppendU16Result = match element_index < source.length {
         true -> {
-            transition dst_len < destination.length {
+            match dst_len < destination.length {
                 true -> {
                     destination[dst_len] = source[element_index];
                     append_u16_slice(destination, dst_len + 1u64, source, element_index + 1u64)
@@ -145,7 +151,8 @@ machine append_u16_slice(
             }
         },
         false -> AppendU16Result { ok: true, next_len: dst_len }
-    }
+    };
+    outcome
 }
 
 public machine validate_register_reservation_profile(
@@ -162,13 +169,13 @@ public machine validate_register_reservation_profile(
     model_name_pool: @[u8],
     model_unit_pool: @[u16]
 ) -> ReservationProfileResult {
-    transition profile_name.length == 0u64 {
+    let outcome: ReservationProfileResult = match profile_name.length == 0u64 {
         true -> fail_res(RES_PROF_ERR_EMPTY_NAME, 0u64),
         false -> {
-            transition target.architecture > |tp|::ARCH_ALPHA || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
+            match target.architecture > |tp|::ARCH_ALPHA || target.object_format > |tp|::FMT_ALPHA_TAPE || target.architecture != model_architecture {
                 true -> fail_res(RES_PROF_ERR_TARGET_ARCH_MISMATCH, 0u64),
                 false -> {
-                    transition !active_overlays_strictly_sorted(active_overlays, active_name_pool) {
+                    match !active_overlays_strictly_sorted(active_overlays, active_name_pool) {
                         true -> fail_res(RES_PROF_ERR_NON_CANONICAL_OVERLAY_NAMES, 0u64),
                         false ->
                             collect_units(
@@ -190,7 +197,8 @@ public machine validate_register_reservation_profile(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_units(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -208,8 +216,9 @@ public machine validate_register_reservation_profile(
         overlay_index: u64
     ) -> ReservationProfileResult
         requires out_len <= reserved_out.length && overlay_index <= active_overlays.length
-        terminates by active_overlays.length - overlay_index {
-        transition overlay_index < active_overlays.length {
+        terminates by active_overlays.length - overlay_index
+    {
+        let outcome: ReservationProfileResult = match overlay_index < active_overlays.length {
             false -> finalize(enc, scratch, reserved_out, out_len, profile_name, active_overlays, active_name_pool, target, physical_identity),
             true -> {
                 let step: AppendU16Result = append_overlay_units(
@@ -221,7 +230,7 @@ public machine validate_register_reservation_profile(
                     model_name_pool,
                     model_unit_pool
                 );
-                transition {
+                match {
                     step.ok ->
                         collect_units(
                             enc,
@@ -242,7 +251,8 @@ public machine validate_register_reservation_profile(
                     _ -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, overlay_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_overlay_units(
@@ -255,17 +265,18 @@ public machine validate_register_reservation_profile(
         model_unit_pool: @[u16]
     ) -> AppendU16Result
         requires out_len <= reserved_out.length
-        ensures !result.ok || result.next_len <= reserved_out.length {
-        transition {
+        ensures !result.ok || result.next_len <= reserved_out.length
+    {
+        let outcome: AppendU16Result = match {
             nr.start > nr.end || nr.end > active_name_pool.length -> AppendU16Result { ok: false, next_len: 0u64 },
             _ -> {
                 let nm: @[u8] = active_name_pool[nr.start..nr.end];
                 let found: u64 = find_reservation_by_name(nm, model_reservations, model_name_pool, 0u64);
-                transition {
+                match {
                     found >= model_reservations.length -> AppendU16Result { ok: false, next_len: 0u64 },
                     _ -> {
                         let ur: |rv|::SliceRange = model_reservations[found].units;
-                        transition {
+                        match {
                             ur.start > ur.end || ur.end > model_unit_pool.length -> AppendU16Result { ok: false, next_len: 1u64 },
                             _ -> {
                                 let app: AppendU16Result = append_u16_slice(reserved_out, out_len, model_unit_pool[ur.start..ur.end], 0u64);
@@ -278,7 +289,8 @@ public machine validate_register_reservation_profile(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize(
@@ -292,7 +304,8 @@ public machine validate_register_reservation_profile(
         target: |tp|::NativeTarget,
         physical_identity: @[u8; 32]
     ) -> ReservationProfileResult
-        requires raw_len <= reserved_out.length {
+        requires raw_len <= reserved_out.length
+    {
         let dedup_len: u64 = |rv|::sort_dedup_u16(reserved_out, raw_len);
         let w0: |cb|::WriteResult = |id|::encode_native_target(scratch, 0u64, target);
         let w1: |cb|::WriteResult = match w0.ok {
@@ -312,7 +325,7 @@ public machine validate_register_reservation_profile(
             true -> |id|::encode_u16_list(scratch, w4.next_pos, @reserved_out[0u64..dedup_len]),
             false -> w4
         };
-        transition !w5.ok || w5.next_pos > scratch.length {
+        let outcome: ReservationProfileResult = match !w5.ok || w5.next_pos > scratch.length {
             true -> fail_res(RES_PROF_ERR_BUFFER_TOO_SMALL, 0u64),
             false -> {
                 let domain: [u8; 47] = "omega.register-reservation-profile-identity.v1\0";
@@ -324,7 +337,8 @@ public machine validate_register_reservation_profile(
                     identity: dig
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_overlay_names(
@@ -335,13 +349,15 @@ public machine validate_register_reservation_profile(
         overlay_index: u64
     ) -> |cb|::WriteResult
         requires overlay_index <= overlays.length
-        terminates by overlays.length - overlay_index {
-        transition !current.ok || overlay_index >= overlays.length {
+        terminates by overlays.length - overlay_index
+    {
+        let outcome: |cb|::WriteResult = match !current.ok || overlay_index >= overlays.length {
             true -> current,
             false -> {
                 let writer: |cb|::WriteResult = |id|::encode_string_range(out, current.next_pos, overlays[overlay_index], pool);
                 encode_overlay_names(out, writer, overlays, pool, overlay_index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }

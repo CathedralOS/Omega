@@ -84,7 +84,8 @@ public machine play_wave(
 ) -> i32
     blocks?
     terminates?
-    reaches |output|::AudioOutput {
+    reaches |output|::AudioOutput
+{
     let pool: u64 = blocks? AppKit::pool();
     let loaded: i8 = blocks? AppKit::load();
     let status: i32 = match loaded != 0 {
@@ -110,7 +111,8 @@ machine play_data(
 ) -> i32
     blocks?
     terminates?
-    reaches |output|::AudioOutput {
+    reaches |output|::AudioOutput
+{
     let name: [u8; 8] = "NSSound\0";
     let allocate_name: [u8; 16] = "alloc\0\0\0\0\0\0\0\0\0\0\0";
     let init_name: [u8; 16] = "initWithData:\0\0\0";
@@ -123,7 +125,7 @@ machine play_data(
     let playing: u64 = blocks? AppKit::selector(@state_name);
     let receiver: u64 = blocks? AppKit::allocate(class_id, allocate);
     let sound: u64 = blocks? AppKit::init(receiver, init, data);
-    transition sound != 0 {
+    let outcome: i32 = match sound != 0 {
         true -> {
             let started: i8 = blocks? AppKit::state (sound, play);
             let status: i32 = match started != 0 {
@@ -134,7 +136,8 @@ machine play_data(
             status
         },
         false -> -1
-    }
+    };
+    outcome
 
     machine wait_for_completion(
         sound: u64,
@@ -142,13 +145,17 @@ machine play_data(
     ) -> i32
         blocks?
         terminates?
-        reaches |output|::AudioOutput {
+        reaches |output|::AudioOutput
+    {
         let active: i8 = blocks? AppKit::state (sound, playing);
-        transition active != 0 {
+        match active != 0 {
             true -> {
                 _ = blocks? AppKit::pause(5000);
-                blocks? wait_for_completion(sound, playing)
             },
+            false -> {}
+        };
+        transition active != 0 {
+            true -> blocks? wait_for_completion(sound, playing),
             false -> 0
         }
     }

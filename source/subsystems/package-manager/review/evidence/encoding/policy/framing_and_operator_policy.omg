@@ -59,7 +59,8 @@ public machine policy_reader_init(
     input_len: u64,
     limits: PolicyRecoveryLimits
 ) -> ReaderInitResult
-    reaches none {
+    reaches none
+{
     let empty: PolicyReader = PolicyReader {
         pos: 0u64,
         len: 0u64,
@@ -68,7 +69,7 @@ public machine policy_reader_init(
         depth: 0u64,
         limits: limits
     };
-    match input_len > limits.maximum_bytes {
+    transition input_len > limits.maximum_bytes {
         true -> ReaderInitResult { status: REC_ERR_INPUT_TOO_LARGE, reader: empty },
         false ->
             ReaderInitResult {
@@ -88,8 +89,9 @@ public machine policy_reader_init(
 public machine policy_reader_finish(
     reader: PolicyReader
 ) -> u8
-    reaches none {
-    match reader.pos == reader.len {
+    reaches none
+{
+    transition reader.pos == reader.len {
         true -> REC_OK,
         false -> REC_ERR_TRAILING_BYTES
     }
@@ -104,7 +106,8 @@ machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> MulU64
-    reaches none {
+    reaches none
+{
     step(left, right, 0u64, 64u64)
 
     machine step(
@@ -113,8 +116,9 @@ machine checked_mul_u64(
         accumulator: u64,
         rem_bits: u64
     ) -> MulU64
-        terminates by rem_bits {
-        transition second_value > 0u64 && rem_bits > 0u64 {
+        terminates by rem_bits
+    {
+        let outcome: MulU64 = match second_value > 0u64 && rem_bits > 0u64 {
             false -> MulU64 { ok: true, value: accumulator },
             true -> {
                 let odd: bool8 = (second_value & 1u64) != 0u64;
@@ -137,7 +141,8 @@ machine checked_mul_u64(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,8 +154,9 @@ public machine policy_reader_charge_sequence(
     min_encoded_bytes: u64,
     elem_owned_bytes: u64
 ) -> u8
-    reaches none {
-    match count > reader.remaining_elements {
+    reaches none
+{
+    let outcome: u8 = match count > reader.remaining_elements {
         true -> REC_ERR_ELEMENT_LIMIT,
         false -> {
             let rem_bytes: u64 = match reader.pos <= reader.len {
@@ -176,15 +182,17 @@ public machine policy_reader_charge_sequence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `framing/reader.rs::Reader::nested` entry guard.
 public machine policy_reader_enter_nested(
     reader: @mutable PolicyReader
 ) -> u8
-    reaches none {
-    match reader.depth >= reader.limits.maximum_depth {
+    reaches none
+{
+    let outcome: u8 = match reader.depth >= reader.limits.maximum_depth {
         true -> REC_ERR_NESTING_LIMIT,
         false ->
             match reader.remaining_elements == 0u64 {
@@ -195,20 +203,23 @@ public machine policy_reader_enter_nested(
                     REC_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine policy_reader_leave_nested(
     reader: @mutable PolicyReader
 ) -> u8
-    reaches none {
-    match reader.depth == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match reader.depth == 0u64 {
         true -> REC_ERR_INVALID_VALUE,
         false -> {
             reader.depth = reader.depth - 1u64;
             REC_OK
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `framing/text.rs::nibble`: lowercase hex nibble `0-9`, `a-f`.
@@ -216,15 +227,17 @@ public machine policy_reader_leave_nested(
 public machine hex_nibble(
     byte: u8
 ) -> u8
-    reaches none {
-    match byte >= 48u8 && byte <= 57u8 {
+    reaches none
+{
+    let outcome: u8 = match byte >= 48u8 && byte <= 57u8 {
         true -> byte - 48u8,
         false ->
             match byte >= 97u8 && byte <= 102u8 {
                 true -> byte - 87u8,
                 false -> 255u8
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `framing/text.rs::Tokens::quoted`: validates a quoted string with
@@ -233,7 +246,8 @@ public machine scan_quoted_field(
     input: @[u8],
     offset: u64
 ) -> QuotedScanResult
-    reaches none {
+    reaches none
+{
     let zero: QuotedScanResult = QuotedScanResult {
         status: REC_ERR_INVALID_VALUE,
         content_start: 0u64,
@@ -241,7 +255,7 @@ public machine scan_quoted_field(
         decoded_len: 0u64,
         next_offset: offset
     };
-    match offset <= input.length {
+    let outcome: QuotedScanResult = match offset <= input.length {
         false -> zero,
         true -> {
             let start_ws: u64 = skip_ws(input, offset);
@@ -250,7 +264,8 @@ public machine scan_quoted_field(
                 true -> scan_body(input, start_ws + 1u64, start_ws + 1u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine is_ws(
         byte: u8
@@ -263,8 +278,10 @@ public machine scan_quoted_field(
         index: u64
     ) -> u64
         requires index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length && is_ws(slice[index]) {
+        terminates by slice.length - index
+    {
+        let selected_branch: bool8 = index < slice.length && is_ws(slice[index]);
+        transition selected_branch {
             false -> index,
             true -> skip_ws(slice, index + 1u64)
         }
@@ -277,8 +294,9 @@ public machine scan_quoted_field(
         dlen: u64
     ) -> QuotedScanResult
         requires index <= slice.length && dlen <= index
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: QuotedScanResult = match index < slice.length {
             false -> QuotedScanResult {
                     status: REC_ERR_UNEXPECTED_END,
                     content_start: 0u64,
@@ -380,7 +398,8 @@ public machine scan_quoted_field(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -389,7 +408,8 @@ public machine decode_quoted_field(
     encoded: @[u8],
     out: @mutable [u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     decode_loop(encoded, out, 0u64, 0u64)
 
     machine decode_loop(
@@ -399,8 +419,9 @@ public machine decode_quoted_field(
         di: u64
     ) -> u64
         requires si <= source.length && di <= destination.length
-        terminates by source.length - si {
-        transition si < source.length && di < destination.length {
+        terminates by source.length - si
+    {
+        let outcome: u64 = match si < source.length && di < destination.length {
             false -> di,
             true -> {
                 let byte: u8 = source[si];
@@ -449,7 +470,8 @@ public machine decode_quoted_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -476,7 +498,8 @@ machine match_raw_bytes(
     position: u64,
     lit: @[u8]
 ) -> MatchPos
-    reaches none {
+    reaches none
+{
     step(expected, position, lit, 0u64)
 
     machine step(
@@ -486,15 +509,17 @@ machine match_raw_bytes(
         index: u64
     ) -> MatchPos
         requires index <= list.length
-        terminates by list.length - index {
-        transition index < list.length {
+        terminates by list.length - index
+    {
+        let outcome: MatchPos = match index < list.length {
             false -> MatchPos { ok: true, pos: position },
             true ->
                 match position < exp.length && exp[position] == list[index] {
                     false -> MatchPos { ok: false, pos: position },
                     true -> step(exp, position + 1u64, list, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -503,8 +528,9 @@ machine match_raw_byte(
     position: u64,
     byte: u8
 ) -> MatchPos
-    reaches none {
-    match position < expected.length && expected[position] == byte {
+    reaches none
+{
+    transition position < expected.length && expected[position] == byte {
         true -> MatchPos { ok: true, pos: position + 1u64 },
         false -> MatchPos { ok: false, pos: position }
     }
@@ -517,7 +543,8 @@ machine match_escaped_bytes(
     position: u64,
     lit: @[u8]
 ) -> MatchPos
-    reaches none {
+    reaches none
+{
     step(expected, position, lit, 0u64)
 
     machine is_special(
@@ -533,8 +560,9 @@ machine match_escaped_bytes(
         index: u64
     ) -> MatchPos
         requires index <= list.length
-        terminates by list.length - index {
-        transition index < list.length {
+        terminates by list.length - index
+    {
+        let outcome: MatchPos = match index < list.length {
             false -> MatchPos { ok: true, pos: position },
             true -> {
                 let byte: u8 = list[index];
@@ -557,7 +585,8 @@ machine match_escaped_bytes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -567,7 +596,8 @@ machine match_double_escaped_bytes(
     position: u64,
     lit: @[u8]
 ) -> MatchPos
-    reaches none {
+    reaches none
+{
     step(expected, position, lit, 0u64)
 
     machine is_special(
@@ -583,8 +613,9 @@ machine match_double_escaped_bytes(
         index: u64
     ) -> MatchPos
         requires index <= list.length
-        terminates by list.length - index {
-        transition index < list.length {
+        terminates by list.length - index
+    {
+        let outcome: MatchPos = match index < list.length {
             false -> MatchPos { ok: true, pos: position },
             true -> {
                 let byte: u8 = list[index];
@@ -620,7 +651,8 @@ machine match_double_escaped_bytes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -629,8 +661,9 @@ machine match_digest_hex(
     position: u64,
     digest: @[u8]
 ) -> MatchPos
-    reaches none {
-    match digest.length != 32u64 {
+    reaches none
+{
+    transition digest.length != 32u64 {
         true -> MatchPos { ok: false, pos: position },
         false -> step(expected, position, digest, 0u64)
     }
@@ -642,8 +675,9 @@ machine match_digest_hex(
         index: u64
     ) -> MatchPos
         requires index <= depth.length
-        terminates by depth.length - index {
-        transition index < depth.length {
+        terminates by depth.length - index
+    {
+        let outcome: MatchPos = match index < depth.length {
             false -> MatchPos { ok: true, pos: position },
             true -> {
                 let byte: u8 = depth[index];
@@ -660,7 +694,8 @@ machine match_digest_hex(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -672,9 +707,10 @@ machine match_named_callable_prefix(
     path: @[u8],
     params: @[u8]
 ) -> MatchPos
-    reaches none {
+    reaches none
+{
     let first_param: MatchPos = match_raw_bytes(expected, 0u64, @LIT_NAMED_CALLABLE[..]);
-    match first_param.ok {
+    let outcome: MatchPos = match first_param.ok {
         false -> first_param,
         true -> {
             let second_param: MatchPos = match_raw_bytes(expected, first_param.pos, @LIT_PATH_OPEN[..]);
@@ -756,7 +792,8 @@ machine match_named_callable_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operator_policy.rs::PackageReviewNominalIdentity::matches_named_callable`:
@@ -769,9 +806,10 @@ public machine match_named_callable_coordinate(
     params: @[u8],
     result_dispatch: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
-    match pref.ok {
+    let outcome: bool8 = match pref.ok {
         false -> false,
         true -> {
             let second_param: MatchPos = match_escaped_bytes(expected, pref.pos, result_dispatch);
@@ -783,7 +821,8 @@ public machine match_named_callable_coordinate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operator_policy.rs::extract_named_callable_result_dispatch`:
@@ -796,9 +835,10 @@ public machine extract_named_callable_result_dispatch(
     params: @[u8],
     out: @mutable [u8]
 ) -> ExtractDispatchResult
-    reaches none {
+    reaches none
+{
     let pref: MatchPos = match_named_callable_prefix(expected, owner_kind, owner_digest, path, params);
-    match pref.ok && pref.pos <= expected.length {
+    transition pref.ok && pref.pos <= expected.length {
         false -> ExtractDispatchResult { ok: false, len: 0u64 },
         true -> read_atom(expected, pref.pos, out, 0u64)
     }
@@ -810,8 +850,9 @@ public machine extract_named_callable_result_dispatch(
         wi: u64
     ) -> ExtractDispatchResult
         requires index <= exp.length && wi <= destination.length
-        terminates by exp.length - index {
-        transition index < exp.length {
+        terminates by exp.length - index
+    {
+        let outcome: ExtractDispatchResult = match index < exp.length {
             false -> ExtractDispatchResult { ok: false, len: 0u64 },
             true -> {
                 let byte: u8 = exp[index];
@@ -848,6 +889,7 @@ public machine extract_named_callable_result_dispatch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

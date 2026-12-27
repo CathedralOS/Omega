@@ -23,7 +23,8 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition condition {
         true -> {},
         _ -> {
@@ -36,7 +37,8 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left_bytes.length != right_bytes.length {
         true -> false,
         _ -> compare_from(left_bytes, right_bytes, 0u64)
@@ -49,7 +51,8 @@ machine bytes_equal(
     ) -> bool8
         requires left_bytes.length == right_bytes.length, byte_index <= left_bytes.length
         reaches none
-        terminates by left_bytes.length - byte_index {
+        terminates by left_bytes.length - byte_index
+    {
         transition {
             byte_index >= left_bytes.length -> true,
             left_bytes[byte_index] != right_bytes[byte_index] -> false,
@@ -60,7 +63,8 @@ machine bytes_equal(
 
 public machine test_cpu_features_x86_and_aarch64_metadata()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     walk_x86_features(0u64);
     walk_aarch64_features(0u64);
 
@@ -88,39 +92,48 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     )
         requires feature_index <= |cpu_features|::X86_FEATURE_COUNT
         crashes? Trap
-        terminates by |cpu_features|::X86_FEATURE_COUNT - feature_index {
+        terminates by |cpu_features|::X86_FEATURE_COUNT - feature_index
+    {
         transition feature_index >= |cpu_features|::X86_FEATURE_COUNT {
             true -> {},
-            _ -> {
-                let feature_code: u8 = feature_index as u8;
-                let source_case: @[u8] = |cpu_features|::x86_feature_source_case(feature_code);
-                let feature_name: @[u8] = |cpu_features|::x86_feature_name(feature_code);
-                let feature_tag: u8 = |cpu_features|::x86_feature_tag(feature_code);
-                let feature_bit: u32 = |cpu_features|::x86_feature_bit(feature_code);
-                let from_tag: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_tag(feature_tag);
-                let from_case: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_source_case(source_case);
-                let from_name: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_name(feature_name);
-                let wrapped: |cpu_features|::CpuFeature = |cpu_features|::cpu_feature_x86_64(feature_code);
-                let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(wrapped);
-                let roundtrip: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_tags(tags.architecture_tag, tags.feature_tag);
-                let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_X86_64, source_case);
-                let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_X86_64, feature_name);
+            _ -> walk_x86_features_advance(feature_index)
+        }
 
-                match feature_tag >= 1u8 && feature_tag <= (|cpu_features|::X86_FEATURE_COUNT as u8) {
-                    true -> require_true(feature_bit == (1u32 << ((feature_tag - 1u8) as u32))),
-                    false -> require_true(false)
-                };
-                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && from_tag.found && from_tag.feature == feature_code
-                    && from_case.found && from_case.feature == feature_code && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 0u8
-                    && tags.feature_tag == feature_tag && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_X86_64 && roundtrip.value.feature == feature_code
-                    && by_case.found && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code && bytes_equal(
-                    |cpu_features|::cpu_feature_name(wrapped),
-                    feature_name
-                ) && bytes_equal(|cpu_features|::cpu_feature_source_case(wrapped), source_case);
+        machine walk_x86_features_advance(
+            feature_index: u64
+        )
+            requires feature_index < |cpu_features|::X86_FEATURE_COUNT
+            crashes? Trap
+            terminates by |cpu_features|::X86_FEATURE_COUNT - feature_index
+        {
+            let feature_code: u8 = feature_index as u8;
+            let source_case: @[u8] = |cpu_features|::x86_feature_source_case(feature_code);
+            let feature_name: @[u8] = |cpu_features|::x86_feature_name(feature_code);
+            let feature_tag: u8 = |cpu_features|::x86_feature_tag(feature_code);
+            let feature_bit: u32 = |cpu_features|::x86_feature_bit(feature_code);
+            let from_tag: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_tag(feature_tag);
+            let from_case: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_source_case(source_case);
+            let from_name: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::x86_feature_from_name(feature_name);
+            let wrapped: |cpu_features|::CpuFeature = |cpu_features|::cpu_feature_x86_64(feature_code);
+            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(wrapped);
+            let roundtrip: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_tags(tags.architecture_tag, tags.feature_tag);
+            let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_X86_64, source_case);
+            let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_X86_64, feature_name);
 
-                require_true(feature_ok);
-                walk_x86_features(feature_index + 1u64)
-            }
+            match feature_tag >= 1u8 && feature_tag <= (|cpu_features|::X86_FEATURE_COUNT as u8) {
+                true -> require_true(feature_bit == (1u32 << ((feature_tag - 1u8) as u32))),
+                false -> require_true(false)
+            };
+            let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && from_tag.found && from_tag.feature == feature_code
+                && from_case.found && from_case.feature == feature_code && from_name.found && from_name.feature == feature_code && tags.architecture_tag == 0u8
+                && tags.feature_tag == feature_tag && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_X86_64 && roundtrip.value.feature == feature_code
+                && by_case.found && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code && bytes_equal(
+                |cpu_features|::cpu_feature_name(wrapped),
+                feature_name
+            ) && bytes_equal(|cpu_features|::cpu_feature_source_case(wrapped), source_case);
+
+            require_true(feature_ok);
+            walk_x86_features(feature_index + 1u64)
         }
     }
 
@@ -129,43 +142,53 @@ public machine test_cpu_features_x86_and_aarch64_metadata()
     )
         requires feature_index <= |cpu_features|::AARCH64_FEATURE_COUNT
         crashes? Trap
-        terminates by |cpu_features|::AARCH64_FEATURE_COUNT - feature_index {
+        terminates by |cpu_features|::AARCH64_FEATURE_COUNT - feature_index
+    {
         transition feature_index >= |cpu_features|::AARCH64_FEATURE_COUNT {
             true -> {},
-            _ -> {
-                let feature_code: u8 = feature_index as u8;
-                let source_case: @[u8] = |cpu_features|::aarch64_feature_source_case(feature_code);
-                let feature_name: @[u8] = |cpu_features|::aarch64_feature_name(feature_code);
-                let feature_tag: u8 = |cpu_features|::aarch64_feature_tag(feature_code);
-                let feature_bit: u32 = |cpu_features|::aarch64_feature_bit(feature_code);
-                let from_tag: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_tag(feature_tag);
-                let from_case: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_source_case(source_case);
-                let from_name: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_name(feature_name);
-                let wrapped: |cpu_features|::CpuFeature = |cpu_features|::cpu_feature_aarch64(feature_code);
-                let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(wrapped);
-                let roundtrip: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_tags(tags.architecture_tag, tags.feature_tag);
-                let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_AARCH64, source_case);
-                let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, feature_name);
+            _ -> walk_aarch64_features_advance(feature_index)
+        }
 
-                let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= 5u8 && feature_bit != 0u32
-                    && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code && from_name.found
-                    && from_name.feature == feature_code && tags.architecture_tag == 1u8 && tags.feature_tag == feature_tag && roundtrip.found
-                    && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_AARCH64 && roundtrip.value.feature == feature_code && by_case.found
-                    && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code && bytes_equal(
-                    |cpu_features|::cpu_feature_name(wrapped),
-                    feature_name
-                ) && bytes_equal(|cpu_features|::cpu_feature_source_case(wrapped), source_case);
+        machine walk_aarch64_features_advance(
+            feature_index: u64
+        )
+            requires feature_index < |cpu_features|::AARCH64_FEATURE_COUNT
+            crashes? Trap
+            terminates by |cpu_features|::AARCH64_FEATURE_COUNT - feature_index
+        {
+            let feature_code: u8 = feature_index as u8;
+            let source_case: @[u8] = |cpu_features|::aarch64_feature_source_case(feature_code);
+            let feature_name: @[u8] = |cpu_features|::aarch64_feature_name(feature_code);
+            let feature_tag: u8 = |cpu_features|::aarch64_feature_tag(feature_code);
+            let feature_bit: u32 = |cpu_features|::aarch64_feature_bit(feature_code);
+            let from_tag: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_tag(feature_tag);
+            let from_case: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_source_case(source_case);
+            let from_name: |cpu_features|::CpuFeatureCodeResult = |cpu_features|::aarch64_feature_from_name(feature_name);
+            let wrapped: |cpu_features|::CpuFeature = |cpu_features|::cpu_feature_aarch64(feature_code);
+            let tags: |cpu_features|::CpuFeatureTags = |cpu_features|::cpu_feature_tags(wrapped);
+            let roundtrip: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_tags(tags.architecture_tag, tags.feature_tag);
+            let by_case: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_source_case(|cpu_features|::CPU_ARCH_AARCH64, source_case);
+            let by_name: |cpu_features|::CpuFeatureResult = |cpu_features|::cpu_feature_from_name(|cpu_features|::CPU_ARCH_AARCH64, feature_name);
 
-                require_true(feature_ok);
-                walk_aarch64_features(feature_index + 1u64)
-            }
+            let feature_ok: bool8 = source_case.length > 0u64 && feature_name.length > 0u64 && feature_tag >= 1u8 && feature_tag <= 5u8 && feature_bit != 0u32
+                && from_tag.found && from_tag.feature == feature_code && from_case.found && from_case.feature == feature_code && from_name.found
+                && from_name.feature == feature_code && tags.architecture_tag == 1u8 && tags.feature_tag == feature_tag && roundtrip.found && roundtrip.value.architecture == |cpu_features|::CPU_ARCH_AARCH64
+                && roundtrip.value.feature == feature_code && by_case.found && by_case.value.feature == feature_code && by_name.found && by_name.value.feature == feature_code
+                && bytes_equal(|cpu_features|::cpu_feature_name(wrapped), feature_name) && bytes_equal(
+                |cpu_features|::cpu_feature_source_case(wrapped),
+                source_case
+            );
+
+            require_true(feature_ok);
+            walk_aarch64_features(feature_index + 1u64)
         }
     }
 }
 
 public machine test_cpu_feature_sets_implications_and_policies()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // X86 implication closure tests.
     let empty_x86: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_empty();
     let avx512bw_closed: |cpu_features|::X86FeatureSet = |cpu_features|::x86_feature_set_with_implied(|cpu_features|::x86_feature_set_from_feature(|cpu_features|::X86_FEATURE_AVX512BW));
@@ -279,7 +302,8 @@ public machine test_cpu_feature_sets_implications_and_policies()
 
 public machine test_packed_integer_intrinsics_exhaustive_catalog()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let immediate_total: u64 = walk_primitives(0u64, 0u64);
 
     // Interleaved lanes exact checks.
@@ -375,40 +399,49 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
     ) -> u64
         requires ordinal <= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT, immediate_accumulator <= ordinal
         crashes? Trap
-        terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal {
+        terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal
+    {
         transition ordinal >= |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT {
             true -> immediate_accumulator,
-            _ -> {
-                let primitive_id: u16 = ordinal as u16;
-                let mnemonic: @[u8] = |packed_intrinsics|::packed_integer_mnemonic(primitive_id);
-                let roundtrip: |packed_intrinsics|::PackedIntegerResult = |packed_intrinsics|::packed_integer_from_mnemonic(mnemonic);
-                let input_count: u64 = |packed_intrinsics|::packed_integer_inputs(primitive_id);
-                let immediate_count: u64 = |packed_intrinsics|::packed_integer_immediates(primitive_id);
-                let classified: |packed_intrinsics|::PackedSealedClassification = |packed_intrinsics|::packed_integer_classify_bundled(
-                    |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER,
-                    mnemonic
-                );
-                let wrong_file: |packed_intrinsics|::PackedSealedClassification = |packed_intrinsics|::packed_integer_classify_bundled(
-                    |bundled_files|::BF_CORE_RESIDENT,
-                    mnemonic
-                );
-                let requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(primitive_id);
-                let asm_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
+            _ -> walk_primitives_advance(ordinal, immediate_accumulator)
+        }
 
-                let primitive_ok: bool8 = |packed_intrinsics|::packed_integer_is_valid(primitive_id) && mnemonic.length > 0u64 && roundtrip.found
-                    && roundtrip.primitive == primitive_id && input_count >= 1u64 && input_count <= 3u64 && immediate_count <= 1u64 && classified.found
-                    && classified.primitive == primitive_id && classified.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && classified.intrinsic.sub == |sealed_intrinsics|::CP_PACKED_INTEGER
-                    && !wrong_file.found && !|cpu_features|::x86_feature_set_is_empty(requirement.x86_64) && !|cpu_features|::aarch64_feature_set_is_empty(requirement.aarch64)
-                    && asm_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && asm_entry.contract.shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER
-                    && asm_entry.contract.shape_payload == primitive_id && asm_entry.contract.target == |inline_asm|::ASM_TARGET_ANY && asm_entry.contract.availability == |inline_asm|::ASM_AVAIL_USER_CHECKED
-                    && asm_entry.contract.required_authority == |inline_asm|::ASM_AUTHORITY_NONE && |inline_asm|::asm_contract_clobber_count(asm_entry.contract) == 0u64;
+        machine walk_primitives_advance(
+            ordinal: u64,
+            immediate_accumulator: u64
+        ) -> u64
+            requires ordinal < |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT, immediate_accumulator <= ordinal
+            crashes? Trap
+            terminates by |packed_intrinsics|::PACKED_INTEGER_PRIMITIVE_COUNT - ordinal
+        {
+            let primitive_id: u16 = ordinal as u16;
+            let mnemonic: @[u8] = |packed_intrinsics|::packed_integer_mnemonic(primitive_id);
+            let roundtrip: |packed_intrinsics|::PackedIntegerResult = |packed_intrinsics|::packed_integer_from_mnemonic(mnemonic);
+            let input_count: u64 = |packed_intrinsics|::packed_integer_inputs(primitive_id);
+            let immediate_count: u64 = |packed_intrinsics|::packed_integer_immediates(primitive_id);
+            let classified: |packed_intrinsics|::PackedSealedClassification = |packed_intrinsics|::packed_integer_classify_bundled(
+                |bundled_files|::BF_CORE_ASSEMBLY_PACKED_INTEGER,
+                mnemonic
+            );
+            let wrong_file: |packed_intrinsics|::PackedSealedClassification = |packed_intrinsics|::packed_integer_classify_bundled(
+                |bundled_files|::BF_CORE_RESIDENT,
+                mnemonic
+            );
+            let requirement: |cpu_features|::SimdTargetFeatureRequirement = |cpu_features|::packed_primitive_features(primitive_id);
+            let asm_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
 
-                require_true(primitive_ok);
-                let next_immediate_total: u64 = match immediate_count == 1u64 {
-                    true -> immediate_accumulator + 1u64,
-                    _ -> immediate_accumulator
-                };
-                walk_primitives(ordinal + 1u64, next_immediate_total)
+            let primitive_ok: bool8 = |packed_intrinsics|::packed_integer_is_valid(primitive_id) && mnemonic.length > 0u64 && roundtrip.found
+                && roundtrip.primitive == primitive_id && input_count >= 1u64 && input_count <= 3u64 && immediate_count <= 1u64 && classified.found
+                && classified.primitive == primitive_id && classified.intrinsic.tag == |sealed_intrinsics|::SI_COMPILER_PRIMITIVE && classified.intrinsic.sub == |sealed_intrinsics|::CP_PACKED_INTEGER
+                && !wrong_file.found && !|cpu_features|::x86_feature_set_is_empty(requirement.x86_64) && !|cpu_features|::aarch64_feature_set_is_empty(requirement.aarch64)
+                && asm_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && asm_entry.contract.shape == |inline_asm|::ASM_SHAPE_PACKED_INTEGER
+                && asm_entry.contract.shape_payload == primitive_id && asm_entry.contract.target == |inline_asm|::ASM_TARGET_ANY && asm_entry.contract.availability == |inline_asm|::ASM_AVAIL_USER_CHECKED
+                && asm_entry.contract.required_authority == |inline_asm|::ASM_AUTHORITY_NONE && |inline_asm|::asm_contract_clobber_count(asm_entry.contract) == 0u64;
+
+            require_true(primitive_ok);
+            transition immediate_count == 1u64 {
+                true -> walk_primitives(ordinal + 1u64, immediate_accumulator + 1u64),
+                false -> walk_primitives(ordinal + 1u64, immediate_accumulator)
             }
         }
     }
@@ -416,7 +449,8 @@ public machine test_packed_integer_intrinsics_exhaustive_catalog()
 
 public machine test_inline_assembly_register_views_targets_and_flags_env()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     walk_register_views(0u64);
 
     // Pin exact x86 parent GPR hardware indices (RBX=3, RCX=1, RDX=2, RSI=6, RDI=7).
@@ -487,32 +521,42 @@ public machine test_inline_assembly_register_views_targets_and_flags_env()
     )
         requires scratch_slot <= |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
         crashes? Trap
-        terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - scratch_slot {
+        terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - scratch_slot
+    {
         transition scratch_slot >= |scratch_regs|::ASM_SCRATCH_SLOT_COUNT {
             true -> {},
-            _ -> {
-                let lookup: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(scratch_slot);
-                let expected_modeled: bool8 = scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT || scratch_slot >= |scratch_regs|::ASM_ARM_REGISTER_START;
-                let slot_ok: bool8 = match expected_modeled {
-                    true -> {
-                        let expected_target: u8 = match scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT {
-                            true -> |scratch_regs|::ASM_TARGET_X86_64,
-                            _ -> |scratch_regs|::ASM_TARGET_AARCH64
-                        };
-                        lookup.found && (|inline_asm|::asm_register_view_slot(lookup.view) as u64) == scratch_slot && |inline_asm|::asm_register_view_target(lookup.view) == expected_target
-                    },
-                    _ -> !lookup.found
-                };
-                require_true(slot_ok);
-                walk_register_views(scratch_slot + 1u64)
-            }
+            _ -> walk_register_views_advance(scratch_slot)
+        }
+
+        machine walk_register_views_advance(
+            scratch_slot: u64
+        )
+            requires scratch_slot < |scratch_regs|::ASM_SCRATCH_SLOT_COUNT
+            crashes? Trap
+            terminates by |scratch_regs|::ASM_SCRATCH_SLOT_COUNT - scratch_slot
+        {
+            let lookup: |inline_asm|::AsmRegisterViewResult = |inline_asm|::asm_register_view_from_scratch_slot(scratch_slot);
+            let expected_modeled: bool8 = scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT || scratch_slot >= |scratch_regs|::ASM_ARM_REGISTER_START;
+            let slot_ok: bool8 = match expected_modeled {
+                true -> {
+                    let expected_target: u8 = match scratch_slot < |scratch_regs|::ASM_ZERO_FLAG_SLOT {
+                        true -> |scratch_regs|::ASM_TARGET_X86_64,
+                        _ -> |scratch_regs|::ASM_TARGET_AARCH64
+                    };
+                    lookup.found && (|inline_asm|::asm_register_view_slot(lookup.view) as u64) == scratch_slot && |inline_asm|::asm_register_view_target(lookup.view) == expected_target
+                },
+                _ -> !lookup.found
+            };
+            require_true(slot_ok);
+            walk_register_views(scratch_slot + 1u64)
         }
     }
 }
 
 public machine test_inline_assembly_contracts_and_intrinsics()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Availability, authority, operands, and clobbers (`inline_assembly/tests.rs`).
     let hlt: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("hlt");
     let iretq: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry("iretq");
@@ -620,38 +664,45 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     )
         requires register_index <= |inline_asm|::ASM_CTRL_REG_COUNT
         crashes? Trap
-        terminates by |inline_asm|::ASM_CTRL_REG_COUNT - register_index {
+        terminates by |inline_asm|::ASM_CTRL_REG_COUNT - register_index
+    {
         transition register_index >= |inline_asm|::ASM_CTRL_REG_COUNT {
             true -> {},
-            _ -> {
-                let register_id: u8 = register_index as u8;
-                let system_register: |register_ops|::SysRegResult = |inline_asm|::asm_control_reg_sysreg_id(register_id);
-                require_true(system_register.found && bytes_equal(
-                    |inline_asm|::asm_sysreg_name(system_register.catalog_id),
-                    |inline_asm|::asm_control_reg_name(register_id)
-                ));
-                let read_mnemonic: @[u8] = |inline_asm|::asm_control_reg_read_mnemonic(register_id);
-                let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
-                let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ
-                    && read_entry.contract.shape_payload == (register_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_X86_64
-                    && bytes_equal(
-                    |inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64),
-                    |inline_asm|::asm_control_reg_name(register_id)
-                ) && |inline_asm|::asm_contract_clobber_count(read_entry.contract) == 2u64;
+            _ -> walk_control_registers_advance(register_index)
+        }
 
-                let write_mnemonic: @[u8] = |inline_asm|::asm_control_reg_write_mnemonic(register_id);
-                let write_ok: bool8 = match write_mnemonic.length > 0u64 {
-                    true -> {
-                        let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
-                        write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE
-                            && write_entry.contract.shape_payload == (register_id as u16) && |inline_asm|::asm_contract_clobber_count(write_entry.contract) == 4u64
-                    },
-                    _ -> register_id == |inline_asm|::ASM_CTRL_REG_CR2
-                };
+        machine walk_control_registers_advance(
+            register_index: u64
+        )
+            requires register_index < |inline_asm|::ASM_CTRL_REG_COUNT
+            crashes? Trap
+            terminates by |inline_asm|::ASM_CTRL_REG_COUNT - register_index
+        {
+            let register_id: u8 = register_index as u8;
+            let system_register: |register_ops|::SysRegResult = |inline_asm|::asm_control_reg_sysreg_id(register_id);
+            require_true(system_register.found && bytes_equal(
+                |inline_asm|::asm_sysreg_name(system_register.catalog_id),
+                |inline_asm|::asm_control_reg_name(register_id)
+            ));
+            let read_mnemonic: @[u8] = |inline_asm|::asm_control_reg_read_mnemonic(register_id);
+            let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
+            let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_READ
+                && read_entry.contract.shape_payload == (register_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_X86_64
+                && bytes_equal(|inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64), |inline_asm|::asm_control_reg_name(register_id))
+                && |inline_asm|::asm_contract_clobber_count(read_entry.contract) == 2u64;
 
-                require_true(read_ok && write_ok);
-                walk_control_registers(register_index + 1u64)
-            }
+            let write_mnemonic: @[u8] = |inline_asm|::asm_control_reg_write_mnemonic(register_id);
+            let write_ok: bool8 = match write_mnemonic.length > 0u64 {
+                true -> {
+                    let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
+                    write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_CONTROL_REGISTER_WRITE
+                        && write_entry.contract.shape_payload == (register_id as u16) && |inline_asm|::asm_contract_clobber_count(write_entry.contract) == 4u64
+                },
+                _ -> register_id == |inline_asm|::ASM_CTRL_REG_CR2
+            };
+
+            require_true(read_ok && write_ok);
+            walk_control_registers(register_index + 1u64)
         }
     }
 
@@ -660,38 +711,49 @@ public machine test_inline_assembly_contracts_and_intrinsics()
     )
         requires register_index <= 9u64
         crashes? Trap
-        terminates by 9u64 - register_index {
+        terminates by 9u64 - register_index
+    {
         transition register_index >= 9u64 {
             true -> {},
-            _ -> {
-                let catalog_id: u8 = register_index as u8;
-                let read_mnemonic: @[u8] = |inline_asm|::asm_sysreg_read_mnemonic(catalog_id);
-                let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
-                let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ
-                    && read_entry.contract.shape_payload == (catalog_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_AARCH64
-                    && bytes_equal(|inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64), |inline_asm|::asm_sysreg_name(catalog_id))
-                    && bytes_equal(|inline_asm|::asm_contract_clobber_at(read_entry.contract, 0u64), "x9");
+            _ -> walk_aarch64_sysregs_advance(register_index)
+        }
 
-                let write_mnemonic: @[u8] = |inline_asm|::asm_sysreg_write_mnemonic(catalog_id);
-                let write_ok: bool8 = match write_mnemonic.length > 0u64 {
-                    true -> {
-                        let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
-                        write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
-                            && write_entry.contract.shape_payload == (catalog_id as u16) && |inline_asm|::asm_contract_clobber_count(write_entry.contract) == 4u64
-                    },
-                    _ -> catalog_id == |register_ops|::SYSREG_ESR_EL1 || catalog_id == |register_ops|::SYSREG_FAR_EL1
-                };
+        machine walk_aarch64_sysregs_advance(
+            register_index: u64
+        )
+            requires register_index <= 9u64
+            crashes? Trap
+            terminates by 9u64 - register_index
+            requires register_index < 9u64
+        {
+            let catalog_id: u8 = register_index as u8;
+            let read_mnemonic: @[u8] = |inline_asm|::asm_sysreg_read_mnemonic(catalog_id);
+            let read_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(read_mnemonic);
+            let read_ok: bool8 = read_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && read_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_READ
+                && read_entry.contract.shape_payload == (catalog_id as u16) && read_entry.contract.target == |scratch_regs|::ASM_TARGET_AARCH64
+                && bytes_equal(|inline_asm|::asm_contract_operand_target_register(read_entry.contract, 0u64), |inline_asm|::asm_sysreg_name(catalog_id))
+                && bytes_equal(|inline_asm|::asm_contract_clobber_at(read_entry.contract, 0u64), "x9");
 
-                require_true(read_ok && write_ok);
-                walk_aarch64_sysregs(register_index + 1u64)
-            }
+            let write_mnemonic: @[u8] = |inline_asm|::asm_sysreg_write_mnemonic(catalog_id);
+            let write_ok: bool8 = match write_mnemonic.length > 0u64 {
+                true -> {
+                    let write_entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(write_mnemonic);
+                    write_entry.entry_kind == |inline_asm|::ASM_CATALOG_CONTRACT && write_entry.contract.shape == |inline_asm|::ASM_SHAPE_SYSTEM_REGISTER_WRITE
+                        && write_entry.contract.shape_payload == (catalog_id as u16) && |inline_asm|::asm_contract_clobber_count(write_entry.contract) == 4u64
+                },
+                _ -> catalog_id == |register_ops|::SYSREG_ESR_EL1 || catalog_id == |register_ops|::SYSREG_FAR_EL1
+            };
+
+            require_true(read_ok && write_ok);
+            walk_aarch64_sysregs(register_index + 1u64)
         }
     }
 }
 
 public machine test_inline_assembly_refusal_classes()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let hidden_exits_ok: bool8 = is_refused("retq", |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT) && is_refused(
         "call",
         |inline_asm|::ASM_REFUSAL_HIDDEN_CONTROL_EXIT
@@ -728,7 +790,8 @@ public machine test_inline_assembly_refusal_classes()
         mnemonic: @[u8],
         expected_refusal: u8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let entry: |inline_asm|::AsmCatalogEntry = |inline_asm|::asm_catalog_entry(mnemonic);
         entry.entry_kind == |inline_asm|::ASM_CATALOG_REFUSED && entry.refusal == expected_refusal
     }
@@ -736,7 +799,8 @@ public machine test_inline_assembly_refusal_classes()
 
 public machine test_core_resident_and_core_each_intrinsics()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let init_res: |sealed_intrinsics|::SealedIntrinsicResult = |sealed_intrinsics|::sealed_intrinsic_classify_bundled(
         |bundled_files|::BF_CORE_RESIDENT,
         "initialize"
@@ -790,7 +854,8 @@ public machine test_core_resident_and_core_each_intrinsics()
 
 public machine test_vector_control_register_invalidation()
     satisfies LanguageCoreCatalogsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR0));
     require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_CR4));
     require_true(|inline_asm|::invalidates_vector_state(|inline_asm|::ASM_CTRL_REG_XCR0));

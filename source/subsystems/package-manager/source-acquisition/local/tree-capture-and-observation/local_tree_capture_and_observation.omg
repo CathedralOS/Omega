@@ -69,18 +69,18 @@ public machine verify_policy_entry_stability(
     opening: MetadataSnapshot,
     closing: MetadataSnapshot
 ) -> u64 {
-    transition (!policy_is_valid(policy)) {
+    let outcome: u64 = match (!policy_is_valid(policy)) {
         true -> ERR_INVALID_POLICY,
         false -> {
             let same_identity: bool8 = opening.is_dir == closing.is_dir && opening.dev_id == closing.dev_id && opening.ino_id == closing.ino_id;
-            transition (!same_identity) {
+            match (!same_identity) {
                 true -> ERR_SOURCE_CHANGED,
                 false -> {
-                    transition (policy == POLICY_LOCAL_PACKAGE && opening.is_dir) {
+                    match (policy == POLICY_LOCAL_PACKAGE && opening.is_dir) {
                         true -> STATUS_OK,
                         false -> {
                             let unchanged: bool8 = opening.size == closing.size && opening.mtime_secs == closing.mtime_secs && opening.mode == closing.mode;
-                            transition (unchanged) {
+                            match (unchanged) {
                                 true -> STATUS_OK,
                                 false -> ERR_SOURCE_CHANGED
                             }
@@ -89,7 +89,8 @@ public machine verify_policy_entry_stability(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `capture.rs::capture_selected_source_from_open_root` opening/named
@@ -100,21 +101,22 @@ public machine verify_capture_root_bookends(
     named_root: MetadataSnapshot,
     closing_root: MetadataSnapshot
 ) -> u64 {
-    transition (!policy_is_valid(policy)) {
+    let outcome: u64 = match (!policy_is_valid(policy)) {
         true -> ERR_INVALID_POLICY,
         false -> {
-            transition (!opening_root.is_dir) {
+            match (!opening_root.is_dir) {
                 true -> ERR_NOT_DIRECTORY,
                 false -> {
                     let open_check: u64 = verify_policy_entry_stability(policy, opening_root, named_root);
-                    transition (open_check != STATUS_OK) {
+                    match (open_check != STATUS_OK) {
                         true -> open_check,
                         false -> verify_policy_entry_stability(policy, opening_root, closing_root)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalid_capture_summary(
@@ -133,7 +135,8 @@ machine increment_count_if(
     cond: bool8
 ) -> u64
     requires base < 18446744073709551615u64
-    ensures result <= base + 1u64 {
+    ensures result <= base + 1u64
+{
     transition (cond) {
         true -> base + 1u64,
         false -> base
@@ -150,8 +153,9 @@ machine summarize_entries_slice_loop(
 ) -> CaptureSummary
     requires index <= entries.length
     requires files <= index
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: CaptureSummary = match (index >= entries.length) {
         true -> CaptureSummary {
                 valid: true,
                 already_sorted: sorted,
@@ -162,16 +166,16 @@ machine summarize_entries_slice_loop(
         false -> {
             let entry: CapturedEntry = entries[index];
             let kind_ok: bool8 = entry.kind == ENTRY_DIR || entry.kind == ENTRY_FILE || entry.kind == ENTRY_SYMLINK;
-            transition (!kind_ok) {
+            match (!kind_ok) {
                 true -> invalid_capture_summary(),
                 false -> {
                     let step_sorted: bool8 = index == 0u64 || prev_key <= entry.sort_key;
                     let is_file: bool8 = entry.kind == ENTRY_FILE;
                     let is_symlink: bool8 = entry.kind == ENTRY_SYMLINK;
                     let next_files: u64 = increment_count_if(files, is_file || is_symlink);
-                    transition (is_file) {
+                    match (is_file) {
                         true -> {
-                            transition (entry.byte_len > 18446744073709551615u64 - bytes) {
+                            match (entry.byte_len > 18446744073709551615u64 - bytes) {
                                 true -> invalid_capture_summary(),
                                 false ->
                                     summarize_entries_slice_loop(
@@ -189,7 +193,8 @@ machine summarize_entries_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `capture.rs` single-pass in-place entry accounting and sorted-order
@@ -221,12 +226,12 @@ public machine build_observation_envelope(
     byte_count: u64
 ) -> ObservationEnvelope {
     let platform_ok: bool8 = platform == PLATFORM_UNIX || platform == PLATFORM_WINDOWS || platform == PLATFORM_OTHER;
-    transition (!platform_ok) {
+    let outcome: ObservationEnvelope = match (!platform_ok) {
         true -> invalid_observation_envelope(),
         false -> {
-            transition (platform == PLATFORM_WINDOWS) {
+            match (platform == PLATFORM_WINDOWS) {
                 true -> {
-                    transition (path_raw_units == 18446744073709551615u64) {
+                    match (path_raw_units == 18446744073709551615u64) {
                         true -> invalid_observation_envelope(),
                         false ->
                             ObservationEnvelope {
@@ -250,7 +255,8 @@ public machine build_observation_envelope(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Cross-platform open-handle identity comparison matching

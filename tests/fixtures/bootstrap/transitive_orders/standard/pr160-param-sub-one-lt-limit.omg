@@ -5,7 +5,7 @@ machine prev_byte(tokens: @[u8], lt_index: u64) -> u8
 }
 
 machine call_prev(tokens: @[u8], idx: u64) -> u8 {
-    match idx > 0u64 && idx - 1u64 < tokens.length {
+    transition idx > 0u64 && idx - 1u64 < tokens.length {
         true -> prev_byte(tokens, idx),
         false -> 0u8
     }

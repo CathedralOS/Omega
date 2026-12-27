@@ -23,10 +23,10 @@ machine main()
     )
         crashes? Trap
         requires level in Small {
-        transition headroom(level) == 3 && headroom(2) == 8 {
+        match headroom(level) == 3 && headroom(2) == 8 {
             true -> done(),
             _ -> bad()
-        }
+        };
     }
 
     machine done() {

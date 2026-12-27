@@ -60,7 +60,8 @@ public data ElfInterpreterDecodeResult [copy] {
 public machine initial_build_field_count(
     admission: BuildValueAdmission
 ) -> u64
-    ensures result >= BUILD_BASE_FIELD_COUNT && result <= BUILD_BASE_FIELD_COUNT + 7u64 {
+    ensures result >= BUILD_BASE_FIELD_COUNT && result <= BUILD_BASE_FIELD_COUNT + 7u64
+{
     let target_fields: u64 = field_count(admission.identifier) + field_count(admission.cpu_features) + field_count(admission.elf_interpreter);
     let build_fields: u64 = field_count(admission.log) + field_count(admission.declarations) + field_count(admission.tests) + field_count(admission.proof);
     BUILD_BASE_FIELD_COUNT + target_fields + build_fields
@@ -68,8 +69,9 @@ public machine initial_build_field_count(
     machine field_count(
         present: bool8
     ) -> u64
-        ensures result <= 1u64 {
-        match present {
+        ensures result <= 1u64
+    {
+        transition present {
             true -> 1u64,
             false -> 0u64
         }
@@ -81,7 +83,7 @@ public machine decode_x86_deployment_claim(
     variant: @[u8],
     has_payload: bool8
 ) -> X86ClaimDecodeResult {
-    transition {
+    let outcome: X86ClaimDecodeResult = match {
         has_payload -> X86ClaimDecodeResult {
                 status: CONFIG_ERR_X86_CLAIM_PAYLOAD,
                 claim: |ns|::X86_CLAIM_BASELINE
@@ -103,7 +105,8 @@ public machine decode_x86_deployment_claim(
                 status: CONFIG_ERR_UNKNOWN_X86_CLAIM,
                 claim: |ns|::X86_CLAIM_BASELINE
             }
-    }
+    };
+    outcome
 }
 
 // Only named hosted cases choose presentation intent. A raw PE word never does.
@@ -112,7 +115,7 @@ public machine decode_subsystem(
     has_value: bool8,
     value: i64
 ) -> SubsystemDecodeResult {
-    transition {
+    let outcome: SubsystemDecodeResult = match {
         |tp|::bytes_eq(variant, "Console") -> named(has_value, |tp|::INTENT_CONSOLE, 3u16),
         |tp|::bytes_eq(variant, "Gui") -> named(has_value, |tp|::INTENT_GUI, 2u16),
         |tp|::bytes_eq(variant, "EfiApplication") -> named(has_value, |tp|::INTENT_NONE, 10u16),
@@ -124,14 +127,15 @@ public machine decode_subsystem(
                 application_intent: |tp|::INTENT_NONE,
                 subsystem: value as u16
             }
-    }
+    };
+    outcome
 
     machine named(
         has_value: bool8,
         intent: u8,
         subsystem: u16
     ) -> SubsystemDecodeResult {
-        match has_value {
+        transition has_value {
             true -> invalid(CONFIG_ERR_SUBSYSTEM_UNEXPECTED_PAYLOAD),
             false -> SubsystemDecodeResult {
                     status: CONFIG_OK,
@@ -157,7 +161,7 @@ public machine decode_application_identifier(
     present: bool8,
     bytes: @[u8]
 ) -> IdentifierDecodeResult {
-    transition !present || bytes.length == 0u64 {
+    let outcome: IdentifierDecodeResult = match !present || bytes.length == 0u64 {
         true -> IdentifierDecodeResult { status: CONFIG_OK, has_identifier: false, len: 0u64 },
         _ -> {
             match |tp|::validate_application_identifier(bytes) == |tp|::APP_ID_OK {
@@ -169,7 +173,8 @@ public machine decode_application_identifier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates `Build.proof.index_expansion_terms` (positive integer, default 64; 0 is rejected)
@@ -191,13 +196,13 @@ public machine decode_proof_work_limit(
     present: bool8,
     value: u64
 ) -> ProofWorkDecodeResult {
-    transition !present {
+    let outcome: ProofWorkDecodeResult = match !present {
         true -> ProofWorkDecodeResult {
                 status: CONFIG_OK,
                 index_expansion_terms: |ns|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS
             },
         _ -> {
-            transition value == 0 {
+            match value == 0 {
                 true -> ProofWorkDecodeResult {
                         status: CONFIG_ERR_INVALID_PROOF_TERMS,
                         index_expansion_terms: 0u64
@@ -205,7 +210,8 @@ public machine decode_proof_work_limit(
                 _ -> ProofWorkDecodeResult { status: CONFIG_OK, index_expansion_terms: value }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Normalizes optional `Build.elf_interpreter` rows for `linux_arm64` and `linux_x86_64`
@@ -226,7 +232,7 @@ public machine decode_elf_interpreters(
         target: u8,
         bytes: @[u8]
     ) -> ElfInterpreterDecodeResult {
-        transition bytes.length == 0u64 {
+        let outcome: ElfInterpreterDecodeResult = match bytes.length == 0u64 {
             true -> ElfInterpreterDecodeResult { status: CONFIG_OK, selections: selections },
             _ -> {
                 let plan: |el|::NormalizedElfInterpreterPlan = |el|::normalize_elf_interpreter_plan(bytes, target);
@@ -241,7 +247,8 @@ public machine decode_elf_interpreters(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -304,7 +311,7 @@ machine span_in_bounds(
     length: u64,
     pool_len: u64
 ) -> bool8 {
-    match start <= pool_len {
+    transition start <= pool_len {
         false -> false,
         true -> length <= pool_len - start
     }
@@ -316,7 +323,7 @@ machine span_eq_bytes(
     byte_length: u64,
     expected: @[u8]
 ) -> bool8 {
-    match start <= pool.length {
+    let outcome: bool8 = match start <= pool.length {
         false -> false,
         true -> {
             let tail: @[u8] = @pool[start..pool.length];
@@ -325,7 +332,8 @@ machine span_eq_bytes(
                 true -> |tp|::bytes_eq(@tail[0u64..byte_length], expected)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_field_spans_loop(
@@ -334,8 +342,9 @@ machine validate_field_spans_loop(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    match index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         false -> true,
         true -> {
             let field: BuildActivationFieldSummary = fields[index];
@@ -346,7 +355,8 @@ machine validate_field_spans_loop(
                 true -> validate_field_spans_loop(fields, pool_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_facet_spans_loop(
@@ -355,8 +365,9 @@ machine validate_facet_spans_loop(
     index: u64
 ) -> bool8
     requires index <= facets.length
-    terminates by facets.length - index {
-    match index < facets.length {
+    terminates by facets.length - index
+{
+    let outcome: bool8 = match index < facets.length {
         false -> true,
         true -> {
             let span: BuildActivationTextSpan = facets[index];
@@ -365,7 +376,8 @@ machine validate_facet_spans_loop(
                 true -> validate_facet_spans_loop(facets, pool_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine require_activation_field(
@@ -388,8 +400,9 @@ machine require_activation_field(
         first_exact: bool8
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             false ->
                 match matches_found == 1u64 {
                     false -> ACTIVATION_ERR_FIELD_CARDINALITY,
@@ -401,10 +414,10 @@ machine require_activation_field(
                 },
             true -> {
                 let row: BuildActivationFieldSummary = rows[index];
-                transition span_eq_bytes(pool, row.name_start, row.name_len, target_name) {
+                match span_eq_bytes(pool, row.name_start, row.name_len, target_name) {
                     false -> scan(rows, pool, target_name, target_type, need_lifetime, index + 1u64, matches_found, first_exact),
                     true -> {
-                        transition matches_found > 0u64 {
+                        match matches_found > 0u64 {
                             true -> ACTIVATION_ERR_FIELD_CARDINALITY,
                             false -> {
                                 let exact: bool8 = row.has_exact_toolchain_type && span_eq_bytes(pool, row.exact_type_start, row.exact_type_len, target_type)
@@ -415,7 +428,8 @@ machine require_activation_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -426,8 +440,9 @@ machine has_activation_facet_loop(
     index: u64
 ) -> bool8
     requires index <= facets.length
-    terminates by facets.length - index {
-    match index < facets.length {
+    terminates by facets.length - index
+{
+    let outcome: bool8 = match index < facets.length {
         false -> false,
         true -> {
             let span: BuildActivationTextSpan = facets[index];
@@ -436,7 +451,8 @@ machine has_activation_facet_loop(
                 false -> has_activation_facet_loop(facets, name_pool, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates the toolchain `BuildPlan` activation contract from a source-free summary
@@ -446,32 +462,32 @@ public machine admit_toolchain_build_activation_from_summary(
     fields: @[BuildActivationFieldSummary],
     name_pool: @[u8]
 ) -> u8 {
-    transition !validate_field_spans_loop(fields, name_pool.length, 0u64) {
+    let outcome: u8 = match !validate_field_spans_loop(fields, name_pool.length, 0u64) {
         true -> ACTIVATION_ERR_INVALID_SPAN,
         false -> {
-            transition summary.build_plan_count == 0u64 {
+            match summary.build_plan_count == 0u64 {
                 true -> ACTIVATION_ERR_MISSING_BUILD_PLAN,
                 false -> {
-                    transition summary.build_plan_count > 1u64 {
+                    match summary.build_plan_count > 1u64 {
                         true -> ACTIVATION_ERR_MULTIPLE_BUILD_PLANS,
                         false -> {
                             let s1: u8 = require_activation_field(fields, name_pool, "x86_deployment_features", "X86DeploymentFeatures", false);
-                            transition s1 != ACTIVATION_ADMIT_OK {
+                            match s1 != ACTIVATION_ADMIT_OK {
                                 true -> s1,
                                 false -> {
                                     let s2: u8 = require_activation_field(fields, name_pool, "optimizations", "Optimizations", false);
-                                    transition s2 != ACTIVATION_ADMIT_OK {
+                                    match s2 != ACTIVATION_ADMIT_OK {
                                         true -> s2,
                                         false -> {
-                                            transition summary.storage_lifetime_count != 1u64 {
+                                            match summary.storage_lifetime_count != 1u64 {
                                                 true -> ACTIVATION_ERR_STORAGE_LIFETIME_COUNT,
                                                 false -> {
                                                     let s3: u8 = require_activation_field(fields, name_pool, "product", "BuildProduct", true);
-                                                    transition s3 != ACTIVATION_ADMIT_OK {
+                                                    match s3 != ACTIVATION_ADMIT_OK {
                                                         true -> s3,
                                                         false -> {
                                                             let s4: u8 = require_activation_field(fields, name_pool, "package_root", "BuildPackageRoot", false);
-                                                            transition s4 != ACTIVATION_ADMIT_OK {
+                                                            match s4 != ACTIVATION_ADMIT_OK {
                                                                 true -> s4,
                                                                 false -> {
                                                                     let s5: u8 = require_activation_field(
@@ -481,10 +497,10 @@ public machine admit_toolchain_build_activation_from_summary(
                                                                         "BuildDirectories",
                                                                         false
                                                                     );
-                                                                    transition s5 != ACTIVATION_ADMIT_OK {
+                                                                    match s5 != ACTIVATION_ADMIT_OK {
                                                                         true -> s5,
                                                                         false -> {
-                                                                            transition summary.seal_field_count != 1u64 {
+                                                                            match summary.seal_field_count != 1u64 {
                                                                                 true -> ACTIVATION_ERR_SEAL_FIELD_COUNT,
                                                                                 false ->
                                                                                     match summary.seal_is_valid_issued_toolchain_seal {
@@ -509,7 +525,8 @@ public machine admit_toolchain_build_activation_from_summary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Admits a `BuildValueAdmission` directly from a source-free `BuildActivationSummary`
@@ -520,14 +537,14 @@ public machine admit_build_value_from_summary(
     facets: @[BuildActivationTextSpan],
     name_pool: @[u8]
 ) -> BuildValueAdmissionResult {
-    transition !validate_facet_spans_loop(facets, name_pool.length, 0u64) {
+    let outcome: BuildValueAdmissionResult = match !validate_facet_spans_loop(facets, name_pool.length, 0u64) {
         true -> BuildValueAdmissionResult {
                 status: ACTIVATION_ERR_INVALID_SPAN,
                 admission: empty_build_value_admission()
             },
         false -> {
             let status: u8 = admit_toolchain_build_activation_from_summary(summary, fields, name_pool);
-            transition status != ACTIVATION_ADMIT_OK {
+            match status != ACTIVATION_ADMIT_OK {
                 true -> BuildValueAdmissionResult { status: status, admission: empty_build_value_admission() },
                 false ->
                     BuildValueAdmissionResult {
@@ -544,5 +561,6 @@ public machine admit_build_value_from_summary(
                     }
             }
         }
-    }
+    };
+    outcome
 }

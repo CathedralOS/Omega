@@ -14,7 +14,8 @@ public data SimdEmitTestBufs {
 public data SimdEmitTestFn = machine(bufs: @mutable SimdEmitTestBufs) crashes? Trap;
 
 public machine with_simd_emit_bufs<const Test: SimdEmitTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: SimdEmitTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +31,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -48,15 +50,17 @@ machine bytes_equal_loop(
     requires start_offset <= actual_bytes.length
     requires expected_bytes.length <= actual_bytes.length - start_offset
     requires byte_index <= expected_bytes.length
-    terminates by expected_bytes.length - byte_index {
-    transition byte_index < expected_bytes.length {
+    terminates by expected_bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < expected_bytes.length {
         false -> true,
         _ ->
             match actual_bytes[start_offset + byte_index] == expected_bytes[byte_index] {
                 false -> false,
                 _ -> bytes_equal_loop(actual_bytes, start_offset, expected_bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine require_bytes_match(
@@ -64,7 +68,8 @@ machine require_bytes_match(
     actual_len: u64,
     expected_bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(actual_len == expected_bytes.length);
     require_true(actual_len <= actual_bytes.length);
     require_true(bytes_equal_loop(actual_bytes, 0u64, expected_bytes, 0u64));
@@ -76,7 +81,8 @@ machine require_bytes_slice_at(
     start_offset: u64,
     expected_bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match (actual_len <= actual_bytes.length) && (start_offset <= actual_len) && (expected_bytes.length <= actual_len - start_offset) && (start_offset <= actual_bytes.length)
             && (expected_bytes.length <= actual_bytes.length - start_offset) {
         true -> {
@@ -85,14 +91,15 @@ machine require_bytes_slice_at(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_packed_integer_unary_exact_bytecode(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let initial_scratch: |simd_stream|::SimdScratchState = |simd_stream|::simd_scratch_init(2u32, false);
 
     // 1. ShiftRightArithmeticI16x8 { count: 3 } (src=0, dst=1): 17 exact bytes.
@@ -258,7 +265,8 @@ public machine test_packed_integer_binary_and_ternary_exact_bytecode(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let initial_scratch: |simd_stream|::SimdScratchState = |simd_stream|::simd_scratch_init(4u32, false);
 
     // 1. WrappingAddI16x8 (left=0, right=1, dst=2): 21 exact bytes.
@@ -425,7 +433,8 @@ public machine test_packed_float_unary_binary_ternary_exact_bytecode(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let initial_scratch: |simd_stream|::SimdScratchState = |simd_stream|::simd_scratch_init(4u32, false);
 
     // 1. SqrtF32x4 (src=0, dst=1): 15 exact bytes.
@@ -539,7 +548,8 @@ public machine test_planar_clmul_shift_lanes_and_reductions_exact_bytecode(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let initial_scratch: |simd_stream|::SimdScratchState = |simd_stream|::simd_scratch_init(3u32, false);
 
     // 1. Planar Deinterleave3 / Interleave3 / Deinterleave4 / Interleave4 / Interleave4U8x8.
@@ -710,7 +720,8 @@ public machine test_simd_emit_negative_refusals_fail_closed(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let initial_scratch: |simd_stream|::SimdScratchState = |simd_stream|::simd_scratch_init(4u32, false);
 
     // 1. Buffer too small fails closed with SIMD_STATUS_BUFFER_TOO_SMALL.
@@ -912,7 +923,8 @@ public machine test_mul_high_i16x8_u16x8_uses_i32x4_extmul_subopcodes(
     bufs: @mutable SimdEmitTestBufs
 )
     satisfies WasmSimdEmitTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|simd_stream|::SUBOP_I32X4_EXTMUL_LOW_I16X8_S == 0xBCu32 && |simd_stream|::SUBOP_I32X4_EXTMUL_HIGH_I16X8_S == 0xBDu32);
     require_true(|simd_stream|::SUBOP_I32X4_EXTMUL_LOW_I16X8_U == 0xBEu32 && |simd_stream|::SUBOP_I32X4_EXTMUL_HIGH_I16X8_U == 0xBFu32);
 
@@ -956,14 +968,16 @@ public machine test_mul_high_i16x8_u16x8_uses_i32x4_extmul_subopcodes(
         index: u64
     ) -> bool8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition bytes.length >= 3u64 && index <= bytes.length - 3u64 {
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match bytes.length >= 3u64 && index <= bytes.length - 3u64 {
             false -> false,
             true ->
                 match bytes[index] == 0xFDu8 && bytes[index + 1u64] == b0 && bytes[index + 2u64] == b1 {
                     true -> true,
                     _ -> contains_fd_subop_2byte(bytes, b0, b1, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

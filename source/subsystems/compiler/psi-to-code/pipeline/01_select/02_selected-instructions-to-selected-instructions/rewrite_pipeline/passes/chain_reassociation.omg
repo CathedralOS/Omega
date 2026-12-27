@@ -8,9 +8,10 @@ machine try_cancel_rr_chain(
     bv_defined: @[u16],
     is_arm64_arch: bool8
 ) -> |ctrack|::RrCancelResult
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let none: |ctrack|::RrCancelResult = |ctrack|::RrCancelResult { matched: false, opcode: 0u8, lhs: 0u64, rhs: 0u64 };
-    match inst.writes_flags {
+    let outcome: |ctrack|::RrCancelResult = match inst.writes_flags {
         true -> none,
         false -> {
             let lhs: u64 = (inst.source_left_vreg as u64);
@@ -216,7 +217,8 @@ machine try_cancel_rr_chain(
                 _ -> none
             }
         }
-    }
+    };
+    outcome
 }
 
 // A left shift followed by an equal right shift keeps exactly the low
@@ -227,11 +229,12 @@ machine rewrite_immediate(
     bv_defined: @[u16],
     is_x64: bool8
 ) -> bool8
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let mid: u64 = (inst.source_left_vreg as u64);
     let count: u8 = inst.shift_amount;
     let signed: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
-    transition {
+    let outcome: bool8 = match {
         mid >= |ctrack|::MAX_REWRITE_VREGS || !|ctrack|::imm_def_live(tracks, bv_defined, mid) || inst.writes_flags -> false,
         (signed || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI) && count > 0 && count < 64 && tracks[mid].imm_def_opcode == |selected_ir|::SEL_OP_SHL_RI && tracks[mid].imm_def_shift == count -> {
             let bits: u8 = 64 - count;
@@ -244,7 +247,7 @@ machine rewrite_immediate(
         },
         _ -> {
             let result: |ctrack|::ImmReassocResult = try_reassociate_imm_chain(inst, tracks, bv_defined, is_x64);
-            transition result.matched && result.src_vreg < |ctrack|::MAX_REWRITE_VREGS {
+            match result.matched && result.src_vreg < |ctrack|::MAX_REWRITE_VREGS {
                 false -> false,
                 true -> {
                     inst.opcode = result.opcode;
@@ -256,7 +259,8 @@ machine rewrite_immediate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_reassociate_imm_chain(
@@ -265,7 +269,8 @@ machine try_reassociate_imm_chain(
     bv_defined: @[u16],
     is_x64: bool8
 ) -> |ctrack|::ImmReassocResult
-    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS {
+    requires tracks.length == |ctrack|::MAX_REWRITE_VREGS && bv_defined.length == |ctrack|::MAX_REWRITE_VREGS
+{
     let no_match: |ctrack|::ImmReassocResult = |ctrack|::ImmReassocResult {
         matched: false,
         opcode: 0u8,
@@ -274,7 +279,7 @@ machine try_reassociate_imm_chain(
         shift: 0u8
     };
     let mid: u64 = (inst.source_left_vreg as u64);
-    transition mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !inst.writes_flags {
+    let outcome: |ctrack|::ImmReassocResult = match mid < |ctrack|::MAX_REWRITE_VREGS && |ctrack|::imm_def_live(tracks, bv_defined, mid) && !inst.writes_flags {
         false -> no_match,
         true -> {
             let op1: u8 = tracks[mid].imm_def_opcode;
@@ -904,5 +909,6 @@ machine try_reassociate_imm_chain(
                 _ -> no_match
             }
         }
-    }
+    };
+    outcome
 }

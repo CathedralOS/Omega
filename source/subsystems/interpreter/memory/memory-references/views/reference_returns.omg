@@ -61,10 +61,11 @@ public machine resident_range(
     residents: @[ResidentReference],
     carrier: ReferentKey
 ) -> ResidentRange {
-    transition valid_span(steps, carrier.path) {
+    let outcome: ResidentRange = match valid_span(steps, carrier.path) {
         false -> ResidentRange { ok: false, start: 0, end: 0 },
         true -> scan_residents(steps, residents, carrier, 0, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine scan_residents(
@@ -76,9 +77,10 @@ machine scan_residents(
     end: u64
 ) -> ResidentRange
     requires index <= residents.length
-    terminates by residents.length - index {
+    terminates by residents.length - index
+{
     let bad: ResidentRange = ResidentRange { ok: false, start: 0, end: 0 };
-    transition {
+    let outcome: ResidentRange = match {
         index == residents.length -> ResidentRange { ok: true, start: start, end: end },
         _ -> {
             let key: ReferentKey = residents[index].descriptor;
@@ -109,14 +111,16 @@ machine scan_residents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A trailing case names the same storage as its enclosing sum.
 machine storage_length(
     path: @[|cap|::PathSegmentEntry]
 ) -> u64
-    ensures result <= path.length {
+    ensures result <= path.length
+{
     transition {
         path.length > 0 && path[path.length - 1].kind == |cap|::PATH_SEGMENT_CASE -> path.length - 1,
         _ -> path.length
@@ -136,8 +140,9 @@ machine select_case(
     found: u8
 ) -> u8
     requires index <= cases.length
-    terminates by cases.length - index {
-    transition {
+    terminates by cases.length - index
+{
+    let outcome: u8 = match {
         index == cases.length -> found,
         !valid_span(steps, cases[index].home) -> INVALID,
         !|cap|::path_matches(home, steps, cases[index].home) -> select_case(steps, cases, home, expected, index + 1, found),
@@ -149,7 +154,8 @@ machine select_case(
             };
             select_case(steps, cases, home, expected, index + 1, selected)
         }
-    }
+    };
+    outcome
 }
 
 machine membership(
@@ -159,8 +165,9 @@ machine membership(
     index: u64
 ) -> u8
     requires index <= path.length
-    terminates by path.length - index {
-    transition {
+    terminates by path.length - index
+{
+    let outcome: u8 = match {
         index == path.length -> ACTIVE,
         path[index].kind != |cap|::PATH_SEGMENT_CASE -> membership(steps, cases, path, index + 1),
         _ -> {
@@ -171,7 +178,8 @@ machine membership(
                 false -> selected
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_descriptor(
@@ -183,8 +191,9 @@ machine find_descriptor(
     high: u64
 ) -> u64
     requires low <= high && high <= residents.length
-    terminates by high - low {
-    transition {
+    terminates by high - low
+{
+    let outcome: u64 = match {
         low == high -> residents.length,
         _ -> {
             let mid: u64 = low + (high - low) / 2;
@@ -208,7 +217,8 @@ machine find_descriptor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_row(
@@ -220,8 +230,9 @@ machine matches_row(
     matched: bool8
 ) -> u8
     requires index <= items.length
-    terminates by items.length - index {
-    transition {
+    terminates by items.length - index
+{
+    let outcome: u8 = match {
         index == items.length ->
             match matched {
                 true -> RET_OK,
@@ -239,7 +250,8 @@ machine matches_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Distinct case alternatives may name the same home, but a leaf cannot
@@ -249,7 +261,7 @@ machine same_leaf(
     path: @[|cap|::PathSegmentEntry],
     previous: |cap|::PathSpan
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         previous.start > previous.end || previous.end > steps.length -> true,
         _ -> {
             let other: @[|cap|::PathSegmentEntry] = @steps[previous.start..previous.end];
@@ -258,7 +270,8 @@ machine same_leaf(
                 false -> |cap|::compare_paths(@path[..storage_length(path)], @other[..storage_length(other)], 0) == |cap|::CMP_EQUAL
             }
         }
-    }
+    };
+    outcome
 }
 
 machine duplicate_path(
@@ -268,12 +281,14 @@ machine duplicate_path(
     index: u64
 ) -> bool8
     requires index <= previous.length
-    terminates by previous.length - index {
-    transition {
+    terminates by previous.length - index
+{
+    let outcome: bool8 = match {
         index == previous.length -> false,
         same_leaf(steps, path, previous[index].path) -> true,
         _ -> duplicate_path(steps, previous, path, index + 1)
-    }
+    };
+    outcome
 }
 
 // Only the live prefix of each table is passed. Rows contain projected alternatives
@@ -309,7 +324,7 @@ machine validate_active_leaf(
     row: @[ReferenceBackingEntry]
 ) -> u8 {
     let index: u64 = find_descriptor(steps, residents, prefix, @path[..storage_length(path)], 0, residents.length);
-    transition {
+    let outcome: u8 = match {
         row.length == 0 -> RET_MALFORMED,
         index >= residents.length -> RET_MISSING_OR_EXTRA_LEAVES,
         _ -> {
@@ -320,7 +335,8 @@ machine validate_active_leaf(
                 _ -> matches_row(steps, row, leaf, actual, 0, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_leaves(
@@ -336,8 +352,9 @@ machine validate_leaves(
     active: u64
 ) -> u8
     requires leaves.length == rows.length && ordinal <= leaves.length && active <= residents.length
-    terminates by leaves.length - ordinal {
-    transition {
+    terminates by leaves.length - ordinal
+{
+    let outcome: u8 = match {
         ordinal == leaves.length ->
             match {
                 cursor != items.length -> RET_ROSTER_MISMATCH,
@@ -371,7 +388,8 @@ machine validate_leaves(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sum_source_cells(
@@ -380,24 +398,26 @@ machine sum_source_cells(
     accumulated: u64
 ) -> u64
     requires origin_index <= source_lens.length
-    terminates by source_lens.length - origin_index {
-    transition (origin_index == source_lens.length) {
+    terminates by source_lens.length - origin_index
+{
+    let outcome: u64 = match (origin_index == source_lens.length) {
         true -> accumulated,
         false -> {
             let source_len: u64 = source_lens[origin_index];
-            transition (accumulated > U64_MAX_RR - 1u64) {
+            match (accumulated > U64_MAX_RR - 1u64) {
                 true -> U64_MAX_RR,
                 false -> {
                     let plus_one: u64 = accumulated + 1u64;
                     let headroom: u64 = U64_MAX_RR - plus_one;
-                    transition (source_len <= headroom) {
+                    match (source_len <= headroom) {
                         false -> U64_MAX_RR,
                         true -> sum_source_cells(source_lens, origin_index + 1u64, plus_one + source_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine entry_backing_cell_budget(
@@ -446,7 +466,7 @@ public machine backing_rows_push_item(
     item: ReferenceBackingEntry
 ) -> BackingRowMutationResult {
     let index: u64 = state.item_count;
-    transition index < items.length {
+    let outcome: BackingRowMutationResult = match index < items.length {
         false -> BackingRowMutationResult { ok: false, state: state },
         true -> {
             items[index] = item;
@@ -455,7 +475,8 @@ public machine backing_rows_push_item(
                 state: BackingRowsState { row_count: state.row_count, item_count: index + 1u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ReferenceBackingRows::finish_row`.
@@ -466,7 +487,7 @@ public machine backing_rows_finish_row(
 ) -> BackingRowMutationResult {
     let row_idx: u64 = state.row_count;
     let total_items: u64 = state.item_count;
-    transition row_idx < spans.length && row_start <= total_items {
+    let outcome: BackingRowMutationResult = match row_idx < spans.length && row_start <= total_items {
         false -> BackingRowMutationResult { ok: false, state: state },
         true -> {
             spans[row_idx] = BackingRowSpan { start: row_start, len: total_items - row_start };
@@ -475,7 +496,8 @@ public machine backing_rows_finish_row(
                 state: BackingRowsState { row_count: row_idx + 1u64, item_count: total_items }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ReferenceBackingRows::row(index)` with fail-closed bounds checking.
@@ -484,18 +506,19 @@ public machine backing_rows_get_row(
     spans: @[BackingRowSpan],
     row_index: u64
 ) -> BackingRowLookupResult {
-    transition state.row_count <= spans.length && row_index < state.row_count {
+    let outcome: BackingRowLookupResult = match state.row_count <= spans.length && row_index < state.row_count {
         false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
         true -> {
             let byte_span: BackingRowSpan = spans[row_index];
             let s_start: u64 = byte_span.start;
             let s_len: u64 = byte_span.len;
-            transition s_start <= state.item_count && s_len <= state.item_count - s_start {
+            match s_start <= state.item_count && s_len <= state.item_count - s_start {
                 false -> BackingRowLookupResult { ok: false, span: BackingRowSpan { start: 0u64, len: 0u64 } },
                 true -> BackingRowLookupResult { ok: true, span: byte_span }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ReferenceBackingRows::all_items()` single flat retention sweep
@@ -519,8 +542,9 @@ public machine backing_rows_count_identity_occurrences(
     ) -> u64
         requires count <= entries.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> hits,
             true -> {
                 let next_hits: u64 = match entries[index].opaque_identity == identity && hits < U64_MAX_RR {
@@ -529,6 +553,7 @@ public machine backing_rows_count_identity_occurrences(
                 };
                 sweep_items(entries, count, index + 1u64, identity, next_hits)
             }
-        }
+        };
+        outcome
     }
 }

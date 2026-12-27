@@ -50,12 +50,12 @@ public machine bind(
     let target: u8 = |profile|::profile_from_target_name(target_name);
     let name: u64 = row.declaration_callable as u64;
     let service: u64 = row.service_declaration_start;
-    transition {
+    let outcome: Binding = match {
         supplies.length == 0 || !row.has_declaration || row.execution.tag != |execution|::PROVIDER -> Binding::Missing,
         name >= names.length || service > semantic.length || 32 > semantic.length - service -> Binding::Refused,
         _ -> {
             let identity: |prefix|::IdentitySlot = names[name];
-            transition identity.start < identity.end && identity.end <= semantic.length {
+            match identity.start < identity.end && identity.end <= semantic.length {
                 false -> Binding::Refused,
                 true -> {
                     let plan: |plans|::Resolution = |plans|::resolve(
@@ -86,7 +86,8 @@ public machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Saved programs resolve the callable and service against the approved
@@ -101,7 +102,7 @@ machine from_plan(
     raw: |native|::Locator,
     plan: |plans|::Resolution
 ) -> Binding {
-    transition {
+    let outcome: Binding = match {
         plan in |plans|::Resolution::Missing -> Binding::Missing,
         row.boundary_id == 0 || row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_TRAIT ->
             Binding::Refused,
@@ -128,7 +129,7 @@ machine from_plan(
                 |plans|::Resolution::Import { locator,.. } -> {
                     mutable encoder: |digest|::DomainDigestEncoder;
                     let kind: u8 = |file|::libc(semantic, types, row, target, storage, raw);
-                    transition {
+                    match {
                         kind != 0 -> Binding::Filesystem { kind: kind },
                         row.result_lifetime_count != 0 -> Binding::Refused,
                         _ -> validate(semantic, types, row, |abi|::descriptor_import_by_digest(@mutable encoder, target, locator.identity_digest), false)
@@ -136,7 +137,8 @@ machine from_plan(
                 },
                 _ -> Binding::Refused
             }
-    }
+    };
+    outcome
 }
 
 // Linux read/write take one logical byte view. The scalar-reference ABI
@@ -150,7 +152,7 @@ machine system_call(
 ) -> Binding {
     let io: |abi|::DescriptorMatch = |abi|::descriptor_system_call(target, number);
     let platform: u8 = |file|::linux_platform(target);
-    transition {
+    let outcome: Binding = match {
         platform == |fs|::TARGET_OTHER || (io.some && row.parameter_count != 2) -> validate(bytes, types, row, io, platform != |fs|::TARGET_OTHER),
         _ -> {
             let operation: u8 = |linux|::resolve_linux_filesystem_syscall(platform, number);
@@ -190,7 +192,8 @@ machine system_call(
                 false -> Binding::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 // Psi records order separately from the two parameter tables. Walk all
@@ -218,14 +221,15 @@ machine file_signature(
         call.operand_4
     ];
     let n: u64 = call.operand_count;
-    transition {
+    let outcome: bool8 = match {
         n == 0 || n > operands.length || count.status != |codec|::CODEC_OK || count.value != n || row.parameter_count != n -> false,
         plain.status != |codec|::CODEC_OK || plain.value > n || plain.value != row.scalar_parameter_count -> false,
         borrowed.status != |codec|::CODEC_OK || borrowed.value != n - plain.value || row.structural_parameter_count != borrowed.value -> false,
         tag.status != |codec|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR || row.result_tag != tag.value -> false,
         !integer(|places|::decode_scalar_type_wire(@mutable result, bytes), |places|::INT_WIRE_SIGNED, call.result_bits) -> false,
         _ -> arguments(bytes, types, @operands[..n], arm, @mutable order, @mutable scalars, @mutable loans, 0, 0, borrowed.value)
-    }
+    };
+    outcome
 
     machine arguments(
         bytes: @[u8],
@@ -240,15 +244,16 @@ machine file_signature(
         count: u64
     ) -> bool8
         requires index <= operands.length
-        terminates by operands.length - index {
-        transition index == operands.length {
+        terminates by operands.length - index
+    {
+        let outcome: bool8 = match index == operands.length {
             true -> seen == count,
             false -> {
                 let operand: u8 = operands[index];
                 let expected: |fs|::FormalParameter = |linux|::linux_operand_formal(operand, arm);
                 let tag: |wire|::ReadU8Result = |wire|::read_u8(order, bytes);
                 let loan: bool8 = |linux|::linux_operand_is_structural(operand);
-                transition {
+                match {
                     tag.status != |codec|::CODEC_OK -> false,
                     loan && (tag.value != 1 || seen >= count) -> false,
                     loan -> {
@@ -257,7 +262,7 @@ machine file_signature(
                             true -> byte_view(bytes, types, formal, expected.access == |fs|::ACCESS_MUTABLE_BORROW),
                             false -> |fs|::structural_matches_formal(|file|::array(bytes, types, formal), expected)
                         };
-                        transition matches {
+                        match matches {
                             false -> false,
                             true -> arguments(bytes, types, operands, arm, order, scalars, loans, index + 1, seen + 1, count)
                         }
@@ -268,14 +273,15 @@ machine file_signature(
                             true -> |places|::INT_WIRE_SIGNED,
                             false -> |places|::INT_WIRE_UNSIGNED
                         };
-                        transition integer(|places|::decode_scalar_type_wire(scalars, bytes), sign, expected.bits) {
+                        match integer(|places|::decode_scalar_type_wire(scalars, bytes), sign, expected.bits) {
                             false -> false,
                             true -> arguments(bytes, types, operands, arm, order, scalars, loans, index + 1, seen, count)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -290,7 +296,7 @@ machine byte_view(
         true -> |tags|::ACCESS_MUTABLE_BORROW,
         false -> |tags|::ACCESS_SHARED_BORROW
     };
-    transition {
+    let outcome: bool8 = match {
         formal.status != |codec|::CODEC_OK || formal.access != access || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || formal.qualified -> false,
         !found.found || found.index >= types.length -> false,
         _ -> {
@@ -300,7 +306,8 @@ machine byte_view(
                 && view.offset == row.payload_end && view.value.tag == |sfield|::TAG_CARRIER_BORROWED_VIEW && (view.value.access == |sfield|::TAG_ACCESS_NONE
                 || view.value.access == access)
         }
-    }
+    };
+    outcome
 }
 
 machine validate(
@@ -311,7 +318,7 @@ machine validate(
     mapped_files: bool8
 ) -> Binding {
     let input: bool8 = matched.operation == |abi|::DESC_OP_READ;
-    transition {
+    let outcome: Binding = match {
         !matched.some || (!input && matched.operation != |abi|::DESC_OP_WRITE) -> Binding::Refused,
         matched.abi == |abi|::DESC_ABI_WINDOWS_CRT -> Binding::Refused,
         row.parameter_count != 3 || row.scalar_parameter_count != 2 || row.structural_parameter_count != 1 -> Binding::Refused,
@@ -339,7 +346,8 @@ machine validate(
                 false -> Binding::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decode the declared ABI in wire order. Only the installed Linux clock
@@ -356,21 +364,28 @@ machine clock_signature(
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1);
     let scalars: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
-    transition {
+    let outcome: Binding = match {
         count.status != |codec|::CODEC_OK || count.value != row.parameter_count || count.value < 2 || count.value > 3 -> Binding::Refused,
-        scalars.status != |codec|::CODEC_OK || scalars.value != row.scalar_parameter_count || (scalars.value != 1 && scalars.value != 3) || scalars.value > count.value -> Binding::Refused,
+        scalars.status != |codec|::CODEC_OK || scalars.value != row.scalar_parameter_count || (scalars.value != 1 && scalars.value != 3) || scalars.value > count.value ->
+            Binding::Refused,
         row.structural_parameter_count != count.value - scalars.value || row.structural_parameter_count > 1 -> Binding::Refused,
         tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> Binding::Refused,
         _ -> {
             mutable input: |clock|::ClockValidationInput = |clock|::ClockValidationInput {
-                namespace: selected.namespace, implementation: selected.implementation,
-                param_order_count: count.value, scalar_param_count: scalars.value, structural_param_count: row.structural_parameter_count,
-                result_kind: status_kind(bytes, @mutable result, tag.value), ..
+                namespace: selected.namespace,
+                implementation: selected.implementation,
+                param_order_count: count.value,
+                scalar_param_count: scalars.value,
+                structural_param_count: row.structural_parameter_count,
+                result_kind: status_kind(bytes, @mutable result, tag.value),
+                ..
             };
             input.param_order_0 = slot(bytes, @mutable order);
             input.param_order_1 = slot(bytes, @mutable order);
             match count.value == 3 {
-                true -> { input.param_order_2 = slot(bytes, @mutable order); },
+                true -> {
+                    input.param_order_2 = slot(bytes, @mutable order);
+                },
                 false -> {}
             };
             input.scalar_param_0 = carrier(bytes, @mutable params);
@@ -381,20 +396,29 @@ machine clock_signature(
                 },
                 false -> {}
             };
-            input.closed_types_available = row.structural_parameter_count == 0 || capture_timespec(bytes, types, row.structural_parameters_start, @mutable input);
+            input.closed_types_available = row.structural_parameter_count == 0 || capture_timespec(
+                bytes,
+                types,
+                row.structural_parameters_start,
+                @mutable input
+            );
             input.exact_foreign_call_admitted = selected.matched;
-            transition {
+            match {
                 |clock|::validate_clock_admission(input) != |clock|::CLOCK_ADMIT_OK -> Binding::Refused,
                 selected.implementation == |clock|::CLOCK_IMPL_POLL -> Binding::Timer,
                 selected.implementation == |clock|::CLOCK_IMPL_READ_TIMESPEC -> Binding::ClockRead,
                 _ -> Binding::Refused
             }
         }
-    }
+    };
+    outcome
 
-    machine slot(bytes: @[u8], reader: @mutable |wire|::WireReader) -> u8 {
+    machine slot(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader
+    ) -> u8 {
         let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-        match {
+        transition {
             tag.status != |codec|::CODEC_OK -> 0,
             tag.value == 0 -> |clock|::CLOCK_PARAM_SCALAR,
             tag.value == 1 -> |clock|::CLOCK_PARAM_STRUCTURAL,
@@ -402,18 +426,26 @@ machine clock_signature(
         }
     }
 
-    machine carrier(bytes: @[u8], reader: @mutable |wire|::WireReader) -> u8 {
+    machine carrier(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader
+    ) -> u8 {
         let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-        match {
+        let outcome: u8 = match {
             integer(ty, |places|::INT_WIRE_UNSIGNED, 64) -> |clock|::CLOCK_CARRIER_U64,
             integer(ty, |places|::INT_WIRE_UNSIGNED, 32) -> |clock|::CLOCK_CARRIER_U32,
             integer(ty, |places|::INT_WIRE_SIGNED, 32) -> |clock|::CLOCK_CARRIER_I32,
             _ -> |clock|::CLOCK_CARRIER_OTHER
-        }
+        };
+        outcome
     }
 
-    machine status_kind(bytes: @[u8], reader: @mutable |wire|::WireReader, tag: u8) -> u8 {
-        transition {
+    machine status_kind(
+        bytes: @[u8],
+        reader: @mutable |wire|::WireReader,
+        tag: u8
+    ) -> u8 {
+        let outcome: u8 = match {
             tag == |tags|::CALL_RESULT_UNIT -> |clock|::CLOCK_RESULT_UNIT,
             tag != |tags|::CALL_RESULT_SCALAR -> |clock|::CLOCK_RESULT_OTHER,
             _ -> {
@@ -424,7 +456,8 @@ machine clock_signature(
                     _ -> |clock|::CLOCK_RESULT_OTHER
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine capture_timespec(
@@ -436,7 +469,7 @@ machine clock_signature(
         mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
         let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
         let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable reader, bytes, 0, true);
-        transition {
+        let outcome: bool8 = match {
             count.status != |codec|::CODEC_OK || count.value != 1 || formal.status != |codec|::CODEC_OK -> false,
             formal.access != |tags|::ACCESS_MUTABLE_BORROW || !|host_clock|::timespec(bytes, types, formal.storage).active -> false,
             _ -> {
@@ -448,7 +481,8 @@ machine clock_signature(
                 input.timespec_alignment = 8;
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -482,13 +516,14 @@ machine scalar_signature(
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 2);
     mutable result: |wire|::WireReader = |wire|::WireReader { offset: row.result_start };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable result, bytes);
-    transition {
+    let outcome: bool8 = match {
         count.status != |codec|::CODEC_OK || count.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> false,
         !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_SIGNED, 32) -> false,
         !integer(|places|::decode_scalar_type_wire(@mutable params, bytes), |places|::INT_WIRE_UNSIGNED, 64) -> false,
         tag.value == |tags|::CALL_RESULT_UNIT -> true,
         _ -> tag.value == |tags|::CALL_RESULT_SCALAR && integer(|places|::decode_scalar_type_wire(@mutable result, bytes), |places|::INT_WIRE_SIGNED, 64)
-    }
+    };
+    outcome
 }
 
 machine borrowed_scalar(
@@ -501,7 +536,7 @@ machine borrowed_scalar(
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1);
     let formal: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable reader, bytes, 0, true);
     let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, formal.storage, 0);
-    transition {
+    let outcome: bool8 = match {
         count.status != |codec|::CODEC_OK || count.value != 1 || formal.status != |codec|::CODEC_OK -> false,
         formal.access != |tags|::ACCESS_MUTABLE_BORROW && (input || formal.access != |tags|::ACCESS_SHARED_BORROW) -> false,
         formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED || formal.qualified -> false,
@@ -513,7 +548,8 @@ machine borrowed_scalar(
                 || (ty.value.tag == |places|::SCALAR_INTEGER && (ty.value.sub_tag == |places|::INT_WIRE_SIGNED || ty.value.sub_tag == |places|::INT_WIRE_UNSIGNED)
                 && ty.value.width_bits >= 8 && ty.value.width_bits <= 128 && ty.value.width_bits % 8 == 0))
         }
-    }
+    };
+    outcome
 }
 
 machine install(
@@ -547,17 +583,19 @@ machine install_rows(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let admitted: bool8 = install_slot(vm, rows[index].boundary_id, bind(semantic, names, types, @rows[index], target, storage, supplies));
-            transition admitted {
+            match admitted {
                 false -> false,
                 true -> install_rows(semantic, names, types, rows, target, storage, supplies, vm, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_slot(
@@ -565,7 +603,7 @@ machine install_slot(
     id: u64,
     binding: Binding
 ) -> bool8 {
-    match binding {
+    let outcome: bool8 = match binding {
         Binding::Missing -> true,
         Binding::Refused -> false,
         Binding::Filesystem { kind } -> vm.filesystem in |st|::FilesystemMode::Product && |st|::install_host_boundary_slot(vm, id, kind, true),
@@ -573,7 +611,8 @@ machine install_slot(
         Binding::Timer -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_TIMER_WAIT, true),
         Binding::Input -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_READ_FD, true),
         Binding::Output -> |st|::install_host_boundary_slot(vm, id, |bounds|::HOST_BOUNDARY_POSIX_WRITE_FD, true)
-    }
+    };
+    outcome
 }
 
 public machine install_published(
@@ -587,7 +626,7 @@ public machine install_published(
 ) -> bool8 {
     let rows: @[|calling|::BoundaryMachineRow] = |st|::catalog_boundary_machines(buffers);
     let types: @[|structural|::StructuralRow] = |st|::catalog_structural_types(buffers);
-    transition {
+    let outcome: bool8 = match {
         published.length == 0 -> true,
         counts.boundary_machine_count > rows.length || counts.structural_type_count > types.length -> false,
         _ ->
@@ -603,7 +642,8 @@ public machine install_published(
                 0,
                 0
             )
-    }
+    };
+    outcome
 }
 
 machine published_rows(
@@ -619,20 +659,22 @@ machine published_rows(
     index: u64
 ) -> bool8
     requires index <= published.length
-    terminates by published.length - index {
-    transition {
+    terminates by published.length - index
+{
+    let outcome: bool8 = match {
         index == published.length -> true,
         _ -> {
             let source: |native|::Published = published[index];
             let id: u64 = source.boundary_id;
             let found: |bounds|::BoundaryLookup = |bounds|::find_boundary_row(rows, id);
-            transition {
+            match {
                 id <= previous || !found.found || found.index >= rows.length -> false,
                 !install_slot(vm, id, bind_published(semantic, types, @rows[found.index], target, product, storage, source)) -> false,
                 _ -> published_rows(semantic, types, rows, target, product, storage, published, vm, id, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_published(
@@ -644,7 +686,7 @@ machine bind_published(
     storage: @[u8],
     source: |native|::Published
 ) -> Binding {
-    match source.provider {
+    let outcome: Binding = match source.provider {
         |native|::Provider::Intrinsic -> Binding::Missing,
         |native|::Provider::Native { locator } ->
             match {
@@ -672,7 +714,8 @@ machine bind_published(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine published_kinds(
@@ -683,12 +726,14 @@ machine published_kinds(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         index >= kinds.length -> false,
         index == 1 && kinds[index] != second -> false,
         index != 1 && kinds[index] != (match paths { true -> 2u8, false -> 1u8 }) -> false,
         _ -> published_kinds(kinds, count, paths, second, index + 1)
-    }
+    };
+    outcome
 }

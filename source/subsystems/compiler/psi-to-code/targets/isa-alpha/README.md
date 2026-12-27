@@ -24,14 +24,15 @@ Then ask that CLI to build a small program for Alpha.
 ```sh
 omega build --build-dir /tmp/omega-host source/application/build.omg
 cat > /tmp/example.omg <<'EOF'
-machine below(value: i8, limit: i16) -> bool {
+machine below(value: i8, limit: i16) -> bool8 {
     value < limit
 }
 
 machine main() crashes? Trap {
     mutable value: i8 = 127i8;
     value = value +% 1i8;
-    transition below(value, 0i16) {
+    let negative: bool8 = below(value, 0i16);
+    transition negative {
         true -> {},
         false -> { crash Trap; }
     }

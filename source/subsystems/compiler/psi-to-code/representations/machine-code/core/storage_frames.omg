@@ -31,13 +31,14 @@ public machine local_slot_reserved_size_bytes(
     abi_alignment_bytes: u16
 ) -> u64 {
     let base: u64 = size_bytes as u64;
-    transition (alignment_bytes > abi_alignment_bytes) {
+    let outcome: u64 = match (alignment_bytes > abi_alignment_bytes) {
         true -> {
             let extra: u64 = (alignment_bytes - abi_alignment_bytes) as u64;
             base + extra
         },
         false -> base
-    }
+    };
+    outcome
 }
 
 public machine frame_protocol_span_valid(
@@ -65,16 +66,18 @@ machine restores_descending_loop(
     index: u64
 ) -> bool8
     requires index <= restores.length
-    terminates by restores.length - index {
-    transition (byte_length < 2u64 || index >= byte_length - 1u64 || restores.length < 2u64 || index >= restores.length - 1u64) {
+    terminates by restores.length - index
+{
+    let outcome: bool8 = match (byte_length < 2u64 || index >= byte_length - 1u64 || restores.length < 2u64 || index >= restores.length - 1u64) {
         true -> true,
         false -> {
-            transition (restores[index].frame_offset_bytes <= restores[index + 1u64].frame_offset_bytes) {
+            match (restores[index].frame_offset_bytes <= restores[index + 1u64].frame_offset_bytes) {
                 true -> false,
                 false -> restores_descending_loop(restores, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_frame_unwind(
@@ -84,15 +87,16 @@ public machine validate_frame_unwind(
     restores: @[FrameUnwindRestore],
     restore_len: u64
 ) -> bool8 {
-    transition (red_zone_resident_bytes > frame_size_bytes || restore_len > restores.length) {
+    let outcome: bool8 = match (red_zone_resident_bytes > frame_size_bytes || restore_len > restores.length) {
         true -> false,
         false -> {
-            transition (released_bytes != frame_size_bytes - red_zone_resident_bytes) {
+            match (released_bytes != frame_size_bytes - red_zone_resident_bytes) {
                 true -> false,
                 false -> restores_descending_loop(restores, restore_len, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FunctionTargetFrameLayout::local_storage_slot`: O(log S) binary search
@@ -102,7 +106,7 @@ public machine find_local_storage_slot_sorted(
     target_slot_id: u64
 ) -> u64 {
     let slot_index: u64 = search_span(slot_ids, target_slot_id, 0u64, slot_ids.length);
-    match slot_index < slot_ids.length && slot_ids[slot_index] == target_slot_id {
+    transition slot_index < slot_ids.length && slot_ids[slot_index] == target_slot_id {
         true -> slot_index,
         false -> slot_ids.length
     }
@@ -115,8 +119,9 @@ public machine find_local_storage_slot_sorted(
     ) -> u64
         requires low_index <= slot_ids.length && span_length <= slot_ids.length - low_index
         ensures result <= slot_ids.length
-        terminates by span_length {
-        transition (span_length == 0u64) {
+        terminates by span_length
+    {
+        let outcome: u64 = match (span_length == 0u64) {
             true -> low_index,
             false -> {
                 let half_span: u64 = span_length / 2u64;
@@ -139,6 +144,7 @@ public machine find_local_storage_slot_sorted(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 }

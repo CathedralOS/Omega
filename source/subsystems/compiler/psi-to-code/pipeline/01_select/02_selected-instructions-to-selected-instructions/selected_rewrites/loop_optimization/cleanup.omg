@@ -119,7 +119,8 @@ data EmitCursor [copy] {
 
 machine invalid_plan(
 ) -> WidenedLoopCfgPlan
-    reaches none {
+    reaches none
+{
     WidenedLoopCfgPlan {
         valid: false,
         wide_step: 0u64,
@@ -142,7 +143,8 @@ machine invalid_plan(
 
 machine failed_cursor(
 ) -> EmitCursor
-    reaches none {
+    reaches none
+{
     EmitCursor {
         ok: false,
         next_inst_id: 0u32,
@@ -168,15 +170,17 @@ machine find_block_by_id(
     blocks.length && index <= count
     ensures result <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match blocks[index].block_id == block_id {
                 true -> index,
                 false -> find_block_by_id(blocks, count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_preheader_jump(
@@ -187,8 +191,9 @@ machine is_preheader_jump(
 ) -> bool8
     requires count <=
     blocks.length && preheader_index < count
-    reaches none {
-    match blocks[preheader_index].term_kind {
+    reaches none
+{
+    transition blocks[preheader_index].term_kind {
         |cl|::CountedTermKind::Jump { target_block, has_bindings as _ } -> target_block == header_block,
         |cl|::CountedTermKind::BranchU64LessThan { when_less_block as _, when_less_has_bindings as _, when_not_less_block as _, when_not_less_has_bindings as _ } ->
             false,
@@ -204,7 +209,8 @@ machine lookup_mapped_vreg(
     source: u32
 ) -> u32
     requires count <= pairs.length
-    reaches none {
+    reaches none
+{
     scan(pairs, count, source, count)
 
     machine scan(
@@ -215,8 +221,9 @@ machine lookup_mapped_vreg(
     ) -> u32
         requires count <= pairs.length && remaining <= count
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining > 0u64 {
             false -> source,
             true -> {
                 let idx: u64 = remaining - 1u64;
@@ -225,7 +232,8 @@ machine lookup_mapped_vreg(
                     false -> scan(pairs, count, source, idx)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,8 +244,9 @@ machine push_vreg(
     origin_operand: u16,
     out_vregs: @mutable [CleanupVregOut]
 ) -> EmitCursor
-    reaches none {
-    match cursor.ok && cursor.vreg_len < out_vregs.length && cursor.next_vreg_id < 4294967295u32 {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.vreg_len < out_vregs.length && cursor.next_vreg_id < 4294967295u32 {
         false -> failed_cursor(),
         true -> {
             out_vregs[cursor.vreg_len] = CleanupVregOut {
@@ -260,7 +269,8 @@ machine push_vreg(
                 second_iv_vreg: cursor.second_iv_vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_map_pair(
@@ -269,8 +279,9 @@ machine push_map_pair(
     widened_vreg: u32,
     vreg_map: @mutable [CleanupVregPair]
 ) -> EmitCursor
-    reaches none {
-    match cursor.ok && cursor.map_len < vreg_map.length {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.map_len < vreg_map.length {
         false -> failed_cursor(),
         true -> {
             vreg_map[cursor.map_len] = CleanupVregPair { source_vreg: source_vreg, widened_vreg: widened_vreg };
@@ -288,7 +299,8 @@ machine push_map_pair(
                 second_iv_vreg: cursor.second_iv_vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_operand(
@@ -298,8 +310,9 @@ machine push_operand(
     access: u8,
     out_operands: @mutable [CleanupOperandOut]
 ) -> EmitCursor
-    reaches none {
-    match cursor.ok && cursor.operand_len < out_operands.length {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.operand_len < out_operands.length {
         false -> failed_cursor(),
         true -> {
             out_operands[cursor.operand_len] = CleanupOperandOut { operand_index: operand_index, vreg: vreg, access: access };
@@ -317,7 +330,8 @@ machine push_operand(
                 second_iv_vreg: cursor.second_iv_vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -330,8 +344,9 @@ machine push_inst(
     has_provenance: bool8,
     out_insts: @mutable [CleanupInstOut]
 ) -> EmitCursor
-    reaches none {
-    match cursor.ok && cursor.inst_len < out_insts.length && cursor.next_inst_id < 4294967295u32 {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.inst_len < out_insts.length && cursor.next_inst_id < 4294967295u32 {
         false -> failed_cursor(),
         true -> {
             out_insts[cursor.inst_len] = CleanupInstOut {
@@ -357,7 +372,8 @@ machine push_inst(
                 second_iv_vreg: cursor.second_iv_vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_block(
@@ -368,8 +384,9 @@ machine push_block(
     term_target_b: u32,
     out_blocks: @mutable [CleanupBlockPlan]
 ) -> EmitCursor
-    reaches none {
-    match cursor.ok && cursor.block_len < out_blocks.length {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.block_len < out_blocks.length {
         false -> failed_cursor(),
         true -> {
             out_blocks[cursor.block_len] = CleanupBlockPlan {
@@ -392,7 +409,8 @@ machine push_block(
                 second_iv_vreg: cursor.second_iv_vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_and_copy_mem_access(
@@ -405,7 +423,8 @@ machine find_and_copy_mem_access(
     out_mem: @mutable [CleanupMemAccessOut]
 ) -> EmitCursor
     requires mem_count <= mem_accesses.length
-    reaches none {
+    reaches none
+{
     scan(cursor, mem_accesses, mem_count, original_inst_id, new_inst_id, scale_double, out_mem, 0u64)
 
     machine scan(
@@ -420,8 +439,9 @@ machine find_and_copy_mem_access(
     ) -> EmitCursor
         requires mem_count <= mem_accesses.length && index <= mem_count
         reaches none
-        terminates by mem_count - index {
-        transition index < mem_count {
+        terminates by mem_count - index
+    {
+        let outcome: EmitCursor = match index < mem_count {
             false -> cursor,
             true ->
                 match mem_accesses[index].instruction_id == original_inst_id {
@@ -456,7 +476,8 @@ machine find_and_copy_mem_access(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -477,9 +498,10 @@ machine emit_strided_load(
     out_mem: @mutable [CleanupMemAccessOut]
 ) -> EmitCursor
     requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
-    reaches none {
-    match cursor.ok && cursor.has_second_iv && keys.has_insert_high128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total && orig.operand_count <= operand_total - orig.operand_start
-            && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.has_second_iv && keys.has_insert_high128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total
+            && orig.operand_count <= operand_total - orig.operand_start && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
         false -> failed_cursor(),
         true -> {
             let base_vreg: u32 = body_operands[orig.operand_start].vreg;
@@ -540,7 +562,8 @@ machine emit_strided_load(
             let c17: EmitCursor = find_and_copy_mem_access(c16, mem_accesses, mem_count, orig_id_hint, load1_id, false, out_mem);
             push_map_pair(c17, dst_vreg, paired_vreg, vreg_map)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_strided_store(
@@ -560,9 +583,10 @@ machine emit_strided_store(
     out_mem: @mutable [CleanupMemAccessOut]
 ) -> EmitCursor
     requires operand_total <= body_operands.length && mem_count <= mem_accesses.length && cursor.map_len <= vreg_map.length
-    reaches none {
-    match cursor.ok && cursor.has_second_iv && keys.has_extract128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total && orig.operand_count <= operand_total - orig.operand_start
-            && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
+    reaches none
+{
+    let outcome: EmitCursor = match cursor.ok && cursor.has_second_iv && keys.has_extract128 && orig.operand_count == 3u64 && orig.operand_start <= operand_total
+            && orig.operand_count <= operand_total - orig.operand_start && body_operands.length >= 3u64 && orig.operand_start <= body_operands.length - 3u64 {
         false -> failed_cursor(),
         true -> {
             let base_vreg: u32 = body_operands[orig.operand_start].vreg;
@@ -639,7 +663,8 @@ machine emit_strided_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_widened_operands(
@@ -656,8 +681,9 @@ machine emit_widened_operands(
 ) -> EmitCursor
     requires operand_total <= body_operands.length && start <= operand_total && count <= operand_total - start && offset <= count
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: EmitCursor = match offset < count {
         false -> cursor,
         true ->
             match cursor.ok {
@@ -683,7 +709,8 @@ machine emit_widened_operands(
                     emit_widened_operands(next_cursor, inst_id, body_operands, operand_total, start, count, offset + 1u64, vreg_map, out_operands, out_vregs)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_body_specs(
@@ -712,8 +739,9 @@ machine emit_body_specs(
         && mem_count <= mem_accesses.length
         && index <= spec_count
     reaches none
-    terminates by spec_count - index {
-    transition index < spec_count {
+    terminates by spec_count - index
+{
+    let outcome: EmitCursor = match index < spec_count {
         false -> cursor,
         true ->
             match cursor.ok {
@@ -765,7 +793,8 @@ machine emit_body_specs(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_one_spec(
         cursor: EmitCursor,
@@ -785,8 +814,9 @@ machine emit_body_specs(
         out_mem: @mutable [CleanupMemAccessOut]
     ) -> EmitCursor
         requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
-        reaches none {
-        match spec.role {
+        reaches none
+    {
+        let outcome: EmitCursor = match spec.role {
             |wid|::WidenedOpRole::StridedLoad ->
                 emit_strided_load(
                     cursor,
@@ -893,7 +923,8 @@ machine emit_body_specs(
                     out_vregs,
                     out_mem
                 )
-        }
+        };
+        outcome
     }
 
     machine emit_regular_widened(
@@ -913,8 +944,9 @@ machine emit_body_specs(
         out_mem: @mutable [CleanupMemAccessOut]
     ) -> EmitCursor
         requires operand_total <= body_operands.length && mem_count <= mem_accesses.length
-        reaches none {
-        match orig.operand_start <= operand_total && orig.operand_count <= operand_total - orig.operand_start {
+        reaches none
+    {
+        let outcome: EmitCursor = match orig.operand_start <= operand_total && orig.operand_count <= operand_total - orig.operand_start {
             false -> failed_cursor(),
             true -> {
                 let inst_id: u32 = cursor.next_inst_id;
@@ -946,7 +978,8 @@ machine emit_body_specs(
                     true -> find_and_copy_mem_access(c2, mem_accesses, mem_count, orig.constraint_key, inst_id, true, out_mem)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -963,8 +996,9 @@ machine emit_guard_blocks(
     out_vregs: @mutable [CleanupVregOut],
     out_blocks: @mutable [CleanupBlockPlan]
 ) -> EmitCursor
-    reaches none {
-    match candidate.bound {
+    reaches none
+{
+    let outcome: EmitCursor = match candidate.bound {
         |cl|::LoopBound::Constant { limit } ->
             match limit >= wide_step && (limit - wide_step) < 18446744073709551615u64 {
                 false -> failed_cursor(),
@@ -1045,7 +1079,8 @@ machine emit_guard_blocks(
             );
             push_block(c13, wide_rem_block, CLEANUP_BLOCK_ROLE_WIDE_REM, candidate.header_block, wide_body_block, out_blocks)
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_widened_loop_returning_blocks(
@@ -1078,7 +1113,8 @@ public machine emit_widened_loop_returning_blocks(
         && inst_count <= body_insts.length
         && operand_total <= body_operands.length
         && mem_count <= mem_accesses.length
-    reaches none {
+    reaches none
+{
     let pre_idx: u64 = find_block_by_id(blocks, block_count, candidate.preheader_block, 0u64);
     let hdr_idx: u64 = find_block_by_id(blocks, block_count, candidate.header_block, 0u64);
     let body_idx: u64 = find_block_by_id(blocks, block_count, candidate.body_block, 0u64);
@@ -1088,7 +1124,7 @@ public machine emit_widened_loop_returning_blocks(
     };
     let step_ok: bool8 = plan.valid && candidate.step > 0u64 && candidate.step <= 1073741823u64 && next_block_id < 4294967293u32 && pre_idx < block_count
         && hdr_idx < block_count && body_idx < block_count && is_preheader_jump(blocks, block_count, pre_idx, candidate.header_block);
-    match step_ok {
+    let outcome: WidenedLoopCfgPlan = match step_ok {
         false -> invalid_plan(),
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
@@ -1240,5 +1276,6 @@ public machine emit_widened_loop_returning_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }

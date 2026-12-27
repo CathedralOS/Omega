@@ -183,7 +183,8 @@ public machine read_set(
         terminates?
         blocks? {
         let weight: u64 in |numeric_policy|::Wrapping = power(gene);
-        transition member(mask, gene) {
+        let selected_branch: bool8 = member(mask, gene);
+        transition selected_branch {
             true -> blocks? scan(mask, duplicates + 1, count + 1),
             false -> blocks? scan(mask + weight, duplicates, count + 1)
         }

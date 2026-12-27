@@ -28,8 +28,9 @@ machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left <= U32_MAX_VAL - right {
+    reaches none
+{
+    transition left <= U32_MAX_VAL - right {
         true -> left + right,
         false -> U32_MAX_VAL
     }
@@ -39,8 +40,9 @@ machine sat_sub_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> 0u32
     }
@@ -50,9 +52,10 @@ machine sat_mul_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let product: u64 = (left as u64) * (right as u64);
-    match product <= (U32_MAX_VAL as u64) {
+    transition product <= (U32_MAX_VAL as u64) {
         true -> product as u32,
         false -> U32_MAX_VAL
     }
@@ -63,10 +66,11 @@ machine div_ceil_u32(
     denominator: u32
 ) -> u32
     requires denominator > 0u32
-    reaches none {
+    reaches none
+{
     let quotient: u32 = numerator / denominator;
     let remainder: u32 = numerator % denominator;
-    match remainder == 0u32 {
+    transition remainder == 0u32 {
         true -> quotient,
         false -> sat_add_u32(quotient, 1u32)
     }
@@ -75,7 +79,8 @@ machine div_ceil_u32(
 machine popcount_u16(
     bits: u16
 ) -> u32
-    reaches none {
+    reaches none
+{
     step(bits, 0u32)
 
     machine step(
@@ -83,7 +88,8 @@ machine popcount_u16(
         acc: u32
     ) -> u32
         reaches none
-        terminates by remaining_bits {
+        terminates by remaining_bits
+    {
         transition remaining_bits > 0u16 {
             false -> acc,
             true -> step(remaining_bits & (remaining_bits - 1u16), acc +| 1u32)
@@ -93,15 +99,17 @@ machine popcount_u16(
 
 public machine port_mask_empty(
 ) -> ExecutionPortMask
-    reaches none {
+    reaches none
+{
     ExecutionPortMask { bits: 0u16 }
 }
 
 public machine port_mask_single(
     port_index: u8
 ) -> ExecutionPortMask
-    reaches none {
-    match port_index < 12u8 {
+    reaches none
+{
+    transition port_index < 12u8 {
         true -> ExecutionPortMask { bits: 1u16 << port_index },
         false -> ExecutionPortMask { bits: 0u16 }
     }
@@ -111,7 +119,8 @@ public machine port_mask_union(
     left: ExecutionPortMask,
     right: ExecutionPortMask
 ) -> ExecutionPortMask
-    reaches none {
+    reaches none
+{
     ExecutionPortMask { bits: left.bits | right.bits }
 }
 
@@ -119,21 +128,24 @@ public machine port_mask_intersection(
     left: ExecutionPortMask,
     right: ExecutionPortMask
 ) -> ExecutionPortMask
-    reaches none {
+    reaches none
+{
     ExecutionPortMask { bits: left.bits & right.bits }
 }
 
 public machine port_mask_is_empty(
     mask: ExecutionPortMask
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mask.bits == 0u16
 }
 
 public machine port_mask_port_count(
     mask: ExecutionPortMask
 ) -> u32
-    reaches none {
+    reaches none
+{
     popcount_u16(mask.bits)
 }
 
@@ -141,8 +153,9 @@ public machine port_mask_contains(
     mask: ExecutionPortMask,
     port_index: u64
 ) -> bool8
-    reaches none {
-    match port_index < PORT_COUNT {
+    reaches none
+{
+    transition port_index < PORT_COUNT {
         false -> false,
         true -> (mask.bits & (1u16 << (port_index as u8))) != 0u16
     }
@@ -150,7 +163,8 @@ public machine port_mask_contains(
 
 public machine schedule_entry_zero(
 ) -> ScheduleEntry
-    reaches none {
+    reaches none
+{
     ScheduleEntry {
         latency_cycles: 0u16,
         cycles_per_issue_quarter_cycles: 0u16,
@@ -165,7 +179,8 @@ public machine schedule_entry_new(
     uops: u8,
     execution_port_mask: ExecutionPortMask
 ) -> ScheduleEntry
-    reaches none {
+    reaches none
+{
     ScheduleEntry {
         latency_cycles: latency_cycles,
         cycles_per_issue_quarter_cycles: cycles_per_issue_quarter_cycles,
@@ -177,7 +192,8 @@ public machine schedule_entry_new(
 public machine schedule_entry_op_cost(
     entry: ScheduleEntry
 ) -> |sc|::OpCost
-    reaches none {
+    reaches none
+{
     |sc|::OpCost {
         latency: entry.latency_cycles as u32,
         recip_throughput_q4: entry.cycles_per_issue_quarter_cycles
@@ -190,21 +206,24 @@ public machine schedule_entry_op_cost(
 public machine schedule_entry_per_port_twelfth_cycles(
     entry: ScheduleEntry
 ) -> u32
-    reaches none {
+    reaches none
+{
     let eligible_ports: u32 = port_mask_port_count(entry.execution_port_mask);
-    match eligible_ports == 0u32 || (entry.uops == 0u8 && entry.cycles_per_issue_quarter_cycles == 0u16) {
+    let outcome: u32 = match eligible_ports == 0u32 || (entry.uops == 0u8 && entry.cycles_per_issue_quarter_cycles == 0u16) {
         true -> 0u32,
         false ->
             match eligible_ports == 3u32 || eligible_ports == 6u32 {
                 true -> sat_mul_u32(entry.uops as u32, 12u32) / eligible_ports,
                 false -> sat_mul_u32(entry.cycles_per_issue_quarter_cycles as u32, 3u32)
             }
-    }
+    };
+    outcome
 }
 
 public machine port_pressure_new(
 ) -> PortPressure
-    reaches none {
+    reaches none
+{
     PortPressure {
         port_twelfth_cycles: [
             0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
@@ -218,7 +237,8 @@ public machine port_pressure_add_entry_repeated(
     entry: ScheduleEntry,
     count: u32
 )
-    reaches none {
+    reaches none
+{
     match count == 0u32 {
         true -> {},
         false -> {
@@ -230,7 +250,7 @@ public machine port_pressure_add_entry_repeated(
                 false -> apply_add(pressure, entry.execution_port_mask.bits, delta, 0u64)
             }
         }
-    }
+    };
 
     machine apply_add(
         pressure: @mutable PortPressure,
@@ -240,8 +260,9 @@ public machine port_pressure_add_entry_repeated(
     )
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        match port_index < PORT_COUNT {
             false -> {},
             true -> {
                 let port_bit: u16 = 1u16 << (port_index as u8);
@@ -253,7 +274,7 @@ public machine port_pressure_add_entry_repeated(
                 };
                 apply_add(pressure, mask_bits, delta, port_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -261,7 +282,8 @@ public machine port_pressure_add_entry(
     pressure: @mutable PortPressure,
     entry: ScheduleEntry
 )
-    reaches none {
+    reaches none
+{
     port_pressure_add_entry_repeated(pressure, entry, 1u32);
 }
 
@@ -270,7 +292,8 @@ public machine port_pressure_add_entry_with_throughput(
     entry: ScheduleEntry,
     cycles_per_issue_quarter_cycles: u16
 )
-    reaches none {
+    reaches none
+{
     let adjusted: ScheduleEntry = ScheduleEntry {
         latency_cycles: entry.latency_cycles,
         cycles_per_issue_quarter_cycles: cycles_per_issue_quarter_cycles,
@@ -284,10 +307,11 @@ public machine port_pressure_sub_entry(
     pressure: @mutable PortPressure,
     entry: ScheduleEntry
 )
-    reaches none {
+    reaches none
+{
     pressure.total_uops = sat_sub_u32(pressure.total_uops, entry.uops as u32);
     let delta: u32 = schedule_entry_per_port_twelfth_cycles(entry);
-    match delta == 0u32 {
+    transition delta == 0u32 {
         true -> {},
         false -> apply_sub(pressure, entry.execution_port_mask.bits, delta, 0u64)
     }
@@ -300,8 +324,9 @@ public machine port_pressure_sub_entry(
     )
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        match port_index < PORT_COUNT {
             false -> {},
             true -> {
                 let port_bit: u16 = 1u16 << (port_index as u8);
@@ -313,7 +338,7 @@ public machine port_pressure_sub_entry(
                 };
                 apply_sub(pressure, mask_bits, delta, port_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -321,7 +346,8 @@ public machine port_pressure_merge(
     pressure: @mutable PortPressure,
     other: PortPressure
 )
-    reaches none {
+    reaches none
+{
     pressure.total_uops = sat_add_u32(pressure.total_uops, other.total_uops);
     apply_merge(pressure, other, 0u64);
 
@@ -332,14 +358,15 @@ public machine port_pressure_merge(
     )
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        match port_index < PORT_COUNT {
             false -> {},
             true -> {
                 pressure.port_twelfth_cycles[port_index] = sat_add_u32(pressure.port_twelfth_cycles[port_index], other.port_twelfth_cycles[port_index]);
                 apply_merge(pressure, other, port_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -347,8 +374,9 @@ public machine port_pressure_twelfth_cycles(
     pressure: @PortPressure,
     port_index: u64
 ) -> u32
-    reaches none {
-    match port_index < PORT_COUNT {
+    reaches none
+{
+    transition port_index < PORT_COUNT {
         true -> pressure.port_twelfth_cycles[port_index],
         false -> 0u32
     }
@@ -357,14 +385,16 @@ public machine port_pressure_twelfth_cycles(
 public machine port_pressure_total_uops(
     pressure: @PortPressure
 ) -> u32
-    reaches none {
+    reaches none
+{
     pressure.total_uops
 }
 
 public machine port_pressure_max_twelfth_cycles(
     pressure: @PortPressure
 ) -> u32
-    reaches none {
+    reaches none
+{
     scan(pressure, 0u64, 0u32)
 
     machine scan(
@@ -374,8 +404,9 @@ public machine port_pressure_max_twelfth_cycles(
     ) -> u32
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        let outcome: u32 = match port_index < PORT_COUNT {
             false -> best,
             true -> {
                 let candidate: u32 = pressure.port_twelfth_cycles[port_index];
@@ -385,7 +416,8 @@ public machine port_pressure_max_twelfth_cycles(
                 };
                 scan(pressure, port_index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -393,7 +425,8 @@ public machine port_pressure_max_for_mask_twelfth_cycles(
     pressure: @PortPressure,
     mask: ExecutionPortMask
 ) -> u32
-    reaches none {
+    reaches none
+{
     scan(pressure, mask.bits, 0u64, 0u32)
 
     machine scan(
@@ -404,8 +437,9 @@ public machine port_pressure_max_for_mask_twelfth_cycles(
     ) -> u32
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        let outcome: u32 = match port_index < PORT_COUNT {
             false -> best,
             true -> {
                 let port_bit: u16 = 1u16 << (port_index as u8);
@@ -421,7 +455,8 @@ public machine port_pressure_max_for_mask_twelfth_cycles(
                 };
                 scan(pressure, mask_bits, port_index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -429,9 +464,10 @@ public machine port_pressure_min_for_mask_twelfth_cycles(
     pressure: @PortPressure,
     mask: ExecutionPortMask
 ) -> u32
-    reaches none {
+    reaches none
+{
     let raw: u32 = scan(pressure, mask.bits, 0u64, U32_MAX_VAL);
-    match raw == U32_MAX_VAL {
+    transition raw == U32_MAX_VAL {
         true -> 0u32,
         false -> raw
     }
@@ -444,8 +480,9 @@ public machine port_pressure_min_for_mask_twelfth_cycles(
     ) -> u32
         requires port_index <= PORT_COUNT
         reaches none
-        terminates by PORT_COUNT - port_index {
-        transition port_index < PORT_COUNT {
+        terminates by PORT_COUNT - port_index
+    {
+        let outcome: u32 = match port_index < PORT_COUNT {
             false -> best,
             true -> {
                 let port_bit: u16 = 1u16 << (port_index as u8);
@@ -461,7 +498,8 @@ public machine port_pressure_min_for_mask_twelfth_cycles(
                 };
                 scan(pressure, mask_bits, port_index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -471,14 +509,15 @@ public machine port_pressure_bottleneck_issue_quarter_cycles(
     pressure: @PortPressure,
     issue_width: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     let width: u32 = match issue_width == 0u32 {
         true -> 1u32,
         false -> issue_width
     };
     let port_quarter_cycles: u32 = div_ceil_u32(port_pressure_max_twelfth_cycles(pressure), 3u32);
     let frontend_quarter_cycles: u32 = div_ceil_u32(sat_mul_u32(pressure.total_uops, 4u32), width);
-    match port_quarter_cycles > frontend_quarter_cycles {
+    transition port_quarter_cycles > frontend_quarter_cycles {
         true -> port_quarter_cycles,
         false -> frontend_quarter_cycles
     }

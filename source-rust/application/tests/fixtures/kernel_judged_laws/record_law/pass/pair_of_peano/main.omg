@@ -19,8 +19,11 @@ terminates by a
 {
     transition a {
         Peano::Zero -> (b),
-        Peano::Succ { pred } -> Peano::Succ { pred: plus(pred, b) }
+        Peano::Succ { pred } -> plus_advance(a, b, pred)
     }
+
+    machine plus_advance(a: Peano, b: Peano, pred: Peano) -> Peano
+terminates by a { Peano::Succ { pred: plus(pred, b) } }
 }
 
 machine plus_zero_right(a: Peano)
@@ -56,7 +59,7 @@ machine zero_pair() -> Pair {
 }
 
 machine add_pair(p: Pair, q: Pair) -> Pair {
-    transition { _ -> (Pair { left: plus(p.left, q.left), right: plus(p.right, q.right) }) }
+    (Pair { left: plus(p.left, q.left), right: plus(p.right, q.right) })
 }
 
 // Field by field: each citation rewrites inside one field of the record.

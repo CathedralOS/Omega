@@ -249,18 +249,19 @@ data Result {
 machine allocate() -> Result
     reaches |vm|::OsPageMemory
 {
-    transition |pages|::allocate_bytes(4096u64) {
+    let outcome: Result = match |pages|::allocate_bytes(4096u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             Result::Present { buffer: Buffer { storage: move storage, count: 4096u64 } }
         },
         |pages|::ZeroedAllocation::Failed -> (Result::Failed)
-    }
+    };
+    outcome
 }
 machine touch(bytes: @mutable [u8]) {
-    transition bytes.length > 0u64 {
+    match bytes.length > 0u64 {
         true -> { bytes[0u64] = 1u8; },
         _ -> {}
-    }
+    };
 }
 machine release(buffer: Buffer)
     reaches |vm|::OsPageMemory
@@ -269,15 +270,16 @@ machine release(buffer: Buffer)
 }
 machine transfer(dst: @mutable [u8], src: @Buffer) -> bool8 {
     let view: @[u8] = |pages|::as_slice(@src.storage);
-    transition view.length > 0u64 && dst.length > 0u64 {
+    let outcome: bool8 = match view.length > 0u64 && dst.length > 0u64 {
         true -> { dst[0u64] = view[0u64]; (true) },
         _ -> (false)
-    }
+    };
+    outcome
 }
 machine grow(buffer: Buffer) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition allocate() {
+    let outcome: bool8 = match allocate() {
         Result::Present { buffer as replacement } -> {
             mutable larger: Buffer = move replacement;
             touch(|pages|::as_mut_slice(@mutable larger.storage));
@@ -287,7 +289,8 @@ machine grow(buffer: Buffer) -> bool8
             (copied)
         },
         Result::Failed -> { release(move buffer); (false) }
-    }
+    };
+    outcome
 }
 // The call may write external storage, but has no address into pending.
 machine forwarded() -> Result
@@ -302,10 +305,10 @@ machine entry_start()
     reaches |vm|::OsPageMemory + |process|::StandardError
     terminates?
 {
-    transition forwarded() {
+    match forwarded() {
         Result::Present { buffer } -> { _ = grow(move buffer); },
         Result::Failed -> {}
-    }
+    };
 }
 "#,
     )
@@ -489,10 +492,10 @@ machine fail() reaches none crashes? Trap {
 public machine main()
 reaches |vm|::OsPageMemory, |process|::StandardOutput
 crashes? Trap {
-    transition |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(18446744073709551615u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> drop_unexpected_ok(move mapping),
         |vm|::VirtualMemoryResult::Failed { code } -> drop_failed(code)
-    }
+    };
 
     machine drop_failed(_code: i32)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
@@ -512,10 +515,10 @@ crashes? Trap {
     machine alloc_real(zero_refused: bool8)
     reaches |vm|::OsPageMemory, |process|::StandardOutput
     crashes? Trap {
-        transition |pages|::allocate_bytes(8192u64) {
+        match |pages|::allocate_bytes(8192u64) {
             |pages|::ZeroedAllocation::Ready { storage } -> run_with_storage(move storage, zero_refused),
             |pages|::ZeroedAllocation::Failed -> fail()
-        }
+        };
     }
 
     machine run_with_storage(
@@ -697,14 +700,14 @@ machine wrap<'a>(
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    transition |pages|::allocate_bytes(4096u64) {
+    match |pages|::allocate_bytes(4096u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             let r: |pages|::PageBuffer<u32> = move storage;
             let _s: @[u32] = |pages|::as_slice(@r);
             |pages|::release_plain::<u32>(move r);
         },
         |pages|::ZeroedAllocation::Failed -> {}
-    }
+    };
 }
 "#,
     )
@@ -752,13 +755,13 @@ use {system}/virtual_memory/pages.omg as pages;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    transition |pages|::allocate_bytes(4096u64) {
+    match |pages|::allocate_bytes(4096u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             let _leaked: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> =
                 |pages|::into_backing_plain::<u8>(move storage);
         },
         |pages|::ZeroedAllocation::Failed -> {}
-    }
+    };
 }
 "#,
     )
@@ -801,14 +804,14 @@ machine build(plan: @mutable BuildPlan) {
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine main() reaches |vm|::OsPageMemory crashes? Trap {
-    transition |pages|::allocate_bytes(4096u64) {
+    match |pages|::allocate_bytes(4096u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> {
             let ro: @[u8] = |pages|::as_slice(@storage);
             ro[0] = 7u8;
             |pages|::release_plain::<u8>(move storage);
         },
         |pages|::ZeroedAllocation::Failed -> {}
-    }
+    };
 }
 "#,
     )
@@ -1527,10 +1530,10 @@ terminates? {
     };
     |pool|::parallel_for_ranges_inline(@state, job);
     // Sum of (i + 2) for i in 0..50 = (49 * 50 / 2) + 100 = 1325.
-    transition state.shared_accumulator.load(Receive) == 1325u64 {
+    match state.shared_accumulator.load(Receive) == 1325u64 {
         true -> ok(),
         false -> bad()
-    }
+    };
     machine ok() reaches |process|::StandardOutput {
         |console|::Console::write_line("INLINE_POOL_OK");
     }
@@ -1864,10 +1867,10 @@ machine fail() reaches none crashes Trap ensures false {
 public machine main()
 reaches |vm|::OsPageMemory, |process|::StandardOutput
 crashes? Trap crashes? Abort {
-    transition |pages|::allocate_zeroed::<BigState>(1u64) {
+    match |pages|::allocate_zeroed::<BigState>(1u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> with_big(move storage),
         |pages|::ZeroedAllocation::Failed -> fail()
-    }
+    };
 
     machine fail_code(_code: i32) reaches none crashes? Trap {
         fail();
@@ -1888,11 +1891,11 @@ crashes? Trap crashes? Abort {
         |vm|::VirtualMemoryHost::deallocate(move retired_big);
 
         // Undersized 4 KiB mapping cannot hold a >32 KiB BigState -> Rejected.
-        transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+        match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
             |vm|::VirtualMemoryResult::Ok { mapping } ->
                 with_small(|vm|::forget_zeroed(move mapping), fit_ok && mut_ok && big_retire_ok),
             |vm|::VirtualMemoryResult::Failed { code } -> fail_code(code)
-        }
+        };
     }
 
     machine with_small(
@@ -2061,10 +2064,10 @@ public data Ticket [linear] {
 }
 
 public machine main() reaches |vm|::OsPageMemory crashes? Trap crashes? Abort {
-    transition |pages|::allocate_zeroed::<Ticket>(1u64) {
+    match |pages|::allocate_zeroed::<Ticket>(1u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> |pages|::release_plain::<Ticket>(move storage),
         |pages|::ZeroedAllocation::Failed -> {}
-    }
+    };
 }
 "#,
     )

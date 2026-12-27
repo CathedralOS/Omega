@@ -99,9 +99,10 @@ machine sift_down_pkgs_slice(
     end: u64
 )
     requires root < end && end <= pkgs.length
-    terminates by end - root {
+    terminates by end - root
+{
     let tail_count: u64 = end - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = end - rem_after_left;
@@ -115,7 +116,7 @@ machine sift_down_pkgs_slice(
                 },
                 false -> left
             };
-            transition best > root && end - best < end - root && pkgs[root].package_key_id < pkgs[best].package_key_id {
+            match best > root && end - best < end - root && pkgs[root].package_key_id < pkgs[best].package_key_id {
                 true -> {
                     let temporary: ResolvedPackageEntry = pkgs[root];
                     pkgs[root] = pkgs[best];
@@ -126,7 +127,7 @@ machine sift_down_pkgs_slice(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_pkgs_heap_slice(
@@ -135,14 +136,15 @@ machine build_pkgs_heap_slice(
     position: u64
 )
     requires count <= ABSOLUTE_PACKAGE_LIMIT && count <= pkgs.length && position <= count
-    terminates by position {
-    transition position > 0u64 {
+    terminates by position
+{
+    match position > 0u64 {
         true -> {
             sift_down_pkgs_slice(pkgs, position - 1u64, count);
             build_pkgs_heap_slice(pkgs, count, position - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_pkgs_heap_slice(
@@ -150,8 +152,9 @@ machine drain_pkgs_heap_slice(
     end: u64
 )
     requires end <= ABSOLUTE_PACKAGE_LIMIT && end <= pkgs.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: ResolvedPackageEntry = pkgs[0u64];
@@ -161,7 +164,7 @@ machine drain_pkgs_heap_slice(
             drain_pkgs_heap_slice(pkgs, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sift_down_deps_slice(
@@ -170,9 +173,10 @@ machine sift_down_deps_slice(
     end: u64
 )
     requires root < end && end <= deps.length
-    terminates by end - root {
+    terminates by end - root
+{
     let tail_count: u64 = end - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = end - rem_after_left;
@@ -186,7 +190,7 @@ machine sift_down_deps_slice(
                 },
                 false -> left
             };
-            transition best > root && end - best < end - root && dep_key_lt(deps[root], deps[best]) {
+            match best > root && end - best < end - root && dep_key_lt(deps[root], deps[best]) {
                 true -> {
                     let temporary: ResolvedDepRequestEntry = deps[root];
                     deps[root] = deps[best];
@@ -197,7 +201,7 @@ machine sift_down_deps_slice(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_deps_heap_slice(
@@ -206,14 +210,15 @@ machine build_deps_heap_slice(
     position: u64
 )
     requires count <= ABSOLUTE_DEP_REQUEST_LIMIT && count <= deps.length && position <= count
-    terminates by position {
-    transition position > 0u64 {
+    terminates by position
+{
+    match position > 0u64 {
         true -> {
             sift_down_deps_slice(deps, position - 1u64, count);
             build_deps_heap_slice(deps, count, position - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_deps_heap_slice(
@@ -221,8 +226,9 @@ machine drain_deps_heap_slice(
     end: u64
 )
     requires end <= ABSOLUTE_DEP_REQUEST_LIMIT && end <= deps.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: ResolvedDepRequestEntry = deps[0u64];
@@ -232,7 +238,7 @@ machine drain_deps_heap_slice(
             drain_deps_heap_slice(deps, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine project_custody_slice_loop(
@@ -244,17 +250,18 @@ machine project_custody_slice_loop(
     hash_acc: u64
 ) -> u64
     requires count <= pkgs.length && count <= navs_out.length && count <= projs_out.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let current: ResolvedPackageEntry = pkgs[index];
             let tag_mix: u64 = (current.custody_tag & 0xFFFFu64) * 31u64;
             let next_h: u64 = ((hash_acc ^ current.package_key_id) ^ tag_mix) | 1u64;
-            transition index > 0u64 {
+            match index > 0u64 {
                 true -> {
                     let prev_idx: u64 = index - 1u64;
                     let prev: ResolvedPackageEntry = pkgs[prev_idx];
-                    transition prev.package_key_id == current.package_key_id {
+                    match prev.package_key_id == current.package_key_id {
                         true -> 0u64,
                         false -> {
                             navs_out[index] = current.nav_kind;
@@ -271,7 +278,8 @@ machine project_custody_slice_loop(
             }
         },
         false -> hash_acc
-    }
+    };
+    outcome
 }
 
 machine check_deps_slice_loop(
@@ -281,18 +289,19 @@ machine check_deps_slice_loop(
     hash_acc: u64
 ) -> u64
     requires count <= deps.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             let current: ResolvedDepRequestEntry = deps[index];
             let r_mix: u64 = (current.requester_key_id & 0xFFFFu64) * 17u64;
             let s_mix: u64 = (current.selected_key_id & 0xFFFFu64) * 13u64;
             let next_h: u64 = ((hash_acc ^ r_mix) ^ s_mix) | 1u64;
-            transition index > 0u64 {
+            match index > 0u64 {
                 true -> {
                     let prev_idx: u64 = index - 1u64;
                     let prev: ResolvedDepRequestEntry = deps[prev_idx];
-                    transition dep_key_eq(prev, current) {
+                    match dep_key_eq(prev, current) {
                         true -> 0u64,
                         false -> check_deps_slice_loop(deps, index + 1u64, count, next_h)
                     }
@@ -301,7 +310,8 @@ machine check_deps_slice_loop(
             }
         },
         false -> hash_acc
-    }
+    };
+    outcome
 }
 
 public machine validate_recovery_limits(
@@ -315,17 +325,17 @@ public machine validate_recovery_limits(
     let max_rec: u64 = bounded.maximum_record_bytes;
     let max_pkg: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    transition canonical_bytes_len > max_rec {
+    let outcome: u64 = match canonical_bytes_len > max_rec {
         true -> ERR_RECORD_BYTES_LIMIT,
         false -> {
-            transition package_count == 0u64 || package_count > max_pkg {
+            match package_count == 0u64 || package_count > max_pkg {
                 true -> ERR_PACKAGE_LIMIT,
                 false -> {
-                    transition dep_request_count > max_dep || catalog_count > max_dep {
+                    match dep_request_count > max_dep || catalog_count > max_dep {
                         true -> ERR_DEP_LIMIT,
                         false -> {
                             let rem_dep: u64 = max_dep - dep_request_count;
-                            transition catalog_count > rem_dep {
+                            match catalog_count > rem_dep {
                                 true -> ERR_DEP_LIMIT,
                                 false -> |req|::VALID_OK
                             }
@@ -334,37 +344,42 @@ public machine validate_recovery_limits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_sort_packages_slice(
     pkgs: @mutable [ResolvedPackageEntry],
     pkg_count: u64
 ) -> u64
-    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length {
-    transition pkg_count > 1u64 {
+    requires pkg_count <= ABSOLUTE_PACKAGE_LIMIT && pkg_count <= pkgs.length
+{
+    let outcome: u64 = match pkg_count > 1u64 {
         true -> {
             build_pkgs_heap_slice(pkgs, pkg_count, pkg_count / 2u64);
             drain_pkgs_heap_slice(pkgs, pkg_count);
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine maybe_sort_deps_slice(
     deps: @mutable [ResolvedDepRequestEntry],
     dep_count: u64
 ) -> u64
-    requires dep_count <= ABSOLUTE_DEP_REQUEST_LIMIT && dep_count <= deps.length {
-    transition dep_count > 1u64 {
+    requires dep_count <= ABSOLUTE_DEP_REQUEST_LIMIT && dep_count <= deps.length
+{
+    let outcome: u64 = match dep_count > 1u64 {
         true -> {
             build_deps_heap_slice(deps, dep_count, dep_count / 2u64);
             drain_deps_heap_slice(deps, dep_count);
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine make_summary(
@@ -399,17 +414,19 @@ machine all_pkg_navs_valid_slice(
     index: u64
 ) -> bool8
     requires count <= pkgs.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let nav: u64 = pkgs[index].nav_kind;
-            transition nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER {
+            match nav == |req|::NAV_ROOT || nav == |req|::NAV_MEMBER {
                 true -> all_pkg_navs_valid_slice(pkgs, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pkgs_strictly_ascending_slice_step(
@@ -418,16 +435,18 @@ machine pkgs_strictly_ascending_slice_step(
     index: u64
 ) -> bool8
     requires count <= pkgs.length && index <= count
-    terminates by count - index {
-    transition index >= 1u64 && index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= 1u64 && index < count {
         false -> true,
         true -> {
-            transition pkgs[index - 1u64].package_key_id < pkgs[index].package_key_id {
+            match pkgs[index - 1u64].package_key_id < pkgs[index].package_key_id {
                 true -> pkgs_strictly_ascending_slice_step(pkgs, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_pkg_inner_slice(
@@ -437,16 +456,18 @@ machine has_dup_pkg_inner_slice(
     count: u64
 ) -> bool8
     requires count <= pkgs.length && inner_index <= count
-    terminates by count - inner_index {
-    transition inner_index < count {
+    terminates by count - inner_index
+{
+    let outcome: bool8 = match inner_index < count {
         false -> false,
         true -> {
-            transition pkgs[inner_index].package_key_id == key {
+            match pkgs[inner_index].package_key_id == key {
                 true -> true,
                 false -> has_dup_pkg_inner_slice(pkgs, key, inner_index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_pkg_outer_slice(
@@ -455,16 +476,18 @@ machine has_dup_pkg_outer_slice(
     count: u64
 ) -> bool8
     requires count <= pkgs.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true -> {
-            transition has_dup_pkg_inner_slice(pkgs, pkgs[index].package_key_id, index + 1u64, count) {
+            match has_dup_pkg_inner_slice(pkgs, pkgs[index].package_key_id, index + 1u64, count) {
                 true -> true,
                 false -> has_dup_pkg_outer_slice(pkgs, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 const SUBJ_DUP_SLOTS: u64 = 4096u64;
@@ -474,7 +497,8 @@ const SUBJ_DUP_CAP: u64 = 2048u64;
 machine subj_u64_slot_hash(
     value: u64
 ) -> u64
-    ensures result < SUBJ_DUP_SLOTS {
+    ensures result < SUBJ_DUP_SLOTS
+{
     let first_param: u64 = value & 65535u64;
     let second_param: u64 = (value >> 16u64) & 65535u64;
     let p2: u64 = (value >> 32u64) & 65535u64;
@@ -487,7 +511,8 @@ machine subj_u64_slot_hash(
 machine subj_dep_slot_hash(
     dep: ResolvedDepRequestEntry
 ) -> u64
-    ensures result < SUBJ_DUP_SLOTS {
+    ensures result < SUBJ_DUP_SLOTS
+{
     let h0: u64 = subj_u64_slot_hash(dep.requester_key_id);
     let h1: u64 = subj_u64_slot_hash(dep.dependency_index);
     (h0 + h1 * 37u64 + (dep.purpose & 255u64) * 193u64) & SUBJ_DUP_MASK
@@ -505,8 +530,9 @@ machine has_dup_pkg_indexed_loop(
     slots: @mutable [|dp|::DirectProbeSlotU64U32]
 ) -> bool8
     requires count <= pkgs.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> false,
         false -> {
             let key: u64 = pkgs[index].package_key_id;
@@ -520,7 +546,8 @@ machine has_dup_pkg_indexed_loop(
                 false -> has_dup_pkg_outer_slice(pkgs, index, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dep_insert_probe(
@@ -533,8 +560,9 @@ machine dep_insert_probe(
     steps_left: u64
 ) -> bool8
     requires count <= deps.length && count <= SUBJ_DUP_CAP && index < count && slot < SUBJ_DUP_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left == 0u64 {
         true -> false,
         false -> {
             let entry: u16 = slots[slot];
@@ -553,7 +581,8 @@ machine dep_insert_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_dep_indexed_loop(
@@ -563,8 +592,9 @@ machine has_dup_dep_indexed_loop(
     slots: @mutable [u16; SUBJ_DUP_SLOTS]
 ) -> bool8
     requires count <= deps.length && count <= SUBJ_DUP_CAP && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> false,
         false -> {
             let current: ResolvedDepRequestEntry = deps[index];
@@ -573,18 +603,20 @@ machine has_dup_dep_indexed_loop(
                 true -> has_dup_dep_indexed_loop(deps, count, index + 1u64, slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_pkg_slice(
     pkgs: @[ResolvedPackageEntry],
     count: u64
 ) -> bool8
-    requires count <= pkgs.length {
-    transition count <= 1u64 {
+    requires count <= pkgs.length
+{
+    let outcome: bool8 = match count <= 1u64 {
         true -> false,
         false -> {
-            transition pkgs_strictly_ascending_slice_step(pkgs, count, 1u64) {
+            match pkgs_strictly_ascending_slice_step(pkgs, count, 1u64) {
                 true -> false,
                 false ->
                     match count > 12u64 && count <= PKG_DUP_CAP {
@@ -597,7 +629,8 @@ machine has_dup_pkg_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_dep_purposes_valid_slice(
@@ -606,16 +639,18 @@ machine all_dep_purposes_valid_slice(
     index: u64
 ) -> bool8
     requires count <= deps.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition deps[index].purpose <= 1u64 {
+            match deps[index].purpose <= 1u64 {
                 true -> all_dep_purposes_valid_slice(deps, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine deps_strictly_ascending_slice_step(
@@ -624,16 +659,18 @@ machine deps_strictly_ascending_slice_step(
     index: u64
 ) -> bool8
     requires count <= deps.length && index <= count
-    terminates by count - index {
-    transition index >= 1u64 && index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= 1u64 && index < count {
         false -> true,
         true -> {
-            transition dep_key_lt(deps[index - 1u64], deps[index]) {
+            match dep_key_lt(deps[index - 1u64], deps[index]) {
                 true -> deps_strictly_ascending_slice_step(deps, count, index + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_dep_inner_slice(
@@ -643,16 +680,18 @@ machine has_dup_dep_inner_slice(
     count: u64
 ) -> bool8
     requires count <= deps.length && inner_index <= count
-    terminates by count - inner_index {
-    transition inner_index < count {
+    terminates by count - inner_index
+{
+    let outcome: bool8 = match inner_index < count {
         false -> false,
         true -> {
-            transition dep_key_eq(target, deps[inner_index]) {
+            match dep_key_eq(target, deps[inner_index]) {
                 true -> true,
                 false -> has_dup_dep_inner_slice(deps, target, inner_index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_dep_outer_slice(
@@ -661,16 +700,18 @@ machine has_dup_dep_outer_slice(
     count: u64
 ) -> bool8
     requires count <= deps.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true -> {
-            transition has_dup_dep_inner_slice(deps, deps[index], index + 1u64, count) {
+            match has_dup_dep_inner_slice(deps, deps[index], index + 1u64, count) {
                 true -> true,
                 false -> has_dup_dep_outer_slice(deps, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_dup_dep_slice_with_slots(
@@ -678,11 +719,12 @@ public machine has_dup_dep_slice_with_slots(
     count: u64,
     slots: @mutable [u16]
 ) -> bool8
-    requires count <= deps.length {
-    transition count <= 1u64 {
+    requires count <= deps.length
+{
+    let outcome: bool8 = match count <= 1u64 {
         true -> false,
         false -> {
-            transition deps_strictly_ascending_slice_step(deps, count, 1u64) {
+            match deps_strictly_ascending_slice_step(deps, count, 1u64) {
                 true -> false,
                 false ->
                     match count > 12u64 && slots.length > 0u64 && (slots.length & (slots.length - 1u64)) == 0u64 && count <= 65534u64 && count <= slots.length {
@@ -695,21 +737,23 @@ public machine has_dup_dep_slice_with_slots(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_slots(
         slots: @mutable [u16],
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             false -> {},
             true -> {
                 slots[index] = 0u16;
                 clear_slots(slots, index + 1u64)
             }
-        }
+        };
     }
 
     machine insert_probe(
@@ -723,8 +767,9 @@ public machine has_dup_dep_slice_with_slots(
         steps_left: u64
     ) -> bool8
         requires count <= deps.length && count <= 65534u64 && index < count && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length
-        terminates by steps_left {
-        transition steps_left == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: bool8 = match steps_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u16 = slots[slot];
@@ -742,7 +787,8 @@ public machine has_dup_dep_slice_with_slots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_indexed(
@@ -753,8 +799,9 @@ public machine has_dup_dep_slice_with_slots(
         mask: u64
     ) -> bool8
         requires count <= deps.length && count <= 65534u64 && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> false,
             false -> {
                 let current: ResolvedDepRequestEntry = deps[index];
@@ -764,7 +811,8 @@ public machine has_dup_dep_slice_with_slots(
                     true -> scan_indexed(deps, count, index + 1u64, slots, mask)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -772,11 +820,12 @@ machine has_dup_dep_slice(
     deps: @[ResolvedDepRequestEntry],
     count: u64
 ) -> bool8
-    requires count <= deps.length {
-    transition count <= 1u64 {
+    requires count <= deps.length
+{
+    let outcome: bool8 = match count <= 1u64 {
         true -> false,
         false -> {
-            transition deps_strictly_ascending_slice_step(deps, count, 1u64) {
+            match deps_strictly_ascending_slice_step(deps, count, 1u64) {
                 true -> false,
                 false ->
                     match count > 12u64 && count <= SUBJ_DUP_CAP {
@@ -788,7 +837,8 @@ machine has_dup_dep_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine assemble_resolved_subject_in_slice(
@@ -806,27 +856,27 @@ public machine assemble_resolved_subject_in_slice(
     let max_rec: u64 = bounded.maximum_record_bytes;
     let max_pkg: u64 = bounded.maximum_packages;
     let max_dep: u64 = bounded.maximum_dependency_requests;
-    transition pkg_count == 0u64 || pkg_count > max_pkg || pkg_count > ABSOLUTE_PACKAGE_LIMIT {
+    let outcome: ConstructedSubjectSummary = match pkg_count == 0u64 || pkg_count > max_pkg || pkg_count > ABSOLUTE_PACKAGE_LIMIT {
         true -> make_summary(ERR_PACKAGE_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
         false -> {
-            transition dep_count > max_dep || dep_count > ABSOLUTE_DEP_REQUEST_LIMIT {
+            match dep_count > max_dep || dep_count > ABSOLUTE_DEP_REQUEST_LIMIT {
                 true -> make_summary(ERR_DEP_LIMIT, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                 false -> {
-                    transition pkg_count > pkgs.length || dep_count > deps.length || pkg_count > navs_out.length || pkg_count > projs_out.length {
+                    match pkg_count > pkgs.length || dep_count > deps.length || pkg_count > navs_out.length || pkg_count > projs_out.length {
                         true -> make_summary(ERR_CAPACITY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                         false -> {
-                            transition !all_pkg_navs_valid_slice(pkgs, pkg_count, 0u64) || !all_dep_purposes_valid_slice(deps, dep_count, 0u64) {
+                            match !all_pkg_navs_valid_slice(pkgs, pkg_count, 0u64) || !all_dep_purposes_valid_slice(deps, dep_count, 0u64) {
                                 true -> make_summary(|req|::ERR_UNKNOWN_KIND, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                                 false -> {
-                                    transition has_dup_pkg_slice(pkgs, pkg_count) {
+                                    match has_dup_pkg_slice(pkgs, pkg_count) {
                                         true -> make_summary(ERR_DUPLICATE_PACKAGE, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                                         false -> {
-                                            transition has_dup_dep_slice(deps, dep_count) {
+                                            match has_dup_dep_slice(deps, dep_count) {
                                                 true ->
                                                     make_summary(ERR_DUPLICATE_DEP_KEY, pkg_count, dep_count, catalog_count, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64),
                                                 false -> {
                                                     let base_bytes: u64 = 64u64 + (pkg_count * 48u64) + (dep_count * 32u64);
-                                                    transition catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes {
+                                                    match catalog_bytes <= max_rec && base_bytes <= max_rec - catalog_bytes {
                                                         false ->
                                                             make_summary(
                                                                 ERR_RECORD_BYTES_LIMIT,
@@ -849,7 +899,7 @@ public machine assemble_resolved_subject_in_slice(
                                                                 catalog_count,
                                                                 bounded
                                                             );
-                                                            transition lim_status != |req|::VALID_OK {
+                                                            match lim_status != |req|::VALID_OK {
                                                                 true ->
                                                                     make_summary(
                                                                         lim_status,
@@ -873,7 +923,7 @@ public machine assemble_resolved_subject_in_slice(
                                                                         pkg_count,
                                                                         1u64
                                                                     );
-                                                                    transition pkg_hash == 0u64 {
+                                                                    match pkg_hash == 0u64 {
                                                                         true ->
                                                                             make_summary(
                                                                                 ERR_DUPLICATE_PACKAGE,
@@ -890,7 +940,7 @@ public machine assemble_resolved_subject_in_slice(
                                                                         false -> {
                                                                             let dep_sorts: u64 = maybe_sort_deps_slice(deps, dep_count);
                                                                             let dep_hash: u64 = check_deps_slice_loop(deps, 0u64, dep_count, 1u64);
-                                                                            transition dep_hash == 0u64 {
+                                                                            match dep_hash == 0u64 {
                                                                                 true ->
                                                                                     make_summary(
                                                                                         ERR_DUPLICATE_DEP_KEY,
@@ -939,5 +989,6 @@ public machine assemble_resolved_subject_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

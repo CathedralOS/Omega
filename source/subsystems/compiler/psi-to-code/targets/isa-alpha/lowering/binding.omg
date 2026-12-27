@@ -231,8 +231,9 @@ machine validate_saved_registers(
     index: u64
 ) -> u8
     requires index <= saved.length
-    terminates by saved.length - index {
-    match index == saved.length {
+    terminates by saved.length - index
+{
+    let outcome: u8 = match index == saved.length {
         true -> BIND_OK,
         false ->
             match !is_callee_saved_alpha_reg(saved[index].reg_num) {
@@ -243,7 +244,8 @@ machine validate_saved_registers(
                         false -> validate_saved_registers(saved, frame_size_bytes, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_homes(
@@ -253,8 +255,9 @@ machine validate_homes(
     index: u64
 ) -> u8
     requires index <= homes.length
-    terminates by homes.length - index {
-    match index == homes.length {
+    terminates by homes.length - index
+{
+    let outcome: u8 = match index == homes.length {
         true -> BIND_OK,
         false -> {
             let order_bad: bool8 = index > 0u64 && homes[index - 1u64].value_id >= homes[index].value_id;
@@ -281,7 +284,8 @@ machine validate_homes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_home_bsearch(
@@ -293,8 +297,9 @@ machine lookup_home_bsearch(
     steps_left: u64
 ) -> ResolvedLocation
     requires lo <= hi && hi <= homes.length
-    terminates by steps_left {
-    match lo == hi || steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: ResolvedLocation = match lo == hi || steps_left == 0u64 {
         true -> ResolvedLocation { found: false, is_slot: false, phys_reg: 0u8, offset: 0u64 },
         false -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -326,7 +331,8 @@ machine lookup_home_bsearch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_location(
@@ -334,7 +340,7 @@ machine resolve_location(
     spill_offsets: @[u64],
     register: AlphaReg
 ) -> ResolvedLocation {
-    match !register.is_value {
+    transition !register.is_value {
         true -> ResolvedLocation {
                 found: true,
                 is_slot: false,
@@ -350,7 +356,7 @@ machine emit_inst(
     cursor: EmitCursor,
     inst: AlphaInst
 ) -> EmitCursor {
-    match cursor.status != BIND_OK {
+    let outcome: EmitCursor = match cursor.status != BIND_OK {
         true -> cursor,
         false ->
             match cursor.written >= out.length {
@@ -360,7 +366,8 @@ machine emit_inst(
                     EmitCursor { status: BIND_OK, written: cursor.written + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_address(
@@ -405,14 +412,16 @@ machine emit_save_all(
     index: u64
 ) -> EmitCursor
     requires index <= saved.length
-    terminates by saved.length - index {
-    match index == saved.length || cursor.status != BIND_OK {
+    terminates by saved.length - index
+{
+    let outcome: EmitCursor = match index == saved.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
             let next: EmitCursor = emit_store(out, cursor, frame_size_bytes, saved[index].offset, saved[index].reg_num);
             emit_save_all(out, next, frame_size_bytes, saved, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_restore_all_rev(
@@ -423,15 +432,17 @@ machine emit_restore_all_rev(
     remaining: u64
 ) -> EmitCursor
     requires remaining <= saved.length
-    terminates by remaining {
-    match remaining == 0u64 || cursor.status != BIND_OK {
+    terminates by remaining
+{
+    let outcome: EmitCursor = match remaining == 0u64 || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
             let index: u64 = remaining - 1u64;
             let next: EmitCursor = emit_load(out, cursor, frame_size_bytes, saved[index].reg_num, saved[index].offset);
             emit_restore_all_rev(out, next, frame_size_bytes, saved, index)
         }
-    }
+    };
+    outcome
 }
 
 data ReadRegResult [copy] {
@@ -449,7 +460,7 @@ machine emit_read_reg(
     temporary: u8
 ) -> ReadRegResult {
     let loc: ResolvedLocation = resolve_location(homes, spill_offsets, register);
-    match !loc.found {
+    let outcome: ReadRegResult = match !loc.found {
         true -> ReadRegResult {
                 cursor: EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 phys_reg: 0u8
@@ -462,7 +473,8 @@ machine emit_read_reg(
                     ReadRegResult { cursor: c1, phys_reg: temporary }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_instruction(
@@ -476,7 +488,7 @@ machine lower_instruction(
     cursor: EmitCursor
 ) -> EmitCursor {
     let key: u8 = inst.kind;
-    transition {
+    let outcome: EmitCursor = match {
         key == INST_ENTER_FRAME -> {
             let c1: EmitCursor = match frame_size_bytes != 0u64 {
                 true -> {
@@ -674,7 +686,8 @@ machine lower_instruction(
                 status: BIND_ERR_UNKNOWN_INSTRUCTION,
                 written: cursor.written
             }
-    }
+    };
+    outcome
 }
 
 machine lower_all(
@@ -689,14 +702,16 @@ machine lower_all(
     cursor: EmitCursor
 ) -> EmitCursor
     requires index <= code.length
-    terminates by code.length - index {
-    match index == code.length || cursor.status != BIND_OK {
+    terminates by code.length - index
+{
+    let outcome: EmitCursor = match index == code.length || cursor.status != BIND_OK {
         true -> cursor,
         false -> {
             let next: EmitCursor = lower_instruction(code[index], homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, cursor);
             lower_all(code, homes, spill_offsets, local_offsets, saved, frame_size_bytes, out, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/targets/isa-alpha/binding.rs::bind`.
@@ -709,7 +724,7 @@ public machine bind_alpha_instructions(
     local_offsets: @[u64],
     out: @mutable [AlphaInst]
 ) -> BindResult {
-    match (frame_size_bytes % 16u64) != 0u64 {
+    let outcome: BindResult = match (frame_size_bytes % 16u64) != 0u64 {
         true -> BindResult { status: BIND_ERR_UNALIGNED_FRAME, written: 0u64 },
         false -> {
             let saved_status: u8 = validate_saved_registers(saved_registers, frame_size_bytes, 0u64);
@@ -737,5 +752,6 @@ public machine bind_alpha_instructions(
                 }
             }
         }
-    }
+    };
+    outcome
 }

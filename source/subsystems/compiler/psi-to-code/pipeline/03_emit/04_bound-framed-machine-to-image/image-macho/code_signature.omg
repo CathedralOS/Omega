@@ -71,13 +71,14 @@ public machine align_up(
 ) -> u64
     requires alignment >= 1u64 && alignment <= 65536u64 && value <= 18446744073709551615u64 - alignment
     ensures result >= value && result <= value + alignment
-    reaches none {
+    reaches none
+{
     let mask: u64 = alignment - 1u64;
     let remaining: u64 = match (alignment & mask) == 0u64 {
         true -> value & mask,
         false -> value % alignment
     };
-    match remaining == 0u64 {
+    transition remaining == 0u64 {
         true -> value,
         false -> value + (alignment - remaining)
     }
@@ -90,7 +91,8 @@ public machine code_signature_layout(
 ) -> CodeSignatureLayout
     requires code_limit <= CODE_LIMIT_U32 && identifier_len <= MAX_IDENT_LEN
     ensures result.page_size >= 4096u64 && result.page_size <= 16384u64 && result.blob_length <= 67108864u64
-    reaches none {
+    reaches none
+{
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let page_count: u64 = match code_limit == 0u64 {
         true -> 0u64,
@@ -130,7 +132,8 @@ public machine code_signature_size(
 ) -> u64
     requires code_limit <= CODE_LIMIT_U32 && identifier_len <= MAX_IDENT_LEN
     ensures result <= 67108864u64
-    reaches none {
+    reaches none
+{
     code_signature_layout(code_limit, identifier_len, isa).blob_length
 }
 
@@ -141,7 +144,8 @@ machine write_be_u32_at(
 ) -> u64
     requires out.length >= 4u64 && position <= out.length - 4u64
     ensures result == position + 4u64
-    reaches none {
+    reaches none
+{
     out[position] = ((value >> 24u32) & 0xffu32) as u8;
     out[position + 1u64] = ((value >> 16u32) & 0xffu32) as u8;
     out[position + 2u64] = ((value >> 8u32) & 0xffu32) as u8;
@@ -156,7 +160,8 @@ machine write_be_u64_at(
 ) -> u64
     requires out.length >= 8u64 && position <= out.length - 8u64
     ensures result == position + 8u64
-    reaches none {
+    reaches none
+{
     let hi: u32 = ((value >> 32u64) & 0xffffffffu64) as u32;
     let lo: u32 = (value & 0xffffffffu64) as u32;
     let second_param: u64 = write_be_u32_at(out, position, hi);
@@ -173,7 +178,8 @@ machine copy_into(
         && position <= destination.length
         && embed(position) + embed(source.length) <= embed(destination.length)
     ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
-    reaches none {
+    reaches none
+{
     loop (source, destination, position, 0u64, source.length);
     position + source.length
 
@@ -186,14 +192,15 @@ machine copy_into(
     )
         requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by remaining {
-        transition remaining > 0u64 && index < source.length && dst_pos < destination.length {
+        terminates by remaining
+    {
+        match remaining > 0u64 && index < source.length && dst_pos < destination.length {
             true -> {
                 destination[dst_pos] = source[index];
                 loop (source, destination, dst_pos + 1u64, index + 1u64, remaining - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -203,7 +210,8 @@ machine zero_fill(
     end: u64
 )
     requires start <= end && end <= destination.length
-    reaches none {
+    reaches none
+{
     loop (destination, start, end)
 
     machine loop(
@@ -213,14 +221,15 @@ machine zero_fill(
     )
         requires index <= end && end <= destination.length
         reaches none
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             true -> {
                 destination[index] = 0u8;
                 loop (destination, index + 1u64, end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -236,14 +245,16 @@ public machine sha256_small_bytes(
     sha_state: @mutable |sha|::Sha256,
     data: @[u8]
 ) -> [u8; 32]
-    requires data.length <= 8192u64 {
+    requires data.length <= 8192u64
+{
     sha256_bytes(sha_state, data)
 }
 
 public machine slice_is_all_zero(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     zero_prefix_length(bytes) == bytes.length
 }
 
@@ -252,7 +263,8 @@ public machine slice_is_all_zero(
 machine zero_prefix_length(
     bytes: @[u8]
 ) -> u64
-    reaches none {
+    reaches none
+{
     scan_chunks(bytes, 0u64)
 
     machine scan_chunks(
@@ -261,8 +273,9 @@ machine zero_prefix_length(
     ) -> u64
         requires offset <= data.length
         reaches none
-        terminates by data.length - offset {
-        transition data.length >= 8u64 && offset <= data.length - 8u64 {
+        terminates by data.length - offset
+    {
+        let outcome: u64 = match data.length >= 8u64 && offset <= data.length - 8u64 {
             true -> {
                 match |byte_obs|::load_u64_le(data, offset) == 0u64 {
                     true -> scan_chunks(data, offset + 8u64),
@@ -270,7 +283,8 @@ machine zero_prefix_length(
                 }
             },
             false -> scan_tail(data, offset)
-        }
+        };
+        outcome
     }
 
     machine scan_tail(
@@ -279,15 +293,17 @@ machine zero_prefix_length(
     ) -> u64
         requires offset <= data.length
         reaches none
-        terminates by data.length - offset {
-        transition offset < data.length {
+        terminates by data.length - offset
+    {
+        let outcome: u64 = match offset < data.length {
             false -> offset,
             true ->
-                match data [offset] == 0u8 {
+                match data[offset] == 0u8 {
                     true -> scan_tail(data, offset + 1u64),
                     false -> offset
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -297,7 +313,7 @@ public machine sha256_macho_page(
     sha_state: @mutable |sha|::Sha256,
     page: @[u8]
 ) -> [u8; 32] {
-    match page.length == 4096u64 || page.length == 16384u64 {
+    let outcome: [u8; 32] = match page.length == 4096u64 || page.length == 16384u64 {
         false -> sha256_bytes(sha_state, page),
         true -> {
             let zero_prefix: u64 = zero_prefix_length(page);
@@ -310,7 +326,8 @@ public machine sha256_macho_page(
                 false -> hash_full_page(sha_state, page, zero_prefix)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ident_has_nul(
@@ -319,15 +336,17 @@ machine ident_has_nul(
 ) -> bool8
     requires index <= bytes.length
     reaches none
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         false -> false,
         true ->
             match bytes[index] == 0u8 {
                 true -> true,
                 false -> ident_has_nul(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Emits an ad-hoc Mach-O `CS_MAGIC_EMBEDDED_SIGNATURE` superblob for x86_64
@@ -343,10 +362,13 @@ public machine write_ad_hoc_code_signature(
     out: @mutable [u8]
 ) -> u64
     requires code_bytes.length <= CODE_LIMIT_U32 && identifier.length <= MAX_IDENT_LEN
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let layout: CodeSignatureLayout = code_signature_layout(code_bytes.length, identifier.length, isa);
-    match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || identifier.length == 0u64 || ident_has_nul(identifier, 0u64)
-            || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > 67108864u64 || layout.page_size < 4096u64
+    let outcome: u64 = match (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || identifier.length == 0u64 || ident_has_nul(
+            identifier,
+            0u64
+        ) || layout.blob_length > out.length || layout.blob_length < 256u64 || layout.blob_length > 67108864u64 || layout.page_size < 4096u64
             || layout.page_size > 16384u64 || layout.page_count > CODE_PAGE_COUNT || layout.super_blob_length > layout.blob_length || layout.code_directory_offset != SUPER_BLOB_HEADER_SIZE
             || layout.identifier_offset != CODE_DIRECTORY_HEADER_SIZE || layout.special_hash_offset > layout.hash_offset || layout.hash_offset > layout.code_directory_length
             || layout.code_directory_length > layout.requirements_offset || layout.requirements_offset > layout.blob_length - 20u64 || layout.entitlements_offset != layout.requirements_offset + REQUIREMENTS_BLOB_LEN
@@ -420,7 +442,8 @@ public machine write_ad_hoc_code_signature(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_page_hashes(
         sha_state: @mutable |sha|::Sha256,
@@ -437,8 +460,9 @@ public machine write_ad_hoc_code_signature(
             && page_idx <= page_count
             && code.length <= CODE_LIMIT_U32
             && position <= out.length
-        terminates by page_count - page_idx {
-        transition page_idx < page_count {
+        terminates by page_count - page_idx
+    {
+        let outcome: u64 = match page_idx < page_count {
             false -> position,
             true -> {
                 let start: u64 = page_idx * page_size;
@@ -457,7 +481,8 @@ public machine write_ad_hoc_code_signature(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -466,7 +491,8 @@ machine read_be_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     ((bytes[offset] as u32) << 24u32) | ((bytes[offset + 1u64] as u32) << 16u32) | ((bytes[offset + 2u64] as u32) << 8u32) | (bytes[offset + 3u64] as u32)
 }
 
@@ -475,7 +501,8 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -486,8 +513,9 @@ machine is_valid_utf8_range(
 ) -> bool8
     requires position <= end && end <= bytes.length
     reaches none
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    let outcome: bool8 = match position < end {
         false -> true,
         true -> {
             let b0: u8 = bytes[position];
@@ -542,7 +570,8 @@ machine is_valid_utf8_range(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parses `LC_CODE_SIGNATURE` (0x1d) from a Mach-O image and returns the byte
@@ -550,8 +579,9 @@ machine is_valid_utf8_range(
 public machine parse_code_signature_identifier(
     bytes: @[u8]
 ) -> IdentifierSpanResult
-    reaches none {
-    match bytes.length < 32u64 {
+    reaches none
+{
+    let outcome: IdentifierSpanResult = match bytes.length < 32u64 {
         true -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
         false ->
             match read_le_u32(bytes, 0u64) != 0xfeedfacfu32 {
@@ -565,7 +595,8 @@ public machine parse_code_signature_identifier(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_nul(
         bytes: @[u8],
@@ -575,8 +606,9 @@ public machine parse_code_signature_identifier(
     ) -> IdentifierSpanResult
         requires start <= index && index <= end && end <= bytes.length
         reaches none
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: IdentifierSpanResult = match index < end {
             true ->
                 match bytes[index] == 0u8 {
                     true ->
@@ -587,7 +619,8 @@ public machine parse_code_signature_identifier(
                     false -> find_nul(bytes, start, end, index + 1u64)
                 },
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine parse_blob(
@@ -595,9 +628,10 @@ public machine parse_code_signature_identifier(
         sig_off: u64,
         sig_size: u64
     ) -> IdentifierSpanResult
-        reaches none {
-        match bytes.length >= 24u64 && sig_off <= 4294967295u64 && sig_size >= 24u64 && sig_size <= 4294967295u64 && sig_size <= bytes.length
-                && sig_off <= bytes.length - sig_size && sig_off <= bytes.length - 24u64 {
+        reaches none
+    {
+        let outcome: IdentifierSpanResult = match bytes.length >= 24u64 && sig_off <= 4294967295u64 && sig_size >= 24u64 && sig_size <= 4294967295u64
+                && sig_size <= bytes.length && sig_off <= bytes.length - sig_size && sig_off <= bytes.length - 24u64 {
             false -> IdentifierSpanResult { found: false, start: 0u64, len: 0u64 },
             true -> {
                 let sb_len: u64 = read_be_u32(bytes, sig_off + 4u64) as u64;
@@ -636,7 +670,8 @@ public machine parse_code_signature_identifier(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_cmds(
@@ -651,8 +686,9 @@ public machine parse_code_signature_identifier(
     ) -> IdentifierSpanResult
         requires index <= cmd_count && cursor <= commands_end && commands_end <= bytes.length
         reaches none
-        terminates by cmd_count - index {
-        transition index < cmd_count {
+        terminates by cmd_count - index
+    {
+        let outcome: IdentifierSpanResult = match index < cmd_count {
             false ->
                 match has_sig && cursor == commands_end {
                     true -> parse_blob(bytes, sig_off, sig_size),
@@ -682,7 +718,8 @@ public machine parse_code_signature_identifier(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -702,7 +739,8 @@ machine hash_full_page(
     page: @[u8],
     zero_prefix: u64
 ) -> [u8; 32]
-    requires page.length == 4096u64 || page.length == 16384u64 {
+    requires page.length == 4096u64 || page.length == 16384u64
+{
     state.bad = false;
     state.h[0] = 1779033703u32 as + |numeric_policy|::Wrapping;
     state.h[1] = 3144134277u32 as + |numeric_policy|::Wrapping;
@@ -714,10 +752,18 @@ machine hash_full_page(
     state.h[7] = 1541459225u32 as + |numeric_policy|::Wrapping;
     hash_blocks(state, page, 0u64, zero_prefix);
     state.out32
+
     // Process complete 64-byte blocks before encoding the bit count.
-    machine hash_blocks(state: @mutable |sha|::Sha256, remaining: @[u8], consumed: u64, zero_prefix: u64)
-        requires remaining.length <= 16384u64 && consumed <= 16384u64 terminates by remaining.length {
-        transition remaining.length >= 64u64 && consumed <= 16320u64 {
+    machine hash_blocks(
+        state: @mutable |sha|::Sha256,
+        remaining: @[u8],
+        consumed: u64,
+        zero_prefix: u64
+    )
+        requires remaining.length <= 16384u64 && consumed <= 16384u64
+        terminates by remaining.length
+    {
+        match remaining.length >= 64u64 && consumed <= 16320u64 {
             true -> {
                 // The page scan already classified the leading zero blocks
                 // and the first block containing a nonzero group. For blocks
@@ -759,7 +805,7 @@ machine hash_full_page(
                 compress_page_block(state, false);
                 write_digest(state, 0)
             }
-        }
+        };
     }
 
     machine load_and_check(
@@ -769,8 +815,9 @@ machine hash_full_page(
         nonzero_acc: u64
     ) -> u64
         requires block.length == 64u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index <= 12u64 {
+        terminates by 16u64 - index
+    {
+        let outcome: u64 = match index <= 12u64 {
             true -> {
                 let o0: u64 = index * 4u64;
                 let q0: u64 = |byte_obs|::load_u64_le(block, o0);
@@ -786,7 +833,8 @@ machine hash_full_page(
                 load_and_check(state, block, index + 4u64, nonzero_acc | q0 | q1)
             },
             false -> nonzero_acc
-        }
+        };
+        outcome
     }
 
     // Expand in u64 to avoid per-op ubfx #0,#32 zero-extensions on Wrapping u32.
@@ -795,8 +843,9 @@ machine hash_full_page(
         index: u64
     )
         requires index >= 16u64 && index <= 64u64
-        terminates by 64u64 - index {
-        transition index <= 60u64 {
+        terminates by 64u64 - index
+    {
+        match index <= 60u64 {
             true -> {
                 let e0: u64 = state.w[index - 15u64] as - |numeric_policy|::Wrapping as u64;
                 let l0: u64 = state.w[index - 2u64] as - |numeric_policy|::Wrapping as u64;
@@ -829,7 +878,7 @@ machine hash_full_page(
                 expand(state, index + 4u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine write_digest(
@@ -837,8 +886,9 @@ machine hash_full_page(
         index: u64
     )
         requires index <= 8u64
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
             true -> {
                 let word: u32 = state.h[index] as - |numeric_policy|::Wrapping;
                 let be: u32 = ((word & 0xffu32) <<% 24u32) | ((word & 0xff00u32) <<% 8u32) | ((word >> 8u32) & 0xff00u32) | (word >> 24u32);
@@ -846,7 +896,7 @@ machine hash_full_page(
                 write_digest(state, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -865,7 +915,7 @@ machine compress_page_block(
     let f0: u64 = state.h[5] as - |numeric_policy|::Wrapping as u64;
     let g0: u64 = state.h[6] as - |numeric_policy|::Wrapping as u64;
     let h0: u64 = state.h[7] as - |numeric_policy|::Wrapping as u64;
-    match empty {
+    transition empty {
         true -> rounds_zero(state, @PAGE_ROUND_CONSTANTS, 0u64, first_arg, b0, c0, d0, e0, f0, g0, h0),
         false -> rounds_data(state, @PAGE_ROUND_CONSTANTS, 0u64, first_arg, b0, c0, d0, e0, f0, g0, h0)
     }
@@ -884,8 +934,9 @@ machine compress_page_block(
         handle: u64
     )
         requires index <= 64u64
-        terminates by 64u64 - index {
-        transition index <= 56u64 {
+        terminates by 64u64 - index
+    {
+        match index <= 56u64 {
             true -> {
                 let em0: u64 = entry & 0xffffffffu64;
                 let am0: u64 = left & 0xffffffffu64;
@@ -947,7 +998,7 @@ machine compress_page_block(
                 state.h[6] = state.h[6] + (((group & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[7] = state.h[7] + (((handle & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
             }
-        }
+        };
     }
 
     machine rounds_zero(
@@ -964,8 +1015,9 @@ machine compress_page_block(
         handle: u64
     )
         requires index <= 64u64
-        terminates by 64u64 - index {
-        transition index <= 56u64 {
+        terminates by 64u64 - index
+    {
+        match index <= 56u64 {
             true -> {
                 let em0: u64 = entry & 0xffffffffu64;
                 let am0: u64 = left & 0xffffffffu64;
@@ -1027,6 +1079,6 @@ machine compress_page_block(
                 state.h[6] = state.h[6] + (((group & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
                 state.h[7] = state.h[7] + (((handle & 0xffffffffu64) as u32) as + |numeric_policy|::Wrapping);
             }
-        }
+        };
     }
 }

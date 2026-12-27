@@ -25,7 +25,8 @@ public data TestFunction = machine(buffers: @mutable TestBuffers) reaches |vm|::
 
 public machine with_planner_buffers<const Test: TestFunction>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |planner|::allocate_dynamic_manifest_buffers() {
         |planner|::DynamicManifestBuffersOutcome::Failed -> {
             crash Trap;
@@ -44,7 +45,7 @@ public machine with_planner_buffers<const Test: TestFunction>()
                     |planner|::release_dynamic_plan_buffers(move rp);
                 }
             }
-    }
+    };
 }
 
 public trait ManifestPlannerTests {
@@ -59,8 +60,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -73,15 +75,17 @@ machine digest_is_nonzero(
     byte_index: u64
 ) -> bool8
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
+    terminates by 32u64 - byte_index
+{
+    let outcome: bool8 = match byte_index < 32u64 {
         false -> false,
         true ->
             match digest_bytes[byte_index] != 0u8 {
                 true -> true,
                 false -> digest_is_nonzero(digest_bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine make_test_digest(
@@ -98,16 +102,17 @@ machine set_dep_service_end(
     slot: u64,
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].service_end = value;
         }
-    }
+    };
 }
 
 machine set_service_offset(
@@ -115,16 +120,17 @@ machine set_service_offset(
     slot: u64,
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|reach|::ServiceByteSpan] = |planner|::manifest_services_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].offset = value;
         }
-    }
+    };
 }
 
 machine set_binding_contract_pkg(
@@ -132,16 +138,17 @@ machine set_binding_contract_pkg(
     slot: u64,
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::AuthoredBinding] = |planner|::manifest_bindings_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].slot.physical_contract_package = value;
         }
-    }
+    };
 }
 
 machine set_dep_purpose(
@@ -149,16 +156,17 @@ machine set_dep_purpose(
     slot: u64,
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].purpose = value;
         }
-    }
+    };
 }
 
 machine copy_dep_alias_to_locator(
@@ -166,16 +174,17 @@ machine copy_dep_alias_to_locator(
     src_slot: u64,
     dst_slot: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    transition src_slot < rows.length && dst_slot < rows.length {
+    match src_slot < rows.length && dst_slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[dst_slot].locator = rows[src_slot].alias;
         }
-    }
+    };
 }
 
 machine set_dep_identity(
@@ -183,23 +192,25 @@ machine set_dep_identity(
     slot: u64,
     value: |planner|::DependencyIdentity
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].identity = value;
         }
-    }
+    };
 }
 
 machine get_dep_locator(
     mb: @|planner|::DynamicManifestBuffers,
     slot: u64
 ) -> |planner|::ManifestTextSpan
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @[|planner|::ManifestDependencyRow] = |planner|::manifest_deps_slice(mb);
     transition slot < rows.length {
         false -> {
@@ -214,16 +225,17 @@ machine set_dep_locator(
     slot: u64,
     value: |planner|::ManifestTextSpan
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|planner|::ManifestDependencyRow] = |planner|::manifest_deps_mut(mb);
-    transition slot < rows.length {
+    match slot < rows.length {
         false -> {
             crash Trap;
         },
         true -> {
             rows[slot].locator = value;
         }
-    }
+    };
 }
 
 machine init_single_product_manifest(
@@ -233,7 +245,8 @@ machine init_single_product_manifest(
     product_name: @[u8]
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |planner|::manifest_init(manifest);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
     manifest.free_build_machine_count = 1u64;
@@ -248,7 +261,8 @@ public machine test_workspace_member_path_components(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|planner|::manifest_directory_slice("build.omg").length == 0);
     let base: @[u8] = |planner|::manifest_directory_slice("source/application/stage.omg");
     require_true(|target_prof|::bytes_eq(base, "source/application"));
@@ -268,7 +282,8 @@ public machine test_external_parent_components_keep_their_identity_and_budget(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: [u8; 64];
     let sibling: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path("", 1, "../tmp/../lib", @mutable output[..]);
     require_true(sibling.status == |planner|::PLAN_OK && sibling.normalized_len == 6 && !sibling.is_self_directory);
@@ -287,7 +302,8 @@ public machine test_deep_member_preserves_the_entire_requester(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: [u8; 256];
     // The two member paths have 64 and 65 components respectively.
     let last: |planner|::NormalizePathOutcome = |planner|::normalize_relative_dependency_path(
@@ -325,7 +341,8 @@ public machine test_positive_package_and_application_manifests(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Package manifest with Path + Bundled dependencies, settings, optimizations, and tests.
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
@@ -532,7 +549,8 @@ public machine test_default_build_selects_named_file_and_target(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -588,7 +606,8 @@ public machine test_negative_malformed_and_missing_product_twins(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -637,7 +656,8 @@ public machine test_settings_refusal_follows_build_value_order(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -670,7 +690,8 @@ public machine test_optimization_overrides_precede_rollback(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -697,7 +718,8 @@ public machine test_negative_targets_paths_and_settings_twins(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable parsed_manifest: |planner|::ParsedBuildManifest;
     mutable validated_plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -810,7 +832,8 @@ public machine test_package_graph_acyclic_and_cyclic_twins(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let digest_root: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_root");
     let digest_mid: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_mid");
     let digest_leaf: |dep_graph|::PackageKeyDigest = make_test_digest("pkg_leaf");
@@ -878,7 +901,8 @@ public machine test_target_identity_through_manifest_planning(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "catalog");
@@ -915,8 +939,9 @@ public machine test_target_identity_through_manifest_planning(
         reaches |vm|::OsPageMemory
         crashes? Trap
         requires index <= 15
-        terminates by 15 - index {
-        transition index < 15 {
+        terminates by 15 - index
+    {
+        match index < 15 {
             false -> {},
             true -> {
                 let profile: u8 = |target_prof|::PROFILE_ALL_ORDER[index];
@@ -934,7 +959,7 @@ public machine test_target_identity_through_manifest_planning(
                 require_true(output.target_check_plan.checked_mask == expected && output.target_check_plan.realization_targets_mask == expected);
                 check_profiles(input, mb, output, pb, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -942,7 +967,8 @@ public machine test_binding_occurrences_are_target_specific(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -982,7 +1008,8 @@ public machine test_standalone_test_build_keeps_the_product(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     mutable request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -1007,7 +1034,8 @@ public machine test_product_source_contract_handoff(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     let request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
@@ -1049,7 +1077,8 @@ public machine test_parallel_aliases_share_a_package_and_keep_their_service_rang
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
@@ -1090,7 +1119,8 @@ public machine test_acquired_keys_survive_aliases_and_cannot_outlive_their_regis
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "consumer");
@@ -1127,7 +1157,8 @@ public machine test_compiler_sized_direct_dependency_set(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     mutable plan: |planner|::ValidatedBuildPlan;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_PACKAGE, "compiler_package");
@@ -1168,8 +1199,9 @@ public machine test_compiler_sized_direct_dependency_set(
         requires index <= 256
         terminates by 256 - index
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        transition index < 256 {
+        crashes? Trap
+    {
+        match index < 256 {
             true -> {
                 let letters: @[u8] = "abcdefghijklmnop";
                 let high: u64 = index / 16u64;
@@ -1179,7 +1211,7 @@ public machine test_compiler_sized_direct_dependency_set(
                 fill(manifest, mb, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1187,7 +1219,8 @@ public machine test_graph_across_manifest_capacity_boundaries(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable packages: [|dep_graph|::PackageKeyDigest; 66];
     mutable edges: [|planner|::GraphEdgeInput; 65];
     fill(@mutable packages, @mutable edges, 0);
@@ -1203,9 +1236,10 @@ public machine test_graph_across_manifest_capacity_boundaries(
         index: u64
     )
         requires index <= 65
-        terminates by 65 - index {
+        terminates by 65 - index
+    {
         packages[index].bytes[0] = (index + 1) as u8;
-        transition index < 65 {
+        match index < 65 {
             true -> {
                 edges[index] = |planner|::GraphEdgeInput {
                     requester_index: index,
@@ -1216,7 +1250,7 @@ public machine test_graph_across_manifest_capacity_boundaries(
                 fill(packages, edges, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1224,7 +1258,8 @@ public machine test_plan_package_graph_slices_above_257_packages(
     tb: @mutable TestBuffers
 )
     satisfies ManifestPlannerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 264 packages (> MAX_GRAPH_PACKAGES = 257) and 263 reverse-ordered edges (> MAX_GRAPH_EDGES = 256).
     mutable packages: [|dep_graph|::PackageKeyDigest; 264];
     mutable edges: [|planner|::GraphEdgeInput; 263];
@@ -1306,8 +1341,9 @@ public machine test_plan_package_graph_slices_above_257_packages(
         index: u64
     )
         requires packages.length == 264u64 && edges.length == 263u64 && index <= 264u64
-        terminates by 264u64 - index {
-        transition index < 264u64 {
+        terminates by 264u64 - index
+    {
+        match index < 264u64 {
             false -> {},
             true -> {
                 let rev: u64 = 264u64 - index;
@@ -1327,7 +1363,7 @@ public machine test_plan_package_graph_slices_above_257_packages(
                 };
                 fill_reverse(packages, edges, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1336,7 +1372,8 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
 )
     satisfies ManifestPlannerTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |planner|::ParsedBuildManifest;
     init_single_product_manifest(@mutable manifest, @mutable tb.manifest, |planner|::PRODUCT_KIND_APPLICATION, "big_app");
     // 1. Add 300 distinct dependencies (exceeding legacy MAX_MANIFEST_DEPS = 256 and ALIAS_TABLE_SLOTS / 2).
@@ -1381,8 +1418,9 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         requires index <= limit && limit <= 500u64
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 mutable name: [u8; 7];
@@ -1404,7 +1442,7 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
                 ));
                 add_many_deps(manifest, mb, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine fill_long_path(
@@ -1412,8 +1450,9 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
         index: u64
     )
         requires buf.length == 600u64 && index <= 600u64
-        terminates by 600u64 - index {
-        transition index < 600u64 {
+        terminates by 600u64 - index
+    {
+        match index < 600u64 {
             false -> {},
             true -> {
                 let rem: u64 = index % 10u64;
@@ -1423,6 +1462,6 @@ public machine test_plan_build_manifest_handles_300_deps_and_long_path(
                 };
                 fill_long_path(buf, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -39,7 +39,8 @@ public trait ReviewInspectTests {
 public data ReviewInspectTestFn = machine(bufs: @mutable ReviewInspectTestBufs) crashes? Trap;
 
 public machine with_review_inspect_bufs<const Test: ReviewInspectTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReviewInspectTestBufs;
     Test(@mutable bufs);
 }
@@ -47,7 +48,8 @@ public machine with_review_inspect_bufs<const Test: ReviewInspectTestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         _ -> {
@@ -60,7 +62,8 @@ public machine test_git_lineage_positional_and_labelled_rendering_and_context(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `rendering.rs::tests::git_lineage_keeps_each_callers_field_labels`.
     let pool_exact: [u8; 29] = "gitexample.comteam/kernel.git";
     mutable zero_d: [u8; 32];
@@ -142,7 +145,8 @@ public machine test_source_inspection_request_parsing_and_report_rendering(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let a_local: [u8; 5] = "local";
     let a_git: [u8; 3] = "git";
     let a_bad: [u8; 3] = "svn";
@@ -195,7 +199,8 @@ public machine test_package_change_gates_and_restricted_build_grants(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.out_buf[0u64] = 0u8;
     mutable comp_a: [u8; 32];
     mutable comp_b: [u8; 32];
@@ -258,7 +263,8 @@ public machine test_restricted_build_grant_formatting_origin_matching_and_admiss
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 46] = "linux_x86_64run:/bin/shbuild.omgmacos_arm64dep";
     let req_view: |rbg|::UngrantedRestrictedBuildRequestView = |rbg|::UngrantedRestrictedBuildRequestView {
         package_digest: make_d32(18u8), // 12abcdef
@@ -351,7 +357,8 @@ public machine test_package_report_context_validation_owner_names_and_snapshots(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 40] = "linux_x86_64macos_arm64alphaalphaout/app";
     let tgt_lx: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 12u64 };
     let tgt_ma: |ren|::TextSpan = |ren|::TextSpan { start: 12u64, len: 11u64 };
@@ -559,7 +566,8 @@ public machine test_package_display_index_disambiguation_and_binary_lookup(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let name_pool: [u8; 19] = "alphaalphabetagamma";
     let span_alpha_first: |ren|::TextSpan = |ren|::TextSpan { start: 0u64, len: 5u64 };
     let span_alpha_second: |ren|::TextSpan = |ren|::TextSpan { start: 5u64, len: 5u64 };
@@ -673,7 +681,8 @@ public machine test_source_inspection_and_policy_rendering(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Source inspection report rendering (`inspect_source/report.rs`).
     // Pool: "./pkg"(0..5) + "sha256:abc"(5..15) + "https"(15..20) + "main"(20..24) + "c1"(24..26) + "t1"(26..28).
     let src_pool: [u8; 28] = "./pkgsha256:abchttpsmainc1t1";
@@ -799,7 +808,8 @@ public machine test_wired_review_document_and_report_entrypoints(
     _bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Report input consistency (positive + target mismatch + fresh/unavailable conflict).
     mutable inp: |rdr|::ReportCheckInput = |rdr|::ReportCheckInput {
         requested_target: 1u32,
@@ -850,7 +860,8 @@ machine inspect_copy_pool(
 ) -> |ren|::TextSpan
     requires offset <= pool.length && source.length <= pool.length - offset
     ensures result.start == offset && result.len == source.length
-    reaches none {
+    reaches none
+{
     step(pool, offset, source, 0u64);
     |ren|::TextSpan { start: offset, len: source.length }
 
@@ -862,14 +873,15 @@ machine inspect_copy_pool(
     )
         requires base <= destination.length && bytes.length <= destination.length - base && byte_index <= bytes.length
         reaches none
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        match byte_index < bytes.length {
             true -> {
                 destination[base + byte_index] = bytes[byte_index];
                 step(destination, base, bytes, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -877,7 +889,8 @@ machine inspect_contains_bytes(
     haystack: @[u8],
     needle: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition needle.length <= haystack.length {
         true -> search(haystack, needle, 0u64),
         false -> false
@@ -890,14 +903,15 @@ machine inspect_contains_bytes(
     ) -> bool8
         requires offset <= hay.length && ndl.length <= hay.length - offset
         reaches none
-        terminates by hay.length - offset {
-        transition |ren|::bytes_eq(@hay[offset..offset + ndl.length], ndl) {
+        terminates by hay.length - offset
+    {
+        let outcome: bool8 = match |ren|::bytes_eq(@hay[offset..offset + ndl.length], ndl) {
             true -> true,
             false -> {
-                transition offset < hay.length {
+                match offset < hay.length {
                     true -> {
                         let next_offset: u64 = offset + 1u64;
-                        transition ndl.length <= hay.length - next_offset {
+                        match ndl.length <= hay.length - next_offset {
                             true -> search(hay, ndl, next_offset),
                             false -> false
                         }
@@ -905,14 +919,16 @@ machine inspect_contains_bytes(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine inspect_make_digest(
     seed: u8
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable depth: [u8; 32];
     depth[0u64] = seed;
     depth[31u64] = seed;
@@ -923,7 +939,8 @@ public machine test_render_package_inspection_report_and_refusals(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1024];
     let sp_target: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "linux_x86_64");
     let sp_app: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 32u64, "app");
@@ -1346,7 +1363,8 @@ public machine test_render_critical_native_and_unsafe_authority(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1024];
     let sp_app: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "app");
     let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 16u64, "dep");
@@ -1737,7 +1755,8 @@ public machine test_render_policy_domains_callables_providers_and_representation
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 1024];
     let sp_dep: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 0u64, "dep");
     let sp_dom: |ren|::TextSpan = inspect_copy_pool(@mutable pool[..], 16u64, "Vault");
@@ -2348,7 +2367,8 @@ public machine test_render_policy_baseline_summary_verbose_and_refusals(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Binary search over sorted 32-byte digests.
     let d10: [u8; 32] = inspect_make_digest(0x10u8);
     let d20: [u8; 32] = inspect_make_digest(0x20u8);
@@ -2800,7 +2820,8 @@ public machine test_inspect_packages_transaction_and_sources_orchestration(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool_mut: @mutable [u8] = @mutable bufs.secondary_out_buf[0u64..512u64];
     let s_arm: |ren|::TextSpan = inspect_copy_pool(pool_mut, 0u64, "linux_arm64");
     let s_x64: |ren|::TextSpan = inspect_copy_pool(pool_mut, 32u64, "linux_x86_64");
@@ -3201,7 +3222,8 @@ public machine test_wired_remaining_review_inspect_entrypoints(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. package_change.omg (positive matching digest vs fail-closed mismatch)
     mutable d_a: [u8; 32];
     mutable d_b: [u8; 32];
@@ -3240,8 +3262,9 @@ machine fill_target_names_32_loop(
     index: u64
 )
     requires pool.length >= 128u64 && accepted.length >= 32u64 && requested.length >= 32u64 && index <= 32u64
-    terminates by 32u64 - index {
-    transition index >= 32u64 {
+    terminates by 32u64 - index
+{
+    match index >= 32u64 {
         true -> {},
         false -> {
             // 4-byte ascending target names: "t000", "t001", ..., "t031"
@@ -3261,14 +3284,15 @@ machine fill_target_names_32_loop(
             requested[31u64 - index] = entry;
             fill_target_names_32_loop(pool, accepted, requested, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_inspect_packages_unbounded_targets_32_heapsort_and_bsearch(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 128];
     mutable accepted: [|ipkg|::TargetIdentityEntry; 32];
     mutable requested: [|ipkg|::TargetIdentityEntry; 32];
@@ -3397,8 +3421,9 @@ machine fill_reversed_display_packages(
     package_cursor: u64
 )
     requires packages.length == 128u64 && package_cursor <= 128u64
-    terminates by 128u64 - package_cursor {
-    transition package_cursor < 128u64 {
+    terminates by 128u64 - package_cursor
+{
+    match package_cursor < 128u64 {
         false -> {},
         true -> {
             // Reversed key_digest (127 down to 0); entries 10 and 11 share the same name ("shared") to test ambiguity flagging.
@@ -3414,7 +3439,7 @@ machine fill_reversed_display_packages(
             };
             fill_reversed_display_packages(packages, package_cursor + 1u64)
         }
-    }
+    };
 }
 
 machine fill_distinct_name_pool(
@@ -3422,14 +3447,15 @@ machine fill_distinct_name_pool(
     pool_cursor: u64
 )
     requires pool.length == 134u64 && pool_cursor <= 128u64
-    terminates by 128u64 - pool_cursor {
-    transition pool_cursor < 128u64 {
+    terminates by 128u64 - pool_cursor
+{
+    match pool_cursor < 128u64 {
         false -> {},
         true -> {
             pool[6u64 + pool_cursor] = (65u64 + (pool_cursor % 26u64)) as u8;
             fill_distinct_name_pool(pool, pool_cursor + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_display_entries(
@@ -3438,8 +3464,9 @@ machine verify_sorted_display_entries(
 )
     requires entries.length == 128u64 && entry_cursor <= 128u64
     terminates by 128u64 - entry_cursor
-    crashes? Trap {
-    transition entry_cursor < 128u64 {
+    crashes? Trap
+{
+    match entry_cursor < 128u64 {
         false -> {},
         true -> {
             assert_true(entries[entry_cursor].key_digest[0u64] == (entry_cursor as u8));
@@ -3447,14 +3474,15 @@ machine verify_sorted_display_entries(
             assert_true(entries[entry_cursor].ambiguous_name == expect_ambiguous);
             verify_sorted_display_entries(entries, entry_cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine test_package_display_index_heapsort_large_reversed(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(bufs.out_buf.length > 0u64);
     mutable pool: [u8; 134];
     _ = inspect_copy_pool(@mutable pool[..], 0u64, "shared");
@@ -3485,14 +3513,15 @@ machine fill_sentinel_bytes(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         true -> {
             buffer[index] = fill_byte;
             fill_sentinel_bytes(buffer, fill_byte, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine all_bytes_equal(
@@ -3501,22 +3530,25 @@ machine all_bytes_equal(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         true ->
             match buffer[index] == expected_byte {
                 true -> all_bytes_equal(buffer, expected_byte, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine test_rendering_control_escaping_and_atomic_no_partial_writes(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Rust `{:?}` control-byte escaping in `writer_push_quoted` (`\0`, `\u{1}`, `\u{b}`, `\u{1f}`, `\u{7f}`, `'`).
     let ctrl_in: [u8; 8] = [0u8, 1u8, 11u8, 31u8, 127u8, 39u8, 34u8, 92u8];
     let ctrl_exp: [u8; 31] = [
@@ -3888,7 +3920,8 @@ public machine test_policy_renderers_atomicity_and_escaping_hardening(
     bufs: @mutable ReviewInspectTestBufs
 )
     satisfies ReviewInspectTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Native binding summary: escape_ascii parity on `'`, NUL, LF, 0x7f, 0xff.
     // Pool: "req"(0..3) + "a'\0\n\x7f\xff"(3..9) + "s"(9..10) + "prod"(10..14)
     mutable nat_pool: [u8; 14];

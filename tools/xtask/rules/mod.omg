@@ -68,14 +68,15 @@ machine make_error_bytes(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(part1.length +| part2.length +| part3.length +| 32) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(part1.length +| part2.length +| part3.length +| 32) {
         |byte_helpers|::BufferCreateOutcome::Failed -> crash_alloc(),
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
             let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, part1);
             let message_step_one: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move message_step_zero, part2);
             |dyn|::append_bytes_keep(move message_step_one, part3)
         }
-    }
+    };
+    outcome
 
     machine crash_alloc(
     ) -> |byte_helpers|::DynamicBytes
@@ -94,7 +95,7 @@ machine run_git_checked(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } ->
             match |byte_helpers|::buffer_allocate(4096) {
@@ -135,7 +136,8 @@ machine run_git_checked(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine show_git_file(
@@ -148,7 +150,7 @@ public machine show_git_file(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(rev.length +| path.length +| 4) {
+    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(rev.length +| path.length +| 4) {
         |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as spec_b } -> {
             let spec0: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move spec_b, rev);
@@ -159,7 +161,8 @@ public machine show_git_file(
             |byte_helpers|::buffer_release(move spec);
             move call_outcome
         }
-    }
+    };
+    outcome
 }
 
 public machine pr_diff_base(
@@ -177,7 +180,7 @@ public machine pr_diff_base(
         false -> "origin/main"
     };
     let args: [@[u8]; 4] = ["merge-base", "--all", target_ref, "HEAD"];
-    transition blocks? run_git_checked(repo_root, @args[..]) {
+    let outcome: GitTextOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> GitTextOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as bases_view } -> {
             let text: @[u8] = |dyn|::buffer_view(@bases_view);
@@ -185,7 +188,8 @@ public machine pr_diff_base(
             |byte_helpers|::buffer_release(move bases_view);
             move call_outcome
         }
-    }
+    };
+    outcome
 
     machine extract_single_base(
         text: @[u8],
@@ -195,7 +199,7 @@ public machine pr_diff_base(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: GitTextOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
             |dyn|::StringListOutcome::Ok { list as bases } -> {
                 let filled: |dyn|::StringList = collect_nonempty_lines(text, 0, move bases);
@@ -212,7 +216,8 @@ public machine pr_diff_base(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_ok_from_first(
@@ -222,7 +227,7 @@ public machine pr_diff_base(
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
         let base_line: @[u8] = |dyn|::string_list_item(filled, 0);
-        transition |byte_helpers|::buffer_allocate(base_line.length +| 1) {
+        let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(base_line.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as out_b } ->
                 match |byte_helpers|::buffer_append_bytes(move out_b, base_line) {
@@ -232,7 +237,8 @@ public machine pr_diff_base(
                         GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_nonempty_lines(
@@ -244,7 +250,7 @@ public machine pr_diff_base(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringList = match offset < text.length {
             false -> move list,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -260,7 +266,8 @@ public machine pr_diff_base(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_ambiguous_base_error(
@@ -270,7 +277,7 @@ public machine pr_diff_base(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(target_ref.length +| 160) {
+        let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(target_ref.length +| 160) {
             |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, "expected one PR merge base for ");
@@ -283,7 +290,8 @@ public machine pr_diff_base(
                 );
                 GitTextOutcome::Failed { error_message: move message_step_four }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -297,14 +305,15 @@ public machine changed_paths(
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let args: [@[u8]; 5] = ["diff", "--name-status", "--no-renames", base, "HEAD"];
-    transition blocks? run_git_checked(repo_root, @args[..]) {
+    let outcome: ChangedPathsOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> ChangedPathsOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as diff_view } -> {
             let call_outcome: ChangedPathsOutcome = parse_name_status(|dyn|::buffer_view(@diff_view));
             |byte_helpers|::buffer_release(move diff_view);
             move call_outcome
         }
-    }
+    };
+    outcome
 
     machine parse_name_status(
         source_bytes: @[u8]
@@ -313,7 +322,7 @@ public machine changed_paths(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: ChangedPathsOutcome = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> ChangedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as statuses } ->
                 match |dyn|::string_list_new() {
@@ -323,7 +332,8 @@ public machine changed_paths(
                     },
                     |dyn|::StringListOutcome::Ok { list as paths } -> parse_lines(source_bytes, 0, move statuses, move paths)
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_lines(
@@ -336,7 +346,7 @@ public machine changed_paths(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < source_bytes.length {
+        let outcome: ChangedPathsOutcome = match offset < source_bytes.length {
             false -> ChangedPathsOutcome::Ok { statuses: move statuses, paths: move paths },
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(source_bytes, offset);
@@ -374,7 +384,8 @@ public machine changed_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -388,14 +399,15 @@ public machine renamed_paths(
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let args: [@[u8]; 5] = ["diff", "--name-status", "-M", base, "HEAD"];
-    transition blocks? run_git_checked(repo_root, @args[..]) {
+    let outcome: RenamedPathsOutcome = match blocks? run_git_checked(repo_root, @args[..]) {
         GitTextOutcome::Failed { error_message } -> RenamedPathsOutcome::Failed { error_message: move error_message },
         GitTextOutcome::Ok { buffer as diff_view } -> {
             let call_outcome: RenamedPathsOutcome = parse_renames(|dyn|::buffer_view(@diff_view));
             |byte_helpers|::buffer_release(move diff_view);
             move call_outcome
         }
-    }
+    };
+    outcome
 
     machine parse_renames(
         source_bytes: @[u8]
@@ -404,7 +416,7 @@ public machine renamed_paths(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: RenamedPathsOutcome = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> RenamedPathsOutcome::Failed { error_message: make_error_bytes("out of memory", "", "") },
             |dyn|::StringMapOutcome::Ok { map as new_keys } ->
                 match |dyn|::string_list_new() {
@@ -414,7 +426,8 @@ public machine renamed_paths(
                     },
                     |dyn|::StringListOutcome::Ok { list as old_list } -> parse_lines(source_bytes, 0, move new_keys, move old_list)
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_lines(
@@ -427,7 +440,7 @@ public machine renamed_paths(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < source_bytes.length {
+        let outcome: RenamedPathsOutcome = match offset < source_bytes.length {
             false -> RenamedPathsOutcome::Ok { new_keys: move new_keys, old_list: move old_list },
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(source_bytes, offset);
@@ -466,7 +479,8 @@ public machine renamed_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -493,7 +507,7 @@ public machine scan_rust_anticheat(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? rust_unified_diff(repo_root, base) {
+    let outcome: AnticheatOutcome = match blocks? rust_unified_diff(repo_root, base) {
         GitTextOutcome::Failed { error_message } -> AnticheatOutcome::Failed {
                 violations: move violations,
                 error_message: move error_message
@@ -509,7 +523,8 @@ public machine scan_rust_anticheat(
             |byte_helpers|::buffer_release(move unified);
             AnticheatOutcome::Ok { violations: move next_v }
         }
-    }
+    };
+    outcome
 }
 
 machine print_error_line(
@@ -531,7 +546,7 @@ machine read_repo_file_text(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
+    let outcome: GitTextOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
         |byte_helpers|::BufferCreateOutcome::Failed -> GitTextOutcome::Failed { error_message: make_error_bytes(rel, ": out of memory", "") },
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
             match |dyn|::path_join_posix(move buffer_step_zero, repo_root, rel) {
@@ -571,7 +586,8 @@ machine read_repo_file_text(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine write_repo_file_text(
@@ -584,7 +600,7 @@ machine write_repo_file_text(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
+    let outcome: bool8 = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
         |byte_helpers|::BufferCreateOutcome::Failed -> false,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } ->
             match |dyn|::path_join_posix(move buffer_step_zero, repo_root, rel) {
@@ -598,7 +614,8 @@ machine write_repo_file_text(
                     ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_cli_from_list(
@@ -629,7 +646,7 @@ public machine run_cli_from_list(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-        transition position < arguments.count {
+        let outcome: i32 = match position < arguments.count {
             false ->
                 blocks? execute_check_rules(
                     arguments,
@@ -791,7 +808,8 @@ public machine run_cli_from_list(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -803,7 +821,7 @@ public machine run_cli(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: i32 = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> {
             |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating argument list");
             1
@@ -814,7 +832,8 @@ public machine run_cli(
             |dyn|::string_list_release(move populated);
             exit_code
         }
-    }
+    };
+    outcome
 
     machine push_slices(
         args: @[@[u8]],
@@ -825,13 +844,14 @@ public machine run_cli(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < args.length {
+        let outcome: |dyn|::StringList = match position < args.length {
             false -> move list,
             true -> {
                 let next_list: |dyn|::StringList = |dyn|::string_list_push_keep(move list, args[position]);
                 push_slices(args, position + 1, move next_list)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -851,7 +871,7 @@ machine execute_check_rules(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(128) {
+    let outcome: i32 = match |byte_helpers|::buffer_allocate(128) {
         |byte_helpers|::BufferCreateOutcome::Failed -> {
             |stderr_api|::ErrorConsole::write_line("xtask: out of memory allocating repository path buffer");
             1
@@ -899,7 +919,8 @@ machine execute_check_rules(
                     code
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_with_repo_root(
@@ -946,7 +967,7 @@ machine apply_ratchet_updates(
     crashes? Abort
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition index < |ratchet|::RATCHET_COUNT {
+    let outcome: i32 = match index < |ratchet|::RATCHET_COUNT {
         false -> 0,
         true ->
             match (mask & (1u64 << index)) != 0 {
@@ -996,7 +1017,8 @@ machine apply_ratchet_updates(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_check_or_dangling_update(
@@ -1015,7 +1037,7 @@ machine run_check_or_dangling_update(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: i32 = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> {
             |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating task board list");
             1
@@ -1089,7 +1111,8 @@ machine run_check_or_dangling_update(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine board_name(
@@ -1115,7 +1138,7 @@ machine load_task_boards(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition entry_slot_index < 4 {
+    let outcome: LoadBoardsOutcome = match entry_slot_index < 4 {
         false -> LoadBoardsOutcome::Ok { list: move list },
         true ->
             match blocks? read_repo_file_text(repo_root, board_name(entry_slot_index)) {
@@ -1132,7 +1155,8 @@ machine load_task_boards(
                     blocks? load_task_boards(repo_root, entry_slot_index + 1, move next_list)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_dangling_baseline(
@@ -1144,7 +1168,7 @@ machine write_dangling_baseline(
     crashes? Abort
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: i32 = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> {
             |stderr_api|::ErrorConsole::write_line("check_rules: out of memory allocating dangling baseline buffer");
             1
@@ -1184,7 +1208,8 @@ machine write_dangling_baseline(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_dangling_rows(
         dangling: @|dyn|::StringMap,
@@ -1197,7 +1222,7 @@ machine write_dangling_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: DanglingRowsResult = match scan_position < sorted.count {
             false -> DanglingRowsResult { text: move buffer, written_count: written_count },
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -1216,7 +1241,8 @@ machine write_dangling_baseline(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1236,7 +1262,7 @@ machine run_full_checks(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? |ratchet|::compute_all_ratchet_counts(repo_root) {
+    let outcome: i32 = match blocks? |ratchet|::compute_all_ratchet_counts(repo_root) {
         |ratchet|::AllRatchetOutcome::Failed { error_message } -> {
             blocks? print_error_line("check_rules: ", |dyn|::buffer_view(@error_message));
             |byte_helpers|::buffer_release(move error_message);
@@ -1322,7 +1348,8 @@ machine run_full_checks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_ratchet_baselines(
@@ -1348,7 +1375,7 @@ machine check_all_ratchet_baselines(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < |ratchet|::RATCHET_COUNT {
+        let outcome: |dyn|::StringList = match entry_slot_index < |ratchet|::RATCHET_COUNT {
             false -> move violations,
             true -> {
                 let rel: @[u8] = |ratchet|::ratchet_baseline_path(entry_slot_index);
@@ -1382,7 +1409,8 @@ machine check_all_ratchet_baselines(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1396,7 +1424,7 @@ machine check_dangling_baseline(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition blocks? read_repo_file_text(repo_root, |board|::dangling_baseline()) {
+    let outcome: DanglingCheckOutcome = match blocks? read_repo_file_text(repo_root, |board|::dangling_baseline()) {
         GitTextOutcome::Failed { error_message } -> DanglingCheckOutcome::Failed {
                 violations: move violations,
                 error_message: move error_message
@@ -1417,7 +1445,8 @@ machine check_dangling_baseline(
                     DanglingCheckOutcome::Ok { violations: move next_v, baseline_text: move base_text }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_diff_and_metadata_checks(
@@ -1436,7 +1465,7 @@ machine run_diff_and_metadata_checks(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? changed_paths(repo_root, base_rev) {
+    let outcome: FinalCheckOutcome = match blocks? changed_paths(repo_root, base_rev) {
         ChangedPathsOutcome::Failed { error_message } -> FinalCheckOutcome::Failed {
                 violations: move violations,
                 error_message: move error_message
@@ -1475,7 +1504,8 @@ machine run_diff_and_metadata_checks(
                     move call_outcome
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_with_diff_info(
@@ -1498,7 +1528,7 @@ machine check_with_diff_info(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: FinalCheckOutcome = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Failed -> FinalCheckOutcome::Failed {
                 violations: move violations,
                 error_message: make_error_bytes("out of memory", "", "")
@@ -1533,7 +1563,8 @@ machine check_with_diff_info(
                     blocks? check_tasks_and_pr_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move violations_step_five)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_changed_set(
@@ -1545,13 +1576,14 @@ machine build_changed_set(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition entry_slot_index < paths.count {
+    let outcome: |dyn|::StringMap = match entry_slot_index < paths.count {
         false -> move set,
         true -> {
             let next_set: |dyn|::StringMap = |dyn|::string_map_set_keep(move set, |dyn|::string_list_item(paths, entry_slot_index), 1);
             build_changed_set(paths, entry_slot_index + 1, move next_set)
         }
-    }
+    };
+    outcome
 }
 
 machine check_ratchet_increases(
@@ -1568,7 +1600,7 @@ machine check_ratchet_increases(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition entry_slot_index < |ratchet|::RATCHET_COUNT {
+    let outcome: |dyn|::StringList = match entry_slot_index < |ratchet|::RATCHET_COUNT {
         false -> move violations,
         true -> {
             let baseline_rel: @[u8] = |ratchet|::ratchet_baseline_path(entry_slot_index);
@@ -1611,7 +1643,8 @@ machine check_ratchet_increases(
             };
             blocks? check_ratchet_increases(repo_root, base_rev, changed_set, renames_new, renames_old, entry_slot_index + 1, move next_v)
         }
-    }
+    };
+    outcome
 
     machine compare_ratchet_maps(
         entry_slot_index: u64,
@@ -1625,7 +1658,7 @@ machine check_ratchet_increases(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_new() {
+        let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
             |dyn|::StringMapOutcome::Failed -> move violations,
             |dyn|::StringMapOutcome::Ok { map as buffer_step_zero } ->
                 match |dyn|::string_map_new() {
@@ -1649,7 +1682,8 @@ machine check_ratchet_increases(
                         move next_v
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1671,7 +1705,7 @@ machine check_dangling_increase(
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> true,
         |dyn|::MapLookupOutcome::NotFound -> false
     };
-    transition is_changed {
+    let outcome: |dyn|::StringList = match is_changed {
         false -> move violations,
         true ->
             match blocks? show_git_file(repo_root, base_rev, |board|::dangling_baseline()) {
@@ -1704,7 +1738,8 @@ machine check_dangling_increase(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_head_dangling(
         b_entries: @|dyn|::StringMap,
@@ -1717,7 +1752,7 @@ machine check_dangling_increase(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_sorted_indices(h_entries) {
+        let outcome: |dyn|::StringList = match |dyn|::string_map_sorted_indices(h_entries) {
             |dyn|::SortedIndicesOutcome::Failed { indices as failed_item } -> {
                 |dyn|::u64_list_release(move failed_item);
                 move violations
@@ -1727,7 +1762,8 @@ machine check_dangling_increase(
                 |dyn|::u64_list_release(move sorted);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine loop_head(
@@ -1743,7 +1779,7 @@ machine check_dangling_increase(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |dyn|::StringList = match scan_position < sorted.count {
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -1772,7 +1808,8 @@ machine check_dangling_increase(
                 };
                 loop_head(b_entries, h_entries, renames_new, renames_old, sorted, scan_position + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine check_renamed_pair(
@@ -1785,7 +1822,7 @@ machine check_dangling_increase(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_lookup(renames_new, path) {
+        let outcome: bool8 = match |dyn|::string_map_lookup(renames_new, path) {
             |dyn|::MapLookupOutcome::NotFound -> false,
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as old_index } -> {
                 let old_path: @[u8] = |dyn|::string_list_item(renames_old, old_index);
@@ -1804,7 +1841,8 @@ machine check_dangling_increase(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_added_dangling(
@@ -1814,7 +1852,7 @@ machine check_dangling_increase(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(pair_key.length +| 160) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(pair_key.length +| 160) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buffer_step_zero } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move buffer_step_zero, |board|::dangling_baseline());
@@ -1831,7 +1869,8 @@ machine check_dangling_increase(
                 |byte_helpers|::buffer_release(move message_step_three);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1849,7 +1888,7 @@ machine check_tasks_and_pr_metadata(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition blocks? read_repo_file_text(repo_root, |board|::tasks_board()) {
+    let outcome: FinalCheckOutcome = match blocks? read_repo_file_text(repo_root, |board|::tasks_board()) {
         GitTextOutcome::Ok { buffer as head_tasks } ->
             blocks? finish_tasks_and_metadata(repo_root, arguments, has_title, title_index, has_body_file, body_file_index, move head_tasks, move violations),
         GitTextOutcome::Failed { error_message } -> {
@@ -1872,7 +1911,8 @@ machine check_tasks_and_pr_metadata(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_tasks_and_metadata(
@@ -1944,7 +1984,7 @@ machine check_title_arg(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Failed -> move violations,
         |dyn|::StringMapOutcome::Ok { map as lanes_map0 } -> {
             let agents_text: |byte_helpers|::DynamicBytes = match blocks? read_repo_file_text(repo_root, "AGENTS.md") {
@@ -1960,7 +2000,8 @@ machine check_title_arg(
             |dyn|::string_map_release(move lanes_map);
             move next_v
         }
-    }
+    };
+    outcome
 }
 
 machine check_body_file_arg(
@@ -2017,11 +2058,11 @@ machine print_all_violations(
     blocks?
     terminates?
     reaches |proc_auth|::StandardError {
-    transition entry_slot_index < violations.count {
+    match entry_slot_index < violations.count {
         false -> {},
         true -> {
             blocks? print_error_line("check_rules: ", |dyn|::string_list_item(violations, entry_slot_index));
             blocks? print_all_violations(violations, entry_slot_index + 1)
         }
-    }
+    };
 }

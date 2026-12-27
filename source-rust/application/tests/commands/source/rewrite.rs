@@ -47,6 +47,10 @@ fn rewrite_help_and_errors_list_every_registered_rule_in_order() {
             (&[][..], ""),
             (&["unknown", "main.omg"], "unknown rewrite rule `unknown`\n"),
             (
+                &["terminal-match", "main.omg"],
+                "unknown rewrite rule `terminal-match`\n",
+            ),
+            (
                 &["redundant-invokes", "redundant-invokes", "main.omg"],
                 "duplicate rewrite rule `redundant-invokes`\n",
             ),
@@ -584,4 +588,33 @@ machine main()
         "recheck failed:\n{}",
         String::from_utf8_lossy(&recheck.stderr)
     );
+}
+
+#[test]
+fn rewrite_rejects_terminal_match_before_planning_or_writing() {
+    let directory = TemporaryDirectory::create("rewrite-invalid-dispatch", false).unwrap();
+    let path = directory.path().join("main.omg");
+    let source =
+        "machine choose(flag: bool8) -> u32 terminates? { match flag { true -> 1, _ -> 2 } }
+machine main() { let _choice: u32 = choose(true); }
+";
+    fs::write(&path, source).unwrap();
+    let hosted = std::env::var_os("OMEGA_HOSTED_CLI").map(std::path::PathBuf::from);
+    for binary in std::iter::once(Path::new(env!("CARGO_BIN_EXE_omega"))).chain(hosted.as_deref()) {
+        let output = Command::new(binary)
+            .current_dir(directory.path())
+            .args(["source", "rewrite", "redundant-terminates", "main.omg"])
+            .output()
+            .expect("run source rewrite");
+        assert!(
+            output.status.code().is_some_and(|code| code > 2),
+            "{output:?}"
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stderr).contains("[terminal-match]"),
+            "{output:?}"
+        );
+        assert!(output.stdout.is_empty(), "{output:?}");
+        assert_eq!(fs::read_to_string(&path).unwrap(), source);
+    }
 }

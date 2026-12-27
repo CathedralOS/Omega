@@ -169,7 +169,7 @@ public machine plan_int256_lowering(
     family: Int256OpFamily,
     avx_vnni: bool8
 ) -> Int256LoweringPlan {
-    match family {
+    let outcome: Int256LoweringPlan = match family {
         Int256OpFamily::FullBinary32 -> Int256LoweringPlan {
                 input_count: 2u64,
                 input_bytes: 32u64,
@@ -242,7 +242,8 @@ public machine plan_int256_lowering(
                 result_bytes: 16u64,
                 vnni_scratch_count: 0u64
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_packed_128_route(
@@ -257,7 +258,7 @@ public machine classify_packed_128_route(
     has_store_key: bool8
 ) -> Packed128RegRoute {
     let valid_result_width: bool8 = result_bytes == 4u64 || result_bytes == 8u64 || result_bytes == 16u64;
-    match reg_path_supported && valid_result_width && all_inputs_loadable && has_reg_equivalent {
+    let outcome: Packed128RegRoute = match reg_path_supported && valid_result_width && all_inputs_loadable && has_reg_equivalent {
         false -> Packed128RegRoute::MemoryFallback,
         true ->
             match returns_in_gprs {
@@ -272,7 +273,8 @@ public machine classify_packed_128_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data WideVectorExecutionTier [copy] {
@@ -310,7 +312,7 @@ public machine plan_wide_float_dispatch(
         true -> 64u64,
         false -> 32u64
     };
-    match is_wide_512 && has_avx512f {
+    let outcome: WideVectorDispatchPlan = match is_wide_512 && has_avx512f {
         true ->
             WideVectorDispatchPlan {
                 tier: WideVectorExecutionTier::Avx512Zmm,
@@ -335,7 +337,8 @@ public machine plan_wide_float_dispatch(
                         needs_destructive_accumulator_copy: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `packed_int256.rs::emit_int256` tier selection across 256-bit and 512-bit integer ops.
@@ -348,7 +351,7 @@ public machine plan_wide_int_dispatch(
         true -> 64u64,
         false -> 32u64
     };
-    match is_wide_512_usdot && has_avx512_vnni {
+    let outcome: WideVectorDispatchPlan = match is_wide_512_usdot && has_avx512_vnni {
         true ->
             WideVectorDispatchPlan {
                 tier: WideVectorExecutionTier::Avx512Zmm,
@@ -373,5 +376,6 @@ public machine plan_wide_int_dispatch(
                         needs_destructive_accumulator_copy: false
                     }
             }
-    }
+    };
+    outcome
 }

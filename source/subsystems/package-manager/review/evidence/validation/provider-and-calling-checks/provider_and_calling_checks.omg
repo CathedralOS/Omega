@@ -47,7 +47,8 @@ public machine is_normalized_lifetime_partition(
     partition: @[u32],
     partition_count: u64
 ) -> bool8
-    requires partition_count <= partition.length {
+    requires partition_count <= partition.length
+{
     scan_partition(partition, partition_count, 0u64, 0u32)
 
     machine scan_partition(
@@ -58,24 +59,25 @@ public machine is_normalized_lifetime_partition(
     ) -> bool8
         requires partition_count <= partition.length
         requires entry_index <= partition_count
-        terminates by partition_count - entry_index {
-        transition entry_index < partition_count {
+        terminates by partition_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < partition_count {
             false -> {
                 true
             },
             true -> {
                 let ordinal: u32 = partition[entry_index];
-                transition ordinal > next_fresh {
+                match ordinal > next_fresh {
                     true -> {
                         false
                     },
                     false -> {
-                        transition ordinal == next_fresh {
+                        match ordinal == next_fresh {
                             false -> {
                                 scan_partition(partition, partition_count, entry_index + 1u64, next_fresh)
                             },
                             true -> {
-                                transition next_fresh < U32_MAX {
+                                match next_fresh < U32_MAX {
                                     false -> {
                                         false
                                     },
@@ -88,7 +90,8 @@ public machine is_normalized_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,15 +104,17 @@ public machine check_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
 ) -> MonotonicKeyCheckResult
-    requires key_count <= keys.length {
-    transition key_count <= 1u64 {
+    requires key_count <= keys.length
+{
+    let outcome: MonotonicKeyCheckResult = match key_count <= 1u64 {
         true -> {
             MonotonicKeyCheckResult { is_unique: true, strictly_ascending: true }
         },
         false -> {
             scan_keys(keys, key_count, 1u64, true)
         }
-    }
+    };
+    outcome
 
     machine scan_keys(
         keys: @[u64],
@@ -120,25 +125,26 @@ public machine check_unique_keys_monotonic(
         requires key_count <= keys.length
         requires entry_index >= 1u64
         requires entry_index <= key_count
-        terminates by key_count - entry_index {
-        transition entry_index < key_count {
+        terminates by key_count - entry_index
+    {
+        let outcome: MonotonicKeyCheckResult = match entry_index < key_count {
             false -> {
                 MonotonicKeyCheckResult { is_unique: true, strictly_ascending: strictly_ascending }
             },
             true -> {
                 let previous_key: u64 = keys[entry_index - 1u64];
                 let current_key: u64 = keys[entry_index];
-                transition strictly_ascending && previous_key < current_key {
+                match strictly_ascending && previous_key < current_key {
                     true -> {
                         scan_keys(keys, key_count, entry_index + 1u64, true)
                     },
                     false -> {
-                        transition previous_key == current_key {
+                        match previous_key == current_key {
                             true -> {
                                 MonotonicKeyCheckResult { is_unique: false, strictly_ascending: false }
                             },
                             false -> {
-                                transition prefix_contains(keys, entry_index, current_key, 0u64) {
+                                match prefix_contains(keys, entry_index, current_key, 0u64) {
                                     true -> {
                                         MonotonicKeyCheckResult { is_unique: false, strictly_ascending: false }
                                     },
@@ -151,7 +157,8 @@ public machine check_unique_keys_monotonic(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_contains(
@@ -162,13 +169,14 @@ public machine check_unique_keys_monotonic(
     ) -> bool8
         requires prefix_count <= keys.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index {
-        transition probe_index < prefix_count {
+        terminates by prefix_count - probe_index
+    {
+        let outcome: bool8 = match probe_index < prefix_count {
             false -> {
                 false
             },
             true -> {
-                transition keys[probe_index] == target_key {
+                match keys[probe_index] == target_key {
                     true -> {
                         true
                     },
@@ -177,7 +185,8 @@ public machine check_unique_keys_monotonic(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -185,7 +194,8 @@ public machine has_unique_keys_monotonic(
     keys: @[u64],
     key_count: u64
 ) -> bool8
-    requires key_count <= keys.length {
+    requires key_count <= keys.length
+{
     let checked: MonotonicKeyCheckResult = check_unique_keys_monotonic(keys, key_count);
     checked.is_unique
 }
@@ -197,16 +207,18 @@ machine is_strictly_ascending_u64(
 ) -> bool8
     requires count <= values.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && values[index - 1u64] >= values[index] {
+            match index > 0u64 && values[index - 1u64] >= values[index] {
                 true -> false,
                 false -> is_strictly_ascending_u64(values, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(M) lockstep validation when both `methods` and `rows` are strictly ascending
@@ -218,7 +230,8 @@ public machine verify_methods_match_rows_sorted_lockstep(
     entry_count: u64
 ) -> u8
     requires entry_count <= methods.length
-    requires entry_count <= rows.length {
+    requires entry_count <= rows.length
+{
     scan_lockstep(methods, rows, entry_count, 0u64)
 
     machine scan_lockstep(
@@ -230,25 +243,26 @@ public machine verify_methods_match_rows_sorted_lockstep(
         requires entry_count <= methods.length
         requires entry_count <= rows.length
         requires entry_index <= entry_count
-        terminates by entry_count - entry_index {
-        transition entry_index < entry_count {
+        terminates by entry_count - entry_index
+    {
+        let outcome: u8 = match entry_index < entry_count {
             false -> {
                 METHOD_ROW_MATCH_OK
             },
             true -> {
                 let method: ProviderMethodSummary = methods[entry_index];
                 let row: ProviderRowSummary = rows[entry_index];
-                transition entry_index > 0u64 && methods[entry_index - 1u64].requirement_identifier >= method.requirement_identifier {
+                match entry_index > 0u64 && methods[entry_index - 1u64].requirement_identifier >= method.requirement_identifier {
                     true -> {
                         METHOD_ROW_ERR_REQUIREMENT_MISMATCH
                     },
                     false -> {
-                        transition row.requirement_identifier != method.requirement_identifier {
+                        match row.requirement_identifier != method.requirement_identifier {
                             true -> {
                                 METHOD_ROW_ERR_REQUIREMENT_MISMATCH
                             },
                             false -> {
-                                transition row.method_name_identifier != method.name_identifier {
+                                match row.method_name_identifier != method.name_identifier {
                                     true -> {
                                         METHOD_ROW_ERR_SPELLING_MISMATCH
                                     },
@@ -261,7 +275,8 @@ public machine verify_methods_match_rows_sorted_lockstep(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -275,11 +290,17 @@ public machine permissions_subset_of_sorted_methods(
     permission_count: u64
 ) -> bool8
     requires method_count <= method_requirements.length
-    requires permission_count <= permission_requirements.length {
-    transition is_strictly_ascending_u64(method_requirements, method_count, 0u64) && is_strictly_ascending_u64(permission_requirements, permission_count, 0u64) {
+    requires permission_count <= permission_requirements.length
+{
+    let outcome: bool8 = match is_strictly_ascending_u64(method_requirements, method_count, 0u64) && is_strictly_ascending_u64(
+            permission_requirements,
+            permission_count,
+            0u64
+        ) {
         false -> false,
         true -> merge_loop(method_requirements, method_count, permission_requirements, permission_count, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine merge_loop(
         method_requirements: @[u64],
@@ -293,25 +314,26 @@ public machine permissions_subset_of_sorted_methods(
         requires permission_count <= permission_requirements.length
         requires method_index <= method_count
         requires permission_index <= permission_count
-        terminates by method_count - method_index {
-        transition permission_index < permission_count {
+        terminates by method_count - method_index
+    {
+        let outcome: bool8 = match permission_index < permission_count {
             false -> {
                 true
             },
             true -> {
-                transition method_index < method_count {
+                match method_index < method_count {
                     false -> {
                         false
                     },
                     true -> {
                         let method_requirement: u64 = method_requirements[method_index];
                         let permission_requirement: u64 = permission_requirements[permission_index];
-                        transition method_requirement < permission_requirement {
+                        match method_requirement < permission_requirement {
                             true -> {
                                 merge_loop(method_requirements, method_count, permission_requirements, permission_count, method_index + 1u64, permission_index)
                             },
                             false -> {
-                                transition method_requirement == permission_requirement {
+                                match method_requirement == permission_requirement {
                                     true -> {
                                         merge_loop(
                                             method_requirements,
@@ -331,7 +353,8 @@ public machine permissions_subset_of_sorted_methods(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -358,25 +381,27 @@ machine family_entries_nondecreasing(
 ) -> bool8
     requires entry_count <= entries.length
     requires index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true -> {
-            transition index == 0u64 {
+            match index == 0u64 {
                 true -> family_entries_nondecreasing(entries, entry_count, 1u64),
                 false -> {
                     let prev: FamilyPlanIndexEntry = entries[index - 1u64];
                     let current: FamilyPlanIndexEntry = entries[index];
                     let ordered: bool8 = prev.schema_identifier < current.schema_identifier || (prev.schema_identifier == current.schema_identifier
                         && prev.provider_identifier <= current.provider_identifier);
-                    transition ordered {
+                    match ordered {
                         false -> false,
                         true -> family_entries_nondecreasing(entries, entry_count, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary-searches a sorted `(schema_identifier, provider_identifier)` index for the
@@ -390,15 +415,17 @@ public machine find_indexed_family_plan_range(
 ) -> FamilyPlanRange
     requires entry_count <= entries.length
     ensures result.start_index <= entry_count
-    ensures result.match_count <= entry_count - result.start_index {
-    transition family_entries_nondecreasing(entries, entry_count, 0u64) {
+    ensures result.match_count <= entry_count - result.start_index
+{
+    let outcome: FamilyPlanRange = match family_entries_nondecreasing(entries, entry_count, 0u64) {
         false -> FamilyPlanRange { start_index: entry_count, match_count: 0u64 },
         true -> {
             let start_index: u64 = lower_bound(entries, entry_count, schema_identifier, provider_identifier, 0u64, entry_count);
             let match_count: u64 = count_matches(entries, entry_count, schema_identifier, provider_identifier, start_index, entry_count - start_index, 0u64);
             FamilyPlanRange { start_index: start_index, match_count: match_count }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         entries: @[FamilyPlanIndexEntry],
@@ -412,26 +439,27 @@ public machine find_indexed_family_plan_range(
         requires low_index <= entry_count
         requires remaining_span <= entry_count - low_index
         ensures result <= entry_count
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> {
                 low_index
             },
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= entry_count - low_index {
+                match half_span < remaining_span && half_span <= entry_count - low_index {
                     false -> {
                         low_index
                     },
                     true -> {
                         let middle_index: u64 = low_index + half_span;
                         let tail_span: u64 = remaining_span - half_span;
-                        transition tail_span >= 1u64 {
+                        match tail_span >= 1u64 {
                             false -> {
                                 low_index
                             },
                             true -> {
-                                transition entry_before_target(entries[middle_index], schema_identifier, provider_identifier) {
+                                match entry_before_target(entries[middle_index], schema_identifier, provider_identifier) {
                                     true -> {
                                         lower_bound(entries, entry_count, schema_identifier, provider_identifier, middle_index + 1u64, tail_span - 1u64)
                                     },
@@ -444,7 +472,8 @@ public machine find_indexed_family_plan_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_matches(
@@ -461,13 +490,14 @@ public machine find_indexed_family_plan_range(
         requires available_count == entry_count - start_index
         requires matched_count <= available_count
         ensures result <= available_count
-        terminates by available_count - matched_count {
-        transition matched_count < available_count {
+        terminates by available_count - matched_count
+    {
+        let outcome: u64 = match matched_count < available_count {
             false -> {
                 matched_count
             },
             true -> {
-                transition entry_matches_target(entries[start_index + matched_count], schema_identifier, provider_identifier) {
+                match entry_matches_target(entries[start_index + matched_count], schema_identifier, provider_identifier) {
                     false -> {
                         matched_count
                     },
@@ -476,7 +506,8 @@ public machine find_indexed_family_plan_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -488,7 +519,8 @@ public machine compute_parameter_dispatch_byte_count(
     parameters: @[CallingParameterShape],
     parameter_count: u64
 ) -> u64
-    requires parameter_count <= parameters.length {
+    requires parameter_count <= parameters.length
+{
     accumulate_bytes(parameters, parameter_count, 0u64, 0u64)
 
     machine accumulate_bytes(
@@ -499,8 +531,9 @@ public machine compute_parameter_dispatch_byte_count(
     ) -> u64
         requires parameter_count <= parameters.length
         requires parameter_index <= parameter_count
-        terminates by parameter_count - parameter_index {
-        transition parameter_index < parameter_count {
+        terminates by parameter_count - parameter_index
+    {
+        let outcome: u64 = match parameter_index < parameter_count {
             false -> {
                 total_bytes
             },
@@ -522,7 +555,7 @@ public machine compute_parameter_dispatch_byte_count(
                 };
                 let entry_fixed_bytes: u64 = 29u64 + mutable_bytes + const_bytes + comma_bytes;
                 let max_remaining: u64 = 18446744073709551615u64 - total_bytes;
-                transition entry_fixed_bytes <= max_remaining && parameter.type_identity_byte_count <= max_remaining - entry_fixed_bytes {
+                match entry_fixed_bytes <= max_remaining && parameter.type_identity_byte_count <= max_remaining - entry_fixed_bytes {
                     false -> {
                         18446744073709551615u64
                     },
@@ -536,6 +569,7 @@ public machine compute_parameter_dispatch_byte_count(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

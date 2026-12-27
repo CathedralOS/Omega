@@ -20,12 +20,13 @@ public data LayoutCreateOutcome {
 public machine create(
     block_capacity: u64
 ) -> LayoutCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let cap: u64 = match block_capacity == 0u64 {
         true -> 1u64,
         false -> block_capacity
     };
-    match |dyn|::allocate_zeroed::<u64>(cap) {
+    let outcome: LayoutCreateOutcome = match |dyn|::allocate_zeroed::<u64>(cap) {
         |dyn|::CreateOutcome::Failed -> LayoutCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as order } ->
             match |dyn|::allocate_zeroed::<u64>(cap) {
@@ -35,13 +36,15 @@ public machine create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as starts } -> LayoutCreateOutcome::Ok { layout: Layout { order: move order, starts: move starts } }
             }
-    }
+    };
+    outcome
 }
 
 public machine release(
     layout: Layout
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { order, starts } = move layout;
     |dyn|::release::<u64>(move starts);
     |dyn|::release::<u64>(move order);
@@ -53,7 +56,7 @@ public machine order_at(
     fallback: u64
 ) -> u64 {
     let order: @[u64] = |dyn|::as_slice::<u64>(@layout.order);
-    match offset < order.length {
+    transition offset < order.length {
         true -> order[offset],
         false -> fallback
     }
@@ -87,7 +90,7 @@ public machine plan(
     let total_insts: u64 = program.inst_count as u64;
     let order_len: u64 = layout.order.length;
     let starts_len: u64 = layout.starts.length;
-    transition {
+    let outcome: u64 = match {
         count > order_len || count > starts_len || first > blocks.length || count > blocks.length - first -> 0,
         _ -> {
             let starts_mut: @mutable [u64] = |dyn|::as_mut_slice::<u64>(@mutable layout.starts);
@@ -107,7 +110,8 @@ public machine plan(
             };
             plan_blocks(blocks, insts, total_insts, first, count, 0, 0, |dyn|::as_slice::<u64>(@layout.order), starts_mut)
         }
-    }
+    };
+    outcome
 
     machine clear_incoming(
         incoming: @mutable [u64],
@@ -115,14 +119,15 @@ public machine plan(
         count: u64
     )
         requires slot_index <= count && count <= incoming.length
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        match slot_index < count {
             true -> {
                 incoming[slot_index] = 0u64;
                 clear_incoming(incoming, slot_index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine original(
@@ -130,14 +135,15 @@ public machine plan(
         count: u64
     )
         requires count <= order.length
-        terminates by count {
-        transition count == 0 {
+        terminates by count
+    {
+        match count == 0 {
             true -> {},
             false -> {
                 order[count - 1] = count - 1;
                 original(order, count - 1)
             }
-        }
+        };
     }
 
     machine dependencies(
@@ -150,8 +156,9 @@ public machine plan(
         forward: bool8
     ) -> bool8
         requires left <= order.length, left <= machine_blocks.length
-        terminates by left {
-        transition left == 0 {
+        terminates by left
+    {
+        let outcome: bool8 = match left == 0 {
             true -> forward,
             false -> {
                 let offset: u64 = left - 1u64;
@@ -161,7 +168,8 @@ public machine plan(
                 let ordered: bool8 = successors(block, first, count, source, incoming, true);
                 dependencies(machine_blocks, first, count, offset, incoming, order, forward && ordered)
             }
-        }
+        };
+        outcome
     }
 
     machine schedule(
@@ -173,13 +181,14 @@ public machine plan(
         order: @mutable [u64]
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
-        transition {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match {
             offset == count -> true,
             offset >= order.length -> false,
             _ -> {
                 let next: u64 = ready(@incoming[..], count, 0);
-                transition {
+                match {
                     next >= count || next >= incoming.length || first >= blocks.length || next >= blocks.length - first -> false,
                     _ -> {
                         order[offset] = next;
@@ -190,7 +199,8 @@ public machine plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ready(
@@ -199,7 +209,8 @@ public machine plan(
         index: u64
     ) -> u64
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index == count || index >= incoming.length || incoming[index] == 0 -> index,
             _ -> ready(incoming, count, index + 1)
@@ -229,7 +240,7 @@ public machine plan(
         add: bool8
     ) -> bool8 {
         let index: u64 = target -| first -| 1;
-        transition {
+        let outcome: bool8 = match {
             target <= first || index >= count || index >= incoming.length -> false,
             _ -> {
                 let current: u64 = incoming[index];
@@ -239,7 +250,8 @@ public machine plan(
                 };
                 target -1 > source
             }
-        }
+        };
+        outcome
     }
 
     machine plan_blocks(
@@ -254,20 +266,21 @@ public machine plan(
         starts: @mutable [u64]
     ) -> u64
         requires offset <= count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         let source: u64 = match offset < order.length {
             true -> order[offset],
             false -> count
         };
         let slot: u64 = first +| source;
-        transition {
+        let outcome: u64 = match {
             offset == count -> emitted,
             slot >= blocks.length || source >= starts.length || emitted >= |scalar|::MAX_BLOCKS -> 0,
             _ -> {
                 let block: |ir|::LoweredBlock = blocks[slot];
                 let start: u64 = block.inst_start as u64;
                 let end: u64 = start + block.inst_count as u64;
-                transition end > insts.length || end > total_insts {
+                match end > insts.length || end > total_insts {
                     true -> 0,
                     false -> {
                         starts[source] = emitted + 1;
@@ -276,7 +289,8 @@ public machine plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continuations(
@@ -286,11 +300,13 @@ public machine plan(
         count: u64
     ) -> u64
         requires end <= insts.length
-        terminates by end {
-        transition {
+        terminates by end
+    {
+        let outcome: u64 = match {
             end <= start -> count,
             logical(insts[end - 1].op) -> continuations(insts, start, end - 1, count +| 1),
             _ -> continuations(insts, start, end - 1, count)
-        }
+        };
+        outcome
     }
 }

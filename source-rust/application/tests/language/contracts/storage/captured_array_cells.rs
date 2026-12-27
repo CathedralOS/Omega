@@ -17,7 +17,7 @@ machine main() crashes? Trap {
     let bytes: [u8; 3] = [23u8, 47u8, 0u8];
     match first(inner) == 47u32 && byte(@bytes[..], 1u64) == 47u8 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
 
 #[test]
@@ -48,7 +48,7 @@ machine main() crashes? Trap {
     tail[1u64] = 47u32;
     match take(tail, 0u64) == 47u32 && take(tail, 1u64) == 47u32 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     program::assert_silent_return(source);
     let stale = source.replace("tail[1u64] = 47u32", "tail[0u64] = 19u32");

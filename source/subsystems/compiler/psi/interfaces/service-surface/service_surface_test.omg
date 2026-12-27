@@ -63,14 +63,15 @@ machine digest_eq(
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index
     {
-        transition byte_index < 32u64 {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> loop_eq(left, right, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -477,7 +478,7 @@ machine intern_distinct_loop(
     terminates by count - index
     crashes? Trap
 {
-    transition index < count {
+    match index < count {
         false -> {},
         true -> {
             let hi: u8 = ((index / 100u64) + 48u64) as u8;
@@ -488,7 +489,7 @@ machine intern_distinct_loop(
             require_true(|id|::provider_id_is_valid(assigned) && assigned.raw == ((index + 1u64) as u32));
             intern_distinct_loop(starts, lens, pool, cursors, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_provider_identity_slices_unbounded(

@@ -56,18 +56,18 @@ public machine classify_boundary_write_effect(
     has_checked_provider: bool8,
     closed_provider: bool8
 ) -> u8 {
-    transition !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
+    let outcome: u8 = match !ref_outputs_empty || !arity_matches || accessor_kind > ACCESSOR_WRITE_MUT {
         true -> EFFECT_OPAQUE,
         false -> {
-            transition is_pure_core_custody && service_ceiling_empty && all_owned {
+            match is_pure_core_custody && service_ceiling_empty && all_owned {
                 true -> EFFECT_NONE,
                 false -> {
-                    transition is_planned_access_lifecycle && service_ceiling_empty && all_owned_or_shared {
+                    match is_planned_access_lifecycle && service_ceiling_empty && all_owned_or_shared {
                         true -> EFFECT_NONE,
                         false -> {
                             // A receipt transfers custody. Use the selected body to
                             // compute its writes only on a closed, owned call.
-                            transition has_completion_receipts || has_native_write_reach {
+                            match has_completion_receipts || has_native_write_reach {
                                 true ->
                                     match has_completion_receipts && !has_native_write_reach && service_ceiling_empty && closed_provider && all_owned
                                             && allow_checked_provider && has_checked_provider {
@@ -75,27 +75,27 @@ public machine classify_boundary_write_effect(
                                         false -> EFFECT_OPAQUE
                                     },
                                 false -> {
-                                    transition is_lease_get {
+                                    match is_lease_get {
                                         true -> EFFECT_NONE,
                                         false -> {
-                                            transition is_access_view_exec {
+                                            match is_access_view_exec {
                                                 true -> {
-                                                    transition access_view_preserves_all {
+                                                    match access_view_preserves_all {
                                                         true -> EFFECT_NONE,
                                                         false -> EFFECT_OPAQUE
                                                     }
                                                 },
                                                 false -> {
-                                                    transition accessor_kind == ACCESSOR_READ && accessor_read_shared_only {
+                                                    match accessor_kind == ACCESSOR_READ && accessor_read_shared_only {
                                                         true -> EFFECT_NONE,
                                                         false -> {
-                                                            transition accessor_kind == ACCESSOR_WRITE_MUT && accessor_write_plain_ok {
+                                                            match accessor_kind == ACCESSOR_WRITE_MUT && accessor_write_plain_ok {
                                                                 true -> EFFECT_ACCESS_VIEW_WRITE,
                                                                 false -> {
-                                                                    transition plain_read_only_ok {
+                                                                    match plain_read_only_ok {
                                                                         true -> EFFECT_NONE,
                                                                         false -> {
-                                                                            transition allow_checked_provider && has_checked_provider {
+                                                                            match allow_checked_provider && has_checked_provider {
                                                                                 true -> EFFECT_CHECKED_PROVIDER,
                                                                                 false -> EFFECT_OPAQUE
                                                                             }
@@ -116,7 +116,8 @@ public machine classify_boundary_write_effect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_completion_args_step(
@@ -127,32 +128,33 @@ machine check_completion_args_step(
     ref_outputs_empty: bool8
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    transition index == args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index == args.length {
         true -> true,
         false -> {
             let left: CompletionArgRow = args[index];
-            transition left.actual_access == left.param_access {
+            match left.actual_access == left.param_access {
                 false -> false,
                 true -> {
-                    transition left.actual_access == ACCESS_SHARED_BORROW {
+                    match left.actual_access == ACCESS_SHARED_BORROW {
                         true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                         false -> {
-                            transition left.actual_access == ACCESS_OWNED {
+                            match left.actual_access == ACCESS_OWNED {
                                 true -> {
                                     let owned_ok: bool8 = (has_result_lifetimes && left.is_owned_shared_byte_desc) || (plain_result && ref_outputs_empty
                                         && left.is_owned_plain_referent);
-                                    transition owned_ok {
+                                    match owned_ok {
                                         true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                                         false -> false
                                     }
                                 },
                                 false -> {
-                                    transition left.actual_access == ACCESS_MUTABLE_BORROW {
+                                    match left.actual_access == ACCESS_MUTABLE_BORROW {
                                         false -> false,
                                         true -> {
                                             let mut_ok: bool8 = left.path_empty_borrowed_bytes || left.path_empty_plain_elem_view || left.is_plain_owned;
-                                            transition mut_ok {
+                                            match mut_ok {
                                                 true -> check_completion_args_step(args, index + 1u64, plain_result, has_result_lifetimes, ref_outputs_empty),
                                                 false -> false
                                             }
@@ -165,7 +167,8 @@ machine check_completion_args_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_completion_preserves_descriptor_storage` (cheap header gates before shape checks).
@@ -192,28 +195,31 @@ machine unique_choice_step(
     first_decl: u32
 ) -> UniqueChoiceResult
     requires index <= choices.length
-    terminates by choices.length - index {
-    transition index == choices.length {
+    terminates by choices.length - index
+{
+    let outcome: UniqueChoiceResult = match index == choices.length {
         true -> UniqueChoiceResult { ok: true, provider_id: first_id, provider_decl: first_decl },
         false -> {
             let count: ProviderChoiceRow = choices[index];
-            transition count.provider_id == first_id && count.provider_decl == first_decl {
+            match count.provider_id == first_id && count.provider_decl == first_decl {
                 true -> unique_choice_step(choices, index + 1u64, first_id, first_decl),
                 false -> UniqueChoiceResult { ok: false, provider_id: 0u32, provider_decl: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `selected_checked_provider_body` unique provider consensus across targets.
 public machine select_unique_provider_choice(
     choices: @[ProviderChoiceRow]
 ) -> UniqueChoiceResult {
-    transition choices.length == 0u64 {
+    let outcome: UniqueChoiceResult = match choices.length == 0u64 {
         true -> UniqueChoiceResult { ok: false, provider_id: 0u32, provider_decl: 0u32 },
         false -> {
             let first: ProviderChoiceRow = choices[0u64];
             unique_choice_step(choices, 1u64, first.provider_id, first.provider_decl)
         }
-    }
+    };
+    outcome
 }

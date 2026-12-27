@@ -8,8 +8,9 @@ machine rotate(value: u32) -> u32 {
 }
 
 machine main() -> u8 {
-    match rotate(2147483669u32) == 42u32 {
+    let outcome: u8 = match rotate(2147483669u32) == 42u32 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

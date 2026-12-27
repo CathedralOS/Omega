@@ -57,13 +57,14 @@ machine push_span_pair(
         ((span_end >> 48u64) & 255u64) as u8,
         ((span_end >> 56u64) & 255u64) as u8
     ];
-    match |byte_buffer|::buffer_push_slice(move spans, @bytes[..]) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move spans, @bytes[..]) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine open_test_buffer(
@@ -72,12 +73,13 @@ machine open_test_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(initial_capacity) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(initial_capacity) {
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_matrix_argument_parsing()

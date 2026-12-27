@@ -17,8 +17,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -29,7 +30,8 @@ machine require_true(
 public machine test_file_result_admission_and_error_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
         |file_result|::ErrorKindCaseCandidate {
             name_tag: |file_result|::ERROR_CASE_NAME_NOT_FOUND,
@@ -119,7 +121,8 @@ public machine test_file_result_admission_and_error_dispatch()
 public machine test_program_result_shape_and_byte_views()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
         |program_result|::LauncherCaseCandidate {
             name_tag: |program_result|::LAUNCHER_CASE_NAME_EXITED,
@@ -168,7 +171,8 @@ public machine test_program_result_shape_and_byte_views()
 public machine test_host_network_datagrams_and_program_input_budget()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
         |network_and_files|::DatagramCaseCandidate {
             name_tag: |network_and_files|::DATAGRAM_CASE_NAME_RECEIVED,
@@ -216,7 +220,8 @@ public machine test_host_network_datagrams_and_program_input_budget()
 public machine test_host_filesystem_and_bindings_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let fs_actions: [u8; 3] = [
         |filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE,
         |filesystem_and_bindings_dispatch|::FS_ACTION_MEMORY_WRITE,
@@ -307,7 +312,8 @@ public machine test_host_filesystem_and_bindings_dispatch()
 public machine test_program_installation_admission_delegation_and_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Pre-entry ProgramInstallation::admit (`programs/admission.rs`).
     let imports: [u32; 2] = [10u32, 20u32];
     let calls_ok: [|program_installation|::BuildCallSite; 3] = [
@@ -552,7 +558,8 @@ public machine test_program_installation_admission_delegation_and_dispatch()
 public machine test_empty_activation_and_host_result_classification()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. binding_tickets + service_catalog
     mutable act: |hr_bt|::Activation;
     act.count = 0u64;
@@ -596,7 +603,8 @@ public machine test_empty_activation_and_host_result_classification()
 public machine test_datagram_peer_validation_and_channel_checks()
     satisfies BuildEvaluationHostResultsTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Valid IPv4 and IPv6 peers.
     let v4_ok: |network_and_files|::PeerAddressOutcome = |network_and_files|::parse_peer_address("127.0.0.1:8080");
     require_true(v4_ok.status == |network_and_files|::PEER_OK && !v4_ok.is_ipv6 && v4_ok.port == 8080u16);

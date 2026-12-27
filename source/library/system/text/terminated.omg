@@ -7,7 +7,7 @@ machine copy_terminated(
     input: @[u8],
     out: @mutable [u8]
 ) -> bool8 {
-    transition input.length < out.length {
+    let outcome: bool8 = match input.length < out.length {
         true -> {
             _ = |slice_ops|::copy_bytes_range(input, out, 0u64, 0u64, input.length);
             out[input.length] = 0u8;
@@ -22,5 +22,6 @@ machine copy_terminated(
             };
             false
         }
-    }
+    };
+    outcome
 }

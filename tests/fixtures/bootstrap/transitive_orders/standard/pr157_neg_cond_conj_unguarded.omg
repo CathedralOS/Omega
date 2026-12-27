@@ -7,7 +7,7 @@ machine read_bad(
 ) -> u64
     requires !use_common || (start <= placed.length && count <= placed.length - start)
 {
-    match pos < count {
+    transition pos < count {
         true -> placed[start + pos],
         false -> 0u64
     }

@@ -32,7 +32,7 @@ public machine shifted_operand(
     };
     let rotate: u32 = (word >> 16u32) & 63u32;
     let end: u32 = (word >> 10u32) & 63u32;
-    match rotate == 0u32 || rotate >= width {
+    let outcome: |ldp|::OptWord = match rotate == 0u32 || rotate >= width {
         true -> |ldp|::OptWord { some: false, word: 0u32 },
         false -> {
             let operation: u32 = word & 0xffc0_0000u32;
@@ -45,7 +45,8 @@ public machine shifted_operand(
                 _ -> |ldp|::OptWord { some: false, word: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `aarch64_arithmetic::fuse` with region-exit GPR liveness.
@@ -56,7 +57,8 @@ public machine fuse_register_operation_with_liveness(
     after_consumer: u64,
     live_gpr_at_end: u32
 ) -> |ldp|::OptWord
-    requires after_consumer <= words.length {
+    requires after_consumer <= words.length
+{
     let temporary: u32 = producer & A64_REG_MASK;
     let destination: u32 = consumer & A64_REG_MASK;
     let operation: u32 = consumer & 0x7fe0_fc00u32;
@@ -68,8 +70,8 @@ public machine fuse_register_operation_with_liveness(
     let valid_other: bool8 = (!left_is_tmp && right_is_tmp) || (left_is_tmp && !right_is_tmp && operation != A64_SUB_REG);
     let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
     let temp_dead: bool8 = destination == temporary || is_gpr_dead_after_window_with_liveness(words, after_consumer, temporary, 0u64, live_gpr_at_end);
-    match temporary == A64_REG_MASK || destination == A64_REG_MASK || ((producer ^ consumer) & A64_WIDTH_BIT) != 0u32 || !op_ok || !valid_other
-            || !temp_dead {
+    let outcome: |ldp|::OptWord = match temporary == A64_REG_MASK || destination == A64_REG_MASK || ((producer ^ consumer) & A64_WIDTH_BIT) != 0u32
+            || !op_ok || !valid_other || !temp_dead {
         true -> none_res,
         false -> {
             let other: u32 = match right_is_tmp {
@@ -103,7 +105,8 @@ public machine fuse_register_operation_with_liveness(
                 _ -> fuse_shifted_operand(producer, consumer, operation, other, none_res)
             }
         }
-    }
+    };
+    outcome
 
     machine fuse_shifted_operand(
         prod: u32,
@@ -114,7 +117,7 @@ public machine fuse_register_operation_with_liveness(
     ) -> |ldp|::OptWord {
         let source: u32 = (prod >> 5u32) & A64_REG_MASK;
         let shift: |ldp|::OptWord = shifted_operand(prod);
-        match shift.some {
+        transition shift.some {
             false -> fail_out,
             true -> |ldp|::OptWord {
                     some: true,
@@ -151,12 +154,13 @@ public machine fold_register_operations_with_liveness(
         changed: bool8
     ) -> bool8
         requires index <= ws.length && (!has_prev || prev_index < ws.length)
-        terminates by ws.length - index {
-        transition index < ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index < ws.length {
             false -> changed,
             true -> {
                 let word: u32 = ws[index];
-                transition word == |ldp|::WORD_ELIDED {
+                match word == |ldp|::WORD_ELIDED {
                     true -> walk(ws, live_end, index + 1u64, has_prev, prev_index, prev_word, changed),
                     false -> {
                         // MOV Xd, Xm aliases ORR Xd, XZR, Xm. Its W counterpart clears
@@ -186,7 +190,8 @@ public machine fold_register_operations_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -239,16 +244,17 @@ machine scan_forward_window(
     changed: bool8
 ) -> bool8
     requires position <= words.length && seen <= S2L_WINDOW
-    terminates by words.length - position {
-    transition position >= words.length || seen >= S2L_WINDOW || (!slot0.active && !slot1.active) {
+    terminates by words.length - position
+{
+    let outcome: bool8 = match position >= words.length || seen >= S2L_WINDOW || (!slot0.active && !slot1.active) {
         true -> changed,
         false -> {
             let word: u32 = words[position];
-            transition word == |ldp|::WORD_ELIDED {
+            match word == |ldp|::WORD_ELIDED {
                 true -> scan_forward_window(words, position + 1u64, seen, slot0, slot1, changed),
                 false -> {
                     let decoded: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
-                    transition decoded.is_barrier {
+                    match decoded.is_barrier {
                         true -> changed,
                         false -> {
                             let is_unsigned_ldr: bool8 = (word & 0xffc0_0000u32) == 0xf940_0000u32 || (word & 0xffc0_0000u32) == 0xb940_0000u32;
@@ -267,7 +273,7 @@ machine scan_forward_window(
                                 && load.offset == slot0.offset;
                             let match1: bool8 = !match0 && load.matched && load.rt != 31u32 && slot1.active && load.class_kind == slot1.class_kind
                                 && load.rn == slot1.rn && load.offset == slot1.offset;
-                            transition match0 || match1 {
+                            match match0 || match1 {
                                 true -> {
                                     let chosen: ForwardSlot = match match0 {
                                         true -> $slot0,
@@ -330,7 +336,8 @@ machine scan_forward_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fold_store_to_load(
@@ -344,14 +351,15 @@ public machine fold_store_to_load(
         changed: bool8
     ) -> bool8
         requires index <= ws.length
-        terminates by ws.length - index {
-        transition index >= ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index >= ws.length {
             true -> changed,
             false -> {
                 let store_word: u32 = ws[index];
                 mutable slot0: ForwardSlot = empty_forward_slot();
                 mutable slot1: ForwardSlot = empty_forward_slot();
-                transition store_word == |ldp|::WORD_ELIDED {
+                match store_word == |ldp|::WORD_ELIDED {
                     true -> walk_stores(ws, index + 1u64, changed),
                     false -> {
                         let is_unsigned_str: bool8 = (store_word & 0xffc0_0000u32) == 0xf900_0000u32 || (store_word & 0xffc0_0000u32) == 0xb900_0000u32;
@@ -426,7 +434,8 @@ public machine fold_store_to_load(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -439,16 +448,17 @@ machine fold_sub_cmp_pairs(
     changed: bool8
 ) -> bool8
     requires index <= words.length
-    terminates by words.length - index {
-    transition words.length < 2u64 || index >= words.length - 1u64 {
+    terminates by words.length - index
+{
+    let outcome: bool8 = match words.length < 2u64 || index >= words.length - 1u64 {
         true -> changed,
         false -> {
             let sub_w: u32 = words[index];
-            transition sub_w == |ldp|::WORD_ELIDED {
+            match sub_w == |ldp|::WORD_ELIDED {
                 true -> fold_sub_cmp_pairs(words, index + 1u64, changed),
                 false -> {
                     let cmp_idx: u64 = next_active_word(@words[..], index + 1u64);
-                    transition cmp_idx >= words.length {
+                    match cmp_idx >= words.length {
                         true -> changed,
                         false -> {
                             // Case 1 only (exact same operands, exact identical NZCV flags, zero liveness assumptions).
@@ -466,7 +476,8 @@ machine fold_sub_cmp_pairs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_tail_copy_start(
@@ -476,8 +487,9 @@ machine find_tail_copy_start(
 ) -> u64
     requires cursor <= words.length
     ensures result <= words.length
-    terminates by cursor {
-    transition cursor == 0u64 {
+    terminates by cursor
+{
+    let outcome: u64 = match cursor == 0u64 {
         true -> {
             match copy_count >= 2u64 {
                 true -> 0u64,
@@ -509,7 +521,8 @@ machine find_tail_copy_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fold_tail_copy_suffix(
@@ -574,16 +587,18 @@ machine next_active_word(
 ) -> u64
     requires cursor <= words.length
     ensures result >= cursor && result <= words.length
-    terminates by words.length - cursor {
-    transition cursor >= words.length {
+    terminates by words.length - cursor
+{
+    let outcome: u64 = match cursor >= words.length {
         true -> words.length,
         false -> {
-            transition words[cursor] != |ldp|::WORD_ELIDED {
+            match words[cursor] != |ldp|::WORD_ELIDED {
                 true -> cursor,
                 false -> next_active_word(words, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_gpr_dead_after_window_with_liveness(
@@ -594,18 +609,19 @@ machine is_gpr_dead_after_window_with_liveness(
     live_gpr_at_end: u32
 ) -> bool8
     requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW
-    terminates by words.length - cursor {
-    transition {
+    terminates by words.length - cursor
+{
+    let outcome: bool8 = match {
         seen >= ARITH_DEAD_SCAN_WINDOW -> false,
         cursor >= words.length -> reg < A64_REG_MASK && (live_gpr_at_end & (1u32 <<% reg)) == 0u32,
         _ -> {
             let word: u32 = words[cursor];
-            transition word == |ldp|::WORD_ELIDED {
+            match word == |ldp|::WORD_ELIDED {
                 true -> is_gpr_dead_after_window_with_liveness(words, cursor + 1u64, reg, seen, live_gpr_at_end),
                 false -> {
                     let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
                     let mask: u64 = |ldp|::gpr_or_zr(reg);
-                    transition {
+                    match {
                         dec.is_barrier || (dec.reads & mask) != 0u64 -> false,
                         (dec.writes & mask) != 0u64 -> true,
                         _ -> is_gpr_dead_after_window_with_liveness(words, cursor + 1u64, reg, seen + 1u64, live_gpr_at_end)
@@ -613,7 +629,8 @@ machine is_gpr_dead_after_window_with_liveness(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_gpr_dead_after_window(
@@ -622,7 +639,8 @@ machine is_gpr_dead_after_window(
     reg: u32,
     seen: u64
 ) -> bool8
-    requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW {
+    requires cursor <= words.length && seen <= ARITH_DEAD_SCAN_WINDOW
+{
     is_gpr_dead_after_window_with_liveness(words, cursor, reg, seen, AARCH64_ALL_GPRS)
 }
 
@@ -643,8 +661,9 @@ public machine fold_zero_stores_with_liveness(
         last_pos: u64
     ) -> ZeroScanOut
         requires cursor <= ws.length && seen <= ARITH_DEAD_SCAN_WINDOW && last_pos < ws.length
-        terminates by ws.length - cursor {
-        transition {
+        terminates by ws.length - cursor
+    {
+        let outcome: ZeroScanOut = match {
             seen >= ARITH_DEAD_SCAN_WINDOW -> ZeroScanOut {
                     dead_after: false,
                     store_count: store_count,
@@ -660,12 +679,13 @@ public machine fold_zero_stores_with_liveness(
                 },
             _ -> {
                 let word: u32 = ws[cursor];
-                transition word == |ldp|::WORD_ELIDED {
+                match word == |ldp|::WORD_ELIDED {
                     true -> scan_stores(ws, live_end, reg, cursor + 1u64, seen, store_count, last_pos),
                     false -> step_scan(ws, live_end, reg, word, cursor, seen, store_count, last_pos)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_scan(
@@ -678,7 +698,8 @@ public machine fold_zero_stores_with_liveness(
         store_count: u64,
         last_pos: u64
     ) -> ZeroScanOut
-        requires cursor < ws.length && seen < ARITH_DEAD_SCAN_WINDOW && last_pos < ws.length {
+        requires cursor < ws.length && seen < ARITH_DEAD_SCAN_WINDOW && last_pos < ws.length
+    {
         let stop_false: ZeroScanOut = ZeroScanOut {
             dead_after: false,
             store_count: store_count,
@@ -690,9 +711,9 @@ public machine fold_zero_stores_with_liveness(
         let base: u32 = (word >> 5u32) & A64_REG_MASK;
         let rt1: u32 = word & A64_REG_MASK;
         let rt2: u32 = (word >> 10u32) & A64_REG_MASK;
-        transition (is_str && rt1 == reg) || (is_stp && (rt1 == reg || rt2 == reg)) {
+        let outcome: ZeroScanOut = match (is_str && rt1 == reg) || (is_stp && (rt1 == reg || rt2 == reg)) {
             true -> {
-                transition base == reg {
+                match base == reg {
                     true -> stop_false,
                     false -> scan_stores(ws, live_end, reg, cursor + 1u64, seen + 1u64, store_count +% 1u64, cursor)
                 }
@@ -700,7 +721,7 @@ public machine fold_zero_stores_with_liveness(
             false -> {
                 let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
                 let mask: u64 = |ldp|::gpr_or_zr(reg);
-                transition {
+                match {
                     dec.is_barrier || (dec.reads & mask) != 0u64 -> stop_false,
                     (dec.writes & mask) != 0u64 -> ZeroScanOut {
                             dead_after: true,
@@ -711,7 +732,8 @@ public machine fold_zero_stores_with_liveness(
                     _ -> scan_stores(ws, live_end, reg, cursor + 1u64, seen + 1u64, store_count, last_pos)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rewrite_range(
@@ -721,8 +743,9 @@ public machine fold_zero_stores_with_liveness(
         limit: u64
     )
         requires cursor <= limit && limit <= ws.length
-        terminates by limit - cursor {
-        transition cursor >= limit {
+        terminates by limit - cursor
+    {
+        match cursor >= limit {
             true -> {},
             false -> {
                 let word: u32 = ws[cursor];
@@ -736,7 +759,7 @@ public machine fold_zero_stores_with_liveness(
                 ws[cursor] = next_w;
                 rewrite_range(ws, reg, cursor + 1u64, limit)
             }
-        }
+        };
     }
 
     machine rewrite_stp_zero(
@@ -747,7 +770,7 @@ public machine fold_zero_stores_with_liveness(
             true -> word | A64_REG_MASK,
             false -> word
         };
-        match ((step1 >> 10u32) & A64_REG_MASK) == reg {
+        transition ((step1 >> 10u32) & A64_REG_MASK) == reg {
             true -> step1 | (A64_REG_MASK <<% 10u32),
             false -> step1
         }
@@ -760,17 +783,18 @@ public machine fold_zero_stores_with_liveness(
         changed: bool8
     ) -> bool8
         requires index <= ws.length
-        terminates by ws.length - index {
-        transition index >= ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index >= ws.length {
             true -> changed,
             false -> {
                 let mov: u32 = ws[index];
                 let reg: u32 = mov & A64_REG_MASK;
-                transition (mov & 0x7fff_ffe0u32) != 0x5280_0000u32 || reg == A64_REG_MASK {
+                match (mov & 0x7fff_ffe0u32) != 0x5280_0000u32 || reg == A64_REG_MASK {
                     true -> walk(ws, live_end, index + 1u64, changed),
                     false -> {
                         let scan: ZeroScanOut = scan_stores(@ws[..], live_end, reg, index + 1u64, 0u64, 0u64, index);
-                        transition scan.store_count > 0u64 && scan.dead_after && scan.next_cursor <= ws.length && scan.last_pos >= index && scan.last_pos < ws.length
+                        match scan.store_count > 0u64 && scan.dead_after && scan.next_cursor <= ws.length && scan.last_pos >= index && scan.last_pos < ws.length
                                 && scan.next_cursor > index {
                             false -> walk(ws, live_end, index + 1u64, changed),
                             true -> {
@@ -782,7 +806,8 @@ public machine fold_zero_stores_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -805,7 +830,7 @@ public machine zero_store_range(
     word: u32
 ) -> ZeroStoreRange {
     let none_res: ZeroStoreRange = ZeroStoreRange { matched: false, base_reg: 0u32, offset: 0i64, size: 0i64 };
-    transition (word & 0x3fc0_001fu32) == 0x3900_001fu32 {
+    let outcome: ZeroStoreRange = match (word & 0x3fc0_001fu32) == 0x3900_001fu32 {
         true -> {
             let base: u32 = (word >> 5u32) & A64_REG_MASK;
             let size_bits: u32 = word >> 30u32;
@@ -825,7 +850,7 @@ public machine zero_store_range(
         },
         false -> {
             let top: u32 = word & 0xffc0_7c1fu32;
-            transition top == 0x2900_7c1fu32 || top == 0xa900_7c1fu32 {
+            match top == 0x2900_7c1fu32 || top == 0xa900_7c1fu32 {
                 false -> none_res,
                 true -> {
                     let base: u32 = (word >> 5u32) & A64_REG_MASK;
@@ -847,7 +872,8 @@ public machine zero_store_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arithmetic.rs::fold_redundant_zero_stores`.
@@ -867,17 +893,19 @@ public machine fold_redundant_zero_stores(
         changed: bool8
     ) -> bool8
         requires base < 32u32 && cursor <= ws.length && seen <= ARITH_ZERO_WINDOW
-        terminates by ws.length - cursor {
-        transition seen >= ARITH_ZERO_WINDOW || cursor >= ws.length {
+        terminates by ws.length - cursor
+    {
+        let outcome: bool8 = match seen >= ARITH_ZERO_WINDOW || cursor >= ws.length {
             true -> changed,
             false -> {
                 let word: u32 = ws[cursor];
-                transition word == |ldp|::WORD_ELIDED {
+                match word == |ldp|::WORD_ELIDED {
                     true -> sweep_inner(ws, base, off1, end1, size1, cursor + 1u64, seen, changed),
                     false -> step_inner(ws, base, off1, end1, size1, word, cursor, seen, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_inner(
@@ -891,11 +919,12 @@ public machine fold_redundant_zero_stores(
         seen: u64,
         changed: bool8
     ) -> bool8
-        requires base < 32u32 && cursor < ws.length && seen < ARITH_ZERO_WINDOW {
+        requires base < 32u32 && cursor < ws.length && seen < ARITH_ZERO_WINDOW
+    {
         let z2: ZeroStoreRange = zero_store_range(word);
         let end2: i64 = z2.offset +% z2.size;
         let covered: bool8 = z2.matched && z2.base_reg == base && end2 >= z2.offset && z2.offset >= off1 && end2 <= end1;
-        transition covered {
+        let outcome: bool8 = match covered {
             true -> {
                 ws[cursor] = |ldp|::WORD_ELIDED;
                 sweep_inner(ws, base, off1, end1, size1, cursor + 1u64, seen + 1u64, true)
@@ -904,12 +933,13 @@ public machine fold_redundant_zero_stores(
                 let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
                 let loc1: |ldp|::A64MemLoc = |ldp|::A64MemLoc { known: true, base: base as u8, offset: off1, size: size1 };
                 let aliases: bool8 = dec.mem.kind == |ldp|::A64_MEM_STORE && |ldp|::may_alias_loc(dec.mem.loc, loc1);
-                transition dec.is_barrier || (dec.writes & |ldp|::gpr_or_sp(base)) != 0u64 || aliases {
+                match dec.is_barrier || (dec.writes & |ldp|::gpr_or_sp(base)) != 0u64 || aliases {
                     true -> changed,
                     false -> sweep_inner(ws, base, off1, end1, size1, cursor + 1u64, seen + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_outer(
@@ -918,8 +948,9 @@ public machine fold_redundant_zero_stores(
         changed: bool8
     ) -> bool8
         requires index <= ws.length
-        terminates by ws.length - index {
-        transition index >= ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index >= ws.length {
             true -> changed,
             false -> {
                 let z1: ZeroStoreRange = zero_store_range(ws[index]);
@@ -930,7 +961,8 @@ public machine fold_redundant_zero_stores(
                 };
                 walk_outer(ws, index + 1u64, step_chg)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -965,8 +997,9 @@ public machine fold_add_memory_offsets_with_liveness(
         requires run_cap_len <= positions.length && run_cap_len <= rewritten.length
         requires cursor <= ws.length && count <= run_cap_len
         ensures result.count <= run_cap_len
-        terminates by run_cap_len - count {
-        transition count >= run_cap_len {
+        terminates by run_cap_len - count
+    {
+        let outcome: AddRunOut = match count >= run_cap_len {
             true -> AddRunOut {
                     ok: true,
                     count: count,
@@ -975,7 +1008,7 @@ public machine fold_add_memory_offsets_with_liveness(
                 },
             false -> {
                 let pos: u64 = next_active_word(ws, cursor);
-                transition pos >= ws.length {
+                match pos >= ws.length {
                     true -> AddRunOut {
                             ok: true,
                             count: count,
@@ -985,7 +1018,8 @@ public machine fold_add_memory_offsets_with_liveness(
                     false -> step_mem(ws, positions, rewritten, run_cap_len, add_dst, add_base, add_off, pos, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_mem(
@@ -1001,12 +1035,13 @@ public machine fold_add_memory_offsets_with_liveness(
     ) -> AddRunOut
         requires run_cap_len <= positions.length && run_cap_len <= rewritten.length
         requires pos < ws.length && count < run_cap_len
-        ensures result.count <= run_cap_len {
+        ensures result.count <= run_cap_len
+    {
         let mem: u32 = ws[pos];
         let mem_tag: u32 = mem & 0x3fc0_0000u32;
         let mem_rt: u32 = mem & A64_REG_MASK;
         let mem_base: u32 = (mem >> 5u32) & A64_REG_MASK;
-        transition (mem_tag != 0x3900_0000u32 && mem_tag != 0x3940_0000u32) || mem_base != add_dst {
+        let outcome: AddRunOut = match (mem_tag != 0x3900_0000u32 && mem_tag != 0x3940_0000u32) || mem_base != add_dst {
             true -> AddRunOut {
                     ok: true,
                     count: count,
@@ -1026,7 +1061,7 @@ public machine fold_add_memory_offsets_with_liveness(
                 let total: u32 = add_off +% mem_off;
                 let scaled_total: u32 = total >>% size_shift;
                 let bad: bool8 = (!is_load && mem_rt == add_dst) || total < add_off || (total & (scale - 1u32)) != 0u32 || scaled_total > 0xfffu32;
-                transition bad {
+                match bad {
                     true -> AddRunOut {
                             ok: false,
                             count: count,
@@ -1037,7 +1072,7 @@ public machine fold_add_memory_offsets_with_liveness(
                         positions[count] = pos;
                         rewritten[count] = (mem & 0xffc0_001fu32) | (scaled_total <<% 10u32) | (add_base <<% 5u32);
                         let next_pos: u64 = pos + 1u64;
-                        transition {
+                        match {
                             is_load && mem_rt == add_dst -> AddRunOut {
                                     ok: true,
                                     count: count + 1u64,
@@ -1056,7 +1091,8 @@ public machine fold_add_memory_offsets_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_run(
@@ -1067,8 +1103,9 @@ public machine fold_add_memory_offsets_with_liveness(
         slot: u64
     )
         requires count <= positions.length && count <= rewritten.length && slot <= count
-        terminates by count - slot {
-        transition slot >= count {
+        terminates by count - slot
+    {
+        match slot >= count {
             true -> {},
             false -> {
                 let target: u64 = positions[slot];
@@ -1080,7 +1117,7 @@ public machine fold_add_memory_offsets_with_liveness(
                 };
                 apply_run(ws, positions, rewritten, count, slot + 1u64)
             }
-        }
+        };
     }
 
     machine walk(
@@ -1093,13 +1130,14 @@ public machine fold_add_memory_offsets_with_liveness(
         changed: bool8
     ) -> bool8
         requires run_cap_len <= positions.length && run_cap_len <= rewritten.length && index <= ws.length
-        terminates by ws.length - index {
-        transition index >= ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index >= ws.length {
             true -> changed,
             false -> {
                 let add_word: u32 = ws[index];
                 let add_dst: u32 = add_word & A64_REG_MASK;
-                transition (add_word & 0xff80_0000u32) != 0x9100_0000u32 || add_dst == A64_REG_MASK {
+                match (add_word & 0xff80_0000u32) != 0x9100_0000u32 || add_dst == A64_REG_MASK {
                     true -> walk(ws, positions, rewritten, run_cap_len, live_end, index + 1u64, changed),
                     false -> {
                         let add_base: u32 = (add_word >> 5u32) & A64_REG_MASK;
@@ -1111,7 +1149,7 @@ public machine fold_add_memory_offsets_with_liveness(
                         let run: AddRunOut = collect_run(@ws[..], positions, rewritten, run_cap_len, add_dst, add_base, add_off, index + 1u64, 0u64);
                         let commit: bool8 = run.ok && run.count > 0u64 && run.next_cursor > index && run.next_cursor <= ws.length && (run.killed_by_last
                             || is_gpr_dead_after_window_with_liveness(@ws[..], run.next_cursor, add_dst, 0u64, live_end));
-                        transition commit {
+                        match commit {
                             false -> walk(ws, positions, rewritten, run_cap_len, live_end, index + 1u64, changed),
                             true -> {
                                 ws[index] = |ldp|::WORD_ELIDED;
@@ -1122,7 +1160,8 @@ public machine fold_add_memory_offsets_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1146,7 +1185,7 @@ data AddRunOut [copy] {
 public machine decode_add_sub_imm64(
     word: u32
 ) -> AddSubImm64 {
-    transition (word & 0xbf80_0000u32) != 0x9100_0000u32 {
+    let outcome: AddSubImm64 = match (word & 0xbf80_0000u32) != 0x9100_0000u32 {
         true -> AddSubImm64 { matched: false, rd: 0u32, rn: 0u32, delta: 0i64 },
         false -> {
             let raw: i64 = ((word >> 10u32) & 0xfffu32) as i64;
@@ -1165,7 +1204,8 @@ public machine decode_add_sub_imm64(
                 delta: delta
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arithmetic.rs::rewrite_unsigned_single`.
@@ -1189,7 +1229,7 @@ public machine rewrite_unsigned_single(
         tag == 0x3d80_0000u32 || tag == 0x3dc0_0000u32 -> 16i64,
         _ -> 0i64
     };
-    transition scale == 0i64 || new_off < 0i64 || (new_off % scale) != 0i64 || (new_off / scale) > 0xfffi64 {
+    let outcome: MemRewriteResult = match scale == 0i64 || new_off < 0i64 || (new_off % scale) != 0i64 || (new_off / scale) > 0xfffi64 {
         true -> fail_res,
         false -> {
             let scaled: u32 = (new_off / scale) as u32;
@@ -1201,7 +1241,8 @@ public machine rewrite_unsigned_single(
                 overwrites_expected_base: false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arithmetic.rs::rewrite_mem_with_base`.
@@ -1218,14 +1259,14 @@ public machine rewrite_mem_with_base(
         overwrites_expected_base: false
     };
     let pair: |ldp|::PairMemOp = |ldp|::match_signed_offset_pair_op(word);
-    transition pair.matched && pair.rn == expected_base {
+    let outcome: MemRewriteResult = match pair.matched && pair.rn == expected_base {
         true -> {
             let is_gpr: bool8 = pair.class_kind == |ldp|::PREG_X || pair.class_kind == |ldp|::PREG_W;
             let touches_base: bool8 = is_gpr && (pair.rt1 == expected_base || pair.rt2 == expected_base);
             let new_off: i64 = pair.offset +% base_delta;
             let add_ok: bool8 = (base_delta >= 0i64 && new_off >= pair.offset) || (base_delta < 0i64 && new_off < pair.offset);
             let enc: |ldp|::OptWord = |ldp|::encode_ldp_stp(pair.is_load, pair.class_kind, pair.rt1, pair.rt2, new_base, new_off);
-            transition (!pair.is_load && touches_base) || !add_ok || !enc.some {
+            match (!pair.is_load && touches_base) || !add_ok || !enc.some {
                 true -> fail_res,
                 false -> MemRewriteResult {
                         matched: true,
@@ -1237,7 +1278,7 @@ public machine rewrite_mem_with_base(
         },
         false -> {
             let single: |ldp|::SingleMemOp = |ldp|::match_single_mem_op(word);
-            transition !single.matched || single.rn != expected_base {
+            match !single.matched || single.rn != expected_base {
                 true -> fail_res,
                 false -> {
                     let is_gpr: bool8 = single.class_kind == |ldp|::SREG_X || single.class_kind == |ldp|::SREG_W || single.class_kind == |ldp|::SREG_H
@@ -1246,7 +1287,7 @@ public machine rewrite_mem_with_base(
                     let new_off: i64 = single.offset +% base_delta;
                     let add_ok: bool8 = (base_delta >= 0i64 && new_off >= single.offset) || (base_delta < 0i64 && new_off < single.offset);
                     let rew: MemRewriteResult = rewrite_unsigned_single(word, new_base, new_off);
-                    transition (!rew.is_load && touches_base) || !add_ok || !rew.matched {
+                    match (!rew.is_load && touches_base) || !add_ok || !rew.matched {
                         true -> fail_res,
                         false -> MemRewriteResult {
                                 matched: true,
@@ -1258,7 +1299,8 @@ public machine rewrite_mem_with_base(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arithmetic.rs::fold_address_anchors` with region-exit GPR liveness
@@ -1268,27 +1310,29 @@ public machine fold_address_anchors_with_liveness(
     anchors: @mutable [AnchorSlot],
     live_gpr_at_end: u32
 ) -> bool8 {
-    transition anchors.length < ARITH_ANCHOR_COUNT {
+    let outcome: bool8 = match anchors.length < ARITH_ANCHOR_COUNT {
         true -> false,
         false -> {
             clear_anchors(anchors, 0u64);
             walk(words, anchors, live_gpr_at_end, 0u64, false)
         }
-    }
+    };
+    outcome
 
     machine clear_anchors(
         arr: @mutable [AnchorSlot],
         index: u64
     )
         requires ARITH_ANCHOR_COUNT <= arr.length && index <= ARITH_ANCHOR_COUNT
-        terminates by ARITH_ANCHOR_COUNT - index {
-        transition index >= ARITH_ANCHOR_COUNT {
+        terminates by ARITH_ANCHOR_COUNT - index
+    {
+        match index >= ARITH_ANCHOR_COUNT {
             true -> {},
             false -> {
                 arr[index] = AnchorSlot { present: false, root_reg: 0u32, offset: 0i64 };
                 clear_anchors(arr, index + 1u64)
             }
-        }
+        };
     }
 
     machine invalidate_anchor(
@@ -1297,8 +1341,9 @@ public machine fold_address_anchors_with_liveness(
         index: u64
     )
         requires ARITH_ANCHOR_COUNT <= arr.length && index <= ARITH_ANCHOR_COUNT
-        terminates by ARITH_ANCHOR_COUNT - index {
-        transition index >= ARITH_ANCHOR_COUNT {
+        terminates by ARITH_ANCHOR_COUNT - index
+    {
+        match index >= ARITH_ANCHOR_COUNT {
             true -> {},
             false -> {
                 let slot: AnchorSlot = arr[index];
@@ -1310,7 +1355,7 @@ public machine fold_address_anchors_with_liveness(
                 };
                 invalidate_anchor(arr, reg, index + 1u64)
             }
-        }
+        };
     }
 
     machine invalidate_mask(
@@ -1319,8 +1364,9 @@ public machine fold_address_anchors_with_liveness(
         bit: u32
     )
         requires ARITH_ANCHOR_COUNT <= arr.length && bit <= 32u32
-        terminates by 32u32 - bit {
-        transition bit >= 32u32 {
+        terminates by 32u32 - bit
+    {
+        match bit >= 32u32 {
             true -> {},
             false -> {
                 match (writes & (1u32 <<% bit)) != 0u32 {
@@ -1329,7 +1375,7 @@ public machine fold_address_anchors_with_liveness(
                 };
                 invalidate_mask(arr, writes, bit + 1u32)
             }
-        }
+        };
     }
 
     machine try_other_anchor(
@@ -1344,8 +1390,9 @@ public machine fold_address_anchors_with_liveness(
         cand: u64
     ) -> bool8
         requires ARITH_ANCHOR_COUNT <= arr.length && mem_pos < ws.length && rd < 31u32 && cand <= ARITH_ANCHOR_COUNT
-        terminates by ARITH_ANCHOR_COUNT - cand {
-        transition cand >= ARITH_ANCHOR_COUNT {
+        terminates by ARITH_ANCHOR_COUNT - cand
+    {
+        let outcome: bool8 = match cand >= ARITH_ANCHOR_COUNT {
             true -> false,
             false -> {
                 let slot: AnchorSlot = arr[cand];
@@ -1354,7 +1401,7 @@ public machine fold_address_anchors_with_liveness(
                 let rew: MemRewriteResult = rewrite_mem_with_base(mem_word, rd, cand as u32, base_delta);
                 let hit: bool8 = cand != (rd as u64) && slot.present && slot.root_reg == root && sub_ok && rew.matched && (rew.overwrites_expected_base
                     || is_gpr_dead_after_window_with_liveness(@ws[..], mem_pos + 1u64, rd, 0u64, live_end));
-                transition hit {
+                match hit {
                     true -> {
                         ws[mem_pos] = rew.word;
                         invalidate_anchor(arr, rd, 0u64);
@@ -1363,7 +1410,8 @@ public machine fold_address_anchors_with_liveness(
                     false -> try_other_anchor(ws, arr, live_end, rd, root, new_off, mem_pos, mem_word, cand + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_add_sub(
@@ -1373,7 +1421,8 @@ public machine fold_address_anchors_with_liveness(
         index: u64,
         parsed: AddSubImm64
     ) -> bool8
-        requires ARITH_ANCHOR_COUNT <= arr.length && index < ws.length && parsed.rd < 31u32 {
+        requires ARITH_ANCHOR_COUNT <= arr.length && index < ws.length && parsed.rd < 31u32
+    {
         let base_slot: AnchorSlot = match parsed.rn < 31u32 {
             true -> arr[parsed.rn as u64],
             false -> AnchorSlot { present: false, root_reg: 0u32, offset: 0i64 }
@@ -1388,13 +1437,14 @@ public machine fold_address_anchors_with_liveness(
         };
         let new_off: i64 = base_off +% parsed.delta;
         let add_ok: bool8 = (parsed.delta >= 0i64 && new_off >= base_off) || (parsed.delta < 0i64 && new_off < base_off);
-        transition !add_ok {
+        let outcome: bool8 = match !add_ok {
             true -> {
                 invalidate_anchor(arr, parsed.rd, 0u64);
                 false
             },
             false -> apply_anchor_cases(ws, arr, live_end, index, parsed.rd, root, new_off)
-        }
+        };
+        outcome
     }
 
     machine apply_anchor_cases(
@@ -1406,9 +1456,10 @@ public machine fold_address_anchors_with_liveness(
         root: u32,
         new_off: i64
     ) -> bool8
-        requires ARITH_ANCHOR_COUNT <= arr.length && index < ws.length && rd < 31u32 {
+        requires ARITH_ANCHOR_COUNT <= arr.length && index < ws.length && rd < 31u32
+    {
         let cur: AnchorSlot = arr[rd as u64];
-        transition cur.present && cur.root_reg == root && cur.offset == new_off {
+        let outcome: bool8 = match cur.present && cur.root_reg == root && cur.offset == new_off {
             true -> {
                 ws[index] = |ldp|::WORD_ELIDED;
                 true
@@ -1419,14 +1470,14 @@ public machine fold_address_anchors_with_liveness(
                     true -> try_self_fold(ws, live_end, index, rd, mem_pos, new_off, cur.offset),
                     false -> false
                 };
-                transition folded_self {
+                match folded_self {
                     true -> true,
                     false -> {
                         let folded_other: bool8 = match mem_pos < ws.length {
                             true -> try_other_anchor(ws, arr, live_end, rd, root, new_off, mem_pos, ws[mem_pos], 0u64),
                             false -> false
                         };
-                        transition folded_other {
+                        match folded_other {
                             true -> {
                                 ws[index] = |ldp|::WORD_ELIDED;
                                 true
@@ -1445,7 +1496,8 @@ public machine fold_address_anchors_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_self_fold(
@@ -1457,18 +1509,26 @@ public machine fold_address_anchors_with_liveness(
         new_off: i64,
         old_off: i64
     ) -> bool8
-        requires index < ws.length && mem_pos < ws.length {
+        requires index < ws.length && mem_pos < ws.length
+    {
         let base_delta: i64 = new_off -% old_off;
         let sub_ok: bool8 = (old_off >= 0i64 && base_delta <= new_off) || (old_off < 0i64 && base_delta > new_off);
         let rew: MemRewriteResult = rewrite_mem_with_base(ws[mem_pos], rd, rd, base_delta);
-        transition sub_ok && rew.matched && (rew.overwrites_expected_base || is_gpr_dead_after_window_with_liveness(@ws[..], mem_pos + 1u64, rd, 0u64, live_end)) {
+        let outcome: bool8 = match sub_ok && rew.matched && (rew.overwrites_expected_base || is_gpr_dead_after_window_with_liveness(
+                @ws[..],
+                mem_pos + 1u64,
+                rd,
+                0u64,
+                live_end
+            )) {
             false -> false,
             true -> {
                 ws[index] = |ldp|::WORD_ELIDED;
                 ws[mem_pos] = rew.word;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -1479,16 +1539,17 @@ public machine fold_address_anchors_with_liveness(
         changed: bool8
     ) -> bool8
         requires ARITH_ANCHOR_COUNT <= arr.length && index <= ws.length
-        terminates by ws.length - index {
-        transition index >= ws.length {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match index >= ws.length {
             true -> changed,
             false -> {
                 let word: u32 = ws[index];
-                transition word == |ldp|::WORD_ELIDED {
+                match word == |ldp|::WORD_ELIDED {
                     true -> walk(ws, arr, live_end, index + 1u64, changed),
                     false -> {
                         let parsed: AddSubImm64 = decode_add_sub_imm64(word);
-                        transition parsed.matched && parsed.rd < 31u32 {
+                        match parsed.matched && parsed.rd < 31u32 {
                             true -> {
                                 let did_fold: bool8 = handle_add_sub(ws, arr, live_end, index, parsed);
                                 walk(ws, arr, live_end, index + 1u64, changed || did_fold)
@@ -1505,7 +1566,8 @@ public machine fold_address_anchors_with_liveness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1532,8 +1594,9 @@ machine a64_upper_bound_escape_lo(
 ) -> u64
     requires range_count <= ranges.length && low_index <= range_count && span_length <= range_count - low_index
     ensures result <= range_count
-    terminates by span_length {
-    transition span_length == 0u64 {
+    terminates by span_length
+{
+    let outcome: u64 = match span_length == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = span_length / 2u64;
@@ -1556,7 +1619,8 @@ machine a64_upper_bound_escape_lo(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine a64_range_non_escaping(
@@ -1567,8 +1631,9 @@ public machine a64_range_non_escaping(
     offset: i64,
     size: u8
 ) -> bool8
-    requires range_count <= ranges.length {
-    transition {
+    requires range_count <= ranges.length
+{
+    let outcome: bool8 = match {
         size == 0u8 -> false,
         !any_escape -> true,
         unknown_escape -> false,
@@ -1586,7 +1651,8 @@ public machine a64_range_non_escaping(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data UnsignedLoadScale [copy] {
@@ -1627,7 +1693,7 @@ machine unsigned_load_scale(
     word: u32
 ) -> UnsignedLoadScale {
     let tag: u32 = word & 0xffc0_0000u32;
-    match {
+    transition {
         // ldrb / ldrsb x / ldrsb w
         tag == 0x3940_0000u32 || tag == 0x3980_0000u32 || tag == 0x39c0_0000u32 -> UnsignedLoadScale { matched: true, size: 1i64, is_gpr: true },
         // ldrh / ldrsh x / ldrsh w
@@ -1651,11 +1717,11 @@ machine rewrite_unsigned_load(
 ) -> |ldp|::OptWord {
     let scale_info: UnsignedLoadScale = unsigned_load_scale(word);
     let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
-    transition !scale_info.matched || scale_info.size <= 0i64 || new_off < 0i64 || (new_off % scale_info.size) != 0i64 {
+    let outcome: |ldp|::OptWord = match !scale_info.matched || scale_info.size <= 0i64 || new_off < 0i64 || (new_off % scale_info.size) != 0i64 {
         true -> none_res,
         false -> {
             let scaled: i64 = new_off / scale_info.size;
-            transition scaled > 0xfffi64 {
+            match scaled > 0xfffi64 {
                 true -> none_res,
                 false -> |ldp|::OptWord {
                         some: true,
@@ -1663,7 +1729,8 @@ machine rewrite_unsigned_load(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arithmetic.rs::fold_q_copy_loads` (#28666):
@@ -1675,7 +1742,8 @@ public machine fold_q_copy_loads(
     escape_ranges: @[A64EscapeRange],
     escape_count: u64
 ) -> bool8
-    requires escape_count <= escape_ranges.length {
+    requires escape_count <= escape_ranges.length
+{
     mutable pending_loads: [PendingQLoad; 32];
     mutable copy_slots: [QCopySlot; 8];
     mutable pending_stores: [PendingQStore; 8];
@@ -1700,14 +1768,15 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires idx <= loads.length
-        terminates by loads.length - idx {
-        transition idx >= loads.length {
+        terminates by loads.length - idx
+    {
+        match idx >= loads.length {
             true -> {},
             false -> {
                 loads[idx].present = false;
                 clear_loads(loads, idx + 1u64)
             }
-        }
+        };
     }
 
     machine clear_copies(
@@ -1715,14 +1784,15 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires idx <= copies.length
-        terminates by copies.length - idx {
-        transition idx >= copies.length {
+        terminates by copies.length - idx
+    {
+        match idx >= copies.length {
             true -> {},
             false -> {
                 copies[idx].present = false;
                 clear_copies(copies, idx + 1u64)
             }
-        }
+        };
     }
 
     machine clear_stores(
@@ -1730,14 +1800,15 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires idx <= stores.length
-        terminates by stores.length - idx {
-        transition idx >= stores.length {
+        terminates by stores.length - idx
+    {
+        match idx >= stores.length {
             true -> {},
             false -> {
                 stores[idx].present = false;
                 clear_stores(stores, idx + 1u64)
             }
-        }
+        };
     }
 
     machine clear_all(
@@ -1759,8 +1830,9 @@ public machine fold_q_copy_loads(
         idx: u64
     ) -> |ldp|::OptWord
         requires idx <= copies.length
-        terminates by copies.length - idx {
-        transition idx >= copies.length {
+        terminates by copies.length - idx
+    {
+        let outcome: |ldp|::OptWord = match idx >= copies.length {
             true -> |ldp|::OptWord { some: false, word: 0u32 },
             false -> {
                 let slot: QCopySlot = copies[idx];
@@ -1783,7 +1855,8 @@ public machine fold_q_copy_loads(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_direct_fmov(
@@ -1795,8 +1868,9 @@ public machine fold_q_copy_loads(
         idx: u64
     ) -> |ldp|::OptWord
         requires idx <= stores.length
-        terminates by stores.length - idx {
-        transition idx >= stores.length {
+        terminates by stores.length - idx
+    {
+        let outcome: |ldp|::OptWord = match idx >= stores.length {
             true -> |ldp|::OptWord { some: false, word: 0u32 },
             false -> {
                 let slot: PendingQStore = stores[idx];
@@ -1820,7 +1894,8 @@ public machine fold_q_copy_loads(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_rewrite_load(
@@ -1830,7 +1905,7 @@ public machine fold_q_copy_loads(
     ) -> |ldp|::OptWord {
         let scale_info: UnsignedLoadScale = unsigned_load_scale(word);
         let none_res: |ldp|::OptWord = |ldp|::OptWord { some: false, word: 0u32 };
-        transition !scale_info.matched || scale_info.size <= 0i64 || scale_info.size > 8i64 {
+        let outcome: |ldp|::OptWord = match !scale_info.matched || scale_info.size <= 0i64 || scale_info.size > 8i64 {
             true -> none_res,
             false -> {
                 let single: |ldp|::SingleMemOp = |ldp|::match_single_mem_op(word);
@@ -1848,7 +1923,7 @@ public machine fold_q_copy_loads(
                     false -> (imm12_u64 * (scale_info.size as u64)) as i64
                 };
                 let copied: |ldp|::OptWord = try_copy_slots(word, scale_info.size, rn, offset, copies, 0u64);
-                transition copied.some {
+                match copied.some {
                     true -> copied,
                     false ->
                         match scale_info.is_gpr && rt != A64_REG_MASK {
@@ -1857,7 +1932,8 @@ public machine fold_q_copy_loads(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invalidate_loads(
@@ -1867,8 +1943,9 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires loads.length == 32u64 && idx <= loads.length
-        terminates by loads.length - idx {
-        transition idx >= loads.length {
+        terminates by loads.length - idx
+    {
+        match idx >= loads.length {
             true -> {},
             false -> {
                 let entry: PendingQLoad = loads[idx];
@@ -1889,7 +1966,7 @@ public machine fold_q_copy_loads(
                 };
                 invalidate_loads(loads, dec, q_store_non_esc_sp, idx + 1u64)
             }
-        }
+        };
     }
 
     machine invalidate_copies(
@@ -1899,8 +1976,9 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires idx <= copies.length
-        terminates by copies.length - idx {
-        transition idx >= copies.length {
+        terminates by copies.length - idx
+    {
+        match idx >= copies.length {
             true -> {},
             false -> {
                 let slot: QCopySlot = copies[idx];
@@ -1924,7 +2002,7 @@ public machine fold_q_copy_loads(
                 };
                 invalidate_copies(copies, dec, single_store_non_esc_sp, idx + 1u64)
             }
-        }
+        };
     }
 
     machine invalidate_stores(
@@ -1933,8 +2011,9 @@ public machine fold_q_copy_loads(
         idx: u64
     )
         requires idx <= stores.length
-        terminates by stores.length - idx {
-        transition idx >= stores.length {
+        terminates by stores.length - idx
+    {
+        match idx >= stores.length {
             true -> {},
             false -> {
                 let slot: PendingQStore = stores[idx];
@@ -1953,7 +2032,7 @@ public machine fold_q_copy_loads(
                 };
                 invalidate_stores(stores, dec, idx + 1u64)
             }
-        }
+        };
     }
 
     machine q_ranges_disjoint(
@@ -1974,7 +2053,8 @@ public machine fold_q_copy_loads(
         next_copy: u64
     ) -> u64
         requires loads.length == 32u64 && copies.length == 8u64 && stores.length == 8u64
-        requires next_copy < 8u64 {
+        requires next_copy < 8u64
+    {
         let vreg: u32 = q_store.rt & A64_REG_MASK;
         let dst_base: u32 = q_store.rn & A64_REG_MASK;
         let dst_loc: |ldp|::A64MemLoc = |ldp|::A64MemLoc {
@@ -1986,7 +2066,7 @@ public machine fold_q_copy_loads(
         let ls: PendingQLoad = loads[vreg as u64];
         let same_disjoint: bool8 = ls.src_base == dst_base && q_ranges_disjoint(ls.src_off, q_store.offset);
         let sp_dst_ok: bool8 = dst_base == A64_REG_MASK && ls.src_base != A64_REG_MASK && q_st_non_esc;
-        match ls.present && (same_disjoint || sp_dst_ok) {
+        let outcome: u64 = match ls.present && (same_disjoint || sp_dst_ok) {
             true -> {
                 copies[next_copy] = QCopySlot {
                     present: true,
@@ -2001,14 +2081,16 @@ public machine fold_q_copy_loads(
                 (next_copy + 1u64) % 8u64
             },
             false -> next_copy
-        }
+        };
+        outcome
     }
 
     machine record_q_load(
         q_load: |ldp|::SingleMemOp,
         loads: @mutable [PendingQLoad]
     )
-        requires loads.length == 32u64 {
+        requires loads.length == 32u64
+    {
         let lreg: u32 = q_load.rt & A64_REG_MASK;
         let src_base: u32 = q_load.rn & A64_REG_MASK;
         loads[lreg as u64] = PendingQLoad {
@@ -2041,8 +2123,9 @@ public machine fold_q_copy_loads(
     ) -> bool8
         requires esc_count <= esc_ranges.length && loads.length == 32u64 && copies.length == 8u64 && stores.length == 8u64
         requires next_copy < 8u64 && next_store < 8u64 && index <= ws.length
-        terminates by ws.length - index {
-        transition {
+        terminates by ws.length - index
+    {
+        let outcome: bool8 = match {
             index >= ws.length -> changed,
             ws[index] == |ldp|::WORD_ELIDED ->
                 walk(ws, any_esc, unk_esc, esc_ranges, esc_count, loads, copies, stores, next_copy, next_store, index + 1u64, changed),
@@ -2058,7 +2141,7 @@ public machine fold_q_copy_loads(
                     false -> word
                 };
                 let dec: |ldp|::A64Decoded = |ldp|::decode_aarch64(active_word);
-                transition dec.is_barrier {
+                match dec.is_barrier {
                     true -> {
                         clear_all(loads, copies, stores);
                         walk(ws, any_esc, unk_esc, esc_ranges, esc_count, loads, copies, stores, next_copy, next_store, index + 1u64, next_changed)
@@ -2137,6 +2220,7 @@ public machine fold_q_copy_loads(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

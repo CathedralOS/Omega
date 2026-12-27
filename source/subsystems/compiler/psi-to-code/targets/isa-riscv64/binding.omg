@@ -99,15 +99,17 @@ machine collect_reg_mask_loop(
 ) -> u64
     requires count <= out.length && register <= 32u8
     ensures result <= out.length
-    terminates by 32u8 - register {
-    transition register >= 32u8 {
+    terminates by 32u8 - register
+{
+    let outcome: u64 = match register >= 32u8 {
         true -> count,
         _ -> {
             let bit: u32 = 1u32 << (register as u32);
             let next_count: u64 = push_reg_if_set(mask, bit, register, out, count);
             collect_reg_mask_loop(mask, register + 1u8, out, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine push_reg_if_set(
@@ -118,21 +120,24 @@ machine push_reg_if_set(
     count: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition (mask & bit) != 0u32 && count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match (mask & bit) != 0u32 && count < out.length {
         true -> {
             out[count] = register;
             count + 1u64
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 public machine rv_collect_reg_mask_into(
     mask: u32,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     collect_reg_mask_loop(mask, 0u8, out, 0u64)
 }
 
@@ -151,14 +156,16 @@ public machine rv_emit_bound_into(
     inst: RvBoundInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition rv_is_noop_bound(inst) || count >= out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match rv_is_noop_bound(inst) || count >= out.length {
         true -> count,
         _ -> {
             out[count] = inst;
             count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_bind_address_into(
@@ -168,8 +175,9 @@ public machine rv_bind_address_into(
     offset: i64
 ) -> RvAddressResult
     requires count <= out.length
-    ensures result.emitted_count <= out.length {
-    transition offset >= -2048i64 && offset < 2048i64 {
+    ensures result.emitted_count <= out.length
+{
+    let outcome: RvAddressResult = match offset >= -2048i64 && offset < 2048i64 {
         true -> RvAddressResult { offset: offset, emitted_count: count, base: base },
         _ -> {
             let c1: u64 = rv_emit_bound_into(
@@ -204,7 +212,8 @@ public machine rv_bind_address_into(
             );
             RvAddressResult { offset: 0i64, emitted_count: c2, base: |enc|::RV_T6 }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_bind_adjust_into(
@@ -215,7 +224,8 @@ public machine rv_bind_adjust_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     rv_emit_bound_into(
         out,
@@ -243,7 +253,8 @@ public machine rv_bind_stack_int_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     transition is_load {
         true ->
@@ -290,7 +301,8 @@ public machine rv_bind_stack_float_into(
     offset: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let addr: RvAddressResult = rv_bind_address_into(out, count, base, offset);
     transition is_load {
         true ->
@@ -335,15 +347,16 @@ machine home_bsearch_loop(
     value_id: u64
 ) -> RvHomeLookup
     requires low_index <= homes.length && remaining_span <= homes.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: RvHomeLookup = match remaining_span == 0u64 {
         true -> RvHomeLookup {
                 location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
                 found: false
             },
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < homes.length - low_index {
+            match half_span < remaining_span && half_span < homes.length - low_index {
                 false -> RvHomeLookup {
                         location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
                         found: false
@@ -351,14 +364,14 @@ machine home_bsearch_loop(
                 true -> {
                     let mid: u64 = low_index + half_span;
                     let entry: RvHomeEntry = homes[mid];
-                    transition entry.value_id == value_id {
+                    match entry.value_id == value_id {
                         true -> RvHomeLookup { location: entry.location, found: true },
                         _ -> {
-                            transition entry.value_id < value_id {
+                            match entry.value_id < value_id {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= homes.length && next_span <= homes.length - next_low && next_span < remaining_span {
+                                    match next_low <= homes.length && next_span <= homes.length - next_low && next_span < remaining_span {
                                         true -> home_bsearch_loop(homes, next_low, next_span, value_id),
                                         false -> RvHomeLookup {
                                                 location: RvLocation { slot_index: 0u64, kind: LOC_INT_REG, reg_num: 0u8 },
@@ -373,7 +386,8 @@ machine home_bsearch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_lookup_home(
@@ -381,8 +395,9 @@ public machine rv_lookup_home(
     home_count: u64,
     register: RvRegSpec
 ) -> RvHomeLookup
-    requires home_count <= homes.length {
-    transition register.kind == REG_FIXED_INT {
+    requires home_count <= homes.length
+{
+    let outcome: RvHomeLookup = match register.kind == REG_FIXED_INT {
         true -> RvHomeLookup {
                 location: RvLocation {
                     slot_index: 0u64,
@@ -392,7 +407,7 @@ public machine rv_lookup_home(
                 found: true
             },
         _ -> {
-            transition register.kind == REG_FIXED_FLOAT {
+            match register.kind == REG_FIXED_FLOAT {
                 true -> RvHomeLookup {
                         location: RvLocation {
                             slot_index: 0u64,
@@ -404,7 +419,8 @@ public machine rv_lookup_home(
                 _ -> home_bsearch_loop(homes, 0u64, home_count, register.value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_saved_int_loop(
@@ -416,15 +432,17 @@ machine emit_saved_int_loop(
 ) -> u64
     requires count <= out.length && index <= saved.length
     ensures result <= out.length
-    terminates by saved.length - index {
-    transition index >= saved.length {
+    terminates by saved.length - index
+{
+    let outcome: u64 = match index >= saved.length {
         true -> count,
         _ -> {
             let slot: RvSavedSlot = saved[index];
             let next_count: u64 = rv_bind_stack_int_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
             emit_saved_int_loop(out, next_count, is_load, saved, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_saved_float_loop(
@@ -436,15 +454,17 @@ machine emit_saved_float_loop(
 ) -> u64
     requires count <= out.length && index <= saved.length
     ensures result <= out.length
-    terminates by saved.length - index {
-    transition index >= saved.length {
+    terminates by saved.length - index
+{
+    let outcome: u64 = match index >= saved.length {
         true -> count,
         _ -> {
             let slot: RvSavedSlot = saved[index];
             let next_count: u64 = rv_bind_stack_float_into(out, count, is_load, slot.reg_num, |enc|::RV_SP, slot.offset);
             emit_saved_float_loop(out, next_count, is_load, saved, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_bind_enter_leave_into(
@@ -456,7 +476,8 @@ public machine rv_bind_enter_leave_into(
     saved_float: @[RvSavedSlot]
 ) -> u64
     requires count <= out.length && frame_size >= 0i64 && frame_size <= 1073741824i64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let c0: u64 = match entering {
         true -> rv_bind_adjust_into(out, count, |enc|::RV_SP, |enc|::RV_SP, 0i64 - frame_size),
         false -> count

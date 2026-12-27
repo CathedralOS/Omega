@@ -6,5 +6,5 @@ public machine main() -> u8 {
     mutable p: Pair = make(lim);
     p.a = 999u64;
     let r: u64 = need(p.a, lim);
-    match r == 0u64 { true -> 1u8, _ -> 42u8 }
+    transition r == 0u64 { true -> 1u8, _ -> 42u8 }
 }

@@ -142,7 +142,7 @@ public data SinglePackedForm [copy] {
 machine binary_x86_price(
     op_kind: u8
 ) -> u32 {
-    match op_kind {
+    transition op_kind {
         1u8 -> 4u32,
         3u8 -> 7u32,
         2u8 -> 6u32,
@@ -156,7 +156,7 @@ machine binary_x86_price(
 machine binary_weight(
     op_kind: u8
 ) -> u32 {
-    match op_kind == BIN_OP_MUL {
+    transition op_kind == BIN_OP_MUL {
         true -> 3u32,
         false -> 1u32
     }
@@ -176,8 +176,9 @@ machine scan_class_inputs_loop(
     op1_class: @mutable u32
 ) -> u8
     requires start <= actions.length && byte_length <= actions.length - start && offset <= byte_length
-    terminates by byte_length - offset {
-    transition offset >= byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: u8 = match offset >= byte_length {
         true -> CORR_STATUS_OK,
         false -> {
             let index: u64 = start + offset;
@@ -238,7 +239,8 @@ machine scan_class_inputs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_all_classes_inputs_loop(
@@ -253,8 +255,9 @@ machine scan_all_classes_inputs_loop(
     op1_class: @mutable u32
 ) -> u8
     requires cursor <= classes.length
-    terminates by classes.length - cursor {
-    transition cursor >= classes.length {
+    terminates by classes.length - cursor
+{
+    let outcome: u8 = match cursor >= classes.length {
         true -> CORR_STATUS_OK,
         false ->
             match cursor > 4294967295u64 {
@@ -298,7 +301,8 @@ machine scan_all_classes_inputs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_literal_entry_loop(
@@ -307,15 +311,17 @@ machine find_literal_entry_loop(
     cursor: u64
 ) -> u64
     requires cursor <= literals.length
-    terminates by literals.length - cursor {
-    transition cursor >= literals.length {
+    terminates by literals.length - cursor
+{
+    let outcome: u64 = match cursor >= literals.length {
         true -> literals.length,
         false ->
             match literals[cursor].register_id == reg_id {
                 true -> cursor,
                 false -> find_literal_entry_loop(literals, reg_id, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_root_binary_choices_loop(
@@ -331,8 +337,9 @@ machine check_root_binary_choices_loop(
     found_flag: @mutable bool8
 ) -> u8
     requires start <= actions.length && byte_length <= actions.length - start && offset <= byte_length
-    terminates by byte_length - offset {
-    transition offset >= byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: u8 = match offset >= byte_length {
         true ->
             match $found_flag {
                 true -> CORR_STATUS_OK,
@@ -394,7 +401,8 @@ machine check_root_binary_choices_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_binary_region_root_action(
@@ -420,7 +428,7 @@ machine check_binary_region_root_action(
         @mutable left_class,
         @mutable right_class
     );
-    match scan_status != CORR_STATUS_OK {
+    let outcome: u8 = match scan_status != CORR_STATUS_OK {
         true -> scan_status,
         false -> {
             let left_literal: u64 = find_literal_entry_loop(literals, row.read0, 0u64);
@@ -462,7 +470,8 @@ machine check_binary_region_root_action(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_binary_region_choice(
@@ -474,7 +483,7 @@ public machine check_binary_region_choice(
     roots: @[u32],
     leaf_regs: @[u32]
 ) -> u8 {
-    match original.length != 1u64 {
+    let outcome: u8 = match original.length != 1u64 {
         true -> CORR_STATUS_OK,
         false -> {
             let row: BinaryRow = original[0u64];
@@ -494,7 +503,8 @@ public machine check_binary_region_choice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_binary_effects(
@@ -503,7 +513,7 @@ public machine check_binary_effects(
     clobbers_flags: bool8,
     clobber_unit: u32
 ) -> u8 {
-    match op_kind == BIN_OP_ADD {
+    let outcome: u8 = match op_kind == BIN_OP_ADD {
         true ->
             match clobbers_flags {
                 true -> CORR_STATUS_WRONG_BINARY_CLOBBERS,
@@ -530,7 +540,8 @@ public machine check_binary_effects(
                     },
                 false -> CORR_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -541,7 +552,7 @@ public machine evaluate_exact_fact(
     alg_ws: @mutable |av|::AlgebraWorkspace,
     fact: ExactFact
 ) -> |av|::AlgebraValueResult {
-    match fact.op_kind {
+    transition fact.op_kind {
         0u8 -> |av|::algebra_sum(alg_ws, fact.arg0_value_id, fact.arg1_value_id),
         1u8 -> |av|::algebra_apply_sub(alg_ws, fact.arg0_value_id, fact.arg1_value_id),
         2u8 -> |av|::algebra_product(alg_ws, fact.arg0_value_id, fact.arg1_value_id),
@@ -557,7 +568,7 @@ machine exact_fact_matches(
 ) -> bool8 {
     let header_ok: bool8 = expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0 && expected.digest1 == observed.digest1
         && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
-    match !header_ok {
+    let outcome: bool8 = match !header_ok {
         true -> false,
         false ->
             match swap_args {
@@ -574,7 +585,8 @@ machine exact_fact_matches(
                         observed.arg0_value_id
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine prepare_fact_roster(
@@ -584,8 +596,9 @@ machine prepare_fact_roster(
 ) -> bool8
     requires incoming.length <= consumed.length
     requires cursor <= incoming.length
-    terminates by incoming.length - cursor {
-    transition cursor < incoming.length {
+    terminates by incoming.length - cursor
+{
+    let outcome: bool8 = match cursor < incoming.length {
         true -> {
             let fact: ExactFact = incoming[cursor];
             consumed[cursor] = 0u8;
@@ -595,7 +608,8 @@ machine prepare_fact_roster(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Each retained occurrence consumes exactly the original token identified
@@ -610,19 +624,20 @@ machine compare_exact_facts_loop(
     commuted: @mutable u64
 ) -> u8
     requires cursor <= retained.length && origins.length == retained.length
-    terminates by retained.length - cursor {
-    transition cursor < retained.length {
+    terminates by retained.length - cursor
+{
+    let outcome: u8 = match cursor < retained.length {
         false -> CORR_STATUS_OK,
         true -> {
             let origin: u64 = origins[cursor] as u64;
-            transition {
+            match {
                 origin >= incoming.length || origin >= consumed.length || consumed[origin] != 0 -> CORR_STATUS_FACT_MISMATCH,
                 _ -> {
                     let expected: ExactFact = incoming[origin];
                     let observed: ExactFact = retained[cursor];
                     let direct: bool8 = exact_fact_matches(alg_ws, expected, observed, false);
                     let symmetric: bool8 = observed.op_kind == FACT_OP_ADD || observed.op_kind == FACT_OP_MUL;
-                    transition {
+                    match {
                         !direct && (!symmetric || !exact_fact_matches(alg_ws, expected, observed, true)) -> CORR_STATUS_FACT_MISMATCH,
                         !direct && $commuted == 18446744073709551615u64 -> CORR_STATUS_CAPACITY_EXCEEDED,
                         _ -> {
@@ -639,7 +654,8 @@ machine compare_exact_facts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An erased operation needs an independent proof that overflow is impossible.
@@ -655,7 +671,7 @@ machine unconditional_exact_fact(
         fact.arg1_value_id,
         fact.arg1_value_id
     );
-    match !valid {
+    let outcome: bool8 = match !valid {
         true -> false,
         false ->
             match fact.op_kind {
@@ -664,7 +680,8 @@ machine unconditional_exact_fact(
                 2u8 -> (left.is_const && left.bits <= 1u64) || (right.is_const && right.bits <= 1u64),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine count_discharged(
@@ -676,15 +693,17 @@ machine count_discharged(
 ) -> u64
     requires cursor <= incoming.length
     requires count <= cursor
-    terminates by incoming.length - cursor {
-    transition cursor < incoming.length {
+    terminates by incoming.length - cursor
+{
+    let outcome: u64 = match cursor < incoming.length {
         false -> count,
         true ->
             match cursor < consumed.length && consumed[cursor] == 0u8 && unconditional_exact_fact(alg_ws, incoming[cursor]) {
                 true -> count_discharged(alg_ws, incoming, consumed, cursor + 1u64, count + 1u64),
                 false -> count_discharged(alg_ws, incoming, consumed, cursor + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 // Original selected register numbers, in incoming fact order. The right
@@ -721,15 +740,9 @@ machine bound_exact_subject(
     fact: ExactFact
 ) -> bool8 {
     let destination: u64 = binding.destination as u64;
-    match destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer && registers[destination].producer_row == binding.instruction_index
-            && binding.destination != binding.left && binding.destination != binding.right && bound_operand(
-            ws,
-            registers,
-            values,
-            binding.left,
-            binding.instruction_index,
-            fact.arg0_value_id
-        ) {
+    let outcome: bool8 = match destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer
+            && registers[destination].producer_row == binding.instruction_index && binding.destination != binding.left && binding.destination != binding.right
+            && bound_operand(ws, registers, values, binding.left, binding.instruction_index, fact.arg0_value_id) {
         false -> false,
         true ->
             match binding.right == CORR_NONE_U32 {
@@ -739,7 +752,8 @@ machine bound_exact_subject(
                     literal.is_const && literal.bits == binding.immediate_bits
                 }
             }
-    }
+    };
+    outcome
 }
 
 // All supported fixed integer carriers include the interval 0 through 127.
@@ -756,7 +770,7 @@ machine bounded_exact_fact(
 ) -> bool8 {
     let left: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg0_value_id);
     let right: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg1_value_id);
-    match nonnegative_word_interval(left) && nonnegative_word_interval(right) && left.high.low <= 127u64 && right.high.low <= 127u64 {
+    let outcome: bool8 = match nonnegative_word_interval(left) && nonnegative_word_interval(right) && left.high.low <= 127u64 && right.high.low <= 127u64 {
         false -> false,
         true ->
             match fact.op_kind {
@@ -765,7 +779,8 @@ machine bounded_exact_fact(
                 2u8 -> left.high.low * right.high.low <= 127u64,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine count_bound_discharges(
@@ -780,8 +795,9 @@ machine count_bound_discharges(
 ) -> u64
     requires cursor <= incoming.length
     requires count <= cursor
-    terminates by incoming.length - cursor {
-    transition cursor < incoming.length {
+    terminates by incoming.length - cursor
+{
+    let outcome: u64 = match cursor < incoming.length {
         false -> count,
         true ->
             // Arithmetic safety alone does not bind the proof to this instruction.
@@ -795,7 +811,8 @@ machine count_bound_discharges(
                 true -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count + 1u64),
                 false -> count_bound_discharges(ws, incoming, consumed, bindings, registers, values, cursor + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 // Match every occurrence, including those removed before the retained roster.
@@ -807,8 +824,9 @@ machine exact_bindings_match(
 ) -> bool8
     requires cursor <= bindings.length
     requires bindings.length == incoming.length
-    terminates by bindings.length - cursor {
-    transition cursor >= bindings.length {
+    terminates by bindings.length - cursor
+{
+    let outcome: bool8 = match cursor >= bindings.length {
         true -> true,
         false -> {
             let proof: |pir|::MixedProof = bindings[cursor].proof;
@@ -820,7 +838,8 @@ machine exact_bindings_match(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_bound_indexed_exact_facts(
@@ -833,7 +852,11 @@ public machine compare_bound_indexed_exact_facts(
     values: @[u32],
     consumed: @mutable [u8]
 ) -> FactCompareResult {
-    match bindings.length == incoming.length && values.length == registers.length && exact_bindings_match(bindings, incoming, 0u64) {
+    let outcome: FactCompareResult = match bindings.length == incoming.length && values.length == registers.length && exact_bindings_match(
+            bindings,
+            incoming,
+            0u64
+        ) {
         false ->
             FactCompareResult {
                 status: CORR_STATUS_FACT_MISMATCH,
@@ -852,7 +875,8 @@ public machine compare_bound_indexed_exact_facts(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_indexed_exact_facts(
@@ -879,7 +903,7 @@ machine match_fact_roster(
     origins: @[u32],
     consumed_buf: @mutable [u8]
 ) -> FactCompareResult {
-    transition {
+    let outcome: FactCompareResult = match {
         origins.length != retained.length ->
             FactCompareResult {
                 status: CORR_STATUS_FACT_MISMATCH,
@@ -911,7 +935,8 @@ machine match_fact_roster(
                 discharged_count: 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -938,7 +963,8 @@ machine make_single_packed_spec(
     max_child: u64
 ) -> SinglePackedSpec
     requires max_child <= 2u64
-    ensures result.max_child <= 2u64 {
+    ensures result.max_child <= 2u64
+{
     SinglePackedSpec {
         supported: supported,
         expected_op: expected_op,
@@ -953,9 +979,10 @@ machine make_single_packed_spec(
 machine single_packed_spec(
     row: SinglePackedRow
 ) -> SinglePackedSpec
-    ensures result.max_child <= 2u64 {
+    ensures result.max_child <= 2u64
+{
     let same_reads: bool8 = row.read_count == 2u8 && row.read0 == row.read1;
-    match {
+    transition {
         row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 -> make_single_packed_spec(true, SPACK_VEC_ZERO, 1u32, 0u8, 0u32, 0u32, 0u64),
         row.op_kind == SPACK_COPY_128 && row.read_count == 1u8 -> make_single_packed_spec(true, SPACK_VECTOR, 0u32, 0u8, 0u32, 0u32, 0u64),
         row.op_kind == SPACK_AND_U32X4 && row.read_count == 2u8 && !same_reads -> make_single_packed_spec(true, SPACK_AND_U32X4, 2u32, 2u8, 1u32, 2u32, 2u64),
@@ -976,15 +1003,17 @@ machine all_zero_u64_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: bool8 = match cursor >= buffer.length {
         true -> true,
         false ->
             match buffer[cursor] != 0u64 {
                 true -> false,
                 false -> all_zero_u64_loop(buffer, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine all_zero_u32_loop(
@@ -992,15 +1021,17 @@ machine all_zero_u32_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    transition cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: bool8 = match cursor >= buffer.length {
         true -> true,
         false ->
             match buffer[cursor] != 0u32 {
                 true -> false,
                 false -> all_zero_u32_loop(buffer, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_single_packed_forms_loop(
@@ -1009,8 +1040,9 @@ machine verify_single_packed_forms_loop(
     cursor: u64
 ) -> u8
     requires cursor <= forms.length
-    terminates by forms.length - cursor {
-    transition cursor >= forms.length {
+    terminates by forms.length - cursor
+{
+    let outcome: u8 = match cursor >= forms.length {
         true -> CORR_STATUS_OK,
         false -> {
             let field_value: SinglePackedForm = forms[cursor];
@@ -1038,7 +1070,8 @@ machine verify_single_packed_forms_loop(
                 false -> verify_single_packed_forms_loop(forms, spec, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine single_packed_retained_matches(
@@ -1049,7 +1082,7 @@ machine single_packed_retained_matches(
     spec: SinglePackedSpec,
     distinct_count: u64
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         !is_rewrite -> !has_retained,
         !has_retained -> false,
         _ -> {
@@ -1060,7 +1093,8 @@ machine single_packed_retained_matches(
             (same_op || copy_collapse) && retained.uses == 0u32 && retained.instruction_id == row.instruction_id && retained.destination == row.destination
                 && retained.has_bytes && retained.encoded_bytes == row.encoded_bytes
         }
-    }
+    };
+    outcome
 }
 
 machine verify_single_packed_graph(
@@ -1071,8 +1105,9 @@ machine verify_single_packed_graph(
     roots: @[u32],
     forms: @[SinglePackedForm]
 ) -> u8
-    requires spec.max_child <= 2u64 {
-    match cutoffs.length != external_leaves.length || !all_zero_u64_loop(cutoffs, 0u64) {
+    requires spec.max_child <= 2u64
+{
+    let outcome: u8 = match cutoffs.length != external_leaves.length || !all_zero_u64_loop(cutoffs, 0u64) {
         true -> CORR_STATUS_PACKED_INPUT_CUTOFF,
         false -> {
             let expected_classes: u64 = 1u64 + spec.max_child;
@@ -1083,7 +1118,8 @@ machine verify_single_packed_graph(
                 false -> verify_single_packed_forms_loop(forms, spec, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_single_packed_instruction(
@@ -1101,7 +1137,7 @@ public machine verify_single_packed_instruction(
     forms: @[SinglePackedForm]
 ) -> u8 {
     let reads_dest: bool8 = (row.read_count >= 1u8 && row.read0 == row.destination) || (row.read_count >= 2u8 && row.read1 == row.destination);
-    match {
+    let outcome: u8 = match {
         scalar_bank != 0u16 -> CORR_STATUS_INVALID_SCALAR_BANK,
         row.has_effects || (has_retained && retained.has_effects) -> CORR_STATUS_UNEXPECTED_PACKED_EFFECTS,
         reads_dest || row.uses == 0u32 -> CORR_STATUS_UNSUPPORTED,
@@ -1125,5 +1161,6 @@ public machine verify_single_packed_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 }

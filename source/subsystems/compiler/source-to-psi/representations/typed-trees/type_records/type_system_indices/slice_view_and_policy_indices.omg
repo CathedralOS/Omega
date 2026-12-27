@@ -110,15 +110,17 @@ machine find_slice_overflow_loop(
     requires scan_index <= overflow_count
     requires overflow_count <= overflow_rows.length
     ensures result <= overflow_count
-    terminates by overflow_count - scan_index {
-    match scan_index == overflow_count {
+    terminates by overflow_count - scan_index
+{
+    let outcome: u64 = match scan_index == overflow_count {
         true -> overflow_count,
         false ->
             match type_handles_equal(overflow_rows[scan_index].element_handle, element_handle) {
                 true -> scan_index,
                 false -> find_slice_overflow_loop(overflow_rows, overflow_count, element_handle, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine record_slice_view(
@@ -129,7 +131,8 @@ public machine record_slice_view(
     access_slot: u32
 ) -> u64
     requires overflow_count <= overflow_rows.length
-    ensures result <= overflow_rows.length {
+    ensures result <= overflow_rows.length
+{
     let access_bit: u8 = match access_slot == ACCESS_SLOT_SHARED {
         true -> 1u8,
         false -> 2u8
@@ -161,7 +164,7 @@ public machine record_slice_view(
             }
         }
     };
-    match stored_in_dense {
+    let outcome: u64 = match stored_in_dense {
         true -> overflow_count,
         false -> {
             let existing_overflow: u64 = find_slice_overflow_loop(overflow_rows, overflow_count, element_handle, 0u64);
@@ -184,7 +187,8 @@ public machine record_slice_view(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_slice_view_accesses(
@@ -193,9 +197,10 @@ public machine lookup_slice_view_accesses(
     overflow_count: u64,
     element_handle: TypeHandle
 ) -> SliceViewAccessFlags
-    requires overflow_count <= overflow_rows.length {
+    requires overflow_count <= overflow_rows.length
+{
     let slot_index: u64 = element_handle.arena_index as u64;
-    match slot_index < slots.length && slots[slot_index].access_mask != 0u8 && slots[slot_index].generation == element_handle.generation {
+    let outcome: SliceViewAccessFlags = match slot_index < slots.length && slots[slot_index].access_mask != 0u8 && slots[slot_index].generation == element_handle.generation {
         true -> {
             let mask: u8 = slots[slot_index].access_mask;
             SliceViewAccessFlags {
@@ -216,7 +221,8 @@ public machine lookup_slice_view_accesses(
                 false -> SliceViewAccessFlags { has_shared: false, has_mutable: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -238,8 +244,9 @@ machine partition_point_less_loop(
     requires low_index <= high_index
     requires high_index <= rows.length
     ensures result <= rows.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -258,7 +265,8 @@ machine partition_point_less_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_less_or_equal_loop(
@@ -270,8 +278,9 @@ machine partition_point_less_or_equal_loop(
     requires low_index <= high_index
     requires high_index <= rows.length
     ensures result <= rows.length
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -290,7 +299,8 @@ machine partition_point_less_or_equal_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine alias_application_range_for_instance(
@@ -316,15 +326,17 @@ machine find_named_row_loop(
     requires scan_index <= entry_count
     requires entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - scan_index {
-    match scan_index == entry_count {
+    terminates by entry_count - scan_index
+{
+    let outcome: u64 = match scan_index == entry_count {
         true -> entry_count,
         false ->
             match type_handles_equal(entries[scan_index].symbol_handle, symbol_handle) {
                 true -> scan_index,
                 false -> find_named_row_loop(entries, entry_count, symbol_handle, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine note_named_row(
@@ -334,9 +346,10 @@ public machine note_named_row(
     type_handle: TypeHandle
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
+    ensures result <= entries.length
+{
     let existing_index: u64 = find_named_row_loop(entries, entry_count, symbol_handle, 0u64);
-    match existing_index < entry_count && existing_index < entries.length {
+    let outcome: u64 = match existing_index < entry_count && existing_index < entries.length {
         true -> {
             let current_first: TypeHandle = entries[existing_index].first_type_handle;
             match type_handle.arena_index < current_first.arena_index {
@@ -355,7 +368,8 @@ public machine note_named_row(
                 },
                 false -> entry_count
             }
-    }
+    };
+    outcome
 }
 
 public machine find_named_type_reference(
@@ -363,9 +377,10 @@ public machine find_named_type_reference(
     entry_count: u64,
     symbol_handle: TypeHandle
 ) -> TypeHandle
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let found_index: u64 = find_named_row_loop(entries, entry_count, symbol_handle, 0u64);
-    match found_index < entry_count && found_index < entries.length {
+    transition found_index < entry_count && found_index < entries.length {
         true -> entries[found_index].first_type_handle,
         false -> invalid_type_handle()
     }
@@ -381,8 +396,9 @@ machine find_arithmetic_row_loop(
     requires scan_index <= entry_count
     requires entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - scan_index {
-    match scan_index == entry_count {
+    terminates by entry_count - scan_index
+{
+    let outcome: u64 = match scan_index == entry_count {
         true -> entry_count,
         false -> {
             let entry: ArithmeticRowEntry = entries[scan_index];
@@ -391,7 +407,8 @@ machine find_arithmetic_row_loop(
                 false -> find_arithmetic_row_loop(entries, entry_count, carrier_symbol, arithmetic_domain, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_arithmetic_result_row(
@@ -402,9 +419,10 @@ public machine record_arithmetic_result_row(
     result_type_handle: TypeHandle
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
+    ensures result <= entries.length
+{
     let existing_index: u64 = find_arithmetic_row_loop(entries, entry_count, carrier_symbol, arithmetic_domain, 0u64);
-    match existing_index < entry_count {
+    let outcome: u64 = match existing_index < entry_count {
         true -> entry_count,
         false ->
             match entry_count < entries.length {
@@ -418,7 +436,8 @@ public machine record_arithmetic_result_row(
                 },
                 false -> entry_count
             }
-    }
+    };
+    outcome
 }
 
 public machine find_arithmetic_result_type_reference(
@@ -430,8 +449,9 @@ public machine find_arithmetic_result_type_reference(
     arithmetic_domain: u32
 ) -> TypeHandle
     requires named_count <= named_entries.length
-    requires arithmetic_count <= arithmetic_entries.length {
-    match !is_valid_type_handle(carrier_symbol) {
+    requires arithmetic_count <= arithmetic_entries.length
+{
+    let outcome: TypeHandle = match !is_valid_type_handle(carrier_symbol) {
         true -> invalid_type_handle(),
         false ->
             match arithmetic_domain == ARITHMETIC_DOMAIN_EXACT {
@@ -444,5 +464,6 @@ public machine find_arithmetic_result_type_reference(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

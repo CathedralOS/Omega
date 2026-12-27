@@ -41,7 +41,7 @@ machine close_implications(
         true -> masked | FLT_KNOWN_FINITE,
         false -> masked
     };
-    match (with_zero & FLT_KNOWN_INF) != 0u8 {
+    transition (with_zero & FLT_KNOWN_INF) != 0u8 {
         true -> with_zero | FLT_KNOWN_NONZERO,
         false -> with_zero
     }
@@ -190,7 +190,7 @@ public machine transfer_neg(
 public machine transfer_int_to_float(
     is_const: bool8
 ) -> FloatFactFlags {
-    match is_const {
+    transition is_const {
         true -> FloatFactFlags { bits: FLT_KNOWN_FINITE | FLT_KNOWN_CONST },
         false -> FloatFactFlags { bits: FLT_KNOWN_FINITE }
     }
@@ -310,7 +310,7 @@ public machine transfer_branch_is_finite(
     operand: FloatFactFlags,
     branch_taken: bool8
 ) -> FloatFactFlags {
-    match branch_taken {
+    transition branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_FINITE }),
         false -> operand
     }
@@ -321,7 +321,7 @@ public machine transfer_branch_is_nonzero(
     operand: FloatFactFlags,
     branch_taken: bool8
 ) -> FloatFactFlags {
-    match branch_taken {
+    transition branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_NONZERO }),
         false -> operand
     }
@@ -332,7 +332,7 @@ public machine transfer_branch_is_nan(
     operand: FloatFactFlags,
     branch_taken: bool8
 ) -> FloatFactFlags {
-    match branch_taken {
+    transition branch_taken {
         true -> float_facts_meet(operand, FloatFactFlags { bits: FLT_KNOWN_NAN }),
         false -> operand
     }

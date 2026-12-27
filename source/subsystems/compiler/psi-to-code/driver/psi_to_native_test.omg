@@ -22,7 +22,8 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
+    ensures cond
+{
     transition cond {
         true -> {},
         _ -> {
@@ -44,7 +45,8 @@ public data SavedPsiDriverTestBuffers {
 public data SavedPsiDriverTestFn = machine(bufs: @mutable SavedPsiDriverTestBuffers) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_saved_psi_driver_bufs<const Test: SavedPsiDriverTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: SavedPsiDriverTestBuffers;
     Test(@mutable bufs);
 }
@@ -60,7 +62,8 @@ public machine test_published_executable_matches_canonical_result(
     bufs: @mutable SavedPsiDriverTestBuffers
 )
     satisfies PsiToNativeSavedPsiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |canonical_publish|::reset_publish_input(@mutable bufs.input);
     bufs.input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.input, "root::main");
@@ -114,7 +117,7 @@ public machine test_published_executable_matches_canonical_result(
     require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", ""));
     require_true(!|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..]));
     require_true(|psiart_bridge|::register_import(@mutable full, boundary, "a", @names[..2047]));
-    transition published.written <= bufs.artifact.length {
+    match published.written <= bufs.artifact.length {
         false -> {
             crash Trap;
         },
@@ -144,7 +147,7 @@ public machine test_published_executable_matches_canonical_result(
             let start: u64 = emission.text_file_offset;
             require_true(emission.admitted && size > 0);
             require_true(start < emission.image_byte_length && emission.image_byte_length < bufs.image_output.length);
-            transition size <= bufs.image_output.length && start <= bufs.image_output.length - size && size <= 4096u64 {
+            match size <= bufs.image_output.length && start <= bufs.image_output.length - size && size <= 4096u64 {
                 false -> {
                     crash Trap;
                 },
@@ -174,14 +177,15 @@ public machine test_published_executable_matches_canonical_result(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
     bufs: @mutable SavedPsiDriverTestBuffers
 )
     satisfies PsiToNativeSavedPsiTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive + negative twins for canonical native ABI profile dispatch via parent facade.
     require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64) != 0u8);
     require_true(|ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_MACOS_ARM64) != 0u8);
@@ -220,7 +224,8 @@ public machine test_psi_to_native_compile_saved_psi_canonical_refusals(
 public data TargetAbiDriverTestFn = machine(workspace: @mutable |target_abi|::TargetAbiDriverWorkspace) reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine with_target_abi_driver_bufs<const Test: TargetAbiDriverTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: |target_abi|::TargetAbiDriverWorkspace;
     Test(@mutable workspace);
 }
@@ -238,7 +243,8 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
 )
     satisfies PsiToNativeTargetAbiTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive: full 6-hosted-target ABI matrix passes with distinct sealed register environments.
     let matrix: |target_abi|::SixTargetMatrixReport = |ptn|::verify_six_hosted_target_abi_matrix(workspace);
     require_true(matrix.ok && matrix.verified_count == 6u64 && matrix.refusal == |target_abi_refusals|::ABI_DRIVER_OK);
@@ -259,7 +265,8 @@ public machine test_psi_to_native_wired_six_target_abi_driver(
 
 public machine test_native_abi_follows_the_platform_calling_convention()
     satisfies PsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sysv: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_LINUX_X64);
     let microsoft: u8 = |ptn|::canonical_native_abi_for_profile(|target_profile_mod|::PROFILE_WINDOWS_X64);
     require_true(sysv != 0 && microsoft != 0 && sysv != microsoft);
@@ -272,7 +279,8 @@ public machine test_native_abi_follows_the_platform_calling_convention()
 
 public machine test_psi_to_native_stage00_and_wasm_target_entrypoints()
     satisfies PsiToNativeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Target ABI driver hosted profile check: positive hosted profile, negative unknown profile.
     require_true(|ptn|::is_hosted_native_profile(|target_profile_mod|::PROFILE_LINUX_X64));
     require_true(!|ptn|::is_hosted_native_profile(99u8));
@@ -340,12 +348,13 @@ machine copy_prefix(
     index: u64
 )
     requires index <= source.length && source.length <= destination.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             destination[index] = source[index];
             copy_prefix(source, destination, index + 1u64)
         },
         false -> {}
-    }
+    };
 }

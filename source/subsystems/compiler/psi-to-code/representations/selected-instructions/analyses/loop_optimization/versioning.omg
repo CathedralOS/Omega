@@ -30,8 +30,9 @@ machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left <= 4294967295u32 - right {
+    reaches none
+{
+    transition left <= 4294967295u32 - right {
         true -> left + right,
         false -> 4294967295u32
     }
@@ -41,8 +42,9 @@ machine sat_sub_u32(
     left: u32,
     right: u32
 ) -> u32
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> 0u32
     }
@@ -53,10 +55,11 @@ machine div_ceil_u32(
     divisor: u32
 ) -> u32
     requires divisor > 0u32
-    reaches none {
+    reaches none
+{
     let rem: u32 = numerator % divisor;
     let quot: u32 = numerator / divisor;
-    match rem == 0u32 || quot == 4294967295u32 {
+    transition rem == 0u32 || quot == 4294967295u32 {
         true -> quot,
         false -> quot + 1u32
     }
@@ -64,7 +67,8 @@ machine div_ceil_u32(
 
 public machine x86_avx2_default_overhead(
 ) -> VersioningCostBreakdown
-    reaches none {
+    reaches none
+{
     VersioningCostBreakdown {
         probe_quarter_cycles: 8u32,
         dispatch_branch_quarter_cycles: 4u32,
@@ -76,7 +80,8 @@ public machine x86_avx2_default_overhead(
 public machine total_overhead_quarter_cycles(
     breakdown: VersioningCostBreakdown
 ) -> u32
-    reaches none {
+    reaches none
+{
     sat_add_u32(
         sat_add_u32(breakdown.probe_quarter_cycles, breakdown.dispatch_branch_quarter_cycles),
         sat_add_u32(breakdown.setup_quarter_cycles, breakdown.boundary_quarter_cycles)
@@ -86,8 +91,9 @@ public machine total_overhead_quarter_cycles(
 public machine dispatch_overhead_quarter_cycles(
     plan: VersioningDispatchPlan
 ) -> u32
-    reaches none {
-    match plan {
+    reaches none
+{
+    transition plan {
         VersioningDispatchPlan::StaticGuaranteed -> 0u32,
         VersioningDispatchPlan::ReusedDominatingGuard -> 0u32,
         VersioningDispatchPlan::Refused { reason as _ } -> 0u32,
@@ -99,8 +105,9 @@ public machine dispatch_overhead_quarter_cycles(
 public machine plan_allows_widening(
     plan: VersioningDispatchPlan
 ) -> bool8
-    reaches none {
-    match plan {
+    reaches none
+{
+    transition plan {
         VersioningDispatchPlan::StaticGuaranteed -> true,
         VersioningDispatchPlan::ReusedDominatingGuard -> true,
         VersioningDispatchPlan::RuntimeVersioned { feature as _, minimum_groups as _, overhead_quarter_cycles as _, savings_per_group_quarter_cycles as _ } ->
@@ -123,9 +130,10 @@ public machine plan_loop_versioning(
     overhead: VersioningCostBreakdown
 ) -> VersioningDispatchPlan
     requires entry_count <= availability_entries.length
-    reaches none {
+    reaches none
+{
     let policy: |fa|::FeaturePolicy = |fa|::policy_of(policies, required_feature);
-    match policy {
+    transition policy {
         |fa|::FeaturePolicy::Disabled -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::FeatureDisabled },
         |fa|::FeaturePolicy::Unknown -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::ForeignFeature },
         |fa|::FeaturePolicy::Guaranteed ->
@@ -175,8 +183,9 @@ public machine plan_loop_versioning(
         overhead: VersioningCostBreakdown
     ) -> VersioningDispatchPlan
         requires entry_count <= availability_entries.length
-        reaches none {
-        match !wide_feasible {
+        reaches none
+    {
+        let outcome: VersioningDispatchPlan = match !wide_feasible {
             true -> VersioningDispatchPlan::Refused { reason: VersioningRefusalReason::WideCandidateInfeasible },
             false -> {
                 let savings_q4: u32 = sat_sub_u32(narrow_q4, wide_q4);
@@ -193,7 +202,8 @@ public machine plan_loop_versioning(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine runtime_version_plan(
@@ -204,14 +214,15 @@ public machine plan_loop_versioning(
         overhead: VersioningCostBreakdown
     ) -> VersioningDispatchPlan
         requires savings_q4 > 0u32
-        reaches none {
+        reaches none
+    {
         let overhead_q4: u32 = total_overhead_quarter_cycles(overhead);
         let raw_min: u64 = div_ceil_u32(overhead_q4, savings_q4) as u64;
         let min_groups: u64 = match raw_min == 0u64 {
             true -> 1u64,
             false -> raw_min
         };
-        match has_known_groups && known_groups < min_groups {
+        transition has_known_groups && known_groups < min_groups {
             true ->
                 VersioningDispatchPlan::Refused {
                     reason: VersioningRefusalReason::TripCountBelowBreakEven { known_groups: known_groups, minimum_groups: min_groups }

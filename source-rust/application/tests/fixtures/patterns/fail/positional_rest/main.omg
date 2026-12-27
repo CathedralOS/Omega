@@ -5,7 +5,8 @@ machine first_of(triple: @Triple) -> i32 {
 }
 machine main() crashes? Trap {
     let triple: Triple = Triple { first: 3, second: 7, third: 11 };
-    transition first_of(@triple) == 3 { true -> done(), false -> failed() }
+    let valid: bool8 = first_of(@triple) == 3;
+    transition valid { true -> done(), false -> failed() }
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

@@ -49,16 +49,18 @@ machine is_strictly_sorted_init_map(
 ) -> bool8
     requires cursor >= 1u64
     requires cursor <= init_map.length
-    terminates by init_map.length - cursor {
-    transition cursor == init_map.length {
+    terminates by init_map.length - cursor
+{
+    let outcome: bool8 = match cursor == init_map.length {
         true -> true,
         false -> {
-            transition init_map[cursor - 1u64].eval_entry_symbol < init_map[cursor].eval_entry_symbol {
+            match init_map[cursor - 1u64].eval_entry_symbol < init_map[cursor].eval_entry_symbol {
                 false -> false,
                 true -> is_strictly_sorted_init_map(init_map, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_init_map(
@@ -69,17 +71,18 @@ machine binary_search_init_map(
 ) -> u32
     requires lo <= init_map.length
     requires byte_length <= init_map.length - lo
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u32 = match byte_length == 0u64 {
         true -> symbol,
         false -> {
             let half: u64 = byte_length / 2u64;
             let mid: u64 = lo + half;
             let entry: InitializerOwnerMap = init_map[mid];
-            transition entry.eval_entry_symbol == symbol {
+            match entry.eval_entry_symbol == symbol {
                 true -> entry.const_decl_symbol,
                 false -> {
-                    transition entry.eval_entry_symbol < symbol {
+                    match entry.eval_entry_symbol < symbol {
                         true -> binary_search_init_map(init_map, mid + 1u64, byte_length - half - 1u64, symbol),
                         false -> {
                             match half <= init_map.length - lo {
@@ -91,7 +94,8 @@ machine binary_search_init_map(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_initializer_owner(
@@ -100,17 +104,19 @@ machine remap_initializer_owner(
     cursor: u64
 ) -> u32
     requires cursor <= init_map.length
-    terminates by init_map.length - cursor {
-    transition cursor == init_map.length {
+    terminates by init_map.length - cursor
+{
+    let outcome: u32 = match cursor == init_map.length {
         true -> symbol,
         false -> {
             let entry: InitializerOwnerMap = init_map[cursor];
-            transition entry.eval_entry_symbol == symbol {
+            match entry.eval_entry_symbol == symbol {
                 true -> entry.const_decl_symbol,
                 false -> remap_initializer_owner(init_map, symbol, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_initializer_owner_mode(
@@ -118,7 +124,7 @@ machine remap_initializer_owner_mode(
     symbol: u32,
     sorted: bool8
 ) -> u32 {
-    match sorted {
+    transition sorted {
         true -> binary_search_init_map(init_map, 0u64, init_map.length, symbol),
         false -> remap_initializer_owner(init_map, symbol, 0u64)
     }
@@ -133,8 +139,9 @@ machine resolve_owner_loop(
     current_owner: u32
 ) -> CastOwnerResolution
     requires cursor <= raw_owners.length
-    terminates by raw_owners.length - cursor {
-    transition cursor == raw_owners.length {
+    terminates by raw_owners.length - cursor
+{
+    let outcome: CastOwnerResolution = match cursor == raw_owners.length {
         true ->
             CastOwnerResolution {
                 status: match has_owner {
@@ -145,14 +152,14 @@ machine resolve_owner_loop(
             },
         false -> {
             let raw: u32 = raw_owners[cursor];
-            transition raw == 0u32 {
+            match raw == 0u32 {
                 true -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, has_owner, current_owner),
                 false -> {
                     let mapped: u32 = remap_initializer_owner_mode(init_map, raw, init_map_sorted);
-                    transition has_owner {
+                    match has_owner {
                         false -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, true, mapped),
                         true -> {
-                            transition mapped == current_owner {
+                            match mapped == current_owner {
                                 true -> resolve_owner_loop(raw_owners, init_map, init_map_sorted, cursor + 1u64, true, current_owner),
                                 false -> CastOwnerResolution { status: OWNER_AMBIGUOUS, owner_symbol: 0u32 }
                             }
@@ -161,7 +168,8 @@ machine resolve_owner_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PreparedCasts::account` zero-alloc single-owner resolution: remaps
@@ -183,16 +191,18 @@ machine scan_non_exact_constraints(
     cursor: u64
 ) -> bool8
     requires cursor <= constraint_kinds.length
-    terminates by constraint_kinds.length - cursor {
-    transition cursor == constraint_kinds.length {
+    terminates by constraint_kinds.length - cursor
+{
+    let outcome: bool8 = match cursor == constraint_kinds.length {
         true -> false,
         false -> {
-            transition constraint_kinds[cursor] != CONSTRAINT_EXACT {
+            match constraint_kinds[cursor] != CONSTRAINT_EXACT {
                 true -> true,
                 false -> scan_non_exact_constraints(constraint_kinds, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `refuse_qualified_carrier_operand` zero-alloc precheck before
@@ -215,8 +225,9 @@ machine step_types_loop(
     requires cursor <= entry_kinds.length
     requires current_version <= cursor + 1u64
     requires spell_calls <= cursor + 1u64
-    terminates by entry_kinds.length - cursor {
-    transition cursor < entry_kinds.length {
+    terminates by entry_kinds.length - cursor
+{
+    let outcome: CastStepSummary = match cursor < entry_kinds.length {
         false ->
             CastStepSummary {
                 spell_calls: spell_calls,
@@ -229,7 +240,7 @@ machine step_types_loop(
         true -> {
             let kind: u8 = entry_kinds[cursor];
             let before: u64 = current_version;
-            transition kind == STEP_KIND_KEEP {
+            match kind == STEP_KIND_KEEP {
                 true -> {
                     steps_out[cursor] = CastStepTypePlan {
                         before_version: before as u32,
@@ -241,7 +252,7 @@ machine step_types_loop(
                 },
                 false -> {
                     let after: u64 = before + 1u64;
-                    transition kind == STEP_KIND_ADD {
+                    match kind == STEP_KIND_ADD {
                         true -> {
                             steps_out[cursor] = CastStepTypePlan {
                                 before_version: before as u32,
@@ -264,7 +275,8 @@ machine step_types_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `account_run` incremental step-type reuse: spells the initial `before`
@@ -275,7 +287,8 @@ public machine plan_domain_cast_step_types(
     steps_out: @mutable [CastStepTypePlan]
 ) -> CastStepSummary
     requires entry_kinds.length <= MAX_CAST_STEP_ENTRIES
-    requires entry_kinds.length <= steps_out.length {
+    requires entry_kinds.length <= steps_out.length
+{
     transition entry_kinds.length == 0u64 {
         true -> CastStepSummary {
                 spell_calls: 0u64,
@@ -301,8 +314,9 @@ machine scan_run_entry_kinds(
     has_remove: bool8
 ) -> CastRunFastPaths
     requires cursor <= entry_kinds.length
-    terminates by entry_kinds.length - cursor {
-    transition cursor == entry_kinds.length {
+    terminates by entry_kinds.length - cursor
+{
+    let outcome: CastRunFastPaths = match cursor == entry_kinds.length {
         true ->
             CastRunFastPaths {
                 has_add: has_add,
@@ -315,7 +329,7 @@ machine scan_run_entry_kinds(
             let kind: u8 = entry_kinds[cursor];
             let next_add: bool8 = has_add || kind == STEP_KIND_ADD;
             let next_remove: bool8 = has_remove || kind == STEP_KIND_REMOVE;
-            transition next_add && next_remove {
+            match next_add && next_remove {
                 true ->
                     CastRunFastPaths {
                         has_add: true,
@@ -327,7 +341,8 @@ machine scan_run_entry_kinds(
                 false -> scan_run_entry_kinds(entry_kinds, cursor + 1u64, next_add, next_remove)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `account_run` run-level fast-path gating: pure `=Keep` runs skip the
@@ -371,7 +386,8 @@ public machine domain_target_matches_scalar(
     target_scalar_type_id: u64,
     value_scalar_type_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     target_is_generic_carrier || (target_scalar_type_id != 0u64 && target_scalar_type_id == value_scalar_type_id)
 }
 
@@ -382,7 +398,8 @@ public machine should_forward_plain_scalar_expected_type(
     is_entry_cast: bool8,
     expected_is_plain_scalar: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_entry_cast && expected_is_plain_scalar
 }
 
@@ -394,8 +411,9 @@ public machine validate_slice_element_domain_cast(
     removes_cleanup_domain: bool8,
     element_geometry_unchanged: bool8
 ) -> u8
-    reaches none {
-    match (!is_slice_element_cast) {
+    reaches none
+{
+    let outcome: u8 = match (!is_slice_element_cast) {
         true -> SLICE_CAST_NOT_SLICE_ELEMENT,
         false ->
             match (removes_cleanup_domain) {
@@ -406,7 +424,8 @@ public machine validate_slice_element_domain_cast(
                         false -> SLICE_CAST_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24345` `bodies/coercion.rs::coerce_literal_expression`:
@@ -417,7 +436,8 @@ public machine should_preserve_reference_descriptor_in_coercion(
     expr_is_cast_or_borrow: bool8,
     result_is_reference_descriptor: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     expr_is_cast_or_borrow && result_is_reference_descriptor
 }
 
@@ -438,7 +458,8 @@ public machine split_and_merge_scalar_element_qualification(
     has_arithmetic_policy: bool8,
     has_nominal_or_predicated_domains: bool8
 ) -> SplitElementQualification
-    reaches none {
+    reaches none
+{
     SplitElementQualification {
         keep_policy_on_primitive_scalar: has_arithmetic_policy,
         move_domains_to_collection_view: has_nominal_or_predicated_domains,

@@ -91,15 +91,17 @@ machine path_kinds_valid(
     index: u64
 ) -> bool8
     requires index <= path.length
-    terminates by path.length - index {
-    match index >= path.length {
+    terminates by path.length - index
+{
+    let outcome: bool8 = match index >= path.length {
         true -> true,
         _ ->
             match path[index].kind > SEG_INDEX {
                 true -> false,
                 _ -> path_kinds_valid(path, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine births_valid(
@@ -107,8 +109,9 @@ machine births_valid(
     index: u64
 ) -> bool8
     requires index <= births.length
-    terminates by births.length - index {
-    match index >= births.length {
+    terminates by births.length - index
+{
+    let outcome: bool8 = match index >= births.length {
         true -> true,
         _ -> {
             let right: BirthNode = births[index];
@@ -117,7 +120,8 @@ machine births_valid(
                 _ -> births_valid(births, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine surviving_valid(
@@ -126,15 +130,17 @@ machine surviving_valid(
     index: u64
 ) -> bool8
     requires index <= surviving.length
-    terminates by surviving.length - index {
-    match index >= surviving.length {
+    terminates by surviving.length - index
+{
+    let outcome: bool8 = match index >= surviving.length {
         true -> true,
         _ ->
             match surviving[index].birth_idx >= num_births {
                 true -> false,
                 _ -> surviving_valid(surviving, num_births, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `classify_argument`:
@@ -152,7 +158,10 @@ public machine classify_argument_origin(
     tip_access: u8,
     path: @[ArgPathSeg]
 ) -> ArgOriginOut {
-    match place_kind > PLACE_BLOCK_PARAM || place_access > ACCESS_MUTABLE || tip_access > ACCESS_MUTABLE || !path_kinds_valid(path, 0u64) {
+    let outcome: ArgOriginOut = match place_kind > PLACE_BLOCK_PARAM || place_access > ACCESS_MUTABLE || tip_access > ACCESS_MUTABLE || !path_kinds_valid(
+            path,
+            0u64
+        ) {
         true -> ArgOriginOut {
                 kind: ORIGIN_INVALID,
                 place_id: 0u64,
@@ -223,7 +232,8 @@ public machine classify_argument_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Walk surviving births once per reachable node and collect unique backing roots.
@@ -236,7 +246,11 @@ public machine retain_backing_roots(
     visited: @mutable [bool8],
     stack: @mutable [u64]
 ) -> LoanWrite {
-    match visited.length < births.length || stack.length < births.length || !births_valid(births, 0) || !surviving_valid(surviving, births.length, 0) {
+    let outcome: LoanWrite = match visited.length < births.length || stack.length < births.length || !births_valid(births, 0) || !surviving_valid(
+            surviving,
+            births.length,
+            0
+        ) {
         true -> LoanWrite::Refused,
         false -> {
             _ = init_bools(visited, births.length, 0);
@@ -246,7 +260,8 @@ public machine retain_backing_roots(
                 false -> backing_dfs(births, surviving, visited, stack, start.sp, births.length, out_roots, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `LoanEmitter::common_backing`: returns the shared backing iff
@@ -257,7 +272,7 @@ public machine compute_common_backing(
     handles: @[u64]
 ) -> BackingVal {
     let unresolved: BackingVal = BackingVal { kind: BACKING_UNRESOLVED, id: 0u64 };
-    match handles.length == 0u64 {
+    let outcome: BackingVal = match handles.length == 0u64 {
         true -> unresolved,
         _ -> {
             let first_h: u64 = handles[0u64];
@@ -276,7 +291,8 @@ public machine compute_common_backing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ParentScan [copy] {
@@ -296,11 +312,10 @@ public machine materialize_all_births(
     parent_handles: @mutable [u64]
 ) -> LoanWrite {
     let count: u64 = births.length;
-    match birth_handle_out.length < count || birth_emitted_out.length < count || parent_handles.length < count || !births_valid(births, 0) || !surviving_valid(
-            surviving,
-            count,
+    let outcome: LoanWrite = match birth_handle_out.length < count || birth_emitted_out.length < count || parent_handles.length < count || !births_valid(
+            births,
             0
-        ) {
+        ) || !surviving_valid(surviving, count, 0) {
         true -> LoanWrite::Refused,
         false -> {
             _ = init_bools(birth_emitted_out, count, 0);
@@ -313,7 +328,8 @@ public machine materialize_all_births(
             };
             written
         }
-    }
+    };
+    outcome
 }
 
 // Each recursive step emits at least one previously unresolved birth.
@@ -332,8 +348,9 @@ machine materialize_passes(
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
         && loan_count <= births.length
-    terminates by births.length - loan_count {
-    match loan_count == births.length {
+    terminates by births.length - loan_count
+{
+    let outcome: LoanWrite = match loan_count == births.length {
         true -> LoanWrite::Written { count: loan_count },
         false -> {
             let strict: LoanWrite = materialize_one_pass(
@@ -368,7 +385,8 @@ machine materialize_passes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_one_pass(
@@ -387,8 +405,9 @@ machine materialize_one_pass(
         && birth_emitted_out.length >= births.length
         && parent_handles.length >= births.length
         && loan_count <= loans_out.length
-    terminates by births.length - index {
-    match index >= births.length {
+    terminates by births.length - index
+{
+    let outcome: LoanWrite = match index >= births.length {
         true -> LoanWrite::Written { count: loan_count },
         _ ->
             match birth_emitted_out[index] {
@@ -552,7 +571,8 @@ machine materialize_one_pass(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_parent_status(
@@ -569,8 +589,9 @@ machine collect_parent_status(
     unemitted: u64
 ) -> ParentScan
     requires s_idx <= surviving.length && count <= out.length && unemitted <= s_idx
-    terminates by surviving.length - s_idx {
-    match s_idx >= surviving.length {
+    terminates by surviving.length - s_idx
+{
+    let outcome: ParentScan = match s_idx >= surviving.length {
         true -> ParentScan {
                 emitted_count: count,
                 unemitted_count: unemitted,
@@ -642,7 +663,8 @@ machine collect_parent_status(
                 _ -> collect_parent_status(num_births, surviving, at_pos, loc, exclude_idx, emitted, handles, out, s_idx + 1u64, count, unemitted)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_same_backing(
@@ -652,8 +674,9 @@ machine all_same_backing(
     index: u64
 ) -> bool8
     requires index <= handles.length
-    terminates by handles.length - index {
-    match index >= handles.length {
+    terminates by handles.length - index
+{
+    let outcome: bool8 = match index >= handles.length {
         true -> true,
         _ -> {
             let handle: u64 = handles[index];
@@ -668,7 +691,8 @@ machine all_same_backing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushSurvivingOutcome [copy] {
@@ -688,8 +712,9 @@ machine backing_dfs(
     rcount: u64
 ) -> LoanWrite
     requires births.length <= visited.length && births.length <= stack.length && sp <= stack.length && rcount <= out_roots.length
-    terminates by rem_pops {
-    match sp == 0u64 {
+    terminates by rem_pops
+{
+    let outcome: LoanWrite = match sp == 0u64 {
         true -> LoanWrite::Written { count: rcount },
         _ ->
             match rem_pops == 0u64 {
@@ -738,7 +763,8 @@ machine backing_dfs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_surviving(
@@ -756,8 +782,9 @@ machine push_surviving(
 ) -> PushSurvivingOutcome
     requires num_births <= visited.length && num_births <= stack.length && index <= surviving.length && sp <= stack.length
     ensures result.sp <= stack.length
-    terminates by surviving.length - index {
-    match index >= surviving.length {
+    terminates by surviving.length - index
+{
+    let outcome: PushSurvivingOutcome = match index >= surviving.length {
         true -> PushSurvivingOutcome { sp: sp, rem_unvisited: rem_unvisited, overflow: false },
         _ -> {
             let entry: SurvivingEntry = surviving[index];
@@ -799,7 +826,8 @@ machine push_surviving(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_last_referent(
@@ -807,15 +835,17 @@ machine find_last_referent(
     current: u64
 ) -> u64
     requires current <= path.length
-    terminates by current {
-    match current == 0u64 {
+    terminates by current
+{
+    let outcome: u64 = match current == 0u64 {
         true -> path.length,
         _ ->
             match path[current - 1u64].kind == SEG_REFERENT {
                 true -> current - 1u64,
                 _ -> find_last_referent(path, current - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_view_index(
@@ -823,8 +853,9 @@ machine find_first_view_index(
     index: u64
 ) -> u64
     requires index <= path.length
-    terminates by path.length - index {
-    match index >= path.length {
+    terminates by path.length - index
+{
+    let outcome: u64 = match index >= path.length {
         true -> path.length,
         _ -> {
             let state: ArgPathSeg = path[index];
@@ -833,7 +864,8 @@ machine find_first_view_index(
                 _ -> find_first_view_index(path, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u64(
@@ -843,15 +875,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires byte_length <= array.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         _ ->
             match array[index] == target {
                 true -> true,
                 _ -> contains_u64(array, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine init_bools(
@@ -860,12 +894,14 @@ machine init_bools(
     index: u64
 ) -> u64
     requires byte_length <= array.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index >= byte_length {
         true -> 0u64,
         _ -> {
             array[index] = false;
             init_bools(array, byte_length, index + 1u64)
         }
-    }
+    };
+    outcome
 }

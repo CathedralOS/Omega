@@ -24,8 +24,9 @@ machine flush_then_append(h: @mutable Hasher)
 }
 public machine main() -> u8 {
     mutable h: Hasher = Hasher { block_len: 64u64 };
-    match h.block_len == 64u64 {
+    let outcome: u8 = match h.block_len == 64u64 {
         true -> { flush_then_append(@mutable h); 42u8 },
         _ -> 2u8
-    }
+    };
+    outcome
 }

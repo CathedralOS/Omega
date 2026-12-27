@@ -41,17 +41,19 @@ public machine byte_write_width(
     is_address: bool8,
     bits: u64
 ) -> u64
-    ensures result <= 8u64 {
-    transition bits > 65535u64 {
+    ensures result <= 8u64
+{
+    let outcome: u64 = match bits > 65535u64 {
         true -> 0u64,
         false -> {
             let width: u64 = |operations|::byte_sequence_access_width(|operations|::OP_BYTE_WRITE, false, true, is_unsigned, is_address, bits as u16);
-            transition width <= 8u64 {
+            match width <= 8u64 {
                 true -> width,
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine byte_carrier_fits_at(

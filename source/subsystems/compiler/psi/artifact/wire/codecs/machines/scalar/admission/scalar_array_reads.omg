@@ -30,15 +30,16 @@ public machine reset_storage_definitions_prefix(
     )
         requires index <= limit && limit <= definitions.
         blocks.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 definitions.blocks[index] = 0u64;
                 definitions.storage[index] = false;
                 clear_prefix(definitions, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -64,14 +65,15 @@ public machine copy_frame_required_prefix(
         limit: u64
     )
         requires index <= limit && limit <= source.length && limit <= destination.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 destination[index] = source[index];
                 copy_step(source, destination, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -85,7 +87,7 @@ machine array_use(
     place: u64,
     needs_storage: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slot >= block_rows.length || place == 0 || place > definitions.blocks.length || place > body.layout.array_elements.length || place > definitions.storage.length ->
             false,
         body.layout.array_elements[place - 1].tag == 0 -> false,
@@ -100,7 +102,8 @@ machine array_use(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine storage_arguments(
@@ -113,8 +116,9 @@ machine storage_arguments(
     row: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         row >= table.records.count || row >= record_rows.length -> false,
         _ -> {
@@ -130,12 +134,13 @@ machine storage_arguments(
                 false -> {}
             };
             let projected: bool8 = input.projection.position != 0 && input.place > 0 && input.place <= body.layout.array_elements.length && body.layout.array_elements[input.place - 1].tag != 0;
-            transition ((member_array || input.array_extent == 0) && !projected) || array_use(block_rows, body, definitions, slot, input.place, true) {
+            match ((member_array || input.array_extent == 0) && !projected) || array_use(block_rows, body, definitions, slot, input.place, true) {
                 true -> storage_arguments(table, block_rows, record_rows, body, definitions, slot, row + 1, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // A length of another descriptor, even one with the same type and
@@ -157,8 +162,9 @@ public machine define_array_parameters(
     definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > locals.slots.length || remaining > definitions.blocks.length -> false,
         _ -> {
@@ -172,7 +178,8 @@ public machine define_array_parameters(
             };
             define_array_parameters(block_rows, body, locals, definitions, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 // A copy of a literal can reuse its immutable operand span. Arrays
@@ -192,18 +199,19 @@ machine array_rows(
     place: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         place == 0 || place > body.layout.first.length -> false,
         _ -> {
             let at: u64 = (body.layout.first[place - 1] as u64) +| (remaining - 1);
-            transition {
+            match {
                 at >= body.layout.element_sources.length -> false,
                 _ -> {
                     let source: u64 = body.layout.element_sources[at] as u64;
                     let position: u64 = source -| 1;
-                    transition {
+                    match {
                         source == 0 || position >= body.layout.array_elements.length -> false,
                         body.layout.array_elements[position].tag != 0 && !array_use(block_rows, body, definitions, slot, source, false) -> false,
                         _ -> array_rows(block_rows, body, definitions, slot, place, remaining - 1)
@@ -211,7 +219,8 @@ machine array_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine latest_view_measurement(
@@ -222,17 +231,19 @@ public machine latest_view_measurement(
     index_val: u64
 ) -> u64
     requires cursor <= ops.length
-    terminates by cursor {
-    transition cursor <= first_op {
+    terminates by cursor
+{
+    let outcome: u64 = match cursor <= first_op {
         true -> 0,
         false -> {
             let candidate: u64 = cursor - 1;
-            transition is_view_measurement(ops, candidate, place) && ops[candidate].result.id != index_val {
+            match is_view_measurement(ops, candidate, place) && ops[candidate].result.id != index_val {
                 true -> ops[candidate].result.id,
                 false -> latest_view_measurement(ops, first_op, candidate, place, index_val)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_array_reads(
@@ -250,8 +261,9 @@ public machine check_array_reads(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match {
         index == ops.length -> array_exits(table, block_rows, record_rows, transfers, body, definitions, body.block_count),
         _ -> {
             let operation: |scalar|::ScalarOperation = ops[index];
@@ -472,12 +484,13 @@ public machine check_array_reads(
                         && outer_ok && |scalar|::fixed_integer(carrier) && carrier.width <= 64
                 }
             };
-            transition ok {
+            match ok {
                 true -> check_array_reads(params, table, block_rows, block_params, record_rows, rt_rows, rr_rows, transfers, body, ops, definitions, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine array_exits(
@@ -489,10 +502,11 @@ machine array_exits(
     definitions: @mutable StorageDefinitions,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let local_slot: u64 = remaining -| 1;
     let slot: u64 = body.first_block +| local_slot;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot >= block_rows.length || local_slot >= transfers.length -> false,
         _ -> {
@@ -517,11 +531,12 @@ machine array_exits(
             };
             let taken: |inputs|::Span = transfers[local_slot].taken;
             let other: |inputs|::Span = transfers[local_slot].other;
-            transition valid && storage_arguments(table, block_rows, record_rows, body, definitions, slot, taken.first as u64, taken.count as u64)
+            match valid && storage_arguments(table, block_rows, record_rows, body, definitions, slot, taken.first as u64, taken.count as u64)
                     && storage_arguments(table, block_rows, record_rows, body, definitions, slot, other.first as u64, other.count as u64) {
                 true -> array_exits(table, block_rows, record_rows, transfers, body, definitions, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

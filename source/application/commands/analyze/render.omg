@@ -38,7 +38,7 @@ machine out_bytes(
     source: @[u8]
 ) {
     let position: u64 = st.pos;
-    transition position <= buffer.length && source.length <= buffer.length - position {
+    match position <= buffer.length && source.length <= buffer.length - position {
         true -> {
             _ = |slice_ops|::copy_bytes_range(source, buffer, 0u64, position, source.length);
             st.pos = position + source.length;
@@ -57,7 +57,7 @@ machine out_bytes(
             };
             st.overflow = true;
         }
-    }
+    };
 }
 
 machine out_slice(
@@ -68,7 +68,7 @@ machine out_slice(
 ) {
     let byte_offset: u64 = sl.offset as u64;
     let byte_length: u64 = sl.length as u64;
-    match byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
+    transition byte_offset <= pool.length && byte_length <= pool.length - byte_offset {
         true -> out_bytes(buffer, st, @pool[byte_offset..byte_offset + byte_length]),
         false -> {}
     }
@@ -94,7 +94,7 @@ machine out_percent_2dp(
 )
     terminates?
 {
-    transition total == 0u32 {
+    match total == 0u32 {
         true -> out_bytes(buffer, st, "0.00"),
         false -> {
             let number: u64 = (part as u64) * 10000u64;
@@ -113,7 +113,7 @@ machine out_percent_2dp(
             out_byte(buffer, st, 48u8 + ((frac / 10u64) as u8));
             out_byte(buffer, st, 48u8 + ((frac % 10u64) as u8));
         }
-    }
+    };
 }
 
 machine out_confidence(
@@ -121,7 +121,7 @@ machine out_confidence(
     st: @mutable OutBuf,
     conf: u8
 ) {
-    match conf {
+    transition conf {
         1u8 -> out_bytes(buffer, st, "Established"),
         2u8 -> out_bytes(buffer, st, "Opportunity"),
         _ -> out_bytes(buffer, st, "Heuristic")
@@ -133,7 +133,7 @@ machine out_alloc_kind(
     st: @mutable OutBuf,
     kind: u8
 ) {
-    match kind {
+    transition kind {
         1u8 -> out_bytes(buffer, st, "Activation"),
         2u8 -> out_bytes(buffer, st, "Bump"),
         3u8 -> out_bytes(buffer, st, "CollectionGrowth"),
@@ -146,7 +146,7 @@ machine out_alloc_storage_desc(
     st: @mutable OutBuf,
     kind: u8
 ) {
-    match kind {
+    transition kind {
         1u8 -> out_bytes(buffer, st, "activation-local stack storage"),
         2u8 -> out_bytes(buffer, st, "arena storage"),
         3u8 -> out_bytes(buffer, st, "possible collection growth"),
@@ -159,7 +159,7 @@ machine out_lifetime_name(
     st: @mutable OutBuf,
     lt: u8
 ) {
-    match lt {
+    transition lt {
         0u8 -> out_bytes(buffer, st, "Iteration"),
         1u8 -> out_bytes(buffer, st, "Carried"),
         2u8 -> out_bytes(buffer, st, "Call"),
@@ -173,7 +173,7 @@ machine out_lifetime_advice(
     st: @mutable OutBuf,
     lt: u8
 ) {
-    match lt {
+    transition lt {
         0u8 -> out_bytes(buffer, st, "Released on the success path. Check whether the backing is already reused."),
         1u8 -> out_bytes(buffer, st, "Storage may leave this region. Preserve escaping values and their ownership."),
         2u8 -> out_bytes(buffer, st, "Confined to the callee. Check whether call-local storage is already reused."),
@@ -196,7 +196,7 @@ machine out_opt_bytes(
             out_u64(buffer, st, value);
             out_bytes(buffer, st, " bytes");
         }
-    }
+    };
 }
 
 machine out_rule_id(
@@ -204,7 +204,7 @@ machine out_rule_id(
     st: @mutable OutBuf,
     rule: u8
 ) {
-    match rule {
+    transition rule {
         1u8 -> out_bytes(buffer, st, "layout.padding"),
         2u8 -> out_bytes(buffer, st, "access.sparse_fields"),
         _ -> out_bytes(buffer, st, "allocation.in_loop")
@@ -238,7 +238,7 @@ machine out_padding_fields_loop(
             out_byte(buffer, st, 10u8);
             out_padding_fields_loop(buffer, st, pool, pfields, start, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine out_padding_order_loop(
@@ -266,7 +266,7 @@ machine out_padding_order_loop(
             };
             let fi: u64 = porders[ostart + index] as u64;
             let pslice: @[|model|::Field] = @pfields[fstart..fstart + fcount];
-            transition fi < pslice.length {
+            match fi < pslice.length {
                 true -> {
                     out_slice(buffer, st, pool, pslice[fi].name);
                     out_padding_order_loop(buffer, st, pool, pfields, fstart, fcount, porders, ostart, index + 1u64, ocount)
@@ -274,7 +274,7 @@ machine out_padding_order_loop(
                 false -> out_padding_order_loop(buffer, st, pool, pfields, fstart, fcount, porders, ostart, index + 1u64, ocount)
             }
         }
-    }
+    };
 }
 
 machine out_sparse_fields_loop(
@@ -299,7 +299,7 @@ machine out_sparse_fields_loop(
             out_slice(buffer, st, pool, sfields[start + index]);
             out_sparse_fields_loop(buffer, st, pool, sfields, start, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine render_finding(
@@ -332,7 +332,7 @@ machine render_finding(
         },
         false -> {}
     };
-    transition !details {
+    match !details {
         true -> {
             match row.rule {
                 1u8 -> {
@@ -489,7 +489,7 @@ machine render_finding(
                 }
             };
         }
-    }
+    };
 }
 
 machine count_rule_findings_loop(
@@ -503,7 +503,7 @@ machine count_rule_findings_loop(
     ensures result <= total
     terminates by total - index
 {
-    match index < total && findings[index].rule == rule {
+    transition index < total && findings[index].rule == rule {
         true -> count_rule_findings_loop(findings, index + 1u64, total, rule, accumulator + 1u64),
         false -> accumulator
     }
@@ -532,7 +532,7 @@ machine render_findings_slice_loop(
             render_finding(buffer, st, pool, pfields, porders, sfields, position + 1u64, @findings[position], details);
             render_findings_slice_loop(buffer, st, pool, findings, pfields, porders, sfields, start, index + 1u64, shown, details)
         }
-    }
+    };
 }
 
 data RuleSectionResult [copy] {
@@ -640,7 +640,7 @@ public machine render_report(
     out_slice(out_buf, @mutable st, pool, report.target);
     out_byte(out_buf, @mutable st, 10u8);
     let total: u64 = report.finding_count as u64;
-    transition view_kind == VIEW_FINDING {
+    let outcome: RenderOutcome = match view_kind == VIEW_FINDING {
         true -> {
             match finding_number >= 1u64 && finding_number <= total && total <= findings.length {
                 true -> render_finding(out_buf, @mutable st, pool, pfields, porders, sfields, finding_number, @findings[finding_number - 1u64], true),
@@ -758,7 +758,8 @@ public machine render_report(
             };
             RenderOutcome { ok: !st.overflow, bytes_written: st.pos }
         }
-    }
+    };
+    outcome
 }
 
 public machine append_display_type(
@@ -767,10 +768,11 @@ public machine append_display_type(
     raw: @[u8]
 ) -> |model|::AppendTextOutcome {
     let start: u64 = used as u64;
-    transition start <= pool.length {
+    let outcome: |model|::AppendTextOutcome = match start <= pool.length {
         false -> |model|::AppendTextOutcome { next_used: used, .. },
         true -> finish_name(used, |display|::display_type(raw, @mutable pool[start..]))
-    }
+    };
+    outcome
 }
 
 public machine append_callable_display_path(
@@ -779,10 +781,11 @@ public machine append_callable_display_path(
     raw: @[u8]
 ) -> |model|::AppendTextOutcome {
     let start: u64 = used as u64;
-    transition start <= pool.length {
+    let outcome: |model|::AppendTextOutcome = match start <= pool.length {
         false -> |model|::AppendTextOutcome { next_used: used, .. },
         true -> finish_name(used, |display|::callable_display_path(raw, @mutable pool[start..]))
-    }
+    };
+    outcome
 }
 
 machine finish_name(

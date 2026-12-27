@@ -21,7 +21,8 @@ public data MachineFunctionIdentityResult [copy] {
 
 public machine identity_absent(
 ) -> MachineFunctionIdentity
-    reaches none {
+    reaches none
+{
     mutable zero: [u8; 32];
     fill_zero(@mutable zero[..], 0u64);
     MachineFunctionIdentity {
@@ -38,21 +39,23 @@ public machine identity_absent(
     )
         requires index <= 32u64, buffer.length == 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 buffer[index] = 0u8;
                 fill_zero(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine fingerprint_is_nonzero(
     fp: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition fp.length == 32u64 {
         false -> false,
         true -> scan(fp, 0u64)
@@ -64,23 +67,26 @@ public machine fingerprint_is_nonzero(
     ) -> bool8
         requires index <= 32u64, fp.length == 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> false,
             true -> {
-                transition fp[index] != 0u8 {
+                match fp[index] != 0u8 {
                     true -> true,
                     false -> scan(fp, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine identity_is_valid(
     id: MachineFunctionIdentity
 ) -> bool8
-    reaches none {
+    reaches none
+{
     id.caller.vocabulary_marker != 0u16 && fingerprint_is_nonzero(@id.caller.program_fingerprint[..])
 }
 
@@ -88,18 +94,21 @@ public machine callback_thunk(
     caller: TerminalPsiIdentity,
     placement_index: u64
 ) -> MachineFunctionIdentityResult
-    reaches none {
+    reaches none
+{
     let candidate: MachineFunctionIdentity = MachineFunctionIdentity { caller: caller, placement_index: placement_index };
-    transition identity_is_valid(candidate) {
+    let outcome: MachineFunctionIdentityResult = match identity_is_valid(candidate) {
         false -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
         true -> MachineFunctionIdentityResult { valid: true, identity: candidate }
-    }
+    };
+    outcome
 }
 
 public machine identity_to_bytes(
     id: MachineFunctionIdentity
 ) -> [u8; 42]
-    reaches none {
+    reaches none
+{
     mutable bytes: [u8; 42];
     bytes[0] = (id.caller.vocabulary_marker & 255u16) as u8;
     bytes[1] = ((id.caller.vocabulary_marker >> 8u16) & 255u16) as u8;
@@ -114,14 +123,15 @@ public machine identity_to_bytes(
     )
         requires index <= 32u64, fp.length == 32u64, out.length == 42u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 out[2u64 + index] = fp[index];
                 copy_fp(fp, out, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine write_le_u64(
@@ -131,27 +141,29 @@ public machine identity_to_bytes(
     )
         requires index <= 8u64, out.length == 42u64
         reaches none
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        match index < 8u64 {
             true -> {
                 let shift: u64 = index * 8u64;
                 out[34u64 + index] = ((value >> shift) & 255u64) as u8;
                 write_le_u64(out, value, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine identity_from_bytes(
     bytes: @[u8]
 ) -> MachineFunctionIdentityResult
-    reaches none {
-    transition bytes.length == FUNCTION_IDENTITY_BYTES {
+    reaches none
+{
+    let outcome: MachineFunctionIdentityResult = match bytes.length == FUNCTION_IDENTITY_BYTES {
         false -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
         true -> {
             let vocab: u16 = (bytes[0] as u16) | ((bytes[1] as u16) << 8u16);
-            transition vocab == 0u16 {
+            match vocab == 0u16 {
                 true -> MachineFunctionIdentityResult { valid: false, identity: identity_absent() },
                 false -> {
                     mutable fp: [u8; 32];
@@ -161,7 +173,8 @@ public machine identity_from_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_fp(
         source: @[u8],
@@ -170,14 +183,15 @@ public machine identity_from_bytes(
     )
         requires index <= 32u64, source.length == 42u64, destination.length == 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 destination[index] = source[2u64 + index];
                 read_fp(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine read_le_u64(
@@ -187,15 +201,17 @@ public machine identity_from_bytes(
     ) -> u64
         requires index <= 8u64, source.length == 42u64
         reaches none
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        let outcome: u64 = match index < 8u64 {
             false -> accumulator,
             true -> {
                 let shift: u64 = index * 8u64;
                 let next: u64 = accumulator | ((source[34u64 + index] as u64) << shift);
                 read_le_u64(source, index + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -203,7 +219,8 @@ public machine identity_equals(
     left: MachineFunctionIdentity,
     right: MachineFunctionIdentity
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.placement_index == right.placement_index && terminal_identity_equals(left.caller, right.caller)
 }
 
@@ -211,7 +228,8 @@ public machine terminal_identity_equals(
     left: TerminalPsiIdentity,
     right: TerminalPsiIdentity
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.vocabulary_marker == right.vocabulary_marker && bytes_equal(@left.program_fingerprint[..], @right.program_fingerprint[..])
 }
 
@@ -219,7 +237,8 @@ public machine bytes_equal(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left_slice.length == bytes.length {
         false -> false,
         true -> cmp(left_slice, bytes, 0u64)
@@ -232,15 +251,17 @@ public machine bytes_equal(
     ) -> bool8
         requires index <= left_slice.length, left_slice.length == bytes.length
         reaches none
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             false -> true,
             true -> {
-                transition left_slice[index] == bytes[index] {
+                match left_slice[index] == bytes[index] {
                     false -> false,
                     true -> cmp(left_slice, bytes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

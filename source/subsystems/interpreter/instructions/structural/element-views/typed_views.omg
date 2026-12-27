@@ -46,17 +46,18 @@ public machine checked_typed_value(
     belongs_to_type: bool8,
     leaf: TypedLeaf
 ) -> bool8 {
-    transition (value_scalar_tag != leaf.scalar_type_tag || !belongs_to_type) {
+    let outcome: bool8 = match (value_scalar_tag != leaf.scalar_type_tag || !belongs_to_type) {
         true -> false,
         false -> {
-            transition (!leaf.has_bounds) {
+            match (!leaf.has_bounds) {
                 true -> true,
                 false -> {
                     value_num >= leaf.min_value && value_num <= leaf.max_value
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_typed_leaf_slice_loop(
@@ -73,19 +74,20 @@ machine find_unique_typed_leaf_slice_loop(
     requires matched_index <= leaf_count
     requires hit_count <= leaf_index
     ensures result <= leaf_count
-    terminates by leaf_count - leaf_index {
-    transition (leaf_index == leaf_count) {
+    terminates by leaf_count - leaf_index
+{
+    let outcome: u64 = match (leaf_index == leaf_count) {
         true -> {
-            transition (hit_count == 1u64) {
+            match (hit_count == 1u64) {
                 true -> matched_index,
                 false -> leaf_count
             }
         },
         false -> {
             let leaf: TypedLeaf = target_leaves[leaf_index];
-            transition (leaf.scalar_type_tag == scalar_type_tag && leaf.path_tag == path_tag) {
+            match (leaf.scalar_type_tag == scalar_type_tag && leaf.path_tag == path_tag) {
                 true -> {
-                    transition (hit_count >= 1u64) {
+                    match (hit_count >= 1u64) {
                         true -> leaf_count,
                         false ->
                             find_unique_typed_leaf_slice_loop(
@@ -102,7 +104,8 @@ machine find_unique_typed_leaf_slice_loop(
                 false -> find_unique_typed_leaf_slice_loop(target_leaves, leaf_count, leaf_index + 1u64, path_tag, scalar_type_tag, matched_index, hit_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_typed_element_slices(
@@ -115,16 +118,16 @@ public machine select_typed_element_slices(
     path_tag: u64,
     scalar_type_tag: u64
 ) -> TypedSelectionResult {
-    transition (leaf_count > source_leaves.length || leaf_count > target_leaves.length || window_end < window_start) {
+    let outcome: TypedSelectionResult = match (leaf_count > source_leaves.length || leaf_count > target_leaves.length || window_end < window_start) {
         true -> fail_typed_selection(),
         false -> {
             let view_length: u64 = window_end - window_start;
-            transition (element_index >= view_length || window_start > U64_MAX_VAL - element_index) {
+            match (element_index >= view_length || window_start > U64_MAX_VAL - element_index) {
                 true -> fail_typed_selection(),
                 false -> {
                     let position: u64 = window_start + element_index;
                     let matched_index: u64 = find_unique_typed_leaf_slice_loop(target_leaves, leaf_count, 0u64, path_tag, scalar_type_tag, leaf_count, 0u64);
-                    transition (matched_index >= leaf_count) {
+                    match (matched_index >= leaf_count) {
                         true -> fail_typed_selection(),
                         false ->
                             TypedSelectionResult {
@@ -137,5 +140,6 @@ public machine select_typed_element_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -103,7 +103,8 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         width: u32,
         height: u32
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         wayland_open(window, width, height)
     }
 
@@ -112,7 +113,8 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         title: @[u8],
         bounds: |api|::WindowBounds
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         wayland_open_hidden(window, title, bounds)
     }
 
@@ -126,14 +128,16 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         event: @mutable |api|::Event
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         poll_event(window, event)
     }
 
     machine wait(
         window: @|api|::Window
     ) -> bool8
-        blocks? {
+        blocks?
+    {
         blocks? wait_for_input(window)
     }
 
@@ -149,14 +153,16 @@ public WaylandWindowHost satisfies |api|::WindowHost {
         window: @mutable |api|::Window,
         pixels: @[u32]
     ) -> bool8
-        terminates? {
+        terminates?
+    {
         wayland_present(window, pixels)
     }
 
     machine close(
         window: @mutable |api|::Window
     )
-        terminates? {
+        terminates?
+    {
         wayland_close(window);
     }
 }
@@ -167,29 +173,41 @@ machine copy(
     offset: u64,
     index: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     transition {
         index == source.length -> true,
-        index < source.length && offset < 109 -> {
-            path[offset] = source[index];
-            copy(source, path, offset + 1, index + 1)
-        },
+        index < source.length && offset < 109 -> copy_advance(source, path, offset, index),
         _ -> false
+    }
+
+    machine copy_advance(
+        source: @[u8],
+        path: @mutable [u8; 110],
+        offset: u64,
+        index: u64
+    ) -> bool8
+        terminates?
+        requires index < source.length && offset < 109
+    {
+        path[offset] = source[index];
+        copy(source, path, offset + 1, index + 1)
     }
 }
 
 machine endpoint(
     path: @mutable [u8; 110]
 ) -> bool8
-    terminates? {
+    terminates?
+{
     path[0] = 1;
     mutable name: [u8; 108];
     let variable: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("WAYLAND_DISPLAY", @mutable name[..]);
-    transition variable {
+    let outcome: bool8 = match variable {
         |arguments|::EnvironmentRead::Ok { length } -> {
-            transition length > 0 && length < 108 {
+            match length > 0 && length < 108 {
                 true -> {
-                    transition name[0] == 47 {
+                    match name[0] == 47 {
                         true -> copy(@name[0..length], path, 2, 0),
                         false -> relative(@name[0..length], path)
                     }
@@ -199,19 +217,21 @@ machine endpoint(
         },
         |arguments|::EnvironmentRead::Missing -> relative("wayland-0", path),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine relative(
     name: @[u8],
     path: @mutable [u8; 110]
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable directory: [u8; 108];
     let variable: |arguments|::EnvironmentRead = |arguments|::ProcessEnvironmentReader::read_variable("XDG_RUNTIME_DIR", @mutable directory[..]);
-    transition variable {
+    let outcome: bool8 = match variable {
         |arguments|::EnvironmentRead::Ok { length } -> {
-            transition length > 0 && length < 106 && directory[0] == 47 {
+            match length > 0 && length < 106 && directory[0] == 47 {
                 true -> {
                     path[length + 2] = 47;
                     copy(@directory[0..length], path, 2, 0) && copy(name, path, length + 3, 0)
@@ -220,7 +240,8 @@ machine relative(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Peek before consuming a frame. A fragmented socket read must not lose
@@ -237,7 +258,7 @@ machine receive(
         false -> 0
     };
     let ready: i32 = Transport::poll(@mutable entry, 1, timeout);
-    transition {
+    let outcome: i32 = match {
         ready == 0 && !wait -> 0,
         ready != 1 || entry.ready != 1 -> -1,
         _ -> {
@@ -247,7 +268,7 @@ machine receive(
             };
             let header: i64 = Transport::recv(descriptor, words, 8, flags);
             let length: u64 = (words[1] >> 16) as u64;
-            transition {
+            match {
                 header > 0 && header < 8 && !wait -> 0,
                 header != 8 || length < 8 || length > 4096 || (length & 3) != 0 -> -1,
                 !wait && Transport::recv(descriptor, words, length, 66) < (length as i64) -> 0,
@@ -263,7 +284,8 @@ machine receive(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // One connection per owner. Initial object IDs are display 1, registry 2, sync 3, compositor 4, wm_base 5, shm 6,
@@ -271,7 +293,8 @@ machine receive(
 machine discover(
     window: @mutable |api|::Window
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable packet: [u32; 64];
     packet[0] = 1;
     packet[1] = 786433;
@@ -286,17 +309,26 @@ machine globals(
     window: @mutable |api|::Window,
     remaining: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable words: [u32; 1024];
     let status: i32 = receive(window, @mutable words, true);
     transition {
         status != 1 || remaining == 0 || words[0] == 1 -> false,
         words[0] == 3 -> window.compositor != 0 && window.shell != 0 && window.shared_memory != 0,
-        words[0] == 2 && (words[1] & 65535) == 0 -> {
-            record_global(window, @words);
-            globals(window, remaining - 1)
-        },
+        words[0] == 2 && (words[1] & 65535) == 0 -> record_and_continue(window, remaining - 1, @words),
         _ -> globals(window, remaining - 1)
+    }
+
+    machine record_and_continue(
+        window: @mutable |api|::Window,
+        remaining: u64,
+        words: @[u32; 1024]
+    ) -> bool8
+        terminates?
+    {
+        record_global(window, words);
+        globals(window, remaining)
     }
 }
 
@@ -306,7 +338,7 @@ machine record_global(
     window: @mutable |api|::Window,
     words: @[u32; 1024]
 ) {
-    transition {
+    match {
         // wp_cursor_shape_manager_v1. Bind only on the first pointer request.
         words[1] == 0x300000 && words[3] == 27 && words[4] == 0x635f7077 && words[5] == 0x6f737275 && words[6] == 0x68735f72 && words[7] == 0x5f657061 && words[8] == 0x616e616d && words[9] == 0x5f726567 && (words[10] & 0xFFFFFF) == 0x003176 && words[11] > 0 -> {
             window.wayland_cursor.manager_global = words[2];
@@ -345,7 +377,7 @@ machine record_global(
             window.shared_memory = words[2];
         },
         _ -> {}
-    }
+    };
 }
 
 // wl_surface inherits the negotiated wl_compositor version. Assign
@@ -393,7 +425,7 @@ machine configure(
     packet[36] = 9;
     // xdg_toplevel.set_min_size is double buffered. Send it before the
     // initial wl_surface.commit so it applies to the first configuration.
-    transition window.minimum_width != 0 || window.minimum_height != 0 {
+    let outcome: bool8 = match window.minimum_width != 0 || window.minimum_height != 0 {
         true -> {
             packet[37] = 9;
             packet[38] = 0x100008;
@@ -408,7 +440,8 @@ machine configure(
             packet[38] = 524294;
             Transport::send(window.descriptor, @packet, 156, 16384) == 156
         }
-    }
+    };
+    outcome
 }
 
 // Allocate new objects consecutively after the initial buffers.
@@ -417,13 +450,14 @@ public machine new_object(
     window: @mutable |api|::Window
 ) -> u32 {
     let identity: u32 = window.next_object;
-    transition identity >= 13 && identity < 0xFF000000 {
+    let outcome: u32 = match identity >= 13 && identity < 0xFF000000 {
         true -> {
             window.next_object = identity + 1;
             identity
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 // Cursor shape protocol v1 uses the latest wl_pointer.enter serial,
@@ -443,7 +477,7 @@ public machine set_cursor(
         |api|::Cursor::ResizeHorizontal -> 26,
         |api|::Cursor::ResizeVertical -> 27
     };
-    transition {
+    let outcome: bool8 = match {
         window.backend != 1 || !window.pointer_inside || window.pointer_id == 0 || window.wayland_cursor.manager_global == 0 -> false,
         window.wayland_cursor.applied == shape -> true,
         window.wayland_cursor.device == 0 && !bind_cursor(window) -> false,
@@ -453,7 +487,7 @@ public machine set_cursor(
             packet[1] = 0x100001;
             packet[2] = window.wayland_cursor.enter_serial;
             packet[3] = shape;
-            transition Transport::send(window.descriptor, @packet, 16, 16384) == 16 {
+            match Transport::send(window.descriptor, @packet, 16, 16384) == 16 {
                 true -> {
                     window.wayland_cursor.applied = shape;
                     true
@@ -461,13 +495,14 @@ public machine set_cursor(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine bind_cursor(
         window: @mutable |api|::Window
     ) -> bool8 {
         let manager: u32 = window.next_object;
-        transition manager >= 13 && manager < 0xFEFFFFFF {
+        let outcome: bool8 = match manager >= 13 && manager < 0xFEFFFFFF {
             true -> {
                 // Bind the manager at version 1 and request a device for this pointer.
                 mutable packet: [u32; 64];
@@ -488,7 +523,7 @@ public machine set_cursor(
                 packet[14] = 0x100001;
                 packet[15] = manager + 1;
                 packet[16] = window.pointer_id;
-                transition Transport::send(window.descriptor, @packet, 68, 16384) == 68 {
+                match Transport::send(window.descriptor, @packet, 68, 16384) == 68 {
                     true -> {
                         window.next_object = manager + 2;
                         window.wayland_cursor.device = manager + 1;
@@ -498,7 +533,8 @@ public machine set_cursor(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -562,22 +598,44 @@ machine pump(
     wait: bool8,
     remaining: u64
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable words: [u32; 1024];
     let status: i32 = receive(window, @mutable words, wait);
     transition {
         status == 0 -> false,
-        status < 0 || words[0] == 1 && (words[1] & 65535) == 0 -> {
-            event.kind = |api|::DISCONNECTED;
-            true
-        },
-        _ -> {
-            handle(window, event, @words);
-            transition {
-                event.kind != 0 -> true,
-                remaining == 0 -> false,
-                _ -> pump(window, event, wait, remaining - 1)
-            }
+        status < 0 || words[0] == 1 && (words[1] & 65535) == 0 -> pump_finish(window, event, wait, remaining),
+        _ -> pump_advance(window, event, wait, remaining, words, status)
+    }
+
+    machine pump_finish(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event,
+        wait: bool8,
+        remaining: u64
+    ) -> bool8
+        terminates?
+    {
+        event.kind = |api|::DISCONNECTED;
+        true
+    }
+
+    machine pump_advance(
+        window: @mutable |api|::Window,
+        event: @mutable |api|::Event,
+        wait: bool8,
+        remaining: u64,
+        words: [u32; 1024],
+        status: i32
+    ) -> bool8
+        terminates?
+        requires status > 0
+    {
+        handle(window, event, @words);
+        transition {
+            event.kind != 0 -> true,
+            remaining == 0 -> false,
+            _ -> pump(window, event, wait, remaining - 1)
         }
     }
 }
@@ -587,10 +645,10 @@ machine handle(
     event: @mutable |api|::Event,
     words: @[u32; 1024]
 ) {
-    transition {
+    match {
         words[0] == 2 && (words[1] & 65535) == 0 -> {
             record_global(window, words);
-            transition window.pool >= 0 && !bind_globals(window) {
+            match window.pool >= 0 && !bind_globals(window) {
                 true -> {
                     event.kind = |api|::DISCONNECTED;
                 },
@@ -622,7 +680,7 @@ machine handle(
         },
         // Only reuse source IDs after the compositor has released them.
         words[0] == 1 && words[1] == 0xC0001 && words[2] != window.selection.active -> {
-            transition {
+            match {
                 words[2] == window.selection.first_source -> {
                     window.selection.first_free = true;
                 },
@@ -633,10 +691,10 @@ machine handle(
             }
         },
         words[0] != 0 && (words[0] == window.selection.first_source || words[0] == window.selection.second_source) -> {
-            transition {
+            match {
                 (words[1] & 65535) == 1 -> {
                     let descriptor: i32 = next_descriptor(window);
-                    transition {
+                    match {
                         descriptor < 0 -> {
                             event.kind = |api|::DISCONNECTED;
                         },
@@ -676,7 +734,7 @@ machine handle(
         },
         window.keyboard_id != 0 && words[0] == window.keyboard_id -> {
             |seat|::keyboard_event(window, event, words);
-            transition event.kind != 0 && !window.input.focused {
+            match event.kind != 0 && !window.input.focused {
                 true -> {
                     clear(window, event);
                 },
@@ -684,7 +742,7 @@ machine handle(
             }
         },
         words[0] == 5 && words[1] == 0xC0000 -> {
-            transition !reply(window.descriptor, 5, 3, words[2]) {
+            match !reply(window.descriptor, 5, 3, words[2]) {
                 true -> {
                     event.kind = |api|::DISCONNECTED;
                 },
@@ -692,7 +750,7 @@ machine handle(
             }
         },
         words[0] == 8 && words[1] == 0xC0000 -> {
-            transition reply(window.descriptor, 8, 4, words[2]) {
+            match reply(window.descriptor, 8, 4, words[2]) {
                 true -> {
                     accept_size(window, event);
                 },
@@ -715,7 +773,7 @@ machine handle(
             window.busy[1] = false;
         },
         _ -> {}
-    }
+    };
 }
 
 // Surface version 6 sends its own preferred scale. On older surfaces
@@ -757,7 +815,7 @@ machine redraw_for_scale(
             event.kind = |api|::REDRAW;
         },
         false -> {}
-    }
+    };
 }
 
 // A zero axis leaves that choice to the client. Negative signed sizes
@@ -767,13 +825,13 @@ public machine propose_size(
     width: u32,
     height: u32
 ) {
-    transition width <= 2147483647 && height <= 2147483647 {
+    match width <= 2147483647 && height <= 2147483647 {
         true -> {
             window.pending_width = width;
             window.pending_height = height;
         },
         false -> {}
-    }
+    };
 }
 
 // Only a successful acknowledgement advances the client geometry.
@@ -823,7 +881,8 @@ machine share(
     height: u32
 ) -> i64
     requires width > 0 && width <= 8192 && height > 0 && height <= 8192
-    requires identity <= 0xFEFFFFFD {
+    requires identity <= 0xFEFFFFFD
+{
     let stride: u32 = width * 4;
     let size: u32 = stride * height;
     mutable packet: [u32; 64];
@@ -874,7 +933,7 @@ machine allocate(
     height: u32,
     identity: u32
 ) -> bool8 {
-    transition width > 0 && width <= 8192 && height > 0 && height <= 8192 && identity >= 10 && identity <= 0xFEFFFFFD {
+    let outcome: bool8 = match width > 0 && width <= 8192 && height > 0 && height <= 8192 && identity >= 10 && identity <= 0xFEFFFFFD {
         false -> false,
         true -> {
             let name: [u8; 7] = "window\0";
@@ -884,7 +943,7 @@ machine allocate(
                 true -> share(window, pool, identity, width, height),
                 false -> -1
             };
-            transition sent > 0 && sent as u64 == buffer_request_size(window) {
+            match sent > 0 && sent as u64 == buffer_request_size(window) {
                 true -> {
                     close_if_open(window.pool);
                     window.pool = pool;
@@ -910,7 +969,8 @@ machine allocate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine wayland_resize(
@@ -919,7 +979,7 @@ public machine wayland_resize(
     height: u32
 ) -> bool8 {
     let identity: u32 = window.next_object;
-    transition {
+    let outcome: bool8 = match {
         window.backend != 1 || !window.configured || window.pool < 0 -> false,
         width == window.width && height == window.height -> true,
         identity >= 13 && identity <= 0xFEFFFFFD && allocate(window, width, height, identity) -> {
@@ -927,7 +987,8 @@ public machine wayland_resize(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine submit(
@@ -935,9 +996,11 @@ machine submit(
     pixels: @[u32],
     slot: u64
 ) -> bool8
-    requires slot < 2 {
+    requires slot < 2
+{
     let scale: u32 = window.scale.requested;
-    transition scale > 0 && window.width % scale == 0 && window.height % scale == 0 && pixels.length > 0 && pixels.length <= 67108864 && pixels.length == (window.width as u64) * (window.height as u64) {
+    let outcome: bool8 = match scale > 0 && window.width % scale == 0 && window.height % scale == 0 && pixels.length > 0 && pixels.length <= 67108864
+            && pixels.length == (window.width as u64) * (window.height as u64) {
         true -> {
             let length: u64 = pixels.length * 4;
             let offset: i64 = (length * slot) as i64;
@@ -969,7 +1032,7 @@ machine submit(
                     64
                 }
             };
-            transition Transport::pwrite(window.pool, @pixels[0], length, offset) == (length as i64) && Transport::send(window.descriptor, @packet, size, 16384) == (size as i64) {
+            match Transport::pwrite(window.pool, @pixels[0], length, offset) == (length as i64) && Transport::send(window.descriptor, @packet, size, 16384) == (size as i64) {
                 true -> {
                     window.busy[slot] = true;
                     window.scale.applied = scale;
@@ -979,7 +1042,8 @@ machine submit(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine wayland_present(
@@ -999,24 +1063,27 @@ public machine wayland_present(
 public machine wait_for_input(
     window: @|api|::Window
 ) -> bool8
-    blocks? {
-    transition {
+    blocks?
+{
+    let outcome: bool8 = match {
         window.backend != 1 || window.descriptor < 0 || !window.configured -> false,
         window.input.pending != 0 -> true,
         _ -> {
             mutable entry: PollEntry = PollEntry { descriptor: window.descriptor, events: 1, ready: 0 };
             Transport::poll(@mutable entry, 1, -1) > 0
         }
-    }
+    };
+    outcome
 }
 
 public machine poll_event(
     window: @mutable |api|::Window,
     event: @mutable |api|::Event
 ) -> bool8
-    terminates? {
+    terminates?
+{
     event.kind = 0;
-    transition {
+    let outcome: bool8 = match {
         window.backend == 1 && !window.configured -> {
             event.kind = |api|::DISCONNECTED;
             true
@@ -1026,13 +1093,14 @@ public machine poll_event(
             |api|::pending_text(@mutable window.input, event) || pump(window, event, false, 64)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine wayland_close(
     window: @mutable |api|::Window
 ) {
-    transition window.backend == 1 {
+    match window.backend == 1 {
         true -> {
             |keyboard|::reset(window);
             |linux_input|::finish(window);
@@ -1053,7 +1121,7 @@ public machine wayland_close(
             window.configured = false;
             window.hidden = false;
             window.backend = 0;
-            transition window.pool >= 0 {
+            match window.pool >= 0 {
                 true -> {
                     _ = Transport::close(window.pool);
                 },
@@ -1061,7 +1129,7 @@ public machine wayland_close(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine wayland_open_hidden(
@@ -1069,8 +1137,9 @@ public machine wayland_open_hidden(
     title: @[u8],
     bounds: |api|::WindowBounds
 ) -> bool8
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: bool8 = match {
         !|api|::valid_start(window, title, bounds) || !wayland_open(window, bounds.width, bounds.height) -> false,
         set_title(window.descriptor, title) -> {
             window.hidden = true;
@@ -1080,7 +1149,8 @@ public machine wayland_open_hidden(
             wayland_close(window);
             false
         }
-    }
+    };
+    outcome
 }
 
 // xdg_toplevel.set_title on object 9. Count the trailing NUL in the
@@ -1090,7 +1160,7 @@ machine set_title(
     title: @[u8]
 ) -> bool8 {
     mutable packet: [u8; 4096];
-    transition title.length <= 4083 && |slice|::copy_range::<u8>(title, @mutable packet[..], 0, 12, title.length) {
+    let outcome: bool8 = match title.length <= 4083 && |slice|::copy_range::<u8>(title, @mutable packet[..], 0, 12, title.length) {
         false -> false,
         true -> {
             let bytes_with_nul: u32 = (title.length as u32) + 1;
@@ -1102,20 +1172,22 @@ machine set_title(
             let header: |transport|::Message = |transport|::Message { vectors: address_of(@vector), count: 1, .. };
             Transport::sendmsg(descriptor, @header, 16384) == (length as i64)
         }
-    }
+    };
+    outcome
 }
 
 // The first buffer attachment after show maps the surface.
 public machine wayland_show(
     window: @mutable |api|::Window
 ) -> bool8 {
-    transition window.backend == 1 && window.configured {
+    let outcome: bool8 = match window.backend == 1 && window.configured {
         true -> {
             window.hidden = false;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine wayland_open(
@@ -1123,12 +1195,13 @@ public machine wayland_open(
     width: u32,
     height: u32
 ) -> bool8
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 110];
-    transition |api|::valid_dimensions(window, width, height) && endpoint(@mutable path) {
+    let outcome: bool8 = match |api|::valid_dimensions(window, width, height) && endpoint(@mutable path) {
         true -> {
             let descriptor: i32 = Transport::socket(1, 524289, 0);
-            transition descriptor >= 0 {
+            match descriptor >= 0 {
                 true -> {
                     window.first_fd = -1;
                     window.second_fd = -1;
@@ -1165,7 +1238,7 @@ public machine wayland_open(
                     mutable event: |api|::Event;
                     // Bound stalled sends and partial startup frames as well as poll.
                     let timeout: Timeout = Timeout { seconds: 3, microseconds: 0 };
-                    transition Transport::setsockopt(descriptor, 1, 20, @timeout, 16) == 0 && Transport::setsockopt(descriptor, 1, 21, @timeout, 16) == 0
+                    match Transport::setsockopt(descriptor, 1, 20, @timeout, 16) == 0 && Transport::setsockopt(descriptor, 1, 21, @timeout, 16) == 0
                             && Transport::connect(descriptor, @path, 110) == 0 && discover(window) && configure(window) && pump(
                             window,
                             @mutable event,
@@ -1183,7 +1256,8 @@ public machine wayland_open(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Receive one wire message and any queued SCM_RIGHTS descriptors.
@@ -1193,7 +1267,8 @@ machine consume(
     length: u64,
     flags: i32
 ) -> i32
-    requires length <= 4096 {
+    requires length <= 4096
+{
     let vector: |transport|::Vector = |transport|::Vector { base: address_of(@mutable words[0]), length: length };
     mutable control: |transport|::Control;
     mutable header: |transport|::Message = |transport|::Message {
@@ -1206,7 +1281,7 @@ machine consume(
         flags: 0
     };
     let received: i64 = |transport|::InputTransport::receive(window.descriptor, @mutable header, flags);
-    transition {
+    let outcome: i32 = match {
         header.size >= 20 && control.level == 1 && control.kind == 1 -> {
             let first: bool8 = enqueue(window, control.descriptor);
             let second: bool8 = control.length < 24 || enqueue(window, control.padding);
@@ -1217,7 +1292,8 @@ machine consume(
         },
         (header.flags & 8) != 0 || received != (length as i64) -> -1,
         _ -> 1
-    }
+    };
+    outcome
 }
 
 // File descriptors travel in wire order, possibly ahead of their events.
@@ -1227,7 +1303,7 @@ machine enqueue(
     window: @mutable |api|::Window,
     descriptor: i32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         window.first_fd < 0 -> {
             window.first_fd = descriptor;
             true
@@ -1240,7 +1316,8 @@ machine enqueue(
             _ = Transport::close(descriptor);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine next_descriptor(
@@ -1255,12 +1332,12 @@ machine next_descriptor(
 machine close_if_open(
     descriptor: i32
 ) {
-    transition descriptor >= 0 {
+    match descriptor >= 0 {
         true -> {
             _ = Transport::close(descriptor);
         },
         false -> {}
-    }
+    };
 }
 
 machine drop_request(
@@ -1276,7 +1353,7 @@ machine keymap(
     size: u32
 ) {
     let descriptor: i32 = next_descriptor(window);
-    transition format == 1 && descriptor >= 0 {
+    match format == 1 && descriptor >= 0 {
         true -> {
             |keyboard|::install(window, descriptor, size);
             close_if_open(descriptor);
@@ -1285,7 +1362,7 @@ machine keymap(
             |keyboard|::reset(window);
             close_if_open(descriptor);
         }
-    }
+    };
 }
 
 machine capabilities(
@@ -1306,7 +1383,7 @@ machine capabilities(
         false -> window.keyboard_id
     };
     window.keyboard_id = keyboard_id;
-    transition {
+    match {
         pointer && (window.pointer_id == 0 || !reply(window.descriptor, window.seat_id, 0, window.pointer_id)) -> {
             event.kind = |api|::DISCONNECTED;
         },
@@ -1314,7 +1391,7 @@ machine capabilities(
             event.kind = |api|::DISCONNECTED;
         },
         _ -> {}
-    }
+    };
 }
 
 // wl_data_offer.offer strings describe the pending offer, not the current
@@ -1324,10 +1401,10 @@ public machine observe(
     event: @mutable |api|::Event,
     words: @[u32; 1024]
 ) {
-    transition {
+    match {
         window.selection.pending != 0 && words[0] == window.selection.pending -> {
             let mime: u32 = text_format(words);
-            transition mime > window.selection.pending_mime {
+            match mime > window.selection.pending_mime {
                 true -> {
                     window.selection.pending_mime = mime;
                 },
@@ -1342,7 +1419,7 @@ public machine observe(
         },
         words[1] == 0xC0005 -> {
             clear(window, event);
-            transition words[2] != 0 && words[2] == window.selection.pending {
+            match words[2] != 0 && words[2] == window.selection.pending {
                 true -> {
                     window.selection.offer = words[2];
                     window.selection.mime = window.selection.pending_mime;
@@ -1360,7 +1437,7 @@ public machine observe(
             window.selection.pending = 0;
         },
         _ -> {}
-    }
+    };
 }
 
 machine clear(
@@ -1377,12 +1454,12 @@ machine discard(
     offer: u32,
     event: @mutable |api|::Event
 ) {
-    transition offer != 0 {
+    match offer != 0 {
         true -> {
             mutable packet: [u32; 64];
             packet[0] = offer;
             packet[1] = 0x80002;
-            transition Transport::send(descriptor, @packet, 8, 16384) != 8 {
+            match Transport::send(descriptor, @packet, 8, 16384) != 8 {
                 true -> {
                     event.kind = |api|::DISCONNECTED;
                 },
@@ -1390,7 +1467,7 @@ machine discard(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine text_format(

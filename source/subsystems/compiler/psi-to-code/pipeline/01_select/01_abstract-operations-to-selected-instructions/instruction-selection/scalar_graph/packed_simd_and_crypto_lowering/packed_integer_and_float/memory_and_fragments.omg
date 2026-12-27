@@ -130,7 +130,7 @@ machine emit_packed_128_memory_route(
 public machine fragmented_low_bit_mask(
     width: u64
 ) -> u64 {
-    match width == 64u64 {
+    let outcome: u64 = match width == 64u64 {
         true -> |pif_core|::MAX_U64,
         false ->
             match width >= 1u64 && width < 64u64 {
@@ -143,7 +143,8 @@ public machine fragmented_low_bit_mask(
                 },
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine wrapping_shift_left_u64(
@@ -151,15 +152,17 @@ machine wrapping_shift_left_u64(
     shift_amount: u64
 ) -> u64
     requires shift_amount < 64u64
-    terminates by shift_amount {
-    transition (shift_amount == 0u64) {
+    terminates by shift_amount
+{
+    let outcome: u64 = match (shift_amount == 0u64) {
         true -> value,
         false -> {
             let low_63_bits: u64 = value & |pif_core|::MAX_LOW_63_MASK;
             let doubled: u64 = low_63_bits * 2u64;
             wrapping_shift_left_u64(doubled, shift_amount - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::container_width`.
@@ -170,7 +173,7 @@ public machine validate_fragment_container(
     let width_ok: bool8 = fragment.width >= 1u64 && fragment.width <= 64u64;
     let destination_ok: bool8 = fragment.destination_lsb <= fragment.container_width_bits && fragment.width <= fragment.container_width_bits - fragment.destination_lsb;
     let source_ok: bool8 = fragment.source_lsb <= 64u64 && fragment.width <= 64u64 - fragment.source_lsb;
-    match container_width_ok && width_ok && destination_ok && source_ok {
+    let outcome: |pif_core|::ContainerWidthCheck = match container_width_ok && width_ok && destination_ok && source_ok {
         false -> |pif_core|::ContainerWidthCheck {
                 valid: false,
                 width_bytes: 0u32,
@@ -184,7 +187,8 @@ public machine validate_fragment_container(
                 diagnostic: |pif_core|::LoweringDiagnostic::Ok
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_storage_footprint(
@@ -196,7 +200,7 @@ machine emit_storage_footprint(
     is_write: bool8,
     is_scalar_write: bool8
 ) -> bool8 {
-    match target.kind {
+    let outcome: bool8 = match target.kind {
         |pif_core|::StorageAccessKind::Place ->
             match target.base_byte_offset <= |pif_core|::MAX_U32 - offset {
                 false -> {
@@ -258,7 +262,8 @@ machine emit_storage_footprint(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_fragment_constant(
@@ -294,7 +299,7 @@ machine emit_fragment_shift(
     shift_amount: u64,
     shift_left: bool8
 ) -> u32 {
-    match shift_amount == 0u64 {
+    let outcome: u32 = match shift_amount == 0u64 {
         true -> input_register,
         false ->
             match shift_amount < 64u64 {
@@ -316,7 +321,8 @@ machine emit_fragment_shift(
                     output_register
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_fragment_mask_low_bits(
@@ -327,7 +333,7 @@ machine emit_fragment_mask_low_bits(
     width: u64
 ) -> u32 {
     let plan: |pif_core|::MaskLoweringPlan = |pif_core|::plan_mask_low_bits(architecture, width);
-    match |pif_core|::diagnostic_is_ok(plan.diagnostic) {
+    let outcome: u32 = match |pif_core|::diagnostic_is_ok(plan.diagnostic) {
         false -> {
             state.diagnostic = plan.diagnostic;
             input_register
@@ -352,7 +358,8 @@ machine emit_fragment_mask_low_bits(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fragmented_scalar.rs::load_container`.
@@ -364,7 +371,7 @@ public machine lower_fragmented_load_container(
     memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
     state: @mutable |pif_core|::EmissionState
 ) -> |pif_core|::LoweringDiagnostic {
-    match width > 8u32 {
+    let outcome: |pif_core|::LoweringDiagnostic = match width > 8u32 {
         true -> {
             state.diagnostic = |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier;
             |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier
@@ -378,7 +385,8 @@ public machine lower_fragmented_load_container(
                 },
                 false -> load_byte_loop(target, offset, width, 0u32, false, 0u32, instructions, memory_accesses, state)
             }
-    }
+    };
+    outcome
 
     machine load_byte_loop(
         loop_target: |pif_core|::StorageAccessTarget,
@@ -393,14 +401,15 @@ public machine lower_fragmented_load_container(
     ) -> |pif_core|::LoweringDiagnostic
         requires container_bytes <= 8u32
         requires byte_position <= container_bytes
-        terminates by container_bytes - byte_position {
-        transition (byte_position < container_bytes) {
+        terminates by container_bytes - byte_position
+    {
+        let outcome: |pif_core|::LoweringDiagnostic = match (byte_position < container_bytes) {
             false -> {
                 loop_state.result_register = container_register;
                 loop_state.diagnostic
             },
             true -> {
-                transition (base_offset <= |pif_core|::MAX_U32 - byte_position) {
+                match (base_offset <= |pif_core|::MAX_U32 - byte_position) {
                     false -> {
                         loop_state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
                         |pif_core|::LoweringDiagnostic::OffsetOverflow
@@ -429,7 +438,7 @@ public machine lower_fragmented_load_container(
                                 emit_fragment_binary(loop_instructions, loop_state, |pif_core|::SelectedOpTag::BitwiseOrI64, container_register, shifted_byte)
                         };
                         let current_status: |pif_core|::LoweringDiagnostic = loop_state.diagnostic;
-                        transition |pif_core|::diagnostic_is_ok(current_status) {
+                        match |pif_core|::diagnostic_is_ok(current_status) {
                             false -> current_status,
                             true ->
                                 load_byte_loop(
@@ -447,7 +456,8 @@ public machine lower_fragmented_load_container(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -462,13 +472,14 @@ public machine lower_fragmented_store_container(
     memory_accesses: @mutable [|pif_core|::EmittedMemoryAccess],
     state: @mutable |pif_core|::EmissionState
 ) -> |pif_core|::LoweringDiagnostic {
-    match width > 8u32 {
+    let outcome: |pif_core|::LoweringDiagnostic = match width > 8u32 {
         true -> {
             state.diagnostic = |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier;
             |pif_core|::LoweringDiagnostic::ContainerExceedsRegisterCarrier
         },
         false -> store_byte_loop(target, offset, width, bits_register, is_scalar_write, 0u32, instructions, memory_accesses, state)
-    }
+    };
+    outcome
 
     machine store_byte_loop(
         loop_target: |pif_core|::StorageAccessTarget,
@@ -483,11 +494,12 @@ public machine lower_fragmented_store_container(
     ) -> |pif_core|::LoweringDiagnostic
         requires container_bytes <= 8u32
         requires byte_position <= container_bytes
-        terminates by container_bytes - byte_position {
-        transition (byte_position < container_bytes) {
+        terminates by container_bytes - byte_position
+    {
+        let outcome: |pif_core|::LoweringDiagnostic = match (byte_position < container_bytes) {
             false -> loop_state.diagnostic,
             true -> {
-                transition (base_offset <= |pif_core|::MAX_U32 - byte_position) {
+                match (base_offset <= |pif_core|::MAX_U32 - byte_position) {
                     false -> {
                         loop_state.diagnostic = |pif_core|::LoweringDiagnostic::OffsetOverflow;
                         |pif_core|::LoweringDiagnostic::OffsetOverflow
@@ -510,7 +522,7 @@ public machine lower_fragmented_store_container(
                             )
                         );
                         let current_status: |pif_core|::LoweringDiagnostic = loop_state.diagnostic;
-                        transition |pif_core|::diagnostic_is_ok(current_status) {
+                        match |pif_core|::diagnostic_is_ok(current_status) {
                             false -> current_status,
                             true ->
                                 store_byte_loop(
@@ -528,6 +540,7 @@ public machine lower_fragmented_store_container(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

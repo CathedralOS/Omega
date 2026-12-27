@@ -75,7 +75,7 @@ public data BoundaryMachineDeclaration [copy] {
 public machine result_is_unit(
     result: BoundaryMachineResult
 ) -> bool8 {
-    match result {
+    transition result {
         BoundaryMachineResult::Unit -> true,
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> false,
         BoundaryMachineResult::Structural { desc as _desc } -> false
@@ -85,7 +85,7 @@ public machine result_is_unit(
 public machine result_has_scalar(
     result: BoundaryMachineResult
 ) -> bool8 {
-    match result {
+    transition result {
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> true,
         BoundaryMachineResult::Unit -> false,
         BoundaryMachineResult::Structural { desc as _desc } -> false
@@ -95,7 +95,7 @@ public machine result_has_scalar(
 public machine result_scalar_type(
     result: BoundaryMachineResult
 ) -> u32 {
-    match result {
+    transition result {
         BoundaryMachineResult::Scalar { scalar_type as state, domain_id as _d } -> state,
         BoundaryMachineResult::Unit -> 0u32,
         BoundaryMachineResult::Structural { desc as _desc } -> 0u32
@@ -105,7 +105,7 @@ public machine result_scalar_type(
 public machine result_has_structural(
     result: BoundaryMachineResult
 ) -> bool8 {
-    match result {
+    transition result {
         BoundaryMachineResult::Structural { desc as _desc } -> true,
         BoundaryMachineResult::Unit -> false,
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> false
@@ -115,7 +115,7 @@ public machine result_has_structural(
 public machine result_structural_type(
     result: BoundaryMachineResult
 ) -> u64 {
-    match result {
+    transition result {
         BoundaryMachineResult::Structural { desc as depth } -> depth.structural_type,
         BoundaryMachineResult::Unit -> 0u64,
         BoundaryMachineResult::Scalar { scalar_type as _s, domain_id as _d } -> 0u64
@@ -135,22 +135,24 @@ machine u64_slices_equal_step(
     requires length <= left.length - left_start
     requires length <= right.length - right_start
     requires element_index <= length
-    terminates by length - element_index {
-    transition element_index == length {
+    terminates by length - element_index
+{
+    let outcome: bool8 = match element_index == length {
         true -> true,
         false -> {
-            transition left[left_start + element_index] != right[right_start + element_index] {
+            match left[left_start + element_index] != right[right_start + element_index] {
                 true -> false,
                 false -> u64_slices_equal_step(left, left_start, right, right_start, element_index + 1u64, length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine result_structural_desc(
     result: BoundaryMachineResult
 ) -> StructuralResultDescriptor {
-    match result {
+    transition result {
         BoundaryMachineResult::Structural { desc as depth } -> depth,
         BoundaryMachineResult::Unit ->
             StructuralResultDescriptor {
@@ -179,23 +181,23 @@ public machine result_matches_structural(
     quals: @[u64],
     proj_quals: @[u64]
 ) -> bool8 {
-    transition result_has_structural(expected) {
+    let outcome: bool8 = match result_has_structural(expected) {
         false -> false,
         true -> {
             let exp: StructuralResultDescriptor = result_structural_desc(expected);
-            transition exp.structural_type != actual.structural_type || exp.multiplicity != actual.multiplicity || exp.quals_len != actual.quals_len
+            match exp.structural_type != actual.structural_type || exp.multiplicity != actual.multiplicity || exp.quals_len != actual.quals_len
                     || exp.proj_len != actual.proj_len {
                 true -> false,
                 false -> {
-                    transition exp.quals_start <= quals.length && actual.quals_start <= quals.length && exp.proj_start <= proj_quals.length && actual.proj_start <= proj_quals.length {
+                    match exp.quals_start <= quals.length && actual.quals_start <= quals.length && exp.proj_start <= proj_quals.length && actual.proj_start <= proj_quals.length {
                         false -> false,
                         true -> {
-                            transition exp.quals_len <= quals.length - exp.quals_start && actual.quals_len <= quals.length - actual.quals_start
-                                    && exp.proj_len <= proj_quals.length - exp.proj_start && actual.proj_len <= proj_quals.length - actual.proj_start {
+                            match exp.quals_len <= quals.length - exp.quals_start && actual.quals_len <= quals.length - actual.quals_start && exp.proj_len <= proj_quals.length - exp.proj_start
+                                    && actual.proj_len <= proj_quals.length - actual.proj_start {
                                 false -> false,
                                 true -> {
                                     let q_ok: bool8 = u64_slices_equal_step(quals, exp.quals_start, quals, actual.quals_start, 0u64, exp.quals_len);
-                                    transition q_ok {
+                                    match q_ok {
                                         false -> false,
                                         true -> u64_slices_equal_step(proj_quals, exp.proj_start, proj_quals, actual.proj_start, 0u64, exp.proj_len)
                                     }
@@ -206,13 +208,14 @@ public machine result_matches_structural(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine static_interrupt_operation(
     exec: CheckedBoundaryExecution
 ) -> InterruptOperation {
-    match exec {
+    transition exec {
         CheckedBoundaryExecution::StaticInterruptInstall -> InterruptOperation::Present { code: |arch|::STATIC_INT_INSTALL },
         CheckedBoundaryExecution::StaticInterruptContext -> InterruptOperation::Present { code: |arch|::STATIC_INT_CONTEXT },
         CheckedBoundaryExecution::StaticInterruptBeginCompletion -> InterruptOperation::Present { code: |arch|::STATIC_INT_BEGIN_COMPLETION },
@@ -233,7 +236,7 @@ public machine static_interrupt_operation(
 public machine execution_compiler_owned(
     exec: CheckedBoundaryExecution
 ) -> bool8 {
-    match exec {
+    transition exec {
         CheckedBoundaryExecution::Provider -> false,
         CheckedBoundaryExecution::NumericPrimitive -> true,
         CheckedBoundaryExecution::LayoutTargetFacts -> true,
@@ -254,7 +257,7 @@ public machine execution_compiler_owned(
 public machine execution_placement_operation(
     exec: CheckedBoundaryExecution
 ) -> u8 {
-    match exec {
+    transition exec {
         CheckedBoundaryExecution::AccessView -> PLACEMENT_OP_VIEW,
         CheckedBoundaryExecution::Provider -> PLACEMENT_OP_NONE,
         CheckedBoundaryExecution::NumericPrimitive -> PLACEMENT_OP_NONE,
@@ -276,7 +279,7 @@ machine execution_hosted_requirement(
     exec: CheckedBoundaryExecution,
     fallback: u64
 ) -> u64 {
-    match exec {
+    transition exec {
         CheckedBoundaryExecution::HostedPrimitive { operation as _op, requirement as req } -> req,
         CheckedBoundaryExecution::Provider -> fallback,
         CheckedBoundaryExecution::NumericPrimitive -> fallback,
@@ -307,7 +310,7 @@ public machine external_completion_requirement(
 machine is_scalar_param(
     kind: BoundaryParameterKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         BoundaryParameterKind::Scalar -> true,
         BoundaryParameterKind::Structural -> false
     }
@@ -333,19 +336,21 @@ public machine has_valid_parameter_order(
         scalars: u64
     ) -> bool8
         requires remaining <= order.length
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             scalars > remaining -> false,
             remaining == 0 -> true,
             _ -> {
                 let scalar: bool8 = is_scalar_param(order[remaining - 1]);
-                transition {
+                match {
                     !scalar -> check(order, remaining - 1, scalars),
                     scalars == 0 -> false,
                     _ -> check(order, remaining - 1, scalars - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -353,24 +358,26 @@ public machine has_valid_parameter_order(
 public machine structural_contract_result_place(
     decl: BoundaryMachineDeclaration
 ) -> u64 {
-    transition result_has_structural(decl.result) && decl.structural_param_len < 18446744073709551615u64 {
+    let outcome: u64 = match result_has_structural(decl.result) && decl.structural_param_len < 18446744073709551615u64 {
         false -> 0u64,
         true -> {
             decl.structural_param_len + 1u64
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BoundaryMachineDeclaration::scalar_contract_result` (returns 0 if absent).
 public machine scalar_contract_result_value(
     decl: BoundaryMachineDeclaration
 ) -> u64 {
-    transition result_has_scalar(decl.result) && decl.scalar_param_len < 18446744073709551615u64 {
+    let outcome: u64 = match result_has_scalar(decl.result) && decl.scalar_param_len < 18446744073709551615u64 {
         false -> 0u64,
         true -> {
             decl.scalar_param_len + 1u64
         }
-    }
+    };
+    outcome
 }
 
 // On insufficient storage count gives the required length. No prefix is
@@ -391,7 +398,7 @@ public machine collect_reach_beyond_owning_supply(
     let ceiling: u64 = decl.published_ceiling_start;
     let total_count: u64 = decl.fixed_reach_len;
     let mask: u64 = decl.published_ceiling_len;
-    transition {
+    let outcome: ReachCollection = match {
         fixed > services.length || total_count > services.length - fixed -> ReachCollection { .. },
         ceiling > services.length || mask > services.length - ceiling -> ReachCollection { .. },
         total_count > 18446744073709551615u64 - mask -> ReachCollection { .. },
@@ -399,12 +406,13 @@ public machine collect_reach_beyond_owning_supply(
             let left_slice: @[u64] = @services[fixed..fixed + total_count];
             let bytes: @[u64] = @services[ceiling..ceiling + mask];
             let needed: u64 = collect(left_slice, bytes, decl, @mutable output[..0]);
-            transition needed > output.length {
+            match needed > output.length {
                 true -> ReachCollection { ok: false, count: needed },
                 false -> ReachCollection { ok: true, count: collect(left_slice, bytes, decl, output) }
             }
         }
-    }
+    };
+    outcome
 
     machine collect(
         left_slice: @[u64],
@@ -424,8 +432,9 @@ public machine collect_reach_beyond_owning_supply(
         used: u64
     ) -> u64
         requires index <= row.length
-        terminates by row.length - index {
-        transition {
+        terminates by row.length - index
+    {
+        let outcome: u64 = match {
             index == row.length -> used,
             decl.has_owning_service && row[index] == decl.owning_service -> append(row, index + 1, decl, output, used),
             _ -> {
@@ -437,7 +446,8 @@ public machine collect_reach_beyond_owning_supply(
                 };
                 append(row, index + 1, decl, output, used +| 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,26 +461,28 @@ machine find_boundary_unique_step(
 ) -> u64
     requires declaration_index <= declaration_count
     requires declaration_count <= declarations.length
-    terminates by declaration_count - declaration_index {
-    transition declaration_index == declaration_count {
+    terminates by declaration_count - declaration_index
+{
+    let outcome: u64 = match declaration_index == declaration_count {
         true -> {
-            transition found_count == 1u64 {
+            match found_count == 1u64 {
                 true -> first_index,
                 false -> declaration_count
             }
         },
         false -> {
-            transition declarations[declaration_index].id == target_id {
+            match declarations[declaration_index].id == target_id {
                 false -> find_boundary_unique_step(declarations, declaration_index + 1u64, declaration_count, target_id, found_count, first_index),
                 true -> {
-                    transition found_count == 0u64 {
+                    match found_count == 0u64 {
                         true -> find_boundary_unique_step(declarations, declaration_index + 1u64, declaration_count, target_id, 1u64, declaration_index),
                         false -> declaration_count
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `find_boundary_machine` (returns `declaration_count` when missing or duplicated).
@@ -479,6 +491,7 @@ public machine find_boundary_machine(
     declaration_count: u64,
     target_id: u64
 ) -> u64
-    requires declaration_count <= declarations.length {
+    requires declaration_count <= declarations.length
+{
     find_boundary_unique_step(declarations, 0u64, declaration_count, target_id, 0u64, declaration_count)
 }

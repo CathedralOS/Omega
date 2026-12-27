@@ -40,7 +40,7 @@ public machine integer_type(
     bits: u16,
     signed: bool8
 ) -> u8 {
-    transition bits >= 1 && bits <= 64 {
+    let outcome: u8 = match bits >= 1 && bits <= 64 {
         false -> SCALAR_TYPE_INVALID,
         true -> {
             let sign: u16 = match signed {
@@ -49,7 +49,8 @@ public machine integer_type(
             };
             ((65 - bits) * 2 + sign) as u8
         }
-    }
+    };
+    outcome
 }
 
 public machine is_integer(
@@ -61,7 +62,7 @@ public machine is_integer(
 public machine integer_bits(
     ty: u8
 ) -> u16 {
-    match ty >= SCALAR_TYPE_U64 && ty <= 129 {
+    transition ty >= SCALAR_TYPE_U64 && ty <= 129 {
         true -> 65 - ((ty as u16) / 2),
         false -> 0
     }
@@ -181,7 +182,7 @@ public machine float_op_is_binary(
 public machine float_op_result_type(
     sub_op: u8
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         sub_op <= FLOAT_OP_DIV_F64 ->
             match (sub_op & 1u8) != 0u8 {
                 true -> SCALAR_TYPE_F64,
@@ -198,7 +199,8 @@ public machine float_op_result_type(
         sub_op == FLOAT_OP_F32_TO_F64 -> SCALAR_TYPE_F64,
         sub_op == FLOAT_OP_F64_TO_F32 -> SCALAR_TYPE_F32,
         _ -> SCALAR_TYPE_INVALID
-    }
+    };
+    outcome
 }
 
 public machine valid_scalar_float_op(
@@ -206,13 +208,14 @@ public machine valid_scalar_float_op(
     result_type: u8,
     has_right: bool8
 ) -> bool8 {
-    transition sub_op_raw < (FLOAT_OP_COUNT as u64) {
+    let outcome: bool8 = match sub_op_raw < (FLOAT_OP_COUNT as u64) {
         false -> false,
         true -> {
             let sub_op: u8 = sub_op_raw as u8;
             float_op_is_binary(sub_op) == has_right && float_op_result_type(sub_op) == result_type
         }
-    }
+    };
+    outcome
 }
 
 // Byte-sequence predicate identifiers matching `encode_scan_byte_sequence`.
@@ -255,13 +258,14 @@ public machine valid_integer_conversion(
 ) -> bool8 {
     let from_bits: u16 = integer_bits(source);
     let to_bits: u16 = integer_bits(target);
-    match {
+    let outcome: bool8 = match {
         site == 0 || from_bits == 0 || to_bits == 0 -> false,
         kind == ADMIT_OP_INTEGER_EXACT_CAST -> obligation != 0,
         kind != ADMIT_OP_INTEGER_WIDEN || obligation != 0 -> false,
         signed_integer(source) == signed_integer(target) -> from_bits <= to_bits,
         _ -> signed_integer(target) && from_bits < to_bits
-    }
+    };
+    outcome
 }
 
 // TrappingInteger tags follow the checked Psi primitive. Zero is
@@ -392,7 +396,7 @@ public machine append_scalar_types(
 ) -> ScalarTypeSpanResult {
     let start: u64 = dest.count;
     let count: u64 = source.length;
-    transition count <= 4294967295u64 && start <= dest_types.length && count <= dest_types.length - start && start <= 4294967295u64 {
+    let outcome: ScalarTypeSpanResult = match count <= 4294967295u64 && start <= dest_types.length && count <= dest_types.length - start && start <= 4294967295u64 {
         false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
         true -> {
             copy_bytes(source, @mutable dest_types[start..start + count], 0u64);
@@ -402,7 +406,8 @@ public machine append_scalar_types(
                 span: |call_defs|::ScalarTypeSpan { start: start as u32, count: count as u32 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_bytes(
         source: @[u8],
@@ -412,13 +417,13 @@ public machine append_scalar_types(
         requires index <= source.length && source.length <= destination.length
         terminates by source.length - index
     {
-        transition index < source.length {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_bytes(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -431,10 +436,11 @@ public machine copy_scalar_type_span(
 ) -> ScalarTypeSpanResult {
     let start: u64 = span.start as u64;
     let count: u64 = span.count as u64;
-    transition scalar_type_span_valid(source, source_types, span) && start <= source_types.length && count <= source_types.length - start {
+    let outcome: ScalarTypeSpanResult = match scalar_type_span_valid(source, source_types, span) && start <= source_types.length && count <= source_types.length - start {
         false -> ScalarTypeSpanResult { ok: false, span: |call_defs|::ScalarTypeSpan { .. } },
         true -> append_scalar_types(dest, dest_types, @source_types[start..start + count])
-    }
+    };
+    outcome
 }
 
 public data AdmittedCallingPolicyInput [copy] {
@@ -547,12 +553,13 @@ public machine valid_comparison(
 ) -> bool8 {
     let left: u8 = operands.left_type;
     let right: u8 = operands.right_type;
-    match {
+    let outcome: bool8 = match {
         result != SCALAR_TYPE_BOOL || operands.predicate > COMPARE_LESS_OR_EQUAL -> false,
         left == SCALAR_TYPE_BOOL -> right == SCALAR_TYPE_BOOL && operands.predicate == COMPARE_EQUAL,
         immediate -> left == right && integer_bits(left) == 64,
         _ -> is_integer(left) && is_integer(right)
-    }
+    };
+    outcome
 }
 
 // Scalar operands in block order. A structural return consumes its
@@ -597,13 +604,13 @@ public machine copy_call_arguments(
     requires index <= source.length && source.length <= values.length
     terminates by source.length - index
 {
-    transition index < source.length {
+    match index < source.length {
         true -> {
             values[index] = source[index];
             copy_call_arguments(source, values, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 public data AdmittedOpInput [copy] {
@@ -689,14 +696,14 @@ public machine set_integer_evidence(
     op_index: u64,
     evidence: IntegerEvidence
 ) -> bool8 {
-    transition op_index >= evidence_indices.length {
+    let outcome: bool8 = match op_index >= evidence_indices.length {
         true -> false,
         false -> {
             let existing: u16 = evidence_indices[op_index];
-            transition existing != 0u16 {
+            match existing != 0u16 {
                 true -> {
                     let row: u64 = (existing as u64) - 1u64;
-                    transition row < evidence_rows.length {
+                    match row < evidence_rows.length {
                         true -> {
                             evidence_rows[row] = evidence;
                             true
@@ -706,7 +713,7 @@ public machine set_integer_evidence(
                 },
                 false -> {
                     let slot: u64 = program.evidence_count;
-                    transition slot < evidence_rows.length && slot < 65535u64 {
+                    match slot < evidence_rows.length && slot < 65535u64 {
                         false -> false,
                         true -> {
                             evidence_rows[slot] = evidence;
@@ -718,7 +725,8 @@ public machine set_integer_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine get_integer_evidence(
@@ -727,14 +735,14 @@ public machine get_integer_evidence(
     evidence_count: u64,
     op_index: u64
 ) -> IntegerEvidence {
-    transition op_index >= evidence_indices.length {
+    let outcome: IntegerEvidence = match op_index >= evidence_indices.length {
         true -> IntegerEvidence { .. },
         false -> {
             let raw: u64 = evidence_indices[op_index] as u64;
-            transition raw > 0u64 && raw <= evidence_count && raw <= evidence_rows.length {
+            match raw > 0u64 && raw <= evidence_count && raw <= evidence_rows.length {
                 true -> {
                     let row_index: u64 = raw - 1u64;
-                    transition row_index < evidence_rows.length {
+                    match row_index < evidence_rows.length {
                         true -> evidence_rows[row_index],
                         false -> IntegerEvidence { .. }
                     }
@@ -742,7 +750,8 @@ public machine get_integer_evidence(
                 false -> IntegerEvidence { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_integer_evidence(
@@ -755,21 +764,21 @@ public machine copy_integer_evidence(
     dst_evidence_rows: @mutable [IntegerEvidence],
     dst_op: u64
 ) -> bool8 {
-    transition src_op >= src_evidence_indices.length || dst_op >= dst_evidence_indices.length {
+    let outcome: bool8 = match src_op >= src_evidence_indices.length || dst_op >= dst_evidence_indices.length {
         true -> false,
         false -> {
             let raw: u64 = src_evidence_indices[src_op] as u64;
-            transition raw == 0u64 {
+            match raw == 0u64 {
                 true -> {
                     dst_evidence_indices[dst_op] = 0u16;
                     true
                 },
                 false -> {
-                    transition raw > 0u64 && raw <= src_evidence_count && raw <= src_evidence_rows.length {
+                    match raw > 0u64 && raw <= src_evidence_count && raw <= src_evidence_rows.length {
                         false -> false,
                         true -> {
                             let row_index: u64 = raw - 1u64;
-                            transition row_index < src_evidence_rows.length {
+                            match row_index < src_evidence_rows.length {
                                 true -> set_integer_evidence(destination, dst_evidence_indices, dst_evidence_rows, dst_op, src_evidence_rows[row_index]),
                                 false -> false
                             }
@@ -778,7 +787,8 @@ public machine copy_integer_evidence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data AbstractFunctionEntry [copy] {
@@ -907,16 +917,17 @@ public machine abstract_program_find_function(
         true -> program.function_count,
         false -> functions.length
     };
-    transition machine_id >= 1u64 {
+    let outcome: |control_defs|::OptIndex = match machine_id >= 1u64 {
         true -> {
             let guess: u64 = machine_id - 1u64;
-            transition guess < bounded_functions && functions[guess].row.machine_id == machine_id {
+            match guess < bounded_functions && functions[guess].row.machine_id == machine_id {
                 true -> |control_defs|::OptIndex { found: true, index: guess },
                 false -> scan_functions(functions, machine_id, 0u64, bounded_functions)
             }
         },
         false -> |control_defs|::OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan_functions(
         source_functions: @[AbstractFunctionEntry],
@@ -927,15 +938,16 @@ public machine abstract_program_find_function(
         requires function_index <= limit && limit <= source_functions.length
         terminates by limit - function_index
     {
-        transition function_index < limit {
+        let outcome: |control_defs|::OptIndex = match function_index < limit {
             true -> {
-                transition source_functions[function_index].row.machine_id == target_machine {
+                match source_functions[function_index].row.machine_id == target_machine {
                     true -> |control_defs|::OptIndex { found: true, index: function_index },
                     false -> scan_functions(source_functions, target_machine, function_index + 1u64, limit)
                 }
             },
             false -> |control_defs|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -948,16 +960,17 @@ public machine abstract_program_find_block(
         true -> program.block_count,
         false -> blocks.length
     };
-    transition block_id >= 1u64 {
+    let outcome: |control_defs|::OptIndex = match block_id >= 1u64 {
         true -> {
             let guess: u64 = block_id - 1u64;
-            transition guess < bounded_blocks && (blocks[guess].row.block_id as u64) == block_id {
+            match guess < bounded_blocks && (blocks[guess].row.block_id as u64) == block_id {
                 true -> |control_defs|::OptIndex { found: true, index: guess },
                 false -> scan_blocks(blocks, block_id, 0u64, bounded_blocks)
             }
         },
         false -> |control_defs|::OptIndex { found: false, index: 0u64 }
-    }
+    };
+    outcome
 
     machine scan_blocks(
         source_blocks: @[AbstractBlockEntry],
@@ -968,14 +981,15 @@ public machine abstract_program_find_block(
         requires block_index <= limit && limit <= source_blocks.length
         terminates by limit - block_index
     {
-        transition block_index < limit {
+        let outcome: |control_defs|::OptIndex = match block_index < limit {
             true -> {
-                transition (source_blocks[block_index].row.block_id as u64) == target_block {
+                match (source_blocks[block_index].row.block_id as u64) == target_block {
                     true -> |control_defs|::OptIndex { found: true, index: block_index },
                     false -> scan_blocks(source_blocks, target_block, block_index + 1u64, limit)
                 }
             },
             false -> |control_defs|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }

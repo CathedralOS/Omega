@@ -25,7 +25,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> U64Result {
-    match right <= MAX_U64 - left {
+    transition right <= MAX_U64 - left {
         true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
@@ -35,7 +35,7 @@ machine u32_at(
     bytes: @[u8],
     offset: u64
 ) -> U32Result {
-    match offset <= MAX_U64 - 4u64 {
+    let outcome: U32Result = match offset <= MAX_U64 - 4u64 {
         false -> U32Result { ok: false, value: 0u32 },
         true ->
             match offset + 4u64 <= bytes.length {
@@ -51,7 +51,8 @@ machine u32_at(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine expected_addresses(
@@ -61,7 +62,7 @@ public machine expected_addresses(
     let cont: U64Result = checked_add_u64(bss_address, partitions.saved_continuation_offset);
     let stack_base: U64Result = checked_add_u64(bss_address, partitions.stack_offset);
     let alloc: U64Result = checked_add_u64(bss_address, partitions.allocation_offset);
-    match !cont.ok || !stack_base.ok || !alloc.ok {
+    let outcome: ExpectedAddressesResult = match !cont.ok || !stack_base.ok || !alloc.ok {
         true -> ExpectedAddressesResult {
                 ok: false,
                 saved_continuation: 0u64,
@@ -85,7 +86,8 @@ public machine expected_addresses(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rip_relative(
@@ -95,7 +97,7 @@ public machine rip_relative(
 ) -> U64Result {
     let field_addr: U64Result = checked_add_u64(address, field);
     let disp_res: U32Result = u32_at(bytes, field);
-    match !field_addr.ok || !disp_res.ok {
+    let outcome: U64Result = match !field_addr.ok || !disp_res.ok {
         true -> U64Result { ok: false, value: 0u64 },
         false -> {
             let rip: U64Result = checked_add_u64(field_addr.value, 4u64);
@@ -114,7 +116,8 @@ public machine rip_relative(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_aarch64_adrp_add(
@@ -124,7 +127,7 @@ public machine verify_aarch64_adrp_add(
     register: u32,
     expected: u64
 ) -> bool8 {
-    match register >= 31u32 || (pc & 3u64) != 0u64 {
+    let outcome: bool8 = match register >= 31u32 || (pc & 3u64) != 0u64 {
         true -> false,
         false ->
             match (page_word & 0x9f00001fu32) != (0x90000000u32 | register) || (add_word & 0xffc003ffu32) != (0x91000000u32 | (register << 5u32) | register) {
@@ -156,7 +159,8 @@ public machine verify_aarch64_adrp_add(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_aarch64_count_movz_movk(
@@ -165,7 +169,7 @@ public machine verify_aarch64_count_movz_movk(
     register: u32,
     expected: u64
 ) -> bool8 {
-    match register >= 31u32 {
+    let outcome: bool8 = match register >= 31u32 {
         true -> false,
         false ->
             match (low_word & 0xffe0001fu32) != (0xd2800000u32 | register) || (high_word & 0xffe0001fu32) != (0xf2a00000u32 | register) {
@@ -176,7 +180,8 @@ public machine verify_aarch64_count_movz_movk(
                     (lo16 | (hi16 << 16u64)) == expected
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_aarch64_cond_branch(
@@ -185,7 +190,7 @@ public machine verify_aarch64_cond_branch(
     distance_magnitude_words: u32,
     is_negative: bool8
 ) -> bool8 {
-    match condition >= 16u32 {
+    let outcome: bool8 = match condition >= 16u32 {
         true -> false,
         false ->
             match (word & 0xff00001fu32) != (0x54000000u32 | condition) {
@@ -198,7 +203,8 @@ public machine verify_aarch64_cond_branch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_aarch64_branch26(
@@ -207,7 +213,7 @@ public machine verify_aarch64_branch26(
     is_call: bool8,
     expected: u64
 ) -> bool8 {
-    match (pc & 3u64) != 0u64 {
+    let outcome: bool8 = match (pc & 3u64) != 0u64 {
         true -> false,
         false -> {
             let expected_op: u32 = match is_call {
@@ -236,5 +242,6 @@ public machine verify_aarch64_branch26(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -127,7 +127,7 @@ public machine checked_align_up_u32(
     offset: u32,
     alignment: u32
 ) -> AlignResult {
-    match alignment == 0u32 {
+    let outcome: AlignResult = match alignment == 0u32 {
         true -> AlignResult { ok: false, aligned_offset: 0u32 },
         _ -> {
             let mask: u32 = alignment - 1u32;
@@ -143,7 +143,8 @@ public machine checked_align_up_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact port of `publication.rs::is_plain_poolable_aggregate`.
@@ -156,7 +157,7 @@ public machine is_plain_poolable_aggregate(
     owns_linear_claim: bool8,
     has_nominal_cleanup: bool8
 ) -> bool8 {
-    match has_claims || has_qualification_establishments {
+    let outcome: bool8 = match has_claims || has_qualification_establishments {
         true -> false,
         _ ->
             match multiplicity == MULTIPLICITY_UNRESTRICTED {
@@ -167,14 +168,15 @@ public machine is_plain_poolable_aggregate(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine signed_high_fits_bits(
     signed_high: i64,
     bits: u16
 ) -> bool8 {
-    match bits {
+    transition bits {
         8u16 -> signed_high >= -128i64 && signed_high <= 127i64,
         16u16 -> signed_high >= -32768i64 && signed_high <= 32767i64,
         24u16 -> signed_high >= -8388608i64 && signed_high <= 8388607i64,
@@ -192,7 +194,7 @@ machine signed_value_fits_bits(
     signed_high: i64,
     bits: u16
 ) -> bool8 {
-    match bits {
+    transition bits {
         8u16 -> (signed_high == 0i64 && signed_low <= 127u64) || (signed_high == -1i64 && signed_low >= 18446744073709551488u64),
         16u16 -> (signed_high == 0i64 && signed_low <= 32767u64) || (signed_high == -1i64 && signed_low >= 18446744073709518848u64),
         24u16 -> (signed_high == 0i64 && signed_low <= 8388607u64) || (signed_high == -1i64 && signed_low >= 18446744073701163008u64),
@@ -218,7 +220,7 @@ machine unsigned_value_fits_bits(
     unsigned_high: u64,
     bits: u16
 ) -> bool8 {
-    match bits {
+    transition bits {
         8u16 -> unsigned_high == 0u64 && unsigned_low <= 255u64,
         16u16 -> unsigned_high == 0u64 && unsigned_low <= 65535u64,
         24u16 -> unsigned_high == 0u64 && unsigned_low <= 16777215u64,
@@ -242,7 +244,7 @@ machine unsigned_value_fits_bits(
 machine signed_to_twos_complement_bits(
     signed_value: i64
 ) -> u64 {
-    match signed_value >= 0i64 {
+    let outcome: u64 = match signed_value >= 0i64 {
         true -> signed_value as u64,
         _ -> {
             let shifted_negative: i64 = signed_value + 1i64;
@@ -250,7 +252,8 @@ machine signed_to_twos_complement_bits(
             let unsigned_magnitude: u64 = negated_magnitude as u64;
             unsigned_magnitude ^ 18446744073709551615u64
         }
-    }
+    };
+    outcome
 }
 
 // Helper for sign-extending a 64-bit signed integer into the low 64-bit word
@@ -266,7 +269,7 @@ public machine signed_i64_low_word(
 public machine signed_i64_high_word(
     signed_value: i64
 ) -> i64 {
-    match signed_value < 0i64 {
+    transition signed_value < 0i64 {
         true -> -1i64,
         _ -> 0i64
     }
@@ -277,7 +280,8 @@ machine encode_u128_little_endian(
     high_word: u64,
     byte_width: u64
 ) -> EncodedScalar
-    requires byte_width >= 1u64 && byte_width <= 16u64 {
+    requires byte_width >= 1u64 && byte_width <= 16u64
+{
     let byte0: u8 = (low_word & 255u64) as u8;
     let byte1: u8 = match byte_width >= 2u64 {
         true -> ((low_word >> 8u64) & 255u64) as u8,
@@ -379,7 +383,7 @@ machine invalid_encoded_scalar(
 public machine encode_scalar_constant(
     specification: ScalarConstantSpecification
 ) -> EncodedScalar {
-    match specification.is_observed {
+    let outcome: EncodedScalar = match specification.is_observed {
         true -> invalid_encoded_scalar(),
         false ->
             match specification.kind == |geometry_bindings|::SCALAR_KIND_BOOL {
@@ -466,7 +470,8 @@ public machine encode_scalar_constant(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_published_site_loop(
@@ -478,8 +483,9 @@ machine find_published_site_loop(
 ) -> u64
     requires site_count <= sites.length && cursor <= site_count
     ensures result <= site_count
-    terminates by site_count - cursor {
-    transition cursor < site_count {
+    terminates by site_count - cursor
+{
+    let outcome: u64 = match cursor < site_count {
         false -> site_count,
         _ -> {
             let site_row: PublicationSiteRow = sites[cursor];
@@ -488,7 +494,8 @@ machine find_published_site_loop(
                 _ -> find_published_site_loop(sites, site_count, provenance_kind, provenance_identifier, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine site_key_gt(
@@ -504,15 +511,17 @@ machine site_keys_strictly_increasing(
     cursor: u64
 ) -> bool8
     requires site_count <= sites.length && cursor <= site_count
-    terminates by site_count - cursor {
-    transition site_count > 1u64 && cursor < site_count - 1u64 {
+    terminates by site_count - cursor
+{
+    let outcome: bool8 = match site_count > 1u64 && cursor < site_count - 1u64 {
         false -> true,
         true ->
             match site_key_gt(sites[cursor + 1u64], sites[cursor]) {
                 true -> site_keys_strictly_increasing(sites, site_count, cursor + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_site_keys_loop(
@@ -521,8 +530,9 @@ machine has_duplicate_site_keys_loop(
     cursor: u64
 ) -> bool8
     requires site_count <= sites.length && cursor <= site_count
-    terminates by site_count - cursor {
-    transition cursor < site_count {
+    terminates by site_count - cursor
+{
+    let outcome: bool8 = match cursor < site_count {
         false -> false,
         _ -> {
             let current_site: PublicationSiteRow = sites[cursor];
@@ -532,18 +542,21 @@ machine has_duplicate_site_keys_loop(
                 _ -> has_duplicate_site_keys_loop(sites, site_count, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_site_keys(
     sites: @[PublicationSiteRow],
     site_count: u64
 ) -> bool8
-    requires site_count <= sites.length {
-    transition site_keys_strictly_increasing(sites, site_count, 0u64) {
+    requires site_count <= sites.length
+{
+    let outcome: bool8 = match site_keys_strictly_increasing(sites, site_count, 0u64) {
         true -> false,
         false -> has_duplicate_site_keys_loop(sites, site_count, 0u64)
-    }
+    };
+    outcome
 }
 
 machine verify_sites_direction_loop(
@@ -555,8 +568,9 @@ machine verify_sites_direction_loop(
 ) -> u8
     requires expected_site_count <= expected_sites.length && actual_site_count <= actual_sites.length
     requires cursor <= expected_site_count
-    terminates by expected_site_count - cursor {
-    transition cursor < expected_site_count {
+    terminates by expected_site_count - cursor
+{
+    let outcome: u8 = match cursor < expected_site_count {
         false -> PUBLICATION_OK,
         _ -> {
             let expected_site: PublicationSiteRow = expected_sites[cursor];
@@ -570,7 +584,8 @@ machine verify_sites_direction_loop(
                 _ -> verify_sites_direction_loop(expected_sites, expected_site_count, actual_sites, actual_site_count, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_published_literal_loop(
@@ -581,15 +596,17 @@ machine find_published_literal_loop(
 ) -> u64
     requires literal_count <= literals.length && cursor <= literal_count
     ensures result <= literal_count
-    terminates by literal_count - cursor {
-    transition cursor < literal_count {
+    terminates by literal_count - cursor
+{
+    let outcome: u64 = match cursor < literal_count {
         false -> literal_count,
         _ ->
             match literals[cursor].operation_identifier == operation_identifier {
                 true -> cursor,
                 _ -> find_published_literal_loop(literals, literal_count, operation_identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine literal_keys_strictly_increasing(
@@ -598,15 +615,17 @@ machine literal_keys_strictly_increasing(
     cursor: u64
 ) -> bool8
     requires literal_count <= literals.length && cursor <= literal_count
-    terminates by literal_count - cursor {
-    transition literal_count > 1u64 && cursor < literal_count - 1u64 {
+    terminates by literal_count - cursor
+{
+    let outcome: bool8 = match literal_count > 1u64 && cursor < literal_count - 1u64 {
         false -> true,
         true ->
             match literals[cursor + 1u64].operation_identifier > literals[cursor].operation_identifier {
                 true -> literal_keys_strictly_increasing(literals, literal_count, cursor + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_literal_keys_loop(
@@ -615,8 +634,9 @@ machine has_duplicate_literal_keys_loop(
     cursor: u64
 ) -> bool8
     requires literal_count <= literals.length && cursor <= literal_count
-    terminates by literal_count - cursor {
-    transition cursor < literal_count {
+    terminates by literal_count - cursor
+{
+    let outcome: bool8 = match cursor < literal_count {
         false -> false,
         _ -> {
             let prior_index: u64 = find_published_literal_loop(literals, cursor, literals[cursor].operation_identifier, 0u64);
@@ -625,18 +645,21 @@ machine has_duplicate_literal_keys_loop(
                 _ -> has_duplicate_literal_keys_loop(literals, literal_count, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_literal_keys(
     literals: @[ByteLiteralRow],
     literal_count: u64
 ) -> bool8
-    requires literal_count <= literals.length {
-    transition literal_keys_strictly_increasing(literals, literal_count, 0u64) {
+    requires literal_count <= literals.length
+{
+    let outcome: bool8 = match literal_keys_strictly_increasing(literals, literal_count, 0u64) {
         true -> false,
         false -> has_duplicate_literal_keys_loop(literals, literal_count, 0u64)
-    }
+    };
+    outcome
 }
 
 machine verify_literals_direction_loop(
@@ -648,8 +671,9 @@ machine verify_literals_direction_loop(
 ) -> u8
     requires expected_literal_count <= expected_literals.length && actual_literal_count <= actual_literals.length
     requires cursor <= expected_literal_count
-    terminates by expected_literal_count - cursor {
-    transition cursor < expected_literal_count {
+    terminates by expected_literal_count - cursor
+{
+    let outcome: u8 = match cursor < expected_literal_count {
         false -> PUBLICATION_OK,
         _ -> {
             let expected_literal: ByteLiteralRow = expected_literals[cursor];
@@ -670,7 +694,8 @@ machine verify_literals_direction_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_published_call_loop(
@@ -681,15 +706,17 @@ machine find_published_call_loop(
 ) -> u64
     requires call_count <= calls.length && cursor <= call_count
     ensures result <= call_count
-    terminates by call_count - cursor {
-    transition cursor < call_count {
+    terminates by call_count - cursor
+{
+    let outcome: u64 = match cursor < call_count {
         false -> call_count,
         _ ->
             match calls[cursor].operation_identifier == operation_identifier {
                 true -> cursor,
                 _ -> find_published_call_loop(calls, call_count, operation_identifier, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine call_keys_strictly_increasing(
@@ -698,15 +725,17 @@ machine call_keys_strictly_increasing(
     cursor: u64
 ) -> bool8
     requires call_count <= calls.length && cursor <= call_count
-    terminates by call_count - cursor {
-    transition call_count > 1u64 && cursor < call_count - 1u64 {
+    terminates by call_count - cursor
+{
+    let outcome: bool8 = match call_count > 1u64 && cursor < call_count - 1u64 {
         false -> true,
         true ->
             match calls[cursor + 1u64].operation_identifier > calls[cursor].operation_identifier {
                 true -> call_keys_strictly_increasing(calls, call_count, cursor + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_call_keys_loop(
@@ -715,8 +744,9 @@ machine has_duplicate_call_keys_loop(
     cursor: u64
 ) -> bool8
     requires call_count <= calls.length && cursor <= call_count
-    terminates by call_count - cursor {
-    transition cursor < call_count {
+    terminates by call_count - cursor
+{
+    let outcome: bool8 = match cursor < call_count {
         false -> false,
         _ -> {
             let prior_index: u64 = find_published_call_loop(calls, cursor, calls[cursor].operation_identifier, 0u64);
@@ -725,18 +755,21 @@ machine has_duplicate_call_keys_loop(
                 _ -> has_duplicate_call_keys_loop(calls, call_count, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_call_keys(
     calls: @[PublicationCallRow],
     call_count: u64
 ) -> bool8
-    requires call_count <= calls.length {
-    transition call_keys_strictly_increasing(calls, call_count, 0u64) {
+    requires call_count <= calls.length
+{
+    let outcome: bool8 = match call_keys_strictly_increasing(calls, call_count, 0u64) {
         true -> false,
         false -> has_duplicate_call_keys_loop(calls, call_count, 0u64)
-    }
+    };
+    outcome
 }
 
 machine verify_calls_direction_loop(
@@ -748,8 +781,9 @@ machine verify_calls_direction_loop(
 ) -> u8
     requires expected_call_count <= expected_calls.length && actual_call_count <= actual_calls.length
     requires cursor <= expected_call_count
-    terminates by expected_call_count - cursor {
-    transition cursor < expected_call_count {
+    terminates by expected_call_count - cursor
+{
+    let outcome: u8 = match cursor < expected_call_count {
         false -> PUBLICATION_OK,
         _ -> {
             let expected_call: PublicationCallRow = expected_calls[cursor];
@@ -769,7 +803,8 @@ machine verify_calls_direction_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact port of `publication.rs::verify_source_publication` table parity checks,
@@ -791,8 +826,9 @@ public machine verify_publication_tables(
 ) -> u8
     requires source_site_count <= source_sites.length && published_site_count <= published_sites.length
     requires source_literal_count <= source_literals.length && published_literal_count <= published_literals.length
-    requires source_call_count <= source_calls.length && published_call_count <= published_calls.length {
-    match source_site_count == published_site_count {
+    requires source_call_count <= source_calls.length && published_call_count <= published_calls.length
+{
+    let outcome: u8 = match source_site_count == published_site_count {
         false -> PUBLICATION_ERR_SITE_COUNT_MISMATCH,
         _ ->
             match source_literal_count == published_literal_count {
@@ -886,7 +922,8 @@ public machine verify_publication_tables(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data AggregateDependencyEdge [copy] {
@@ -912,14 +949,15 @@ machine escape_fill_bool_loop(
     index: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             buffer[index] = value;
             escape_fill_bool_loop(buffer, byte_length, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine escape_fail_closed(
@@ -947,8 +985,9 @@ machine escape_validate_edges_loop(
     index: u64
 ) -> bool8
     requires edge_count <= call_edges.length && index <= edge_count
-    terminates by edge_count - index {
-    transition index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index < edge_count {
         false -> true,
         true -> {
             let edge: MachineCallEdge = call_edges[index];
@@ -957,7 +996,8 @@ machine escape_validate_edges_loop(
                 true -> escape_validate_edges_loop(machine_count, call_edges, edge_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_seed_worklist_loop(
@@ -977,8 +1017,9 @@ machine escape_seed_worklist_loop(
         && index <= machine_count
         && wl_tail <= index
     ensures result <= machine_count
-    terminates by machine_count - index {
-    transition index < machine_count {
+    terminates by machine_count - index
+{
+    let outcome: u64 = match index < machine_count {
         false -> wl_tail,
         true -> {
             let esc: bool8 = direct_escaping[index];
@@ -992,7 +1033,8 @@ machine escape_seed_worklist_loop(
                 false -> escape_seed_worklist_loop(direct_escaping, machine_count, index + 1u64, escaping_out, returned_borrow_out, worklist, wl_tail)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_copy_seed_forward_loop(
@@ -1010,8 +1052,9 @@ machine escape_copy_seed_forward_loop(
         && index <= machine_count
         && wl_tail <= index
     ensures result <= machine_count
-    terminates by machine_count - index {
-    transition index < machine_count {
+    terminates by machine_count - index
+{
+    let outcome: u64 = match index < machine_count {
         false -> wl_tail,
         true -> {
             let esc: bool8 = escaping[index];
@@ -1024,7 +1067,8 @@ machine escape_copy_seed_forward_loop(
                 false -> escape_copy_seed_forward_loop(escaping, machine_count, index + 1u64, returned_borrow_out, worklist, wl_tail)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_zero_u32_loop(
@@ -1033,14 +1077,15 @@ machine escape_zero_u32_loop(
     index: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             buffer[index] = 0u32;
             escape_zero_u32_loop(buffer, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine escape_count_edges_loop(
@@ -1052,8 +1097,9 @@ machine escape_count_edges_loop(
     counts: @mutable [u32]
 ) -> bool8
     requires edge_count <= call_edges.length && index <= edge_count && machine_count <= counts.length
-    terminates by edge_count - index {
-    transition index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index < edge_count {
         false -> true,
         true -> {
             let edge: MachineCallEdge = call_edges[index];
@@ -1064,11 +1110,11 @@ machine escape_count_edges_loop(
                         true -> edge.caller_index,
                         false -> edge.callee_index
                     };
-                    transition from_node < machine_count {
+                    match from_node < machine_count {
                         false -> false,
                         true -> {
                             let current: u32 = counts[from_node];
-                            transition current < 4294967295u32 {
+                            match current < 4294967295u32 {
                                 false -> false,
                                 true -> {
                                     counts[from_node] = current + 1u32;
@@ -1080,7 +1126,8 @@ machine escape_count_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EscapePrefixOutcome [copy] {
@@ -1097,8 +1144,9 @@ machine escape_prefix_sum_loop(
 ) -> EscapePrefixOutcome
     requires machine_count <= counts.length && machine_count < offsets.length && index <= machine_count && running <= 4294967295u64
     ensures result.total <= 4294967295u64
-    terminates by machine_count - index {
-    transition index < machine_count {
+    terminates by machine_count - index
+{
+    let outcome: EscapePrefixOutcome = match index < machine_count {
         false -> {
             offsets[machine_count] = running as u32;
             EscapePrefixOutcome { ok: true, total: running }
@@ -1107,12 +1155,13 @@ machine escape_prefix_sum_loop(
             let count: u64 = counts[index] as u64;
             offsets[index] = running as u32;
             counts[index] = running as u32;
-            transition count <= 4294967295u64 - running {
+            match count <= 4294967295u64 - running {
                 false -> EscapePrefixOutcome { ok: false, total: 0u64 },
                 true -> escape_prefix_sum_loop(machine_count, index + 1u64, running + count, counts, offsets)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_fill_targets_loop(
@@ -1125,8 +1174,9 @@ machine escape_fill_targets_loop(
     targets: @mutable [u32]
 ) -> bool8
     requires edge_count <= call_edges.length && index <= edge_count && machine_count <= cursors.length && machine_count <= 4294967294u64
-    terminates by edge_count - index {
-    transition index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: bool8 = match index < edge_count {
         false -> true,
         true -> {
             let edge: MachineCallEdge = call_edges[index];
@@ -1141,11 +1191,11 @@ machine escape_fill_targets_loop(
                         true -> edge.callee_index,
                         false -> edge.caller_index
                     };
-                    transition from_node < machine_count && to_node < machine_count {
+                    match from_node < machine_count && to_node < machine_count {
                         false -> false,
                         true -> {
                             let slot: u64 = cursors[from_node] as u64;
-                            transition slot < targets.length && slot < 4294967295u64 {
+                            match slot < targets.length && slot < 4294967295u64 {
                                 false -> false,
                                 true -> {
                                     targets[slot] = to_node as u32;
@@ -1158,7 +1208,8 @@ machine escape_fill_targets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_visit_neighbors_loop(
@@ -1172,8 +1223,9 @@ machine escape_visit_neighbors_loop(
 ) -> u64
     requires index <= end && end <= targets.length && machine_count <= marks.length && wl_tail <= worklist.length
     ensures result >= wl_tail && result <= worklist.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         false -> wl_tail,
         true -> {
             let nb_u32: u32 = targets[index];
@@ -1191,7 +1243,8 @@ machine escape_visit_neighbors_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escape_bfs_loop(
@@ -1204,8 +1257,9 @@ machine escape_bfs_loop(
     q_tail: u64
 )
     requires machine_count < offsets.length && machine_count <= marks.length && q_head <= q_tail && q_tail <= worklist.length
-    terminates by worklist.length - q_head {
-    transition q_head < q_tail {
+    terminates by worklist.length - q_head
+{
+    match q_head < q_tail {
         false -> {},
         true -> {
             let node: u64 = worklist[q_head] as u64;
@@ -1222,7 +1276,7 @@ machine escape_bfs_loop(
             };
             escape_bfs_loop(machine_count, offsets, targets, marks, worklist, q_head + 1u64, next_tail)
         }
-    }
+    };
 }
 
 machine run_escape_csr_phase(
@@ -1243,19 +1297,20 @@ machine run_escape_csr_phase(
         && machine_count < offsets_scratch.length
         && machine_count <= worklist_scratch.length
         && machine_count <= 4294967294u64
-        && initial_tail <= worklist_scratch.length {
+        && initial_tail <= worklist_scratch.length
+{
     escape_zero_u32_loop(counts_scratch, machine_count, 0u64);
-    transition escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, 0u64, counts_scratch) {
+    let outcome: bool8 = match escape_count_edges_loop(machine_count, call_edges, edge_count, is_forward, 0u64, counts_scratch) {
         false -> false,
         true -> {
             let prefix: EscapePrefixOutcome = escape_prefix_sum_loop(machine_count, 0u64, 0u64, counts_scratch, offsets_scratch);
-            transition prefix.ok && prefix.total <= targets_scratch.length {
+            match prefix.ok && prefix.total <= targets_scratch.length {
                 false -> false,
                 true -> {
-                    transition prefix.total == 0u64 {
+                    match prefix.total == 0u64 {
                         true -> true,
                         false -> {
-                            transition escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, 0u64, counts_scratch, targets_scratch) {
+                            match escape_fill_targets_loop(machine_count, call_edges, edge_count, is_forward, 0u64, counts_scratch, targets_scratch) {
                                 false -> false,
                                 true -> {
                                     escape_bfs_loop(machine_count, @offsets_scratch[..], @targets_scratch[..], marks, worklist_scratch, 0u64, initial_tail);
@@ -1267,7 +1322,8 @@ machine run_escape_csr_phase(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine analyze_shared_borrow_escapes_csr(
@@ -1282,11 +1338,12 @@ public machine analyze_shared_borrow_escapes_csr(
     targets_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
 ) -> bool8 {
-    transition edge_count <= call_edges.length && machine_count <= direct_escaping.length && machine_count <= escaping_out.length && machine_count <= returned_borrow_out.length
-            && machine_count <= counts_scratch.length && machine_count < offsets_scratch.length && machine_count <= worklist_scratch.length && machine_count <= 4294967294u64 {
+    let outcome: bool8 = match edge_count <= call_edges.length && machine_count <= direct_escaping.length && machine_count <= escaping_out.length
+            && machine_count <= returned_borrow_out.length && machine_count <= counts_scratch.length && machine_count < offsets_scratch.length
+            && machine_count <= worklist_scratch.length && machine_count <= 4294967294u64 {
         false -> escape_fail_closed(machine_count, escaping_out, returned_borrow_out),
         true -> {
-            transition escape_validate_edges_loop(machine_count, call_edges, edge_count, 0u64) {
+            match escape_validate_edges_loop(machine_count, call_edges, edge_count, 0u64) {
                 false -> escape_fail_closed(machine_count, escaping_out, returned_borrow_out),
                 true -> {
                     let initial_esc: u64 = escape_seed_worklist_loop(
@@ -1298,10 +1355,10 @@ public machine analyze_shared_borrow_escapes_csr(
                         worklist_scratch,
                         0u64
                     );
-                    transition initial_esc == 0u64 {
+                    match initial_esc == 0u64 {
                         true -> true,
                         false -> {
-                            transition run_escape_csr_phase(
+                            match run_escape_csr_phase(
                                     machine_count,
                                     call_edges,
                                     edge_count,
@@ -1323,7 +1380,7 @@ public machine analyze_shared_borrow_escapes_csr(
                                         worklist_scratch,
                                         0u64
                                     );
-                                    transition run_escape_csr_phase(
+                                    match run_escape_csr_phase(
                                             machine_count,
                                             call_edges,
                                             edge_count,
@@ -1345,7 +1402,8 @@ public machine analyze_shared_borrow_escapes_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1360,14 +1418,15 @@ machine kahn_u32_zero_slice(
     index: u64
 )
     requires limit_count <= items.length && index <= limit_count
-    terminates by limit_count - index {
-    transition index < limit_count {
+    terminates by limit_count - index
+{
+    match index < limit_count {
         false -> {},
         true -> {
             items[index] = 0u32;
             kahn_u32_zero_slice(items, limit_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine kahn_u32_prefix_sum(
@@ -1379,15 +1438,16 @@ machine kahn_u32_prefix_sum(
 ) -> bool8
     requires count < offsets.length && count <= 4294967294u64 && max_total <= 4294967294u64
     requires index <= count && running_sum <= max_total
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> {
             offsets[count] = running_sum as u32;
             true
         },
         true -> {
             let delta: u64 = offsets[index + 1u64] as u64;
-            transition delta <= max_total - running_sum {
+            match delta <= max_total - running_sum {
                 false -> false,
                 true -> {
                     let next_sum: u64 = running_sum + delta;
@@ -1396,7 +1456,8 @@ machine kahn_u32_prefix_sum(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine kahn_u32_restore_offsets(
@@ -1404,8 +1465,9 @@ machine kahn_u32_restore_offsets(
     cursor: u64
 )
     requires cursor < offsets.length
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    match cursor > 0u64 {
         false -> {
             offsets[0u64] = 0u32;
         },
@@ -1413,7 +1475,7 @@ machine kahn_u32_restore_offsets(
             offsets[cursor] = offsets[cursor - 1u64];
             kahn_u32_restore_offsets(offsets, cursor - 1u64)
         }
-    }
+    };
 }
 
 public machine resolve_constant_aggregate_kahn_worklist_csr(
@@ -1427,8 +1489,9 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ready_queue: @mutable [u32],
     resolved_flags: @mutable [bool8]
 ) -> u64
-    ensures result <= candidate_count {
-    transition candidate_count <= 4294967294u64 && dep_edge_count <= 4294967294u64 && dep_edge_count <= dep_edges.length && candidate_count <= candidate_eligible.length
+    ensures result <= candidate_count
+{
+    let outcome: u64 = match candidate_count <= 4294967294u64 && dep_edge_count <= 4294967294u64 && dep_edge_count <= dep_edges.length && candidate_count <= candidate_eligible.length
             && candidate_count < waiter_offsets.length && dep_edge_count <= waiter_candidates.length && candidate_count <= remaining_deps.length
             && candidate_count <= ready_queue.length && candidate_count <= resolved_flags.length {
         false -> 0u64,
@@ -1436,13 +1499,13 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
             kahn_u32_zero_slice(waiter_offsets, candidate_count + 1u64, 0u64);
             kahn_u32_zero_slice(remaining_deps, candidate_count, 0u64);
             escape_fill_bool_loop(resolved_flags, candidate_count, false, 0u64);
-            transition count_dep_edges_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64) {
+            match count_dep_edges_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64) {
                 false -> 0u64,
                 true -> {
-                    transition kahn_u32_prefix_sum(waiter_offsets, candidate_count, dep_edge_count, 0u64, 0u64) {
+                    match kahn_u32_prefix_sum(waiter_offsets, candidate_count, dep_edge_count, 0u64, 0u64) {
                         false -> 0u64,
                         true -> {
-                            transition fill_waiter_csr_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, waiter_candidates, 0u64) {
+                            match fill_waiter_csr_u32(candidate_count, dep_edges, dep_edge_count, waiter_offsets, waiter_candidates, 0u64) {
                                 false -> 0u64,
                                 true -> {
                                     kahn_u32_restore_offsets(waiter_offsets, candidate_count);
@@ -1460,7 +1523,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                                         0u64,
                                         candidate_count + 1u64
                                     );
-                                    transition drained.ok && drained.count <= candidate_count {
+                                    match drained.ok && drained.count <= candidate_count {
                                         true -> drained.count,
                                         false -> {
                                             escape_fill_bool_loop(resolved_flags, candidate_count, false, 0u64);
@@ -1474,7 +1537,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_dep_edges_u32(
         c_count: u64,
@@ -1486,18 +1550,19 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> bool8
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < offsets.length && c_count <= rem_deps.length
-        terminates by e_count - cursor {
-        transition cursor < e_count {
+        terminates by e_count - cursor
+    {
+        let outcome: bool8 = match cursor < e_count {
             false -> true,
             true -> {
                 let edge: AggregateDependencyEdge = edges[cursor];
-                transition edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                match edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
                     false -> false,
                     true -> {
                         let count_slot: u64 = edge.producer_candidate + 1u64;
                         let cur_off: u64 = offsets[count_slot] as u64;
                         let cur_dep: u64 = rem_deps[edge.waiter_candidate] as u64;
-                        transition cur_off < e_count && cur_dep < e_count {
+                        match cur_off < e_count && cur_dep < e_count {
                             false -> false,
                             true -> {
                                 offsets[count_slot] = (cur_off + 1u64) as u32;
@@ -1508,7 +1573,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_waiter_csr_u32(
@@ -1521,16 +1587,17 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> bool8
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < cursors.length && e_count <= waiters.length
-        terminates by e_count - cursor {
-        transition cursor < e_count {
+        terminates by e_count - cursor
+    {
+        let outcome: bool8 = match cursor < e_count {
             false -> true,
             true -> {
                 let edge: AggregateDependencyEdge = edges[cursor];
-                transition edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
+                match edge.producer_candidate < c_count && edge.waiter_candidate < c_count {
                     false -> false,
                     true -> {
                         let write_pos: u64 = cursors[edge.producer_candidate] as u64;
-                        transition write_pos < e_count {
+                        match write_pos < e_count {
                             false -> false,
                             true -> {
                                 waiters[write_pos] = edge.waiter_candidate as u32;
@@ -1541,7 +1608,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seed_ready_u32(
@@ -1554,8 +1622,9 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
         requires cand_index <= c_count && tail <= cand_index
         ensures result <= c_count
-        terminates by c_count - cand_index {
-        transition cand_index < c_count {
+        terminates by c_count - cand_index
+    {
+        let outcome: u64 = match cand_index < c_count {
             false -> tail,
             true ->
                 match rem_deps[cand_index] == 0u32 {
@@ -1565,7 +1634,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                     },
                     false -> seed_ready_u32(c_count, rem_deps, queue, cand_index + 1u64, tail)
                 }
-        }
+        };
+        outcome
     }
 
     machine notify_waiters_u32(
@@ -1579,25 +1649,26 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     ) -> CsrScanStep
         requires c_count <= 4294967294u64 && c_count <= rem_deps.length && c_count <= queue.length
         requires end_pos <= waiters.length && position <= end_pos && tail <= queue.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: CsrScanStep = match position < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
                 let waiter_u32: u32 = waiters[position];
                 let waiter_idx: u64 = waiter_u32 as u64;
-                transition waiter_idx < c_count {
+                match waiter_idx < c_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
                     true -> {
                         let cur_dep: u32 = rem_deps[waiter_idx];
-                        transition cur_dep > 0u32 {
+                        match cur_dep > 0u32 {
                             false -> CsrScanStep { ok: false, count: 0u64 },
                             true -> {
                                 let decremented: u32 = cur_dep - 1u32;
                                 rem_deps[waiter_idx] = decremented;
-                                transition decremented == 0u32 {
+                                match decremented == 0u32 {
                                     false -> notify_waiters_u32(c_count, waiters, position + 1u64, end_pos, rem_deps, queue, tail),
                                     true -> {
-                                        transition tail < queue.length {
+                                        match tail < queue.length {
                                             false -> CsrScanStep { ok: false, count: 0u64 },
                                             true -> {
                                                 queue[tail] = waiter_u32;
@@ -1611,7 +1682,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_ready_u32(
@@ -1630,18 +1702,19 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         requires c_count <= 4294967294u64 && c_count <= eligible.length && c_count < offsets.length
         requires c_count <= rem_deps.length && c_count <= queue.length && c_count <= resolved.length
         requires head <= tail && tail <= queue.length && resolved_count <= c_count
-        terminates by budget {
-        transition head >= tail {
+        terminates by budget
+    {
+        let outcome: CsrScanStep = match head >= tail {
             true -> CsrScanStep { ok: true, count: resolved_count },
             false -> {
-                transition budget == 0u64 {
+                match budget == 0u64 {
                     true -> CsrScanStep { ok: false, count: 0u64 },
                     false -> {
                         let cand_idx: u64 = queue[head] as u64;
-                        transition cand_idx < c_count {
+                        match cand_idx < c_count {
                             false -> CsrScanStep { ok: false, count: 0u64 },
                             true -> {
-                                transition eligible[cand_idx] && !resolved[cand_idx] {
+                                match eligible[cand_idx] && !resolved[cand_idx] {
                                     false ->
                                         drain_ready_u32(
                                             c_count,
@@ -1657,17 +1730,17 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                                             budget - 1u64
                                         ),
                                     true -> {
-                                        transition resolved_count < c_count {
+                                        match resolved_count < c_count {
                                             false -> CsrScanStep { ok: false, count: 0u64 },
                                             true -> {
                                                 resolved[cand_idx] = true;
                                                 let w_start: u64 = offsets[cand_idx] as u64;
                                                 let w_end: u64 = offsets[cand_idx + 1u64] as u64;
-                                                transition w_start <= w_end && w_end <= waiters.length {
+                                                match w_start <= w_end && w_end <= waiters.length {
                                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                                     true -> {
                                                         let step: CsrScanStep = notify_waiters_u32(c_count, waiters, w_start, w_end, rem_deps, queue, tail);
-                                                        transition step.ok && head + 1u64 <= step.count && step.count <= queue.length {
+                                                        match step.ok && head + 1u64 <= step.count && step.count <= queue.length {
                                                             false -> CsrScanStep { ok: false, count: 0u64 },
                                                             true ->
                                                                 drain_ready_u32(
@@ -1695,7 +1768,8 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1732,7 +1806,7 @@ public machine verify_read_only_alias_closure_csr(
         true -> event_count + event_count,
         false -> 0u64
     };
-    transition !is_arrival_parameter && place_count > 0u64 && root_index < place_count && place_count <= 4294967294u64 && event_count <= 2147483647u64
+    let outcome: bool8 = match !is_arrival_parameter && place_count > 0u64 && root_index < place_count && place_count <= 4294967294u64 && event_count <= 2147483647u64
             && max_ev_deg <= 4294967294u64 && event_count <= events.length && machine_count <= escaping_machines.length && machine_count <= returned_borrow_machines.length
             && place_count < place_event_offsets.length && place_count < alias_edge_offsets.length && max_ev_deg <= place_event_indices.length
             && event_count <= alias_edge_targets.length && place_count <= is_alias.length && event_count <= event_touched.length && event_count <= touched_events.length
@@ -1743,16 +1817,16 @@ public machine verify_read_only_alias_closure_csr(
             kahn_u32_zero_slice(alias_edge_offsets, place_count + 1u64, 0u64);
             escape_fill_bool_loop(is_alias, place_count, false, 0u64);
             escape_fill_bool_loop(event_touched, event_count, false, 0u64);
-            transition count_alias_csr_u32(events, event_count, max_ev_deg, place_count, place_event_offsets, alias_edge_offsets, 0u64) {
+            match count_alias_csr_u32(events, event_count, max_ev_deg, place_count, place_event_offsets, alias_edge_offsets, 0u64) {
                 false -> false,
                 true -> {
-                    transition kahn_u32_prefix_sum(place_event_offsets, place_count, max_ev_deg, 0u64, 0u64) {
+                    match kahn_u32_prefix_sum(place_event_offsets, place_count, max_ev_deg, 0u64, 0u64) {
                         false -> false,
                         true -> {
-                            transition kahn_u32_prefix_sum(alias_edge_offsets, place_count, event_count, 0u64, 0u64) {
+                            match kahn_u32_prefix_sum(alias_edge_offsets, place_count, event_count, 0u64, 0u64) {
                                 false -> false,
                                 true -> {
-                                    transition fill_alias_csr_u32(
+                                    match fill_alias_csr_u32(
                                             events,
                                             event_count,
                                             max_ev_deg,
@@ -1785,7 +1859,7 @@ public machine verify_read_only_alias_closure_csr(
                                                 0u64,
                                                 place_count + 1u64
                                             );
-                                            transition bfs.ok && bfs.count <= touched_events.length {
+                                            match bfs.ok && bfs.count <= touched_events.length {
                                                 false -> false,
                                                 true ->
                                                     verify_touched_events_u32(
@@ -1813,12 +1887,13 @@ public machine verify_read_only_alias_closure_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine is_valid_alias_transfer_u32(
         event: PlaceUseEvent
     ) -> bool8 {
-        match event.event_kind {
+        transition event.event_kind {
             1u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow,
             2u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow && event.target_is_arrival_parameter,
             10u8 -> event.has_target_place && event.store_is_vacant_whole_owned_transfer,
@@ -1838,8 +1913,9 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_offsets.length && p_count < al_offsets.length
-        terminates by e_count - cursor {
-        transition cursor < e_count {
+        terminates by e_count - cursor
+    {
+        let outcome: bool8 = match cursor < e_count {
             false -> true,
             true -> {
                 let ev: PlaceUseEvent = use_events[cursor];
@@ -1900,7 +1976,8 @@ public machine verify_read_only_alias_closure_csr(
                     true -> count_alias_csr_u32(use_events, e_count, max_ev_deg, p_count, ev_offsets, al_offsets, cursor + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_alias_csr_u32(
@@ -1918,8 +1995,9 @@ public machine verify_read_only_alias_closure_csr(
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_cursors.length && p_count < al_cursors.length
         requires max_ev_deg <= ev_indices.length && e_count <= al_targets.length
-        terminates by e_count - cursor {
-        transition cursor < e_count {
+        terminates by e_count - cursor
+    {
+        let outcome: bool8 = match cursor < e_count {
             false -> true,
             true -> {
                 let ev: PlaceUseEvent = use_events[cursor];
@@ -1980,7 +2058,8 @@ public machine verify_read_only_alias_closure_csr(
                     true -> fill_alias_csr_u32(use_events, e_count, max_ev_deg, p_count, ev_cursors, ev_indices, al_cursors, al_targets, cursor + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_incident_events_u32(
@@ -1994,19 +2073,20 @@ public machine verify_read_only_alias_closure_csr(
     ) -> CsrScanStep
         requires e_count <= ev_touched.length && e_count <= touched_out.length
         requires end_pos <= ev_indices.length && position <= end_pos && touched_len <= touched_out.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: CsrScanStep = match position < end_pos {
             false -> CsrScanStep { ok: true, count: touched_len },
             true -> {
                 let ev_u32: u32 = ev_indices[position];
                 let ev_idx: u64 = ev_u32 as u64;
-                transition ev_idx < e_count {
+                match ev_idx < e_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
                     true -> {
-                        transition ev_touched[ev_idx] {
+                        match ev_touched[ev_idx] {
                             true -> collect_incident_events_u32(e_count, ev_indices, position + 1u64, end_pos, ev_touched, touched_out, touched_len),
                             false -> {
-                                transition touched_len < touched_out.length {
+                                match touched_len < touched_out.length {
                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                     true -> {
                                         ev_touched[ev_idx] = true;
@@ -2019,7 +2099,8 @@ public machine verify_read_only_alias_closure_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enqueue_alias_neighbors_u32(
@@ -2033,19 +2114,20 @@ public machine verify_read_only_alias_closure_csr(
     ) -> CsrScanStep
         requires p_count <= alias_flags.length && p_count <= queue.length
         requires end_pos <= al_targets.length && position <= end_pos && tail <= queue.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: CsrScanStep = match position < end_pos {
             false -> CsrScanStep { ok: true, count: tail },
             true -> {
                 let target_u32: u32 = al_targets[position];
                 let target_idx: u64 = target_u32 as u64;
-                transition target_idx < p_count {
+                match target_idx < p_count {
                     false -> CsrScanStep { ok: false, count: 0u64 },
                     true -> {
-                        transition alias_flags[target_idx] {
+                        match alias_flags[target_idx] {
                             true -> enqueue_alias_neighbors_u32(p_count, al_targets, position + 1u64, end_pos, alias_flags, queue, tail),
                             false -> {
-                                transition tail < queue.length {
+                                match tail < queue.length {
                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                     true -> {
                                         alias_flags[target_idx] = true;
@@ -2058,7 +2140,8 @@ public machine verify_read_only_alias_closure_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_alias_bfs_u32(
@@ -2081,20 +2164,21 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= alias_flags.length && p_count <= queue.length
         requires e_count <= ev_touched.length && e_count <= touched_out.length
         requires head <= tail && tail <= queue.length && touched_len <= touched_out.length
-        terminates by budget {
-        transition head >= tail {
+        terminates by budget
+    {
+        let outcome: CsrScanStep = match head >= tail {
             true -> CsrScanStep { ok: true, count: touched_len },
             false -> {
-                transition budget == 0u64 {
+                match budget == 0u64 {
                     true -> CsrScanStep { ok: false, count: 0u64 },
                     false -> {
                         let place_idx: u64 = queue[head] as u64;
-                        transition place_idx < p_count {
+                        match place_idx < p_count {
                             false -> CsrScanStep { ok: false, count: 0u64 },
                             true -> {
                                 let ev_start: u64 = ev_offsets[place_idx] as u64;
                                 let ev_end: u64 = ev_offsets[place_idx + 1u64] as u64;
-                                transition ev_start <= ev_end && ev_end <= ev_indices.length {
+                                match ev_start <= ev_end && ev_end <= ev_indices.length {
                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                     true -> {
                                         let ev_step: CsrScanStep = collect_incident_events_u32(
@@ -2108,7 +2192,7 @@ public machine verify_read_only_alias_closure_csr(
                                         );
                                         let al_start: u64 = al_offsets[place_idx] as u64;
                                         let al_end: u64 = al_offsets[place_idx + 1u64] as u64;
-                                        transition ev_step.ok && al_start <= al_end && al_end <= al_targets.length {
+                                        match ev_step.ok && al_start <= al_end && al_end <= al_targets.length {
                                             false -> CsrScanStep { ok: false, count: 0u64 },
                                             true -> {
                                                 let al_step: CsrScanStep = enqueue_alias_neighbors_u32(
@@ -2120,7 +2204,7 @@ public machine verify_read_only_alias_closure_csr(
                                                     queue,
                                                     tail
                                                 );
-                                                transition al_step.ok && ev_step.count <= touched_out.length && head + 1u64 <= al_step.count && al_step.count <= queue.length {
+                                                match al_step.ok && ev_step.count <= touched_out.length && head + 1u64 <= al_step.count && al_step.count <= queue.length {
                                                     false -> CsrScanStep { ok: false, count: 0u64 },
                                                     true ->
                                                         run_alias_bfs_u32(
@@ -2149,7 +2233,8 @@ public machine verify_read_only_alias_closure_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_single_event_unbounded(
@@ -2163,12 +2248,13 @@ public machine verify_read_only_alias_closure_csr(
         ret_machines: @[bool8],
         alias_flags: @[bool8]
     ) -> bool8
-        requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length {
+        requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length
+    {
         let src_idx: u64 = ev.place_identifier as u64;
         let dst_idx: u64 = ev.target_place as u64;
         let src_is_alias: bool8 = src_idx < p_count && alias_flags[src_idx];
         let dst_is_alias: bool8 = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
-        match ev.event_kind {
+        let outcome: bool8 = match ev.event_kind {
             0u8 -> !(src_is_alias && !ev.access_is_shared),
             1u8 ->
                 match src_is_alias {
@@ -2199,7 +2285,8 @@ public machine verify_read_only_alias_closure_csr(
                     false -> !(dst_is_alias || (src_is_alias && ev.access_is_mutable_borrow))
                 },
             _ -> !(src_is_alias || dst_is_alias)
-        }
+        };
+        outcome
     }
 
     machine verify_touched_events_u32(
@@ -2220,8 +2307,9 @@ public machine verify_read_only_alias_closure_csr(
         requires p_count <= alias_flags.length && e_count <= use_events.length
         requires m_count <= esc_machines.length && m_count <= ret_machines.length
         requires touched_count <= touched_list.length && cursor <= touched_count
-        terminates by touched_count - cursor {
-        transition cursor < touched_count {
+        terminates by touched_count - cursor
+    {
+        let outcome: bool8 = match cursor < touched_count {
             false -> true,
             true -> {
                 let ev_idx: u64 = touched_list[cursor] as u64;
@@ -2259,7 +2347,8 @@ public machine verify_read_only_alias_closure_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2273,7 +2362,7 @@ public machine verify_read_only_alias_closure_csr(
 machine is_power_of_two_u32(
     value: u32
 ) -> bool8 {
-    match value == 0u32 {
+    transition value == 0u32 {
         true -> false,
         false -> (value & (value - 1u32)) == 0u32
     }
@@ -2285,14 +2374,15 @@ machine zero_u8_slice(
     index: u64
 )
     requires limit_count <= bytes.length && index <= limit_count
-    terminates by limit_count - index {
-    transition index < limit_count {
+    terminates by limit_count - index
+{
+    match index < limit_count {
         false -> {},
         true -> {
             bytes[index] = 0u8;
             zero_u8_slice(bytes, limit_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_encoded_bytes(
@@ -2304,21 +2394,22 @@ machine copy_encoded_bytes(
 )
     requires remaining <= destination.length && dst_cursor <= destination.length - remaining
     requires remaining <= source.length && src_cursor <= source.length - remaining
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             destination[dst_cursor] = source[src_cursor];
             copy_encoded_bytes(destination, dst_cursor + 1u64, source, src_cursor + 1u64, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine field_kind_matches_scalar(
     field_kind: u8,
     scalar_kind: u8
 ) -> bool8 {
-    match field_kind {
+    transition field_kind {
         0u8 -> true,
         1u8 -> true,
         2u8 -> scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER,
@@ -2334,13 +2425,15 @@ public machine encode_constant_zeroed_structural(
     out_bytes: @mutable [u8]
 ) -> ConstantAggregateResult {
     let size_u64: u64 = byte_size as u64;
-    match is_unrestricted_plain && byte_size > 0u32 && alignment > 0u32 && alignment <= 16u32 && is_power_of_two_u32(alignment) && size_u64 <= out_bytes.length {
+    let outcome: ConstantAggregateResult = match is_unrestricted_plain && byte_size > 0u32 && alignment > 0u32 && alignment <= 16u32 && is_power_of_two_u32(alignment)
+            && size_u64 <= out_bytes.length {
         false -> ConstantAggregateResult { ok: false, alignment: 0u8, byte_size: 0u32 },
         true -> {
             zero_u8_slice(out_bytes, size_u64, 0u64);
             ConstantAggregateResult { ok: true, alignment: alignment as u8, byte_size: byte_size }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_record_fields_loop(
@@ -2352,8 +2445,9 @@ machine encode_record_fields_loop(
 ) -> bool8
     requires field_count <= fields.length && cursor <= field_count
     requires record_size <= out_bytes.length
-    terminates by field_count - cursor {
-    match cursor < field_count {
+    terminates by field_count - cursor
+{
+    let outcome: bool8 = match cursor < field_count {
         false -> true,
         true -> {
             let entry: RecordFieldConstantInput = fields[cursor];
@@ -2374,7 +2468,8 @@ machine encode_record_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_constant_record_fields(
@@ -2386,8 +2481,8 @@ public machine encode_constant_record_fields(
     out_bytes: @mutable [u8]
 ) -> ConstantAggregateResult {
     let size_u64: u64 = record_byte_size as u64;
-    match is_unrestricted_plain && record_byte_size > 0u32 && record_alignment > 0u32 && record_alignment <= 16u32 && is_power_of_two_u32(record_alignment)
-            && field_count <= fields.length && size_u64 <= out_bytes.length {
+    let outcome: ConstantAggregateResult = match is_unrestricted_plain && record_byte_size > 0u32 && record_alignment > 0u32 && record_alignment <= 16u32
+            && is_power_of_two_u32(record_alignment) && field_count <= fields.length && size_u64 <= out_bytes.length {
         false -> ConstantAggregateResult { ok: false, alignment: 0u8, byte_size: 0u32 },
         true -> {
             zero_u8_slice(out_bytes, size_u64, 0u64);
@@ -2403,5 +2498,6 @@ public machine encode_constant_record_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }

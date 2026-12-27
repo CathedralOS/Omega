@@ -82,14 +82,14 @@ machine finish(
     types: @[|records|::StructuralRow],
     product_text: @mutable [u8]
 ) -> Invocation {
-    transition {
+    let outcome: Invocation = match {
         !(result.event in |engine|::RunEvent::CompleteUnit) -> Invocation::Stopped { event: result.event },
         result.root_id == 0 -> Invocation::InvalidReceiver,
         proof_path.len == 0 ->
             completed(vm, receiver, result.root_id, ProofLimit::Absent, selection, optimizations, settings_selection, semantic, identities, types, product_text),
         _ -> {
             let terms: |storage|::ScalarLookupResult = |storage|::cell_get(vm, result.root_id, proof_path);
-            transition {
+            match {
                 !terms.found || terms.val.tag != |values|::VAL_INT || terms.val.sign != |places|::INT_WIRE_UNSIGNED || terms.val.width_bits != 64 || terms.val.hi != 0 ->
                     Invocation::InvalidReceiver,
                 terms.val.lo == 0 -> Invocation::ZeroProofLimit,
@@ -109,7 +109,8 @@ machine finish(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine completed(
@@ -127,7 +128,7 @@ machine completed(
 ) -> Invocation {
     let setting: |tests|::Setting = |tests|::read(vm, root, selection);
     mutable slots: |build_opt|::OptimizationSlots = |build_opt|::initial_optimization_slots();
-    transition setting in |tests|::Setting::Invalid || !|opts|::read(vm, root, optimizations, @mutable slots) {
+    let outcome: Invocation = match setting in |tests|::Setting::Invalid || !|opts|::read(vm, root, optimizations, @mutable slots) {
         true -> Invocation::InvalidReceiver,
         false -> {
             let destination: |product|::Destination = |product|::complete_closed(semantic, identities, types, vm, receiver, root, product_text);
@@ -149,7 +150,7 @@ machine completed(
                 product_used,
                 @mutable read_settings
             );
-            transition settings_status {
+            match settings_status {
                 0u8 ->
                     Invocation::Completed {
                         receiver_type: receiver,
@@ -164,7 +165,8 @@ machine completed(
                 _ -> Invocation::InvalidReceiver
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read the type from the selected contract. Source symbols and Psi type IDs
@@ -176,7 +178,7 @@ machine receiver_type(
     selected: u64
 ) -> u64 {
     let found: |storage|::IndexLookupResult = |storage|::find_machine_index(machines, selected);
-    transition {
+    let outcome: u64 = match {
         !found.found || found.index >= machines.length -> 0,
         machines[found.index].contract.structural_parameter_count != 1 -> 0,
         _ -> {
@@ -187,13 +189,14 @@ machine receiver_type(
             let place: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
             let position: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, semantic);
             let record: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
-            transition {
+            match {
                 count.status != |codec|::CODEC_OK || count.value != 1 || place.status != |codec|::CODEC_OK -> 0,
                 position.status != |codec|::CODEC_OK || position.value != 0 || record.status != |codec|::CODEC_OK -> 0,
                 _ -> record.value
             }
         }
-    }
+    };
+    outcome
 }
 
 machine initial_contents(
@@ -205,7 +208,7 @@ machine initial_contents(
     bytes: @[u8],
     initial: @mutable InitialRecord
 ) -> |arguments|::InitialValues {
-    transition |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
+    let outcome: |arguments|::InitialValues = match |policy|::default_proof_policy_override(semantic, identities, types, receiver) {
         |policy|::ProofPolicyOverride::Invalid -> |arguments|::InitialValues::InvalidReceiver,
         |policy|::ProofPolicyOverride::Absent -> sequence(semantic, identities, types, receiver, spans, bytes),
         |policy|::ProofPolicyOverride::Scalar { argument_index, parent_identity, field_id, leaf_identity, value } -> {
@@ -220,7 +223,8 @@ machine initial_contents(
             };
             sequence(semantic, identities, types, receiver, spans, bytes)
         }
-    }
+    };
+    outcome
 
     // Even without tokens the receiver may need an empty view descriptor.
     machine sequence(
@@ -232,7 +236,7 @@ machine initial_contents(
         backing: @[u8]
     ) -> |arguments|::InitialValues {
         let retained: |arguments|::InitialValues = |arguments|::retained_values(source, names, rows, owner, elements, backing);
-        transition retained {
+        let outcome: |arguments|::InitialValues = match retained {
             |arguments|::InitialValues::Absent ->
                 match |records|::find_field(source, names, rows, owner, "arguments") {
                     |records|::NamedField::Absent -> |arguments|::InitialValues::Elements { argument_index: 0, field_id: 0, length: 0, byte_count: 0 },
@@ -246,7 +250,8 @@ machine initial_contents(
                     _ -> |arguments|::InitialValues::InvalidReceiver
                 },
             _ -> retained
-        }
+        };
+        outcome
     }
 }
 
@@ -271,7 +276,7 @@ public machine invoke_compiled_build(
     terminates?
 {
     let install_code: u8 = |installed|::install_reason(companion, selected, @fingerprint, session, buffers);
-    transition install_code == 0u8 {
+    let outcome: Invocation = match install_code == 0u8 {
         false -> Invocation::InvalidPublication { reason: install_code },
         true -> {
             let result: Invocation = launch(
@@ -293,7 +298,8 @@ public machine invoke_compiled_build(
             );
             retain(session, buffers, result, @product_text[..], vm)
         }
-    }
+    };
+    outcome
 }
 
 machine launch(
@@ -316,7 +322,17 @@ machine launch(
     reaches |os_vm|::OsPageMemory
     terminates?
 {
-    match |engine|::prepare_bound_record(artifact, fingerprint, selected, identities, declaration_scratch, metadata, tables, @mutable buffers.catalog_bufs, vm) {
+    let outcome: Invocation = match |engine|::prepare_bound_record(
+            artifact,
+            fingerprint,
+            selected,
+            identities,
+            declaration_scratch,
+            metadata,
+            tables,
+            @mutable buffers.catalog_bufs,
+            vm
+        ) {
         |engine|::RecordPreparation::Stopped { event } ->
             match event {
                 |engine|::RunEvent::NoTargetEntry -> Invocation::InvalidPublication { reason: 20u8 },
@@ -332,7 +348,7 @@ machine launch(
             let names: u64 = summary.identity_count;
             let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(@buffers.catalog_bufs);
             let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
-            transition {
+            match {
                 start > artifact.length || size > artifact.length - start -> Invocation::InvalidPublication { reason: 20u8 },
                 count > m_rows.length || types > st_rows.length || names > identities.length -> Invocation::InvalidPublication { reason: 22u8 },
                 _ -> {
@@ -350,14 +366,14 @@ machine launch(
                         bytes,
                         @mutable initial
                     );
-                    transition supplied {
+                    match supplied {
                         |arguments|::InitialValues::MissingField -> Invocation::MissingArguments,
                         |arguments|::InitialValues::InvalidArgument { index } -> Invocation::InvalidArgument { index: index },
                         |arguments|::InitialValues::Capacity -> Invocation::Capacity,
                         |arguments|::InitialValues::Elements { argument_index, field_id, length, byte_count } -> {
                             initial.fields.sequence_field_id = field_id;
                             let calls_view: @[|requests|::Site] = |installed|::calls_slice(buffers);
-                            transition {
+                            match {
                                 receiver == 0 || argument_index != 0 || length != spans.length || byte_count != bytes.length -> Invocation::InvalidReceiver,
                                 session.call_count > calls_view.length -> Invocation::Capacity,
                                 _ -> {
@@ -426,7 +442,8 @@ machine launch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine launch_advance(
@@ -447,7 +464,7 @@ machine launch_advance(
     terminates?
 {
     let calls_resume: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
-    transition request_count > calls_resume.length {
+    let outcome: Invocation = match request_count > calls_resume.length {
         true -> Invocation::InvalidReceiver,
         false -> {
             let ready: |engine|::RecordStart = match started {
@@ -457,7 +474,8 @@ machine launch_advance(
             };
             advance(artifact, companion, session, buffers, ready, summary, identities, tables, vm, product_text)
         }
-    }
+    };
+    outcome
 }
 
 // The first pause and every subsequent resume use the same return checks.
@@ -485,7 +503,7 @@ machine advance(
     let receiver: u64 = session.host.receiver_type;
     let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(@buffers.catalog_bufs);
     let calls_view: @[|requests|::Site] = |db|::as_slice::<|requests|::Site>(@buffers.calls);
-    transition {
+    let outcome: Invocation = match {
         start > artifact.length || length > artifact.length - start || names > identities.length || types > st_rows.length ->
             Invocation::InvalidPublication { reason: 24u8 },
         count > calls_view.length || receiver == 0 -> Invocation::InvalidReceiver,
@@ -513,7 +531,7 @@ machine advance(
                 @buffers.catalog_bufs,
                 vm
             );
-            transition result {
+            match result {
                 |engine|::RecordStart::Finished { invocation } -> {
                     let completed: Invocation = finish(
                         vm,
@@ -528,7 +546,7 @@ machine advance(
                         @st_rows[..types],
                         product_text
                     );
-                    transition {
+                    match {
                         !(completed in Invocation::Completed) -> completed,
                         !|providers|::retain(companion, @buffers.published_names.providers, @session.host.roots, session.last_activation, invocation.root_id, receiver, @mutable session.providers, @mutable buffers.provider_names, @mutable buffers.returned_providers) ->
                             Invocation::InvalidPublication { reason: 25u8 },
@@ -551,7 +569,7 @@ machine advance(
                         call.receiver_root,
                         product_text
                     );
-                    transition selected {
+                    match selected {
                         |product|::Destination::Named { variant, length as used } -> {
                             session.query_serial = call.serial;
                             Invocation::Query {
@@ -569,7 +587,8 @@ machine advance(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The name and role that issued the first description survive intervening

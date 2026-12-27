@@ -57,13 +57,13 @@ public machine check_final_row(
         true -> end <= tables.statements.dispatches.arms.length && end <= tables.statements.dispatches.used.arms as u64,
         false -> end <= tables.expressions.arms.length && end <= tables.expressions.arm_count as u64
     };
-    transition {
+    let outcome: u8 = match {
         status != |ir|::LOWER_REFUSAL_INVALID_TRANSITION || dispatch.subjects.count != 0 -> status,
         start == 0 || count == 0 || dispatch.arms.start.generation != tables.text.sources[0].generation || !in_bounds -> |ir|::LOWER_REFUSAL_INVALID_HANDLE,
         _ -> {
             let last: u32 = count - 1;
             let final_test: OrderTest = read_test(tables, resolved, typed, dispatch, last);
-            transition final_test.outcomes == 0 {
+            match final_test.outcomes == 0 {
                 true -> status,
                 false -> {
                     let covered: u8 = match final_test.right == 0 {
@@ -85,7 +85,8 @@ public machine check_final_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OrderTest [copy] {
@@ -102,7 +103,7 @@ machine variable(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     slot: u64
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= resolved.result_owner.length || |symbols|::result_owner_get(resolved, slot) != 0 ->
             0,
         _ -> {
@@ -111,13 +112,14 @@ machine variable(
                 true -> |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64),
                 false -> 0
             };
-            transition |exprs|::expr_nodes_get(@tables.expressions, slot) {
+            match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                 |exprs|::ExpressionNode::Name { members, extra } if members.count == 1 && |names|::plain_name_extra(@tables.expressions, extra) && (kind == |symbols|::KIND_PARAMETER || kind == |symbols|::KIND_LOCAL) ->
                     symbol,
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_test(
@@ -129,7 +131,7 @@ machine read_test(
 ) -> OrderTest {
     let guard: |rel|::PageHandle = |rows|::patternless_guard(tables, dispatch, offset);
     let slot: u64 = |exprs|::expression_slot(@tables.expressions, guard, dispatch.arms.start.generation);
-    match slot < tables.expressions.nodes.length {
+    transition slot < tables.expressions.nodes.length {
         true -> comparison(tables, resolved, typed, slot),
         false -> OrderTest { .. }
     }
@@ -145,8 +147,10 @@ machine comparison(
 ) -> OrderTest {
     let invalid: OrderTest = OrderTest { .. };
     let pair: |bounds|::Pair = |bounds|::binary_pair(tables, typed, slot);
-    transition !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot))
-            || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
+    let outcome: OrderTest = match !pair.valid || slot >= typed.expr_types.length || !|types|::is_boolean_type(
+            @typed.pool,
+            |types|::expr_types_get(typed, slot)
+        ) || pair.left >= typed.expr_types.length || pair.right >= typed.expr_types.length {
         true -> invalid,
         false -> {
             let left: u32 = variable(tables, resolved, pair.left);
@@ -181,8 +185,8 @@ machine comparison(
                 |exprs|::BinaryOperator::ShiftRight -> 0,
                 |exprs|::BinaryOperator::Subtract -> 0
             };
-            transition outcomes == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || (other != carrier
-                    && (other != |types|::TYPE_UNTYPED_INT || (left != 0 && right != 0))) {
+            match outcomes == 0 || left == right || |types|::type_kind(@typed.pool, carrier) != |types|::TY_KIND_INT || (other != carrier && (other != |types|::TYPE_UNTYPED_INT
+                    || (left != 0 && right != 0))) {
                 true -> invalid,
                 false ->
                     match left == 0 {
@@ -203,7 +207,8 @@ machine comparison(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverse(
@@ -225,7 +230,7 @@ machine collect(
 ) -> u8
     terminates by remaining
 {
-    transition remaining == 0 || covered == ALL {
+    let outcome: u8 = match remaining == 0 || covered == ALL {
         true -> covered,
         false -> {
             let test: OrderTest = read_test(tables, resolved, typed, dispatch, remaining - 1);
@@ -237,7 +242,8 @@ machine collect(
             };
             collect(tables, resolved, typed, dispatch, remaining - 1, subject, covered | outcomes)
         }
-    }
+    };
+    outcome
 }
 
 public machine discharge(
@@ -256,7 +262,7 @@ public machine discharge(
     requires index <= pending.length
     terminates by pending.length - index
 {
-    transition {
+    match {
         index == pending.length || !|ir|::is_ok(program) -> {},
         owner >= program.machine_count as u64 || owner >= program.machines.length || first_comparison > program.comparison_count || program.comparison_count > program.comparisons.length ->
             |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_HANDLE, 0, 0, 0),
@@ -276,12 +282,12 @@ public machine discharge(
                     immutable(program, left, obligation.carrier) && immutable(program, right, obligation.carrier) && admitted != 0 && (admitted & obligation.covered) == admitted
                 }
             };
-            transition proved {
+            match proved {
                 true -> discharge(tables, resolved, typed, prepared, page, clauses, pending, index + 1, owner, first_comparison, program),
                 false -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_INVALID_TRANSITION, obligation.span.start as u64, obligation.span.end as u64, 0)
             }
         }
-    }
+    };
 
     machine immutable(
         program: @|ir|::LoweredProgram,
@@ -307,7 +313,7 @@ public machine discharge(
     ) -> u8
         terminates by end
     {
-        transition end <= first {
+        let outcome: u8 = match end <= first {
             true -> admitted,
             false -> {
                 let fact: |ir|::ParameterComparison = |ir|::comparisons_at(program, end - 1);
@@ -324,7 +330,8 @@ public machine discharge(
                 };
                 entry_orders(program, owner, first, end - 1, left, right, carrier, admitted & allowed)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -349,7 +356,7 @@ machine interval_covered(
 ) -> bool8 {
     let id: u64 = local as u64;
     let carrier: u32 = obligation.carrier;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.locals.length || local > program.local_count -> false,
         |ir|::locals_at(program, id - 1).is_mutable || |ir|::locals_at(program, id - 1).type_id != carrier -> false,
         _ -> {
@@ -385,13 +392,14 @@ machine interval_covered(
                         }
                     }
             };
-            transition domain {
+            match domain {
                 |ir|::EntryRange::Unrestricted -> false,
                 |ir|::EntryRange::Bounded { minimum, maximum } ->
                     sweep(tables, resolved, typed, prepared, obligation, biased, Gap { low: minimum, high: maximum,.. }, obligation.dispatch.arms.count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sweep(
@@ -406,17 +414,18 @@ machine sweep(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 || gap.low > gap.high {
+    let outcome: bool8 = match remaining == 0 || gap.low > gap.high {
         true -> false,
         false -> {
             let next: Gap = narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, obligation.dispatch.arms.count);
-            transition {
+            match {
                 next.empty -> true,
                 next.low == gap.low && next.high == gap.high -> false,
                 _ -> sweep(tables, resolved, typed, prepared, obligation, biased, next, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_misses(
@@ -431,7 +440,7 @@ machine narrow_misses(
 ) -> Gap
     terminates by remaining
 {
-    transition remaining == 0 || gap.empty {
+    let outcome: Gap = match remaining == 0 || gap.empty {
         true -> gap,
         false -> {
             let test: OrderTest = read_test(tables, resolved, typed, obligation.dispatch, remaining - 1);
@@ -442,13 +451,14 @@ machine narrow_misses(
             };
             let known: bool8 = admits_constant(typed, obligation.carrier, value);
             let key: i128 = order_key(value, biased);
-            transition {
+            match {
                 !known && remaining == obligation.dispatch.arms.count -> gap,
                 !known -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, gap, remaining - 1),
                 _ -> narrow_misses(tables, resolved, typed, prepared, obligation, biased, miss(gap, test.outcomes, key), remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine order_key(
@@ -456,7 +466,7 @@ machine order_key(
     biased: bool8
 ) -> i128 {
     let endpoint: i128 = |contracts|::decode_const_i128(value);
-    match biased {
+    transition biased {
         true -> endpoint +% 170141183460469231731687303715884105727i128 +% 1i128,
         false -> endpoint
     }
@@ -475,7 +485,7 @@ machine admits_constant(
         false -> |integers|::SIGN_UNSIGNED
     };
     let integer: |integers|::FixedInteger = |integers|::FixedInteger { sign: sign, width: width };
-    match value.kind {
+    transition value.kind {
         |preparation|::CONST_UINT -> |integers|::fixed_int_admits_u64(integer, value.u64_val),
         |preparation|::CONST_INT -> |integers|::fixed_int_admits_i64(integer, value.i64_val),
         |preparation|::CONST_INTEGER128 -> width == 128,
@@ -524,12 +534,12 @@ machine entry_covers(
 {
     let first: u64 = clauses.start.arena_index as u64;
     let end: u64 = first + (remaining as u64) -| 1;
-    transition remaining == 0 || first == 0 || clauses.start.generation != tables.text.sources[0].generation || end == 0 || end > page.items.length
+    let outcome: bool8 = match remaining == 0 || first == 0 || clauses.start.generation != tables.text.sources[0].generation || end == 0 || end > page.items.length
             || end > page.used as u64 || !|ir|::is_ok(program) {
         true -> false,
         false -> {
             let clause: |machines|::OperationalClause = |machines|::clause_items_get(page, end - 1);
-            transition clause.kind in |machines|::ClauseKind::Requires && facts_cover(
+            match clause.kind in |machines|::ClauseKind::Requires && facts_cover(
                     tables,
                     resolved,
                     typed,
@@ -544,7 +554,8 @@ machine entry_covers(
                 false -> entry_covers(tables, resolved, typed, prepared, page, clauses, obligation, remaining - 1, program)
             }
         }
-    }
+    };
+    outcome
 
     machine facts_cover(
         tables: @|trees|::SyntaxTreeTables,
@@ -561,7 +572,7 @@ machine entry_covers(
     {
         let first: u64 = facts.start.arena_index as u64;
         let end: u64 = first + (remaining as u64) -| 1;
-        transition remaining == 0 || first == 0 || facts.start.generation != tables.text.sources[0].generation || end == 0 || end > page.facts.length
+        let outcome: bool8 = match remaining == 0 || first == 0 || facts.start.generation != tables.text.sources[0].generation || end == 0 || end > page.facts.length
                 || end > page.fact_count as u64 || end > typed.fact_values.length || !|ir|::is_ok(program) {
             true -> false,
             false -> {
@@ -580,12 +591,13 @@ machine entry_covers(
                             program
                         )
                 };
-                transition covered {
+                match covered {
                     true -> true,
                     false -> facts_cover(tables, resolved, typed, prepared, page, facts, obligation, remaining - 1, program)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -613,7 +625,7 @@ machine fact_covers(
     program: @mutable |ir|::LoweredProgram
 ) -> bool8 {
     let root: u64 = |exprs|::expression_slot(@tables.expressions, term, tables.text.sources[0].generation);
-    transition root >= tables.expressions.nodes.length {
+    let outcome: bool8 = match root >= tables.expressions.nodes.length {
         true -> false,
         false ->
             match |dyn|::allocate::<PendingBranch>(0) {
@@ -639,7 +651,8 @@ machine fact_covers(
                     covered
                 }
             }
-    }
+    };
+    outcome
 
     machine visit(
         tables: @|trees|::SyntaxTreeTables,
@@ -654,13 +667,13 @@ machine fact_covers(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> false,
             false -> {
-                transition step {
+                match step {
                     ProofStep::Return { covered } -> {
                         let depth: u64 = pending.length;
-                        transition depth == 0 {
+                        match depth == 0 {
                             true -> covered,
                             false -> {
                                 let branch: PendingBranch = |dyn|::as_slice::<PendingBranch>(pending)[depth - 1];
@@ -678,10 +691,10 @@ machine fact_covers(
                         let disjunction: bool8 = pair.operator in |exprs|::BinaryOperator::Or;
                         let split: bool8 = pair.valid && (disjunction || pair.operator in |exprs|::BinaryOperator::And) && slot < typed.expr_types.length
                             && |types|::is_boolean_type(@typed.pool, |types|::expr_types_get(typed, slot));
-                        transition split {
+                        match split {
                             true -> {
                                 let branch: PendingBranch = PendingBranch { left: pair.left, disjunction: disjunction };
-                                transition |dyn|::push_in_place::<PendingBranch>(pending, branch) {
+                                match |dyn|::push_in_place::<PendingBranch>(pending, branch) {
                                     true ->
                                         visit(
                                             tables,
@@ -714,7 +727,8 @@ machine fact_covers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -727,7 +741,8 @@ machine equality_covered(
     slot: u64
 ) -> bool8 {
     let test: OrderTest = comparison(tables, resolved, typed, slot);
-    transition test.outcomes != EQUAL || test.left != obligation.left || test.right != 0 || test.carrier != obligation.carrier || test.constant >= prepared.expr_const.length {
+    let outcome: bool8 = match test.outcomes != EQUAL || test.left != obligation.left || test.right != 0 || test.carrier != obligation.carrier
+            || test.constant >= prepared.expr_const.length {
         true -> false,
         false -> {
             let value: |preparation|::ConstValue = |preparation|::expr_const_get(prepared, test.constant);
@@ -745,5 +760,6 @@ machine equality_covered(
                 obligation.dispatch.arms.count
             ).empty
         }
-    }
+    };
+    outcome
 }

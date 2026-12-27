@@ -968,7 +968,7 @@ fn from_entry_file_with_imports_loads_sibling_and_bundled_library_modules() {
     let helper_source = "\
 machine has_offset(value: u64) -> bool8 { value != 0u64 }
 public machine add_offset(value: u64) -> u64 {
-    match { has_offset(value) -> value +% 10, _ -> 10u64 }
+    let outcome: u64 = match { has_offset(value) -> value +% 10, _ -> 10u64 }; outcome
 }
 ";
     let main_source = "\
@@ -2017,6 +2017,111 @@ fn record_cleanup_checks_only_the_selected_sum_payload_and_all_its_siblings() {
 }
 
 #[test]
+fn local_matches_on_borrowed_sum_fields_preserve_access_and_backing() {
+    assert_main_returns_true(
+        "
+        data Row [copy] { value: u8; }
+        data Reply [copy] {
+            case Empty;
+            case Value(item: Row);
+        }
+        data Cell [copy] { reply: Reply; }
+        machine read(cell: @Cell) -> u8 {
+            let value: u8 = match @cell.reply {
+                Reply::Empty -> 0u8,
+                Reply::Value { item } -> item.value
+            };
+            value
+        }
+        machine write(cell: @mutable Cell) -> bool8 {
+            let changed: bool8 = match @mutable cell.reply {
+                Reply::Empty -> false,
+                Reply::Value { item } -> {
+                    item.value = 7u8;
+                    true
+                }
+            };
+            changed
+        }
+        machine main() -> bool8 {
+            mutable cell: Cell = Cell { reply: Reply::Value { item: Row { value: 3u8 } } };
+            let before: u8 = read(@cell);
+            let ok: bool8 = write(@mutable cell);
+            before == 3u8 && ok && read(@cell) == 7u8
+        }
+        ",
+    );
+}
+
+#[test]
+fn typed_local_match_preserves_applied_nullary_cases() {
+    let source = "
+        data Reply<T> { case Failed; case Ok(value: T); }
+        machine choose(flag: bool8) -> Reply<u8> {
+            let out: Reply<u8> = match flag {
+                true -> Reply::<u8>::Failed,
+                false -> Reply::<u8>::Ok { value: 7u8 }
+            };
+            out
+        }
+        machine read(reply: Reply<u8>) -> u8 {
+            transition reply {
+                Reply::Failed -> 0u8,
+                Reply::Ok { value } -> value
+            }
+        }
+        machine main() -> bool8 {
+            read(choose(true)) == 0u8 && read(choose(false)) == 7u8
+        }
+    ";
+    assert_main_returns_true(source);
+
+    let invalid = source.replace("Reply::<u8>::Failed", "Reply::<u16>::Failed");
+    let errors = check_additive_pipeline(&invalid)
+        .err()
+        .expect("the nullary case must have the exact destination application");
+    assert!(
+        errors
+            .iter()
+            .any(|error| error.message.contains("TypeMismatch")
+                && error.message.contains("Reply<u8>")
+                && error.message.contains("Reply<u16>")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn nested_match_preserves_applied_nullary_cases_through_block_tails() {
+    assert_main_returns_true(
+        "
+        data Reply<T> { case Failed; case Ok(value: T); }
+        machine choose(ready: bool8, flag: bool8) -> Reply<u8> {
+            let out: Reply<u8> = match {
+                ready -> {
+                    match flag {
+                        true -> Reply::<u8>::Ok { value: 7u8 },
+                        false -> Reply::<u8>::Failed
+                    }
+                },
+                _ -> Reply::<u8>::Ok { value: 1u8 }
+            };
+            out
+        }
+        machine read(reply: Reply<u8>) -> u8 {
+            transition reply {
+                Reply::Failed -> 0u8,
+                Reply::Ok { value } -> value
+            }
+        }
+        machine main() -> bool8 {
+            read(choose(true, false)) == 0u8 && read(choose(true, true)) == 7u8
+                && read(choose(false, false)) == 1u8
+        }
+        ",
+    );
+}
+
+#[test]
 fn stored_sum_dispatch_requires_the_selected_case_to_belong_to_the_referent() {
     use terminal_interpreter::{TerminalExecutionResult, TerminalExecutionStatus};
 
@@ -2067,7 +2172,7 @@ data Envelope<'a> { packet: @'a Packet; }
 machine read<'a>(view: @Envelope<'a>) -> u64
     reaches none
 {
-    match view.packet {
+    transition view.packet {
         Packet::Payload { value } -> value,
         _ -> 0
     }
@@ -2100,14 +2205,15 @@ fn nested_matches_keep_each_saved_payload_on_its_selected_case() {
         data Pair [copy] { left: u64; right: u64; }
         data Node [copy] { case Single(item: u64); case Double(item: Pair); }
         machine choose(x: Node, y: Node) -> bool8 {
-            match x {
+            let outcome: bool8 = match x {
                 Node::Double { item as pair } ->
                     match y {
                         Node::Single { item as number } -> pair.left == number,
                         _ -> false
                     },
                 _ -> false
-            }
+            };
+            outcome
         }
         machine main() -> bool8 {
             choose(Node::Double { item: Pair { left: 7, right: 10 } }, Node::Single { item: 7 })
@@ -2519,20 +2625,20 @@ data Table { items: [Choice; 2]; }
 machine selected(table: @mutable Table, index: u64) -> bool8
     terminates by index
 {
-    transition index > 0u64 && index <= table.items.length {
-        false -> true,
-        true -> {
-            transition table.items[index - 1u64] {
-                Choice::Found { value } -> {
-                    let read: u64 = value.code;
-                    transition read == 7u64 {
-                        true -> selected(table, index - 1u64),
-                        false -> false
-                    }
-                },
-                _ -> false
-            }
+    let accepted: bool8 = match index > 0u64 && index <= table.items.length {
+        false -> false,
+        true -> match table.items[index - 1u64] {
+            Choice::Found { value } -> {
+                let read: u64 = value.code;
+                read == 7u64
+            },
+            _ -> false
         }
+    };
+    transition {
+        index == 0u64 || index > table.items.length -> true,
+        accepted -> selected(table, index - 1u64),
+        _ -> false
     }
 }
 machine main() -> bool8 {
@@ -2565,22 +2671,24 @@ fn payload_bindings_read_the_selected_call_and_index() {
 data Choice [copy] { case Empty; case Found(value: u64); }
 machine choose() -> Choice { Choice::Found { value: 7u64 } }
 machine selected(items: @[Choice], index: u64) -> bool8 {
-    transition index < items.length {
+    let outcome: bool8 = match index < items.length {
         false -> false,
         true -> {
-            transition items[index] {
+            match items[index] {
                 Choice::Found { value } -> value == 7u64,
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> bool8 {
     let items: [Choice; 1] = [choose()];
-    match choose() {
+    let outcome: bool8 = match choose() {
         Choice::Found { value } -> value == 7u64 && selected(@items[..], 0u64),
         _ -> false
-    }
+    };
+    outcome
 }
 ";
     assert_main_returns_true(source);
@@ -2603,7 +2711,7 @@ machine main() -> bool8 {
             r#"
 const NAME: [u8; 2] = "ab";
 machine overwrite(bytes: @mutable [u8]) {{
-    match bytes.length > 0u64 {{ true -> {{ bytes[0u64] = 0u8; }}, _ -> {{}} }}
+    match bytes.length > 0u64 {{ true -> {{ bytes[0u64] = 0u8; }}, _ -> {{}} }};
 }}
 machine main() {{ overwrite(@mutable NAME[{range}]); }}
 "#
@@ -3942,10 +4050,10 @@ machine main() crashes? Trap {
     mutable value: Pair = Pair { before: 11, count: 73 };
     let whole: address = address_of(@value);
     let member: address = address_of(@value.count);
-    transition whole == address_of(@value) && member == address_of(@value.count) {
+    match whole == address_of(@value) && member == address_of(@value.count) {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
@@ -4412,9 +4520,10 @@ fn target_extent_twins() {
             if case.is_empty() {
                 // Both exact subtractions must be safe. Merely proving size >= 4
                 // would miss a stale provider choice shared by both targets.
-                let exact = text.replace("transition size_of", &format!(
-                    "let low: u64 = size_of::<Main>() - {bytes}u64; let high: u64 = {bytes}u64 - size_of::<Main>(); transition size_of"
+                let exact = text.replace("match size_of", &format!(
+                    "let low: u64 = size_of::<Main>() - {bytes}u64; let high: u64 = {bytes}u64 - size_of::<Main>(); match size_of"
                 ));
+                assert_ne!(exact, text);
                 check(&[provider], &exact).unwrap_or_else(|errors| panic!("{provider} {errors:?}"));
             }
         }
@@ -4575,7 +4684,7 @@ fn language_rejection_twins_preserve_the_responsible_obligation() {
         (
             "outcome_structural_evidence",
             "local",
-            "cannot prove ensures contract for exit from pick: above(6, gate.threshold)",
+            "cannot prove ensures contract for exit from pick at statement 1: above(6, gate.threshold)",
         ),
         (
             "reflection_declaration_inspection",
@@ -6664,7 +6773,7 @@ machine select_row<'row>(
     second: @'row [i64 in |numeric_policy|::Wrapping; 4],
     which: i64
 ) -> @'row [i64 in |numeric_policy|::Wrapping; 4] {
-    match which {
+    transition which {
         0 -> first,
         _ -> second
     }
@@ -6675,7 +6784,7 @@ machine select_mutable_window<'row>(
     which: i64
 ) -> @'row mutable [i64 in |numeric_policy|::Wrapping]
 ensures result.length == 2 {
-    match which {
+    transition which {
         0 -> @mutable row[0..2],
         _ -> @mutable row[2..4]
     }
@@ -7791,24 +7900,31 @@ data Inspection [copy] {
     case Invalid;
 }
 
+machine positive(input: u64, fallback: u64) -> u64
+    requires fallback > 0u64
+    ensures result > 0u64 {
+    transition input > 0u64 { true -> input, false -> fallback }
+}
+
 machine report(value: Inspection) -> u64 ensures result > 0u64 {
     transition value {
-        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
-        Inspection::Failed { detail } -> match detail > 0u64 { true -> detail, false -> 2u64 },
+        Inspection::Ok { code } -> positive(code, 1u64),
+        Inspection::Failed { detail } -> positive(detail, 2u64),
         Inspection::Invalid -> 99u64
     }
 }
 
 machine classify_match(value: Inspection) -> u64 ensures result > 0u64 {
-    match value {
-        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
+    let outcome: u64 = match value {
+        Inspection::Ok { code } -> positive(code, 1u64),
         other -> report(other)
-    }
+    };
+    outcome
 }
 
 machine classify_transition(value: Inspection) -> u64 ensures result > 0u64 {
     transition value {
-        Inspection::Ok { code } -> match code > 0u64 { true -> code, false -> 1u64 },
+        Inspection::Ok { code } -> positive(code, 1u64),
         other -> report(other)
     }
 }
@@ -7816,7 +7932,7 @@ machine classify_transition(value: Inspection) -> u64 ensures result > 0u64 {
 public machine main() -> u64 {
     let first: u64 = classify_match(Inspection::Failed { detail: 7u64 });
     let second: u64 = classify_transition(Inspection::Invalid);
-    match first > 0u64 && second > 0u64 {
+    transition first > 0u64 && second > 0u64 {
         true -> 1u64,
         false -> 0u64
     }
@@ -7830,9 +7946,10 @@ public machine main() -> u64 {
     check_additive_pipeline(&affine).unwrap_or_else(|errors| {
         panic!("a whole subject can be consumed once in either fallback arm: {errors:?}")
     });
-    let twice = affine.replace(
+    let twice = affine.replacen(
         "other -> report(other)",
         "other -> { _ = report(other); report(other) }",
+        1,
     );
     let errors = check_additive_pipeline(&twice)
         .err()
@@ -7865,11 +7982,12 @@ data Mode [copy] {
 }
 
 machine score(mode: Mode, boost: bool8) -> u64 ensures result > 0u64 {
-    match mode {
+    let selected: u64 = match mode {
         Mode::Fast { level } -> match level > 0u64 { true -> level, false -> 1u64 },
         _ if boost -> 10u64,
         _ -> 2u64
-    }
+    };
+    selected
 }
 
 public machine main() -> u64 {
@@ -7886,8 +8004,10 @@ public machine main() -> u64 {
         .err()
         .expect("violated postcondition in guarded wildcard arm must be rejected");
     assert!(
-        !errors.is_empty(),
-        "expected postcondition refusal for mixed sum match negative twin"
+        errors.iter().any(|error| error
+            .message
+            .contains("cannot prove ensures contract for exit from score")),
+        "expected postcondition refusal for mixed sum match negative twin: {errors:?}"
     );
 }
 
@@ -8127,14 +8247,21 @@ machine walk(text: @[u8], index: u64) -> bool8
     transition {
         index == text.length -> true,
         text.length - index < 3 -> false,
-        _ -> {
+        _ -> walk_advance(text, index)
+    }
+
+    machine walk_advance(text: @[u8], index: u64) -> bool8
+    requires index <= text.length
+    terminates by text.length - index
+        requires index != text.length
+        requires text.length - index >= 3 {
             let row: @[u8] = @text[index..index + 3];
-            transition pair(@row[2..], @row[..1]) {
+            let selected_branch: bool8 = pair(@row[2..], @row[..1]);
+            transition selected_branch {
                 true -> walk(text, index + 3),
                 false -> false
             }
         }
-    }
 }
 
 machine main() -> bool8 {
@@ -8172,10 +8299,11 @@ machine read(library: @Library, expected: @[u8]) -> u64 {
     let selected: @Page = page(current);
     let contents: @[u8] = view(@selected.text);
     let end: u64 = size(contents);
-    transition enabled(current) && end <= contents.length && matches(expected, @contents[0..end]) {
+    let outcome: u64 = match enabled(current) && end <= contents.length && matches(expected, @contents[0..end]) {
         true -> end,
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine main() -> bool8 {
@@ -9544,14 +9672,15 @@ blocks? {
 public machine main() -> u64
 reaches DirService
 blocks? {
-    match blocks? DirService::open_dir("src") {
+    let outcome: u64 = match blocks? DirService::open_dir("src") {
         OpenDirResult::Error -> 0u64,
         OpenDirResult::Ok { directory } -> {
             let count: u64 = blocks? scan_helper(@mutable directory);
             _ = blocks? DirService::close_dir(move directory);
             count
         }
-    }
+    };
+    outcome
 }
 "#;
     let artifact = publish_inline("authorized_dir_positive", valid_source)
@@ -9716,7 +9845,7 @@ machine main() -> u64 {
     let b: [u64; 3] = [1, 2, 3];
     let s1: u64 = slice_len(@a[..]);
     let s2: u64 = slice_len(@b[..]);
-    match s1 == s2 {
+    transition s1 == s2 {
         true -> 1,
         false -> 0
     }
@@ -9748,7 +9877,7 @@ machine main() -> u64 {
     let b: Holder<u64> = Holder { value: 3u64, count: 4u64 };
     let c1: u64 = check_holder(a as + Holder::NonEmpty<u32>);
     let c2: u64 = check_holder(b as + Holder::NonEmpty<u64>);
-    match c1 == c2 {
+    transition c1 == c2 {
         true -> 1,
         false -> 0
     }
@@ -10118,7 +10247,7 @@ fn selected_decoder_preserves_the_proved_payload_field() {
         ensures result in Result::Ok
         ensures result.value.last == input.last { Local::decode(input) }
         machine inspect(input: Pair) -> Result {
-            transition Local::valid(input) { true -> read(input), false -> Result::Invalid }
+            let outcome: Result = match Local::valid(input) { true -> read(input), false -> Result::Invalid }; outcome
         }
         machine main() {}";
     for field in ["last", "first"] {

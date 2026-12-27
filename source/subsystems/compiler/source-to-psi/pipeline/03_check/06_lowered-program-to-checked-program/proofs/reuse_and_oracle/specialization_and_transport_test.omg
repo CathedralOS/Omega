@@ -22,8 +22,9 @@ machine assert_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -35,8 +36,9 @@ machine read_prop_node(
     props: @[|model|::PropositionNode],
     node_index: u64
 ) -> |model|::PropositionNode
-    crashes? Trap {
-    match node_index < props.length {
+    crashes? Trap
+{
+    transition node_index < props.length {
         true -> props[node_index],
         false -> {
             crash Trap;
@@ -48,8 +50,9 @@ machine read_term_node(
     terms: @[|model|::ScalarTermNode],
     node_index: u64
 ) -> |model|::ScalarTermNode
-    crashes? Trap {
-    match node_index < terms.length {
+    crashes? Trap
+{
+    transition node_index < terms.length {
         true -> terms[node_index],
         false -> {
             crash Trap;
@@ -61,8 +64,9 @@ machine read_proof_node(
     proofs: @[|model|::ProofNodeRecord],
     node_index: u64
 ) -> |model|::ProofNodeRecord
-    crashes? Trap {
-    match node_index < proofs.length {
+    crashes? Trap
+{
+    transition node_index < proofs.length {
         true -> proofs[node_index],
         false -> {
             crash Trap;
@@ -74,8 +78,9 @@ machine read_u64_slot(
     slots: @[u64],
     slot_index: u64
 ) -> u64
-    crashes? Trap {
-    match slot_index < slots.length {
+    crashes? Trap
+{
+    transition slot_index < slots.length {
         true -> slots[slot_index],
         false -> {
             crash Trap;
@@ -87,8 +92,9 @@ machine read_lit_axiom_slot(
     slots: @[|model|::AffineLiteralAxiomSlot],
     slot_index: u64
 ) -> |model|::AffineLiteralAxiomSlot
-    crashes? Trap {
-    match slot_index < slots.length {
+    crashes? Trap
+{
+    transition slot_index < slots.length {
         true -> slots[slot_index],
         false -> {
             crash Trap;
@@ -106,7 +112,8 @@ machine make_zero_counts(
     ensures result.proof_child_count == 0u64
     ensures result.def_axiom_count == 0u64
     ensures result.lit_axiom_count == 0u64
-    ensures result.transport_index_entry_count == 0u64 {
+    ensures result.transport_index_entry_count == 0u64
+{
     |model|::ArenaCounts {
         scalar_term_count: 0u64,
         math_term_count: 0u64,
@@ -244,7 +251,8 @@ machine make_assumption_proof(
 // 1. Mirrors `tests.rs::type_argument_tests` and `tests.rs::width_transport_tests`.
 public machine test_type_parameter_and_width_argument_instantiation()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // `a_type_parameter_keeps_one_type_across_scalar_and_storage_uses`
     mutable type_instance: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     let bool_no_storage: |model|::TypeArgument = |model|::TypeArgument {
@@ -450,7 +458,8 @@ public machine test_type_parameter_and_width_argument_instantiation()
 // 2. Mirrors `specialization.rs::tests`, structural type matching, and `specialized_index`.
 public machine test_instantiation_from_machines_requires_pairing_and_structural_matching()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
 
     // Generic: machine entry<const Units: u32>(input: u32) -> u32
@@ -873,7 +882,8 @@ public machine test_instantiation_from_machines_requires_pairing_and_structural_
 // 3. Mirrors `ieee_transport_tests`, `meaning_unification_tests`, and `integer_float_reuse_tests`.
 public machine test_ieee_float_and_meaning_and_conversion_transport()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let f32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_ieee_float(|model|::FLOAT_FORMAT_BINARY32);
     let f64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_ieee_float(|model|::FLOAT_FORMAT_BINARY64);
     let i32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_SIGNED, 32u64);
@@ -1234,7 +1244,8 @@ public machine test_ieee_float_and_meaning_and_conversion_transport()
 // 4. Diamond DAG sharing, CITED_PROOF replacement, affine witness axioms, and unsupported rules.
 public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_replacement()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     mutable dummy_state: |model|::InstantiationState = test_state(1u64, 1u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
@@ -1585,7 +1596,8 @@ public machine test_proof_dag_sharing_and_unsupported_rules_and_cited_proof_repl
 // 5. Carry correspondence, selection, witness validation, obligations, and assumption resolution.
 public machine test_carry_correspondence_selection_witness_and_assumption_resolution()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     mutable state: |model|::InstantiationState = test_state(1u64, 1u64, 1u64);
     assert_true(|term_transport|::instantiation_bind_value_parameter(@mutable state, 2u64, u32_type, |terms_and_equality|::integer_literal_unsigned(5u64)));
@@ -1957,7 +1969,8 @@ public machine test_carry_correspondence_selection_witness_and_assumption_resolu
 // 6. Relation lifting, restatement, unique proof matching, ScalarActuals, and reverify_at_call.
 public machine test_relation_lifting_restatement_unique_proof_match_and_reverify_at_call()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
 
     // Fixed-width Equal(v2, v1) lifts to canonical IntegerMathEqual(MathValue(1), MathValue(2))!
@@ -2337,7 +2350,8 @@ machine init_left_nested_scalar_chain_step(
 )
     requires index <= depth
     requires depth < terms.length
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index == depth {
         true -> {},
         false -> {
@@ -2355,7 +2369,7 @@ machine init_left_nested_scalar_chain_step(
             };
             init_left_nested_scalar_chain_step(terms, u32_type, depth, next_idx)
         }
-    }
+    };
 }
 
 machine init_left_nested_math_chain_step(
@@ -2366,7 +2380,8 @@ machine init_left_nested_math_chain_step(
 )
     requires index <= depth
     requires depth < maths.length
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index == depth {
         true -> {},
         false -> {
@@ -2381,7 +2396,7 @@ machine init_left_nested_math_chain_step(
             };
             init_left_nested_math_chain_step(maths, u32_type, depth, next_idx)
         }
-    }
+    };
 }
 
 machine init_left_nested_imp_chain_step(
@@ -2391,7 +2406,8 @@ machine init_left_nested_imp_chain_step(
 )
     requires index <= depth
     requires depth < props.length
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index == depth {
         true -> {},
         false -> {
@@ -2399,7 +2415,7 @@ machine init_left_nested_imp_chain_step(
             props[next_idx] = make_scalar_rel_prop(|model|::PROP_IMPLICATION, index, 0u64);
             init_left_nested_imp_chain_step(props, depth, next_idx)
         }
-    }
+    };
 }
 
 machine init_wide_conjunction_leaves_step(
@@ -2411,7 +2427,8 @@ machine init_wide_conjunction_leaves_step(
     requires index <= count
     requires count <= children.length
     requires count < props.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -2420,7 +2437,7 @@ machine init_wide_conjunction_leaves_step(
             children[index] = prop_idx;
             init_wide_conjunction_leaves_step(props, children, count, prop_idx)
         }
-    }
+    };
 }
 
 machine init_deep_symmetry_proof_chain_step(
@@ -2430,7 +2447,8 @@ machine init_deep_symmetry_proof_chain_step(
 )
     requires index <= depth
     requires depth < proofs.length
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index == depth {
         true -> {},
         false -> {
@@ -2442,13 +2460,14 @@ machine init_deep_symmetry_proof_chain_step(
             proofs[next_idx] = node;
             init_deep_symmetry_proof_chain_step(proofs, depth, next_idx)
         }
-    }
+    };
 }
 
 // 7. Unbounded slice term/proposition equality and leaf collection beyond legacy 32-slot caps.
 public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_collection()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
 
     // 1. 40-deep left-nested scalar term chain (> legacy 32 stack cap).
@@ -2599,7 +2618,8 @@ public machine test_unbounded_slice_term_and_proposition_equality_and_leaf_colle
 // 8. Unbounded slice scalar/math/proposition/proof-DAG transport beyond legacy 32/64 caps.
 public machine test_unbounded_slice_term_proposition_and_proof_dag_transport()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     let policy: |model|::TransportPolicy = make_default_policy(|model|::TRANSPORT_MODE_INSTANTIATION);
     let inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
@@ -2896,14 +2916,15 @@ machine fill_bool_slice_step(
     index: u64
 )
     requires index <= flags.length
-    terminates by flags.length - index {
+    terminates by flags.length - index
+{
     match index == flags.length {
         true -> {},
         false -> {
             flags[index] = value;
             fill_bool_slice_step(flags, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_ref_type_chain_step(
@@ -2914,7 +2935,8 @@ machine init_ref_type_chain_step(
 )
     requires index <= depth
     requires depth < rows.length
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index == depth {
         true -> {
             mutable leaf: |model|::StructuralTypeRow;
@@ -2931,7 +2953,7 @@ machine init_ref_type_chain_step(
             rows[index] = node;
             init_ref_type_chain_step(rows, u32_type, depth, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_spec_requires_40_step(
@@ -2941,7 +2963,8 @@ machine init_spec_requires_40_step(
 )
     requires index <= count
     requires count <= spec_requires.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -2951,14 +2974,15 @@ machine init_spec_requires_40_step(
             };
             init_spec_requires_40_step(spec_requires, count, index + 1u64)
         }
-    }
+    };
 }
 
 // 9. Unbounded slice structural matching, proposition unification, requires pairing,
 //    fixed-integer lifting, same_relation, and unique proof matching beyond legacy 32 caps.
 public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_proof_match()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     mutable inst: |model|::InstantiationState = test_state(1u64, 0u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
@@ -3417,7 +3441,8 @@ public machine test_unbounded_slice_unify_requires_pairing_lifting_and_unique_pr
 
 public machine test_integer_math_equal_symmetry_and_remainder_zero_transport()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u64_type: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 64u64);
     let dummy_state: |model|::InstantiationState = test_state(1u64, 1u64, 0u64);
     mutable empty_values: [|model|::ValueTableRow; 1];
@@ -3597,13 +3622,15 @@ machine test_state(
     authored: u64,
     rigid: u64
 ) -> |model|::InstantiationState
-    crashes? Trap {
-    transition |terms_and_equality|::instantiation_state_new(owner, authored, rigid) {
+    crashes? Trap
+{
+    let outcome: |model|::InstantiationState = match |terms_and_equality|::instantiation_state_new(owner, authored, rigid) {
         |terms_and_equality|::CreateState::Failed -> {
             crash Trap;
         },
         |terms_and_equality|::CreateState::Ready { state } -> move state
-    }
+    };
+    outcome
 }
 
 machine bind_more_types(
@@ -3613,19 +3640,21 @@ machine bind_more_types(
 )
     requires ordinal <= 17u64
     terminates by 17u64 - ordinal
-    crashes? Trap {
+    crashes? Trap
+{
     match ordinal < 17u64 {
         false -> {},
         true -> {
             assert_true(|term_transport|::instantiation_bind_type(state, ordinal, argument));
             bind_more_types(state, argument, ordinal + 1u64)
         }
-    }
+    };
 }
 
 public machine test_comparison_visits_the_leaf_after_512_steps()
     satisfies SpecializationAndTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scalar: |model|::ScalarTypeDesc = |terms_and_equality|::scalar_type_fixed_integer(|model|::INT_SIGN_UNSIGNED, 32u64);
     mutable left: [|model|::ScalarTermNode; 259];
     left[0u64] = make_unsigned_int_term(scalar, 7u64);

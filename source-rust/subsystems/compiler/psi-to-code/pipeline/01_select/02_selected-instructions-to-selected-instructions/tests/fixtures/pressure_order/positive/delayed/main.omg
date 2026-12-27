@@ -34,5 +34,5 @@ public machine test_fold() satisfies ReductionTests::run crashes? Trap {
     match fold(37u64) == 2072u64 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }

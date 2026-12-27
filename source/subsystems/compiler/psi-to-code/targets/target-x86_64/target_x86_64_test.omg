@@ -68,7 +68,8 @@ public trait TargetX86Tests {
 public data TargetX86TestFn = machine(bufs: @mutable TargetX86Bufs) crashes? Trap;
 
 public machine with_x86_bufs<const Test: TargetX86TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TargetX86Bufs;
     Test(@mutable bufs);
 }
@@ -76,7 +77,8 @@ public machine with_x86_bufs<const Test: TargetX86TestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -86,7 +88,8 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -95,7 +98,8 @@ public machine test_abi_hosted_kernel_thunks_frames_and_msr(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Hosted kernel tables (Linux vs macOS vs Windows).
     let lk: |hk|::OptHostedKernel = |hk|::hosted_kernel(|tp|::target_linux_x64());
     assert_true(lk.some && lk.value.write == 1u32 && lk.value.exit == 231u32 && !lk.value.carry_reports_failure);
@@ -224,7 +228,8 @@ public machine test_instruction_decoder_and_generated_entry(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Decode representative instructions from `instruction_bytes`.
     let b_ret: [u8; 1] = [195u8];
     let d_ret: |ib|::DecodedInst = |ib|::decode_one(@b_ret[..]);
@@ -305,7 +310,8 @@ public machine test_inspection_decoders(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Floating-control STMXCSR/LDMXCSR canonical forms (0, disp8, disp32) and non-canonical rejections.
     let save0: [u8; 4] = [15u8, 174u8, 28u8, 36u8];
     let rest0: [u8; 4] = [15u8, 174u8, 20u8, 36u8];
@@ -363,7 +369,8 @@ public machine test_physical_model_and_preservation_storage(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
         @mutable bufs.units[..],
         @mutable bufs.views[..],
@@ -507,7 +514,8 @@ public machine test_form_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
 
@@ -614,7 +622,8 @@ public machine test_calling_and_keys(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
@@ -783,12 +792,13 @@ public machine test_calling_and_keys(
         range_value: |rv|::SliceRange,
         expected: u64
     ) -> bool8 {
-        transition range_value.start <= range_value.end {
+        let outcome: bool8 = match range_value.start <= range_value.end {
             true -> {
                 range_value.end - range_value.start == expected
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine op_view_eq(
@@ -797,12 +807,13 @@ public machine test_calling_and_keys(
         offset: u64,
         expected_view: u16
     ) -> bool8 {
-        transition base <= 1000000000u64 && offset <= 64u64 && base + offset < ops.length {
+        let outcome: bool8 = match base <= 1000000000u64 && offset <= 64u64 && base + offset < ops.length {
             true -> {
                 ops[base + offset].fixed_view == expected_view
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -810,7 +821,8 @@ public machine test_catalog_and_machine_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_x64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_x64();
     let win: |tp|::NativeTarget = |tp|::target_windows_x64();
@@ -1201,36 +1213,39 @@ public machine test_catalog_and_machine_effects(
         range_value: |rv|::SliceRange,
         expected: u64
     ) -> bool8 {
-        transition range_value.start <= range_value.end {
+        let outcome: bool8 = match range_value.start <= range_value.end {
             true -> {
                 range_value.end - range_value.start == expected
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine check_deinterleave3_early(
         ops: @[|cc|::RegisterOperandConstraint],
         base: u64
     ) -> bool8 {
-        transition base <= 1000000000u64 && base + 3u64 < ops.length {
+        let outcome: bool8 = match base <= 1000000000u64 && base + 3u64 < ops.length {
             true -> {
                 !ops[base].early_clobber && ops[base + 1u64].early_clobber && ops[base + 3u64].early_clobber
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine div_op1_fixed_rcx(
         ops: @[|cc|::RegisterOperandConstraint],
         base: u64
     ) -> bool8 {
-        transition base <= 1000000000u64 && base + 1u64 < ops.length {
+        let outcome: bool8 = match base <= 1000000000u64 && base + 1u64 < ops.length {
             true -> {
                 ops[base + 1u64].has_fixed_view && ops[base + 1u64].fixed_view == |pm|::VIEW_RCX
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1238,7 +1253,8 @@ public machine test_wired_all_target_x86_64_entrypoints(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rax: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_X86_GPR, index: 0u8 };
     let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
     let cb_bytes: |cg|::OptU16 = |x86_ep|::x86_callback_field_bytes(rax, @empty_places[..]);
@@ -1316,7 +1332,8 @@ public machine test_generated_entry_mxcsr_and_frame_plan(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // `stmxcsr dword ptr [rsp + 8]; ret` (`0F AE /3`) and `ldmxcsr dword ptr [rsp + 8]; ret` (`0F AE /2`).
     let stmxcsr_bytes: [u8; 9] = [15u8, 174u8, 156u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
     let ldmxcsr_bytes: [u8; 9] = [15u8, 174u8, 148u8, 36u8, 8u8, 0u8, 0u8, 0u8, 195u8];
@@ -1433,7 +1450,8 @@ public machine test_inspection_selected_syscall_and_table_call_effects(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build the 14 Linux x86-64 syscall rows in `bufs.call_rows[0..14]`.
     let c0: |ck|::CallRowPoolCursor = |ck|::CallRowPoolCursor { ok: true, row_len: 0u64, op_len: 0u64, unit_len: 0u64 };
     let c1: |ck|::CallRowPoolCursor = |ck|::append_linux_system_call_rows(
@@ -1634,7 +1652,8 @@ public machine test_physical_model_helpers(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
         @mutable bufs.units[..],
         @mutable bufs.views[..],
@@ -1729,7 +1748,8 @@ public machine test_call_bank_selected_and_required_keys(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `x86_64_call_bank`: single-ABI banks without Linux syscalls or System V -> Microsoft merge.
     let sysv_bank: |ck|::X86SelectedKeysLayout = |ck|::x86_64_call_bank(|ck|::ABI_SYSTEM_V, @mutable bufs.key_buf[..]);
     assert_true(sysv_bank.ok && sysv_bank.abi == |ck|::ABI_SYSTEM_V && !sysv_bank.has_linux_syscalls && !sysv_bank.has_hosted_io);
@@ -1839,16 +1859,18 @@ public machine test_call_bank_selected_and_required_keys(
         key_index: u64
     ) -> bool8
         requires keys.length >= 2u64 && key_index <= keys.length - 1u64
-        terminates by keys.length - key_index {
-        transition key_index < keys.length - 1u64 {
+        terminates by keys.length - key_index
+    {
+        let outcome: bool8 = match key_index < keys.length - 1u64 {
             true -> {
-                transition |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
+                match |cc|::constraint_key_cmp(keys[key_index], keys[key_index + 1u64]) < 0i8 {
                     true -> keys_strictly_increasing(keys, key_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1856,7 +1878,8 @@ public machine test_calling_convention_constraint_emitters(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Seed caller-saved clobber pool: rax (0..3), rdx (12..15), xmm0 (64).
     bufs.call_units[0u64] = 0u16;
     bufs.call_units[1u64] = 1u16;
@@ -1997,7 +2020,8 @@ public machine test_calling_convention_constraint_emitters(
         count: u64,
         template: |cc|::RegisterInstructionConstraint
     )
-        requires base_row <= 1000u64 && count <= 16u64 && base_row + count <= rows.length && first_variant <= 100000u32 {
+        requires base_row <= 1000u64 && count <= 16u64 && base_row + count <= rows.length && first_variant <= 100000u32
+    {
         walk(rows, base_row, first_variant, 0u64, count, template)
 
         machine walk(
@@ -2009,8 +2033,9 @@ public machine test_calling_convention_constraint_emitters(
             template: |cc|::RegisterInstructionConstraint
         )
             requires offset <= count && base_row <= 1000u64 && count <= 16u64 && base_row + count <= rows.length && first_variant <= 100000u32
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            match offset < count {
                 true -> {
                     rows[base_row + offset] = |cc|::RegisterInstructionConstraint {
                         id: (base_row + offset) as u16,
@@ -2023,7 +2048,7 @@ public machine test_calling_convention_constraint_emitters(
                     walk(rows, base_row, first_variant, offset + 1u64, count, template)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -2032,7 +2057,8 @@ public machine test_packed_simd_and_x86_catalog_validation(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Build canonical x86-64 physical model.
     let p_lay: |pm|::X86PhysicalModelLayout = |pm|::build_x86_64_physical_register_model(
         @mutable bufs.units[..],
@@ -2239,7 +2265,7 @@ public machine test_packed_simd_and_x86_catalog_validation(
 
     // 5e. Invalid operand class and 5f. Target semantic mismatch must fail closed.
     let op_idx: u64 = bufs.call_rows[2u64].operands.start;
-    transition op_idx < 4096u64 {
+    match op_idx < 4096u64 {
         true -> {
             let saved_class: u16 = bufs.call_ops[op_idx].class_id;
             bufs.call_ops[op_idx].class_id = 999u16;
@@ -2291,7 +2317,7 @@ public machine test_packed_simd_and_x86_catalog_validation(
         false -> {
             assert_true(false);
         }
-    }
+    };
 
     machine range_len_eq(
         range_value: |rv|::SliceRange,
@@ -2308,7 +2334,8 @@ public machine test_machine_effect_catalog_parity_validator_and_facade(
     bufs: @mutable TargetX86Bufs
 )
     satisfies TargetX86Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. BMI1/BMI2 & 3-op `lea` ShiftLeftImmediate (`#26940`, `#26008`).
     let blsr: |ce|::X86MachineEffectDecl = |x86_ep|::x86_64_machine_effect_decl(|ce|::MSEM_BMI1_BLSR_I64, 0u32);
     assert_true(blsr.ok && blsr.size_kind == |fe|::SIZE_EXACT && blsr.min_bytes == 5u16 && blsr.max_bytes == 5u16 && blsr.read_mask == 1u16 && blsr.write_mask == 2u16

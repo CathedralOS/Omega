@@ -146,7 +146,7 @@ machine make_message_arena(
         true -> 1u64,
         false -> total_bytes
     };
-    transition |page_arena|::open_arena(reserve_bytes) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve_bytes) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match |page_arena|::arena_push_slice(move arena, prefix) {
@@ -163,7 +163,8 @@ machine make_message_arena(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as complete } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move complete }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_status_pack_options(
@@ -186,7 +187,7 @@ public machine parse_status_pack_options_from(
     crashes? Abort {
     let total_arguments: u64 = |page_arena|::text_list_count(arguments);
     let clamped_start: u64 = |page_arena|::minimum_u64(start_position, total_arguments);
-    transition |page_arena|::text_list_open() {
+    let outcome: StatusParseOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> StatusParseOutcome::OutOfMemory,
         |page_arena|::TextListOpenOutcome::Ready { list as gate_paths } ->
             match |report_pack|::allocate_exact_slice("") {
@@ -237,7 +238,8 @@ public machine parse_status_pack_options_from(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine make_parse_error(
         prefix: @[u8],
@@ -246,10 +248,11 @@ public machine parse_status_pack_options_from(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition make_message_arena(prefix, detail) {
+        let outcome: StatusParseOutcome = match make_message_arena(prefix, detail) {
             |page_arena|::ArenaOpenOutcome::Failed -> StatusParseOutcome::OutOfMemory,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> StatusParseOutcome::Error { message: move arena }
-        }
+        };
+        outcome
     }
 
     machine scan_status_arguments(
@@ -263,7 +266,7 @@ public machine parse_status_pack_options_from(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total_arguments {
+        let outcome: StatusParseOutcome = match position >= total_arguments {
             true -> finalize_status_options(move options),
             false -> {
                 let argument_slice: @[u8] = |report_pack|::list_item_view(arguments, position);
@@ -331,7 +334,8 @@ public machine parse_status_pack_options_from(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_value_flag(
@@ -352,7 +356,7 @@ public machine parse_status_pack_options_from(
         let is_commit: bool8 = |byte_text|::bytes_equal(flag_slice, "--commit");
         let is_release_url: bool8 = |byte_text|::bytes_equal(flag_slice, "--release-url");
         let recognized: bool8 = is_out || is_gate || is_profile || is_commit || is_release_url;
-        transition !recognized {
+        let outcome: StatusParseOutcome = match !recognized {
             true -> {
                 status_pack_options_close(move options);
                 make_parse_error("unknown option: ", flag_slice)
@@ -365,7 +369,8 @@ public machine parse_status_pack_options_from(
                     },
                     false -> apply_value_flag(arguments, position, total_arguments, is_out, is_gate, is_profile, is_commit, move options)
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_value_flag(
@@ -385,13 +390,14 @@ public machine parse_status_pack_options_from(
         crashes? Abort {
         let option_value: @[u8] = |report_pack|::list_item_view(arguments, position + 1u64);
         let invalid_profile: bool8 = is_profile && !(|byte_text|::bytes_equal(option_value, "dev") || |byte_text|::bytes_equal(option_value, "release"));
-        transition invalid_profile {
+        let outcome: StatusParseOutcome = match invalid_profile {
             true -> {
                 status_pack_options_close(move options);
                 make_parse_error("--profile must be `dev` or `release`, got: ", option_value)
             },
             false -> apply_validated_value(arguments, position, total_arguments, is_out, is_gate, is_profile, is_commit, move options)
-        }
+        };
+        outcome
     }
 
     machine apply_validated_value(
@@ -419,7 +425,7 @@ public machine parse_status_pack_options_from(
             allow_dirty,
             repository_checks_passed
         } = move options;
-        transition is_out {
+        let outcome: StatusParseOutcome = match is_out {
             true ->
                 match |report_pack|::allocate_exact_slice(option_value) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
@@ -587,7 +593,8 @@ public machine parse_status_pack_options_from(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finalize_status_options(
@@ -597,13 +604,14 @@ public machine parse_status_pack_options_from(
         crashes? Trap
         crashes? Abort {
         let has_out: bool8 = options.output_path.used_bytes > 0u64;
-        transition has_out {
+        let outcome: StatusParseOutcome = match has_out {
             true -> StatusParseOutcome::Ready { options: move options },
             false -> {
                 status_pack_options_close(move options);
                 make_parse_error("--out <status.json> is required", "")
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -627,7 +635,7 @@ public machine run_status_pack_from(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition parse_status_pack_options_from(arguments, start_position) {
+    let outcome: u8 = match parse_status_pack_options_from(arguments, start_position) {
         StatusParseOutcome::Help -> {
             emit_status_pack_usage_stderr();
             2u8
@@ -645,7 +653,8 @@ public machine run_status_pack_from(
             2u8
         },
         StatusParseOutcome::Ready { options } -> blocks? execute_status_pack(move options)
-    }
+    };
+    outcome
 
     machine execute_status_pack(
         options: StatusPackOptions
@@ -655,7 +664,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? |repository|::find_repo_root() {
+        let outcome: u8 = match blocks? |repository|::find_repo_root() {
             |repository|::RepoRootOutcome::NotFound -> {
                 status_pack_options_close(move options);
                 |stderr|::ErrorConsole::write_line("status-pack: cannot locate Omega repository root");
@@ -667,7 +676,8 @@ public machine run_status_pack_from(
                 status_pack_options_close(move options);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_git_checked(
@@ -683,7 +693,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: GitCheckOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> GitCheckOutcome::OutOfMemory,
             |page_arena|::TextListOpenOutcome::Ready { list as initial_args } ->
                 match push_git_args(move initial_args, first_arg, second_arg, third_arg, fourth_arg, fifth_arg) {
@@ -705,7 +715,8 @@ public machine run_status_pack_from(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine push_git_args(
             list: |page_arena|::TextList,
@@ -769,7 +780,7 @@ public machine run_status_pack_from(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition blocks? |repository|::discover_tool_path("git") {
+            let outcome: |process_runner|::CommandCapture = match blocks? |repository|::discover_tool_path("git") {
                 |page_arena|::ArenaOpenOutcome::Failed ->
                     blocks? |process_runner|::run_command_captured("git", git_args, repo_root, git_environment, "", 120000u64, 0u32),
                 |page_arena|::ArenaOpenOutcome::Ready { arena as git_tool_arena } -> {
@@ -785,7 +796,8 @@ public machine run_status_pack_from(
                     |page_arena|::arena_close(move git_tool_arena);
                     move captured
                 }
-            }
+            };
+            outcome
         }
 
         machine evaluate_git_capture(
@@ -794,7 +806,7 @@ public machine run_status_pack_from(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition move capture {
+            let outcome: GitCheckOutcome = match move capture {
                 |process_runner|::CommandCapture::Failed { kind as _unused_spawn_kind } -> make_git_fail("git command failed to spawn"),
                 |process_runner|::CommandCapture::Completed { result } -> {
                     let succeeded: bool8 = !result.timed_out && result.exited && result.exit_code == 0u32;
@@ -817,7 +829,8 @@ public machine run_status_pack_from(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine make_git_fail(
@@ -826,10 +839,11 @@ public machine run_status_pack_from(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |report_pack|::allocate_exact_slice(reason) {
+            let outcome: GitCheckOutcome = match |report_pack|::allocate_exact_slice(reason) {
                 |page_arena|::ArenaOpenOutcome::Failed -> GitCheckOutcome::OutOfMemory,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } -> GitCheckOutcome::Failed { message: move arena }
-            }
+            };
+            outcome
         }
     }
 
@@ -854,7 +868,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? run_git_checked(repo_root, "rev-parse", "HEAD", "", "", "") {
+        let outcome: u8 = match blocks? run_git_checked(repo_root, "rev-parse", "HEAD", "", "", "") {
             GitCheckOutcome::OutOfMemory -> 1u8,
             GitCheckOutcome::Failed { message } -> fail_git_outcome(move message),
             GitCheckOutcome::Ready { text as head_arena } -> {
@@ -868,7 +882,8 @@ public machine run_status_pack_from(
                 |page_arena|::arena_close(move head_arena);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine check_samples_clean_revision(
@@ -881,7 +896,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition blocks? run_git_checked(repo_root, "status", "--porcelain", "--untracked-files=normal", "--", "samples") {
+        let outcome: u8 = match blocks? run_git_checked(repo_root, "status", "--porcelain", "--untracked-files=normal", "--", "samples") {
             GitCheckOutcome::OutOfMemory -> 1u8,
             GitCheckOutcome::Failed { message } -> fail_git_outcome(move message),
             GitCheckOutcome::Ready { text as samples_changes } -> {
@@ -893,7 +908,8 @@ public machine run_status_pack_from(
                 |page_arena|::arena_close(move samples_changes);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine join_repository_exact(
@@ -904,7 +920,7 @@ public machine run_status_pack_from(
         crashes? Trap
         crashes? Abort {
         let total_bytes: u64 = |page_arena|::checked_add_u64(repo_root.length, |page_arena|::checked_add_u64(relative_path.length, 4u64));
-        transition |page_arena|::open_arena(total_bytes) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(total_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, repo_root, relative_path) {
@@ -914,7 +930,8 @@ public machine run_status_pack_from(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as joined } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move joined }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_inputs_and_emit(
@@ -928,7 +945,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition join_repository_exact(repo_root, "wiki/status/features.json") {
+        let outcome: u8 = match join_repository_exact(repo_root, "wiki/status/features.json") {
             |page_arena|::ArenaOpenOutcome::Failed -> 1u8,
             |page_arena|::ArenaOpenOutcome::Ready { arena as features_path_arena } -> {
                 let features_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_view(@features_path_arena));
@@ -945,7 +962,8 @@ public machine run_status_pack_from(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine load_tasks_and_validate(
@@ -960,7 +978,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition join_repository_exact(repo_root, "TASKS.md") {
+        let outcome: u8 = match join_repository_exact(repo_root, "TASKS.md") {
             |page_arena|::ArenaOpenOutcome::Failed -> 1u8,
             |page_arena|::ArenaOpenOutcome::Ready { arena as tasks_path_arena } -> {
                 let tasks_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_view(@tasks_path_arena));
@@ -982,7 +1000,8 @@ public machine run_status_pack_from(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_features_and_discover(
@@ -998,7 +1017,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition blocks? |inventory_check|::validate_features_catalog(repo_root, features_json_slice, tasks_bytes) {
+        let outcome: u8 = match blocks? |inventory_check|::validate_features_catalog(repo_root, features_json_slice, tasks_bytes) {
             |inventory_check|::FeatureValidateOutcome::OutOfMemory -> 1u8,
             |inventory_check|::FeatureValidateOutcome::Failed { message } -> {
                 |stderr|::ErrorConsole::write("status-pack: ");
@@ -1022,7 +1041,8 @@ public machine run_status_pack_from(
                         code
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine discover_and_pack(
@@ -1038,7 +1058,7 @@ public machine run_status_pack_from(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: u8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> 1u8,
             |page_arena|::TextListOpenOutcome::Ready { list as empty_filters } -> {
                 let discovery_outcome: |discovery|::SampleDiscoveryOutcome = blocks? |discovery|::discover_sample_inventory(
@@ -1065,7 +1085,8 @@ public machine run_status_pack_from(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_reports_and_write(
@@ -1089,7 +1110,7 @@ public machine run_status_pack_from(
                     false -> |report_pack|::allocate_exact_slice("")
                 }
         };
-        transition move initial_commit_outcome {
+        let outcome: u8 = match move initial_commit_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("status-pack: out of memory");
                 1u8
@@ -1145,7 +1166,8 @@ public machine run_status_pack_from(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_console_u64(
@@ -1155,13 +1177,13 @@ public machine run_status_pack_from(
         mutable digits: [u8; 24] = [
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8
         ];
-        transition value == 0u64 {
+        match value == 0u64 {
             true -> |console|::Console::write("0"),
             false -> {
                 let start_slot: u64 = fill_digits(@mutable digits, value, 24u64);
                 |console|::Console::write(@digits[start_slot..24])
             }
-        }
+        };
 
         machine fill_digits(
             digits: @mutable [u8; 24],
@@ -1172,14 +1194,15 @@ public machine run_status_pack_from(
             ensures result <= 24u64
             terminates by remaining
             reaches none {
-            transition remaining == 0u64 || cursor == 0u64 {
+            let outcome: u64 = match remaining == 0u64 || cursor == 0u64 {
                 true -> cursor,
                 false -> {
                     let next_cursor: u64 = cursor - 1u64;
                     digits[next_cursor] = ((remaining % 10u64) + 48u64) as u8;
                     fill_digits(digits, remaining / 10u64, next_cursor)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1195,7 +1218,7 @@ public machine run_status_pack_from(
         let last_backslash: u64 = |byte_text|::rfind_byte(file_path, 92u8, file_path.length);
         let has_slash: bool8 = last_slash < file_path.length;
         let has_backslash: bool8 = last_backslash < file_path.length;
-        transition !has_slash && !has_backslash {
+        let outcome: bool8 = match !has_slash && !has_backslash {
             true -> true,
             false -> {
                 let split_offset: u64 = match has_slash && has_backslash {
@@ -1216,7 +1239,8 @@ public machine run_status_pack_from(
                     false -> blocks? |host_io|::ensure_dir_all(@file_path[0..clamped_split])
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1231,7 +1255,7 @@ machine open_empty_slots_with_commit(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |report_pack|::allocate_exact_slice(initial_commit) {
+    let outcome: SlotsCollectOutcome = match |report_pack|::allocate_exact_slice(initial_commit) {
         |page_arena|::ArenaOpenOutcome::Failed -> SlotsCollectOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena as commit_arena } ->
             match open_host_slots_only() {
@@ -1241,14 +1265,15 @@ machine open_empty_slots_with_commit(
                 },
                 SlotsOnlyOutcome::Ready { slots } -> SlotsCollectOutcome::Ready { slots: move slots, resolved_commit: move commit_arena }
             }
-    }
+    };
+    outcome
 
     machine open_host_slots_only(
     ) -> SlotsOnlyOutcome
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |report_pack|::make_empty_host_summary("linux_x86_64") {
+        let outcome: SlotsOnlyOutcome = match |report_pack|::make_empty_host_summary("linux_x86_64") {
             |report_pack|::EmptyHostOutcome::OutOfMemory -> SlotsOnlyOutcome::OutOfMemory,
             |report_pack|::EmptyHostOutcome::Ready { summary as linux_x86_64_summary } ->
                 match |report_pack|::make_empty_host_summary("linux_arm64") {
@@ -1306,7 +1331,8 @@ machine open_empty_slots_with_commit(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1323,7 +1349,7 @@ machine finalize_slots_outcome(
     crashes? Trap
     crashes? Abort {
     let missing_commit: bool8 = final_commit_arena.used_bytes == 0u64;
-    transition missing_commit {
+    let selected_outcome: SnapshotPackOutcome = match missing_commit {
         true -> {
             |page_arena|::arena_close(move final_commit_arena);
             close_host_slots(move filled_slots);
@@ -1346,7 +1372,8 @@ machine finalize_slots_outcome(
             close_host_slots(move filled_slots);
             move outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine pack_report_paths_to_json(
@@ -1366,7 +1393,7 @@ machine pack_report_paths_to_json(
     crashes? Trap
     crashes? Abort {
     let report_count: u64 = |page_arena|::text_list_count(report_paths);
-    transition open_empty_slots_with_commit(initial_commit) {
+    let outcome: SnapshotPackOutcome = match open_empty_slots_with_commit(initial_commit) {
         SlotsCollectOutcome::OutOfMemory -> SnapshotPackOutcome::OutOfMemory,
         SlotsCollectOutcome::Failed { message, slots } -> {
             close_host_slots(move slots);
@@ -1390,7 +1417,8 @@ machine pack_report_paths_to_json(
                         move final_commit_arena
                     )
             }
-    }
+    };
+    outcome
 
     machine ingest_report_paths(
         paths: @|page_arena|::TextList,
@@ -1408,7 +1436,7 @@ machine pack_report_paths_to_json(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total_paths {
+        let outcome: SlotsCollectOutcome = match position >= total_paths {
             true -> SlotsCollectOutcome::Ready { slots: move slots, resolved_commit: move active_commit },
             false -> {
                 let report_path: @[u8] = |report_pack|::list_item_view(paths, position);
@@ -1462,7 +1490,8 @@ machine pack_report_paths_to_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1498,7 +1527,7 @@ public machine pack_in_memory_reports_to_json(
     crashes? Trap
     crashes? Abort {
     let report_count: u64 = |page_arena|::text_list_count(report_payloads);
-    transition open_empty_slots_with_commit(explicit_commit) {
+    let outcome: SnapshotPackOutcome = match open_empty_slots_with_commit(explicit_commit) {
         SlotsCollectOutcome::OutOfMemory -> SnapshotPackOutcome::OutOfMemory,
         SlotsCollectOutcome::Failed { message, slots } -> {
             close_host_slots(move slots);
@@ -1522,7 +1551,8 @@ public machine pack_in_memory_reports_to_json(
                         move final_commit_arena
                     )
             }
-    }
+    };
+    outcome
 
     machine ingest_memory_payloads(
         payloads: @|page_arena|::TextList,
@@ -1539,7 +1569,7 @@ public machine pack_in_memory_reports_to_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total_payloads {
+        let outcome: SlotsCollectOutcome = match position >= total_payloads {
             true -> SlotsCollectOutcome::Ready { slots: move slots, resolved_commit: move active_commit },
             false -> {
                 let payload_slice: @[u8] = |report_pack|::list_item_view(payloads, position);
@@ -1593,7 +1623,8 @@ public machine pack_in_memory_reports_to_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1613,7 +1644,7 @@ machine insert_host_summary(
         windows_x86_64,
         windows_arm64
     } = move slots;
-    transition target_index {
+    let outcome: SlotsCollectOutcome = match target_index {
         0u64 ->
             match linux_x86_64.present {
                 true ->
@@ -1789,7 +1820,8 @@ machine insert_host_summary(
                 move incoming,
                 "unknown"
             )
-    }
+    };
+    outcome
 
     machine ready_with_slots(
         ready_slots: HostReportSlots
@@ -1797,7 +1829,7 @@ machine insert_host_summary(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |report_pack|::allocate_exact_slice("") {
+        let outcome: SlotsCollectOutcome = match |report_pack|::allocate_exact_slice("") {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_host_slots(move ready_slots);
                 SlotsCollectOutcome::OutOfMemory
@@ -1807,7 +1839,8 @@ machine insert_host_summary(
                     slots: move ready_slots,
                     resolved_commit: move placeholder_commit
                 }
-        }
+        };
+        outcome
     }
 
     machine duplicate_error(
@@ -1819,13 +1852,14 @@ machine insert_host_summary(
         crashes? Trap
         crashes? Abort {
         |report_pack|::host_summary_close(move incoming);
-        match make_message_arena("duplicate --sample-gate report for target: ", target_label) {
+        let outcome: SlotsCollectOutcome = match make_message_arena("duplicate --sample-gate report for target: ", target_label) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_host_slots(move kept_slots);
                 SlotsCollectOutcome::OutOfMemory
             },
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> SlotsCollectOutcome::Failed { message: move arena, slots: move kept_slots }
-        }
+        };
+        outcome
     }
 }
 
@@ -1853,14 +1887,15 @@ machine sum_host_payload_bytes(
     requires target_index <= 6u64
     terminates by 6u64 - target_index
     reaches none {
-    transition target_index >= 6u64 {
+    let outcome: u64 = match target_index >= 6u64 {
         true -> running_bytes,
         false -> {
             let summary: @|report_pack|::HostSummary = slot_ref(slots, target_index);
             let item_bytes: u64 = |page_arena|::checked_add_u64(summary.categories_json.used_bytes, summary.clusters_json.used_bytes);
             sum_host_payload_bytes(slots, target_index + 1u64, |page_arena|::checked_add_u64(running_bytes, item_bytes))
         }
-    }
+    };
+    outcome
 }
 
 machine render_snapshot_outcome(
@@ -1880,7 +1915,7 @@ machine render_snapshot_outcome(
         features_json_slice.length,
         |page_arena|::checked_add_u64(host_bytes, |page_arena|::checked_add_u64(commit_sha.length, |page_arena|::checked_add_u64(release_url.length, 16384u64)))
     );
-    transition |page_arena|::open_arena(exact_estimate) {
+    let outcome: SnapshotPackOutcome = match |page_arena|::open_arena(exact_estimate) {
         |page_arena|::ArenaOpenOutcome::Failed -> SnapshotPackOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena as json_arena } ->
             match assemble_status_json(move json_arena, profile_name, commit_sha, release_url, repository_checks_passed, features_json_slice, canonical, slots) {
@@ -1890,7 +1925,8 @@ machine render_snapshot_outcome(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready_arena } -> SnapshotPackOutcome::Ready { json_arena: move ready_arena }
             }
-    }
+    };
+    outcome
 }
 
 machine assemble_status_json(
@@ -1906,7 +1942,7 @@ machine assemble_status_json(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::arena_push_slice(move accumulator, "{\"schema_version\":") {
+    let outcome: |page_arena|::ArenaGrowOutcome = match |page_arena|::arena_push_slice(move accumulator, "{\"schema_version\":") {
         |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
         |page_arena|::ArenaGrowOutcome::Ready { arena as after_schema_key } ->
             match |page_arena|::arena_push_u64_decimal(move after_schema_key, SCHEMA_VERSION) {
@@ -1938,7 +1974,8 @@ machine assemble_status_json(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_comma_if(
         arena: |page_arena|::PageArena,
@@ -2000,14 +2037,15 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |page_arena|::ArenaGrowOutcome = match state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as current } ->
                 match present {
                     true -> push_string_or_null(move current, slice_bytes),
                     false -> |page_arena|::arena_push_slice(move current, "null")
                 }
-        }
+        };
+        outcome
     }
 
     machine push_section_step(
@@ -2020,7 +2058,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |page_arena|::ArenaGrowOutcome = match state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } ->
                 match section {
@@ -2031,7 +2069,8 @@ machine assemble_status_json(
                     4u8 -> emit_failure_clusters_loop(move ready, slots, 0u64, false),
                     _ -> emit_flagships_loop(move ready, slots, 0u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_release_and_sections(
@@ -2088,14 +2127,15 @@ machine assemble_status_json(
         summary: @|report_pack|::HostSummary
     ) -> @[u8]
         reaches none {
-        transition !summary.present {
+        let outcome: @[u8] = match !summary.present {
             true -> "not_run",
             false ->
                 match summary.fail_count == 0u64 && summary_is_full(summary) && !summary.dirty {
                     true -> "pass",
                     false -> "partial"
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_hosts_loop(
@@ -2108,7 +2148,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let summary: @|report_pack|::HostSummary = slot_ref(slots, target_index);
@@ -2123,7 +2163,8 @@ machine assemble_status_json(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as host_done } -> emit_hosts_loop(move host_done, slots, target_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_single_host(
@@ -2162,10 +2203,11 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |page_arena|::ArenaGrowOutcome = match state {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> |page_arena|::ArenaGrowOutcome::Failed { arena: move kept },
             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |report_pack|::emit_counts_json(move ready, |report_pack|::host_summary_counts(summary))
-        }
+        };
+        outcome
     }
 
     machine gate_id_slice(
@@ -2235,7 +2277,7 @@ machine assemble_status_json(
     ) -> @[u8]
         requires gate_index < 6u64
         reaches none {
-        transition gate_index == 0u64 {
+        let outcome: @[u8] = match gate_index == 0u64 {
             true ->
                 match repository_checks_passed {
                     true -> "pass",
@@ -2246,7 +2288,8 @@ machine assemble_status_json(
                     true -> "not_run",
                     false -> evaluate_sample_gate_status(gate_index, summary)
                 }
-        }
+        };
+        outcome
     }
 
     machine evaluate_sample_gate_status(
@@ -2256,7 +2299,7 @@ machine assemble_status_json(
         requires gate_index >= 1u64, gate_index < 6u64
         reaches none {
         let is_full: bool8 = summary_is_full(summary);
-        transition gate_index {
+        let outcome: @[u8] = match gate_index {
             1u64 ->
                 match summary.fail_count == 0u64 && summary.pass_count > 0u64 && summary.rejected_count > 0u64 {
                     true -> "partial",
@@ -2278,7 +2321,8 @@ machine assemble_status_json(
                     true -> "pass",
                     false -> "open"
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_gates_loop(
@@ -2292,7 +2336,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition gate_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match gate_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let prefix_literal: @[u8] = match gate_index > 0u64 {
@@ -2369,7 +2413,8 @@ machine assemble_status_json(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_gate_targets_loop(
@@ -2384,7 +2429,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let actual_target_index: u64 = sorted_hosted_target_index(target_index);
@@ -2400,7 +2445,8 @@ machine assemble_status_json(
                         emit_gate_targets_loop(move status_done, gate_index, repository_checks_passed, slots, target_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_categories_by_host_loop(
@@ -2414,7 +2460,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let summary: @|report_pack|::HostSummary = slot_ref(slots, target_index);
@@ -2438,7 +2484,8 @@ machine assemble_status_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_failure_clusters_loop(
@@ -2452,7 +2499,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let summary: @|report_pack|::HostSummary = slot_ref(slots, target_index);
@@ -2472,7 +2519,8 @@ machine assemble_status_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine flagship_name_slice(
@@ -2515,7 +2563,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition flagship_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match flagship_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let prefix_literal: @[u8] = match flagship_index > 0u64 {
@@ -2536,7 +2584,8 @@ machine assemble_status_json(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as item_done } -> emit_flagships_loop(move item_done, slots, flagship_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_flagship_results_step(
@@ -2565,7 +2614,7 @@ machine assemble_status_json(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_index >= 6u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match target_index >= 6u64 {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move accumulator },
             false -> {
                 let actual_target_index: u64 = sorted_hosted_target_index(target_index);
@@ -2584,6 +2633,7 @@ machine assemble_status_json(
                         emit_flagship_results_loop(move status_done, slots, flagship_index, target_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

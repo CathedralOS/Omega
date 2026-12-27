@@ -24,7 +24,7 @@ public machine promote_multiplicity(
     parent: u8,
     child: u8
 ) -> u8 {
-    match {
+    transition {
         child == |declaration|::MULTIPLICITY_LINEAR || parent == |declaration|::MULTIPLICITY_LINEAR -> |declaration|::MULTIPLICITY_LINEAR,
         child == |declaration|::MULTIPLICITY_AFFINE || parent == |declaration|::MULTIPLICITY_AFFINE -> |declaration|::MULTIPLICITY_AFFINE,
         _ -> parent
@@ -34,7 +34,7 @@ public machine promote_multiplicity(
 public machine borrow_access(
     access: u32
 ) -> u8 {
-    match access {
+    transition access {
         |typed_table|::REF_ACCESS_SHARED -> |declaration|::ACCESS_SHARED_BORROW,
         |typed_table|::REF_ACCESS_MUTABLE -> |declaration|::ACCESS_MUTABLE_BORROW,
         |typed_table|::REF_ACCESS_WRITE_ONLY -> |declaration|::ACCESS_WRITE_ONLY_BORROW,
@@ -48,7 +48,7 @@ public machine scalar_record(
     input: @|canonical_publish|::CanonicalPublishInput,
     id: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         id == 0 -> false,
         id > input.structural_type_count || id > input.structural_types.length -> false,
         _ -> {
@@ -59,7 +59,8 @@ public machine scalar_record(
                 row.field_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine scalar_fields(
@@ -105,13 +106,14 @@ public machine admits_storage(
     purpose: BoundaryStorage
 ) -> bool8 {
     mutable reached: [bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES] = zero_value::<[bool8; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES]>();
-    transition {
+    let outcome: bool8 = match {
         root == 0 || root > input.structural_type_count || input.structural_type_count > input.structural_types.length || root > reached.length -> false,
         _ -> {
             reached[root - 1] = true;
             walk(input, purpose, @mutable reached[..], root)
         }
-    }
+    };
+    outcome
 
     machine walk(
         input: @|canonical_publish|::CanonicalPublishInput,
@@ -122,7 +124,7 @@ public machine admits_storage(
         requires id <= reached.length
         terminates by id
     {
-        transition {
+        let outcome: bool8 = match {
             id == 0 -> true,
             !reached[id - 1] -> walk(input, purpose, reached, id - 1),
             id > input.structural_types.length -> false,
@@ -140,12 +142,13 @@ public machine admits_storage(
                     row.shape_tag == |type_wire|::TAG_SUM -> cases(input, native, reached, id, row.first_case, row.case_count),
                     _ -> false
                 };
-                transition valid {
+                match valid {
                     false -> false,
                     true -> walk(input, purpose, reached, id - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine child(
@@ -153,13 +156,14 @@ public machine admits_storage(
         parent: u64,
         id: u64
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             id == 0 || id >= parent || id > reached.length -> false,
             _ -> {
                 reached[id - 1] = true;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine fields(
@@ -189,7 +193,7 @@ public machine admits_storage(
             requires index <= end && end <= input.structural_fields.length
             terminates by end - index
         {
-            transition index == end {
+            let outcome: bool8 = match index == end {
                 true -> true,
                 false -> {
                     let field: |canonical_publish|::PublishedStructuralField = input.structural_fields[index];
@@ -206,12 +210,13 @@ public machine admits_storage(
                                 _ -> false
                             }
                     };
-                    transition valid {
+                    match valid {
                         false -> false,
                         true -> step(input, native, in_case, reached, parent, index + 1, end)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -240,16 +245,17 @@ public machine admits_storage(
             requires index <= end && end <= input.structural_cases.length
             terminates by end - index
         {
-            transition index == end {
+            let outcome: bool8 = match index == end {
                 true -> true,
                 false -> {
                     let variant: |canonical_publish|::PublishedStructuralCase = input.structural_cases[index];
-                    transition fields(input, native, true, reached, parent, variant.first_field, variant.field_count) {
+                    match fields(input, native, true, reached, parent, variant.first_field, variant.field_count) {
                         false -> false,
                         true -> step(input, native, reached, parent, index + 1, end)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -306,7 +312,7 @@ public machine scalar_type_for_type_id(
     typed: @|typed_table|::LoweredTypes,
     type_id: u32
 ) -> |scalar_body|::ScalarType {
-    match type_id {
+    transition type_id {
         |typed_table|::TYPE_U64 -> |scalar_body|::unsigned_type(64u16),
         |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
         |typed_table|::TYPE_U32 -> |scalar_body|::unsigned_type(32u16),
@@ -331,7 +337,7 @@ public machine scalar_type_for_type_id(
         type_id: u32
     ) -> |scalar_body|::ScalarType {
         let effective: u32 = unwrap_policy_integer(typed, type_id);
-        match {
+        let outcome: |scalar_body|::ScalarType = match {
             effective == |typed_table|::TYPE_NONE && type_id != |typed_table|::TYPE_NONE -> |scalar_body|::unknown_type(),
             effective == |typed_table|::TYPE_BOOL -> |scalar_body|::boolean_type(),
             effective == |typed_table|::TYPE_UNIT || effective == |typed_table|::TYPE_NEVER || effective == |typed_table|::TYPE_NONE ->
@@ -384,7 +390,8 @@ public machine scalar_type_for_type_id(
                     _ -> |scalar_body|::unknown_type()
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -426,7 +433,7 @@ public machine fixed_cast_scalar(
 ) -> u32 {
     let effective: u32 = unwrap_policy_integer(typed, element);
     let direct: u32 = fixed_storage_scalar(effective);
-    transition {
+    let outcome: u32 = match {
         direct != |typed_table|::TYPE_NONE -> direct,
         effective == |typed_table|::TYPE_UNTYPED_INT -> |typed_table|::TYPE_U64,
         effective == |typed_table|::TYPE_ADDRESS -> |typed_table|::TYPE_ADDRESS,
@@ -452,7 +459,8 @@ public machine fixed_cast_scalar(
                 _ -> |typed_table|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Name [copy] {
@@ -470,15 +478,15 @@ machine file_name(
     source: |resolved_table|::ModuleFile,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
-    transition {
+    let outcome: Name = match {
         source.filename == 0 -> push_name(resolved, symbol, "root::", input),
         _ -> {
             let file: Name = push_interned(resolved, source.filename, "", input);
-            transition file.len == 0 {
+            match file.len == 0 {
                 true -> file,
                 false -> {
                     let tail: Name = push_name(resolved, symbol, "::", input);
-                    transition tail.len == 0 {
+                    match tail.len == 0 {
                         true -> tail,
                         false ->
                             Name {
@@ -492,14 +500,15 @@ machine file_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declaration_key(
     path: Name,
     fallback: [u8; 32]
 ) -> [u8; 32] {
-    match path.owner {
+    let outcome: [u8; 32] = match path.owner {
         |resolved_table|::FileOwner::Toolchain { revision } ->
             match |provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: revision }) {
                 true -> revision,
@@ -510,7 +519,8 @@ public machine declaration_key(
                 true -> key.digest,
                 false -> fallback
             }
-    }
+    };
+    outcome
 }
 
 // The callback can be declared in a different file from the template.
@@ -518,7 +528,7 @@ public machine callback_identity(
     path: Name,
     fallback: [u8; 32]
 ) -> |canonical_publish|::StaticCallback {
-    match path.len == 0 {
+    let outcome: |canonical_publish|::StaticCallback = match path.len == 0 {
         true -> |canonical_publish|::StaticCallback { .. },
         false ->
             |canonical_publish|::StaticCallback {
@@ -527,7 +537,8 @@ public machine callback_identity(
                 owner: declaration_key(path, fallback),
                 toolchain: path.owner in |resolved_table|::FileOwner::Toolchain
             }
-    }
+    };
+    outcome
 }
 
 // Nested bodies use their own leaf and the enclosing file. Their
@@ -550,7 +561,7 @@ public machine push_declaration_path(
         terminates by fuel
     {
         let slot: u64 = (symbol as u64) -| 1;
-        transition {
+        let outcome: Name = match {
             fuel == 0 || symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.symbol_parent.length ->
                 Name { .. },
             |resolved_table|::symbol_kind_at(resolved, slot) == |resolved_table|::KIND_STATE -> {
@@ -559,7 +570,7 @@ public machine push_declaration_path(
                 // contribute a callable component or an ordinal.
                 let parent: u32 = |resolved_table|::symbol_parent_at(resolved, slot);
                 let owner: u64 = (parent as u64) -| 1;
-                transition {
+                match {
                     parent == 0 || parent > resolved.symbol_count || owner >= resolved.symbol_kind.length || owner >= resolved.symbol_parent.length ->
                         Name { .. },
                     |resolved_table|::symbol_kind_at(resolved, owner) != |resolved_table|::KIND_TRAIT -> collect(resolved, leaf, parent, input, fuel - 1),
@@ -586,7 +597,7 @@ public machine push_declaration_path(
                     false -> parent
                 };
                 let file: |resolved_table|::ModuleFile = |resolved_table|::declaration_file(resolved, owner);
-                transition {
+                match {
                     owner > resolved.symbol_count -> Name { .. },
                     symbol != leaf -> {
                         mutable name: Name = file_name(resolved, leaf, file, input);
@@ -595,11 +606,11 @@ public machine push_declaration_path(
                     },
                     method && file.owner in |resolved_table|::FileOwner::Package -> {
                         mutable name: Name = file_name(resolved, parent, file, input);
-                        transition {
+                        match {
                             name.len == 0 -> name,
                             _ -> {
                                 let child: Name = push_name(resolved, leaf, "::", input);
-                                transition child.len == 0 {
+                                match child.len == 0 {
                                     true -> child,
                                     false -> {
                                         name.len = input.name_len -| name.start;
@@ -612,7 +623,8 @@ public machine push_declaration_path(
                     _ -> file_name(resolved, leaf, file, input)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Two providers of the same trait can both define the same method.
@@ -636,10 +648,11 @@ public machine push_name(
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Name {
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: Name = match {
         id == 0 || id > resolved.symbol_name.length || symbol > resolved.symbol_count -> Name { .. },
         _ -> push_interned(resolved, |resolved_table|::symbol_name_at(resolved, id - 1), prefix, input)
-    }
+    };
+    outcome
 }
 
 public machine push_interned(
@@ -650,26 +663,27 @@ public machine push_interned(
 ) -> Name {
     let name: u64 = name_id as u64;
     let index: u64 = name -| 1;
-    transition name != 0 && name_id <= resolved.names.count && index < resolved.names.starts.length {
+    let outcome: Name = match name != 0 && name_id <= resolved.names.count && index < resolved.names.starts.length {
         false -> Name { .. },
         true -> {
             let first: u64 = |resolved_table|::name_start_at(@resolved.names, index) as u64;
             let count: u64 = |resolved_table|::name_length_at(@resolved.names, index) as u64;
             let end: u64 = first + count;
-            transition first < end && end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
+            match first < end && end <= (resolved.names.byte_len as u64) && end <= resolved.names.bytes.length {
                 false -> Name { .. },
                 true -> {
                     let start: u64 = |canonical_publish|::push_name_bytes(input, prefix);
                     let name_bytes_s: @[u8] = |resolved_table|::name_bytes_slice(@resolved.names);
                     let tail: u64 = |canonical_publish|::push_name_bytes(input, @name_bytes_s[first..end]);
-                    transition start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
+                    match start >= |canonical_publish|::CANONICAL_MAX_NAMES || tail >= |canonical_publish|::CANONICAL_MAX_NAMES {
                         true -> Name { full: true, .. },
                         false -> Name { start: start, len: input.name_len -| start, .. }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep the owner's authenticated path in the type coordinate. Import aliases
@@ -688,13 +702,14 @@ machine application_name(
         true -> "named(",
         false -> "generic("
     };
-    transition {
+    let outcome: Name = match {
         !all_arguments_known(resolved, typed, owner, receiver, 0u64, arg_count) -> Name { .. },
         !append(input, prefix) || !nominal(resolved, owner, input) -> Name { full: true, .. },
         !append_all_arguments(resolved, typed, owner, receiver, map, input, 0u64, arg_count) -> Name { full: true, .. },
         !append(input, ")") -> Name { full: true, .. },
         _ -> Name { start: start, len: input.name_len -| start, .. }
-    }
+    };
+    outcome
 
     machine all_arguments_known(
         resolved: @|resolved_table|::Publication,
@@ -707,7 +722,7 @@ machine application_name(
         requires offset <= count
         terminates by count - offset
     {
-        transition offset == count {
+        let outcome: bool8 = match offset == count {
             true -> true,
             false -> {
                 let argument: u32 = |applications|::argument_at(typed, receiver, offset);
@@ -721,7 +736,8 @@ machine application_name(
                     true -> all_arguments_known(resolved, typed, owner, receiver, offset + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_all_arguments(
@@ -737,7 +753,7 @@ machine application_name(
         requires offset <= count
         terminates by count - offset
     {
-        transition offset == count {
+        let outcome: bool8 = match offset == count {
             true -> true,
             false -> {
                 let argument: u32 = |applications|::argument_at(typed, receiver, offset);
@@ -752,7 +768,8 @@ machine application_name(
                     true -> append_all_arguments(resolved, typed, owner, receiver, map, input, offset + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append(
@@ -769,10 +786,11 @@ machine application_name(
         symbol: u32,
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool8 {
-        transition fixed_storage_scalar(argument) != 0 {
+        let outcome: bool8 = match fixed_storage_scalar(argument) != 0 {
             true -> append(input, "name(") && |canonical_publish|::push_scalar_spelling(input, scalar_type_for_type_id(typed, argument)) && append(input, ")"),
             false -> nominal(resolved, symbol, input)
-        }
+        };
+        outcome
     }
 
     machine append_stored(
@@ -782,16 +800,16 @@ machine application_name(
     ) -> bool8 {
         let index: u64 = (argument as u64) -| 1;
         let ids: @[u64] = ids_slice(map);
-        transition {
+        let outcome: bool8 = match {
             argument == 0 || index >= ids.length -> false,
             _ -> {
                 let id: u64 = ids[index];
-                transition {
+                match {
                     id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
                     _ -> {
                         let row: |canonical_publish|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
                         let end: u64 = input.name_len;
-                        transition {
+                        match {
                             row.id != id || (!row.has_type_coordinate && row.shape_tag != |type_wire|::TAG_FIXED_ARRAY) -> false,
                             row.name_len == 0 || row.name_start > end || row.name_len > end - row.name_start -> false,
                             end > input.name_pool.length || row.name_len > input.name_pool.length - end -> false,
@@ -804,7 +822,8 @@ machine application_name(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine copy(
             pool: @mutable [u8],
@@ -814,14 +833,15 @@ machine application_name(
         ) -> bool8
             terminates by remaining
         {
-            transition {
+            let outcome: bool8 = match {
                 remaining == 0 -> true,
                 from >= pool.length || to >= pool.length -> false,
                 _ -> {
                     pool[to] = pool[from];
                     copy(pool, from + 1, to + 1, remaining - 1)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -831,13 +851,13 @@ machine application_name(
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool8 {
         let slot: u64 = (symbol as u64) -| 1;
-        transition {
+        let outcome: bool8 = match {
             symbol == 0 || slot >= resolved.symbol_kind.length -> false,
             _ -> {
                 let prefix: |resolved_table|::Prefix = |resolved_table|::module_prefix(resolved, |resolved_table|::symbol_parent_at(resolved, slot));
                 let installed: bool8 = |resolved_table|::build_prelude_data_at(resolved, slot) || |applications|::installed_record(resolved, symbol)
                     || prefix.used > 0 || |resolved_table|::contract_module(resolved, |resolved_table|::symbol_parent_at(resolved, slot));
-                transition {
+                match {
                     prefix.used > prefix.bytes.length -> false,
                     !installed && |resolved_table|::symbol_parent_at(resolved, slot) != |resolved_table|::ROOT_SYMBOL -> package_name(resolved, symbol, input),
                     !append(input, "name(") || (installed && !append(input, "nominal\\(toolchain-owner\\,path\\(")) -> false,
@@ -851,7 +871,8 @@ machine application_name(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Encode the defining path as a nominal identity first. Nested atoms
@@ -862,14 +883,15 @@ machine application_name(
         input: @mutable |canonical_publish|::CanonicalPublishInput
     ) -> bool8 {
         let path: Name = push_declaration_path(resolved, symbol, input);
-        transition path.owner {
+        let outcome: bool8 = match path.owner {
             |resolved_table|::FileOwner::Package { key } ->
                 path.len > 0 && match |provenance|::package_key_is_valid(key) {
                     true -> |identities|::encode_storage(input, path.start, @key.digest),
                     false -> |identities|::encode_local_storage(input, path.start)
                 },
             |resolved_table|::FileOwner::Toolchain { .. } -> path.len > 0 && |identities|::encode_toolchain_storage(input, path.start)
-        }
+        };
+        outcome
     }
 }
 
@@ -889,13 +911,13 @@ public machine boundary_parameter(
 ) -> u64 {
     let source: u64 = ty as u64;
     let ids: @[u64] = ids_slice(map);
-    transition {
+    let outcome: u64 = match {
         source == 0 || source > ids.length || boundary == 0 || boundary > input.boundary_machine_count || boundary > input.boundary_machines.length -> 0,
         _ -> {
             let member: |canonical_publish|::PublishedBoundaryMachineSpec = input.boundary_machines[boundary - 1];
             let at: u64 = member.first_struct_param;
             let id: u64 = ids[source - 1];
-            transition {
+            match {
                 member.id != boundary || member.struct_param_count != 1 || at >= input.boundary_struct_param_count || at >= input.boundary_struct_params.length ->
                     0,
                 input.boundary_struct_params[at].access != access || input.boundary_struct_params[at].structural_type != id -> 0,
@@ -903,7 +925,8 @@ public machine boundary_parameter(
                 _ -> id
             }
         }
-    }
+    };
+    outcome
 }
 
 // The field-bound owner and sufficient case are dense symbol handles.
@@ -934,7 +957,7 @@ public machine create_type_map(
         true -> 1u64,
         false -> type_capacity
     };
-    match |dyn|::allocate_zeroed::<u64>(cap) {
+    let outcome: TypeMapCreateOutcome = match |dyn|::allocate_zeroed::<u64>(cap) {
         |dyn|::CreateOutcome::Failed -> TypeMapCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ids } ->
             match |dyn|::allocate_zeroed::<Frame>(0u64) {
@@ -955,7 +978,8 @@ public machine create_type_map(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_type_map(
@@ -990,7 +1014,7 @@ public machine id_at(
     index: u64
 ) -> u64 {
     let ids: @[u64] = |dyn|::as_slice::<u64>(@map.ids);
-    match index < ids.length {
+    transition index < ids.length {
         true -> ids[index],
         false -> 0u64
     }
@@ -1007,7 +1031,7 @@ public machine set_id(
             ids[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine reset_ids(
@@ -1029,13 +1053,13 @@ public machine reset_ids(
         requires index <= slots.length
         terminates by slots.length - index
     {
-        transition index < slots.length {
+        match index < slots.length {
             true -> {
                 slots[index] = 0;
                 clear(slots, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1073,7 +1097,7 @@ public machine declare(
     map: @mutable TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
-    transition {
+    let outcome: Declaration = match {
         !needs_layout(program, resolved, typed, ty, reference) -> {
             let result: Declaration = leaf(typed, ty, reference, input);
             match result {
@@ -1095,7 +1119,8 @@ public machine declare(
             let budget: u64 = (input.structural_types.length *| 2) +| input.structural_fields.length;
             visit(resolved, typed, program, map, input, 1, budget)
         }
-    }
+    };
+    outcome
 }
 
 machine leaf(
@@ -1118,7 +1143,7 @@ machine leaf(
         true -> scalar_field(typed, element) && extent in |typed_table|::FixedArrayLength::Literal,
         false -> reference && scalar_referent(typed, element)
     };
-    transition {
+    let outcome: Declaration = match {
         !supported -> Declaration::Unsupported,
         _ -> {
             let id: u64 = |canonical_publish|::scalar_storage_type(input, scalar_type_for_type_id(typed, element), array, length);
@@ -1127,7 +1152,8 @@ machine leaf(
                 false -> Declaration::Ready { id: id }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Cases are contiguous, as are all their payloads. The child walk
@@ -1144,7 +1170,7 @@ machine layout(
     program: @|lowered_ir|::LoweredProgram,
     owner: u32
 ) -> Layout {
-    transition |lowered_ir|::record_for(program, owner) {
+    let outcome: Layout = match |lowered_ir|::record_for(program, owner) {
         |lowered_ir|::SourceRecord::Absent -> Layout { .. },
         |lowered_ir|::SourceRecord::Opaque -> Layout { shape_tag: |type_wire|::TAG_OPAQUE, .. },
         |lowered_ir|::SourceRecord::Fields { first, count } ->
@@ -1158,7 +1184,7 @@ machine layout(
             let start: u64 = first as u64;
             let end: u64 = start + (count as u64);
             let final_index: u64 = end -| 1;
-            transition {
+            match {
                 start >= program.cases.length || final_index >= program.cases.length -> Layout { .. },
                 start >= end || end > program.case_count -> Layout { .. },
                 _ -> {
@@ -1173,7 +1199,8 @@ machine layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors lower/places/declaration.rs. A parent can only refer to complete
@@ -1194,13 +1221,14 @@ machine advance_frame(
     current: u64
 ) -> bool8 {
     let pending: @mutable [Frame] = |dyn|::as_mut_slice::<Frame>(@mutable map.pending);
-    transition depth > 0 && depth <= pending.length {
+    let outcome: bool8 = match depth > 0 && depth <= pending.length {
         true -> {
             pending[depth - 1].next = current +| 1;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -1214,7 +1242,7 @@ machine visit(
 ) -> Declaration
     terminates by fuel
 {
-    transition {
+    let outcome: Declaration = match {
         depth == 0 || depth > map.pending.length || fuel == 0 -> Declaration::Full,
         _ -> {
             let frame: Frame = |dyn|::as_slice::<Frame>(@map.pending)[depth - 1];
@@ -1240,20 +1268,20 @@ machine visit(
                 true -> |applications|::argument_at(typed, frame.ty, frame.next - field_count),
                 false -> 0u32
             };
-            transition {
+            match {
                 ty == 0 || ty > map.ids.length -> Declaration::Unsupported,
                 id_at(map, ty - 1) != 0 -> Declaration::Ready { id: id_at(map, ty - 1) },
                 schema != 0 -> {
                     // The selected type and the plain schema occupy separate
                     // rows. Resolve the schema on the same bounded worklist.
                     let key: u64 = (schema as u64) -| 1;
-                    transition {
+                    match {
                         frame.ty > typed.pool.count || (kind != |typed_table|::TY_KIND_DATA && kind != |typed_table|::TY_KIND_GENERIC_INSTANCE) ->
                             Declaration::Unsupported,
                         key >= map.ids.length || schema > typed.pool.count || !|applications|::is_record(resolved, typed, schema) || |selected|::schema(@program.record_plans, schema) != 0 ->
                             Declaration::Unsupported,
                         id_at(map, key) == 0 -> {
-                            transition depth < map.pending.length {
+                            match depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
                                     set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, schema);
@@ -1264,10 +1292,10 @@ machine visit(
                         _ -> {
                             let semantic: u64 = id_at(map, key);
                             let result: Declaration = |selected|::declare(resolved, @program.record_plans, frame.ty, semantic, input);
-                            transition result {
+                            match result {
                                 Declaration::Ready { id } -> {
                                     set_id(map, ty - 1, id);
-                                    transition depth == 1 {
+                                    match depth == 1 {
                                         true -> result,
                                         false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                                     }
@@ -1284,12 +1312,12 @@ machine visit(
                         |typed_table|::FixedArrayLength::Literal { value } -> value,
                         _ -> 0
                     };
-                    transition {
+                    match {
                         (!slice && !(extent in |typed_table|::FixedArrayLength::Literal)) || owner == 0 || index >= map.ids.length -> Declaration::Unsupported,
                         id_at(map, index) == 0 -> {
-                            transition needs_layout(program, resolved, typed, owner, false) {
+                            match needs_layout(program, resolved, typed, owner, false) {
                                 true -> {
-                                    transition depth < map.pending.length {
+                                    match depth < map.pending.length {
                                         false -> Declaration::Full,
                                         true -> {
                                             set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, owner);
@@ -1299,7 +1327,7 @@ machine visit(
                                 },
                                 false -> {
                                     let inner: Declaration = leaf(typed, owner, false, input);
-                                    transition inner {
+                                    match inner {
                                         Declaration::Ready { id } -> {
                                             set_id(map, index, id);
                                             visit(resolved, typed, program, map, input, depth, fuel - 1)
@@ -1315,11 +1343,11 @@ machine visit(
                                 false -> |canonical_publish|::NominalSequence::Array { length: length }
                             };
                             let id: u64 = |canonical_publish|::nominal_sequence_type(input, id_at(map, index), shape);
-                            transition id == 0 {
+                            match id == 0 {
                                 true -> Declaration::Full,
                                 false -> {
                                     set_id(map, ty - 1, id);
-                                    transition depth == 1 {
+                                    match depth == 1 {
                                         true -> Declaration::Ready { id: id },
                                         false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                                     }
@@ -1347,7 +1375,7 @@ machine visit(
                         false -> argument
                     };
                     let key: u64 = (child as u64) -| 1;
-                    transition {
+                    match {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
                         id_at(map, key) != 0 || scalar_field(typed, child) -> {
                             match advance_frame(map, depth, frame.next) {
@@ -1356,7 +1384,7 @@ machine visit(
                             }
                         },
                         needs_layout(program, resolved, typed, child, false) -> {
-                            transition depth < map.pending.length {
+                            match depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
                                     set_frame(|dyn|::as_mut_slice::<Frame>(@mutable map.pending), depth, child);
@@ -1365,10 +1393,10 @@ machine visit(
                             }
                         },
                         _ -> {
-                            transition |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
+                            match |typed_table|::type_kind(@typed.pool, child) == |typed_table|::TY_KIND_REFERENCE {
                                 false -> {
                                     let result: Declaration = leaf(typed, child, false, input);
-                                    transition result {
+                                    match result {
                                         Declaration::Ready { id } -> {
                                             set_id(map, key, id);
                                             match advance_frame(map, depth, frame.next) {
@@ -1381,7 +1409,7 @@ machine visit(
                                 },
                                 true -> {
                                     let view: u64 = |views|::declare(@typed.pool, child, ids_mut_slice(map), input);
-                                    transition view != 0 {
+                                    match view != 0 {
                                         true -> {
                                             set_id(map, key, view);
                                             match advance_frame(map, depth, frame.next) {
@@ -1393,7 +1421,7 @@ machine visit(
                                             let referent: u32 = |typed_table|::type_data_a(@typed.pool, child);
                                             let ref_key: u64 = (referent as u64) -| 1;
                                             let ref_access: u8 = borrow_access(|typed_table|::type_data_b(@typed.pool, child));
-                                            transition {
+                                            match {
                                                 referent == 0 || ref_key >= map.ids.length || ref_access == 0u8 -> Declaration::Unsupported,
                                                 id_at(map, ref_key) == 0 && needs_layout(program, resolved, typed, referent, false) ->
                                                     match depth < map.pending.length {
@@ -1406,7 +1434,7 @@ machine visit(
                                                 id_at(map, ref_key) == 0 -> Declaration::Unsupported,
                                                 _ -> {
                                                     let ref_id: u64 = |canonical_publish|::reference_type(input, id_at(map, ref_key), ref_access);
-                                                    transition ref_id == 0 {
+                                                    match ref_id == 0 {
                                                         true -> Declaration::Unsupported,
                                                         false -> {
                                                             set_id(map, key, ref_id);
@@ -1440,10 +1468,10 @@ machine visit(
                         map,
                         input
                     );
-                    transition result {
+                    match result {
                         Declaration::Ready { id } -> {
                             set_id(map, ty - 1, id);
-                            transition depth == 1 {
+                            match depth == 1 {
                                 true -> result,
                                 false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                             }
@@ -1453,7 +1481,8 @@ machine visit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // records.rs compares the declaration's regions with those used by its
@@ -1481,7 +1510,7 @@ machine aggregate(
     let slot: u64 = input.structural_type_count;
     let first: u64 = input.structural_field_count;
     let index: u64 = (owner as u64) -| 1;
-    transition {
+    let outcome: Declaration = match {
         slot >= input.structural_types.length || first > input.structural_fields.length || fields.length > input.structural_fields.length - first ->
             Declaration::Full,
         owner == 0 || index >= resolved.multiplicity.length -> Declaration::Unsupported,
@@ -1514,7 +1543,7 @@ machine aggregate(
                 field_count: fields.length,
                 ..
             };
-            transition {
+            match {
                 name.full -> Declaration::Full,
                 name.len == 0 || multiplicity == 0 -> Declaration::Unsupported,
                 _ -> {
@@ -1542,7 +1571,7 @@ machine aggregate(
                         },
                         _ -> Declaration::Unsupported
                     };
-                    transition {
+                    match {
                         !(result in Declaration::Ready) -> result,
                         |resolved_table|::data_lifetime_count_at(resolved, index) > 1 -> Declaration::Unsupported,
                         application.owner != 0 && !application.witnessed && application.nested_application -> Declaration::Unsupported,
@@ -1558,7 +1587,7 @@ machine aggregate(
                                     publish_sum_requirements(program, owner, cases, input, @spec, resolved.symbol_count as u64, @mutable map.bounds),
                                 _ -> result
                             };
-                            transition !(req_status in Declaration::Ready) {
+                            match !(req_status in Declaration::Ready) {
                                 true -> req_status,
                                 false -> {
                                     input.structural_types[slot] = spec;
@@ -1571,7 +1600,8 @@ machine aggregate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emit a sum declaration's complete retained `field_bounds` case disjunction
@@ -1586,21 +1616,23 @@ machine publish_sum_requirements(
     symbols: u64,
     bounds: @mutable |dyn|::DynamicBuffer<BoundIndex>
 ) -> Declaration {
-    transition {
+    let outcome: Declaration = match {
         program.field_bound_count == 0 -> Declaration::Ready { id: spec.id },
         bounds.length == 0 && !index_bounds(program, symbols, bounds) -> Declaration::Full,
         _ -> publish_group(program, owner, cases, input, spec, |dyn|::as_mut_slice::<BoundIndex>(bounds))
-    }
+    };
+    outcome
 
     machine index_bounds(
         program: @|lowered_ir|::LoweredProgram,
         symbols: u64,
         bounds: @mutable |dyn|::DynamicBuffer<BoundIndex>
     ) -> bool8 {
-        transition |dyn|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
+        let outcome: bool8 = match |dyn|::ensure_len_zeroed_in_place::<BoundIndex>(bounds, symbols) {
             false -> false,
             true -> scan_owner_rows(program, |dyn|::as_mut_slice::<BoundIndex>(bounds), 0)
-        }
+        };
+        outcome
     }
 
     machine publish_group(
@@ -1619,7 +1651,7 @@ machine publish_sum_requirements(
         let group_start: u64 = group.first;
         let group_len: u64 = group.count;
         let total_owner_rows: u64 = group.total;
-        transition {
+        let outcome: Declaration = match {
             slot >= bounds.length -> Declaration::Unsupported,
             total_owner_rows == 0u64 -> Declaration::Ready { id: spec.id },
             group_len == 0u64 || group_len != total_owner_rows -> Declaration::Ready { id: spec.id },
@@ -1634,7 +1666,7 @@ machine publish_sum_requirements(
                         mutable full: bool8 = false;
                         let pushed: bool8 = all_ok && |canonical_publish|::publish_sum_field_bounds(input, spec.id, @translated[..], @mutable full);
                         |dyn|::release::<|canonical_publish|::StructuralFieldBoundSpec>(move storage);
-                        transition {
+                        match {
                             pushed -> Declaration::Ready { id: spec.id },
                             full -> Declaration::Full,
                             _ -> Declaration::Ready { id: spec.id }
@@ -1642,7 +1674,8 @@ machine publish_sum_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_owner_rows(
@@ -1653,13 +1686,13 @@ machine publish_sum_requirements(
         requires index <= program.field_bound_count
         terminates by program.field_bound_count - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == program.field_bound_count -> true,
             index >= program.field_bounds.length -> false,
             _ -> {
                 let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, index);
                 let key: u64 = (row.owner as u64) -| 1;
-                transition row.owner == 0 || key >= bounds.length {
+                match row.owner == 0 || key >= bounds.length {
                     true -> false,
                     false -> {
                         bounds[key].total = bounds[key].total +| 1;
@@ -1674,7 +1707,8 @@ machine publish_sum_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine index_cases(
@@ -1685,11 +1719,11 @@ machine publish_sum_requirements(
         requires left <= cases.length
         terminates by left
     {
-        transition left == 0 {
+        let outcome: bool8 = match left == 0 {
             true -> true,
             false -> {
                 let key: u64 = (cases[left - 1].symbol as u64) -| 1;
-                transition key >= bounds.length {
+                match key >= bounds.length {
                     true -> false,
                     false -> {
                         bounds[key].case_offset = left - 1;
@@ -1697,7 +1731,8 @@ machine publish_sum_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine translate_group(
@@ -1715,15 +1750,15 @@ machine publish_sum_requirements(
         requires offset <= count
         terminates by count - offset
     {
-        transition offset >= count {
+        let outcome: bool8 = match offset >= count {
             true -> true,
             false -> {
                 let slot: u64 = base +| offset;
-                transition slot >= program.field_bound_count || slot >= program.field_bounds.length || offset >= out.length {
+                match slot >= program.field_bound_count || slot >= program.field_bounds.length || offset >= out.length {
                     true -> false,
                     false -> {
                         let row: |lowered_ir|::FieldBound = |lowered_ir|::field_bounds_at(program, slot);
-                        transition row.owner != owner || row.sufficient_case == 0u32 || row.alternative != 0u32 || row.multiple != 0u64 || row.equal_field != 0u64
+                        match row.owner != owner || row.sufficient_case == 0u32 || row.alternative != 0u32 || row.multiple != 0u64 || row.equal_field != 0u64
                                 || row.ordered_field != 0u64 {
                             true -> false,
                             false -> {
@@ -1733,12 +1768,12 @@ machine publish_sum_requirements(
                                     false -> cases.length
                                 };
                                 let case_slot: u64 = spec.first_case +| case_offset;
-                                transition case_offset >= cases.length || cases[case_offset].symbol != row.sufficient_case || case_slot >= input.structural_case_count
+                                match case_offset >= cases.length || cases[case_offset].symbol != row.sufficient_case || case_slot >= input.structural_case_count
                                         || case_slot >= input.structural_cases.length {
                                     true -> false,
                                     false -> {
                                         let published_case: |canonical_publish|::PublishedStructuralCase = input.structural_cases[case_slot];
-                                        transition row.depth == 0u64 {
+                                        match row.depth == 0u64 {
                                             true -> {
                                                 out[offset] = |canonical_publish|::StructuralFieldBoundSpec { case_id: published_case.id, bare_case: true, .. };
                                                 translate_group(bounds, program, owner, cases, input, spec, base, offset + 1u64, count, out)
@@ -1746,7 +1781,7 @@ machine publish_sum_requirements(
                                             false -> {
                                                 let field_offset: u64 = row.offsets[0] as u64;
                                                 let field_slot: u64 = published_case.first_field +| field_offset;
-                                                transition row.depth != 1u64 || row.endpoint_negative || (!row.lower && !row.upper) || field_offset >= published_case.field_count
+                                                match row.depth != 1u64 || row.endpoint_negative || (!row.lower && !row.upper) || field_offset >= published_case.field_count
                                                         || field_slot >= input.structural_field_count || field_slot >= input.structural_fields.length {
                                                     true -> false,
                                                     false -> {
@@ -1776,7 +1811,8 @@ machine publish_sum_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1798,7 +1834,7 @@ machine variants(
     terminates by cases.length - offset
 {
     let at: u64 = input.structural_case_count;
-    transition {
+    let outcome: Declaration = match {
         offset == cases.length && consumed == fields.length -> Declaration::Ready { id: spec.id },
         offset == cases.length -> Declaration::Unsupported,
         at >= input.structural_cases.length -> Declaration::Full,
@@ -1806,7 +1842,7 @@ machine variants(
             let row: |lowered_ir|::SourceCase = cases[offset];
             let id: u64 = row.symbol as u64;
             let end: u64 = consumed +| (row.count as u64);
-            transition {
+            match {
                 row.has_retired || id == 0 || id >(resolved.symbol_count as u64) || id > resolved.symbol_kind.length -> Declaration::Unsupported,
                 |resolved_table|::symbol_parent_at(resolved, id - 1) != owner || |resolved_table|::symbol_kind_at(resolved, id - 1) != |resolved_table|::KIND_VARIANT || |typed_table|::variant_owner_at(typed, id - 1) != owner || |typed_table|::variant_arity_at(typed, id - 1) != row.count ->
                     Declaration::Unsupported,
@@ -1814,12 +1850,12 @@ machine variants(
                 _ -> {
                     let name: Name = push_name(resolved, row.symbol, "", input);
                     let first: u64 = input.structural_field_count;
-                    transition {
+                    match {
                         name.full -> Declaration::Full,
                         name.len == 0 -> Declaration::Unsupported,
                         _ -> {
                             let result: Declaration = members(resolved, typed, row.symbol, @fields[consumed..end], map, input, spec, application, 0);
-                            transition result in Declaration::Ready {
+                            match result in Declaration::Ready {
                                 false -> result,
                                 true -> {
                                     // The parser checks schema numbers for completeness and uniqueness.
@@ -1840,7 +1876,8 @@ machine variants(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Installed domain symbols and the record they qualify must come from
@@ -1854,7 +1891,7 @@ machine byte_predicate(
 ) -> u8 {
     let slot: u64 = (domain as u64) -| 1;
     let record: u64 = (owner as u64) -| 1;
-    transition {
+    let outcome: u8 = match {
         domain == 0 || domain > resolved.symbol_count || slot >= resolved.symbol_kind.length -> 0,
         owner == 0 || owner > resolved.symbol_count || record >= resolved.symbol_kind.length -> 0,
         |resolved_table|::symbol_kind_at(resolved, slot) != |resolved_table|::KIND_DOMAIN || |resolved_table|::symbol_parent_at(resolved, slot) != |resolved_table|::symbol_parent_at(resolved, record) ->
@@ -1862,7 +1899,8 @@ machine byte_predicate(
         !|resolved_table|::contract_module(resolved, |resolved_table|::symbol_parent_at(resolved, slot)) && !|applications|::package_module(resolved, |resolved_table|::symbol_parent_at(resolved, slot)) ->
             0,
         _ -> |typed_table|::domain_predicate_mask_at(typed, slot)
-    }
+    };
+    outcome
 }
 
 // Only a completed child with a single *stored* region can witness
@@ -1875,11 +1913,12 @@ machine retains_lifetime(
     row: |canonical_publish|::PublishedStructuralTypeSpec
 ) -> bool8 {
     let child: u64 = |typed_table|::type_data_a(@typed.pool, ty) as u64;
-    transition {
+    let outcome: bool8 = match {
         |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_GENERIC_INSTANCE || |typed_table|::type_data_c(@typed.pool, ty) != 0 -> false,
         child == 0 || child > resolved.symbol_kind.length || |resolved_table|::data_lifetime_count_at(resolved, child - 1) != 1 -> false,
         _ -> !row.has_erased_lifetimes && |applications|::is_record(resolved, typed, ty)
-    }
+    };
+    outcome
 }
 
 machine array_retains_lifetime(
@@ -1891,12 +1930,13 @@ machine array_retains_lifetime(
 ) -> bool8 {
     let element_ty: u32 = |typed_table|::type_data_a(@typed.pool, ty);
     let element_id: u64 = row.target_type;
-    transition {
+    let outcome: bool8 = match {
         |typed_table|::type_kind(@typed.pool, ty) != |typed_table|::TY_KIND_ARRAY || row.shape_tag != |type_wire|::TAG_FIXED_ARRAY || row.has_erased_lifetimes ->
             false,
         element_id == 0 || element_id > input.structural_type_count || element_id > input.structural_types.length -> false,
         _ -> retains_lifetime(resolved, typed, element_ty, input.structural_types[element_id - 1])
-    }
+    };
+    outcome
 }
 
 machine members(
@@ -1914,7 +1954,7 @@ machine members(
     terminates by fields.length - offset
 {
     let at: u64 = input.structural_field_count;
-    transition {
+    let outcome: Declaration = match {
         offset == fields.length -> Declaration::Ready { id: spec.id },
         at >= input.structural_fields.length -> Declaration::Full,
         _ -> {
@@ -1926,7 +1966,7 @@ machine members(
             let view: bool8 = |typed_table|::type_kind(@typed.pool, applied) == |typed_table|::TY_KIND_REFERENCE;
             let referent_kind: u8 = |typed_table|::type_kind(@typed.pool, |typed_table|::type_data_a(@typed.pool, applied));
             let nominal_ref: bool8 = view && (referent_kind == |typed_table|::TY_KIND_DATA || referent_kind == |typed_table|::TY_KIND_GENERIC_INSTANCE);
-            transition {
+            match {
                 field.explicit_identity || symbol == 0 || symbol >(resolved.symbol_count as u64) || index >= resolved.symbol_kind.length || ty == 0 || ty > map.ids.length ->
                     Declaration::Unsupported,
                 |resolved_table|::symbol_parent_at(resolved, index) != owner || |resolved_table|::symbol_kind_at(resolved, index) != |resolved_table|::KIND_FIELD || |typed_table|::sym_type_at(typed, index) != field.type_id ->
@@ -1935,7 +1975,7 @@ machine members(
                     Declaration::Unsupported,
                 field.erased -> {
                     let erased_res: Declaration = emit_erased_member(resolved, typed, field.symbol, applied, input, at);
-                    transition erased_res in Declaration::Ready {
+                    match erased_res in Declaration::Ready {
                         true -> members(resolved, typed, owner, fields, map, input, spec, application, offset + 1),
                         false -> erased_res
                     }
@@ -1947,7 +1987,7 @@ machine members(
                     let child: u64 = id_at(map, ty - 1);
                     let domain: u32 = |typed_table|::byte_field_domain_at(typed, index);
                     let bits: u8 = byte_predicate(resolved, typed, owner, domain);
-                    transition {
+                    match {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
                         child == 0 && !scalar_field(typed, applied) -> Declaration::Unsupported,
@@ -2021,7 +2061,8 @@ machine members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_erased_type_spelling(
@@ -2033,7 +2074,7 @@ machine push_erased_type_spelling(
     let start: u64 = input.name_len;
     let kind: u8 = |typed_table|::type_kind(@typed.pool, ty);
     let sym: u32 = |typed_table|::type_data_a(@typed.pool, ty);
-    transition {
+    let outcome: Name = match {
         scalar_field(typed, ty) -> {
             let ok: bool8 = |canonical_publish|::push_name_bytes(input, "named(name(") < |canonical_publish|::CANONICAL_MAX_NAMES && |canonical_publish|::push_scalar_spelling(
                 input,
@@ -2053,7 +2094,8 @@ machine push_erased_type_spelling(
                 false -> Name { full: true, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_erased_member(
@@ -2067,12 +2109,12 @@ machine emit_erased_member(
     requires at < input.structural_fields.length
 {
     let name: Name = push_name(resolved, field_symbol, "", input);
-    transition {
+    let outcome: Declaration = match {
         name.full -> Declaration::Full,
         name.len == 0u64 -> Declaration::Unsupported,
         _ -> {
             let erased_ty: Name = push_erased_type_spelling(resolved, typed, applied, input);
-            transition {
+            match {
                 erased_ty.full -> Declaration::Full,
                 erased_ty.len == 0u64 -> Declaration::Unsupported,
                 _ -> {
@@ -2099,5 +2141,6 @@ machine emit_erased_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }

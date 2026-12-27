@@ -35,7 +35,7 @@ machine equality_delta(
     target: u32,
     anchor: u32
 ) -> |order|::OptI64 {
-    match {
+    transition {
         row.pruned || row.level == 0u64 || row.node.kind != |tables|::PROP_EQUAL -> |order|::OptI64 { .. },
         row.node.left.subject == target && row.node.right.subject == anchor -> |order|::checked_sub_i64(row.node.right.offset, row.node.left.offset),
         row.node.right.subject == target && row.node.left.subject == anchor -> |order|::checked_sub_i64(row.node.left.offset, row.node.right.offset),
@@ -50,8 +50,9 @@ machine find_anchor_delta(
     anchor: u32
 ) -> |order|::OptI64
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: |order|::OptI64 = match remaining == 0u64 {
         true -> |order|::OptI64 { .. },
         false -> {
             let delta: |order|::OptI64 = equality_delta(rows[remaining - 1u64], target, anchor);
@@ -60,7 +61,8 @@ machine find_anchor_delta(
                 false -> find_anchor_delta(rows, remaining - 1u64, target, anchor)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine equal_with_delta(
@@ -84,8 +86,9 @@ machine shared_anchor_equal_loop(
     right: |graph|::Endpoint
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let row: |graph|::Cell = rows[remaining - 1u64];
@@ -121,7 +124,8 @@ machine shared_anchor_equal_loop(
                 false -> shared_anchor_equal_loop(rows, remaining - 1u64, left, right)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Equality supplies both directed edges. Reflexivity and matching active
@@ -132,7 +136,7 @@ public machine value_equality_transport(
 ) -> bool8 {
     let left_slot: u64 = goal.left.subject as u64;
     let right_slot: u64 = goal.right.subject as u64;
-    transition left_slot >= rows.length || right_slot >= rows.length {
+    let outcome: bool8 = match left_slot >= rows.length || right_slot >= rows.length {
         true -> false,
         false ->
             match (goal.left.subject == goal.right.subject && goal.left.offset == goal.right.offset) || shared_anchor_equal_loop(
@@ -144,7 +148,8 @@ public machine value_equality_transport(
                 true -> true,
                 false -> |graph|::proves_order(rows, goal.left, goal.right, false) && |graph|::proves_order(rows, goal.right, goal.left, false)
             }
-    }
+    };
+    outcome
 }
 
 // An equality assigning opposite Boolean literals (represented by 0 and
@@ -155,8 +160,9 @@ public machine contradictory(
     remaining: u64
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true -> {
             let row: |graph|::Cell = rows[remaining - 1u64];
@@ -168,10 +174,11 @@ public machine contradictory(
                     path.present && path.value > 0i64
                 }
             };
-            transition conflict {
+            match conflict {
                 true -> true,
                 false -> contradictory(rows, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }

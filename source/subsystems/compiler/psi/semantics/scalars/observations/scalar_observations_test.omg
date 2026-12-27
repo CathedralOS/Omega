@@ -18,7 +18,8 @@ public trait PsiSemanticsScalarObservationsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -45,7 +46,8 @@ machine empty_field(
 
 public machine test_application_reads_and_layout_bounds()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let size_entry: |so|::ScalarApplicationEntry = |so|::ScalarApplicationEntry {
         application_id: 1u64,
         subject_type_id: 10u64,
@@ -84,7 +86,8 @@ public machine test_application_reads_and_layout_bounds()
 
 public machine test_structural_read_endpoint_and_extents()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes_decl: |so|::TypeDecl = |so|::TypeDecl {
         type_id: 1u64,
         shape: |so|::SHAPE_BYTE_SEQUENCE,
@@ -311,7 +314,8 @@ machine whole(
 
 public machine test_alignment_bounds_and_inline_chain()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fresh: |so|::PlaceProducer = |so|::PlaceProducer {
         place_id: 1u64,
         operation: |so|::Producer::FreshInline { base_alignment: 16u64 }
@@ -495,7 +499,8 @@ machine prop_is_reflexive_tautology(
 
 public machine test_scalar_observation_dependencies()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // arrays (`psi_semantics_scalar_arrays`)
     assert_true(is_plain_packed_array_type(true, false, false, false, false, false));
     assert_true(!is_plain_packed_array_type(true, false, true, false, false, false));
@@ -531,8 +536,9 @@ machine fill_apps_unbounded(
 )
     requires index <= buffer.length
     requires buffer.length <= 1000u64
-    terminates by buffer.length - index {
-    transition (index == buffer.length) {
+    terminates by buffer.length - index
+{
+    match (index == buffer.length) {
         true -> {},
         false -> {
             let meas: u8 = match index == 14u64 {
@@ -547,7 +553,7 @@ machine fill_apps_unbounded(
             };
             fill_apps_unbounded(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_move_chain(
@@ -556,8 +562,9 @@ machine fill_move_chain(
 )
     requires index <= buffer.length
     requires buffer.length <= 1000u64
-    terminates by buffer.length - index {
-    transition (index == buffer.length) {
+    terminates by buffer.length - index
+{
+    match (index == buffer.length) {
         true -> {},
         false -> {
             let op_entry: |so|::Producer = match index == 0u64 {
@@ -567,7 +574,7 @@ machine fill_move_chain(
             buffer[index] = |so|::PlaceProducer { place_id: index + 1u64, operation: op_entry };
             fill_move_chain(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_deep_record_chain(
@@ -580,8 +587,9 @@ machine fill_deep_record_chain(
     requires fields.length == 13u64
     requires path.length == 12u64
     requires index <= 12u64
-    terminates by 12u64 - index {
-    transition (index == 12u64) {
+    terminates by 12u64 - index
+{
+    match (index == 12u64) {
         true -> {
             types[12u64] = |so|::TypeDecl {
                 type_id: 13u64,
@@ -648,12 +656,13 @@ machine fill_deep_record_chain(
             };
             fill_deep_record_chain(types, fields, path, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_scalar_observations_slice_unbounded()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 16-entry application catalog (past legacy 8-entry cap)
     mutable apps: [|so|::ScalarApplicationEntry; 16];
     fill_apps_unbounded(@mutable apps[..], 0u64);
@@ -726,7 +735,8 @@ public machine test_scalar_observations_slice_unbounded()
 
 public machine test_target_sum_scalar_read_endpoints()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|so|::TypeDecl; 1] = [|so|::TypeDecl { type_id: 1u64, shape: |so|::SHAPE_TARGET_SUM, scalar: |so|::u64_scalar(), element_type_id: 0u64, has_literal_length: false, array_length: 0u64, access: |so|::ACCESS_OWNED, byte_carrier: |so|::CARRIER_OWNED, byte_capacity: 0u64, inline_alignment: 8u64, has_alignment_cap: false, alignment_cap: 0u64 }];
     let fields: [|so|::FieldDecl; 2] = [
         // Direct common field 10 -> u64
@@ -803,7 +813,8 @@ public machine test_target_sum_scalar_read_endpoints()
 
 public machine test_predicate_byte_sequence_and_atomic_bounded_integer_field_reads()
     satisfies PsiSemanticsScalarObservationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let record_decl: |so|::TypeDecl = |so|::TypeDecl {
         type_id: 1u64,
         shape: |so|::SHAPE_RECORD,

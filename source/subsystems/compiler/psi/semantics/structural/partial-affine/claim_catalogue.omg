@@ -15,15 +15,16 @@ machine insert_path(
     cursor: u64
 ) -> u8
     requires cursor < paths.length
-    terminates by cursor {
-    transition {
+    terminates by cursor
+{
+    let outcome: u8 = match {
         cursor == 0u64 -> CAT_OK,
         _ -> {
             let previous: u64 = cursor - 1u64;
             let left: |partial_core|::PathSlice = paths[previous];
             let right: |partial_core|::PathSlice = paths[cursor];
             let order: i8 = |partial_core|::compare_paths(pool, left, right).order;
-            transition {
+            match {
                 order < 0i8 -> CAT_OK,
                 order == 0i8 -> CAT_ERR_DUPLICATE,
                 _ -> {
@@ -33,7 +34,8 @@ machine insert_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine order_paths(
@@ -42,18 +44,20 @@ machine order_paths(
     cursor: u64
 ) -> u8
     requires cursor <= paths.length
-    terminates by paths.length - cursor {
-    transition {
+    terminates by paths.length - cursor
+{
+    let outcome: u8 = match {
         cursor == paths.length -> CAT_OK,
         !|partial_core|::is_partial_affine_path_syntax(pool, paths[cursor], true) -> CAT_ERR_PATH,
         _ -> {
             let status: u8 = insert_path(pool, paths, cursor);
-            transition status == CAT_OK {
+            match status == CAT_OK {
                 true -> order_paths(pool, paths, cursor + 1u64),
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_claim_catalogue(
@@ -61,21 +65,22 @@ public machine canonicalize_claim_catalogue(
     paths: @mutable [|partial_core|::PathSlice],
     maximum: u64
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         paths.length > maximum -> CAT_ERR_LIMIT,
         _ -> {
             let status: u8 = order_paths(pool, paths, 0u64);
-            transition status != CAT_OK {
+            match status != CAT_OK {
                 true -> status,
                 false -> {
-                    transition !|partial_core|::is_prefix_free_sorted(pool, @paths[..]) {
+                    match !|partial_core|::is_prefix_free_sorted(pool, @paths[..]) {
                         true -> CAT_ERR_OVERLAP,
                         false -> CAT_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Search a canonical catalogue. Return paths.length on a miss.
@@ -95,8 +100,9 @@ public machine catalogue_slot(
     ) -> u64
         requires lo <= paths.length
         requires span <= paths.length - lo
-        terminates by span {
-        transition {
+        terminates by span
+    {
+        let outcome: u64 = match {
             span == 0u64 -> paths.length,
             _ -> {
                 let half: u64 = span / 2u64;
@@ -105,7 +111,7 @@ public machine catalogue_slot(
                     true -> {
                         let mid: u64 = lo + half;
                         let comparison: |partial_core|::PathComparison = |partial_core|::compare_paths(pool, paths[mid], target);
-                        transition {
+                        match {
                             comparison.order < 0i8 -> search(pool, paths, target, mid + 1u64, last - half),
                             comparison.order > 0i8 -> search(pool, paths, target, lo, half),
                             comparison.prefix_overlap -> mid,
@@ -115,6 +121,7 @@ public machine catalogue_slot(
                     false -> paths.length
                 }
             }
-        }
+        };
+        outcome
     }
 }

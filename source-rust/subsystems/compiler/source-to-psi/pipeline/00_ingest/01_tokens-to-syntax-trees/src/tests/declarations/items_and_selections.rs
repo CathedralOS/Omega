@@ -180,7 +180,10 @@ fn first_machine_statements(parsed: &syntax_trees::SyntaxTrees) -> &[StatementHa
 
 #[test]
 fn transition_arm_values_keep_operators_after_names() {
-    for target in ["input + 1", "next(input) + 1", "record.value * 2"] {
+    let invalid =
+        crate::tests::parse_error("machine run() { transition { _ -> next(input) + 1 } }");
+    assert!(invalid.message.starts_with("[transition-result-call]"));
+    for target in ["input + 1", "record.count + 1", "record.value * 2"] {
         let source = format!("machine run(input: u32) -> u32 {{ transition {{ _ -> {target} }} }}");
         let parsed = crate::tests::parse_source(&source);
         let arm = &crate::tests::dispatch(&parsed, first_machine_statements(&parsed)[0]).arms[0];
@@ -220,7 +223,7 @@ fn terminal_acknowledgements_preserve_named_and_parenthesized_call_forms() {
         ("suspends? blocks? (next)(input; proof)", false, May, May),
         ("blocks(input; proof)", true, Never, Never),
         ("suspends(input; proof)", true, Never, Never),
-        ("blocks pick().next(input; proof)", false, Never, Must),
+        ("blocks selected.next(input; proof)", false, Never, Must),
     ] {
         let source = format!("machine run(input: u32) -> u32 {{ transition {{ _ -> {target} }} }}");
         let parsed = crate::tests::parse_source(&source);
@@ -355,7 +358,7 @@ fn tail_targets_preserve_other_receiver_calls_without_reclassifying_state_coordi
 fn opposite_boolean_subject_arms_retain_their_authored_patterns_and_shared_subject() {
     for first in [true, false] {
         let source = format!(
-            "machine value() -> u8 {{ transition probe() {{ {first} -> 1u8, {} -> 2u8 }} }}",
+            "machine value() -> u8 {{ transition probe {{ {first} -> 1u8, {} -> 2u8 }} }}",
             !first
         );
         let parsed = crate::tests::parse_source(&source);
@@ -378,7 +381,7 @@ fn opposite_boolean_subject_arms_retain_their_authored_patterns_and_shared_subje
         };
         assert!(matches!(
             parsed.expressions.expression(subject),
-            ExpressionNode::Call(_)
+            ExpressionNode::Name { .. }
         ));
         assert_eq!(dispatch.arms.len(), 2);
         for (arm, expected) in dispatch.arms.iter().zip([first, !first]) {
@@ -427,13 +430,14 @@ fn tuple_components_own_their_static_arguments_and_delimiters() {
 }
 
 #[test]
-fn copying_a_dispatch_keeps_nested_subject_rows_separate() {
+fn copying_a_dispatch_keeps_local_and_terminal_subject_rows_separate() {
     let parsed = crate::tests::parse_source(
         "machine select() {
-            transition (first(), match ready() {
-                true -> { transition nested() { _ -> {} } },
+            let middle: bool8 = match ready() {
+                true -> { match nested() { _ -> true } },
                 _ -> second()
-            }, last()) {
+            };
+            transition (first, middle, last) {
                 (a, b, c) if b -> {},
                 (d, e, f) -> {}
             }
@@ -441,11 +445,12 @@ fn copying_a_dispatch_keeps_nested_subject_rows_separate() {
     );
     let mut copied = syntax_trees::SyntaxTrees::new_with_generation(parsed.source_id, 90);
     copied.extend_from(&parsed);
-    let outer = crate::tests::dispatch(&copied, first_machine_statements(&copied)[0]);
-    let subjects = copied.statements.expression_handles(outer.subjects);
-    let &[first, middle, last] = subjects else {
-        panic!("three outer subjects")
+    let &[initializer, dispatch] = first_machine_statements(&copied) else {
+        panic!("local and transition")
     };
+    let outer = crate::tests::dispatch(&copied, dispatch);
+    let subjects = copied.statements.expression_handles(outer.subjects);
+    assert_eq!(subjects.len(), 3);
     for (index, &subject) in subjects.iter().enumerate() {
         let capture = outer.arms[0].patterns[index].capture;
         assert_eq!(outer.arms[1].patterns[index].capture, capture);
@@ -458,23 +463,30 @@ fn copying_a_dispatch_keeps_nested_subject_rows_separate() {
         panic!("guard reads the middle subject")
     };
     assert_eq!(saved.capture, outer.arms[0].patterns[1].capture);
-    let ExpressionNode::Match(dispatch) = copied.expressions.expression(middle) else {
-        panic!("match in the middle subject")
+    let syntax_trees::statement::StatementNode::LocalData(local) =
+        copied.statements.statement(initializer)
+    else {
+        panic!("expected match initializer")
+    };
+    let value = copied.statements.local_data(*local).initial_value;
+    let ExpressionNode::Match(dispatch) = copied.expressions.expression(value) else {
+        panic!("outer match")
     };
     let value = copied.expressions.match_arms(dispatch.arms)[0].value;
     let ExpressionNode::Block(block) = copied.expressions.expression(value) else {
-        panic!("block with nested transition")
+        panic!("block with nested match")
     };
-    let inner = crate::tests::dispatch(
-        &copied,
-        copied.statements.block_statements(block.statements)[0],
-    );
-    let &[nested] = copied.statements.expression_handles(inner.subjects) else {
+    let ExpressionNode::Match(inner) = copied.expressions.expression(block.tail) else {
+        panic!("nested match")
+    };
+    let &[nested] = copied.expressions.match_captures(*inner) else {
         panic!("one nested subject")
     };
-    for (handle, name) in [(first, "first"), (nested, "nested"), (last, "last")] {
-        assert_eq!(copied.expressions.call(handle).target.as_str(&copied), name);
-    }
+    let subject = copied.expressions.match_subject(nested).subject;
+    assert_eq!(
+        copied.expressions.call(subject).target.as_str(&copied),
+        "nested"
+    );
 }
 
 #[test]
@@ -529,10 +541,9 @@ fn copying_a_dispatch_preserves_wildcard_positions_and_structural_bindings() {
 #[test]
 fn unrelated_or_nonpair_boolean_guards_keep_their_tests() {
     for body in [
-        "transition { probe() -> 1u8, !probe() -> 2u8 }",
-        "transition probe() { true -> 1u8, true -> 2u8 }",
-        "transition probe() { true -> 1u8, true -> 2u8, false -> 3u8 }",
-        "transition probe() { true -> 1u8 } transition probe() { false -> 2u8 }",
+        "transition { probe -> 1u8, !other -> 2u8 }",
+        "transition probe { true -> 1u8, true -> 2u8 }",
+        "transition probe { true -> 1u8, true -> 2u8, false -> 3u8 }",
     ] {
         let source = format!("machine value() -> u8 {{ {body} }}");
         let parsed = crate::tests::parse_source(&source);

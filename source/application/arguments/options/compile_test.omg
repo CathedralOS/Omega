@@ -13,7 +13,7 @@ machine assert_true(
 )
     crashes? Trap
 {
-    match cond {
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -153,7 +153,7 @@ public machine test_build_help_and_mode_order()
     match |compile_options|::finish_build_arguments(@options) {
         |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::CompareTests),
         _ -> assert_true(false)
-    }
+    };
 }
 
 public machine test_build_named_targets()
@@ -294,7 +294,7 @@ public machine test_bare_source_checks_select_no_product()
         |compile_options|::BuildDecision::Build { request } ->
             assert_true(request.mode in |compile_options|::ProjectBuildModeKind::EmitPsi && request.report_arg_index == 7),
         _ -> assert_true(false)
-    }
+    };
 }
 
 public machine test_saved_native_input()
@@ -327,7 +327,7 @@ public machine test_saved_native_input()
     match |compile_options|::finish_build_arguments(@options) {
         |compile_options|::BuildDecision::Refused { reason } -> assert_true(reason in |compile_options|::BuildRefusal::SavedFlags),
         _ -> assert_true(false)
-    }
+    };
 }
 
 public machine test_check_after_root_discovery()

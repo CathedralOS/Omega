@@ -11,13 +11,14 @@ machine write_alpha(regs: @mutable [u64])
 machine bad_clobbers(policy: u8, out: @mutable [u64]) -> u64
     requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
 {
-    transition policy == POLICY_ALPHA {
+    let outcome: u64 = match policy == POLICY_ALPHA {
         true -> 10u64,
         false -> {
             write_alpha(out);
             4u64
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

@@ -60,7 +60,7 @@ machine matches_view_integer(
     integer: ScalarTypeDesc,
     other: ScalarTypeDesc
 ) -> bool8 {
-    match {
+    transition {
         integer.tag != SCALAR_INT -> false,
         other.tag == SCALAR_BOOL -> integer.bits == 8u64,
         other.tag == SCALAR_F32 -> integer.bits == 32u64,
@@ -85,7 +85,7 @@ public machine is_word_integer(
 public machine integer_carrier_normalization(
     scalar: ScalarTypeDesc
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         scalar.tag == SCALAR_BOOL -> NORM_ZEXT_U8,
         !is_word_integer(scalar) -> NORM_NONE,
         scalar.bits == 64u64 -> NORM_COPY_I64,
@@ -105,13 +105,14 @@ public machine integer_carrier_normalization(
                 false -> NORM_ZEXT_U8
             },
         _ -> NORM_EXTEND_INTEGER_WORD
-    }
+    };
+    outcome
 }
 
 public machine register_form_normalization(
     scalar: ScalarTypeDesc
 ) -> u64 {
-    match {
+    transition {
         scalar.tag == SCALAR_F32 -> NORM_ZEXT_U32,
         scalar.tag == SCALAR_F64 -> NORM_COPY_I64,
         _ -> integer_carrier_normalization(scalar)
@@ -123,7 +124,7 @@ public machine conversion_normalization(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         conversion_kind == CONV_REP_VIEW ->
             match {
                 matches_view_integer(source, target) && target.tag == SCALAR_BOOL -> NORM_BYTE_NONZERO,
@@ -134,7 +135,8 @@ public machine conversion_normalization(
         conversion_kind == CONV_EXACT_CAST -> NORM_COPY_I64,
         conversion_kind == CONV_WIDEN && can_widen_int(source, target) -> NORM_COPY_I64,
         _ -> NORM_NONE
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -164,7 +166,7 @@ public machine select_float_result_policy(
             operand_type_tags[0u64] == SCALAR_BOOL && operand_type_tags[1u64] == expected_tag,
         _ -> false
     };
-    match result_type_tag == expected_tag && operands_valid {
+    transition result_type_tag == expected_tag && operands_valid {
         true -> FloatPolicySelection { ok: true, is_f64: is_f64, policy_kind: policy_kind },
         false -> FloatPolicySelection { ok: false, is_f64: false, policy_kind: 0u64 }
     }
@@ -206,7 +208,8 @@ public machine saturation_maximum(
     signed: bool8,
     bits: u64
 ) -> u64
-    requires bits >= 1 && bits <= 63 {
+    requires bits >= 1 && bits <= 63
+{
     let magnitude_bits: u64 = match signed {
         true -> bits - 1,
         false -> bits
@@ -219,7 +222,8 @@ public machine clamp_saturating_word(
     signed: bool8,
     bits: u64
 ) -> u64
-    requires bits >= 1u64 && bits <= 63u64 {
+    requires bits >= 1u64 && bits <= 63u64
+{
     let maximum: u64 = saturation_maximum(signed, bits);
     let after_min: u64 = match signed {
         true -> {
@@ -244,14 +248,15 @@ machine float_signed_bits(
     bits: u64,
     is_f64: bool8
 ) -> u64 {
-    match is_f64 {
+    let outcome: u64 = match is_f64 {
         true -> bits,
         false ->
             match (bits & F32_SIGN_BIT) != 0u64 {
                 true -> bits | 18446744069414584320u64,
                 false -> bits & 4294967295u64
             }
-    }
+    };
+    outcome
 }
 
 machine float_is_ordered(
@@ -293,7 +298,7 @@ public machine ieee_float_compare(
     let lhs_zero: bool8 = lhs == 0u64 || lhs == sign;
     let rhs_zero: bool8 = rhs == 0u64 || rhs == sign;
     let eq_val: bool8 = ordered && (lhs == rhs || (lhs_zero && rhs_zero));
-    match relation == FLOAT_REL_EQ {
+    let outcome: bool8 = match relation == FLOAT_REL_EQ {
         true -> eq_val,
         false ->
             match relation == FLOAT_REL_NE {
@@ -312,5 +317,6 @@ public machine ieee_float_compare(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

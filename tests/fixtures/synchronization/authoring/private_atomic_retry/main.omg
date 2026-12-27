@@ -51,7 +51,7 @@ machine equal(left: @[u8], right: @[u8]) -> bool8 terminates? {
 }
 
 machine emit(name: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExit terminates? {
-    transition {
+    match {
         equal(name, "released") -> |programs|::emit(|programs|::Arguments::None, |programs|::Calls::Simple, |programs|::Release::Main),
         equal(name, "held") -> |programs|::emit(|programs|::Arguments::None, |programs|::Calls::Simple, |programs|::Release::Held),
         equal(name, "flag-helper") -> |programs|::emit(|programs|::Arguments::Flag, |programs|::Calls::Simple, |programs|::Release::Main),
@@ -72,5 +72,5 @@ machine emit(name: @[u8]) reaches |process|::StandardOutput + |exit|::ProcessExi
         equal(name, "forwarded") -> |programs|::emit(|programs|::Arguments::None, |programs|::Calls::Forwarded, |programs|::Release::Main),
         equal(name, "held-after-forward") -> |programs|::emit(|programs|::Arguments::None, |programs|::Calls::Forwarded, |programs|::Release::Held),
         _ -> |exit|::ProcessExit::exit_process(2)
-    }
+    };
 }

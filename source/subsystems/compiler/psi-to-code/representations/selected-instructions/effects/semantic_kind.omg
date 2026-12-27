@@ -96,7 +96,7 @@ public data OptU16 [copy] {
 public machine semantic_kind_is_valid(
     desc: SemanticKindDesc
 ) -> bool8 {
-    transition desc.tag == MSK_UNKNOWN || desc.tag > MSK_MAX_TAG {
+    let outcome: bool8 = match desc.tag == MSK_UNKNOWN || desc.tag > MSK_MAX_TAG {
         true -> false,
         false ->
             match desc.tag == MSK_ACCESSOR_SCALAR_ACCESS {
@@ -107,7 +107,8 @@ public machine semantic_kind_is_valid(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine semantic_kind_is_dynamic(
@@ -119,7 +120,7 @@ public machine semantic_kind_is_dynamic(
 public machine semantic_kind_indexed_load_bytes(
     tag: u16
 ) -> OptU16 {
-    transition tag == MSK_LOAD8_INDEXED || tag == MSK_LOAD_INDEXED8 {
+    let outcome: OptU16 = match tag == MSK_LOAD8_INDEXED || tag == MSK_LOAD_INDEXED8 {
         true -> OptU16 { some: true, value: 1u16 },
         false ->
             match tag == MSK_LOAD16_INDEXED || tag == MSK_LOAD_INDEXED16 {
@@ -134,5 +135,6 @@ public machine semantic_kind_indexed_load_bytes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

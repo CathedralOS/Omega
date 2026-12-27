@@ -58,22 +58,23 @@ machine align_stride(
     alignment: u16
 ) -> AlignRes {
     let left: u32 = alignment as u32;
-    transition left == 0u32 || (left & (left - 1u32)) != 0u32 {
+    let outcome: AlignRes = match left == 0u32 || (left & (left - 1u32)) != 0u32 {
         true -> AlignRes { ok: false, value: 0u32 },
         _ -> {
             let remaining: u32 = size % left;
-            transition remaining == 0u32 {
+            match remaining == 0u32 {
                 true -> AlignRes { ok: true, value: size },
                 _ -> {
                     let pad: u32 = left - remaining;
-                    transition size > 4294967295u32 - pad {
+                    match size > 4294967295u32 - pad {
                         true -> AlignRes { ok: false, value: 0u32 },
                         _ -> AlignRes { ok: true, value: size + pad }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine err_layout(
@@ -102,23 +103,23 @@ public machine derive_installed_interrupt_layout(
 ) -> InstalledInterruptOperandLayout {
     let extent_bad: bool8 = inp.table_bytes == 0u32 || inp.table_bytes > 4096u32 || (inp.table_bytes % 16u32) != 0u32 || inp.gdt_bytes < 16u32
         || inp.gdt_bytes > 65536u32 || (inp.gdt_bytes % 8u32) != 0u32 || inp.tss_bytes != 104u32;
-    transition extent_bad {
+    let outcome: InstalledInterruptOperandLayout = match extent_bad {
         true -> err_layout(INT_GEOM_ERR_EXTENT),
         _ -> {
-            transition !inp.stack_record_valid {
+            match !inp.stack_record_valid {
                 true -> err_layout(INT_GEOM_ERR_STACK_RECORD),
                 _ -> {
-                    transition !inp.arrival_record_valid {
+                    match !inp.arrival_record_valid {
                         true -> err_layout(INT_GEOM_ERR_ARRIVAL_RECORD),
                         _ -> {
                             let frame_bad: bool8 = inp.frame_case_count != 3u32 || !inp.frame_all_cases_empty || inp.frame_tag_byte_offset != 0u32
                                 || (inp.frame_tag_byte_size as u64) != |tp|::CASE_TAG_BYTE_SIZE;
-                            transition frame_bad {
+                            match frame_bad {
                                 true -> err_layout(INT_GEOM_ERR_ARRIVAL_FRAME),
                                 _ -> {
                                     let st_stride: AlignRes = align_stride(inp.stack_size, inp.stack_align);
                                     let ar_stride: AlignRes = align_stride(inp.arrival_size, inp.arrival_align);
-                                    transition !st_stride.ok || !ar_stride.ok || inp.arrival_frame_offset > 4294967295u32 - inp.frame_tag_byte_offset {
+                                    match !st_stride.ok || !ar_stride.ok || inp.arrival_frame_offset > 4294967295u32 - inp.frame_tag_byte_offset {
                                         true -> err_layout(INT_GEOM_ERR_OVERFLOW),
                                         _ ->
                                             InstalledInterruptOperandLayout {
@@ -144,5 +145,6 @@ public machine derive_installed_interrupt_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }

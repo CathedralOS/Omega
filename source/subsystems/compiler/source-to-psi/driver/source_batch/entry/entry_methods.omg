@@ -53,7 +53,7 @@ public machine is_supported_physical_scalar(
 public machine formats_as_named_scalar(
     storage: PhysicalArrivalStorage
 ) -> bool8 {
-    match storage {
+    transition storage {
         PhysicalArrivalStorage::Scalar { type_id } -> is_supported_physical_scalar(type_id),
         PhysicalArrivalStorage::TransparentScalar { .. } -> false,
         PhysicalArrivalStorage::ThinReference { .. } -> false,
@@ -65,7 +65,7 @@ public machine arrival_storage_carrier(
     storage: PhysicalArrivalStorage,
     address_type: u32
 ) -> ArrivalCarrierResult {
-    match storage {
+    let outcome: ArrivalCarrierResult = match storage {
         PhysicalArrivalStorage::Scalar { type_id } ->
             match is_supported_physical_scalar(type_id) {
                 true -> ArrivalCarrierResult::Supported { type_id: type_id, access: ARRIVAL_ACCESS_OWNED },
@@ -82,7 +82,8 @@ public machine arrival_storage_carrier(
                 false -> ArrivalCarrierResult::Unsupported
             },
         PhysicalArrivalStorage::Unsupported -> ArrivalCarrierResult::Unsupported
-    }
+    };
+    outcome
 }
 
 public machine classify_physical_arrival_storage(
@@ -91,7 +92,7 @@ public machine classify_physical_arrival_storage(
     types: @|typed|::TypedSyntaxSideTable,
     type_id: u32
 ) -> PhysicalArrivalStorage {
-    transition is_supported_physical_scalar(type_id) {
+    let outcome: PhysicalArrivalStorage = match is_supported_physical_scalar(type_id) {
         true -> PhysicalArrivalStorage::Scalar { type_id: type_id },
         false -> {
             let kind: u8 = |typed|::type_kind(@types.pool, type_id);
@@ -100,7 +101,8 @@ public machine classify_physical_arrival_storage(
                 false -> unwrap_transparent_scalar(roots, table, types, type_id, 4u64)
             }
         }
-    }
+    };
+    outcome
 
     machine classify_thin_reference(
         pool: @|typed|::TypePool,
@@ -108,7 +110,7 @@ public machine classify_physical_arrival_storage(
     ) -> PhysicalArrivalStorage {
         let referee: u32 = |typed|::type_data_a(pool, type_id);
         let access: u32 = |typed|::type_data_b(pool, type_id);
-        transition referee == |typed|::TYPE_NONE || |typed|::type_kind(pool, referee) == |typed|::TY_KIND_SLICE {
+        let outcome: PhysicalArrivalStorage = match referee == |typed|::TYPE_NONE || |typed|::type_kind(pool, referee) == |typed|::TY_KIND_SLICE {
             true -> PhysicalArrivalStorage::Unsupported,
             false ->
                 match access {
@@ -117,7 +119,8 @@ public machine classify_physical_arrival_storage(
                     |typed|::REF_ACCESS_WRITE_ONLY -> PhysicalArrivalStorage::ThinReference { access: ARRIVAL_ACCESS_WRITE_ONLY },
                     _ -> PhysicalArrivalStorage::Unsupported
                 }
-        }
+        };
+        outcome
     }
 
     machine sole_runtime_field_ref(
@@ -140,8 +143,9 @@ public machine classify_physical_arrival_storage(
             found: |rel|::PageHandle
         ) -> |rel|::PageHandle
             requires base <= tables.tables.data_members.length && total <= tables.tables.data_members.length - base && offset <= total
-            terminates by total - offset {
-            transition offset >= total {
+            terminates by total - offset
+        {
+            let outcome: |rel|::PageHandle = match offset >= total {
                 true -> found,
                 false -> {
                     let member: |decl|::DataMember = |trees|::tables_data_members_get(@tables.tables, base + offset);
@@ -158,7 +162,8 @@ public machine classify_physical_arrival_storage(
                         |decl|::DataMember::Variant { .. } -> |rel|::PageHandle { .. }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -167,7 +172,7 @@ public machine classify_physical_arrival_storage(
         types: @|typed|::TypedSyntaxSideTable,
         item: |records|::DataItem
     ) -> u32 {
-        match item {
+        let outcome: u32 = match item {
             |records|::DataItem::Definition { definition } ->
                 match definition.generics.type_parameters.count == 0u32 {
                     false -> |typed|::TYPE_NONE,
@@ -181,7 +186,8 @@ public machine classify_physical_arrival_storage(
                     }
                 },
             |records|::DataItem::Alias { .. } -> |typed|::TYPE_NONE
-        }
+        };
+        outcome
     }
 
     machine unwrap_transparent_scalar(
@@ -191,15 +197,16 @@ public machine classify_physical_arrival_storage(
         current: u32,
         remaining_hops: u64
     ) -> PhysicalArrivalStorage
-        terminates by remaining_hops {
+        terminates by remaining_hops
+    {
         let data_sym: u64 = |typed|::type_data_a(@types.pool, current) as u64;
-        transition {
+        let outcome: PhysicalArrivalStorage = match {
             remaining_hops == 0u64 || |typed|::type_kind(@types.pool, current) != |typed|::TY_KIND_DATA -> PhysicalArrivalStorage::Unsupported,
             data_sym == 0u64 || data_sym > table.symbol_count as u64 || data_sym > table.symbol_kind.length || data_sym > table.symbol_decl_index.length || |symbols|::symbol_kind_get(table, data_sym - 1u64) != |symbols|::KIND_DATA ->
                 PhysicalArrivalStorage::Unsupported,
             _ -> {
                 let root_index: u64 = |symbols|::symbol_decl_index_get(table, data_sym - 1u64) as u64;
-                transition root_index >= roots.count || root_index >= roots.items.length {
+                match root_index >= roots.count || root_index >= roots.items.length {
                     true -> PhysicalArrivalStorage::Unsupported,
                     false -> {
                         let root_item: |parser|::Root = |parser|::root_items_get(roots, root_index);
@@ -217,7 +224,8 @@ public machine classify_physical_arrival_storage(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -257,7 +265,7 @@ public machine collect(
     entries.count = 0;
     entries.checked_extent = false;
     let end: u64 = |text|::module_end(path, path.length);
-    transition end > 0 && end < path.length && generation != 0 {
+    match end > 0 && end < path.length && generation != 0 {
         false -> {},
         true -> {
             let prefix: @[u8] = @path[..end];
@@ -280,7 +288,7 @@ public machine collect(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine project(
@@ -295,7 +303,7 @@ machine project(
 ) -> bool8 {
     let symbol: u64 = row.declaring_trait as u64;
     let index: u64 = row.signature_index;
-    transition {
+    let outcome: bool8 = match {
         symbol == 0 || symbol > table.symbol_count as u64 || symbol > table.symbol_decl_index.length || symbol > table.symbol_kind.length -> false,
         |symbols|::symbol_kind_get(table, symbol - 1) != |symbols|::KIND_TRAIT || index >= roots.signatures.used as u64 || index >= roots.signatures.items.length ->
             false,
@@ -303,7 +311,7 @@ machine project(
             let owner: u64 = |symbols|::symbol_decl_index_get(table, symbol - 1) as u64;
             let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
             let member: u64 = signature.path.start.arena_index as u64;
-            transition owner < roots.count && owner < roots.items.length && member > 0 && member <= roots.used as u64 && member <= roots.members.length {
+            match owner < roots.count && owner < roots.items.length && member > 0 && member <= roots.used as u64 && member <= roots.members.length {
                 false -> false,
                 true -> {
                     let root: |parser|::Root = |parser|::root_items_get(roots, owner);
@@ -331,7 +339,8 @@ machine project(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode(
@@ -361,7 +370,7 @@ machine encode(
     |text|::start(@mutable declared, "");
     |text|::start(@mutable params, "");
     |text|::start(@mutable method.result, "");
-    transition {
+    let outcome: bool8 = match {
         |typed|::type_kind(pool, machine_type) != |typed|::TY_KIND_MACHINE || count != |typed|::type_data_b(pool, machine_type) as u64 -> false,
         count > HOSTED_ENTRY_ABI_ARITY || (count > 0 && (start == 0 || signature.parameters.start.generation != generation)) -> false,
         from_storage && (count != 0 || signature.return_type.arena_index != 0) -> false,
@@ -412,7 +421,8 @@ machine encode(
             valid && commitment.ok && method.result.writer.ok && params.writer.ok && path.writer.ok && nominal.writer.ok && method.requirement.writer.ok
                 && retain_formals(source, generation, roots, signature, method, 0)
         }
-    }
+    };
+    outcome
 }
 
 // A runtime formal is identified by the completed requirement and its
@@ -426,19 +436,20 @@ machine retain_formals(
     ordinal: u64
 ) -> bool8
     requires ordinal <= HOSTED_ENTRY_ABI_ARITY
-    terminates by HOSTED_ENTRY_ABI_ARITY - ordinal {
+    terminates by HOSTED_ENTRY_ABI_ARITY - ordinal
+{
     let start: u64 = signature.parameters.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         ordinal == method.parameter_count -> true,
         ordinal >= HOSTED_ENTRY_ABI_ARITY || start == 0 -> false,
         _ -> {
             let position: u64 = start - 1 + ordinal;
-            transition position < roots.parameters.used as u64 && position < roots.parameters.items.length {
+            match position < roots.parameters.used as u64 && position < roots.parameters.items.length {
                 false -> false,
                 true -> {
                     let identifier: |ids|::Identifier = |machines|::param_items_get(@roots.parameters, position).name;
                     let name: @[u8] = |calling|::text(source, identifier);
-                    transition identifier.source_gen == generation && identifier.source_span.source_id == signature.span.source_id && name.length > 0 {
+                    match identifier.source_gen == generation && identifier.source_span.source_id == signature.span.source_id && name.length > 0 {
                         false -> false,
                         true -> {
                             let identity: u64 = |boundary|::nominal_callback_native_parameter_id(|text|::text(@method.requirement), name);
@@ -449,7 +460,8 @@ machine retain_formals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parameters(
@@ -469,11 +481,12 @@ machine parameters(
     count: u64
 ) -> bool8
     requires index <= count && count <= HOSTED_ENTRY_ABI_ARITY && count <= spans.length
-    terminates by count - index {
+    terminates by count - index
+{
     let pool: @|typed|::TypePool = @types.pool;
     let position: u64 = start +| index;
     let argument_index: u64 = argument +| index;
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         position >= roots.parameters.used as u64 || position >= roots.parameters.items.length || argument_index >= pool.args_count as u64 || argument_index >= pool.args.length ->
             false,
@@ -487,7 +500,7 @@ machine parameters(
                 false -> !is_data || (classify_physical_arrival_storage(roots, table, types, param_ty) in PhysicalArrivalStorage::TransparentScalar)
             };
             |text|::start(@mutable method.parameters[index], "");
-            transition {
+            match {
                 parameter.is_mutable || parameter.is_const || parameter.is_erased -> false,
                 !data_allowed -> false,
                 !normalize(from_storage, source, generation, roots, table, @roots.tables.type_references, parameter.type_reference, types, param_ty, @mutable method.parameters[index], declared, 0) ->
@@ -506,7 +519,8 @@ machine parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine normalize_named_type(
@@ -531,7 +545,7 @@ machine normalize_named_type(
         |typed|::TYPE_U8 -> "u8",
         _ -> ""
     };
-    transition scalar.length != 0 {
+    let outcome: bool8 = match scalar.length != 0 {
         true -> {
             mutable builtin: |text|::Text;
             |text|::start(@mutable builtin, "compiler-type(");
@@ -547,7 +561,8 @@ machine normalize_named_type(
                 true -> append_nominal_type(source, table, name, operand, declared),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine append_nominal_type(
@@ -558,7 +573,7 @@ machine append_nominal_type(
     declared: @mutable |text|::Text
 ) -> bool8 {
     let index: u64 = name.path.start.arena_index as u64;
-    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
+    let outcome: bool8 = match name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
         false -> false,
         true -> {
             let leaf: @[u8] = |calling|::text(source, |types|::tref_names_get(table, index - 1));
@@ -568,7 +583,8 @@ machine append_nominal_type(
             named(declared, |text|::text(@owner));
             leaf.length > 0 && owner.writer.ok
         }
-    }
+    };
+    outcome
 }
 
 machine normalize_thin_reference(
@@ -579,10 +595,10 @@ machine normalize_thin_reference(
     operand: @mutable |text|::Text,
     declared: @mutable |text|::Text
 ) -> bool8 {
-    match access {
-        ARRIVAL_ACCESS_SHARED -> emit_thin_reference(source, table, referee_node, "ref(", operand, declared),
-        ARRIVAL_ACCESS_MUTABLE -> emit_thin_reference(source, table, referee_node, "ref-mut(", operand, declared),
-        ARRIVAL_ACCESS_WRITE_ONLY -> emit_thin_reference(source, table, referee_node, "ref-write(", operand, declared),
+    transition {
+        access == ARRIVAL_ACCESS_SHARED -> emit_thin_reference(source, table, referee_node, "ref(", operand, declared),
+        access == ARRIVAL_ACCESS_MUTABLE -> emit_thin_reference(source, table, referee_node, "ref-mut(", operand, declared),
+        access == ARRIVAL_ACCESS_WRITE_ONLY -> emit_thin_reference(source, table, referee_node, "ref-write(", operand, declared),
         _ -> false
     }
 
@@ -594,7 +610,7 @@ machine normalize_thin_reference(
         operand: @mutable |text|::Text,
         declared: @mutable |text|::Text
     ) -> bool8 {
-        match referee_node {
+        let outcome: bool8 = match referee_node {
             |types|::TypeReferenceNode::Named { name } -> {
                 |text|::append(operand, prefix);
                 |text|::append(declared, prefix);
@@ -604,7 +620,8 @@ machine normalize_thin_reference(
                 ok
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -623,10 +640,11 @@ machine normalize(
     depth: u64
 ) -> bool8
     requires depth <= 2
-    terminates by 2 - depth {
+    terminates by 2 - depth
+{
     let pool: @|typed|::TypePool = @types.pool;
     let index: u64 = reference.arena_index as u64;
-    transition reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: bool8 = match reference.generation == generation && index > 0 && index <= table.count && index <= table.nodes.length {
         false -> false,
         true -> {
             let node: |types|::TypeReferenceNode = |types|::tref_nodes_get(table, index - 1);
@@ -636,7 +654,7 @@ machine normalize(
                 |types|::TypeReferenceNode::Reference { referee, lifetime,.. } -> {
                     let slot: u64 = referee.arena_index as u64;
                     let inner: u32 = |typed|::type_data_a(pool, value);
-                    transition {
+                    match {
                         depth == 2 || lifetime.kind != |ids|::IDENT_KIND_MISSING || referee.generation != generation -> false,
                         |typed|::type_kind(pool, value) != |typed|::TY_KIND_REFERENCE || slot == 0 || slot > table.count || slot > table.nodes.length -> false,
                         |typed|::type_kind(pool, inner) == |typed|::TY_KIND_SLICE ->
@@ -689,7 +707,8 @@ machine normalize(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Bind elided lifetimes from the outside in and then close the nested
@@ -699,7 +718,8 @@ machine close_slices(
     declared: @mutable |text|::Text,
     depth: u64
 )
-    terminates by depth {
+    terminates by depth
+{
     match depth > 0 {
         true -> {
             |text|::append(operand, "))");
@@ -709,7 +729,7 @@ machine close_slices(
             close_slices(operand, declared, depth - 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine matches(
@@ -719,10 +739,11 @@ machine matches(
     expected: @[u8]
 ) -> bool8 {
     let index: u64 = name.path.start.arena_index as u64;
-    transition name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
+    let outcome: bool8 = match name.qualifier.kind == |ids|::IDENT_KIND_MISSING && name.path.count == 1 && index > 0 && index <= table.used && index <= table.names.length {
         true -> |keywords|::lexeme_equals(|calling|::text(source, |types|::tref_names_get(table, index - 1)), expected),
         false -> false
-    }
+    };
+    outcome
 }
 
 machine named(
@@ -748,7 +769,7 @@ machine storage_type(
 ) -> bool8 {
     let index: u64 = base.arena_index as u64;
     let first: u64 = constraints.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         base.generation != generation || index == 0 || index > table.count || index > table.nodes.length -> false,
         constraints.count != 1 || constraints.start.generation != generation || first == 0 || first > table.constraint_count || first > table.constraints.length ->
             false,
@@ -759,7 +780,7 @@ machine storage_type(
                 _ -> false
             };
             let domain: |types|::DomainConstraint = |types|::tref_constraints_get(table, first - 1);
-            transition extent && domain.arguments.count == 0 && matches(source, table, domain.name, "Granted") {
+            match extent && domain.arguments.count == 0 && matches(source, table, domain.name, "Granted") {
                 false -> false,
                 true -> {
                     mutable owner: |text|::Text;
@@ -782,7 +803,8 @@ machine storage_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the selected non-linear scalar, borrowed CLI and Product storage
@@ -809,8 +831,9 @@ machine closed_entry(
         remaining: u64,
         reaches_none: bool8
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> reaches_none,
             at >= clauses.used as u64 || at >= clauses.items.length -> false,
             _ -> {
@@ -821,6 +844,7 @@ machine closed_entry(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

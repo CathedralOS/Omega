@@ -55,10 +55,11 @@ public machine arena_create(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::paged_create(initial_bytes) {
+    let outcome: TextArenaCreateOutcome = match |byte_buffers|::paged_create(initial_bytes) {
         |byte_buffers|::PagedCreateOutcome::Failed -> TextArenaCreateOutcome::Failed,
         |byte_buffers|::PagedCreateOutcome::Ok { paged } -> TextArenaCreateOutcome::Ok { arena: TextArena { storage: move paged } }
-    }
+    };
+    outcome
 }
 
 public machine arena_release(
@@ -81,13 +82,14 @@ public machine arena_reserve_head(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let TextArena { storage } = move arena;
-    transition |byte_buffers|::paged_reserve_head(move storage, needed_bytes, 65536u64) {
+    let outcome: TextArenaCreateOutcome = match |byte_buffers|::paged_reserve_head(move storage, needed_bytes, 65536u64) {
         |byte_buffers|::PagedModifyOutcome::Failed { paged } -> {
             |byte_buffers|::paged_release(move paged);
             TextArenaCreateOutcome::Failed
         },
         |byte_buffers|::PagedModifyOutcome::Ok { paged } -> TextArenaCreateOutcome::Ok { arena: TextArena { storage: move paged } }
-    }
+    };
+    outcome
 }
 
 public machine arena_reserve_contiguous(
@@ -98,7 +100,7 @@ public machine arena_reserve_contiguous(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let TextArena { storage } = move arena;
-    transition |byte_buffers|::paged_reserve_head(move storage, needed_bytes, 65536u64) {
+    let outcome: TextArenaPushOutcome = match |byte_buffers|::paged_reserve_head(move storage, needed_bytes, 65536u64) {
         |byte_buffers|::PagedModifyOutcome::Failed { paged } -> TextArenaPushOutcome::Failed { arena: TextArena { storage: move paged } },
         |byte_buffers|::PagedModifyOutcome::Ok { paged } -> {
             let offset_now: u64 = paged.length;
@@ -107,7 +109,8 @@ public machine arena_reserve_contiguous(
                 span: TextSpan { offset: offset_now, length: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_freeze(
@@ -128,13 +131,14 @@ public machine arena_flatten_in_place(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_freeze(move arena) {
+    let outcome: TextArenaCreateOutcome = match arena_freeze(move arena) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } ->
             TextArenaCreateOutcome::Ok {
                 arena: TextArena { storage: |byte_buffers|::paged_from_buffer(move buffer) }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_ensure_flat(
@@ -157,7 +161,7 @@ public machine arena_ensure_flat_or_keep(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena.storage.slab_count == 0u64 {
+    let outcome: TextArenaFlattenOutcome = match arena.storage.slab_count == 0u64 {
         true -> TextArenaFlattenOutcome::Ok { arena: move arena },
         false -> {
             let TextArena { storage } = move arena;
@@ -169,7 +173,8 @@ public machine arena_ensure_flat_or_keep(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_equal_slice(
@@ -197,7 +202,7 @@ public machine arena_copy_to_new_buffer(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(span.length, 1u64)) {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(|byte_buffers|::max_u64(span.length, 1u64)) {
         |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             mutable copy_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -207,7 +212,8 @@ public machine arena_copy_to_new_buffer(
             |byte_buffers|::buffer_set_length(@mutable copy_buffer, copied);
             |byte_buffers|::BufferCreateOutcome::Ok { buffer: move copy_buffer }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_from_arena(
@@ -218,7 +224,7 @@ public machine arena_push_from_arena(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(source, span) {
+    let outcome: TextArenaPushOutcome = match arena_copy_to_new_buffer(source, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move target },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -227,7 +233,8 @@ public machine arena_push_from_arena(
             |byte_buffers|::buffer_release(move buffer);
             push_outcome
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_bytes(
@@ -239,14 +246,15 @@ public machine arena_push_bytes(
     reaches |virtual_memory|::OsPageMemory {
     let start_offset: u64 = arena.storage.length;
     let TextArena { storage } = move arena;
-    transition |byte_buffers|::paged_append_bytes(move storage, bytes, 65536u64) {
+    let outcome: TextArenaPushOutcome = match |byte_buffers|::paged_append_bytes(move storage, bytes, 65536u64) {
         |byte_buffers|::PagedModifyOutcome::Failed { paged } -> TextArenaPushOutcome::Failed { arena: TextArena { storage: move paged } },
         |byte_buffers|::PagedModifyOutcome::Ok { paged } ->
             TextArenaPushOutcome::Ok {
                 arena: TextArena { storage: move paged },
                 span: TextSpan { offset: start_offset, length: bytes.length }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_joined2(
@@ -258,7 +266,7 @@ public machine arena_push_joined2(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let combined_length: u64 = first.length +| second.length;
-    transition arena_reserve_contiguous(move arena, combined_length) {
+    let outcome: TextArenaPushOutcome = match arena_reserve_contiguous(move arena, combined_length) {
         TextArenaPushOutcome::Failed { arena as failed } -> TextArenaPushOutcome::Failed { arena: move failed },
         TextArenaPushOutcome::Ok { arena as ready, span as head_mark } ->
             match arena_push_bytes(move ready, first) {
@@ -273,7 +281,8 @@ public machine arena_push_joined2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_joined3(
@@ -286,7 +295,7 @@ public machine arena_push_joined3(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let combined_length: u64 = first.length +| second.length +| third.length;
-    transition arena_reserve_contiguous(move arena, combined_length) {
+    let outcome: TextArenaPushOutcome = match arena_reserve_contiguous(move arena, combined_length) {
         TextArenaPushOutcome::Failed { arena as failed } -> TextArenaPushOutcome::Failed { arena: move failed },
         TextArenaPushOutcome::Ok { arena as ready, span as head_mark } ->
             match arena_push_bytes(move ready, first) {
@@ -305,7 +314,8 @@ public machine arena_push_joined3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_u64_decimal(
@@ -329,7 +339,7 @@ public machine arena_push_span_joined2(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(@arena, first_span) {
+    let outcome: TextArenaPushOutcome = match arena_copy_to_new_buffer(@arena, first_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
             let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
@@ -338,7 +348,8 @@ public machine arena_push_span_joined2(
             |byte_buffers|::buffer_release(move copy_buffer);
             push_outcome
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_span_joined3(
@@ -351,7 +362,7 @@ public machine arena_push_span_joined3(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(@arena, first_span) {
+    let outcome: TextArenaPushOutcome = match arena_copy_to_new_buffer(@arena, first_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
             let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
@@ -360,7 +371,8 @@ public machine arena_push_span_joined3(
             |byte_buffers|::buffer_release(move copy_buffer);
             push_outcome
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_os_joined(
@@ -374,7 +386,7 @@ public machine arena_push_os_joined(
     let start: u64 = arena.storage.length;
     let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
     let TextArena { storage } = move arena;
-    transition |byte_buffers|::paged_append_os_joined_path(move storage, base, leaf, is_windows, 65536u64) {
+    let outcome: TextArenaPushOutcome = match |byte_buffers|::paged_append_os_joined_path(move storage, base, leaf, is_windows, 65536u64) {
         |byte_buffers|::PagedModifyOutcome::Failed { paged } -> TextArenaPushOutcome::Failed { arena: TextArena { storage: move paged } },
         |byte_buffers|::PagedModifyOutcome::Ok { paged } -> {
             let combined_length: u64 = paged.length -| start;
@@ -383,7 +395,8 @@ public machine arena_push_os_joined(
                 span: TextSpan { offset: start, length: combined_length }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_os_span_joined(
@@ -395,7 +408,7 @@ public machine arena_push_os_span_joined(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(@arena, base_span) {
+    let outcome: TextArenaPushOutcome = match arena_copy_to_new_buffer(@arena, base_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
             let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
@@ -404,7 +417,8 @@ public machine arena_push_os_span_joined(
             |byte_buffers|::buffer_release(move copy_buffer);
             push_outcome
         }
-    }
+    };
+    outcome
 }
 
 public machine normalize_lexical_span_to_arena(
@@ -415,7 +429,7 @@ public machine normalize_lexical_span_to_arena(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(@arena, source_span) {
+    let outcome: TextArenaPushOutcome = match arena_copy_to_new_buffer(@arena, source_span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as copy_buffer } -> {
             let buffer_slice: @[u8] = |pages|::as_slice::<u8>(@copy_buffer.run);
@@ -424,7 +438,8 @@ public machine normalize_lexical_span_to_arena(
             |byte_buffers|::buffer_release(move copy_buffer);
             push_outcome
         }
-    }
+    };
+    outcome
 }
 
 // --- Dynamic slab-backed record list (arbitrary stride, zero Vec realloc) ---
@@ -463,14 +478,15 @@ public machine record_list_create(
         true -> min_bytes,
         false -> |byte_buffers|::max_u64(initial_slots *| stride, stride)
     };
-    transition |byte_buffers|::paged_create(initial_bytes) {
+    let outcome: RecordListCreateOutcome = match |byte_buffers|::paged_create(initial_bytes) {
         |byte_buffers|::PagedCreateOutcome::Failed -> RecordListCreateOutcome::Failed,
         |byte_buffers|::PagedCreateOutcome::Ok { paged } -> {
             mutable created_list: RecordList = RecordList { storage: move paged, stride: stride, count: 0u64 };
             record_list_commit_head_capacity(@mutable created_list);
             RecordListCreateOutcome::Ok { list: move created_list }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_list_release(
@@ -491,13 +507,14 @@ public machine record_list_ensure_flat(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition record_list_ensure_flat_or_keep(move list) {
+    let outcome: RecordListCreateOutcome = match record_list_ensure_flat_or_keep(move list) {
         RecordListFlattenOutcome::Ok { list as flat_list } -> RecordListCreateOutcome::Ok { list: move flat_list },
         RecordListFlattenOutcome::Failed { list as failed_list } -> {
             record_list_release(move failed_list);
             RecordListCreateOutcome::Failed
         }
-    }
+    };
+    outcome
 }
 
 public machine record_list_ensure_flat_or_keep(
@@ -507,7 +524,7 @@ public machine record_list_ensure_flat_or_keep(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition list.storage.slab_count == 0u64 {
+    let outcome: RecordListFlattenOutcome = match list.storage.slab_count == 0u64 {
         true -> RecordListFlattenOutcome::Ok { list: move list },
         false -> {
             let RecordList { storage, stride, count } = move list;
@@ -526,7 +543,8 @@ public machine record_list_ensure_flat_or_keep(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_list_commit_head_capacity(
@@ -542,12 +560,12 @@ public machine record_list_pop(
     list: @mutable RecordList
 )
     reaches none {
-    transition list.count > 0u64 {
+    match list.count > 0u64 {
         true -> {
             list.count = list.count - 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 public machine read_u64_le(
@@ -568,7 +586,7 @@ public machine write_u64_le(
     value: u64
 )
     reaches none {
-    transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         false -> {},
         true -> {
             bytes[offset] = (value & 255u64) as u8;
@@ -580,7 +598,7 @@ public machine write_u64_le(
             bytes[offset + 6u64] = ((value >> 48) & 255u64) as u8;
             bytes[offset + 7u64] = ((value >> 56) & 255u64) as u8;
         }
-    }
+    };
 }
 
 public machine record_list_reserve_slots(
@@ -592,7 +610,7 @@ public machine record_list_reserve_slots(
     reaches |virtual_memory|::OsPageMemory {
     let current_index: u64 = list.count;
     let stride: u64 = list.stride;
-    transition stride == 0u64 || extra_slots >(U64_MAX - current_index) {
+    let outcome: RecordListPushOutcome = match stride == 0u64 || extra_slots >(U64_MAX - current_index) {
         true -> RecordListPushOutcome::Failed { list: move list },
         false -> {
             let needed_slots: u64 = current_index + extra_slots;
@@ -621,7 +639,8 @@ public machine record_list_reserve_slots(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_list_push_zeroed(
@@ -630,7 +649,7 @@ public machine record_list_push_zeroed(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition record_list_reserve_slots(move list, 1u64) {
+    let outcome: RecordListPushOutcome = match record_list_reserve_slots(move list, 1u64) {
         RecordListPushOutcome::Failed { list as failed_list } -> RecordListPushOutcome::Failed { list: move failed_list },
         RecordListPushOutcome::Ok { list as prepared_list, index } -> {
             mutable working_list: RecordList = move prepared_list;
@@ -661,7 +680,8 @@ public machine record_list_push_zeroed(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_list_get_u64(
@@ -683,7 +703,7 @@ public machine record_list_set_u64(
     value: u64
 )
     reaches none {
-    transition index < list.count && field_offset +| 8u64 <= list.stride {
+    match index < list.count && field_offset +| 8u64 <= list.stride {
         false -> {},
         true -> {
             let base: u64 = (index *| list.stride) +| field_offset;
@@ -691,7 +711,7 @@ public machine record_list_set_u64(
             write_u64_le(@mutable encoded[..], 0u64, value);
             |byte_buffers|::paged_write_bytes_at(@mutable list.storage, base, @encoded[..]);
         }
-    }
+    };
 }
 
 public machine span_list_push(
@@ -701,7 +721,7 @@ public machine span_list_push(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition record_list_push_zeroed(move list) {
+    let outcome: RecordListPushOutcome = match record_list_push_zeroed(move list) {
         RecordListPushOutcome::Failed { list as failed } -> RecordListPushOutcome::Failed { list: move failed },
         RecordListPushOutcome::Ok { list as pushed, index } -> {
             mutable updated_list: RecordList = move pushed;
@@ -709,7 +729,8 @@ public machine span_list_push(
             record_list_set_u64(@mutable updated_list, index, 8u64, span.length);
             RecordListPushOutcome::Ok { list: move updated_list, index: index }
         }
-    }
+    };
+    outcome
 }
 
 public machine span_list_get(
@@ -751,14 +772,15 @@ public machine span_list_contains(
         requires remaining <= list.count && index == list.count - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match arena_equal_slice(arena, span_list_get(list, index), needle) {
                     true -> true,
                     false -> scan(arena, list, needle, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -770,7 +792,7 @@ public machine span_list_push_unique(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition span_list_contains(@arena, @list, value) {
+    let outcome: TextArenaListOutcome = match span_list_contains(@arena, @list, value) {
         true -> TextArenaListOutcome::Ok { arena: move arena, list: move list },
         false ->
             match arena_push_bytes(move arena, value) {
@@ -781,7 +803,8 @@ public machine span_list_push_unique(
                         RecordListPushOutcome::Ok { list as next_list, index as _ } -> TextArenaListOutcome::Ok { arena: move next_arena, list: move next_list }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data TextArenaListOutcome {
@@ -800,7 +823,7 @@ public machine span_list_sort_and_dedup(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition list.count <= 1u64 {
+    let outcome: bool8 = match list.count <= 1u64 {
         true -> true,
         false ->
             match record_list_create(16u64, list.count) {
@@ -828,7 +851,8 @@ public machine span_list_sort_and_dedup(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine bottom_up_sort(
         arena: @TextArena,
@@ -840,7 +864,7 @@ public machine span_list_sort_and_dedup(
     )
         reaches none
         terminates by steps_remaining {
-        transition steps_remaining > 0u64 && width < total_count {
+        match steps_remaining > 0u64 && width < total_count {
             false -> {},
             true -> {
                 merge_pairs(arena, list, scratch, 0u64, width, total_count, total_count);
@@ -850,7 +874,7 @@ public machine span_list_sort_and_dedup(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine merge_pairs(
@@ -864,7 +888,7 @@ public machine span_list_sort_and_dedup(
     )
         reaches none
         terminates by pairs_remaining {
-        transition pairs_remaining > 0u64 && left < total_count {
+        match pairs_remaining > 0u64 && left < total_count {
             false -> {},
             true -> {
                 let mid: u64 = |byte_buffers|::min_u64(left +| width, total_count);
@@ -876,7 +900,7 @@ public machine span_list_sort_and_dedup(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine merge_if_valid(
@@ -922,7 +946,7 @@ public machine span_list_sort_and_dedup(
         requires left_index <= mid && right_index <= right
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 && (left_index < mid || right_index < right) {
+        match remaining > 0u64 && (left_index < mid || right_index < right) {
             false -> {},
             true ->
                 match left_index < mid {
@@ -953,7 +977,7 @@ public machine span_list_sort_and_dedup(
                             }
                         }
                 }
-        }
+        };
     }
 
     machine copy_back(
@@ -964,13 +988,13 @@ public machine span_list_sort_and_dedup(
     )
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 span_list_set(list, position, span_list_get(scratch, position));
                 copy_back(list, scratch, position +| 1u64, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -979,13 +1003,13 @@ public machine span_list_sort_and_dedup(
     )
         reaches none {
         let total: u64 = list.count;
-        transition total <= 1u64 {
+        match total <= 1u64 {
             true -> {},
             false -> {
                 let written: u64 = dedup_step(arena, list, 1u64, 1u64, total - 1u64);
                 list.count = written;
             }
-        }
+        };
     }
 
     machine dedup_step(
@@ -998,7 +1022,7 @@ public machine span_list_sort_and_dedup(
         requires write_index >= 1u64 && read_index >= 1u64
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             false -> write_index,
             true -> {
                 let previous_span: TextSpan = span_list_get(list, write_index - 1u64);
@@ -1011,7 +1035,8 @@ public machine span_list_sort_and_dedup(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1033,7 +1058,7 @@ public machine span_list_binary_search(
         requires low <= high
         reaches none
         terminates by high - low {
-        transition low < high {
+        let outcome: |byte_buffers|::FindOutcome = match low < high {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -1048,7 +1073,8 @@ public machine span_list_binary_search(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1086,14 +1112,15 @@ public machine fnv1a_hash(
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             false -> hash,
             true -> {
                 let xored: u64 = hash ^ (bytes[index] as u64);
                 let multiplied: u64 = xored *% 1099511628211u64;
                 step(bytes, index + 1u64, remaining - 1u64, multiplied)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1105,7 +1132,7 @@ public machine string_map_create(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let bucket_count: u64 = normalize_pow2(|byte_buffers|::max_u64(initial_buckets_power_of_two, 64u64));
-    transition record_list_create(24u64, bucket_count) {
+    let outcome: StringMapCreateOutcome = match record_list_create(24u64, bucket_count) {
         RecordListCreateOutcome::Failed -> StringMapCreateOutcome::Failed,
         RecordListCreateOutcome::Ok { list } -> {
             mutable buckets: RecordList = move list;
@@ -1120,7 +1147,8 @@ public machine string_map_create(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine normalize_pow2(
         target: u64
@@ -1149,7 +1177,7 @@ public machine string_map_create(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition record_list_reserve_slots(move buckets, bucket_count) {
+        let outcome: RecordListPushOutcome = match record_list_reserve_slots(move buckets, bucket_count) {
             RecordListPushOutcome::Failed { list as failed } -> RecordListPushOutcome::Failed { list: move failed },
             RecordListPushOutcome::Ok { list as reserved, index as _ } -> {
                 mutable working_list: RecordList = move reserved;
@@ -1158,7 +1186,8 @@ public machine string_map_create(
                 working_list.count = bucket_count;
                 RecordListPushOutcome::Ok { list: move working_list, index: 0u64 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1180,14 +1209,15 @@ public machine string_map_lookup(
 ) -> |byte_buffers|::FindOutcome
     reaches none {
     let bucket_count: u64 = map.buckets.count;
-    transition bucket_count == 0u64 {
+    let outcome: |byte_buffers|::FindOutcome = match bucket_count == 0u64 {
         true -> |byte_buffers|::FindOutcome::NotFound,
         false -> {
             let mask: u64 = bucket_count - 1u64;
             let start_slot: u64 = fnv1a_hash(key) & mask;
             probe(arena, map, key, mask, start_slot, bucket_count)
         }
-    }
+    };
+    outcome
 
     machine probe(
         arena: @TextArena,
@@ -1199,7 +1229,7 @@ public machine string_map_lookup(
     ) -> |byte_buffers|::FindOutcome
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |byte_buffers|::FindOutcome = match remaining > 0u64 {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true -> {
                 let stored_plus_one: u64 = record_list_get_u64(@map.buckets, slot, 16u64);
@@ -1217,7 +1247,8 @@ public machine string_map_lookup(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1230,7 +1261,7 @@ public machine string_map_insert_presized(
     reaches none {
     mutable working_map: StringMap = move map;
     let bucket_count: u64 = working_map.buckets.count;
-    transition bucket_count == 0u64 {
+    let outcome: StringMapInsertOutcome = match bucket_count == 0u64 {
         true -> StringMapInsertOutcome::Failed { map: move working_map },
         false -> {
             let mask: u64 = bucket_count - 1u64;
@@ -1240,7 +1271,8 @@ public machine string_map_insert_presized(
                 false -> StringMapInsertOutcome::Failed { map: move working_map }
             }
         }
-    }
+    };
+    outcome
 
     machine probe_direct(
         arena: @TextArena,
@@ -1253,7 +1285,7 @@ public machine string_map_insert_presized(
     ) -> bool8
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let stored: u64 = record_list_get_u64(@map.buckets, slot, 16u64);
@@ -1280,7 +1312,8 @@ public machine string_map_insert_presized(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1296,7 +1329,7 @@ public machine string_map_insert_growable(
     reaches |virtual_memory|::OsPageMemory {
     let bucket_count: u64 = map.buckets.count;
     let needs_grow: bool8 = bucket_count == 0u64 || (map.entry_count +| 1u64) *| 2u64 > bucket_count;
-    transition needs_grow {
+    let outcome: StringMapInsertOutcome = match needs_grow {
         false -> string_map_insert_presized(arena, move map, key_span, value),
         true -> {
             let next_buckets: u64 = match bucket_count == 0u64 {
@@ -1322,7 +1355,8 @@ public machine string_map_insert_growable(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine rehash_all(
         arena: @TextArena,
@@ -1333,7 +1367,7 @@ public machine string_map_insert_growable(
         requires slot_index <= old_buckets.count
         reaches none
         terminates by old_buckets.count - slot_index {
-        transition slot_index < old_buckets.count {
+        let outcome: StringMapInsertOutcome = match slot_index < old_buckets.count {
             false -> StringMapInsertOutcome::Ok { map: move destination },
             true -> {
                 let stored_plus_one: u64 = record_list_get_u64(old_buckets, slot_index, 16u64);
@@ -1351,7 +1385,8 @@ public machine string_map_insert_growable(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1373,7 +1408,7 @@ public machine read_file_exact(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     mutable target_buffer: |byte_buffers|::DynamicBytes = move buffer;
     |byte_buffers|::buffer_clear(@mutable target_buffer);
-    transition |byte_observation|::no_nul(path) {
+    let selected_outcome: FileReadOutcome = match |byte_observation|::no_nul(path) {
         false -> FileReadOutcome::Failed { contents: move target_buffer },
         true -> {
             let metadata_outcome: |filesystem|::MetadataResult = blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path);
@@ -1408,7 +1443,8 @@ public machine read_file_exact(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine pump_file_to_eof(
         file: |filesystem|::File,
@@ -1423,7 +1459,7 @@ public machine read_file_exact(
         let capacity: u64 = prepared_buffer.run.count;
         let used_now: u64 = |byte_buffers|::min_u64(prepared_buffer.length, capacity);
         let room: u64 = capacity - used_now;
-        transition room > 0u64 {
+        let outcome: FileReadOutcome = match room > 0u64 {
             false -> blocks? stream_file_via_slabs(file, |byte_buffers|::paged_from_buffer(move prepared_buffer)),
             true -> {
                 mutable read_chunk: [u8; 4096];
@@ -1457,7 +1493,8 @@ public machine read_file_exact(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_file_via_slabs(
@@ -1470,7 +1507,7 @@ public machine read_file_exact(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |virtual_memory|::OsPageMemory {
         mutable read_chunk: [u8; 4096];
-        transition blocks? |filesystem|::Filesystem::read(file, @mutable read_chunk[..], 4096u64) {
+        let outcome: FileReadOutcome = match blocks? |filesystem|::Filesystem::read(file, @mutable read_chunk[..], 4096u64) {
             |filesystem|::IoResult::Error { kind } -> {
                 let is_interrupted: bool8 = match kind {
                     |filesystem|::ErrorKind::Interrupted -> true,
@@ -1518,7 +1555,8 @@ public machine read_file_exact(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1564,7 +1602,7 @@ public machine run_command_unbounded(
     mutable stderr_ready: |byte_buffers|::DynamicBytes = move stderr_buffer;
     |byte_buffers|::buffer_clear(@mutable stdout_ready);
     |byte_buffers|::buffer_clear(@mutable stderr_ready);
-    transition blocks? resolve_executable(program_name) {
+    let outcome: UnboundedCommandOutput = match blocks? resolve_executable(program_name) {
         |byte_buffers|::BufferCreateOutcome::Failed ->
             UnboundedCommandOutput {
                 succeeded: false,
@@ -1613,7 +1651,8 @@ public machine run_command_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine resolve_executable(
         program_name: @[u8]
@@ -1631,7 +1670,7 @@ public machine run_command_unbounded(
                     |byte_buffers|::FindOutcome::NotFound -> false
                 }
         };
-        transition has_separator {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match has_separator {
             true ->
                 match |byte_buffers|::buffer_allocate(program_name.length +| 1u64) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
@@ -1679,7 +1718,8 @@ public machine run_command_unbounded(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_path_segments(
@@ -1694,7 +1734,7 @@ public machine run_command_unbounded(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition start <= env_slice.length {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match start <= env_slice.length {
             false -> |byte_buffers|::BufferCreateOutcome::Failed,
             true -> {
                 let end: u64 = match |byte_buffers|::find_byte_from(env_slice, separator, start) {
@@ -1742,7 +1782,8 @@ public machine run_command_unbounded(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine probe_candidate(
@@ -1760,7 +1801,7 @@ public machine run_command_unbounded(
             false -> ""
         };
         let total_needed: u64 = directory.length +| 1u64 +| program_name.length +| suffix.length +| 1u64;
-        transition |byte_buffers|::buffer_allocate(total_needed) {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_buffers|::buffer_allocate(total_needed) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } ->
                 match |byte_buffers|::path_join_to_buffer(move buffer, directory, program_name, is_windows) {
@@ -1791,14 +1832,15 @@ public machine run_command_unbounded(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine check_is_regular_file_path(
             path_slice: @[u8]
         ) -> bool8
             blocks?
             reaches |filesystem_authority|::FilesystemMetadataQuery {
-            transition |byte_observation|::no_nul(path_slice) {
+            let outcome: bool8 = match |byte_observation|::no_nul(path_slice) {
                 false -> false,
                 true ->
                     match blocks? |filesystem|::Filesystem::metadata_path(path_slice as + |filesystem_host|::Path) {
@@ -1809,7 +1851,8 @@ public machine run_command_unbounded(
                                 false -> false
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1822,7 +1865,7 @@ public machine run_command_unbounded(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition blocks? |console_process|::PipeProbe::available(pipe) {
+        let outcome: PipeDrainOutcome = match blocks? |console_process|::PipeProbe::available(pipe) {
             |console_process|::PipeTransferOutcome::Error { kind } ->
                 match kind {
                     |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_available_unbounded(pipe, move paged),
@@ -1872,7 +1915,8 @@ public machine run_command_unbounded(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine drain_pipe_eof_unbounded(
@@ -1885,7 +1929,7 @@ public machine run_command_unbounded(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         mutable read_chunk: [u8; 4096];
-        transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, @mutable read_chunk[..], 4096u64) {
+        let outcome: PipeDrainOutcome = match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, @mutable read_chunk[..], 4096u64) {
             |console_process|::PipeTransferOutcome::Error { kind } ->
                 match kind {
                     |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_pipe_eof_unbounded(pipe, move paged),
@@ -1910,7 +1954,8 @@ public machine run_command_unbounded(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine drain_loop(
@@ -1929,7 +1974,7 @@ public machine run_command_unbounded(
         let PipeDrainOutcome { paged as next_output, succeeded as stdout_step_succeeded } = blocks? drain_available_unbounded(@stdout_pipe, move stdout_paged);
         let PipeDrainOutcome { paged as next_stderr, succeeded as stderr_step_succeeded } = blocks? drain_available_unbounded(@stderr_pipe, move stderr_paged);
         let healthy_after_step: bool8 = streams_healthy && stdout_step_succeeded && stderr_step_succeeded;
-        transition |console_process|::ConsoleProcessService::try_wait_launched(move child_process) {
+        let outcome: UnboundedCommandOutput = match |console_process|::ConsoleProcessService::try_wait_launched(move child_process) {
             |console_process|::WaitPollOutcome::Exited { status } -> {
                 let PipeDrainOutcome { paged as final_out_paged, succeeded as stdout_eof_succeeded } = blocks? drain_pipe_eof_unbounded(
                     @stdout_pipe,
@@ -2003,7 +2048,8 @@ public machine run_command_unbounded(
                 blocks? |console_process|::PipeProbe::wait_activity(@running_child, @stdout_pipe, @stderr_pipe, 50u32);
                 blocks? drain_loop(move running_child, move stdout_pipe, move stderr_pipe, move next_output, move next_stderr, healthy_after_step)
             }
-        }
+        };
+        outcome
     }
 
     machine build_exited_output(
@@ -2063,7 +2109,7 @@ public machine read_argument_to_buffer(
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory {
     mutable working_buffer: |byte_buffers|::DynamicBytes = move buffer;
     let first: |arguments|::ArgumentRead = |arguments|::ProcessArgumentReader::read_argument(index, |pages|::as_mut_slice::<u8>(@mutable working_buffer.run));
-    transition first {
+    let outcome: ArgReadOutcome = match first {
         |arguments|::ArgumentRead::End -> {
             |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
             ArgReadOutcome::End { buffer: move working_buffer }
@@ -2089,7 +2135,8 @@ public machine read_argument_to_buffer(
             |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
             ArgReadOutcome::Failed { buffer: move working_buffer }
         }
-    }
+    };
+    outcome
 
     machine retry_read(
         index: u64,
@@ -2101,7 +2148,7 @@ public machine read_argument_to_buffer(
             index,
             |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
         );
-        transition outcome {
+        let selected_outcome: ArgReadOutcome = match outcome {
             |arguments|::ArgumentRead::Ok { length } -> {
                 |byte_buffers|::buffer_set_length(@mutable working_buffer, length);
                 ArgReadOutcome::Ok { buffer: move working_buffer }
@@ -2122,7 +2169,8 @@ public machine read_argument_to_buffer(
                 |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
                 ArgReadOutcome::Failed { buffer: move working_buffer }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -2138,7 +2186,7 @@ public machine read_env_to_buffer(
         name,
         |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
     );
-    transition first {
+    let outcome: EnvReadOutcome = match first {
         |arguments|::EnvironmentRead::Missing -> {
             |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
             EnvReadOutcome::Missing { buffer: move working_buffer }
@@ -2164,7 +2212,8 @@ public machine read_env_to_buffer(
             |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
             EnvReadOutcome::Failed { buffer: move working_buffer }
         }
-    }
+    };
+    outcome
 
     machine retry_environment_variable(
         name: @[u8],
@@ -2176,7 +2225,7 @@ public machine read_env_to_buffer(
             name,
             |pages|::as_mut_slice::<u8>(@mutable working_buffer.run)
         );
-        transition outcome {
+        let selected_outcome: EnvReadOutcome = match outcome {
             |arguments|::EnvironmentRead::Ok { length } -> {
                 |byte_buffers|::buffer_set_length(@mutable working_buffer, length);
                 EnvReadOutcome::Ok { buffer: move working_buffer }
@@ -2197,7 +2246,8 @@ public machine read_env_to_buffer(
                 |byte_buffers|::buffer_set_length(@mutable working_buffer, 0u64);
                 EnvReadOutcome::Failed { buffer: move working_buffer }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -2217,7 +2267,7 @@ public machine collect_all_cli_arguments(
     crashes? Trap
     crashes? Abort
     reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory {
-    transition arena_create(4096u64) {
+    let outcome: DynamicArgumentsOutcome = match arena_create(4096u64) {
         TextArenaCreateOutcome::Failed -> DynamicArgumentsOutcome::Failed,
         TextArenaCreateOutcome::Ok { arena as arena_init } ->
             match record_list_create(16u64, 16u64) {
@@ -2235,7 +2285,8 @@ public machine collect_all_cli_arguments(
                         |byte_buffers|::BufferCreateOutcome::Ok { buffer as scratch } -> step(1u64, move arena_init, move spans_init, move scratch)
                     }
             }
-    }
+    };
+    outcome
 
     machine step(
         argument_index: u64,
@@ -2247,7 +2298,7 @@ public machine collect_all_cli_arguments(
         crashes? Abort
         reaches |process_authority|::ProcessArguments + |virtual_memory|::OsPageMemory
         terminates? {
-        transition read_argument_to_buffer(argument_index, move scratch) {
+        let outcome: DynamicArgumentsOutcome = match read_argument_to_buffer(argument_index, move scratch) {
             ArgReadOutcome::End { buffer as done_scratch } -> {
                 |byte_buffers|::buffer_release(move done_scratch);
                 DynamicArgumentsOutcome::Ok {
@@ -2283,7 +2334,8 @@ public machine collect_all_cli_arguments(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2306,10 +2358,11 @@ public machine under(
     owner: @[u8]
 ) -> bool8
     reaches none {
-    transition owner.length == 0u64 || |byte_buffers|::slice_equal(relative, owner) {
+    let outcome: bool8 = match owner.length == 0u64 || |byte_buffers|::slice_equal(relative, owner) {
         true -> true,
         false -> relative.length > owner.length && |byte_buffers|::starts_with(relative, owner) && relative[owner.length] == 47u8
-    }
+    };
+    outcome
 }
 
 public machine under_any(
@@ -2328,14 +2381,15 @@ public machine under_any(
         requires remaining <= owners.length && index == owners.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match under(relative, owners[index]) {
                     true -> true,
                     false -> scan(relative, owners, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2344,14 +2398,15 @@ public machine path_last_component_span(
 ) -> TextSpan
     reaches none
     ensures result.offset <= path.length && result.length <= path.length - result.offset {
-    transition |byte_buffers|::rfind_byte(path, 47u8) {
+    let outcome: TextSpan = match |byte_buffers|::rfind_byte(path, 47u8) {
         |byte_buffers|::FindOutcome::NotFound -> TextSpan { offset: 0u64, length: path.length },
         |byte_buffers|::FindOutcome::Found { index } ->
             match index < path.length {
                 true -> TextSpan { offset: index + 1u64, length: path.length - (index + 1u64) },
                 false -> TextSpan { offset: 0u64, length: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_parent_slash_span(
@@ -2359,14 +2414,15 @@ public machine path_parent_slash_span(
 ) -> TextSpan
     reaches none
     ensures result.offset <= path.length && result.length <= path.length - result.offset {
-    transition |byte_buffers|::rfind_byte(path, 47u8) {
+    let outcome: TextSpan = match |byte_buffers|::rfind_byte(path, 47u8) {
         |byte_buffers|::FindOutcome::NotFound -> TextSpan { offset: 0u64, length: 0u64 },
         |byte_buffers|::FindOutcome::Found { index } ->
             match index <= path.length {
                 true -> TextSpan { offset: 0u64, length: index },
                 false -> TextSpan { offset: 0u64, length: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_parent_separator_span(
@@ -2456,7 +2512,7 @@ public machine normalize_lexical_to_arena(
                 false -> effective_source
             }
     };
-    transition record_list_create(16u64, 16u64) {
+    let selected_outcome: TextArenaPushOutcome = match record_list_create(16u64, 16u64) {
         RecordListCreateOutcome::Failed -> TextArenaPushOutcome::Failed { arena: move arena },
         RecordListCreateOutcome::Ok { list as parts } -> {
             let outcome: TextArenaListOutcome = collect_parts(components_source, 0u64, move arena, move parts);
@@ -2483,7 +2539,8 @@ public machine normalize_lexical_to_arena(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine is_ascii_letter(
         byte: u8
@@ -2515,14 +2572,15 @@ public machine normalize_lexical_to_arena(
         ensures result >= position && result <= path.length
         reaches none
         terminates by path.length - position {
-        transition position < path.length {
+        let outcome: u64 = match position < path.length {
             false -> position,
             true ->
                 match |byte_buffers|::is_path_separator(path[position]) {
                     true -> skip_separators(path, position + 1u64),
                     false -> position
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_parts(
@@ -2535,7 +2593,7 @@ public machine normalize_lexical_to_arena(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition position < source_path.length {
+        let outcome: TextArenaListOutcome = match position < source_path.length {
             false -> TextArenaListOutcome::Ok { arena: move arena, list: move parts },
             true -> {
                 let next_separator: u64 = find_next_separator(source_path, position);
@@ -2568,19 +2626,20 @@ public machine normalize_lexical_to_arena(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pop_last_segment(
         popped: @mutable RecordList
     )
         reaches none {
-        transition popped.count > 0u64 {
+        match popped.count > 0u64 {
             true -> {
                 record_list_pop(popped);
             },
             false -> {}
-        }
+        };
     }
 
     machine find_next_separator(
@@ -2591,14 +2650,15 @@ public machine normalize_lexical_to_arena(
         ensures result >= position && result <= path.length
         reaches none
         terminates by path.length - position {
-        transition position < path.length {
+        let outcome: u64 = match position < path.length {
             false -> position,
             true ->
                 match path[position] == 47u8 || path[position] == 92u8 {
                     true -> position,
                     false -> find_next_separator(path, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_normalized(
@@ -2648,7 +2708,7 @@ public machine normalize_lexical_to_arena(
                 }
         };
         let total_needed: u64 = total_parts_bytes(parts, 0u64, prefix_bytes);
-        transition arena_reserve_contiguous(move arena, total_needed) {
+        let outcome: TextArenaPushOutcome = match arena_reserve_contiguous(move arena, total_needed) {
             TextArenaPushOutcome::Failed { arena as failed } -> TextArenaPushOutcome::Failed { arena: move failed },
             TextArenaPushOutcome::Ok { arena as ready, span as head_mark } -> {
                 let output_start: u64 = head_mark.offset;
@@ -2669,7 +2729,8 @@ public machine normalize_lexical_to_arena(
                     TextArenaPushOutcome::Ok { arena as prefixed_arena, span as _ } -> step(move prefixed_arena, parts, 0u64, output_start)
                 }
             }
-        }
+        };
+        outcome
 
         machine push_prefix(
             arena: TextArena,
@@ -2687,7 +2748,7 @@ public machine normalize_lexical_to_arena(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition is_unc_path {
+            let outcome: TextArenaPushOutcome = match is_unc_path {
                 true ->
                     match arena_push_joined2(move arena, "//", unc_server) {
                         TextArenaPushOutcome::Failed { arena as failed } -> TextArenaPushOutcome::Failed { arena: move failed },
@@ -2716,7 +2777,8 @@ public machine normalize_lexical_to_arena(
                                 false -> arena_push_bytes(move arena, "")
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine total_parts_bytes(
@@ -2726,7 +2788,7 @@ public machine normalize_lexical_to_arena(
         ) -> u64
             reaches none
             terminates? {
-            transition index < parts.count {
+            let outcome: u64 = match index < parts.count {
                 false -> accumulated,
                 true -> {
                     let separator_bytes: u64 = match index > 0u64 {
@@ -2736,7 +2798,8 @@ public machine normalize_lexical_to_arena(
                     let part_span: TextSpan = span_list_get(parts, index);
                     total_parts_bytes(parts, index + 1u64, accumulated +| separator_bytes +| part_span.length)
                 }
-            }
+            };
+            outcome
         }
 
         machine step(
@@ -2749,7 +2812,7 @@ public machine normalize_lexical_to_arena(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates? {
-            transition index < parts.count {
+            let outcome: TextArenaPushOutcome = match index < parts.count {
                 false -> {
                     let output_length: u64 = arena.storage.length -| output_start;
                     TextArenaPushOutcome::Ok {
@@ -2784,7 +2847,8 @@ public machine normalize_lexical_to_arena(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2796,7 +2860,7 @@ public machine strip_relative_prefix(
     reaches none {
     let trimmed_length: u64 = trimmed_length_without_separators(root_path);
     let trimmed_root: @[u8] = @root_path[0..trimmed_length];
-    transition trimmed_root.length == 0u64 {
+    let outcome: |byte_buffers|::FindOutcome = match trimmed_root.length == 0u64 {
         true -> |byte_buffers|::FindOutcome::Found { index: 0u64 },
         false ->
             match path_starts_with_os(target_path, trimmed_root) {
@@ -2815,7 +2879,8 @@ public machine strip_relative_prefix(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine trimmed_length_without_separators(
         path: @[u8]
@@ -2858,7 +2923,7 @@ public machine strip_relative_prefix(
             requires remaining <= prefix.length && index == prefix.length - remaining && target.length >= prefix.length
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: bool8 = match remaining > 0u64 {
                 false -> true,
                 true -> {
                     let left_byte: u8 = normalize_separator(target [index]);
@@ -2868,7 +2933,8 @@ public machine strip_relative_prefix(
                         false -> false
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine normalize_separator(
@@ -2892,14 +2958,15 @@ public machine push_posix_slashes(
     reaches |virtual_memory|::OsPageMemory {
     let start_offset: u64 = arena.storage.length;
     let TextArena { storage } = move arena;
-    transition |byte_buffers|::paged_append_posix_path(move storage, source_path, 65536u64) {
+    let outcome: TextArenaPushOutcome = match |byte_buffers|::paged_append_posix_path(move storage, source_path, 65536u64) {
         |byte_buffers|::PagedModifyOutcome::Failed { paged } -> TextArenaPushOutcome::Failed { arena: TextArena { storage: move paged } },
         |byte_buffers|::PagedModifyOutcome::Ok { paged } ->
             TextArenaPushOutcome::Ok {
                 arena: TextArena { storage: move paged },
                 span: TextSpan { offset: start_offset, length: source_path.length }
             }
-    }
+    };
+    outcome
 }
 
 // --- Recursive directory file collector (matches boundary/files.rs) ---
@@ -2970,7 +3037,7 @@ public machine collect_files_with_ext(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_observation|::no_nul(directory) {
+    let outcome: CollectFilesOutcome = match |byte_observation|::no_nul(directory) {
         false -> fail_collect(move arena, move files, move violations),
         true ->
             match arena_create(4096u64) {
@@ -3007,7 +3074,8 @@ public machine collect_files_with_ext(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine drain_directory_stack(
         extension: @[u8],
@@ -3023,7 +3091,7 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition stack_directories.count > 0u64 {
+        let outcome: CollectFilesOutcome = match stack_directories.count > 0u64 {
             false -> {
                 arena_release(move stack_arena);
                 record_list_release(move stack_directories);
@@ -3140,7 +3208,8 @@ public machine collect_files_with_ext(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_open_directory(
@@ -3148,10 +3217,11 @@ public machine collect_files_with_ext(
     ) -> |filesystem|::OpenDirResult
         blocks?
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(directory) {
+        let outcome: |filesystem|::OpenDirResult = match |byte_observation|::no_nul(directory) {
             false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> blocks? |filesystem|::Filesystem::open_dir(directory as + |filesystem_host|::Path)
-        }
+        };
+        outcome
     }
 
     machine open_local_scratch(
@@ -3170,7 +3240,7 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition arena_create(4096u64) {
+        let outcome: CollectFilesOutcome = match arena_create(4096u64) {
             TextArenaCreateOutcome::Failed -> {
                 _ = blocks? |filesystem|::Filesystem::close_dir(move directory_handle);
                 fail_collect_stack(move stack_arena, move stack_directories, move output_arena, move output_files, move violations)
@@ -3207,7 +3277,8 @@ public machine collect_files_with_ext(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_all_entries(
@@ -3231,7 +3302,7 @@ public machine collect_files_with_ext(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable working_directory_handle: |filesystem|::ReadDir = move directory_handle;
         let next_entry_outcome: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable working_directory_handle);
-        transition next_entry_outcome {
+        let outcome: CollectFilesOutcome = match next_entry_outcome {
             |filesystem|::DirEntryResult::Error { kind as _ } -> {
                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
                 match arena_copy_to_new_buffer(@stack_arena, directory_span) {
@@ -3385,7 +3456,8 @@ public machine collect_files_with_ext(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine route_classified_entry(
@@ -3411,7 +3483,7 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition entry_is_directory {
+        let outcome: CollectFilesOutcome = match entry_is_directory {
             true ->
                 blocks? apply_entry_kind(
                     directory_span,
@@ -3495,7 +3567,8 @@ public machine collect_files_with_ext(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_entry_kind(
@@ -3520,7 +3593,7 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition is_directory {
+        let outcome: CollectFilesOutcome = match is_directory {
             true ->
                 match |byte_buffers|::slice_equal(entry_name, "_recycling") {
                     true ->
@@ -3619,7 +3692,8 @@ public machine collect_files_with_ext(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_directory(
@@ -3639,7 +3713,7 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        match arena_ensure_flat(move local_arena) {
+        let outcome: CollectFilesOutcome = match arena_ensure_flat(move local_arena) {
             TextArenaCreateOutcome::Failed -> {
                 record_list_release(move subdirectories);
                 record_list_release(move local_files);
@@ -3736,7 +3810,8 @@ public machine collect_files_with_ext(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_subdirs_reversed(
@@ -3751,7 +3826,7 @@ public machine collect_files_with_ext(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: TextArenaListOutcome = match remaining > 0u64 {
             false -> TextArenaListOutcome::Ok { arena: move target_arena, list: move target_list },
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -3766,7 +3841,8 @@ public machine collect_files_with_ext(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_all_spans(
@@ -3780,7 +3856,7 @@ public machine collect_files_with_ext(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition index < source_list.count {
+        let outcome: TextArenaListOutcome = match index < source_list.count {
             false -> TextArenaListOutcome::Ok { arena: move target_arena, list: move target_list },
             true -> {
                 match arena_push_from_arena(move target_arena, source_arena, span_list_get(source_list, index)) {
@@ -3794,7 +3870,8 @@ public machine collect_files_with_ext(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_symlink_is_directory(
@@ -3802,7 +3879,7 @@ public machine collect_files_with_ext(
     ) -> bool8
         blocks?
         reaches |filesystem_authority|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
@@ -3813,7 +3890,8 @@ public machine collect_files_with_ext(
                         },
                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine push_joined_os_path(
@@ -3835,7 +3913,7 @@ public machine collect_files_with_ext(
                 }
         };
         let combined_length: u64 = base.length +| separator_bytes.length +| child.length;
-        transition arena_reserve_contiguous(move arena, combined_length) {
+        let outcome: TextArenaPushOutcome = match arena_reserve_contiguous(move arena, combined_length) {
             TextArenaPushOutcome::Failed { arena as failed } -> TextArenaPushOutcome::Failed { arena: move failed },
             TextArenaPushOutcome::Ok { arena as ready, span as head_mark } ->
                 match arena_push_bytes(move ready, base) {
@@ -3854,7 +3932,8 @@ public machine collect_files_with_ext(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_extension(
@@ -3863,13 +3942,14 @@ public machine collect_files_with_ext(
     ) -> bool8
         reaches none {
         let needed: u64 = extension.length +| 1u64;
-        transition name.length >= needed {
+        let outcome: bool8 = match name.length >= needed {
             false -> false,
             true -> {
                 let dot_index: u64 = name.length - needed;
                 name[dot_index] == 46u8 && |byte_buffers|::ends_with(name, extension)
             }
-        }
+        };
+        outcome
     }
 
     machine append_violation_message(
@@ -3881,14 +3961,15 @@ public machine collect_files_with_ext(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition arena_push_joined2(move arena, prefix, suffix) {
+        let outcome: TextArenaListOutcome = match arena_push_joined2(move arena, prefix, suffix) {
             TextArenaPushOutcome::Failed { arena as failed_arena } -> TextArenaListOutcome::Failed { arena: move failed_arena, list: move violations },
             TextArenaPushOutcome::Ok { arena as next_arena, span } ->
                 match span_list_push(move violations, span) {
                     RecordListPushOutcome::Failed { list as failed_list } -> TextArenaListOutcome::Failed { arena: move next_arena, list: move failed_list },
                     RecordListPushOutcome::Ok { list as next_list, index as _ } -> TextArenaListOutcome::Ok { arena: move next_arena, list: move next_list }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3942,7 +4023,7 @@ public machine write_stdout_arena_span(
             write_stdout_buffer(@buffer);
             |byte_buffers|::buffer_release(move buffer);
         }
-    }
+    };
 }
 
 public machine write_stderr_arena_span(
@@ -3958,7 +4039,7 @@ public machine write_stderr_arena_span(
             write_stderr_buffer(@buffer);
             |byte_buffers|::buffer_release(move buffer);
         }
-    }
+    };
 }
 
 public machine path_exists_arena_span(
@@ -3969,7 +4050,7 @@ public machine path_exists_arena_span(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(arena, span) {
+    let outcome: bool8 = match arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -3977,7 +4058,8 @@ public machine path_exists_arena_span(
             |byte_buffers|::buffer_release(move buffer);
             exists
         }
-    }
+    };
+    outcome
 }
 
 public machine read_file_exact_arena_span(
@@ -3990,7 +4072,7 @@ public machine read_file_exact_arena_span(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(arena, span) {
+    let outcome: FileReadOutcome = match arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> FileReadOutcome::Failed { contents: move destination },
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as path_bytes } -> {
             let path_slice: @[u8] = |pages|::as_slice::<u8>(@path_bytes.run);
@@ -4001,7 +4083,8 @@ public machine read_file_exact_arena_span(
             |byte_buffers|::buffer_release(move path_bytes);
             file_outcome
         }
-    }
+    };
+    outcome
 }
 
 public const IMMEDIATE_ENTRY_OTHER: u64 = 0u64;
@@ -4020,7 +4103,7 @@ public machine path_is_directory(
 ) -> bool8
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery {
-    transition |byte_observation|::no_nul(path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
@@ -4031,7 +4114,8 @@ public machine path_is_directory(
                     },
                 |filesystem|::MetadataResult::Error { kind as _ } -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_canonical_root(
@@ -4042,14 +4126,15 @@ public machine resolve_canonical_root(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_observation|::no_nul(root) && root.length > 0u64 {
+    let outcome: |byte_buffers|::BufferCreateOutcome = match |byte_observation|::no_nul(root) && root.length > 0u64 {
         false -> |byte_buffers|::BufferCreateOutcome::Failed,
         true ->
             match |byte_buffers|::buffer_allocate(4096u64) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> |byte_buffers|::BufferCreateOutcome::Failed,
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> blocks? try_canonicalize_expanding(root, move buffer, 4096u64)
             }
-    }
+    };
+    outcome
 
     machine try_canonicalize_expanding(
         root: @[u8],
@@ -4064,7 +4149,7 @@ public machine resolve_canonical_root(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable output_buffer: |byte_buffers|::DynamicBytes = move buffer;
         let canonical_status: |filesystem|::UnitResult = blocks? canonicalize_into(root as + |filesystem_host|::Path, @mutable output_buffer);
-        transition canonical_status {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match canonical_status {
             |filesystem|::UnitResult::Ok -> {
                 let canonical_view: @[u8] = |pages|::as_slice::<u8>(@output_buffer.run);
                 match |byte_buffers|::find_byte_from(canonical_view, 0u8, 0u64) {
@@ -4105,7 +4190,8 @@ public machine resolve_canonical_root(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retry_with_larger_buffer(
@@ -4133,7 +4219,7 @@ public machine resolve_canonical_root(
                         }
                 }
         };
-        transition can_retry {
+        let outcome: |byte_buffers|::BufferCreateOutcome = match can_retry {
             false -> {
                 |byte_buffers|::buffer_release(move buffer);
                 |byte_buffers|::BufferCreateOutcome::Failed
@@ -4149,7 +4235,8 @@ public machine resolve_canonical_root(
                         blocks? try_canonicalize_expanding(root, move enlarged_buffer, next_capacity)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine canonicalize_into(
@@ -4171,7 +4258,7 @@ public machine path_is_directory_arena_span(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(arena, span) {
+    let outcome: bool8 = match arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> false,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             let buffer_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -4179,7 +4266,8 @@ public machine path_is_directory_arena_span(
             |byte_buffers|::buffer_release(move buffer);
             is_directory
         }
-    }
+    };
+    outcome
 }
 
 public machine path_exists(
@@ -4187,14 +4275,15 @@ public machine path_exists(
 ) -> bool8
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery {
-    transition |byte_observation|::no_nul(path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
                 |filesystem|::MetadataResult::Ok { meta as _ } -> true,
                 |filesystem|::MetadataResult::Error { kind as _ } -> false
             }
-    }
+    };
+    outcome
 }
 
 machine path_entry_kind_checked(
@@ -4202,7 +4291,7 @@ machine path_entry_kind_checked(
 ) -> u64
     blocks?
     reaches |filesystem_authority|::FilesystemMetadataQuery {
-    transition |byte_observation|::no_nul(path) {
+    let outcome: u64 = match |byte_observation|::no_nul(path) {
         false -> IMMEDIATE_ENTRY_OTHER,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(path as + |filesystem_host|::Path) {
@@ -4213,7 +4302,8 @@ machine path_entry_kind_checked(
                         false -> IMMEDIATE_ENTRY_FILE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine list_immediate_entries(
@@ -4224,7 +4314,7 @@ public machine list_immediate_entries(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_observation|::no_nul(directory) {
+    let outcome: ImmediateEntriesOutcome = match |byte_observation|::no_nul(directory) {
         false -> ImmediateEntriesOutcome::OpenFailed,
         true ->
             match blocks? |filesystem|::Filesystem::open_dir(directory as + |filesystem_host|::Path) {
@@ -4249,7 +4339,8 @@ public machine list_immediate_entries(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine drain_entries(
         directory: @[u8],
@@ -4265,7 +4356,7 @@ public machine list_immediate_entries(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable working_directory_handle: |filesystem|::ReadDir = move directory_handle;
         let next_entry_outcome: |filesystem|::DirEntryResult = blocks? |filesystem|::Filesystem::read_dir_next(@mutable working_directory_handle);
-        transition next_entry_outcome {
+        let outcome: ImmediateEntriesOutcome = match next_entry_outcome {
             |filesystem|::DirEntryResult::Error { kind as _ } -> {
                 _ = blocks? |filesystem|::Filesystem::close_dir(move working_directory_handle);
                 ImmediateEntriesOutcome::Failed { arena: move arena, entries: move entries }
@@ -4316,7 +4407,8 @@ public machine list_immediate_entries(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_entry_kind(
@@ -4330,7 +4422,7 @@ public machine list_immediate_entries(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition is_directory {
+        let outcome: u64 = match is_directory {
             true -> IMMEDIATE_ENTRY_DIR,
             false ->
                 match is_file {
@@ -4358,7 +4450,8 @@ public machine list_immediate_entries(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -4371,7 +4464,7 @@ public machine list_immediate_entries_arena_span(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition arena_copy_to_new_buffer(arena, span) {
+    let selected_outcome: ImmediateEntriesOutcome = match arena_copy_to_new_buffer(arena, span) {
         |byte_buffers|::BufferCreateOutcome::Failed -> ImmediateEntriesOutcome::OpenFailed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
             let path_bytes: @[u8] = |pages|::as_slice::<u8>(@buffer.run);
@@ -4379,7 +4472,8 @@ public machine list_immediate_entries_arena_span(
             |byte_buffers|::buffer_release(move buffer);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 // --- Ancestor workspace-root discovery (mirrors `xtask::repository::enclosing`) ---
@@ -4398,7 +4492,7 @@ public machine discover_workspace_root(
     crashes? Abort
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     let is_windows: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition blocks? resolve_canonical_root(".") {
+    let outcome: WorkspaceRootOutcome = match blocks? resolve_canonical_root(".") {
         |byte_buffers|::BufferCreateOutcome::Failed -> WorkspaceRootOutcome::Failed,
         |byte_buffers|::BufferCreateOutcome::Ok { buffer as start_buffer } -> {
             let initial_length: u64 = start_buffer.length;
@@ -4411,7 +4505,8 @@ public machine discover_workspace_root(
                     blocks? walk_ancestors(move start_buffer, initial_length, is_windows, move probe_buffer)
             }
         }
-    }
+    };
+    outcome
 
     machine walk_ancestors(
         candidate_buffer: |byte_buffers|::DynamicBytes,
@@ -4428,7 +4523,7 @@ public machine discover_workspace_root(
         let bounded_active: u64 = |byte_buffers|::min_u64(active_length, candidate_slice_full.length);
         let candidate_directory: @[u8] = @candidate_slice_full[0..bounded_active];
         let has_build: u64 = blocks? probe_workspace_markers(candidate_directory, is_windows, @mutable probe_buffer);
-        transition has_build == 2u64 {
+        let outcome: WorkspaceRootOutcome = match has_build == 2u64 {
             true -> {
                 |byte_buffers|::buffer_release(move candidate_buffer);
                 |byte_buffers|::buffer_release(move probe_buffer);
@@ -4483,7 +4578,8 @@ public machine discover_workspace_root(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_not_workspace_message(
@@ -4495,7 +4591,7 @@ public machine discover_workspace_root(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let needed: u64 = prefix.length +| path_text.length +| suffix.length +| 1u64;
-        transition |byte_buffers|::buffer_allocate(needed) {
+        let outcome: WorkspaceRootOutcome = match |byte_buffers|::buffer_allocate(needed) {
             |byte_buffers|::BufferCreateOutcome::Failed -> WorkspaceRootOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable message_buffer: |byte_buffers|::DynamicBytes = move buffer;
@@ -4507,7 +4603,8 @@ public machine discover_workspace_root(
                     true -> WorkspaceRootOutcome::NotWorkspace { message: move message_buffer }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine probe_workspace_markers(
@@ -4566,7 +4663,7 @@ public machine discover_workspace_root(
                     is_windows
                 )
         };
-        transition wrote_succeeded {
+        let outcome: u64 = match wrote_succeeded {
             false -> 2u64,
             true -> {
                 let probe_slice: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
@@ -4598,7 +4695,8 @@ public machine discover_workspace_root(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Returns 0 = missing, 1 = present, 2 = error.
@@ -4629,7 +4727,7 @@ public machine discover_workspace_root(
                     is_windows
                 )
         };
-        transition wrote_succeeded {
+        let outcome: u64 = match wrote_succeeded {
             false -> 2u64,
             true -> {
                 let probe_slice: @[u8] = |pages|::as_slice::<u8>(@probe_buffer.run);
@@ -4657,7 +4755,8 @@ public machine discover_workspace_root(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parent_length_of(
@@ -4671,7 +4770,7 @@ public machine discover_workspace_root(
         let is_verbatim_drive_root: bool8 = trimmed == 7u64 && path.length >= 7u64 && has_verbatim_prefix(path) && path[5] == 58u8 && is_ascii_letter(path[4])
             && |byte_buffers|::is_path_separator(path[6]);
         let is_unc_or_share_root: bool8 = is_unc_root_length(path, trimmed);
-        transition trimmed == 0u64 || is_single_separator_root || is_windows_bare_drive || is_windows_drive_root || is_verbatim_drive_root || is_unc_or_share_root {
+        let outcome: u64 = match trimmed == 0u64 || is_single_separator_root || is_windows_bare_drive || is_windows_drive_root || is_verbatim_drive_root || is_unc_or_share_root {
             true -> 0u64,
             false -> {
                 let bounded_trimmed: u64 = |byte_buffers|::min_u64(trimmed, path.length);
@@ -4693,7 +4792,8 @@ public machine discover_workspace_root(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine is_ascii_letter(
             byte: u8
@@ -4724,7 +4824,7 @@ public machine discover_workspace_root(
         ) -> bool8
             reaches none {
             let safe_trimmed: u64 = |byte_buffers|::min_u64(trimmed, path.length);
-            transition has_verbatim_unc_prefix(path) && safe_trimmed >= 8u64 {
+            let outcome: bool8 = match has_verbatim_unc_prefix(path) && safe_trimmed >= 8u64 {
                 true -> count_nonempty_segments(path, 8u64, safe_trimmed, false, 0u64) <= 2u64,
                 false ->
                     match !has_verbatim_prefix(path) && safe_trimmed >= 2u64 && |byte_buffers|::is_path_separator(path[0]) && |byte_buffers|::is_path_separator(path[1])
@@ -4732,7 +4832,8 @@ public machine discover_workspace_root(
                         true -> count_nonempty_segments(path, 2u64, safe_trimmed, false, 0u64) <= 2u64,
                         false -> false
                     }
-            }
+            };
+            outcome
 
             machine count_nonempty_segments(
                 path: @[u8],
@@ -4744,7 +4845,7 @@ public machine discover_workspace_root(
                 requires limit <= path.length && position <= limit
                 reaches none
                 terminates by limit - position {
-                transition position < limit {
+                let outcome: u64 = match position < limit {
                     false -> segments,
                     true ->
                         match |byte_buffers|::is_path_separator(path[position]) {
@@ -4755,7 +4856,8 @@ public machine discover_workspace_root(
                                     false -> count_nonempty_segments(path, position + 1u64, limit, true, segments +| 1u64)
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -4777,7 +4879,8 @@ public machine discover_workspace_root(
                 let is_drive_root: bool8 = length == 3u64 && path[1] == 58u8 && |byte_buffers|::is_path_separator(path[2]);
                 let is_verbatim_root: bool8 = length == 7u64 && has_verbatim_prefix(path) && path[5] == 58u8 && |byte_buffers|::is_path_separator(path[6]);
                 let is_double_slash_prefix: bool8 = length == 2u64 && |byte_buffers|::is_path_separator(path[0]) && |byte_buffers|::is_path_separator(path[1]);
-                transition length > 1u64 && !is_drive_root && !is_verbatim_root && !is_double_slash_prefix && |byte_buffers|::is_path_separator(path[length - 1u64]) {
+                let selected_branch: bool8 = length > 1u64 && !is_drive_root && !is_verbatim_root && !is_double_slash_prefix && |byte_buffers|::is_path_separator(path[length - 1u64]);
+                transition selected_branch {
                     true -> step(path, length - 1u64),
                     false -> length
                 }
@@ -4791,7 +4894,7 @@ public machine discover_workspace_root(
             requires limit <= path.length
             reaches none
             terminates by limit {
-            transition limit > 0u64 {
+            let outcome: u64 = match limit > 0u64 {
                 false -> path.length,
                 true -> {
                     let index: u64 = limit - 1u64;
@@ -4800,7 +4903,8 @@ public machine discover_workspace_root(
                         false -> find_last_separator(path, index)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }

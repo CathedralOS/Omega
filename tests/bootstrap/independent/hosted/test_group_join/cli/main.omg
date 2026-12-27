@@ -61,10 +61,11 @@ machine replace_buffer_text(
     crashes? Abort {
     mutable active: |buffer_lib|::ByteBuffer = move existing;
     |buffer_lib|::buffer_clear(@mutable active);
-    transition |buffer_lib|::buffer_push_slice(move active, text) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_push_slice(move active, text) {
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> move grown,
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 machine main()
@@ -73,7 +74,7 @@ machine main()
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |cli_io|::collect_all_arguments() {
+    match |cli_io|::collect_all_arguments() {
         |cli_io|::ArgumentCollectOutcome::Failed { table } -> {
             |cli_io|::argument_table_close(move table);
             |stderr_console|::ErrorConsole::write_line("failed reading CLI arguments");
@@ -95,7 +96,7 @@ machine main()
             |cli_io|::argument_table_close(move table);
             blocks? dispatch(move parsed)
         }
-    }
+    };
 
     machine parse_args(
         table: @|cli_io|::ArgumentTable,
@@ -110,26 +111,48 @@ machine main()
         terminates by arg_total - arg_index {
         transition arg_index == arg_total || !options.valid || options.show_help {
             true -> finalize_validation(move options),
-            false -> {
+            false -> parse_args_advance(table, arg_index, arg_total, move options)
+        }
+
+        machine parse_args_advance(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: JoinCliOptions) -> JoinCliOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                 let scratch: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-                match |cli_io|::argument_table_copy_at(table, arg_index, move scratch) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |cli_io|::argument_table_copy_at(table, arg_index, move scratch);
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> parse_args_step_2(arg_index, arg_total, move options, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> parse_args_step_3(table, arg_index, arg_total, move options, move argument_buffer)
+                }
+
+                machine parse_args_step_2(arg_index: u64, arg_total: u64, options: JoinCliOptions, kept: |buffer_lib|::ByteBuffer) -> JoinCliOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                         |buffer_lib|::buffer_close(move kept);
                         fail_option(move options, "failed copying CLI argument")
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as argument_buffer } -> {
+                    }
+
+                machine parse_args_step_3(table: @|cli_io|::ArgumentTable, arg_index: u64, arg_total: u64, options: JoinCliOptions, argument_buffer: |buffer_lib|::ByteBuffer) -> JoinCliOptions
+        requires arg_index <= arg_total
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by arg_total - arg_index {
                         let takes_value: bool8 = is_value_flag(@argument_buffer);
                         let next_options: JoinCliOptions = consume_arg(table, arg_index, arg_total, @argument_buffer, move options);
                         |buffer_lib|::buffer_close(move argument_buffer);
                         let remaining: u64 = arg_total - arg_index;
-                        match takes_value && next_options.valid && !next_options.show_help && remaining >= 2u64 {
+                        transition takes_value && next_options.valid && !next_options.show_help && remaining >= 2u64 {
                             true -> parse_args(table, arg_index + 2u64, arg_total, move next_options),
                             false -> parse_args(table, arg_index + 1u64, arg_total, move next_options)
                         }
                     }
-                }
             }
-        }
     }
 
     machine is_value_flag(
@@ -157,7 +180,7 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
         let arg_length: u64 = argument_buffer.length;
-        transition arg_length <= storage.length {
+        let outcome: JoinCliOptions = match arg_length <= storage.length {
             false -> fail_option(move options, "corrupt CLI argument slice"),
             true -> {
                 let argument: @[u8] = @storage[0..arg_length];
@@ -170,7 +193,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_flag_value(
@@ -184,7 +208,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition arg_index + 1u64 >= arg_total {
+        let outcome: JoinCliOptions = match arg_index + 1u64 >= arg_total {
             true -> fail_option(move options, "unrecognized or incomplete CLI flag"),
             false -> {
                 let value_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -200,7 +224,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_flag(
@@ -213,7 +238,7 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@value_buffer.run);
         let value_length: u64 = value_buffer.length;
-        transition value_length <= storage.length {
+        let outcome: JoinCliOptions = match value_length <= storage.length {
             false -> fail_option(move options, "corrupt CLI flag value"),
             true -> {
                 let value: @[u8] = @storage[0..value_length];
@@ -252,7 +277,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assign_positional(
@@ -272,7 +298,7 @@ machine main()
             repo_root,
             error_message
         } = move options;
-        transition replay_dir.length == 0u64 {
+        let outcome: JoinCliOptions = match replay_dir.length == 0u64 {
             true ->
                 JoinCliOptions {
                     valid: valid,
@@ -323,7 +349,8 @@ machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine set_help(
@@ -401,7 +428,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |process_exit|::ProcessExit + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition options.show_help {
+        match options.show_help {
             true -> {
                 close_options(move options);
                 |console|::Console::write_line("usage: test_group_join REPLAY EVALUATOR OUTPUT [--repo-root PATH]");
@@ -416,7 +443,7 @@ machine main()
                     },
                     true -> blocks? execute_join_command(move options)
                 }
-        }
+        };
     }
 
     machine execute_join_command(
@@ -430,7 +457,7 @@ machine main()
         let root_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
         let explicit_storage: @[u8] = |pages|::as_slice::<u8>(@options.repo_root.run);
         let explicit_len: u64 = options.repo_root.length;
-        transition explicit_len <= explicit_storage.length {
+        match explicit_len <= explicit_storage.length {
             false -> {
                 |buffer_lib|::buffer_close(move root_init);
                 close_options(move options);
@@ -454,7 +481,7 @@ machine main()
                     }
                 }
             }
-        }
+        };
     }
 
     machine run_in_root(
@@ -508,18 +535,30 @@ machine main()
             terminates by slice.length - cursor {
             transition cursor == slice.length {
                 true ->
-                    match slice.length > 0u64 && slice[slice.length - 1u64] != 10u8 {
+                    count_lines_loop_finish(slice, cursor, newlines),
+                false -> count_lines_loop_advance(slice, cursor, newlines)
+            }
+
+            machine count_lines_loop_finish(slice: @[u8], cursor: u64, newlines: u64) -> u64
+            requires cursor <= slice.length
+            reaches none
+            terminates by slice.length - cursor
+                requires cursor == slice.length { transition slice.length > 0u64 && slice[slice.length - 1u64] != 10u8 {
                         true -> newlines +| 1u64,
                         false -> newlines
-                    },
-                false -> {
+                    } }
+
+            machine count_lines_loop_advance(slice: @[u8], cursor: u64, newlines: u64) -> u64
+            requires cursor <= slice.length
+            reaches none
+            terminates by slice.length - cursor
+                requires cursor != slice.length {
                     let next_count: u64 = match slice[cursor] == 10u8 {
                         true -> newlines +| 1u64,
                         false -> newlines
                     };
                     count_lines_loop(slice, cursor + 1u64, next_count)
                 }
-            }
         }
     }
 
@@ -536,7 +575,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let bundle: |replay_loader|::ReplayBundle = blocks? |replay_loader|::load_replay_bundle(replay_dir, true, false);
-        transition bundle.valid && bundle.frozen_groups.length > 0u64 {
+        let outcome: i32 = match bundle.valid && bundle.frozen_groups.length > 0u64 {
             false -> {
                 |cli_io|::stderr_write_buffer_line(@bundle.error_message);
                 |replay_loader|::replay_bundle_close(move bundle);
@@ -581,7 +620,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine project_and_run_join(
@@ -603,7 +643,7 @@ machine main()
         let pkt_len: u64 = bundle.packet_bytes.length;
         let roots_len: u64 = roots_buffer.length;
         let plan_len: u64 = bundle.frozen_plan.length;
-        transition pkt_len <= pkt_storage.length && roots_len <= roots_storage.length && plan_len <= plan_storage.length {
+        let outcome: i32 = match pkt_len <= pkt_storage.length && roots_len <= roots_storage.length && plan_len <= plan_storage.length {
             false -> 1i32,
             true -> {
                 let proj: |packet_projection|::ScopedProjectionOutcome = |packet_projection|::project_scoped_packet(
@@ -646,7 +686,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_join_guest(
@@ -664,7 +705,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match move closure_res {
+        let outcome: i32 = match move closure_res {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 match move driver_res {
@@ -683,7 +724,7 @@ machine main()
                         1i32
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as driver_buffer } -> {
-                        transition blocks? |source_lib|::host_ensure_dir(output_dir) {
+                        match blocks? |source_lib|::host_ensure_dir(output_dir) {
                             false -> {
                                 |buffer_lib|::buffer_close(move driver_buffer);
                                 |buffer_lib|::buffer_close(move closure_buffer);
@@ -728,7 +769,8 @@ machine main()
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine execute_and_check_join(
@@ -748,7 +790,7 @@ machine main()
         crashes? Abort {
         let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@projected_packet.run);
         let pkt_len: u64 = projected_packet.length;
-        transition pkt_len <= pkt_storage.length {
+        let outcome: bool8 = match pkt_len <= pkt_storage.length {
             false -> false,
             true -> {
                 let run_res: |process_lib|::ProcessRunResult = blocks? |replay_loader|::invoke_framed_evaluator(
@@ -762,7 +804,8 @@ machine main()
                 |process_lib|::process_run_result_close(move run_res);
                 verified
             }
-        }
+        };
+        outcome
     }
 
     machine verify_join_stdout(
@@ -783,7 +826,7 @@ machine main()
         let roots_len: u64 = roots_buffer.length;
         let groups_storage: @[u8] = |pages|::as_slice::<u8>(@bundle.frozen_groups.run);
         let groups_len: u64 = bundle.frozen_groups.length;
-        transition out_len <= out_storage.length && roots_len <= roots_storage.length && groups_len <= groups_storage.length {
+        let outcome: bool8 = match out_len <= out_storage.length && roots_len <= roots_storage.length && groups_len <= groups_storage.length {
             false -> false,
             true -> {
                 let wrote_obs: bool8 = blocks? |replay_loader|::write_relative_to_dir(output_dir, "observation.bin", @out_storage[0..out_len]);
@@ -819,7 +862,8 @@ machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_join_result_json(
@@ -845,7 +889,7 @@ machine main()
             move obs_res,
             groups_json_buffer
         );
-        match move built {
+        let outcome: bool8 = match move built {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -855,7 +899,8 @@ machine main()
                 |buffer_lib|::buffer_close(move json_buffer);
                 wrote
             }
-        }
+        };
+        outcome
     }
 
     machine append_join_json_fields(
@@ -869,7 +914,7 @@ machine main()
         crashes? Trap
         crashes? Abort {
         let step_one: |buffer_lib|::BufferGrowOutcome = append_read_outcome(move json_out, move complete_res);
-        match move step_one {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match move step_one {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 close_read_outcome(move selected_res);
                 close_read_outcome(move obs_res);
@@ -909,7 +954,8 @@ machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_unquoted_buffer(
@@ -921,14 +967,15 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@unquoted_buffer.run);
         let unquoted_length: u64 = unquoted_buffer.length;
-        transition unquoted_length <= storage.length {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match unquoted_length <= storage.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move json_out },
             true ->
                 match |buffer_lib|::buffer_push_slice(move json_out, @storage[0..unquoted_length]) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_groups } -> |buffer_lib|::buffer_push_slice(move with_groups, "}\n")
                 }
-        }
+        };
+        outcome
     }
 
     machine append_read_outcome(
@@ -938,7 +985,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match move outcome {
+        let selected_outcome: |buffer_lib|::BufferGrowOutcome = match move outcome {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dest }
@@ -948,7 +995,8 @@ machine main()
                 |buffer_lib|::buffer_close(move source_buffer);
                 move grown
             }
-        }
+        };
+        selected_outcome
 
         machine append_buffer_slice(
             dest: |buffer_lib|::ByteBuffer,
@@ -959,7 +1007,7 @@ machine main()
             crashes? Abort {
             let storage: @[u8] = |pages|::as_slice::<u8>(@src_ref.run);
             let source_length: u64 = src_ref.length;
-            match source_length <= storage.length {
+            transition source_length <= storage.length {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move dest },
                 true -> |buffer_lib|::buffer_push_slice(move dest, @storage[0..source_length])
             }
@@ -972,7 +1020,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match move outcome {
+        transition move outcome {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |buffer_lib|::buffer_close(move kept),
             |source_lib|::ReadFileOutcome::Ok { buffer as kept } -> |buffer_lib|::buffer_close(move kept)
         }

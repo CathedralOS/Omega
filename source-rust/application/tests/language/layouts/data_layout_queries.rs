@@ -357,9 +357,9 @@ fn tagged_raw_views_require_every_case_to_initialize_the_observed_bytes() {
         "{policy}
 public machine main() crashes? Trap {{
             let value: |layout|::LayoutStorage<Reading, ReadingLayout> = Reading::Temperature {{ degrees: -1i8 }};
-            transition size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 3u64 {{
+            match size_of::<|layout|::LayoutStorage<Reading, ReadingLayout>>() == 3u64 {{
                 true -> done(), false -> bad()
-            }}
+            }};
             machine done() {{}}
             machine bad() crashes Trap {{ crash Trap; }}
         }}"
@@ -368,10 +368,11 @@ public machine main() crashes? Trap {{
     assert!(checked.status.success(), "{report}");
     // DeviceError writes detail to byte two. Temperature has no field there.
     let with_view = program.replace(
-        "transition size_of",
+        "match size_of",
         "let bytes: @[u8; 3] = @value as @[u8; 3];
-            transition bytes[2] == 0u8 && size_of",
+            match bytes[2] == 0u8 && size_of",
     );
+    assert_ne!(with_view, program);
     assert_reading_refused(
         &with_view,
         "shared storage view contains bytes not initialized in every case",
@@ -444,9 +445,9 @@ fn a_layout_query_preserves_the_last_value_stored_in_a_field() {
 machine main() crashes? Trap {
     mutable cell: Cell = Cell { field: 0u16 };
     cell.field = 3u16;
-    transition size_of::<Cell>() == 2u64 && cell.field == 3u16 {
+    match size_of::<Cell>() == 2u64 && cell.field == 3u16 {
         true -> done(), false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#;
@@ -482,7 +483,7 @@ machine main() crashes? Trap {
         && alignment > 0u64 && value::<u13>() == 7u64
         && select::<u<13>>() == 11u64 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     let fixture = project::stage(
         "indexed-integer-layout-queries",
@@ -505,7 +506,7 @@ machine main() crashes? Trap {
         && extent::<13u64>() < extent::<65u64>()
         && alignment::<65u64>() == align_of::<i65>() {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     let fixture = project::stage(
         "layout-queries-at-supplied-widths",
@@ -522,7 +523,7 @@ machine main() crashes? Trap {
     match size_of::<u<Bits>>() == size_of::<u13>()
         && select::<i<Bits>>() == select::<i13>() {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     let fixture = project::stage(
         "named-integer-width-in-type-selections",
@@ -572,7 +573,7 @@ machine main() crashes? Trap {
         && size_of::<i<Wide>>() == size_of::<i65>()
         && align_of::<u<Bits>>() == align_of::<u13>() {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     let fixture = project::stage(
         "computed-width-layout",
@@ -622,10 +623,11 @@ machine small_size<T>() -> u32 requires size_of::<T>() <= 65536u64 {
     size_of::<T>() as u32
 }
 machine guarded_bytes(count: u64) -> u64 {
-    match count <= 100u64 {
+    let outcome: u64 = match count <= 100u64 {
         true -> count * size_of::<Row>(),
         false -> 0u64,
-    }
+    };
+    outcome
 }
 machine concrete_round(x: u64) -> u64 requires x <= 1000u64 {
     let a: u64 = align_of::<Row>();

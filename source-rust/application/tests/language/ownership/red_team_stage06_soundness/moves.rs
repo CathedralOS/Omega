@@ -141,14 +141,15 @@ machine main() { let _: u64 = attack(false); }",
 machine consume(token: Token) -> u64 { token.id }
 machine attack(flag: bool8) -> u64 {
     let token: Token = Token { id: 9u64 };
-    match flag {
+    let outcome: u64 = match flag {
         true -> {
             let a: u64 = consume(token);
             let b: u64 = consume(token);
             a +% b
         },
         false -> 0u64,
-    }
+    };
+    outcome
 }
 machine main() { let _: u64 = attack(true); }",
     );
@@ -160,7 +161,7 @@ machine main() { let _: u64 = attack(true); }",
 data MaybeToken { case None; case Some(token: Token); }
 machine consume(token: Token) -> u64 { token.id }
 machine consume_maybe(m: MaybeToken) -> u64 {
-    match m {
+    transition m {
         MaybeToken::Some { token } -> token.id,
         MaybeToken::None -> 0u64,
     }
@@ -260,16 +261,17 @@ fn legal_move_twins_match_psi_and_native() {
 machine consume(token: Token) -> u64 { token.id }
 machine run_case(flag: bool8) -> u64 {
     let token: Token = Token { id: 12u64 };
-    transition flag {
+    let outcome: u64 = match flag {
         true -> consume(token),
         false -> consume(token) +% 1u64
-    }
+    };
+    outcome
 }
 machine main() crashes? Trap {
     match run_case(true) == 12u64 && run_case(false) == 13u64 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 
@@ -283,16 +285,17 @@ machine release(lease: Lease) -> u64 {
 }
 machine run_case(flag: bool8) -> u64 {
     let lease: Lease = Lease { id: 11u64 };
-    transition flag {
+    let outcome: u64 = match flag {
         true -> release(lease) +% 1u64,
         false -> release(lease)
-    }
+    };
+    outcome
 }
 machine main() crashes? Trap {
     match run_case(true) == 12u64 && run_case(false) == 11u64 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 
@@ -306,7 +309,7 @@ machine main() crashes? Trap {
     let outer: Outer = Outer { a: Inner { id: 3u64 }, b: Inner { id: 4u64 } };
     let first: u64 = consume(outer.a);
     let second: u64 = consume(outer.b);
-    match first +% second == 7u64 {
+    transition first +% second == 7u64 {
         true -> {},
         false -> { crash Trap; },
     }

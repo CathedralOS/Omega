@@ -25,10 +25,10 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    transition probe() == 65u8 {
+    match probe() == 65u8 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

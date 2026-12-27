@@ -44,7 +44,7 @@ machine supply(
     profile: u8
 ) -> Selection {
     let handle: u64 = record.marker.opaque_identity;
-    transition {
+    let outcome: Selection = match {
         issued_handle == 0 || handle != issued_handle -> Selection::Refused,
         _ -> {
             let handoff: |checked|::HandoffBuildResult = |checked|::custody_build_handoff(record.custody, profile == record.profile, profile as u64);
@@ -63,7 +63,7 @@ machine supply(
                 handoff_exec_profile: handoff.build_execution_profile,
                 max_reach_mask: 0
             };
-            transition {
+            match {
                 |supplied|::validate_supplied_build_library(spec, name) != |supplied|::SUPPLIED_OK -> Selection::Refused,
                 |supplied|::supplied_library_require_execution_profile(spec, profile as u64) != |supplied|::SUPPLIED_OK -> Selection::Refused,
                 _ -> Selection::Supplied {
@@ -76,7 +76,8 @@ machine supply(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -99,7 +100,7 @@ public machine select(
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
-    transition {
+    let outcome: Selection = match {
         slot >= batch.pending || slot >= host_issued.length || slot >= host_deps.length || slot >= plan_deps.length -> Selection::Refused,
         used > plan_text.length || !|leaf|::current(record, slot, batch, profile, entry, seed) -> Selection::Refused,
         _ -> {
@@ -110,14 +111,15 @@ public machine select(
             let alias_start: u64 = alias.offset;
             let alias_len: u64 = alias.length;
             let alias_end: u64 = alias_start +| alias_len;
-            transition {
+            match {
                 request.service_count != 0 || request.deferred_count != 0 || row.service_count != 0 -> Selection::Pending,
                 !|registered|::matches_closed_bundles(plan, plan_buffers, host, host_bufs, batch, digest, bytes, inventory) -> Selection::Refused,
                 alias_start > pool.length || alias_len > pool.length - alias_start || alias_start > alias_end || alias_end > pool.length -> Selection::Refused,
                 _ -> supply(record, host_issued[slot].marker.opaque_identity, alias, @pool[alias_start..alias_end], profile)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_alias(
@@ -154,7 +156,7 @@ public machine current(
         |handles|::HANDLE_KIND_REGISTRATION,
         record.marker.opaque_identity
     );
-    transition {
+    let outcome: bool8 = match {
         !found.found || found.slot != slot || plan.status != |planner|::PLAN_OK || plan.dependency_count != batch.pending -> false,
         slot >= plan.dependency_count || slot >= plan_deps.length || record.directory >= inventory.length || used > plan_text.length -> false,
         !|leaf|::current(record, slot, batch, profile, entry, seed) -> false,
@@ -167,7 +169,7 @@ public machine current(
             let first: u64 = row.alias.offset;
             let length: u64 = row.alias.length;
             let first_end: u64 = first +| length;
-            transition {
+            match {
                 first != value.alias.offset || length != value.alias.length -> false,
                 first > pool.length || length > pool.length - first || first > first_end || first_end > pool.length -> false,
                 !same_alias(value, @pool[first..first_end]) -> false,
@@ -175,5 +177,6 @@ public machine current(
                 _ -> |identity|::matches(@record.key, digest, inventory[record.directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, @pool[start..start_end])
             }
         }
-    }
+    };
+    outcome
 }

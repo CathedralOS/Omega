@@ -48,7 +48,8 @@ public machine lookup_guest_descriptor(
     active_length: u64,
     guest_descriptor: i64
 ) -> GuestDescriptorSlot
-    requires active_length <= slots.length {
+    requires active_length <= slots.length
+{
     let index: u64 = slot_index(guest_descriptor, active_length);
     transition {
         index >= active_length || slots[index].state == DESCRIPTOR_SLOT_EMPTY ->
@@ -68,7 +69,8 @@ machine next_free_slot(
 ) -> u64
     requires index <= slots.length
     ensures result <= slots.length
-    terminates by slots.length - index {
+    terminates by slots.length - index
+{
     transition {
         index == slots.length || slots[index].state == DESCRIPTOR_SLOT_EMPTY -> index,
         _ -> next_free_slot(slots, index + 1u64)
@@ -83,12 +85,13 @@ public machine acquire_guest_descriptor(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
     let index: u64 = match native_descriptor >= 0i64 && native_descriptor <= MAX_DESCRIPTOR {
         true -> next_free_slot(@slots[0u64..table_state.active_length], table_state.first_free_slot),
         false -> slots.length
     };
-    transition index >= slots.length || index > MAX_GUEST_DESCRIPTOR_SLOT {
+    let outcome: GuestDescriptorAcquireResult = match index >= slots.length || index > MAX_GUEST_DESCRIPTOR_SLOT {
         true -> GuestDescriptorAcquireResult {
                 succeeded: false,
                 guest_descriptor: -1i64,
@@ -112,7 +115,8 @@ public machine acquire_guest_descriptor(
                 table_state: GuestDescriptorTableState { active_length: next_length, first_free_slot: index + 1u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine close_guest_descriptor_succeeded(
@@ -123,14 +127,15 @@ public machine close_guest_descriptor_succeeded(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length {
+    ensures result.first_free_slot <= result.active_length
+{
     let index: u64 = slot_index(guest_descriptor, table_state.active_length);
-    transition {
+    let outcome: GuestDescriptorTableState = match {
         index >= table_state.active_length -> table_state,
         slots[index].state != DESCRIPTOR_SLOT_OPEN || slots[index].native_descriptor < 0i32 -> table_state,
         _ -> {
             slots[index] = GuestDescriptorSlot { state: DESCRIPTOR_SLOT_EMPTY, native_descriptor: -1i32, .. };
-            transition index < table_state.first_free_slot {
+            match index < table_state.first_free_slot {
                 true -> GuestDescriptorTableState {
                         active_length: table_state.active_length,
                         first_free_slot: index
@@ -138,7 +143,8 @@ public machine close_guest_descriptor_succeeded(
                 false -> table_state
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mark_guest_descriptor_uncertain(
@@ -146,9 +152,10 @@ public machine mark_guest_descriptor_uncertain(
     active_length: u64,
     guest_descriptor: i64
 )
-    requires active_length <= slots.length {
+    requires active_length <= slots.length
+{
     let index: u64 = slot_index(guest_descriptor, active_length);
-    transition index < active_length && slots[index].state != DESCRIPTOR_SLOT_EMPTY {
+    match index < active_length && slots[index].state != DESCRIPTOR_SLOT_EMPTY {
         true -> {
             slots[index] = GuestDescriptorSlot {
                 state: DESCRIPTOR_SLOT_UNCERTAIN,
@@ -157,5 +164,5 @@ public machine mark_guest_descriptor_uncertain(
             };
         },
         false -> {}
-    }
+    };
 }

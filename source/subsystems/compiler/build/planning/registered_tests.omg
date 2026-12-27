@@ -85,12 +85,13 @@ public machine first_byte_difference(
     ) -> ByteDiff
         requires byte_index <= left_bytes.length
         requires byte_index <= right_bytes.length
-        terminates by left_bytes.length - byte_index {
-        transition byte_index < left_bytes.length {
+        terminates by left_bytes.length - byte_index
+    {
+        let outcome: ByteDiff = match byte_index < left_bytes.length {
             true -> {
-                transition byte_index < right_bytes.length {
+                match byte_index < right_bytes.length {
                     true -> {
-                        transition left_bytes[byte_index] == right_bytes[byte_index] {
+                        match left_bytes[byte_index] == right_bytes[byte_index] {
                             true -> scan(left_bytes, right_bytes, byte_index + 1u64),
                             _ -> ByteDiff { differs: true, offset: byte_index }
                         }
@@ -99,12 +100,13 @@ public machine first_byte_difference(
                 }
             },
             _ -> {
-                transition byte_index < right_bytes.length {
+                match byte_index < right_bytes.length {
                     true -> ByteDiff { differs: true, offset: byte_index },
                     _ -> ByteDiff { differs: false, offset: 0u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -116,23 +118,24 @@ public machine streams_first_difference(
     right_stderr: @[u8]
 ) -> StreamDiff {
     let d_out: ByteDiff = first_byte_difference(left_stdout, right_stdout);
-    transition d_out.differs {
+    let outcome: StreamDiff = match d_out.differs {
         true -> StreamDiff { differs: true, stream: STREAM_STDOUT, offset: d_out.offset },
         _ -> {
             let d_err: ByteDiff = first_byte_difference(left_stderr, right_stderr);
-            transition d_err.differs {
+            match d_err.differs {
                 true -> StreamDiff { differs: true, stream: STREAM_STDERR, offset: d_err.offset },
                 _ -> StreamDiff { differs: false, stream: STREAM_STDOUT, offset: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PsiTermination::expect_return`.
 public machine psi_termination_expect_return(
     term: PsiTermination
 ) -> u8 {
-    match term.kind == PSI_TERM_RETURNED {
+    transition term.kind == PSI_TERM_RETURNED {
         true -> EXPECT_OK,
         _ -> EXPECT_FAILED
     }
@@ -142,7 +145,7 @@ public machine psi_termination_expect_return(
 public machine native_termination_expect_return(
     term: NativeTermination
 ) -> u8 {
-    transition term.status.kind == |obs|::EXIT_OBS_EXITED && term.status.value == 0i32 {
+    let outcome: u8 = match term.status.kind == |obs|::EXIT_OBS_EXITED && term.status.value == 0i32 {
         true -> {
             match term.can_exit {
                 true -> EXPECT_INCOMPLETE,
@@ -150,7 +153,8 @@ public machine native_termination_expect_return(
             }
         },
         _ -> EXPECT_FAILED
-    }
+    };
+    outcome
 }
 
 // Mirrors `NativeTermination::matches` (distinguishes agreement, disagreement, and
@@ -160,9 +164,9 @@ public machine native_termination_matches(
     psi: PsiTermination
 ) -> u8 {
     let returned: bool8 = native.status.kind == |obs|::EXIT_OBS_EXITED && native.status.value == 0i32;
-    transition psi.kind == PSI_TERM_RETURNED {
+    let outcome: u8 = match psi.kind == PSI_TERM_RETURNED {
         true -> {
-            transition returned {
+            match returned {
                 true -> {
                     match native.can_exit {
                         true -> |obs|::MATCH_UNVERIFIED,
@@ -173,19 +177,19 @@ public machine native_termination_matches(
             }
         },
         _ -> {
-            transition psi.kind == PSI_TERM_CRASHED {
+            match psi.kind == PSI_TERM_CRASHED {
                 true -> {
                     let mask: u8 = |obs|::matches_crash_presentation_for_target(native.status, native.target_profile, native.host_profile, psi.crash_cause);
                     let ambig: bool8 = native.can_exit && |obs|::exit_obs_code(native.status).some;
-                    transition mask == |obs|::MATCH_TRUE && ambig {
+                    match mask == |obs|::MATCH_TRUE && ambig {
                         true -> |obs|::MATCH_UNVERIFIED,
                         _ -> mask
                     }
                 },
                 _ -> {
-                    transition psi.kind == PSI_TERM_EXITED {
+                    match psi.kind == PSI_TERM_EXITED {
                         true -> {
-                            transition !native.can_exit {
+                            match !native.can_exit {
                                 true -> |obs|::MATCH_FALSE,
                                 _ -> {
                                     let member: u8 = |obs|::matches_host_presentation(native.status, psi.exit_code, native.is_unix_host);
@@ -196,7 +200,7 @@ public machine native_termination_matches(
                                         |obs|::CRASH_TRAP
                                     );
                                     let ambig: bool8 = native.is_unix_host || returned || trap_m == |obs|::MATCH_TRUE;
-                                    transition member == |obs|::MATCH_TRUE && ambig {
+                                    match member == |obs|::MATCH_TRUE && ambig {
                                         true -> |obs|::MATCH_UNVERIFIED,
                                         _ -> member
                                     }
@@ -208,7 +212,8 @@ public machine native_termination_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compare_files` in `result.rs`.
@@ -218,21 +223,22 @@ public machine compare_file_observations(
     native_present: bool8,
     native_bytes: @[u8]
 ) -> FileDiffResult {
-    transition psi_present != native_present {
+    let outcome: FileDiffResult = match psi_present != native_present {
         true -> FileDiffResult { verdict: FILE_CMP_PRESENCE_DIFF, offset: 0u64 },
         _ -> {
-            transition !psi_present {
+            match !psi_present {
                 true -> FileDiffResult { verdict: FILE_CMP_EQUAL, offset: 0u64 },
                 _ -> {
                     let depth: ByteDiff = first_byte_difference(psi_bytes, native_bytes);
-                    transition depth.differs {
+                    match depth.differs {
                         true -> FileDiffResult { verdict: FILE_CMP_BYTE_DIFF, offset: depth.offset },
                         _ -> FileDiffResult { verdict: FILE_CMP_EQUAL, offset: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compare_observations` termination + stream comparison order in `result.rs`.
@@ -245,11 +251,11 @@ public machine compare_streams_and_termination(
     native_stderr: @[u8]
 ) -> CompareVerdict {
     let tm: u8 = native_termination_matches(native_term, psi_term);
-    transition tm == |obs|::MATCH_FALSE {
+    let outcome: CompareVerdict = match tm == |obs|::MATCH_FALSE {
         true -> CompareVerdict { code: COMPARE_DIFF_TERMINATION, offset: 0u64 },
         _ -> {
             let sd: StreamDiff = streams_first_difference(native_stdout, native_stderr, psi_stdout, psi_stderr);
-            transition sd.differs {
+            match sd.differs {
                 true -> {
                     match sd.stream == STREAM_STDOUT {
                         true -> CompareVerdict { code: COMPARE_DIFF_STDOUT, offset: sd.offset },
@@ -257,12 +263,13 @@ public machine compare_streams_and_termination(
                     }
                 },
                 _ -> {
-                    transition tm == |obs|::MATCH_UNVERIFIED {
+                    match tm == |obs|::MATCH_UNVERIFIED {
                         true -> CompareVerdict { code: COMPARE_UNAVAILABLE_TERMINATION, offset: 0u64 },
                         _ -> CompareVerdict { code: COMPARE_AGREES, offset: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

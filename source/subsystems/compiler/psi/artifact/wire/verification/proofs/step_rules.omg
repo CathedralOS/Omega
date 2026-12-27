@@ -14,7 +14,7 @@ public machine conclusions_match(
     premises: @[|prop|::Statement],
     conclusion: |prop|::Statement
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         tag == |rule|::RULE_PRIMITIVE && index == (|rule|::PRIM_JUDGMENT_TRUTH as u64) -> premises.length == 0 && conclusion.tag == |prop|::TRUTH,
         |relation|::checks(tag, index) -> |relation|::conclusions_match(bytes, tag, index, premises, conclusion),
         tag == |rule|::RULE_CONJUNCTION_INTRODUCTION ->
@@ -41,7 +41,8 @@ public machine conclusions_match(
                 }
             },
         _ -> |rule|::proof_rule_layout(tag).payload != |rule|::PAYLOAD_INVALID
-    }
+    };
+    outcome
 
     machine selected(
         bytes: @[u8],
@@ -60,23 +61,25 @@ public machine conclusions_match(
         index: u64
     ) -> bool8
         requires index <= premises.length
-        terminates by premises.length - index {
-        transition {
+        terminates by premises.length - index
+    {
+        let outcome: bool8 = match {
             index == premises.length -> true,
             conclusion.start > conclusion.end || conclusion.end > bytes.length -> false,
             _ -> {
                 let branch: |prop|::Statement = premises[index];
-                transition branch.start <= branch.end {
+                match branch.start <= branch.end {
                     false -> false,
                     true -> {
                         let span: |views|::FieldSpan = |views|::FieldSpan { offset: branch.start, length: branch.end - branch.start };
-                        transition branch.rows == conclusion.rows && |views|::view_bytes_equal(bytes, span, @bytes[conclusion.start..conclusion.end]) {
+                        match branch.rows == conclusion.rows && |views|::view_bytes_equal(bytes, span, @bytes[conclusion.start..conclusion.end]) {
                             false -> false,
                             true -> branches_match(bytes, premises, conclusion, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -1,8 +1,8 @@
 machine i32_to_u32_bits(d: i32) -> u32 {
-    transition d >= 0i32 {
+    let outcome: u32 = match d >= 0i32 {
         true -> d as u32,
         _ -> {
-            transition d == -2147483648i32 {
+            match d == -2147483648i32 {
                 true -> 2147483648u32,
                 _ -> {
                     let mag: u32 = (-d) as u32;
@@ -10,7 +10,8 @@ machine i32_to_u32_bits(d: i32) -> u32 {
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_imm19(base: u32, words: u64) -> u32 {
@@ -18,7 +19,7 @@ machine encode_imm19(base: u32, words: u64) -> u32 {
         true -> 0xffffffffu32,
         false -> (words as u32) & 0x7ffffu32
     };
-    match imm19 == 0xffffffffu32 {
+    transition imm19 == 0xffffffffu32 {
         true -> 0u32,
         false -> (base & 0xff00001fu32) | (imm19 << 5u32)
     }

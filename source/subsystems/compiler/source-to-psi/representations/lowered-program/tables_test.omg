@@ -30,8 +30,9 @@ public data TablesTestFn = machine(bufs: @mutable TablesTestBufs) reaches |vm|::
 
 public machine with_tables_bufs<const Test: TablesTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |lpir|::lowered_program_create() {
+    crashes? Trap
+{
+    match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -55,15 +56,16 @@ public machine with_tables_bufs<const Test: TablesTestFn>()
             } = move bufs;
             |lpir|::lowered_program_release(move release_program);
         }
-    }
+    };
 }
 
 machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -76,7 +78,8 @@ public machine test_machine_knowledge_body_sharing_and_dense_ids(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let st0: |kn|::MachineKnowledgeSliceState = |kn|::mk_slice_init();
     require_true(|kn|::mk_slice_len(st0) == 0u64);
 
@@ -120,7 +123,8 @@ public machine test_place_projection_interning_order_and_snapshot_rules(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable meta: |bnd|::PlaceSliceMeta = |bnd|::place_slice_meta_init();
     |bnd|::place_slice_clear_slots(@mutable bufs.place_slots[..]);
     let root: u64 = |bnd|::place_push_root_slices(@mutable meta, @mutable bufs.place_nodes[..], 1u64);
@@ -169,7 +173,8 @@ public machine test_machine_pages_and_capacity(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |lpir|::init_lowered_program(@mutable bufs.program);
     fill(@mutable bufs.program, 0u32);
     require_true(bufs.program.machine_count == DYNAMIC_MACHINE_GROWTH_COUNT && bufs.program.machine_spec_indexed_count == DYNAMIC_MACHINE_GROWTH_COUNT);
@@ -194,8 +199,9 @@ public machine test_machine_pages_and_capacity(
         requires count <= DYNAMIC_MACHINE_GROWTH_COUNT
         reaches |vm|::OsPageMemory
         terminates by DYNAMIC_MACHINE_GROWTH_COUNT - count
-        crashes? Trap {
-        transition count == DYNAMIC_MACHINE_GROWTH_COUNT {
+        crashes? Trap
+    {
+        match count == DYNAMIC_MACHINE_GROWTH_COUNT {
             true -> {},
             false -> {
                 let next: u32 = count + 1u32;
@@ -203,7 +209,7 @@ public machine test_machine_pages_and_capacity(
                 require_true(id == next);
                 fill(program, next)
             }
-        }
+        };
     }
 
     machine check(
@@ -212,15 +218,16 @@ public machine test_machine_pages_and_capacity(
     )
         requires count <= DYNAMIC_MACHINE_GROWTH_COUNT
         terminates by DYNAMIC_MACHINE_GROWTH_COUNT - count
-        crashes? Trap {
-        transition count == DYNAMIC_MACHINE_GROWTH_COUNT {
+        crashes? Trap
+    {
+        match count == DYNAMIC_MACHINE_GROWTH_COUNT {
             true -> {},
             false -> {
                 let next: u32 = count + 1u32;
                 require_true(|lpir|::find_machine_by_spec(program, next) == next);
                 check(program, next)
             }
-        }
+        };
     }
 }
 
@@ -229,7 +236,8 @@ public machine test_lowered_program_machine_spec_o1_index_epoch_and_fallback(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Fresh program activates O(1) indexing on first append_machine.
     let m0: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 10u32, spec_id: 77u32,.. });
     require_true(m0 == 1u32 && bufs.program.machine_spec_epoch == 1u16 && bufs.program.machine_spec_indexed_count == 1u32);
@@ -270,7 +278,8 @@ public machine test_lowered_program_comparison_and_crash_route_indices(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |lpir|::init_lowered_program(@mutable bufs.program);
     let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
@@ -353,7 +362,8 @@ public machine test_lowered_program_field_and_param_field_bound_indices(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |lpir|::init_lowered_program(@mutable bufs.program);
     let m1: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let m2: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
@@ -581,7 +591,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 98 places (> legacy 64 cap) with 50 children on root (> legacy 16 cap) and 97 prime slots at 100% load.
     mutable meta: |bnd|::PlaceSliceMeta = |lpe|::lp_place_slice_meta_init();
     mutable nodes: [|bnd|::PlaceNode; 98];
@@ -678,14 +689,15 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
         idx: u64
     )
         requires idx <= buf.length
-        terminates by buf.length - idx {
+        terminates by buf.length - idx
+    {
         match idx < buf.length {
             false -> {},
             true -> {
                 buf[idx] = 777u64;
                 dirty_slots(buf, idx + 1u64)
             }
-        }
+        };
     }
 
     machine intern_odd_desc(
@@ -697,7 +709,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= 20u64
         terminates by 20u64 - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < 20u64 {
             false -> {},
             true -> {
@@ -708,7 +721,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                 require_true(|lpe|::lp_intern_projection_slices(m, ns, sl, parent, seg) == cid);
                 intern_odd_desc(m, ns, sl, parent, step + 1u64)
             }
-        }
+        };
     }
 
     machine intern_even_asc(
@@ -720,7 +733,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= 20u64
         terminates by 20u64 - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < 20u64 {
             false -> {},
             true -> {
@@ -730,7 +744,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                 require_true(cid > 0u64);
                 intern_even_asc(m, ns, sl, parent, step + 1u64)
             }
-        }
+        };
     }
 
     machine intern_tail_asc(
@@ -743,7 +757,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires cur <= limit && limit <= 50u64
         terminates by limit - cur
-        crashes? Trap {
+        crashes? Trap
+    {
         match cur < limit {
             false -> {},
             true -> {
@@ -752,7 +767,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                 require_true(cid > 0u64);
                 intern_tail_asc(m, ns, sl, parent, cur + 1u64, limit)
             }
-        }
+        };
     }
 
     machine verify_sorted_root_children(
@@ -765,7 +780,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires sorted.length == 50u64 && idx <= 50u64
         terminates by 50u64 - idx
-        crashes? Trap {
+        crashes? Trap
+    {
         match idx < 50u64 {
             false -> {},
             true -> {
@@ -790,7 +806,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                     }
                 }
             }
-        }
+        };
     }
 
     machine intern_nested(
@@ -803,7 +819,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= limit && limit <= 47u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -812,7 +829,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                 require_true(cid > 0u64);
                 intern_nested(m, ns, sl, parent, step + 1u64, limit)
             }
-        }
+        };
     }
 
     machine verify_nested(
@@ -825,7 +842,8 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
     )
         requires step <= limit && limit <= 47u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -849,7 +867,7 @@ public machine test_place_projection_slices_unbounded_prime_and_sorted(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -858,7 +876,8 @@ public machine test_sealed_primitives_and_intrinsic_decls(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: |pub_facts|::Primitives;
     bindings.sealed_primitives.entries[0u64] = |pub_facts|::SealedPrimitiveEntry {
         symbol: 101u32,
@@ -934,7 +953,8 @@ public machine test_lowered_program_prefix_reset_and_fail_closed_fallback(
 )
     satisfies LoweredProgramResetTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |lpir|::init_lowered_program_for_symbols(@mutable bufs.program, 6u64);
     let first_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 1u32, spec_id: 1u32,.. });
     let second_machine: u32 = |lpir|::append_machine(@mutable bufs.program, |lpir|::LoweredMachine { sym_id: 2u32, spec_id: 2u32,.. });
@@ -1043,7 +1063,8 @@ public machine test_types_compatible_never_direction_twins(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @|lowered_types|::TypePool = @bufs.program.types.pool;
     // Positive twins: Never fits any expected type, and equal types fit.
     require_true(|lowered_types|::types_compatible(pool, |lowered_types|::TYPE_U32, |lowered_types|::TYPE_NEVER));
@@ -1059,7 +1080,8 @@ public machine test_result_variant_guard_tables_append_and_reset_twins(
 )
     satisfies TablesTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |lpir|::init_lowered_program(@mutable bufs.program);
     let excluded: |lpir|::ResultExcludedVariant = |lpir|::ResultExcludedVariant { owner: 3u64, variant_symbol: 41u32 };
     require_true(|lpir|::append_result_excluded_variant(@mutable bufs.program, excluded, 0u32));

@@ -60,20 +60,22 @@ machine main()->u8 crashes? Trap {
         let decimal:bool8=byte>=48 && byte<=57;
         let hexadecimal:bool8=decimal || (byte>=65 && byte<=70) || (byte>=97 && byte<=102);
         let next:u32 in Trapping=byte+1;
-        transition lexer_digit_in_base(byte,NumericBase::Binary)==binary
+        let selected_branch: bool8 = lexer_digit_in_base(byte,NumericBase::Binary)==binary
             && lexer_digit_in_base(byte,NumericBase::Octal)==octal
             && lexer_digit_in_base(byte,NumericBase::Decimal)==decimal
-            && lexer_digit_in_base(byte,NumericBase::Hexadecimal)==hexadecimal {
+            && lexer_digit_in_base(byte,NumericBase::Hexadecimal)==hexadecimal;
+        transition selected_branch {
             true -> scan(next, remaining - 1u32),
             _ -> failed()
         }
     }
     machine done()->u8 {
-        transition lexer_digit_value(48 as +Trapping)==0 && lexer_digit_value(57 as +Trapping)==9
+        let outcome: u8 = match lexer_digit_value(48 as +Trapping)==0 && lexer_digit_value(57 as +Trapping)==9
             && lexer_digit_value(65 as +Trapping)==10 && lexer_digit_value(70 as +Trapping)==15
             && lexer_digit_value(97 as +Trapping)==10 && lexer_digit_value(102 as +Trapping)==15 {
             true -> passed(), _ -> failed()
-        }
+        };
+        outcome
     }
     machine passed()->u8 {42}
     machine failed()->u8 {1}

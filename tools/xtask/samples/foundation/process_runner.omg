@@ -47,13 +47,13 @@ public machine command_capture_close(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition capture {
+    match capture {
         CommandCapture::Failed { kind as _kind } -> noop(),
         CommandCapture::Completed { result } -> {
             |page_arena|::arena_close(move result.stdout_arena);
             |page_arena|::arena_close(move result.stderr_arena);
         }
-    }
+    };
 
     machine noop()
         reaches none {
@@ -141,7 +141,7 @@ public machine classify_completed_capture(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition !completed.exited && !completed.timed_out && !completed.signaled {
+    let outcome: CommandCapture = match !completed.exited && !completed.timed_out && !completed.signaled {
         true ->
             match completed.error_kind {
                 |console_process|::ProcessErrorKind::ResourceExhausted -> {
@@ -159,7 +159,8 @@ public machine classify_completed_capture(
                 |console_process|::ProcessErrorKind::Unsupported -> CommandCapture::Completed { result: move completed }
             },
         false -> CommandCapture::Completed { result: move completed }
-    }
+    };
+    outcome
 }
 
 public machine run_command_captured(
@@ -242,7 +243,7 @@ public machine run_command_captured(
             true -> true,
             false -> false
         };
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: CommandCapture = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed ->
                 blocks? abort_unallocated(move spawned.process, move spawned.stdin, move spawned.stdout, move spawned.stderr),
             |page_arena|::ArenaOpenOutcome::Ready { arena as init_stdout } ->
@@ -279,7 +280,8 @@ public machine run_command_captured(
                         classify_completed_capture(move pumped)
                     }
                 }
-        }
+        };
+        outcome
 
         machine abort_unallocated(
             child: |console_process|::ChildProcess,
@@ -401,7 +403,7 @@ public machine run_command_captured(
             false -> status_errors[0]
         };
         let done: bool8 = pipe_alloc_failed || (process_exited && !next_out_open && !next_err_open);
-        transition done {
+        let outcome: CompletedCapture = match done {
             true -> {
                 close_capture_handles(move next_child, move active_writer, move stdout_reader, move stderr_reader);
                 CompletedCapture {
@@ -440,7 +442,8 @@ public machine run_command_captured(
                     next_signal_number,
                     next_wait_error
                 )
-        }
+        };
+        outcome
 
         machine step_pump_stdin(
             writer: |console_process|::PipeWriter,
@@ -452,7 +455,7 @@ public machine run_command_captured(
             reaches |program_launch|::ProgramLaunch
             crashes? Trap {
             let stdin_position: u64 = |page_arena|::minimum_u64(stdin_state[0], stdin_bytes.length);
-            transition |console_process|::pipe_writer_is_open(@writer) {
+            let outcome: |console_process|::PipeWriter = match |console_process|::pipe_writer_is_open(@writer) {
                 false -> move writer,
                 true ->
                     match stdin_position < stdin_bytes.length && !process_exited {
@@ -514,7 +517,8 @@ public machine run_command_captured(
                             |console_process|::PipeWriter { handle: 0u64 }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine poll_child_step(
@@ -532,7 +536,7 @@ public machine run_command_captured(
             blocks?
             reaches |time_host|::TimeHost
             crashes? Trap {
-            transition status_bools[0] {
+            let outcome: |console_process|::ChildProcess = match status_bools[0] {
                 true -> move child,
                 false -> {
                     let elapsed_dur: |time|::Duration = |time|::elapsed_since(start_instant);
@@ -596,7 +600,8 @@ public machine run_command_captured(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine noop()
@@ -617,7 +622,7 @@ public machine run_command_captured(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !is_open || !|console_process|::pipe_reader_is_open(pipe) {
+        let outcome: |page_arena|::PageArena = match !is_open || !|console_process|::pipe_reader_is_open(pipe) {
             true -> {
                 drain_flags[0] = false;
                 drain_flags[1] = false;
@@ -625,7 +630,8 @@ public machine run_command_captured(
                 move arena
             },
             false -> blocks? drain_loop(pipe, move arena, scratch, child_exited, false, drain_flags)
-        }
+        };
+        outcome
 
         machine drain_loop(
             pipe: @|console_process|::PipeReader,
@@ -676,7 +682,7 @@ public machine run_command_captured(
                     false
                 }
             };
-            match terminal_probe {
+            let outcome: |page_arena|::PageArena = match terminal_probe {
                 true -> {
                     drain_flags[0] = false;
                     drain_flags[1] = progressed;
@@ -776,7 +782,8 @@ public machine run_command_captured(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -861,7 +868,7 @@ public machine run_command_inherited(
         terminates?
         reaches |program_launch|::ProgramLaunch {
         let stdio: |console_process|::StdioConfig = |console_process|::stdio_inherit();
-        transition blocks? spawn_from_text_lists(executable, arguments, arg_count, working_directory, environment, env_count, stdio, 0u32) {
+        let outcome: InheritRunOutcome = match blocks? spawn_from_text_lists(executable, arguments, arg_count, working_directory, environment, env_count, stdio, 0u32) {
             |console_process|::SpawnOutcome::Error { kind } -> InheritRunOutcome::SpawnFailed { kind: kind },
             |console_process|::SpawnOutcome::Ok { child } -> {
                 let _unused_close_writer: |console_process|::ProcessUnitOutcome = |console_process|::ConsoleProcessService::close_writer(move child.stdin);
@@ -877,7 +884,8 @@ public machine run_command_inherited(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

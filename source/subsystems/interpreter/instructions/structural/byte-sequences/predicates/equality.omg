@@ -20,8 +20,9 @@ machine byte_slices_equal_loop(
     requires byte_index <= byte_count
     requires byte_count <= left_bytes.length
     requires byte_count <= right_bytes.length
-    terminates by byte_count - byte_index {
-    transition byte_count >= 32u64 && byte_index <= byte_count - 32u64 {
+    terminates by byte_count - byte_index
+{
+    let outcome: bool8 = match byte_count >= 32u64 && byte_index <= byte_count - 32u64 {
         true -> {
             let diff0: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index) ^ |byte_obs|::load_u64_le(right_bytes, byte_index);
             let diff1: u64 = |byte_obs|::load_u64_le(left_bytes, byte_index + 8u64) ^ |byte_obs|::load_u64_le(right_bytes, byte_index + 8u64);
@@ -33,7 +34,8 @@ machine byte_slices_equal_loop(
             }
         },
         false -> equal_tail(left_bytes, right_bytes, byte_count, byte_index)
-    }
+    };
+    outcome
 
     machine equal_tail(
         left_bytes: @[u8],
@@ -44,8 +46,9 @@ machine byte_slices_equal_loop(
         requires byte_index <= byte_count
         requires byte_count <= left_bytes.length
         requires byte_count <= right_bytes.length
-        terminates by byte_count - byte_index {
-        transition byte_count >= 8u64 && byte_index <= byte_count - 8u64 {
+        terminates by byte_count - byte_index
+    {
+        let outcome: bool8 = match byte_count >= 8u64 && byte_index <= byte_count - 8u64 {
             true ->
                 match |byte_obs|::load_u64_le(left_bytes, byte_index) != |byte_obs|::load_u64_le(right_bytes, byte_index) {
                     true -> false,
@@ -68,7 +71,8 @@ machine byte_slices_equal_loop(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -78,7 +82,7 @@ public machine byte_sequences_are_equal(
     right_bytes: @[u8],
     right_length: u64
 ) -> bool8 {
-    match left_length != right_length || left_length > left_bytes.length || right_length > right_bytes.length {
+    transition left_length != right_length || left_length > left_bytes.length || right_length > right_bytes.length {
         true -> false,
         false -> byte_slices_equal_loop(left_bytes, right_bytes, left_length, 0u64)
     }
@@ -92,7 +96,7 @@ public machine execute_byte_sequence_equal(
     right_bytes: @[u8],
     right_length: u64
 ) -> ByteSequenceEqualOutcome {
-    match !result_is_boolean {
+    let outcome: ByteSequenceEqualOutcome = match !result_is_boolean {
         true -> ByteSequenceEqualOutcome { status: EQUALITY_MALFORMED_RESULT, equal: false },
         false ->
             match left_length > left_bytes.length || right_length > right_bytes.length {
@@ -102,5 +106,6 @@ public machine execute_byte_sequence_equal(
                         equal: byte_sequences_are_equal(left_bytes, left_length, right_bytes, right_length)
                     }
             }
-    }
+    };
+    outcome
 }

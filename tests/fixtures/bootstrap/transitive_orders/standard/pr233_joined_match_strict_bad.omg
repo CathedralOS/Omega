@@ -20,20 +20,22 @@ machine bad_strict(
         },
         false -> first <= out.rows.length && count <= out.rows.length - first
     };
-    transition !args_ok {
+    let outcome: u64 = match !args_ok {
         true -> 0u64,
         false -> {
             let sum: u64 = first + count;
             sum + 1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable out: OutTable;
     mutable st: Scratch = Scratch { bytes: 0u64 };
-    transition bad_strict(@mutable out, @mutable st, 0u64) == 1u64 {
+    let outcome: u8 = match bad_strict(@mutable out, @mutable st, 0u64) == 1u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

@@ -19,7 +19,7 @@ machine add_expr_exit(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition state {
+    let outcome: |run|::StoreAndEncoderOutcome = match state {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -45,7 +45,8 @@ machine add_expr_exit(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine finish_expr(
         src_buf: @|buf|::ByteBuffer,
@@ -115,25 +116,25 @@ machine populate(
     let s09: |run|::StoreAndEncoderOutcome = step_exit(
         move s08,
         "production-rotr32",
-        "\nmachine rotr32(value: u32, bits: u32) -> u32\n    requires bits > 0u32 && bits < 32u32\n{\n    (value >> bits) | (value <<% (32u32 - bits))\n}\nmachine main() -> u8 {\n    match rotr32(1u32, 1u32) == 2147483648u32 && rotr32(0x12345678u32, 8u32) == 0x78123456u32\n        && rotr32(1u32, 31u32) == 2u32 { true -> 42, _ -> 7 }\n}\n",
+        "\nmachine rotr32(value: u32, bits: u32) -> u32\n    requires bits > 0u32 && bits < 32u32\n{\n    (value >> bits) | (value <<% (32u32 - bits))\n}\nmachine main() -> u8 {\n    let selected_output: u8 = match rotr32(1u32, 1u32) == 2147483648u32 && rotr32(0x12345678u32, 8u32) == 0x78123456u32\n        && rotr32(1u32, 31u32) == 2u32 { true -> 42, _ -> 7 }; selected_output\n}\n",
         42i32
     );
     let s10: |run|::StoreAndEncoderOutcome = step_exit(
         move s09,
         "shift-by-wrapping-mul-product",
-        "machine pack(b: u8, lane: u64) -> u64\n    requires lane <= 8u64\n{\n    transition lane == 8u64 {\n        true -> 0u64,\n        false -> (b as u64) << (lane *% 8u64)\n    }\n}\nmachine main() -> u8 {\n    match pack(0x2au8, 7u64) == 0x2a00000000000000u64 && pack(0x2au8, 0u64) == 0x2au64 {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        "machine pack(b: u8, lane: u64) -> u64\n    requires lane <= 8u64\n{\n    transition lane == 8u64 {\n        true -> 0u64,\n        false -> (b as u64) << (lane *% 8u64)\n    }\n}\nmachine main() -> u8 {\n    let selected_output: u8 = match pack(0x2au8, 7u64) == 0x2a00000000000000u64 && pack(0x2au8, 0u64) == 0x2au64 {\n        true -> 42,\n        _ -> 7\n    }; selected_output\n}\n",
         42i32
     );
     let s11: |run|::StoreAndEncoderOutcome = step_exit(
         move s10,
         "shift-by-saturating-add-mul",
-        "machine shift_sat(b: u8, lane: u64) -> u64\n    requires lane <= 6u64\n{\n    let a: u64 = (b as u64) << (lane *| 8u64);\n    let c: u64 = (b as u64) << (lane +| 4u64);\n    a | c\n}\nmachine main() -> u8 {\n    match shift_sat(1u8, 6u64) == ((1u64 << 48u64) | (1u64 << 10u64)) {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        "machine shift_sat(b: u8, lane: u64) -> u64\n    requires lane <= 6u64\n{\n    let a: u64 = (b as u64) << (lane *| 8u64);\n    let c: u64 = (b as u64) << (lane +| 4u64);\n    a | c\n}\nmachine main() -> u8 {\n    let selected_output: u8 = match shift_sat(1u8, 6u64) == ((1u64 << 48u64) | (1u64 << 10u64)) {\n        true -> 42,\n        _ -> 7\n    }; selected_output\n}\n",
         42i32
     );
     let s12: |run|::StoreAndEncoderOutcome = step_exit(
         move s11,
         "shift-by-saturating-sub-and-wrapping-shr",
-        "machine shift_sub_shr(b: u8, x: u64) -> u64\n    requires x <= 56u64\n{\n    let a: u64 = (b as u64) << (x -| 1u64);\n    let c: u64 = (b as u64) << (x >>% 1u64);\n    a | c\n}\nmachine main() -> u8 {\n    match shift_sub_shr(1u8, 16u64) == ((1u64 << 15u64) | (1u64 << 8u64)) {\n        true -> 42,\n        _ -> 7\n    }\n}\n",
+        "machine shift_sub_shr(b: u8, x: u64) -> u64\n    requires x <= 56u64\n{\n    let a: u64 = (b as u64) << (x -| 1u64);\n    let c: u64 = (b as u64) << (x >>% 1u64);\n    a | c\n}\nmachine main() -> u8 {\n    let selected_output: u8 = match shift_sub_shr(1u8, 16u64) == ((1u64 << 15u64) | (1u64 << 8u64)) {\n        true -> 42,\n        _ -> 7\n    }; selected_output\n}\n",
         42i32
     );
     let s13: |run|::StoreAndEncoderOutcome = step_refuse(move s12, "anonymous-operands", "machine main()->u8 {1 <<% 1}", 1i32);
@@ -194,7 +195,7 @@ public machine main()
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
         let root_raw: @[u8] = |pages|::as_slice::<u8>(@root_buf.run);
-        transition root_buf.length <= root_raw.length {
+        let outcome: i32 = match root_buf.length <= root_raw.length {
             false -> 1i32,
             true ->
                 match |run|::case_store_open() {
@@ -221,6 +222,7 @@ public machine main()
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

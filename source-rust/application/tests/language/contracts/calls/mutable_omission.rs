@@ -127,7 +127,7 @@ machine pass(input: u8) -> u8 reaches none { input }
 machine main() crashes? Trap {
     mutable worker: Worker = Worker { .. };
     worker.action = pass;
-    transition invoke worker.action(17u8) == 17u8 { true -> done(), false -> wrong() }
+    match invoke worker.action(17u8) == 17u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;
@@ -148,7 +148,7 @@ machine read<'r>(input: @'r u8, previous: @'r u8) -> u8 {
 machine main() crashes? Trap {
     let first: u8 = 9;
     let next: u8 = 17;
-    transition read(@next, @first) == 17u8 { true -> done(), false -> wrong() }
+    match read(@next, @first) == 17u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }"#;

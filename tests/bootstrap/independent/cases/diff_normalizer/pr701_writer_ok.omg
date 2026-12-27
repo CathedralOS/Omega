@@ -13,7 +13,7 @@ machine advance(position: u64) -> u64
 machine fill(output: @mutable [u8], start: u64, limit: u64) -> u8
     requires start <= limit, limit <= 100u64 {
     let position: u64 = advance(start);
-    match output.length >= 8u64 && limit + 8u64 <= output.length {
+    transition output.length >= 8u64 && limit + 8u64 <= output.length {
         true -> append_word(output, position),
         false -> 0u8
     }

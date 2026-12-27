@@ -60,16 +60,18 @@ public machine unconstrained_type_ref(
         current: u32,
         rem_hops: u64
     ) -> u32
-        terminates by rem_hops {
+        terminates by rem_hops
+    {
         let index: u64 = current as u64;
-        transition rem_hops > 0u64 && index < nodes.length {
+        let outcome: u32 = match rem_hops > 0u64 && index < nodes.length {
             false -> current,
             true ->
                 match nodes[index].kind == KIND_CONSTRAINED {
                     true -> unwrap_loop(nodes, nodes[index].inner, rem_hops - 1u64),
                     _ -> current
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -85,7 +87,7 @@ public machine collect_recast_storage(
     out_storage: @mutable [u32]
 ) -> RecastOutcome {
     let node_cap: u64 = nodes.length;
-    match visited.length < node_cap || node_cap > MAX_RECAST_WALK_EDGES {
+    let outcome: RecastOutcome = match visited.length < node_cap || node_cap > MAX_RECAST_WALK_EDGES {
         true -> RecastOutcome { status: RECAST_ERR_CAPACITY, count: 0u64 },
         _ -> {
             let budget: WalkBudget = compute_walk_budget(nodes, 0u64, 1u64 + node_cap);
@@ -97,7 +99,8 @@ public machine collect_recast_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine compute_walk_budget(
         rows: @[TypeRefNode],
@@ -105,8 +108,9 @@ public machine collect_recast_storage(
         accumulator: u64
     ) -> WalkBudget
         requires index <= rows.length && accumulator <= MAX_RECAST_WALK_EDGES + MAX_RECAST_WALK_EDGES + 1u64
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: WalkBudget = match index < rows.length {
             false -> WalkBudget { ok: true, steps: accumulator + accumulator + 2u64 },
             true -> {
                 let node: TypeRefNode = rows[index];
@@ -132,7 +136,8 @@ public machine collect_recast_storage(
                     true -> compute_walk_budget(rows, index + 1u64, accumulator + add)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_u8(
@@ -141,14 +146,15 @@ public machine collect_recast_storage(
         index: u64
     )
         requires byte_length <= buffer.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        match index < byte_length {
             false -> {},
             true -> {
                 buffer[index] = 0u8;
                 clear_u8(buffer, byte_length, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_data_members(
@@ -162,8 +168,9 @@ public machine collect_recast_storage(
     ) -> PushMembersOutcome
         requires end_idx <= members.length && index <= end_idx && top <= pending.length
         ensures result.top <= pending.length
-        terminates by end_idx - index {
-        transition index < end_idx {
+        terminates by end_idx - index
+    {
+        let outcome: PushMembersOutcome = match index < end_idx {
             false -> PushMembersOutcome { ok: true, has_current: has_last, current: last_ref, top: top },
             true -> {
                 let mask: MemberField = members[index];
@@ -183,7 +190,8 @@ public machine collect_recast_storage(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -200,8 +208,9 @@ public machine collect_recast_storage(
         remaining_steps: u64
     ) -> RecastOutcome
         requires node_cap == nodes.length && node_cap <= visited.length && top <= pending.length && has_cur <= 1u64 && out_len <= out_storage.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: RecastOutcome = match remaining_steps > 0u64 {
             false ->
                 match has_cur == 0u64 && top == 0u64 {
                     true -> RecastOutcome { status: RECAST_OK, count: out_len },
@@ -348,6 +357,7 @@ public machine collect_recast_storage(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

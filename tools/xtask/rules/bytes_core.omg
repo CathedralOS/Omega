@@ -106,7 +106,7 @@ public machine copy_bytes<'target_life, 'source_life>(
         requires total <= destination.length && total <= source.length && offset <= total
         reaches none
         terminates by total - offset {
-        transition {
+        match {
             total >= 32u64 && offset <= total - 32u64 -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                 |byte_obs|::store_u64_le(destination, offset + 8u64, |byte_obs|::load_u64_le(source, offset + 8u64));
@@ -123,7 +123,7 @@ public machine copy_bytes<'target_life, 'source_life>(
                 copy_step(destination, source, offset + 1u64, total)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -145,7 +145,7 @@ public machine slice_equal(
         requires left.length == right.length && offset <= left.length
         reaches none
         terminates by left.length - offset {
-        transition {
+        let outcome: bool8 = match {
             left.length >= 32u64 && offset <= left.length - 32u64 ->
                 match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
                         right,
@@ -168,7 +168,8 @@ public machine slice_equal(
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -189,7 +190,7 @@ public machine slice_compare_lex(
         requires limit <= left.length && limit <= right.length && offset <= limit
         reaches none
         terminates by limit - offset {
-        transition {
+        let outcome: i8 = match {
             limit >= 8u64 && offset <= limit - 8u64 ->
                 match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) {
                     true -> compare_step(left, right, offset + 8u64, limit),
@@ -205,7 +206,8 @@ public machine slice_compare_lex(
                             false -> 0
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_bytes(
@@ -217,7 +219,7 @@ public machine slice_compare_lex(
         requires limit <= left.length && limit <= right.length && offset <= limit
         reaches none
         terminates by limit - offset {
-        transition offset < limit {
+        let outcome: i8 = match offset < limit {
             true ->
                 match left[offset] < right[offset] {
                     true -> -1,
@@ -236,7 +238,8 @@ public machine slice_compare_lex(
                             false -> 0
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -271,13 +274,14 @@ public machine find_byte_from(
 ) -> FindOutcome
     ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= start_offset && index < haystack.length })
     reaches none {
-    transition start_offset <= haystack.length {
+    let outcome: FindOutcome = match start_offset <= haystack.length {
         false -> FindOutcome::NotFound,
         true -> {
             let spread: u64 = (needle as u64) *% 0x0101_0101_0101_0101u64;
             scan_words(haystack, needle, spread, start_offset)
         }
-    }
+    };
+    outcome
 
     machine scan_words(
         haystack: @[u8],
@@ -289,7 +293,7 @@ public machine find_byte_from(
         ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index < haystack.length })
         reaches none
         terminates by haystack.length - offset {
-        transition {
+        let outcome: FindOutcome = match {
             haystack.length >= 8u64 && offset <= haystack.length - 8u64 -> {
                 let word: u64 = |byte_obs|::load_u64_le(haystack, offset);
                 let diff: u64 = word ^ spread_word;
@@ -301,7 +305,8 @@ public machine find_byte_from(
             },
             offset < haystack.length -> scan_bytes(haystack, needle, offset, haystack.length),
             _ -> FindOutcome::NotFound
-        }
+        };
+        outcome
     }
 
     machine scan_bytes(
@@ -314,14 +319,15 @@ public machine find_byte_from(
         ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index < limit })
         reaches none
         terminates by limit - offset {
-        transition offset < limit {
+        let outcome: FindOutcome = match offset < limit {
             false -> FindOutcome::NotFound,
             true ->
                 match haystack[offset] == needle {
                     true -> FindOutcome::Found { index: offset },
                     false -> scan_bytes(haystack, needle, offset + 1u64, limit)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -344,7 +350,7 @@ public machine rfind_byte(
         ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < remaining_count })
         reaches none
         terminates by remaining_count {
-        transition {
+        let outcome: FindOutcome = match {
             remaining_count >= 8u64 -> {
                 let start: u64 = remaining_count - 8u64;
                 let word: u64 = |byte_obs|::load_u64_le(haystack, start);
@@ -357,7 +363,8 @@ public machine rfind_byte(
             },
             remaining_count > 0u64 -> scan_bytes(haystack, needle, 0u64, remaining_count),
             _ -> FindOutcome::NotFound
-        }
+        };
+        outcome
     }
 
     machine scan_bytes(
@@ -370,14 +377,15 @@ public machine rfind_byte(
         ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index < remaining_count })
         reaches none
         terminates by remaining_count - floor {
-        transition remaining_count > floor {
+        let outcome: FindOutcome = match remaining_count > floor {
             false -> FindOutcome::NotFound,
             true ->
                 match haystack[remaining_count - 1u64] == needle {
                     true -> FindOutcome::Found { index: remaining_count - 1u64 },
                     false -> scan_bytes(haystack, needle, floor, remaining_count - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -388,7 +396,7 @@ public machine find_subslice_from(
 ) -> FindOutcome
     ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= start_offset && index <= haystack.length && (haystack.length - index) >= needle.length })
     reaches none {
-    transition needle.length == 0 {
+    let outcome: FindOutcome = match needle.length == 0 {
         true ->
             match start_offset <= haystack.length {
                 true -> FindOutcome::Found { index: start_offset },
@@ -402,7 +410,8 @@ public machine find_subslice_from(
                     scan(haystack, needle, start_offset, (max_start - start_offset) + 1)
                 }
             }
-    }
+    };
+    outcome
 
     machine scan(
         haystack: @[u8],
@@ -417,7 +426,7 @@ public machine find_subslice_from(
         ensures (match result { FindOutcome::NotFound { } -> true, FindOutcome::Found { index } -> index >= offset && index <= haystack.length && (haystack.length - index) >= needle.length })
         reaches none
         terminates by remaining_attempts {
-        transition remaining_attempts > 0 {
+        let outcome: FindOutcome = match remaining_attempts > 0 {
             false -> FindOutcome::NotFound,
             true ->
                 match offset <= haystack.length && (haystack.length - offset) >= needle.length {
@@ -428,7 +437,8 @@ public machine find_subslice_from(
                             false -> scan(haystack, needle, offset + 1, remaining_attempts - 1)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -474,14 +484,15 @@ machine trim_count_leading(
     reaches none
     terminates by remaining_count
     ensures result <= text.length {
-    transition remaining_count > 0 {
+    let outcome: u64 = match remaining_count > 0 {
         false -> offset,
         true ->
             match is_ascii_whitespace(text[offset]) {
                 true -> trim_count_leading(text, offset + 1, remaining_count - 1),
                 false -> offset
             }
-    }
+    };
+    outcome
 }
 
 machine trim_count_trailing(
@@ -493,7 +504,7 @@ machine trim_count_trailing(
     reaches none
     terminates by remaining_count
     ensures result >= start_offset && result <= text.length {
-    transition remaining_count > 0 {
+    let outcome: u64 = match remaining_count > 0 {
         false -> start_offset,
         true -> {
             let tail_index: u64 = start_offset + remaining_count;
@@ -507,7 +518,8 @@ machine trim_count_trailing(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_u64_decimal(
@@ -528,7 +540,7 @@ public machine parse_u64_decimal(
         requires remaining_count <= text.length && offset == text.length - remaining_count
         reaches none
         terminates by remaining_count {
-        transition remaining_count > 0 {
+        let outcome: U64ParseOutcome = match remaining_count > 0 {
             false -> U64ParseOutcome::Ok { value: accumulated },
             true -> {
                 let digit_byte: u8 = text[offset];
@@ -549,7 +561,8 @@ public machine parse_u64_decimal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -560,7 +573,7 @@ public machine format_u64(
     requires output.length >= 20
     reaches none
     ensures result <= output.length {
-    transition number_value == 0 {
+    let outcome: u64 = match number_value == 0 {
         true -> {
             output[0] = 48;
             1
@@ -571,7 +584,8 @@ public machine format_u64(
             copy_reversed(@reverse_digits[..], digit_count, output, 0, digit_count);
             digit_count
         }
-    }
+    };
+    outcome
 
     machine collect_digits(
         remaining_value: u64,
@@ -582,14 +596,15 @@ public machine format_u64(
         reaches none
         terminates by remaining_value
         ensures result <= 20 {
-        transition remaining_value > 0 && written < 20 {
+        let outcome: u64 = match remaining_value > 0 && written < 20 {
             false -> written,
             true -> {
                 let digit: u8 = ((remaining_value % 10) as u8) + 48;
                 reverse_digits[written] = digit;
                 collect_digits(remaining_value / 10, reverse_digits, written + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine copy_reversed(
@@ -606,13 +621,13 @@ public machine format_u64(
             && offset == total_digits - remaining_count
         reaches none
         terminates by remaining_count {
-        transition remaining_count > 0 {
+        match remaining_count > 0 {
             false -> {},
             true -> {
                 output[offset] = reverse_digits[remaining_count - 1];
                 copy_reversed(reverse_digits, total_digits, output, offset + 1, remaining_count - 1)
             }
-        }
+        };
     }
 }
 
@@ -624,7 +639,7 @@ public machine buffer_allocate(
     reaches |vm_api|::OsPageMemory {
     let requested: u64 = max_u64(minimum_capacity, 1);
     let rounded: u64 = |vm_api|::page_round_up_4k(requested);
-    transition rounded == 0 || rounded < requested {
+    let outcome: BufferCreateOutcome = match rounded == 0 || rounded < requested {
         true -> BufferCreateOutcome::Failed,
         false ->
             match |pages|::allocate_bytes(rounded) {
@@ -633,7 +648,8 @@ public machine buffer_allocate(
                     BufferCreateOutcome::Ok { buffer: DynamicBytes { run: move live_run, length: 0 } }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine buffer_release(
@@ -681,7 +697,7 @@ public machine buffer_reserve(
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
         let rounded: u64 = |vm_api|::page_round_up_4k(required_capacity);
-        transition rounded == 0 || rounded < required_capacity {
+        let outcome: BufferAppendOutcome = match rounded == 0 || rounded < required_capacity {
             true -> BufferAppendOutcome::Failed { buffer: move buffer },
             false ->
                 match |pages|::allocate_bytes(rounded) {
@@ -700,7 +716,8 @@ public machine buffer_reserve(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine copy_run_into_slice<'old_life, 'new_life>(
             source_run: @'old_life |pages|::PageBuffer<u8>,
@@ -722,7 +739,7 @@ public machine buffer_append_bytes(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let current_length: u64 = min_u64(buffer.length, buffer.run.count);
-    transition bytes.length >(18446744073709551615 - current_length) {
+    let outcome: BufferAppendOutcome = match bytes.length >(18446744073709551615 - current_length) {
         true -> BufferAppendOutcome::Failed { buffer: move buffer },
         false -> {
             let needed_capacity: u64 = current_length + bytes.length;
@@ -745,7 +762,8 @@ public machine buffer_append_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine buffer_append_byte(
@@ -791,14 +809,15 @@ public machine last_separator_index(
         requires remaining_count <= path.length
         reaches none
         terminates by remaining_count {
-        transition remaining_count > 0 {
+        let outcome: FindOutcome = match remaining_count > 0 {
             false -> FindOutcome::NotFound,
             true ->
                 match is_path_separator(path[remaining_count - 1]) {
                     true -> FindOutcome::Found { index: remaining_count - 1 },
                     false -> scan(path, remaining_count - 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -807,7 +826,7 @@ public machine path_parent_span(
 ) -> ByteSpan
     reaches none
     ensures result.start <= result.end_offset && result.end_offset <= path.length {
-    transition last_separator_index(path) {
+    let outcome: ByteSpan = match last_separator_index(path) {
         FindOutcome::NotFound -> ByteSpan { start: 0, end_offset: 0 },
         FindOutcome::Found { index } ->
             match index < path.length {
@@ -818,14 +837,15 @@ public machine path_parent_span(
                         false -> ByteSpan { start: 0, end_offset: index }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_parent<'a>(
     path: @'a [u8]
 ) -> @'a [u8]
     reaches none {
-    transition last_separator_index(path) {
+    let outcome: @'a [u8] = match last_separator_index(path) {
         FindOutcome::NotFound -> @path[0..0],
         FindOutcome::Found { index } ->
             match index < path.length {
@@ -836,7 +856,8 @@ public machine path_parent<'a>(
                         false -> @path[0..index]
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_file_name_span(
@@ -844,28 +865,30 @@ public machine path_file_name_span(
 ) -> ByteSpan
     reaches none
     ensures result.start <= result.end_offset && result.end_offset <= path.length {
-    transition last_separator_index(path) {
+    let outcome: ByteSpan = match last_separator_index(path) {
         FindOutcome::NotFound -> ByteSpan { start: 0, end_offset: path.length },
         FindOutcome::Found { index } ->
             match index < path.length {
                 false -> ByteSpan { start: 0, end_offset: 0 },
                 true -> ByteSpan { start: index + 1, end_offset: path.length }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_file_name<'a>(
     path: @'a [u8]
 ) -> @'a [u8]
     reaches none {
-    transition last_separator_index(path) {
+    let outcome: @'a [u8] = match last_separator_index(path) {
         FindOutcome::NotFound -> path,
         FindOutcome::Found { index } ->
             match index < path.length {
                 false -> @path[0..0],
                 true -> @path[(index + 1)..path.length]
             }
-    }
+    };
+    outcome
 }
 
 public machine path_join_to_buffer(
@@ -893,7 +916,7 @@ public machine path_join_to_buffer(
             },
         false -> child
     };
-    transition trimmed_base.length == 0 {
+    let outcome: BufferAppendOutcome = match trimmed_base.length == 0 {
         true -> buffer_append_bytes(move buffer, child),
         false ->
             match trimmed_child.length == 0 {
@@ -913,7 +936,8 @@ public machine path_join_to_buffer(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine buffer_append_posix_path(
@@ -937,7 +961,7 @@ public machine buffer_append_posix_path(
         crashes? Abort
         reaches |vm_api|::OsPageMemory
         terminates by remaining_count {
-        transition remaining_count > 0 {
+        let outcome: BufferAppendOutcome = match remaining_count > 0 {
             false -> BufferAppendOutcome::Ok { buffer: move buffer },
             true -> {
                 let byte_view: u8 = path_view[offset];
@@ -950,7 +974,8 @@ public machine buffer_append_posix_path(
                     BufferAppendOutcome::Ok { buffer as next_buffer } -> step(move next_buffer, path_view, offset + 1, remaining_count - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -961,7 +986,7 @@ public machine buffer_append_stripped_windows_path(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition path.length >= 8 && starts_with(path, "\\\\?\\UNC\\") {
+    let outcome: BufferAppendOutcome = match path.length >= 8 && starts_with(path, "\\\\?\\UNC\\") {
         true ->
             match buffer_append_bytes(move buffer, "\\\\") {
                 BufferAppendOutcome::Failed { buffer as failed_buffer } -> BufferAppendOutcome::Failed { buffer: move failed_buffer },
@@ -972,21 +997,23 @@ public machine buffer_append_stripped_windows_path(
                 true -> buffer_append_bytes(move buffer, @path[4..path.length]),
                 false -> buffer_append_bytes(move buffer, path)
             }
-    }
+    };
+    outcome
 }
 
 public machine needs_win32_extended_prefix(
     path: @[u8]
 ) -> bool8
     reaches none {
-    transition path.length >= 240 {
+    let outcome: bool8 = match path.length >= 240 {
         false -> false,
         true -> {
             let first_byte: u8 = path[0];
             let is_alpha: bool8 = (first_byte >= 65 && first_byte <= 90) || (first_byte >= 97 && first_byte <= 122);
             is_alpha && path[1] == 58 && (path[2] == 47 || path[2] == 92)
         }
-    }
+    };
+    outcome
 }
 
 public machine build_win32_extended_path(
@@ -995,7 +1022,7 @@ public machine build_win32_extended_path(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition buffer_allocate(path.length +| 8) {
+    let outcome: BufferCreateOutcome = match buffer_allocate(path.length +| 8) {
         BufferCreateOutcome::Failed -> BufferCreateOutcome::Failed,
         BufferCreateOutcome::Ok { buffer as created } -> {
             mutable mut_path: DynamicBytes = move created;
@@ -1017,7 +1044,8 @@ public machine build_win32_extended_path(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_backslash_path(
         destination: @mutable [u8],
@@ -1027,7 +1055,7 @@ public machine build_win32_extended_path(
         requires destination.length >= 4 && source.length <= destination.length - 4 && offset <= source.length
         terminates by source.length - offset
         reaches none {
-        transition offset < source.length {
+        match offset < source.length {
             false -> {},
             true -> {
                 let source_byte: u8 = source[offset];
@@ -1038,7 +1066,7 @@ public machine build_win32_extended_path(
                 destination[4 + offset] = mapped_byte;
                 copy_backslash_path(destination, source, offset + 1)
             }
-        }
+        };
     }
 }
 
@@ -1121,7 +1149,7 @@ public machine ensure_parent_directory(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: WriteOutcome = match |byte_obs|::no_nul(path) {
         false -> WriteOutcome::InvalidPath,
         true ->
             match last_separator_index(path) {
@@ -1138,7 +1166,8 @@ public machine ensure_parent_directory(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine create_dir_all_checked(
         parent: @[u8]
@@ -1147,7 +1176,7 @@ public machine ensure_parent_directory(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition needs_win32_extended_prefix(parent) {
+        let outcome: WriteOutcome = match needs_win32_extended_prefix(parent) {
             false -> blocks? create_dir_all_slice(parent),
             true ->
                 match build_win32_extended_path(parent) {
@@ -1160,21 +1189,23 @@ public machine ensure_parent_directory(
                         created
                     }
                 }
-        }
+        };
+        outcome
 
         machine create_dir_all_slice(
             target_path: @[u8]
         ) -> WriteOutcome
             blocks?
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(target_path) {
+            let outcome: WriteOutcome = match |byte_obs|::no_nul(target_path) {
                 false -> WriteOutcome::InvalidPath,
                 true ->
                     match blocks? |fs_api|::Filesystem::create_dir_all(target_path as + |fs_paths|::Path) {
                         |fs_api|::UnitResult::Ok -> WriteOutcome::Ok,
                         |fs_api|::UnitResult::Error { kind as _ } -> WriteOutcome::Failed
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1188,7 +1219,7 @@ public machine read_arg0(
     reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
     mutable mutable_storage: DynamicBytes = move storage;
     let first_read: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(0, |pages|::as_mut_slice::<u8>(@mutable mutable_storage.run));
-    transition first_read {
+    let outcome: ArgReadOutcome = match first_read {
         |args_svc|::ArgumentRead::End -> {
             buffer_set_length(@mutable mutable_storage, 0);
             ArgReadOutcome::End { buffer: move mutable_storage }
@@ -1208,7 +1239,8 @@ public machine read_arg0(
             },
         |args_svc|::ArgumentRead::InvalidEncoding { index as _ } -> ArgReadOutcome::Failed { buffer: move mutable_storage },
         |args_svc|::ArgumentRead::Error -> ArgReadOutcome::Failed { buffer: move mutable_storage }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_to_buffer(
@@ -1220,10 +1252,11 @@ public machine canonicalize_to_buffer(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: CanonicalPathOutcome = match |byte_obs|::no_nul(path) {
         false -> CanonicalPathOutcome::Failed { buffer: move buffer },
         true -> blocks? try_canonicalize(path, move buffer, 4096)
-    }
+    };
+    outcome
 
     machine try_canonicalize(
         path: @[u8],
@@ -1235,7 +1268,7 @@ public machine canonicalize_to_buffer(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition buffer_reserve(move buffer, target_capacity) {
+        let outcome: CanonicalPathOutcome = match buffer_reserve(move buffer, target_capacity) {
             BufferAppendOutcome::Failed { buffer as failed_buffer } -> CanonicalPathOutcome::Failed { buffer: move failed_buffer },
             BufferAppendOutcome::Ok { buffer as ready_buffer } -> {
                 mutable mutable_buffer: DynamicBytes = move ready_buffer;
@@ -1274,7 +1307,8 @@ public machine canonicalize_to_buffer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_canonicalize(
@@ -1283,14 +1317,15 @@ public machine canonicalize_to_buffer(
     ) -> |fs_api|::UnitResult
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: |fs_api|::UnitResult = match |byte_obs|::no_nul(path) {
             false -> |fs_api|::UnitResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
             true ->
                 match out_slice.length >= 1 {
                     false -> |fs_api|::UnitResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
                     true -> blocks? |fs_api|::Filesystem::canonicalize(path as + |fs_paths|::Path, out_slice)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1302,7 +1337,7 @@ public machine discover_current_repository(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition blocks? canonicalize_to_buffer(".", move root_buffer) {
+    let outcome: RepoDiscoverOutcome = match blocks? canonicalize_to_buffer(".", move root_buffer) {
         CanonicalPathOutcome::Failed { buffer as failed_buffer } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed_buffer },
         CanonicalPathOutcome::Ok { buffer as cwd_buffer } ->
             match buffer_allocate(cwd_buffer.length +| 16) {
@@ -1322,7 +1357,8 @@ public machine discover_current_repository(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine ascend_for_root(
         candidate_buffer: DynamicBytes
@@ -1335,7 +1371,7 @@ public machine discover_current_repository(
         let candidate_view: @[u8] = |pages|::as_slice::<u8>(@candidate_buffer.run);
         let candidate_slice: @[u8] = @candidate_view[0..min_u64(candidate_buffer.length, candidate_view.length)];
         let is_workspace: bool8 = blocks? has_workspace_markers(candidate_slice);
-        transition is_workspace {
+        let outcome: RepoDiscoverOutcome = match is_workspace {
             true -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
             false -> {
                 let is_git_root: bool8 = blocks? join_exists(candidate_slice, ".git", false);
@@ -1356,7 +1392,8 @@ public machine discover_current_repository(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_workspace_markers(
@@ -1371,7 +1408,7 @@ public machine discover_current_repository(
             false -> false,
             true -> blocks? join_exists(directory, "tools/xtask/build.omg", true)
         };
-        match has_xtask {
+        transition has_xtask {
             false -> false,
             true -> blocks? join_exists(directory, "build.omg", true)
         }
@@ -1386,7 +1423,7 @@ public machine discover_current_repository(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition buffer_allocate(base.length +| relative.length +| 4) {
+        let outcome: bool8 = match buffer_allocate(base.length +| relative.length +| 4) {
             BufferCreateOutcome::Failed -> false,
             BufferCreateOutcome::Ok { buffer as path_buffer } -> {
                 let path_step1: DynamicBytes = match buffer_append_bytes(move path_buffer, base) {
@@ -1411,7 +1448,8 @@ public machine discover_current_repository(
                 buffer_release(move joined_buffer);
                 found
             }
-        }
+        };
+        outcome
     }
 
     machine query_path_exists(
@@ -1422,7 +1460,7 @@ public machine discover_current_repository(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(path) {
             false -> false,
             true ->
                 match needs_win32_extended_prefix(path) {
@@ -1439,7 +1477,8 @@ public machine discover_current_repository(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine query_metadata_slice(
             target_path: @[u8],
@@ -1447,7 +1486,7 @@ public machine discover_current_repository(
         ) -> bool8
             blocks?
             reaches |fs_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(target_path) {
+            let outcome: bool8 = match |byte_obs|::no_nul(target_path) {
                 false -> false,
                 true ->
                     match blocks? |fs_api|::Filesystem::metadata_path(target_path as + |fs_paths|::Path) {
@@ -1458,7 +1497,8 @@ public machine discover_current_repository(
                                 true -> is_regular_file_kind(meta.kind)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }

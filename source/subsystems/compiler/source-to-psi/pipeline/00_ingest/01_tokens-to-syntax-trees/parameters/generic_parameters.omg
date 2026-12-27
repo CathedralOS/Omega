@@ -68,14 +68,15 @@ public machine parse_generic_parameters(
     tables: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |input|::cursor_code(stream, cursor) == LESS {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
                 binders: |decl|::GenericParameters { .. },
                 after_header: cursor
             },
         true -> {
-            transition |refs|::stack_create() {
+            match |refs|::stack_create() {
                 |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
                 |refs|::StackCreateOutcome::Ok { stack as created } -> {
                     mutable stack: |refs|::Stack = move created;
@@ -85,7 +86,8 @@ public machine parse_generic_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_generic_parameters_with_stack(
@@ -97,8 +99,9 @@ public machine parse_generic_parameters_with_stack(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition |input|::cursor_code(stream, cursor) == LESS {
+    crashes? Trap
+{
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == LESS {
         false -> Result::Parsed {
                 binders: |decl|::GenericParameters { .. },
                 after_header: cursor
@@ -119,7 +122,8 @@ public machine parse_generic_parameters_with_stack(
                 |tokens|::COMPACT_MAX_TOKENS
             )
         }
-    }
+    };
+    outcome
 }
 
 machine expected(
@@ -141,17 +145,18 @@ machine parse_list(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0 {
+    crashes? Trap
+{
+    let outcome: Result = match remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            transition parse_binder(source, stream, cursor, generation, syntax, lifetimes, types, tables, stack) {
+            match parse_binder(source, stream, cursor, generation, syntax, lifetimes, types, tables, stack) {
                 Binder::Incomplete -> Result::Incomplete,
                 Binder::Refused { error, site } -> Result::Refused { error: error, site: site },
                 Binder::Taken { rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition {
+                    match {
                         code == |input|::PUNCT_COMMA -> parse_list(source, stream, next, generation, syntax, lifetimes, types, tables, stack, remaining - 1),
                         code == GREATER ->
                             Result::Parsed {
@@ -166,7 +171,8 @@ machine parse_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Binder [copy] {
@@ -202,17 +208,19 @@ machine duplicate(
     offset: u32
 ) -> bool8
     terminates by 4294967295u32 - offset
-    crashes? Trap {
+    crashes? Trap
+{
     let lifetime: u64 = (lifetimes as u64) + (offset as u64);
     let index: u64 = (types as u64) + (offset as u64);
     let named_lifetime: bool8 = lifetime < (page.lifetime_count as u64) && lifetime < page.lifetimes.length;
     let named_type: bool8 = index < (page.type_count as u64) && index < page.types.length;
-    transition {
+    let outcome: bool8 = match {
         (!named_lifetime && !named_type) || offset == 4294967295u32 -> false,
         named_lifetime && same_name(source, name, |decl|::gen_lifetimes_get(page, lifetime).source_span.span) -> true,
         named_type && same_name(source, name, |decl|::gen_types_get(page, index).name.source_span.span) -> true,
         _ -> duplicate(source, name, page, lifetimes, types, offset + 1u32)
-    }
+    };
+    outcome
 }
 
 machine same_name(
@@ -220,7 +228,8 @@ machine same_name(
     left: |spans|::SyntaxSpan,
     right: |spans|::SyntaxSpan
 ) -> bool8
-    crashes? Trap {
+    crashes? Trap
+{
     left.start <= left.end && left.end <= source.length && right.start <= right.end && right.end <= source.length && |keywords|::lexeme_equals(
         @source[(left.start as u64)..(left.end as u64)],
         @source[(right.start as u64)..(right.end as u64)]
@@ -232,10 +241,11 @@ machine removed_bound(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> |spans|::SyntaxSpan {
-    match |input|::take_identifier(stream, cursor, generation) {
+    let outcome: |spans|::SyntaxSpan = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Taken { member,.. } -> member.source_span.span,
         _ -> |spans|::SyntaxSpan { .. }
-    }
+    };
+    outcome
 }
 
 machine parse_binder(
@@ -249,12 +259,13 @@ machine parse_binder(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap {
+    crashes? Trap
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let is_some: bool8 = word(source, stream, cursor, "some") && |tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, next));
     let is_const: bool8 = word(source, stream, cursor, "const");
-    transition {
+    let outcome: Binder = match {
         code == |input|::PUNCT_LEFT_BRACKET -> refuse(cursor, Issue::LeadingBounds),
         code == TICK && tables.generics.type_count != types -> refuse(cursor, Issue::LateLifetime),
         is_some && !(syntax in Syntax::DataDeclaration) -> refuse(cursor, Issue::SomeOutsideData),
@@ -263,20 +274,20 @@ machine parse_binder(
                 true -> next,
                 false -> cursor
             };
-            transition |input|::take_identifier(stream, at_name, generation) {
+            match |input|::take_identifier(stream, at_name, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Binder::Refused { error: Error::Identifier { refusal: refusal }, site: at_name },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let name: |spans|::SyntaxSpan = member.source_span.span;
                     let repeated: bool8 = duplicate(source, name, @tables.generics, lifetimes, types, 0u32);
                     let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     let colon: bool8 = |input|::cursor_code(stream, rest) == COLON;
-                    transition {
+                    match {
                         code == MACHINE -> refuse(cursor, Issue::RetiredMachine { name: name, in_trait: syntax in Syntax::TraitRequirements }),
                         is_const && !colon -> Binder::Refused { error: expected(COLON), site: rest },
                         is_const -> annotated(source, stream, after, generation, syntax, member, true, repeated, tables, stack),
                         repeated -> refuse(rest, Issue::Duplicate { name: name }),
                         code == TICK -> {
-                            transition |decl|::append_lifetime(@mutable tables.generics, member) {
+                            match |decl|::append_lifetime(@mutable tables.generics, member) {
                                 false -> Binder::Incomplete,
                                 true -> Binder::Taken { rest: rest }
                             }
@@ -303,7 +314,8 @@ machine parse_binder(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relation(
@@ -315,19 +327,21 @@ machine relation(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap {
-    transition |annotations|::annotation_with_stack(source, stream, cursor, generation, tables, stack) {
+    crashes? Trap
+{
+    let outcome: Binder = match |annotations|::annotation_with_stack(source, stream, cursor, generation, tables, stack) {
         |annotations|::Read::Incomplete -> Binder::Incomplete,
         |annotations|::Read::Refused { error, site } -> Binder::Refused { error: Error::Annotation { issue: error }, site: site },
         |annotations|::Read::Parsed { handle, rest } -> {
-            transition |families|::relation_family_signature(source, name, handle, @mutable tables.mathematics, @mutable tables.type_references.generated_names) {
+            match |families|::relation_family_signature(source, name, handle, @mutable tables.mathematics, @mutable tables.type_references.generated_names) {
                 |families|::Result::Incomplete -> Binder::Incomplete,
                 |families|::Result::Refused { issue } -> refuse(rest, Issue::Relation { name: name.source_span.span, issue: issue }),
                 |families|::Result::Parsed { contract } ->
                     append(source, stream, rest, name, |decl|::TypeParameterKind::Proposition { contract: contract }, @mutable tables.generics)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A const annotation belongs to its introducer. Rust diagnoses errors in
@@ -344,12 +358,13 @@ machine annotated(
     tables: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Binder
-    crashes? Trap {
-    transition is_const && !(syntax in Syntax::DomainDeclaration) && |input|::cursor_code(stream, cursor) == MACHINE {
+    crashes? Trap
+{
+    let outcome: Binder = match is_const && !(syntax in Syntax::DomainDeclaration) && |input|::cursor_code(stream, cursor) == MACHINE {
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let code: u8 = |input|::cursor_code(stream, next);
-            transition {
+            match {
                 code == LESS || code == |input|::PUNCT_LEFT_PAREN ->
                     Binder::Refused {
                         error: Error::Type { issue: |refs|::inline_callable_error() },
@@ -360,11 +375,11 @@ machine annotated(
             }
         },
         false -> {
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, cursor, generation, |refs|::TypePosition::Ordinary, tables, stack) {
                 |refs|::TypeResult::Incomplete -> Binder::Incomplete,
                 |refs|::TypeResult::Refused { error, site } -> Binder::Refused { error: Error::Type { issue: error }, site: site },
                 |refs|::TypeResult::Parsed { handle, rest } -> {
-                    transition {
+                    match {
                         repeated -> refuse(rest, Issue::Duplicate { name: name.source_span.span }),
                         !is_const && word(source, stream, rest, "satisfies") -> refuse(rest, Issue::RetiredEvidence { name: name.source_span.span }),
                         _ -> {
@@ -378,7 +393,8 @@ machine annotated(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -390,15 +406,15 @@ machine append(
     page: @mutable |decl|::GenericParameterPage
 ) -> Binder {
     let brackets: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET;
-    transition {
+    let outcome: Binder = match {
         brackets && (kind in |decl|::TypeParameterKind::Machine || kind in |decl|::TypeParameterKind::InferredMachine) -> refuse(cursor, Issue::MachineBounds),
         _ -> {
-            transition |props|::parse_property_brackets(source, stream, cursor) {
+            match |props|::parse_property_brackets(source, stream, cursor) {
                 |props|::PropertyResult::Expected { site, code } -> Binder::Refused { error: expected(code), site: site },
                 |props|::PropertyResult::Refused { site, issue } -> Binder::Refused { error: Error::Property { issue: issue }, site: site },
                 |props|::PropertyResult::Parsed { properties, rest } -> {
                     let slot: u32 = page.type_count;
-                    transition (slot as u64) < page.types.length && slot < 4294967295u32 {
+                    match (slot as u64) < page.types.length && slot < 4294967295u32 {
                         false -> Binder::Incomplete,
                         true -> {
                             |decl|::gen_types_set(page, slot as u64, |decl|::TypeParameter { name: member, kind: kind, bounds: properties });
@@ -409,5 +425,6 @@ machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }

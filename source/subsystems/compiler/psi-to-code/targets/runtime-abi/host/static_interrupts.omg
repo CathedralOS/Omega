@@ -79,8 +79,8 @@ public machine interrupt_entry_plan_fatal_context(
         some: false,
         value: interrupt_entry_plan_new(FRAME_NO_ERROR_CODE)
     };
-    match (anchor_gate_byte_offset % 16u32) != 0u32 || (entry_gate_byte_offset % 16u32) != 0u32 || anchor_gate_byte_offset == entry_gate_byte_offset
-            || table_bytes < 16u32 || table_bytes > 4096u32 {
+    let outcome: OptInstalledInterruptEntryPlan = match (anchor_gate_byte_offset % 16u32) != 0u32 || (entry_gate_byte_offset % 16u32) != 0u32
+            || anchor_gate_byte_offset == entry_gate_byte_offset || table_bytes < 16u32 || table_bytes > 4096u32 {
         true -> invalid,
         _ -> {
             let max_offset: u32 = table_bytes - 16u32;
@@ -102,7 +102,8 @@ public machine interrupt_entry_plan_fatal_context(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine interrupt_entry_plan_eq(
@@ -117,7 +118,7 @@ public machine interrupt_entry_plan_eq(
 public machine interrupt_entry_plan_has_canonical_geometry(
     plan: InstalledInterruptEntryPlan
 ) -> bool8 {
-    match plan.protocol {
+    let outcome: bool8 = match plan.protocol {
         0u8 ->
             plan.frame != FRAME_OPAQUE_FATAL && (plan.frame == FRAME_NO_ERROR_CODE || plan.frame == FRAME_ERROR_CODE) && interrupt_entry_plan_eq(
                 plan,
@@ -132,7 +133,8 @@ public machine interrupt_entry_plan_has_canonical_geometry(
             expected.some && interrupt_entry_plan_eq(plan, expected.value)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine interrupt_entry_plan_hardware_frame_bytes(
@@ -143,7 +145,7 @@ public machine interrupt_entry_plan_hardware_frame_bytes(
         _ -> WORD_BYTES
     };
     let base: u32 = plan.return_frame_bytes;
-    match base <= 4294967287u32 {
+    transition base <= 4294967287u32 {
         true -> base + extra,
         _ -> 4294967295u32
     }

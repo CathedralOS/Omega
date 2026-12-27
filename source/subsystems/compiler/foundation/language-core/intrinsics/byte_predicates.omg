@@ -10,13 +10,15 @@ public const PRED_COUNT: u64 = 4u64;
 public machine pred_is_valid_utf8(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check_at(bytes, 0u64)
 
     machine is_cont(
         byte: u8
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         (byte & 0xC0u8) == 0x80u8
     }
 
@@ -26,83 +28,42 @@ public machine pred_is_valid_utf8(
     ) -> bool8
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
-        transition index >= bytes.length {
-            true -> true,
-            false -> {
-                let b0: u8 = bytes[index];
-                let i1: u64 = index + 1u64;
-                transition {
-                    b0 < 0x80u8 -> check_at(bytes, i1),
-                    b0 >= 0xC2u8 && b0 <= 0xDFu8 -> {
-                        transition i1 < bytes.length {
-                            true -> {
-                                transition is_cont(bytes[i1]) {
-                                    true -> check_at(bytes, i1 + 1u64),
-                                    false -> false
-                                }
-                            },
-                            false -> false
-                        }
-                    },
-                    b0 >= 0xE0u8 && b0 <= 0xEFu8 -> {
-                        transition i1 < bytes.length {
-                            true -> {
-                                let b1: u8 = bytes[i1];
-                                let i2: u64 = i1 + 1u64;
-                                transition i2 < bytes.length {
-                                    true -> {
-                                        let b2: u8 = bytes[i2];
-                                        let valid_b1: bool8 = match b0 {
-                                            0xE0u8 -> b1 >= 0xA0u8 && b1 <= 0xBFu8,
-                                            0xEDu8 -> b1 >= 0x80u8 && b1 <= 0x9Fu8,
-                                            _ -> is_cont(b1)
-                                        };
-                                        transition valid_b1 && is_cont(b2) {
-                                            true -> check_at(bytes, i2 + 1u64),
-                                            false -> false
-                                        }
-                                    },
-                                    false -> false
-                                }
-                            },
-                            false -> false
-                        }
-                    },
-                    b0 >= 0xF0u8 && b0 <= 0xF4u8 -> {
-                        transition i1 < bytes.length {
-                            true -> {
-                                let b1: u8 = bytes[i1];
-                                let i2: u64 = i1 + 1u64;
-                                transition i2 < bytes.length {
-                                    true -> {
-                                        let b2: u8 = bytes[i2];
-                                        let i3: u64 = i2 + 1u64;
-                                        transition i3 < bytes.length {
-                                            true -> {
-                                                let b3: u8 = bytes[i3];
-                                                let valid_b1: bool8 = match b0 {
-                                                    0xF0u8 -> b1 >= 0x90u8 && b1 <= 0xBFu8,
-                                                    0xF4u8 -> b1 >= 0x80u8 && b1 <= 0x8Fu8,
-                                                    _ -> is_cont(b1)
-                                                };
-                                                transition valid_b1 && is_cont(b2) && is_cont(b3) {
-                                                    true -> check_at(bytes, i3 + 1u64),
-                                                    false -> false
-                                                }
-                                            },
-                                            false -> false
-                                        }
-                                    },
-                                    false -> false
-                                }
-                            },
-                            false -> false
-                        }
-                    },
-                    _ -> false
+        terminates by bytes.length - index
+    {
+        let next: u64 = match {
+            index == bytes.length -> index,
+            bytes[index] < 0x80u8 -> index + 1u64,
+            bytes[index] >= 0xC2u8 && bytes[index] <= 0xDFu8 && index + 1u64 < bytes.length && is_cont(bytes[index + 1u64]) -> index + 2u64,
+            bytes[index] >= 0xE0u8 && bytes[index] <= 0xEFu8 && index + 1u64 < bytes.length && index + 2u64 < bytes.length -> {
+                let b1: u8 = bytes[index + 1u64];
+                let valid_b1: bool8 = match bytes[index] {
+                    0xE0u8 -> b1 >= 0xA0u8 && b1 <= 0xBFu8,
+                    0xEDu8 -> b1 >= 0x80u8 && b1 <= 0x9Fu8,
+                    _ -> is_cont(b1)
+                };
+                match valid_b1 && is_cont(bytes[index + 2u64]) {
+                    true -> index + 3u64,
+                    false -> index
                 }
-            }
+            },
+            bytes[index] >= 0xF0u8 && bytes[index] <= 0xF4u8 && index + 1u64 < bytes.length && index + 2u64 < bytes.length && index + 3u64 < bytes.length -> {
+                let b1: u8 = bytes[index + 1u64];
+                let valid_b1: bool8 = match bytes[index] {
+                    0xF0u8 -> b1 >= 0x90u8 && b1 <= 0xBFu8,
+                    0xF4u8 -> b1 >= 0x80u8 && b1 <= 0x8Fu8,
+                    _ -> is_cont(b1)
+                };
+                match valid_b1 && is_cont(bytes[index + 2u64]) && is_cont(bytes[index + 3u64]) {
+                    true -> index + 4u64,
+                    false -> index
+                }
+            },
+            _ -> index
+        };
+        transition {
+            index == bytes.length -> true,
+            next > index && next <= bytes.length -> check_at(bytes, next),
+            _ -> false
         }
     }
 }
@@ -110,7 +71,8 @@ public machine pred_is_valid_utf8(
 machine has_no_nul(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(bytes, 0u64)
 
     machine scan(
@@ -119,7 +81,8 @@ machine has_no_nul(
     ) -> bool8
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition {
             index >= bytes.length -> true,
             bytes[index] == 0u8 -> false,
@@ -131,7 +94,8 @@ machine has_no_nul(
 machine is_ascii_only(
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(bytes, 0u64)
 
     machine scan(
@@ -140,7 +104,8 @@ machine is_ascii_only(
     ) -> bool8
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition {
             index >= bytes.length -> true,
             bytes[index] >= 128u8 -> false,
@@ -153,7 +118,8 @@ public machine pred_holds_for(
     predicate: u8,
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         predicate == PRED_VALID_UTF8 -> pred_is_valid_utf8(bytes),
         predicate == PRED_NO_NUL -> has_no_nul(bytes),
@@ -166,14 +132,16 @@ public machine pred_holds_for(
 public machine pred_is_concat_preserving(
     predicate: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     predicate <= PRED_NON_EMPTY
 }
 
 public machine pred_is_subslice_preserving(
     predicate: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY
 }
 
@@ -181,7 +149,8 @@ public machine pred_implies(
     first_byte: u8,
     byte: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     first_byte == byte || (first_byte == PRED_ASCII_ONLY && byte == PRED_VALID_UTF8)
 }
 
@@ -190,7 +159,8 @@ const PRED_MASK_NONE: u8 = 0u8;
 public machine pred_mask_bit(
     predicate: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         predicate == PRED_VALID_UTF8 -> 1u8,
         predicate == PRED_NO_NUL -> 2u8,
@@ -204,6 +174,7 @@ public machine pred_in_mask(
     mask: u8,
     predicate: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (mask & pred_mask_bit(predicate)) != 0u8
 }

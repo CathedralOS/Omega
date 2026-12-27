@@ -50,7 +50,7 @@ public machine builtin_integer_result_carrier(
     left: u8,
     right: u8
 ) -> u8 {
-    match accepts_integer_literal(left) && accepts_integer_literal(right) {
+    let outcome: u8 = match accepts_integer_literal(left) && accepts_integer_literal(right) {
         false -> PRIM_NONE,
         true ->
             match left == PRIM_ADDR || right == PRIM_ADDR {
@@ -78,7 +78,8 @@ public machine builtin_integer_result_carrier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine integer_peer_operand_carrier(
@@ -86,7 +87,7 @@ public machine integer_peer_operand_carrier(
     peer: u8,
     right_operand: bool8
 ) -> u8 {
-    match peer == PRIM_ADDR && (operator == OP_ADD || (operator == OP_SUB && right_operand)) {
+    transition peer == PRIM_ADDR && (operator == OP_ADD || (operator == OP_SUB && right_operand)) {
         true -> PRIM_U64,
         false -> peer
     }
@@ -107,7 +108,7 @@ public machine primitive_float_binary_format(
     return_prim: u8
 ) -> u8 {
     let valid_op: bool8 = operator == OP_ADD || operator == OP_SUB || operator == OP_MUL || operator == OP_DIV || float_operation_returns_boolean(operator);
-    match namespace_is_float && has_matching_spelling && valid_op && left_prim == right_prim {
+    let outcome: u8 = match namespace_is_float && has_matching_spelling && valid_op && left_prim == right_prim {
         false -> FLOAT_FMT_NONE,
         true -> {
             let fmt: u8 = match left_prim == PRIM_F32 {
@@ -132,7 +133,8 @@ public machine primitive_float_binary_format(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -144,14 +146,16 @@ machine copy_bytes_loop(
 ) -> u64
     requires written <= out.length
     ensures result <= out.length
-    terminates by remaining {
-    match remaining == 0u64 || src_start >= source.length || written == out.length {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 || src_start >= source.length || written == out.length {
         true -> written,
         false -> {
             out[written] = source[src_start];
             copy_bytes_loop(source, src_start + 1u64, remaining - 1u64, out, written + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine push_byte(
@@ -160,14 +164,16 @@ machine push_byte(
     byte: u8
 ) -> u64
     requires written <= out.length
-    ensures result <= out.length {
-    match written < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match written < out.length {
         true -> {
             out[written] = byte;
             written + 1u64
         },
         false -> written
-    }
+    };
+    outcome
 }
 
 machine write_joined_spans_loop(
@@ -181,8 +187,9 @@ machine write_joined_spans_loop(
     requires index <= spans.length
     requires written <= out.length
     ensures result <= out.length
-    terminates by spans.length - index {
-    match index == spans.length {
+    terminates by spans.length - index
+{
+    let outcome: u64 = match index == spans.length {
         true -> written,
         false -> {
             let after_sep: u64 = match index > 0u64 {
@@ -197,7 +204,8 @@ machine write_joined_spans_loop(
             let next_w: u64 = copy_bytes_loop(pool, span.start as u64, span.len as u64, out, after_sep);
             write_joined_spans_loop(pool, spans, sep_double_colon, index + 1u64, out, next_w)
         }
-    }
+    };
+    outcome
 }
 
 public machine write_boundary_operator_identity(
@@ -208,7 +216,8 @@ public machine write_boundary_operator_identity(
     return_span: TextSpan,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     // Prefix: "operator::"
     let prefix: [u8; 10] = [
         111u8, 112u8, 101u8, 114u8, 97u8, 116u8, 111u8, 114u8, 58u8, 58u8
@@ -219,12 +228,13 @@ public machine write_boundary_operator_identity(
     let w3: u64 = write_joined_spans_loop(pool, param_spans, false, 0u64, out, w2);
     // ")->"
     let w4: u64 = push_byte(out, push_byte(out, push_byte(out, w3, 41u8), 45u8), 62u8);
-    match has_return {
+    let outcome: u64 = match has_return {
         true -> copy_bytes_loop(pool, return_span.start as u64, return_span.len as u64, out, w4),
         false -> {
             // "unit"
             let unit_bytes: [u8; 4] = [117u8, 110u8, 105u8, 116u8];
             copy_bytes_loop(@unit_bytes[..], 0u64, 4u64, out, w4)
         }
-    }
+    };
+    outcome
 }

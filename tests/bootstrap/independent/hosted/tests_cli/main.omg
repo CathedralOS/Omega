@@ -41,7 +41,7 @@ machine main()
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
             let passed: bool8 = blocks? verify_in_root(@root_buffer);
             |buffer_lib|::buffer_close(move root_buffer);
-            transition passed {
+            match passed {
                 true -> {
                     |console|::Console::write_line("hosted_tests_cli: SCOPE, epsilon splicing, and system packet checks passed");
                     |process_exit|::ProcessExit::exit_process(0)
@@ -52,7 +52,7 @@ machine main()
                 }
             }
         }
-    }
+    };
 
     machine verify_in_root(
         root_buffer: @|buffer_lib|::ByteBuffer
@@ -189,7 +189,7 @@ machine main()
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
+        let outcome: bool8 = match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> false,
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
                 match blocks? |git_ops|::hosted_imports_read(repo_root, "", false) {
@@ -204,7 +204,8 @@ machine main()
                         verified
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine capture_and_verify_with_imports(
@@ -219,7 +220,7 @@ machine main()
         crashes? Abort {
         let imports_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
         let imports_length: u64 = imports_buffer.length;
-        transition imports_length <= imports_storage.length {
+        let outcome: bool8 = match imports_length <= imports_storage.length {
             false -> false,
             true ->
                 match blocks? |capture_lib|::capture_deployment_packet(
@@ -246,7 +247,8 @@ machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_captured_scope(
@@ -260,7 +262,7 @@ machine main()
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
         let packet_length: u64 = packet_buffer.length;
-        transition packet_length <= storage.length {
+        let outcome: bool8 = match packet_length <= storage.length {
             false -> false,
             true -> {
                 let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(@storage[0..packet_length]);
@@ -287,7 +289,8 @@ machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine check_roots_buffer(
             expected_package_count: u64,
@@ -296,13 +299,14 @@ machine main()
             reaches none {
             let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
             let roots_len: u64 = roots_buffer.length;
-            transition roots_len <= roots_storage.length {
+            let outcome: bool8 = match roots_len <= roots_storage.length {
                 false -> false,
                 true -> {
                     let count: u64 = |packet_projection|::count_nul_entries(@roots_storage[0..roots_len]);
                     count > 0u64 && count == expected_package_count
                 }
-            }
+            };
+            outcome
         }
 
         machine check_positive_hosted_scope(
@@ -311,7 +315,7 @@ machine main()
             reaches none {
             let scope_storage: @[u8] = |pages|::as_slice::<u8>(@scope_packet.run);
             let scope_len: u64 = scope_packet.length;
-            transition scope_len > 0u64 && scope_len <= scope_storage.length {
+            let outcome: bool8 = match scope_len > 0u64 && scope_len <= scope_storage.length {
                 false -> false,
                 true -> {
                     let scope_slice: @[u8] = @scope_storage[0..scope_len];
@@ -325,7 +329,8 @@ machine main()
                     );
                     good_ok && bad_ok
                 }
-            }
+            };
+            outcome
         }
     }
 }

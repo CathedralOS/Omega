@@ -134,12 +134,13 @@ public data ReferenceRoot [copy] {
 public machine case_pointer_slot_index_count(
     slot: TargetCasePointerSlot
 ) -> u32 {
-    transition slot.index_end >= slot.index_start {
+    let outcome: u32 = match slot.index_end >= slot.index_start {
         true -> {
             slot.index_end - slot.index_start
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 // Mirrors `TargetReferenceOriginBase::root_place`.
@@ -167,10 +168,10 @@ public machine origin_storage_envelope(
     };
     let rp: OptPlaceId = origin_base_root_place(origin.base);
     let extent_ok: bool8 = origin.extent == EXTENT_PROJECTED || origin.extent == EXTENT_WITHIN_REGION;
-    transition !rp.some || !extent_ok {
+    let outcome: StorageEnvelopeResult = match !rp.some || !extent_ok {
         true -> invalid_env,
         false -> {
-            transition origin.base.kind == REF_BASE_INCOMING_CONTENTS {
+            match origin.base.kind == REF_BASE_INCOMING_CONTENTS {
                 true ->
                     StorageEnvelopeResult {
                         some: true,
@@ -183,13 +184,13 @@ public machine origin_storage_envelope(
                 false -> {
                     let p_start: u64 = origin.path_start;
                     let p_len: u64 = origin.path_len;
-                    transition p_start <= proj_pool.length {
+                    match p_start <= proj_pool.length {
                         true -> {
-                            transition p_len <= proj_pool.length - p_start {
+                            match p_len <= proj_pool.length - p_start {
                                 true -> {
                                     let p_end: u64 = p_start + p_len;
                                     let path: @[ReferenceOriginProjection] = @proj_pool[p_start..p_end];
-                                    transition !all_projections_valid(path, 0u64) {
+                                    match !all_projections_valid(path, 0u64) {
                                         true -> invalid_env,
                                         false -> {
                                             let leading: u64 = count_leading_exact(path, 0u64);
@@ -213,24 +214,27 @@ public machine origin_storage_envelope(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine all_projections_valid(
         path: @[ReferenceOriginProjection],
         index: u64
     ) -> bool8
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        let outcome: bool8 = match index < path.length {
             true -> {
                 let key: u8 = path[index].kind;
-                transition key <= PROJ_EXACT_REFERENT || key == PROJ_ELEMENT {
+                match key <= PROJ_EXACT_REFERENT || key == PROJ_ELEMENT {
                     false -> false,
                     true -> all_projections_valid(path, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine count_leading_exact(
@@ -238,16 +242,18 @@ public machine origin_storage_envelope(
         index: u64
     ) -> u64
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        let outcome: u64 = match index < path.length {
             true -> {
-                transition path[index].kind == PROJ_ELEMENT {
+                match path[index].kind == PROJ_ELEMENT {
                     true -> index,
                     false -> count_leading_exact(path, index + 1u64)
                 }
             },
             false -> index
-        }
+        };
+        outcome
     }
 
     machine contains_referent(
@@ -255,16 +261,18 @@ public machine origin_storage_envelope(
         index: u64
     ) -> bool8
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        let outcome: bool8 = match index < path.length {
             true -> {
-                transition path[index].kind == PROJ_EXACT_REFERENT {
+                match path[index].kind == PROJ_EXACT_REFERENT {
                     true -> true,
                     false -> contains_referent(path, index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -273,14 +281,14 @@ public machine origin_has_exact_path(
     origin: TargetReferenceOrigin,
     proj_pool: @[ReferenceOriginProjection]
 ) -> bool8 {
-    transition origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
+    let outcome: bool8 = match origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
         true -> false,
         false -> {
             let p_start: u64 = origin.path_start;
             let p_len: u64 = origin.path_len;
-            transition p_start <= proj_pool.length {
+            match p_start <= proj_pool.length {
                 true -> {
-                    transition p_len <= proj_pool.length - p_start {
+                    match p_len <= proj_pool.length - p_start {
                         true -> {
                             let p_end: u64 = p_start + p_len;
                             all_exact(@proj_pool[p_start..p_end], 0u64)
@@ -291,23 +299,26 @@ public machine origin_has_exact_path(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine all_exact(
         path: @[ReferenceOriginProjection],
         index: u64
     ) -> bool8
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        let outcome: bool8 = match index < path.length {
             true -> {
-                transition path[index].kind <= PROJ_EXACT_REFERENT {
+                match path[index].kind <= PROJ_EXACT_REFERENT {
                     false -> false,
                     true -> all_exact(path, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -317,19 +328,19 @@ public machine reference_root_contains_place(
     place: u64,
     alternatives: @[TargetReferenceOrigin]
 ) -> bool8 {
-    transition root.kind == ROOT_PLACE || root.kind == ROOT_INGRESS {
+    let outcome: bool8 = match root.kind == ROOT_PLACE || root.kind == ROOT_INGRESS {
         true -> {
             root.root_place == place
         },
         false -> {
-            transition root.kind != ROOT_ALTERNATIVES {
+            match root.kind != ROOT_ALTERNATIVES {
                 true -> false,
                 false -> {
                     let s_start: u64 = root.slice_start;
                     let s_len: u64 = root.slice_len;
-                    transition s_start <= alternatives.length {
+                    match s_start <= alternatives.length {
                         true -> {
-                            transition s_len <= alternatives.length - s_start {
+                            match s_len <= alternatives.length - s_start {
                                 true -> {
                                     let s_end: u64 = s_start + s_len;
                                     scan_origins(@alternatives[s_start..s_end], place, 0u64)
@@ -342,7 +353,8 @@ public machine reference_root_contains_place(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_origins(
         origins: @[TargetReferenceOrigin],
@@ -350,17 +362,19 @@ public machine reference_root_contains_place(
         index: u64
     ) -> bool8
         requires index <= origins.length
-        terminates by origins.length - index {
-        transition index < origins.length {
+        terminates by origins.length - index
+    {
+        let outcome: bool8 = match index < origins.length {
             true -> {
                 let rp: OptPlaceId = origin_base_root_place(origins[index].base);
-                transition rp.some && rp.place == place {
+                match rp.some && rp.place == place {
                     true -> true,
                     false -> scan_origins(origins, place, index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 

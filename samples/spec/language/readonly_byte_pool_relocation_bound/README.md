@@ -33,7 +33,7 @@ All ten positive places produce `native exit 0` and `interp exit: 0`.
 
 ### The Oracle Discriminates
 
-The authored exit code `0` is strictly discriminative. A 1-token perturbation of the demanded byte value in `inspect_bytes()` (from `transition b == 97u8` to `transition b == 98u8`) or of the caller expectation (`transition probe() == 0` to `transition probe() == 1`) routes execution to `machine bad() { crash Trap; }`, trapping both engines with `native signal 5` and `interp crash: Trap` (exit code 255).
+The authored exit code `0` is strictly discriminative. A 1-token perturbation of the demanded byte value in `inspect_bytes()` (from `transition byte == 97u8` to `transition byte == 98u8`) or of the caller expectation (`match probe() == 0` to `match probe() == 1`) routes execution to `machine bad() { crash Trap; }`, trapping both engines with `native signal 5` and `interp crash: Trap` (exit code 255).
 
 ### Reject Twins
 

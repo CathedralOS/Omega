@@ -51,21 +51,23 @@ machine find_domain_by_id_step(
     requires entry_index <= byte_length
     requires byte_length <= domains.length
     requires count <= 2u64
-    terminates by byte_length - entry_index {
-    transition entry_index == byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: DomainIdLookup = match entry_index == byte_length {
         true -> DomainIdLookup { count: count, index: first_idx },
         false -> {
-            transition domains[entry_index].domain_id == domain_id {
+            match domains[entry_index].domain_id == domain_id {
                 false -> find_domain_by_id_step(domains, entry_index + 1u64, byte_length, domain_id, count, first_idx),
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> find_domain_by_id_step(domains, entry_index + 1u64, byte_length, domain_id, 1u64, entry_index),
                         false -> DomainIdLookup { count: 2u64, index: first_idx }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_id_seen_later_step(
@@ -76,16 +78,18 @@ machine domain_id_seen_later_step(
 ) -> bool8
     requires index <= byte_length
     requires byte_length <= domains.length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false -> {
-            transition domains[index].domain_id == domain_id {
+            match domains[index].domain_id == domain_id {
                 true -> true,
                 false -> domain_id_seen_later_step(domains, index + 1u64, byte_length, domain_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_domain_ids_step(
@@ -95,16 +99,18 @@ machine has_duplicate_domain_ids_step(
 ) -> bool8
     requires index <= byte_length
     requires byte_length <= domains.length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false -> {
-            transition domain_id_seen_later_step(domains, index + 1u64, byte_length, domains[index].domain_id) {
+            match domain_id_seen_later_step(domains, index + 1u64, byte_length, domains[index].domain_id) {
                 true -> true,
                 false -> has_duplicate_domain_ids_step(domains, index + 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_unique_domain_step(
@@ -118,22 +124,24 @@ machine resolve_unique_domain_step(
 ) -> UniqueDomainHit
     requires entry_index <= byte_length
     requires byte_length <= domains.length
-    terminates by byte_length - entry_index {
-    transition entry_index == byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: UniqueDomainHit = match entry_index == byte_length {
         true -> UniqueDomainHit { unique: count == 1u64, index: first_idx },
         false -> {
             let declaration: DomainDeclRow = domains[entry_index];
-            transition declaration.semantic_domain_id == sem_id && declaration.carrier_type_id == carrier_id {
+            match declaration.semantic_domain_id == sem_id && declaration.carrier_type_id == carrier_id {
                 false -> resolve_unique_domain_step(domains, entry_index + 1u64, byte_length, sem_id, carrier_id, count, first_idx),
                 true -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> resolve_unique_domain_step(domains, entry_index + 1u64, byte_length, sem_id, carrier_id, 1u64, entry_index),
                         false -> UniqueDomainHit { unique: false, index: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reqs_equal_and_strict_step(
@@ -150,19 +158,21 @@ machine reqs_equal_and_strict_step(
     requires byte_length <= reqs.length - s_start
     requires d_start <= reqs.length
     requires byte_length <= reqs.length - d_start
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> true,
         false -> {
             let sv: u32 = reqs[s_start + index];
             let dv: u32 = reqs[d_start + index];
             let ok: bool8 = sv == dv && (!has_prev || prev_val < sv);
-            transition !ok {
+            match !ok {
                 true -> false,
                 false -> reqs_equal_and_strict_step(reqs, s_start, d_start, index + 1u64, byte_length, true, sv)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domains_local_match(
@@ -172,16 +182,16 @@ machine domains_local_match(
 ) -> bool8 {
     let basic: bool8 = source.semantic_domain_id == destination.semantic_domain_id && source.theory_digest == destination.theory_digest && source.has_required_memberships
         && destination.has_required_memberships && source.req_len == destination.req_len;
-    transition !basic {
+    let outcome: bool8 = match !basic {
         true -> false,
         false -> {
-            transition source.req_start <= reqs.length && destination.req_start <= reqs.length {
+            match source.req_start <= reqs.length && destination.req_start <= reqs.length {
                 false -> false,
                 true -> {
-                    transition source.req_len == 0u64 {
+                    match source.req_len == 0u64 {
                         true -> true,
                         false -> {
-                            transition source.req_len <= reqs.length - source.req_start && destination.req_len <= reqs.length - destination.req_start {
+                            match source.req_len <= reqs.length - source.req_start && destination.req_len <= reqs.length - destination.req_start {
                                 false -> false,
                                 true -> reqs_equal_and_strict_step(reqs, source.req_start, destination.req_start, 0u64, source.req_len, false, 0u32)
                             }
@@ -190,7 +200,8 @@ machine domains_local_match(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_theory_marks_step(
@@ -200,14 +211,15 @@ machine clear_theory_marks_step(
 )
     requires mark_cursor <= domains_len
     requires domains_len <= marks.length
-    terminates by domains_len - mark_cursor {
-    transition mark_cursor == domains_len {
+    terminates by domains_len - mark_cursor
+{
+    match mark_cursor == domains_len {
         true -> {},
         false -> {
             marks[mark_cursor] = THEORY_MARK_UNVISITED;
             clear_theory_marks_step(marks, mark_cursor + 1u64, domains_len)
         }
-    }
+    };
 }
 
 data PushParentsResult [copy] {
@@ -231,14 +243,15 @@ machine push_parent_pairs_step(
     requires req_end <= reqs.length
     requires stack_pointer <= pending.length
     ensures result.stack_pointer <= pending.length
-    terminates by req_end - req_cursor {
-    transition req_cursor == req_end {
+    terminates by req_end - req_cursor
+{
+    let outcome: PushParentsResult = match req_cursor == req_end {
         true -> PushParentsResult { ok: true, stack_pointer: stack_pointer },
         false -> {
             let req_sem: u32 = reqs[req_cursor];
             let sh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, req_sem, src_carrier, 0u64, 0u64);
             let dh: UniqueDomainHit = resolve_unique_domain_step(domains, 0u64, domains_len, req_sem, dst_carrier, 0u64, 0u64);
-            transition sh.unique && dh.unique && sh.index < domains_len && dh.index < domains_len && stack_pointer < pending.length {
+            match sh.unique && dh.unique && sh.index < domains_len && dh.index < domains_len && stack_pointer < pending.length {
                 false -> PushParentsResult { ok: false, stack_pointer: stack_pointer },
                 true -> {
                     pending[stack_pointer] = TheoryFrame {
@@ -250,7 +263,8 @@ machine push_parent_pairs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_theory_dfs_step(
@@ -269,24 +283,25 @@ machine same_theory_dfs_step(
     requires stack_stride == pending.length + 1u64
     requires stack_pointer <= pending.length
     requires remaining_unstarted <= MAX_UNBOUNDED_DOMAINS
-    terminates by stack_stride * remaining_unstarted + stack_pointer {
-    transition stack_pointer == 0u64 {
+    terminates by stack_stride * remaining_unstarted + stack_pointer
+{
+    let outcome: bool8 = match stack_pointer == 0u64 {
         true -> true,
         false -> {
             let next_stack_pointer: u64 = stack_pointer - 1u64;
             let top: TheoryFrame = pending[next_stack_pointer];
-            transition top.source_domain_index < domains_len {
+            match top.source_domain_index < domains_len {
                 false -> false,
                 true -> {
-                    transition top.destination_domain_index < domains_len {
+                    match top.destination_domain_index < domains_len {
                         false -> false,
                         true -> {
                             let source: DomainDeclRow = domains[top.source_domain_index];
                             let destination: DomainDeclRow = domains[top.destination_domain_index];
                             let mark_state: u8 = marks[top.source_domain_index];
-                            transition top.completed {
+                            match top.completed {
                                 true -> {
-                                    transition mark_state != THEORY_MARK_ACTIVE {
+                                    match mark_state != THEORY_MARK_ACTIVE {
                                         true -> false,
                                         false -> {
                                             marks[top.source_domain_index] = THEORY_MARK_COMPLETE;
@@ -304,10 +319,10 @@ machine same_theory_dfs_step(
                                     }
                                 },
                                 false -> {
-                                    transition mark_state == THEORY_MARK_ACTIVE {
+                                    match mark_state == THEORY_MARK_ACTIVE {
                                         true -> false,
                                         false -> {
-                                            transition mark_state == THEORY_MARK_COMPLETE {
+                                            match mark_state == THEORY_MARK_COMPLETE {
                                                 true ->
                                                     same_theory_dfs_step(
                                                         domains,
@@ -320,7 +335,7 @@ machine same_theory_dfs_step(
                                                         remaining_unstarted
                                                     ),
                                                 false -> {
-                                                    transition !domains_local_match(source, destination, reqs) || remaining_unstarted == 0u64 {
+                                                    match !domains_local_match(source, destination, reqs) || remaining_unstarted == 0u64 {
                                                         true -> false,
                                                         false -> {
                                                             marks[top.source_domain_index] = THEORY_MARK_ACTIVE;
@@ -329,10 +344,10 @@ machine same_theory_dfs_step(
                                                                 destination_domain_index: top.destination_domain_index,
                                                                 completed: true
                                                             };
-                                                            transition source.req_start <= reqs.length {
+                                                            match source.req_start <= reqs.length {
                                                                 false -> false,
                                                                 true -> {
-                                                                    transition source.req_len <= reqs.length - source.req_start {
+                                                                    match source.req_len <= reqs.length - source.req_start {
                                                                         false -> false,
                                                                         true -> {
                                                                             let pushed: PushParentsResult = push_parent_pairs_step(
@@ -346,7 +361,7 @@ machine same_theory_dfs_step(
                                                                                 pending,
                                                                                 next_stack_pointer + 1u64
                                                                             );
-                                                                            transition pushed.ok && stack_stride * (remaining_unstarted - 1u64) + pushed.stack_pointer < stack_stride * remaining_unstarted + stack_pointer {
+                                                                            match pushed.ok && stack_stride * (remaining_unstarted - 1u64) + pushed.stack_pointer < stack_stride * remaining_unstarted + stack_pointer {
                                                                                 false -> false,
                                                                                 true ->
                                                                                     same_theory_dfs_step(
@@ -377,7 +392,8 @@ machine same_theory_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `same_presented_theory(domains, source, destination)` over caller-owned
@@ -394,13 +410,14 @@ public machine same_presented_theory_with_scratch(
 ) -> bool8
     requires domains_len <= domains.length
     requires src_idx < domains_len
-    requires dst_idx < domains_len {
-    transition domains_len > MAX_UNBOUNDED_DOMAINS || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING || marks.length < domains_len {
+    requires dst_idx < domains_len
+{
+    let outcome: bool8 = match domains_len > MAX_UNBOUNDED_DOMAINS || pending.length == 0u64 || pending.length > MAX_UNBOUNDED_PENDING || marks.length < domains_len {
         true -> false,
         false -> {
             let source: DomainDeclRow = domains[src_idx];
             let destination: DomainDeclRow = domains[dst_idx];
-            transition has_duplicate_domain_ids_step(domains, 0u64, domains_len) || !domains_local_match(source, destination, reqs) {
+            match has_duplicate_domain_ids_step(domains, 0u64, domains_len) || !domains_local_match(source, destination, reqs) {
                 true -> false,
                 false -> {
                     let sh: UniqueDomainHit = resolve_unique_domain_step(
@@ -422,11 +439,11 @@ public machine same_presented_theory_with_scratch(
                         0u64
                     );
                     let unique_ok: bool8 = sh.unique && dh.unique && sh.index == src_idx && dh.index == dst_idx;
-                    transition !unique_ok {
+                    match !unique_ok {
                         true -> false,
                         false -> {
                             // Leaf domain with no required parent memberships: 0 DFS stack needed.
-                            transition source.req_len == 0u64 {
+                            match source.req_len == 0u64 {
                                 true -> true,
                                 false -> {
                                     clear_theory_marks_step(marks, 0u64, domains_len);
@@ -443,7 +460,8 @@ public machine same_presented_theory_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PresentDomainResult [copy] {
@@ -466,10 +484,11 @@ machine find_dest_match_with_scratch_step(
     requires domain_cursor <= byte_length
     requires byte_length <= domains.length
     requires src_idx < byte_length
-    terminates by byte_length - domain_cursor {
-    transition domain_cursor == byte_length {
+    terminates by byte_length - domain_cursor
+{
+    let outcome: PresentDomainResult = match domain_cursor == byte_length {
         true -> {
-            transition found_count == 1u64 {
+            match found_count == 1u64 {
                 true -> PresentDomainResult { status: MP_OK, domain_id: first_id },
                 false -> PresentDomainResult { status: MP_ERR_NO_DEST_THEORY, domain_id: 0u32 }
             }
@@ -486,7 +505,7 @@ machine find_dest_match_with_scratch_step(
                 pending,
                 marks
             );
-            transition !matches {
+            match !matches {
                 true ->
                     find_dest_match_with_scratch_step(
                         domains,
@@ -501,7 +520,7 @@ machine find_dest_match_with_scratch_step(
                         marks
                     ),
                 false -> {
-                    transition found_count == 0u64 {
+                    match found_count == 0u64 {
                         true ->
                             find_dest_match_with_scratch_step(
                                 domains,
@@ -520,7 +539,8 @@ machine find_dest_match_with_scratch_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `present(domain, carrier)` over caller-owned scratch slices.
@@ -534,20 +554,21 @@ public machine present_domain_for_carrier_with_scratch(
     pending: @mutable [TheoryFrame],
     marks: @mutable [u8]
 ) -> PresentDomainResult
-    requires domains_len <= domains.length {
+    requires domains_len <= domains.length
+{
     let src_hit: DomainIdLookup = find_domain_by_id_step(domains, 0u64, domains_len, domain_id, 0u64, 0u64);
-    transition src_hit.count == 0u64 {
+    let outcome: PresentDomainResult = match src_hit.count == 0u64 {
         true -> PresentDomainResult { status: MP_ERR_NO_SOURCE, domain_id: 0u32 },
         false -> {
-            transition src_hit.count == 1u64 && src_hit.index < domains_len {
+            match src_hit.count == 1u64 && src_hit.index < domains_len {
                 false -> PresentDomainResult { status: MP_ERR_AMBIGUOUS_SOURCE, domain_id: 0u32 },
                 true -> {
                     let spos: u64 = src_hit.index;
                     let source: DomainDeclRow = domains[spos];
-                    transition source.carrier_type_id == dest_carrier {
+                    match source.carrier_type_id == dest_carrier {
                         true -> PresentDomainResult { status: MP_OK, domain_id: domain_id },
                         false -> {
-                            transition !presentation_unchanged {
+                            match !presentation_unchanged {
                                 true -> PresentDomainResult { status: MP_ERR_CARRIER_CHANGED, domain_id: 0u32 },
                                 false -> find_dest_match_with_scratch_step(domains, 0u64, domains_len, reqs, spos, dest_carrier, 0u64, 0u32, pending, marks)
                             }
@@ -556,7 +577,8 @@ public machine present_domain_for_carrier_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SemanticCarrierEntry [copy] {
@@ -585,23 +607,25 @@ machine semantic_carrier_sorted_nondecreasing_step(
 ) -> bool8
     requires index_len <= sorted_index.length
     requires index <= index_len
-    terminates by index_len - index {
-    transition index == index_len {
+    terminates by index_len - index
+{
+    let outcome: bool8 = match index == index_len {
         true -> true,
         false -> {
-            transition index == 0u64 {
+            match index == 0u64 {
                 true -> semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 1u64),
                 false -> {
                     let prev: SemanticCarrierEntry = sorted_index[index - 1u64];
                     let current: SemanticCarrierEntry = sorted_index[index];
-                    transition semantic_carrier_less(current, prev.semantic_domain_id, prev.carrier_type_id) {
+                    match semantic_carrier_less(current, prev.semantic_domain_id, prev.carrier_type_id) {
                         true -> false,
                         false -> semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 Omega mirror of `DomainPresentationIndex::resolve_unique`:
@@ -614,26 +638,28 @@ public machine resolve_unique_domain_sorted(
     target_semantic: u32,
     target_carrier: u32
 ) -> SortedDomainMatch
-    requires index_len <= sorted_index.length {
-    transition semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 0u64) {
+    requires index_len <= sorted_index.length
+{
+    let outcome: SortedDomainMatch = match semantic_carrier_sorted_nondecreasing_step(sorted_index, index_len, 0u64) {
         false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
         true -> {
             let lower_bound: u64 = lower_bound_step(sorted_index, 0u64, index_len, target_semantic, target_carrier);
-            transition lower_bound < index_len && lower_bound < sorted_index.length {
+            match lower_bound < index_len && lower_bound < sorted_index.length {
                 false -> SortedDomainMatch { unique: false, domain_index: 0u64 },
                 true -> {
                     let hit: SemanticCarrierEntry = sorted_index[lower_bound];
                     let matches_key: bool8 = hit.semantic_domain_id == target_semantic && hit.carrier_type_id == target_carrier;
                     let has_duplicate: bool8 = lower_bound + 1u64 < index_len && lower_bound + 1u64 < sorted_index.length && sorted_index[lower_bound + 1u64].semantic_domain_id == target_semantic
                         && sorted_index[lower_bound + 1u64].carrier_type_id == target_carrier;
-                    transition matches_key && !has_duplicate {
+                    match matches_key && !has_duplicate {
                         true -> SortedDomainMatch { unique: true, domain_index: hit.domain_index },
                         false -> SortedDomainMatch { unique: false, domain_index: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound_step(
         sorted_index: @[SemanticCarrierEntry],
@@ -643,26 +669,28 @@ public machine resolve_unique_domain_sorted(
         target_carrier: u32
     ) -> u64
         requires low_cursor <= sorted_index.length && span <= sorted_index.length - low_cursor
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> low_cursor,
             true -> {
                 let half_span: u64 = span / 2u64;
                 let max_offset: u64 = span - 1u64;
                 let remaining: u64 = sorted_index.length - low_cursor;
-                transition half_span <= max_offset && half_span < remaining {
+                match half_span <= max_offset && half_span < remaining {
                     false -> low_cursor,
                     true -> {
                         let mid_cursor: u64 = low_cursor + half_span;
                         let next_low: u64 = mid_cursor + 1u64;
                         let right_span: u64 = max_offset - half_span;
-                        transition semantic_carrier_less(sorted_index[mid_cursor], target_semantic, target_carrier) {
+                        match semantic_carrier_less(sorted_index[mid_cursor], target_semantic, target_carrier) {
                             true -> lower_bound_step(sorted_index, next_low, right_span, target_semantic, target_carrier),
                             false -> lower_bound_step(sorted_index, low_cursor, half_span, target_semantic, target_carrier)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

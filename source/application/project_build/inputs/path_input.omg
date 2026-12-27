@@ -53,9 +53,10 @@ public machine retain(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     invalidate(inputs);
-    transition {
+    let outcome: Result = match {
         child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
             Result::InvalidInventory,
         root.length == 0 || |entries|::check_root_length(root) == 0 || !|bytes|::no_nul(root) -> Result::InvalidRoot,
@@ -67,9 +68,9 @@ public machine retain(
                 false -> root.length + 1
             };
             let resolved: |paths|::Resolution = |paths|::resolve(host, host_bufs, identity, structural_type, base_dir, @mutable path[start..]);
-            transition resolved {
+            match resolved {
                 |paths|::Resolution::Selected { slot, alias, length } -> {
-                    transition {
+                    match {
                         length == 0 || length > path.length - start -> Result::Capacity,
                         !blocks? |hosted_imports|::canonical(root) -> Result::InvalidRoot,
                         _ -> {
@@ -83,7 +84,7 @@ public machine retain(
                                 },
                                 false -> {}
                             };
-                            transition parent.ok {
+                            match parent.ok {
                                 false -> Result::Capacity,
                                 true -> blocks? capture_entry(slot, alias, path, start, start + length, child, parsed, inputs, slabs)
                             }
@@ -93,7 +94,8 @@ public machine retain(
                 _ -> Result::Refused { reason: resolved }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalidate(
@@ -127,13 +129,14 @@ public machine retain_external(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     invalidate(inputs);
     mutable candidate: [u8; 4096];
     let selected: |paths|::Resolution = |paths|::external_candidate(host, host_bufs, identity, structural_type, requester, @mutable candidate[..]);
-    transition selected {
+    let outcome: Result = match selected {
         |paths|::Resolution::Selected { slot, alias, length } -> {
-            transition {
+            match {
                 child.count != 0 || child.used != 0 || child.arguments.cursor.count != 0 || child.arguments.cursor.used != 0 || !(child.issue in |capture|::Issue::None) ->
                     Result::InvalidInventory,
                 length == 0 || length > candidate.length || path.length == 0 -> Result::Capacity,
@@ -148,7 +151,7 @@ public machine retain_external(
                         false -> "/build.omg"
                     };
                     let entry: |wire|::WriteResult = |wire|::write_bytes(@mutable candidate[..], length, entry_suffix);
-                    transition {
+                    match {
                         cand_prefix == 0 || cand_prefix >= length -> Result::InvalidRoot,
                         !entry.ok || entry.next_pos <= length || entry.next_pos > candidate.length -> Result::Capacity,
                         !blocks? |inventory|::admits_import(child, @candidate[..entry.next_pos], cand_prefix) -> Result::Unavailable,
@@ -163,7 +166,7 @@ public machine retain_external(
                                 true -> |paths|::root_prefix_length(@path[..end]),
                                 false -> 0
                             };
-                            transition {
+                            match {
                                 root_prefix == 0 || end <= root_prefix || end >= path.length -> Result::InvalidRoot,
                                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: end }, requester) ->
                                     Result::Refused { reason: |paths|::Resolution::SelfDependency },
@@ -175,7 +178,8 @@ public machine retain_external(
             }
         },
         _ -> Result::Refused { reason: selected }
-    }
+    };
+    outcome
 }
 
 // Only call after `admits_import` has verified every authored component with
@@ -185,14 +189,16 @@ machine collapse_directory(
     start: u64,
     out: @mutable [u8]
 ) -> u64
-    requires start <= path.length && out.length == 4096 {
-    transition start > out.length {
+    requires start <= path.length && out.length == 4096
+{
+    let outcome: u64 = match start > out.length {
         true -> 0,
         false -> {
             copy_prefix(path, out, 0, start);
             step(path, start, start, start, out, start)
         }
-    }
+    };
+    outcome
 
     machine copy_prefix(
         source: @[u8],
@@ -201,8 +207,9 @@ machine collapse_directory(
         limit: u64
     )
         requires index <= limit && limit <= source.length && limit <= destination.length
-        terminates by limit - index {
-        transition {
+        terminates by limit - index
+    {
+        match {
             limit >= 8u64 && index <= limit - 8u64 -> {
                 |bytes|::store_u64_le(destination, index, |bytes|::load_u64_le(source, index));
                 copy_prefix(source, destination, index + 8u64, limit)
@@ -212,7 +219,7 @@ machine collapse_directory(
                 destination[index] = source[index];
                 copy_prefix(source, destination, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine step(
@@ -224,9 +231,10 @@ machine collapse_directory(
         walk_len: u64
     ) -> u64
         requires start <= component && component <= position && position <= path.length && start <= walk_len && walk_len <= walk.length && walk.length == 4096
-        terminates by path.length - position {
+        terminates by path.length - position
+    {
         let windows: bool8 = path.length > 0 && path[0] != 47u8;
-        transition position < path.length && path[position] != 47u8 && !(windows && path[position] == 92u8) {
+        let outcome: u64 = match position < path.length && path[position] != 47u8 && !(windows && path[position] == 92u8) {
             true -> step(path, start, component, position + 1, walk, walk_len),
             false -> {
                 let seg_len: u64 = position - component;
@@ -237,7 +245,7 @@ machine collapse_directory(
                     is_parent -> pop_component(@walk[..], start, walk_len, windows),
                     _ -> append_component(path, component, seg_len, walk, start, walk_len, windows)
                 };
-                transition next_len > walk.length || next_len < start {
+                match next_len > walk.length || next_len < start {
                     true -> 0,
                     false ->
                         match position < path.length {
@@ -246,7 +254,8 @@ machine collapse_directory(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pop_component(
@@ -256,8 +265,9 @@ machine collapse_directory(
         windows: bool8
     ) -> u64
         requires start <= byte_length && byte_length <= walk.length
-        terminates by byte_length - start {
-        transition byte_length <= start {
+        terminates by byte_length - start
+    {
+        let outcome: u64 = match byte_length <= start {
             true -> start,
             false -> {
                 let ch: u8 = walk[byte_length - 1];
@@ -266,7 +276,8 @@ machine collapse_directory(
                     false -> pop_component(walk, start, byte_length - 1, windows)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_component(
@@ -282,10 +293,11 @@ machine collapse_directory(
             && seg_len <= source.length - comp
             && start <= byte_length
             && byte_length <= destination.length
-            && destination.length == 4096 {
-        transition byte_length > start {
+            && destination.length == 4096
+    {
+        let outcome: u64 = match byte_length > start {
             true -> {
-                transition byte_length < destination.length && seg_len <= destination.length - (byte_length + 1) {
+                match byte_length < destination.length && seg_len <= destination.length - (byte_length + 1) {
                     false -> 4097,
                     true -> {
                         destination[byte_length] = match windows {
@@ -299,7 +311,7 @@ machine collapse_directory(
                 }
             },
             false -> {
-                transition seg_len <= destination.length - byte_length {
+                match seg_len <= destination.length - byte_length {
                     false -> 4097,
                     true -> {
                         copy_seg(source, comp, destination, byte_length, 0, seg_len);
@@ -307,7 +319,8 @@ machine collapse_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine copy_seg(
             source: @[u8],
@@ -318,14 +331,15 @@ machine collapse_directory(
             count: u64
         )
             requires offset <= count && comp <= source.length && count <= source.length - comp && out <= destination.length && count <= destination.length - out
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            match offset < count {
                 false -> {},
                 true -> {
                     destination[out + offset] = source[comp + offset];
                     copy_seg(source, comp, destination, out, offset + 1, count)
                 }
-            }
+            };
         }
     }
 }
@@ -335,11 +349,13 @@ machine resolve_directory(
     path: @mutable [u8]
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    transition |bytes|::no_nul(candidate) {
+    blocks?
+{
+    let outcome: u64 = match |bytes|::no_nul(candidate) {
         false -> 0,
         true -> blocks? checked_directory(candidate, path)
-    }
+    };
+    outcome
 }
 
 machine checked_directory(
@@ -348,11 +364,13 @@ machine checked_directory(
 ) -> u64
     requires |bytes|::no_nul(candidate)
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
+    blocks?
+{
+    let outcome: u64 = match blocks? |fs|::Filesystem::canonicalize(candidate as + |host_paths|::Path, path) {
         |fs|::UnitResult::Ok -> |staged|::terminated_length(path, 0),
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Check each directory and the final regular file beneath this root.
@@ -373,18 +391,19 @@ machine capture_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let entry_suffix: @[u8] = match path.length > 0 && path[0] != 47 {
         true -> "\\build.omg",
         false -> "/build.omg"
     };
     let entry: |wire|::WriteResult = |wire|::write_bytes(path, end, entry_suffix);
-    transition {
+    let outcome: Result = match {
         !entry.ok || entry.next_pos <= end || entry.next_pos > path.length -> Result::Capacity,
         !blocks? |inventory|::admits_import(child, @path[..entry.next_pos], start) -> Result::Unavailable,
         _ -> {
             let result: |batch|::BatchResult = blocks? load(@path[..entry.next_pos], @path[..end + 1], child, parsed, inputs, slabs);
-            transition result {
+            match result {
                 |batch|::BatchResult::Complete { .. } -> Result::Captured {
                         slot: slot,
                         alias: alias,
@@ -394,7 +413,8 @@ machine capture_entry(
                 _ -> Result::InvalidSource { reason: result }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine load(
@@ -409,8 +429,9 @@ machine load(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition blocks? |input|::read(entry) {
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match blocks? |input|::read(entry) {
         |input|::Result::Failed { .. } -> |batch|::BatchResult::InvalidSource,
         |input|::Result::OutOfMemory -> |batch|::BatchResult::PageCapacity,
         |input|::Result::Loaded { buffer, length } -> {
@@ -444,5 +465,6 @@ machine load(
             |input|::release(move buffer);
             result
         }
-    }
+    };
+    outcome
 }

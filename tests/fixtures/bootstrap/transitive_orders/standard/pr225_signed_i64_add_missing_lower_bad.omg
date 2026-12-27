@@ -6,14 +6,15 @@ data AddResult [copy] {
 machine bad_add(a: i64, b: i64) -> AddResult {
     let min_safe: i64 = -9223372036854775807i64;
     let max_safe: i64 = 9223372036854775807i64;
-    match a < min_safe || b < min_safe {
+    let outcome: AddResult = match a < min_safe || b < min_safe {
         true -> AddResult { ok: false, value: 0i64 },
         false ->
             match b > 0i64 && a > max_safe - b {
                 true -> AddResult { ok: false, value: 0i64 },
                 false -> AddResult { ok: true, value: a + b }
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

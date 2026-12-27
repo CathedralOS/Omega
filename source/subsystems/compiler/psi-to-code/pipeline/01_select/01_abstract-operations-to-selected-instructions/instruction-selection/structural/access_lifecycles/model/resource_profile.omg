@@ -124,8 +124,9 @@ data FieldCheckAcc [copy] {
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool8
-    reaches none {
-    match value >= 1u64 {
+    reaches none
+{
+    transition value >= 1u64 {
         false -> false,
         true -> (value & (value - 1u64)) == 0u64
     }
@@ -135,7 +136,8 @@ public machine checked_add_u64_ok(
     left: u64,
     right: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     right <= U64_MAX - left
 }
 
@@ -152,8 +154,9 @@ machine transfer_rules_check_prior(
     requires position <= count
     requires prior <= position
     terminates by position - prior
-    reaches none {
-    match prior == position {
+    reaches none
+{
+    let outcome: bool8 = match prior == position {
         true -> true,
         false -> {
             let p_rule: TransferRule = rules[start + prior];
@@ -162,7 +165,8 @@ machine transfer_rules_check_prior(
                 false -> transfer_rules_check_prior(rules, start, count, cur_width, position, prior + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transfer_rules_scan(
@@ -176,8 +180,9 @@ machine transfer_rules_scan(
     requires count <= rules.length - start
     requires position <= count
     terminates by count - position
-    reaches none {
-    match position == count {
+    reaches none
+{
+    let outcome: bool8 = match position == count {
         true -> true,
         false -> {
             let range_value: TransferRule = rules[start + position];
@@ -193,7 +198,8 @@ machine transfer_rules_scan(
                 true -> transfer_rules_scan(rules, start, count, is_atomic, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resource_profile.rs::Emission::transfer_rules` (lines 252-306).
@@ -203,9 +209,10 @@ public machine validate_transfer_rules(
     count: u64,
     is_atomic: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let range_ok: bool8 = count >= 1u64 && count <= |al|::PROFILE_RULE_CAPACITY && start <= rules.length && count <= rules.length - start;
-    match range_ok {
+    transition range_ok {
         false -> false,
         true -> transfer_rules_scan(rules, start, count, is_atomic, 0u64)
     }
@@ -221,8 +228,9 @@ machine profile_check_disjoint(
     requires position <= regions.length
     requires prior <= position
     terminates by position - prior
-    reaches none {
-    match prior == position {
+    reaches none
+{
+    let outcome: bool8 = match prior == position {
         true -> true,
         false -> {
             let pr: RegionSpec = regions[prior];
@@ -238,7 +246,8 @@ machine profile_check_disjoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine profile_check_reach_nonzero(
@@ -251,15 +260,17 @@ machine profile_check_reach_nonzero(
     requires count <= reach_services.length - start
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index == count {
+    reaches none
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match reach_services[start + index] == 0u64 {
                 true -> false,
                 false -> profile_check_reach_nonzero(reach_services, start, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine profile_scan_regions(
@@ -272,8 +283,9 @@ machine profile_scan_regions(
 ) -> bool8
     requires position <= regions.length
     terminates by regions.length - position
-    reaches none {
-    match position == regions.length {
+    reaches none
+{
+    let outcome: bool8 = match position == regions.length {
         true -> true,
         false -> {
             let register: RegionSpec = regions[position];
@@ -309,7 +321,8 @@ machine profile_scan_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resource_profile.rs::validate_layout` (lines 323-434).
@@ -320,7 +333,8 @@ public machine validate_profile(
     reach_services: @[u64],
     available: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     profile_scan_regions(regions, ext_rules, atom_rules, reach_services, available, 0u64)
 }
 
@@ -335,15 +349,17 @@ machine reach_contains_scan(
     requires count <= reach_services.length - start
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index == count {
+    reaches none
+{
+    let outcome: bool8 = match index == count {
         true -> false,
         false ->
             match reach_services[start + index] == service {
                 true -> true,
                 false -> reach_contains_scan(reach_services, start, count, service, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::contains_service` (lines 66-83).
@@ -352,9 +368,10 @@ public machine region_contains_service(
     reach_services: @[u64],
     service: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let bounds_ok: bool8 = region.reach_start <= reach_services.length && region.reach_count <= reach_services.length - region.reach_start;
-    match bounds_ok {
+    transition bounds_ok {
         false -> false,
         true -> reach_contains_scan(reach_services, region.reach_start, region.reach_count, service, 0u64)
     }
@@ -368,15 +385,17 @@ machine region_reaches_scan(
 ) -> bool8
     requires index <= required_services.length
     terminates by required_services.length - index
-    reaches none {
-    match index == required_services.length {
+    reaches none
+{
+    let outcome: bool8 = match index == required_services.length {
         true -> true,
         false ->
             match region_contains_service(region, reach_services, required_services[index]) {
                 false -> false,
                 true -> region_reaches_scan(region, reach_services, required_services, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::reaches` (lines 85-100).
@@ -385,7 +404,8 @@ public machine region_reaches(
     reach_services: @[u64],
     required_services: @[u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     region_reaches_scan(region, reach_services, required_services, 0u64)
 }
 
@@ -401,8 +421,9 @@ machine transfer_rules_find_match(
     requires right_count <= rules.length - right_start
     requires r_idx <= right_count
     terminates by right_count - r_idx
-    reaches none {
-    match r_idx == right_count {
+    reaches none
+{
+    let outcome: bool8 = match r_idx == right_count {
         true -> false,
         false -> {
             let cand: TransferRule = rules[right_start + r_idx];
@@ -416,7 +437,8 @@ machine transfer_rules_find_match(
                 false -> transfer_rules_find_match(rules, target, right_start, right_count, is_atomic, r_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transfer_rules_scan_left(
@@ -434,15 +456,17 @@ machine transfer_rules_scan_left(
     requires right_count <= rules.length - right_start
     requires l_idx <= left_count
     terminates by left_count - l_idx
-    reaches none {
-    match l_idx == left_count {
+    reaches none
+{
+    let outcome: bool8 = match l_idx == left_count {
         true -> true,
         false ->
             match transfer_rules_find_match(rules, rules[left_start + l_idx], right_start, right_count, is_atomic, 0u64) {
                 false -> false,
                 true -> transfer_rules_scan_left(rules, left_start, left_count, right_start, right_count, is_atomic, l_idx + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine transfer_rules_equal(
@@ -453,10 +477,11 @@ machine transfer_rules_equal(
     right_count: u64,
     is_atomic: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let ok: bool8 = left_count == right_count && left_start <= rules.length && left_count <= rules.length - left_start && right_start <= rules.length
         && right_count <= rules.length - right_start;
-    match ok {
+    transition ok {
         false -> false,
         true -> transfer_rules_scan_left(rules, left_start, left_count, right_start, right_count, is_atomic, 0u64)
     }
@@ -473,15 +498,17 @@ machine same_reach_scan(
     requires count <= reach_services.length - start
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index == count {
+    reaches none
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match region_contains_service(right, reach_services, reach_services[start + index]) {
                 false -> false,
                 true -> same_reach_scan(right, reach_services, start, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine same_reach_direction(
@@ -489,9 +516,10 @@ machine same_reach_direction(
     right: RegionSpec,
     reach_services: @[u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let bounds_ok: bool8 = left.reach_start <= reach_services.length && left.reach_count <= reach_services.length - left.reach_start;
-    match bounds_ok {
+    transition bounds_ok {
         false -> false,
         true -> same_reach_scan(right, reach_services, left.reach_start, left.reach_count, 0u64)
     }
@@ -505,7 +533,8 @@ public machine regions_equivalent(
     atom_rules: @[TransferRule],
     reach_services: @[u64]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let base_eq: bool8 = left.peer == right.peer && left.stable == right.stable && left.external == right.external && left.atomic == right.atomic;
     let ext_eq: bool8 = match left.external == 1u64 && right.external == 1u64 {
         false -> true,
@@ -532,7 +561,8 @@ public machine stable_permits(
     read: bool8,
     write: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let r_bit: u64 = match read {
         true -> 1u64,
         false -> 0u64
@@ -559,8 +589,9 @@ machine select_rule_scan(
     requires count <= rules.length - start
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index == count {
+    reaches none
+{
+    let outcome: u64 = match index == count {
         true -> selected,
         false -> {
             let range_value: TransferRule = rules[start + index];
@@ -575,7 +606,8 @@ machine select_rule_scan(
             };
             select_rule_scan(rules, start, count, req_width, is_atomic, req_ops, index + 1u64, next_sel)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::select_rules` (lines 260-294).
@@ -587,9 +619,10 @@ machine select_rule_alignment(
     is_atomic: bool8,
     required_ops_mask: u16
 ) -> u64
-    reaches none {
+    reaches none
+{
     let bounds_ok: bool8 = start <= rules.length && count <= rules.length - start;
-    match bounds_ok {
+    transition bounds_ok {
         false -> 0u64,
         true -> select_rule_scan(rules, start, count, width_bits as u64, is_atomic, required_ops_mask & ATOMIC_ALL_MASK, 0u64, 0u64)
     }
@@ -608,13 +641,14 @@ public machine effective_alignment(
     external_write: bool8,
     atomic_ops_mask: u16
 ) -> EffectiveAlignResult
-    reaches none {
+    reaches none
+{
     let bytes: u64 = (transfer_width_bits as u64) >> 3u64;
     let natural_align: u64 = match is_power_of_two_u64(bytes) {
         true -> bytes,
         false -> 1u64
     };
-    match access_kind {
+    let outcome: EffectiveAlignResult = match access_kind {
         2u8 -> {
             let align: u64 = match stable_permits(region, stable_read, stable_write) {
                 true -> natural_align,
@@ -661,7 +695,8 @@ public machine effective_alignment(
             EffectiveAlignResult { ok: true, alignment: from_atom }
         },
         _ -> EffectiveAlignResult { ok: false, alignment: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::combine_alignment` (lines 405-434).
@@ -670,9 +705,10 @@ public machine combine_alignment(
     alignment: u64,
     offset: u64
 ) -> AlignmentAcc
-    reaches none {
+    reaches none
+{
     let acc_mod: u64 = accumulator.modulus;
-    match alignment >= 1u64 && acc_mod >= 1u64 {
+    let outcome: AlignmentAcc = match alignment >= 1u64 && acc_mod >= 1u64 {
         false -> AlignmentAcc {
                 compatible: false,
                 modulus: acc_mod,
@@ -716,7 +752,8 @@ public machine combine_alignment(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine extend_same_region_inner(
@@ -731,8 +768,9 @@ machine extend_same_region_inner(
 ) -> u64
     requires position <= regions.length
     terminates by regions.length - position
-    reaches none {
-    match position == regions.length || covered >= target_end {
+    reaches none
+{
+    let outcome: u64 = match position == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let cand: RegionSpec = regions[position];
@@ -749,7 +787,8 @@ machine extend_same_region_inner(
             };
             extend_same_region_inner(regions, ext_rules, atom_rules, reach_services, original, target_end, position + 1u64, next_cov)
         }
-    }
+    };
+    outcome
 }
 
 machine extend_same_region_outer(
@@ -764,8 +803,9 @@ machine extend_same_region_outer(
 ) -> u64
     requires step <= regions.length
     terminates by regions.length - step
-    reaches none {
-    match step == regions.length || covered >= target_end {
+    reaches none
+{
+    let outcome: u64 = match step == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let next_cov: u64 = extend_same_region_inner(regions, ext_rules, atom_rules, reach_services, original, target_end, 0u64, covered);
@@ -774,7 +814,8 @@ machine extend_same_region_outer(
                 false -> extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, step + 1u64, next_cov)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::SameRegion`.
@@ -787,7 +828,8 @@ machine extend_same_region(
     initial_covered: u64,
     target_end: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     extend_same_region_outer(regions, ext_rules, atom_rules, reach_services, original, target_end, 0u64, initial_covered)
 }
 
@@ -803,8 +845,9 @@ machine extend_stable_inner(
 ) -> u64
     requires position <= regions.length
     terminates by regions.length - position
-    reaches none {
-    match position == regions.length || covered >= target_end {
+    reaches none
+{
+    let outcome: u64 = match position == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let cand: RegionSpec = regions[position];
@@ -822,7 +865,8 @@ machine extend_stable_inner(
             };
             extend_stable_inner(regions, reach_services, required_services, read, write, target_end, position + 1u64, next_cov)
         }
-    }
+    };
+    outcome
 }
 
 machine extend_stable_outer(
@@ -837,8 +881,9 @@ machine extend_stable_outer(
 ) -> u64
     requires step <= regions.length
     terminates by regions.length - step
-    reaches none {
-    match step == regions.length || covered >= target_end {
+    reaches none
+{
+    let outcome: u64 = match step == regions.length || covered >= target_end {
         true -> covered,
         false -> {
             let next_cov: u64 = extend_stable_inner(regions, reach_services, required_services, read, write, target_end, 0u64, covered);
@@ -847,7 +892,8 @@ machine extend_stable_outer(
                 false -> extend_stable_outer(regions, reach_services, required_services, read, write, target_end, step + 1u64, next_cov)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::Stable`.
@@ -860,7 +906,8 @@ machine extend_stable(
     initial_covered: u64,
     target_end: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     extend_stable_outer(regions, reach_services, required_services, read, write, target_end, 0u64, initial_covered)
 }
 
@@ -879,8 +926,9 @@ machine extend_repeated_inner(
 ) -> CoverageOutcome
     requires position <= regions.length
     terminates by regions.length - position
-    reaches none {
-    match !state.ok || position == regions.length || state.covered >= target_end {
+    reaches none
+{
+    let outcome: CoverageOutcome = match !state.ok || position == regions.length || state.covered >= target_end {
         true -> state,
         false -> {
             let cand: RegionSpec = regions[position];
@@ -949,7 +997,8 @@ machine extend_repeated_inner(
                 next_state
             )
         }
-    }
+    };
+    outcome
 }
 
 machine extend_repeated_outer(
@@ -967,8 +1016,9 @@ machine extend_repeated_outer(
 ) -> CoverageOutcome
     requires step <= regions.length
     terminates by regions.length - step
-    reaches none {
-    match !state.ok || step == regions.length || state.covered >= target_end {
+    reaches none
+{
+    let outcome: CoverageOutcome = match !state.ok || step == regions.length || state.covered >= target_end {
         true -> state,
         false -> {
             let next_state: CoverageOutcome = extend_repeated_inner(
@@ -1002,7 +1052,8 @@ machine extend_repeated_outer(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compatibility.rs::extend_coverage` for `CoverageDemand::Repeated`.
@@ -1017,9 +1068,10 @@ machine extend_repeated(
     target_end: u64,
     initial_align: AlignmentAcc
 ) -> CoverageOutcome
-    reaches none {
+    reaches none
+{
     let width: u64 = (f_reg.transfer_width_bits as u64) >> 3u64;
-    match width >= 1u64 {
+    let outcome: CoverageOutcome = match width >= 1u64 {
         false -> CoverageOutcome { ok: false, covered: initial_covered, align: initial_align },
         true -> {
             let mask: u64 = width - 1u64;
@@ -1037,7 +1089,8 @@ machine extend_repeated(
                 CoverageOutcome { ok: true, covered: initial_covered, align: initial_align }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine cell_check_desc_regions(
@@ -1054,8 +1107,9 @@ machine cell_check_desc_regions(
 ) -> FieldCheckAcc
     requires position <= regions.length
     terminates by regions.length - position
-    reaches none {
-    match !state.ok || position == regions.length {
+    reaches none
+{
+    let outcome: FieldCheckAcc = match !state.ok || position == regions.length {
         true -> state,
         false -> {
             let register: RegionSpec = regions[position];
@@ -1096,7 +1150,8 @@ machine cell_check_desc_regions(
             };
             cell_check_desc_regions(regions, ext_rules, atom_rules, reach_services, required_services, desc, d_start, d_end, position + 1u64, next_state)
         }
-    }
+    };
+    outcome
 }
 
 machine cell_scan_descriptors(
@@ -1112,8 +1167,9 @@ machine cell_scan_descriptors(
 ) -> FieldCheckAcc
     requires index <= field_descriptors.length
     terminates by field_descriptors.length - index
-    reaches none {
-    match !ok || index == field_descriptors.length {
+    reaches none
+{
+    let selected_outcome: FieldCheckAcc = match !ok || index == field_descriptors.length {
         true -> FieldCheckAcc { ok: ok, found: true, align: align },
         false -> {
             let depth: FieldDescriptorSpec = field_descriptors[index];
@@ -1154,7 +1210,8 @@ machine cell_scan_descriptors(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine cell_scan_field_regions(
@@ -1170,8 +1227,9 @@ machine cell_scan_field_regions(
 ) -> FieldCheckAcc
     requires index <= field_regions.length
     terminates by field_regions.length - index
-    reaches none {
-    match !ok || index == field_regions.length {
+    reaches none
+{
+    let outcome: FieldCheckAcc = match !ok || index == field_regions.length {
         true -> FieldCheckAcc { ok: ok, found: true, align: align },
         false -> {
             let fr: FieldRegionSpec = field_regions[index];
@@ -1208,7 +1266,8 @@ machine cell_scan_field_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine assess_profile(
@@ -1222,9 +1281,10 @@ public machine assess_profile(
     placement: PlacementSpec,
     available: u64
 ) -> CompatibilityResult
-    reaches none {
+    reaches none
+{
     let well_formed: bool8 = validate_profile(regions, ext_rules, atom_rules, reach_services, available);
-    match well_formed {
+    let outcome: CompatibilityResult = match well_formed {
         false -> CompatibilityResult {
                 ok: true,
                 well_formed: false,
@@ -1269,7 +1329,8 @@ public machine assess_profile(
                 residue: reg_res.align.residue
             }
         }
-    }
+    };
+    outcome
 }
 
 public data OptU64 [copy] {
@@ -1284,8 +1345,9 @@ machine checked_mul_u64_loop(
     fuel: u64
 ) -> OptU64
     terminates by fuel
-    reaches none {
-    match left == 0u64 || fuel == 0u64 {
+    reaches none
+{
+    let outcome: OptU64 = match left == 0u64 || fuel == 0u64 {
         true -> OptU64 { ok: left == 0u64, value: accumulator },
         false -> {
             let add_bit: bool8 = (left & 1u64) == 1u64;
@@ -1309,15 +1371,17 @@ machine checked_mul_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> OptU64
-    reaches none {
-    match left <= 4294967295u64 && right <= 4294967295u64 {
+    reaches none
+{
+    transition left <= 4294967295u64 && right <= 4294967295u64 {
         true -> OptU64 { ok: true, value: left * right },
         false -> checked_mul_u64_loop(left, right, 0u64, 64u64)
     }

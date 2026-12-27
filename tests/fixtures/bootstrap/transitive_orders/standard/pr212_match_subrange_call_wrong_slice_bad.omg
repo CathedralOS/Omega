@@ -10,13 +10,14 @@ machine bad_insert(destination: @mutable [u64], other: @[u64], count: u64, other
         true -> count,
         false -> lower_bound(@other[0u64..other_count], 0u64, other_count, value)
     };
-    transition {
+    let outcome: u64 = match {
         count == destination.length -> count,
         _ -> {
             destination[position] = value;
             count + 1u64
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable d: [u64; 3] = [10u64, 0u64, 0u64];

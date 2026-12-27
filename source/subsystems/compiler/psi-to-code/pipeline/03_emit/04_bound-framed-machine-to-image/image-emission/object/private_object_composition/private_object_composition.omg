@@ -83,7 +83,7 @@ public machine align_16_section_offset(
     section: u32,
     current_len: u64
 ) -> AlignmentResult {
-    match section == SECTION_TEXT || section == SECTION_DATA {
+    let outcome: AlignmentResult = match section == SECTION_TEXT || section == SECTION_DATA {
         false -> AlignmentResult {
                 status: COMP_ERR_UNSUPPORTED_SECTION,
                 padding: 0u64,
@@ -108,7 +108,8 @@ public machine align_16_section_offset(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `private_object_composition.rs::section_offset`.
@@ -117,7 +118,7 @@ public machine section_relocation_offset(
     text_offset: u64,
     data_offset: u64
 ) -> SectionOffsetResult {
-    match section == SECTION_TEXT {
+    let outcome: SectionOffsetResult = match section == SECTION_TEXT {
         true -> SectionOffsetResult { status: COMP_OK, offset: text_offset },
         false ->
             match section == SECTION_DATA {
@@ -128,7 +129,8 @@ public machine section_relocation_offset(
                         false -> SectionOffsetResult { status: COMP_ERR_UNSUPPORTED_SECTION, offset: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `private_object_composition.rs::remap`.
@@ -144,17 +146,19 @@ public machine remap_symbol_handle(
         local_handle: u64
     ) -> RemapResult
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index {
-        transition binding_index < bindings.length {
+        terminates by bindings.length - binding_index
+    {
+        let outcome: RemapResult = match binding_index < bindings.length {
             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
             true -> {
                 let row: SymbolBindingRow = bindings[binding_index];
-                transition row.local_handle == local_handle {
+                match row.local_handle == local_handle {
                     true -> RemapResult { status: COMP_OK, linked_handle: row.linked_handle },
                     false -> scan(bindings, binding_index + 1u64, local_handle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -163,7 +167,7 @@ public machine remap_symbol_handle(
 public machine symbol_bindings_sorted(
     local_handles: @[u64]
 ) -> bool8 {
-    match local_handles.length <= 1u64 {
+    transition local_handles.length <= 1u64 {
         true -> true,
         false -> scan_sorted(local_handles, 1u64)
     }
@@ -173,15 +177,17 @@ public machine symbol_bindings_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= local_handles.length
-        terminates by local_handles.length - index {
-        transition index < local_handles.length {
+        terminates by local_handles.length - index
+    {
+        let outcome: bool8 = match index < local_handles.length {
             false -> true,
             true ->
                 match local_handles[index - 1u64] <= local_handles[index] {
                     false -> false,
                     true -> scan_sorted(local_handles, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,15 +201,17 @@ public machine remap_symbol_handle_soa(
     local_handle: u64,
     is_sorted: bool8
 ) -> RemapResult
-    requires local_handles.length == linked_handles.length {
-    match local_handle < local_handles.length {
+    requires local_handles.length == linked_handles.length
+{
+    let outcome: RemapResult = match local_handle < local_handles.length {
         true ->
             match local_handles[local_handle] == local_handle {
                 true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[local_handle] },
                 false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
             },
         false -> fallback(local_handles, linked_handles, local_handle, is_sorted)
-    }
+    };
+    outcome
 
     machine fallback(
         local_handles: @[u64],
@@ -211,8 +219,9 @@ public machine remap_symbol_handle_soa(
         local_handle: u64,
         is_sorted: bool8
     ) -> RemapResult
-        requires local_handles.length == linked_handles.length {
-        match is_sorted {
+        requires local_handles.length == linked_handles.length
+    {
+        let outcome: RemapResult = match is_sorted {
             true -> {
                 let index: u64 = lower_bound(local_handles, 0u64, local_handles.length, local_handle);
                 match index < local_handles.length {
@@ -225,7 +234,8 @@ public machine remap_symbol_handle_soa(
                 }
             },
             false -> scan_linear(local_handles, linked_handles, 0u64, local_handle)
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -236,8 +246,9 @@ public machine remap_symbol_handle_soa(
     ) -> u64
         requires lo <= local_handles.length && byte_length <= local_handles.length - lo
         ensures result <= local_handles.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -252,7 +263,8 @@ public machine remap_symbol_handle_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -262,15 +274,17 @@ public machine remap_symbol_handle_soa(
         local_handle: u64
     ) -> RemapResult
         requires local_handles.length == linked_handles.length && index <= local_handles.length
-        terminates by local_handles.length - index {
-        transition index < local_handles.length {
+        terminates by local_handles.length - index
+    {
+        let outcome: RemapResult = match index < local_handles.length {
             false -> RemapResult { status: COMP_ERR_MISSING_SYMBOL_BINDING, linked_handle: 0u64 },
             true ->
                 match local_handles[index] == local_handle {
                     true -> RemapResult { status: COMP_OK, linked_handle: linked_handles[index] },
                     false -> scan_linear(local_handles, linked_handles, index + 1u64, local_handle)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -287,19 +301,20 @@ public machine require_definitions(
         row_index: u64
     ) -> u32
         requires row_index <= function_symbols.length
-        terminates by function_symbols.length - row_index {
-        transition row_index < function_symbols.length {
+        terminates by function_symbols.length - row_index
+    {
+        let outcome: u32 = match row_index < function_symbols.length {
             false -> COMP_OK,
             true -> {
                 let sym_index: u64 = function_symbols[row_index].symbol_index;
-                transition sym_index < symbols.length {
+                match sym_index < symbols.length {
                     false -> COMP_ERR_SYMBOL_MISSING,
                     true -> {
                         let sym: SymbolPlanRow = symbols[sym_index];
-                        transition sym.valid {
+                        match sym.valid {
                             false -> COMP_ERR_SYMBOL_MISSING,
                             true -> {
-                                transition sym.kind == SYMBOL_KIND_FUNCTION && sym.section == SECTION_TEXT {
+                                match sym.kind == SYMBOL_KIND_FUNCTION && sym.section == SECTION_TEXT {
                                     false -> COMP_ERR_MISSING_DEFINITION,
                                     true -> scan(symbols, function_symbols, row_index + 1u64)
                                 }
@@ -308,7 +323,8 @@ public machine require_definitions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +333,8 @@ machine demand_list_contains(
     demand_len: u64,
     identity: u64
 ) -> bool8
-    requires demand_len <= demands.length {
+    requires demand_len <= demands.length
+{
     scan(demands, 0u64, demand_len, identity)
 
     machine scan(
@@ -327,16 +344,18 @@ machine demand_list_contains(
         identity: u64
     ) -> bool8
         requires demand_index <= demand_len && demand_len <= demands.length
-        terminates by demand_len - demand_index {
-        transition demand_index < demand_len {
+        terminates by demand_len - demand_index
+    {
+        let outcome: bool8 = match demand_index < demand_len {
             false -> false,
             true -> {
-                transition demands[demand_index] == identity {
+                match demands[demand_index] == identity {
                     true -> true,
                     false -> scan(demands, demand_index + 1u64, demand_len, identity)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -357,7 +376,8 @@ machine append_unique_demands(
     ref_len: u64
 ) -> AppendDemandsResult
     requires demand_len <= demands.length && ref_len <= refs.length
-    ensures result.demand_len >= demand_len && result.demand_len <= demands.length {
+    ensures result.demand_len >= demand_len && result.demand_len <= demands.length
+{
     append_one(demands, demand_len, refs, 0u64, ref_len)
 
     machine append_one(
@@ -369,16 +389,17 @@ machine append_unique_demands(
     ) -> AppendDemandsResult
         requires demand_len <= demands.length && ref_index <= ref_len && ref_len <= refs.length
         ensures result.demand_len >= demand_len && result.demand_len <= demands.length
-        terminates by ref_len - ref_index {
-        transition ref_index < ref_len {
+        terminates by ref_len - ref_index
+    {
+        let outcome: AppendDemandsResult = match ref_index < ref_len {
             false -> AppendDemandsResult { overflow: false, demand_len: demand_len },
             true -> {
                 let candidate: u64 = refs[ref_index];
                 let already_present: bool8 = demand_list_contains(demands, demand_len, candidate);
-                transition already_present {
+                match already_present {
                     true -> append_one(demands, demand_len, refs, ref_index + 1u64, ref_len),
                     false -> {
-                        transition demand_len < demands.length {
+                        match demand_len < demands.length {
                             true -> {
                                 demands[demand_len] = candidate;
                                 append_one(demands, demand_len + 1u64, refs, ref_index + 1u64, ref_len)
@@ -388,7 +409,8 @@ machine append_unique_demands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -404,16 +426,18 @@ machine find_private_object_index_csr(
         identity: u64
     ) -> u64
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index {
-        transition object_index < private_objects.length {
+        terminates by private_objects.length - object_index
+    {
+        let outcome: u64 = match object_index < private_objects.length {
             false -> private_objects.length,
             true -> {
-                transition private_objects[object_index].identity == identity {
+                match private_objects[object_index].identity == identity {
                     true -> object_index,
                     false -> scan(private_objects, object_index + 1u64, identity)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -429,27 +453,27 @@ public machine validate_private_object_composition_csr(
     private_demands: @[u64],
     demands_scratch: @mutable [u64]
 ) -> u32 {
-    transition private_objects.length == 0u64 {
+    let outcome: u32 = match private_objects.length == 0u64 {
         true -> {
-            transition root_demands.length > 0u64 {
+            match root_demands.length > 0u64 {
                 true -> COMP_ERR_MISSING_DEFINITION,
                 false -> COMP_OK
             }
         },
         false -> {
-            transition root.has_composition_source || root.existing_private_count != 0u64 {
+            match root.has_composition_source || root.existing_private_count != 0u64 {
                 true -> COMP_ERR_NOT_UNLINKED_ROOT,
                 false -> {
                     let init_res: AppendDemandsResult = append_unique_demands(demands_scratch, 0u64, root_demands, root_demands.length);
-                    transition init_res.overflow {
+                    match init_res.overflow {
                         true -> COMP_ERR_CAPACITY,
                         false -> {
                             let expanded: ExpandDemandsResult = expand_demands_csr(demands_scratch, 0u64, init_res.demand_len, private_objects, private_demands);
-                            transition expanded.status != COMP_OK {
+                            match expanded.status != COMP_OK {
                                 true -> expanded.status,
                                 false -> {
                                     let custody_status: u32 = check_private_custody_csr(root, private_objects, demands_scratch, expanded.demand_len, 0u64);
-                                    transition custody_status != COMP_OK {
+                                    match custody_status != COMP_OK {
                                         true -> custody_status,
                                         false ->
                                             check_windows_helper_agreement_csr(private_objects, 0u64, root.has_windows_internet, root.windows_internet_hash)
@@ -461,7 +485,8 @@ public machine validate_private_object_composition_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine expand_demands_csr(
         demands: @mutable [u64],
@@ -472,23 +497,24 @@ public machine validate_private_object_composition_csr(
     ) -> ExpandDemandsResult
         requires next_demand <= demand_len && demand_len <= demands.length
         ensures result.demand_len <= demands.length
-        terminates by demands.length - next_demand {
-        transition next_demand < demand_len {
+        terminates by demands.length - next_demand
+    {
+        let outcome: ExpandDemandsResult = match next_demand < demand_len {
             false -> ExpandDemandsResult { status: COMP_OK, demand_len: demand_len },
             true -> {
                 let wanted: u64 = demands[next_demand];
                 let found_index: u64 = find_private_object_index_csr(private_objects, wanted);
-                transition found_index < private_objects.length {
+                match found_index < private_objects.length {
                     false -> ExpandDemandsResult { status: COMP_ERR_MISSING_DEFINITION, demand_len: demand_len },
                     true -> {
                         let priv_obj: PrivateObjectHeaderCsr = private_objects[found_index];
                         let d_start: u64 = priv_obj.demand_start;
                         let d_len: u64 = priv_obj.demand_len;
-                        transition d_start <= private_demands.length {
+                        match d_start <= private_demands.length {
                             false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
                             true -> {
                                 let remaining: u64 = private_demands.length - d_start;
-                                transition d_len <= remaining {
+                                match d_len <= remaining {
                                     false -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: demand_len },
                                     true -> {
                                         let end_idx: u64 = d_start + d_len;
@@ -498,7 +524,7 @@ public machine validate_private_object_composition_csr(
                                             @private_demands[d_start..end_idx],
                                             d_len
                                         );
-                                        transition append_res.overflow {
+                                        match append_res.overflow {
                                             true -> ExpandDemandsResult { status: COMP_ERR_CAPACITY, demand_len: append_res.demand_len },
                                             false -> expand_demands_csr(demands, next_demand + 1u64, append_res.demand_len, private_objects, private_demands)
                                         }
@@ -509,7 +535,8 @@ public machine validate_private_object_composition_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_private_custody_csr(
@@ -520,8 +547,9 @@ public machine validate_private_object_composition_csr(
         object_index: u64
     ) -> u32
         requires demand_len <= demands.length && object_index <= private_objects.length
-        terminates by private_objects.length - object_index {
-        transition object_index < private_objects.length {
+        terminates by private_objects.length - object_index
+    {
+        let outcome: u32 = match object_index < private_objects.length {
             false -> COMP_OK,
             true -> {
                 let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
@@ -529,12 +557,13 @@ public machine validate_private_object_composition_csr(
                 let bad_custody: bool8 = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
                     || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
                     || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
-                transition bad_custody {
+                match bad_custody {
                     true -> COMP_ERR_CUSTODY_MISMATCH,
                     false -> check_private_custody_csr(root, private_objects, demands, demand_len, object_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine identity_seen_before_csr(
@@ -543,16 +572,18 @@ public machine validate_private_object_composition_csr(
         earlier_index: u64
     ) -> bool8
         requires earlier_index <= target_index && target_index < private_objects.length
-        terminates by target_index - earlier_index {
-        transition earlier_index < target_index {
+        terminates by target_index - earlier_index
+    {
+        let outcome: bool8 = match earlier_index < target_index {
             false -> false,
             true -> {
-                transition private_objects[earlier_index].identity == private_objects[target_index].identity {
+                match private_objects[earlier_index].identity == private_objects[target_index].identity {
                     true -> true,
                     false -> identity_seen_before_csr(private_objects, target_index, earlier_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_windows_helper_agreement_csr(
@@ -562,21 +593,23 @@ public machine validate_private_object_composition_csr(
         linked_windows_hash: u64
     ) -> u32
         requires object_index <= private_objects.length
-        terminates by private_objects.length - object_index {
-        transition object_index < private_objects.length {
+        terminates by private_objects.length - object_index
+    {
+        let outcome: u32 = match object_index < private_objects.length {
             false -> COMP_OK,
             true -> {
                 let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
-                transition priv_obj.has_windows_internet {
+                match priv_obj.has_windows_internet {
                     false -> check_windows_helper_agreement_csr(private_objects, object_index + 1u64, linked_has_windows, linked_windows_hash),
                     true -> {
-                        transition linked_has_windows && linked_windows_hash != priv_obj.windows_internet_hash {
+                        match linked_has_windows && linked_windows_hash != priv_obj.windows_internet_hash {
                             true -> COMP_ERR_WINDOWS_HELPER_DISAGREEMENT,
                             false -> check_windows_helper_agreement_csr(private_objects, object_index + 1u64, true, priv_obj.windows_internet_hash)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

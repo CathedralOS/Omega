@@ -33,7 +33,7 @@ machine bytes_eq_slice(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> compare_bytes(left, right, 0),
         _ -> false
     }
@@ -45,30 +45,69 @@ machine bytes_eq_slice(
     ) -> bool8
         requires left.length == right.length
         requires byte_index <= left.length
-        terminates by left.length - byte_index {
+        terminates by left.length - byte_index
+    {
         transition {
-            left.length >= 32u64 && byte_index <= left.length - 32u64 ->
-                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) && |byte_obs|::load_u64_le(
-                        left,
-                        byte_index + 8u64
-                    ) == |byte_obs|::load_u64_le(right, byte_index + 8u64) && |byte_obs|::load_u64_le(left, byte_index + 16u64) == |byte_obs|::load_u64_le(
-                        right,
-                        byte_index + 16u64
-                    ) && |byte_obs|::load_u64_le(left, byte_index + 24u64) == |byte_obs|::load_u64_le(right, byte_index + 24u64) {
-                    true -> compare_bytes(left, right, byte_index + 32u64),
-                    _ -> false
-                },
-            left.length >= 8u64 && byte_index <= left.length - 8u64 ->
-                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                    true -> compare_bytes(left, right, byte_index + 8u64),
-                    _ -> false
-                },
-            byte_index < left.length ->
-                match left[byte_index] == right[byte_index] {
-                    true -> compare_bytes(left, right, byte_index + 1u64),
-                    _ -> false
-                },
+            left.length >= 32u64 && byte_index <= left.length - 32u64 -> compare_bytes_advance(left, right, byte_index),
+            left.length >= 8u64 && byte_index <= left.length - 8u64 -> compare_bytes_advance_2(left, right, byte_index),
+            byte_index < left.length -> compare_bytes_advance_3(left, right, byte_index),
             _ -> true
+        }
+
+        machine compare_bytes_advance(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length
+            requires byte_index <= left.length
+            terminates by left.length - byte_index
+            requires left.length >= 32u64 && byte_index <= left.length - 32u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) && |byte_obs|::load_u64_le(
+                left,
+                byte_index + 8u64
+            ) == |byte_obs|::load_u64_le(right, byte_index + 8u64) && |byte_obs|::load_u64_le(left, byte_index + 16u64) == |byte_obs|::load_u64_le(
+                right,
+                byte_index + 16u64
+            ) && |byte_obs|::load_u64_le(left, byte_index + 24u64) == |byte_obs|::load_u64_le(right, byte_index + 24u64);
+            transition selected_branch {
+                true -> compare_bytes(left, right, byte_index + 32u64),
+                _ -> false
+            }
+        }
+
+        machine compare_bytes_advance_2(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length
+            requires byte_index <= left.length
+            terminates by left.length - byte_index
+            requires left.length >= 8u64 && byte_index <= left.length - 8u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index);
+            transition selected_branch {
+                true -> compare_bytes(left, right, byte_index + 8u64),
+                _ -> false
+            }
+        }
+
+        machine compare_bytes_advance_3(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length
+            requires byte_index <= left.length
+            terminates by left.length - byte_index
+            requires byte_index < left.length
+        {
+            transition left[byte_index] == right[byte_index] {
+                true -> compare_bytes(left, right, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -89,7 +128,7 @@ public machine digit_in_radix(
                     }
             }
     };
-    match digit_value < base {
+    transition digit_value < base {
         true -> digit_value,
         _ -> 99u32
     }
@@ -112,7 +151,8 @@ machine parse_decimal_range(
     range_len: u64,
     accumulator: |bn|::BigInt
 ) -> |bn|::BigInt
-    requires start <= text.length && range_len <= text.length - start {
+    requires start <= text.length && range_len <= text.length - start
+{
     parse_chunks(text, start, start + range_len, accumulator)
 
     machine parse_chunks(
@@ -122,34 +162,102 @@ machine parse_decimal_range(
         accumulator: |bn|::BigInt
     ) -> |bn|::BigInt
         requires byte_pos <= end_pos && end_pos <= text.length
-        terminates by end_pos - byte_pos {
+        terminates by end_pos - byte_pos
+    {
         transition accumulator.overflow != 0 {
             true -> |bn|::bi_overflow(),
-            _ -> {
-                transition byte_pos < end_pos {
-                    true -> {
-                        let remaining_bytes: u64 = end_pos - byte_pos;
-                        transition remaining_bytes > 18 {
-                            true -> {
-                                let chunk: DecimalChunkRes = read_chunk(text, byte_pos, byte_pos + 18, 0, 1);
-                                transition chunk.ok {
-                                    true -> {
-                                        let next_accumulator: |bn|::BigInt = |bo|::bi_mul_add_u64(accumulator, chunk.scale, chunk.val);
-                                        parse_chunks(text, byte_pos + 18, end_pos, next_accumulator)
-                                    },
-                                    _ -> |bn|::bi_overflow()
-                                }
-                            },
-                            _ -> {
-                                let chunk: DecimalChunkRes = read_chunk(text, byte_pos, end_pos, 0, 1);
-                                transition chunk.ok {
-                                    true -> |bo|::bi_mul_add_u64(accumulator, chunk.scale, chunk.val),
-                                    _ -> |bn|::bi_overflow()
-                                }
-                            }
-                        }
-                    },
-                    _ -> accumulator
+            _ -> parse_chunks_advance(text, byte_pos, end_pos, accumulator)
+        }
+
+        machine parse_chunks_advance(
+            text: @[u8],
+            byte_pos: u64,
+            end_pos: u64,
+            accumulator: |bn|::BigInt
+        ) -> |bn|::BigInt
+            requires byte_pos <= end_pos && end_pos <= text.length
+            terminates by end_pos - byte_pos
+            requires accumulator.overflow == 0
+        {
+            transition byte_pos < end_pos {
+                true -> parse_chunks_step_2(text, byte_pos, end_pos, accumulator),
+                _ -> accumulator
+            }
+
+            machine parse_chunks_step_2(
+                text: @[u8],
+                byte_pos: u64,
+                end_pos: u64,
+                accumulator: |bn|::BigInt
+            ) -> |bn|::BigInt
+                requires byte_pos <= end_pos && end_pos <= text.length
+                terminates by end_pos - byte_pos
+                requires accumulator.overflow == 0
+                requires byte_pos < end_pos
+            {
+                let remaining_bytes: u64 = end_pos - byte_pos;
+                transition remaining_bytes > 18 {
+                    true -> parse_chunks_step_3(text, byte_pos, end_pos, accumulator, remaining_bytes),
+                    _ -> parse_chunks_step_4(text, byte_pos, end_pos, accumulator, remaining_bytes)
+                }
+
+                machine parse_chunks_step_3(
+                    text: @[u8],
+                    byte_pos: u64,
+                    end_pos: u64,
+                    accumulator: |bn|::BigInt,
+                    remaining_bytes: u64
+                ) -> |bn|::BigInt
+                    requires byte_pos <= end_pos && end_pos <= text.length
+                    terminates by end_pos - byte_pos
+                    requires accumulator.overflow == 0
+                    requires byte_pos < end_pos
+                    requires end_pos - byte_pos > 18u64
+                {
+                    let chunk: DecimalChunkRes = read_chunk(text, byte_pos, byte_pos + 18, 0, 1);
+                    transition chunk.ok {
+                        true -> parse_chunks_step_5(text, byte_pos, end_pos, accumulator, remaining_bytes, chunk),
+                        _ -> |bn|::bi_overflow()
+                    }
+
+                    machine parse_chunks_step_5(
+                        text: @[u8],
+                        byte_pos: u64,
+                        end_pos: u64,
+                        accumulator: |bn|::BigInt,
+                        remaining_bytes: u64,
+                        chunk: DecimalChunkRes
+                    ) -> |bn|::BigInt
+                        requires byte_pos <= end_pos && end_pos <= text.length
+                        terminates by end_pos - byte_pos
+                        requires accumulator.overflow == 0
+                        requires byte_pos < end_pos
+                        requires end_pos - byte_pos > 18u64
+                        requires chunk.ok
+                    {
+                        let next_accumulator: |bn|::BigInt = |bo|::bi_mul_add_u64(accumulator, chunk.scale, chunk.val);
+                        parse_chunks(text, byte_pos + 18, end_pos, next_accumulator)
+                    }
+                }
+
+                machine parse_chunks_step_4(
+                    text: @[u8],
+                    byte_pos: u64,
+                    end_pos: u64,
+                    accumulator: |bn|::BigInt,
+                    remaining_bytes: u64
+                ) -> |bn|::BigInt
+                    requires byte_pos <= end_pos && end_pos <= text.length
+                    terminates by end_pos - byte_pos
+                    requires accumulator.overflow == 0
+                    requires byte_pos < end_pos
+                    requires remaining_bytes <= 18
+                {
+                    let chunk: DecimalChunkRes = read_chunk(text, byte_pos, end_pos, 0, 1);
+                    transition chunk.ok {
+                        true -> |bo|::bi_mul_add_u64(accumulator, chunk.scale, chunk.val),
+                        _ -> |bn|::bi_overflow()
+                    }
                 }
             }
         }
@@ -165,22 +273,53 @@ machine parse_decimal_range(
         requires byte_pos <= chunk_end && chunk_end <= text.length
         requires chunk_value < 1000000000000000000u64
         requires scale <= 1000000000000000000u64
-        terminates by chunk_end - byte_pos {
+        terminates by chunk_end - byte_pos
+    {
         transition byte_pos < chunk_end {
-            true -> {
-                let byte: u8 = text[byte_pos];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> {
-                        let digit: u64 = (byte - 48u8) as u64;
-                        match scale <= 100000000000000000u64 && chunk_value < 100000000000000000u64 {
-                            true -> read_chunk(text, byte_pos + 1, chunk_end, chunk_value * 10 + digit, scale * 10),
-                            _ -> DecimalChunkRes { ok: false, val: 0, scale: 1 }
-                        }
-                    },
+            true -> read_chunk_advance(text, byte_pos, chunk_end, chunk_value, scale),
+            _ -> DecimalChunkRes { ok: true, val: chunk_value, scale: scale }
+        }
+
+        machine read_chunk_advance(
+            text: @[u8],
+            byte_pos: u64,
+            chunk_end: u64,
+            chunk_value: u64,
+            scale: u64
+        ) -> DecimalChunkRes
+            requires byte_pos <= chunk_end && chunk_end <= text.length
+            requires chunk_value < 1000000000000000000u64
+            requires scale <= 1000000000000000000u64
+            terminates by chunk_end - byte_pos
+            requires byte_pos < chunk_end
+        {
+            let byte: u8 = text[byte_pos];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> read_chunk_step_2(text, byte_pos, chunk_end, chunk_value, scale, byte),
+                _ -> DecimalChunkRes { ok: false, val: 0, scale: 1 }
+            }
+
+            machine read_chunk_step_2(
+                text: @[u8],
+                byte_pos: u64,
+                chunk_end: u64,
+                chunk_value: u64,
+                scale: u64,
+                byte: u8
+            ) -> DecimalChunkRes
+                requires byte_pos <= chunk_end && chunk_end <= text.length
+                requires chunk_value < 1000000000000000000u64
+                requires scale <= 1000000000000000000u64
+                terminates by chunk_end - byte_pos
+                requires byte_pos < chunk_end
+                requires byte >= 48u8 && byte <= 57u8
+            {
+                let digit: u64 = (byte - 48u8) as u64;
+                transition scale <= 100000000000000000u64 && chunk_value < 100000000000000000u64 {
+                    true -> read_chunk(text, byte_pos + 1, chunk_end, chunk_value * 10 + digit, scale * 10),
                     _ -> DecimalChunkRes { ok: false, val: 0, scale: 1 }
                 }
-            },
-            _ -> DecimalChunkRes { ok: true, val: chunk_value, scale: scale }
+            }
         }
     }
 }
@@ -193,14 +332,27 @@ public machine skip_decimal_zeros_in_range(
 ) -> u64
     requires position <= end_pos && end_pos <= text.length
     ensures result >= position && result <= end_pos
-    terminates by end_pos - position {
+    terminates by end_pos - position
+{
     transition position < end_pos {
-        true ->
-            match text[position] == 48u8 {
-                true -> skip_decimal_zeros_in_range(text, position + 1u64, end_pos),
-                _ -> position
-            },
+        true -> skip_decimal_zeros_in_range_advance(text, position, end_pos),
         _ -> position
+    }
+
+    machine skip_decimal_zeros_in_range_advance(
+        text: @[u8],
+        position: u64,
+        end_pos: u64
+    ) -> u64
+        requires position <= end_pos && end_pos <= text.length
+        ensures result >= position && result <= end_pos
+        terminates by end_pos - position
+        requires position < end_pos
+    {
+        transition text[position] == 48u8 {
+            true -> skip_decimal_zeros_in_range(text, position + 1u64, end_pos),
+            _ -> position
+        }
     }
 }
 
@@ -215,20 +367,21 @@ public machine bi_from_decimal(
     machine check_sign(
         text: @[u8]
     ) -> |bn|::BigInt
-        requires text.length >= 1 {
+        requires text.length >= 1
+    {
         let is_negative: bool8 = text[0] == 45u8;
         let start: u64 = match is_negative {
             true -> 1,
             _ -> 0
         };
         let digit_len: u64 = text.length - start;
-        transition digit_len == 0 {
+        let outcome: |bn|::BigInt = match digit_len == 0 {
             true -> |bn|::bi_overflow(),
             _ -> {
                 // #21502: skip leading '0' padding before chunked accumulation so
                 // padded decimals like "-000...00042" parse in one chunk.
                 let first_nz: u64 = skip_decimal_zeros_in_range(text, start, text.length);
-                transition first_nz == text.length {
+                match first_nz == text.length {
                     true -> |bn|::bi_zero(),
                     _ -> {
                         let magnitude: |bn|::BigInt = parse_decimal_range(text, first_nz, text.length - first_nz, |bn|::bi_zero());
@@ -243,7 +396,8 @@ public machine bi_from_decimal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,27 +408,29 @@ public machine bi_from_str_radix(
     text: @[u8],
     base: u32
 ) -> |bn|::BigInt {
-    transition base < 2u32 || base > 36u32 || text.length == 0 {
+    let outcome: |bn|::BigInt = match base < 2u32 || base > 36u32 || text.length == 0 {
         true -> |bn|::bi_overflow(),
         _ ->
             match base == 10u32 {
                 true -> bi_from_decimal(text),
                 _ -> check_sign(text, base)
             }
-    }
+    };
+    outcome
 
     machine check_sign(
         text: @[u8],
         base: u32
     ) -> |bn|::BigInt
         requires text.length >= 1
-        requires base >= 2u32 && base <= 36u32 {
+        requires base >= 2u32 && base <= 36u32
+    {
         let is_negative: bool8 = text[0] == 45u8;
         let start: u64 = match is_negative {
             true -> 1,
             _ -> 0
         };
-        transition start >= text.length {
+        let outcome: |bn|::BigInt = match start >= text.length {
             true -> |bn|::bi_overflow(),
             _ -> {
                 let magnitude: |bn|::BigInt = match base == 16u32 {
@@ -293,7 +449,8 @@ public machine bi_from_str_radix(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_leading_zeros(
@@ -302,14 +459,26 @@ public machine bi_from_str_radix(
     ) -> u64
         requires byte_pos <= text.length
         ensures result >= byte_pos && result <= text.length
-        terminates by text.length - byte_pos {
+        terminates by text.length - byte_pos
+    {
         transition byte_pos < text.length {
-            true ->
-                match text[byte_pos] == 48u8 {
-                    true -> skip_leading_zeros(text, byte_pos + 1u64),
-                    _ -> byte_pos
-                },
+            true -> skip_leading_zeros_advance(text, byte_pos),
             _ -> byte_pos
+        }
+
+        machine skip_leading_zeros_advance(
+            text: @[u8],
+            byte_pos: u64
+        ) -> u64
+            requires byte_pos <= text.length
+            ensures result >= byte_pos && result <= text.length
+            terminates by text.length - byte_pos
+            requires byte_pos < text.length
+        {
+            transition text[byte_pos] == 48u8 {
+                true -> skip_leading_zeros(text, byte_pos + 1u64),
+                _ -> byte_pos
+            }
         }
     }
 
@@ -320,16 +489,28 @@ public machine bi_from_str_radix(
         accumulator: u64
     ) -> HexLimbRes
         requires byte_pos <= end_pos && end_pos <= text.length
-        terminates by end_pos - byte_pos {
+        terminates by end_pos - byte_pos
+    {
         transition byte_pos < end_pos {
-            true -> {
-                let digit: u32 = digit_in_radix(text[byte_pos], 16u32);
-                match digit < 16u32 && accumulator <= 1152921504606846975u64 {
-                    true -> parse_hex_limb(text, byte_pos + 1u64, end_pos, (accumulator * 16u64) + (digit as u64)),
-                    _ -> HexLimbRes { ok: false, val: 0u64 }
-                }
-            },
+            true -> parse_hex_limb_advance(text, byte_pos, end_pos, accumulator),
             _ -> HexLimbRes { ok: true, val: accumulator }
+        }
+
+        machine parse_hex_limb_advance(
+            text: @[u8],
+            byte_pos: u64,
+            end_pos: u64,
+            accumulator: u64
+        ) -> HexLimbRes
+            requires byte_pos <= end_pos && end_pos <= text.length
+            terminates by end_pos - byte_pos
+            requires byte_pos < end_pos
+        {
+            let digit: u32 = digit_in_radix(text[byte_pos], 16u32);
+            transition digit < 16u32 && accumulator <= 1152921504606846975u64 {
+                true -> parse_hex_limb(text, byte_pos + 1u64, end_pos, (accumulator * 16u64) + (digit as u64)),
+                _ -> HexLimbRes { ok: false, val: 0u64 }
+            }
         }
     }
 
@@ -337,13 +518,14 @@ public machine bi_from_str_radix(
         text: @[u8],
         start: u64
     ) -> |bn|::BigInt
-        requires start <= text.length {
+        requires start <= text.length
+    {
         let first_nz: u64 = skip_leading_zeros(text, start);
-        transition first_nz == text.length {
+        let outcome: |bn|::BigInt = match first_nz == text.length {
             true -> |bn|::bi_zero(),
             _ -> {
                 let sig_len: u64 = text.length - first_nz;
-                transition sig_len > 256u64 {
+                match sig_len > 256u64 {
                     true -> |bn|::bi_overflow(),
                     _ -> {
                         mutable result_int: |bn|::BigInt = |bn|::bi_zero();
@@ -354,7 +536,8 @@ public machine bi_from_str_radix(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pack_hex_limbs(
@@ -366,44 +549,146 @@ public machine bi_from_str_radix(
     ) -> bool8
         requires first_nz <= text.length && remaining <= text.length - first_nz
         requires limb_index <= 16u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
-            true -> {
-                transition limb_index < 16u64 {
-                    true ->
-                        match remaining > 16u64 {
-                            true -> {
-                                let next_remaining: u64 = remaining - 16u64;
-                                let chunk_start: u64 = first_nz + next_remaining;
-                                let chunk_end: u64 = first_nz + remaining;
-                                let limb: HexLimbRes = parse_hex_limb(text, chunk_start, chunk_end, 0u64);
-                                transition limb.ok {
-                                    true -> {
-                                        result_int.limbs[limb_index] = limb.val;
-                                        pack_hex_limbs(text, first_nz, next_remaining, limb_index + 1u64, result_int)
-                                    },
-                                    _ -> false
-                                }
-                            },
-                            _ -> {
-                                let chunk_end: u64 = first_nz + remaining;
-                                let limb: HexLimbRes = parse_hex_limb(text, first_nz, chunk_end, 0u64);
-                                transition limb.ok {
-                                    true -> {
-                                        result_int.limbs[limb_index] = limb.val;
-                                        pack_hex_limbs(text, first_nz, 0u64, limb_index + 1u64, result_int)
-                                    },
-                                    _ -> false
-                                }
-                            }
-                        },
-                    _ -> false
-                }
-            },
-            _ -> {
-                result_int.len = limb_index as u16;
-                true
+            true -> pack_hex_limbs_advance(text, first_nz, remaining, limb_index, result_int),
+            _ -> pack_hex_limbs_finish(limb_index, result_int)
+        }
+
+        machine pack_hex_limbs_advance(
+            text: @[u8],
+            first_nz: u64,
+            remaining: u64,
+            limb_index: u64,
+            result_int: @mutable |bn|::BigInt
+        ) -> bool8
+            requires first_nz <= text.length && remaining <= text.length - first_nz
+            requires limb_index <= 16u64
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            transition limb_index < 16u64 {
+                true -> pack_hex_limbs_step_2(text, first_nz, remaining, limb_index, result_int),
+                _ -> false
             }
+
+            machine pack_hex_limbs_step_2(
+                text: @[u8],
+                first_nz: u64,
+                remaining: u64,
+                limb_index: u64,
+                result_int: @mutable |bn|::BigInt
+            ) -> bool8
+                requires first_nz <= text.length && remaining <= text.length - first_nz
+                requires limb_index <= 16u64
+                terminates by remaining
+                requires remaining > 0u64
+                requires limb_index < 16u64
+            {
+                transition remaining > 16u64 {
+                    true -> pack_hex_limbs_step_3(text, first_nz, remaining, limb_index, result_int),
+                    _ -> pack_hex_limbs_step_4(text, first_nz, remaining, limb_index, result_int)
+                }
+
+                machine pack_hex_limbs_step_3(
+                    text: @[u8],
+                    first_nz: u64,
+                    remaining: u64,
+                    limb_index: u64,
+                    result_int: @mutable |bn|::BigInt
+                ) -> bool8
+                    requires first_nz <= text.length && remaining <= text.length - first_nz
+                    requires limb_index <= 16u64
+                    terminates by remaining
+                    requires remaining > 0u64
+                    requires limb_index < 16u64
+                    requires remaining > 16u64
+                {
+                    let next_remaining: u64 = remaining - 16u64;
+                    let chunk_start: u64 = first_nz + next_remaining;
+                    let chunk_end: u64 = first_nz + remaining;
+                    let limb: HexLimbRes = parse_hex_limb(text, chunk_start, chunk_end, 0u64);
+                    transition limb.ok {
+                        true -> pack_hex_limbs_step_5(text, first_nz, remaining, limb_index, result_int, limb, next_remaining),
+                        _ -> false
+                    }
+
+                    machine pack_hex_limbs_step_5(
+                        text: @[u8],
+                        first_nz: u64,
+                        remaining: u64,
+                        limb_index: u64,
+                        result_int: @mutable |bn|::BigInt,
+                        limb: HexLimbRes,
+                        next_remaining: u64
+                    ) -> bool8
+                        requires first_nz <= text.length && remaining <= text.length - first_nz
+                        requires limb_index <= 16u64
+                        terminates by remaining
+                        requires remaining > 0u64
+                        requires limb_index < 16u64
+                        requires remaining > 16u64
+                        requires next_remaining == remaining - 16u64
+                        requires limb.ok
+                    {
+                        result_int.limbs[limb_index] = limb.val;
+                        pack_hex_limbs(text, first_nz, next_remaining, limb_index + 1u64, result_int)
+                    }
+                }
+
+                machine pack_hex_limbs_step_4(
+                    text: @[u8],
+                    first_nz: u64,
+                    remaining: u64,
+                    limb_index: u64,
+                    result_int: @mutable |bn|::BigInt
+                ) -> bool8
+                    requires first_nz <= text.length && remaining <= text.length - first_nz
+                    requires limb_index <= 16u64
+                    terminates by remaining
+                    requires remaining > 0u64
+                    requires limb_index < 16u64
+                    requires remaining <= 16u64
+                {
+                    let chunk_end: u64 = first_nz + remaining;
+                    let limb: HexLimbRes = parse_hex_limb(text, first_nz, chunk_end, 0u64);
+                    transition limb.ok {
+                        true -> pack_hex_limbs_step_5(text, first_nz, remaining, limb_index, result_int, limb),
+                        _ -> false
+                    }
+
+                    machine pack_hex_limbs_step_5(
+                        text: @[u8],
+                        first_nz: u64,
+                        remaining: u64,
+                        limb_index: u64,
+                        result_int: @mutable |bn|::BigInt,
+                        limb: HexLimbRes
+                    ) -> bool8
+                        requires first_nz <= text.length && remaining <= text.length - first_nz
+                        requires limb_index <= 16u64
+                        terminates by remaining
+                        requires remaining > 0u64
+                        requires limb_index < 16u64
+                        requires remaining <= 16u64
+                        requires limb.ok
+                    {
+                        result_int.limbs[limb_index] = limb.val;
+                        pack_hex_limbs(text, first_nz, 0u64, limb_index + 1u64, result_int)
+                    }
+                }
+            }
+        }
+
+        machine pack_hex_limbs_finish(
+            limb_index: u64,
+            result_int: @mutable |bn|::BigInt
+        ) -> bool8
+            requires limb_index <= 16u64
+        {
+            result_int.len = limb_index as u16;
+            true
         }
     }
 
@@ -419,44 +704,130 @@ public machine bi_from_str_radix(
         requires byte_index <= text.length
         requires base >= 2u32 && base <= 36u32
         requires base_u64 >= 2u64 && base_u64 <= 36u64
-        terminates by text.length - byte_index {
+        terminates by text.length - byte_index
+    {
         transition accumulator.overflow != 0 {
             true -> |bn|::bi_overflow(),
-            _ ->
-                match byte_index < text.length {
-                    true -> {
-                        let digit: u32 = digit_in_radix(text[byte_index], base);
-                        match digit < base {
-                            true ->
-                                match chunk_scale <= 512409557603043100u64 && chunk_val < 512409557603043100u64 {
-                                    true ->
-                                        parse_chunked(
-                                            text,
-                                            byte_index + 1u64,
-                                            base,
-                                            base_u64,
-                                            (chunk_val * base_u64) + (digit as u64),
-                                            chunk_scale * base_u64,
-                                            accumulator
-                                        ),
-                                    _ -> {
-                                        let flushed: |bn|::BigInt = |bo|::bi_mul_add_u64(accumulator, chunk_scale, chunk_val);
-                                        parse_chunked(text, byte_index + 1u64, base, base_u64, digit as u64, base_u64, flushed)
-                                    }
-                                },
-                            _ -> |bn|::bi_overflow()
-                        }
-                    },
-                    _ ->
-                        match chunk_scale == 1u64 {
-                            true -> accumulator,
-                            _ ->
-                                match accumulator.len == 0u16 {
-                                    true -> |bn|::bi_from_u64(chunk_val),
-                                    _ -> |bo|::bi_mul_add_u64(accumulator, chunk_scale, chunk_val)
-                                }
-                        }
+            _ -> parse_chunked_advance(text, byte_index, base, base_u64, chunk_val, chunk_scale, accumulator)
+        }
+
+        machine parse_chunked_advance(
+            text: @[u8],
+            byte_index: u64,
+            base: u32,
+            base_u64: u64,
+            chunk_val: u64,
+            chunk_scale: u64,
+            accumulator: |bn|::BigInt
+        ) -> |bn|::BigInt
+            requires byte_index <= text.length
+            requires base >= 2u32 && base <= 36u32
+            requires base_u64 >= 2u64 && base_u64 <= 36u64
+            terminates by text.length - byte_index
+            requires accumulator.overflow == 0
+        {
+            transition byte_index < text.length {
+                true -> parse_chunked_step_2(text, byte_index, base, base_u64, chunk_val, chunk_scale, accumulator),
+                _ -> parse_chunked_step_3(text, byte_index, base, base_u64, chunk_val, chunk_scale, accumulator)
+            }
+
+            machine parse_chunked_step_2(
+                text: @[u8],
+                byte_index: u64,
+                base: u32,
+                base_u64: u64,
+                chunk_val: u64,
+                chunk_scale: u64,
+                accumulator: |bn|::BigInt
+            ) -> |bn|::BigInt
+                requires byte_index <= text.length
+                requires base >= 2u32 && base <= 36u32
+                requires base_u64 >= 2u64 && base_u64 <= 36u64
+                terminates by text.length - byte_index
+                requires accumulator.overflow == 0
+                requires byte_index < text.length
+            {
+                let digit: u32 = digit_in_radix(text[byte_index], base);
+                transition digit < base {
+                    true -> parse_chunked_step_4(text, byte_index, base, base_u64, chunk_val, chunk_scale, accumulator, digit),
+                    _ -> |bn|::bi_overflow()
                 }
+
+                machine parse_chunked_step_4(
+                    text: @[u8],
+                    byte_index: u64,
+                    base: u32,
+                    base_u64: u64,
+                    chunk_val: u64,
+                    chunk_scale: u64,
+                    accumulator: |bn|::BigInt,
+                    digit: u32
+                ) -> |bn|::BigInt
+                    requires byte_index <= text.length
+                    requires base >= 2u32 && base <= 36u32
+                    requires base_u64 >= 2u64 && base_u64 <= 36u64
+                    terminates by text.length - byte_index
+                    requires accumulator.overflow == 0
+                    requires byte_index < text.length
+                    requires digit < base
+                {
+                    transition chunk_scale <= 512409557603043100u64 && chunk_val < 512409557603043100u64 {
+                        true ->
+                            parse_chunked(text, byte_index + 1u64, base, base_u64, (chunk_val * base_u64) + (digit as u64), chunk_scale * base_u64, accumulator),
+                        _ -> parse_chunked_step_5(text, byte_index, base, base_u64, chunk_val, chunk_scale, accumulator, digit)
+                    }
+
+                    machine parse_chunked_step_5(
+                        text: @[u8],
+                        byte_index: u64,
+                        base: u32,
+                        base_u64: u64,
+                        chunk_val: u64,
+                        chunk_scale: u64,
+                        accumulator: |bn|::BigInt,
+                        digit: u32
+                    ) -> |bn|::BigInt
+                        requires byte_index <= text.length
+                        requires base >= 2u32 && base <= 36u32
+                        requires base_u64 >= 2u64 && base_u64 <= 36u64
+                        terminates by text.length - byte_index
+                        requires accumulator.overflow == 0
+                        requires byte_index < text.length
+                        requires digit < base
+                        requires !(chunk_scale <= 512409557603043100u64 && chunk_val < 512409557603043100u64)
+                    {
+                        let flushed: |bn|::BigInt = |bo|::bi_mul_add_u64(accumulator, chunk_scale, chunk_val);
+                        parse_chunked(text, byte_index + 1u64, base, base_u64, digit as u64, base_u64, flushed)
+                    }
+                }
+            }
+
+            machine parse_chunked_step_3(
+                text: @[u8],
+                byte_index: u64,
+                base: u32,
+                base_u64: u64,
+                chunk_val: u64,
+                chunk_scale: u64,
+                accumulator: |bn|::BigInt
+            ) -> |bn|::BigInt
+                requires byte_index <= text.length
+                requires base >= 2u32 && base <= 36u32
+                requires base_u64 >= 2u64 && base_u64 <= 36u64
+                terminates by text.length - byte_index
+                requires accumulator.overflow == 0
+                requires byte_index >= text.length
+            {
+                let outcome: |bn|::BigInt = match chunk_scale == 1u64 {
+                    true -> accumulator,
+                    _ ->
+                        match accumulator.len == 0u16 {
+                            true -> |bn|::bi_from_u64(chunk_val),
+                            _ -> |bo|::bi_mul_add_u64(accumulator, chunk_scale, chunk_val)
+                        }
+                };
+                outcome
+            }
         }
     }
 }
@@ -466,14 +837,16 @@ machine write_byte(
     write_pos: u64,
     byte: u8
 ) -> BignumWriteResult
-    requires write_pos <= out.length {
-    match write_pos < out.length {
+    requires write_pos <= out.length
+{
+    let outcome: BignumWriteResult = match write_pos < out.length {
         true -> {
             out[write_pos] = byte;
             BignumWriteResult { ok: true, out_len: write_pos + 1 }
         },
         _ -> BignumWriteResult { ok: false, out_len: write_pos }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_unpadded(
@@ -481,16 +854,18 @@ public machine write_u32_unpadded(
     out: @mutable [u8],
     write_pos: u64
 ) -> BignumWriteResult
-    requires write_pos <= out.length {
+    requires write_pos <= out.length
+{
     mutable digits: [u8; 10];
     let count: u64 = extract(value, @mutable digits, 0);
-    match count <= out.length - write_pos {
+    let outcome: BignumWriteResult = match count <= out.length - write_pos {
         true -> {
             emit_rev(@digits, count, 0, out, write_pos);
             BignumWriteResult { ok: true, out_len: write_pos + count }
         },
         _ -> BignumWriteResult { ok: false, out_len: write_pos }
-    }
+    };
+    outcome
 
     machine extract(
         remaining_value: u32,
@@ -499,7 +874,8 @@ public machine write_u32_unpadded(
     ) -> u64
         requires digit_count < 10
         ensures result >= 1 && result <= 10
-        terminates by 10 - digit_count {
+        terminates by 10 - digit_count
+    {
         let digit_value: u8 = (remaining_value % 10u32) as u8;
         digits[digit_count] = 48u8 + digit_value;
         let next_value: u32 = remaining_value / 10u32;
@@ -520,14 +896,29 @@ public machine write_u32_unpadded(
         requires count >= 1 && count <= 10
         requires base <= out.length && count <= out.length - base
         requires digit_index <= count
-        terminates by count - digit_index {
+        terminates by count - digit_index
+    {
         transition digit_index < count {
-            true -> {
-                let source_index: u64 = count - 1 - digit_index;
-                out[base + digit_index] = digits[source_index];
-                emit_rev(digits, count, digit_index + 1, out, base)
-            },
+            true -> emit_rev_advance(digits, count, digit_index, out, base),
             _ -> {}
+        }
+
+        machine emit_rev_advance(
+            digits: @[u8; 10],
+            count: u64,
+            digit_index: u64,
+            out: @mutable [u8],
+            base: u64
+        )
+            requires count >= 1 && count <= 10
+            requires base <= out.length && count <= out.length - base
+            requires digit_index <= count
+            terminates by count - digit_index
+            requires digit_index < count
+        {
+            let source_index: u64 = count - 1 - digit_index;
+            out[base + digit_index] = digits[source_index];
+            emit_rev(digits, count, digit_index + 1, out, base)
         }
     }
 }
@@ -538,15 +929,17 @@ public machine write_u32_pad9(
     write_pos: u64
 ) -> BignumWriteResult
     requires value < 1000000000u32
-    requires write_pos <= out.length {
-    transition 9 <= out.length - write_pos {
+    requires write_pos <= out.length
+{
+    let outcome: BignumWriteResult = match 9 <= out.length - write_pos {
         true -> {
             let end_pos: u64 = write_pos + 9;
             emit(value, 9, @mutable out[write_pos..end_pos]);
             BignumWriteResult { ok: true, out_len: end_pos }
         },
         _ -> BignumWriteResult { ok: false, out_len: write_pos }
-    }
+    };
+    outcome
 
     machine emit(
         remaining_value: u32,
@@ -554,15 +947,26 @@ public machine write_u32_pad9(
         dest: @mutable [u8]
     )
         requires digits_remaining <= 9 && dest.length == 9
-        terminates by digits_remaining {
+        terminates by digits_remaining
+    {
         transition digits_remaining > 0 {
-            true -> {
-                let digit_index: u64 = digits_remaining - 1;
-                let digit_value: u8 = (remaining_value % 10u32) as u8;
-                dest[digit_index] = 48u8 + digit_value;
-                emit(remaining_value / 10u32, digit_index, dest)
-            },
+            true -> emit_advance(remaining_value, digits_remaining, dest),
             _ -> {}
+        }
+
+        machine emit_advance(
+            remaining_value: u32,
+            digits_remaining: u64,
+            dest: @mutable [u8]
+        )
+            requires digits_remaining <= 9 && dest.length == 9
+            terminates by digits_remaining
+            requires digits_remaining > 0
+        {
+            let digit_index: u64 = digits_remaining - 1;
+            let digit_value: u8 = (remaining_value % 10u32) as u8;
+            dest[digit_index] = 48u8 + digit_value;
+            emit(remaining_value / 10u32, digit_index, dest)
         }
     }
 }
@@ -579,13 +983,14 @@ public machine bi_write_decimal(
     out: @mutable [u8],
     write_pos: u64
 ) -> BignumWriteResult
-    requires write_pos <= out.length {
-    transition value.overflow != 0 || value.len > 16 {
+    requires write_pos <= out.length
+{
+    let outcome: BignumWriteResult = match value.overflow != 0 || value.len > 16 {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
         _ -> {
             mutable normalized: |bn|::BigInt = value;
             |bn|::bi_normalize(@mutable normalized);
-            transition normalized.overflow != 0 {
+            match normalized.overflow != 0 {
                 true -> BignumWriteResult { ok: false, out_len: write_pos },
                 _ ->
                     match normalized.len == 0 {
@@ -594,22 +999,25 @@ public machine bi_write_decimal(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_nonzero(
         value: |bn|::BigInt,
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires write_pos <= out.length {
+        requires write_pos <= out.length
+    {
         let sign_len: u64 = match value.neg != 0 {
             true -> 1u64,
             _ -> 0u64
         };
-        match value.len == 1 {
+        let outcome: BignumWriteResult = match value.len == 1 {
             true -> emit_single_limb(value.limbs[0u64], sign_len, out, write_pos),
             _ -> collect_and_emit(|bn|::bi_abs(value), sign_len, out, write_pos)
-        }
+        };
+        outcome
     }
 
     machine emit_single_limb(
@@ -618,12 +1026,13 @@ public machine bi_write_decimal(
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires sign_len <= 1u64 && write_pos <= out.length {
+        requires sign_len <= 1u64 && write_pos <= out.length
+    {
         mutable digits: [u8; 20];
         let count: u64 = extract_u64(limb, @mutable digits, 0u64);
         let available: u64 = out.length - write_pos;
         let total_len: u64 = sign_len + count;
-        transition sign_len <= available && count <= available - sign_len && total_len <= available {
+        let outcome: BignumWriteResult = match sign_len <= available && count <= available - sign_len && total_len <= available {
             false -> BignumWriteResult { ok: false, out_len: write_pos },
             true -> {
                 let digit_pos: u64 = write_pos + sign_len;
@@ -637,7 +1046,8 @@ public machine bi_write_decimal(
                 emit_u64_rev(@digits, count, 0u64, out, digit_pos);
                 BignumWriteResult { ok: true, out_len: end_pos }
             }
-        }
+        };
+        outcome
     }
 
     machine extract_u64(
@@ -647,7 +1057,8 @@ public machine bi_write_decimal(
     ) -> u64
         requires digit_index < 20u64
         ensures result >= 1u64 && result <= 20u64
-        terminates by 20u64 - digit_index {
+        terminates by 20u64 - digit_index
+    {
         let digit_rem: u8 = (remaining_value % 10u64) as u8;
         digits[digit_index] = 48u8 + digit_rem;
         let quotient: u64 = remaining_value / 10u64;
@@ -668,14 +1079,29 @@ public machine bi_write_decimal(
         requires count >= 1u64 && count <= 20u64
         requires base <= out.length && count <= out.length - base
         requires digit_index <= count
-        terminates by count - digit_index {
+        terminates by count - digit_index
+    {
         transition digit_index < count {
-            true -> {
-                let src_index: u64 = (count - 1u64) - digit_index;
-                out[base + digit_index] = digits[src_index];
-                emit_u64_rev(digits, count, digit_index + 1u64, out, base)
-            },
+            true -> emit_u64_rev_advance(digits, count, digit_index, out, base),
             _ -> {}
+        }
+
+        machine emit_u64_rev_advance(
+            digits: @[u8; 20],
+            count: u64,
+            digit_index: u64,
+            out: @mutable [u8],
+            base: u64
+        )
+            requires count >= 1u64 && count <= 20u64
+            requires base <= out.length && count <= out.length - base
+            requires digit_index <= count
+            terminates by count - digit_index
+            requires digit_index < count
+        {
+            let src_index: u64 = (count - 1u64) - digit_index;
+            out[base + digit_index] = digits[src_index];
+            emit_u64_rev(digits, count, digit_index + 1u64, out, base)
         }
     }
 
@@ -685,10 +1111,11 @@ public machine bi_write_decimal(
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires sign_len <= 1u64 && write_pos <= out.length {
+        requires sign_len <= 1u64 && write_pos <= out.length
+    {
         mutable chunks: [u32; 40];
         let split: SplitChunksResult = split_chunks(magnitude, @mutable chunks, 0u64);
-        match split.ok && split.count >= 1u64 && split.count <= 40u64 {
+        transition split.ok && split.count >= 1u64 && split.count <= 40u64 {
             true -> emit_chunks(@chunks, split.count, sign_len, out, write_pos),
             _ -> BignumWriteResult { ok: false, out_len: write_pos }
         }
@@ -700,27 +1127,76 @@ public machine bi_write_decimal(
         count: u64
     ) -> SplitChunksResult
         requires count <= 40u64
-        terminates by 40u64 - count {
+        terminates by 40u64 - count
+    {
         transition current_value.overflow != 0 {
             true -> SplitChunksResult { ok: false, count: 0u64 },
-            _ -> {
-                transition current_value.len > 0 {
-                    false -> SplitChunksResult { ok: true, count: count },
-                    true -> {
-                        transition count < 40u64 {
-                            false -> SplitChunksResult { ok: false, count: 0u64 },
-                            true -> {
-                                mutable chunk_rem: u64 = 0u64;
-                                let next_value: |bn|::BigInt = |bo|::bi_div_rem_1e9(current_value, @mutable chunk_rem);
-                                match next_value.overflow == 0 && chunk_rem < 1000000000u64 {
-                                    true -> {
-                                        chunks[count] = chunk_rem as u32;
-                                        split_chunks(next_value, chunks, count + 1u64)
-                                    },
-                                    false -> SplitChunksResult { ok: false, count: 0u64 }
-                                }
-                            }
-                        }
+            _ -> split_chunks_advance(current_value, chunks, count)
+        }
+
+        machine split_chunks_advance(
+            current_value: |bn|::BigInt,
+            chunks: @mutable [u32; 40],
+            count: u64
+        ) -> SplitChunksResult
+            requires count <= 40u64
+            terminates by 40u64 - count
+            requires current_value.overflow == 0
+        {
+            transition current_value.len > 0 {
+                false -> SplitChunksResult { ok: true, count: count },
+                true -> split_chunks_step_2(current_value, chunks, count)
+            }
+
+            machine split_chunks_step_2(
+                current_value: |bn|::BigInt,
+                chunks: @mutable [u32; 40],
+                count: u64
+            ) -> SplitChunksResult
+                requires count <= 40u64
+                terminates by 40u64 - count
+                requires current_value.overflow == 0
+                requires current_value.len > 0
+            {
+                transition count < 40u64 {
+                    false -> SplitChunksResult { ok: false, count: 0u64 },
+                    true -> split_chunks_step_3(current_value, chunks, count)
+                }
+
+                machine split_chunks_step_3(
+                    current_value: |bn|::BigInt,
+                    chunks: @mutable [u32; 40],
+                    count: u64
+                ) -> SplitChunksResult
+                    requires count <= 40u64
+                    terminates by 40u64 - count
+                    requires current_value.overflow == 0
+                    requires current_value.len > 0
+                    requires count < 40u64
+                {
+                    mutable chunk_rem: u64 = 0u64;
+                    let next_value: |bn|::BigInt = |bo|::bi_div_rem_1e9(current_value, @mutable chunk_rem);
+                    transition next_value.overflow == 0 && chunk_rem < 1000000000u64 {
+                        true -> split_chunks_step_4(current_value, chunks, count, next_value, chunk_rem),
+                        false -> SplitChunksResult { ok: false, count: 0u64 }
+                    }
+
+                    machine split_chunks_step_4(
+                        current_value: |bn|::BigInt,
+                        chunks: @mutable [u32; 40],
+                        count: u64,
+                        next_value: |bn|::BigInt,
+                        chunk_rem: u64
+                    ) -> SplitChunksResult
+                        requires count <= 40u64
+                        terminates by 40u64 - count
+                        requires current_value.overflow == 0
+                        requires current_value.len > 0
+                        requires count < 40u64
+                        requires next_value.overflow == 0 && chunk_rem < 1000000000u64
+                    {
+                        chunks[count] = chunk_rem as u32;
+                        split_chunks(next_value, chunks, count + 1u64)
                     }
                 }
             }
@@ -730,7 +1206,8 @@ public machine bi_write_decimal(
     machine u32_decimal_digits(
         value: u32
     ) -> u64
-        ensures result >= 1u64 && result <= 10u64 {
+        ensures result >= 1u64 && result <= 10u64
+    {
         count_digits(value, 1u64)
 
         machine count_digits(
@@ -739,7 +1216,8 @@ public machine bi_write_decimal(
         ) -> u64
             requires digits >= 1u64 && digits <= 10u64
             ensures result >= 1u64 && result <= 10u64
-            terminates by 10u64 - digits {
+            terminates by 10u64 - digits
+        {
             transition remaining >= 10u32 && digits < 10u64 {
                 true -> count_digits(remaining / 10u32, digits + 1u64),
                 false -> digits
@@ -752,14 +1230,25 @@ public machine bi_write_decimal(
         remaining: u64
     ) -> bool8
         requires remaining <= 39u64
-        terminates by remaining {
+        terminates by remaining
+    {
         transition remaining > 0u64 {
-            true ->
-                match chunks[remaining - 1u64] < 1000000000u32 {
-                    true -> all_lower_chunks_valid(chunks, remaining - 1u64),
-                    false -> false
-                },
+            true -> all_lower_chunks_valid_advance(chunks, remaining),
             false -> true
+        }
+
+        machine all_lower_chunks_valid_advance(
+            chunks: @[u32; 40],
+            remaining: u64
+        ) -> bool8
+            requires remaining <= 39u64
+            terminates by remaining
+            requires remaining > 0u64
+        {
+            transition chunks[remaining - 1u64] < 1000000000u32 {
+                true -> all_lower_chunks_valid(chunks, remaining - 1u64),
+                false -> false
+            }
         }
     }
 
@@ -771,12 +1260,13 @@ public machine bi_write_decimal(
         write_pos: u64
     ) -> BignumWriteResult
         requires count >= 1u64 && count <= 40u64
-        requires sign_len <= 1u64 && write_pos <= out.length {
+        requires sign_len <= 1u64 && write_pos <= out.length
+    {
         let top_chunk: u32 = chunks[count - 1u64];
         let lower_count: u64 = count - 1u64;
         let digits_len: u64 = u32_decimal_digits(top_chunk) + lower_count * 9u64;
         let available: u64 = out.length - write_pos;
-        transition sign_len <= available && digits_len <= available - sign_len && all_lower_chunks_valid(chunks, lower_count) {
+        let outcome: BignumWriteResult = match sign_len <= available && digits_len <= available - sign_len && all_lower_chunks_valid(chunks, lower_count) {
             false -> BignumWriteResult { ok: false, out_len: write_pos },
             true -> {
                 match sign_len == 1u64 && write_pos < out.length {
@@ -798,7 +1288,8 @@ public machine bi_write_decimal(
                     _ -> BignumWriteResult { ok: false, out_len: write_pos }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_rest(
@@ -809,23 +1300,52 @@ public machine bi_write_decimal(
     ) -> BignumWriteResult
         requires chunk_rem <= 39
         requires write_pos <= out.length
-        terminates by chunk_rem {
+        terminates by chunk_rem
+    {
         transition chunk_rem > 0 {
-            true -> {
-                let chunk_index: u64 = chunk_rem - 1;
-                let chunk_value: u32 = chunks[chunk_index];
-                match chunk_value < 1000000000u32 {
-                    true -> {
-                        let chunk_result: BignumWriteResult = write_u32_pad9(chunk_value, out, write_pos);
-                        match chunk_result.ok && chunk_result.out_len <= out.length {
-                            true -> emit_rest(chunks, chunk_index, out, chunk_result.out_len),
-                            _ -> BignumWriteResult { ok: false, out_len: chunk_result.out_len }
-                        }
-                    },
-                    _ -> BignumWriteResult { ok: false, out_len: write_pos }
-                }
-            },
+            true -> emit_rest_advance(chunks, chunk_rem, out, write_pos),
             _ -> BignumWriteResult { ok: true, out_len: write_pos }
+        }
+
+        machine emit_rest_advance(
+            chunks: @[u32; 40],
+            chunk_rem: u64,
+            out: @mutable [u8],
+            write_pos: u64
+        ) -> BignumWriteResult
+            requires chunk_rem <= 39
+            requires write_pos <= out.length
+            terminates by chunk_rem
+            requires chunk_rem > 0
+        {
+            let chunk_index: u64 = chunk_rem - 1;
+            let chunk_value: u32 = chunks[chunk_index];
+            transition chunk_value < 1000000000u32 {
+                true -> emit_rest_step_2(chunks, chunk_rem, out, write_pos, chunk_value, chunk_index),
+                _ -> BignumWriteResult { ok: false, out_len: write_pos }
+            }
+
+            machine emit_rest_step_2(
+                chunks: @[u32; 40],
+                chunk_rem: u64,
+                out: @mutable [u8],
+                write_pos: u64,
+                chunk_value: u32,
+                chunk_index: u64
+            ) -> BignumWriteResult
+                requires chunk_rem <= 39
+                requires write_pos <= out.length
+                requires chunk_index < chunk_rem
+                terminates by chunk_rem
+                requires chunk_rem > 0
+                requires chunk_value < 1000000000u32
+            {
+                let chunk_result: BignumWriteResult = write_u32_pad9(chunk_value, out, write_pos);
+                transition chunk_result.ok && chunk_result.out_len <= out.length {
+                    true -> emit_rest(chunks, chunk_index, out, chunk_result.out_len),
+                    _ -> BignumWriteResult { ok: false, out_len: chunk_result.out_len }
+                }
+            }
         }
     }
 }
@@ -852,7 +1372,8 @@ public machine parse_decimal_parts(
         text: @[u8],
         invalid: DecimalParts
     ) -> DecimalParts
-        requires text.length >= 1 {
+        requires text.length >= 1
+    {
         let first_byte: u8 = text[0];
         let is_negative: bool8 = first_byte == 45u8;
         let start: u64 = match first_byte == 45u8 || first_byte == 43u8 {
@@ -881,14 +1402,26 @@ public machine parse_decimal_parts(
     ) -> u64
         requires byte_index <= text.length
         ensures result >= byte_index && result <= text.length
-        terminates by text.length - byte_index {
+        terminates by text.length - byte_index
+    {
         transition byte_index < text.length {
-            true ->
-                match text[byte_index] == 101u8 || text[byte_index] == 69u8 {
-                    true -> byte_index,
-                    _ -> find_exp(text, byte_index + 1)
-                },
+            true -> find_exp_advance(text, byte_index),
             _ -> text.length
+        }
+
+        machine find_exp_advance(
+            text: @[u8],
+            byte_index: u64
+        ) -> u64
+            requires byte_index <= text.length
+            ensures result >= byte_index && result <= text.length
+            terminates by text.length - byte_index
+            requires byte_index < text.length
+        {
+            transition text[byte_index] == 101u8 || text[byte_index] == 69u8 {
+                true -> byte_index,
+                _ -> find_exp(text, byte_index + 1)
+            }
         }
     }
 
@@ -899,14 +1432,27 @@ public machine parse_decimal_parts(
     ) -> u64
         requires limit <= text.length && byte_index <= limit
         ensures result >= byte_index && result <= limit
-        terminates by limit - byte_index {
+        terminates by limit - byte_index
+    {
         transition byte_index < limit {
-            true ->
-                match text[byte_index] == 46u8 {
-                    true -> byte_index,
-                    _ -> find_dot(text, byte_index + 1, limit)
-                },
+            true -> find_dot_advance(text, byte_index, limit),
             _ -> limit
+        }
+
+        machine find_dot_advance(
+            text: @[u8],
+            byte_index: u64,
+            limit: u64
+        ) -> u64
+            requires limit <= text.length && byte_index <= limit
+            ensures result >= byte_index && result <= limit
+            terminates by limit - byte_index
+            requires byte_index < limit
+        {
+            transition text[byte_index] == 46u8 {
+                true -> byte_index,
+                _ -> find_dot(text, byte_index + 1, limit)
+            }
         }
     }
 
@@ -918,16 +1464,29 @@ public machine parse_decimal_parts(
     ) -> bool8
         requires start <= text.length && range_len <= text.length - start
         requires byte_index <= range_len
-        terminates by range_len - byte_index {
+        terminates by range_len - byte_index
+    {
         transition byte_index < range_len {
-            true -> {
-                let byte: u8 = text[start + byte_index];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> all_ascii_digits(text, start, range_len, byte_index + 1),
-                    _ -> false
-                }
-            },
+            true -> all_ascii_digits_advance(text, start, range_len, byte_index),
             _ -> true
+        }
+
+        machine all_ascii_digits_advance(
+            text: @[u8],
+            start: u64,
+            range_len: u64,
+            byte_index: u64
+        ) -> bool8
+            requires start <= text.length && range_len <= text.length - start
+            requires byte_index <= range_len
+            terminates by range_len - byte_index
+            requires byte_index < range_len
+        {
+            let byte: u8 = text[start + byte_index];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> all_ascii_digits(text, start, range_len, byte_index + 1),
+                _ -> false
+            }
         }
     }
 
@@ -943,7 +1502,8 @@ public machine parse_decimal_parts(
     ) -> DecimalParts
         requires whole_start <= text.length && whole_len <= text.length - whole_start
         requires frac_start <= text.length && frac_len <= text.length - frac_start
-        requires exp_pos <= text.length {
+        requires exp_pos <= text.length
+    {
         let ok_digits: bool8 = all_ascii_digits(text, whole_start, whole_len, 0) && all_ascii_digits(text, frac_start, frac_len, 0);
         transition ok_digits {
             true -> parse_exp(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_pos, invalid),
@@ -961,7 +1521,8 @@ public machine parse_decimal_parts(
         exp_pos: u64,
         invalid: DecimalParts
     ) -> DecimalParts
-        requires exp_pos <= text.length {
+        requires exp_pos <= text.length
+    {
         transition exp_pos == text.length {
             true -> finish_scale(is_negative, whole_start, whole_len, frac_start, frac_len, false, 0, invalid),
             _ -> parse_exp_signed(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_pos + 1, invalid)
@@ -978,8 +1539,9 @@ public machine parse_decimal_parts(
         byte_pos: u64,
         invalid: DecimalParts
     ) -> DecimalParts
-        requires byte_pos <= text.length {
-        transition byte_pos >= text.length {
+        requires byte_pos <= text.length
+    {
+        let outcome: DecimalParts = match byte_pos >= text.length {
             true -> invalid,
             _ -> {
                 let byte: u8 = text[byte_pos];
@@ -993,7 +1555,8 @@ public machine parse_decimal_parts(
                     _ -> read_exp_mag(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_neg, digits_start, 0, invalid)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_exp_mag(
@@ -1009,39 +1572,76 @@ public machine parse_decimal_parts(
         invalid: DecimalParts
     ) -> DecimalParts
         requires byte_index <= text.length
-        terminates by text.length - byte_index {
+        terminates by text.length - byte_index
+    {
         transition byte_index < text.length {
-            true -> {
-                let byte: u8 = text[byte_index];
-                match byte >= 48u8 && byte <= 57u8 {
-                    true -> {
-                        let digit: u64 = (byte - 48u8) as u64;
-                        let max_last_digit: u64 = match exp_neg {
-                            true -> 8u64,
-                            _ -> 7u64
-                        };
-                        let within_limit: bool8 = exponent_acc < 922337203685477580u64 || (exponent_acc == 922337203685477580u64 && digit <= max_last_digit);
-                        match within_limit && exponent_acc <= 922337203685477580u64 && digit <= 9u64 {
-                            true ->
-                                read_exp_mag(
-                                    text,
-                                    is_negative,
-                                    whole_start,
-                                    whole_len,
-                                    frac_start,
-                                    frac_len,
-                                    exp_neg,
-                                    byte_index + 1,
-                                    exponent_acc * 10u64 + digit,
-                                    invalid
-                                ),
-                            _ -> invalid
-                        }
-                    },
+            true -> read_exp_mag_advance(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_neg, byte_index, exponent_acc, invalid),
+            _ -> finish_scale(is_negative, whole_start, whole_len, frac_start, frac_len, exp_neg, exponent_acc, invalid)
+        }
+
+        machine read_exp_mag_advance(
+            text: @[u8],
+            is_negative: bool8,
+            whole_start: u64,
+            whole_len: u64,
+            frac_start: u64,
+            frac_len: u64,
+            exp_neg: bool8,
+            byte_index: u64,
+            exponent_acc: u64,
+            invalid: DecimalParts
+        ) -> DecimalParts
+            requires byte_index <= text.length
+            terminates by text.length - byte_index
+            requires byte_index < text.length
+        {
+            let byte: u8 = text[byte_index];
+            transition byte >= 48u8 && byte <= 57u8 {
+                true -> read_exp_mag_step_2(text, is_negative, whole_start, whole_len, frac_start, frac_len, exp_neg, byte_index, exponent_acc, invalid, byte),
+                _ -> invalid
+            }
+
+            machine read_exp_mag_step_2(
+                text: @[u8],
+                is_negative: bool8,
+                whole_start: u64,
+                whole_len: u64,
+                frac_start: u64,
+                frac_len: u64,
+                exp_neg: bool8,
+                byte_index: u64,
+                exponent_acc: u64,
+                invalid: DecimalParts,
+                byte: u8
+            ) -> DecimalParts
+                requires byte_index <= text.length
+                terminates by text.length - byte_index
+                requires byte_index < text.length
+                requires byte >= 48u8 && byte <= 57u8
+            {
+                let digit: u64 = (byte - 48u8) as u64;
+                let max_last_digit: u64 = match exp_neg {
+                    true -> 8u64,
+                    _ -> 7u64
+                };
+                let within_limit: bool8 = exponent_acc < 922337203685477580u64 || (exponent_acc == 922337203685477580u64 && digit <= max_last_digit);
+                transition within_limit && exponent_acc <= 922337203685477580u64 && digit <= 9u64 {
+                    true ->
+                        read_exp_mag(
+                            text,
+                            is_negative,
+                            whole_start,
+                            whole_len,
+                            frac_start,
+                            frac_len,
+                            exp_neg,
+                            byte_index + 1,
+                            exponent_acc * 10u64 + digit,
+                            invalid
+                        ),
                     _ -> invalid
                 }
-            },
-            _ -> finish_scale(is_negative, whole_start, whole_len, frac_start, frac_len, exp_neg, exponent_acc, invalid)
+            }
         }
     }
 
@@ -1055,7 +1655,7 @@ public machine parse_decimal_parts(
         exp_mag: u64,
         invalid: DecimalParts
     ) -> DecimalParts {
-        match frac_len <= 9223372036854775807u64 {
+        let outcome: DecimalParts = match frac_len <= 9223372036854775807u64 {
             false -> invalid,
             true ->
                 match exp_neg {
@@ -1106,7 +1706,8 @@ public machine parse_decimal_parts(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1130,20 +1731,48 @@ public machine br_from_decimal(
         zero_count: u64
     ) -> u64
         requires start <= text.length && range_len <= text.length - start && zero_count <= range_len
-        terminates by range_len - zero_count {
+        terminates by range_len - zero_count
+    {
         transition zero_count < range_len && zero_count < limit {
-            true -> {
-                let byte_index: u64 = start + ((range_len - 1u64) - zero_count);
-                match byte_index < text.length {
-                    true ->
-                        match text[byte_index] == 48u8 {
-                            true -> count_trailing_zeros(text, start, range_len, limit, zero_count + 1u64),
-                            _ -> zero_count
-                        },
+            true -> count_trailing_zeros_advance(text, start, range_len, limit, zero_count),
+            _ -> zero_count
+        }
+
+        machine count_trailing_zeros_advance(
+            text: @[u8],
+            start: u64,
+            range_len: u64,
+            limit: u64,
+            zero_count: u64
+        ) -> u64
+            requires start <= text.length && range_len <= text.length - start && zero_count <= range_len
+            terminates by range_len - zero_count
+            requires zero_count < range_len && zero_count < limit
+        {
+            let byte_index: u64 = start + ((range_len - 1u64) - zero_count);
+            transition byte_index < text.length {
+                true -> count_trailing_zeros_step_2(text, start, range_len, limit, zero_count, byte_index),
+                _ -> zero_count
+            }
+
+            machine count_trailing_zeros_step_2(
+                text: @[u8],
+                start: u64,
+                range_len: u64,
+                limit: u64,
+                zero_count: u64,
+                byte_index: u64
+            ) -> u64
+                requires start <= text.length && range_len <= text.length - start && zero_count <= range_len
+                terminates by range_len - zero_count
+                requires zero_count < range_len && zero_count < limit
+                requires byte_index < text.length
+            {
+                transition text[byte_index] == 48u8 {
+                    true -> count_trailing_zeros(text, start, range_len, limit, zero_count + 1u64),
                     _ -> zero_count
                 }
-            },
-            _ -> zero_count
+            }
         }
     }
 
@@ -1152,7 +1781,8 @@ public machine br_from_decimal(
         parts: DecimalParts
     ) -> |bn|::BigRational
         requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
-        requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start {
+        requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start
+    {
         let cancel_frac: u64 = match parts.fractional_scale && parts.places > 0u64 {
             true -> count_trailing_zeros(text, parts.frac_start, parts.frac_len, parts.places, 0u64),
             _ -> 0u64
@@ -1188,7 +1818,7 @@ public machine br_from_decimal(
             _ -> parts.frac_start
         };
         let trimmed_frac_len: u64 = frac_end - trimmed_frac_start;
-        transition trimmed_whole_start <= text.length && trimmed_whole_len <= text.length - trimmed_whole_start && trimmed_frac_start <= text.length
+        let outcome: |bn|::BigRational = match trimmed_whole_start <= text.length && trimmed_whole_len <= text.length - trimmed_whole_start && trimmed_frac_start <= text.length
                 && trimmed_frac_len <= text.length - trimmed_frac_start {
             false -> |bn|::br_invalid(),
             true -> {
@@ -1204,12 +1834,13 @@ public machine br_from_decimal(
                     fractional_scale: parts.fractional_scale,
                     places: eff_places
                 };
-                transition mantissa_value.overflow != 0 {
+                match mantissa_value.overflow != 0 {
                     true -> |bn|::br_invalid(),
                     _ -> scale_rational(mantissa_value, eff_parts)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scale_rational(
@@ -1230,7 +1861,7 @@ public machine br_from_decimal(
             true -> |bn|::bi_negate(magnitude),
             _ -> magnitude
         };
-        match parts.fractional_scale && parts.places != 0u64 {
+        let outcome: |bn|::BigRational = match parts.fractional_scale && parts.places != 0u64 {
             true -> {
                 let den: |bn|::BigInt = |bo|::bi_pow10(parts.places);
                 |bn|::br_new(signed_mag, den)
@@ -1242,7 +1873,8 @@ public machine br_from_decimal(
                 };
                 |bn|::br_new(number, |bn|::bi_one())
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1253,17 +1885,18 @@ public machine br_write_display(
     out: @mutable [u8],
     write_pos: u64
 ) -> BignumWriteResult
-    requires write_pos <= out.length {
+    requires write_pos <= out.length
+{
     let shape_ok: bool8 = rational.valid != 0 && rational.num.overflow == 0 && rational.num.len <= 16 && rational.den.overflow == 0 && rational.den.len <= 16
         && rational.den.neg == 0;
-    transition !shape_ok {
+    let outcome: BignumWriteResult = match !shape_ok {
         true -> BignumWriteResult { ok: false, out_len: write_pos },
         _ -> {
             mutable norm_num: |bn|::BigInt = rational.num;
             mutable norm_den: |bn|::BigInt = rational.den;
             |bn|::bi_normalize(@mutable norm_num);
             |bn|::bi_normalize(@mutable norm_den);
-            transition norm_num.overflow != 0 || norm_den.overflow != 0 || norm_den.len == 0 || norm_den.neg != 0 {
+            match norm_num.overflow != 0 || norm_den.overflow != 0 || norm_den.len == 0 || norm_den.neg != 0 {
                 true -> BignumWriteResult { ok: false, out_len: write_pos },
                 _ ->
                     match norm_num.len == 0 {
@@ -1276,7 +1909,8 @@ public machine br_write_display(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_bytes(
         source: @[u8],
@@ -1287,7 +1921,8 @@ public machine br_write_display(
     )
         requires byte_index <= copy_len && copy_len <= source.length
         requires dest_base <= dest.length && copy_len <= dest.length - dest_base
-        terminates by copy_len - byte_index {
+        terminates by copy_len - byte_index
+    {
         copy_words(@mutable dest[dest_base + byte_index..dest_base + copy_len], @source[byte_index..copy_len], 0u64);
 
         machine copy_words(
@@ -1296,21 +1931,52 @@ public machine br_write_display(
             offset: u64
         )
             requires dst_slice.length == src_slice.length && offset <= src_slice.length
-            terminates by src_slice.length - offset {
+            terminates by src_slice.length - offset
+        {
             transition {
-                src_slice.length - offset >= 8u64 -> {
-                    |byte_obs|::store_u64_le(dst_slice, offset, |byte_obs|::load_u64_le(src_slice, offset));
-                    copy_words(dst_slice, src_slice, offset + 8u64)
-                },
-                src_slice.length - offset >= 4u64 -> {
-                    |byte_obs|::store_u32_le(dst_slice, offset, |byte_obs|::load_u32_le(src_slice, offset));
-                    copy_words(dst_slice, src_slice, offset + 4u64)
-                },
-                offset < src_slice.length -> {
-                    dst_slice[offset] = src_slice[offset];
-                    copy_words(dst_slice, src_slice, offset + 1u64)
-                },
+                src_slice.length - offset >= 8u64 -> copy_words_advance(dst_slice, src_slice, offset),
+                src_slice.length - offset >= 4u64 -> copy_words_advance_2(dst_slice, src_slice, offset),
+                offset < src_slice.length -> copy_words_advance_3(dst_slice, src_slice, offset),
                 _ -> {}
+            }
+
+            machine copy_words_advance(
+                dst_slice: @mutable [u8],
+                src_slice: @[u8],
+                offset: u64
+            )
+                requires dst_slice.length == src_slice.length && offset <= src_slice.length
+                terminates by src_slice.length - offset
+                requires src_slice.length - offset >= 8u64
+            {
+                |byte_obs|::store_u64_le(dst_slice, offset, |byte_obs|::load_u64_le(src_slice, offset));
+                copy_words(dst_slice, src_slice, offset + 8u64)
+            }
+
+            machine copy_words_advance_2(
+                dst_slice: @mutable [u8],
+                src_slice: @[u8],
+                offset: u64
+            )
+                requires dst_slice.length == src_slice.length && offset <= src_slice.length
+                terminates by src_slice.length - offset
+                requires src_slice.length - offset >= 4u64
+            {
+                |byte_obs|::store_u32_le(dst_slice, offset, |byte_obs|::load_u32_le(src_slice, offset));
+                copy_words(dst_slice, src_slice, offset + 4u64)
+            }
+
+            machine copy_words_advance_3(
+                dst_slice: @mutable [u8],
+                src_slice: @[u8],
+                offset: u64
+            )
+                requires dst_slice.length == src_slice.length && offset <= src_slice.length
+                terminates by src_slice.length - offset
+                requires offset < src_slice.length
+            {
+                dst_slice[offset] = src_slice[offset];
+                copy_words(dst_slice, src_slice, offset + 1u64)
             }
         }
     }
@@ -1321,12 +1987,13 @@ public machine br_write_display(
         out: @mutable [u8],
         write_pos: u64
     ) -> BignumWriteResult
-        requires write_pos <= out.length {
+        requires write_pos <= out.length
+    {
         mutable num_scratch: [u8; 320];
         mutable den_scratch: [u8; 320];
         let num_res: BignumWriteResult = bi_write_decimal(number, @mutable num_scratch[..], 0u64);
         let den_res: BignumWriteResult = bi_write_decimal(den, @mutable den_scratch[..], 0u64);
-        transition num_res.ok && den_res.ok && num_res.out_len <= 320u64 && den_res.out_len <= 320u64 {
+        let outcome: BignumWriteResult = match num_res.ok && den_res.ok && num_res.out_len <= 320u64 && den_res.out_len <= 320u64 {
             false -> BignumWriteResult { ok: false, out_len: write_pos },
             true -> {
                 let num_len: u64 = num_res.out_len;
@@ -1334,7 +2001,7 @@ public machine br_write_display(
                 let slash_offset: u64 = num_len + 1u64;
                 let total_len: u64 = slash_offset + den_len;
                 let available: u64 = out.length - write_pos;
-                transition num_len < available && slash_offset <= available && den_len <= available - slash_offset && total_len <= available {
+                match num_len < available && slash_offset <= available && den_len <= available - slash_offset && total_len <= available {
                     false -> BignumWriteResult { ok: false, out_len: write_pos },
                     true -> {
                         let slash_pos: u64 = write_pos + num_len;
@@ -1347,14 +2014,15 @@ public machine br_write_display(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine special_float_spelling(
     text: @[u8]
 ) -> ExactFloatParseResult {
-    match text.length {
+    let outcome: ExactFloatParseResult = match text.length {
         3u64 -> match_len_3(text),
         4u64 -> match_len_4(text),
         8u64 ->
@@ -1364,13 +2032,15 @@ machine special_float_spelling(
             },
         9u64 -> match_len_9(text),
         _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
-    }
+    };
+    outcome
 
     machine match_len_3(
         text: @[u8]
     ) -> ExactFloatParseResult
-        requires text.length == 3u64 {
-        match text[0u64] {
+        requires text.length == 3u64
+    {
+        let outcome: ExactFloatParseResult = match text[0u64] {
             78u8 ->
                 match text[1u64] == 97u8 && text[2u64] == 78u8 {
                     true -> ExactFloatParseResult { ok: true, value: |bn|::ef_nan() },
@@ -1387,15 +2057,17 @@ machine special_float_spelling(
                     _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
                 },
             _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
-        }
+        };
+        outcome
     }
 
     machine match_len_4(
         text: @[u8]
     ) -> ExactFloatParseResult
-        requires text.length == 4u64 {
+        requires text.length == 4u64
+    {
         let first: u8 = text[0u64];
-        match first == 43u8 || first == 45u8 {
+        let outcome: ExactFloatParseResult = match first == 43u8 || first == 45u8 {
             true ->
                 match text[1u64] {
                     78u8 ->
@@ -1416,22 +2088,25 @@ machine special_float_spelling(
                     _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
                 },
             _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
-        }
+        };
+        outcome
     }
 
     machine match_len_9(
         text: @[u8]
     ) -> ExactFloatParseResult
-        requires text.length == 9u64 {
+        requires text.length == 9u64
+    {
         let first: u8 = text[0u64];
-        match first == 43u8 || first == 45u8 {
+        let outcome: ExactFloatParseResult = match first == 43u8 || first == 45u8 {
             true ->
                 match text[1u64] == 105u8 && bytes_eq_slice(@text[1u64..9u64], "infinity") {
                     true -> ExactFloatParseResult { ok: true, value: |bn|::ef_inf(first == 45u8) },
                     _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
                 },
             _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
-        }
+        };
+        outcome
     }
 }
 
@@ -1439,17 +2114,18 @@ public machine ef_accepts_decimal(
     text: @[u8]
 ) -> bool8 {
     let special_result: ExactFloatParseResult = special_float_spelling(text);
-    match special_result.ok {
+    let outcome: bool8 = match special_result.ok {
         true -> true,
         _ -> parse_decimal_parts(text).ok
-    }
+    };
+    outcome
 }
 
 public machine ef_from_decimal(
     text: @[u8]
 ) -> ExactFloatParseResult {
     let special_result: ExactFloatParseResult = special_float_spelling(text);
-    match special_result.ok {
+    let outcome: ExactFloatParseResult = match special_result.ok {
         true -> special_result,
         _ -> {
             let rational: |bn|::BigRational = br_from_decimal(text);
@@ -1458,7 +2134,8 @@ public machine ef_from_decimal(
                 _ -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ScientificExpResult [copy] {
@@ -1473,28 +2150,31 @@ public machine decimal_scientific_exponent(
     parts: DecimalParts
 ) -> ScientificExpResult
     requires parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start
-    requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start {
+    requires parts.frac_start <= text.length && parts.frac_len <= text.length - parts.frac_start
+{
     let whole_end: u64 = parts.whole_start + parts.whole_len;
     let whole_first_nz: u64 = skip_decimal_zeros_in_range(text, parts.whole_start, whole_end);
     let whole_sig_len: u64 = whole_end - whole_first_nz;
     let frac_end: u64 = parts.frac_start + parts.frac_len;
-    transition whole_sig_len > 0u64 {
+    let outcome: ScientificExpResult = match whole_sig_len > 0u64 {
         true -> finish_exponent(parts, (whole_sig_len as i128) + (parts.frac_len as i128)),
         _ -> {
             let frac_first_nz: u64 = skip_decimal_zeros_in_range(text, parts.frac_start, frac_end);
             let frac_sig_len: u64 = frac_end - frac_first_nz;
-            transition frac_sig_len == 0u64 {
+            match frac_sig_len == 0u64 {
                 true -> ScientificExpResult { has_value: false, exponent: 0i128 },
                 _ -> finish_exponent(parts, frac_sig_len as i128)
             }
         }
-    }
+    };
+    outcome
 
     machine finish_exponent(
         parts: DecimalParts,
         sig_len: i128
     ) -> ScientificExpResult
-        requires sig_len >= 1i128 {
+        requires sig_len >= 1i128
+    {
         let scale: i128 = match parts.fractional_scale {
             true -> 0i128 - (parts.places as i128),
             _ -> parts.places as i128
@@ -1530,16 +2210,16 @@ public machine ef_from_decimal_for_ieee_rounding(
     underflow_sci_exp: i128
 ) -> ExactFloatParseResult {
     let special_result: ExactFloatParseResult = special_float_spelling(text);
-    transition special_result.ok {
+    let outcome: ExactFloatParseResult = match special_result.ok {
         true -> special_result,
         _ -> {
             let parts: DecimalParts = parse_decimal_parts(text);
-            transition parts.ok && parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start && parts.frac_start <= text.length
+            match parts.ok && parts.whole_start <= text.length && parts.whole_len <= text.length - parts.whole_start && parts.frac_start <= text.length
                     && parts.frac_len <= text.length - parts.frac_start {
                 false -> ExactFloatParseResult { ok: false, value: |bn|::ef_nan() },
                 true -> {
                     let sci: ScientificExpResult = decimal_scientific_exponent(text, parts);
-                    transition {
+                    match {
                         !sci.has_value -> ExactFloatParseResult {
                                 ok: true,
                                 value: |bn|::ef_finite(|bn|::br_signed_zero(parts.negative))
@@ -1557,7 +2237,8 @@ public machine ef_from_decimal_for_ieee_rounding(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine max_inline_bigint(
         negative: bool8
@@ -1583,7 +2264,7 @@ public machine ef_from_decimal_for_ieee_rounding(
         negative: bool8,
         overflow_sci_exp: i128
     ) -> ExactFloatParseResult {
-        transition {
+        let outcome: ExactFloatParseResult = match {
             overflow_sci_exp >= 1i128 && overflow_sci_exp <= 255i128 -> {
                 let shift: u64 = (overflow_sci_exp as u64) * 4u64;
                 let magnitude: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_one(), shift);
@@ -1602,14 +2283,15 @@ public machine ef_from_decimal_for_ieee_rounding(
                     value: |bn|::ef_finite(|bn|::BigRational { num: max_inline_bigint(negative), den: |bn|::bi_one(), neg_zero: 0u8, valid: 1u8, _pad: 0u16 })
                 },
             _ -> ExactFloatParseResult { ok: true, value: |bn|::ef_inf(negative) }
-        }
+        };
+        outcome
     }
 
     machine underflow_sentinel(
         negative: bool8,
         underflow_sci_exp: i128
     ) -> ExactFloatParseResult {
-        transition underflow_sci_exp >= -255i128 && underflow_sci_exp <= -1i128 {
+        let outcome: ExactFloatParseResult = match underflow_sci_exp >= -255i128 && underflow_sci_exp <= -1i128 {
             true -> {
                 let shift: u64 = ((0i128 - underflow_sci_exp) * 4i128) as u64;
                 let numerator: |bn|::BigInt = match negative {
@@ -1626,6 +2308,7 @@ public machine ef_from_decimal_for_ieee_rounding(
                     ok: true,
                     value: |bn|::ef_finite(|bn|::br_signed_zero(negative))
                 }
-        }
+        };
+        outcome
     }
 }

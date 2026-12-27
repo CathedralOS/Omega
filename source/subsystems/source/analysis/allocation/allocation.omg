@@ -85,7 +85,7 @@ public machine allocation_eligible(
     bound: u64,
     minimum: u64
 ) -> bool8 {
-    match has_requested {
+    transition has_requested {
         true -> requested > 0u64 && requested >= minimum && (!has_bound || requested <= bound),
         _ -> minimum == 0u64 && (!has_bound || bound != 0u64)
     }
@@ -104,7 +104,7 @@ public machine classify_library_kind(
         path,
         "bump/bump.omg::try_allocate"
     );
-    transition is_bump_alloc || is_bump_try {
+    let outcome: LibraryKindMatch = match is_bump_alloc || is_bump_try {
         true -> LibraryKindMatch {
                 matched: true,
                 allocation_kind: |model|::ALLOCATION_BUMP,
@@ -121,7 +121,7 @@ public machine classify_library_kind(
                 path,
                 "container.omg::grow_with_bump"
             );
-            transition is_container_try || is_container_grow {
+            match is_container_try || is_container_grow {
                 true -> LibraryKindMatch {
                         matched: true,
                         allocation_kind: |model|::ALLOCATION_COLLECTION_GROWTH,
@@ -133,7 +133,7 @@ public machine classify_library_kind(
                         path,
                         "virtual_memory.omg::allocate"
                     ) || |model|::text_slice_equals_bytes(text_pool, path, "virtual_memory.omg::VirtualMemoryHost::try_allocate"));
-                    transition is_vm_alloc {
+                    match is_vm_alloc {
                         true -> LibraryKindMatch {
                                 matched: true,
                                 allocation_kind: |model|::ALLOCATION_VIRTUAL_MEMORY,
@@ -144,14 +144,15 @@ public machine classify_library_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine claim_precedes(
     left: ActivationClaim,
     right: ActivationClaim
 ) -> bool8 {
-    match left.machine_id != right.machine_id {
+    transition left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         _ -> left.operation_id < right.operation_id
     }
@@ -164,16 +165,18 @@ machine claims_non_decreasing_loop(
 ) -> bool8
     requires claim_count <= claims.length
     requires index <= claim_count
-    terminates by claim_count - index {
-    transition index < claim_count {
+    terminates by claim_count - index
+{
+    let outcome: bool8 = match index < claim_count {
         false -> true,
         true -> {
-            transition index > 0u64 && claim_precedes(claims[index], claims[index - 1u64]) {
+            match index > 0u64 && claim_precedes(claims[index], claims[index - 1u64]) {
                 true -> false,
                 false -> claims_non_decreasing_loop(claims, claim_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_claims_loop(
@@ -183,9 +186,10 @@ machine sift_down_claims_loop(
 )
     requires heap_size <= claims.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -200,7 +204,7 @@ machine sift_down_claims_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && claim_precedes(claims[root_index], claims[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && claim_precedes(claims[root_index], claims[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_claim: ActivationClaim = claims[root_index];
@@ -210,7 +214,7 @@ machine sift_down_claims_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_claims_heap_loop(
@@ -220,15 +224,16 @@ machine build_claims_heap_loop(
 )
     requires claim_count <= claims.length
     requires next_start <= claim_count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_claims_loop(claims, root_index, claim_count);
             build_claims_heap_loop(claims, claim_count, root_index)
         }
-    }
+    };
 }
 
 machine drain_claims_heap_loop(
@@ -236,8 +241,9 @@ machine drain_claims_heap_loop(
     heap_size: u64
 )
     requires heap_size <= claims.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -247,7 +253,7 @@ machine drain_claims_heap_loop(
             sift_down_claims_loop(claims, 0u64, last_index);
             drain_claims_heap_loop(claims, last_index)
         }
-    }
+    };
 }
 
 public machine sort_activation_claims(
@@ -256,15 +262,16 @@ public machine sort_activation_claims(
     claim_count: u64
 )
     requires claim_count <= claims.length
-    requires cursor <= claim_count {
+    requires cursor <= claim_count
+{
     let _unused_cursor: u64 = cursor;
-    transition claim_count > 1u64 && !claims_non_decreasing_loop(@claims[..], claim_count, 1u64) {
+    match claim_count > 1u64 && !claims_non_decreasing_loop(@claims[..], claim_count, 1u64) {
         true -> {
             build_claims_heap_loop(claims, claim_count, claim_count / 2u64);
             drain_claims_heap_loop(claims, claim_count);
         },
         false -> {}
-    }
+    };
 }
 
 public machine allocation_index_scratch_bytes(
@@ -277,7 +284,8 @@ public machine first_claim(
     claims: @[ActivationClaim],
     machine_id: u64
 ) -> u64
-    ensures result <= claims.length {
+    ensures result <= claims.length
+{
     transition machine_id == 0 {
         true -> claims.length,
         false -> claim_partition_point(claims, 0, claims.length, machine_id)
@@ -304,28 +312,30 @@ machine claim_partition_point(
     requires low <= high
     requires high <= claims.length
     ensures result <= high
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let middle: u64 = low + (high - low) / 2u64;
-            transition claims[middle].machine_id < target_machine_id {
+            match claims[middle].machine_id < target_machine_id {
                 true -> {
                     let next_low: u64 = middle + 1u64;
-                    transition high - next_low < high - low {
+                    match high - next_low < high - low {
                         true -> claim_partition_point(claims, next_low, high, target_machine_id),
                         _ -> high
                     }
                 },
                 false -> {
-                    transition middle - low < high - low {
+                    match middle - low < high - low {
                         true -> claim_partition_point(claims, low, middle, target_machine_id),
                         _ -> low
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CheckedMulU64 [copy] {
@@ -337,15 +347,16 @@ machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CheckedMulU64 {
-    transition left == 0u64 || right == 0u64 {
+    let outcome: CheckedMulU64 = match left == 0u64 || right == 0u64 {
         true -> CheckedMulU64 { ok: true, value: 0u64 },
         false -> {
-            transition left <= 18446744073709551615u64 / right {
+            match left <= 18446744073709551615u64 / right {
                 true -> CheckedMulU64 { ok: true, value: left *% right },
                 false -> CheckedMulU64 { ok: false, value: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the helper label in AllocationIndex::findings. Only the committed
@@ -361,7 +372,7 @@ machine format_helper_via(
     let name_start: u64 = callee_name.offset as u64;
     let name_length: u64 = callee_name.length as u64;
     let suffix_start: u64 = used + name_length;
-    transition {
+    let outcome: |model|::AppendTextOutcome = match {
         used > text_pool.length || name_start > used || name_length > used - name_start -> missing,
         name_length > text_pool.length - used || suffix_start > 4294967295 -> missing,
         _ -> {
@@ -372,7 +383,7 @@ machine format_helper_via(
             suffix[digits_end] = 41;
             // Reserve the complete suffix before touching the name's destination.
             let written: |model|::AppendTextOutcome = |model|::append_text_bytes(text_pool, suffix_start as u32, @suffix[..digits_end + 1]);
-            transition written.ok && written.next_used >= text_used {
+            match written.ok && written.next_used >= text_used {
                 false -> missing,
                 true -> {
                     copy_name(text_pool, name_start, used, 0, name_length);
@@ -384,7 +395,8 @@ machine format_helper_via(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_name(
         pool: @mutable [u8],
@@ -396,14 +408,15 @@ machine format_helper_via(
         requires destination <= pool.length, length <= pool.length - destination
         requires source <= destination, length <= destination - source
         requires index <= length
-        terminates by length - index {
-        transition index == length {
+        terminates by length - index
+    {
+        match index == length {
             true -> {},
             false -> {
                 pool[destination + index] = pool[source + index];
                 copy_name(pool, source, destination, index + 1, length)
             }
-        }
+        };
     }
 }
 
@@ -427,7 +440,7 @@ machine emit_finding(
     output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome {
     let index: u64 = output.finding_count as u64;
-    transition index >= findings.length || output.finding_count == 4294967295u32 {
+    let outcome: AllocationCollectOutcome = match index >= findings.length || output.finding_count == 4294967295u32 {
         true -> output,
         false -> {
             mutable evidence: |model|::AllocationEvidence = request;
@@ -456,7 +469,8 @@ machine emit_finding(
                 text_pool_used: output.text_pool_used
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_callee_claims(
@@ -471,8 +485,9 @@ machine emit_callee_claims(
     output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome
     requires index <= claims.length
-    terminates by claims.length - index {
-    transition {
+    terminates by claims.length - index
+{
+    let outcome: AllocationCollectOutcome = match {
         index == claims.length || claims[index].machine_id != site.callee_machine_id -> output,
         (output.finding_count as u64) >= findings.length || output.finding_count == 4294967295u32 -> output,
         _ -> {
@@ -518,7 +533,8 @@ machine emit_callee_claims(
             };
             emit_callee_claims(cycle, site, argument_bytes, literals, claims, index + 1, text_pool, findings, next)
         }
-    }
+    };
+    outcome
 }
 
 // A zero kind means that the site itself is not a storage request. A local
@@ -529,7 +545,7 @@ machine direct_request(
     literals: @[|visits|::ScalarLiteral],
     text: @[u8]
 ) -> |model|::AllocationEvidence {
-    transition {
+    let outcome: |model|::AllocationEvidence = match {
         site.site_kind == ALLOC_SITE_ESTABLISH_CLAIM -> {
             let requested: |visits|::OptU64 = literal_value(direct_value(site, argument_bytes), literals);
             |model|::AllocationEvidence {
@@ -544,7 +560,7 @@ machine direct_request(
         },
         site.site_kind == ALLOC_SITE_DECLARED_CALL && site.has_structural_result && site.scalar_arguments.count != 0 -> {
             let library: LibraryKindMatch = classify_library_kind(text, site.declared_path, site.scalar_arguments.count, site.structural_args_count);
-            transition library.matched {
+            match library.matched {
                 false -> |model|::AllocationEvidence { .. },
                 true -> {
                     let first: |visits|::OptU64 = literal_value(direct_value(site, argument_bytes), literals);
@@ -565,7 +581,8 @@ machine direct_request(
             }
         },
         _ -> |model|::AllocationEvidence { .. }
-    }
+    };
+    outcome
 }
 
 machine emit_site(
@@ -579,7 +596,7 @@ machine emit_site(
     findings: @mutable [|model|::Finding],
     output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome {
-    transition {
+    let outcome: AllocationCollectOutcome = match {
         request.kind != 0 ->
             match allocation_eligible(request.has_requested, request.requested, request.has_bound, request.bound, cycle.minimum) {
                 true -> emit_finding(cycle, site, request, findings, output),
@@ -590,7 +607,8 @@ machine emit_site(
             emit_callee_claims(cycle, site, argument_bytes, literals, claims, first, text_pool, findings, output)
         },
         _ -> output
-    }
+    };
+    outcome
 }
 
 // Saved modules have no checked ranking or lifetime proof. Process each
@@ -605,13 +623,14 @@ public machine collect_artifact_site(
     findings: @mutable [|model|::Finding],
     output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome
-    requires !cycle.checked_rankings {
+    requires !cycle.checked_rankings
+{
     let request: |model|::AllocationEvidence = direct_request(site, argument_bytes, literals, @text_pool[..]);
     // The declared path is temporary at the end of the pool. A forwarded
     // claim reuses that space for its own label. Only a library finding
     // retains the path itself.
     let path_end: u64 = (request.via.offset as u64) + (request.via.length as u64);
-    transition path_end > 4294967295 {
+    let outcome: AllocationCollectOutcome = match path_end > 4294967295 {
         true -> output,
         false -> {
             let emitted: AllocationCollectOutcome = emit_site(cycle, site, request, argument_bytes, literals, claims, text_pool, findings, output);
@@ -623,7 +642,8 @@ public machine collect_artifact_site(
                 false -> emitted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_sites(
@@ -643,8 +663,9 @@ machine collect_sites(
     output: AllocationCollectOutcome
 ) -> AllocationCollectOutcome
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition index == sites.length || (output.finding_count as u64) >= findings.length || output.finding_count == 4294967295u32 {
+    terminates by sites.length - index
+{
+    let outcome: AllocationCollectOutcome = match index == sites.length || (output.finding_count as u64) >= findings.length || output.finding_count == 4294967295u32 {
         true -> output,
         false -> {
             let site: AllocationSiteOp = sites[index];
@@ -694,7 +715,8 @@ machine collect_sites(
                 next
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `allocation.rs::AllocationIndex::findings`.
@@ -728,7 +750,8 @@ public machine collect_allocation_findings(
     requires literal_count <= literals.length
     requires lifetime_block_count <= lifetime_blocks.length
     requires cycle_count <= sorted_cycle_blocks.length
-    requires claim_count <= claims.length {
+    requires claim_count <= claims.length
+{
     let cycle: AllocationCycle = AllocationCycle {
         machine_id: machine_id,
         machine_name: machine_name,

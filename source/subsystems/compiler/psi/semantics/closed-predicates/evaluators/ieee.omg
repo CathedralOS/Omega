@@ -50,7 +50,7 @@ public data OptFloatMeaning [copy] {
 public machine tri_from_bool(
     value: bool8
 ) -> u8 {
-    match value {
+    transition value {
         true -> TRI_TRUE,
         false -> TRI_FALSE
     }
@@ -59,7 +59,7 @@ public machine tri_from_bool(
 public machine scalar_ieee_format(
     state: |bud|::ScalarNode
 ) -> u8 {
-    match state.type_kind {
+    transition state.type_kind {
         4u8 -> IEEE_FMT_BINARY32,
         5u8 -> IEEE_FMT_BINARY64,
         _ -> IEEE_FMT_NONE
@@ -70,7 +70,7 @@ public machine meaning_from_bits(
     format: u8,
     bits: u64
 ) -> |bn|::ExactFloat {
-    match format == IEEE_FMT_BINARY32 {
+    transition format == IEEE_FMT_BINARY32 {
         true -> |bn|::ef_from_f32_bits((bits & 4294967295u64) as u32),
         false -> |bn|::ef_from_f64_bits(bits)
     }
@@ -81,17 +81,18 @@ public machine observed_meaning(
     id: u32
 ) -> OptFloatMeaning {
     let scalar_index: u64 = id as u64;
-    transition scalar_index < scalars.length {
+    let outcome: OptFloatMeaning = match scalar_index < scalars.length {
         true -> {
             let state: |bud|::ScalarNode = scalars[scalar_index];
             let fmt: u8 = scalar_ieee_format(state);
-            transition state.kind == |bud|::SCALAR_IEEE_FLOAT && fmt != IEEE_FMT_NONE {
+            match state.kind == |bud|::SCALAR_IEEE_FLOAT && fmt != IEEE_FMT_NONE {
                 true -> OptFloatMeaning { some: true, value: meaning_from_bits(fmt, state.val_lo) },
                 false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
             }
         },
         false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
-    }
+    };
+    outcome
 }
 
 // Structural equality of mathematical float meanings: retains signed zero
@@ -100,7 +101,7 @@ public machine meaning_structural_eq(
     left: |bn|::ExactFloat,
     right: |bn|::ExactFloat
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         true ->
             match left.kind {
                 2u8 -> true, // NaN == NaN (payload erased)
@@ -108,7 +109,8 @@ public machine meaning_structural_eq(
                 _ -> left.val.neg_zero == right.val.neg_zero && |bn|::br_eq(left.val, right.val)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // IEEE-754 comparison relation over two concrete float meanings.
@@ -118,7 +120,7 @@ public machine ieee_compare_meanings(
     right: |bn|::ExactFloat
 ) -> bool8 {
     let ord: u8 = |bn|::ef_cmp_value(left, right);
-    match cmp_kind {
+    transition cmp_kind {
         0u8 -> ord == |bn|::CMP_EQ,
         1u8 -> ord != |bn|::CMP_EQ,
         2u8 -> ord == |bn|::CMP_LT,
@@ -138,15 +140,15 @@ public machine closed_ieee_relation(
 ) -> u8 {
     let left_index: u64 = left_id as u64;
     let right_index: u64 = right_id as u64;
-    transition left_index < scalars.length && right_index < scalars.length && format != IEEE_FMT_NONE && cmp_kind <= IEEE_CMP_NOT_LESS_OR_EQUAL {
+    let outcome: u8 = match left_index < scalars.length && right_index < scalars.length && format != IEEE_FMT_NONE && cmp_kind <= IEEE_CMP_NOT_LESS_OR_EQUAL {
         true -> {
             let ls: |bud|::ScalarNode = scalars[left_index];
             let rs: |bud|::ScalarNode = scalars[right_index];
-            transition scalar_ieee_format(ls) == format && scalar_ieee_format(rs) == format {
+            match scalar_ieee_format(ls) == format && scalar_ieee_format(rs) == format {
                 true -> {
                     let lm: OptFloatMeaning = observed_meaning(scalars, left_id);
                     let rm: OptFloatMeaning = observed_meaning(scalars, right_id);
-                    transition lm.some && rm.some {
+                    match lm.some && rm.some {
                         true -> tri_from_bool(ieee_compare_meanings(cmp_kind, lm.value, rm.value)),
                         false -> TRI_UNKNOWN
                     }
@@ -155,7 +157,8 @@ public machine closed_ieee_relation(
             }
         },
         false -> TRI_UNKNOWN
-    }
+    };
+    outcome
 }
 
 // Raw representation bit identity for two IEEE float literals: compares exact
@@ -167,13 +170,13 @@ public machine raw_float_literal_identity(
 ) -> u8 {
     let li: u64 = left_id as u64;
     let ri: u64 = right_id as u64;
-    transition li < scalars.length && ri < scalars.length {
+    let outcome: u8 = match li < scalars.length && ri < scalars.length {
         true -> {
             let ls: |bud|::ScalarNode = scalars[li];
             let rs: |bud|::ScalarNode = scalars[ri];
             let lf: u8 = scalar_ieee_format(ls);
             let rf: u8 = scalar_ieee_format(rs);
-            transition ls.kind == |bud|::SCALAR_IEEE_FLOAT && rs.kind == |bud|::SCALAR_IEEE_FLOAT && lf != IEEE_FMT_NONE && rf != IEEE_FMT_NONE {
+            match ls.kind == |bud|::SCALAR_IEEE_FLOAT && rs.kind == |bud|::SCALAR_IEEE_FLOAT && lf != IEEE_FMT_NONE && rf != IEEE_FMT_NONE {
                 true ->
                     match lf == rf {
                         true ->
@@ -187,23 +190,25 @@ public machine raw_float_literal_identity(
             }
         },
         false -> TRI_UNKNOWN
-    }
+    };
+    outcome
 }
 
 machine round_meaning_to_format(
     value: |bn|::ExactFloat,
     format: u8
 ) -> |bn|::ExactFloat {
-    match format == IEEE_FMT_BINARY32 {
+    let outcome: |bn|::ExactFloat = match format == IEEE_FMT_BINARY32 {
         true -> |bn|::ef_from_f32_bits(|bn|::ef_to_f32_bits(value, |bn|::IEEE_RNE)),
         false -> |bn|::ef_from_f64_bits(|bn|::ef_to_f64_bits(value, |bn|::IEEE_RNE))
-    }
+    };
+    outcome
 }
 
 machine expected_float_op_arity(
     operation: u8
 ) -> u8 {
-    match operation {
+    transition operation {
         1u8 -> 1u8,
         2u8 -> 1u8,
         3u8 -> 2u8,
@@ -225,7 +230,7 @@ machine eval_float_op(
     right: |bn|::ExactFloat,
     count: |bn|::ExactFloat
 ) -> |bn|::ExactFloat {
-    match operation {
+    let outcome: |bn|::ExactFloat = match operation {
         1u8 -> |bn|::ef_negate(left),
         2u8 ->
             match |bn|::ef_is_neg(left) {
@@ -242,7 +247,8 @@ machine eval_float_op(
             round_meaning_to_format(|bn|::ef_add(prod, count, |bn|::IEEE_RNE), format)
         },
         _ -> |bn|::ef_nan()
-    }
+    };
+    outcome
 }
 
 public machine closed_float_meaning_equality(
@@ -266,7 +272,8 @@ public machine closed_float_meaning_equality(
         row_index: u64,
         row: FloatMeaningRow
     ) -> OptFloatMeaning
-        requires row_index <= values.length {
+        requires row_index <= values.length
+    {
         let expected_arity: u8 = expected_float_op_arity(row.op);
         let format_ok: bool8 = row.format == IEEE_FMT_BINARY32 || row.format == IEEE_FMT_BINARY64;
         let op_ok: bool8 = expected_arity != 0u8 && row.arity == expected_arity && format_ok;
@@ -274,7 +281,7 @@ public machine closed_float_meaning_equality(
         let arg1_index: u64 = row.arg1 as u64;
         let arg2_index: u64 = row.arg2 as u64;
         let args_ok: bool8 = op_ok && arg0_index < row_index && (row.arity < 2u8 || arg1_index < row_index) && (row.arity < 3u8 || arg2_index < row_index);
-        transition args_ok {
+        let outcome: OptFloatMeaning = match args_ok {
             true -> {
                 let va: |bn|::ExactFloat = values[arg0_index];
                 let vb: |bn|::ExactFloat = match row.arity >= 2u8 && arg1_index < row_index {
@@ -291,7 +298,8 @@ public machine closed_float_meaning_equality(
                 }
             },
             false -> OptFloatMeaning { some: false, value: |bn|::ef_nan() }
-        }
+        };
+        outcome
     }
 
     machine eval_rows(
@@ -305,14 +313,15 @@ public machine closed_float_meaning_equality(
         row_index: u64
     ) -> u8
         requires row_start <= rows.length, row_len <= rows.length - row_start, row_len <= values.length, left_slot < row_len, right_slot < row_len, row_index <= row_len
-        terminates by row_len - row_index {
-        transition row_index < row_len {
+        terminates by row_len - row_index
+    {
+        let outcome: u8 = match row_index < row_len {
             true -> {
                 let row: FloatMeaningRow = rows[row_start + row_index];
-                transition row.kind == FM_ROW_PROJECTION {
+                match row.kind == FM_ROW_PROJECTION {
                     true -> {
                         let obs: OptFloatMeaning = observed_meaning(scalars, row.arg0);
-                        transition obs.some {
+                        match obs.some {
                             true -> {
                                 values[row_index] = obs.value;
                                 eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
@@ -321,10 +330,10 @@ public machine closed_float_meaning_equality(
                         }
                     },
                     false -> {
-                        transition row.kind == FM_ROW_APPLICATION {
+                        match row.kind == FM_ROW_APPLICATION {
                             true -> {
                                 let app_res: OptFloatMeaning = eval_app_value(@values[..], row_index, row);
-                                transition app_res.some {
+                                match app_res.some {
                                     true -> {
                                         values[row_index] = app_res.value;
                                         eval_rows(rows, row_start, row_len, left_slot, right_slot, scalars, values, row_index + 1u64)
@@ -338,6 +347,7 @@ public machine closed_float_meaning_equality(
                 }
             },
             false -> tri_from_bool(meaning_structural_eq(values[left_slot], values[right_slot]))
-        }
+        };
+        outcome
     }
 }

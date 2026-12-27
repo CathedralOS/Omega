@@ -6,7 +6,16 @@ machine scan_bits(ac: u64, i: u64, use_mask: bool8, acc: u64) -> u64
     terminates by ac - i
 {
     transition i < ac {
-        true -> {
+        true -> scan_bits_advance(ac, i, use_mask, acc),
+        false -> acc
+    }
+
+    machine scan_bits_advance(ac: u64, i: u64, use_mask: bool8, acc: u64) -> u64
+    requires i <= ac
+    requires !use_mask || ac <= 64u64
+    requires acc <= 1000u64
+    terminates by ac - i
+        requires i < ac {
             let add: u64 = match use_mask {
                 true -> {
                     let rem: u64 = 64u64 - ac;
@@ -14,13 +23,11 @@ machine scan_bits(ac: u64, i: u64, use_mask: bool8, acc: u64) -> u64
                 },
                 false -> 2u64
             };
-            match acc < 900u64 {
+            transition acc < 900u64 {
                 true -> scan_bits(ac, i + 1u64, use_mask, acc + add),
                 false -> acc
             }
-        },
-        false -> acc
-    }
+        }
 }
 
 machine drive(ac: u64) -> u64 {

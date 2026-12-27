@@ -40,7 +40,7 @@ public data FunctionStackProjection [copy] {
 public machine call_linkage_bytes(
     architecture: u32
 ) -> u32 {
-    match architecture == ARCH_X86_64 {
+    transition architecture == ARCH_X86_64 {
         true -> 8u32,
         false -> 0u32
     }
@@ -59,8 +59,9 @@ machine accumulate_stack_calls(
     stack_alignment: u32
 ) -> FunctionStackProjection
     requires call_index <= calls.length && unit_count <= call_index && scalar_count <= call_index
-    terminates by calls.length - call_index {
-    transition call_index < calls.length {
+    terminates by calls.length - call_index
+{
+    let outcome: FunctionStackProjection = match call_index < calls.length {
         true -> {
             let call: StackCallInput = calls[call_index];
             let call_overflow: bool8 = !call.is_tail_call && frame_bytes > MAX_U32 - linkage_bytes;
@@ -125,7 +126,8 @@ machine accumulate_stack_calls(
                 scalar_call_stack_count: scalar_count,
                 max_caller_live_bytes: max_caller_live
             }
-    }
+    };
+    outcome
 }
 
 public machine project_function_stack(
@@ -137,7 +139,7 @@ public machine project_function_stack(
     is_unit_result: bool8,
     calls: @[StackCallInput]
 ) -> FunctionStackProjection {
-    match architecture <= ARCH_WASM64 {
+    let outcome: FunctionStackProjection = match architecture <= ARCH_WASM64 {
         false ->
             FunctionStackProjection {
                 status: STATUS_UNSUPPORTED_ARCHITECTURE,
@@ -196,7 +198,8 @@ public machine project_function_stack(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_attribution_offsets(
@@ -205,8 +208,9 @@ machine check_attribution_offsets(
     attribution_index: u64
 ) -> u32
     requires attribution_index <= code_offsets.length
-    terminates by code_offsets.length - attribution_index {
-    transition attribution_index < code_offsets.length {
+    terminates by code_offsets.length - attribution_index
+{
+    let outcome: u32 = match attribution_index < code_offsets.length {
         true -> {
             let code_offset: u64 = code_offsets[attribution_index];
             match function_text_offset > MAX_U64 - code_offset {
@@ -215,7 +219,8 @@ machine check_attribution_offsets(
             }
         },
         false -> STATUS_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_attribution_text_offsets(
@@ -229,7 +234,7 @@ public machine validate_fragment_replay_attachment(
     same_issuance: bool8,
     artifact_already_has_replay: bool8
 ) -> u32 {
-    match same_issuance {
+    let outcome: u32 = match same_issuance {
         false -> STATUS_DIFFERENT_PUBLICATION,
         true -> {
             match artifact_already_has_replay {
@@ -237,7 +242,8 @@ public machine validate_fragment_replay_attachment(
                 false -> STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public const STATUS_INTERVAL_OVERLAP: u32 = 5u32;
@@ -258,7 +264,8 @@ public machine compact_sorted_attribution_intervals_soa(
 ) -> IntervalCompactResult
     requires site_ids.length == code_offsets.length
     requires site_ids.length == byte_counts.length
-    ensures result.count <= site_ids.length {
+    ensures result.count <= site_ids.length
+{
     compact_loop(site_ids, code_offsets, byte_counts, 0u64, 0u64)
 
     machine compact_loop(
@@ -272,8 +279,9 @@ public machine compact_sorted_attribution_intervals_soa(
         requires site_ids.length == byte_counts.length
         requires write_idx <= read_idx && read_idx <= site_ids.length
         ensures result.count <= site_ids.length
-        terminates by site_ids.length - read_idx {
-        transition read_idx < site_ids.length {
+        terminates by site_ids.length - read_idx
+    {
+        let outcome: IntervalCompactResult = match read_idx < site_ids.length {
             false -> IntervalCompactResult { status: STATUS_OK, count: write_idx },
             true -> {
                 let cur_site: u64 = site_ids[read_idx];
@@ -329,6 +337,7 @@ public machine compact_sorted_attribution_intervals_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

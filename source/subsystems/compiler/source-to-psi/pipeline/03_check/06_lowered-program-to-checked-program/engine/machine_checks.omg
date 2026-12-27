@@ -29,20 +29,21 @@ machine check_machines(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
-    transition |check_workspace|::local_state_table_create() {
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+{
+    match |check_workspace|::local_state_table_create() {
         |check_workspace|::LocalStateTableCreateOutcome::Failed ->
             |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         |check_workspace|::LocalStateTableCreateOutcome::Ok { states as created_states } -> {
             mutable states: |check_workspace|::LocalStateTable = move created_states;
-            transition |check_workspace|::workspace_create() {
+            match |check_workspace|::workspace_create() {
                 |check_workspace|::WorkspaceCreateOutcome::Failed -> {
                     |check_workspace|::local_state_table_release(move states);
                     |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
                 },
                 |check_workspace|::WorkspaceCreateOutcome::Ok { workspace as created_ws } -> {
                     mutable workspace: |check_workspace|::MachineCheckWorkspace = move created_ws;
-                    transition |waiting_guarantees|::waiting_create() {
+                    match |waiting_guarantees|::waiting_create() {
                         |waiting_guarantees|::WaitingCreateOutcome::Failed -> {
                             |check_workspace|::workspace_release(move workspace);
                             |check_workspace|::local_state_table_release(move states);
@@ -59,7 +60,7 @@ machine check_machines(
                 }
             }
         }
-    }
+    };
 }
 
 // Dynamic-wave variant for `OsPageMemory`-capable hosts: routes waiting
@@ -72,7 +73,8 @@ machine check_machines_dynamic(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     check_machines(program, facts, machine_count, verdict)
 }
 
@@ -89,7 +91,8 @@ machine check_machines_with(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+{
     let empty_mask: [u8; 1] = [0u8];
     let empty_hdr: |csr|::CsrHeader = |csr|::CsrHeader { row_count: 0u32, item_count: 0u32 };
     let empty_u32: [u32; 1] = [0u32];
@@ -116,8 +119,9 @@ machine count_reused_slots(
 ) -> u64
     requires count <= mask.length && index <= count && total <= index
     ensures result <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> total,
         true -> {
             let next_total: u64 = match mask[index] == 1u8 {
@@ -126,7 +130,8 @@ machine count_reused_slots(
             };
             count_reused_slots(mask, count, index + 1u64, next_total)
         }
-    }
+    };
+    outcome
 }
 
 // Re-appends deduplicated `(caller, callee)` proof-read edges for skipped
@@ -140,7 +145,8 @@ machine carry_forward_skipped_proof_read_edges(
     prior_rev_items: @[u32],
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 )
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES {
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES
+{
     transition prior_reused_mask.length == machine_count && (prior_rev_hdr.row_count as u64) == machine_count {
         false -> {},
         true -> carry_callees(machine_count, prior_reused_mask, prior_rev_hdr, prior_rev_offsets, prior_rev_items, workspace, 0u64)
@@ -156,12 +162,13 @@ machine carry_forward_skipped_proof_read_edges(
         callee: u64
     )
         requires count <= |lpir|::MAX_LOWERED_MACHINES && count <= mask.length && callee <= count
-        terminates by count - callee {
-        transition callee < count && ws.proof_read_status == |prd|::READ_DEP_OK {
+        terminates by count - callee
+    {
+        match callee < count && ws.proof_read_status == |prd|::READ_DEP_OK {
             false -> {},
             true -> {
                 let range: |csr|::CsrRowRange = |csr|::csr_row_range(hdr, offsets, items.length, callee as u32);
-                transition !range.valid || range.start > items.length {
+                match !range.valid || range.start > items.length {
                     true -> {
                         ws.proof_read_status = |prd|::READ_DEP_ERR_CSR_INVALID;
                     },
@@ -171,7 +178,7 @@ machine carry_forward_skipped_proof_read_edges(
                     }
                 }
             }
-        }
+        };
     }
 
     machine carry_row(
@@ -184,12 +191,13 @@ machine carry_forward_skipped_proof_read_edges(
         end: u64
     )
         requires count <= mask.length && cursor <= items.length
-        terminates by items.length - cursor {
-        transition cursor < end && cursor < items.length && ws.proof_read_status == |prd|::READ_DEP_OK {
+        terminates by items.length - cursor
+    {
+        match cursor < end && cursor < items.length && ws.proof_read_status == |prd|::READ_DEP_OK {
             false -> {},
             true -> {
                 let caller: u32 = items[cursor];
-                transition (caller as u64) >= count {
+                match (caller as u64) >= count {
                     true -> {
                         ws.proof_read_status = |prd|::READ_DEP_ERR_BAD_MACHINE;
                     },
@@ -197,7 +205,7 @@ machine carry_forward_skipped_proof_read_edges(
                         match mask[caller as u64] == 1u8 {
                             true -> {
                                 let edge_idx: u64 = ws.proof_read_recorder.edge_count as u64;
-                                transition ws.proof_read_recorder.edge_count == 4294967295u32 || edge_idx >= ws.proof_read_edges.length {
+                                match ws.proof_read_recorder.edge_count == 4294967295u32 || edge_idx >= ws.proof_read_edges.length {
                                     true -> {
                                         ws.proof_read_status = |prd|::READ_DEP_ERR_EDGE_CAPACITY;
                                     },
@@ -217,7 +225,7 @@ machine carry_forward_skipped_proof_read_edges(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -241,7 +249,8 @@ machine check_machines_with_prior(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
+    requires machine_count <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+{
     workspace.unproved_count = 0;
     workspace.proof_read_status = |prd|::READ_DEP_OK;
     let prep_ws_ok: bool8 = |check_workspace|::workspace_prepare_program(
@@ -260,7 +269,7 @@ machine check_machines_with_prior(
         }
     );
     let prep_unsafe_ok: bool8 = |cverdict|::prepare_machine_unsafe_atoms(verdict, machine_count);
-    transition prep_ws_ok && prep_waits_ok && prep_calls_ok && prep_unsafe_ok {
+    match prep_ws_ok && prep_waits_ok && prep_calls_ok && prep_unsafe_ok {
         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
         true -> {
             workspace.proof_read_recorder = |prd|::proof_read_init(machine_count as u32, |check_workspace|::proof_read_seen_mut_slice(workspace));
@@ -269,7 +278,7 @@ machine check_machines_with_prior(
                 true -> count_reused_slots(prior_reused_mask, machine_count, 0u64, 0u64),
                 false -> 0u64
             };
-            transition has_mask && machine_count > 0u64 && reused_count == machine_count {
+            match has_mask && machine_count > 0u64 && reused_count == machine_count {
                 true -> {
                     verdict.checked_machine_count = machine_count as u32;
                     carry_forward_skipped_proof_read_edges(
@@ -324,14 +333,14 @@ machine check_machines_with_prior(
                         false -> {}
                     };
                     |unsafe_atoms|::export_machine_unsafe_atoms(program, facts, machine_count, has_mask && reused_count > 0u64, verdict);
-                    transition workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
+                    match workspace.unproved_count <= |cverdict|::MAX_CHECKED_VALUES {
                         true -> |verdict_checks|::finalize_canonical_verdict(workspace, verdict),
                         false -> |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0, 0, 0, 0)
                     }
                 }
             }
         }
-    }
+    };
 }
 
 // Check every implementation, including uncalled members. A boundary
@@ -346,8 +355,9 @@ machine check_requirement_ceilings(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES
-    terminates by limit - slot {
-    transition slot < limit && |cverdict|::is_ok(verdict) {
+    terminates by limit - slot
+{
+    match slot < limit && |cverdict|::is_ok(verdict) {
         true -> {
             let req_sym: u32 = |lpir|::machine_requirement_at(program, slot);
             match req_sym != 0u32 {
@@ -384,7 +394,7 @@ machine check_requirement_ceilings(
             check_requirement_ceilings(program, facts, workspace, slot + 1u64, limit, verdict)
         },
         false -> {}
-    }
+    };
 }
 
 machine loop_machines_with_prior(
@@ -401,12 +411,13 @@ machine loop_machines_with_prior(
 )
     reaches |vm|::OsPageMemory
     requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES
-    terminates by limit - slot {
-    transition slot < limit && |cverdict|::is_ok(verdict) {
+    terminates by limit - slot
+{
+    match slot < limit && |cverdict|::is_ok(verdict) {
         true -> {
             let lowered_machine: |lpir|::LoweredMachine = |lpir|::machines_at(program, slot);
             let skip_body: bool8 = has_mask && slot < prior_reused_mask.length && prior_reused_mask[slot] == 1u8;
-            transition skip_body {
+            match skip_body {
                 true -> {
                     let block_start: u64 = lowered_machine.block_start as u64;
                     let block_count: u64 = lowered_machine.block_count as u64;
@@ -613,7 +624,7 @@ machine loop_machines_with_prior(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // The live local table is already the complete entry state for an
@@ -630,12 +641,13 @@ machine forwards_locals(
     ordered_len: u64
 ) -> bool8
     requires current < |check_workspace|::MAX_MACHINE_BLOCKS
-    requires ordered_len <= |check_workspace|::MAX_MACHINE_BLOCKS {
-    transition {
+    requires ordered_len <= |check_workspace|::MAX_MACHINE_BLOCKS
+{
+    let outcome: bool8 = match {
         next_index >= ordered_len || block.terminator_kind != |lpir|::TERM_JUMP || !|check_workspace|::normal_exit_at(workspace, current) -> false,
         _ -> {
             let next: u64 = |check_workspace|::ordered_at(workspace, next_index);
-            transition {
+            match {
                 next >= |check_workspace|::MAX_MACHINE_BLOCKS || next == entry || next == current -> false,
                 !|check_workspace|::normal_entry_at(workspace, next) || |check_workspace|::block_checked_at(workspace, next) || (block.term_target_true as u64) != block_start +| next +| 1u64 ->
                     false,
@@ -648,7 +660,8 @@ machine forwards_locals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine loop_rpo_blocks(
@@ -674,8 +687,9 @@ machine loop_rpo_blocks(
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
     requires entry_local_slot < block_count
     requires (local_start as u64) <= 4294967294u64 && (local_count as u64) <= 4294967294u64 - (local_start as u64)
-    terminates by ordered_len - order_index {
-    transition order_index < ordered_len && |cverdict|::is_ok(verdict) {
+    terminates by ordered_len - order_index
+{
+    match order_index < ordered_len && |cverdict|::is_ok(verdict) {
         true -> {
             let block_local_slot: u64 = |check_workspace|::ordered_at(workspace, order_index);
             mutable forward: bool8 = false;
@@ -803,7 +817,7 @@ machine loop_rpo_blocks(
             )
         },
         false -> {}
-    }
+    };
 }
 
 data MachineInstSpan [copy] {
@@ -821,8 +835,9 @@ machine compute_machine_inst_span(
     acc: MachineInstSpan
 ) -> MachineInstSpan
     requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start && index <= block_count
-    terminates by block_count - index {
-    transition !acc.valid || index == block_count {
+    terminates by block_count - index
+{
+    let outcome: MachineInstSpan = match !acc.valid || index == block_count {
         true -> acc,
         false -> {
             let blk: |lpir|::LoweredBlock = |lpir|::blocks_at(program, block_start + index);
@@ -857,5 +872,6 @@ machine compute_machine_inst_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }

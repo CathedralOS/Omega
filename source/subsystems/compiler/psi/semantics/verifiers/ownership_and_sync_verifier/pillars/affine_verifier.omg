@@ -80,17 +80,19 @@ machine verify_partial_paths_syntax(
     path_index: u64
 ) -> bool8
     requires path_index <= paths.length
-    terminates by paths.length - path_index {
-    transition path_index == paths.length {
+    terminates by paths.length - path_index
+{
+    let outcome: bool8 = match path_index == paths.length {
         true -> true,
         false -> {
             let syntax_ok: bool8 = |partial_core|::is_partial_affine_path_syntax(segments, paths[path_index], allow_empty);
-            transition !syntax_ok {
+            match !syntax_ok {
                 true -> false,
                 false -> verify_partial_paths_syntax(segments, paths, allow_empty, path_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 1–2: Fence admission and unbounded type-permission validation over
@@ -110,13 +112,13 @@ public machine verify_affine_fences_and_permissions_slices(
         config.fence_envelope_suspends,
         config.fence_published_may_suspend
     );
-    transition !config.allow_nonzero_fence && fence != |affine_fences|::FENCE_NONE {
+    let outcome: |refusals|::PillarVerifyOutcome = match !config.allow_nonzero_fence && fence != |affine_fences|::FENCE_NONE {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::AffineFenceViolation { fence_code: fence as u64 }
             },
         false -> {
             let perm_status: u32 = |affine_permissions|::validate_type_permissions(perm_types, perm_types.length, perm_children);
-            transition perm_status != |affine_permissions|::PERM_OK {
+            match perm_status != |affine_permissions|::PERM_OK {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::AffineTypePermissionInvalid { status: perm_status }
@@ -124,7 +126,8 @@ public machine verify_affine_fences_and_permissions_slices(
                 false -> |refusals|::PillarVerifyOutcome::Admitted
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 3–5: Transferred-input double-move freedom, borrowed-address liveness,
@@ -140,7 +143,7 @@ public machine verify_affine_moves_and_access_slices(
         false -> false,
         true -> config.dom_block_count * config.dom_block_count <= dom_matrix.length
     };
-    transition !dom_fits {
+    let outcome: |refusals|::PillarVerifyOutcome = match !dom_fits {
         true ->
             |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::AffineDoubleMoveDetected { operation_id: 0u64, root_place: 0u64 }
@@ -162,7 +165,7 @@ public machine verify_affine_moves_and_access_slices(
                 config.borrowed_query_pos
             );
             let borrow_live_failed: bool8 = config.require_borrowed_address_live && borrow_live_state != 2u32;
-            transition second_move.found || borrow_live_failed {
+            match second_move.found || borrow_live_failed {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::AffineDoubleMoveDetected {
@@ -181,7 +184,7 @@ public machine verify_affine_moves_and_access_slices(
                         config.transfer_region_contains_partition,
                         config.transfer_nominal_ancestors_partitioned
                     );
-                    transition !arg_transfer.ok {
+                    match !arg_transfer.ok {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
                                 reason: |refusals|::SemanticVerifyRefusal::AffineRegionTransferRefused { code: arg_transfer.code }
@@ -194,7 +197,7 @@ public machine verify_affine_moves_and_access_slices(
                                 config.successor_source_access,
                                 config.successor_projection_accessible
                             );
-                            transition successor_status != |affine_walk|::SUCC_OK {
+                            match successor_status != |affine_walk|::SUCC_OK {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
                                         reason: |refusals|::SemanticVerifyRefusal::AffineSuccessorAccessDenied { status: successor_status }
@@ -206,7 +209,8 @@ public machine verify_affine_moves_and_access_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 6–7: Partial-affine path syntax/prefix-free/vacancy preflight and
@@ -235,7 +239,7 @@ public machine verify_affine_partial_and_shapes_slices(
     );
     let sorted_prefix_free: bool8 = |partial_vacancy|::is_strictly_sorted_prefix_free(partial_segments, partial_missing_paths);
     let vacancy_result: u32 = |partial_vacancy|::check_region_vacancy_preflight(partial_segments, partial_missing_paths, config.partial_query_region);
-    transition !syntax_ok || !sorted_prefix_free || vacancy_result == |partial_vacancy|::VACANCY_REFUSED_OVERLAP {
+    let outcome: |refusals|::PillarVerifyOutcome = match !syntax_ok || !sorted_prefix_free || vacancy_result == |partial_vacancy|::VACANCY_REFUSED_OVERLAP {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::PartialAffineAccessInvalid { code: vacancy_result }
             },
@@ -258,7 +262,7 @@ public machine verify_affine_partial_and_shapes_slices(
                 claim_closure_scratch,
                 out_routed_domains
             );
-            transition !shape_ok || gap_outcome.status != |shape_transfers|::GAP_OK {
+            match !shape_ok || gap_outcome.status != |shape_transfers|::GAP_OK {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::OwnedShapeTransferRejected { gap_status: gap_outcome.status }
@@ -266,7 +270,8 @@ public machine verify_affine_partial_and_shapes_slices(
                 false -> |refusals|::PillarVerifyOutcome::Admitted
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stage 8: Unbounded CSR owned-structure claim catalogue canonicalization,
@@ -294,13 +299,13 @@ public machine verify_affine_cleanup_and_schedule_slices(
     schedule_actions: @[|affine_schedule|::CleanupActionRow],
     schedule_expected: @[|affine_schedule|::CleanupActionRow]
 ) -> |refusals|::PillarVerifyOutcome {
-    transition config.cleanup_machines.len > 4u64 {
+    let outcome: |refusals|::PillarVerifyOutcome = match config.cleanup_machines.len > 4u64 {
         true -> |refusals|::PillarVerifyOutcome::Refused {
                 reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: 1u64 }
             },
         false -> {
             let selection_status: |nominal_cleanup|::CleanupStatus = |nominal_cleanup|::validate_selection(config.cleanup_machines, config.cleanup_declaration);
-            transition selection_status.code != 0u64 {
+            match selection_status.code != 0u64 {
                 true ->
                     |refusals|::PillarVerifyOutcome::Refused {
                         reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: selection_status.code }
@@ -310,7 +315,7 @@ public machine verify_affine_cleanup_and_schedule_slices(
                         config.cleanup_machines,
                         config.cleanup_target_machine_id
                     );
-                    transition completion_status.code != 0u64 {
+                    match completion_status.code != 0u64 {
                         true ->
                             |refusals|::PillarVerifyOutcome::Refused {
                                 reason: |refusals|::SemanticVerifyRefusal::NominalCleanupInvalid { status: completion_status.code }
@@ -327,7 +332,7 @@ public machine verify_affine_cleanup_and_schedule_slices(
                                 config.schedule_scheduled_roots_mask
                             );
                             let transfer_status: u64 = |affine_schedule|::validate_transfer_source_memberships(config.transfer_spec);
-                            transition schedule_status != |affine_schedule|::SCHED_OK || transfer_status != |affine_schedule|::XFER_OK {
+                            match schedule_status != |affine_schedule|::SCHED_OK || transfer_status != |affine_schedule|::XFER_OK {
                                 true ->
                                     |refusals|::PillarVerifyOutcome::Refused {
                                         reason: |refusals|::SemanticVerifyRefusal::AffineCleanupScheduleInvalid { status: schedule_status }
@@ -339,5 +344,6 @@ public machine verify_affine_cleanup_and_schedule_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

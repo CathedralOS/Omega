@@ -12,10 +12,11 @@ machine recurse(counts: @mutable Scratch, folded: @[u64]) -> u64
 }
 machine bad_missing(counts: @mutable Scratch, folded: @[u64]) -> u64
     requires counts.folded_count <= folded.length {
-    match push_other(counts) {
+    let outcome: u64 = match push_other(counts) {
         true -> recurse(counts, folded),
         false -> 0u64
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable c: Scratch = Scratch { joined_q_count: 0u64, folded_count: 2u64 };

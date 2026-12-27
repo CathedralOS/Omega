@@ -8,15 +8,17 @@ public trait CfgCleanupTests {
 public data CfgCleanupTestFn = machine() crashes? Trap;
 
 public machine run_cfg_cleanup_test<const Test: CfgCleanupTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine require_true(
 
 public machine test_cfg_cleanup_edge_transfer_and_threading()
     satisfies CfgCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Edge-transfer bypass vs fold-into-A classification.
     mutable cand: |cfg|::EdgeTransferCandidate;
     cand.a_index = 0;
@@ -121,7 +124,8 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
 
 public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     satisfies CfgCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Single-predecessor block merge admission & fallthrough cycle refusal.
     mutable merge: |cfg|::SinglePredMergeCandidate;
     merge.same_source_only = false;
@@ -312,7 +316,8 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
 
 public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
     satisfies CfgCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Float minmax diamond: positive twin matches, each #19213 hazard refuses.
     mutable base_diamond: |cfg|::FloatMinMaxDiamondHeader;
     base_diamond.is_x86_64 = true;
@@ -447,7 +452,8 @@ public machine test_cfg_cleanup_float_settlements_flags_provenance_and_spills()
 
 public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
     satisfies CfgCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Block flag-effect classification: use-before-def, def-before-use, and transparent.
     let use_first: [|cfg|::FlagInstEffect; 2] = [
         |cfg|::FlagInstEffect { reads_flags: true, writes_or_clobbers_flags: false },
@@ -557,7 +563,8 @@ public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
 
 public machine test_cfg_cleanup_jump_chain_and_minmax_slices()
     satisfies CfgCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable vis72: [bool8; 72];
     mutable jblocks: [|cfg|::TrivialJumpBlockRow; 72];
     build_72_jump_blocks(@mutable jblocks[..], 0u64);
@@ -603,8 +610,9 @@ public machine test_cfg_cleanup_jump_chain_and_minmax_slices()
     )
         requires
         blocks.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let target_id: u64 = match index == 69u64 {
@@ -631,6 +639,6 @@ public machine test_cfg_cleanup_jump_chain_and_minmax_slices()
                 };
                 build_72_jump_blocks(blocks, index + 1u64)
             }
-        }
+        };
     }
 }

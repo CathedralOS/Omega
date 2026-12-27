@@ -50,7 +50,7 @@ fn an_authored_record_can_require_a_copyable_type_argument() {
         machine read(envelope: Envelope<u32>) -> u32 { envelope.value }
         machine main() crashes? Trap {
             let envelope: Envelope<u32>;
-            transition read(envelope) == 0 { true -> done(), _ -> bad() }
+            match read(envelope) == 0 { true -> done(), _ -> bad() };
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
         }";
@@ -68,15 +68,16 @@ machine attempt(cells: @Cells) -> bool8 {
     mutable outcome: |layout|::AtomicCompareExchangeOnceOutcome<u32> =
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged;
     outcome = cells.value.compare_exchange_once(next(cells), next(cells), ReceivePublish, Receive);
-    transition outcome {
+    let selected_outcome: bool8 = match outcome {
         |layout|::AtomicCompareExchangeOnceOutcome::Exchanged -> (cells.value.load(NoOrdering) == 1),
         |layout|::AtomicCompareExchangeOnceOutcome::Mismatched { observed } -> (false),
         |layout|::AtomicCompareExchangeOnceOutcome::Uncommitted { observed } -> (observed == 0 && cells.value.load(NoOrdering) == 0)
-    }
+    };
+    selected_outcome
 }
 machine main() crashes? Trap {
     let cells: Cells;
-    transition attempt(@cells) && cells.calls.load(NoOrdering) == 2 { true -> done(), _ -> bad() }
+    match attempt(@cells) && cells.calls.load(NoOrdering) == 2 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }";
@@ -111,18 +112,19 @@ fn a_decisive_non_observing_exchange_returns_only_the_owned_operand() {
             state.word.store(17, Publish);
             let result: |layout|::AtomicTryExchangeOutcome<u32> =
                 state.word.try_exchange(expected, 83, ReceivePublish, Receive);
-            transition result {
+            let outcome: bool8 = match result {
                 |layout|::AtomicTryExchangeOutcome::Mismatched { proposed } ->
                     (expected != 17 && proposed == 83 && state.word.load(Receive) == 17),
                 |layout|::AtomicTryExchangeOutcome::Exchanged { displaced } ->
                     (expected == 17 && displaced == 17 && state.word.load(Receive) == 83)
-            }
+            };
+            outcome
         }
         machine main() crashes? Trap {
             mutable state: State;
-            transition check(@state, 17) && check(@state, 19) {
+            match check(@state, 17) && check(@state, 19) {
                 true -> done(), _ -> failed()
-            }
+            };
             machine done() {}
             machine failed() crashes Trap { crash Trap; }
         }

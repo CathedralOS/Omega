@@ -61,7 +61,7 @@ machine chosen_span<'row>(
     which: u64
 ) -> RouteSpan<'row>
     ensures result.events.length >= 1 {
-    match which {
+    transition which {
         0 -> RouteSpan { events: @route[0..which + 1] },
         _ -> RouteSpan { events: @route[1..4] }
     }

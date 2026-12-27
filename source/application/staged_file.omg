@@ -19,10 +19,11 @@ public machine prepare(
 ) -> u64
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     let directory: |codec|::WriteResult = |codec|::write_bytes(path, 0, directory_prefix);
     let prefix: |codec|::WriteResult = |codec|::write_bytes(path, directory.next_pos, ".omega-rewrite-tmp-");
-    match directory.ok && prefix.ok {
+    transition directory.ok && prefix.ok {
         false -> 0,
         true -> blocks? try_name(path, prefix.next_pos, 0, permissions, replacement)
     }
@@ -37,9 +38,10 @@ machine try_name(
 ) -> u64
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     let name: |names|::FormatNameResult = |names|::append_u64_decimal(path, prefix_end, attempt);
-    transition name.status == |names|::REC_FILE_OK && name.len > 0 && name.len <= path.length {
+    let outcome: u64 = match name.status == |names|::REC_FILE_OK && name.len > 0 && name.len <= path.length {
         false -> 0,
         true ->
             match blocks? create(@path[..name.len]) {
@@ -64,18 +66,21 @@ machine try_name(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine create(
     path: @[u8]
 ) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    let outcome: |filesystem|::OpenResult = match |bytes|::no_nul(path) {
         false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? |filesystem|::Filesystem::create_new(path as + |paths|::Path)
-    }
+    };
+    outcome
 }
 
 machine write_and_sync(
@@ -85,8 +90,9 @@ machine write_and_sync(
 ) -> bool8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
     blocks?
-    terminates? {
-    match blocks? |filesystem|::Filesystem::set_file_permissions(file, permissions) {
+    terminates?
+{
+    let outcome: bool8 = match blocks? |filesystem|::Filesystem::set_file_permissions(file, permissions) {
         |filesystem|::UnitResult::Error { kind as _ } -> false,
         |filesystem|::UnitResult::Ok -> {
             let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, replacement);
@@ -98,7 +104,8 @@ machine write_and_sync(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_and_sync_file(
@@ -108,8 +115,9 @@ public machine write_and_sync_file(
 ) -> bool8
     reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: bool8 = match |bytes|::no_nul(path) {
         false -> false,
         true ->
             match blocks? create(path) {
@@ -126,20 +134,22 @@ public machine write_and_sync_file(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine discard(
     path: @[u8]
 )
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
-    transition |bytes|::no_nul(path) {
+    blocks?
+{
+    match |bytes|::no_nul(path) {
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove(path as + |paths|::Path);
         },
         false -> {}
-    }
+    };
 }
 
 public machine publish(
@@ -148,8 +158,9 @@ public machine publish(
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemNamespaceMutation
     blocks?
-    requires |bytes|::no_nul(path) {
-    transition |bytes|::no_nul(staged) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: |filesystem|::UnitResult = match |bytes|::no_nul(staged) {
         false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> {
             let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::rename(staged as + |paths|::Path, path as + |paths|::Path);
@@ -159,5 +170,6 @@ public machine publish(
             };
             result
         }
-    }
+    };
+    outcome
 }

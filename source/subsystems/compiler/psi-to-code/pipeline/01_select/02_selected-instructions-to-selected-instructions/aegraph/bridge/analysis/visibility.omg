@@ -78,36 +78,38 @@ machine vreg_single_def_not_edge_arg(
     definitions: @[u32],
     edge_arguments: @[u8]
 ) -> bool8 {
-    match vreg == NONE_VREG {
+    let outcome: bool8 = match vreg == NONE_VREG {
         true -> true,
         _ -> {
             let index: u64 = vreg as u64;
-            transition index < definitions.length && index < edge_arguments.length {
+            match index < definitions.length && index < edge_arguments.length {
                 true -> {
                     definitions[index] == 1u32 && edge_arguments[index] == 0u8
                 },
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_edge_arg(
     vreg: u32,
     edge_arguments: @[u8]
 ) -> bool8 {
-    match vreg == NONE_VREG {
+    let outcome: bool8 = match vreg == NONE_VREG {
         true -> false,
         _ -> {
             let index: u64 = vreg as u64;
-            transition index < edge_arguments.length {
+            match index < edge_arguments.length {
                 true -> {
                     edge_arguments[index] != 0u8
                 },
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_vreg_in_inst(
@@ -136,8 +138,9 @@ machine count_uses_in_consumers(
     accumulator: u64
 ) -> u64
     requires index <= consumers.length
-    terminates by consumers.length - index {
-    transition index < consumers.length {
+    terminates by consumers.length - index
+{
+    let outcome: u64 = match index < consumers.length {
         true -> {
             let add: u64 = count_vreg_in_inst(consumers[index], target);
             match accumulator > 18446744073709551615u64 - add {
@@ -146,7 +149,8 @@ machine count_uses_in_consumers(
             }
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine inst_mentions_vreg(
@@ -164,8 +168,9 @@ machine check_separators_loop(
     index: u64
 ) -> bool8
     requires index <= gap.length
-    terminates by gap.length - index {
-    transition index < gap.length {
+    terminates by gap.length - index
+{
+    let outcome: bool8 = match index < gap.length {
         true -> {
             let sep: VisibilityInst = gap[index];
             let writes_edge_arg: bool8 = sep.has_dst && is_edge_arg(sep.dst, edge_arguments);
@@ -177,7 +182,8 @@ machine check_separators_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine inst_matches_prefix(
@@ -193,7 +199,7 @@ machine check_output_prefix(
     gap_len: u64,
     producer: VisibilityInst
 ) -> bool8 {
-    match !has_output {
+    let outcome: bool8 = match !has_output {
         true -> true,
         _ ->
             match gap_len < 18446744073709551615u64 && output_prefix.length >= gap_len + 1u64 {
@@ -203,7 +209,8 @@ machine check_output_prefix(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `visibility::foldable_tail`: checks O(1) producer/prefix/clobber
@@ -221,8 +228,8 @@ public machine foldable_tail(
     edge_arguments: @[u8],
     live_after: @[u64]
 ) -> FoldableTailResult {
-    transition |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_REGION_LOOKBACK) && previous_end > 0u64 && previous_end < start
-            && start <= instructions.length {
+    let outcome: FoldableTailResult = match |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_REGION_LOOKBACK) && previous_end > 0u64
+            && previous_end < start && start <= instructions.length {
         true -> {
             let position: u64 = previous_end - 1u64;
             let producer: VisibilityInst = instructions[position];
@@ -231,7 +238,7 @@ public machine foldable_tail(
                 _ -> {
                     let result: u32 = producer.dst;
                     let res_idx: u64 = result as u64;
-                    transition res_idx < uses.length && position < live_after.length {
+                    match res_idx < uses.length && position < live_after.length {
                         true -> {
                             let required: u64 = uses[res_idx] as u64;
                             let gap_len: u64 = start - previous_end;
@@ -265,7 +272,8 @@ public machine foldable_tail(
             }
         },
         _ -> FoldableTailResult { found: false, position: 0u64 }
-    }
+    };
+    outcome
 }
 
 public const RANGE_OP_COPY: u8 = 0u8;
@@ -307,12 +315,13 @@ public machine propagate_vreg_ranges_csr_worklist(
     requires watch_props.length >= propagators.length
     requires worklist.length >= vreg_count + 1u64
     requires in_worklist.length >= vreg_count
-    requires pop_counts.length >= vreg_count {
+    requires pop_counts.length >= vreg_count
+{
     zero_u64_slice(watch_offsets, vreg_count + 1u64, 0u64);
     zero_bool_slice(in_worklist, vreg_count, 0u64);
     zero_u8_slice(pop_counts, vreg_count, 0u64);
     let initial_tail: u64 = pass0_eval_and_count(vreg_count, def_counts, propagators, ranges, watch_offsets, worklist, in_worklist, 0u64, 0u64);
-    match initial_tail == 0u64 || propagators.length == 0u64 {
+    let outcome: u64 = match initial_tail == 0u64 || propagators.length == 0u64 {
         true -> 0u64,
         false -> {
             prefix_sum_offsets(watch_offsets, vreg_count, 0u64, 0u64);
@@ -334,7 +343,8 @@ public machine propagate_vreg_ranges_csr_worklist(
                 vreg_count * 4u64 + 1u64
             )
         }
-    }
+    };
+    outcome
 
     machine zero_u64_slice(
         items: @mutable [u64],
@@ -342,14 +352,15 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = 0u64;
                 zero_u64_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_bool_slice(
@@ -358,14 +369,15 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = false;
                 zero_bool_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_u8_slice(
@@ -374,21 +386,22 @@ public machine propagate_vreg_ranges_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = 0u8;
                 zero_u8_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine intersect_interval(
         existing: VregRangeInterval,
         incoming: VregRangeInterval
     ) -> VregRangeInterval {
-        match !incoming.has_range {
+        let outcome: VregRangeInterval = match !incoming.has_range {
             true -> existing,
             false ->
                 match !existing.has_range {
@@ -408,7 +421,8 @@ public machine propagate_vreg_ranges_csr_worklist(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine eval_propagator(
@@ -416,12 +430,13 @@ public machine propagate_vreg_ranges_csr_worklist(
         v_count: u64,
         current_ranges: @[VregRangeInterval]
     ) -> VregRangeInterval
-        requires v_count <= current_ranges.length {
+        requires v_count <= current_ranges.length
+    {
         let source: VregRangeInterval = match spec.src_vreg < v_count && spec.src_vreg < current_ranges.length {
             true -> current_ranges[spec.src_vreg],
             false -> VregRangeInterval { has_range: false, min_val: 0u64, max_val: 0u64 }
         };
-        match spec.op_kind {
+        let outcome: VregRangeInterval = match spec.op_kind {
             0u8 -> source,
             1u8 -> {
                 let base: VregRangeInterval = VregRangeInterval { has_range: true, min_val: 0u64, max_val: 255u64 };
@@ -462,7 +477,8 @@ public machine propagate_vreg_ranges_csr_worklist(
                     }
                 },
             _ -> VregRangeInterval { has_range: false, min_val: 0u64, max_val: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine advance_ring_index(
@@ -470,9 +486,10 @@ public machine propagate_vreg_ranges_csr_worklist(
         ring_capacity: u64
     ) -> u64
         requires ring_capacity > 0u64 && ring_index < ring_capacity
-        ensures result < ring_capacity {
+        ensures result < ring_capacity
+    {
         let next_index: u64 = ring_index +% 1u64;
-        match next_index < ring_capacity {
+        transition next_index < ring_capacity {
             true -> next_index,
             false -> 0u64
         }
@@ -493,8 +510,9 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires offsets.length >= v_count + 1u64 && wl.length >= v_count + 1u64 && in_wl.length >= v_count
         requires prop_index <= props.length && tail < wl.length
         ensures result < wl.length
-        terminates by props.length - prop_index {
-        transition prop_index < props.length {
+        terminates by props.length - prop_index
+    {
+        let outcome: u64 = match prop_index < props.length {
             false -> tail,
             true -> {
                 let spec: RangePropagatorSpec = props[prop_index];
@@ -536,7 +554,8 @@ public machine propagate_vreg_ranges_csr_worklist(
                 };
                 pass0_eval_and_count(v_count, defs, props, cur_ranges, offsets, wl, in_wl, prop_index + 1u64, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_offsets(
@@ -546,8 +565,9 @@ public machine propagate_vreg_ranges_csr_worklist(
         running_sum: u64
     )
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && vreg_index <= v_count
-        terminates by v_count - vreg_index {
-        transition vreg_index < v_count {
+        terminates by v_count - vreg_index
+    {
+        match vreg_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
             },
@@ -556,7 +576,7 @@ public machine propagate_vreg_ranges_csr_worklist(
                 offsets[vreg_index] = running_sum;
                 prefix_sum_offsets(offsets, v_count, vreg_index + 1u64, next_sum)
             }
-        }
+        };
     }
 
     machine fill_watch_csr(
@@ -569,8 +589,9 @@ public machine propagate_vreg_ranges_csr_worklist(
     )
         requires v_count <= 256u64 && defs.length >= v_count && cursors.length >= v_count + 1u64
         requires prop_index <= props.length
-        terminates by props.length - prop_index {
-        transition prop_index < props.length {
+        terminates by props.length - prop_index
+    {
+        match prop_index < props.length {
             false -> {},
             true -> {
                 let spec: RangePropagatorSpec = props[prop_index];
@@ -589,14 +610,15 @@ public machine propagate_vreg_ranges_csr_worklist(
                 };
                 fill_watch_csr(v_count, defs, props, cursors, watch_list, prop_index + 1u64)
             }
-        }
+        };
     }
 
     machine restore_offsets(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 {
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+    {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -604,8 +626,9 @@ public machine propagate_vreg_ranges_csr_worklist(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor {
-            transition cursor > 0u64 {
+            terminates by cursor
+        {
+            match cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
                 },
@@ -613,7 +636,7 @@ public machine propagate_vreg_ranges_csr_worklist(
                     rows[cursor] = rows[cursor - 1u64];
                     shift_back(rows, cursor - 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -636,8 +659,9 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires end_pos <= watch_list.length && position <= end_pos
         requires ring_head < wl.length && ring_tail < wl.length
         ensures result < wl.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: u64 = match position < end_pos {
             false -> ring_tail,
             true -> {
                 let prop_index: u64 = watch_list[position];
@@ -678,7 +702,8 @@ public machine propagate_vreg_ranges_csr_worklist(
                 };
                 relax_watched_props(v_count, defs, props, cur_ranges, watch_list, position + 1u64, end_pos, wl, in_wl, pops, ring_head, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_range_worklist(
@@ -700,8 +725,9 @@ public machine propagate_vreg_ranges_csr_worklist(
         requires offsets.length >= v_count + 1u64 && wl.length >= v_count + 1u64
         requires in_wl.length >= v_count && pops.length >= v_count
         requires ring_head < wl.length && ring_tail < wl.length
-        terminates by budget {
-        transition ring_head == ring_tail || budget == 0u64 {
+        terminates by budget
+    {
+        let outcome: u64 = match ring_head == ring_tail || budget == 0u64 {
             true -> total_pops,
             false -> {
                 let vreg_idx: u64 = wl[ring_head];
@@ -771,6 +797,7 @@ public machine propagate_vreg_ranges_csr_worklist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -33,7 +33,7 @@ public machine padded_function_byte_count(
     arch: u8,
     byte_count: u64
 ) -> PaddedCountResult {
-    match arch == ARCH_X86_64 {
+    let outcome: PaddedCountResult = match arch == ARCH_X86_64 {
         true -> {
             let mask: u64 = X86_64_FUNCTION_ALIGNMENT - 1u64;
             match byte_count <= 18446744073709551615u64 - mask {
@@ -46,14 +46,15 @@ public machine padded_function_byte_count(
                 true -> PaddedCountResult { status: TPV_OK, padded_bytes: byte_count },
                 false -> PaddedCountResult { status: TPV_ERR_ARTIFACT_MISMATCH, padded_bytes: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine x86_64_nop_byte(
     step: u64,
     index: u64
 ) -> u8 {
-    match step {
+    let outcome: u8 = match step {
         1u64 -> 0x90u8,
         2u64 ->
             match index {
@@ -110,7 +111,8 @@ machine x86_64_nop_byte(
                 3u64 -> 0x84u8,
                 _ -> 0x00u8
             }
-    }
+    };
+    outcome
 }
 
 machine match_nop_chunk_loop(
@@ -121,15 +123,17 @@ machine match_nop_chunk_loop(
     step: u64
 ) -> bool8
     requires base <= position && position <= end && end <= bytes.length
-    terminates by end - position {
-    transition (position < end) {
+    terminates by end - position
+{
+    let outcome: bool8 = match (position < end) {
         false -> true,
         true ->
             match bytes[position] == x86_64_nop_byte(step, position - base) {
                 true -> match_nop_chunk_loop(bytes, base, position + 1u64, end, step),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine matches_nop_loop(
@@ -137,8 +141,9 @@ machine matches_nop_loop(
     position: u64
 ) -> bool8
     requires position <= bytes.length
-    terminates by bytes.length - position {
-    transition (position < bytes.length) {
+    terminates by bytes.length - position
+{
+    let outcome: bool8 = match (position < bytes.length) {
         false -> true,
         true -> {
             let remaining: u64 = bytes.length - position;
@@ -151,7 +156,8 @@ machine matches_nop_loop(
                 false -> match_nop_chunk_loop(bytes, position, position, bytes.length, remaining)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate.rs::matches_x86_64_nop_padding`: zero-allocation check of
@@ -170,14 +176,15 @@ machine write_nop_chunk_loop(
     step: u64
 )
     requires base <= position && position <= end && end <= out.length
-    terminates by end - position {
-    transition (position < end) {
+    terminates by end - position
+{
+    match (position < end) {
         false -> {},
         true -> {
             out[position] = x86_64_nop_byte(step, position - base);
             write_nop_chunk_loop(out, base, position + 1u64, end, step)
         }
-    }
+    };
 }
 
 machine write_nop_loop(
@@ -186,8 +193,9 @@ machine write_nop_loop(
     end: u64
 )
     requires position <= end && end <= out.length
-    terminates by end - position {
-    transition (position < end) {
+    terminates by end - position
+{
+    match (position < end) {
         false -> {},
         true -> {
             let remaining: u64 = end - position;
@@ -199,7 +207,7 @@ machine write_nop_loop(
                 false -> write_nop_chunk_loop(out, position, position, end, remaining)
             }
         }
-    }
+    };
 }
 
 // Mirrors `text_placement::append_x86_64_nop_padding` into a caller buffer.
@@ -208,13 +216,14 @@ public machine write_x86_64_nop_padding(
     position: u64,
     count: u64
 ) -> bool8 {
-    match position <= out.length && count <= out.length - position {
+    let outcome: bool8 = match position <= out.length && count <= out.length - position {
         false -> false,
         true -> {
             write_nop_loop(out, position, position + count);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine patch_span_lt(
@@ -230,8 +239,9 @@ machine patches_is_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= patches.length && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count) {
         false -> true,
         true ->
             match index == 0u64 {
@@ -242,15 +252,17 @@ machine patches_is_sorted_loop(
                         false -> patches_is_sorted_loop(patches, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine patches_is_sorted(
     patches: @[PatchSpan],
     count: u64
 ) -> bool8
-    requires count <= patches.length {
-    match count <= 1u64 {
+    requires count <= patches.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> patches_is_sorted_loop(patches, count, 1u64)
     }
@@ -262,9 +274,10 @@ machine sift_down_patches(
     heap_count: u64
 )
     requires heap_count <= patches.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -279,7 +292,7 @@ machine sift_down_patches(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && patch_span_lt(patches[root_index], patches[best_child]) {
+            match heap_count - best_child < heap_count - root_index && patch_span_lt(patches[root_index], patches[best_child]) {
                 false -> {},
                 true -> {
                     let saved_root: PatchSpan = patches[root_index];
@@ -289,7 +302,7 @@ machine sift_down_patches(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_patches_heap(
@@ -298,7 +311,8 @@ machine build_patches_heap(
     patch_count: u64
 )
     requires patch_count <= patches.length && remaining_roots <= patch_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -306,7 +320,7 @@ machine build_patches_heap(
             sift_down_patches(patches, root_index, patch_count);
             build_patches_heap(patches, root_index, patch_count)
         }
-    }
+    };
 }
 
 machine drain_patches_heap(
@@ -314,7 +328,8 @@ machine drain_patches_heap(
     heap_count: u64
 )
     requires heap_count <= patches.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -325,21 +340,22 @@ machine drain_patches_heap(
             sift_down_patches(patches, 0u64, last_index);
             drain_patches_heap(patches, last_index)
         }
-    }
+    };
 }
 
 machine sort_patches_heapsort(
     patches: @mutable [PatchSpan],
     patch_count: u64
 )
-    requires patch_count <= patches.length {
+    requires patch_count <= patches.length
+{
     match patch_count <= 1u64 {
         true -> {},
         false -> {
             build_patches_heap(patches, patch_count / 2u64, patch_count);
             drain_patches_heap(patches, patch_count)
         }
-    }
+    };
 }
 
 machine eq_byte_range(
@@ -349,15 +365,17 @@ machine eq_byte_range(
     hi: u64
 ) -> bool8
     requires left_slice.length == bytes.length && lo <= hi && hi <= left_slice.length
-    terminates by hi - lo {
-    transition (lo < hi) {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match (lo < hi) {
         false -> true,
         true ->
             match left_slice[lo] == bytes[lo] {
                 true -> eq_byte_range(left_slice, bytes, lo + 1u64, hi),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine walk_unchanged_loop(
@@ -369,8 +387,9 @@ machine walk_unchanged_loop(
     cursor: u64
 ) -> u8
     requires source.length == cand.length && count <= patches.length && index <= count && cursor <= source.length
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u8 = match (index < count) {
         false ->
             match eq_byte_range(source, cand, cursor, source.length) {
                 true -> TPV_OK,
@@ -388,7 +407,8 @@ machine walk_unchanged_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate.rs::unchanged_bytes`: O(1) empty-patches fast path and
@@ -400,8 +420,9 @@ public machine validate_unchanged_bytes(
     patches: @mutable [PatchSpan],
     patch_count: u64
 ) -> u8
-    requires patch_count <= patches.length {
-    match source.length != candidate.length {
+    requires patch_count <= patches.length
+{
+    let outcome: u8 = match source.length != candidate.length {
         true -> TPV_ERR_ARTIFACT_MISMATCH,
         false ->
             match patch_count == 0u64 {
@@ -418,7 +439,8 @@ public machine validate_unchanged_bytes(
                     walk_unchanged_loop(source, candidate, @patches[..], patch_count, 0u64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_trampoline_edge(
@@ -428,15 +450,17 @@ machine find_trampoline_edge(
 ) -> u64
     requires index <= trampolines.length
     ensures result <= trampolines.length
-    terminates by trampolines.length - index {
-    transition (index < trampolines.length) {
+    terminates by trampolines.length - index
+{
+    let outcome: u64 = match (index < trampolines.length) {
         false -> trampolines.length,
         true ->
             match trampolines[index].from_machine == current {
                 true -> index,
                 false -> find_trampoline_edge(trampolines, current, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine chase_trampoline_loop(
@@ -446,9 +470,10 @@ machine chase_trampoline_loop(
     hops: u64
 ) -> u32
     requires hops <= trampolines.length
-    terminates by trampolines.length - hops {
+    terminates by trampolines.length - hops
+{
     let found: u64 = find_trampoline_edge(trampolines, current, 0u64);
-    transition (found < trampolines.length) {
+    let outcome: u32 = match (found < trampolines.length) {
         false -> current,
         true ->
             match hops < trampolines.length {
@@ -461,7 +486,8 @@ machine chase_trampoline_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `place.rs` & `validate.rs` empty-trampoline fast path before chasing
@@ -470,7 +496,7 @@ public machine resolve_internal_call_target(
     trampolines: @[TrampolineEdge],
     callee: u32
 ) -> u32 {
-    match trampolines.length == 0u64 {
+    transition trampolines.length == 0u64 {
         true -> callee,
         false -> chase_trampoline_loop(trampolines, callee, callee, 0u64)
     }
@@ -490,8 +516,9 @@ public machine trampoline_sources_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
                 let prev: u32 = ids[index - 1u64];
@@ -501,7 +528,8 @@ public machine trampoline_sources_sorted(
                     true -> scan_sorted(ids, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -515,8 +543,9 @@ public machine resolve_internal_call_target_soa(
     callee: u32,
     is_sorted: bool8
 ) -> u32
-    requires from_machines.length == to_machines.length {
-    match from_machines.length == 0u64 {
+    requires from_machines.length == to_machines.length
+{
+    transition from_machines.length == 0u64 {
         true -> callee,
         false -> chase_soa(from_machines, to_machines, callee, callee, 0u64, is_sorted)
     }
@@ -529,8 +558,9 @@ public machine resolve_internal_call_target_soa(
     ) -> u64
         requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by byte_length {
-        match byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -545,7 +575,8 @@ public machine resolve_internal_call_target_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_linear_u32(
@@ -555,15 +586,17 @@ public machine resolve_internal_call_target_soa(
     ) -> u64
         requires index <= ids.length
         ensures result <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: u64 = match index < ids.length {
             false -> ids.length,
             true ->
                 match ids[index] == target {
                     true -> index,
                     false -> find_linear_u32(ids, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_edge_soa(
@@ -571,8 +604,9 @@ public machine resolve_internal_call_target_soa(
         target: u32,
         sorted: bool8
     ) -> u64
-        ensures result <= ids.length {
-        match sorted {
+        ensures result <= ids.length
+    {
+        let outcome: u64 = match sorted {
             true -> {
                 let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
                 match position < ids.length {
@@ -585,7 +619,8 @@ public machine resolve_internal_call_target_soa(
                 }
             },
             false -> find_linear_u32(ids, target, 0u64)
-        }
+        };
+        outcome
     }
 
     machine chase_soa(
@@ -597,9 +632,10 @@ public machine resolve_internal_call_target_soa(
         sorted: bool8
     ) -> u32
         requires froms.length == tos.length && hops <= froms.length
-        terminates by froms.length - hops {
+        terminates by froms.length - hops
+    {
         let found: u64 = find_edge_soa(froms, current, sorted);
-        transition found < froms.length {
+        let outcome: u32 = match found < froms.length {
             false -> current,
             true ->
                 match hops < froms.length {
@@ -612,7 +648,8 @@ public machine resolve_internal_call_target_soa(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -674,8 +711,8 @@ public machine evaluate_adjacent_tail_elision(
     let fixup_ok: bool8 = cand.is_aarch64_b26_fixup && cand.fixup_callee == cand.callee_machine && cand.is_unresolved_zero_field && cand.fixup_patch_byte_width == 4u64
         && cand.fixup_opcode_offset == cand.tail_offset && cand.fixup_patch_offset == cand.tail_offset && cand.fixup_reference_offset == cand.tail_offset
         && cand.fixup_addend == 0i64;
-    transition basic_ok && fixup_ok && cand.has_non_empty_prefix && cand.has_owner_operation && cand.block_byte_count >= 4u64 && cand.fragment_byte_count >= 4u64
-            && cand.block_byte_count <= cand.fragment_byte_count {
+    let outcome: AdjacentTailElisionResult = match basic_ok && fixup_ok && cand.has_non_empty_prefix && cand.has_owner_operation && cand.block_byte_count >= 4u64
+            && cand.fragment_byte_count >= 4u64 && cand.block_byte_count <= cand.fragment_byte_count {
         false ->
             AdjacentTailElisionResult {
                 elided: false,
@@ -700,7 +737,8 @@ public machine evaluate_adjacent_tail_elision(
                         new_fragment_byte_count: cand.fragment_byte_count - 4u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the zero-width adjacent tail-call admission guard in `place.rs` and `validate.rs`.

@@ -122,16 +122,18 @@ machine is_sorted_u64(
     index: u64
 ) -> bool8
     requires byte_length <= array.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
-            transition index > 0u64 && array[index] < array[index - 1u64] {
+            match index > 0u64 && array[index] < array[index - 1u64] {
                 true -> false,
                 _ -> is_sorted_u64(array, byte_length, index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -140,9 +142,10 @@ machine sift_down_u64(
     root: u64
 )
     requires heap_count <= array.length && root < heap_count
-    terminates by heap_count - root {
+    terminates by heap_count - root
+{
     let tail_count: u64 = heap_count - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -157,7 +160,7 @@ machine sift_down_u64(
                 },
                 false -> left
             };
-            transition best > root && heap_count - best < heap_count - root && array[root] < array[best] {
+            match best > root && heap_count - best < heap_count - root && array[root] < array[best] {
                 true -> {
                     let temporary: u64 = array[root];
                     array[root] = array[best];
@@ -167,7 +170,7 @@ machine sift_down_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -177,15 +180,16 @@ machine build_u64_heap(
 )
     requires heap_count <= array.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_u64(array, heap_count, root);
             build_u64_heap(array, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -193,8 +197,9 @@ machine drain_u64_heap(
     remaining: u64
 )
     requires remaining <= array.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -204,7 +209,7 @@ machine drain_u64_heap(
             sift_down_u64(array, last, 0u64);
             drain_u64_heap(array, last)
         }
-    }
+    };
 }
 
 machine sort_u64(
@@ -212,7 +217,8 @@ machine sort_u64(
     byte_length: u64,
     _idx: u64
 )
-    requires byte_length <= array.length {
+    requires byte_length <= array.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false ->
@@ -223,7 +229,7 @@ machine sort_u64(
                     drain_u64_heap(array, byte_length);
                 }
             }
-    }
+    };
 }
 
 machine dedup_sorted_u64(
@@ -231,7 +237,8 @@ machine dedup_sorted_u64(
     byte_length: u64
 ) -> u64
     requires byte_length <= array.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     transition byte_length <= 1u64 {
         true -> byte_length,
         _ -> walk(array, byte_length, 1u64, 1u64)
@@ -245,11 +252,12 @@ machine dedup_sorted_u64(
     ) -> u64
         requires count <= left_slice.length && range_value <= count && width >= 1u64 && width <= range_value
         ensures result <= count
-        terminates by count - range_value {
-        transition range_value < count {
+        terminates by count - range_value
+    {
+        let outcome: u64 = match range_value < count {
             true -> {
                 let value: u64 = left_slice[range_value];
-                transition value == left_slice[width - 1u64] {
+                match value == left_slice[width - 1u64] {
                     true -> walk(left_slice, count, range_value + 1u64, width),
                     _ -> {
                         left_slice[width] = value;
@@ -258,7 +266,8 @@ machine dedup_sorted_u64(
                 }
             },
             _ -> width
-        }
+        };
+        outcome
     }
 }
 
@@ -267,7 +276,8 @@ machine contains_sorted_u64(
     byte_length: u64,
     target: u64
 ) -> bool8
-    requires byte_length <= array.length {
+    requires byte_length <= array.length
+{
     bsearch(array, 0u64, byte_length, target)
 
     machine bsearch(
@@ -277,22 +287,23 @@ machine contains_sorted_u64(
         target: u64
     ) -> bool8
         requires lo <= hi && hi <= left_slice.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let current: u64 = left_slice[mid];
-                transition {
+                match {
                     current == target -> true,
                     current < target -> {
                         let next_lo: u64 = mid + 1u64;
-                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                        match next_lo <= hi && hi - next_lo < hi - lo {
                             true -> bsearch(left_slice, next_lo, hi, target),
                             _ -> false
                         }
                     },
                     _ -> {
-                        transition mid >= lo && mid - lo < hi - lo {
+                        match mid >= lo && mid - lo < hi - lo {
                             true -> bsearch(left_slice, lo, mid, target),
                             _ -> false
                         }
@@ -300,7 +311,8 @@ machine contains_sorted_u64(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -309,7 +321,8 @@ machine contains_sorted_call_key(
     byte_length: u64,
     target: BoundaryCallKey
 ) -> bool8
-    requires byte_length <= array.length {
+    requires byte_length <= array.length
+{
     bsearch(array, 0u64, byte_length, target)
 
     machine bsearch(
@@ -319,22 +332,23 @@ machine contains_sorted_call_key(
         target: BoundaryCallKey
     ) -> bool8
         requires lo <= hi && hi <= left_slice.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let current: BoundaryCallKey = left_slice[mid];
-                transition {
+                match {
                     call_key_eq(current, target) -> true,
                     call_key_lt(current, target) -> {
                         let next_lo: u64 = mid + 1u64;
-                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                        match next_lo <= hi && hi - next_lo < hi - lo {
                             true -> bsearch(left_slice, next_lo, hi, target),
                             _ -> false
                         }
                     },
                     _ -> {
-                        transition mid >= lo && mid - lo < hi - lo {
+                        match mid >= lo && mid - lo < hi - lo {
                             true -> bsearch(left_slice, lo, mid, target),
                             _ -> false
                         }
@@ -342,7 +356,8 @@ machine contains_sorted_call_key(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -353,7 +368,7 @@ public machine index_settlement_bindings(
     settlement_boundaries: @[u64],
     out_settlements: @mutable [u64]
 ) -> SettlementOutcome {
-    transition settlement_boundaries.length > out_settlements.length {
+    let outcome: SettlementOutcome = match settlement_boundaries.length > out_settlements.length {
         true -> SettlementOutcome {
                 status: SR_ERR_CAPACITY,
                 machine_id: 0u64,
@@ -364,12 +379,13 @@ public machine index_settlement_bindings(
             let count: u64 = settlement_boundaries.length;
             copy_u64_step(settlement_boundaries, out_settlements, count, 0u64);
             sort_u64(out_settlements, count, 0u64);
-            transition count >= 2u64 && has_adjacent_dup_u64(@out_settlements[..], count, 1u64) {
+            match count >= 2u64 && has_adjacent_dup_u64(@out_settlements[..], count, 1u64) {
                 true -> find_first_error_in_source_order(declared_boundaries, settlement_boundaries, 0u64),
                 false -> find_first_unknown_in_source_order(declared_boundaries, settlement_boundaries, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine copy_u64_step(
         source: @[u64],
@@ -378,14 +394,15 @@ public machine index_settlement_bindings(
         index: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_u64_step(source, destination, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine has_adjacent_dup_u64(
@@ -394,15 +411,17 @@ public machine index_settlement_bindings(
         index: u64
     ) -> bool8
         requires count <= array.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match array[index - 1u64] == array[index] {
                     true -> true,
                     false -> has_adjacent_dup_u64(array, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine prefix_contains_u64(
@@ -412,15 +431,17 @@ public machine index_settlement_bindings(
         index: u64
     ) -> bool8
         requires end <= source.length && index <= end
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             false -> false,
             true ->
                 match source[index] == target {
                     true -> true,
                     false -> prefix_contains_u64(source, end, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_first_error_in_source_order(
@@ -429,8 +450,9 @@ public machine index_settlement_bindings(
         index: u64
     ) -> SettlementOutcome
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: SettlementOutcome = match index < source.length {
             false -> SettlementOutcome {
                     status: SR_OK,
                     machine_id: 0u64,
@@ -458,7 +480,8 @@ public machine index_settlement_bindings(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_unknown_in_source_order(
@@ -467,8 +490,9 @@ public machine index_settlement_bindings(
         index: u64
     ) -> SettlementOutcome
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: SettlementOutcome = match index < source.length {
             false -> SettlementOutcome {
                     status: SR_OK,
                     machine_id: 0u64,
@@ -487,7 +511,8 @@ public machine index_settlement_bindings(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -503,8 +528,9 @@ public machine validate_settlement_roster(
     scratch_installed_bounds: @mutable [u64],
     scratch_required_bounds: @mutable [u64]
 ) -> SettlementOutcome
-    requires settlement_count <= sorted_settlements.length && installed_count <= sorted_installed_calls.length {
-    transition installed_count > scratch_installed_bounds.length || boundary_calls.length > scratch_required_bounds.length {
+    requires settlement_count <= sorted_settlements.length && installed_count <= sorted_installed_calls.length
+{
+    let outcome: SettlementOutcome = match installed_count > scratch_installed_bounds.length || boundary_calls.length > scratch_required_bounds.length {
         true -> SettlementOutcome {
                 status: SR_ERR_CAPACITY,
                 machine_id: 0u64,
@@ -515,7 +541,7 @@ public machine validate_settlement_roster(
             // Fast path when there are no installed provider calls: skip overlap & partial checks.
             let inst_bound_count: u64 = collect_installed_bounds(sorted_installed_calls, installed_count, scratch_installed_bounds);
             let overlap: SettlementOutcome = check_overlap(sorted_settlements, settlement_count, @scratch_installed_bounds[..], inst_bound_count, 0u64);
-            transition overlap.status != SR_OK {
+            match overlap.status != SR_OK {
                 true -> overlap,
                 _ -> {
                     let partial: SettlementOutcome = check_partial(
@@ -526,13 +552,13 @@ public machine validate_settlement_roster(
                         installed_count,
                         0u64
                     );
-                    transition partial.status != SR_OK {
+                    match partial.status != SR_OK {
                         true -> partial,
                         _ -> {
                             let raw_req: u64 = collect_required(boundary_calls, sorted_installed_calls, installed_count, scratch_required_bounds, 0u64, 0u64);
                             let req_count: u64 = sort_and_dedup(scratch_required_bounds, raw_req);
                             let miss: SettlementOutcome = check_missing(@scratch_required_bounds[..], req_count, sorted_settlements, settlement_count, 0u64);
-                            transition miss.status != SR_OK {
+                            match miss.status != SR_OK {
                                 true -> miss,
                                 _ -> check_unused(sorted_settlements, settlement_count, @scratch_required_bounds[..], req_count, 0u64)
                             }
@@ -541,15 +567,17 @@ public machine validate_settlement_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine sort_and_dedup(
         buffer: @mutable [u64],
         byte_length: u64
     ) -> u64
         requires byte_length <= buffer.length
-        ensures result <= byte_length {
-        transition byte_length <= 1u64 {
+        ensures result <= byte_length
+    {
+        let outcome: u64 = match byte_length <= 1u64 {
             true -> byte_length,
             _ -> {
                 match is_sorted_u64(@buffer[..], byte_length, 1u64) {
@@ -560,7 +588,8 @@ public machine validate_settlement_roster(
                 };
                 dedup_sorted_u64(buffer, byte_length)
             }
-        }
+        };
+        outcome
     }
 
     machine collect_installed_bounds(
@@ -569,14 +598,16 @@ public machine validate_settlement_roster(
         buffer: @mutable [u64]
     ) -> u64
         requires icount <= icalls.length && icount <= buffer.length
-        ensures result <= icount {
-        transition icount == 0u64 {
+        ensures result <= icount
+    {
+        let outcome: u64 = match icount == 0u64 {
             true -> 0u64,
             _ -> {
                 copy_ib(icalls, icount, buffer, 0u64);
                 sort_and_dedup(buffer, icount)
             }
-        }
+        };
+        outcome
 
         machine copy_ib(
             source: @[BoundaryCallKey],
@@ -585,14 +616,15 @@ public machine validate_settlement_roster(
             index: u64
         )
             requires count <= source.length && count <= destination.length && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            match index < count {
                 true -> {
                     destination[index] = source[index].boundary_id;
                     copy_ib(source, count, destination, index + 1u64)
                 },
                 false -> {}
-            }
+            };
         }
     }
 
@@ -604,8 +636,9 @@ public machine validate_settlement_roster(
         index: u64
     ) -> SettlementOutcome
         requires scount <= setts.length && ibcount <= ibounds.length && index <= scount
-        terminates by scount - index {
-        transition ibcount == 0u64 || index >= scount {
+        terminates by scount - index
+    {
+        let outcome: SettlementOutcome = match ibcount == 0u64 || index >= scount {
             true -> SettlementOutcome {
                     status: SR_OK,
                     machine_id: 0u64,
@@ -614,7 +647,7 @@ public machine validate_settlement_roster(
                 },
             _ -> {
                 let right: u64 = setts[index];
-                transition contains_sorted_u64(ibounds, ibcount, right) {
+                match contains_sorted_u64(ibounds, ibcount, right) {
                     true -> SettlementOutcome {
                             status: SR_ERR_OVERLAPS_INSTALLED,
                             machine_id: 0u64,
@@ -624,7 +657,8 @@ public machine validate_settlement_roster(
                     _ -> check_overlap(setts, scount, ibounds, ibcount, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_partial(
@@ -636,8 +670,9 @@ public machine validate_settlement_roster(
         index: u64
     ) -> SettlementOutcome
         requires ibcount <= ibounds.length && icount <= icalls.length && index <= bcalls.length
-        terminates by bcalls.length - index {
-        transition ibcount == 0u64 || index >= bcalls.length {
+        terminates by bcalls.length - index
+    {
+        let outcome: SettlementOutcome = match ibcount == 0u64 || index >= bcalls.length {
             true -> SettlementOutcome {
                     status: SR_OK,
                     machine_id: 0u64,
@@ -646,7 +681,7 @@ public machine validate_settlement_roster(
                 },
             _ -> {
                 let key: BoundaryCallKey = bcalls[index];
-                transition contains_sorted_u64(ibounds, ibcount, key.boundary_id) && !contains_sorted_call_key(icalls, icount, key) {
+                match contains_sorted_u64(ibounds, ibcount, key.boundary_id) && !contains_sorted_call_key(icalls, icount, key) {
                     true ->
                         SettlementOutcome {
                             status: SR_ERR_PARTIAL_INSTALLED,
@@ -657,7 +692,8 @@ public machine validate_settlement_roster(
                     _ -> check_partial(bcalls, ibounds, ibcount, icalls, icount, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_required(
@@ -670,11 +706,12 @@ public machine validate_settlement_roster(
     ) -> u64
         requires icount <= icalls.length && bcalls.length <= destination.length && index <= bcalls.length && written <= index
         ensures result <= destination.length
-        terminates by bcalls.length - index {
-        transition index < bcalls.length {
+        terminates by bcalls.length - index
+    {
+        let outcome: u64 = match index < bcalls.length {
             true -> {
                 let key: BoundaryCallKey = bcalls[index];
-                transition contains_sorted_call_key(icalls, icount, key) {
+                match contains_sorted_call_key(icalls, icount, key) {
                     true -> collect_required(bcalls, icalls, icount, destination, index + 1u64, written),
                     _ -> {
                         destination[written] = key.boundary_id;
@@ -683,7 +720,8 @@ public machine validate_settlement_roster(
                 }
             },
             _ -> written
-        }
+        };
+        outcome
     }
 
     machine check_missing(
@@ -694,11 +732,12 @@ public machine validate_settlement_roster(
         index: u64
     ) -> SettlementOutcome
         requires rcount <= reqs.length && scount <= setts.length && index <= rcount
-        terminates by rcount - index {
-        transition index < rcount {
+        terminates by rcount - index
+    {
+        let outcome: SettlementOutcome = match index < rcount {
             true -> {
                 let right: u64 = reqs[index];
-                transition contains_sorted_u64(setts, scount, right) {
+                match contains_sorted_u64(setts, scount, right) {
                     true -> check_missing(reqs, rcount, setts, scount, index + 1u64),
                     _ -> SettlementOutcome {
                             status: SR_ERR_MISSING_SETTLEMENT,
@@ -714,7 +753,8 @@ public machine validate_settlement_roster(
                     site_id: 0u64,
                     boundary_id: 0u64
                 }
-        }
+        };
+        outcome
     }
 
     machine check_unused(
@@ -725,11 +765,12 @@ public machine validate_settlement_roster(
         index: u64
     ) -> SettlementOutcome
         requires scount <= setts.length && rcount <= reqs.length && index <= scount
-        terminates by scount - index {
-        transition index < scount {
+        terminates by scount - index
+    {
+        let outcome: SettlementOutcome = match index < scount {
             true -> {
                 let right: u64 = setts[index];
-                transition contains_sorted_u64(reqs, rcount, right) {
+                match contains_sorted_u64(reqs, rcount, right) {
                     true -> check_unused(setts, scount, reqs, rcount, index + 1u64),
                     _ -> SettlementOutcome {
                             status: SR_ERR_UNUSED_SETTLEMENT,
@@ -745,7 +786,8 @@ public machine validate_settlement_roster(
                     site_id: 0u64,
                     boundary_id: 0u64
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -753,9 +795,9 @@ public machine validate_settlement_roster(
 public machine validate_installed_call_evidence(
     spec: InstalledCallEvidenceSpec
 ) -> u32 {
-    transition spec.is_external_completion {
+    let outcome: u32 = match spec.is_external_completion {
         true -> {
-            transition !spec.boundary_exists {
+            match !spec.boundary_exists {
                 true -> IPC_ERR_UNKNOWN_BOUNDARY,
                 _ -> {
                     let ok: bool8 = spec.installed_result_kind == BRES_UNIT && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_empty
@@ -780,7 +822,8 @@ public machine validate_installed_call_evidence(
                 _ -> IPC_ERR_EVIDENCE_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_signature.rs::StructuralCallSignature::parameter_shape`.
@@ -833,16 +876,18 @@ public machine bind_scalar_plan(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true -> {
-                transition shape_eq(left_slice[index], bytes[index]) {
+                match shape_eq(left_slice[index], bytes[index]) {
                     true -> check_params(left_slice, bytes, index + 1u64),
                     _ -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -857,12 +902,13 @@ public machine validate_fixed_scalar_abi_plan(
     expected_params: @[AbiShape],
     plan_params: @[AbiShape]
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         structural_param_count > 0u64 || entry_claim_count > 0u64 -> SABI_INELIGIBLE,
         has_scalar_result != plan_has_result || (has_scalar_result && !shape_eq(expected_result, plan_result)) -> SABI_ERR_MISSING_RESULT,
         expected_params.length != plan_params.length -> SABI_ERR_PARAM_COUNT_MISMATCH,
         _ -> check_shapes(expected_params, plan_params, 0u64)
-    }
+    };
+    outcome
 
     machine check_shapes(
         exp: @[AbiShape],
@@ -870,16 +916,18 @@ public machine validate_fixed_scalar_abi_plan(
         index: u64
     ) -> u32
         requires exp.length == act.length && index <= exp.length
-        terminates by exp.length - index {
-        transition index < exp.length {
+        terminates by exp.length - index
+    {
+        let outcome: u32 = match index < exp.length {
             true -> {
-                transition shape_eq(exp[index], act[index]) {
+                match shape_eq(exp[index], act[index]) {
                     true -> check_shapes(exp, act, index + 1u64),
                     _ -> SABI_ERR_PARAM_SHAPE_MISMATCH
                 }
             },
             _ -> SABI_ELIGIBLE
-        }
+        };
+        outcome
     }
 }
 
@@ -890,7 +938,8 @@ public machine lookup_borrowed_layout(
     is_sorted: bool8,
     root: u64
 ) -> u64
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     transition is_sorted {
         true -> bsearch(rows, 0u64, rows.length, root),
         _ -> scan(rows, 0u64, root)
@@ -904,22 +953,23 @@ public machine lookup_borrowed_layout(
     ) -> u64
         requires lo <= hi && hi <= left_slice.length
         ensures result <= left_slice.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 let current: u64 = left_slice[mid].structural_type;
-                transition {
+                match {
                     current == target -> mid,
                     current < target -> {
                         let next_lo: u64 = mid + 1u64;
-                        transition next_lo <= hi && hi - next_lo < hi - lo {
+                        match next_lo <= hi && hi - next_lo < hi - lo {
                             true -> bsearch(left_slice, next_lo, hi, target),
                             _ -> left_slice.length
                         }
                     },
                     _ -> {
-                        transition mid >= lo && mid - lo < hi - lo {
+                        match mid >= lo && mid - lo < hi - lo {
                             true -> bsearch(left_slice, lo, mid, target),
                             _ -> left_slice.length
                         }
@@ -927,7 +977,8 @@ public machine lookup_borrowed_layout(
                 }
             },
             _ -> left_slice.length
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -937,15 +988,17 @@ public machine lookup_borrowed_layout(
     ) -> u64
         requires index <= left_slice.length
         ensures result <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: u64 = match index < left_slice.length {
             true -> {
-                transition left_slice[index].structural_type == target {
+                match left_slice[index].structural_type == target {
                     true -> index,
                     _ -> scan(left_slice, index + 1u64, target)
                 }
             },
             _ -> left_slice.length
-        }
+        };
+        outcome
     }
 }

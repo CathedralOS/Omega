@@ -23,21 +23,40 @@ machine reverse_copy(
     requires count <= dst.length - dst_start
     terminates by count - i
 {
-    match i >= count {
+    transition i >= count {
         true -> {},
-        false -> {
+        false -> reverse_copy_advance(i, count, src_start, dst_start, src, dst)
+    }
+
+    machine reverse_copy_advance(i: u64, count: u64, src_start: u64, dst_start: u64, src: @[u64], dst: @mutable [u64])
+    requires i <= count
+    requires src_start <= src.length
+    requires count <= src.length - src_start
+    requires dst_start <= dst.length
+    requires count <= dst.length - dst_start
+    terminates by count - i
+        requires i < count {
             let rev_offset: u64 = (count - 1u64) - i;
             let src_idx: u64 = src_start + rev_offset;
             let dst_idx: u64 = dst_start + i;
-            match src_idx < src.length && dst_idx < dst.length {
-                true -> {
-                    dst[dst_idx] = src[src_idx];
-                    reverse_copy(i + 1u64, count, src_start, dst_start, src, dst)
-                },
+            transition src_idx < src.length && dst_idx < dst.length {
+                true -> reverse_copy_step_2(i, count, src_start, dst_start, src, dst, dst_idx, src_idx),
                 false -> {}
             }
+
+            machine reverse_copy_step_2(i: u64, count: u64, src_start: u64, dst_start: u64, src: @[u64], dst: @mutable [u64], dst_idx: u64, src_idx: u64)
+    requires i <= count
+    requires src_start <= src.length
+    requires count <= src.length - src_start
+    requires dst_start <= dst.length
+    requires count <= dst.length - dst_start
+    terminates by count - i
+        requires i < count
+                requires src_idx < src.length && dst_idx < dst.length {
+                    dst[dst_idx] = src[src_idx];
+                    reverse_copy(i + 1u64, count, src_start, dst_start, src, dst)
+                }
         }
-    }
 }
 
 public machine main() -> u8 {

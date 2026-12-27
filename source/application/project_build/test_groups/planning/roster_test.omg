@@ -13,7 +13,8 @@ public trait RosterTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -29,8 +30,9 @@ machine expect(
     wanted: u32,
     failure: |diagnostic|::Failure
 ) -> |roster|::Cursor
-    crashes? Trap {
-    transition step {
+    crashes? Trap
+{
+    let outcome: |roster|::Cursor = match step {
         |roster|::Step::Test { requirement, symbol, engines, after,.. } -> {
             check(engines.psi && !engines.native);
             check(after.registration == registration && requirement == expected_requirement && symbol == wanted);
@@ -39,12 +41,14 @@ machine expect(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_groups()
     satisfies RosterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable groups: [|returned|::Registration; 5];
     mutable rows: [|policy|::AdmittedTestGroupRow; 5];
     mutable entries: [|tests|::Entry; 7];
@@ -96,7 +100,7 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
     let right: |roster|::Cursor = expect(|roster|::next(@plan, left), 0, 11, 44, |diagnostic|::Failure::PsiFailed);
     let cursor: |roster|::Cursor = expect(|roster|::next(@plan, right), 4, 9, 31, |diagnostic|::Failure::NativeIncomplete);
     let depth: |roster|::Cursor = expect(|roster|::next(@plan, cursor), 4, 9, 33, passed);
-    transition |roster|::next(@plan, depth) {
+    match |roster|::next(@plan, depth) {
         |roster|::Step::Done { totals, last_failure } -> {
             check(totals.executed == 4 && totals.failed == 2 && totals.skipped == 2);
             check(!totals.unmatched[0] && !totals.unmatched[1] && !totals.unmatched[2] && totals.unmatched[3] && !totals.unmatched[4]);
@@ -105,12 +109,13 @@ public machine test_order_and_last_failure_survive_filtered_disabled_and_empty_g
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_reject_inconsistent_roster_bounds_and_ordinals()
     satisfies RosterTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable groups: [|returned|::Registration; 1];
     mutable rows: [|policy|::AdmittedTestGroupRow; 1];
     mutable entries: [|tests|::Entry; 1];

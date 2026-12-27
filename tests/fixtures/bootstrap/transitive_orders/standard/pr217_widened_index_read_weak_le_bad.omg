@@ -5,7 +5,7 @@ data TypeRef [copy] {
 
 machine bad_weak(arg_pool: @[u32], type_refs: @[TypeRef], pos_u32: u32) -> u32 {
     let pos: u64 = pos_u32 as u64;
-    match pos + 1u64 < arg_pool.length && (arg_pool[pos + 1u64] as u64) <= type_refs.length {
+    transition pos + 1u64 < arg_pool.length && (arg_pool[pos + 1u64] as u64) <= type_refs.length {
         true -> type_refs[arg_pool[pos + 1u64] as u64].symbol,
         false -> 0u32
     }
@@ -17,5 +17,5 @@ public machine main() -> u8 {
         TypeRef { tag: 0u8, symbol: 10u32 },
         TypeRef { tag: 1u8, symbol: 42u32 }
     ];
-    match bad_weak(@pool[..], @refs[..], 0u32) == 42u32 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match bad_weak(@pool[..], @refs[..], 0u32) == 42u32 { true -> 42u8, false -> 1u8 }; outcome
 }

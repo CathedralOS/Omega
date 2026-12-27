@@ -148,10 +148,10 @@ public machine budget_charge(
 ) -> u64 {
     let current: u64 = budget.owned_bytes;
     let max_b: u64 = budget.maximum_bytes;
-    transition (current <= max_b) {
+    let outcome: u64 = match (current <= max_b) {
         true -> {
             let remaining: u64 = max_b - current;
-            transition (bytes <= remaining) {
+            match (bytes <= remaining) {
                 true -> {
                     budget.owned_bytes = current + bytes;
                     VALID_OK
@@ -164,7 +164,8 @@ public machine budget_charge(
         false -> {
             ERR_BUDGET_EXCEEDED
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_reserve(
@@ -172,12 +173,12 @@ public machine budget_reserve(
     count: u64,
     elem_size: u64
 ) -> u64 {
-    transition (count == 0u64 || elem_size == 0u64) {
+    let outcome: u64 = match (count == 0u64 || elem_size == 0u64) {
         true -> {
             budget_charge(budget, 0u64)
         },
         false -> {
-            transition (count <= 1000000u64 && elem_size <= 4096u64) {
+            match (count <= 1000000u64 && elem_size <= 4096u64) {
                 true -> {
                     let bytes: u64 = count * elem_size;
                     budget_charge(budget, bytes)
@@ -187,7 +188,8 @@ public machine budget_reserve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine budget_copy_string(
@@ -200,23 +202,24 @@ public machine budget_copy_string(
 public machine is_git_lineage_kind(
     kind: u64
 ) -> u64 {
-    transition (kind == LINEAGE_GITHUB || kind == LINEAGE_GITLAB || kind == LINEAGE_GIT) {
+    let outcome: u64 = match (kind == LINEAGE_GITHUB || kind == LINEAGE_GITLAB || kind == LINEAGE_GIT) {
         true -> {
             1u64
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine resolution_matches_lineage(
     lineage_kind: u64,
     resolution_kind: u64
 ) -> u64 {
-    transition (lineage_kind == LINEAGE_BUNDLED) {
+    let outcome: u64 = match (lineage_kind == LINEAGE_BUNDLED) {
         true -> {
-            transition (resolution_kind == RES_BUNDLED) {
+            match (resolution_kind == RES_BUNDLED) {
                 true -> {
                     1u64
                 },
@@ -226,9 +229,9 @@ public machine resolution_matches_lineage(
             }
         },
         false -> {
-            transition (lineage_kind == LINEAGE_WORKSPACE) {
+            match (lineage_kind == LINEAGE_WORKSPACE) {
                 true -> {
-                    transition (resolution_kind == RES_WORKSPACE) {
+                    match (resolution_kind == RES_WORKSPACE) {
                         true -> {
                             1u64
                         },
@@ -238,9 +241,9 @@ public machine resolution_matches_lineage(
                     }
                 },
                 false -> {
-                    transition (lineage_kind == LINEAGE_EXTERNAL_LOCAL) {
+                    match (lineage_kind == LINEAGE_EXTERNAL_LOCAL) {
                         true -> {
-                            transition (resolution_kind == RES_EXTERNAL_LOCAL) {
+                            match (resolution_kind == RES_EXTERNAL_LOCAL) {
                                 true -> {
                                     1u64
                                 },
@@ -251,7 +254,7 @@ public machine resolution_matches_lineage(
                         },
                         false -> {
                             let is_git: u64 = is_git_lineage_kind(lineage_kind);
-                            transition (is_git == 1u64 && resolution_kind == RES_GIT) {
+                            match (is_git == 1u64 && resolution_kind == RES_GIT) {
                                 true -> {
                                     1u64
                                 },
@@ -264,35 +267,38 @@ public machine resolution_matches_lineage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_identity_string(
     length: u64,
     maximum_identity_bytes: u64
 ) -> u64 {
-    transition (length == 0u64 || length > maximum_identity_bytes) {
+    let outcome: u64 = match (length == 0u64 || length > maximum_identity_bytes) {
         true -> {
             ERR_IDENTITY_BYTES_BOUNDS
         },
         false -> {
             VALID_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_request_bytes(
     length: u64,
     maximum_request_bytes: u64
 ) -> u64 {
-    transition (length > maximum_request_bytes) {
+    let outcome: u64 = match (length > maximum_request_bytes) {
         true -> {
             ERR_REQUEST_BYTES_LIMIT
         },
         false -> {
             VALID_OK
         }
-    }
+    };
+    outcome
 }
 
 machine validate_git_optional_user(
@@ -300,17 +306,18 @@ machine validate_git_optional_user(
     user_len: u64,
     max_bytes: u64
 ) -> u64 {
-    transition (has_user == 1u64) {
+    let outcome: u64 = match (has_user == 1u64) {
         true -> {
             validate_identity_string(user_len, max_bytes)
         },
         false -> {
-            transition (has_user == 0u64) {
+            match (has_user == 0u64) {
                 true -> VALID_OK,
                 false -> ERR_UNKNOWN_KIND
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_source_lineage(
@@ -323,10 +330,10 @@ public machine validate_source_lineage(
     let s2: u64 = lineage.seg2_len;
     let has_u: u64 = lineage.has_user;
     let utf8_ok: u64 = lineage.utf8_valid;
-    transition (kind == LINEAGE_GITHUB) {
+    let outcome: u64 = match (kind == LINEAGE_GITHUB) {
         true -> {
             let first_value: u64 = validate_identity_string(s0, maximum_identity_bytes);
-            transition (first_value != VALID_OK) {
+            match (first_value != VALID_OK) {
                 true -> {
                     first_value
                 },
@@ -336,21 +343,21 @@ public machine validate_source_lineage(
             }
         },
         false -> {
-            transition (kind == LINEAGE_GITLAB) {
+            match (kind == LINEAGE_GITLAB) {
                 true -> {
                     validate_identity_string(s0, maximum_identity_bytes)
                 },
                 false -> {
-                    transition (kind == LINEAGE_GIT) {
+                    match (kind == LINEAGE_GIT) {
                         true -> {
                             let ru: u64 = validate_git_optional_user(has_u, s0, maximum_identity_bytes);
-                            transition (ru != VALID_OK) {
+                            match (ru != VALID_OK) {
                                 true -> {
                                     ru
                                 },
                                 false -> {
                                     let rh: u64 = validate_identity_string(s1, maximum_identity_bytes);
-                                    transition (rh != VALID_OK) {
+                                    match (rh != VALID_OK) {
                                         true -> {
                                             rh
                                         },
@@ -362,14 +369,14 @@ public machine validate_source_lineage(
                             }
                         },
                         false -> {
-                            transition (kind == LINEAGE_EXTERNAL_LOCAL) {
+                            match (kind == LINEAGE_EXTERNAL_LOCAL) {
                                 true -> {
-                                    transition (utf8_ok == 0u64) {
+                                    match (utf8_ok == 0u64) {
                                         true -> {
                                             ERR_EXTERNAL_LOCAL_NON_UTF8
                                         },
                                         false -> {
-                                            transition (utf8_ok == 1u64) {
+                                            match (utf8_ok == 1u64) {
                                                 true -> validate_identity_string(s0, maximum_identity_bytes),
                                                 false -> ERR_UNKNOWN_KIND
                                             }
@@ -377,7 +384,7 @@ public machine validate_source_lineage(
                                     }
                                 },
                                 false -> {
-                                    transition (kind == LINEAGE_BUNDLED || kind == LINEAGE_WORKSPACE) {
+                                    match (kind == LINEAGE_BUNDLED || kind == LINEAGE_WORKSPACE) {
                                         true -> {
                                             validate_identity_string(s0, maximum_identity_bytes)
                                         },
@@ -392,7 +399,8 @@ public machine validate_source_lineage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_package_key(
@@ -400,14 +408,15 @@ public machine validate_package_key(
     maximum_identity_bytes: u64
 ) -> u64 {
     let r_name: u64 = validate_identity_string(key.name_len, maximum_identity_bytes);
-    transition (r_name != VALID_OK) {
+    let outcome: u64 = match (r_name != VALID_OK) {
         true -> {
             r_name
         },
         false -> {
             validate_source_lineage(key.lineage, maximum_identity_bytes)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_source_identity(
@@ -415,13 +424,13 @@ public machine validate_source_identity(
     maximum_identity_bytes: u64
 ) -> u64 {
     let r_key: u64 = validate_package_key(source.key, maximum_identity_bytes);
-    transition (r_key != VALID_OK) {
+    let outcome: u64 = match (r_key != VALID_OK) {
         true -> {
             r_key
         },
         false -> {
             let matches_res: u64 = resolution_matches_lineage(source.key.lineage.kind, source.resolution_kind);
-            transition (matches_res == 0u64) {
+            match (matches_res == 0u64) {
                 true -> {
                     ERR_RESOLUTION_LINEAGE_MISMATCH
                 },
@@ -430,17 +439,18 @@ public machine validate_source_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_package_navigation(
     source: SourceIdentityInfo,
     nav_kind: u64
 ) -> u64 {
-    transition (nav_kind == NAV_MEMBER) {
+    let outcome: u64 = match (nav_kind == NAV_MEMBER) {
         true -> {
             let is_git: u64 = is_git_lineage_kind(source.key.lineage.kind);
-            transition (is_git == 0u64 || source.resolution_kind != RES_GIT) {
+            match (is_git == 0u64 || source.resolution_kind != RES_GIT) {
                 true -> {
                     ERR_MEMBER_NAV_REQUIRES_GIT
                 },
@@ -450,7 +460,7 @@ public machine validate_package_navigation(
             }
         },
         false -> {
-            transition (nav_kind == NAV_ROOT) {
+            match (nav_kind == NAV_ROOT) {
                 true -> {
                     VALID_OK
                 },
@@ -459,7 +469,8 @@ public machine validate_package_navigation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_git_selection(
@@ -468,19 +479,19 @@ public machine validate_git_selection(
     selected_name_id: u64,
     nav_kind: u64
 ) -> u64 {
-    transition (selection_kind == SEL_ROOT && nav_kind == NAV_ROOT) {
+    let outcome: u64 = match (selection_kind == SEL_ROOT && nav_kind == NAV_ROOT) {
         true -> {
             VALID_OK
         },
         false -> {
-            transition (selection_kind == SEL_NAMED) {
+            match (selection_kind == SEL_NAMED) {
                 true -> {
-                    transition (selection_name_id != selected_name_id) {
+                    match (selection_name_id != selected_name_id) {
                         true -> {
                             ERR_NAMED_GIT_SELECTION_MISMATCH
                         },
                         false -> {
-                            transition (nav_kind == NAV_MEMBER) {
+                            match (nav_kind == NAV_MEMBER) {
                                 true -> {
                                     VALID_OK
                                 },
@@ -496,7 +507,8 @@ public machine validate_git_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine charge_git_request(
@@ -507,24 +519,24 @@ public machine charge_git_request(
     budget: @mutable RecoveryBudget
 ) -> u64 {
     let first_value: u64 = budget_charge(budget, recovery_bytes);
-    transition (first_value != VALID_OK) {
+    let outcome: u64 = match (first_value != VALID_OK) {
         true -> {
             first_value
         },
         false -> {
             let second_value: u64 = budget_copy_string(budget, locator_len);
-            transition (second_value != VALID_OK) {
+            match (second_value != VALID_OK) {
                 true -> {
                     second_value
                 },
                 false -> {
                     let r2: u64 = budget_copy_string(budget, revision_len);
-                    transition (r2 != VALID_OK) {
+                    match (r2 != VALID_OK) {
                         true -> {
                             r2
                         },
                         false -> {
-                            transition (git_req_valid == 0u64) {
+                            match (git_req_valid == 0u64) {
                                 true -> {
                                     ERR_INVALID_GIT_REQUEST
                                 },
@@ -537,7 +549,8 @@ public machine charge_git_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_root_request(
@@ -555,19 +568,19 @@ public machine validate_root_request(
     let sel_aux: u64 = root.selected.key.lineage.aux_id;
     let sel_aux2: u64 = root.selected.key.lineage.aux_id2;
     let sel_res_kind: u64 = root.selected.resolution_kind;
-    transition (role == ROLE_WORKSPACE) {
+    let outcome: u64 = match (role == ROLE_WORKSPACE) {
         true -> {
             ERR_ROOT_WORKSPACE_ROLE
         },
         false -> {
-            transition (role != ROLE_PACKAGE && role != ROLE_TEST) {
+            match (role != ROLE_PACKAGE && role != ROLE_TEST) {
                 true -> {
                     ERR_UNKNOWN_KIND
                 },
                 false -> {
-                    transition (rk == ROOT_REQ_BUNDLED) {
+                    match (rk == ROOT_REQ_BUNDLED) {
                         true -> {
-                            transition (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED
+                            match (sel_name != root.name_id || role != ROLE_PACKAGE || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED
                                     || nav_kind != NAV_ROOT) {
                                 true -> {
                                     ERR_ROOT_BUNDLED_MISMATCH
@@ -578,16 +591,16 @@ public machine validate_root_request(
                             }
                         },
                         false -> {
-                            transition (rk == ROOT_REQ_GIT) {
+                            match (rk == ROOT_REQ_GIT) {
                                 true -> {
                                     let r_loc: u64 = validate_request_bytes(root.locator_len, maximum_request_bytes);
-                                    transition (r_loc != VALID_OK) {
+                                    match (r_loc != VALID_OK) {
                                         true -> {
                                             r_loc
                                         },
                                         false -> {
                                             let r_rev: u64 = validate_request_bytes(root.revision_len, maximum_request_bytes);
-                                            transition (r_rev != VALID_OK) {
+                                            match (r_rev != VALID_OK) {
                                                 true -> {
                                                     r_rev
                                                 },
@@ -599,12 +612,12 @@ public machine validate_root_request(
                                                         root.git_req_valid,
                                                         budget
                                                     );
-                                                    transition (r_git != VALID_OK) {
+                                                    match (r_git != VALID_OK) {
                                                         true -> {
                                                             r_git
                                                         },
                                                         false -> {
-                                                            transition (is_git_lineage_kind(sel_lin_kind) == 0u64 || root.git_req_lineage_id != sel_lin_id
+                                                            match (is_git_lineage_kind(sel_lin_kind) == 0u64 || root.git_req_lineage_id != sel_lin_id
                                                                     || sel_res_kind != RES_GIT) {
                                                                 true -> {
                                                                     ERR_ROOT_GIT_MISMATCH
@@ -621,38 +634,38 @@ public machine validate_root_request(
                                     }
                                 },
                                 false -> {
-                                    transition (rk == ROOT_REQ_WORKSPACE_MEMBER) {
+                                    match (rk == ROOT_REQ_WORKSPACE_MEMBER) {
                                         true -> {
                                             let r_ws_lin: u64 = validate_source_lineage(root.ws_root_lineage, maximum_identity_bytes);
-                                            transition (r_ws_lin != VALID_OK) {
+                                            match (r_ws_lin != VALID_OK) {
                                                 true -> {
                                                     r_ws_lin
                                                 },
                                                 false -> {
                                                     let r_mp: u64 = validate_request_bytes(root.member_path_len, maximum_request_bytes);
-                                                    transition (r_mp != VALID_OK) {
+                                                    match (r_mp != VALID_OK) {
                                                         true -> {
                                                             r_mp
                                                         },
                                                         false -> {
                                                             let r_wr: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
-                                                            transition (r_wr != VALID_OK) {
+                                                            match (r_wr != VALID_OK) {
                                                                 true -> {
                                                                     r_wr
                                                                 },
                                                                 false -> {
-                                                                    transition (root.ws_root_valid == 0u64) {
+                                                                    match (root.ws_root_valid == 0u64) {
                                                                         true -> {
                                                                             ERR_ROOT_WS_INVALID_SOURCE
                                                                         },
                                                                         false -> {
-                                                                            transition (sel_lin_kind != LINEAGE_WORKSPACE || sel_aux != root.ws_identity_id
+                                                                            match (sel_lin_kind != LINEAGE_WORKSPACE || sel_aux != root.ws_identity_id
                                                                                     || sel_aux2 != root.member_path_id || sel_res_kind != RES_WORKSPACE) {
                                                                                 true -> {
                                                                                     ERR_ROOT_WS_MISMATCH
                                                                                 },
                                                                                 false -> {
-                                                                                    transition (nav_kind != NAV_ROOT) {
+                                                                                    match (nav_kind != NAV_ROOT) {
                                                                                         true -> {
                                                                                             ERR_ROOT_WS_NON_ROOT_NAV
                                                                                         },
@@ -672,21 +685,21 @@ public machine validate_root_request(
                                             }
                                         },
                                         false -> {
-                                            transition (rk == ROOT_REQ_EXTERNAL_LOCAL) {
+                                            match (rk == ROOT_REQ_EXTERNAL_LOCAL) {
                                                 true -> {
                                                     let r_ext: u64 = validate_request_bytes(root.requested_ws_root_len, maximum_request_bytes);
-                                                    transition (r_ext != VALID_OK) {
+                                                    match (r_ext != VALID_OK) {
                                                         true -> {
                                                             r_ext
                                                         },
                                                         false -> {
-                                                            transition (sel_lin_kind != LINEAGE_EXTERNAL_LOCAL || sel_aux != root.source_context_id
+                                                            match (sel_lin_kind != LINEAGE_EXTERNAL_LOCAL || sel_aux != root.source_context_id
                                                                     || sel_res_kind != RES_EXTERNAL_LOCAL) {
                                                                 true -> {
                                                                     ERR_ROOT_EXT_MISMATCH
                                                                 },
                                                                 false -> {
-                                                                    transition (nav_kind != NAV_ROOT) {
+                                                                    match (nav_kind != NAV_ROOT) {
                                                                         true -> {
                                                                             ERR_ROOT_EXT_NON_ROOT_NAV
                                                                         },
@@ -712,30 +725,31 @@ public machine validate_root_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_dependency_request(
     request: DependencySourceRequest,
     maximum_request_bytes: u64
 ) -> u64 {
-    transition (request.kind != DEP_REQ_BUNDLED && request.kind != DEP_REQ_PATH && request.kind != DEP_REQ_GIT || request.has_explicit_alias > 1u64) {
+    let outcome: u64 = match (request.kind != DEP_REQ_BUNDLED && request.kind != DEP_REQ_PATH && request.kind != DEP_REQ_GIT || request.has_explicit_alias > 1u64) {
         true -> {
             ERR_UNKNOWN_KIND
         },
         false -> {
-            transition (request.has_explicit_alias == 1u64 && request.explicit_alias_len == 0u64) {
+            match (request.has_explicit_alias == 1u64 && request.explicit_alias_len == 0u64) {
                 true -> {
                     ERR_DEP_EMPTY_ALIAS
                 },
                 false -> {
                     let first_value: u64 = validate_request_bytes(request.primary_len, maximum_request_bytes);
-                    transition (first_value != VALID_OK) {
+                    match (first_value != VALID_OK) {
                         true -> {
                             first_value
                         },
                         false -> {
-                            transition (request.kind == DEP_REQ_GIT) {
+                            match (request.kind == DEP_REQ_GIT) {
                                 true -> {
                                     validate_request_bytes(request.secondary_len, maximum_request_bytes)
                                 },
@@ -748,7 +762,8 @@ public machine validate_dependency_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_dependency_selection_kind(
@@ -767,9 +782,9 @@ public machine validate_dependency_selection_kind(
     let sel_aux: u64 = selected.key.lineage.aux_id;
     let sel_res_kind: u64 = selected.resolution_kind;
     let sel_res_id: u64 = selected.resolution_id;
-    transition (rk == DEP_REQ_BUNDLED) {
+    let outcome: u64 = match (rk == DEP_REQ_BUNDLED) {
         true -> {
-            transition (sel_name != request.name_id || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
+            match (sel_name != request.name_id || sel_lin_kind != LINEAGE_BUNDLED || sel_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
                 true -> {
                     ERR_DEP_BUNDLED_MISMATCH
                 },
@@ -779,11 +794,11 @@ public machine validate_dependency_selection_kind(
             }
         },
         false -> {
-            transition (rk == DEP_REQ_PATH) {
+            match (rk == DEP_REQ_PATH) {
                 true -> {
-                    transition (sel_lin_kind == LINEAGE_BUNDLED) {
+                    match (sel_lin_kind == LINEAGE_BUNDLED) {
                         true -> {
-                            transition (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || sel_res_kind != RES_BUNDLED
+                            match (requester_lineage.kind != LINEAGE_BUNDLED || requester_lineage.aux_id != sel_aux || sel_res_kind != RES_BUNDLED
                                     || requester_res_kind != RES_BUNDLED || selected_nav != NAV_ROOT) {
                                 true -> {
                                     ERR_DEP_BUNDLED_PATH_ESCAPE
@@ -794,14 +809,14 @@ public machine validate_dependency_selection_kind(
                             }
                         },
                         false -> {
-                            transition (sel_lin_kind == LINEAGE_WORKSPACE || sel_lin_kind == LINEAGE_EXTERNAL_LOCAL) {
+                            match (sel_lin_kind == LINEAGE_WORKSPACE || sel_lin_kind == LINEAGE_EXTERNAL_LOCAL) {
                                 true -> {
-                                    transition (resolution_matches_lineage(sel_lin_kind, sel_res_kind) == 0u64) {
+                                    match (resolution_matches_lineage(sel_lin_kind, sel_res_kind) == 0u64) {
                                         true -> {
                                             ERR_RESOLUTION_LINEAGE_MISMATCH
                                         },
                                         false -> {
-                                            transition (selected_nav != NAV_ROOT) {
+                                            match (selected_nav != NAV_ROOT) {
                                                 true -> {
                                                     ERR_DEP_PATH_NAV_INVALID
                                                 },
@@ -813,12 +828,12 @@ public machine validate_dependency_selection_kind(
                                     }
                                 },
                                 false -> {
-                                    transition (is_git_lineage_kind(sel_lin_kind) == 0u64) {
+                                    match (is_git_lineage_kind(sel_lin_kind) == 0u64) {
                                         true -> {
                                             ERR_UNKNOWN_KIND
                                         },
                                         false -> {
-                                            transition (requester_lineage.kind != sel_lin_kind || requester_lineage.lineage_id != sel_lin_id || sel_res_kind != RES_GIT
+                                            match (requester_lineage.kind != sel_lin_kind || requester_lineage.lineage_id != sel_lin_id || sel_res_kind != RES_GIT
                                                     || requester_res_kind != sel_res_kind || requester_res_id != sel_res_id || selected_nav != NAV_MEMBER) {
                                                 true -> {
                                                     ERR_DEP_GIT_PATH_ESCAPE
@@ -835,7 +850,7 @@ public machine validate_dependency_selection_kind(
                     }
                 },
                 false -> {
-                    transition (rk == DEP_REQ_GIT) {
+                    match (rk == DEP_REQ_GIT) {
                         true -> {
                             let r_git: u64 = charge_git_request(
                                 request.primary_len,
@@ -844,12 +859,12 @@ public machine validate_dependency_selection_kind(
                                 request.git_req_valid,
                                 budget
                             );
-                            transition (r_git != VALID_OK) {
+                            match (r_git != VALID_OK) {
                                 true -> {
                                     r_git
                                 },
                                 false -> {
-                                    transition (is_git_lineage_kind(sel_lin_kind) == 0u64 || request.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
+                                    match (is_git_lineage_kind(sel_lin_kind) == 0u64 || request.git_req_lineage_id != sel_lin_id || sel_res_kind != RES_GIT) {
                                         true -> {
                                             ERR_DEP_GIT_MISMATCH
                                         },
@@ -867,5 +882,6 @@ public machine validate_dependency_selection_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }

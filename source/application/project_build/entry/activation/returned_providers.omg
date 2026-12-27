@@ -39,17 +39,20 @@ public data ExecutedBuffersOutcome {
 
 public machine allocate_buffers(
 ) -> ExecutedBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<Selection>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ExecutedBuffersOutcome = match |db|::allocate::<Selection>(0u64) {
         |db|::CreateOutcome::<Selection>::Failed -> ExecutedBuffersOutcome::Failed,
         |db|::CreateOutcome::<Selection>::Ok { buffer as rows } -> ExecutedBuffersOutcome::Ok { buffers: ExecutedBuffers { rows: move rows } }
-    }
+    };
+    outcome
 }
 
 public machine release_buffers(
     buffers: ExecutedBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { rows } = move buffers;
     |db|::release::<Selection>(move rows);
 }
@@ -71,7 +74,8 @@ public machine clear(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 )
-    reaches none {
+    reaches none
+{
     output.owner = |tickets|::Owner { .. };
     output.count = 0;
     |companion_names|::companion_names_clear(output_names);
@@ -89,11 +93,12 @@ public machine retain(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear(output, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = host.provider_count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         companion.refused || !|tickets|::returned_to(host, owner) -> false,
         host.original.root != root || host.original.record_type != receiver -> false,
@@ -107,7 +112,8 @@ public machine retain(
             output.owner = owner;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -121,13 +127,14 @@ machine collect(
 ) -> bool8
     requires cursor <= executed.length
     reaches |vm|::OsPageMemory
-    terminates by executed.length - cursor {
-    transition {
+    terminates by executed.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == executed.length -> true,
         _ -> {
             let row: |tickets|::Provider = executed[cursor];
             let index: u64 = row.index;
-            transition {
+            match {
                 index >= publication.count || index >= publication.rows.length -> false,
                 _ -> {
                     let binding: |providers|::Binding = publication.rows[index];
@@ -139,7 +146,7 @@ machine collect(
                         target: row.target,
                         mode: row.mode
                     };
-                    transition {
+                    match {
                         !valid_event(@binding, row) || !append(|companion_names|::path(publication_names, selected.request.subject.name), |companion_names|::path(publication_names, selected.request.provider.name), selected, output, output_names, out_bufs) ->
                             false,
                         _ -> collect(publication, publication_names, executed, output, output_names, out_bufs, cursor + 1)
@@ -147,7 +154,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -158,7 +166,8 @@ machine append(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let at: u64 = output.count;
     mutable row: Selection = selected;
     row.request.subject.name = match subject.length == 0 {
@@ -169,14 +178,15 @@ machine append(
         true -> 0,
         false -> |companion_names|::intern_name(output_names, provider)
     };
-    transition {
+    let outcome: bool8 = match {
         at == 18446744073709551615u64 || at != out_bufs.rows.length || row.request.subject.name == 0 || row.request.provider.name == 0 -> false,
         !|db|::push_in_place::<Selection>(@mutable out_bufs.rows, row) -> false,
         _ -> {
             output.count = at + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine valid_event(
@@ -225,14 +235,15 @@ public machine for_target(
     output_names: @mutable |companion_names|::CompanionNames,
     out_bufs: @mutable ExecutedBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     output.target = |catalog|::TARGET_NONE;
     output.original = |tickets|::Receiver { .. };
     clear(@mutable output.requests, output_names, out_bufs);
     let owner: |tickets|::Owner = |tickets|::Owner { invocation: invocation, fingerprint: companion.fingerprint };
     let count: u64 = retained.count;
     let retained_rows: @[Selection] = |db|::as_slice::<Selection>(@retained_bufs.rows);
-    transition {
+    let outcome: bool8 = match {
         companion.refused || target >= |catalog|::TARGET_COUNT || invocation == 0 || host.registrations.owner.activation_id != invocation -> false,
         original.root == 0 || original.record_type == 0 || host.receiver_type != original.record_type -> false,
         host.roots.original.root != original.root || host.roots.original.record_type != original.record_type || !|tickets|::returned_to(@host.roots, owner) ->
@@ -253,7 +264,8 @@ public machine for_target(
             output.requests.owner = owner;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine bounded(
@@ -277,14 +289,15 @@ machine same_scope(
     actual: |tickets|::ProviderScope,
     saved: |tickets|::ProviderScope
 ) -> bool8 {
-    transition actual {
+    let outcome: bool8 = match actual {
         |tickets|::ProviderScope::Product -> saved in |tickets|::ProviderScope::Product,
         |tickets|::ProviderScope::Group { registration } ->
             match saved {
                 |tickets|::ProviderScope::Group { registration as other } -> registration == other,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine matches(
@@ -297,21 +310,22 @@ machine matches(
     cursor: u64
 ) -> bool8
     requires cursor <= events.length
-    terminates by events.length - cursor {
-    transition {
+    terminates by events.length - cursor
+{
+    let outcome: bool8 = match {
         cursor == events.length -> true,
         cursor >= retained_rows.length -> false,
         _ -> {
             let event: |tickets|::Provider = events[cursor];
             let index: u64 = event.index;
             let saved: Selection = retained_rows[cursor];
-            transition {
+            match {
                 index >= publication.count || index >= publication.rows.length || index != saved.site || cursor != saved.execution -> false,
                 event.target != saved.target || event.mode != saved.mode || !same_scope(event.scope, saved.scope) || !valid_event(@publication.rows[index], event) ->
                     false,
                 _ -> {
                     let issued: |types|::ProductOperands = |retained_inputs|::operands(publication.rows[index].request);
-                    transition {
+                    match {
                         !|syntax|::same_source_span(issued.source_span, saved.request.source_span) -> false,
                         !same_operand(issued.subject, publication_names, saved.request.subject, retained_names) -> false,
                         !same_operand(issued.provider, publication_names, saved.request.provider, retained_names) -> false,
@@ -320,7 +334,8 @@ machine matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve declarations in every Product request. Only the matching
@@ -343,18 +358,20 @@ machine retain_product(
 ) -> bool8
     requires cursor <= input.count
     reaches |vm|::OsPageMemory
-    terminates by input.count - cursor {
-    transition {
+    terminates by input.count - cursor
+{
+    let outcome: bool8 = match {
         cursor == input.count -> true,
         cursor >= input_rows.length -> false,
         _ -> {
             let row: Selection = input_rows[cursor];
-            transition {
+            match {
                 // A test-only provider cannot enter the Product roster.
                 (row.scope in |tickets|::ProviderScope::Product) && !append(|companion_names|::path(input_names, row.request.subject.name), |companion_names|::path(input_names, row.request.provider.name), row, output, output_names, out_bufs) ->
                     false,
                 _ -> retain_product(input, input_names, input_rows, output, output_names, out_bufs, cursor + 1)
             }
         }
-    }
+    };
+    outcome
 }

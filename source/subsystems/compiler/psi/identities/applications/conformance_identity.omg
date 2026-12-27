@@ -68,27 +68,29 @@ public machine machine_app_commitment_init(
     enc: @mutable |dde|::DomainDigestEncoder,
     callable: @[u8]
 ) -> bool8 {
-    match callable.length == 0u64 {
+    let outcome: bool8 = match callable.length == 0u64 {
         true -> false,
         false -> {
             |dde|::dde_init(enc, @DOMAIN_MACHINE_APP_V1[..]);
             machine_app_hash_str(enc, callable);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_app_add_type_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
 ) -> bool8 {
-    match identity.length == 0u64 {
+    let outcome: bool8 = match identity.length == 0u64 {
         true -> false,
         false -> {
             machine_app_hash_str(enc, identity);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_app_add_const_arg(
@@ -96,7 +98,7 @@ public machine machine_app_add_const_arg(
     type_name: @[u8],
     encoding: @[u8]
 ) -> bool8 {
-    match type_name.length == 0u64 || encoding.length == 0u64 {
+    let outcome: bool8 = match type_name.length == 0u64 || encoding.length == 0u64 {
         true -> false,
         false -> {
             machine_app_hash_str(enc, @TAG_CANONICAL_VALUE_V2[..]);
@@ -104,35 +106,38 @@ public machine machine_app_add_const_arg(
             machine_app_hash_str(enc, encoding);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_app_add_conformance_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
 ) -> bool8 {
-    match identity.length == 0u64 {
+    let outcome: bool8 = match identity.length == 0u64 {
         true -> false,
         false -> {
             machine_app_hash_str(enc, @TAG_IMPLEMENTATION[..]);
             machine_app_hash_str(enc, identity);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_app_add_machine_arg(
     enc: @mutable |dde|::DomainDigestEncoder,
     identity: @[u8]
 ) -> bool8 {
-    match identity.length == 0u64 {
+    let outcome: bool8 = match identity.length == 0u64 {
         true -> false,
         false -> {
             machine_app_hash_str(enc, @TAG_MACHINE[..]);
             machine_app_hash_str(enc, identity);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine requirement_application_commitment(
@@ -142,14 +147,15 @@ public machine requirement_application_commitment(
     pool: @[u8]
 ) -> OptCommitment {
     mutable zero: [u8; 32];
-    match machine_app_commitment_init(enc, callable) {
+    let outcome: OptCommitment = match machine_app_commitment_init(enc, callable) {
         false -> OptCommitment { ok: false, commitment: zero },
         true ->
             match feed_args(enc, args, pool, 0u64) {
                 true -> OptCommitment { ok: true, commitment: |dde|::dde_finish(enc) },
                 false -> OptCommitment { ok: false, commitment: zero }
             }
-    }
+    };
+    outcome
 
     machine feed_args(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -158,8 +164,9 @@ public machine requirement_application_commitment(
         argument_index: u64
     ) -> bool8
         requires argument_index <= args.length
-        terminates by args.length - argument_index {
-        transition argument_index < args.length {
+        terminates by args.length - argument_index
+    {
+        let outcome: bool8 = match argument_index < args.length {
             true -> {
                 let arg: MachineOperandArgView = args[argument_index];
                 match arg.len > 0u64 && arg.start <= pool.length && arg.len <= pool.length - arg.start {
@@ -189,6 +196,7 @@ public machine requirement_application_commitment(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

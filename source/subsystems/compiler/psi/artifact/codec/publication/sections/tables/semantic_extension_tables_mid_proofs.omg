@@ -225,7 +225,7 @@ public machine write_fixed_raw_span(
     span: |ext|::ExtensionByteSpan,
     expected_len: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match span.len != expected_len {
+    transition span.len != expected_len {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         false -> |pre_thm|::write_raw_span(out, offset, pool, span, expected_len != 0u64)
     }
@@ -239,7 +239,7 @@ public machine write_string_span_list(
     count: u64,
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= spans.length {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= spans.length {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= spans.length - start {
@@ -256,7 +256,8 @@ public machine write_string_span_list(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine write_items(
         out: @mutable [u8],
@@ -270,8 +271,9 @@ public machine write_string_span_list(
         requires start <= spans.length
         requires count <= spans.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let res: |ext|::ExtensionWriteStatus = |ext|::write_length_prefixed_bytes(out, cursor, payload_pool, spans[start + index]);
@@ -280,7 +282,8 @@ public machine write_string_span_list(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -291,7 +294,7 @@ public machine write_increasing_ids(
     start: u64,
     count: u64
 ) -> |ext|::ExtensionWriteStatus {
-    match start <= ids.length {
+    let outcome: |ext|::ExtensionWriteStatus = match start <= ids.length {
         false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: offset },
         true ->
             match count <= ids.length - start {
@@ -308,7 +311,8 @@ public machine write_increasing_ids(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine write_ids(
         out: @mutable [u8],
@@ -323,8 +327,9 @@ public machine write_increasing_ids(
         requires start <= ids.length
         requires count <= ids.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let current_id: u64 = ids[start + index];
@@ -339,7 +344,8 @@ public machine write_increasing_ids(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -350,7 +356,7 @@ public machine write_float_format_checked(
 ) -> |ext|::ExtensionWriteStatus {
     mutable writer: |decl_wire|::WireWriter = |decl_wire|::WireWriter { offset: offset, role: 0u8 };
     let status: u8 = |decl_fields|::encode_ieee_float_format(@mutable writer, out, format_tag);
-    match {
+    transition {
         status == |decl_err|::CODEC_OK -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: writer.offset },
         status == |decl_err|::CODEC_ERR_UNEXPECTED_END -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_BUFFER_TOO_SMALL, next_pos: offset },
         _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset }
@@ -363,7 +369,7 @@ public machine write_optional_u32(
     present: bool8,
     value: u32
 ) -> |ext|::ExtensionWriteStatus {
-    match present {
+    let outcome: |ext|::ExtensionWriteStatus = match present {
         false -> |ext|::write_byte_checked(out, offset, 0u8),
         true -> {
             let tag_res: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, offset, 1u8);
@@ -372,7 +378,8 @@ public machine write_optional_u32(
                 false -> tag_res
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -386,7 +393,7 @@ public machine encode_declaration_envelopes_section(
     service_ids: @[u64],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match envelopes.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match envelopes.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, envelopes.length as u32);
@@ -395,7 +402,8 @@ public machine encode_declaration_envelopes_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -406,8 +414,9 @@ public machine encode_declaration_envelopes_section(
         index: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= envelopes.length
-        terminates by envelopes.length - index {
-        transition index >= envelopes.length {
+        terminates by envelopes.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= envelopes.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: DeclarationEnvelopeEntry = envelopes[index];
@@ -451,7 +460,8 @@ public machine encode_declaration_envelopes_section(
                     false -> prem_res
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -473,7 +483,7 @@ machine write_float_source(
     next_transitional_id: u32
 ) -> FloatSourceWriteResult {
     let tag: u8 = entry.source_tag;
-    transition {
+    let outcome: FloatSourceWriteResult = match {
         tag == FLOAT_SRC_TRANSITIONAL -> {
             let order_ok: bool8 = entry.transitional_input_id < next_transitional_id || (entry.transitional_input_id == next_transitional_id && next_transitional_id < 4294967295u32);
             match !order_ok {
@@ -555,7 +565,8 @@ machine write_float_source(
                 status: |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: offset },
                 next_transitional_id: next_transitional_id
             }
-    }
+    };
+    outcome
 
     machine write_ids_and_format(
         out: @mutable [u8],
@@ -581,7 +592,7 @@ machine write_float_source(
             has_third -> |ext|::write_id_checked(out, id2.next_pos, third_id),
             _ -> id2
         };
-        match id3.code == |ext|::EXT_OK {
+        transition id3.code == |ext|::EXT_OK {
             true -> write_float_format_checked(out, id3.next_pos, format_tag),
             false -> id3
         }
@@ -595,7 +606,7 @@ machine write_float_source(
     ) -> |ext|::ExtensionWriteStatus {
         let start: u64 = entry.leaf_seg_start;
         let count: u64 = entry.leaf_seg_len;
-        match {
+        let outcome: |ext|::ExtensionWriteStatus = match {
             count == 0u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             count > 4294967295u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
             start > leaf_segments.length -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
@@ -626,7 +637,8 @@ machine write_float_source(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_leaf_segs(
@@ -640,8 +652,9 @@ machine write_float_source(
         requires start <= leaf_segments.length
         requires count <= leaf_segments.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let seg: FloatLeafSegmentEntry = leaf_segments[start + index];
@@ -668,7 +681,8 @@ machine write_float_source(
                     false -> seg_res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_semantic_app_source(
@@ -679,7 +693,7 @@ machine write_float_source(
     ) -> |ext|::ExtensionWriteStatus {
         let start: u64 = entry.operand_start;
         let count: u64 = entry.operand_len;
-        match {
+        let outcome: |ext|::ExtensionWriteStatus = match {
             count > 4294967295u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: cursor },
             start > app_operands.length -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             _ ->
@@ -713,7 +727,8 @@ machine write_float_source(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_semantic_op(
@@ -722,7 +737,7 @@ machine write_float_source(
         entry: FloatMeaningProjectionEntry
     ) -> |ext|::ExtensionWriteStatus {
         let op_tag: u8 = entry.semantic_op_tag;
-        transition {
+        let outcome: |ext|::ExtensionWriteStatus = match {
             op_tag == FLOAT_SEM_FIXED -> {
                 let st: |ext|::ExtensionWriteStatus = |ext|::write_byte_checked(out, cursor, op_tag);
                 match st.code == |ext|::EXT_OK {
@@ -731,7 +746,7 @@ machine write_float_source(
                 }
             },
             op_tag == FLOAT_SEM_FROM_INT || op_tag == FLOAT_SEM_TO_INT_EXACT || op_tag == FLOAT_SEM_TO_INT_SAT -> {
-                transition {
+                match {
                     entry.semantic_sign_tag > 1u8 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
                     entry.semantic_width == 0u64 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     _ -> {
@@ -748,7 +763,8 @@ machine write_float_source(
                 }
             },
             _ -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor }
-        }
+        };
+        outcome
     }
 
     machine write_operands(
@@ -762,8 +778,9 @@ machine write_float_source(
         requires start <= app_operands.length
         requires count <= app_operands.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let op: FloatAppOperandEntry = app_operands[start + index];
@@ -789,7 +806,8 @@ machine write_float_source(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -801,7 +819,7 @@ public machine encode_float_meaning_projections_section(
     app_operands: @[FloatAppOperandEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match projections.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match projections.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, projections.length as u32);
@@ -810,7 +828,8 @@ public machine encode_float_meaning_projections_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -823,12 +842,13 @@ public machine encode_float_meaning_projections_section(
         next_transitional_id: u32
     ) -> |ext|::ExtensionWriteStatus
         requires index <= projections.length
-        terminates by projections.length - index {
-        transition index >= projections.length {
+        terminates by projections.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= projections.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: FloatMeaningProjectionEntry = projections[index];
-                transition {
+                match {
                     (entry.result_id as u64) != index -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
                     entry.operation_tag != FLOAT_OP_MEANING32 && entry.operation_tag != FLOAT_OP_MEANING64 ->
                         |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
@@ -868,7 +888,8 @@ public machine encode_float_meaning_projections_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -877,7 +898,7 @@ public machine encode_float_meaning_equalities_section(
     offset: u64,
     equalities: @[FloatMeaningEqualityEntry]
 ) -> |ext|::ExtensionWriteStatus {
-    match equalities.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match equalities.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, equalities.length as u32);
@@ -886,7 +907,8 @@ public machine encode_float_meaning_equalities_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -895,8 +917,9 @@ public machine encode_float_meaning_equalities_section(
         index: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= equalities.length
-        terminates by equalities.length - index {
-        transition index >= equalities.length {
+        terminates by equalities.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= equalities.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: FloatMeaningEqualityEntry = equalities[index];
@@ -919,7 +942,8 @@ public machine encode_float_meaning_equalities_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -935,7 +959,7 @@ public machine encode_proposition_declarations_section(
     text_spans: @[|ext|::ExtensionByteSpan],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match declarations.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match declarations.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, declarations.length as u32);
@@ -944,7 +968,8 @@ public machine encode_proposition_declarations_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_binders(
         out: @mutable [u8],
@@ -954,7 +979,7 @@ public machine encode_proposition_declarations_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= binders.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= binders.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= binders.length - start {
@@ -971,7 +996,8 @@ public machine encode_proposition_declarations_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_binder_loop(
@@ -986,8 +1012,9 @@ public machine encode_proposition_declarations_section(
         requires start <= binders.length
         requires count <= binders.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: PropositionBinderEntry = binders[start + index];
@@ -1009,7 +1036,8 @@ public machine encode_proposition_declarations_section(
                     false -> kd_res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -1023,8 +1051,9 @@ public machine encode_proposition_declarations_section(
         previous_id: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= declarations.length
-        terminates by declarations.length - index {
-        transition index >= declarations.length {
+        terminates by declarations.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= declarations.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: PropositionDeclarationEntry = declarations[index];
@@ -1063,7 +1092,8 @@ public machine encode_proposition_declarations_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1075,7 +1105,7 @@ public machine encode_scalar_predicate_definitions_section(
     value_decls: @[PredicateValueDeclEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match definitions.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match definitions.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, definitions.length as u32);
@@ -1084,7 +1114,8 @@ public machine encode_scalar_predicate_definitions_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine erased_contains(
         erased_ordinals: @[u32],
@@ -1096,7 +1127,8 @@ public machine encode_scalar_predicate_definitions_section(
         requires start <= erased_ordinals.length
         requires count <= erased_ordinals.length - start
         requires index <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index >= count -> false,
             erased_ordinals[start + index] == target -> true,
@@ -1110,14 +1142,15 @@ public machine encode_scalar_predicate_definitions_section(
         count: u64,
         target: u32
     ) -> bool8 {
-        match start <= erased_ordinals.length {
+        let outcome: bool8 = match start <= erased_ordinals.length {
             false -> false,
             true ->
                 match count <= erased_ordinals.length - start {
                     false -> false,
                     true -> erased_contains(erased_ordinals, start, count, target, 0u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine last_erased_in_bounds(
@@ -1126,7 +1159,7 @@ public machine encode_scalar_predicate_definitions_section(
         count: u64,
         param_count: u64
     ) -> bool8 {
-        match {
+        let outcome: bool8 = match {
             count == 0u64 -> true,
             param_count > 18446744073709551615u64 - count -> false,
             start > erased_ordinals.length -> false,
@@ -1135,7 +1168,8 @@ public machine encode_scalar_predicate_definitions_section(
                     false -> false,
                     true -> check_last(erased_ordinals, start, count, param_count + count)
                 }
-        }
+        };
+        outcome
 
         machine check_last(
             values: @[u32],
@@ -1145,7 +1179,8 @@ public machine encode_scalar_predicate_definitions_section(
         ) -> bool8
             requires start <= values.length
             requires count <= values.length - start
-            requires count > 0u64 {
+            requires count > 0u64
+        {
             let last_offset: u64 = count - 1u64;
             (values[start + last_offset] as u64) < total_slots
         }
@@ -1158,7 +1193,7 @@ public machine encode_scalar_predicate_definitions_section(
         start: u64,
         count: u64
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= value_decls.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= value_decls.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= value_decls.length - start {
@@ -1175,7 +1210,8 @@ public machine encode_scalar_predicate_definitions_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_decl_loop(
@@ -1190,8 +1226,9 @@ public machine encode_scalar_predicate_definitions_section(
         requires start <= value_decls.length
         requires count <= value_decls.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: PredicateValueDeclEntry = value_decls[start + index];
@@ -1214,7 +1251,8 @@ public machine encode_scalar_predicate_definitions_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -1228,12 +1266,13 @@ public machine encode_scalar_predicate_definitions_section(
         previous_declaration: u32
     ) -> |ext|::ExtensionWriteStatus
         requires index <= definitions.length
-        terminates by definitions.length - index {
-        transition index >= definitions.length {
+        terminates by definitions.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= definitions.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: ScalarPredicateDefEntry = definitions[index];
-                transition {
+                match {
                     entry.declaration_identity == 0u32 -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_ZERO_IDENTITY, next_pos: cursor },
                     entry.declaration_identity <= previous_declaration ->
                         |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_NON_CANONICAL_ORDER, next_pos: cursor },
@@ -1288,7 +1327,8 @@ public machine encode_scalar_predicate_definitions_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1304,7 +1344,7 @@ machine write_evidence_requirement(
         true -> write_string_span_list(out, dt_res.next_pos, text_spans, req.arg_text_start, req.arg_text_len, payload_pool),
         false -> dt_res
     };
-    match ag_res.code == |ext|::EXT_OK {
+    transition ag_res.code == |ext|::EXT_OK {
         true -> |ext|::write_u32_checked(out, ag_res.next_pos, req.requirement_identity),
         false -> ag_res
     }
@@ -1323,7 +1363,7 @@ machine write_evidence_interface(
         true -> write_string_span_list(out, tr_res.next_pos, text_spans, iface.arg_text_start, iface.arg_text_len, payload_pool),
         false -> tr_res
     };
-    match ag_res.code == |ext|::EXT_OK {
+    transition ag_res.code == |ext|::EXT_OK {
         true -> write_reqs(out, ag_res.next_pos, requirements, iface.requirement_start, iface.requirement_len, text_spans, payload_pool),
         false -> ag_res
     }
@@ -1337,7 +1377,7 @@ machine write_evidence_interface(
         text_spans: @[|ext|::ExtensionByteSpan],
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= requirements.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= requirements.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= requirements.length - start {
@@ -1354,7 +1394,8 @@ machine write_evidence_interface(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_req_loop(
@@ -1370,8 +1411,9 @@ machine write_evidence_interface(
         requires start <= requirements.length
         requires count <= requirements.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let res: |ext|::ExtensionWriteStatus = write_evidence_requirement(out, cursor, requirements[start + index], text_spans, payload_pool);
@@ -1380,7 +1422,8 @@ machine write_evidence_interface(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1393,7 +1436,7 @@ public machine encode_proposition_applications_section(
     text_spans: @[|ext|::ExtensionByteSpan],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match applications.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match applications.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, applications.length as u32);
@@ -1402,7 +1445,8 @@ public machine encode_proposition_applications_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_binder_args(
         out: @mutable [u8],
@@ -1413,7 +1457,7 @@ public machine encode_proposition_applications_section(
         text_spans: @[|ext|::ExtensionByteSpan],
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= binder_args.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= binder_args.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= binder_args.length - start {
@@ -1430,7 +1474,8 @@ public machine encode_proposition_applications_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_arg_loop(
@@ -1446,8 +1491,9 @@ public machine encode_proposition_applications_section(
         requires start <= binder_args.length
         requires count <= binder_args.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: BinderArgumentEntry = binder_args[start + index];
@@ -1483,7 +1529,8 @@ public machine encode_proposition_applications_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -1498,8 +1545,9 @@ public machine encode_proposition_applications_section(
         previous_id: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= applications.length
-        terminates by applications.length - index {
-        transition index >= applications.length {
+        terminates by applications.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= applications.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: PropositionApplicationEntry = applications[index];
@@ -1547,7 +1595,8 @@ public machine encode_proposition_applications_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1563,7 +1612,7 @@ public machine encode_evidence_terms_section(
     text_spans: @[|ext|::ExtensionByteSpan],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match terms.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match terms.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, terms.length as u32);
@@ -1572,7 +1621,8 @@ public machine encode_evidence_terms_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         out: @mutable [u8],
@@ -1585,8 +1635,9 @@ public machine encode_evidence_terms_section(
         previous_id: u64
     ) -> |ext|::ExtensionWriteStatus
         requires index <= terms.length
-        terminates by terms.length - index {
-        transition index >= terms.length {
+        terminates by terms.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= terms.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: EvidenceTermEntry = terms[index];
@@ -1609,7 +1660,8 @@ public machine encode_evidence_terms_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1620,7 +1672,7 @@ public machine encode_evidence_contract_lanes_section(
     subjects: @[EvidenceSubjectEntry],
     payload_pool: @[u8]
 ) -> |ext|::ExtensionWriteStatus {
-    match lanes.length > 4294967295u64 {
+    let outcome: |ext|::ExtensionWriteStatus = match lanes.length > 4294967295u64 {
         true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_COUNT_OVERFLOW, next_pos: offset },
         false -> {
             let hdr: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, lanes.length as u32);
@@ -1629,7 +1681,8 @@ public machine encode_evidence_contract_lanes_section(
                 false -> hdr
             }
         }
-    }
+    };
+    outcome
 
     machine lane_strictly_after(
         curr_owner_tag: u8,
@@ -1657,7 +1710,7 @@ public machine encode_evidence_contract_lanes_section(
         count: u64,
         payload_pool: @[u8]
     ) -> |ext|::ExtensionWriteStatus {
-        match start <= subjects.length {
+        let outcome: |ext|::ExtensionWriteStatus = match start <= subjects.length {
             false -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_SPAN, next_pos: cursor },
             true ->
                 match count <= subjects.length - start {
@@ -1674,7 +1727,8 @@ public machine encode_evidence_contract_lanes_section(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_subj_loop(
@@ -1689,8 +1743,9 @@ public machine encode_evidence_contract_lanes_section(
         requires start <= subjects.length
         requires count <= subjects.length - start
         requires index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= count {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: EvidenceSubjectEntry = subjects[start + index];
@@ -1729,7 +1784,8 @@ public machine encode_evidence_contract_lanes_section(
                     false -> res
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -1745,12 +1801,13 @@ public machine encode_evidence_contract_lanes_section(
         prev_pos: u32
     ) -> |ext|::ExtensionWriteStatus
         requires index <= lanes.length
-        terminates by lanes.length - index {
-        transition index >= lanes.length {
+        terminates by lanes.length - index
+    {
+        let outcome: |ext|::ExtensionWriteStatus = match index >= lanes.length {
             true -> |ext|::ExtensionWriteStatus { code: |ext|::EXT_OK, next_pos: cursor },
             false -> {
                 let entry: EvidenceContractLaneEntry = lanes[index];
-                transition {
+                match {
                     entry.owner_tag != EV_OWNER_MACHINE && entry.owner_tag != EV_OWNER_RUNTIME ->
                         |ext|::ExtensionWriteStatus { code: |ext|::EXT_ERR_INVALID_TAG, next_pos: cursor },
                     entry.lane_kind != EV_LANE_REQUIRES && entry.lane_kind != EV_LANE_ENSURES ->
@@ -1807,6 +1864,7 @@ public machine encode_evidence_contract_lanes_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

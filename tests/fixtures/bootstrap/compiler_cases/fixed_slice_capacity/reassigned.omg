@@ -9,13 +9,14 @@ machine read(bytes: @[u8], base: u64) -> u8
 
 machine check(block: @Block, initial: u64) -> u8 {
     mutable base: u64 = initial;
-    match base <= CAPACITY && 8u64 <= CAPACITY - base {
+    let outcome: u8 = match base <= CAPACITY && 8u64 <= CAPACITY - base {
         true -> {
             base = 9u64;
             read(@block.bytes[..], base)
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

@@ -21,7 +21,7 @@ public machine bind(
         true -> initializer,
         false -> capture(table, initializer, span)
     };
-    transition subject.arena_index != 0 && first <= end && (end as u64) <= table.expressions.match_fields.length {
+    let outcome: bool8 = match subject.arena_index != 0 && first <= end && (end as u64) <= table.expressions.match_fields.length {
         false -> false,
         true -> {
             let count: u64 = (end - first) as u64;
@@ -36,7 +36,8 @@ public machine bind(
             };
             local(@mutable table.statements, marker) && projections(table, subject, first as u64, end as u64)
         }
-    }
+    };
+    outcome
 }
 
 machine local(
@@ -44,11 +45,11 @@ machine local(
     binding: |flow|::TableLocalData
 ) -> bool8 {
     let index: u32 = table.count;
-    transition binding.name.kind != |ids|::IDENT_KIND_MISSING && index < 4294967295u32 && (index as u64) < table.statements.length {
+    let outcome: bool8 = match binding.name.kind != |ids|::IDENT_KIND_MISSING && index < 4294967295u32 && (index as u64) < table.statements.length {
         false -> false,
         true -> {
             let local_slot: u32 = |flow|::store_local_data(table, binding);
-            transition local_slot == 0u32 {
+            match local_slot == 0u32 {
                 true -> false,
                 false -> {
                     |flow|::stmt_statements_set(table, index as u64, |flow|::StatementNode::LocalData { slot: local_slot - 1u32 });
@@ -57,7 +58,8 @@ machine local(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only member chains ending in a name can be projected without a temporary.
@@ -66,16 +68,17 @@ machine rooted_in_name(
     table: @|values|::ExpressionTable,
     handle: |spans|::PageHandle
 ) -> bool8
-    terminates by handle.arena_index {
+    terminates by handle.arena_index
+{
     let id: u64 = handle.arena_index as u64;
-    transition id > 0 && id <= table.nodes.length {
+    let outcome: bool8 = match id > 0 && id <= table.nodes.length {
         false -> false,
         true -> {
-            transition |values|::expr_nodes_get(table, id - 1) {
+            match |values|::expr_nodes_get(table, id - 1) {
                 |values|::ExpressionNode::Name { .. } -> true,
                 |values|::ExpressionNode::Member { slot } if (slot as u64) < table.member_expressions.length -> {
                     let receiver: |spans|::PageHandle = |values|::expr_member_expressions_get(table, slot as u64).receiver;
-                    transition receiver.arena_index < handle.arena_index {
+                    match receiver.arena_index < handle.arena_index {
                         true -> rooted_in_name(table, receiver),
                         false -> false
                     }
@@ -83,7 +86,8 @@ machine rooted_in_name(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture(
@@ -95,7 +99,7 @@ machine capture(
     let prefix: u64 = |src|::append_bytes(@mutable bytes[..], 0, "__pattern_subject#");
     let length: u64 = |src|::append_u64_decimal(@mutable bytes[..], prefix, span.span.start as u64);
     let slot: u32 = table.expressions.path_count;
-    transition length <= bytes.length && slot < 4294967295u32 && (slot as u64) < table.expressions.path_members.length {
+    let outcome: |spans|::PageHandle = match length <= bytes.length && slot < 4294967295u32 && (slot as u64) < table.expressions.path_members.length {
         false -> |spans|::PageHandle { .. },
         true -> {
             // Each page resolves its own generated identifier bytes.
@@ -106,7 +110,7 @@ machine capture(
             );
             let name: |ids|::Identifier = |ids|::ident_new_owned(@mutable table.expressions.path_text, @bytes[..length], |spans|::SyntaxSourceSpan { .. });
             let binding: |flow|::TableLocalData = |flow|::TableLocalData { name: local_name, initial_value: initializer, .. };
-            transition name.kind != |ids|::IDENT_KIND_MISSING && local(@mutable table.statements, binding) {
+            match name.kind != |ids|::IDENT_KIND_MISSING && local(@mutable table.statements, binding) {
                 false -> |spans|::PageHandle { .. },
                 true -> {
                     |values|::expr_path_members_set(@mutable table.expressions, slot as u64, name);
@@ -116,7 +120,8 @@ machine capture(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projections(
@@ -126,8 +131,9 @@ machine projections(
     end: u64
 ) -> bool8
     requires index <= end
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: bool8 = match {
         index == end -> true,
         index >= table.expressions.match_fields.length -> false,
         _ -> {
@@ -151,10 +157,11 @@ machine projections(
                 |values|::MatchFieldAction::Waive -> true,
                 |values|::MatchFieldAction::Equal -> true
             };
-            transition ok {
+            match ok {
                 true -> projections(table, subject, index + 1, end),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

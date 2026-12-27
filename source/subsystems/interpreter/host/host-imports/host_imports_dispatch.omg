@@ -177,7 +177,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length == right_bytes.length {
+    transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
     }
@@ -188,11 +188,12 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index == first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
             true -> true,
             false -> {
-                transition {
+                match {
                     first_slice.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
@@ -210,7 +211,8 @@ machine bytes_equal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -218,14 +220,15 @@ machine bytes_equal_after_underscore(
     prefixed_symbol: @[u8],
     expected_unprefixed: @[u8]
 ) -> bool8 {
-    match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
+    let outcome: bool8 = match prefixed_symbol.length >= 1u64 && prefixed_symbol.length - 1u64 == expected_unprefixed.length {
         false -> false,
         true ->
             match prefixed_symbol[0u64] == 95u8 {
                 false -> false,
                 true -> compare_tail_loop(prefixed_symbol, expected_unprefixed, 0u64)
             }
-    }
+    };
+    outcome
 
     machine compare_tail_loop(
         full_symbol: @[u8],
@@ -233,15 +236,17 @@ machine bytes_equal_after_underscore(
         tail_index: u64
     ) -> bool8
         requires full_symbol.length >= 1u64 && full_symbol.length - 1u64 == expected_tail.length && tail_index <= expected_tail.length
-        terminates by expected_tail.length - tail_index {
-        transition tail_index < expected_tail.length {
+        terminates by expected_tail.length - tail_index
+    {
+        let outcome: bool8 = match tail_index < expected_tail.length {
             true ->
                 match full_symbol[tail_index + 1u64] == expected_tail[tail_index] {
                     true -> compare_tail_loop(full_symbol, expected_tail, tail_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -251,7 +256,7 @@ public machine lookup_sorted_structural_type(
     sorted_ids: @[u64],
     target_id: u64
 ) -> StructuralTypeLookupResult {
-    match sorted_ids.length == 0u64 {
+    let outcome: StructuralTypeLookupResult = match sorted_ids.length == 0u64 {
         true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
         false -> {
             let first_id: u64 = sorted_ids[0u64];
@@ -296,7 +301,8 @@ public machine lookup_sorted_structural_type(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search_interior(
         ids: @[u64],
@@ -308,8 +314,9 @@ public machine lookup_sorted_structural_type(
         requires limit_index <= ids.length
         requires low_index <= limit_index
         requires span <= limit_index - low_index
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: StructuralTypeLookupResult = match span == 0u64 {
             true -> StructuralTypeLookupResult { row_index: NOT_FOUND_INDEX, .. },
             false -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -330,7 +337,8 @@ public machine lookup_sorted_structural_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -341,14 +349,15 @@ public machine classify_host_boundary_provision(
     has_external_completion_requirement: bool8
 ) -> u8 {
     let skipped: bool8 = realization_kind == REALIZATION_COMPONENT_FOREIGN || executes_boundary_internally || realization_kind == REALIZATION_ACCESSOR_SCALAR_ACCESS;
-    match skipped {
+    let outcome: u8 = match skipped {
         true -> SELECTION_SKIP,
         false ->
             match has_external_completion_requirement {
                 true -> SELECTION_EXTERNAL_COMPLETION,
                 false -> SELECTION_IMPORT
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `admit_exact_foreign_call_with_crash_policy`.
@@ -356,7 +365,7 @@ public machine admit_exact_foreign_call_with_crash_policy(
     input: ExactForeignCallInput,
     allow_crash_routes: bool8
 ) -> u8 {
-    match !input.has_valid_entry_mechanism {
+    let outcome: u8 = match !input.has_valid_entry_mechanism {
         true -> EXACT_CALL_ERR_INVALID_MECHANISM,
         false ->
             match input.callback_materialization_count != 0u64 {
@@ -378,7 +387,8 @@ public machine admit_exact_foreign_call_with_crash_policy(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_exact_foreign_call(
@@ -407,7 +417,7 @@ public machine host_supplies_target(
 public machine validate_hosted_c_coordinate(
     coordinate_bytes: @[u8]
 ) -> bool8 {
-    match coordinate_bytes.length == 0u64 {
+    transition coordinate_bytes.length == 0u64 {
         true -> false,
         false -> scan_no_nul(coordinate_bytes, 0u64)
     }
@@ -417,15 +427,17 @@ public machine validate_hosted_c_coordinate(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             false -> true,
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> false,
                     false -> scan_no_nul(bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -441,7 +453,7 @@ public machine matches_c_library_symbol(
     has_windows_library: bool8,
     expected_windows_library: @[u8]
 ) -> u8 {
-    match locator_kind == LOCATOR_KIND_NONE {
+    let outcome: u8 = match locator_kind == LOCATOR_KIND_NONE {
         true -> C_SYMBOL_NO_MATCH,
         false ->
             match target_profile == DISPATCH_TARGET_LINUX_X64 || target_profile == DISPATCH_TARGET_LINUX_ARM64 {
@@ -501,7 +513,8 @@ public machine matches_c_library_symbol(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `matches_platform_c_symbol`.
@@ -517,7 +530,7 @@ public machine matches_platform_c_symbol(
     has_windows_library: bool8,
     expected_windows_library: @[u8]
 ) -> u8 {
-    match locator_kind == LOCATOR_KIND_NONE || !host_supplies_target(target_profile, host_profile) {
+    let outcome: u8 = match locator_kind == LOCATOR_KIND_NONE || !host_supplies_target(target_profile, host_profile) {
         true -> C_SYMBOL_NO_MATCH,
         false ->
             matches_c_library_symbol(
@@ -531,7 +544,8 @@ public machine matches_platform_c_symbol(
                 has_windows_library,
                 expected_windows_library
             )
-    }
+    };
+    outcome
 }
 
 // Mirrors `HostContext::new` confinement and directory-rooting validation.
@@ -540,7 +554,7 @@ public machine validate_host_context_init(
     has_native_provider: bool8,
     has_native_services: bool8
 ) -> HostContextInitResult {
-    match filesystem_kind > CONTEXT_FS_PRIVATE {
+    let outcome: HostContextInitResult = match filesystem_kind > CONTEXT_FS_PRIVATE {
         true -> HostContextInitResult { status: HOST_CONTEXT_ERR_INVALID_FILESYSTEM_KIND, .. },
         false ->
             match filesystem_kind == CONTEXT_FS_MAPPED && (has_native_provider || has_native_services) {
@@ -553,7 +567,8 @@ public machine validate_host_context_init(
                         has_mapped_directories: filesystem_kind == CONTEXT_FS_MAPPED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasm_is_32bit` detection in `host_imports.rs::bind`.
@@ -561,7 +576,7 @@ public machine detect_wasm_is_32bit(
     provision_targets: @[u8],
     has_32bit_address_scalar_type: bool8
 ) -> bool8 {
-    match has_32bit_address_scalar_type {
+    transition has_32bit_address_scalar_type {
         true -> true,
         false -> scan_targets(provision_targets, 0u64)
     }
@@ -571,8 +586,9 @@ public machine detect_wasm_is_32bit(
         target_index: u64
     ) -> bool8
         requires target_index <= targets.length
-        terminates by targets.length - target_index {
-        transition target_index < targets.length {
+        terminates by targets.length - target_index
+    {
+        let outcome: bool8 = match target_index < targets.length {
             false -> false,
             true -> {
                 let target_value: u8 = targets[target_index];
@@ -581,7 +597,8 @@ public machine detect_wasm_is_32bit(
                     false -> scan_targets(targets, target_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -590,7 +607,7 @@ public machine route_builtin_realization(
     realization_kind: u8,
     has_demanded_import: bool8
 ) -> BuiltinRoutingResult {
-    match realization_kind {
+    let outcome: BuiltinRoutingResult = match realization_kind {
         3u8 -> BuiltinRoutingResult {
                 route: BUILTIN_ROUTE_BUFFERED_OUTPUT,
                 output_kind: OUTPUT_KIND_LINE
@@ -629,7 +646,8 @@ public machine route_builtin_realization(
                 route: BUILTIN_ROUTE_ERR_UNSUPPORTED_REALIZATION,
                 output_kind: OUTPUT_KIND_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BufferedOutput` signature validation at the end of `host_imports.rs::bind`.
@@ -641,7 +659,7 @@ public machine validate_buffered_output_signature(
     structural_parameter_count: u64,
     first_scalar_is_i32: bool8
 ) -> bool8 {
-    match !is_normal_return || !result_is_unit {
+    let outcome: bool8 = match !is_normal_return || !result_is_unit {
         true -> false,
         false ->
             match output_kind == OUTPUT_KIND_LINE {
@@ -652,7 +670,8 @@ public machine validate_buffered_output_signature(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the exact priority-ordered adapter binding chain in `host_imports.rs::bind`
@@ -698,9 +717,10 @@ public machine dispatch_foreign_host_import_slot(
     is_mapped_filesystem: bool8,
     adapter_probes: @[u8]
 ) -> ForeignDispatchOutcome
-    requires adapter_probes.length == PROBE_TABLE_LENGTH {
+    requires adapter_probes.length == PROBE_TABLE_LENGTH
+{
     // Step 1: ProgramLauncher is checked BEFORE host provision lookup.
-    match has_demanded_import && program_launcher_probe != PROBE_NONE && program_launcher_probe != PROBE_ADMITTED {
+    let outcome: ForeignDispatchOutcome = match has_demanded_import && program_launcher_probe != PROBE_NONE && program_launcher_probe != PROBE_ADMITTED {
         true -> ForeignDispatchOutcome {
                 status: DISPATCH_STATUS_ERR_ADAPTER_FAILED,
                 selected_adapter: ADAPTER_NONE,
@@ -750,7 +770,8 @@ public machine dispatch_foreign_host_import_slot(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine dispatch_priority_range(
         probes: @[u8],
@@ -763,8 +784,9 @@ public machine dispatch_foreign_host_import_slot(
         requires probes.length == PROBE_TABLE_LENGTH
         requires pre_fs_limit == 9u64
         requires probe_index <= pre_fs_limit
-        terminates by pre_fs_limit - probe_index {
-        transition probe_index < pre_fs_limit {
+        terminates by pre_fs_limit - probe_index
+    {
+        let outcome: ForeignDispatchOutcome = match probe_index < pre_fs_limit {
             true -> {
                 let probe_state: u8 = probes[probe_index];
                 let adapter_id: u8 = (probe_index + 2u64) as u8;
@@ -826,7 +848,8 @@ public machine dispatch_foreign_host_import_slot(
                             false -> dispatch_post_filesystem(probes, 10u64, mapped_fs)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dispatch_post_filesystem(
@@ -836,8 +859,9 @@ public machine dispatch_foreign_host_import_slot(
     ) -> ForeignDispatchOutcome
         requires probes.length == PROBE_TABLE_LENGTH
         requires probe_index <= PROBE_TABLE_LENGTH
-        terminates by PROBE_TABLE_LENGTH - probe_index {
-        transition probe_index < PROBE_TABLE_LENGTH {
+        terminates by PROBE_TABLE_LENGTH - probe_index
+    {
+        let outcome: ForeignDispatchOutcome = match probe_index < PROBE_TABLE_LENGTH {
             true -> {
                 let probe_state: u8 = probes[probe_index];
                 let adapter_id: u8 = (probe_index + 2u64) as u8;
@@ -873,7 +897,8 @@ public machine dispatch_foreign_host_import_slot(
                             failed_adapter: ADAPTER_NONE
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -898,7 +923,7 @@ public machine classify_bound_adapter_synchronization(
     clock_is_timer_wait: bool8,
     wasm_sync_class: u8
 ) -> u8 {
-    match selected_adapter == ADAPTER_LINUX_FILESYSTEM || selected_adapter == ADAPTER_PRIVATE_POSIX_LIBC || selected_adapter == ADAPTER_WINDOWS_FILESYSTEM_MAPPED
+    let outcome: u8 = match selected_adapter == ADAPTER_LINUX_FILESYSTEM || selected_adapter == ADAPTER_PRIVATE_POSIX_LIBC || selected_adapter == ADAPTER_WINDOWS_FILESYSTEM_MAPPED
             || selected_adapter == ADAPTER_DARWIN_FILESYSTEM_MAPPED || selected_adapter == ADAPTER_DESCRIPTOR_IO {
         true -> SYNC_CLASS_DESCRIPTORS,
         false ->
@@ -932,5 +957,6 @@ public machine classify_bound_adapter_synchronization(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

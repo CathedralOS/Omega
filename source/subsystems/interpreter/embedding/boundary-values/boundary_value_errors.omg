@@ -215,7 +215,7 @@ public machine interpret_error_in_argument_preparation(
     cause: InterpretErrorRecord,
     stage_code: u16
 ) -> InterpretErrorRecord {
-    match cause.kind == ERR_EFFECT_REJECTED {
+    let outcome: InterpretErrorRecord = match cause.kind == ERR_EFFECT_REJECTED {
         true -> cause,
         false -> {
             let preserved_cause_kind: u16 = match cause.kind == ERR_STRUCTURAL_ARGUMENT_PREPARATION {
@@ -235,7 +235,8 @@ public machine interpret_error_in_argument_preparation(
                 wrapped_kind: preserved_cause_kind
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine interpret_error_at_execution_site(

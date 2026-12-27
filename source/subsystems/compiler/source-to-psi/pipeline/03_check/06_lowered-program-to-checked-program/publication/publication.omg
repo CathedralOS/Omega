@@ -50,14 +50,16 @@ machine record_failing_witness(
     witness_idx: u64
 ) -> u64
     requires failing_count <= failing_witnesses.length
-    ensures result <= failing_witnesses.length {
-    transition failing_count < failing_witnesses.length {
+    ensures result <= failing_witnesses.length
+{
+    let outcome: u64 = match failing_count < failing_witnesses.length {
         true -> {
             failing_witnesses[failing_count] = witness_idx;
             failing_count + 1u64
         },
         _ -> failing_count
-    }
+    };
+    outcome
 }
 
 machine classify_judgment_loop(
@@ -76,8 +78,9 @@ machine classify_judgment_loop(
     any_diagnostic: bool8
 ) -> JudgmentOutcome
     requires position <= limit, limit <= verdicts.length, failing_count <= failing_witnesses.length
-    terminates by limit - position {
-    transition position < limit {
+    terminates by limit - position
+{
+    let outcome: JudgmentOutcome = match position < limit {
         true -> {
             let row: VerdictRow = verdicts[position];
             let next_has_root: bool8 = match row.kind == VERDICT_ACCEPTED && position == 0u64 {
@@ -127,7 +130,7 @@ machine classify_judgment_loop(
             )
         },
         _ -> {
-            transition any_diagnostic {
+            match any_diagnostic {
                 true -> {
                     let reported_witnesses: u64 = match non_witness_failed {
                         true -> 0u64,
@@ -143,7 +146,7 @@ machine classify_judgment_loop(
                     }
                 },
                 _ -> {
-                    transition has_root {
+                    match has_root {
                         true ->
                             JudgmentOutcome {
                                 accepted: true,
@@ -171,7 +174,8 @@ machine classify_judgment_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `accept_compilation_judgment` witness/non-witness classification and
@@ -183,7 +187,7 @@ public machine classify_compilation_judgment(
     witness_count: u64,
     failing_witnesses: @mutable [u64]
 ) -> JudgmentOutcome {
-    transition verdict_count <= verdicts.length && witness_start <= verdict_count && witness_count <= verdict_count - witness_start {
+    let outcome: JudgmentOutcome = match verdict_count <= verdicts.length && witness_start <= verdict_count && witness_count <= verdict_count - witness_start {
         false ->
             JudgmentOutcome {
                 accepted: false,
@@ -197,7 +201,8 @@ public machine classify_compilation_judgment(
             let witness_end: u64 = witness_start + witness_count;
             classify_judgment_loop(verdicts, verdict_count, witness_start, witness_end, failing_witnesses, 0u64, false, 0u64, 0u64, false, 0u64, 0u64, false)
         }
-    }
+    };
+    outcome
 }
 
 public data SpanDiagnostic [copy] {
@@ -222,17 +227,19 @@ machine span_diag_seen(
     index: u64
 ) -> bool8
     requires index <= write, write <= diagnostics.length
-    terminates by write - index {
-    transition index < write {
+    terminates by write - index
+{
+    let outcome: bool8 = match index < write {
         true -> {
             let existing: SpanDiagnostic = diagnostics[index];
-            transition {
+            match {
                 existing.has_span && span_diag_eq(existing, candidate) -> true,
                 _ -> span_diag_seen(diagnostics, write, candidate, index + 1u64)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine dedup_span_loop(
@@ -242,15 +249,16 @@ machine dedup_span_loop(
     write: u64
 ) -> u64
     requires write <= read, read <= limit, limit <= diagnostics.length
-    terminates by limit - read {
-    transition read < limit {
+    terminates by limit - read
+{
+    let outcome: u64 = match read < limit {
         true -> {
             let candidate: SpanDiagnostic = diagnostics[read];
             let dup: bool8 = match candidate.has_span {
                 true -> span_diag_seen(@diagnostics[..], write, candidate, 0u64),
                 _ -> false
             };
-            transition dup {
+            match dup {
                 true -> dedup_span_loop(diagnostics, limit, read + 1u64, write),
                 _ -> {
                     diagnostics[write] = candidate;
@@ -259,7 +267,8 @@ machine dedup_span_loop(
             }
         },
         _ -> write
-    }
+    };
+    outcome
 }
 
 // Mirrors `accept_compilation_judgment`'s first-occurrence span+message dedup
@@ -285,9 +294,9 @@ public machine goal_form_provision_code(
     cause: u8,
     has_obligation: bool8
 ) -> u64 {
-    transition has_obligation {
+    let outcome: u64 = match has_obligation {
         true -> {
-            transition {
+            match {
                 cause == CAUSE_NO_RULE_FOR_GOAL_FORM -> 36u64,
                 cause == CAUSE_GOAL_STEPS_EXHAUSTED -> 37u64,
                 cause == CAUSE_INDEX_EXPANSION_EXHAUSTED -> 38u64,
@@ -295,7 +304,8 @@ public machine goal_form_provision_code(
             }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `optimization_recheck_errors`: non-errors, exceeded-provision findings,
@@ -305,15 +315,16 @@ public machine optimization_recheck_becomes_defect(
     has_exceeded_provision: bool8,
     kind: u8
 ) -> bool8 {
-    transition (!is_error || has_exceeded_provision) {
+    let outcome: bool8 = match (!is_error || has_exceeded_provision) {
         true -> false,
         false -> {
-            transition (kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF) {
+            match (kind == RECHECK_INCOMPLETE_PROOF || kind == RECHECK_INCOMPLETE_LAW_PROOF) {
                 true -> false,
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Advisories (`advisories.rs`) ---
@@ -338,12 +349,13 @@ machine advisory_window_eq(
     r_idx: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         true -> {
-            transition l_idx < listed.length && r_idx < part.length {
+            match l_idx < listed.length && r_idx < part.length {
                 true -> {
-                    transition advisory_entry_eq(listed[l_idx], part[r_idx]) {
+                    match advisory_entry_eq(listed[l_idx], part[r_idx]) {
                         true -> advisory_window_eq(listed, l_idx + 1u64, part, r_idx + 1u64, remaining - 1u64),
                         _ -> false
                     }
@@ -352,7 +364,8 @@ machine advisory_window_eq(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine slice_contains_advisory_loop(
@@ -364,16 +377,18 @@ machine slice_contains_advisory_loop(
     max_base: u64
 ) -> bool8
     requires base <= max_base
-    terminates by max_base - base {
-    transition advisory_window_eq(listed, base, part, start, group_len) {
+    terminates by max_base - base
+{
+    let outcome: bool8 = match advisory_window_eq(listed, base, part, start, group_len) {
         true -> true,
         _ -> {
-            transition base < max_base {
+            match base < max_base {
                 true -> slice_contains_advisory_loop(listed, part, start, group_len, base + 1u64, max_base),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_advisory_group(
@@ -386,10 +401,11 @@ machine copy_advisory_group(
 ) -> u64
     requires start <= index, index <= end, end <= part.length, written <= out.length
     ensures result <= out.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u64 = match index < end {
         true -> {
-            transition written < out.length {
+            match written < out.length {
                 true -> {
                     out[written] = part[index];
                     copy_advisory_group(out, written + 1u64, part, start, end, index + 1u64)
@@ -398,7 +414,8 @@ machine copy_advisory_group(
             }
         },
         _ -> written
-    }
+    };
+    outcome
 }
 
 machine emit_advisory_group(
@@ -409,17 +426,19 @@ machine emit_advisory_group(
     end: u64
 ) -> u64
     requires start < end, end <= part.length, written <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let group_len: u64 = end - start;
-    transition group_len <= written {
+    let outcome: u64 = match group_len <= written {
         true -> {
-            transition slice_contains_advisory_loop(@out[..], part, start, group_len, 0u64, written - group_len) {
+            match slice_contains_advisory_loop(@out[..], part, start, group_len, 0u64, written - group_len) {
                 true -> written,
                 _ -> copy_advisory_group(out, written, part, start, end, start)
             }
         },
         _ -> copy_advisory_group(out, written, part, start, end, start)
-    }
+    };
+    outcome
 }
 
 machine append_part_advisories_scan(
@@ -431,10 +450,11 @@ machine append_part_advisories_scan(
     current: u64
 ) -> u64
     requires group_start < current, current <= limit, limit <= part.length, written <= out.length
-    terminates by limit - current {
-    transition current < limit {
+    terminates by limit - current
+{
+    let outcome: u64 = match current < limit {
         true -> {
-            transition part[current].is_note {
+            match part[current].is_note {
                 true -> append_part_advisories_scan(out, written, part, limit, group_start, current + 1u64),
                 _ -> {
                     let next_written: u64 = emit_advisory_group(out, written, part, group_start, current);
@@ -443,7 +463,8 @@ machine append_part_advisories_scan(
             }
         },
         _ -> emit_advisory_group(out, written, part, group_start, current)
-    }
+    };
+    outcome
 }
 
 // Mirrors `advisories::aggregate` for one part appended into `out`:
@@ -488,17 +509,19 @@ machine carriers_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64, index <= limit, limit <= rows.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         true -> {
             let prev: u64 = index - 1u64;
-            transition rows[prev].type_identity > rows[index].type_identity {
+            match rows[prev].type_identity > rows[index].type_identity {
                 true -> false,
                 _ -> carriers_sorted_loop(rows, limit, index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_carriers(
@@ -508,7 +531,8 @@ machine sift_down_carriers(
 )
     requires heap_length <= rows.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -539,7 +563,7 @@ machine sift_down_carriers(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_carriers_heap(
@@ -549,7 +573,8 @@ machine build_carriers_heap(
 )
     requires heap_length <= rows.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -557,7 +582,7 @@ machine build_carriers_heap(
             sift_down_carriers(rows, heap_length, root_index);
             build_carriers_heap(rows, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_carriers_heap(
@@ -565,7 +590,8 @@ machine extract_carriers_heap(
     heap_length: u64
 )
     requires heap_length <= rows.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -576,21 +602,22 @@ machine extract_carriers_heap(
             sift_down_carriers(rows, last_index, 0u64);
             extract_carriers_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_carriers_heapsort(
     rows: @mutable [MathCarrierRow],
     row_count: u64
 )
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_carriers_heap(rows, row_count, row_count / 2u64);
             extract_carriers_heap(rows, row_count);
         }
-    }
+    };
 }
 
 // Returns 0 = not found, 1 = found with matching key, 2 = conflict.
@@ -601,12 +628,13 @@ machine find_carrier_status(
     index: u64
 ) -> u8
     requires index <= count, count <= rows.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         true -> {
-            transition rows[index].type_identity == candidate.type_identity {
+            match rows[index].type_identity == candidate.type_identity {
                 true -> {
-                    transition rows[index].carrier_key == candidate.carrier_key {
+                    match rows[index].carrier_key == candidate.carrier_key {
                         true -> 1u8,
                         _ -> 2u8
                     }
@@ -615,7 +643,8 @@ machine find_carrier_status(
             }
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 machine publish_carriers_loop(
@@ -627,16 +656,17 @@ machine publish_carriers_loop(
     added: bool8
 ) -> MathPublishResult
     requires position <= in_limit, in_limit <= incoming.length, count <= rows.length
-    terminates by in_limit - position {
-    transition position < in_limit {
+    terminates by in_limit - position
+{
+    let outcome: MathPublishResult = match position < in_limit {
         true -> {
             let candidate: MathCarrierRow = incoming[position];
             let status: u8 = find_carrier_status(@rows[..], count, candidate, 0u64);
-            transition {
+            match {
                 status == 1u8 -> publish_carriers_loop(rows, count, incoming, in_limit, position + 1u64, added),
                 status == 2u8 -> MathPublishResult { ok: false, row_count: count, sorted_needed: false },
                 _ -> {
-                    transition count < rows.length {
+                    match count < rows.length {
                         true -> {
                             rows[count] = candidate;
                             publish_carriers_loop(rows, count + 1u64, incoming, in_limit, position + 1u64, true)
@@ -647,9 +677,9 @@ machine publish_carriers_loop(
             }
         },
         _ -> {
-            transition {
+            match {
                 added && count > 1u64 -> {
-                    transition carriers_sorted_loop(@rows[..], count, 1u64) {
+                    match carriers_sorted_loop(@rows[..], count, 1u64) {
                         true -> MathPublishResult { ok: true, row_count: count, sorted_needed: false },
                         _ -> {
                             sort_carriers_heapsort(rows, count);
@@ -660,7 +690,8 @@ machine publish_carriers_loop(
                 _ -> MathPublishResult { ok: true, row_count: count, sorted_needed: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematics::publish`:
@@ -674,15 +705,16 @@ public machine publish_mathematical_carriers(
     incoming: @[MathCarrierRow],
     incoming_count: u64
 ) -> MathPublishResult {
-    transition incoming_count <= incoming.length && existing_count <= rows.length {
+    let outcome: MathPublishResult = match incoming_count <= incoming.length && existing_count <= rows.length {
         false -> MathPublishResult { ok: false, row_count: 0u64, sorted_needed: false },
         true -> {
-            transition incoming_count == 0u64 {
+            match incoming_count == 0u64 {
                 true -> MathPublishResult { ok: true, row_count: existing_count, sorted_needed: false },
                 _ -> publish_carriers_loop(rows, existing_count, incoming, incoming_count, 0u64, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verdict_classify_goal_form_provision(

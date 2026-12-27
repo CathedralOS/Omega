@@ -83,7 +83,7 @@ const INSERTION_SORT_LIMIT: u64 = 16u64;
 public machine x86_vector_has_error_code(
     vector: u32
 ) -> bool8 {
-    match vector < 32u32 {
+    transition vector < 32u32 {
         true -> ((X86_ERROR_CODE_VECTOR_MASK >> vector) & 1u32) != 0u32,
         false -> false
     }
@@ -95,7 +95,7 @@ public machine is_acknowledgement_application(
     ack_entries: @[BoundAcknowledgementInterruptEntry],
     application: u32
 ) -> bool8 {
-    match inst.acknowledgement_application == application {
+    transition inst.acknowledgement_application == application {
         true -> true,
         false -> scan(ack_entries, application, 0u64)
     }
@@ -106,15 +106,17 @@ public machine is_acknowledgement_application(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index < entries.length {
             true ->
                 match entries[index].application == app {
                     true -> true,
                     false -> scan(entries, app, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -135,8 +137,9 @@ public machine find_unique_installation(
         found_idx: u64
     ) -> |cb|::OptU64
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: |cb|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].machine_id == mask && rows[index].operation_id == operation {
                     true ->
@@ -151,7 +154,8 @@ public machine find_unique_installation(
                     true -> |cb|::OptU64 { some: true, value: found_idx },
                     false -> |cb|::OptU64 { some: false, value: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -176,8 +180,9 @@ machine gather_matching_entries(
     requires index <= source.length
     requires width <= destination.length
     ensures result.count <= destination.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: GatherEntriesResult = match index < source.length {
         true ->
             match source[index].machine_id == mask && source[index].operation_id == operation {
                 true ->
@@ -197,7 +202,8 @@ machine gather_matching_entries(
                 already_sorted: already_sorted,
                 overflow: false
             }
-    }
+    };
+    outcome
 }
 
 machine insertion_sort_entries_by_app(
@@ -205,8 +211,9 @@ machine insertion_sort_entries_by_app(
     entry_index: u64
 )
     requires entry_index <= xs.length
-    terminates by xs.length - entry_index {
-    transition entry_index < xs.length {
+    terminates by xs.length - entry_index
+{
+    match entry_index < xs.length {
         true -> {
             let candidate: BoundInterruptEntry = xs[entry_index];
             match entry_index > 0u64 && xs[entry_index - 1u64].application > candidate.application {
@@ -219,7 +226,7 @@ machine insertion_sort_entries_by_app(
             insertion_sort_entries_by_app(xs, entry_index + 1u64)
         },
         false -> {}
-    }
+    };
 
     machine shift_down(
         array: @mutable [BoundInterruptEntry],
@@ -228,8 +235,9 @@ machine insertion_sort_entries_by_app(
     ) -> u64
         requires hole_index < array.length
         ensures result <= hole_index
-        terminates by hole_index {
-        transition hole_index > 0u64 {
+        terminates by hole_index
+    {
+        let outcome: u64 = match hole_index > 0u64 {
             true -> {
                 let previous_entry: BoundInterruptEntry = array[hole_index - 1u64];
                 match previous_entry.application > candidate.application {
@@ -241,7 +249,8 @@ machine insertion_sort_entries_by_app(
                 }
             },
             false -> 0u64
-        }
+        };
+        outcome
     }
 }
 
@@ -252,14 +261,15 @@ machine copy_entry_range(
     end: u64
 )
     requires index <= end && end <= destination.length && end <= source.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         true -> {
             destination[index] = source[index];
             copy_entry_range(destination, source, index + 1u64, end)
         },
         false -> {}
-    }
+    };
 }
 
 machine merge_entry_runs(
@@ -269,7 +279,8 @@ machine merge_entry_runs(
     mid: u64,
     hi: u64
 )
-    requires lo <= mid && mid <= hi && hi <= xs.length && hi <= scratch.length {
+    requires lo <= mid && mid <= hi && hi <= xs.length && hi <= scratch.length
+{
     merge_loop(@xs[..], scratch, lo, mid, mid, hi, lo);
     copy_entry_range(xs, @scratch[..], lo, hi);
 
@@ -284,8 +295,9 @@ machine merge_entry_runs(
     )
         requires left <= mid_bound && mid_bound <= right && right <= hi_bound && hi_bound <= source.length && hi_bound <= destination.length
         requires out_i <= hi_bound
-        terminates by hi_bound - out_i {
-        transition out_i < hi_bound {
+        terminates by hi_bound - out_i
+    {
+        match out_i < hi_bound {
             true ->
                 match left < mid_bound {
                     true ->
@@ -317,7 +329,7 @@ machine merge_entry_runs(
                         }
                 },
             false -> {}
-        }
+        };
     }
 }
 
@@ -326,7 +338,8 @@ machine stable_merge_sort_entries(
     scratch: @mutable [BoundInterruptEntry],
     count: u64
 )
-    requires count <= xs.length && count <= scratch.length {
+    requires count <= xs.length && count <= scratch.length
+{
     transition count <= 1u64 {
         true -> {},
         false -> merge_sort_pass(xs, scratch, count, 1u64)
@@ -340,19 +353,20 @@ machine stable_merge_sort_entries(
         low_index: u64
     )
         requires byte_length <= array.length && byte_length <= buffer.length && width >= 1u64 && width < byte_length && low_index <= byte_length
-        terminates by byte_length - low_index {
+        terminates by byte_length - low_index
+    {
         let remaining_after_low: u64 = byte_length - low_index;
-        transition width < remaining_after_low {
+        match width < remaining_after_low {
             true -> {
                 let tail_after_mid: u64 = remaining_after_low - width;
                 let mid_index: u64 = byte_length - tail_after_mid;
-                transition mid_index > low_index && mid_index < byte_length {
+                match mid_index > low_index && mid_index < byte_length {
                     true -> {
-                        transition width < tail_after_mid {
+                        match width < tail_after_mid {
                             true -> {
                                 let tail_after_high: u64 = tail_after_mid - width;
                                 let high_index: u64 = byte_length - tail_after_high;
-                                transition high_index >= mid_index && high_index <= byte_length && (byte_length - high_index) < (byte_length - low_index) {
+                                match high_index >= mid_index && high_index <= byte_length && (byte_length - high_index) < (byte_length - low_index) {
                                     true -> {
                                         merge_entry_runs(array, buffer, low_index, mid_index, high_index);
                                         merge_all_pairs(array, buffer, byte_length, width, high_index)
@@ -369,7 +383,7 @@ machine stable_merge_sort_entries(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine merge_sort_pass(
@@ -379,8 +393,9 @@ machine stable_merge_sort_entries(
         width: u64
     )
         requires byte_length <= array.length && byte_length <= buffer.length && width >= 1u64 && width <= byte_length
-        terminates by byte_length - width {
-        transition width < byte_length {
+        terminates by byte_length - width
+    {
+        match width < byte_length {
             true -> {
                 merge_all_pairs(array, buffer, byte_length, width, 0u64);
                 let remaining_width: u64 = byte_length - width;
@@ -388,13 +403,13 @@ machine stable_merge_sort_entries(
                     true -> byte_length - (remaining_width - width),
                     false -> byte_length
                 };
-                transition next_width <= byte_length && byte_length - next_width < byte_length - width {
+                match next_width <= byte_length && byte_length - next_width < byte_length - width {
                     true -> merge_sort_pass(array, buffer, byte_length, next_width),
                     false -> {}
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -409,7 +424,7 @@ public machine collect_installation_entries_sorted_into(
     scratch: @mutable [BoundInterruptEntry],
     out: @mutable [BoundInterruptEntry]
 ) -> u64 {
-    match out.length >= COLLECT_ENTRIES_OVERFLOW {
+    let selected_outcome: u64 = match out.length >= COLLECT_ENTRIES_OVERFLOW {
         true -> COLLECT_ENTRIES_OVERFLOW,
         false -> {
             let outcome: GatherEntriesResult = gather_matching_entries(entries, machine_id, operation_id, out, 0u64, 0u64, 0u32, true);
@@ -436,7 +451,8 @@ public machine collect_installation_entries_sorted_into(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `BoundInstallations::require`: accepts `(machine_id, operation_id)` as `kind`
@@ -447,14 +463,15 @@ public machine require_helper(
     operation_id: u64,
     kind: u8
 ) -> u8 {
-    match kind == |arch|::STATIC_INT_INSTALL {
+    let outcome: u8 = match kind == |arch|::STATIC_INT_INSTALL {
         true -> REQUIRE_ERR_INSTALL_NOT_HELPER,
         false ->
             match kind > |arch|::STATIC_INT_ARRIVAL_FRAME {
                 true -> REQUIRE_ERR_CHANGED_KIND_OR_DUP_ROOT,
                 false -> scan(helpers, machine_id, operation_id, kind, 0u64, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[BoundInterruptHelper],
@@ -467,8 +484,9 @@ public machine require_helper(
     ) -> u8
         requires index <= rows.length
         requires found_idx < rows.length || matches == 0u64
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             true ->
                 match rows[index].machine_id == mask && rows[index].operation_id == operation {
                     true ->
@@ -487,7 +505,8 @@ public machine require_helper(
                             false -> rows[found_idx].refusal_code
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -510,8 +529,9 @@ public machine find_unique_stack_requirement(
         found_idx: u64
     ) -> |cb|::OptU64
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: |cb|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].installation_machine == mask && rows[index].operation_id == operation && rows[index].placement_index == position {
                     true ->
@@ -526,6 +546,7 @@ public machine find_unique_stack_requirement(
                     true -> |cb|::OptU64 { some: true, value: found_idx },
                     false -> |cb|::OptU64 { some: false, value: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }

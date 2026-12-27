@@ -8,8 +8,9 @@ requires digit <= 9
 }
 
 machine main() -> u8 {
-    match add_digit(429496720, 5) == 4294967205 {
+    let outcome: u8 = match add_digit(429496720, 5) == 4294967205 {
         true -> 42,
         _ -> 1
-    }
+    };
+    outcome
 }

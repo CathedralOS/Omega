@@ -73,16 +73,18 @@ machine count_trailing_zeros_u32(
         bit: u32
     ) -> u32
         requires bit <= 32u32
-        terminates by 32u32 - bit {
-        transition bit >= 32u32 {
+        terminates by 32u32 - bit
+    {
+        let outcome: u32 = match bit >= 32u32 {
             true -> 32u32,
             false -> {
-                transition (mask & (1u32 <<% bit)) != 0u32 {
+                match (mask & (1u32 <<% bit)) != 0u32 {
                     true -> bit,
                     false -> scan(mask, bit + 1u32)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -102,19 +104,20 @@ public machine match_ramp(
         offset_two: 0u32,
         offset_three: 0u32
     };
-    transition words.length < 6u64 {
+    let outcome: RampMatch = match words.length < 6u64 {
         true -> fail_match,
         false -> {
             let mask_word: u32 = words[0u64];
             let imms: u32 = (mask_word >> 10u32) & 63u32;
             let immr: u32 = (mask_word >> 16u32) & 63u32;
-            transition (mask_word & 0xffc0_0000u32) != 0xd340_0000u32 || imms > 29u32 || immr != 0u32 {
+            match (mask_word & 0xffc0_0000u32) != 0xd340_0000u32 || imms > 29u32 || immr != 0u32 {
                 true -> fail_match,
                 false ->
                     finish_match(mask_word & 31u32, words[1u64], words[2u64], words[3u64], words[4u64], words[5u64], pack_low_word, pack_high_word, fail_match)
             }
         }
-    }
+    };
+    outcome
 
     machine finish_match(
         base: u32,
@@ -196,7 +199,7 @@ public machine ramp_registers(
     let src_reg: u32 = (instruction_word >> 5u32) & 31u32;
     let xfer_tag: u32 = instruction_word & 0xffff_fc00u32;
     let shift_tag: u32 = instruction_word & 0xdfe0_fc00u32;
-    transition {
+    let outcome: RampRegEffects = match {
         xfer_tag == 0x9e66_0000u32 || xfer_tag == 0x4e18_3c00u32 ->
             RampRegEffects {
                 valid: true,
@@ -220,7 +223,8 @@ public machine ramp_registers(
                 writes: ramp_simd_bit(dst_reg)
             },
         _ -> decode_allowed_op(instruction_word, bad)
-    }
+    };
+    outcome
 
     machine is_allowed_ramp_op(
         word: u32
@@ -240,11 +244,11 @@ public machine ramp_registers(
         word: u32,
         bad_res: RampRegEffects
     ) -> RampRegEffects {
-        transition !is_allowed_ramp_op(word) {
+        let outcome: RampRegEffects = match !is_allowed_ramp_op(word) {
             true -> bad_res,
             false -> {
                 let decoded: |ldp|::A64Decoded = |ldp|::decode_aarch64(word);
-                transition decoded.is_barrier {
+                match decoded.is_barrier {
                     true -> bad_res,
                     false -> {
                         let movk_read: u64 = match (word & 0x7f80_0000u32) == 0x7280_0000u32 {
@@ -259,7 +263,8 @@ public machine ramp_registers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,12 +322,13 @@ public machine plan_ramp_hoist(
         invalid: u32
     ) -> RampScanWordOut
         requires scan <= end_idx && end_idx <= ws.length
-        terminates by end_idx - scan {
-        transition scan < end_idx {
+        terminates by end_idx - scan
+    {
+        let outcome: RampScanWordOut = match scan < end_idx {
             false -> RampScanWordOut { ok: true, used: used, invalid: invalid },
             true -> {
                 let eff: RampRegEffects = ramp_registers(ws[scan]);
-                transition !eff.valid || (((eff.reads & 0xffff_ffffu64) as u32) & invalid) != 0u32 {
+                match !eff.valid || (((eff.reads & 0xffff_ffffu64) as u32) & invalid) != 0u32 {
                     true -> RampScanWordOut { ok: false, used: 0u64, invalid: 0u32 },
                     false -> {
                         let writes_lo: u32 = (eff.writes & 0xffff_ffffu64) as u32;
@@ -330,7 +336,8 @@ public machine plan_ramp_hoist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_rows(
@@ -350,8 +357,9 @@ public machine plan_ramp_hoist(
         entry_r: u64
     ) -> RampBlockScanOut
         requires row_base <= abs_idx && abs_idx <= row_end && row_end <= rs.length
-        terminates by row_end - abs_idx {
-        transition abs_idx >= row_end {
+        terminates by row_end - abs_idx
+    {
+        let outcome: RampBlockScanOut = match abs_idx >= row_end {
             true -> RampBlockScanOut {
                     ok: true,
                     used: used,
@@ -365,7 +373,7 @@ public machine plan_ramp_hoist(
                 let row_len: u64 = row_end - row_base;
                 let w_end: u64 = row.word_start +% row.word_len;
                 let w_ok: bool8 = w_end >= row.word_start && w_end <= ws.length;
-                transition row.has_fixup_or_site || !w_ok {
+                match row.has_fixup_or_site || !w_ok {
                     true -> RampBlockScanOut {
                             ok: false,
                             used: 0u64,
@@ -390,7 +398,7 @@ public machine plan_ramp_hoist(
                             entry_blk,
                             entry_r
                         );
-                        transition !st.ok {
+                        match !st.ok {
                             true -> RampBlockScanOut {
                                     ok: false,
                                     used: 0u64,
@@ -419,7 +427,8 @@ public machine plan_ramp_hoist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_row(
@@ -438,7 +447,8 @@ public machine plan_ramp_hoist(
         entry_blk: u64,
         entry_r: u64
     ) -> RampRowStepOut
-        requires row.word_start <= w_end && w_end <= ws.length {
+        requires row.word_start <= w_end && w_end <= ws.length
+    {
         let bad: RampRowStepOut = RampRowStepOut {
             ok: false,
             used: 0u64,
@@ -447,16 +457,17 @@ public machine plan_ramp_hoist(
             entry_block: 0u64,
             entry_row: 0u64
         };
-        transition row.has_branch {
+        let outcome: RampRowStepOut = match row.has_branch {
             true -> check_branch_row(ws, rel_idx, row, row_len, used, invalid, has_entry, entry_blk, entry_r, bad),
             false -> {
-                transition row.is_return {
+                match row.is_return {
                     true -> check_return_row(ws, rel_idx, row, row_len, used, invalid, has_entry, entry_blk, entry_r, bad),
                     false ->
                         check_ordinary_row(ws, blk_idx, rel_idx, row, w_end, target_blk, start_r, temps_mask, used, invalid, has_entry, entry_blk, entry_r, bad)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_branch_row(
@@ -471,7 +482,8 @@ public machine plan_ramp_hoist(
         entry_r: u64,
         bad: RampRowStepOut
     ) -> RampRowStepOut
-        requires row.word_start <= ws.length {
+        requires row.word_start <= ws.length
+    {
         let is_last: bool8 = (rel_idx +% 1u64) == row_len;
         let has_w: bool8 = row.word_len == 1u64 && row.word_start < ws.length;
         let word_ok: bool8 = match row.is_jump_branch {
@@ -504,7 +516,8 @@ public machine plan_ramp_hoist(
         entry_r: u64,
         bad: RampRowStepOut
     ) -> RampRowStepOut
-        requires row.word_start <= ws.length {
+        requires row.word_start <= ws.length
+    {
         let ok: bool8 = (rel_idx +% 1u64) == row_len && has_entry && row.word_len == 1u64 && row.word_start < ws.length && ws[row.word_start] == 0xd65f_03c0u32;
         transition ok {
             false -> bad,
@@ -535,8 +548,9 @@ public machine plan_ramp_hoist(
         entry_r: u64,
         bad: RampRowStepOut
     ) -> RampRowStepOut
-        requires row.word_start <= w_end && w_end <= ws.length {
-        transition row.is_boundary || !row.byte_len_mod4_zero {
+        requires row.word_start <= w_end && w_end <= ws.length
+    {
+        let outcome: RampRowStepOut = match row.is_boundary || !row.byte_len_mod4_zero {
             true -> bad,
             false -> {
                 let next_has: bool8 = has_entry || row.word_len > 0u64;
@@ -549,7 +563,7 @@ public machine plan_ramp_hoist(
                     false -> rel_idx
                 };
                 let wres: RampScanWordOut = scan_words(ws, row.word_start, w_end, used, invalid);
-                transition !wres.ok {
+                match !wres.ok {
                     true -> bad,
                     false -> {
                         let next_inv: u32 = match blk_idx == target_blk && rel_idx == start_r +% 6u64 {
@@ -567,7 +581,8 @@ public machine plan_ramp_hoist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -589,13 +604,14 @@ public machine plan_ramp_hoist(
         fail_out: RampPlanResult
     ) -> RampPlanResult
         requires blk_idx <= blks.length
-        terminates by blks.length - blk_idx {
-        transition blk_idx >= blks.length {
+        terminates by blks.length - blk_idx
+    {
+        let outcome: RampPlanResult = match blk_idx >= blks.length {
             true -> finish_plan(has_entry, entry_blk, entry_r, used, gpr_mask, vec_mask, wr_gprs, wr_vecs, fail_out),
             false -> {
                 let blk: RampBlockSpec = blks[blk_idx];
                 let r_end: u64 = blk.row_start +% blk.row_len;
-                transition r_end < blk.row_start || r_end > rs.length {
+                match r_end < blk.row_start || r_end > rs.length {
                     true -> fail_out,
                     false -> {
                         let bres: RampBlockScanOut = scan_rows(
@@ -614,7 +630,7 @@ public machine plan_ramp_hoist(
                             entry_blk,
                             entry_r
                         );
-                        transition !bres.ok {
+                        match !bres.ok {
                             true -> fail_out,
                             false ->
                                 scan_blocks(
@@ -639,7 +655,8 @@ public machine plan_ramp_hoist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_plan(
@@ -657,7 +674,7 @@ public machine plan_ramp_hoist(
         let used_vecs: u32 = ((used >> 32u64) & 0xffff_ffffu64) as u32;
         let raw_free_gprs: u32 = gpr_mask & 0x3fe00u32 & (used_gprs ^ 0xffff_ffffu32);
         let raw_free_vecs: u32 = vec_mask & (used_vecs ^ 0xffff_ffffu32);
-        transition !has_entry || raw_free_gprs == 0u32 || raw_free_vecs == 0u32 {
+        let outcome: RampPlanResult = match !has_entry || raw_free_gprs == 0u32 || raw_free_vecs == 0u32 {
             true -> fail_out,
             false -> {
                 let free_gprs: u32 = raw_free_gprs & wr_gprs;
@@ -673,7 +690,8 @@ public machine plan_ramp_hoist(
                     free_gprs_mask: free_gprs
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -713,7 +731,8 @@ public machine find_ramp_exchange(
     vectors: u32
 ) -> RampExchangeMatch
     requires block_index <
-    blocks.length {
+    blocks.length
+{
     let fail_res: RampExchangeMatch = RampExchangeMatch {
         matched: false,
         prior_index: 0u64,
@@ -721,13 +740,13 @@ public machine find_ramp_exchange(
         result_reg: 0u32
     };
     let sum_idx: u64 = row_index +% 7u64;
-    transition sum_idx < row_index || sum_idx >= row_words.length {
+    let outcome: RampExchangeMatch = match sum_idx < row_index || sum_idx >= row_words.length {
         true -> fail_res,
         false -> {
             let sum_word: u32 = row_words[sum_idx];
             let result_reg: u32 = sum_word & 31u32;
             let expect_sum: u32 = 0x4ea0_8400u32 | (destination <<% 16u32) | (result_reg <<% 5u32) | result_reg;
-            transition result_reg == destination || sum_word != expect_sum {
+            match result_reg == destination || sum_word != expect_sum {
                 true -> fail_res,
                 false -> {
                     let lo_bound: u64 = match row_index > 12u64 {
@@ -735,7 +754,7 @@ public machine find_ramp_exchange(
                         false -> 1u64
                     };
                     let after_sum: u64 = row_index +% 8u64;
-                    transition after_sum < row_index || row_index <= lo_bound {
+                    match after_sum < row_index || row_index <= lo_bound {
                         true -> fail_res,
                         false ->
                             scan_prior(
@@ -756,7 +775,8 @@ public machine find_ramp_exchange(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_prior(
         blks: @[|neon|::NeonCfgBlock],
@@ -773,26 +793,28 @@ public machine find_ramp_exchange(
         fail_out: RampExchangeMatch
     ) -> RampExchangeMatch
         requires blk_idx < blks.length && cursor <= rwords.length && lo_bound <= cursor
-        terminates by cursor - lo_bound {
-        transition cursor <= lo_bound {
+        terminates by cursor - lo_bound
+    {
+        let outcome: RampExchangeMatch = match cursor <= lo_bound {
             true -> fail_out,
             false -> {
                 let prior: u64 = cursor - 1u64;
                 let word: u32 = rwords[prior];
                 let expect_add: u32 = 0x4ea0_8400u32 | (res_reg <<% 16u32) | (dest <<% 5u32) | res_reg;
-                transition word == expect_add {
+                match word == expect_add {
                     true -> check_shift_and_dead(blks, bwords, suc, blk_idx, rwords, prior, after_sum, dest, res_reg, vecs, fail_out),
                     false -> {
                         let eff: RampRegEffects = ramp_registers(word);
                         let pair_mask: u64 = ramp_simd_bit(dest) | ramp_simd_bit(res_reg);
-                        transition !eff.valid || ((eff.reads | eff.writes) & pair_mask) != 0u64 {
+                        match !eff.valid || ((eff.reads | eff.writes) & pair_mask) != 0u64 {
                             true -> fail_out,
                             false -> scan_prior(blks, bwords, suc, blk_idx, rwords, prior, lo_bound, after_sum, dest, res_reg, vecs, fail_out)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_shift_and_dead(
@@ -808,13 +830,14 @@ public machine find_ramp_exchange(
         vecs: u32,
         fail_out: RampExchangeMatch
     ) -> RampExchangeMatch
-        requires blk_idx < blks.length && prior > 0u64 && prior <= rwords.length {
+        requires blk_idx < blks.length && prior > 0u64 && prior <= rwords.length
+    {
         let shift: u32 = rwords[prior - 1u64];
-        transition (shift & 0xdfe0_fc00u32) != 0x4f20_0400u32 || (shift & 31u32) != res_reg {
+        let outcome: RampExchangeMatch = match (shift & 0xdfe0_fc00u32) != 0x4f20_0400u32 || (shift & 31u32) != res_reg {
             true -> fail_out,
             false -> {
                 let dead: bool8 = |neon|::vector_unused_in_cfg(blks, bwords, suc, blk_idx, after_sum, dest, (vecs & (1u32 <<% dest)) != 0u32);
-                transition dead {
+                match dead {
                     false -> fail_out,
                     true ->
                         RampExchangeMatch {
@@ -825,6 +848,7 @@ public machine find_ramp_exchange(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

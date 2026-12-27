@@ -12,15 +12,17 @@ public data StorageTest = machine() reaches |vm|::OsPageMemory crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -31,7 +33,8 @@ machine check(
 public machine test_packed_output_at_large_offsets()
     satisfies PackedStorageTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let add_gpr_request: |pif|::Packed128LoweringRequest = |pif|::Packed128LoweringRequest {
         operation: |pif|::Packed128OpKind::WrappingAddI16x8,
         result_place_id: 3u32,
@@ -99,5 +102,5 @@ public machine test_packed_output_at_large_offsets()
                 }
             }
         }
-    }
+    };
 }

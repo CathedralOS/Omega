@@ -44,7 +44,7 @@ public data EvidenceAlignmentResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -67,12 +67,13 @@ public machine select_machine_entry_state(
         fallback_entry_symbol: u32
     ) -> u32
         requires state_index <= state_table.length
-        terminates by state_table.length - state_index {
-        transition state_index == state_table.length {
+        terminates by state_table.length - state_index
+    {
+        let outcome: u32 = match state_index == state_table.length {
             true -> fallback_entry_symbol,
             false -> {
                 let row: MachineStateNameRow = state_table[state_index];
-                transition row.state_name_hash == leaf_hash {
+                match row.state_name_hash == leaf_hash {
                     true -> row.state_symbol,
                     false -> {
                         let next_fallback: u32 = match fallback_entry_symbol == EVIDENCE_ABSENT && row.state_name_hash == entry_hash {
@@ -83,7 +84,8 @@ public machine select_machine_entry_state(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -124,7 +126,7 @@ public machine collect_evidence_requirements(
     ordered_out: @mutable [EvidenceRequirementRow]
 ) -> EvidenceCollectionResult {
     let root_slot: u64 = root_trait_index as u64;
-    transition root_trait_index == EVIDENCE_ABSENT {
+    let selected_outcome: EvidenceCollectionResult = match root_trait_index == EVIDENCE_ABSENT {
         true -> EvidenceCollectionResult { count: 0u32, overflow: false },
         false ->
             match root_slot >= traits.length {
@@ -179,7 +181,8 @@ public machine collect_evidence_requirements(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine clear_bitmap_prefix(
         bitmap: @mutable [u64],
@@ -187,14 +190,15 @@ public machine collect_evidence_requirements(
         limit: u64
     )
         requires word_index <= limit && limit <= bitmap.length
-        terminates by limit - word_index {
-        transition word_index == limit {
+        terminates by limit - word_index
+    {
+        match word_index == limit {
             true -> {},
             false -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap_prefix(bitmap, word_index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine append_requirements(
@@ -204,8 +208,9 @@ public machine collect_evidence_requirements(
         destination: @mutable [EvidenceRequirementRow],
         written_count: u64
     ) -> EvidenceWriteResult
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: EvidenceWriteResult = match remaining_count == 0u64 {
             true -> EvidenceWriteResult { written_count: written_count, overflow: false },
             false ->
                 match source_index < source.length && written_count < destination.length {
@@ -215,7 +220,8 @@ public machine collect_evidence_requirements(
                         append_requirements(source, source_index + 1u64, remaining_count - 1u64, destination, written_count + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_parents_reverse(
@@ -228,8 +234,9 @@ public machine collect_evidence_requirements(
         requires edge_start <= 4294967295u64 && remaining_count <= 4294967295u64
         requires stack_depth <= stack.length
         ensures result.stack_depth <= stack.length
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: EvidencePushResult = match remaining_count == 0u64 {
             true -> EvidencePushResult { stack_depth: stack_depth, overflow: false },
             false -> {
                 let offset: u64 = remaining_count - 1u64;
@@ -242,7 +249,8 @@ public machine collect_evidence_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine depth_first_collect(
@@ -259,8 +267,9 @@ public machine collect_evidence_requirements(
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
         requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by 1048577u64 * rem_unvisited + stack_depth
+    {
+        let outcome: EvidenceWriteResult = match stack_depth == 0u64 {
             true -> EvidenceWriteResult { written_count: written_count, overflow: false },
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
@@ -355,7 +364,8 @@ public machine collect_evidence_requirements(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -384,8 +394,9 @@ public machine align_evidence_child_to_requirement(
         matched_requirement: u32
     ) -> EvidenceAlignmentResult
         requires member_index <= member_total
-        terminates by member_total - member_index {
-        transition member_index >= member_total || member_index >= children.length || member_index >= requirements.length {
+        terminates by member_total - member_index
+    {
+        let outcome: EvidenceAlignmentResult = match member_index >= member_total || member_index >= children.length || member_index >= requirements.length {
             true ->
                 match matched_requirement != EVIDENCE_ABSENT {
                     true -> EvidenceAlignmentResult {
@@ -400,7 +411,7 @@ public machine align_evidence_child_to_requirement(
             false -> {
                 let child: BinderChildRow = children[member_index];
                 let requirement: EvidenceRequirementRow = requirements[member_index];
-                transition child.child_kind != BINDER_CHILD_KIND_STATE || child.child_name_hash != requirement.name_hash {
+                match child.child_kind != BINDER_CHILD_KIND_STATE || child.child_name_hash != requirement.name_hash {
                     true -> EvidenceAlignmentResult {
                             status: EVIDENCE_ALIGN_DISAGREES,
                             public_requirement_symbol: EVIDENCE_ABSENT
@@ -414,6 +425,7 @@ public machine align_evidence_child_to_requirement(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

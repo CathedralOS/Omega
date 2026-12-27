@@ -27,17 +27,19 @@ public machine prepare(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition parts.parent_end <= entry.length && parts.name_start <= parts.name_end && parts.name_end <= entry.length {
+    terminates?
+{
+    let outcome: Preparation = match parts.parent_end <= entry.length && parts.name_start <= parts.name_end && parts.name_end <= entry.length {
         false -> Preparation::Unavailable,
         true -> {
             let name: @[u8] = @entry[parts.name_start..parts.name_end];
-            transition parts.parent_end == 0 {
+            match parts.parent_end == 0 {
                 true -> blocks? resolve(".", name, windows, storage),
                 false -> blocks? resolve(@entry[..parts.parent_end], name, windows, storage)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine terminated_length(
@@ -45,7 +47,8 @@ machine terminated_length(
     position: u64
 ) -> u64
     requires position <= storage.length
-    terminates by storage.length - position {
+    terminates by storage.length - position
+{
     transition position < storage.length && storage[position] != 0 {
         true -> terminated_length(storage, position + 1),
         false -> position
@@ -60,11 +63,13 @@ machine resolve(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(parent) {
+    terminates?
+{
+    let outcome: Preparation = match |bytes|::no_nul(parent) {
         false -> Preparation::Unavailable,
         true -> blocks? resolve_parent(parent, name, windows, storage)
-    }
+    };
+    outcome
 }
 
 machine resolve_parent(
@@ -76,8 +81,9 @@ machine resolve_parent(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(parent) {
-    match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
+    requires |bytes|::no_nul(parent)
+{
+    let outcome: Preparation = match blocks? |fs|::Filesystem::canonicalize(parent as + |paths|::Path, storage) {
         |fs|::UnitResult::Error { kind } ->
             match kind {
                 |fs|::ErrorKind::NotFound -> Preparation::MissingParent { parent_end: parent.length },
@@ -85,13 +91,14 @@ machine resolve_parent(
             },
         |fs|::UnitResult::Ok -> {
             let end: u64 = terminated_length(storage, 0);
-            transition {
+            match {
                 end == 0 || end >= storage.length -> Preparation::Unavailable,
                 name.length == 0 -> Preparation::Outside { root_end: end },
                 _ -> blocks? select_entry(storage, end, name, windows)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_entry(
@@ -103,11 +110,12 @@ machine select_entry(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires root_end > 0 && root_end < storage.length {
-    transition blocks? metadata(@storage[..root_end]) {
+    requires root_end > 0 && root_end < storage.length
+{
+    let outcome: Preparation = match blocks? metadata(@storage[..root_end]) {
         |fs|::MetadataResult::Error { kind as _ } -> Preparation::Unavailable,
         |fs|::MetadataResult::Ok { meta } -> {
-            transition |fs|::metadata_is_dir(@meta) {
+            match |fs|::metadata_is_dir(@meta) {
                 false -> Preparation::NotDirectory { root_end: root_end },
                 true -> {
                     let last: u8 = storage[root_end - 1];
@@ -122,14 +130,15 @@ machine select_entry(
                         }
                     };
                     let copied: |wire|::WriteResult = |wire|::write_bytes(storage, start, name);
-                    transition copied.ok && copied.next_pos <= storage.length {
+                    match copied.ok && copied.next_pos <= storage.length {
                         true -> blocks? inspect(@storage[..copied.next_pos], root_end, start),
                         false -> Preparation::Unavailable
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The root is already canonical. Do not follow a final link during selection.
@@ -138,11 +147,13 @@ public machine metadata(
 ) -> |fs|::MetadataResult
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: |fs|::MetadataResult = match |bytes|::no_nul(path) {
         false -> |fs|::MetadataResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? query_metadata(path)
-    }
+    };
+    outcome
 }
 
 machine query_metadata(
@@ -151,7 +162,8 @@ machine query_metadata(
     reaches |auth|::FilesystemMetadataQuery
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
+    requires |bytes|::no_nul(path)
+{
     blocks? |fs|::Filesystem::symlink_metadata(path as + |paths|::Path)
 }
 
@@ -162,8 +174,9 @@ machine inspect(
 ) -> Preparation
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    match blocks? metadata(path) {
+    terminates?
+{
+    let outcome: Preparation = match blocks? metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
                 |fs|::ErrorKind::NotFound -> Preparation::Absent { root_end: root_end, name_start: start, end: path.length },
@@ -174,7 +187,8 @@ machine inspect(
                 true -> Preparation::Ready { root_end: root_end, name_start: start, end: path.length },
                 false -> Preparation::NotFile { end: path.length }
             }
-    }
+    };
+    outcome
 }
 
 // Discover the unique conventional Build before any project is staged.
@@ -184,14 +198,15 @@ public machine discover_check_root(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates? {
+    terminates?
+{
     mutable directory: [u8; 4096];
     let current: @[u8] = ".";
     let length: u64 = match blocks? |fs|::Filesystem::canonicalize(current as + |paths|::Path, @mutable directory[..]) {
         |fs|::UnitResult::Ok -> terminated_length(@directory[..], 0),
         _ -> 0
     };
-    transition length > 0 && length < directory.length {
+    let outcome: u64 = match length > 0 && length < directory.length {
         false -> {
             |err|::ErrorConsole::write_line("cannot find the current directory");
             0
@@ -202,7 +217,8 @@ public machine discover_check_root(
             let root: u64 = |project|::check_root_length(@directory[..length]);
             blocks? inspect_ancestors(@directory[..length], root, length, @mutable entries, @mutable path[..], selected)
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_ancestors(
@@ -215,8 +231,9 @@ machine inspect_ancestors(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: u64 = match {
         root == 0 || root > end || end > directory.length -> {
             |err|::ErrorConsole::write_line("cannot find the current directory");
             0
@@ -230,7 +247,7 @@ machine inspect_ancestors(
             };
             let parent: |wire|::WriteResult = |wire|::write_bytes(path, 0, @directory[..end]);
             let file: |wire|::WriteResult = |wire|::write_bytes(path, end, suffix);
-            transition {
+            match {
                 !parent.ok || !file.ok || file.next_pos > path.length || file.next_pos > selected.length -> {
                     |err|::ErrorConsole::write_line("enclosing Build path exceeds hosted path storage");
                     0
@@ -256,7 +273,8 @@ machine inspect_ancestors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine observe(
@@ -266,8 +284,9 @@ machine observe(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |process|::StandardError
     blocks?
-    terminates? {
-    transition blocks? metadata(path) {
+    terminates?
+{
+    let outcome: bool8 = match blocks? metadata(path) {
         |fs|::MetadataResult::Error { kind } ->
             match kind {
                 |fs|::ErrorKind::NotFound -> true,
@@ -280,7 +299,7 @@ machine observe(
         |fs|::MetadataResult::Ok { meta } -> {
             let valid: bool8 = |fs|::metadata_is_file(@meta) || |fs|::metadata_is_symlink(@meta);
             let prior: u64 = entries.selected_length;
-            transition |project|::observe_check_entry(entries, path.length, valid) {
+            match |project|::observe_check_entry(entries, path.length, valid) {
                 |project|::CheckObservation::Selected -> {
                     let copied: |wire|::WriteResult = |wire|::write_bytes(selected, 0, path);
                     copied.ok
@@ -303,5 +322,6 @@ machine observe(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -56,8 +56,9 @@ public machine generic_constant_carrier_leaf(
     root_type_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
         true -> CONSTANT_ABSENT,
         false -> {
             let node: ConstantTypeNode = type_nodes[root_type_node as u64];
@@ -68,7 +69,8 @@ public machine generic_constant_carrier_leaf(
                 _ -> CONSTANT_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check carrier scalar eligibility before walking any potentially large array
@@ -79,8 +81,9 @@ machine carrier_admits_primitive_literal(
     is_array_carrier: bool8,
     remaining_steps: u32
 ) -> bool8
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (current_type_node as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match remaining_steps == 0u32 || (current_type_node as u64) >= type_nodes.length {
         true -> false,
         false -> {
             let node: ConstantTypeNode = type_nodes[current_type_node as u64];
@@ -92,7 +95,8 @@ machine carrier_admits_primitive_literal(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushChildrenResult [copy] {
@@ -124,7 +128,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
     work_stack: @mutable [u32],
     visited: @mutable [u64]
 ) -> bool8 {
-    transition (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
+    let outcome: bool8 = match (root_expression as u64) >= expressions.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
             || visited.length > 16384u64 {
         true -> false,
         false -> {
@@ -133,21 +137,23 @@ public machine is_scalar_literal_expression_tree_with_visited(
             work_stack[0u64] = root_expression;
             drain_literal_stack(expressions, child_indices, work_stack, 1u64, visited, visited_cap, visited_cap)
         }
-    }
+    };
+    outcome
 
     machine zero_bitmap(
         bm: @mutable [u64],
         index: u64
     )
         requires index <= bm.length
-        terminates by bm.length - index {
-        transition index == bm.length {
+        terminates by bm.length - index
+    {
+        match index == bm.length {
             true -> {},
             false -> {
                 bm[index] = 0u64;
                 zero_bitmap(bm, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_children(
@@ -157,11 +163,12 @@ public machine is_scalar_literal_expression_tree_with_visited(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> PushChildrenResult
-        terminates by child_remaining {
-        transition child_remaining == 0u64 {
+        terminates by child_remaining
+    {
+        let outcome: PushChildrenResult = match child_remaining == 0u64 {
             true -> PushChildrenResult { depth: stack_depth, overflow: false },
             false -> {
-                transition child_offset >= child_indices.length || stack_depth >= work_stack.length {
+                match child_offset >= child_indices.length || stack_depth >= work_stack.length {
                     true -> PushChildrenResult { depth: stack_depth, overflow: true },
                     false -> {
                         work_stack[stack_depth] = child_indices[child_offset];
@@ -169,7 +176,8 @@ public machine is_scalar_literal_expression_tree_with_visited(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_literal_stack(
@@ -186,20 +194,21 @@ public machine is_scalar_literal_expression_tree_with_visited(
         requires visited.length <= 16384u64
         requires visited_cap <= 1048576u64
         requires rem_unvisited <= visited_cap
-        terminates by 1048577u64 * rem_unvisited + stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by 1048577u64 * rem_unvisited + stack_depth
+    {
+        let outcome: bool8 = match stack_depth == 0u64 {
             true -> true,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let expression_index: u32 = work_stack[popped_depth];
                 let expression_slot: u64 = expression_index as u64;
                 let word_idx: u64 = expression_slot >> 6u64;
-                transition expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
+                match expression_slot >= expressions.length || expression_slot >= visited_cap || word_idx >= visited.length {
                     true -> false,
                     false -> {
                         let bit_mask: u64 = 1u64 << (expression_slot & 63u64);
                         let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
-                        transition already_seen {
+                        match already_seen {
                             true -> drain_literal_stack(expressions, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
                                 visited[word_idx] = visited[word_idx] | bit_mask;
@@ -214,7 +223,7 @@ public machine is_scalar_literal_expression_tree_with_visited(
                                             work_stack,
                                             popped_depth
                                         );
-                                        transition !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
+                                        match !push_res.overflow && rem_unvisited > 0u64 && push_res.depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + push_res.depth < 1048577u64 * rem_unvisited + stack_depth {
                                             true ->
                                                 drain_literal_stack(
                                                     expressions,
@@ -235,7 +244,8 @@ public machine is_scalar_literal_expression_tree_with_visited(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -266,7 +276,7 @@ public machine is_primitive_literal_declaration_with_visited(
     work_stack: @mutable [u32],
     visited: @mutable [u64]
 ) -> bool8 {
-    transition (root_type_node as u64) >= type_nodes.length || (root_expression as u64) >= expressions.length {
+    let outcome: bool8 = match (root_type_node as u64) >= type_nodes.length || (root_expression as u64) >= expressions.length {
         true -> false,
         false -> {
             let root_type: ConstantTypeNode = type_nodes[root_type_node as u64];
@@ -282,5 +292,6 @@ public machine is_primitive_literal_declaration_with_visited(
                     }
             }
         }
-    }
+    };
+    outcome
 }

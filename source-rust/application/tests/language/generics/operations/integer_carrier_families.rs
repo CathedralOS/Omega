@@ -46,9 +46,9 @@ machine explicit() -> u64 ensures result == 13u64 { width::<u<13>>() }
 machine selected() -> u64 ensures result == 13u64 { width::<u<WIDTH>>() }
 machine signed() -> u64 ensures result == 257u64 { width::<i257>() }
 machine main() crashes? Trap {
-    transition explicit() == 13u64 && selected() == 13u64 && signed() == 257u64 {
+    match explicit() == 13u64 && selected() == 13u64 && signed() == 257u64 {
         true -> passed(), false -> failed()
-    }
+    };
     machine passed() {}
     machine failed() crashes Trap { crash Trap; }
 }
@@ -109,7 +109,7 @@ machine keep(x: u13 in Tag) -> u13 in Tag { x }
 machine main() crashes? Trap {
     let v: u13 in Tag = 5u13 as +Tag;
     let out: u13 in Tag = keep(v);
-    match (out as -Tag) == 5u13 {
+    transition (out as -Tag) == 5u13 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -169,7 +169,7 @@ machine keep(x: u13 in Bound<4u64>) -> u13 in Bound<4u64> { x }
 machine main() crashes? Trap {
     let v: u13 in Bound<4u64> = 5u13 as +Bound<4u64>;
     let out: u13 in Bound<4u64> = keep(v);
-    match (out as -Bound<4u64>) == 5u13 {
+    transition (out as -Bound<4u64>) == 5u13 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -209,7 +209,7 @@ machine keep<const W: u64>(x: u<W> in Tag) -> u<W> in Tag requires W > 0u64 {
 machine main() crashes? Trap {
     let v: u13 in Tag = wrap::<13u64>(5u13);
     let out: u13 in Tag = keep::<13u64>(v);
-    match (out as -Tag) == 5u13 {
+    transition (out as -Tag) == 5u13 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -253,7 +253,7 @@ machine main() crashes? Trap {
     let b: i13 in NonZero = (-3i13) as +NonZero;
     let ra: u32 in NonZero = id::<u32>(keep_u32(a));
     let rb: i13 in NonZero = id::<i13>(keep_i13(b));
-    match (ra as -NonZero) == 5u32 && (rb as -NonZero) == -3i13 {
+    transition (ra as -NonZero) == 5u32 && (rb as -NonZero) == -3i13 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -339,7 +339,7 @@ machine keep(x: u1 in AtLeastOne) -> u1 in AtLeastOne { x }
 machine main() crashes? Trap {
     let v: u1 in AtLeastOne = 1u1 as +AtLeastOne;
     let out: u1 in AtLeastOne = keep(v);
-    match (out as -AtLeastOne) == 1u1 {
+    transition (out as -AtLeastOne) == 1u1 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -421,7 +421,7 @@ machine main() crashes? Trap {
         && !is_negative::<i13>(0i13)
         && is_nonzero::<u13>(5u13)
         && !is_nonzero::<u8>(0u8);
-    match ok {
+    transition ok {
         true -> {},
         false -> { crash Trap; },
     }
@@ -502,7 +502,7 @@ machine main() crashes? Trap {
     let d: u13 = unbox::<bool8>(boxed);
     let wrapped: Arr<bool8> = Arr::<bool8> { bytes: arr };
     let e: u8 = head_arr::<bool8>(wrapped);
-    match a == 5u13 && b == 5u13 && c == 7u8 && d == 9u13 && e == 7u8 {
+    transition a == 5u13 && b == 5u13 && c == 7u8 && d == 9u13 && e == 7u8 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -660,7 +660,7 @@ machine main() crashes? Trap {
         && headroom_u32 == 0u32
         && min_i257 == expected_min_i257
         && max_i257 == expected_max_i257;
-    match ok {
+    transition ok {
         true -> {},
         false -> { crash Trap; },
     }

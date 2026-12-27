@@ -111,8 +111,9 @@ public machine try_magnitude_f32(
         real: f32,
         imaginary: f32
     ) -> ComplexMagnitude<f32> {
+        let magnitude: f32 = |float_operations|::F32::negate(real);
         transition {
-            _ -> absolute_imaginary(|float_operations|::F32::negate(real), imaginary)
+            _ -> absolute_imaginary(magnitude, imaginary)
         }
     }
 
@@ -121,8 +122,18 @@ public machine try_magnitude_f32(
         imaginary: f32
     ) -> ComplexMagnitude<f32> {
         transition imaginary < 0.0 {
-            true -> scale(real, |float_operations|::F32::negate(imaginary)),
+            true -> negative_imaginary(real, imaginary),
             _ -> scale(real, imaginary)
+        }
+    }
+
+    machine negative_imaginary(
+        real: f32,
+        imaginary: f32
+    ) -> ComplexMagnitude<f32> {
+        let magnitude: f32 = |float_operations|::F32::negate(imaginary);
+        transition {
+            _ -> scale(real, magnitude)
         }
     }
 
@@ -230,8 +241,9 @@ public machine try_magnitude_f64(
         real: f64,
         imaginary: f64
     ) -> ComplexMagnitude<f64> {
+        let magnitude: f64 = |float_operations|::F64::negate(real);
         transition {
-            _ -> absolute_imaginary(|float_operations|::F64::negate(real), imaginary)
+            _ -> absolute_imaginary(magnitude, imaginary)
         }
     }
 
@@ -240,8 +252,18 @@ public machine try_magnitude_f64(
         imaginary: f64
     ) -> ComplexMagnitude<f64> {
         transition imaginary < 0.0 {
-            true -> scale(real, |float_operations|::F64::negate(imaginary)),
+            true -> negative_imaginary(real, imaginary),
             _ -> scale(real, imaginary)
+        }
+    }
+
+    machine negative_imaginary(
+        real: f64,
+        imaginary: f64
+    ) -> ComplexMagnitude<f64> {
+        let magnitude: f64 = |float_operations|::F64::negate(imaginary);
+        transition {
+            _ -> scale(real, magnitude)
         }
     }
 

@@ -310,10 +310,11 @@ machine aligned_digit(
 ) -> u64 in |numeric_policy|::Wrapping
     terminates? {
     let offset: i32 in |numeric_policy|::Wrapping = (|numeric_conversion|::narrow_u32_to_i32_saturating(index as - |numeric_policy|::Saturating) as i32 + |numeric_policy|::Wrapping) - shift;
-    transition offset >= 0 && offset < (|numeric_conversion|::narrow_u32_to_i32_saturating(number.length as - |numeric_policy|::Saturating) as i32 + |numeric_policy|::Wrapping) {
+    let outcome: u64 in |numeric_policy|::Wrapping = match offset >= 0 && offset < (|numeric_conversion|::narrow_u32_to_i32_saturating(number.length as - |numeric_policy|::Saturating) as i32 + |numeric_policy|::Wrapping) {
         true -> present(number, offset),
         false -> absent()
-    }
+    };
+    outcome
 
     machine present(
         number: @Digits,
@@ -435,7 +436,7 @@ machine compare_digits(
         spacing: @Digits
     ) -> i32 in |numeric_policy|::Wrapping
         terminates? {
-        match spacing.length == 0 {
+        transition spacing.length == 0 {
             true -> (0 as + |numeric_policy|::Wrapping),
             false -> (-1 as + |numeric_policy|::Wrapping)
         }

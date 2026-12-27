@@ -136,7 +136,7 @@ public machine access_covers(
     lender_access: u8,
     child_access: u8
 ) -> bool8 {
-    match lender_access == |af|::ACCESS_OWNED || lender_access == |af|::ACCESS_MUTABLE_BORROW {
+    transition lender_access == |af|::ACCESS_OWNED || lender_access == |af|::ACCESS_MUTABLE_BORROW {
         true -> child_access == |af|::ACCESS_SHARED_BORROW || child_access == |af|::ACCESS_MUTABLE_BORROW,
         false -> lender_access == |af|::ACCESS_SHARED_BORROW && child_access == |af|::ACCESS_SHARED_BORROW
     }
@@ -153,7 +153,7 @@ public machine bind_scalar_arguments(
     arguments: @[ScalarArgumentInput],
     out_bound_ids: @mutable [u64]
 ) -> ScalarBindResult {
-    match arguments.length != parameters.length {
+    let outcome: ScalarBindResult = match arguments.length != parameters.length {
         true ->
             ScalarBindResult {
                 status: BIND_ERR_ARGUMENT_COUNT,
@@ -187,7 +187,8 @@ public machine bind_scalar_arguments(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine validate_loop(
         param_table: @[ScalarParameterDecl],
@@ -196,8 +197,9 @@ public machine bind_scalar_arguments(
     ) -> ScalarBindResult
         requires param_table.length == arg_table.length
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index {
-        transition argument_index < param_table.length {
+        terminates by param_table.length - argument_index
+    {
+        let outcome: ScalarBindResult = match argument_index < param_table.length {
             true -> {
                 let parameter: ScalarParameterDecl = param_table[argument_index];
                 let argument: ScalarArgumentInput = arg_table[argument_index];
@@ -238,7 +240,8 @@ public machine bind_scalar_arguments(
                     expected_type: 0u32,
                     actual_type: 0u32
                 }
-        }
+        };
+        outcome
     }
 
     machine write_loop(
@@ -248,14 +251,15 @@ public machine bind_scalar_arguments(
     )
         requires param_table.length <= bound_ids.length
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index {
-        transition argument_index < param_table.length {
+        terminates by param_table.length - argument_index
+    {
+        match argument_index < param_table.length {
             true -> {
                 bound_ids[argument_index] = param_table[argument_index].value_id;
                 write_loop(param_table, bound_ids, argument_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -263,7 +267,7 @@ public machine bind_boundary_scalar_arguments(
     parameter_types: @[u32],
     arguments: @[ScalarArgumentInput]
 ) -> u8 {
-    match arguments.length != parameter_types.length {
+    transition arguments.length != parameter_types.length {
         true -> BIND_ERR_MALFORMED,
         false -> check_loop(parameter_types, arguments, 0u64)
     }
@@ -274,15 +278,17 @@ public machine bind_boundary_scalar_arguments(
         argument_index: u64
     ) -> u8
         requires expected_types.length == arg_table.length && argument_index <= expected_types.length
-        terminates by expected_types.length - argument_index {
-        transition argument_index < expected_types.length {
+        terminates by expected_types.length - argument_index
+    {
+        let outcome: u8 = match argument_index < expected_types.length {
             true ->
                 match expected_types[argument_index] != arg_table[argument_index].scalar_type || (arg_table[argument_index].is_integer && !arg_table[argument_index].integer_admitted) {
                     true -> BIND_ERR_MALFORMED,
                     false -> check_loop(expected_types, arg_table, argument_index + 1u64)
                 },
             false -> BIND_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -311,7 +317,7 @@ machine retains_directed_lender(
     child_prov: @StructuralArgumentProvenance,
     has_type_catalog: bool8
 ) -> bool8 {
-    match child_param.access == |af|::ACCESS_OWNED {
+    let outcome: bool8 = match child_param.access == |af|::ACCESS_OWNED {
         true -> false,
         false -> {
             let retained_mutable: bool8 = lender_param.access == |af|::ACCESS_MUTABLE_BORROW;
@@ -346,7 +352,8 @@ machine retains_directed_lender(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retains_source_lender_pair(
@@ -359,7 +366,7 @@ public machine retains_source_lender_pair(
     first_index: u64,
     second_index: u64
 ) -> bool8 {
-    match first_index < parameters.length && second_index < parameters.length && first_index < arguments.length && second_index < arguments.length
+    let outcome: bool8 = match first_index < parameters.length && second_index < parameters.length && first_index < arguments.length && second_index < arguments.length
             && first_index < sources.length && second_index < sources.length && first_index < provenance.length && second_index < provenance.length {
         false -> false,
         true ->
@@ -386,7 +393,8 @@ public machine retains_source_lender_pair(
                 @provenance[first_index],
                 has_type_catalog
             )
-    }
+    };
+    outcome
 }
 
 machine param_place_seen_earlier(
@@ -396,15 +404,17 @@ machine param_place_seen_earlier(
     slot_index: u64
 ) -> bool8
     requires limit <= params.length && slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index < limit {
+    terminates by limit - slot_index
+{
+    let outcome: bool8 = match slot_index < limit {
         true ->
             match params[slot_index].place_id == wanted_place {
                 true -> true,
                 false -> param_place_seen_earlier(params, limit, wanted_place, slot_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine bind_structural_arguments(
@@ -428,7 +438,7 @@ public machine bind_structural_arguments(
         ..
     };
     mutable result: StructuralBindResult = initial;
-    match {
+    let outcome: StructuralBindResult = match {
         arguments.length != parameters.length -> {
             result.status = BIND_ERR_STRUCTURAL_ARGUMENT_COUNT;
             result
@@ -459,7 +469,8 @@ public machine bind_structural_arguments(
             };
             check
         }
-    }
+    };
+    outcome
 
     machine has_disallowed_aliasing(
         path_steps: @[|sp|::PathSegment],
@@ -474,8 +485,9 @@ public machine bind_structural_arguments(
         requires param_table.length == arg_table.length
         requires argument_index < param_table.length
         requires previous_index <= argument_index
-        terminates by argument_index - previous_index {
-        transition previous_index < argument_index {
+        terminates by argument_index - previous_index
+    {
+        let outcome: bool8 = match previous_index < argument_index {
             true -> {
                 let previous_param: @StructuralParameterSpec = @param_table[previous_index];
                 let previous_arg: @StructuralArgumentValue = @arg_table[previous_index];
@@ -509,7 +521,8 @@ public machine bind_structural_arguments(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine validate_structural_loop(
@@ -530,9 +543,10 @@ public machine bind_structural_arguments(
         requires param_table.length == arg_table.length
         requires !check_retained || (source_table.length == param_table.length && prov_table.length == param_table.length)
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index {
+        terminates by param_table.length - argument_index
+    {
         mutable next: StructuralBindResult = first;
-        transition {
+        let outcome: StructuralBindResult = match {
             argument_index == param_table.length -> {
                 match first.status == BIND_OK {
                     true -> {
@@ -609,7 +623,8 @@ public machine bind_structural_arguments(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_structural_places_loop(
@@ -619,14 +634,15 @@ public machine bind_structural_arguments(
     )
         requires param_table.length <= bound_places.length
         requires argument_index <= param_table.length
-        terminates by param_table.length - argument_index {
-        transition argument_index < param_table.length {
+        terminates by param_table.length - argument_index
+    {
+        match argument_index < param_table.length {
             true -> {
                 bound_places[argument_index] = param_table[argument_index].place_id;
                 write_structural_places_loop(param_table, bound_places, argument_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -635,7 +651,7 @@ public machine bind_structural_primitive_values(
     arguments: @[PrimitiveValueArgument]
 ) -> PrimitiveBindResult {
     let layout: PrimitiveParameterLayout = inspect_primitive_params(primitive_params, 0u64, 0u64, true, true);
-    match layout.expected_count != arguments.length {
+    let outcome: PrimitiveBindResult = match layout.expected_count != arguments.length {
         true ->
             PrimitiveBindResult {
                 status: BIND_ERR_STRUCTURAL_PRIMITIVE_VALUE_COUNT,
@@ -660,7 +676,8 @@ public machine bind_structural_primitive_values(
                     },
                 true -> validate_primitive_args(primitive_params, arguments, layout, 0u64, true)
             }
-    }
+    };
+    outcome
 
     machine inspect_primitive_params(
         params: @[PrimitiveParameterEntry],
@@ -670,8 +687,9 @@ public machine bind_structural_primitive_values(
         storage_valid: bool8
     ) -> PrimitiveParameterLayout
         requires entry_index <= params.length && expected_count <= entry_index
-        terminates by params.length - entry_index {
-        transition entry_index < params.length {
+        terminates by params.length - entry_index
+    {
+        let outcome: PrimitiveParameterLayout = match entry_index < params.length {
             true -> {
                 let entry: PrimitiveParameterEntry = params[entry_index];
                 let next_count: u64 = match entry.zero_initialized {
@@ -691,7 +709,8 @@ public machine bind_structural_primitive_values(
                     dense: dense,
                     storage_valid: storage_valid
                 }
-        }
+        };
+        outcome
     }
 
     machine find_primitive_param(
@@ -700,15 +719,17 @@ public machine bind_structural_primitive_values(
         entry_index: u64
     ) -> u64
         requires entry_index <= params.length
-        terminates by params.length - entry_index {
-        transition entry_index < params.length {
+        terminates by params.length - entry_index
+    {
+        let outcome: u64 = match entry_index < params.length {
             true ->
                 match params[entry_index].argument_index == target_arg_index {
                     true -> entry_index,
                     false -> find_primitive_param(params, target_arg_index, entry_index + 1u64)
                 },
             false -> params.length
-        }
+        };
+        outcome
     }
 
     machine arg_index_seen_earlier(
@@ -718,15 +739,17 @@ public machine bind_structural_primitive_values(
         scan_index: u64
     ) -> bool8
         requires current_index <= arg_table.length && scan_index <= current_index
-        terminates by current_index - scan_index {
-        transition scan_index < current_index {
+        terminates by current_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < current_index {
             true ->
                 match arg_table[scan_index].argument_index == target_arg_index {
                     true -> true,
                     false -> arg_index_seen_earlier(arg_table, current_index, target_arg_index, scan_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine validate_primitive_args(
@@ -737,8 +760,9 @@ public machine bind_structural_primitive_values(
         ordered_prefix: bool8
     ) -> PrimitiveBindResult
         requires arg_slot <= arg_table.length
-        terminates by arg_table.length - arg_slot {
-        transition arg_slot < arg_table.length {
+        terminates by arg_table.length - arg_slot
+    {
+        let outcome: PrimitiveBindResult = match arg_slot < arg_table.length {
             true -> {
                 let argument: PrimitiveValueArgument = arg_table[arg_slot];
                 // Only dense tables guarantee that the slot is the first matching declaration.
@@ -800,6 +824,7 @@ public machine bind_structural_primitive_values(
                     expected_type: 0u32,
                     actual_type: 0u32
                 }
-        }
+        };
+        outcome
     }
 }

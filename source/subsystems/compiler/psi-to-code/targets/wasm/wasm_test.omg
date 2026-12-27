@@ -58,7 +58,8 @@ public data WasmTestFn = machine(bufs: @mutable WasmTestBufs) reaches |vm|::OsPa
 
 public machine with_wasm_bufs<const Test: WasmTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: WasmTestBufs;
     Test(@mutable bufs);
 }
@@ -74,8 +75,9 @@ public trait WasmTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -88,7 +90,8 @@ public machine test_wasm_memory_arena_interning_and_layout(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Intern first blob (5 bytes, align 1) at NULL_GUARD_END = 1024.
     let second_value: |mav|::StaticInternResult = |mav|::intern_static_blob(@mutable bufs.blobs[..], 0u64, 0u64, 111u64, 5u64, 1u64);
     require_ok(second_value.ok);
@@ -134,7 +137,8 @@ public machine test_wasm_export_and_component_import_validation(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.blobs[0u64].addr >= 0u64);
     let ok_exports: [|mav|::WasmExportRow; 2] = [
         |mav|::WasmExportRow { name_hash: 10u64, kind: |mav|::EXPORT_MEMORY, index: 0u32 },
@@ -175,7 +179,8 @@ public machine test_wasi_p2_transitive_interface_closure(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.topo_order[0u64] >= 0u64);
     // Zero direct imports -> zero ambient interfaces!
     require_ok(|wwp|::expand_wasi_p2_closure(0u64) == 0u64);
@@ -200,7 +205,8 @@ public machine test_wit_cabi_layout_and_topo_record_ordering(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Record { u8, u32, string, u64 }:
     //   off=0: u8 (size 1, align 1) -> 1
     //   off=4: u32 (size 4, align 4) -> 8
@@ -283,7 +289,8 @@ public machine test_wasm_atomics_and_shared_memory_init(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Fence carries 0xFE prefix, subopcode 0x03, and single 0x00 immediate byte.
     let fence: |am|::WasmOp = |am|::atomic_fence();
     require_ok(fence.kind == |am|::OP_PREFIXED);
@@ -356,7 +363,8 @@ public machine test_wasm_memory64_checked_narrowing_and_grow(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let cfg32: |am|::Memory64Config = |am|::Memory64Config {
         is_memory64: false,
         initial_pages: 18u64,
@@ -408,7 +416,8 @@ public machine test_wasm_cabi_realloc_synthesis(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let sig: |cr|::CabiReallocSignature = |cr|::cabi_realloc_signature();
     require_ok(sig.param_types[0u64] == |am|::VALTYPE_I32);
     require_ok(sig.param_types[1u64] == |am|::VALTYPE_I32);
@@ -450,7 +459,8 @@ public machine test_wasm_leb128_canonical_roundtrip_and_rejections(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // u32 single-byte fast path + multi-byte max roundtrip.
     let eu32_fast: |leb|::EncodeResult = |leb|::encode_u32(@mutable bufs.bytes_buf[..], 0u64, 42u32);
     require_ok(eu32_fast.status == |leb|::CODEC_OK && eu32_fast.next_cursor == 1u64);
@@ -524,7 +534,8 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // A swap with an identity and a repeated source. All reads must
     // observe the values from before the edge.
     let pairs: [|cfg|::CopyPair; 4] = [
@@ -620,7 +631,8 @@ public machine test_stackifier_structures_reachable_loops_and_dispatches_multipl
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // IDs 10..14 belong to one function. Start at 11, skip the dead
     // block at 10 and visit the body before the earlier-listed exit.
     mutable terms: [|ir|::AbstractTerminatorEntry; 5];
@@ -782,7 +794,8 @@ public machine test_dense_branch_table_encoding_and_target_types(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let table: |am|::WasmOp = |am|::wasm_op_u32(|am|::OP_BR_TABLE_RANGE, 3);
     let encoded: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0, table);
     require_ok(encoded.status == |leb|::CODEC_OK && encoded.next_cursor == 6);
@@ -814,7 +827,8 @@ public machine test_wasm_structural_memory_layout_32_and_64(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let cfg32: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm32_layout_config();
     let cfg64: |mlay|::WasmTargetLayoutConfig = |mlay|::wasm64_layout_config();
 
@@ -915,7 +929,8 @@ public machine test_wasm_module_binary_encoding_and_cabi_realloc_emit(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify uleb128_u32_len across all 1..5 byte LEB128 boundaries.
     require_ok(|mc|::uleb128_u32_len(0u32) == 1u64);
     require_ok(|mc|::uleb128_u32_len(127u32) == 1u64);
@@ -1088,7 +1103,8 @@ public machine test_wasm_component_model_binary_encoding(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify Component Model primitive byte range [0x73..=0x7F].
     require_ok(|cm|::component_prim_is_valid(|cm|::COMP_PRIM_BOOL));
     require_ok(|cm|::component_prim_is_valid(|cm|::COMP_PRIM_STRING));
@@ -1199,7 +1215,8 @@ public machine test_wasm_binary_section_and_stack_validator(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify canonical Wasm section order including DataCount (12) between Element (9) and Code (10).
     require_ok(|vb|::canonical_section_order_rank(9u8) < |vb|::canonical_section_order_rank(12u8));
     require_ok(|vb|::canonical_section_order_rank(12u8) < |vb|::canonical_section_order_rank(10u8));
@@ -1327,7 +1344,8 @@ public machine test_wasm_lower_storage_and_scalar_primitives(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // FrameAllocator: empty frame = 0, deduplicate place 1, align place 2 to 8 -> total 16, scratch -> 32.
     require_ok(|lss|::frame_total_size(0u64) == 0u64);
     let second_arg: |lss|::FrameAllocPlaceResult = |lss|::frame_alloc_place(@mutable bufs.place_slots[..], 0u64, 0u64, 1u32, 1u64, 1u64);
@@ -1398,7 +1416,8 @@ public machine test_wasm_component_binary_validator(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Encode a valid embedded core Wasm binary (header + Type section) into `body_scratch`.
     let core_h: |leb|::EncodeResult = |mc|::encode_wasm_header(@mutable bufs.body_scratch[..], 0u64);
     require_ok(core_h.status == |leb|::CODEC_OK);
@@ -1488,15 +1507,17 @@ machine bytes_eq_loop(
     byte_index: u64
 ) -> bool8
     requires expected_bytes.length <= actual_bytes.length && byte_index <= expected_bytes.length
-    terminates by expected_bytes.length - byte_index {
-    transition byte_index < expected_bytes.length {
+    terminates by expected_bytes.length - byte_index
+{
+    let outcome: bool8 = match byte_index < expected_bytes.length {
         false -> true,
         _ ->
             match actual_bytes[byte_index] == expected_bytes[byte_index] {
                 false -> false,
                 _ -> bytes_eq_loop(actual_bytes, expected_bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
@@ -1504,7 +1525,8 @@ public machine test_wasm_wit_kebab_ident_and_syntax_rendering(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Kebab-case normalization: camelCase humps, separators + trailing dashes, leading digit, empty fallback.
     let fallback_item: [u8; 4] = [0x69u8, 0x74u8, 0x65u8, 0x6Du8]; // "item"
     let camel_in: [u8; 15] = [
@@ -1580,7 +1602,8 @@ public machine test_wasm_simd_v128_prefixed_encoding_and_address_helpers(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. v128.const: 0xFD, 0x0C, 16 immediate bytes -> 18 bytes total.
     let const_payload: [u8; 16] = [
         0u8, 1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8, 9u8, 10u8, 11u8, 12u8, 13u8, 14u8, 15u8
@@ -1649,7 +1672,8 @@ public machine test_wasm_activation_claim_fixed_tag_and_coro_layout(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Worker coroutine retained-buffer layout offsets match coroutine.rs 1:1.
     let struct_sizes: [u64; 2] = [3u64, 17u64];
     let plan: |la|::WorkerCoroutineLayoutPlan = |la|::compute_worker_coroutine_layout(
@@ -1765,7 +1789,8 @@ public machine test_wasm_stackifier_flat_scope_opens_and_rpo_pred_csr(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.topo_order[0u64];
     // 1. Flat scope_opens sorting: open_pos ASC, close_pos DESC, Forward (false) before Loop (true) on tie.
     mutable opens: [|cfg|::ScopeOpenEntry; 4] = [
@@ -1832,7 +1857,8 @@ public machine test_wasm_stackifier_scope_crossing_dsu(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.topo_order[0u64];
     // Matches Rust `forward_span_crossings_dsu_matches_naive_fixpoint` Case 1:
     // Loops: [1..=4], [2..=4], [5..=7]
@@ -1869,7 +1895,8 @@ public machine test_wasm_codec_validator_wit_and_storage_soundness(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. OP_DROP_TAG no longer collides with OP_I64_ADD and encodes to 0x1A; OP_I32_ADD encodes to 0x6A.
     require_ok(|lss|::OP_DROP_TAG != |am|::OP_I64_ADD);
     let drop_res: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|lss|::OP_DROP_TAG));
@@ -2092,7 +2119,8 @@ public machine test_private_arena_address_carriers(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable layout: |mav|::WasmMemoryLayout = |mav|::finalize_memory_layout(false, false, false, 0, 0);
     let core32: |leb|::EncodeResult = |mav|::encode_private_memory(layout, @mutable bufs.module_bytes[..], 0, @mutable bufs.bytes_buf[..]);
     require_ok(core32.status == |leb|::CODEC_OK && core32.next_cursor == 24);
@@ -2115,7 +2143,8 @@ public machine test_component_allocator_uses_the_validated_private_memory(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable state: |emit|::WasmWorkspace;
     mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
     mutable val_type_pool: [u8; 128];
@@ -2229,7 +2258,8 @@ public machine test_wired_all_wasm_direct_entrypoints(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable state: |emit|::WasmWorkspace;
     mutable name_pool: [u8; 256];
     let count: u64 = |entry|::wasm_core_module_plan_exports(|emit|::CoreEntry::Function, 0u32, 0u32, "main", @mutable state, @mutable name_pool[..]);
@@ -2244,7 +2274,8 @@ public machine test_wasm_arithmetic_helper_range_pool_and_fail_closed(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ranges: [|ia|::WasmHelperRange; 3] = zero_value::<[|ia|::WasmHelperRange; 3]>();
     mutable pool: [|am|::WasmOp; 3] = zero_value::<[|am|::WasmOp; 3]>();
 
@@ -2283,7 +2314,8 @@ public machine test_scalar_bit_ops_and_rotate_encoding(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify exact WebAssembly spec bytecode encoding for clz/ctz/rotl/rotr.
     let r_i32_clz: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_CLZ));
     require_ok(r_i32_clz.status == |leb|::CODEC_OK && r_i32_clz.next_cursor == 1u64 && bufs.bytes_buf[0] == 0x67u8);
@@ -2496,7 +2528,8 @@ public machine test_zext_sext_lowering_and_drop_stack_validation(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive end-to-end lowering: zext (u32 -> u64, width 16) and sext (i32 -> i64, width 16).
     mutable program: |ir|::AbstractOperationProgram;
     mutable ab_functions: [|ir|::AbstractFunctionEntry; 4];
@@ -2657,7 +2690,8 @@ machine init_300_wit_fields(
 )
     requires fields.length == 300u64
     requires index <= 300u64
-    terminates by 300u64 - index {
+    terminates by 300u64 - index
+{
     match index >= 300u64 {
         true -> {},
         false -> {
@@ -2667,7 +2701,7 @@ machine init_300_wit_fields(
             };
             init_300_wit_fields(fields, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_100_wit_topo_csr(
@@ -2678,7 +2712,8 @@ machine init_100_wit_topo_csr(
     requires dep_offsets.length == 101u64
     requires dep_targets.length == 98u64
     requires index <= 100u64
-    terminates by 100u64 - index {
+    terminates by 100u64 - index
+{
     match index >= 100u64 {
         true -> {
             dep_offsets[100u64] = 98u64;
@@ -2695,7 +2730,7 @@ machine init_100_wit_topo_csr(
             };
             init_100_wit_topo_csr(dep_offsets, dep_targets, index + 1u64)
         }
-    }
+    };
 }
 
 machine poison_u64_buf(
@@ -2703,14 +2738,15 @@ machine poison_u64_buf(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index >= buffer.length {
         true -> {},
         false -> {
             buffer[index] = 999999u64;
             poison_u64_buf(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_wit_record_layout_and_topo_csr(
@@ -2718,7 +2754,8 @@ public machine test_unbounded_wit_record_layout_and_topo_csr(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 300-field record (> 256 legacy cap): 150 pairs of (u8, u64) = 150 * 16 = 2400 bytes, align 8, flat 300.
     mutable field_kinds: [u8; 300];
     init_300_wit_fields(@mutable field_kinds[..], 0u64);
@@ -2805,7 +2842,8 @@ public machine test_wasm_peephole_compaction(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors Rust `folds_multibyte_locals_and_discarded_values` + cascading folds.
     bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
     bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 128u32);
@@ -2858,7 +2896,8 @@ public machine test_wasm_rotate_selection(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Classify a 12-op wrapping i64.shr_u policy helper (mirrors `rotate.rs::policy`).
     bufs.ops[0u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
     bufs.ops[1u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, 2u32);
@@ -2990,16 +3029,18 @@ machine build_word_reduction_ops(
     op_kind: u8
 ) -> u64
     requires ops.length >= 128u64 && word_count <= 10u32
-    ensures result <= ops.length {
+    ensures result <= ops.length
+{
     let after_words: u64 = step(ops, 0u32, word_count, op_kind, 0u64);
-    transition after_words + 2u64 <= ops.length && word_count >= 2u32 {
+    let outcome: u64 = match after_words + 2u64 <= ops.length && word_count >= 2u32 {
         true -> {
             ops[after_words] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 30u32 + word_count - 1u32);
             ops[after_words + 1u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
             after_words + 2u64
         },
         false -> after_words
-    }
+    };
+    outcome
 
     machine step(
         destination: @mutable [|am|::WasmOp],
@@ -3010,8 +3051,9 @@ machine build_word_reduction_ops(
     ) -> u64
         requires destination.length >= 128u64 && total <= 10u32 && index <= total && cursor <= (index as u64) * 9u64
         ensures result <= 90u64
-        terminates by total - index {
-        transition index >= total {
+        terminates by total - index
+    {
+        let outcome: u64 = match index >= total {
             true -> cursor,
             false -> {
                 let word_local: u32 = index + 1u32;
@@ -3020,7 +3062,7 @@ machine build_word_reduction_ops(
                 destination[cursor + 2u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_GET, 0u32);
                 destination[cursor + 3u64] = |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, 8u64 * (index as u64));
                 destination[cursor + 4u64] = |am|::wasm_op_u32(|am|::OP_LOCAL_SET, word_local);
-                transition index == 0u32 {
+                match index == 0u32 {
                     true -> step(destination, index + 1u32, total, kind, cursor + 5u64),
                     false -> {
                         let prev_local: u32 = match index == 1u32 {
@@ -3035,7 +3077,8 @@ machine build_word_reduction_ops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3044,7 +3087,8 @@ public machine test_wasm_reduction_lowering(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_ADD) == |simd|::SUBOP_I64X2_ADD);
     require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_XOR) == |simd|::SUBOP_V128_XOR);
     require_ok(|entry|::wasm_reduction_vector_subop(|am|::OP_I64_OR) == |simd|::SUBOP_V128_OR);
@@ -3103,7 +3147,8 @@ public machine test_wasm_reduction_balanced_and_square(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable read_counts: [u8; 81] = zero_value::<[u8; 81]>();
     mutable terms: [|red|::ReductionTerm; 64] = zero_value::<[|red|::ReductionTerm; 64]>();
     mutable out_ops: [|am|::WasmOp; 128] = zero_value::<[|am|::WasmOp; 128]>();
@@ -3182,7 +3227,8 @@ public machine test_wasm_arithmetic_exposure(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ADD));
     require_ok(|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_ROTL));
     require_ok(!|entry|::wasm_is_binary_arithmetic_op(|am|::OP_I64_DIV_U));
@@ -3370,7 +3416,8 @@ public machine test_wasm_vectorize_diff_diamond(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable blocks: [|ir|::AbstractBlockEntry; 4] = zero_value::<[|ir|::AbstractBlockEntry; 4]>();
     mutable terminators: [|ir|::AbstractTerminatorEntry; 4] = zero_value::<[|ir|::AbstractTerminatorEntry; 4]>();
     mutable operations: [|ir|::AbstractOperationEntry; 8] = zero_value::<[|ir|::AbstractOperationEntry; 8]>();
@@ -3522,7 +3569,8 @@ public machine test_wasm_scalar_carrier_shift_and_checked_conversion(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify OP_I32_GE_U encodes canonically as 0x4F.
     let enc_geu32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_I32_GE_U));
     require_ok(enc_geu32.status == |leb|::CODEC_OK && enc_geu32.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x4Fu8);
@@ -3569,7 +3617,8 @@ public machine test_wasm_vectorize_schedule(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
     mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
     mutable reused: [bool8; 8] = zero_value::<[bool8; 8]>();
@@ -3716,7 +3765,8 @@ public machine test_wasm_vectorize_narrow(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable functions: [|vnarrow|::NarrowFunctionEntry; 4] = zero_value::<[|vnarrow|::NarrowFunctionEntry; 4]>();
     mutable ops: [|vnarrow|::NarrowOpEntry; 24] = zero_value::<[|vnarrow|::NarrowOpEntry; 24]>();
 
@@ -3935,8 +3985,9 @@ machine count_op_kind(
     accumulator: u64
 ) -> u64
     requires count <= ops.length && cursor <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> accumulator,
         true -> {
             let hit: u64 = match ops[cursor].kind == kind {
@@ -3949,7 +4000,8 @@ machine count_op_kind(
             };
             count_op_kind(ops, count, kind, cursor + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_simd_subop(
@@ -3960,8 +4012,9 @@ machine count_simd_subop(
     accumulator: u64
 ) -> u64
     requires count <= ops.length && cursor <= count
-    terminates by count - cursor {
-    transition cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         false -> accumulator,
         true -> {
             let hit: u64 = match ops[cursor].kind == |am|::OP_PREFIXED && ops[cursor].subopcode == subop {
@@ -3974,7 +4027,8 @@ machine count_simd_subop(
             };
             count_simd_subop(ops, count, subop, cursor + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_wasm_vectorize_emit(
@@ -3982,7 +4036,8 @@ public machine test_wasm_vectorize_emit(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify OP_F32_CONST encodes canonically as 0x43 + 4 LE bytes (1.0f32 = 0x3F800000).
     let enc_f32: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_u32(|am|::OP_F32_CONST, 0x3F800000u32));
     require_ok(enc_f32.status == |leb|::CODEC_OK && enc_f32.next_cursor == 5u64);
@@ -4152,7 +4207,8 @@ public machine test_wasm_vectorize_recognize_end_to_end(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable params: [|vrec|::RecHeaderParam; 4] = zero_value::<[|vrec|::RecHeaderParam; 4]>();
     mutable prefix_ops: [|vrec|::RecOpEntry; 8] = zero_value::<[|vrec|::RecOpEntry; 8]>();
     mutable tail_ops: [|vrec|::RecOpEntry; 12] = zero_value::<[|vrec|::RecOpEntry; 12]>();
@@ -4429,14 +4485,15 @@ machine fill_worker_ids(
     index: u64
 )
     requires ids.length == 72u64 && index <= 72u64
-    terminates by 72u64 - index {
-    transition index == 72u64 {
+    terminates by 72u64 - index
+{
+    match index == 72u64 {
         true -> {},
         false -> {
             ids[index] = 171u64 - index;
             fill_worker_ids(ids, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_wasm_float_ops_and_worker_topo_order(
@@ -4444,7 +4501,8 @@ public machine test_wasm_float_ops_and_worker_topo_order(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Canonical encoding check for newly added float opcodes (`f32.add`, `f64.promote_f32`, `0xFC` saturating trunc).
     let e_f32_add: |leb|::EncodeResult = |mc|::encode_wasm_op(@mutable bufs.bytes_buf[..], 0u64, |am|::wasm_op_simple(|am|::OP_F32_ADD));
     require_ok(e_f32_add.status == |leb|::CODEC_OK && e_f32_add.next_cursor == 1u64 && bufs.bytes_buf[0u64] == 0x92u8);
@@ -4629,7 +4687,8 @@ public machine test_wasm_atomic_event_and_bswap_emitters(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out_ops: [|am|::WasmOp; 64] = zero_value::<[|am|::WasmOp; 64]>();
     mutable local_types: [u8; 16] = zero_value::<[u8; 16]>();
 
@@ -4746,7 +4805,8 @@ public machine test_wasm_shadow_stack_wcsu_twins(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Acyclic 3-node diamond: 0 -> {1, 2}, 1 -> 2. Max path = 100 + 200 + 300 = 600.
     let frames: [u64; 3] = [100u64, 200u64, 300u64];
     let diamond_adj: [u8; 9] = [0u8, 1u8, 1u8, 0u8, 0u8, 1u8, 0u8, 0u8, 0u8];
@@ -4783,8 +4843,9 @@ public machine test_wasm_shadow_stack_wcsu_twins(
         node: u64
     )
         requires frames_out.length == 24u64 && adj_out.length == 576u64 && node <= 24u64
-        terminates by 24u64 - node {
-        transition node == 24u64 {
+        terminates by 24u64 - node
+    {
+        match node == 24u64 {
             true -> {},
             false -> {
                 frames_out[node] = 100u64;
@@ -4796,7 +4857,7 @@ public machine test_wasm_shadow_stack_wcsu_twins(
                 };
                 fill_wcsu_chain(frames_out, adj_out, node + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -4805,7 +4866,8 @@ public machine test_emit_field_load_store_and_byte_scan_equal(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ab_functions: [|ir|::AbstractFunctionEntry; 2];
     mutable ab_blocks: [|ir|::AbstractBlockEntry; 2];
     mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 2];
@@ -5118,7 +5180,8 @@ public machine test_emit_frame_address_utf8_and_memory64_byte_ops(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ab_functions: [|ir|::AbstractFunctionEntry; 2];
     mutable ab_blocks: [|ir|::AbstractBlockEntry; 2];
     mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 2];
@@ -5413,7 +5476,8 @@ public machine test_emit_live_rotate_selection_and_peephole_compaction(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ab_functions: [|ir|::AbstractFunctionEntry; 2];
     mutable ab_blocks: [|ir|::AbstractBlockEntry; 2];
     mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 2];
@@ -5686,7 +5750,8 @@ machine bytes_contain(
     byte_length: u64,
     needle: u8
 ) -> bool8
-    requires byte_length <= bytes.length {
+    requires byte_length <= bytes.length
+{
     scan(bytes, byte_length, 0u64, needle)
 
     machine scan(
@@ -5696,15 +5761,17 @@ machine bytes_contain(
         target: u8
     ) -> bool8
         requires limit <= data.length && index <= limit
-        terminates by limit - index {
-        match index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> false,
             true ->
-                match data [index] == target {
+                match data[index] == target {
                     true -> true,
                     false -> scan(data, limit, index + 1u64, target)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -5713,7 +5780,8 @@ public machine test_signed_compare_inversion_and_zero_eq_folding(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Live emit_program on mixed-sign comparisons:
     //    fn0(u: u32, s: i32) -> bool (u == s): emits i32.lt_s; i32.eqz -> folds to i32.ge_s (0x4E).
     //    fn1(u: u64, s: i64) -> bool (u == s): emits i64.lt_s; i32.eqz -> folds to i64.ge_s (0x59).
@@ -5933,7 +6001,8 @@ public machine test_optimize_function_locals_and_constant_casts(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Constant-cast folding and chained i64.const -> i32.wrap -> i32.eq -> i32.eqz.
     bufs.ops[0u64] = |am|::wasm_op_i64(|am|::OP_I64_CONST, 0x000000010000002Au64);
     bufs.ops[1u64] = |am|::wasm_op_simple(|am|::OP_I32_WRAP_I64);
@@ -6126,7 +6195,8 @@ public machine test_v128_validation_and_live_reductions(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable func_types: [|mc|::WasmFuncTypeSpan; 18];
     mutable val_type_pool: [u8; 16];
     mutable locals_pool: [u8; 16];
@@ -6543,14 +6613,15 @@ public machine test_v128_validation_and_live_reductions(
         val_type: u8
     )
         requires count <= dst.length && index <= count
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        match index >= count {
             true -> {},
             false -> {
                 dst[index] = val_type;
                 fill_val_type(dst, index + 1u64, count, val_type)
             }
-        }
+        };
     }
 }
 
@@ -6559,7 +6630,8 @@ public machine test_emit_live_arithmetic_exposure(
 )
     satisfies WasmTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ab_functions: [|ir|::AbstractFunctionEntry; 3];
     mutable ab_blocks: [|ir|::AbstractBlockEntry; 3];
     mutable ab_terminators: [|ir|::AbstractTerminatorEntry; 3];
@@ -6720,15 +6792,17 @@ public machine test_emit_live_arithmetic_exposure(
         needle: u8
     ) -> bool8
         requires end <= bytes.length && cursor <= end
-        terminates by end - cursor {
-        transition cursor >= end {
+        terminates by end - cursor
+    {
+        let outcome: bool8 = match cursor >= end {
             true -> false,
             false ->
                 match bytes[cursor] == needle {
                     true -> true,
                     false -> scan_range_for_byte(bytes, cursor + 1u64, end, needle)
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_local_runs(
@@ -6739,17 +6813,19 @@ public machine test_emit_live_arithmetic_exposure(
     ) -> u64
         requires end <= bytes.length && cursor <= end
         ensures result <= end
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> cursor,
             false -> {
                 let run_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor);
-                transition run_len.status != |leb|::CODEC_OK || run_len.next_cursor >= end {
+                match run_len.status != |leb|::CODEC_OK || run_len.next_cursor >= end {
                     true -> end,
                     false -> skip_local_runs(bytes, run_len.next_cursor + 1u64, end, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_target_code_body(
@@ -6758,13 +6834,14 @@ public machine test_emit_live_arithmetic_exposure(
         body_end: u64,
         needle: u8
     ) -> bool8
-        requires body_end <= bytes.length && body_start <= body_end {
+        requires body_end <= bytes.length && body_start <= body_end
+    {
         let local_groups: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, body_start);
         let groups_cursor: u64 = local_groups.next_cursor;
-        transition local_groups.status != |leb|::CODEC_OK {
+        let outcome: bool8 = match local_groups.status != |leb|::CODEC_OK {
             true -> false,
             false -> {
-                transition groups_cursor > body_end {
+                match groups_cursor > body_end {
                     true -> false,
                     false -> {
                         let code_start: u64 = skip_local_runs(bytes, groups_cursor, body_end, local_groups.value as u64);
@@ -6772,7 +6849,8 @@ public machine test_emit_live_arithmetic_exposure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_code_body(
@@ -6783,19 +6861,21 @@ public machine test_emit_live_arithmetic_exposure(
         needle: u8
     ) -> bool8
         requires sec_end <= bytes.length && cursor <= sec_end
-        terminates by target_index {
+        terminates by target_index
+    {
         let body_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor);
         let body_start: u64 = body_len.next_cursor;
         let body_end: u64 = body_start +% (body_len.value as u64);
-        transition body_len.status != |leb|::CODEC_OK || body_start > sec_end || body_end < body_start || body_end > sec_end {
+        let outcome: bool8 = match body_len.status != |leb|::CODEC_OK || body_start > sec_end || body_end < body_start || body_end > sec_end {
             true -> false,
             false -> {
-                transition target_index == 0u64 {
+                match target_index == 0u64 {
                     false -> find_code_body(bytes, body_end, sec_end, target_index - 1u64, needle),
                     true -> scan_target_code_body(bytes, body_start, body_end, needle)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enter_code_section(
@@ -6805,7 +6885,8 @@ public machine test_emit_live_arithmetic_exposure(
         target_index: u64,
         needle: u8
     ) -> bool8
-        requires sec_end <= bytes.length && sec_start <= sec_end {
+        requires sec_end <= bytes.length && sec_start <= sec_end
+    {
         let fn_count: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, sec_start);
         let bodies_start: u64 = fn_count.next_cursor;
         transition fn_count.status != |leb|::CODEC_OK || bodies_start > sec_end || target_index >= (fn_count.value as u64) {
@@ -6820,7 +6901,8 @@ public machine test_emit_live_arithmetic_exposure(
         size_u64: u64,
         total_len: u64
     ) -> u64
-        requires cursor < total_len && sec_start <= total_len {
+        requires cursor < total_len && sec_start <= total_len
+    {
         let sec_end: u64 = sec_start +% size_u64;
         transition sec_end < sec_start || sec_end <= cursor || sec_end > total_len {
             true -> 0u64,
@@ -6836,21 +6918,22 @@ public machine test_emit_live_arithmetic_exposure(
         needle: u8
     ) -> bool8
         requires total_len <= bytes.length && cursor <= total_len
-        terminates by total_len - cursor {
-        transition cursor >= total_len {
+        terminates by total_len - cursor
+    {
+        let outcome: bool8 = match cursor >= total_len {
             true -> false,
             false -> {
                 let sec_id: u8 = bytes[cursor];
                 let sec_len: |leb|::DecodeU32Result = |leb|::decode_u32(bytes, cursor + 1u64);
                 let sec_start: u64 = sec_len.next_cursor;
-                transition sec_len.status != |leb|::CODEC_OK || sec_start > total_len {
+                match sec_len.status != |leb|::CODEC_OK || sec_start > total_len {
                     true -> false,
                     false -> {
                         let sec_end: u64 = section_end_checked(cursor, sec_start, sec_len.value as u64, total_len);
-                        transition sec_end <= cursor || sec_end > total_len {
+                        match sec_end <= cursor || sec_end > total_len {
                             true -> false,
                             false -> {
-                                transition sec_id == 10u8 {
+                                match sec_id == 10u8 {
                                     false -> find_code_section(bytes, sec_end, total_len, target_index, needle),
                                     true ->
                                         match sec_start <= sec_end {
@@ -6863,7 +6946,8 @@ public machine test_emit_live_arithmetic_exposure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine code_body_has_byte(

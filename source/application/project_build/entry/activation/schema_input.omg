@@ -27,7 +27,7 @@ machine case_members(
     vm: @|storage|::InterpreterState,
     owner: u64
 ) -> CaseMembers {
-    transition {
+    let outcome: CaseMembers = match {
         !|fields|::gated_record(records, owner, 6) -> CaseMembers { .. },
         _ -> {
             let identity: |record|::Member = |record|::structural(|catalog|::find_field(semantic, identities, records, owner, "identity"));
@@ -47,7 +47,8 @@ machine case_members(
                 retired_count: |record|::unsigned(64, |catalog|::find_field(semantic, identities, records, owner, "retired_payload_identity_count"))
             }
         }
-    }
+    };
+    outcome
 }
 
 data Members [copy] {
@@ -69,7 +70,7 @@ machine members(
     vm: @|storage|::InterpreterState,
     owner: u64
 ) -> Members {
-    transition {
+    let outcome: Members = match {
         !|fields|::gated_record(records, owner, 9) -> Members { .. },
         _ ->
             Members {
@@ -98,7 +99,8 @@ machine members(
                 ),
                 retired_case_count: |record|::unsigned(64, |catalog|::find_field(semantic, identities, records, owner, "retired_case_identity_count"))
             }
-    }
+    };
+    outcome
 }
 
 machine complete(
@@ -129,12 +131,14 @@ machine write_words(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match {
         index >= input.length -> true,
         !|storage|::append_initial_scalar(vm, root, |storage|::path_append(path, |storage|::SEG_KIND_INDEX, index), |values|::u64_val(input[index])) -> false,
         _ -> write_words(vm, root, path, input, index + 1)
-    }
+    };
+    outcome
 }
 
 machine write_cases(
@@ -147,12 +151,14 @@ machine write_cases(
     index: u64
 ) -> bool8
     requires index <= input.length
-    terminates by input.length - index {
-    transition {
+    terminates by input.length - index
+{
+    let outcome: bool8 = match {
         index >= input.length -> true,
         !write_case(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), item, binding, @input[index]) -> false,
         _ -> write_cases(vm, root, array, item, binding, input, index + 1)
-    }
+    };
+    outcome
 }
 
 machine populate(
@@ -195,14 +201,14 @@ public machine stage(
     let schema: Members = members(semantic, identities, records, vm, owner);
     let item: CaseMembers = case_members(semantic, identities, records, vm, schema.cases.element);
     let binding: |fields|::Binding = |fields|::bind(semantic, identities, records, schema.fields.element);
-    transition {
+    let outcome: u64 = match {
         vm.frame_depth != 0 || !complete(schema, item) || !|fields|::complete(binding) -> 0,
         _ -> {
             let previous: u64 = vm.next_root_id;
             let cells: u64 = vm.cell_count;
             let cases: u64 = vm.case_count;
             let root: u64 = |storage|::fresh_root_id(vm);
-            transition root != 0 && populate(vm, root, schema, item, binding, input) {
+            match root != 0 && populate(vm, root, schema, item, binding, input) {
                 true -> root,
                 false -> {
                     vm.next_root_id = previous;
@@ -212,7 +218,8 @@ public machine stage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_case(

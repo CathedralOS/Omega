@@ -19,7 +19,8 @@ public trait CheckSiteTests {
 public data CheckSiteTestFn = machine(bufs: @mutable CheckSiteTestBufs) crashes? Trap;
 
 public machine with_check_site_bufs<const Test: CheckSiteTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CheckSiteTestBufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_check_site_bufs<const Test: CheckSiteTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -37,7 +39,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -46,7 +49,8 @@ machine require_true(
 machine write_sample_path(
     buffer: @mutable [u8]
 )
-    requires buffer.length >= 7u64 {
+    requires buffer.length >= 7u64
+{
     buffer[0u64] = 97u8;
     buffer[1u64] = 47u8;
     buffer[2u64] = 98u8;
@@ -60,7 +64,8 @@ public machine test_withheld_and_revealed_formatting_and_equality(
     bufs: @mutable CheckSiteTestBufs
 )
     satisfies CheckSiteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     write_sample_path(@mutable bufs.path_a[..]);
     write_sample_path(@mutable bufs.path_b[..]);
 
@@ -100,13 +105,23 @@ machine fill_long_path_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     transition index < buffer.length {
         false -> {},
-        true -> {
-            buffer[index] = (97u64 + (index % 26u64)) as u8;
-            fill_long_path_loop(buffer, index + 1u64)
-        }
+        true -> fill_long_path_loop_advance(buffer, index)
+    }
+
+    machine fill_long_path_loop_advance(
+        buffer: @mutable [u8],
+        index: u64
+    )
+        requires index <= buffer.length
+        terminates by buffer.length - index
+        requires index < buffer.length
+    {
+        buffer[index] = (97u64 + (index % 26u64)) as u8;
+        fill_long_path_loop(buffer, index + 1u64)
     }
 }
 
@@ -114,7 +129,8 @@ public machine test_unbounded_slice_check_site_beyond_160_bytes_and_truncation(
     bufs: @mutable CheckSiteTestBufs
 )
     satisfies CheckSiteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 180-byte file path exceeds former 128-byte and 160-byte fixed caps.
     mutable path_a: [u8; 180];
     mutable path_b: [u8; 180];

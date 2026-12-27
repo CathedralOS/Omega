@@ -4,13 +4,14 @@ machine count_down(limit: u64, cur: u64) -> u64
     terminates?
 {
     let next_cur: u64 = cur;
-    match next_cur < limit {
+    let outcome: u64 = match next_cur < limit {
         true -> {
             let rem: u64 = limit - cur;
             rem
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine alias_local(a: u64, b: u64) -> u64
@@ -18,7 +19,7 @@ machine alias_local(a: u64, b: u64) -> u64
 {
     let base: u64 = a + 1u64;
     let snap: u64 = base;
-    match snap <= b {
+    transition snap <= b {
         true -> b - base,
         false -> 0u64
     }
@@ -31,7 +32,7 @@ machine need_len_16(buf: @[u8]) -> u64
 }
 
 machine check_disj_len(buf: @[u8], flag: bool8) -> u64 {
-    match flag || buf.length != 16u64 {
+    transition flag || buf.length != 16u64 {
         true -> 0u64,
         false -> need_len_16(buf)
     }
@@ -43,7 +44,7 @@ machine narrow_signed_ops(enc: u8) -> i8
     let neg: bool8 = (enc & 16u8) != 0u8;
     let exp: u8 = (enc >> 2u8) & 3u8;
     let frac: u8 = enc & 3u8;
-    match exp == 3u8 {
+    let outcome: i8 = match exp == 3u8 {
         true -> 0i8,
         false -> {
             let mag: u8 = match exp == 0u8 {
@@ -55,7 +56,8 @@ machine narrow_signed_ops(enc: u8) -> i8
                 false -> mag as i8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine narrow_i8_i16_arith(x: i8, y: i16) -> i16
@@ -66,7 +68,7 @@ machine narrow_i8_i16_arith(x: i8, y: i16) -> i16
     let q8: i8 = sum8 / 2i8;
     let scaled: i16 = (sum8 as i16) * 2i16;
     let diff16: i16 = (0i16 - y) + scaled;
-    match q8 == -3i8 {
+    transition q8 == -3i8 {
         true -> diff16,
         false -> 0i16
     }

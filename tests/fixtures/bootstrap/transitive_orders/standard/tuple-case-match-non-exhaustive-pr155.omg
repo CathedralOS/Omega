@@ -3,7 +3,7 @@ data Tag [copy] {
     case Beta;
 }
 machine bad(a: Tag, b: Tag) -> u8 {
-    match (a, b) {
+    transition (a, b) {
         (Tag::Alpha, Tag::Alpha) -> 1u8,
         (Tag::Beta, _) -> 2u8
     }

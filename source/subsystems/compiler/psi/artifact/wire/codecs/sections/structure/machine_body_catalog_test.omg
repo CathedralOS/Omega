@@ -23,7 +23,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -35,7 +36,8 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -44,7 +46,8 @@ machine require_error_result(
     expected_status: u8,
     expected_offset: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(result.status == expected_status);
     require_true(result.next == expected_offset);
     require_true(result.row.start == 0u64);
@@ -63,7 +66,8 @@ machine write_u32_scalar_type(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let scalar: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
         sub_tag: 2u8,
@@ -79,7 +83,8 @@ machine write_u32_value_declaration(
     value_id: u64,
     qualifications: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, value_id));
     write_u32_scalar_type(writer, buffer);
     require_ok(|wire|::write_u64(writer, buffer, qualifications));
@@ -91,7 +96,8 @@ machine write_structural_argument(
     place_id: u64,
     access_tag: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, place_id));
     require_ok(|wire|::write_u8(writer, buffer, access_tag));
     require_ok(|wire|::write_len(writer, buffer, 0u64));
@@ -104,7 +110,8 @@ machine write_minimal_machine_header(
     assembly_target: u8,
     entry_block: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_id(writer, buffer, machine_id));
     require_ok(|wire|::write_u8(writer, buffer, assembly_target));
     require_ok(|wire|::write_optional_id(writer, buffer, false, 0u64));
@@ -120,7 +127,8 @@ machine write_minimal_machine_header(
 
 public machine test_trapping_integer_inputs()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(1);
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: 0 };
     require_true(|catalog|::decode_trapping_integer(@mutable reader, "\x00").inputs.status == |codec|::CODEC_ERR_INVALID_TAG);
@@ -132,7 +140,8 @@ public machine test_trapping_integer_inputs()
     )
         requires primitive >= 1, primitive <= 8
         terminates by 8u8 - primitive
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable buffer: [u8; 19];
         mutable writer: |wire|::WireWriter = |wire|::WireWriter { offset: 0, role: |wire|::ROLE_CLOSED_PUBLICATION };
         let unary: bool8 = primitive == 8;
@@ -172,7 +181,8 @@ machine check_completion(
     end: u64,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable stats: |catalog|::MachineSyncScanState = |catalog|::zero_machine_sync_scan_state();
     mutable unused: [u8; 1];
     require_true(|catalog|::scan_machine_body_sync(bytes, start, end, false, |catalog|::SYNC_SCAN_STATS, @mutable stats, @mutable unused[..0]) == |codec|::CODEC_OK);
@@ -185,7 +195,8 @@ machine check_completion(
 
 public machine test_rust_scalar_machine_stops_at_contract_boundary()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact Rust wire bytes for `tick` machine fields 1..12 (196 bytes) flanked
     // by a 2-byte prefix and a 4-byte sentinel standing in for field 13 (`contract`).
     mutable buffer: [u8; 202];
@@ -263,7 +274,8 @@ machine build_rich_structural_machine(
     field_id: u64,
     atomic_id: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
     // Field 1: machine id = 7
@@ -751,7 +763,8 @@ machine build_rich_structural_machine(
 
 public machine test_operation_obligation_candidates()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 2048];
     let length: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 2, 10);
     match length <= buffer.length {
@@ -786,7 +799,8 @@ public machine test_operation_obligation_candidates()
 machine check_candidates(
     body: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // A single full bucket exercises misses on unrelated operations.
     check_candidate(body, 7, 101, 1); // Exact addition
     check_candidate(body, 7, 104, 1); // Reference window
@@ -851,7 +865,8 @@ machine check_candidate(
     obligation: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check_candidate_match(body, owner, obligation, expected, false)
 }
 
@@ -862,7 +877,8 @@ machine check_candidate_match(
     expected: u64,
     ambiguous: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sites: |evidence|::SiteMatches;
     sites.work.limit = 128;
     mutable keys: [|prefix|::IdentitySlot; 1];
@@ -905,7 +921,8 @@ machine check_candidate_match(
 // the selected main is empty. Indexing must stop before the trailer.
 public machine test_index_integer_goal_payloads()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 25];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_id(@mutable writer, @mutable bytes[..], 1));
@@ -924,7 +941,8 @@ public machine test_index_integer_goal_payloads()
     )
         crashes? Trap
         requires tag >= 24 && tag <= 32
-        terminates by 32u8 - tag {
+        terminates by 32u8 - tag
+    {
         mutable cursor: |wire|::WireReader;
         require_ok(|catalog|::skip_operation_kind_payload_pub(@mutable cursor, bytes, tag));
         require_true(cursor.offset == 24);
@@ -937,7 +955,8 @@ public machine test_index_integer_goal_payloads()
 
 public machine test_rich_structural_machine_and_all_truncations()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 2048];
     let body_length: u64 = build_rich_structural_machine(@mutable buffer[..], 104, 2, 10);
     match body_length > 400u64 && body_length < 2040u64 {
@@ -975,15 +994,16 @@ machine check_every_truncated_prefix(
 )
     requires prefix_length <= full_length && full_length <= encoded.length
     terminates by full_length - prefix_length
-    crashes? Trap {
-    transition prefix_length < full_length {
+    crashes? Trap
+{
+    match prefix_length < full_length {
         true -> {
             let truncated: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(@encoded[0u64..prefix_length], 0u64);
             require_error_result(truncated, |codec|::CODEC_ERR_UNEXPECTED_END, 0u64);
             check_every_truncated_prefix(encoded, prefix_length + 1u64, full_length)
         },
         _ -> {}
-    }
+    };
 }
 
 // ============================================================================
@@ -993,7 +1013,8 @@ machine check_every_truncated_prefix(
 
 public machine test_block_order_and_structural_parameter_positions()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_u8(@mutable writer, @mutable buffer[..], 255u8));
@@ -1038,7 +1059,8 @@ public machine test_block_order_and_structural_parameter_positions()
         block: u64,
         structural_count: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|wire|::write_id(writer, bytes, block));
         require_ok(|wire|::write_len(writer, bytes, 0u64)); // scalar parameters
         require_ok(|wire|::write_len(writer, bytes, 0u64)); // erased scalars
@@ -1052,7 +1074,8 @@ public machine test_block_order_and_structural_parameter_positions()
         place: u64,
         position: u32
     ) -> u64
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|wire|::write_id(writer, bytes, place));
         let offset: u64 = writer.offset;
         require_ok(|wire|::write_u32(writer, bytes, position));
@@ -1070,7 +1093,8 @@ public machine test_block_order_and_structural_parameter_positions()
         bytes: @mutable [u8],
         edge: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(|wire|::write_len(writer, bytes, 0u64)); // operations
         require_ok(|wire|::write_u8(writer, bytes, 13u8)); // ReturnUnit
         require_ok(|wire|::write_id(writer, bytes, edge));
@@ -1085,7 +1109,8 @@ public machine test_block_order_and_structural_parameter_positions()
 
 public machine test_header_and_metadata_refusals()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let machine_id_offset: u64 = writer.offset;
@@ -1159,7 +1184,8 @@ public machine test_header_and_metadata_refusals()
 
 public machine test_operation_terminator_and_assembly_exit_refusals()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_minimal_machine_header(@mutable writer, @mutable buffer[..], 3u64, 1u8, 1u64);
@@ -1270,7 +1296,8 @@ public machine test_operation_terminator_and_assembly_exit_refusals()
 
 public machine test_cpu_supports_operation_tags()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Test CpuSupports invalid arch/feature tags
     mutable cpu_buffer: [u8; 160];
     mutable cpu_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1323,7 +1350,8 @@ public machine test_cpu_supports_operation_tags()
 
 public machine test_cpu_supports_proposition_tags()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_feature(0, 20, |codec|::CODEC_OK);
     check_feature(0, 21, |codec|::CODEC_OK);
     check_feature(1, 5, |codec|::CODEC_OK);
@@ -1340,7 +1368,8 @@ public machine test_cpu_supports_proposition_tags()
         tag: u8,
         expected_status: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let bytes: [u8; 7] = [1, 0, 0, 0, 30, architecture, tag];
         mutable reader: |wire|::WireReader = |wire|::reader_new();
         require_true(|tables|::read(@mutable reader, @bytes[..], |tables|::Mode::Framed).status == expected_status);
@@ -1350,7 +1379,8 @@ public machine test_cpu_supports_proposition_tags()
 
 public machine test_ranked_tuple_width_refusal()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mismatched rank edge tuple width (header has 2 entries, edge has 1) fails closed.
     mutable rank_buffer: [u8; 160];
     mutable rank_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1395,7 +1425,8 @@ public machine test_ranked_tuple_width_refusal()
 
 public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusals()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 1024];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let empty_ids: [u64; 0] = [];
@@ -1732,7 +1763,8 @@ public machine test_encoded_ranked_scc_and_structural_body_roundtrip_and_refusal
 
 public machine test_element_view_read_and_subslice_bind_obligations()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_minimal_machine_header(@mutable writer, @mutable buffer[..], 9u64, 0u8, 1u64);
@@ -1821,7 +1853,8 @@ public machine test_element_view_read_and_subslice_bind_obligations()
 
 public machine test_element_view_write_binds_obligation()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_minimal_machine_header(@mutable writer, @mutable buffer[..], 11u64, 0u8, 1u64);
@@ -1895,7 +1928,8 @@ public machine test_element_view_write_binds_obligation()
 
 public machine test_mixed_proof_application_consumes_each_argument()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 96];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     require_ok(|wire|::write_len(@mutable writer, @mutable bytes[..], 1)); // one proof term
@@ -1936,7 +1970,8 @@ public machine test_mixed_proof_application_consumes_each_argument()
 
 public machine test_sync_retry_ranked_scc_roundtrip_and_refusals()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -2041,7 +2076,8 @@ public machine test_sync_retry_ranked_scc_roundtrip_and_refusals()
 
 public machine test_structural_leaf_copy_and_store_field_bind_projection_obligations()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_minimal_machine_header(@mutable writer, @mutable buffer[..], 11u64, 0u8, 1u64);
@@ -2143,7 +2179,8 @@ public machine test_structural_leaf_copy_and_store_field_bind_projection_obligat
 
 public machine test_scalar_and_byte_view_field_stores_bind_projection_obligations()
     satisfies MachineBodyCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     write_minimal_machine_header(@mutable writer, @mutable buffer[..], 11u64, 0u8, 1u64);

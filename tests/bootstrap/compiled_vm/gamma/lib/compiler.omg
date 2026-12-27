@@ -132,12 +132,13 @@ machine open_empty_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(4096u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine close_compiler_state(
@@ -216,11 +217,18 @@ machine verify_allowed_bytes(
     transition offset == source.length {
         true -> true,
         false ->
-            match is_allowed_gamma_byte(source[offset]) {
+            verify_allowed_bytes_advance(source, offset)
+    }
+
+    machine verify_allowed_bytes_advance(source: @[u8], offset: u64) -> bool8
+    requires offset <= source.length
+    terminates by source.length - offset
+    reaches none
+        requires offset != source.length { let selected_branch: bool8 = is_allowed_gamma_byte(source[offset]);
+        transition selected_branch {
                 false -> false,
                 true -> verify_allowed_bytes(source, offset + 1u64)
-            }
-    }
+            } }
 }
 
 machine read_node(
@@ -229,7 +237,7 @@ machine read_node(
 ) -> NodeRecord
     reaches none {
     let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@nodes.run);
-    transition node_id <= (ALL_ONES / NODE_STRIDE) {
+    let outcome: NodeRecord = match node_id <= (ALL_ONES / NODE_STRIDE) {
         false -> NodeRecord {
                 kind: MISSING_NODE,
                 value_a: 0u64,
@@ -239,7 +247,7 @@ machine read_node(
             },
         true -> {
             let offset: u64 = node_id * NODE_STRIDE;
-            transition nodes.length <= raw_bytes.length && nodes.length >= NODE_STRIDE && offset <= nodes.length - NODE_STRIDE && offset <= ALL_ONES - NODE_STRIDE {
+            match nodes.length <= raw_bytes.length && nodes.length >= NODE_STRIDE && offset <= nodes.length - NODE_STRIDE && offset <= ALL_ONES - NODE_STRIDE {
                 false -> NodeRecord {
                         kind: MISSING_NODE,
                         value_a: 0u64,
@@ -259,7 +267,8 @@ machine read_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_node_field(
@@ -270,16 +279,17 @@ machine write_node_field(
 ) -> bool8
     requires field_offset <= 32u64
     reaches none {
-    transition node_id <= (ALL_ONES / NODE_STRIDE) {
+    let outcome: bool8 = match node_id <= (ALL_ONES / NODE_STRIDE) {
         false -> false,
         true -> {
             let base: u64 = node_id * NODE_STRIDE;
-            transition base <= ALL_ONES - field_offset {
+            match base <= ALL_ONES - field_offset {
                 false -> false,
                 true -> |tape_lib|::write_u64_le_at(nodes, base + field_offset, value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_node(
@@ -335,24 +345,78 @@ machine parse_quoted_word(
         reaches none {
         transition cursor == source.length {
             true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: cursor },
-            false -> {
+            false -> step_quoted_advance(source, cursor, decoded_value, decoded_count)
+        }
+
+        machine step_quoted_advance(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length {
                 let current_byte: u8 = source[cursor];
                 let next_position: u64 = cursor + 1u64;
                 transition current_byte == 39u8 {
                     true ->
-                        match decoded_count > 0u64 {
+                        step_quoted_step_2(source, cursor, decoded_value, decoded_count, next_position, current_byte),
+                    false ->
+                        step_quoted_step_3(source, cursor, decoded_value, decoded_count, next_position, current_byte)
+                }
+
+                machine step_quoted_step_2(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte == 39u8 { transition decoded_count > 0u64 {
                             true -> QuotedWordResult { ok: true, value: decoded_value, next_cursor: next_position },
                             false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position }
-                        },
-                    false ->
-                        match decoded_count == 8u64 {
+                        } }
+
+                machine step_quoted_step_3(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8 { transition decoded_count == 8u64 {
                             true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
-                            false -> {
+                            false -> step_quoted_step_4(source, cursor, decoded_value, decoded_count, next_position, current_byte)
+                        }
+
+                    machine step_quoted_step_4(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64 {
                                 transition current_byte == 92u8 {
                                     true ->
-                                        match next_position == source.length {
+                                        step_quoted_step_5(source, cursor, decoded_value, decoded_count, next_position, current_byte),
+                                    false ->
+                                        step_quoted_step_6(source, cursor, decoded_value, decoded_count, next_position, current_byte)
+                                }
+
+                                machine step_quoted_step_5(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64
+                                    requires current_byte == 92u8 { transition next_position == source.length {
                                             true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
-                                            false -> {
+                                            false -> step_quoted_step_7(source, cursor, decoded_value, decoded_count, next_position, current_byte)
+                                        }
+
+                                    machine step_quoted_step_7(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64
+                                    requires current_byte == 92u8
+                                        requires next_position != source.length {
                                                 let escape_byte: u8 = source[next_position];
                                                 let resolved: u8 = match escape_byte == 110u8 {
                                                     true -> 10u8,
@@ -362,29 +426,52 @@ machine parse_quoted_word(
                                                             false -> 0u8
                                                         }
                                                 };
-                                                match resolved == 0u8 {
+                                                transition resolved == 0u8 {
                                                     true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
-                                                    false -> {
+                                                    false -> step_quoted_step_8(source, cursor, decoded_value, decoded_count, next_position, current_byte, resolved)
+                                                }
+
+                                                machine step_quoted_step_8(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8, resolved: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64
+                                    requires current_byte == 92u8
+                                        requires next_position != source.length
+                                                    requires resolved > 0u8 {
                                                         let shifted: u64 = (resolved as u64) << (decoded_count * 8u64);
                                                         step_quoted(source, next_position + 1u64, decoded_value | shifted, decoded_count + 1u64)
                                                     }
-                                                }
-                                            }
-                                        },
-                                    false ->
-                                        match current_byte < 32u8 {
+                                            } }
+
+                                machine step_quoted_step_6(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64
+                                    requires current_byte != 92u8 { transition current_byte < 32u8 {
                                             true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: next_position },
-                                            false -> {
+                                            false -> step_quoted_step_7(source, cursor, decoded_value, decoded_count, next_position, current_byte)
+                                        }
+
+                                    machine step_quoted_step_7(source: @[u8], cursor: u64, decoded_value: u64, decoded_count: u64, next_position: u64, current_byte: u8) -> QuotedWordResult
+        requires cursor <= source.length && decoded_count <= 8u64
+        terminates?
+        reaches none
+            requires cursor != source.length
+                    requires current_byte != 39u8
+                        requires decoded_count != 8u64
+                                    requires current_byte != 92u8
+                                        requires current_byte >= 32u8 {
                                                 let shifted: u64 = (current_byte as u64) << (decoded_count * 8u64);
                                                 step_quoted(source, next_position, decoded_value | shifted, decoded_count + 1u64)
-                                            }
-                                        }
-                                }
-                            }
-                        }
-                }
+                                            } }
+                            } }
             }
-        }
     }
 }
 
@@ -392,7 +479,7 @@ machine try_parse_decimal_word(
     token: @[u8]
 ) -> QuotedWordResult
     reaches none {
-    transition token.length == 0u64 {
+    let outcome: QuotedWordResult = match token.length == 0u64 {
         true -> QuotedWordResult { ok: false, value: 0u64, next_cursor: 0u64 },
         false -> {
             let is_negative: bool8 = token[0] == 45u8;
@@ -400,12 +487,13 @@ machine try_parse_decimal_word(
                 true -> 1u64,
                 false -> 0u64
             };
-            transition start_digit < token.length {
+            match start_digit < token.length {
                 false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: 0u64 },
                 true -> accumulate_digits(token, start_digit, is_negative, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine accumulate_digits(
         token: @[u8],
@@ -417,25 +505,44 @@ machine try_parse_decimal_word(
         terminates by token.length - offset
         reaches none {
         transition offset == token.length {
-            true -> {
+            true -> accumulate_digits_finish(token, offset, is_negative, accumulator),
+            false -> accumulate_digits_advance(token, offset, is_negative, accumulator)
+        }
+
+        machine accumulate_digits_finish(token: @[u8], offset: u64, is_negative: bool8, accumulator: u64) -> QuotedWordResult
+        requires offset <= token.length
+        terminates by token.length - offset
+        reaches none
+            requires offset == token.length {
                 let final_value: u64 = match is_negative {
                     true -> 0u64 -% accumulator,
                     false -> accumulator
                 };
                 QuotedWordResult { ok: true, value: final_value, next_cursor: offset }
-            },
-            false -> {
+            }
+
+        machine accumulate_digits_advance(token: @[u8], offset: u64, is_negative: bool8, accumulator: u64) -> QuotedWordResult
+        requires offset <= token.length
+        terminates by token.length - offset
+        reaches none
+            requires offset != token.length {
                 let digit_byte: u8 = token[offset];
                 transition digit_byte >= 48u8 && digit_byte <= 57u8 {
                     false -> QuotedWordResult { ok: false, value: 0u64, next_cursor: offset },
-                    true -> {
+                    true -> accumulate_digits_step_2(token, offset, is_negative, accumulator, digit_byte)
+                }
+
+                machine accumulate_digits_step_2(token: @[u8], offset: u64, is_negative: bool8, accumulator: u64, digit_byte: u8) -> QuotedWordResult
+        requires offset <= token.length
+        terminates by token.length - offset
+        reaches none
+            requires offset != token.length
+                    requires digit_byte >= 48u8 && digit_byte <= 57u8 {
                         let digit: u64 = (digit_byte - 48u8) as u64;
                         let next_acc: u64 = (accumulator *% 10u64) +% digit;
                         accumulate_digits(token, offset + 1u64, is_negative, next_acc)
                     }
-                }
             }
-        }
     }
 }
 
@@ -446,7 +553,7 @@ machine parse_gamma_source(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition verify_allowed_bytes(source, 0u64) {
+    let outcome: ParseOutcome = match verify_allowed_bytes(source, 0u64) {
         false ->
             ParseOutcome {
                 ok: false,
@@ -472,7 +579,8 @@ machine parse_gamma_source(
                     parse_loop(source, 0u64, move nodes_init, @mutable stack, 0u64, MISSING_NODE, MISSING_NODE, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine skip_comment(
         source: @[u8],
@@ -485,11 +593,18 @@ machine parse_gamma_source(
         transition cursor == source.length {
             true -> cursor,
             false ->
-                match source[cursor] == 10u8 || source[cursor] == 13u8 {
+                skip_comment_advance(source, cursor)
+        }
+
+        machine skip_comment_advance(source: @[u8], cursor: u64) -> u64
+        requires cursor <= source.length
+        ensures result <= source.length
+        terminates by source.length - cursor
+        reaches none
+            requires cursor != source.length { transition source[cursor] == 10u8 || source[cursor] == 13u8 {
                     true -> cursor,
                     false -> skip_comment(source, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine scan_token_end(
@@ -502,14 +617,22 @@ machine parse_gamma_source(
         reaches none {
         transition cursor == source.length {
             true -> cursor,
-            false -> {
+            false -> scan_token_end_advance(source, cursor)
+        }
+
+        machine scan_token_end_advance(source: @[u8], cursor: u64) -> u64
+        requires cursor <= source.length
+        ensures result >= cursor && result <= source.length
+        terminates by source.length - cursor
+        reaches none
+            requires cursor != source.length {
                 let byte_value: u8 = source[cursor];
-                match is_ascii_whitespace(byte_value) || byte_value == 40u8 || byte_value == 41u8 || byte_value == 59u8 {
+                let selected_branch: bool8 = is_ascii_whitespace(byte_value) || byte_value == 40u8 || byte_value == 41u8 || byte_value == 59u8;
+                transition selected_branch {
                     true -> cursor,
                     false -> scan_token_end(source, cursor + 1u64)
                 }
             }
-        }
     }
 
     machine parse_loop(
@@ -529,7 +652,17 @@ machine parse_gamma_source(
         crashes? Abort {
         transition cursor == source.length {
             true ->
-                match depth != 0u64 {
+                parse_loop_finish(source, cursor, move nodes, depth, first_root, last_root, root_count),
+            false -> parse_loop_advance(source, cursor, move nodes, stack, depth, first_root, last_root, root_count)
+        }
+
+        machine parse_loop_finish(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, depth: u64, first_root: u64, last_root: u64, root_count: u64) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor == source.length { transition depth != 0u64 {
                     true ->
                         ParseOutcome {
                             ok: false,
@@ -548,20 +681,72 @@ machine parse_gamma_source(
                             last_root: last_root,
                             root_count: root_count
                         }
-                },
-            false -> {
+                } }
+
+        machine parse_loop_advance(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length {
                 let current_byte: u8 = source[cursor];
-                transition is_ascii_whitespace(current_byte) {
+                let selected_branch: bool8 = is_ascii_whitespace(current_byte);
+                transition selected_branch {
                     true -> parse_loop(source, cursor + 1u64, move nodes, stack, depth, first_root, last_root, root_count),
-                    false -> {
+                    false -> parse_loop_step_2(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                }
+
+                machine parse_loop_step_2(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch) {
                         transition current_byte == 59u8 {
-                            true -> {
+                            true -> parse_loop_step_3(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte),
+                            false -> parse_loop_step_4(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                        }
+
+                        machine parse_loop_step_3(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte == 59u8 {
                                 let after_comment: u64 = skip_comment(source, cursor + 1u64);
                                 parse_loop(source, after_comment, move nodes, stack, depth, first_root, last_root, root_count)
-                            },
-                            false -> {
+                            }
+
+                        machine parse_loop_step_4(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8 {
                                 transition current_byte == 40u8 {
-                                    true -> {
+                                    true -> parse_loop_step_5(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte),
+                                    false -> parse_loop_step_6(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                                }
+
+                                machine parse_loop_step_5(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte == 40u8 {
                                         transition depth >= 255u64 {
                                             true ->
                                                 ParseOutcome {
@@ -572,7 +757,20 @@ machine parse_gamma_source(
                                                     last_root: last_root,
                                                     root_count: root_count
                                                 },
-                                            false -> {
+                                            false -> parse_loop_step_7(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                                        }
+
+                                        machine parse_loop_step_7(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte == 40u8
+                                            requires depth < 255u64 {
                                                 let list_record: NodeRecord = NodeRecord {
                                                     kind: NODE_LIST,
                                                     value_a: MISSING_NODE,
@@ -581,7 +779,8 @@ machine parse_gamma_source(
                                                     next_sibling: MISSING_NODE
                                                 };
                                                 let list_id: u64 = nodes.length / NODE_STRIDE;
-                                                transition append_node(move nodes, list_record) {
+                                                let selected_branch_next: |buffer_lib|::BufferGrowOutcome = append_node(move nodes, list_record);
+                                                transition selected_branch_next {
                                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                         ParseOutcome {
                                                             ok: false,
@@ -591,10 +790,38 @@ machine parse_gamma_source(
                                                             last_root: last_root,
                                                             root_count: root_count
                                                         },
-                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> {
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> parse_loop_step_11(source, cursor, stack, depth, first_root, last_root, root_count, selected_branch, current_byte, move next_nodes, list_id)
+                                                }
+
+                                                machine parse_loop_step_11(source: @[u8], cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8, next_nodes: |buffer_lib|::ByteBuffer, list_id: u64) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte == 40u8
+                                            requires depth < 255u64 {
                                                         stack[depth] = list_id;
                                                         transition depth == 0u64 {
-                                                            true -> {
+                                                            true -> parse_loop_step_12(source, cursor, stack, depth, first_root, last_root, root_count, selected_branch, current_byte, move next_nodes, list_id),
+                                                            false -> parse_loop_step_13(source, cursor, stack, depth, first_root, last_root, root_count, selected_branch, current_byte, move next_nodes, list_id)
+                                                        }
+
+                                                        machine parse_loop_step_12(source: @[u8], cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8, next_nodes: |buffer_lib|::ByteBuffer, list_id: u64) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte == 40u8
+                                            requires depth < 255u64
+                                                            requires depth == 0u64 {
                                                                 let attached_nodes: |buffer_lib|::ByteBuffer = attach_root_node(
                                                                     move next_nodes,
                                                                     last_root,
@@ -614,8 +841,20 @@ machine parse_gamma_source(
                                                                     list_id,
                                                                     root_count +% 1u64
                                                                 )
-                                                            },
-                                                            false -> {
+                                                            }
+
+                                                        machine parse_loop_step_13(source: @[u8], cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8, next_nodes: |buffer_lib|::ByteBuffer, list_id: u64) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte == 40u8
+                                            requires depth < 255u64
+                                                            requires depth > 0u64 {
                                                                 let parent_id: u64 = stack[depth - 1u64];
                                                                 let attached_nodes: |buffer_lib|::ByteBuffer = attach_child_node(
                                                                     move next_nodes,
@@ -633,16 +872,37 @@ machine parse_gamma_source(
                                                                     root_count
                                                                 )
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
-                                    },
-                                    false -> {
+                                    }
+
+                                machine parse_loop_step_6(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8 {
                                         transition current_byte == 41u8 {
                                             true ->
-                                                match depth == 0u64 {
+                                                parse_loop_step_7(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte),
+                                            false -> parse_loop_step_8(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                                        }
+
+                                        machine parse_loop_step_7(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8
+                                            requires current_byte == 41u8 { transition depth == 0u64 {
                                                     true ->
                                                         ParseOutcome {
                                                             ok: false,
@@ -654,10 +914,36 @@ machine parse_gamma_source(
                                                         },
                                                     false ->
                                                         parse_loop(source, cursor + 1u64, move nodes, stack, depth - 1u64, first_root, last_root, root_count)
-                                                },
-                                            false -> {
+                                                } }
+
+                                        machine parse_loop_step_8(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8
+                                            requires current_byte != 41u8 {
                                                 transition current_byte == 39u8 {
-                                                    true -> {
+                                                    true -> parse_loop_step_9(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte),
+                                                    false -> parse_loop_step_10(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte)
+                                                }
+
+                                                machine parse_loop_step_9(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8
+                                            requires current_byte != 41u8
+                                                    requires current_byte == 39u8 {
                                                         let quoted: QuotedWordResult = parse_quoted_word(source, cursor);
                                                         transition quoted.ok && quoted.next_cursor <= source.length {
                                                             false ->
@@ -669,7 +955,22 @@ machine parse_gamma_source(
                                                                     last_root: last_root,
                                                                     root_count: root_count
                                                                 },
-                                                            true -> {
+                                                            true -> parse_loop_step_11(source, cursor, move nodes, stack, depth, first_root, last_root, root_count, selected_branch, current_byte, quoted)
+                                                        }
+
+                                                        machine parse_loop_step_11(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8, quoted: QuotedWordResult) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8
+                                            requires current_byte != 41u8
+                                                    requires current_byte == 39u8
+                                                            requires quoted.ok && quoted.next_cursor <= source.length {
                                                                 let atom: NodeRecord = NodeRecord {
                                                                     kind: NODE_INT,
                                                                     value_a: quoted.value,
@@ -689,9 +990,20 @@ machine parse_gamma_source(
                                                                     root_count
                                                                 )
                                                             }
-                                                        }
-                                                    },
-                                                    false -> {
+                                                    }
+
+                                                machine parse_loop_step_10(source: @[u8], cursor: u64, nodes: |buffer_lib|::ByteBuffer, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, selected_branch: bool8, current_byte: u8) -> ParseOutcome
+        requires cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires cursor != source.length
+                    requires !(selected_branch)
+                            requires current_byte != 59u8
+                                    requires current_byte != 40u8
+                                            requires current_byte != 41u8
+                                                    requires current_byte != 39u8 {
                                                         let token_end: u64 = scan_token_end(source, cursor);
                                                         let token_slice: @[u8] = @source[cursor..token_end];
                                                         let int_check: QuotedWordResult = try_parse_decimal_word(token_slice);
@@ -725,17 +1037,11 @@ machine parse_gamma_source(
                                                             root_count
                                                         )
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine push_atom_and_continue(
@@ -755,7 +1061,8 @@ machine parse_gamma_source(
         crashes? Trap
         crashes? Abort {
         let atom_id: u64 = nodes.length / NODE_STRIDE;
-        transition append_node(move nodes, atom) {
+        let selected_branch: |buffer_lib|::BufferGrowOutcome = append_node(move nodes, atom);
+        transition selected_branch {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                 ParseOutcome {
                     ok: false,
@@ -765,24 +1072,47 @@ machine parse_gamma_source(
                     last_root: last_root,
                     root_count: root_count
                 },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> {
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_nodes } -> push_atom_and_continue_finish(source, next_cursor, stack, depth, first_root, last_root, root_count, move next_nodes, atom_id)
+        }
+
+        machine push_atom_and_continue_finish(source: @[u8], next_cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, next_nodes: |buffer_lib|::ByteBuffer, atom_id: u64) -> ParseOutcome
+        requires next_cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 transition depth == 0u64 {
-                    true -> {
+                    true -> push_atom_and_continue_step_2(source, next_cursor, stack, depth, first_root, last_root, root_count, move next_nodes, atom_id),
+                    false -> push_atom_and_continue_step_3(source, next_cursor, stack, depth, first_root, last_root, root_count, move next_nodes, atom_id)
+                }
+
+                machine push_atom_and_continue_step_2(source: @[u8], next_cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, next_nodes: |buffer_lib|::ByteBuffer, atom_id: u64) -> ParseOutcome
+        requires next_cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires depth == 0u64 {
                         let attached_nodes: |buffer_lib|::ByteBuffer = attach_root_node(move next_nodes, last_root, atom_id);
                         let next_first: u64 = match last_root == MISSING_NODE {
                             true -> atom_id,
                             false -> first_root
                         };
                         parse_loop(source, next_cursor, move attached_nodes, stack, depth, next_first, atom_id, root_count +% 1u64)
-                    },
-                    false -> {
+                    }
+
+                machine push_atom_and_continue_step_3(source: @[u8], next_cursor: u64, stack: @mutable [u64; 256], depth: u64, first_root: u64, last_root: u64, root_count: u64, next_nodes: |buffer_lib|::ByteBuffer, atom_id: u64) -> ParseOutcome
+        requires next_cursor <= source.length && depth <= 255u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires depth > 0u64 {
                         let parent_id: u64 = stack[depth - 1u64];
                         let attached_nodes: |buffer_lib|::ByteBuffer = attach_child_node(move next_nodes, parent_id, atom_id);
                         parse_loop(source, next_cursor, move attached_nodes, stack, depth, first_root, last_root, root_count)
                     }
-                }
             }
-        }
     }
 
     machine attach_root_node(
@@ -791,14 +1121,15 @@ machine parse_gamma_source(
         node_id: u64
     ) -> |buffer_lib|::ByteBuffer
         reaches none {
-        transition last_root == MISSING_NODE {
+        let outcome: |buffer_lib|::ByteBuffer = match last_root == MISSING_NODE {
             true -> move nodes,
             false -> {
                 mutable active_nodes: |buffer_lib|::ByteBuffer = move nodes;
                 _ = write_node_field(@mutable active_nodes, last_root, 32u64, node_id);
                 move active_nodes
             }
-        }
+        };
+        outcome
     }
 
     machine attach_child_node(
@@ -811,7 +1142,7 @@ machine parse_gamma_source(
         let parent_record: NodeRecord = read_node(@active_nodes, parent_id);
         _ = write_node_field(@mutable active_nodes, parent_id, 16u64, node_id);
         _ = write_node_field(@mutable active_nodes, parent_id, 24u64, parent_record.child_count +% 1u64);
-        transition parent_record.value_b == MISSING_NODE {
+        let outcome: |buffer_lib|::ByteBuffer = match parent_record.value_b == MISSING_NODE {
             true -> {
                 _ = write_node_field(@mutable active_nodes, parent_id, 8u64, node_id);
                 move active_nodes
@@ -820,7 +1151,8 @@ machine parse_gamma_source(
                 _ = write_node_field(@mutable active_nodes, parent_record.value_b, 32u64, node_id);
                 move active_nodes
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -842,7 +1174,7 @@ machine ident_text(
 ) -> @[u8]
     reaches none {
     transition node.kind == NODE_IDENT && node.value_a <= source.length && node.value_b <= source.length - node.value_a {
-        false -> "",
+        false -> @source[0..0],
         true -> @source[node.value_a..node.value_a + node.value_b]
     }
 }
@@ -865,14 +1197,25 @@ machine nth_child(
         transition current_id == MISSING_NODE {
             true -> MISSING_NODE,
             false ->
-                match remaining == 0u64 {
+                walk_children_advance(nodes, current_id, remaining)
+        }
+
+        machine walk_children_advance(nodes: @|buffer_lib|::ByteBuffer, current_id: u64, remaining: u64) -> u64
+        terminates by remaining
+        reaches none
+            requires current_id != MISSING_NODE { transition remaining == 0u64 {
                     true -> current_id,
-                    false -> {
+                    false -> walk_children_step_2(nodes, current_id, remaining)
+                }
+
+            machine walk_children_step_2(nodes: @|buffer_lib|::ByteBuffer, current_id: u64, remaining: u64) -> u64
+        terminates by remaining
+        reaches none
+            requires current_id != MISSING_NODE
+                requires remaining > 0u64 {
                         let rec: NodeRecord = read_node(nodes, current_id);
                         walk_children(nodes, rec.next_sibling, remaining - 1u64)
-                    }
-                }
-        }
+                    } }
     }
 }
 
@@ -882,7 +1225,7 @@ machine read_function(
 ) -> FunctionRecord
     reaches none {
     let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@functions.run);
-    transition function_index <= (ALL_ONES / FUNC_STRIDE) {
+    let outcome: FunctionRecord = match function_index <= (ALL_ONES / FUNC_STRIDE) {
         false -> FunctionRecord {
                 name_start: 0u64,
                 name_length: 0u64,
@@ -893,7 +1236,7 @@ machine read_function(
             },
         true -> {
             let offset: u64 = function_index * FUNC_STRIDE;
-            transition functions.length <= raw_bytes.length && functions.length >= FUNC_STRIDE && offset <= functions.length - FUNC_STRIDE && offset <= ALL_ONES - FUNC_STRIDE {
+            match functions.length <= raw_bytes.length && functions.length >= FUNC_STRIDE && offset <= functions.length - FUNC_STRIDE && offset <= ALL_ONES - FUNC_STRIDE {
                 false ->
                     FunctionRecord {
                         name_start: 0u64,
@@ -916,7 +1259,8 @@ machine read_function(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_function(
@@ -965,19 +1309,33 @@ machine find_function_index(
     reaches none {
     transition current_index == total_count {
         true -> MISSING_NODE,
-        false -> {
+        false -> find_function_index_advance(source, functions, name_slice, current_index, total_count)
+    }
+
+    machine find_function_index_advance(source: @[u8], functions: @|buffer_lib|::ByteBuffer, name_slice: @[u8], current_index: u64, total_count: u64) -> u64
+    requires current_index <= total_count
+    terminates by total_count - current_index
+    reaches none
+        requires current_index != total_count {
             let record: FunctionRecord = read_function(functions, current_index);
             transition record.name_length == name_slice.length && record.name_start <= source.length && source.length - record.name_start >= name_slice.length {
                 false -> find_function_index(source, functions, name_slice, current_index + 1u64, total_count),
-                true -> {
-                    transition |buffer_lib|::bytes_equal(@source[record.name_start..record.name_start + name_slice.length], name_slice) {
+                true -> find_function_index_step_2(source, functions, name_slice, current_index, total_count, record)
+            }
+
+            machine find_function_index_step_2(source: @[u8], functions: @|buffer_lib|::ByteBuffer, name_slice: @[u8], current_index: u64, total_count: u64, record: FunctionRecord) -> u64
+    requires current_index <= total_count
+    terminates by total_count - current_index
+    reaches none
+        requires current_index != total_count
+                requires record.name_length == name_slice.length && record.name_start <= source.length && source.length - record.name_start >= name_slice.length {
+                    let selected_branch: bool8 = |buffer_lib|::bytes_equal(@source[record.name_start..record.name_start + name_slice.length], name_slice);
+                    transition selected_branch {
                         true -> current_index,
                         false -> find_function_index(source, functions, name_slice, current_index + 1u64, total_count)
                     }
                 }
-            }
         }
-    }
 }
 
 machine is_builtin_operator(
@@ -996,7 +1354,7 @@ machine builtin_arity(
     name_slice: @[u8]
 ) -> u64
     reaches none {
-    transition |buffer_lib|::bytes_equal(name_slice, "input") {
+    let outcome: u64 = match |buffer_lib|::bytes_equal(name_slice, "input") {
         true -> 0u64,
         false ->
             match |buffer_lib|::bytes_equal(name_slice, "read") || |buffer_lib|::bytes_equal(name_slice, "write") || |buffer_lib|::bytes_equal(
@@ -1010,7 +1368,8 @@ machine builtin_arity(
                         false -> MISSING_NODE
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_application_marker_root(
@@ -1020,7 +1379,7 @@ machine is_application_marker_root(
 ) -> bool8
     reaches none {
     let root_node: NodeRecord = read_node(nodes, root_id);
-    transition root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
+    let outcome: bool8 = match root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
         false -> false,
         true -> {
             let child0: NodeRecord = read_node(nodes, nth_child(nodes, root_node, 0u64));
@@ -1031,7 +1390,8 @@ machine is_application_marker_root(
             ident_equals(source, child0, "def") && ident_equals(source, child1, "$application") && child2.kind == NODE_LIST && child2.child_count == 0u64
                 && ident_equals(source, child3, "Int") && child4.kind == NODE_INT && child4.value_a == 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine is_application_marker_with_empty_check(
@@ -1091,50 +1451,137 @@ machine collect_declarations(
         crashes? Trap
         crashes? Abort {
         transition root_id == MISSING_NODE {
-            true -> {
+            true -> walk_roots_finish(source, move state, root_id),
+            false -> walk_roots_advance(source, move state, root_id, root_index)
+        }
+
+        machine walk_roots_finish(source: @[u8], state: CompilerState, root_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id == MISSING_NODE {
                 let total_functions: u64 = state.functions.length / FUNC_STRIDE;
                 let main_function_index: u64 = find_function_index(source, @state.functions, "main", 0u64, total_functions);
-                transition main_function_index == MISSING_NODE {
+                let outcome: CompilerState = match main_function_index == MISSING_NODE {
                     true -> fail_compiler_state(move state, ERR_MISSING_MAIN),
                     false -> {
                         let main_record: FunctionRecord = read_function(@state.functions, main_function_index);
-                        transition main_record.param_count == 0u64 {
+                        match main_record.param_count == 0u64 {
                             true -> move state,
                             false -> fail_compiler_state(move state, ERR_MISSING_MAIN)
                         }
                     }
-                }
-            },
-            false -> {
+                };
+                outcome
+            }
+
+        machine walk_roots_advance(source: @[u8], state: CompilerState, root_id: u64, root_index: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE {
                 let root_node: NodeRecord = read_node(@state.nodes, root_id);
                 transition root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
                     false -> fail_compiler_state(move state, ERR_EXPECTED_DEF),
-                    true -> {
+                    true -> walk_roots_step_2(source, move state, root_id, root_index, root_node)
+                }
+
+                machine walk_roots_step_2(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64 {
                         let child0: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 0u64));
                         let child1: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 1u64));
                         let params_id: u64 = nth_child(@state.nodes, root_node, 2u64);
                         let params_node: NodeRecord = read_node(@state.nodes, params_id);
                         let child3: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, root_node, 3u64));
                         let body_id: u64 = nth_child(@state.nodes, root_node, 4u64);
-                        transition ident_equals(source, child0, "def") && ident_equals(source, child3, "Int") {
+                        let selected_branch: bool8 = ident_equals(source, child0, "def") && ident_equals(source, child3, "Int");
+                        transition selected_branch {
                             false -> fail_compiler_state(move state, ERR_EXPECTED_DEF),
-                            true -> {
+                            true -> walk_roots_step_3(source, move state, root_id, root_index, root_node, selected_branch, body_id, params_node, params_id, child1)
+                        }
+
+                        machine walk_roots_step_3(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, body_id: u64, params_node: NodeRecord, params_id: u64, child1: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch {
                                 transition child1.kind == NODE_IDENT && params_node.kind == NODE_LIST {
                                     false -> fail_compiler_state(move state, ERR_INVALID_FUNC),
-                                    true -> {
+                                    true -> walk_roots_step_4(source, move state, root_id, root_index, root_node, selected_branch, body_id, params_node, params_id, child1)
+                                }
+
+                                machine walk_roots_step_4(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, body_id: u64, params_node: NodeRecord, params_id: u64, child1: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch
+                                    requires child1.kind == NODE_IDENT && params_node.kind == NODE_LIST {
                                         let ident_slice: @[u8] = ident_text(source, child1);
                                         let total_funcs: u64 = state.functions.length / FUNC_STRIDE;
                                         let duplicate_fn: bool8 = find_function_index(source, @state.functions, ident_slice, 0u64, total_funcs) != MISSING_NODE;
                                         transition duplicate_fn {
                                             true -> fail_compiler_state(move state, ERR_INVALID_FUNC),
-                                            false -> {
-                                                transition |buffer_lib|::bytes_equal(ident_slice, "$application") && (!state.application || root_index != 0u64) {
+                                            false -> walk_roots_step_5(source, move state, root_id, root_index, root_node, selected_branch, body_id, params_node, params_id, child1, duplicate_fn, ident_slice)
+                                        }
+
+                                        machine walk_roots_step_5(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, body_id: u64, params_node: NodeRecord, params_id: u64, child1: NodeRecord, duplicate_fn: bool8, ident_slice: @[u8]) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch
+                                    requires child1.kind == NODE_IDENT && params_node.kind == NODE_LIST
+                                            requires !(duplicate_fn) {
+                                                let selected_branch_next: bool8 = |buffer_lib|::bytes_equal(ident_slice, "$application") && (!state.application || root_index != 0u64);
+                                                transition selected_branch_next {
                                                     true -> fail_compiler_state(move state, ERR_INVALID_APP_MARKER),
-                                                    false -> {
+                                                    false -> walk_roots_step_6(source, move state, root_id, root_index, root_node, selected_branch, body_id, params_node, params_id, child1, duplicate_fn, selected_branch_next)
+                                                }
+
+                                                machine walk_roots_step_6(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, body_id: u64, params_node: NodeRecord, params_id: u64, child1: NodeRecord, duplicate_fn: bool8, selected_branch_next: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch
+                                    requires child1.kind == NODE_IDENT && params_node.kind == NODE_LIST
+                                            requires !(duplicate_fn)
+                                                    requires !(selected_branch_next) {
                                                         let param_err: u8 = validate_params(source, @state.nodes, params_node.value_a, params_node.value_a);
                                                         transition param_err != ERR_COMPILE_NONE {
                                                             true -> fail_compiler_state(move state, param_err),
-                                                            false -> {
+                                                            false -> walk_roots_step_7(source, move state, root_id, root_index, root_node, selected_branch, body_id, params_node, params_id, child1, duplicate_fn, selected_branch_next, param_err)
+                                                        }
+
+                                                        machine walk_roots_step_7(source: @[u8], state: CompilerState, root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, body_id: u64, params_node: NodeRecord, params_id: u64, child1: NodeRecord, duplicate_fn: bool8, selected_branch_next: bool8, param_err: u8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch
+                                    requires child1.kind == NODE_IDENT && params_node.kind == NODE_LIST
+                                            requires !(duplicate_fn)
+                                                    requires !(selected_branch_next)
+                                                            requires param_err == ERR_COMPILE_NONE {
                                                                 let fn_record: FunctionRecord = FunctionRecord {
                                                                     name_start: child1.value_a,
                                                                     name_length: child1.value_b,
@@ -1154,7 +1601,8 @@ machine collect_declarations(
                                                                     env,
                                                                     emitter
                                                                 } = move state;
-                                                                transition append_function(move functions, fn_record) {
+                                                                let selected_branch_next_next: |buffer_lib|::BufferGrowOutcome = append_function(move functions, fn_record);
+                                                                transition selected_branch_next_next {
                                                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                         CompilerState {
                                                                             ok: false,
@@ -1167,7 +1615,21 @@ machine collect_declarations(
                                                                             env: move env,
                                                                             emitter: move emitter
                                                                         },
-                                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_funcs } -> {
+                                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_funcs } -> walk_roots_step_8(source, root_id, root_index, root_node, selected_branch, params_node, child1, duplicate_fn, selected_branch_next, param_err, move next_funcs, ok, error_code, application, parameter_count, locals_count, move nodes, move env, move emitter)
+                                                                }
+
+                                                                machine walk_roots_step_8(source: @[u8], root_id: u64, root_index: u64, root_node: NodeRecord, selected_branch: bool8, params_node: NodeRecord, child1: NodeRecord, duplicate_fn: bool8, selected_branch_next: bool8, param_err: u8, next_funcs: |buffer_lib|::ByteBuffer, ok: bool8, error_code: u8, application: bool8, parameter_count: u64, locals_count: u64, nodes: |buffer_lib|::ByteBuffer, env: |buffer_lib|::ByteBuffer, emitter: |tape_lib|::TapeEmitter) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires root_id != MISSING_NODE
+                    requires root_node.kind == NODE_LIST && root_node.child_count == 5u64
+                            requires selected_branch
+                                    requires child1.kind == NODE_IDENT && params_node.kind == NODE_LIST
+                                            requires !(duplicate_fn)
+                                                    requires !(selected_branch_next)
+                                                            requires param_err == ERR_COMPILE_NONE {
                                                                         let next_state: CompilerState = CompilerState {
                                                                             ok: ok,
                                                                             error_code: error_code,
@@ -1181,21 +1643,13 @@ machine collect_declarations(
                                                                         };
                                                                         walk_roots(source, move next_state, root_node.next_sibling, root_index +% 1u64)
                                                                     }
-                                                                }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine validate_params(
@@ -1208,27 +1662,47 @@ machine collect_declarations(
         reaches none {
         transition current_param == MISSING_NODE {
             true -> ERR_COMPILE_NONE,
-            false -> {
+            false -> validate_params_advance(source, nodes, first_param, current_param)
+        }
+
+        machine validate_params_advance(source: @[u8], nodes: @|buffer_lib|::ByteBuffer, first_param: u64, current_param: u64) -> u8
+        terminates?
+        reaches none
+            requires current_param != MISSING_NODE {
                 let param_rec: NodeRecord = read_node(nodes, current_param);
                 transition param_rec.kind == NODE_LIST && param_rec.child_count == 2u64 {
                     false -> ERR_INVALID_PARAM,
-                    true -> {
+                    true -> validate_params_step_2(source, nodes, first_param, current_param, param_rec)
+                }
+
+                machine validate_params_step_2(source: @[u8], nodes: @|buffer_lib|::ByteBuffer, first_param: u64, current_param: u64, param_rec: NodeRecord) -> u8
+        terminates?
+        reaches none
+            requires current_param != MISSING_NODE
+                    requires param_rec.kind == NODE_LIST && param_rec.child_count == 2u64 {
                         let pname: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 0u64));
                         let ptype: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 1u64));
-                        transition pname.kind == NODE_IDENT && ident_equals(source, ptype, "Int") {
+                        let selected_branch: bool8 = pname.kind == NODE_IDENT && ident_equals(source, ptype, "Int");
+                        transition selected_branch {
                             false -> ERR_INVALID_PARAM,
-                            true -> {
+                            true -> validate_params_step_3(source, nodes, first_param, current_param, param_rec, selected_branch, pname)
+                        }
+
+                        machine validate_params_step_3(source: @[u8], nodes: @|buffer_lib|::ByteBuffer, first_param: u64, current_param: u64, param_rec: NodeRecord, selected_branch: bool8, pname: NodeRecord) -> u8
+        terminates?
+        reaches none
+            requires current_param != MISSING_NODE
+                    requires param_rec.kind == NODE_LIST && param_rec.child_count == 2u64
+                            requires selected_branch {
                                 let name_slice: @[u8] = ident_text(source, pname);
-                                transition param_exists_before(source, nodes, first_param, current_param, name_slice) {
+                                let selected_branch_next: bool8 = param_exists_before(source, nodes, first_param, current_param, name_slice);
+                                transition selected_branch_next {
                                     true -> ERR_DUPLICATE_PARAM,
                                     false -> validate_params(source, nodes, first_param, param_rec.next_sibling)
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine param_exists_before(
@@ -1242,15 +1716,20 @@ machine collect_declarations(
         reaches none {
         transition cursor == stop_id || cursor == MISSING_NODE {
             true -> false,
-            false -> {
+            false -> param_exists_before_advance(source, nodes, cursor, stop_id, target_name)
+        }
+
+        machine param_exists_before_advance(source: @[u8], nodes: @|buffer_lib|::ByteBuffer, cursor: u64, stop_id: u64, target_name: @[u8]) -> bool8
+        terminates?
+        reaches none {
                 let param_rec: NodeRecord = read_node(nodes, cursor);
                 let pname: NodeRecord = read_node(nodes, nth_child(nodes, param_rec, 0u64));
-                match ident_equals(source, pname, target_name) {
+                let selected_branch: bool8 = ident_equals(source, pname, target_name);
+                transition selected_branch {
                     true -> true,
                     false -> param_exists_before(source, nodes, param_rec.next_sibling, stop_id, target_name)
                 }
             }
-        }
     }
 }
 
@@ -1316,20 +1795,34 @@ machine find_env_slot(
         reaches none {
         transition env_bytes.length >= ENV_STRIDE && offset <= env_bytes.length - ENV_STRIDE {
             false -> MISSING_NODE,
-            true -> {
+            true -> scan_env_advance(source, env_bytes, name_slice, offset)
+        }
+
+        machine scan_env_advance(source: @[u8], env_bytes: @[u8], name_slice: @[u8], offset: u64) -> u64
+        requires offset <= env_bytes.length
+        terminates by env_bytes.length - offset
+        reaches none
+            requires env_bytes.length >= ENV_STRIDE && offset <= env_bytes.length - ENV_STRIDE {
                 let binding_start: u64 = |tape_lib|::read_u64_le_at(env_bytes, offset);
                 let binding_length: u64 = |tape_lib|::read_u64_le_at(env_bytes, offset + 8u64);
                 transition binding_length == name_slice.length && binding_start <= source.length && source.length - binding_start >= binding_length {
                     false -> scan_env(source, env_bytes, name_slice, offset + ENV_STRIDE),
-                    true -> {
-                        transition |buffer_lib|::bytes_equal(@source[binding_start..binding_start + binding_length], name_slice) {
+                    true -> scan_env_step_2(source, env_bytes, name_slice, offset, binding_length, binding_start)
+                }
+
+                machine scan_env_step_2(source: @[u8], env_bytes: @[u8], name_slice: @[u8], offset: u64, binding_length: u64, binding_start: u64) -> u64
+        requires offset <= env_bytes.length
+        terminates by env_bytes.length - offset
+        reaches none
+            requires env_bytes.length >= ENV_STRIDE && offset <= env_bytes.length - ENV_STRIDE
+                    requires binding_length == name_slice.length && binding_start <= source.length && source.length - binding_start >= binding_length {
+                        let selected_branch: bool8 = |buffer_lib|::bytes_equal(@source[binding_start..binding_start + binding_length], name_slice);
+                        transition selected_branch {
                             true -> |tape_lib|::read_u64_le_at(env_bytes, offset + 16u64),
                             false -> scan_env(source, env_bytes, name_slice, offset + ENV_STRIDE)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1401,10 +1894,10 @@ machine compile_expr(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition !state.ok {
+    let outcome: CompilerState = match !state.ok {
         true -> move state,
         false -> {
-            transition |buffer_lib|::buffer_open(4096u64) {
+            match |buffer_lib|::buffer_open(4096u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> fail_compiler_state(move state, ERR_ALLOC_FAILED),
                 |buffer_lib|::BufferOpenOutcome::Ok { buffer as opened_worklist } -> {
                     let tail_flag: u64 = match is_tail {
@@ -1421,7 +1914,7 @@ machine compile_expr(
                         0u64
                     );
                     let { ok as push_ok, worklist } = move initial_work;
-                    transition !push_ok {
+                    match !push_ok {
                         true -> {
                             |buffer_lib|::buffer_close(move worklist);
                             fail_compiler_state(move state, ERR_ALLOC_FAILED)
@@ -1431,7 +1924,8 @@ machine compile_expr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_task_word(
         target: @mutable [u8; 48],
@@ -1463,7 +1957,7 @@ machine compile_expr(
         crashes? Trap
         crashes? Abort {
         let { ok, worklist } = move worklist_state;
-        transition !ok {
+        let outcome: WorklistState = match !ok {
             true -> WorklistState { ok: false, worklist: move worklist },
             false -> {
                 mutable task_bytes: [u8; 48];
@@ -1473,12 +1967,13 @@ machine compile_expr(
                 write_task_word(@mutable task_bytes, 24u64, field_c);
                 write_task_word(@mutable task_bytes, 32u64, field_d);
                 write_task_word(@mutable task_bytes, 40u64, field_e);
-                transition |buffer_lib|::buffer_push_slice(move worklist, @task_bytes[..]) {
+                match |buffer_lib|::buffer_push_slice(move worklist, @task_bytes[..]) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> WorklistState { ok: false, worklist: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> WorklistState { ok: true, worklist: move grown }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pop_compile_task(
@@ -1487,7 +1982,7 @@ machine compile_expr(
         reaches none {
         let current_length: u64 = worklist.length;
         let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@worklist.run);
-        transition current_length >= TASK_STRIDE && current_length <= raw_bytes.length {
+        let outcome: CompileWorkTask = match current_length >= TASK_STRIDE && current_length <= raw_bytes.length {
             false -> CompileWorkTask {
                     kind: 0u64,
                     field_a: 0u64,
@@ -1510,7 +2005,8 @@ machine compile_expr(
                 worklist.length = offset;
                 task
             }
-        }
+        };
+        outcome
     }
 
     machine emit_tail_copy_loop(
@@ -1523,7 +2019,15 @@ machine compile_expr(
         crashes? Abort {
         transition remaining == 0u64 {
             true -> move emitter,
-            false -> {
+            false -> emit_tail_copy_loop_advance(move emitter, remaining)
+        }
+
+        machine emit_tail_copy_loop_advance(emitter: |tape_lib|::TapeEmitter, remaining: u64) -> |tape_lib|::TapeEmitter
+        terminates by remaining
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 {
                 let step_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_LOAD, 0u8, 8u8);
                 let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move step_one, |tape_lib|::OP_STORE, 9u8, 0u8);
                 let step_three: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_two, 8u8, 8u64);
@@ -1534,7 +2038,6 @@ machine compile_expr(
                 let step_eight: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move step_seven, 9u8, 8u64);
                 emit_tail_copy_loop(move step_eight, remaining - 1u64)
             }
-        }
     }
 
     machine compile_worklist_loop(
@@ -1548,11 +2051,24 @@ machine compile_expr(
         crashes? Trap
         crashes? Abort {
         transition !state.ok || worklist.length < TASK_STRIDE {
-            true -> {
+            true -> compile_worklist_loop_finish(move state, move worklist),
+            false -> compile_worklist_loop_finish_2(source, limits, move state, move worklist)
+        }
+
+        machine compile_worklist_loop_finish(state: CompilerState, worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move worklist);
                 move state
-            },
-            false -> {
+            }
+
+        machine compile_worklist_loop_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 mutable active_worklist: |buffer_lib|::ByteBuffer = move worklist;
                 let task: CompileWorkTask = pop_compile_task(@mutable active_worklist);
                 transition task.kind {
@@ -1566,13 +2082,18 @@ machine compile_expr(
                     8u64 -> handle_task_arg_list(source, limits, move state, move active_worklist, task),
                     9u64 -> handle_task_call(source, limits, move state, move active_worklist, task),
                     10u64 -> handle_task_builtin(source, limits, move state, move active_worklist, task),
-                    _ -> {
+                    _ -> compile_worklist_loop_step_2(move state, move active_worklist)
+                }
+
+                machine compile_worklist_loop_step_2(state: CompilerState, active_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                         |buffer_lib|::buffer_close(move active_worklist);
                         fail_compiler_state(move state, ERR_ALLOC_FAILED)
                     }
-                }
             }
-        }
     }
 
     machine handle_task_expr(
@@ -1591,7 +2112,16 @@ machine compile_expr(
         let task_tail_flag: u64 = task.field_c;
         let expr_node: NodeRecord = read_node(@state.nodes, task_expr_id);
         transition expr_node.kind == NODE_INT {
-            true -> {
+            true -> handle_task_expr_finish(source, limits, move state, move worklist, expr_node),
+            false -> handle_task_expr_finish_2(source, limits, move state, move worklist, expr_node, task_tail_flag, task_env_limit)
+        }
+
+        machine handle_task_expr_finish(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind == NODE_INT {
                 let {
                     ok,
                     error_code,
@@ -1618,18 +2148,53 @@ machine compile_expr(
                     move step_three
                 );
                 compile_worklist_loop(source, limits, move updated, move worklist)
-            },
-            false -> {
+            }
+
+        machine handle_task_expr_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_tail_flag: u64, task_env_limit: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT {
                 transition expr_node.kind == NODE_IDENT {
-                    true -> {
+                    true -> handle_task_expr_step_2(source, limits, move state, move worklist, expr_node, task_env_limit),
+                    false -> handle_task_expr_step_3(source, limits, move state, move worklist, expr_node, task_tail_flag, task_env_limit)
+                }
+
+                machine handle_task_expr_step_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_env_limit: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind == NODE_IDENT {
                         let name_slice: @[u8] = ident_text(source, expr_node);
                         let slot: u64 = find_env_slot(source, @state.env, task_env_limit, name_slice);
                         transition slot == MISSING_NODE {
-                            true -> {
+                            true -> handle_task_expr_step_4(move state, move worklist, expr_node, slot),
+                            false -> handle_task_expr_step_5(source, limits, move state, move worklist, expr_node, slot)
+                        }
+
+                        machine handle_task_expr_step_4(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, slot: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind == NODE_IDENT
+                            requires slot == MISSING_NODE {
                                 |buffer_lib|::buffer_close(move worklist);
                                 fail_compiler_state(move state, ERR_UNBOUND_NAME)
-                            },
-                            false -> {
+                            }
+
+                        machine handle_task_expr_step_5(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, slot: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind == NODE_IDENT
+                            requires slot != MISSING_NODE {
                                 let {
                                     ok,
                                     error_code,
@@ -1656,26 +2221,73 @@ machine compile_expr(
                                 );
                                 compile_worklist_loop(source, limits, move updated, move worklist)
                             }
-                        }
-                    },
-                    false -> {
+                    }
+
+                machine handle_task_expr_step_3(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_tail_flag: u64, task_env_limit: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT {
                         transition expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64 {
-                            false -> {
+                            false -> handle_task_expr_step_4(move state, move worklist, expr_node),
+                            true -> handle_task_expr_step_5(source, limits, move state, move worklist, expr_node, task_tail_flag, task_env_limit)
+                        }
+
+                        machine handle_task_expr_step_4(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT
+                            requires !(expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64) {
                                 |buffer_lib|::buffer_close(move worklist);
                                 fail_compiler_state(move state, ERR_MISSING_OPERATOR)
-                            },
-                            true -> {
+                            }
+
+                        machine handle_task_expr_step_5(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_tail_flag: u64, task_env_limit: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT
+                            requires expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64 {
                                 let operator_node: NodeRecord = read_node(@state.nodes, expr_node.value_a);
                                 transition operator_node.kind == NODE_IDENT {
-                                    false -> {
+                                    false -> handle_task_expr_step_6(move state, move worklist, expr_node, operator_node),
+                                    true -> handle_task_expr_step_7(source, limits, move state, move worklist, expr_node, task_tail_flag, task_env_limit, operator_node)
+                                }
+
+                                machine handle_task_expr_step_6(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, operator_node: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT
+                            requires expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64
+                                    requires operator_node.kind != NODE_IDENT {
                                         |buffer_lib|::buffer_close(move worklist);
                                         fail_compiler_state(move state, ERR_MISSING_OPERATOR)
-                                    },
-                                    true -> {
+                                    }
+
+                                machine handle_task_expr_step_7(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_tail_flag: u64, task_env_limit: u64, operator_node: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT
+                            requires expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64
+                                    requires operator_node.kind == NODE_IDENT {
                                         let operator_slice: @[u8] = ident_text(source, operator_node);
                                         let argument_count: u64 = expr_node.child_count - 1u64;
                                         let first_argument_id: u64 = operator_node.next_sibling;
-                                        transition |buffer_lib|::bytes_equal(operator_slice, "if") {
+                                        let selected_branch: bool8 = |buffer_lib|::bytes_equal(operator_slice, "if");
+                                        transition selected_branch {
                                             true ->
                                                 schedule_if_expr(
                                                     source,
@@ -1687,8 +2299,21 @@ machine compile_expr(
                                                     task_env_limit,
                                                     task_tail_flag
                                                 ),
-                                            false -> {
-                                                transition |buffer_lib|::bytes_equal(operator_slice, "let") {
+                                            false -> handle_task_expr_step_8(source, limits, move state, move worklist, expr_node, task_tail_flag, task_env_limit, operator_node, selected_branch, first_argument_id, argument_count)
+                                        }
+
+                                        machine handle_task_expr_step_8(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, expr_node: NodeRecord, task_tail_flag: u64, task_env_limit: u64, operator_node: NodeRecord, selected_branch: bool8, first_argument_id: u64, argument_count: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires expr_node.kind != NODE_INT
+                    requires expr_node.kind != NODE_IDENT
+                            requires expr_node.kind == NODE_LIST && expr_node.child_count >= 1u64
+                                    requires operator_node.kind == NODE_IDENT
+                                            requires !(selected_branch) {
+                                                let operator_slice: @[u8] = ident_text(source, operator_node); let selected_branch_next: bool8 = |buffer_lib|::bytes_equal(operator_slice, "let");
+                                                transition selected_branch_next {
                                                     true ->
                                                         schedule_let_expr(
                                                             source,
@@ -1715,15 +2340,10 @@ machine compile_expr(
                                                         )
                                                 }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine schedule_if_expr(
@@ -1741,11 +2361,26 @@ machine compile_expr(
         crashes? Trap
         crashes? Abort {
         transition argument_count == 3u64 {
-            false -> {
+            false -> schedule_if_expr_finish(move state, move worklist, argument_count),
+            true -> schedule_if_expr_finish_2(source, limits, move state, move worklist, first_argument_id, argument_count, env_limit, tail_flag)
+        }
+
+        machine schedule_if_expr_finish(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, argument_count: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_count != 3u64 {
                 |buffer_lib|::buffer_close(move worklist);
                 fail_compiler_state(move state, ERR_IF_ARITY)
-            },
-            true -> {
+            }
+
+        machine schedule_if_expr_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, first_argument_id: u64, argument_count: u64, env_limit: u64, tail_flag: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_count == 3u64 {
                 let cond_record: NodeRecord = read_node(@state.nodes, first_argument_id);
                 let then_id: u64 = cond_record.next_sibling;
                 let then_record: NodeRecord = read_node(@state.nodes, then_id);
@@ -1792,14 +2427,21 @@ machine compile_expr(
                 let work_six: WorklistState = append_compile_task(move work_five, TASK_EXPR, first_argument_id, env_limit, 0u64, 0u64, 0u64);
                 let { ok as push_ok, worklist as pushed_worklist } = move work_six;
                 transition !push_ok {
-                    true -> {
-                        |buffer_lib|::buffer_close(move pushed_worklist);
-                        fail_compiler_state(move state_after_labels, ERR_ALLOC_FAILED)
-                    },
+                    true -> schedule_if_expr_step_2(argument_count, move state_after_labels, push_ok, move pushed_worklist),
                     false -> compile_worklist_loop(source, limits, move state_after_labels, move pushed_worklist)
                 }
+
+                machine schedule_if_expr_step_2(argument_count: u64, state_after_labels: CompilerState, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_count == 3u64
+                    requires !push_ok {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state_after_labels, ERR_ALLOC_FAILED)
+                    }
             }
-        }
     }
 
     machine handle_task_if_cond_end(
@@ -1942,25 +2584,71 @@ machine compile_expr(
         let arg_zero: NodeRecord = read_node(@state.nodes, first_argument_id);
         let arg_one_id: u64 = arg_zero.next_sibling;
         let arg_one: NodeRecord = read_node(@state.nodes, arg_one_id);
-        transition argument_count == 4u64 && ident_equals(source, arg_one, "Int") {
-            true -> {
+        let selected_branch: bool8 = argument_count == 4u64 && ident_equals(source, arg_one, "Int");
+        transition selected_branch {
+            true -> schedule_let_expr_finish(source, limits, move state, move worklist, first_argument_id, env_limit, tail_flag, selected_branch, arg_one, arg_zero),
+            false -> schedule_let_expr_finish_2(source, limits, move state, move worklist, argument_count, env_limit, tail_flag, selected_branch, arg_one_id, arg_zero)
+        }
+
+        machine schedule_let_expr_finish(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, first_argument_id: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, arg_one: NodeRecord, arg_zero: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch {
                 let value_id: u64 = arg_one.next_sibling;
                 let value_record: NodeRecord = read_node(@state.nodes, value_id);
                 let body_id: u64 = value_record.next_sibling;
                 transition arg_zero.kind == NODE_IDENT {
-                    false -> {
+                    false -> schedule_let_expr_step_2(move state, move worklist, selected_branch, arg_zero),
+                    true -> schedule_let_expr_step_3(source, limits, move state, move worklist, first_argument_id, env_limit, tail_flag, selected_branch, arg_zero, body_id, value_id)
+                }
+
+                machine schedule_let_expr_step_2(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, selected_branch: bool8, arg_zero: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires arg_zero.kind != NODE_IDENT {
                         |buffer_lib|::buffer_close(move worklist);
                         fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
-                    },
-                    true -> {
+                    }
+
+                machine schedule_let_expr_step_3(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, first_argument_id: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, arg_zero: NodeRecord, body_id: u64, value_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires arg_zero.kind == NODE_IDENT {
                         let binder_name: @[u8] = ident_text(source, arg_zero);
                         let shadowed: bool8 = find_env_slot(source, @state.env, env_limit, binder_name) != MISSING_NODE;
                         transition shadowed {
-                            true -> {
+                            true -> schedule_let_expr_step_4(move state, move worklist, selected_branch, arg_zero, shadowed),
+                            false -> schedule_let_expr_step_5(source, limits, move state, move worklist, first_argument_id, env_limit, tail_flag, selected_branch, arg_zero, body_id, value_id, shadowed)
+                        }
+
+                        machine schedule_let_expr_step_4(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, selected_branch: bool8, arg_zero: NodeRecord, shadowed: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires arg_zero.kind == NODE_IDENT
+                            requires shadowed {
                                 |buffer_lib|::buffer_close(move worklist);
                                 fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
-                            },
-                            false -> {
+                            }
+
+                        machine schedule_let_expr_step_5(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, first_argument_id: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, arg_zero: NodeRecord, body_id: u64, value_id: u64, shadowed: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires arg_zero.kind == NODE_IDENT
+                            requires !(shadowed) {
                                 let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
                                 let work_one: WorklistState = append_compile_task(
                                     move work_zero,
@@ -1974,24 +2662,55 @@ machine compile_expr(
                                 let work_two: WorklistState = append_compile_task(move work_one, TASK_EXPR, value_id, env_limit, 0u64, 0u64, 0u64);
                                 let { ok as push_ok, worklist as pushed_worklist } = move work_two;
                                 transition !push_ok {
-                                    true -> {
-                                        |buffer_lib|::buffer_close(move pushed_worklist);
-                                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                                    },
+                                    true -> schedule_let_expr_step_6(move state, selected_branch, arg_zero, shadowed, push_ok, move pushed_worklist),
                                     false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                                 }
+
+                                machine schedule_let_expr_step_6(state: CompilerState, selected_branch: bool8, arg_zero: NodeRecord, shadowed: bool8, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires arg_zero.kind == NODE_IDENT
+                            requires !(shadowed)
+                                    requires !push_ok {
+                                        |buffer_lib|::buffer_close(move pushed_worklist);
+                                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                                    }
                             }
-                        }
                     }
-                }
-            },
-            false -> {
+            }
+
+        machine schedule_let_expr_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, argument_count: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, arg_one_id: u64, arg_zero: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) {
                 transition argument_count == 2u64 && arg_zero.kind == NODE_LIST {
-                    false -> {
+                    false -> schedule_let_expr_step_2(move state, move worklist, argument_count, selected_branch, arg_zero),
+                    true -> schedule_let_expr_step_3(source, limits, move state, move worklist, argument_count, env_limit, tail_flag, selected_branch, arg_one_id, arg_zero)
+                }
+
+                machine schedule_let_expr_step_2(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, argument_count: u64, selected_branch: bool8, arg_zero: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                    requires !(argument_count == 2u64 && arg_zero.kind == NODE_LIST) {
                         |buffer_lib|::buffer_close(move worklist);
                         fail_compiler_state(move state, ERR_MALFORMED_LET)
-                    },
-                    true -> {
+                    }
+
+                machine schedule_let_expr_step_3(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, argument_count: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, arg_one_id: u64, arg_zero: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                    requires argument_count == 2u64 && arg_zero.kind == NODE_LIST {
                         let next_work: WorklistState = append_compile_task(
                             move WorklistState { ok: true, worklist: move worklist },
                             TASK_LET_LIST,
@@ -2003,16 +2722,23 @@ machine compile_expr(
                         );
                         let { ok as push_ok, worklist as pushed_worklist } = move next_work;
                         transition !push_ok {
-                            true -> {
-                                |buffer_lib|::buffer_close(move pushed_worklist);
-                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                            },
+                            true -> schedule_let_expr_step_4(move state, argument_count, selected_branch, arg_zero, push_ok, move pushed_worklist),
                             false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                         }
+
+                        machine schedule_let_expr_step_4(state: CompilerState, argument_count: u64, selected_branch: bool8, arg_zero: NodeRecord, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                    requires argument_count == 2u64 && arg_zero.kind == NODE_LIST
+                            requires !push_ok {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            }
                     }
-                }
             }
-        }
     }
 
     machine handle_task_let_bind(
@@ -2046,8 +2772,17 @@ machine compile_expr(
         let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move step_one, locals_count, true);
         mutable active_env: |buffer_lib|::ByteBuffer = move env;
         active_env.length = env_limit;
-        transition push_env_binding(move active_env, binder_node.value_a, binder_node.value_b, locals_count) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+        let selected_branch: |buffer_lib|::BufferGrowOutcome = push_env_binding(move active_env, binder_node.value_a, binder_node.value_b, locals_count);
+        transition selected_branch {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> handle_task_let_bind_finish(move worklist, move kept, move step_two, application, parameter_count, locals_count, move nodes, move functions),
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> handle_task_let_bind_finish_2(source, limits, move worklist, move next_env, move step_two, tail_flag, body_id, ok, error_code, application, parameter_count, locals_count, move nodes, move functions)
+        }
+
+        machine handle_task_let_bind_finish(worklist: |buffer_lib|::ByteBuffer, kept: |buffer_lib|::ByteBuffer, step_two: |tape_lib|::TapeEmitter, application: bool8, parameter_count: u64, locals_count: u64, nodes: |buffer_lib|::ByteBuffer, functions: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move worklist);
                 CompilerState {
                     ok: false,
@@ -2060,8 +2795,13 @@ machine compile_expr(
                     env: move kept,
                     emitter: move step_two
                 }
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> {
+            }
+
+        machine handle_task_let_bind_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, worklist: |buffer_lib|::ByteBuffer, next_env: |buffer_lib|::ByteBuffer, step_two: |tape_lib|::TapeEmitter, tail_flag: u64, body_id: u64, ok: bool8, error_code: u8, application: bool8, parameter_count: u64, locals_count: u64, nodes: |buffer_lib|::ByteBuffer, functions: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let next_limit: u64 = next_env.length;
                 let next_state: CompilerState = update_with_emitter(
                     ok,
@@ -2085,14 +2825,20 @@ machine compile_expr(
                 );
                 let { ok as push_ok, worklist as pushed_worklist } = move next_work;
                 transition !push_ok {
-                    true -> {
-                        |buffer_lib|::buffer_close(move pushed_worklist);
-                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
-                    },
+                    true -> handle_task_let_bind_step_2(move next_state, push_ok, move pushed_worklist),
                     false -> compile_worklist_loop(source, limits, move next_state, move pushed_worklist)
                 }
+
+                machine handle_task_let_bind_step_2(next_state: CompilerState, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires !push_ok {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
+                    }
             }
-        }
     }
 
     machine handle_task_let_list(
@@ -2111,7 +2857,16 @@ machine compile_expr(
         let current_env_limit: u64 = task.field_c;
         let tail_flag: u64 = task.field_d;
         transition binding_id == MISSING_NODE {
-            true -> {
+            true -> handle_task_let_list_finish(source, limits, move state, move worklist, tail_flag, current_env_limit, body_id, binding_id),
+            false -> handle_task_let_list_finish_2(source, limits, move state, move worklist, tail_flag, current_env_limit, body_id, binding_id)
+        }
+
+        machine handle_task_let_list_finish(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, tail_flag: u64, current_env_limit: u64, body_id: u64, binding_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id == MISSING_NODE {
                 let next_work: WorklistState = append_compile_task(
                     move WorklistState { ok: true, worklist: move worklist },
                     TASK_EXPR,
@@ -2123,39 +2878,111 @@ machine compile_expr(
                 );
                 let { ok as push_ok, worklist as pushed_worklist } = move next_work;
                 transition !push_ok {
-                    true -> {
-                        |buffer_lib|::buffer_close(move pushed_worklist);
-                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                    },
+                    true -> handle_task_let_list_step_2(move state, binding_id, push_ok, move pushed_worklist),
                     false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                 }
-            },
-            false -> {
+
+                machine handle_task_let_list_step_2(state: CompilerState, binding_id: u64, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id == MISSING_NODE
+                    requires !push_ok {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                    }
+            }
+
+        machine handle_task_let_list_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, tail_flag: u64, current_env_limit: u64, body_id: u64, binding_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE {
                 let binding_record: NodeRecord = read_node(@state.nodes, binding_id);
                 transition binding_record.kind == NODE_LIST && binding_record.child_count == 3u64 {
-                    false -> {
+                    false -> handle_task_let_list_step_2(move state, move worklist, binding_id, binding_record),
+                    true -> handle_task_let_list_step_3(source, limits, move state, move worklist, tail_flag, current_env_limit, body_id, binding_id, binding_record)
+                }
+
+                machine handle_task_let_list_step_2(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, binding_id: u64, binding_record: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires !(binding_record.kind == NODE_LIST && binding_record.child_count == 3u64) {
                         |buffer_lib|::buffer_close(move worklist);
                         fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
-                    },
-                    true -> {
+                    }
+
+                machine handle_task_let_list_step_3(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, tail_flag: u64, current_env_limit: u64, body_id: u64, binding_id: u64, binding_record: NodeRecord) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64 {
                         let binder_id: u64 = nth_child(@state.nodes, binding_record, 0u64);
                         let binder_record: NodeRecord = read_node(@state.nodes, binder_id);
                         let type_record: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, binding_record, 1u64));
                         let value_id: u64 = nth_child(@state.nodes, binding_record, 2u64);
-                        transition binder_record.kind == NODE_IDENT && ident_equals(source, type_record, "Int") {
-                            false -> {
+                        let selected_branch: bool8 = binder_record.kind == NODE_IDENT && ident_equals(source, type_record, "Int");
+                        transition selected_branch {
+                            false -> handle_task_let_list_step_4(move state, move worklist, binding_id, binding_record, selected_branch),
+                            true -> handle_task_let_list_step_5(source, limits, move state, move worklist, tail_flag, current_env_limit, body_id, binding_id, binding_record, selected_branch, value_id, binder_record, binder_id)
+                        }
+
+                        machine handle_task_let_list_step_4(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, binding_id: u64, binding_record: NodeRecord, selected_branch: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64
+                            requires !(selected_branch) {
                                 |buffer_lib|::buffer_close(move worklist);
                                 fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
-                            },
-                            true -> {
+                            }
+
+                        machine handle_task_let_list_step_5(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, tail_flag: u64, current_env_limit: u64, body_id: u64, binding_id: u64, binding_record: NodeRecord, selected_branch: bool8, value_id: u64, binder_record: NodeRecord, binder_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64
+                            requires selected_branch {
                                 let name_slice: @[u8] = ident_text(source, binder_record);
                                 let shadowed: bool8 = find_env_slot(source, @state.env, current_env_limit, name_slice) != MISSING_NODE;
                                 transition shadowed {
-                                    true -> {
+                                    true -> handle_task_let_list_step_6(move state, move worklist, binding_id, binding_record, selected_branch, shadowed),
+                                    false -> handle_task_let_list_step_7(source, limits, move state, move worklist, tail_flag, current_env_limit, body_id, binding_id, binding_record, selected_branch, value_id, binder_id, shadowed)
+                                }
+
+                                machine handle_task_let_list_step_6(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, binding_id: u64, binding_record: NodeRecord, selected_branch: bool8, shadowed: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64
+                            requires selected_branch
+                                    requires shadowed {
                                         |buffer_lib|::buffer_close(move worklist);
                                         fail_compiler_state(move state, ERR_INVALID_LET_BINDER)
-                                    },
-                                    false -> {
+                                    }
+
+                                machine handle_task_let_list_step_7(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, tail_flag: u64, current_env_limit: u64, body_id: u64, binding_id: u64, binding_record: NodeRecord, selected_branch: bool8, value_id: u64, binder_id: u64, shadowed: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64
+                            requires selected_branch
+                                    requires !(shadowed) {
                                         let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
                                         let work_one: WorklistState = append_compile_task(
                                             move work_zero,
@@ -2177,20 +3004,27 @@ machine compile_expr(
                                         );
                                         let { ok as push_ok, worklist as pushed_worklist } = move work_two;
                                         transition !push_ok {
-                                            true -> {
-                                                |buffer_lib|::buffer_close(move pushed_worklist);
-                                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                                            },
+                                            true -> handle_task_let_list_step_8(move state, binding_id, binding_record, selected_branch, shadowed, push_ok, move pushed_worklist),
                                             false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                                         }
+
+                                        machine handle_task_let_list_step_8(state: CompilerState, binding_id: u64, binding_record: NodeRecord, selected_branch: bool8, shadowed: bool8, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires binding_id != MISSING_NODE
+                    requires binding_record.kind == NODE_LIST && binding_record.child_count == 3u64
+                            requires selected_branch
+                                    requires !(shadowed)
+                                            requires !push_ok {
+                                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                                            }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine handle_task_let_list_bind(
@@ -2225,8 +3059,17 @@ machine compile_expr(
         let step_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_slot(move step_one, locals_count, true);
         mutable active_env: |buffer_lib|::ByteBuffer = move env;
         active_env.length = current_env_limit;
-        transition push_env_binding(move active_env, binder_record.value_a, binder_record.value_b, locals_count) {
-            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+        let selected_branch: |buffer_lib|::BufferGrowOutcome = push_env_binding(move active_env, binder_record.value_a, binder_record.value_b, locals_count);
+        transition selected_branch {
+            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> handle_task_let_list_bind_finish(move worklist, move kept, move step_two, application, parameter_count, locals_count, move nodes, move functions),
+            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> handle_task_let_list_bind_finish_2(source, limits, move worklist, move next_env, move step_two, tail_flag, body_id, next_binding_id, ok, error_code, application, parameter_count, locals_count, move nodes, move functions)
+        }
+
+        machine handle_task_let_list_bind_finish(worklist: |buffer_lib|::ByteBuffer, kept: |buffer_lib|::ByteBuffer, step_two: |tape_lib|::TapeEmitter, application: bool8, parameter_count: u64, locals_count: u64, nodes: |buffer_lib|::ByteBuffer, functions: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move worklist);
                 CompilerState {
                     ok: false,
@@ -2239,8 +3082,13 @@ machine compile_expr(
                     env: move kept,
                     emitter: move step_two
                 }
-            },
-            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_env } -> {
+            }
+
+        machine handle_task_let_list_bind_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, worklist: |buffer_lib|::ByteBuffer, next_env: |buffer_lib|::ByteBuffer, step_two: |tape_lib|::TapeEmitter, tail_flag: u64, body_id: u64, next_binding_id: u64, ok: bool8, error_code: u8, application: bool8, parameter_count: u64, locals_count: u64, nodes: |buffer_lib|::ByteBuffer, functions: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let next_limit: u64 = next_env.length;
                 let next_state: CompilerState = update_with_emitter(
                     ok,
@@ -2264,14 +3112,20 @@ machine compile_expr(
                 );
                 let { ok as push_ok, worklist as pushed_worklist } = move next_work;
                 transition !push_ok {
-                    true -> {
-                        |buffer_lib|::buffer_close(move pushed_worklist);
-                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
-                    },
+                    true -> handle_task_let_list_bind_step_2(move next_state, push_ok, move pushed_worklist),
                     false -> compile_worklist_loop(source, limits, move next_state, move pushed_worklist)
                 }
+
+                machine handle_task_let_list_bind_step_2(next_state: CompilerState, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires !push_ok {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move next_state, ERR_ALLOC_FAILED)
+                    }
             }
-        }
     }
 
     machine schedule_call_or_builtin(
@@ -2292,37 +3146,94 @@ machine compile_expr(
         crashes? Abort {
         let total_functions: u64 = state.functions.length / FUNC_STRIDE;
         let function_index: u64 = find_function_index(source, @state.functions, operator_slice, 0u64, total_functions);
-        transition function_index != MISSING_NODE && !is_builtin_operator(operator_slice) {
-            true -> {
+        let selected_branch: bool8 = function_index != MISSING_NODE && !is_builtin_operator(operator_slice);
+        transition selected_branch {
+            true -> schedule_call_or_builtin_finish(source, limits, move state, move worklist, operator_node, first_argument_id, argument_count, env_limit, tail_flag, selected_branch, function_index),
+            false -> schedule_call_or_builtin_finish_2(source, limits, move state, move worklist, operator_node, first_argument_id, argument_count, env_limit, selected_branch)
+        }
+
+        machine schedule_call_or_builtin_finish(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, operator_node: NodeRecord, first_argument_id: u64, argument_count: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, function_index: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch {
                 let target_function: FunctionRecord = read_function(@state.functions, function_index);
-                transition |buffer_lib|::bytes_equal(operator_slice, "$application") || argument_count != target_function.param_count {
-                    true -> {
+                let selected_branch_next: bool8 = |buffer_lib|::bytes_equal(ident_text(source, operator_node), "$application") || argument_count != target_function.param_count;
+                transition selected_branch_next {
+                    true -> schedule_call_or_builtin_step_4(move state, move worklist, selected_branch, selected_branch_next),
+                    false -> schedule_call_or_builtin_step_5(source, limits, move state, move worklist, first_argument_id, argument_count, env_limit, tail_flag, selected_branch, function_index, selected_branch_next)
+                }
+
+                machine schedule_call_or_builtin_step_4(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, selected_branch: bool8, selected_branch_next: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires selected_branch_next {
                         |buffer_lib|::buffer_close(move worklist);
                         fail_compiler_state(move state, ERR_INVALID_CALL)
-                    },
-                    false -> {
+                    }
+
+                machine schedule_call_or_builtin_step_5(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, first_argument_id: u64, argument_count: u64, env_limit: u64, tail_flag: u64, selected_branch: bool8, function_index: u64, selected_branch_next: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires !(selected_branch_next) {
                         let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
                         let work_one: WorklistState = append_compile_task(move work_zero, TASK_CALL, function_index, argument_count, tail_flag, 0u64, 0u64);
                         let work_two: WorklistState = append_compile_task(move work_one, TASK_ARG_LIST, first_argument_id, env_limit, 0u64, 0u64, 0u64);
                         let { ok as push_ok, worklist as pushed_worklist } = move work_two;
                         transition !push_ok {
-                            true -> {
-                                |buffer_lib|::buffer_close(move pushed_worklist);
-                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                            },
+                            true -> schedule_call_or_builtin_step_6(move state, selected_branch, selected_branch_next, push_ok, move pushed_worklist),
                             false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                         }
+
+                        machine schedule_call_or_builtin_step_6(state: CompilerState, selected_branch: bool8, selected_branch_next: bool8, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires selected_branch
+                    requires !(selected_branch_next)
+                            requires !push_ok {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            }
                     }
-                }
-            },
-            false -> {
-                let expected_arity: u64 = builtin_arity(operator_slice);
+            }
+
+        machine schedule_call_or_builtin_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, operator_node: NodeRecord, first_argument_id: u64, argument_count: u64, env_limit: u64, selected_branch: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) {
+                let expected_arity: u64 = builtin_arity(ident_text(source, operator_node));
                 transition expected_arity == MISSING_NODE || argument_count != expected_arity {
-                    true -> {
+                    true -> schedule_call_or_builtin_step_2(move state, move worklist, selected_branch),
+                    false -> schedule_call_or_builtin_step_3(source, limits, move state, move worklist, operator_node, first_argument_id, argument_count, env_limit, selected_branch)
+                }
+
+                machine schedule_call_or_builtin_step_2(state: CompilerState, worklist: |buffer_lib|::ByteBuffer, selected_branch: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) {
                         |buffer_lib|::buffer_close(move worklist);
                         fail_compiler_state(move state, ERR_UNKNOWN_OPERATOR)
-                    },
-                    false -> {
+                    }
+
+                machine schedule_call_or_builtin_step_3(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, operator_node: NodeRecord, first_argument_id: u64, argument_count: u64, env_limit: u64, selected_branch: bool8) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch) {
                         let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
                         let work_one: WorklistState = append_compile_task(
                             move work_zero,
@@ -2336,16 +3247,22 @@ machine compile_expr(
                         let work_two: WorklistState = append_compile_task(move work_one, TASK_ARG_LIST, first_argument_id, env_limit, 0u64, 0u64, 0u64);
                         let { ok as push_ok, worklist as pushed_worklist } = move work_two;
                         transition !push_ok {
-                            true -> {
-                                |buffer_lib|::buffer_close(move pushed_worklist);
-                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                            },
+                            true -> schedule_call_or_builtin_step_4(move state, selected_branch, push_ok, move pushed_worklist),
                             false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                         }
+
+                        machine schedule_call_or_builtin_step_4(state: CompilerState, selected_branch: bool8, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(selected_branch)
+                            requires !push_ok {
+                                |buffer_lib|::buffer_close(move pushed_worklist);
+                                fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                            }
                     }
-                }
             }
-        }
     }
 
     machine handle_task_arg_list(
@@ -2363,21 +3280,36 @@ machine compile_expr(
         let env_limit: u64 = task.field_b;
         transition argument_id == MISSING_NODE {
             true -> compile_worklist_loop(source, limits, move state, move worklist),
-            false -> {
+            false -> handle_task_arg_list_finish(source, limits, move state, move worklist, env_limit, argument_id)
+        }
+
+        machine handle_task_arg_list_finish(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, env_limit: u64, argument_id: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_id != MISSING_NODE {
                 let argument_record: NodeRecord = read_node(@state.nodes, argument_id);
                 let work_zero: WorklistState = WorklistState { ok: true, worklist: move worklist };
                 let work_one: WorklistState = append_compile_task(move work_zero, TASK_ARG_LIST, argument_record.next_sibling, env_limit, 0u64, 0u64, 0u64);
                 let work_two: WorklistState = append_compile_task(move work_one, TASK_EXPR, argument_id, env_limit, 0u64, 0u64, 0u64);
                 let { ok as push_ok, worklist as pushed_worklist } = move work_two;
                 transition !push_ok {
-                    true -> {
-                        |buffer_lib|::buffer_close(move pushed_worklist);
-                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
-                    },
+                    true -> handle_task_arg_list_step_2(move state, argument_id, push_ok, move pushed_worklist),
                     false -> compile_worklist_loop(source, limits, move state, move pushed_worklist)
                 }
+
+                machine handle_task_arg_list_step_2(state: CompilerState, argument_id: u64, push_ok: bool8, pushed_worklist: |buffer_lib|::ByteBuffer) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires argument_id != MISSING_NODE
+                    requires !push_ok {
+                        |buffer_lib|::buffer_close(move pushed_worklist);
+                        fail_compiler_state(move state, ERR_ALLOC_FAILED)
+                    }
             }
-        }
     }
 
     machine handle_task_call(
@@ -2454,11 +3386,26 @@ machine compile_expr(
         let name_length: u64 = task.field_b;
         let argument_count: u64 = task.field_c;
         transition name_start <= source.length && name_length <= source.length - name_start {
-            false -> {
+            false -> handle_task_builtin_finish(source, move state, move worklist, name_length, name_start),
+            true -> handle_task_builtin_finish_2(source, limits, move state, move worklist, argument_count, name_length, name_start)
+        }
+
+        machine handle_task_builtin_finish(source: @[u8], state: CompilerState, worklist: |buffer_lib|::ByteBuffer, name_length: u64, name_start: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires !(name_start <= source.length && name_length <= source.length - name_start) {
                 |buffer_lib|::buffer_close(move worklist);
                 fail_compiler_state(move state, ERR_UNKNOWN_OPERATOR)
-            },
-            true -> {
+            }
+
+        machine handle_task_builtin_finish_2(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, worklist: |buffer_lib|::ByteBuffer, argument_count: u64, name_length: u64, name_start: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires name_start <= source.length && name_length <= source.length - name_start {
                 let operator_slice: @[u8] = @source[name_start..name_start + name_length];
                 let {
                     ok,
@@ -2487,7 +3434,6 @@ machine compile_expr(
                 );
                 compile_worklist_loop(source, limits, move updated, move worklist)
             }
-        }
     }
 
     machine emit_builtin_pops(
@@ -2501,7 +3447,7 @@ machine compile_expr(
             true -> |tape_lib|::emit_pop(move emitter, 2u8, 3u8),
             false -> move emitter
         };
-        match argument_count >= 1u64 {
+        transition argument_count >= 1u64 {
             true -> |tape_lib|::emit_pop(move after_second, 0u8, 1u8),
             false -> move after_second
         }
@@ -2517,7 +3463,7 @@ machine compile_expr(
         crashes? Trap
         crashes? Abort {
         let trap_label: |tape_lib|::LabelId = |tape_lib|::LabelId { kind: |tape_lib|::LABEL_KIND_TRAP, identifier: 0u64 };
-        transition |buffer_lib|::bytes_equal(operator_slice, "pair") {
+        let outcome: |tape_lib|::TapeEmitter = match |buffer_lib|::bytes_equal(operator_slice, "pair") {
             true -> {
                 let pair_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_MOV, 10u8, |tape_lib|::REG_HP);
                 let pair_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_add_imm(move pair_one, 10u8, 32u64);
@@ -2540,7 +3486,7 @@ machine compile_expr(
                 |tape_lib|::emit_ri(move pair_thirteen, |tape_lib|::OP_IMM, 1u8, 1u64)
             },
             false -> {
-                transition |buffer_lib|::bytes_equal(operator_slice, "first") || |buffer_lib|::bytes_equal(operator_slice, "second") {
+                match |buffer_lib|::bytes_equal(operator_slice, "first") || |buffer_lib|::bytes_equal(operator_slice, "second") {
                     true -> {
                         let proj_one: |tape_lib|::TapeEmitter = |tape_lib|::emit_label_ri(move emitter, |tape_lib|::OP_JZ, 1u8, trap_label);
                         let proj_two: |tape_lib|::TapeEmitter = |tape_lib|::emit_rr(move proj_one, |tape_lib|::OP_MOV, 10u8, 0u8);
@@ -2566,7 +3512,8 @@ machine compile_expr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_scalar_builtin(
@@ -2578,7 +3525,7 @@ machine compile_expr(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::bytes_equal(operator_slice, "+") {
+        let outcome: |tape_lib|::TapeEmitter = match |buffer_lib|::bytes_equal(operator_slice, "+") {
             true -> |tape_lib|::emit_rr(move emitter, |tape_lib|::OP_ADD, 0u8, 2u8),
             false ->
                 match |buffer_lib|::bytes_equal(operator_slice, "-") {
@@ -2699,7 +3646,8 @@ machine compile_expr(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2730,7 +3678,7 @@ public machine compile_gamma_with_limits(
         last_root as _,
         root_count as _
     } = move parsed;
-    transition !parse_ok {
+    let outcome: GammaCompileOutcome = match !parse_ok {
         true -> {
             |buffer_lib|::buffer_close(move parsed_nodes);
             GammaCompileOutcome {
@@ -2785,7 +3733,7 @@ public machine compile_gamma_with_limits(
                                         emitter: move emitter_init
                                     };
                                     let declared: CompilerState = collect_declarations(source, move initial_state, first_root);
-                                    transition !declared.ok {
+                                    match !declared.ok {
                                         true -> {
                                             let err: u8 = declared.error_code;
                                             close_compiler_state(move declared);
@@ -2797,7 +3745,8 @@ public machine compile_gamma_with_limits(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine emit_complete_program(
         source: @[u8],
@@ -2919,7 +3868,7 @@ public machine compile_gamma_with_limits(
             move final_runtime_emitter
         );
         let compiled_functions: CompilerState = compile_all_functions(source, limits, move prepared, 0u64, total_functions);
-        transition !compiled_functions.ok {
+        let outcome: GammaCompileOutcome = match !compiled_functions.ok {
             true -> {
                 let failure_code: u8 = compiled_functions.error_code;
                 close_compiler_state(move compiled_functions);
@@ -2944,7 +3893,7 @@ public machine compile_gamma_with_limits(
                 |buffer_lib|::buffer_close(move final_nodes);
                 |buffer_lib|::buffer_close(move final_funcs);
                 |buffer_lib|::buffer_close(move final_env);
-                transition |tape_lib|::tape_finish(move final_emitter) {
+                match |tape_lib|::tape_finish(move final_emitter) {
                     |tape_lib|::TapeFinishOutcome::Failed { tape_bytes, error_code as _ } -> {
                         |buffer_lib|::buffer_close(move tape_bytes);
                         GammaCompileOutcome {
@@ -2961,7 +3910,8 @@ public machine compile_gamma_with_limits(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_application_epilogue(
@@ -3052,7 +4002,15 @@ public machine compile_gamma_with_limits(
         crashes? Abort {
         transition function_index == total_funcs || !state.ok {
             true -> move state,
-            false -> {
+            false -> compile_all_functions_advance(source, limits, move state, function_index, total_funcs)
+        }
+
+        machine compile_all_functions_advance(source: @[u8], limits: |tape_lib|::GammaLimits, state: CompilerState, function_index: u64, total_funcs: u64) -> CompilerState
+        requires function_index <= total_funcs
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let func_rec: FunctionRecord = read_function(@state.functions, function_index);
                 let params_node: NodeRecord = read_node(@state.nodes, func_rec.params_node);
                 let {
@@ -3109,7 +4067,16 @@ public machine compile_gamma_with_limits(
                 let after_body: CompilerState = compile_expr(source, limits, move with_params, func_rec.body_node, env_limit, true);
                 transition !after_body.ok {
                     true -> move after_body,
-                    false -> {
+                    false -> compile_all_functions_step_2(source, limits, function_index, total_funcs, move after_body, reservation_offset, func_rec)
+                }
+
+                machine compile_all_functions_step_2(source: @[u8], limits: |tape_lib|::GammaLimits, function_index: u64, total_funcs: u64, after_body: CompilerState, reservation_offset: u64, func_rec: FunctionRecord) -> CompilerState
+        requires function_index <= total_funcs
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires after_body.ok {
                         let {
                             ok as b_ok,
                             error_code as b_err,
@@ -3151,9 +4118,7 @@ public machine compile_gamma_with_limits(
                         };
                         compile_all_functions(source, limits, move next_state, function_index + 1u64, total_funcs)
                     }
-                }
             }
-        }
     }
 
     machine load_function_params(
@@ -3167,7 +4132,15 @@ public machine compile_gamma_with_limits(
         crashes? Abort {
         transition param_id == MISSING_NODE {
             true -> move state,
-            false -> {
+            false -> load_function_params_advance(move state, param_id, slot_index)
+        }
+
+        machine load_function_params_advance(state: CompilerState, param_id: u64, slot_index: u64) -> CompilerState
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires param_id != MISSING_NODE {
                 let param_rec: NodeRecord = read_node(@state.nodes, param_id);
                 let name_rec: NodeRecord = read_node(@state.nodes, nth_child(@state.nodes, param_rec, 0u64));
                 let {
@@ -3181,7 +4154,8 @@ public machine compile_gamma_with_limits(
                     env,
                     emitter
                 } = move state;
-                transition push_env_binding(move env, name_rec.value_a, name_rec.value_b, slot_index) {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = push_env_binding(move env, name_rec.value_a, name_rec.value_b, slot_index);
+                transition selected_branch {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                         CompilerState {
                             ok: false,
@@ -3212,6 +4186,5 @@ public machine compile_gamma_with_limits(
                         )
                 }
             }
-        }
     }
 }

@@ -51,7 +51,7 @@ public data DiscoveryOutcome [copy] {
 public machine admission_message(
     status: u8
 ) -> @[u8] {
-    match {
+    transition {
         status == |policy|::DECL_OPERAND_INVALID -> "registered test group does not resolve to a checked Product declaration",
         status == |policy|::DECL_FORMATION_MISSING -> "registered test group has no matching Build declaration",
         status == |policy|::DECL_ACTIVATION_MISSING -> "registered test group has no returned Build activation",
@@ -89,8 +89,9 @@ machine collect_candidates_in<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition |db|::allocate_zeroed::<|test_discovery|::Entry>(roster.tests.length) {
+    crashes? Trap
+{
+    let selected_outcome: DiscoveryOutcome = match |db|::allocate_zeroed::<|test_discovery|::Entry>(roster.tests.length) {
         |db|::CreateOutcome::<|test_discovery|::Entry>::Failed -> DiscoveryOutcome::DiscoveryFailed,
         |db|::CreateOutcome::<|test_discovery|::Entry>::Ok { buffer as owned_discovered } -> {
             mutable discovered: |db|::DynamicBuffer<|test_discovery|::Entry> = move owned_discovered;
@@ -120,7 +121,8 @@ machine collect_candidates_in<'a>(
             |db|::release::<|test_discovery|::Entry>(move discovered);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine collect_candidates_with_discovered<'a>(
@@ -147,7 +149,8 @@ machine collect_candidates_with_discovered<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     roster.group_count = 0;
     roster.count = 0;
     let accepted: |policy|::DeclarationAdmission = |admission|::admit_pages(
@@ -170,16 +173,16 @@ machine collect_candidates_with_discovered<'a>(
     );
     let start: u64 = file.source.start;
     let byte_length: u64 = file.source.len;
-    transition {
+    let outcome: DiscoveryOutcome = match {
         accepted.status != |policy|::DECL_OK -> DiscoveryOutcome::AdmissionRefused { status: accepted.status },
         accepted.count > rows.length || accepted.count > session.groups.rows.length || start > product_pool.length || byte_length > product_pool.length - start ->
             DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             let source: @[u8] = @product_pool[start..start + byte_length];
-            transition |registered_sources|::discover(input, source, binding, product, parsed_scratch, discovered) {
+            match |registered_sources|::discover(input, source, binding, product, parsed_scratch, discovered) {
                 |test_discovery|::Discovery::Refused -> DiscoveryOutcome::DiscoveryFailed,
                 |test_discovery|::Discovery::Discovered { count as entry_count } -> {
-                    transition {
+                    match {
                         entry_count > discovered.length || accepted.count != session.groups.count -> DiscoveryOutcome::DiscoveryFailed,
                         _ ->
                             match |preflight|::prepare_candidates(
@@ -199,7 +202,8 @@ machine collect_candidates_with_discovered<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_candidates_small<'a>(
@@ -224,7 +228,8 @@ machine collect_candidates_small<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_SMALL];
     collect_candidates_in(
         selected,
@@ -272,7 +277,8 @@ machine collect_candidates_medium<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|policy|::AdmittedTestGroupRow; CANDIDATE_ROWS_MEDIUM];
     collect_candidates_in(
         selected,
@@ -320,8 +326,9 @@ machine collect_candidates_large<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition |db|::allocate_zeroed::<|policy|::AdmittedTestGroupRow>(session.groups.count) {
+    crashes? Trap
+{
+    let selected_outcome: DiscoveryOutcome = match |db|::allocate_zeroed::<|policy|::AdmittedTestGroupRow>(session.groups.count) {
         |db|::CreateOutcome::<|policy|::AdmittedTestGroupRow>::Failed -> DiscoveryOutcome::DiscoveryFailed,
         |db|::CreateOutcome::<|policy|::AdmittedTestGroupRow>::Ok { buffer as owned_rows } -> {
             mutable rows: |db|::DynamicBuffer<|policy|::AdmittedTestGroupRow> = move owned_rows;
@@ -350,7 +357,8 @@ machine collect_candidates_large<'a>(
             |db|::release::<|policy|::AdmittedTestGroupRow>(move rows);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 // Admit all executed registrations on the checked registration pages and
@@ -377,7 +385,8 @@ public machine collect_candidates<'a>(
     roster: @mutable |roster|::Plan
 ) -> DiscoveryOutcome
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= CANDIDATE_ROWS_SMALL ->
@@ -473,9 +482,10 @@ public machine execute_plan<'a>(
 ) -> GroupRunResult
     reaches |vmem|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     report.count = 0;
-    transition |decode|::allocate() {
+    let outcome: GroupRunResult = match |decode|::allocate() {
         |decode|::Allocation::Failed -> GroupRunResult::DiscoveryFailed,
         |decode|::Allocation::Ready { storage } -> {
             mutable scratch: |decode|::Storage = move storage;
@@ -505,7 +515,8 @@ public machine execute_plan<'a>(
             |decode|::release(move scratch);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine run_one_psi_test(
@@ -527,10 +538,11 @@ machine run_one_psi_test(
     registration: u64
 ) -> |diagnostic|::Failure
     reaches |vmem|::OsPageMemory
-    terminates? {
+    terminates?
+{
     mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
     let prepared: bool8 = |private_fs_host|::prepare_slot(@mutable host_slot, vm, target, use_private_fs);
-    transition prepared {
+    let outcome: |diagnostic|::Failure = match prepared {
         false -> {
             |storage|::set_private_fs_active(vm, false);
             |private_fs_host|::release_slot(move host_slot);
@@ -557,7 +569,8 @@ machine run_one_psi_test(
             |private_fs_host|::release_slot(move host_slot);
             |stream_expectations|::psi(groups_streams, registration, captured, stdout, stderr)
         }
-    }
+    };
+    outcome
 }
 
 machine run_roster<'a>(
@@ -585,8 +598,9 @@ machine run_roster<'a>(
 ) -> GroupRunResult
     reaches |vmem|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |roster|::next(roster, cursor) {
+    crashes? Trap
+{
+    let outcome: GroupRunResult = match |roster|::next(roster, cursor) {
         |roster|::Step::Invalid -> GroupRunResult::DiscoveryFailed,
         |roster|::Step::Done { totals, last_failure } ->
             GroupRunResult::Completed {
@@ -641,7 +655,7 @@ machine run_roster<'a>(
                 }
             };
             let verdict: |outcomes|::Verdict = |outcomes|::for_psi(failure, engines.native_required);
-            transition |outcomes|::append(report, after.registration, symbol, verdict) {
+            match |outcomes|::append(report, after.registration, symbol, verdict) {
                 false -> GroupRunResult::DiscoveryFailed,
                 true ->
                     run_roster(
@@ -669,5 +683,6 @@ machine run_roster<'a>(
                     )
             }
         }
-    }
+    };
+    outcome
 }

@@ -38,7 +38,7 @@ public machine atomic_cell_boolean(
 public machine atomic_cell_scalar_type(
     cell: AtomicCellType
 ) -> |sc|::ScalarTypeDesc {
-    match cell.kind {
+    transition cell.kind {
         0u8 ->
             |sc|::ScalarTypeDesc {
                 kind: |sc|::SCALAR_TYPE_BOOLEAN,
@@ -86,14 +86,15 @@ public machine atomic_cell_is_compare_exchange_only(
 public machine atomic_cell_is_supported(
     cell: AtomicCellType
 ) -> bool8 {
-    match cell.kind {
+    let outcome: bool8 = match cell.kind {
         0u8 -> true,
         1u8 -> |sc|::atomic_cell_scalar_supported(atomic_cell_scalar_type(cell)),
         2u8 ->
             cell.int_carrier == |sc|::INT_CARRIER_FIXED && (cell.int_sign == |ic|::SIGN_SIGNED || cell.int_sign == |ic|::SIGN_UNSIGNED) && (cell.int_bits == 8u16
                 || cell.int_bits == 16u16 || cell.int_bits == 32u16 || cell.int_bits == 64u16) && cell.bounded_min <= cell.bounded_max,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine atomic_cell_has_bounds(
@@ -105,7 +106,7 @@ public machine atomic_cell_has_bounds(
 public machine atomic_cell_from_scalar(
     scalar: |sc|::ScalarTypeDesc
 ) -> OptAtomicCellType {
-    match scalar.kind {
+    let outcome: OptAtomicCellType = match scalar.kind {
         1u8 -> OptAtomicCellType { some: true, cell: atomic_cell_boolean() },
         2u8 -> {
             let candidate: AtomicCellType = AtomicCellType {
@@ -122,7 +123,8 @@ public machine atomic_cell_from_scalar(
             }
         },
         _ -> OptAtomicCellType { some: false, cell: atomic_cell_boolean() }
-    }
+    };
+    outcome
 }
 
 // ReferenceOriginExtent matching `storage/reference_origins.rs`.
@@ -171,7 +173,7 @@ public data OptOperationResultPlace [copy] {
 public machine structural_place_produced_type(
     place: StructuralPlaceKind
 ) -> OptStructuralTypeId {
-    match place.kind {
+    transition place.kind {
         3u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
         4u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
         6u8 -> OptStructuralTypeId { some: true, structural_type: place.structural_type },
@@ -182,7 +184,7 @@ public machine structural_place_produced_type(
 public machine structural_place_as_operation_result(
     place: StructuralPlaceKind
 ) -> OptOperationResultPlace {
-    match place.kind == STRUCTURAL_PLACE_OPERATION_RESULT {
+    transition place.kind == STRUCTURAL_PLACE_OPERATION_RESULT {
         true -> OptOperationResultPlace {
                 some: true,
                 producer_op: place.producer_op,

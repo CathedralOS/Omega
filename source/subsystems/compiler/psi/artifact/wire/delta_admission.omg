@@ -60,7 +60,7 @@ public machine delta_admit_compute(
     verdicts_out: @mutable [u8]
 ) -> DeltaAdmitResult {
     let count: u64 = machine_count as u64;
-    transition {
+    let outcome: DeltaAdmitResult = match {
         prev_abi.length < count || next_abi.length < count || prev_content.length < count || next_content.length < count || verdicts_out.length < count ->
             delta_result_err(DELTA_ERR_LENGTH_MISMATCH),
         rev_csr_header.row_count != machine_count || (count + 1u64) > rev_csr_offsets.length || (rev_csr_header.item_count as u64) > rev_csr_callers.length || rev_csr_offsets[0u64] != 0u32 || rev_csr_offsets[count] != rev_csr_header.item_count ->
@@ -92,12 +92,13 @@ public machine delta_admit_compute(
                 dirty_marks,
                 0u32
             );
-            transition mark_status != DELTA_OK {
+            match mark_status != DELTA_OK {
                 true -> delta_result_err(mark_status),
                 false -> classify_machines(count, prev_content, next_content, zero32, dirty_header, dirty_marks, verdicts_out, 0u64, 0u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine fill_verdicts_abi(
         verdicts: @mutable [u8],
@@ -105,14 +106,15 @@ public machine delta_admit_compute(
         index: u64
     )
         requires limit <= verdicts.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 verdicts[index] = DELTA_ADMIT_RECHECK_ABI;
                 fill_verdicts_abi(verdicts, limit, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_direct_callers(
@@ -123,18 +125,20 @@ public machine delta_admit_compute(
         end: u64
     ) -> u8
         requires index <= end && end <= callers.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: u8 = match index < end {
             true -> {
                 let caller: u32 = callers[index];
                 let marked: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, caller);
-                transition !marked.ok {
+                match !marked.ok {
                     true -> DELTA_ERR_BAD_CSR,
                     false -> mark_direct_callers(callers, dirty_header, dirty_marks, index + 1u64, end)
                 }
             },
             false -> DELTA_OK
-        }
+        };
+        outcome
     }
 
     machine mark_abi_changes(
@@ -158,15 +162,16 @@ public machine delta_admit_compute(
             && prev_content.length >= count
             && next_content.length >= count
             && callee <= machine_count
-        terminates by machine_count - callee {
-        transition callee < machine_count {
+        terminates by machine_count - callee
+    {
+        let outcome: u8 = match callee < machine_count {
             true -> {
                 let index: u64 = callee as u64;
                 let abi_invalid: bool8 = prev_abi[index] == 0u64 || next_abi[index] == 0u64 || prev_abi[index] != next_abi[index] || |loading|::bytes32_eq(
                     prev_content[index],
                     zero32
                 ) || |loading|::bytes32_eq(next_content[index], zero32);
-                transition abi_invalid {
+                match abi_invalid {
                     false ->
                         mark_abi_changes(
                             machine_count,
@@ -186,11 +191,11 @@ public machine delta_admit_compute(
                     true -> {
                         let self_mark: |em|::EpochMarkOutcome = |em|::epoch_marks_mark(dirty_header, dirty_marks, callee);
                         let range: |csr|::CsrRowRange = |csr|::csr_row_range(rev_csr_header, rev_csr_offsets, rev_csr_callers.length, callee);
-                        transition !self_mark.ok || !range.valid || range.start > range.end || range.end > rev_csr_callers.length {
+                        match !self_mark.ok || !range.valid || range.start > range.end || range.end > rev_csr_callers.length {
                             true -> DELTA_ERR_BAD_CSR,
                             false -> {
                                 let caller_status: u8 = mark_direct_callers(rev_csr_callers, dirty_header, dirty_marks, range.start, range.end);
-                                transition caller_status != DELTA_OK {
+                                match caller_status != DELTA_OK {
                                     true -> caller_status,
                                     false ->
                                         mark_abi_changes(
@@ -215,7 +220,8 @@ public machine delta_admit_compute(
                 }
             },
             false -> DELTA_OK
-        }
+        };
+        outcome
     }
 
     machine classify_machines(
@@ -239,14 +245,15 @@ public machine delta_admit_compute(
             && reused <= index
             && recheck_body <= index
             && recheck_abi <= index
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: DeltaAdmitResult = match index < count {
             true -> {
                 let id: u32 = index as u32;
                 let dirty: bool8 = |em|::epoch_marks_is_marked(dirty_header, dirty_marks, id);
                 let body_changed: bool8 = !|loading|::bytes32_eq(prev_content[index], next_content[index]) || |loading|::bytes32_eq(prev_content[index], zero32)
                     || |loading|::bytes32_eq(next_content[index], zero32);
-                transition {
+                match {
                     dirty -> {
                         verdicts_out[index] = DELTA_ADMIT_RECHECK_ABI;
                         classify_machines(
@@ -303,6 +310,7 @@ public machine delta_admit_compute(
                     recheck_body_count: recheck_body,
                     recheck_abi_count: recheck_abi
                 }
-        }
+        };
+        outcome
     }
 }

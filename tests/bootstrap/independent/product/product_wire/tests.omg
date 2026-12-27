@@ -83,5 +83,5 @@ public machine test_extract_declarations_and_v2_header()
                     }
                 }
             }
-    }
+    };
 }

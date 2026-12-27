@@ -89,7 +89,7 @@ public machine set_symbol_flag(
     flag: u8
 ) -> SetFlagOutcome {
     let slot: u64 = symbol.arena_index as u64;
-    match symbol.is_valid && slot < symbol_flags.length {
+    let outcome: SetFlagOutcome = match symbol.is_valid && slot < symbol_flags.length {
         false -> SetFlagOutcome { recorded: false, slot: 0u64 },
         true -> {
             let current_entry: SymbolFlagEntry = symbol_flags[slot];
@@ -100,7 +100,8 @@ public machine set_symbol_flag(
             symbol_flags[slot] = SymbolFlagEntry { generation: symbol.generation, bits: updated_bits };
             SetFlagOutcome { recorded: true, slot: slot }
         }
-    }
+    };
+    outcome
 }
 
 // Query whether `symbol` currently holds `flag` under its exact arena generation.
@@ -110,13 +111,14 @@ public machine has_symbol_flag(
     flag: u8
 ) -> bool8 {
     let slot: u64 = symbol.arena_index as u64;
-    match symbol.is_valid && slot < symbol_flags.length {
+    let outcome: bool8 = match symbol.is_valid && slot < symbol_flags.length {
         false -> false,
         true -> {
             let entry: SymbolFlagEntry = symbol_flags[slot];
             entry.generation == symbol.generation && (entry.bits & flag) != 0u8
         }
-    }
+    };
+    outcome
 }
 
 // Refresh `FLAG_CLOSED_REQUIREMENT` bits only when marked dirty, clearing
@@ -130,13 +132,14 @@ public machine refresh_closed_requirements(
     dirty: bool8
 ) -> |output|::OutputCounts
     requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
-    ensures result.written_count <= closed_slots.length {
+    ensures result.written_count <= closed_slots.length
+{
     // Never install a flag that the next refresh cannot find and clear.
     let needed: u64 = match dirty && active_closed_count > closed_slots.length {
         true -> count_valid_slots(active_closed_symbols, active_closed_count, symbol_flags.length, 0u64, 0u64),
         false -> 0u64
     };
-    match {
+    let outcome: |output|::OutputCounts = match {
         !dirty -> |output|::OutputCounts {
                 written_count: closed_slot_count,
                 required_count: closed_slot_count,
@@ -148,7 +151,8 @@ public machine refresh_closed_requirements(
             let written: u64 = register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, 0u64, 0u64);
             |output|::OutputCounts { written_count: written, required_count: written, .. }
         }
-    }
+    };
+    outcome
 
     machine count_valid_slots(
         symbols: @[SymbolIdentity],
@@ -158,8 +162,9 @@ public machine refresh_closed_requirements(
         count: u64
     ) -> u64
         requires count <= index, index <= limit, limit <= symbols.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             false -> count,
             true -> {
                 let symbol: SymbolIdentity = symbols[index];
@@ -169,7 +174,8 @@ public machine refresh_closed_requirements(
                 };
                 count_valid_slots(symbols, limit, capacity, index + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -180,8 +186,9 @@ machine clear_closed_flags_loop(
     closed_slot_index: u64
 )
     requires closed_slot_index <= closed_slot_count, closed_slot_count <= closed_slots.length
-    terminates by closed_slot_count - closed_slot_index {
-    transition closed_slot_index < closed_slot_count {
+    terminates by closed_slot_count - closed_slot_index
+{
+    match closed_slot_index < closed_slot_count {
         false -> {},
         true -> {
             let flag_slot: u64 = closed_slots[closed_slot_index];
@@ -197,7 +204,7 @@ machine clear_closed_flags_loop(
             };
             clear_closed_flags_loop(symbol_flags, closed_slots, closed_slot_count, closed_slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine register_closed_flags_loop(
@@ -210,8 +217,9 @@ machine register_closed_flags_loop(
 ) -> u64
     requires active_index <= active_closed_count, active_closed_count <= active_closed_symbols.length, written_count <= closed_slots.length
     ensures result <= closed_slots.length
-    terminates by active_closed_count - active_index {
-    transition active_index < active_closed_count {
+    terminates by active_closed_count - active_index
+{
+    let selected_outcome: u64 = match active_index < active_closed_count {
         false -> written_count,
         true -> {
             let outcome: SetFlagOutcome = set_symbol_flag(symbol_flags, active_closed_symbols[active_index], FLAG_CLOSED_REQUIREMENT);
@@ -224,7 +232,8 @@ machine register_closed_flags_loop(
             };
             register_closed_flags_loop(symbol_flags, closed_slots, active_closed_symbols, active_closed_count, active_index + 1u64, next_written)
         }
-    }
+    };
+    selected_outcome
 }
 
 // FNV-1a 64-bit mixing helpers matching Rust `mix_u32` and `mix_bytes`.
@@ -244,15 +253,17 @@ machine mix_bytes_loop(
     byte_index: u64
 ) -> u64
     requires payload_offset <= payload_bytes.length, payload_length <= payload_bytes.length - payload_offset, byte_index <= payload_length
-    terminates by payload_length - byte_index {
-    transition byte_index < payload_length {
+    terminates by payload_length - byte_index
+{
+    let outcome: u64 = match byte_index < payload_length {
         false -> hash,
         true -> {
             let current_byte: u8 = payload_bytes[payload_offset + byte_index];
             let next_hash: u64 = (hash ^ (current_byte as u64)) *% FNV1A_PRIME;
             mix_bytes_loop(next_hash, payload_bytes, payload_offset, payload_length, byte_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mix_trait_arguments_loop(
@@ -263,15 +274,17 @@ machine mix_trait_arguments_loop(
     trait_argument_index: u64
 ) -> u64
     requires payload_offset <= trait_argument_slots.length, payload_length <= trait_argument_slots.length - payload_offset, trait_argument_index <= payload_length
-    terminates by payload_length - trait_argument_index {
-    transition trait_argument_index < payload_length {
+    terminates by payload_length - trait_argument_index
+{
+    let outcome: u64 = match trait_argument_index < payload_length {
         false -> hash,
         true -> {
             let slot_value: u32 = trait_argument_slots[payload_offset + trait_argument_index];
             let next_hash: u64 = mix_u32(hash, slot_value);
             mix_trait_arguments_loop(next_hash, trait_argument_slots, payload_offset, payload_length, trait_argument_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mix_length_low32(
@@ -288,7 +301,7 @@ machine hash_operand_identity(
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         operand.kind == IDENTITY_KIND_TYPE -> {
             let tagged: u64 = mix_u32(hash, 1u32);
             mix_u32(tagged, operand.primary_arena)
@@ -330,7 +343,8 @@ machine hash_operand_identity(
             let tagged: u64 = mix_u32(hash, 6u32);
             mix_u32(tagged, operand.primary_arena)
         }
-    }
+    };
+    outcome
 }
 
 machine hash_key_arguments_loop(
@@ -343,14 +357,16 @@ machine hash_key_arguments_loop(
     payload_bytes: @[u8]
 ) -> u64
     requires argument_offset <= arguments.length, argument_length <= arguments.length - argument_offset, argument_index <= argument_length
-    terminates by argument_length - argument_index {
-    transition argument_index < argument_length {
+    terminates by argument_length - argument_index
+{
+    let outcome: u64 = match argument_index < argument_length {
         false -> hash,
         true -> {
             let next_hash: u64 = hash_operand_identity(hash, arguments[argument_offset + argument_index], trait_argument_slots, payload_bytes);
             hash_key_arguments_loop(next_hash, arguments, argument_offset, argument_length, argument_index + 1u64, trait_argument_slots, payload_bytes)
         }
-    }
+    };
+    outcome
 }
 
 // Compute the canonical 64-bit FNV-1a hash of an `ApplicationKeyDescriptor`.
@@ -371,7 +387,7 @@ public machine hash_application_key(
         }
     };
     let h_len: u64 = mix_length_low32(h_req, key.argument_length);
-    match key.argument_offset <= arguments.length && key.argument_length <= arguments.length - key.argument_offset {
+    transition key.argument_offset <= arguments.length && key.argument_length <= arguments.length - key.argument_offset {
         true -> hash_key_arguments_loop(h_len, arguments, key.argument_offset, key.argument_length, 0u64, trait_argument_slots, payload_bytes),
         false -> h_len
     }
@@ -385,15 +401,17 @@ machine byte_slices_equal_loop(
     byte_index: u64
 ) -> bool8
     requires left_offset <= payload_bytes.length, slice_length <= payload_bytes.length - left_offset, right_offset <= payload_bytes.length, slice_length <= payload_bytes.length - right_offset, byte_index <= slice_length
-    terminates by slice_length - byte_index {
-    transition byte_index < slice_length {
+    terminates by slice_length - byte_index
+{
+    let outcome: bool8 = match byte_index < slice_length {
         false -> true,
         true ->
             match payload_bytes[left_offset + byte_index] == payload_bytes[right_offset + byte_index] {
                 false -> false,
                 true -> byte_slices_equal_loop(payload_bytes, left_offset, right_offset, slice_length, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u32_slices_equal_loop(
@@ -404,15 +422,17 @@ machine u32_slices_equal_loop(
     slot_index: u64
 ) -> bool8
     requires left_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - left_offset, right_offset <= trait_argument_slots.length, slice_length <= trait_argument_slots.length - right_offset, slot_index <= slice_length
-    terminates by slice_length - slot_index {
-    transition slot_index < slice_length {
+    terminates by slice_length - slot_index
+{
+    let outcome: bool8 = match slot_index < slice_length {
         false -> true,
         true ->
             match trait_argument_slots[left_offset + slot_index] == trait_argument_slots[right_offset + slot_index] {
                 false -> false,
                 true -> u32_slices_equal_loop(trait_argument_slots, left_offset, right_offset, slice_length, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine operand_identities_equal(
@@ -421,7 +441,7 @@ machine operand_identities_equal(
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match {
@@ -450,7 +470,8 @@ machine operand_identities_equal(
                     },
                 _ -> left.primary_arena == right.primary_arena
             }
-    }
+    };
+    outcome
 }
 
 machine key_arguments_equal_loop(
@@ -463,8 +484,9 @@ machine key_arguments_equal_loop(
     payload_bytes: @[u8]
 ) -> bool8
     requires left_offset <= arguments.length, argument_length <= arguments.length - left_offset, right_offset <= arguments.length, argument_length <= arguments.length - right_offset, argument_index <= argument_length
-    terminates by argument_length - argument_index {
-    transition argument_index < argument_length {
+    terminates by argument_length - argument_index
+{
+    let outcome: bool8 = match argument_index < argument_length {
         false -> true,
         true ->
             match operand_identities_equal(
@@ -477,7 +499,8 @@ machine key_arguments_equal_loop(
                 true ->
                     key_arguments_equal_loop(arguments, left_offset, right_offset, argument_length, argument_index + 1u64, trait_argument_slots, payload_bytes)
             }
-    }
+    };
+    outcome
 }
 
 public machine application_keys_equal(
@@ -495,7 +518,8 @@ public machine application_keys_equal(
                 true -> left.requirement_arena == right.requirement_arena && left.requirement_generation == right.requirement_generation
             }
     };
-    match left.template_arena == right.template_arena && left.template_generation == right.template_generation && requirement_matches && left.argument_length == right.argument_length {
+    let outcome: bool8 = match left.template_arena == right.template_arena && left.template_generation == right.template_generation && requirement_matches
+            && left.argument_length == right.argument_length {
         false -> false,
         true ->
             match left.argument_offset <= arguments.length && left.argument_length <= arguments.length - left.argument_offset && right.argument_offset <= arguments.length
@@ -512,7 +536,8 @@ public machine application_keys_equal(
                     ),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Linear-probing open-addressed lookup in `ApplicationIndex`.
@@ -527,14 +552,16 @@ public machine application_index_find(
     trait_argument_slots: @[u32],
     payload_bytes: @[u8]
 ) -> ApplicationLookupResult
-    requires entry_count <= entries.length, bucket_count <= buckets.length {
-    match bucket_count == 0u64 {
+    requires entry_count <= entries.length, bucket_count <= buckets.length
+{
+    let outcome: ApplicationLookupResult = match bucket_count == 0u64 {
         true -> ApplicationLookupResult { found: false, entry_index: 0u64 },
         false -> {
             let start_slot: u64 = hash % bucket_count;
             find_probe_loop(entries, entry_count, buckets, bucket_count, start_slot, bucket_count, hash, key, arguments, trait_argument_slots, payload_bytes)
         }
-    }
+    };
+    outcome
 }
 
 machine find_probe_loop(
@@ -551,8 +578,9 @@ machine find_probe_loop(
     payload_bytes: @[u8]
 ) -> ApplicationLookupResult
     requires entry_count <= entries.length, bucket_count <= buckets.length, bucket_slot < bucket_count
-    terminates by probes_remaining {
-    transition probes_remaining > 0u64 {
+    terminates by probes_remaining
+{
+    let outcome: ApplicationLookupResult = match probes_remaining > 0u64 {
         false -> ApplicationLookupResult { found: false, entry_index: 0u64 },
         true -> {
             let raw_entry: u32 = buckets[bucket_slot];
@@ -592,7 +620,8 @@ machine find_probe_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_buckets_loop(
@@ -601,8 +630,9 @@ machine clear_buckets_loop(
     bucket_index: u64
 )
     requires bucket_index <= bucket_count, bucket_count <= buckets.length
-    terminates by bucket_count - bucket_index {
-    transition bucket_count >= 8u64 && bucket_index <= bucket_count - 8u64 {
+    terminates by bucket_count - bucket_index
+{
+    match bucket_count >= 8u64 && bucket_index <= bucket_count - 8u64 {
         true -> {
             buckets[bucket_index] = EMPTY_BUCKET;
             buckets[bucket_index + 1u64] = EMPTY_BUCKET;
@@ -615,7 +645,7 @@ machine clear_buckets_loop(
             clear_buckets_loop(buckets, bucket_count, bucket_index + 8u64)
         },
         false -> {
-            transition bucket_index < bucket_count {
+            match bucket_index < bucket_count {
                 true -> {
                     buckets[bucket_index] = EMPTY_BUCKET;
                     clear_buckets_loop(buckets, bucket_count, bucket_index + 1u64)
@@ -623,7 +653,7 @@ machine clear_buckets_loop(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine place_bucket_entry_loop(
@@ -634,8 +664,9 @@ machine place_bucket_entry_loop(
     entry_slot_u32: u32
 ) -> bool8
     requires bucket_count <= buckets.length, bucket_slot < bucket_count
-    terminates by probes_remaining {
-    transition probes_remaining > 0u64 {
+    terminates by probes_remaining
+{
+    let outcome: bool8 = match probes_remaining > 0u64 {
         false -> false,
         true ->
             match buckets[bucket_slot] == EMPTY_BUCKET {
@@ -651,7 +682,8 @@ machine place_bucket_entry_loop(
                     place_bucket_entry_loop(buckets, bucket_count, next_slot, probes_remaining - 1u64, entry_slot_u32)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rehash_entries_loop(
@@ -662,8 +694,9 @@ machine rehash_entries_loop(
     bucket_count: u64
 ) -> bool8
     requires entry_index <= entry_count, entry_count <= entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index < entry_count {
         false -> true,
         true -> {
             let start_slot: u64 = entries[entry_index].hash % bucket_count;
@@ -673,7 +706,8 @@ machine rehash_entries_loop(
                 true -> rehash_entries_loop(entries, entry_count, entry_index + 1u64, buckets, bucket_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Insert a new entry into `ApplicationIndex`, rehashing at the 70% load factor
@@ -689,8 +723,9 @@ public machine application_index_insert(
     generated_state: SymbolIdentity
 ) -> ApplicationInsertResult
     requires entry_count <= entries.length, bucket_count <= buckets.length
-    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length {
-    match entry_count < entries.length && entry_count < 1000000000u64 && bucket_count < 1000000000u64 {
+    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
+{
+    let outcome: ApplicationInsertResult = match entry_count < entries.length && entry_count < 1000000000u64 && bucket_count < 1000000000u64 {
         false -> ApplicationInsertResult {
                 inserted: false,
                 entry_index: 0u64,
@@ -732,7 +767,8 @@ public machine application_index_insert(
                 false -> finish_application_insert(entries, entry_count, buckets, bucket_count, hash, key, generated_machine, generated_state)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_application_insert(
@@ -746,10 +782,11 @@ machine finish_application_insert(
     generated_state: SymbolIdentity
 ) -> ApplicationInsertResult
     requires entry_count < entries.length, entry_count < 1000000000u64, bucket_count > 0u64, bucket_count <= buckets.length
-    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length {
+    ensures result.new_entry_count <= entries.length, result.new_bucket_count <= buckets.length
+{
     let start_slot: u64 = hash % bucket_count;
     let placed: bool8 = place_bucket_entry_loop(buckets, bucket_count, start_slot, bucket_count, entry_count as u32);
-    match placed {
+    let outcome: ApplicationInsertResult = match placed {
         false -> ApplicationInsertResult {
                 inserted: false,
                 entry_index: 0u64,
@@ -770,7 +807,8 @@ machine finish_application_insert(
                 new_bucket_count: bucket_count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Total order on symbols by `(arena_index, generation)` matching Rust `symbol_order`.
@@ -794,7 +832,8 @@ public machine contains_case_branch(
     branch_count: u64,
     target: SymbolIdentity
 ) -> bool8
-    requires branch_count <= case_branches.length {
+    requires branch_count <= case_branches.length
+{
     contains_case_branch_loop(case_branches, 0u64, branch_count, target)
 }
 
@@ -805,8 +844,9 @@ machine contains_case_branch_loop(
     target: SymbolIdentity
 ) -> bool8
     requires low_index <= case_branches.length, remaining_span <= case_branches.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span > 0u64 {
         false -> false,
         true -> {
             let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -834,7 +874,8 @@ machine contains_case_branch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_sorted_range_loop(
@@ -843,15 +884,17 @@ machine is_strictly_sorted_range_loop(
     last_index: u64
 ) -> bool8
     requires start_index <= last_index, last_index < case_branches.length
-    terminates by last_index - start_index {
-    transition start_index < last_index {
+    terminates by last_index - start_index
+{
+    let outcome: bool8 = match start_index < last_index {
         false -> true,
         true ->
             match symbol_order_less(case_branches[start_index], case_branches[start_index + 1u64]) {
                 false -> false,
                 true -> is_strictly_sorted_range_loop(case_branches, start_index + 1u64, last_index)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_case_branches(
@@ -860,9 +903,10 @@ machine sift_down_case_branches(
     root_index: u64
 )
     requires heap_len <= case_branches.length, root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -876,7 +920,7 @@ machine sift_down_case_branches(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && symbol_order_less(case_branches[root_index], case_branches[largest_child]) {
+            match heap_len - largest_child < heap_len - root_index && symbol_order_less(case_branches[root_index], case_branches[largest_child]) {
                 true -> {
                     let saved_root: SymbolIdentity = case_branches[root_index];
                     case_branches[root_index] = case_branches[largest_child];
@@ -887,7 +931,7 @@ machine sift_down_case_branches(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_case_branches_heap(
@@ -896,15 +940,16 @@ machine build_case_branches_heap(
     remaining: u64
 )
     requires branch_count <= case_branches.length, remaining <= branch_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_case_branches(case_branches, branch_count, node_index);
             build_case_branches_heap(case_branches, branch_count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_case_branches_heap(
@@ -912,8 +957,9 @@ machine extract_case_branches_heap(
     heap_len: u64
 )
     requires heap_len <= case_branches.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_symbol: SymbolIdentity = case_branches[0u64];
@@ -923,21 +969,22 @@ machine extract_case_branches_heap(
             extract_case_branches_heap(case_branches, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_case_branches_heapsort(
     case_branches: @mutable [SymbolIdentity],
     branch_count: u64
 )
-    requires branch_count <= case_branches.length {
+    requires branch_count <= case_branches.length
+{
     match branch_count <= 1u64 {
         true -> {},
         false -> {
             build_case_branches_heap(case_branches, branch_count, branch_count / 2u64);
             extract_case_branches_heap(case_branches, branch_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_case_branches_loop(
@@ -948,8 +995,9 @@ machine dedup_sorted_case_branches_loop(
 ) -> u64
     requires read_index <= branch_count, branch_count <= case_branches.length, write_count <= read_index
     ensures result <= branch_count
-    terminates by branch_count - read_index {
-    transition read_index < branch_count {
+    terminates by branch_count - read_index
+{
+    let outcome: u64 = match read_index < branch_count {
         false -> write_count,
         true -> {
             let candidate: SymbolIdentity = case_branches[read_index];
@@ -966,7 +1014,8 @@ machine dedup_sorted_case_branches_loop(
             };
             dedup_sorted_case_branches_loop(case_branches, branch_count, read_index + 1u64, next_write_count)
         }
-    }
+    };
+    outcome
 }
 
 // Guarded canonicalization of newly appended `case_branches[previous_count..total_count]`,
@@ -977,8 +1026,9 @@ public machine canonicalize_appended_case_branches(
     total_count: u64
 ) -> u64
     requires previous_count <= total_count, total_count <= case_branches.length
-    ensures result <= total_count {
-    match total_count <= 1u64 {
+    ensures result <= total_count
+{
+    let outcome: u64 = match total_count <= 1u64 {
         true -> total_count,
         false -> {
             let check_start: u64 = match previous_count > 0u64 {
@@ -994,7 +1044,8 @@ public machine canonicalize_appended_case_branches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors type-reference growth gating for incremental `data_applications::prepare_from`
@@ -1043,8 +1094,9 @@ public machine refresh_closed_requirements_if_revision_changed(
     current_revision: u64
 ) -> ClosedRequirementRefreshResult
     requires closed_slot_count <= closed_slots.length, active_closed_count <= active_closed_symbols.length
-    ensures result.slot_count <= closed_slots.length {
-    match dirty && current_revision != previous_revision {
+    ensures result.slot_count <= closed_slots.length
+{
+    let outcome: ClosedRequirementRefreshResult = match dirty && current_revision != previous_revision {
         false ->
             ClosedRequirementRefreshResult {
                 rescanned: false,
@@ -1078,5 +1130,6 @@ public machine refresh_closed_requirements_if_revision_changed(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -11,7 +11,8 @@ public trait PsiSemanticsAccessLifecyclesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine lifecycle_ordering_signatures_and_target_storage_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordered: [|access_lifecycles|::PlanOrderKey; 3] = [
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: true, target_rank: 1u32 },
@@ -130,7 +132,8 @@ public machine lifecycle_ordering_signatures_and_target_storage_test()
 
 public machine view_content_dfs_and_storage_roles_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Types:
     // 1: PrimitiveInt
     // 2: FixedArray of 1
@@ -292,7 +295,8 @@ public machine view_content_dfs_and_storage_roles_test()
 
 public machine result_contract_and_view_slot_test()
     satisfies PsiSemanticsAccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Types:
     // 10: Sum(2 cases at 0..2) -> View result
     // 11: Ref(referent=42, shared_borrow)
@@ -410,7 +414,8 @@ public machine result_contract_and_view_slot_test()
 
 public machine test_lifecycle_ordering_and_incomplete_result_contracts()
     satisfies PsiSemanticsAccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // access_lifecycles: validate_plan_ordering and is_reading_borrow
     let ok_keys: [|access_lifecycles|::PlanOrderKey; 2] = [
         |access_lifecycles|::PlanOrderKey { boundary: 1u32, has_target: false, target_rank: 0u32 },
@@ -451,8 +456,9 @@ machine fill_diamond_dag_80(
     index: u64
 )
     requires types.length == 80u64 && fields.length == 160u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         false -> {},
         true -> {
             let tid: u32 = (index + 1u64) as u32;
@@ -517,12 +523,13 @@ machine fill_diamond_dag_80(
             };
             fill_diamond_dag_80(types, fields, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_view_content_diamond_dag_past_64_types()
     satisfies PsiSemanticsAccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-type catalog (> 64) with depth 80 (> 16) and a 30-level diamond DAG
     // (2^30 distinct paths; O((V + E) log V) with 3-color memoization).
     mutable types80: [|access_lifecycles|::ViewContentTypeRow; 80];

@@ -111,7 +111,7 @@ const REST: Row<'static> = Row {
 fn a_positional_pattern_records_each_place_and_its_final_rest() {
     for source in [
         "machine f(x: Pair) -> u8 { let (first, /* omitted */ ..) = x; first }",
-        "machine f(x: Pair) -> u8 { match x { (first, ..) -> first, } }",
+        "machine f(x: Pair) -> u8 { let value: u8 = match x { (first, ..) -> first, }; value }",
         "machine f(x: Pair) { transition x { (first, ..) -> done(first), } machine done(v: u8) {} }",
     ] {
         assert_eq!(
@@ -129,7 +129,7 @@ fn a_positional_pattern_records_each_place_and_its_final_rest() {
             ],
         ),
         (
-            "machine f(x: Triple) -> u8 { match x { (_, second, ..) -> second, } }",
+            "machine f(x: Triple) -> u8 { let value: u8 = match x { (_, second, ..) -> second, }; value }",
             vec![
                 place(0, "_", None),
                 place(1, "second", Some("second")),
@@ -173,15 +173,15 @@ fn a_positional_row_names_no_field_and_the_rest_row_spans_two_bytes() {
 fn a_positional_binding_is_read_by_its_place() {
     for (source, expected) in [
         (
-            "machine f(x: Pair) -> u8 { match x { (left, _) -> left, } }",
+            "machine f(x: Pair) -> u8 { let value: u8 = match x { (left, _) -> left, }; value }",
             (Some(0), ""),
         ),
         (
-            "machine f(x: Triple) -> u8 { match x { (left, _, right) -> right, } }",
+            "machine f(x: Triple) -> u8 { let value: u8 = match x { (left, _, right) -> right, }; value }",
             (Some(2), ""),
         ),
         (
-            "machine f(x: Pair) -> u8 { match x { Pair { first as left, .. } -> left, } }",
+            "machine f(x: Pair) -> u8 { let value: u8 = match x { Pair { first as left, .. } -> left, }; value }",
             (None, "first"),
         ),
         (
@@ -189,7 +189,7 @@ fn a_positional_binding_is_read_by_its_place() {
             (Some(1), ""),
         ),
         (
-            "machine f(x: Pair) -> u8 { match x { (_, second) -> second, } }",
+            "machine f(x: Pair) -> u8 { let value: u8 = match x { (_, second) -> second, }; value }",
             (Some(1), ""),
         ),
         (
@@ -343,7 +343,7 @@ fn a_component_is_a_binding_name_or_a_waiver() {
 #[test]
 fn a_grouped_value_and_a_proof_output_binding_are_not_positional_patterns() {
     for source in [
-        "machine f(x: u8, y: u8) -> u8 { match x { (y) -> 1u8, _ -> 2u8, } }",
+        "machine f(x: u8, y: u8) -> u8 { let value: u8 = match x { (y) -> 1u8, _ -> 2u8, }; value }",
         "machine f() { let (value; proof: term) = produce(); }",
         "machine f() { let (; proof: term) = produce(); }",
     ] {

@@ -1,5 +1,5 @@
 use {compiler_build_model}/native_bindings.omg as native;
-use {compiler_build_model}/native_bindings/fields.omg as fields;
+use {compiler_build_model}/native_bindings/fields.omg;
 use {backend_target}/target_profile.omg as tp;
 use {backend_target}/image/foreign_locator.omg as fl;
 use {native_abstract_operations}/abstract_operation_program.omg as admitted;
@@ -15,15 +15,17 @@ public trait NativeBindingsTests {
 public data NativeBindingsTestFn = machine() crashes? Trap;
 
 public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -47,7 +49,8 @@ machine binding(
 
 public machine test_reviewed_declaration_join()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
     let name: [u8; 4] = "read";
     let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
@@ -57,7 +60,9 @@ public machine test_reviewed_declaration_join()
     mutable rows: [|native|::Binding; 2] = [call, call];
     match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..1]) {
         |nb|::Resolution::Syscall { index, number } -> require_ok(index == 0 && number == 0),
-        _ -> { crash Trap; }
+        _ -> {
+            crash Trap;
+        }
     };
     require_ok(|nb|::resolve("reaD", @contract[..], target, @storage[..], @rows[..1]) in |nb|::Resolution::Missing);
     require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..0]) in |nb|::Resolution::Missing);
@@ -69,8 +74,10 @@ public machine test_reviewed_declaration_join()
     require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..74], @rows[..1]) in |nb|::Resolution::Invalid);
     rows[0].requirement = |fields|::Span { start: 48, end: 57 };
     match |nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) {
-        |nb|::Resolution::Syscall { index, .. } -> require_ok(index == 1),
-        _ -> { crash Trap; }
+        |nb|::Resolution::Syscall { index,.. } -> require_ok(index == 1),
+        _ -> {
+            crash Trap;
+        }
     };
     rows[0].frame_offset = 18446744073709551615u64;
     require_ok(|nb|::resolve(@name[..], @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
@@ -78,7 +85,8 @@ public machine test_reviewed_declaration_join()
 
 public machine test_physical_coordinates()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let storage: [u8; 75] = "padread0123456789abcdef0123456789ABCDEFlinux_x86_64libc.so.6readGLIBC_2.2.5";
     let contract: [u8; 32] = "0123456789abcdef0123456789ABCDEF";
     let target: u8 = |tp|::PROFILE_LINUX_X64;
@@ -88,7 +96,9 @@ public machine test_physical_coordinates()
     mutable rows: [|native|::Binding; 1] = [binding(|native|::Locator::ElfVersioned { object: library, symbol: symbol, version: version })];
     match |nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) {
         |nb|::Resolution::Import { index, locator } -> require_ok(index == 0 && locator.target == target && locator.kind == |fl|::FOREIGN_LOC_ELF_VERSIONED),
-        _ -> { crash Trap; }
+        _ -> {
+            crash Trap;
+        }
     };
     rows[0].locator = |native|::Locator::PeByName { library: library, symbol: symbol };
     require_ok(|nb|::resolve("read", @contract[..], target, @storage[..], @rows[..]) in |nb|::Resolution::Invalid);
@@ -102,7 +112,8 @@ public machine test_physical_coordinates()
 
 public machine test_foreign_projection()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable operation: |admitted|::AdmittedOpInput = |admitted|::AdmittedOpInput {
         operation_kind: |admitted|::ADMIT_OP_CALL_EXTERNAL,
         result_scalar_type: 64,

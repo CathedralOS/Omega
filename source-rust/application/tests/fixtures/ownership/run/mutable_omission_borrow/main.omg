@@ -7,7 +7,7 @@ machine read<'r>(input: @'r u8) -> u8 {
 }
 machine main() crashes? Trap {
     let byte: u8 = 17;
-    transition read(@byte) == 17u8 { true -> done(), false -> wrong() }
+    match read(@byte) == 17u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

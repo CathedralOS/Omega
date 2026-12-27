@@ -63,7 +63,7 @@ machine plan_valid(
     has_plan: bool8,
     kind: u64
 ) -> bool8 {
-    match has_plan {
+    transition has_plan {
         true -> kind >= PLAN_ACK_NO_ERROR_CODE && kind <= PLAN_FATAL_CONTEXT,
         false -> kind == PLAN_NONE
     }
@@ -132,8 +132,9 @@ machine validate_merge_sorted_origins(
     accumulator: EntryOriginRow
 ) -> MergeOriginsResult
     requires read <= byte_length && byte_length <= entries.length
-    terminates by byte_length - read {
-    match read >= byte_length {
+    terminates by byte_length - read
+{
+    let outcome: MergeOriginsResult = match read >= byte_length {
         true -> MergeOriginsResult { status: STATUS_OK, merged_len: 0u64, conflict_identity: 0u64 },
         false -> {
             let row: EntryOriginRow = entries[read];
@@ -171,7 +172,8 @@ machine validate_merge_sorted_origins(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_in_place_loop(
@@ -181,8 +183,9 @@ machine merge_in_place_loop(
     write: u64
 ) -> MergeOriginsResult
     requires read <= byte_length && write <= read && byte_length <= entries.length
-    terminates by byte_length - read {
-    match read >= byte_length {
+    terminates by byte_length - read
+{
+    let outcome: MergeOriginsResult = match read >= byte_length {
         true -> MergeOriginsResult {
                 status: STATUS_OK,
                 merged_len: write,
@@ -218,14 +221,15 @@ machine merge_in_place_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge_sorted_origins_in_place(
     entries: @mutable [EntryOriginRow],
     byte_length: u64
 ) -> MergeOriginsResult {
-    match byte_length > entries.length {
+    let outcome: MergeOriginsResult = match byte_length > entries.length {
         true -> MergeOriginsResult {
                 status: ERR_MISMATCH,
                 merged_len: 0u64,
@@ -242,7 +246,8 @@ public machine merge_sorted_origins_in_place(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine origins_strictly_ascending(
@@ -252,8 +257,9 @@ machine origins_strictly_ascending(
 ) -> bool8
     requires byte_length <= entries.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match index > 0u64 {
@@ -264,7 +270,8 @@ machine origins_strictly_ascending(
                         true -> origins_strictly_ascending(entries, byte_length, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bs_origin_loop(
@@ -274,9 +281,10 @@ machine bs_origin_loop(
     span: u64
 ) -> OriginLookup
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < entries.length - lo {
+    let outcome: OriginLookup = match half < span && half < entries.length - lo {
         false -> OriginLookup { found: false, index: 0u64 },
         true -> {
             let mid: u64 = lo + half;
@@ -303,7 +311,8 @@ machine bs_origin_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_entry_origin(
@@ -311,14 +320,15 @@ public machine lookup_entry_origin(
     byte_length: u64,
     identity: u64
 ) -> OriginLookup {
-    match byte_length > entries.length {
+    let outcome: OriginLookup = match byte_length > entries.length {
         true -> OriginLookup { found: false, index: 0u64 },
         false ->
             match origins_strictly_ascending(entries, byte_length, 0u64) {
                 false -> OriginLookup { found: false, index: 0u64 },
                 true -> bs_origin_loop(entries, identity, 0u64, byte_length)
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_private_entry_origin(
@@ -327,7 +337,7 @@ public machine verify_private_entry_origin(
     candidate: PrivateEntryCandidate
 ) -> u64 {
     let found: OriginLookup = lookup_entry_origin(entries, merged_len, candidate.identity);
-    match found.found && found.index < entries.length {
+    let outcome: u64 = match found.found && found.index < entries.length {
         false -> ERR_MISMATCH,
         true -> {
             let origin: EntryOriginRow = entries[found.index];
@@ -359,7 +369,8 @@ public machine verify_private_entry_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const SCOPE_LOOKUP_MISSING: u8 = 0u8;
@@ -395,8 +406,9 @@ public machine scope_keys_sorted(
     machines: @[u64],
     operations: @[u64]
 ) -> bool8
-    requires machines.length == operations.length {
-    match machines.length <= 1u64 {
+    requires machines.length == operations.length
+{
+    transition machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, operations, 1u64)
     }
@@ -407,15 +419,17 @@ public machine scope_keys_sorted(
         index: u64
     ) -> bool8
         requires machines.length == operations.length && index >= 1u64 && index <= machines.length
-        terminates by machines.length - index {
-        transition index < machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: bool8 = match index < machines.length {
             false -> true,
             true ->
                 match scope_key_le(machines[index - 1u64], operations[index - 1u64], machines[index], operations[index]) {
                     false -> false,
                     true -> scan_sorted(machines, operations, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -430,8 +444,9 @@ public machine find_unique_scope_soa(
     is_sorted: bool8
 ) -> ScopeLookupResult
     requires machines.length == operations.length
-    ensures result.index <= machines.length {
-    match is_sorted {
+    ensures result.index <= machines.length
+{
+    let outcome: ScopeLookupResult = match is_sorted {
         true -> {
             let entry_index: u64 = lower_bound(machines, operations, 0u64, machines.length, target_machine, target_operation);
             match entry_index < machines.length {
@@ -452,7 +467,8 @@ public machine find_unique_scope_soa(
             }
         },
         false -> scan_linear(machines, operations, target_machine, target_operation, 0u64, false, machines.length)
-    }
+    };
+    outcome
 
     machine lower_bound(
         machines: @[u64],
@@ -464,8 +480,9 @@ public machine find_unique_scope_soa(
     ) -> u64
         requires machines.length == operations.length && lo <= machines.length && byte_length <= machines.length - lo
         ensures result <= machines.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -480,7 +497,8 @@ public machine find_unique_scope_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -494,8 +512,9 @@ public machine find_unique_scope_soa(
     ) -> ScopeLookupResult
         requires machines.length == operations.length && entry_index <= machines.length && found_idx <= machines.length
         ensures result.index <= machines.length
-        terminates by machines.length - entry_index {
-        transition entry_index < machines.length {
+        terminates by machines.length - entry_index
+    {
+        let outcome: ScopeLookupResult = match entry_index < machines.length {
             false ->
                 match found {
                     true -> ScopeLookupResult { status: SCOPE_LOOKUP_UNIQUE, index: found_idx },
@@ -510,6 +529,7 @@ public machine find_unique_scope_soa(
                             false -> scan_linear(machines, operations, target_machine, target_operation, entry_index + 1u64, true, entry_index)
                         }
                 }
-        }
+        };
+        outcome
     }
 }

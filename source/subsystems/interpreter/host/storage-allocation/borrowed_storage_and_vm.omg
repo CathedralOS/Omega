@@ -50,8 +50,9 @@ machine coalesce_sorted_intervals_loop(
     requires interval_count <= intervals.length
     requires write_index < interval_count
     requires read_index <= interval_count
-    terminates by interval_count - read_index {
-    match read_index == interval_count {
+    terminates by interval_count - read_index
+{
+    let outcome: u64 = match read_index == interval_count {
         true -> write_index + 1u64,
         false -> {
             let current: ByteRangeInterval = intervals[read_index];
@@ -77,7 +78,8 @@ machine coalesce_sorted_intervals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intervals_valid_and_sorted_loop(
@@ -87,8 +89,9 @@ machine intervals_valid_and_sorted_loop(
 ) -> bool8
     requires interval_count <= intervals.length
     requires index <= interval_count
-    terminates by interval_count - index {
-    match index < interval_count {
+    terminates by interval_count - index
+{
+    let outcome: bool8 = match index < interval_count {
         false -> true,
         true -> {
             let current: ByteRangeInterval = intervals[index];
@@ -101,14 +104,15 @@ machine intervals_valid_and_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine coalesce_sorted_intervals(
     intervals: @mutable [ByteRangeInterval],
     interval_count: u64
 ) -> u64 {
-    match interval_count > intervals.length {
+    let outcome: u64 = match interval_count > intervals.length {
         true -> 0u64,
         false ->
             match !intervals_valid_and_sorted_loop(@intervals[..], interval_count, 0u64) {
@@ -119,7 +123,8 @@ public machine coalesce_sorted_intervals(
                         false -> coalesce_sorted_intervals_loop(intervals, interval_count, 1u64, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Binary search for the first coalesced interval whose end_offset > target_start.
@@ -136,8 +141,9 @@ machine first_interval_ending_after_loop(
     requires interval_count <= coalesced.length
     requires low_index <= interval_count
     requires span <= interval_count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low_index,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -153,7 +159,8 @@ machine first_interval_ending_after_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine range_is_covered_coalesced(
@@ -162,7 +169,7 @@ public machine range_is_covered_coalesced(
     start_offset: u64,
     end_offset: u64
 ) -> bool8 {
-    match start_offset > end_offset {
+    let outcome: bool8 = match start_offset > end_offset {
         true -> false,
         false ->
             match start_offset == end_offset {
@@ -214,7 +221,8 @@ public machine range_is_covered_coalesced(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation coverage query over `coalesced ∪ [0, written_prefix)`
@@ -226,7 +234,7 @@ public machine range_is_covered_coalesced_with_prefix(
     start_offset: u64,
     end_offset: u64
 ) -> bool8 {
-    match start_offset > end_offset {
+    let outcome: bool8 = match start_offset > end_offset {
         true -> false,
         false -> {
             let uncovered_start: u64 = match start_offset >= written_prefix {
@@ -238,7 +246,8 @@ public machine range_is_covered_coalesced_with_prefix(
                 false -> range_is_covered_coalesced(coalesced, interval_count, uncovered_start, end_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_nul_byte_loop(
@@ -248,15 +257,17 @@ machine find_nul_byte_loop(
 ) -> u64
     requires byte_count <= bytes.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
-    match byte_index == byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: u64 = match byte_index == byte_count {
         true -> byte_count,
         false ->
             match bytes[byte_index] == 0u8 {
                 true -> byte_index,
                 false -> find_nul_byte_loop(bytes, byte_index + 1u64, byte_count)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_terminated_prefix_end(
@@ -265,7 +276,7 @@ public machine find_terminated_prefix_end(
     coalesced: @[ByteRangeInterval],
     interval_count: u64
 ) -> TerminatedPrefixResult {
-    match byte_count > bytes.length || interval_count > coalesced.length {
+    let outcome: TerminatedPrefixResult = match byte_count > bytes.length || interval_count > coalesced.length {
         true -> TerminatedPrefixResult {
                 status: PREFIX_STATUS_UNCOVERED_BYTES,
                 prefix_byte_length: 0u64
@@ -286,7 +297,8 @@ public machine find_terminated_prefix_end(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_virtual_memory_request(
@@ -298,7 +310,7 @@ public machine evaluate_virtual_memory_request(
     file_descriptor: i64,
     file_offset: i64
 ) -> VirtualMemoryDecision {
-    match operation == VM_OP_LINUX_MMAP {
+    let outcome: VirtualMemoryDecision = match operation == VM_OP_LINUX_MMAP {
         true ->
             match address != 0u64 || protection_or_type != 3i64 || flags_or_protect != 34i64 || file_descriptor != -1i64 || file_offset != 0i64
                     || length_or_size == 0u64 {
@@ -346,7 +358,8 @@ public machine evaluate_virtual_memory_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Remaining `borrowed_storage.rs` rules: CompactScalarArray, PointerOutputPlan,
@@ -414,7 +427,7 @@ public machine detect_compact_scalar_array(
     let basic_ok: bool8 = input.discriminator_count == 0u64 && input.opaque_region_count == 0u64 && input.field_count == 1u64 && input.field_byte_offset == 0u64
         && input.field_path_len == 1u64 && input.field_path_0_is_fixed_zero && input.repetition_count == 1u64 && input.repetition_path_position == 0u64
         && input.stored_scalar_extent_ok && input.stored_scalar_extent > 0u64 && input.repetition_byte_stride == input.stored_scalar_extent;
-    match !basic_ok {
+    let outcome: CompactScalarArraySpec = match !basic_ok {
         true -> CompactScalarArraySpec {
                 is_compact: false,
                 length: 0u64,
@@ -442,7 +455,8 @@ public machine detect_compact_scalar_array(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::covered_range` (frontier scan over sorted uncoalesced intervals).
@@ -455,8 +469,9 @@ machine range_is_covered_linear_loop(
 ) -> bool8
     requires interval_count <= intervals.length
     requires index <= interval_count
-    terminates by interval_count - index {
-    match frontier >= end_offset {
+    terminates by interval_count - index
+{
+    let outcome: bool8 = match frontier >= end_offset {
         true -> true,
         false ->
             match index < interval_count {
@@ -475,7 +490,8 @@ machine range_is_covered_linear_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine range_is_covered_linear(
@@ -484,7 +500,7 @@ public machine range_is_covered_linear(
     start_offset: u64,
     end_offset: u64
 ) -> bool8 {
-    match start_offset > end_offset {
+    let outcome: bool8 = match start_offset > end_offset {
         true -> false,
         false ->
             match start_offset == end_offset {
@@ -495,7 +511,8 @@ public machine range_is_covered_linear(
                         true -> range_is_covered_linear_loop(intervals, interval_count, 0u64, start_offset, end_offset)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data PathSegment [copy] {
@@ -537,8 +554,9 @@ machine compare_segments_loop(
     requires b_len <= segments.length - b_start
     requires min_len <= a_len && min_len <= b_len
     requires offset <= min_len
-    terminates by min_len - offset {
-    match offset < min_len {
+    terminates by min_len - offset
+{
+    let outcome: i8 = match offset < min_len {
         false ->
             match a_len < b_len {
                 true -> CMP_LESS,
@@ -568,7 +586,8 @@ machine compare_segments_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_path_slices(
@@ -580,7 +599,7 @@ public machine compare_path_slices(
 ) -> i8 {
     let valid_a: bool8 = a_start <= segments.length && a_len <= segments.length - a_start;
     let valid_b: bool8 = b_start <= segments.length && b_len <= segments.length - b_start;
-    match valid_a && valid_b {
+    let outcome: i8 = match valid_a && valid_b {
         false -> CMP_LESS,
         true -> {
             let min_len: u64 = match a_len < b_len {
@@ -589,7 +608,8 @@ public machine compare_path_slices(
             };
             compare_segments_loop(segments, a_start, a_len, b_start, b_len, 0u64, min_len)
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_cells_loop(
@@ -602,8 +622,9 @@ machine bsearch_sorted_cells_loop(
 ) -> CellSearchResult
     requires low <= cells.length
     requires span <= cells.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: CellSearchResult = match span == 0u64 {
         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: low },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -625,7 +646,8 @@ machine bsearch_sorted_cells_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::find_sorted_cell_by_path` with O(1) first/last endpoint probes.
@@ -636,7 +658,7 @@ public machine find_sorted_cell_by_path(
     target_start: u64,
     target_len: u64
 ) -> CellSearchResult {
-    match cell_count == 0u64 || cell_count > cells.length {
+    let outcome: CellSearchResult = match cell_count == 0u64 || cell_count > cells.length {
         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: 0u64 },
         false -> {
             let first: SortedCellMeta = cells[0u64];
@@ -662,7 +684,8 @@ public machine find_sorted_cell_by_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_cells_less_than_loop(
@@ -675,8 +698,9 @@ machine partition_cells_less_than_loop(
 ) -> u64
     requires low <= cells.length
     requires span <= cells.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -694,7 +718,8 @@ machine partition_cells_less_than_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::advance_sorted_cell_by_path` (monotonic cursor over sorted cells).
@@ -706,7 +731,7 @@ public machine advance_sorted_cell_by_path(
     target_start: u64,
     target_len: u64
 ) -> CellSearchResult {
-    match cell_count > cells.length || cursor >= cell_count {
+    let outcome: CellSearchResult = match cell_count > cells.length || cursor >= cell_count {
         true -> CellSearchResult { found: false, cell_index: 0u64, next_cursor: cell_count },
         false -> {
             let first: SortedCellMeta = cells[cursor];
@@ -773,7 +798,8 @@ public machine advance_sorted_cell_by_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_paths_loop(
@@ -786,8 +812,9 @@ machine bsearch_sorted_paths_loop(
 ) -> bool8
     requires low <= paths.length
     requires span <= paths.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -809,7 +836,8 @@ machine bsearch_sorted_paths_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::contains_sorted_path`.
@@ -820,7 +848,7 @@ public machine contains_sorted_path(
     target_start: u64,
     target_len: u64
 ) -> bool8 {
-    match path_count == 0u64 || path_count > paths.length {
+    let outcome: bool8 = match path_count == 0u64 || path_count > paths.length {
         true -> false,
         false -> {
             let first: PathSliceRef = paths[0u64];
@@ -846,7 +874,8 @@ public machine contains_sorted_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PointerOutputPlanInput [copy] {
@@ -903,8 +932,9 @@ machine collect_cell_overlaps_loop(
     requires index <= cell_count
     requires written <= out_overlap_ids.length
     ensures result.count <= out_overlap_ids.length
-    terminates by cell_count - index {
-    match index < cell_count {
+    terminates by cell_count - index
+{
+    let outcome: CollectCellOverlapsResult = match index < cell_count {
         false -> CollectCellOverlapsResult { ok: true, count: written },
         true -> {
             let cell: SortedCellMeta = cells[index];
@@ -920,7 +950,8 @@ machine collect_cell_overlaps_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_opaque_regions_for_plan_loop(
@@ -937,8 +968,9 @@ machine scan_opaque_regions_for_plan_loop(
     requires region_count <= regions.length
     requires index <= region_count
     requires written <= out_overlap_ids.length
-    terminates by region_count - index {
-    match index < region_count {
+    terminates by region_count - index
+{
+    let outcome: PointerOutputPlanResult = match index < region_count {
         false ->
             match has_selected {
                 false -> PointerOutputPlanResult {
@@ -1022,7 +1054,8 @@ machine scan_opaque_regions_for_plan_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_cell_overlaps_loop(
@@ -1037,8 +1070,9 @@ machine count_cell_overlaps_loop(
     requires index <= cell_count
     requires counted <= capacity
     ensures result.count <= capacity
-    terminates by cell_count - index {
-    match index < cell_count {
+    terminates by cell_count - index
+{
+    let outcome: CollectCellOverlapsResult = match index < cell_count {
         false -> CollectCellOverlapsResult { ok: true, count: counted },
         true -> {
             let cell: SortedCellMeta = cells[index];
@@ -1051,7 +1085,8 @@ machine count_cell_overlaps_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_opaque_regions_for_plan_loop(
@@ -1068,8 +1103,9 @@ machine validate_opaque_regions_for_plan_loop(
     requires region_count <= regions.length
     requires index <= region_count
     requires counted <= capacity
-    terminates by region_count - index {
-    match index < region_count {
+    terminates by region_count - index
+{
+    let outcome: PointerOutputPlanResult = match index < region_count {
         false ->
             match has_selected {
                 false -> PointerOutputPlanResult {
@@ -1151,7 +1187,8 @@ machine validate_opaque_regions_for_plan_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::PointerOutputPlan::prepare`.
@@ -1164,10 +1201,11 @@ public machine prepare_pointer_output_plan(
     out_overlap_ids: @mutable [u64]
 ) -> PointerOutputPlanResult
     requires cell_count <= cells.length
-    requires region_count <= regions.length {
+    requires region_count <= regions.length
+{
     let root_ok: bool8 = is_power_of_two_u64(input.pointer_bytes) && is_power_of_two_u64(input.layout_alignment) && input.layout_alignment >= input.pointer_bytes
         && input.layout_byte_size >= input.pointer_bytes;
-    match !root_ok {
+    let outcome: PointerOutputPlanResult = match !root_ok {
         true -> PointerOutputPlanResult {
                 status: PLAN_ERR_INVALID_ROOT_GEOMETRY,
                 selected_path_id: 0u64,
@@ -1261,7 +1299,8 @@ public machine prepare_pointer_output_plan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine any_overlap_active_loop(
@@ -1271,15 +1310,17 @@ machine any_overlap_active_loop(
 ) -> bool8
     requires overlap_count <= overlap_active_flags.length
     requires index <= overlap_count
-    terminates by overlap_count - index {
-    match index < overlap_count {
+    terminates by overlap_count - index
+{
+    let outcome: bool8 = match index < overlap_count {
         false -> false,
         true ->
             match overlap_active_flags[index] {
                 true -> true,
                 false -> any_overlap_active_loop(overlap_active_flags, overlap_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::PointerOutputPlan::validate`.
@@ -1288,15 +1329,17 @@ public machine validate_pointer_output_plan(
     overlap_active_flags: @[bool8],
     overlap_count: u64
 ) -> u8
-    requires overlap_count <= overlap_active_flags.length {
-    match !selected_is_active {
+    requires overlap_count <= overlap_active_flags.length
+{
+    let outcome: u8 = match !selected_is_active {
         true -> PLAN_ERR_INACTIVE_SELECTED,
         false ->
             match any_overlap_active_loop(overlap_active_flags, overlap_count, 0u64) {
                 true -> PLAN_ERR_ACTIVE_OVERLAP,
                 false -> PLAN_STATUS_OK
             }
-    }
+    };
+    outcome
 }
 
 public data BytePathLookupResult [copy] {
@@ -1317,8 +1360,9 @@ machine find_unique_byte_cell_loop(
 ) -> BytePathLookupResult
     requires cell_count <= cells.length
     requires index <= cell_count
-    terminates by cell_count - index {
-    match index < cell_count {
+    terminates by cell_count - index
+{
+    let outcome: BytePathLookupResult = match index < cell_count {
         false ->
             match match_count == 1u8 {
                 true -> BytePathLookupResult {
@@ -1356,7 +1400,8 @@ machine find_unique_byte_cell_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::CapturedStorage::byte_path_at`.
@@ -1374,8 +1419,9 @@ public machine resolve_byte_path_at(
     segments: @[PathSegment],
     offset: u64
 ) -> BytePathLookupResult
-    requires cell_count <= cells.length {
-    match primitive_byte_root && offset == 0u64 {
+    requires cell_count <= cells.length
+{
+    let outcome: BytePathLookupResult = match primitive_byte_root && offset == 0u64 {
         true -> BytePathLookupResult { kind: BYTE_PATH_FOUND_EMPTY, index_or_cell: 0u64 },
         false ->
             match has_compact_array {
@@ -1391,7 +1437,8 @@ public machine resolve_byte_path_at(
                     },
                 false -> find_unique_byte_cell_loop(cells, cell_count, captured_paths, captured_path_count, segments, offset, 0u64, 0u8, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public data DiscriminatorCaseEntry [copy] {
@@ -1415,15 +1462,17 @@ machine read_le_tag_loop(
     requires start <= bytes.length
     requires size <= bytes.length - start
     requires index <= size
-    terminates by size - index {
-    match index < size {
+    terminates by size - index
+{
+    let outcome: u64 = match index < size {
         false -> accumulator,
         true -> {
             let shift: u64 = index * 8u64;
             let next_acc: u64 = accumulator | ((bytes[start + index] as u64) << shift);
             read_le_tag_loop(bytes, start, size, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine find_discriminator_case_loop(
@@ -1434,15 +1483,17 @@ machine find_discriminator_case_loop(
 ) -> StageCaseDecodeResult
     requires case_count <= cases.length
     requires index <= case_count
-    terminates by case_count - index {
-    match index < case_count {
+    terminates by case_count - index
+{
+    let outcome: StageCaseDecodeResult = match index < case_count {
         false -> StageCaseDecodeResult { status: STAGE_ERR_UNKNOWN_DISCRIMINATOR, case_id: 0u64 },
         true ->
             match cases[index].native_tag == tag {
                 true -> StageCaseDecodeResult { status: STAGE_STATUS_OK, case_id: cases[index].case_id },
                 false -> find_discriminator_case_loop(cases, case_count, tag, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_storage.rs::CapturedStorage::stage` cell coverage and discriminator tag resolution.
@@ -1457,8 +1508,9 @@ public machine validate_and_decode_stage_cell(
     cases: @[DiscriminatorCaseEntry],
     case_count: u64
 ) -> StageCaseDecodeResult
-    requires case_count <= cases.length {
-    match written > bytes.length || cell_byte_offset > bytes.length || cell_byte_size > bytes.length - cell_byte_offset {
+    requires case_count <= cases.length
+{
+    let outcome: StageCaseDecodeResult = match written > bytes.length || cell_byte_offset > bytes.length || cell_byte_size > bytes.length - cell_byte_offset {
         true -> StageCaseDecodeResult { status: STAGE_ERR_INVALID_OPERANDS, case_id: 0u64 },
         false -> {
             let end: u64 = cell_byte_offset + cell_byte_size;
@@ -1478,7 +1530,8 @@ public machine validate_and_decode_stage_cell(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Remaining `virtual_memory.rs` rules: OS target/locator operation selection,
@@ -1527,22 +1580,24 @@ machine vm_bytes_eq_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    match index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> vm_bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine vm_bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         true -> vm_bytes_eq_loop(left_slice, bytes, 0u64)
     }
@@ -1557,7 +1612,7 @@ public machine select_virtual_memory_operation(
     library_or_install: @[u8],
     symbol_or_export: @[u8]
 ) -> u8 {
-    match is_syscall {
+    let outcome: u8 = match is_syscall {
         true ->
             match (target == VM_TARGET_LINUX_X64 && syscall_number == 9u64) || (target == VM_TARGET_LINUX_ARM64 && syscall_number == 222u64) {
                 true -> VM_OP_LINUX_MMAP,
@@ -1617,7 +1672,8 @@ public machine select_virtual_memory_operation(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `virtual_memory.rs::validate_signature`.
@@ -1630,7 +1686,7 @@ public machine validate_virtual_memory_signature(
     result_scalar_kind: u8,
     exact_foreign_call_admitted: bool8
 ) -> u8 {
-    match operation == VM_OP_NONE {
+    let outcome: u8 = match operation == VM_OP_NONE {
         true -> VM_ADMIT_ERR_NOT_APPLICABLE,
         false ->
             match structural_param_count != 0u64 || !param_order_all_scalar_matching_count || !result_is_scalar {
@@ -1685,7 +1741,8 @@ public machine validate_virtual_memory_signature(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `virtual_memory.rs::VirtualMemoryImport::handle_effect`,
@@ -1715,7 +1772,8 @@ public machine handle_virtual_memory_effect(
         ledger_err: |al|::LEDGER_OK,
         next_state: ledger_state
     };
-    match !result_matches_signature || byte_buffer_count != 0u64 || storage_buffer_count != 0u64 || structural_argument_count != 0u64 {
+    let selected_outcome: VirtualMemoryEffectOutcome = match !result_matches_signature || byte_buffer_count != 0u64 || storage_buffer_count != 0u64
+            || structural_argument_count != 0u64 {
         true -> invalid_outcome,
         false ->
             match operation == VM_OP_LINUX_MMAP {
@@ -1949,7 +2007,8 @@ public machine handle_virtual_memory_effect(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // =========================================================================
@@ -1964,7 +2023,8 @@ public data FlatCoordSpansState [copy] {
 
 public machine flat_coord_spans_new(
 ) -> FlatCoordSpansState
-    reaches none {
+    reaches none
+{
     FlatCoordSpansState { segment_count: 0u64, span_count: 0u64, ok: true }
 }
 
@@ -1976,14 +2036,15 @@ machine copy_segments_into_pool(
 )
     requires index <= source.length && dst_start <= destination.length && source.length <= destination.length - dst_start
     reaches none
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dst_start + index] = source[index];
             copy_segments_into_pool(destination, dst_start, source, index + 1u64)
         }
-    }
+    };
 }
 
 /// 1:1 port of `#21099` `FlatCoordSpans::push`: appends `path` into the flat
@@ -1994,14 +2055,15 @@ public machine flat_coord_spans_push(
     out_spans: @mutable [PathSliceRef],
     path: @[PathSegment]
 )
-    reaches none {
-    transition !pool_state.ok {
+    reaches none
+{
+    match !pool_state.ok {
         true -> {},
         false -> {
             let seg_start: u64 = pool_state.segment_count;
             let span_idx: u64 = pool_state.span_count;
             let path_len: u64 = path.length;
-            transition span_idx < out_spans.length && seg_start <= out_segments.length && path_len <= out_segments.length - seg_start {
+            match span_idx < out_spans.length && seg_start <= out_segments.length && path_len <= out_segments.length - seg_start {
                 false -> {
                     pool_state.ok = false;
                 },
@@ -2014,7 +2076,7 @@ public machine flat_coord_spans_push(
                 }
             }
         }
-    }
+    };
 }
 
 machine compare_span_with_target_loop(
@@ -2028,8 +2090,9 @@ machine compare_span_with_target_loop(
     requires span_start <= segments.length && span_len <= segments.length - span_start
     requires min_len <= span_len && min_len <= target.length && offset <= min_len
     reaches none
-    terminates by min_len - offset {
-    transition offset < min_len {
+    terminates by min_len - offset
+{
+    let outcome: i8 = match offset < min_len {
         false ->
             match span_len < target.length {
                 true -> CMP_LESS,
@@ -2059,7 +2122,8 @@ machine compare_span_with_target_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Compares a stored CSR span against an external `@[PathSegment]` target slice.
@@ -2068,8 +2132,9 @@ public machine compare_span_with_target(
     span: PathSliceRef,
     target: @[PathSegment]
 ) -> i8
-    reaches none {
-    transition span.start <= segments.length && span.len <= segments.length - span.start {
+    reaches none
+{
+    let outcome: i8 = match span.start <= segments.length && span.len <= segments.length - span.start {
         false -> CMP_LESS,
         true -> {
             let min_len: u64 = match span.len < target.length {
@@ -2078,7 +2143,8 @@ public machine compare_span_with_target(
             };
             compare_span_with_target_loop(segments, span.start, span.len, target, 0u64, min_len)
         }
-    }
+    };
+    outcome
 }
 
 /// Linear check matching `#21099` `FlatCoordSpans::sort_spans`'s `is_sorted_by` fast path.
@@ -2087,21 +2153,23 @@ public machine flat_coord_spans_is_sorted(
     span_count: u64,
     segments: @[PathSegment]
 ) -> bool8
-    reaches none {
-    transition span_count <= spans.length {
+    reaches none
+{
+    let outcome: bool8 = match span_count <= spans.length {
         false -> false,
         true -> {
-            transition spans_in_bounds(spans, span_count, segments.length, 0u64) {
+            match spans_in_bounds(spans, span_count, segments.length, 0u64) {
                 false -> false,
                 true -> {
-                    transition span_count <= 1u64 {
+                    match span_count <= 1u64 {
                         true -> true,
                         false -> check_sorted(spans, span_count, segments, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine spans_in_bounds(
         spans: @[PathSliceRef],
@@ -2111,17 +2179,19 @@ public machine flat_coord_spans_is_sorted(
     ) -> bool8
         requires span_count <= spans.length && index <= span_count
         reaches none
-        terminates by span_count - index {
-        transition index < span_count {
+        terminates by span_count - index
+    {
+        let outcome: bool8 = match index < span_count {
             false -> true,
             true -> {
                 let slice: PathSliceRef = spans[index];
-                transition slice.start <= seg_len && slice.len <= seg_len - slice.start {
+                match slice.start <= seg_len && slice.len <= seg_len - slice.start {
                     false -> false,
                     true -> spans_in_bounds(spans, span_count, seg_len, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_sorted(
@@ -2132,18 +2202,20 @@ public machine flat_coord_spans_is_sorted(
     ) -> bool8
         requires span_count <= spans.length && span_count >= 1u64 && index <= span_count - 1u64
         reaches none
-        terminates by span_count - 1u64 - index {
-        transition index < span_count - 1u64 {
+        terminates by span_count - 1u64 - index
+    {
+        let outcome: bool8 = match index < span_count - 1u64 {
             false -> true,
             true -> {
                 let left: PathSliceRef = spans[index];
                 let right: PathSliceRef = spans[index + 1u64];
-                transition compare_path_slices(segments, left.start, left.len, right.start, right.len) == CMP_GREATER {
+                match compare_path_slices(segments, left.start, left.len, right.start, right.len) == CMP_GREATER {
                     true -> false,
                     false -> check_sorted(spans, span_count, segments, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2155,9 +2227,10 @@ machine flat_spans_sift_down(
 )
     requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let left: u64 = root * 2u64 + 1u64;
-    transition left < heap_len {
+    match left < heap_len {
         false -> {},
         true -> {
             let root_span: PathSliceRef = spans[root];
@@ -2178,7 +2251,7 @@ machine flat_spans_sift_down(
                     }
                 }
             };
-            transition best != root && best < heap_len && heap_len - best < heap_len - root {
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
                 false -> {},
                 true -> {
                     let temporary: PathSliceRef = spans[root];
@@ -2188,7 +2261,7 @@ machine flat_spans_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 /// 1:1 port of `#21099` `FlatCoordSpans::sort_spans`: skips sorting in O(N)
@@ -2199,11 +2272,12 @@ public machine flat_coord_spans_sort(
     span_count: u64,
     segments: @[PathSegment]
 )
-    reaches none {
-    transition span_count <= spans.length && span_count > 1u64 && span_count <= 9223372036854775807u64 {
+    reaches none
+{
+    match span_count <= spans.length && span_count > 1u64 && span_count <= 9223372036854775807u64 {
         false -> {},
         true -> {
-            transition flat_coord_spans_is_sorted(@spans[..], span_count, segments) {
+            match flat_coord_spans_is_sorted(@spans[..], span_count, segments) {
                 true -> {},
                 false -> {
                     build_heap(spans, segments, span_count, span_count / 2u64);
@@ -2211,7 +2285,7 @@ public machine flat_coord_spans_sort(
                 }
             }
         }
-    }
+    };
 
     machine build_heap(
         spans: @mutable [PathSliceRef],
@@ -2221,15 +2295,16 @@ public machine flat_coord_spans_sort(
     )
         requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
         reaches none
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
                 flat_spans_sift_down(spans, segments, heap_len, root);
                 build_heap(spans, segments, heap_len, root)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -2239,8 +2314,9 @@ public machine flat_coord_spans_sort(
     )
         requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
         reaches none
-        terminates by end_idx {
-        transition end_idx <= 1u64 {
+        terminates by end_idx
+    {
+        match end_idx <= 1u64 {
             true -> {},
             false -> {
                 let last: u64 = end_idx - 1u64;
@@ -2250,7 +2326,7 @@ public machine flat_coord_spans_sort(
                 flat_spans_sift_down(spans, segments, last, 0u64);
                 drain_heap(spans, segments, last)
             }
-        }
+        };
     }
 }
 
@@ -2263,8 +2339,9 @@ public machine flat_coord_spans_contains_sorted(
     segments: @[PathSegment],
     target: @[PathSegment]
 ) -> bool8
-    reaches none {
-    transition span_count == 0u64 || span_count > spans.length {
+    reaches none
+{
+    let outcome: bool8 = match span_count == 0u64 || span_count > spans.length {
         true -> false,
         false -> {
             let first_ord: i8 = compare_span_with_target(segments, spans[0u64], target);
@@ -2288,7 +2365,8 @@ public machine flat_coord_spans_contains_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch_interior(
         spans: @[PathSliceRef],
@@ -2299,14 +2377,15 @@ public machine flat_coord_spans_contains_sorted(
     ) -> bool8
         requires low <= spans.length && span <= spans.length - low
         reaches none
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let half: u64 = span / 2u64;
                 let mid: u64 = low + half;
                 let span_minus_one: u64 = span - 1u64;
-                transition half <= span_minus_one && half < spans.length - low && mid < spans.length {
+                match half <= span_minus_one && half < spans.length - low && mid < spans.length {
                     false -> false,
                     true -> {
                         let ord: i8 = compare_span_with_target(segments, spans[mid], target);
@@ -2321,6 +2400,7 @@ public machine flat_coord_spans_contains_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

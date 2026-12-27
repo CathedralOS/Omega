@@ -20,31 +20,36 @@ public data ByteBufferOutcome {
 public machine allocate_byte_buffer(
     byte_count: u64
 ) -> ByteBufferOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u8>(byte_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ByteBufferOutcome = match |dyn|::allocate_zeroed::<u8>(byte_count) {
         |dyn|::CreateOutcome::Failed -> ByteBufferOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } -> ByteBufferOutcome::Ok { buffer: ByteBuffer { bytes: move buffer } }
-    }
+    };
+    outcome
 }
 
 public machine byte_buffer_mut_slice(
     buffer: @mutable ByteBuffer
 ) -> @mutable [u8]
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<u8>(@mutable buffer.bytes)
 }
 
 public machine byte_buffer_slice(
     buffer: @ByteBuffer
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@buffer.bytes)
 }
 
 public machine release_byte_buffer(
     buffer: ByteBuffer
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { bytes } = move buffer;
     |dyn|::release::<u8>(move bytes);
 }
@@ -61,8 +66,9 @@ public data WorkspaceOutcome {
 
 public machine allocate_workspace(
 ) -> WorkspaceOutcome
-    reaches |vm|::OsPageMemory {
-    transition |multi_file|::multi_file_compile_workspace_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WorkspaceOutcome = match |multi_file|::multi_file_compile_workspace_create() {
         |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Failed -> WorkspaceOutcome::Failed,
         |multi_file|::MultiFileCompileWorkspaceCreateOutcome::Ok { workspace as frontend } ->
             WorkspaceOutcome::Ok {
@@ -71,13 +77,15 @@ public machine allocate_workspace(
                     backend: |native_driver|::AlphaNativeWorkspace { .. }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_workspace(
     workspace: Workspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { frontend, backend as _ } = move workspace;
     |multi_file|::multi_file_compile_workspace_release(move frontend);
 }
@@ -101,10 +109,11 @@ public machine compile(
     output: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Only the published prefix crosses into the backend. Back the envelope with
     // demand-zeroed OS pages so ARTIFACT_CAPACITY (~138 MiB) never sits on stack.
-    match |dyn|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
+    let selected_outcome: Outcome = match |dyn|::allocate_zeroed::<u8>(ARTIFACT_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> Outcome::Incomplete,
         |dyn|::CreateOutcome::Ok { buffer as raw_artifact } -> {
             mutable artifact_buf: |dyn|::DynamicBuffer<u8> = move raw_artifact;
@@ -128,7 +137,8 @@ public machine compile(
             |dyn|::release::<u8>(move artifact_buf);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine emit_from_artifact(
@@ -138,7 +148,8 @@ public machine emit_from_artifact(
     output: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition written == 0u64 || written > ARTIFACT_CAPACITY || written > artifact.length {
         true -> Outcome::InvalidPublication,
         false -> emit(@artifact[..written], backend, output)
@@ -153,7 +164,8 @@ public machine emit(
     output: @mutable [u8]
 ) -> Outcome
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let native: |native_driver|::AlphaNativeResult = |native_driver|::compile_psiart_v4_to_alpha(artifact, backend, output);
     transition {
         native.admitted && native.failed_stage == |native_driver|::STAGE_NONE && native.image_byte_length > 0u64 && native.image_byte_length <= output.length ->

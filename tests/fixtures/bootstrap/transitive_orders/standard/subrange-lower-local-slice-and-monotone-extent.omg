@@ -20,7 +20,7 @@ machine main() -> u8 {
 
     let ok: bool8 = s1 == 3u64 && s2 == 2u64 && s3 == 2u64 &&
         k1 == 4u64 && e1 && !e2 && e3;
-    match ok {
+    transition ok {
         true -> 42u8,
         false -> 1u8
     }
@@ -73,7 +73,7 @@ machine call_mid(rows: @[u64], start: u64, end: u64) -> u64
 machine following(kinds: @[u8], index: u64) -> u64
     ensures result <= kinds.length
 {
-    match index < kinds.length {
+    transition index < kinds.length {
         true -> index + 1u64,
         false -> kinds.length
     }
@@ -104,10 +104,11 @@ machine check_local_slice(stream: @Stream, start: u64, end: u64) -> u64
     let kinds: @[u8] = @stream.kinds[0u64..end];
     let first: u64 = next_sem(kinds, start);
     let n: u64 = need_nonempty_u8(kinds);
-    match start <= end && scan_tail(kinds, following(kinds, first)) {
+    let outcome: u64 = match start <= end && scan_tail(kinds, following(kinds, first)) {
         true -> n,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_index: u64) -> bool8
@@ -120,12 +121,21 @@ machine loop_eq(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_ind
 {
     transition byte_index < span_len {
         true ->
-            match pool[a_start + byte_index] == pool[b_start + byte_index] {
-                true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
-                _ -> false
-            },
+            loop_eq_advance(pool, a_start, b_start, span_len, byte_index),
         _ -> true
     }
+
+    machine loop_eq_advance(pool: @[u8], a_start: u64, b_start: u64, span_len: u64, byte_index: u64) -> bool8
+    requires a_start <= pool.length
+    requires span_len <= pool.length - a_start
+    requires b_start <= pool.length
+    requires span_len <= pool.length - b_start
+    requires byte_index <= span_len
+    terminates by span_len - byte_index
+        requires byte_index < span_len { transition pool[a_start + byte_index] == pool[b_start + byte_index] {
+                true -> loop_eq(pool, a_start, b_start, span_len, byte_index + 1u64),
+                _ -> false
+            } }
 }
 
 machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len: u64) -> bool8
@@ -134,7 +144,7 @@ machine bytes_span_eq(pool: @[u8], a_start: u64, a_len: u64, b_start: u64, b_len
     requires b_start <= pool.length
     requires b_len <= pool.length - b_start
 {
-    match a_len == b_len {
+    transition a_len == b_len {
         false -> false,
         true -> loop_eq(pool, a_start, b_start, a_len, 0u64)
     }

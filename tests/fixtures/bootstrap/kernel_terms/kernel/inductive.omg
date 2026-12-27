@@ -83,34 +83,87 @@ public machine contains_any_inductive(
     {
         transition sp > 0 {
             false -> false,
-            true -> {
+            true -> walk_advance(ta, st, seen, sp, base, end, rem_unseen)
+        }
+
+        machine walk_advance(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0 {
                 let nsp: u32 = sp - 1;
                 let h: u32 = st[nsp];
                 transition h < |tm|::MAX_TERMS {
                     false -> true,
-                    true -> {
+                    true -> walk_step_2(ta, st, seen, sp, base, end, rem_unseen, h, nsp)
+                }
+
+                machine walk_step_2(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0 {
                         let word_i: u32 = h >> 6;
                         let bit_m: u64 = 1u64 << ((h & 63) as u64);
                         transition word_i < 256 {
                             false -> true,
-                            true -> {
+                            true -> walk_step_3(ta, st, seen, sp, base, end, rem_unseen, h, nsp, bit_m, word_i)
+                        }
+
+                        machine walk_step_3(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0
+                            requires word_i < 256 {
                                 transition (seen[word_i] & bit_m) == 0u64 {
                                     false -> walk(ta, st, seen, nsp, base, end, rem_unseen),
-                                    true -> {
+                                    true -> walk_step_4(ta, st, seen, sp, base, end, rem_unseen, h, nsp, bit_m, word_i)
+                                }
+
+                                machine walk_step_4(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0
+                            requires word_i < 256
+                                    requires (seen[word_i] & bit_m) == 0u64 {
                                         transition rem_unseen > 0 {
                                             false -> true,
-                                            true -> {
+                                            true -> walk_step_5(ta, st, seen, sp, base, end, rem_unseen, h, nsp, bit_m, word_i)
+                                        }
+
+                                        machine walk_step_5(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0
+                            requires word_i < 256
+                                    requires (seen[word_i] & bit_m) == 0u64
+                                            requires rem_unseen > 0 {
                                                 seen[word_i] = seen[word_i] | bit_m;
                                                 let t: u8 = ta.tag[h];
                                                 transition t == |tm|::T_CONST {
-                                                    true -> {
+                                                    true -> walk_step_6(ta, st, seen, sp, base, end, rem_unseen, h, nsp, bit_m, word_i),
+                                                    false -> walk_step_7(ta, st, seen, sp, base, end, rem_unseen, h, nsp, bit_m, word_i, t)
+                                                }
+
+                                                machine walk_step_6(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0
+                            requires word_i < 256
+                                    requires (seen[word_i] & bit_m) == 0u64
+                                            requires rem_unseen > 0 {
                                                         let d: u32 = ta.c0[h];
                                                         transition d >= base && d < end {
                                                             true -> true,
                                                             false -> walk(ta, st, seen, nsp, base, end, rem_unseen - 1)
                                                         }
-                                                    },
-                                                    false -> {
+                                                    }
+
+                                                machine walk_step_7(ta: @|tm|::TermArena, st: @mutable [u32; 128], seen: @mutable [u64; 256], sp: u32, base: u32, end: u32, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32, t: u8) -> bool8
+        requires sp <= 128, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 129 * rem_unseen + sp
+            requires sp > 0
+                            requires word_i < 256
+                                    requires (seen[word_i] & bit_m) == 0u64
+                                            requires rem_unseen > 0 {
                                                         let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
                                                         let next_rem: u32 = rem_unseen - 1;
                                                         transition nsp2 <= 128 && 129 * next_rem + nsp2 < 129 * rem_unseen + sp {
@@ -118,17 +171,11 @@ public machine contains_any_inductive(
                                                             false -> true
                                                         }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
     machine push_ch(
         ta: @|tm|::TermArena,
@@ -144,13 +191,19 @@ public machine contains_any_inductive(
     {
         transition i < n && i < 4 {
             false -> sp,
-            true -> {
+            true -> push_ch_finish(ta, st, sp, h, i, n)
+        }
+
+        machine push_ch_finish(ta: @|tm|::TermArena, st: @mutable [u32; 128], sp: u32, h: u32, i: u32, n: u32) -> u32
+        requires sp <= 128, i <= 4
+        ensures result <= 129
+        terminates by 4 - i
+            requires i < n && i < 4 {
                 transition sp < 128 {
                     true -> p_one(ta, st, sp, h, i, n),
                     _ -> 129
                 }
             }
-        }
     }
     machine p_one(
         ta: @|tm|::TermArena,
@@ -242,13 +295,18 @@ machine levels_match_identity(
     {
         transition i < n {
             false -> true,
-            true -> {
+            true -> loop_l_finish(la, ta, start, i, n)
+        }
+
+        machine loop_l_finish(la: @mutable |lvl|::LevelArena, ta: @|tm|::TermArena, start: u32, i: u32, n: u32) -> bool8
+        requires n <= 8, i <= 8
+        terminates by 8 - i
+            requires i < n {
                 transition i < 8 && start < |tm|::MAX_CONST_LEVELS {
                     true -> chk_one(la, ta, start, i, n),
                     _ -> false
                 }
             }
-        }
     }
     machine chk_one(
         la: @mutable |lvl|::LevelArena,
@@ -277,7 +335,8 @@ machine levels_match_identity(
     {
         let actual: u16 = ta.const_levels[pos];
         let expected: u16 = |lvl|::level_param(la, i);
-        transition |lvl|::levels_equal(la, actual, expected) {
+        let selected_branch: bool8 = |lvl|::levels_equal(la, actual, expected);
+        transition selected_branch {
             true -> loop_l(la, ta, start, i + 1, n),
             _ -> false
         }
@@ -466,15 +525,18 @@ machine check_inductive_head(
         transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS && dap <= 1024 {
             true -> cmp_pvar(la, ta, sa, rs, ws, ibs, args, base, dap, budget, out_idx, m, np, ni, p, _hrh),
             _ ->
-                IndHeadRes {
+                chk_one_p_finish(np, ni, p, hr)
+        }
+
+        machine chk_one_p_finish(np: u32, ni: u32, p: u32, hr: |sub|::TermRes) -> IndHeadRes
+        requires np <= 8, ni <= 8, p < np { IndHeadRes {
                     matched_m: 0,
                     num_indices: 0,
                     err: match hr.err == |lvl|::ERR_OK {
                         true -> |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH,
                         _ -> hr.err
                     }
-                }
-        }
+                } }
     }
     machine cmp_pvar(
         la: @mutable |lvl|::LevelArena,
@@ -541,7 +603,8 @@ machine check_inductive_head(
         requires np <= 8, ni <= 8, b < ni
     {
         let idx_t: u32 = args[np + b];
-        transition contains_any_inductive(ta, idx_t, base, ibs.nm) {
+        let selected_branch: bool8 = contains_any_inductive(ta, idx_t, base, ibs.nm);
+        transition selected_branch {
             true -> IndHeadRes {
                     matched_m: 0,
                     num_indices: 0,
@@ -1672,15 +1735,18 @@ machine check_formers(
         |typ|::ctx_reset(ts, larity);
         let sr: |typ|::SortRes = |typ|::infer_sort(la, ta, sa, rs, ws, ts, inf, ind_ty, budget);
         transition sr.err == |lvl|::ERR_OK {
-            true -> {
+            true -> typecheck_ind_finish(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, ind_ty, budget),
+            _ -> IndCheckRes { consumed: 0, failed_decl: ind_pos, err: sr.err }
+        }
+
+        machine typecheck_ind_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, m: u32, ind_pos: u32, ind_ty: u32, budget: @mutable |lvl|::Budget) -> IndCheckRes
+        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm {
                 let pr: IndCheckRes = peel_ind(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, ind_ty, 0, budget);
                 transition pr.err == |lvl|::ERR_OK {
                     true -> check_formers(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m + 1, budget),
                     _ -> pr
                 }
-            },
-            _ -> IndCheckRes { consumed: 0, failed_decl: ind_pos, err: sr.err }
-        }
+            }
     }
     machine peel_ind(
         la: @mutable |lvl|::LevelArena,
@@ -1712,15 +1778,19 @@ machine check_formers(
         transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
             true -> peel_ind_step(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, _hrh, bcount, budget),
             _ ->
-                IndCheckRes {
+                peel_ind_finish(pos, nm, np, nc, m, ind_pos, bcount, hr)
+        }
+
+        machine peel_ind_finish(pos: u32, nm: u32, np: u32, nc: u32, m: u32, ind_pos: u32, bcount: u32, hr: |sub|::TermRes) -> IndCheckRes
+        requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, bcount <= 64
+        terminates by 64 - bcount { IndCheckRes {
                     consumed: 0,
                     failed_decl: ind_pos,
                     err: match hr.err == |lvl|::ERR_OK {
                         true -> |lvl|::ERR_DUMMY_TERM,
                         _ -> hr.err
                     }
-                }
-        }
+                } }
     }
     machine peel_ind_step(
         la: @mutable |lvl|::LevelArena,
@@ -1931,15 +2001,18 @@ machine check_formers(
             transition _cre == |lvl|::ERR_OK && _crv {
                 true -> next_p(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, m, ind_pos, cod, bcount, budget, exp_p),
                 _ ->
-                    IndCheckRes {
+                    chk_p2_finish(pos, nm, np, nc, m, ind_pos, bcount, cr)
+            }
+
+            machine chk_p2_finish(pos: u32, nm: u32, np: u32, nc: u32, m: u32, ind_pos: u32, bcount: u32, cr: |typ|::BoolRes) -> IndCheckRes
+            requires nm <= 4, np <= 8, nc <= 8, pos < 64, m < nm, bcount < np { IndCheckRes {
                         consumed: 0,
                         failed_decl: ind_pos,
                         err: match cr.err == |lvl|::ERR_OK {
                             true -> |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH,
                             _ -> cr.err
                         }
-                    }
-            }
+                    } }
         }
         machine next_p(
             la: @mutable |lvl|::LevelArena,
@@ -2376,15 +2449,18 @@ machine check_ctors(
         ibs.ctor_rf_len[c] = 0;
         let pr: |sub|::TermRes = ctor_peel_params(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, c, target_m, cty, 0, budget);
         transition pr.err == |lvl|::ERR_OK {
-            true -> {
+            true -> ctor_init_finish(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, c, cpos, target_m, budget, pr),
+            _ -> IndCheckRes { consumed: 0, failed_decl: cpos, err: pr.err }
+        }
+
+        machine ctor_init_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, ibs: @mutable IndBlockScratch, decls: @[|tm|::Declaration], pos: u32, nm: u32, np: u32, nc: u32, larity: u32, c: u32, cpos: u32, target_m: u32, budget: @mutable |lvl|::Budget, pr: |sub|::TermRes) -> IndCheckRes
+        requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm {
                 let fr: IndCheckRes = ctor_peel_fields(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, larity, c, cpos, target_m, pr.handle, 0, budget);
                 transition fr.err == |lvl|::ERR_OK {
                     true -> check_ctors(la, ta, sa, rs, ws, ts, inf, ibs, decls, pos, nm, np, nc, larity, c + 1, budget),
                     _ -> fr
                 }
-            },
-            _ -> IndCheckRes { consumed: 0, failed_decl: cpos, err: pr.err }
-        }
+            }
     }
     machine ctor_peel_params(
         la: @mutable |lvl|::LevelArena,
@@ -2440,14 +2516,17 @@ machine check_ctors(
         transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
             true -> cpp_pi(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, c, target_m, _hrh, p, budget),
             _ ->
-                |sub|::TermRes {
+                cpp_one_finish(pos, nm, np, nc, c, target_m, p, hr)
+        }
+
+        machine cpp_one_finish(pos: u32, nm: u32, np: u32, nc: u32, c: u32, target_m: u32, p: u32, hr: |sub|::TermRes) -> |sub|::TermRes
+        requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, p < np { |sub|::TermRes {
                     handle: |tm|::TERM_DUMMY,
                     err: match hr.err == |lvl|::ERR_OK {
                         true -> |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH,
                         _ -> hr.err
                     }
-                }
-        }
+                } }
     }
     machine cpp_pi(
         la: @mutable |lvl|::LevelArena,
@@ -2541,14 +2620,17 @@ machine check_ctors(
         transition _cre == |lvl|::ERR_OK && _crv {
             true -> cpp_next(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, c, target_m, cod, p, budget, exp_p),
             _ ->
-                |sub|::TermRes {
+                cpp_cmp2_finish(pos, nm, np, nc, c, target_m, p, cr)
+        }
+
+        machine cpp_cmp2_finish(pos: u32, nm: u32, np: u32, nc: u32, c: u32, target_m: u32, p: u32, cr: |typ|::BoolRes) -> |sub|::TermRes
+        requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, p < np { |sub|::TermRes {
                     handle: |tm|::TERM_DUMMY,
                     err: match cr.err == |lvl|::ERR_OK {
                         true -> |lvl|::ERR_INDUCTIVE_PARAM_MISMATCH,
                         _ -> cr.err
                     }
-                }
-        }
+                } }
     }
     machine cpp_next(
         la: @mutable |lvl|::LevelArena,
@@ -2609,15 +2691,19 @@ machine check_ctors(
         transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
             true -> cpf_step(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, larity, c, cpos, target_m, _hrh, fcount, budget),
             _ ->
-                IndCheckRes {
+                ctor_peel_fields_finish(pos, nm, np, nc, c, cpos, target_m, fcount, hr)
+        }
+
+        machine ctor_peel_fields_finish(pos: u32, nm: u32, np: u32, nc: u32, c: u32, cpos: u32, target_m: u32, fcount: u32, hr: |sub|::TermRes) -> IndCheckRes
+        requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, fcount <= 16
+        terminates by 16 - fcount { IndCheckRes {
                     consumed: 0,
                     failed_decl: cpos,
                     err: match hr.err == |lvl|::ERR_OK {
                         true -> |lvl|::ERR_DUMMY_TERM,
                         _ -> hr.err
                     }
-                }
-        }
+                } }
     }
     machine cpf_step(
         la: @mutable |lvl|::LevelArena,
@@ -2707,7 +2793,8 @@ machine check_ctors(
     ) -> IndCheckRes
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, fcount <= 16
     {
-        transition |lvl|::level_leq(la, flvl, tlvl) {
+        let selected_branch: bool8 = |lvl|::level_leq(la, flvl, tlvl);
+        transition selected_branch {
             true -> cpf_pos(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, larity, c, cpos, target_m, dom, cod, fcount, budget, tlvl),
             _ -> IndCheckRes {
                     consumed: 0,
@@ -2742,7 +2829,8 @@ machine check_ctors(
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, fcount <= 16
     {
         let fidx: u32 = ibs.ctor_f_len[c];
-        transition contains_any_inductive(ta, dom, pos, nm) {
+        let selected_branch: bool8 = contains_any_inductive(ta, dom, pos, nm);
+        transition selected_branch {
             true -> chk_rec_field(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, larity, c, cpos, target_m, dom, cod, fcount, budget, tlvl, fidx),
             _ -> cpf_save_field(la, ta, sa, rs, ws, ts, inf, ibs, pos, nm, np, nc, larity, c, cpos, target_m, dom, cod, fcount, budget)
         }
@@ -2851,11 +2939,15 @@ machine check_ctors(
         transition _hre == |lvl|::ERR_OK && _hrh < |tm|::MAX_TERMS {
             true -> crf_step(la, ta, sa, rs, ws, ibs, pos, nm, np, nc, larity, c, target_m, budget, tlvl, fidx, rfi, _hrh, rlen),
             _ ->
-                match hr.err == |lvl|::ERR_OK {
+                crf_peel_finish(pos, nm, np, nc, c, target_m, rfi, rlen, hr)
+        }
+
+        machine crf_peel_finish(pos: u32, nm: u32, np: u32, nc: u32, c: u32, target_m: u32, rfi: u32, rlen: u32, hr: |sub|::TermRes) -> u8
+        requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, rlen <= 16
+        terminates by 16 - rlen { transition hr.err == |lvl|::ERR_OK {
                     true -> |lvl|::ERR_NON_STRICTLY_POSITIVE,
                     _ -> hr.err
-                }
-        }
+                } }
     }
     machine crf_step(
         la: @mutable |lvl|::LevelArena,
@@ -2912,7 +3004,8 @@ machine check_ctors(
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, rlen <= 16
     {
         // Strict positivity: binder domain `ad` MUST NOT contain any inductive in this block!
-        transition contains_any_inductive(ta, ad, pos, nm) {
+        let selected_branch: bool8 = contains_any_inductive(ta, ad, pos, nm);
+        transition selected_branch {
             true -> |lvl|::ERR_NON_STRICTLY_POSITIVE,
             _ -> crf_save_b(la, ta, sa, rs, ws, ibs, pos, nm, np, nc, larity, c, target_m, budget, tlvl, fidx, rfi, ad, ac, rlen)
         }
@@ -3001,7 +3094,7 @@ machine check_ctors(
         requires nm > 0, nm <= 4, np <= 8, nc <= 8, pos < 64, c < nc, target_m < nm, rfi < 16, rlen <= 16
     {
         let ok_b: bool8 = fidx <= 32 && rlen <= 32;
-        match ok_b {
+        transition ok_b {
             true -> check_and_store_rf(la, ta, sa, rs, ws, ibs, pos, larity, c, budget, tlvl, fidx, rfi, fh, rlen),
             _ -> |lvl|::ERR_ARENA_OVERFLOW
         }
@@ -3171,14 +3264,15 @@ machine check_and_store_rf(
     );
     let hre: u8 = hr.err;
     let hrm: u32 = hr.matched_m;
-    transition hre == |lvl|::ERR_OK && hrm < 4 {
+    let outcome: u8 = match hre == |lvl|::ERR_OK && hrm < 4 {
         true -> store_rf(la, ibs, c, tlvl, rfi, hrm, hr.num_indices, @iargs),
         _ ->
             match hr.err == |lvl|::ERR_OK {
                 true -> |lvl|::ERR_NON_STRICTLY_POSITIVE,
                 _ -> hr.err
             }
-    }
+    };
+    outcome
     machine store_rf(
         la: @|lvl|::LevelArena,
         ibs: @mutable IndBlockScratch,
@@ -3373,7 +3467,8 @@ machine check_recs(
         requires nm > 0, nm <= 4, nc <= 8, pos < 64, m < nm
     {
         let expected: u32 = build_recursor_type(la, ta, rs, ibs, pos, m, larity);
-        transition |tm|::term_structurally_equal(la, ta, rty, expected) {
+        let selected_branch: bool8 = |tm|::term_structurally_equal(la, ta, rty, expected);
+        transition selected_branch {
             true -> check_recs(la, ta, rs, ibs, decls, pos, nm, nc, larity, m + 1),
             _ -> IndCheckRes {
                     consumed: 0,
@@ -4075,7 +4170,8 @@ machine parse_ctors(
         requires nm <= 4, np <= 8, c < 8, base < 64, fl_cnt <= 16
     {
         let fidx: u32 = ibs.ctor_f_len[c];
-        transition contains_any_inductive(ta, dom, base, nm) {
+        let selected_branch: bool8 = contains_any_inductive(ta, dom, base, nm);
+        transition selected_branch {
             true -> pcf_rec(ta, ibs, base, nm, np, c, dom, cod, fidx, fl_cnt),
             _ -> pcf_push(ta, ibs, base, nm, np, c, dom, cod, fl_cnt)
         }

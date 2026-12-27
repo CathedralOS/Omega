@@ -81,8 +81,9 @@ machine cmp_bytes(
         index: u64
     ) -> i8
         requires index <= limit && limit <= first_value.length && limit <= second_value.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: i8 = match index < limit {
             true -> {
                 let xb: u8 = first_value[index];
                 let yb: u8 = second_value[index];
@@ -104,7 +105,8 @@ machine cmp_bytes(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -112,14 +114,15 @@ machine cmp_u64(
     left: u64,
     right: u64
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_opt_bytes(
@@ -128,7 +131,7 @@ machine cmp_opt_bytes(
     b_some: bool8,
     bytes: @[u8]
 ) -> i8 {
-    match a_some {
+    let outcome: i8 = match a_some {
         false ->
             match b_some {
                 false -> 0i8,
@@ -139,7 +142,8 @@ machine cmp_opt_bytes(
                 false -> 1i8,
                 true -> cmp_bytes(left_slice, bytes)
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_segment_lists(
@@ -151,7 +155,8 @@ machine cmp_segment_lists(
     b_len: u64
 ) -> i8
     requires a_start <= segs.length && a_len <= segs.length - a_start
-    requires b_start <= segs.length && b_len <= segs.length - b_start {
+    requires b_start <= segs.length && b_len <= segs.length - b_start
+{
     let min_len: u64 = match a_len < b_len {
         true -> a_len,
         false -> b_len
@@ -171,8 +176,9 @@ machine cmp_segment_lists(
         requires a_start <= segs.length && a_len <= segs.length - a_start
         requires b_start <= segs.length && b_len <= segs.length - b_start
         requires index <= limit && limit <= a_len && limit <= b_len
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: i8 = match index < limit {
             true -> {
                 let sa: |sp|::SegmentSpan = segs[a_start + index];
                 let sb: |sp|::SegmentSpan = segs[b_start + index];
@@ -180,9 +186,9 @@ machine cmp_segment_lists(
                 let sa_l: u64 = sa.len;
                 let sb_s: u64 = sb.start;
                 let sb_l: u64 = sb.len;
-                transition sa_s <= pool.length && sa_l <= pool.length - sa_s {
+                match sa_s <= pool.length && sa_l <= pool.length - sa_s {
                     true -> {
-                        transition sb_s <= pool.length && sb_l <= pool.length - sb_s {
+                        match sb_s <= pool.length && sb_l <= pool.length - sb_s {
                             true -> {
                                 let count: i8 = cmp_bytes(@pool[sa_s..(sa_s + sa_l)], @pool[sb_s..(sb_s + sb_l)]);
                                 match count != 0i8 {
@@ -197,7 +203,8 @@ machine cmp_segment_lists(
                 }
             },
             false -> cmp_u64(a_len, b_len)
-        }
+        };
+        outcome
     }
 }
 
@@ -214,7 +221,7 @@ public machine compare_source_coordinates(
 ) -> i8 {
     let ra: u8 = |sp|::unit_kind_ord_rank(left.kind);
     let rb: u8 = |sp|::unit_kind_ord_rank(right.kind);
-    transition ra != rb {
+    let outcome: i8 = match ra != rb {
         true ->
             match ra < rb {
                 true -> -1i8,
@@ -222,12 +229,12 @@ public machine compare_source_coordinates(
             },
         false -> {
             let cp: i8 = cmp_opt_bytes(left.has_package, @left.package_digest[..], right.has_package, @right.package_digest[..]);
-            transition cp != 0i8 {
+            match cp != 0i8 {
                 true -> cp,
                 false -> {
                     let a_ns_oob: bool8 = left.has_namespace && (left.ns_start > pool.length || left.ns_len > pool.length - left.ns_start);
                     let b_ns_oob: bool8 = right.has_namespace && (right.ns_start > pool.length || right.ns_len > pool.length - right.ns_start);
-                    transition a_ns_oob || b_ns_oob {
+                    match a_ns_oob || b_ns_oob {
                         true -> CMP_ERR_OOB,
                         false -> {
                             let cns: i8 = match left.has_namespace {
@@ -246,10 +253,10 @@ public machine compare_source_coordinates(
                                         false -> 0i8
                                     }
                             };
-                            transition cns != 0i8 {
+                            match cns != 0i8 {
                                 true -> cns,
                                 false -> {
-                                    transition left.seg_start <= segments.length && left.seg_len <= segments.length - left.seg_start && right.seg_start <= segments.length
+                                    match left.seg_start <= segments.length && left.seg_len <= segments.length - left.seg_start && right.seg_start <= segments.length
                                             && right.seg_len <= segments.length - right.seg_start {
                                         true -> cmp_segment_lists(pool, segments, left.seg_start, left.seg_len, right.seg_start, right.seg_len),
                                         false -> CMP_ERR_OOB
@@ -261,7 +268,8 @@ public machine compare_source_coordinates(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine same_source_coordinate(
@@ -281,7 +289,7 @@ public machine compare_consumed_units(
     segments: @[|sp|::SegmentSpan]
 ) -> i8 {
     let c_coord: i8 = compare_source_coordinates(left, right, pool, segments);
-    transition c_coord != 0i8 {
+    let outcome: i8 = match c_coord != 0i8 {
         true -> c_coord,
         false -> {
             let c_len: i8 = cmp_u64(left.byte_count, right.byte_count);
@@ -290,7 +298,8 @@ public machine compare_consumed_units(
                 false -> cmp_bytes(@left.content_digest[..], @right.content_digest[..])
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes `PackageSourceConsumptionCommitment` (`source_consumption.rs::derive_source_consumption_commitment`),
@@ -307,20 +316,20 @@ public machine derive_source_consumption_commitment(
     segments: @[|sp|::SegmentSpan]
 ) -> ConsumptionCommitmentResult {
     mutable outcome: ConsumptionCommitmentResult;
-    transition root_role > CONSUMPTION_ROLE_SHARED_LIBRARY {
+    let selected_outcome: ConsumptionCommitmentResult = match root_role > CONSUMPTION_ROLE_SHARED_LIBRARY {
         true -> {
             outcome.status = CONSUMPTION_ERR_INVALID_ROLE;
             outcome
         },
         false -> {
-            transition consumed_units.length == 0u64 {
+            match consumed_units.length == 0u64 {
                 true -> {
                     outcome.status = CONSUMPTION_ERR_EMPTY;
                     outcome
                 },
                 false -> {
                     let order_status: u8 = verify_units_order(consumed_units, pool, segments, 0u64);
-                    transition order_status != CONSUMPTION_OK {
+                    match order_status != CONSUMPTION_OK {
                         true -> {
                             outcome.status = order_status;
                             outcome
@@ -334,7 +343,7 @@ public machine derive_source_consumption_commitment(
                             let packages_ok: bool8 = hash_packages(enc, pool, packages, build_entries, 0u64);
                             |dde|::dde_u64(enc, dependencies.length);
                             let deps_ok: bool8 = packages_ok && hash_deps(enc, dependencies, pool, 0u64);
-                            transition !deps_ok {
+                            match !deps_ok {
                                 true -> {
                                     outcome.status = CONSUMPTION_ERR_INVALID_SPAN;
                                     outcome
@@ -360,7 +369,8 @@ public machine derive_source_consumption_commitment(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine verify_units_order(
         units: @[|sp|::ConsumedSourceUnitRow],
@@ -369,21 +379,22 @@ public machine derive_source_consumption_commitment(
         index: u64
     ) -> u8
         requires index <= units.length
-        terminates by units.length - index {
-        transition index < units.length {
+        terminates by units.length - index
+    {
+        let outcome: u8 = match index < units.length {
             true -> {
-                transition !|sp|::validate_consumed_source_unit(units[index], pool, segs) {
+                match !|sp|::validate_consumed_source_unit(units[index], pool, segs) {
                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                     false -> {
-                        transition index > 0u64 {
+                        match index > 0u64 {
                             true -> {
                                 let prev: |sp|::ConsumedSourceUnitRow = units[index - 1u64];
                                 let current: |sp|::ConsumedSourceUnitRow = units[index];
                                 let cmp: i8 = compare_consumed_units(prev, current, pool, segs);
-                                transition cmp == CMP_ERR_OOB {
+                                match cmp == CMP_ERR_OOB {
                                     true -> CONSUMPTION_ERR_INVALID_UNIT,
                                     false -> {
-                                        transition cmp >= 0i8 {
+                                        match cmp >= 0i8 {
                                             true -> CONSUMPTION_ERR_UNORDERED_OR_DUP,
                                             false ->
                                                 match same_source_coordinate(prev, current, pool, segs) {
@@ -400,7 +411,8 @@ public machine derive_source_consumption_commitment(
                 }
             },
             false -> CONSUMPTION_OK
-        }
+        };
+        outcome
     }
 
     machine hash_packages(
@@ -411,18 +423,20 @@ public machine derive_source_consumption_commitment(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: PackageEntryDigestRow = rows[index];
                 |dde|::dde_raw(enc, @row.package_digest[..]);
-                transition |entries|::hash_into(enc, pool, build_entries, row.build_entries) {
+                match |entries|::hash_into(enc, pool, build_entries, row.build_entries) {
                     false -> false,
                     true -> hash_packages(enc, pool, rows, build_entries, index + 1)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine hash_deps(
@@ -432,11 +446,12 @@ public machine derive_source_consumption_commitment(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
                 let row: DependencyEdgeRow = rows[index];
-                transition row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start {
+                match row.alias_start <= pool.length && row.alias_len <= pool.length - row.alias_start {
                     true -> {
                         |dde|::dde_raw(enc, @row.requester_digest[..]);
                         |dde|::dde_bytes(enc, @pool[row.alias_start..(row.alias_start + row.alias_len)]);
@@ -447,7 +462,8 @@ public machine derive_source_consumption_commitment(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine hash_units(
@@ -458,12 +474,13 @@ public machine derive_source_consumption_commitment(
         index: u64
     ) -> bool8
         requires index <= units.length
-        terminates by units.length - index {
-        transition index < units.length {
+        terminates by units.length - index
+    {
+        let outcome: bool8 = match index < units.length {
             true -> {
                 let unit_value: |sp|::ConsumedSourceUnitRow = units[index];
                 let ulen: |sp|::UnitLenResult = |sp|::canonical_consumed_unit_len(unit_value, pool, segs);
-                transition !ulen.ok {
+                match !ulen.ok {
                     true -> false,
                     false -> {
                         |dde|::dde_u64(enc, ulen.byte_len);
@@ -475,7 +492,8 @@ public machine derive_source_consumption_commitment(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -488,17 +506,17 @@ public machine validate_generated_source_join(
     logical_rel_path: @[u8],
     generated_rel_path: @[u8]
 ) -> u8 {
-    transition !is_user_origin {
+    let outcome: u8 = match !is_user_origin {
         true -> GEN_JOIN_ERR_NOT_USER_ORIGIN,
         false -> {
-            transition cmp_bytes(source_bytes, generated_bytes) != 0i8 {
+            match cmp_bytes(source_bytes, generated_bytes) != 0i8 {
                 true -> GEN_JOIN_ERR_BYTES_MISMATCH,
                 false -> {
                     let prefix: @[u8] = ".omega/generated/";
-                    transition logical_rel_path.length < prefix.length {
+                    match logical_rel_path.length < prefix.length {
                         true -> GEN_JOIN_ERR_PATH_MISMATCH,
                         false -> {
-                            transition cmp_bytes(@logical_rel_path[0u64..prefix.length], prefix) != 0i8 {
+                            match cmp_bytes(@logical_rel_path[0u64..prefix.length], prefix) != 0i8 {
                                 true -> GEN_JOIN_ERR_PATH_MISMATCH,
                                 false -> {
                                     match cmp_bytes(@logical_rel_path[prefix.length..logical_rel_path.length], generated_rel_path) == 0i8 {
@@ -512,7 +530,8 @@ public machine validate_generated_source_join(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sorted `SourceId` lookup mirroring `GeneratedSourceOrder::find` & `first_sorted_index_by`
@@ -521,20 +540,20 @@ public machine lookup_sorted_generated_source_id(
     sorted_ids: @[u64],
     target: u64
 ) -> SourceIdLookupResult {
-    transition sorted_ids.length == 0u64 {
+    let outcome: SourceIdLookupResult = match sorted_ids.length == 0u64 {
         true -> SourceIdLookupResult { found: false, index: 0u64 },
         false -> {
-            transition sorted_ids[0u64] >= target {
+            match sorted_ids[0u64] >= target {
                 true -> SourceIdLookupResult { found: sorted_ids[0u64] == target, index: 0u64 },
                 false -> {
                     let last: u64 = sorted_ids.length - 1u64;
-                    transition sorted_ids[last] < target {
+                    match sorted_ids[last] < target {
                         true -> SourceIdLookupResult { found: false, index: sorted_ids.length },
                         false -> {
-                            transition sorted_ids[last] == target {
+                            match sorted_ids[last] == target {
                                 true -> SourceIdLookupResult { found: true, index: last },
                                 false -> {
-                                    transition last > 1u64 {
+                                    match last > 1u64 {
                                         true -> bsearch(sorted_ids, target, 1u64, last - 1u64),
                                         false -> SourceIdLookupResult { found: false, index: last }
                                     }
@@ -545,7 +564,8 @@ public machine lookup_sorted_generated_source_id(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         ids: @[u64],
@@ -554,16 +574,17 @@ public machine lookup_sorted_generated_source_id(
         byte_length: u64
     ) -> SourceIdLookupResult
         requires lo <= ids.length && byte_length <= ids.length - lo
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: SourceIdLookupResult = match byte_length > 0u64 {
             true -> {
                 let half: u64 = byte_length / 2u64;
-                transition half < byte_length && half <= ids.length - lo {
+                match half < byte_length && half <= ids.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
                         let value: u64 = ids[mid];
                         let remaining: u64 = byte_length - half;
-                        transition remaining >= 1u64 {
+                        match remaining >= 1u64 {
                             true ->
                                 match value < target {
                                     true -> bsearch(ids, target, mid + 1u64, remaining - 1u64),
@@ -580,7 +601,8 @@ public machine lookup_sorted_generated_source_id(
                 }
             },
             false -> SourceIdLookupResult { found: false, index: lo }
-        }
+        };
+        outcome
     }
 }
 

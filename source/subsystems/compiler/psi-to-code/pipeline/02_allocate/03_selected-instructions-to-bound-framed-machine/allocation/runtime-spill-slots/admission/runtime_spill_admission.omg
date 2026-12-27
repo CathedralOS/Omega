@@ -249,7 +249,7 @@ public machine restated_origin(
     instruction_id: u32,
     operand: u16
 ) -> RestatedOriginSpec {
-    match {
+    transition {
         lineage.kind == LINEAGE_SCALAR ->
             RestatedOriginSpec {
                 kind: ORIGIN_INST_RESULT,
@@ -286,7 +286,7 @@ public machine restated_origin(
 public machine fresh_u32(
     next: u32
 ) -> FreshU32 {
-    match next == |core|::U32_MAX_VAL {
+    transition next == |core|::U32_MAX_VAL {
         true -> FreshU32 { ok: false, value: 0u32, next: next },
         false -> FreshU32 { ok: true, value: next, next: next + 1u32 }
     }
@@ -297,7 +297,7 @@ public machine operand_pair(
     has_second: bool8,
     second: u32
 ) -> OperandPair {
-    match has_second {
+    transition has_second {
         true -> OperandPair { len: 2u8, op0: first, op1: second },
         false -> OperandPair { len: 1u8, op0: first, op1: first }
     }
@@ -307,7 +307,7 @@ machine maybe_fresh(
     need: bool8,
     next: u32
 ) -> FreshU32 {
-    match need {
+    transition need {
         false -> FreshU32 { ok: true, value: 0u32, next: next },
         true -> fresh_u32(next)
     }
@@ -358,7 +358,7 @@ machine stream4_push(
     cond: bool8,
     value: u32
 ) -> Stream4 {
-    match cond {
+    let outcome: Stream4 = match cond {
         false -> text,
         true ->
             match {
@@ -380,7 +380,8 @@ machine stream4_push(
                     },
                 _ -> text
             }
-    }
+    };
+    outcome
 }
 
 machine stream3_push(
@@ -388,7 +389,7 @@ machine stream3_push(
     cond: bool8,
     value: u32
 ) -> Stream3 {
-    match cond {
+    let outcome: Stream3 = match cond {
         false -> text,
         true ->
             match {
@@ -397,7 +398,8 @@ machine stream3_push(
                 text.count == 2u8 -> Stream3 { count: 3u8, ids: [text.ids[0u64], text.ids[1u64], value] },
                 _ -> text
             }
-    }
+    };
+    outcome
 }
 
 public machine synthesize_reload(
@@ -408,7 +410,7 @@ public machine synthesize_reload(
     next_reg: u32
 ) -> ReloadSynthesis {
     let direct: bool8 = spec.direct_frame_load;
-    match direct && (spec.width == |core|::SPILL_WIDTH_PACKED256 || spec.width == |core|::SPILL_WIDTH_PACKED512) {
+    let outcome: ReloadSynthesis = match direct && (spec.width == |core|::SPILL_WIDTH_PACKED256 || spec.width == |core|::SPILL_WIDTH_PACKED512) {
         true -> err_reload(ADM_ERR_UNSUPPORTED_DIRECT_WIDE, next_inst, next_reg),
         false -> {
             let need_addr: bool8 = !direct;
@@ -599,7 +601,8 @@ public machine synthesize_reload(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine synthesize_store(
@@ -609,7 +612,7 @@ public machine synthesize_store(
     next_inst: u32,
     next_reg: u32
 ) -> StoreSynthesis {
-    match |core|::spill_width_is_packed(spec.width) {
+    let outcome: StoreSynthesis = match |core|::spill_width_is_packed(spec.width) {
         true ->
             match spec.direct_frame_store {
                 true -> {
@@ -890,5 +893,6 @@ public machine synthesize_store(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

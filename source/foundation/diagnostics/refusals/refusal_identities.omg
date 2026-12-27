@@ -61,7 +61,7 @@ public machine is_valid_identity(
     family: u8,
     code: u16
 ) -> bool8 {
-    match family >= 1u8 && family <= 14u8 && code >= 1u16 {
+    transition family >= 1u8 && family <= 14u8 && code >= 1u16 {
         true -> (code as u64) <= (FAMILY_COUNT[family as u64] as u64),
         _ -> false
     }
@@ -73,7 +73,7 @@ public machine write_identity(
     output: @mutable [u8],
     write_offset: u64
 ) -> IdentityCopyResult {
-    match family >= 1u8 && family <= 14u8 && code >= 1u16 {
+    transition family >= 1u8 && family <= 14u8 && code >= 1u16 {
         true -> lookup(family as u64, code as u64, output, write_offset),
         _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
     }
@@ -84,9 +84,10 @@ public machine write_identity(
         output: @mutable [u8],
         write_offset: u64
     ) -> IdentityCopyResult
-        requires family_index >= 1 && family_index <= 14 && code_value >= 1 {
+        requires family_index >= 1 && family_index <= 14 && code_value >= 1
+    {
         let family_count: u64 = FAMILY_COUNT[family_index] as u64;
-        match code_value <= family_count {
+        transition code_value <= family_count {
             true -> copy_entry((FAMILY_BASE[family_index] as u64) + (code_value - 1), output, write_offset),
             _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
         }
@@ -97,7 +98,7 @@ public machine write_identity(
         output: @mutable [u8],
         write_offset: u64
     ) -> IdentityCopyResult {
-        match entry_index < 362 {
+        let outcome: IdentityCopyResult = match entry_index < 362 {
             true -> {
                 let start: u64 = ID_START[entry_index] as u64;
                 let byte_length: u64 = ID_LEN[entry_index] as u64;
@@ -107,7 +108,8 @@ public machine write_identity(
                 }
             },
             _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
-        }
+        };
+        outcome
     }
 
     machine copy_loop(
@@ -117,17 +119,42 @@ public machine write_identity(
         write_offset: u64
     ) -> IdentityCopyResult
         requires source_index <= source_end && source_end <= 12516
-        terminates by source_end - source_index {
+        terminates by source_end - source_index
+    {
         transition source_index < source_end {
-            true ->
-                match write_offset < output.length {
-                    true -> {
-                        output[write_offset] = ID_POOL[source_index];
-                        copy_loop(source_index + 1, source_end, output, write_offset + 1)
-                    },
-                    _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
-                },
+            true -> copy_loop_advance(source_index, source_end, output, write_offset),
             _ -> IdentityCopyResult { ok: true, next_pos: write_offset }
+        }
+
+        machine copy_loop_advance(
+            source_index: u64,
+            source_end: u64,
+            output: @mutable [u8],
+            write_offset: u64
+        ) -> IdentityCopyResult
+            requires source_index <= source_end && source_end <= 12516
+            terminates by source_end - source_index
+            requires source_index < source_end
+        {
+            transition write_offset < output.length {
+                true -> copy_loop_step_2(source_index, source_end, output, write_offset),
+                _ -> IdentityCopyResult { ok: false, next_pos: write_offset }
+            }
+
+            machine copy_loop_step_2(
+                source_index: u64,
+                source_end: u64,
+                output: @mutable [u8],
+                write_offset: u64
+            ) -> IdentityCopyResult
+                requires source_index <= source_end && source_end <= 12516
+                terminates by source_end - source_index
+                requires source_index < source_end
+                requires write_offset < output.length
+            {
+                output[write_offset] = ID_POOL[source_index];
+                copy_loop(source_index + 1, source_end, output, write_offset + 1)
+            }
         }
     }
 }

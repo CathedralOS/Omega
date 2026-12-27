@@ -119,10 +119,10 @@ machine build(plan: @mutable BuildPlan) blocks? {{
         root.join("main.omg"),
         r#"use generated.omg;
 public machine main() crashes? Trap {
-    transition |generated|::answer() == 42u32 {
+    match |generated|::answer() == 42u32 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes? Trap { crash Trap; }
 }"#,
@@ -568,10 +568,10 @@ machine build(plan: @mutable BuildPlan) blocks? {
         consumer.join("build.omg"),
         r#"use {kit}/main.omg as kit;
 machine build(builder: @mutable BuildPlan) {
-    transition |kit|::choose() == 7u32 {
+    match |kit|::choose() == 7u32 {
         true -> seven(builder),
         false -> eight(builder)
-    }
+    };
     machine seven(builder: @mutable BuildPlan) {
         builder.product = BuildProduct::Package { name: "selected_seven" };
     }

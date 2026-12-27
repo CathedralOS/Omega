@@ -49,7 +49,8 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= destination.length
-    reaches none {
+    reaches none
+{
     loop (destination, start, end)
 
     machine loop(
@@ -59,8 +60,9 @@ machine zero_range(
     )
         requires index <= end && end <= destination.length
         reaches none
-        terminates by end - index {
-        transition end >= 8u64 && index <= end - 8u64 {
+        terminates by end - index
+    {
+        match end >= 8u64 && index <= end - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, index, 0u64);
                 loop (destination, index + 8u64, end)
@@ -73,7 +75,7 @@ machine zero_range(
                     },
                     false -> {}
                 }
-        }
+        };
     }
 }
 
@@ -83,7 +85,8 @@ machine copy_at(
     position: u64
 )
     requires source.length <= destination.length && position <= destination.length - source.length
-    reaches none {
+    reaches none
+{
     loop (source, destination, position, 0u64)
 
     machine loop(
@@ -94,8 +97,9 @@ machine copy_at(
     )
         requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by source.length - index {
-        transition source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
+        terminates by source.length - index
+    {
+        match source.length >= 8u64 && index <= source.length - 8u64 && destination.length >= 8u64 && dst_pos <= destination.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, dst_pos, |byte_obs|::load_u64_le(source, index));
                 loop (source, destination, dst_pos + 8u64, index + 8u64)
@@ -108,7 +112,7 @@ machine copy_at(
                     },
                     false -> {}
                 }
-        }
+        };
     }
 }
 
@@ -117,7 +121,8 @@ machine fail_emit(
     output_too_small: bool8
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
-    reaches none {
+    reaches none
+{
     PeEmitResult {
         ok: false,
         output_too_small: output_too_small,
@@ -139,9 +144,10 @@ public machine emit_pe_container(
     reloc_bytes: @[u8],
     out: @mutable [u8]
 ) -> PeEmitResult
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     let plan: |sec|::PeSectionsPlan = |sec|::plan_pe_sections(text_bytes.length, rdata_bytes.length, data_bytes.length, reloc_bytes.length, spec.bss_size);
-    match !plan.ok {
+    let outcome: PeEmitResult = match !plan.ok {
         true -> fail_emit(plan, false),
         false -> {
             let valid_isa: bool8 = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
@@ -323,7 +329,8 @@ public machine emit_pe_container(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Patches deferred `.data` export RVAs into `.rdata`'s Export Address Table once
@@ -334,7 +341,8 @@ public machine apply_data_export_patches(
     data_rva: u32,
     patches: @[|sc|::DataExportPatch]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     patch_loop(rdata, export_directory_rdata_offset, data_rva, patches, 0u64)
 
     machine patch_loop(
@@ -346,8 +354,9 @@ public machine apply_data_export_patches(
     ) -> bool8
         requires index <= patches.length
         reaches none
-        terminates by patches.length - index {
-        transition index < patches.length {
+        terminates by patches.length - index
+    {
+        let outcome: bool8 = match index < patches.length {
             false -> true,
             true -> {
                 let patch: |sc|::DataExportPatch = patches[index];
@@ -370,7 +379,8 @@ public machine apply_data_export_patches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine put_u32_le_at(
@@ -379,7 +389,8 @@ public machine apply_data_export_patches(
         value: u32
     )
         requires buffer.length >= 4u64 && offset <= buffer.length - 4u64
-        reaches none {
+        reaches none
+    {
         let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
         buffer[offset] = encoded[0];
         buffer[offset + 1u64] = encoded[1];
@@ -415,7 +426,8 @@ public data PeEmitWithImportsResult [copy] {
 
 machine empty_pe_sections_plan(
 ) -> |sec|::PeSectionsPlan
-    reaches none {
+    reaches none
+{
     |sec|::PeSectionsPlan {
         ok: false,
         section_count: 0u64,
@@ -449,7 +461,8 @@ machine fail_emit_with_imports(
     plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithImportsResult
     ensures result.bytes_written == 0u64
-    reaches none {
+    reaches none
+{
     PeEmitWithImportsResult {
         ok: false,
         status: status,
@@ -492,10 +505,11 @@ public machine emit_pe_executable_with_imports(
     out: @mutable [u8]
 ) -> PeEmitWithImportsResult
     requires text_length <= text_bytes.length
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
     let empty_section: [u8; 0] = [];
-    match imports.length == 0u64 {
+    let outcome: PeEmitWithImportsResult = match imports.length == 0u64 {
         true ->
             match thunks.length > 0u64 {
                 true -> fail_emit_with_imports(PE_IMPORT_EMIT_ERR_THUNK_PATCH, |thk|::THUNK_ERR_BOUNDS, false, empty_plan),
@@ -676,7 +690,8 @@ public machine emit_pe_executable_with_imports(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public const COFF_SYMBOL_SIZE: u64 = 18u64;
@@ -693,18 +708,19 @@ public machine append_pe_coff_symtab(
     nsyms: u64
 ) -> u64
     requires base_size <= out.length
-    ensures result <= out.length {
-    transition base_size < 64u64 || nsyms == 0u64 || symtab.length == 0u64 || strtab.length < 4u64 || nsyms > 4294967295u64 || symtab.length != nsyms * COFF_SYMBOL_SIZE {
+    ensures result <= out.length
+{
+    let outcome: u64 = match base_size < 64u64 || nsyms == 0u64 || symtab.length == 0u64 || strtab.length < 4u64 || nsyms > 4294967295u64 || symtab.length != nsyms * COFF_SYMBOL_SIZE {
         true -> base_size,
         false -> {
             let lfanew: u64 = (out[60u64] as u64) | ((out[61u64] as u64) << 8u64) | ((out[62u64] as u64) << 16u64) | ((out[63u64] as u64) << 24u64);
-            transition lfanew > 4294967200u64 || base_size > 4294967295u64 || symtab.length > out.length - base_size || base_size > 18446744073709551615u64 - symtab.length {
+            match lfanew > 4294967200u64 || base_size > 4294967295u64 || symtab.length > out.length - base_size || base_size > 18446744073709551615u64 - symtab.length {
                 true -> base_size,
                 false -> {
                     let sym_ptr_off: u64 = lfanew + 12u64;
                     let sym_cnt_off: u64 = lfanew + 16u64;
                     let str_off: u64 = base_size + symtab.length;
-                    transition sym_cnt_off > base_size - 4u64 || strtab.length > out.length - str_off || str_off > 18446744073709551615u64 - strtab.length {
+                    match sym_cnt_off > base_size - 4u64 || strtab.length > out.length - str_off || str_off > 18446744073709551615u64 - strtab.length {
                         true -> base_size,
                         false -> {
                             let w_sym: |cb|::WriteResult = |cb|::write_bytes(out, base_size, symtab);
@@ -720,7 +736,8 @@ public machine append_pe_coff_symtab(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const PE_IMPORT_EMIT_ERR_UNWIND: u8 = 8u8;
@@ -756,7 +773,8 @@ machine fail_emit_with_unwind(
     output_too_small: bool8,
     plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
-    ensures result.base.bytes_written == 0u64 {
+    ensures result.base.bytes_written == 0u64
+{
     PeEmitWithUnwindResult {
         base: fail_emit_with_imports(status, detail_code, output_too_small, plan),
         exception_directory_rva: 0u32,
@@ -776,7 +794,7 @@ machine stage_pe_imports_if_any(
     out_iat_table_offsets: @mutable [u64],
     rdata_scratch: @mutable [u8]
 ) -> PeImportStageResult {
-    transition imports.length == 0u64 {
+    let outcome: PeImportStageResult = match imports.length == 0u64 {
         true ->
             match {
                 thunks.length > 0u64 ->
@@ -827,7 +845,7 @@ machine stage_pe_imports_if_any(
                 out_iat_table_offsets,
                 rdata_scratch
             );
-            transition tbl.status != |imp|::IMPORT_TABLE_OK {
+            match tbl.status != |imp|::IMPORT_TABLE_OK {
                 true ->
                     PeImportStageResult {
                         ok: false,
@@ -841,7 +859,7 @@ machine stage_pe_imports_if_any(
                         library_count: 0u64
                     },
                 false -> {
-                    transition tbl.import_directory_size > 4294967295u64 || tbl.iat_size > 4294967295u64 || tbl.bytes_written > rdata_scratch.length {
+                    match tbl.import_directory_size > 4294967295u64 || tbl.iat_size > 4294967295u64 || tbl.bytes_written > rdata_scratch.length {
                         true ->
                             PeImportStageResult {
                                 ok: false,
@@ -870,7 +888,8 @@ machine stage_pe_imports_if_any(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_pe_unwind_into_rdata(
@@ -886,14 +905,15 @@ machine append_pe_unwind_into_rdata(
     rdata_scratch: @mutable [u8]
 ) -> PeUnwindAppendResult
     requires import_len <= rdata_scratch.length
-    ensures result.rdata_len <= rdata_scratch.length {
+    ensures result.rdata_len <= rdata_scratch.length
+{
     let fail_res: PeUnwindAppendResult = PeUnwindAppendResult {
         ok: false,
         rdata_len: 0u64,
         exception_directory_rva: 0u32,
         exception_directory_size: 0u32
     };
-    transition unwind_functions.length == 0u64 {
+    let outcome: PeUnwindAppendResult = match unwind_functions.length == 0u64 {
         true -> PeUnwindAppendResult {
                 ok: true,
                 rdata_len: import_len,
@@ -906,13 +926,13 @@ machine append_pe_unwind_into_rdata(
                 true -> 0u64,
                 false -> 4u64 - rem4
             };
-            transition pad > rdata_scratch.length - import_len || import_len > 18446744073709551615u64 - pad {
+            match pad > rdata_scratch.length - import_len || import_len > 18446744073709551615u64 - pad {
                 true -> fail_res,
                 false -> {
                     let unwind_off: u64 = import_len + pad;
                     zero_range(rdata_scratch, import_len, unwind_off);
                     let base_rva_opt: |sec|::OptU32 = |sc|::directory_rva_of(rdata_rva, unwind_off);
-                    transition !base_rva_opt.some {
+                    match !base_rva_opt.some {
                         true -> fail_res,
                         false -> {
                             let built: |unw|::PeUnwindTablesResult = |unw|::build_pe_unwind_tables(
@@ -927,10 +947,10 @@ machine append_pe_unwind_into_rdata(
                                 pdata_scratch,
                                 @mutable rdata_scratch[unwind_off..]
                             );
-                            transition !built.ok || built.bytes_written > rdata_scratch.length - unwind_off {
+                            match !built.ok || built.bytes_written > rdata_scratch.length - unwind_off {
                                 true -> fail_res,
                                 false -> {
-                                    transition built.directory_size == 0u64 {
+                                    match built.directory_size == 0u64 {
                                         true ->
                                             PeUnwindAppendResult {
                                                 ok: true,
@@ -940,7 +960,7 @@ machine append_pe_unwind_into_rdata(
                                             },
                                         false -> {
                                             let exc_rva_opt: |sec|::OptU32 = |sc|::directory_rva_of(base_rva_opt.value, built.directory_offset);
-                                            transition !exc_rva_opt.some || built.directory_size > 4294967295u64 {
+                                            match !exc_rva_opt.some || built.directory_size > 4294967295u64 {
                                                 true -> fail_res,
                                                 false ->
                                                     PeUnwindAppendResult {
@@ -959,7 +979,8 @@ machine append_pe_unwind_into_rdata(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_pe_text_imports(
@@ -971,20 +992,21 @@ machine patch_pe_text_imports(
     text_slice: @mutable [u8],
     empty_plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
-    ensures result.base.bytes_written == 0u64 {
+    ensures result.base.bytes_written == 0u64
+{
     let text_address: u64 = |hdr|::IMAGE_BASE + (|hdr|::TEXT_RVA as u64);
     let thunk_status: u8 = match thunks.length > 0u64 {
         true -> |imp|::patch_pe_import_thunks(isa, text_address, import_directory_rva, thunks, out_iat_table_offsets, text_slice),
         false -> |thk|::THUNK_OK
     };
-    transition thunk_status != |thk|::THUNK_OK {
+    let outcome: PeEmitWithUnwindResult = match thunk_status != |thk|::THUNK_OK {
         true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_THUNK_PATCH, thunk_status, false, empty_plan),
         false -> {
             let iat_status: u8 = match iat_call_sites.length > 0u64 {
                 true -> |imp|::patch_pe_iat_calls(isa, text_address, import_directory_rva, iat_call_sites, out_iat_table_offsets, text_slice),
                 false -> |thk|::THUNK_OK
             };
-            transition iat_status != |thk|::THUNK_OK {
+            match iat_status != |thk|::THUNK_OK {
                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_IAT_CALL_PATCH, iat_status, false, empty_plan),
                 false ->
                     PeEmitWithUnwindResult {
@@ -1008,7 +1030,8 @@ machine patch_pe_text_imports(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_pe_with_unwind(
@@ -1031,7 +1054,8 @@ machine finalize_pe_with_unwind(
     empty_plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithUnwindResult
     requires text_length <= text_bytes.length && staged_uw.rdata_len <= rdata_scratch.length
-    ensures result.base.bytes_written <= out.length {
+    ensures result.base.bytes_written <= out.length
+{
     let patched: PeEmitWithUnwindResult = patch_pe_text_imports(
         isa,
         staged_imp.import_directory_rva,
@@ -1041,7 +1065,7 @@ machine finalize_pe_with_unwind(
         @mutable text_bytes[0u64..text_length],
         empty_plan
     );
-    transition !patched.base.ok {
+    let outcome: PeEmitWithUnwindResult = match !patched.base.ok {
         true -> patched,
         false -> {
             let spec: PeContainerSpec = PeContainerSpec {
@@ -1068,7 +1092,7 @@ machine finalize_pe_with_unwind(
                 reloc_bytes,
                 out
             );
-            transition !emitted.ok {
+            match !emitted.ok {
                 true -> {
                     let status: u8 = match emitted.output_too_small {
                         true -> PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL,
@@ -1098,7 +1122,8 @@ machine finalize_pe_with_unwind(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emits a 64-bit PE32+ executable with optional Windows DLL imports and
@@ -1131,13 +1156,14 @@ public machine emit_pe_executable_with_imports_and_unwind(
     out: @mutable [u8]
 ) -> PeEmitWithUnwindResult
     requires text_length <= text_bytes.length
-    ensures result.base.bytes_written <= out.length {
+    ensures result.base.bytes_written <= out.length
+{
     let empty_plan: |sec|::PeSectionsPlan = empty_pe_sections_plan();
-    transition imports.length > 0u64 && subsystem >= 10u16 && subsystem <= 12u16 {
+    let outcome: PeEmitWithUnwindResult = match imports.length > 0u64 && subsystem >= 10u16 && subsystem <= 12u16 {
         true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_SUBSYSTEM, 1u8, false, empty_plan),
         false -> {
             let rdata_rva_opt: |sec|::OptU32 = |sec|::next_section_rva(|hdr|::TEXT_RVA, text_length);
-            transition text_length == 0u64 || !rdata_rva_opt.some {
+            match text_length == 0u64 || !rdata_rva_opt.some {
                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_RDATA_RVA, 1u8, false, empty_plan),
                 false -> {
                     let staged_imp: PeImportStageResult = stage_pe_imports_if_any(
@@ -1152,7 +1178,7 @@ public machine emit_pe_executable_with_imports_and_unwind(
                         out_iat_table_offsets,
                         rdata_scratch
                     );
-                    transition !staged_imp.ok || staged_imp.bytes_written > rdata_scratch.length {
+                    match !staged_imp.ok || staged_imp.bytes_written > rdata_scratch.length {
                         true -> fail_emit_with_unwind(staged_imp.status, staged_imp.detail_code, false, empty_plan),
                         false -> {
                             let staged_uw: PeUnwindAppendResult = append_pe_unwind_into_rdata(
@@ -1167,7 +1193,7 @@ public machine emit_pe_executable_with_imports_and_unwind(
                                 pdata_scratch,
                                 rdata_scratch
                             );
-                            transition !staged_uw.ok || staged_uw.rdata_len > rdata_scratch.length {
+                            match !staged_uw.ok || staged_uw.rdata_len > rdata_scratch.length {
                                 true -> fail_emit_with_unwind(PE_IMPORT_EMIT_ERR_UNWIND, 1u8, false, empty_plan),
                                 false ->
                                     finalize_pe_with_unwind(
@@ -1195,5 +1221,6 @@ public machine emit_pe_executable_with_imports_and_unwind(
                 }
             }
         }
-    }
+    };
+    outcome
 }

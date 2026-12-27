@@ -40,7 +40,8 @@ public machine has_byte_region_for_identity(
     target_identity: u64
 ) -> bool8
     requires anchor_count <= anchors.length
-    reaches none {
+    reaches none
+{
     scan_anchors(anchors, anchor_count, target_identity, 0u64)
 
     machine scan_anchors(
@@ -50,8 +51,9 @@ public machine has_byte_region_for_identity(
         anchor_index: u64
     ) -> bool8
         requires anchor_count <= anchors.length && anchor_index <= anchor_count
-        terminates by anchor_count - anchor_index {
-        transition anchor_index < anchor_count {
+        terminates by anchor_count - anchor_index
+    {
+        let outcome: bool8 = match anchor_index < anchor_count {
             false -> false,
             true -> {
                 let anchor: ByteRegionAnchor = anchors[anchor_index];
@@ -60,14 +62,16 @@ public machine has_byte_region_for_identity(
                     false -> scan_anchors(anchors, anchor_count, target_identity, anchor_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine empty_projection(
     status: u8
 ) -> ProjectedByteRegion
-    reaches none {
+    reaches none
+{
     mutable result: ProjectedByteRegion;
     result.status = status;
     result
@@ -78,7 +82,8 @@ machine byte_region_fits(
     length: u64,
     capacity: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     offset <= capacity && length <= capacity - offset
 }
 
@@ -86,7 +91,8 @@ machine projection_matches(
     previous: ProjectedByteRegion,
     candidate: ProjectedByteRegion
 ) -> bool8
-    reaches none {
+    reaches none
+{
     previous.endpoint_id == candidate.endpoint_id && previous.shifted_byte_offset == candidate.shifted_byte_offset && previous.byte_length == candidate.byte_length
         && previous.logical_scalar_kind == candidate.logical_scalar_kind && previous.stored_scalar_kind == candidate.stored_scalar_kind
 }
@@ -96,8 +102,9 @@ machine project_anchor(
     anchor: ByteRegionAnchor,
     selected: ProjectedByteRegion
 ) -> ProjectedByteRegion
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: ProjectedByteRegion = match {
         !anchor.geometry_is_contiguous -> empty_projection(PROJ_UNSUPPORTED_GEOMETRY),
         !byte_region_fits(anchor.geometry_byte_offset, anchor.geometry_byte_length, anchor.region_byte_length) -> empty_projection(PROJ_MALFORMED),
         !anchor.has_scalar_geometry -> empty_projection(PROJ_UNSUPPORTED_GEOMETRY),
@@ -115,7 +122,8 @@ machine project_anchor(
                 false -> candidate
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors TerminalExecution::project_byte_regions and scalar_storage.
@@ -128,11 +136,13 @@ public machine project_byte_region_scalar_access(
     projected_path_len: u64
 ) -> ProjectedByteRegion
     requires anchor_count <= anchors.length
-    reaches none {
-    match projected_path_len < backing_path_len {
+    reaches none
+{
+    let outcome: ProjectedByteRegion = match projected_path_len < backing_path_len {
         true -> empty_projection(PROJ_MALFORMED),
         false -> scan_project(anchors, anchor_count, view_identity, backing_path_len, 0u64, empty_projection(PROJ_NONE))
-    }
+    };
+    outcome
 
     machine scan_project(
         anchors: @[ByteRegionAnchor],
@@ -143,8 +153,9 @@ public machine project_byte_region_scalar_access(
         selected: ProjectedByteRegion
     ) -> ProjectedByteRegion
         requires anchor_count <= anchors.length && anchor_index <= anchor_count
-        terminates by anchor_count - anchor_index {
-        transition anchor_index < anchor_count {
+        terminates by anchor_count - anchor_index
+    {
+        let outcome: ProjectedByteRegion = match anchor_index < anchor_count {
             false -> selected,
             true -> {
                 let anchor: ByteRegionAnchor = anchors[anchor_index];
@@ -159,6 +170,7 @@ public machine project_byte_region_scalar_access(
                     false -> next
                 }
             }
-        }
+        };
+        outcome
     }
 }

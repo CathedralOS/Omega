@@ -219,13 +219,13 @@ machine put_zero_u32_list(
     terminates by remaining_lists
     crashes? Trap
 {
-    transition remaining_lists == 0u64 {
+    match remaining_lists == 0u64 {
         true -> {},
         false -> {
             put_u32(writer, target, 0u32);
             put_zero_u32_list(writer, target, remaining_lists - 1u64)
         }
-    }
+    };
 }
 
 machine put_empty_prelude(
@@ -791,7 +791,7 @@ public machine test_structural_catalog_links()
     verify_elements(buffers);
     let offsets: PopulatedModuleOffsets = put_populated_full_module(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 1, 2);
     let length: u64 = offsets.total_length;
-    transition length <= 4096 {
+    match length <= 4096 {
         true -> {
             // The second structural type uses index 3. A table of length 3
             // ends at index 2 because slot zero represents absence.
@@ -835,7 +835,7 @@ public machine test_structural_catalog_links()
             // Retarget the borrow to concrete type 1. An identity-only
             // declaration is then either unused (8) or overlaps storage (1).
             let target: u64 = offsets.types_offset +% 94;
-            transition target < 4096 {
+            match target < 4096 {
                 true -> {
                     buffers.encoded[target] = 1;
                     bad_row(buffers, offsets, false, 4, 8);
@@ -849,7 +849,7 @@ public machine test_structural_catalog_links()
         false -> {
             crash Trap;
         }
-    }
+    };
 
     machine verify_elements(
         buffers: @mutable ModuleCatalogTestBuffers
@@ -865,7 +865,7 @@ public machine test_structural_catalog_links()
             |prefix|::CallableEntry::Machine { id: 1 }
         );
         let size: u64 = module.total_length;
-        transition size <= 4096 {
+        match size <= 4096 {
             true -> {
                 let result: |catalog|::SemanticModuleResult = decode_test_semantic(
                     @buffers.encoded[..size],
@@ -884,7 +884,7 @@ public machine test_structural_catalog_links()
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 
     machine bad_row(
@@ -918,7 +918,7 @@ public machine test_structural_catalog_links()
         crashes? Trap
     {
         let position: u64 = start +% relative;
-        transition position >= start && position < length && position < 4096 && length <= 4096 {
+        match position >= start && position < length && position < 4096 && length <= 4096 {
             true -> {
                 let saved: u8 = buffers.encoded[position];
                 buffers.encoded[position] = replacement;
@@ -937,7 +937,7 @@ public machine test_structural_catalog_links()
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -962,7 +962,7 @@ public machine test_portable_entry_links()
     {
         let offsets: PopulatedModuleOffsets = put_module_with_types(@mutable buffers.tables.expanded.layout, @mutable buffers.encoded[..], 1, 7, false, entry);
         let length: u64 = offsets.total_length;
-        transition length <= 4096 {
+        match length <= 4096 {
             true -> {
                 let result: |catalog|::SemanticModuleResult = decode_test_semantic(
                     @buffers.encoded[..length],
@@ -986,7 +986,7 @@ public machine test_portable_entry_links()
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -1221,7 +1221,7 @@ public machine test_machine_operations_resolve_only_live_callables()
                 };
             },
             false -> require_true(result.status == |codec|::CODEC_ERR_MALFORMED_STRUCTURAL && result.machine_count == 0 && result.next == 38)
-        }
+        };
     }
 }
 
@@ -1274,7 +1274,7 @@ machine decode_encoded_slice(
 ) -> |catalog|::SemanticModuleResult
     crashes? Trap
 {
-    match length <= buffers.encoded.length {
+    transition length <= buffers.encoded.length {
         true -> decode_test_semantic(@buffers.encoded[..length], @mutable buffers.identity_slots[..], @mutable buffers.tables, @mutable buffers.slices),
         false -> {
             crash Trap;

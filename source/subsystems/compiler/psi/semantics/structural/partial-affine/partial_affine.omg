@@ -44,7 +44,7 @@ public data ResidualResult [copy] {
 public machine bit_u64(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         false -> 0u64
     }
@@ -54,8 +54,9 @@ public machine bit_u64(
 public machine bitset_words_needed(
     count: u64
 ) -> u64
-    reaches none {
-    match count == 0u64 {
+    reaches none
+{
+    transition count == 0u64 {
         true -> 0u64,
         false -> ((count - 1u64) / 64u64) + 1u64
     }
@@ -67,7 +68,8 @@ public machine is_partial_affine_path_syntax(
     path: PathSlice,
     allow_empty: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         path.start > segments.length -> false,
         path.len > segments.length - path.start -> false,
@@ -82,17 +84,19 @@ public machine is_partial_affine_path_syntax(
     ) -> bool8
         requires path.start <= segments.length && path.len <= segments.length - path.start && depth <= path.len
         reaches none
-        terminates by path.len - depth {
-        transition depth < path.len {
+        terminates by path.len - depth
+    {
+        let outcome: bool8 = match depth < path.len {
             true -> {
                 let kind: u32 = segments[path.start + depth].kind;
-                transition kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE {
+                match kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE {
                     true -> check_segments(segments, path, depth + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -101,7 +105,8 @@ public machine is_partial_affine_path_syntax(
 machine segment_rank(
     kind: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     transition {
         kind == SEG_CASE -> 0u32,
         kind == SEG_FIELD -> 1u32,
@@ -122,7 +127,8 @@ public machine compare_paths(
     left: PathSlice,
     right: PathSlice
 ) -> PathComparison
-    reaches none {
+    reaches none
+{
     let invalid: PathComparison = PathComparison { order: 0i8, prefix_overlap: false };
     transition {
         left.start > segments.length || right.start > segments.length -> invalid,
@@ -140,15 +146,16 @@ public machine compare_paths(
         requires right.start <= segments.length && right.len <= segments.length - right.start
         requires depth <= left.len && depth <= right.len
         reaches none
-        terminates by left.len - depth {
-        transition {
+        terminates by left.len - depth
+    {
+        let outcome: PathComparison = match {
             depth == left.len && depth == right.len -> PathComparison { order: 0i8, prefix_overlap: true },
             depth == left.len -> PathComparison { order: -1i8, prefix_overlap: true },
             depth == right.len -> PathComparison { order: 1i8, prefix_overlap: true },
             _ -> {
                 let previous: PathSeg = segments[left.start + depth];
                 let current: PathSeg = segments[right.start + depth];
-                transition {
+                match {
                     previous.kind == current.kind && previous.id == current.id -> compare_segments(segments, left, right, depth + 1u64),
                     previous.kind == current.kind -> {
                         let order: i8 = match previous.id < current.id {
@@ -161,7 +168,8 @@ public machine compare_paths(
                     _ -> PathComparison { order: 1i8, prefix_overlap: false }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -170,7 +178,8 @@ public machine path_starts_with(
     path: PathSlice,
     prefix: PathSlice
 ) -> bool8
-    reaches none {
+    reaches none
+{
     prefix.len <= path.len && compare_paths(segments, path, prefix).prefix_overlap
 }
 
@@ -180,15 +189,17 @@ public machine is_prefix_free_sorted(
     segments: @[PathSeg],
     paths: @[PathSlice]
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         paths.length == 0u64 -> true,
         paths.length == 1u64 -> {
             let path: PathSlice = paths[0u64];
             path.start <= segments.length && path.len <= segments.length - path.start
         },
         _ -> scan(segments, paths, 1u64)
-    }
+    };
+    outcome
 
     machine scan(
         segments: @[PathSeg],
@@ -197,17 +208,19 @@ public machine is_prefix_free_sorted(
     ) -> bool8
         requires path_index >= 1u64 && path_index <= paths.length
         reaches none
-        terminates by paths.length - path_index {
-        transition path_index < paths.length {
+        terminates by paths.length - path_index
+    {
+        let outcome: bool8 = match path_index < paths.length {
             true -> {
                 let comparison: PathComparison = compare_paths(segments, paths[path_index - 1u64], paths[path_index]);
-                transition comparison.order < 0i8 && !comparison.prefix_overlap {
+                match comparison.order < 0i8 && !comparison.prefix_overlap {
                     true -> scan(segments, paths, path_index + 1u64),
                     false -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -220,8 +233,9 @@ public machine requested_word(
     has_regions: bool8,
     region_words: @[u64]
 ) -> u64
-    reaches none {
-    match count == 0u64 || word_index > MAX_WORD_INDEX {
+    reaches none
+{
+    let outcome: u64 = match count == 0u64 || word_index > MAX_WORD_INDEX {
         true -> 0u64,
         false -> {
             let base: u64 = word_index * 64u64;
@@ -244,20 +258,23 @@ public machine requested_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mask_bit_set(
     words: @[u64],
     index: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let word_idx: u64 = index / 64u64;
     let bit_idx: u64 = index % 64u64;
-    match word_idx < words.length {
+    let outcome: bool8 = match word_idx < words.length {
         true -> (words[word_idx] & bit_u64(bit_idx)) != 0u64,
         false -> false
-    }
+    };
+    outcome
 }
 
 // A zero mask has no selected position. All other positions are one-based.
@@ -265,11 +282,13 @@ machine last_position(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= 64u64 {
-    match mask == 0u64 {
+    ensures result <= 64u64
+{
+    let outcome: u64 = match mask == 0u64 {
         true -> 0u64,
         false -> 64u64 - (|integer|::leading_zeros_u64(mask) % 64u64)
-    }
+    };
+    outcome
 }
 
 // Highest one-based requested position in `1..=count` across multi-word masks,
@@ -280,8 +299,9 @@ machine last_requested_position_words(
     region_words: @[u64]
 ) -> u64
     reaches none
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let max_word: u64 = (count - 1u64) / 64u64;
@@ -304,7 +324,8 @@ machine last_requested_position_words(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_words_down(
         count: u64,
@@ -314,26 +335,28 @@ machine last_requested_position_words(
         requires count > 0u64 && word_index <= MAX_WORD_INDEX && word_index < region_words.length
         reaches none
         ensures result <= count
-        terminates by word_index {
+        terminates by word_index
+    {
         let mask: u64 = requested_word(count, word_index, true, region_words);
         let bit_pos: u64 = last_position(mask);
         let base: u64 = word_index * 64u64;
-        transition bit_pos > 0u64 && base < count {
+        let outcome: u64 = match bit_pos > 0u64 && base < count {
             true -> {
                 let index: u64 = base + (bit_pos - 1u64);
                 let max_idx: u64 = count - 1u64;
-                transition index <= max_idx && index <= 0xFFFF_FFFF_FFFF_FFFEu64 {
+                match index <= max_idx && index <= 0xFFFF_FFFF_FFFF_FFFEu64 {
                     true -> index + 1u64,
                     false -> count
                 }
             },
             false -> {
-                transition word_index > 0u64 {
+                match word_index > 0u64 {
                     true -> scan_words_down(count, region_words, word_index - 1u64),
                     false -> 0u64
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -350,19 +373,21 @@ public machine next_cleanup_field_slices(
 ) -> u64
     requires field_count <= fields.length
     reaches none
-    terminates by field_count {
+    terminates by field_count
+{
     let position: u64 = last_requested_position_words(field_count, has_regions, region_words);
-    transition position > 0u64 && position <= field_count {
+    let outcome: u64 = match position > 0u64 && position <= field_count {
         true -> {
             let index: u64 = position - 1u64;
             let field: RecordFieldDesc = fields[index];
-            transition field.is_erased || (field.has_structural_child && !mask_bit_set(moved_words, index)) {
+            match field.is_erased || (field.has_structural_child && !mask_bit_set(moved_words, index)) {
                 true -> position,
                 false -> next_cleanup_field_slices(fields, index, moved_words, has_regions, region_words)
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 /// Unbounded multi-word bitset variant of reverse-declaration-order record
@@ -377,8 +402,9 @@ public machine record_field_residuals_slices(
     output: @mutable [ResidualItem]
 ) -> ResidualResult
     requires field_count <= fields.length && max_residuals <= output.length
-    reaches none {
-    match field_count == 0u64 {
+    reaches none
+{
+    transition field_count == 0u64 {
         true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
         false -> emit_fields(fields, moved_words, has_regions, region_words, max_residuals, output, field_count, 0u64)
     }
@@ -395,14 +421,15 @@ public machine record_field_residuals_slices(
     ) -> ResidualResult
         requires remaining_fields <= fields.length && max_residuals <= output.length && emitted <= max_residuals
         reaches none
-        terminates by remaining_fields {
+        terminates by remaining_fields
+    {
         let position: u64 = next_cleanup_field_slices(fields, remaining_fields, moved_words, has_regions, region_words);
-        transition {
+        let outcome: ResidualResult = match {
             position > remaining_fields -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
             position > 0u64 -> {
                 let index: u64 = position - 1u64;
                 let field: RecordFieldDesc = fields[index];
-                transition {
+                match {
                     field.is_erased -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
                     emitted == max_residuals -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
                     _ -> {
@@ -416,7 +443,8 @@ public machine record_field_residuals_slices(
                 }
             },
             _ -> ResidualResult { status: PART_OK, count: emitted }
-        }
+        };
+        outcome
     }
 }
 
@@ -432,26 +460,28 @@ public machine fixed_array_residuals_slices(
     output: @mutable [ResidualItem]
 ) -> ResidualResult
     requires max_residuals <= output.length
-    reaches none {
-    transition array_length == 0u64 {
+    reaches none
+{
+    let outcome: ResidualResult = match array_length == 0u64 {
         true -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 },
         false -> {
             let max_word: u64 = (array_length - 1u64) / 64u64;
-            transition has_regions && region_words.length == 0u64 {
+            match has_regions && region_words.length == 0u64 {
                 true -> ResidualResult { status: PART_OK, count: 0u64 },
                 false -> {
                     let start_word: u64 = match has_regions && region_words.length - 1u64 < max_word {
                         true -> region_words.length - 1u64,
                         false -> max_word
                     };
-                    transition start_word <= MAX_WORD_INDEX {
+                    match start_word <= MAX_WORD_INDEX {
                         true -> emit_words_down(array_length, element_type, moved_words, has_regions, region_words, max_residuals, output, start_word, 0u64),
                         false -> ResidualResult { status: PART_ERR_INVALID, count: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_words_down(
         array_length: u64,
@@ -467,17 +497,18 @@ public machine fixed_array_residuals_slices(
         requires array_length > 0u64 && word_index <= MAX_WORD_INDEX
         requires max_residuals <= output.length && emitted <= max_residuals
         reaches none
-        terminates by word_index {
+        terminates by word_index
+    {
         let moved_word: u64 = match word_index < moved_words.length {
             true -> moved_words[word_index],
             false -> 0u64
         };
         let remaining: u64 = requested_word(array_length, word_index, has_regions, region_words) & (~moved_word);
         let word_res: ResidualResult = emit_word_bits(word_index * 64u64, element_type, remaining, max_residuals, output, emitted);
-        transition word_res.status != PART_OK {
+        let outcome: ResidualResult = match word_res.status != PART_OK {
             true -> word_res,
             false -> {
-                transition word_index > 0u64 && word_res.count <= max_residuals {
+                match word_index > 0u64 && word_res.count <= max_residuals {
                     true ->
                         emit_words_down(
                             array_length,
@@ -493,7 +524,8 @@ public machine fixed_array_residuals_slices(
                     false -> word_res
                 }
             }
-        }
+        };
+        outcome
     }
 
     // The highest live bit is the next element in reverse construction order.
@@ -508,9 +540,10 @@ public machine fixed_array_residuals_slices(
         requires base <= 0xFFFF_FFFF_FFFF_FFC0u64 && max_residuals <= output.length && emitted <= max_residuals
         reaches none
         ensures result.count <= max_residuals
-        terminates by max_residuals - emitted {
+        terminates by max_residuals - emitted
+    {
         let position: u64 = last_position(remaining);
-        transition {
+        let outcome: ResidualResult = match {
             position == 0u64 -> ResidualResult { status: PART_OK, count: emitted },
             emitted == max_residuals -> ResidualResult { status: PART_ERR_LIMIT, count: emitted },
             _ -> {
@@ -522,6 +555,7 @@ public machine fixed_array_residuals_slices(
                 };
                 emit_word_bits(base, element_type, remaining ^ bit_u64(index), max_residuals, output, emitted + 1u64)
             }
-        }
+        };
+        outcome
     }
 }

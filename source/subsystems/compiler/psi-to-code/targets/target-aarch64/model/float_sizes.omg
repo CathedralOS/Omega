@@ -54,7 +54,7 @@ public const FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD: u8 = 22u8;
 public machine float_result_policy_size(
     policy: u8
 ) -> u16 {
-    match policy == FLOAT_POLICY_TRAPPING {
+    transition policy == FLOAT_POLICY_TRAPPING {
         true -> 28u16,
         _ -> 72u16
     }
@@ -68,7 +68,7 @@ public machine ieee_float_arithmetic_size(
     cmp_op: u8
 ) -> u16 {
     let is_f32: bool8 = format == FLOAT_FMT_BINARY32;
-    match op_kind {
+    let outcome: u16 = match op_kind {
         0u8 -> 16u16,
         1u8 -> 16u16,
         2u8 -> 16u16,
@@ -99,7 +99,8 @@ public machine ieee_float_arithmetic_size(
         20u8 -> 40u16,
         21u8 -> 36u16,
         _ -> 44u16
-    }
+    };
+    outcome
 
     machine trunc_size(
         is_f32: bool8,
@@ -110,7 +111,7 @@ public machine ieee_float_arithmetic_size(
             true -> 4u16,
             _ -> 0u16
         };
-        match dom {
+        let outcome: u16 = match dom {
             1u8 ->
                 match byte {
                     0u8 -> 64u16 + f32_extra,
@@ -129,6 +130,7 @@ public machine ieee_float_arithmetic_size(
                     7u8 -> 8u16,
                     _ -> 36u16 + f32_extra
                 }
-        }
+        };
+        outcome
     }
 }

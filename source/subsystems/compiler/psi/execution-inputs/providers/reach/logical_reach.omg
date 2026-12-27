@@ -57,8 +57,9 @@ public machine sort_and_dedup_bindings(
     items: @mutable [BindingPair],
     byte_length: u64
 ) -> u64
-    requires byte_length <= items.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= items.length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false ->
             match is_strictly_ascending(@items[..], byte_length, 1u64) {
@@ -68,7 +69,8 @@ public machine sort_and_dedup_bindings(
                     dedup(items, byte_length, 1u64, 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine is_strictly_ascending(
         xs: @[BindingPair],
@@ -76,15 +78,17 @@ public machine sort_and_dedup_bindings(
         index: u64
     ) -> bool8
         requires count <= xs.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match binding_pair_lt(xs[index - 1u64], xs[index]) {
                     true -> is_strictly_ascending(xs, count, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down_bindings(
@@ -93,9 +97,10 @@ public machine sort_and_dedup_bindings(
         root_index: u64
     )
         requires heap_len <= xs.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let tail_count: u64 = heap_len - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_len - rem_after_left;
@@ -120,7 +125,7 @@ public machine sort_and_dedup_bindings(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_bindings_heap(
@@ -129,15 +134,16 @@ public machine sort_and_dedup_bindings(
         remaining: u64
     )
         requires count <= xs.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let node_index: u64 = remaining - 1u64;
                 sift_down_bindings(xs, count, node_index);
                 build_bindings_heap(xs, count, node_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_bindings_heap(
@@ -145,8 +151,9 @@ public machine sort_and_dedup_bindings(
         heap_len: u64
     )
         requires heap_len <= xs.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last_index: u64 = heap_len - 1u64;
                 let top_item: BindingPair = xs[0u64];
@@ -156,21 +163,22 @@ public machine sort_and_dedup_bindings(
                 extract_bindings_heap(xs, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_bindings_heapsort(
         xs: @mutable [BindingPair],
         count: u64
     )
-        requires count <= xs.length {
+        requires count <= xs.length
+    {
         match count <= 1u64 {
             true -> {},
             false -> {
                 build_bindings_heap(xs, count, count / 2u64);
                 extract_bindings_heap(xs, count)
             }
-        }
+        };
     }
 
     machine dedup(
@@ -180,8 +188,9 @@ public machine sort_and_dedup_bindings(
         write: u64
     ) -> u64
         requires count <= xs.length && read <= count && write <= read && write >= 1u64
-        terminates by count - read {
-        transition read < count {
+        terminates by count - read
+    {
+        let outcome: u64 = match read < count {
             true ->
                 match binding_pair_eq(xs[read], xs[write - 1u64]) {
                     true -> dedup(xs, count, read + 1u64, write),
@@ -191,7 +200,8 @@ public machine sort_and_dedup_bindings(
                     }
                 },
             false -> write
-        }
+        };
+        outcome
     }
 }
 
@@ -201,7 +211,7 @@ public machine advance_binding_closure_step(
     previous: @[BindingPair],
     next: @[BindingPair]
 ) -> u8 {
-    match has_competing_boundary(next, 0u64) {
+    let outcome: u8 = match has_competing_boundary(next, 0u64) {
         true -> CLOSURE_ERR_COMPETING_BODIES,
         false ->
             match slices_equal(previous, next, 0u64) {
@@ -212,22 +222,25 @@ public machine advance_binding_closure_step(
                         false -> CLOSURE_ERR_CHANGED_BODY
                     }
             }
-    }
+    };
+    outcome
 
     machine has_competing_boundary(
         xs: @[BindingPair],
         index: u64
     ) -> bool8
         requires index <= xs.length
-        terminates by xs.length - index {
-        transition index < xs.length {
+        terminates by xs.length - index
+    {
+        let outcome: bool8 = match index < xs.length {
             true ->
                 match index > 0u64 && xs[index - 1u64].boundary == xs[index].boundary {
                     true -> true,
                     false -> has_competing_boundary(xs, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine slices_equal(
@@ -236,11 +249,12 @@ public machine advance_binding_closure_step(
         index: u64
     ) -> bool8
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        match left_slice.length != bytes.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match left_slice.length != bytes.length {
             true -> false,
             false -> {
-                transition index < left_slice.length {
+                match index < left_slice.length {
                     true ->
                         match binding_pair_eq(left_slice[index], bytes[index]) {
                             true -> slices_equal(left_slice, bytes, index + 1u64),
@@ -249,14 +263,15 @@ public machine advance_binding_closure_step(
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine previous_retained(
         prev: @[BindingPair],
         nxt: @[BindingPair]
     ) -> bool8 {
-        match prev.length == 0u64 {
+        let outcome: bool8 = match prev.length == 0u64 {
             true -> true,
             false ->
                 match prev.length > nxt.length {
@@ -267,7 +282,8 @@ public machine advance_binding_closure_step(
                             false -> all_previous_retained(prev, nxt, 0u64, 0u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine all_previous_retained(
@@ -277,14 +293,15 @@ public machine advance_binding_closure_step(
         ni: u64
     ) -> bool8
         requires pi <= prev.length && ni <= nxt.length
-        terminates by nxt.length - ni {
-        transition pi < prev.length {
+        terminates by nxt.length - ni
+    {
+        let outcome: bool8 = match pi < prev.length {
             false -> true,
             true ->
                 match prev.length - pi > nxt.length - ni {
                     true -> false,
                     false -> {
-                        transition ni < nxt.length {
+                        match ni < nxt.length {
                             false -> false,
                             true ->
                                 match binding_pair_eq(nxt[ni], prev[pi]) {
@@ -298,7 +315,8 @@ public machine advance_binding_closure_step(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -311,7 +329,7 @@ public machine order_selected_provider_roots(
     out: @mutable [CallableBoundaryImpl]
 ) -> SelectedRootOrderResult {
     let collected: SelectedRootOrderResult = collect_selected(bindings, selected_requirements, out, 0u64, 0u64);
-    match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
+    let outcome: SelectedRootOrderResult = match !collected.ok || collected.count <= 1u64 || collected.count > out.length {
         true -> collected,
         false -> {
             match is_roots_sorted(@out[..], collected.count, 1u64) {
@@ -322,7 +340,8 @@ public machine order_selected_provider_roots(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine is_roots_sorted(
         xs: @[CallableBoundaryImpl],
@@ -330,15 +349,17 @@ public machine order_selected_provider_roots(
         index: u64
     ) -> bool8
         requires count <= xs.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match root_lt(xs[index], xs[index - 1u64]) {
                     true -> false,
                     false -> is_roots_sorted(xs, count, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine done() {
@@ -350,8 +371,9 @@ public machine order_selected_provider_roots(
         lo: u64,
         span: u64
     ) -> bool8
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span > 0u64 {
             false -> false,
             true -> {
                 let half: u64 = span / 2u64;
@@ -364,7 +386,7 @@ public machine order_selected_provider_roots(
                             false -> false,
                             true -> {
                                 let value: u32 = reqs[mid];
-                                transition {
+                                match {
                                     value == target -> true,
                                     value < target && remaining >= 1u64 -> req_contains_sorted(reqs, target, mid + 1u64, remaining - 1u64),
                                     value < target -> false,
@@ -375,16 +397,18 @@ public machine order_selected_provider_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine req_contains_bounded(
         reqs: @[u32],
         target: u32
     ) -> bool8
-        requires reqs.length > 0u64 {
+        requires reqs.length > 0u64
+    {
         let first: u32 = reqs[0u64];
-        match target <= first {
+        let outcome: bool8 = match target <= first {
             true -> target == first,
             false -> {
                 let last_index: u64 = reqs.length - 1u64;
@@ -398,20 +422,21 @@ public machine order_selected_provider_roots(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine req_contains(
         reqs: @[u32],
         target: u32
     ) -> bool8 {
-        match reqs.length == 0u64 {
+        let outcome: bool8 = match reqs.length == 0u64 {
             true -> false,
             false ->
                 match target > 0u32 {
                     true -> {
                         let probe: u64 = (target -1u32) as u64;
-                        transition probe < reqs.length {
+                        match probe < reqs.length {
                             true ->
                                 match reqs[probe] == target {
                                     true -> true,
@@ -422,7 +447,8 @@ public machine order_selected_provider_roots(
                     },
                     false -> req_contains_bounded(reqs, target)
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_selected(
@@ -433,8 +459,9 @@ public machine order_selected_provider_roots(
         written: u64
     ) -> SelectedRootOrderResult
         requires index <= bs.length && written <= destination.length
-        terminates by bs.length - index {
-        transition index < bs.length {
+        terminates by bs.length - index
+    {
+        let outcome: SelectedRootOrderResult = match index < bs.length {
             true ->
                 match req_contains(reqs, bs[index].boundary) {
                     true ->
@@ -448,7 +475,8 @@ public machine order_selected_provider_roots(
                     false -> collect_selected(bs, reqs, destination, index + 1u64, written)
                 },
             false -> SelectedRootOrderResult { ok: true, count: written }
-        }
+        };
+        outcome
     }
 
     machine root_lt(
@@ -473,9 +501,10 @@ public machine order_selected_provider_roots(
     )
         requires heap_count <= rows.length
         requires root_index < heap_count
-        terminates by heap_count - root_index {
+        terminates by heap_count - root_index
+    {
         let tail_count: u64 = heap_count - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -500,7 +529,7 @@ public machine order_selected_provider_roots(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine heapify_roots(
@@ -510,7 +539,8 @@ public machine order_selected_provider_roots(
     )
         requires row_count <= rows.length
         requires next_cursor <= row_count
-        terminates by next_cursor {
+        terminates by next_cursor
+    {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -518,7 +548,7 @@ public machine order_selected_provider_roots(
                 sift_down_root(rows, row_count, root_index);
                 heapify_roots(rows, row_count, root_index)
             }
-        }
+        };
     }
 
     machine extract_roots(
@@ -526,7 +556,8 @@ public machine order_selected_provider_roots(
         heap_count: u64
     )
         requires heap_count <= rows.length
-        terminates by heap_count {
+        terminates by heap_count
+    {
         match heap_count <= 1u64 {
             true -> {},
             false -> {
@@ -537,21 +568,22 @@ public machine order_selected_provider_roots(
                 sift_down_root(rows, last_index, 0u64);
                 extract_roots(rows, last_index)
             }
-        }
+        };
     }
 
     machine sort_roots_heapsort(
         rows: @mutable [CallableBoundaryImpl],
         row_count: u64
     )
-        requires row_count <= rows.length {
+        requires row_count <= rows.length
+    {
         match row_count <= 1u64 {
             true -> {},
             false -> {
                 heapify_roots(rows, row_count, row_count / 2u64);
                 extract_roots(rows, row_count)
             }
-        }
+        };
     }
 }
 
@@ -562,7 +594,7 @@ public machine check_interpreted_provider_admission(
     composition_mode: u8,
     realization_kind: u8
 ) -> u8 {
-    match !has_target_selections {
+    let outcome: u8 = match !has_target_selections {
         true -> INTERP_OK,
         false ->
             match !entry_is_machine {
@@ -577,7 +609,8 @@ public machine check_interpreted_provider_admission(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Dense 256-bit bitset plus zero-shift open-addressed overflow set mirroring
@@ -604,14 +637,15 @@ machine clear_invoked_overflow_loop(
     slot_index: u64
 )
     requires slot_index <= overflow_slots.length
-    terminates by overflow_slots.length - slot_index {
+    terminates by overflow_slots.length - slot_index
+{
     match slot_index < overflow_slots.length {
         false -> {},
         true -> {
             overflow_slots[slot_index] = 0u64;
             clear_invoked_overflow_loop(overflow_slots, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine probe_invoked_overflow_contains(
@@ -624,8 +658,9 @@ machine probe_invoked_overflow_contains(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step {
-    match probe_step == overflow_slots.length {
+    terminates by overflow_slots.length - probe_step
+{
+    let outcome: bool8 = match probe_step == overflow_slots.length {
         true -> false,
         false -> {
             let slot_count: u64 = overflow_slots.length;
@@ -644,7 +679,8 @@ machine probe_invoked_overflow_contains(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_invoked_overflow_insert(
@@ -657,8 +693,9 @@ machine probe_invoked_overflow_insert(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step {
-    match probe_step == overflow_slots.length {
+    terminates by overflow_slots.length - probe_step
+{
+    let outcome: bool8 = match probe_step == overflow_slots.length {
         true -> false,
         false -> {
             let slot_count: u64 = overflow_slots.length;
@@ -680,7 +717,8 @@ machine probe_invoked_overflow_insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invoked_machine_set_clear(
@@ -702,7 +740,7 @@ public machine invoked_machine_set_contains(
     overflow_slots: @[u64],
     machine_id: u64
 ) -> bool8 {
-    match machine_id < 256u64 {
+    let outcome: bool8 = match machine_id < 256u64 {
         true -> {
             let word_index: u64 = machine_id >> 6u64;
             let bit_mask: u64 = 1u64 << (machine_id & 63u64);
@@ -716,7 +754,8 @@ public machine invoked_machine_set_contains(
                     probe_invoked_overflow_contains(overflow_slots, machine_id, start_slot, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine invoked_machine_set_insert(
@@ -724,7 +763,7 @@ public machine invoked_machine_set_insert(
     overflow_slots: @mutable [u64],
     machine_id: u64
 ) -> bool8 {
-    match machine_id < 256u64 {
+    let outcome: bool8 = match machine_id < 256u64 {
         true -> {
             let word_index: u64 = machine_id >> 6u64;
             let bit_mask: u64 = 1u64 << (machine_id & 63u64);
@@ -746,5 +785,6 @@ public machine invoked_machine_set_insert(
                     probe_invoked_overflow_insert(overflow_slots, machine_id, start_slot, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }

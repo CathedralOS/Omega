@@ -26,11 +26,12 @@ machine valid_active_module(
 ) -> bool8 {
     let active: u32 = product.active_module;
     let slot: u64 = (active as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         active == 0 || active > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
         active == |symbols|::ROOT_SYMBOL -> !|symbols|::module_in_build_scope_get(product, 0),
         _ -> |symbols|::symbol_kind_get(product, slot) == |symbols|::KIND_MODULE && !|symbols|::module_in_build_scope_get(product, slot)
-    }
+    };
+    outcome
 }
 
 public machine prepare(
@@ -49,7 +50,8 @@ public machine prepare(
     schema: @mutable |service|::Schema,
     full: @mutable bool8
 ) -> bool8
-    reaches |os_memory|::OsPageMemory {
+    reaches |os_memory|::OsPageMemory
+{
     $full = false;
     schema.parameter_count = 0;
     schema.reach_count = 0;
@@ -57,7 +59,7 @@ public machine prepare(
     let slot: u64 = (selected as u64) -| 1;
     let first: |syntax|::PageHandle = definition.machines.start;
     let index: u64 = (first.arena_index as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         !|symbols|::is_ok(product) || !|typing|::is_ok(typed) || !product.has_file_selection || !valid_active_module(product) -> false,
         file.resolution_stratum != |custody|::STRATUM_BASE -> false,
         owner <= |symbols|::ROOT_SYMBOL || owner > product.symbol_count || outer >= |symbols|::MAX_SYMBOLS -> false,
@@ -73,7 +75,7 @@ public machine prepare(
             let count: u64 = method.parameters.count as u64;
             let at: u32 = method.parameters.start.arena_index;
             let header: u32 = |typing|::sym_types_get(typed, slot);
-            transition {
+            match {
                 !plain(method, first.generation) || at == 0 || count == 0 || count > schema.parameters.length || count > schema.qualified_parameters.length ->
                     false,
                 (method.service_reaches.count as u64) > schema.reach_paths.length -> false,
@@ -96,7 +98,7 @@ public machine prepare(
                         @mutable rows[..],
                         output
                     );
-                    transition {
+                    match {
                         reason != 0u8 -> {
                             $full = reason == |formals|::OUTPUT_FULL;
                             false
@@ -143,7 +145,7 @@ public machine prepare(
                                 @mutable writer,
                                 schema
                             );
-                            transition complete && writer.ok && writer.length <= output.length {
+                            match complete && writer.ok && writer.length <= output.length {
                                 false -> {
                                     $full = !writer.ok;
                                     schema.reach_count = 0;
@@ -159,7 +161,8 @@ public machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The nonempty fixed row accounts for the only allowed clause. Extra
@@ -196,10 +199,11 @@ machine scalar(
     writer: @mutable |encoding|::Writer
 ) -> |commitment|::TextSpan {
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
-    transition kind == |typing|::TY_KIND_INT || kind == |typing|::TY_KIND_BOOL || kind == |typing|::TY_KIND_FLOAT {
+    let outcome: |commitment|::TextSpan = match kind == |typing|::TY_KIND_INT || kind == |typing|::TY_KIND_BOOL || kind == |typing|::TY_KIND_FLOAT {
         true -> span(|identities|::builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer)),
         false -> |commitment|::TextSpan { .. }
-    }
+    };
+    outcome
 }
 
 machine arguments(
@@ -215,11 +219,12 @@ machine arguments(
     offset: u32
 ) -> bool8
     requires offset <= range.count
-    terminates by range.count - offset {
+    terminates by range.count - offset
+{
     let position: u64 = offset as u64;
     let at: u64 = ((range.start.arena_index as u64) -| 1) + position;
     let arg: u64 = (first as u64) + position;
-    transition {
+    let outcome: bool8 = match {
         offset == range.count -> writer.ok,
         at >= parameters.items.length || at >= (parameters.used as u64) || arg >= typed.pool.args.length || arg >= (typed.pool.args_count as u64) -> false,
         position >= schema.parameters.length || position >= schema.qualified_parameters.length -> false,
@@ -228,19 +233,20 @@ machine arguments(
             let reference: |syntax|::PageHandle = parameter.type_reference;
             let expected: u32 = |typing|::pool_args_get(@typed.pool, arg);
             let generation: u32 = range.start.generation;
-            transition {
+            match {
                 parameter.is_erased || parameter.is_const || parameter.is_mutable -> false,
                 _ -> {
                     schema.parameters[position] = scalar(reference, generation, false, product, typed, tables, expected, output, writer);
                     schema.qualified_parameters[position] = scalar(reference, generation, true, product, typed, tables, expected, output, writer);
-                    transition schema.parameters[position].len != 0 && schema.qualified_parameters[position].len != 0 {
+                    match schema.parameters[position].len != 0 && schema.qualified_parameters[position].len != 0 {
                         false -> false,
                         true -> arguments(parameters, range, product, typed, tables, first, output, writer, schema, offset + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine result_types(
@@ -285,7 +291,7 @@ machine paths(
         @mutable lengths[..]
     );
     let total_count: u64 = filename.written;
-    transition {
+    let outcome: bool8 = match {
         filename.status != |custody|::CUSTODY_OK || total_count == 0 || total_count > path.length || outer >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS ->
             false,
         _ -> {
@@ -294,7 +300,7 @@ machine paths(
             mutable directory: |encoding|::Writer = |encoding|::start();
             let owner: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, outer));
             let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
-            transition {
+            match {
                 components.status != |custody|::CUSTODY_OK || owner.length == 0 || name.length == 0 -> false,
                 !directories(@path[..total_count], @starts[..], @lengths[..], @mutable prefix[..], @mutable directory, 0, components.count) -> false,
                 directory.length > prefix.length -> false,
@@ -305,7 +311,7 @@ machine paths(
                     mutable local: |encoding|::Writer = |encoding|::Writer { ok: true, length: total_count };
                     |encoding|::append(@mutable path[..], @mutable local, "::");
                     |encoding|::append(@mutable path[..], @mutable local, owner);
-                    transition {
+                    match {
                         !local.ok || local.length > path.length || !writer.ok -> false,
                         !application(@path[..local.length], output, writer, schema) -> false,
                         _ ->
@@ -326,7 +332,8 @@ machine paths(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine directories(
@@ -339,27 +346,29 @@ machine directories(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> writer.ok,
         index >= starts.length || index >= lengths.length -> false,
         _ -> {
             let start: u64 = starts[index];
             let size: u64 = lengths[index];
             let end: u64 = start +| size;
-            transition {
+            match {
                 size == 0 || start > path.length || size > path.length -| start || start > end || end > path.length -> false,
                 _ -> {
                     |encoding|::append(output, writer, @path[start..end]);
                     |encoding|::append(output, writer, "::");
-                    transition writer.ok {
+                    match writer.ok {
                         false -> false,
                         true -> directories(path, starts, lengths, output, writer, index + 1, count)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine display(
@@ -383,7 +392,7 @@ machine application(
     mutable nominal: [u8; 8448];
     mutable item: |encoding|::Writer = |encoding|::start();
     |encoding|::nominal(@mutable nominal[..], @mutable item, @schema.package, path);
-    transition item.ok && item.length <= nominal.length {
+    let outcome: bool8 = match item.ok && item.length <= nominal.length {
         false -> false,
         true -> {
             let start: u64 = writer.length;
@@ -393,7 +402,8 @@ machine application(
             schema.application = |commitment|::TextSpan { start: start, len: writer.length -| start };
             writer.ok
         }
-    }
+    };
+    outcome
 }
 
 // A fixed reach names its own service. An inherited service also requires
@@ -412,15 +422,16 @@ machine fixed_rows(
     offset: u32
 ) -> bool8
     requires offset <= range.count
-    terminates by range.count - offset {
+    terminates by range.count - offset
+{
     let at: u64 = ((range.start.arena_index as u64) -| 1) + (offset as u64);
-    transition {
+    let outcome: bool8 = match {
         offset == range.count -> schema.reach_count != 0,
         at >= table.arguments.length || at >= table.argument_count -> false,
         _ -> {
             let handle: |syntax|::PageHandle = |types|::tref_arguments_get(table, at);
             let index: u64 = (handle.arena_index as u64) -| 1;
-            transition {
+            match {
                 handle.generation != generation || handle.arena_index == 0 || index >= table.count || index >= table.nodes.length || index >= product.type_syms.length ->
                     false,
                 _ -> {
@@ -431,12 +442,12 @@ machine fixed_rows(
                         _ -> false
                     };
                     let slot: u64 = (target as u64) -| 1;
-                    transition {
+                    match {
                         !ready || slot >= |symbols|::MAX_SYMBOLS -> false,
                         _ -> {
                             let name: @[u8] = |symbols|::name_path(@product.names, |symbols|::symbol_name_get(product, slot));
                             let entry: |commitment|::TextSpan = display(scope, name, output, writer);
-                            transition name.length != 0 && writer.ok && writer.length <= output.length && insert(output, schema, entry, 0) {
+                            match name.length != 0 && writer.ok && writer.length <= output.length && insert(output, schema, entry, 0) {
                                 false -> false,
                                 true -> fixed_rows(file, source, product, table, generation, range, scope, output, writer, schema, offset + 1)
                             }
@@ -445,7 +456,8 @@ machine fixed_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine local_service(
@@ -459,7 +471,7 @@ machine local_service(
 ) -> bool8 {
     let slot: u64 = (target as u64) -| 1;
     let leaf: u64 = (name.path.start.arena_index as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         name.qualifier.kind != |ids|::IDENT_KIND_MISSING || name.path.count != 1 || name.path.start.generation != generation -> false,
         name.path.start.arena_index == 0 || leaf >= table.used || leaf >= table.names.length -> false,
         target <= |symbols|::ROOT_SYMBOL || target > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> false,
@@ -470,19 +482,22 @@ machine local_service(
         _ ->
             |identities|::authored(|types|::tref_names_get(table, leaf), file, source, generation, @product.names, |symbols|::symbol_name_get(product, slot))
                 && no_parents(product, target, product.boundary_parent_count)
-    }
+    };
+    outcome
 
     machine no_parents(
         product: @|symbols|::ResolvedSyntaxSideTable,
         target: u32,
         end: u64
     ) -> bool8
-        terminates by end {
-        transition {
+        terminates by end
+    {
+        let outcome: bool8 = match {
             end == 0 -> true,
             end > product.boundary_parents.length || |symbols|::boundary_parents_get(product, end - 1).child == target -> false,
             _ -> no_parents(product, target, end - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -494,19 +509,20 @@ machine insert(
     index: u64
 ) -> bool8
     requires index <= schema.reach_paths.length
-    terminates by schema.reach_paths.length - index {
+    terminates by schema.reach_paths.length - index
+{
     let count: u64 = schema.reach_count;
-    transition {
+    let outcome: bool8 = match {
         index > count || count >= schema.reach_paths.length || entry.start > text.length || entry.len > text.length - entry.start -> false,
         index == count -> put(schema, entry, index),
         index >= schema.reach_paths.length -> false,
         _ -> {
             let existing: |commitment|::TextSpan = schema.reach_paths[index];
-            transition {
+            match {
                 existing.start > text.length || existing.len > text.length - existing.start -> false,
                 _ -> {
                     let order: u8 = compare(@text[entry.start..entry.start + entry.len], @text[existing.start..existing.start + existing.len], 0);
-                    transition {
+                    match {
                         order == 0 -> true,
                         order == 1 -> put(schema, entry, index),
                         _ -> insert(text, schema, entry, index + 1)
@@ -514,7 +530,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine put(
         schema: @mutable |service|::Schema,
@@ -522,8 +539,9 @@ machine insert(
         index: u64
     ) -> bool8
         requires index <= schema.reach_paths.length
-        terminates by schema.reach_paths.length - index {
-        transition {
+        terminates by schema.reach_paths.length - index
+    {
+        let outcome: bool8 = match {
             index >= schema.reach_paths.length -> false,
             index == schema.reach_count -> {
                 schema.reach_paths[index] = entry;
@@ -535,7 +553,8 @@ machine insert(
                 schema.reach_paths[index] = entry;
                 put(schema, previous, index + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine compare(
@@ -544,7 +563,8 @@ machine insert(
         index: u64
     ) -> u8
         requires index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             index == left.length && index == right.length -> 0,
             index == left.length -> 1,
@@ -587,7 +607,8 @@ public machine capture(
     work: @mutable Storage,
     contract_bytes: @mutable |db|::DynamicBuffer<u8>
 ) -> Evidence
-    reaches |os_memory|::OsPageMemory {
+    reaches |os_memory|::OsPageMemory
+{
     let start_offset: u64 = file.source.start;
     let size: u64 = file.source.len;
     let declaration: |checked|::Requirement = match start_offset <= source_pool.length && size <= source_pool.length - start_offset && valid_active_module(product) {
@@ -651,14 +672,15 @@ machine capture_contract(
     width: u64
 ) -> Evidence
     reaches |os_memory|::OsPageMemory
-    terminates by 18446744073709551615u64 - width {
+    terminates by 18446744073709551615u64 - width
+{
     let base: u64 = work.used;
-    transition {
+    let outcome: Evidence = match {
         base > contract_bytes.length || width > 18446744073709551615u64 - base -> Evidence::Invalid,
         !|db|::ensure_len_zeroed_in_place::<u8>(contract_bytes, base + width) -> Evidence::Invalid,
         _ -> {
             let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(contract_bytes);
-            transition base <= bytes.length {
+            match base <= bytes.length {
                 false -> Evidence::Invalid,
                 true -> {
                     let output: @mutable [u8] = @mutable bytes[base..];
@@ -680,7 +702,7 @@ machine capture_contract(
                         @mutable full
                     );
                     let next: u64 = output.length *| 2u64;
-                    transition {
+                    match {
                         full && width < next ->
                             capture_contract(
                                 file,
@@ -704,7 +726,7 @@ machine capture_contract(
                             let result: |commitment|::DeclaredTypeSignatureResult = |service|::digest(@work.schema, @output[..], @mutable work.encoder);
                             let start: u64 = work.schema.callable.start;
                             let length: u64 = work.schema.callable.len;
-                            transition {
+                            match {
                                 !result.ok || length == 0 || start > output.length || length > output.length - start -> Evidence::Invalid,
                                 start > 18446744073709551615u64 - base || length > 18446744073709551615u64 - (base + start) -> Evidence::Invalid,
                                 _ -> {
@@ -720,5 +742,6 @@ machine capture_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }

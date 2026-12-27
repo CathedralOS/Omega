@@ -6,7 +6,7 @@ machine fill(eff: @mutable Effects, idx: u64) -> u8
 machine collect(eff: @mutable Effects, operand_count: u64) -> u8 {
     eff.read_count = 0u64;
     eff.write_count = 0u64;
-    match operand_count <= 10u64 {
+    transition operand_count <= 10u64 {
         false -> 0u8,
         true -> fill(eff, 0u64)
     }

@@ -31,7 +31,8 @@ machine windows_removal_walk(
     requires (root as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation
+{
     // Fast path uses 256 handle frames (4 KiB) and escalates to 4096 frames
     // (64 KiB) only for directory trees deeper than 256 levels.
     mutable frames: [WindowsRemovalFrame; 256];
@@ -52,7 +53,8 @@ machine windows_removal_walk_deep(
     requires small_frames.length == 256
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation
+{
     mutable large_frames: [WindowsRemovalFrame; 4096];
     windows_removal_copy_frames(small_frames, @mutable large_frames[..], 0, 256);
     large_frames[256] = WindowsRemovalFrame::Directory { handle: child };
@@ -72,7 +74,8 @@ machine windows_removal_walk_slice(
     requires frames.length <= 4096 && initial_depth > 0 && initial_depth <= frames.length && initial_restart <= 1
     blocks?
     terminates?
-    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemContentRead + |authority|::FilesystemMetadataQuery + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation
+{
     transition {
         _ -> blocks? next(frames, entry, initial_depth, initial_restart)
     }
@@ -85,16 +88,38 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && restart <= 1
         blocks?
-        terminates? {
+        terminates?
+    {
         let current_frame: WindowsRemovalFrame = frames[depth - 1];
         transition current_frame {
-            WindowsRemovalFrame::Directory { handle } ->
-                match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != -1 && (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
-                    true -> blocks? query(frames, entry, depth, restart, handle),
-                    false -> WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, 31) }
-                },
-            WindowsRemovalFrame::Empty -> WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, 31) }
+            WindowsRemovalFrame::Directory { handle } if (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != -1 && (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 ->
+                blocks? query(frames, entry, depth, restart, handle),
+            _ -> blocks? unwind(frames, depth, 31)
         }
+    }
+
+    machine unwind(
+        frames: @mutable [WindowsRemovalFrame],
+        depth: u64,
+        code: u32
+    ) -> WindowsWalkOutcome
+        requires frames.length <= 4096 && depth <= frames.length
+        blocks?
+    {
+        let status: u32 = blocks? windows_removal_unwind(frames, depth, code);
+        WindowsWalkOutcome::Done { code: status }
+    }
+
+    machine query_failed(
+        frames: @mutable [WindowsRemovalFrame],
+        depth: u64,
+        code: u32
+    ) -> WindowsWalkOutcome
+        requires frames.length <= 4096 && depth <= frames.length
+        blocks?
+    {
+        let status: u32 = |removal_completion|::windows_removal_error(code);
+        blocks? unwind(frames, depth, status)
     }
 
     machine query(
@@ -110,13 +135,11 @@ machine windows_removal_walk_slice(
             && restart <= 1
             && (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         let step: |directory|::WindowsDirectoryStep = blocks? |directory_entry|::windows_directory_next_entry(handle, entry, restart);
         transition step {
-            |directory|::WindowsDirectoryStep::Error { code } ->
-                WindowsWalkOutcome::Done {
-                    code: blocks? windows_removal_unwind(frames, depth, |removal_completion|::windows_removal_error(code))
-                },
+            |directory|::WindowsDirectoryStep::Error { code } -> blocks? query_failed(frames, depth, code),
             |directory|::WindowsDirectoryStep::End -> blocks? pop(frames, entry, depth, handle),
             |directory|::WindowsDirectoryStep::Name { length } -> blocks? name(frames, entry, depth, handle, length)
         }
@@ -131,8 +154,10 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
-        transition |directory_entry|::windows_directory_entry_dot(entry, length) {
+        terminates?
+    {
+        let dot: bool8 = |directory_entry|::windows_directory_entry_dot(entry, length);
+        transition dot {
             true -> blocks? next(frames, entry, depth, 0),
             false -> blocks? extent(frames, entry, depth, parent, length)
         }
@@ -147,10 +172,11 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (parent as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         transition length > 0 && length < 4096 {
             true -> blocks? open(frames, entry, depth, parent, length),
-            false -> WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, 122) }
+            false -> blocks? unwind(frames, depth, 122)
         }
     }
 
@@ -168,7 +194,8 @@ machine windows_removal_walk_slice(
             && length > 0
             && length < 4096
         blocks?
-        terminates? {
+        terminates?
+    {
         let child: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent = blocks? |removal|::windows_removal_open_child(parent, entry, length);
         transition (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
             true -> blocks? attributes(frames, entry, depth, child),
@@ -181,9 +208,10 @@ machine windows_removal_walk_slice(
         depth: u64
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth <= frames.length
-        blocks? {
+        blocks?
+    {
         let code: u32 = |removal_completion|::windows_removal_error(|win_io|::WindowsFilesystemIo::c_get_last_error());
-        WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, code) }
+        blocks? unwind(frames, depth, code)
     }
 
     machine attributes(
@@ -194,7 +222,8 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         let information: |attrs|::WindowsRemovalAttributes = blocks? |attrs|::windows_removal_attributes(child);
         transition information {
             |attrs|::WindowsRemovalAttributes::Error { code } -> blocks? failed_child(frames, depth, child, code),
@@ -209,7 +238,8 @@ machine windows_removal_walk_slice(
         code: u32
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth <= frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-        blocks? {
+        blocks?
+    {
         let failure: u32 = blocks? |removal_completion|::windows_removal_close(child, |removal_completion|::windows_removal_error(code));
         WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, failure) }
     }
@@ -223,7 +253,8 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         transition (attributes & 16) != 0 && (attributes & 1024) == 0 {
             true -> blocks? capacity(frames, entry, depth, child),
             false -> blocks? leaf(frames, entry, depth, child)
@@ -238,7 +269,8 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         transition {
             depth < frames.length -> blocks? push(frames, entry, depth, child),
             frames.length < 4096 -> WindowsWalkOutcome::Escalate { child: child },
@@ -254,7 +286,8 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth < frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         frames[depth] = WindowsRemovalFrame::Directory { handle: child };
         transition {
             _ -> blocks? next(frames, entry, depth + 1, 1)
@@ -269,11 +302,12 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (child as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         let code: u32 = blocks? |removal_completion|::windows_removal_dispose(child);
         transition code == 0 {
             true -> blocks? next(frames, entry, depth, 1),
-            false -> WindowsWalkOutcome::Done { code: blocks? windows_removal_unwind(frames, depth, code) }
+            false -> blocks? unwind(frames, depth, code)
         }
     }
 
@@ -285,14 +319,13 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth > 0 && depth <= frames.length && (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
         blocks?
-        terminates? {
+        terminates?
+    {
         frames[depth - 1] = WindowsRemovalFrame::Empty;
         let code: u32 = blocks? |removal_completion|::windows_removal_dispose(handle);
         transition code == 0 {
             true -> blocks? parent(frames, entry, depth - 1),
-            false -> WindowsWalkOutcome::Done {
-                    code: blocks? windows_removal_unwind(frames, depth - 1, code)
-                }
+            false -> blocks? unwind(frames, depth - 1, code)
         }
     }
 
@@ -303,7 +336,8 @@ machine windows_removal_walk_slice(
     ) -> WindowsWalkOutcome
         requires frames.length <= 4096 && depth < frames.length
         blocks?
-        terminates? {
+        terminates?
+    {
         transition depth > 0 {
             true -> blocks? next(frames, entry, depth, 1),
             false -> WindowsWalkOutcome::Done { code: 0 }
@@ -319,12 +353,16 @@ machine windows_removal_copy_frames(
 )
     requires count <= source.length && count < destination.length && entry_index <= count
     reaches none
-    terminates by count - entry_index {
-    transition entry_index < count {
+    terminates by count - entry_index
+{
+    match entry_index < count {
         true -> {
             destination[entry_index] = source[entry_index];
-            windows_removal_copy_frames(source, destination, entry_index + 1, count)
         },
+        _ -> {}
+    };
+    transition entry_index < count {
+        true -> windows_removal_copy_frames(source, destination, entry_index + 1, count),
         _ -> {}
     }
 }
@@ -336,7 +374,8 @@ machine windows_removal_unwind(
 ) -> u32
     requires frames.length <= 4096 && count <= frames.length
     blocks?
-    reaches |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemNamespaceMutation
+{
     transition {
         _ -> blocks? next(frames, count, original)
     }
@@ -348,7 +387,8 @@ machine windows_removal_unwind(
     ) -> u32
         requires frames.length <= 4096 && count <= frames.length
         blocks?
-        terminates by count {
+        terminates by count
+    {
         transition count > 0 {
             true -> blocks? pop(frames, count, original),
             false -> (original)
@@ -362,16 +402,30 @@ machine windows_removal_unwind(
     ) -> u32
         requires frames.length <= 4096 && count > 0 && count <= frames.length
         blocks?
-        terminates by count {
+        terminates by count
+    {
         let frame: WindowsRemovalFrame = frames[count - 1];
         frames[count - 1] = WindowsRemovalFrame::Empty;
         transition frame {
             WindowsRemovalFrame::Empty -> blocks? next(frames, count - 1, original),
-            WindowsRemovalFrame::Directory { handle } ->
-                match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != -1 {
-                    true -> blocks? close(frames, count - 1, original, handle),
-                    false -> blocks? next(frames, count - 1, |removal_completion|::windows_removal_error(original))
-                }
+            WindowsRemovalFrame::Directory { handle } if (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != -1 ->
+                blocks? close(frames, count - 1, original, handle),
+            _ -> blocks? invalid(frames, count - 1, original)
+        }
+    }
+
+    machine invalid(
+        frames: @mutable [WindowsRemovalFrame],
+        count: u64,
+        original: u32
+    ) -> u32
+        requires frames.length <= 4096 && count <= frames.length
+        blocks?
+        terminates by count
+    {
+        let code: u32 = |removal_completion|::windows_removal_error(original);
+        transition {
+            _ -> blocks? next(frames, count, code)
         }
     }
 
@@ -383,23 +437,12 @@ machine windows_removal_unwind(
     ) -> u32
         requires frames.length <= 4096 && count <= frames.length
         blocks?
-        terminates by count {
-        transition (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
-            true -> blocks? release(frames, count, original, handle),
-            false -> blocks? next(frames, count, |removal_completion|::windows_removal_error(original))
-        }
-    }
-
-    machine release(
-        frames: @mutable [WindowsRemovalFrame],
-        count: u64,
-        original: u32,
-        handle: i64 in |private_handle|::WindowsPrivateNonalertFileOrAbsent
-    ) -> u32
-        requires frames.length <= 4096 && count <= frames.length && (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0
-        blocks?
-        terminates by count {
-        let code: u32 = blocks? |removal_completion|::windows_removal_close(handle, original);
+        terminates by count
+    {
+        let code: u32 = match (handle as - |private_handle|::WindowsPrivateNonalertFileOrAbsent) != 0 {
+            true -> blocks? |removal_completion|::windows_removal_close(handle, original),
+            false -> |removal_completion|::windows_removal_error(original)
+        };
         transition {
             _ -> blocks? next(frames, count, code)
         }

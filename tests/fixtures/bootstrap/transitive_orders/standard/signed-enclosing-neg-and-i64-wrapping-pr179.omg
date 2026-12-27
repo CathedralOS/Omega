@@ -3,7 +3,7 @@ const I64_MIN: i64 = -9223372036854775808i64;
 const I64_MAX: i64 = 9223372036854775807i64;
 data Step [copy] { operand: i64; }
 machine bound_min(step: Step, is_signed: bool8) -> i64 {
-    match step.operand == 0i64 {
+    let outcome: i64 = match step.operand == 0i64 {
         true -> 0i64,
         false -> {
             let next_max: i64 = match step.operand == I64_MIN {
@@ -22,13 +22,14 @@ machine bound_min(step: Step, is_signed: bool8) -> i64 {
             };
             next_min
         }
-    }
+    };
+    outcome
 }
 machine wrap_norm(v: i64, m: i64) -> i64
     requires m > 0i64
 {
     let rem: i64 = v % m;
-    match rem < 0i64 {
+    transition rem < 0i64 {
         true -> rem +% m,
         false -> rem
     }
@@ -36,7 +37,7 @@ machine wrap_norm(v: i64, m: i64) -> i64
 public machine main() -> u8 {
     let b: i64 = bound_min(Step { operand: -11i64 }, true);
     let w: i64 = wrap_norm(-3i64, 10i64);
-    match b == -10i64 && w == 7i64 {
+    transition b == -10i64 && w == 7i64 {
         true -> 42u8,
         false -> 1u8
     }

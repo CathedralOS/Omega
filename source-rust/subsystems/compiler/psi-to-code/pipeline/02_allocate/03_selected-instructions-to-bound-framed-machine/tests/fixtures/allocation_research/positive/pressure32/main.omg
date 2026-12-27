@@ -44,8 +44,8 @@ machine fold(seed: u64) -> u64 {
 }
 
 public machine main() terminates? reaches |process_exit|::ProcessExit {
-    transition fold(37u64) == 9600u64 {
+    match fold(37u64) == 9600u64 {
         true -> |process_exit|::ProcessExit::exit_process(0),
         false -> |process_exit|::ProcessExit::exit_process(17)
-    }
+    };
 }

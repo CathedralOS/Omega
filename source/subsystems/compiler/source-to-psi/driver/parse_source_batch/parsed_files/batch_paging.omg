@@ -45,8 +45,9 @@ public machine page_end(
 ) -> u64
     reaches none
     requires page_index < plan.page_count
-    requires plan.files_per_page > 0 || page_index < split_ends.length {
-    match plan.files_per_page == 0 {
+    requires plan.files_per_page > 0 || page_index < split_ends.length
+{
+    let outcome: u64 = match plan.files_per_page == 0 {
         true -> split_ends[page_index],
         false -> {
             let page: u64 = page_index + 1;
@@ -56,7 +57,8 @@ public machine page_end(
                 false -> plan.count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine uniform_pages(
@@ -64,7 +66,8 @@ machine uniform_pages(
     files_per_page: u64
 ) -> PageEnds
     reaches none
-    requires files_per_page > 0 {
+    requires files_per_page > 0
+{
     let pages: u64 = match count == 0 {
         true -> 0,
         false -> 1 + (count - 1) / files_per_page
@@ -88,8 +91,9 @@ public machine page_ends(
     reaches none
     requires workers > 0
     requires !(layout in Layout::Reuse) || retained.length == count
-    requires retained.length <= split_ends.length {
-    match layout in Layout::Independent {
+    requires retained.length <= split_ends.length
+{
+    let outcome: PageEnds = match layout in Layout::Independent {
         true -> uniform_pages(count, 1),
         false -> {
             let fresh: u64 = match layout in Layout::Reuse {
@@ -109,7 +113,8 @@ public machine page_ends(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_fresh(
         retained: @[bool8],
@@ -117,8 +122,9 @@ public machine page_ends(
         fresh: u64
     ) -> u64
         requires fresh <= index, index <= retained.length
-        terminates by retained.length - index {
-        transition index < retained.length {
+        terminates by retained.length - index
+    {
+        let outcome: u64 = match index < retained.length {
             false -> fresh,
             true -> {
                 let next: u64 = match retained[index] {
@@ -127,7 +133,8 @@ public machine page_ends(
                 };
                 count_fresh(retained, index + 1, next)
             }
-        }
+        };
+        outcome
     }
 
     machine split_pages(
@@ -140,8 +147,9 @@ public machine page_ends(
     ) -> u64
         requires pages <= start, start <= index, index <= retained.length
         requires retained.length <= ends.length
-        terminates by retained.length - index {
-        transition index < retained.length {
+        terminates by retained.length - index
+    {
+        let outcome: u64 = match index < retained.length {
             false -> pages,
             true -> {
                 let next: u64 = index + 1;
@@ -153,7 +161,8 @@ public machine page_ends(
                     false -> split_pages(retained, width, next, start, ends, pages)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -162,15 +171,17 @@ public machine page_directory_fits(
     first_page: u64,
     page_count: u64
 ) -> bool8
-    reaches none {
-    match first_page == 0u64 || first_page > MAX_PAGE_ID {
+    reaches none
+{
+    let outcome: bool8 = match first_page == 0u64 || first_page > MAX_PAGE_ID {
         true -> false,
         false ->
             match page_count == 0u64 {
                 true -> true,
                 false -> (page_count - 1u64) <= (MAX_PAGE_ID - first_page)
             }
-    }
+    };
+    outcome
 }
 
 // Pages stay in capture order. Only a strictly higher priority can replace
@@ -178,7 +189,8 @@ public machine page_directory_fits(
 public machine select_page_error(
     pages: @[PageError]
 ) -> PageError
-    reaches none {
+    reaches none
+{
     select(pages, 0, PageError { .. })
 
     machine select(
@@ -187,8 +199,9 @@ public machine select_page_error(
         first: PageError
     ) -> PageError
         requires index <= pages.length
-        terminates by pages.length - index {
-        transition index < pages.length {
+        terminates by pages.length - index
+    {
+        let outcome: PageError = match index < pages.length {
             false -> first,
             true -> {
                 let candidate: PageError = pages[index];
@@ -204,7 +217,8 @@ public machine select_page_error(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -215,8 +229,9 @@ public machine attribute_page_error(
     error: PageError,
     diagnostics: @mutable [|diagnostic|::Diagnostic]
 ) -> bool8
-    reaches none {
-    match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
+    reaches none
+{
+    let outcome: bool8 = match error.diagnostic_id > 0 && error.diagnostic_id <= diagnostics.length {
         false -> error.diagnostic_id == 0,
         true -> {
             let index: u64 = error.diagnostic_id - 1;
@@ -227,5 +242,6 @@ public machine attribute_page_error(
             diagnostics[index] = |diagnostic|::diagnostic_attribute_stage(diagnostics[index], stage);
             true
         }
-    }
+    };
+    outcome
 }

@@ -12,8 +12,8 @@
 // Mirrors `source-rust/subsystems/package-manager/lockfile/{lockfile.rs,validation.rs,publication/transaction.rs}`.
 
 use {compiler_build_model}/native_bindings.omg as native;
-use {omega_record_storage}/reader.omg as reader;
-use {omega_record_storage}/limits.omg as limits;
+use {omega_record_storage}/reader.omg;
+use {omega_record_storage}/limits.omg;
 use {pm_subject_encoding}/subject_encoding.omg as subject;
 use {package_manager_subject_text_framing}/source_closure_wire.omg as scw;
 use {pm_lockfile_compilation_text}/compilation_text.omg as ct;
@@ -104,9 +104,10 @@ public machine admit_package_lock_recovery_slice(
     baselines: @[|pm|::PolicyBaselineRow],
     baseline_count: u64
 ) -> LockfileRecoveryResult
-    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length {
+    requires target_count <= reader_targets.length && pkg_id_count <= sorted_pkg_ids.length && baseline_count <= baselines.length
+{
     let tgt_res: |ltv|::PackageLockValidationResult = |ltv|::validate_package_lock_in_slice(target_summaries, target_count, lock_limits);
-    match tgt_res.status != |oa|::LOCK_OK {
+    let outcome: LockfileRecoveryResult = match tgt_res.status != |oa|::LOCK_OK {
         true ->
             LockfileRecoveryResult {
                 status: LOCK_ERR_TARGETS,
@@ -235,7 +236,8 @@ public machine admit_package_lock_recovery_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify two-file publication transaction preconditions (`build.omg` + `omega.lock`)
@@ -261,7 +263,7 @@ public machine admit_lockfile_publication_step(
         |pubtx|::PublishPreconditionStatus::ReadyToRecordIntent -> true,
         _ -> false
     };
-    match !pub_ok {
+    let outcome: LockfilePublishCheckResult = match !pub_ok {
         true -> LockfilePublishCheckResult {
                 status: LOCK_ERR_PUBLISH_PRECONDITION,
                 framed_bytes: 0u64,
@@ -312,7 +314,8 @@ public machine admit_lockfile_publication_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lockfile_encode_policy_decisions(
@@ -326,7 +329,8 @@ public machine lockfile_encode_policy_decisions(
     limits: |hd|::PolicyLimits,
     output: @mutable [u8]
 ) -> |dtc|::DecisionsEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |dtc|::encode_decisions_text(source_subject, expected_source_subject, has_baseline, baseline, comparison, decisions, decision_count, limits, output)
 }
 
@@ -337,7 +341,8 @@ public machine lockfile_recover_policy_decisions(
     maximum_owned_bytes: u64,
     decisions_out: @mutable [|dtc|::CanonicalDecisionRecord]
 ) -> |dtc|::DecisionsTextRecoveryResult
-    ensures result.decision_count <= decisions_out.length {
+    ensures result.decision_count <= decisions_out.length
+{
     |dtc|::recover_decisions_text(text, expected_source_subject, limits, maximum_owned_bytes, decisions_out)
 }
 
@@ -355,7 +360,8 @@ public machine lockfile_encode_compilation_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> |cw|::CompilationEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |cw|::encode_compilation_section(
         compiler_identity,
         package_identity,
@@ -385,7 +391,8 @@ public machine lockfile_recover_compilation_section(
 ) -> |cw|::CompilationRecoveryResult
     ensures result.binding_count <= bindings_out.length
     ensures result.permission_count <= perms_out.length
-    ensures result.native_byte_count <= native_out.length {
+    ensures result.native_byte_count <= native_out.length
+{
     |cw|::recover_compilation_section(
         text,
         expected_package,
@@ -406,7 +413,8 @@ public machine lockfile_encode_acceptance_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> |aw|::AcceptanceEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |aw|::encode_acceptance_section(rows, row_count, text_pool, max_bytes, output)
 }
 
@@ -416,7 +424,8 @@ public machine lockfile_recover_acceptance_section(
     maximum_owned: u64,
     rows_out: @mutable [|aw|::CanonicalAcceptanceRow]
 ) -> |aw|::AcceptanceWireRecoveryResult
-    ensures result.row_count <= rows_out.length {
+    ensures result.row_count <= rows_out.length
+{
     |aw|::recover_acceptance_section(text, maximum_rows, maximum_owned, rows_out)
 }
 
@@ -428,7 +437,8 @@ public machine lockfile_encode_omega_lock_v4(
     limits: |lfw|::LockWireLimits,
     output: @mutable [u8]
 ) -> |lfw|::LockWireEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |lfw|::encode_omega_lock_v4(targets, target_count, occurrences, payload_pool, limits, output)
 }
 
@@ -439,7 +449,8 @@ public machine lockfile_recover_omega_lock_v4(
     occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
 ) -> |lfw|::LockWireRecoveryResult
     ensures result.target_count <= targets_out.length
-    ensures result.occurrence_count <= occurrences_out.length {
+    ensures result.occurrence_count <= occurrences_out.length
+{
     |lfw|::recover_omega_lock_v4(text, limits, targets_out, occurrences_out)
 }
 
@@ -489,7 +500,8 @@ public machine lockfile_encode_source_closure_v8(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> |scw|::SourceClosureEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |scw|::encode_source_closure_v8(header, packages, authored, services, edges, pool, maximum_record_bytes, output)
 }
 
@@ -503,7 +515,8 @@ public machine lockfile_verify_recovered_source_section(
     edges_out: @mutable [|scw|::WireEdgeEntry],
     pool_out: @mutable [u8]
 ) -> |lfw|::LockSourceVerifyResult
-    ensures result.pool_used <= pool_out.length {
+    ensures result.pool_used <= pool_out.length
+{
     |lfw|::verify_recovered_target_source_section(lock_text, target_record, source_limits, packages_out, authored_out, services_out, edges_out, pool_out)
 }
 
@@ -526,7 +539,8 @@ public machine lockfile_encode_source_closure_v8_with_catalog(
     maximum_record_bytes: u64,
     output: @mutable [u8]
 ) -> |scw|::SourceClosureEncodeResult
-    ensures result.written <= output.length {
+    ensures result.written <= output.length
+{
     |scw|::encode_source_closure_v8_with_catalog(header, packages, authored, services, edges, catalogs, catalog_count, pool, maximum_record_bytes, output)
 }
 
@@ -541,7 +555,8 @@ public machine lockfile_verify_recovered_source_with_catalog(
     catalogs_out: @mutable [|scw|::WireCatalogDependency],
     pool_out: @mutable [u8]
 ) -> |lfw|::LockSourceCatalogVerifyResult
-    ensures result.pool_used <= pool_out.length {
+    ensures result.pool_used <= pool_out.length
+{
     |lfw|::verify_recovered_target_source_with_catalog(
         lock_text,
         target_record,
@@ -700,15 +715,17 @@ machine find_target_index_loop(
 ) -> u64
     requires target_count <= targets.length, index <= target_count
     ensures result <= target_count
-    terminates by target_count - index {
-    match index == target_count {
+    terminates by target_count - index
+{
+    let outcome: u64 = match index == target_count {
         true -> target_count,
         false ->
             match targets[index].target_id == target_id {
                 true -> index,
                 false -> find_target_index_loop(targets, target_count, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Returns the matching target index in `targets[..target_count]`, or `target_count` when absent.
@@ -718,7 +735,8 @@ public machine lockfile_find_target_index(
     target_id: u64
 ) -> u64
     requires target_count <= targets.length
-    ensures result <= target_count {
+    ensures result <= target_count
+{
     find_target_index_loop(targets, target_count, target_id, 0u64)
 }
 
@@ -730,8 +748,9 @@ machine count_product_occurrences_loop(
 ) -> u64
     requires end_index <= occurrences.length, index <= end_index
     requires count <= index
-    terminates by end_index - index {
-    match index == end_index {
+    terminates by end_index - index
+{
+    let outcome: u64 = match index == end_index {
         true -> count,
         false -> {
             let next_count: u64 = match occurrences[index].purpose == |lfw|::PURPOSE_PRODUCT {
@@ -740,7 +759,8 @@ machine count_product_occurrences_loop(
             };
             count_product_occurrences_loop(occurrences, end_index, index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine lockfile_count_product_occurrences(
@@ -748,7 +768,8 @@ public machine lockfile_count_product_occurrences(
     occurrence_offset: u64,
     occurrence_count: u64
 ) -> u64
-    requires occurrence_offset <= occurrences.length && occurrence_count <= occurrences.length - occurrence_offset {
+    requires occurrence_offset <= occurrences.length && occurrence_count <= occurrences.length - occurrence_offset
+{
     count_product_occurrences_loop(occurrences, occurrence_offset + occurrence_count, occurrence_offset, 0u64)
 }
 
@@ -777,7 +798,7 @@ public machine lockfile_select_host_lock_target_by_id(
     targets_out: @mutable [|lfw|::LockTargetWireRecord],
     occurrences_out: @mutable [|lfw|::LockOccurrenceWireRecord]
 ) -> HostLockTargetSelection {
-    match target_id == |lfw|::TARGET_NONE || target_id > |lfw|::MAX_TARGET_ID {
+    let outcome: HostLockTargetSelection = match target_id == |lfw|::TARGET_NONE || target_id > |lfw|::MAX_TARGET_ID {
         true -> host_proj_err(HOST_LOCK_PROJ_ERR_UNKNOWN_TARGET, 0u64, target_id),
         false -> {
             let recovered: |lfw|::LockWireRecoveryResult = lockfile_recover_omega_lock_v4(lock_text, limits, targets_out, occurrences_out);
@@ -817,7 +838,8 @@ public machine lockfile_select_host_lock_target_by_id(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lockfile_select_host_lock_target(
@@ -911,10 +933,11 @@ machine try_insert_small_role_tag(
     seen: @mutable SeenRoleBitset,
     role_tag: u64
 ) -> bool8
-    requires role_tag < 256u64 {
+    requires role_tag < 256u64
+{
     let word_index: u64 = role_tag >> 6u64;
     let bit_shift: u64 = role_tag & 63u64;
-    match word_index < 4u64 && bit_shift < 64u64 {
+    let outcome: bool8 = match word_index < 4u64 && bit_shift < 64u64 {
         false -> false,
         true -> {
             let bit_mask: u64 = 1u64 << bit_shift;
@@ -927,7 +950,8 @@ machine try_insert_small_role_tag(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_prior_role_tag_loop(
@@ -937,15 +961,17 @@ machine has_prior_role_tag_loop(
     index: u64
 ) -> bool8
     requires limit_index <= root_bindings.length && index <= limit_index
-    terminates by limit_index - index {
-    match index == limit_index {
+    terminates by limit_index - index
+{
+    let outcome: bool8 = match index == limit_index {
         true -> false,
         false ->
             match root_bindings[index].role_tag == target_tag {
                 true -> true,
                 false -> has_prior_role_tag_loop(root_bindings, limit_index, target_tag, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine span_bytes_match_loop(
@@ -958,15 +984,17 @@ machine span_bytes_match_loop(
     requires left_offset <= pool.length && length <= pool.length - left_offset
     requires right_offset <= pool.length && length <= pool.length - right_offset
     requires index <= length
-    terminates by length - index {
-    match index == length {
+    terminates by length - index
+{
+    let outcome: bool8 = match index == length {
         true -> true,
         false ->
             match pool[left_offset + index] == pool[right_offset + index] {
                 false -> false,
                 true -> span_bytes_match_loop(pool, left_offset, right_offset, length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine span_bytes_equal(
@@ -974,14 +1002,15 @@ machine span_bytes_equal(
     left: |scw|::WireSpan,
     right: |scw|::WireSpan
 ) -> bool8 {
-    match left.length == right.length {
+    let outcome: bool8 = match left.length == right.length {
         false -> false,
         true ->
             match left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
                 false -> false,
                 true -> span_bytes_match_loop(pool, left.offset, right.offset, left.length, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine package_keys_equal(
@@ -1005,14 +1034,15 @@ machine clear_bool_slice_loop(
     index: u64
 )
     requires count <= flags.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             flags[index] = false;
             clear_bool_slice_loop(flags, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_bindings_loop(
@@ -1022,14 +1052,15 @@ machine copy_bindings_loop(
     index: u64
 )
     requires count <= dst.length && count <= src.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             dst[index] = src[index];
             copy_bindings_loop(dst, src, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine is_product_package_digest_loop(
@@ -1041,15 +1072,17 @@ machine is_product_package_digest_loop(
 ) -> bool8
     requires package_count <= package_digests.length && package_count <= product_present.length
     requires index <= package_count
-    terminates by package_count - index {
-    match index == package_count {
+    terminates by package_count - index
+{
+    let outcome: bool8 = match index == package_count {
         true -> false,
         false ->
             match product_present[index] && |cw|::digests_equal(@package_digests[index], owner) {
                 true -> true,
                 false -> is_product_package_digest_loop(package_digests, product_present, package_count, owner, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_root_bindings_loop(
@@ -1063,8 +1096,9 @@ machine validate_root_bindings_loop(
 ) -> u64
     requires binding_count <= root_bindings.length && index <= binding_count
     requires package_count <= package_digests.length && package_count <= product_present.length
-    terminates by binding_count - index {
-    match index == binding_count {
+    terminates by binding_count - index
+{
+    let outcome: u64 = match index == binding_count {
         true -> HOST_LOCK_PROJ_OK,
         false -> {
             let binding: |cw|::CanonicalBindingRecord = root_bindings[index];
@@ -1082,7 +1116,8 @@ machine validate_root_bindings_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_lock_span(
@@ -1091,7 +1126,8 @@ machine slice_lock_span(
     length: u64
 ) -> @[u8]
     requires offset <= lock_text.length && length <= lock_text.length - offset
-    ensures result.length == length {
+    ensures result.length == length
+{
     let tail: @[u8] = @lock_text[offset..lock_text.length];
     @tail[0u64..length]
 }
@@ -1110,22 +1146,24 @@ machine recover_native_bindings(
 ) -> |native|::Recovery {
     let target: @[u8] = |lfw|::target_profile_identity_bytes(target_id);
     let prefix: @[u8] = "omega.target-profile.v1:";
-    match {
+    let outcome: |native|::Recovery = match {
         bytes.length == 0u64 -> |native|::Recovery { status: |limits|::status_ok(0u64), binding_count: 0u64 },
-        target.length <= prefix.length -> |native|::Recovery { status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64), binding_count: 0u64 },
+        target.length <= prefix.length -> |native|::Recovery {
+                status: |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, 0u64),
+                binding_count: 0u64
+            },
         _ -> {
             mutable bounds: |limits|::RecordLimits = |limits|::record_limits_default();
             bounds.bytes = bytes.length;
             bounds.allocation = budget.remaining_owned_bytes;
             bounds.elements = budget.remaining_elements;
-            let result: |native|::Recovery = |native|::recover(
-                bytes, frame_offset, supplier, @target[prefix.length..], @mutable bounds, slots, rows
-            );
+            let result: |native|::Recovery = |native|::recover(bytes, frame_offset, supplier, @target [prefix.length..], @mutable bounds, slots, rows);
             budget.remaining_owned_bytes = bounds.allocation;
             budget.remaining_elements = bounds.elements;
             result
         }
-    }
+    };
+    outcome
 }
 
 machine record_product_occurrence(
@@ -1140,12 +1178,13 @@ machine record_product_occurrence(
     state: ProviderProjectionState
 ) -> ProviderStepOutcome
     requires package_index < product_present_out.length
-    requires state.product_count < U64_MAX_VALUE {
-    match {
+    requires state.product_count < U64_MAX_VALUE
+{
+    let outcome: ProviderStepOutcome = match {
         is_root && (state.has_root || product_present_out[package_index]) -> provider_step_err(HOST_LOCK_PROJ_ERR_DUPLICATE_ROOT_OCCURRENCE, 0u64, state),
         product_present_out[package_index] -> provider_step_err(HOST_LOCK_PROJ_ERR_OCCURRENCE_COVERAGE, 0u64, state),
-        state.acc_rows > U64_MAX_VALUE - acc_row_count || state.native_used > U64_MAX_VALUE - compilation.native_byte_count
-            || state.native_count > U64_MAX_VALUE - native_count -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
+        state.acc_rows > U64_MAX_VALUE - acc_row_count || state.native_used > U64_MAX_VALUE - compilation.native_byte_count || state.native_count > U64_MAX_VALUE - native_count ->
+            provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
         is_root && (compilation.binding_count > root_bindings_out.length || compilation.binding_count > comp_bindings_scratch.length) ->
             provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
         _ -> {
@@ -1165,7 +1204,8 @@ machine record_product_occurrence(
             };
             ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: next }
         }
-    }
+    };
+    outcome
 }
 
 machine project_one_product_occurrence(
@@ -1193,8 +1233,9 @@ machine project_one_product_occurrence(
     requires occ.package_index < package_digests.length
     requires occ.package_index < product_present_out.length
     requires state.native_used <= native_out.length
-    requires state.product_count < U64_MAX_VALUE {
-    match occ.checked_target_id == target_id {
+    requires state.product_count < U64_MAX_VALUE
+{
+    let outcome: ProviderStepOutcome = match occ.checked_target_id == target_id {
         false -> provider_step_err(HOST_LOCK_PROJ_ERR_PURPOSE_MISMATCH, 0u64, state),
         true -> {
             let acc_ok: bool8 = occ.acceptance_offset <= lock_text.length && occ.acceptance_length <= lock_text.length - occ.acceptance_offset;
@@ -1232,15 +1273,28 @@ machine project_one_product_occurrence(
                                 _ -> {
                                     let frame: @[u8] = @native_out[state.native_used..state.native_used + comp_res.native_byte_count];
                                     let bindings: |native|::Recovery = recover_native_bindings(
-                                        frame, state.native_used, @package_digests[occ.package_index], target_id,
-                                        comp_budget, shared_slots, @mutable native_rows[state.native_count..]
+                                        frame,
+                                        state.native_used,
+                                        @package_digests[occ.package_index],
+                                        target_id,
+                                        comp_budget,
+                                        shared_slots,
+                                        @mutable native_rows[state.native_count..]
                                     );
                                     let is_root: bool8 = package_keys_equal(source_pool, packages[occ.package_index].source.key, header.root.selected.key);
                                     match bindings.status.code {
-                                        |limits|::REC_OK -> record_product_occurrence(
-                                            is_root, occ.package_index, acc_res.row_count, comp_res, bindings.binding_count,
-                                            @comp_bindings_scratch[..], root_bindings_out, product_present_out, state
-                                        ),
+                                        |limits|::REC_OK ->
+                                            record_product_occurrence(
+                                                is_root,
+                                                occ.package_index,
+                                                acc_res.row_count,
+                                                comp_res,
+                                                bindings.binding_count,
+                                                @comp_bindings_scratch[..],
+                                                root_bindings_out,
+                                                product_present_out,
+                                                state
+                                            ),
                                         |limits|::REC_ERR_BUFFER_CAP -> provider_step_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64, state),
                                         _ -> provider_step_err(HOST_LOCK_PROJ_ERR_NATIVE_BINDING, bindings.status.code as u64, state)
                                     }
@@ -1251,7 +1305,8 @@ machine project_one_product_occurrence(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_occurrences_loop(
@@ -1284,8 +1339,9 @@ machine project_occurrences_loop(
     requires header.package_count <= product_present_out.length
     requires state.native_used <= native_out.length
     requires state.product_count <= occ_index && state.build_count <= occ_index
-    terminates by occ_end - occ_index {
-    match occ_index == occ_end {
+    terminates by occ_end - occ_index
+{
+    let outcome: ProviderStepOutcome = match occ_index == occ_end {
         true -> ProviderStepOutcome { status: HOST_LOCK_PROJ_OK, detail_code: 0u64, state: state },
         false -> {
             let occ: |lfw|::LockOccurrenceWireRecord = occurrences[occ_index];
@@ -1387,7 +1443,8 @@ machine project_occurrences_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_host_target_projection(
@@ -1403,8 +1460,9 @@ machine finalize_host_target_projection(
     dec_rows_out: @mutable [|dtc|::CanonicalDecisionRecord],
     state: ProviderProjectionState
 ) -> HostLockProviderProjectionResult
-    requires package_count <= package_digests.length && package_count <= product_present.length {
-    match state.has_root {
+    requires package_count <= package_digests.length && package_count <= product_present.length
+{
+    let outcome: HostLockProviderProjectionResult = match state.has_root {
         false -> provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
         true ->
             match state.root_bindings <= root_bindings.length {
@@ -1456,7 +1514,8 @@ machine finalize_host_target_projection(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public const HOST_LOCK_PROJ_ERR_INVALID_PACKAGE_KEY: u64 = 17u64;
@@ -1466,7 +1525,7 @@ machine hash_optional_span(
     pool: @[u8],
     span: |scw|::WireSpan
 ) -> bool8 {
-    match span.length == 0u64 {
+    let outcome: bool8 = match span.length == 0u64 {
         true -> {
             |blake3|::update_byte(hasher, 0u8);
             true
@@ -1475,7 +1534,8 @@ machine hash_optional_span(
             |blake3|::update_byte(hasher, 1u8);
             |blake3|::update_field_span_checked(hasher, pool, span.offset, span.length)
         }
-    }
+    };
+    outcome
 }
 
 machine count_decimal_digits(
@@ -1484,8 +1544,9 @@ machine count_decimal_digits(
 ) -> u64
     requires digits >= 1u64 && digits <= 20u64
     ensures result >= 1u64 && result <= 20u64
-    terminates by value {
-    match value >= 10u64 && digits < 20u64 {
+    terminates by value
+{
+    transition value >= 10u64 && digits < 20u64 {
         true -> count_decimal_digits(value / 10u64, digits + 1u64),
         false -> digits
     }
@@ -1497,9 +1558,10 @@ machine write_decimal_rev(
     value: u64
 )
     requires write_index < output.length
-    terminates by value {
+    terminates by value
+{
     output[write_index] = 48u8 + ((value % 10u64) as u8);
-    match value >= 10u64 && write_index > 0u64 {
+    transition value >= 10u64 && write_index > 0u64 {
         true -> write_decimal_rev(output, write_index - 1u64, value / 10u64),
         false -> {}
     }
@@ -1520,7 +1582,7 @@ machine hash_optional_port(
             |blake3|::update_byte(hasher, 1u8);
             |blake3|::update_field(hasher, @digits_buf[0u64..digit_count]);
         }
-    }
+    };
 }
 
 machine hash_wire_git_lineage(
@@ -1529,7 +1591,7 @@ machine hash_wire_git_lineage(
     lineage: @|scw|::WireLineage,
     transport_tag: @[u8]
 ) -> bool8 {
-    match lineage.kind == |scw|::LINEAGE_GIT_SCP && lineage.has_port {
+    let outcome: bool8 = match lineage.kind == |scw|::LINEAGE_GIT_SCP && lineage.has_port {
         true -> false,
         false -> {
             |blake3|::update_field(hasher, "git");
@@ -1546,7 +1608,8 @@ machine hash_wire_git_lineage(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_wire_digest_lineage(
@@ -1565,7 +1628,7 @@ machine hash_wire_lineage(
     pool: @[u8],
     lineage: @|scw|::WireLineage
 ) -> bool8 {
-    match lineage.kind {
+    let outcome: bool8 = match lineage.kind {
         |scw|::LINEAGE_GITHUB -> {
             |blake3|::update_field(hasher, "github");
             |blake3|::update_field_span_checked(hasher, pool, lineage.field_a.offset, lineage.field_a.length) && |blake3|::update_field_span_checked(
@@ -1586,7 +1649,8 @@ machine hash_wire_lineage(
         |scw|::LINEAGE_WORKSPACE -> hash_wire_digest_lineage(hasher, pool, "workspace", lineage),
         |scw|::LINEAGE_EXTERNAL_LOCAL -> hash_wire_digest_lineage(hasher, pool, "external-local", lineage),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine digest_is_nonzero_loop(
@@ -1594,15 +1658,17 @@ machine digest_is_nonzero_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    match byte_index == 32u64 {
+    terminates by 32u64 - byte_index
+{
+    let outcome: bool8 = match byte_index == 32u64 {
         true -> false,
         false ->
             match digest[byte_index] != 0u8 {
                 true -> true,
                 false -> digest_is_nonzero_loop(digest, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Derives the canonical domain-separated BLAKE3 `PackageKeyIdentity` for one
@@ -1618,7 +1684,7 @@ public machine lockfile_derive_package_key_identity(
 ) -> bool8 {
     mutable hasher: |blake3|::Hasher = |blake3|::init();
     |blake3|::update_field(@mutable hasher, "omega-package-key-identity-v1");
-    match |blake3|::update_field_span_checked(@mutable hasher, pool, key.name.offset, key.name.length) {
+    let outcome: bool8 = match |blake3|::update_field_span_checked(@mutable hasher, pool, key.name.offset, key.name.length) {
         false -> false,
         true ->
             match hash_wire_lineage(@mutable hasher, pool, @key.lineage) {
@@ -1634,7 +1700,8 @@ public machine lockfile_derive_package_key_identity(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine derive_package_digests_loop(
@@ -1645,15 +1712,17 @@ machine derive_package_digests_loop(
     package_index: u64
 ) -> u64
     requires package_count <= packages.length && package_count <= digests_out.length && package_index <= package_count
-    terminates by package_count - package_index {
-    match package_index == package_count {
+    terminates by package_count - package_index
+{
+    let outcome: u64 = match package_index == package_count {
         true -> HOST_LOCK_PROJ_OK,
         false ->
             match lockfile_derive_package_key_identity(pool, @packages[package_index].source.key, @mutable digests_out[package_index]) {
                 false -> HOST_LOCK_PROJ_ERR_INVALID_PACKAGE_KEY,
                 true -> derive_package_digests_loop(pool, packages, package_count, digests_out, package_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Derives canonical 32-byte `PackageKeyIdentity` digests for the first
@@ -1664,7 +1733,7 @@ public machine lockfile_derive_package_digests(
     package_count: u64,
     digests_out: @mutable [[u8; 32]]
 ) -> u64 {
-    match package_count <= packages.length && package_count <= digests_out.length {
+    transition package_count <= packages.length && package_count <= digests_out.length {
         false -> HOST_LOCK_PROJ_ERR_CAPACITY,
         true -> derive_package_digests_loop(pool, packages, package_count, digests_out, 0u64)
     }
@@ -1697,9 +1766,10 @@ machine project_after_source_verified(
     let valid_root_role: bool8 = source_header.root.role == |scw|::ROLE_APPLICATION || source_header.root.role == |scw|::ROLE_SHARED_LIBRARY;
     let pkg_count: u64 = source_header.package_count;
     let occ_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
-    match {
+    let outcome: HostLockProviderProjectionResult = match {
         !occ_ok -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
-        target_record.occurrence_count == 0u64 || target_record.occurrence_offset >= occurrences.length -> provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
+        target_record.occurrence_count == 0u64 || target_record.occurrence_offset >= occurrences.length ->
+            provider_proj_err(HOST_LOCK_PROJ_ERR_MISSING_ROOT_OCCURRENCE, 0u64),
         !valid_root_role -> provider_proj_err(HOST_LOCK_PROJ_ERR_INVALID_ROOT_ROLE, source_header.root.role),
         pkg_count != package_digests.length || pkg_count > packages.length || pkg_count > product_present_out.length ->
             provider_proj_err(HOST_LOCK_PROJ_ERR_CAPACITY, 0u64),
@@ -1758,7 +1828,8 @@ machine project_after_source_verified(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Projects one recovered `omega_lock 4` target's `source`, `acceptance`,
@@ -1802,7 +1873,7 @@ public machine lockfile_project_host_target_providers(
     product_present_out: @mutable [bool8]
 ) -> HostLockProviderProjectionResult {
     let occ_range_ok: bool8 = target_record.occurrence_offset <= occurrences.length && target_record.occurrence_count <= occurrences.length - target_record.occurrence_offset;
-    match occ_range_ok {
+    let outcome: HostLockProviderProjectionResult = match occ_range_ok {
         false -> provider_proj_err(HOST_LOCK_PROJ_ERR_WIRE, |lfw|::LOCK_WIRE_ERR_INVALID_FRAMING),
         true -> {
             let src_res: |lfw|::LockSourceCatalogVerifyResult = |lfw|::verify_recovered_target_source_with_catalog(
@@ -1871,5 +1942,6 @@ public machine lockfile_project_host_target_providers(
                 }
             }
         }
-    }
+    };
+    outcome
 }

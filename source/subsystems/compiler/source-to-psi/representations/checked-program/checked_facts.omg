@@ -79,7 +79,8 @@ machine fingerprints_equal(
     left: [u8; 32],
     right: [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     compare_bytes(left, right, 0u64)
 
     machine compare_bytes(
@@ -89,15 +90,17 @@ machine fingerprints_equal(
     ) -> bool8
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match left[byte_index] == right[byte_index] {
                     true -> compare_bytes(left, right, byte_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -105,7 +108,8 @@ machine checked_fact_less(
     left: CheckedFact,
     right: CheckedFact
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         left.has_obligation != right.has_obligation -> !left.has_obligation,
@@ -118,7 +122,8 @@ machine withheld_less(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         left.machine_id != right.machine_id -> left.machine_id < right.machine_id,
         _ -> left.obligation_id < right.obligation_id
@@ -129,7 +134,8 @@ machine withheld_equal(
     left: WithheldGuaranteeFact,
     right: WithheldGuaranteeFact
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
 
@@ -139,8 +145,9 @@ machine checked_facts_is_sorted(
 ) -> bool8
     requires index <= facts.length
     reaches none
-    terminates by facts.length - index {
-    match index < facts.length {
+    terminates by facts.length - index
+{
+    let outcome: bool8 = match index < facts.length {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -153,7 +160,8 @@ machine checked_facts_is_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_checked_facts_range(
@@ -164,14 +172,15 @@ machine copy_checked_facts_range(
 )
     requires position <= end && end <= source.length && end <= destination.length
     reaches none
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    match position < end {
         false -> {},
         true -> {
             destination[position] = source[position];
             copy_checked_facts_range(source, destination, position + 1u64, end)
         }
-    }
+    };
 }
 
 machine merge_checked_facts_run(
@@ -186,8 +195,9 @@ machine merge_checked_facts_run(
     requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
     reaches none
-    terminates by right - out {
-    transition out < right {
+    terminates by right - out
+{
+    match out < right {
         false -> {},
         true ->
             match li < mid && ri < right {
@@ -218,7 +228,7 @@ machine merge_checked_facts_run(
                             }
                     }
             }
-    }
+    };
 }
 
 machine merge_checked_facts_pass(
@@ -231,12 +241,13 @@ machine merge_checked_facts_pass(
     requires byte_length <= source.length && byte_length <= destination.length && byte_length <= 4611686018427387903u64
     requires width > 0u64 && width <= byte_length && position <= byte_length
     reaches none
-    terminates by byte_length - position {
-    transition byte_length - position <= width {
+    terminates by byte_length - position
+{
+    match byte_length - position <= width {
         true -> copy_checked_facts_range(source, destination, position, byte_length),
         false -> {
             let mid: u64 = position + width;
-            transition byte_length - mid <= width {
+            match byte_length - mid <= width {
                 true -> merge_checked_facts_run(source, destination, mid, byte_length, position, mid, position),
                 false -> {
                     let right: u64 = mid + width;
@@ -248,7 +259,7 @@ machine merge_checked_facts_pass(
                 }
             }
         }
-    }
+    };
 }
 
 machine mergesort_checked_facts_rounds(
@@ -262,8 +273,9 @@ machine mergesort_checked_facts_rounds(
     requires byte_length <= left_slice.length && byte_length <= bytes.length && byte_length <= 4611686018427387903u64
     requires width > 0u64 && width <= byte_length
     reaches none
-    terminates by rounds_left {
-    transition width >= byte_length || rounds_left == 0u64 {
+    terminates by rounds_left
+{
+    match width >= byte_length || rounds_left == 0u64 {
         true ->
             match in_b {
                 true -> copy_checked_facts_range(@bytes[..], left_slice, 0u64, byte_length),
@@ -280,7 +292,7 @@ machine mergesort_checked_facts_rounds(
             };
             mergesort_checked_facts_rounds(left_slice, bytes, byte_length, next_width, !in_b, rounds_left - 1u64)
         }
-    }
+    };
 }
 
 // O(N) already-sorted fast path + O(N log N) bottom-up stable mergesort over caller scratch.
@@ -290,16 +302,17 @@ public machine sort_checked_facts_by_machine_with_scratch(
     scratch: @mutable [CheckedFact]
 )
     requires facts.length <= scratch.length
-    reaches none {
+    reaches none
+{
     let byte_length: u64 = facts.length;
-    transition byte_length <= 1u64 || byte_length > 4611686018427387903u64 {
+    match byte_length <= 1u64 || byte_length > 4611686018427387903u64 {
         true -> {},
         false ->
             match checked_facts_is_sorted(@facts[..], 0u64) {
                 true -> {},
                 false -> mergesort_checked_facts_rounds(facts, scratch, byte_length, 1u64, false, 64u64)
             }
-    }
+    };
 }
 
 machine withheld_is_sorted(
@@ -308,8 +321,9 @@ machine withheld_is_sorted(
 ) -> bool8
     requires index <= withheld.length
     reaches none
-    terminates by withheld.length - index {
-    match index < withheld.length {
+    terminates by withheld.length - index
+{
+    let outcome: bool8 = match index < withheld.length {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -322,7 +336,8 @@ machine withheld_is_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_withheld(
@@ -333,9 +348,10 @@ machine sift_down_withheld(
     requires heap_size <= withheld.length
     requires root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -350,7 +366,7 @@ machine sift_down_withheld(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && withheld_less(withheld[root_index], withheld[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && withheld_less(withheld[root_index], withheld[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_fact: WithheldGuaranteeFact = withheld[root_index];
@@ -360,7 +376,7 @@ machine sift_down_withheld(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_withheld_heap_loop(
@@ -371,15 +387,16 @@ machine build_withheld_heap_loop(
     requires fact_count <= withheld.length
     requires remaining_roots <= fact_count
     reaches none
-    terminates by remaining_roots {
-    transition remaining_roots == 0u64 {
+    terminates by remaining_roots
+{
+    match remaining_roots == 0u64 {
         true -> {},
         false -> {
             let node_index: u64 = remaining_roots - 1u64;
             sift_down_withheld(withheld, fact_count, node_index);
             build_withheld_heap_loop(withheld, fact_count, node_index)
         }
-    }
+    };
 }
 
 machine extract_withheld_heap_loop(
@@ -388,8 +405,9 @@ machine extract_withheld_heap_loop(
 )
     requires heap_size <= withheld.length
     reaches none
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -399,7 +417,7 @@ machine extract_withheld_heap_loop(
             sift_down_withheld(withheld, last_index, 0u64);
             extract_withheld_heap_loop(withheld, last_index)
         }
-    }
+    };
 }
 
 // Sorts (O(N) sorted fast path + O(N log N) in-place max-heapsort) and deduplicates
@@ -408,9 +426,10 @@ public machine sort_and_dedup_withheld_guarantees(
     withheld: @mutable [WithheldGuaranteeFact]
 ) -> u64
     ensures result <= withheld.length
-    reaches none {
+    reaches none
+{
     let byte_length: u64 = withheld.length;
-    match byte_length <= 1u64 {
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             match withheld_is_sorted(@withheld[..], 0u64) {
@@ -422,7 +441,8 @@ public machine sort_and_dedup_withheld_guarantees(
             };
             dedup_sorted(withheld, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine dedup_sorted(
         withheld: @mutable [WithheldGuaranteeFact],
@@ -432,8 +452,9 @@ public machine sort_and_dedup_withheld_guarantees(
         requires write_index > 0u64 && write_index <= read_index && read_index <= withheld.length
         ensures result <= withheld.length
         reaches none
-        terminates by withheld.length - read_index {
-        transition read_index < withheld.length {
+        terminates by withheld.length - read_index
+    {
+        let outcome: u64 = match read_index < withheld.length {
             false -> write_index,
             true -> {
                 let current: WithheldGuaranteeFact = withheld[read_index];
@@ -446,7 +467,8 @@ public machine sort_and_dedup_withheld_guarantees(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -456,7 +478,8 @@ machine contains_published_seal(
     obligation_id: u64,
     fingerprint: [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(published_seals, 0u64, machine_id, obligation_id, fingerprint)
 
     machine scan(
@@ -468,8 +491,9 @@ machine contains_published_seal(
     ) -> bool8
         requires seal_index <= published_seals.length
         reaches none
-        terminates by published_seals.length - seal_index {
-        transition seal_index < published_seals.length {
+        terminates by published_seals.length - seal_index
+    {
+        let outcome: bool8 = match seal_index < published_seals.length {
             false -> false,
             true -> {
                 let seal: PublishedSealView = published_seals[seal_index];
@@ -478,7 +502,8 @@ machine contains_published_seal(
                     false -> scan(published_seals, seal_index + 1u64, machine_id, obligation_id, fingerprint)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -487,7 +512,8 @@ machine contains_published_guarantee(
     machine_id: u32,
     obligation_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(published_guarantees, 0u64, machine_id, obligation_id)
 
     machine scan(
@@ -498,8 +524,9 @@ machine contains_published_guarantee(
     ) -> bool8
         requires guarantee_index <= published_guarantees.length
         reaches none
-        terminates by published_guarantees.length - guarantee_index {
-        transition guarantee_index < published_guarantees.length {
+        terminates by published_guarantees.length - guarantee_index
+    {
+        let outcome: bool8 = match guarantee_index < published_guarantees.length {
             false -> false,
             true -> {
                 let entry: PublishedGuaranteeView = published_guarantees[guarantee_index];
@@ -508,7 +535,8 @@ machine contains_published_guarantee(
                     false -> scan(published_guarantees, guarantee_index + 1u64, machine_id, obligation_id)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -517,7 +545,8 @@ public machine contains_withheld_guarantee(
     machine_id: u32,
     obligation_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let target: WithheldGuaranteeFact = WithheldGuaranteeFact { machine_id: machine_id, obligation_id: obligation_id };
     binary_search(withheld_guarantees, 0u64, withheld_guarantees.length, target)
 
@@ -529,12 +558,13 @@ public machine contains_withheld_guarantee(
     ) -> bool8
         requires low_index <= high_index && high_index <= rows.length
         reaches none
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let midpoint: u64 = low_index + (high_index - low_index) / 2u64;
-                transition midpoint >= low_index && midpoint < high_index {
+                match midpoint >= low_index && midpoint < high_index {
                     false -> false,
                     true -> {
                         let entry: WithheldGuaranteeFact = rows[midpoint];
@@ -549,7 +579,8 @@ public machine contains_withheld_guarantee(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -563,8 +594,9 @@ public machine account_checked_fact_disposition(
     published_guarantees: @[PublishedGuaranteeView],
     sorted_withheld: @[WithheldGuaranteeFact]
 ) -> u8
-    reaches none {
-    match fact.transport_kind {
+    reaches none
+{
+    let outcome: u8 = match fact.transport_kind {
         0u8 ->
             match fact.has_obligation && fact.evidence_kind == EVIDENCE_SEALED_OBLIGATION && contains_published_seal(
                     published_seals,
@@ -590,7 +622,8 @@ public machine account_checked_fact_disposition(
             },
         2u8 -> fact.closed_disposition,
         _ -> DISPOSITION_UNEXPLAINED_LOSS
-    }
+    };
+    outcome
 }
 
 // Accounts all Stage 06 facts for `machine_id` against published seals,
@@ -604,7 +637,8 @@ public machine account_machine_publication_boundary(
     published_guarantees: @[PublishedGuaranteeView],
     sorted_withheld: @[WithheldGuaranteeFact]
 ) -> BoundaryAccountingSummary
-    reaches none {
+    reaches none
+{
     let unresolved_count: u64 = count_unresolved(unresolved_facts, 0u64, machine_id, 0u64);
     walk_facts(machine_id, facts, 0u64, published_seals, published_guarantees, sorted_withheld, 0u64, 0u64, 0u64, 0u64, unresolved_count)
 
@@ -616,15 +650,17 @@ public machine account_machine_publication_boundary(
     ) -> u64
         requires row_index <= rows.length && total <= row_index
         reaches none
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: u64 = match row_index < rows.length {
             false -> total,
             true ->
                 match rows[row_index].machine_id == target_machine {
                     true -> count_unresolved(rows, row_index + 1u64, target_machine, total + 1u64),
                     false -> count_unresolved(rows, row_index + 1u64, target_machine, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_facts(
@@ -642,8 +678,9 @@ public machine account_machine_publication_boundary(
     ) -> BoundaryAccountingSummary
         requires row_index <= rows.length && preserved <= row_index && discharged <= row_index && other_accounted <= row_index && unexplained_loss <= row_index
         reaches none
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: BoundaryAccountingSummary = match row_index < rows.length {
             false ->
                 BoundaryAccountingSummary {
                     preserved: preserved,
@@ -733,6 +770,7 @@ public machine account_machine_publication_boundary(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

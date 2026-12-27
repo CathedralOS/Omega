@@ -4,18 +4,19 @@ data Out [copy] {
 machine append_loose(out: @mutable Out) -> u8
     requires out.place_count <= 65u64
     ensures out.place_count <= 65u64 {
-    match out.place_count < 65u64 {
+    let outcome: u8 = match out.place_count < 65u64 {
         true -> {
             out.place_count = out.place_count + 1u64;
             0u8
         },
         _ -> 1u8
-    }
+    };
+    outcome
 }
 machine bad_bound(out: @mutable Out, flag: bool8) -> u8
     requires out.place_count <= 64u64
     ensures out.place_count <= 64u64 {
-    match flag {
+    transition flag {
         true -> 0u8,
         _ -> append_loose(out)
     }

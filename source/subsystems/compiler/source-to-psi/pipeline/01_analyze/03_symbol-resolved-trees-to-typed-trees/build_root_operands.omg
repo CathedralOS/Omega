@@ -17,7 +17,7 @@ public machine retain(
 ) -> |types|::RootBindingRequest {
     // The first expression handle belongs to the evaluated builder.
     let index: u64 = site.arguments.start.arena_index as u64;
-    transition {
+    let outcome: |types|::RootBindingRequest = match {
         site.arguments.count != 3 || index == 0 || index + 1 >= table.expression_handles.length || index + 1 >= table.handle_count as u64 ->
             |types|::RootBindingRequest { .. },
         _ -> {
@@ -32,7 +32,8 @@ public machine retain(
                 implementation: implementation
             }
         }
-    }
+    };
+    outcome
 }
 
 machine product_path(
@@ -42,7 +43,7 @@ machine product_path(
     names: @mutable |symbols|::NamePool
 ) -> u32 {
     let id: u64 = handle.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         id == 0 || id > table.count || id > table.nodes.length -> 0,
         _ ->
             match |exprs|::expr_nodes_get(table, id - 1) {
@@ -51,7 +52,7 @@ machine product_path(
                     let count: u64 = members.count as u64;
                     let base: u64 = first -| 1;
                     let end: u64 = base + count;
-                    transition {
+                    match {
                         first == 0 || count == 0 || base >= end || end > table.path_members.length || end > table.path_count as u64 -> 0,
                         _ -> {
                             mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
@@ -69,7 +70,8 @@ machine product_path(
                 },
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 // Reflection takes one ordinary expression syntactically. Its declaration
@@ -85,13 +87,13 @@ public machine retain_description(
     let args: |rel|::PageHandleSpan = site.arguments;
     let index: u64 = args.start.arena_index as u64;
     let generation: u32 = args.start.generation;
-    transition {
+    let outcome: |types|::ProductOperands = match {
         args.count != 1 || generation == 0 || generation != site.callee.generation -> empty,
         index == 0 || index > table.handle_count as u64 || index > table.expression_handles.length -> empty,
         _ -> {
             let handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(table, index - 1);
             let id: u64 = handle.arena_index as u64;
-            transition {
+            match {
                 handle.generation != generation || id == 0 || id > table.count || id > table.nodes.length || id > table.spans.length -> empty,
                 _ ->
                     match |exprs|::expr_nodes_get(table, id - 1) {
@@ -99,7 +101,7 @@ public machine retain_description(
                             let application: |exprs|::StaticSymbolApplication = |exprs|::name_application(table, extra);
                             let written: |rel|::SyntaxSourceSpan = |exprs|::expr_spans_get(table, id - 1);
                             let target: |rel|::SyntaxSourceSpan = site.target.source_span;
-                            transition {
+                            match {
                                 |exprs|::has_application(application) || application.member.arena_index != 0 || members.start.generation != generation -> empty,
                                 written.source_id != target.source_id || target.span.end >= written.span.start || written.span.start >= written.span.end || written.span.end > source.length ->
                                     empty,
@@ -119,7 +121,8 @@ public machine retain_description(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Retain the designated operands in declaration order. Their names
@@ -139,7 +142,7 @@ public machine retain_product(
         false -> 1
     };
     let target: |rel|::SyntaxSourceSpan = site.target.source_span;
-    transition {
+    let outcome: |types|::ProductOperands = match {
         span.count != expected || first == 0 || span.start.generation != site.callee.generation -> |types|::ProductOperands { .. },
         first > table.static_count || first > table.static_arguments.length || first > table.static_argument_ends.length -> |types|::ProductOperands { .. },
         with_provider && (first >= table.static_count || first >= table.static_arguments.length || first >= table.static_argument_ends.length) ->
@@ -160,7 +163,8 @@ public machine retain_product(
             };
             |types|::ProductOperands { source_span: target, subject: subject, provider: provider }
         }
-    }
+    };
+    outcome
 
     machine operand(
         source: @|spelling_pool|::StringPool,
@@ -171,20 +175,21 @@ public machine retain_product(
         after: u64,
         names: @mutable |symbols|::NamePool
     ) -> |types|::ProductOperand
-        requires index < table.static_arguments.length && index < table.static_argument_ends.length {
+        requires index < table.static_arguments.length && index < table.static_argument_ends.length
+    {
         let item: |exprs|::StaticMachineArgument = |exprs|::expr_static_arguments_get(table, index);
         let empty: |types|::ProductOperand = |types|::ProductOperand { .. };
-        transition item {
+        let outcome: |types|::ProductOperand = match item {
             |exprs|::StaticMachineArgument::Name { path, application } -> {
                 let first: u64 = path.start.arena_index as u64;
                 let end: u64 = |exprs|::expr_static_argument_ends_get(table, index) as u64;
                 let used: u64 = table.path_count as u64;
-                transition {
+                match {
                     path.start.generation != generation || first == 0 || first > used || used > table.path_members.length -> empty,
                     path.count == 0 || (path.count as u64) > used - first + 1 || end >= source.length -> empty,
                     _ -> {
                         let start: |rel|::SyntaxSourceSpan = |exprs|::expr_path_members_get(table, first - 1).source_span;
-                        transition start.source_id == source_id && after < start.span.start && start.span.start < start.span.end && start.span.end <= end {
+                        match start.source_id == source_id && after < start.span.start && start.span.start < start.span.end && start.span.end <= end {
                             false -> empty,
                             true -> {
                                 mutable arena: |ids|::IdentifierTextArena = |ids|::IdentifierTextArena {
@@ -209,7 +214,8 @@ public machine retain_product(
                 }
             },
             _ -> empty
-        }
+        };
+        outcome
     }
 }
 
@@ -222,7 +228,7 @@ public machine test_requirement(
     index: u64
 ) -> bool8 {
     let member: u64 = application.member.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !|exprs|::has_application(application) -> member == 0,
         member == 0 || member > index || member > table.static_arguments.length || application.member.generation != generation -> false,
         _ ->
@@ -231,7 +237,8 @@ public machine test_requirement(
                     path.count == 1 && path.start.generation == generation && tail.member.arena_index == 0 && !|exprs|::has_application(tail),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine intern_path(
@@ -240,11 +247,11 @@ machine intern_path(
     path: |ids|::Identifier,
     names: @mutable |symbols|::NamePool
 ) -> u32 {
-    transition path.kind {
+    let outcome: u32 = match path.kind {
         |ids|::IDENT_KIND_SOURCE_BACKED -> {
             let start: u64 = path.source_span.span.start as u64;
             let limit: u64 = path.source_span.span.end as u64;
-            transition start < limit && limit <= source.length {
+            match start < limit && limit <= source.length {
                 true -> |symbols|::intern_name(names, |spelling_pool|::spelling(source, start, limit)),
                 false -> 0
             }
@@ -252,11 +259,12 @@ machine intern_path(
         |ids|::IDENT_KIND_OWNED -> {
             let start: u64 = path.owned_start as u64;
             let length: u64 = path.owned_len as u64;
-            transition length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {
+            match length > 0 && start <= arena.owned_bytes.length && length <= arena.owned_bytes.length - start {
                 true -> |symbols|::intern_name(names, @arena.owned_bytes[start..start + length]),
                 false -> 0
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }

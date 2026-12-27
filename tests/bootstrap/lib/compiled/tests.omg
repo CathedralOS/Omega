@@ -168,12 +168,13 @@ machine open_compiled_test_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |buffer_lib|::buffer_open(capacity) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(capacity) {
         |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_target_metadata_helpers()
@@ -216,7 +217,7 @@ public machine test_omega_evaluator_path_prefers_p2_over_epsilon()
             "build/compiled_unit_tmp_eval",
             open_compiled_test_buffer(repo_root.length +| 64u64)
         );
-        transition move temp_dir_grow {
+        let outcome: bool8 = match move temp_dir_grow {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -299,7 +300,8 @@ public machine test_omega_evaluator_path_prefers_p2_over_epsilon()
                 |buffer_lib|::buffer_close(move temp_dir_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 }
 

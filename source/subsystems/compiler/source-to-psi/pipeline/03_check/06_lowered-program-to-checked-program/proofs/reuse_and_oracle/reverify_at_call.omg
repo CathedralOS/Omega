@@ -14,15 +14,17 @@ machine find_obligation_discharged_step(
     row_index: u64
 ) -> bool8
     requires row_index <= obligations.length
-    terminates by obligations.length - row_index {
-    match row_index < obligations.length {
+    terminates by obligations.length - row_index
+{
+    let outcome: bool8 = match row_index < obligations.length {
         false -> false,
         true ->
             match obligations[row_index].obligation_id == obligation_id {
                 true -> obligations[row_index].verdict_discharged,
                 false -> find_obligation_discharged_step(obligations, obligation_id, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine all_call_requirements_discharged_step(
@@ -35,15 +37,17 @@ machine all_call_requirements_discharged_step(
     requires req_start <= requirement_ids.length
     requires req_count <= requirement_ids.length - req_start
     requires req_offset <= req_count
-    terminates by req_count - req_offset {
-    match req_offset < req_count {
+    terminates by req_count - req_offset
+{
+    let outcome: bool8 = match req_offset < req_count {
         false -> true,
         true ->
             match find_obligation_discharged_step(caller_obligations, requirement_ids[req_start + req_offset], 0u64) {
                 false -> false,
                 true -> all_call_requirements_discharged_step(requirement_ids, req_start, req_count, req_offset + 1u64, caller_obligations)
             }
-    }
+    };
+    outcome
 }
 
 machine transport_callee_requires_list_step(
@@ -78,7 +82,8 @@ machine transport_callee_requires_list_step(
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.proposition_count <= dest_props.length
     ensures result.counts.prop_child_count <= dest_prop_children.length
-    terminates by callee_requires.length - req_index {
+    terminates by callee_requires.length - req_index
+{
     let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -90,7 +95,7 @@ machine transport_callee_requires_list_step(
         lit_axiom_count: 0u64,
         transport_index_entry_count: 0u64
     };
-    match req_index < callee_requires.length {
+    let outcome: |model|::NodeTransportResult = match req_index < callee_requires.length {
         false -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: req_index,
@@ -147,7 +152,8 @@ machine transport_callee_requires_list_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reverify_at_call_err(
@@ -162,7 +168,8 @@ machine reverify_at_call_err(
     ensures result.counts.proof_child_count == counts.proof_child_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
     ensures result.counts.lit_axiom_count == counts.lit_axiom_count
-    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count {
+    ensures result.counts.transport_index_entry_count == counts.transport_index_entry_count
+{
     |model|::ReverifyAtCallResult {
         status: status,
         substituted_goal_prop: |model|::INVALID_INDEX,
@@ -217,8 +224,9 @@ machine reverify_at_call_transport(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
-    transition |terms_and_equality|::instantiation_state_new(0u64, 0u64, 0u64) {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
+    let selected_outcome: |model|::ReverifyAtCallResult = match |terms_and_equality|::instantiation_state_new(0u64, 0u64, 0u64) {
         |terms_and_equality|::CreateState::Failed -> reverify_at_call_err(|model|::STATUS_CAPACITY_EXCEEDED, counts),
         |terms_and_equality|::CreateState::Ready { state as dummy_state } -> {
             let outcome: |model|::ReverifyAtCallResult = reverify_at_call_transport_with_state(
@@ -252,7 +260,8 @@ machine reverify_at_call_transport(
             |terms_and_equality|::release_state(move dummy_state);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine reverify_at_call_transport_with_state(
@@ -301,7 +310,8 @@ machine reverify_at_call_transport_with_state(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
     mutable empty_explicit_vals: [|model|::ExplicitValueMapping; 1];
     mutable empty_explicit_assumptions: [|model|::ExplicitAssumptionSubstitution; 1];
     mutable empty_explicit_axioms: [|model|::ExplicitAxiomMapping; 1];
@@ -337,7 +347,7 @@ machine reverify_at_call_transport_with_state(
         dest_prop_children,
         counts
     );
-    match moved_goal.status == |model|::STATUS_OK {
+    let outcome: |model|::ReverifyAtCallResult = match moved_goal.status == |model|::STATUS_OK {
         false -> reverify_at_call_err(|model|::STATUS_UNPROVED_NO_DERIVATION, moved_goal.counts),
         true -> {
             let moved_reqs: |model|::NodeTransportResult = transport_callee_requires_list_step(
@@ -433,7 +443,8 @@ machine reverify_at_call_transport_with_state(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `transport.rs::reverify_at_call` (`transport.rs:108-221`):
@@ -488,9 +499,10 @@ public machine reverify_at_call_prepare(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
     let req_range_ok: bool8 = invocation_row.requirement_start <= caller_requirement_ids.length && invocation_row.requirement_count <= caller_requirement_ids.length - invocation_row.requirement_start;
-    match req_range_ok {
+    let outcome: |model|::ReverifyAtCallResult = match req_range_ok {
         false -> reverify_at_call_err(|model|::STATUS_FOREIGN_IDENTITY, counts),
         true -> {
             let reqs_ok: bool8 = all_call_requirements_discharged_step(
@@ -540,5 +552,6 @@ public machine reverify_at_call_prepare(
                     }
             }
         }
-    }
+    };
+    outcome
 }

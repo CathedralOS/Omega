@@ -47,7 +47,7 @@ public data CanonicalFloatRealization [copy] {
 public machine float_isa_report_name(
     isa: u8
 ) -> @[u8] {
-    match isa {
+    transition isa {
         0u8 -> "none",
         1u8 -> "baseline",
         2u8 -> "avx+fma3",
@@ -58,7 +58,7 @@ public machine float_isa_report_name(
 public machine float_control_report_name(
     controls: u8
 ) -> @[u8] {
-    match controls {
+    transition controls {
         0u8 -> "none",
         1u8 -> "canonical-controls",
         2u8 -> "directed-rounding-restored",
@@ -69,7 +69,7 @@ public machine float_control_report_name(
 public machine checked_float_machine_name(
     id: u8
 ) -> @[u8] {
-    match id {
+    transition id {
         1u8 -> "FloatSoftware::multiply_then_add_f32",
         2u8 -> "FloatSoftware::multiply_then_add_f64",
         _ -> ""
@@ -79,7 +79,7 @@ public machine checked_float_machine_name(
 public machine float_constraint_message(
     id: u8
 ) -> @[u8] {
-    match id {
+    transition id {
         1u8 -> "the target declares no floating-point realization table",
         2u8 -> "the x86-64 scalar FMA provider admits nearest rounding only",
         3u8 -> "the WebAssembly scalar float provider admits nearest rounding only",
@@ -101,7 +101,7 @@ public machine canonical_float_realization_by_index(
         checked_machine: CHECKED_FLOAT_NONE,
         constraint: FLOAT_CONSTRAINT_NONE
     };
-    transition index >= |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
+    let outcome: CanonicalFloatRealization = match index >= |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
         true -> invalid,
         _ -> {
             let x86: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
@@ -127,7 +127,7 @@ public machine canonical_float_realization_by_index(
                 true -> FLOAT_CTRL_NONE,
                 _ -> FLOAT_CTRL_CANONICAL
             };
-            transition !(x86 || arm || riscv || alpha || wasm) {
+            match !(x86 || arm || riscv || alpha || wasm) {
                 true ->
                     CanonicalFloatRealization {
                         kind: FLOAT_REAL_UNSUPPORTED,
@@ -138,7 +138,7 @@ public machine canonical_float_realization_by_index(
                         constraint: FLOAT_CONSTRAINT_NO_TABLE
                     },
                 _ -> {
-                    transition x86 && fused && directed {
+                    match x86 && fused && directed {
                         true ->
                             CanonicalFloatRealization {
                                 kind: FLOAT_REAL_UNSUPPORTED,
@@ -149,7 +149,7 @@ public machine canonical_float_realization_by_index(
                                 constraint: FLOAT_CONSTRAINT_X86_FMA_NEAREST_ONLY
                             },
                         _ -> {
-                            transition wasm && directed {
+                            match wasm && directed {
                                 true ->
                                     CanonicalFloatRealization {
                                         kind: FLOAT_REAL_UNSUPPORTED,
@@ -160,7 +160,7 @@ public machine canonical_float_realization_by_index(
                                         constraint: FLOAT_CONSTRAINT_WASM_NEAREST_ONLY
                                     },
                                 _ -> {
-                                    transition wasm && fused {
+                                    match wasm && fused {
                                         true ->
                                             CanonicalFloatRealization {
                                                 kind: FLOAT_REAL_UNSUPPORTED,
@@ -171,7 +171,7 @@ public machine canonical_float_realization_by_index(
                                                 constraint: FLOAT_CONSTRAINT_WASM_NO_FMA
                                             },
                                         _ -> {
-                                            transition index == 12u64 {
+                                            match index == 12u64 {
                                                 true ->
                                                     CanonicalFloatRealization {
                                                         kind: FLOAT_REAL_CHECKED_MACHINE,
@@ -182,7 +182,7 @@ public machine canonical_float_realization_by_index(
                                                         constraint: FLOAT_CONSTRAINT_NONE
                                                     },
                                                 _ -> {
-                                                    transition index == 13u64 {
+                                                    match index == 13u64 {
                                                         true ->
                                                             CanonicalFloatRealization {
                                                                 kind: FLOAT_REAL_CHECKED_MACHINE,
@@ -218,7 +218,8 @@ public machine canonical_float_realization_by_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonical_float_realization(

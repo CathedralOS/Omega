@@ -32,7 +32,7 @@ public machine classify_root_extension_entry(
     has_alias: bool8,
     has_lexical_parent: bool8
 ) -> u8 {
-    match kind == ROOT_KIND_CONFORMANCE {
+    let outcome: u8 = match kind == ROOT_KIND_CONFORMANCE {
         true ->
             match has_alias {
                 true -> EXT_INSERT_AND_BIND,
@@ -47,7 +47,8 @@ public machine classify_root_extension_entry(
                     },
                 false -> EXT_INSERT_AND_BIND
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -60,7 +61,7 @@ public machine plan_selected_machine_child_insert(
     parent_symbol: u32,
     own_symbol: u32
 ) -> MachineChildInsertPlan {
-    match has_lexical_parent {
+    transition has_lexical_parent {
         true -> MachineChildInsertPlan {
                 parent_symbol: parent_symbol,
                 reuse_symbol: 0u32,
@@ -83,8 +84,9 @@ machine collect_pending_callable_step(
     requires contract_has_valid_symbol.length <= out_indices.length
     requires index <= contract_has_valid_symbol.length
     requires written <= index
-    terminates by contract_has_valid_symbol.length - index {
-    match index >= contract_has_valid_symbol.length {
+    terminates by contract_has_valid_symbol.length - index
+{
+    let outcome: u64 = match index >= contract_has_valid_symbol.length {
         true -> written,
         false ->
             match contract_has_valid_symbol[index] {
@@ -94,7 +96,8 @@ machine collect_pending_callable_step(
                     collect_pending_callable_step(contract_has_valid_symbol, index + 1u64, out_indices, written + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -107,7 +110,8 @@ public machine collect_pending_runtime_callable_handles(
     out_indices: @mutable [u64]
 ) -> u64
     requires contract_has_valid_symbol.length <= out_indices.length
-    requires start <= contract_has_valid_symbol.length {
+    requires start <= contract_has_valid_symbol.length
+{
     collect_pending_callable_step(contract_has_valid_symbol, start, out_indices, 0u64)
 }
 
@@ -116,15 +120,17 @@ machine any_assembly_step(
     index: u64
 ) -> bool8
     requires index <= stmt_is_assembly.length
-    terminates by stmt_is_assembly.length - index {
-    match index >= stmt_is_assembly.length {
+    terminates by stmt_is_assembly.length - index
+{
+    let outcome: bool8 = match index >= stmt_is_assembly.length {
         true -> false,
         false ->
             match stmt_is_assembly[index] {
                 true -> true,
                 false -> any_assembly_step(stmt_is_assembly, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -144,15 +150,17 @@ machine contains_opening_hash_step(
 ) -> bool8
     requires prior_len <= prior_name_hashes.length
     requires index <= prior_len
-    terminates by prior_len - index {
-    match index >= prior_len {
+    terminates by prior_len - index
+{
+    let outcome: bool8 = match index >= prior_len {
         true -> false,
         false ->
             match prior_name_hashes[index] == name_hash {
                 true -> true,
                 false -> contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -167,8 +175,9 @@ public machine check_package_opening_binding(
     symbol_parent: u32,
     owner: u32
 ) -> u8
-    requires prior_len <= prior_name_hashes.length {
-    match contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, 0u64) {
+    requires prior_len <= prior_name_hashes.length
+{
+    let outcome: u8 = match contains_opening_hash_step(prior_name_hashes, prior_len, name_hash, 0u64) {
         true -> OPENING_ERR_DUPLICATE,
         false ->
             match has_valid_symbol {
@@ -179,7 +188,8 @@ public machine check_package_opening_binding(
                         false -> OPENING_ERR_WRONG_OWNER
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const ASSIGN_CUSTODY_BORROWED_MUT_TREES: u8 = 0u8;
@@ -219,12 +229,13 @@ public machine plan_program_symbol_assignment(
 public machine classify_assignment_phase_custody(
     phase: u8
 ) -> u8 {
-    match phase == ASSIGN_PHASE_TOP_LEVEL || phase == ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES || phase == ASSIGN_PHASE_CLAUSES_AND_SIGNATURES {
+    let outcome: u8 = match phase == ASSIGN_PHASE_TOP_LEVEL || phase == ASSIGN_PHASE_GENERIC_ORIGINS_AND_TYPES || phase == ASSIGN_PHASE_CLAUSES_AND_SIGNATURES {
         true -> ASSIGN_CUSTODY_BORROWED_MUT_TREES,
         false ->
             match phase == ASSIGN_PHASE_PACKAGE_OPENINGS || phase == ASSIGN_PHASE_CALLABLE_SCOPES {
                 true -> ASSIGN_CUSTODY_IN_PLACE_MUT_SYMBOLS,
                 false -> ASSIGN_CUSTODY_IMMUTABLE_PROGRAM
             }
-    }
+    };
+    outcome
 }

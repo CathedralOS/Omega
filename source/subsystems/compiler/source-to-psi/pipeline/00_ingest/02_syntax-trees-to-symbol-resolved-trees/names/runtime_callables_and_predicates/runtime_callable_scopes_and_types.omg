@@ -74,7 +74,7 @@ public data OwnerParameterWalkResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -96,8 +96,9 @@ public machine bind_runtime_callable_scopes(
         bound_count: u64
     ) -> ScopeBindResult
         requires pending_index <= pending_table.length
-        terminates by pending_table.length - pending_index {
-        transition pending_index >= pending_table.length {
+        terminates by pending_table.length - pending_index
+    {
+        let outcome: ScopeBindResult = match pending_index >= pending_table.length {
             true -> ScopeBindResult {
                     status: SCOPE_BIND_OK,
                     failing_contract_index: CALLABLE_SCOPE_ABSENT,
@@ -151,7 +152,8 @@ public machine bind_runtime_callable_scopes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -167,8 +169,9 @@ machine append_unique_parameters(
     output_parameters: @mutable [u32],
     output_count: u64
 ) -> ParamAppendResult
-    terminates by source_remaining {
-    transition source_remaining == 0u64 {
+    terminates by source_remaining
+{
+    let outcome: ParamAppendResult = match source_remaining == 0u64 {
         true -> ParamAppendResult { output_count: output_count, overflow: false },
         false ->
             match source_index >= source_parameters.length {
@@ -195,7 +198,8 @@ machine append_unique_parameters(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine contains_parameter(
         table: @[u32],
@@ -204,16 +208,18 @@ machine append_unique_parameters(
         target: u32
     ) -> bool8
         requires scan_index <= scan_end
-        terminates by scan_end - scan_index {
-        transition scan_index >= scan_end || scan_index >= table.length {
+        terminates by scan_end - scan_index
+    {
+        let outcome: bool8 = match scan_index >= scan_end || scan_index >= table.length {
             true -> false,
             false -> {
-                transition table[scan_index] == target {
+                match table[scan_index] == target {
                     true -> true,
                     false -> contains_parameter(table, scan_index + 1u64, scan_end, target)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -256,7 +262,7 @@ machine step_contract_owner(
     collected_count: u64
 ) -> OwnerWalkStep {
     let enclosing_slot: u64 = node.contract_index as u64;
-    match enclosing_slot >= contract_table.length {
+    let outcome: OwnerWalkStep = match enclosing_slot >= contract_table.length {
         true -> walk_done_step(OWNER_WALK_LOST_SCOPE, 0u32),
         false -> {
             let enclosing: RuntimeCallableContractRow = contract_table[enclosing_slot];
@@ -284,7 +290,8 @@ machine step_contract_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_machine_owner(
@@ -295,7 +302,7 @@ machine step_machine_owner(
     collected_count: u64
 ) -> OwnerWalkStep {
     let after_machine: ParamAppendResult = append_unique_parameters(pool, node.parameter_start as u64, node.parameter_count as u64, output, collected_count);
-    match {
+    let outcome: OwnerWalkStep = match {
         after_machine.overflow -> walk_done_step(OWNER_WALK_CAPACITY_EXCEEDED, 0u32),
         node.attached_data_symbol == CALLABLE_SCOPE_ABSENT -> walk_done_step(OWNER_WALK_OK, clamp_u64_to_u32(after_machine.output_count)),
         _ -> {
@@ -318,7 +325,8 @@ machine step_machine_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_owner_declaration(
@@ -333,7 +341,7 @@ machine step_owner_declaration(
     let is_terminal_declaration: bool8 = kind == DECL_KIND_DATA || kind == DECL_KIND_TYPE_ALIAS || kind == DECL_KIND_DOMAIN || kind == DECL_KIND_TRAIT
         || kind == DECL_KIND_CONFORMANCE || kind == DECL_KIND_MATHEMATICAL || kind == DECL_KIND_PROPOSITION;
     let is_climbing_scope: bool8 = kind == DECL_KIND_TRAIT_STATE || kind == DECL_KIND_PARAMETER_CONTRACT || kind == DECL_KIND_STATE_OR_PARAM_PASSTHROUGH;
-    match {
+    let outcome: OwnerWalkStep = match {
         kind == DECL_KIND_CALLABLE_CONTRACT -> step_contract_owner(contract_table, pool, node, output, collected_count),
         kind == DECL_KIND_MACHINE -> step_machine_owner(declaration_table, pool, node, output, collected_count),
         is_terminal_declaration -> {
@@ -353,7 +361,8 @@ machine step_owner_declaration(
                 false -> walk_continue_step(node.parent_symbol, next_app.output_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 use {compiler_foundation}/dense/dense_bitset.omg as bitset;
@@ -370,7 +379,7 @@ public machine collect_callable_inherited_parameters(
     output_parameters: @mutable [u32]
 ) -> OwnerParameterWalkResult {
     let contract_slot: u64 = target_contract_index as u64;
-    transition contract_slot >= contracts.length {
+    let outcome: OwnerParameterWalkResult = match contract_slot >= contracts.length {
         true -> OwnerParameterWalkResult {
                 status: OWNER_WALK_MISSING_OWNER,
                 collected_parameter_count: 0u32
@@ -408,7 +417,8 @@ public machine collect_callable_inherited_parameters(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine clear_bitmap_prefix(
         bitmap: @mutable [u64],
@@ -416,14 +426,15 @@ public machine collect_callable_inherited_parameters(
         limit: u64
     )
         requires word_index <= limit && limit <= bitmap.length
-        terminates by limit - word_index {
-        transition word_index >= limit {
+        terminates by limit - word_index
+    {
+        match word_index >= limit {
             true -> {},
             false -> {
                 bitmap[word_index] = 0u64;
                 clear_bitmap_prefix(bitmap, word_index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine walk_owners(
@@ -436,11 +447,12 @@ public machine collect_callable_inherited_parameters(
         collected_count: u64,
         rem_unvisited: u64
     ) -> OwnerParameterWalkResult
-        terminates by rem_unvisited {
+        terminates by rem_unvisited
+    {
         let owner_slot: u64 = owner_symbol as u64;
         let word_index: u64 = owner_slot >> 6u64;
         let bit_mask: u64 = 1u64 << (owner_slot & 63u64);
-        match {
+        let outcome: OwnerParameterWalkResult = match {
             owner_symbol == CALLABLE_SCOPE_ABSENT -> OwnerParameterWalkResult {
                     status: OWNER_WALK_MISSING_OWNER,
                     collected_parameter_count: 0u32
@@ -475,6 +487,7 @@ public machine collect_callable_inherited_parameters(
                     false -> walk_owners(contract_table, declaration_table, pool, step.next_owner, visited, output, step.next_count, rem_unvisited - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

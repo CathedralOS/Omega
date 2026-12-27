@@ -37,7 +37,7 @@ public machine parse_expression_list(
 ) -> Result
     reaches |vm|::OsPageMemory
 {
-    transition |refs|::stack_create() {
+    let outcome: Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack } -> {
             mutable parser: |refs|::Stack = move stack;
@@ -45,7 +45,8 @@ public machine parse_expression_list(
             |refs|::stack_release(move parser);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_expression_list_with_stack(
@@ -64,11 +65,12 @@ public machine parse_expression_list_with_stack(
         true -> |input|::PUNCT_LEFT_PAREN,
         false -> |input|::PUNCT_LEFT_BRACE
     };
-    transition {
+    let outcome: Result = match {
         kind in ListKind::Subject -> operands(source, stream, cursor, generation, kind, table, parser),
         |input|::cursor_code(stream, cursor) != opening -> Result::Expected { code: opening, site: cursor },
         _ -> operands(source, stream, |input|::cursor_advance(stream, cursor), generation, kind, table, parser)
-    }
+    };
+    outcome
 }
 
 machine operands(
@@ -85,7 +87,7 @@ machine operands(
         ListKind::TypeApplication -> |input|::cursor_code(stream, cursor) == |input|::PUNCT_RIGHT_PAREN,
         _ -> false
     };
-    transition empty {
+    let outcome: Result = match empty {
         true -> Result::Parsed {
                 span: |spans|::PageHandleSpan { .. },
                 rest: |input|::cursor_advance(stream, cursor)
@@ -99,7 +101,8 @@ machine operands(
             };
             collect(source, stream, cursor, generation, kind, table, parser, cursor.end as u64)
         }
-    }
+    };
+    outcome
 }
 
 // Nested calls publish their own suffix above the preceding operands.
@@ -128,7 +131,7 @@ machine collect(
             |trees|::rewind_operand(table, checkpoint);
         }
     };
-    transition parsed {
+    let outcome: Result = match parsed {
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
@@ -145,12 +148,12 @@ machine collect(
                 false -> separator
             };
             let pending_slot: u64 = parser.expressions.lists.pending_count;
-            transition {
+            match {
                 !|expr_state|::ensure_pending_slot(@mutable parser.expressions, pending_slot) -> Result::Incomplete,
                 !|expr_state|::push_value(@mutable parser.expressions.lists, |dyn|::as_mut_slice::<|spans|::PageHandle>(@mutable parser.expressions.pending), handle) ->
                     Result::Incomplete,
                 separated && (parenthesized || code != |input|::PUNCT_RIGHT_BRACE) -> {
-                    transition remaining > 1 {
+                    match remaining > 1 {
                         false -> Result::Incomplete,
                         true -> collect(source, stream, stop, generation, kind, table, parser, remaining - 1)
                     }
@@ -162,7 +165,7 @@ machine collect(
                     let count: u64 = parser.expressions.lists.pending_count;
                     let reserved: bool8 = |values|::reserve_handles(@mutable table.expressions, count);
                     let used: u64 = table.expressions.handle_count as u64;
-                    transition count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending) && reserved && used <= table.expressions.expression_handles.length
+                    match count <= |dyn|::len::<|spans|::PageHandle>(@parser.expressions.pending) && reserved && used <= table.expressions.expression_handles.length
                             && count <= table.expressions.expression_handles.length - used && count <= 4294967295u64 - used {
                         false -> Result::Incomplete,
                         true -> {
@@ -185,5 +188,6 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }

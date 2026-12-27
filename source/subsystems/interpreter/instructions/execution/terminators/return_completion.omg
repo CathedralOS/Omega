@@ -32,22 +32,23 @@ public data ReturnInstallResult [copy] {
 public machine check_normal_return_allowed(
     caller_kind: u64
 ) -> u64 {
-    transition (caller_kind == CALLER_NO_NORMAL) {
+    let outcome: u64 = match (caller_kind == CALLER_NO_NORMAL) {
         true -> COMP_NO_NORMAL_RETURNED,
         false -> {
-            transition (caller_kind == CALLER_EXTERNAL_COMPLETION) {
+            match (caller_kind == CALLER_EXTERNAL_COMPLETION) {
                 true -> COMP_EXTERNAL_PROVIDER_RETURNED,
                 false -> {
                     let valid_normal_caller: bool8 = caller_kind == CALLER_UNIT || caller_kind == CALLER_SCALAR || caller_kind == CALLER_STRUCTURAL
                         || caller_kind == CALLER_OWNED_CLEANUPS;
-                    transition (valid_normal_caller) {
+                    match (valid_normal_caller) {
                         true -> COMP_OK,
                         false -> COMP_MALFORMED
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine settle_and_install_return(
@@ -63,7 +64,7 @@ public machine settle_and_install_return(
     dest_already_occupied: bool8
 ) -> ReturnInstallResult {
     let allow: u64 = check_normal_return_allowed(caller_kind);
-    transition (allow != COMP_OK) {
+    let outcome: ReturnInstallResult = match (allow != COMP_OK) {
         true ->
             ReturnInstallResult {
                 status: allow,
@@ -72,7 +73,7 @@ public machine settle_and_install_return(
                 skipped_empty_retire_vec: !has_local_structural_homes
             },
         false -> {
-            transition (live_affine_count > 0u64 || live_claims_count > 0u64) {
+            match (live_affine_count > 0u64 || live_claims_count > 0u64) {
                 true ->
                     ReturnInstallResult {
                         status: COMP_UNSETTLED_FRONTIER,
@@ -93,7 +94,8 @@ public machine settle_and_install_return(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_by_caller_kind(
@@ -106,9 +108,9 @@ machine install_by_caller_kind(
     has_byte_or_view_binding: bool8,
     dest_already_occupied: bool8
 ) -> ReturnInstallResult {
-    transition (caller_kind == CALLER_UNIT || caller_kind == CALLER_OWNED_CLEANUPS) {
+    let outcome: ReturnInstallResult = match (caller_kind == CALLER_UNIT || caller_kind == CALLER_OWNED_CLEANUPS) {
         true -> {
-            transition (returned_kind == RET_VAL_UNIT) {
+            match (returned_kind == RET_VAL_UNIT) {
                 true -> ReturnInstallResult {
                         status: COMP_OK,
                         installed_type: 0u64,
@@ -125,9 +127,9 @@ machine install_by_caller_kind(
             }
         },
         false -> {
-            transition (caller_kind == CALLER_SCALAR) {
+            match (caller_kind == CALLER_SCALAR) {
                 true -> {
-                    transition (returned_kind == RET_VAL_SCALAR) {
+                    match (returned_kind == RET_VAL_SCALAR) {
                         true ->
                             ReturnInstallResult {
                                 status: COMP_OK,
@@ -145,7 +147,7 @@ machine install_by_caller_kind(
                     }
                 },
                 false -> {
-                    transition (caller_kind == CALLER_STRUCTURAL) {
+                    match (caller_kind == CALLER_STRUCTURAL) {
                         true ->
                             install_structural_return(
                                 returned_kind,
@@ -167,7 +169,8 @@ machine install_by_caller_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_structural_return(
@@ -179,7 +182,7 @@ machine install_structural_return(
     has_byte_or_view_binding: bool8,
     dest_already_occupied: bool8
 ) -> ReturnInstallResult {
-    transition (dest_already_occupied) {
+    let outcome: ReturnInstallResult = match (dest_already_occupied) {
         true -> ReturnInstallResult {
                 status: COMP_MALFORMED,
                 installed_type: 0u64,
@@ -187,7 +190,7 @@ machine install_structural_return(
                 skipped_empty_retire_vec: skipped_retire
             },
         false -> {
-            transition (returned_kind == RET_VAL_SCALAR_ARRAY) {
+            match (returned_kind == RET_VAL_SCALAR_ARRAY) {
                 true ->
                     ReturnInstallResult {
                         status: COMP_OK,
@@ -196,7 +199,7 @@ machine install_structural_return(
                         skipped_empty_retire_vec: skipped_retire
                     },
                 false -> {
-                    transition (returned_kind != RET_VAL_STRUCTURAL) {
+                    match (returned_kind != RET_VAL_STRUCTURAL) {
                         true ->
                             ReturnInstallResult {
                                 status: COMP_MALFORMED,
@@ -205,9 +208,9 @@ machine install_structural_return(
                                 skipped_empty_retire_vec: skipped_retire
                             },
                         false -> {
-                            transition (has_opened_owner) {
+                            match (has_opened_owner) {
                                 true -> {
-                                    transition (has_byte_or_view_binding) {
+                                    match (has_byte_or_view_binding) {
                                         true ->
                                             ReturnInstallResult {
                                                 status: COMP_MALFORMED,
@@ -237,5 +240,6 @@ machine install_structural_return(
                 }
             }
         }
-    }
+    };
+    outcome
 }

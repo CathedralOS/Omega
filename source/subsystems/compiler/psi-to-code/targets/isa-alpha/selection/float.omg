@@ -237,7 +237,7 @@ public machine emit_ieee_float_compare(
     comparison: u8
 ) -> bool8 {
     let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || comparison > ALPHA_FLOAT_CMP_GE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, left_reg);
@@ -247,7 +247,8 @@ public machine emit_ieee_float_compare(
             emit_ieee_float_compare_split(table, out, dst_reg, format, comparison, 8u8, 9u8, 10u8, 11u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Computes the packed `FloatClass` word (`0` for NaN, `tag | (sign << 32)` for
@@ -318,7 +319,7 @@ public machine emit_ieee_float_classify(
     arg_reg: u8,
     format: u8
 ) -> bool8 {
-    transition dst_slot_ptr_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+    let outcome: bool8 = match dst_slot_ptr_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, dst_slot_ptr_reg);
@@ -326,7 +327,8 @@ public machine emit_ieee_float_classify(
             |tape|::pair(table, out, |tape|::STORE, 32u8, 10u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Final packing can still read R3 (constant), R8 (sign), R9 (absolute
@@ -337,7 +339,7 @@ public machine emit_ieee_float_classify(
 machine result_register(
     destination: u8
 ) -> u8 {
-    match destination == 3u8 || destination == 8u8 || destination == 9u8 || destination == 11u8 {
+    transition destination == 3u8 || destination == 8u8 || destination == 9u8 || destination == 11u8 {
         true -> 4u8,
         false -> destination
     }
@@ -353,7 +355,7 @@ public machine emit_ieee_float_classify_scalar(
     arg_reg: u8,
     format: u8
 ) -> bool8 {
-    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+    let outcome: bool8 = match destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -361,7 +363,8 @@ public machine emit_ieee_float_classify_scalar(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20263` `float_result_policy`: applies `Trapping` (traps on Infinity
@@ -380,7 +383,7 @@ public machine emit_float_result_policy(
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING
         || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING && eligible_reg >= 32u8);
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -423,7 +426,8 @@ public machine emit_float_result_policy(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20276` `NearestIeeeFloatArithmetic` predicates (`IsNan`,
@@ -439,7 +443,7 @@ public machine emit_ieee_float_predicate(
     pred_kind: u8
 ) -> bool8 {
     let invalid_args: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || pred_kind > ALPHA_FLOAT_PRED_IS_SUBNORMAL;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let min_normal: u64 = match format == ALPHA_FLOAT_F32 {
@@ -518,7 +522,8 @@ public machine emit_ieee_float_predicate(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20276` `NearestIeeeFloatArithmetic` `Negate`: bit-level IEEE 754
@@ -532,7 +537,7 @@ public machine emit_ieee_float_negate(
     arg_reg: u8,
     format: u8
 ) -> bool8 {
-    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
+    let outcome: bool8 = match destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -554,7 +559,8 @@ public machine emit_ieee_float_negate(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20276` `NearestIeeeFloatArithmetic` `Minimum` / `Maximum`: exact
@@ -572,7 +578,7 @@ public machine emit_ieee_float_min_max(
     is_max: bool8
 ) -> bool8 {
     let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 32u8, left_reg);
@@ -592,7 +598,8 @@ public machine emit_ieee_float_min_max(
             |tape|::resolve(table, out, done);
             true
         }
-    }
+    };
+    outcome
 }
 
 public const ALPHA_FLOAT_TRUNC_EXACT: u8 = 0u8;
@@ -640,7 +647,7 @@ public machine emit_ieee_float_convert_format(
     arg_reg: u8,
     target_format: u8
 ) -> bool8 {
-    transition destination >= 32u8 || arg_reg >= 32u8 || target_format > ALPHA_FLOAT_F64 {
+    let outcome: bool8 = match destination >= 32u8 || arg_reg >= 32u8 || target_format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -815,7 +822,8 @@ public machine emit_ieee_float_convert_format(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20286` `emit_from_integer`: converts any 8/16/32/64-bit signed or
@@ -832,7 +840,7 @@ public machine emit_ieee_float_from_integer(
     int_bits: u8
 ) -> bool8 {
     let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
-    transition destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits {
+    let outcome: bool8 = match destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -979,7 +987,8 @@ public machine emit_ieee_float_from_integer(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20286` `emit_truncate_to_integer`: truncates `binary32`/`binary64`
@@ -1158,7 +1167,7 @@ public machine emit_ieee_float_truncate_to_integer(
 ) -> bool8 {
     let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
     let invalid: bool8 = destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits || domain > ALPHA_FLOAT_TRUNC_TRAPPING;
-    transition invalid {
+    let outcome: bool8 = match invalid {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -1420,7 +1429,8 @@ public machine emit_ieee_float_truncate_to_integer(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 public const ALPHA_FLOAT_ROUND_NEAREST_EVEN: u8 = 0u8;
@@ -1470,7 +1480,7 @@ machine emit_round_mantissa(
             |tape|::resolve(table, out, done_exact);
             |tape|::resolve(table, out, done_pos);
         }
-    }
+    };
 }
 
 // Mirrors `#20321` `emit_load_overflow_magnitude`: loads `inf` or
@@ -1503,7 +1513,7 @@ machine emit_load_overflow_magnitude(
             |tape|::immediate(table, out, dst_reg, inf);
             |tape|::resolve(table, out, done);
         }
-    }
+    };
 }
 
 machine emit_ieee_float_add_sub_unchecked(
@@ -1836,7 +1846,7 @@ public machine emit_ieee_float_add_sub_directed(
     rounding: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -1844,7 +1854,8 @@ public machine emit_ieee_float_add_sub_directed(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20305` `emit_add_sub`: exact IEEE 754 `Add` (`subtract == false`)
@@ -2252,7 +2263,7 @@ public machine emit_ieee_float_multiply_directed(
     rounding: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -2260,7 +2271,8 @@ public machine emit_ieee_float_multiply_directed(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20313` `emit_multiply`: exact IEEE 754 `Multiply` for `binary32`
@@ -2291,7 +2303,7 @@ public machine emit_ieee_float_divide_directed(
     rounding: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -2436,7 +2448,8 @@ public machine emit_ieee_float_divide_directed(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20313` `emit_divide`: exact IEEE 754 `Divide` for `binary32` and
@@ -2466,7 +2479,7 @@ public machine emit_ieee_float_square_root_directed(
     rounding: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -2604,7 +2617,8 @@ public machine emit_ieee_float_square_root_directed(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20313` `emit_square_root`: exact IEEE 754 `SquareRoot` for
@@ -2633,7 +2647,7 @@ public machine emit_ieee_float_multiply_then_add(
     format: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -2643,7 +2657,8 @@ public machine emit_ieee_float_multiply_then_add(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20331` `emit_fma`: exact single-rounding IEEE 754-2019 fused
@@ -2662,7 +2677,7 @@ public machine emit_ieee_float_fma_directed(
     rounding: u8
 ) -> bool8 {
     let invalid_args: bool8 = destination >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
-    transition invalid_args {
+    let outcome: bool8 = match invalid_args {
         true -> false,
         false -> {
             let dst_reg: u8 = result_register(destination);
@@ -3298,7 +3313,8 @@ public machine emit_ieee_float_fma_directed(
             |tape|::pair(table, out, |tape|::MOV, destination, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20331` `FusedMultiplyAdd`: exact single-rounding IEEE 754-2019 FMA

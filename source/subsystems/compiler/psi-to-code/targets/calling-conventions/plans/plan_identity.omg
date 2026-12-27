@@ -146,14 +146,15 @@ public machine ph_register_set(
         requires register_index <=
         registers.length
         terminates by
-        registers.length - register_index {
-        transition register_index < registers.length {
+        registers.length - register_index
+    {
+        match register_index < registers.length {
             true -> {
                 ph_register(hash_value, registers[register_index]);
                 walk(hash_value, registers, register_index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 }
 
@@ -169,7 +170,7 @@ public machine ph_value_shape(
         hash_value: @mutable PlanHasher,
         shape: |voc|::ValueShape
     ) {
-        transition shape.class_kind {
+        match shape.class_kind {
             0u8 -> ph_u8(hash_value, 0u8),
             6u8 -> ph_u8(hash_value, 6u8),
             1u8 -> ph_u8(hash_value, 1u8),
@@ -185,7 +186,7 @@ public machine ph_value_shape(
                 ph_u8(hash_value, shape.aux_a);
                 ph_u8(hash_value, shape.aux_b);
             }
-        }
+        };
     }
 }
 
@@ -193,7 +194,7 @@ public machine ph_value_location(
     hash_value: @mutable PlanHasher,
     loc: |voc|::ValueLocation
 ) {
-    transition loc.kind {
+    match loc.kind {
         0u8 -> {
             ph_u8(hash_value, 0u8);
             ph_register(hash_value, loc.register);
@@ -214,13 +215,13 @@ public machine ph_value_location(
             ph_u32(hash_value, loc.byte_size);
             ph_u16(hash_value, loc.alignment);
         }
-    }
+    };
 
     machine encode_ptr(
         hash_value: @mutable PlanHasher,
         loc: |voc|::ValueLocation
     ) {
-        transition loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
+        match loc.pointer_kind == |voc|::INDIR_PTR_REGISTER {
             true -> {
                 ph_u8(hash_value, 0u8);
                 ph_register(hash_value, loc.register);
@@ -230,20 +231,20 @@ public machine ph_value_location(
                 ph_u32(hash_value, loc.stack_byte_offset);
                 ph_u16(hash_value, (loc.value_byte_offset & 65535u32) as u16);
             }
-        }
+        };
     }
 
     machine encode_copy_off(
         hash_value: @mutable PlanHasher,
         loc: |voc|::ValueLocation
     ) {
-        transition loc.has_copy_stack_offset {
+        match loc.has_copy_stack_offset {
             true -> {
                 ph_u8(hash_value, 1u8);
                 ph_u32(hash_value, loc.copy_stack_byte_offset);
             },
             _ -> ph_u8(hash_value, 0u8)
-        }
+        };
     }
 }
 
@@ -265,14 +266,15 @@ public machine ph_value_placement(
         location_index: u64
     )
         requires location_index <= locations.length
-        terminates by locations.length - location_index {
-        transition location_index < locations.length {
+        terminates by locations.length - location_index
+    {
+        match location_index < locations.length {
             true -> {
                 ph_value_location(hash_value, locations[location_index]);
                 walk(hash_value, locations, location_index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 }
 
@@ -280,7 +282,7 @@ public machine ph_entry_control(
     hash_value: @mutable PlanHasher,
     ctrl: |voc|::EntryControl
 ) {
-    transition ctrl.kind {
+    match ctrl.kind {
         0u8 -> ph_u8(hash_value, 0u8),
         1u8 -> {
             ph_u8(hash_value, 1u8);
@@ -288,7 +290,7 @@ public machine ph_entry_control(
             ph_u16(hash_value, ctrl.immediate);
         },
         _ -> ph_u8(hash_value, 2u8)
-    }
+    };
 }
 
 public machine ph_state_plan(
@@ -307,7 +309,7 @@ public machine ph_state_plan(
         hash_value: @mutable PlanHasher,
         register: |voc|::MachineRegime
     ) {
-        transition register.kind {
+        match register.kind {
             0u8 -> ph_u8(hash_value, 0u8),
             1u8 -> {
                 ph_u8(hash_value, 1u8);
@@ -317,28 +319,28 @@ public machine ph_state_plan(
             |voc|::REGIME_ALPHA -> ph_u8(hash_value, 4u8),
             |voc|::REGIME_RISCV64 -> ph_u8(hash_value, 5u8),
             _ -> ph_u8(hash_value, 3u8)
-        }
+        };
     }
 
     machine encode_stack(
         hash_value: @mutable PlanHasher,
         state: |voc|::EntryStack
     ) {
-        transition state.kind {
+        match state.kind {
             0u8 -> ph_u8(hash_value, 0u8),
             1u8 -> {
                 ph_u8(hash_value, 1u8);
                 ph_u16(hash_value, state.dedicated_class);
             },
             _ -> ph_u8(hash_value, 2u8)
-        }
+        };
     }
 
     machine encode_preempt(
         hash_value: @mutable PlanHasher,
         position: |voc|::Preemption
     ) {
-        transition position.kind {
+        match position.kind {
             0u8 -> ph_u8(hash_value, 0u8),
             1u8 -> ph_u8(hash_value, 1u8),
             2u8 -> {
@@ -346,7 +348,7 @@ public machine ph_state_plan(
                 ph_u16(hash_value, position.maximum_depth);
             },
             _ -> ph_u8(hash_value, 3u8)
-        }
+        };
     }
 }
 
@@ -382,13 +384,13 @@ public machine ph_call_plan(
     ) {
         let start_index: u64 = place.locations.start;
         let end_index: u64 = place.locations.end;
-        transition start_index <= end_index && end_index <= loc_pool.length {
+        match start_index <= end_index && end_index <= loc_pool.length {
             true -> ph_value_placement(hash_value, place.shape, loc_pool[start_index..end_index]),
             _ -> {
                 let empty: [|voc|::ValueLocation; 0] = [];
                 ph_value_placement(hash_value, place.shape, @empty[..]);
             }
-        }
+        };
     }
 
     machine encode_params(
@@ -398,14 +400,15 @@ public machine ph_call_plan(
         param_index: u64
     )
         requires param_index <= params.length
-        terminates by params.length - param_index {
-        transition param_index < params.length {
+        terminates by params.length - param_index
+    {
+        match param_index < params.length {
             true -> {
                 encode_one_placement(hash_value, params[param_index], loc_pool);
                 encode_params(hash_value, params, loc_pool, param_index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 
     machine encode_result(
@@ -414,13 +417,13 @@ public machine ph_call_plan(
         result: PlacementRef,
         loc_pool: @[|voc|::ValueLocation]
     ) {
-        transition has_result {
+        match has_result {
             true -> {
                 ph_u8(hash_value, 1u8);
                 encode_one_placement(hash_value, result, loc_pool);
             },
             _ -> ph_u8(hash_value, 0u8)
-        }
+        };
     }
 
     machine encode_u64_slice(
@@ -429,14 +432,15 @@ public machine ph_call_plan(
         value_index: u64
     )
         requires value_index <= vals.length
-        terminates by vals.length - value_index {
-        transition value_index < vals.length {
+        terminates by vals.length - value_index
+    {
+        match value_index < vals.length {
             true -> {
                 ph_u64(hash_value, vals[value_index]);
                 encode_u64_slice(hash_value, vals, value_index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 
     machine encode_one_callback(
@@ -452,7 +456,7 @@ public machine ph_call_plan(
             row: CallbackMatRef,
             slot_pool: @[u64]
         ) {
-            transition row.place_kind == NATIVE_PLACE_PARAM {
+            match row.place_kind == NATIVE_PLACE_PARAM {
                 true -> {
                     ph_u8(hash_value, 0u8);
                     ph_u64(hash_value, row.parameter);
@@ -463,7 +467,7 @@ public machine ph_call_plan(
                     ph_u64(hash_value, row.layout);
                     encode_field_path(hash_value, row.field_path, slot_pool);
                 }
-            }
+            };
         }
 
         machine encode_field_path(
@@ -473,14 +477,14 @@ public machine ph_call_plan(
         ) {
             let start_index: u64 = range_value.start;
             let end_index: u64 = range_value.end;
-            transition start_index <= end_index && end_index <= slot_pool.length {
+            match start_index <= end_index && end_index <= slot_pool.length {
                 true -> {
                     let fp: @[u64] = slot_pool[start_index..end_index];
                     ph_u32(hash_value, (fp.length & 4294967295u64) as u32);
                     encode_u64_slice(hash_value, fp, 0u64);
                 },
                 _ -> ph_u32(hash_value, 0u32)
-            }
+            };
         }
     }
 
@@ -491,14 +495,15 @@ public machine ph_call_plan(
         callback_index: u64
     )
         requires callback_index <= callbacks.length
-        terminates by callbacks.length - callback_index {
-        transition callback_index < callbacks.length {
+        terminates by callbacks.length - callback_index
+    {
+        match callback_index < callbacks.length {
             true -> {
                 encode_one_callback(hash_value, callbacks[callback_index], slot_pool);
                 encode_cb_rows(hash_value, callbacks, slot_pool, callback_index + 1u64)
             },
             _ -> done()
-        }
+        };
     }
 
     machine encode_callbacks(

@@ -30,7 +30,7 @@ public machine classify_static_selection_operand(
     has_evidence_projection: bool8,
     has_type_ref: bool8
 ) -> u8 {
-    match symbol_valid && !has_application && !has_evidence_projection && !has_type_ref {
+    transition symbol_valid && !has_application && !has_evidence_projection && !has_type_ref {
         true -> SEL_OPERAND_SIMPLE_SYMBOL,
         false -> SEL_OPERAND_UNSUPPORTED_APPLIED
     }
@@ -44,7 +44,7 @@ public machine plan_nominal_publish_action(
     same_requirement: bool8,
     has_usage_args: bool8
 ) -> u8 {
-    match dest_pending {
+    let outcome: u8 = match dest_pending {
         true -> NOMINAL_ACTION_PUBLISH_FRESH,
         false ->
             match same_trait && same_requirement {
@@ -55,7 +55,8 @@ public machine plan_nominal_publish_action(
                         true -> NOMINAL_ACTION_COMPARE_WITH_COPY
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path decision for contract merging in `combine_structural_signatures`:
@@ -66,14 +67,15 @@ public machine plan_contract_merge_fast_path(
     existing_crashes_open: bool8,
     incoming_crashes_closed: bool8
 ) -> u8 {
-    match existing_contracts_len == 0u64 && incoming_contracts_len == 0u64 {
+    let outcome: u8 = match existing_contracts_len == 0u64 && incoming_contracts_len == 0u64 {
         false -> CONTRACT_MERGE_FULL_MERGE,
         true ->
             match existing_crashes_open && incoming_crashes_closed {
                 true -> CONTRACT_MERGE_EMPTY_CLOSE_CRASHES,
                 false -> CONTRACT_MERGE_EMPTY_NO_CHANGE
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path decision for `has_pending_contract_parameter` and
@@ -82,12 +84,13 @@ public machine plan_contract_merge_fast_path(
 public machine classify_pending_contract_check(
     param_kind: u8
 ) -> u8 {
-    match param_kind == PARAM_KIND_INFERRED {
+    let outcome: u8 = match param_kind == PARAM_KIND_INFERRED {
         true -> CONTRACT_PARAM_CHECK_DIRECT_INFERRED,
         false ->
             match param_kind == PARAM_KIND_STRUCTURAL {
                 true -> CONTRACT_PARAM_CHECK_WALK_STRUCTURAL,
                 false -> CONTRACT_PARAM_CHECK_DIRECT_DONE
             }
-    }
+    };
+    outcome
 }

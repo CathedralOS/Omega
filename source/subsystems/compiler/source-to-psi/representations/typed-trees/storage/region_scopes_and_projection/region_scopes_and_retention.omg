@@ -59,8 +59,9 @@ machine find_last_substitution_loop(
     remaining: u64
 ) -> u64
     requires remaining <= substitutions.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -69,7 +70,8 @@ machine find_last_substitution_loop(
                 false -> find_last_substitution_loop(substitutions, parameter, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_le_loop(
@@ -79,8 +81,9 @@ machine partition_point_le_loop(
     remaining_span: u64
 ) -> u64
     requires low_index <= starts.length && remaining_span <= starts.length - low_index
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -102,7 +105,8 @@ machine partition_point_le_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -116,7 +120,7 @@ public machine resolve_parameter_application(
     parameter: u64
 ) -> ParamAppLookup {
     let ordinal: u64 = find_last_substitution_loop(substitutions, parameter, substitutions.length);
-    match ordinal == INVALID_U64 || ordinal >= substitutions.length {
+    let outcome: ParamAppLookup = match ordinal == INVALID_U64 || ordinal >= substitutions.length {
         true -> ParamAppLookup { found: false, actual_ref: 0u64, outer_scope_idx: 0u64 },
         false -> {
             let pp: u64 = partition_point_le_loop(scope_starts, ordinal, 0u64, scope_starts.length);
@@ -129,7 +133,8 @@ public machine resolve_parameter_application(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -146,8 +151,9 @@ machine build_flat_scopes_loop(
     limit: u64
 ) -> u64
     requires index <= limit && limit <= regions.length && limit <= scope_starts.length && limit <= out_scopes.length
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         false -> limit,
         true -> {
             let start: u64 = scope_starts[index];
@@ -173,7 +179,8 @@ machine build_flat_scopes_loop(
             };
             build_flat_scopes_loop(regions, scope_starts, total_substitutions, out_scopes, index + 1u64, limit)
         }
-    }
+    };
+    outcome
 }
 
 public machine build_flat_identity_scopes(
@@ -198,15 +205,17 @@ machine count_machine_prefix_loop(
     index: u64
 ) -> u64
     requires index <= regions.length
-    terminates by regions.length - index {
-    match index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: u64 = match index < regions.length {
         false -> index,
         true ->
             match regions[index].declaration_symbol != 0u64 && regions[index].declaration_kind == SYM_MACHINE {
                 true -> count_machine_prefix_loop(regions, index + 1u64),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 machine suffix_lifetimes_empty_loop(
@@ -214,15 +223,17 @@ machine suffix_lifetimes_empty_loop(
     index: u64
 ) -> bool8
     requires index <= regions.length
-    terminates by regions.length - index {
-    match index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: bool8 = match index < regions.length {
         false -> true,
         true ->
             match regions[index].lifetime_count == 0u64 {
                 false -> false,
                 true -> suffix_lifetimes_empty_loop(regions, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -234,7 +245,7 @@ public machine scope_keeps_declared_signatures(
     total_substitutions: u64,
     trait_lifetime_param_count: u64
 ) -> bool8 {
-    match trait_lifetime_param_count != 0u64 {
+    let outcome: bool8 = match trait_lifetime_param_count != 0u64 {
         true -> false,
         false -> {
             let inv_frames: u64 = count_machine_prefix_loop(regions, 0u64);
@@ -243,7 +254,8 @@ public machine scope_keeps_declared_signatures(
                 true -> scope_starts[inv_frames] == total_substitutions
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scope_is_abstract_projection_equivalent(
@@ -253,7 +265,7 @@ public machine scope_is_abstract_projection_equivalent(
     trait_type_param_count: u64,
     trait_lifetime_param_count: u64
 ) -> bool8 {
-    match trait_type_param_count != 0u64 || trait_lifetime_param_count != 0u64 {
+    let outcome: bool8 = match trait_type_param_count != 0u64 || trait_lifetime_param_count != 0u64 {
         true -> false,
         false -> {
             let inv_frames: u64 = count_machine_prefix_loop(regions, 0u64);
@@ -262,7 +274,8 @@ public machine scope_is_abstract_projection_equivalent(
                 true -> scope_starts[inv_frames] == total_substitutions && suffix_lifetimes_empty_loop(regions, inv_frames)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -275,8 +288,9 @@ machine find_lifetime_owner_frame_loop(
     remaining: u64
 ) -> u64
     requires remaining <= frame_owners.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> INVALID_U64,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -285,7 +299,8 @@ machine find_lifetime_owner_frame_loop(
                 false -> find_lifetime_owner_frame_loop(frame_owners, target_owner, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_lifetime_owner_frame(

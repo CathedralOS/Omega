@@ -91,7 +91,8 @@ public machine boot_services_backing<'s, 'st>(
     reaches none
     invokes EfiSystemTableBackings
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     EfiSystemTableBackings::boot_services_backing(session, system_table) as + EfiBootServicesTableBacking
 }
 
@@ -104,7 +105,8 @@ public machine console_out_backing<'s, 'st>(
     reaches none
     invokes EfiSystemTableBackings
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     EfiSystemTableBackings::console_out_backing(session, system_table) as + EfiConsoleOutTableBacking
 }
 
@@ -117,14 +119,16 @@ public machine runtime_services_backing<'s, 'st>(
     reaches none
     invokes EfiSystemTableBackings
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     EfiSystemTableBackings::runtime_services_backing(session, system_table) as + EfiRuntimeServicesTableBacking
 }
 
 machine readonly_field_entry<'text>(
     field: |reflect|::FieldInfo<'text>
 ) -> |layout|::AccessFieldEntry<'text>
-    reaches none {
+    reaches none
+{
     |layout|::AccessFieldEntry {
         field: field,
         access: |layout|::FieldAccess::Stable {
@@ -142,7 +146,8 @@ public EfiBootServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::raise_tpl));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiBootServicesFields::restore_tpl));
@@ -182,7 +187,8 @@ public EfiTextOutputProtocolAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::reset));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiTextOutputProtocolFields::output_string));
@@ -205,7 +211,8 @@ public EfiRuntimeServicesTableAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
         plan.fields[0] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::get_time));
         plan.fields[1] = readonly_field_entry(|reflect|::field(|tables|::EfiRuntimeServicesFields::set_time));
@@ -246,7 +253,8 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
     machine profile(
         storage: @|backing|::BackedRange
     ) -> |layout|::ResourceProfile
-        reaches none {
+        reaches none
+    {
         let services: [u64; 32];
         mutable regions: [|layout|::ResourceRegion; 32];
         regions[0] = |layout|::ResourceRegion {
@@ -270,7 +278,8 @@ public EfiFirmwareTableProfileSupply satisfies |layout|::ResourceProfileSupply<E
 public machine view_boot_services_table<'storage>(
     storage: @'storage |backing|::BackedRange in EfiBootServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable & EfiBootServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_backing::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiBootServicesTableBacking) {
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiBootServicesTable in EfiBootServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiBootServicesTableBacking);
+    transition outcome {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
                 view: view as = EfiBootServicesFirmwareTable + EfiBootServicesTableProvenance
@@ -282,7 +291,8 @@ public machine view_boot_services_table<'storage>(
 public machine view_console_out_table<'storage>(
     storage: @'storage |backing|::BackedRange in EfiConsoleOutTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable & EfiTextOutputTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_backing::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole>(storage as - EfiConsoleOutTableBacking) {
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiTextOutputProtocol in EfiTextOutputFirmwareTable, EfiFirmwareTableRole>(storage as - EfiConsoleOutTableBacking);
+    transition outcome {
         |layout|::AccessOutcome::Ready { view } -> |layout|::AccessOutcome::Ready {
                 view: view as = EfiTextOutputFirmwareTable + EfiTextOutputTableProvenance
             },
@@ -293,7 +303,8 @@ public machine view_console_out_table<'storage>(
 public machine view_runtime_services_table<'storage>(
     storage: @'storage |backing|::BackedRange in EfiRuntimeServicesTableBacking
 ) -> |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable & EfiRuntimeServicesTableProvenance, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> {
-    transition |access|::view_backing::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiRuntimeServicesTableBacking) {
+    let outcome: |layout|::AccessOutcome<@'storage |tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, |layout|::AccessBorrowReturn, |layout|::AccessInitializationFailure> = |access|::view_backing::<|tables|::EfiRuntimeServicesTable in EfiRuntimeServicesFirmwareTable, EfiFirmwareTableRole>(storage as - EfiRuntimeServicesTableBacking);
+    transition outcome {
         |layout|::AccessOutcome::Ready { view } ->
             |layout|::AccessOutcome::Ready {
                 view: view as = EfiRuntimeServicesFirmwareTable + EfiRuntimeServicesTableProvenance

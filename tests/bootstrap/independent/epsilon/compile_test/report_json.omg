@@ -105,7 +105,7 @@ machine read_dir_artifact(
     crashes? Abort {
     mutable active_output: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active_output);
-    transition |byte_buffer|::buffer_open(stem.length +| suffix.length +| 32u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(stem.length +| suffix.length +| 32u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active_output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
             match |byte_buffer|::buffer_push_slice(move name_init, stem) {
@@ -150,7 +150,8 @@ machine read_dir_artifact(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine identity_from_file(
@@ -161,7 +162,7 @@ public machine identity_from_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: IdentityRecord = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> empty_identity(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as file_init } ->
             match blocks? |byte_buffer|::read_file_exact(file_path, move file_init) {
@@ -177,7 +178,8 @@ public machine identity_from_file(
                     rec
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine identity_from_dir_artifact(
@@ -190,7 +192,7 @@ public machine identity_from_dir_artifact(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: IdentityRecord = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> empty_identity(),
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as data_init } ->
             match blocks? read_dir_artifact(directory, stem, suffix, move data_init) {
@@ -206,7 +208,8 @@ public machine identity_from_dir_artifact(
                     rec
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine populate_compiler_report(
@@ -222,7 +225,7 @@ public machine populate_compiler_report(
     crashes? Abort {
     let source_id: IdentityRecord = identity_from_slice(compiler_source_bytes);
     let image_id: IdentityRecord = blocks? identity_from_file(compiler_exe_path);
-    match |byte_buffer|::buffer_open(16384u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(16384u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as runtime_init } ->
             match blocks? |composition_mod|::runtime_source(repo_root, |composition_mod|::RUNTIME_PURE, move runtime_init) {
@@ -247,7 +250,8 @@ public machine populate_compiler_report(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine populate_empty_entry_identity(
@@ -260,13 +264,14 @@ public machine populate_empty_entry_identity(
     crashes? Trap
     crashes? Abort {
     let empty_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "empty-entry-reference", ".observation");
-    transition empty_id.present {
+    let outcome: bool8 = match empty_id.present {
         false -> false,
         true -> {
             report.empty_entry = empty_id;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine populate_lexical_identities(
@@ -286,7 +291,7 @@ public machine populate_lexical_identities(
     let image_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "lexical-target", "");
     let output_id: IdentityRecord = blocks? identity_from_dir_artifact(compiled_dir, "lexical", ".output");
     let ready: bool8 = prefix_id.present && source_id.present && generated_id.present && target_id.present && image_id.present && output_id.present;
-    transition ready {
+    let outcome: bool8 = match ready {
         false -> false,
         true -> {
             report.lexical = LexicalIdentities {
@@ -300,7 +305,8 @@ public machine populate_lexical_identities(
             };
             true
         }
-    }
+    };
+    outcome
 
     machine load_compiled_observation_identity(
         directory: @[u8],
@@ -311,7 +317,7 @@ public machine populate_lexical_identities(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: IdentityRecord = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> empty_identity(),
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
                 match blocks? read_dir_artifact(directory, stem, ".observation", move obs_init) {
@@ -331,7 +337,8 @@ public machine populate_lexical_identities(
                         result_record
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -343,7 +350,7 @@ machine append_identity_record_json(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_slice(move buffer, "{\n") {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move buffer, "{\n") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_open } ->
             match |json_mod|::append_json_u64_field(move after_open, depth +| 1u64, "bytes", record.byte_count, true) {
@@ -358,7 +365,8 @@ machine append_identity_record_json(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_identity_record_field(
@@ -371,14 +379,15 @@ machine append_identity_record_field(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |json_mod|::append_json_key_prefix(move buffer, depth, key) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, depth, key) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_key } ->
             match append_identity_record_json(move after_key, depth, record) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_obj } -> |json_mod|::append_json_field_end(move after_obj, trailing_comma)
             }
-    }
+    };
+    outcome
 }
 
 machine append_dir_artifact_identity_field(
@@ -406,7 +415,7 @@ machine append_lexical_section(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition lexical.present {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match lexical.present {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
             match |json_mod|::append_json_key_prefix(move buffer, 1u64, "lexical") {
@@ -447,7 +456,8 @@ machine append_lexical_section(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_scalar_observations_section(
@@ -460,7 +470,7 @@ machine append_scalar_observations_section(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition include_section {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match include_section {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
             match |json_mod|::append_json_key_prefix(move buffer, 1u64, "scalar_observations") {
@@ -471,7 +481,8 @@ machine append_scalar_observations_section(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> blocks? append_scalar_entry(compiled_dir, 0u64, move ready)
                     }
             }
-    }
+    };
+    outcome
 
     machine append_scalar_entry(
         compiled_dir: @[u8],
@@ -485,36 +496,68 @@ machine append_scalar_observations_section(
         crashes? Abort {
         transition control_index >= |tables_mod|::CONTROLS_COUNT {
             true -> |byte_buffer|::buffer_push_slice(move buffer, "  ],\n"),
-            false -> {
+            false -> blocks? append_scalar_entry_advance(compiled_dir, control_index, move buffer)
+        }
+
+        machine append_scalar_entry_advance(compiled_dir: @[u8], control_index: u64, buffer: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
                 let control_name: @[u8] = |tables_mod|::scalar_control_name(control_index);
                 let obs_record: IdentityRecord = blocks? load_scalar_obs_identity(compiled_dir, control_name);
                 let has_more: bool8 = (control_index +| 1u64) < |tables_mod|::CONTROLS_COUNT;
-                match |byte_buffer|::buffer_push_slice(move buffer, "    {\n") {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "    {\n");
+                transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as item0 } ->
-                        match |json_mod|::append_json_string_field(move item0, 3u64, "name", control_name, true) {
+                        blocks? append_scalar_entry_step_2(compiled_dir, control_index, move item0, has_more, obs_record, control_name)
+                }
+
+                machine append_scalar_entry_step_2(compiled_dir: @[u8], control_index: u64, item0: |byte_buffer|::ByteBuffer, has_more: bool8, obs_record: IdentityRecord, control_name: @[u8]) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = |json_mod|::append_json_string_field(move item0, 3u64, "name", control_name, true);
+        transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as item1 } ->
-                                match append_identity_record_field(move item1, 3u64, "observation", obs_record, false) {
+                                blocks? append_scalar_entry_step_3(compiled_dir, control_index, has_more, obs_record, move item1)
+                        }
+
+        machine append_scalar_entry_step_3(compiled_dir: @[u8], control_index: u64, has_more: bool8, obs_record: IdentityRecord, item1: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort { let selected_branch: |byte_buffer|::BufferGrowOutcome = append_identity_record_field(move item1, 3u64, "observation", obs_record, false);
+        transition selected_branch {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as item2 } -> {
+                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as item2 } -> blocks? append_scalar_entry_step_4(compiled_dir, control_index, has_more, move item2)
+                                }
+
+        machine append_scalar_entry_step_4(compiled_dir: @[u8], control_index: u64, has_more: bool8, item2: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
                                         let closer: @[u8] = match has_more {
                                             true -> "    },\n",
                                             false -> "    }\n"
                                         };
-                                        match |byte_buffer|::buffer_push_slice(move item2, closer) {
+                                        let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move item2, closer);
+                                        transition selected_branch {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buf } ->
                                                 blocks? append_scalar_entry(compiled_dir, control_index +| 1u64, move next_buf)
                                         }
-                                    }
-                                }
-                        }
-                }
+                                    } } }
             }
-        }
 
         machine load_scalar_obs_identity(
             directory: @[u8],
@@ -525,7 +568,7 @@ machine append_scalar_observations_section(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            transition |byte_buffer|::buffer_open(64u64 +| control_name.length) {
+            let outcome: IdentityRecord = match |byte_buffer|::buffer_open(64u64 +| control_name.length) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> empty_identity(),
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as stem_init } ->
                     match |byte_buffer|::buffer_push_slice(move stem_init, "reference-") {
@@ -548,7 +591,8 @@ machine append_scalar_observations_section(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -563,7 +607,7 @@ machine append_enum_customer_section(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition include_section {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match include_section {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -578,7 +622,7 @@ machine append_enum_customer_section(
                             let e_raw: @[u8] = |pages|::as_slice::<u8>(@enum_buf.run);
                             let e_limit: u64 = |byte_buffer|::min_u64(enum_buf.length, e_raw.length);
                             let trimmed_len: u64 = trimmed_json_length(@e_raw[0..e_limit]);
-                            transition trimmed_len == 0u64 {
+                            match trimmed_len == 0u64 {
                                 true -> {
                                     |byte_buffer|::buffer_close(move enum_buf);
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer }
@@ -607,7 +651,8 @@ machine append_enum_customer_section(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine trimmed_json_length(
         bytes: @[u8]
@@ -617,14 +662,20 @@ machine append_enum_customer_section(
         reaches none {
         transition bytes.length == 0u64 {
             true -> 0u64,
-            false -> {
+            false -> trimmed_json_length_advance(bytes)
+        }
+
+        machine trimmed_json_length_advance(bytes: @[u8]) -> u64
+        ensures result <= bytes.length
+        terminates by bytes.length
+        reaches none
+            requires bytes.length > 0u64 {
                 let tail: u8 = bytes[bytes.length - 1u64];
-                match tail == 10u8 || tail == 13u8 || tail == 32u8 {
+                transition tail == 10u8 || tail == 13u8 || tail == 32u8 {
                     true -> trimmed_json_length(@bytes[0..bytes.length - 1u64]),
                     false -> bytes.length
                 }
             }
-        }
     }
 }
 
@@ -640,7 +691,7 @@ machine append_program_artifact_entry(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |json_mod|::append_json_key_prefix(move buffer, 2u64, key) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, 2u64, key) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as p0 } ->
             match |byte_buffer|::buffer_push_slice(move p0, "{\n") {
@@ -692,7 +743,8 @@ machine append_program_artifact_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_stored_customers_section(
@@ -705,7 +757,7 @@ machine append_stored_customers_section(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition include_section {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match include_section {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
             match |json_mod|::append_json_key_prefix(move buffer, 1u64, "stored_customers") {
@@ -725,7 +777,8 @@ machine append_stored_customers_section(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_stored_tail_1(
         compiled_dir: @[u8],
@@ -736,7 +789,7 @@ machine append_stored_customers_section(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? append_program_artifact_entry(compiled_dir, "storage", "storage-target", true, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? append_program_artifact_entry(compiled_dir, "storage", "storage-target", true, move buffer) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s4 } ->
                 match blocks? append_program_artifact_entry(compiled_dir, "enum_selectors", "stored-enum-selectors", true, move s4) {
@@ -752,7 +805,8 @@ machine append_stored_customers_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_stored_tail_2(
@@ -764,7 +818,7 @@ machine append_stored_customers_section(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? append_program_artifact_entry(compiled_dir, "field_paths", "stored-field-paths", true, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? append_program_artifact_entry(compiled_dir, "field_paths", "stored-field-paths", true, move buffer) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s8 } ->
                 match blocks? append_program_artifact_entry(compiled_dir, "forwarded_arguments", "forwarded-arguments", true, move s8) {
@@ -780,7 +834,8 @@ machine append_stored_customers_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_stored_tail_3(
@@ -792,7 +847,7 @@ machine append_stored_customers_section(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? append_program_artifact_entry(compiled_dir, "console_lines", "console-lines", true, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? append_program_artifact_entry(compiled_dir, "console_lines", "console-lines", true, move buffer) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s12 } ->
                 match blocks? append_dir_artifact_identity_field(compiled_dir, "console-lines", ".alpha.tape", 2u64, "console_lines_alpha_tape", true, move s12) {
@@ -829,7 +884,8 @@ machine append_stored_customers_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -843,7 +899,7 @@ machine append_lexer_scan_section(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition include_section {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match include_section {
         false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
         true ->
             match |json_mod|::append_json_key_prefix(move buffer, 1u64, "lexer_scan") {
@@ -882,7 +938,8 @@ machine append_lexer_scan_section(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_scan_target_entry(
         compiled_dir: @[u8],
@@ -896,7 +953,7 @@ machine append_lexer_scan_section(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |json_mod|::append_json_key_prefix(move buffer, 2u64, key) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |json_mod|::append_json_key_prefix(move buffer, 2u64, key) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match |byte_buffer|::buffer_push_slice(move s0, "{\n") {
@@ -939,7 +996,8 @@ machine append_lexer_scan_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_scan_tail(
@@ -953,7 +1011,7 @@ machine append_lexer_scan_section(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? append_dir_artifact_identity_field(compiled_dir, artifact_name, "", 3u64, "native", true, move buffer) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? append_dir_artifact_identity_field(compiled_dir, artifact_name, "", 3u64, "native", true, move buffer) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s6 } ->
                 match blocks? append_dir_artifact_identity_field(compiled_dir, artifact_name, ".input", 3u64, "input", true, move s6) {
@@ -980,7 +1038,8 @@ machine append_lexer_scan_section(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1000,7 +1059,7 @@ public machine write_compile_checkpoint(
     crashes? Trap
     crashes? Abort {
     let usage: |rusage_mod|::ChildRusage = |rusage_mod|::ChildResourceUsage::sample_children();
-    match |byte_buffer|::buffer_open(8192u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(8192u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as json_init } ->
             match blocks? build_full_result_json(
@@ -1027,7 +1086,8 @@ public machine write_compile_checkpoint(
                     wrote
                 }
             }
-    }
+    };
+    outcome
 
     machine write_result_file(
         compiled_dir: @[u8],
@@ -1038,7 +1098,7 @@ public machine write_compile_checkpoint(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(compiled_dir.length +| 32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(compiled_dir.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
                 match |byte_buffer|::join_path(compiled_dir, "result.json", move path_init) {
@@ -1054,7 +1114,8 @@ public machine write_compile_checkpoint(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_full_result_json(
@@ -1074,7 +1135,7 @@ public machine write_compile_checkpoint(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move output, "{\n") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "{\n") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as r1 } ->
                 match |json_mod|::append_json_string_field(move r1, 1u64, "state", state_text, true) {
@@ -1106,7 +1167,8 @@ public machine write_compile_checkpoint(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_compiler_section(
@@ -1116,7 +1178,7 @@ public machine write_compile_checkpoint(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition report.compiler_source.present {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match report.compiler_source.present {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true ->
                 match append_identity_record_field(move output, 1u64, "compiler_source", report.compiler_source, true) {
@@ -1128,7 +1190,8 @@ public machine write_compile_checkpoint(
                                 append_identity_record_field(move c2, 1u64, "target_runtime", report.target_runtime, true)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_empty_entry_section(
@@ -1155,7 +1218,7 @@ public machine write_compile_checkpoint(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition append_compiler_section(report, move output) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match append_compiler_section(report, move output) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_comp } ->
                 match append_empty_entry_section(report, move after_comp) {
@@ -1187,7 +1250,8 @@ public machine write_compile_checkpoint(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_rusage_tail(
@@ -1197,7 +1261,7 @@ public machine write_compile_checkpoint(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition usage.supported {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match usage.supported {
             true ->
                 match |json_mod|::append_json_u64_field(move output, 1u64, "children_maxrss_kib", usage.max_rss_kib, false) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -1208,6 +1272,7 @@ public machine write_compile_checkpoint(
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as null_prefix } -> |byte_buffer|::buffer_push_slice(move null_prefix, "null\n}\n")
                 }
-        }
+        };
+        outcome
     }
 }

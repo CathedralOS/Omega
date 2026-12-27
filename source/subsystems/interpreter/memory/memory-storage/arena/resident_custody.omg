@@ -58,14 +58,15 @@ public machine accessor_arguments_admitted(
     argument_count: u64,
     second_argument_access: u8
 ) -> bool8 {
-    match accessor_kind == ACCESSOR_KIND_WRITE || accessor_kind == ACCESSOR_KIND_SWAP {
+    let outcome: bool8 = match accessor_kind == ACCESSOR_KIND_WRITE || accessor_kind == ACCESSOR_KIND_SWAP {
         true -> argument_count == 2u64 && second_argument_access == CUSTODY_ACCESS_OWNED,
         false ->
             match accessor_kind == ACCESSOR_KIND_READ || accessor_kind == ACCESSOR_KIND_TAKE {
                 true -> argument_count == 1u64,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine receipts_match_projected_loop(
@@ -77,8 +78,9 @@ machine receipts_match_projected_loop(
 ) -> bool8
     requires entry_index <= projected_claims.length
     requires projected_claims.length == sorted_receipts.length
-    terminates by projected_claims.length - entry_index {
-    match entry_index < projected_claims.length {
+    terminates by projected_claims.length - entry_index
+{
+    let outcome: bool8 = match entry_index < projected_claims.length {
         false -> true,
         true -> {
             let projected: ProjectedClaimEntry = projected_claims[entry_index];
@@ -89,7 +91,8 @@ machine receipts_match_projected_loop(
                 true -> receipts_match_projected_loop(projected_claims, sorted_receipts, entry_index + 1u64, true, projected.claim_identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `validate_replacement_receipts` with fast length check, strict
@@ -98,14 +101,15 @@ public machine validate_replacement_receipts_sorted(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry]
 ) -> bool8 {
-    match projected_claims.length == sorted_receipts.length {
+    let outcome: bool8 = match projected_claims.length == sorted_receipts.length {
         false -> false,
         true ->
             match sorted_receipts.length == 0u64 {
                 true -> true,
                 false -> receipts_match_projected_loop(projected_claims, sorted_receipts, 0u64, false, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_resident_custody_transfer(
@@ -113,7 +117,7 @@ public machine validate_resident_custody_transfer(
     projected_claims: @[ProjectedClaimEntry],
     sorted_receipts: @[CompletionReceiptEntry]
 ) -> u8 {
-    match accessor_arguments_admitted(transfer_input.accessor_kind, transfer_input.argument_count, transfer_input.second_argument_access) {
+    let outcome: u8 = match accessor_arguments_admitted(transfer_input.accessor_kind, transfer_input.argument_count, transfer_input.second_argument_access) {
         false -> RESIDENT_CUSTODY_MALFORMED,
         true ->
             match transfer_input.projection_is_active {
@@ -161,5 +165,6 @@ public machine validate_resident_custody_transfer(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

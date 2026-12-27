@@ -358,25 +358,27 @@ machine classify_non_barrier_sik(
     tag: u16,
     sub_kind: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         is_vec_load_sik(tag) -> SCHED_VEC_LOAD,
         is_vec_store_sik(tag) -> SCHED_VEC_STORE,
         is_scalar_load_sik(tag) -> SCHED_SCALAR_LOAD,
         is_scalar_store_sik(tag) -> SCHED_SCALAR_STORE,
         _ -> classify_compute_sik(tag, sub_kind)
-    }
+    };
+    outcome
 }
 
 public machine instruction_scheduling_class(
     tag: u16,
     sub_kind: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !|ii|::known_instruction_tag(tag) -> SCHED_CLASS_INVALID,
         is_barrier_sik(tag) -> SCHED_CALL_OR_BARRIER,
         is_branch_sik(tag) -> SCHED_BRANCH,
         _ -> classify_non_barrier_sik(tag, sub_kind)
-    }
+    };
+    outcome
 }
 
 machine is_vector_load_op(
@@ -398,13 +400,14 @@ machine is_vector_store_op(
 machine classify_vector_mem_or_widen(
     tag: u16
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         tag == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 -> SCHED_VEC_WIDEN,
         tag == |vm|::VOP_INTERLEAVE4_U8X8 -> SCHED_VEC_SHUFFLE_IN_LANE,
         is_vector_load_op(tag) -> SCHED_VEC_LOAD,
         is_vector_store_op(tag) -> SCHED_VEC_STORE,
         _ -> SCHED_CLASS_INVALID
-    }
+    };
+    outcome
 }
 
 machine classify_vector_op_rest(

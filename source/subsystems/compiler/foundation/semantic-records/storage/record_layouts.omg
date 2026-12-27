@@ -85,7 +85,7 @@ public machine copy_active_slices(
     dst_retired: @mutable [u64],
     dst_placements: @mutable [Placement]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         src_entries.length == 0 -> src_fields.length == 0 && src_declaration_order.length == 0 && src_retired.length == 0 && src_placements.length == 0,
         src_entries.length > dst_entries.length || src_fields.length > dst_fields.length || src_fields.length != src_declaration_order.length -> false,
         src_declaration_order.length > dst_declaration_order.length || src_retired.length > dst_retired.length || src_placements.length > dst_placements.length ->
@@ -98,7 +98,8 @@ public machine copy_active_slices(
             copy_placements(src_placements, dst_placements, 0);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_active(
@@ -106,7 +107,7 @@ public machine copy_active(
     output: @mutable Plans
 ) -> bool8 {
     reset(output);
-    transition {
+    let outcome: bool8 = match {
         source.count == 0 -> source.field_count == 0 && source.retired_count == 0 && source.placement_count == 0,
         source.count > source.entries.length || source.field_count > source.fields.length || source.field_count > source.declaration_order.length -> false,
         source.retired_count > source.retired.length || source.placement_count > source.placements.length -> false,
@@ -122,7 +123,8 @@ public machine copy_active(
             output.count = source.count;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine copy_plans(
@@ -131,13 +133,24 @@ machine copy_plans(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index == source.length {
         true -> {},
-        false -> {
-            output[index] = source[index];
-            copy_plans(source, output, index + 1)
-        }
+        false -> copy_plans_advance(source, output, index)
+    }
+
+    machine copy_plans_advance(
+        source: @[Plan],
+        output: @mutable [Plan],
+        index: u64
+    )
+        requires index <= source.length && source.length <= output.length
+        terminates by source.length - index
+        requires index != source.length
+    {
+        output[index] = source[index];
+        copy_plans(source, output, index + 1)
     }
 }
 
@@ -147,13 +160,24 @@ machine copy_fields(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index == source.length {
         true -> {},
-        false -> {
-            output[index] = source[index];
-            copy_fields(source, output, index + 1)
-        }
+        false -> copy_fields_advance(source, output, index)
+    }
+
+    machine copy_fields_advance(
+        source: @[Field],
+        output: @mutable [Field],
+        index: u64
+    )
+        requires index <= source.length && source.length <= output.length
+        terminates by source.length - index
+        requires index != source.length
+    {
+        output[index] = source[index];
+        copy_fields(source, output, index + 1)
     }
 }
 
@@ -163,13 +187,24 @@ machine copy_indices(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index == source.length {
         true -> {},
-        false -> {
-            output[index] = source[index];
-            copy_indices(source, output, index + 1)
-        }
+        false -> copy_indices_advance(source, output, index)
+    }
+
+    machine copy_indices_advance(
+        source: @[u64],
+        output: @mutable [u64],
+        index: u64
+    )
+        requires index <= source.length && source.length <= output.length
+        terminates by source.length - index
+        requires index != source.length
+    {
+        output[index] = source[index];
+        copy_indices(source, output, index + 1)
     }
 }
 
@@ -179,12 +214,23 @@ machine copy_placements(
     index: u64
 )
     requires index <= source.length && source.length <= output.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     transition index == source.length {
         true -> {},
-        false -> {
-            output[index] = source[index];
-            copy_placements(source, output, index + 1)
-        }
+        false -> copy_placements_advance(source, output, index)
+    }
+
+    machine copy_placements_advance(
+        source: @[Placement],
+        output: @mutable [Placement],
+        index: u64
+    )
+        requires index <= source.length && source.length <= output.length
+        terminates by source.length - index
+        requires index != source.length
+    {
+        output[index] = source[index];
+        copy_placements(source, output, index + 1)
     }
 }

@@ -114,8 +114,9 @@ machine compare_segments(
     left: ContentsPathSegment,
     right: ContentsPathSegment
 ) -> i8
-    reaches none {
-    match left.kind < right.kind {
+    reaches none
+{
+    let outcome: i8 = match left.kind < right.kind {
         true -> -1i8,
         false ->
             match left.kind > right.kind {
@@ -130,7 +131,8 @@ machine compare_segments(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_contents_paths_loop(
@@ -150,8 +152,9 @@ machine compare_contents_paths_loop(
     requires common_len <= left_len && common_len <= right_len
     requires index <= common_len
     terminates by common_len - index
-    reaches none {
-    match index < common_len {
+    reaches none
+{
+    let outcome: i8 = match index < common_len {
         false ->
             match left_len < right_len {
                 true -> -1i8,
@@ -168,7 +171,8 @@ machine compare_contents_paths_loop(
                 false -> compare_contents_paths_loop(left_segs, left_start, left_len, right_segs, right_start, right_len, common_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compare_contents_paths(
@@ -177,8 +181,9 @@ public machine compare_contents_paths(
     right_segs: @[ContentsPathSegment],
     right_span: ContentsPathSpan
 ) -> i8
-    reaches none {
-    match left_span.start <= left_segs.length && left_span.len <= left_segs.length - left_span.start && right_span.start <= right_segs.length
+    reaches none
+{
+    let outcome: i8 = match left_span.start <= left_segs.length && left_span.len <= left_segs.length - left_span.start && right_span.start <= right_segs.length
             && right_span.len <= right_segs.length - right_span.start {
         false -> 0i8,
         true -> {
@@ -188,7 +193,8 @@ public machine compare_contents_paths(
             };
             compare_contents_paths_loop(left_segs, left_span.start, left_span.len, right_segs, right_span.start, right_span.len, common_len, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine path_starts_with_loop(
@@ -207,15 +213,17 @@ machine path_starts_with_loop(
     requires prefix_len <= path_len
     requires index <= prefix_len
     terminates by prefix_len - index
-    reaches none {
-    match index < prefix_len {
+    reaches none
+{
+    let outcome: bool8 = match index < prefix_len {
         false -> true,
         true ->
             match compare_segments(path_segs[path_start + index], prefix_segs[prefix_start + index]) != 0i8 {
                 true -> false,
                 false -> path_starts_with_loop(path_segs, path_start, path_len, prefix_segs, prefix_start, prefix_len, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine contents_path_starts_with(
@@ -224,8 +232,9 @@ public machine contents_path_starts_with(
     prefix_segs: @[ContentsPathSegment],
     prefix_span: ContentsPathSpan
 ) -> bool8
-    reaches none {
-    match path_span.start <= path_segs.length && path_span.len <= path_segs.length - path_span.start && prefix_span.start <= prefix_segs.length
+    reaches none
+{
+    transition path_span.start <= path_segs.length && path_span.len <= path_segs.length - path_span.start && prefix_span.start <= prefix_segs.length
             && prefix_span.len <= prefix_segs.length - prefix_span.start && prefix_span.len <= path_span.len {
         false -> false,
         true -> path_starts_with_loop(path_segs, path_span.start, path_span.len, prefix_segs, prefix_span.start, prefix_span.len, 0u64)
@@ -241,15 +250,17 @@ machine verify_strictly_sorted_loop(
     requires count <= paths.length
     requires index >= 1u64 && index <= count
     terminates by count - index
-    reaches none {
-    match index < count {
+    reaches none
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match compare_contents_paths(segs, paths[index - 1u64], segs, paths[index]) < 0i8 {
                 false -> false,
                 true -> verify_strictly_sorted_loop(paths, count, segs, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_contents_paths_strictly_sorted(
@@ -258,8 +269,9 @@ public machine verify_contents_paths_strictly_sorted(
     segs: @[ContentsPathSegment]
 ) -> bool8
     requires count <= paths.length
-    reaches none {
-    match count == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
             match count == 1u64 {
@@ -269,7 +281,8 @@ public machine verify_contents_paths_strictly_sorted(
                 },
                 false -> verify_strictly_sorted_loop(paths, count, segs, 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Endpoint-probing `partition_point_sorted` for prefix match (`contents.rs:7-22`).
@@ -285,8 +298,9 @@ machine bsearch_prefix_partition(
     requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
     terminates by remaining_span
-    reaches none {
-    match remaining_span == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -308,7 +322,8 @@ machine bsearch_prefix_partition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_point_by_prefix(
@@ -321,8 +336,9 @@ public machine partition_point_by_prefix(
 ) -> u64
     requires start <= end && end <= paths.length
     ensures result >= start && result <= end
-    reaches none {
-    match start == end {
+    reaches none
+{
+    let outcome: u64 = match start == end {
         true -> start,
         false ->
             match contents_path_starts_with(path_segs, paths[start], prefix_segs, prefix_span) {
@@ -340,7 +356,8 @@ public machine partition_point_by_prefix(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Endpoint-probing `partition_point_sorted` for `value.path < target` (`contents.rs:7-22`, `414`).
@@ -356,8 +373,9 @@ machine bsearch_less_than_path(
     requires upper_bound <= paths.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
     terminates by remaining_span
-    reaches none {
-    match remaining_span == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -379,7 +397,8 @@ machine bsearch_less_than_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_point_less_than_path(
@@ -392,8 +411,9 @@ public machine partition_point_less_than_path(
 ) -> u64
     requires start <= end && end <= paths.length
     ensures result >= start && result <= end
-    reaches none {
-    match start == end {
+    reaches none
+{
+    let outcome: u64 = match start == end {
         true -> start,
         false ->
             match compare_contents_paths(path_segs, paths[start], target_segs, target_span) < 0i8 {
@@ -411,7 +431,8 @@ public machine partition_point_less_than_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `take_sequence_element` (`contents.rs:27-39`).
@@ -429,8 +450,9 @@ public machine take_sequence_element_group(
     ensures result.group_start == cursor
     ensures result.group_count <= total_count - cursor
     ensures result.next_cursor == cursor + result.group_count
-    reaches none {
-    match cursor < total_count && contents_path_starts_with(path_segs, paths[cursor], prefix_segs, prefix_span) {
+    reaches none
+{
+    let outcome: SequenceElementGroup = match cursor < total_count && contents_path_starts_with(path_segs, paths[cursor], prefix_segs, prefix_span) {
         false -> SequenceElementGroup { group_start: cursor, group_count: 0u64, next_cursor: cursor },
         true -> {
             let next_cursor: u64 = partition_point_by_prefix(paths, cursor + 1u64, total_count, path_segs, prefix_segs, prefix_span);
@@ -441,7 +463,8 @@ public machine take_sequence_element_group(
                 next_cursor: next_cursor
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors deferred `ByteArray` span extraction (`contents.rs:414-419`).
@@ -455,7 +478,8 @@ public machine locate_byte_array_value_span(
     requires value_count <= value_paths.length
     ensures result.start <= value_count
     ensures result.count <= value_count - result.start
-    reaches none {
+    reaches none
+{
     let start: u64 = partition_point_less_than_path(value_paths, 0u64, value_count, value_segs, array_segs, array_path);
     let end: u64 = partition_point_by_prefix(value_paths, start, value_count, value_segs, array_segs, array_path);
     ByteArrayValueSpan { start: start, count: end - start }
@@ -474,8 +498,9 @@ machine is_index_list_sorted_by_path(
     requires count <= indices.length
     requires position >= 1u64 && position <= count
     terminates by count - position
-    reaches none {
-    match position < count {
+    reaches none
+{
+    let outcome: bool8 = match position < count {
         false -> true,
         true -> {
             let prev_idx: u64 = indices[position - 1u64];
@@ -489,7 +514,8 @@ machine is_index_list_sorted_by_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_gt_by_path(
@@ -500,8 +526,9 @@ machine index_gt_by_path(
     right_idx: u64
 ) -> bool8
     requires leaf_count <= leaves.length
-    reaches none {
-    match left_idx < leaf_count && right_idx < leaf_count {
+    reaches none
+{
+    let outcome: bool8 = match left_idx < leaf_count && right_idx < leaf_count {
         false -> left_idx > right_idx,
         true -> {
             let cmp: i8 = compare_contents_paths(leaf_segs, leaves[left_idx].path, leaf_segs, leaves[right_idx].path);
@@ -510,7 +537,8 @@ machine index_gt_by_path(
                 false -> left_idx > right_idx
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_index_by_path(
@@ -525,7 +553,8 @@ machine sift_down_index_by_path(
     requires heap_len <= indices.length
     requires root < heap_len
     terminates by heap_len - root
-    reaches none {
+    reaches none
+{
     let remaining_after_root: u64 = (heap_len - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -552,7 +581,7 @@ machine sift_down_index_by_path(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_index_heap_loop(
@@ -567,7 +596,8 @@ machine build_index_heap_loop(
     requires count <= indices.length
     requires remaining <= count
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -575,7 +605,7 @@ machine build_index_heap_loop(
             sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, count, node);
             build_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count, node)
         }
-    }
+    };
 }
 
 machine extract_index_heap_loop(
@@ -588,7 +618,8 @@ machine extract_index_heap_loop(
     requires leaf_count <= leaves.length
     requires heap_len <= indices.length
     terminates by heap_len
-    reaches none {
+    reaches none
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -599,7 +630,7 @@ machine extract_index_heap_loop(
             sift_down_index_by_path(leaves, leaf_count, leaf_segs, indices, last, 0u64);
             extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, last)
         }
-    }
+    };
 }
 
 // O(N) already-sorted fast path with O(N log N) in-place heapsort fallback.
@@ -612,7 +643,8 @@ machine sort_indices_if_needed(
 )
     requires leaf_count <= leaves.length
     requires count <= indices.length
-    reaches none {
+    reaches none
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -623,7 +655,7 @@ machine sort_indices_if_needed(
                     extract_index_heap_loop(leaves, leaf_count, leaf_segs, indices, count)
                 }
             }
-    }
+    };
 }
 
 machine collect_visible_leaf_indices(
@@ -638,8 +670,9 @@ machine collect_visible_leaf_indices(
     requires written <= out_indices.length
     ensures result <= out_indices.length
     terminates by leaf_count - index
-    reaches none {
-    match index < leaf_count {
+    reaches none
+{
+    let outcome: u64 = match index < leaf_count {
         false -> written,
         true -> {
             let kind: u8 = leaves[index].kind;
@@ -656,7 +689,8 @@ machine collect_visible_leaf_indices(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine order_visible_contents_leaves(
@@ -667,7 +701,8 @@ public machine order_visible_contents_leaves(
 ) -> u64
     requires leaf_count <= leaves.length
     ensures result <= out_ordered_indices.length
-    reaches none {
+    reaches none
+{
     let visible_count: u64 = collect_visible_leaf_indices(leaves, leaf_count, 0u64, out_ordered_indices, 0u64);
     sort_indices_if_needed(leaves, leaf_count, leaf_segs, out_ordered_indices, visible_count);
     visible_count
@@ -688,8 +723,9 @@ machine collect_byte_array_indices_slice(
     ensures result.count <= sorted_indices.length
     ensures result.cursor == 0u64
     terminates by leaf_count - index
-    reaches none {
-    match index < leaf_count {
+    reaches none
+{
+    let outcome: ByteArrayPrefixCursorHeader = match index < leaf_count {
         false -> ByteArrayPrefixCursorHeader { count: written, cursor: 0u64, overflowed: overflowed },
         true ->
             match leaves[index].kind == CONTENTS_LEAF_BYTE_ARRAY {
@@ -703,7 +739,8 @@ machine collect_byte_array_indices_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine init_byte_array_prefix_cursor_into(
@@ -715,7 +752,8 @@ public machine init_byte_array_prefix_cursor_into(
     requires leaf_count <= leaves.length
     ensures result.count <= sorted_indices.length
     ensures result.cursor == 0u64
-    reaches none {
+    reaches none
+{
     let hdr: ByteArrayPrefixCursorHeader = collect_byte_array_indices_slice(leaves, leaf_count, 0u64, 0u64, sorted_indices, false);
     sort_indices_if_needed(leaves, leaf_count, leaf_segs, sorted_indices, hdr.count);
     hdr
@@ -737,8 +775,9 @@ machine advance_byte_array_cursor_slice_loop(
     requires cursor_pos <= count
     ensures result.cursor <= count
     terminates by remaining
-    reaches none {
-    match cursor_pos < count && remaining > 0u64 {
+    reaches none
+{
+    let outcome: ByteArrayPrefixCursorHeader = match cursor_pos < count && remaining > 0u64 {
         false -> ByteArrayPrefixCursorHeader { count: count, cursor: cursor_pos, overflowed: false },
         true -> {
             let leaf_index: u64 = sorted_indices[cursor_pos];
@@ -768,7 +807,8 @@ machine advance_byte_array_cursor_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine advance_byte_array_prefix_cursor_slice(
@@ -785,7 +825,8 @@ public machine advance_byte_array_prefix_cursor_slice(
     requires hdr.cursor <= hdr.count
     ensures hdr.count <= sorted_indices.length
     ensures hdr.cursor <= hdr.count
-    reaches none {
+    reaches none
+{
     let remaining: u64 = hdr.count - hdr.cursor;
     let stepped: ByteArrayPrefixCursorHeader = advance_byte_array_cursor_slice_loop(
         hdr.cursor,
@@ -811,15 +852,17 @@ machine any_value_has_backing(
     requires count <= value_kinds.length
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index < count {
+    reaches none
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match value_kinds[index] == CONTENTS_VALUE_BYTES || value_kinds[index] == CONTENTS_VALUE_ELEMENTS {
                 true -> true,
                 false -> any_value_has_backing(value_kinds, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data LeafInventory [copy] {
@@ -839,8 +882,9 @@ machine scan_leaf_inventory(
     requires deferred_array_count <= index
     ensures result.deferred_array_count <= leaf_count
     terminates by leaf_count - index
-    reaches none {
-    match index < leaf_count {
+    reaches none
+{
+    let outcome: LeafInventory = match index < leaf_count {
         false -> LeafInventory {
                 has_opaque_or_byte_field: has_opaque_or_byte_field,
                 deferred_array_count: deferred_array_count
@@ -854,7 +898,8 @@ machine scan_leaf_inventory(
             };
             scan_leaf_inventory(leaves, leaf_count, index + 1u64, next_opaque, next_deferred)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_contents_admission(
@@ -871,8 +916,9 @@ public machine validate_structural_contents_admission(
     requires value_count <= value_paths.length
     requires value_count <= value_kinds.length
     requires leaf_count <= leaves.length
-    reaches none {
-    match verify_contents_paths_strictly_sorted(value_paths, value_count, value_segs) {
+    reaches none
+{
+    let outcome: u8 = match verify_contents_paths_strictly_sorted(value_paths, value_count, value_segs) {
         false -> CONTENTS_ERR_UNSORTED_OR_DUPLICATE_PATHS,
         true ->
             match plan_has_count && plan_leaf_count != value_count {
@@ -896,7 +942,8 @@ public machine validate_structural_contents_admission(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors per-(leaf, value) staging dispatch (`contents.rs:351-405`).
@@ -906,8 +953,9 @@ public machine classify_contents_leaf_staging(
     path_matches: bool8,
     inside_byte_array: bool8
 ) -> LeafStageDispatch
-    reaches none {
-    match path_matches {
+    reaches none
+{
+    let outcome: LeafStageDispatch = match path_matches {
         false -> LeafStageDispatch {
                 status: CONTENTS_ERR_PATH_MISMATCH,
                 action: STAGE_ACTION_NONE
@@ -949,7 +997,8 @@ public machine classify_contents_leaf_staging(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `bind_zeroed_sequences` guards (`contents.rs:138-184`).
@@ -964,8 +1013,9 @@ public machine validate_bind_zeroed_sequence_override(
     destination_view_exists: bool8,
     destination_view_len: u64
 ) -> u8
-    reaches none {
-    match argument_is_zero_initialized {
+    reaches none
+{
+    let outcome: u8 = match argument_is_zero_initialized {
         false -> CONTENTS_ERR_ZEROED_ARG_REQUIRED,
         true ->
             match receiver_exists {
@@ -992,7 +1042,8 @@ public machine validate_bind_zeroed_sequence_override(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `immutable_contents_root` (`contents.rs:448-485`).
@@ -1002,8 +1053,9 @@ public machine validate_immutable_contents_root(
     declared_path_resolved: bool8,
     memberships_disjoint_from_write: bool8
 ) -> u8
-    reaches none {
-    match root_qualifications_empty && root_projected_qualifications_empty {
+    reaches none
+{
+    let outcome: u8 = match root_qualifications_empty && root_projected_qualifications_empty {
         true -> CONTENTS_STATUS_OK,
         false ->
             match declared_path_resolved {
@@ -1014,7 +1066,8 @@ public machine validate_immutable_contents_root(
                         true -> CONTENTS_STATUS_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `stage_immutable_sequence_contents` roster guards (`contents.rs:502-527`).
@@ -1028,8 +1081,9 @@ machine all_sequence_paths_in_range(
     requires count <= paths.length
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index < count {
+    reaches none
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let span: ContentsPathSpan = paths[index];
@@ -1045,7 +1099,8 @@ machine all_sequence_paths_in_range(
                 true -> all_sequence_paths_in_range(paths, count, segs, sequence_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_immutable_sequence_contents_roster(
@@ -1062,8 +1117,9 @@ public machine validate_immutable_sequence_contents_roster(
     value_segs: @[ContentsPathSegment]
 ) -> u8
     requires value_count <= value_paths.length
-    reaches none {
-    match is_immutable_element_view {
+    reaches none
+{
+    let outcome: u8 = match is_immutable_element_view {
         false -> CONTENTS_ERR_IMMUTABLE_BACKING_REQUIRED,
         true -> {
             let roster_ok: bool8 = root_qualifications_empty && root_projected_qualifications_empty && !decl_owns_linear_claim && !element_owns_linear_claim
@@ -1074,7 +1130,8 @@ public machine validate_immutable_sequence_contents_roster(
                 true -> CONTENTS_STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `stage_immutable_contents` (`contents.rs:551-629`).
@@ -1087,8 +1144,9 @@ public machine validate_immutable_byte_contents(
     byte_predicates_hold: bool8,
     penultimate_segment_is_case: bool8
 ) -> ImmutableByteStageResult
-    reaches none {
-    match !root_qualifications_empty || !root_projected_qualifications_empty {
+    reaches none
+{
+    let outcome: ImmutableByteStageResult = match !root_qualifications_empty || !root_projected_qualifications_empty {
         true ->
             ImmutableByteStageResult {
                 status: CONTENTS_ERR_QUALIFIED_IMMUTABLE_CONTENTS,
@@ -1142,7 +1200,8 @@ public machine validate_immutable_byte_contents(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1168,7 +1227,8 @@ public data EntryDescriptionHeader [copy] {
 
 public machine entry_scratch_slot_empty(
 ) -> EntryScratchSlot
-    reaches none {
+    reaches none
+{
     EntryScratchSlot { has_buffer: false, buffer_id: 0u64, capacity_leaves: 0u64 }
 }
 
@@ -1176,8 +1236,9 @@ public machine entry_scratch_slot_empty(
 public machine entry_scratch_max_idle_leaves(
     leaf_byte_size: u64
 ) -> u64
-    reaches none {
-    match leaf_byte_size == 0u64 {
+    reaches none
+{
+    transition leaf_byte_size == 0u64 {
         true -> 0u64,
         false -> ENTRY_SCRATCH_MAX_IDLE_BYTES / leaf_byte_size
     }
@@ -1189,8 +1250,9 @@ public machine entry_scratch_max_idle_leaves(
 public machine entry_scratch_acquire(
     slot: @mutable EntryScratchSlot
 ) -> EntryDescriptionHeader
-    reaches none {
-    match slot.has_buffer {
+    reaches none
+{
+    let outcome: EntryDescriptionHeader = match slot.has_buffer {
         false -> EntryDescriptionHeader { .. },
         true -> {
             let taken_id: u64 = slot.buffer_id;
@@ -1200,7 +1262,8 @@ public machine entry_scratch_acquire(
             slot.capacity_leaves = 0u64;
             EntryDescriptionHeader { buffer_id: taken_id, capacity_leaves: taken_cap, .. }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `EntryDescription::drop`: clears leaves/flags, refuses to retain
@@ -1212,7 +1275,8 @@ public machine entry_scratch_release(
     entry: @mutable EntryDescriptionHeader,
     leaf_byte_size: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let capacity: u64 = entry.capacity_leaves;
     let buf_id: u64 = entry.buffer_id;
     entry.leaf_count = 0u64;
@@ -1221,7 +1285,7 @@ public machine entry_scratch_release(
     entry.buffer_id = 0u64;
     entry.capacity_leaves = 0u64;
     let max_leaves: u64 = entry_scratch_max_idle_leaves(leaf_byte_size);
-    match capacity == 0u64 || capacity > max_leaves {
+    let outcome: bool8 = match capacity == 0u64 || capacity > max_leaves {
         true -> false,
         false ->
             match slot.has_buffer && slot.capacity_leaves > capacity {
@@ -1233,5 +1297,6 @@ public machine entry_scratch_release(
                     true
                 }
             }
-    }
+    };
+    outcome
 }

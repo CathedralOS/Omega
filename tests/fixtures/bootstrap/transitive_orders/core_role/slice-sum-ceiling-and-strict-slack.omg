@@ -8,8 +8,12 @@ machine append(dst: @mutable [u8; 16], pos: @mutable u64, s: @[u8]) terminates? 
     requires base <= 16, s.length <= 16 - base terminates? {
         transition i < s.length {
             true -> step(dst, base, s, i, pos),
-            _ -> { $pos = base + s.length; }
+            _ -> walk_finish(base, s, i, pos)
         }
+
+        machine walk_finish(base: u64, s: @[u8], i: u64, pos: @mutable u64)
+    requires base <= 16, s.length <= 16 - base terminates?
+            requires i >= s.length { $pos = base + s.length; }
     }
     machine step(dst: @mutable [u8; 16], base: u64, s: @[u8], i: u64, pos: @mutable u64)
     requires base <= 16, s.length <= 16 - base, i < s.length terminates? {
@@ -22,5 +26,5 @@ machine main() -> u8 terminates? {
     mutable p: u64 = 0;
     append(@mutable out, @mutable p, "ab");
     append(@mutable out, @mutable p, "cd");
-    match p == 4 && out[0] == 97 && out[3] == 100 { true -> 42, _ -> 7 }
+    transition p == 4 && out[0] == 97 && out[3] == 100 { true -> 42, _ -> 7 }
 }

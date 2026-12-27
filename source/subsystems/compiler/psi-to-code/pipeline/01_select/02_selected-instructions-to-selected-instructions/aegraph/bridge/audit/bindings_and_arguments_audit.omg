@@ -193,15 +193,17 @@ machine contains_u32_loop(
 ) -> bool8
     requires cursor <= limit
     requires limit <= values.length
-    terminates by limit - cursor {
-    match cursor < limit {
+    terminates by limit - cursor
+{
+    let outcome: bool8 = match cursor < limit {
         true ->
             match values[cursor] == target {
                 true -> true,
                 false -> contains_u32_loop(values, cursor + 1u64, limit, target)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -212,15 +214,17 @@ machine contains_u64_loop(
 ) -> bool8
     requires cursor <= limit
     requires limit <= values.length
-    terminates by limit - cursor {
-    match cursor < limit {
+    terminates by limit - cursor
+{
+    let outcome: bool8 = match cursor < limit {
         true ->
             match values[cursor] == target {
                 true -> true,
                 false -> contains_u64_loop(values, cursor + 1u64, limit, target)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_region_site_by_write_loop(
@@ -229,8 +233,9 @@ machine find_region_site_by_write_loop(
     destination: u32
 ) -> u64
     requires site_index <= region.length
-    terminates by region.length - site_index {
-    match site_index < region.length {
+    terminates by region.length - site_index
+{
+    let outcome: u64 = match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
             match site.write_count == 1u8 && site.write0 == destination {
@@ -239,7 +244,8 @@ machine find_region_site_by_write_loop(
             }
         },
         false -> region.length
-    }
+    };
+    outcome
 }
 
 machine check_scratch_conflict_loop(
@@ -251,8 +257,9 @@ machine check_scratch_conflict_loop(
 ) -> u8
     requires cursor <= count
     requires count <= scratch.length
-    terminates by count - cursor {
-    match cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u8 = match cursor < count {
         true -> {
             let entry: ScratchAllocation = scratch[cursor];
             match entry.register_id == destination {
@@ -265,7 +272,8 @@ machine check_scratch_conflict_loop(
             }
         },
         false -> BIND_STATUS_OK
-    }
+    };
+    outcome
 }
 
 machine op_slices_equal_loop(
@@ -277,8 +285,9 @@ machine op_slices_equal_loop(
     byte_length: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset < byte_length {
         true -> {
             let left_index: u64 = left_start +% offset;
             let right_index: u64 = right_start +% offset;
@@ -292,7 +301,8 @@ machine op_slices_equal_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_ops_to_slice_loop(
@@ -304,8 +314,9 @@ machine copy_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset < byte_length {
         true -> {
             let src_index: u64 = start +% offset;
             let dst_index: u64 = $dst_count;
@@ -319,7 +330,8 @@ machine copy_ops_to_slice_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine append_unique_ops_to_slice_loop(
@@ -331,8 +343,9 @@ machine append_unique_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset < byte_length {
         true -> {
             let src_index: u64 = start +% offset;
             match src_index < pool.length {
@@ -360,7 +373,8 @@ machine append_unique_ops_to_slice_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine append_region_ops_to_slice_loop(
@@ -371,8 +385,9 @@ machine append_region_ops_to_slice_loop(
     dst_count: @mutable u64
 ) -> bool8
     requires site_index <= region.length
-    terminates by region.length - site_index {
-    match site_index < region.length {
+    terminates by region.length - site_index
+{
+    let outcome: bool8 = match site_index < region.length {
         true -> {
             let site: BindingSite = region[site_index];
             let ok: bool8 = append_unique_ops_to_slice_loop(region_ops, site.operation_start as u64, 0u64, site.operation_len as u64, destination, dst_count);
@@ -382,7 +397,8 @@ machine append_region_ops_to_slice_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // O(N) non-decreasing fast-path + O(N log N) in-place max-heapsort for `u64` prefix.
@@ -393,15 +409,17 @@ machine u64_prefix_is_sorted_loop(
 ) -> bool8
     requires count <= values.length
     requires index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match values[index] < values[index - 1u64] {
                 true -> false,
                 false -> u64_prefix_is_sorted_loop(values, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_prefix_sift_down(
@@ -411,9 +429,10 @@ machine u64_prefix_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -428,7 +447,7 @@ machine u64_prefix_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_value: u64 = values[root_index];
@@ -438,7 +457,7 @@ machine u64_prefix_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine u64_prefix_heapify_loop(
@@ -448,7 +467,8 @@ machine u64_prefix_heapify_loop(
 )
     requires heap_size <= values.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -456,7 +476,7 @@ machine u64_prefix_heapify_loop(
             u64_prefix_sift_down(values, heap_size, root_index);
             u64_prefix_heapify_loop(values, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine u64_prefix_extract_loop(
@@ -464,7 +484,8 @@ machine u64_prefix_extract_loop(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -475,7 +496,7 @@ machine u64_prefix_extract_loop(
             u64_prefix_sift_down(values, last_index, 0u64);
             u64_prefix_extract_loop(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_prefix_loop(
@@ -484,7 +505,8 @@ machine sort_u64_prefix_loop(
     count: u64
 )
     requires cursor <= count
-    requires count <= values.length {
+    requires count <= values.length
+{
     match count <= 1u64 {
         true -> {},
         false ->
@@ -495,7 +517,7 @@ machine sort_u64_prefix_loop(
                     u64_prefix_extract_loop(values, count);
                 }
             }
-    }
+    };
 }
 
 data PlacementRowStep [copy] {
@@ -541,7 +563,7 @@ machine verify_ops_provenance_match(
         true -> copy_ops_to_slice_loop(retained_ops, row_op_start, 0u64, row_op_len, actual_ops, @mutable act_count),
         false -> false
     };
-    match !ok_act {
+    let outcome: u8 = match !ok_act {
         true -> BIND_STATUS_CAPACITY,
         false ->
             match exp_count != act_count || exp_count > expected_ops.length || act_count > actual_ops.length {
@@ -555,7 +577,8 @@ machine verify_ops_provenance_match(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_original_placement_row(
@@ -568,7 +591,7 @@ machine check_original_placement_row(
     actual_ops: @mutable [u64]
 ) -> PlacementRowStep {
     let site_index: u64 = find_region_site_by_write_loop(region, 0u64, row.destination_register);
-    match site_index >= region.length {
+    let outcome: PlacementRowStep = match site_index >= region.length {
         true -> placement_step_err(BIND_STATUS_UNRELATED_OVERWRITE),
         false -> {
             let site: BindingSite = region[site_index];
@@ -614,7 +637,8 @@ machine check_original_placement_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scratch_placement_row(
@@ -629,7 +653,7 @@ machine check_scratch_placement_row(
     scratch: @mutable [ScratchAllocation],
     scratch_count: @mutable u64
 ) -> PlacementRowStep {
-    match row.instruction_id <= largest_input_id {
+    let outcome: PlacementRowStep = match row.instruction_id <= largest_input_id {
         true -> placement_step_err(BIND_STATUS_SCRATCH_OVERWRITES_INPUT),
         false -> {
             let cur_scratch: u64 = $scratch_count;
@@ -675,7 +699,8 @@ machine check_scratch_placement_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_placement_rows_loop(
@@ -695,8 +720,9 @@ machine check_placement_rows_loop(
     scratch_count: @mutable u64
 ) -> u8
     requires row_index <= retained.length
-    terminates by retained.length - row_index {
-    match row_index < retained.length {
+    terminates by retained.length - row_index
+{
+    let outcome: u8 = match row_index < retained.length {
         true -> {
             let row: RetainedPlacementRow = retained[row_index];
             let cur_written: u64 = $written_count;
@@ -757,7 +783,8 @@ machine check_placement_rows_loop(
                 true -> BIND_STATUS_OK,
                 false -> BIND_STATUS_MISSING_CARRIER
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `bindings.rs::check_placement`.
@@ -805,15 +832,17 @@ machine find_block_for_position_loop(
     position: u32
 ) -> u64
     requires block_index <= block_starts.length
-    terminates by block_starts.length - block_index {
-    match block_index < block_starts.length {
+    terminates by block_starts.length - block_index
+{
+    let outcome: u64 = match block_index < block_starts.length {
         true ->
             match block_starts[block_index] <= position {
                 true -> find_block_for_position_loop(block_starts, block_index + 1u64, position),
                 false -> block_index
             },
         false -> block_starts.length
-    }
+    };
+    outcome
 }
 
 machine check_scalar_producer_in_block(
@@ -822,7 +851,7 @@ machine check_scalar_producer_in_block(
     block_starts: @[u32]
 ) -> u8 {
     let upper_block: u64 = find_block_for_position_loop(block_starts, 0u64, call_position);
-    match upper_block == 0u64 || upper_block > block_starts.length {
+    let outcome: u8 = match upper_block == 0u64 || upper_block > block_starts.length {
         true -> BIND_STATUS_SCALAR_PRODUCER_OUTSIDE_BLOCK,
         false -> {
             let block_start: u32 = block_starts[upper_block - 1u64];
@@ -831,7 +860,8 @@ machine check_scalar_producer_in_block(
                 false -> BIND_STATUS_SCALAR_PRODUCER_OUTSIDE_BLOCK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_one_scalar_input(
@@ -841,7 +871,7 @@ machine check_one_scalar_input(
     block_starts: @[u32]
 ) -> u8 {
     let reg_index: u64 = input.register_id as u64;
-    match reg_index >= registers.length {
+    let outcome: u8 = match reg_index >= registers.length {
         true -> BIND_STATUS_AMBIGUOUS_SCALAR_INPUT,
         false -> {
             let register: BindingRegister = registers[reg_index];
@@ -860,7 +890,8 @@ machine check_one_scalar_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_inputs_loop(
@@ -871,8 +902,9 @@ machine check_scalar_inputs_loop(
     block_starts: @[u32]
 ) -> u8
     requires input_index <= inputs.length
-    terminates by inputs.length - input_index {
-    match input_index < inputs.length {
+    terminates by inputs.length - input_index
+{
+    let outcome: u8 = match input_index < inputs.length {
         true -> {
             let status: u8 = check_one_scalar_input(inputs[input_index], registers, rows, block_starts);
             match status == BIND_STATUS_OK {
@@ -881,7 +913,8 @@ machine check_scalar_inputs_loop(
             }
         },
         false -> BIND_STATUS_OK
-    }
+    };
+    outcome
 }
 
 public machine check_scalar_inputs(
@@ -901,8 +934,9 @@ public machine copied_zero(
     registers: @[BindingRegister],
     rows: @[BindingSite]
 ) -> bool8
-    terminates by depth_left {
-    match depth_left == 0u64 {
+    terminates by depth_left
+{
+    let outcome: bool8 = match depth_left == 0u64 {
         true -> false,
         false -> {
             let reg_index: u64 = register_id as u64;
@@ -931,7 +965,8 @@ public machine copied_zero(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine s128_eq(
@@ -945,7 +980,8 @@ machine unsigned_mask_u64(
     width: u64
 ) -> u64
     requires width >= 1u64
-    requires width < 64u64 {
+    requires width < 64u64
+{
     BIND_ALL_ONES_U64 >>(64u64 - width)
 }
 
@@ -956,14 +992,15 @@ machine s128_range_le(
     b_high: |av|::Signed128
 ) -> bool8 {
     let cmp_low: i8 = |av|::s128_cmp(a_low, b_low);
-    match cmp_low < 0i8 {
+    let outcome: bool8 = match cmp_low < 0i8 {
         true -> true,
         false ->
             match cmp_low > 0i8 {
                 true -> false,
                 false -> |av|::s128_cmp(a_high, b_high) <= 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine and_operand_bound(
@@ -980,7 +1017,7 @@ machine and_operand_bound(
         high: |av|::s128_zero()
     };
     let reg_index: u64 = input_reg as u64;
-    match reg_index >= registers.length {
+    let outcome: CarrierBoundsResult = match reg_index >= registers.length {
         true -> none_res,
         false -> {
             let operand: BindingRegister = registers[reg_index];
@@ -1003,7 +1040,8 @@ machine and_operand_bound(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_carrier_frame(
@@ -1016,7 +1054,7 @@ machine apply_carrier_frame(
         high: |av|::s128_zero()
     };
     let width: u64 = frame.unsigned_width as u64;
-    match width >= 1u64 && width < 64u64 {
+    let outcome: CarrierBoundsResult = match width >= 1u64 && width < 64u64 {
         true -> {
             let mask_u64: u64 = unsigned_mask_u64(width);
             let max_s128: |av|::Signed128 = |av|::s128_from_u64(mask_u64);
@@ -1099,7 +1137,8 @@ machine apply_carrier_frame(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine unwind_carrier_frames_loop(
@@ -1108,15 +1147,17 @@ machine unwind_carrier_frames_loop(
     current: CarrierBoundsResult
 ) -> CarrierBoundsResult
     requires frame_count <= frames.length
-    terminates by frame_count {
-    match frame_count == 0u64 {
+    terminates by frame_count
+{
+    let outcome: CarrierBoundsResult = match frame_count == 0u64 {
         true -> current,
         false -> {
             let next_count: u64 = frame_count - 1u64;
             let updated: CarrierBoundsResult = apply_carrier_frame(frames[next_count], current);
             unwind_carrier_frames_loop(frames, next_count, updated)
         }
-    }
+    };
+    outcome
 }
 
 data CarrierDescendStep [copy] {
@@ -1165,7 +1206,7 @@ machine carrier_and_leaf(
     registers: @[BindingRegister],
     rows: @[BindingSite]
 ) -> CarrierBoundsResult {
-    match site.read_count == 2u8 && (site.read0 as u64) < registers.length && (site.read1 as u64) < registers.length {
+    let outcome: CarrierBoundsResult = match site.read_count == 2u8 && (site.read0 as u64) < registers.length && (site.read1 as u64) < registers.length {
         false -> carrier_none(),
         true -> {
             let left_reg: BindingRegister = registers[site.read0 as u64];
@@ -1190,13 +1231,14 @@ machine carrier_and_leaf(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine carrier_sign_extend_leaf(
     site_kind: u8
 ) -> CarrierBoundsResult {
-    match site_kind == BIND_SITE_SIGN_EXTEND_I8 {
+    let outcome: CarrierBoundsResult = match site_kind == BIND_SITE_SIGN_EXTEND_I8 {
         true -> CarrierBoundsResult {
                 found: true,
                 low: |av|::s128_from_i64_bits(0xFFFFFFFFFFFFFF80u64),
@@ -1220,7 +1262,8 @@ machine carrier_sign_extend_leaf(
                         false -> carrier_none()
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine step_carrier_unary_signed(
@@ -1229,7 +1272,7 @@ machine step_carrier_unary_signed(
     earlier: bool8,
     has_room: bool8
 ) -> CarrierDescendStep {
-    match !earlier {
+    let outcome: CarrierDescendStep = match !earlier {
         true -> carrier_step_leaf(carrier_none()),
         false -> {
             let sext: CarrierBoundsResult = carrier_sign_extend_leaf(site.kind);
@@ -1245,7 +1288,8 @@ machine step_carrier_unary_signed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_carrier_unary(
@@ -1256,7 +1300,7 @@ machine step_carrier_unary(
     has_room: bool8
 ) -> CarrierDescendStep {
     let parent_reg_id: u32 = site.read0;
-    match site.read_count == 1u8 && (parent_reg_id as u64) < registers.length {
+    let outcome: CarrierDescendStep = match site.read_count == 1u8 && (parent_reg_id as u64) < registers.length {
         false -> carrier_step_leaf(carrier_none()),
         true -> {
             let parent_reg: BindingRegister = registers[parent_reg_id as u64];
@@ -1287,7 +1331,8 @@ machine step_carrier_unary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_carrier_register(
@@ -1299,7 +1344,7 @@ machine step_carrier_register(
     rows: @[BindingSite],
     has_room: bool8
 ) -> CarrierDescendStep {
-    match register.definition_count != 1u32 {
+    let outcome: CarrierDescendStep = match register.definition_count != 1u32 {
         true -> carrier_step_leaf(carrier_none()),
         false ->
             match register.has_literal {
@@ -1325,7 +1370,8 @@ machine step_carrier_register(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine carrier_bounds_descend_loop(
@@ -1338,9 +1384,10 @@ machine carrier_bounds_descend_loop(
     carrier_frames: @mutable [CarrierFrame]
 ) -> CarrierBoundsResult
     requires frame_count <= carrier_frames.length
-    terminates by depth_left {
+    terminates by depth_left
+{
     let reg_index: u64 = source_reg as u64;
-    match depth_left == 0u64 || reg_index >= registers.length {
+    let outcome: CarrierBoundsResult = match depth_left == 0u64 || reg_index >= registers.length {
         true -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, carrier_none()),
         false -> {
             let step: CarrierDescendStep = step_carrier_register(
@@ -1360,7 +1407,8 @@ machine carrier_bounds_descend_loop(
                 false -> unwind_carrier_frames_loop(@carrier_frames[..], frame_count, step.leaf)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `bindings.rs::carrier_bounds` supporting
@@ -1392,8 +1440,9 @@ machine all_copies_with_op_loop(
     expected_op: u64
 ) -> bool8
     requires cursor <= end
-    terminates by end - cursor {
-    match cursor < end {
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor < end {
         true ->
             match cursor < rows.length && cursor < row_ops.length {
                 true ->
@@ -1404,7 +1453,8 @@ machine all_copies_with_op_loop(
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine anchor_matches_compare(
@@ -1416,7 +1466,7 @@ machine anchor_matches_compare(
     rows: @[BindingSite],
     row_single_op: @[u64]
 ) -> bool8 {
-    match abs_offset < row_single_op.length && abs_end < rows.length && abs_end < row_single_op.length && abs_start <= abs_end {
+    let outcome: bool8 = match abs_offset < row_single_op.length && abs_end < rows.length && abs_end < row_single_op.length && abs_start <= abs_end {
         false -> false,
         true -> {
             let compare: BindingSite = rows[abs_end];
@@ -1430,7 +1480,8 @@ machine anchor_matches_compare(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine anchor_identifies(
@@ -1442,7 +1493,7 @@ public machine anchor_identifies(
     rows: @[BindingSite],
     row_single_op: @[u64]
 ) -> bool8 {
-    match anchor.kind == ANCHOR_LEAF {
+    let outcome: bool8 = match anchor.kind == ANCHOR_LEAF {
         true -> true,
         false ->
             match anchor.kind == ANCHOR_NESTED {
@@ -1481,7 +1532,8 @@ public machine anchor_identifies(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_argument_slot_loop(
@@ -1492,8 +1544,9 @@ machine find_argument_slot_loop(
     slot_index: u32
 ) -> u64
     requires cursor <= slots.length
-    terminates by slots.length - cursor {
-    match cursor < slots.length {
+    terminates by slots.length - cursor
+{
+    let outcome: u64 = match cursor < slots.length {
         true -> {
             let item: ForwardedArgumentSlot = slots[cursor];
             match item.caller_id == caller_id && item.operation_id == operation_id && item.slot_index == slot_index {
@@ -1502,13 +1555,14 @@ machine find_argument_slot_loop(
             }
         },
         false -> slots.length
-    }
+    };
+    outcome
 }
 
 machine saturating_inc_u64(
     value: u64
 ) -> u64 {
-    match 1u64 <= 18446744073709551615u64 - value {
+    transition 1u64 <= 18446744073709551615u64 - value {
         true -> value + 1u64,
         false -> 18446744073709551615u64
     }
@@ -1548,7 +1602,8 @@ machine record_forwarded_slot_observation(
     unresolved_disagreements: @mutable u64,
     disagreements: @mutable u64
 )
-    requires slot_pos < slots.length {
+    requires slot_pos < slots.length
+{
     let arg_slot: ForwardedArgumentSlot = slots[slot_pos];
     let agrees: bool8 = forwarded_slot_agrees(arg_slot, row, def_row, result_meta, incoming_meta, parent_meta);
     let identified: bool8 = anchor_identifies(arg_slot.anchor, block_start, body_len, offset, row.write0, rows, row_single_op);
@@ -1574,7 +1629,7 @@ machine record_forwarded_slot_observation(
                     $disagreements = saturating_inc_u64($disagreements);
                 }
             }
-    }
+    };
 }
 
 machine observe_matched_slot_row(
@@ -1603,7 +1658,8 @@ machine observe_matched_slot_row(
     requires dst_index <
     registers.length
     requires src_index < reg_origins.length
-    requires slot_pos < slots.length {
+    requires slot_pos < slots.length
+{
     let prior_reg: BindingRegister = registers[src_index];
     let dst_reg: BindingRegister = registers[dst_index];
     match prior_reg.has_copy && prior_reg.has_producer && prior_reg.definition_count == 1u32 && dst_reg.definition_count == 1u32 {
@@ -1645,7 +1701,7 @@ machine observe_matched_slot_row(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine observe_one_block_row(
@@ -1720,7 +1776,7 @@ machine observe_one_block_row(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine observe_block_rows_loop(
@@ -1741,8 +1797,9 @@ machine observe_block_rows_loop(
     disagreements: @mutable u64
 )
     requires offset <= body_len
-    terminates by body_len - offset {
-    transition offset < body_len {
+    terminates by body_len - offset
+{
+    match offset < body_len {
         true -> {
             observe_one_block_row(
                 caller_id,
@@ -1780,7 +1837,7 @@ machine observe_block_rows_loop(
             )
         },
         false -> {}
-    }
+    };
 }
 
 machine observe_blocks_loop(
@@ -1801,8 +1858,9 @@ machine observe_blocks_loop(
     requires block_index <=
     blocks.length
     terminates by
-    blocks.length - block_index {
-    transition block_index < blocks.length {
+    blocks.length - block_index
+{
+    match block_index < blocks.length {
         true -> {
             let block: ArgumentBlockMeta = blocks[block_index];
             match !block.is_stop && block.has_single_terminator_op && block.end_row > block.start_row {
@@ -1846,7 +1904,7 @@ machine observe_blocks_loop(
             )
         },
         false -> {}
-    }
+    };
 }
 
 machine tally_argument_slots_loop(
@@ -1856,8 +1914,9 @@ machine tally_argument_slots_loop(
     observations: u64
 ) -> ArgumentAuditSummary
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    match slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: ArgumentAuditSummary = match slot_index < slots.length {
         true -> {
             let obs: u64 = slots[slot_index].observations as u64;
             let next_checked: u64 = match obs > 0u64 {
@@ -1874,7 +1933,8 @@ machine tally_argument_slots_loop(
                 unresolved_disagreements: 0u64,
                 disagreements: 0u64
             }
-    }
+    };
+    outcome
 }
 
 public machine observe_forwarded_arguments(
@@ -1964,7 +2024,7 @@ machine validate_foreign_chain_step(
     registers: @[BindingRegister],
     reg_origins: @[RegisterOriginMeta]
 ) -> ForeignChainStep {
-    match writer.write_count == 1u8 && writer.write0 == current_register {
+    let outcome: ForeignChainStep = match writer.write_count == 1u8 && writer.write0 == current_register {
         false -> foreign_chain_step_err(BIND_STATUS_FOREIGN_REDIRECTED_RETURN),
         true -> {
             let reg_idx: u64 = current_register as u64;
@@ -1997,7 +2057,8 @@ machine validate_foreign_chain_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_foreign_return_chain(
@@ -2012,13 +2073,14 @@ machine walk_foreign_return_chain(
 ) -> ForeignResultCheck
     requires call_index <= site_index
     requires site_index < sites.length
-    terminates by site_index - call_index {
+    terminates by site_index - call_index
+{
     let writer: BindingSite = sites[site_index];
     let step: ForeignChainStep = validate_foreign_chain_step(writer, site_index, current_register, expected_value, expected_type, registers, reg_origins);
-    match step.status != BIND_STATUS_OK {
+    let outcome: ForeignResultCheck = match step.status != BIND_STATUS_OK {
         true -> foreign_result_err(step.status),
         false -> {
-            transition site_index > call_index {
+            match site_index > call_index {
                 true ->
                     match writer.kind == BIND_SITE_COPY_I64 && writer.read_count == 1u8 && step.has_copy && step.copy_source == writer.read0 {
                         false -> foreign_result_err(BIND_STATUS_FOREIGN_UNVERIFIED_OP),
@@ -2037,7 +2099,8 @@ machine walk_foreign_return_chain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_foreign_call(
@@ -2046,7 +2109,7 @@ machine matches_foreign_call(
     operation_id: u64
 ) -> bool8 {
     let start: u64 = call.operation_start as u64;
-    match call.kind == BIND_SITE_NORMALIZED_FOREIGN_CALL && call.operation_len == 1u32 && start < region_ops.length {
+    transition call.kind == BIND_SITE_NORMALIZED_FOREIGN_CALL && call.operation_len == 1u32 && start < region_ops.length {
         false -> false,
         true -> region_ops[start] == operation_id
     }
@@ -2063,8 +2126,9 @@ machine verify_foreign_return_kind(
     reg_origins: @[RegisterOriginMeta]
 ) -> ForeignResultCheck
     requires call_index < term_index
-    requires term_index < sites.length {
-    match expected.operation_kind == |evidence|::SCALAR {
+    requires term_index < sites.length
+{
+    let outcome: ForeignResultCheck = match expected.operation_kind == |evidence|::SCALAR {
         false -> {
             let valid_unit: bool8 = expected.operation_kind == |evidence|::UNIT && expected.declaration_kind == |evidence|::UNIT && expected.return_kind == |evidence|::UNIT
                 && expected.returned_value == 0u64 && expected.scalar_value_id == 0u64 && expected.scalar_type == 0u8 && call.write_count == 0u8
@@ -2098,7 +2162,8 @@ machine verify_foreign_return_kind(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Follow every selected return copy back to the call. Compare each writer
@@ -2112,7 +2177,7 @@ public machine verify_foreign_result_chain(
     registers: @[BindingRegister],
     reg_origins: @[RegisterOriginMeta]
 ) -> ForeignResultCheck {
-    match block_count == 1u64 {
+    let outcome: ForeignResultCheck = match block_count == 1u64 {
         false -> foreign_result_err(BIND_STATUS_FOREIGN_REQUIRES_ONE_BLOCK),
         true ->
             match call_index < sites.length && call_index + 1u64 < sites.length {
@@ -2131,7 +2196,8 @@ public machine verify_foreign_result_chain(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Foreign structural pointer export verification (`retained/foreign.rs`, #18062)
@@ -2211,7 +2277,7 @@ public machine foreign_wrapper_argument_view(
     architecture: u8,
     argument_index: u64
 ) -> u32 {
-    match architecture == FOREIGN_ARCH_X86_64 {
+    let outcome: u32 = match architecture == FOREIGN_ARCH_X86_64 {
         true ->
             match argument_index {
                 0u64 -> 24u32,
@@ -2227,7 +2293,8 @@ public machine foreign_wrapper_argument_view(
                 true -> (argument_index as u32) * 2u32,
                 false -> 0u32
             }
-    }
+    };
+    outcome
 }
 
 machine foreign_export_err(
@@ -2249,7 +2316,7 @@ public machine validate_foreign_wrapper_export(
     let borrow_ok: bool8 = input.has_valid_parameter_order && input.actual_path_empty && borrow_access_ok && input.actual_access == input.formal_access
         && input.actual_place == input.param_place && input.param_position == input.param_ordinal && input.param_access == input.actual_access
         && input.param_structural_type == input.formal_structural_type && input.formal_is_primitive_scalar;
-    match !borrow_ok {
+    let outcome: ForeignWrapperExportResult = match !borrow_ok {
         true -> foreign_export_err(BIND_STATUS_FOREIGN_EXPORT_INVALID_BORROW),
         false ->
             match !input.all_scalars_single_register_int || !input.all_prior_structurals_borrowed_scalar || !input.descriptor_placement_matches
@@ -2276,7 +2343,8 @@ public machine validate_foreign_wrapper_export(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_foreign_exports_loop(
@@ -2286,8 +2354,9 @@ machine verify_foreign_exports_loop(
 ) -> u8
     requires observed.length == expected.length
     requires index <= expected.length
-    terminates by expected.length - index {
-    match index >= expected.length {
+    terminates by expected.length - index
+{
+    let outcome: u8 = match index >= expected.length {
         true -> BIND_STATUS_OK,
         false -> {
             let obs: ObservedForeignPointer = observed[index];
@@ -2305,7 +2374,8 @@ machine verify_foreign_exports_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Foreign::check_exports` (`retained/foreign.rs`, #18062).
@@ -2313,7 +2383,7 @@ public machine verify_foreign_pointer_exports(
     observed: @[ObservedForeignPointer],
     expected: @[ForeignExportSpec]
 ) -> u8 {
-    match observed.length != expected.length {
+    transition observed.length != expected.length {
         true -> BIND_STATUS_FOREIGN_EXPORT_COUNT,
         false -> verify_foreign_exports_loop(observed, expected, 0u64)
     }
@@ -2325,14 +2395,15 @@ public machine masked_store_guard_threshold(
     is_increment: bool8,
     mask_bits: u8
 ) -> u8 {
-    match is_increment {
+    let outcome: u8 = match is_increment {
         false -> 1u8,
         true ->
             match mask_bits == 0u8 || mask_bits >= 8u8 {
                 true -> 0u8,
                 false -> (1u8 << mask_bits) - 1u8
             }
-    }
+    };
+    outcome
 }
 
 // Exact signed-displacement interval overlap check:
@@ -2344,7 +2415,7 @@ public machine displacement_interval_overlaps_field(
     field_offset: u64,
     field_end: u64
 ) -> bool8 {
-    match write_width_bytes == 0u64 || field_offset >= field_end {
+    let outcome: bool8 = match write_width_bytes == 0u64 || field_offset >= field_end {
         true -> false,
         false ->
             match displacement >= 0i64 {
@@ -2372,7 +2443,8 @@ public machine displacement_interval_overlaps_field(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data MaskedStoreScanState [copy] {
@@ -2391,8 +2463,9 @@ machine scan_masked_array_direct_stores_loop(
     matched_index: u64
 ) -> MaskedStoreScanState
     requires index <= writes.length
-    terminates by writes.length - index {
-    match index >= writes.length {
+    terminates by writes.length - index
+{
+    let outcome: MaskedStoreScanState = match index >= writes.length {
         true -> MaskedStoreScanState {
                 status: BIND_STATUS_OK,
                 match_count: match_count,
@@ -2439,7 +2512,8 @@ machine scan_masked_array_direct_stores_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Flow::guarded_store` direct-write extent check (`image/index/address/stores.rs`, #18044):
@@ -2452,7 +2526,7 @@ public machine check_masked_array_direct_stores(
     field_end: u64,
     expected_store_position: u64
 ) -> u8 {
-    match field_offset >= field_end || field_end > 9223372036854775807u64 {
+    let outcome: u8 = match field_offset >= field_end || field_end > 9223372036854775807u64 {
         true -> BIND_STATUS_MASKED_STORE_BAD_RANGE,
         false -> {
             let scan: MaskedStoreScanState = scan_masked_array_direct_stores_loop(writes, local_slot_count, field_offset, field_end, 0u64, 0u64, 0u64);
@@ -2471,5 +2545,6 @@ public machine check_masked_array_direct_stores(
                     }
             }
         }
-    }
+    };
+    outcome
 }

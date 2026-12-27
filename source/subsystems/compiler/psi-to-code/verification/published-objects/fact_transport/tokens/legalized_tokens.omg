@@ -84,9 +84,10 @@ machine sift_down_constants(
     root_index: u64
 )
     requires heap_count <= items.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -111,7 +112,7 @@ machine sift_down_constants(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_constant_heap(
@@ -120,15 +121,16 @@ machine build_constant_heap(
     next_parent: u64
 )
     requires heap_count <= items.length && next_parent <= heap_count
-    terminates by next_parent {
-    transition next_parent > 0u64 {
+    terminates by next_parent
+{
+    match next_parent > 0u64 {
         false -> {},
         true -> {
             let parent_index: u64 = next_parent - 1u64;
             sift_down_constants(items, heap_count, parent_index);
             build_constant_heap(items, heap_count, parent_index)
         }
-    }
+    };
 }
 
 machine drain_constant_heap(
@@ -136,8 +138,9 @@ machine drain_constant_heap(
     remaining: u64
 )
     requires remaining <= items.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = remaining - 1u64;
@@ -147,21 +150,22 @@ machine drain_constant_heap(
             sift_down_constants(items, last_index, 0u64);
             drain_constant_heap(items, last_index)
         }
-    }
+    };
 }
 
 machine sort_constants_heapsort(
     items: @mutable [IntegerConstantRow],
     count: u64
 )
-    requires count <= items.length {
+    requires count <= items.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_constant_heap(items, count, count / 2u64);
             drain_constant_heap(items, count);
         }
-    }
+    };
 }
 
 machine dedup_sorted_constants(
@@ -172,8 +176,9 @@ machine dedup_sorted_constants(
 ) -> u64
     requires count <= items.length && read_index <= count && write_index <= read_index
     ensures result <= count
-    terminates by count - read_index {
-    transition read_index >= count {
+    terminates by count - read_index
+{
+    let outcome: u64 = match read_index >= count {
         true -> write_index,
         false -> {
             let duplicate: bool8 = write_index > 0u64 && constant_key_eq(@items[write_index - 1u64], @items[read_index]);
@@ -185,7 +190,8 @@ machine dedup_sorted_constants(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_and_dedup_constants(
@@ -193,7 +199,8 @@ machine sort_and_dedup_constants(
     count: u64
 ) -> u64
     requires count <= items.length
-    ensures result <= count {
+    ensures result <= count
+{
     sort_constants_heapsort(items, count);
     dedup_sorted_constants(items, count, 0u64, 0u64)
 }
@@ -208,22 +215,23 @@ machine lookup_constant_loop(
 ) -> u64
     requires count <= sorted_constants.length && low_index <= count && remaining_span <= count - low_index
     ensures result <= count
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> count,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < count - low_index {
+            match half_span < remaining_span && half_span < count - low_index {
                 false -> count,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let row: @IntegerConstantRow = @sorted_constants[mid_index];
-                    transition {
+                    match {
                         row.machine_id == machine_id && row.value_id == value_id -> mid_index,
                         row.machine_id < machine_id || (row.machine_id == machine_id && row.value_id < value_id) -> {
                             let next_low: u64 = mid_index + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
-                            transition next_low <= count && next_span <= count - next_low && next_span < remaining_span {
+                            match next_low <= count && next_span <= count - next_low && next_span < remaining_span {
                                 true -> lookup_constant_loop(sorted_constants, count, machine_id, value_id, next_low, next_span),
                                 false -> count
                             }
@@ -233,7 +241,8 @@ machine lookup_constant_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_integer_constant(
@@ -243,7 +252,8 @@ public machine lookup_integer_constant(
     value_id: u64
 ) -> u64
     requires count <= sorted_constants.length
-    ensures result <= count {
+    ensures result <= count
+{
     lookup_constant_loop(sorted_constants, count, machine_id, value_id, 0u64, count)
 }
 
@@ -274,8 +284,9 @@ machine append_terminal_constants(
 ) -> ClosedConstantsResult
     requires index <= terminal_ops.length && written <= out_buf.length
     ensures result.count <= out_buf.length
-    terminates by terminal_ops.length - index {
-    transition index >= terminal_ops.length {
+    terminates by terminal_ops.length - index
+{
+    let outcome: ClosedConstantsResult = match index >= terminal_ops.length {
         true -> ClosedConstantsResult { ok: true, count: written },
         false -> {
             let op: @TerminalIntegerConstantOp = @terminal_ops[index];
@@ -296,7 +307,8 @@ machine append_terminal_constants(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SiteParamCheck [copy] {
@@ -317,8 +329,9 @@ machine check_param_across_sites(
     state: SiteParamCheck
 ) -> SiteParamCheck
     requires base_count <= base_constants.length && site_index <= sites.length
-    terminates by sites.length - site_index {
-    transition !state.valid || site_index >= sites.length {
+    terminates by sites.length - site_index
+{
+    let outcome: SiteParamCheck = match !state.valid || site_index >= sites.length {
         true -> state,
         false -> {
             let site: @DirectCallSiteDesc = @sites[site_index];
@@ -327,7 +340,8 @@ machine check_param_across_sites(
                 false -> check_matching_site(base_constants, base_count, sites, call_args, callee_id, slot, site_index, site, state)
             }
         }
-    }
+    };
+    outcome
 
     machine check_matching_site(
         base_constants: @[IntegerConstantRow],
@@ -341,19 +355,20 @@ machine check_param_across_sites(
         state: SiteParamCheck
     ) -> SiteParamCheck
         requires base_count <= base_constants.length && site_index < sites.length
-        terminates by sites.length - site_index {
+        terminates by sites.length - site_index
+    {
         let invalid: SiteParamCheck = SiteParamCheck {
             valid: false,
             has_agreed: false,
             value_hi: 0i64,
             value_lo: 0u64
         };
-        transition slot >= site.arg_count || site.arg_start > call_args.length || slot >= call_args.length - site.arg_start {
+        let outcome: SiteParamCheck = match slot >= site.arg_count || site.arg_start > call_args.length || slot >= call_args.length - site.arg_start {
             true -> invalid,
             false -> {
                 let arg_value_id: u64 = call_args[site.arg_start + slot];
                 let hit: u64 = lookup_integer_constant(base_constants, base_count, site.caller_machine_id, arg_value_id);
-                transition hit >= base_count {
+                match hit >= base_count {
                     true -> invalid,
                     false -> {
                         let row: @IntegerConstantRow = @base_constants[hit];
@@ -373,7 +388,8 @@ machine check_param_across_sites(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -385,8 +401,9 @@ machine count_and_validate_sites(
     matched_count: u64
 ) -> u64
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition index >= sites.length {
+    terminates by sites.length - index
+{
+    let outcome: u64 = match index >= sites.length {
         true -> matched_count,
         false -> {
             let site: @DirectCallSiteDesc = @sites[index];
@@ -405,7 +422,8 @@ machine count_and_validate_sites(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine derive_machine_params(
@@ -421,12 +439,13 @@ machine derive_machine_params(
 ) -> ClosedConstantsResult
     requires base_count <= base_constants.length && written <= out_constants.length && slot <= machine_desc.param_count
     ensures result.count <= out_constants.length
-    terminates by machine_desc.param_count - slot {
-    transition slot >= machine_desc.param_count {
+    terminates by machine_desc.param_count - slot
+{
+    let outcome: ClosedConstantsResult = match slot >= machine_desc.param_count {
         true -> ClosedConstantsResult { ok: true, count: written },
         false -> {
             let param_bounds_ok: bool8 = machine_desc.param_start <= param_value_ids.length && slot < param_value_ids.length - machine_desc.param_start;
-            transition !param_bounds_ok {
+            match !param_bounds_ok {
                 true -> ClosedConstantsResult { ok: false, count: written },
                 false -> {
                     let start_state: SiteParamCheck = SiteParamCheck {
@@ -485,7 +504,8 @@ machine derive_machine_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine derive_all_machines(
@@ -502,8 +522,9 @@ machine derive_all_machines(
 ) -> ClosedConstantsResult
     requires base_count <= base_constants.length && machine_index <= machines.length && written <= out_constants.length
     ensures result.count <= out_constants.length
-    terminates by machines.length - machine_index {
-    transition machine_index >= machines.length {
+    terminates by machines.length - machine_index
+{
+    let outcome: ClosedConstantsResult = match machine_index >= machines.length {
         true -> ClosedConstantsResult { ok: true, count: written },
         false -> {
             let desc: @ClosedConstantMachineDesc = @machines[machine_index];
@@ -571,7 +592,8 @@ machine derive_all_machines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_closed_direct_call_constants(
@@ -585,21 +607,22 @@ public machine collect_closed_direct_call_constants(
     base_scratch: @mutable [IntegerConstantRow],
     out_constants: @mutable [IntegerConstantRow]
 ) -> ClosedConstantsResult
-    ensures result.count <= out_constants.length {
+    ensures result.count <= out_constants.length
+{
     let copied_init: ClosedConstantsResult = copy_constants(initial_constants, 0u64, out_constants, 0u64);
-    transition !copied_init.ok {
+    let outcome: ClosedConstantsResult = match !copied_init.ok {
         true -> copied_init,
         false -> {
             let init_count: u64 = sort_and_dedup_constants(out_constants, copied_init.count);
-            transition module_surface_forbids_closed_constants(surface) {
+            match module_surface_forbids_closed_constants(surface) {
                 true -> ClosedConstantsResult { ok: true, count: init_count },
                 false -> {
                     let base_init: ClosedConstantsResult = copy_constants(out_constants[..init_count], 0u64, base_scratch, 0u64);
-                    transition !base_init.ok {
+                    match !base_init.ok {
                         true -> ClosedConstantsResult { ok: false, count: init_count },
                         false -> {
                             let base_with_term: ClosedConstantsResult = append_terminal_constants(terminal_ops, 0u64, base_scratch, base_init.count);
-                            transition !base_with_term.ok {
+                            match !base_with_term.ok {
                                 true -> ClosedConstantsResult { ok: false, count: init_count },
                                 false -> {
                                     let base_count: u64 = sort_and_dedup_constants(base_scratch, base_with_term.count);
@@ -615,7 +638,7 @@ public machine collect_closed_direct_call_constants(
                                         out_constants,
                                         init_count
                                     );
-                                    transition !derived.ok {
+                                    match !derived.ok {
                                         true -> derived,
                                         false -> ClosedConstantsResult {
                                                 ok: true,
@@ -629,7 +652,8 @@ public machine collect_closed_direct_call_constants(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_constants(
         source: @[IntegerConstantRow],
@@ -639,8 +663,9 @@ public machine collect_closed_direct_call_constants(
     ) -> ClosedConstantsResult
         requires index <= source.length && written <= destination.length
         ensures result.count <= destination.length
-        terminates by source.length - index {
-        transition index >= source.length {
+        terminates by source.length - index
+    {
+        let outcome: ClosedConstantsResult = match index >= source.length {
             true -> ClosedConstantsResult { ok: true, count: written },
             false ->
                 match written < destination.length {
@@ -650,6 +675,7 @@ public machine collect_closed_direct_call_constants(
                         copy_constants(source, index + 1u64, destination, written + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 }

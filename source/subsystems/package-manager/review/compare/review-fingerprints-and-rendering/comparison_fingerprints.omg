@@ -108,35 +108,35 @@ public machine hash_u64(
     state: @mutable HashState,
     value: u64
 ) {
-    transition (!state.invalid) {
+    match (!state.invalid) {
         false -> {},
         true -> {
             let low: u64 = value & 4294967295u64;
             let high: u64 = (value >> 32u64) & 4294967295u64;
             let mixed: u64 = ((state.acc & 4294967295u64) * 131u64 + low + high) & 4294967295u64;
             state.acc = mixed;
-            transition (state.fields < 1000000000u64) {
+            match (state.fields < 1000000000u64) {
                 true -> {
                     state.fields = state.fields + 1u64;
                 },
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine hash_bool(
     state: @mutable HashState,
     value: bool8
 ) {
-    transition (value) {
+    match (value) {
         true -> {
             hash_u64(state, 1u64);
         },
         false -> {
             hash_u64(state, 0u64);
         }
-    }
+    };
 }
 
 public machine hash_field(
@@ -155,12 +155,12 @@ machine hash_optional_field(
     payload: u64
 ) {
     hash_bool(state, present);
-    transition (present) {
+    match (present) {
         true -> {
             hash_field(state, tag_len, payload);
         },
         false -> {}
-    }
+    };
 }
 
 public machine hash_checked_context(
@@ -168,14 +168,14 @@ public machine hash_checked_context(
     context: CheckedContextInput
 ) {
     hash_bool(state, context.present);
-    transition (context.present) {
+    match (context.present) {
         true -> {
             hash_bool(state, context.is_build);
             hash_field(state, 8u64, context.target_id);
             hash_optional_field(state, context.has_profile, 8u64, context.profile_id);
         },
         false -> {}
-    }
+    };
 }
 
 public machine hash_row(
@@ -199,14 +199,15 @@ machine hash_row_set_loop(
     row_count: u64
 )
     requires row_cursor <= row_count && row_count <= rows.length
-    terminates by row_count - row_cursor {
-    transition (row_cursor < row_count) {
+    terminates by row_count - row_cursor
+{
+    match (row_cursor < row_count) {
         true -> {
             hash_row(state, rows[row_cursor]);
             hash_row_set_loop(state, rows, row_cursor + 1u64, row_count)
         },
         false -> {}
-    }
+    };
 }
 
 public machine hash_row_set_slice(
@@ -214,7 +215,7 @@ public machine hash_row_set_slice(
     rows: @[AcceptanceRowInput],
     row_count: u64
 ) {
-    transition (!state.invalid && row_count <= rows.length) {
+    match (!state.invalid && row_count <= rows.length) {
         true -> {
             hash_u64(state, row_count);
             hash_row_set_loop(state, rows, 0u64, row_count);
@@ -222,7 +223,7 @@ public machine hash_row_set_slice(
         false -> {
             state.invalid = true;
         }
-    }
+    };
 }
 
 public machine derive_commitment(
@@ -253,7 +254,7 @@ machine hash_candidate_checked_context(
     state: @mutable HashState,
     candidate: CandidateReviewInput
 ) {
-    transition (candidate.present) {
+    match (candidate.present) {
         true -> {
             hash_checked_context(state, candidate.checked);
         },
@@ -267,7 +268,7 @@ machine hash_candidate_checked_context(
             };
             hash_checked_context(state, absent);
         }
-    }
+    };
 }
 
 machine optional_obs_commitment(
@@ -294,7 +295,7 @@ machine finish_candidate_provenance(
     candidate: CandidateReviewInput,
     timings_enabled: bool8
 ) -> PackageContextMetrics {
-    transition (candidate.present) {
+    let outcome: PackageContextMetrics = match (candidate.present) {
         true -> {
             let policy_commitment: u64 = derive_commitment(701u64, candidate.policy_seed);
             let obs_commitment: u64 = optional_obs_commitment(candidate.has_observation, candidate.observation_seed);
@@ -318,7 +319,8 @@ machine finish_candidate_provenance(
                 timing_logged: false,
                 ok: !state.invalid
             }
-    }
+    };
+    outcome
 }
 
 public machine package_context_slice(
@@ -332,7 +334,7 @@ public machine package_context_slice(
     candidate_count: u64,
     timings_enabled: bool8
 ) -> PackageContextMetrics {
-    transition (baseline_count <= baseline_rows.length && candidate_count <= candidate_rows.length && !state.invalid) {
+    let outcome: PackageContextMetrics = match (baseline_count <= baseline_rows.length && candidate_count <= candidate_rows.length && !state.invalid) {
         false -> {
             state.invalid = true;
             PackageContextMetrics {
@@ -351,7 +353,8 @@ public machine package_context_slice(
             hash_row_set_slice(state, candidate_rows, candidate_count);
             finish_candidate_provenance(state, candidate, timings_enabled)
         }
-    }
+    };
+    outcome
 }
 
 machine hash_optional_row(
@@ -360,12 +363,12 @@ machine hash_optional_row(
     row: AcceptanceRowInput
 ) {
     hash_bool(state, present);
-    transition (present) {
+    match (present) {
         true -> {
             hash_row(state, row);
         },
         false -> {}
-    }
+    };
 }
 
 machine change_kind_valid(
@@ -379,14 +382,15 @@ machine clear_row_fingerprints(
     slot_cursor: u64
 )
     requires slot_cursor <= row_fingerprints_out.length
-    terminates by row_fingerprints_out.length - slot_cursor {
-    transition (slot_cursor < row_fingerprints_out.length) {
+    terminates by row_fingerprints_out.length - slot_cursor
+{
+    match (slot_cursor < row_fingerprints_out.length) {
         false -> {},
         true -> {
             row_fingerprints_out[slot_cursor] = 0u64;
             clear_row_fingerprints(row_fingerprints_out, slot_cursor + 1u64)
         }
-    }
+    };
 }
 
 machine rows_have_valid_change_kinds(
@@ -395,16 +399,18 @@ machine rows_have_valid_change_kinds(
     row_count: u64
 ) -> bool8
     requires row_cursor <= row_count && row_count <= rows.length
-    terminates by row_count - row_cursor {
-    transition (row_cursor < row_count) {
+    terminates by row_count - row_cursor
+{
+    let outcome: bool8 = match (row_cursor < row_count) {
         false -> true,
         true -> {
-            transition (change_kind_valid(rows[row_cursor].change_kind)) {
+            match (change_kind_valid(rows[row_cursor].change_kind)) {
                 false -> false,
                 true -> rows_have_valid_change_kinds(rows, row_cursor + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_rows_loop(
@@ -415,8 +421,9 @@ machine finish_rows_loop(
     row_count: u64
 )
     requires row_cursor <= row_count && row_count <= rows.length && row_count <= row_fingerprints_out.length
-    terminates by row_count - row_cursor {
-    transition (row_cursor < row_count) {
+    terminates by row_count - row_cursor
+{
+    match (row_cursor < row_count) {
         true -> {
             mutable state: HashState = row_prefix;
             let delta: RowDeltaInput = rows[row_cursor];
@@ -431,7 +438,7 @@ machine finish_rows_loop(
             finish_rows_loop(row_prefix, rows, row_fingerprints_out, row_cursor + 1u64, row_count)
         },
         false -> {}
-    }
+    };
 }
 
 public machine finish_package_with_scratch(
@@ -451,7 +458,7 @@ public machine finish_package_with_scratch(
     row_fingerprints_out: @mutable [u64]
 ) -> FinishPackageSummary {
     clear_row_fingerprints(row_fingerprints_out, 0u64);
-    transition (row_count <= rows.length && row_count <= row_fingerprints_out.length) {
+    let outcome: FinishPackageSummary = match (row_count <= rows.length && row_count <= row_fingerprints_out.length) {
         false -> FinishPackageSummary {
                 package_fingerprint: 0u64,
                 row_count: 0u64,
@@ -459,7 +466,7 @@ public machine finish_package_with_scratch(
                 ok: false
             },
         true -> {
-            transition (rows_have_valid_change_kinds(rows, 0u64, row_count)) {
+            match (rows_have_valid_change_kinds(rows, 0u64, row_count)) {
                 false -> FinishPackageSummary {
                         package_fingerprint: 0u64,
                         row_count: 0u64,
@@ -481,7 +488,7 @@ public machine finish_package_with_scratch(
                     hash_bool(@mutable state, audit_recommended);
 
                     let pkg_fp: u64 = state.acc;
-                    transition (row_count == 0u64) {
+                    match (row_count == 0u64) {
                         true -> FinishPackageSummary {
                                 package_fingerprint: pkg_fp,
                                 row_count: 0u64,
@@ -505,19 +512,20 @@ public machine finish_package_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_replacement_site(
     state: @mutable HashState,
     site: ReplacementSiteInput
 ) {
-    transition (site.kind == SITE_ROOT) {
+    match (site.kind == SITE_ROOT) {
         true -> {
             hash_u64(state, SITE_ROOT);
         },
         false -> {
-            transition (site.kind == SITE_DEPENDENCY) {
+            match (site.kind == SITE_DEPENDENCY) {
                 true -> {
                     hash_u64(state, SITE_DEPENDENCY);
                     hash_field(state, 32u64, site.requester_id);
@@ -529,7 +537,7 @@ machine hash_replacement_site(
                 }
             }
         }
-    }
+    };
 }
 
 public machine source_replacement_checked(
@@ -543,14 +551,15 @@ public machine source_replacement_checked(
     hash_u64(@mutable state, VERSION_SOURCE_REPLACEMENT);
     hash_field(@mutable state, 32u64, context_fp);
     hash_replacement_site(@mutable state, site);
-    transition (state.invalid) {
+    let outcome: SourceReplacementResult = match (state.invalid) {
         true -> SourceReplacementResult { ok: false, fingerprint: 0u64 },
         false -> {
             hash_field(@mutable state, 32u64, baseline_key);
             hash_field(@mutable state, 32u64, candidate_key);
             SourceReplacementResult { ok: true, fingerprint: state.acc }
         }
-    }
+    };
+    outcome
 }
 
 public machine source_replacement(
@@ -559,6 +568,7 @@ public machine source_replacement(
     baseline_key: u64,
     candidate_key: u64
 ) -> u64
-    requires site.kind == SITE_ROOT || site.kind == SITE_DEPENDENCY {
+    requires site.kind == SITE_ROOT || site.kind == SITE_DEPENDENCY
+{
     source_replacement_checked(context_fp, site, baseline_key, candidate_key).fingerprint
 }

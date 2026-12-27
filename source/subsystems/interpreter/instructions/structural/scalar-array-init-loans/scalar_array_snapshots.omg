@@ -77,15 +77,17 @@ machine u64_slice_contains(
     entry_index: u64
 ) -> bool8
     requires entry_index <= entries.length
-    terminates by entries.length - entry_index {
-    match entry_index < entries.length {
+    terminates by entries.length - entry_index
+{
+    let outcome: bool8 = match entry_index < entries.length {
         false -> false,
         true ->
             match entries[entry_index] == target_value {
                 true -> true,
                 false -> u64_slice_contains(entries, target_value, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_array_argument_header_admitted(
@@ -107,15 +109,17 @@ machine all_scalar_types_match(
     element_index: u64
 ) -> bool8
     requires element_index <= element_scalar_types.length
-    terminates by element_scalar_types.length - element_index {
-    match element_index < element_scalar_types.length {
+    terminates by element_scalar_types.length - element_index
+{
+    let outcome: bool8 = match element_index < element_scalar_types.length {
         false -> true,
         true ->
             match element_scalar_types[element_index] == expected_scalar_type {
                 false -> false,
                 true -> all_scalar_types_match(element_scalar_types, expected_scalar_type, element_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine domain_matches_carrier(
@@ -125,8 +129,9 @@ machine domain_matches_carrier(
     declaration_index: u64
 ) -> bool8
     requires declaration_index <= domain_declarations.length
-    terminates by domain_declarations.length - declaration_index {
-    match declaration_index < domain_declarations.length {
+    terminates by domain_declarations.length - declaration_index
+{
+    let outcome: bool8 = match declaration_index < domain_declarations.length {
         false -> false,
         true -> {
             let declaration: DomainDeclaration = domain_declarations[declaration_index];
@@ -135,7 +140,8 @@ machine domain_matches_carrier(
                 false -> domain_matches_carrier(domain_declarations, target_domain, structural_type, declaration_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_qualifications_match_carrier(
@@ -145,15 +151,17 @@ machine all_qualifications_match_carrier(
     qualification_index: u64
 ) -> bool8
     requires qualification_index <= qualifications.length
-    terminates by qualifications.length - qualification_index {
-    match qualification_index < qualifications.length {
+    terminates by qualifications.length - qualification_index
+{
+    let outcome: bool8 = match qualification_index < qualifications.length {
         false -> true,
         true ->
             match domain_matches_carrier(domain_declarations, qualifications[qualification_index], structural_type, 0u64) {
                 false -> false,
                 true -> all_qualifications_match_carrier(qualifications, domain_declarations, structural_type, qualification_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_scalar_array_contents_qualifications(
@@ -178,7 +186,7 @@ public machine classify_scalar_array_snapshot_route(
     resolved_path_type_matches: bool8,
     empty_array_initialized: bool8
 ) -> u64 {
-    match snapshot_check.has_empty_argument_path && snapshot_check.has_direct_array_binding {
+    let outcome: u64 = match snapshot_check.has_empty_argument_path && snapshot_check.has_direct_array_binding {
         true -> {
             let binding_valid: bool8 = snapshot_check.binding_structural_type == snapshot_check.expected_structural_type && binding_element_scalar_types.length == snapshot_check.expected_leaf_count
                 && all_scalar_types_match(binding_element_scalar_types, snapshot_check.expected_scalar_type, 0u64) && !snapshot_check.place_is_claimed
@@ -201,7 +209,8 @@ public machine classify_scalar_array_snapshot_route(
                         false -> SNAPSHOT_ROUTE_STORED_COPY
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resident_install_admitted(
@@ -225,7 +234,8 @@ machine divide_u64_exact(
     numerator: u64,
     denominator: u64
 ) -> u64
-    requires denominator > 0u64 {
+    requires denominator > 0u64
+{
     numerator / denominator
 }
 
@@ -233,7 +243,8 @@ machine remainder_u64_exact(
     numerator: u64,
     denominator: u64
 ) -> u64
-    requires denominator > 0u64 {
+    requires denominator > 0u64
+{
     numerator % denominator
 }
 
@@ -243,8 +254,9 @@ machine validate_leaf_coordinate_dimensions(
     current_stride: u64
 ) -> bool8
     requires dimension_index <= dimensions.length
-    terminates by dimensions.length - dimension_index {
-    match dimension_index < dimensions.length {
+    terminates by dimensions.length - dimension_index
+{
+    let outcome: bool8 = match dimension_index < dimensions.length {
         false -> current_stride == 1u64,
         true -> {
             let dimension_length: u64 = dimensions[dimension_index];
@@ -263,7 +275,8 @@ machine validate_leaf_coordinate_dimensions(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decompose_leaf_coordinates_step(
@@ -274,8 +287,9 @@ machine decompose_leaf_coordinates_step(
     current_stride: u64
 ) -> bool8
     requires dimension_index <= dimensions.length
-    terminates by dimensions.length - dimension_index {
-    match dimension_index < dimensions.length {
+    terminates by dimensions.length - dimension_index
+{
+    let outcome: bool8 = match dimension_index < dimensions.length {
         false -> current_stride == 1u64 && remaining_leaf_offset == 0u64,
         true -> {
             let dimension_length: u64 = dimensions[dimension_index];
@@ -298,7 +312,8 @@ machine decompose_leaf_coordinates_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decompose_scalar_array_leaf_coordinates(
@@ -307,14 +322,15 @@ public machine decompose_scalar_array_leaf_coordinates(
     leaf_index: u64,
     output_coordinates: @mutable [u64]
 ) -> bool8 {
-    match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 && validate_leaf_coordinate_dimensions(
+    let outcome: bool8 = match dimensions.length == output_coordinates.length && leaf_index < total_leaf_count && total_leaf_count > 0u64 && validate_leaf_coordinate_dimensions(
             dimensions,
             0u64,
             total_leaf_count
         ) {
         false -> false,
         true -> decompose_leaf_coordinates_step(dimensions, output_coordinates, 0u64, leaf_index, total_leaf_count)
-    }
+    };
+    outcome
 }
 
 public machine classify_packed_input_read_route(
@@ -327,7 +343,7 @@ public machine classify_packed_input_read_route(
         true -> read_check.snapshot_check.expected_leaf_count == read_check.required_lane_count,
         false -> read_check.snapshot_check.expected_leaf_count <= read_check.required_lane_count
     };
-    match read_check.argument_access == ACCESS_SHARED && lane_count_valid {
+    let outcome: u64 = match read_check.argument_access == ACCESS_SHARED && lane_count_valid {
         false -> PACKED_INPUT_MALFORMED,
         true -> {
             let route: u64 = classify_scalar_array_snapshot_route(
@@ -345,7 +361,8 @@ public machine classify_packed_input_read_route(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publish_packed_output_admitted(

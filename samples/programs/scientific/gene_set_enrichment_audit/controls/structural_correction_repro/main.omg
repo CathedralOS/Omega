@@ -62,10 +62,11 @@ machine correction(
     last_rank: u64 in |numeric_policy|::Wrapping
 ) -> |exact|::Fraction {
     let initial: |exact|::Fraction = |exact|::scaled(value, rank);
-    transition other_rank > rank {
+    let outcome: |exact|::Fraction = match other_rank > rank {
         true -> finish(initial, last, rank, last_rank, |exact|::scaled(other, other_rank)),
         false -> finish(initial, last, rank, last_rank, initial)
-    }
+    };
+    outcome
 
     machine finish(
         initial: |exact|::Fraction,
@@ -75,10 +76,11 @@ machine correction(
         candidate: |exact|::Fraction
     ) -> |exact|::Fraction {
         let current: |exact|::Fraction = |exact|::minimum(initial, candidate);
-        transition last_rank > rank {
+        let outcome: |exact|::Fraction = match last_rank > rank {
             true -> |exact|::minimum(current, |exact|::scaled(last, last_rank)),
             false -> current
-        }
+        };
+        outcome
     }
 }
 

@@ -4,17 +4,17 @@ data Shape [copy] {
     case Square(side: i32);
 }
 machine first_of(pair: @Pair) -> i32 {
-    match pair {
+    transition pair {
         (first, ..) -> first,
     }
 }
 machine second_of(pair: @Pair) -> i32 {
-    match pair {
+    transition pair {
         (_, second) -> second,
     }
 }
 machine size_of(shape: @Shape) -> i32 {
-    match shape {
+    transition shape {
         (radius, ..) -> radius,
         Shape::Square { side } -> side,
     }

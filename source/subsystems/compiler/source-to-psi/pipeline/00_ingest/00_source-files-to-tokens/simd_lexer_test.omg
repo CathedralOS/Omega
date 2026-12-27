@@ -37,7 +37,8 @@ public trait SimdLexerTests {
 public data SimdLexerTestFn = machine(ts: @mutable |bounded|::TokenStream, kinds: @mutable [u8; 512], starts: @mutable [u32; 512], lens: @mutable [u32; 512]) crashes? Trap;
 
 public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ts: |bounded|::TokenStream;
     mutable kinds: [u8; 512];
     mutable starts: [u32; 512];
@@ -48,7 +49,8 @@ public machine with_simd_lexer_fixture<const Test: SimdLexerTestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -58,7 +60,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes Trap {
+        crashes Trap
+    {
         crash Trap;
     }
 }
@@ -89,7 +92,8 @@ machine assert_all_four_agree(
         lens: @mutable [u32; 512],
         count: u64
     ) -> bool8
-        requires count <= 512u64 && count < 4096u64 {
+        requires count <= 512u64 && count < 4096u64
+    {
         mutable current: |ing|::TokenCursor = |cur00|::cursor_init(source);
         walk(source, @mutable current, ts, kinds, starts, lens, 0u64, count)
     }
@@ -105,8 +109,9 @@ machine assert_all_four_agree(
         count: u64
     ) -> bool8
         requires index <= count && count <= 512u64 && count < 4096u64
-        terminates by count - index {
-        match index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let before: u32 = current.tokens_yielded;
                 let peeked: |lex|::Token = |cur00|::cursor_peek(source, current);
@@ -117,13 +122,14 @@ machine assert_all_four_agree(
                 let k_ok: bool8 = stable && !current.err && peeked.kind == ctok.kind && peeked.start == ctok.start && peeked.len == ctok.len && (current.tokens_yielded as u64) == index + 1u64
                     && ctok.kind == otok.kind && ctok.start == otok.start && ctok.len == otok.len && (kinds[index] as u16) == otok.kind && (starts[index] as u64) == otok.start
                     && (lens[index] as u64) == otok.len;
-                transition k_ok {
+                match k_ok {
                     true -> walk(source, current, ts, kinds, starts, lens, index + 1u64, count),
                     _ -> false
                 }
             },
             _ -> check_eof(source, current)
-        }
+        };
+        outcome
     }
 
     machine check_eof(
@@ -177,8 +183,9 @@ machine test_chunk_boundary_alignments(
         offset: u64
     ) -> bool8
         requires source.length == 199u64 && offset <= 65u64
-        terminates by 65u64 - offset {
-        match offset < 65u64 {
+        terminates by 65u64 - offset
+    {
+        let outcome: bool8 = match offset < 65u64 {
             true -> {
                 let byte: u8 = source[offset];
                 let is_safe_start: bool8 = byte == 32u8 || offset == 0u64;
@@ -186,13 +193,14 @@ machine test_chunk_boundary_alignments(
                     true -> assert_all_four_agree(@source[offset..199u64], ts, kinds, starts, lens),
                     _ -> true
                 };
-                transition ok {
+                match ok {
                     true -> sweep(source, ts, kinds, starts, lens, offset + 1u64),
                     _ -> false
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -235,7 +243,8 @@ machine simd_lexer_operator_lookahead_across_vectors(
     _lengths: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Each operator starts in the last lane of a vector. The final range
     // takes both following bytes from beyond the 64-byte chunk.
     match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
@@ -258,7 +267,8 @@ machine simd_lexer_reuses_chunk_masks(
     _lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         false -> {
             crash Trap;
@@ -282,7 +292,8 @@ machine simd_lexer_keywords(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_keywords_and_near_matches(ts, kinds, starts, lens));
 
     // Check both span layouts when only the last byte distinguishes a
@@ -306,7 +317,8 @@ machine simd_lexer_ops_and_literals(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_ops_literals_and_comments(ts, kinds, starts, lens));
 }
 
@@ -317,7 +329,8 @@ machine simd_lexer_numeric_boundaries(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "0b102 0O179 1. .25e+1f32 0xFE.5 0xDEADi32 1.foo 1.5f64.xyz 1..2 1..=2 0o78.5 1.0.0 1e+1_2f64";
     require_true(assert_all_four_agree(source, ts, kinds, starts, lens));
 
@@ -338,7 +351,8 @@ machine simd_lexer_chunk_boundaries(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_chunk_boundary_alignments(ts, kinds, starts, lens));
     let long_name: @[u8] = "Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123Long_123+z";
     require_true(assert_all_four_agree(long_name, ts, kinds, starts, lens));
@@ -358,7 +372,8 @@ machine simd_lexer_negative_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_negative_twins(kinds, starts, lens));
 }
 
@@ -398,15 +413,17 @@ machine test_packed_soa_and_fnv1a(
     ) -> bool8
         requires count <= left_slice.length, count <= right_slice.length, index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match left_slice[index] == right_slice[index] {
                     true -> bytes_eq(left_slice, right_slice, index + 1u64, count),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -417,7 +434,8 @@ machine simd_lexer_packed_soa_and_fnv1a(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(test_packed_soa_and_fnv1a(kinds, starts, lens));
 }
 
@@ -428,7 +446,8 @@ machine simd_lexer_wave6(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let expected_0: [|lex|::Token; 2] = [
         |lex|::Token { kind: |lex|::TOK_INT, start: 0u64, len: 4u64 },
         |lex|::Token { kind: |lex|::TOK_INT, start: 4u64, len: 1u64 }
@@ -522,7 +541,8 @@ machine check_token_lanes(
     lens: @mutable [u32; 512]
 ) -> bool8
     requires spelling.length <= 144u64 && expected.length <= 512u64 && lane_index < 13u64
-    terminates by 12u64 - lane_index {
+    terminates by 12u64 - lane_index
+{
     // Exercise both sides of each 16-byte lane boundary and the 64-byte chunk edge.
     let offsets: [u64; 13] = [
         0u64, 14u64, 15u64, 16u64, 31u64, 32u64, 47u64, 48u64, 61u64, 62u64, 63u64, 64u64, 65u64
@@ -559,8 +579,9 @@ machine check_token_lanes(
         packed_spans: @[u8; 4096]
     ) -> bool8
         requires index <= expected.length && expected.length <= 512u64
-        terminates by expected.length - index {
-        match index < expected.length {
+        terminates by expected.length - index
+    {
+        let outcome: bool8 = match index < expected.length {
             true -> {
                 let want: |lex|::Token = expected[index];
                 let start: u64 = offset +% want.start;
@@ -569,13 +590,14 @@ machine check_token_lanes(
                 let want_packed: u64 = start | (want.len <<% 32u64);
                 let same: bool8 = token.kind == want.kind && token.start == start && token.len == want.len && (kinds[index] as u16) == want.kind
                     && (starts[index] as u64) == start && (lens[index] as u64) == want.len && (packed_kinds[index] as u16) == want.kind && packed == want_packed;
-                transition same {
+                match same {
                     true -> check_tokens(source, cursor, expected, offset, index + 1u64, kinds, starts, lens, packed_kinds, packed_spans),
                     _ -> false
                 }
             },
             _ -> check_eof(source, cursor)
-        }
+        };
+        outcome
     }
 
     machine check_eof(
@@ -594,7 +616,8 @@ public machine test_wired_simd_string_masks_and_bitmask_index_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         false -> {
             crash Trap;
@@ -720,7 +743,8 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let s_split: [u8; 108] = "fn compute_value(alpha: usize, beta: usize) { let val_u64 = long_identifier_crossing_64_boundary + beta; }  ";
     let s_long_id: [u8; 198] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb ; ";
     let s_edge_colon: [u8; 149] = "x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x a::b + c == d; y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y y ";
@@ -731,7 +755,7 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
     require_true(assert_all_four_agree(@s_edge_colon[..], ts, kinds, starts, lens));
     require_true(assert_all_four_agree(@s_edge_eq[..], ts, kinds, starts, lens));
 
-    transition |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
+    match |x86|::cpu_supports(|x86|::Feature::Ssse3) || |arm|::cpu_supports(|arm|::Feature::Neon) {
         true -> {
             let run_tables: |scan_tm|::RunEndsTables = |scan_tm|::run_ends_tables();
             require_true(|scan_tm|::run_ends(@s_split[..], 0u64) == |scan_tm|::run_ends_with_tables(@s_split[..], 0u64, @run_tables));
@@ -739,7 +763,7 @@ machine simd_lexer_neon_fixed64_and_run_ends_twins(
             require_true(|scan_tm|::run_ends(@s_edge_eq[..], 0u64) == |scan_tm|::run_ends_with_tables(@s_edge_eq[..], 0u64, @run_tables));
         },
         _ -> require_true(false)
-    }
+    };
 }
 
 // Positive/negative boundary twins for Wave 2 Stage 00 NEON fast paths:
@@ -753,7 +777,8 @@ machine simd_lexer_fast_path_and_dirty_count_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let s_ops: [u8; 164] = "let a = 0u64..10u64; let b = 0u64..=9u64; let c = x << 2; let d = x <<% 3; let e = x <<| 4; let f = x <<! 5; let g = 0.5; let h = 1e5; let k = 0x1a; let z = 12345; ";
     let s_kws: [u8; 166] = "transition capability calling_convention calling_conventio2 abcdefghijklmnopqr transition_id capability_id r2 rr rb r\"raw\" r#\"raw2\"# // comment line\nlet ok = 1u64;   ";
     let s_edge_num: [u8; 165] = "let a = b + c; let d = e + f; let g = h + i; let j = k + 999999999.5 + 42 + 7; x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x x ";
@@ -774,15 +799,17 @@ machine scalar_find_byte1(
 ) -> u64
     requires position <= end && end <= source.length
     ensures result >= position && result <= end
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         true ->
             match source[position] == b0 {
                 true -> position,
                 false -> scalar_find_byte1(source, position + 1u64, end, b0)
             },
         false -> end
-    }
+    };
+    outcome
 }
 
 machine scalar_find_byte2(
@@ -794,17 +821,19 @@ machine scalar_find_byte2(
 ) -> u64
     requires position <= end && end <= source.length
     ensures result >= position && result <= end
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         true -> {
             let current: u8 = source[position];
-            transition current == b0 || current == b1 {
+            match current == b0 || current == b1 {
                 true -> position,
                 false -> scalar_find_byte2(source, position + 1u64, end, b0, b1)
             }
         },
         false -> end
-    }
+    };
+    outcome
 }
 
 machine scalar_find_byte3(
@@ -817,17 +846,19 @@ machine scalar_find_byte3(
 ) -> u64
     requires position <= end && end <= source.length
     ensures result >= position && result <= end
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         true -> {
             let current: u8 = source[position];
-            transition current == b0 || current == b1 || current == b2 {
+            match current == b0 || current == b1 || current == b2 {
                 true -> position,
                 false -> scalar_find_byte3(source, position + 1u64, end, b0, b1, b2)
             }
         },
         false -> end
-    }
+    };
+    outcome
 }
 
 // Independent scalar reference for whitespace bytes matching C1_FAST ws bits (9, 10, 13, 32).
@@ -849,7 +880,8 @@ machine scalar_token_index_64b(
     out_next_nws: @mutable u64
 ) -> u64
     requires source.length >= 64u64 && position <= source.length - 64u64 && prev_escaped <= 1u64 && prev_non_ws <= 1u64
-    ensures result == result {
+    ensures result == result
+{
     let quote_mask: u64 = scan_eq_mask(source, position, 34u8, 0u64, 0u64);
     let bs_mask: u64 = scan_eq_mask(source, position, 92u8, 0u64, 0u64);
     let non_ws: u64 = scan_non_ws_mask(source, position, 0u64, 0u64);
@@ -868,8 +900,9 @@ machine scalar_token_index_64b(
         accumulator: u64
     ) -> u64
         requires source.length >= 64u64 && position <= source.length - 64u64 && lane <= 64u64 && position + 64u64 <= source.length
-        terminates by 64u64 - lane {
-        match lane < 64u64 {
+        terminates by 64u64 - lane
+    {
+        let outcome: u64 = match lane < 64u64 {
             false -> accumulator,
             true -> {
                 let bit: u64 = match position + lane < source.length && source[position + lane] == needle {
@@ -878,7 +911,8 @@ machine scalar_token_index_64b(
                 };
                 scan_eq_mask(source, position, needle, lane + 1u64, accumulator | bit)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_non_ws_mask(
@@ -888,8 +922,9 @@ machine scalar_token_index_64b(
         accumulator: u64
     ) -> u64
         requires source.length >= 64u64 && position <= source.length - 64u64 && lane <= 64u64 && position + 64u64 <= source.length
-        terminates by 64u64 - lane {
-        match lane < 64u64 {
+        terminates by 64u64 - lane
+    {
+        let outcome: u64 = match lane < 64u64 {
             false -> accumulator,
             true -> {
                 let bit: u64 = match position + lane < source.length && is_ws_scalar(source[position + lane]) {
@@ -898,7 +933,8 @@ machine scalar_token_index_64b(
                 };
                 scan_non_ws_mask(source, position, lane + 1u64, accumulator | bit)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -912,7 +948,8 @@ machine simd_lexer_avx2_u8x32_torture_twins(
     lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Delimiter finders across 63/64/65/128/129-byte slices and every critical lane offset.
     mutable delim_buf: [u8; 160];
     fill_spaces(@mutable delim_buf[..], 0u64);
@@ -975,7 +1012,7 @@ machine simd_lexer_avx2_u8x32_torture_twins(
     tort[141u64] = 50u8;
 
     require_true(ts.count == 0u64 && kinds.length == 512u64 && starts.length == 512u64 && lens.length == 512u64);
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         false -> require_true(true),
         true -> {
             // Verify build_bitmask_token_index_64b and count_bitmask_token_starts_64b
@@ -1052,21 +1089,22 @@ machine simd_lexer_avx2_u8x32_torture_twins(
             let p2: u64 = |scan_cc|::count_fast_run(@tort[..], 0u64, 200u64, @mutable a2, @mutable r2);
             require_true(second_param == p2 && second_arg == a2 && second_value == r2);
         }
-    }
+    };
 
     machine fill_spaces(
         buffer: @mutable [u8],
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
+        terminates by buffer.length - index
+    {
         match index < buffer.length {
             true -> {
                 buffer[index] = 32u8;
                 fill_spaces(buffer, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_delims(
@@ -1076,11 +1114,12 @@ machine simd_lexer_avx2_u8x32_torture_twins(
     )
         requires index <= 12u64
         crashes? Trap
-        terminates by 12u64 - index {
+        terminates by 12u64 - index
+    {
         match index < 12u64 {
             true -> {
                 let position: u64 = positions[index];
-                transition position < 160u64 {
+                match position < 160u64 {
                     true -> {
                         buffer[position] = 10u8;
                         require_true(|scan_db|::find_nl_simd(@buffer[..], 0u64, 160u64) == scalar_find_byte1(@buffer[..], 0u64, 160u64, 10u8));
@@ -1103,7 +1142,7 @@ machine simd_lexer_avx2_u8x32_torture_twins(
                 require_true(|scan_db|::find_str_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
                 require_true(|scan_db|::find_blk_cmt_stop_simd(@buffer[..], 0u64, 160u64) == 160u64);
             }
-        }
+        };
     }
 }
 
@@ -1115,7 +1154,8 @@ machine simd_lexer_wide_packed(
     _lens: @mutable [u32; 512]
 )
     satisfies SimdLexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source: [u8; 131073];
     |slice_ops|::fill_bytes(@mutable source[..], 44u8);
     require_true(check_wide(@source[..]));
@@ -1123,7 +1163,7 @@ machine simd_lexer_wide_packed(
     machine check_wide(
         source: @[u8]
     ) -> bool8 {
-        match |dyn|::allocate_zeroed::<u8>(1048584u64) {
+        let outcome: bool8 = match |dyn|::allocate_zeroed::<u8>(1048584u64) {
             |dyn|::CreateOutcome::Failed -> false,
             |dyn|::CreateOutcome::Ok { buffer } -> {
                 mutable spans: |dyn|::DynamicBuffer<u8> = move buffer;
@@ -1135,6 +1175,7 @@ machine simd_lexer_wide_packed(
                 |dyn|::release::<u8>(move spans);
                 ok
             }
-        }
+        };
+        outcome
     }
 }

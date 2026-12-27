@@ -74,7 +74,7 @@ public machine with_canonical_native_bufs<const Test: CanonicalNativeTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait CanonicalNativePipelineTests {
@@ -103,7 +103,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -529,7 +529,7 @@ public machine test_full_operation_span_and_capacity_refusal(
         requires slot <= per_block && per_block <= 16u64 && start <= ad_ops.length && per_block <= ad_ops.length - start
         terminates by per_block - slot
     {
-        transition slot < per_block {
+        match slot < per_block {
             false -> {},
             true -> {
                 ad_ops[start + slot] = |abstract_ir|::AdmittedOpInput {
@@ -546,7 +546,7 @@ public machine test_full_operation_span_and_capacity_refusal(
                 };
                 fill_stores(ad_ops, start, slot + 1u64, per_block)
             }
-        }
+        };
     }
 
     machine fill(
@@ -579,7 +579,7 @@ public machine test_full_operation_span_and_capacity_refusal(
             terminator_return_kind: 1u8,
             ..
         };
-        transition index + 1u64 < blocks {
+        match index + 1u64 < blocks {
             true -> {
                 ad_blks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
                 ad_blks[index].terminator_value_id = 0u32;
@@ -588,7 +588,7 @@ public machine test_full_operation_span_and_capacity_refusal(
                 fill(ad_blks, ad_ops, index + 1u64, blocks, per_block)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -702,7 +702,7 @@ machine check_span(
         terminates by
         blocks.length - index
     {
-        transition index + 1u64 < blocks.length {
+        match index + 1u64 < blocks.length {
             true -> {
                 blocks[index].terminator_kind = |abstract_ir|::ADMIT_TERM_JUMP;
                 blocks[index].terminator_value_id = 0u32;
@@ -719,7 +719,7 @@ machine check_span(
                 link(blocks, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1140,7 +1140,7 @@ machine compile_sum_with_helper(
         requires index <= ops.length
         terminates by ops.length - index
     {
-        transition index < ops.length {
+        match index < ops.length {
             true -> {
                 ops[index] = |scalar_body|::ScalarOperation {
                     id: index + 1,
@@ -1156,7 +1156,7 @@ machine compile_sum_with_helper(
                 add_terms(ops, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 

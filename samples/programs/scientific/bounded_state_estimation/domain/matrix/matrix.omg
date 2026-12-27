@@ -66,10 +66,7 @@ public machine covariance_valid(
 ) -> bool8 {
     let difference: f64 = value.b - value.c;
     let determinant: f64 = value.a * value.d - value.b * value.c;
-    transition {
-        _ ->
-            (|float_operations|::F64::is_finite(value.a) && |float_operations|::F64::is_finite(value.b) && |float_operations|::F64::is_finite(value.c)
+    (|float_operations|::F64::is_finite(value.a) && |float_operations|::F64::is_finite(value.b) && |float_operations|::F64::is_finite(value.c)
                 && |float_operations|::F64::is_finite(value.d) && difference >= -0.0000000001 && difference <= 0.0000000001 && value.a >= -0.0000000001
                 && value.d >= -0.0000000001 && determinant >= -0.0000000001)
-    }
 }

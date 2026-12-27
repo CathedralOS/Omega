@@ -53,15 +53,17 @@ machine u64_slice_is_sorted(
     requires byte_length <= buffer.length
     requires index >= 1u64
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match buffer[index - 1u64] <= buffer[index] {
                 false -> false,
                 true -> u64_slice_is_sorted(buffer, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_slice(
@@ -70,9 +72,10 @@ machine sift_down_u64_slice(
     root_index: u64
 )
     requires heap_count <= buffer.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -87,7 +90,7 @@ machine sift_down_u64_slice(
                 },
                 false -> left_child
             };
-            transition heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
+            match heap_count - largest_child < heap_count - root_index && buffer[root_index] < buffer[largest_child] {
                 true -> {
                     let saved_root: u64 = buffer[root_index];
                     buffer[root_index] = buffer[largest_child];
@@ -97,7 +100,7 @@ machine sift_down_u64_slice(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_slice_heap(
@@ -107,15 +110,16 @@ machine build_u64_slice_heap(
 )
     requires heap_count <= buffer.length
     requires remaining <= heap_count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let root: u64 = remaining - 1u64;
             sift_down_u64_slice(buffer, heap_count, root);
             build_u64_slice_heap(buffer, heap_count, root)
         }
-    }
+    };
 }
 
 machine drain_u64_slice_heap(
@@ -123,8 +127,9 @@ machine drain_u64_slice_heap(
     remaining: u64
 )
     requires remaining <= buffer.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         false -> {},
         true -> {
             let last: u64 = remaining - 1u64;
@@ -134,7 +139,7 @@ machine drain_u64_slice_heap(
             sift_down_u64_slice(buffer, last, 0u64);
             drain_u64_slice_heap(buffer, last)
         }
-    }
+    };
 }
 
 machine sort_u64_slice(
@@ -142,7 +147,8 @@ machine sort_u64_slice(
     _pos: u64,
     byte_length: u64
 )
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false ->
@@ -153,7 +159,7 @@ machine sort_u64_slice(
                     drain_u64_slice_heap(buffer, byte_length);
                 }
             }
-    }
+    };
 }
 
 machine dedup_sorted_u64(
@@ -166,8 +172,9 @@ machine dedup_sorted_u64(
     requires read_pos <= byte_length
     requires write_pos <= read_pos
     ensures result <= byte_length
-    terminates by byte_length - read_pos {
-    match read_pos < byte_length {
+    terminates by byte_length - read_pos
+{
+    let outcome: u64 = match read_pos < byte_length {
         false -> write_pos,
         true -> {
             let value: u64 = buffer[read_pos];
@@ -187,7 +194,8 @@ machine dedup_sorted_u64(
             };
             dedup_sorted_u64(buffer, read_pos + 1u64, byte_length, next_w)
         }
-    }
+    };
+    outcome
 }
 
 machine filter_in_namespace(
@@ -203,8 +211,9 @@ machine filter_in_namespace(
     requires position <= raw_len
     requires written <= members.length
     ensures result <= members.length
-    terminates by raw_len - position {
-    match position < raw_len {
+    terminates by raw_len - position
+{
+    let outcome: u64 = match position < raw_len {
         false -> written,
         true -> {
             let id: u64 = raw[position];
@@ -217,7 +226,8 @@ machine filter_in_namespace(
             };
             filter_in_namespace(raw, raw_len, position + 1u64, ns_start, ns_end, members, next_w)
         }
-    }
+    };
+    outcome
 }
 
 // Build a sorted, deduplicated `ValueFamily` inside `[ns_start, ns_end)`.
@@ -229,11 +239,12 @@ public machine build_value_family(
     members: @mutable [u64]
 ) -> ValueFamilyMeta
     requires raw_len <= raw_values.length
-    ensures result.member_count <= members.length {
+    ensures result.member_count <= members.length
+{
     let count: u64 = filter_in_namespace(raw_values, raw_len, 0u64, ns_start, ns_end, members, 0u64);
     sort_u64_slice(members, 0u64, count);
     let unique: u64 = dedup_sorted_u64(members, 0u64, count, 0u64);
-    match unique == 0u64 {
+    let outcome: ValueFamilyMeta = match unique == 0u64 {
         true -> ValueFamilyMeta {
                 ns_start: ns_start,
                 ns_end: ns_end,
@@ -253,7 +264,8 @@ public machine build_value_family(
                 first_member: first
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search returning lower bound index in `0..=limit`.
@@ -268,8 +280,9 @@ machine bsearch_lower_u64(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -288,7 +301,8 @@ machine bsearch_lower_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Locate `value_id` in `members[0..fam.member_count]` (`INVALID_POS` if absent).
@@ -297,8 +311,9 @@ public machine value_family_index(
     members: @[u64],
     value_id: u64
 ) -> u64
-    requires fam.member_count <= members.length {
-    match fam.member_count == 0u64 {
+    requires fam.member_count <= members.length
+{
+    let outcome: u64 = match fam.member_count == 0u64 {
         true -> INVALID_POS,
         false ->
             match fam.is_contiguous {
@@ -325,7 +340,8 @@ public machine value_family_index(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine fill_u64_range(
@@ -336,14 +352,15 @@ machine fill_u64_range(
 )
     requires byte_length <= buffer.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
             buffer[position] = value;
             fill_u64_range(buffer, position + 1u64, byte_length, value)
         }
-    }
+    };
 }
 
 public machine value_rows_init(
@@ -353,7 +370,8 @@ public machine value_rows_init(
 ) -> ValueRowsMeta
     requires fam.member_count <= rows.length
     ensures result.overflow_count == 0u64
-    ensures result.family.member_count == fam.member_count {
+    ensures result.family.member_count == fam.member_count
+{
     fill_u64_range(rows, 0u64, fam.member_count, default_value);
     ValueRowsMeta {
         family: fam,
@@ -378,14 +396,16 @@ machine clear_overflow_slots_step(
 ) -> u64
     requires slot_count <= overflow_slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             overflow_slots[slot_index] = OVERFLOW_EMPTY_SLOT;
             clear_overflow_slots_step(slot_index + 1u64, slot_count, overflow_slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_overflow_slot_step(
@@ -399,8 +419,9 @@ machine place_overflow_slot_step(
     requires slot_count <= overflow_slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match overflow_slots[slot_index] == OVERFLOW_EMPTY_SLOT {
@@ -416,7 +437,8 @@ machine place_overflow_slot_step(
                     place_overflow_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, overflow_slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_overflow_slots_step(
@@ -430,8 +452,9 @@ machine rebuild_overflow_slots_step(
     requires slot_count <= overflow_slots.length
     requires entry_limit <= overflow_keys.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_limit {
         true -> true,
         false -> {
             let start_slot: u64 = overflow_key_hash(overflow_keys[entry_index]) % slot_count;
@@ -440,7 +463,8 @@ machine rebuild_overflow_slots_step(
                 true -> rebuild_overflow_slots_step(entry_index + 1u64, entry_limit, slot_count, overflow_keys, overflow_slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_overflow_inline_step(
@@ -451,15 +475,17 @@ machine find_overflow_inline_step(
 ) -> u64
     requires entry_limit <= overflow_keys.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> INVALID_POS,
         false ->
             match overflow_keys[entry_index] == value_id {
                 true -> entry_index,
                 false -> find_overflow_inline_step(entry_index + 1u64, entry_limit, overflow_keys, value_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_overflow_open_step(
@@ -476,8 +502,9 @@ machine find_overflow_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= overflow_keys.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: u64 = match probe_step == slot_count {
         true -> INVALID_POS,
         false -> {
             let stored_entry_index: u64 = overflow_slots[slot_index];
@@ -500,7 +527,8 @@ machine find_overflow_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_overflow_position(
@@ -509,8 +537,9 @@ machine find_overflow_position(
     overflow_slots: @[u64],
     value_id: u64
 ) -> u64
-    requires meta.overflow_count <= overflow_keys.length {
-    match meta.overflow_count == 0u64 {
+    requires meta.overflow_count <= overflow_keys.length
+{
+    let outcome: u64 = match meta.overflow_count == 0u64 {
         true -> INVALID_POS,
         false ->
             match meta.using_open_slots && overflow_slots.length > 0u64 {
@@ -520,7 +549,8 @@ machine find_overflow_position(
                 },
                 false -> find_overflow_inline_step(0u64, meta.overflow_count, overflow_keys, value_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine value_rows_get(
@@ -535,8 +565,9 @@ public machine value_rows_get(
     requires meta.family.member_count <= members.length
     requires meta.family.member_count <= rows.length
     requires meta.overflow_count <= overflow_keys.length
-    requires meta.overflow_count <= overflow_vals.length {
-    match in_namespace(meta.family, value_id) {
+    requires meta.overflow_count <= overflow_vals.length
+{
+    let outcome: LookupU64 = match in_namespace(meta.family, value_id) {
         false -> LookupU64 { present: false, value: 0u64 },
         true -> {
             let fidx: u64 = value_family_index(meta.family, members, value_id);
@@ -551,7 +582,8 @@ public machine value_rows_get(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_overflow_row(
@@ -566,8 +598,9 @@ machine append_overflow_row(
     requires meta.overflow_count <= overflow_vals.length
     ensures result.meta.family.member_count == meta.family.member_count
     ensures result.meta.overflow_count <= overflow_keys.length
-    ensures result.meta.overflow_count <= overflow_vals.length {
-    match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
+    ensures result.meta.overflow_count <= overflow_vals.length
+{
+    let outcome: SetRowResult = match meta.overflow_count < overflow_keys.length && meta.overflow_count < overflow_vals.length {
         false -> SetRowResult { ok: false, meta: meta },
         true -> {
             let entry_index: u64 = meta.overflow_count;
@@ -598,7 +631,8 @@ machine append_overflow_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine value_rows_set(
@@ -617,8 +651,9 @@ public machine value_rows_set(
     requires meta.overflow_count <= overflow_vals.length
     ensures result.meta.family.member_count == meta.family.member_count
     ensures result.meta.overflow_count <= overflow_keys.length
-    ensures result.meta.overflow_count <= overflow_vals.length {
-    match in_namespace(meta.family, value_id) {
+    ensures result.meta.overflow_count <= overflow_vals.length
+{
+    let outcome: SetRowResult = match in_namespace(meta.family, value_id) {
         false -> SetRowResult { ok: false, meta: meta },
         true -> {
             let fidx: u64 = value_family_index(meta.family, members, value_id);
@@ -639,5 +674,6 @@ public machine value_rows_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }

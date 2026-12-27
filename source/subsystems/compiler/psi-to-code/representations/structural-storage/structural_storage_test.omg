@@ -20,7 +20,8 @@ public trait StructuralStorageTests {
 public data StructuralStorageTestFn = machine(bufs: @mutable StructuralStorageTestBufs) crashes? Trap;
 
 public machine with_structural_storage_bufs<const Test: StructuralStorageTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: StructuralStorageTestBufs;
     Test(@mutable bufs);
 }
@@ -28,7 +29,8 @@ public machine with_structural_storage_bufs<const Test: StructuralStorageTestFn>
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -38,7 +40,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -56,14 +59,15 @@ machine fill32(
         index: u64
     )
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 depth[index] = value;
                 go(depth, value, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -71,7 +75,8 @@ public machine test_unique_lookup_and_layout_facts(
     bufs: @mutable StructuralStorageTestBufs
 )
     satisfies StructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.decls[0u64] = |stc|::StructuralTypeDeclaration { id: 10u64, identity: 1u32 };
     bufs.decls[1u64] = |stc|::StructuralTypeDeclaration { id: 20u64, identity: 2u32 };
 
@@ -128,7 +133,8 @@ public machine test_access_parameter_demand_fail_closed(
     bufs: @mutable StructuralStorageTestBufs
 )
     satisfies StructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.decls[0u64] = |stc|::StructuralTypeDeclaration { id: 7u64, identity: 100u32 };
     bufs.access_views[0u64] = |stc|::TerminalAccessViewPlan {
         carrier: 7u64,
@@ -233,7 +239,8 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
     bufs: @mutable StructuralStorageTestBufs
 )
     satisfies StructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.decls.length;
 
     // 1. 100 unsorted/duplicated package witnesses (> CATALOG_MAX_WITNESSES=64) -> 80 unique sorted.
@@ -283,8 +290,9 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
         index: u64
     )
         requires index <= 100u64 && array.length == 100u64
-        terminates by 100u64 - index {
-        transition index < 100u64 {
+        terminates by 100u64 - index
+    {
+        match index < 100u64 {
             true -> {
                 // Reverse 80..1 (x10), then 20 duplicates of 1..20 (x10).
                 let value: u64 = match index < 80u64 {
@@ -295,7 +303,7 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
                 fill_witnesses(array, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_seqs(
@@ -303,8 +311,9 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
         index: u64
     )
         requires index <= 80u64 && array.length == 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             true -> {
                 array[index] = |stc|::OwnedSequenceBound {
                     structural_type: index + 1u64,
@@ -313,7 +322,7 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
                 fill_seqs(array, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_decls(
@@ -322,8 +331,9 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
         index: u64
     )
         requires index <= 80u64 && left_slice.length == 80u64 && bytes.length == 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             true -> {
                 let declaration: |stc|::StructuralTypeDeclaration = |stc|::StructuralTypeDeclaration { id: index + 1u64, identity: (100u64 + index) as u32 };
                 left_slice[index] = declaration;
@@ -331,7 +341,7 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
                 fill_decls(left_slice, bytes, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_views_and_inputs(
@@ -340,8 +350,9 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
         index: u64
     )
         requires index <= 48u64 && vs.length == 48u64 && ins.length == 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 let c_id: u64 = index + 1u64;
                 let commit: [u8; 32] = fill32((index + 1u64) as u8);
@@ -367,6 +378,6 @@ public machine test_unbounded_slice_catalog_apis_beyond_caps(
                 fill_views_and_inputs(vs, ins, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

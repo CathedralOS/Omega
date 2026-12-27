@@ -59,10 +59,11 @@ machine nominal_resolve_step(
 ) -> NominalResolveResult
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index {
-    transition machine_index == machines_count {
+    terminates by machines_count - machine_index
+{
+    let outcome: NominalResolveResult = match machine_index == machines_count {
         true -> {
-            transition match_count == 1u64 {
+            match match_count == 1u64 {
                 true -> NominalResolveResult {
                         status: NOMINAL_OK,
                         machine_id: first_machine,
@@ -77,7 +78,7 @@ machine nominal_resolve_step(
         },
         false -> {
             let entry: ModuleMachineEntry = machines[machine_index];
-            transition entry.has_declaration && entry.declaration.machine_id_hash == target_hash {
+            match entry.has_declaration && entry.declaration.machine_id_hash == target_hash {
                 true -> {
                     let chosen: u32 = match_count_choose(match_count, first_machine, entry.machine_id);
                     nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count +| 1u64, chosen)
@@ -85,7 +86,8 @@ machine nominal_resolve_step(
                 false -> nominal_resolve_step(machines, machine_index + 1u64, machines_count, target_hash, match_count, first_machine)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_count_choose(
@@ -104,7 +106,8 @@ public machine nominal_root_resolve(
     machines_count: u64,
     target_hash: u64
 ) -> NominalResolveResult
-    requires machines_count <= machines.length {
+    requires machines_count <= machines.length
+{
     transition target_hash == 0u64 {
         true -> NominalResolveResult {
                 status: NOMINAL_MISSING_DECL,
@@ -120,31 +123,32 @@ public machine declaration_has_portable_owner(
     decl: CheckedMachineDeclaration
 ) -> bool8 {
     let base_ok: bool8 = !decl.machine_local && !decl.state_local && !decl.semantic_decl_local;
-    transition base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true -> {
-            transition decl.has_specialization {
+            match decl.has_specialization {
                 false -> true,
                 true -> {
                     !decl.template_local && !decl.template_entry_local && !decl.template_semantic_decl_local
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_terminal_root_request(
     req: TerminalRootRequest
 ) -> TerminalRootRequest {
-    transition req.decl_kind == ROOT_DECL_AVAILABLE {
+    let outcome: TerminalRootRequest = match req.decl_kind == ROOT_DECL_AVAILABLE {
         true -> {
-            transition !declaration_has_portable_owner(req.declaration) {
+            match !declaration_has_portable_owner(req.declaration) {
                 true -> TerminalRootRequest {
                         decl_kind: ROOT_DECL_UNAVAILABLE,
                         declaration: req.declaration
                     },
                 false -> {
-                    transition req.declaration.full_identity_hash == 0u64 {
+                    match req.declaration.full_identity_hash == 0u64 {
                         true -> TerminalRootRequest { decl_kind: ROOT_DECL_MISSING, declaration: req.declaration },
                         false -> req
                     }
@@ -152,7 +156,7 @@ public machine prepare_terminal_root_request(
             }
         },
         false -> {
-            transition req.decl_kind == ROOT_DECL_MISSING || req.decl_kind == ROOT_DECL_UNAVAILABLE {
+            match req.decl_kind == ROOT_DECL_MISSING || req.decl_kind == ROOT_DECL_UNAVAILABLE {
                 true -> req,
                 false -> TerminalRootRequest {
                         decl_kind: ROOT_DECL_UNAVAILABLE,
@@ -160,7 +164,8 @@ public machine prepare_terminal_root_request(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retained_resolve_step(
@@ -173,19 +178,20 @@ machine retained_resolve_step(
 ) -> RetainedRootResult
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index {
-    transition machine_index == machines_count {
+    terminates by machines_count - machine_index
+{
+    let outcome: RetainedRootResult = match machine_index == machines_count {
         true -> {
-            transition found {
+            match found {
                 true -> RetainedRootResult { status: RETAINED_OK, machine_id: found_machine },
                 false -> RetainedRootResult { status: RETAINED_NO_MATCH, machine_id: 0u32 }
             }
         },
         false -> {
             let entry: ModuleMachineEntry = machines[machine_index];
-            transition entry.has_declaration && entry.declaration.full_identity_hash == identity_hash {
+            match entry.has_declaration && entry.declaration.full_identity_hash == identity_hash {
                 true -> {
-                    transition found {
+                    match found {
                         true -> RetainedRootResult { status: RETAINED_AMBIGUOUS, machine_id: 0u32 },
                         false -> retained_resolve_step(machines, machine_index + 1u64, machines_count, identity_hash, true, entry.machine_id)
                     }
@@ -193,7 +199,8 @@ machine retained_resolve_step(
                 false -> retained_resolve_step(machines, machine_index + 1u64, machines_count, identity_hash, found, found_machine)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_root_resolve(
@@ -201,20 +208,21 @@ public machine retained_root_resolve(
     machines: @[ModuleMachineEntry],
     machines_count: u64
 ) -> RetainedRootResult
-    requires machines_count <= machines.length {
-    transition req.decl_kind == ROOT_DECL_UNAVAILABLE {
+    requires machines_count <= machines.length
+{
+    let outcome: RetainedRootResult = match req.decl_kind == ROOT_DECL_UNAVAILABLE {
         true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
         false -> {
-            transition req.decl_kind == ROOT_DECL_MISSING {
+            match req.decl_kind == ROOT_DECL_MISSING {
                 true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
                 false -> {
-                    transition req.decl_kind == ROOT_DECL_AVAILABLE {
+                    match req.decl_kind == ROOT_DECL_AVAILABLE {
                         false -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
                         true -> {
-                            transition !declaration_has_portable_owner(req.declaration) {
+                            match !declaration_has_portable_owner(req.declaration) {
                                 true -> RetainedRootResult { status: RETAINED_UNAVAILABLE, machine_id: 0u32 },
                                 false -> {
-                                    transition req.declaration.full_identity_hash == 0u64 {
+                                    match req.declaration.full_identity_hash == 0u64 {
                                         true -> RetainedRootResult { status: RETAINED_MISSING_DECL, machine_id: 0u32 },
                                         false -> retained_resolve_step(machines, 0u64, machines_count, req.declaration.full_identity_hash, false, 0u32)
                                     }
@@ -225,5 +233,6 @@ public machine retained_root_resolve(
                 }
             }
         }
-    }
+    };
+    outcome
 }

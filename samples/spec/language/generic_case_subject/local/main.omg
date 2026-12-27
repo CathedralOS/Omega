@@ -33,10 +33,11 @@ machine flag(
 
 machine observe_flag(
 ) -> bool8 {
-    transition flag() {
+    let outcome: bool8 = match flag() {
         Choice::Value { value } -> value,
         Choice::Empty -> false
-    }
+    };
+    outcome
 }
 
 machine observe(
@@ -53,10 +54,10 @@ machine main()
     crashes? Trap {
     let number: u64 = observe();
     let flag: bool8 = observe_flag();
-    transition number == 17 && flag && observe_empty() == 0 {
+    match number == 17 && flag && observe_empty() == 0 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }
@@ -69,8 +70,9 @@ machine main()
 
 machine observe_empty(
 ) -> u64 {
-    transition empty() {
+    let outcome: u64 = match empty() {
         Choice::Value { value } -> value,
         Choice::Empty -> 0
-    }
+    };
+    outcome
 }

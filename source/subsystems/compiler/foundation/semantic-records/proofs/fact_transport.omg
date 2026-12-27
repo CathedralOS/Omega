@@ -313,7 +313,7 @@ public machine slice_span_range_checked(
 ) -> CheckedSpanRange {
     let start: u64 = span.offset as u64;
     let count: u64 = span.count as u64;
-    match start <= arena_length && count <= arena_length - start {
+    transition start <= arena_length && count <= arena_length - start {
         true -> CheckedSpanRange { ok: true, start: start, end: start + count },
         false -> CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
     }
@@ -361,7 +361,7 @@ public machine stage_boundary_is_backward(
 public machine fact_family_bit_mask(
     family: u8
 ) -> u16 {
-    match family {
+    transition family {
         0u8 -> 1u16,
         1u8 -> 2u16,
         2u8 -> 4u16,
@@ -458,7 +458,7 @@ public machine subject_multi(
 public machine subject_is_valid_coordinate(
     subject: FactSubjectIdentity
 ) -> bool8 {
-    match subject.kind {
+    transition subject.kind {
         0u8 -> subject.primary != UNASSIGNED_SITE_ID,
         1u8 -> subject.primary != UNASSIGNED_SITE_ID && subject.secondary != UNASSIGNED_SITE_ID,
         2u8 -> subject.primary != UNASSIGNED_SITE_ID && subject.secondary != UNASSIGNED_SITE_ID,
@@ -479,7 +479,7 @@ public machine subject_eq(
     left: FactSubjectIdentity,
     right: FactSubjectIdentity
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match left.kind {
@@ -491,7 +491,8 @@ public machine subject_eq(
                 5u8 -> left.offset == right.offset && left.count == right.count,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine scope_machine_entry(
@@ -509,7 +510,7 @@ public machine scope_at(
 public machine scope_is_valid_coordinate(
     scope: FactValidityScope
 ) -> bool8 {
-    match scope.kind {
+    transition scope.kind {
         0u8 -> true,
         1u8 -> scope.site != UNASSIGNED_SITE_ID,
         2u8 -> scope.site != UNASSIGNED_SITE_ID,
@@ -525,21 +526,22 @@ public machine scope_eq(
     left: FactValidityScope,
     right: FactValidityScope
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match left.kind == SCOPE_MACHINE_ENTRY {
                 true -> true,
                 false -> left.site == right.site
             }
-    }
+    };
+    outcome
 }
 
 public machine scope_widens_to(
     prior: FactValidityScope,
     target: FactValidityScope
 ) -> bool8 {
-    match scope_eq(prior, target) {
+    let outcome: bool8 = match scope_eq(prior, target) {
         true -> false,
         false ->
             match prior.kind == 0u8 {
@@ -550,7 +552,8 @@ public machine scope_widens_to(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine zero_digest(
@@ -638,14 +641,25 @@ machine digest_is_non_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
+        terminates by bytes.length - byte_index
+    {
         transition byte_index < bytes.length {
-            true ->
-                match bytes[byte_index] != 0u8 {
-                    true -> true,
-                    false -> scan_loop(bytes, byte_index + 1u64)
-                },
+            true -> scan_loop_advance(bytes, byte_index),
             false -> false
+        }
+
+        machine scan_loop_advance(
+            bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires byte_index <= bytes.length
+            terminates by bytes.length - byte_index
+            requires byte_index < bytes.length
+        {
+            transition bytes[byte_index] != 0u8 {
+                true -> true,
+                false -> scan_loop(bytes, byte_index + 1u64)
+            }
         }
     }
 }
@@ -660,7 +674,7 @@ public machine bytes_equal(
 public machine evidence_has_valid_witness(
     evidence: SupportingEvidenceKind
 ) -> bool8 {
-    match evidence.kind {
+    transition evidence.kind {
         0u8 -> digest_is_non_zero(@evidence.digest[..]),
         1u8 -> evidence.id_u32 != UNASSIGNED_CARRIER_ID,
         2u8 -> evidence.site_u64 != UNASSIGNED_SITE_ID,
@@ -674,7 +688,7 @@ public machine evidence_eq(
     left: SupportingEvidenceKind,
     right: SupportingEvidenceKind
 ) -> bool8 {
-    match left.kind == right.kind {
+    let outcome: bool8 = match left.kind == right.kind {
         false -> false,
         true ->
             match left.kind {
@@ -685,7 +699,8 @@ public machine evidence_eq(
                 4u8 -> left.id_u32 == right.id_u32,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine disposition_preserved(
@@ -817,7 +832,7 @@ public machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= UNASSIGNED_SITE_ID - right {
+    transition left <= UNASSIGNED_SITE_ID - right {
         true -> left + right,
         false -> UNASSIGNED_SITE_ID
     }
@@ -827,7 +842,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match left <= UNASSIGNED_SITE_ID - right {
+    transition left <= UNASSIGNED_SITE_ID - right {
         true -> CheckedU64 { ok: true, value: left + right },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -837,7 +852,7 @@ machine saturating_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left - right,
         false -> 0u64
     }
@@ -846,7 +861,7 @@ machine saturating_sub_u64(
 public machine saturating_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -864,7 +879,7 @@ public machine report_checked_disposition_sum(
     report: FactBoundaryAccountingReport
 ) -> CheckedU64 {
     let s1: CheckedU64 = checked_add_u64(report.preserved, report.translated);
-    match s1.ok {
+    let outcome: CheckedU64 = match s1.ok {
         false -> CheckedU64 { ok: false, value: 0u64 },
         true -> {
             let s2: CheckedU64 = checked_add_u64(s1.value, report.legitimately_invalidated);
@@ -885,7 +900,8 @@ public machine report_checked_disposition_sum(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine report_is_accounting_clean(
@@ -917,7 +933,7 @@ public machine report_merge_same_boundary(
     left: FactBoundaryAccountingReport,
     right: FactBoundaryAccountingReport
 ) -> ReportMergeResult {
-    match left.compiler_implementation != right.compiler_implementation || !stage_boundary_eq(left.boundary, right.boundary) {
+    let outcome: ReportMergeResult = match left.compiler_implementation != right.compiler_implementation || !stage_boundary_eq(left.boundary, right.boundary) {
         true -> ReportMergeResult {
                 ok: false,
                 error_kind: PARSE_ERR_BOUNDARY_MISMATCH,
@@ -932,7 +948,8 @@ public machine report_merge_same_boundary(
                     },
                 false -> merge_checked_pair(left, right)
             }
-    }
+    };
+    outcome
 
     machine merge_checked_pair(
         lhs: FactBoundaryAccountingReport,
@@ -940,7 +957,7 @@ public machine report_merge_same_boundary(
     ) -> ReportMergeResult {
         let lhs_sum: CheckedU64 = report_checked_disposition_sum(lhs);
         let rhs_sum: CheckedU64 = report_checked_disposition_sum(rhs);
-        match !lhs_sum.ok || lhs.facts_in != lhs_sum.value || !rhs_sum.ok || rhs.facts_in != rhs_sum.value {
+        let outcome: ReportMergeResult = match !lhs_sum.ok || lhs.facts_in != lhs_sum.value || !rhs_sum.ok || rhs.facts_in != rhs_sum.value {
             true -> ReportMergeResult {
                     ok: false,
                     error_kind: PARSE_ERR_DISPOSITION_CONSERVATION_MISMATCH,
@@ -972,7 +989,8 @@ public machine report_merge_same_boundary(
                     false -> merge_counters(lhs, rhs)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine merge_counters(
@@ -995,7 +1013,7 @@ public machine report_merge_same_boundary(
         let m_inapplicable: CheckedU64 = checked_add_u64(lhs.denominators.inapplicable_cases, rhs.denominators.inapplicable_cases);
         let all_ok: bool8 = m_facts_in.ok && m_preserved.ok && m_translated.ok && m_invalidated.ok && m_discharged.ok && m_retained.ok && m_unexplained.ok
             && m_rediscovery.ok && m_reused.ok && m_silent.ok && m_supported.ok && m_unsupported.ok && m_unresolved.ok && m_inapplicable.ok;
-        match all_ok {
+        let outcome: ReportMergeResult = match all_ok {
             false -> ReportMergeResult {
                     ok: false,
                     error_kind: PARSE_ERR_COUNTER_OVERFLOW,
@@ -1065,7 +1083,8 @@ public machine report_merge_same_boundary(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1076,20 +1095,21 @@ public machine report_merge_same_boundary(
 public machine compiler_from_canonical_name(
     name: @[u8]
 ) -> u8 {
-    match bytes_equal(name, "rust") {
+    let outcome: u8 = match bytes_equal(name, "rust") {
         true -> COMPILER_RUST,
         false ->
             match bytes_equal(name, "omega") {
                 true -> COMPILER_OMEGA,
                 false -> COMPILER_NONE
             }
-    }
+    };
+    outcome
 }
 
 public machine stage_from_canonical_name(
     name: @[u8]
 ) -> u8 {
-    match bytes_equal(name, "source_check_06") {
+    let outcome: u8 = match bytes_equal(name, "source_check_06") {
         true -> STAGE_SOURCE_CHECK_06,
         false ->
             match bytes_equal(name, "psi_optimize") {
@@ -1124,13 +1144,14 @@ public machine stage_from_canonical_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine family_from_canonical_name(
     name: @[u8]
 ) -> u8 {
-    match bytes_equal(name, "arithmetic_range") {
+    let outcome: u8 = match bytes_equal(name, "arithmetic_range") {
         true -> FAMILY_ARITHMETIC_RANGE,
         false ->
             match bytes_equal(name, "relational_order_equality") {
@@ -1165,5 +1186,6 @@ public machine family_from_canonical_name(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

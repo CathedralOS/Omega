@@ -184,28 +184,29 @@ public machine dom_table_dominates(
     dominator: u64,
     target: u64
 ) -> bool8 {
-    transition dom_table.block_count == 0u64 || dominator >= dom_table.block_count || target >= dom_table.block_count {
+    let outcome: bool8 = match dom_table.block_count == 0u64 || dominator >= dom_table.block_count || target >= dom_table.block_count {
         true -> false,
         false -> {
-            transition dominator > 18446744073709551615u64 / dom_table.block_count {
+            match dominator > 18446744073709551615u64 / dom_table.block_count {
                 true -> false,
                 false -> {
                     let row_offset: u64 = dominator *| dom_table.block_count;
-                    transition row_offset <= 18446744073709551615u64 - target && row_offset + target < dom_matrix.length {
+                    match row_offset <= 18446744073709551615u64 - target && row_offset + target < dom_matrix.length {
                         true -> dom_matrix[row_offset + target],
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine effective_def_block(
     root: ResolvedStructuralRoot,
     entry_block: u64
 ) -> u64 {
-    match root.has_def_block {
+    transition root.has_def_block {
         true -> root.def_block_index,
         false -> entry_block
     }
@@ -255,7 +256,7 @@ machine check_generic_use(
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) {
-    transition place == NO_PLACE_ID || (place as u64) >= resolved.length {
+    match place == NO_PLACE_ID || (place as u64) >= resolved.length {
         true -> {},
         false -> {
             let root: ResolvedStructuralRoot = resolved[place as u64];
@@ -273,7 +274,7 @@ machine check_generic_use(
                 }
             }
         }
-    }
+    };
 }
 
 machine check_store_destination(
@@ -287,7 +288,7 @@ machine check_store_destination(
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) {
-    transition destination_place == NO_PLACE_ID || (destination_place as u64) >= resolved.length {
+    match destination_place == NO_PLACE_ID || (destination_place as u64) >= resolved.length {
         true -> {},
         false -> {
             let root: ResolvedStructuralRoot = resolved[destination_place as u64];
@@ -316,7 +317,7 @@ machine check_store_destination(
                 }
             }
         }
-    }
+    };
 }
 
 machine reject_place_slice(
@@ -328,14 +329,15 @@ machine reject_place_slice(
     rejected: @mutable [bool8]
 )
     requires start <= places.length && count <= places.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             reject_if_resolved(resolved, rejected, places[start + offset]);
             reject_place_slice(places, start, count, offset + 1u64, resolved, rejected)
         }
-    }
+    };
 }
 
 machine check_generic_place_slice(
@@ -350,14 +352,15 @@ machine check_generic_place_slice(
     rejected: @mutable [bool8]
 )
     requires start <= places.length && count <= places.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             check_generic_use(places[start + offset], false, use_block_index, dom_table, dom_matrix, resolved, rejected);
             check_generic_place_slice(places, start, count, offset + 1u64, use_block_index, dom_table, dom_matrix, resolved, rejected)
         }
-    }
+    };
 }
 
 // Mirrors `structural_audit_rewrite.rs::audit_call_places`.
@@ -372,7 +375,7 @@ public machine audit_call_places(
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) -> bool8 {
-    transition call_desc.origin_start > descriptor_origins.length || call_desc.origin_count > descriptor_origins.length - call_desc.origin_start
+    let outcome: bool8 = match call_desc.origin_start > descriptor_origins.length || call_desc.origin_count > descriptor_origins.length - call_desc.origin_start
             || call_desc.arg_start > call_args.length || call_desc.arg_count > call_args.length - call_desc.arg_start {
         true -> false,
         false -> {
@@ -392,7 +395,8 @@ public machine audit_call_places(
             );
             true
         }
-    }
+    };
+    outcome
 
     machine audit_origins(
         origins: @[DescriptorOriginRow],
@@ -403,8 +407,9 @@ public machine audit_call_places(
         rejected: @mutable [bool8]
     )
         requires start <= origins.length && count <= origins.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 let row: DescriptorOriginRow = origins[start + offset];
@@ -423,7 +428,7 @@ public machine audit_call_places(
                 };
                 audit_origins(origins, start, count, offset + 1u64, resolved, rejected)
             }
-        }
+        };
     }
 
     machine audit_single_arg(
@@ -459,21 +464,21 @@ public machine audit_call_places(
         resolved: @[ResolvedStructuralRoot],
         rejected: @mutable [bool8]
     ) {
-        transition arg.semantic_place != arg.target_place {
+        match arg.semantic_place != arg.target_place {
             true -> {
                 reject_place(rejected, arg.semantic_place);
                 reject_place(rejected, arg.target_place);
             },
             false -> {
                 let place: u32 = arg.semantic_place;
-                transition place == NO_PLACE_ID || (place as u64) >= resolved.length {
+                match place == NO_PLACE_ID || (place as u64) >= resolved.length {
                     true -> {},
                     false -> {
                         let root: ResolvedStructuralRoot = resolved[place as u64];
-                        transition !root.present {
+                        match !root.present {
                             true -> {},
                             false -> {
-                                transition (place as u64) >= candidates.length || !candidates[place as u64].present {
+                                match (place as u64) >= candidates.length || !candidates[place as u64].present {
                                     true -> {
                                         reject_place(rejected, place);
                                     },
@@ -495,7 +500,7 @@ public machine audit_call_places(
                     }
                 }
             }
-        }
+        };
     }
 
     machine audit_args(
@@ -512,14 +517,15 @@ public machine audit_call_places(
         rejected: @mutable [bool8]
     )
         requires start <= args.length && count <= args.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 audit_single_arg(args[start + offset], has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected);
                 audit_args(args, start, count, offset + 1u64, has_access_bindings, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
             }
-        }
+        };
     }
 }
 
@@ -540,9 +546,9 @@ public machine audit_instruction_places(
     rejected: @mutable [bool8]
 ) -> bool8 {
     let kind: u8 = instruction.instruction_class;
-    transition kind == INST_CLASS_CALL {
+    let outcome: bool8 = match kind == INST_CLASS_CALL {
         true -> {
-            transition instruction.call_index < calls.length {
+            match instruction.call_index < calls.length {
                 false -> false,
                 true ->
                     audit_call_places(
@@ -567,7 +573,8 @@ public machine audit_instruction_places(
                 false -> audit_non_single_generic_instruction(instruction, ref_places, use_block_index, dom_table, dom_matrix, candidates, resolved, rejected)
             }
         }
-    }
+    };
+    outcome
 
     machine audit_non_single_generic_instruction(
         instruction: InstructionPlaceRow,
@@ -580,7 +587,7 @@ public machine audit_instruction_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = instruction.instruction_class;
-        match kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
+        let outcome: bool8 = match kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
             true -> {
                 check_generic_use(instruction.place_a, true, use_block_index, dom_table, dom_matrix, resolved, rejected);
                 true
@@ -621,7 +628,8 @@ public machine audit_instruction_places(
                             false -> audit_multi_place_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine audit_multi_place_or_fail_closed(
@@ -634,7 +642,7 @@ public machine audit_instruction_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = instruction.instruction_class;
-        match kind == INST_CLASS_PAIR_GENERIC_NO_OWNED {
+        let outcome: bool8 = match kind == INST_CLASS_PAIR_GENERIC_NO_OWNED {
             true -> {
                 check_generic_use(instruction.place_a, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
                 check_generic_use(instruction.place_b, false, use_block_index, dom_table, dom_matrix, resolved, rejected);
@@ -650,7 +658,8 @@ public machine audit_instruction_places(
                     },
                     false -> audit_ref_slice_or_fail_closed(instruction, ref_places, use_block_index, dom_table, dom_matrix, resolved, rejected)
                 }
-        }
+        };
+        outcome
     }
 
     machine audit_ref_slice_or_fail_closed(
@@ -664,9 +673,9 @@ public machine audit_instruction_places(
     ) -> bool8 {
         let kind: u8 = instruction.instruction_class;
         let refs_valid: bool8 = instruction.ref_start <= ref_places.length && instruction.ref_count <= ref_places.length - instruction.ref_start;
-        match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY {
+        let outcome: bool8 = match kind == INST_CLASS_RECORD_OR_CASE_OR_ARRAY {
             true -> {
-                transition refs_valid {
+                match refs_valid {
                     false -> false,
                     true -> {
                         check_generic_place_slice(
@@ -698,7 +707,7 @@ public machine audit_instruction_places(
                                 reject_if_resolved(resolved, rejected, instruction.place_a);
                                 reject_if_resolved(resolved, rejected, instruction.place_b);
                                 reject_if_resolved(resolved, rejected, instruction.place_c);
-                                transition refs_valid {
+                                match refs_valid {
                                     true -> {
                                         reject_place_slice(ref_places, instruction.ref_start, instruction.ref_count, 0u64, resolved, rejected);
                                         kind == INST_CLASS_FAIL_CLOSED_REJECT_ALL
@@ -708,7 +717,8 @@ public machine audit_instruction_places(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -727,8 +737,9 @@ machine audit_cleanup_call_slice(
     rejected: @mutable [bool8]
 ) -> bool8
     requires start <= calls.length && count <= calls.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> true,
         true -> {
             let ok: bool8 = audit_call_places(
@@ -761,7 +772,8 @@ machine audit_cleanup_call_slice(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine audit_binding_slice(
@@ -776,8 +788,9 @@ machine audit_binding_slice(
     rejected: @mutable [bool8]
 )
     requires start <= bindings.length && count <= bindings.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let row: StructuralBindingRow = bindings[start + offset];
@@ -789,7 +802,7 @@ machine audit_binding_slice(
             };
             audit_binding_slice(bindings, start, count, offset + 1u64, use_block_index, dom_table, dom_matrix, resolved, rejected)
         }
-    }
+    };
 }
 
 machine audit_successor(
@@ -805,7 +818,7 @@ machine audit_successor(
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) -> bool8 {
-    transition succ.cleanup_call_start > calls.length || succ.cleanup_call_count > calls.length - succ.cleanup_call_start || succ.binding_start > bindings.length
+    let outcome: bool8 = match succ.cleanup_call_start > calls.length || succ.cleanup_call_count > calls.length - succ.cleanup_call_start || succ.binding_start > bindings.length
             || succ.binding_count > bindings.length - succ.binding_start {
         true -> false,
         false -> {
@@ -826,7 +839,8 @@ machine audit_successor(
             audit_binding_slice(bindings, succ.binding_start, succ.binding_count, 0u64, use_block_index, dom_table, dom_matrix, resolved, rejected);
             calls_ok
         }
-    }
+    };
+    outcome
 }
 
 machine audit_return_value(
@@ -835,7 +849,7 @@ machine audit_return_value(
     resolved: @[ResolvedStructuralRoot],
     rejected: @mutable [bool8]
 ) -> bool8 {
-    match return_val_kind == RET_VAL_UNIT_OR_SCALAR {
+    let outcome: bool8 = match return_val_kind == RET_VAL_UNIT_OR_SCALAR {
         true -> true,
         false ->
             match return_val_kind == RET_VAL_SHARED_OR_PARAM || return_val_kind == RET_VAL_STRUCTURAL {
@@ -848,7 +862,8 @@ machine audit_return_value(
                     false
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_audit_rewrite.rs::audit_terminator_places`.
@@ -869,9 +884,9 @@ public machine audit_terminator_places(
     rejected: @mutable [bool8]
 ) -> bool8 {
     let kind: u8 = terminator.kind;
-    transition kind == TERM_JUMP {
+    let outcome: bool8 = match kind == TERM_JUMP {
         true -> {
-            transition terminator.succ_a_index < successors.length {
+            match terminator.succ_a_index < successors.length {
                 false -> false,
                 true ->
                     audit_successor(
@@ -906,7 +921,8 @@ public machine audit_terminator_places(
                 resolved,
                 rejected
             )
-    }
+    };
+    outcome
 
     machine audit_case_arms(
         arms: @[CaseArmAuditDesc],
@@ -926,8 +942,9 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) -> bool8
         requires start <= arms.length && count <= arms.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> true,
             true -> {
                 let arm: CaseArmAuditDesc = arms[start + offset];
@@ -937,7 +954,7 @@ public machine audit_terminator_places(
                 let call_count: u64 = arm.cleanup_call_count;
                 let bind_start: u64 = arm.binding_start;
                 let bind_count: u64 = arm.binding_count;
-                transition action_start > places.length || action_count > places.length - action_start || call_start > calls.length || call_count > calls.length - call_start
+                match action_start > places.length || action_count > places.length - action_start || call_start > calls.length || call_count > calls.length - call_start
                         || bind_start > bindings.length || bind_count > bindings.length - bind_start {
                     true -> false,
                     false -> {
@@ -981,7 +998,8 @@ public machine audit_terminator_places(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine audit_non_jump_terminator(
@@ -1001,9 +1019,9 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = terminator.kind;
-        match kind == TERM_CONDITIONAL {
+        let outcome: bool8 = match kind == TERM_CONDITIONAL {
             true -> {
-                transition terminator.succ_a_index < successors.length && terminator.succ_b_index < successors.length {
+                match terminator.succ_a_index < successors.length && terminator.succ_b_index < successors.length {
                     false -> false,
                     true -> {
                         let ok_a: bool8 = audit_successor(
@@ -1052,7 +1070,8 @@ public machine audit_terminator_places(
                     resolved,
                     rejected
                 )
-        }
+        };
+        outcome
     }
 
     machine check_case_source_place(
@@ -1064,7 +1083,7 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) {
         let src_place: u32 = terminator.case_source_place;
-        transition src_place != NO_PLACE_ID && (src_place as u64) < resolved.length && resolved[src_place as u64].present {
+        match src_place != NO_PLACE_ID && (src_place as u64) < resolved.length && resolved[src_place as u64].present {
             true -> {
                 let root: ResolvedStructuralRoot = resolved[src_place as u64];
                 let def_block: u64 = effective_def_block(root, dom_table.entry_block);
@@ -1078,7 +1097,7 @@ public machine audit_terminator_places(
                 };
             },
             false -> {}
-        }
+        };
     }
 
     machine audit_case_or_exit_terminator(
@@ -1097,10 +1116,10 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = terminator.kind;
-        match kind == TERM_STRUCTURAL_CASE {
+        let outcome: bool8 = match kind == TERM_STRUCTURAL_CASE {
             true -> {
                 check_case_source_place(terminator, use_block_index, dom_table, dom_matrix, resolved, rejected);
-                transition terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
+                match terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
                     false -> false,
                     true ->
                         audit_case_arms(
@@ -1136,7 +1155,8 @@ public machine audit_terminator_places(
                     resolved,
                     rejected
                 )
-        }
+        };
+        outcome
     }
 
     machine audit_terminal_exit(
@@ -1153,9 +1173,9 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = terminator.kind;
-        match kind == TERM_INVOKE_NO_NORMAL {
+        let outcome: bool8 = match kind == TERM_INVOKE_NO_NORMAL {
             true -> {
-                transition terminator.invoke_call_index < calls.length {
+                match terminator.invoke_call_index < calls.length {
                     false -> false,
                     true ->
                         audit_call_places(
@@ -1180,7 +1200,7 @@ public machine audit_terminator_places(
                     false ->
                         match kind == TERM_EXTERNAL_COMPLETION {
                             true -> {
-                                transition terminator.ext_arg_start <= places.length && terminator.ext_arg_count <= places.length - terminator.ext_arg_start {
+                                match terminator.ext_arg_start <= places.length && terminator.ext_arg_count <= places.length - terminator.ext_arg_start {
                                     false -> false,
                                     true -> {
                                         reject_place_slice(places, terminator.ext_arg_start, terminator.ext_arg_count, 0u64, resolved, rejected);
@@ -1203,7 +1223,8 @@ public machine audit_terminator_places(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine audit_return_or_crash_exit(
@@ -1219,13 +1240,13 @@ public machine audit_terminator_places(
         rejected: @mutable [bool8]
     ) -> bool8 {
         let kind: u8 = terminator.kind;
-        match kind == TERM_RETURN {
+        let outcome: bool8 = match kind == TERM_RETURN {
             true -> audit_return_value(terminator.return_val_kind, terminator.return_place, resolved, rejected),
             false ->
                 match kind == TERM_RETURN_CLEANUP {
                     true -> {
                         let ret_ok: bool8 = audit_return_value(terminator.return_val_kind, terminator.return_place, resolved, rejected);
-                        transition terminator.return_call_start <= calls.length && terminator.return_call_count <= calls.length - terminator.return_call_start {
+                        match terminator.return_call_start <= calls.length && terminator.return_call_count <= calls.length - terminator.return_call_start {
                             false -> false,
                             true -> {
                                 let calls_ok: bool8 = audit_cleanup_call_slice(
@@ -1260,7 +1281,8 @@ public machine audit_terminator_places(
                             false -> kind == TERM_CRASH
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1279,7 +1301,7 @@ machine lookup_renumbered_position(
     place: u32,
     fallback: u32
 ) -> u32 {
-    transition place != NO_PLACE_ID && (place as u64) < renumbered_positions.length {
+    let outcome: u32 = match place != NO_PLACE_ID && (place as u64) < renumbered_positions.length {
         false -> fallback,
         true -> {
             let mapped: u32 = renumbered_positions[place as u64];
@@ -1288,7 +1310,8 @@ machine lookup_renumbered_position(
                 false -> fallback
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rewrite_call_arg_slice(
@@ -1299,14 +1322,15 @@ machine rewrite_call_arg_slice(
     resolved: @[ResolvedStructuralRoot]
 )
     requires start <= call_args.length && count <= call_args.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let index: u64 = start + offset;
             let arg: CallStructuralArgRow = call_args[index];
             let sem_place: u32 = arg.semantic_place;
-            transition sem_place != NO_PLACE_ID && (sem_place as u64) < resolved.length && resolved[sem_place as u64].present {
+            match sem_place != NO_PLACE_ID && (sem_place as u64) < resolved.length && resolved[sem_place as u64].present {
                 true -> {
                     let root: ResolvedStructuralRoot = resolved[sem_place as u64];
                     call_args[index] = CallStructuralArgRow {
@@ -1321,7 +1345,7 @@ machine rewrite_call_arg_slice(
                 false -> rewrite_call_arg_slice(call_args, start, count, offset + 1u64, resolved)
             }
         }
-    }
+    };
 }
 
 // Mirrors `structural_audit_rewrite.rs::rewrite_instruction_places`.
@@ -1334,7 +1358,7 @@ public machine rewrite_instruction_places(
     renumbered_positions: @[u32]
 ) -> InstructionPlaceRow {
     let kind: u8 = instruction.instruction_class;
-    transition kind == INST_CLASS_CALL {
+    let outcome: InstructionPlaceRow = match kind == INST_CLASS_CALL {
         true -> {
             match instruction.call_index < calls.length {
                 true -> {
@@ -1351,7 +1375,8 @@ public machine rewrite_instruction_places(
             instruction
         },
         false -> rewrite_non_call_instruction(instruction, ref_places, resolved, renumbered_positions)
-    }
+    };
+    outcome
 
     machine rewrite_place_slice(
         places: @mutable [u32],
@@ -1361,15 +1386,16 @@ public machine rewrite_instruction_places(
         resolved: @[ResolvedStructuralRoot]
     )
         requires start <= places.length && count <= places.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 let index: u64 = start + offset;
                 places[index] = rewrite_place_value(places[index], resolved);
                 rewrite_place_slice(places, start, count, offset + 1u64, resolved)
             }
-        }
+        };
     }
 
     machine rewrite_store_dest(
@@ -1416,7 +1442,7 @@ public machine rewrite_instruction_places(
         renumbered_positions: @[u32]
     ) -> InstructionPlaceRow {
         let kind: u8 = instruction.instruction_class;
-        match kind == INST_CLASS_GENERIC_NO_OWNED_HOME || kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
+        let outcome: InstructionPlaceRow = match kind == INST_CLASS_GENERIC_NO_OWNED_HOME || kind == INST_CLASS_GENERIC_ALLOW_OWNED_HOME {
             true ->
                 InstructionPlaceRow {
                     instruction_class: instruction.instruction_class,
@@ -1475,7 +1501,8 @@ public machine rewrite_instruction_places(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1487,8 +1514,9 @@ machine rewrite_binding_slice(
     resolved: @[ResolvedStructuralRoot]
 )
     requires start <= bindings.length && count <= bindings.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let index: u64 = start + offset;
@@ -1505,7 +1533,7 @@ machine rewrite_binding_slice(
             };
             rewrite_binding_slice(bindings, start, count, offset + 1u64, resolved)
         }
-    }
+    };
 }
 
 machine rewrite_cleanup_call_slice(
@@ -1517,8 +1545,9 @@ machine rewrite_cleanup_call_slice(
     resolved: @[ResolvedStructuralRoot]
 )
     requires start <= calls.length && count <= calls.length - start && offset <= count
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         false -> {},
         true -> {
             let call_desc: CallAuditDesc = calls[start + offset];
@@ -1530,7 +1559,7 @@ machine rewrite_cleanup_call_slice(
             };
             rewrite_cleanup_call_slice(calls, start, count, offset + 1u64, call_args, resolved)
         }
-    }
+    };
 }
 
 machine rewrite_successor(
@@ -1566,7 +1595,7 @@ public machine rewrite_terminator_places(
     renumbered_positions: @[u32]
 ) -> TerminatorAuditDesc {
     let kind: u8 = terminator.kind;
-    match kind == TERM_JUMP && terminator.succ_a_index < successors.length {
+    let outcome: TerminatorAuditDesc = match kind == TERM_JUMP && terminator.succ_a_index < successors.length {
         true -> {
             rewrite_successor(successors[terminator.succ_a_index], calls, call_args, bindings, resolved);
             terminator
@@ -1590,7 +1619,8 @@ public machine rewrite_terminator_places(
                 },
                 false -> rewrite_case_or_return_terminator(terminator, case_arms, calls, call_args, bindings, resolved, renumbered_positions)
             }
-    }
+    };
+    outcome
 
     machine rewrite_case_arms(
         arms: @[CaseArmAuditDesc],
@@ -1603,8 +1633,9 @@ public machine rewrite_terminator_places(
         resolved: @[ResolvedStructuralRoot]
     )
         requires start <= arms.length && count <= arms.length - start && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             false -> {},
             true -> {
                 let arm: CaseArmAuditDesc = arms[start + offset];
@@ -1622,7 +1653,7 @@ public machine rewrite_terminator_places(
                 };
                 rewrite_case_arms(arms, start, count, offset + 1u64, calls, call_args, bindings, resolved)
             }
-        }
+        };
     }
 
     machine rewrite_case_fields(
@@ -1633,7 +1664,7 @@ public machine rewrite_terminator_places(
         renumbered_positions: @[u32]
     ) -> StructuralBindingRow {
         let valid_idx: bool8 = source_place != NO_PLACE_ID && (source_place as u64) < resolved.length;
-        transition !valid_idx {
+        let outcome: StructuralBindingRow = match !valid_idx {
             true ->
                 StructuralBindingRow {
                     parameter_place: source_place,
@@ -1668,7 +1699,8 @@ public machine rewrite_terminator_places(
                     removed: next_kind == CASE_SOURCE_BLOCK_PARAM
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine rewrite_case_or_return_terminator(
@@ -1681,7 +1713,7 @@ public machine rewrite_terminator_places(
         renumbered_positions: @[u32]
     ) -> TerminatorAuditDesc {
         let kind: u8 = terminator.kind;
-        match kind == TERM_STRUCTURAL_CASE {
+        let outcome: TerminatorAuditDesc = match kind == TERM_STRUCTURAL_CASE {
             true -> {
                 match terminator.case_start <= case_arms.length && terminator.case_count <= case_arms.length - terminator.case_start {
                     true -> {
@@ -1783,6 +1815,7 @@ public machine rewrite_terminator_places(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

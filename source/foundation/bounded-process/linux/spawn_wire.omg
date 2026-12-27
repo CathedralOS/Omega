@@ -72,7 +72,7 @@ public machine build_launch_flags(
         true -> f0 | FLAG_HAS_CURRENT_DIR,
         false -> f0
     };
-    match has_private_root {
+    transition has_private_root {
         true -> f1 | FLAG_HAS_PRIVATE_ROOT,
         false -> f1
     }
@@ -99,7 +99,7 @@ public machine plan_scm_rights_batches(
             },
         false -> 0u64
     };
-    match retained_descriptor_count > 18446744073709551615u64 - extra_for_root {
+    let outcome: ScmBatchPlan = match retained_descriptor_count > 18446744073709551615u64 - extra_for_root {
         true -> ScmBatchPlan { total_descriptors: 0u64, batch_count: 0u64 },
         false -> {
             let total: u64 = retained_descriptor_count + extra_for_root;
@@ -109,7 +109,8 @@ public machine plan_scm_rights_batches(
             };
             ScmBatchPlan { total_descriptors: total, batch_count: batches }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u32_le(
@@ -117,7 +118,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires output.length >= 4u64 && offset <= output.length - 4u64 {
+    requires output.length >= 4u64 && offset <= output.length - 4u64
+{
     output[offset] = (value & 255u32) as u8;
     output[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
     output[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -127,7 +129,7 @@ machine write_u32_le(
 machine i32_to_u32_bits(
     value: i32
 ) -> u32 {
-    match value >= 0i32 {
+    transition value >= 0i32 {
         true -> value as u32,
         false -> ((value + 2147483647i32 + 1i32) as u32) + 2147483648u32
     }
@@ -136,7 +138,7 @@ machine i32_to_u32_bits(
 machine u32_bits_to_i32(
     raw: u32
 ) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         false -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
     }
@@ -147,7 +149,8 @@ machine write_u64_le(
     offset: u64,
     value: u64
 )
-    requires output.length >= 8u64 && offset <= output.length - 8u64 {
+    requires output.length >= 8u64 && offset <= output.length - 8u64
+{
     write_u32_le(output, offset, (value & 4294967295u64) as u32);
     write_u32_le(output, offset + 4u64, ((value >> 32u64) & 4294967295u64) as u32);
 }
@@ -156,7 +159,8 @@ machine read_u32_le(
     input: @[u8],
     offset: u64
 ) -> u32
-    requires input.length >= 4u64 && offset <= input.length - 4u64 {
+    requires input.length >= 4u64 && offset <= input.length - 4u64
+{
     let b0: u32 = input[offset] as u32;
     let b1: u32 = (input[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (input[offset + 2u64] as u32) << 16u32;
@@ -172,21 +176,48 @@ machine encode_rlimits_loop(
 ) -> LaunchEncodeResult
     requires limit_index <= rlimits.length
     requires write_offset <= output.length
-    terminates by rlimits.length - limit_index {
+    terminates by rlimits.length - limit_index
+{
     transition {
         limit_index >= rlimits.length -> LaunchEncodeResult { ok: true, bytes_written: write_offset },
-        _ ->
-            match output.length - write_offset < 20u64 {
-                true -> LaunchEncodeResult { ok: false, bytes_written: write_offset },
-                false -> {
-                    let entry: LinuxRlimitEntry = rlimits[limit_index];
-                    let slot: @mutable [u8] = @mutable output[write_offset..write_offset + 20u64];
-                    write_u32_le(slot, 0u64, i32_to_u32_bits(entry.resource_id));
-                    write_u64_le(slot, 4u64, entry.soft_limit);
-                    write_u64_le(slot, 12u64, entry.hard_limit);
-                    encode_rlimits_loop(output, write_offset + 20u64, rlimits, limit_index + 1u64)
-                }
-            }
+        _ -> encode_rlimits_loop_advance(output, write_offset, rlimits, limit_index)
+    }
+
+    machine encode_rlimits_loop_advance(
+        output: @mutable [u8],
+        write_offset: u64,
+        rlimits: @[LinuxRlimitEntry],
+        limit_index: u64
+    ) -> LaunchEncodeResult
+        requires limit_index <= rlimits.length
+        requires write_offset <= output.length
+        terminates by rlimits.length - limit_index
+        requires limit_index < rlimits.length
+    {
+        transition output.length - write_offset < 20u64 {
+            true -> LaunchEncodeResult { ok: false, bytes_written: write_offset },
+            false -> encode_rlimits_loop_step_2(output, write_offset, rlimits, limit_index)
+        }
+
+        machine encode_rlimits_loop_step_2(
+            output: @mutable [u8],
+            write_offset: u64,
+            rlimits: @[LinuxRlimitEntry],
+            limit_index: u64
+        ) -> LaunchEncodeResult
+            requires limit_index <= rlimits.length
+            requires write_offset <= output.length
+            terminates by rlimits.length - limit_index
+            requires limit_index < rlimits.length
+            requires output.length - write_offset >= 20u64
+        {
+            let entry: LinuxRlimitEntry = rlimits[limit_index];
+            let slot: @mutable [u8] = @mutable output[write_offset..write_offset + 20u64];
+            write_u32_le(slot, 0u64, i32_to_u32_bits(entry.resource_id));
+            write_u64_le(slot, 4u64, entry.soft_limit);
+            write_u64_le(slot, 12u64, entry.hard_limit);
+            encode_rlimits_loop(output, write_offset + 20u64, rlimits, limit_index + 1u64)
+        }
     }
 }
 
@@ -195,7 +226,8 @@ public machine encode_launch_header_and_rlimits(
     flags: u32,
     rlimits: @[LinuxRlimitEntry]
 ) -> LaunchEncodeResult {
-    match (flags & ~KNOWN_LAUNCH_FLAGS_MASK) != 0u32 || output.length < 12u64 || rlimits.length > 4294967295u64 || rlimits.length >(output.length - 12u64) / 20u64 {
+    let outcome: LaunchEncodeResult = match (flags & ~KNOWN_LAUNCH_FLAGS_MASK) != 0u32 || output.length < 12u64 || rlimits.length > 4294967295u64
+            || rlimits.length >(output.length - 12u64) / 20u64 {
         true -> LaunchEncodeResult { ok: false, bytes_written: 0u64 },
         false -> {
             write_u32_le(output, 0u64, LINUX_SPAWN_MAGIC);
@@ -203,13 +235,14 @@ public machine encode_launch_header_and_rlimits(
             write_u32_le(output, 8u64, rlimits.length as u32);
             encode_rlimits_loop(output, 12u64, rlimits, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_spawn_reply(
     reply_bytes: @[u8]
 ) -> SpawnReplyResult {
-    match reply_bytes.length < SPAWN_REPLY_BYTES {
+    let outcome: SpawnReplyResult = match reply_bytes.length < SPAWN_REPLY_BYTES {
         true -> SpawnReplyResult {
                 status: REPLY_TRUNCATED,
                 target_pid: 0i32,
@@ -239,13 +272,14 @@ public machine decode_spawn_reply(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_completion_frame_header(
     frame_bytes: @[u8]
 ) -> CompletionFrameResult {
-    match frame_bytes.length < COMPLETION_FRAME_BYTES {
+    let outcome: CompletionFrameResult = match frame_bytes.length < COMPLETION_FRAME_BYTES {
         true -> CompletionFrameResult {
                 valid: false,
                 raw_exit_status: 0i32,
@@ -259,7 +293,8 @@ public machine decode_completion_frame_header(
                 rusage_offset: COMPLETION_RUSAGE_OFFSET,
                 rusage_length: COMPLETION_RUSAGE_BYTES
             }
-    }
+    };
+    outcome
 }
 
 machine contains_slash_loop(
@@ -267,7 +302,8 @@ machine contains_slash_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
+    terminates by bytes.length - byte_index
+{
     transition {
         byte_index >= bytes.length -> false,
         bytes[byte_index] == 47u8 -> true,
@@ -283,13 +319,26 @@ machine count_colons_loop(
     requires byte_index <= path_bytes.length
     requires colon_count <= byte_index
     requires path_bytes.length < 18446744073709551615u64
-    terminates by path_bytes.length - byte_index {
+    terminates by path_bytes.length - byte_index
+{
     transition {
-        byte_index >= path_bytes.length -> {
-            colon_count + 1u64
-        },
+        byte_index >= path_bytes.length -> count_colons_loop_finish(path_bytes, byte_index, colon_count),
         path_bytes[byte_index] == 58u8 -> count_colons_loop(path_bytes, byte_index + 1u64, colon_count + 1u64),
         _ -> count_colons_loop(path_bytes, byte_index + 1u64, colon_count)
+    }
+
+    machine count_colons_loop_finish(
+        path_bytes: @[u8],
+        byte_index: u64,
+        colon_count: u64
+    ) -> u64
+        requires byte_index <= path_bytes.length
+        requires colon_count <= byte_index
+        requires path_bytes.length < 18446744073709551615u64
+        terminates by path_bytes.length - byte_index
+        requires byte_index >= path_bytes.length
+    {
+        colon_count + 1u64
     }
 }
 
@@ -298,7 +347,7 @@ public machine plan_program_lookup_candidates(
     has_path_env: bool8,
     path_bytes: @[u8]
 ) -> ProgramCandidatePlan {
-    match program_bytes.length == 0u64 || contains_slash_loop(program_bytes, 0u64) {
+    let outcome: ProgramCandidatePlan = match program_bytes.length == 0u64 || contains_slash_loop(program_bytes, 0u64) {
         true -> ProgramCandidatePlan { is_direct_path: true, candidate_count: 1u64 },
         false ->
             match !has_path_env || path_bytes.length >= 18446744073709551615u64 {
@@ -308,5 +357,6 @@ public machine plan_program_lookup_candidates(
                         candidate_count: count_colons_loop(path_bytes, 0u64, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }

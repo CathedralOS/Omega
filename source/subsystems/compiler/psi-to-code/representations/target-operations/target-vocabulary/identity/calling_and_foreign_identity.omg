@@ -322,13 +322,13 @@ public machine encode_option_u32(
     some: bool8,
     value: u32
 ) {
-    transition some {
+    match some {
         true -> {
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u32(enc, value);
         },
         _ -> |de|::dde_byte(enc, 0u8)
-    }
+    };
 }
 
 public machine encode_string(
@@ -344,7 +344,7 @@ public machine encode_indirect_pointer(
     enc: @mutable |de|::DomainDigestEncoder,
     pointer: WireIndirectPointer
 ) {
-    transition pointer.kind == INDIR_PTR_REGISTER {
+    match pointer.kind == INDIR_PTR_REGISTER {
         true -> {
             |de|::dde_byte(enc, INDIR_PTR_REGISTER);
             |idc|::encode_register(enc, pointer.reg);
@@ -354,14 +354,14 @@ public machine encode_indirect_pointer(
             |de|::dde_u32(enc, pointer.stack_byte_offset);
             |de|::dde_u16(enc, pointer.alignment);
         }
-    }
+    };
 }
 
 public machine encode_value_location(
     enc: @mutable |de|::DomainDigestEncoder,
     loc: WireValueLocation
 ) {
-    transition {
+    match {
         loc.kind == VLOC_REGISTER -> {
             |de|::dde_byte(enc, VLOC_REGISTER);
             |idc|::encode_register(enc, loc.reg);
@@ -382,7 +382,7 @@ public machine encode_value_location(
             |de|::dde_u32(enc, loc.byte_size);
             |de|::dde_u16(enc, loc.alignment);
         }
-    }
+    };
 }
 
 machine encode_locations_range(
@@ -393,14 +393,15 @@ machine encode_locations_range(
 )
     requires index <= end
     requires end <= locs.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    match index >= end {
         true -> {},
         _ -> {
             encode_value_location(enc, locs[index]);
             encode_locations_range(enc, locs, index + 1u64, end)
         }
-    }
+    };
 }
 
 // Mirrors `calling::encode_placement`.
@@ -411,7 +412,7 @@ public machine encode_value_binding(
 ) -> bool8 {
     let start: u64 = binding.locations_start as u64;
     let byte_length: u64 = binding.locations_len as u64;
-    transition start > loc_pool.length || byte_length > loc_pool.length - start {
+    let outcome: bool8 = match start > loc_pool.length || byte_length > loc_pool.length - start {
         true -> false,
         _ -> {
             |idc|::encode_shape(enc, binding.shape);
@@ -419,7 +420,8 @@ public machine encode_value_binding(
             encode_locations_range(enc, loc_pool, start, start + byte_length);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine encode_u64_range(
@@ -430,14 +432,15 @@ machine encode_u64_range(
 )
     requires index <= end
     requires end <= items.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    match index >= end {
         true -> {},
         _ -> {
             |de|::dde_u64(enc, items[index]);
             encode_u64_range(enc, items, index + 1u64, end)
         }
-    }
+    };
 }
 
 // Mirrors `calling::encode_native_place`.
@@ -446,7 +449,7 @@ public machine encode_native_target(
     target: WireNativeTarget,
     slot_pool: @[u64]
 ) -> bool8 {
-    transition target.kind == NATIVE_TARGET_PARAMETER {
+    let outcome: bool8 = match target.kind == NATIVE_TARGET_PARAMETER {
         true -> {
             |de|::dde_byte(enc, NATIVE_TARGET_PARAMETER);
             |de|::dde_u64(enc, target.parameter_id);
@@ -455,7 +458,7 @@ public machine encode_native_target(
         _ -> {
             let start: u64 = target.slots_start as u64;
             let byte_length: u64 = target.slots_len as u64;
-            transition start > slot_pool.length || byte_length > slot_pool.length - start {
+            match start > slot_pool.length || byte_length > slot_pool.length - start {
                 true -> false,
                 _ -> {
                     |de|::dde_byte(enc, NATIVE_TARGET_FIELD);
@@ -467,7 +470,8 @@ public machine encode_native_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_bindings_range(
@@ -479,16 +483,18 @@ machine encode_bindings_range(
 ) -> bool8
     requires index <= end
     requires end <= bindings.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         _ -> {
-            transition !encode_value_binding(enc, bindings[index], loc_pool) {
+            match !encode_value_binding(enc, bindings[index], loc_pool) {
                 true -> false,
                 _ -> encode_bindings_range(enc, bindings, loc_pool, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_callbacks_range(
@@ -500,18 +506,20 @@ machine encode_callbacks_range(
 ) -> bool8
     requires index <= end
     requires end <= callbacks.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         _ -> {
             let row: WireCallbackMaterialization = callbacks[index];
             |de|::dde_u64(enc, row.binder_id);
-            transition !encode_native_target(enc, row.destination, slot_pool) {
+            match !encode_native_target(enc, row.destination, slot_pool) {
                 true -> false,
                 _ -> encode_callbacks_range(enc, callbacks, slot_pool, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_clobbers_range(
@@ -523,14 +531,15 @@ machine encode_clobbers_range(
     requires index <= end
     requires end <=
     clobbers.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    match index >= end {
         true -> {},
         _ -> {
             |idc|::encode_register(enc, clobbers[index]);
             encode_clobbers_range(enc, clobbers, index + 1u64, end)
         }
-    }
+    };
 }
 
 // Mirrors `calling::encode_call_plan`.
@@ -549,21 +558,22 @@ public machine encode_call_plan(
     let cb_len: u64 = plan.callbacks_len as u64;
     let cl_start: u64 = plan.clobbers_start as u64;
     let cl_len: u64 = plan.clobbers_len as u64;
-    transition plan.policy < POLICY_MICROSOFT_X64 || plan.policy > POLICY_LINUX_SYSCALL_RISCV64 || p_start > param_bindings.length || p_len > param_bindings.length - p_start
-            || cb_start > callbacks.length || cb_len > callbacks.length - cb_start || cl_start > clobbers.length || cl_len > clobbers.length - cl_start {
+    let outcome: bool8 = match plan.policy < POLICY_MICROSOFT_X64 || plan.policy > POLICY_LINUX_SYSCALL_RISCV64 || p_start > param_bindings.length
+            || p_len > param_bindings.length - p_start || cb_start > callbacks.length || cb_len > callbacks.length - cb_start || cl_start > clobbers.length
+            || cl_len > clobbers.length - cl_start {
         true -> false,
         _ -> {
             |de|::dde_byte(enc, plan.policy);
             |idc|::encode_len(enc, p_len);
-            transition !encode_bindings_range(enc, param_bindings, loc_pool, p_start, p_start + p_len) {
+            match !encode_bindings_range(enc, param_bindings, loc_pool, p_start, p_start + p_len) {
                 true -> false,
                 _ -> {
                     let res_ok: bool8 = encode_optional_binding(enc, plan.has_result, plan.result_binding, loc_pool);
-                    transition !res_ok {
+                    match !res_ok {
                         true -> false,
                         _ -> {
                             |idc|::encode_len(enc, cb_len);
-                            transition !encode_callbacks_range(enc, callbacks, slot_pool, cb_start, cb_start + cb_len) {
+                            match !encode_callbacks_range(enc, callbacks, slot_pool, cb_start, cb_start + cb_len) {
                                 true -> false,
                                 _ -> {
                                     |idc|::encode_len(enc, cl_len);
@@ -579,7 +589,8 @@ public machine encode_call_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_optional_binding(
@@ -588,7 +599,7 @@ machine encode_optional_binding(
     binding: WireValueBinding,
     loc_pool: @[WireValueLocation]
 ) -> bool8 {
-    transition some {
+    let outcome: bool8 = match some {
         true -> {
             |de|::dde_byte(enc, 1u8);
             encode_value_binding(enc, binding, loc_pool)
@@ -597,14 +608,15 @@ machine encode_optional_binding(
             |de|::dde_byte(enc, 0u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine encode_entry_control(
     enc: @mutable |de|::DomainDigestEncoder,
     ctrl: WireEntryControl
 ) {
-    transition {
+    match {
         ctrl.kind == ENTRY_CALL_RETURN -> |de|::dde_byte(enc, ENTRY_CALL_RETURN),
         ctrl.kind == ENTRY_SUPERVISOR_CALL -> {
             |de|::dde_byte(enc, ENTRY_SUPERVISOR_CALL);
@@ -612,7 +624,7 @@ machine encode_entry_control(
             |de|::dde_u16(enc, ctrl.immediate);
         },
         _ -> |de|::dde_byte(enc, ENTRY_INTERRUPT_RETURN)
-    }
+    };
 }
 
 // --- Provider / external execution encoders (structural.rs:47-94) ---
@@ -633,7 +645,7 @@ public machine encode_external_execution(
     exec: WireExternalExec,
     fixed_activation_bytes: @[u8]
 ) {
-    transition {
+    match {
         exec.kind == EXT_EXEC_FIXED_ACTIVATION -> {
             |de|::dde_byte(enc, EXT_EXEC_FIXED_ACTIVATION);
             |de|::dde_raw(enc, fixed_activation_bytes);
@@ -652,7 +664,7 @@ public machine encode_external_execution(
             |de|::dde_raw(enc, @exec.native_contract[..]);
             |de|::dde_raw(enc, @exec.native_calling[..]);
         }
-    }
+    };
 }
 
 // --- Boundary execution & settlement realization encoders (calling.rs:302-538) ---
@@ -681,13 +693,13 @@ machine encode_accessor_value(
     enc: @mutable |de|::DomainDigestEncoder,
     demand: WireAccessorScalarDemand
 ) {
-    transition demand.is_structural_value {
+    match demand.is_structural_value {
         true -> {
             |de|::dde_byte(enc, 255u8);
             |de|::dde_u64(enc, demand.structural_type_id);
         },
         _ -> |idc|::encode_scalar_type(enc, demand.scalar_tag, demand.scalar_int, demand.scalar_float_fmt, demand.scalar_callable_contract)
-    }
+    };
 }
 
 // Each accepted arm writes the complete identity. Unknown tags and invalid
@@ -697,7 +709,7 @@ public machine try_encode_boundary_execution_identity(
     exec: WireBoundaryExec,
     fixed_activation_bytes: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         exec.kind == BEXEC_FIXED_ACTIVATION -> {
             |de|::dde_byte(enc, BEXEC_FIXED_ACTIVATION);
             |de|::dde_raw(enc, fixed_activation_bytes);
@@ -759,14 +771,15 @@ public machine try_encode_boundary_execution_identity(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine try_encode_boundary_builtin_realization(
     enc: @mutable |de|::DomainDigestEncoder,
     real: WireBoundaryRealization
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         real.kind == BREAL_CORE_RESIDENT && real.sub_op <= 15 -> {
             |de|::dde_byte(enc, BREAL_CORE_RESIDENT);
             |de|::dde_byte(enc, real.sub_op);
@@ -830,7 +843,8 @@ public machine try_encode_boundary_builtin_realization(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // --- normalized_foreign.rs encoders ---
@@ -839,7 +853,7 @@ public machine encode_foreign_execution(
     enc: @mutable |de|::DomainDigestEncoder,
     exec: WireForeignExec
 ) {
-    transition exec.kind == FEXEC_PROVIDER_PLAN {
+    match exec.kind == FEXEC_PROVIDER_PLAN {
         true -> {
             |de|::dde_byte(enc, FEXEC_PROVIDER_PLAN);
             |de|::dde_u64(enc, exec.provider_report);
@@ -849,7 +863,7 @@ public machine encode_foreign_execution(
             |de|::dde_byte(enc, FEXEC_NATIVE_BINDING);
             |de|::dde_raw(enc, @exec.commitment_or_binding[..]);
         }
-    }
+    };
 }
 
 public machine encode_locator(
@@ -861,7 +875,7 @@ public machine encode_locator(
     part2: @[u8]
 ) {
     encode_string(enc, target_name);
-    transition {
+    match {
         locator.kind == LOCATOR_PE_BY_NAME -> {
             |de|::dde_byte(enc, LOCATOR_PE_BY_NAME);
             |de|::dde_bytes(enc, part0);
@@ -888,7 +902,7 @@ public machine encode_locator(
             |de|::dde_bytes(enc, part0);
             |de|::dde_bytes(enc, part1);
         }
-    }
+    };
 }
 
 public machine encode_same_stack_contribution(
@@ -919,12 +933,12 @@ public machine encode_scalar_source(
     enc: @mutable |de|::DomainDigestEncoder,
     source: WireScalarArgSource
 ) {
-    transition {
+    match {
         source.kind == SCALAR_SRC_FLOAT_IMM -> {
             |de|::dde_byte(enc, SCALAR_SRC_FLOAT_IMM);
             |de|::dde_u64(enc, source.defining_op_or_block);
             |de|::dde_u64(enc, source.source_value);
-            transition source.is_f64 {
+            match source.is_f64 {
                 true -> {
                     |de|::dde_byte(enc, 2u8);
                     |de|::dde_u64(enc, source.f64_bits);
@@ -964,7 +978,7 @@ public machine encode_scalar_source(
             |de|::dde_byte(enc, SCALAR_SRC_HOME);
             encode_scalar_home(enc, source.home);
         }
-    }
+    };
 }
 
 public machine encode_descriptor_input_guard_opt(
@@ -972,7 +986,7 @@ public machine encode_descriptor_input_guard_opt(
     some: bool8,
     guard: WireDescriptorInputGuard
 ) {
-    transition some {
+    match some {
         true -> {
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, guard.count_scalar_argument);
@@ -981,7 +995,7 @@ public machine encode_descriptor_input_guard_opt(
             |idc|::encode_closed_integer_type(enc, guard.count_type);
         },
         _ -> |de|::dde_byte(enc, 0u8)
-    }
+    };
 }
 
 // Encodes the exact mechanism discriminant prefix of `normalized_foreign::encode_call_binding`
@@ -1005,7 +1019,7 @@ public machine encode_foreign_mechanism_header(
     foreign_exec: WireForeignExec,
     fixed_activation_bytes: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         mechanism == MECH_FIXED_ACTIVATION -> {
             let tag_fa: [u8; 17] = [
                 64u8, 102u8, 105u8, 120u8, 101u8, 100u8, 45u8, 97u8, 99u8, 116u8, 105u8, 118u8, 97u8, 116u8, 105u8, 111u8, 110u8
@@ -1072,7 +1086,8 @@ public machine encode_foreign_mechanism_header(
             encode_string(enc, req_identity_bytes);
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_callback_context_rosters(
@@ -1092,8 +1107,9 @@ public machine encode_callback_context_rosters(
         index: u64
     )
         requires index <= binders.length
-        terminates by binders.length - index {
-        transition index >= binders.length {
+        terminates by binders.length - index
+    {
+        match index >= binders.length {
             true -> {},
             _ -> {
                 let row: WireCallbackBinderRow = binders[index];
@@ -1101,7 +1117,7 @@ public machine encode_callback_context_rosters(
                 |de|::dde_u64(enc, row.requirement_id);
                 encode_binders_loop(enc, binders, index + 1u64)
             }
-        }
+        };
     }
 
     machine encode_demands_loop(
@@ -1111,12 +1127,13 @@ public machine encode_callback_context_rosters(
         index: u64
     ) -> bool8
         requires index <= demands.length
-        terminates by demands.length - index {
-        transition index >= demands.length {
+        terminates by demands.length - index
+    {
+        let outcome: bool8 = match index >= demands.length {
             true -> true,
             _ -> {
                 let row: WireCallbackDemandRow = demands[index];
-                transition !encode_native_target(enc, row.destination, slot_pool) {
+                match !encode_native_target(enc, row.destination, slot_pool) {
                     true -> false,
                     _ -> {
                         |de|::dde_u64(enc, row.requirement_id);
@@ -1124,6 +1141,7 @@ public machine encode_callback_context_rosters(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

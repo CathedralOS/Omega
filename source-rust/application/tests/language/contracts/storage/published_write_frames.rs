@@ -913,13 +913,13 @@ public data State [linear] {
 machine clear(slots: @mutable [u32], i: u64)
     requires i <= slots.length
     terminates by slots.length - i {
-    transition i < slots.length {
+    match i < slots.length {
         true -> {
             slots[i] = 0u32;
             clear(slots, i + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_all(slots: @mutable [u32]) {
@@ -936,13 +936,14 @@ machine reset(state: @mutable State) {
 }
 
 public machine read(state: @mutable State, values: @[u32]) -> u32 {
-    transition state.cursor < values.length {
+    let result: u32 = match state.cursor < values.length {
         true -> {
             reset(state);
             values[state.cursor]
         },
         false -> 0u32
-    }
+    };
+    result
 }
 
 machine main() {}

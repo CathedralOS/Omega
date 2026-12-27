@@ -11,7 +11,7 @@ public machine spelling(
 ) -> @[u8] {
     let start: u64 = span.start as u64;
     let end: u64 = span.end as u64;
-    match start < end && end <= source.length {
+    transition start < end && end <= source.length {
         true -> @source[start..end],
         false -> @source[0u64..0u64]
     }
@@ -37,7 +37,7 @@ public machine stream_eq(
     let right_entries: @[|compact|::DecodedLiteralEntry] = |compact|::stream_decoded_entries(right);
     let left_bytes: @[u8] = |compact|::stream_decoded_bytes(left);
     let right_bytes: @[u8] = |compact|::stream_decoded_bytes(right);
-    transition {
+    let outcome: bool8 = match {
         !left.finished || !right.finished || count != right.token_len -> false,
         count >= left_starts.length || count >= right_starts.length || count > left_kinds.length || count > right_kinds.length -> false,
         left_source.length != (left.source_len as u64) || right_source.length != (right.source_len as u64) -> false,
@@ -47,7 +47,8 @@ public machine stream_eq(
         !same_tokens(left_kinds, right_kinds, left_starts, right_starts, count) || !same_literals(left_entries, right_entries, literals, bytes, 0u64, 0u64) ->
             false,
         _ -> |keywords|::lexeme_equals(@left_bytes[0u64..bytes], @right_bytes[0u64..bytes])
-    }
+    };
+    outcome
 
     machine same_tokens(
         left_kinds: @[u8],
@@ -57,7 +58,8 @@ public machine stream_eq(
         count: u64
     ) -> bool8
         requires count < left_starts.length && count < right_starts.length && count <= left_kinds.length && count <= right_kinds.length
-        terminates by count {
+        terminates by count
+    {
         transition {
             left_starts[count] != right_starts[count] -> false,
             count == 0u64 -> true,
@@ -75,18 +77,20 @@ public machine stream_eq(
         start: u64
     ) -> bool8
         requires index <= literals && literals <= left_entries.length && literals <= right_entries.length
-        terminates by literals - index {
-        transition {
+        terminates by literals - index
+    {
+        let outcome: bool8 = match {
             index == literals -> start == byte_len,
             _ -> {
                 let first: |compact|::DecodedLiteralEntry = left_entries[index];
                 let second: |compact|::DecodedLiteralEntry = right_entries[index];
-                transition {
+                match {
                     first.token_index != second.token_index || first.byte_end != second.byte_end -> false,
                     (first.byte_end as u64) < start -> false,
                     _ -> same_literals(left_entries, right_entries, literals, byte_len, index + 1u64, first.byte_end as u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

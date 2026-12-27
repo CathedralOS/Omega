@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine require_true(
 
 public machine test_callable_display_call_parsing_and_top_level_splitter()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. parse_call_bounds: "ref(a(b),c)" -> ok, tag_len=3, inner_start=4, inner_end=10
     let call_ok: [u8; 11] = [
         114u8, 101u8, 102u8, 40u8, 97u8, 40u8, 98u8, 41u8, 44u8, 99u8, 41u8
@@ -74,7 +76,8 @@ public machine test_callable_display_call_parsing_and_top_level_splitter()
 
 public machine test_package_application_witness_substitution_and_uses()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Nodes:
     // 0: Leaf(atom=100) -- witness T
     // 1: Leaf(atom=200) -- concrete u64
@@ -120,7 +123,8 @@ public machine test_package_application_witness_substitution_and_uses()
 
 public machine test_wired_display_and_package_apps_entrypoints()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("foo(x)");
     let bad_call: |cdp|::CallBoundsResult = |ep|::display_and_package_apps_parse_call_bounds("no_parens");
     require_true(ok_call.ok && ok_call.tag_len == 3u64);
@@ -142,7 +146,8 @@ machine bytes_equal(
     cursor: u64
 ) -> bool8
     requires cursor <= left.length
-    terminates by left.length - cursor {
+    terminates by left.length - cursor
+{
     transition {
         left.length != right.length -> false,
         cursor == left.length -> true,
@@ -155,7 +160,8 @@ machine check_path(
     identity: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: [u8; 512];
     let result: |display|::DisplayResult = |display|::callable_display_path(identity, @mutable output[..]);
     require_true(result.ok && result.length <= output.length && bytes_equal(@output[0..result.length], expected, 0));
@@ -163,7 +169,8 @@ machine check_path(
 
 public machine test_callable_display_path_uses_immediate_fields()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_path(
         "named-callable(path(nominal\\(toolchain-owner\\,path\\(windows.omg::nested-machine\\(owner\\(nominal\\(toolchain-owner\\,path\\(windows.omg::windows_loop\\)\\)\\)\\,name\\(draw\\)\\)\\)\\)),parameters())",
         "windows.omg::windows_loop::draw"
@@ -181,7 +188,8 @@ public machine test_callable_display_path_uses_immediate_fields()
 
 public machine test_callable_display_path_preserves_unrecognized_identities()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_path("named(name(opaque))", "named(name(opaque))");
     check_path("named-callable(path(incomplete\\,", "named-callable(path(incomplete\\,");
 }
@@ -193,8 +201,9 @@ machine fill_owner(
     cursor: u64
 )
     requires cursor <= identity.length, suffix.length <= identity.length
-    terminates by identity.length - cursor {
-    transition cursor == identity.length {
+    terminates by identity.length - cursor
+{
+    match cursor == identity.length {
         true -> {},
         false -> {
             let suffix_start: u64 = identity.length - suffix.length;
@@ -205,12 +214,13 @@ machine fill_owner(
             };
             fill_owner(identity, prefix, suffix, cursor + 1)
         }
-    }
+    };
 }
 
 public machine test_callable_display_path_preserves_long_owners()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let prefix: @[u8] = "named-callable(path(nominal\\(toolchain-owner\\,path\\(file.omg::nested-machine\\(owner\\(path\\(scope::";
     let suffix: @[u8] = "#3\\)\\)\\,name\\(leaf\\)\\)\\)\\)),parameters())";
     mutable identity: [u8; 768];
@@ -226,7 +236,8 @@ public machine test_callable_display_path_preserves_long_owners()
 
 public machine test_display_capacity()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: [u8; 9];
     let identity: @[u8] = "named-callable(path(Task::run),parameters())";
     let short: |display|::DisplayResult = |display|::callable_display_path(identity, @mutable output[0..8]);
@@ -243,7 +254,8 @@ machine check_type(
     identity: @[u8],
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable output: [u8; 256];
     let result: |display|::DisplayResult = |display|::display_type(identity, @mutable output[..]);
     require_true(result.ok && result.length <= output.length && bytes_equal(@output[0..result.length], expected, 0));
@@ -251,7 +263,8 @@ machine check_type(
 
 public machine test_shared_reference_keeps_referent_before_region()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_type("ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1)))", "@i64");
     check_type("ref-mut(ref(compiler-type(atom(i64)),region(owner(schema),ordinal(1))),region(owner(schema),ordinal(0)))", "@mutable @i64");
     check_type("ref-write(named(name(Bucket)),region(owner(schema),ordinal(0)))", "@write Bucket");
@@ -265,14 +278,16 @@ public machine test_shared_reference_keeps_referent_before_region()
 
 public machine test_parameter_access_and_const()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_type("parameter(mutable(yes),const(no),ref-write(compiler-type(atom(u8))))", "@write u8");
     check_type("parameter(mutable(no),const(yes),slice(ref(named(name(Record)))))", "const [@Record]");
 }
 
 public machine test_nested_slice_and_array_display()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_type("ref(array(named(name(u8)),literal(16)))", "@[u8; 16]");
     check_type("ref(array(named(name(u8)),const-parameter($T0)))", "@[u8; $T0]");
     check_type("array(slice(array(ref-mut(named(name(Item))),literal(7))),literal(4))", "[[[@mutable Item; 7]]; 4]");
@@ -281,7 +296,8 @@ public machine test_nested_slice_and_array_display()
 
 public machine test_type_display_preserves_unknown_shapes()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_type("ref(one,two,three)", "ref(one,two,three)");
     check_type("array(named(name(Item)))", "array(named(name(Item)))");
     check_type("parameter(mutable(no),const(no))", "parameter(mutable(no),const(no))");
@@ -290,7 +306,8 @@ public machine test_type_display_preserves_unknown_shapes()
 
 public machine test_compound_display_fits_exactly_or_fails()
     satisfies DisplayAndPackageAppsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let identity: @[u8] = "ref(array(named(name(u8)),literal(16)))";
     mutable output: [u8; 9];
     let short: |display|::DisplayResult = |display|::display_type(identity, @mutable output[0..8]);

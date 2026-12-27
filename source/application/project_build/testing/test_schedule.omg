@@ -68,8 +68,9 @@ machine file_indices(
     index: u64
 ) -> bool8
     requires index <= imports.count
-    terminates by imports.count - index {
-    transition {
+    terminates by imports.count - index
+{
+    let outcome: bool8 = match {
         index == imports.count -> true,
         index >= imports.edges.length || index >= indices.length -> false,
         _ ->
@@ -80,7 +81,8 @@ machine file_indices(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine candidates<'a>(
@@ -105,10 +107,15 @@ public machine candidates<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError + |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable indices: [u64; 512];
     let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
-    match !entry_types.valid || product.imports.count != execution.dependencies.groups.count || !file_indices(@product.imports, @mutable indices[..], 0) {
+    let outcome: |test_entries|::DiscoveryOutcome = match !entry_types.valid || product.imports.count != execution.dependencies.groups.count || !file_indices(
+            @product.imports,
+            @mutable indices[..],
+            0
+        ) {
         true -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         false ->
             |test_entries|::collect_candidates(
@@ -132,7 +139,8 @@ public machine candidates<'a>(
                 parsed_scratch,
                 plan
             )
-    }
+    };
+    outcome
 }
 
 public machine report(
@@ -144,14 +152,15 @@ public machine report(
     product_checked: @|frontend|::Stage06Workspace
 ) -> |test_entries|::DiscoveryOutcome
     reaches |process|::StandardError
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: |test_entries|::DiscoveryOutcome = match {
         plan.count > plan.tests.length || plan.group_count > plan.groups.length -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
         _ -> {
             mutable unmatched: [bool8; 512];
             let groups: @|registrations|::Executed = @execution.dependencies.groups;
             let name: @[u8] = |targets|::profile_target_name(target);
-            transition write_groups(plan, @mutable unmatched[..], groups, group_names, product_checked, route, name, 0, 0) {
+            match write_groups(plan, @mutable unmatched[..], groups, group_names, product_checked, route, name, 0, 0) {
                 false -> |test_entries|::DiscoveryOutcome::DiscoveryFailed,
                 true -> {
                     let compare: bool8 = match route {
@@ -170,7 +179,8 @@ public machine report(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_groups(
@@ -186,13 +196,14 @@ machine write_groups(
 ) -> bool8
     reaches |process|::StandardError
     requires ordinal <= plan.groups.length && position <= plan.tests.length
-    terminates by (plan.groups.length - ordinal, plan.tests.length - position) {
-    transition {
+    terminates by (plan.groups.length - ordinal, plan.tests.length - position)
+{
+    let outcome: bool8 = match {
         ordinal == plan.group_count -> position == plan.count,
         ordinal >= unmatched.length || ordinal >= plan.groups.length -> false,
         _ -> {
             let row: |roster|::Group = plan.groups[ordinal];
-            transition {
+            match {
                 row.end < position || row.end > plan.count -> false,
                 position == row.end -> {
                     let start: u64 = match ordinal == 0 {
@@ -210,5 +221,6 @@ machine write_groups(
                 }
             }
         }
-    }
+    };
+    outcome
 }

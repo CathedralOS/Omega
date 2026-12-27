@@ -15,7 +15,8 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -25,7 +26,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -37,8 +39,9 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap {
-    transition text.length <= pool.length - pool_len {
+    crashes? Trap
+{
+    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
         },
@@ -47,7 +50,8 @@ machine append_literal(
             let span: |entry|::TextSpan = |entry|::TextSpan { offset: pool_len, len: text.length };
             PoolWrite { span: span, next_len: pool_len + text.length }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_literal(
@@ -59,19 +63,21 @@ machine copy_literal(
     requires destination <= pool.length
     requires source.length <= pool.length - destination
     requires index <= source.length
-    terminates by source.length - index {
-    transition index == source.length {
+    terminates by source.length - index
+{
+    match index == source.length {
         true -> {},
         false -> {
             pool[destination + index] = source[index];
             copy_literal(pool, destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_canonical_fs_diagnostics_and_loading()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. canonical_fs mode, executable, symlink budget, and row ceiling checks.
     require_true(|cfs|::require_canonical_mode(16749u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_OK);
     require_true(|cfs|::require_canonical_mode(493u32, |cfs|::CANONICAL_DIR_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
@@ -221,7 +227,8 @@ public machine test_canonical_fs_diagnostics_and_loading()
 
 public machine test_stage_entry_roots_and_spelling()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     let p_unix: PoolWrite = append_literal(@mutable pool[..], 0u64, "a/b/build.omg");
     let p_win: PoolWrite = append_literal(@mutable pool[..], p_unix.next_len, "a\\b\\build.omg");
@@ -295,7 +302,8 @@ public machine test_stage_entry_roots_and_spelling()
 
 public machine test_wired_source_entry_and_canonical_fs_entrypoints()
     satisfies SourceEntryAndCanonicalFsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entrypoints|::require_canonical_mode(|cfs|::CANONICAL_FILE_MODE, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_OK);
     require_true(|entrypoints|::require_canonical_mode(511u32, |cfs|::CANONICAL_FILE_MODE) == |cfs|::CFS_ERR_NONCANONICAL_MODE);
 

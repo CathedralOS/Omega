@@ -30,15 +30,15 @@ public machine store(
     slot: u64
 ) -> Stored {
     let offset: u64 = captured.used;
-    transition {
+    let outcome: Stored = match {
         slot >= captured.files.length || offset > pool.length || name.length > pool.length - offset -> Stored::Capacity,
         _ -> {
             let body: u64 = |src|::append_bytes(pool, offset, name);
-            transition {
+            match {
                 body < offset || body > pool.length || body - offset != name.length || source.length > pool.length - body -> Stored::Capacity,
                 _ -> {
                     let limit: u64 = |src|::append_bytes(pool, body, source);
-                    transition limit >= body && limit <= pool.length && limit - body == source.length {
+                    match limit >= body && limit <= pool.length && limit - body == source.length {
                         false -> Stored::Capacity,
                         true -> {
                             captured.executable[slot] = false;
@@ -60,7 +60,8 @@ public machine store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine store_growing(
@@ -70,11 +71,13 @@ public machine store_growing(
     captured: @mutable Captured,
     slot: u64
 ) -> Stored
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needed: u64 = captured.used +| name.length +| source.length;
-    transition {
+    let outcome: Stored = match {
         slot >= captured.files.length || captured.used > pool.length -> Stored::Capacity,
         !|db|::ensure_len_zeroed_in_place::<u8>(pool, needed) -> Stored::Capacity,
         _ -> store(name, source, |db|::as_mut_slice::<u8>(pool), captured, slot)
-    }
+    };
+    outcome
 }

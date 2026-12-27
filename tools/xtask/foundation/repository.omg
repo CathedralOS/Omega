@@ -31,11 +31,12 @@ public machine is_regular_file(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition blocks? probe_regular_file(path) {
+    let outcome: bool8 = match blocks? probe_regular_file(path) {
         PathProbeOutcome::Present -> true,
         PathProbeOutcome::NotFound -> false,
         PathProbeOutcome::Error -> false
-    }
+    };
+    outcome
 }
 
 machine probe_regular_file(
@@ -43,7 +44,7 @@ machine probe_regular_file(
 ) -> PathProbeOutcome
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: PathProbeOutcome = match |byte_obs|::no_nul(path) {
         false -> PathProbeOutcome::Error,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
@@ -58,7 +59,8 @@ machine probe_regular_file(
                         _ -> PathProbeOutcome::Error
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_exists_any(
@@ -66,11 +68,12 @@ public machine path_exists_any(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition blocks? probe_path_exists(path) {
+    let outcome: bool8 = match blocks? probe_path_exists(path) {
         PathProbeOutcome::Present -> true,
         PathProbeOutcome::NotFound -> false,
         PathProbeOutcome::Error -> false
-    }
+    };
+    outcome
 }
 
 machine probe_path_exists(
@@ -78,7 +81,7 @@ machine probe_path_exists(
 ) -> PathProbeOutcome
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: PathProbeOutcome = match |byte_obs|::no_nul(path) {
         false -> PathProbeOutcome::Error,
         true ->
             match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
@@ -89,7 +92,8 @@ machine probe_path_exists(
                         _ -> PathProbeOutcome::Error
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine join_and_check_file(
@@ -104,7 +108,7 @@ machine join_and_check_file(
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
     |bytes|::buffer_clear(@mutable mut_scratch);
-    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+    let selected_outcome: PathProbeOutcome = match |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             PathProbeOutcome::Error
@@ -115,7 +119,8 @@ machine join_and_check_file(
             |bytes|::buffer_release(move joined);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine join_and_check_exists(
@@ -130,7 +135,7 @@ machine join_and_check_exists(
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     mutable mut_scratch: |bytes|::DynamicBytes = move scratch;
     |bytes|::buffer_clear(@mutable mut_scratch);
-    transition |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
+    let selected_outcome: PathProbeOutcome = match |bytes|::path_join_to_buffer(move mut_scratch, base, relative, is_windows) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             PathProbeOutcome::Error
@@ -141,7 +146,8 @@ machine join_and_check_exists(
             |bytes|::buffer_release(move joined);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine check_workspace_markers(
@@ -152,7 +158,7 @@ machine check_workspace_markers(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: PathProbeOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
         |bytes|::BufferCreateOutcome::Ok { buffer as scratch_one } ->
             match blocks? join_and_check_file(directory, "Cargo.toml", is_windows, move scratch_one) {
@@ -179,7 +185,8 @@ machine check_workspace_markers(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine has_git_marker(
@@ -190,10 +197,11 @@ machine has_git_marker(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: PathProbeOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> PathProbeOutcome::Error,
         |bytes|::BufferCreateOutcome::Ok { buffer as scratch } -> blocks? join_and_check_exists(directory, ".git", is_windows, move scratch)
-    }
+    };
+    outcome
 }
 
 public machine enclosing_repository(
@@ -208,10 +216,11 @@ public machine enclosing_repository(
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
     mutable mut_root: |bytes|::DynamicBytes = move root_buffer;
     |bytes|::buffer_clear(@mutable mut_root);
-    transition |bytes|::buffer_append_bytes(move mut_root, start_directory) {
+    let outcome: RepoDiscoverOutcome = match |bytes|::buffer_append_bytes(move mut_root, start_directory) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as candidate_buffer } -> blocks? ascend(move candidate_buffer, is_win)
-    }
+    };
+    outcome
 
     machine ascend(
         candidate_buffer: |bytes|::DynamicBytes,
@@ -224,32 +233,43 @@ public machine enclosing_repository(
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let raw_cand: @[u8] = |pages|::as_slice::<u8>(@candidate_buffer.run);
         let current_slice: @[u8] = @raw_cand[0..|bytes|::min_u64(candidate_buffer.length, raw_cand.length)];
-        transition blocks? check_workspace_markers(current_slice, is_win) {
-            PathProbeOutcome::Present -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
-            PathProbeOutcome::Error -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
+        let marker: PathProbeOutcome = blocks? check_workspace_markers(current_slice, is_win);
+        let next_len: u64 = match marker {
             PathProbeOutcome::NotFound ->
                 match blocks? has_git_marker(current_slice, is_win) {
-                    PathProbeOutcome::Present -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
-                    PathProbeOutcome::Error -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
-                    PathProbeOutcome::NotFound -> {
-                        let next_len: u64 = match |bytes|::last_separator_index(current_slice) {
+                    PathProbeOutcome::NotFound ->
+                        match |bytes|::last_separator_index(current_slice) {
                             |bytes|::FindOutcome::NotFound -> 0,
                             |bytes|::FindOutcome::Found { index } ->
                                 match index == 0 {
                                     true -> 1,
                                     false -> index
                                 }
-                        };
-                        match next_len == 0 || next_len == current_slice.length {
-                            true -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer },
-                            false -> {
-                                mutable next_buffer: |bytes|::DynamicBytes = move candidate_buffer;
-                                |bytes|::buffer_set_length(@mutable next_buffer, next_len);
-                                blocks? ascend(move next_buffer, is_win)
-                            }
-                        }
-                    }
-                }
+                        },
+                    _ -> 0
+                },
+            _ -> 0
+        };
+        let shorter: bool8 = next_len != 0 && next_len != current_slice.length;
+        transition {
+            marker in PathProbeOutcome::Present -> RepoDiscoverOutcome::Found { root_buffer: move candidate_buffer },
+            shorter -> blocks? ascend_parent(move candidate_buffer, next_len, is_win),
+            _ -> RepoDiscoverOutcome::NotFound { root_buffer: move candidate_buffer }
+        }
+
+        machine ascend_parent(
+            candidate_buffer: |bytes|::DynamicBytes,
+            next_len: u64,
+            is_win: bool8
+        ) -> RepoDiscoverOutcome
+            blocks?
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
+            mutable next_buffer: |bytes|::DynamicBytes = move candidate_buffer;
+            |bytes|::buffer_set_length(@mutable next_buffer, next_len);
+            blocks? ascend(move next_buffer, is_win)
         }
     }
 }
@@ -263,7 +283,7 @@ public machine discover_repository_from(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? |fs_helpers|::canonicalize_to_buffer(start_directory, move root_buffer) {
+    let outcome: RepoDiscoverOutcome = match blocks? |fs_helpers|::canonicalize_to_buffer(start_directory, move root_buffer) {
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> RepoDiscoverOutcome::NotFound { root_buffer: move failed },
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as cwd_buffer } ->
             match |bytes|::buffer_allocate(4096) {
@@ -274,7 +294,8 @@ public machine discover_repository_from(
                     result
                 }
             }
-    }
+    };
+    outcome
 
     machine search_from_cwd(
         cwd_buffer: @|bytes|::DynamicBytes,
@@ -287,7 +308,7 @@ public machine discover_repository_from(
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let raw_cwd: @[u8] = |pages|::as_slice::<u8>(@cwd_buffer.run);
         let cwd_slice: @[u8] = @raw_cwd[0..|bytes|::min_u64(cwd_buffer.length, raw_cwd.length)];
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: RepoDiscoverOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> RepoDiscoverOutcome::NotFound { root_buffer: move out_storage },
             |bytes|::BufferCreateOutcome::Ok { buffer as stripped_buffer } ->
                 match |bytes|::buffer_append_stripped_windows_path(move stripped_buffer, cwd_slice) {
@@ -303,7 +324,8 @@ public machine discover_repository_from(
                         discover_result
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -352,7 +374,7 @@ public machine common_git_directory(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let selected_outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
             match |bytes|::buffer_allocate(4096) {
@@ -403,7 +425,8 @@ public machine common_git_directory(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 public data FetchLockOutcome [copy] {
@@ -420,7 +443,7 @@ public machine acquire_git_fetch_lock(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: FetchLockOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> FetchLockOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer as git_dir_buffer } ->
             match blocks? common_git_directory(repository_root, move git_dir_buffer) {
@@ -466,14 +489,15 @@ public machine acquire_git_fetch_lock(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine try_open_fetch_lock_file(
         lock_path: @[u8]
     ) -> |filesystem|::OpenResult
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(lock_path) {
+        let outcome: |filesystem|::OpenResult = match |byte_obs|::no_nul(lock_path) {
             false -> |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> {
                 let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -486,7 +510,8 @@ public machine acquire_git_fetch_lock(
                 };
                 blocks? |filesystem|::Filesystem::open_with(lock_path as + |fs_paths|::Path, options)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -524,7 +549,7 @@ public machine with_git_fetch(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition fetch_args.length > 117 {
+    let outcome: |execution|::CommandOutput = match fetch_args.length > 117 {
         true -> fail_fetch("git fetch failed: fetch arguments exceed OS spawn limit", move stdout_buffer, move stderr_buffer),
         false ->
             match blocks? acquire_git_fetch_lock(repository_root) {
@@ -535,7 +560,8 @@ public machine with_git_fetch(
                     output
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine fail_fetch(
@@ -578,7 +604,7 @@ machine run_git_fetch_inner(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition fetch_args.length > 117 {
+    let outcome: |execution|::CommandOutput = match fetch_args.length > 117 {
         true -> fail_fetch("git fetch failed: fetch arguments exceed OS spawn limit", move stdout_buffer, move stderr_buffer),
         false -> {
             let extra_count: u64 = fetch_args.length;
@@ -1065,5 +1091,6 @@ machine run_git_fetch_inner(
             let total_args: u64 = 10u64 + extra_count;
             blocks? run_git(repository_root, @full_args[0..total_args], move stdout_buffer, move stderr_buffer)
         }
-    }
+    };
+    outcome
 }

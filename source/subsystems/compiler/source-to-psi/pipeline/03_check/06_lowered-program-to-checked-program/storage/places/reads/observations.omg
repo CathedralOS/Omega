@@ -40,7 +40,7 @@ public data PendingVisit [copy] {
 public machine classify_recordable_read(
     input: ReadSourceInput
 ) -> u64 {
-    match input.has_read_leaf {
+    let outcome: u64 = match input.has_read_leaf {
         true ->
             match input.is_provider_referent {
                 true -> READ_SRC_NONE,
@@ -55,7 +55,8 @@ public machine classify_recordable_read(
                         false -> READ_SRC_VIEW
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_block_writes(
@@ -72,8 +73,9 @@ machine lower_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -87,7 +89,8 @@ machine lower_bound_block_writes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_block_writes(
@@ -104,8 +107,9 @@ machine upper_bound_block_writes(
     requires max_bound <= log.length
     ensures min_bound <= result
     ensures result <= max_bound
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -119,7 +123,8 @@ machine upper_bound_block_writes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushPredsResult [copy] {
@@ -138,8 +143,9 @@ machine scan_writes_rev_overlap_step(
 ) -> u64
     requires begin <= cursor
     requires cursor <= log.length
-    terminates by cursor - begin {
-    match cursor > begin {
+    terminates by cursor - begin
+{
+    let outcome: u64 = match cursor > begin {
         false -> |sel|::NO_ID,
         true -> {
             let index: u64 = cursor - 1u64;
@@ -153,7 +159,8 @@ machine scan_writes_rev_overlap_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors goal_observations.rs lines 129-146: finds the latest overlapping
@@ -166,7 +173,7 @@ public machine find_local_overlapping_write_rev(
 ) -> u64 {
     let begin: u64 = lower_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
     let end: u64 = upper_bound_block_writes(log, 0u64, 0u64, log.length, log.length, block_id);
-    match begin <= end {
+    transition begin <= end {
         false -> |sel|::NO_ID,
         true -> scan_writes_rev_overlap_step(log, begin, end, false, 0u64, up_to, watched_payload_mask)
     }
@@ -179,14 +186,16 @@ machine clear_visited_step(
 ) -> u64
     requires count <= visited.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true -> {
             visited[index] = false;
             clear_visited_step(visited, count, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine push_predecessors_step(
@@ -203,8 +212,9 @@ machine push_predecessors_step(
     requires block_count <= visited.length
     requires pending_len <= pending.length
     ensures result.len <= pending.length
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: PushPredsResult = match position < end {
         false -> PushPredsResult { ok: true, len: pending_len },
         true -> {
             let pred: u64 = preds[position];
@@ -225,7 +235,8 @@ machine push_predecessors_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine payloads_unchanged_walk_step(
@@ -245,8 +256,9 @@ machine payloads_unchanged_walk_step(
     requires block_count < pred_offsets.length
     requires block_count <= visited.length
     requires pending_len <= pending.length
-    terminates by steps_left {
-    match pending_len == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match pending_len == 0u64 {
         true -> true,
         false ->
             match steps_left == 0u64 {
@@ -328,7 +340,8 @@ machine payloads_unchanged_walk_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_observations.rs::payloads_unchanged_at lines 160-195.
@@ -348,7 +361,7 @@ public machine payloads_unchanged_at(
     pending: @mutable [PendingVisit],
     max_steps: u64
 ) -> bool8 {
-    match watched_payload_mask == 0u64 {
+    let outcome: bool8 = match watched_payload_mask == 0u64 {
         true -> true,
         false ->
             match block_count < pred_offsets.length && block_count <= visited.length && pending.length > 0u64 {
@@ -372,7 +385,8 @@ public machine payloads_unchanged_at(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors read_observations.rs::read_is_current lines 141-157.
@@ -391,7 +405,7 @@ public machine read_is_current(
     pending: @mutable [PendingVisit],
     max_steps: u64
 ) -> bool8 {
-    match read_dominates_use {
+    transition read_dominates_use {
         false -> false,
         true ->
             payloads_unchanged_at(

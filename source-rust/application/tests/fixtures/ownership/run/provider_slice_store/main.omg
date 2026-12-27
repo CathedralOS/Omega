@@ -11,7 +11,7 @@ machine check_frame(
     stack: @mutable [Frame],
     count: u64
 ) -> bool8 {
-    match stack.length > 0 {
+    transition stack.length > 0 {
         false -> false,
         true -> stack[0u64].start == 1u64 && stack[0u64].count == count && stack[0u64].active
     }
@@ -24,7 +24,7 @@ machine allocate(
     requires count >= 1 && count <= 1024 && out.length > 0
     reaches |vm|::OsPageMemory {
     let stack_cap: u64 = count * 2u64 + 2u64;
-    match |dyn|::allocate_zeroed::<Frame>(stack_cap) {
+    let outcome: bool8 = match |dyn|::allocate_zeroed::<Frame>(stack_cap) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
             mutable stack_buf: |dyn|::DynamicBuffer<Frame> = move stack_init;
@@ -35,17 +35,18 @@ machine allocate(
             |dyn|::release::<Frame>(move stack_buf);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine main()
     reaches |vm|::OsPageMemory
     crashes? Trap {
     mutable out: [u64; 1] = [0u64];
-    transition allocate(2, @mutable out[..]) && out[0u64] == 2u64 {
+    match allocate(2, @mutable out[..]) && out[0u64] == 2u64 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

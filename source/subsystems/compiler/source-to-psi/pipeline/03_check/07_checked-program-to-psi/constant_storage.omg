@@ -10,10 +10,11 @@ machine argument(
     offset: u64
 ) -> u32 {
     let index: u64 = (|types|::type_data_b(pool, receiver) as u64) +| offset;
-    transition offset < (|types|::type_data_c(pool, receiver) as u64) && index < pool.args.length && index < (pool.args_count as u64) {
+    let outcome: u32 = match offset < (|types|::type_data_c(pool, receiver) as u64) && index < pool.args.length && index < (pool.args_count as u64) {
         true -> |types|::pool_arg_at(pool, index),
         false -> |types|::TYPE_NONE
-    }
+    };
+    outcome
 }
 
 public machine closed(
@@ -24,13 +25,14 @@ public machine closed(
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let slot: u64 = (owner as u64) -| 1;
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
-    transition {
+    let outcome: bool8 = match {
         !|types|::valid_data_application(typed, receiver) || count == 0 -> false,
         owner == 0 || owner > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_DATA || |symbols|::parameter_count_at(resolved, slot) != count -> false,
         |symbols|::data_lifetime_count_at(resolved, slot) != 0 || |types|::data_parameters_at(typed, slot).lifetimes != 0 -> false,
         _ -> check(resolved, typed, receiver, owner, |symbols|::parameter_start_at(resolved, slot), count)
-    }
+    };
+    outcome
 
     machine check(
         resolved: @|symbols|::Publication,
@@ -40,19 +42,20 @@ public machine closed(
         start: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             start == 0 -> false,
             remaining == 0 -> true,
             _ -> {
                 let offset: u64 = (remaining - 1) as u64;
                 let index: u64 = ((start - 1) as u64) + offset;
-                transition {
+                match {
                     index > 4294967295 -> false,
                     _ -> {
                         let parameter: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
                         let value: u32 = argument(@typed.pool, receiver, offset);
-                        transition {
+                        match {
                             parameter == 0 || parameter > typed.sym_types.length || |types|::sym_type_at(typed, parameter - 1) != |types|::TYPE_U64 -> false,
                             !(|types|::argument_extent(@typed.pool, value) in |types|::FixedArrayLength::Literal) -> false,
                             _ -> check(resolved, typed, receiver, owner, start, remaining - 1)
@@ -60,7 +63,8 @@ public machine closed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -73,13 +77,13 @@ public machine bound_argument(
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let key: u64 = (owner as u64) -| 1;
     let slot: u64 = (symbol as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         owner == 0 || key >= |symbols|::MAX_SYMBOLS || symbol == 0 || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
         |symbols|::symbol_parent_at(resolved, slot) != owner || |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_GENERIC_PARAM -> 0,
         _ -> {
             let first: u64 = |symbols|::parameter_start_at(resolved, key) as u64;
             let position: u64 = (|symbols|::symbol_decl_index_at(resolved, slot) as u64) + 1;
-            transition first > 0 && position >= first && |symbols|::find_child_by_decl_and_kind(
+            match first > 0 && position >= first && |symbols|::find_child_by_decl_and_kind(
                     resolved,
                     owner,
                     |symbols|::symbol_decl_index_at(resolved, slot),
@@ -89,7 +93,8 @@ public machine bound_argument(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine substitution(
@@ -100,7 +105,7 @@ public machine substitution(
     applied: u32
 ) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, declared);
-    transition {
+    let outcome: bool8 = match {
         !closed(resolved, typed, receiver) || kind != |types|::type_kind(@typed.pool, applied) -> false,
         |types|::type_data_a(@typed.pool, declared) != |types|::type_data_a(@typed.pool, applied) -> false,
         kind == |types|::TY_KIND_ARRAY ->
@@ -120,7 +125,8 @@ public machine substitution(
             },
         !|types|::valid_data_application(typed, declared) || !closed(resolved, typed, applied) -> false,
         _ -> nested(resolved, typed, receiver, declared, applied, |types|::type_data_c(@typed.pool, declared))
-    }
+    };
+    outcome
 
     machine nested(
         resolved: @|symbols|::Publication,
@@ -130,8 +136,9 @@ public machine substitution(
         applied: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let offset: u64 = (remaining - 1) as u64;
@@ -140,12 +147,13 @@ public machine substitution(
                     |types|::TY_KIND_GENERIC_PARAM -> bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, parameter)),
                     _ -> parameter
                 };
-                transition expected != 0 && expected == argument(@typed.pool, applied, offset) {
+                match expected != 0 && expected == argument(@typed.pool, applied, offset) {
                     false -> false,
                     true -> nested(resolved, typed, receiver, declared, applied, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,14 +162,15 @@ public machine append_integer_argument(
     arg_type: u32,
     input: @mutable |publish|::CanonicalPublishInput
 ) -> bool8 {
-    match |types|::argument_extent(pool, arg_type) {
+    let outcome: bool8 = match |types|::argument_extent(pool, arg_type) {
         |types|::FixedArrayLength::Literal { value } -> {
             mutable bytes: [u8; 32];
             let length: u64 = format_integer_argument(@mutable bytes[..], value);
             length > 0 && length <= bytes.length && |publish|::push_name_bytes(input, @bytes[0..length]) < |publish|::CANONICAL_MAX_NAMES
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine append_arguments(
@@ -179,15 +188,16 @@ public machine append_arguments(
         count: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
             true -> true,
             false ->
                 match |types|::argument_extent(pool, argument(pool, receiver, index)) {
                     |types|::FixedArrayLength::Literal { value } -> {
                         mutable bytes: [u8; 32];
                         let length: u64 = format_integer_argument(@mutable bytes[..], value);
-                        transition {
+                        match {
                             length == 0 || length > bytes.length -> false,
                             |publish|::push_name_bytes(input, @bytes[0..length]) >= |publish|::CANONICAL_MAX_NAMES -> false,
                             _ -> append(pool, receiver, input, index + 1, count)
@@ -195,7 +205,8 @@ public machine append_arguments(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -203,7 +214,7 @@ machine format_integer_argument(
     output: @mutable [u8],
     value: u64
 ) -> u64 {
-    transition output.length < 30 {
+    let outcome: u64 = match output.length < 30 {
         true -> 0,
         false -> {
             // Write prefix ",integer(" (9 bytes).
@@ -223,7 +234,8 @@ machine format_integer_argument(
             output[9 + digit_count] = 41u8;
             10 + digit_count
         }
-    }
+    };
+    outcome
 
     machine fill_decimal_digits(
         remaining_value: u64,
@@ -232,7 +244,8 @@ machine format_integer_argument(
     ) -> u64
         requires cursor <= digits.length && cursor > 0
         ensures result < digits.length
-        terminates by cursor {
+        terminates by cursor
+    {
         let next_cursor: u64 = cursor - 1;
         digits[next_cursor] = ((remaining_value % 10) as u8) + 48u8;
         let quotient: u64 = remaining_value / 10;
@@ -249,13 +262,14 @@ machine format_integer_argument(
         dest_offset: u64,
         remaining: u64
     )
-        terminates by remaining {
-        transition remaining > 0 && source_offset < 20 && source_offset < digits.length && dest_offset < 32 && dest_offset < output.length {
+        terminates by remaining
+    {
+        match remaining > 0 && source_offset < 20 && source_offset < digits.length && dest_offset < 32 && dest_offset < output.length {
             true -> {
                 output[dest_offset] = digits[source_offset];
                 copy_digits(digits, source_offset + 1, output, dest_offset + 1, remaining - 1)
             },
             false -> {}
-        }
+        };
     }
 }

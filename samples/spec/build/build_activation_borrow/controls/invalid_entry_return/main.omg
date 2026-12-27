@@ -57,10 +57,11 @@ machine host_optional<'storage>(
     right: @'storage mutable Cell,
     present: bool8
 ) -> OptionalCarrier<'storage> {
-    transition present {
+    let outcome: OptionalCarrier<'storage> = match present {
         true -> OptionalCarrier::Present { carrier: host_selected(left, right, true) },
         false -> OptionalCarrier::Missing
-    }
+    };
+    outcome
 }
 
 data WriteCarrier<'storage> {

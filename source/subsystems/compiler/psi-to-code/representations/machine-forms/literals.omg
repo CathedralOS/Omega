@@ -19,7 +19,7 @@ public machine copy_pool(
 ) {
     let length: u64 = source.count;
     destination.count = length;
-    match length <= source.bytes.length && length <= destination.bytes.length {
+    transition length <= source.bytes.length && length <= destination.bytes.length {
         true -> copy_bytes(@mutable destination.bytes[..length], @source.bytes[..length], 0u64),
         false -> {}
     }
@@ -30,8 +30,9 @@ public machine copy_pool(
         index: u64
     )
         requires index <= source.length && source.length == destination.length
-        terminates by source.length - index {
-        transition source.length >= 8u64 && index <= source.length - 8u64 {
+        terminates by source.length - index
+    {
+        match source.length >= 8u64 && index <= source.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
                 copy_bytes(destination, source, index + 8u64)
@@ -44,7 +45,7 @@ public machine copy_pool(
                     },
                     false -> {}
                 }
-        }
+        };
     }
 }
 
@@ -60,14 +61,15 @@ public machine append(
     bytes: @[u8]
 ) -> bool8 {
     let start: u64 = pool.count;
-    transition start > pool.bytes.length || bytes.length > pool.bytes.length - start {
+    let outcome: bool8 = match start > pool.bytes.length || bytes.length > pool.bytes.length - start {
         true -> false,
         false -> {
             write(@mutable pool.bytes[..], bytes, start, 0);
             pool.count = start + bytes.length;
             true
         }
-    }
+    };
+    outcome
 
     machine write(
         destination: @mutable [u8],
@@ -76,13 +78,14 @@ public machine append(
         index: u64
     )
         requires index <= source.length && base <= destination.length && source.length <= destination.length - base
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[base + index] = source[index];
                 write(destination, source, base, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

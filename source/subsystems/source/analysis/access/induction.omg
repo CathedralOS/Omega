@@ -56,7 +56,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         _ -> right
     }
@@ -70,19 +70,21 @@ public machine binary_search_u64(
 ) -> bool8
     requires low <= high
     requires high <= sorted_values.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: bool8 = match low == high {
         true -> false,
         false -> {
             let middle: u64 = low + (high - low) / 2u64;
             let value: u64 = sorted_values[middle];
-            transition {
+            match {
                 value == target -> true,
                 value < target -> binary_search_u64(sorted_values, middle + 1u64, high, target),
                 _ -> binary_search_u64(sorted_values, low, middle, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_non_decreasing_loop(
@@ -92,16 +94,18 @@ machine u64_non_decreasing_loop(
 ) -> bool8
     requires count <= values.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && values[index] < values[index - 1u64] {
+            match index > 0u64 && values[index] < values[index - 1u64] {
                 true -> false,
                 false -> u64_non_decreasing_loop(values, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_loop(
@@ -111,9 +115,10 @@ machine sift_down_u64_loop(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -128,7 +133,7 @@ machine sift_down_u64_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_value: u64 = values[root_index];
@@ -138,7 +143,7 @@ machine sift_down_u64_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap_loop(
@@ -148,15 +153,16 @@ machine build_u64_heap_loop(
 )
     requires count <= values.length
     requires next_start <= count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_u64_loop(values, root_index, count);
             build_u64_heap_loop(values, count, root_index)
         }
-    }
+    };
 }
 
 machine drain_u64_heap_loop(
@@ -164,8 +170,9 @@ machine drain_u64_heap_loop(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -175,7 +182,7 @@ machine drain_u64_heap_loop(
             sift_down_u64_loop(values, 0u64, last_index);
             drain_u64_heap_loop(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_slice(
@@ -184,29 +191,31 @@ machine sort_u64_slice(
     count: u64
 )
     requires count <= values.length
-    requires cursor <= count {
+    requires cursor <= count
+{
     let _unused_cursor: u64 = cursor;
-    transition count > 1u64 && !u64_non_decreasing_loop(@values[..], count, 1u64) {
+    match count > 1u64 && !u64_non_decreasing_loop(@values[..], count, 1u64) {
         true -> {
             build_u64_heap_loop(values, count, count / 2u64);
             drain_u64_heap_loop(values, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine transfer_less(
     left: TransferEdge,
     right: TransferEdge
 ) -> bool8 {
-    match left.result_value_id != right.result_value_id {
+    let outcome: bool8 = match left.result_value_id != right.result_value_id {
         true -> left.result_value_id < right.result_value_id,
         false ->
             match left.source_value_id != right.source_value_id {
                 true -> left.source_value_id < right.source_value_id,
                 false -> !left.unit_step && right.unit_step
             }
-    }
+    };
+    outcome
 }
 
 machine transfers_non_decreasing_loop(
@@ -216,16 +225,18 @@ machine transfers_non_decreasing_loop(
 ) -> bool8
     requires count <= edges.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && edges[index].result_value_id < edges[index - 1u64].result_value_id {
+            match index > 0u64 && edges[index].result_value_id < edges[index - 1u64].result_value_id {
                 true -> false,
                 false -> transfers_non_decreasing_loop(edges, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_transfer_loop(
@@ -235,9 +246,10 @@ machine sift_down_transfer_loop(
 )
     requires heap_size <= edges.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -252,7 +264,7 @@ machine sift_down_transfer_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && transfer_less(edges[root_index], edges[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && transfer_less(edges[root_index], edges[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_edge: TransferEdge = edges[root_index];
@@ -262,7 +274,7 @@ machine sift_down_transfer_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_transfer_heap_loop(
@@ -272,15 +284,16 @@ machine build_transfer_heap_loop(
 )
     requires count <= edges.length
     requires next_start <= count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_transfer_loop(edges, root_index, count);
             build_transfer_heap_loop(edges, count, root_index)
         }
-    }
+    };
 }
 
 machine drain_transfer_heap_loop(
@@ -288,8 +301,9 @@ machine drain_transfer_heap_loop(
     heap_size: u64
 )
     requires heap_size <= edges.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -299,7 +313,7 @@ machine drain_transfer_heap_loop(
             sift_down_transfer_loop(edges, 0u64, last_index);
             drain_transfer_heap_loop(edges, last_index)
         }
-    }
+    };
 }
 
 public machine sort_transfers_by_result(
@@ -308,15 +322,16 @@ public machine sort_transfers_by_result(
     count: u64
 )
     requires count <= edges.length
-    requires cursor <= count {
+    requires cursor <= count
+{
     let _unused_cursor: u64 = cursor;
-    transition count > 1u64 && !transfers_non_decreasing_loop(@edges[..], count, 1u64) {
+    match count > 1u64 && !transfers_non_decreasing_loop(@edges[..], count, 1u64) {
         true -> {
             build_transfer_heap_loop(edges, count, count / 2u64);
             drain_transfer_heap_loop(edges, count);
         },
         false -> {}
-    }
+    };
 }
 
 public machine transfer_partition_point(
@@ -328,17 +343,19 @@ public machine transfer_partition_point(
     requires low <= high
     requires high <= edges.length
     ensures result <= high
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: u64 = match low == high {
         true -> low,
         false -> {
             let middle: u64 = low + (high - low) / 2u64;
-            transition edges[middle].result_value_id < target_value_id {
+            match edges[middle].result_value_id < target_value_id {
                 true -> transfer_partition_point(edges, middle + 1u64, high, target_value_id),
                 false -> transfer_partition_point(edges, low, middle, target_value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 data CollectUnitsOutcome [copy] {
@@ -351,7 +368,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         _ -> right
     }
@@ -370,8 +387,9 @@ machine collect_unit_constants(
     requires cursor <= op_count
     requires unit_count <= units_out.length
     ensures result.unit_count <= units_out.length
-    terminates by op_count - cursor {
-    transition cursor == op_count || unit_count >= units_out.length {
+    terminates by op_count - cursor
+{
+    let outcome: CollectUnitsOutcome = match cursor == op_count || unit_count >= units_out.length {
         true -> CollectUnitsOutcome {
                 unit_count: unit_count,
                 minimum_id: minimum_id,
@@ -379,7 +397,7 @@ machine collect_unit_constants(
             },
         false -> {
             let operation: CycleScalarOp = ops[cursor];
-            transition operation.op_kind == IND_OP_UNIT_CONST && operation.has_scalar_result {
+            match operation.op_kind == IND_OP_UNIT_CONST && operation.has_scalar_result {
                 true -> {
                     let value_id: u64 = operation.result_value_id;
                     units_out[unit_count] = value_id;
@@ -396,7 +414,8 @@ machine collect_unit_constants(
                 false -> collect_unit_constants(ops, cursor + 1u64, op_count, units_out, unit_count, minimum_id, maximum_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine populate_dense_bitset(
@@ -409,12 +428,13 @@ machine populate_dense_bitset(
     requires count <= values.length
     requires cursor <= count
     requires words.length == DENSE_BITSET_WORDS
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    match cursor == count {
         true -> {},
         false -> {
             let value_id: u64 = values[cursor];
-            transition value_id >= base_id && value_id - base_id < DENSE_BITSET_SPAN {
+            match value_id >= base_id && value_id - base_id < DENSE_BITSET_SPAN {
                 true -> {
                     let offset: u64 = value_id - base_id;
                     let word_index: u64 = offset / 64u64;
@@ -425,7 +445,7 @@ machine populate_dense_bitset(
                 false -> populate_dense_bitset(values, cursor + 1u64, count, base_id, words)
             }
         }
-    }
+    };
 }
 
 machine dense_bitset_contains(
@@ -435,12 +455,13 @@ machine dense_bitset_contains(
     value_id: u64
 ) -> bool8
     requires words.length == DENSE_BITSET_WORDS
-    requires span < DENSE_BITSET_SPAN {
-    transition value_id < base_id {
+    requires span < DENSE_BITSET_SPAN
+{
+    let outcome: bool8 = match value_id < base_id {
         true -> false,
         false -> {
             let offset: u64 = value_id - base_id;
-            transition offset > span || offset >= DENSE_BITSET_SPAN {
+            match offset > span || offset >= DENSE_BITSET_SPAN {
                 true -> false,
                 false -> {
                     let word_index: u64 = offset / 64u64;
@@ -449,7 +470,8 @@ machine dense_bitset_contains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unit_step_edges_single(
@@ -464,13 +486,14 @@ machine collect_unit_step_edges_single(
     requires cursor <= op_count
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by op_count - cursor {
-    transition cursor == op_count || edge_count >= edges_out.length {
+    terminates by op_count - cursor
+{
+    let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
-            transition is_add_or_sub && operation.has_scalar_result && operation.right_value_id == unit_value_id {
+            match is_add_or_sub && operation.has_scalar_result && operation.right_value_id == unit_value_id {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: operation.result_value_id,
@@ -482,7 +505,8 @@ machine collect_unit_step_edges_single(
                 false -> collect_unit_step_edges_single(ops, cursor + 1u64, op_count, unit_value_id, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unit_step_edges_dense(
@@ -501,13 +525,14 @@ machine collect_unit_step_edges_dense(
     requires span < DENSE_BITSET_SPAN
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by op_count - cursor {
-    transition cursor == op_count || edge_count >= edges_out.length {
+    terminates by op_count - cursor
+{
+    let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
-            transition is_add_or_sub && operation.has_scalar_result && dense_bitset_contains(unit_bits, base_id, span, operation.right_value_id) {
+            match is_add_or_sub && operation.has_scalar_result && dense_bitset_contains(unit_bits, base_id, span, operation.right_value_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: operation.result_value_id,
@@ -519,7 +544,8 @@ machine collect_unit_step_edges_dense(
                 false -> collect_unit_step_edges_dense(ops, cursor + 1u64, op_count, unit_bits, base_id, span, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unit_step_edges(
@@ -536,13 +562,14 @@ machine collect_unit_step_edges(
     requires unit_count <= units.length
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by op_count - cursor {
-    transition cursor == op_count || edge_count >= edges_out.length {
+    terminates by op_count - cursor
+{
+    let outcome: u64 = match cursor == op_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let operation: CycleScalarOp = ops[cursor];
             let is_add_or_sub: bool8 = operation.op_kind == IND_OP_EXACT_ADD || operation.op_kind == IND_OP_EXACT_SUB;
-            transition is_add_or_sub && operation.has_scalar_result && binary_search_u64(units, 0u64, unit_count, operation.right_value_id) {
+            match is_add_or_sub && operation.has_scalar_result && binary_search_u64(units, 0u64, unit_count, operation.right_value_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: operation.result_value_id,
@@ -554,7 +581,8 @@ machine collect_unit_step_edges(
                 false -> collect_unit_step_edges(ops, cursor + 1u64, op_count, units, unit_count, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_forwarding_edges_single(
@@ -569,12 +597,13 @@ machine collect_forwarding_edges_single(
     requires cursor <= forward_count
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by forward_count - cursor {
-    transition cursor == forward_count || edge_count >= edges_out.length {
+    terminates by forward_count - cursor
+{
+    let outcome: u64 = match cursor == forward_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let transfer: CycleParamForward = forwards[cursor];
-            transition transfer.target_block_id == only_block_id {
+            match transfer.target_block_id == only_block_id {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: transfer.parameter_value_id,
@@ -586,7 +615,8 @@ machine collect_forwarding_edges_single(
                 false -> collect_forwarding_edges_single(forwards, cursor + 1u64, forward_count, only_block_id, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_forwarding_edges_dense(
@@ -605,12 +635,13 @@ machine collect_forwarding_edges_dense(
     requires span < DENSE_BITSET_SPAN
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by forward_count - cursor {
-    transition cursor == forward_count || edge_count >= edges_out.length {
+    terminates by forward_count - cursor
+{
+    let outcome: u64 = match cursor == forward_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let transfer: CycleParamForward = forwards[cursor];
-            transition dense_bitset_contains(cycle_bits, base_id, span, transfer.target_block_id) {
+            match dense_bitset_contains(cycle_bits, base_id, span, transfer.target_block_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: transfer.parameter_value_id,
@@ -622,7 +653,8 @@ machine collect_forwarding_edges_dense(
                 false -> collect_forwarding_edges_dense(forwards, cursor + 1u64, forward_count, cycle_bits, base_id, span, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_forwarding_edges(
@@ -639,12 +671,13 @@ machine collect_forwarding_edges(
     requires cycle_block_count <= sorted_cycle_blocks.length
     requires edge_count <= edges_out.length
     ensures result <= edges_out.length
-    terminates by forward_count - cursor {
-    transition cursor == forward_count || edge_count >= edges_out.length {
+    terminates by forward_count - cursor
+{
+    let outcome: u64 = match cursor == forward_count || edge_count >= edges_out.length {
         true -> edge_count,
         false -> {
             let transfer: CycleParamForward = forwards[cursor];
-            transition binary_search_u64(sorted_cycle_blocks, 0u64, cycle_block_count, transfer.target_block_id) {
+            match binary_search_u64(sorted_cycle_blocks, 0u64, cycle_block_count, transfer.target_block_id) {
                 true -> {
                     edges_out[edge_count] = TransferEdge {
                         result_value_id: transfer.parameter_value_id,
@@ -656,7 +689,8 @@ machine collect_forwarding_edges(
                 false -> collect_forwarding_edges(forwards, cursor + 1u64, forward_count, sorted_cycle_blocks, cycle_block_count, edges_out, edge_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access/induction.rs::Transfers::collect`.
@@ -672,7 +706,8 @@ public machine collect_transfers(
 ) -> CollectTransfersOutcome
     requires op_count <= ops.length
     requires forward_count <= forwards.length
-    requires cycle_block_count <= sorted_cycle_blocks.length {
+    requires cycle_block_count <= sorted_cycle_blocks.length
+{
     let units: CollectUnitsOutcome = collect_unit_constants(ops, 0u64, op_count, units_scratch, 0u64, 0u64, 0u64);
     let unit_count: u64 = units.unit_count;
     let after_steps: u64 = match {
@@ -718,14 +753,15 @@ machine clear_seen_pairs(
 )
     requires count <= seen.length
     requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
+    terminates by count - cursor
+{
+    match cursor == count {
         true -> {},
         false -> {
             seen[cursor] = SeenPair { without_step: false, with_step: false };
             clear_seen_pairs(seen, cursor + 1u64, count)
         }
-    }
+    };
 }
 
 data ExpandEdgesOutcome [copy] {
@@ -746,13 +782,14 @@ machine expand_value_edges(
     requires edge_count <= edges.length
     requires cursor <= edge_count
     requires pending_count <= pending.length
-    terminates by edge_count - cursor {
-    transition cursor == edge_count {
+    terminates by edge_count - cursor
+{
+    let outcome: ExpandEdgesOutcome = match cursor == edge_count {
         true -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
         false -> {
             let edge: TransferEdge = edges[cursor];
             let advanced: bool8 = stepped || edge.unit_step;
-            transition {
+            match {
                 edge.result_value_id != target_value_id -> ExpandEdgesOutcome { found: false, pending_count: pending_count },
                 stepped && edge.unit_step ->
                     expand_value_edges(edges, cursor + 1u64, edge_count, target_value_id, stepped, index_value_id, pending, pending_count),
@@ -764,7 +801,8 @@ machine expand_value_edges(
                 _ -> expand_value_edges(edges, cursor + 1u64, edge_count, target_value_id, stepped, index_value_id, pending, pending_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SearchLoopOutcome [copy] {
@@ -785,15 +823,16 @@ machine search_induction_loop(
     requires edge_count <= edges.length
     requires edge_count <= seen.length
     requires pending_count <= pending.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let updated_peak: u64 = max_u64(peak_pending, pending_count);
-    transition pending_count == 0u64 || remaining_steps == 0u64 {
+    let outcome: SearchLoopOutcome = match pending_count == 0u64 || remaining_steps == 0u64 {
         true -> SearchLoopOutcome { found: false, peak_pending: updated_peak },
         false -> {
             let top_index: u64 = pending_count - 1u64;
             let current: PendingStep = pending[top_index];
             let start: u64 = transfer_partition_point(edges, 0u64, edge_count, current.value_id);
-            transition {
+            match {
                 start >= edge_count -> search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
                 edges[start].result_value_id != current.value_id ->
                     search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
@@ -803,7 +842,7 @@ machine search_induction_loop(
                         true -> seen_pair.with_step,
                         _ -> seen_pair.without_step
                     };
-                    transition already_visited {
+                    match already_visited {
                         true -> search_induction_loop(edges, edge_count, index_value_id, pending, top_index, updated_peak, seen, remaining_steps - 1u64),
                         false -> {
                             seen[start] = match current.stepped {
@@ -820,7 +859,7 @@ machine search_induction_loop(
                                 pending,
                                 top_index
                             );
-                            transition {
+                            match {
                                 expanded.found -> SearchLoopOutcome {
                                         found: true,
                                         peak_pending: max_u64(updated_peak, expanded.pending_count)
@@ -843,7 +882,8 @@ machine search_induction_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access/induction.rs::Transfers::steps`:
@@ -858,8 +898,9 @@ public machine transfers_steps(
     initial_peak_bytes: u64
 ) -> StepsOutcome
     requires edge_count <= edges.length
-    requires edge_count <= seen_scratch.length {
-    transition pending_scratch.length == 0u64 {
+    requires edge_count <= seen_scratch.length
+{
+    let outcome: StepsOutcome = match pending_scratch.length == 0u64 {
         true -> StepsOutcome { found: false, peak_scratch_bytes: initial_peak_bytes },
         false -> {
             clear_seen_pairs(seen_scratch, 0u64, edge_count);
@@ -875,5 +916,6 @@ public machine transfers_steps(
                 peak_scratch_bytes: max_u64(initial_peak_bytes, scratch_bytes)
             }
         }
-    }
+    };
+    outcome
 }

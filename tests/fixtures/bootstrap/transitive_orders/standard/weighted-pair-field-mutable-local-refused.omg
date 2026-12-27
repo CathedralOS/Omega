@@ -6,15 +6,28 @@ machine bad(st: Stack8, rem: u64) -> u64
 {
     transition st.len == 0u64 {
         true -> 0u64,
-        false -> {
+        false -> bad_advance(st, rem)
+    }
+
+    machine bad_advance(st: Stack8, rem: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+        requires st.len > 0u64 {
             mutable popped: Stack8 = Stack8 { len: st.len - 1u64 };
             transition popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
-                true -> {
-                    popped.len = 8u64;
-                    bad(popped, rem)
-                },
+                true -> bad_step_2(st, rem, popped),
                 false -> 0u64
             }
+
+            machine bad_step_2(st: Stack8, rem: u64, initial_popped: Stack8) -> u64
+    requires st.len <= 8u64 && rem <= 16u64
+    terminates by 9u64 * rem + st.len
+        requires st.len > 0u64
+                requires popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
+                mutable popped: Stack8 = initial_popped;
+
+                    popped.len = 8u64;
+                    bad(popped, rem)
+                }
         }
-    }
 }

@@ -54,7 +54,7 @@ public machine canonicalize_equality_pair(
     left: u64,
     right: u64
 ) -> OrderedPair {
-    match left <= right {
+    transition left <= right {
         true -> OrderedPair { left: left, right: right },
         false -> OrderedPair { left: right, right: left }
     }
@@ -66,8 +66,9 @@ machine clauses_sorted_loop(
     position: u64
 ) -> bool8
     requires count <= clauses.length && position <= count
-    terminates by count - position {
-    transition position < count {
+    terminates by count - position
+{
+    let outcome: bool8 = match position < count {
         false -> true,
         true ->
             match position == 0u64 {
@@ -78,7 +79,8 @@ machine clauses_sorted_loop(
                         false -> clauses_sorted_loop(clauses, count, position + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine compact_clauses_loop(
@@ -89,8 +91,9 @@ machine compact_clauses_loop(
     write: u64
 ) -> CanonicalClausesResult
     requires count <= clauses.length && count >= 2u64 && read <= count && write >= 1u64 && write <= read
-    terminates by count - read {
-    transition read < count {
+    terminates by count - read
+{
+    let outcome: CanonicalClausesResult = match read < count {
         true -> {
             let item: AssociatedClause = clauses[read];
             let prev: AssociatedClause = clauses[write - 1u64];
@@ -107,7 +110,8 @@ machine compact_clauses_loop(
             }
         },
         _ -> CanonicalClausesResult { status: CANON_OK, out_len: write }
-    }
+    };
+    outcome
 }
 
 machine copy_clauses_range(
@@ -117,14 +121,15 @@ machine copy_clauses_range(
     end: u64
 )
     requires position <= end && end <= source.length && end <= destination.length
-    terminates by end - position {
-    transition position < end {
+    terminates by end - position
+{
+    match position < end {
         false -> {},
         true -> {
             destination[position] = source[position];
             copy_clauses_range(source, destination, position + 1u64, end)
         }
-    }
+    };
 }
 
 machine merge_clauses_run(
@@ -138,8 +143,9 @@ machine merge_clauses_run(
 )
     requires mid <= right && right <= source.length && right <= destination.length
     requires li <= mid && mid <= ri && ri <= right && out <= right
-    terminates by right - out {
-    transition out < right {
+    terminates by right - out
+{
+    match out < right {
         false -> {},
         true ->
             match li < mid && ri < right {
@@ -170,7 +176,7 @@ machine merge_clauses_run(
                             }
                     }
             }
-    }
+    };
 }
 
 machine merge_clauses_pass(
@@ -182,16 +188,17 @@ machine merge_clauses_pass(
 )
     requires byte_length <= source.length && byte_length <= destination.length
     requires width > 0u64 && width <= byte_length && position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     let remaining_after_pos: u64 = byte_length - position;
-    transition remaining_after_pos <= width {
+    match remaining_after_pos <= width {
         true -> copy_clauses_range(source, destination, position, byte_length),
         false -> {
             let tail_after_mid: u64 = remaining_after_pos - width;
             let mid: u64 = byte_length - tail_after_mid;
-            transition tail_after_mid <= width {
+            match tail_after_mid <= width {
                 true -> {
-                    transition position <= mid && mid <= byte_length {
+                    match position <= mid && mid <= byte_length {
                         true -> merge_clauses_run(source, destination, mid, byte_length, position, mid, position),
                         false -> {}
                     }
@@ -199,7 +206,7 @@ machine merge_clauses_pass(
                 false -> {
                     let tail_after_right: u64 = tail_after_mid - width;
                     let right: u64 = byte_length - tail_after_right;
-                    transition position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
+                    match position <= mid && mid <= right && right <= byte_length && byte_length - right < byte_length - position {
                         true -> {
                             merge_clauses_run(source, destination, mid, right, position, mid, position);
                             merge_clauses_pass(source, destination, byte_length, width, right)
@@ -209,7 +216,7 @@ machine merge_clauses_pass(
                 }
             }
         }
-    }
+    };
 }
 
 machine mergesort_clauses_rounds(
@@ -221,8 +228,9 @@ machine mergesort_clauses_rounds(
 )
     requires byte_length <= left_slice.length && byte_length <= bytes.length
     requires width > 0u64 && width <= byte_length
-    terminates by byte_length - width {
-    transition width >= byte_length {
+    terminates by byte_length - width
+{
+    match width >= byte_length {
         true ->
             match in_b {
                 true -> copy_clauses_range(@bytes[..], left_slice, 0u64, byte_length),
@@ -238,12 +246,12 @@ machine mergesort_clauses_rounds(
                 true -> byte_length - (remaining_width - width),
                 false -> byte_length
             };
-            transition next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
+            match next_width > 0u64 && next_width <= byte_length && byte_length - next_width < byte_length - width {
                 true -> mergesort_clauses_rounds(left_slice, bytes, byte_length, next_width, !in_b),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 // O(N) sorted fast path + O(N log N) bottom-up ping-pong stable mergesort +
@@ -255,14 +263,15 @@ public machine canonicalize_associated_clauses_with_scratch(
     repeated: u8,
     scratch: @mutable [AssociatedClause]
 ) -> CanonicalClausesResult
-    requires count <= clauses.length {
-    match count <= 1u64 {
+    requires count <= clauses.length
+{
+    let outcome: CanonicalClausesResult = match count <= 1u64 {
         true -> CanonicalClausesResult { status: CANON_OK, out_len: count },
         false ->
             match clauses_sorted_loop(@clauses[..], count, 1u64) {
                 true -> compact_clauses_loop(clauses, count, repeated, 1u64, 1u64),
                 false -> {
-                    transition count > scratch.length {
+                    match count > scratch.length {
                         true -> CanonicalClausesResult { status: CANON_ERR_SCRATCH_CAPACITY, out_len: 0u64 },
                         false -> {
                             mergesort_clauses_rounds(clauses, scratch, count, 1u64, false);
@@ -271,7 +280,8 @@ public machine canonicalize_associated_clauses_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Validates a restated float-meaning source against the lowered value table.
@@ -282,7 +292,7 @@ public machine check_float_meaning_source(
     expected_scalar_type: u32,
     values: @[LoweredValueRow]
 ) -> u8 {
-    match source_kind {
+    let outcome: u8 = match source_kind {
         0u8 -> CANON_OK,
         1u8 ->
             match value_id >= 1u64 && value_id <= values.length {
@@ -302,5 +312,6 @@ public machine check_float_meaning_source(
                 }
             },
         _ -> CANON_ERR_INVALID_SOURCE_KIND
-    }
+    };
+    outcome
 }

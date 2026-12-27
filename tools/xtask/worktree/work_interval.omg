@@ -42,7 +42,7 @@ machine run_git_trimmed(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(1024u64) {
+    let selected_outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(1024u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move output_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
             let empty_env: [@[u8]; 0] = [];
@@ -92,7 +92,8 @@ machine run_git_trimmed(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine trim_leading_offset(
         text: @[u8]
@@ -108,14 +109,15 @@ machine run_git_trimmed(
             requires remaining <= text.length && index == text.length - remaining
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: u64 = match remaining > 0u64 {
                 false -> text.length,
                 true ->
                     match |bytes|::is_ascii_whitespace(text[index]) {
                         true -> step(text, index + 1u64, remaining - 1u64),
                         false -> index
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -127,7 +129,7 @@ machine run_git_trimmed(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(trimmed_length +| 1u64) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(trimmed_length +| 1u64) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move source },
             |bytes|::BufferCreateOutcome::Ok { buffer as clean_buffer } -> {
                 let slice_raw_bytes_3: @[u8] = |pages|::as_slice::<u8>(@source.run);
@@ -142,7 +144,8 @@ machine run_git_trimmed(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -156,7 +159,7 @@ machine resolve_interval_file_path(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let args: [@[u8]; 2] = ["rev-parse", "--absolute-git-dir"];
-    transition blocks? run_git_trimmed(repository_root, @args[..], move path_buffer) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? run_git_trimmed(repository_root, @args[..], move path_buffer) {
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as dir_buffer } -> {
             let slice_raw_bytes_4: @[u8] = |pages|::as_slice::<u8>(@dir_buffer.run);
@@ -187,7 +190,8 @@ machine resolve_interval_file_path(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine is_absolute_path(
         path: @[u8],
@@ -217,7 +221,7 @@ machine is_ascii_hex_string(
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let nibble: i8 = |bytes|::hex_nibble_value(bytes[index]);
@@ -226,7 +230,8 @@ machine is_ascii_hex_string(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -245,7 +250,7 @@ machine has_only_allowed_interval_keys(
         requires seen_count <= 16u64
         reaches none
         terminates by 16u64 - seen_count {
-        transition !entry.found || seen_count >= 16u64 {
+        let outcome: bool8 = match !entry.found || seen_count >= 16u64 {
             true -> seen_count == 3u64,
             false ->
                 match entry.key_start <= entry.key_end && entry.key_end <= object_json.length {
@@ -263,7 +268,8 @@ machine has_only_allowed_interval_keys(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -278,7 +284,7 @@ machine validate_source_commit(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition version == 1u64 && started_epoch > 0i64 && (source_commit.length == 40u64 || source_commit.length == 64u64) && is_ascii_hex_string(source_commit) {
+    let outcome: bool8 = match version == 1u64 && started_epoch > 0i64 && (source_commit.length == 40u64 || source_commit.length == 64u64) && is_ascii_hex_string(source_commit) {
         false -> false,
         true ->
             match |bytes|::buffer_allocate(128u64) {
@@ -323,7 +329,8 @@ machine validate_source_commit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine begin(
@@ -335,7 +342,7 @@ public machine begin(
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let epoch_now: i64 = |fs_helpers|::unix_now_seconds();
-    transition epoch_now <= 0i64 {
+    let outcome: IntervalBoolOutcome = match epoch_now <= 0i64 {
         true -> IntervalBoolOutcome::Failed,
         false ->
             match |bytes|::buffer_allocate(128u64) {
@@ -362,7 +369,8 @@ public machine begin(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine write_interval_json(
         repository_root: @[u8],
@@ -374,7 +382,7 @@ public machine begin(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096u64) {
+        let selected_outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
             |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                 match blocks? resolve_interval_file_path(repository_root, move path_storage) {
@@ -429,7 +437,8 @@ public machine begin(
                         write_outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine encode_interval(
@@ -440,7 +449,7 @@ public machine begin(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, "{\"version\":1,\"source\":") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "{\"version\":1,\"source\":") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_prefix } ->
                 match |json|::append_json_string(move with_prefix, source_commit) {
@@ -455,7 +464,8 @@ public machine begin(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -467,7 +477,7 @@ public machine clear(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: IntervalBoolOutcome = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> IntervalBoolOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
             match blocks? resolve_interval_file_path(repository_root, move path_storage) {
@@ -483,14 +493,15 @@ public machine clear(
                     clear_outcome
                 }
             }
-    }
+    };
+    outcome
 
     machine remove_path_checked(
         path: @[u8]
     ) -> IntervalBoolOutcome
         blocks?
         reaches |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: IntervalBoolOutcome = match |byte_obs|::no_nul(path) {
             false -> IntervalBoolOutcome::Failed,
             true ->
                 match blocks? |filesystem|::Filesystem::remove(path as + |fs_paths|::Path) {
@@ -501,7 +512,8 @@ public machine clear(
                             _ -> IntervalBoolOutcome::Failed
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -513,7 +525,7 @@ public machine since_epoch(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: IntervalEpochOutcome = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> IntervalEpochOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
             match blocks? resolve_interval_file_path(repository_root, move path_storage) {
@@ -555,7 +567,8 @@ public machine since_epoch(
                     read_outcome
                 }
             }
-    }
+    };
+    outcome
 
     machine parse_and_validate(
         repository_root: @[u8],
@@ -566,7 +579,7 @@ public machine since_epoch(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_only_allowed_interval_keys(text) {
+        let outcome: IntervalEpochOutcome = match has_only_allowed_interval_keys(text) {
             false -> IntervalEpochOutcome::Failed,
             true -> {
                 let version_opt: |json|::JsonOptionalU64 = |json|::parse_object_u64_field(text, "version");
@@ -600,6 +613,7 @@ public machine since_epoch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -112,10 +112,10 @@ fn selection_and_arguments_stop_at_the_successor() {
     }"#;
     let next = r#"use main.omg as app;
     machine build(builder: @mutable BuildPlan) {
-        transition builder.arguments.length == 0 {
+        match builder.arguments.length == 0 {
             true -> ready(builder),
             false -> { builder.product = BuildProduct::InterpretedBuild { entry: "leak.omg" }; }
-        }
+        };
         machine ready(builder: @mutable BuildPlan) {
             builder.product = BuildProduct::Application { name: "empty" };
             Build::bind(builder, linux_x86_64::ProgramEntry, |app|::main);

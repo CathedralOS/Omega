@@ -8,15 +8,17 @@ public trait StructureTransposeTests {
 public data StructureTransposeTestFn = machine() crashes? Trap;
 
 public machine run_structure_transpose_test<const Test: StructureTransposeTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -54,7 +56,8 @@ machine mk_row(
 
 public machine test_transpose_forms_and_record_splitting()
     satisfies StructureTransposeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let keys: |st|::TransposeKeys = |st|::TransposeKeys {
         deinterleave3_u8x16: 11u32,
         deinterleave4_u8x16: 12u32,
@@ -79,7 +82,8 @@ public machine test_transpose_forms_and_record_splitting()
 
 public machine test_local_ptr_cells_and_copy_out_coalescing()
     satisfies StructureTransposeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fa: |st|::StRow = mk_row(1u32, |st|::ST_KIND_FRAME_ADDR, 8u32, 1u8, 10u32, 0u32);
     fa.slot_id = 5u32;
     let rows_ptr: [|st|::StRow; 3] = [

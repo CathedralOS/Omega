@@ -345,14 +345,14 @@ public machine test_shared_type_pool_grows_past_u16()
         requires slot <= 65535u64
         terminates by 65535u64 - slot
     {
-        transition slot < 65535u64 {
+        match slot < 65535u64 {
             true -> {
                 |side|::pool_kind_set(pool, slot, |side|::TY_KIND_DATA);
                 |side|::pool_data_a_set(pool, slot, (slot + 1) as u32);
                 seed(pool, slot + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -407,7 +407,7 @@ public machine test_shared_type_arguments_grow_past_half_a_million()
         requires symbol <= 1026u32
         terminates by 1026u32 - symbol
     {
-        transition symbol <= 1025u32 {
+        match symbol <= 1025u32 {
             false -> {},
             true -> {
                 mutable parameters: [u32; 16];
@@ -420,7 +420,7 @@ public machine test_shared_type_arguments_grow_past_half_a_million()
                 };
                 record_rows(typed, symbol + 1u32)
             }
-        }
+        };
     }
 }
 
@@ -1068,13 +1068,14 @@ public machine test_substitution_outgrows_its_small_table()
     ) -> u32
         terminates by remaining
     {
-        transition remaining > 0 {
+        let outcome: u32 = match remaining > 0 {
             false -> inner,
             true -> {
                 let outer: u32 = |side|::intern_type(pool, |side|::TY_KIND_SLICE, inner, 0, 0);
                 wrap(pool, outer, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 
     // Two receivers in turn must not share any substituted type.
@@ -1328,7 +1329,7 @@ public machine test_wide_carrier_comparison_and_substitution()
     satisfies TypedGrowthTests::run
     crashes? Trap
 {
-    transition |side|::typed_syntax_side_table_create() {
+    match |side|::typed_syntax_side_table_create() {
         |side|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1349,7 +1350,7 @@ public machine test_wide_carrier_comparison_and_substitution()
             require_true(applied == actual && typed.pool.args_count == before);
             |side|::typed_syntax_side_table_release(move typed);
         }
-    }
+    };
 
     machine carrier(
         pool: @mutable |side|::TypePool,
@@ -1372,13 +1373,13 @@ public machine test_wide_carrier_comparison_and_substitution()
         terminates by remaining
         crashes? Trap
     {
-        transition remaining > 0 {
+        match remaining > 0 {
             true -> {
                 require_true(|side|::append_type_arg(pool, item));
                 append(pool, item, remaining - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 

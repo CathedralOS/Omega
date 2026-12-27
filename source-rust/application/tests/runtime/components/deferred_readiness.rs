@@ -9,7 +9,8 @@ public boundary trait Gate {
     machine ready(signal: @Signal) reaches none suspends?;
 }
 machine retry(signal: @Signal) {
-    transition signal.word.load(Receive) == 1 { true -> retry(signal), _ -> done() }
+    let selected_branch: bool8 = signal.word.load(Receive) == 1;
+    transition selected_branch { true -> retry(signal), _ -> done() }
     machine done() {}
 }
 public machine work() reaches Gate suspends? {

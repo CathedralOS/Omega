@@ -10,8 +10,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine require_true(
 
 public machine test_static_reach_terms_and_absorption()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable s1: [u64; 16];
     let i1: |sra|::SortedU64SetSliceInsertResult = |sra|::sorted_set_insert_slice(@mutable s1[..], 0u64, 30u64);
     require_true(i1.inserted && !i1.overflowed && i1.length == 1u64);
@@ -156,7 +158,8 @@ public machine test_static_reach_terms_and_absorption()
 
 public machine test_dynamic_origin_and_task_activation()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let o_param: |sra|::TerminalDynamicReferenceOrigin = |sra|::TerminalDynamicReferenceOrigin {
         kind: |sra|::ORIGIN_PARAMETER,
         argument_index: 2u32,
@@ -254,8 +257,9 @@ machine insert_descending_range_loop(
     requires remaining_count <= items.length - current_length
     requires items.length <= 1000000u64 && start_value <= 1000000u64 && remaining_count <= 1000000u64
     terminates by remaining_count
-    crashes? Trap {
-    transition remaining_count == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match remaining_count == 0u64 {
         true -> current_length,
         false -> {
             let value_to_insert: u64 = start_value + (remaining_count - 1u64);
@@ -263,7 +267,8 @@ machine insert_descending_range_loop(
             require_true(outcome.inserted && !outcome.overflowed && outcome.length == current_length + 1u64);
             insert_descending_range_loop(items, current_length + 1u64, start_value, remaining_count - 1u64)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_contiguous_range_loop(
@@ -275,19 +280,21 @@ machine verify_contiguous_range_loop(
     requires count <= items.length && slot_index <= count
     requires expected_start <= 1000000u64 && count <= 1000000u64
     terminates by count - slot_index
-    crashes? Trap {
-    transition slot_index == count {
+    crashes? Trap
+{
+    match slot_index == count {
         true -> {},
         false -> {
             require_true(items[slot_index] == expected_start + slot_index);
             verify_contiguous_range_loop(items, expected_start, count, slot_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_static_reach_slices()
     satisfies StaticReachAndActivationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Insert 40 distinct items (> 16 legacy cap) in reverse order via O(log N) slice API.
     mutable full_set: [u64; 40];
     let inserted_len: u64 = insert_descending_range_loop(@mutable full_set[..], 0u64, 100u64, 40u64);

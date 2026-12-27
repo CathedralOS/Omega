@@ -37,11 +37,12 @@ public machine validate_physical_authority_closure(
         index: u64
     ) -> PhysicalClosureResult
         requires index <= leaves.length
-        terminates by leaves.length - index {
-        transition index < leaves.length {
+        terminates by leaves.length - index
+    {
+        let outcome: PhysicalClosureResult = match index < leaves.length {
             true -> {
                 let leaf: AuthorityClosureLeaf = leaves[index];
-                transition !leaf.classified {
+                match !leaf.classified {
                     true -> PhysicalClosureResult {
                             status: PHYS_ERR_UNCLASSIFIED_LEAF,
                             leaf_index: index,
@@ -49,7 +50,7 @@ public machine validate_physical_authority_closure(
                         },
                     _ -> {
                         let overlap: u16 = excluded_mask & leaf.exercised.mask;
-                        transition overlap != 0u16 {
+                        match overlap != 0u16 {
                             true -> PhysicalClosureResult {
                                     status: PHYS_ERR_EXCLUDED_CLASS,
                                     leaf_index: index,
@@ -61,6 +62,7 @@ public machine validate_physical_authority_closure(
                 }
             },
             _ -> PhysicalClosureResult { status: PHYS_OK, leaf_index: 0u64, offending_mask: 0u16 }
-        }
+        };
+        outcome
     }
 }

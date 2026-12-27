@@ -105,7 +105,7 @@ public data AdapterEffects [copy] {
 public machine reg_bit(
     register: u8
 ) -> u64 {
-    match register < 64u8 {
+    transition register < 64u8 {
         true -> 1u64 << (register as u64),
         false -> 0u64
     }
@@ -196,13 +196,14 @@ public machine needs_address_register(
     offset: u32,
     size: u8
 ) -> bool8 {
-    match arch == |tp|::ARCH_AARCH64 && size > 0u8 {
+    let outcome: bool8 = match arch == |tp|::ARCH_AARCH64 && size > 0u8 {
         true -> {
             let state: u32 = size as u32;
             (offset % state != 0u32) || (offset > 4095u32 * state)
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors AArch64 `AdapterOperation::Constant` multi-chunk MOVK check.
@@ -404,7 +405,7 @@ public machine adapter_operation_record_effects(
     arch: u8,
     entry: @mutable AdapterEffects
 ) {
-    match arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 {
+    transition arch != |tp|::ARCH_X86_64 && arch != |tp|::ARCH_AARCH64 {
         true -> eff_fail_closed(entry),
         false -> record_known_arch_effects(operation, arch, entry)
     }
@@ -569,13 +570,14 @@ public machine adapter_instructions_effects(
         index: u64
     )
         requires index <= ops.length
-        terminates by ops.length - index {
+        terminates by ops.length - index
+    {
         match index < ops.length {
             true -> {
                 adapter_operation_record_effects(ops[index], arch, entry);
                 walk(arch, ops, entry, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

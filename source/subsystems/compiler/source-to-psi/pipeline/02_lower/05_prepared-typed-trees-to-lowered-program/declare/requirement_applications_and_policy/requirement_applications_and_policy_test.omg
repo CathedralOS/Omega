@@ -10,7 +10,8 @@ public trait Stage05RequirementApplicationsAndPolicyTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_activation_exact_positions_and_header_fast_path()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact payload/reply positions across every ActivationOperation.
     assert_true(|req|::activation_exact_positions_mask(0u64) == 0u64);
     assert_true(|req|::activation_exact_positions_mask(1u64) == 0u64);
@@ -67,7 +69,8 @@ public machine test_activation_exact_positions_and_header_fast_path()
 
 public machine test_complete_callbacks_binary_search_and_prepare()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable interner: |req|::InternTable = |req|::InternTable { intern_calls: 0u64 };
     mutable entries: [|req|::PreparedActivationEntry; 4];
     mutable entry_count: u64 = 0u64;
@@ -170,7 +173,8 @@ public machine test_complete_callbacks_binary_search_and_prepare()
 
 public machine test_policy_suffix_total_ops_and_bitwise_not()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|pol|::classify_suffix(0u64) == 0u64);
     assert_true(|pol|::classify_suffix(1u64) == 1u64);
     assert_true(|pol|::classify_suffix(2u64) == 2u64);
@@ -210,8 +214,9 @@ machine verify_shift_counts_loop(
     count: u64
 ) -> bool8
     requires count <= bits
-    terminates by bits - count {
-    match count < bits {
+    terminates by bits - count
+{
+    let outcome: bool8 = match count < bits {
         false -> true,
         true -> {
             let got: u64 = |pol|::saturating_shift_left_word(is_signed, bits, raw_val, count);
@@ -224,7 +229,8 @@ machine verify_shift_counts_loop(
                 true -> verify_shift_counts_loop(is_signed, bits, raw_val, count + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_8bit_all_values(
@@ -232,20 +238,23 @@ machine verify_8bit_all_values(
     value: u64
 ) -> bool8
     requires value <= 256u64
-    terminates by 256u64 - value {
-    match value < 256u64 {
+    terminates by 256u64 - value
+{
+    let outcome: bool8 = match value < 256u64 {
         false -> true,
         true ->
             match verify_shift_counts_loop(is_signed, 8u64, value, 0u64) {
                 false -> false,
                 true -> verify_8bit_all_values(is_signed, value + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_saturating_shift_left_signed_and_unsigned()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exhaustive check across all 256 values x 8 shift counts for BOTH u8 and i8!
     assert_true(verify_8bit_all_values(false, 0u64));
     assert_true(verify_8bit_all_values(true, 0u64));
@@ -275,7 +284,8 @@ public machine test_saturating_shift_left_signed_and_unsigned()
 
 public machine test_requirement_applications_and_policy_entrypoints_wiring()
     satisfies Stage05RequirementApplicationsAndPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|entry|::word_and(15u64, 6u64, 8u64) == 6u64);
     assert_true(|entry|::bitwise_not_allowed(true, false, 0u64));
     assert_true(|entry|::callback_bounds_admits(1u64, 0u64));

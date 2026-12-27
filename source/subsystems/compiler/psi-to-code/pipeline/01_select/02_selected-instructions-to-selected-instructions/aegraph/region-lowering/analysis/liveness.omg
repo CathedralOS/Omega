@@ -47,14 +47,15 @@ public machine imp_mask_is_zero(
 public machine imp_mask_bit(
     unit_id: u16
 ) -> ImpMask128 {
-    match unit_id < 64u16 {
+    let outcome: ImpMask128 = match unit_id < 64u16 {
         true -> ImpMask128 { lo: 1u64 << (unit_id as u64), hi: 0u64 },
         false ->
             match unit_id < 128u16 {
                 true -> ImpMask128 { lo: 0u64, hi: 1u64 << ((unit_id - 64u16) as u64) },
                 false -> imp_mask_zero()
             }
-    }
+    };
+    outcome
 }
 
 public machine imp_mask_or(
@@ -96,10 +97,11 @@ public machine row_safe_for_live_units(
     live_mask: ImpMask128,
     live_high_units: @[u16]
 ) -> bool8 {
-    match imp_mask_intersects(row_clobber_and_def_mask, live_mask) {
+    let outcome: bool8 = match imp_mask_intersects(row_clobber_and_def_mask, live_mask) {
         true -> false,
         false -> !high_lists_intersect(row_high_units, live_high_units, 0u64)
-    }
+    };
+    outcome
 
     machine high_contains(
         haystack: @[u16],
@@ -107,15 +109,17 @@ public machine row_safe_for_live_units(
         idx: u64
     ) -> bool8
         requires idx <= haystack.length
-        terminates by haystack.length - idx {
-        match idx >= haystack.length {
+        terminates by haystack.length - idx
+    {
+        let outcome: bool8 = match idx >= haystack.length {
             true -> false,
             false ->
                 match haystack[idx] == needle {
                     true -> true,
                     false -> high_contains(haystack, needle, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine high_lists_intersect(
@@ -124,15 +128,17 @@ public machine row_safe_for_live_units(
         idx: u64
     ) -> bool8
         requires idx <= left.length
-        terminates by left.length - idx {
-        match idx >= left.length {
+        terminates by left.length - idx
+    {
+        let outcome: bool8 = match idx >= left.length {
             true -> false,
             false ->
                 match high_contains(right, left[idx], 0u64) {
                     true -> true,
                     false -> high_lists_intersect(left, right, idx + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -153,7 +159,7 @@ public machine compute_function_implicit_liveness(
 ) -> ImpLivenessResult {
     let block_count: u64 = blocks.length;
     let fail: ImpLivenessResult = ImpLivenessResult { ok: false, any_live_in: false, total_edges: 0u64 };
-    transition block_count == 0u64 {
+    let outcome: ImpLivenessResult = match block_count == 0u64 {
         true -> ImpLivenessResult { ok: true, any_live_in: false, total_edges: 0u64 },
         false ->
             match live_in_out.length < block_count || kill_scratch.length < block_count || pred_offsets.length <= block_count || write_cursors.length < block_count
@@ -180,7 +186,8 @@ public machine compute_function_implicit_liveness(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine summarize_one_block(
         insts: @[ImpInstRow],
@@ -190,8 +197,9 @@ public machine compute_function_implicit_liveness(
         kill_mask: ImpMask128
     ) -> ImpBlockRow
         requires end_pos <= insts.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        match cursor >= end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: ImpBlockRow = match cursor >= end_pos {
             true ->
                 ImpBlockRow {
                     block_id: 0u32,
@@ -208,7 +216,8 @@ public machine compute_function_implicit_liveness(
                 let next_kill: ImpMask128 = imp_mask_or(kill_mask, row.kill_mask);
                 summarize_one_block(insts, cursor + 1u64, end_pos, next_use, next_kill)
             }
-        }
+        };
+        outcome
     }
 
     machine summarize_blocks(
@@ -224,8 +233,9 @@ public machine compute_function_implicit_liveness(
         blocks.length <= kills.length && idx <=
         blocks.length
         terminates by
-        blocks.length - idx {
-        match idx >= blocks.length {
+        blocks.length - idx
+    {
+        let outcome: bool8 = match idx >= blocks.length {
             true -> any_live,
             false -> {
                 let blk: ImpBlockRow = blocks[idx];
@@ -250,7 +260,8 @@ public machine compute_function_implicit_liveness(
                 kills[idx] = kill_mask;
                 summarize_blocks(blocks, insts, idx + 1u64, live_in, kills, any_live || !imp_mask_is_zero(use_mask))
             }
-        }
+        };
+        outcome
     }
 
     machine clear_u64(
@@ -259,14 +270,15 @@ public machine compute_function_implicit_liveness(
         idx: u64
     )
         requires count <= buf.length && idx <= count
-        terminates by count - idx {
+        terminates by count - idx
+    {
         match idx >= count {
             true -> {},
             false -> {
                 buf[idx] = 0u64;
                 clear_u64(buf, count, idx + 1u64)
             }
-        }
+        };
     }
 
     machine count_preds_inner(
@@ -277,7 +289,8 @@ public machine compute_function_implicit_liveness(
         offsets: @mutable [u64]
     )
         requires end_pos <= succs.length && cursor <= end_pos && block_count < offsets.length
-        terminates by end_pos - cursor {
+        terminates by end_pos - cursor
+    {
         match cursor >= end_pos {
             true -> {},
             false -> {
@@ -291,7 +304,7 @@ public machine compute_function_implicit_liveness(
                 };
                 count_preds_inner(succs, cursor + 1u64, end_pos, block_count, offsets)
             }
-        }
+        };
     }
 
     machine count_preds(
@@ -304,8 +317,9 @@ public machine compute_function_implicit_liveness(
         requires idx <=
         blocks.length && block_count < offsets.length
         terminates by
-        blocks.length - idx {
-        transition idx >= blocks.length {
+        blocks.length - idx
+    {
+        match idx >= blocks.length {
             true -> {},
             false -> {
                 let s_start: u64 = blocks[idx].succ_start;
@@ -319,7 +333,7 @@ public machine compute_function_implicit_liveness(
                 };
                 count_preds(blocks, succs, idx + 1u64, block_count, offsets)
             }
-        }
+        };
     }
 
     machine prefix_sum(
@@ -329,7 +343,8 @@ public machine compute_function_implicit_liveness(
         idx: u64
     )
         requires block_count < offsets.length && block_count <= cursors.length && idx <= block_count
-        terminates by block_count - idx {
+        terminates by block_count - idx
+    {
         match idx >= block_count {
             true -> {},
             false -> {
@@ -337,7 +352,7 @@ public machine compute_function_implicit_liveness(
                 offsets[idx + 1u64] = offsets[idx + 1u64] +| offsets[idx];
                 prefix_sum(offsets, cursors, block_count, idx + 1u64)
             }
-        }
+        };
     }
 
     machine fill_preds_inner(
@@ -350,7 +365,8 @@ public machine compute_function_implicit_liveness(
         targets: @mutable [u64]
     )
         requires end_pos <= succs.length && cursor <= end_pos && block_count <= cursors.length
-        terminates by end_pos - cursor {
+        terminates by end_pos - cursor
+    {
         match cursor >= end_pos {
             true -> {},
             false -> {
@@ -370,7 +386,7 @@ public machine compute_function_implicit_liveness(
                 };
                 fill_preds_inner(succs, cursor + 1u64, end_pos, pred_idx, block_count, cursors, targets)
             }
-        }
+        };
     }
 
     machine fill_preds(
@@ -384,8 +400,9 @@ public machine compute_function_implicit_liveness(
         requires idx <=
         blocks.length && block_count <= cursors.length
         terminates by
-        blocks.length - idx {
-        transition idx >= blocks.length {
+        blocks.length - idx
+    {
+        match idx >= blocks.length {
             true -> {},
             false -> {
                 let s_start: u64 = blocks[idx].succ_start;
@@ -399,7 +416,7 @@ public machine compute_function_implicit_liveness(
                 };
                 fill_preds(blocks, succs, idx + 1u64, block_count, cursors, targets)
             }
-        }
+        };
     }
 
     machine seed_worklist(
@@ -412,8 +429,9 @@ public machine compute_function_implicit_liveness(
     ) -> u64
         requires block_count <= live_in.length && block_count <= queue.length && block_count <= in_q.length && idx <= block_count && q_len <= queue.length
         ensures result <= queue.length
-        terminates by block_count - idx {
-        match idx >= block_count {
+        terminates by block_count - idx
+    {
+        let outcome: u64 = match idx >= block_count {
             true -> q_len,
             false ->
                 match !imp_mask_is_zero(live_in[idx]) && q_len < queue.length {
@@ -427,7 +445,8 @@ public machine compute_function_implicit_liveness(
                         seed_worklist(live_in, block_count, idx + 1u64, queue, in_q, q_len)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine propagate_preds(
@@ -445,8 +464,9 @@ public machine compute_function_implicit_liveness(
         requires end_pos <= targets.length && cursor <= end_pos && block_count <= live_in.length
         requires block_count <= kills.length && block_count <= queue.length && block_count <= in_q.length && q_len <= queue.length
         ensures result <= queue.length
-        terminates by end_pos - cursor {
-        match cursor >= end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor >= end_pos {
             true -> q_len,
             false -> {
                 let pred_idx: u64 = targets[cursor];
@@ -473,7 +493,8 @@ public machine compute_function_implicit_liveness(
                 };
                 propagate_preds(targets, cursor + 1u64, end_pos, block_count, succ_mask, live_in, kills, queue, in_q, next_len)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_worklist(
@@ -489,8 +510,9 @@ public machine compute_function_implicit_liveness(
     ) -> bool8
         requires block_count < offsets.length && block_count <= live_in.length && block_count <= kills.length
         requires block_count <= queue.length && block_count <= in_q.length && q_len <= queue.length
-        terminates by steps_left {
-        transition q_len == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: bool8 = match q_len == 0u64 {
             true -> true,
             false ->
                 match steps_left == 0u64 {
@@ -513,7 +535,8 @@ public machine compute_function_implicit_liveness(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_fixpoint(
@@ -532,12 +555,13 @@ public machine compute_function_implicit_liveness(
         requires
         blocks.length == block_count && block_count <= live_in.length && block_count <= kills.length
         requires block_count < offsets.length && block_count <= cursors.length && block_count <= queue.length
-        requires block_count <= in_q.length && block_count <= 1048576u64 {
+        requires block_count <= in_q.length && block_count <= 1048576u64
+    {
         clear_u64(offsets, block_count + 1u64, 0u64);
         count_preds(blocks, succs, 0u64, block_count, offsets);
         prefix_sum(offsets, cursors, block_count, 0u64);
         let total_edges: u64 = offsets[block_count];
-        match total_edges > targets.length {
+        let outcome: ImpLivenessResult = match total_edges > targets.length {
             true -> fail,
             false -> {
                 fill_preds(blocks, succs, 0u64, block_count, cursors, targets);
@@ -555,7 +579,8 @@ public machine compute_function_implicit_liveness(
                 );
                 ImpLivenessResult { ok: ok, any_live_in: true, total_edges: total_edges }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -570,7 +595,8 @@ public machine populate_block_live_implicit_masks(
 ) -> bool8 {
     let start: u64 = block_row.inst_start;
     let count: u64 = block_row.inst_count;
-    match start > insts.length || count > insts.length - start || count > out_masks.length || block_row.succ_start > succ_targets.length || block_row.succ_count > succ_targets.length - block_row.succ_start {
+    let outcome: bool8 = match start > insts.length || count > insts.length - start || count > out_masks.length || block_row.succ_start > succ_targets.length
+            || block_row.succ_count > succ_targets.length - block_row.succ_start {
         true -> false,
         false -> {
             let live_out: ImpMask128 = union_succ_live_in(
@@ -584,7 +610,8 @@ public machine populate_block_live_implicit_masks(
             scan_rev(insts, start, count, before_term, out_masks);
             true
         }
-    }
+    };
+    outcome
 
     machine union_succ_live_in(
         succs: @[u64],
@@ -594,8 +621,9 @@ public machine populate_block_live_implicit_masks(
         acc: ImpMask128
     ) -> ImpMask128
         requires end_pos <= succs.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        match cursor >= end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: ImpMask128 = match cursor >= end_pos {
             true -> acc,
             false -> {
                 let target: u64 = succs[cursor];
@@ -605,7 +633,8 @@ public machine populate_block_live_implicit_masks(
                 };
                 union_succ_live_in(succs, cursor + 1u64, end_pos, live_in, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_rev(
@@ -616,8 +645,9 @@ public machine populate_block_live_implicit_masks(
         out_masks: @mutable [ImpMask128]
     )
         requires start <= insts.length && remaining <= insts.length - start && remaining <= out_masks.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let pos: u64 = remaining - 1u64;
@@ -632,7 +662,7 @@ public machine populate_block_live_implicit_masks(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -642,10 +672,11 @@ public machine collect_region_live_mask(
     start: u64,
     end_pos: u64
 ) -> ImpMask128 {
-    match start > end_pos || end_pos > masks.length || end_pos > insts.length {
+    let outcome: ImpMask128 = match start > end_pos || end_pos > masks.length || end_pos > insts.length {
         true -> imp_mask_zero(),
         false -> union_loop(masks, insts, start, end_pos, imp_mask_zero())
-    }
+    };
+    outcome
 
     machine union_loop(
         masks: @[ImpMask128],
@@ -655,11 +686,13 @@ public machine collect_region_live_mask(
         acc: ImpMask128
     ) -> ImpMask128
         requires end_pos <= masks.length && end_pos <= insts.length && cursor <= end_pos
-        terminates by end_pos - cursor {
-        match cursor >= end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: ImpMask128 = match cursor >= end_pos {
             true -> acc,
             false -> union_loop(masks, insts, cursor + 1u64, end_pos, imp_mask_or(acc, imp_mask_or(masks[cursor], insts[cursor].use_mask)))
-        }
+        };
+        outcome
     }
 }
 
@@ -668,8 +701,9 @@ public machine clobbers_live_at(
     position: u64,
     clobbers: ImpMask128
 ) -> bool8 {
-    match imp_mask_is_zero(clobbers) || position >= masks.length {
+    let outcome: bool8 = match imp_mask_is_zero(clobbers) || position >= masks.length {
         true -> false,
         false -> imp_mask_intersects(masks[position], clobbers)
-    }
+    };
+    outcome
 }

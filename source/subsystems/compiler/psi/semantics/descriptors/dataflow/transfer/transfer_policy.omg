@@ -25,12 +25,13 @@ public machine is_initialized_parameter(
     is_write_only_borrow: bool8,
     is_descriptor: bool8
 ) -> bool8 {
-    transition (is_parameter) {
+    let outcome: bool8 = match (is_parameter) {
         false -> false,
         true -> {
             !(is_write_only_borrow && is_descriptor)
         }
-    }
+    };
+    outcome
 }
 
 // Origin kinds: 0=Empty, 1=Parameter, 2=IncomingSlot, 3=IncomingContents,
@@ -40,22 +41,22 @@ public machine is_initialized_parameter(
 public machine substitution_key_kind(
     origin_kind: u64
 ) -> u64 {
-    transition (origin_kind == 0u64) {
+    let outcome: u64 = match (origin_kind == 0u64) {
         true -> 1u64,
         false -> {
-            transition (origin_kind == 1u64) {
+            match (origin_kind == 1u64) {
                 true -> 2u64,
                 false -> {
-                    transition (origin_kind == 2u64) {
+                    match (origin_kind == 2u64) {
                         true -> 3u64,
                         false -> {
-                            transition (origin_kind == 3u64) {
+                            match (origin_kind == 3u64) {
                                 true -> 4u64,
                                 false -> {
-                                    transition (origin_kind == 4u64) {
+                                    match (origin_kind == 4u64) {
                                         true -> 5u64,
                                         false -> {
-                                            transition (origin_kind == 5u64) {
+                                            match (origin_kind == 5u64) {
                                                 true -> 6u64,
                                                 false -> 0u64
                                             }
@@ -68,7 +69,8 @@ public machine substitution_key_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine should_invalidate_unknown_contents(
@@ -96,7 +98,8 @@ public machine validate_cleanup_sequence(
     calls: @[CleanupCallMeta],
     target_edge: u64
 ) -> CleanupValidationResult
-    requires target_edge != 0u64 {
+    requires target_edge != 0u64
+{
     scan(calls, target_edge, 0u64)
 
     machine scan(
@@ -105,12 +108,13 @@ public machine validate_cleanup_sequence(
         index: u64
     ) -> CleanupValidationResult
         requires index <= calls.length
-        terminates by calls.length - index {
-        transition index == calls.length {
+        terminates by calls.length - index
+    {
+        let outcome: CleanupValidationResult = match index == calls.length {
             true -> CleanupValidationResult { valid: true, applied_count: index },
             false -> {
                 let call: CleanupCallMeta = calls[index];
-                transition {
+                match {
                     call.cleanup_edge == 0u64 -> CleanupValidationResult { valid: false, applied_count: index },
                     call.cleanup_edge != target_edge -> CleanupValidationResult { valid: true, applied_count: index },
                     call.has_missing_argument_contents -> CleanupValidationResult { valid: false, applied_count: index },
@@ -118,7 +122,8 @@ public machine validate_cleanup_sequence(
                     _ -> scan(calls, target_edge, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -140,13 +145,14 @@ public machine classify_unresolved_indirect_write(
     destination_tracked_slots_resolved: bool8,
     destination_tracked_slot_count: u64
 ) -> u8 {
-    transition has_resolved_indirect_storage {
+    let outcome: u8 = match has_resolved_indirect_storage {
         true -> TRANSFER_DEST_RESOLVED,
         false -> {
-            transition (!slot_kind_tracks_views) && destination_tracked_slots_resolved && destination_tracked_slot_count == 0u64 {
+            match (!slot_kind_tracks_views) && destination_tracked_slots_resolved && destination_tracked_slot_count == 0u64 {
                 true -> TRANSFER_DEST_UNTRACKED_FAMILY,
                 false -> TRANSFER_DEST_REFUSED
             }
         }
-    }
+    };
+    outcome
 }

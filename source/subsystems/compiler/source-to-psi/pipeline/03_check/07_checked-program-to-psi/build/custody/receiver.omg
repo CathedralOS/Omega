@@ -140,9 +140,10 @@ machine check_referee_named(
     referee_idx: u64,
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome
-    requires referee_idx < type_refs.length {
+    requires referee_idx < type_refs.length
+{
     let target: TypeRefEntry = type_refs[referee_idx];
-    match target.kind == TYPE_REF_NAMED {
+    let outcome: SourceReceiverOutcome = match target.kind == TYPE_REF_NAMED {
         false -> SourceReceiverOutcome {
                 status: RECEIVER_ERR_NOT_EXACT_BUILD_PLAN,
                 build_symbol: 0u64
@@ -155,16 +156,18 @@ machine check_referee_named(
                     },
                 true -> SourceReceiverOutcome { status: RECEIVER_OK, build_symbol: target.named_symbol }
             }
-    }
+    };
+    outcome
 }
 
 machine check_param_type_ref(
     param_idx: u64,
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome
-    requires param_idx < type_refs.length {
+    requires param_idx < type_refs.length
+{
     let param_ref: TypeRefEntry = type_refs[param_idx];
-    match param_ref.kind == TYPE_REF_REFERENCE && param_ref.ref_access == REF_ACCESS_MUTABLE {
+    let outcome: SourceReceiverOutcome = match param_ref.kind == TYPE_REF_REFERENCE && param_ref.ref_access == REF_ACCESS_MUTABLE {
         false -> SourceReceiverOutcome {
                 status: RECEIVER_ERR_NOT_EXECUTABLE_MUT_BORROW,
                 build_symbol: 0u64
@@ -177,7 +180,8 @@ machine check_param_type_ref(
                     },
                 true -> check_referee_named(param_ref.referee_idx, type_refs)
             }
-    }
+    };
+    outcome
 }
 
 // Validates the source Build entry declaration shape and returns the exact
@@ -187,7 +191,7 @@ public machine source_receiver(
     type_refs: @[TypeRefEntry]
 ) -> SourceReceiverOutcome {
     let valid_parent: bool8 = machine_entry.parent_valid && (machine_entry.parent_kind == SYMBOL_KIND_ROOT || machine_entry.parent_kind == SYMBOL_KIND_MODULE);
-    match valid_parent && !machine_entry.has_attached_data {
+    let outcome: SourceReceiverOutcome = match valid_parent && !machine_entry.has_attached_data {
         false -> SourceReceiverOutcome { status: RECEIVER_ERR_NOT_FREE_MACHINE, build_symbol: 0u64 },
         true ->
             match machine_entry.has_entry_state {
@@ -212,7 +216,8 @@ public machine source_receiver(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_structural_type_loop(
@@ -224,8 +229,9 @@ machine bsearch_structural_type_loop(
     requires low_index <= types.length
     requires remaining_span <= types.length - low_index
     ensures result.found == false || result.index < types.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: FoundIndex = match remaining_span == 0u64 {
         true -> FoundIndex { found: false, index: 0u64 },
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -252,7 +258,8 @@ machine bsearch_structural_type_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) dense 1-based probe with O(log N) binary-search fallback on sorted
@@ -261,8 +268,9 @@ public machine find_structural_type_idx(
     types: @[StructuralTypeRow],
     target_id: u64
 ) -> FoundIndex
-    ensures result.found == false || result.index < types.length {
-    match target_id >= 1u64 && target_id - 1u64 < types.length {
+    ensures result.found == false || result.index < types.length
+{
+    let outcome: FoundIndex = match target_id >= 1u64 && target_id - 1u64 < types.length {
         true -> {
             let dense_idx: u64 = target_id - 1u64;
             match types[dense_idx].structural_type_id == target_id {
@@ -271,7 +279,8 @@ public machine find_structural_type_idx(
             }
         },
         false -> bsearch_structural_type_loop(types, target_id, 0u64, types.length)
-    }
+    };
+    outcome
 }
 
 machine find_published_machine_loop(
@@ -281,23 +290,26 @@ machine find_published_machine_loop(
 ) -> FoundIndex
     requires position <= machines.length
     ensures result.found == false || result.index < machines.length
-    terminates by machines.length - position {
-    match position == machines.length {
+    terminates by machines.length - position
+{
+    let outcome: FoundIndex = match position == machines.length {
         true -> FoundIndex { found: false, index: 0u64 },
         false ->
             match machines[position].machine_id == target_id {
                 true -> FoundIndex { found: true, index: position },
                 false -> find_published_machine_loop(machines, target_id, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_published_machine_idx(
     machines: @[PublishedMachineEntry],
     target_id: u64
 ) -> FoundIndex
-    ensures result.found == false || result.index < machines.length {
-    match target_id >= 1u64 && target_id - 1u64 < machines.length {
+    ensures result.found == false || result.index < machines.length
+{
+    let outcome: FoundIndex = match target_id >= 1u64 && target_id - 1u64 < machines.length {
         true -> {
             let dense_idx: u64 = target_id - 1u64;
             match machines[dense_idx].machine_id == target_id {
@@ -306,7 +318,8 @@ public machine find_published_machine_idx(
             }
         },
         false -> find_published_machine_loop(machines, target_id, 0u64)
-    }
+    };
+    outcome
 }
 
 machine find_unique_source_record_loop(
@@ -320,8 +333,9 @@ machine find_unique_source_record_loop(
     requires found_count <= 2u64
     requires found_count == 0u64 || found_index < records.length
     ensures result.count == 0u64 || result.index < records.length
-    terminates by records.length - position {
-    match position == records.length {
+    terminates by records.length - position
+{
+    let outcome: UniqueRecordScan = match position == records.length {
         true -> UniqueRecordScan { count: found_count, index: found_index },
         false ->
             match records[position].record_type_id == target_type_id {
@@ -332,14 +346,15 @@ machine find_unique_source_record_loop(
                         false -> UniqueRecordScan { count: 2u64, index: found_index }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine identity_hash_at(
     identity_hashes: @[u64],
     entry_index: u64
 ) -> FoundIndex {
-    match entry_index < identity_hashes.length {
+    transition entry_index < identity_hashes.length {
         false -> FoundIndex { found: false, index: 0u64 },
         true -> FoundIndex { found: true, index: identity_hashes[entry_index] }
     }
@@ -354,7 +369,7 @@ machine finish_build_receiver(
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64]
 ) -> BuildReceiverOutcome {
-    match record.declaration_symbol == build_symbol {
+    let outcome: BuildReceiverOutcome = match record.declaration_symbol == build_symbol {
         false -> BuildReceiverOutcome {
                 status: RECEIVER_ERR_WRONG_BUILD_DECLARATION,
                 receiver: empty_checked_receiver()
@@ -415,7 +430,8 @@ machine finish_build_receiver(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_accepted_entry_receiver(
@@ -429,7 +445,7 @@ machine verify_accepted_entry_receiver(
 ) -> BuildReceiverOutcome {
     let exact_receiver_shape: bool8 = entry.structural_param_count == 1u64 && entry.scalar_param_count == 0u64 && entry.param_order_len == 1u64
         && entry.param_order_first == BOUNDARY_PARAM_STRUCTURAL && entry.receiver_position == 0u64 && entry.receiver_access == STRUCTURAL_ACCESS_MUTABLE_BORROW;
-    match exact_receiver_shape {
+    let outcome: BuildReceiverOutcome = match exact_receiver_shape {
         false -> BuildReceiverOutcome {
                 status: RECEIVER_ERR_WRONG_STRUCTURAL_RECEIVER,
                 receiver: empty_checked_receiver()
@@ -453,7 +469,8 @@ machine verify_accepted_entry_receiver(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Identifies the toolchain BuildPlan borrow on this invocation's selected
@@ -473,7 +490,7 @@ public machine build_receiver(
     has_invocation_owner: bool8,
     invocation_scope_id: u64
 ) -> BuildReceiverOutcome {
-    match is_invocation && has_entry_id && entry_symbol_matches_selected {
+    let outcome: BuildReceiverOutcome = match is_invocation && has_entry_id && entry_symbol_matches_selected {
         false -> BuildReceiverOutcome {
                 status: RECEIVER_ERR_DIFFERS_FROM_INVOCATION_ROOT,
                 receiver: empty_checked_receiver()
@@ -510,7 +527,8 @@ public machine build_receiver(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_published_parameter(
@@ -519,7 +537,7 @@ machine verify_published_parameter(
     structural_types: @[StructuralTypeRow],
     identity_hashes: @[u64]
 ) -> ParameterForOutcome {
-    match entry.has_declaration {
+    let outcome: ParameterForOutcome = match entry.has_declaration {
         false ->
             ParameterForOutcome {
                 status: RECEIVER_ERR_MISSING_SEMANTIC_DECL,
@@ -586,7 +604,8 @@ machine verify_published_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Re-checks the published invocation before the host lends its BuildPlan to
@@ -603,7 +622,7 @@ public machine parameter_for(
 ) -> ParameterForOutcome {
     let scope_and_entry_match: bool8 = module_has_invocation_scope && module_invocation_scope_id != 0 && module_invocation_scope_id == checked.invocation_scope_id
         && module_entry_is_machine && module_entry_machine_id == checked.machine_id;
-    match scope_and_entry_match {
+    let outcome: ParameterForOutcome = match scope_and_entry_match {
         false ->
             ParameterForOutcome {
                 status: RECEIVER_ERR_WRONG_INVOCATION,
@@ -624,5 +643,6 @@ public machine parameter_for(
                 true -> verify_published_parameter(checked, published_machines[m_lookup.index], structural_types, identity_hashes)
             }
         }
-    }
+    };
+    outcome
 }

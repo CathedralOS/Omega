@@ -96,10 +96,10 @@ machine lifted(
 machine main()
     crashes? Trap {
     let item: EquivalenceClass = Representative { value: 11 } as EquivalenceClass;
-    transition lifted(item) == 3 {
+    match lifted(item) == 3 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

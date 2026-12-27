@@ -35,7 +35,8 @@ public data OsPageTicket [linear] {
 }
 
 public data PageGrantRequest
-    requires self.base != 0, |region|::no_wrap(self.base, self.length) {
+    requires self.base != 0, |region|::no_wrap(self.base, self.length)
+{
     base: address;
     length: u64;
     zeroed: bool8;
@@ -75,7 +76,8 @@ public machine forget_zeroed(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
 ) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageTicket>
     reaches none
-    ensures result.base == storage.base, result.length == storage.length {
+    ensures result.base == storage.base, result.length == storage.length
+{
     let { base, length, region as r, ticket } = move storage;
     let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = |region|::forget_zeroed::<|region|::ActiveVirtual, |region|::ReadWrite, base, length>(move r);
     |backing|::AcquiredRegion {
@@ -90,7 +92,8 @@ public machine forget_zeroed(
 public machine deallocate_zeroed(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
 )
-    reaches OsPageMemory {
+    reaches OsPageMemory
+{
     VirtualMemoryHost::deallocate(forget_zeroed(move storage));
 }
 
@@ -101,10 +104,11 @@ public machine allocate(
 ) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket>
     reaches OsPageMemory
     ensures result.length >= byte_count
-    crashes? Trap {
-    transition VirtualMemoryHost::try_allocate(byte_count) {
+    crashes? Trap
+{
+    let outcome: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageTicket> = match VirtualMemoryHost::try_allocate(byte_count) {
         VirtualMemoryResult::Ok { mapping as storage } -> {
-            transition storage.length >= byte_count {
+            match storage.length >= byte_count {
                 true -> move storage,
                 false -> {
                     deallocate_zeroed(move storage);
@@ -115,7 +119,8 @@ public machine allocate(
         VirtualMemoryResult::Failed { .. } -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 // Rounds `byte_count` up to a positive 4096-byte page multiple. Returns `0` if
@@ -124,7 +129,8 @@ public machine page_round_up_4k(
     byte_count: u64
 ) -> u64
     reaches none
-    ensures result == 0 || result >= byte_count, result == 0 || result >= 4096u64 {
+    ensures result == 0 || result >= byte_count, result == 0 || result >= 4096u64
+{
     transition byte_count > 18446744073709547520u64 {
         true -> 0u64,
         false -> align_valid(byte_count)
@@ -134,7 +140,8 @@ public machine page_round_up_4k(
         count: u64
     ) -> u64
         requires count <= 18446744073709547520u64
-        ensures result >= count, result >= 4096u64 {
+        ensures result >= count, result >= 4096u64
+    {
         transition count <= 4096u64 {
             true -> 4096u64,
             false -> align_above_4k(count)
@@ -144,7 +151,8 @@ public machine page_round_up_4k(
             count: u64
         ) -> u64
             requires count > 4096u64, count <= 18446744073709547520u64
-            ensures result >= count, result >= 4096u64 {
+            ensures result >= count, result >= 4096u64
+        {
             let remaining: u64 = count & 4095u64;
             transition remaining == 0u64 {
                 true -> count,
@@ -156,7 +164,8 @@ public machine page_round_up_4k(
                 remaining: u64
             ) -> u64
                 requires count > 4096u64, count <= 18446744073709547520u64
-                ensures result >= count, result >= 4096u64 {
+                ensures result >= count, result >= 4096u64
+            {
                 transition remaining > 0u64 && remaining < 4096u64 {
                     true -> plus_bump(count, remaining),
                     false -> count
@@ -168,7 +177,8 @@ public machine page_round_up_4k(
                 remaining: u64
             ) -> u64
                 requires count > 4096u64, count <= 18446744073709547520u64, remaining > 0u64, remaining < 4096u64
-                ensures result >= count, result >= 4096u64 {
+                ensures result >= count, result >= 4096u64
+            {
                 let bump: u64 = 4096u64 - remaining;
                 count + bump
             }
@@ -182,7 +192,8 @@ public machine discard_mapping(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageTicket>
 ) -> RawMapping
     reaches none
-    ensures result.base == storage.base, result.length == storage.length {
+    ensures result.base == storage.base, result.length == storage.length
+{
     let { base, length, region as r, ticket } = move storage;
     let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_region;
@@ -195,7 +206,8 @@ public machine discard_mapping(
 machine discard_unit_unknown(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageUnit>
 )
-    reaches none {
+    reaches none
+{
     let { base, length, region as r, ticket as _ } = move storage;
     let raw_region: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = r as - |region|::Region::Backed - |region|::Region::Vacant;
     let {} = raw_region;
@@ -208,36 +220,46 @@ public machine grant_zeroed_mapping(
     length: u64
 ) -> VirtualMemoryResult
     reaches OsPageMemory
-    requires base != 0, |region|::no_wrap(base, length) {
+    requires base != 0, |region|::no_wrap(base, length)
+{
     mutable host: OsPageGrantHost = OsPageGrantHost {};
     let request: PageGrantRequest = PageGrantRequest { base: base, length: length, zeroed: true };
-    transition |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
-            @mutable host,
-            request
-        ) {
-        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
-            let {
-                base as granted_base,
-                length as granted_length,
-                region as r,
-                ticket as _
-            } = move mapping;
-            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
-            VirtualMemoryResult::Ok {
-                mapping: |backing|::AcquiredRegion {
-                    base: granted_base,
-                    length: granted_length,
-                    region: move r,
-                    ticket: OsPageTicket { proof: move token }
-                }
-            }
-        },
-        |backing|::BackingOutcome::Acquired { mapping } -> {
-            discard_unit_unknown(move mapping);
-            VirtualMemoryResult::Failed { code: -12i32 }
-        },
+    let acquired: |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32> = |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
+        @mutable host,
+        request
+    );
+    transition acquired {
+        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> issued_zeroed(move mapping, OsPageTicket { proof: OsPageToken { } as + OsPageToken::Issued }),
+        |backing|::BackingOutcome::Acquired { mapping } -> discard_unexpected(move mapping),
         |backing|::BackingOutcome::Failed { reason } -> VirtualMemoryResult::Failed { code: reason }
     }
+}
+
+machine issued_zeroed(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageUnit>,
+    ticket: OsPageTicket
+) -> VirtualMemoryResult {
+    let {
+        base as granted_base,
+        length as granted_length,
+        region as r,
+        ticket as _
+    } = move mapping;
+    VirtualMemoryResult::Ok {
+        mapping: |backing|::AcquiredRegion {
+            base: granted_base,
+            length: granted_length,
+            region: move r,
+            ticket: move ticket
+        }
+    }
+}
+
+machine discard_unexpected(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageUnit>
+) -> VirtualMemoryResult {
+    discard_unit_unknown(move mapping);
+    VirtualMemoryResult::Failed { code: -12i32 }
 }
 
 // Establishes an `UnknownFill` OS mapping (used when re-committing a reserved
@@ -247,48 +269,58 @@ public machine grant_unknown_mapping(
     length: u64
 ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageTicket, i32>
     reaches OsPageMemory
-    requires base != 0, |region|::no_wrap(base, length) {
+    requires base != 0, |region|::no_wrap(base, length)
+{
     mutable host: OsPageGrantHost = OsPageGrantHost {};
     let request: PageGrantRequest = PageGrantRequest { base: base, length: length, zeroed: false };
-    transition |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
-            @mutable host,
-            request
-        ) {
-        |backing|::BackingOutcome::Acquired { mapping } -> {
-            let {
-                base as granted_base,
-                length as granted_length,
-                region as r,
-                ticket as _
-            } = move mapping;
-            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
-            |backing|::BackingOutcome::Acquired {
-                mapping: |backing|::AcquiredRegion {
-                    base: granted_base,
-                    length: granted_length,
-                    region: move r,
-                    ticket: OsPageTicket { proof: move token }
-                }
-            }
-        },
-        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> {
-            let {
-                base as granted_base,
-                length as granted_length,
-                region as r,
-                ticket as _
-            } = move mapping;
-            let token: OsPageToken in OsPageToken::Issued = OsPageToken {} as + OsPageToken::Issued;
-            |backing|::BackingOutcome::AcquiredZeroed {
-                mapping: |backing|::AcquiredRegion {
-                    base: granted_base,
-                    length: granted_length,
-                    region: move r,
-                    ticket: OsPageTicket { proof: move token }
-                }
-            }
-        },
+    let acquired: |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32> = |backing|::BackingAcquisition::<OsPageBackingRole, |region|::ActiveVirtual, OsPageGrantHost, PageGrantRequest, OsPageUnit, i32>::acquire(
+        @mutable host,
+        request
+    );
+    transition acquired {
+        |backing|::BackingOutcome::Acquired { mapping } -> issued_unknown(move mapping, OsPageTicket { proof: OsPageToken { } as + OsPageToken::Issued }),
+        |backing|::BackingOutcome::AcquiredZeroed { mapping } -> issued_fresh(move mapping, OsPageTicket { proof: OsPageToken { } as + OsPageToken::Issued }),
         |backing|::BackingOutcome::Failed { reason } -> |backing|::BackingOutcome::Failed { reason: reason }
+    }
+}
+
+machine issued_unknown(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, OsPageUnit>,
+    ticket: OsPageTicket
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageTicket, i32> {
+    let {
+        base as granted_base,
+        length as granted_length,
+        region as r,
+        ticket as _
+    } = move mapping;
+    |backing|::BackingOutcome::Acquired {
+        mapping: |backing|::AcquiredRegion {
+            base: granted_base,
+            length: granted_length,
+            region: move r,
+            ticket: move ticket
+        }
+    }
+}
+
+machine issued_fresh(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, OsPageUnit>,
+    ticket: OsPageTicket
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageTicket, i32> {
+    let {
+        base as granted_base,
+        length as granted_length,
+        region as r,
+        ticket as _
+    } = move mapping;
+    |backing|::BackingOutcome::AcquiredZeroed {
+        mapping: |backing|::AcquiredRegion {
+            base: granted_base,
+            length: granted_length,
+            region: move r,
+            ticket: move ticket
+        }
     }
 }
 
@@ -297,34 +329,39 @@ public SystemBackingAcquisition satisfies |backing|::BackingAcquisition<OsPageBa
         host: @mutable OsPageGrantHost,
         request: PageGrantRequest
     ) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
-        reaches none {
+        reaches none
+    {
         let _host: @mutable OsPageGrantHost = host;
         let { base, length, zeroed } = request;
+        // Both possible types need a concrete destination for their value
+        // indices. Only the selected erased region acquires authority.
+        let fresh: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> = |region|::Region {};
+        let unknown: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
         transition zeroed {
-            true -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
-                |backing|::BackingOutcome::AcquiredZeroed {
-                    mapping: |backing|::AcquiredRegion {
-                        base: base,
-                        length: length,
-                        region: move granted,
-                        ticket: OsPageUnit {}
-                    }
-                }
-            },
-            false -> {
-                let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
-                let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant = raw as + |region|::Region::Backed + |region|::Region::Vacant;
+            true -> finish_grant::<|region|::UnknownFill,
+            base, length>(move unknown, |backing|::BackingOutcome::AcquiredZeroed { mapping: |backing|::AcquiredRegion { base: base, length: length, region: fresh as + |region|::Region::Backed + |region|::Region::Vacant, ticket: OsPageUnit { } } }), false ->
+                finish_grant::<|region|::ZeroFilled,
+            base, length>(
+                move fresh,
                 |backing|::BackingOutcome::Acquired {
                     mapping: |backing|::AcquiredRegion {
                         base: base,
                         length: length,
-                        region: move granted,
+                        region: unknown as + |region|::Region::Backed + |region|::Region::Vacant,
                         ticket: OsPageUnit {}
                     }
                 }
-            }
+            )
         }
     }
+}
+
+machine finish_grant<Fill, base: address, length: u64>(
+    unused: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, Fill, base, length>,
+    grant: |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
+) -> |backing|::BackingOutcome<|region|::ActiveVirtual, OsPageUnit, i32>
+    reaches none
+{
+    let {} = unused;
+    move grant
 }

@@ -79,56 +79,68 @@ machine canonical_validate_shape_tree(
         steps_remaining: u64
     ) -> bool8
         requires top <= 64
-        terminates by steps_remaining {
-        transition top == 0 {
+        terminates by steps_remaining
+    {
+        mutable pending: u64 = 0;
+        let accepted: bool8 = match top == 0 {
             true -> true,
             false -> {
-                transition steps_remaining == 0 {
+                match steps_remaining == 0 {
                     true -> false,
                     false -> {
                         let node: u64 = stack[top - 1];
                         let next_top: u64 = top - 1;
-                        transition node < signature.shape_count && node < 256 {
+                        match node < signature.shape_count && node < 256 {
                             false -> false,
                             true -> {
                                 let shape: @|abi|::ValueShape = @signature.shapes[node];
-                                transition shape.class {
+                                match shape.class {
                                     |abi|::ValueClass::Integer -> {
-                                        transition (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8)
-                                                && shape.alignment == shape.byte_size {
-                                            true -> walk(signature, stack, next_top, allow_reference, allow_composite, steps_remaining - 1),
+                                        match (shape.byte_size == 1 || shape.byte_size == 2 || shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
+                                            true -> {
+                                                pending = next_top;
+                                                true
+                                            },
                                             false -> false
                                         }
                                     },
                                     |abi|::ValueClass::Float -> {
-                                        transition (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
-                                            true -> walk(signature, stack, next_top, allow_reference, allow_composite, steps_remaining - 1),
+                                        match (shape.byte_size == 4 || shape.byte_size == 8) && shape.alignment == shape.byte_size {
+                                            true -> {
+                                                pending = next_top;
+                                                true
+                                            },
                                             false -> false
                                         }
                                     },
                                     |abi|::ValueClass::Reference -> {
-                                        transition allow_reference && shape.byte_size == 4 && shape.alignment == 4 {
-                                            true -> walk(signature, stack, next_top, allow_reference, allow_composite, steps_remaining - 1),
+                                        match allow_reference && shape.byte_size == 4 && shape.alignment == 4 {
+                                            true -> {
+                                                pending = next_top;
+                                                true
+                                            },
                                             false -> false
                                         }
                                     },
                                     |abi|::ValueClass::FixedArray { element, length } -> {
-                                        transition allow_composite && shape.byte_size >= 1 && shape.byte_size <= 65536 && canonical_is_valid_alignment(shape.alignment)
+                                        match allow_composite && shape.byte_size >= 1 && shape.byte_size <= 65536 && canonical_is_valid_alignment(shape.alignment)
                                                 && length > 0 && next_top < 64 {
                                             true -> {
                                                 stack[next_top] = element;
-                                                walk(signature, stack, next_top + 1, allow_reference, true, steps_remaining - 1)
+                                                pending = next_top + 1;
+                                                true
                                             },
                                             false -> false
                                         }
                                     },
                                     |abi|::ValueClass::Record { first_field, field_count } -> {
-                                        transition allow_composite && shape.byte_size >= 1 && shape.byte_size <= 65536 && canonical_is_valid_alignment(shape.alignment)
+                                        match allow_composite && shape.byte_size >= 1 && shape.byte_size <= 65536 && canonical_is_valid_alignment(shape.alignment)
                                                 && field_count > 0 && first_field <= 256 && field_count <= 64 && first_field + field_count <= signature.field_count
                                                 && first_field + field_count <= 256 && next_top + field_count <= 64 {
                                             true -> {
                                                 push_fields(signature, stack, first_field, next_top, field_count);
-                                                walk(signature, stack, next_top + field_count, allow_reference, true, steps_remaining - 1)
+                                                pending = next_top + field_count;
+                                                true
                                             },
                                             false -> false
                                         }
@@ -139,6 +151,12 @@ machine canonical_validate_shape_tree(
                     }
                 }
             }
+        };
+        let next_depth: u64 = pending;
+        transition {
+            top == 0 -> true,
+            accepted && next_depth <= 64 && steps_remaining > 0 -> walk(signature, stack, next_depth, allow_reference, allow_composite, steps_remaining - 1),
+            _ -> false
         }
     }
 
@@ -150,13 +168,17 @@ machine canonical_validate_shape_tree(
         remaining: u64
     )
         requires field_index <= 256, remaining <= 64, field_index + remaining <= 256, field_index + remaining <= signature.field_count, stack_index <= 64, stack_index + remaining <= 64
-        terminates by remaining {
+        terminates by remaining
+    {
+        match remaining > 0 {
+            true -> {
+                stack[stack_index] = signature.fields[field_index].shape;
+            },
+            false -> {}
+        };
         transition remaining == 0 {
             true -> {},
-            false -> {
-                stack[stack_index] = signature.fields[field_index].shape;
-                push_fields(signature, stack, field_index + 1, stack_index + 1, remaining - 1)
-            }
+            false -> push_fields(signature, stack, field_index + 1, stack_index + 1, remaining - 1)
         }
     }
 }
@@ -170,7 +192,12 @@ machine canonical_classify_root(
     // composite/multi-word returns use an explicit `retptr: u32` parameter.
     let allow_reference: bool8 = !is_result;
     let allow_composite: bool8 = !is_result;
-    transition root < signature.shape_count && root < 256 && canonical_validate_shape_tree(signature, root, allow_reference, allow_composite) {
+    let outcome: WasmCanonicalClassified = match root < signature.shape_count && root < 256 && canonical_validate_shape_tree(
+            signature,
+            root,
+            allow_reference,
+            allow_composite
+        ) {
         true -> {
             let shape: @|abi|::ValueShape = @signature.shapes[root];
             let kind: u64 = match shape.class {
@@ -187,7 +214,8 @@ machine canonical_classify_root(
             }
         },
         false -> WasmCanonicalClassified { kind: 0, byte_size: 0, alignment: 0 }
-    }
+    };
+    outcome
 }
 
 machine place_canonical_abi_parameters(
@@ -205,7 +233,8 @@ machine place_canonical_abi_parameters(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool8
-        requires signature.parameter_count <= 16 {
+        requires signature.parameter_count <= 16
+    {
         transition signature.has_result {
             false -> step(signature, plan, 0, 0),
             true -> place_with_result(signature, plan)
@@ -216,7 +245,8 @@ machine place_canonical_abi_parameters(
         signature: @|abi|::BoundarySignature,
         plan: @mutable |abi|::BoundaryEntryPlan
     ) -> bool8
-        requires signature.parameter_count <= 16 {
+        requires signature.parameter_count <= 16
+    {
         let classified: WasmCanonicalClassified = canonical_classify_root(signature, signature.result, true);
         transition classified.kind != 0 {
             true -> set_result(signature, plan, classified),
@@ -229,7 +259,8 @@ machine place_canonical_abi_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         classified: WasmCanonicalClassified
     ) -> bool8
-        requires signature.parameter_count <= 16 {
+        requires signature.parameter_count <= 16
+    {
         plan.call.has_result = true;
         plan.call.result = stack_placement(classified, 0);
         step(signature, plan, 0, 0)
@@ -240,7 +271,8 @@ machine place_canonical_abi_parameters(
         align: u64
     ) -> u64
         requires value <= 1000000, align >= 1, align <= 8
-        ensures result <= 1000008 {
+        ensures result <= 1000008
+    {
         let remaining: u64 = value % align;
         transition remaining == 0 {
             true -> value,
@@ -255,22 +287,30 @@ machine place_canonical_abi_parameters(
         offset: u64
     ) -> bool8
         requires index <= signature.parameter_count, signature.parameter_count <= 16
-        terminates by signature.parameter_count - index {
-        transition index < signature.parameter_count {
+        terminates by signature.parameter_count - index
+    {
+        mutable next_offset: u64 = offset;
+        let placed: bool8 = match index < signature.parameter_count {
             true -> {
                 let classified: WasmCanonicalClassified = canonical_classify_root(signature, signature.parameters[index], false);
                 let size: u64 = classified.byte_size;
                 let align: u64 = classified.alignment;
-                transition classified.kind != 0 && offset <= 1000000 && size >= 1 && size <= 65536 && align >= 1 && align <= 8 {
+                match classified.kind != 0 && offset <= 1000000 && size >= 1 && size <= 65536 && align >= 1 && align <= 8 {
                     true -> {
                         let aligned: u64 = align_up(offset, align);
                         plan.call.parameters[index] = stack_placement(classified, aligned);
-                        step(signature, plan, index + 1, aligned + size)
+                        next_offset = aligned + size;
+                        true
                     },
                     false -> false
                 }
             },
-            false -> finish(plan, index)
+            false -> false
+        };
+        transition {
+            index >= signature.parameter_count -> finish(plan, index),
+            !placed -> false,
+            _ -> step(signature, plan, index + 1, next_offset)
         }
     }
 
@@ -299,7 +339,8 @@ machine place_canonical_abi_parameters(
         plan: @mutable |abi|::BoundaryEntryPlan,
         count: u64
     ) -> bool8
-        requires count <= 16 {
+        requires count <= 16
+    {
         plan.call.parameter_count = count;
         true
     }

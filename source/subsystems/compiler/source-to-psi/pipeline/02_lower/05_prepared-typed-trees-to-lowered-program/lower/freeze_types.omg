@@ -21,12 +21,12 @@ public machine freeze(
     let type_count: u64 = input.pool.count as u64;
     let length_count: u64 = input.pool.length_count as u64;
     let args_count: u64 = input.pool.args_count as u64;
-    transition {
+    let outcome: bool8 = match {
         symbols > |tside|::MAX_TYPED_SYMBOLS || symbols > |declarations|::MAX_SYMBOLS || type_count > input.pool.kind.length || type_count > input.pool.data_a.length || type_count > input.pool.data_b.length || type_count > input.pool.data_c.length || length_count > input.pool.lengths.length || args_count > input.pool.args.length || input.boundary_count > input.boundary_applications.length || input.field_application_count > input.field_applications.length || input.selection_count > input.selections.length || input.erased_data_count > input.erased_data.length ->
             false,
         _ -> {
             |frozen|::lowered_types_clear(output);
-            transition !|publication|::ensure_publication_symbol_capacity(@mutable output.publication, symbols) || !|frozen|::ensure_sym_types_capacity(
+            match !|publication|::ensure_publication_symbol_capacity(@mutable output.publication, symbols) || !|frozen|::ensure_sym_types_capacity(
                     output,
                     symbols
                 ) || !|frozen|::ensure_type_pool_capacity(@mutable output.pool, type_count) || !|frozen|::ensure_type_lengths_capacity(
@@ -62,7 +62,8 @@ public machine freeze(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine erased_data_into(
@@ -75,14 +76,15 @@ machine erased_data_into(
     requires index <= count && count <= input.erased_data.length
     terminates by count - index
 {
-    transition index < count {
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match |frozen|::push_erased_data(output, |tside|::erased_data_get(input, index)) {
                 false -> false,
                 true -> erased_data_into(input, output, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u8_column(
@@ -94,7 +96,7 @@ machine copy_u8_column(
     requires index <= count
     terminates by count - index
 {
-    transition index < count && index < destination.length {
+    match index < count && index < destination.length {
         false -> {},
         true -> {
             destination[index] = match index < source.length {
@@ -103,7 +105,7 @@ machine copy_u8_column(
             };
             copy_u8_column(source, destination, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine copy_u32_column(
@@ -115,7 +117,7 @@ machine copy_u32_column(
     requires index <= count
     terminates by count - index
 {
-    transition index < count && index < destination.length {
+    match index < count && index < destination.length {
         false -> {},
         true -> {
             destination[index] = match index < source.length {
@@ -124,7 +126,7 @@ machine copy_u32_column(
             };
             copy_u32_column(source, destination, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine symbols_into(
@@ -213,7 +215,7 @@ machine symbols_sparse_into(
     requires count <= |tside|::MAX_TYPED_SYMBOLS && count <= |declarations|::MAX_SYMBOLS
     terminates by count - index
 {
-    transition index < count {
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let dp: |tside|::DataParameters = |tside|::data_parameters_get(input, index);
@@ -474,7 +476,7 @@ machine symbols_sparse_into(
                 },
                 false -> {}
             };
-            transition count <= output.publication.symbol_kind.length {
+            match count <= output.publication.symbol_kind.length {
                 true ->
                     symbols_sparse_into(
                         resolved,
@@ -505,7 +507,8 @@ machine symbols_sparse_into(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine types_into_hoisted(
@@ -536,7 +539,7 @@ machine copy_pool_data_a(
     requires index <= count && count <= 4294967295u64
     terminates by count - index
 {
-    transition index < count && index < out_data_a.length {
+    match index < count && index < out_data_a.length {
         false -> {},
         true -> {
             let kind: u8 = match index < in_kind.length {
@@ -553,7 +556,7 @@ machine copy_pool_data_a(
             };
             copy_pool_data_a(input, in_kind, in_data_a, out_data_a, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine copy_pool_geometry(
@@ -566,13 +569,13 @@ machine copy_pool_geometry(
     requires index <= count && count <= 4294967295u64
     terminates by count - index
 {
-    transition index < count && index < out_geom.length {
+    match index < count && index < out_geom.length {
         false -> {},
         true -> {
             out_geom[index] = geometry(|tside|::primitive_geometry(pool, (index + 1) as u32, is_field));
             copy_pool_geometry(pool, out_geom, is_field, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine arguments_into_hoisted(
@@ -592,7 +595,7 @@ machine arguments_into(
     requires index <= count
     terminates by count - index
 {
-    transition index < count {
+    match index < count {
         false -> {},
         true -> {
             match index < out_args.length {
@@ -606,7 +609,7 @@ machine arguments_into(
             };
             arguments_into(in_args, out_args, index + 1, count)
         }
-    }
+    };
 }
 
 machine lengths_into_hoisted(
@@ -626,7 +629,7 @@ machine lengths_into(
     requires index <= count
     terminates by count - index
 {
-    transition index < count {
+    match index < count {
         false -> {},
         true -> {
             match index < out_lengths.length {
@@ -646,7 +649,7 @@ machine lengths_into(
             };
             lengths_into(in_lengths, out_lengths, index + 1, count)
         }
-    }
+    };
 }
 
 machine fields_into(
@@ -659,7 +662,7 @@ machine fields_into(
     requires index <= count
     terminates by count - index
 {
-    transition index < count {
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let row: |frozen|::FieldApplication = |frozen|::FieldApplication {
@@ -672,7 +675,8 @@ machine fields_into(
                 true -> fields_into(input, output, index + 1, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundaries_into(
@@ -685,7 +689,7 @@ machine boundaries_into(
     requires index <= count
     terminates by count - index
 {
-    transition index < count {
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let row: |frozen|::BoundaryApplication = |frozen|::BoundaryApplication {
@@ -701,7 +705,8 @@ machine boundaries_into(
                 true -> boundaries_into(input, output, index + 1, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selections_into(
@@ -714,7 +719,7 @@ machine selections_into(
     requires index <= count && count <= input.selections.length
     terminates by count - index
 {
-    transition index < count {
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let selection: |tside|::BuildSelection = |tside|::selections_get(input, index);
@@ -756,13 +761,14 @@ machine selections_into(
                 true -> selections_into(input, output, index + 1, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine geometry(
     layout: |tside|::PrimitiveGeometry
 ) -> |frozen|::PrimitiveGeometry {
-    match layout {
+    transition layout {
         |tside|::PrimitiveGeometry::Unknown -> |frozen|::PrimitiveGeometry::Unknown,
         |tside|::PrimitiveGeometry::Known { size, align } -> |frozen|::PrimitiveGeometry::Known { size: size, align: align }
     }
@@ -797,10 +803,10 @@ machine build_role(
     slot: u64,
     name: u32
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         name == 0 || slot >= |declarations|::MAX_SYMBOLS -> 0,
         |declarations|::symbol_kind_get(resolved, slot) == |declarations|::KIND_FIELD -> {
-            transition {
+            match {
                 name == resolved.build_names.member_tests -> |frozen|::ROLE_TESTS,
                 name == resolved.build_names.member_inputs -> |frozen|::ROLE_INPUTS,
                 name == resolved.build_names.member_disabled -> |frozen|::ROLE_DISABLED,
@@ -825,7 +831,8 @@ machine build_role(
         name == resolved.build_names.type_build_path -> |frozen|::ROLE_BUILD_PATH,
         name == resolved.build_names.type_output_receipt -> |frozen|::ROLE_OUTPUT_RECEIPT,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Reserve zero for a non-member even though the first operation is zero.
@@ -834,7 +841,7 @@ machine protocol_id(
     slot: u64,
     name: u32
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         name == 0 || slot >= |declarations|::MAX_SYMBOLS || resolved.selection_protocol == 0 -> 0,
         |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_STATE || |declarations|::symbol_parent_get(resolved, slot) != resolved.selection_protocol ->
             0,
@@ -856,21 +863,23 @@ machine protocol_id(
         name == resolved.build_names.member_describe_service -> |ops|::SEL_PROTO_DESCRIBE_SERVICE + 1,
         name == resolved.build_names.member_enable_unsafe -> |ops|::SEL_PROTO_ENABLE_UNSAFE + 1,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine installed_core(
     resolved: @|declarations|::ResolvedSyntaxSideTable,
     slot: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slot >= |declarations|::MAX_SYMBOLS || |declarations|::symbol_kind_get(resolved, slot) != |declarations|::KIND_DATA -> false,
         !|declarations|::core_vocabulary_get(resolved, slot).found -> false,
         _ -> {
             let name: @[u8] = |vocabulary|::core_vocabulary_declaration_name(|declarations|::core_vocabulary_get(resolved, slot).vocab);
             name.length > 0 && |declarations|::name_equals(@resolved.names, |declarations|::symbol_name_get(resolved, slot), name)
         }
-    }
+    };
+    outcome
 }
 
 machine extent(
@@ -934,7 +943,7 @@ machine freeze_publication(
         sparse_each_at: resolved.primitives.intrinsic_decls.sparse_each_at
     };
     let b_used: u64 = input.boundary_types.used;
-    transition !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable output.boundary_types.bytes, b_used) {
+    let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable output.boundary_types.bytes, b_used) {
         true -> false,
         false -> {
             output.boundary_types.used = b_used;
@@ -953,7 +962,8 @@ machine freeze_publication(
                 input.boundary_types.count
             ) && copy_bytes(|tside|::bnd_bytes_slice(@input.boundary_types), |dyn|::as_mut_slice::<u8>(@mutable output.boundary_types.bytes), b_used)
         }
-    }
+    };
+    outcome
 }
 
 machine freeze_sealed_primitives(
@@ -962,14 +972,15 @@ machine freeze_sealed_primitives(
 ) -> bool8 {
     destination.count = 0u64;
     let count: u64 = source.count;
-    transition count <= source.entries.length && count <= destination.entries.length {
+    let outcome: bool8 = match count <= source.entries.length && count <= destination.entries.length {
         false -> false,
         true -> {
             copy_entries(@source.entries[..], @mutable destination.entries[..], count);
             destination.count = count;
             true
         }
-    }
+    };
+    outcome
 
     machine copy_entries(
         source: @[|primitives|::SealedPrimitiveEntry],
@@ -979,14 +990,14 @@ machine freeze_sealed_primitives(
         requires remaining <= source.length && remaining <= destination.length
         terminates by remaining
     {
-        transition remaining > 0u64 {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let entry: |primitives|::SealedPrimitiveEntry = source[remaining - 1u64];
                 destination[remaining - 1u64] = |publication|::SealedPrimitiveEntry { symbol: entry.symbol, kind: entry.kind, op: entry.op };
                 copy_entries(source, destination, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -998,7 +1009,7 @@ public machine freeze_names(
 {
     let byte_len: u64 = source.byte_len as u64;
     let name_count: u64 = source.count as u64;
-    transition !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, byte_len) || !|dyn|::ensure_len_zeroed_in_place::<u32>(
+    let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable destination.bytes, byte_len) || !|dyn|::ensure_len_zeroed_in_place::<u32>(
             @mutable destination.starts,
             name_count
         ) || !|dyn|::ensure_len_zeroed_in_place::<u16>(@mutable destination.lengths, name_count) {
@@ -1013,7 +1024,8 @@ public machine freeze_names(
                 name_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -1021,13 +1033,14 @@ machine copy_bytes(
     destination: @mutable [u8],
     remaining: u64
 ) -> bool8 {
-    transition remaining > source.length || remaining > destination.length {
+    let outcome: bool8 = match remaining > source.length || remaining > destination.length {
         true -> false,
         false -> {
             copy_forward(source, destination, 0u64, remaining);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_forward(
         source: @[u8],
@@ -1040,7 +1053,7 @@ machine copy_bytes(
         requires count <= destination.length
         terminates by count - offset
     {
-        transition count >= 32u64 && offset <= count - 32u64 {
+        match count >= 32u64 && offset <= count - 32u64 {
             true -> {
                 let word0: u64 = |byte_obs|::load_u64_le(source, offset);
                 let word1: u64 = |byte_obs|::load_u64_le(source, offset + 8u64);
@@ -1053,7 +1066,7 @@ machine copy_bytes(
                 copy_forward(source, destination, offset + 32u64, count)
             },
             false -> copy_tail(source, destination, offset, count)
-        }
+        };
     }
 
     machine copy_tail(
@@ -1067,7 +1080,7 @@ machine copy_bytes(
         requires count <= destination.length
         terminates by count - offset
     {
-        transition count >= 8u64 && offset <= count - 8u64 {
+        match count >= 8u64 && offset <= count - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
                 copy_tail(source, destination, offset + 8u64, count)
@@ -1087,7 +1100,7 @@ machine copy_bytes(
                             }
                         }
                 }
-        }
+        };
     }
 }
 
@@ -1099,7 +1112,7 @@ machine offsets(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > dest_starts.length || remaining > dest_lengths.length || remaining > |declarations|::MAX_NAMES -> false,
         _ -> {
@@ -1107,7 +1120,8 @@ machine offsets(
             dest_lengths[remaining - 1] = |declarations|::name_lengths_get(source, remaining - 1);
             offsets(source, dest_starts, dest_lengths, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine freeze_boundary_spellings(
@@ -1120,12 +1134,13 @@ machine freeze_boundary_spellings(
     requires index <= count
     terminates by count - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         index >= source.spellings.length -> false,
         !|frozen|::push_boundary_spelling(destination, extent(|tside|::bnd_spellings_get(source, index))) -> false,
         _ -> freeze_boundary_spellings(source, destination, index + 1u64, count)
-    }
+    };
+    outcome
 }
 
 machine freeze_files(
@@ -1138,7 +1153,7 @@ machine freeze_files(
     requires index <= count
     terminates by count - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         index >= source.imported_files.length -> false,
         _ -> {
@@ -1153,7 +1168,8 @@ machine freeze_files(
                 true -> freeze_files(source, destination, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine freeze_prefixes(
@@ -1164,25 +1180,22 @@ machine freeze_prefixes(
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0u64 -> true,
         remaining > |declarations|::MAX_SYMBOLS -> false,
         _ -> {
             let prefix: @[u8] = |declarations|::isa_module_prefix(source, remaining as u32);
-            transition prefix.length == 0u64 {
+            match prefix.length == 0u64 {
                 true -> freeze_prefixes(source, destination, remaining - 1u64),
                 false -> {
                     mutable entry: |publication|::Prefix = |publication|::Prefix { used: prefix.length, .. };
-                    transition copy_bytes(prefix, @mutable entry.bytes[..], prefix.length) && |publication|::set_module_prefix(
-                            destination,
-                            remaining - 1u64,
-                            entry
-                        ) {
+                    match copy_bytes(prefix, @mutable entry.bytes[..], prefix.length) && |publication|::set_module_prefix(destination, remaining - 1u64, entry) {
                         true -> freeze_prefixes(source, destination, remaining - 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

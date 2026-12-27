@@ -28,10 +28,10 @@ machine encode_blob(
 ) {
     buffer[0] = 0;
     buffer[1] = 0;
-    transition |compact_binary|::write_blob(@mutable buffer[..], 2u64, blob.bytes, 16u64) {
+    match |compact_binary|::write_blob(@mutable buffer[..], 2u64, blob.bytes, 16u64) {
         |wire|::EncodeResult::Encoded { next } -> finish(written, next),
         _ -> finish(written, 0u64)
-    }
+    };
 
     machine finish(
         written: @mutable u64,

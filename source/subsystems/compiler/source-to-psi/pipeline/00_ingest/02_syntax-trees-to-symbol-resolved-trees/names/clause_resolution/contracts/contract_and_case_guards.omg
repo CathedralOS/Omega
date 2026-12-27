@@ -63,8 +63,9 @@ machine collect_case_worklist_step(
 ) -> u64
     requires stack_len <= stack.length && out_len <= out.length
     ensures result <= out.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match budget == 0u64 {
         true -> out_len,
         false -> {
             match stack_len == 0u64 {
@@ -114,7 +115,8 @@ machine collect_case_worklist_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -127,8 +129,9 @@ public machine collect_and_case_selections(
     stack: @mutable [u64],
     out: @mutable [CaseSelectionRow]
 ) -> u64
-    ensures result <= out.length {
-    match stack.length == 0u64 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match stack.length == 0u64 {
         true -> 0u64,
         false -> {
             match exprs.length <= 1000000u64 {
@@ -140,7 +143,8 @@ public machine collect_and_case_selections(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_case_subject_step(
@@ -149,8 +153,9 @@ machine same_case_subject_step(
     right_idx: u64,
     steps: u64
 ) -> bool8
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: bool8 = match steps == 0u64 {
         true -> false,
         false -> {
             match left_idx < exprs.length {
@@ -217,7 +222,8 @@ machine same_case_subject_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -241,8 +247,9 @@ machine select_guarded_variant_step(
     found_variant: u32
 ) -> u32
     requires selection_len <= selections.length && index <= selection_len
-    terminates by selection_len - index {
-    match index >= selection_len {
+    terminates by selection_len - index
+{
+    let outcome: u32 = match index >= selection_len {
         true -> found_variant,
         false -> {
             let row: CaseSelectionRow = selections[index];
@@ -261,7 +268,8 @@ machine select_guarded_variant_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -274,8 +282,9 @@ public machine select_guarded_case_variant(
     selection_len: u64,
     receiver_idx: u64
 ) -> u32
-    requires selection_len <= selections.length {
-    match selection_len == 0u64 {
+    requires selection_len <= selections.length
+{
+    transition selection_len == 0u64 {
         true -> CLAUSE_SYMBOL_INVALID,
         false -> select_guarded_variant_step(exprs, selections, selection_len, receiver_idx, 0u64, CLAUSE_SYMBOL_INVALID)
     }
@@ -289,8 +298,9 @@ machine resolve_lexical_subject_step(
     found_symbol: u32
 ) -> LexicalSubjectResult
     requires index <= locals.length
-    terminates by locals.length - index {
-    match index >= locals.length {
+    terminates by locals.length - index
+{
+    let selected_outcome: LexicalSubjectResult = match index >= locals.length {
         true -> {
             match match_count == 0u64 {
                 true -> LexicalSubjectResult {
@@ -323,7 +333,8 @@ machine resolve_lexical_subject_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 /*
@@ -343,8 +354,9 @@ machine contains_hash_step(
     index: u64
 ) -> bool8
     requires index <= hashes.length
-    terminates by hashes.length - index {
-    match index >= hashes.length {
+    terminates by hashes.length - index
+{
+    let outcome: bool8 = match index >= hashes.length {
         true -> false,
         false -> {
             match hashes[index] == target {
@@ -352,7 +364,8 @@ machine contains_hash_step(
                 false -> contains_hash_step(hashes, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -365,7 +378,7 @@ public machine classify_contract_result_name(
     parameter_name_hashes: @[u64],
     reserved_result_hash: u64
 ) -> ContractResultDecision {
-    match is_single_segment_result {
+    let outcome: ContractResultDecision = match is_single_segment_result {
         false -> ContractResultDecision::OrdinaryNameLookup,
         true -> {
             match contains_hash_step(parameter_name_hashes, reserved_result_hash, 0u64) {
@@ -373,7 +386,8 @@ public machine classify_contract_result_name(
                 false -> ContractResultDecision::ReservedResult
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -388,7 +402,7 @@ public machine callable_needs_value_symbol_pass(
     has_return_type: bool8,
     contract_count: u64
 ) -> bool8 {
-    match evidence_bound_count > 0u64 {
+    let outcome: bool8 = match evidence_bound_count > 0u64 {
         true -> true,
         false -> {
             match static_type_param_count > 0u64 {
@@ -406,5 +420,6 @@ public machine callable_needs_value_symbol_pass(
                 }
             }
         }
-    }
+    };
+    outcome
 }

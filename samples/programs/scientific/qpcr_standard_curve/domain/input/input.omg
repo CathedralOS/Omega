@@ -85,7 +85,8 @@ public machine number(
         blocks?
         terminates? {
         let value: i32 = blocks? character(reader);
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? sign(reader, value)
         }
@@ -177,9 +178,14 @@ public machine number(
         terminates? {
         let separator: bool8 = value == -1 || whitespace(value);
         let complete: bool8 = digits > 0 && (!decimal || fraction > 0);
-        transition {
-            value == 46 && !decimal && digits > 0 -> blocks? point(reader, sign, accumulated, digits),
-            separator && complete && |float_operations|::F64::is_finite(accumulated) -> Number { valid: true, value: sign * accumulated },
+        let chosen_arm: u32 = match {
+            value == 46 && !decimal && digits > 0 -> 0u32,
+            separator && complete && |float_operations|::F64::is_finite(accumulated) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> blocks? point(reader, sign, accumulated, digits),
+            1u32 -> Number { valid: true, value: sign * accumulated },
             _ -> Number { valid: false, value: 0.0 }
         }
     }
@@ -228,7 +234,8 @@ public machine ended(
     ) -> bool8
         blocks?
         terminates? {
-        transition whitespace(value) {
+        let selected_branch: bool8 = whitespace(value);
+        transition selected_branch {
             true -> blocks? scan(reader),
             _ -> false
         }

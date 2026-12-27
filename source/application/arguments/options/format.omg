@@ -25,7 +25,7 @@ public machine take(
     token: @[u8]
 ) -> bool8 {
     let no_input: bool8 = options.selection in Selection::Missing;
-    transition {
+    let outcome: bool8 = match {
         options.selection in Selection::Help -> false,
         !options.literal && |tokens|::bytes_equal(token, "--") -> {
             options.literal = true;
@@ -49,5 +49,6 @@ public machine take(
             options.selection = Selection::Paths;
             (true)
         }
-    }
+    };
+    outcome
 }

@@ -40,7 +40,8 @@ machine refuse(
     vm: @mutable |storage|::InterpreterState,
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     vm.waiting.call.available = false;
     |installed|::clear(@mutable execution.dependencies, session_buffers);
     |receiver|::Invocation::InvalidPublication { reason: 42u8 }
@@ -61,12 +62,13 @@ machine prepare(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let prefix: u64 = subject.prefix_len;
     let end: u64 = subject.path_len;
     let span: |custody|::TextSpan = subject.source.files[0].source;
     let used: u64 = subject.source.used;
-    transition {
+    let outcome: bool8 = match {
         prefix >= end || end > subject.path.length || used > subject_bytes.length -> false,
         span.len == 0 || span.start > used || span.len > used - span.start -> false,
         selected.local_count != 1 || selected.used > selected.paths.length -> false,
@@ -74,7 +76,7 @@ machine prepare(
         _ -> {
             let body: @[u8] = @subject_bytes[span.start..span.start + span.len];
             let path: @[u8] = @subject.path[prefix..end];
-            transition {
+            match {
                 !(|syntax|::parse_text(body, @mutable product.parsed) in |syntax|::ParseResult::Complete) -> false,
                 !(blocks? |hosted_sources|::retain(body, @product.parsed, path, @subject.path[..prefix], inventory, scratch, scratch_slabs, |hosted_sources|::Origin::Unbound { stage: |hosted_sources|::Stage::Product }) in |batch|::BatchResult::Complete) ->
                     false,
@@ -94,7 +96,8 @@ machine prepare(
                     ) in |typing|::ModuleResult::Complete
             }
         }
-    }
+    };
+    outcome
 }
 
 // Preserve the identity from the first checked page. A helper can issue a
@@ -120,7 +123,8 @@ machine answer(
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let typed_pages: @|typing|::TypedBatch = @scratch_slabs.typed_pages;
     answer_with_typed_pages(
         activation_id,
@@ -167,12 +171,13 @@ machine answer_with_typed_pages(
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
-    terminates? {
-    transition joined {
+    terminates?
+{
+    let selected_outcome: |receiver|::Invocation = match joined {
         |pages|::Pages::Refused -> refuse(execution, vm, session_buffers),
         |pages|::Pages::Joined { build, member, used } -> {
             let entry_types: |typing|::TypedPage = |typing|::page_at(typed_pages, 0);
-            transition {
+            match {
                 used > scratch_pool.length || scratch.prepared.file_count == 0 || !entry_types.valid -> refuse(execution, vm, session_buffers),
                 length == 0 || length > execution.product_text.length || length > work.source.name.length -> refuse(execution, vm, session_buffers),
                 _ -> {
@@ -210,7 +215,8 @@ machine answer_with_typed_pages(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine resume_local_query(
@@ -234,7 +240,8 @@ machine resume_local_query(
     session_buffers: @mutable |installed|::SessionBuffers
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let outcome: |answered|::Outcome = |answered|::resume_checked_loaded(
         @work.source,
         artifact,
@@ -297,7 +304,8 @@ machine drive_step(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let entry: u64 = execution.published_entry;
     let written: u64 = execution.published_length;
     let selection: |inputs|::Request = |inputs|::request(
@@ -379,11 +387,12 @@ machine drive_step_with_additional<'a>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition selection {
+    crashes? Abort
+{
+    let outcome: |receiver|::Invocation = match selection {
         |inputs|::Request::Refused -> refuse(execution, vm, session_buffers),
         |inputs|::Request::Local { serial as issued, source_id as file,.. } -> {
-            transition {
+            match {
                 issued != serial || id == 0 || id != execution.dependencies.last_activation || serial != execution.dependencies.query_serial ->
                     refuse(execution, vm, session_buffers),
                 written == 0 || written > artifact.length || entry == 0 || length == 0 || length > execution.product_text.length ->
@@ -401,7 +410,7 @@ machine drive_step_with_additional<'a>(
                             blocks? prepare(@work.imports, subject, |db|::as_slice::<u8>(@$subject_bytes), inventory, scratch, scratch_slabs, product)
                         }
                     };
-                    transition {
+                    match {
                         !prepared_ok -> refuse(execution, vm, session_buffers),
                         _ -> {
                             let joined: |pages|::Pages = |pages|::join(
@@ -437,7 +446,7 @@ machine drive_step_with_additional<'a>(
                                         session_buffers
                                     ),
                                 false -> {
-                                    transition !|packed|::read(build_additional, file - 1, @mutable scratch_slabs.scratch.parsed) {
+                                    match !|packed|::read(build_additional, file - 1, @mutable scratch_slabs.scratch.parsed) {
                                         true -> refuse(execution, vm, session_buffers),
                                         false ->
                                             answer_with_typed_pages(
@@ -469,7 +478,8 @@ machine drive_step_with_additional<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drive_loop(
@@ -497,8 +507,9 @@ machine drive_loop(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition result {
+    crashes? Abort
+{
+    let outcome: |receiver|::Invocation = match result {
         |receiver|::Invocation::Query { activation as id, serial, variant, length } -> {
             let next: |receiver|::Invocation = blocks? drive_step(
                 id,
@@ -547,7 +558,8 @@ machine drive_loop(
             )
         },
         _ -> result
-    }
+    };
+    outcome
 }
 
 machine drive_with_product(
@@ -574,7 +586,8 @@ machine drive_with_product(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable page_loaded: bool8 = false;
     blocks? drive_loop(
         result,
@@ -622,11 +635,12 @@ public machine drive(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition result in |receiver|::Invocation::Query {
+    crashes? Abort
+{
+    let outcome: |receiver|::Invocation = match result in |receiver|::Invocation::Query {
         false -> result,
         true -> {
-            transition |frontend|::stage03_workspace_create() {
+            match |frontend|::stage03_workspace_create() {
                 |frontend|::Stage03WorkspaceCreateOutcome::Failed -> refuse(execution, vm, session_buffers),
                 |frontend|::Stage03WorkspaceCreateOutcome::Ok { workspace as owned } -> {
                     mutable storage: |frontend|::Stage03Workspace = move owned;
@@ -655,5 +669,6 @@ public machine drive(
                 }
             }
         }
-    }
+    };
+    outcome
 }

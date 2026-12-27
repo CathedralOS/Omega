@@ -26,7 +26,7 @@ fn evil_aliasing_local_and_nested_fields() {
     let reader: @i64 = @cell;
     let writer: @mutable i64 = @mutable cell;
     $writer = 2;
-    match $reader == 1 { true -> {}, false -> { crash Trap; }, }
+    transition $reader == 1 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -82,7 +82,7 @@ machine main() crashes? Trap {
     let snap: @Outer = @root;
     let deep: @mutable i64 = @mutable root.inner.x;
     $deep = 99;
-    match snap.inner.x == 1 { true -> {}, false -> { crash Trap; }, }
+    transition snap.inner.x == 1 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -96,7 +96,7 @@ machine main() crashes? Trap {
     let whole: @mutable Outer = @mutable root;
     let deep: @i64 = @root.inner.x;
     whole.inner.x = 99;
-    match $deep == 1 { true -> {}, false -> { crash Trap; }, }
+    transition $deep == 1 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -107,7 +107,7 @@ machine main() crashes? Trap {
     mutable cell: i64 = 1;
     let reader: @i64 = @cell;
     cell = 2;
-    match $reader == 1 { true -> {}, false -> { crash Trap; }, }
+    transition $reader == 1 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 
@@ -119,7 +119,7 @@ machine main() crashes? Trap {
     let writer: @mutable i64 = @mutable cell;
     let observed: i64 = cell;
     $writer = 2;
-    match observed == 1 { true -> {}, false -> { crash Trap; }, }
+    transition observed == 1 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 }
@@ -248,7 +248,7 @@ requires m <= 4u64
             second[0u64] = 22u8;
         },
         false -> {},
-    }
+    };
 }
 machine main() { attack(3u64, 1u64); }",
     );
@@ -273,7 +273,7 @@ machine main() { attack(3u64, 1u64); }",
     let reader: @[u8] = @arr[0u64..3u64];
     mutable writer: @mutable [u8] = @mutable arr[2u64..4u64];
     writer[0u64] = 99u8;
-    match reader[2u64] == 3u8 { true -> {}, false -> { crash Trap; }, }
+    transition reader[2u64] == 3u8 { true -> {}, false -> { crash Trap; }, }
 }",
     );
 }
@@ -353,7 +353,7 @@ machine main() {
             $value = 99;
         },
         State::Empty -> {},
-    }
+    };
 }",
     );
 }
@@ -371,7 +371,7 @@ machine main() crashes? Trap {
     let b: @mutable i64 = @mutable root.inner.y;
     $a = 10;
     $b = 20;
-    match root.inner.x == 10 && root.inner.y == 20 && root.z == 3 {
+    transition root.inner.x == 10 && root.inner.y == 20 && root.z == 3 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -387,7 +387,7 @@ machine main() crashes? Trap {
     let second: @mutable i64 = @mutable arr[1u64];
     $first = 10;
     $second = 20;
-    match arr[0u64] == 10 && arr[1u64] == 20 {
+    transition arr[0u64] == 10 && arr[1u64] == 20 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -403,7 +403,7 @@ machine main() crashes? Trap {
     mutable right: @mutable [u8] = @mutable arr[2u64..4u64];
     left[1u64] = 10u8;
     right[0u64] = 20u8;
-    match arr[1u64] == 10u8 && arr[2u64] == 20u8 {
+    transition arr[1u64] == 10u8 && arr[2u64] == 20u8 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -421,7 +421,7 @@ machine bump_both(a: @mutable i64, b: @mutable i64) {
 machine main() crashes? Trap {
     mutable pair: Pair = Pair { left: 1, right: 2 };
     bump_both(@mutable pair.left, @mutable pair.right);
-    match pair.left == 10 && pair.right == 20 {
+    transition pair.left == 10 && pair.right == 20 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -447,7 +447,7 @@ machine main() crashes? Trap {
     match pick_and_write(true) == 143 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 }

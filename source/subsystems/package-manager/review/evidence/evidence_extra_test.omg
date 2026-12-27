@@ -24,8 +24,9 @@ machine assert_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -36,7 +37,8 @@ machine assert_true(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     mutable digest: [u8; 32];
     digest[0u64] = seed;
     digest[31u64] = seed ^ 0x5au8;
@@ -50,7 +52,8 @@ machine copy_into_pool(
 ) -> u64
     requires write_offset <= pool_buffer.length && source_bytes.length <= pool_buffer.length - write_offset
     ensures write_offset <= pool_buffer.length && source_bytes.length <= pool_buffer.length - write_offset && result == write_offset + source_bytes.length
-    reaches none {
+    reaches none
+{
     copy_step(source_bytes, pool_buffer, write_offset, 0u64);
     write_offset + source_bytes.length
 
@@ -62,14 +65,15 @@ machine copy_into_pool(
     )
         requires base_offset <= inner_pool.length && inner_source.length <= inner_pool.length - base_offset && byte_index <= inner_source.length
         terminates by inner_source.length - byte_index
-        reaches none {
+        reaches none
+    {
         match byte_index == inner_source.length {
             true -> {},
             false -> {
                 inner_pool[base_offset + byte_index] = inner_source[byte_index];
                 copy_step(inner_source, inner_pool, base_offset, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -77,8 +81,9 @@ machine bytes_match(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8
-    reaches none {
-    match left_bytes.length != right_bytes.length {
+    reaches none
+{
+    transition left_bytes.length != right_bytes.length {
         true -> false,
         false -> scan_loop(left_bytes, right_bytes, 0u64)
     }
@@ -90,21 +95,24 @@ machine bytes_match(
     ) -> bool8
         requires left_slice.length == right_slice.length && byte_index <= left_slice.length
         terminates by left_slice.length - byte_index
-        reaches none {
-        match byte_index == left_slice.length {
+        reaches none
+    {
+        let outcome: bool8 = match byte_index == left_slice.length {
             true -> true,
             false ->
                 match left_slice[byte_index] == right_slice[byte_index] {
                     false -> false,
                     true -> scan_loop(left_slice, right_slice, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_component_envelopes_and_version_checks()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable wire_buffer: [u8; 64];
     let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
 
@@ -156,7 +164,8 @@ public machine test_component_envelopes_and_version_checks()
     )
         requires current_kind <= 7u8
         terminates by 7u64 - (current_kind as u64)
-        crashes? Trap {
+        crashes? Trap
+    {
         match current_kind == 7u8 {
             true -> {},
             false -> {
@@ -172,13 +181,14 @@ public machine test_component_envelopes_and_version_checks()
                 assert_true(|reader|::reader_finish(@recovery) == |reader|::REC_OK);
                 check_envelopes(current_kind + 1u8, scratch, limits)
             }
-        }
+        };
     }
 }
 
 public machine test_calling_callbacks_representation_and_traits_roundtrip()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
     let path_end: u64 = copy_into_pool("pkg::alpha::run", @mutable pool[0u64..256u64], 0u64);
@@ -295,7 +305,8 @@ public machine test_calling_callbacks_representation_and_traits_roundtrip()
 
 public machine test_data_properties_invocations_and_contracts_roundtrip()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
     let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
@@ -440,7 +451,8 @@ public machine test_data_properties_invocations_and_contracts_roundtrip()
 
 public machine test_providers_locators_conformance_and_carry_roundtrip()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     mutable wire: [u8; 512];
     let default_limits: |reader|::PackagePolicyRecoveryLimits = |reader|::recovery_limits_default();
@@ -514,7 +526,8 @@ public machine test_providers_locators_conformance_and_carry_roundtrip()
 
 public machine test_structural_requirements_and_contract_validation()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact 1:1 matrix from `record/package/callable_policy/validation/structural.rs` unit test.
     assert_true(|rce|::validate_integer_binary_types(|rce|::INT_BIN_WRAPPING_ADD, |rce|::PRIMITIVE_U8, |rce|::PRIMITIVE_U8, |rce|::PRIMITIVE_U8));
     assert_true(|rce|::validate_integer_binary_types(
@@ -716,7 +729,8 @@ public machine test_structural_requirements_and_contract_validation()
 
 public machine test_record_projections_lifetime_scope_and_service_parameter_identity()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scope_ok: |rps|::CallingLifetimeScopeResult = |rps|::calling_plan_lifetime_scope(|rps|::CallingPlanLifetimeHeader {
         boundary_lifetime_parameter_count: 2u32,
         application_lifetime_parameter_count: 3u32,
@@ -789,7 +803,8 @@ public machine test_record_projections_lifetime_scope_and_service_parameter_iden
 
 public machine test_wired_review_evidence_subpackages()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. calling-and-signatures
     let uniq_keys: [u64; 3] = [1u64, 5u64, 9u64];
     let dup_keys: [u64; 3] = [1u64, 5u64, 5u64];
@@ -882,7 +897,8 @@ public machine test_wired_review_evidence_subpackages()
 
 public machine test_wired_all_direct_review_evidence_modules()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ee|::ev_dir_is_power_of_two_u64(16u64));
     assert_true(!|ee|::ev_dir_is_power_of_two_u64(12u64));
     let writer: |enc|::PolicyBinaryWriter = |ee|::ev_dir_writer_new(64u64, 8u64);
@@ -942,8 +958,9 @@ machine init_deep_scalar_dag_loop(
     index: u64
 )
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    transition (index >= nodes.length) {
+    terminates by nodes.length - index
+{
+    match (index >= nodes.length) {
         true -> {},
         false -> {
             let is_leaf: bool8 = index + 1u64 == nodes.length;
@@ -969,7 +986,7 @@ machine init_deep_scalar_dag_loop(
             };
             init_deep_scalar_dag_loop(nodes, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_deep_bool_dag_loop(
@@ -977,8 +994,9 @@ machine init_deep_bool_dag_loop(
     index: u64
 )
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    transition (index >= nodes.length) {
+    terminates by nodes.length - index
+{
+    match (index >= nodes.length) {
         true -> {},
         false -> {
             let is_leaf: bool8 = index + 1u64 == nodes.length;
@@ -1001,12 +1019,13 @@ machine init_deep_bool_dag_loop(
             };
             init_deep_bool_dag_loop(nodes, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_structural_scalar_and_boolean_with_scratch_exceeds_512_step_cap()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Depth-10 binary DAG visits 2047 nodes (> 512 legacy budget) while staying well under MAX_STRUCTURAL_NESTING (128).
     mutable scalars: [|rce|::StructuralScalarNode; 11];
     init_deep_scalar_dag_loop(@mutable scalars[..], 0u64);
@@ -1162,8 +1181,9 @@ machine init_car_shapes_and_fields_loop(
     index: u64
 )
     requires shapes.length == 300u64 && fields.length == 280u64 && index <= 299u64
-    terminates by 299u64 - index {
-    transition index < 299u64 {
+    terminates by 299u64 - index
+{
+    match index < 299u64 {
         false -> {},
         true -> {
             shapes[index] = |car|::BoundaryShape {
@@ -1183,7 +1203,7 @@ machine init_car_shapes_and_fields_loop(
             };
             init_car_shapes_and_fields_loop(shapes, fields, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_car_formals_and_params_loop(
@@ -1193,8 +1213,9 @@ machine init_car_formals_and_params_loop(
     index: u64
 )
     requires formals.length == 280u64 && params.length == 279u64 && dirty_counts.length == 280u64 && index <= 280u64
-    terminates by 280u64 - index {
-    transition index < 280u64 {
+    terminates by 280u64 - index
+{
+    match index < 280u64 {
         false -> {},
         true -> {
             let handle: u64 = 1000u64 + index;
@@ -1219,7 +1240,7 @@ machine init_car_formals_and_params_loop(
             };
             init_car_formals_and_params_loop(formals, params, dirty_counts, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_car_reverse_ranges_loop(
@@ -1227,8 +1248,9 @@ machine init_car_reverse_ranges_loop(
     index: u64
 )
     requires ranges.length == 300u64 && index <= 300u64
-    terminates by 300u64 - index {
-    transition index < 300u64 {
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
         false -> {},
         true -> {
             let rev: u64 = 299u64 - index;
@@ -1240,12 +1262,13 @@ machine init_car_reverse_ranges_loop(
             ranges[index] = |car|::CallbackRange { native_ordinal: ord, start: start, end: start + 8u64 };
             init_car_reverse_ranges_loop(ranges, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_calling_and_representation_unbounded_300_shapes_heapsort_and_fail_closed()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Shape graph with 300 shapes and a 280-field reverse-ordered record (> 256 legacy cap).
     mutable shapes: [|car|::BoundaryShape; 300];
     mutable fields: [|car|::BoundaryShapeField; 280];
@@ -1374,19 +1397,21 @@ machine init_256_borrow_paths_loop(
     index: u64
 )
     requires hashes.length == 256u64 && index <= 256u64
-    terminates by 256u64 - index {
-    transition index < 256u64 {
+    terminates by 256u64 - index
+{
+    match index < 256u64 {
         false -> {},
         true -> {
             hashes[index] = (255u64 - index) * 5u64 + 1u64;
             init_256_borrow_paths_loop(hashes, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_trait_requirement_borrow_paths_heapsort_256()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let req: |pcv|::TraitRequirementSummary = |pcv|::TraitRequirementSummary {
         admitted_same_stack_bytes: 0u64,
         parameter_count: 2u64,
@@ -1414,7 +1439,8 @@ public machine test_trait_requirement_borrow_paths_heapsort_256()
 
 public machine test_validate_structural_path_segments_unknown_kind_fails_closed()
     satisfies EvidenceExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_segments: [|rce|::StructuralPathSegmentRecord; 2] = [
         |rce|::StructuralPathSegmentRecord {
             segment_kind: |rce|::PATH_SEG_REFERENT,

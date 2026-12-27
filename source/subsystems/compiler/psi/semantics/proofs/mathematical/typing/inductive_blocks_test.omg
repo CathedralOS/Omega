@@ -21,7 +21,8 @@ public trait InductiveBlockTests {
 machine require_true(
     value: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition value {
         true -> {},
         false -> {
@@ -32,7 +33,8 @@ machine require_true(
 
 public machine test_mutual_family_parameters()
     satisfies InductiveBlockTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The first type former is behind an alias. The other has an
     // additional index. They share a single parameter of type Two.
     mutable levels: [|lv|::LevelNode; 64];
@@ -161,7 +163,8 @@ public machine test_mutual_family_parameters()
 
 public machine test_constructor_positivity_and_universe_bounds()
     satisfies InductiveBlockTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 96];
     terms[0] = |tw|::TermNode { tag: |tw|::TERM_SORT, c0: 0, .. };
     terms[1] = |tw|::TermNode { tag: |tw|::TERM_TWO, .. };
@@ -271,7 +274,8 @@ public machine test_constructor_positivity_and_universe_bounds()
 
 public machine test_integer_recursor_types()
     satisfies InductiveBlockTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable intern_slots: [|syntax|::Slot; 128];
     mutable intern_count: u64 = 0;
     mutable terms: [|tw|::TermNode; 16384];
@@ -311,7 +315,7 @@ public machine test_integer_recursor_types()
     levels[2] = initial[2];
     mutable checked_entries: [|tw|::SignatureEntry; 28];
     let total_count: u64 = arena.term_count;
-    transition total_count <= 16384 {
+    match total_count <= 16384 {
         false -> {
             crash Trap;
         },
@@ -428,7 +432,7 @@ public machine test_integer_recursor_types()
                 @mutable checked_entries[..]
             ).status == |tc|::TYPE_OK);
             require_true(verify_signature(@mutable terms[..], byte_length, @decls[..8], 1, @mutable levels[..], 3, @mutable checked_entries[..]).status == |blocks|::INVALID_BLOCK);
-            transition recursor < 8 {
+            match recursor < 8 {
                 false -> {
                     crash Trap;
                 },
@@ -447,7 +451,7 @@ public machine test_integer_recursor_types()
                 }
             }
         }
-    }
+    };
 }
 
 public machine verify_signature(
@@ -459,7 +463,8 @@ public machine verify_signature(
     level_len: u32,
     checked_entries: @mutable [|tw|::SignatureEntry]
 ) -> |spe|::SignatureCheckResult
-    requires base <= decls.length {
+    requires base <= decls.length
+{
     mutable summary_storage: [|tw|::TermSummary; 65536];
     mutable intern_slots: [|syntax|::Slot; 32768];
     mutable reduction_args: [u32; 32];
@@ -514,7 +519,8 @@ public machine verify_signature(
 
 public machine test_recursor_comparison_rejects_references_into_scratch()
     satisfies InductiveBlockTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable visits: [|seq_eq|::PairVisit; 8];
     mutable level_visits: [|lv|::LevelVisit; 8];
     mutable params: [|lv|::NormalParameter; 8];
@@ -570,7 +576,8 @@ public machine test_recursor_comparison_rejects_references_into_scratch()
 // induction hypothesis at Zero, so the proof must recurse into E at Zero.
 public machine test_indexed_mutual_recursion_under_a_function()
     satisfies InductiveBlockTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 4096];
     mutable arena: |b|::State = |b|::State { .. };
     mutable levels: [|lv|::LevelNode; 512];
@@ -700,7 +707,7 @@ public machine test_indexed_mutual_recursion_under_a_function()
     };
     mutable signature: [|tw|::SignatureEntry; 7];
     let total: u64 = arena.term_count;
-    transition arena.status == |tw|::KERNEL_OK && total <= 4096 {
+    match arena.status == |tw|::KERNEL_OK && total <= 4096 {
         false -> {
             crash Trap;
         },
@@ -727,5 +734,5 @@ public machine test_indexed_mutual_recursion_under_a_function()
             );
             require_true(bad.status == |tc|::TYPE_ERR_TYPE_MISMATCH && bad.failed_decl == 6);
         }
-    }
+    };
 }

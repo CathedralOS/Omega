@@ -38,12 +38,13 @@ machine create_static_pending(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |static_calls|::pending_create() {
+    let outcome: |static_calls|::Pending = match |static_calls|::pending_create() {
         |static_calls|::PendingCreateOutcome::Ok { pending } -> move pending,
         |static_calls|::PendingCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_arm_pending(
@@ -51,12 +52,13 @@ machine create_arm_pending(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |arms|::pending_create() {
+    let outcome: |arms|::Pending = match |arms|::pending_create() {
         |arms|::PendingCreateOutcome::Ok { pending } -> move pending,
         |arms|::PendingCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_field_pending(
@@ -64,12 +66,13 @@ machine create_field_pending(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |named_fields|::pending_create() {
+    let outcome: |named_fields|::Pending = match |named_fields|::pending_create() {
         |named_fields|::PendingCreateOutcome::Ok { pending } -> move pending,
         |named_fields|::PendingCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_expression_stack(
@@ -77,12 +80,13 @@ machine create_expression_stack(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |expr_state|::expression_stack_create() {
+    let outcome: |expr_state|::ExpressionStack = match |expr_state|::expression_stack_create() {
         |expr_state|::ExpressionStackCreateOutcome::Ok { stack } -> move stack,
         |expr_state|::ExpressionStackCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine check(
@@ -285,7 +289,7 @@ machine test_long_evidence_lane_shares_path_storage()
         terminates by 129u32 - index
         crashes? Trap
     {
-        transition index < 129 {
+        match index < 129 {
             true -> {
                 let offset: u32 = 1 + 8 * index;
                 check(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, offset));
@@ -293,7 +297,7 @@ machine test_long_evidence_lane_shares_path_storage()
                 witnesses(stream, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1401,7 +1405,7 @@ machine parse_single_fast_unary(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition text.length <= 4294967295u64 {
+    let outcome: |rel|::PageHandle = match text.length <= 4294967295u64 {
         false -> {
             crash Trap;
         },
@@ -1426,7 +1430,8 @@ machine parse_single_fast_unary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expect_unary_node(
@@ -1436,7 +1441,7 @@ machine expect_unary_node(
 )
     crashes? Trap
 {
-    transition handle.arena_index > 0u32 && (handle.arena_index as u64) <= table.nodes.length {
+    match handle.arena_index > 0u32 && (handle.arena_index as u64) <= table.nodes.length {
         false -> {
             crash Trap;
         },
@@ -1452,7 +1457,7 @@ machine expect_unary_node(
                 _ -> check(false)
             };
         }
-    }
+    };
 }
 
 public trait FastUnaryPrefixTests {
@@ -1645,15 +1650,15 @@ machine drive_match_expression(
     crashes? Trap
     terminates by fuel
 {
-    transition {
+    let outcome: |rel|::PageHandle = match {
         fuel == 0 -> {
             crash Trap;
         },
         _ -> {
             let next: |expr_state|::Step = |parse|::advance(source, stream, generation, table, types, stack, step);
-            transition next {
+            match next {
                 |expr_state|::Step::Stop { result } -> {
-                    transition result {
+                    match result {
                         |expr_state|::ExpressionResult::Parsed { handle,.. } -> handle,
                         _ -> {
                             crash Trap;
@@ -1663,7 +1668,8 @@ machine drive_match_expression(
                 _ -> drive_match_expression(source, stream, generation, table, types, stack, next, fuel - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_match_tokens(

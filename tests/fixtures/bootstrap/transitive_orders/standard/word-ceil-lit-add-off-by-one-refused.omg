@@ -2,7 +2,7 @@
 machine f(count: u64, idx: u64) -> u32
     requires count <= 4294967296u64
 {
-    match idx < count {
+    transition idx < count {
         true -> (idx + 1u64) as u32,
         false -> 0u32
     }

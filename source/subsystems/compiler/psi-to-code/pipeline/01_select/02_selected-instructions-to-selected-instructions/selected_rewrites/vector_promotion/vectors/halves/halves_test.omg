@@ -8,14 +8,16 @@ public trait HalvesTests {
 public data TestFn = machine() crashes? Trap;
 
 public machine run_halves_test<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -55,8 +57,9 @@ machine fill_projection_rows(
     idx: u64
 )
     requires out.length == 32u64 && idx <= 16u64
-    terminates by 16u64 - idx {
-    transition idx >= 16u64 {
+    terminates by 16u64 - idx
+{
+    match idx >= 16u64 {
         true -> {},
         false -> {
             let off: u32 = (idx as u32) *| 2u32;
@@ -65,7 +68,7 @@ machine fill_projection_rows(
             out[idx +| 16u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_STORE, dst_slot, off, val);
             fill_projection_rows(out, src_slot, src_base_off, dst_slot, idx + 1u64)
         }
-    }
+    };
 }
 
 machine fill_constructor_rows(
@@ -76,8 +79,9 @@ machine fill_constructor_rows(
     idx: u64
 )
     requires out.length == 64u64 && idx <= 16u64
-    terminates by 16u64 - idx {
-    transition idx >= 16u64 {
+    terminates by 16u64 - idx
+{
+    match idx >= 16u64 {
         true -> {},
         false -> {
             let off: u32 = (idx as u32) *| 2u32;
@@ -89,12 +93,13 @@ machine fill_constructor_rows(
             out[idx +| 48u64] = slot_row(|hv|::HALVES_ROW_DIRECT_FRAME_STORE, dst_slot, off +| 32u32, high_val);
             fill_constructor_rows(out, low_slot, high_slot, dst_slot, idx + 1u64)
         }
-    }
+    };
 }
 
 public machine test_halves_projection_and_constructor_and_rejections()
     satisfies HalvesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sizes: [|hv|::HalvesSlotSize; 4] = [
         |hv|::HalvesSlotSize { slot_id: 1u32, byte_size: 64u32 },
         |hv|::HalvesSlotSize { slot_id: 2u32, byte_size: 32u32 },

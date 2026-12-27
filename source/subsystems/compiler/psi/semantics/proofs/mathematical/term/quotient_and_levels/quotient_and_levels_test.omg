@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine require_true(
 
 public machine test_universe_levels_and_parameter_arity()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Level DAG:
     // 0: Constant(0)
     // 1: Constant(2)
@@ -128,7 +130,8 @@ public machine test_universe_levels_and_parameter_arity()
 
 public machine test_quotient_family_laws_and_effective()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let family: |qfl|::QuotientFamily = |qfl|::QuotientFamily {
         level_u: 10u32,
         level_v: 11u32,
@@ -177,8 +180,9 @@ machine fill_succ_chain(
     index: u64
 )
     requires start >= 1u64 && start <= end && end <= nodes.length && end <= 4294967295u64 && index >= start && index <= end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         true -> {
             nodes[index] = |lv|::LevelNode {
                 tag: 2u8,
@@ -189,12 +193,13 @@ machine fill_succ_chain(
             fill_succ_chain(nodes, start, end, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_levels_with_independent_successor_chains()
     satisfies QuotientAndLevelsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable chains: [|lv|::LevelNode; 153];
     chains[0u64] = |lv|::LevelNode { tag: 1u8, payload: 4u32, left: 0u32, right: 0u32 };
     fill_succ_chain(@mutable chains[..], 1u64, 76u64, 1u64);

@@ -16,8 +16,9 @@ machine divide(
     remainder: |ibl|::Uint256,
     bits: u64
 ) -> Quotient
-    terminates by bits {
-    match bits == 0 {
+    terminates by bits
+{
+    let outcome: Quotient = match bits == 0 {
         true -> Quotient { integer: quotient, remainder: remainder },
         false -> {
             let index: u64 = bits - 1;
@@ -30,7 +31,8 @@ machine divide(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A scaled binary64 radicand has at most 109 bits.
@@ -40,8 +42,9 @@ machine square_root(
     bits: u64
 ) -> u64
     requires bits <= 64
-    terminates by bits {
-    match bits == 0 {
+    terminates by bits
+{
+    let outcome: u64 = match bits == 0 {
         true -> root,
         false -> {
             let trial: u64 = root | (1u64 << (bits - 1));
@@ -51,7 +54,8 @@ machine square_root(
             };
             square_root(radicand, next, bits - 1)
         }
-    }
+    };
+    outcome
 }
 
 // A quotient and a square root are both dyadic significands with a
@@ -119,7 +123,7 @@ public machine eval_ieee_div(
     let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
     let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
     let negative: bool8 = first_value.is_negative != second_value.is_negative;
-    transition {
+    let outcome: |imo|::IeeeMeaning = match {
         first_value.tag == |ibl|::EXACT_PROD_NAN || second_value.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
         first_value.tag == second_value.tag && (first_value.tag == |ibl|::EXACT_PROD_INF || first_value.tag == |ibl|::EXACT_PROD_ZERO) -> |ibl|::ieee_nan(),
         first_value.tag == |ibl|::EXACT_PROD_INF || second_value.tag == |ibl|::EXACT_PROD_ZERO -> |ibl|::ieee_signed_inf(negative),
@@ -131,7 +135,8 @@ public machine eval_ieee_div(
             let qr: Quotient = divide(divisor, |ibl|::u256_zero(), input.integer, bits);
             round_result(format, direction, negative, qr.integer, qr.remainder, input.exponent)
         }
-    }
+    };
+    outcome
 }
 
 public machine eval_ieee_sqrt(
@@ -140,7 +145,7 @@ public machine eval_ieee_sqrt(
     input: |imo|::IeeeMeaning
 ) -> |imo|::IeeeMeaning {
     let decoded: |ibl|::Operand = |ibl|::decode_operand(format, input);
-    transition {
+    let outcome: |imo|::IeeeMeaning = match {
         decoded.tag == |ibl|::EXACT_PROD_ZERO -> input,
         decoded.is_negative || decoded.tag == |ibl|::EXACT_PROD_NAN -> |ibl|::ieee_nan(),
         decoded.tag == |ibl|::EXACT_PROD_INF -> input,
@@ -150,7 +155,8 @@ public machine eval_ieee_sqrt(
             let remainder: |ibl|::Uint256 = |ibl|::u256_sub(scaled.integer, |ibl|::u256_mul_u64(root, root));
             round_result(format, direction, false, |ibl|::u256_from_u64(root), remainder, scaled.exponent)
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_ieee_div_fin_witness(
@@ -164,7 +170,7 @@ public machine verify_ieee_div_fin_witness(
 ) -> bool8 {
     let first_value: |ibl|::Operand = |ibl|::decode_operand(format, left);
     let second_value: |ibl|::Operand = |ibl|::decode_operand(format, right);
-    transition {
+    let outcome: bool8 = match {
         first_value.tag != |ibl|::EXACT_PROD_FINITE || second_value.tag != |ibl|::EXACT_PROD_FINITE || quotient.word2 != 0 || quotient.word3 != 0 -> false,
         _ -> {
             let scaled: Scaled = division_input(format, first_value, second_value);
@@ -186,7 +192,8 @@ public machine verify_ieee_div_fin_witness(
                 expected
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_ieee_sqrt_fin_witness(
@@ -198,7 +205,7 @@ public machine verify_ieee_sqrt_fin_witness(
     expected: |imo|::IeeeMeaning
 ) -> bool8 {
     let decoded: |ibl|::Operand = |ibl|::decode_operand(format, input);
-    transition {
+    let outcome: bool8 = match {
         decoded.tag != |ibl|::EXACT_PROD_FINITE || decoded.is_negative -> false,
         _ -> {
             let scaled: Scaled = root_input(format, decoded);
@@ -207,5 +214,6 @@ public machine verify_ieee_sqrt_fin_witness(
             let rounded: |imo|::IeeeMeaning = round_result(format, direction, false, |ibl|::u256_from_u64(root), remainder, scaled.exponent);
             |ibl|::u256_cmp(twice, remainder) != 0 && |ibl|::u256_cmp(total, scaled.integer) == 1 && |ibl|::ieee_meaning_structural_eq(rounded, expected)
         }
-    }
+    };
+    outcome
 }

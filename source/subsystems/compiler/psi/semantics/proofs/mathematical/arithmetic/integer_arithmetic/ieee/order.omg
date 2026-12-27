@@ -165,7 +165,7 @@ machine holds(
 machine ternary(
     law: Law
 ) -> bool8 {
-    match law {
+    transition law {
         Law::Transitivity { .. } -> true,
         _ -> false
     }
@@ -205,7 +205,7 @@ machine proposition(
     second_value: u32,
     third_value: u32
 ) -> u32 {
-    match law {
+    let outcome: u32 = match law {
         Law::Symmetry { eq,.. } -> {
             let rel: u32 = relation(eq, lifted);
             let xy: u32 = |ico|::term_apply2(state, terms, rel, first_value, second_value);
@@ -223,7 +223,8 @@ machine proposition(
             let pointer: u32 = premise_type(state, terms, context, relation(goal, lifted), first_value, third_value);
             |ico|::term_arrow2(state, terms, memo, work, header, key, pointer)
         }
-    }
+    };
+    outcome
 }
 
 machine tail_type(
@@ -237,7 +238,7 @@ machine tail_type(
     ty: u32,
     first_value: u32
 ) -> u32 {
-    transition ternary(law) {
+    let outcome: u32 = match ternary(law) {
         false -> {
             let goal: u32 = proposition(state, terms, memo, work, context, law, lifted, first_value, context.v0, context.v0);
             |ico|::term_pi(state, terms, ty, goal)
@@ -246,7 +247,8 @@ machine tail_type(
             let goal: u32 = proposition(state, terms, memo, work, context, law, lifted, first_value, context.v1, context.v0);
             |ico|::term_pi2(state, terms, ty, ty, goal)
         }
-    }
+    };
+    outcome
 }
 
 machine prove(
@@ -336,7 +338,7 @@ machine left_branch(
     law: Law,
     first_byte: u8
 ) -> u32 {
-    transition first_byte == NAN {
+    let outcome: u32 = match first_byte == NAN {
         true ->
             match law {
                 Law::Weakening { .. } -> {
@@ -352,7 +354,8 @@ machine left_branch(
                 Law::Symmetry { .. } -> split_right(state, terms, memo, work, context, law, first_byte)
             },
         false -> split_right(state, terms, memo, work, context, law, first_byte)
-    }
+    };
+    outcome
 }
 
 machine split_right(
@@ -394,7 +397,7 @@ machine right_branch(
     first_byte: u8,
     byte: u8
 ) -> u32 {
-    match law {
+    let outcome: u32 = match law {
         Law::Symmetry { eq, witness } ->
             match first_byte == FINITE && byte == FINITE {
                 true -> |ico|::term_apply2(state, terms, witness, context.v2, context.v0),
@@ -459,7 +462,8 @@ machine right_branch(
                     split_key(state, terms, context, motive, nan, ninf, pinf, finite)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine reduced(
@@ -472,11 +476,12 @@ machine reduced(
     byte: u8,
     second_value: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         first_byte == FINITE && byte == FINITE -> premise_type(state, terms, context, range_value.binary, first_value, second_value),
         holds(range_value, first_byte, byte) -> |ico|::term_id(state, terms, context.two, context.yes, context.yes),
         _ -> context.impossible
-    }
+    };
+    outcome
 }
 
 machine chain(

@@ -28,13 +28,13 @@ public machine enqueue_application(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = target as u64;
-    transition id > 0 && id <= |primitives|::MAX_SYMBOLS && arguments.count <= |rside|::type_parameters_get(resolved, id - 1).count && !|rside|::generic_binders_get(
+    match id > 0 && id <= |primitives|::MAX_SYMBOLS && arguments.count <= |rside|::type_parameters_get(resolved, id - 1).count && !|rside|::generic_binders_get(
             resolved,
             id - 1
         ).plain_types {
         true -> push_arguments(source, tables, target, |rside|::type_parameters_get(resolved, id - 1), arguments, scope, stack, resolved, arguments.count),
         false -> enqueue_handle_slice(|types|::tref_arguments_slice(@tables.type_references), arguments, |primitives|::WORK_TYPE, scope, stack, resolved)
-    }
+    };
 
     machine push_arguments(
         source: @[u8],
@@ -49,12 +49,12 @@ public machine enqueue_application(
     )
         terminates by remaining
     {
-        transition remaining > 0 && |primitives|::is_ok(resolved) {
+        match remaining > 0 && |primitives|::is_ok(resolved) {
             false -> {},
             true -> {
                 let offset: u32 = remaining - 1;
                 let slot: u64 = ((inputs.start.arena_index as u64) -| 1) + (offset as u64);
-                transition {
+                match {
                     inputs.start.generation != tables.text.sources[0].generation || inputs.start.arena_index == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length ->
                         |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
@@ -100,7 +100,7 @@ public machine enqueue_application(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -117,7 +117,7 @@ public machine enqueue_expressions(
 ) {
     let index: u64 = first as u64;
     let slot: u64 = stack.len;
-    transition {
+    match {
         count == 0 || !|primitives|::is_ok(resolved) -> {},
         index == 0 || index > expressions.expression_handles.length || first > expressions.handle_count || count - 1 > expressions.handle_count - first ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
@@ -134,7 +134,7 @@ public machine enqueue_expressions(
                 }
             };
         }
-    }
+    };
 }
 
 // A wide machine or block body needs only one pending statement cursor at each depth.
@@ -152,13 +152,13 @@ public machine enqueue_statements(
 {
     let index: u64 = first as u64;
     let slot: u64 = stack.len;
-    transition {
+    match {
         count == 0u32 || !|primitives|::is_ok(resolved) -> {},
         index == 0u64 || index > handles.length || ((count - 1u32) as u64) > handles.length - index ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, scope, 0u32),
         _ -> {
             let handle: |rel|::PageHandle = handles[index - 1u64];
-            transition handle.arena_index == 0u32 {
+            match handle.arena_index == 0u32 {
                 true ->
                     match count > 1u32 && first < 4294967295u32 {
                         true -> enqueue_statements(handles, first + 1u32, count - 1u32, work_kind, scope, stack, resolved),
@@ -173,7 +173,7 @@ public machine enqueue_statements(
                 }
             }
         }
-    }
+    };
 }
 
 public machine enqueue_statement_span(
@@ -184,10 +184,10 @@ public machine enqueue_statement_span(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition span.count > 0u32 && span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match span.count > 0u32 && span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> enqueue_statements(handles, span.start.arena_index, span.count, work_kind, scope, stack, resolved),
         false -> {}
-    }
+    };
 }
 
 public machine enqueue_handle_slice(
@@ -198,17 +198,17 @@ public machine enqueue_handle_slice(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition span.count > 0u32 && span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match span.count > 0u32 && span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let start_slot: u64 = (span.start.arena_index - 1u32) as u64;
             let count: u64 = span.count as u64;
-            transition start_slot <= handles.length && count <= handles.length - start_slot {
+            match start_slot <= handles.length && count <= handles.length - start_slot {
                 true -> push_reverse(handles, start_slot, count, work_kind, scope_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
-    }
+    };
 
     machine push_reverse(
         handles: @[|rel|::PageHandle],
@@ -222,7 +222,7 @@ public machine enqueue_handle_slice(
         requires start_slot <= handles.length && remaining <= handles.length - start_slot
         terminates by remaining
     {
-        transition remaining > 0u64 && |primitives|::is_ok(resolved) {
+        match remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let item_index: u64 = start_slot + (remaining - 1u64);
                 match item_index < handles.length {
@@ -235,7 +235,7 @@ public machine enqueue_handle_slice(
                 push_reverse(handles, start_slot, remaining - 1u64, work_kind, scope_symbol, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -246,17 +246,17 @@ public machine enqueue_struct_fields(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let start_slot: u64 = (fields_span.start.arena_index - 1u32) as u64;
             let count: u64 = fields_span.count as u64;
-            transition start_slot <= tables.expressions.fields.length && count <= tables.expressions.fields.length - start_slot {
+            match start_slot <= tables.expressions.fields.length && count <= tables.expressions.fields.length - start_slot {
                 true -> push_reverse(tables, start_slot, count, scope_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
-    }
+    };
 
     machine push_reverse(
         tables: @|trees|::SyntaxTreeTables,
@@ -269,14 +269,14 @@ public machine enqueue_struct_fields(
         requires start_slot <= tables.expressions.fields.length && remaining <= tables.expressions.fields.length - start_slot
         terminates by remaining
     {
-        transition remaining > 0u64 && |primitives|::is_ok(resolved) {
+        match remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, start_slot + (remaining - 1u64));
                 |primitives|::push_work(stack, |primitives|::WORK_EXPR, field_init.value, scope_symbol, resolved);
                 push_reverse(tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -288,17 +288,17 @@ machine bind_pattern_fields(
     has_condition: bool8,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match fields_span.count > 0u32 && fields_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let start_slot: u64 = (fields_span.start.arena_index - 1u32) as u64;
             let count: u64 = fields_span.count as u64;
-            transition start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot {
+            match start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot {
                 true -> walk_fields(source, tables, start_slot, 0u64, count, arm_scope, has_condition, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
-    }
+    };
 
     machine walk_fields(
         source: @[u8],
@@ -313,7 +313,7 @@ machine bind_pattern_fields(
         requires offset <= count && start_slot <= tables.expressions.match_fields.length && count <= tables.expressions.match_fields.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && |primitives|::is_ok(resolved) {
+        match offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let field_pat: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(@tables.expressions, start_slot + offset);
                 match field_pat.action {
@@ -340,7 +340,7 @@ machine bind_pattern_fields(
                 walk_fields(source, tables, start_slot, offset + 1u64, count, arm_scope, has_condition, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -354,11 +354,11 @@ machine bind_pattern_subject(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = subject.arena_index as u64;
-    transition {
+    match {
         id == 0u64 || !|primitives|::is_ok(resolved) -> {},
         id > expressions.count || id > expressions.nodes.length -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
-            transition |exprs|::expr_nodes_get(expressions, id - 1u64) {
+            match |exprs|::expr_nodes_get(expressions, id - 1u64) {
                 |exprs|::ExpressionNode::Name { members, extra } ->
                     |primitives|::bind_runtime_name(
                         source,
@@ -372,7 +372,7 @@ machine bind_pattern_subject(
                 _ -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
             }
         }
-    }
+    };
 }
 
 machine enqueue_match_pattern(
@@ -418,12 +418,12 @@ public machine enqueue_rows(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let start: u32 = span.start.arena_index;
-    transition {
+    match {
         span.count == 0u32 || !|primitives|::is_ok(resolved) -> {},
         start == 0u32 || start > used || span.count - 1u32 > used - start ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> push_reverse(stack, span.start, span.count, kind, scope, resolved)
-    }
+    };
 
     machine push_reverse(
         stack: @mutable |primitives|::WorkStack,
@@ -435,7 +435,7 @@ public machine enqueue_rows(
     )
         terminates by remaining
     {
-        transition {
+        match {
             remaining == 0u32 || !|primitives|::is_ok(resolved) -> {},
             remaining - 1u32 > 4294967295u32 - start.arena_index -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
@@ -446,7 +446,7 @@ public machine enqueue_rows(
                 |primitives|::push_work(stack, kind, handle, scope, resolved);
                 push_reverse(stack, start, remaining - 1u32, kind, scope, resolved)
             }
-        }
+        };
     }
 }
 
@@ -459,17 +459,17 @@ public machine enqueue_match_subjects_and_arms(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     enqueue_rows(stack, arms_span, tables.expressions.arm_count, |primitives|::WORK_MATCH_ARM, scope_symbol, resolved);
-    transition subjects_span.count > 0u32 && subjects_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match subjects_span.count > 0u32 && subjects_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let start_slot: u64 = (subjects_span.start.arena_index - 1u32) as u64;
             let count: u64 = subjects_span.count as u64;
-            transition start_slot <= tables.expressions.subjects.length && count <= tables.expressions.subjects.length - start_slot {
+            match start_slot <= tables.expressions.subjects.length && count <= tables.expressions.subjects.length - start_slot {
                 true -> push_subjects(tables, start_slot, count, scope_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
-    }
+    };
 
     machine push_subjects(
         tables: @|trees|::SyntaxTreeTables,
@@ -482,14 +482,14 @@ public machine enqueue_match_subjects_and_arms(
         requires start_slot <= tables.expressions.subjects.length && remaining <= tables.expressions.subjects.length - start_slot
         terminates by remaining
     {
-        transition remaining > 0u64 && |primitives|::is_ok(resolved) {
+        match remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let capture: |exprs|::MatchSubjectCapture = |exprs|::expr_subjects_get(@tables.expressions, start_slot + (remaining - 1u64));
                 |primitives|::push_work(stack, |primitives|::WORK_EXPR, capture.subject, scope_symbol, resolved);
                 push_subjects(tables, start_slot, remaining - 1u64, scope_symbol, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -502,7 +502,7 @@ public machine process_match_arm(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = handle.arena_index as u64;
-    transition id > 0u64 && id <= tables.expressions.arms.length {
+    match id > 0u64 && id <= tables.expressions.arms.length {
         true -> {
             let arm_slot: u64 = id - 1u64;
             let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, arm_slot);
@@ -521,7 +521,7 @@ public machine process_match_arm(
             enqueue_arm_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
         },
         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-    }
+    };
 
     machine enqueue_arm_patterns(
         source: @[u8],
@@ -531,17 +531,17 @@ public machine process_match_arm(
         stack: @mutable |primitives|::WorkStack,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     ) {
-        transition patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+        match patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
             true -> {
                 let start_slot: u64 = (patterns_span.start.arena_index - 1u32) as u64;
                 let count: u64 = patterns_span.count as u64;
-                transition start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot {
+                match start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot {
                     true -> walk_arm_patterns(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
                     false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_arm_patterns(
@@ -557,13 +557,13 @@ public machine process_match_arm(
         requires offset <= count && start_slot <= tables.expressions.patterns.length && count <= tables.expressions.patterns.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && |primitives|::is_ok(resolved) {
+        match offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 enqueue_match_pattern(source, tables, |exprs|::expr_patterns_get(@tables.expressions, start_slot + offset), arm_scope, stack, resolved);
                 walk_arm_patterns(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -574,10 +574,10 @@ public machine enqueue_transition_target(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition target_handle.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match target_handle.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let slot: u64 = (target_handle.arena_index - 1u32) as u64;
-            transition slot < (tables.statements.target_count as u64) && slot < tables.statements.targets.length {
+            match slot < (tables.statements.target_count as u64) && slot < tables.statements.targets.length {
                 true -> {
                     let target: |flow|::TransitionTargetNode = |flow|::stmt_targets_get(@tables.statements, slot);
                     match target in |flow|::TransitionTargetNode::Terminal {
@@ -589,7 +589,7 @@ public machine enqueue_transition_target(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine enqueue_dispatch(
@@ -599,10 +599,10 @@ public machine enqueue_dispatch(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition dispatch_handle.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match dispatch_handle.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let slot: u64 = (dispatch_handle.arena_index - 1u32) as u64;
-            transition slot < (tables.statements.dispatches.used.count as u64) && slot < tables.statements.dispatches.items.length {
+            match slot < (tables.statements.dispatches.used.count as u64) && slot < tables.statements.dispatches.items.length {
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let dispatch: |flow|::TableDispatch = |flow|::disp_items_get(@tables.statements.dispatches, slot);
@@ -619,7 +619,7 @@ public machine enqueue_dispatch(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine process_dispatch_arm(
@@ -631,7 +631,7 @@ public machine process_dispatch_arm(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = handle.arena_index as u64;
-    transition id > 0u64 && id <= tables.statements.dispatches.arms.length {
+    match id > 0u64 && id <= tables.statements.dispatches.arms.length {
         true -> {
             let arm_slot: u64 = id - 1u64;
             let arm: |flow|::DispatchArm = |flow|::disp_arms_get(@tables.statements.dispatches, arm_slot);
@@ -655,7 +655,7 @@ public machine process_dispatch_arm(
             enqueue_dispatch_patterns(source, tables, arm.patterns, arm_scope, stack, resolved);
         },
         false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-    }
+    };
 
     machine enqueue_dispatch_patterns(
         source: @[u8],
@@ -665,17 +665,17 @@ public machine process_dispatch_arm(
         stack: @mutable |primitives|::WorkStack,
         resolved: @mutable |primitives|::ResolvedSyntaxSideTable
     ) {
-        transition patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+        match patterns_span.count > 0u32 && patterns_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
             true -> {
                 let start_slot: u64 = (patterns_span.start.arena_index - 1u32) as u64;
                 let count: u64 = patterns_span.count as u64;
-                transition start_slot <= tables.statements.dispatches.patterns.length && count <= tables.statements.dispatches.patterns.length - start_slot {
+                match start_slot <= tables.statements.dispatches.patterns.length && count <= tables.statements.dispatches.patterns.length - start_slot {
                     true -> walk_patterns(source, tables, start_slot, 0u64, count, arm_scope, stack, resolved),
                     false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_patterns(
@@ -693,14 +693,14 @@ public machine process_dispatch_arm(
             && count <= tables.statements.dispatches.patterns.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && |primitives|::is_ok(resolved) {
+        match offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let entry: |flow|::DispatchPattern = |flow|::disp_patterns_get(@tables.statements.dispatches, start_slot + offset);
                 enqueue_match_pattern(source, tables, entry.pattern, arm_scope, stack, resolved);
                 walk_patterns(source, tables, start_slot, offset + 1u64, count, arm_scope, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -715,7 +715,7 @@ machine resolve_structural_domain(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) -> u32 {
     let first: u64 = constraint.name.path.start.arena_index as u64;
-    transition {
+    let outcome: u32 = match {
         leaf == 0 || constraint.arguments.count != 0 || first == 0 || first > tables.type_references.used || first > tables.type_references.names.length ->
             |primitives|::SYMBOL_NONE,
         |declarations|::is_byte_slice(source, tables, base, resolved) ->
@@ -727,7 +727,8 @@ machine resolve_structural_domain(
                 false -> |rside|::find_direct_child_in_namespace(resolved, resolved.active_module, id, |primitives|::NS_DOMAIN)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine enqueue_domain_constraints(
@@ -741,19 +742,19 @@ public machine enqueue_domain_constraints(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition constraints_span.count > 0u32 && constraints_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
+    match constraints_span.count > 0u32 && constraints_span.start.arena_index > 0u32 && |primitives|::is_ok(resolved) {
         true -> {
             let carrier: |declarations|::ImportedMember = |declarations|::domain_carrier(source, tables, base_type, resolved);
             let owner: u32 = |declarations|::constraint_carrier(resolved, scope_symbol, carrier);
             let start_slot: u64 = (constraints_span.start.arena_index - 1u32) as u64;
             let count: u64 = constraints_span.count as u64;
-            transition start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
+            match start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot {
                 true -> walk_constraints(source, tables, base_type, structural, owner, type_slot, start_slot, 0u64, count, scope_symbol, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         },
         false -> {}
-    }
+    };
 
     machine walk_constraints(
         source: @[u8],
@@ -772,7 +773,7 @@ public machine enqueue_domain_constraints(
         requires offset <= count && start_slot <= tables.type_references.constraints.length && count <= tables.type_references.constraints.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && |primitives|::is_ok(resolved) {
+        match offset < count && |primitives|::is_ok(resolved) {
             true -> {
                 let constraint: |types|::DomainConstraint = |types|::tref_constraints_get(@tables.type_references, start_slot + offset);
                 // A fixed domain is indexed as C::D, even when its use is
@@ -808,7 +809,7 @@ public machine enqueue_domain_constraints(
                 walk_constraints(source, tables, base_type, structural, owner, type_slot, start_slot, offset + 1u64, count, scope_symbol, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -822,13 +823,13 @@ public machine build_record_owner(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) -> bool8 {
     let selected: u32 = |primitives|::lookup_lexical(resolved, scope, name, |primitives|::NS_TYPE | |rside|::NS_CONFORMANCE);
-    transition selected > 0 && (selected as u64) <= |primitives|::MAX_SYMBOLS {
+    let outcome: bool8 = match selected > 0 && (selected as u64) <= |primitives|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let slot: u64 = (selected - 1) as u64;
             let kind: u8 = |rside|::symbol_kind_get(resolved, slot);
             let ordinal: u64 = |rside|::symbol_decl_index_get(resolved, slot) as u64;
-            transition {
+            match {
                 kind == |rside|::KIND_CONFORMANCE || kind == |rside|::KIND_TRAIT -> true,
                 kind != |primitives|::KIND_GENERIC_PARAM || ordinal >= tables.generics.types.length -> false,
                 _ ->
@@ -849,7 +850,8 @@ public machine build_record_owner(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine is_trait(
         resolved: @|primitives|::ResolvedSyntaxSideTable,
@@ -858,13 +860,14 @@ public machine build_record_owner(
     ) -> bool8
         terminates by fuel
     {
-        transition {
+        let outcome: bool8 = match {
             symbol == 0 || (symbol as u64) > |primitives|::MAX_SYMBOLS || fuel == 0 -> false,
             |rside|::symbol_kind_get(resolved, (symbol - 1) as u64) == |primitives|::KIND_TYPE_ALIAS -> {
                 is_trait(resolved, |declarations|::alias_declaration(resolved, symbol), fuel - 1)
             },
             _ -> |rside|::symbol_kind_get(resolved, (symbol - 1) as u64) == |rside|::KIND_TRAIT
-        }
+        };
+        outcome
     }
 }
 
@@ -885,13 +888,13 @@ machine enqueue_trait_arguments(
 )
     terminates by remaining
 {
-    transition remaining > 0 && |primitives|::is_ok(resolved) {
+    match remaining > 0 && |primitives|::is_ok(resolved) {
         false -> {},
         true -> {
             let offset: u64 = (remaining - 1) as u64;
             let parameter: u64 = (formals.start.arena_index as u64) + offset;
             let argument: u64 = (actuals.start.arena_index as u64) + offset;
-            transition {
+            match {
                 formals.start.arena_index == 0 || actuals.start.arena_index == 0 || parameter == 0 || parameter > tables.generics.types.length || argument == 0 || argument > tables.type_references.arguments.length ->
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                 _ -> {
@@ -931,7 +934,7 @@ machine enqueue_trait_arguments(
                 }
             }
         }
-    }
+    };
 }
 
 public data TraitUse [copy] {
@@ -951,7 +954,7 @@ public machine bind_trait_reference(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) -> u32 {
     let at: u64 = reference.arena_index as u64;
-    transition reference.generation == tables.text.sources[0].generation && at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length
+    let outcome: u32 = match reference.generation == tables.text.sources[0].generation && at > 0 && at <= tables.type_references.count && at <= tables.type_references.nodes.length
             && at <= |primitives|::MAX_TYPE_SYMS {
         false -> {
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0);
@@ -1017,7 +1020,8 @@ public machine bind_trait_reference(
             };
             |rside|::type_syms_get(resolved, at - 1)
         }
-    }
+    };
+    outcome
 }
 
 // selections/domain_establishment.rs chooses a single implementation.
@@ -1031,7 +1035,7 @@ public machine resolve_access_policy(
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
     let id: u64 = policy.arena_index as u64;
-    transition {
+    match {
         id == 0 || !|primitives|::is_ok(resolved) -> {},
         id >(expressions.static_count as u64) || id > expressions.static_arguments.length ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
@@ -1041,7 +1045,7 @@ public machine resolve_access_policy(
                     let first: u64 = path.start.arena_index as u64;
                     let used: u64 = expressions.path_count as u64;
                     let end: u64 = first + (path.count as u64);
-                    transition {
+                    match {
                         path.start.generation != policy.generation || first == 0 || path.count == 0 || end < 2 || end - 2 >= used || end - 2 >= expressions.path_members.length ->
                             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         _ -> {
@@ -1106,7 +1110,7 @@ public machine resolve_access_policy(
                 },
                 _ -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, owner, 0)
             }
-    }
+    };
 
     machine find_module_leaf(
         source: @[u8],
@@ -1117,15 +1121,16 @@ public machine resolve_access_policy(
         ensures result <= limit
         terminates by limit - position
     {
-        transition limit >= 3 && position < limit - 2 {
+        let outcome: u64 = match limit >= 3 && position < limit - 2 {
             true -> {
-                transition source[position] == 124u8 && source[position + 1] == 58u8 && source[position + 2] == 58u8 {
+                match source[position] == 124u8 && source[position + 1] == 58u8 && source[position + 2] == 58u8 {
                     true -> position + 3,
                     false -> find_module_leaf(source, position + 1, limit)
                 }
             },
             false -> limit
-        }
+        };
+        outcome
     }
 }
 
@@ -1156,7 +1161,7 @@ machine retain_const_implementation_trait(
             |rside|::implementation_heads_set(resolved, (binder - 1) as u64, ih_row);
         },
         false -> {}
-    }
+    };
 }
 
 public machine enqueue_const_annotations(
@@ -1169,12 +1174,12 @@ public machine enqueue_const_annotations(
 )
     terminates by remaining
 {
-    transition {
+    match {
         remaining == 0 || !|primitives|::is_ok(resolved) -> {},
         first == 0 -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
         _ -> {
             let slot: u64 = ((first - 1) as u64) + ((remaining - 1) as u64);
-            transition slot < (page.type_count as u64) && slot < page.types.length {
+            match slot < (page.type_count as u64) && slot < page.types.length {
                 false ->
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0, 0, |primitives|::SYMBOL_NONE, |primitives|::SYMBOL_NONE),
                 true -> {
@@ -1218,7 +1223,7 @@ public machine enqueue_const_annotations(
                 }
             }
         }
-    }
+    };
 }
 
 // selections/service_reaches.rs resolves the authored ceiling in module
@@ -1236,7 +1241,7 @@ machine bind_service_reaches(
 )
     terminates by count
 {
-    transition {
+    match {
         count == 0 || !|primitives|::is_ok(resolved) -> {},
         first == 0 || first > tables.type_references.arguments.length || first > tables.type_references.argument_count ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
@@ -1245,7 +1250,7 @@ machine bind_service_reaches(
             let target: u32 = bind_trait_reference(source, tables, reference, role, span, owner, stack, resolved);
             let id: u64 = target as u64;
             let at: u64 = reference.arena_index as u64;
-            transition {
+            match {
                 !|primitives|::is_ok(resolved) -> {},
                 id == 0 || id > resolved.symbol_is_boundary_trait.length || !|rside|::symbol_is_boundary_trait_get(resolved, id - 1) ->
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_UNDECLARED_TYPE, span.start as u64, span.end as u64, target, owner),
@@ -1253,7 +1258,7 @@ machine bind_service_reaches(
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                 _ -> {
                     let generic: bool8 = |rside|::type_parameters_get(resolved, id - 1).count != 0 || |rside|::generic_binders_get(resolved, id - 1).lifetimes != 0;
-                    transition valid_service_application(|types|::tref_nodes_get(@tables.type_references, at - 1), generic) {
+                    match valid_service_application(|types|::tref_nodes_get(@tables.type_references, at - 1), generic) {
                         true -> bind_service_reaches(source, role, tables, first + 1, count - 1, span, owner, stack, resolved),
                         false ->
                             |primitives|::record_refusal(
@@ -1268,7 +1273,7 @@ machine bind_service_reaches(
                 }
             }
         }
-    }
+    };
 }
 
 // selections/service_reaches.rs::bind_invocation_applications. Unlike
@@ -1290,14 +1295,14 @@ machine bind_invocations(
     let first: u64 = members.start.arena_index as u64;
     let used: u64 = tables.type_references.argument_count;
     let index: u64 = (first -| 1) + (offset as u64);
-    transition {
+    match {
         offset == members.count || !|primitives|::is_ok(resolved) -> {},
         members.start.generation != tables.text.sources[0].generation || first == 0 || index >= used || index >= tables.type_references.arguments.length ->
             |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
         _ -> {
             let reference: |rel|::PageHandle = |types|::tref_arguments_get(@tables.type_references, index);
             let at: u64 = reference.arena_index as u64;
-            transition {
+            match {
                 reference.generation != members.start.generation || at == 0 || at > |primitives|::MAX_TYPE_SYMS || at > tables.type_references.count || at > tables.type_references.nodes.length ->
                     |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, owner, 0),
                 _ -> {
@@ -1324,7 +1329,7 @@ machine bind_invocations(
                 }
             }
         }
-    }
+    };
 }
 
 // Fast single-call resolver for plain unqualified source-backed type annotations
@@ -1337,11 +1342,11 @@ public machine push_type_fast(
     stack: @mutable |primitives|::WorkStack,
     resolved: @mutable |primitives|::ResolvedSyntaxSideTable
 ) {
-    transition handle.arena_index == 0u32 || !|primitives|::is_ok(resolved) {
+    match handle.arena_index == 0u32 || !|primitives|::is_ok(resolved) {
         true -> {},
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < tables.type_references.count && slot < |rside|::MAX_TYPE_SYMS {
+            match slot < tables.type_references.count && slot < |rside|::MAX_TYPE_SYMS {
                 false -> |primitives|::push_work(stack, |primitives|::WORK_TYPE, handle, scope_symbol, resolved),
                 true ->
                     match |types|::tref_nodes_get(@tables.type_references, slot) {
@@ -1376,7 +1381,7 @@ public machine push_type_fast(
                     }
             }
         }
-    }
+    };
 }
 
 public machine enqueue_signature(
@@ -1418,17 +1423,17 @@ public machine enqueue_parameters(
     let first: u64 = span.start.arena_index as u64;
     let count: u64 = span.count as u64;
     let used: u64 = parameters.used as u64;
-    transition {
+    match {
         count == 0 || !|primitives|::is_ok(resolved) -> {},
         first == 0 -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         _ -> {
             let start_slot: u64 = first - 1;
-            transition start_slot <= parameters.items.length && count <= parameters.items.length - start_slot && start_slot + count <= used {
+            match start_slot <= parameters.items.length && count <= parameters.items.length - start_slot && start_slot + count <= used {
                 true -> walk_params(source, tables, parameters, start_slot, 0u64, count, count, owner, stack, resolved),
                 false -> |primitives|::record_refusal(resolved, |primitives|::REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32)
             }
         }
-    }
+    };
 
     machine walk_params(
         source: @[u8],
@@ -1448,7 +1453,7 @@ public machine enqueue_parameters(
             && remaining <= parameters.items.length - start_slot
         terminates by count - offset
     {
-        transition offset < count && remaining > 0u64 && |primitives|::is_ok(resolved) {
+        match offset < count && remaining > 0u64 && |primitives|::is_ok(resolved) {
             true -> {
                 let param: |machines|::StateParameterNode = |machines|::param_items_get(parameters, start_slot + offset);
                 // Bind in declaration order. Push types in reverse so the
@@ -1470,6 +1475,6 @@ public machine enqueue_parameters(
                 walk_params(source, tables, parameters, start_slot, offset + 1u64, count, remaining - 1u64, owner, stack, resolved)
             },
             false -> {}
-        }
+        };
     }
 }

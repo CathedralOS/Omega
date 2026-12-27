@@ -44,7 +44,7 @@ public machine route_lt(
     left: EstablishmentRouteRow,
     right: EstablishmentRouteRow
 ) -> bool8 {
-    match left.kind < right.kind {
+    let outcome: bool8 = match left.kind < right.kind {
         true -> true,
         false ->
             match left.kind > right.kind {
@@ -59,7 +59,8 @@ public machine route_lt(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine route_eq(
@@ -76,9 +77,10 @@ machine sift_down_routes(
 )
     requires heap_length <= routes.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -93,7 +95,7 @@ machine sift_down_routes(
                 },
                 false -> left_child
             };
-            transition heap_length - largest_child < heap_length - root_index && route_lt(routes[root_index], routes[largest_child]) {
+            match heap_length - largest_child < heap_length - root_index && route_lt(routes[root_index], routes[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: EstablishmentRouteRow = routes[root_index];
@@ -103,7 +105,7 @@ machine sift_down_routes(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_routes_heap(
@@ -113,7 +115,8 @@ machine build_routes_heap(
 )
     requires heap_length <= routes.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -121,7 +124,7 @@ machine build_routes_heap(
             sift_down_routes(routes, heap_length, root_index);
             build_routes_heap(routes, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_routes_heap(
@@ -129,7 +132,8 @@ machine extract_routes_heap(
     heap_length: u64
 )
     requires heap_length <= routes.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -140,21 +144,22 @@ machine extract_routes_heap(
             sift_down_routes(routes, last_index, 0u64);
             extract_routes_heap(routes, last_index)
         }
-    }
+    };
 }
 
 machine sort_routes_heapsort(
     routes: @mutable [EstablishmentRouteRow],
     route_count: u64
 )
-    requires route_count <= routes.length {
+    requires route_count <= routes.length
+{
     match route_count <= 1u64 {
         true -> {},
         false -> {
             build_routes_heap(routes, route_count, route_count / 2u64);
             extract_routes_heap(routes, route_count);
         }
-    }
+    };
 }
 
 machine has_duplicate_route_loop(
@@ -164,15 +169,17 @@ machine has_duplicate_route_loop(
 ) -> bool8
     requires count <= routes.length
     requires position <= count
-    terminates by count - position {
-    match count <= 1u64 || position >= count - 1u64 {
+    terminates by count - position
+{
+    let outcome: bool8 = match count <= 1u64 || position >= count - 1u64 {
         true -> false,
         false ->
             match route_eq(routes[position], routes[position + 1u64]) {
                 true -> true,
                 false -> has_duplicate_route_loop(routes, count, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine write_remap_slot(
@@ -181,14 +188,16 @@ machine write_remap_slot(
     new_pos: u64,
     count: u64
 ) -> bool8
-    requires count <= remap.length {
-    match orig < count {
+    requires count <= remap.length
+{
+    let outcome: bool8 = match orig < count {
         false -> false,
         true -> {
             remap[orig] = new_pos;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine build_inverse_remap_loop(
@@ -200,8 +209,9 @@ machine build_inverse_remap_loop(
     requires count <= routes.length
     requires count <= remap.length
     requires position <= count
-    terminates by count - position {
-    match position == count {
+    terminates by count - position
+{
+    let outcome: bool8 = match position == count {
         true -> true,
         false -> {
             let orig: u64 = routes[position].original_ordinal;
@@ -210,7 +220,8 @@ machine build_inverse_remap_loop(
                 true -> build_inverse_remap_loop(routes, remap, count, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_one_issuer(
@@ -220,17 +231,19 @@ machine remap_one_issuer(
     route_count: u64
 ) -> bool8
     requires issuer_idx < issuers.length
-    requires route_count <= remap.length {
+    requires route_count <= remap.length
+{
     let entry: IssuerEntry = issuers[issuer_idx];
     let old_ord: u64 = entry.ordinal;
-    match old_ord < route_count {
+    let outcome: bool8 = match old_ord < route_count {
         false -> false,
         true -> {
             let mapped: u64 = remap[old_ord];
             issuers[issuer_idx] = IssuerEntry { machine_id: entry.machine_id, ordinal: mapped };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine remap_issuers_loop(
@@ -243,15 +256,17 @@ machine remap_issuers_loop(
     requires issuer_count <= issuers.length
     requires route_count <= remap.length
     requires position <= issuer_count
-    terminates by issuer_count - position {
-    match position == issuer_count {
+    terminates by issuer_count - position
+{
+    let outcome: bool8 = match position == issuer_count {
         true -> true,
         false ->
             match remap_one_issuer(issuers, remap, position, route_count) {
                 false -> false,
                 true -> remap_issuers_loop(issuers, remap, issuer_count, route_count, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Canonicalizes domain establishment routes and remaps every authorized
@@ -265,9 +280,10 @@ machine finalize_multi_establishment_routes(
 ) -> EstablishmentRoutesOutcome
     requires route_count <= routes.length
     requires issuer_count <= issuers.length
-    requires route_count <= remap_scratch.length {
+    requires route_count <= remap_scratch.length
+{
     sort_routes_heapsort(routes, route_count);
-    match has_duplicate_route_loop(routes, route_count, 0u64) {
+    let outcome: EstablishmentRoutesOutcome = match has_duplicate_route_loop(routes, route_count, 0u64) {
         true -> EstablishmentRoutesOutcome {
                 status: ROUTE_ERR_DUPLICATE_ROUTE,
                 is_unrestricted: false,
@@ -302,7 +318,8 @@ machine finalize_multi_establishment_routes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finalize_establishment_routes(
@@ -314,8 +331,9 @@ public machine finalize_establishment_routes(
     remap_scratch: @mutable [u64]
 ) -> EstablishmentRoutesOutcome
     requires route_count <= routes.length
-    requires issuer_count <= issuers.length {
-    match issuance_kind == ISSUANCE_UNRESTRICTED {
+    requires issuer_count <= issuers.length
+{
+    let outcome: EstablishmentRoutesOutcome = match issuance_kind == ISSUANCE_UNRESTRICTED {
         true -> EstablishmentRoutesOutcome {
                 status: ROUTE_OK,
                 is_unrestricted: true,
@@ -351,7 +369,8 @@ public machine finalize_establishment_routes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors PR #21433 `side_table_lowering/access.rs::issuer` and `publication/qualifications.rs`:
@@ -363,7 +382,7 @@ public machine classify_issuer_route_kind(
     is_boundary_machine: bool8,
     is_bodyless_machine: bool8
 ) -> u64 {
-    match is_requirement {
+    let outcome: u64 = match is_requirement {
         true ->
             match is_boundary_requirement {
                 true -> ROUTE_KIND_BOUNDARY_REQUIREMENT,
@@ -374,7 +393,8 @@ public machine classify_issuer_route_kind(
                 true -> ROUTE_KIND_BOUNDARY,
                 false -> ROUTE_KIND_EXACT_MACHINE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `publication/qualifications.rs`: only requirement routes can bind a
@@ -392,7 +412,7 @@ public machine resolve_canonical_declaration_identity(
     carrier_declaration_identity: u64,
     fallback_record_identity: u64
 ) -> u64 {
-    match carrier_declaration_identity != 0u64 {
+    transition carrier_declaration_identity != 0u64 {
         true -> carrier_declaration_identity,
         false -> fallback_record_identity
     }
@@ -407,7 +427,7 @@ public machine resolve_boundary_requirement_declaration_identity(
     declared_state_identity: u64,
     fallback_entry_identity: u64
 ) -> u64 {
-    match declared_state_identity != 0u64 {
+    transition declared_state_identity != 0u64 {
         true -> declared_state_identity,
         false -> fallback_entry_identity
     }
@@ -439,8 +459,9 @@ machine rewrite_boundary_routes_loop(
 ) -> u64
     requires route_count <= routes.length
     requires route_index <= route_count
-    terminates by route_count - route_index {
-    match route_index == route_count {
+    terminates by route_count - route_index
+{
+    let outcome: u64 = match route_index == route_count {
         true -> rewritten_count,
         false -> {
             let row: EstablishmentRouteRow = routes[route_index];
@@ -457,7 +478,8 @@ machine rewrite_boundary_routes_loop(
                 false -> rewrite_boundary_routes_loop(routes, route_count, previous_identity, updated_identity, route_index + 1u64, rewritten_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24028` `native_services.rs::rewrite_boundary_requirement_identity`:
@@ -469,8 +491,9 @@ public machine rewrite_boundary_requirement_identity(
     previous_identity: u64,
     updated_identity: u64
 ) -> u64
-    requires route_count <= routes.length {
-    match previous_identity == updated_identity {
+    requires route_count <= routes.length
+{
+    transition previous_identity == updated_identity {
         true -> 0u64,
         false -> rewrite_boundary_routes_loop(routes, route_count, previous_identity, updated_identity, 0u64, 0u64)
     }
@@ -541,7 +564,8 @@ machine rewrite_receivers_loop(
     receiver_index: u64
 )
     requires receiver_count <= receivers.length && receiver_index <= receiver_count
-    terminates by receiver_count - receiver_index {
+    terminates by receiver_count - receiver_index
+{
     match receiver_index == receiver_count {
         true -> {},
         false -> {
@@ -564,7 +588,7 @@ machine rewrite_receivers_loop(
             };
             rewrite_receivers_loop(receivers, receiver_count, previous_id, qualified_id, receiver_index + 1u64)
         }
-    }
+    };
 }
 
 machine receiver_collision_inner(
@@ -574,15 +598,17 @@ machine receiver_collision_inner(
     right_index: u64
 ) -> bool8
     requires receiver_count <= receivers.length && left_index < receiver_count && right_index <= receiver_count
-    terminates by receiver_count - right_index {
-    match right_index == receiver_count {
+    terminates by receiver_count - right_index
+{
+    let outcome: bool8 = match right_index == receiver_count {
         true -> false,
         false ->
             match receiver_rows_equal(receivers[left_index], receivers[right_index]) {
                 true -> true,
                 false -> receiver_collision_inner(receivers, receiver_count, left_index, right_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine receiver_collision_outer(
@@ -591,15 +617,17 @@ machine receiver_collision_outer(
     left_index: u64
 ) -> bool8
     requires receiver_count <= receivers.length && left_index <= receiver_count
-    terminates by receiver_count - left_index {
-    match left_index == receiver_count {
+    terminates by receiver_count - left_index
+{
+    let outcome: bool8 = match left_index == receiver_count {
         true -> false,
         false ->
             match receiver_collision_inner(receivers, receiver_count, left_index, left_index + 1u64) {
                 true -> true,
                 false -> receiver_collision_outer(receivers, receiver_count, left_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24467` `native_services.rs::qualify_service_references`: rewrites
@@ -610,12 +638,14 @@ public machine qualify_service_receiver_applications(
     previous_id: u64,
     qualified_id: u64
 ) -> u8
-    requires receiver_count <= receivers.length {
+    requires receiver_count <= receivers.length
+{
     rewrite_receivers_loop(receivers, receiver_count, previous_id, qualified_id, 0u64);
-    match receiver_collision_outer(@receivers[..], receiver_count, 0u64) {
+    let outcome: u8 = match receiver_collision_outer(@receivers[..], receiver_count, 0u64) {
         true -> SERVICE_QUALIFY_COLLISION,
         false -> SERVICE_QUALIFY_OK
-    }
+    };
+    outcome
 }
 
 machine renamed_declarations_contains(
@@ -625,15 +655,17 @@ machine renamed_declarations_contains(
     scan_index: u64
 ) -> bool8
     requires renamed_count <= renamed_declarations.length && scan_index <= renamed_count
-    terminates by renamed_count - scan_index {
-    match scan_index == renamed_count {
+    terminates by renamed_count - scan_index
+{
+    let outcome: bool8 = match scan_index == renamed_count {
         true -> false,
         false ->
             match renamed_declarations[scan_index] == declaration_id {
                 true -> true,
                 false -> renamed_declarations_contains(renamed_declarations, renamed_count, declaration_id, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine rename_schemas_loop(
@@ -648,8 +680,9 @@ machine rename_schemas_loop(
     requires schema_count <= schemas.length && schema_count <= renamed_declarations.length
     requires scan_index <= schema_count && renamed_count <= scan_index
     ensures result <= schema_count
-    terminates by schema_count - scan_index {
-    match scan_index == schema_count {
+    terminates by schema_count - scan_index
+{
+    let outcome: u64 = match scan_index == schema_count {
         true -> renamed_count,
         false -> {
             let row: ServiceQualificationSchemaRow = schemas[scan_index];
@@ -679,7 +712,8 @@ machine rename_schemas_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rename_bindings_loop(
@@ -693,7 +727,8 @@ machine rename_bindings_loop(
 )
     requires binding_count <= bindings.length && renamed_count <= renamed_declarations.length
     requires binding_index <= binding_count
-    terminates by binding_count - binding_index {
+    terminates by binding_count - binding_index
+{
     match binding_index == binding_count {
         true -> {},
         false -> {
@@ -714,7 +749,7 @@ machine rename_bindings_loop(
             };
             rename_bindings_loop(bindings, binding_count, previous_id, qualified_id, renamed_declarations, renamed_count, binding_index + 1u64)
         }
-    }
+    };
 }
 
 machine rename_questions_loop(
@@ -729,7 +764,8 @@ machine rename_questions_loop(
 )
     requires question_count <= questions.length && renamed_count <= renamed_declarations.length
     requires question_index <= question_count
-    terminates by question_count - question_index {
+    terminates by question_count - question_index
+{
     match question_index == question_count {
         true -> {},
         false -> {
@@ -752,7 +788,7 @@ machine rename_questions_loop(
             };
             rename_questions_loop(questions, question_count, service_id, previous_id, qualified_id, renamed_declarations, renamed_count, question_index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `#24467` `native_services.rs::attach_native_services`: propagates a
@@ -776,8 +812,9 @@ public machine align_renamed_service_identities(
 ) -> u64
     requires schema_count <= schemas.length && schema_count <= renamed_declarations.length
     requires selection_count <= selections.length && export_count <= exports.length
-    requires entry_contract_count <= entry_contracts.length && question_count <= questions.length {
-    match previous_id == qualified_id {
+    requires entry_contract_count <= entry_contracts.length && question_count <= questions.length
+{
+    let outcome: u64 = match previous_id == qualified_id {
         true -> 0u64,
         false -> {
             let renamed_count: u64 = rename_schemas_loop(schemas, schema_count, previous_id, qualified_id, renamed_declarations, 0u64, 0u64);
@@ -792,7 +829,8 @@ public machine align_renamed_service_identities(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_matching_method(
@@ -801,8 +839,9 @@ machine find_matching_method(
     right_index: u64
 ) -> bool8
     requires right_index <= right_methods.length
-    terminates by right_methods.length - right_index {
-    match right_index == right_methods.length {
+    terminates by right_methods.length - right_index
+{
+    let outcome: bool8 = match right_index == right_methods.length {
         true -> false,
         false -> {
             let right_method: ServiceMethodSignatureRow = right_methods[right_index];
@@ -811,7 +850,8 @@ machine find_matching_method(
                 false -> find_matching_method(left_method, right_methods, right_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_methods_match(
@@ -820,15 +860,17 @@ machine all_methods_match(
     left_index: u64
 ) -> bool8
     requires left_index <= left_methods.length
-    terminates by left_methods.length - left_index {
-    match left_index == left_methods.length {
+    terminates by left_methods.length - left_index
+{
+    let outcome: bool8 = match left_index == left_methods.length {
         true -> true,
         false ->
             match find_matching_method(left_methods[left_index], right_methods, 0u64) {
                 false -> false,
                 true -> all_methods_match(left_methods, right_methods, left_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24467` `qualified_same_trait` check when a native service schema was
@@ -870,7 +912,7 @@ public machine merge_colliding_callable_alias_contract(
     let ceilings_differ: bool8 = expression_contract.operational_id != expected_contract.operational_id || expression_contract.reaches_id != expected_contract.reaches_id
         || expression_contract.invokes_id != expected_contract.invokes_id || expression_contract.crashes_id != expected_contract.crashes_id || expression_contract.termination_id != expected_contract.termination_id
         || expression_contract.envelope_invocations_id != expected_contract.envelope_invocations_id;
-    match expected_has_package_witness && ceilings_differ {
+    transition expected_has_package_witness && ceilings_differ {
         true ->
             CallableAliasContractSummary {
                 identity_id: expression_contract.identity_id,
@@ -925,15 +967,17 @@ machine find_param_pos_in_pool(
 ) -> u64
     requires start <= param_symbols.length && byte_length <= param_symbols.length - start && offset <= byte_length
     ensures result == OUTER_FRAME_ABSENT || result < byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: u64 = match offset == byte_length {
         true -> OUTER_FRAME_ABSENT,
         false ->
             match param_symbols[start + offset] == target_symbol {
                 true -> offset,
                 false -> find_param_pos_in_pool(param_symbols, start, byte_length, target_symbol, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24474` `services_and_symbols.rs::spec_index_in_params`:
@@ -945,7 +989,7 @@ public machine spec_index_in_frame_params(
     frame_args_len: u64,
     target_symbol: u64
 ) -> u64 {
-    match params_len == 0u64 || frame_args_len < params_len || params_start > param_symbols.length || params_len > param_symbols.length - params_start {
+    let outcome: u64 = match params_len == 0u64 || frame_args_len < params_len || params_start > param_symbols.length || params_len > param_symbols.length - params_start {
         true -> OUTER_FRAME_ABSENT,
         false -> {
             let own_pos: u64 = find_param_pos_in_pool(param_symbols, params_start, params_len, target_symbol, 0u64);
@@ -955,7 +999,8 @@ public machine spec_index_in_frame_params(
                 false -> OUTER_FRAME_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_public_frame_params(
@@ -967,8 +1012,9 @@ machine count_public_frame_params(
 ) -> u64
     requires start <= is_some_type.length && params_len <= is_some_type.length - start && offset <= params_len && count <= offset
     ensures result <= params_len
-    terminates by params_len - offset {
-    match offset == params_len {
+    terminates by params_len - offset
+{
+    let outcome: u64 = match offset == params_len {
         true -> count,
         false -> {
             let next_count: u64 = match is_some_type[start + offset] {
@@ -977,7 +1023,8 @@ machine count_public_frame_params(
             };
             count_public_frame_params(is_some_type, start, params_len, offset + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine find_public_param_pos(
@@ -993,8 +1040,9 @@ machine find_public_param_pos(
     requires start <= is_some_type.length && params_len <= is_some_type.length - start
     requires offset <= params_len && public_offset <= offset
     ensures result == OUTER_FRAME_ABSENT || result < params_len
-    terminates by params_len - offset {
-    match offset == params_len {
+    terminates by params_len - offset
+{
+    let outcome: u64 = match offset == params_len {
         true -> OUTER_FRAME_ABSENT,
         false ->
             match is_some_type[start + offset] {
@@ -1005,7 +1053,8 @@ machine find_public_param_pos(
                         false -> find_public_param_pos(param_symbols, is_some_type, start, params_len, target_symbol, offset + 1u64, public_offset + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#28559` `services_and_symbols.rs::spec_index_in_params`:
@@ -1019,12 +1068,12 @@ public machine spec_index_in_public_frame_params(
     frame_args_len: u64,
     target_symbol: u64
 ) -> u64 {
-    transition params_len == 0u64 || params_start > param_symbols.length || params_len > param_symbols.length - params_start || params_start > is_some_type.length
+    let outcome: u64 = match params_len == 0u64 || params_start > param_symbols.length || params_len > param_symbols.length - params_start || params_start > is_some_type.length
             || params_len > is_some_type.length - params_start {
         true -> OUTER_FRAME_ABSENT,
         false -> {
             let public_count: u64 = count_public_frame_params(is_some_type, params_start, params_len, 0u64, 0u64);
-            transition public_count == 0u64 || frame_args_len < public_count {
+            match public_count == 0u64 || frame_args_len < public_count {
                 true -> OUTER_FRAME_ABSENT,
                 false -> {
                     let own_pos: u64 = find_public_param_pos(param_symbols, is_some_type, params_start, params_len, target_symbol, 0u64, 0u64);
@@ -1036,7 +1085,8 @@ public machine spec_index_in_public_frame_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24474` `type_lowering.rs::outer_frame_index_for_param` and
@@ -1056,8 +1106,9 @@ public machine lookup_param_in_outer_frames(
         remaining: u64
     ) -> OuterFrameParamLookup
         requires remaining <= frames.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: OuterFrameParamLookup = match remaining == 0u64 {
             true -> OuterFrameParamLookup { found: false, frame_index: 0u64, spec_index: 0u64 },
             false -> {
                 let frame_index: u64 = remaining - 1u64;
@@ -1072,7 +1123,8 @@ public machine lookup_param_in_outer_frames(
                     false -> scan_frames_rev(frames, param_symbols, target_symbol, frame_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1083,7 +1135,7 @@ public machine select_nested_arg_parameter_scope(
     outer_frame_scope_id: u64,
     inner_scope_id: u64
 ) -> u64 {
-    match has_matched_outer_frame {
+    transition has_matched_outer_frame {
         true -> outer_frame_scope_id,
         false -> inner_scope_id
     }
@@ -1117,8 +1169,9 @@ public machine resolve_authored_data_requires_clause(
         canonical_clause: u32
     ) -> u32
         requires origin_index <= origins.length
-        terminates by origins.length - origin_index {
-        match origin_index == origins.length {
+        terminates by origins.length - origin_index
+    {
+        let outcome: u32 = match origin_index == origins.length {
             true -> canonical_clause,
             false -> {
                 let row: DataRequiresOriginRow = origins[origin_index];
@@ -1127,7 +1180,8 @@ public machine resolve_authored_data_requires_clause(
                     false -> scan_origins(origins, origin_index + 1u64, machine_id, operation_id, canonical_clause)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1143,7 +1197,8 @@ public const APPLIED_DOMAIN_UNSUPPORTED: u8 = 2u8;
 public machine requires_boundary_slot_dispatch(
     signature_declared_on_boundary: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     signature_declared_on_boundary
 }
 
@@ -1159,15 +1214,17 @@ public machine classify_applied_domain_predicate_lowering(
     arg_count_matches: bool8,
     all_args_raw: bool8
 ) -> u8
-    reaches none {
-    match !has_application_index || !definition_has_facts || !carrier_is_record {
+    reaches none
+{
+    let outcome: u8 = match !has_application_index || !definition_has_facts || !carrier_is_record {
         true -> APPLIED_DOMAIN_DEFAULT_PREDICATE,
         false ->
             match owner_matches && arg_count_matches && all_args_raw {
                 true -> APPLIED_DOMAIN_RECORD_PREDICATE,
                 false -> APPLIED_DOMAIN_UNSUPPORTED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24515` `bodies/coercion.rs::adapt_call_argument`:
@@ -1181,7 +1238,8 @@ public machine should_requalify_borrowed_domain_removal_call_arg(
     domains_differ: bool8,
     argument_is_cast: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_borrow_without_window && backing_is_record && same_carrier && domains_differ && argument_is_cast
 }
 
@@ -1194,7 +1252,7 @@ public machine schema_has_package_owner(
     application: u64,
     package_id: u64
 ) -> bool8 {
-    match schemas.length == declaration_owners.length && package_id != 0u64 && application != 0u64 {
+    transition schemas.length == declaration_owners.length && package_id != 0u64 && application != 0u64 {
         true -> lookup(schemas, declaration_owners, application, package_id, 0u64),
         false -> false
     }
@@ -1207,16 +1265,18 @@ public machine schema_has_package_owner(
         index: u64
     ) -> bool8
         requires schemas.length == owners.length && index <= schemas.length
-        terminates by schemas.length - index {
-        transition index < schemas.length {
+        terminates by schemas.length - index
+    {
+        let outcome: bool8 = match index < schemas.length {
             false -> false,
             true -> {
-                transition schemas[index].application_id == application && owners[index] == package_id && schemas[index].declaration_id != 0u64 {
+                match schemas[index].application_id == application && owners[index] == package_id && schemas[index].declaration_id != 0u64 {
                     true -> true,
                     false -> lookup(schemas, owners, application, package_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1250,15 +1310,17 @@ machine find_grant_case_exists(
     case_id: u64
 ) -> bool8
     requires cursor <= end && end <= children.length
-    terminates by end - cursor {
-    transition cursor == end {
+    terminates by end - cursor
+{
+    let outcome: bool8 = match cursor == end {
         true -> false,
         false ->
             match children[cursor].parent_case_id == case_id {
                 true -> true,
                 false -> find_grant_case_exists(children, cursor + 1u64, end, case_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_grant_field_row(
@@ -1271,8 +1333,9 @@ machine find_grant_field_row(
 ) -> u64
     requires cursor <= end && end <= children.length
     ensures result <= end
-    terminates by end - cursor {
-    transition cursor == end {
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor == end {
         true -> end,
         false -> {
             let entry: ResultGrantChildRow = children[cursor];
@@ -1285,7 +1348,8 @@ machine find_grant_field_row(
                 false -> find_grant_field_row(children, cursor + 1u64, end, has_active_case, active_case_id, field_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_boundary_result_grant_path(
@@ -1301,18 +1365,19 @@ machine walk_boundary_result_grant_path(
     subject_carrier: u64
 ) -> bool8
     requires step_index <= steps.length
-    terminates by steps.length - step_index {
-    transition {
+    terminates by steps.length - step_index
+{
+    let outcome: bool8 = match {
         step_index == steps.length -> !has_active_case && current_record == subject_carrier && (ended_at_erased || saw_case),
         current_record >= records.length -> false,
         _ -> {
             let row: ResultGrantRecordRow = records[current_record];
-            transition row.child_start <= children.length && row.child_len <= children.length - row.child_start {
+            match row.child_start <= children.length && row.child_len <= children.length - row.child_start {
                 false -> false,
                 true -> {
                     let child_end: u64 = row.child_start + row.child_len;
                     let step: ResultGrantPathStep = steps[step_index];
-                    transition {
+                    match {
                         step.is_case && (!row.is_sum || has_active_case || !find_grant_case_exists(children, row.child_start, child_end, step.target_id)) ->
                             false,
                         step.is_case ->
@@ -1331,7 +1396,7 @@ machine walk_boundary_result_grant_path(
                         row.is_sum != has_active_case -> false,
                         _ -> {
                             let hit: u64 = find_grant_field_row(children, row.child_start, child_end, has_active_case, active_case_id, step.target_id);
-                            transition hit < child_end && hit < children.length && children[hit].is_record {
+                            match hit < child_end && hit < children.length && children[hit].is_record {
                                 false -> false,
                                 true ->
                                     walk_boundary_result_grant_path(
@@ -1352,7 +1417,8 @@ machine walk_boundary_result_grant_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authorized_boundary_result_grant_path(
@@ -1363,14 +1429,15 @@ public machine authorized_boundary_result_grant_path(
     subject_carrier: u64,
     domain_carrier: u64
 ) -> bool8 {
-    transition domain_carrier != subject_carrier {
+    let outcome: bool8 = match domain_carrier != subject_carrier {
         true -> false,
         false ->
             match steps.length == 0u64 {
                 true -> root_record == subject_carrier,
                 false -> walk_boundary_result_grant_path(records, children, steps, 0u64, root_record, false, 0u64, false, false, subject_carrier)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `lower/places/paths.rs::establish_value_index_invariant`:
@@ -1390,15 +1457,17 @@ machine u64_prefix_contains(
     scan_index: u64
 ) -> bool8
     requires count <= items.length && scan_index <= count
-    terminates by count - scan_index {
-    transition scan_index == count {
+    terminates by count - scan_index
+{
+    let outcome: bool8 = match scan_index == count {
         true -> false,
         false ->
             match items[scan_index] == target {
                 true -> true,
                 false -> u64_prefix_contains(items, count, target, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_unique_invariant_scalars(
@@ -1410,8 +1479,9 @@ machine collect_unique_invariant_scalars(
 ) -> ValueIndexInvariantPlan
     requires value_ids.length == field_is_valid_scalar.length
     requires entry_index <= value_ids.length && unique_count <= unique_out.length
-    terminates by value_ids.length - entry_index {
-    transition entry_index == value_ids.length {
+    terminates by value_ids.length - entry_index
+{
+    let outcome: ValueIndexInvariantPlan = match entry_index == value_ids.length {
         true -> ValueIndexInvariantPlan {
                 status: ROUTE_OK,
                 scalar_param_count: unique_count,
@@ -1443,7 +1513,8 @@ machine collect_unique_invariant_scalars(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_value_index_invariant(
@@ -1451,7 +1522,7 @@ public machine plan_value_index_invariant(
     field_is_valid_scalar: @[bool8],
     unique_out: @mutable [u64]
 ) -> ValueIndexInvariantPlan {
-    match value_ids.length != field_is_valid_scalar.length {
+    transition value_ids.length != field_is_valid_scalar.length {
         true -> ValueIndexInvariantPlan {
                 status: ROUTE_ERR_PLANNED_REFUSED,
                 scalar_param_count: 0u64,

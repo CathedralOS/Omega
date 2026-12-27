@@ -60,7 +60,7 @@ public machine parse_hex_u64(
         requires position <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: |byte_text|::ParsedU64 = match position >= bytes.length {
             true -> |byte_text|::ParsedU64::Ok { value: accumulated },
             false -> {
                 let nibble: |byte_text|::ParsedU64 = hex_nibble(bytes[position]);
@@ -73,14 +73,15 @@ public machine parse_hex_u64(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hex_nibble(
         byte_value: u8
     ) -> |byte_text|::ParsedU64
         reaches none {
-        transition byte_value >= 48u8 && byte_value <= 57u8 {
+        let outcome: |byte_text|::ParsedU64 = match byte_value >= 48u8 && byte_value <= 57u8 {
             true -> |byte_text|::ParsedU64::Ok { value: (byte_value - 48u8) as u64 },
             false ->
                 match byte_value >= 97u8 && byte_value <= 102u8 {
@@ -91,7 +92,8 @@ public machine parse_hex_u64(
                             false -> |byte_text|::ParsedU64::Invalid
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -103,7 +105,7 @@ public machine parse_elf64_load_segments(
     crashes? Trap
     crashes? Abort {
     let elf_magic: [u8; 6] = [127u8, 69u8, 76u8, 70u8, 2u8, 1u8];
-    transition elf_bytes.length < 64u64 || !|byte_text|::bytes_equal(@elf_bytes[0..6], @elf_magic[..]) {
+    let outcome: |page_arena|::ArenaGrowOutcome = match elf_bytes.length < 64u64 || !|byte_text|::bytes_equal(@elf_bytes[0..6], @elf_magic[..]) {
         true -> |page_arena|::ArenaGrowOutcome::Failed { arena: move destination_loads },
         false -> {
             let phoff: u64 = |page_arena|::read_u64_le_at(elf_bytes, 32u64);
@@ -114,7 +116,8 @@ public machine parse_elf64_load_segments(
                 false -> scan_headers(elf_bytes, move destination_loads, phoff, phentsize, 0u64, phnum)
             }
         }
-    }
+    };
+    outcome
 
     machine read_u16_le(
         bytes: @[u8],
@@ -147,7 +150,7 @@ public machine parse_elf64_load_segments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move loads },
             false ->
                 match position > 65535u64 || phentsize > 65535u64 {
@@ -185,7 +188,8 @@ public machine parse_elf64_load_segments(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_u64_step(
@@ -227,14 +231,15 @@ public machine judge_strace_observed_exit(
 ) -> ObservedExitOutcome
     reaches none {
     let parsed: ParsedTrace = scan_trace_lines(trace_bytes, has_wait_code, wait_code);
-    transition !parsed.valid {
+    let outcome: ObservedExitOutcome = match !parsed.valid {
         true -> ObservedExitOutcome::Error,
         false ->
             match !parsed.attributed_shape || !has_wait_code {
                 true -> ObservedExitOutcome::Unattributed,
                 false -> evaluate_exit(trace_bytes, sites, artifact_path, parsed, wait_code)
             }
-    }
+    };
+    outcome
 
     machine invalid_trace(
     ) -> ParsedTrace
@@ -274,7 +279,7 @@ public machine judge_strace_observed_exit(
         reaches none {
         // Expect 3 non-frame events: event0=execve (optional " > " frames), event1=exit_group (optional " > " frames before/after event2), event2="+++ exited with N +++".
         let first_line_end: u64 = |byte_text|::find_byte(trace, 10u8, 0u64);
-        transition trace.length == 0u64 {
+        let outcome: ParsedTrace = match trace.length == 0u64 {
             true -> invalid_trace(),
             false -> {
                 let first_line: @[u8] = @trace[0..first_line_end];
@@ -299,7 +304,8 @@ public machine judge_strace_observed_exit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_trace_frames(
@@ -310,7 +316,7 @@ public machine judge_strace_observed_exit(
         ensures result <= trace.length
         terminates by trace.length - position
         reaches none {
-        transition position >= trace.length {
+        let outcome: u64 = match position >= trace.length {
             true -> position,
             false -> {
                 let next_newline: u64 = |byte_text|::find_byte(trace, 10u8, position);
@@ -324,7 +330,8 @@ public machine judge_strace_observed_exit(
                     false -> position
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_event_one(
@@ -336,7 +343,7 @@ public machine judge_strace_observed_exit(
     ) -> ParsedTrace
         requires event1_offset <= trace.length
         reaches none {
-        transition event1_offset >= trace.length {
+        let outcome: ParsedTrace = match event1_offset >= trace.length {
             true -> unattributed_trace(),
             false -> {
                 let event1_line_end: u64 = |byte_text|::find_byte(trace, 10u8, event1_offset);
@@ -394,7 +401,8 @@ public machine judge_strace_observed_exit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_event_two(
@@ -410,7 +418,7 @@ public machine judge_strace_observed_exit(
     ) -> ParsedTrace
         requires event2_offset <= trace.length
         reaches none {
-        transition !is_eq_question || event2_offset >= trace.length {
+        let outcome: ParsedTrace = match !is_eq_question || event2_offset >= trace.length {
             true -> unattributed_trace(),
             false -> {
                 let event2_line_end: u64 = |byte_text|::find_byte(trace, 10u8, event2_offset);
@@ -458,7 +466,8 @@ public machine judge_strace_observed_exit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine evaluate_exit(
@@ -475,7 +484,7 @@ public machine judge_strace_observed_exit(
         let arg_end: u64 = |page_arena|::minimum_u64(parsed.exit_arg_span.end, trace.length);
         let arg_start: u64 = |page_arena|::minimum_u64(parsed.exit_arg_span.start, arg_end);
         let arg_parsed: |byte_text|::ParsedI64 = |byte_text|::parse_i64_decimal(@trace[arg_start..arg_end]);
-        transition ip_parsed {
+        let outcome: ObservedExitOutcome = match ip_parsed {
             |byte_text|::ParsedU64::Invalid -> ObservedExitOutcome::Error,
             |byte_text|::ParsedU64::Ok { value as ip_address } ->
                 match arg_parsed {
@@ -502,7 +511,8 @@ public machine judge_strace_observed_exit(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine in_any_inline_site(
@@ -514,7 +524,7 @@ public machine judge_strace_observed_exit(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false -> {
                 let starts_view: @[u8] = |pages|::as_slice::<u8>(@sites.inline_starts.run);
@@ -531,7 +541,8 @@ public machine judge_strace_observed_exit(
                     false -> in_any_inline_site(sites, address, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine foreign_frames_match(
@@ -544,7 +555,7 @@ public machine judge_strace_observed_exit(
         requires start_offset <= end_offset, end_offset <= trace.length
         terminates by end_offset - start_offset
         reaches none {
-        transition start_offset >= end_offset {
+        let outcome: bool8 = match start_offset >= end_offset {
             true -> false,
             false -> {
                 let line_break: u64 = |byte_text|::find_byte(trace, 10u8, start_offset);
@@ -586,7 +597,8 @@ public machine judge_strace_observed_exit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_last_open_hex(
@@ -605,7 +617,7 @@ public machine judge_strace_observed_exit(
             ensures result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> best,
                 false -> {
                     let hex_match: u64 = |byte_text|::find_subslice(bytes, " [0x", position);
@@ -614,7 +626,8 @@ public machine judge_strace_observed_exit(
                         false -> scan(bytes, hex_match + 1u64, hex_match)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -634,7 +647,7 @@ public machine judge_strace_observed_exit(
             requires position <= total
             terminates by total - position
             reaches none {
-            transition position >= total {
+            let outcome: bool8 = match position >= total {
                 true -> false,
                 false -> {
                     let loads_view: @[u8] = |pages|::as_slice::<u8>(@sites.loads.run);
@@ -657,7 +670,8 @@ public machine judge_strace_observed_exit(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine in_foreign_returns(
@@ -669,7 +683,7 @@ public machine judge_strace_observed_exit(
             requires position <= total
             terminates by total - position
             reaches none {
-            transition position >= total {
+            let outcome: bool8 = match position >= total {
                 true -> false,
                 false -> {
                     let foreign_view: @[u8] = |pages|::as_slice::<u8>(@sites.foreign_returns.run);
@@ -684,7 +698,8 @@ public machine judge_strace_observed_exit(
                         false -> in_foreign_returns(sites, vaddr, position + 1u64, total)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -720,7 +735,7 @@ public machine parse_exit_sites_from_records(
     let inline_ends_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
     let foreign_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
     let loads_open: |page_arena|::ArenaOpenOutcome = |page_arena|::open_arena(4096u64);
-    match inline_starts_open {
+    let outcome: ExitSiteTableOutcome = match inline_starts_open {
         |page_arena|::ArenaOpenOutcome::Failed -> {
             close_arena_open(move inline_ends_open);
             close_arena_open(move foreign_open);
@@ -768,7 +783,8 @@ public machine parse_exit_sites_from_records(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine close_arena_open(
         outcome: |page_arena|::ArenaOpenOutcome
@@ -805,7 +821,7 @@ public machine parse_exit_sites_from_records(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= records.length {
+        let outcome: ExitSiteTableOutcome = match offset >= records.length {
             true -> finish_loads(artifact_bytes, move table),
             false -> {
                 let line_end: u64 = |byte_text|::find_byte(records, 10u8, offset);
@@ -855,7 +871,8 @@ public machine parse_exit_sites_from_records(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine strip_either_prefix(
@@ -864,24 +881,26 @@ public machine parse_exit_sites_from_records(
         second_prefix: @[u8]
     ) -> |byte_text|::ByteSpan
         reaches none {
-        transition line.length >= first_prefix.length && |byte_text|::starts_with(line, first_prefix) {
+        let outcome: |byte_text|::ByteSpan = match line.length >= first_prefix.length && |byte_text|::starts_with(line, first_prefix) {
             true -> |byte_text|::ByteSpan { start: first_prefix.length, end: line.length },
             false ->
                 match line.length >= second_prefix.length && |byte_text|::starts_with(line, second_prefix) {
                     true -> |byte_text|::ByteSpan { start: second_prefix.length, end: line.length },
                     false -> |byte_text|::ByteSpan { start: 0u64, end: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_prefixed_hex(
         text: @[u8]
     ) -> |byte_text|::ParsedU64
         reaches none {
-        transition text.length >= 2u64 && |byte_text|::starts_with(text, "0x") {
+        let outcome: |byte_text|::ParsedU64 = match text.length >= 2u64 && |byte_text|::starts_with(text, "0x") {
             false -> |byte_text|::ParsedU64::Invalid,
             true -> parse_hex_u64(@text[2..text.length])
-        }
+        };
+        outcome
     }
 
     machine parse_and_push_site(
@@ -897,7 +916,7 @@ public machine parse_exit_sites_from_records(
         crashes? Trap
         crashes? Abort {
         let sep_offset: u64 = |byte_text|::find_subslice(range_text, "..", 0u64);
-        match sep_offset <= 18446744073709551613u64 && sep_offset < range_text.length && range_text.length - sep_offset >= 3u64 {
+        let outcome: ExitSiteTableOutcome = match sep_offset <= 18446744073709551613u64 && sep_offset < range_text.length && range_text.length - sep_offset >= 3u64 {
             false -> {
                 exit_site_table_close(move table);
                 ExitSiteTableOutcome::Invalid
@@ -927,7 +946,8 @@ public machine parse_exit_sites_from_records(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_inline_pair(
@@ -953,7 +973,7 @@ public machine parse_exit_sites_from_records(
             load_count
         } = move table;
         let grow_starts: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_u64_le(move inline_starts, site_start);
-        match grow_starts {
+        let outcome: ExitSiteTableOutcome = match grow_starts {
             |page_arena|::ArenaGrowOutcome::Failed { arena as kept_starts } -> {
                 |page_arena|::arena_close(move kept_starts);
                 |page_arena|::arena_close(move inline_ends);
@@ -986,7 +1006,8 @@ public machine parse_exit_sites_from_records(
                             }
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_and_push_return(
@@ -1001,7 +1022,7 @@ public machine parse_exit_sites_from_records(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match parse_prefixed_hex(return_text) {
+        let outcome: ExitSiteTableOutcome = match parse_prefixed_hex(return_text) {
             |byte_text|::ParsedU64::Invalid -> {
                 exit_site_table_close(move table);
                 ExitSiteTableOutcome::Invalid
@@ -1041,7 +1062,8 @@ public machine parse_exit_sites_from_records(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_loads(
@@ -1051,7 +1073,7 @@ public machine parse_exit_sites_from_records(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition table.foreign_count == 0u64 {
+        let outcome: ExitSiteTableOutcome = match table.foreign_count == 0u64 {
             true -> ExitSiteTableOutcome::Ready { table: move table },
             false -> {
                 let ExitSiteTable {
@@ -1087,7 +1109,8 @@ public machine parse_exit_sites_from_records(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1102,7 +1125,7 @@ public machine probe_linux_strace(
     crashes? Abort {
     let args_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
     let env_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    transition args_open {
+    let outcome: bool8 = match args_open {
         |page_arena|::TextListOpenOutcome::Failed -> {
             close_list_open(move env_open);
             false
@@ -1115,7 +1138,8 @@ public machine probe_linux_strace(
                 },
                 |page_arena|::TextListOpenOutcome::Ready { list as env_list } -> blocks? run_strace_probe(with_stack, working_dir, move args, move env_list)
             }
-    }
+    };
+    outcome
 
     machine run_strace_probe(
         with_stack: bool8,
@@ -1140,7 +1164,7 @@ public machine probe_linux_strace(
         let with_dash: |page_arena|::TextListOutcome = push_strace_arg(move with_output_path, "--");
         let final_args: |page_arena|::TextListOutcome = push_strace_arg(move with_dash, "/bin/true");
         let populated_env: |page_arena|::TextListOutcome = |host_io|::push_standard_inherited_env(move env_list, "", "", "");
-        transition final_args {
+        let outcome: bool8 = match final_args {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move kept);
                 close_list_outcome_grow(move populated_env);
@@ -1181,7 +1205,8 @@ public machine probe_linux_strace(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_strace_arg(
@@ -1242,7 +1267,7 @@ public machine run_linux_attributed(
     crashes? Trap
     crashes? Abort {
     let artifact_outcome: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(artifact_path);
-    transition artifact_outcome {
+    let outcome: TracedLinuxExecution = match artifact_outcome {
         |host_io|::FileReadOutcome::Failed { kind as _read_error } -> {
             |page_arena|::text_list_close(move env_list);
             TracedLinuxExecution {
@@ -1277,7 +1302,8 @@ public machine run_linux_attributed(
                     blocks? maybe_trace_with_sites(artifact_path, scratch_dir, stdin_bytes, evidence_dir, move table, move env_list)
             }
         }
-    }
+    };
+    outcome
 
     machine run_direct_fallback(
         artifact_path: @[u8],
@@ -1291,7 +1317,7 @@ public machine run_linux_attributed(
         reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: TracedLinuxExecution = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move env_list);
                 TracedLinuxExecution {
@@ -1318,7 +1344,8 @@ public machine run_linux_attributed(
                     untraceable_foreign_limitation: has_limitation
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine maybe_trace_with_sites(
@@ -1343,13 +1370,14 @@ public machine run_linux_attributed(
             true -> blocks? probe_linux_strace(false, evidence_dir),
             false -> false
         };
-        match !can_trace_any {
+        let outcome: TracedLinuxExecution = match !can_trace_any {
             true -> {
                 exit_site_table_close(move sites);
                 blocks? run_direct_fallback(artifact_path, scratch_dir, stdin_bytes, move env_list, limitation)
             },
             false -> blocks? launch_strace(artifact_path, scratch_dir, stdin_bytes, evidence_dir, trace_foreign, move sites, move env_list)
-        }
+        };
+        outcome
     }
 
     machine launch_strace(
@@ -1367,7 +1395,7 @@ public machine run_linux_attributed(
         crashes? Trap
         crashes? Abort {
         let trace_reserve: u64 = |page_arena|::checked_add_u64(evidence_dir.length, 32u64);
-        transition |page_arena|::open_arena(trace_reserve) {
+        let outcome: TracedLinuxExecution = match |page_arena|::open_arena(trace_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 exit_site_table_close(move sites);
                 |page_arena|::text_list_close(move env_list);
@@ -1414,7 +1442,8 @@ public machine run_linux_attributed(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_arg(
@@ -1460,7 +1489,7 @@ public machine run_linux_attributed(
         let step_output_path: |page_arena|::TextListOutcome = push_arg(move step_output_flag, trace_slice);
         let step_dash: |page_arena|::TextListOutcome = push_arg(move step_output_path, "--");
         let final_args: |page_arena|::TextListOutcome = push_arg(move step_dash, artifact_path);
-        transition final_args {
+        let outcome: TracedLinuxExecution = match final_args {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move kept);
                 |page_arena|::arena_close(move trace_path_arena);
@@ -1534,7 +1563,8 @@ public machine run_linux_attributed(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_optional_k(
             args: |page_arena|::TextList,

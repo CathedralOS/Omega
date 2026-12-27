@@ -67,14 +67,16 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match count < out.length {
         true -> {
             out[count] = inst;
             count + 1u64
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 machine make_selected(
@@ -106,7 +108,7 @@ public machine rv_integer_alu_op(
     op_kind: u8,
     is_signed: bool8
 ) -> u8 {
-    match op_kind {
+    let outcome: u8 = match op_kind {
         0u8 -> |enc|::ALU_ADD,
         1u8 -> |enc|::ALU_SUB,
         2u8 -> |enc|::ALU_MUL,
@@ -121,7 +123,8 @@ public machine rv_integer_alu_op(
                 _ -> |enc|::ALU_REMU
             },
         _ -> |enc|::ALU_ADD
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/integer.rs::shift_alu_op`.
@@ -129,15 +132,16 @@ public machine rv_shift_alu_op(
     is_left: bool8,
     is_signed: bool8
 ) -> u8 {
-    transition is_left {
+    let outcome: u8 = match is_left {
         true -> |enc|::ALU_SLL,
         _ -> {
-            transition is_signed {
+            match is_signed {
                 true -> |enc|::ALU_SRA,
                 _ -> |enc|::ALU_SRL
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/integer.rs::compare_reject_branch`.
@@ -145,7 +149,7 @@ public machine rv_compare_reject_branch(
     predicate: u8,
     both_signed: bool8
 ) -> RvCompareReject {
-    match predicate {
+    let outcome: RvCompareReject = match predicate {
         0u8 -> RvCompareReject { condition: |enc|::COND_NE, swap_operands: false },
         1u8 ->
             match both_signed {
@@ -158,7 +162,8 @@ public machine rv_compare_reject_branch(
                 _ -> RvCompareReject { condition: |enc|::COND_LTU, swap_operands: true }
             },
         _ -> RvCompareReject { condition: |enc|::COND_NE, swap_operands: false }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/integer.rs::trapping_convert_checks`.
@@ -168,7 +173,7 @@ public machine rv_trapping_convert_checks(
 ) -> RvTrappingConvertChecks {
     let source: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(src_carrier);
     let destination: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
-    transition !source.valid || !destination.valid {
+    let outcome: RvTrappingConvertChecks = match !source.valid || !destination.valid {
         true -> RvTrappingConvertChecks {
                 valid: false,
                 check_signed_narrow: false,
@@ -176,9 +181,9 @@ public machine rv_trapping_convert_checks(
                 check_unsigned_max: false
             },
         _ -> {
-            transition source.is_signed {
+            match source.is_signed {
                 true -> {
-                    transition destination.is_signed {
+                    match destination.is_signed {
                         true ->
                             RvTrappingConvertChecks {
                                 valid: true,
@@ -196,7 +201,7 @@ public machine rv_trapping_convert_checks(
                     }
                 },
                 _ -> {
-                    transition destination.is_signed {
+                    match destination.is_signed {
                         true ->
                             RvTrappingConvertChecks {
                                 valid: true,
@@ -215,7 +220,8 @@ public machine rv_trapping_convert_checks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of binary integer emission in `selection/integer.rs::integer`:
@@ -231,15 +237,17 @@ public machine rv_select_binary_integer_into(
     is_signed: bool8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition bits < 64u8 && bits > 0u8 {
+    ensures result <= out.length
+{
+    let outcome: u64 = match bits < 64u8 && bits > 0u8 {
         true -> {
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let c1: u64 = push_selected(out, count, make_selected(OP_BINARY, temp, left, right, 0i64, 0u64, alu_op, 0u8));
             |prog|::rv_select_normalize_into(out, c1, dest, temp, bits, is_signed)
         },
         _ -> push_selected(out, count, make_selected(OP_BINARY, dest, left, right, 0i64, 0u64, alu_op, 0u8))
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/integer.rs::compare`.
@@ -255,7 +263,8 @@ public machine rv_select_integer_compare_into(
     done_label_id: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let c0: u64 = match left_signed != right_signed {
@@ -297,8 +306,9 @@ machine swap_bytes_loop(
 ) -> u64
     requires count <= out.length && byte_count <= 8u8 && index <= byte_count
     ensures result <= out.length
-    terminates by byte_count - index {
-    transition index >= byte_count {
+    terminates by byte_count - index
+{
+    let outcome: u64 = match index >= byte_count {
         true -> count,
         _ -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
@@ -319,7 +329,8 @@ machine swap_bytes_loop(
             };
             swap_bytes_loop(out, c2, index + 1u8, byte_count)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `SwapBytes` lowering in `selection/integer.rs::bit_op`.
@@ -332,11 +343,12 @@ public machine rv_select_swap_bytes_into(
     is_signed: bool8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    match bits {
+    let outcome: u64 = match bits {
         8u8 -> push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, dest, operand, zero, 0i64, 0u64, 0u8, 0u8)),
         16u8 -> {
             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADD_IMM, temp, operand, zero, 0i64, 0u64, 0u8, 0u8));
@@ -354,7 +366,8 @@ public machine rv_select_swap_bytes_into(
             |prog|::rv_select_normalize_into(out, c2, dest, second, 64u8, is_signed)
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 // Shift-based single-branch signed/unsigned narrow range trap (`bits < 64`).
@@ -369,10 +382,11 @@ public machine rv_select_trap_if_out_of_narrow_into(
     ok_label: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits < 64u8
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    transition is_signed {
+    let outcome: u64 = match is_signed {
         true -> {
             let shift: u8 = 64u8 - bits;
             let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_LEFT, second, operand, zero, 0i64, 0u64, shift, 0u8));
@@ -387,7 +401,8 @@ public machine rv_select_trap_if_out_of_narrow_into(
             let c3: u64 = push_selected(out, c2, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
             push_selected(out, c3, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, ok_label, 0u8, 0u8))
         }
-    }
+    };
+    outcome
 }
 
 machine emit_unsigned_max_trap_into(
@@ -399,10 +414,11 @@ machine emit_unsigned_max_trap_into(
     ok_label: u64
 ) -> u64
     requires count <= out.length && dst_bits > 0u8 && dst_bits <= 64u8
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
-    transition dst_signed && dst_bits == 64u8 {
+    let outcome: u64 = match dst_signed && dst_bits == 64u8 {
         true -> {
             // `u64 -> i64`: `operand as u64 <= i64::MAX` iff `(operand as i64) >= 0`.
             let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, operand, zero, 0i64, ok_label, |enc|::COND_GE, 0u8));
@@ -414,7 +430,7 @@ machine emit_unsigned_max_trap_into(
                 true -> dst_bits - 1u8,
                 false -> dst_bits
             };
-            transition shift < 64u8 {
+            match shift < 64u8 {
                 true -> {
                     let c1: u64 = push_selected(out, count, make_selected(|prog|::OP_SHIFT_RIGHT, second, operand, zero, 0i64, 0u64, shift, 0u8));
                     let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, second, zero, 0i64, ok_label, |enc|::COND_EQ, 0u8));
@@ -424,7 +440,8 @@ machine emit_unsigned_max_trap_into(
                 _ -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `selection/integer.rs::trapping_convert`.
@@ -439,9 +456,10 @@ public machine rv_select_trapping_convert_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let checks: RvTrappingConvertChecks = rv_trapping_convert_checks(src_carrier, dst_carrier);
-    transition !checks.valid {
+    let outcome: u64 = match !checks.valid {
         true -> count,
         _ -> {
             let destination: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(dst_carrier);
@@ -465,7 +483,8 @@ public machine rv_select_trapping_convert_into(
             };
             push_selected(out, c3, make_selected(|bnd|::OP_ADD_IMM, dest, operand, zero, 0i64, 0u64, 0u8, 0u8))
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/integer.rs::clamp_narrow`.
@@ -479,12 +498,13 @@ public machine rv_select_clamp_narrow_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
     let mid_label: u64 = label_base;
     let done_label: u64 = label_base + 1u64;
-    transition is_signed {
+    let outcome: u64 = match is_signed {
         true -> {
             let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_CONSTANT, second, zero, zero, min_val, 0u64, 0u8, 0u8));
             let c2: u64 = push_selected(out, c1, make_selected(|fsel|::OP_BRANCH, zero, value, second, 0i64, mid_label, |enc|::COND_GE, 0u8));
@@ -506,7 +526,8 @@ public machine rv_select_clamp_narrow_into(
             let c7: u64 = push_selected(out, c6, make_selected(|bnd|::OP_ADD_IMM, value, second, zero, 0i64, 0u64, 0u8, 0u8));
             push_selected(out, c7, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, done_label, 0u8, 0u8))
         }
-    }
+    };
+    outcome
 }
 
 machine emit_signed64_sat_select(
@@ -517,7 +538,8 @@ machine emit_signed64_sat_select(
     neg_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, sign_reg, zero, 0i64, neg_label, |enc|::COND_LT, 0u8));
@@ -540,16 +562,17 @@ public machine rv_select_saturating_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
-    transition !cb.valid {
+    let outcome: u64 = match !cb.valid {
         true -> count,
         _ -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
             let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
-            transition operator == SAT_ADD || operator == SAT_SUB || operator == SAT_MUL {
+            match operator == SAT_ADD || operator == SAT_SUB || operator == SAT_MUL {
                 true -> {
                     let alu: u8 = match operator {
                         0u8 -> |enc|::ALU_ADD,
@@ -654,7 +677,7 @@ public machine rv_select_saturating_binary_into(
                 },
                 _ -> {
                     let is_div: bool8 = operator == SAT_DIV;
-                    transition cb.is_signed {
+                    match cb.is_signed {
                         true -> {
                             let sat_val: i64 = match is_div {
                                 true -> cb.max_value,
@@ -691,7 +714,8 @@ public machine rv_select_saturating_binary_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of optimized `selection/integer.rs::trapping_binary`.
@@ -706,16 +730,17 @@ public machine rv_select_trapping_binary_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let cb: |prog|::RvCarrierBounds = |prog|::rv_carrier_bounds(carrier);
-    transition !cb.valid {
+    let outcome: u64 = match !cb.valid {
         true -> count,
         _ -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
             let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
             let third: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_THIRD);
-            transition operator == TRAP_ADD || operator == TRAP_SUB || operator == TRAP_MUL {
+            match operator == TRAP_ADD || operator == TRAP_SUB || operator == TRAP_MUL {
                 true -> {
                     let alu: u8 = match operator {
                         0u8 -> |enc|::ALU_ADD,
@@ -821,7 +846,7 @@ public machine rv_select_trapping_binary_into(
                     push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
                 },
                 _ -> {
-                    transition operator == TRAP_DIV || operator == TRAP_REM {
+                    match operator == TRAP_DIV || operator == TRAP_REM {
                         true -> {
                             let c1: u64 = push_selected(out, count, make_selected(|fsel|::OP_BRANCH, zero, right, zero, 0i64, label_base, |enc|::COND_NE, 0u8));
                             let c2: u64 = push_selected(out, c1, make_selected(|csel|::OP_TRAP, zero, zero, zero, 0i64, 0u64, 0u8, 0u8));
@@ -871,7 +896,8 @@ public machine rv_select_trapping_binary_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_clz_step(
@@ -883,8 +909,9 @@ machine emit_clz_step(
     skip_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition bits > width {
+    ensures result <= out.length
+{
+    let outcome: u64 = match bits > width {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
@@ -897,7 +924,8 @@ machine emit_clz_step(
             push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, skip_label, 0u8, 0u8))
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 // O(log W) binary-search LeadingZeros (at most 6 steps vs 64-iteration loop).
@@ -910,7 +938,8 @@ public machine rv_select_leading_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -947,8 +976,9 @@ machine emit_ctz_step(
     skip_label: u64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition bits > width {
+    ensures result <= out.length
+{
+    let outcome: u64 = match bits > width {
         true -> {
             let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
             let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
@@ -961,7 +991,8 @@ machine emit_ctz_step(
             push_selected(out, c4, make_selected(|fsel|::OP_LABEL, zero, zero, zero, 0i64, skip_label, 0u8, 0u8))
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 // O(log W) binary-search TrailingZeros (at most 6 steps vs 64-iteration loop).
@@ -974,7 +1005,8 @@ public machine rv_select_trailing_zeros_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551605u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);
@@ -1017,7 +1049,8 @@ public machine rv_select_count_ones_into(
     label_base: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits <= 64u8 && label_base <= 18446744073709551610u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp: |bnd|::RvRegSpec = fixed_int_reg(|prog|::RV_SELECT_TEMP);
     let second: |bnd|::RvRegSpec = fixed_int_reg(|csel|::RV_SELECT_SECOND);

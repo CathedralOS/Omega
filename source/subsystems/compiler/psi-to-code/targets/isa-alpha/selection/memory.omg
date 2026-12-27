@@ -19,7 +19,7 @@ public const ALPHA_ATOMIC_CAS: u8 = 8u8;
 public machine atomic_width_bits(
     width_bytes: u8
 ) -> u16 {
-    match width_bytes {
+    transition width_bytes {
         1u8 -> 8u16,
         2u8 -> 16u16,
         4u8 -> 32u16,
@@ -39,7 +39,7 @@ public machine load_le_into_r11(
     signed: bool8
 ) -> bool8 {
     let bits: u16 = atomic_width_bits(width_bytes);
-    match bits == 0u16 {
+    let outcome: bool8 = match bits == 0u16 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 5u8, addr_reg);
@@ -84,7 +84,8 @@ public machine load_le_into_r11(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Assign both scratch registers from their original inputs. Move the
@@ -128,7 +129,7 @@ public machine store_le_from_reg(
     width_bytes: u8
 ) -> bool8 {
     stage_memory_pair(table, out, 5u8, addr_reg, 6u8, val_reg);
-    match width_bytes {
+    let outcome: bool8 = match width_bytes {
         8u8 -> {
             |tape|::pair(table, out, |tape|::STORE, 5u8, 6u8);
             true
@@ -170,7 +171,8 @@ public machine store_le_from_reg(
                 }
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20051` `Operation::ObserveStorageLocation` (`Alignment`):
@@ -183,7 +185,7 @@ public machine emit_observe_storage_alignment(
     alignment_limit: u64,
     dst_reg: u8
 ) -> bool8 {
-    match alignment_limit == 0u64 || (alignment_limit & (alignment_limit - 1u64)) != 0u64 || addr_reg >= 32u8 || dst_reg >= 32u8 {
+    let outcome: bool8 = match alignment_limit == 0u64 || (alignment_limit & (alignment_limit - 1u64)) != 0u64 || addr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 5u8, addr_reg);
@@ -197,7 +199,8 @@ public machine emit_observe_storage_alignment(
             |tape|::pair(table, out, |tape|::MOV, dst_reg, 7u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#20051` `Operation::AtomicFence`: AlphaBootstrapV5 is strictly
@@ -225,8 +228,8 @@ public machine emit_atomic_access(
     is_write_only_borrow: bool8
 ) -> bool8 {
     let bits: u16 = atomic_width_bits(width_bytes);
-    match bits == 0u16 || kind > ALPHA_ATOMIC_CAS || addr_reg >= 32u8 || operand_reg >= 32u8 || replacement_reg >= 32u8 || dst_reg >= 32u8 || (kind != ALPHA_ATOMIC_STORE
-            && is_write_only_borrow) {
+    let outcome: bool8 = match bits == 0u16 || kind > ALPHA_ATOMIC_CAS || addr_reg >= 32u8 || operand_reg >= 32u8 || replacement_reg >= 32u8 || dst_reg >= 32u8
+            || (kind != ALPHA_ATOMIC_STORE && is_write_only_borrow) {
         true -> false,
         false -> {
             // Save the third input outside the operand bank before either
@@ -355,7 +358,8 @@ public machine emit_atomic_access(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -382,7 +386,7 @@ machine emit_zero_words_unrolled_step(
             |tape|::pair(table, out, |tape|::STORE, 11u8, 3u8);
             emit_zero_words_unrolled_step(table, out, word_index + 1u64, words)
         }
-    }
+    };
 }
 
 // Both callers have at least one whole word. R11 walks the destination,
@@ -424,7 +428,7 @@ public machine emit_zero_words(
     base_reg: u8,
     byte_size: u64
 ) -> bool8 {
-    match base_reg >= 32u8 {
+    let outcome: bool8 = match base_reg >= 32u8 {
         true -> false,
         false -> {
             let words: u64 = match byte_size == 0u64 {
@@ -440,7 +444,8 @@ public machine emit_zero_words(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine emit_copy_words_unrolled_step(
@@ -466,7 +471,7 @@ machine emit_copy_words_unrolled_step(
             |tape|::pair(table, out, |tape|::STORE, 11u8, 3u8);
             emit_copy_words_unrolled_step(table, out, word_index + 1u64, full_words)
         }
-    }
+    };
 }
 
 machine emit_copy_tail_bytes_step(
@@ -492,7 +497,7 @@ machine emit_copy_tail_bytes_step(
             |tape|::pair(table, out, |tape|::STOREB, 11u8, 3u8);
             emit_copy_tail_bytes_step(table, out, byte_index + 1u64, tail_bytes)
         }
-    }
+    };
 }
 
 // Mirrors `#19897` `emit_copy_ptr_bytes`: copies `byte_size` bytes from
@@ -506,7 +511,7 @@ public machine emit_copy_ptr_bytes(
     src_ptr_reg: u8,
     byte_size: u64
 ) -> bool8 {
-    match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
+    let outcome: bool8 = match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
             stage_memory_pair(table, out, 11u8, dst_ptr_reg, 12u8, src_ptr_reg);
@@ -543,7 +548,8 @@ public machine emit_copy_ptr_bytes(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Encodes the Alpha runtime `ScalarStorageCodec` word (`width_bytes + 256 * signed`).
@@ -551,7 +557,7 @@ public machine encode_scalar_storage_codec(
     width_bytes: u8,
     signed: bool8
 ) -> u64 {
-    match signed {
+    transition signed {
         true -> (width_bytes as u64) + 256u64,
         false -> width_bytes as u64
     }
@@ -567,7 +573,7 @@ public machine emit_load_encoded_scalar(
     desc_ptr_reg: u8,
     dst_reg: u8
 ) -> bool8 {
-    match desc_ptr_reg >= 32u8 || dst_reg >= 32u8 {
+    let outcome: bool8 = match desc_ptr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 11u8, desc_ptr_reg);
@@ -624,7 +630,8 @@ public machine emit_load_encoded_scalar(
             |tape|::pair(table, out, |tape|::MOV, dst_reg, 9u8);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#19974` `emit_store_encoded_scalar`: stores `src_reg` through the
@@ -638,7 +645,7 @@ public machine emit_store_encoded_scalar(
     desc_ptr_reg: u8,
     src_reg: u8
 ) -> bool8 {
-    match desc_ptr_reg >= 32u8 || src_reg >= 32u8 {
+    let outcome: bool8 = match desc_ptr_reg >= 32u8 || src_reg >= 32u8 {
         true -> false,
         false -> {
             stage_memory_pair(table, out, 9u8, src_reg, 11u8, desc_ptr_reg);
@@ -680,7 +687,8 @@ public machine emit_store_encoded_scalar(
             |tape|::resolve(table, out, done_patch);
             true
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -698,7 +706,7 @@ machine emit_load_packed_bytes_step(
     requires lane <= byte_size && byte_size <= 8u8
     terminates by byte_size - lane
 {
-    transition lane == byte_size {
+    match lane == byte_size {
         true -> {},
         false -> {
             |tape|::pair(table, out, |tape|::ADD, 11u8, 4u8);
@@ -708,7 +716,7 @@ machine emit_load_packed_bytes_step(
             |tape|::pair(table, out, |tape|::ADD, 12u8, 3u8);
             emit_load_packed_bytes_step(table, out, lane + 1u8, byte_size)
         }
-    }
+    };
 }
 
 // Mirrors `#19964` `load_packed_bytes_to`: loads `byte_size` (0..=8) little-endian
@@ -722,10 +730,10 @@ public machine emit_load_packed_bytes(
     byte_size: u8,
     dst_reg: u8
 ) -> bool8 {
-    transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 || byte_size > 8u8 {
+    let outcome: bool8 = match src_ptr_reg >= 32u8 || dst_reg >= 32u8 || byte_size > 8u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 byte_size == 0u8 -> {
                     |tape|::immediate(table, out, dst_reg, 0u64);
                     true
@@ -748,7 +756,8 @@ public machine emit_load_packed_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Emits an unsigned logical right-shift by 8 on `value_reg` using Alpha's signed
@@ -779,7 +788,7 @@ machine emit_store_packed_bytes_step(
     requires lane <= byte_size && byte_size <= 8u8
     terminates by byte_size - lane
 {
-    transition lane == byte_size {
+    match lane == byte_size {
         true -> {},
         false -> {
             |tape|::pair(table, out, |tape|::STOREB, 11u8, 12u8);
@@ -792,7 +801,7 @@ machine emit_store_packed_bytes_step(
             };
             emit_store_packed_bytes_step(table, out, lane + 1u8, byte_size)
         }
-    }
+    };
 }
 
 // Companion to `emit_load_packed_bytes`: writes `byte_size` (0..=8) little-endian
@@ -806,10 +815,10 @@ public machine emit_store_packed_bytes(
     value_reg: u8,
     byte_size: u8
 ) -> bool8 {
-    transition dst_ptr_reg >= 32u8 || value_reg >= 32u8 || byte_size > 8u8 {
+    let outcome: bool8 = match dst_ptr_reg >= 32u8 || value_reg >= 32u8 || byte_size > 8u8 {
         true -> false,
         false -> {
-            transition {
+            match {
                 byte_size == 0u8 -> true,
                 byte_size == 1u8 -> {
                     |tape|::pair(table, out, |tape|::STOREB, dst_ptr_reg, value_reg);
@@ -831,7 +840,8 @@ public machine emit_store_packed_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Scalar representation view kinds mirroring Rust `isa-alpha/selection.rs`:
@@ -849,7 +859,7 @@ public machine emit_scalar_representation_view(
     src_reg: u8,
     view_kind: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         dst_reg < 16u8 || dst_reg > 31u8 || src_reg < 16u8 || src_reg > 31u8 || view_kind > ALPHA_SCALAR_VIEW_MASK_I32 -> false,
         view_kind == ALPHA_SCALAR_VIEW_COPY -> {
             |tape|::pair(table, out, |tape|::MOV, dst_reg, src_reg);
@@ -884,5 +894,6 @@ public machine emit_scalar_representation_view(
             |tape|::pair(table, out, |tape|::MOV, dst_reg, 3u8);
             true
         }
-    }
+    };
+    outcome
 }

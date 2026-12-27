@@ -18,7 +18,8 @@ public trait EncodedEffectsTests {
 public data EncodedEffectsTestFn = machine(bufs: @mutable EncodedEffectsTestBufs) crashes? Trap;
 
 public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: EncodedEffectsTestBufs;
     Test(@mutable bufs);
 }
@@ -26,7 +27,8 @@ public machine with_encoded_effects_bufs<const Test: EncodedEffectsTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -36,7 +38,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -74,7 +77,8 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_u16: [u16; 0] = [];
     // Empty lists (5 * 8 = 40 zero bytes) + None(0), Unchanged(0), Never(0), FallThrough(0) = 44 bytes
     let res0: |eff|::EncodedEffectSliceResult = |eff|::encode_machine_encoded_effects_identity_slices(
@@ -172,7 +176,7 @@ public machine test_encoded_effect_identity_bytes_match_rust_pins(
 machine expected_memory_effect_len(
     tag: u8
 ) -> u64 {
-    match tag {
+    transition tag {
         0u8 -> 1u64,
         18u8 -> 1u64,
         20u8 -> 1u64,
@@ -221,8 +225,9 @@ machine verify_all_tags(
 )
     requires tag <= 39u8 && out.length >= 16u64
     crashes? Trap
-    terminates by 39u8 - tag {
-    transition tag < 39u8 {
+    terminates by 39u8 - tag
+{
+    match tag < 39u8 {
         true -> {
             mutable cursor: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
             let mask: |eff|::EncodedMemoryEffect = |eff|::EncodedMemoryEffect {
@@ -250,14 +255,15 @@ machine verify_all_tags(
             verify_all_tags(out, tag + 1u8)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_memory_effect_tags_and_lengths(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify_all_tags(@mutable bufs.out[..], 0u8);
 
     // Pin the widest variant: TaskRegisterActivationV1 (tag 22, 13 bytes)
@@ -304,7 +310,8 @@ public machine test_fail_closed_invalid_tags_and_overflow(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_u16: [u16; 0] = [];
 
     // Retired memory tag (8) and unknown memory tag (>= 39) must fail closed.
@@ -442,7 +449,8 @@ public machine test_wired_effects_entrypoints(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable stack_cur: |eff|::EncodedEffectSliceResult = |eff|::EncodedEffectSliceResult { len: 0u64, failed: false };
     |eff_ep|::eff_encode_stack_effect_slice(@mutable bufs.out[..], @mutable stack_cur, empty_stack_effect());
     require_true(!stack_cur.failed && stack_cur.len == 1u64);
@@ -543,7 +551,8 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
     bufs: @mutable EncodedEffectsTestBufs
 )
     satisfies EncodedEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 elements in each of the 5 u16 lists (> 16) plus TaskRegisterActivate (13B),
     // PopBytes (5B), ExplicitCrash (1B), ReturnIndirectRegister (3B) = 40 + 400 + 22 = 462 bytes (> 256).
     mutable reads: [u16; 40];
@@ -620,13 +629,14 @@ public machine test_unbounded_encoded_effects_slices_above_caps(
         index: u64
     )
         requires index <= destination.length && destination.length <= 1024u64 && base <= 10000u16
-        terminates by destination.length - index {
-        transition index < destination.length {
+        terminates by destination.length - index
+    {
+        match index < destination.length {
             true -> {
                 destination[index] = base + (index as u16);
                 fill_u16_seq(destination, base, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

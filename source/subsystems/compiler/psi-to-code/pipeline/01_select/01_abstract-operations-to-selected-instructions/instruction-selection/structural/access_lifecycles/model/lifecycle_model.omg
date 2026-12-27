@@ -35,9 +35,10 @@ public machine checked_offset_u32(
     base: u32,
     delta: u64
 ) -> OptU32
-    reaches none {
+    reaches none
+{
     let base_u64: u64 = base as u64;
-    match delta > U32_MAX_U64 - base_u64 {
+    transition delta > U32_MAX_U64 - base_u64 {
         true -> OptU32 { ok: false, value: 0u32 },
         false -> OptU32 { ok: true, value: (base_u64 + delta) as u32 }
     }
@@ -53,7 +54,8 @@ public machine decide_placement_outcome(
     residue: u64,
     supply_compatible: bool8
 ) -> PlacementDecision
-    reaches none {
+    reaches none
+{
     let range_ok: bool8 = image_length <= available;
     let present: bool8 = modulus >= 1u64;
     let modulus_mask: u64 = match present {
@@ -134,7 +136,8 @@ public data ResultLayoutResult [copy] {
 public machine derive_result_layout(
     spec: ViewLayoutSpec
 ) -> ResultLayoutResult
-    reaches none {
+    reaches none
+{
     let empty_f: PackedField = PackedField { .. };
     let fail: ResultLayoutResult = ResultLayoutResult {
         ok: false,
@@ -152,7 +155,7 @@ public machine derive_result_layout(
         && spec.reason_case_count == 3u64 && spec.incompatible_field_count == 0u64 && spec.range_field_count == 2u64 && spec.alignment_field_count == 2u64
         && spec.range_left.byte_size == 8u32 && spec.range_right.byte_size == 8u32 && spec.alignment_left.byte_size == 8u32 && spec.alignment_right.byte_size == 8u32;
     let view_ok: bool8 = spec.view_ready_is_reading_borrow_ref && spec.returned_field_count == 0u64;
-    match !head_ok || !view_ok {
+    let outcome: ResultLayoutResult = match !head_ok || !view_ok {
         true -> fail,
         false -> {
             let fail_tag: OptU32 = checked_offset_u32(spec.rejected_reason_offset, spec.reason_tag_offset as u64);
@@ -178,7 +181,8 @@ public machine derive_result_layout(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProfileScalar [copy] {
@@ -211,12 +215,13 @@ public machine validate_profile_scalar(
     offset: u32,
     width: u32
 ) -> OptProfileScalar
-    reaches none {
+    reaches none
+{
     let valid: bool8 = match expect_boolean {
         true -> actual_is_boolean && width == 1u32,
         false -> actual_is_u64 && width == 8u32
     };
-    match valid {
+    transition valid {
         true -> OptProfileScalar {
                 ok: true,
                 scalar: ProfileScalar { offset: offset, width: width }
@@ -238,7 +243,8 @@ public machine validate_counted_carrier(
     count_offset: u32,
     count_width: u32
 ) -> OptCountedCarrier
-    reaches none {
+    reaches none
+{
     let count_sc: OptProfileScalar = validate_profile_scalar(false, false, count_is_u64, count_offset, count_width);
     let stride_u64: u64 = elem_stride as u64;
     let width_u64: u64 = entries_width as u64;
@@ -247,7 +253,7 @@ public machine validate_counted_carrier(
         false -> stride_u64 == 0u64 && width_u64 == 0u64
     };
     let ok: bool8 = is_two_field_record_no_erased && entries_is_fixed_array && declared_length == expected_capacity && size_matches && count_sc.ok;
-    match ok {
+    transition ok {
         true ->
             OptCountedCarrier {
                 ok: true,
@@ -324,7 +330,8 @@ public data ProfileLayoutSpec [copy] {
 public machine validate_profile_layout(
     spec: ProfileLayoutSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let regions_ok: bool8 = validate_counted_carrier(
         PROFILE_REGION_CAPACITY,
         spec.regions_valid,

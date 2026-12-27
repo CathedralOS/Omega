@@ -49,7 +49,7 @@ public machine capture(
     pool: @[u8],
     scratch: @mutable Scratch
 ) -> Result {
-    transition returned {
+    let outcome: Result = match returned {
         |receiver|::Invocation::Completed { receiver_type, root_id, destination,.. } ->
             match destination {
                 |product|::Destination::Named { variant, length } ->
@@ -62,7 +62,8 @@ public machine capture(
                 _ -> Result::Refused
             },
         _ -> Result::Refused
-    }
+    };
+    outcome
 }
 
 machine project(
@@ -77,7 +78,7 @@ machine project(
     scratch: @mutable Scratch
 ) -> Result {
     let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: key };
-    transition {
+    let outcome: Result = match {
         files.length == 0 || files.length > scratch.files.length -> Result::Refused,
         entry.kind != |source|::BUILD_SOURCE_AUTHORED || entry.source_id != 0 -> Result::Refused,
         selection.kind != |selected|::SEL_EXPLICIT || selection.flag_len != files.length -> Result::Refused,
@@ -89,7 +90,7 @@ machine project(
             let end: u64 = entry.span_end;
             let path_end: u64 = path.start +| path.len;
             let body_end: u64 = body.start +| body.len;
-            transition {
+            match {
                 path.start >= path_end || path_end > pool.length || path_end - path.start != path.len -> Result::Refused,
                 body.start >= body_end || body_end > pool.length || body_end - body.start != body.len -> Result::Refused,
                 path.start > 4294967295 || path.len > 4294967295 || start >= end || end > body.len || end > 4294967295 -> Result::Refused,
@@ -101,7 +102,7 @@ machine project(
                         |member|::EntryPath::Main { .. } -> |bytes|::bytes_equal(name, "main.omg"),
                         _ -> false
                     };
-                    transition {
+                    match {
                         !chosen || end > source_bytes.length || !|bytes|::bytes_equal(@source_bytes[start..end], "build") -> Result::Refused,
                         _ -> {
                             let roster: [|entries|::PackageBuildEntryRow; 1] = [|entries|::PackageBuildEntryRow { name_start: path.start as u32, name_length: path.len as u32, content_digest: |dde|::content_identity(source_bytes), span_start: start as u32, span_end: end as u32 }];
@@ -125,7 +126,8 @@ machine project(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the capture's package-relative authored paths can inherit its key.
@@ -142,8 +144,9 @@ machine restore(
     index: u64
 ) -> bool8
     requires index <= files.length
-    terminates by files.length - index {
-    transition {
+    terminates by files.length - index
+{
+    let outcome: bool8 = match {
         index == files.length -> true,
         index >= selection.flags.length || !selection.flags[index] || index >= out.length -> false,
         _ -> {
@@ -152,7 +155,7 @@ machine restore(
             let right: |custody|::TextSpan = page.source;
             let path_end: u64 = position.start +| position.len;
             let body_end: u64 = right.start +| right.len;
-            transition {
+            match {
                 page.source_id.index != index || page.package_root.len != 0 -> false,
                 page.resolution_stratum != |custody|::STRATUM_BASE || page.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> false,
                 page.has_package_identity && !|provenance|::package_key_eq(page.package_identity, owner) -> false,
@@ -182,14 +185,15 @@ machine restore(
                         |custody|::SOURCE_ORIGIN_TOOLCHAIN -> index != 0 && !page.has_package_identity && installed(page, path, body, @mutable out[index]),
                         _ -> false
                     };
-                    transition ok {
+                    match ok {
                         true -> restore(files, selection, pool, directory, owner, inventory, payload, out, index + 1),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine installed(
@@ -198,7 +202,7 @@ machine installed(
     body: @[u8],
     out: @mutable |custody|::SourceFile
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !catalog_match(path, body, 0) -> false,
         |custody|::is_build_prelude_path(path) -> {
             $out = page;
@@ -212,7 +216,7 @@ machine installed(
                 path.length > 6 && |bytes|::bytes_equal(@path[..6], "build/") -> 5,
                 _ -> 0
             };
-            transition root != 0 {
+            match root != 0 {
                 true -> {
                     $out = page;
                     out.package_root = |custody|::TextSpan { start: page.path.start, len: root };
@@ -221,7 +225,8 @@ machine installed(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine catalog_match(
         path: @[u8],
@@ -229,11 +234,13 @@ machine installed(
         slot: u64
     ) -> bool8
         requires slot <= |imports|::FILE_COUNT
-        terminates by |imports|::FILE_COUNT - slot {
-        transition {
+        terminates by |imports|::FILE_COUNT - slot
+    {
+        let outcome: bool8 = match {
             slot == |imports|::FILE_COUNT -> false,
             |bytes|::bytes_equal(path, |imports|::unit_path(slot)) -> |bytes|::bytes_equal(body, |imports|::unit_source(slot)),
             _ -> catalog_match(path, body, slot + 1)
-        }
+        };
+        outcome
     }
 }

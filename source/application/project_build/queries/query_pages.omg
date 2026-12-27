@@ -39,7 +39,7 @@ public machine captured(
     bytes: @[u8],
     range: |request|::BuildRange
 ) -> Pinned {
-    transition {
+    let outcome: Pinned = match {
         range.first >= range.end -> Pinned::Unavailable,
         _ ->
             match |suppliers|::acquire(bytes, range) {
@@ -52,7 +52,8 @@ public machine captured(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine join_pages(
@@ -73,7 +74,7 @@ public machine join_pages(
         Receiver::Installed { library, directory as row } -> |identity|::matches(@owner.digest, library, row, directory_bytes, variant, name),
         Receiver::Captured { range } -> |identity|::package_receiver(variant, name) && |request|::matches_supplier(directory_bytes, range, name)
     };
-    transition {
+    let outcome: Pages = match {
         !matches || !|provenance|::package_key_is_valid(owner) -> Pages::Refused,
         selected.local_count != 1 || selected.used > selected.paths.length -> Pages::Refused,
         author.origin != |custody|::SOURCE_ORIGIN_USER || author.dependency_scope != |provenance|::DEP_SCOPE_BUILD -> Pages::Refused,
@@ -81,7 +82,8 @@ public machine join_pages(
         author.has_package_identity && !|provenance|::package_key_eq(author.package_identity, owner) -> Pages::Refused,
         !author.has_package_identity && |provenance|::package_key_is_valid(author.package_identity) -> Pages::Refused,
         _ -> select(directory_bytes, directory_files, owner, selected.local_paths[0], @selected.paths[..selected.used], author, inputs, pool, scratch)
-    }
+    };
+    outcome
 }
 
 machine select(
@@ -97,7 +99,7 @@ machine select(
 ) -> Pages {
     let path: |custody|::TextSpan = author.path;
     let text: |custody|::TextSpan = author.source;
-    transition {
+    let outcome: Pages = match {
         path.start > inputs.length || path.len > inputs.length - path.start -> Pages::Refused,
         text.len == 0 || text.start > inputs.length || text.len > inputs.length - text.start -> Pages::Refused,
         path.start < text.start + text.len && text.start < path.start + path.len -> Pages::Refused,
@@ -106,9 +108,9 @@ machine select(
             let issuer: @[u8] = @inputs[path.start..path.start + path.len];
             let target: @[u8] = @paths[requested.start..requested.start + requested.len];
             let original: @[u8] = @inputs[text.start..text.start + text.len];
-            transition |member|::file(library, files, issuer) {
+            match |member|::file(library, files, issuer) {
                 |member|::FileLookup::Found { file } -> {
-                    transition {
+                    match {
                         file.body > file.limit || file.limit > library.length || |views|::view_bytes_equal(issuer, |views|::FieldSpan { offset: 0, length: issuer.length }, target) ->
                             Pages::Refused,
                         !|views|::view_bytes_equal(library, |views|::FieldSpan { offset: file.body, length: file.limit - file.body }, original) ->
@@ -119,7 +121,8 @@ machine select(
                 _ -> Pages::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 // The installed library can exceed the span limit used by the declaration
@@ -136,9 +139,9 @@ machine copy_pages(
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
 ) -> Pages {
-    transition |member|::file(library, files, target) {
+    let outcome: Pages = match |member|::file(library, files, target) {
         |member|::FileLookup::Found { file } -> {
-            transition {
+            match {
                 file.body >= file.limit || file.limit > library.length -> Pages::Refused,
                 !entry(target, @library [file.body..file.limit], pool, scratch) -> Pages::Capacity,
                 !(|local|::store(path, original, pool, scratch, 1) in |local|::Stored::Present) -> {
@@ -161,7 +164,8 @@ machine copy_pages(
             }
         },
         _ -> Pages::Refused
-    }
+    };
+    outcome
 }
 
 machine entry(
@@ -170,7 +174,7 @@ machine entry(
     pool: @mutable [u8],
     scratch: @mutable |local|::Captured
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         source.length > pool.length || name.length > pool.length - source.length -> false,
         |src|::append_bytes(pool, 0, source) != source.length -> false,
         |src|::append_bytes(pool, source.length, name) != source.length + name.length -> false,
@@ -185,5 +189,6 @@ machine entry(
             scratch.used = source.length + name.length;
             true
         }
-    }
+    };
+    outcome
 }

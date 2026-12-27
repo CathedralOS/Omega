@@ -75,9 +75,10 @@ public machine diagnose_function_loop_feature_probes(
         && block_count <= dfs_block.length
         && block_count <= dfs_next.length
         && block_count <= worklist.length
-    reaches none {
+    reaches none
+{
     let entry_idx: u64 = find_block_index(blocks, block_count, entry_block_id, 0u64);
-    match entry_idx < block_count {
+    let outcome: ProbeLoopScratch = match entry_idx < block_count {
         false -> ProbeLoopScratch { has_error: false, diagnostic_count: 0u64 },
         true -> {
             init_arrays(block_count, idom, order_of, visited, innermost_header, innermost_size, 0u64);
@@ -105,7 +106,8 @@ public machine diagnose_function_loop_feature_probes(
             let written: u64 = collect_diagnostics(function_id, blocks, block_count, insts, inst_count, @innermost_header[..], out_diagnostics, 0u64, 0u64);
             ProbeLoopScratch { has_error: false, diagnostic_count: written }
         }
-    }
+    };
+    outcome
 
     machine find_block_index(
         blocks: @[ProbeBlockRow],
@@ -117,15 +119,17 @@ public machine diagnose_function_loop_feature_probes(
         blocks.length && index <= count
         ensures result <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> count,
             true ->
                 match blocks[index].block_id == block_id {
                     true -> index,
                     false -> find_block_index(blocks, count, block_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine init_arrays(
@@ -144,8 +148,9 @@ public machine diagnose_function_loop_feature_probes(
             && count <= innermost_size.length
             && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 idom[index] = count;
@@ -155,7 +160,7 @@ public machine diagnose_function_loop_feature_probes(
                 innermost_size[index] = count +| 1u64;
                 init_arrays(count, idom, order_of, visited, innermost_header, innermost_size, index + 1u64)
             }
-        }
+        };
     }
 
     machine compute_rpo(
@@ -178,7 +183,8 @@ public machine diagnose_function_loop_feature_probes(
             && block_count <= rpo.length
             && entry_idx < block_count
         ensures result <= block_count
-        reaches none {
+        reaches none
+    {
         visited[entry_idx] = true;
         dfs_block[0u64] = entry_idx;
         dfs_next[0u64] = 0u64;
@@ -222,8 +228,9 @@ public machine diagnose_function_loop_feature_probes(
                 && post_len <= block_count
             ensures result <= block_count
             reaches none
-            terminates by budget {
-            transition stack_len > 0u64 && budget > 0u64 {
+            terminates by budget
+        {
+            let outcome: u64 = match stack_len > 0u64 && budget > 0u64 {
                 false -> post_len,
                 true -> {
                     let top: u64 = stack_len - 1u64;
@@ -249,7 +256,8 @@ public machine diagnose_function_loop_feature_probes(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine walk_cur(
@@ -281,11 +289,12 @@ public machine diagnose_function_loop_feature_probes(
                 && budget > 0u64
             ensures result <= block_count
             reaches none
-            terminates by budget {
+            terminates by budget
+        {
             let row: ProbeBlockRow = blocks[cur];
             let edge_off: u64 = dfs_next[top];
             let has_edge: bool8 = edge_off < row.succ_count && row.succ_start <= succ_target_count && edge_off < succ_target_count - row.succ_start;
-            match has_edge {
+            let outcome: u64 = match has_edge {
                 false -> {
                     let next_post: u64 = match post_len < block_count {
                         true -> {
@@ -331,7 +340,8 @@ public machine diagnose_function_loop_feature_probes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine reverse_slice(
@@ -341,8 +351,9 @@ public machine diagnose_function_loop_feature_probes(
         )
             requires count <= values.length && left <= count
             reaches none
-            terminates by count - left {
-            transition left < count {
+            terminates by count - left
+        {
+            match left < count {
                 false -> {},
                 true -> {
                     let right: u64 = (count - 1u64) - left;
@@ -356,7 +367,7 @@ public machine diagnose_function_loop_feature_probes(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -369,8 +380,9 @@ public machine diagnose_function_loop_feature_probes(
     )
         requires rpo_len <= rpo.length && block_count <= order_of.length && index <= rpo_len
         reaches none
-        terminates by rpo_len - index {
-        transition index < rpo_len {
+        terminates by rpo_len - index
+    {
+        match index < rpo_len {
             false -> {},
             true -> {
                 let blk: u64 = rpo[index];
@@ -382,7 +394,7 @@ public machine diagnose_function_loop_feature_probes(
                 };
                 fill_order_of(rpo, rpo_len, order_of, block_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine intersect_dom(
@@ -396,8 +408,9 @@ public machine diagnose_function_loop_feature_probes(
         requires block_count <= idom.length && block_count <= order_of.length && left < block_count && right < block_count
         ensures result < block_count
         reaches none
-        terminates by budget {
-        transition left != right && budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: u64 = match left != right && budget > 0u64 {
             false -> left,
             true -> {
                 let left_ord: u64 = order_of[left];
@@ -419,7 +432,8 @@ public machine diagnose_function_loop_feature_probes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_idom_fixpoint(
@@ -436,8 +450,9 @@ public machine diagnose_function_loop_feature_probes(
         requires block_count <=
         blocks.length && succ_target_count <= succ_targets.length && rpo_len <= rpo.length && block_count <= order_of.length && block_count <= idom.length
         reaches none
-        terminates by iters_left {
-        transition iters_left > 0u64 {
+        terminates by iters_left
+    {
+        match iters_left > 0u64 {
             false -> {},
             true -> {
                 let changed: bool8 = sweep_rpo(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, 1u64, false);
@@ -446,7 +461,7 @@ public machine diagnose_function_loop_feature_probes(
                     true -> compute_idom_fixpoint(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, iters_left - 1u64)
                 }
             }
-        }
+        };
 
         machine sweep_rpo(
             blocks: @[ProbeBlockRow],
@@ -463,8 +478,9 @@ public machine diagnose_function_loop_feature_probes(
             requires block_count <=
             blocks.length && succ_target_count <= succ_targets.length && rpo_len <= rpo.length && block_count <= order_of.length && block_count <= idom.length
             reaches none
-            terminates by rpo_len -| rpo_index {
-            transition rpo_index < rpo_len {
+            terminates by rpo_len -| rpo_index
+        {
+            let outcome: bool8 = match rpo_index < rpo_len {
                 false -> changed,
                 true -> {
                     let target_blk: u64 = rpo[rpo_index];
@@ -493,7 +509,8 @@ public machine diagnose_function_loop_feature_probes(
                     };
                     sweep_rpo(blocks, block_count, succ_targets, succ_target_count, rpo, rpo_len, order_of, idom, rpo_index + 1u64, next_changed)
                 }
-            }
+            };
+            outcome
         }
 
         machine meet_predecessors(
@@ -517,8 +534,9 @@ public machine diagnose_function_loop_feature_probes(
                 && candidate <= block_count
             ensures result <= block_count
             reaches none
-            terminates by block_count - pred_idx {
-            transition pred_idx < block_count {
+            terminates by block_count - pred_idx
+        {
+            let outcome: u64 = match pred_idx < block_count {
                 false -> candidate,
                 true -> {
                     let has_edge: bool8 = block_has_successor(blocks, block_count, succ_targets, succ_target_count, pred_idx, blocks[target_blk].block_id);
@@ -533,7 +551,8 @@ public machine diagnose_function_loop_feature_probes(
                     };
                     meet_predecessors(blocks, block_count, succ_targets, succ_target_count, order_of, idom, target_blk, pred_idx + 1u64, next_cand)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -547,9 +566,10 @@ public machine diagnose_function_loop_feature_probes(
     ) -> bool8
         requires block_count <=
         blocks.length && succ_target_count <= succ_targets.length && source_idx < block_count
-        reaches none {
+        reaches none
+    {
         let row: ProbeBlockRow = blocks[source_idx];
-        match row.succ_start <= succ_target_count && row.succ_count <= succ_target_count - row.succ_start {
+        transition row.succ_start <= succ_target_count && row.succ_count <= succ_target_count - row.succ_start {
             false -> false,
             true -> scan(succ_targets, succ_target_count, row.succ_start, row.succ_count, target_id, 0u64)
         }
@@ -564,15 +584,17 @@ public machine diagnose_function_loop_feature_probes(
         ) -> bool8
             requires target_count <= targets.length && start <= target_count && count <= target_count - start && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: bool8 = match offset < count {
                 false -> false,
                 true ->
                     match targets[start + offset] == needle {
                         true -> true,
                         false -> scan(targets, target_count, start, count, needle, offset + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -587,8 +609,9 @@ public machine diagnose_function_loop_feature_probes(
     ) -> bool8
         requires block_count <= idom.length && block_count <= order_of.length && node < block_count
         reaches none
-        terminates by steps {
-        match order_of[node] >= block_count {
+        terminates by steps
+    {
+        let outcome: bool8 = match order_of[node] >= block_count {
             true -> false,
             false ->
                 match node == dominator {
@@ -605,7 +628,8 @@ public machine diagnose_function_loop_feature_probes(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine clear_bools(
@@ -615,14 +639,15 @@ public machine diagnose_function_loop_feature_probes(
     )
         requires count <= buf.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buf[index] = false;
                 clear_bools(buf, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine process_back_edges(
@@ -653,8 +678,9 @@ public machine diagnose_function_loop_feature_probes(
             && block_count <= innermost_size.length
             && rpo_idx <= rpo_len
         reaches none
-        terminates by rpo_len - rpo_idx {
-        transition rpo_idx < rpo_len {
+        terminates by rpo_len - rpo_idx
+    {
+        match rpo_idx < rpo_len {
             false -> {},
             true -> {
                 let header: u64 = rpo[rpo_idx];
@@ -695,7 +721,7 @@ public machine diagnose_function_loop_feature_probes(
                     rpo_idx + 1u64
                 )
             }
-        }
+        };
 
         machine process_header(
             blocks: @[ProbeBlockRow],
@@ -724,7 +750,8 @@ public machine diagnose_function_loop_feature_probes(
                 && block_count <= innermost_header.length
                 && block_count <= innermost_size.length
                 && header < block_count
-            reaches none {
+            reaches none
+        {
             clear_bools(body_mark, block_count, 0u64);
             let loop_size: u64 = collect_all_tails(
                 blocks,
@@ -742,7 +769,7 @@ public machine diagnose_function_loop_feature_probes(
                 0u64,
                 0u64
             );
-            match loop_size > 0u64 {
+            transition loop_size > 0u64 {
                 true -> apply_innermost(@body_mark[..], block_count, header, loop_size, innermost_header, innermost_size, 0u64),
                 false -> {}
             }
@@ -775,8 +802,9 @@ public machine diagnose_function_loop_feature_probes(
                 && header < block_count
                 && tail_rpo_idx <= rpo_len
             reaches none
-            terminates by rpo_len - tail_rpo_idx {
-            transition tail_rpo_idx < rpo_len {
+            terminates by rpo_len - tail_rpo_idx
+        {
+            let outcome: u64 = match tail_rpo_idx < rpo_len {
                 false -> size_so_far,
                 true -> {
                     let tail: u64 = rpo[tail_rpo_idx];
@@ -836,7 +864,8 @@ public machine diagnose_function_loop_feature_probes(
                         next_size
                     )
                 }
-            }
+            };
+            outcome
         }
 
         machine expand_body(
@@ -859,8 +888,9 @@ public machine diagnose_function_loop_feature_probes(
                 && block_count <= worklist.length
                 && work_len <= block_count
             reaches none
-            terminates by budget {
-            transition work_len > 0u64 && budget > 0u64 {
+            terminates by budget
+        {
+            let outcome: u64 = match work_len > 0u64 && budget > 0u64 {
                 false -> loop_size,
                 true -> {
                     let top: u64 = work_len - 1u64;
@@ -896,7 +926,8 @@ public machine diagnose_function_loop_feature_probes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine push_preds(
@@ -922,8 +953,9 @@ public machine diagnose_function_loop_feature_probes(
                 && pred_idx <= block_count
             ensures result.work_len <= block_count
             reaches none
-            terminates by block_count - pred_idx {
-            transition pred_idx < block_count {
+            terminates by block_count - pred_idx
+        {
+            let outcome: ExpandResult = match pred_idx < block_count {
                 false -> ExpandResult { work_len: work_len, loop_size: loop_size },
                 true -> {
                     let can_add: bool8 = order_of[pred_idx] < block_count && !body_mark[pred_idx] && work_len < block_count && block_has_successor(
@@ -960,7 +992,8 @@ public machine diagnose_function_loop_feature_probes(
                         pred_idx + 1u64
                     )
                 }
-            }
+            };
+            outcome
         }
 
         machine apply_innermost(
@@ -974,8 +1007,9 @@ public machine diagnose_function_loop_feature_probes(
         )
             requires block_count <= body_mark.length && block_count <= innermost_header.length && block_count <= innermost_size.length && index <= block_count
             reaches none
-            terminates by block_count - index {
-            transition index < block_count {
+            terminates by block_count - index
+        {
+            match index < block_count {
                 false -> {},
                 true -> {
                     let cur_size: u64 = innermost_size[index];
@@ -990,7 +1024,7 @@ public machine diagnose_function_loop_feature_probes(
                     };
                     apply_innermost(body_mark, block_count, header, loop_size, innermost_header, innermost_size, index + 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1008,8 +1042,9 @@ public machine diagnose_function_loop_feature_probes(
         requires block_count <=
         blocks.length && inst_count <= insts.length && block_count <= innermost_header.length && blk_idx <= block_count
         reaches none
-        terminates by block_count - blk_idx {
-        transition blk_idx < block_count {
+        terminates by block_count - blk_idx
+    {
+        let outcome: u64 = match blk_idx < block_count {
             false -> written,
             true -> {
                 let hdr_idx: u64 = innermost_header[blk_idx];
@@ -1033,7 +1068,8 @@ public machine diagnose_function_loop_feature_probes(
                 };
                 collect_diagnostics(function_id, blocks, block_count, insts, inst_count, innermost_header, out_diagnostics, blk_idx + 1u64, next_written)
             }
-        }
+        };
+        outcome
 
         machine scan_block_insts(
             function_id: u64,
@@ -1049,8 +1085,9 @@ public machine diagnose_function_loop_feature_probes(
         ) -> u64
             requires inst_count <= insts.length && inst_start <= inst_count && count <= inst_count - inst_start && offset <= count
             reaches none
-            terminates by count - offset {
-            transition offset < count {
+            terminates by count - offset
+        {
+            let outcome: u64 = match offset < count {
                 false -> written,
                 true -> {
                     let row: ProbeInstRow = insts[inst_start + offset];
@@ -1069,7 +1106,8 @@ public machine diagnose_function_loop_feature_probes(
                     };
                     scan_block_insts(function_id, header_id, block_id, insts, inst_count, inst_start, count, out_diagnostics, offset + 1u64, next_written)
                 }
-            }
+            };
+            outcome
         }
     }
 }

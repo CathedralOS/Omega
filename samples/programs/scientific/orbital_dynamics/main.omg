@@ -64,10 +64,10 @@ machine main(
         requires count == count && count >= 1.0 && count <= 4096.0
         terminates? {
         let steps: i32 = |float_operations|::I32::from_f64(count);
-        transition |float_operations|::F64::from_i32(steps) == count {
+        match |float_operations|::F64::from_i32(steps) == count {
             true -> configure(main, steps),
             false -> range(main)
-        }
+        };
     }
 
     machine configure(

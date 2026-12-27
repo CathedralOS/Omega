@@ -210,13 +210,14 @@ public machine inputs_contains_sorted_build_file(
     target_start: u64,
     target_len: u64
 ) -> bool8 {
-    match target_start <= pool.length && target_len <= pool.length - target_start {
+    let outcome: bool8 = match target_start <= pool.length && target_len <= pool.length - target_start {
         false -> false,
         true -> {
             let entries: [|bi_simp|::PathSlice; 1] = [|bi_simp|::PathSlice { start: entry_start, len: entry_len }];
             |bi_simp|::contains_sorted_build_file(pool, @entries[..], 1u64, |bi_simp|::PathSlice { start: target_start, len: target_len })
         }
-    }
+    };
+    outcome
 }
 
 public machine inputs_snapshot_compare_spans(

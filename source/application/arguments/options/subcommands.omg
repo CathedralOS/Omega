@@ -88,22 +88,24 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index {
-    match index < left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index < left.length {
         false -> true,
         true ->
             match left[index] == right[index] {
                 false -> false,
                 true -> bytes_equal_loop(left, right, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         false -> false,
         true -> bytes_equal_loop(left, right, 0u64)
     }
@@ -112,7 +114,7 @@ public machine bytes_equal(
 machine ascii_lower(
     byte: u8
 ) -> u8 {
-    match byte >= 65u8 && byte <= 90u8 {
+    transition byte >= 65u8 && byte <= 90u8 {
         true -> byte + 32u8,
         false -> byte
     }
@@ -129,15 +131,17 @@ machine is_trimmed_non_empty_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    match index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index < bytes.length {
         false -> false,
         true ->
             match is_ascii_whitespace(bytes[index]) {
                 false -> true,
                 true -> is_trimmed_non_empty_loop(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine is_trimmed_non_empty(
@@ -151,7 +155,7 @@ public machine classify_package_guide_topic(
     has_extra: bool8,
     topic: @[u8]
 ) -> PackageGuideTopic {
-    match has_topic {
+    let outcome: PackageGuideTopic = match has_topic {
         false -> PackageGuideTopic::Overview,
         true ->
             match has_extra {
@@ -170,14 +174,15 @@ public machine classify_package_guide_topic(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_package_option_for_kind(
     kind: PackageCommandKind,
     option: PackageOptionKind
 ) -> PackageArgumentStatus {
-    match option {
+    let outcome: PackageArgumentStatus = match option {
         PackageOptionKind::Rev ->
             match kind {
                 PackageCommandKind::Install -> PackageArgumentStatus::Valid,
@@ -198,7 +203,8 @@ public machine validate_package_option_for_kind(
                 PackageCommandKind::Install -> PackageArgumentStatus::Valid,
                 PackageCommandKind::Update -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::AsOnlyInstall }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_package_positional(
@@ -207,7 +213,7 @@ public machine validate_package_positional(
     is_empty: bool8,
     is_duplicate: bool8
 ) -> PackageArgumentStatus {
-    match {
+    transition {
         is_empty -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::EmptyPositional },
         kind in PackageCommandKind::Install && existing_count > 0 -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::InstallMultipleSources },
         kind in PackageCommandKind::Update && is_duplicate -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DuplicatePositional },
@@ -229,7 +235,7 @@ public machine validate_package_command_combination(
     has_targets: bool8
 ) -> PackageArgumentStatus {
     let has_selection: bool8 = positional_count > 0u64 || has_revision || has_alias || has_package || has_build_inputs || has_targets;
-    match {
+    transition {
         discard_review && has_grants -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DiscardReviewWithGrants },
         resume && discard_review -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::ResumeAndDiscardReview },
         discard_review && accept_all -> PackageArgumentStatus::Rejected { issue: PackageArgumentIssue::DiscardReviewAndAcceptAll },
@@ -244,7 +250,7 @@ public machine classify_audit_source_kind(
     bytes: @[u8]
 ) -> AuditSourceKind {
     let local_bytes: [u8; 5] = [108u8, 111u8, 99u8, 97u8, 108u8];
-    match bytes_equal(bytes, @local_bytes[..]) {
+    let outcome: AuditSourceKind = match bytes_equal(bytes, @local_bytes[..]) {
         true -> AuditSourceKind::Local,
         false -> {
             let git_bytes: [u8; 3] = [103u8, 105u8, 116u8];
@@ -253,13 +259,14 @@ public machine classify_audit_source_kind(
                 false -> AuditSourceKind::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_psi_extension(
     bytes: @[u8]
 ) -> bool8 {
-    match bytes.length < 5u64 {
+    let outcome: bool8 = match bytes.length < 5u64 {
         true -> false,
         false -> {
             let dot_index: u64 = bytes.length - 4u64;
@@ -275,14 +282,15 @@ public machine has_psi_extension(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_source_subcommand(
     present: bool8,
     token: @[u8]
 ) -> SourceSubcommand {
-    transition {
+    let outcome: SourceSubcommand = match {
         !present -> SourceSubcommand::Missing,
         bytes_equal(token, "parse") -> SourceSubcommand::Parse,
         bytes_equal(token, "format") -> SourceSubcommand::Format,
@@ -291,14 +299,15 @@ public machine classify_source_subcommand(
         bytes_equal(token, "rewrite") -> SourceSubcommand::Rewrite,
         bytes_equal(token, "--help") -> SourceSubcommand::Help,
         _ -> SourceSubcommand::Unknown
-    }
+    };
+    outcome
 }
 
 public machine validate_run_target_name(
     bytes: @[u8]
 ) -> RunTargetStatus {
     let offline_flag: [u8; 9] = [45u8, 45u8, 111u8, 102u8, 102u8, 108u8, 105u8, 110u8, 101u8];
-    match bytes_equal(bytes, @offline_flag[..]) {
+    let outcome: RunTargetStatus = match bytes_equal(bytes, @offline_flag[..]) {
         true -> RunTargetStatus::OfflineUnsupported,
         false ->
             match bytes.length == 0u64 {
@@ -309,7 +318,8 @@ public machine validate_run_target_name(
                         false -> RunTargetStatus::Valid
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_grant_service(
@@ -317,21 +327,9 @@ public machine classify_grant_service(
     name: @[u8]
 ) -> GrantService {
     let program_launch: [u8; 13] = [
-        80u8,
-        114u8,
-        111u8,
-        103u8,
-        114u8,
-        97u8,
-        109u8,
-        76u8,
-        97u8,
-        117u8,
-        110u8,
-        99u8,
-        104u8
+        80u8, 114u8, 111u8, 103u8, 114u8, 97u8, 109u8, 76u8, 97u8, 117u8, 110u8, 99u8, 104u8
     ];
-    match bytes_equal(name, @program_launch[..]) {
+    let outcome: GrantService = match bytes_equal(name, @program_launch[..]) {
         true -> GrantService::ProgramLaunch,
         false ->
             match scope {
@@ -344,7 +342,8 @@ public machine classify_grant_service(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_program_modifier(
@@ -355,7 +354,7 @@ public machine validate_program_modifier(
     already_has_timeout: bool8,
     timeout_valid: bool8
 ) -> ProgramModifierStatus {
-    match has_binding {
+    let outcome: ProgramModifierStatus = match has_binding {
         false -> ProgramModifierStatus::MissingPrecedingBinding,
         true ->
             match is_artifact_store {
@@ -378,5 +377,6 @@ public machine validate_program_modifier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

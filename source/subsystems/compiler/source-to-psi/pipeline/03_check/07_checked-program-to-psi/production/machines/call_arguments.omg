@@ -33,7 +33,7 @@ machine parameter_type(
     formals: Formals,
     index: u64
 ) -> u32 {
-    match formals {
+    let outcome: u32 = match formals {
         Formals::Requirement { first, declare as _ } -> {
             let slot: u64 = first +| index;
             match slot < typed.pool.args.length && slot < (typed.pool.args_count as u64) {
@@ -48,7 +48,8 @@ machine parameter_type(
                 false -> |types|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 // The signature retains the written order while the wire stores values
@@ -73,7 +74,7 @@ public machine append(
         Formals::Parameters { first as _ } -> false
     };
     let order: u64 = input.boundary_param_order_count;
-    transition {
+    let outcome: bool8 = match {
         index == rows.count -> true,
         source >= program.args.length || source >= (program.arg_count as u64) -> false,
         _ -> {
@@ -82,7 +83,7 @@ public machine append(
             let ty: u32 = parameter_type(typed, program, rows.formals, index);
             let carrier: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, ty);
             let primitive: bool8 = |storage|::value_scalar(carrier);
-            transition {
+            match {
                 value == 0 || value > rows.instruction || slot >= program.insts.length || slot >= carriers.length || slot >= values.length || slot >= places.length ->
                     false,
                 |types|::is_erased_data_type(typed, ty) -> append(typed, program, values, carriers, places, moves, input, rows, index + 1),
@@ -110,7 +111,8 @@ public machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scalar_argument(
@@ -120,7 +122,7 @@ machine scalar_argument(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let at: u64 = input.arg_count;
-    transition {
+    let outcome: bool8 = match {
         value == 0 -> false,
         !|codec|::has_room(input, at, input.args.length) || at >= input.args.length -> false,
         // Boundary formals have a public type even when passed as SSA scalars.
@@ -131,7 +133,8 @@ machine scalar_argument(
             input.arg_count = at + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine owned_argument(
@@ -166,7 +169,7 @@ machine structural_argument(
     let at: u64 = input.struct_arg_count;
     let param: u64 = input.boundary_struct_param_count;
     let position: u64 = param -| rows.first_param;
-    transition {
+    let outcome: bool8 = match {
         place.id == 0 || access == 0 -> false,
         place.access != access && !((access == |tags|::ACCESS_SHARED_BORROW || access == |tags|::ACCESS_WRITE_ONLY_BORROW) && place.access == |tags|::ACCESS_MUTABLE_BORROW) ->
             false,
@@ -175,7 +178,7 @@ machine structural_argument(
         declare && (param >= input.boundary_struct_params.length || position >= |codec|::CANONICAL_MAX_BOUNDARY_STRUCT_PARAMS) -> false,
         _ -> {
             let id: u64 = place.storage;
-            transition {
+            match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> false,
                 // The argument carries ownership. A conserved claim would
                 // also need an explicit transfer record on the call.
@@ -205,7 +208,8 @@ machine structural_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both direct and boundary calls use the same scalar/structural partition.
@@ -224,7 +228,7 @@ public machine finish(
     let count: u64 = input.struct_arg_count -| rows.first_struct;
     let unit: bool8 = result.id == 0;
     let boundary: bool8 = rows.formals in Formals::Requirement;
-    transition {
+    let outcome: Emitted = match {
         !|codec|::has_room(input, target, input.ops.length) -> Emitted { .. },
         id == 0 || target >= input.ops.length || input.arg_count < start || input.struct_arg_count < rows.first_struct -> Emitted { .. },
         rows.first_struct > |codec|::CANONICAL_MAX_STRUCT_ARGS || count > |codec|::CANONICAL_MAX_DECL_MIXED_PARAMS -> Emitted { .. },
@@ -279,7 +283,8 @@ public machine finish(
             input.op_count = target + 1;
             Emitted { ok: true, .. }
         }
-    }
+    };
+    outcome
 }
 
 public data Emitted [copy] {
@@ -303,7 +308,7 @@ public machine direct(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> Emitted {
     let id: u64 = |ir|::find_machine_by_spec(program, inst.arg_a) as u64;
-    transition {
+    let outcome: Emitted = match {
         inst.selection != 0 || id == 0 || id >(program.machine_count as u64) || id > program.machines.length -> Emitted { .. },
         inst.arg_b > program.arg_count || (program.arg_count as u64) > program.args.length -> Emitted { .. },
         _ -> {
@@ -325,14 +330,15 @@ public machine direct(
                 true -> inst.type_id == callee.return_type,
                 false -> |scalar|::same_type(result.scalar_type, callee_carrier)
             };
-            transition {
+            match {
                 !valid || inst.imm_u64 != (callee.param_count as u64) -> Emitted { .. },
                 !append(typed, program, values, carriers, places, moves, input, rows, 0) -> Emitted { .. },
                 // Resolve the signature locally. Only the emitted target is module-relative.
                 _ -> finish(input, rows, start, operation, |machine_order|::published(numbering, id), result, storage_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A forward or recursive call may precede the callee's published contract.
@@ -363,7 +369,7 @@ public machine bind_requirements_with_boundaries(
     input: @mutable |codec|::CanonicalPublishInput,
     callers: @[Caller]
 ) -> bool8 {
-    transition program.boundary_provider_selection_count <= program.boundary_provider_selections.length {
+    let outcome: bool8 = match program.boundary_provider_selection_count <= program.boundary_provider_selections.length {
         false -> false,
         true -> {
             let bps_s: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
@@ -377,7 +383,8 @@ public machine bind_requirements_with_boundaries(
                 callers
             )
         }
-    }
+    };
+    outcome
 }
 
 machine bind_requirements_inner(
@@ -416,12 +423,12 @@ machine bind_requirements_inner(
         boundary_id: u64
     ) -> u64 {
         let slot: u64 = boundary_id -| 1u64;
-        transition {
+        let outcome: u64 = match {
             boundary_id == 0u64 || slot >= applications.length -> 0u64,
             _ -> {
                 let app_id: u64 = applications[slot] as u64;
                 let app_slot: u64 = app_id -| 1u64;
-                transition {
+                match {
                     app_id == 0u64 || app_id > boundary_app_count || app_slot >= boundary_apps.length -> 0u64,
                     _ -> {
                         let member: u32 = boundary_apps[app_slot].symbol;
@@ -434,7 +441,8 @@ machine bind_requirements_inner(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bodies(
@@ -450,18 +458,19 @@ machine bind_requirements_inner(
         requires index <= callers.length
         terminates by callers.length - index
     {
-        transition index == callers.length {
+        let outcome: bool8 = match index == callers.length {
             true -> true,
             false -> {
                 let caller: Caller = callers[index];
-                transition {
+                match {
                     caller.first > caller.end || caller.end > input.op_count || caller.end > input.ops.length || caller.next_obligation == 0 -> false,
                     caller.has_calls && !operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, caller.first, caller.end, caller.next_obligation) ->
                         false,
                     _ -> bodies(selections, boundary_apps, boundary_app_count, numbering, applications, input, callers, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine operations(
@@ -478,11 +487,11 @@ machine bind_requirements_inner(
         requires slot <= end && end <= input.ops.length
         terminates by end - slot
     {
-        transition slot == end {
+        let outcome: bool8 = match slot == end {
             true -> true,
             false -> {
                 let op_kind: u8 = input.ops[slot].kind;
-                transition op_kind != |scalar|::SCALAR_CALL && op_kind != |scalar|::UNIT_CALL && op_kind != |codec|::OP_STRUCTURAL_DISPATCH {
+                match op_kind != |scalar|::SCALAR_CALL && op_kind != |scalar|::UNIT_CALL && op_kind != |codec|::OP_STRUCTURAL_DISPATCH {
                     true -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                     false -> {
                         let operation: |scalar|::ScalarOperation = input.ops[slot];
@@ -496,7 +505,7 @@ machine bind_requirements_inner(
                             true -> direct_id,
                             false -> boundary_callee(selections, boundary_apps, boundary_app_count, numbering, applications, boundary_id)
                         };
-                        transition {
+                        match {
                             id == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                             id > input.machine_count || id > input.machines.length || input.machines[id - 1].id != id -> false,
                             _ -> {
@@ -519,7 +528,7 @@ machine bind_requirements_inner(
                                     },
                                     false -> {}
                                 };
-                                transition {
+                                match {
                                     count == 0 -> operations(selections, boundary_apps, boundary_app_count, numbering, applications, input, slot + 1, end, next),
                                     count > 18446744073709551615u64 - next -> false,
                                     !attach(input, slot, operation, next, count) -> false,
@@ -530,7 +539,8 @@ machine bind_requirements_inner(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Direct scalar calls keep the same run of IDs on both sides of the
@@ -546,7 +556,7 @@ machine bind_requirements_inner(
     {
         let row: u64 = operation.constant;
         let first: u64 = input.struct_id_count;
-        transition {
+        let outcome: bool8 = match {
             operation.requirements.count != 0 || slot >= input.ops.length -> false,
             |scalar|::direct_call(operation.kind) -> {
                 input.ops[slot].requirements.first = next;
@@ -565,7 +575,8 @@ machine bind_requirements_inner(
                 input.struct_id_count = first + count;
                 ids(@mutable input.struct_ids[first..first + count], next, 0)
             }
-        }
+        };
+        outcome
     }
 
     machine ids(
@@ -576,13 +587,14 @@ machine bind_requirements_inner(
         requires index <= output.length
         terminates by output.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == output.length -> true,
             first == 0 || index > 18446744073709551615u64 - first -> false,
             _ -> {
                 output[index] = first + index;
                 ids(output, first, index + 1)
             }
-        }
+        };
+        outcome
     }
 }

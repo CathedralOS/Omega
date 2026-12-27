@@ -128,7 +128,7 @@ machine logical_kind_eq(
     left: LogicalKind,
     right: LogicalKind
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         LogicalKind::Conjunction ->
             match right {
                 LogicalKind::Conjunction -> true,
@@ -144,7 +144,8 @@ machine logical_kind_eq(
                 LogicalKind::Implication -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine rotl64_5(
@@ -173,14 +174,16 @@ public machine hash_logical(
         handle: u64
     ) -> u64
         requires index <= children.length
-        terminates by children.length - index {
-        transition index < children.length {
+        terminates by children.length - index
+    {
+        let outcome: u64 = match index < children.length {
             true -> {
                 let stepped: u64 = (rotl64_5(handle) ^ (children[index] as u64)) *% LOGICAL_HASH_MIX;
                 mix_children(children, index + 1u64, stepped)
             },
             false -> handle
-        }
+        };
+        outcome
     }
 }
 
@@ -193,8 +196,9 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left < right {
+    ensures result <= left && result <= right
+{
+    transition left < right {
         true -> left,
         false -> right
     }
@@ -212,7 +216,7 @@ public machine logical_table_intern_atom_into(
     let term_cap: u64 = min_u64(term_present.length, term_handles.length);
     let limit: u64 = min_u64(counts.atom_len, atom_cap);
     let found: LogicalInternResult = find_atom(@atom_ids[..], @atom_keys[..], limit, atom_id, 0u64);
-    match found.existed {
+    let outcome: LogicalInternResult = match found.existed {
         true -> found,
         false ->
             match counts.atom_len >= atom_cap || (counts.next_key as u64) >= term_cap || counts.next_key == 4294967295u32 {
@@ -229,7 +233,8 @@ public machine logical_table_intern_atom_into(
                     LogicalInternResult { status: LOGICAL_OK, key: key, existed: false }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_atom(
         ids: @[u32],
@@ -239,15 +244,17 @@ public machine logical_table_intern_atom_into(
         index: u64
     ) -> LogicalInternResult
         requires limit <= ids.length && limit <= keys.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: LogicalInternResult = match index < limit {
             true ->
                 match ids[index] == atom_id {
                     true -> LogicalInternResult { status: LOGICAL_OK, key: keys[index], existed: true },
                     false -> find_atom(ids, keys, limit, atom_id, index + 1u64)
                 },
             false -> LogicalInternResult { status: LOGICAL_OK, key: 0u32, existed: false }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,15 +267,17 @@ machine pool_slice_equals(
     requires start <= pool.length
     requires children.length <= pool.length - start
     requires index <= children.length
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    let outcome: bool8 = match index < children.length {
         true ->
             match pool[start + index] == children[index] {
                 true -> pool_slice_equals(pool, start, children, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_to_pool(
@@ -280,14 +289,15 @@ machine copy_to_pool(
     requires dst_start <= pool.length
     requires children.length <= pool.length - dst_start
     requires index <= children.length
-    terminates by children.length - index {
-    transition index < children.length {
+    terminates by children.length - index
+{
+    match index < children.length {
         true -> {
             pool[dst_start + index] = children[index];
             copy_to_pool(pool, dst_start, children, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `LogicalTable::intern_logical` with exact open-addressed linear probing
@@ -306,7 +316,7 @@ public machine logical_table_intern_logical_into(
         LogicalKind::Implication -> children.length == 2u64,
         _ -> children.length >= 2u64
     };
-    match valid_arity {
+    let outcome: LogicalInternResult = match valid_arity {
         false -> LogicalInternResult { status: LOGICAL_ERR_ARITY, key: 0u32, existed: false },
         true ->
             match logical_buckets.length == 0u64 {
@@ -331,7 +341,8 @@ public machine logical_table_intern_logical_into(
                     )
                 }
             }
-    }
+    };
+    outcome
 
     machine probe(
         key_pool: @mutable [u32],
@@ -350,8 +361,9 @@ public machine logical_table_intern_logical_into(
         requires logical_buckets.length > 0u64
         requires slot < logical_buckets.length
         requires term_cap <= term_present.length && term_cap <= term_handles.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: LogicalInternResult = match remaining > 0u64 {
             true -> {
                 let bucket: u32 = logical_buckets[slot];
                 match bucket == 0u32 {
@@ -436,7 +448,8 @@ public machine logical_table_intern_logical_into(
                 }
             },
             false -> LogicalInternResult { status: LOGICAL_ERR_TABLE_FULL, key: 0u32, existed: false }
-        }
+        };
+        outcome
     }
 }
 
@@ -446,7 +459,7 @@ public machine logical_table_get_term_slice(
     syntax_key: u32
 ) -> LogicalTermLookup {
     let index: u64 = syntax_key as u64;
-    match index < term_present.length && index < term_handles.length && term_present[index] {
+    transition index < term_present.length && index < term_handles.length && term_present[index] {
         true -> LogicalTermLookup { found: true, term: term_handles[index] },
         false -> LogicalTermLookup { found: false, term: 0u32 }
     }
@@ -459,7 +472,7 @@ public machine logical_table_publish_term_into(
     term_handle: u32
 ) -> bool8 {
     let index: u64 = syntax_key as u64;
-    match index < term_present.length && index < term_handles.length {
+    let outcome: bool8 = match index < term_present.length && index < term_handles.length {
         true ->
             match term_present[index] {
                 true -> term_handles[index] == term_handle,
@@ -470,7 +483,8 @@ public machine logical_table_publish_term_into(
                 }
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine make_denote_result(
@@ -514,7 +528,7 @@ public machine denote_logical_dag_into(
 ) -> LogicalDenoteResult {
     let work_cap: u64 = min_u64(work_is_close.length, min_u64(work_arg0.length, work_arg1.length));
     let val_cap: u64 = min_u64(val_keys.length, val_terms.length);
-    match (root_node as u64) >= nodes.length {
+    let outcome: LogicalDenoteResult = match (root_node as u64) >= nodes.length {
         true -> make_denote_result(LOGICAL_ERR_INVALID_NODE, 0u32, 0u32, 0u64, 0u64),
         false ->
             match work_cap == 0u64 || val_cap == 0u64 {
@@ -550,7 +564,8 @@ public machine denote_logical_dag_into(
                     )
                 }
             }
-    }
+    };
+    outcome
 
     machine push_children_rev(
         edges: @[u32],
@@ -566,8 +581,9 @@ public machine denote_logical_dag_into(
         requires work_cap <= work_is_close.length && work_cap <= work_arg0.length && work_cap <= work_arg1.length
         requires wsp <= work_cap
         ensures result <= work_cap
-        terminates by end_offset - start {
-        transition start < end_offset && wsp < work_cap {
+        terminates by end_offset - start
+    {
+        let outcome: u64 = match start < end_offset && wsp < work_cap {
             true -> {
                 let prev_end: u64 = end_offset - 1u64;
                 work_is_close[wsp] = false;
@@ -576,7 +592,8 @@ public machine denote_logical_dag_into(
                 push_children_rev(edges, start, prev_end, work_is_close, work_arg0, work_arg1, work_cap, wsp + 1u64)
             },
             false -> wsp
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -608,8 +625,9 @@ public machine denote_logical_dag_into(
         requires val_cap <= val_keys.length && val_cap <= val_terms.length
         requires work_cap > 0u64 && val_cap > 0u64
         requires wsp <= work_cap && vsp <= val_cap
-        terminates by remaining {
-        transition wsp == 0u64 {
+        terminates by remaining
+    {
+        let outcome: LogicalDenoteResult = match wsp == 0u64 {
             true ->
                 match vsp == 1u64 {
                     true -> make_denote_result(LOGICAL_OK, val_keys[0u64], val_terms[0u64], hits, synth),
@@ -870,7 +888,8 @@ public machine denote_logical_dag_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -894,8 +913,9 @@ public machine neutral_atom_is_two(
         ty: u32,
         apps: u64
     ) -> bool8
-        terminates by apps {
-        transition apps > 0u64 {
+        terminates by apps
+    {
+        let outcome: bool8 = match apps > 0u64 {
             true -> {
                 let index: u64 = ty as u64;
                 match index < nodes.length && nodes[index].tag == BTERM_PI {
@@ -904,7 +924,8 @@ public machine neutral_atom_is_two(
                 }
             },
             false -> ty == two_handle
-        }
+        };
+        outcome
     }
 
     machine unwind(
@@ -916,8 +937,9 @@ public machine neutral_atom_is_two(
         remaining: u64
     ) -> bool8
         requires remaining <= max_depth
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             true -> {
                 let index: u64 = current as u64;
                 match index < nodes.length {
@@ -945,7 +967,8 @@ public machine neutral_atom_is_two(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -986,8 +1009,9 @@ public machine boolean_eval_into(
     ) -> BooleanEvalResult
         requires cont_cap <= cont_kind.length && cont_cap <= cont_a.length && cont_cap <= cont_b.length
         requires csp <= cont_cap
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: BooleanEvalResult = match remaining == 0u64 {
             true -> BooleanEvalResult {
                     kind: BooleanEvalKind::Unsupported,
                     blocked_handle: 0u32,
@@ -1189,7 +1213,8 @@ public machine boolean_eval_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1207,13 +1232,14 @@ public machine first_boolean_atom_into(
     cont_a: @mutable [u32],
     cont_b: @mutable [u32]
 ) -> FirstAtomResult {
-    match stack.length == 0u64 {
+    let outcome: FirstAtomResult = match stack.length == 0u64 {
         true -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: budget },
         false -> {
             stack[0u64] = term;
             search(nodes, decls, two_handle, stack, 1u64, cont_kind, cont_a, cont_b, budget)
         }
-    }
+    };
+    outcome
 
     machine search(
         nodes: @[BoolTermNode],
@@ -1227,8 +1253,9 @@ public machine first_boolean_atom_into(
         remaining: u64
     ) -> FirstAtomResult
         requires sp <= stack.length
-        terminates by remaining {
-        transition sp > 0u64 && remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: FirstAtomResult = match sp > 0u64 && remaining > 0u64 {
             true -> {
                 let top: u64 = sp - 1u64;
                 let current: u32 = stack[top];
@@ -1322,7 +1349,8 @@ public machine first_boolean_atom_into(
                 }
             },
             false -> FirstAtomResult { found: false, atom_handle: 0u32, remaining_budget: remaining }
-        }
+        };
+        outcome
     }
 }
 
@@ -1338,7 +1366,7 @@ public machine boolean_negation_complement_match(
 ) -> ComplementMatchResult {
     let p_idx: u64 = prem_handle as u64;
     let g_idx: u64 = goal_handle as u64;
-    match p_idx < nodes.length && g_idx < nodes.length {
+    let outcome: ComplementMatchResult = match p_idx < nodes.length && g_idx < nodes.length {
         true -> {
             let position: BoolTermNode = nodes[p_idx];
             let group: BoolTermNode = nodes[g_idx];
@@ -1375,5 +1403,6 @@ public machine boolean_negation_complement_match(
             }
         },
         false -> ComplementMatchResult { matched: false, subject_handle: 0u32, negated_true: false }
-    }
+    };
+    outcome
 }

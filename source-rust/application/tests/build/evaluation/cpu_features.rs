@@ -20,10 +20,10 @@ fn arm_feature_guard_proves_only_its_true_edge_and_runs_on_the_host_stack() {
     let source = r#"use {omega}/language/core/hardware/aarch64.omg as chip;
 machine guarded() requires |chip|::cpu_supports(|chip|::Feature::DotProd) {}
 machine main() {
-    transition |chip|::cpu_supports(|chip|::Feature::DotProd) {
+    match |chip|::cpu_supports(|chip|::Feature::DotProd) {
         true -> guarded(),
         false -> done()
-    }
+    };
     machine done() {}
 }"#;
     let project = project::stage(
@@ -108,7 +108,7 @@ machine main() { guarded(); }"#;
     let dispatch = source.replace(
         "guarded();",
         &format!(
-            "transition {probe} {{ true -> done(), false -> bad() }}
+            "match {probe} {{ true -> done(), false -> bad() }};
         machine done() {{}}
         machine bad() crashes Trap {{ crash Trap; }}"
         ),
@@ -334,16 +334,16 @@ fn cpu_feature_obligations_cover_packed_instructions_and_calls() {
     let build = include_str!("../../fixtures/cpu_features/positive/guarded_simd/build.omg");
     let query = "|x86|::cpu_supports(|x86|::Feature::Avx2)";
     let unguarded = source.replace(&format!("requires {query}"), "");
-    let unrelated = source.replace(&format!("transition {query}"), "transition true");
+    let unrelated = source.replace(&format!("match {query}"), "match true");
     let implied = source.replace(
-        &format!("transition {query}"),
-        "transition |x86|::cpu_supports(|x86|::Feature::Avx512f)",
+        &format!("match {query}"),
+        "match |x86|::cpu_supports(|x86|::Feature::Avx512f)",
     );
     let trap = source
         .replace(&format!("requires {query}"), "crashes? Trap")
         .replace(
-            ") -> [i32; 8] {\n    transition",
-            ") -> [i32; 8] crashes? Trap {\n    transition",
+            ") -> [i32; 8] {\n    let outcome",
+            ") -> [i32; 8] crashes? Trap {\n    let outcome",
         )
         .replace("machine main() {", "machine main() crashes? Trap {");
     let direct = unguarded.replace("dispatch(@values, @values)", "add(@values, @values)");

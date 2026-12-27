@@ -94,7 +94,7 @@ public machine meet_operational_modality(
     left: OperationalModality,
     right: OperationalModality
 ) -> ModalityMeetResult {
-    match left {
+    let outcome: ModalityMeetResult = match left {
         OperationalModality::May -> ModalityMeetResult { compatible: true, modality: right },
         OperationalModality::Never -> {
             match right {
@@ -110,14 +110,15 @@ public machine meet_operational_modality(
                 OperationalModality::Never -> ModalityMeetResult { compatible: false, modality: OperationalModality::Must }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine modalities_equal(
     left: OperationalModality,
     right: OperationalModality
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         OperationalModality::May -> {
             match right {
                 OperationalModality::May -> true,
@@ -136,14 +137,15 @@ public machine modalities_equal(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine meet_same_stack_bytes(
     left: u64,
     right: u64
 ) -> u64 {
-    match left == 0u64 {
+    let outcome: u64 = match left == 0u64 {
         true -> right,
         false -> {
             match right == 0u64 {
@@ -156,7 +158,8 @@ public machine meet_same_stack_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u32_step(
@@ -165,8 +168,9 @@ machine contains_u32_step(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index >= values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index >= values.length {
         true -> false,
         false -> {
             match values[index] == target {
@@ -174,7 +178,8 @@ machine contains_u32_step(
                 false -> contains_u32_step(values, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intersect_u32_step(
@@ -186,8 +191,9 @@ machine intersect_u32_step(
 ) -> u64
     requires index <= left.length && out_len <= out.length
     ensures result <= out.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: u64 = match index >= left.length {
         true -> out_len,
         false -> {
             let item: u32 = left[index];
@@ -204,7 +210,8 @@ machine intersect_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u32_step(
@@ -214,8 +221,9 @@ machine copy_u32_step(
 ) -> u64
     requires index <= source.length && index <= out.length
     ensures result <= out.length
-    terminates by source.length - index {
-    match index >= source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index >= source.length {
         true -> index,
         false -> {
             match index < out.length {
@@ -226,7 +234,8 @@ machine copy_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -250,7 +259,7 @@ public machine combine_structural_axes(
         true -> block_meet.compatible,
         false -> false
     };
-    match modalities_ok {
+    let outcome: CombineAxesOutcome = match modalities_ok {
         false -> CombineAxesOutcome {
                 compatible: false,
                 changed: false,
@@ -461,7 +470,8 @@ public machine combine_structural_axes(
                 common_crash_count: common_crashes
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_u64_equal_step(
@@ -470,8 +480,9 @@ machine slices_u64_equal_step(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> true,
         false -> {
             match left[index] == right[index] {
@@ -479,7 +490,8 @@ machine slices_u64_equal_step(
                 true -> slices_u64_equal_step(left, right, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -490,7 +502,7 @@ public machine merge_requires_facts(
     existing: @[u64],
     incoming: @[u64]
 ) -> PreconditionMergeOutcome {
-    match existing.length == 0u64 {
+    let outcome: PreconditionMergeOutcome = match existing.length == 0u64 {
         true -> PreconditionMergeOutcome { compatible: true, changed: false, kept_count: 0u64 },
         false -> {
             match incoming.length == 0u64 {
@@ -512,7 +524,8 @@ public machine merge_requires_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_postcondition_step(
@@ -522,8 +535,9 @@ machine contains_postcondition_step(
     index: u64
 ) -> bool8
     requires byte_length <= clauses.length && index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let item: PostconditionClause = clauses[index];
@@ -536,7 +550,8 @@ machine contains_postcondition_step(
                 false -> contains_postcondition_step(clauses, byte_length, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_unique_postconditions_step(
@@ -547,8 +562,9 @@ machine append_unique_postconditions_step(
     changed: bool8
 ) -> PostconditionMergeOutcome
     requires index <= incoming.length && out_len <= out.length
-    terminates by incoming.length - index {
-    match index >= incoming.length {
+    terminates by incoming.length - index
+{
+    let outcome: PostconditionMergeOutcome = match index >= incoming.length {
         true -> PostconditionMergeOutcome { changed: changed, total_count: out_len },
         false -> {
             let clause: PostconditionClause = incoming[index];
@@ -565,7 +581,8 @@ machine append_unique_postconditions_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_postconditions_step(
@@ -575,8 +592,9 @@ machine copy_postconditions_step(
 ) -> u64
     requires index <= source.length && index <= out.length
     ensures result <= out.length
-    terminates by source.length - index {
-    match index >= source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index >= source.length {
         true -> index,
         false -> {
             match index < out.length {
@@ -587,7 +605,8 @@ machine copy_postconditions_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -608,8 +627,9 @@ machine binders_kinds_match_step(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> true,
         false -> {
             let left_bound: BinderEntry = left[index];
@@ -619,7 +639,8 @@ machine binders_kinds_match_step(
                 true -> binders_kinds_match_step(left, right, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binders_pair_matches_step(
@@ -630,8 +651,9 @@ machine binders_pair_matches_step(
     index: u64
 ) -> bool8
     requires left.length == right.length && index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> false,
         false -> {
             let left_bound: BinderEntry = left[index];
@@ -645,7 +667,8 @@ machine binders_pair_matches_step(
                 false -> binders_pair_matches_step(left, right, left_sym, right_sym, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine peel_alias_step(
@@ -655,8 +678,9 @@ machine peel_alias_step(
 ) -> u64
     requires index < arena.length
     ensures result < arena.length
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: u64 = match steps == 0u64 {
         true -> index,
         false -> {
             let entry: TypeRefEntry = arena[index];
@@ -674,7 +698,8 @@ machine peel_alias_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_type_ref_step(
@@ -686,8 +711,9 @@ machine compare_type_ref_step(
     steps: u64
 ) -> TypeCompareOutcome
     requires left_idx < arena.length && right_idx < arena.length && left_binders.length == right_binders.length
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: TypeCompareOutcome = match steps == 0u64 {
         true -> TypeCompareOutcome::DeferredOrUnsupported,
         false -> {
             let l_id: u64 = peel_alias_step(arena, left_idx, 32u64);
@@ -800,7 +826,8 @@ machine compare_type_ref_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -814,7 +841,7 @@ public machine compare_type_refs_in_binders(
     left_binders: @[BinderEntry],
     right_binders: @[BinderEntry]
 ) -> TypeCompareOutcome {
-    match left_binders.length != right_binders.length {
+    let outcome: TypeCompareOutcome = match left_binders.length != right_binders.length {
         true -> TypeCompareOutcome::NotEqual,
         false -> {
             match binders_kinds_match_step(left_binders, right_binders, 0u64) {
@@ -832,5 +859,6 @@ public machine compare_type_refs_in_binders(
                 }
             }
         }
-    }
+    };
+    outcome
 }

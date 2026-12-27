@@ -58,7 +58,7 @@ machine low_byte_of_i32(
     value: i32
 ) -> i32 {
     let remainder: i32 = value % 256i32;
-    match remainder < 0i32 {
+    transition remainder < 0i32 {
         true -> remainder + 256i32,
         false -> remainder
     }
@@ -73,20 +73,21 @@ public machine matches_host_presentation(
         true -> low_byte_of_i32(semantic_status),
         false -> semantic_status
     };
-    match observed.kind == OBSERVATION_EXITED && observed.code_or_signal == presented_status {
+    let outcome: u8 = match observed.kind == OBSERVATION_EXITED && observed.code_or_signal == presented_status {
         false -> PRESENTATION_MISMATCHED,
         true ->
             match presented_status == semantic_status {
                 true -> PRESENTATION_MATCHED,
                 false -> PRESENTATION_UNVERIFIED
             }
-    }
+    };
+    outcome
 }
 
 public machine trap_presentation(
     target_profile: u8
 ) -> OptionalObservation {
-    match target_profile == |catalog|::PROFILE_MACOS_ARM64 || target_profile == |catalog|::PROFILE_LINUX_ARM64 {
+    let outcome: OptionalObservation = match target_profile == |catalog|::PROFILE_MACOS_ARM64 || target_profile == |catalog|::PROFILE_LINUX_ARM64 {
         true -> OptionalObservation { is_present: true, observation: observation_signaled(5i32) },
         false ->
             match target_profile == |catalog|::PROFILE_MACOS_X64 || target_profile == |catalog|::PROFILE_LINUX_X64 {
@@ -111,7 +112,8 @@ public machine trap_presentation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine matches_crash_presentation_for_target(
@@ -120,7 +122,7 @@ public machine matches_crash_presentation_for_target(
     host_profile: u8,
     crash_cause: u8
 ) -> u8 {
-    match crash_cause != CRASH_CAUSE_TRAP {
+    let outcome: u8 = match crash_cause != CRASH_CAUSE_TRAP {
         true -> PRESENTATION_UNVERIFIED,
         false -> {
             let effective_profile: u8 = match |catalog|::profile_is_wasm(target_profile) {
@@ -137,5 +139,6 @@ public machine matches_crash_presentation_for_target(
                     }
             }
         }
-    }
+    };
+    outcome
 }

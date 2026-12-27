@@ -122,7 +122,7 @@ machine abi_matches_arch(
     target_arch: u8,
     abi: u8
 ) -> bool8 {
-    match {
+    transition {
         target_arch == |selected_ir|::SEL_ARCH_ALPHA -> abi == |frame_proto|::ABI_ALPHA,
         target_arch == |selected_ir|::SEL_ARCH_X86_64 -> abi == |frame_proto|::ABI_SYSV_AMD64 || abi == |frame_proto|::ABI_MICROSOFT_X64,
         target_arch == |selected_ir|::SEL_ARCH_AARCH64 -> abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64,
@@ -142,12 +142,13 @@ machine place_inputs(
 ) -> bool8 {
     let count: u64 = widths.length;
     inputs.stack_bytes = 0;
-    transition {
+    let outcome: bool8 = match {
         count > |bound_ir|::MAX_PARAMETERS || count > rows.length || layout.register_count > layout.registers.length -> false,
         count > layout.register_count && (abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64 || abi == |frame_proto|::ABI_ALPHA) ->
             direct && |frame_proto|::direct_inputs(abi, widths, rows, inputs),
         _ -> bank(@layout.registers[..layout.register_count], rows, count, 0)
-    }
+    };
+    outcome
 
     machine bank(
         registers: @[u8],
@@ -158,7 +159,7 @@ machine place_inputs(
         requires index <= count && count <= rows.length
         terminates by count - index
     {
-        transition index < count {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 rows[index] = |bound_ir|::ScalarInput {
@@ -171,7 +172,8 @@ machine place_inputs(
                 };
                 bank(registers, rows, count, index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -185,13 +187,14 @@ machine parameter_inputs(
 ) -> bool8 {
     mutable bits: [u16; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = function.parameter_count;
-    transition count <= bits.length && count <= rows.length && function.parameter_start <= carriers.length && count <= carriers.length - function.parameter_start {
+    let outcome: bool8 = match count <= bits.length && count <= rows.length && function.parameter_start <= carriers.length && count <= carriers.length - function.parameter_start {
         false -> false,
         true -> {
             widths(@carriers[function.parameter_start..function.parameter_start + count], @mutable bits[..count], 0);
             place_inputs(abi, layout, true, @bits[..count], rows, inputs)
         }
-    }
+    };
+    outcome
 
     machine widths(
         source: @[|selected_ir|::ParameterCarrier],
@@ -201,13 +204,13 @@ machine parameter_inputs(
         requires index <= bits.length && bits.length == source.length && bits.length <= |bound_ir|::MAX_PARAMETERS
         terminates by bits.length - index
     {
-        transition index < bits.length {
+        match index < bits.length {
             true -> {
                 bits[index] = source[index].bits;
                 widths(source, bits, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -265,7 +268,7 @@ machine initialize_vreg_maps(
         && vreg <= MAX_TRACKED_VREGS
     terminates by MAX_TRACKED_VREGS - vreg
 {
-    transition vreg < MAX_TRACKED_VREGS {
+    match vreg < MAX_TRACKED_VREGS {
         true -> {
             b_domain_of[vreg] = MAX_DOMAINS;
             b_defined[vreg] = false;
@@ -304,7 +307,7 @@ machine initialize_vreg_maps(
             state.prev_active_words = DOMAIN_WORDS;
             state.pool_ready = false;
         }
-    }
+    };
 }
 
 // record_definition lists each parameter and instruction result once,
@@ -361,12 +364,12 @@ machine clear_function_vregs(
         && domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain
 {
-    transition {
+    let outcome: bool8 = match {
         domain == state.problem.domain_count -> true,
         domain >= MAX_DOMAINS -> false,
         _ -> {
             let vreg: u64 = b_vregs[domain];
-            transition vreg > 0 && vreg < MAX_TRACKED_VREGS {
+            match vreg > 0 && vreg < MAX_TRACKED_VREGS {
                 false -> false,
                 true -> {
                     b_domain_of[vreg] = MAX_DOMAINS;
@@ -400,7 +403,8 @@ machine clear_function_vregs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_vreg_state(
@@ -459,11 +463,10 @@ machine init_vreg_state(
     state.graph.fused_uses_valid = true;
     b_offsets[0] = 0;
     b_sub_offsets[0] = 0;
-    let prev_words: u64 = match
-    state.prev_active_words <= DOMAIN_WORDS {
-        true -> state.prev_active_words, false -> DOMAIN_WORDS
-    }
-    ;
+    let prev_words: u64 = match state.prev_active_words <= DOMAIN_WORDS {
+        true -> state.prev_active_words,
+        false -> DOMAIN_WORDS
+    };
     clear_words(b_crossing, 0u64, prev_words);
     clear_words(b_parameters, 0u64, prev_words);
     state.prev_active_words = 0u64;
@@ -566,7 +569,7 @@ machine init_vreg_state(
         terminates by MAX_PHYS_POOL - slot
     {
         let register: u8 = |alpha|::ARGUMENT_FIRST +% (slot as u8);
-        transition slot < MAX_PHYS_POOL && register < |alpha|::CALLEE_SAVED_END {
+        match slot < MAX_PHYS_POOL && register < |alpha|::CALLEE_SAVED_END {
             true -> {
                 target.pool_reg_codes[slot] = register;
                 target.pool_is_callee_saved[slot] = register >= |alpha|::CALLEE_SAVED_FIRST;
@@ -575,7 +578,7 @@ machine init_vreg_state(
             false -> {
                 target.pool_len = slot;
             }
-        }
+        };
     }
 
     machine clear_pool(
@@ -585,7 +588,7 @@ machine init_vreg_state(
         requires pool_index <= MAX_PHYS_POOL
         terminates by MAX_PHYS_POOL - pool_index
     {
-        transition pool_index < MAX_PHYS_POOL {
+        match pool_index < MAX_PHYS_POOL {
             true -> {
                 target.pool_reg_codes[pool_index] = |bound_ir|::PHYS_REG_NONE;
                 target.pool_is_callee_saved[pool_index] = false;
@@ -593,7 +596,7 @@ machine init_vreg_state(
                 clear_pool(target, pool_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -602,11 +605,10 @@ machine mark_pool_reg_used(
     preg: u8,
     owner_vreg: u64
 ) {
-    let limit: u64 = match
-    state.pool_len <= MAX_PHYS_POOL {
-        true -> state.pool_len, false -> MAX_PHYS_POOL
-    }
-    ;
+    let limit: u64 = match state.pool_len <= MAX_PHYS_POOL {
+        true -> state.pool_len,
+        false -> MAX_PHYS_POOL
+    };
     scan(state, preg, owner_vreg, 0u64, limit)
 
     machine scan(
@@ -619,7 +621,7 @@ machine mark_pool_reg_used(
         requires slot_index <= limit && limit <= MAX_PHYS_POOL
         terminates by limit - slot_index
     {
-        transition slot_index < limit {
+        match slot_index < limit {
             true ->
                 match target.pool_reg_codes[slot_index] == wanted_preg {
                     true -> {
@@ -628,7 +630,7 @@ machine mark_pool_reg_used(
                     false -> scan(target, wanted_preg, vreg_id, slot_index + 1u64, limit)
                 },
             false -> {}
-        }
+        };
     }
 }
 
@@ -715,7 +717,7 @@ machine record_definition(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine initialize_views(
@@ -725,20 +727,19 @@ machine initialize_views(
     requires slot <= MAX_PHYS_POOL
     terminates by MAX_PHYS_POOL - slot
 {
-    transition slot < state.pool_len && slot < MAX_PHYS_POOL {
+    match slot < state.pool_len && slot < MAX_PHYS_POOL {
         false -> {},
         true -> {
             let bit: u64 = 1u64 << slot;
-            let saved: u64 = match
-            state.pool_is_callee_saved[slot] {
-                true -> bit, false -> 0u64
-            }
-            ;
+            let saved: u64 = match state.pool_is_callee_saved[slot] {
+                true -> bit,
+                false -> 0u64
+            };
             state.saved_views = state.saved_views | saved;
             state.problem.views[slot] = |exact|::ViewSpec { read_mask: bit, write_mask: bit, saved_mask: saved };
             initialize_views(state, slot + 1u64)
         }
-    }
+    };
 }
 
 // Conflict edges live in AllocBuffers.edges.
@@ -754,7 +755,7 @@ machine symmetrize_conflicts(
     requires count <= MAX_DOMAINS && active <= DOMAIN_WORDS && domain <= count && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
     terminates by count - domain
 {
-    transition domain < count {
+    match domain < count {
         false -> {},
         true -> {
             let row_base: u64 = domain * DOMAIN_WORDS;
@@ -763,7 +764,7 @@ machine symmetrize_conflicts(
             symmetrize_row_words(conflicts_buf, count, active, domain, row_base, dst_word, dst_bit, 0u64);
             symmetrize_conflicts(conflicts_buf, count, active, domain + 1u64)
         }
-    }
+    };
 
     machine symmetrize_row_words(
         conflicts_buffer: @mutable [u64],
@@ -784,7 +785,7 @@ machine symmetrize_conflicts(
             && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
         terminates by active_word_count - word_index
     {
-        transition word_index < active_word_count {
+        match word_index < active_word_count {
             false -> {},
             true -> {
                 let word_bits: u64 = conflicts_buffer[row_base + word_index];
@@ -794,7 +795,7 @@ machine symmetrize_conflicts(
                 };
                 symmetrize_row_words(conflicts_buffer, domain_limit, active_word_count, domain_index, row_base, target_word, target_bit, word_index + 1u64)
             }
-        }
+        };
     }
 
     machine symmetrize_word_bits(
@@ -809,13 +810,13 @@ machine symmetrize_conflicts(
         requires domain_limit <= MAX_DOMAINS && domain_index < domain_limit && target_word < DOMAIN_WORDS && conflicts_buffer.length >= CONFLICT_MATRIX_WORDS
         terminates by remaining_bits
     {
-        transition remaining_bits == 0u64 {
+        match remaining_bits == 0u64 {
             true -> {},
             false -> {
                 let bit_index: u64 = trailing_zeros_u64(remaining_bits);
                 let peer: u64 = base_peer +% bit_index;
                 let next_bits: u64 = remaining_bits & (remaining_bits - 1u64);
-                transition peer < MAX_DOMAINS {
+                match peer < MAX_DOMAINS {
                     false -> symmetrize_word_bits(conflicts_buffer, domain_limit, domain_index, target_word, target_bit, base_peer, next_bits),
                     true -> {
                         match peer < domain_limit && peer != domain_index {
@@ -829,7 +830,7 @@ machine symmetrize_conflicts(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -842,14 +843,15 @@ const DE_BRUIJN_TZ64: [u8; 64] = [
 machine trailing_zeros_u64(
     word: u64
 ) -> u64 {
-    transition word == 0u64 {
+    let outcome: u64 = match word == 0u64 {
         true -> 64u64,
         false -> {
             let lowest_bit: u64 = word & (0u64 -% word);
             let table_index: u64 = ((lowest_bit *% 0x03f79d71b4cb0a89u64) >> 58u64) & 63u64;
             DE_BRUIJN_TZ64[table_index] as u64
         }
-    }
+    };
+    outcome
 }
 
 // Extracts all conflict edges `(peer, domain)` with `peer < domain` in strictly ascending `peer`
@@ -865,7 +867,7 @@ machine connect_previous(
     requires domain < MAX_DOMAINS && word_limit <= DOMAIN_WORDS && word_index <= word_limit && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
     terminates by word_limit - word_index
 {
-    transition word_index < word_limit {
+    let outcome: bool8 = match word_index < word_limit {
         false -> true,
         true -> {
             let raw_bits: u64 = conflicts_buf[domain * DOMAIN_WORDS + word_index];
@@ -874,12 +876,13 @@ machine connect_previous(
                 true -> raw_bits & ((1u64 << (domain & 63u64)) - 1u64),
                 false -> raw_bits
             };
-            transition emit_word_edges(state, edges_buf, domain, base_peer, masked_bits) {
+            match emit_word_edges(state, edges_buf, domain, base_peer, masked_bits) {
                 false -> false,
                 true -> connect_previous(state, conflicts_buf, edges_buf, domain, word_index + 1u64, word_limit)
             }
         }
-    }
+    };
+    outcome
 
     machine emit_word_edges(
         allocation_state: @mutable VregAllocationState,
@@ -890,11 +893,11 @@ machine connect_previous(
     ) -> bool8
         terminates by remaining_bits
     {
-        transition remaining_bits == 0u64 {
+        let outcome: bool8 = match remaining_bits == 0u64 {
             true -> true,
             false -> {
                 let slot: u64 = allocation_state.edges_count;
-                transition slot >= edges_buffer.length {
+                match slot >= edges_buffer.length {
                     true -> false,
                     false -> {
                         let bit_index: u64 = trailing_zeros_u64(remaining_bits);
@@ -907,7 +910,8 @@ machine connect_previous(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -962,11 +966,11 @@ machine build_domains(
         && domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain
 {
-    transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
+    let outcome: bool8 = match domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
             let vreg: u64 = b_vregs[domain];
-            transition vreg >= MAX_TRACKED_VREGS || state.pool_len > MAX_PHYS_POOL {
+            match vreg >= MAX_TRACKED_VREGS || state.pool_len > MAX_PHYS_POOL {
                 true -> false,
                 false -> {
                     let pool: u64 = (1u64 << state.pool_len) -% 1u64;
@@ -980,7 +984,7 @@ machine build_domains(
                         false -> allowed
                     };
                     b_domain_masks[domain] = mask;
-                    transition mask != 0u64 {
+                    match mask != 0u64 {
                         true ->
                             build_domains(
                                 state,
@@ -1013,7 +1017,8 @@ machine build_domains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pinned_mask(
@@ -1024,14 +1029,15 @@ machine pinned_mask(
     requires slot <= MAX_PHYS_POOL
     terminates by MAX_PHYS_POOL - slot
 {
-    transition slot < MAX_PHYS_POOL && slot < state.pool_len {
+    let outcome: u64 = match slot < MAX_PHYS_POOL && slot < state.pool_len {
         false -> 0u64,
         true ->
             match state.pool_reg_codes[slot] == preg {
                 true -> 1u64 << slot,
                 false -> pinned_mask(state, preg, slot + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Constrain every definition that must survive the fixed-register sequence.
@@ -1046,7 +1052,7 @@ machine exclude_views(
     requires domain <= MAX_DOMAINS && domain_masks.length >= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain
 {
-    transition domain < MAX_DOMAINS && affected != 0 {
+    match domain < MAX_DOMAINS && affected != 0 {
         false -> {},
         true -> {
             match (affected & 1) != 0 {
@@ -1057,7 +1063,7 @@ machine exclude_views(
             };
             exclude_views(domain_masks, domain + 1, affected >> 1, mask)
         }
-    }
+    };
 }
 
 // Scalar pool slots have disjoint register units. Keep the domains already
@@ -1073,7 +1079,7 @@ machine active_words(
 ) -> u64
     ensures result <= DOMAIN_WORDS
 {
-    match domain_count >= MAX_DOMAINS {
+    transition domain_count >= MAX_DOMAINS {
         true -> DOMAIN_WORDS,
         false -> (domain_count + 63u64) >> 6u64
     }
@@ -1087,13 +1093,13 @@ machine clear_words(
     requires word <= active && active <= words.length
     terminates by active - word
 {
-    transition word < active {
+    match word < active {
         false -> {},
         true -> {
             words[word] = 0u64;
             clear_words(words, word + 1u64, active)
         }
-    }
+    };
 }
 
 machine clear_slots(
@@ -1106,7 +1112,7 @@ machine clear_slots(
     requires slot <= limit && limit <= MAX_PHYS_POOL && active <= DOMAIN_WORDS && occupants.length >= SLOT_MATRIX_WORDS && blocked.length >= SLOT_MATRIX_WORDS
     terminates by limit - slot
 {
-    transition slot < limit {
+    match slot < limit {
         false -> {},
         true -> {
             let base: u64 = slot * DOMAIN_WORDS;
@@ -1114,7 +1120,7 @@ machine clear_slots(
             clear_words(@mutable blocked[base..base + DOMAIN_WORDS], 0u64, active);
             clear_slots(occupants, blocked, slot + 1u64, limit, active)
         }
-    }
+    };
 }
 
 machine compatible(
@@ -1142,13 +1148,13 @@ machine block_conflicts(
     requires word <= active && active <= blocked.length && active <= conflicts.length
     terminates by active - word
 {
-    transition word < active {
+    match word < active {
         false -> {},
         true -> {
             blocked[word] = blocked[word] | conflicts[word];
             block_conflicts(blocked, conflicts, word + 1, active)
         }
-    }
+    };
 }
 
 machine choose_slot(
@@ -1168,12 +1174,13 @@ machine choose_slot(
         && conflicts.length >= DOMAIN_WORDS
     terminates by MAX_PHYS_POOL - slot
 {
-    transition {
+    let outcome: u64 = match {
         slot == MAX_PHYS_POOL -> MAX_PHYS_POOL,
         (choices & (1u64 << slot)) != 0 && (blocked[slot * DOMAIN_WORDS + (domain >> 6)] & (1u64 << (domain & 63))) == 0 && compatible(@occupants[slot * DOMAIN_WORDS..slot * DOMAIN_WORDS + DOMAIN_WORDS], conflicts, 0, active) ->
             slot,
         _ -> choose_slot(occupants, blocked, choices, domain, conflicts, active, slot + 1)
-    }
+    };
+    outcome
 }
 
 machine assign_direct(
@@ -1229,7 +1236,7 @@ machine assign_direct(
         && active <= DOMAIN_WORDS
     terminates by MAX_DOMAINS - domain
 {
-    transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
+    let outcome: bool8 = match domain < state.problem.domain_count && domain < MAX_DOMAINS {
         false -> true,
         true -> {
             let mask: u64 = b_domain_masks[domain];
@@ -1246,7 +1253,7 @@ machine assign_direct(
             };
             let crow: u64 = domain * DOMAIN_WORDS;
             let slot: u64 = choose_slot(@b_occupants[..], @b_blocked[..], choices, domain, @b_conflicts[crow..crow + DOMAIN_WORDS], active, 0);
-            transition slot < MAX_PHYS_POOL {
+            match slot < MAX_PHYS_POOL {
                 false -> false,
                 true -> {
                     let word: u64 = domain >> 6;
@@ -1287,7 +1294,8 @@ machine assign_direct(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // One earlier peer guides the choice. Check every copy, including all
@@ -1345,14 +1353,14 @@ machine copies_coalesced(
         && b_homes.length >= MAX_DOMAINS
     terminates by remaining
 {
-    transition remaining > 0u64 {
+    let outcome: bool8 = match remaining > 0u64 {
         false -> true,
         true -> {
             let edge: |exact|::SolverEdge = b_copies[remaining - 1u64];
             let left: u64 = edge.left_domain;
             let right: u64 = edge.right_domain;
             let homes: @[u64] = @b_homes[..];
-            transition left < MAX_DOMAINS && right < MAX_DOMAINS && left < state.problem.domain_count && right < state.problem.domain_count && homes[left] == homes[right] {
+            match left < MAX_DOMAINS && right < MAX_DOMAINS && left < state.problem.domain_count && right < state.problem.domain_count && homes[left] == homes[right] {
                 false -> false,
                 true ->
                     copies_coalesced(
@@ -1383,7 +1391,8 @@ machine copies_coalesced(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep the general solver for inconclusive lower bounds, broken copies
@@ -1449,15 +1458,15 @@ machine place_with_exchanges(
     let count: u64 = state.problem.domain_count;
     let copies: u64 = state.problem.copies_len;
     let views: u64 = state.pool_len;
-    transition count <= MAX_DOMAINS && count <= |production|::DOMAIN_LIMIT && copies <= MAX_SOLVER_COPIES && copies <= |production|::COPY_LIMIT
+    let outcome: bool8 = match count <= MAX_DOMAINS && count <= |production|::DOMAIN_LIMIT && copies <= MAX_SOLVER_COPIES && copies <= |production|::COPY_LIMIT
             && views <= MAX_PHYS_POOL {
         false -> false,
         true -> {
-            transition collect_edges(state, @b_conflicts[..], b_edges, count, 0u64) {
+            match collect_edges(state, @b_conflicts[..], b_edges, count, 0u64) {
                 false -> false,
                 true -> {
                     let conflicts_len: u64 = state.edges_count;
-                    transition conflicts_len <= MAX_SOLVER_EDGES && conflicts_len <= |production|::CONFLICT_LIMIT {
+                    match conflicts_len <= MAX_SOLVER_EDGES && conflicts_len <= |production|::CONFLICT_LIMIT {
                         false -> false,
                         true ->
                             |production|::place_homes_with_scratch(
@@ -1482,7 +1491,8 @@ machine place_with_exchanges(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_edges(
         st: @mutable VregAllocationState,
@@ -1494,15 +1504,16 @@ machine place_with_exchanges(
         requires count <= MAX_DOMAINS && domain <= count && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
         terminates by count - domain
     {
-        transition domain < count {
+        let outcome: bool8 = match domain < count {
             false -> true,
             true -> {
-                transition connect_previous(st, conflicts_buf, edges_buf, domain, 0u64, active_words(domain)) {
+                match connect_previous(st, conflicts_buf, edges_buf, domain, 0u64, active_words(domain)) {
                     false -> false,
                     true -> collect_edges(st, conflicts_buf, edges_buf, count, domain + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1519,13 +1530,14 @@ machine crossing_clique(
     requires domain <= MAX_DOMAINS && crossing.length >= DOMAIN_WORDS && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
     terminates by MAX_DOMAINS - domain
 {
-    transition {
+    let outcome: bool8 = match {
         needed == 0u64 -> true,
         domain >= MAX_DOMAINS -> false,
         !needs_saved_home(crossing, domain) -> crossing_clique(crossing, conflicts_buf, domain + 1u64, needed),
         !conflicts_with_previous(crossing, conflicts_buf, domain, 0u64) -> false,
         _ -> crossing_clique(crossing, conflicts_buf, domain + 1u64, needed - 1u64)
-    }
+    };
+    outcome
 
     machine conflicts_with_previous(
         crossing: @[u64],
@@ -1536,11 +1548,12 @@ machine crossing_clique(
         requires peer <= domain && domain < MAX_DOMAINS && crossing.length >= DOMAIN_WORDS && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
         terminates by domain - peer
     {
-        transition {
+        let outcome: bool8 = match {
             peer == domain -> true,
             needs_saved_home(crossing, peer) && !conflicts(conflicts_buf, domain, peer) -> false,
             _ -> conflicts_with_previous(crossing, conflicts_buf, domain, peer + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -1553,10 +1566,11 @@ machine crossing_count(
     requires word <= active && active <= crossing.length
     terminates by active - word
 {
-    transition word < active {
+    let outcome: u64 = match word < active {
         false -> count,
         true -> crossing_count(crossing, active, word + 1, count +% |exact|::popcount_u64(crossing[word]))
-    }
+    };
+    outcome
 }
 
 machine plan_registers(
@@ -1617,7 +1631,7 @@ machine plan_registers(
         && b_parameters.length >= DOMAIN_WORDS
 {
     let count: u64 = state.problem.domain_count;
-    transition count > MAX_DOMAINS || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
+    let outcome: bool8 = match count > MAX_DOMAINS || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
         true -> false,
         false -> {
             initialize_views(state, 0u64);
@@ -1634,7 +1648,7 @@ machine plan_registers(
                 true -> capacity +% 1u64,
                 false -> crossings
             };
-            transition {
+            match {
                 copies > MAX_SOLVER_COPIES || !build_domains(state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, 0u64) ->
                     false,
                 needed > 1u64 && !crossing_clique(@b_crossing[..], @b_conflicts[..], 0u64, needed) ->
@@ -1712,7 +1726,8 @@ machine plan_registers(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Hosted scalar ABIs keep their return register (code 0) in pool slot 0.
@@ -1792,7 +1807,7 @@ machine prefer_return_register(
                 }
             }
         }
-    }
+    };
 }
 
 // Control-flow arrays and conflict matrix live in AllocBuffers.
@@ -1821,11 +1836,11 @@ machine dense_span_base(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    transition count == 0u64 || start >= |selected_ir|::MAX_SELECTED_BLOCKS {
+    let outcome: u64 = match count == 0u64 || start >= |selected_ir|::MAX_SELECTED_BLOCKS {
         true -> 0u64,
         false -> {
             let base: u64 = si_blocks[start].block_id;
-            transition base > 0u64 && count <= 18446744073709551615u64 - base {
+            match base > 0u64 && count <= 18446744073709551615u64 - base {
                 false -> 0u64,
                 true ->
                     match check(
@@ -1847,7 +1862,8 @@ machine dense_span_base(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check(
         program: @|selected_ir|::SelectedInstructionProgram,
@@ -1874,7 +1890,7 @@ machine dense_span_base(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by count - offset
     {
-        transition offset < count {
+        let outcome: bool8 = match offset < count {
             false -> true,
             true ->
                 match si_blocks[start + offset].block_id == base + offset {
@@ -1895,7 +1911,8 @@ machine dense_span_base(
                         ),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1954,7 +1971,7 @@ machine scan_block(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - index
 {
-    transition index < count {
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match si_blocks[start + index].block_id == wanted {
@@ -1975,7 +1992,8 @@ machine scan_block(
                         index + 1u64
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine add_successor(
@@ -2021,7 +2039,7 @@ machine add_successor(
         graph.dense_base
     );
     let edge: u64 = graph.edge_count;
-    transition successor < count && edge < MAX_FLOW_EDGES {
+    let outcome: bool8 = match successor < count && edge < MAX_FLOW_EDGES {
         false -> false,
         true -> {
             targets_buf[edge] = successor as u32;
@@ -2029,7 +2047,8 @@ machine add_successor(
             graph.edge_count = edge + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine add_terminator(
@@ -2063,7 +2082,7 @@ machine add_terminator(
 {
     let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[start + source];
     let kind: u8 = term.terminator_kind;
-    transition graph.dense_base != 0u64 || scan_block(
+    let outcome: bool8 = match graph.dense_base != 0u64 || scan_block(
             program,
             si_functions,
             si_blocks,
@@ -2132,7 +2151,8 @@ machine add_terminator(
                     ),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine domain_bit(
@@ -2142,7 +2162,7 @@ machine domain_bit(
 ) -> u64
     requires domain_of.length >= MAX_TRACKED_VREGS
 {
-    transition vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
+    let outcome: u64 = match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
         false -> 0u64,
         true -> {
             let domain: u64 = domain_of[vreg];
@@ -2151,7 +2171,8 @@ machine domain_bit(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_operand_bits(
@@ -2164,10 +2185,11 @@ machine call_operand_bits(
     requires index <= arguments.length && domain_of.length >= MAX_TRACKED_VREGS
     terminates by arguments.length - index
 {
-    transition index < arguments.length {
+    let outcome: u64 = match index < arguments.length {
         true -> call_operand_bits(domain_of, word, arguments, index + 1, bits | domain_bit(domain_of, arguments[index], word)),
         false -> bits
-    }
+    };
+    outcome
 }
 
 // First derive use-before-definition and kill sets. Once exits converge,
@@ -2271,7 +2293,7 @@ machine scan_reverse(
     requires start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && remaining <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - start
     terminates by remaining
 {
-    transition remaining > 0u64 {
+    match remaining > 0u64 {
         false -> {
             match !emit {
                 true -> {
@@ -2283,7 +2305,7 @@ machine scan_reverse(
         },
         true -> {
             let index: u64 = start + (remaining - 1u64);
-            transition index < si_instructions.length {
+            match index < si_instructions.length {
                 false -> {},
                 true -> {
                     let operation: u8 = si_instructions[index].opcode;
@@ -2466,7 +2488,7 @@ machine scan_reverse(
                 }
             }
         }
-    }
+    };
 }
 
 machine scan_blocks(
@@ -2542,7 +2564,7 @@ machine scan_blocks(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by count - block
 {
-    transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
+    let outcome: bool8 = match block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
         false -> block == count,
         true -> {
             let row: @|selected_ir|::SelectedBlockEntry = @si_blocks[start + block];
@@ -2557,7 +2579,7 @@ machine scan_blocks(
             };
             let first: u64 = row.instructions_start;
             let length: u64 = row.instructions_len;
-            transition first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
+            match first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
                 false -> false,
                 true -> {
                     scan_reverse(
@@ -2641,7 +2663,8 @@ machine scan_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-block acyclic functions have no CFG successors (`exits == 0` for every word), so a
@@ -2685,7 +2708,7 @@ machine solve_single_block_all_words(
     let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[block_start];
     let first: u64 = row.instructions_start;
     let length: u64 = row.instructions_len;
-    transition first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
+    let outcome: bool8 = match first <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && length <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - first {
         false -> false,
         true -> {
             mutable live_words: [u64; DOMAIN_WORDS];
@@ -2715,7 +2738,8 @@ machine solve_single_block_all_words(
             );
             entry_live_allowed(@live_words[..], b_parameters, 0u64, active)
         }
-    }
+    };
+    outcome
 
     machine mark_vreg_live(
         domain_of: @[u64],
@@ -2763,13 +2787,13 @@ machine solve_single_block_all_words(
         requires domain_of.length >= MAX_TRACKED_VREGS && live_words.length >= DOMAIN_WORDS && arg_index <= args.length
         terminates by args.length - arg_index
     {
-        transition arg_index < args.length {
+        match arg_index < args.length {
             false -> {},
             true -> {
                 mark_vreg_live(domain_of, live_words, args[arg_index]);
                 mark_call_args_live(domain_of, live_words, args, arg_index + 1u64)
             }
-        }
+        };
     }
 
     machine or_live_into_row(
@@ -2786,7 +2810,7 @@ machine solve_single_block_all_words(
             && row_base <= CONFLICT_MATRIX_WORDS - DOMAIN_WORDS
         terminates by active_limit - word_index
     {
-        transition word_index < active_limit {
+        match word_index < active_limit {
             false -> {},
             true -> {
                 let live_bits: u64 = live_words[word_index];
@@ -2799,7 +2823,7 @@ machine solve_single_block_all_words(
                 };
                 or_live_into_row(conflicts_buffer, live_words, row_base, word_index + 1u64, active_limit)
             }
-        }
+        };
     }
 
     machine or_live_into_crossing(
@@ -2811,7 +2835,7 @@ machine solve_single_block_all_words(
         requires crossing_buffer.length >= DOMAIN_WORDS && live_words.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
         terminates by active_limit - word_index
     {
-        transition word_index < active_limit {
+        match word_index < active_limit {
             false -> {},
             true -> {
                 let live_bits: u64 = live_words[word_index];
@@ -2823,7 +2847,7 @@ machine solve_single_block_all_words(
                 };
                 or_live_into_crossing(crossing_buffer, live_words, word_index + 1u64, active_limit)
             }
-        }
+        };
     }
 
     machine exclude_all_live_words(
@@ -2836,7 +2860,7 @@ machine solve_single_block_all_words(
         requires domain_masks.length >= MAX_DOMAINS && live_words.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
         terminates by active_limit - word_index
     {
-        transition word_index < active_limit {
+        match word_index < active_limit {
             false -> {},
             true -> {
                 let live_bits: u64 = live_words[word_index];
@@ -2846,7 +2870,7 @@ machine solve_single_block_all_words(
                 };
                 exclude_all_live_words(domain_masks, live_words, mask, word_index + 1u64, active_limit)
             }
-        }
+        };
     }
 
     machine exclude_single_domain(
@@ -2889,15 +2913,16 @@ machine solve_single_block_all_words(
         requires live_words.length >= DOMAIN_WORDS && parameters_buffer.length >= DOMAIN_WORDS && active_limit <= DOMAIN_WORDS && word_index <= active_limit
         terminates by active_limit - word_index
     {
-        transition word_index < active_limit {
+        let outcome: bool8 = match word_index < active_limit {
             false -> true,
             true -> {
-                transition (live_words[word_index] & (~parameters_buffer[word_index])) != 0u64 {
+                match (live_words[word_index] & (~parameters_buffer[word_index])) != 0u64 {
                     true -> false,
                     false -> entry_live_allowed(live_words, parameters_buffer, word_index + 1u64, active_limit)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_single_reverse(
@@ -2932,11 +2957,11 @@ machine solve_single_block_all_words(
         requires arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let index: u64 = inst_start + (remaining - 1u64);
-                transition index < instructions.length {
+                match index < instructions.length {
                     false -> {},
                     true -> {
                         let operation: u8 = instructions[index].opcode;
@@ -3087,7 +3112,7 @@ machine solve_single_block_all_words(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -3167,7 +3192,7 @@ machine solve_words(
     terminates by DOMAIN_WORDS - word
 {
     // Fast-path multi-word single-block acyclic functions in one reverse pass.
-    transition word == 0u64 && count == 1u64 && state.graph.edge_count == 0u64 && state.graph.entry == 0u64 && state.problem.domain_count > 64u64
+    let outcome: bool8 = match word == 0u64 && count == 1u64 && state.graph.edge_count == 0u64 && state.graph.entry == 0u64 && state.problem.domain_count > 64u64
             && state.problem.domain_count <= MAX_DOMAINS && start < |selected_ir|::MAX_SELECTED_BLOCKS {
         true ->
             solve_single_block_all_words(
@@ -3190,7 +3215,7 @@ machine solve_words(
             ),
         false -> {
             // Even a function with no definitions needs its CFG validated once.
-            transition {
+            match {
                 word == DOMAIN_WORDS || (word != 0 && word * 64 >= state.problem.domain_count) -> true,
                 !solve_word(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, b_predecessors, b_cursors, b_sources, b_pending, b_stack, start, count, word) ->
                     false,
@@ -3238,7 +3263,8 @@ machine solve_words(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Selection already emitted the edge moves. Solve one virtual word
@@ -3338,14 +3364,14 @@ machine clear_conflicts(
     requires domain <= MAX_DOMAINS && active <= DOMAIN_WORDS && conflicts_buf.length >= CONFLICT_MATRIX_WORDS
     terminates by MAX_DOMAINS - domain
 {
-    transition domain < count && domain < MAX_DOMAINS {
+    match domain < count && domain < MAX_DOMAINS {
         false -> {},
         true -> {
             let row: u64 = domain * DOMAIN_WORDS;
             clear_words(@mutable conflicts_buf[row..row + DOMAIN_WORDS], 0u64, active);
             clear_conflicts(conflicts_buf, domain + 1u64, count, active)
         }
-    }
+    };
 }
 
 machine solve_word(
@@ -3462,7 +3488,7 @@ machine solve_word(
         0u64,
         false
     );
-    transition edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && pre_ok {
+    let outcome: bool8 = match edges <= MAX_FLOW_EDGES && entry < count && entry < |selected_ir|::MAX_SELECTED_BLOCKS && pre_ok {
         false -> false,
         true -> {
             solve_liveness(
@@ -3534,7 +3560,8 @@ machine solve_word(
                 true
             )
         }
-    }
+    };
+    outcome
 }
 
 machine blocks_home(
@@ -3649,11 +3676,11 @@ machine bind_call_arguments(
         && vregs.length <= arguments.length
     terminates by vregs.length - index
 {
-    transition index < vregs.length {
+    let outcome: bool8 = match index < vregs.length {
         false -> true,
         true -> {
             let source: u64 = vregs[index];
-            transition has_home(
+            match has_home(
                     state,
                     @b_domain_of[..],
                     @b_vregs[..],
@@ -3768,7 +3795,8 @@ machine bind_call_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_home(
@@ -3918,7 +3946,7 @@ machine home_register(
         && b_crossing.length >= DOMAIN_WORDS
         && b_parameters.length >= DOMAIN_WORDS
 {
-    match vreg_id < MAX_TRACKED_VREGS {
+    transition vreg_id < MAX_TRACKED_VREGS {
         true -> b_assigned_preg[vreg_id],
         false -> |bound_ir|::PHYS_REG_NONE
     }
@@ -3995,7 +4023,7 @@ machine home_slot(
         && b_crossing.length >= DOMAIN_WORDS
         && b_parameters.length >= DOMAIN_WORDS
 {
-    match vreg_id < MAX_TRACKED_VREGS {
+    transition vreg_id < MAX_TRACKED_VREGS {
         true -> b_assigned_spill[vreg_id],
         false -> |bound_ir|::SPILL_SLOT_NONE
     }
@@ -4050,14 +4078,14 @@ machine allocate_destination_vreg(
         && b_crossing.length >= DOMAIN_WORDS
         && b_parameters.length >= DOMAIN_WORDS
 {
-    transition vreg_id == 0u64 {
+    let outcome: OperandBinding = match vreg_id == 0u64 {
         true -> OperandBinding {
                 ok: true,
                 preg: |bound_ir|::PHYS_REG_NONE,
                 spill_slot: |bound_ir|::SPILL_SLOT_NONE
             },
         false -> {
-            transition vreg_id >= MAX_TRACKED_VREGS {
+            match vreg_id >= MAX_TRACKED_VREGS {
                 true -> OperandBinding {
                         ok: false,
                         preg: |bound_ir|::PHYS_REG_NONE,
@@ -4065,32 +4093,22 @@ machine allocate_destination_vreg(
                     },
                 false -> {
                     // Reuse existing home if already defined.
-                    transition b_defined[vreg_id] {
+                    match b_defined[vreg_id] {
                         true -> OperandBinding {
                                 ok: true,
                                 preg: b_assigned_preg[vreg_id],
                                 spill_slot: b_assigned_spill[vreg_id]
                             },
                         false -> {
-                            let limit: u64 = match
-                            state.pool_len <= MAX_PHYS_POOL {
-                                true -> state.pool_len, false -> MAX_PHYS_POOL
-                            }
-                            ;
+                            let limit: u64 = match state.pool_len <= MAX_PHYS_POOL {
+                                true -> state.pool_len,
+                                false -> MAX_PHYS_POOL
+                            };
                             let domain: u64 = b_domain_of[vreg_id];
-                            let free_slot: u64 = match
-                            state.planned && domain < MAX_DOMAINS {
-                                true -> b_homes[domain], false -> find_free_pool_slot(
-                                    state,
-                                    @b_blocked[..],
-                                    @b_domain_masks[..],
-                                    @b_crossing[..],
-                                    0u64,
-                                    limit,
-                                    domain
-                                )
-                            }
-                            ;
+                            let free_slot: u64 = match state.planned && domain < MAX_DOMAINS {
+                                true -> b_homes[domain],
+                                false -> find_free_pool_slot(state, @b_blocked[..], @b_domain_masks[..], @b_crossing[..], 0u64, limit, domain)
+                            };
                             match free_slot < limit && free_slot < MAX_PHYS_POOL {
                                 true -> {
                                     let chosen_preg: u8 = state.pool_reg_codes[free_slot];
@@ -4128,7 +4146,7 @@ machine allocate_destination_vreg(
                                 false -> {
                                     // Fall back to an 8-byte stack spill slot.
                                     // Zero is reserved. Nonzero slot IDs use the full u16 range.
-                                    transition state.spill_slot_count >= 65535u64 {
+                                    match state.spill_slot_count >= 65535u64 {
                                         true -> OperandBinding {
                                                 ok: false,
                                                 preg: |bound_ir|::PHYS_REG_NONE,
@@ -4160,7 +4178,8 @@ machine allocate_destination_vreg(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine available_for_spills(
         state: @VregAllocationState,
@@ -4172,7 +4191,7 @@ machine allocate_destination_vreg(
     ) -> bool8
         requires b_blocked.length >= SLOT_MATRIX_WORDS && b_domain_masks.length >= MAX_DOMAINS && b_crossing.length >= DOMAIN_WORDS
     {
-        transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS && domain < state.problem.domain_count {
+        let outcome: bool8 = match slot < MAX_PHYS_POOL && domain < MAX_DOMAINS && domain < state.problem.domain_count {
             false -> false,
             true -> {
                 let register: u8 = state.pool_reg_codes[slot];
@@ -4182,7 +4201,8 @@ machine allocate_destination_vreg(
                     && (b_domain_masks[domain] & (1u64 << slot)) != 0u64 && (!needs_saved_home(b_crossing, domain) || state.pool_is_callee_saved[slot])
                     && (b_blocked[slot * DOMAIN_WORDS + word_index] & domain_bit_mask) == 0u64
             }
-        }
+        };
+        outcome
     }
 
     machine find_free_pool_slot(
@@ -4201,14 +4221,15 @@ machine allocate_destination_vreg(
             && limit <= MAX_PHYS_POOL
         terminates by limit - slot_index
     {
-        transition slot_index < limit {
+        let outcome: u64 = match slot_index < limit {
             true ->
                 match available_for_spills(target, b_blocked, b_domain_masks, b_crossing, domain, slot_index) {
                     true -> slot_index,
                     false -> find_free_pool_slot(target, b_blocked, b_domain_masks, b_crossing, slot_index + 1u64, limit, domain)
                 },
             false -> limit
-        }
+        };
+        outcome
     }
 }
 
@@ -4235,7 +4256,7 @@ machine seed_fallback_blocked(
         && domain_index <= domain_limit
     terminates by domain_limit - domain_index
 {
-    transition domain_index < domain_limit {
+    match domain_index < domain_limit {
         false -> {},
         true -> {
             let vreg: u64 = vregs_buffer[domain_index];
@@ -4261,7 +4282,7 @@ machine seed_fallback_blocked(
                 domain_index + 1u64
             )
         }
-    }
+    };
 
     machine block_pool_slot(
         alloc_state: @VregAllocationState,
@@ -4279,10 +4300,10 @@ machine seed_fallback_blocked(
             && slot_index <= MAX_PHYS_POOL
         terminates by MAX_PHYS_POOL - slot_index
     {
-        transition slot_index < alloc_state.pool_len && slot_index < MAX_PHYS_POOL {
+        match slot_index < alloc_state.pool_len && slot_index < MAX_PHYS_POOL {
             false -> {},
             true -> {
-                transition alloc_state.pool_reg_codes[slot_index] == target_reg {
+                match alloc_state.pool_reg_codes[slot_index] == target_reg {
                     true -> {
                         let slot_row: u64 = slot_index * DOMAIN_WORDS;
                         let conflict_row: u64 = domain * DOMAIN_WORDS;
@@ -4296,7 +4317,7 @@ machine seed_fallback_blocked(
                     false -> block_pool_slot(alloc_state, conflicts_slice, blocked_slice, active_words_limit, domain, target_reg, slot_index + 1u64)
                 }
             }
-        }
+        };
     }
 }
 
@@ -4340,17 +4361,16 @@ machine unpin_crossing_parameters(
         && b_parameters.length >= DOMAIN_WORDS
     terminates by |bound_ir|::MAX_PARAMETERS - domain
 {
-    transition {
+    match {
         domain >= |bound_ir|::MAX_PARAMETERS || domain >= 64u64 -> {},
         domain >= state.problem.domain_count || (b_parameters[0] & (1u64 << domain)) == 0u64 -> {},
         _ -> {
             let bit: u64 = 1u64 << domain;
             let vreg: u64 = b_vregs[domain];
-            let clobbered: bool8 = match
-            state.has_fixed_registers && vreg < MAX_TRACKED_VREGS {
-                true -> (pinned_mask(state, b_assigned_preg[vreg], 0) & b_domain_masks[domain]) == 0, false -> false
-            }
-            ;
+            let clobbered: bool8 = match state.has_fixed_registers && vreg < MAX_TRACKED_VREGS {
+                true -> (pinned_mask(state, b_assigned_preg[vreg], 0) & b_domain_masks[domain]) == 0,
+                false -> false
+            };
             match vreg < MAX_TRACKED_VREGS && (clobbered || needs_saved_home(@b_crossing[..], domain)) {
                 false -> {},
                 true -> {
@@ -4392,7 +4412,7 @@ machine unpin_crossing_parameters(
                 domain + 1u64
             )
         }
-    }
+    };
 }
 
 machine publish_parameter_moves(
@@ -4490,7 +4510,7 @@ machine publish_parameter_moves(
     requires function.parameter_start <= carriers.length && function.parameter_count <= carriers.length - function.parameter_start
     terminates by |bound_ir|::MAX_PARAMETERS - index
 {
-    transition index < function.parameter_count && index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
+    let outcome: u64 = match index < function.parameter_count && index < |bound_ir|::MAX_PARAMETERS && (b_parameters[0] & (1u64 << index)) != 0u64 {
         false -> mask,
         true -> {
             let next: u64 = match needs_saved_home(@b_crossing[..], index) {
@@ -4547,7 +4567,8 @@ machine publish_parameter_moves(
                 next
             )
         }
-    }
+    };
+    outcome
 }
 
 // Bind all homes before emitting any block. A definition can appear later
@@ -4603,14 +4624,14 @@ machine bind_domains(
         && domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain
 {
-    transition domain < state.problem.domain_count {
+    let outcome: bool8 = match domain < state.problem.domain_count {
         false -> true,
         true -> {
-            transition domain < MAX_DOMAINS {
+            match domain < MAX_DOMAINS {
                 false -> false,
                 true -> {
                     let vreg: u64 = b_vregs[domain];
-                    transition vreg < MAX_TRACKED_VREGS && !(b_defined[vreg] && needs_saved_home(@b_crossing[..], domain)) {
+                    match vreg < MAX_TRACKED_VREGS && !(b_defined[vreg] && needs_saved_home(@b_crossing[..], domain)) {
                         false -> false,
                         true -> {
                             let binding: OperandBinding = allocate_destination_vreg(
@@ -4639,7 +4660,7 @@ machine bind_domains(
                                 b_parameters,
                                 vreg
                             );
-                            transition binding.ok {
+                            match binding.ok {
                                 false -> false,
                                 true ->
                                     bind_domains(
@@ -4674,7 +4695,8 @@ machine bind_domains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prebind_parameters(
@@ -4731,11 +4753,11 @@ machine prebind_parameters(
         && param_index <= param_count
     terminates by param_count - param_index
 {
-    transition param_index < param_count {
+    let outcome: bool8 = match param_index < param_count {
         false -> true,
         true -> {
             let vreg_id: u64 = param_index + 1u64;
-            transition vreg_id >= MAX_TRACKED_VREGS || param_index >= incoming_rows.length {
+            match vreg_id >= MAX_TRACKED_VREGS || param_index >= incoming_rows.length {
                 true -> false,
                 false -> {
                     let abi_preg: u8 = incoming_rows[param_index].register;
@@ -4824,7 +4846,8 @@ machine prebind_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The prologue falls through to the first block. Swap the declared entry
@@ -4854,7 +4877,7 @@ machine plan_preservation(
     mutable groups: [|frame_layout|::StorageGroupSpec; MAX_PHYS_POOL];
     mutable slots: [|frame_layout|::CalleeSaveSlotOut; MAX_PHYS_POOL];
     let count: u64 = collect(state, @mutable registers[..], @mutable groups[..], 0, 0);
-    transition count <= registers.length && count <= groups.length {
+    let outcome: bool8 = match count <= registers.length && count <= groups.length {
         false -> false,
         true -> {
             let filter: |preservation|::CalleeSavedFilter = |preservation|::build_callee_saved_filter(@registers[..], count, @mutable high[..]);
@@ -4866,7 +4889,7 @@ machine plan_preservation(
                 @registers[..count],
                 @mutable slots[..]
             );
-            transition filter.overflow || filter.high_count != 0 || filter.low_mask > 4294967295u64 || storage.status != |frame_layout|::STORAGE_OK
+            match filter.overflow || filter.high_count != 0 || filter.low_mask > 4294967295u64 || storage.status != |frame_layout|::STORAGE_OK
                     || storage.slot_count != |exact|::popcount_u64(filter.low_mask) || storage.abstract_area_bytes > MAX_PHYS_POOL * 8 {
                 true -> false,
                 false -> {
@@ -4877,7 +4900,8 @@ machine plan_preservation(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect(
         state: @VregAllocationState,
@@ -4890,7 +4914,7 @@ machine plan_preservation(
         registers.length == MAX_PHYS_POOL && groups.length == MAX_PHYS_POOL
         terminates by MAX_PHYS_POOL - slot
     {
-        transition {
+        let outcome: u64 = match {
             slot == state.pool_len -> count,
             slot >= MAX_PHYS_POOL -> MAX_PHYS_POOL + 1,
             state.pool_is_callee_saved[slot] && state.pool_in_use_by_vreg[slot] != 0 -> {
@@ -4908,7 +4932,8 @@ machine plan_preservation(
                 collect(state, registers, groups, slot + 1, count + 1)
             },
             _ -> collect(state, registers, groups, slot + 1, count)
-        }
+        };
+        outcome
     }
 }
 
@@ -4977,7 +5002,7 @@ public machine allocate_selected_instructions(
 machine is_single_block_linear_op(
     opcode: u8
 ) -> bool8 {
-    match opcode {
+    transition opcode {
         |selected_ir|::SEL_OP_MOV_IMM64 -> true,
         |selected_ir|::SEL_OP_COPY_I64 -> true,
         |selected_ir|::SEL_OP_ADD_RR -> true,
@@ -5033,7 +5058,7 @@ machine linear_supported_target(
 machine linear_pool_len(
     abi: u8
 ) -> u64 {
-    match abi {
+    transition abi {
         |frame_proto|::ABI_SYSV_AMD64 -> 14u64,
         |frame_proto|::ABI_MICROSOFT_X64 -> 14u64,
         |frame_proto|::ABI_AAPCS64 -> 16u64,
@@ -5045,7 +5070,7 @@ machine linear_pool_len(
 machine linear_initial_free_mask(
     pool_len: u64
 ) -> u32 {
-    match pool_len {
+    transition pool_len {
         14u64 -> 16383u32,
         16u64 -> 65535u32,
         _ -> 0u32
@@ -5055,7 +5080,7 @@ machine linear_initial_free_mask(
 machine linear_return_custody(
     target_arch: u8
 ) -> u8 {
-    match target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+    transition target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
         true -> |frame_proto|::CUSTODY_LIVE_LINK_REGISTER,
         false -> |frame_proto|::CUSTODY_CALLER_STACK_SLOT
     }
@@ -5065,7 +5090,7 @@ machine linear_pool_preg(
     abi: u8,
     slot: u64
 ) -> u8 {
-    match abi {
+    let outcome: u8 = match abi {
         |frame_proto|::ABI_SYSV_AMD64 ->
             match slot {
                 0u64 -> 0u8,
@@ -5143,14 +5168,15 @@ machine linear_pool_preg(
                 _ -> |bound_ir|::PHYS_REG_NONE
             },
         _ -> |bound_ir|::PHYS_REG_NONE
-    }
+    };
+    outcome
 }
 
 machine linear_is_callee_saved(
     abi: u8,
     slot: u64
 ) -> bool8 {
-    match abi {
+    transition abi {
         |frame_proto|::ABI_SYSV_AMD64 -> slot >= 9u64 && slot < 14u64,
         |frame_proto|::ABI_MICROSOFT_X64 -> slot >= 7u64 && slot < 14u64,
         |frame_proto|::ABI_AAPCS64 -> slot >= 12u64 && slot < 16u64,
@@ -5165,7 +5191,7 @@ machine linear_pick_slot(
     want_slot: u64,
     skip_slot: u64
 ) -> u64 {
-    match free_mask == 0u32 || pool_len > 16u64 {
+    let outcome: u64 = match free_mask == 0u32 || pool_len > 16u64 {
         true -> 16u64,
         false -> {
             let want_free: bool8 = want_slot < pool_len && want_slot < 16u64 && (free_mask & (1u32 << (want_slot as u32))) != 0u32;
@@ -5188,7 +5214,8 @@ machine linear_pick_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_find_slot_for_preg(
@@ -5200,14 +5227,15 @@ machine linear_find_slot_for_preg(
     requires pool_len <= 16u64 && cursor <= pool_len
     terminates by pool_len - cursor
 {
-    transition cursor >= pool_len {
+    let outcome: u64 = match cursor >= pool_len {
         true -> 16u64,
         false ->
             match linear_pool_preg(abi, cursor) == preg {
                 true -> cursor,
                 false -> linear_find_slot_for_preg(abi, pool_len, preg, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine linear_release_if_dead(
@@ -5232,7 +5260,7 @@ machine linear_release_if_dead(
             };
         },
         false -> {}
-    }
+    };
 }
 
 machine linear_seed_params(
@@ -5255,7 +5283,7 @@ machine linear_seed_params(
         && param_count <= 8u64
     terminates by param_count - param_index
 {
-    transition param_index >= param_count {
+    let outcome: bool8 = match param_index >= param_count {
         true -> true,
         false -> {
             let vreg: u64 = param_index + 1u64;
@@ -5265,7 +5293,7 @@ machine linear_seed_params(
                 true -> 1u32 << (slot as u32),
                 false -> 0u32
             };
-            transition preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= pool_len || ($free_mask & slot_bit) == 0u32 || vreg >= MAX_TRACKED_VREGS {
+            match preg == |bound_ir|::PHYS_REG_NONE || preg >= 32u8 || slot >= pool_len || ($free_mask & slot_bit) == 0u32 || vreg >= MAX_TRACKED_VREGS {
                 true -> false,
                 false -> {
                     defined[vreg] = true;
@@ -5276,7 +5304,8 @@ machine linear_seed_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_scan_last_uses(
@@ -5296,7 +5325,7 @@ machine linear_scan_last_uses(
         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
     terminates by ilen - ioffset
 {
-    transition ioffset >= ilen {
+    let outcome: bool8 = match ioffset >= ilen {
         true -> true,
         false -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[istart + ioffset];
@@ -5307,7 +5336,7 @@ machine linear_scan_last_uses(
                 && inst.local_storage_bytes == 0u16 && inst.trapping_index == 0u16 && inst.arguments.count == 0u16 && inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
             let ok_vregs: bool8 = left < MAX_TRACKED_VREGS && right < MAX_TRACKED_VREGS && dst < MAX_TRACKED_VREGS && (left == 0u64 || defined_check[left])
                 && (right == 0u64 || defined_check[right]) && (dst == 0u64 || !defined_check[dst]);
-            transition !ok_meta || !ok_vregs {
+            match !ok_meta || !ok_vregs {
                 true -> false,
                 false -> {
                     let step_tag: u16 = (ioffset + 1u64) as u16;
@@ -5333,7 +5362,8 @@ machine linear_scan_last_uses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_record_callee_saved(
@@ -5360,7 +5390,7 @@ machine linear_record_callee_saved(
                 }
             };
         }
-    }
+    };
 }
 
 machine linear_emit_insts(
@@ -5395,7 +5425,7 @@ machine linear_emit_insts(
         && bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     terminates by ilen - ioffset
 {
-    transition ioffset >= ilen {
+    let outcome: bool8 = match ioffset >= ilen {
         true -> true,
         false -> {
             let step_u64: u64 = base_step + ioffset;
@@ -5457,7 +5487,7 @@ machine linear_emit_insts(
                 },
                 false -> {}
             };
-            transition !alloc_ok {
+            match !alloc_ok {
                 true -> false,
                 false -> {
                     bf_instructions[islot] = |bound_ir|::BoundInstructionEntry {
@@ -5517,7 +5547,8 @@ machine linear_emit_insts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast-path register allocator for single-block and small call-free x86-64 /
@@ -5551,7 +5582,7 @@ machine linear_publish_single_block(
 {
     let save_bytes: u64 = callee_saved_count * 8u64;
     let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(save_bytes, FRAME_ALIGN_BYTES);
-    transition !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
+    let outcome: bool8 = match !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
         true -> false,
         false -> {
             let cond_preg: u8 = match ret_vreg == 0u64 {
@@ -5603,7 +5634,8 @@ machine linear_publish_single_block(
             out_program.admitted = true;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine linear_term_reads_condition(
@@ -5643,7 +5675,7 @@ machine linear_mark_use_in_block(
                         false -> {}
                     }
             }
-    }
+    };
 }
 
 machine linear_scan_multiblock_insts(
@@ -5669,7 +5701,7 @@ machine linear_scan_multiblock_insts(
         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart
     terminates by ilen - ioffset
 {
-    transition ioffset >= ilen {
+    let outcome: bool8 = match ioffset >= ilen {
         true -> true,
         false -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[istart + ioffset];
@@ -5680,7 +5712,7 @@ machine linear_scan_multiblock_insts(
                 && inst.local_storage_bytes == 0u16 && inst.trapping_index == 0u16 && inst.arguments.count == 0u16 && inst.register_class == |selected_ir|::SEL_REG_CLASS_GPR64;
             let ok_vregs: bool8 = left < MAX_TRACKED_VREGS && right < MAX_TRACKED_VREGS && dst < MAX_TRACKED_VREGS && (left == 0u64 || defined_check[left])
                 && (right == 0u64 || defined_check[right]) && (dst == 0u64 || !defined_check[dst]);
-            transition !ok_meta || !ok_vregs {
+            match !ok_meta || !ok_vregs {
                 true -> false,
                 false -> {
                     let step_u64: u64 = base_step + ioffset;
@@ -5698,7 +5730,8 @@ machine linear_scan_multiblock_insts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_term_targets_valid(
@@ -5708,7 +5741,7 @@ machine linear_term_targets_valid(
 ) -> bool8
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64
 {
-    match term.terminator_kind {
+    let outcome: bool8 = match term.terminator_kind {
         |selected_ir|::SEL_TERM_JUMP -> linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64),
         |selected_ir|::SEL_TERM_COND_BRANCH ->
             linear_block_id_occurs(si_blocks, blk_count, term.taken_target_block, 0u64) && linear_block_id_occurs(
@@ -5735,7 +5768,8 @@ machine linear_term_targets_valid(
         |selected_ir|::SEL_TERM_RETURN_UNIT -> true,
         |selected_ir|::SEL_TERM_CRASH -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine linear_scan_multiblock(
@@ -5761,7 +5795,7 @@ machine linear_scan_multiblock(
         && global_step <= 512u64
     terminates by blk_count - blk_idx
 {
-    transition blk_idx >= blk_count {
+    let outcome: bool8 = match blk_idx >= blk_count {
         true -> true,
         false -> {
             let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_idx];
@@ -5772,7 +5806,7 @@ machine linear_scan_multiblock(
                 && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && ilen <= 512u64 - global_step;
             let term_ok: bool8 = linear_term_supported(term.terminator_kind) && linear_term_targets_valid(si_blocks, blk_count, term) && term.high_result_vreg == 0u64
                 && term.condition_vreg < MAX_TRACKED_VREGS;
-            transition !span_ok || !term_ok {
+            match !span_ok || !term_ok {
                 true -> false,
                 false -> {
                     let blk_tag: u8 = (blk_idx + 1u64) as u8;
@@ -5790,7 +5824,7 @@ machine linear_scan_multiblock(
                     let cond: u64 = term.condition_vreg;
                     let reads_cond: bool8 = linear_term_reads_condition(term.terminator_kind);
                     let cond_ok: bool8 = !reads_cond || cond == 0u64 || (cond < MAX_TRACKED_VREGS && defined_check[cond]);
-                    transition !scanned || !cond_ok {
+                    match !scanned || !cond_ok {
                         true -> false,
                         false -> {
                             match reads_cond && cond != 0u64 && cond < MAX_TRACKED_VREGS {
@@ -5816,7 +5850,8 @@ machine linear_scan_multiblock(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_emit_multiblock(
@@ -5854,14 +5889,14 @@ machine linear_emit_multiblock(
         && global_step <= 512u64
     terminates by blk_count - blk_idx
 {
-    transition blk_idx >= blk_count {
+    let outcome: bool8 = match blk_idx >= blk_count {
         true -> true,
         false -> {
             let blk: @|selected_ir|::SelectedBlockEntry = @si_blocks[blk_idx];
             let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[blk_idx];
             let istart: u64 = blk.instructions_start;
             let ilen: u64 = blk.instructions_len;
-            transition istart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || ilen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart || ilen > 512u64 - global_step {
+            match istart > |selected_ir|::MAX_SELECTED_INSTRUCTIONS || ilen > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart || ilen > 512u64 - global_step {
                 true -> false,
                 false -> {
                     let ret_vreg: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
@@ -5886,7 +5921,7 @@ machine linear_emit_multiblock(
                         allocated_count,
                         bf_instructions
                     );
-                    transition !emitted {
+                    match !emitted {
                         true -> false,
                         false -> {
                             let cond_preg: u8 = match linear_term_reads_condition(term.terminator_kind) && term.condition_vreg != 0u64 && term.condition_vreg < MAX_TRACKED_VREGS {
@@ -5937,7 +5972,8 @@ machine linear_emit_multiblock(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_mark_params_global(
@@ -5949,7 +5985,7 @@ machine linear_mark_params_global(
     requires last_use.length == MAX_TRACKED_VREGS && def_block.length == MAX_TRACKED_VREGS && param_index <= param_count && param_count <= 8u64
     terminates by param_count - param_index
 {
-    transition param_index >= param_count {
+    match param_index >= param_count {
         true -> {},
         false -> {
             let vreg: u64 = param_index + 1u64;
@@ -5957,7 +5993,7 @@ machine linear_mark_params_global(
             def_block[vreg] = 255u8;
             linear_mark_params_global(param_index + 1u64, param_count, last_use, def_block)
         }
-    }
+    };
 }
 
 machine linear_publish_multiblock(
@@ -5975,7 +6011,7 @@ machine linear_publish_multiblock(
     requires callee_saved_count <= 16u64 && bf_functions.length == |bound_ir|::MAX_BOUND_FUNCTIONS
 {
     let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(callee_saved_count * 8u64, FRAME_ALIGN_BYTES);
-    transition !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
+    let outcome: bool8 = match !aligned_res.ok || aligned_res.value > |bound_ir|::MAX_FRAME_BYTES {
         true -> false,
         false -> {
             bf_functions[0u64] = |bound_ir|::BoundFunctionEntry {
@@ -6004,7 +6040,8 @@ machine linear_publish_multiblock(
             out_program.admitted = true;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine linear_run_multiblock(
@@ -6064,7 +6101,7 @@ machine linear_run_multiblock(
         @mutable vreg_slot[..],
         @mutable free_mask
     );
-    transition !seeded {
+    let outcome: bool8 = match !seeded {
         true -> false,
         false -> {
             linear_mark_params_global(0u64, param_count, @mutable last_use[..], @mutable def_block[..]);
@@ -6080,7 +6117,7 @@ machine linear_run_multiblock(
                 @mutable defined_check[..],
                 @mutable def_block[..]
             );
-            transition !scanned {
+            match !scanned {
                 true -> false,
                 false -> {
                     mutable callee_saved_mask: u32 = 0u32;
@@ -6106,7 +6143,7 @@ machine linear_run_multiblock(
                         bf_instructions,
                         bf_terminators
                     );
-                    transition !emitted || callee_saved_count > 16u64 {
+                    match !emitted || callee_saved_count > 16u64 {
                         true -> false,
                         false ->
                             linear_publish_multiblock(
@@ -6125,7 +6162,8 @@ machine linear_run_multiblock(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linear_block_id_occurs(
@@ -6137,14 +6175,15 @@ machine linear_block_id_occurs(
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64 && cursor <= blk_count
     terminates by blk_count - cursor
 {
-    transition cursor >= blk_count {
+    let outcome: bool8 = match cursor >= blk_count {
         true -> false,
         false ->
             match si_blocks[cursor].block_id == needle {
                 true -> true,
                 false -> linear_block_id_occurs(si_blocks, blk_count, needle, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine linear_has_duplicate_block_id(
@@ -6155,14 +6194,15 @@ machine linear_has_duplicate_block_id(
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS && blk_count <= 8u64 && left_idx <= blk_count
     terminates by blk_count - left_idx
 {
-    transition left_idx + 1u64 >= blk_count {
+    let outcome: bool8 = match left_idx + 1u64 >= blk_count {
         true -> false,
         false ->
             match linear_block_id_occurs(si_blocks, blk_count, si_blocks[left_idx].block_id, left_idx + 1u64) {
                 true -> true,
                 false -> linear_has_duplicate_block_id(si_blocks, blk_count, left_idx + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine try_allocate_small_multiblock_linear(
@@ -6193,14 +6233,14 @@ machine try_allocate_small_multiblock_linear(
     let blk_count: u64 = selected.block_count;
     let basic_ok: bool8 = selected.admitted && linear_supported_target(selected.target_arch, abi) && pool_len > 0u64 && pool_len <= 16u64 && selected.function_count == 1u64
         && blk_count >= 2u64 && blk_count <= 8u64 && selected.instruction_count <= 512u64 && selected.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS;
-    transition !basic_ok {
+    let outcome: bool8 = match !basic_ok {
         true -> false,
         false -> {
             let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[0u64];
             let param_count: u64 = func.parameter_count;
             let fn_ok: bool8 = func.blocks_start == 0u64 && func.blocks_len == blk_count && func.entry_block_id == si_blocks[0u64].block_id && !func.indirect_result
                 && param_count <= 8u64 && !linear_has_duplicate_block_id(si_blocks, blk_count, 0u64);
-            transition !fn_ok || param_count > 8u64 {
+            match !fn_ok || param_count > 8u64 {
                 true -> false,
                 false ->
                     linear_run_multiblock(
@@ -6223,7 +6263,8 @@ machine try_allocate_small_multiblock_linear(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_allocate_single_block_linear(
@@ -6253,7 +6294,7 @@ machine try_allocate_single_block_linear(
     let pool_len: u64 = linear_pool_len(abi);
     let basic_ok: bool8 = selected.admitted && linear_supported_target(selected.target_arch, abi) && pool_len > 0u64 && pool_len <= 16u64 && selected.function_count == 1u64
         && selected.block_count == 1u64 && selected.instruction_count <= |bound_ir|::MAX_BOUND_INSTRUCTIONS;
-    transition !basic_ok {
+    let outcome: bool8 = match !basic_ok {
         true -> false,
         false -> {
             let func: @|selected_ir|::SelectedFunctionEntry = @si_functions[0u64];
@@ -6267,7 +6308,7 @@ machine try_allocate_single_block_linear(
             let span_ok: bool8 = func.blocks_start == 0u64 && func.blocks_len == 1u64 && func.entry_block_id == blk.block_id && !func.indirect_result
                 && param_count <= 8u64 && ret_ok && istart <= selected.instruction_count && ilen <= selected.instruction_count - istart && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                 && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && ilen <= 65534u64;
-            transition !span_ok || param_count > 8u64 {
+            match !span_ok || param_count > 8u64 {
                 true -> false,
                 false -> {
                     mutable incoming_rows: [|bound_ir|::ScalarInput; |bound_ir|::MAX_PARAMETERS];
@@ -6296,14 +6337,14 @@ machine try_allocate_single_block_linear(
                         @mutable vreg_slot[..],
                         @mutable free_mask
                     );
-                    transition !seeded || !linear_scan_last_uses(si_instructions, istart, 0u64, ilen, @mutable last_use[..], @mutable defined_check[..]) {
+                    match !seeded || !linear_scan_last_uses(si_instructions, istart, 0u64, ilen, @mutable last_use[..], @mutable defined_check[..]) {
                         true -> false,
                         false -> {
                             let ret_vreg: u64 = match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
                                 true -> term.condition_vreg,
                                 false -> 0u64
                             };
-                            transition ret_vreg != 0u64 && (ret_vreg >= MAX_TRACKED_VREGS || !defined_check[ret_vreg]) {
+                            match ret_vreg != 0u64 && (ret_vreg >= MAX_TRACKED_VREGS || !defined_check[ret_vreg]) {
                                 true -> false,
                                 false -> {
                                     match ret_vreg != 0u64 {
@@ -6333,7 +6374,7 @@ machine try_allocate_single_block_linear(
                                         @mutable allocated_count,
                                         bf_instructions
                                     );
-                                    transition !emitted || callee_saved_count > 16u64 {
+                                    match !emitted || callee_saved_count > 16u64 {
                                         true -> false,
                                         false ->
                                             linear_publish_single_block(
@@ -6362,7 +6403,8 @@ machine try_allocate_single_block_linear(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_allocate_linear_fast_path(
@@ -6389,7 +6431,7 @@ machine try_allocate_linear_fast_path(
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
 {
-    match selected.block_count == 1u64 {
+    transition selected.block_count == 1u64 {
         true ->
             try_allocate_single_block_linear(
                 carriers,
@@ -6463,7 +6505,7 @@ machine allocate_with_local_buffers(
     reaches |vm|::OsPageMemory
 {
     // Standalone callers use the same single slab as the batched driver.
-    match |storage|::alloc_buffers_new() {
+    let outcome: u32 = match |storage|::alloc_buffers_new() {
         |storage|::AllocBuffersOutcome::Failed -> |bound_ir|::ALLOC_REFUSAL_CAPACITY,
         |storage|::AllocBuffersOutcome::Ok { buffers } -> {
             mutable local: |storage|::AllocBuffers = move buffers;
@@ -6493,7 +6535,8 @@ machine allocate_with_local_buffers(
             |storage|::release_alloc_buffers(move local);
             status
         }
-    }
+    };
+    outcome
 }
 
 public machine allocate_with_state(
@@ -6534,7 +6577,7 @@ public machine allocate_with_state(
     reaches |vm|::OsPageMemory
 {
     let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
-    transition selected.admitted && codec != |frame_proto|::CODEC_NONE && abi_matches_arch(selected.target_arch, abi) && selected.function_count == 1u64
+    let outcome: u32 = match selected.admitted && codec != |frame_proto|::CODEC_NONE && abi_matches_arch(selected.target_arch, abi) && selected.function_count == 1u64
             && selected.block_count >= 1u64 && selected.block_count <= 8u64 {
         true -> {
             out_program.admitted = false;
@@ -6621,7 +6664,8 @@ public machine allocate_with_state(
                 bf_arg_rows,
                 vstate
             )
-    }
+    };
+    outcome
 }
 
 public machine allocate_with_scratch(
@@ -6706,7 +6750,7 @@ public machine allocate_with_scratch(
         selected.target_arch,
         abi
     ) && selected.function_count == 1u64 && selected.block_count >= 1u64 && selected.block_count <= 8u64;
-    match fast_candidate {
+    let outcome: u32 = match fast_candidate {
         false ->
             allocate_with_scratch_full(
                 carriers,
@@ -6866,7 +6910,8 @@ public machine allocate_with_scratch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_with_scratch_full(
@@ -6964,7 +7009,7 @@ machine allocate_with_scratch_full(
     out_program.total_frame_bytes = 0u64;
     out_program.callee_saved_count = 0u64;
 
-    transition !selected.admitted {
+    let selected_outcome: u32 = match !selected.admitted {
         true ->
             fail_bound_program(
                 out_program,
@@ -6980,7 +7025,7 @@ machine allocate_with_scratch_full(
             ),
         false -> {
             let codec: u8 = |frame_proto|::frame_protocol_codec(abi);
-            transition selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && selected.target_arch != |selected_ir|::SEL_ARCH_X86_64 && selected.target_arch != |selected_ir|::SEL_ARCH_AARCH64 {
+            match selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && selected.target_arch != |selected_ir|::SEL_ARCH_X86_64 && selected.target_arch != |selected_ir|::SEL_ARCH_AARCH64 {
                 true ->
                     fail_bound_program(
                         out_program,
@@ -6995,7 +7040,7 @@ machine allocate_with_scratch_full(
                         selected.target_arch as u64
                     ),
                 false -> {
-                    transition codec == |frame_proto|::CODEC_NONE || !abi_matches_arch(selected.target_arch, abi) {
+                    match codec == |frame_proto|::CODEC_NONE || !abi_matches_arch(selected.target_arch, abi) {
                         true ->
                             fail_bound_program(
                                 out_program,
@@ -7010,7 +7055,7 @@ machine allocate_with_scratch_full(
                                 abi as u64
                             ),
                         false -> {
-                            transition selected.function_count == 0u64 || selected.block_count == 0u64 {
+                            match selected.function_count == 0u64 || selected.block_count == 0u64 {
                                 true ->
                                     fail_bound_program(
                                         out_program,
@@ -7025,7 +7070,7 @@ machine allocate_with_scratch_full(
                                         0u64
                                     ),
                                 false -> {
-                                    transition selected.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || selected.block_count > |bound_ir|::MAX_BOUND_BLOCKS
+                                    match selected.function_count > |bound_ir|::MAX_BOUND_FUNCTIONS || selected.block_count > |bound_ir|::MAX_BOUND_BLOCKS
                                             || selected.instruction_count > |bound_ir|::MAX_BOUND_INSTRUCTIONS {
                                         true ->
                                             fail_bound_program(
@@ -7151,7 +7196,7 @@ machine allocate_with_scratch_full(
                                                     )
                                                 }
                                             };
-                                            transition outcome.status != |bound_ir|::ALLOC_OK {
+                                            match outcome.status != |bound_ir|::ALLOC_OK {
                                                 true ->
                                                     fail_bound_program(
                                                         out_program,
@@ -7184,7 +7229,8 @@ machine allocate_with_scratch_full(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine collect_function_domains(
         source: @|selected_ir|::SelectedInstructionProgram,
@@ -7257,7 +7303,7 @@ machine allocate_with_scratch_full(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by blen - boffset
     {
-        transition boffset < blen {
+        let outcome: AllocStepResult = match boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
@@ -7281,7 +7327,7 @@ machine allocate_with_scratch_full(
                     boffset
                 );
                 let edge_end: u64 = state.graph.edge_count;
-                transition appended && boffset < |selected_ir|::MAX_SELECTED_BLOCKS && edge_end <= MAX_FLOW_EDGES && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+                match appended && boffset < |selected_ir|::MAX_SELECTED_BLOCKS && edge_end <= MAX_FLOW_EDGES && istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS
                         && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart && istart <= source.instruction_count && ilen <= source.instruction_count - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
@@ -7361,11 +7407,10 @@ machine allocate_with_scratch_full(
 
                         match term.terminator_kind == |selected_ir|::SEL_TERM_RETURN_VALUE {
                             true -> {
-                                state.return_vreg = match
-                                state.return_vreg == 0u64 || state.return_vreg == term.condition_vreg {
-                                    true -> term.condition_vreg, false -> MAX_TRACKED_VREGS
-                                }
-                                ;
+                                state.return_vreg = match state.return_vreg == 0u64 || state.return_vreg == term.condition_vreg {
+                                    true -> term.condition_vreg,
+                                    false -> MAX_TRACKED_VREGS
+                                };
                             },
                             false -> {}
                         };
@@ -7409,7 +7454,8 @@ machine allocate_with_scratch_full(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine collect_definitions(
             src_prog: @|selected_ir|::SelectedInstructionProgram,
@@ -7486,7 +7532,7 @@ machine allocate_with_scratch_full(
             requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
             terminates by ilen - ioffset
         {
-            transition ioffset < ilen {
+            match ioffset < ilen {
                 false -> {
                     b_uses[blk_idx] = uses_acc;
                     b_kills[blk_idx] = kills_acc;
@@ -7714,7 +7760,7 @@ machine allocate_with_scratch_full(
                         b_parameters
                     )
                 }
-            }
+            };
         }
     }
 
@@ -7729,7 +7775,7 @@ machine allocate_with_scratch_full(
         let first: u64 = state.spill_slot_count;
         let count: u64 = ((inst.local_storage_bytes as u64) + 7u64) >> 3u64;
         let max_slots: u64 = |bound_ir|::max_frame_slots_for_arch(target_arch);
-        transition {
+        let outcome: bool8 = match {
             inst.opcode != |selected_ir|::SEL_OP_FRAME_ADDRESS -> count == 0u64,
             count == 0u64 || first > max_slots || count > max_slots - first || (inst.destination_vreg as u64) == 0u64 || (inst.source_left_vreg as u64) != 0u64 || (inst.source_right_vreg as u64) != 0u64 ->
                 false,
@@ -7738,7 +7784,8 @@ machine allocate_with_scratch_full(
                 $displacement = (first * 8u64) as u32;
                 true
             }
-        }
+        };
+        outcome
     }
 
     // Fill the published row in place. The table is reused between batches,
@@ -8178,7 +8225,7 @@ machine allocate_with_scratch_full(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by ilen - ioffset
     {
-        transition ioffset < ilen {
+        let outcome: AllocStepResult = match ioffset < ilen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let islot: u64 = istart + ioffset;
@@ -8217,10 +8264,10 @@ machine allocate_with_scratch_full(
                             left
                         )
                 };
-                transition !left_ok {
+                match !left_ok {
                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                     false -> {
-                        transition !has_home(
+                        match !has_home(
                                 state,
                                 @b_domain_of[..],
                                 @b_vregs[..],
@@ -8304,7 +8351,7 @@ machine allocate_with_scratch_full(
                                         )
                                     }
                                 };
-                                transition !args_ok {
+                                match !args_ok {
                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                                     false -> {
                                         let destination: u64 = (inst.destination_vreg as u64);
@@ -8315,7 +8362,7 @@ machine allocate_with_scratch_full(
                                             || hidden == |bound_ir|::PHYS_REG_NONE || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || (inst.high_result_vreg as u64) != 0
                                             || (inst.destination_vreg as u64) == 0);
                                         mutable displacement: u32 = inst.memory_offset;
-                                        transition !has_home(
+                                        match !has_home(
                                                 state,
                                                 @b_domain_of[..],
                                                 @b_vregs[..],
@@ -8388,7 +8435,7 @@ machine allocate_with_scratch_full(
                                                     },
                                                     false -> 0u16
                                                 };
-                                                transition (inst.trapping_index != 0u16 && bound_trap == 0u16) || first > 65535u64 || count > 65535u64 {
+                                                match (inst.trapping_index != 0u16 && bound_trap == 0u16) || first > 65535u64 || count > 65535u64 {
                                                     true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: islot },
                                                     false -> {
                                                         match count != 0u64 && first <= bf_arg_rows.length && count <= bf_arg_rows.length - first {
@@ -8499,7 +8546,8 @@ machine allocate_with_scratch_full(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine allocate_function_blocks(
@@ -8587,14 +8635,14 @@ machine allocate_with_scratch_full(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by blen - boffset
     {
-        transition boffset < blen {
+        let outcome: AllocStepResult = match boffset < blen {
             false -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             true -> {
                 let bslot: u64 = bstart + boffset;
                 let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[bslot];
                 let istart: u64 = block.instructions_start;
                 let ilen: u64 = block.instructions_len;
-                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     false -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_SPAN, site: bslot },
                     true -> {
                         let ires: AllocStepResult = allocate_block_instructions(
@@ -8641,7 +8689,7 @@ machine allocate_with_scratch_full(
                             bf_trapping,
                             bf_arg_rows
                         );
-                        transition ires.status != |bound_ir|::ALLOC_OK {
+                        match ires.status != |bound_ir|::ALLOC_OK {
                             true -> ires,
                             false -> {
                                 let term: @|selected_ir|::SelectedTerminatorEntry = @si_terminators[bslot];
@@ -8651,7 +8699,7 @@ machine allocate_with_scratch_full(
                                     false -> term.condition_vreg
                                 };
                                 let high: u64 = term.high_result_vreg;
-                                transition !has_home(
+                                match !has_home(
                                         state,
                                         @b_domain_of[..],
                                         @b_vregs[..],
@@ -8875,7 +8923,8 @@ machine allocate_with_scratch_full(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine allocate_functions(
@@ -8978,7 +9027,7 @@ machine allocate_with_scratch_full(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - func_index
     {
-        transition {
+        let outcome: AllocStepResult = match {
             func_index == limit -> AllocStepResult { status: |bound_ir|::ALLOC_OK, site: 0u64 },
             !clear_function_vregs(state, b_domain_of, b_vregs, b_homes, b_defined, b_assigned_preg, b_assigned_spill, b_domain_masks, b_copy_peer, b_copies, b_edges, b_occupants, b_blocked, b_offsets, b_targets, b_sub_offsets, b_uses, b_kills, b_entries, b_exits, b_conflicts, b_crossing, b_parameters, 0) ->
                 AllocStepResult {
@@ -8992,7 +9041,7 @@ machine allocate_with_scratch_full(
                 let func_entry_block_id: u64 = func.entry_block_id;
                 let func_parameter_count: u64 = func.parameter_count;
                 let func_indirect_result: bool8 = func.indirect_result;
-                transition func.parameter_start > carriers.length || func.parameter_count > carriers.length - func.parameter_start || func_blocks_len == 0u64
+                match func.parameter_start > carriers.length || func.parameter_count > carriers.length - func.parameter_start || func_blocks_len == 0u64
                         || func_blocks_start > source.block_count || func_blocks_len > source.block_count - func_blocks_start || func_blocks_start > |selected_ir|::MAX_SELECTED_BLOCKS
                         || func_blocks_len > |selected_ir|::MAX_SELECTED_BLOCKS - func_blocks_start {
                     true -> AllocStepResult {
@@ -9079,7 +9128,7 @@ machine allocate_with_scratch_full(
                             b_crossing,
                             b_parameters
                         );
-                        transition !p_ok {
+                        match !p_ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_CAPACITY, site: func_index },
                             false -> {
                                 let live_res: AllocStepResult = collect_function_domains(
@@ -9119,7 +9168,7 @@ machine allocate_with_scratch_full(
                                     b_crossing,
                                     b_parameters
                                 );
-                                transition live_res.status != |bound_ir|::ALLOC_OK {
+                                match live_res.status != |bound_ir|::ALLOC_OK {
                                     true -> live_res,
                                     false -> {
                                         state.graph.entry = block_index(
@@ -9354,7 +9403,7 @@ machine allocate_with_scratch_full(
                                                     bf_arg_rows
                                                 )
                                         };
-                                        transition {
+                                        match {
                                             blk_res.status != |bound_ir|::ALLOC_OK -> blk_res,
                                             !plan_preservation(state) ->
                                                 AllocStepResult {
@@ -9364,14 +9413,13 @@ machine allocate_with_scratch_full(
                                             _ -> {
                                                 let spill_bytes: u64 = state.spill_slot_count *| 8u64;
                                                 let callee_save_bytes: u64 = state.callee_save_bytes as u64;
-                                                let link_save_bytes: u64 = match
-                                                state.has_calls && source.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
-                                                    true -> 16u64, false -> 0u64
-                                                }
-                                                ;
+                                                let link_save_bytes: u64 = match state.has_calls && source.target_arch == |selected_ir|::SEL_ARCH_AARCH64 {
+                                                    true -> 16u64,
+                                                    false -> 0u64
+                                                };
                                                 let raw_frame: u64 = spill_bytes +| callee_save_bytes +| link_save_bytes;
                                                 let aligned_res: |frame_layout|::AlignResult = |frame_layout|::align_up_storage(raw_frame, FRAME_ALIGN_BYTES);
-                                                transition !aligned_res.ok || aligned_res.value > |bound_ir|::max_frame_bytes_for_arch(source.target_arch) {
+                                                match !aligned_res.ok || aligned_res.value > |bound_ir|::max_frame_bytes_for_arch(source.target_arch) {
                                                     true -> AllocStepResult {
                                                             status: |bound_ir|::ALLOC_REFUSAL_FRAME_ALIGNMENT,
                                                             site: func_index
@@ -9533,6 +9581,7 @@ machine allocate_with_scratch_full(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

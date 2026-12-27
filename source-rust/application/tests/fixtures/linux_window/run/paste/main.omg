@@ -52,7 +52,7 @@ public machine main()
     blocks?
     terminates? {
     mutable descriptors: [i32; 2];
-    transition Test::pair(1, 524289, 0, @mutable descriptors) == 0 {
+    match Test::pair(1, 524289, 0, @mutable descriptors) == 0 {
         false -> {
             crash Trap;
         },
@@ -60,14 +60,14 @@ public machine main()
             let ok: bool8 = blocks? verify(descriptors[0], descriptors[1]);
             _ = Test::close(descriptors[0]);
             _ = Test::close(descriptors[1]);
-            transition ok {
+            match ok {
                 true -> {},
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
 }
 
 // A private socket pair replaces the compositor. Never read the real clipboard.
@@ -87,7 +87,7 @@ machine verify(
     window.next_object = 14;
     window.seat_id = 13;
     window.selection.manager = 110;
-    transition |clipboard|::watch(@mutable window) && read_request(server, 64, 0x300000, false) {
+    let outcome: bool8 = match |clipboard|::watch(@mutable window) && read_request(server, 64, 0x300000, false) {
         false -> {
             |keyboard|::finish(@mutable window);
             false
@@ -127,7 +127,8 @@ machine verify(
             |keyboard|::finish(@mutable window);
             passed
         }
-    }
+    };
+    outcome
 }
 
 machine received(
@@ -162,7 +163,7 @@ machine read_request(
     };
     let received_count: i64 = |transport|::InputTransport::receive(server, @mutable header, 0x40000040);
     let valid: bool8 = received_count >= 0 && (received_count as u64) == length && packet[1] == opcode;
-    transition header.size >= 20 && control.level == 1 && control.kind == 1 {
+    let outcome: bool8 = match header.size >= 20 && control.level == 1 && control.kind == 1 {
         true -> {
             let payload: [u8; 3] = [65, 206, 169];
             let sent: i64 = Test::write(control.descriptor, @payload, 3);
@@ -171,7 +172,8 @@ machine read_request(
                 && packet[5] == 0x6e69
         },
         false -> valid && !transfer
-    }
+    };
+    outcome
 }
 
 // The application supplies bytes only when asked, including after losing focus.
@@ -190,12 +192,12 @@ machine check_copy(
     key[4] = 272;
     key[5] = 1;
     |seat|::pointer(window, @mutable event, @key);
-    transition refused && |clipboard|::claim(window) && read_request(server, 92, 0xC0000, false) && !|clipboard|::claim(window) {
+    let outcome: bool8 = match refused && |clipboard|::claim(window) && read_request(server, 92, 0xC0000, false) && !|clipboard|::claim(window) {
         false -> false,
         true -> {
             window.input.focused = false;
             let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
-            transition pair {
+            match pair {
                 |pipes|::PipePairOutcome::Ok { reader, writer } -> {
                     let sent: bool8 = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
                     _ = |pipes|::ConsoleProcessService::close_writer(writer);
@@ -206,7 +208,8 @@ machine check_copy(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ignore_request(
@@ -216,7 +219,7 @@ machine ignore_request(
     blocks?
     terminates? {
     let pair: |pipes|::PipePairOutcome = blocks? |pipes|::ConsoleProcessService::create_pipe();
-    transition pair {
+    let outcome: bool8 = match pair {
         |pipes|::PipePairOutcome::Ok { reader, writer } -> {
             let sent: bool8 = send_event(server, window.selection.active, |posix|::writer_descriptor(@writer));
             _ = |pipes|::ConsoleProcessService::close_writer(writer);
@@ -226,13 +229,14 @@ machine ignore_request(
             mutable buffer: [u8; 1];
             let result_read: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::read_pipe(@reader, @mutable buffer[..], 1);
             _ = |pipes|::ConsoleProcessService::close_reader(reader);
-            transition result_read {
+            match result_read {
                 |pipes|::PipeTransferOutcome::Ok { count } -> pending && count == 0,
                 _ -> false
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine answer(
@@ -241,7 +245,7 @@ machine answer(
     blocks?
     terminates? {
     mutable event: |api|::Event;
-    transition |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST {
+    let outcome: bool8 = match |api|::WindowHost::poll(window, @mutable event) && event.kind == |api|::SELECTION_REQUEST {
         true -> {
             let writer: |pipes|::PipeWriter = |clipboard|::take_writer(window);
             let duplicate: |pipes|::PipeWriter = |clipboard|::take_writer(window);
@@ -250,13 +254,14 @@ machine answer(
             let text: [u8; 3] = [65, 206, 169];
             let sent: |pipes|::PipeTransferOutcome = blocks? |pipes|::ConsoleProcessService::write_pipe(@writer, @text[..]);
             _ = |pipes|::ConsoleProcessService::close_writer(writer);
-            transition sent {
+            match sent {
                 |pipes|::PipeTransferOutcome::Ok { count } -> unique && count == 3,
                 _ -> false
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine send_event(
@@ -294,14 +299,14 @@ machine replace(
     let previous: u32 = window.selection.active;
     window.selection.can_offer = true;
     window.selection.serial = 43;
-    transition |clipboard|::claim(window) && window.selection.active != previous && read_request(server, 100, 0xC0000, false) {
+    let outcome: bool8 = match |clipboard|::claim(window) && window.selection.active != previous && read_request(server, 100, 0xC0000, false) {
         false -> false,
         true -> {
             window.selection.can_offer = true;
             window.selection.serial = 44;
             let retired: [u32; 3] = [1, 0xC0001, previous];
             mutable event: |api|::Event;
-            transition !|clipboard|::claim(window) && signal(server, @retired, 12) && !|api|::WindowHost::poll(window, @mutable event) && |clipboard|::claim(window)
+            match !|clipboard|::claim(window) && signal(server, @retired, 12) && !|api|::WindowHost::poll(window, @mutable event) && |clipboard|::claim(window)
                     && window.selection.active == previous && read_request(server, 100, 0xC0000, false) {
                 false -> false,
                 true -> {
@@ -311,7 +316,8 @@ machine replace(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signal(

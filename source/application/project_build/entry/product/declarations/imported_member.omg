@@ -20,7 +20,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 public machine slot_id(
     slot: |targets|::EntrySlotInfo
 ) -> u64 {
-    match slot.exists {
+    transition slot.exists {
         true -> (slot.owner as u64) * 256 + (slot.slot_kind as u64),
         false -> 0
     }
@@ -50,7 +50,8 @@ public machine collect_local(
     missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition roots.count <= 2u64 {
         true -> collect_local_small(roots, build_file, source, pages, product, missing, output),
         false -> collect_local_large(roots, build_file, source, pages, product, missing, output)
@@ -79,8 +80,9 @@ machine collect_local_large(
     missing: @mutable MissingMember,
     output: @mutable |bindings|::AdmittedRootBindingTable
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<|bindings|::RootBindingRequest>(roots.count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match |db|::allocate_zeroed::<|bindings|::RootBindingRequest>(roots.count) {
         |db|::CreateOutcome::<|bindings|::RootBindingRequest>::Failed -> {
             output.count = 0;
             missing.index = roots.count;
@@ -101,7 +103,8 @@ machine collect_local_large(
             |db|::release::<|bindings|::RootBindingRequest>(move requests);
             status
         }
-    }
+    };
+    outcome
 }
 
 machine collect_local_in(
@@ -161,16 +164,17 @@ machine prepare(
     entry_index: u64
 ) -> u8
     requires entry_index <= roots.count
-    terminates by roots.count - entry_index {
+    terminates by roots.count - entry_index
+{
     let start: u64 = entry_index *| 2;
-    transition {
+    let outcome: u8 = match {
         entry_index == roots.count -> |bindings|::ROOT_BIND_OK,
         entry_index >= pages.length || entry_index >= roots.rows.length || entry_index >= requests.length || start >= rows.length || start + 1 >= rows.length ->
             |bindings|::ROOT_BIND_CAPACITY_EXCEEDED,
         _ -> {
             let member_file: |custody|::SourceFile = pages[entry_index].file;
             let span: |custody|::TextSpan = pages[entry_index].alias;
-            transition {
+            match {
                 member_file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT || member_file.origin != |custody|::SOURCE_ORIGIN_USER ->
                     |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
                 build_file.has_package_identity != member_file.has_package_identity -> |bindings|::ROOT_BIND_TARGET_NOT_VISIBLE_IN_PACKAGE,
@@ -184,7 +188,7 @@ machine prepare(
                     let qualified: @[u8] = |executed|::path(@roots.names, row.implementation);
                     let member: @[u8] = |deferred|::text(qualified, |deferred|::member(qualified, alias));
                     let name: u32 = |symbols|::lookup_name_id(@product.names, member);
-                    transition {
+                    match {
                         !|source_text|::source_id_eq(|source_text|::source_id_new(row.source_id), build_file.source_id) || row.start >= row.end || row.end > build_file.source.len ->
                             |bindings|::ROOT_BIND_SOURCE_UNSELECTED,
                         slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists -> |bindings|::ROOT_BIND_SLOT_MISMATCH,
@@ -238,5 +242,6 @@ machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }

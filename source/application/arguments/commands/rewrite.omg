@@ -21,8 +21,9 @@ machine rule_error(
     duplicate: bool8,
     output: @mutable [u8]
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments {
-    match |argv|::ProcessArgumentReader::read_argument(argument_index, output) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: |request|::Invocation = match |argv|::ProcessArgumentReader::read_argument(argument_index, output) {
         |argv|::ArgumentRead::Ok { length } ->
             match {
                 length > output.length -> |request|::Invocation::ReadError,
@@ -30,7 +31,8 @@ machine rule_error(
                 _ -> |request|::Invocation::RewriteUnknownRule { length: length }
             },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine finalize_rewrite(
@@ -38,8 +40,9 @@ machine finalize_rewrite(
     verbose: bool8,
     output: @mutable [u8]
 ) -> |request|::Invocation
-    reaches |process|::ProcessArguments {
-    match state.positionals {
+    reaches |process|::ProcessArguments
+{
+    let outcome: |request|::Invocation = match state.positionals {
         |rewrite|::Positionals::Empty -> |request|::Invocation::RewriteUsage,
         |rewrite|::Positionals::UnknownRule { argument_index } -> rule_error(argument_index, false, output),
         |rewrite|::Positionals::DuplicateRule { argument_index } -> rule_error(argument_index, true, output),
@@ -58,7 +61,8 @@ machine finalize_rewrite(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine parse_rewrite_loop(
@@ -67,16 +71,17 @@ machine parse_rewrite_loop(
     state: @mutable RewriteParseState
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, output, state.literal);
-    transition next {
+    let outcome: |request|::Invocation = match next {
         |argv|::ArgumentRead::End -> finalize_rewrite(state, args.verbose, output),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length && args.index > 0u64 {
+            match length <= output.length && args.index > 0u64 {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0u64..length];
-                    transition {
+                    match {
                         !state.literal && |tokens|::bytes_equal(token, "--") -> {
                             state.literal = true;
                             parse_rewrite_loop(args, output, state)
@@ -98,7 +103,7 @@ machine parse_rewrite_loop(
                                     let value_index: u64 = args.index;
                                     match |cursor|::next_value(args, output) {
                                         |argv|::ArgumentRead::Ok { length as target_length } -> {
-                                            transition target_length <= output.length {
+                                            match target_length <= output.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
                                                     match |rewrite|::valid_target_name(@output[0u64..target_length]) {
@@ -127,7 +132,8 @@ machine parse_rewrite_loop(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine parse_rewrite(
@@ -135,7 +141,8 @@ public machine parse_rewrite(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     mutable state: RewriteParseState;
     state.check = false;
     state.has_target = false;

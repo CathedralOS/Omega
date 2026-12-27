@@ -224,7 +224,8 @@ public data BodySpecEntry [copy] {
 
 machine invalid_spec(
 ) -> WidenedInstructionSpec
-    reaches none {
+    reaches none
+{
     WidenedInstructionSpec {
         valid: false,
         op_tag_256: OP_OTHER,
@@ -236,7 +237,8 @@ machine invalid_spec(
 
 machine invalid_zmm(
 ) -> Widen512Spec
-    reaches none {
+    reaches none
+{
     Widen512Spec {
         valid: false,
         op_tag_512: OP_OTHER,
@@ -250,8 +252,9 @@ machine invalid_zmm(
 machine scale_to_shift(
     scale: u8
 ) -> u8
-    reaches none {
-    match scale == 1u8 {
+    reaches none
+{
+    let outcome: u8 = match scale == 1u8 {
         true -> 0u8,
         false ->
             match scale == 2u8 {
@@ -266,7 +269,8 @@ machine scale_to_shift(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine arith_spec(
@@ -276,8 +280,9 @@ machine arith_spec(
     q4: u16,
     is_shuffle: bool8
 ) -> WidenedInstructionSpec
-    reaches none {
-    match key_ok {
+    reaches none
+{
+    transition key_ok {
         false -> invalid_spec(),
         true ->
             WidenedInstructionSpec {
@@ -294,8 +299,9 @@ public machine widen_lane_equivalent_instruction(
     op_tag: u16,
     keys: @WideningKeyAvail
 ) -> WidenedInstructionSpec
-    reaches none {
-    match op_tag == OP_LOAD128_INDEXED {
+    reaches none
+{
+    let outcome: WidenedInstructionSpec = match op_tag == OP_LOAD128_INDEXED {
         true ->
             match keys.has_load256 {
                 true ->
@@ -328,14 +334,16 @@ public machine widen_lane_equivalent_instruction(
                         false -> widen_compute_128_to_256(op_tag, keys)
                     }
             }
-    }
+    };
+    outcome
 
     machine widen_copy_or_zero(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
-        match op_tag == OP_COPY128 && keys.has_copy256 {
+        reaches none
+    {
+        let outcome: WidenedInstructionSpec = match op_tag == OP_COPY128 && keys.has_copy256 {
             true ->
                 WidenedInstructionSpec {
                     valid: true,
@@ -356,15 +364,17 @@ public machine widen_lane_equivalent_instruction(
                         },
                     false -> invalid_spec()
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_compute_128_to_256(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
-        match op_tag == OP_ADD_U8X16 {
+        reaches none
+    {
+        let outcome: WidenedInstructionSpec = match op_tag == OP_ADD_U8X16 {
             true -> arith_spec(OP_ADD_U8X32, keys.has_add_f32x8, 5u32, 1u16, false),
             false ->
                 match op_tag == OP_SUB_U8X16 {
@@ -379,15 +389,17 @@ public machine widen_lane_equivalent_instruction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_compute_more(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
-        match op_tag == OP_MUL_I16X8 {
+        reaches none
+    {
+        let outcome: WidenedInstructionSpec = match op_tag == OP_MUL_I16X8 {
             true -> arith_spec(OP_MUL_I16X16, keys.has_add_f32x8, 5u32, 2u16, false),
             false ->
                 match op_tag == OP_MULHRS_I16X8 {
@@ -402,15 +414,17 @@ public machine widen_lane_equivalent_instruction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_compute_tail(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
-        match op_tag == OP_MUL_I32X4 {
+        reaches none
+    {
+        let outcome: WidenedInstructionSpec = match op_tag == OP_MUL_I32X4 {
             true -> arith_spec(OP_MUL_I32X8, keys.has_add_f32x8, 5u32, 2u16, false),
             false ->
                 match op_tag == OP_ADD_F32X4 {
@@ -425,15 +439,17 @@ public machine widen_lane_equivalent_instruction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_shuffle_and_fma(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
-        match op_tag == OP_FMA_F32X4 {
+        reaches none
+    {
+        let outcome: WidenedInstructionSpec = match op_tag == OP_FMA_F32X4 {
             true -> arith_spec(OP_FMA_F32X8, keys.has_fma_f32x8, 8u32, 2u16, false),
             false ->
                 match op_tag == OP_NARROW_PAIR_I16_U8 {
@@ -448,19 +464,21 @@ public machine widen_lane_equivalent_instruction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_bitwise_and_shifts(
         op_tag: u16,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
+        reaches none
+    {
         let is_unit_alu: bool8 = op_tag == OP_AND_U8X16 || op_tag == OP_OR_U8X16 || op_tag == OP_MIN_U8X16 || op_tag == OP_MAX_U8X16 || op_tag == OP_CMPEQ_U8X16
             || op_tag == OP_CMPGT_I8X16 || op_tag == OP_MIN_I16X8 || op_tag == OP_MAX_I16X8 || op_tag == OP_CMPEQ_I16X8 || op_tag == OP_CMPGT_I16X8
             || op_tag == OP_AND_I16X8 || op_tag == OP_ANDNOT_I16X8 || op_tag == OP_MIN_I32X4 || op_tag == OP_MAX_I32X4 || op_tag == OP_AND_U32X4
             || op_tag == OP_ANDNOT_U32X4 || op_tag == OP_OR_U32X4 || op_tag == OP_XOR_U32X4 || op_tag == OP_CMPEQ_U64X2 || op_tag == OP_CMPGT_I64X2;
-        match is_unit_alu {
+        let outcome: WidenedInstructionSpec = match is_unit_alu {
             true -> arith_spec(op_tag, keys.has_add_f32x8, 5u32, 1u16, false),
             false -> {
                 let is_two_cycle: bool8 = op_tag == OP_MADD_UBSW_I16X8 || op_tag == OP_ABSDIFF_I16X8;
@@ -486,7 +504,8 @@ public machine widen_lane_equivalent_instruction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -495,8 +514,9 @@ public machine widen_lane_equivalent_256_to_512(
     scale: u8,
     keys: @WideningKeyAvail
 ) -> Widen512Spec
-    reaches none {
-    match op_tag_256 == OP_LOAD256_INDEXED || op_tag_256 == OP_STORE256_INDEXED {
+    reaches none
+{
+    let outcome: Widen512Spec = match op_tag_256 == OP_LOAD256_INDEXED || op_tag_256 == OP_STORE256_INDEXED {
         true -> {
             let shift: u8 = scale_to_shift(scale);
             let is_load: bool8 = op_tag_256 == OP_LOAD256_INDEXED;
@@ -524,14 +544,16 @@ public machine widen_lane_equivalent_256_to_512(
             }
         },
         false -> widen_nonmem_256_to_512(op_tag_256, keys)
-    }
+    };
+    outcome
 
     machine widen_nonmem_256_to_512(
         op_tag_256: u16,
         keys: @WideningKeyAvail
     ) -> Widen512Spec
-        reaches none {
-        match op_tag_256 == OP_COPY256 && keys.has_copy512 {
+        reaches none
+    {
+        let outcome: Widen512Spec = match op_tag_256 == OP_COPY256 && keys.has_copy512 {
             true ->
                 Widen512Spec {
                     valid: true,
@@ -578,15 +600,17 @@ public machine widen_lane_equivalent_256_to_512(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine widen_int_256_to_512(
         op_tag_256: u16,
         keys: @WideningKeyAvail
     ) -> Widen512Spec
-        reaches none {
-        match op_tag_256 == OP_FMA_F32X8 && keys.has_fma_f32x16 {
+        reaches none
+    {
+        let outcome: Widen512Spec = match op_tag_256 == OP_FMA_F32X8 && keys.has_fma_f32x16 {
             true ->
                 Widen512Spec {
                     valid: true,
@@ -627,7 +651,8 @@ public machine widen_lane_equivalent_256_to_512(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -639,20 +664,23 @@ machine u32_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u32_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine invalid_plan(
 ) -> WideningPlan
-    reaches none {
+    reaches none
+{
     WideningPlan {
         valid: false,
         spec_count: 0u64,
@@ -685,7 +713,8 @@ public machine build_widening_plan(
     out_specs: @mutable [BodySpecEntry]
 ) -> WideningPlan
     requires inst_count <= insts.length && operand_total <= operands.length
-    reaches none {
+    reaches none
+{
     let is_ymm: bool8 = match topology {
         |cl|::LoopAccessTopology::Contiguous64 -> true,
         |cl|::LoopAccessTopology::Contiguous32 -> false,
@@ -734,8 +763,9 @@ public machine build_widening_plan(
     ) -> u64
         requires operand_total <= operands.length && def_count <= defined_vecs.length && base_count <= base_gprs.length && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count {
             false -> base_count,
             true ->
                 match start <= operand_total && offset < operand_total - start {
@@ -745,7 +775,8 @@ public machine build_widening_plan(
                         check_one_operand(role, memory_role, operands, operand_total, start, count, defined_vecs, def_count, base_gprs, base_count, offset, op)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_one_operand(
@@ -763,8 +794,9 @@ public machine build_widening_plan(
         op: WidenOperandRow
     ) -> u64
         requires operand_total <= operands.length && def_count <= defined_vecs.length && base_count <= base_gprs.length && offset < count
-        reaches none {
-        match op.access != op.expected_access {
+        reaches none
+    {
+        let outcome: u64 = match op.access != op.expected_access {
             true -> base_gprs.length +| 1u64,
             false -> {
                 let reads_op: bool8 = op.access == OP_ACCESS_USE || op.access == OP_ACCESS_USE_DEF;
@@ -820,7 +852,8 @@ public machine build_widening_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_defs(
@@ -834,8 +867,9 @@ public machine build_widening_plan(
     ) -> u64
         requires operand_total <= operands.length && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: u64 = match offset < count {
             false -> def_count,
             true ->
                 match start <= operand_total && offset < operand_total - start {
@@ -860,7 +894,8 @@ public machine build_widening_plan(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -896,8 +931,9 @@ public machine build_widening_plan(
             && def_count <= defined_vecs.length
             && base_count <= base_gprs.length
         reaches none
-        terminates by inst_count - pos {
-        transition pos < inst_count {
+        terminates by inst_count - pos
+    {
+        let outcome: WideningPlan = match pos < inst_count {
             false -> {
                 let extra_rt: u16 = match is_runtime_bound {
                     true -> 1u16,
@@ -995,14 +1031,16 @@ public machine build_widening_plan(
                             needs_dq
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine build_ymm_spec(
         row: WidenBodyInstRow,
         keys: @WideningKeyAvail
     ) -> WidenedInstructionSpec
-        reaches none {
+        reaches none
+    {
         let role: WidenedOpRole = match row.memory_role == VEC_MEM_LOAD {
             true -> WidenedOpRole::ContiguousLoad,
             false ->
@@ -1057,7 +1095,8 @@ public machine build_widening_plan(
             && pos < inst_count
             && def_count <= defined_vecs.length
             && base_count <= base_gprs.length
-        reaches none {
+        reaches none
+    {
         let scale_u64: u64 = row.scale as u64;
         let stride_ok: bool8 = scale_u64 == 0u64 || step <= 18446744073709551615u64 / scale_u64;
         let stride: u64 = scale_u64 *| step;
@@ -1098,7 +1137,7 @@ public machine build_widening_plan(
                 }
         };
         let shape_ok: bool8 = spec.valid && row.operand_count == (row.expected_operand_count as u64) && spec_count < out_specs.length;
-        match shape_ok {
+        let outcome: WideningPlan = match shape_ok {
             false -> invalid_plan(),
             true -> {
                 let next_base: u64 = check_operands(
@@ -1207,6 +1246,7 @@ public machine build_widening_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

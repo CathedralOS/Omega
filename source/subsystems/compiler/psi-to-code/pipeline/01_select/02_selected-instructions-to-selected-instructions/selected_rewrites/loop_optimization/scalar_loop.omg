@@ -151,15 +151,17 @@ public data ScalarLoopCfgPlan [copy] {
 public machine total_rewritten(
     report: ScalarLoopOptimizationReport
 ) -> u64
-    reaches none {
+    reaches none
+{
     report.certified_reduction_loops +| report.interleaved_scalar_loops +| report.sequentially_duplicated_loops
 }
 
 public machine reduction_op_from_tag(
     op_tag: u16
 ) -> ReductionOpLookup
-    reaches none {
-    match op_tag == SCALAR_OP_WRAPPING_ADD_I64 {
+    reaches none
+{
+    let outcome: ReductionOpLookup = match op_tag == SCALAR_OP_WRAPPING_ADD_I64 {
         true -> ReductionOpLookup { found: true, op: CertifiedReductionOp::WrappingAddI64 },
         false ->
             match op_tag == SCALAR_OP_WRAPPING_MUL_I64 {
@@ -178,14 +180,16 @@ public machine reduction_op_from_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine reduction_identity_u64(
     op: CertifiedReductionOp
 ) -> u64
-    reaches none {
-    match op {
+    reaches none
+{
+    transition op {
         CertifiedReductionOp::WrappingAddI64 -> 0u64,
         CertifiedReductionOp::BitwiseXorI64 -> 0u64,
         CertifiedReductionOp::BitwiseOrI64 -> 0u64,
@@ -205,9 +209,10 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
     keys: @|wid|::WideningKeyAvail
 ) -> bool8
     requires inst_count <= body_insts.length
-    reaches none {
+    reaches none
+{
     let basic_ok: bool8 = body_block_count == 1u64 && trip_count >= 2u64 && architecture == SCALAR_ARCH_X86_64 && has_step_instruction && step_instruction_index < inst_count;
-    match basic_ok {
+    transition basic_ok {
         false -> false,
         true -> scan(body_insts, inst_count, step_instruction_index, keys, 0u64, false, false)
     }
@@ -223,8 +228,9 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
     ) -> bool8
         requires count <= insts.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> has_load && has_store,
             true ->
                 match index == step_idx {
@@ -247,7 +253,8 @@ public machine should_defer_tiny_unroll_to_loop_optimization(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -267,9 +274,10 @@ public machine classify_scalar_loop(
         && struct_type_count <= struct_types.length
         && local_count <= declared_locals.length
         && source_place_total <= source_places.length
-    reaches none {
+    reaches none
+{
     let step_ok: bool8 = candidate.step > 0u64 && candidate.step <= 1073741823u64;
-    match step_ok {
+    let outcome: ScalarLoopStrategyKind = match step_ok {
         false -> ScalarLoopStrategyKind::KeepScalar,
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
@@ -323,7 +331,8 @@ public machine classify_scalar_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_contains(
@@ -334,15 +343,17 @@ machine u32_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u32_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u64_contains(
@@ -353,15 +364,17 @@ machine u64_contains(
 ) -> bool8
     requires count <= values.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == needle {
                 true -> true,
                 false -> u64_contains(values, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_block_by_id(
@@ -374,15 +387,17 @@ machine find_block_by_id(
     blocks.length && index <= count
     ensures result <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         false -> count,
         true ->
             match blocks[index].block_id == block_id {
                 true -> index,
                 false -> find_block_by_id(blocks, count, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_structural_place(
@@ -393,8 +408,9 @@ machine lookup_structural_place(
 ) -> PlaceLookup
     requires vreg_count <= vregs.length && index <= vreg_count
     reaches none
-    terminates by vreg_count - index {
-    transition index < vreg_count {
+    terminates by vreg_count - index
+{
+    let outcome: PlaceLookup = match index < vreg_count {
         false -> PlaceLookup { found: false, place: 0u64 },
         true -> {
             let row: ScalarVregOriginRow = vregs[index];
@@ -403,7 +419,8 @@ machine lookup_structural_place(
                 false -> lookup_structural_place(vregs, vreg_count, target_vreg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PlaceLookup [copy] {
@@ -451,7 +468,8 @@ machine match_header_branch(
     op_total: u64
 ) -> ScalarHeaderMatch
     requires inst_total <= insts.length && op_total <= operands.length
-    reaches none {
+    reaches none
+{
     let none_m: ScalarHeaderMatch = ScalarHeaderMatch {
         matched: false,
         induction_variable: 0u32,
@@ -459,7 +477,7 @@ machine match_header_branch(
         body_block: 0u32,
         exit_block: 0u32
     };
-    match header.term_kind {
+    let outcome: ScalarHeaderMatch = match header.term_kind {
         |cl|::CountedTermKind::BranchU64LessThan { when_less_block, when_less_has_bindings, when_not_less_block, when_not_less_has_bindings } -> {
             let hdr_ok: bool8 = !when_less_has_bindings && !when_not_less_has_bindings && header.inst_count == 1u64 && header.inst_start < inst_total;
             match hdr_ok {
@@ -477,7 +495,8 @@ machine match_header_branch(
         |cl|::CountedTermKind::BranchU64GreaterThan { when_greater_block as _, when_greater_has_bindings as _, when_le_block as _, when_le_has_bindings as _ } ->
             none_m,
         |cl|::CountedTermKind::Other -> none_m
-    }
+    };
+    outcome
 
     machine match_cmp(
         cmp: ScalarInstRow,
@@ -487,8 +506,9 @@ machine match_header_branch(
         none_m: ScalarHeaderMatch
     ) -> ScalarHeaderMatch
         requires cmp.operand_start <= operands.length && cmp.operand_count <= operands.length - cmp.operand_start
-        reaches none {
-        match cmp.op_tag == SCALAR_OP_COMPARE_I64 && cmp.operand_count == 2u64 && operands.length >= 2u64 && cmp.operand_start <= operands.length - 2u64 {
+        reaches none
+    {
+        let outcome: ScalarHeaderMatch = match cmp.op_tag == SCALAR_OP_COMPARE_I64 && cmp.operand_count == 2u64 && operands.length >= 2u64 && cmp.operand_start <= operands.length - 2u64 {
             true ->
                 ScalarHeaderMatch {
                     matched: true,
@@ -509,7 +529,8 @@ machine match_header_branch(
                         },
                     false -> none_m
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -522,9 +543,10 @@ machine find_induction_step(
     induction_variable: u32
 ) -> ScalarStepMatch
     requires inst_total <= insts.length && op_total <= operands.length && body.inst_start <= inst_total && body.inst_count <= inst_total - body.inst_start
-    reaches none {
+    reaches none
+{
     let none_s: ScalarStepMatch = ScalarStepMatch { matched: false, step_index: 0u64, next_iv: 0u32, step: 0u64 };
-    match body.inst_start <= insts.length && body.inst_count <= insts.length - body.inst_start {
+    transition body.inst_start <= insts.length && body.inst_count <= insts.length - body.inst_start {
         false -> none_s,
         true -> scan(body, insts, operands, op_total, induction_variable, 0u64, none_s)
     }
@@ -543,8 +565,9 @@ machine find_induction_step(
             && op_total <= operands.length
             && offset <= body.inst_count
         reaches none
-        terminates by body.inst_count - offset {
-        transition offset < body.inst_count {
+        terminates by body.inst_count - offset
+    {
+        let outcome: ScalarStepMatch = match offset < body.inst_count {
             false -> found,
             true -> {
                 let row: ScalarInstRow = insts[body.inst_start + offset];
@@ -576,7 +599,8 @@ machine find_induction_step(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -587,8 +611,10 @@ machine is_pure_binary_reduction_update(
     accumulator: u32
 ) -> bool8
     requires op_total <= operands.length
-    reaches none {
-    match row.operand_count == 3u64 && op_total >= 3u64 && row.operand_start <= op_total - 3u64 && operands.length >= 3u64 && row.operand_start <= operands.length - 3u64 {
+    reaches none
+{
+    let outcome: bool8 = match row.operand_count == 3u64 && op_total >= 3u64 && row.operand_start <= op_total - 3u64 && operands.length >= 3u64
+            && row.operand_start <= operands.length - 3u64 {
         false -> false,
         true -> {
             let lhs: ScalarOperandRow = operands[row.operand_start];
@@ -597,7 +623,8 @@ machine is_pure_binary_reduction_update(
             dst.access == |wid|::OP_ACCESS_DEF && dst.vreg == accumulator && lhs.access == |wid|::OP_ACCESS_USE && rhs.access == |wid|::OP_ACCESS_USE
                 && ((lhs.vreg == accumulator && rhs.vreg != accumulator) || (rhs.vreg == accumulator && lhs.vreg != accumulator))
         }
-    }
+    };
+    outcome
 }
 
 machine has_use_of(
@@ -609,8 +636,9 @@ machine has_use_of(
 ) -> bool8
     requires start <= operands.length && count <= operands.length - start && offset <= count
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true -> {
             let op: ScalarOperandRow = operands[start + offset];
@@ -620,7 +648,8 @@ machine has_use_of(
                 false -> has_use_of(operands, start, count, target_vreg, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_operand_bad(
@@ -631,8 +660,9 @@ machine any_operand_bad(
 ) -> bool8
     requires start <= operands.length && count <= operands.length - start && offset <= count
     reaches none
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         false -> false,
         true -> {
             let op: ScalarOperandRow = operands[start + offset];
@@ -641,7 +671,8 @@ machine any_operand_bad(
                 false -> any_operand_bad(operands, start, count, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_external_escape(
@@ -667,8 +698,9 @@ machine any_external_escape(
         && defined_count <= defined_vregs.length
         && blk_idx <= block_count
     reaches none
-    terminates by block_count - blk_idx {
-    transition blk_idx < block_count {
+    terminates by block_count - blk_idx
+{
+    let outcome: bool8 = match blk_idx < block_count {
         false -> false,
         true -> {
             let blk: ScalarBlockRow = blocks[blk_idx];
@@ -720,7 +752,8 @@ machine any_external_escape(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_insts(
         insts: @[ScalarInstRow],
@@ -738,8 +771,9 @@ machine any_external_escape(
             && defined_count <= defined_vregs.length
             && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true -> {
                 let row: ScalarInstRow = insts[start + offset];
@@ -753,7 +787,8 @@ machine any_external_escape(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_ops(
@@ -766,15 +801,17 @@ machine any_external_escape(
     ) -> bool8
         requires start <= operands.length && count <= operands.length - start && defined_count <= defined_vregs.length && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true ->
                 match u32_contains(defined_vregs, defined_count, operands[start + offset].vreg, 0u64) {
                     true -> true,
                     false -> scan_ops(operands, start, count, defined_vregs, defined_count, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_term_vregs(
@@ -787,15 +824,17 @@ machine any_external_escape(
     ) -> bool8
         requires start <= term_vregs.length && count <= term_vregs.length - start && defined_count <= defined_vregs.length && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true ->
                 match u32_contains(defined_vregs, defined_count, term_vregs[start + offset], 0u64) {
                     true -> true,
                     false -> scan_term_vregs(term_vregs, start, count, defined_vregs, defined_count, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -821,7 +860,8 @@ machine analyze_scalar_body(
         && body.inst_start <= inst_total
         && body.inst_count <= inst_total - body.inst_start
         && source_base <= out_sources.length
-    reaches none {
+    reaches none
+{
     let fail: ScalarBodyState = ScalarBodyState {
         ok: false,
         defined_len: 0u64,
@@ -832,7 +872,7 @@ machine analyze_scalar_body(
         dst_place: 0u64,
         source_len: source_base
     };
-    match body.inst_count < 2u64 {
+    let outcome: ScalarBodyState = match body.inst_count < 2u64 {
         true -> fail,
         false -> {
             let init: ScalarBodyState = ScalarBodyState {
@@ -851,7 +891,8 @@ machine analyze_scalar_body(
                     scan_body(body, insts, operands, op_total, vregs, vreg_count, iv, step, step_idx, scratch_defined, scratch_carried, out_sources, init, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_body(
         body: ScalarBlockRow,
@@ -875,8 +916,9 @@ machine analyze_scalar_body(
             && vreg_count <= vregs.length
             && offset <= body.inst_count
         reaches none
-        terminates by body.inst_count - offset {
-        transition offset < body.inst_count {
+        terminates by body.inst_count - offset
+    {
+        let outcome: ScalarBodyState = match offset < body.inst_count {
             false -> st,
             true ->
                 match st.ok {
@@ -899,7 +941,8 @@ machine analyze_scalar_body(
                             offset
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_body_row(
@@ -923,10 +966,12 @@ machine analyze_scalar_body(
             && op_total <= operands.length
             && vreg_count <= vregs.length
             && offset < body.inst_count
-        reaches none {
+        reaches none
+    {
         let row: ScalarInstRow = insts[body.inst_start + offset];
-        match row.operand_start <= op_total && row.operand_count <= op_total - row.operand_start && row.operand_start <= operands.length && row.operand_count <= operands.length - row.operand_start
-                && !row.has_work_or_edge_or_obligation && !row.is_call_or_barrier && !row.may_trap && !row.has_implicits && !row.is_packed_vector {
+        let outcome: ScalarBodyState = match row.operand_start <= op_total && row.operand_count <= op_total - row.operand_start && row.operand_start <= operands.length
+                && row.operand_count <= operands.length - row.operand_start && !row.has_work_or_edge_or_obligation && !row.is_call_or_barrier
+                && !row.may_trap && !row.has_implicits && !row.is_packed_vector {
             false -> failed_body(st),
             true ->
                 match any_operand_bad(operands, row.operand_start, row.operand_count, 0u64) {
@@ -975,7 +1020,8 @@ machine analyze_scalar_body(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_mem_row(
@@ -989,9 +1035,10 @@ machine analyze_scalar_body(
         st: ScalarBodyState
     ) -> ScalarBodyState
         requires row.operand_start <= operands.length && row.operand_count <= operands.length - row.operand_start && vreg_count <= vregs.length
-        reaches none {
+        reaches none
+    {
         let overlap: bool8 = ((row.scale as u64) *| step) < (row.byte_size as u64);
-        match row.op_tag == SCALAR_OP_LOAD_INDEXED {
+        let outcome: ScalarBodyState = match row.op_tag == SCALAR_OP_LOAD_INDEXED {
             true ->
                 match row.operand_count == 3u64 && operands.length >= 3u64 && row.operand_start <= operands.length - 3u64 {
                     false -> failed_body(st),
@@ -1018,13 +1065,15 @@ machine analyze_scalar_body(
                             false -> st
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine failed_body(
         st: ScalarBodyState
     ) -> ScalarBodyState
-        reaches none {
+        reaches none
+    {
         ScalarBodyState {
             ok: false,
             defined_len: st.defined_len,
@@ -1046,10 +1095,11 @@ machine analyze_scalar_body(
         overlap: bool8
     ) -> ScalarBodyState
         requires vreg_count <= vregs.length
-        reaches none {
+        reaches none
+    {
         let lookup: PlaceLookup = lookup_structural_place(vregs, vreg_count, base_vreg, 0u64);
         let next_overlap: bool8 = st.has_overlapping_stride || overlap;
-        match lookup.found && st.source_len <= out_sources.length {
+        let outcome: ScalarBodyState = match lookup.found && st.source_len <= out_sources.length {
             false ->
                 ScalarBodyState {
                     ok: st.ok,
@@ -1094,7 +1144,8 @@ machine analyze_scalar_body(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_store_dest(
@@ -1105,10 +1156,11 @@ machine analyze_scalar_body(
         overlap: bool8
     ) -> ScalarBodyState
         requires vreg_count <= vregs.length
-        reaches none {
+        reaches none
+    {
         let lookup: PlaceLookup = lookup_structural_place(vregs, vreg_count, base_vreg, 0u64);
         let next_overlap: bool8 = st.has_overlapping_stride || overlap;
-        match lookup.found {
+        let outcome: ScalarBodyState = match lookup.found {
             false -> failed_body(st),
             true ->
                 match !st.has_dst_place || st.dst_place == lookup.place {
@@ -1125,7 +1177,8 @@ machine analyze_scalar_body(
                             source_len: st.source_len
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine track_defs(
@@ -1140,8 +1193,9 @@ machine analyze_scalar_body(
     ) -> ScalarBodyState
         requires start <= operands.length && count <= operands.length - start && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: ScalarBodyState = match offset < count {
             false -> st,
             true -> {
                 let op: ScalarOperandRow = operands[start + offset];
@@ -1170,7 +1224,8 @@ machine analyze_scalar_body(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_carried(
@@ -1179,8 +1234,9 @@ machine analyze_scalar_body(
         st: ScalarBodyState
     ) -> ScalarBodyState
         requires st.carried_len <= scratch_carried.length
-        reaches none {
-        match u32_contains(@scratch_carried[..], st.carried_len, vreg, 0u64) {
+        reaches none
+    {
+        let outcome: ScalarBodyState = match u32_contains(@scratch_carried[..], st.carried_len, vreg, 0u64) {
             true -> st,
             false ->
                 match st.carried_len < scratch_carried.length {
@@ -1199,7 +1255,8 @@ machine analyze_scalar_body(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine add_defined(
@@ -1208,8 +1265,9 @@ machine analyze_scalar_body(
         st: ScalarBodyState
     ) -> ScalarBodyState
         requires st.defined_len <= scratch_defined.length
-        reaches none {
-        match st.defined_len < scratch_defined.length {
+        reaches none
+    {
+        let outcome: ScalarBodyState = match st.defined_len < scratch_defined.length {
             false -> failed_body(st),
             true -> {
                 scratch_defined[st.defined_len] = vreg;
@@ -1224,7 +1282,8 @@ machine analyze_scalar_body(
                     source_len: st.source_len
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1257,8 +1316,9 @@ machine classify_carried_vregs(
         && index <= carried_count
         && red_base <= out_reductions.length
     reaches none
-    terminates by carried_count - index {
-    transition index < carried_count {
+    terminates by carried_count - index
+{
+    let outcome: ReductionClassifyState = match index < carried_count {
         false -> ReductionClassifyState {
                 red_len: red_base,
                 has_ordered: has_ordered,
@@ -1336,7 +1396,8 @@ machine classify_carried_vregs(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_touching(
         body: ScalarBlockRow,
@@ -1354,8 +1415,9 @@ machine classify_carried_vregs(
             && op_total <= operands.length
             && offset <= body.inst_count
         reaches none
-        terminates by body.inst_count - offset {
-        transition offset < body.inst_count {
+        terminates by body.inst_count - offset
+    {
+        let outcome: TouchCount = match offset < body.inst_count {
             false -> TouchCount { count: count, last_offset: last_offset },
             true ->
                 match offset == step_idx {
@@ -1373,7 +1435,8 @@ machine classify_carried_vregs(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine row_mentions_vreg(
@@ -1385,15 +1448,17 @@ machine classify_carried_vregs(
     ) -> bool8
         requires start <= operands.length && count <= operands.length - start && offset <= count
         reaches none
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset < count {
             false -> false,
             true ->
                 match operands[start + offset].vreg == target {
                     true -> true,
                     false -> row_mentions_vreg(operands, start, count, target, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1416,7 +1481,8 @@ public machine discover_counted_scalar_loops(
 ) -> DiscoverScalarResult
     requires block_count <=
     blocks.length && inst_total <= insts.length && op_total <= operands.length && term_vreg_total <= term_vregs.length && vreg_count <= vregs.length
-    reaches none {
+    reaches none
+{
     scan_headers(
         blocks,
         block_count,
@@ -1449,8 +1515,9 @@ public machine discover_counted_scalar_loops(
         requires count <=
         blocks.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> acc,
             true -> {
                 let inc: u64 = match blocks[index].term_kind {
@@ -1487,7 +1554,8 @@ public machine discover_counted_scalar_loops(
                 };
                 count_preds(blocks, count, target, index + 1u64, acc +| inc)
             }
-        }
+        };
+        outcome
     }
 
     machine find_preheader(
@@ -1501,8 +1569,9 @@ public machine discover_counted_scalar_loops(
         blocks.length && index <= count
         ensures result <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> count,
             true -> {
                 let blk: ScalarBlockRow = blocks[index];
@@ -1519,7 +1588,8 @@ public machine discover_counted_scalar_loops(
                     false -> find_preheader(blocks, count, header_id, body_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_headers(
@@ -1551,8 +1621,9 @@ public machine discover_counted_scalar_loops(
             && vreg_count <= vregs.length
             && hdr_idx <= block_count
         reaches none
-        terminates by block_count - hdr_idx {
-        transition hdr_idx < block_count {
+        terminates by block_count - hdr_idx
+    {
+        let outcome: DiscoverScalarResult = match hdr_idx < block_count {
             false -> DiscoverScalarResult {
                     loop_count: loop_len,
                     reduction_count: red_len,
@@ -1602,7 +1673,8 @@ public machine discover_counted_scalar_loops(
                     res.source_place_count
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine try_header(
@@ -1633,7 +1705,8 @@ public machine discover_counted_scalar_loops(
             && term_vreg_total <= term_vregs.length
             && vreg_count <= vregs.length
             && hdr_idx < block_count
-        reaches none {
+        reaches none
+    {
         let same: DiscoverScalarResult = DiscoverScalarResult {
             loop_count: loop_len,
             reduction_count: red_len,
@@ -1641,7 +1714,7 @@ public machine discover_counted_scalar_loops(
         };
         let header: ScalarBlockRow = blocks[hdr_idx];
         let pred_ok: bool8 = !header.has_boundary_settlement && !header.has_term_bindings && count_preds(blocks, block_count, header.block_id, 0u64, 0u64) == 2u64;
-        match pred_ok {
+        let outcome: DiscoverScalarResult = match pred_ok {
             false -> same,
             true -> {
                 let hm: ScalarHeaderMatch = match_header_branch(header, insts, inst_total, operands, op_total);
@@ -1678,7 +1751,8 @@ public machine discover_counted_scalar_loops(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_body(
@@ -1714,7 +1788,8 @@ public machine discover_counted_scalar_loops(
             && loop_len < out_loops.length
             && red_len <= out_reductions.length
             && src_len <= out_sources.length
-        reaches none {
+        reaches none
+    {
         let same: DiscoverScalarResult = DiscoverScalarResult {
             loop_count: loop_len,
             reduction_count: red_len,
@@ -1729,7 +1804,7 @@ public machine discover_counted_scalar_loops(
                 false,
             |cl|::CountedTermKind::Other -> false
         } && body.inst_start <= inst_total && body.inst_count <= inst_total - body.inst_start;
-        match body_latch_ok {
+        let outcome: DiscoverScalarResult = match body_latch_ok {
             false -> same,
             true -> {
                 let sm: ScalarStepMatch = find_induction_step(body, insts, inst_total, operands, op_total, hm.induction_variable);
@@ -1798,7 +1873,8 @@ public machine discover_counted_scalar_loops(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_try_body(
@@ -1829,7 +1905,8 @@ public machine discover_counted_scalar_loops(
             && bst.carried_len <= scratch_carried.length
             && loop_len < out_loops.length
             && red_len <= out_reductions.length
-        reaches none {
+        reaches none
+    {
         let rcs: ReductionClassifyState = classify_carried_vregs(
             body,
             insts,
@@ -1844,7 +1921,7 @@ public machine discover_counted_scalar_loops(
             0u64,
             false
         );
-        match rcs.capacity_ok {
+        let outcome: DiscoverScalarResult = match rcs.capacity_ok {
             false -> same,
             true -> {
                 out_loops[loop_len] = ScalarCountedLoop {
@@ -1871,7 +1948,8 @@ public machine discover_counted_scalar_loops(
                     source_place_count: bst.source_len
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1880,7 +1958,8 @@ public machine plan_scalar_loop_cfg(
     strategy: ScalarLoopStrategyKind,
     next_block_id: u32
 ) -> ScalarLoopCfgPlan
-    reaches none {
+    reaches none
+{
     let invalid: ScalarLoopCfgPlan = ScalarLoopCfgPlan {
         valid: false,
         strategy: ScalarLoopStrategyKind::KeepScalar,
@@ -1913,7 +1992,7 @@ public machine plan_scalar_loop_cfg(
         ScalarLoopStrategyKind::KeepScalar -> false
     };
     let base_ok: bool8 = !is_keep && candidate.step > 0u64 && candidate.step <= 1073741823u64 && next_block_id < 4294967290u32;
-    match base_ok {
+    let outcome: ScalarLoopCfgPlan = match base_ok {
         false -> invalid,
         true -> {
             let wide_step: u64 = candidate.step * 2u64;
@@ -2010,5 +2089,6 @@ public machine plan_scalar_loop_cfg(
                     }
             }
         }
-    }
+    };
+    outcome
 }

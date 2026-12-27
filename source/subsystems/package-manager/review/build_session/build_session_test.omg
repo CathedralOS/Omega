@@ -17,7 +17,8 @@ public trait ReviewBuildSessionTests {
 public data ReviewBuildSessionTestFn = machine(bufs: @mutable ReviewBuildSessionBufs) crashes? Trap;
 
 public machine with_review_build_session_bufs<const Test: ReviewBuildSessionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ReviewBuildSessionBufs;
     Test(@mutable bufs);
 }
@@ -25,8 +26,9 @@ public machine with_review_build_session_bufs<const Test: ReviewBuildSessionTest
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -38,7 +40,8 @@ public machine test_dependency_first_package_order_diamond_and_canonical_sort(
     bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Diamond DAG + disconnected node 4:
     //   0 (key 100, root) -> [2 (key 30), 1 (key 20)]   (unsorted edges!)
     //   1 (key 20)        -> [3 (key 10)]
@@ -124,7 +127,8 @@ public machine test_package_source_bindings_size_for_and_slot_lookup(
     bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|ses|::SourceBindingSlot; 4];
     mutable active_count: u64 = 0u64;
     assert_true(|ses|::source_bindings_slice_size_for(@mutable slots[..], active_count, 3u64));
@@ -153,7 +157,8 @@ public machine test_package_build_session_lifecycle_ceilings_and_dispose(
     bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.session = |ses|::session_create();
     assert_true(|ses|::session_require_open(@bufs.session) == |ses|::SESSION_OK);
     assert_true(bufs.session.limits.work_ceiling == |ses|::PACKAGE_BUILD_WORK_CEILING);
@@ -186,7 +191,8 @@ public machine test_wired_build_session_entrypoints(
     bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nodes: [|ord|::PackageGraphNode; 1] = [|ord|::PackageGraphNode { package_key: 42u64, edge_start: 0u64, edge_count: 0u64 }];
     let edges: [u64; 0] = [];
     mutable sorted_edges: [u64; 0];
@@ -227,8 +233,9 @@ machine fill_unbounded_dag(
     index: u64
 )
     requires nodes.length == 80u64 && edges.length == 80u64 && index >= 1u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         true -> {
             // Node 1 (key 100) -> [3]; Node 2 (key 200) -> [3]; Nodes 3..78 -> [idx+1]; Node 79 (leaf, key 10) -> [].
             match index < 79u64 {
@@ -252,14 +259,15 @@ machine fill_unbounded_dag(
             fill_unbounded_dag(nodes, edges, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_build_session_order_and_bindings_slices(
     _bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-package diamond-chained DAG (> MAX_PACKAGES = 64):
     //   0 (key 9999, root) -> [2 (key 200), 1 (key 100)] (unsorted -> 1 sort)
     //   1 (key 100) -> [3], 2 (key 200) -> [3], 3 -> 4 -> ... -> 79 (key 10, leaf).
@@ -358,8 +366,9 @@ machine fill_star_children(
     reverse_edges: bool8
 )
     requires nodes.length == 81u64 && edges.length == 80u64 && slot_index <= 80u64
-    terminates by 80u64 - slot_index {
-    transition slot_index < 80u64 {
+    terminates by 80u64 - slot_index
+{
+    match slot_index < 80u64 {
         false -> {},
         true -> {
             let child_node: u64 = slot_index + 1u64;
@@ -375,7 +384,7 @@ machine fill_star_children(
             };
             fill_star_children(nodes, edges, slot_index + 1u64, reverse_edges)
         }
-    }
+    };
 }
 
 machine check_ascending_tens(
@@ -384,22 +393,25 @@ machine check_ascending_tens(
     slot_index: u64
 ) -> bool8
     requires count <= keys.length && count <= 1000u64 && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> true,
         true ->
             match keys[slot_index] == (slot_index + 1u64) * 10u64 {
                 false -> false,
                 true -> check_ascending_tens(keys, count, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_order_heapsort_large_fanout_and_presorted_fast_path(
     _bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Root with 80 reverse-keyed children -> heapsorts all 80 edges in 1 sort pass.
     mutable nodes: [|ord|::PackageGraphNode; 81];
     mutable edges: [u64; 80];
@@ -447,7 +459,8 @@ public machine test_dependency_first_package_order_atomic_output_on_errors(
     _bufs: @mutable ReviewBuildSessionBufs
 )
     satisfies ReviewBuildSessionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|ord|::PackageGraphNode; 3];
     mutable edges: [u64; 2];
     mutable sorted_edges: [u64; 2];

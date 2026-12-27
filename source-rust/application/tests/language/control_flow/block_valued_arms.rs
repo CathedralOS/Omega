@@ -1,4 +1,4 @@
-// We verify that block-valued arms in `match` and `transition` run in their own scope, preserve bounded writes and crash/transition rules across joins, and refuse escaping locals, mismatched arm types, or conflicting loans.
+// Local match blocks preserve bounded writes, scoped locals and loans across joins. Terminal transitions delegate branch-local work to successors.
 
 use super::{program, support};
 
@@ -48,7 +48,7 @@ fn a_block_local_is_not_visible_after_its_block() {
         "inner + 1 }, _ -> 3 };\n    inner\n",
         &[
             "this expression has no visible value declaration in its source scope",
-            "main.omg:18:5",
+            "main.omg:23:5",
         ],
     );
 }
@@ -61,7 +61,7 @@ fn a_block_value_must_have_the_type_of_its_sibling_arms() {
         "{ let port: u32 = 1; true }, _ -> 2, }",
         &[
             "this value has scalar carrier `bool` but the match's common result type requires `u32`",
-            "main.omg:9:44",
+            "main.omg:9:62",
         ],
     );
 }
@@ -74,7 +74,7 @@ fn a_write_while_a_block_locals_loan_is_live_is_refused() {
         "{ let view: @Counter = @counter; counter.value = 9; read(view) }, _ -> 0 };\n",
         &[
             "storage is changed while a conflicting reference remains live (conflicting loans)",
-            "main.omg:34:80",
+            "main.omg:40:80",
         ],
     );
 }
@@ -164,13 +164,13 @@ fn block_arm_crash_and_transition_run_natively_and_in_psi() {
         "mismatched crash guard on block-arm crash must be refused: {report}"
     );
 
-    // Negative twin 3: `transition` inside a block-valued arm returning the wrong type.
+    // Negative twin 3: the selected successor returns the wrong type.
     let wrong_type = source.replacen("0 -> 41,", "0 -> true,", 1);
     let (output, report) = invoke(&wrong_type, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
         report.contains("bool") && report.contains("u32"),
-        "wrong transition return type in block arm must be refused: {report}"
+        "wrong successor return type must be refused: {report}"
     );
 
     // Negative twin 4: trailing expression after `crash Trap;` inside a block-valued arm.
@@ -282,5 +282,44 @@ machine main() crashes? Trap {
     assert!(
         report.contains("this reference binding is immutable"),
         "bare reference binding assignment without `$` must be refused: {report}"
+    );
+}
+
+#[test]
+fn forwarding_a_local_owned_result_preserves_the_chosen_payload() {
+    program::assert_silent_return(
+        r#"
+data Buffer [linear] { length: u64; }
+data Outcome {
+    case Ok(buffer: Buffer);
+    case Failed(buffer: Buffer);
+}
+
+machine append(source: Buffer, valid: bool8) -> Outcome {
+    mutable buffer: Buffer = move source;
+    let result: Outcome = match valid {
+        true -> {
+            buffer.length = 1;
+            Outcome::Ok { buffer: move buffer }
+        },
+        false -> Outcome::Failed { buffer: move buffer }
+    };
+    result
+}
+
+machine inspect(valid: bool8) -> u64 {
+    let result: Outcome = append(Buffer { length: 7 }, valid);
+    let count: u64 = match move result {
+        Outcome::Ok { buffer } -> { let { length } = move buffer; match valid { true -> length, false -> 0 } },
+        Outcome::Failed { buffer } -> { let { length } = move buffer; match valid { true -> 0, false -> length } }
+    };
+    count
+}
+
+machine main() crashes? Trap {
+    let valid: bool8 = inspect(true) == 1 && inspect(false) == 7;
+    transition valid { true -> {}, false -> { crash Trap; } }
+}
+"#,
     );
 }

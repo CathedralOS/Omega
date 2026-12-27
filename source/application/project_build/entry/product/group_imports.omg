@@ -28,14 +28,15 @@ public machine owns_imports(
 ) -> bool8 {
     let package: |returned|::CheckedPackage = session.groups.package;
     let count: u64 = session.host.registrations.count;
-    transition {
+    let outcome: bool8 = match {
         package.dependencies != count -> false,
         count == 0 -> package.issuer == 0,
         _ ->
             package.issuer != 0 && package.issuer == session.host.registrations.owner.activation_id && package.issuer == session.groups.owner.invocation
                 && package.last_child >= package.issuer && package.last_child == session.last_activation && file.has_package_identity && |provenance|::package_key_is_valid(package.root)
                 && |provenance|::package_key_eq(package.root, file.package_identity)
-    }
+    };
+    outcome
 }
 
 // An index counts executed registrations, not the published sites. A
@@ -47,7 +48,7 @@ machine current(
 ) -> bool8 {
     let count: u64 = session.groups.count;
     let activation: u64 = session.groups.owner.invocation;
-    transition {
+    let outcome: bool8 = match {
         activation == 0 || activation != session.host.registrations.owner.activation_id || (activation != session.last_activation && (session.host.registrations.count == 0 || !owns_imports(session, file))) ->
             false,
         index >= count || count > session.groups.rows.length || count > session.host.roots.groups.length -> false,
@@ -56,7 +57,8 @@ machine current(
             let row: |tickets|::Group = session.host.roots.groups[index];
             row.index < session.host.roots.group_sites && row.disabled == session.groups.rows[index].disabled && row.private_filesystem == session.groups.rows[index].private_filesystem
         }
-    }
+    };
+    outcome
 }
 
 public machine select(
@@ -74,13 +76,14 @@ public machine select(
     output: @mutable |authored|::EntryImports
 ) -> |deferred|::Selection {
     |authored|::reset(output);
-    transition append(session, group_names, index, role, file, pool, resolved, scope, generation, items, members, output) {
+    let outcome: |deferred|::Selection = match append(session, group_names, index, role, file, pool, resolved, scope, generation, items, members, output) {
         true -> |deferred|::Selection::Local { ordinal: output.edges[0].ordinal },
         false -> {
             |authored|::reset(output);
             |deferred|::Selection::Refused
         }
-    }
+    };
+    outcome
 }
 
 // The edges stay in execution order. Repeated imports share one file.
@@ -98,13 +101,14 @@ public machine select_requirements(
     output: @mutable |authored|::EntryImports
 ) -> bool8 {
     |authored|::reset(output);
-    transition session.groups.count > 0 && collect(session, group_names, file, pool, resolved, scope, generation, items, members, output, 0) {
+    let outcome: bool8 = match session.groups.count > 0 && collect(session, group_names, file, pool, resolved, scope, generation, items, members, output, 0) {
         true -> true,
         false -> {
             |authored|::reset(output);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -121,12 +125,14 @@ machine collect(
     index: u64
 ) -> bool8
     requires index <= session.groups.count
-    terminates by session.groups.count - index {
-    transition {
+    terminates by session.groups.count - index
+{
+    let outcome: bool8 = match {
         index == session.groups.count -> true,
         !append(session, group_names, index, Role::Requirement, file, pool, resolved, scope, generation, items, members, output) -> false,
         _ -> collect(session, group_names, file, pool, resolved, scope, generation, items, members, output, index + 1)
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -145,7 +151,7 @@ machine append(
 ) -> bool8 {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
-    transition {
+    let outcome: bool8 = match {
         !current(session, file, index) || index >= session.groups.rows.length -> false,
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_BUILD || file.resolution_stratum != |custody|::STRATUM_BASE ->
             false,
@@ -159,7 +165,7 @@ machine append(
             let fixture: |types|::ProductOperand = row.request.provider;
             let requirement: @[u8] = |deferred|::text(source, |deferred|::spelling(source, subject, group_names));
             let adapter: @[u8] = |deferred|::text(source, |deferred|::spelling(source, fixture, group_names));
-            transition {
+            match {
                 file.source_id.index != author.source_id || author.source_id != call.source_id || author.span.end > call.span.start -> false,
                 !|deferred|::owns_call(resolved, scope, source, author) || call.span.start >= call.span.end || call.span.end >= subject.written.start -> false,
                 fixture.name == 0 && (fixture.applied || fixture.written.start != 0 || fixture.written.end != 0) -> false,
@@ -184,5 +190,6 @@ machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }

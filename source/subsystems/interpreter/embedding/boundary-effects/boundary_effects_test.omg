@@ -15,8 +15,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +27,8 @@ machine require_true(
 
 public machine test_crash_route_validation_and_binary_search_dispatch()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let alternatives: [|cal|::CrashRouteAlternative; 4] = [
         |cal|::CrashRouteAlternative {
             canonical_order_key: 1u64,
@@ -83,7 +85,8 @@ public machine test_crash_route_validation_and_binary_search_dispatch()
 
 public machine test_scalar_loan_replacement_and_byte_writeback()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_MUTABLE_BORROW, true, true, true, true));
     require_true(!|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_SHARED_BORROW, true, true, true, true));
     require_true(!|cal|::validate_scalar_loan_replacement(|cal|::ACCESS_MUTABLE_BORROW, true, true, true, false));
@@ -100,7 +103,8 @@ public machine test_scalar_loan_replacement_and_byte_writeback()
 
 public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. RFLAGS validation, snapshot clearing RF/VM, arithmetic mask, and IF bit.
     require_true(|pss|::admit_x86_flags_environment(0u64).status == |pss|::STATE_ERR_RESERVED_RFLAGS_BITS);
     require_true(|pss|::admit_x86_flags_environment(2u64 | (1u64 << 32u64)).status == |pss|::STATE_ERR_RESERVED_RFLAGS_BITS);
@@ -197,7 +201,8 @@ public machine test_x86_flags_descriptor_tables_processor_state_and_supplies()
 
 public machine test_boundary_result_custody_preflight_and_commit()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Boundary crash admission checks site identity, arguments, and crash permission.
     let valid_crash: |br|::BoundaryCrashAdmissionRequest = |br|::BoundaryCrashAdmissionRequest {
         effect_is_boundary_call: true,
@@ -406,7 +411,8 @@ public machine test_boundary_result_custody_preflight_and_commit()
 
 public machine test_byte_buffers_companion_admission_and_effective_access()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let owned_view_ok: |bb|::ElementViewCompanionInput = |bb|::ElementViewCompanionInput {
         parameter_access: |bb|::BUFFER_ACCESS_OWNED,
         view_access: |bb|::BUFFER_ACCESS_SHARED_BORROW,
@@ -503,7 +509,8 @@ machine sample_prop_node(
 
 public machine test_original_storage_roots_loans_and_scalar_path_binary_search()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_one: |os|::TerminalOriginalStorageRoot = |os|::TerminalOriginalStorageRoot {
         artifact_identity: 11u64,
         namespace_id: 22u64,
@@ -651,7 +658,8 @@ public machine test_original_storage_roots_loans_and_scalar_path_binary_search()
 
 public machine test_boundary_predicates_observation_phases_nan_and_postconditions()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `completion_observes_only_shared_borrows`.
     let params: [|bp|::StructuralParameterDescriptor; 2] = [
         |bp|::StructuralParameterDescriptor { place_id: 1u64, access: |bp|::ACCESS_SHARED_BORROW, .. },
@@ -1066,7 +1074,8 @@ public machine test_boundary_predicates_observation_phases_nan_and_postcondition
 
 public machine test_boundary_byte_writeback_and_component_views()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. TerminalBoundaryByteBuffer::replace rules.
     require_true(|bb|::validate_boundary_byte_replace(|bb|::BYTE_WRITE_SCOPE_OWNER, 32u64, 16u64) == |bb|::WRITEBACK_REPLACE_OK);
     require_true(|bb|::validate_boundary_byte_replace(|bb|::BYTE_WRITE_SCOPE_VIEW, 32u64, 16u64) == |bb|::WRITEBACK_REPLACE_ERR_VIEW_SCOPE);
@@ -1216,7 +1225,8 @@ public machine test_boundary_byte_writeback_and_component_views()
 
 public machine test_scalar_loans_capture_writeback_and_commit_rules()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Capture parameter admission (positive + negative twins).
     let cap_ok: |cal|::ScalarLoanCaptureSpec = |cal|::ScalarLoanCaptureSpec {
         parameter_is_primitive_scalar: true,
@@ -1318,7 +1328,8 @@ public machine test_scalar_loans_capture_writeback_and_commit_rules()
 
 public machine test_scalar_loans_restoration_restrictions_and_owner_selection()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Storage loan restoration coverage across frame values and live references.
     let frame_vals: [|cal|::LiveFrameValueQualificationEntry; 2] = [
         |cal|::LiveFrameValueQualificationEntry {
@@ -1404,7 +1415,8 @@ public machine test_scalar_loans_restoration_restrictions_and_owner_selection()
 
 public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let domains: [|br|::NormalQualificationDomainRow; 3] = [
         |br|::NormalQualificationDomainRow { domain_id: 10u64, carrier_type_id: 1u64 },
         |br|::NormalQualificationDomainRow { domain_id: 20u64, carrier_type_id: 1u64 },
@@ -1532,7 +1544,8 @@ public machine test_normal_qualifications_capture_sort_and_binary_search_cover()
 
 public machine test_normal_qualifications_subject_and_case_preservation_batch()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. normal_qualification_subject: active, inactive case guard, and AllElements refusal.
     let active_steps: [|br|::NormalQualificationSubjectStep; 1] = [|br|::NormalQualificationSubjectStep { is_all_elements: false, is_case_segment: true, expected_case_id: 2u64, projection_resolved: true, actual_case_present: true, actual_case_type_matches: true, actual_case_id: 2u64, guard_identity: 10u64, guard_path_hash: 100u64, guard_carrier_id: 5u64, suffix_hash: 900u64 }];
     let subj_active: |br|::SubjectResolutionOutcome = |br|::resolve_normal_qualification_subject(@active_steps[..], true, 10u64, 101u64);
@@ -1563,7 +1576,8 @@ public machine test_normal_qualifications_subject_and_case_preservation_batch()
 
 public machine test_byte_buffers_argument_lanes_loans_and_owner_home_search()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Argument lane selection (`resolve_boundary_arguments` / `prepare_boundary_arguments`).
     require_true(|bb|::classify_boundary_argument_lane(true, |bb|::BUFFER_ACCESS_MUTABLE_BORROW, false, false) == |bb|::ARG_LANE_SCALAR_LOAN);
     require_true(|bb|::classify_boundary_argument_lane(true, |bb|::BUFFER_ACCESS_OWNED, false, false) == |bb|::ARG_LANE_STRUCTURAL_PRESENT);
@@ -1728,7 +1742,8 @@ public machine test_byte_buffers_argument_lanes_loans_and_owner_home_search()
 
 public machine test_processor_state_environment_cpu_features_msrs_ports_and_defaults()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Mirrors `processor_state_resolves_runtime_cpu_features_from_its_supplied_set` (`boundary_effects.rs:860`).
     let avx_bit: u64 = 1u64;
     let avx2_bit: u64 = 2u64;
@@ -1816,7 +1831,8 @@ public machine test_processor_state_environment_cpu_features_msrs_ports_and_defa
 
 public machine test_wired_all_boundary_effects_entrypoints()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let arg_ok: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
         value_kind: |bp|::SCALAR_VALUE_INTEGER,
         type_tag: 1u64,
@@ -1856,7 +1872,8 @@ machine fill_prop_chain_80_loop(
     index: u64
 )
     requires nodes.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
+    terminates by 80u64 - index
+{
     match index >= 80u64 {
         true -> {},
         false -> {
@@ -1875,7 +1892,7 @@ machine fill_prop_chain_80_loop(
             nodes[index] = node;
             fill_prop_chain_80_loop(nodes, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_processor_state_32_loop(
@@ -1887,7 +1904,8 @@ machine fill_processor_state_32_loop(
 )
     requires sys_regs.length == 32u64 && msrs.length == 32u64 && ports.length == 32u64 && index <= 32u64
     terminates by 32u64 - index
-    crashes? Trap {
+    crashes? Trap
+{
     match index >= 32u64 {
         true -> {},
         false -> {
@@ -1908,12 +1926,13 @@ machine fill_processor_state_32_loop(
             require_true(st_port == |pss|::STATE_OK);
             fill_processor_state_32_loop(hdr, sys_regs, msrs, ports, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_boundary_effects_unbounded_predicates_80_and_processor_state_32()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 80-node proposition DAG (> legacy 64-node cap)
     mutable nodes80: [|bp|::PropositionNode; 80];
     fill_prop_chain_80_loop(@mutable nodes80[..], 0u64);
@@ -2031,7 +2050,8 @@ public machine test_boundary_effects_unbounded_predicates_80_and_processor_state
 
 public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown scalar value_kind fails closed in scalar_value_has_literal and bind_scalar_value.
     let bad_kind_arg: |bp|::ScalarArgumentSummary = |bp|::ScalarArgumentSummary {
         value_kind: 99u8,
@@ -2167,7 +2187,8 @@ public machine test_boundary_predicates_atomicity_nan_and_enum_hardening()
 
 public machine test_boundary_results_buffers_loans_storage_and_processor_hardening()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. boundary_results: unknown shape/field fail closed to custody required; unknown result/multiplicity/subject rejected; atomic capture.
     let bad_types: [|br|::StructuralTypeEntry; 2] = [
         |br|::StructuralTypeEntry { shape_kind: 99u32, reference_access: |br|::ACCESS_NONE, .. },
@@ -2387,7 +2408,8 @@ public machine test_boundary_results_buffers_loans_storage_and_processor_hardeni
 
 public machine test_predicate_subgraph_float_operands_custody_and_processor_target_hardening()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. PROP_IEEE_FLOAT_COMPARE validates the sibling operand even when the other is UndeterminedNaN.
     let nan_f32: |bp|::BoundScalarEntry = |bp|::BoundScalarEntry {
         is_undetermined_nan: true,
@@ -2661,7 +2683,8 @@ public machine test_predicate_subgraph_float_operands_custody_and_processor_targ
 
 public machine test_mixed_sum_and_inline_atomic_host_custody()
     satisfies InterpreterEmbeddingBoundaryEffectsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let structural_types: [|br|::StructuralTypeEntry; 6] = [
         // 0: plain scalar record (opaque structural result permitted)
         |br|::StructuralTypeEntry {

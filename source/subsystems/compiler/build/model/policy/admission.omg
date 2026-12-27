@@ -72,8 +72,9 @@ public machine require_admitted_invocation(
     target_id: u64,
     declaration_id: u64
 ) -> u8
-    reaches none {
-    match receipt.artifact_id != artifact_id {
+    reaches none
+{
+    let outcome: u8 = match receipt.artifact_id != artifact_id {
         true -> ADMIT_ERR_ARTIFACT_MISMATCH,
         false ->
             match receipt.has_target != has_target || (has_target && receipt.target_id != target_id) {
@@ -84,7 +85,8 @@ public machine require_admitted_invocation(
                         false -> ADMIT_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `work.rs::sponsored_meter`: verifies the invocation's recorded
@@ -93,8 +95,9 @@ public machine check_work_schedule_match(
     recorded_schedule_id: u64,
     current_schedule_id: u64
 ) -> u8
-    reaches none {
-    match recorded_schedule_id == current_schedule_id {
+    reaches none
+{
+    transition recorded_schedule_id == current_schedule_id {
         true -> ADMIT_OK,
         false -> ADMIT_ERR_SCHEDULE_MISMATCH
     }
@@ -106,7 +109,8 @@ public machine check_pending_evaluation_conditions(
     pending_owners: @[u64],
     dependencies: @[u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     scan_pending(pending_owners, dependencies, 0u64)
 
     machine scan_pending(
@@ -115,8 +119,9 @@ public machine check_pending_evaluation_conditions(
         index: u64
     ) -> u8
         requires index <= pending.length
-        terminates by pending.length - index {
-        transition index < pending.length {
+        terminates by pending.length - index
+    {
+        let outcome: u8 = match index < pending.length {
             false -> ADMIT_OK,
             true -> {
                 let owner: u64 = pending[index];
@@ -125,7 +130,8 @@ public machine check_pending_evaluation_conditions(
                     false -> scan_pending(pending, deps, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_u64(
@@ -134,15 +140,17 @@ public machine check_pending_evaluation_conditions(
         inner_index: u64
     ) -> bool8
         requires inner_index <= array.length
-        terminates by array.length - inner_index {
-        transition inner_index < array.length {
+        terminates by array.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < array.length {
             false -> false,
             true ->
                 match array[inner_index] == target {
                     true -> true,
                     false -> contains_u64(array, target, inner_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -156,8 +164,9 @@ public machine has_authority_request(
     owner_pkg: u64
 ) -> bool8
     terminates by span
-    reaches none {
-    transition span == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
@@ -187,7 +196,8 @@ public machine has_authority_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_authority_request_fast(
@@ -198,8 +208,9 @@ machine has_authority_request_fast(
     owner_pkg: u64
 ) -> bool8
     requires start <= end && end <= requests.length
-    reaches none {
-    match start == end {
+    reaches none
+{
+    let outcome: bool8 = match start == end {
         true -> false,
         false -> {
             let first: DeclarationAuthorityReq = requests[start];
@@ -234,7 +245,8 @@ machine has_authority_request_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `require_invocation_selection` + `declaration_scope::require_declaration_selection`:
@@ -247,8 +259,9 @@ public machine check_declaration_selection(
     consent_allows_user: bool8,
     consent_allows_supplied_pkg: bool8
 ) -> u8
-    reaches none {
-    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+    reaches none
+{
+    let outcome: u8 = match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> ADMIT_ERR_MISSING_PROVENANCE,
         false ->
             match requester.kind > CUSTODY_PACKAGE || owner.kind > CUSTODY_PACKAGE {
@@ -295,7 +308,8 @@ public machine check_declaration_selection(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `admission.rs::require_invocation_selections`: checks root selection,
@@ -314,9 +328,10 @@ public machine validate_invocation_selections(
     consent_allows_user: bool8,
     consent_allows_supplied_pkg: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let root_idx: u64 = find_decl(declarations, root_decl, 0u64);
-    match root_idx >= declarations.length {
+    let outcome: u8 = match root_idx >= declarations.length {
         true -> ADMIT_ERR_DECLARATION_MISMATCH,
         false ->
             match declarations[root_idx].entry_requires {
@@ -351,7 +366,8 @@ public machine validate_invocation_selections(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_decl(
         ds: @[DeclarationSummary],
@@ -359,15 +375,17 @@ public machine validate_invocation_selections(
         index: u64
     ) -> u64
         requires index <= ds.length
-        terminates by ds.length - index {
-        transition index < ds.length {
+        terminates by ds.length - index
+    {
+        let outcome: u64 = match index < ds.length {
             false -> ds.length,
             true ->
                 match ds[index].declaration_id == id {
                     true -> index,
                     false -> find_decl(ds, id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_all_decl_requests(
@@ -377,8 +395,9 @@ public machine validate_invocation_selections(
         index: u64
     ) -> u8
         requires index <= ds.length
-        terminates by ds.length - index {
-        transition index < ds.length {
+        terminates by ds.length - index
+    {
+        let outcome: u8 = match index < ds.length {
             false -> ADMIT_OK,
             true -> {
                 let rs: u64 = ds[index].req_start;
@@ -394,7 +413,8 @@ public machine validate_invocation_selections(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_req_slice(
@@ -404,8 +424,9 @@ public machine validate_invocation_selections(
         end: u64
     ) -> u8
         requires index <= end && end <= reqs.length
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: u8 = match index < end {
             false -> ADMIT_OK,
             true -> {
                 let range_value: DeclarationAuthorityReq = reqs[index];
@@ -421,7 +442,8 @@ public machine validate_invocation_selections(
                     false -> check_req_slice(reqs, allowed, index + 1u64, end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_supplier(
@@ -431,8 +453,9 @@ public machine validate_invocation_selections(
         lo: u64,
         span: u64
     ) -> u64
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> rows.length,
             false -> {
                 let half: u64 = span / 2u64;
@@ -462,7 +485,8 @@ public machine validate_invocation_selections(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_supplier_fast(
@@ -470,7 +494,7 @@ public machine validate_invocation_selections(
         caller: u64,
         ord: u64
     ) -> u64 {
-        match rows.length == 0u64 {
+        let outcome: u64 = match rows.length == 0u64 {
             true -> rows.length,
             false -> {
                 let first: SupplierDispatchRow = rows[0u64];
@@ -503,7 +527,8 @@ public machine validate_invocation_selections(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_edges(
@@ -517,8 +542,9 @@ public machine validate_invocation_selections(
         index: u64
     ) -> u8
         requires index <= es.length
-        terminates by es.length - index {
-        transition index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: u8 = match index < es.length {
             false -> ADMIT_OK,
             true -> {
                 let edge: InvocationEdgeSummary = es[index];
@@ -584,6 +610,7 @@ public machine validate_invocation_selections(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

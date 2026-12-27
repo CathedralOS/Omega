@@ -380,17 +380,23 @@ machine step_match_tail(
     out: @mutable OutVec
 ) terminates? {
     transition n > 0u64 {
-        true -> {
+        true -> step_match_tail_advance(n, mode, a, b, c, out),
+        false -> step_match_tail_finish(n, c, out),
+    }
+
+    machine step_match_tail_advance(n: u64, mode: u8, a: |simd|::Lanes<i16, 8>, b: |simd|::Lanes<i16, 8>, c: |simd|::Lanes<i16, 8>, out: @mutable OutVec) terminates?
+        requires n > 0u64 {
             let next_c: |simd|::Lanes<i16, 8> = match mode == 0u8 {
                 true -> |i16x8|::wrapping_add(@a, @b),
                 false -> |i16x8|::wrapping_sub(@c, @a),
             };
             step_match_tail(n - 1u64, mode, b, c, next_c, out)
-        },
-        false -> {
+        }
+
+    machine step_match_tail_finish(n: u64, c: |simd|::Lanes<i16, 8>, out: @mutable OutVec) terminates?
+        requires n <= 0u64 {
             out.v = c;
-        },
-    }
+        }
 }
 
 public machine main()
@@ -958,7 +964,12 @@ machine accumulate_quad_loop(
     terminates? {
     transition remaining == 0u64 {
         true -> accumulator,
-        false -> {
+        false -> accumulate_quad_loop_advance(remaining, input_bytes, accumulator)
+    }
+
+    machine accumulate_quad_loop_advance(remaining: u64, input_bytes: @[u8; 64], accumulator: |aarch64|::Uint8x16x4) -> |aarch64|::Uint8x16x4
+    terminates?
+        requires remaining > 0u64 {
             let loaded: |aarch64|::Uint8x16x4 = |aarch64|::vld4q_u8(@input_bytes[..], 0u64);
             let next: |aarch64|::Uint8x16x4 = |aarch64|::Uint8x16x4 {
                 plane0: |neon|::vaddq_u8(@accumulator.plane0, @loaded.plane0),
@@ -968,7 +979,6 @@ machine accumulate_quad_loop(
             };
             accumulate_quad_loop(remaining - 1u64, input_bytes, next)
         }
-    }
 }
 
 machine escaped_triple_checksum(
@@ -979,14 +989,18 @@ machine escaped_triple_checksum(
     terminates? {
     transition rounds == 0u64 {
         true -> running,
-        false -> {
+        false -> escaped_triple_checksum_advance(triple, rounds, running)
+    }
+
+    machine escaped_triple_checksum_advance(triple: @|aarch64|::Uint8x16x3, rounds: u64, running: u64) -> u64
+    terminates?
+        requires rounds > 0u64 {
             let sum: u64 = running
                 +% (triple.plane0.lanes[0] as u64)
                 +% (triple.plane1.lanes[1] as u64)
                 +% (triple.plane2.lanes[2] as u64);
             escaped_triple_checksum(triple, rounds - 1u64, sum)
         }
-    }
 }
 
 public machine main()
@@ -1226,7 +1240,12 @@ machine fill_work(
     index: u64
 ) requires index <= 16u64 terminates? {
     transition index < 16u64 {
-        true -> {
+        true -> fill_work_advance(work, twiddles, index),
+        false -> {}
+    }
+
+    machine fill_work_advance(work: @mutable ButterflyWork, twiddles: @mutable [TwiddlePair; 16], index: u64) requires index <= 16u64 terminates?
+        requires index < 16u64 {
             work.real_lanes[index] = |f32x4|::splat(2.0f32);
             work.imag_lanes[index] = |f32x4|::splat(3.0f32);
             twiddles[index] = TwiddlePair {
@@ -1234,9 +1253,7 @@ machine fill_work(
                 sin_lanes: |f32x4|::splat(1.0f32),
             };
             fill_work(work, twiddles, index + 1u64)
-        },
-        false -> {}
-    }
+        }
 }
 
 public machine main()
@@ -1244,7 +1261,7 @@ terminates? reaches |process_exit|::ProcessExit {
     mutable work: ButterflyWork;
     mutable twiddles: [TwiddlePair; 16];
     fill_work(@mutable work, @mutable twiddles, 0u64);
-    transition !|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma) {
+    match !|x86|::cpu_supports(|x86|::Feature::Sse2) || |x86|::cpu_supports(|x86|::Feature::Fma) {
         true -> {
             run_butterfly(@mutable work, @twiddles, 8u64, 0u64);
             // mixed = 2.0 * 0.5 + 3.0 * 1.0 = 4.0
@@ -1253,13 +1270,13 @@ terminates? reaches |process_exit|::ProcessExit {
                 && work.real_lanes[7].values[3] == 4.0f32
                 && work.imag_lanes[0].values[0] == 5.0f32
                 && work.imag_lanes[7].values[3] == 5.0f32;
-            transition ok {
+            match ok {
                 true -> |process_exit|::ProcessExit::exit_process(0),
                 false -> |process_exit|::ProcessExit::exit_process(1)
             }
         },
         false -> |process_exit|::ProcessExit::exit_process(0)
-    }
+    };
 }
 "#;
     let build = r#"use {omega}/build/dependency.omg;
@@ -1543,15 +1560,27 @@ terminates? {
     terminates? {
         let base: u64 = index * 4u64;
         let input: |simd|::Lanes<f32, 4> = |f32x4|::load(@src[base..(base + 4u64)] as @[f32; 4]);
-        transition !|x86|::cpu_supports(|x86|::Feature::Sse2)
-            || |x86|::cpu_supports(|x86|::Feature::Fma) {
-            true -> {
+        let selected_branch: bool8 = !|x86|::cpu_supports(|x86|::Feature::Sse2)
+            || |x86|::cpu_supports(|x86|::Feature::Fma);
+        transition selected_branch {
+            true -> step_finish(src, dst, index, count, scale_a, scale_b, bias, selected_branch, input, base),
+            false -> step_finish_2(src, dst, index, count, scale_a, scale_b, bias, selected_branch, input, base)
+        }
+
+        machine step_finish(src: @[f32; 16], dst: @mutable [f32; 16], index: u64, count: u64, scale_a: |simd|::Lanes<f32, 4>, scale_b: |simd|::Lanes<f32, 4>, bias: |simd|::Lanes<f32, 4>, selected_branch: bool8, input: |simd|::Lanes<f32, 4>, base: u64) -> u64
+    requires index < count && count <= 4u64
+    terminates?
+            requires selected_branch {
                 let step0: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_a, @bias);
                 let step1: |simd|::Lanes<f32, 4> = |f32x4|::fma(@input, @scale_b, @step0);
                 |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
                 shared_let_fmla_chain(src, dst, index + 1u64, count)
-            },
-            false -> {
+            }
+
+        machine step_finish_2(src: @[f32; 16], dst: @mutable [f32; 16], index: u64, count: u64, scale_a: |simd|::Lanes<f32, 4>, scale_b: |simd|::Lanes<f32, 4>, bias: |simd|::Lanes<f32, 4>, selected_branch: bool8, input: |simd|::Lanes<f32, 4>, base: u64) -> u64
+    requires index < count && count <= 4u64
+    terminates?
+            requires !(selected_branch) {
                 let step0: |simd|::Lanes<f32, 4> =
                     |f32x4|::add(@|f32x4|::mul(@input, @scale_a), @bias);
                 let step1: |simd|::Lanes<f32, 4> =
@@ -1559,7 +1588,6 @@ terminates? {
                 |f32x4|::store(@mutable dst[base..(base + 4u64)] as @mutable [f32; 4], @step1);
                 shared_let_fmla_chain(src, dst, index + 1u64, count)
             }
-        }
     }
 }
 
@@ -1567,24 +1595,34 @@ machine fill_src(buf: @mutable [u8; 256], index: u64) -> u64
 requires index <= 256u64
 terminates? {
     transition index < 256u64 {
-        true -> {
-            buf[index] = (index & 255u64) as u8;
-            fill_src(buf, index + 1u64)
-        },
+        true -> fill_src_advance(buf, index),
         false -> index
     }
+
+    machine fill_src_advance(buf: @mutable [u8; 256], index: u64) -> u64
+requires index <= 256u64
+terminates?
+        requires index < 256u64 {
+            buf[index] = (index & 255u64) as u8;
+            fill_src(buf, index + 1u64)
+        }
 }
 
 machine fill_fsrc(buf: @mutable [f32; 16], index: u64) -> u64
 requires index <= 16u64
 terminates? {
     transition index < 16u64 {
-        true -> {
-            buf[index] = 4.0f32;
-            fill_fsrc(buf, index + 1u64)
-        },
+        true -> fill_fsrc_advance(buf, index),
         false -> index
     }
+
+    machine fill_fsrc_advance(buf: @mutable [f32; 16], index: u64) -> u64
+requires index <= 16u64
+terminates?
+        requires index < 16u64 {
+            buf[index] = 4.0f32;
+            fill_fsrc(buf, index + 1u64)
+        }
 }
 
 public machine main()
@@ -1844,12 +1882,12 @@ machine mul_sub_i32(
     steps: u64
 ) -> |simd|::Lanes<i32, 4>
 terminates by steps {
-    transition !|x86|::cpu_supports(|x86|::Feature::Sse2)
+    let outcome: |simd|::Lanes<i32, 4> = match !|x86|::cpu_supports(|x86|::Feature::Sse2)
         || |x86|::cpu_supports(|x86|::Feature::Sse4_1) {
         true -> {
             let out: |simd|::Lanes<i32, 4> =
                 |i32x4|::wrapping_sub(@accumulator, @|i32x4|::wrapping_mul(@left, @right));
-            transition steps > 1u64 {
+            match steps > 1u64 {
                 true -> mul_sub_i32(out, left, right, steps - 1u64),
                 false -> out
             }
@@ -1874,7 +1912,8 @@ terminates by steps {
                 )
             ]
         }
-    }
+    };
+    outcome
 }
 
 public machine main()

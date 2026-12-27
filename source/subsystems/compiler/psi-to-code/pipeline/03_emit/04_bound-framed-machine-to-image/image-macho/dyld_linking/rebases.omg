@@ -60,7 +60,8 @@ public machine write_uleb128(
 ) -> u64
     requires position <= out.length
     ensures result <= out.length
-    reaches none {
+    reaches none
+{
     loop (out, position, value)
 
     machine loop(
@@ -71,8 +72,9 @@ public machine write_uleb128(
         requires position <= out.length
         ensures result <= out.length
         reaches none
-        terminates by out.length - position {
-        transition position < out.length {
+        terminates by out.length - position
+    {
+        let outcome: u64 = match position < out.length {
             false -> position,
             true -> {
                 let low: u8 = (value & 0x7fu64) as u8;
@@ -88,7 +90,8 @@ public machine write_uleb128(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -103,8 +106,9 @@ public machine build_macho_rebase_info(
     bytes_out: @mutable [u8]
 ) -> MachoRebaseResult
     ensures result.site_count <= sites_out.length && result.byte_len <= bytes_out.length
-    reaches none {
-    match data_segment > 0xfu8 {
+    reaches none
+{
+    let outcome: MachoRebaseResult = match data_segment > 0xfu8 {
         true -> MachoRebaseResult {
                 status: REBASE_ERR_SEGMENT_RANGE,
                 site_count: 0u64,
@@ -164,7 +168,8 @@ public machine build_macho_rebase_info(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect(
         relocs: @[RelocationInput],
@@ -178,8 +183,9 @@ public machine build_macho_rebase_info(
         requires index <= relocs.length && count <= out.length
         ensures result.count <= out.length
         reaches none
-        terminates by relocs.length - index {
-        transition index < relocs.length {
+        terminates by relocs.length - index
+    {
+        let outcome: CollectSites = match index < relocs.length {
             false -> CollectSites {
                     status: REBASE_OK,
                     count: count,
@@ -258,7 +264,8 @@ public machine build_macho_rebase_info(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sift_down_sites(
@@ -268,9 +275,10 @@ public machine build_macho_rebase_info(
     )
         requires heap_len <= sites.length && root_index < heap_len
         reaches none
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_len - tail_count;
@@ -284,7 +292,7 @@ public machine build_macho_rebase_info(
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && sites[largest_child].offset > sites[root_index].offset {
+                match heap_len - largest_child < heap_len - root_index && sites[largest_child].offset > sites[root_index].offset {
                     true -> {
                         let temporary: MachoRebaseSite = sites[root_index];
                         sites[root_index] = sites[largest_child];
@@ -295,7 +303,7 @@ public machine build_macho_rebase_info(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_sites(
@@ -305,7 +313,8 @@ public machine build_macho_rebase_info(
     )
         requires count <= sites.length && remaining <= count
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false -> {
@@ -313,7 +322,7 @@ public machine build_macho_rebase_info(
                 sift_down_sites(sites, root, count);
                 heapify_sites(sites, count, root)
             }
-        }
+        };
     }
 
     machine drain_heap_sites(
@@ -322,7 +331,8 @@ public machine build_macho_rebase_info(
     )
         requires heap_len <= sites.length
         reaches none
-        terminates by heap_len {
+        terminates by heap_len
+    {
         match heap_len <= 1u64 {
             true -> {},
             false -> {
@@ -333,7 +343,7 @@ public machine build_macho_rebase_info(
                 sift_down_sites(sites, 0u64, last);
                 drain_heap_sites(sites, last)
             }
-        }
+        };
     }
 
     machine heapsort_sites(
@@ -341,14 +351,15 @@ public machine build_macho_rebase_info(
         count: u64
     )
         requires count <= sites.length
-        reaches none {
+        reaches none
+    {
         match count <= 1u64 {
             true -> {},
             false -> {
                 heapify_sites(sites, count, count / 2u64);
                 drain_heap_sites(sites, count)
             }
-        }
+        };
     }
 
     machine has_duplicate(
@@ -357,15 +368,17 @@ public machine build_macho_rebase_info(
     ) -> bool8
         requires index >= 1u64 && index <= sites.length
         reaches none
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: bool8 = match index < sites.length {
             true ->
                 match sites[index - 1u64].offset == sites[index].offset {
                     true -> true,
                     false -> has_duplicate(sites, index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine emit_sites(
@@ -378,8 +391,9 @@ public machine build_macho_rebase_info(
         requires site_index <= sites.length && position <= out.length
         ensures result <= out.length
         reaches none
-        terminates by sites.length - site_index {
-        transition site_index < sites.length {
+        terminates by sites.length - site_index
+    {
+        let outcome: u64 = match site_index < sites.length {
             false -> position,
             true ->
                 match out.length >= 3u64 && position <= out.length - 3u64 {
@@ -396,7 +410,8 @@ public machine build_macho_rebase_info(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -415,7 +430,8 @@ public machine validate_patched_preferred_pointers(
     data_address: u64,
     bss_address: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     check(sites, data_bytes, text_address, data_address, bss_address, 0u64)
 
     machine section_base(
@@ -424,8 +440,9 @@ public machine validate_patched_preferred_pointers(
         data_addr: u64,
         bss_addr: u64
     ) -> u64
-        reaches none {
-        match sec {
+        reaches none
+    {
+        transition sec {
             1u8 -> text_addr,
             2u8 -> data_addr,
             3u8 -> bss_addr,
@@ -443,8 +460,9 @@ public machine validate_patched_preferred_pointers(
     ) -> u8
         requires index <= sites.length
         reaches none
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u8 = match index < sites.length {
             false -> REBASE_OK,
             true -> {
                 let state: MachoRebaseSite = sites[index];
@@ -456,28 +474,26 @@ public machine validate_patched_preferred_pointers(
                             true -> REBASE_ERR_POINTER_MISMATCH,
                             false -> {
                                 let sym_addr: u64 = base + state.symbol_offset;
-                                let in_bounds: bool8 = match
-                                state.addend >= 0i64 {
-                                    true -> sym_addr <= 18446744073709551615u64 - (state.addend as u64), false -> sym_addr >= ((0i64 - (state.addend + 1i64)) as u64) + 1u64
-                                }
-                                ;
+                                let in_bounds: bool8 = match state.addend >= 0i64 {
+                                    true -> sym_addr <= 18446744073709551615u64 - (state.addend as u64),
+                                    false -> sym_addr >= ((0i64 - (state.addend + 1i64)) as u64) + 1u64
+                                };
                                 match !in_bounds {
                                     true -> REBASE_ERR_POINTER_MISMATCH,
                                     false -> {
-                                        let expected: u64 = match
-                                        state.addend >= 0i64 {
-                                            true -> sym_addr + (state.addend as u64), false -> sym_addr - (((0i64 - (state.addend + 1i64)) as u64) + 1u64)
-                                        }
-                                        ;
+                                        let expected: u64 = match state.addend >= 0i64 {
+                                            true -> sym_addr + (state.addend as u64),
+                                            false -> sym_addr - (((0i64 - (state.addend + 1i64)) as u64) + 1u64)
+                                        };
                                         let actual: u64 = |cb|::u64_from_le_bytes(
-                                            data [state.offset],
-                                            data [state.offset + 1u64],
-                                            data [state.offset + 2u64],
-                                            data [state.offset + 3u64],
-                                            data [state.offset + 4u64],
-                                            data [state.offset + 5u64],
-                                            data [state.offset + 6u64],
-                                            data [state.offset + 7u64]
+                                            data[state.offset],
+                                            data[state.offset + 1u64],
+                                            data[state.offset + 2u64],
+                                            data[state.offset + 3u64],
+                                            data[state.offset + 4u64],
+                                            data[state.offset + 5u64],
+                                            data[state.offset + 6u64],
+                                            data[state.offset + 7u64]
                                         );
                                         match actual == expected {
                                             true -> check(sites, data, text_addr, data_addr, bss_addr, index + 1u64),
@@ -490,6 +506,7 @@ public machine validate_patched_preferred_pointers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

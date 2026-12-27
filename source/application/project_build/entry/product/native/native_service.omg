@@ -29,7 +29,7 @@ public machine digest(
     let invalid: |commitment|::DeclaredTypeSignatureResult = |commitment|::DeclaredTypeSignatureResult { .. };
     let count: u64 = schema.parameter_count;
     let reach_count: u64 = schema.reach_count;
-    transition {
+    let outcome: |commitment|::DeclaredTypeSignatureResult = match {
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: schema.package }) -> invalid,
         count > schema.parameters.length || count > schema.qualified_parameters.length || reach_count > schema.reach_paths.length -> invalid,
         _ -> {
@@ -48,7 +48,7 @@ public machine digest(
                 package: schema.package
             };
             mutable methods: [|closed|::Method; 1] = [|closed|::Method { name: schema.name, requirement: schema.callable, result: schema.result_type, signature: signature, parameter_count: count, reach_count: reach_count, terminates_guarantee: true,.. }];
-            transition schema.result_type.len == 0 {
+            match schema.result_type.len == 0 {
                 true -> invalid,
                 false ->
                     |closed|::declaration_commitment(
@@ -61,5 +61,6 @@ public machine digest(
                     )
             }
         }
-    }
+    };
+    outcome
 }

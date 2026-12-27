@@ -58,17 +58,19 @@ public machine incoming_value(
         index: u64
     ) -> u64
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition index < bindings.length {
+        terminates by bindings.length - index
+    {
+        let outcome: u64 = match index < bindings.length {
             true -> {
                 let row: ValueBinding = bindings[index];
-                transition row.parameter == value {
+                match row.parameter == value {
                     true -> row.argument,
                     false -> scan(bindings, value, index + 1u64)
                 }
             },
             false -> value
-        }
+        };
+        outcome
     }
 }
 
@@ -82,28 +84,28 @@ public machine validate_and_collapse_adjacency(
     incoming_b: @mutable [ValueBinding]
 ) -> AdjacencyResult {
     let bad_tag_idx: u64 = first_invalid_tag_block(blocks, 0u64);
-    transition bad_tag_idx < blocks.length {
+    let outcome: AdjacencyResult = match bad_tag_idx < blocks.length {
         true -> AdjacencyResult {
                 status: ADJ_ERR_INVALID_CHAIN,
                 resolved_return_value: 0u64,
                 failing_block: blocks[bad_tag_idx].block_id
             },
         false -> {
-            transition !has_any_adjacent(blocks, 0u64) {
+            match !has_any_adjacent(blocks, 0u64) {
                 true -> AdjacencyResult {
                         status: ADJ_OK_PASSTHROUGH,
                         resolved_return_value: 0u64,
                         failing_block: 0u64
                     },
                 false -> {
-                    transition blocks.length == 0u64 {
+                    match blocks.length == 0u64 {
                         true -> AdjacencyResult {
                                 status: ADJ_ERR_ENTRY_OR_CLAIMS,
                                 resolved_return_value: 0u64,
                                 failing_block: entry_block_id
                             },
                         false -> {
-                            transition blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
+                            match blocks[0u64].block_id != entry_block_id || block_entry_claim_count != 0u32 {
                                 true -> AdjacencyResult {
                                         status: ADJ_ERR_ENTRY_OR_CLAIMS,
                                         resolved_return_value: 0u64,
@@ -116,7 +118,8 @@ public machine validate_and_collapse_adjacency(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine first_invalid_tag_block(
         blocks: @[AdjacencyBlockRow],
@@ -127,17 +130,19 @@ public machine validate_and_collapse_adjacency(
         ensures result <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: u64 = match index < blocks.length {
             true -> {
                 let block: AdjacencyBlockRow = blocks[index];
-                transition block.exit_kind <= EXIT_SCALAR_RETURN && block.term_kind <= TERM_RETURN {
+                match block.exit_kind <= EXIT_SCALAR_RETURN && block.term_kind <= TERM_RETURN {
                     true -> first_invalid_tag_block(blocks, index + 1u64),
                     false -> index
                 }
             },
             false -> blocks.length
-        }
+        };
+        outcome
     }
 
     machine has_any_adjacent(
@@ -147,16 +152,18 @@ public machine validate_and_collapse_adjacency(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: bool8 = match index < blocks.length {
             true -> {
-                transition blocks[index].exit_kind == EXIT_ADJACENT {
+                match blocks[index].exit_kind == EXIT_ADJACENT {
                     true -> true,
                     false -> has_any_adjacent(blocks, index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine resolve_bindings(
@@ -166,8 +173,9 @@ public machine validate_and_collapse_adjacency(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 let row: ValueBinding = source[index];
                 destination[index] = ValueBinding {
@@ -177,7 +185,7 @@ public machine validate_and_collapse_adjacency(
                 resolve_bindings(cur_in, source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_bindings(
@@ -186,14 +194,15 @@ public machine validate_and_collapse_adjacency(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_bindings(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk(
@@ -207,37 +216,38 @@ public machine validate_and_collapse_adjacency(
         requires index <=
         blocks.length && cur_len <= cur_in.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: AdjacencyResult = match index < blocks.length {
             true -> {
                 let block: AdjacencyBlockRow = blocks[index];
-                transition !block.has_terminator {
+                match !block.has_terminator {
                     true -> AdjacencyResult {
                             status: ADJ_ERR_MISSING_TERMINATOR,
                             resolved_return_value: 0u64,
                             failing_block: block.block_id
                         },
                     false -> {
-                        transition !block.all_interior_integer_consts {
+                        match !block.all_interior_integer_consts {
                             true -> AdjacencyResult {
                                     status: ADJ_ERR_NON_CONST_BODY_OP,
                                     resolved_return_value: 0u64,
                                     failing_block: block.block_id
                                 },
                             false -> {
-                                transition block.exit_kind == EXIT_ADJACENT && block.term_kind == TERM_JUMP && block.exit_target == block.term_target_or_value
+                                match block.exit_kind == EXIT_ADJACENT && block.term_kind == TERM_JUMP && block.exit_target == block.term_target_or_value
                                         && block.structural_binding_count == 0u32 && block.cleanup_action_count == 0u32 {
                                     true -> {
                                         let next_idx: u64 = index + 1u64;
-                                        transition next_idx < blocks.length {
+                                        match next_idx < blocks.length {
                                             true -> {
-                                                transition blocks[next_idx].block_id == block.exit_target {
+                                                match blocks[next_idx].block_id == block.exit_target {
                                                     true -> {
                                                         let bs: u64 = block.bindings_start;
                                                         let bl: u64 = block.bindings_len;
-                                                        transition bs <= bindings_pool.length {
+                                                        match bs <= bindings_pool.length {
                                                             true -> {
-                                                                transition bl <= bindings_pool.length - bs && bl <= next_in.length && bl <= cur_in.length {
+                                                                match bl <= bindings_pool.length - bs && bl <= next_in.length && bl <= cur_in.length {
                                                                     true -> {
                                                                         let be: u64 = bs + bl;
                                                                         resolve_bindings(@cur_in[0u64..cur_len], @bindings_pool[bs..be], next_in, 0u64);
@@ -277,9 +287,9 @@ public machine validate_and_collapse_adjacency(
                                         }
                                     },
                                     false -> {
-                                        transition block.exit_kind == EXIT_SCALAR_RETURN && block.term_kind == TERM_RETURN && index + 1u64 == blocks.length {
+                                        match block.exit_kind == EXIT_SCALAR_RETURN && block.term_kind == TERM_RETURN && index + 1u64 == blocks.length {
                                             true -> {
-                                                transition block.cleanup_action_count != 0u32 {
+                                                match block.cleanup_action_count != 0u32 {
                                                     true ->
                                                         AdjacencyResult {
                                                             status: ADJ_ERR_CLEANUP_ON_RETURN,
@@ -315,6 +325,7 @@ public machine validate_and_collapse_adjacency(
                     resolved_return_value: 0u64,
                     failing_block: 0u64
                 }
-        }
+        };
+        outcome
     }
 }

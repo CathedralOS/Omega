@@ -7,7 +7,7 @@ machine walk(left: @Span, right: @Span, index: u64) -> bool8
     requires right.count == left.count
     requires index <= left.count
     terminates by left.count - index {
-    match index < left.count {
+    transition index < left.count {
         true -> walk(left, right, index + 1u64),
         false -> true
     }
@@ -16,11 +16,12 @@ machine walk(left: @Span, right: @Span, index: u64) -> bool8
 public machine main() -> u8 {
     let left: Span = Span { count: 2u64, limit: 4u64 };
     let right: Span = Span { count: 2u64, limit: 3u64 };
-    match left.count <= right.count {
+    let outcome: u8 = match left.count <= right.count {
         true -> match walk(@left, @right, 0u64) {
             true -> 42u8,
             false -> 1u8
         },
         false -> 1u8
-    }
+    };
+    outcome
 }

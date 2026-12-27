@@ -167,7 +167,8 @@ machine step_error(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
+{
     DriverStep {
         outcome: StepOutcome::Failed { status: status },
         next_term_len: term_len,
@@ -186,7 +187,8 @@ machine step_value(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
+{
     DriverStep {
         outcome: match frame_top == 0 {
             true -> StepOutcome::Complete { value: value_state },
@@ -208,7 +210,8 @@ machine step_next_operation(
     frame_top: u64,
     budget: |terms_mod|::Budget
 ) -> DriverStep
-    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top {
+    ensures result.next_ctx_len == ctx_len && result.next_top == frame_top
+{
     DriverStep {
         outcome: StepOutcome::Next { next: Pending::Run { operation: operation } },
         next_term_len: term_len,
@@ -230,14 +233,16 @@ machine push_frame_and_next(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires frame_top <= frames.length
-    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
-    match frame_top < frames.length {
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
+{
+    let outcome: DriverStep = match frame_top < frames.length {
         true -> {
             frames[frame_top] = frame;
             step_next_operation(operation, term_len, level_len, ctx_len, frame_top + 1u64, budget)
         },
         false -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget)
-    }
+    };
+    outcome
 }
 
 machine error_judgment(
@@ -259,7 +264,7 @@ machine error_judgment(
 public machine map_kernel_error(
     kernel_status: u8
 ) -> u8 {
-    match kernel_status {
+    transition kernel_status {
         1u8 -> TYPE_ERR_ARENA_FULL,
         2u8 -> TYPE_ERR_INVALID_HANDLE,
         3u8 -> TYPE_ERR_STACK_OVERFLOW,
@@ -280,7 +285,7 @@ machine push_node(
     node: |terms_mod|::TermNode
 ) -> PushTermOutcome {
     let push_result: |terms_mod|::TermOpResult = |syntax|::intern(intern_slots, intern_count, terms, term_len, node);
-    match push_result.status == |terms_mod|::KERNEL_OK {
+    transition push_result.status == |terms_mod|::KERNEL_OK {
         true -> PushTermOutcome {
                 ok: true,
                 handle: push_result.handle,
@@ -350,7 +355,7 @@ public machine check_inferred_sort(
         reduction_args,
         remap_steps
     );
-    match whnf_result.status != |terms_mod|::KERNEL_OK {
+    let outcome: SortCheckResult = match whnf_result.status != |terms_mod|::KERNEL_OK {
         true ->
             SortCheckResult {
                 handle: 0,
@@ -412,7 +417,8 @@ public machine check_inferred_sort(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Leaf type inference (`Dummy`, `Variable`, `Sort`, `Two`, `TwoZero`, `TwoOne`,
@@ -436,9 +442,10 @@ public machine infer_leaf_type(
     remap_steps: u64,
     level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> JudgmentResult
-    requires ctx_len <= context.length {
+    requires ctx_len <= context.length
+{
     let term_index: u64 = term as u64;
-    match term_index >= (term_len as u64) || term_index >= terms.length {
+    let outcome: JudgmentResult = match term_index >= (term_len as u64) || term_index >= terms.length {
         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
         false -> {
             let node: |terms_mod|::TermNode = terms[term_index];
@@ -481,7 +488,7 @@ public machine infer_leaf_type(
                         true -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
                         false -> {
                             let required: |levels_mod|::LevelGraph = |levels_mod|::index_level(@levels[..], level_len, node.c0, level_visits);
-                            transition {
+                            match {
                                 required.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
                                     error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
                                 required.status != |levels_mod|::LEVEL_OK -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget),
@@ -640,11 +647,11 @@ public machine infer_leaf_type(
                         false -> {
                             let decl: |terms_mod|::SignatureEntry = decls[decl_index];
                             let args: |levels_mod|::Arguments = |terms_mod|::constant_arguments(node);
-                            transition decl.level_arity != args.count {
+                            match decl.level_arity != args.count {
                                 true -> error_judgment(TYPE_ERR_ARITY_MISMATCH, term_len, level_len, budget),
                                 false -> {
                                     let required: |levels_mod|::LevelGraph = |levels_mod|::argument_arity(@levels[..], level_len, args, level_visits);
-                                    transition {
+                                    match {
                                         required.status != |levels_mod|::LEVEL_OK ->
                                             error_judgment(map_kernel_error(|terms_mod|::level_error(required.status)), term_len, level_len, budget),
                                         required.arity > level_arity -> error_judgment(TYPE_ERR_UNBOUND_LEVEL, term_len, level_len, budget),
@@ -665,7 +672,7 @@ public machine infer_leaf_type(
                                                 remap_frames,
                                                 remap_steps
                                             );
-                                            transition instance.status == |terms_mod|::KERNEL_OK {
+                                            match instance.status == |terms_mod|::KERNEL_OK {
                                                 true ->
                                                     JudgmentResult {
                                                         status: TYPE_OK,
@@ -687,7 +694,8 @@ public machine infer_leaf_type(
                 _ -> error_judgment(TYPE_ERR_INVALID_HANDLE, term_len, level_len, budget)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_continuation(
@@ -696,14 +704,15 @@ machine push_continuation(
     item: JudgmentFrame
 ) -> bool8 {
     let index: u64 = $cursor;
-    match index < frames.length {
+    let outcome: bool8 = match index < frames.length {
         true -> {
             frames[index] = item;
             $cursor = index + 1;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Case comparison is stuck on a neutral scrutinee. Use the motive
@@ -720,7 +729,8 @@ machine compare_cases(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires top <= frames.length
-    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
+{
     mutable arena: |builder|::State = |builder|::State { term_count: byte_length as u64, .. };
     let two: u32 = |builder|::two(@mutable arena, terms);
     let branches: |elim|::Cases = |elim|::cases(@mutable arena, terms, left.c0);
@@ -732,7 +742,7 @@ machine compare_cases(
         compare(left.c1, right.c1, branches.zero)
     ) || !push_continuation(frames, @mutable index, compare(left.c3, right.c3, two));
     let next: u64 = index;
-    transition {
+    let outcome: DriverStep = match {
         arena.status != |terms_mod|::KERNEL_OK -> step_error(map_kernel_error(arena.status), byte_length, level_len, ctx_len, top, budget),
         count > 4294967295u64 -> step_error(TYPE_ERR_ARENA_FULL, byte_length, level_len, ctx_len, top, budget),
         full || next > frames.length -> step_error(TYPE_ERR_STACK_OVERFLOW, byte_length, level_len, ctx_len, top, budget),
@@ -747,7 +757,8 @@ machine compare_cases(
                 ctx_len,
                 budget
             )
-    }
+    };
+    outcome
 
     machine compare(
         left: u32,
@@ -786,9 +797,10 @@ machine enter_heads_once(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
-    match |seq_eq|::structurally_equal(
+    let outcome: DriverStep = match |seq_eq|::structurally_equal(
             @terms[..],
             term_len,
             @levels[..],
@@ -847,7 +859,7 @@ machine enter_heads_once(
                                                 level_visits,
                                                 normal_params
                                             );
-                                            transition {
+                                            match {
                                                 result.status == |levels_mod|::LEVEL_ERR_STACK_OVERFLOW ->
                                                     step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, budget),
                                                 result.status != |levels_mod|::LEVEL_OK ->
@@ -1559,7 +1571,8 @@ machine enter_heads_once(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine start_non_strict_once(
@@ -1589,7 +1602,8 @@ machine start_non_strict_once(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
     let delta_result: |delta|::Result = |delta|::compare(
         @terms[..],
@@ -1605,7 +1619,7 @@ machine start_non_strict_once(
         level_visits,
         normal_params
     );
-    match {
+    let selected_outcome: DriverStep = match {
         delta_result.outcome in |delta|::Outcome::Capacity -> step_error(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, ctx_len, frame_top, delta_result.budget),
         delta_result.outcome in |delta|::Outcome::Exhausted -> step_error(TYPE_ERR_STEP_CEILING, term_len, level_len, ctx_len, frame_top, delta_result.budget),
         _ ->
@@ -1682,7 +1696,8 @@ machine start_non_strict_once(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine check_body(
@@ -1698,8 +1713,9 @@ machine check_body(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
-    match ctx_len < context.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
+    let outcome: DriverStep = match ctx_len < context.length {
         false -> step_error(TYPE_ERR_STACK_OVERFLOW, byte_length, level_len, ctx_len, top, budget),
         true -> {
             context[ctx_len] = domain;
@@ -1714,7 +1730,8 @@ machine check_body(
                 budget
             )
         }
-    }
+    };
+    outcome
 }
 
 // Dispatch one judgment and schedule its next continuation.
@@ -1744,9 +1761,10 @@ machine step_op_once(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
-    match operation {
+    let outcome: DriverStep = match operation {
         Operation::Infer { term } -> {
             let term_index: u64 = term as u64;
             match term_index >= (term_len as u64) || term_index >= terms.length {
@@ -2154,7 +2172,8 @@ machine step_op_once(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine start_motive(
@@ -2168,9 +2187,10 @@ machine start_motive(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires frame_top <= frames.length
-    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
+{
     let index: u64 = frame.a as u64;
-    match index < terms.length {
+    transition index < terms.length {
         false -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
         true ->
             push_frame_and_next(
@@ -2197,7 +2217,8 @@ machine check_elimination(
     budget: |terms_mod|::Budget
 ) -> DriverStep
     requires top <= frames.length
-    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length {
+    ensures result.next_ctx_len == ctx_len && result.next_top <= frames.length
+{
     mutable cursor: u64 = top;
     let full: bool8 = !push_continuation(frames, @mutable cursor, JudgmentFrame { kind: FRAME_RETURN_TYPE, a: rule.result_type,.. }) || (rule.has_second
         && !push_continuation(frames, @mutable cursor, premise(rule.second))) || !push_continuation(frames, @mutable cursor, premise(rule.first))
@@ -2241,10 +2262,11 @@ machine check_formed(
     level_visits: @mutable [|levels_mod|::LevelVisit]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
     let index: u64 = term as u64;
-    match {
+    let outcome: DriverStep = match {
         index >= terms.length || term >= term_len -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget),
         _ -> {
             let node: |terms_mod|::TermNode = terms[index];
@@ -2336,7 +2358,8 @@ machine check_formed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resume_inferred_once(
@@ -2364,9 +2387,10 @@ machine resume_inferred_once(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
-    match frame.kind {
+    let outcome: DriverStep = match frame.kind {
         1u8 -> {
             let domain_sort: SortCheckResult = check_inferred_sort(
                 term_info,
@@ -3403,7 +3427,8 @@ machine resume_inferred_once(
                     )
             },
         _ -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget)
-    }
+    };
+    outcome
 }
 
 // Non-recursive continuation step for checking/conversion frames 20..30.
@@ -3434,9 +3459,10 @@ machine resume_conv_once(
     normal_params: @mutable [|levels_mod|::NormalParameter]
 ) -> DriverStep
     requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length {
+    ensures result.next_ctx_len <= context.length && result.next_top <= frames.length
+{
     mutable level_len: u32 = initial_level_len;
-    match frame.kind {
+    let outcome: DriverStep = match frame.kind {
         20u8 ->
             match value_state.flag {
                 true -> step_value(ValueState { kind: VAL_CHECKED, term: 0u32, flag: true }, term_len, level_len, ctx_len, frame_top, budget),
@@ -3738,7 +3764,8 @@ machine resume_conv_once(
                     )
             },
         _ -> step_error(TYPE_ERR_INVALID_HANDLE, term_len, level_len, ctx_len, frame_top, budget)
-    }
+    };
+    outcome
 }
 
 // Infer, check and convert with one iterative driver. Only the initial
@@ -3850,7 +3877,7 @@ public machine drive_judgment(
 ) -> JudgmentResult {
     mutable intern_count: u64 = 0;
     mutable type_count: |types|::State;
-    match init_ctx.length > context.length || context.length > 4294967295u64 {
+    let outcome: JudgmentResult = match init_ctx.length > context.length || context.length > 4294967295u64 {
         true -> error_judgment(TYPE_ERR_STACK_OVERFLOW, term_len, level_len, budget),
         false -> {
             copy_context_entries(init_ctx, context, 0u64);
@@ -3889,7 +3916,8 @@ public machine drive_judgment(
                 normal_params
             )
         }
-    }
+    };
+    outcome
 
     machine copy_context_entries(
         source_ctx: @[u32],
@@ -3897,14 +3925,15 @@ public machine drive_judgment(
         ctx_index: u64
     )
         requires source_ctx.length <= dest_ctx.length && ctx_index <= source_ctx.length
-        terminates by source_ctx.length - ctx_index {
-        transition ctx_index < source_ctx.length {
+        terminates by source_ctx.length - ctx_index
+    {
+        match ctx_index < source_ctx.length {
             true -> {
                 dest_ctx[ctx_index] = source_ctx[ctx_index];
                 copy_context_entries(source_ctx, dest_ctx, ctx_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine run_judgment_loop(
@@ -3936,12 +3965,13 @@ public machine drive_judgment(
         normal_params: @mutable [|levels_mod|::NormalParameter]
     ) -> JudgmentResult
         requires context.length <= 4294967295u64 && ctx_len <= context.length && frame_top <= frames.length
-        terminates by (remaining_steps, unwinding) {
+        terminates by (remaining_steps, unwinding)
+    {
         let current_budget: |terms_mod|::Budget = |terms_mod|::Budget { remaining_steps: remaining_steps };
         // A judgment consumes one step. Returning its value through
         // existing frames makes progress by shrinking the continuation.
         let running: bool8 = !(pending in Pending::Resume);
-        transition remaining_steps == 0u32 && running {
+        let selected_outcome: JudgmentResult = match remaining_steps == 0u32 && running {
             true -> error_judgment(TYPE_ERR_STEP_CEILING, term_len, level_len, current_budget),
             false -> {
                 let step_budget: |terms_mod|::Budget = match running && remaining_steps > 0 {
@@ -4079,7 +4109,7 @@ public machine drive_judgment(
                             }
                         }
                 };
-                transition step.outcome {
+                match step.outcome {
                     StepOutcome::Failed { status } -> error_judgment(status, step.next_term_len, step.next_level_len, step.budget),
                     StepOutcome::Complete { value } ->
                         JudgmentResult {
@@ -4102,7 +4132,7 @@ public machine drive_judgment(
                             true -> fuel - 1,
                             false -> fuel
                         };
-                        transition left < remaining_steps || (left == remaining_steps && rest < unwinding) {
+                        match left < remaining_steps || (left == remaining_steps && rest < unwinding) {
                             false -> error_judgment(TYPE_ERR_STEP_CEILING, step.next_term_len, step.next_level_len, step.budget),
                             true ->
                                 run_judgment_loop(
@@ -4137,6 +4167,7 @@ public machine drive_judgment(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }

@@ -52,40 +52,41 @@ public machine borrowed_array_memberships_match(
     value_proj: u64
 ) -> bool8 {
     let param_in_val: bool8 = is_subset(param_whole, value_whole) && is_subset(param_proj, value_proj);
-    transition (!is_borrowed_access(param_access) || !param_in_val) {
+    let outcome: bool8 = match (!is_borrowed_access(param_access) || !param_in_val) {
         true -> false,
         false -> {
-            transition (param_access == ACCESS_SHARED) {
+            match (param_access == ACCESS_SHARED) {
                 true -> true,
                 false -> {
                     is_subset(value_whole, param_whole) && is_subset(value_proj, param_proj)
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_scalar_array_loan` + `capture_scalar_array_loan` contract validation.
 public machine prepare_scalar_array_loan_check(
     input: LoanCheckInput
 ) -> u64 {
-    transition (input.param_access == ACCESS_OWNED || !input.has_lent_collection) {
+    let outcome: u64 = match (input.param_access == ACCESS_OWNED || !input.has_lent_collection) {
         true -> LOAN_SKIP,
         false -> {
             let param_memberships_ok: bool8 = input.fixed_array_formal || (input.param_whole_mask == 0u64 && input.param_proj_mask == 0u64);
             let header_ok: bool8 = is_borrowed_access(input.param_access) && input.arg_access == input.param_access && input.param_multiplicity == MULT_UNRESTRICTED
                 && param_memberships_ok;
-            transition (!header_ok) {
+            match (!header_ok) {
                 true -> LOAN_MALFORMED,
                 false -> {
                     let carrier_ok: bool8 = input.fixed_array_formal || (input.value_whole_mask == 0u64 && input.value_proj_mask == 0u64);
                     let capture_ok: bool8 = input.source_access_admits && carrier_ok && input.collection_len_matches && input.descriptor_home_matches;
-                    transition (!capture_ok) {
+                    match (!capture_ok) {
                         true -> LOAN_MALFORMED,
                         false -> {
-                            transition (input.fixed_array_formal) {
+                            match (input.fixed_array_formal) {
                                 true -> {
-                                    transition (borrowed_array_memberships_match(
+                                    match (borrowed_array_memberships_match(
                                             input.param_access,
                                             input.param_whole_mask,
                                             input.param_proj_mask,
@@ -103,5 +104,6 @@ public machine prepare_scalar_array_loan_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }

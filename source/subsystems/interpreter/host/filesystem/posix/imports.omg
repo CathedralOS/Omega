@@ -21,7 +21,7 @@ public machine select(
     let linux: bool8 = target == |fs|::TARGET_LINUX_X64 || target == |fs|::TARGET_LINUX_ARM64;
     let darwin: bool8 = target == |fs|::TARGET_MACOS_ARM64 || target == |fs|::TARGET_MACOS_X64;
     let absent: Selection = Selection { route: |fs|::NO_ROUTE, .. };
-    transition {
+    let outcome: Selection = match {
         !linux && !darwin -> absent,
         !policy.is_private && target != host -> absent,
         _ -> {
@@ -46,7 +46,8 @@ public machine select(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine linux_call(
@@ -63,13 +64,14 @@ machine linux_call(
     let x64_errno: [u8; 11] = "GLIBC_2.2.5";
     let arm64: [u8; 10] = "GLIBC_2.17";
     let arm: bool8 = target == |fs|::TARGET_LINUX_ARM64;
-    transition {
+    let outcome: u8 = match {
         !bytes_equal(library, @libc[..]) -> |fs|::LIBC_CALL_NONE,
         arm && !bytes_equal(version, @arm64[..]) -> |fs|::LIBC_CALL_NONE,
         bytes_equal(symbol, @realpath[..]) && (arm || bytes_equal(version, @x64_realpath[..])) -> |fs|::LIBC_CALL_REALPATH,
         route == |fs|::CONFINED && bytes_equal(symbol, @errno[..]) && (arm || bytes_equal(version, @x64_errno[..])) -> |fs|::LIBC_CALL_ERRNO,
         _ -> |fs|::LIBC_CALL_NONE
-    }
+    };
+    outcome
 }
 
 machine darwin_call(
@@ -116,7 +118,7 @@ machine darwin_call(
     let symbol_fstatat_inode64: [u8; 16] = "_fstatat$INODE64";
     let symbol_read: [u8; 5] = "_read";
     let symbol_write: [u8; 6] = "_write";
-    transition {
+    let outcome: u8 = match {
         version.length != 0 || !bytes_equal(library, @system[..]) -> |fs|::LIBC_CALL_NONE,
         bytes_equal(symbol, @symbol_open[..]) -> |fs|::LIBC_CALL_OPEN,
         bytes_equal(symbol, @symbol_open_mode[..]) -> |fs|::LIBC_CALL_OPEN_MODE,
@@ -155,7 +157,8 @@ machine darwin_call(
         route == |fs|::PROCESS && namespace == |fs|::NAMESPACE_STATUS_OK && bytes_equal(symbol, @symbol_read[..]) -> |fs|::LIBC_CALL_DESCRIPTOR_IO,
         route == |fs|::PROCESS && namespace == |fs|::NAMESPACE_STATUS_OK && bytes_equal(symbol, @symbol_write[..]) -> |fs|::LIBC_CALL_DESCRIPTOR_IO,
         _ -> |fs|::LIBC_CALL_NONE
-    }
+    };
+    outcome
 }
 
 // The result is either a by-value integer or an integer reference.
@@ -183,7 +186,7 @@ public machine admit(
         flags_without_mode_index: |fs|::NO_FLAGS_WITHOUT_MODE,
         ..
     };
-    transition {
+    let outcome: |fs|::LibcFilesystemCallState = match {
         selection.route == |fs|::NO_ROUTE || selection.route > |fs|::MAPPED_DARWIN || kind == |fs|::LIBC_CALL_NONE -> {
             call.admit_status = |fs|::LIBC_ADMIT_NONE;
             call
@@ -226,7 +229,8 @@ public machine admit(
             };
             check_signature(call, order, scalars, structurals, result_type.integer)
         }
-    }
+    };
+    outcome
 }
 
 machine descriptor_effect(
@@ -303,7 +307,7 @@ machine check_signature(
         access: |fs|::ACCESS_MUTABLE_BORROW,
         ..
     };
-    transition {
+    let outcome: |fs|::LibcFilesystemCallState = match {
         kind == |fs|::LIBC_CALL_OPEN -> {
             let formals: [|fs|::FormalParameter; 2] = [path, signed32];
             check(call, order, scalars, structurals, result_type, @formals[..], signed32)
@@ -389,7 +393,8 @@ machine check_signature(
             check(call, order, scalars, structurals, result_type, @formals[..], signed64)
         },
         _ -> call
-    }
+    };
+    outcome
 
     machine check(
         call: |fs|::LibcFilesystemCallState,
@@ -402,7 +407,7 @@ machine check_signature(
     ) -> |fs|::LibcFilesystemCallState {
         mutable admitted: |fs|::LibcFilesystemCallState = call;
         let plan: |fs|::ArgumentPlan = |fs|::plan_arguments(order, scalars, structurals, formals);
-        transition {
+        let outcome: |fs|::LibcFilesystemCallState = match {
             !plan.valid || !|fs|::scalar_matches_formal(result_type, expected_result) -> call,
             _ -> {
                 admitted.admit_status = |fs|::LIBC_ADMIT_OK;
@@ -415,7 +420,8 @@ machine check_signature(
                 };
                 admitted
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -423,7 +429,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length == right_bytes.length {
+    transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_bytes_loop(left_bytes, right_bytes, 0u64)
     }
@@ -434,11 +440,12 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index == first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
             true -> true,
             false -> {
-                transition {
+                match {
                     first_slice.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
                             true -> compare_bytes_loop(first_slice, second_slice, byte_index + 8u64),
@@ -456,6 +463,7 @@ machine bytes_equal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -35,8 +35,9 @@ machine binary_search_u64_step(
 ) -> bool8
     requires lo <= sorted_ids.length
     requires span <= sorted_ids.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -57,7 +58,8 @@ machine binary_search_u64_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine binary_search_u64(
@@ -65,14 +67,15 @@ public machine binary_search_u64(
     count: u64,
     needle: u64
 ) -> bool8 {
-    match count > sorted_ids.length {
+    let outcome: bool8 = match count > sorted_ids.length {
         true -> false,
         false ->
             match !is_u64_sorted(sorted_ids, count) {
                 true -> false,
                 false -> binary_search_u64_step(sorted_ids, 0u64, count, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_baseline_step(
@@ -83,8 +86,9 @@ machine lower_bound_baseline_step(
 ) -> u64
     requires lo <= sorted_baselines.length
     requires span <= sorted_baselines.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -100,7 +104,8 @@ machine lower_bound_baseline_step(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_owner_context(
@@ -111,8 +116,9 @@ machine scan_owner_context(
     context_id: u32
 ) -> bool8
     requires index <= bound
-    terminates by bound - index {
-    match index >= bound || index >= sorted_baselines.length {
+    terminates by bound - index
+{
+    let outcome: bool8 = match index >= bound || index >= sorted_baselines.length {
         true -> false,
         false -> {
             let row: PolicyBaselineRow = sorted_baselines[index];
@@ -125,15 +131,17 @@ machine scan_owner_context(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_baselines_sorted_by_pkg(
     rows: @[PolicyBaselineRow],
     bound: u64
 ) -> bool8
-    requires bound <= rows.length {
-    match bound <= 1u64 {
+    requires bound <= rows.length
+{
+    transition bound <= 1u64 {
         true -> true,
         false -> scan(rows, bound, 1u64)
     }
@@ -144,15 +152,17 @@ machine is_baselines_sorted_by_pkg(
         index: u64
     ) -> bool8
         requires bound <= rows.length && index >= 1u64 && index <= bound
-        terminates by bound - index {
-        transition index < bound {
+        terminates by bound - index
+    {
+        let outcome: bool8 = match index < bound {
             true ->
                 match rows[index - 1u64].package_id <= rows[index].package_id {
                     true -> scan(rows, bound, index + 1u64),
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -162,9 +172,10 @@ machine has_matching_owner_in_context_unchecked(
     owner_pkg: u64,
     context_id: u32
 ) -> bool8
-    requires count <= sorted_baselines.length {
+    requires count <= sorted_baselines.length
+{
     let start: u64 = lower_bound_baseline_step(sorted_baselines, 0u64, count, owner_pkg);
-    match start > count {
+    transition start > count {
         true -> false,
         false -> scan_owner_context(sorted_baselines, count, start, owner_pkg, context_id)
     }
@@ -176,14 +187,15 @@ public machine has_matching_owner_in_context(
     owner_pkg: u64,
     context_id: u32
 ) -> bool8 {
-    match count > sorted_baselines.length {
+    let outcome: bool8 = match count > sorted_baselines.length {
         true -> false,
         false ->
             match !is_baselines_sorted_by_pkg(sorted_baselines, count) {
                 true -> false,
                 false -> has_matching_owner_in_context_unchecked(sorted_baselines, count, owner_pkg, context_id)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_baselines_step(
@@ -196,8 +208,9 @@ machine validate_baselines_step(
     requires pkg_count <= sorted_packages.length
     requires bound <= sorted_baselines.length
     requires index <= bound
-    terminates by bound - index {
-    match index >= bound {
+    terminates by bound - index
+{
+    let outcome: MembershipVerdict = match index >= bound {
         true -> MembershipVerdict::Valid,
         false -> {
             let row: PolicyBaselineRow = sorted_baselines[index];
@@ -215,7 +228,8 @@ machine validate_baselines_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_policy_source_membership(
@@ -224,7 +238,7 @@ public machine validate_policy_source_membership(
     sorted_baselines: @[PolicyBaselineRow],
     baseline_count: u64
 ) -> MembershipVerdict {
-    match pkg_count > sorted_packages.length || baseline_count > sorted_baselines.length {
+    let outcome: MembershipVerdict = match pkg_count > sorted_packages.length || baseline_count > sorted_baselines.length {
         true -> MembershipVerdict::AllocationLimitExceeded,
         false ->
             match !is_u64_sorted(sorted_packages, pkg_count) {
@@ -239,15 +253,17 @@ public machine validate_policy_source_membership(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_u64_sorted(
     values: @[u64],
     bound: u64
 ) -> bool8
-    requires bound <= values.length {
-    match bound <= 1u64 {
+    requires bound <= values.length
+{
+    transition bound <= 1u64 {
         true -> true,
         false -> scan(values, bound, 1u64)
     }
@@ -258,15 +274,17 @@ machine is_u64_sorted(
         index: u64
     ) -> bool8
         requires bound <= values.length && index >= 1u64 && index <= bound
-        terminates by bound - index {
-        transition index < bound {
+        terminates by bound - index
+    {
+        let outcome: bool8 = match index < bound {
             true ->
                 match values[index - 1u64] <= values[index] {
                     true -> scan(values, bound, index + 1u64),
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -274,15 +292,17 @@ machine sort_u64_if_needed(
     values: @mutable [u64],
     bound: u64
 ) -> bool8
-    requires bound <= values.length {
-    match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
+    requires bound <= values.length
+{
+    let outcome: bool8 = match bound <= 1u64 || is_u64_sorted(@values[..], bound) {
         true -> false,
         false -> {
             build_heap(values, bound, bound / 2u64);
             drain_heap(values, bound);
             true
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         values: @mutable [u64],
@@ -290,9 +310,10 @@ machine sort_u64_if_needed(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -307,7 +328,7 @@ machine sort_u64_if_needed(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+                match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                     false -> {},
                     true -> {
                         let saved_value: u64 = values[root_index];
@@ -317,7 +338,7 @@ machine sort_u64_if_needed(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -326,15 +347,16 @@ machine sort_u64_if_needed(
         remaining: u64
     )
         requires byte_length <= values.length && remaining <= byte_length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down(values, root_index, byte_length);
                 build_heap(values, byte_length, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -342,8 +364,9 @@ machine sort_u64_if_needed(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -353,7 +376,7 @@ machine sort_u64_if_needed(
                 sift_down(values, 0u64, last_index);
                 drain_heap(values, last_index)
             }
-        }
+        };
     }
 }
 
@@ -361,15 +384,17 @@ machine sort_baselines_if_needed(
     rows: @mutable [PolicyBaselineRow],
     bound: u64
 ) -> bool8
-    requires bound <= rows.length {
-    match bound <= 1u64 || is_baselines_sorted_by_pkg(@rows[..], bound) {
+    requires bound <= rows.length
+{
+    let outcome: bool8 = match bound <= 1u64 || is_baselines_sorted_by_pkg(@rows[..], bound) {
         true -> false,
         false -> {
             build_heap(rows, bound, bound / 2u64);
             drain_heap(rows, bound);
             true
         }
-    }
+    };
+    outcome
 
     machine baseline_gt(
         left: PolicyBaselineRow,
@@ -384,9 +409,10 @@ machine sort_baselines_if_needed(
         heap_size: u64
     )
         requires heap_size <= rows.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -401,7 +427,7 @@ machine sort_baselines_if_needed(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && baseline_gt(rows[largest_child], rows[root_index]) {
+                match heap_size - largest_child < heap_size - root_index && baseline_gt(rows[largest_child], rows[root_index]) {
                     false -> {},
                     true -> {
                         let saved_row: PolicyBaselineRow = rows[root_index];
@@ -411,7 +437,7 @@ machine sort_baselines_if_needed(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -420,15 +446,16 @@ machine sort_baselines_if_needed(
         remaining: u64
     )
         requires byte_length <= rows.length && remaining <= byte_length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down(rows, root_index, byte_length);
                 build_heap(rows, byte_length, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -436,8 +463,9 @@ machine sort_baselines_if_needed(
         heap_size: u64
     )
         requires heap_size <= rows.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -447,7 +475,7 @@ machine sort_baselines_if_needed(
                 sift_down(rows, 0u64, last_index);
                 drain_heap(rows, last_index)
             }
-        }
+        };
     }
 }
 
@@ -462,7 +490,7 @@ machine charge_index_budget(
     entry_count: u64,
     entry_bytes: u64
 ) -> IndexChargeResult {
-    match entry_count <= 1u64 {
+    let outcome: IndexChargeResult = match entry_count <= 1u64 {
         true -> IndexChargeResult { ok: true, remaining: budget },
         false ->
             match entry_count <= 100000000u64 && entry_bytes <= 64u64 {
@@ -475,7 +503,8 @@ machine charge_index_budget(
                 },
                 false -> IndexChargeResult { ok: false, remaining: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // single-entry zero-index fast paths, and already-sorted sort-skip.
@@ -486,7 +515,7 @@ public machine validate_policy_source_membership_budgeted(
     baseline_count: u64,
     maximum_owned_bytes: u64
 ) -> MembershipIndexStats {
-    match pkg_count > packages.length || baseline_count > baselines.length {
+    let outcome: MembershipIndexStats = match pkg_count > packages.length || baseline_count > baselines.length {
         true ->
             MembershipIndexStats {
                 verdict: MembershipVerdict::AllocationLimitExceeded,
@@ -539,5 +568,6 @@ public machine validate_policy_source_membership_budgeted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

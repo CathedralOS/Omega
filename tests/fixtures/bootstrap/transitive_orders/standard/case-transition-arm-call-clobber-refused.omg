@@ -6,13 +6,14 @@ machine clobber(ws: @mutable Ws) -> u64 {
     0u64
 }
 machine maybe_clobber(ws: @mutable Ws, t: Tag) -> u64 {
-    transition t {
+    let outcome: u64 = match t {
         Tag::A -> {
             let _: u64 = clobber(ws);
             0u64
         },
         Tag::B -> 0u64
-    }
+    };
+    outcome
 }
 machine bad(ws: @mutable Ws, t: Tag) -> u64 requires ws.a <= 10u64 {
     let _: u64 = maybe_clobber(ws, t);

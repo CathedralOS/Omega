@@ -118,16 +118,18 @@ machine find_constraint_row_loop(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> rows.length,
         true -> {
-            transition rows[index].key == key {
+            match rows[index].key == key {
                 true -> index,
                 false -> find_constraint_row_loop(rows, key, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_admitted_loop(
@@ -141,8 +143,9 @@ machine select_admitted_loop(
     out_count: u64
 ) -> SelectAdmittedPairsResult
     requires index <= rule_count && rule_count <= rules.length && out_count <= out_pairs.length
-    terminates by rule_count - index {
-    transition index < rule_count {
+    terminates by rule_count - index
+{
+    let outcome: SelectAdmittedPairsResult = match index < rule_count {
         false -> SelectAdmittedPairsResult {
                 status: LF_OK,
                 failed_optimization_row: 0u8,
@@ -151,7 +154,7 @@ machine select_admitted_loop(
         true -> {
             let rule: |prc|::SelectedInstructionPairRule = rules[index];
             let key: u32 = immediate_constraint_key(rule.rewritten, keys);
-            transition key == KEY_NONE {
+            match key == KEY_NONE {
                 true -> SelectAdmittedPairsResult {
                         status: LF_ERR_UNSUPPORTED_TARGET,
                         failed_optimization_row: rule.optimization_row,
@@ -159,7 +162,7 @@ machine select_admitted_loop(
                     },
                 false -> {
                     let row_idx: u64 = find_constraint_row_loop(rows, key, 0u64);
-                    transition row_idx >= rows.length {
+                    match row_idx >= rows.length {
                         true -> SelectAdmittedPairsResult {
                                 status: LF_ERR_UNSUPPORTED_TARGET,
                                 failed_optimization_row: rule.optimization_row,
@@ -170,7 +173,7 @@ machine select_admitted_loop(
                             let roles: |prc|::RowRoles = |prc|::pair_rewritten_row_roles(rule);
                             let os: u64 = row.ops_start as u64;
                             let ol: u64 = row.ops_len as u64;
-                            transition !roles.valid || os > row_ops.length || ol > row_ops.length - os {
+                            match !roles.valid || os > row_ops.length || ol > row_ops.length - os {
                                 true ->
                                     SelectAdmittedPairsResult {
                                         status: LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH,
@@ -188,7 +191,7 @@ machine select_admitted_loop(
                                         row.implicit_defs_empty,
                                         row_units_ok
                                     );
-                                    transition !row_ok {
+                                    match !row_ok {
                                         true ->
                                             SelectAdmittedPairsResult {
                                                 status: LF_ERR_IMMEDIATE_CONSTRAINT_MISMATCH,
@@ -196,7 +199,7 @@ machine select_admitted_loop(
                                                 count: 0u64
                                             },
                                         false -> {
-                                            transition !row.rewritten_effects_admitted {
+                                            match !row.rewritten_effects_admitted {
                                                 true ->
                                                     SelectAdmittedPairsResult {
                                                         status: LF_ERR_UNSUPPORTED_TARGET,
@@ -204,7 +207,7 @@ machine select_admitted_loop(
                                                         count: 0u64
                                                     },
                                                 false -> {
-                                                    transition out_count >= out_pairs.length || row_idx > 4294967295u64 {
+                                                    match out_count >= out_pairs.length || row_idx > 4294967295u64 {
                                                         true ->
                                                             SelectAdmittedPairsResult {
                                                                 status: LF_ERR_CAPACITY,
@@ -236,7 +239,8 @@ machine select_admitted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `compute/constraints.rs::select_admitted_pairs`.
@@ -279,17 +283,18 @@ machine for_consumer_loop(
     found_idx: u64
 ) -> AdmittedPairLookup
     requires entry_index <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - entry_index {
-    transition entry_index < pair_count {
+    terminates by pair_count - entry_index
+{
+    let outcome: AdmittedPairLookup = match entry_index < pair_count {
         false -> AdmittedPairLookup { found: found_any, index: found_idx },
         true -> {
             let range_value: |prc|::SelectedInstructionPairRule = pairs[entry_index].rule;
             let matched: bool8 = consumer_matches_rule(range_value, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(range_value) == victim_operand
                 && |prc|::pair_admits_immediate(range_value, literal);
-            transition matched {
+            match matched {
                 false -> for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, entry_index + 1u64, found_any, found_idx),
                 true -> {
-                    transition found_any {
+                    match found_any {
                         true -> AdmittedPairLookup { found: false, index: 0u64 },
                         false ->
                             for_consumer_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, literal, entry_index + 1u64, true, entry_index)
@@ -297,7 +302,8 @@ machine for_consumer_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedPairs::for_consumer`: requires an exact unique match (0 or >=2 matches return not-found).
@@ -324,17 +330,19 @@ machine for_position_loop(
     entry_index: u64
 ) -> AdmittedPairLookup
     requires entry_index <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - entry_index {
-    transition entry_index < pair_count {
+    terminates by pair_count - entry_index
+{
+    let outcome: AdmittedPairLookup = match entry_index < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
             let range_value: |prc|::SelectedInstructionPairRule = pairs[entry_index].rule;
-            transition consumer_matches_rule(range_value, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(range_value) == victim_operand {
+            match consumer_matches_rule(range_value, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(range_value) == victim_operand {
                 true -> AdmittedPairLookup { found: true, index: entry_index },
                 false -> for_position_loop(pairs, pair_count, consumer_sem, consumer_carrier, victim_operand, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedPairs::for_position`.
@@ -360,17 +368,19 @@ machine for_consumer_row_loop(
     entry_index: u64
 ) -> AdmittedPairLookup
     requires entry_index <= pair_count && pair_count <= pairs.length
-    terminates by pair_count - entry_index {
-    transition entry_index < pair_count {
+    terminates by pair_count - entry_index
+{
+    let outcome: AdmittedPairLookup = match entry_index < pair_count {
         false -> AdmittedPairLookup { found: false, index: 0u64 },
         true -> {
             let position: AdmittedPair = pairs[entry_index];
-            transition consumer_matches_rule(position.rule, consumer_sem, consumer_carrier) && position.row_key == row_key {
+            match consumer_matches_rule(position.rule, consumer_sem, consumer_carrier) && position.row_key == row_key {
                 true -> AdmittedPairLookup { found: true, index: entry_index },
                 false -> for_consumer_row_loop(pairs, pair_count, consumer_sem, consumer_carrier, row_key, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedPairs::for_consumer_row`.
@@ -440,9 +450,10 @@ machine fixed_point_loop(
     total_usage: WorkUsage
 ) -> SelectedLoweringCustodySummary
     requires index <= attempt_count && attempt_count <= attempts.length
-    terminates by attempt_count - index {
+    terminates by attempt_count - index
+{
     let zero_usage: WorkUsage = WorkUsage { steps: 0u64, candidates: 0u64, commits: 0u64 };
-    transition index >= attempt_count {
+    let outcome: SelectedLoweringCustodySummary = match index >= attempt_count {
         true ->
             SelectedLoweringCustodySummary {
                 status: LF_ERR_ITERATION_BOUND_EXCEEDED,
@@ -456,7 +467,7 @@ machine fixed_point_loop(
         false -> {
             let att: FoldAttemptTrace = attempts[index];
             let next_u: WorkUsageAddResult = work_usage_add(total_usage, att.usage);
-            transition !next_u.ok {
+            match !next_u.ok {
                 true ->
                     SelectedLoweringCustodySummary {
                         status: LF_ERR_WORK_OVERFLOW,
@@ -468,7 +479,7 @@ machine fixed_point_loop(
                         total_usage: zero_usage
                     },
                 false -> {
-                    transition !work_usage_within_budget(next_u.usage, budget) {
+                    match !work_usage_within_budget(next_u.usage, budget) {
                         true ->
                             SelectedLoweringCustodySummary {
                                 status: LF_ERR_BUDGET_EXCEEDED,
@@ -480,9 +491,9 @@ machine fixed_point_loop(
                                 total_usage: next_u.usage
                             },
                         false -> {
-                            transition att.applied_count == 0u64 {
+                            match att.applied_count == 0u64 {
                                 true -> {
-                                    transition !att.terminal_plan_unchanged {
+                                    match !att.terminal_plan_unchanged {
                                         true ->
                                             SelectedLoweringCustodySummary {
                                                 status: LF_ERR_TERMINAL_ATTEMPT_APPLIED,
@@ -506,7 +517,7 @@ machine fixed_point_loop(
                                     }
                                 },
                                 false -> {
-                                    transition completed_steps >= iteration_bound {
+                                    match completed_steps >= iteration_bound {
                                         true ->
                                             SelectedLoweringCustodySummary {
                                                 status: LF_ERR_ITERATION_BOUND_EXCEEDED,
@@ -518,7 +529,7 @@ machine fixed_point_loop(
                                                 total_usage: next_u.usage
                                             },
                                         false -> {
-                                            transition att.remaining_transitions != 0u64 {
+                                            match att.remaining_transitions != 0u64 {
                                                 true ->
                                                     SelectedLoweringCustodySummary {
                                                         status: LF_ERR_REMAINING_TRANSITIONS,
@@ -530,7 +541,7 @@ machine fixed_point_loop(
                                                         total_usage: next_u.usage
                                                     },
                                                 false -> {
-                                                    transition !charge_step_measure(prev_measure, att.applied_count, att.post_vreg_count) {
+                                                    match !charge_step_measure(prev_measure, att.applied_count, att.post_vreg_count) {
                                                         true ->
                                                             SelectedLoweringCustodySummary {
                                                                 status: LF_ERR_MEASURE_MISMATCH,
@@ -542,7 +553,7 @@ machine fixed_point_loop(
                                                                 total_usage: next_u.usage
                                                             },
                                                         false -> {
-                                                            transition total_actions > |prc|::MAX_U64 - att.applied_count || completed_steps == |prc|::MAX_U64 {
+                                                            match total_actions > |prc|::MAX_U64 - att.applied_count || completed_steps == |prc|::MAX_U64 {
                                                                 true ->
                                                                     SelectedLoweringCustodySummary {
                                                                         status: LF_ERR_WORK_OVERFLOW,
@@ -580,7 +591,8 @@ machine fixed_point_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `literal_folds/execution.rs::execute_selected_lowering_optimizations`.

@@ -16,7 +16,14 @@ machine build_table(
         terminates by remaining
     {
         transition remaining > 0u64 {
-            true -> {
+            true -> fill_advance(table, seed, remaining),
+            false -> {}
+        }
+
+        machine fill_advance(table: @mutable [u64; 8], seed: u64, remaining: u64)
+        requires remaining <= 8u64
+        terminates by remaining
+            requires remaining > 0u64 {
                 let index: u64 = 8u64 - remaining;
                 table[index] = match index {
                     0u64 -> 0xffffffffffffffffu64,
@@ -24,9 +31,7 @@ machine build_table(
                     _ -> index ^ seed
                 };
                 fill(table, seed, remaining - 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 }
 

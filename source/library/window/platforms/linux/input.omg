@@ -12,25 +12,25 @@ public machine begin(
     window.input = fresh;
     let library: u64 = |imports|::load_keyboard();
     window.keyboard_library = library;
-    transition library != 0 {
+    match library != 0 {
         true -> {
             window.keyboard = |imports|::resolve_keyboard(library);
         },
         false -> {}
-    }
+    };
 }
 
 public machine finish(
     window: @mutable |api|::Window
 ) {
-    transition window.keyboard_library != 0 {
+    match window.keyboard_library != 0 {
         true -> {
             window.keyboard = |imports|::KeyboardCache::Empty;
             |imports|::unload(window.keyboard_library);
             window.keyboard_library = 0;
         },
         false -> {}
-    }
+    };
 }
 
 public machine modifiers(
@@ -43,16 +43,17 @@ machine unicode(
     keyboard: @|imports|::KeyboardCache,
     symbol: u64
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         symbol <= 255 -> symbol as u32,
         symbol >= 0x1000100 && symbol <= 0x110FFFF -> (symbol - 0x1000000) as u32,
         _ -> {
-            transition keyboard {
+            match keyboard {
                 |imports|::KeyboardCache::Ready { symbols } -> |imports|::Calls::unicode(|numeric|::narrow_u64_to_u32_wrapping(symbol), @symbols),
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine key_event(
@@ -65,7 +66,7 @@ machine key_event(
     pressed: bool8,
     symbols: @|imports|::Symbols
 ) -> bool8 {
-    transition code >= 8 && code <= 255 {
+    let outcome: bool8 = match code >= 8 && code <= 255 {
         false -> false,
         true -> {
             let key: u8 = code as u8;
@@ -80,7 +81,7 @@ machine key_event(
             event.input.repeated = false;
             mutable translated: u64;
             mutable consumed: u32;
-            transition pressed && (mask & 4) == 0 && |imports|::Calls::translated(display, key, mask, @mutable consumed, @mutable translated, symbols) != 0 {
+            match pressed && (mask & 4) == 0 && |imports|::Calls::translated(display, key, mask, @mutable consumed, @mutable translated, symbols) != 0 {
                 true -> {
                     state.pending_time_ms = event.input.timestamp_ms;
                     state.pending = unicode(keyboard, translated);
@@ -89,7 +90,8 @@ machine key_event(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signed(
@@ -112,7 +114,7 @@ public machine decode(
     // On LP64 the XKey, XButton and XMotion records share this Time slot.
     event.input.timestamp_ms = native.words[7] & 0xFFFF_FFFF;
     event.input.modifiers = modifiers(mask);
-    transition {
+    let outcome: bool8 = match {
         kind == 9 || kind == 10 -> |api|::focus(state, event, kind == 9),
         kind == 2 || kind == 3 -> key_event(state, keyboard, display, event, code, mask, kind == 2, symbols),
         kind == 5 && code >= 4 && code <= 7 -> false,
@@ -135,7 +137,7 @@ public machine decode(
         kind >= 4 && kind <= 6 -> {
             event.input.horizontal = signed(native.words[8]);
             event.input.vertical = signed(native.words[8] >> 32);
-            transition kind == 6 {
+            match kind == 6 {
                 true -> {
                     event.kind = |input|::MOTION;
                     // Core X11 reports buttons 1-5, with 4 and 5 used for
@@ -167,5 +169,6 @@ public machine decode(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

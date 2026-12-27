@@ -52,7 +52,7 @@ public data PendingValueOutcome [copy] {
 public machine bit_mask_u64(
     bit_count: u8
 ) -> BitMaskOutcome {
-    match bit_count == 0u8 || bit_count > 64u8 {
+    let outcome: BitMaskOutcome = match bit_count == 0u8 || bit_count > 64u8 {
         true -> BitMaskOutcome { valid: false, mask: 0u64 },
         false ->
             match bit_count == 64u8 {
@@ -62,7 +62,8 @@ public machine bit_mask_u64(
                     BitMaskOutcome { valid: true, mask: (1u64 << shift_amount) - 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine shift_left_u64_bits(
@@ -70,8 +71,9 @@ machine shift_left_u64_bits(
     shift_bits: u64
 ) -> u64
     requires shift_bits <= 64u64
-    terminates by shift_bits {
-    match shift_bits == 0u64 {
+    terminates by shift_bits
+{
+    let outcome: u64 = match shift_bits == 0u64 {
         true -> value,
         false -> {
             let shifted_once: u64 = match value > 9223372036854775807u64 {
@@ -80,7 +82,8 @@ machine shift_left_u64_bits(
             };
             shift_left_u64_bits(shifted_once, shift_bits - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public data SliceProjectionPlanOutcome [copy] {
@@ -106,8 +109,9 @@ machine projection_bits_loop(
     requires fragment_count <= fragments.length
     requires fragment_count <= fragment_values.length
     requires fragment_index <= fragment_count
-    terminates by fragment_count - fragment_index {
-    match fragment_index == fragment_count {
+    terminates by fragment_count - fragment_index
+{
+    let outcome: ProjectionBitsOutcome = match fragment_index == fragment_count {
         true -> ProjectionBitsOutcome { status: PROJECTION_OK, bits: accumulated_bits },
         false -> {
             let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
@@ -125,7 +129,8 @@ machine projection_bits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `projection_bits`: extracts each fragment's source slice and ORs it
@@ -135,7 +140,7 @@ public machine projection_bits(
     fragment_count: u64,
     fragment_values: @[u64]
 ) -> ProjectionBitsOutcome {
-    match fragment_count > fragments.length || fragment_count > fragment_values.length {
+    transition fragment_count > fragments.length || fragment_count > fragment_values.length {
         true -> ProjectionBitsOutcome { status: PROJECTION_FRAGMENT_OUT_OF_RANGE, bits: 0u64 },
         false -> projection_bits_loop(fragments, fragment_count, fragment_values, 0u64, 0u64)
     }
@@ -145,7 +150,7 @@ machine max_bit_offset(
     left_offset: u64,
     right_offset: u64
 ) -> u64 {
-    match left_offset >= right_offset {
+    transition left_offset >= right_offset {
         true -> left_offset,
         false -> right_offset
     }
@@ -155,7 +160,7 @@ machine min_bit_offset(
     left_offset: u64,
     right_offset: u64
 ) -> u64 {
-    match left_offset <= right_offset {
+    transition left_offset <= right_offset {
         true -> left_offset,
         false -> right_offset
     }
@@ -185,8 +190,9 @@ machine collect_geometry_fragments_slice_loop(
     requires geometry_count <= geometry_fragments.length
     requires geometry_index <= geometry_count
     requires fragment_count <= out_fragments.length
-    terminates by geometry_count - geometry_index {
-    match geometry_index == geometry_count {
+    terminates by geometry_count - geometry_index
+{
+    let outcome: CollectFragmentsState = match geometry_index == geometry_count {
         true ->
             CollectFragmentsState {
                 status: PROJECTION_OK,
@@ -335,7 +341,8 @@ machine collect_geometry_fragments_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aggregate_projection_storage` over unbounded caller-owned geometry and
@@ -353,10 +360,11 @@ public machine aggregate_projection_storage_into(
     out_fragments: @mutable [|ps|::PrimitiveStorageFragment]
 ) -> SliceProjectionPlanOutcome
     requires geometry_count <= geometry_fragments.length
-    ensures result.fragment_count <= out_fragments.length {
+    ensures result.fragment_count <= out_fragments.length
+{
     let expected_bytes: u64 = |ps|::reference_storage_byte_width(stored_scalar_type);
     let wrong_width: bool8 = expected_bytes == 0u64 || expected_bytes != byte_length;
-    match wrong_width || !|ps|::scalar_view_compatible(stored_scalar_type, logical_scalar_type) {
+    let outcome: SliceProjectionPlanOutcome = match wrong_width || !|ps|::scalar_view_compatible(stored_scalar_type, logical_scalar_type) {
         true ->
             SliceProjectionPlanOutcome {
                 status: match wrong_width {
@@ -440,7 +448,8 @@ public machine aggregate_projection_storage_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_and_assemble_fragments_slice_loop(
@@ -454,8 +463,9 @@ machine read_and_assemble_fragments_slice_loop(
     requires fragment_count <= fragments.length
     requires cell_count <= cells.length
     requires fragment_index <= fragment_count
-    terminates by fragment_count - fragment_index {
-    match fragment_index == fragment_count {
+    terminates by fragment_count - fragment_index
+{
+    let outcome: ProjectionBitsOutcome = match fragment_index == fragment_count {
         true -> ProjectionBitsOutcome { status: PROJECTION_OK, bits: accumulated_bits },
         false -> {
             let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
@@ -480,7 +490,8 @@ machine read_and_assemble_fragments_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `read_storage_projection` over unbounded caller-owned fragment and cell slices
@@ -494,9 +505,10 @@ public machine read_storage_projection_slices(
     expected_scalar_type: u8
 ) -> ProjectionReadOutcome
     requires fragment_count <= fragments.length
-    requires cell_count <= cells.length {
+    requires cell_count <= cells.length
+{
     let bits_outcome: ProjectionBitsOutcome = read_and_assemble_fragments_slice_loop(fragments, fragment_count, cells, cell_count, 0u64, 0u64);
-    match bits_outcome.status != PROJECTION_OK {
+    let outcome: ProjectionReadOutcome = match bits_outcome.status != PROJECTION_OK {
         true -> ProjectionReadOutcome { status: bits_outcome.status, raw_bits: 0u64 },
         false -> {
             let decoded: |ps|::ScalarConvertOutcome = |ps|::decode_scalar_observation(stored_scalar_type, expected_scalar_type, bits_outcome.bits);
@@ -505,7 +517,8 @@ public machine read_storage_projection_slices(
                 false -> ProjectionReadOutcome { status: PROJECTION_SCALAR_MISMATCH, raw_bits: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_latest_staged_write_slice_loop(
@@ -517,8 +530,9 @@ machine find_latest_staged_write_slice_loop(
     requires write_count <= writes.length
     requires remaining_entries <= write_count
     ensures result <= write_count
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
+    terminates by remaining_entries
+{
+    let outcome: u64 = match remaining_entries == 0u64 {
         true -> write_count,
         false -> {
             let candidate_index: u64 = remaining_entries - 1u64;
@@ -528,7 +542,8 @@ machine find_latest_staged_write_slice_loop(
                 false -> find_latest_staged_write_slice_loop(writes, write_count, endpoint, candidate_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pending_storage_value` over unbounded caller-owned write and cell slices:
@@ -543,9 +558,10 @@ public machine pending_storage_value_slices(
     encoding: |ps|::PrimitiveStorageEncoding
 ) -> PendingValueOutcome
     requires write_count <= writes.length
-    requires cell_count <= cells.length {
+    requires cell_count <= cells.length
+{
     let staged_slot: u64 = find_latest_staged_write_slice_loop(writes, write_count, endpoint, write_count);
-    match staged_slot < write_count {
+    let outcome: PendingValueOutcome = match staged_slot < write_count {
         true -> {
             let converted: |ps|::ScalarConvertOutcome = |ps|::primitive_storage_encoding_source_value(encoding, writes[staged_slot].raw_bits);
             match converted.status != |ps|::STORAGE_OK {
@@ -570,7 +586,8 @@ public machine pending_storage_value_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_staged_writes_tail_loop(
@@ -580,14 +597,15 @@ machine clear_staged_writes_tail_loop(
 )
     requires clear_index <= clear_end
     requires clear_end <= writes.length
-    terminates by clear_end - clear_index {
+    terminates by clear_end - clear_index
+{
     match clear_index == clear_end {
         true -> {},
         false -> {
             writes[clear_index].active = false;
             clear_staged_writes_tail_loop(writes, clear_index + 1u64, clear_end)
         }
-    }
+    };
 }
 
 machine stage_projection_fragments_slice_loop(
@@ -607,8 +625,9 @@ machine stage_projection_fragments_slice_loop(
     requires fragment_count <= fragments.length
     requires fragment_index <= fragment_count
     ensures result.write_count <= writes.length
-    terminates by fragment_count - fragment_index {
-    match fragment_index == fragment_count {
+    terminates by fragment_count - fragment_index
+{
+    let outcome: SliceStageOutcome = match fragment_index == fragment_count {
         true -> SliceStageOutcome { status: PROJECTION_OK, write_count: write_count },
         false -> {
             let fragment: |ps|::PrimitiveStorageFragment = fragments[fragment_index];
@@ -672,7 +691,8 @@ machine stage_projection_fragments_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `stage_projection` over unbounded caller-owned write, cell, and fragment slices;
@@ -694,8 +714,9 @@ public machine stage_projection_slices(
     requires write_count <= writes.length
     requires cell_count <= cells.length
     requires fragment_count <= fragments.length
-    ensures result.write_count <= writes.length {
-    match value_scalar_type != logical_scalar_type {
+    ensures result.write_count <= writes.length
+{
+    let outcome: SliceStageOutcome = match value_scalar_type != logical_scalar_type {
         true -> SliceStageOutcome { status: PROJECTION_SCALAR_MISMATCH, write_count: write_count },
         false ->
             match !|ps|::scalar_raw_bits_valid(stored_scalar_type, value_bits) || !|ps|::scalar_raw_bits_valid(logical_scalar_type, value_bits) {
@@ -731,5 +752,6 @@ public machine stage_projection_slices(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

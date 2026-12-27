@@ -16,22 +16,25 @@ machine remaining_arguments_need_rewrite(
     index: u64
 ) -> bool8
     requires index <= arguments.length
-    terminates by arguments.length - index {
-    transition {
+    terminates by arguments.length - index
+{
+    let outcome: bool8 = match {
         index == arguments.length -> false,
         needs_alias_rewrite(arguments[index]) -> true,
         _ -> remaining_arguments_need_rewrite(arguments, index + 1)
-    }
+    };
+    outcome
 }
 
 machine needs_alias_rewrite(
     argument: |values|::StaticMachineArgument
 ) -> bool8 {
-    match argument {
+    let outcome: bool8 = match argument {
         |values|::StaticMachineArgument::Name { path, application } ->
             path.count != 0 || |values|::has_application(application) || application.member.arena_index != 0,
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Read directly from the arm's pattern slice. Only the two handles need
@@ -47,17 +50,19 @@ public machine next_applied_match_pattern(
     index: u64
 ) -> AppliedPattern
     requires index <= patterns.length
-    terminates by patterns.length - index {
-    transition {
+    terminates by patterns.length - index
+{
+    let outcome: AppliedPattern = match {
         index == patterns.length -> AppliedPattern { .. },
         _ -> {
             let selected: AppliedPattern = applied_pattern(patterns[index], index + 1);
-            transition selected.application_type.arena_index != 0 {
+            match selected.application_type.arena_index != 0 {
                 true -> selected,
                 false -> next_applied_match_pattern(patterns, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine next_applied_transition_pattern(
@@ -65,12 +70,13 @@ public machine next_applied_transition_pattern(
     index: u64
 ) -> AppliedPattern
     requires index <= patterns.length
-    terminates by patterns.length - index {
-    transition {
+    terminates by patterns.length - index
+{
+    let outcome: AppliedPattern = match {
         index == patterns.length -> AppliedPattern { .. },
         _ -> {
             let pattern: |values|::TableDestructurePattern = patterns[index].pattern;
-            transition pattern.application_type.arena_index != 0 {
+            match pattern.application_type.arena_index != 0 {
                 true -> AppliedPattern {
                         head: pattern.head,
                         application_type: pattern.application_type,
@@ -79,14 +85,15 @@ public machine next_applied_transition_pattern(
                 false -> next_applied_transition_pattern(patterns, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine applied_pattern(
     component: |values|::MatchPattern,
     next: u64
 ) -> AppliedPattern {
-    match component {
+    transition component {
         |values|::MatchPattern::Destructure { pattern } -> AppliedPattern {
                 head: pattern.head,
                 application_type: pattern.application_type,

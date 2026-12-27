@@ -55,13 +55,15 @@ public machine canonical(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match {
             row_index == rows.length -> true,
             rows[row_index].domain == 0 || !|sp|::valid_runtime_path(steps, rows[row_index].path, false) -> false,
             row_index > 0 && compare(steps, rows[row_index - 1], rows[row_index]) != |af|::CMP_LT -> false,
             _ -> ordered(steps, rows, row_index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -77,8 +79,9 @@ machine stored_at(
     found: u64
 ) -> u64
     requires case_index <= cases.length
-    terminates by cases.length - case_index {
-    transition {
+    terminates by cases.length - case_index
+{
+    let outcome: u64 = match {
         case_index == cases.length -> found,
         _ -> {
             let row: StoredCase = cases[case_index];
@@ -97,7 +100,8 @@ machine stored_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const INVALID: u8 = 0;
@@ -117,8 +121,9 @@ machine membership(
     step_index: u64
 ) -> u8
     requires step_index <= path.len
-    terminates by path.len - step_index {
-    transition {
+    terminates by path.len - step_index
+{
+    let outcome: u8 = match {
         step_index == path.len -> ACTIVE,
         path.start > steps.length || step_index >= steps.length - path.start -> INVALID,
         _ -> {
@@ -150,7 +155,8 @@ machine membership(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both ranges are in path/domain order. Advance through supplied rows just
@@ -168,7 +174,7 @@ public machine check_requirements(
     required: Qualifications,
     supplied: Qualifications
 ) -> RequirementCheck {
-    transition {
+    let outcome: RequirementCheck = match {
         !canonical(steps, rows, required) || supplied.start > supplied.end || supplied.end > rows.length -> RequirementCheck { valid: false, .. },
         required.start > required.end || required.end > rows.length -> RequirementCheck { valid: false, .. },
         _ ->
@@ -187,7 +193,8 @@ public machine check_requirements(
                 0,
                 false
             )
-    }
+    };
+    outcome
 
     machine advance(
         steps: @[|sp|::PathSegment],
@@ -197,12 +204,14 @@ public machine check_requirements(
     ) -> u64
         requires supplied_index <= supplied.length
         ensures result <= supplied.length
-        terminates by supplied.length - supplied_index {
-        transition {
+        terminates by supplied.length - supplied_index
+    {
+        let outcome: u64 = match {
             supplied_index == supplied.length -> supplied_index,
             compare(steps, supplied[supplied_index], wanted) != |af|::CMP_LT -> supplied_index,
             _ -> advance(steps, supplied, wanted, supplied_index + 1)
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -221,8 +230,9 @@ public machine check_requirements(
         missing: bool8
     ) -> RequirementCheck
         requires required_index <= required.length && supplied_index <= supplied.length
-        terminates by required.length - required_index {
-        transition {
+        terminates by required.length - required_index
+    {
+        let outcome: RequirementCheck = match {
             required_index == required.length -> RequirementCheck { valid: true, missing: missing },
             _ -> {
                 let row: Qualification = required[required_index];
@@ -238,6 +248,7 @@ public machine check_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

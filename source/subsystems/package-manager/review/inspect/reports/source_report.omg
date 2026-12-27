@@ -36,15 +36,16 @@ machine add_source_measure(
     accumulator: SourceReportMeasure,
     delta: u64
 ) -> SourceReportMeasure {
-    transition accumulator.status != SOURCE_REPORT_OK {
+    let outcome: SourceReportMeasure = match accumulator.status != SOURCE_REPORT_OK {
         true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+            match delta <= 18446744073709551615u64 - accumulator.bytes {
                 true -> SourceReportMeasure { status: SOURCE_REPORT_OK, bytes: accumulator.bytes + delta },
                 false -> SourceReportMeasure { status: SOURCE_REPORT_ERR_CAPACITY, bytes: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_optional_row(
@@ -54,14 +55,15 @@ machine measure_optional_row(
     span: |ren|::TextSpan,
     pool: @[u8]
 ) -> SourceReportMeasure {
-    match !present {
+    let outcome: SourceReportMeasure = match !present {
         true -> accumulator,
         _ ->
             match span.start <= pool.length && span.len <= pool.length - span.start {
                 false -> SourceReportMeasure { status: SOURCE_REPORT_ERR_INVALID_SPAN, bytes: 0u64 },
                 _ -> add_source_measure(add_source_measure(add_source_measure(accumulator, label_len), span.len), 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine push_optional_row(
@@ -72,7 +74,7 @@ machine push_optional_row(
     span: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
-    match !present {
+    let outcome: u8 = match !present {
         true -> SOURCE_REPORT_OK,
         _ ->
             match span.start <= pool.length && span.len <= pool.length - span.start {
@@ -87,7 +89,8 @@ machine push_optional_row(
                     },
                 _ -> SOURCE_REPORT_ERR_INVALID_SPAN
             }
-    }
+    };
+    outcome
 }
 
 machine push_u64_row(
@@ -96,14 +99,12 @@ machine push_u64_row(
     label: @[u8],
     value: u64
 ) -> u8 {
-    match |ren|::writer_push(writer, out, label) == |ren|::RENDER_OK && |ren|::writer_push_u64(writer, out, value) == |ren|::RENDER_OK && |ren|::writer_push_byte(
-            writer,
-            out,
-            10u8
-        ) == |ren|::RENDER_OK {
+    let outcome: u8 = match |ren|::writer_push(writer, out, label) == |ren|::RENDER_OK && |ren|::writer_push_u64(writer, out, value) == |ren|::RENDER_OK
+            && |ren|::writer_push_byte(writer, out, 10u8) == |ren|::RENDER_OK {
         true -> SOURCE_REPORT_OK,
         _ -> SOURCE_REPORT_ERR_CAPACITY
-    }
+    };
+    outcome
 }
 
 // Mirrors `inspect_source/report.rs::PackageSourceInspection::to_text` atomically.
@@ -141,7 +142,7 @@ public machine render_source_inspection(
     let m6: SourceReportMeasure = measure_optional_row(m5, 18u64, true, summary.content_identity, pool);
     let m7: SourceReportMeasure = add_source_measure(m6, 7u64 + |ren|::measure_u64_bytes(summary.file_count) + 1u64);
     let total: SourceReportMeasure = add_source_measure(m7, 7u64 + |ren|::measure_u64_bytes(summary.byte_count) + 1u64);
-    match total.status != SOURCE_REPORT_OK {
+    let outcome: u8 = match total.status != SOURCE_REPORT_OK {
         true -> total.status,
         _ ->
             match writer.len <= out.length && total.bytes <= out.length - writer.len {
@@ -221,5 +222,6 @@ public machine render_source_inspection(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

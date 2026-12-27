@@ -2,7 +2,7 @@
 machine need_lt(a: u64, b: u64) -> u64 requires a < b { b - a }
 machine span(base: u64, rs: u64, re: u64) -> u64 {
     let lo: u64 = match rs > base { true -> rs, false -> base };
-    match lo <= re {
+    transition lo <= re {
         true -> need_lt(base, re),
         false -> 0u64
     }

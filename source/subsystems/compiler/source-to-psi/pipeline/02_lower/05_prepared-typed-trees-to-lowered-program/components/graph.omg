@@ -84,7 +84,7 @@ public machine retains_full_loop_entry(
 public machine retain_loop_entry(
     entry: u8
 ) -> u8 {
-    match entry == ENTRY_LOOP_HEAD {
+    transition entry == ENTRY_LOOP_HEAD {
         true -> ENTRY_RECEIVER,
         false -> entry
     }
@@ -93,7 +93,7 @@ public machine retain_loop_entry(
 public machine forward_entry(
     entry: u8
 ) -> u8 {
-    match entry == ENTRY_LOOP_HEAD {
+    transition entry == ENTRY_LOOP_HEAD {
         true -> ENTRY_FORWARD,
         false -> entry
     }
@@ -120,13 +120,14 @@ public machine build_reverse_csr(
 {
     zero_offsets(caller_offsets, 0u64, count + 1u64);
     let counted: bool8 = count_incoming(count, edge_count, call_callees, caller_offsets, 0u64);
-    match counted {
+    let outcome: bool8 = match counted {
         false -> false,
         true -> {
             prefix_sum(count, caller_offsets, next_slot, 0u64);
             scatter_callers(count, edge_count, call_offsets, call_callees, next_slot, callers, 0u64)
         }
-    }
+    };
+    outcome
 
     machine zero_offsets(
         buffer: @mutable [u32],
@@ -136,13 +137,13 @@ public machine build_reverse_csr(
         requires limit <= buffer.length && index <= limit
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             true -> {
                 buffer[index] = 0u32;
                 zero_offsets(buffer, index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine count_incoming(
@@ -157,7 +158,7 @@ public machine build_reverse_csr(
         requires edge <= edge_count
         terminates by edge_count - edge
     {
-        transition edge < edge_count {
+        let outcome: bool8 = match edge < edge_count {
             true -> {
                 let callee: u64 = call_callees[edge] as u64;
                 match callee < count && callee + 1u64 < caller_offsets.length {
@@ -175,7 +176,8 @@ public machine build_reverse_csr(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine prefix_sum(
@@ -188,7 +190,7 @@ public machine build_reverse_csr(
         requires mask <= count
         terminates by count - mask
     {
-        transition mask < count {
+        match mask < count {
             true -> {
                 let start: u32 = caller_offsets[mask];
                 let delta: u32 = caller_offsets[mask + 1u64];
@@ -200,7 +202,7 @@ public machine build_reverse_csr(
                 prefix_sum(count, caller_offsets, next_slot, mask + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine scatter_caller_edges(
@@ -218,7 +220,7 @@ public machine build_reverse_csr(
         requires call_callees.length >= edge_count && next_slot.length >= count && callers.length >= edge_count
         terminates by end_site - site
     {
-        transition site < end_site {
+        let outcome: bool8 = match site < end_site {
             true -> {
                 let callee: u64 = call_callees[site] as u64;
                 match callee < count && callee < next_slot.length {
@@ -237,7 +239,8 @@ public machine build_reverse_csr(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine scatter_callers(
@@ -255,7 +258,7 @@ public machine build_reverse_csr(
         requires caller <= count
         terminates by count - caller
     {
-        transition caller < count {
+        let outcome: bool8 = match caller < count {
             true -> {
                 let start: u64 = call_offsets[caller] as u64;
                 let end_site: u64 = call_offsets[caller + 1u64] as u64;
@@ -271,7 +274,8 @@ public machine build_reverse_csr(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -301,7 +305,7 @@ public machine discover_components(
     requires dfs_stack.length >= count && work_stack.length >= count && scratch_slots.length >= count
 {
     let rev_ok: bool8 = build_reverse_csr(count, edge_count, call_offsets, call_callees, caller_offsets, scratch_slots, callers);
-    match rev_ok {
+    let outcome: DiscoverySummary = match rev_ok {
         false -> DiscoverySummary { component_count: 0u32, ok: false },
         true -> {
             init_buffers(visited, machine_components, 0u64, count);
@@ -342,7 +346,8 @@ public machine discover_components(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_buffers(
         visited: @mutable [bool8],
@@ -353,14 +358,14 @@ public machine discover_components(
         requires count <= visited.length && count <= machine_components.length && index <= count
         terminates by count - index
     {
-        transition index < count {
+        match index < count {
             true -> {
                 visited[index] = false;
                 machine_components[index] = INVALID_COMPONENT;
                 init_buffers(visited, machine_components, index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine pass1_dfs(
@@ -382,7 +387,7 @@ public machine discover_components(
         ensures result <= count
         terminates by budget
     {
-        transition stack_len > 0u64 && budget > 0u64 {
+        let outcome: u64 = match stack_len > 0u64 && budget > 0u64 {
             true -> {
                 let top_idx: u64 = stack_len - 1u64;
                 let frame: DfsFrame = dfs_stack[top_idx];
@@ -458,7 +463,8 @@ public machine discover_components(
                 }
             },
             false -> fin_len
-        }
+        };
+        outcome
     }
 
     machine pass1_roots(
@@ -479,7 +485,7 @@ public machine discover_components(
         ensures result <= count
         terminates by count - root
     {
-        transition root < count {
+        let outcome: u64 = match root < count {
             true ->
                 match visited[root] {
                     true -> pass1_roots(count, edge_count, call_offsets, call_callees, visited, finished, dfs_stack, root + 1u64, fin_len),
@@ -492,7 +498,8 @@ public machine discover_components(
                     }
                 },
             false -> fin_len
-        }
+        };
+        outcome
     }
 
     machine pass2_push_callers(
@@ -512,7 +519,7 @@ public machine discover_components(
         ensures result <= count
         terminates by end_edge - edge
     {
-        transition edge < end_edge {
+        let outcome: u64 = match edge < end_edge {
             true -> {
                 let caller: u64 = callers[edge].caller as u64;
                 match caller < count && caller < machine_components.length && machine_components[caller] == INVALID_COMPONENT && stack_len < count {
@@ -525,7 +532,8 @@ public machine discover_components(
                 }
             },
             false -> stack_len
-        }
+        };
+        outcome
     }
 
     machine pass2_drain(
@@ -547,7 +555,7 @@ public machine discover_components(
         ensures result <= count
         terminates by budget
     {
-        transition stack_len > 0u64 && budget > 0u64 {
+        let outcome: u64 = match stack_len > 0u64 && budget > 0u64 {
             true -> {
                 let next_stack: u64 = stack_len - 1u64;
                 let node_id: u64 = work_stack[next_stack] as u64;
@@ -569,7 +577,8 @@ public machine discover_components(
                 }
             },
             false -> size
-        }
+        };
+        outcome
     }
 
     machine pass2_roots(
@@ -593,7 +602,7 @@ public machine discover_components(
         ensures result <= count
         terminates by remaining
     {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             true -> {
                 let root: u64 = finished[remaining - 1u64] as u64;
                 match root < count && root < machine_components.length && machine_components[root] == INVALID_COMPONENT && comp_count < count {
@@ -655,7 +664,8 @@ public machine discover_components(
                 }
             },
             false -> comp_count
-        }
+        };
+        outcome
     }
 
     machine init_scatter_slots(
@@ -667,13 +677,13 @@ public machine discover_components(
         requires comp_count <= components.length && comp_count <= scratch_slots.length && comp <= comp_count
         terminates by comp_count - comp
     {
-        transition comp < comp_count {
+        match comp < comp_count {
             true -> {
                 scratch_slots[comp] = components[comp].member_start;
                 init_scatter_slots(components, scratch_slots, comp + 1u64, comp_count)
             },
             false -> {}
-        }
+        };
     }
 
     machine has_self_edge(
@@ -685,14 +695,15 @@ public machine discover_components(
         requires site <= end_site && end_site <= call_callees.length
         terminates by end_site - site
     {
-        transition site < end_site {
+        let outcome: bool8 = match site < end_site {
             true ->
                 match (call_callees[site] as u64) == node_id {
                     true -> true,
                     false -> has_self_edge(node_id, site + 1u64, end_site, call_callees)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine scatter_members_and_self_loops(
@@ -714,7 +725,7 @@ public machine discover_components(
         requires node_id <= count
         terminates by count - node_id
     {
-        transition node_id < count {
+        match node_id < count {
             true -> {
                 let comp: u64 = machine_components[node_id] as u64;
                 match comp < comp_count && comp < scratch_slots.length && comp < components.length {
@@ -769,7 +780,7 @@ public machine discover_components(
                 )
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -800,15 +811,15 @@ public machine rank_components(
         requires position <= targets.length
         terminates by targets.length - position
     {
-        transition position == targets.length {
+        let outcome: bool8 = match position == targets.length {
             true -> true,
             false -> {
                 let target: u64 = targets[position] as u64;
-                transition target >= owners.length {
+                match target >= owners.length {
                     true -> false,
                     false -> {
                         let component: u64 = owners[target] as u64;
-                        transition {
+                        match {
                             component < current || component >= components.length -> false,
                             _ -> {
                                 match component != current {
@@ -825,7 +836,8 @@ public machine rank_components(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine include_members(
@@ -843,11 +855,11 @@ public machine rank_components(
         requires index <= group_members.length
         terminates by group_members.length - index
     {
-        transition index == group_members.length {
+        let outcome: bool8 = match index == group_members.length {
             true -> true,
             false -> {
                 let member: u64 = group_members[index] as u64;
-                transition member >= ranks.length || member >= owners.length || member + 1u64 >= offsets.length || (owners[member] as u64) != current {
+                match member >= ranks.length || member >= owners.length || member + 1u64 >= offsets.length || (owners[member] as u64) != current {
                     true -> false,
                     false -> {
                         let rank: RankInput = ranks[member];
@@ -856,7 +868,7 @@ public machine rank_components(
                         row.reaches_open_contract = row.reaches_open_contract || rank.open_contract;
                         let start: u64 = offsets[member] as u64;
                         let end: u64 = offsets[member + 1u64] as u64;
-                        transition {
+                        match {
                             start > end || end > targets.length -> false,
                             !include_edges(0u64, @targets[start..end], owners, components, current, row) -> false,
                             _ -> include_members(index + 1u64, group_members, offsets, targets, owners, ranks, components, current, row)
@@ -864,7 +876,8 @@ public machine rank_components(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sweep(
@@ -880,7 +893,7 @@ public machine rank_components(
         requires remaining <= components.length
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> members.length == 0u64,
             false -> {
                 let current: u64 = remaining - 1u64;
@@ -889,7 +902,7 @@ public machine rank_components(
                 row.reaches_unranked_cycle = false;
                 row.reaches_open_contract = false;
                 let start: u64 = row.member_start as u64;
-                transition {
+                match {
                     start >= members.length || start + (row.member_len as u64) != members.length -> false,
                     !include_members(0u64, @members[start..members.length], offsets, targets, owners, ranks, components, current, @mutable row) -> false,
                     _ -> {
@@ -898,7 +911,8 @@ public machine rank_components(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -922,7 +936,7 @@ public machine unranked_cycle_member(
     requires components.length >= comp_count && node_id < count
 {
     let start_comp: u64 = machine_components[node_id] as u64;
-    match start_comp < comp_count {
+    transition start_comp < comp_count {
         false -> INVALID_COMPONENT,
         true -> walk(count, edge_count, comp_count, call_offsets, call_callees, machine_components, members, components, start_comp, comp_count)
     }
@@ -941,7 +955,7 @@ public machine unranked_cycle_member(
         requires site <= end_site && end_site <= call_callees.length
         terminates by end_site - site
     {
-        transition site < end_site {
+        let outcome: u64 = match site < end_site {
             true -> {
                 let callee: u64 = call_callees[site] as u64;
                 let candidate: u64 = match callee < machine_components.length {
@@ -954,7 +968,8 @@ public machine unranked_cycle_member(
                 }
             },
             false -> comp_count
-        }
+        };
+        outcome
     }
 
     machine find_next_comp(
@@ -976,7 +991,7 @@ public machine unranked_cycle_member(
         requires position <= end_pos && end_pos <= count
         terminates by end_pos - position
     {
-        transition position < end_pos {
+        let outcome: u64 = match position < end_pos {
             true -> {
                 let mask: u64 = members[position] as u64;
                 let found: u64 = match mask < count && mask < call_offsets.length && mask + 1u64 < call_offsets.length {
@@ -1009,7 +1024,8 @@ public machine unranked_cycle_member(
                 }
             },
             false -> comp_count
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -1033,7 +1049,7 @@ public machine unranked_cycle_member(
         let meta: ComponentMeta = components[comp];
         let start: u64 = meta.member_start as u64;
         let end_pos: u64 = start + (meta.member_len as u64);
-        match meta.unranked && meta.member_len > 0u32 && start < count {
+        let outcome: u32 = match meta.unranked && meta.member_len > 0u32 && start < count {
             true -> members[start],
             false ->
                 match start <= end_pos && end_pos <= count && budget > 0u64 {
@@ -1052,7 +1068,7 @@ public machine unranked_cycle_member(
                             start,
                             end_pos
                         );
-                        transition next_comp > comp && next_comp < comp_count {
+                        match next_comp > comp && next_comp < comp_count {
                             true ->
                                 walk(
                                     count,
@@ -1070,7 +1086,8 @@ public machine unranked_cycle_member(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1092,7 +1109,7 @@ public machine push_intrusive_rev_edge_dedup(
     requires node_count <= rev_nodes.length
     ensures result <= rev_nodes.length
 {
-    transition target_slot < rev_heads.length && node_count < rev_nodes.length && node_count < 1000000u64 {
+    let outcome: u64 = match target_slot < rev_heads.length && node_count < rev_nodes.length && node_count < 1000000u64 {
         false -> node_count,
         true -> {
             let head_handle: u64 = rev_heads[target_slot] as u64;
@@ -1100,7 +1117,7 @@ public machine push_intrusive_rev_edge_dedup(
                 true -> rev_nodes[head_handle - 1u64].predecessor == predecessor_slot,
                 false -> false
             };
-            transition already_at_head {
+            match already_at_head {
                 true -> node_count,
                 false -> {
                     rev_nodes[node_count] = IntrusiveRevEdge {
@@ -1112,7 +1129,8 @@ public machine push_intrusive_rev_edge_dedup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine traverse_intrusive_rev_list(
@@ -1127,7 +1145,7 @@ machine traverse_intrusive_rev_list(
     ensures result <= worklist.length
     terminates by remaining_steps
 {
-    transition remaining_steps == 0u64 || handle == 0u64 || handle - 1u64 >= rev_nodes.length {
+    let outcome: u64 = match remaining_steps == 0u64 || handle == 0u64 || handle - 1u64 >= rev_nodes.length {
         true -> work_len,
         false -> {
             let edge: IntrusiveRevEdge = rev_nodes[handle - 1u64];
@@ -1142,7 +1160,8 @@ machine traverse_intrusive_rev_list(
             };
             traverse_intrusive_rev_list(rev_nodes, edge.next_handle as u64, reaches, worklist, next_work_len, remaining_steps - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_intrusive_rev_worklist(
@@ -1156,7 +1175,7 @@ machine mark_intrusive_rev_worklist(
     requires work_len <= worklist.length
     terminates by remaining_pops
 {
-    transition remaining_pops == 0u64 || work_len == 0u64 {
+    match remaining_pops == 0u64 || work_len == 0u64 {
         true -> {},
         false -> {
             let node_slot: u64 = worklist[work_len - 1u64] as u64;
@@ -1166,7 +1185,7 @@ machine mark_intrusive_rev_worklist(
             };
             mark_intrusive_rev_worklist(rev_heads, rev_nodes, reaches, worklist, next_work_len, remaining_pops - 1u64)
         }
-    }
+    };
 }
 
 public machine mark_backward_reachable_intrusive(
@@ -1176,7 +1195,7 @@ public machine mark_backward_reachable_intrusive(
     reached: @mutable [bool8],
     worklist: @mutable [u32]
 ) {
-    transition start_slot < reached.length && start_slot < 1000000u64 && worklist.length > 0u64 {
+    match start_slot < reached.length && start_slot < 1000000u64 && worklist.length > 0u64 {
         false -> {},
         true -> {
             let pop_budget: u64 = reached.length;
@@ -1184,5 +1203,5 @@ public machine mark_backward_reachable_intrusive(
             worklist[0u64] = start_slot as u32;
             mark_intrusive_rev_worklist(rev_heads, rev_nodes, reached, worklist, 1u64, pop_budget)
         }
-    }
+    };
 }

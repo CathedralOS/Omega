@@ -32,7 +32,7 @@ public data ServiceSlotIndex [copy] {
 public machine service_id_decode_slot(
     id: u32
 ) -> ServiceSlotIndex {
-    match service_id_is_derived(id) {
+    let outcome: ServiceSlotIndex = match service_id_is_derived(id) {
         true -> ServiceSlotIndex {
                 valid: true,
                 derived: true,
@@ -43,7 +43,8 @@ public machine service_id_decode_slot(
                 true -> ServiceSlotIndex { valid: false, derived: false, slot: 0u64 },
                 false -> ServiceSlotIndex { valid: true, derived: false, slot: (id - 1u32) as u64 }
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -58,7 +59,7 @@ public machine canonical_id_needs_write(
     next_canonical: u32
 ) -> bool8 {
     let next_has: bool8 = id != next_canonical;
-    match current_has_canonical != next_has {
+    transition current_has_canonical != next_has {
         true -> true,
         false -> next_has && current_canonical != next_canonical
     }
@@ -120,14 +121,15 @@ machine copy_bytes_into(
     requires dst_start <= destination.length
     requires source.length <= destination.length - dst_start
     requires index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> {},
         true -> {
             destination[dst_start + index] = source[index];
             copy_bytes_into(source, destination, dst_start, index + 1u64)
         }
-    }
+    };
 }
 
 machine bytes_span_eq(
@@ -148,15 +150,17 @@ machine bytes_span_eq(
         index: u64
     ) -> bool8
         requires st <= position.length && target.length <= position.length - st && index <= target.length
-        terminates by target.length - index {
-        transition index < target.length {
+        terminates by target.length - index
+    {
+        let outcome: bool8 = match index < target.length {
             false -> true,
             true ->
                 match position[st + index] == target [index] {
                     true -> walk(position, st, target, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -166,7 +170,7 @@ public machine sdt_slice_init_default(
     spans: @mutable [DomainNameSpan],
     byte_pool: @mutable [u8]
 ) -> SdtSliceInitResult {
-    transition spans.length < 3u64 || byte_pool.length < 26u64 {
+    let outcome: SdtSliceInitResult = match spans.length < 3u64 || byte_pool.length < 26u64 {
         true -> SdtSliceInitResult { ok: false, domain_count: 0u64, byte_len: 0u64 },
         false -> {
             let s_wrap: @[u8] = "Wrapping";
@@ -180,7 +184,8 @@ public machine sdt_slice_init_default(
             spans[2u64] = DomainNameSpan { start: 18u64, len: 8u64 };
             SdtSliceInitResult { ok: true, domain_count: 3u64, byte_len: 26u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Returns 1-based SemanticDomainId from caller slices, or 0 if not present or malformed.
@@ -205,8 +210,9 @@ public machine sdt_slice_lookup(
         index: u64
     ) -> u32
         requires limit <= sp.length && blim <= pool.length && limit < 4294967295u64 && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u32 = match index < limit {
             false -> 0u32,
             true -> {
                 let row: DomainNameSpan = sp[index];
@@ -220,7 +226,8 @@ public machine sdt_slice_lookup(
                     false -> scan(sp, limit, pool, blim, target, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -233,7 +240,7 @@ public machine sdt_slice_intern(
     byte_len: u64,
     name: @[u8]
 ) -> SdtSliceInternResult {
-    transition domain_count > spans.length || byte_len > byte_pool.length || domain_count >= 4294967295u64 {
+    let outcome: SdtSliceInternResult = match domain_count > spans.length || byte_len > byte_pool.length || domain_count >= 4294967295u64 {
         true -> SdtSliceInternResult {
                 ok: false,
                 id: 0u32,
@@ -270,22 +277,24 @@ public machine sdt_slice_intern(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine service_slice_is_strictly_sorted(
     ids: @[u32],
     byte_length: u64
 ) -> bool8 {
-    transition byte_length > ids.length {
+    let outcome: bool8 = match byte_length > ids.length {
         true -> false,
         false -> {
-            transition byte_length <= 1u64 {
+            match byte_length <= 1u64 {
                 true -> true,
                 false -> check(ids, byte_length, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check(
         slice: @[u32],
@@ -293,15 +302,17 @@ public machine service_slice_is_strictly_sorted(
         index: u64
     ) -> bool8
         requires limit <= slice.length && limit >= 2u64 && index <= limit - 1u64
-        terminates by limit - index {
-        transition index < limit - 1u64 {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit - 1u64 {
             false -> true,
             true ->
                 match slice[index] < slice[index + 1u64] {
                     true -> check(slice, limit, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -316,14 +327,15 @@ machine copy_u32_into(
     requires src_start <= source.length && count <= source.length - src_start
     requires dst_start <= destination.length && count <= destination.length - dst_start
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[dst_start + index] = source[src_start + index];
             copy_u32_into(source, src_start, count, destination, dst_start, index + 1u64)
         }
-    }
+    };
 }
 
 machine u32_span_eq(
@@ -337,15 +349,17 @@ machine u32_span_eq(
     requires a_start <= left_slice.length && count <= left_slice.length - a_start
     requires b_start <= bytes.length && count <= bytes.length - b_start
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match left_slice[a_start + index] == bytes[b_start + index] {
                 true -> u32_span_eq(left_slice, a_start, bytes, b_start, count, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine heapsort_u32_sift_down(
@@ -355,9 +369,10 @@ machine heapsort_u32_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -372,7 +387,7 @@ machine heapsort_u32_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+            match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
                     let saved_value: u32 = values[root_index];
@@ -382,7 +397,7 @@ machine heapsort_u32_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapsort_u32_build(
@@ -391,15 +406,16 @@ machine heapsort_u32_build(
     remaining_roots: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
-    transition remaining_roots > 0u64 {
+    terminates by remaining_roots
+{
+    match remaining_roots > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
             heapsort_u32_sift_down(values, root_index, value_count);
             heapsort_u32_build(values, value_count, root_index)
         }
-    }
+    };
 }
 
 machine heapsort_u32_extract(
@@ -407,8 +423,9 @@ machine heapsort_u32_extract(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -418,7 +435,7 @@ machine heapsort_u32_extract(
             heapsort_u32_sift_down(values, 0u64, last_index);
             heapsort_u32_extract(values, last_index)
         }
-    }
+    };
 }
 
 machine dedup_sorted_u32(
@@ -426,7 +443,8 @@ machine dedup_sorted_u32(
     byte_length: u64
 ) -> u64
     requires byte_length <= buffer.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     transition byte_length <= 1u64 {
         true -> byte_length,
         false -> walk(buffer, byte_length, 1u64, 1u64)
@@ -440,8 +458,9 @@ machine dedup_sorted_u32(
     ) -> u64
         requires count <= bytes.length && write >= 1u64 && write <= read && read <= count
         ensures result <= count
-        terminates by count - read {
-        transition read < count {
+        terminates by count - read
+    {
+        let outcome: u64 = match read < count {
             false -> write,
             true -> {
                 let value: u32 = bytes[read];
@@ -453,7 +472,8 @@ machine dedup_sorted_u32(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -464,7 +484,7 @@ public machine service_slice_normalize_into(
     raw: @[u32],
     out: @mutable [u32]
 ) -> ServiceSliceNormResult {
-    transition raw.length > out.length {
+    let outcome: ServiceSliceNormResult = match raw.length > out.length {
         true -> ServiceSliceNormResult { ok: false, count: 0u64 },
         false -> {
             copy_u32_into(raw, 0u64, raw.length, out, 0u64, 0u64);
@@ -478,7 +498,8 @@ public machine service_slice_normalize_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine srr_slice_find_concrete(
@@ -494,8 +515,9 @@ machine srr_slice_find_concrete(
     requires service_len <= service_pool.length
     requires norm_len <= norm.length
     requires index <= row_count
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    let outcome: u32 = match index < row_count {
         false -> 0u32,
         true -> {
             let row: ServiceReachRowSpan = rows[index];
@@ -509,7 +531,8 @@ machine srr_slice_find_concrete(
                 false -> srr_slice_find_concrete(rows, row_count, service_pool, service_len, norm, norm_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-CSR concrete service reach row interning (lifts 32-row & 8-service caps).
@@ -522,7 +545,7 @@ public machine srr_slice_intern_concrete(
     raw_services: @[u32],
     norm_scratch: @mutable [u32]
 ) -> SrrSliceInternResult {
-    transition row_count > rows.length || service_len > service_pool.length || rows.length == 0u64 || row_count >= 4294967295u64 {
+    let outcome: SrrSliceInternResult = match row_count > rows.length || service_len > service_pool.length || rows.length == 0u64 || row_count >= 4294967295u64 {
         true -> SrrSliceInternResult {
                 ok: false,
                 id: 0u32,
@@ -597,7 +620,8 @@ public machine srr_slice_intern_concrete(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine srr_slice_find_abstract(
@@ -607,15 +631,17 @@ machine srr_slice_find_abstract(
     index: u64
 ) -> u32
     requires row_count <= rows.length && row_count < 4294967295u64 && index <= row_count
-    terminates by row_count - index {
-    transition index < row_count {
+    terminates by row_count - index
+{
+    let outcome: u32 = match index < row_count {
         false -> 0u32,
         true ->
             match rows[index].kind == SRR_KIND_ABSTRACT_BOUNDED && rows[index].abstract_bound == bound {
                 true -> (index + 1u64) as u32,
                 false -> srr_slice_find_abstract(rows, row_count, bound, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded flat-CSR abstract-bounded service reach row interning.
@@ -625,7 +651,7 @@ public machine srr_slice_intern_abstract(
     service_len: u64,
     bound: u32
 ) -> SrrSliceInternResult {
-    transition row_count > rows.length || rows.length == 0u64 || row_count >= 4294967295u64 {
+    let outcome: SrrSliceInternResult = match row_count > rows.length || rows.length == 0u64 || row_count >= 4294967295u64 {
         true -> SrrSliceInternResult {
                 ok: false,
                 id: 0u32,
@@ -678,7 +704,8 @@ public machine srr_slice_intern_abstract(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_srr_visited(
@@ -687,14 +714,15 @@ machine clear_srr_visited(
     index: u64
 )
     requires count <= visited.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             visited[index] = false;
             clear_srr_visited(visited, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Resolves `row_id` through an unbounded abstract-bounded chain to its concrete
@@ -709,13 +737,14 @@ public machine srr_slice_resolve_services(
     visited: @mutable [bool8],
     out_services: @mutable [u32]
 ) -> SrrSliceResolveResult {
-    transition row_count > rows.length || service_len > service_pool.length || visited.length < row_count || row_id == 0u32 {
+    let outcome: SrrSliceResolveResult = match row_count > rows.length || service_len > service_pool.length || visited.length < row_count || row_id == 0u32 {
         true -> SrrSliceResolveResult { ok: false, count: 0u64 },
         false -> {
             clear_srr_visited(visited, row_count, 0u64);
             chase(rows, row_count, service_pool, service_len, row_id, visited, row_count, out_services)
         }
-    }
+    };
+    outcome
 
     machine chase(
         rs: @[ServiceReachRowSpan],
@@ -728,12 +757,13 @@ public machine srr_slice_resolve_services(
         destination: @mutable [u32]
     ) -> SrrSliceResolveResult
         requires limit <= rs.length && plim <= pool.length && limit <= vis.length && rem_unvisited <= limit
-        terminates by rem_unvisited {
-        transition rem_unvisited == 0u64 || cur_id == 0u32 {
+        terminates by rem_unvisited
+    {
+        let outcome: SrrSliceResolveResult = match rem_unvisited == 0u64 || cur_id == 0u32 {
             true -> SrrSliceResolveResult { ok: false, count: 0u64 },
             false -> {
                 let index: u64 = (cur_id - 1u32) as u64;
-                transition index < limit {
+                match index < limit {
                     false -> SrrSliceResolveResult { ok: false, count: 0u64 },
                     true ->
                         match vis[index] {
@@ -757,6 +787,7 @@ public machine srr_slice_resolve_services(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

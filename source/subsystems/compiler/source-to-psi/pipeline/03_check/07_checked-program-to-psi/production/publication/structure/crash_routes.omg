@@ -25,7 +25,7 @@ machine has_loan_consumer(
         true -> |returned_borrow|::consumer_slot(typed, program, |lowered_ir|::insts_at(program, slot).type_id as u32, slot + 1, remaining - 1),
         false -> 0
     };
-    transition {
+    let outcome: bool8 = match {
         next == 0 || next >= program.insts.length -> false,
         |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_STORE_LOCAL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_BOUNDARY_CALL || |lowered_ir|::insts_at(program, next).op == |lowered_ir|::OP_DEREF ->
             true,
@@ -34,7 +34,8 @@ machine has_loan_consumer(
             let routes: DeclaredCrashes = declared_crashes(program, callee as u64, 0, DeclaredCrashes { .. });
             callee != 0 && !routes.invalid && routes.mask == 0
         }
-    }
+    };
+    outcome
 }
 
 machine declared_crashes(
@@ -47,33 +48,33 @@ machine declared_crashes(
         true -> program.crash_route_count,
         false -> program.crash_routes.length
     };
-    transition index == 0u64 && machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= 4294967295u64 && |lowered_ir|::crash_route_index_ready(
-            program,
-            false
-        ) {
+    let outcome: DeclaredCrashes = match index == 0u64 && machine_id > 0u64 && machine_id <= program.machines.length && machine_id <= 4294967295u64
+            && |lowered_ir|::crash_route_index_ready(program, false) {
         true -> walk_chain(program, |lowered_ir|::first_crash_route_for_machine(program, machine_id as u32), routes, route_limit, route_limit),
         false -> {
-            transition index > route_limit {
+            match index > route_limit {
                 true -> DeclaredCrashes { invalid: true, .. },
                 false -> scan_linear(program, machine_id, index, route_limit, routes)
             }
         }
-    }
+    };
+    outcome
 
     machine route_permitted(
         program: @|lowered_ir|::LoweredProgram,
         slot: u64,
         route: |lowered_ir|::LoweredCrashRoute
     ) -> bool8 {
-        transition route.unconditional {
+        let outcome: bool8 = match route.unconditional {
             true -> true,
             false -> {
-                transition !route.guaranteed && slot < program.crash_conditions.length {
+                match !route.guaranteed && slot < program.crash_conditions.length {
                     false -> false,
                     true -> !(|lowered_ir|::crash_conditions_at(program, slot) in |lowered_ir|::CrashCondition::Unknown)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine include_route(
@@ -102,15 +103,16 @@ machine declared_crashes(
         route_limit: u64,
         fuel: u64
     ) -> DeclaredCrashes
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: DeclaredCrashes = match {
             slot_one_based == 0u64 || routes.invalid -> routes,
             fuel == 0u64 || slot_one_based > route_limit -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let slot: u64 = slot_one_based - 1u64;
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, slot);
                 let updated: DeclaredCrashes = include_route(routes, route);
-                transition !route_permitted(program, slot, route) || updated.invalid {
+                match !route_permitted(program, slot, route) || updated.invalid {
                     true -> DeclaredCrashes { invalid: true, .. },
                     false -> {
                         let next_slot: u64 = |lowered_ir|::next_crash_route_for_machine(program, slot_one_based);
@@ -118,7 +120,8 @@ machine declared_crashes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -129,20 +132,22 @@ machine declared_crashes(
         routes: DeclaredCrashes
     ) -> DeclaredCrashes
         requires index <= route_limit
-        terminates by route_limit - index {
-        transition {
+        terminates by route_limit - index
+    {
+        let outcome: DeclaredCrashes = match {
             index == program.crash_route_count || routes.invalid -> routes,
             index >= route_limit -> DeclaredCrashes { invalid: true, .. },
             _ -> {
                 let route: |lowered_ir|::LoweredCrashRoute = |lowered_ir|::crash_routes_at(program, index);
                 let updated: DeclaredCrashes = include_route(routes, route);
-                transition {
+                match {
                     route.machine_id == 0 || route.machine_id > program.machine_count || !route_permitted(program, index, route) || updated.invalid ->
                         DeclaredCrashes { invalid: true, .. },
                     route.machine_id as u64 != machine_id -> scan_linear(program, machine_id, index + 1, route_limit, routes),
                     _ -> scan_linear(program, machine_id, index + 1, route_limit, updated)
                 }
             }
-        }
+        };
+        outcome
     }
 }

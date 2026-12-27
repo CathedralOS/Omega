@@ -46,12 +46,12 @@ machine apply_event(
     roll: u32 in |numeric_policy|::Wrapping
 )
     terminates? {
-    transition event_action(roll) {
+    match event_action(roll) {
         |events|::RoomEventAction::Quiet -> no_event(event),
         |events|::RoomEventAction::Fountain -> fountain(event),
         |events|::RoomEventAction::Reward -> reward_event(room_events, depth, random, event, roll),
         |events|::RoomEventAction::Enemy -> enemy(room_events, depth, random, event)
-    }
+    };
 
     machine reward_event(
         room_events: @mutable RoomEvents,

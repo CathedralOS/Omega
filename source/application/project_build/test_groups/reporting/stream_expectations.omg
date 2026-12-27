@@ -13,7 +13,7 @@ machine independent(
     psi: |diff|::Report,
     native: |diff|::Report
 ) -> |diagnostic|::Failure {
-    transition {
+    let outcome: |diagnostic|::Failure = match {
         |diff|::failed(psi) || |diff|::failed(native) || native.termination in |diff|::End::Unverified ->
             |diagnostic|::Failure::Expectations {
                 psi: psi,
@@ -23,7 +23,8 @@ machine independent(
                 offset: 0
             },
         _ -> |diagnostic|::Failure::None
-    }
+    };
+    outcome
 }
 
 // The artifact tags and the planner's crash codes have different
@@ -36,7 +37,7 @@ data PsiOutcome [copy] {
 machine psi_outcome(
     run: |engine|::CapturedExecution
 ) -> PsiOutcome {
-    match run.event {
+    let outcome: PsiOutcome = match run.event {
         |engine|::RunEvent::CompleteUnit ->
             PsiOutcome::Observed {
                 term: |assess|::PsiTermination { kind: |assess|::PSI_TERM_RETURNED, .. },
@@ -78,14 +79,15 @@ machine psi_outcome(
         |engine|::RunEvent::InvalidArtifact -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiInvalid },
         |engine|::RunEvent::Unavailable -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiIncomplete },
         _ -> PsiOutcome::Missing { reason: |diagnostic|::Failure::PsiFailed }
-    }
+    };
+    outcome
 }
 
 machine native_outcome(
     term: |assess|::NativeTermination,
     status: u8
 ) -> |diff|::End {
-    match {
+    transition {
         status == |assess|::ENGINE_OK -> |diff|::End::Returned,
         status == |assess|::ENGINE_INCOMPLETE -> |diff|::End::Unverified,
         term.status.kind == |assess|::EXIT_OBS_EXITED -> |diff|::End::Exited { code: term.status.code_or_signal },
@@ -102,7 +104,7 @@ public machine psi(
     stdout: @[u8],
     stderr: @[u8]
 ) -> |diagnostic|::Failure {
-    transition {
+    let outcome: |diagnostic|::Failure = match {
         captured.stdout_overflow || captured.stderr_overflow || captured.stdout_length > stdout.length || captured.stderr_length > stderr.length ->
             |diagnostic|::Failure::PsiIncomplete,
         _ ->
@@ -114,7 +116,8 @@ public machine psi(
                         |diff|::Report { termination: |diff|::End::Absent, .. }
                     )
             }
-    }
+    };
+    outcome
 }
 
 public machine pair(
@@ -135,7 +138,7 @@ public machine pair(
     let native_status: u8 = |assess|::native_expect_return(native_term);
     let psi_out_len: u64 = psi_run.stdout_length;
     let psi_err_len: u64 = psi_run.stderr_length;
-    transition {
+    let outcome: |diagnostic|::Failure = match {
         psi_run.stdout_overflow || psi_run.stderr_overflow || psi_out_len > psi_stdout.length || psi_err_len > psi_stderr.length || native_out_len > native_stdout.length || native_err_len > native_stderr.length ->
             |diagnostic|::partial(
                 psi(expected, registration, psi_run, psi_stdout, psi_stderr),
@@ -167,7 +170,7 @@ public machine pair(
                     );
                     // A host that cannot distinguish return from exit can still
                     // establish a definite stream mismatch. Let the comparator decide.
-                    transition compare {
+                    match compare {
                         false -> independent(psi_report, native_report),
                         true -> {
                             let empty_files: [|file_obs|::ObservedFileEntry; 0] = [];
@@ -190,7 +193,8 @@ public machine pair(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Matching observations do not prove that either test returned normally
@@ -210,7 +214,7 @@ machine compared(
         true,
         comparison.verdict
     );
-    transition {
+    let outcome: |diagnostic|::Failure = match {
         |diff|::failed(psi_report) || |diff|::failed(native_report) || native_report.termination in |diff|::End::Unverified ->
             |diagnostic|::Failure::Expectations {
                 psi: psi_report,
@@ -221,7 +225,8 @@ machine compared(
             },
         assessed.failed -> |diagnostic|::from_verdict(assessed, comparison),
         _ -> |diagnostic|::Failure::None
-    }
+    };
+    outcome
 }
 
 public machine native(
@@ -234,7 +239,7 @@ public machine native(
     stderr: @[u8]
 ) -> |diagnostic|::Failure {
     let status: u8 = |assess|::native_expect_return(term);
-    transition {
+    let outcome: |diagnostic|::Failure = match {
         out_len > stdout.length || err_len > stderr.length -> |diagnostic|::Failure::NativeIncomplete,
         _ -> {
             independent(
@@ -242,5 +247,6 @@ public machine native(
                 |diff|::observe(expected, registration, @stdout[..out_len], @stderr[..err_len], native_outcome(term, status))
             )
         }
-    }
+    };
+    outcome
 }

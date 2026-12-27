@@ -73,9 +73,7 @@ WindowsWavOutput satisfies WavOutput {
         machine failed(
         ) -> i64 {
             let code: u32 = |windows|::WindowsFilesystemHost::last_error();
-            transition {
-                _ -> (0 - |numeric|::widen_u32_to_i64(code))
-            }
+            (0 - |numeric|::widen_u32_to_i64(code))
         }
     }
 }

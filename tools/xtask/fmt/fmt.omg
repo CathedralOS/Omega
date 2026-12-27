@@ -47,7 +47,7 @@ public machine compute_chunk_batch_bounds(
     reaches none {
     let lane_count: u64 = |bytes|::max_u64(lanes, 1u64);
     let prefix_count: u64 = prefix.length;
-    transition prefix_count == 0u64 || prefix_count > |console_process|::CONSOLE_MAX_ARGS {
+    let outcome: ChunkBatchBounds = match prefix_count == 0u64 || prefix_count > |console_process|::CONSOLE_MAX_ARGS {
         true -> ChunkBatchBounds {
                 valid: false,
                 chunk_count: 0u64,
@@ -68,7 +68,8 @@ public machine compute_chunk_batch_bounds(
                 false -> scan_lanes(prefix_count, prefix_bytes, files, lane_count, 0u64, 0u64, 0u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine sum_arg_bytes(
         arguments: @[@[u8]],
@@ -93,14 +94,15 @@ public machine compute_chunk_batch_bounds(
         requires remaining <= arguments.length && index == arguments.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true ->
                 match validate_chunk_arg_utf8_no_nul(arguments[index]) {
                     true -> all_args_valid(arguments, index + 1u64, remaining - 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_lanes(
@@ -117,7 +119,7 @@ public machine compute_chunk_batch_bounds(
         requires lane <= lane_count && prefix_count >= 1u64 && prefix_count <= |console_process|::CONSOLE_MAX_ARGS
         reaches none
         terminates by lane_count - lane {
-        transition lane >= lane_count {
+        let outcome: ChunkBatchBounds = match lane >= lane_count {
             true -> ChunkBatchBounds {
                     valid: true,
                     chunk_count: chunks,
@@ -155,7 +157,8 @@ public machine compute_chunk_batch_bounds(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_lane(
@@ -174,7 +177,7 @@ public machine compute_chunk_batch_bounds(
         requires prefix_count >= 1u64 && lane_count >= 1u64 && file_index <= files.length
         reaches none
         terminates by files.length - file_index {
-        transition file_index >= files.length {
+        let outcome: ChunkBatchBounds = match file_index >= files.length {
             true ->
                 match cur_args > prefix_count {
                     false -> ChunkBatchBounds {
@@ -279,7 +282,8 @@ public machine compute_chunk_batch_bounds(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -290,7 +294,7 @@ machine normalized_path_starts_with_dir(
     reaches none {
     let dir_end: u64 = strip_trailing_separator_length(directory);
     let dir_trimmed: @[u8] = @directory[0..dir_end];
-    transition dir_trimmed.length == 0u64 || full_path.length < dir_trimmed.length {
+    let outcome: bool8 = match dir_trimmed.length == 0u64 || full_path.length < dir_trimmed.length {
         true -> false,
         false ->
             match matches_norm_prefix(full_path, dir_trimmed, 0u64, dir_trimmed.length) {
@@ -301,7 +305,8 @@ machine normalized_path_starts_with_dir(
                         false -> |bytes|::is_path_separator(full_path[dir_trimmed.length])
                     }
             }
-    }
+    };
+    outcome
 
     machine strip_trailing_separator_length(
         path: @[u8]
@@ -318,7 +323,8 @@ machine normalized_path_starts_with_dir(
             reaches none
             ensures result <= path.length
             terminates by end_pos {
-            transition end_pos > 1u64 && |bytes|::is_path_separator(path[end_pos - 1u64]) {
+            let selected_branch: bool8 = end_pos > 1u64 && |bytes|::is_path_separator(path[end_pos - 1u64]);
+            transition selected_branch {
                 true -> walk(path, end_pos - 1u64),
                 false -> end_pos
             }
@@ -334,7 +340,7 @@ machine normalized_path_starts_with_dir(
         requires remaining <= prefix.length && index == prefix.length - remaining && prefix.length <= full_path.length
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let left: u8 = normalize_sep(full_path[index]);
@@ -344,14 +350,15 @@ machine normalized_path_starts_with_dir(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine normalize_sep(
         byte: u8
     ) -> u8
         reaches none {
-        match byte == 92u8 {
+        transition byte == 92u8 {
             true -> 47u8,
             false -> byte
         }
@@ -377,7 +384,7 @@ machine normalized_path_equal(
         requires remaining <= left.length && index == left.length - remaining && left.length == right.length
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let l_char: u8 = match left[index] == 92u8 {
@@ -393,7 +400,8 @@ machine normalized_path_equal(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -412,7 +420,7 @@ machine count_path_components(
         requires index <= path.length
         reaches none
         terminates by path.length - index {
-        transition index >= path.length {
+        let outcome: u64 = match index >= path.length {
             true -> count,
             false -> {
                 let is_sep: bool8 = |bytes|::is_path_separator(path[index]);
@@ -422,7 +430,8 @@ machine count_path_components(
                 };
                 step(path, index + 1u64, is_sep, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -445,7 +454,7 @@ machine split_nul_into_list(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by nul_bytes.length - start {
-        transition start >= nul_bytes.length {
+        let outcome: |slist|::StringListAppendOutcome = match start >= nul_bytes.length {
             true -> |slist|::StringListAppendOutcome::Ok { list: move list },
             false -> {
                 let raw_end: u64 = match |bytes|::find_byte_from(nul_bytes, 0u8, start) {
@@ -466,7 +475,8 @@ machine split_nul_into_list(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine continue_split(
             nul_bytes: @[u8],
@@ -511,14 +521,14 @@ machine print_args_slice(
     requires remaining <= arguments.length && index == arguments.length - remaining
     reaches |proc_auth|::StandardOutput
     terminates by remaining {
-    transition remaining > 0u64 {
+    match remaining > 0u64 {
         false -> {},
         true -> {
             |console|::Console::write(" ");
             |console|::Console::write(arguments[index]);
             print_args_slice(arguments, index + 1u64, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine all_utf8_no_nul_slice(
@@ -529,14 +539,15 @@ machine all_utf8_no_nul_slice(
     requires remaining <= arguments.length && index == arguments.length - remaining
     reaches none
     terminates by remaining {
-    transition remaining > 0u64 {
+    let outcome: bool8 = match remaining > 0u64 {
         false -> true,
         true ->
             match validate_chunk_arg_utf8_no_nul(arguments[index]) {
                 true -> all_utf8_no_nul_slice(arguments, index + 1u64, remaining - 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine run_rustfmt_process(
@@ -559,7 +570,7 @@ machine run_rustfmt_process(
             |console|::Console::write_line("");
         }
     };
-    transition arguments.length > |console_process|::CONSOLE_MAX_ARGS || !all_utf8_no_nul_slice(arguments, 0u64, arguments.length) {
+    let outcome: RunRustfmtResult = match arguments.length > |console_process|::CONSOLE_MAX_ARGS || !all_utf8_no_nul_slice(arguments, 0u64, arguments.length) {
         true -> {
             |stderr|::ErrorConsole::write_line("fmt: invocation exceeds command-line argument limit or contains non-UTF-8");
             RunRustfmtResult { succeeded: false, exit_code: 1u32, stdout: move out_buffer }
@@ -619,7 +630,8 @@ machine run_rustfmt_process(
                     RunRustfmtResult { succeeded: succeeded, exit_code: code, stdout: move cap_out }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine fetch_cargo_metadata(
@@ -631,7 +643,7 @@ machine fetch_cargo_metadata(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as err_buffer } -> {
             let args: [@[u8]; 4] = ["metadata", "--no-deps", "--format-version", "1"];
@@ -675,7 +687,8 @@ machine fetch_cargo_metadata(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_full_workspace(
@@ -692,7 +705,7 @@ machine run_full_workspace(
     reaches |core_wait|::WaitWake + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let members_span: |json|::JsonSpan = |json|::find_object_field_raw(metadata_json, "workspace_members");
     let packages_span: |json|::JsonSpan = |json|::find_object_field_raw(metadata_json, "packages");
-    transition members_span.found && packages_span.found && members_span.start <= members_span.end && members_span.end <= metadata_json.length
+    let outcome: i32 = match members_span.found && packages_span.found && members_span.start <= members_span.end && members_span.end <= metadata_json.length
             && packages_span.start <= packages_span.end && packages_span.end <= metadata_json.length {
         false -> {
             |stderr|::ErrorConsole::write_line("fmt: cargo metadata JSON invalid");
@@ -745,7 +758,8 @@ machine run_full_workspace(
                     out_code
                 }
             }
-    }
+    };
+    outcome
 
     machine collect_string_array(
         array_json: @[u8],
@@ -767,7 +781,7 @@ machine run_full_workspace(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> list,
                 true -> {
                     let next_elem: |json|::JsonArrayStep = |json|::json_array_element_at(array_json, elem.next_position);
@@ -797,7 +811,8 @@ machine run_full_workspace(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -823,7 +838,7 @@ machine run_full_workspace(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= packages_json.length && elem.item_start < elem.item_end {
+            let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= packages_json.length && elem.item_start < elem.item_end {
                 false -> editions,
                 true -> {
                     let pkg_json: @[u8] = @packages_json[elem.item_start..elem.item_end];
@@ -836,7 +851,8 @@ machine run_full_workspace(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_pkg_editions(
@@ -848,14 +864,15 @@ machine run_full_workspace(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let targets_span: |json|::JsonSpan = |json|::find_object_field_raw(pkg_json, "targets");
-            transition targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
+            let outcome: |slist|::DynamicStringList = match targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
                 false -> editions,
                 true -> {
                     let targets_json: @[u8] = @pkg_json[targets_span.start..targets_span.end];
                     let first_t: |json|::JsonArrayStep = |json|::json_array_first_element(targets_json);
                     step_target(targets_json, first_t, move editions)
                 }
-            }
+            };
+            outcome
 
             machine step_target(
                 targets_json: @[u8],
@@ -866,7 +883,7 @@ machine run_full_workspace(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
+                let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
                     false -> editions,
                     true -> {
                         let target_json: @[u8] = @targets_json[elem.item_start..elem.item_end];
@@ -900,7 +917,8 @@ machine run_full_workspace(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -912,7 +930,7 @@ machine run_full_workspace(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as id_buffer } ->
                 match |json|::parse_object_string_field_to_buffer(pkg_json, "id", move id_buffer) {
@@ -932,7 +950,8 @@ machine run_full_workspace(
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine format_all_editions(
@@ -952,7 +971,7 @@ machine run_full_workspace(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition edition_index >= editions.count {
+        let outcome: u64 = match edition_index >= editions.count {
             true -> failures,
             false -> {
                 let list_raw_text_7: @[u8] = |pages|::as_slice::<u8>(@editions.text.run);
@@ -983,7 +1002,8 @@ machine run_full_workspace(
                     ed_failures
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine collect_files_for_edition(
@@ -1010,7 +1030,7 @@ machine run_full_workspace(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= packages_json.length && elem.item_start < elem.item_end {
+            let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= packages_json.length && elem.item_start < elem.item_end {
                 false -> files,
                 true -> {
                     let pkg_json: @[u8] = @packages_json[elem.item_start..elem.item_end];
@@ -1023,7 +1043,8 @@ machine run_full_workspace(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_pkg_targets(
@@ -1036,14 +1057,15 @@ machine run_full_workspace(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let targets_span: |json|::JsonSpan = |json|::find_object_field_raw(pkg_json, "targets");
-            transition targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
+            let outcome: |slist|::DynamicStringList = match targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
                 false -> files,
                 true -> {
                     let targets_json: @[u8] = @pkg_json[targets_span.start..targets_span.end];
                     let first_t: |json|::JsonArrayStep = |json|::json_array_first_element(targets_json);
                     step_target(targets_json, first_t, edition, move files)
                 }
-            }
+            };
+            outcome
 
             machine step_target(
                 targets_json: @[u8],
@@ -1055,7 +1077,7 @@ machine run_full_workspace(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
+                let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
                     false -> files,
                     true -> {
                         let target_json: @[u8] = @targets_json[elem.item_start..elem.item_end];
@@ -1114,7 +1136,8 @@ machine run_full_workspace(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1138,7 +1161,7 @@ machine run_full_workspace(
             false -> 2u64
         };
         let max_pass: u64 = 127u64 -| base_prefix -| 1u64;
-        transition passthrough.count > max_pass {
+        let outcome: u64 = match passthrough.count > max_pass {
             true -> {
                 |stderr|::ErrorConsole::write_line("fmt: passthrough arguments exceed OS argument limit");
                 1u64
@@ -1165,7 +1188,8 @@ machine run_full_workspace(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine sum_list_bytes(
             list: @|slist|::DynamicStringList,
@@ -1176,7 +1200,7 @@ machine run_full_workspace(
             requires remaining <= list.count && index == list.count - remaining
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: u64 = match remaining > 0u64 {
                 false -> total,
                 true -> {
                     let list_raw_text_10: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
@@ -1185,7 +1209,8 @@ machine run_full_workspace(
                     let list_item_view_10: @[u8] = @list_full_text_10[list_item_span_10.start..list_item_span_10.end];
                     sum_list_bytes(list, index + 1u64, remaining - 1u64, total +| list_item_view_10.length +| 1u64)
                 }
-            }
+            };
+            outcome
         }
 
         machine run_lanes(
@@ -1207,7 +1232,7 @@ machine run_full_workspace(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition |slist|::list_allocate() {
+            let outcome: u64 = match |slist|::list_allocate() {
                 |slist|::StringListCreateOutcome::Failed -> failures +| 1u64,
                 |slist|::StringListCreateOutcome::Ok { list as initial_chunks } -> {
                     let collected: PackChunkAcc = collect_all_lanes(
@@ -1227,7 +1252,8 @@ machine run_full_workspace(
                     |slist|::list_release(move chunk_blobs);
                     pack_failures +| run_failures
                 }
-            }
+            };
+            outcome
 
             machine collect_all_lanes(
                 edition: @[u8],
@@ -1246,7 +1272,7 @@ machine run_full_workspace(
                 crashes? Abort
                 reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
                 terminates? {
-                transition current_lane >= lanes {
+                let outcome: PackChunkAcc = match current_lane >= lanes {
                     true -> PackChunkAcc { chunks: move chunk_blobs, failures: failures },
                     false -> {
                         mutable chunk_indices: [u64; 127];
@@ -1279,7 +1305,8 @@ machine run_full_workspace(
                             failures +| lane_failures
                         )
                     }
-                }
+                };
+                outcome
             }
 
             machine collect_one_lane(
@@ -1302,7 +1329,7 @@ machine run_full_workspace(
                 crashes? Abort
                 reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
                 terminates? {
-                transition file_index >= files.count {
+                let outcome: PackChunkAcc = match file_index >= files.count {
                     true ->
                         match current_file_count > 0u64 {
                             false -> PackChunkAcc { chunks: move chunk_blobs, failures: failures },
@@ -1404,7 +1431,8 @@ machine run_full_workspace(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine record_packed_chunk(
@@ -1424,7 +1452,7 @@ machine run_full_workspace(
                 let full_pass_text: @[u8] = @raw_pass_text[0..|bytes|::min_u64(passthrough.text.length, raw_pass_text.length)];
                 let raw_files_text: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
                 let full_files_text: @[u8] = @raw_files_text[0..|bytes|::min_u64(files.text.length, raw_files_text.length)];
-                transition |slist|::list_allocate() {
+                let outcome: |slist|::StringListAppendOutcome = match |slist|::list_allocate() {
                     |slist|::StringListCreateOutcome::Failed -> |slist|::StringListAppendOutcome::Failed { list: move chunk_blobs },
                     |slist|::StringListCreateOutcome::Ok { list as initial_list } -> {
                         let packed_args: |slist|::DynamicStringList = pack_edition_args(
@@ -1443,7 +1471,8 @@ machine run_full_workspace(
                         |slist|::list_release(move packed_args);
                         blob_result
                     }
-                }
+                };
+                outcome
             }
 
             machine append_nul_delimited_list(
@@ -1453,7 +1482,7 @@ machine run_full_workspace(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition |bytes|::buffer_allocate(4096u64) {
+                let outcome: |slist|::StringListAppendOutcome = match |bytes|::buffer_allocate(4096u64) {
                     |bytes|::BufferCreateOutcome::Failed -> |slist|::StringListAppendOutcome::Failed { list: move chunk_blobs },
                     |bytes|::BufferCreateOutcome::Ok { buffer as initial_blob } -> {
                         let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -1472,7 +1501,8 @@ machine run_full_workspace(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine encode_items(
                     arguments: @|slist|::DynamicStringList,
@@ -1486,7 +1516,7 @@ machine run_full_workspace(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by remaining {
-                    transition remaining > 0u64 {
+                    let outcome: |bytes|::BufferAppendOutcome = match remaining > 0u64 {
                         false -> |bytes|::BufferAppendOutcome::Ok { buffer: move blob_buffer },
                         true -> {
                             let item_span: |slist|::StringSpanRange = |slist|::list_span(arguments, index, full_text.length);
@@ -1502,7 +1532,8 @@ machine run_full_workspace(
                                     }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -1518,7 +1549,7 @@ machine run_full_workspace(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory {
-                transition chunk_blobs.count == 0u64 {
+                let outcome: u64 = match chunk_blobs.count == 0u64 {
                     true -> 0u64,
                     false -> {
                         let window_size: u64 = match lanes <= chunk_blobs.count {
@@ -1555,7 +1586,8 @@ machine run_full_workspace(
                                 }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine fill_zero_bytes(
                     queue_buffer: |bytes|::DynamicBytes,
@@ -1565,14 +1597,15 @@ machine run_full_workspace(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by remaining {
-                    transition remaining == 0u64 {
+                    let outcome: |bytes|::BufferAppendOutcome = match remaining == 0u64 {
                         true -> |bytes|::BufferAppendOutcome::Ok { buffer: move queue_buffer },
                         false ->
                             match |bytes|::buffer_append_byte(move queue_buffer, 0u8) {
                                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                                 |bytes|::BufferAppendOutcome::Ok { buffer as grown } -> fill_zero_bytes(move grown, remaining - 1u64)
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine write_u64_le_at(
@@ -1610,7 +1643,7 @@ machine run_full_workspace(
                     let raw_bytes: @[u8] = |pages|::as_slice::<u8>(@queue_buffer.run);
                     let byte_offset: u64 = slot_index *| 16u64;
                     let second_offset: u64 = byte_offset +| 8u64;
-                    match raw_bytes.length >= 16u64 && byte_offset <= raw_bytes.length - 16u64 && second_offset <= raw_bytes.length - 8u64 {
+                    let outcome: bool8 = match raw_bytes.length >= 16u64 && byte_offset <= raw_bytes.length - 16u64 && second_offset <= raw_bytes.length - 8u64 {
                         false -> false,
                         true -> {
                             let child_handle: u64 = read_u64_le_at(raw_bytes, byte_offset);
@@ -1626,7 +1659,8 @@ machine run_full_workspace(
                                     }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine store_queued_child(
@@ -1645,7 +1679,7 @@ machine run_full_workspace(
                             write_u64_le_at(raw_mut, byte_offset, child_handle);
                             write_u64_le_at(raw_mut, second_offset, child_job);
                         }
-                    }
+                    };
                 }
 
                 machine unpack_blob_items(
@@ -1658,7 +1692,7 @@ machine run_full_workspace(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by blob.length - position {
-                    transition position >= blob.length {
+                    let outcome: |slist|::DynamicStringList = match position >= blob.length {
                         true -> argument_list,
                         false -> {
                             let nul_offset: u64 = match |bytes|::find_byte_from(blob, 0u8, position) {
@@ -1675,7 +1709,8 @@ machine run_full_workspace(
                                 false -> pushed
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine drive_chunk_queue(
@@ -1702,7 +1737,7 @@ machine run_full_workspace(
                     crashes? Abort
                     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
                     terminates by remaining_chunks {
-                    transition remaining_chunks == 0u64 {
+                    let outcome: u64 = match remaining_chunks == 0u64 {
                         true -> blocks? drain_remaining_queue(queue_buffer, window_size, head_slot, running_count, failures),
                         false -> {
                             let waited_failure: u64 = match running_count >= window_size {
@@ -1963,7 +1998,8 @@ machine run_full_workspace(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine drain_remaining_queue(
@@ -1977,7 +2013,7 @@ machine run_full_workspace(
                     blocks?
                     reaches none
                     terminates by remaining_running {
-                    transition remaining_running == 0u64 {
+                    let outcome: u64 = match remaining_running == 0u64 {
                         true -> failures,
                         false -> {
                             let child_failure: u64 = match blocks? wait_one_queued_child(queue_buffer, head_slot) {
@@ -1992,7 +2028,8 @@ machine run_full_workspace(
                                 failures +| child_failure
                             )
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -2003,10 +2040,11 @@ machine run_full_workspace(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                match |slist|::list_push(move list, item) {
+                let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, item) {
                     |slist|::StringListAppendOutcome::Ok { list as updated } -> updated,
                     |slist|::StringListAppendOutcome::Failed { list as kept } -> kept
-                }
+                };
+                outcome
             }
 
             machine pack_list_range(
@@ -2021,14 +2059,15 @@ machine run_full_workspace(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by limit - index {
-                transition index < limit {
+                let outcome: |slist|::DynamicStringList = match index < limit {
                     false -> destination,
                     true -> {
                         let item_span: |slist|::StringSpanRange = |slist|::list_span(source, index, source_text.length);
                         let pushed: |slist|::DynamicStringList = push_arg_item(move destination, @source_text[item_span.start..item_span.end]);
                         pack_list_range(move pushed, source, source_text, index + 1u64, limit)
                     }
-                }
+                };
+                outcome
             }
 
             machine pack_chunk_files(
@@ -2044,7 +2083,7 @@ machine run_full_workspace(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by limit - slot {
-                transition slot < limit {
+                let outcome: |slist|::DynamicStringList = match slot < limit {
                     false -> destination,
                     true -> {
                         let file_list_index: u64 = indices[slot];
@@ -2052,7 +2091,8 @@ machine run_full_workspace(
                         let pushed: |slist|::DynamicStringList = push_arg_item(move destination, @files_text[item_span.start..item_span.end]);
                         pack_chunk_files(move pushed, files, files_text, indices, slot + 1u64, limit)
                     }
-                }
+                };
+                outcome
             }
 
             machine pack_edition_args(
@@ -2102,7 +2142,7 @@ machine run_changed_check(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096u64) {
+    let outcome: i32 = match |bytes|::buffer_allocate(4096u64) {
         |bytes|::BufferCreateOutcome::Failed -> 1i32,
         |bytes|::BufferCreateOutcome::Ok { buffer as ws_root_buffer } ->
             match |json|::parse_object_string_field_to_buffer(metadata_json, "workspace_root", move ws_root_buffer) {
@@ -2147,7 +2187,8 @@ machine run_changed_check(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_changed_rust_files(
         ws_root: @[u8],
@@ -2161,7 +2202,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: u64 = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> 1u64,
             |bytes|::BufferCreateOutcome::Ok { buffer as anc_buffer } ->
                 match blocks? |changed|::git_merge_base(ws_root, base_rev, move anc_buffer) {
@@ -2251,7 +2292,8 @@ machine run_changed_check(
                         fail_count
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine evaluate_changed_rust_sets(
@@ -2270,7 +2312,7 @@ machine run_changed_check(
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let tr_alloc: |slist|::StringListCreateOutcome = |slist|::list_allocate();
         let un_alloc: |slist|::StringListCreateOutcome = |slist|::list_allocate();
-        transition tr_alloc {
+        let outcome: u64 = match tr_alloc {
             |slist|::StringListCreateOutcome::Failed -> {
                 match un_alloc {
                     |slist|::StringListCreateOutcome::Failed -> {},
@@ -2347,7 +2389,8 @@ machine run_changed_check(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine check_with_members(
             ws_root: @[u8],
@@ -2391,7 +2434,7 @@ machine run_changed_check(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> list,
                 true -> {
                     let next_elem: |json|::JsonArrayStep = |json|::json_array_element_at(array_json, elem.next_position);
@@ -2420,7 +2463,8 @@ machine run_changed_check(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2442,7 +2486,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition index >= items.count {
+        let outcome: u64 = match index >= items.count {
             true -> failures,
             false -> {
                 let slist_raw_text_11: @[u8] = |pages|::as_slice::<u8>(@items.text.run);
@@ -2470,7 +2514,8 @@ machine run_changed_check(
                     failures +| item_fail
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine check_single_rust_file(
@@ -2489,7 +2534,7 @@ machine run_changed_check(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        transition !validate_chunk_arg_utf8_no_nul(relative) {
+        let outcome: u64 = match !validate_chunk_arg_utf8_no_nul(relative) {
             true -> {
                 |stderr|::ErrorConsole::write("fmt: non-UTF-8 Rust path: ");
                 |stderr|::ErrorConsole::write_line(relative);
@@ -2524,7 +2569,8 @@ machine run_changed_check(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine inspect_rust_file_in_packages(
@@ -2544,7 +2590,7 @@ machine run_changed_check(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let ed_list_res: |slist|::StringListCreateOutcome = |slist|::list_allocate();
-        transition ed_list_res {
+        let outcome: u64 = match ed_list_res {
             |slist|::StringListCreateOutcome::Failed -> 1u64,
             |slist|::StringListCreateOutcome::Ok { list as ed_init } -> {
                 let first: |json|::JsonArrayStep = |json|::json_array_first_element(pkgs_json);
@@ -2601,7 +2647,8 @@ machine run_changed_check(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_owning_package_span(
@@ -2616,7 +2663,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition elem.found && elem.item_end <= pkgs_json.length && elem.item_start < elem.item_end {
+        let outcome: |json|::JsonSpan = match elem.found && elem.item_end <= pkgs_json.length && elem.item_start < elem.item_end {
             false -> best_span,
             true -> {
                 let pkg_json: @[u8] = @pkgs_json[elem.item_start..elem.item_end];
@@ -2656,7 +2703,8 @@ machine run_changed_check(
                 let next_elem: |json|::JsonArrayStep = |json|::json_array_element_at(pkgs_json, elem.next_position);
                 find_owning_package_span(pkgs_json, next_elem, members, full_path, next_best_len, next_best_span)
             }
-        }
+        };
+        outcome
     }
 
     machine is_member_pkg_id(
@@ -2666,7 +2714,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(256u64) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(256u64) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as id_buffer } ->
                 match |json|::parse_object_string_field_to_buffer(pkg_json, "id", move id_buffer) {
@@ -2686,7 +2734,8 @@ machine run_changed_check(
                         false
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_nearest_target_editions(
@@ -2706,7 +2755,7 @@ machine run_changed_check(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let targets_span: |json|::JsonSpan = |json|::find_object_field_raw(pkg_json, "targets");
-        transition targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
+        let outcome: u64 = match targets_span.found && targets_span.start <= targets_span.end && targets_span.end <= pkg_json.length {
             false -> blocks? after_targets_check(ws_root, ancestor, relative, full_path, is_tracked, pkg_json, verbose, passthrough, move editions),
             true -> {
                 let targets_json: @[u8] = @pkg_json[targets_span.start..targets_span.end];
@@ -2728,7 +2777,8 @@ machine run_changed_check(
                     move editions
                 )
             }
-        }
+        };
+        outcome
 
         machine sort_and_check(
             ws_root: @[u8],
@@ -2777,7 +2827,7 @@ machine run_changed_check(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition after_targets.count > 0u64 {
+            let outcome: u64 = match after_targets.count > 0u64 {
                 true -> blocks? sort_and_check(ws_root, ancestor, relative, full_path, is_tracked, verbose, passthrough, move after_targets),
                 false ->
                     match |bytes|::buffer_allocate(64u64) {
@@ -2818,7 +2868,8 @@ machine run_changed_check(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine scan_targets(
@@ -2842,7 +2893,7 @@ machine run_changed_check(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
+            let outcome: u64 = match elem.found && elem.item_end <= targets_json.length && elem.item_start < elem.item_end {
                 false -> blocks? after_targets_check(ws_root, ancestor, relative, full_path, is_tracked, pkg_json, verbose, passthrough, move editions),
                 true -> {
                     let target_json: @[u8] = @targets_json[elem.item_start..elem.item_end];
@@ -3012,7 +3063,8 @@ machine run_changed_check(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine compare_depth(
@@ -3022,7 +3074,7 @@ machine run_changed_check(
             comp_right: u64
         ) -> i32
             reaches none {
-            transition exact_left != exact_right {
+            let outcome: i32 = match exact_left != exact_right {
                 true ->
                     match exact_left {
                         true -> 1i32,
@@ -3037,7 +3089,8 @@ machine run_changed_check(
                                 false -> 0i32
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine push_target_edition_and_scan(
@@ -3062,7 +3115,7 @@ machine run_changed_check(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(64u64) {
+            let outcome: u64 = match |bytes|::buffer_allocate(64u64) {
                 |bytes|::BufferCreateOutcome::Failed ->
                     blocks? scan_targets(
                         ws_root,
@@ -3165,7 +3218,8 @@ machine run_changed_check(
                             )
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3184,7 +3238,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |changed|::range_list_allocate() {
+        let outcome: u64 = match |changed|::range_list_allocate() {
             |changed|::RangeListCreateOutcome::Failed -> 1u64,
             |changed|::RangeListCreateOutcome::Ok { list as init_ranges } ->
                 match is_tracked {
@@ -3213,7 +3267,8 @@ machine run_changed_check(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_tracked_ranges(
@@ -3227,7 +3282,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096u64) {
+        let outcome: |changed|::RangeListAppendOutcome = match |bytes|::buffer_allocate(4096u64) {
             |bytes|::BufferCreateOutcome::Failed -> |changed|::RangeListAppendOutcome::Failed { list: move ranges },
             |bytes|::BufferCreateOutcome::Ok { buffer as diff_buffer } -> {
                 let diff_args: [@[u8]; 11] = [
@@ -3261,7 +3316,8 @@ machine run_changed_check(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine load_untracked_range(
@@ -3273,7 +3329,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096u64) {
+        let outcome: |changed|::RangeListAppendOutcome = match |bytes|::buffer_allocate(4096u64) {
             |bytes|::BufferCreateOutcome::Failed -> |changed|::RangeListAppendOutcome::Failed { list: move ranges },
             |bytes|::BufferCreateOutcome::Ok { buffer as file_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact(full_path, move file_buffer) {
@@ -3298,7 +3354,8 @@ machine run_changed_check(
                         |changed|::RangeListAppendOutcome::Failed { list: move ranges }
                     }
                 }
-        }
+        };
+        outcome
 
         machine count_lines_slice(
             text: @[u8]
@@ -3314,7 +3371,7 @@ machine run_changed_check(
                 requires start <= text.length
                 reaches none
                 terminates by text.length - start {
-                transition start >= text.length {
+                let outcome: u64 = match start >= text.length {
                     true -> count,
                     false -> {
                         let raw_nl: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -3330,7 +3387,8 @@ machine run_changed_check(
                             false -> count +| 1u64
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -3350,7 +3408,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition edition_index >= editions.count {
+        let outcome: u64 = match edition_index >= editions.count {
             true -> failures,
             false -> {
                 let slist_raw_text_23: @[u8] = |pages|::as_slice::<u8>(@editions.text.run);
@@ -3361,7 +3419,8 @@ machine run_changed_check(
                 let ed_fail: u64 = blocks? run_one_file_edition(ws_root, full_path, ranges, edition, verbose, passthrough);
                 blocks? run_file_editions(ws_root, full_path, ranges, editions, edition_index + 1u64, verbose, passthrough, failures +| ed_fail)
             }
-        }
+        };
+        outcome
     }
 
     machine run_one_file_edition(
@@ -3377,7 +3436,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition passthrough.count > 119u64 {
+        let outcome: u64 = match passthrough.count > 119u64 {
             true -> {
                 |stderr|::ErrorConsole::write_line("fmt: passthrough arguments exceed OS argument limit");
                 1u64
@@ -3397,7 +3456,7 @@ machine run_changed_check(
                 mutable spawn_arena: |slist|::SpawnArgArena;
                 let arena_ok: bool8 = |slist|::spawn_arena_from_list(@packed_args, @mutable spawn_arena);
                 |slist|::list_release(move packed_args);
-                transition arena_ok {
+                match arena_ok {
                     false -> 1u64,
                     true -> {
                         let args: [@[u8]; 127] = [
@@ -3566,7 +3625,8 @@ machine run_changed_check(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_single_item(
             list: |slist|::DynamicStringList,
@@ -3575,10 +3635,11 @@ machine run_changed_check(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            match |slist|::list_push(move list, item) {
+            let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, item) {
                 |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
                 |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
-            }
+            };
+            outcome
         }
 
         machine pack_single_pass(
@@ -3593,14 +3654,15 @@ machine run_changed_check(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by limit - index {
-            transition index < limit {
+            let outcome: |slist|::DynamicStringList = match index < limit {
                 false -> output_destination,
                 true -> {
                     let span_bounds: |slist|::StringSpanRange = |slist|::list_span(source_input, index, src_text.length);
                     let pushed: |slist|::DynamicStringList = push_single_item(move output_destination, @src_text[span_bounds.start..span_bounds.end]);
                     pack_single_pass(move pushed, source_input, src_text, index + 1u64, limit)
                 }
-            }
+            };
+            outcome
         }
 
         machine pack_single_args(
@@ -3635,7 +3697,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: u64 = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> 1u64,
             |bytes|::BufferCreateOutcome::Ok { buffer as anc_buffer } ->
                 match blocks? |changed|::git_merge_base(ws_root, base_rev, move anc_buffer) {
@@ -3717,7 +3779,8 @@ machine run_changed_check(
                         failures
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine evaluate_changed_omega_sets(
@@ -3731,7 +3794,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |slist|::list_allocate() {
+        let outcome: u64 = match |slist|::list_allocate() {
             |slist|::StringListCreateOutcome::Failed -> 1u64,
             |slist|::StringListCreateOutcome::Ok { list as init_list } ->
                 match split_nul_into_list(tracked_nul, move init_list) {
@@ -3772,7 +3835,8 @@ machine run_changed_check(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_omg_loop(
@@ -3788,7 +3852,7 @@ machine run_changed_check(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition index >= paths.count {
+        let outcome: u64 = match index >= paths.count {
             true -> failures,
             false -> {
                 let list_raw_text_20: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
@@ -3802,7 +3866,8 @@ machine run_changed_check(
                 };
                 blocks? check_omg_loop(ws_root, omega_bin, paths, index + 1u64, verbose, failures +| item_fail)
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_omg(
@@ -3817,7 +3882,7 @@ machine run_changed_check(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-        transition |bytes|::buffer_allocate(1024u64) {
+        let outcome: u64 = match |bytes|::buffer_allocate(1024u64) {
             |bytes|::BufferCreateOutcome::Failed -> 1u64,
             |bytes|::BufferCreateOutcome::Ok { buffer as pbuf } ->
                 match |bytes|::path_join_to_buffer(move pbuf, ws_root, relative, is_win) {
@@ -3929,7 +3994,8 @@ machine run_changed_check(
                         fail_cnt
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -4018,7 +4084,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |core_wait|::WaitWake + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_base && base_index < arguments.count {
+        let outcome: i32 = match has_base && base_index < arguments.count {
             true -> {
                 let list_raw_text_23: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
                 let list_full_text_23: @[u8] = @list_raw_text_23[0..|bytes|::min_u64(arguments.text.length, list_raw_text_23.length)];
@@ -4027,7 +4093,8 @@ public machine run_cli(
                 blocks? execute_fmt(repo_path, check, true, list_item_view_23, verbose, passthrough)
             },
             false -> blocks? execute_fmt(repo_path, check, false, "", verbose, passthrough)
-        }
+        };
+        outcome
     }
 
     machine parse_args(
@@ -4046,7 +4113,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates by arguments.count - index {
-        transition index >= arguments.count {
+        let outcome: ParseArgsOutcome = match index >= arguments.count {
             true -> ParseArgsOutcome { code: 0i32, passthrough: move passthrough },
             false -> {
                 let list_raw_text_24: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -4156,7 +4223,8 @@ public machine run_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine copy_rest(
             arguments: @|slist|::DynamicStringList,
@@ -4168,7 +4236,7 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: ParseArgsOutcome = match index >= arguments.count {
                 true -> ParseArgsOutcome { code: 0i32, passthrough: move passthrough },
                 false -> {
                     let list_raw_text_25: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -4180,7 +4248,8 @@ public machine run_cli(
                         |slist|::StringListAppendOutcome::Failed { list as failed_bytes_buffer } -> copy_rest(arguments, index + 1u64, move failed_bytes_buffer)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4197,7 +4266,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |core_wait|::WaitWake + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(65536u64) {
+        let outcome: i32 = match |bytes|::buffer_allocate(65536u64) {
             |bytes|::BufferCreateOutcome::Failed -> 1i32,
             |bytes|::BufferCreateOutcome::Ok { buffer as meta_buffer } ->
                 match blocks? fetch_cargo_metadata(repository_root, move meta_buffer) {
@@ -4217,6 +4286,7 @@ public machine run_cli(
                         code
                     }
                 }
-        }
+        };
+        outcome
     }
 }

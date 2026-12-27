@@ -17,7 +17,7 @@ machine is_pure_const(
 machine invert_int_compare(
     kind: u8
 ) -> u8 {
-    match kind {
+    transition kind {
         |am|::OP_I32_EQ -> |am|::OP_I32_NE,
         |am|::OP_I32_NE -> |am|::OP_I32_EQ,
         |am|::OP_I32_LT_S -> |am|::OP_I32_GE_S,
@@ -53,12 +53,13 @@ machine compact_step_loop(
     requires read_off <= op_count
     requires written <= read_off
     ensures result <= op_count
-    terminates by op_count - read_off {
-    transition read_off >= op_count {
+    terminates by op_count - read_off
+{
+    let outcome: u64 = match read_off >= op_count {
         true -> written,
         false -> {
             let current: |am|::WasmOp = ops[read_off];
-            transition written == 0u64 {
+            match written == 0u64 {
                 true -> {
                     ops[0u64] = current;
                     compact_step_loop(ops, op_count, local_count, read_off + 1u64, 1u64)
@@ -69,7 +70,7 @@ machine compact_step_loop(
                     let same_local: bool8 = prev.imm_u32 == current.imm_u32;
                     let valid_prev_local: bool8 = prev.imm_u32 < local_count;
                     let inverted_cmp: u8 = invert_int_compare(prev.kind);
-                    transition {
+                    match {
                         current.kind == |am|::OP_I32_EQZ && inverted_cmp != prev.kind -> {
                             ops[prev_idx] = |am|::wasm_op_simple(inverted_cmp);
                             compact_step_loop(ops, op_count, local_count, read_off + 1u64, written)
@@ -115,13 +116,14 @@ machine compact_step_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sign_extend_i32_to_u64(
     value: u32
 ) -> u64 {
-    match (value & 0x80000000u32) != 0u32 {
+    transition (value & 0x80000000u32) != 0u32 {
         true -> (value as u64) | 0xFFFFFFFF00000000u64,
         false -> value as u64
     }
@@ -160,7 +162,7 @@ machine is_local_op(
 machine sat_inc_u32(
     value: u32
 ) -> u32 {
-    match value == 0xFFFFFFFFu32 {
+    transition value == 0xFFFFFFFFu32 {
         true -> value,
         false -> value + 1u32
     }
@@ -178,14 +180,15 @@ machine reset_slots_loop(
     index: u64
 )
     requires total_locals <= slots.length && index <= total_locals
-    terminates by total_locals - index {
-    transition index >= total_locals {
+    terminates by total_locals - index
+{
+    match index >= total_locals {
         true -> {},
         false -> {
             slots[index] = LocalPropSlot { read_safe: true, remap: 0xFFFFFFFFu32, .. };
             reset_slots_loop(slots, total_locals, index + 1u64)
         }
-    }
+    };
 }
 
 machine scope_contains_loop(
@@ -195,15 +198,17 @@ machine scope_contains_loop(
     index: u64
 ) -> bool8
     requires stack_len <= scope_stack.length && index <= stack_len
-    terminates by stack_len - index {
-    transition index >= stack_len {
+    terminates by stack_len - index
+{
+    let outcome: bool8 = match index >= stack_len {
         true -> false,
         false ->
             match scope_stack[index] == target {
                 true -> true,
                 false -> scope_contains_loop(scope_stack, stack_len, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_const_locals_loop(
@@ -223,14 +228,15 @@ machine scan_const_locals_loop(
         && stack_len >= 1u64
         && stack_len <= scope_stack.length
         && index <= op_count
-    terminates by op_count - index {
-    transition index >= op_count {
+    terminates by op_count - index
+{
+    let outcome: bool8 = match index >= op_count {
         true -> true,
         false -> {
             let op: |am|::WasmOp = ops[index];
             let current_scope: u32 = scope_stack[stack_len - 1u64];
             let is_open: bool8 = op.kind == |am|::OP_BLOCK || op.kind == |am|::OP_LOOP || op.kind == |am|::OP_IF;
-            transition {
+            match {
                 is_open ->
                     match stack_len >= scope_stack.length {
                         true -> false,
@@ -285,7 +291,8 @@ machine scan_const_locals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_local_access(
@@ -299,9 +306,10 @@ machine record_local_access(
     stack_len: u64,
     current_scope: u32
 )
-    requires index < ops.length && total_locals <= slots.length && stack_len <= scope_stack.length {
+    requires index < ops.length && total_locals <= slots.length && stack_len <= scope_stack.length
+{
     let local_idx: u64 = op.imm_u32 as u64;
-    transition !is_local_op(op.kind) || local_idx < param_count || local_idx >= total_locals {
+    match !is_local_op(op.kind) || local_idx < param_count || local_idx >= total_locals {
         true -> {},
         false -> {
             let slot: LocalPropSlot = slots[local_idx];
@@ -309,7 +317,7 @@ machine record_local_access(
                 true -> {
                     let count: u32 = sat_inc_u32(slot.write_count);
                     slots[local_idx].write_count = count;
-                    transition count == 1u32 && index > 0u64 && is_pure_const(ops[index - 1u64].kind) {
+                    match count == 1u32 && index > 0u64 && is_pure_const(ops[index - 1u64].kind) {
                         true -> {
                             slots[local_idx].has_const = true;
                             slots[local_idx].const_op = ops[index - 1u64];
@@ -339,7 +347,7 @@ machine record_local_access(
                     }
             }
         }
-    }
+    };
 }
 
 machine mark_propagatable_loop(
@@ -351,8 +359,9 @@ machine mark_propagatable_loop(
     any_found: bool8
 ) -> bool8
     requires total_locals <= slots.length && op_count <= dead_mask.length && index <= total_locals
-    terminates by total_locals - index {
-    transition index >= total_locals {
+    terminates by total_locals - index
+{
+    let outcome: bool8 = match index >= total_locals {
         true -> any_found,
         false -> {
             let slot: LocalPropSlot = slots[index];
@@ -367,7 +376,8 @@ machine mark_propagatable_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_dead_mask_loop(
@@ -376,14 +386,15 @@ machine zero_dead_mask_loop(
     index: u64
 )
     requires op_count <= dead_mask.length && index <= op_count
-    terminates by op_count - index {
-    transition index >= op_count {
+    terminates by op_count - index
+{
+    match index >= op_count {
         true -> {},
         false -> {
             dead_mask[index] = false;
             zero_dead_mask_loop(dead_mask, op_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine rewrite_propagated_loop(
@@ -397,8 +408,9 @@ machine rewrite_propagated_loop(
 ) -> u64
     requires op_count <= ops.length && op_count <= dead_mask.length && total_locals <= slots.length && read_off <= op_count && written <= read_off
     ensures result <= op_count
-    terminates by op_count - read_off {
-    transition read_off >= op_count {
+    terminates by op_count - read_off
+{
+    let outcome: u64 = match read_off >= op_count {
         true -> written,
         false ->
             match dead_mask[read_off] {
@@ -418,7 +430,8 @@ machine rewrite_propagated_loop(
                     rewrite_propagated_loop(ops, dead_mask, slots, op_count, total_locals, read_off + 1u64, written + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine propagate_constant_locals_in_place(
@@ -431,16 +444,17 @@ machine propagate_constant_locals_in_place(
     dead_mask: @mutable [bool8]
 ) -> LocalPassOutcome
     requires op_count <= ops.length && param_count <= total_locals && total_locals <= slots.length && scope_stack.length >= 1u64 && op_count <= dead_mask.length
-    ensures result.ops_count <= op_count {
+    ensures result.ops_count <= op_count
+{
     reset_slots_loop(slots, total_locals, 0u64);
     scope_stack[0u64] = 0u32;
     let scanned_ok: bool8 = scan_const_locals_loop(@ops[..], op_count, param_count, total_locals, slots, scope_stack, 1u64, 1u32, 0u64);
-    transition !scanned_ok {
+    let outcome: LocalPassOutcome = match !scanned_ok {
         true -> LocalPassOutcome { changed: false, ops_count: op_count },
         false -> {
             zero_dead_mask_loop(dead_mask, op_count, 0u64);
             let any_prop: bool8 = mark_propagatable_loop(slots, dead_mask, op_count, total_locals, param_count, false);
-            transition !any_prop {
+            match !any_prop {
                 true -> LocalPassOutcome { changed: false, ops_count: op_count },
                 false -> {
                     let next_count: u64 = rewrite_propagated_loop(ops, @dead_mask[..], @slots[..], op_count, total_locals, 0u64, 0u64);
@@ -448,7 +462,8 @@ machine propagate_constant_locals_in_place(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_read_counts_loop(
@@ -457,14 +472,15 @@ machine zero_read_counts_loop(
     index: u64
 )
     requires total_locals <= slots.length && index <= total_locals
-    terminates by total_locals - index {
-    transition index >= total_locals {
+    terminates by total_locals - index
+{
+    match index >= total_locals {
         true -> {},
         false -> {
             slots[index].read_count = 0u32;
             zero_read_counts_loop(slots, total_locals, index + 1u64)
         }
-    }
+    };
 }
 
 machine count_local_reads_loop(
@@ -475,8 +491,9 @@ machine count_local_reads_loop(
     index: u64
 )
     requires op_count <= ops.length && total_locals <= slots.length && index <= op_count
-    terminates by op_count - index {
-    transition index >= op_count {
+    terminates by op_count - index
+{
+    match index >= op_count {
         true -> {},
         false -> {
             let op: |am|::WasmOp = ops[index];
@@ -490,7 +507,7 @@ machine count_local_reads_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine eliminate_dead_writes_loop(
@@ -505,8 +522,9 @@ machine eliminate_dead_writes_loop(
 ) -> LocalPassOutcome
     requires op_count <= ops.length && total_locals <= slots.length && read_off <= op_count && written <= read_off
     ensures result.ops_count <= op_count
-    terminates by op_count - read_off {
-    transition read_off >= op_count {
+    terminates by op_count - read_off
+{
+    let outcome: LocalPassOutcome = match read_off >= op_count {
         true -> LocalPassOutcome { changed: changed, ops_count: written },
         false -> {
             let current: |am|::WasmOp = ops[read_off];
@@ -519,7 +537,7 @@ machine eliminate_dead_writes_loop(
                     is_pure_const(prev.kind) || (prev.kind == |am|::OP_LOCAL_GET && (prev.imm_u32 as u64) < total_locals)
                 }
             };
-            transition {
+            match {
                 current.kind == |am|::OP_LOCAL_TEE && is_unread_local ->
                     eliminate_dead_writes_loop(ops, op_count, param_count, total_locals, slots, read_off + 1u64, written, true),
                 drop_prev_and_set -> eliminate_dead_writes_loop(ops, op_count, param_count, total_locals, slots, read_off + 1u64, written - 1u64, true),
@@ -529,7 +547,8 @@ machine eliminate_dead_writes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine optimize_locals_step(
@@ -547,7 +566,8 @@ machine optimize_locals_step(
         && total_locals <= slots.length
         && scope_stack.length >= 1u64
         && op_count <= dead_mask.length
-    ensures result.ops_count <= op_count {
+    ensures result.ops_count <= op_count
+{
     let prop: LocalPassOutcome = propagate_constant_locals_in_place(ops, op_count, param_count, total_locals, slots, scope_stack, dead_mask);
     let after_compact: u64 = compact_step_loop(ops, prop.ops_count, total_locals as u32, 0u64, 0u64);
     zero_read_counts_loop(slots, total_locals, 0u64);
@@ -564,8 +584,9 @@ machine reset_used_remap_loop(
     index: u64
 )
     requires param_count <= total_locals && total_locals <= 0xFFFFFFFFu64 && total_locals <= slots.length && index <= total_locals
-    terminates by total_locals - index {
-    transition index >= total_locals {
+    terminates by total_locals - index
+{
+    match index >= total_locals {
         true -> {},
         false -> {
             let initial_remap: u32 = match index < param_count {
@@ -576,7 +597,7 @@ machine reset_used_remap_loop(
             slots[index].remap = initial_remap;
             reset_used_remap_loop(slots, total_locals, param_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine mark_used_locals_loop(
@@ -587,8 +608,9 @@ machine mark_used_locals_loop(
     index: u64
 )
     requires op_count <= ops.length && total_locals <= slots.length && index <= op_count
-    terminates by op_count - index {
-    transition index >= op_count {
+    terminates by op_count - index
+{
+    match index >= op_count {
         true -> {},
         false -> {
             let op: |am|::WasmOp = ops[index];
@@ -601,7 +623,7 @@ machine mark_used_locals_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_local_remap_loop(
@@ -621,8 +643,9 @@ machine build_local_remap_loop(
         && offset <= locals_count
         && kept <= offset
     ensures result <= locals_count
-    terminates by locals_count - offset {
-    transition offset >= locals_count {
+    terminates by locals_count - offset
+{
+    let outcome: u64 = match offset >= locals_count {
         true -> kept,
         false -> {
             let old_idx: u64 = param_count + offset;
@@ -636,7 +659,8 @@ machine build_local_remap_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_local_ops_loop(
@@ -647,8 +671,9 @@ machine remap_local_ops_loop(
     index: u64
 )
     requires op_count <= ops.length && total_locals <= slots.length && index <= op_count
-    terminates by op_count - index {
-    transition index >= op_count {
+    terminates by op_count - index
+{
+    match index >= op_count {
         true -> {},
         false -> {
             let op: |am|::WasmOp = ops[index];
@@ -667,7 +692,7 @@ machine remap_local_ops_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine optimize_locals_body(
@@ -691,7 +716,8 @@ machine optimize_locals_body(
         && total_locals <= slots.length
         && scope_stack.length >= 1u64
         && op_count <= dead_mask.length
-    ensures result.ops_count <= op_count && result.locals_count <= locals_count {
+    ensures result.ops_count <= op_count && result.locals_count <= locals_count
+{
     // As in optimize_function_locals, allow one further pass when the
     // first exposes new opportunities. Both passes only shrink the body.
     let first: LocalPassOutcome = optimize_locals_step(body, op_count, param_count, total_locals, slots, scope_stack, dead_mask);
@@ -734,13 +760,14 @@ public machine optimize_function_locals_slice_in_place(
         && op_count <= ops.length - ops_start
         && locals_start <= locals_pool.length
         && locals_count <= locals_pool.length - locals_start
-    ensures result.ops_count <= op_count && result.locals_count <= locals_count {
-    transition {
+    ensures result.ops_count <= op_count && result.locals_count <= locals_count
+{
+    let outcome: LocalOptResult = match {
         op_count == 0u64 || param_count > 0xFFFFFFFFu64 || locals_count > 0xFFFFFFFFu64 - param_count ->
             LocalOptResult { ops_count: op_count, locals_count: locals_count },
         _ -> {
             let total_locals: u64 = param_count + locals_count;
-            transition total_locals == 0u64 || total_locals > slots.length || scope_stack.length == 0u64 || op_count > dead_mask.length {
+            match total_locals == 0u64 || total_locals > slots.length || scope_stack.length == 0u64 || op_count > dead_mask.length {
                 true -> LocalOptResult { ops_count: op_count, locals_count: locals_count },
                 false ->
                     optimize_locals_body(
@@ -757,7 +784,8 @@ public machine optimize_function_locals_slice_in_place(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compact `ops[start .. start + op_count)` in place and return the compacted op count.
@@ -769,7 +797,8 @@ public machine compact_wasm_body_slice_in_place(
 ) -> u64
     requires start <= ops.length
     requires op_count <= ops.length - start
-    ensures result <= op_count {
+    ensures result <= op_count
+{
     compact_step_loop(@mutable ops[start..start + op_count], op_count, local_count, 0u64, 0u64)
 }
 
@@ -780,6 +809,7 @@ public machine compact_wasm_body_in_place(
     local_count: u32
 ) -> u64
     requires op_count <= ops.length
-    ensures result <= op_count {
+    ensures result <= op_count
+{
     compact_step_loop(ops, op_count, local_count, 0u64, 0u64)
 }

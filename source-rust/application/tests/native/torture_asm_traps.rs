@@ -204,10 +204,10 @@ requires base <= 1000u64
 }
 
 public machine main() crashes? Trap {
-    transition verify_pressure(42u64) {
+    match verify_pressure(42u64) {
         true -> ok(),
         false -> bad()
-    }
+    };
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -308,10 +308,10 @@ crashes? Trap
 }
 
 public machine main() terminates? crashes? Trap {
-    transition verify_flags_and_interleaving(100u64, 200u64, -50i64) {
+    match verify_flags_and_interleaving(100u64, 200u64, -50i64) {
         true -> ok(),
         false -> bad()
-    }
+    };
     machine ok() {}
     machine bad() crashes Trap { crash Trap; }
 }

@@ -22,19 +22,22 @@ public data SubstitutionCreateOutcome {
 
 public machine substitution_create(
 ) -> SubstitutionCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SubstitutionCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SubstitutionCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ids } -> SubstitutionCreateOutcome::Ok {
                 bindings: Substitution { active: false, limit: 0u64, ids: move ids }
             }
-    }
+    };
+    outcome
 }
 
 public machine substitution_release(
     bindings: Substitution
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { active as _, limit as _, ids } = move bindings;
     |dyn|::release::<u32>(move ids);
 }
@@ -59,7 +62,8 @@ public machine bind(
     spec_id: u32,
     bindings: @mutable Substitution
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     bind_into(resolved, typed, prepared, spec_id, spec_id, bindings)
 }
 
@@ -71,20 +75,21 @@ public machine bind_into(
     destination_id: u32,
     bindings: @mutable Substitution
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let destination: u64 = destination_id as u64;
     let id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
     bindings.active = true;
     bindings.limit = 0;
-    transition {
+    match {
         destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id >(prepared.specs.count as u64) || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES -> {},
         |pside|::spec_arg_count_get(@prepared.specs, id - 1) == 0 -> {
             bindings.active = false;
         },
         !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, count) -> {},
         _ -> project(resolved, typed, prepared, id - 1, destination - 1, 0, count, bindings)
-    }
+    };
 }
 
 const INLINE_GENERIC_ARGS: u64 = 32;
@@ -100,11 +105,12 @@ public machine applied_type(
     destination_id: u32,
     declared: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let destination: u64 = destination_id as u64;
     let id: u64 = spec_id as u64;
     let count: u64 = typed.pool.count as u64;
-    transition {
+    let outcome: u32 = match {
         destination == 0 || destination > prepared.specs.count as u64 || destination > |pside|::MAX_SPECS || id == 0 || id > prepared.specs.count as u64 || id > |pside|::MAX_SPECS || count > |tside|::MAX_TYPES ->
             |tside|::TYPE_NONE,
         |pside|::spec_arg_count_get(@prepared.specs, id - 1) == 0 -> declared,
@@ -112,7 +118,7 @@ public machine applied_type(
         _ -> {
             mutable rows: [|type_rows|::TypeRow; |type_rows|::SMALL_TYPE_ROWS];
             mutable width: u64 = 0u64;
-            transition |type_rows|::set_image(@mutable rows[..], declared, declared) && mark(
+            match |type_rows|::set_image(@mutable rows[..], declared, declared) && mark(
                     resolved,
                     @typed.pool,
                     @mutable rows[..],
@@ -124,7 +130,7 @@ public machine applied_type(
                     let first: u32 = |type_rows|::next_higher(@rows[..], 0);
                     // Marking already visits every application. Size one
                     // argument window for the widest row in this closure.
-                    transition width <= INLINE_GENERIC_ARGS {
+                    match width <= INLINE_GENERIC_ARGS {
                         true -> {
                             mutable mapped: [u32; INLINE_GENERIC_ARGS];
                             close(
@@ -168,7 +174,8 @@ public machine applied_type(
                 false -> bound_type(resolved, typed, prepared, spec_id, destination_id, declared)
             }
         }
-    }
+    };
+    outcome
 
     machine bound_type(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -178,8 +185,9 @@ public machine applied_type(
         destination_id: u32,
         declared: u32
     ) -> u32
-        reaches |vm|::OsPageMemory {
-        transition substitution_create() {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: u32 = match substitution_create() {
             SubstitutionCreateOutcome::Failed -> |tside|::TYPE_NONE,
             SubstitutionCreateOutcome::Ok { bindings as created } -> {
                 mutable bindings: Substitution = move created;
@@ -188,7 +196,8 @@ public machine applied_type(
                 substitution_release(move bindings);
                 result
             }
-        }
+        };
+        outcome
     }
 
     machine mark(
@@ -199,9 +208,10 @@ public machine applied_type(
         width: @mutable u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (current as u64) -| 1;
-        transition {
+        let outcome: bool8 = match {
             current == 0 -> true,
             remaining == 0 || slot >= |tside|::MAX_TYPES -> false,
             is_wrapper(|tside|::pool_kind_get(pool, slot)) && !mark_child(rows, slot, |tside|::pool_data_a_get(pool, slot)) -> false,
@@ -210,7 +220,8 @@ public machine applied_type(
                 let next: u32 = |type_rows|::next_lower(@rows[..], current);
                 mark(resolved, pool, rows, next, width, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 
     // A child precedes its parent. Any other order has no image.
@@ -231,7 +242,8 @@ public machine applied_type(
         width: @mutable u64,
         slot: u64
     ) -> bool8
-        requires slot < |tside|::MAX_TYPES {
+        requires slot < |tside|::MAX_TYPES
+    {
         let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
         match count > $width {
             true -> {
@@ -249,13 +261,15 @@ public machine applied_type(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= pool.args.length || index >= pool.args_count as u64 -> false,
             !mark_child(rows, parent, |tside|::pool_args_get(pool, index)) -> false,
             _ -> mark_arguments(pool, rows, parent, index + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 
     machine close(
@@ -272,9 +286,10 @@ public machine applied_type(
         mapped: @mutable [u32]
     ) -> u32
         requires limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (current as u64) -| 1;
-        transition {
+        let outcome: u32 = match {
             current == 0 -> |type_rows|::image(@rows[..], declared),
             remaining == 0 || slot >= limit || slot >= |tside|::MAX_TYPES -> |tside|::TYPE_NONE,
             _ -> {
@@ -284,7 +299,7 @@ public machine applied_type(
                     applies_data(resolved, @typed.pool, slot) -> close_data(resolved, @typed.pool, @rows[..], slot, mapped),
                     _ -> childless_image(resolved, typed, prepared, spec, destination, slot, limit)
                 };
-                transition |type_rows|::set_image(rows, current, image) {
+                match |type_rows|::set_image(rows, current, image) {
                     true -> {
                         let next: u32 = |type_rows|::next_higher(@rows[..], current);
                         close(resolved, typed, prepared, spec, destination, limit, rows, next, declared, remaining - 1, mapped)
@@ -292,7 +307,8 @@ public machine applied_type(
                     false -> |tside|::TYPE_NONE
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine close_data(
@@ -302,10 +318,11 @@ public machine applied_type(
         slot: u64,
         mapped: @mutable [u32]
     ) -> u32
-        requires slot < |tside|::MAX_TYPES {
+        requires slot < |tside|::MAX_TYPES
+    {
         let declared: u64 = |tside|::pool_data_b_get(pool, slot) as u64;
         let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
-        transition {
+        let selected_outcome: u32 = match {
             count == 0 -> (slot + 1) as u32,
             declared > pool.args.length || count > pool.args.length - declared -> |tside|::TYPE_NONE,
             count > mapped.length -> |tside|::TYPE_NONE,
@@ -313,7 +330,8 @@ public machine applied_type(
                 let outcome: MappedArgsOutcome = map_rows(pool, rows, declared, count, 0, true, mapped);
                 mapped_instance(resolved, pool, |tside|::pool_data_a_get(pool, slot), (slot + 1) as u32, outcome, @mapped[0..count])
             }
-        }
+        };
+        selected_outcome
     }
 
     machine map_rows(
@@ -326,13 +344,14 @@ public machine applied_type(
         mapped: @mutable [u32]
     ) -> MappedArgsOutcome
         requires offset <= count && count <= mapped.length && declared <= pool.args.length && count <= pool.args.length - declared
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: MappedArgsOutcome = match offset < count {
             false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
             true -> {
                 let argument: u32 = |tside|::pool_args_get(pool, declared + offset);
                 let image: u32 = |type_rows|::image(rows, argument);
-                transition image == |tside|::TYPE_NONE {
+                match image == |tside|::TYPE_NONE {
                     true -> MappedArgsOutcome { valid: false, unchanged: false },
                     false -> {
                         mapped[offset] = image;
@@ -340,7 +359,8 @@ public machine applied_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -364,8 +384,9 @@ machine wrapper_image(
     slot: u64,
     child: u32
 ) -> u32
-    requires slot < |tside|::MAX_TYPES {
-    transition {
+    requires slot < |tside|::MAX_TYPES
+{
+    let outcome: u32 = match {
         child == |tside|::TYPE_NONE -> |tside|::TYPE_NONE,
         child == |tside|::pool_data_a_get(pool, slot) -> (slot + 1) as u32,
         _ -> {
@@ -376,13 +397,14 @@ machine wrapper_image(
                 |tside|::pool_data_b_get(pool, slot),
                 |tside|::pool_data_c_get(pool, slot)
             );
-            transition {
+            match {
                 found != |tside|::TYPE_NONE -> found,
                 |tside|::pool_kind_get(pool, slot) == |tside|::TY_KIND_REFERENCE && is_erased_instance(resolved, pool, child) -> (slot + 1) as u32,
                 _ -> |tside|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine applies_data(
@@ -390,13 +412,15 @@ machine applies_data(
     pool: @|tside|::TypePool,
     slot: u64
 ) -> bool8
-    requires slot < |tside|::MAX_TYPES {
+    requires slot < |tside|::MAX_TYPES
+{
     let owner: u64 = |tside|::pool_data_a_get(pool, slot) as u64;
-    transition {
+    let outcome: bool8 = match {
         |tside|::pool_kind_get(pool, slot) != |tside|::TY_KIND_GENERIC_INSTANCE -> false,
         owner == 0 || owner > |rside|::MAX_SYMBOLS || owner > resolved.symbol_count as u64 -> false,
         _ -> |rside|::symbol_kind_get(resolved, owner - 1) == |rside|::KIND_DATA
-    }
+    };
+    outcome
 }
 
 // Pool rows refer to previously interned children. A zero image for an
@@ -413,8 +437,9 @@ machine project(
 )
     requires slot <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
     reaches |vm|::OsPageMemory
-    terminates by limit - slot {
-    transition slot < limit {
+    terminates by limit - slot
+{
+    match slot < limit {
         false -> {},
         true -> {
             let owner: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
@@ -426,7 +451,7 @@ machine project(
             // Growth can relocate the backing pages. Check the fresh view
             // before publishing this image or advancing the visible prefix.
             let ids_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable bindings.ids);
-            transition limit <= ids_mut.length {
+            match limit <= ids_mut.length {
                 false -> {
                     bindings.limit = 0u64;
                 },
@@ -437,7 +462,7 @@ machine project(
                 }
             }
         }
-    }
+    };
 }
 
 // These images do not depend on the image of another pool row.
@@ -450,15 +475,16 @@ machine childless_image(
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot < limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS {
+    requires slot < limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+{
     let kind: u8 = |tside|::pool_kind_get(@typed.pool, slot);
     let first: u32 = |tside|::pool_data_a_get(@typed.pool, slot);
-    transition {
+    let outcome: u32 = match {
         kind == |tside|::TY_KIND_GENERIC_PARAM ->
             |pside|::argument_type(@prepared.specs, argument_position(resolved, @prepared.specs, spec, first), |tside|::sym_types_slice(typed)),
         kind == |tside|::TY_KIND_GENERIC_INSTANCE -> {
             let owner: u64 = first as u64;
-            transition {
+            match {
                 owner == 0 || owner > |rside|::MAX_SYMBOLS || owner >(resolved.symbol_count as u64) -> |tside|::TYPE_NONE,
                 |tside|::boolean_family(resolved, first) -> boolean_image(resolved, typed, prepared, spec, slot),
                 |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_CONFORMANCE || |rside|::type_parameters_get(resolved, owner - 1).count != |tside|::pool_data_c_get(@typed.pool, slot) ->
@@ -482,7 +508,8 @@ machine childless_image(
         kind == |tside|::TY_KIND_INPUT_INDEX || kind == |tside|::TY_KIND_CONST_INTEGER || kind == |tside|::TY_KIND_BOOL || kind == |tside|::TY_KIND_INT || kind == |tside|::TY_KIND_POLICY_INTEGER || kind == |tside|::TY_KIND_FLOAT || kind == |tside|::TY_KIND_STR || kind == |tside|::TY_KIND_UNIT || kind == |tside|::TY_KIND_NEVER || kind == |tside|::TY_KIND_DATA || kind == |tside|::TY_KIND_MACHINE || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_ATOMIC ->
             (slot + 1) as u32,
         _ -> |tside|::TYPE_NONE
-    }
+    };
+    outcome
 }
 
 // The static width belongs to the source specialization, even when
@@ -495,13 +522,14 @@ machine boolean_image(
     spec: u64,
     slot: u64
 ) -> u32
-    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES {
+    requires spec < |pside|::MAX_SPECS && slot < |tside|::MAX_TYPES
+{
     let start: u64 = |tside|::pool_data_b_get(@typed.pool, slot) as u64;
-    transition {
+    let outcome: u32 = match {
         |tside|::pool_data_c_get(@typed.pool, slot) != 1 || start >= typed.pool.args_count as u64 || start >= typed.pool.args.length -> |tside|::TYPE_NONE,
         _ -> {
             let argument: u32 = |tside|::pool_args_get(@typed.pool, start);
-            transition |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+            match |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
                 true -> {
                     let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
                     let position: u64 = argument_position(resolved, @prepared.specs, spec, binder);
@@ -518,7 +546,8 @@ machine boolean_image(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A provider application has no runtime layout. In a call result its
@@ -534,7 +563,8 @@ machine implementation_image(
     candidate: u64,
     limit: u64
 ) -> u32
-    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS {
+    requires source < limit && candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
+{
     let kinds: @[u8] = |tside|::pool_kind_slice(@typed.pool);
     let data_a: @[u32] = |tside|::pool_data_a_slice(@typed.pool);
     let data_b: @[u32] = |tside|::pool_data_b_slice(@typed.pool);
@@ -577,8 +607,9 @@ machine implementation_image(
         limit: u64
     ) -> u32
         requires candidate <= limit && limit <= |tside|::MAX_TYPES && spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-        terminates by limit - candidate {
-        transition candidate < limit {
+        terminates by limit - candidate
+    {
+        let outcome: u32 = match candidate < limit {
             false -> |tside|::TYPE_NONE,
             true -> {
                 let c_kind: u8 = match candidate < kinds.length {
@@ -597,7 +628,7 @@ machine implementation_image(
                     true -> data_b[candidate] as u64,
                     false -> 0u64
                 };
-                transition {
+                match {
                     c_kind == src_kind && c_a == src_a && c_c == src_c && matching_indices(resolved, typed, prepared, args, spec, destination, src_b, c_b, src_c as u64) ->
                         (candidate + 1) as u32,
                     spec == destination -> |tside|::TYPE_NONE,
@@ -622,7 +653,8 @@ machine implementation_image(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -642,29 +674,28 @@ machine provider_argument(
     spec: u64,
     argument: u32
 ) -> ProviderArgument
-    requires spec < |pside|::MAX_SPECS {
-    transition |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
+    requires spec < |pside|::MAX_SPECS
+{
+    let outcome: ProviderArgument = match |tside|::type_kind(@typed.pool, argument) == |tside|::TY_KIND_GENERIC_PARAM {
         false -> closed_argument(resolved, @typed.pool, argument),
         true -> {
             let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
             let slot: u64 = binder as u64;
             let index: u64 = argument_position(resolved, @prepared.specs, spec, binder);
-            transition {
+            match {
                 slot == 0 || slot > typed.sym_types.length || slot > resolved.parameter_role.length || index >= |pside|::MAX_SPEC_ARGS || index >= prepared.specs.type_args_count as u64 ->
                     ProviderArgument { .. },
                 |rside|::parameter_role_get(resolved, slot - 1) == |rside|::PARAMETER_VALUE && |pside|::spec_structured_types_get(@prepared.specs, index) != 0 -> {
                     let actual: ProviderArgument = closed_argument(resolved, @typed.pool, |pside|::spec_structured_types_get(@prepared.specs, index));
-                    transition actual.integer && actual.ty == |tside|::sym_types_get(typed, slot - 1) && (!|pside|::spec_has_const_value_get(
-                            @prepared.specs,
-                            index
-                        ) || actual.value == |pside|::spec_const_values_get(@prepared.specs, index)) {
+                    match actual.integer && actual.ty == |tside|::sym_types_get(typed, slot - 1) && (!|pside|::spec_has_const_value_get(@prepared.specs, index)
+                            || actual.value == |pside|::spec_const_values_get(@prepared.specs, index)) {
                         true -> actual,
                         false -> ProviderArgument { .. }
                     }
                 },
                 |rside|::parameter_role_get(resolved, slot - 1) == |rside|::PARAMETER_VALUE -> {
                     let value: |pside|::ConstValue = argument_constant(@typed.pool, prepared, index);
-                    transition value.kind == |pside|::CONST_UINT {
+                    match value.kind == |pside|::CONST_UINT {
                         true -> ProviderArgument {
                                 ty: |tside|::sym_types_get(typed, slot - 1),
                                 integer: true,
@@ -677,14 +708,15 @@ machine provider_argument(
                     ProviderArgument { .. },
                 _ -> {
                     let ty: u32 = |pside|::argument_type(@prepared.specs, index, |tside|::sym_types_slice(typed));
-                    transition |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
+                    match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_CONST_INTEGER {
                         true -> ProviderArgument { .. },
                         false -> closed_argument(resolved, @typed.pool, ty)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closed_argument(
@@ -693,7 +725,7 @@ machine closed_argument(
     id: u32
 ) -> ProviderArgument {
     let kind: u8 = |tside|::type_kind(pool, id);
-    transition {
+    let outcome: ProviderArgument = match {
         kind == |tside|::TY_KIND_CONST_INTEGER ->
             ProviderArgument {
                 integer: true,
@@ -704,7 +736,8 @@ machine closed_argument(
             ProviderArgument { ty: id, .. },
         id != |tside|::TYPE_NONE && |tside|::structured_argument(resolved, pool, id) == id -> ProviderArgument { ty: id, .. },
         _ -> ProviderArgument { .. }
-    }
+    };
+    outcome
 }
 
 machine matching_indices(
@@ -719,19 +752,21 @@ machine matching_indices(
     remaining: u64
 ) -> bool8
     requires spec < |pside|::MAX_SPECS && destination < |pside|::MAX_SPECS
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         left >= args.length || left >= typed.pool.args_count as u64 || right >= args.length || right >= typed.pool.args_count as u64 -> false,
         _ -> {
             let original: ProviderArgument = provider_argument(resolved, typed, prepared, spec, args[left]);
             let image: ProviderArgument = provider_argument(resolved, typed, prepared, destination, args[right]);
-            transition original.ty != |tside|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
+            match original.ty != |tside|::TYPE_NONE && original.ty == image.ty && original.integer == image.integer && original.value == image.value {
                 true -> matching_indices(resolved, typed, prepared, args, spec, destination, left + 1, right + 1, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 data MappedArgsOutcome [copy] {
@@ -750,15 +785,17 @@ machine all_erased_data(
         child: u32,
         remaining: u32
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = (child as u64) -| 1u64;
-        transition {
+        let outcome: bool8 = match {
             child == 0u32 -> true,
             remaining == 0u32 || slot >= resolved.symbol_kind.length || slot >= resolved.erased_field.length -> false,
             |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT -> false,
             |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD && !|rside|::erased_field_get(resolved, slot) -> false,
             _ -> check_children(resolved, |rside|::next_sibling_symbol(resolved, child), remaining - 1u32)
-        }
+        };
+        outcome
     }
 }
 
@@ -785,17 +822,19 @@ machine compatible_erased_args(
     offset: u64
 ) -> bool8
     requires offset <= mapped.length
-    terminates by mapped.length - offset {
-    transition offset == mapped.length {
+    terminates by mapped.length - offset
+{
+    let outcome: bool8 = match offset == mapped.length {
         true -> true,
         false -> {
             let slot: u64 = base +| offset;
-            transition slot < args.length && slot < (pool.args_count as u64) && compatible_erased_arg(pool, args[slot], mapped[offset]) {
+            match slot < args.length && slot < (pool.args_count as u64) && compatible_erased_arg(pool, args[slot], mapped[offset]) {
                 true -> compatible_erased_args(pool, args, base, mapped, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_compatible_erased_instance(
@@ -805,7 +844,8 @@ machine find_compatible_erased_instance(
     slot: u64,
     limit: u64
 ) -> u32
-    requires slot <= limit && limit <= |tside|::MAX_TYPES {
+    requires slot <= limit && limit <= |tside|::MAX_TYPES
+{
     let kinds: @[u8] = |tside|::pool_kind_slice(pool);
     let data_a: @[u32] = |tside|::pool_data_a_slice(pool);
     let data_b: @[u32] = |tside|::pool_data_b_slice(pool);
@@ -826,18 +866,20 @@ machine find_compatible_erased_instance(
         limit: u64
     ) -> u32
         requires slot <= limit && limit <= |tside|::MAX_TYPES
-        terminates by limit - slot {
-        transition slot == limit {
+        terminates by limit - slot
+    {
+        let outcome: u32 = match slot == limit {
             true -> |tside|::TYPE_NONE,
             false -> {
                 let matches: bool8 = slot < kinds.length && slot < data_a.length && slot < data_b.length && slot < data_c.length && kinds[slot] == |tside|::TY_KIND_GENERIC_INSTANCE
                     && data_a[slot] == owner && (data_c[slot] as u64) == mapped.length && compatible_erased_args(pool, args, data_b[slot] as u64, mapped, 0u64);
-                transition matches {
+                match matches {
                     true -> (slot + 1u64) as u32,
                     false -> scan(pool, kinds, data_a, data_b, data_c, args, owner, mapped, slot + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -878,13 +920,14 @@ machine project_generic_instance(
     limit: u64
 ) -> u32
     requires slot < limit && limit <= |tside|::MAX_TYPES
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let declared: u64 = |tside|::pool_data_b_get(pool, slot) as u64;
     let count: u64 = |tside|::pool_data_c_get(pool, slot) as u64;
     // The prefix holds type images. Refill the tail from offset zero for
     // each application, without exposing it through bindings.limit.
     let end: u64 = limit + count;
-    transition {
+    let selected_outcome: u32 = match {
         count == 0 -> original,
         declared > pool.args.length || count > pool.args.length - declared || declared + count >(pool.args_count as u64) -> |tside|::TYPE_NONE,
         !|dyn|::ensure_len_zeroed_in_place::<u32>(@mutable bindings.ids, end) -> |tside|::TYPE_NONE,
@@ -894,7 +937,8 @@ machine project_generic_instance(
             let outcome: MappedArgsOutcome = fill_mapped(pool, declared, slot, limit, count, 0u64, true, ids);
             mapped_instance(resolved, pool, owner, original, outcome, @ids[limit..end])
         }
-    }
+    };
+    selected_outcome
 
     machine fill_mapped(
         pool: @|tside|::TypePool,
@@ -912,13 +956,14 @@ machine project_generic_instance(
             && offset <= count
             && declared <= pool.args.length
             && count <= pool.args.length - declared
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        let outcome: MappedArgsOutcome = match offset < count {
             false -> MappedArgsOutcome { valid: true, unchanged: unchanged },
             true -> {
                 let raw: u32 = |tside|::pool_args_get(pool, declared + offset);
                 let index: u64 = raw as u64;
-                transition {
+                match {
                     index == 0u64 || index > initialized -> MappedArgsOutcome { valid: false, unchanged: false },
                     ids[index - 1u64] == |tside|::TYPE_NONE -> MappedArgsOutcome { valid: false, unchanged: false },
                     _ -> {
@@ -928,7 +973,8 @@ machine project_generic_instance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -944,17 +990,18 @@ public machine enclosing_arguments(
     specs: @|pside|::SpecializationTable,
     slot: u64
 ) -> EnclosingArguments
-    requires slot < |pside|::MAX_SPECS {
+    requires slot < |pside|::MAX_SPECS
+{
     let member: u64 = |pside|::spec_template_sym_get(specs, slot) as u64;
     let index: u64 = member -| 1;
-    transition {
+    let outcome: EnclosingArguments = match {
         index >= |rside|::MAX_SYMBOLS || member == 0 -> EnclosingArguments { .. },
         |pside|::spec_provider_get(specs, slot) == 0 && (|pside|::spec_arg_count_get(specs, slot) == 0 || |rside|::type_parameters_get(resolved, index).count != 0) ->
             EnclosingArguments { .. },
         _ -> {
             let parent: u64 = |rside|::symbol_parent_get(resolved, index) as u64;
             let enclosing: u64 = parent -| 1;
-            transition enclosing < |rside|::MAX_SYMBOLS && parent > 0 {
+            match enclosing < |rside|::MAX_SYMBOLS && parent > 0 {
                 false -> EnclosingArguments { .. },
                 true -> EnclosingArguments {
                         owner: parent,
@@ -962,7 +1009,8 @@ public machine enclosing_arguments(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine argument_position(
@@ -971,12 +1019,13 @@ public machine argument_position(
     slot: u64,
     parameter: u32
 ) -> u64
-    requires slot < |pside|::MAX_SPECS {
+    requires slot < |pside|::MAX_SPECS
+{
     let id: u64 = parameter as u64;
     let binder: u64 = id -| 1;
     let outer: EnclosingArguments = enclosing_arguments(resolved, specs, slot);
     let member: u64 = |pside|::spec_template_sym_get(specs, slot) as u64;
-    transition {
+    let outcome: u64 = match {
         binder >= |rside|::MAX_SYMBOLS || id == 0 || id >(resolved.symbol_count as u64) || member == 0 || member > |rside|::MAX_SYMBOLS ->
             |pside|::MAX_SPEC_ARGS,
         |rside|::symbol_kind_get(resolved, binder) != |rside|::KIND_GENERIC_PARAM -> |pside|::MAX_SPEC_ARGS,
@@ -987,7 +1036,7 @@ public machine argument_position(
                 true -> outer.count,
                 false -> 0
             };
-            transition {
+            match {
                 scope >= |rside|::MAX_SYMBOLS || owner == 0 || (owner != member && owner != outer.owner) -> |pside|::MAX_SPEC_ARGS,
                 _ -> {
                     let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, scope);
@@ -996,7 +1045,7 @@ public machine argument_position(
                     let start: u64 = |pside|::spec_arg_start_get(specs, slot) as u64;
                     let count: u64 = |pside|::spec_arg_count_get(specs, slot) as u64;
                     let ordinal: u64 = index -| (first -| 1);
-                    transition first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |pside|::MAX_SPEC_ARGS
+                    match first > 0 && index >= first - 1 && ordinal < (parameters.count as u64) && base +| ordinal < count && start <= |pside|::MAX_SPEC_ARGS
                             && count <= |pside|::MAX_SPEC_ARGS - start {
                         true -> start +| base +| ordinal,
                         false -> |pside|::MAX_SPEC_ARGS
@@ -1004,7 +1053,8 @@ public machine argument_position(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A static value may name a declaration, carry a literal, or be inferred
@@ -1018,12 +1068,13 @@ public machine name_constant(
 ) -> |pside|::ConstValue {
     let id: u64 = symbol as u64;
     let owner: u64 = instance as u64;
-    transition {
+    let outcome: |pside|::ConstValue = match {
         id == 0 || id > resolved.symbol_kind.length -> |pside|::const_none(),
         |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_GENERIC_PARAM -> |pside|::get_sym_const(prepared, symbol),
         owner == 0 || owner > prepared.specs.count as u64 || owner > |pside|::MAX_SPECS -> |pside|::const_none(),
         _ -> argument_constant(@typed.pool, prepared, argument_position(resolved, @prepared.specs, owner - 1, symbol))
-    }
+    };
+    outcome
 }
 
 machine argument_constant(
@@ -1031,7 +1082,7 @@ machine argument_constant(
     prepared: @|pside|::PreparedSyntaxSideTable,
     position: u64
 ) -> |pside|::ConstValue {
-    transition {
+    let outcome: |pside|::ConstValue = match {
         position >= |pside|::MAX_SPEC_ARGS || position >= prepared.specs.type_args_count as u64 -> |pside|::const_none(),
         |pside|::spec_has_const_value_get(@prepared.specs, position) -> |pside|::argument_const_value(@prepared.specs, position),
         |pside|::spec_structured_types_get(@prepared.specs, position) != 0 ->
@@ -1040,5 +1091,6 @@ machine argument_constant(
                 _ -> |pside|::const_none()
             },
         _ -> |pside|::get_sym_const(prepared, |pside|::spec_type_args_get(@prepared.specs, position))
-    }
+    };
+    outcome
 }

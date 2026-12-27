@@ -48,18 +48,19 @@ public machine parse_property_brackets(
     start: u64,
     end: u64
 ) -> DataPropertiesResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
     let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
-    transition start <= kinds.length {
+    let outcome: DataPropertiesResult = match start <= kinds.length {
         false -> result_at(PROP_OK, MULT_AFFINE, start),
         true -> {
             let opening: u64 = |cm|::next_semantic(kinds, start);
-            transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
+            match opening < kinds.length && kinds[opening] == |delimiters|::LEFT_BRACKET {
                 false -> result_at(PROP_OK, MULT_AFFINE, opening),
                 true -> {
                     let first: DataPropertiesResult = parse_property(stream, source, kinds, opening + 1u64, MULT_AFFINE);
                     let following: u64 = first.next_pos;
-                    transition {
+                    match {
                         first.status != PROP_OK || first.multiplicity == MULT_AFFINE -> first,
                         following < kinds.length && kinds[following] == |delimiters|::RIGHT_BRACKET ->
                             result_at(PROP_OK, first.multiplicity, |cm|::next_semantic(kinds, following + 1u64)),
@@ -72,7 +73,8 @@ public machine parse_property_brackets(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine parse_property(
         stream: @|cm|::CompactTokenStream,
@@ -81,9 +83,10 @@ public machine parse_property_brackets(
         start: u64,
         multiplicity: u8
     ) -> DataPropertiesResult
-        requires start <= kinds.length {
+        requires start <= kinds.length
+    {
         let position: u64 = |cm|::next_semantic(kinds, start);
-        transition {
+        let outcome: DataPropertiesResult = match {
             position == kinds.length -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
             kinds[position] == |delimiters|::RIGHT_BRACKET -> result_at(PROP_OK, multiplicity, |cm|::next_semantic(kinds, position + 1u64)),
             !|cm|::compact_is_identifier_for_parser(kinds[position]) -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position),
@@ -95,7 +98,8 @@ public machine parse_property_brackets(
                     false -> result_at(PROP_ERR_EXPECTED_IDENT, multiplicity, position)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify(
@@ -109,7 +113,7 @@ public machine parse_property_brackets(
             |keywords|::lexeme_equals(spelling, "linear") -> MULT_LINEAR,
             _ -> MULT_AFFINE
         };
-        transition {
+        let outcome: DataPropertiesResult = match {
             requested != MULT_AFFINE ->
                 match {
                     previous == requested -> result_at(PROP_ERR_DUPLICATE, previous, following),
@@ -121,6 +125,7 @@ public machine parse_property_brackets(
             |keywords|::lexeme_equals(spelling, "send") -> result_at(PROP_ERR_RETIRED_SEND, previous, following),
             |keywords|::lexeme_equals(spelling, "sized") -> result_at(PROP_ERR_COMPUTED_SIZED, previous, following),
             _ -> result_at(PROP_ERR_UNKNOWN, previous, following)
-        }
+        };
+        outcome
     }
 }

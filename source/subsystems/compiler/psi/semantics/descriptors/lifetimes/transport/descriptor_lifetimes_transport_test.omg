@@ -11,7 +11,8 @@ public trait DescriptorLifetimesTransportTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_loc_set_and_arrivals()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let element: |lsa|::LocSet128 = |lsa|::loc_set_empty();
     let second_value: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(element, 3u64);
     let r2: |lsa|::LocSetInsertResult = |lsa|::loc_set_insert(second_value.set, 3u64);
@@ -93,7 +95,8 @@ public machine test_loc_set_and_arrivals()
 
 public machine test_authority_transport_may_vs_must()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Locations: 0 = (p1, whole), 1 = (p1, field 1), 2 = (p2, whole), 3 = (p3, whole)
     let locs: |at|::LocTable4 = |at|::LocTable4 {
         len: 4u64,
@@ -134,7 +137,8 @@ public machine test_authority_transport_may_vs_must()
 
 public machine test_occurrence_key_and_backward_liveness()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let key: u64 = |at|::occ_key(12u64, 5u64);
     assert_true((key & 4294967295u64) == 12u64);
     assert_true((key >> 32u64) == 5u64);
@@ -154,7 +158,8 @@ public machine test_occurrence_key_and_backward_liveness()
 
 public machine test_flat_transport_loc_table_overflow_and_captures()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable locs: [|fio|::TransportLocKey; 16];
     mutable hashes: [u64; 16];
     mutable buckets: [u64; 32];
@@ -307,7 +312,8 @@ public machine test_flat_transport_loc_table_overflow_and_captures()
 
 public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unknown StepKind, unknown AccessKind, and cyclic DeadTailCutoffTable fail closed.
     let bad_step: |lsa|::ContentsStep = |lsa|::ContentsStep { kind: 99u64, payload: 0u64 };
     assert_true(!|lsa|::contents_step_may_match(bad_step, bad_step));
@@ -368,7 +374,8 @@ public machine test_fail_closed_tables_tags_and_acyclic_cutoff()
 
 public machine test_wired_all_transport_entrypoints()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|entry|::transport_root_bit(3u64) == 8u64);
 
     mutable locs: [|fio|::TransportLocKey; 4];
@@ -383,7 +390,8 @@ public machine test_wired_all_transport_entrypoints()
 
 public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     satisfies DescriptorLifetimesTransportTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. TransportLocTable slices past LOC_MAX_ENTRIES=16 (24 distinct keys into non-power-of-two 40 buckets).
     mutable locs: [|fio|::TransportLocKey; 24];
     mutable hashes: [u64; 24];
@@ -478,8 +486,9 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> |fio|::LocInternSliceResult
         requires step <= limit && limit <= 24u64
         terminates by limit - step
-        crashes? Trap {
-        transition step == limit {
+        crashes? Trap
+    {
+        let selected_outcome: |fio|::LocInternSliceResult = match step == limit {
             true -> |fio|::LocInternSliceResult { ok: true, id: 0u64, next_len: length, table_active: active },
             false -> {
                 let outcome: |fio|::LocInternSliceResult = |entry|::transport_loc_table_intern_slices(
@@ -493,7 +502,8 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
                 assert_true(outcome.ok && outcome.id == step && outcome.next_len == step + 1u64);
                 intern_locs(locs, hashes, outcome.next_len, buckets, outcome.table_active, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine fill_overflows_desc(
@@ -503,8 +513,9 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> u64
         requires step <= total && total == 24u64
         terminates by total - step
-        crashes? Trap {
-        transition step == total {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step == total {
             true -> step,
             false -> {
                 let right: u64 = total - step;
@@ -512,7 +523,8 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
                 assert_true(outcome.ok && outcome.next_len == step + 1u64);
                 fill_overflows_desc(entries, step + 1u64, total)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine fill_captures_desc(
@@ -522,8 +534,9 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
     ) -> u64
         requires step <= total && total == 24u64
         terminates by total - step
-        crashes? Trap {
-        transition step == total {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step == total {
             true -> step,
             false -> {
                 let cursor_position: u64 = total - step;
@@ -536,6 +549,7 @@ public machine test_unbounded_transport_interner_overflow_and_captures_past_16()
                 assert_true(outcome.ok && outcome.next_len == step + 1u64);
                 fill_captures_desc(entries, step + 1u64, total)
             }
-        }
+        };
+        selected_outcome
     }
 }

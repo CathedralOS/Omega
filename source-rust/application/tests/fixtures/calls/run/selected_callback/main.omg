@@ -9,10 +9,11 @@ boundary trait Dispatch {
 LocalDispatcher satisfies Dispatch {
     machine apply<T, const Action: Step<T>, const Count: Repetitions>(input: T) -> T
     reaches none {
-        match Count {
+        let outcome: T = match Count {
             Repetitions::Once -> Action(input),
             Repetitions::Twice -> Action(Action(input))
-        }
+        };
+        outcome
     }
 }
 

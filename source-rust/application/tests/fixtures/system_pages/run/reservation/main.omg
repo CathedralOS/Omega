@@ -18,7 +18,7 @@ machine touch_writable(
 ) -> TouchResult
     reaches none {
     let { receipt, storage } = move writable;
-    transition |pages|::zero_initialize_mapping::<TestCell>(move storage, 1u64) {
+    let outcome: TouchResult = match |pages|::zero_initialize_mapping::<TestCell>(move storage, 1u64) {
         |pages|::UnknownInitOutcome::Ready { storage as ready } -> {
             mutable buf: |pages|::PageBuffer<TestCell> = move ready;
             let bytes: @mutable [TestCell] = |pages|::as_mut_slice::<TestCell>(@mutable buf);
@@ -46,7 +46,8 @@ machine touch_writable(
                 },
                 touched: false
             }
-    }
+    };
+    outcome
 }
 
 machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool8
@@ -55,12 +56,26 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool8
     crashes? Abort
     terminates by stage {
     let address_before: u64 = reservation.region.base;
-    transition |pages|::commit(reservation) {
-        |pages|::CommitResult::Failed { reservation as remaining } -> {
+    let selected_branch: |pages|::CommitResult = |pages|::commit(reservation);
+    transition selected_branch {
+        |pages|::CommitResult::Failed { reservation as remaining } -> exercise_finish(move reservation, stage, move remaining),
+        |pages|::CommitResult::Ok { pages as writable } -> exercise_advance(move reservation, stage, move writable, address_before)
+    }
+
+    machine exercise_finish(reservation: |pages|::Reservation, stage: u32, remaining: |pages|::Reservation) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
             _ = |pages|::release(remaining);
             false
-        },
-        |pages|::CommitResult::Ok { pages as writable } -> {
+        }
+
+    machine exercise_advance(reservation: |pages|::Reservation, stage: u32, writable: |pages|::Writable, address_before: u64) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
             let { pages as active, touched } = touch_writable(move writable);
             let valid: bool8 = touched && (active.storage.base as u64) == address_before && active.storage.length >= 4097;
             let mode: |pages|::Protection = match stage {
@@ -68,20 +83,33 @@ machine exercise(reservation: |pages|::Reservation, stage: u32) -> bool8
                 2 -> |pages|::Protection::NoAccess,
                 _ -> |pages|::Protection::Decommit
             };
-            match |pages|::retire(move active, mode) {
+            let selected_branch: |pages|::RetireResult = |pages|::retire(move active, mode);
+            transition selected_branch {
                 |pages|::RetireResult::Mismatch { pages as rejected } -> {
                     crash Trap;
                 },
-                |pages|::RetireResult::Returned { reservation as retained, applied } -> match valid && applied && stage > 0 {
+                |pages|::RetireResult::Returned { reservation as retained, applied } -> exercise_step_2(move reservation, stage, applied, move retained, valid)
+            }
+
+            machine exercise_step_2(reservation: |pages|::Reservation, stage: u32, applied: bool8, retained: |pages|::Reservation, valid: bool8) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage { transition valid && applied && stage > 0 {
                     true -> exercise(retained, stage - 1),
-                    false -> {
+                    false -> exercise_step_3(move reservation, stage, applied, move retained, valid)
+                }
+
+    machine exercise_step_3(reservation: |pages|::Reservation, stage: u32, applied: bool8, retained: |pages|::Reservation, valid: bool8) -> bool8
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage
+        requires !(valid && applied && stage > 0) {
                         let released: bool8 = |pages|::release(retained);
                         released && stage == 0 && valid && applied
-                    }
-                }
-            }
+                    } }
         }
-    }
 }
 
 machine check() -> bool8
@@ -95,13 +123,14 @@ machine check() -> bool8
             false
         }
     };
-    transition |pages|::reserve(4097) {
+    let outcome: bool8 = match |pages|::reserve(4097) {
         |pages|::ReserveResult::Failed -> false,
         |pages|::ReserveResult::Ok { reservation } -> {
             let passed: bool8 = exercise(reservation, 3);
             refused && passed
         }
-    }
+    };
+    outcome
 }
 
 
@@ -122,15 +151,39 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
         2 -> unit + 1,
         _ -> unit * 2
     };
-    transition |pages|::commit_range(reservation, offset, length) {
-        |pages|::CommitResult::Failed { reservation as returned } -> match stage > 1 {
+    let selected_branch: |pages|::CommitResult = |pages|::commit_range(reservation, offset, length);
+    transition selected_branch {
+        |pages|::CommitResult::Failed { reservation as returned } -> ranges_advance(move reservation, unit, stage, move returned),
+        |pages|::CommitResult::Ok { pages as granted } -> ranges_advance_2(move reservation, unit, stage, move granted, origin)
+    }
+
+    machine ranges_advance(reservation: |pages|::Reservation, unit: u64, stage: u32, returned: |pages|::Reservation) -> bool8
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage { transition stage > 1 {
             true -> ranges(returned, unit, stage - 1),
-            false -> {
+            false -> ranges_step_2(move reservation, unit, stage, move returned)
+        }
+
+    machine ranges_step_2(reservation: |pages|::Reservation, unit: u64, stage: u32, returned: |pages|::Reservation) -> bool8
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage
+        requires stage <= 1 {
                 _ = |pages|::release(returned);
                 false
-            }
-        },
-        |pages|::CommitResult::Ok { pages as granted } -> {
+            } }
+
+    machine ranges_advance_2(reservation: |pages|::Reservation, unit: u64, stage: u32, granted: |pages|::Writable, origin: u64) -> bool8
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
             let { pages as active, touched } = touch_writable(move granted);
             let selected: u64 = active.storage.base as u64;
             let valid: bool8 = touched && stage <= 1 && selected >= origin && selected - origin == unit && active.storage.length == unit * 2;
@@ -138,23 +191,38 @@ machine ranges(reservation: |pages|::Reservation, unit: u64, stage: u32) -> bool
                 true -> |pages|::Protection::ReadOnly,
                 false -> |pages|::Protection::Decommit
             };
-            transition |pages|::retire(move active, mode) {
+            let selected_branch: |pages|::RetireResult = |pages|::retire(move active, mode);
+            transition selected_branch {
                 |pages|::RetireResult::Mismatch { .. } -> {
                     crash Trap;
                 },
-                |pages|::RetireResult::Returned { reservation as retained, applied } -> {
+                |pages|::RetireResult::Returned { reservation as retained, applied } -> ranges_step_2(move reservation, unit, stage, origin, applied, move retained, valid)
+            }
+
+            machine ranges_step_2(reservation: |pages|::Reservation, unit: u64, stage: u32, origin: u64, applied: bool8, retained: |pages|::Reservation, valid: bool8) -> bool8
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage {
                     let whole: bool8 = retained.region.base == origin && retained.region.length == unit * 4;
-                    match valid && applied && whole && stage == 1 {
+                    transition valid && applied && whole && stage == 1 {
                         true -> ranges(retained, unit, 0),
-                        false -> {
+                        false -> ranges_step_3(move reservation, unit, stage, applied, move retained, valid, whole)
+                    }
+
+                    machine ranges_step_3(reservation: |pages|::Reservation, unit: u64, stage: u32, applied: bool8, retained: |pages|::Reservation, valid: bool8, whole: bool8) -> bool8
+    requires unit >= 4096 && unit <= 65536
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+    terminates by stage
+                        requires !(valid && applied && whole && stage == 1) {
                             let released: bool8 = |pages|::release(retained);
                             valid && applied && whole && released && stage == 0
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine check_ranges() -> bool8
@@ -162,21 +230,22 @@ machine check_ranges() -> bool8
     crashes? Trap
     crashes? Abort {
     let unit: u64 = |pages|::page_size();
-    transition unit >= 4096 && unit <= 65536 {
+    let outcome: bool8 = match unit >= 4096 && unit <= 65536 {
         true -> match |pages|::reserve(unit * 4) {
             |pages|::ReserveResult::Ok { reservation } -> ranges(reservation, unit, 5),
             _ -> false
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine main()
     reaches |vm|::OsPageMemory + |proc_exit|::ProcessExit
     crashes? Trap
     crashes? Abort {
-    transition check() && check_ranges() {
+    match check() && check_ranges() {
         true -> |proc_exit|::ProcessExit::exit_process(0),
         false -> |proc_exit|::ProcessExit::exit_process(1)
-    }
+    };
 }

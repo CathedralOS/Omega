@@ -20,7 +20,7 @@ machine boundary_declaration(
     graph: @|canon|::PublishedCalls,
     target: u64
 ) -> u64 {
-    transition target == 0 || input.boundary_machine_count > |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
+    let outcome: u64 = match target == 0 || input.boundary_machine_count > |canon|::CANONICAL_MAX_BOUNDARY_MACHINES {
         true -> 0,
         false -> {
             let slot: u64 = |machine_graph|::find_boundary_by_id_top(input, target, 0);
@@ -29,7 +29,8 @@ machine boundary_declaration(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_summary_calls(
@@ -42,8 +43,9 @@ machine write_summary_calls(
     op_offset: u64
 ) -> |codec_bytes|::WriteResult
     requires op_offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-    terminates by count - op_offset {
-    transition op_offset == count {
+    terminates by count - op_offset
+{
+    let outcome: |codec_bytes|::WriteResult = match op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
@@ -52,7 +54,7 @@ machine write_summary_calls(
                 true -> direct,
                 false -> boundary_declaration(input, graph, |machine_graph|::boundary_call_target(input, operation))
             };
-            transition {
+            match {
                 ordinal == 0 -> write_summary_calls(input, graph, out, offset, first_op, count, op_offset + 1),
                 direct > input.machine_count || ordinal > 4294967295 || graph.summary_count >= |canon|::CANONICAL_MAX_OPS ->
                     |codec_bytes|::WriteResult { ok: false, next_pos: offset },
@@ -75,14 +77,15 @@ machine write_summary_calls(
                         },
                         false -> {}
                     };
-                    transition tail.ok {
+                    match tail.ok {
                         true -> write_summary_calls(input, graph, out, tail.next_pos, first_op, count, op_offset + 1),
                         false -> tail
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_behavior_rows(
@@ -96,14 +99,15 @@ machine write_behavior_rows(
     op_offset: u64
 ) -> |codec_bytes|::WriteResult
     requires op_offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-    terminates by count - op_offset {
-    transition op_offset == count {
+    terminates by count - op_offset
+{
+    let outcome: |codec_bytes|::WriteResult = match op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
             let callee: u64 = |canon|::direct_call_callee(input, operation);
             let btarget: u64 = |machine_graph|::boundary_call_target(input, operation);
-            transition {
+            match {
                 callee != 0u64 -> {
                     let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(out, offset, 0u8);
                     let w1: |codec_bytes|::WriteResult = match w0.ok {
@@ -122,13 +126,13 @@ machine write_behavior_rows(
                         true -> |codec_bytes|::write_u64(out, w3.next_pos, callee),
                         _ -> w3
                     };
-                    transition w4.ok && |canon|::record_call(graph, callee) {
+                    match w4.ok && |canon|::record_call(graph, callee) {
                         true -> write_behavior_rows(input, graph, out, w4.next_pos, entry_block, first_op, count, op_offset + 1u64),
                         _ -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
                     }
                 },
                 btarget != 0u64 -> {
-                    transition offset <= out.length && out.length - offset >= 26u64 {
+                    match offset <= out.length && out.length - offset >= 26u64 {
                         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                         true -> {
                             let destination: @mutable [u8] = @mutable out[offset..offset + 26u64];
@@ -165,7 +169,8 @@ machine write_behavior_rows(
                 _ -> write_behavior_rows(input, graph, out, offset, entry_block, first_op, count, op_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_authored_call(
@@ -190,7 +195,7 @@ machine write_authored_call(
         tail_callee: 0u64
     };
     let encoded: |mwire|::WireCursor = |mwire|::encode_call_formation(out, offset, form);
-    match encoded.code == |mwire|::OK {
+    transition encoded.code == |mwire|::OK {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: encoded.offset },
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
@@ -205,15 +210,16 @@ machine write_call_formations(
     op_offset: u64
 ) -> |codec_bytes|::WriteResult
     requires op_offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-    terminates by count - op_offset {
-    transition op_offset == count {
+    terminates by count - op_offset
+{
+    let outcome: |codec_bytes|::WriteResult = match op_offset == count {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         _ -> {
             let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
             let callee_id: u64 = |canon|::direct_call_callee(input, operation);
             let boundary_id: u64 = |machine_graph|::boundary_call_target(input, operation);
             let has_call: bool8 = callee_id != 0u64 || boundary_id != 0u64;
-            transition !has_call {
+            match !has_call {
                 true -> write_call_formations(input, out, offset, first_op, count, op_offset + 1u64),
                 _ -> {
                     let may_block: bool8 = (callee_id != 0u64 && callee_id <= input.machine_count && callee_id <= input.machines.length && input.machines[callee_id - 1u64].may_block)
@@ -221,14 +227,15 @@ machine write_call_formations(
                         && input.boundary_machines[boundary_id - 1u64].source.may_block);
                     let site: |mwire|::CallSiteRecord = |mwire|::CallSiteRecord { tag: |mwire|::TAG_CALL_SITE_OPERATION, id: operation.id };
                     let written: |codec_bytes|::WriteResult = write_authored_call(out, offset, site, operation.suspension_position, may_block);
-                    transition written.ok {
+                    match written.ok {
                         true -> write_call_formations(input, out, written.next_pos, first_op, count, op_offset + 1u64),
                         false -> written
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_call_formations_pass(
@@ -240,9 +247,10 @@ machine write_call_formations_pass(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= spec.block_count
-    terminates by spec.block_count - index {
+    terminates by spec.block_count - index
+{
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-    transition {
+    let outcome: |codec_bytes|::WriteResult = match {
         index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> fail,
         input.op_count > |canon|::CANONICAL_MAX_OPS || input.external_exit_count > |canon|::CANONICAL_MAX_EXTERNAL_EXITS -> fail,
@@ -251,7 +259,7 @@ machine write_call_formations_pass(
             let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
             let first: u64 = row.first_op;
             let count: u64 = row.op_count;
-            transition first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
+            match first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
                 false -> fail,
                 true -> {
                     let next: |codec_bytes|::WriteResult = match edge_pass {
@@ -268,14 +276,15 @@ machine write_call_formations_pass(
                             }
                         }
                     };
-                    transition next.ok {
+                    match next.ok {
                         true -> write_call_formations_pass(input, out, next.next_pos, spec, edge_pass, index + 1u64),
                         false -> next
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_extended_block(
@@ -291,8 +300,8 @@ machine write_extended_block(
     let oc: u64 = row.op_count;
     let fp: u64 = row.first_param;
     let pc: u64 = row.param_count;
-    transition input.op_count <= |canon|::CANONICAL_MAX_OPS && fo <= input.op_count && oc <= input.op_count - fo && fo <= |canon|::CANONICAL_MAX_OPS
-            && oc <= |canon|::CANONICAL_MAX_OPS - fo && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.blocks.param_count <= |scalar|::MAX_BLOCK_PARAMS
+    let outcome: |codec_bytes|::WriteResult = match input.op_count <= |canon|::CANONICAL_MAX_OPS && fo <= input.op_count && oc <= input.op_count - fo
+            && fo <= |canon|::CANONICAL_MAX_OPS && oc <= |canon|::CANONICAL_MAX_OPS - fo && input.arg_count <= |canon|::CANONICAL_MAX_ARGS && input.blocks.param_count <= |scalar|::MAX_BLOCK_PARAMS
             && fp <= input.blocks.param_count && pc <= input.blocks.param_count - fp && fp <= |scalar|::MAX_BLOCK_PARAMS && pc <= |scalar|::MAX_BLOCK_PARAMS - fp
             && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS && input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS {
         false -> fail,
@@ -344,7 +353,8 @@ machine write_extended_block(
                 false -> w_term
             }
         }
-    }
+    };
+    outcome
 
     machine write_mixed_ops_with_scratch(
         input: @|canon|::CanonicalPublishInput,
@@ -353,7 +363,8 @@ machine write_extended_block(
         first_op: u64,
         op_count: u64
     ) -> |codec_bytes|::WriteResult
-        requires first_op <= |canon|::CANONICAL_MAX_OPS, op_count <= |canon|::CANONICAL_MAX_OPS - first_op {
+        requires first_op <= |canon|::CANONICAL_MAX_OPS, op_count <= |canon|::CANONICAL_MAX_OPS - first_op
+    {
         mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
         write_mixed_ops(input, out, offset, first_op, op_count, 0u64, @mutable sargs[..])
     }
@@ -367,17 +378,19 @@ machine write_extended_block(
         index: u64
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= |scalar|::MAX_BLOCK_PARAMS, count <= |scalar|::MAX_BLOCK_PARAMS - first
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: |codec_bytes|::WriteResult = match index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let writer: |codec_bytes|::WriteResult = |canon|::write_publication_value(out, offset, input.blocks.params[first + index]);
-                transition writer.ok {
+                match writer.ok {
                     true -> write_block_scalar_params(input, out, writer.next_pos, first, count, index + 1u64),
                     false -> writer
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_mixed_ops(
@@ -390,8 +403,9 @@ machine write_extended_block(
         sargs: @mutable [|spwire|::StructuralArgument]
     ) -> |codec_bytes|::WriteResult
         requires op_offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-        terminates by count - op_offset {
-        transition op_offset == count {
+        terminates by count - op_offset
+    {
+        let outcome: |codec_bytes|::WriteResult = match op_offset == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[first_op + op_offset];
@@ -399,12 +413,13 @@ machine write_extended_block(
                     true -> |operation_encoding|::write_one_struct_op(input, out, offset, operation, sargs),
                     false -> |operation_encoding|::write_one_scalar_op(input, out, offset, operation)
                 };
-                transition writer.ok {
+                match writer.ok {
                     true -> write_mixed_ops(input, out, writer.next_pos, first_op, count, op_offset + 1u64, sargs),
                     false -> writer
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_case_succs_out(
@@ -417,14 +432,15 @@ machine write_extended_block(
     ) -> |codec_bytes|::WriteResult
         requires index <= count, first <= input.case_succ_count, count <= input.case_succ_count - first
         requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: |codec_bytes|::WriteResult = match index == count {
             true -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
             _ -> {
                 let cs: |canon|::PublishedCaseSucc = input.case_succs[first + index];
                 let pff: u64 = cs.first_payload_field as u64;
                 let pfc: u64 = cs.payload_field_count as u64;
-                transition pff <= input.struct_id_count && pfc <= input.struct_id_count - pff && pff <= |canon|::CANONICAL_MAX_STRUCT_IDS && pfc <= |canon|::CANONICAL_MAX_STRUCT_IDS - pff {
+                match pff <= input.struct_id_count && pfc <= input.struct_id_count - pff && pff <= |canon|::CANONICAL_MAX_STRUCT_IDS && pfc <= |canon|::CANONICAL_MAX_STRUCT_IDS - pff {
                     false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
                     true -> {
                         let c0: |twire|::WireCursor = |twire|::encode_case_successor_prefix(
@@ -445,14 +461,15 @@ machine write_extended_block(
                                 |structural_arguments|::write_counted_cleanup_actions(input, out, w1.next_pos, cs.first_cleanup as u64, cs.cleanup_count as u64),
                             false -> w1
                         };
-                        transition w2.ok {
+                        match w2.ok {
                             true -> write_case_succs_out(input, out, w2.next_pos, first, count, index + 1u64),
                             false -> w2
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_plain_successor(
@@ -465,8 +482,9 @@ machine write_extended_block(
         cln_first: u64,
         cln_cnt: u64
     ) -> |codec_bytes|::WriteResult
-        requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS {
-        transition succ.edge != 0u64 && succ.target != 0u64 && succ.argument_start <= input.arg_count && succ.argument_count <= input.arg_count - succ.argument_start {
+        requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS
+    {
+        let outcome: |codec_bytes|::WriteResult = match succ.edge != 0u64 && succ.target != 0u64 && succ.argument_start <= input.arg_count && succ.argument_count <= input.arg_count - succ.argument_start {
             false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset },
             true -> {
                 let w0: |codec_bytes|::WriteResult = |codec_bytes|::write_u64(out, offset, succ.edge);
@@ -491,7 +509,8 @@ machine write_extended_block(
                     _ -> w4
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_extended_terminator(
@@ -503,9 +522,10 @@ machine write_extended_block(
         ext_idx: u64
     ) -> |codec_bytes|::WriteResult
         requires input.arg_count <= |canon|::CANONICAL_MAX_ARGS
-        requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS {
+        requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
+    {
         let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-        transition {
+        let outcome: |codec_bytes|::WriteResult = match {
             ext_idx < input.external_exit_count -> {
                 let ext: |canon|::PublishedExternalExit = input.external_exits[ext_idx];
                 let s_args: [u64; 1] = [ext.arg_val];
@@ -532,14 +552,8 @@ machine write_extended_block(
                 let csf: u64 = bext.first_case_succ as u64;
                 let csc: u64 = bext.case_succ_count as u64;
                 mutable place: |places|::StructuralPathList;
-                transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-                        && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && |operand_paths|::materialize_operand_path(
-                        input,
-                        pf,
-                        pc,
-                        false,
-                        @mutable place
-                    ) && csf <= input.case_succ_count && csc <= input.case_succ_count - csf {
+                match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+                        && |operand_paths|::materialize_operand_path(input, pf, pc, false, @mutable place) && csf <= input.case_succ_count && csc <= input.case_succ_count - csf {
                     false -> fail,
                     true -> {
                         let handle: |twire|::WireCursor = |twire|::encode_structural_case_head(
@@ -561,7 +575,7 @@ machine write_extended_block(
                 let cf: u64 = bext.first_cleanup as u64;
                 let cc: u64 = bext.cleanup_count as u64;
                 let empty_claims: [|twire|::ReturnClaimBinding; 0] = [];
-                transition input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+                match input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
                         && input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf {
                     false -> fail,
                     true -> {
@@ -711,7 +725,8 @@ machine write_extended_block(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -745,9 +760,10 @@ machine write_blocks(
     index: u64
 ) -> |codec_bytes|::WriteResult
     requires index <= spec.block_count
-    terminates by spec.block_count - index {
+    terminates by spec.block_count - index
+{
     let fail: |codec_bytes|::WriteResult = |codec_bytes|::WriteResult { ok: false, next_pos: offset };
-    transition {
+    let outcome: |codec_bytes|::WriteResult = match {
         index == spec.block_count -> |codec_bytes|::WriteResult { ok: true, next_pos: offset },
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> fail,
         input.op_count > |canon|::CANONICAL_MAX_OPS || input.arg_count > |canon|::CANONICAL_MAX_ARGS || input.blocks.param_count > |scalar|::MAX_BLOCK_PARAMS || input.external_exit_count > |canon|::CANONICAL_MAX_EXTERNAL_EXITS || input.block_ext_count > |canon|::CANONICAL_MAX_BLOCK_EXTS || input.case_succ_count > |canon|::CANONICAL_MAX_CASE_SUCCS || input.cleanup_action_count > |canon|::CANONICAL_MAX_CLEANUP_ACTIONS ->
@@ -757,7 +773,7 @@ machine write_blocks(
             let row: |scalar|::ScalarBlock = input.blocks.rows[block_slot];
             let first: u64 = row.first_op;
             let count: u64 = row.op_count;
-            transition first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
+            match first <= input.op_count && count <= input.op_count - first && first <= |canon|::CANONICAL_MAX_OPS && count <= |canon|::CANONICAL_MAX_OPS - first {
                 false -> fail,
                 _ -> {
                     let ext_idx: u64 = |machine_graph|::find_external_exit_for_slot(input, block_slot, 0u64);
@@ -953,12 +969,13 @@ machine write_blocks(
                             },
                         _ -> fail
                     };
-                    transition next.ok {
+                    match next.ok {
                         true -> write_blocks(input, graph, out, next.next_pos, spec, section, index + 1),
                         _ -> next
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

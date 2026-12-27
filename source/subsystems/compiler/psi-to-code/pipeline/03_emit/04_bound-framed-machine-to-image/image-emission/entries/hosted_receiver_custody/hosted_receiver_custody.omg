@@ -76,7 +76,8 @@ machine read_le_u64(
     bytes: @[u8],
     byte_offset: u64
 ) -> u64
-    requires byte_offset <= MAX_U64 - 8u64 && byte_offset + 8u64 <= bytes.length {
+    requires byte_offset <= MAX_U64 - 8u64 && byte_offset + 8u64 <= bytes.length
+{
     let b0: u64 = bytes[byte_offset] as u64;
     let b1: u64 = bytes[byte_offset + 1u64] as u64;
     let b2: u64 = bytes[byte_offset + 2u64] as u64;
@@ -97,14 +98,15 @@ public machine elf_entry_points_to(
 ) -> bool8 {
     let fits_address: bool8 = text_address <= MAX_U64 - shim_offset;
     let has_header: bool8 = image_bytes.length >= 32u64;
-    match fits_address && has_header {
+    let outcome: bool8 = match fits_address && has_header {
         false -> false,
         _ -> {
             let expected_entry: u64 = text_address + shim_offset;
             let encoded_entry: u64 = read_le_u64(image_bytes, 24u64);
             encoded_entry == expected_entry
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hosted_receiver_binding(
@@ -112,7 +114,7 @@ public machine validate_hosted_receiver_binding(
 ) -> u32 {
     let valid: bool8 = check.physical_contract_matches && check.profile_matches_slot_owner && check.physical_slot_matches_source_slot && check.owner_target_matches_artifact
         && check.stack_demand_matches_hosted_entry && check.entry_arguments_valid;
-    match valid {
+    transition valid {
         true -> STATUS_OK,
         _ -> STATUS_BINDING_INVALID
     }
@@ -121,7 +123,7 @@ public machine validate_hosted_receiver_binding(
 machine target_instructions_valid(
     check: HostedReceiverImageCheck
 ) -> bool8 {
-    match check.target_kind == TARGET_WINDOWS_X64 {
+    let outcome: bool8 = match check.target_kind == TARGET_WINDOWS_X64 {
         true -> check.windows_x64_instructions_valid,
         _ -> {
             match check.target_kind == TARGET_WINDOWS_ARM64 {
@@ -139,14 +141,15 @@ machine target_instructions_valid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine target_matches_object_format(
     target_kind: u32,
     object_format: u32
 ) -> bool8 {
-    match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_LINUX_ARM64 {
+    let outcome: bool8 = match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_LINUX_ARM64 {
         true -> object_format == OBJECT_FORMAT_ELF,
         _ -> {
             match target_kind == TARGET_MACOS_X64 || target_kind == TARGET_MACOS_ARM64 {
@@ -159,14 +162,15 @@ machine target_matches_object_format(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hosted_receiver_image(
     check: HostedReceiverImageCheck,
     image_bytes: @[u8]
 ) -> u32 {
-    match check.has_binding && validate_hosted_receiver_binding(check.binding_check) == STATUS_OK {
+    let outcome: u32 = match check.has_binding && validate_hosted_receiver_binding(check.binding_check) == STATUS_OK {
         false -> STATUS_BINDING_INVALID,
         _ -> {
             let expected_total_ok: bool8 = check.base_text_len <= MAX_U64 - check.expected_shim_len && check.actual_text_len == check.base_text_len + check.expected_shim_len;
@@ -251,5 +255,6 @@ public machine validate_hosted_receiver_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }

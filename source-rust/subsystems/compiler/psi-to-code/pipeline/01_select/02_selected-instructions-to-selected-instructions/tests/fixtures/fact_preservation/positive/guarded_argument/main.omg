@@ -75,11 +75,11 @@ public machine check()
     satisfies GuardedArgumentTests::run
     crashes? Trap
 {
-    transition mix(0, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1 && control(0, 1) == 1 && control(255, 23) == 23 && control(256, 1) == 257
+    match mix(0, 1) == 1 && mix(255, 23) == 23 && mix(256, 1) == 1 && control(0, 1) == 1 && control(255, 23) == 23 && control(256, 1) == 257
             && opposite(0, 1) == 1 && opposite(255, 23) == 23 && opposite(256, 1) == 257 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

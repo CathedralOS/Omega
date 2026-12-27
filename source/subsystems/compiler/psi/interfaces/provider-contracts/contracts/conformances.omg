@@ -33,11 +33,13 @@ machine fnv1a_slice_step(
 ) -> u64
     requires byte_index <= end
     requires end <= bytes.length
-    terminates by end - byte_index {
-    transition byte_index == end {
+    terminates by end - byte_index
+{
+    let outcome: u64 = match byte_index == end {
         true -> hash,
         false -> fnv1a_slice_step(fnv1a_byte(hash, bytes[byte_index]), bytes, byte_index + 1u64, end)
-    }
+    };
+    outcome
 }
 
 public machine fnv1a_length_prefixed(
@@ -47,7 +49,8 @@ public machine fnv1a_length_prefixed(
     length: u64
 ) -> u64
     requires start <= bytes.length
-    requires length <= bytes.length - start {
+    requires length <= bytes.length - start
+{
     let h1: u64 = fnv1a_u64_le(hash, length);
     fnv1a_slice_step(h1, bytes, start, start + length)
 }
@@ -82,23 +85,24 @@ machine hash_text_id(
     text_pool: @[u8],
     text_id: u64
 ) -> u64 {
-    transition text_id < text_spans.length {
+    let outcome: u64 = match text_id < text_spans.length {
         false -> fnv1a_u64_le(hash, 0u64),
         true -> {
             let span: TextSpan = text_spans[text_id];
             let span_start: u64 = span.start;
             let span_length: u64 = span.len;
-            transition span_start <= text_pool.length {
+            match span_start <= text_pool.length {
                 false -> fnv1a_u64_le(hash, 0u64),
                 true -> {
-                    transition span_length <= text_pool.length - span_start {
+                    match span_length <= text_pool.length - span_start {
                         false -> fnv1a_u64_le(hash, 0u64),
                         true -> fnv1a_length_prefixed(hash, text_pool, span_start, span_length)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_family_tuple_step(
@@ -111,14 +115,16 @@ machine hash_family_tuple_step(
 ) -> u64
     requires tuple_index <= end
     requires end <= tuple_ids.length
-    terminates by end - tuple_index {
-    transition tuple_index == end {
+    terminates by end - tuple_index
+{
+    let outcome: u64 = match tuple_index == end {
         true -> hash,
         false -> {
             let h1: u64 = hash_text_id(hash, text_spans, text_pool, tuple_ids[tuple_index]);
             hash_family_tuple_step(h1, tuple_ids, tuple_index + 1u64, end, text_spans, text_pool)
         }
-    }
+    };
+    outcome
 }
 
 machine hash_rows_step(
@@ -132,8 +138,9 @@ machine hash_rows_step(
 ) -> u64
     requires row_index <= end
     requires end <= rows.length
-    terminates by end - row_index {
-    transition row_index == end {
+    terminates by end - row_index
+{
+    let outcome: u64 = match row_index == end {
         true -> hash,
         false -> {
             let row: ConformanceRow = rows[row_index];
@@ -159,7 +166,8 @@ machine hash_rows_step(
             };
             hash_rows_step(h8, rows, row_index + 1u64, end, tuple_ids, text_spans, text_pool)
         }
-    }
+    };
+    outcome
 }
 
 // Streaming zero-allocation FNV-1a report fingerprint mirroring `closed_conformance_application_report_fingerprint`.
@@ -175,13 +183,14 @@ public machine conformance_report_fingerprint(
     let h2: u64 = fnv1a_u64_le(h1, app.rows_len);
     let rows_start: u64 = app.rows_start;
     let rows_length: u64 = app.rows_len;
-    transition rows_start <= rows.length {
+    let outcome: u64 = match rows_start <= rows.length {
         false -> h2,
         true -> {
-            transition rows_length <= rows.length - rows_start {
+            match rows_length <= rows.length - rows_start {
                 false -> h2,
                 true -> hash_rows_step(h2, rows, rows_start, rows_start + rows_length, tuple_ids, text_spans, text_pool)
             }
         }
-    }
+    };
+    outcome
 }

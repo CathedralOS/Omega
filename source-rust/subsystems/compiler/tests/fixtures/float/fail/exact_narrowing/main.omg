@@ -23,7 +23,7 @@ machine probe() -> bool8 requires true {
 }
 
 machine main() crashes? Trap {
-    transition probe() { true -> done(), _ -> bad() }
+    match probe() { true -> done(), _ -> bad() };
     machine done() { }
     machine bad() { crash Trap; }
 }

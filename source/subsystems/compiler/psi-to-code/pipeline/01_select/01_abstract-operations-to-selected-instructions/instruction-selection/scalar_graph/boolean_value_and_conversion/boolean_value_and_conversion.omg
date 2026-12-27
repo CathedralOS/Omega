@@ -44,21 +44,22 @@ public machine comparison_signedness(
     has_internal_shape: bool8,
     predicate: u64
 ) -> SignednessResult {
-    match scalar_tag == SCALAR_BOOL && predicate == PRED_EQUAL {
+    let outcome: SignednessResult = match scalar_tag == SCALAR_BOOL && predicate == PRED_EQUAL {
         true -> SignednessResult { ok: true, signed: false },
         false ->
             match scalar_tag == SCALAR_INT && has_internal_shape && predicate <= PRED_LESS_OR_EQUAL {
                 true -> SignednessResult { ok: true, signed: is_signed },
                 false -> SignednessResult { ok: false, signed: false }
             }
-    }
+    };
+    outcome
 }
 
 public machine materialize_comparison(
     predicate: u64,
     signed: bool8
 ) -> u64 {
-    match predicate == PRED_EQUAL {
+    let outcome: u64 = match predicate == PRED_EQUAL {
         true -> MAT_EQ,
         false ->
             match predicate == PRED_LESS_THAN {
@@ -73,7 +74,8 @@ public machine materialize_comparison(
                         false -> MAT_U64_LE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data ImmediateComparePlan [copy] {
@@ -118,7 +120,7 @@ machine eval_cmp_64(
     predicate: u64,
     signed: bool8
 ) -> bool8 {
-    match predicate == PRED_EQUAL {
+    let outcome: bool8 = match predicate == PRED_EQUAL {
         true -> left == right,
         false ->
             match signed {
@@ -136,7 +138,8 @@ machine eval_cmp_64(
                         false -> left <= right
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Exact 1:1 port of `mixed_integer` branchless signed-vs-unsigned 64-bit comparison.
@@ -147,7 +150,7 @@ public machine eval_mixed_integer_compare(
     right_signed: bool8,
     predicate: u64
 ) -> bool8 {
-    match predicate > PRED_LESS_OR_EQUAL {
+    let outcome: bool8 = match predicate > PRED_LESS_OR_EQUAL {
         true -> false,
         false ->
             match left_signed == right_signed {
@@ -180,5 +183,6 @@ public machine eval_mixed_integer_compare(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

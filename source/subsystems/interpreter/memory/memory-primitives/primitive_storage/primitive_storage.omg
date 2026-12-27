@@ -163,7 +163,7 @@ const INVALID_SCALAR_BIT_WIDTH: u8 = 0u8;
 public machine scalar_bit_width(
     scalar_type: u8
 ) -> u8 {
-    match scalar_type {
+    transition scalar_type {
         0u8 -> 8u8,
         1u8 -> 8u8,
         2u8 -> 16u8,
@@ -180,7 +180,7 @@ public machine scalar_bit_width(
 public machine reference_storage_byte_width(
     scalar_type: u8
 ) -> u64 {
-    match scalar_type {
+    transition scalar_type {
         0u8 -> 1u64,
         1u8 -> 1u64,
         2u8 -> 2u64,
@@ -198,7 +198,7 @@ public machine scalar_raw_bits_valid(
     scalar_type: u8,
     raw_bits: u64
 ) -> bool8 {
-    match scalar_type {
+    transition scalar_type {
         0u8 -> raw_bits <= 1u64,
         1u8 -> raw_bits <= 255u64,
         2u8 -> raw_bits <= 65535u64,
@@ -236,7 +236,7 @@ public machine scalar_field_projection(
     segments: @[StoragePathSegment],
     segment_count: u64
 ) -> ScalarFieldProjectionSplit {
-    match segment_count == 0u64 || segment_count > segments.length {
+    let outcome: ScalarFieldProjectionSplit = match segment_count == 0u64 || segment_count > segments.length {
         true -> ScalarFieldProjectionSplit { .. },
         false -> {
             let last_index: u64 = segment_count - 1u64;
@@ -269,7 +269,8 @@ public machine scalar_field_projection(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_endpoint_record(
@@ -305,10 +306,11 @@ public machine fragment_contiguous_address_endpoint(
     let expected_bits: u8 = scalar_bit_width(fragment.stored_scalar_type);
     let is_contiguous: bool8 = fragment.addressable_cell && fragment.source_bit_offset == 0u8 && fragment.destination_bit_offset == 0u8 && expected_bits > 0u8
         && fragment.bit_length == expected_bits;
-    match is_contiguous {
+    let outcome: ContiguousEndpointOutcome = match is_contiguous {
         true -> ContiguousEndpointOutcome { valid: true, endpoint: fragment.endpoint },
         false -> ContiguousEndpointOutcome { valid: false, endpoint: empty_endpoint_record() }
-    }
+    };
+    outcome
 }
 
 // Mirrors `original_scalar_storage_endpoint`: resolves a `ViewByte` endpoint
@@ -316,7 +318,7 @@ public machine fragment_contiguous_address_endpoint(
 public machine original_scalar_storage_endpoint(
     endpoint: PrimitiveStorageEndpointRecord
 ) -> EndpointResolveOutcome {
-    match endpoint.endpoint_kind != ENDPOINT_VIEW_BYTE {
+    let outcome: EndpointResolveOutcome = match endpoint.endpoint_kind != ENDPOINT_VIEW_BYTE {
         true -> EndpointResolveOutcome { status: STORAGE_OK, endpoint: endpoint },
         false ->
             match !endpoint.has_original_array {
@@ -362,7 +364,8 @@ public machine original_scalar_storage_endpoint(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrimitiveStorage::canonical`.
@@ -384,14 +387,15 @@ public machine primitive_storage_canonical(
 public machine primitive_storage_storage_scalar(
     storage: @PrimitiveStorage
 ) -> u8 {
-    match storage.encoding.has_encoding {
+    let outcome: u8 = match storage.encoding.has_encoding {
         true -> storage.encoding.view_scalar_type,
         false ->
             match storage.endpoint.endpoint_kind == ENDPOINT_PROJECTION {
                 true -> storage.stored_scalar_type,
                 false -> storage.logical_scalar_type
             }
-    }
+    };
+    outcome
 }
 
 // Reading a Boolean tests all eight storage bits. Keep logical values and
@@ -402,7 +406,7 @@ public machine decode_scalar_observation(
     raw_bits: u64
 ) -> ScalarConvertOutcome {
     let invalid: ScalarConvertOutcome = ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 };
-    match view == SCALAR_TYPE_BOOL || logical == SCALAR_TYPE_BOOL {
+    let outcome: ScalarConvertOutcome = match view == SCALAR_TYPE_BOOL || logical == SCALAR_TYPE_BOOL {
         true ->
             match scalar_bit_width(view) == 8u8 && scalar_bit_width(logical) == 8u8 && raw_bits <= 255u64 {
                 true ->
@@ -420,7 +424,8 @@ public machine decode_scalar_observation(
                 true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
                 false -> invalid
             }
-    }
+    };
+    outcome
 }
 
 // Interpret the backing bits in the selected view for both live and staged reads.
@@ -428,14 +433,15 @@ public machine primitive_storage_encoding_source_value(
     encoding: PrimitiveStorageEncoding,
     raw_bits: u64
 ) -> ScalarConvertOutcome {
-    match encoding.has_encoding {
+    let outcome: ScalarConvertOutcome = match encoding.has_encoding {
         false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
         true ->
             match reference_storage_byte_width(encoding.stored_scalar_type) == reference_storage_byte_width(encoding.view_scalar_type) {
                 true -> decode_scalar_observation(encoding.view_scalar_type, encoding.view_scalar_type, raw_bits),
                 false -> ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // Integer and Boolean subset of Psi's reference_storage_view_is_compatible.
@@ -458,7 +464,7 @@ machine decode_storage_value(
     let source: ScalarConvertOutcome = primitive_storage_encoding_source_value(storage.encoding, raw_bits);
     let view: u8 = storage.encoding.view_scalar_type;
     let logical: u8 = storage.logical_scalar_type;
-    match !storage.encoding.has_encoding || source.status != STORAGE_OK || view == logical {
+    let outcome: ScalarConvertOutcome = match !storage.encoding.has_encoding || source.status != STORAGE_OK || view == logical {
         true ->
             match !storage.encoding.has_encoding && logical == SCALAR_TYPE_BOOL {
                 true -> decode_scalar_observation(logical, logical, raw_bits),
@@ -478,7 +484,8 @@ machine decode_storage_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A narrowed write fits exactly when reading the stored bits restores the
@@ -488,7 +495,7 @@ machine encode_storage_value(
     raw_bits: u64
 ) -> ScalarConvertOutcome {
     let invalid: ScalarConvertOutcome = ScalarConvertOutcome { status: STORAGE_ERROR_SCALAR_RANGE, raw_bits: 0u64 };
-    match storage.encoding.has_encoding {
+    let outcome: ScalarConvertOutcome = match storage.encoding.has_encoding {
         false ->
             match scalar_raw_bits_valid(storage.logical_scalar_type, raw_bits) && scalar_raw_bits_valid(primitive_storage_storage_scalar(storage), raw_bits) {
                 true -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: raw_bits },
@@ -507,7 +514,8 @@ machine encode_storage_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SliceCountStatus [copy] {
@@ -524,8 +532,9 @@ machine find_cell_slot_slice_loop(
     requires cell_count <= cells.length
     requires scan_index <= cell_count
     ensures result <= cell_count
-    terminates by cell_count - scan_index {
-    match scan_index == cell_count {
+    terminates by cell_count - scan_index
+{
+    let outcome: u64 = match scan_index == cell_count {
         true -> cell_count,
         false -> {
             let cell: PrimitiveStorageCell = cells[scan_index];
@@ -536,7 +545,8 @@ machine find_cell_slot_slice_loop(
                 false -> find_cell_slot_slice_loop(cells, cell_count, endpoint, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine primitive_storage_cells_set_slice(
@@ -547,9 +557,10 @@ public machine primitive_storage_cells_set_slice(
     raw_bits: u64
 ) -> SliceCountStatus
     requires cell_count <= cells.length
-    ensures result.count <= cells.length {
+    ensures result.count <= cells.length
+{
     let existing_slot: u64 = find_cell_slot_slice_loop(@cells[..], cell_count, endpoint, 0u64);
-    match existing_slot < cell_count {
+    let outcome: SliceCountStatus = match existing_slot < cell_count {
         true -> {
             cells[existing_slot].scalar_type = scalar_type;
             cells[existing_slot].raw_bits = raw_bits;
@@ -573,7 +584,8 @@ public machine primitive_storage_cells_set_slice(
                     SliceCountStatus { status: STORAGE_OK, count: cell_count + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine primitive_storage_cells_get_slice(
@@ -581,9 +593,10 @@ public machine primitive_storage_cells_get_slice(
     cell_count: u64,
     endpoint: PrimitiveStorageEndpointRecord
 ) -> ScalarConvertOutcome
-    requires cell_count <= cells.length {
+    requires cell_count <= cells.length
+{
     let slot_index: u64 = find_cell_slot_slice_loop(cells, cell_count, endpoint, 0u64);
-    match slot_index == cell_count {
+    transition slot_index == cell_count {
         true -> ScalarConvertOutcome { status: STORAGE_ERROR_CELL_NOT_FOUND, raw_bits: 0u64 },
         false -> ScalarConvertOutcome { status: STORAGE_OK, raw_bits: cells[slot_index].raw_bits }
     }
@@ -607,8 +620,9 @@ public machine primitive_storage_writes_stage_slice(
     array_length: u64
 ) -> SliceCountStatus
     requires write_count <= writes.length
-    ensures result.count <= writes.length {
-    match value_scalar_type != storage.logical_scalar_type {
+    ensures result.count <= writes.length
+{
+    let outcome: SliceCountStatus = match value_scalar_type != storage.logical_scalar_type {
         true -> SliceCountStatus { status: STORAGE_ERROR_TYPE_MISMATCH, count: write_count },
         false ->
             match endpoint_is_read_only(storage.endpoint.endpoint_kind) {
@@ -654,7 +668,8 @@ public machine primitive_storage_writes_stage_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine commit_staged_writes_slice_loop(
@@ -668,8 +683,9 @@ machine commit_staged_writes_slice_loop(
     requires entry_index <= write_count
     requires cell_count <= cells.length
     ensures result.count <= cells.length
-    terminates by write_count - entry_index {
-    match entry_index == write_count {
+    terminates by write_count - entry_index
+{
+    let outcome: SliceCountStatus = match entry_index == write_count {
         true -> SliceCountStatus { status: STORAGE_OK, count: cell_count },
         false -> {
             let entry: PrimitiveStorageWriteEntry = writes[entry_index];
@@ -690,7 +706,8 @@ machine commit_staged_writes_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine earlier_active_write_matches_endpoint_loop(
@@ -701,8 +718,9 @@ machine earlier_active_write_matches_endpoint_loop(
 ) -> bool8
     requires limit_index <= writes.length
     requires scan_index <= limit_index
-    terminates by limit_index - scan_index {
-    match scan_index == limit_index {
+    terminates by limit_index - scan_index
+{
+    let outcome: bool8 = match scan_index == limit_index {
         true -> false,
         false -> {
             let entry: PrimitiveStorageWriteEntry = writes[scan_index];
@@ -711,7 +729,8 @@ machine earlier_active_write_matches_endpoint_loop(
                 false -> earlier_active_write_matches_endpoint_loop(writes, endpoint, scan_index + 1u64, limit_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine staged_writes_fit_in_cells_slice_loop(
@@ -727,8 +746,9 @@ machine staged_writes_fit_in_cells_slice_loop(
     requires cell_count <= cells.length
     requires entry_index <= write_count
     requires needed_new_cells <= free_slots
-    terminates by write_count - entry_index {
-    match entry_index == write_count {
+    terminates by write_count - entry_index
+{
+    let outcome: bool8 = match entry_index == write_count {
         true -> true,
         false -> {
             let entry: PrimitiveStorageWriteEntry = writes[entry_index];
@@ -756,7 +776,8 @@ machine staged_writes_fit_in_cells_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrimitiveStorageWrites::commit` over unbounded caller-owned write and cell slices;
@@ -769,12 +790,14 @@ public machine primitive_storage_writes_commit_slices(
 ) -> SliceCountStatus
     requires write_count <= writes.length
     requires cell_count <= cells.length
-    ensures result.count <= cells.length {
+    ensures result.count <= cells.length
+{
     let free_slots: u64 = cells.length - cell_count;
-    match !staged_writes_fit_in_cells_slice_loop(writes, write_count, @cells[..], cell_count, 0u64, 0u64, free_slots) {
+    let outcome: SliceCountStatus = match !staged_writes_fit_in_cells_slice_loop(writes, write_count, @cells[..], cell_count, 0u64, 0u64, free_slots) {
         true -> SliceCountStatus { status: STORAGE_ERROR_CAPACITY_EXCEEDED, count: cell_count },
         false -> commit_staged_writes_slice_loop(writes, write_count, cells, cell_count, 0u64)
-    }
+    };
+    outcome
 }
 
 // Mirrors `local_type`: matches `EstablishPrimitiveLocal` on `target_place`
@@ -796,9 +819,10 @@ public machine scalar_reference_observation_slice(
     cells: @[PrimitiveStorageCell],
     cell_count: u64
 ) -> ScalarObservationOutcome
-    requires cell_count <= cells.length {
+    requires cell_count <= cells.length
+{
     let resolved: EndpointResolveOutcome = original_scalar_storage_endpoint(storage.endpoint);
-    match resolved.status != STORAGE_OK {
+    let outcome: ScalarObservationOutcome = match resolved.status != STORAGE_OK {
         true -> ScalarObservationOutcome {
                 status: resolved.status,
                 observed_scalar_type: storage.logical_scalar_type,
@@ -822,5 +846,6 @@ public machine scalar_reference_observation_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -1400,10 +1400,10 @@ fn a_product_reads_source_only_from_the_staging_directory_its_invoker_selected()
         r#"
         use generated.omg;
         public machine main() crashes? Trap {
-            transition |generated|::answer() == 17u32 {
+            match |generated|::answer() == 17u32 {
                 true -> done(),
                 false -> wrong()
-            }
+            };
             machine done() {}
             machine wrong() crashes? Trap { crash Trap; }
         }

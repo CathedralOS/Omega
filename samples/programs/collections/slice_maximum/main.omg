@@ -17,9 +17,13 @@ machine find_max(
 ) -> i32
     terminates? {
     transition slice.length > 0 {
-        true -> find_max(slice[1..], |math|::max_i32(current, slice[0])),
+        true -> find_max_advance(slice, current),
         false -> (current)
     }
+
+    machine find_max_advance(slice: @[i32], current: i32) -> i32
+    terminates?
+        requires slice.length > 0 { find_max(slice[1..], |math|::max_i32(current, slice[0])) }
 }
 
 data Main {}

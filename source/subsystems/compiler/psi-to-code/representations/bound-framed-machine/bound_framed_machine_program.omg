@@ -32,7 +32,7 @@ public machine max_frame_slots_for_arch(
 ) -> u64
     ensures result <= MAX_ALPHA_FRAME_SLOTS
 {
-    match arch == BOUND_ARCH_ALPHA {
+    transition arch == BOUND_ARCH_ALPHA {
         true -> MAX_ALPHA_FRAME_SLOTS,
         false -> MAX_FRAME_SLOTS
     }
@@ -43,7 +43,7 @@ public machine max_frame_bytes_for_arch(
 ) -> u64
     ensures result <= MAX_ALPHA_FRAME_BYTES
 {
-    match arch == BOUND_ARCH_ALPHA {
+    transition arch == BOUND_ARCH_ALPHA {
         true -> MAX_ALPHA_FRAME_BYTES,
         false -> MAX_FRAME_BYTES
     }
@@ -61,7 +61,7 @@ public data SpillRegisters [copy] {
 public machine spill_registers(
     arch: u8
 ) -> SpillRegisters {
-    match {
+    transition {
         arch == BOUND_ARCH_X86_64 -> SpillRegisters { left: 10, right: 11, result: 0 },
         arch == BOUND_ARCH_AARCH64 -> SpillRegisters { left: 14, right: 15, result: 13 },
         _ -> SpillRegisters {
@@ -129,7 +129,7 @@ public machine indirect_result_register(
     layout: ScalarCallLayout,
     arch: u8
 ) -> u8 {
-    match {
+    transition {
         arch == BOUND_ARCH_X86_64 && layout.register_count > 0 -> layout.registers[0],
         arch == BOUND_ARCH_AARCH64 -> 8,
         arch == BOUND_ARCH_ALPHA -> 0,
@@ -275,14 +275,15 @@ public machine record_trapping(
     record: TrappingInteger
 ) -> u16 {
     let index: u64 = table.count;
-    transition index < 65535u64 && index < records.length {
+    let outcome: u16 = match index < 65535u64 && index < records.length {
         false -> 0u16,
         true -> {
             records[index] = record;
             table.count = index + 1u64;
             (index + 1u64) as u16
         }
-    }
+    };
+    outcome
 }
 
 public machine trapping_of(
@@ -326,7 +327,7 @@ public machine bound_program_frames_aligned_16(
     program: @BoundFramedMachineProgram,
     bf_functions: @[BoundFunctionEntry]
 ) -> bool8 {
-    match program.function_count <= bf_functions.length {
+    transition program.function_count <= bf_functions.length {
         true -> scan_functions(bf_functions, 0u64, program.function_count),
         false -> false
     }
@@ -339,13 +340,14 @@ public machine bound_program_frames_aligned_16(
         requires func_index <= limit && limit <= functions.length
         terminates by limit - func_index
     {
-        transition func_index < limit {
+        let outcome: bool8 = match func_index < limit {
             true ->
                 match (functions[func_index].frame_size_bytes & 15u64) == 0u64 {
                     true -> scan_functions(functions, func_index + 1u64, limit),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

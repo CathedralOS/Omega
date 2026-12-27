@@ -21,7 +21,8 @@ public machine collect(
     roots: @mutable [u64]
 ) -> u64
     requires roots.length <= structural_types.length
-    ensures result <= roots.length {
+    ensures result <= roots.length
+{
     let types: @[|structural|::StructuralRow] = @structural_types[..roots.length];
     clear(roots, 0);
     boundaries(semantic, boundary_machines, types, roots, 0, counts.boundary_machine_count);
@@ -39,14 +40,15 @@ machine clear(
     cursor: u64
 )
     requires cursor <= roots.length
-    terminates by roots.length - cursor {
-    transition cursor == roots.length {
+    terminates by roots.length - cursor
+{
+    match cursor == roots.length {
         true -> {},
         false -> {
             roots[cursor] = 0;
             clear(roots, cursor + 1)
         }
-    }
+    };
 }
 
 machine mark(
@@ -60,7 +62,7 @@ machine mark(
             roots[slot] = type_id;
         },
         false -> {}
-    }
+    };
 }
 
 machine compact(
@@ -70,15 +72,17 @@ machine compact(
 ) -> u64
     requires used <= cursor, cursor <= roots.length
     ensures result <= roots.length
-    terminates by roots.length - cursor {
-    transition {
+    terminates by roots.length - cursor
+{
+    let outcome: u64 = match {
         cursor == roots.length || used == roots.length -> used,
         roots[cursor] == 0 -> compact(roots, cursor + 1, used),
         _ -> {
             roots[used] = roots[cursor];
             compact(roots, cursor + 1, used + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine boundaries(
@@ -90,8 +94,9 @@ machine boundaries(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= boundary_machines.length {
+    terminates by count - index
+{
+    match index == count || index >= boundary_machines.length {
         true -> {},
         false -> {
             let boundary: @|calling|::BoundaryMachineRow = @boundary_machines[index];
@@ -108,7 +113,7 @@ machine boundaries(
             };
             boundaries(semantic, boundary_machines, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine signatures(
@@ -120,8 +125,9 @@ machine signatures(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= calling_abi_signatures.length {
+    terminates by count - index
+{
+    match index == count || index >= calling_abi_signatures.length {
         true -> {},
         false -> {
             let signature: @|calling|::CallingAbiSignatureRow = @calling_abi_signatures[index];
@@ -135,7 +141,7 @@ machine signatures(
             };
             signatures(semantic, calling_abi_signatures, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine applications(
@@ -146,15 +152,16 @@ machine applications(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= tables.target_layout_applications.length {
+    terminates by count - index
+{
+    match index == count || index >= tables.target_layout_applications.length {
         true -> {},
         false -> {
             mark(types, roots, tables.target_layout_applications[index].record_id);
             mark(types, roots, tables.target_layout_applications[index].schema_id);
             applications(tables, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine native_layouts(
@@ -165,8 +172,9 @@ machine native_layouts(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= native_layout_rows.length {
+    terminates by count - index
+{
+    match index == count || index >= native_layout_rows.length {
         true -> {},
         false -> {
             match native_layout_rows[index].policy_identity != 0 {
@@ -175,7 +183,7 @@ machine native_layouts(
             };
             native_layouts(native_layout_rows, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine views(
@@ -186,15 +194,16 @@ machine views(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= tables.access_view_plans.length {
+    terminates by count - index
+{
+    match index == count || index >= tables.access_view_plans.length {
         true -> {},
         false -> {
             mark(types, roots, tables.access_view_plans[index].carrier);
             mark(types, roots, tables.access_view_plans[index].schema);
             views(tables, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine lifecycles(
@@ -205,14 +214,15 @@ machine lifecycles(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= tables.access_lifecycle_plans.length {
+    terminates by count - index
+{
+    match index == count || index >= tables.access_lifecycle_plans.length {
         true -> {},
         false -> {
             mark(types, roots, tables.access_lifecycle_plans[index].schema);
             lifecycles(tables, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine representations(
@@ -223,14 +233,15 @@ machine representations(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count || index >= tables.opaque_representations.length {
+    terminates by count - index
+{
+    match index == count || index >= tables.opaque_representations.length {
         true -> {},
         false -> {
             mark(types, roots, tables.opaque_representations[index].carrier);
             representations(tables, types, roots, index + 1, count)
         }
-    }
+    };
 }
 
 machine boundary_parameters(
@@ -242,12 +253,13 @@ machine boundary_parameters(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let parameter: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(reader, semantic, index, true);
-            transition parameter.status == |codec|::CODEC_OK {
+            match parameter.status == |codec|::CODEC_OK {
                 true -> {
                     mark(types, roots, parameter.storage);
                     boundary_parameters(semantic, reader, types, roots, index + 1, count)
@@ -255,7 +267,7 @@ machine boundary_parameters(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine abi_parameters(
@@ -265,12 +277,13 @@ machine abi_parameters(
     roots: @mutable [u64],
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    match remaining == 0 {
         true -> {},
         false -> {
             let parameter: |calling|::AbiParameter = |calling|::read_abi_parameter(reader, semantic);
-            transition parameter.status == |codec|::CODEC_OK {
+            match parameter.status == |codec|::CODEC_OK {
                 true -> {
                     mark(types, roots, parameter.structural_type);
                     mark(types, roots, parameter.callback_backing);
@@ -279,5 +292,5 @@ machine abi_parameters(
                 false -> {}
             }
         }
-    }
+    };
 }

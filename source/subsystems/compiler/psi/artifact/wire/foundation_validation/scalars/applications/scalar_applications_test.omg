@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_catalog_subjects_and_observations()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let apps_ok: [|sa|::ScalarAppSpec; 2] = [
         |sa|::ScalarAppSpec {
             kind: |sa|::APP_LAYOUT_OBS,
@@ -92,7 +94,8 @@ public machine test_catalog_subjects_and_observations()
 
 public machine test_pending_conditions_ranges_and_operator_demands()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pending_raw: [u64; 4] = [20u64, 5u64, 12u64, 20u64];
     mutable scratch: [u64; 4];
     let preds: [u64; 2] = [100u64, 200u64];
@@ -144,7 +147,8 @@ public machine test_pending_conditions_ranges_and_operator_demands()
 
 public machine test_sealed_operation_proofs_for_target_ranges()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors Rust `#19807` (`scalar_applications.rs::tests`): an omitted target
     // scalar range is refused on a standalone semantic module, accepted when the
     // exact `(machine_id, obligation_id)` pair is sealed, and refused for wrong
@@ -296,7 +300,8 @@ public machine test_sealed_operation_proofs_for_target_ranges()
 
 public machine test_pending_and_sealed_heapsorts_72()
     satisfies ScalarApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pending72: [u64; 72];
     mutable scratch_u64: [u64; 72];
     mutable seals72: [|sa|::SealedOperationCoord; 72];
@@ -375,8 +380,9 @@ public machine test_pending_and_sealed_heapsorts_72()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let key: u64 = match index < 48u64 {
@@ -386,7 +392,7 @@ public machine test_pending_and_sealed_heapsorts_72()
                 destination[index] = 100u64 + key * 10u64;
                 fill_pending_72(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_seals_72(
@@ -394,8 +400,9 @@ public machine test_pending_and_sealed_heapsorts_72()
         index: u64
     )
         requires destination.length == 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let key: u64 = match index < 48u64 {
@@ -408,7 +415,7 @@ public machine test_pending_and_sealed_heapsorts_72()
                 };
                 fill_seals_72(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_expected_24(
@@ -417,8 +424,9 @@ public machine test_pending_and_sealed_heapsorts_72()
         index: u64
     )
         requires hashes.length == 12u64 && ranges.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 match index < 12u64 {
@@ -444,6 +452,6 @@ public machine test_pending_and_sealed_heapsorts_72()
                 };
                 fill_expected_24(hashes, ranges, index + 1u64)
             }
-        }
+        };
     }
 }

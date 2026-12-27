@@ -25,7 +25,7 @@ public data WhnfScratch [copy] {
 machine whnf_focus_slot(
     t: u8
 ) -> u8 {
-    match t {
+    transition t {
         5 -> 0, // T_APPLY
         8 -> 0, // T_FST
         9 -> 0, // T_SND
@@ -1057,10 +1057,11 @@ machine whnf_from(
         let t: u8 = ta.tag[term];
         let max_steps: u64 = ((budget.remaining as u64) + 1) * 1024;
         ws.rec_depth = 0;
-        transition t != |tm|::T_CONST && whnf_focus_slot(t) == 255 {
+        let outcome: |sub|::TermRes = match t != |tm|::T_CONST && whnf_focus_slot(t) == 255 {
             true -> |sub|::TermRes { handle: term, err: |lvl|::ERR_OK },
             _ -> descend(la, ta, sa, rs, ws, term, budget, retained_mask, fbase, fbase, 0, max_steps)
-        }
+        };
+        outcome
     }
     machine descend(
         la: @mutable |lvl|::LevelArena,
@@ -1081,13 +1082,18 @@ machine whnf_from(
     {
         transition steps >= max_steps {
             true -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING },
-            _ -> {
+            _ -> descend_finish(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
+        }
+
+        machine descend_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable WhnfScratch, cur: u32, budget: @mutable |lvl|::Budget, retained_mask: u64, fbase: u32, fp: u32, steps: u64, max_steps: u64) -> |sub|::TermRes
+        requires fbase <= WHNF_FRAME_CAP, steps <= max_steps
+        terminates by max_steps - steps
+            requires steps < max_steps {
                 transition cur < |tm|::MAX_TERMS && fp >= fbase && fp <= WHNF_FRAME_CAP {
                     true -> inspect(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps + 1, max_steps),
                     _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_DUMMY_TERM }
                 }
             }
-        }
     }
     machine inspect(
         la: @mutable |lvl|::LevelArena,
@@ -1157,7 +1163,8 @@ machine whnf_from(
     ) -> |sub|::TermRes
         requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, decl < 64, steps <= max_steps
     {
-        transition is_retained(retained_mask, decl) {
+        let selected_branch: bool8 = is_retained(retained_mask, decl);
+        transition selected_branch {
             true -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps),
             _ -> check_body_or_rec(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, steps, max_steps)
         }
@@ -1401,7 +1408,8 @@ machine whnf_from(
         requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, needed > 0, needed <= 32, fp - fbase >= needed, steps <= max_steps
     {
         let start_f: u32 = fp - needed;
-        transition all_apply_slot0(ta, ws, start_f, fp) {
+        let selected_branch: bool8 = all_apply_slot0(ta, ws, start_f, fp);
+        transition selected_branch {
             true -> try_iota(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, decl, lstart, llen, needed, start_f, steps, max_steps),
             _ -> unwind(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps)
         }
@@ -1834,14 +1842,19 @@ machine whnf_from(
         terminates by max_steps - steps
     {
         transition fp > fbase {
-            true -> {
+            true -> unwind_finish(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp, steps, max_steps),
+            _ -> |sub|::TermRes { handle: cur, err: |lvl|::ERR_OK }
+        }
+
+        machine unwind_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @|tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable WhnfScratch, cur: u32, budget: @mutable |lvl|::Budget, retained_mask: u64, fbase: u32, fp: u32, steps: u64, max_steps: u64) -> |sub|::TermRes
+        requires fbase <= WHNF_FRAME_CAP, fp >= fbase, fp <= WHNF_FRAME_CAP, steps <= max_steps
+        terminates by max_steps - steps
+            requires fp > fbase {
                 transition steps < max_steps {
                     true -> pop_frame(la, ta, sa, rs, ws, cur, budget, retained_mask, fbase, fp - 1, steps + 1, max_steps),
                     _ -> |sub|::TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING }
                 }
-            },
-            _ -> |sub|::TermRes { handle: cur, err: |lvl|::ERR_OK }
-        }
+            }
     }
     machine pop_frame(
         la: @mutable |lvl|::LevelArena,

@@ -24,13 +24,14 @@ machine write_range(
     start: u64,
     length: u64
 ) -> bool8 {
-    transition start <= text_pool.length && length <= text_pool.length - start {
+    let outcome: bool8 = match start <= text_pool.length && length <= text_pool.length - start {
         false -> false,
         true -> {
             |dde|::dde_bytes(enc, @text_pool[start..start + length]);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine write_checked_context(
@@ -39,22 +40,23 @@ machine write_checked_context(
     context: @|mrg|::CheckedContextSummary
 ) -> bool8 {
     |dde|::dde_bool(enc, context.present);
-    transition context.present {
+    let outcome: bool8 = match context.present {
         false -> true,
         true -> {
             |dde|::dde_bool(enc, context.purpose != |mrg|::PURPOSE_PRODUCT);
-            transition write_range(text_pool, enc, context.target_start, context.target_len) {
+            match write_range(text_pool, enc, context.target_start, context.target_len) {
                 false -> false,
                 true -> {
                     |dde|::dde_bool(enc, context.has_build_profile);
-                    transition context.has_build_profile {
+                    match context.has_build_profile {
                         true -> write_range(text_pool, enc, context.build_profile_start, context.build_profile_len),
                         false -> true
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_acceptance_row(
@@ -133,7 +135,8 @@ public machine stamp_row_change_fingerprints(
     rows: @mutable [|mrg|::PolicyRowChangeRecord],
     count: u64
 ) -> bool8
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     stamp_loop(text_pool, enc, package_fp, rows, count, 0u64)
 
     machine stamp_loop(
@@ -145,8 +148,9 @@ public machine stamp_row_change_fingerprints(
         index: u64
     ) -> bool8
         requires count <= rows.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 mutable empty_domain: [u8; 0];
                 |dde|::dde_init(enc, @empty_domain[..]);
@@ -169,7 +173,7 @@ public machine stamp_row_change_fingerprints(
                     true -> write_acceptance_row(text_pool, enc, @delta.candidate),
                     false -> true
                 };
-                transition old_context_ok && new_context_ok && baseline_ok && candidate_ok {
+                match old_context_ok && new_context_ok && baseline_ok && candidate_ok {
                     false -> false,
                     true -> {
                         rows[index].fingerprint = |dde|::dde_finish(enc);
@@ -178,7 +182,8 @@ public machine stamp_row_change_fingerprints(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 

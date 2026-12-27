@@ -8,8 +8,9 @@ public trait MultiFileRewriteTests {
 machine expect(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine expect(
 
 public machine test_group_findings_by_source_and_refusals()
     satisfies MultiFileRewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let snapshots: [|mf|::RewriteSnapshotRow; 3] = [
         |mf|::RewriteSnapshotRow { source_id: 10u64, snapshot_index: 2u64 },
         |mf|::RewriteSnapshotRow { source_id: 20u64, snapshot_index: 0u64 },
@@ -62,7 +64,8 @@ public machine test_group_findings_by_source_and_refusals()
 
 public machine test_rewrite_exit_code_matrix()
     satisfies MultiFileRewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     expect(|mf|::rewrite_exit_code(false, true, true, true, 0u64) == |mf|::EXIT_REWRITE_FAILURE);
     expect(|mf|::rewrite_exit_code(true, true, true, true, 0u64) == |mf|::EXIT_CLEAN_OR_APPLIED);
     expect(|mf|::rewrite_exit_code(true, false, true, true, 2u64) == |mf|::EXIT_CHECK_EDITS_AVAILABLE);

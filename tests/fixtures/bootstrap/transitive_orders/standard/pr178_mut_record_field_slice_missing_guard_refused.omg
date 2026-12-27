@@ -20,7 +20,7 @@ machine run_step_bad(steps: @mutable [u64], frontier: @mutable [u64], bump: u64)
     mutable st: FrontierState = FrontierState { step_count: 0u64, next_len: 0u64 };
     st.step_count = bump;
     st.next_len = bump;
-    match st.next_len <= frontier.length {
+    transition st.next_len <= frontier.length {
         true -> advance(steps, frontier, st),
         _ -> 0u64
     }

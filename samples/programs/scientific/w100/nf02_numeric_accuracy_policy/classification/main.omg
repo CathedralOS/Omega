@@ -11,7 +11,7 @@ machine main()
     let additive_exact64: |float_accuracy|::ReferenceAdditiveTolerance64 = |float_accuracy|::ReferenceAdditiveTolerance64 { atol: 0.0f64, rtol: 0.0f64 };
     let additive_nan64: f64 = |float|::quiet_nan::<f64>();
     let additive_infinity64: f64 = |float|::infinity::<f64>();
-    transition |float_accuracy|::classify_f32(|float|::from_bits(0x0000_0000u32)) == |float_accuracy|::NumericClass::PositiveZero && |float_accuracy|::classify_f32(|float|::from_bits(0x8000_0000u32)) == |float_accuracy|::NumericClass::NegativeZero
+    match |float_accuracy|::classify_f32(|float|::from_bits(0x0000_0000u32)) == |float_accuracy|::NumericClass::PositiveZero && |float_accuracy|::classify_f32(|float|::from_bits(0x8000_0000u32)) == |float_accuracy|::NumericClass::NegativeZero
             && |float_accuracy|::classify_f32(|float|::infinity::<f32>()) == |float_accuracy|::NumericClass::PositiveInfinity && |float_accuracy|::classify_f32(|float|::negative_infinity::<f32>()) == |float_accuracy|::NumericClass::NegativeInfinity
             && |float_accuracy|::classify_f32(|float|::quiet_nan::<f32>()) == |float_accuracy|::NumericClass::NaN && |float_accuracy|::classify_f32(|float|::from_bits(0xFFC0_0000u32)) == |float_accuracy|::NumericClass::NaN
             && |float_accuracy|::classify_f32(|float|::min_positive_subnormal::<f32>()) == |float_accuracy|::NumericClass::Finite && |float_accuracy|::classify_f32(|float|::from_bits(0x8000_0001u32)) == |float_accuracy|::NumericClass::Finite
@@ -112,7 +112,7 @@ machine main()
         ) == |float_accuracy|::AccuracyComparison::Close {
         true -> done(),
         _ -> incorrect()
-    }
+    };
 
     machine done() {
     }

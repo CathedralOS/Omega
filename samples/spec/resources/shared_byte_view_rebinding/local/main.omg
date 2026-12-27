@@ -22,10 +22,10 @@ machine main()
     crashes? Trap {
     let first: [u8; 1] = [5];
     let second: [u8; 1] = [29];
-    transition read_both(@first[..], @second[..]) && first[0] == 5 && second[0] == 29 {
+    match read_both(@first[..], @second[..]) && first[0] == 5 && second[0] == 29 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

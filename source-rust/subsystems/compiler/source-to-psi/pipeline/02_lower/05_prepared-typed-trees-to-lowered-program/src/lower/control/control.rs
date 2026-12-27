@@ -1054,7 +1054,7 @@ impl Lowering<'_> {
         }
     }
 
-    fn complete_value(&mut self, expression: &Expression) -> Checked<()> {
+    pub(super) fn complete_value(&mut self, expression: &Expression) -> Checked<()> {
         // A tail block runs its statements, then finishes with its value (a
         // return, tail call, or Unit). Its locals live until the call exits.
         if let ExpressionKind::Block {

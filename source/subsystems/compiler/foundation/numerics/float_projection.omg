@@ -43,7 +43,7 @@ public machine float_proj_from_source_identity(
     namespace: @[u8],
     name: @[u8]
 ) -> u8 {
-    match bytes_eq(namespace, @NS_FLOAT[..]) {
+    let outcome: u8 = match bytes_eq(namespace, @NS_FLOAT[..]) {
         true ->
             match bytes_eq(name, @NAME_M32[..]) {
                 true -> FLOAT_PROJ_MEANING32,
@@ -54,7 +54,8 @@ public machine float_proj_from_source_identity(
                     }
             },
         false -> FLOAT_PROJ_NONE
-    }
+    };
+    outcome
 }
 
 public machine float_proj_contract_identity(

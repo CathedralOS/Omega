@@ -14,7 +14,7 @@ machine main()->u8 terminates? {
     let match_max:bool8=|levels|::levels_equal(@arena,pair,rev);
     let proper:bool8=|levels|::level_leq(@arena,low,high);
     let inverse:bool8=|levels|::level_leq(@arena,high,low);
-    match result.err==|levels|::ERR_OK && result.handle==high &&
+    transition result.err==|levels|::ERR_OK && result.handle==high &&
         missing.err==|levels|::ERR_UNBOUND_LEVEL_PARAM && match_max && proper && !inverse
         {true->42,_->7}
 }

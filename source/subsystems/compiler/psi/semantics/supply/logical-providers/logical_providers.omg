@@ -58,23 +58,24 @@ machine lower_bound_provider_step(
     provider: u32,
     owner: u32
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
+            match half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition mid < rows.length {
+                    match mid < rows.length {
                         false -> lo,
                         true -> {
                             let row: CandidateRow = rows[mid];
-                            transition key_lt(row.provider, row.owner, provider, owner) {
+                            match key_lt(row.provider, row.owner, provider, owner) {
                                 true -> {
-                                    transition remaining >= 1u64 {
+                                    match remaining >= 1u64 {
                                         true -> lower_bound_provider_step(rows, mid + 1u64, remaining - 1u64, provider, owner),
                                         false -> lo
                                     }
@@ -86,7 +87,8 @@ machine lower_bound_provider_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_provider_step(
@@ -96,23 +98,24 @@ machine upper_bound_provider_step(
     provider: u32,
     owner: u32
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
+            match half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition mid < rows.length {
+                    match mid < rows.length {
                         false -> lo,
                         true -> {
                             let row: CandidateRow = rows[mid];
-                            transition key_lt(row.provider, row.owner, provider, owner) || (row.provider == provider && row.owner == owner) {
+                            match key_lt(row.provider, row.owner, provider, owner) || (row.provider == provider && row.owner == owner) {
                                 true -> {
-                                    transition remaining >= 1u64 {
+                                    match remaining >= 1u64 {
                                         true -> upper_bound_provider_step(rows, mid + 1u64, remaining - 1u64, provider, owner),
                                         false -> lo
                                     }
@@ -124,7 +127,8 @@ machine upper_bound_provider_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rows_sorted_by_provider_owner(
@@ -140,18 +144,20 @@ machine rows_sorted_by_provider_owner(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= xs.length
-        terminates by xs.length - index {
-        transition index < xs.length {
+        terminates by xs.length - index
+    {
+        let outcome: bool8 = match index < xs.length {
             false -> true,
             true -> {
                 let prev: CandidateRow = xs[index - 1u64];
                 let current: CandidateRow = xs[index];
-                transition !key_lt(current.provider, current.owner, prev.provider, prev.owner) {
+                match !key_lt(current.provider, current.owner, prev.provider, prev.owner) {
                     true -> scan(xs, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -161,11 +167,11 @@ public machine chosen_candidates_range(
     provider: u32,
     owner: u32
 ) -> SliceRange {
-    transition rows_sorted_by_provider_owner(rows) {
+    let outcome: SliceRange = match rows_sorted_by_provider_owner(rows) {
         false -> SliceRange { begin: 0u64, end: 0u64 },
         true -> {
             let begin: u64 = lower_bound_provider_step(rows, 0u64, rows.length, provider, owner);
-            transition begin <= rows.length {
+            match begin <= rows.length {
                 false -> SliceRange { begin: 0u64, end: 0u64 },
                 true -> {
                     let end: u64 = upper_bound_provider_step(rows, begin, rows.length - begin, provider, owner);
@@ -173,7 +179,8 @@ public machine chosen_candidates_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_req_step(
@@ -182,22 +189,23 @@ machine lower_bound_req_step(
     span: u64,
     requirement: u32
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
+            match half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition mid < rows.length {
+                    match mid < rows.length {
                         false -> lo,
                         true -> {
-                            transition rows[mid].requirement < requirement {
+                            match rows[mid].requirement < requirement {
                                 true -> {
-                                    transition remaining >= 1u64 {
+                                    match remaining >= 1u64 {
                                         true -> lower_bound_req_step(rows, mid + 1u64, remaining - 1u64, requirement),
                                         false -> lo
                                     }
@@ -209,7 +217,8 @@ machine lower_bound_req_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upper_bound_req_step(
@@ -218,22 +227,23 @@ machine upper_bound_req_step(
     span: u64,
     requirement: u32
 ) -> u64
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= 18446744073709551615u64 - lo {
+            match half < span && half <= 18446744073709551615u64 - lo {
                 false -> lo,
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition mid < rows.length {
+                    match mid < rows.length {
                         false -> lo,
                         true -> {
-                            transition rows[mid].requirement <= requirement {
+                            match rows[mid].requirement <= requirement {
                                 true -> {
-                                    transition remaining >= 1u64 {
+                                    match remaining >= 1u64 {
                                         true -> upper_bound_req_step(rows, mid + 1u64, remaining - 1u64, requirement),
                                         false -> lo
                                     }
@@ -245,7 +255,8 @@ machine upper_bound_req_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rows_sorted_by_requirement(
@@ -254,7 +265,8 @@ machine rows_sorted_by_requirement(
     end: u64
 ) -> bool8
     requires begin <= end
-    requires end <= rows.length {
+    requires end <= rows.length
+{
     transition end - begin <= 1u64 {
         true -> true,
         false -> scan(rows, begin + 1u64, end)
@@ -266,16 +278,18 @@ machine rows_sorted_by_requirement(
         limit: u64
     ) -> bool8
         requires index >= 1u64 && index <= limit && limit <= xs.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> true,
             true -> {
-                transition xs[index - 1u64].requirement <= xs[index].requirement {
+                match xs[index - 1u64].requirement <= xs[index].requirement {
                     true -> scan(xs, index + 1u64, limit),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -284,17 +298,17 @@ public machine requirement_candidates_range(
     chosen: SliceRange,
     requirement: u32
 ) -> SliceRange {
-    transition chosen.end <= rows.length {
+    let outcome: SliceRange = match chosen.end <= rows.length {
         false -> SliceRange { begin: 0u64, end: 0u64 },
         true -> {
-            transition chosen.begin <= chosen.end {
+            match chosen.begin <= chosen.end {
                 false -> SliceRange { begin: 0u64, end: 0u64 },
                 true -> {
-                    transition rows_sorted_by_requirement(rows, chosen.begin, chosen.end) {
+                    match rows_sorted_by_requirement(rows, chosen.begin, chosen.end) {
                         false -> SliceRange { begin: 0u64, end: 0u64 },
                         true -> {
                             let begin: u64 = lower_bound_req_step(rows, chosen.begin, chosen.end - chosen.begin, requirement);
-                            transition begin <= chosen.end {
+                            match begin <= chosen.end {
                                 false -> SliceRange { begin: 0u64, end: 0u64 },
                                 true -> {
                                     let end: u64 = upper_bound_req_step(rows, begin, chosen.end - begin, requirement);
@@ -306,7 +320,8 @@ public machine requirement_candidates_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u32_step(
@@ -315,16 +330,18 @@ machine slice_contains_u32_step(
     target: u32
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
         true -> false,
         false -> {
-            transition items[index] == target {
+            match items[index] == target {
                 true -> true,
                 false -> slice_contains_u32_step(items, index + 1u64, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine chosen_demands_boundary_step(
@@ -336,17 +353,19 @@ machine chosen_demands_boundary_step(
 ) -> bool8
     requires index <= end
     requires end <= rows.length
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index == end {
         true -> false,
         false -> {
             let row: CandidateRow = rows[index];
-            transition row.boundary_id == boundary_id && slice_contains_u32_step(schema_methods, 0u64, row.requirement) {
+            match row.boundary_id == boundary_id && slice_contains_u32_step(schema_methods, 0u64, row.requirement) {
                 true -> true,
                 false -> chosen_demands_boundary_step(rows, index + 1u64, end, boundary_id, schema_methods)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ReachedBoundary [copy] {
@@ -364,12 +383,13 @@ machine schema_demanded_step(
     requires chosen.begin <= chosen.end
     requires chosen.end <= rows.length
     requires index <= reached.length
-    terminates by reached.length - index {
-    transition index == reached.length {
+    terminates by reached.length - index
+{
+    let outcome: bool8 = match index == reached.length {
         true -> false,
         false -> {
             let right: ReachedBoundary = reached[index];
-            transition slice_contains_u32_step(schema_methods, 0u64, right.requirement_id) || chosen_demands_boundary_step(
+            match slice_contains_u32_step(schema_methods, 0u64, right.requirement_id) || chosen_demands_boundary_step(
                     rows,
                     chosen.begin,
                     chosen.end,
@@ -380,7 +400,8 @@ machine schema_demanded_step(
                 false -> schema_demanded_step(schema_methods, rows, chosen, reached, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 const LP_PROBE_LINEAR: u64 = 12u64;
@@ -394,7 +415,8 @@ machine hash_lp_u32_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let widened: u64 = value as u64;
     let low_limb: u64 = widened & 65535u64;
     let high_limb: u64 = (widened >> 16u64) & 65535u64;
@@ -409,7 +431,8 @@ machine lp_u32_probe_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires index < items.length && index < LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires index < items.length && index < LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let value: u32 = items[index];
     let start: u64 = hash_lp_u32_slot(value, mask);
     step(items, index, value, slots, mask, start, 0u64);
@@ -429,8 +452,9 @@ machine lp_u32_probe_insert(
             && mask == slots.length - 1u64
             && slot < slots.length
             && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -447,7 +471,7 @@ machine lp_u32_probe_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -458,14 +482,15 @@ machine lp_u32_probe_build(
     mask: u64
 )
     requires index <= items.length && items.length <= LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    match index < items.length {
         true -> {
             lp_u32_probe_insert(items, index, slots, mask);
             lp_u32_probe_build(items, index + 1u64, slots, mask)
         },
         false -> {}
-    }
+    };
 }
 
 machine lp_u32_probe_contains(
@@ -474,7 +499,8 @@ machine lp_u32_probe_contains(
     mask: u64,
     target: u32
 ) -> bool8
-    requires slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_lp_u32_slot(target, mask);
     step(items, slots, mask, target, start, 0u64)
 
@@ -487,8 +513,9 @@ machine lp_u32_probe_contains(
         probes: u64
     ) -> bool8
         requires slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: bool8 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -503,7 +530,8 @@ machine lp_u32_probe_contains(
                 }
             },
             false -> slice_contains_u32_step(items, 0u64, target)
-        }
+        };
+        outcome
     }
 }
 
@@ -515,7 +543,8 @@ machine lp_row_boundary_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires begin <= index && index < end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires begin <= index && index < end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let bid: u32 = rows[index].boundary_id;
     let start: u64 = hash_lp_u32_slot(bid, mask);
     step(rows, begin, end, index, bid, slots, mask, start, 0u64);
@@ -539,8 +568,9 @@ machine lp_row_boundary_insert(
             && mask == slots.length - 1u64
             && slot < slots.length
             && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -570,7 +600,7 @@ machine lp_row_boundary_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -588,8 +618,9 @@ machine lp_row_boundary_build(
     requires method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
     requires begin <= index && index <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP
     requires row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         true -> {
             let row: CandidateRow = rows[index];
             match lp_u32_probe_contains(schema_methods, method_slots, method_mask, row.requirement) {
@@ -601,7 +632,7 @@ machine lp_row_boundary_build(
             lp_row_boundary_build(schema_methods, method_slots, method_mask, rows, begin, end, index + 1u64, row_slots, row_mask)
         },
         false -> {}
-    }
+    };
 }
 
 machine lp_row_boundary_contains(
@@ -613,7 +644,8 @@ machine lp_row_boundary_contains(
     target_bid: u32,
     schema_methods: @[u32]
 ) -> bool8
-    requires begin <= end && end <= rows.length && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64 {
+    requires begin <= end && end <= rows.length && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
+{
     let start: u64 = hash_lp_u32_slot(target_bid, row_mask);
     step(rows, begin, end, row_slots, row_mask, target_bid, schema_methods, start, 0u64)
 
@@ -634,8 +666,9 @@ machine lp_row_boundary_contains(
             && row_mask == row_slots.length - 1u64
             && slot < row_slots.length
             && probes <= row_slots.length
-        terminates by row_slots.length - probes {
-        transition probes < row_slots.length {
+        terminates by row_slots.length - probes
+    {
+        let outcome: bool8 = match probes < row_slots.length {
             true -> {
                 let enc: u16 = row_slots[slot];
                 match enc > 0u16 {
@@ -657,7 +690,8 @@ machine lp_row_boundary_contains(
                 }
             },
             false -> chosen_demands_boundary_step(rows, begin, end, target_bid, schema_methods)
-        }
+        };
+        outcome
     }
 }
 
@@ -673,7 +707,8 @@ machine schema_demanded_with_slots(
     reached: @[ReachedBoundary]
 ) -> bool8
     requires schema_methods.length <= LP_PROBE_WIDE_CAP && method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
-    requires begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64 {
+    requires begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
+{
     lp_u32_probe_build(schema_methods, 0u64, method_slots, method_mask);
     lp_row_boundary_build(schema_methods, @method_slots[..], method_mask, rows, begin, end, begin, row_slots, row_mask);
     scan_reached(schema_methods, @method_slots[..], method_mask, rows, begin, end, @row_slots[..], row_mask, reached, 0u64)
@@ -693,8 +728,9 @@ machine schema_demanded_with_slots(
         requires method_slots.length > 0u64 && method_mask == method_slots.length - 1u64
         requires begin <= end && end <= rows.length && row_slots.length > 0u64 && row_mask == row_slots.length - 1u64
         requires index <= reached.length
-        terminates by reached.length - index {
-        transition index < reached.length {
+        terminates by reached.length - index
+    {
+        let outcome: bool8 = match index < reached.length {
             true -> {
                 let right: ReachedBoundary = reached[index];
                 match lp_u32_probe_contains(schema_methods, method_slots, method_mask, right.requirement_id) || lp_row_boundary_contains(
@@ -711,7 +747,8 @@ machine schema_demanded_with_slots(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -722,7 +759,8 @@ machine schema_demanded_wide(
     end: u64,
     reached: @[ReachedBoundary]
 ) -> bool8
-    requires schema_methods.length <= LP_PROBE_WIDE_CAP && begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP {
+    requires schema_methods.length <= LP_PROBE_WIDE_CAP && begin <= end && end <= rows.length && end - begin <= LP_PROBE_WIDE_CAP
+{
     mutable method_slots: [u16; 4096];
     mutable row_slots: [u16; 4096];
     schema_demanded_with_slots(
@@ -745,10 +783,10 @@ public machine schema_is_demanded(
     chosen: SliceRange,
     reached: @[ReachedBoundary]
 ) -> bool8 {
-    transition reached.length == 0u64 {
+    let outcome: bool8 = match reached.length == 0u64 {
         true -> false,
         false -> {
-            transition chosen.end <= rows.length && chosen.begin <= chosen.end {
+            match chosen.end <= rows.length && chosen.begin <= chosen.end {
                 false -> false,
                 true -> {
                     let chosen_len: u64 = chosen.end - chosen.begin;
@@ -777,7 +815,8 @@ public machine schema_is_demanded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_sealed_external_step(
@@ -788,18 +827,20 @@ machine has_sealed_external_step(
     provider_package: u32
 ) -> bool8
     requires index <= supplies.length
-    terminates by supplies.length - index {
-    transition index == supplies.length {
+    terminates by supplies.length - index
+{
+    let outcome: bool8 = match index == supplies.length {
         true -> false,
         false -> {
             let state: ExternalSupplyEntry = supplies[index];
-            transition state.has_sealed_intrinsic && state.has_owner && state.owner_declaration == provider_declaration && state.owner_identity == provider_identity
+            match state.has_sealed_intrinsic && state.has_owner && state.owner_declaration == provider_declaration && state.owner_identity == provider_identity
                     && state.owner_package == provider_package {
                 true -> true,
                 false -> has_sealed_external_step(supplies, index + 1u64, provider_declaration, provider_identity, provider_package)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Per-choice pre-filter matching `has_sealed_external` in `selected_logical_providers`.
@@ -820,16 +861,18 @@ machine find_first_matching_candidate_step(
     requires index <= end
     requires end <= rows.length
     ensures result <= end
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: u64 = match index == end {
         true -> end,
         false -> {
-            transition rows[index].belongs_to_schema {
+            match rows[index].belongs_to_schema {
                 true -> index,
                 false -> find_first_matching_candidate_step(rows, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_competing_candidate_step(
@@ -841,17 +884,19 @@ machine has_competing_candidate_step(
 ) -> bool8
     requires index <= end
     requires end <= rows.length
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index == end {
         true -> false,
         false -> {
             let row: CandidateRow = rows[index];
-            transition row.belongs_to_schema && (row.source_callable != first_callable || row.source_package != first_package) {
+            match row.belongs_to_schema && (row.source_callable != first_callable || row.source_package != first_package) {
                 true -> true,
                 false -> has_competing_candidate_step(rows, index + 1u64, end, first_callable, first_package)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors per-method realization selection inside `selected_logical_providers`.
@@ -869,17 +914,18 @@ public machine select_method_realization(
     in_lifetime_families: bool8
 ) -> MethodSelectionResult
     requires selected.begin <= selected.end
-    requires selected.end <= rows.length {
-    transition has_external {
+    requires selected.end <= rows.length
+{
+    let outcome: MethodSelectionResult = match has_external {
         true -> {
-            transition selected.begin != selected.end {
+            match selected.begin != selected.end {
                 true -> MethodSelectionResult {
                         status: SEL_ERR_CONFLICT_EXTERNAL_AND_CHECKED,
                         chosen_callable: 0u32,
                         chosen_package: NO_PACKAGE
                     },
                 false -> {
-                    transition has_prev_package && prev_package != external_package {
+                    match has_prev_package && prev_package != external_package {
                         true -> MethodSelectionResult {
                                 status: SEL_ERR_CROSS_PACKAGE,
                                 chosen_callable: 0u32,
@@ -896,9 +942,9 @@ public machine select_method_realization(
         },
         false -> {
             let first_pos: u64 = find_first_matching_candidate_step(rows, selected.begin, selected.end);
-            transition first_pos < selected.end {
+            match first_pos < selected.end {
                 false -> {
-                    transition is_generic_template && !method_reached && !has_required_instance {
+                    match is_generic_template && !method_reached && !has_required_instance {
                         true -> MethodSelectionResult {
                                 status: SEL_OK_SKIPPED_TEMPLATE,
                                 chosen_callable: 0u32,
@@ -913,21 +959,21 @@ public machine select_method_realization(
                 },
                 true -> {
                     let first: CandidateRow = rows[first_pos];
-                    transition has_competing_candidate_step(rows, first_pos + 1u64, selected.end, first.source_callable, first.source_package) {
+                    match has_competing_candidate_step(rows, first_pos + 1u64, selected.end, first.source_callable, first.source_package) {
                         true -> MethodSelectionResult {
                                 status: SEL_ERR_COMPETING_REALIZATIONS,
                                 chosen_callable: 0u32,
                                 chosen_package: NO_PACKAGE
                             },
                         false -> {
-                            transition in_lifetime_families {
+                            match in_lifetime_families {
                                 true -> MethodSelectionResult {
                                         status: SEL_ERR_LIFETIME_FAMILY,
                                         chosen_callable: 0u32,
                                         chosen_package: NO_PACKAGE
                                     },
                                 false -> {
-                                    transition has_prev_package && prev_package != first.source_package {
+                                    match has_prev_package && prev_package != first.source_package {
                                         true -> MethodSelectionResult {
                                                 status: SEL_ERR_CROSS_PACKAGE,
                                                 chosen_callable: 0u32,
@@ -947,5 +993,6 @@ public machine select_method_realization(
                 }
             }
         }
-    }
+    };
+    outcome
 }

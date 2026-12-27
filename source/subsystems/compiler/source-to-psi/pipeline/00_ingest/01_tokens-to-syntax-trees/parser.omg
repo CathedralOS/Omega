@@ -1,3 +1,4 @@
+use source-syntax/dispatch.omg as dispatch_rules;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/build_operands.omg;
 use pipeline/00_ingest/01_tokens-to-syntax-trees/declarations/bindings/root_operands.omg;
 use {stage01_file_qualifiers}/file_qualifiers.omg as uses;
@@ -75,7 +76,8 @@ public machine root_items_slice(
     roots: @ParsedRootItems
 ) -> @[Root]
     ensures result.length == roots.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<Root>(@roots.items)
 }
 
@@ -83,7 +85,8 @@ public machine root_items_mut_slice(
     roots: @mutable ParsedRootItems
 ) -> @mutable [Root]
     ensures result.length == roots.items.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<Root>(@mutable roots.items)
 }
 
@@ -91,7 +94,8 @@ public machine root_items_get(
     roots: @ParsedRootItems,
     slot: u64
 ) -> Root
-    reaches none {
+    reaches none
+{
     let rows: @[Root] = |dyn|::as_slice::<Root>(@roots.items);
     transition slot < rows.length {
         true -> rows[slot],
@@ -105,14 +109,15 @@ public machine root_items_set(
     value: Root
 )
     ensures roots.items.length == old(roots.items.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [Root] = |dyn|::as_mut_slice::<Root>(@mutable roots.items);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine root_items_ensure_len(
@@ -120,8 +125,9 @@ public machine root_items_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.items.length >= needed
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
         needed <= roots.items.length -> true,
         _ -> {
@@ -136,14 +142,16 @@ public machine root_items_ensure_len(
             };
             |dyn|::resize_zeroed_in_place::<Root>(@mutable roots.items, target)
         }
-    }
+    };
+    outcome
 }
 
 public machine root_members_slice(
     roots: @ParsedRootItems
 ) -> @[|ids|::Identifier]
     ensures result.length == roots.members.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|ids|::Identifier>(@roots.members)
 }
 
@@ -151,7 +159,8 @@ public machine root_members_mut_slice(
     roots: @mutable ParsedRootItems
 ) -> @mutable [|ids|::Identifier]
     ensures result.length == roots.members.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members)
 }
 
@@ -159,7 +168,8 @@ public machine root_members_get(
     roots: @ParsedRootItems,
     slot: u64
 ) -> |ids|::Identifier
-    reaches none {
+    reaches none
+{
     let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@roots.members);
     transition slot < rows.length {
         true -> rows[slot],
@@ -173,14 +183,15 @@ public machine root_members_set(
     value: |ids|::Identifier
 )
     ensures roots.members.length == old(roots.members.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable roots.members);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine root_members_ensure_len(
@@ -188,8 +199,9 @@ public machine root_members_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.members.length >= needed
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
         needed <= roots.members.length -> true,
         _ -> {
@@ -204,14 +216,16 @@ public machine root_members_ensure_len(
             };
             |dyn|::resize_zeroed_in_place::<|ids|::Identifier>(@mutable roots.members, target)
         }
-    }
+    };
+    outcome
 }
 
 public machine root_imports_slice(
     roots: @ParsedRootItems
 ) -> @[|imports|::UseItem]
     ensures result.length == roots.imports.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|imports|::UseItem>(@roots.imports)
 }
 
@@ -219,7 +233,8 @@ public machine root_imports_mut_slice(
     roots: @mutable ParsedRootItems
 ) -> @mutable [|imports|::UseItem]
     ensures result.length == roots.imports.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)
 }
 
@@ -227,7 +242,8 @@ public machine root_imports_get(
     roots: @ParsedRootItems,
     slot: u64
 ) -> |imports|::UseItem
-    reaches none {
+    reaches none
+{
     let rows: @[|imports|::UseItem] = |dyn|::as_slice::<|imports|::UseItem>(@roots.imports);
     transition slot < rows.length {
         true -> rows[slot],
@@ -241,14 +257,15 @@ public machine root_imports_set(
     value: |imports|::UseItem
 )
     ensures roots.imports.length == old(roots.imports.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|imports|::UseItem] = |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine root_imports_ensure_len(
@@ -256,8 +273,9 @@ public machine root_imports_ensure_len(
     needed: u64
 ) -> bool8
     ensures !result || roots.imports.length >= needed
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         needed > 4294967294u64 -> false,
         needed <= roots.imports.length -> true,
         _ -> {
@@ -272,7 +290,8 @@ public machine root_imports_ensure_len(
             };
             |dyn|::resize_zeroed_in_place::<|imports|::UseItem>(@mutable roots.imports, target)
         }
-    }
+    };
+    outcome
 }
 
 public data ParsedRootItemsCreateOutcome {
@@ -283,8 +302,9 @@ public data ParsedRootItemsCreateOutcome {
 public machine parsed_root_items_create(
     tables: |trees|::SyntaxTreeTables
 ) -> ParsedRootItemsCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ParsedRootItemsCreateOutcome = match |dyn|::allocate_zeroed::<Root>(ROOT_ITEM_CAPACITY) {
         |dyn|::CreateOutcome::Failed -> {
             |trees|::syntax_tree_tables_release(move tables);
             ParsedRootItemsCreateOutcome::Failed
@@ -307,7 +327,8 @@ public machine parsed_root_items_create(
                         |dyn|::CreateOutcome::Ok { buffer as imports } -> parsed_root_items_create_pages(move tables, move items, move members, move imports)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine parsed_root_items_create_pages(
@@ -316,8 +337,9 @@ machine parsed_root_items_create_pages(
     members: |dyn|::DynamicBuffer<|ids|::Identifier>,
     imports: |dyn|::DynamicBuffer<|imports|::UseItem>
 ) -> ParsedRootItemsCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |machine_declarations|::machine_page_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ParsedRootItemsCreateOutcome = match |machine_declarations|::machine_page_create() {
         |machine_declarations|::MachinePageCreateOutcome::Failed -> {
             |dyn|::release::<|imports|::UseItem>(move imports);
             |dyn|::release::<|ids|::Identifier>(move members);
@@ -326,7 +348,7 @@ machine parsed_root_items_create_pages(
             ParsedRootItemsCreateOutcome::Failed
         },
         |machine_declarations|::MachinePageCreateOutcome::Ok { value as signatures } -> {
-            transition |machine_declarations|::conformance_page_create() {
+            match |machine_declarations|::conformance_page_create() {
                 |machine_declarations|::ConformancePageCreateOutcome::Failed -> {
                     |machine_declarations|::machine_page_release(move signatures);
                     |dyn|::release::<|imports|::UseItem>(move imports);
@@ -336,7 +358,7 @@ machine parsed_root_items_create_pages(
                     ParsedRootItemsCreateOutcome::Failed
                 },
                 |machine_declarations|::ConformancePageCreateOutcome::Ok { value as conformances } -> {
-                    transition |machine_declarations|::clause_page_create() {
+                    match |machine_declarations|::clause_page_create() {
                         |machine_declarations|::ClausePageCreateOutcome::Failed -> {
                             |machine_declarations|::conformance_page_release(move conformances);
                             |machine_declarations|::machine_page_release(move signatures);
@@ -347,7 +369,7 @@ machine parsed_root_items_create_pages(
                             ParsedRootItemsCreateOutcome::Failed
                         },
                         |machine_declarations|::ClausePageCreateOutcome::Ok { value as clauses } -> {
-                            transition |machine_declarations|::parameter_page_create() {
+                            match |machine_declarations|::parameter_page_create() {
                                 |machine_declarations|::ParameterPageCreateOutcome::Failed -> {
                                     |machine_declarations|::clause_page_release(move clauses);
                                     |machine_declarations|::conformance_page_release(move conformances);
@@ -381,13 +403,15 @@ machine parsed_root_items_create_pages(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parsed_root_items_release(
     roots: ParsedRootItems
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         items,
         signatures,
@@ -421,7 +445,8 @@ public data ParseResult [copy] {
 public machine clear(
     roots: @mutable ParsedRootItems
 )
-    ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0 {
+    ensures roots.count == 0, roots.used == 0u32, roots.import_count == 0
+{
     roots.count = 0;
     roots.signatures.used = 0;
     roots.conformances.used = 0;
@@ -451,17 +476,18 @@ public data ParseScratchCreateOutcome {
 
 public machine parse_scratch_create(
 ) -> ParseScratchCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |qualifiers|::pending_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ParseScratchCreateOutcome = match |qualifiers|::pending_create() {
         |qualifiers|::PendingCreateOutcome::Failed -> ParseScratchCreateOutcome::Failed,
         |qualifiers|::PendingCreateOutcome::Ok { pending } -> {
-            transition |body|::sequence_stack_create() {
+            match |body|::sequence_stack_create() {
                 |body|::SequenceStackCreateOutcome::Failed -> {
                     |qualifiers|::pending_release(move pending);
                     ParseScratchCreateOutcome::Failed
                 },
                 |body|::SequenceStackCreateOutcome::Ok { stack as seq_stack } -> {
-                    transition |machine_items|::stack_create() {
+                    match |machine_items|::stack_create() {
                         |machine_items|::StackCreateOutcome::Failed -> {
                             |body|::sequence_stack_release(move seq_stack);
                             |qualifiers|::pending_release(move pending);
@@ -479,13 +505,15 @@ public machine parse_scratch_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_scratch_release(
     scratch: ParseScratch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { pending, seq_stack, mitem_stack } = move scratch;
     |machine_items|::stack_release(move mitem_stack);
     |body|::sequence_stack_release(move seq_stack);
@@ -500,8 +528,9 @@ public machine parse_into(
     roots: @mutable ParsedRootItems
 ) -> ParseResult
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition parse_scratch_create() {
+    crashes? Trap
+{
+    let outcome: ParseResult = match parse_scratch_create() {
         ParseScratchCreateOutcome::Failed -> ParseResult::Incomplete,
         ParseScratchCreateOutcome::Ok { scratch as created } -> {
             mutable scratch: ParseScratch = move created;
@@ -509,7 +538,8 @@ public machine parse_into(
             parse_scratch_release(move scratch);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_into_reusing(
@@ -521,9 +551,10 @@ public machine parse_into_reusing(
     scratch: @mutable ParseScratch
 ) -> ParseResult
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     clear(roots);
-    transition generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length
+    let outcome: ParseResult = match generation != 0u32 && stream.finished && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && (stream.source_len as u64) == source.length
             && retain_spellings(source, stream, 0, @mutable roots.tables.spellings) {
         true -> {
             roots.tables.spellings.length = source.length;
@@ -531,7 +562,7 @@ public machine parse_into_reusing(
             let _retained: |owner|::RetainedSourceHandle = |owner|::owner_retain(@mutable roots.tables.text, generation, 0u32, stream.source_len);
             scratch.pending.count = 0;
             scratch.seq_stack.depth = 0;
-            let result: ParseResult = match cursor.pos <= cursor.end {
+            let parsed: ParseResult = match cursor.pos <= cursor.end {
                 true ->
                     parse_input_items(
                         source,
@@ -546,6 +577,10 @@ public machine parse_into_reusing(
                     ),
                 false -> ParseResult::Incomplete
             };
+            let result: ParseResult = match parsed {
+                ParseResult::Complete -> validate_dispatch(@$roots),
+                _ -> parsed
+            };
             match result {
                 ParseResult::Complete -> {},
                 _ -> {
@@ -555,6 +590,55 @@ public machine parse_into_reusing(
             result
         },
         false -> ParseResult::Incomplete
+    };
+    outcome
+}
+
+// Validate every completed page before it can be packed, optimized, or
+// consumed by a standalone tool. On failure the caller clears the page.
+machine validate_dispatch(
+    roots: @ParsedRootItems
+) -> ParseResult
+    reaches |vm|::OsPageMemory
+{
+    let top: |dispatch_rules|::Violation = declarations(roots, 0);
+    let issue: |dispatch_rules|::Violation = match top.kind {
+        |dispatch_rules|::Kind::Clean -> |dispatch_rules|::check_page(@roots.tables, @roots.signatures, @roots.conformances),
+        _ -> top
+    };
+    transition issue.kind {
+        |dispatch_rules|::Kind::Clean -> ParseResult::Complete,
+        _ ->
+            ParseResult::Refused {
+                error: |expected|::ParseError {
+                    start: issue.start,
+                    end: issue.end,
+                    reason: |expected|::Reason::DispatchRule { kind: issue.kind },
+                    ..
+                }
+            }
+    }
+
+    machine declarations(
+        roots: @ParsedRootItems,
+        index: u64
+    ) -> |dispatch_rules|::Violation
+        requires index <= roots.count
+        terminates by roots.count - index
+    {
+        let issue: |dispatch_rules|::Violation = match index < roots.count {
+            false -> |dispatch_rules|::Violation { .. },
+            true ->
+                match root_items_get(roots, index) {
+                    Root::Machine { declaration } -> |dispatch_rules|::machine_body(@roots.tables, declaration.statements, 0),
+                    _ -> |dispatch_rules|::Violation { .. }
+                }
+        };
+        transition {
+            index == roots.count -> issue,
+            issue.kind in |dispatch_rules|::Kind::Clean -> declarations(roots, index + 1),
+            _ -> issue
+        }
     }
 }
 
@@ -568,7 +652,7 @@ machine finish_imports(
 ) -> ParseResult {
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
-    transition count <= roots.imports.length && used <= roots.members.length {
+    let outcome: ParseResult = match count <= roots.imports.length && used <= roots.members.length {
         false -> ParseResult::Incomplete,
         true -> {
             let checked: |imports|::FileImportCheck = |imports|::check_parsed_imports(
@@ -578,10 +662,10 @@ machine finish_imports(
                 @root_imports_slice(roots)[0..count],
                 @root_members_slice(roots)[0..used]
             );
-            transition checked {
+            match checked {
                 |imports|::FileImportCheck::Valid -> {
                     resolve_root_operands(source, roots, pending);
-                    transition |qualifiers|::attach(
+                    match |qualifiers|::attach(
                             source,
                             generation,
                             @mutable |dyn|::as_mut_slice::<|imports|::UseItem>(@mutable roots.imports)[0..count],
@@ -601,7 +685,8 @@ machine finish_imports(
                 |imports|::FileImportCheck::InvalidPage -> ParseResult::Incomplete
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refuse_visibility(
@@ -632,17 +717,18 @@ machine parse_definition(
     ref_stack: @mutable |refs|::Stack
 ) -> DefinitionResult
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: DefinitionResult = match {
         word == |items|::ITEM_WORD_MEASURE -> {
-            transition |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables, ref_stack) {
+            match |measures|::parse_measure_definition(source, stream, cursor, generation, @mutable roots.parameters, @mutable roots.tables, ref_stack) {
                 |measures|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Measure { declaration: declaration }, rest: rest },
                 |measures|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
                 |measures|::Result::Incomplete -> DefinitionResult::Incomplete
             }
         },
         boundary_let || word == |items|::ITEM_WORD_LET -> {
-            transition |bindings|::parse_let_definition(source, stream, cursor, generation, visible, boundary_let, @mutable roots.tables, ref_stack) {
+            match |bindings|::parse_let_definition(source, stream, cursor, generation, visible, boundary_let, @mutable roots.tables, ref_stack) {
                 |bindings|::Result::Parsed { declaration, rest } ->
                     DefinitionResult::Parsed {
                         root: Root::Mathematical { declaration: declaration },
@@ -653,7 +739,7 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_CAPABILITY -> {
-            transition |tc|::parse_capability(
+            match |tc|::parse_capability(
                     source,
                     stream,
                     cursor,
@@ -673,14 +759,14 @@ machine parse_definition(
             }
         },
         word == |items|::ITEM_WORD_DOMAIN -> {
-            transition |domains|::parse_domain_definition(source, stream, cursor, generation, visible, @mutable roots.clauses, @mutable roots.tables, ref_stack) {
+            match |domains|::parse_domain_definition(source, stream, cursor, generation, visible, @mutable roots.clauses, @mutable roots.tables, ref_stack) {
                 |domains|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed { root: Root::Domain { declaration: declaration }, rest: rest },
                 |domains|::Result::Refused { error } -> DefinitionResult::Refused { error: error },
                 |domains|::Result::Incomplete -> DefinitionResult::Incomplete
             }
         },
         word == |items|::ITEM_WORD_CONST -> {
-            transition |constants|::parse_const_definition(source, stream, cursor, generation, visible, @mutable roots.tables, ref_stack) {
+            match |constants|::parse_const_definition(source, stream, cursor, generation, visible, @mutable roots.tables, ref_stack) {
                 |constants|::Result::Parsed { declaration, rest } -> DefinitionResult::Parsed {
                         root: Root::Constant { declaration: declaration },
                         rest: rest
@@ -690,7 +776,7 @@ machine parse_definition(
             }
         },
         _ -> {
-            transition |records|::parse_data_definition(
+            match |records|::parse_data_definition(
                     source,
                     stream,
                     cursor,
@@ -710,7 +796,8 @@ machine parse_definition(
                 |records|::DataResult::Incomplete -> DefinitionResult::Incomplete
             }
         }
-    }
+    };
+    outcome
 }
 
 // declarations/items.rs::has_target_machine_prefix_after. Recognize the
@@ -741,7 +828,8 @@ machine parse_input_items(
     requires cursor.pos <= cursor.end && slot <= 4294967294u64
     terminates by cursor.end - cursor.pos
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     roots.count = slot;
     let used: u32 = roots.used;
     let has_public: bool8 = |input|::cursor_code(stream, cursor) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
@@ -752,7 +840,7 @@ machine parse_input_items(
     let duplicate_public: bool8 = has_public && |input|::cursor_code(stream, keyword) == |tokens|::KEYWORD_BASE + |keywords|::KW_PUBLIC;
     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword.pos as u64));
     let spelling: @[u8] = |text|::spelling(source, span);
-    transition {
+    let outcome: ParseResult = match {
         cursor.pos == cursor.end && roots.import_count == 0 -> ParseResult::Complete,
         cursor.pos == cursor.end -> finish_imports(source, cursor.source_id, generation, roots, pending),
         duplicate_public -> ParseResult::Refused {
@@ -782,9 +870,9 @@ machine parse_input_items(
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
             };
-            transition {
+            match {
                 word == |items|::ITEM_WORD_MACHINE || boundary_machine || assembly_machine -> {
-                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                    match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,
                         true ->
                             match |machine_items|::parse(
@@ -806,7 +894,7 @@ machine parse_input_items(
                                     pending
                                 ) {
                                 |machine_items|::Result::Parsed { declaration, rest, next_member } -> {
-                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                    match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
                                         true -> {
                                             root_items_set(roots, slot, Root::Machine { declaration: declaration });
                                             roots.used = next_member;
@@ -833,16 +921,16 @@ machine parse_input_items(
                         roots,
                         @mutable seq_stack.parser
                     );
-                    transition parsed {
+                    match parsed {
                         DefinitionResult::Parsed { root, rest } -> {
                             let region: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
                             let owner: |spans|::SyntaxSpan = |spans|::SyntaxSpan { start: region.start as u32, end: region.end as u32 };
-                            transition {
+                            match {
                                 visible && (word == |items|::ITEM_WORD_CAPABILITY || word == |items|::ITEM_WORD_MEASURE) -> refuse_visibility(stream, rest),
                                 !|qualifiers|::close_declaration(pending, @roots.tables, first, owner, owner, |spans|::SyntaxSpan { .. }, |ids|::ident_missing()) ->
                                     ParseResult::Incomplete,
                                 _ -> {
-                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                    match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
                                         true -> {
                                             root_items_set(roots, slot, root);
                                             parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
@@ -857,7 +945,7 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_PACKAGE -> {
-                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                    match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,
                         true -> {
                             let package_result: |namespaces|::PackageResult = |namespaces|::parse_package_declaration(
@@ -868,10 +956,10 @@ machine parse_input_items(
                                 used,
                                 generation
                             );
-                            transition package_result {
+                            match package_result {
                                 |namespaces|::PackageResult::Parsed { declaration, rest } -> {
                                     let member_count: u32 = declaration.path.count;
-                                    transition {
+                                    match {
                                         visible -> refuse_visibility(stream, rest),
                                         (used as u64) + (member_count as u64) <= roots.members.length && member_count <= 4294967295u32 - used && rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end -> {
                                             root_items_set(roots, slot, Root::Package { declaration: declaration });
@@ -889,7 +977,7 @@ machine parse_input_items(
                 },
                 word == |items|::ITEM_WORD_USE -> {
                     let index: u64 = roots.import_count;
-                    transition index < 4294967294u64 && root_members_ensure_len(roots, (used as u64) + 256u64) && root_imports_ensure_len(roots, index + 1u64) {
+                    match index < 4294967294u64 && root_members_ensure_len(roots, (used as u64) + 256u64) && root_imports_ensure_len(roots, index + 1u64) {
                         false -> ParseResult::Incomplete,
                         true -> {
                             let parsed: |imports|::ImportResult = |imports|::parse_use_item(
@@ -901,7 +989,7 @@ machine parse_input_items(
                                 generation
                             );
                             let component_count: u32 = parsed.item.components.count;
-                            transition {
+                            match {
                                 parsed.status in |imports|::ImportStatus::PageFull || parsed.status in |imports|::ImportStatus::InvalidInput ->
                                     ParseResult::Incomplete,
                                 !(parsed.status in |imports|::ImportStatus::Parsed) -> ParseResult::Refused { error: |expected|::import_error(stream, parsed) },
@@ -919,7 +1007,7 @@ machine parse_input_items(
                     }
                 },
                 word == |items|::ITEM_WORD_TRAIT || boundary_trait -> {
-                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                    match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,
                         true ->
                             match |tc|::parse_trait(
@@ -940,7 +1028,7 @@ machine parse_input_items(
                                     @mutable roots.signatures
                                 ) {
                                 |tc|::TraitResult::Parsed { declaration, rest, next_member } -> {
-                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                    match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
                                         true -> {
                                             roots.used = next_member;
                                             root_items_set(roots, slot, Root::Trait { declaration: declaration });
@@ -977,7 +1065,7 @@ machine parse_input_items(
                 is_name && has_target_machine_prefix_after(stream, after, next_word) ->
                     ParseResult::Refused { error: |expected|::retired_target_prefix(start, end) },
                 is_name && |conformances|::starts_after_name(source, stream, after) -> {
-                    transition root_members_ensure_len(roots, (used as u64) + 256u64) {
+                    match root_members_ensure_len(roots, (used as u64) + 256u64) {
                         false -> ParseResult::Incomplete,
                         true ->
                             match |conformances|::parse(
@@ -997,7 +1085,7 @@ machine parse_input_items(
                                     @mutable roots.conformances
                                 ) {
                                 |conformances|::Result::Parsed { declaration, rest } -> {
-                                    transition rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
+                                    match rest.end == cursor.end && rest.pos > cursor.pos && rest.pos <= rest.end {
                                         true -> {
                                             root_items_set(roots, slot, Root::Conformance { declaration: declaration });
                                             parse_input_items(source, stream, rest, generation, roots, seq_stack, mitem_stack, pending, slot + 1u64)
@@ -1016,7 +1104,8 @@ machine parse_input_items(
                 _ -> ParseResult::Refused { error: |expected|::declaration(stream, keyword) }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An operation record may be declared after its calls. Resolve the marked
@@ -1028,10 +1117,10 @@ machine resolve_root_operands(
 ) {
     let used: u64 = pending.count;
     let count: u64 = roots.count;
-    transition used > 0 && used <= |dyn|::len::<|uses|::Occurrence>(@pending.rows) && count <= roots.items.length {
+    match used > 0 && used <= |dyn|::len::<|uses|::Occurrence>(@pending.rows) && count <= roots.items.length {
         true -> {
             let rows_mut: @mutable [|uses|::Occurrence] = |dyn|::as_mut_slice::<|uses|::Occurrence>(@mutable pending.rows);
-            transition used <= rows_mut.length {
+            match used <= rows_mut.length {
                 false -> {},
                 true -> {
                     |build_operands|::mark(source, @roots.tables.expressions, @mutable rows_mut[..used]);
@@ -1047,7 +1136,7 @@ machine resolve_root_operands(
             }
         },
         false -> {}
-    }
+    };
 
     machine record(
         source: @[u8],
@@ -1057,8 +1146,9 @@ machine resolve_root_operands(
         index: u64
     ) -> bool8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index == items.length {
+        terminates by items.length - index
+    {
+        let outcome: bool8 = match index == items.length {
             true -> false,
             false -> {
                 let item: Root = items[index];
@@ -1067,12 +1157,13 @@ machine resolve_root_operands(
                     Root::Conformance { declaration } -> include_alias && |root_operands|::named(source, declaration.alias, name),
                     _ -> false
                 };
-                transition found {
+                match found {
                     true -> true,
                     false -> record(source, items, name, include_alias, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve(
@@ -1084,8 +1175,9 @@ machine resolve_root_operands(
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        match index < rows.length {
             false -> {},
             true -> {
                 let role: |uses|::QualifierUse = rows[index].role;
@@ -1109,7 +1201,7 @@ machine resolve_root_operands(
                 };
                 resolve(source, items, tables, named, rows, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1138,9 +1230,10 @@ machine retain_spellings(
     index: u64,
     pool: @mutable |string_pool|::StringPool
 ) -> bool8
-    requires index <= |tokens|::COMPACT_MAX_TOKENS {
+    requires index <= |tokens|::COMPACT_MAX_TOKENS
+{
     let token_len: u64 = stream.token_len;
-    transition token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    let outcome: bool8 = match token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> false,
         true ->
             match {
@@ -1154,7 +1247,8 @@ machine retain_spellings(
                 },
                 _ -> retain_spellings_loop(source, stream, token_len, index, |tokens|::stream_start(stream, index), pool, @SPELLING_TOKEN_CLASS)
             }
-    }
+    };
+    outcome
 
     machine path_limit_direct(
         kinds: @[u8],
@@ -1165,24 +1259,26 @@ machine retain_spellings(
         classes: @[u8; 256]
     ) -> u64
         requires token_len <= |tokens|::COMPACT_MAX_TOKENS && kinds.length == token_len && starts.length == token_len + 1u64 && index <= token_len
-        terminates by token_len - index {
-        transition index >= token_len {
+        terminates by token_len - index
+    {
+        let outcome: u64 = match index >= token_len {
             true -> index,
             false -> {
                 let kind_class: u8 = classes[kinds[index] as u64];
-                transition kind_class == 1u8 || kind_class == 2u8 {
+                match kind_class == 1u8 || kind_class == 2u8 {
                     false -> index,
                     true -> {
                         let start: u32 = starts[index];
                         let end: u32 = starts[index + 1u64];
-                        transition start == previous_end && end > start {
+                        match start == previous_end && end > start {
                             true -> path_limit_direct(kinds, starts, token_len, index + 1u64, end, classes),
                             false -> index
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_spellings_direct(
@@ -1202,18 +1298,19 @@ machine retain_spellings(
             && index <= token_len
             && slot <= 204800u64
             && entries.length >= 204800u64
-        terminates by token_len - index {
-        transition index >= token_len {
+        terminates by token_len - index
+    {
+        let outcome: DirectSummary = match index >= token_len {
             true -> DirectSummary { ok: true, last_start: last_start, count: slot },
             false -> {
                 let code: u8 = kinds[index];
                 let kind_class: u8 = classes[code as u64];
                 let next_index: u64 = index + 1u64;
-                transition kind_class == 0u8 {
+                match kind_class == 0u8 {
                     true -> {
                         let start_u32: u32 = starts[index];
                         let end_u32: u32 = starts[next_index];
-                        transition start_u32 >= end_u32 || (end_u32 as u64) > source_len {
+                        match start_u32 >= end_u32 || (end_u32 as u64) > source_len {
                             true -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                             false -> retain_spellings_direct(source_len, kinds, starts, token_len, next_index, slot, last_start, entries, classes)
                         }
@@ -1222,7 +1319,7 @@ machine retain_spellings(
                         let start_u32: u32 = starts[index];
                         let end_u32: u32 = starts[next_index];
                         let end: u64 = end_u32 as u64;
-                        transition {
+                        match {
                             start_u32 >= end_u32 || end > source_len -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                             kind_class == 3u8 -> {
                                 let first: u32 = match {
@@ -1231,7 +1328,7 @@ machine retain_spellings(
                                         start_u32 - 1u32,
                                     _ -> start_u32
                                 };
-                                transition first >= end_u32 || slot >= 204800u64 || (slot > 0u64 && last_start >= first) {
+                                match first >= end_u32 || slot >= 204800u64 || (slot > 0u64 && last_start >= first) {
                                     true -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                                     false -> {
                                         entries[slot] = |string_pool|::Occurrence {
@@ -1249,9 +1346,9 @@ machine retain_spellings(
                                     true -> classes[kinds[next_index] as u64],
                                     false -> 0u8
                                 };
-                                transition next_class == 1u8 || next_class == 2u8 {
+                                match next_class == 1u8 || next_class == 2u8 {
                                     false -> {
-                                        transition slot >= 204800u64 || (slot > 0u64 && last_start >= start_u32) {
+                                        match slot >= 204800u64 || (slot > 0u64 && last_start >= start_u32) {
                                             true -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                                             false -> {
                                                 entries[slot] = |string_pool|::Occurrence {
@@ -1276,11 +1373,11 @@ machine retain_spellings(
                                     },
                                     true -> {
                                         let next: u64 = path_limit_direct(kinds, starts, token_len, next_index, end_u32, classes);
-                                        transition {
+                                        match {
                                             next <= index || next > token_len -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                                             _ -> {
                                                 let limit_u32: u32 = starts[next];
-                                                transition limit_u32 < end_u32 || (limit_u32 as u64) > source_len || slot >= 204800u64 || (slot > 0u64
+                                                match limit_u32 < end_u32 || (limit_u32 as u64) > source_len || slot >= 204800u64 || (slot > 0u64
                                                         && last_start >= start_u32) {
                                                     true -> DirectSummary { ok: false, last_start: 0u32, count: 0u64 },
                                                     false -> {
@@ -1312,7 +1409,8 @@ machine retain_spellings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_spellings_loop(
@@ -1325,8 +1423,9 @@ machine retain_spellings(
         classes: @[u8; 256]
     ) -> bool8
         requires token_len <= |tokens|::COMPACT_MAX_TOKENS && index <= |tokens|::COMPACT_MAX_TOKENS
-        terminates by |tokens|::COMPACT_MAX_TOKENS - index {
-        transition index >= token_len {
+        terminates by |tokens|::COMPACT_MAX_TOKENS - index
+    {
+        let outcome: bool8 = match index >= token_len {
             true -> index == token_len,
             false -> {
                 let code: u8 = |tokens|::stream_kind(stream, index);
@@ -1334,7 +1433,7 @@ machine retain_spellings(
                 let end_u32: u32 = |tokens|::stream_start(stream, index + 1u64);
                 let start: u64 = start_u32 as u64;
                 let end: u64 = end_u32 as u64;
-                transition {
+                match {
                     start >= end || end > source.length -> false,
                     kind_class == 0u8 -> retain_spellings_loop(source, stream, token_len, index + 1u64, end_u32, pool, classes),
                     kind_class == 3u8 ->
@@ -1348,25 +1447,25 @@ machine retain_spellings(
                             true -> classes[|tokens|::stream_kind(stream, next_index) as u64],
                             false -> 0u8
                         };
-                        transition next_class == 1u8 || next_class == 2u8 {
+                        match next_class == 1u8 || next_class == 2u8 {
                             false -> {
                                 let interned: bool8 = match kind_class == 2u8 {
                                     true -> |string_pool|::intern_fixed(pool, start_u32, code, @source[start..end]),
                                     false -> |string_pool|::intern(pool, start_u32, @source[start..end])
                                 };
-                                transition interned {
+                                match interned {
                                     false -> false,
                                     true -> retain_spellings_loop(source, stream, token_len, next_index, end_u32, pool, classes)
                                 }
                             },
                             true -> {
                                 let next: u64 = path_limit(stream, next_index, end_u32, classes);
-                                transition {
+                                match {
                                     next <= index || next > token_len -> false,
                                     _ -> {
                                         let limit_u32: u32 = |tokens|::stream_start(stream, next);
                                         let limit: u64 = limit_u32 as u64;
-                                        transition {
+                                        match {
                                             limit < end || limit > source.length -> false,
                                             !|string_pool|::intern(pool, start_u32, @source[start..limit]) -> false,
                                             _ -> retain_spellings_loop(source, stream, token_len, next, limit_u32, pool, classes)
@@ -1378,7 +1477,8 @@ machine retain_spellings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1391,7 +1491,8 @@ machine retain_number(
     span: |tokens|::TokenSpan,
     pool: @mutable |string_pool|::StringPool
 ) -> bool8
-    requires index < |tokens|::COMPACT_MAX_TOKENS {
+    requires index < |tokens|::COMPACT_MAX_TOKENS
+{
     let first: u32 = match {
         |tokens|::stream_kind(stream, index) < |tokens|::FLOAT_BASE || index == 0 || span.start == 0 -> span.start,
         |tokens|::stream_kind(stream, index - 1) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_MINUS && |tokens|::stream_start(stream, index - 1) == span.start - 1 ->
@@ -1414,22 +1515,24 @@ machine path_limit(
     classes: @[u8; 256]
 ) -> u64
     requires index <= |tokens|::COMPACT_MAX_TOKENS
-    terminates by |tokens|::COMPACT_MAX_TOKENS - index {
-    transition index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS {
+    terminates by |tokens|::COMPACT_MAX_TOKENS - index
+{
+    let outcome: u64 = match index >= stream.token_len || index >= |tokens|::COMPACT_MAX_TOKENS {
         true -> index,
         false -> {
             let kind_class: u8 = classes[|tokens|::stream_kind(stream, index) as u64];
-            transition kind_class == 1u8 || kind_class == 2u8 {
+            match kind_class == 1u8 || kind_class == 2u8 {
                 false -> index,
                 true -> {
                     let start: u32 = |tokens|::stream_start(stream, index);
                     let end: u32 = |tokens|::stream_start(stream, index + 1u64);
-                    transition start == previous_end && end > start {
+                    match start == previous_end && end > start {
                         true -> path_limit(stream, index + 1u64, end, classes),
                         false -> index
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

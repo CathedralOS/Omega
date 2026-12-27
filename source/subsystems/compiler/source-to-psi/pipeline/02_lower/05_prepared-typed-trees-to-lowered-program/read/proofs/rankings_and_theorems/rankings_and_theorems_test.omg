@@ -11,8 +11,9 @@ machine assert_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_ranking_substitution_and_lexicographic()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Distance operand evaluation order & context selection.
     let plan1: |rk|::DistanceOrderPlan = |rk|::plan_distance_operands(true, false);
     assert_true(plan1.eval_upper_first && plan1.lower_context == |rk|::CTX_FROM_UPPER && plan1.upper_context == |rk|::CTX_NONE);
@@ -117,7 +119,8 @@ public machine test_ranking_substitution_and_lexicographic()
 
 public machine test_theorem_contracts_and_citations()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let clean_hdr: |thm|::ContractHeaderCheck = |thm|::ContractHeaderCheck {
         has_return_type: false,
         has_operational_flags: false,
@@ -254,7 +257,8 @@ public machine test_theorem_contracts_and_citations()
 
 public machine test_stored_theorems_record_flattening_and_evidence_arrows()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Stored theorem: `inner_local.step` where `inner_local = OUTER.inner`,
     // `OUTER = { inner: { step: step_thm } }`, plus `cycle_local = cycle_local`.
     let bindings: [|thm|::StoredBinding; 3] = [
@@ -490,7 +494,7 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(fl_rec.status == |thm|::THM_OK && fl_rec.leaf_count == 3u64 && fl_rec.invariant_count == 2u64);
     // Leaf 0: [10, 20], Leaf 1: [10, 21], Leaf 2: [11]
@@ -566,7 +570,8 @@ public machine test_stored_theorems_record_flattening_and_evidence_arrows()
 
 public machine test_wired_all_rankings_and_theorems_entrypoints()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // rankings.omg through facade
     assert_true(|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 64u64));
     assert_true(!|ep|::is_supported_rank_integer(|rk|::WIDTH_BITS, 0u64));
@@ -604,7 +609,8 @@ public machine test_wired_all_rankings_and_theorems_entrypoints()
 
 public machine test_theorem_value_param_proof_supply_and_formal_call_twins()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: theorem-typed Value parameter (`Lemma: DoubleNonnegative`) preserves requires order and assigns erased formal index.
     let thm_param: |thm|::TheoremValueParamResult = |thm|::classify_theorem_value_parameter(|thm|::TheoremValueParamInput {
         is_value_type_param: true,
@@ -685,8 +691,9 @@ machine init_140_stored_exprs_loop(
     index: u64
 )
     requires exprs.length == 140u64 && index <= 140u64
-    terminates by 140u64 - index {
-    transition index < 140u64 {
+    terminates by 140u64 - index
+{
+    match index < 140u64 {
         false -> {},
         true -> {
             exprs[index] = |thm|::StoredExpr {
@@ -702,7 +709,7 @@ machine init_140_stored_exprs_loop(
             };
             init_140_stored_exprs_loop(exprs, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_80_record_chain_loop(
@@ -711,8 +718,9 @@ machine init_80_record_chain_loop(
     index: u64
 )
     requires records.length == 80u64 && fields.length == 80u64 && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         false -> {},
         true -> {
             records[index] = |thm|::FlatRecordDesc {
@@ -738,7 +746,7 @@ machine init_80_record_chain_loop(
             };
             init_80_record_chain_loop(records, fields, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_70_arrow_chain_loop(
@@ -746,8 +754,9 @@ machine init_70_arrow_chain_loop(
     index: u64
 )
     requires nodes.length == 72u64 && index <= 70u64
-    terminates by 70u64 - index {
-    transition index < 70u64 {
+    terminates by 70u64 - index
+{
+    match index < 70u64 {
         false -> {
             nodes[70u64] = |thm|::MathTypeNode {
                 kind: |thm|::MATH_ORDINARY,
@@ -777,12 +786,13 @@ machine init_70_arrow_chain_loop(
             };
             init_70_arrow_chain_loop(nodes, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. resolve_stored_theorem_into across 140 expressions (> legacy 128 cap).
     let bindings: [|thm|::StoredBinding; 1] = [|thm|::StoredBinding { symbol: 10u64, is_const_with_value: true, is_immutable_local: false, init_expr: 138u64 }];
     let stored_fields: [|thm|::StoredField; 1] = [|thm|::StoredField { name_atom: 7u64, value_expr: 139u64 }];
@@ -873,7 +883,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[..],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(flat_ok.status == |thm|::THM_OK && flat_ok.leaf_count == 1u64 && flat_ok.path_arena_len == 80u64 && out_leaves[0u64].scalar_type == 42u64);
 
@@ -894,7 +904,7 @@ public machine test_unbounded_theorems_resolve_flatten_and_peel_into()
         @mutable w_off[..],
         @mutable w_acc[..],
         @mutable work[0u64..64u64],
-        @mutable state [..]
+        @mutable state[..]
     );
     assert_true(flat_short.status == |thm|::THM_FOREIGN);
 
@@ -938,8 +948,9 @@ machine init_300_deep_rank_expr_tree(
     index: u64
 )
     requires source.length == 302u64 && index <= 300u64
-    terminates by 300u64 - index {
-    transition index < 300u64 {
+    terminates by 300u64 - index
+{
+    match index < 300u64 {
         false -> {},
         true -> {
             // 300 nested EXPR_INDEX nodes: child0 = idx + 1, child1 = 301 (EXPR_INT 7).
@@ -953,12 +964,13 @@ machine init_300_deep_rank_expr_tree(
             };
             init_300_deep_rank_expr_tree(source, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_substitute_measure_slot_above_256_frames()
     satisfies Stage05RankingsAndTheoremsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source: [|rk|::RankExprNode; 302];
     init_300_deep_rank_expr_tree(@mutable source[..], 0u64);
     source[300u64] = |rk|::RankExprNode {

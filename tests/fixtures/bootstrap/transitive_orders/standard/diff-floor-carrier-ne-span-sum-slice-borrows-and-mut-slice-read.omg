@@ -2,13 +2,14 @@ data Span [copy] { start: u64; len: u64; }
 data Digest [copy] { bytes: [u8; 4]; }
 // 1. diff_floor_place with positive literal subtrahend (last_index = count - 1; last_index == 1 => entries[1])
 machine pick_second(entries: @[u8], count: u64) -> u8 requires count <= entries.length {
-    match count == 0u64 {
+    let outcome: u8 = match count == 0u64 {
         true -> 0u8,
         false -> {
             let last_idx: u64 = count - 1u64;
             match last_idx == 1u64 { true -> entries[1u64], false -> entries[0u64] }
         }
-    }
+    };
+    outcome
 }
 // 2. carrier-max ne_tighten (rows != max_u64 => rows + 1u64 fits)
 machine inc_checked(rows: u64) -> u64 {
@@ -23,10 +24,10 @@ machine span_byte(pool: @[u8], a: Span, offset: u64) -> u8
     requires offset <= a.len
 {
     let n: u64 = slice_len_helper(@pool[a.start..a.start + a.len]);
-    match offset < a.len && n == a.len { true -> pool[a.start + offset], false -> 0u8 }
+    transition offset < a.len && n == a.len { true -> pool[a.start + offset], false -> 0u8 }
 }
 machine run_span(pool: @[u8], sp: Span) -> u8 {
-    match sp.start <= pool.length && sp.len <= pool.length - sp.start && 1u64 <= sp.len {
+    transition sp.start <= pool.length && sp.len <= pool.length - sp.start && 1u64 <= sp.len {
         true -> span_byte(pool, sp, 1u64),
         false -> 0u8
     }
@@ -35,10 +36,10 @@ machine run_span(pool: @[u8], sp: Span) -> u8 {
 machine digest_sum(a: @Digest, b: @Digest) -> u8 {
     let x: u8 = a.bytes[1u64];
     let y: u8 = b.bytes[2u64];
-    match x <= 100u8 && y <= 100u8 { true -> x + y, false -> 0u8 }
+    transition x <= 100u8 && y <= 100u8 { true -> x + y, false -> 0u8 }
 }
 machine check_digests(pkgs: @[Digest]) -> u8 {
-    match pkgs.length >= 2u64 { true -> digest_sum(@pkgs[0u64], @pkgs[1u64]), false -> 0u8 }
+    transition pkgs.length >= 2u64 { true -> digest_sum(@pkgs[0u64], @pkgs[1u64]), false -> 0u8 }
 }
 // 5. guarded mutable SliceRead decrement
 machine dec_slot(inbound: @mutable [u64], idx: u64) -> u64 requires idx < inbound.length {
@@ -64,7 +65,7 @@ machine main() -> u8 reaches none {
     mutable inb: [u64; 2] = [1u64, 6u64];
     let e: u64 = dec_slot(@mutable inb[0u64..2u64], 1u64);
     // a=10, b=5, c=7, d=11+9=20, e=5, inb[1]=5 -> a+c+d = 37; b==5 && e==5 && inb[1]==5 => 37+5=42
-    match a == 10u8 && b == 5u64 && c == 7u8 && d == 20u8 && e == 5u64 && inb[1u64] == 5u64 {
+    transition a == 10u8 && b == 5u64 && c == 7u8 && d == 20u8 && e == 5u64 && inb[1u64] == 5u64 {
         true -> 42u8,
         false -> 1u8
     }

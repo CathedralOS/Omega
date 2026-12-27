@@ -60,7 +60,7 @@ machine invalid_evex_spec(
 machine zmm_lane_mem_prefix(
     lane: u8
 ) -> u8 {
-    match lane {
+    transition lane {
         |packed_types|::ZMM_LANE_BYTE -> 3u8,
         |packed_types|::ZMM_LANE_WORD -> 131u8,
         |packed_types|::ZMM_LANE_DWORD -> 2u8,
@@ -72,7 +72,7 @@ machine zmm_lane_mem_prefix(
 machine zmm_binary_encoding(
     operation: u8
 ) -> MapOpcode {
-    match operation {
+    transition operation {
         |packed_types|::ZMM_BIN_ADD_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 252u8 },
         |packed_types|::ZMM_BIN_SUB_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 248u8 },
         |packed_types|::ZMM_BIN_ADD_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 253u8 },
@@ -119,7 +119,7 @@ machine decode_zmm_binary(
     opcode_map: u8,
     opcode_byte: u8
 ) -> u8 {
-    transition opcode_map == 1u8 {
+    let outcome: u8 = match opcode_map == 1u8 {
         true ->
             match opcode_byte {
                 252u8 -> |packed_types|::ZMM_BIN_ADD_BYTE,
@@ -154,7 +154,7 @@ machine decode_zmm_binary(
                 _ -> 255u8
             },
         false -> {
-            transition opcode_map == 2u8 {
+            match opcode_map == 2u8 {
                 true ->
                     match opcode_byte {
                         58u8 -> |packed_types|::ZMM_BIN_MIN_UNSIGNED_WORD,
@@ -171,13 +171,14 @@ machine decode_zmm_binary(
                 false -> 255u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zmm_compare_encoding(
     operation: u8
 ) -> MapOpcode {
-    match operation {
+    transition operation {
         |packed_types|::ZMM_CMP_EQUAL_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 116u8 },
         |packed_types|::ZMM_CMP_GREATER_SIGNED_BYTE -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 100u8 },
         |packed_types|::ZMM_CMP_EQUAL_WORD -> MapOpcode { valid: true, opcode_map: 1u8, opcode_byte: 117u8 },
@@ -194,7 +195,7 @@ machine decode_zmm_compare(
     opcode_map: u8,
     opcode_byte: u8
 ) -> u8 {
-    transition opcode_map == 1u8 {
+    let outcome: u8 = match opcode_map == 1u8 {
         true ->
             match opcode_byte {
                 116u8 -> |packed_types|::ZMM_CMP_EQUAL_BYTE,
@@ -206,7 +207,7 @@ machine decode_zmm_compare(
                 _ -> 255u8
             },
         false -> {
-            transition opcode_map == 2u8 {
+            match opcode_map == 2u8 {
                 true ->
                     match opcode_byte {
                         41u8 -> |packed_types|::ZMM_CMP_EQUAL_QWORD,
@@ -216,13 +217,14 @@ machine decode_zmm_compare(
                 false -> 255u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zmm_unary_encoding(
     operation: u8
 ) -> MapOpcode {
-    match operation {
+    transition operation {
         |packed_types|::ZMM_UNARY_ABS_BYTE -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 28u8 },
         |packed_types|::ZMM_UNARY_ABS_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 29u8 },
         |packed_types|::ZMM_UNARY_ABS_DWORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 30u8 },
@@ -238,7 +240,7 @@ machine decode_zmm_unary(
     opcode_map: u8,
     opcode_byte: u8
 ) -> u8 {
-    transition opcode_map == 2u8 {
+    let outcome: u8 = match opcode_map == 2u8 {
         true ->
             match opcode_byte {
                 28u8 -> |packed_types|::ZMM_UNARY_ABS_BYTE,
@@ -251,14 +253,15 @@ machine decode_zmm_unary(
                 _ -> 255u8
             },
         false -> 255u8
-    }
+    };
+    outcome
 }
 
 machine zmm_shift_encoding(
     operation: u8
 ) -> MapOpcode {
     // Reuses `opcode_map` to carry ModRM.reg extension (2, 4, or 6) for EVEX immediate shifts.
-    match operation {
+    transition operation {
         |packed_types|::ZMM_SHIFT_LEFT_WORD -> MapOpcode { valid: true, opcode_map: 6u8, opcode_byte: 113u8 },
         |packed_types|::ZMM_SHIFT_RIGHT_WORD -> MapOpcode { valid: true, opcode_map: 2u8, opcode_byte: 113u8 },
         |packed_types|::ZMM_SHIFT_RIGHT_ARITHMETIC_WORD -> MapOpcode { valid: true, opcode_map: 4u8, opcode_byte: 113u8 },
@@ -273,7 +276,7 @@ machine decode_zmm_shift(
     opcode_byte: u8,
     extension: u8
 ) -> u8 {
-    transition opcode_byte == 113u8 {
+    let outcome: u8 = match opcode_byte == 113u8 {
         true ->
             match extension {
                 6u8 -> |packed_types|::ZMM_SHIFT_LEFT_WORD,
@@ -282,7 +285,7 @@ machine decode_zmm_shift(
                 _ -> 255u8
             },
         false -> {
-            transition opcode_byte == 114u8 {
+            match opcode_byte == 114u8 {
                 true ->
                     match extension {
                         6u8 -> |packed_types|::ZMM_SHIFT_LEFT_DWORD,
@@ -293,13 +296,14 @@ machine decode_zmm_shift(
                 false -> 255u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine vl_binary_xmm_encode(
     opcode_id: u16
 ) -> VlDecodeSpec {
-    match opcode_id {
+    transition opcode_id {
         |packed_types|::OP_VPADDB -> VlDecodeSpec {
                 valid: true,
                 opcode_id: opcode_id,
@@ -733,7 +737,7 @@ machine vl_binary_xmm_encode(
 machine vl_binary_ymm_encode(
     opcode_id: u16
 ) -> VlDecodeSpec {
-    match opcode_id {
+    transition opcode_id {
         |packed_types|::OP_VPADDB_YMM -> VlDecodeSpec {
                 valid: true,
                 opcode_id: opcode_id,
@@ -1064,7 +1068,7 @@ machine decode_vl_xmm(
     prefix_and_wide: u8,
     opcode_byte: u8
 ) -> u16 {
-    transition {
+    let outcome: u16 = match {
         opcode_map == 1u8 && prefix_and_wide == 0u8 ->
             match opcode_byte {
                 88u8 -> |packed_types|::OP_VADDPS,
@@ -1142,7 +1146,8 @@ machine decode_vl_xmm(
                 _ -> 0u16
             },
         _ -> 0u16
-    }
+    };
+    outcome
 }
 
 machine decode_vl_ymm(
@@ -1150,7 +1155,7 @@ machine decode_vl_ymm(
     prefix_and_wide: u8,
     opcode_byte: u8
 ) -> u16 {
-    transition {
+    let outcome: u16 = match {
         opcode_map == 1u8 && prefix_and_wide == 0u8 ->
             match opcode_byte {
                 88u8 -> |packed_types|::OP_VADDPS_YMM,
@@ -1215,7 +1220,8 @@ machine decode_vl_ymm(
                 _ -> 0u16
             },
         _ -> 0u16
-    }
+    };
+    outcome
 }
 
 public machine is_evex_opcode(
@@ -1229,7 +1235,7 @@ machine evex_spec_of(
     instruction: |packed_types|::PackedInstruction
 ) -> EvexSpec {
     let opcode_id: u16 = instruction.op;
-    transition {
+    let outcome: EvexSpec = match {
         opcode_id == |packed_types|::OP_BROADCAST_GPR_ZMM -> {
             let lane: u8 = instruction.imm8;
             let op_byte: u8 = match lane {
@@ -1744,10 +1750,10 @@ machine evex_spec_of(
                 displacement: 0i32
             },
         _ -> {
-            transition (instruction.r0 | instruction.r1 | instruction.r2) >= 16u8 {
+            match (instruction.r0 | instruction.r1 | instruction.r2) >= 16u8 {
                 true -> {
                     let xmm_vl: VlDecodeSpec = vl_binary_xmm_encode(opcode_id);
-                    transition xmm_vl.valid {
+                    match xmm_vl.valid {
                         true ->
                             EvexSpec {
                                 valid: true,
@@ -1768,7 +1774,7 @@ machine evex_spec_of(
                             },
                         false -> {
                             let ymm_vl: VlDecodeSpec = vl_binary_ymm_encode(opcode_id);
-                            transition ymm_vl.valid {
+                            match ymm_vl.valid {
                                 true ->
                                     EvexSpec {
                                         valid: true,
@@ -1795,23 +1801,26 @@ machine evex_spec_of(
                 false -> invalid_evex_spec()
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine should_encode_evex(
     instruction: |packed_types|::PackedInstruction
 ) -> bool8 {
-    transition is_evex_opcode(instruction.op) {
+    let outcome: bool8 = match is_evex_opcode(instruction.op) {
         true -> true,
         false -> evex_spec_of(instruction).valid
-    }
+    };
+    outcome
 }
 
 machine i64_to_disp8_byte(
     quotient: i64
 ) -> u8
-    requires quotient >= -128i64 && quotient <= 127i64 {
-    match quotient >= 0i64 {
+    requires quotient >= -128i64 && quotient <= 127i64
+{
+    transition quotient >= 0i64 {
         true -> quotient as u8,
         false -> (256i64 + quotient) as u8
     }
@@ -1820,21 +1829,23 @@ machine i64_to_disp8_byte(
 machine u8_to_i32_signed(
     byte: u8
 ) -> i32
-    ensures result >= -128i32 && result <= 127i32 {
-    transition byte <= 127u8 {
+    ensures result >= -128i32 && result <= 127i32
+{
+    let outcome: i32 = match byte <= 127u8 {
         true -> byte as i32,
         false -> {
             let neg: u8 = 255u8 - byte;
             -((neg as i32) + 1i32)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_evex_instruction(
     instruction: |packed_types|::PackedInstruction
 ) -> |packed_types|::EncodedInsn {
     let spec: EvexSpec = evex_spec_of(instruction);
-    transition spec.valid {
+    let outcome: |packed_types|::EncodedInsn = match spec.valid {
         true -> {
             let reg_limit: u8 = match spec.is_k_reg {
                 true -> 8u8,
@@ -1848,18 +1859,20 @@ public machine encode_evex_instruction(
                         false -> 32u8
                     }
             };
-            transition spec.register_index < reg_limit && spec.first_source_index < 32u8 && spec.operand_index < op_limit {
+            match spec.register_index < reg_limit && spec.first_source_index < 32u8 && spec.operand_index < op_limit {
                 true -> encode_validated_evex(spec),
                 false -> |packed_types|::encoded_fail()
             }
         },
         false -> |packed_types|::encoded_fail()
-    }
+    };
+    outcome
 
     machine encode_validated_evex(
         validated_spec: EvexSpec
     ) -> |packed_types|::EncodedInsn
-        requires validated_spec.register_index < 32u8 && validated_spec.first_source_index < 32u8 && validated_spec.operand_index < 32u8 {
+        requires validated_spec.register_index < 32u8 && validated_spec.first_source_index < 32u8 && validated_spec.operand_index < 32u8
+    {
         mutable encoded_bytes: [u8; 15];
         encoded_bytes[0u64] = 98u8;
         encoded_bytes[1u64] = (240u8 | validated_spec.opcode_map) ^ ((validated_spec.register_index & 8u8) << 4u8) ^ ((validated_spec.operand_index & 8u8) << 2u8) ^ (validated_spec.register_index & 16u8) ^ ((validated_spec.operand_index & 16u8) << 2u8);
@@ -1867,10 +1880,10 @@ public machine encode_evex_instruction(
         encoded_bytes[3u64] = validated_spec.control_base ^ ((validated_spec.first_source_index & 16u8) >> 1u8);
         encoded_bytes[4u64] = validated_spec.opcode_byte;
         let base_modrm: u8 = ((validated_spec.register_index & 7u8) << 3u8) | (validated_spec.operand_index & 7u8);
-        transition !validated_spec.is_memory {
+        let outcome: |packed_types|::EncodedInsn = match !validated_spec.is_memory {
             true -> {
                 encoded_bytes[5u64] = base_modrm | 192u8;
-                transition validated_spec.has_immediate {
+                match validated_spec.has_immediate {
                     true -> {
                         encoded_bytes[6u64] = validated_spec.immediate_byte;
                         |packed_types|::EncodedInsn { ok: true, len: 7u8, bytes: encoded_bytes }
@@ -1900,7 +1913,7 @@ public machine encode_evex_instruction(
                 };
                 let is_compressed: bool8 = scale > 0i64 && validated_spec.displacement != 0i32 && (quotient * scale) == disp_i64 && quotient >= -128i64
                     && quotient <= 127i64;
-                transition {
+                match {
                     is_compressed -> {
                         encoded_bytes[5u64] = base_modrm | 64u8;
                         encoded_bytes[after_sib] = i64_to_disp8_byte(quotient);
@@ -1934,7 +1947,8 @@ public machine encode_evex_instruction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1945,22 +1959,24 @@ machine evex_prefix_matches(
     byte_index: u64
 ) -> bool8
     requires canonical_length <= input_bytes.length, canonical_length <= canonical_bytes.length, byte_index <= canonical_length
-    terminates by canonical_length - byte_index {
-    transition byte_index < canonical_length {
+    terminates by canonical_length - byte_index
+{
+    let outcome: bool8 = match byte_index < canonical_length {
         true -> {
-            transition input_bytes[byte_index] == canonical_bytes[byte_index] {
+            match input_bytes[byte_index] == canonical_bytes[byte_index] {
                 true -> evex_prefix_matches(input_bytes, canonical_bytes, canonical_length, byte_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine decode_zmm_mem_lane(
     prefix_and_wide: u8
 ) -> u8 {
-    match prefix_and_wide {
+    transition prefix_and_wide {
         3u8 -> |packed_types|::ZMM_LANE_BYTE,
         131u8 -> |packed_types|::ZMM_LANE_WORD,
         2u8 -> |packed_types|::ZMM_LANE_DWORD,
@@ -1973,8 +1989,9 @@ machine scale_disp8_wide(
     scale_code: u8,
     signed_byte: i32
 ) -> i32
-    requires signed_byte >= -128i32 && signed_byte <= 127i32 {
-    match scale_code == 1u8 {
+    requires signed_byte >= -128i32 && signed_byte <= 127i32
+{
+    transition scale_code == 1u8 {
         true -> signed_byte * 32i32,
         false -> signed_byte * 64i32
     }
@@ -1983,7 +2000,7 @@ machine scale_disp8_wide(
 public machine decode_evex_instruction(
     bytes: @[u8]
 ) -> |packed_types|::DecodedInsn {
-    transition bytes.length >= 6u64 && bytes[0u64] == 98u8 {
+    let outcome: |packed_types|::DecodedInsn = match bytes.length >= 6u64 && bytes[0u64] == 98u8 {
         true -> {
             let extensions_byte: u8 = bytes[1u64];
             let source_byte: u8 = bytes[2u64];
@@ -1992,7 +2009,7 @@ public machine decode_evex_instruction(
             let operands_byte: u8 = bytes[5u64];
             let valid_control: bool8 = vector_control_byte == 0u8 || vector_control_byte == 8u8 || vector_control_byte == 32u8 || vector_control_byte == 40u8
                 || vector_control_byte == 64u8 || vector_control_byte == 72u8;
-            transition valid_control {
+            match valid_control {
                 true -> {
                     let inverted_extensions: u8 = ~extensions_byte;
                     let inverted_source: u8 = ~source_byte;
@@ -2007,13 +2024,13 @@ public machine decode_evex_instruction(
                         true -> 7u64,
                         false -> 6u64
                     };
-                    transition addressing_mode == 1u8 {
+                    match addressing_mode == 1u8 {
                         true -> {
-                            transition start < bytes.length {
+                            match start < bytes.length {
                                 true -> {
                                     let signed_byte: i32 = u8_to_i32_signed(bytes[start]);
                                     let scale_code: u8 = vector_control_byte >> 5u8;
-                                    transition scale_code <= 2u8 {
+                                    match scale_code <= 2u8 {
                                         false -> |packed_types|::decoded_fail(),
                                         true -> {
                                             let displacement: i32 = match scale_code == 0u8 {
@@ -2039,9 +2056,9 @@ public machine decode_evex_instruction(
                             }
                         },
                         false -> {
-                            transition addressing_mode == 2u8 {
+                            match addressing_mode == 2u8 {
                                 true -> {
-                                    transition bytes.length >= start + 4u64 {
+                                    match bytes.length >= start + 4u64 {
                                         true -> {
                                             let displacement: i32 = |codec_bytes|::i32_from_le_bytes(
                                                 bytes[start],
@@ -2086,7 +2103,8 @@ public machine decode_evex_instruction(
             }
         },
         false -> |packed_types|::decoded_fail()
-    }
+    };
+    outcome
 
     machine verify_candidate(
         input_bytes: @[u8],
@@ -2112,13 +2130,13 @@ public machine decode_evex_instruction(
             operand_index,
             displacement
         );
-        transition candidate.op != 0u16 {
+        let outcome: |packed_types|::DecodedInsn = match candidate.op != 0u16 {
             true -> {
                 let canonical: |packed_types|::EncodedInsn = encode_evex_instruction(candidate);
                 let canonical_length: u64 = canonical.len as u64;
-                transition canonical.ok && canonical_length > 0u64 && canonical_length <= 15u64 && canonical_length <= input_bytes.length {
+                match canonical.ok && canonical_length > 0u64 && canonical_length <= 15u64 && canonical_length <= input_bytes.length {
                     true -> {
-                        transition evex_prefix_matches(input_bytes, @canonical.bytes[..], canonical_length, 0u64) {
+                        match evex_prefix_matches(input_bytes, @canonical.bytes[..], canonical_length, 0u64) {
                             true -> |packed_types|::DecodedInsn { ok: true, insn: candidate, consumed: canonical_length },
                             false -> |packed_types|::decoded_fail()
                         }
@@ -2127,7 +2145,8 @@ public machine decode_evex_instruction(
                 }
             },
             false -> |packed_types|::decoded_fail()
-        }
+        };
+        outcome
     }
 
     machine build_candidate(
@@ -2142,9 +2161,9 @@ public machine decode_evex_instruction(
         operand_index: u8,
         displacement: i32
     ) -> |packed_types|::PackedInstruction {
-        transition {
+        let outcome: |packed_types|::PackedInstruction = match {
             opcode_map == 3u8 && opcode_byte == 37u8 && addressing_mode == 3u8 -> {
-                transition input_bytes.length >= 7u64 {
+                match input_bytes.length >= 7u64 {
                     true -> |packed_types|::insn_vpternlogd(vector_control_byte >> 5u8, register_index, first_source_index, operand_index, input_bytes[6u64]),
                     false -> |packed_types|::insn_none(0u16)
                 }
@@ -2189,7 +2208,8 @@ public machine decode_evex_instruction(
                     operand_index,
                     displacement
                 )
-        }
+        };
+        outcome
     }
 
     machine build_vl_candidate(
@@ -2203,23 +2223,23 @@ public machine decode_evex_instruction(
         operand_index: u8,
         displacement: i32
     ) -> |packed_types|::PackedInstruction {
-        transition addressing_mode == 3u8 {
+        let outcome: |packed_types|::PackedInstruction = match addressing_mode == 3u8 {
             true -> {
-                transition {
+                match {
                     !is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_rr(|packed_types|::OP_COPY_PACKED, register_index, operand_index),
                     is_ymm && opcode_byte == 40u8 -> |packed_types|::insn_rr(|packed_types|::OP_VMOVAPS_YMM_REG, register_index, operand_index),
                     is_ymm && opcode_byte == 80u8 ->
                         |packed_types|::insn_rrr(|packed_types|::OP_EVEX_VPDPBUSD_YMM, register_index, first_source_index, operand_index),
                     is_ymm -> {
                         let decoded_op: u16 = decode_vl_ymm(opcode_map, prefix_and_wide, opcode_byte);
-                        transition decoded_op != 0u16 {
+                        match decoded_op != 0u16 {
                             true -> |packed_types|::insn_rrr(decoded_op, register_index, first_source_index, operand_index),
                             false -> |packed_types|::insn_none(0u16)
                         }
                     },
                     _ -> {
                         let decoded_op: u16 = decode_vl_xmm(opcode_map, prefix_and_wide, opcode_byte);
-                        transition decoded_op != 0u16 {
+                        match decoded_op != 0u16 {
                             true -> |packed_types|::insn_rrr(decoded_op, register_index, first_source_index, operand_index),
                             false -> |packed_types|::insn_none(0u16)
                         }
@@ -2227,7 +2247,7 @@ public machine decode_evex_instruction(
                 }
             },
             false -> {
-                transition {
+                match {
                     !is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVDQU_LOAD, register_index, operand_index, displacement),
                     !is_ymm && opcode_byte == 127u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVDQU_STORE, operand_index, register_index, displacement),
                     is_ymm && opcode_byte == 111u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_YMM_LOAD, register_index, operand_index, displacement),
@@ -2236,7 +2256,8 @@ public machine decode_evex_instruction(
                     _ -> |packed_types|::insn_none(0u16)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_zmm_candidate(
@@ -2251,21 +2272,21 @@ public machine decode_evex_instruction(
         displacement: i32
     ) -> |packed_types|::PackedInstruction {
         let compare_op: u8 = decode_zmm_compare(opcode_map, opcode_byte);
-        transition compare_op != 255u8 {
+        let outcome: |packed_types|::PackedInstruction = match compare_op != 255u8 {
             true -> |packed_types|::insn_zmm_compare(compare_op, register_index, first_source_index, operand_index),
             false -> {
                 let binary_op: u8 = decode_zmm_binary(opcode_map, opcode_byte);
-                transition binary_op != 255u8 {
+                match binary_op != 255u8 {
                     true -> |packed_types|::insn_zmm_binary(binary_op, register_index, first_source_index, operand_index),
                     false -> {
                         let unary_op: u8 = decode_zmm_unary(opcode_map, opcode_byte);
-                        transition unary_op != 255u8 {
+                        match unary_op != 255u8 {
                             true -> |packed_types|::insn_zmm_unary(unary_op, register_index, operand_index),
                             false -> {
                                 let shift_op: u8 = decode_zmm_shift(opcode_byte, register_index);
-                                transition shift_op != 255u8 {
+                                match shift_op != 255u8 {
                                     true -> {
-                                        transition input_bytes.length >= 7u64 {
+                                        match input_bytes.length >= 7u64 {
                                             true -> |packed_types|::insn_zmm_shift(shift_op, first_source_index, operand_index, input_bytes[6u64]),
                                             false -> |packed_types|::insn_none(0u16)
                                         }
@@ -2287,7 +2308,8 @@ public machine decode_evex_instruction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_zmm_other_candidate(
@@ -2300,7 +2322,7 @@ public machine decode_evex_instruction(
         operand_index: u8,
         displacement: i32
     ) -> |packed_types|::PackedInstruction {
-        transition opcode_byte {
+        let outcome: |packed_types|::PackedInstruction = match opcode_byte {
             122u8 -> |packed_types|::insn_broadcast_gpr_zmm(|packed_types|::ZMM_LANE_BYTE, register_index, operand_index),
             123u8 -> |packed_types|::insn_broadcast_gpr_zmm(|packed_types|::ZMM_LANE_WORD, register_index, operand_index),
             124u8 -> {
@@ -2312,21 +2334,21 @@ public machine decode_evex_instruction(
             },
             58u8 -> |packed_types|::insn_insert_i64x4(register_index, first_source_index, operand_index),
             59u8 -> {
-                transition input_bytes.length >= 7u64 {
+                match input_bytes.length >= 7u64 {
                     true -> |packed_types|::insn_extract_i64x4(operand_index, register_index, input_bytes[6u64] == 1u8),
                     false -> |packed_types|::insn_none(0u16)
                 }
             },
             111u8 -> {
                 let lane: u8 = decode_zmm_mem_lane(prefix_and_wide);
-                transition lane != 255u8 {
+                match lane != 255u8 {
                     true -> |packed_types|::insn_mem_integer_zmm(|packed_types|::OP_LOAD_INTEGER_ZMM, lane, register_index, operand_index, displacement),
                     false -> |packed_types|::insn_none(0u16)
                 }
             },
             127u8 -> {
                 let lane: u8 = decode_zmm_mem_lane(prefix_and_wide);
-                transition lane != 255u8 {
+                match lane != 255u8 {
                     true -> |packed_types|::insn_mem_integer_zmm(|packed_types|::OP_STORE_INTEGER_ZMM, lane, register_index, operand_index, displacement),
                     false -> |packed_types|::insn_none(0u16)
                 }
@@ -2342,6 +2364,7 @@ public machine decode_evex_instruction(
                 },
             17u8 -> |packed_types|::insn_mem(|packed_types|::OP_VMOVUPS_STORE_ZMM, register_index, operand_index, displacement),
             _ -> |packed_types|::insn_none(0u16)
-        }
+        };
+        outcome
     }
 }

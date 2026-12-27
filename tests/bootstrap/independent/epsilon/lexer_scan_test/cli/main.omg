@@ -26,7 +26,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
-            transition args.count == 2u64 {
+            match args.count == 2u64 {
                 false -> {
                     |byte_buffer|::arg_list_close(move args);
                     _ = blocks? |byte_buffer|::write_stderr_line("usage: lexer_scan_test --dump-batches <output_dir> | <stages_dir> <work_dir>");
@@ -86,7 +86,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine run_dump(
         output_dir: @[u8]
@@ -108,14 +108,15 @@ public machine main()
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(directory_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
             false -> false,
             true ->
                 match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
                     |fs|::UnitResult::Ok -> true,
                     |fs|::UnitResult::Error { .. } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_stage_bins(
@@ -128,7 +129,7 @@ public machine main()
         crashes? Trap
         crashes? Abort {
         let dir_ok: bool8 = blocks? ensure_dir_created(work_dir);
-        transition dir_ok {
+        let outcome: bool8 = match dir_ok {
             false -> false,
             true -> {
                 let dumped: bool8 = blocks? |scan_mod|::dump_batches(work_dir);
@@ -154,6 +155,7 @@ public machine main()
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

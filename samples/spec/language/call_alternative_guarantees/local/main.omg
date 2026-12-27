@@ -50,10 +50,10 @@ machine main()
     let right: Choice = Choice { left: 200, right: 43 };
     let first: Counter = make(left);
     let second: Counter = make(right);
-    transition first.value == 17 && second.value == 43 && total(first) == 212 && total(second) == 238 {
+    match first.value == 17 && second.value == 43 && total(first) == 212 && total(second) == 238 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

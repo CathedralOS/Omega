@@ -12,10 +12,11 @@ X86Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::X86Io::map(0, length, 1, 2, descriptor as i64, offset);
-        match base > 0 {
+        transition base > 0 {
             true -> base as u64,
             false -> 0
         }
@@ -27,10 +28,11 @@ X86Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::WritableX86Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
-        match base > 0 {
+        transition base > 0 {
             true -> base as u64,
             false -> 0
         }
@@ -42,7 +44,8 @@ X86Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires source.length > 0
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let input: u64 = address_of(@source[0]) as u64;
         let local: |linux_mapping_io|::Range = |linux_mapping_io|::Range { base: input, length: source.length };
         let mapped: |linux_mapping_io|::Range = |linux_mapping_io|::Range { base: base, length: source.length };
@@ -55,7 +58,8 @@ X86Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let status: i64 = blocks? |linux_mapping_io|::WritableX86Io::flush(base, length, 4);
         status == 0
     }
@@ -66,7 +70,8 @@ X86Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires destination.length > 0
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         let target: |linux_mapping_io|::Range = |linux_mapping_io|::Range {
             base: address_of(@mutable destination[0]) as u64,
             length: destination.length
@@ -81,7 +86,8 @@ X86Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let status: i64 = blocks? |linux_mapping_io|::X86Io::unmap(base, length);
         status == 0
     }
@@ -94,10 +100,11 @@ Arm64Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::Arm64Io::map(0, length, 1, 2, descriptor as i64, offset);
-        match base > 0 {
+        transition base > 0 {
             true -> base as u64,
             false -> 0
         }
@@ -109,10 +116,11 @@ Arm64Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: i64 = blocks? |linux_mapping_io|::WritableArm64Io::map_shared(0, length, 3, 1, descriptor as i64, offset);
-        match base > 0 {
+        transition base > 0 {
             true -> base as u64,
             false -> 0
         }
@@ -124,7 +132,8 @@ Arm64Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires source.length > 0
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let input: u64 = address_of(@source[0]) as u64;
         let local: |linux_mapping_io|::Range = |linux_mapping_io|::Range { base: input, length: source.length };
         let mapped: |linux_mapping_io|::Range = |linux_mapping_io|::Range { base: base, length: source.length };
@@ -137,7 +146,8 @@ Arm64Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let status: i64 = blocks? |linux_mapping_io|::WritableArm64Io::flush(base, length, 4);
         status == 0
     }
@@ -148,7 +158,8 @@ Arm64Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires destination.length > 0
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         let target: |linux_mapping_io|::Range = |linux_mapping_io|::Range {
             base: address_of(@mutable destination[0]) as u64,
             length: destination.length
@@ -163,7 +174,8 @@ Arm64Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let status: i64 = blocks? |linux_mapping_io|::Arm64Io::unmap(base, length);
         status == 0
     }

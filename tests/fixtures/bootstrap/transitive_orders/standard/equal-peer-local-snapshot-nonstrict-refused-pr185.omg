@@ -1,11 +1,11 @@
 
 data Counts { scalar_count: u64; }
 machine read_existing_bad(counts: @mutable Counts, scalars: @mutable [u8], existing: u64) -> u8 {
-    transition counts.scalar_count <= scalars.length {
+    let outcome: u8 = match counts.scalar_count <= scalars.length {
         false -> 1u8,
         true -> {
             let slot: u64 = counts.scalar_count;
-            transition existing <= slot {
+            match existing <= slot {
                 true -> {
                     scalars[existing] = 42u8;
                     scalars[existing]
@@ -13,7 +13,8 @@ machine read_existing_bad(counts: @mutable Counts, scalars: @mutable [u8], exist
                 false -> 1u8
             }
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable counts: Counts = Counts { scalar_count: 2u64 };

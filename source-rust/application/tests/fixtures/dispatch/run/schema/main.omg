@@ -30,7 +30,7 @@ public machine main() crashes? Trap {
     let field: |reflect|::SchemaNode = |reflect|::members_get(@fields, 1);
     let present: |reflect|::SchemaNode = |reflect|::members_get(@cases, 1);
     let payloads: |reflect|::SchemaMembers = |reflect|::node_members(@present);
-    transition count::<Envelope<Choice<Choice<u16>>>>() == 2
+    let valid: bool8 = count::<Envelope<Choice<Choice<u16>>>>() == 2
         && count::<Empty>() == 0 && count::<Header>() == 2 && count::<Flags>() == 2
         && |reflect|::node_stable_number(@field) == 2 && |reflect|::node_declaration_position(@field) == 1
         && |reflect|::members_count(@payloads) == 1 && |reflect|::members_count(@cases) == 2
@@ -38,7 +38,8 @@ public machine main() crashes? Trap {
         && size_of::<|c_layout|::CLayout<Header>>() == 8
         && align_of::<|c_layout|::CLayout<Header>>() == 4
         && size_of::<|layout|::LayoutStorage<Flags, Compact>>() == 1
-        && align_of::<|layout|::LayoutStorage<Flags, Compact>>() == 1 {
+        && align_of::<|layout|::LayoutStorage<Flags, Compact>>() == 1;
+    transition valid {
         true -> done(),
         false -> wrong()
     }

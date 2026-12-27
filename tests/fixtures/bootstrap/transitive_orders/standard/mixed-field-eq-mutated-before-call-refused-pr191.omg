@@ -17,11 +17,12 @@ public machine main() -> u8 {
     f.block_count = 2u64;
     let bc: u64 = f.block_count;
     f.block_count = 3u64;
-    transition bc <= MAX_BLOCKS {
+    let outcome: u8 = match bc <= MAX_BLOCKS {
         true -> {
             let _: u64 = walk_blocks(bc, @mutable f);
             42u8
         },
         _ -> 1u8
-    }
+    };
+    outcome
 }

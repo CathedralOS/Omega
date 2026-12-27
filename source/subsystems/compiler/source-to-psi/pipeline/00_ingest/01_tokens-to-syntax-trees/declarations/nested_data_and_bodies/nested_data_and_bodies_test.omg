@@ -14,7 +14,8 @@ public trait Stage01NestedDataAndBodiesTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine push(
     kind: u8,
     start: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|tokens|::stream_push_raw(stream, kind, start));
 }
 
@@ -39,18 +41,20 @@ machine check_member(
     end: u64,
     expected: u8
 )
-    crashes? Trap {
-    transition stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    crashes? Trap
+{
+    match stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         true -> assert_true(|bodies|::classify_machine_body_member_start(source, stream, start, end) == expected),
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_machine_body_member_dispatch()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -167,7 +171,8 @@ public machine test_machine_body_member_dispatch()
 
 public machine test_unclosed_array_does_not_introduce_an_entry_signature()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "entry([value) {";
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
@@ -196,7 +201,8 @@ machine check_entry_tail(
     length: u32,
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -218,7 +224,8 @@ machine check_entry_tail(
 
 public machine test_entry_contract_tails()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_entry_tail("entry() blocks", 14u32, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
     check_entry_tail("entry() ensures", 15u32, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
     check_entry_tail("entry() crashes", 15u32, |bodies|::BODY_MEMBER_REFUSE_RETIRED_ENTRY);
@@ -247,7 +254,8 @@ machine static_binder(
 
 public machine test_nested_data_binder_shadowing()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "T T TT A B C D E F G H I J T T";
     let binders: [|nested_data_scopes|::ScopedBinderRecord; 15] = [
         static_binder(0u32, 1u32),
@@ -280,7 +288,8 @@ public machine test_nested_data_binder_shadowing()
 
 public machine test_nested_type_reference_qualification_filter()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "A B C D E F Row Rows Row";
     let names: [|tokens|::TokenSpan; 7] = [
         span(0u32, 1u32),
@@ -314,7 +323,8 @@ public machine test_nested_type_reference_qualification_filter()
 
 public machine test_data_family_member_summary_and_item_prefix()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Top-level data without nested data avoids wrapping in a multi-item family.
     assert_true(|nested_data_scopes|::classify_data_family_shape(0u64) == |nested_data_scopes|::DATA_FAMILY_SINGLE_ITEM);
     assert_true(|nested_data_scopes|::classify_data_family_shape(2u64) == |nested_data_scopes|::DATA_FAMILY_MULTIPLE_ITEMS);
@@ -340,7 +350,8 @@ public machine test_data_family_member_summary_and_item_prefix()
 
 public machine test_wired_all_nested_data_and_bodies_entrypoints()
     satisfies Stage01NestedDataAndBodiesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;

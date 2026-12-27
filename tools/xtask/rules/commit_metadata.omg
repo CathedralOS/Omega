@@ -63,14 +63,15 @@ machine all_lane_bytes(
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match is_lane_byte(slice[index]) {
                     true -> step(slice, index + 1, remaining - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -89,7 +90,7 @@ public machine utf8_char_count(
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: u64 = match remaining > 0 {
             false -> count,
             true -> {
                 let is_lead: bool8 = (bytes[index] & 192) != 128;
@@ -99,7 +100,8 @@ public machine utf8_char_count(
                 };
                 step(bytes, index + 1, remaining - 1, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -129,7 +131,7 @@ public machine parse_lanes(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < section.length {
+        let outcome: |dyn|::StringMap = match offset < section.length {
             false -> move map,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(section, offset);
@@ -145,7 +147,8 @@ public machine parse_lanes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine extract_col_lanes(
@@ -156,14 +159,15 @@ public machine parse_lanes(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::find_byte_from(line, 124, 0) {
+        let outcome: |dyn|::StringMap = match |byte_helpers|::find_byte_from(line, 124, 0) {
             |byte_helpers|::FindOutcome::NotFound -> move map,
             |byte_helpers|::FindOutcome::Found { index as first_pipe } ->
                 match |byte_helpers|::find_byte_from(line, 124, first_pipe + 1) {
                     |byte_helpers|::FindOutcome::NotFound -> scan_backticks(@line[(first_pipe + 1)..line.length], 0, move map),
                     |byte_helpers|::FindOutcome::Found { index as second_pipe } -> scan_backticks(@line[(first_pipe + 1)..second_pipe], 0, move map)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_backticks(
@@ -175,7 +179,7 @@ public machine parse_lanes(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::find_byte_from(col, 96, scan_position) {
+        let outcome: |dyn|::StringMap = match |byte_helpers|::find_byte_from(col, 96, scan_position) {
             |byte_helpers|::FindOutcome::NotFound -> move map,
             |byte_helpers|::FindOutcome::Found { index as open } ->
                 match |byte_helpers|::find_byte_from(col, 96, open + 1) {
@@ -194,7 +198,8 @@ public machine parse_lanes(
                         scan_backticks(col, close + 1, move next_map)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -205,10 +210,11 @@ machine push_violation(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_push(move violations, message) {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move violations, message) {
         |dyn|::StringListPushOutcome::Ok { list } -> move list,
         |dyn|::StringListPushOutcome::Failed { list } -> move list
-    }
+    };
+    outcome
 }
 
 machine append_slice_ok(
@@ -218,10 +224,11 @@ machine append_slice_ok(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer, slice) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as next_storage } -> move next_storage,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    }
+    };
+    outcome
 }
 
 public machine subject_violations(
@@ -252,7 +259,7 @@ public machine subject_violations(
             }
         }
     };
-    transition valid_lane {
+    let outcome: |dyn|::StringList = match valid_lane {
         false -> emit_bad_lane(subject, allowed, move violations),
         true -> {
             let char_count: u64 = utf8_char_count(subject);
@@ -261,7 +268,8 @@ public machine subject_violations(
                 true -> emit_too_long(char_count, move violations)
             }
         }
-    }
+    };
+    outcome
 
     machine emit_bad_lane(
         subject: @[u8],
@@ -272,7 +280,7 @@ public machine subject_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move message, "title \"");
@@ -290,7 +298,8 @@ public machine subject_violations(
                 |byte_helpers|::buffer_release(move message_step_four);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine append_sorted_lanes(
@@ -301,7 +310,7 @@ public machine subject_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |dyn|::string_map_sorted_indices(allowed) {
+        let outcome: |byte_helpers|::DynamicBytes = match |dyn|::string_map_sorted_indices(allowed) {
             |dyn|::SortedIndicesOutcome::Failed { indices as dropped } -> {
                 |dyn|::u64_list_release(move dropped);
                 move buffer
@@ -313,7 +322,8 @@ public machine subject_violations(
                 |dyn|::u64_list_release(move sorted);
                 move call_outcome
             }
-        }
+        };
+        outcome
 
         machine join_loop(
             allowed: @|dyn|::StringMap,
@@ -327,7 +337,7 @@ public machine subject_violations(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition scan_position < sorted.count {
+            let outcome: |byte_helpers|::DynamicBytes = match scan_position < sorted.count {
                 false -> move buffer,
                 true -> {
                     let comma_buffer: |byte_helpers|::DynamicBytes = match scan_position > 0 {
@@ -340,7 +350,8 @@ public machine subject_violations(
                     let joined_buffer: |byte_helpers|::DynamicBytes = append_slice_ok(move comma_buffer, key_slice);
                     join_loop(allowed, allowed_text, allowed_entries, sorted, scan_position + 1, move joined_buffer)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -351,7 +362,7 @@ public machine subject_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move message, "title is ");
@@ -367,7 +378,8 @@ public machine subject_violations(
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -379,14 +391,15 @@ public machine provenance_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition has_valid_agent(body, 0) {
+    let outcome: |dyn|::StringList = match has_valid_agent(body, 0) {
         true -> move violations,
         false ->
             push_violation(
                 move violations,
                 "pull request description has no `Agent: <name>` line naming one of Claude Code, Codex, ChatGPT, Cursor, Devin, Antigravity, Dot, Human (run `./target/release/xtask provenance`, AGENTS.md 'Explain the change')"
             )
-    }
+    };
+    outcome
 
     machine has_valid_agent(
         body: @[u8],
@@ -394,7 +407,7 @@ public machine provenance_violations(
     ) -> bool8
         terminates?
         reaches none {
-        transition offset < body.length {
+        let outcome: bool8 = match offset < body.length {
             false -> false,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(body, offset);
@@ -421,7 +434,8 @@ public machine provenance_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -444,7 +458,7 @@ machine find_line_with_prefix<'a>(
     ensures (match result { |byte_helpers|::FindOutcome::NotFound { } -> true, |byte_helpers|::FindOutcome::Found { index } -> index <= body.length })
     terminates?
     reaches none {
-    transition offset < body.length {
+    let outcome: |byte_helpers|::FindOutcome = match offset < body.length {
         false -> |byte_helpers|::FindOutcome::NotFound,
         true -> {
             let split: |dyn|::LineSplit = |dyn|::next_line_split(body, offset);
@@ -459,7 +473,8 @@ machine find_line_with_prefix<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine gate_violations(
@@ -472,7 +487,7 @@ public machine gate_violations(
     terminates?
     reaches |vm_api|::OsPageMemory {
     let lane: @[u8] = title_lane(title);
-    transition is_gate_lane(lane) {
+    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Gate: ", 0) {
@@ -520,7 +535,8 @@ public machine gate_violations(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_missing_gate(
         lane: @[u8],
@@ -529,7 +545,7 @@ public machine gate_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -544,7 +560,8 @@ public machine gate_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine emit_bad_gate_name(
@@ -554,7 +571,7 @@ public machine gate_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Gate:` names `");
@@ -570,7 +587,8 @@ public machine gate_violations(
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -584,7 +602,7 @@ public machine proof_violations(
     terminates?
     reaches |vm_api|::OsPageMemory {
     let lane: @[u8] = title_lane(title);
-    transition is_gate_lane(lane) {
+    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Proof: ", 0) {
@@ -603,7 +621,8 @@ public machine proof_violations(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_pipe_fields_nonempty(
         content: @[u8],
@@ -613,7 +632,7 @@ public machine proof_violations(
         requires scan_position <= content.length
         terminates?
         reaches none {
-        transition |byte_helpers|::find_byte_from(content, 124, scan_position) {
+        let outcome: bool8 = match |byte_helpers|::find_byte_from(content, 124, scan_position) {
             |byte_helpers|::FindOutcome::NotFound -> {
                 let part: @[u8] = |byte_helpers|::trim_ascii_whitespace(@content[scan_position..content.length]);
                 part.length > 0 && (field_count +| 1) >= 2
@@ -625,7 +644,8 @@ public machine proof_violations(
                     false -> check_pipe_fields_nonempty(content, pipe + 1, field_count +| 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_missing_proof(
@@ -635,7 +655,7 @@ public machine proof_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -650,7 +670,8 @@ public machine proof_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -666,7 +687,7 @@ public machine spec_violations(
     terminates?
     reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
     let lane: @[u8] = title_lane(title);
-    transition is_gate_lane(lane) {
+    let outcome: |dyn|::StringList = match is_gate_lane(lane) {
         false -> move violations,
         true ->
             match find_line_with_prefix(body, "Spec: ", 0) {
@@ -715,7 +736,8 @@ public machine spec_violations(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_spec_pages(
         pages_field: @[u8],
@@ -757,7 +779,7 @@ public machine spec_violations(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(repo_root.length +| rel_path.length +| 4) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_path.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                 match |dyn|::path_join_posix(move path_storage, repo_root, rel_path) {
@@ -776,7 +798,8 @@ public machine spec_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_missing_spec(
@@ -786,7 +809,7 @@ public machine spec_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, lane);
@@ -801,7 +824,8 @@ public machine spec_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine emit_bad_spec_page(
@@ -811,7 +835,7 @@ public machine spec_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Spec:` names `");
@@ -827,7 +851,8 @@ public machine spec_violations(
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine emit_missing_spec_file(
@@ -837,7 +862,7 @@ public machine spec_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = append_slice_ok(move output_storage, "`Spec:` names `");
@@ -850,6 +875,7 @@ public machine spec_violations(
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }

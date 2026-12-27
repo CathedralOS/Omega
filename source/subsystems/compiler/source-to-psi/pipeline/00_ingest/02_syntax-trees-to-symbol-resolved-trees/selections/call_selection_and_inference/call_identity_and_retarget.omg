@@ -112,7 +112,7 @@ data ArgPushResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -124,7 +124,7 @@ public machine call_declaration_source(
     target_symbol: u32
 ) -> DeclarationSourceResult {
     let target_slot: u64 = target_symbol as u64;
-    match target_symbol == CALL_SELECTION_ABSENT || target_slot >= symbols.length {
+    let outcome: DeclarationSourceResult = match target_symbol == CALL_SELECTION_ABSENT || target_slot >= symbols.length {
         true -> DeclarationSourceResult {
                 outcome_kind: CALL_SOURCE_NOT_OWNING_ENTRY,
                 source_id: CALL_SELECTION_ABSENT
@@ -161,7 +161,8 @@ public machine call_declaration_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors call_identity.rs::selected_declaration_source.
@@ -170,7 +171,7 @@ public machine selected_declaration_source(
     target_symbol: u32
 ) -> DeclarationSourceResult {
     let target_slot: u64 = target_symbol as u64;
-    match target_symbol == CALL_SELECTION_ABSENT || target_slot >= symbols.length {
+    let outcome: DeclarationSourceResult = match target_symbol == CALL_SELECTION_ABSENT || target_slot >= symbols.length {
         true -> DeclarationSourceResult {
                 outcome_kind: CALL_SOURCE_NOT_OWNING_ENTRY,
                 source_id: CALL_SELECTION_ABSENT
@@ -213,7 +214,8 @@ public machine selected_declaration_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_retarget_replacement(
@@ -225,8 +227,9 @@ machine find_retarget_replacement(
     local_receiver: bool8
 ) -> u32
     requires rule_index <= rules.length
-    terminates by rules.length - rule_index {
-    transition rule_index < rules.length {
+    terminates by rules.length - rule_index
+{
+    let outcome: u32 = match rule_index < rules.length {
         false -> CALL_SELECTION_ABSENT,
         true -> {
             let rule: RetargetRuleRow = rules[rule_index];
@@ -234,12 +237,13 @@ machine find_retarget_replacement(
             let matches_receiver: bool8 = rule.match_receiver_symbol == CALL_SELECTION_ABSENT || rule.match_receiver_symbol == receiver_symbol;
             let matches_member: bool8 = rule.match_member_name_hash == member_name_hash;
             let matches_local: bool8 = !rule.require_local_receiver || local_receiver;
-            transition matches_target && matches_receiver && matches_member && matches_local {
+            match matches_target && matches_receiver && matches_member && matches_local {
                 true -> rule.replacement_symbol,
                 false -> find_retarget_replacement(rules, rule_index + 1u64, target_symbol, receiver_symbol, member_name_hash, local_receiver)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_visited_clear(
@@ -249,8 +253,9 @@ machine sparse_visited_clear(
     touched_count: u64
 )
     requires touched_index <= touched_words.length
-    terminates by touched_words.length - touched_index {
-    transition touched_index < touched_count && touched_index < touched_words.length {
+    terminates by touched_words.length - touched_index
+{
+    match touched_index < touched_count && touched_index < touched_words.length {
         false -> {},
         true -> {
             let word_slot: u64 = touched_words[touched_index] as u64;
@@ -262,7 +267,7 @@ machine sparse_visited_clear(
             };
             sparse_visited_clear(visited_words, touched_words, touched_index + 1u64, touched_count)
         }
-    }
+    };
 }
 
 machine compute_drain_step_budget(
@@ -270,7 +275,7 @@ machine compute_drain_step_budget(
     expression_count: u64,
     stack_capacity: u64
 ) -> u64 {
-    match expression_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
+    let outcome: u64 = match expression_count <= 4294967295u64 && stack_capacity <= 4294967294u64 {
         true -> {
             let worst_pushes: u64 = expression_count * (stack_capacity + 1u64);
             match initial_depth <= 18446744073709551615u64 - worst_pushes {
@@ -279,13 +284,14 @@ machine compute_drain_step_budget(
             }
         },
         false -> 18446744073709551615u64
-    }
+    };
+    outcome
 }
 
 machine saturating_inc_u64(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> 18446744073709551615u64
     }
@@ -310,7 +316,7 @@ machine push_opt_expr(
     stack: @mutable [u32],
     stack_depth: u64
 ) -> ArgPushResult {
-    match expr_id == CALL_SELECTION_ABSENT {
+    let outcome: ArgPushResult = match expr_id == CALL_SELECTION_ABSENT {
         true -> ArgPushResult { stack_depth: stack_depth, overflow: false },
         false ->
             match stack_depth < stack.length {
@@ -320,7 +326,8 @@ machine push_opt_expr(
                     ArgPushResult { stack_depth: stack_depth + 1u64, overflow: false }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_argument_slice(
@@ -331,8 +338,9 @@ machine push_argument_slice(
     stack_depth: u64
 ) -> ArgPushResult
     requires argument_index <= argument_end && argument_end <= argument_table.length
-    terminates by argument_end - argument_index {
-    transition argument_index < argument_end {
+    terminates by argument_end - argument_index
+{
+    let outcome: ArgPushResult = match argument_index < argument_end {
         false -> ArgPushResult { stack_depth: stack_depth, overflow: false },
         true ->
             match stack_depth < stack.length {
@@ -342,7 +350,8 @@ machine push_argument_slice(
                     push_argument_slice(argument_table, argument_index + 1u64, argument_end, stack, stack_depth + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_expression_children(
@@ -352,7 +361,7 @@ machine push_expression_children(
     base_depth: u64
 ) -> ArgPushResult {
     let second_param: ArgPushResult = push_opt_expr(node.first_child_expression, stack, base_depth);
-    match second_param.overflow {
+    let outcome: ArgPushResult = match second_param.overflow {
         true -> second_param,
         false -> {
             let p2: ArgPushResult = push_opt_expr(node.second_child_expression, stack, second_param.stack_depth);
@@ -374,7 +383,8 @@ machine push_expression_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retarget_expression_call(
@@ -384,8 +394,9 @@ machine retarget_expression_call(
     rule_table: @[RetargetRuleRow],
     retargeted_count: u64
 ) -> u64
-    requires expression_slot < expression_table.length {
-    match node.expression_kind == EXPRESSION_KIND_CALL {
+    requires expression_slot < expression_table.length
+{
+    let outcome: u64 = match node.expression_kind == EXPRESSION_KIND_CALL {
         false -> retargeted_count,
         true -> {
             let replacement: u32 = find_retarget_replacement(
@@ -417,7 +428,8 @@ machine retarget_expression_call(
                 false -> retargeted_count
             }
         }
-    }
+    };
+    outcome
 }
 
 data ExpressionPopStep [copy] {
@@ -442,7 +454,7 @@ machine step_drain_expression_slot(
     visited_count: u64,
     retargeted_count: u64
 ) -> ExpressionPopStep {
-    match expression_slot >= expression_table.length {
+    let outcome: ExpressionPopStep = match expression_slot >= expression_table.length {
         true ->
             ExpressionPopStep {
                 done: true,
@@ -515,7 +527,8 @@ machine step_drain_expression_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_expression_stack(
@@ -531,8 +544,9 @@ machine drain_expression_stack(
     retargeted_count: u64,
     remaining_steps: u64
 ) -> WalkCounters
-    terminates by remaining_steps {
-    transition stack_depth == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: WalkCounters = match stack_depth == 0u64 {
         true -> walk_counters(touched_count, visited_count, retargeted_count, false),
         false ->
             match remaining_steps == 0u64 || stack_depth - 1u64 >= stack.length {
@@ -591,7 +605,8 @@ machine drain_expression_stack(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine drain_declaration_expressions(
@@ -608,8 +623,9 @@ machine drain_declaration_expressions(
     retargeted_count: u64
 ) -> WalkCounters
     requires declaration_index <= declarations.length
-    terminates by declarations.length - declaration_index {
-    transition declaration_index < declarations.length {
+    terminates by declarations.length - declaration_index
+{
+    let outcome: WalkCounters = match declaration_index < declarations.length {
         false -> walk_counters(touched_count, visited_count, retargeted_count, false),
         true -> {
             let first_param: ArgPushResult = push_opt_expr(declarations[declaration_index], stack, 0u64);
@@ -650,7 +666,8 @@ machine drain_declaration_expressions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retarget_statement_call(
@@ -660,8 +677,9 @@ machine retarget_statement_call(
     rule_table: @[RetargetRuleRow],
     retargeted_count: u64
 ) -> u64
-    requires statement_index < statement_table.length {
-    match statement.statement_kind == STATEMENT_KIND_CALL {
+    requires statement_index < statement_table.length
+{
+    let outcome: u64 = match statement.statement_kind == STATEMENT_KIND_CALL {
         false -> retargeted_count,
         true -> {
             let replacement: u32 = find_retarget_replacement(
@@ -690,7 +708,8 @@ machine retarget_statement_call(
                 false -> retargeted_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retarget_statement_transition(
@@ -699,9 +718,10 @@ machine retarget_statement_transition(
     rule_table: @[RetargetRuleRow],
     retargeted_count: u64
 ) -> u64
-    requires transition_slot < transition_table.length {
+    requires transition_slot < transition_table.length
+{
     let target_row: TransitionRetargetRow = transition_table[transition_slot];
-    match target_row.is_named {
+    let outcome: u64 = match target_row.is_named {
         false -> retargeted_count,
         true -> {
             let replacement: u32 = find_retarget_replacement(
@@ -733,7 +753,8 @@ machine retarget_statement_transition(
                 false -> retargeted_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_statements(
@@ -753,8 +774,9 @@ machine walk_statements(
     clear_per_statement: bool8
 ) -> WalkCounters
     requires statement_index <= statement_end && statement_end <= statement_table.length
-    terminates by statement_end - statement_index {
-    transition statement_index < statement_end {
+    terminates by statement_end - statement_index
+{
+    let outcome: WalkCounters = match statement_index < statement_end {
         false -> walk_counters(touched_count, visited_count, retargeted_count, false),
         true -> {
             let active_touched: u64 = match clear_per_statement {
@@ -821,7 +843,8 @@ machine walk_statements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors body_calls.rs::retarget_machine_calls using sparse-cleared visited

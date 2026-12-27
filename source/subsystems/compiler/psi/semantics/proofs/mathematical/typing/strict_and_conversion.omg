@@ -41,14 +41,15 @@ machine clear_visits(
     index: u64
 )
     requires index <= visits.length
-    terminates by visits.length - index {
-    transition index < visits.length {
+    terminates by visits.length - index
+{
+    match index < visits.length {
         false -> {},
         true -> {
             visits[index] = ContextVisit { .. };
             clear_visits(visits, index + 1)
         }
-    }
+    };
 }
 
 public machine context_independent(
@@ -59,14 +60,15 @@ public machine context_independent(
     visits: @mutable [ContextVisit]
 ) -> ContextIndepResult {
     let count: u64 = arena_len as u64;
-    transition {
+    let outcome: ContextIndepResult = match {
         count > arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
         count > visits.length -> ContextIndepResult { status: STRICT_ERR_CONTEXT_OVERFLOW, budget: budget, .. },
         _ -> {
             clear_visits(@mutable visits[..count], 0);
             check_extent(@arena[..count], root, budget, @mutable visits[..count])
         }
-    }
+    };
+    outcome
 }
 
 // Charge the root, each child edge and each first completion, in the
@@ -77,9 +79,10 @@ machine check_extent(
     budget: |tw|::Budget,
     visits: @mutable [ContextVisit]
 ) -> ContextIndepResult
-    requires arena.length == visits.length {
+    requires arena.length == visits.length
+{
     let index: u64 = root as u64;
-    transition {
+    let outcome: ContextIndepResult = match {
         index >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
         budget.remaining_steps == 0 -> ContextIndepResult { status: STRICT_ERR_STEP_CEILING, budget: budget, .. },
         _ -> {
@@ -93,7 +96,8 @@ machine check_extent(
                 false -> walk(arena, visits, root, root, next)
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         arena: @[|tw|::TermNode],
@@ -103,15 +107,16 @@ machine check_extent(
         budget: |tw|::Budget
     ) -> ContextIndepResult
         requires arena.length == visits.length
-        terminates by budget.remaining_steps {
+        terminates by budget.remaining_steps
+    {
         let index: u64 = current as u64;
-        transition {
+        let outcome: ContextIndepResult = match {
             index >= arena.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
             _ -> {
                 let node: |tw|::TermNode = arena[index];
                 let row: ContextVisit = visits[index];
                 let count: u64 = |tw|::term_child_count(node.tag);
-                transition {
+                match {
                     node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || row.dispatched > count ->
                         ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: budget, .. },
                     budget.remaining_steps == 0 -> ContextIndepResult { status: STRICT_ERR_STEP_CEILING, budget: budget, .. },
@@ -134,14 +139,14 @@ machine check_extent(
                                 }
                             }
                         };
-                        transition {
+                        match {
                             extent == |lv|::U32_MAX -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
                             slot > 0 -> {
                                 let child: u32 = |tw|::term_child_at(node, slot -| 1);
                                 let ci: u64 = child as u64;
                                 visits[index].extent = extent;
                                 visits[index].dispatched = row.dispatched +| 1;
-                                transition {
+                                match {
                                     ci >= visits.length -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
                                     visits[ci].done -> walk(arena, visits, root, current, next),
                                     visits[ci].dispatched != 0 -> ContextIndepResult { status: STRICT_ERR_INVALID_HANDLE, budget: next, .. },
@@ -160,7 +165,7 @@ machine check_extent(
                                 };
                                 visits[index].extent = required;
                                 visits[index].done = true;
-                                transition current == root {
+                                match current == root {
                                     true -> ContextIndepResult { status: STRICT_OK, independent: required == 0, budget: next },
                                     false -> walk(arena, visits, root, row.parent, next)
                                 }
@@ -169,7 +174,8 @@ machine check_extent(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -186,7 +192,7 @@ public machine strict_proof_evidence_lift(
     visits: @mutable [ContextVisit]
 ) -> StrictLiftResult {
     let eff_len: u64 = arena_len as u64;
-    match eff_len > arena.length || context.length > out_context.length || context.length > 4294967295u64 || visits.length < eff_len {
+    let outcome: StrictLiftResult = match eff_len > arena.length || context.length > out_context.length || context.length > 4294967295u64 || visits.length < eff_len {
         true ->
             StrictLiftResult {
                 status: STRICT_ERR_CONTEXT_OVERFLOW,
@@ -200,7 +206,8 @@ public machine strict_proof_evidence_lift(
             clear_visits(@mutable visits[..eff_len], 0);
             check_premises(arena, arena_len, context, term, expected, out_context, 0, budget, @mutable visits[..eff_len])
         }
-    }
+    };
+    outcome
 
     machine check_premises(
         arena: @mutable [|tw|::TermNode],
@@ -216,9 +223,10 @@ public machine strict_proof_evidence_lift(
         requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
         requires context.length <= out_context.length && context.length <= 4294967295u64
         requires premise_index <= context.length
-        terminates by context.length - premise_index {
+        terminates by context.length - premise_index
+    {
         let count: u64 = byte_length as u64;
-        transition premise_index < context.length {
+        let outcome: StrictLiftResult = match premise_index < context.length {
             true -> {
                 let ci: ContextIndepResult = check_extent(@arena[..count], context[premise_index], budget, @mutable visits[..count]);
                 match ci.status != STRICT_OK {
@@ -247,7 +255,8 @@ public machine strict_proof_evidence_lift(
                 }
             },
             _ -> finish_strict_lift(arena, byte_length, context, term, expected, out_context, budget, visits)
-        }
+        };
+        outcome
     }
 
     machine finish_strict_lift(
@@ -261,10 +270,11 @@ public machine strict_proof_evidence_lift(
         visits: @mutable [ContextVisit]
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length && (byte_length as u64) <= visits.length
-        requires context.length <= out_context.length && context.length <= 4294967295u64 {
+        requires context.length <= out_context.length && context.length <= 4294967295u64
+    {
         let count: u64 = byte_length as u64;
         let ce: ContextIndepResult = check_extent(@arena[..count], expected, budget, @mutable visits[..count]);
-        transition {
+        let outcome: StrictLiftResult = match {
             ce.status != STRICT_OK ->
                 StrictLiftResult {
                     status: ce.status,
@@ -309,7 +319,8 @@ public machine strict_proof_evidence_lift(
                     _ -> finish_strict_lift_intro(arena, sq_exp.next_len, context, term, expected, sq_exp.handle, out_context, ce.budget)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_strict_lift_intro(
@@ -323,7 +334,8 @@ public machine strict_proof_evidence_lift(
         budget: |tw|::Budget
     ) -> StrictLiftResult
         requires (byte_length as u64) <= arena.length
-        requires context.length <= out_context.length && context.length <= 4294967295u64 {
+        requires context.length <= out_context.length && context.length <= 4294967295u64
+    {
         let sq_intro: |tw|::TermOpResult = |tw|::term_push(
             arena,
             byte_length,
@@ -336,7 +348,7 @@ public machine strict_proof_evidence_lift(
                 c3: 0u32
             }
         );
-        transition {
+        let outcome: StrictLiftResult = match {
             sq_intro.status != |tw|::KERNEL_OK || (sq_intro.next_len as u64) > arena.length ->
                 StrictLiftResult {
                     status: STRICT_ERR_ARENA_FULL,
@@ -383,7 +395,8 @@ public machine strict_proof_evidence_lift(
                     _ -> wrap_elims(arena, scrut.next_len, context, sq_intro.handle, sq_expected, scrut.handle, out_context, context.length, budget)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine wrap_elims(
@@ -400,8 +413,9 @@ public machine strict_proof_evidence_lift(
         requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
         requires remaining <= context.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: StrictLiftResult = match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
                 let premise: u32 = context[index];
@@ -456,7 +470,8 @@ public machine strict_proof_evidence_lift(
                 }
             },
             _ -> squash_context(arena, byte_length, context, cur_term, sq_expected, out_context, 0u64, budget)
-        }
+        };
+        outcome
     }
 
     machine squash_context(
@@ -472,9 +487,10 @@ public machine strict_proof_evidence_lift(
         requires (byte_length as u64) <= arena.length
         requires context.length <= out_context.length
         requires premise_index <= context.length
-        terminates by context.length - premise_index {
+        terminates by context.length - premise_index
+    {
         let count: u64 = byte_length as u64;
-        transition premise_index < context.length {
+        let outcome: StrictLiftResult = match premise_index < context.length {
             true -> {
                 let sq_p: |tw|::TermOpResult = |tw|::term_push(
                     arena,
@@ -512,6 +528,7 @@ public machine strict_proof_evidence_lift(
                     expected: sq_expected,
                     budget: budget
                 }
-        }
+        };
+        outcome
     }
 }

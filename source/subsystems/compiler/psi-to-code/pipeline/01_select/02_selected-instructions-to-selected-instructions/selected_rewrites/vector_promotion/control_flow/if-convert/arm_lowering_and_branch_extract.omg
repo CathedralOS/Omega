@@ -86,7 +86,7 @@ public machine record_origin_vreg(
     current: InstOriginVregs,
     vreg: u32
 ) -> InstOriginVregs {
-    match current.state == ORIGIN_EMPTY {
+    let outcome: InstOriginVregs = match current.state == ORIGIN_EMPTY {
         true -> InstOriginVregs { state: ORIGIN_SINGLE, single_vreg: vreg },
         false -> {
             match current.state == ORIGIN_SINGLE && current.single_vreg == vreg {
@@ -94,7 +94,8 @@ public machine record_origin_vreg(
                 false -> InstOriginVregs { state: ORIGIN_MULTIPLE, single_vreg: current.single_vreg }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine origin_has_any(
@@ -107,7 +108,7 @@ public machine origin_has_other_than(
     entry: InstOriginVregs,
     vreg: u32
 ) -> bool8 {
-    match entry.state == ORIGIN_EMPTY {
+    let outcome: bool8 = match entry.state == ORIGIN_EMPTY {
         true -> false,
         false -> {
             match entry.state == ORIGIN_MULTIPLE {
@@ -115,7 +116,8 @@ public machine origin_has_other_than(
                 false -> entry.single_vreg != vreg
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -125,7 +127,7 @@ public machine origin_has_other_than(
 public machine materialize_boolean_for_select(
     select_condition: u8
 ) -> u8 {
-    match select_condition {
+    transition select_condition {
         0u8 -> MAT_BOOL_NE,
         1u8 -> MAT_BOOL_EQ,
         2u8 -> MAT_BOOL_I64_LT,
@@ -153,7 +155,7 @@ public machine extract_conditional_branch(
     };
     let direct_op_ok: bool8 = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
     let flag_op_ok: bool8 = desc.operand_count == 0u8;
-    match desc.branch_kind {
+    let outcome: ExtractedBranch = match desc.branch_kind {
         1u8 ->
             match flag_op_ok {
                 true ->
@@ -313,7 +315,8 @@ public machine extract_conditional_branch(
                 false -> none_res
             },
         _ -> none_res
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -340,8 +343,9 @@ machine find_remap_slot(
     target: u32
 ) -> u64
     requires count <= entries.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let t64: u64 = target as u64;
@@ -366,7 +370,8 @@ machine find_remap_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[VregRemapEntry],
@@ -376,15 +381,17 @@ machine find_remap_slot(
     ) -> u64
         requires limit <= rows.length && index <= limit
         ensures result <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true ->
                 match rows[index].from_vreg == wanted {
                     true -> index,
                     false -> scan(rows, limit, index + 1u64, wanted)
                 },
             false -> limit
-        }
+        };
+        outcome
     }
 }
 
@@ -393,9 +400,10 @@ public machine lookup_remap_entry(
     remap_count: u64,
     vreg: u32
 ) -> u32
-    requires remap_count <= remaps.length {
+    requires remap_count <= remaps.length
+{
     let slot: u64 = find_remap_slot(remaps, remap_count, vreg);
-    match slot < remap_count {
+    transition slot < remap_count {
         true -> remaps[slot].to_vreg,
         false -> vreg
     }
@@ -413,9 +421,10 @@ machine upsert_remap_entry(
     to_vreg: u32
 ) -> UpsertRemapResult
     requires remap_count <= remaps.length
-    ensures result.next_count <= remaps.length {
+    ensures result.next_count <= remaps.length
+{
     let existing: u64 = find_remap_slot(@remaps[..], remap_count, from_vreg);
-    match existing < remap_count {
+    let outcome: UpsertRemapResult = match existing < remap_count {
         true -> {
             remaps[existing] = VregRemapEntry { from_vreg: from_vreg, to_vreg: to_vreg };
             UpsertRemapResult { next_count: remap_count, overflow_flag: 0u64 }
@@ -428,15 +437,17 @@ machine upsert_remap_entry(
                 },
                 false -> UpsertRemapResult { next_count: remap_count, overflow_flag: 1u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_u32_strictly_ascending(
     values: @[u32],
     count: u64
 ) -> bool8
-    requires count <= values.length {
-    match count <= 1u64 {
+    requires count <= values.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> walk(values, count, 1u64)
     }
@@ -447,15 +458,17 @@ machine sorted_u32_strictly_ascending(
         index: u64
     ) -> bool8
         requires count <= array.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match array[index - 1u64] < array[index] {
                     true -> walk(array, count, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -464,7 +477,8 @@ machine sorted_u32_contains(
     count: u64,
     target: u32
 ) -> bool8
-    requires count <= values.length {
+    requires count <= values.length
+{
     search(values, 0u64, count, target)
 
     machine search(
@@ -474,8 +488,9 @@ machine sorted_u32_contains(
         target: u32
     ) -> bool8
         requires hi <= array.length && lo <= hi
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: bool8 = match lo < hi {
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
                 match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
@@ -494,7 +509,8 @@ machine sorted_u32_contains(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -508,8 +524,9 @@ public machine lower_arm_shared_defs(
     out_remaps: @mutable [VregRemapEntry],
     out_elided_ids: @mutable [u32]
 ) -> LowerArmSharedDefsSummary
-    ensures result.remap_count <= out_remaps.length {
-    match out_instructions.length < insts.length {
+    ensures result.remap_count <= out_remaps.length
+{
+    let outcome: LowerArmSharedDefsSummary = match out_instructions.length < insts.length {
         true ->
             LowerArmSharedDefsSummary {
                 out_count: 0u64,
@@ -562,7 +579,8 @@ public machine lower_arm_shared_defs(
                             )
                     }
             }
-    }
+    };
+    outcome
 
     machine copy_all(
         source: @[LowerArmInstruction],
@@ -571,14 +589,15 @@ public machine lower_arm_shared_defs(
         destination: @mutable [LowerArmInstruction]
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 destination[index] = source[index];
                 copy_all(source, count, index + 1u64, destination)
             },
             false -> {}
-        }
+        };
     }
 
     machine step(
@@ -606,8 +625,9 @@ public machine lower_arm_shared_defs(
             && elided_count <= inst_index
             && remap_count <= out_remaps.length
         ensures result.remap_count <= out_remaps.length
-        terminates by inst_count - inst_index {
-        transition inst_index < inst_count {
+        terminates by inst_count - inst_index
+    {
+        let outcome: LowerArmSharedDefsSummary = match inst_index < inst_count {
             false ->
                 LowerArmSharedDefsSummary {
                     out_count: out_count,
@@ -747,7 +767,8 @@ public machine lower_arm_shared_defs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

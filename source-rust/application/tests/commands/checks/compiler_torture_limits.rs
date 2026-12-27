@@ -306,7 +306,7 @@ machine trap_ok_u{width}(zero: {ty}, one: {ty}, max_m1: {ty}, max_v: {ty}, s0: u
 
     writeln!(
         source,
-        "machine main() crashes? Trap {{\n    match {} {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
+        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
         checks.join("\n        && ")
     )
     .unwrap();
@@ -447,7 +447,7 @@ machine trap_ok_i{width}(one: {ty}, neg1: {ty}, max_m1: {ty}, max_v: {ty}, min_v
 
     writeln!(
         source,
-        "machine main() crashes? Trap {{\n    match {} {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
+        "machine main() crashes? Trap {{\n    let valid: bool8 = {};\n    transition valid {{\n        true -> {{}},\n        false -> {{ crash Trap; }},\n    }}\n}}",
         checks.join("\n        && ")
     )
     .unwrap();
@@ -465,7 +465,7 @@ machine widen_chain(a: u1, b: u7, c: u13, d: u31, e: u63, s: i8) -> u64 {
     let w4: u63 = (w3 as u63) +% (d as u63);
     let w5: u64 = (w4 as u64) +% (e as u64);
     let si: i64 = s as i64;
-    match si == -128i64 {
+    transition si == -128i64 {
         true -> w5,
         false -> 0u64,
     }
@@ -478,7 +478,7 @@ machine narrow_guarded(x: u64, y: i64) -> u13
 {
     let n1: u13 = x as u13;
     let n2: i8 = y as i8;
-    match n2 == -128i8 {
+    transition n2 == -128i8 {
         true -> n1,
         false -> 0u13,
     }
@@ -488,7 +488,7 @@ machine main() crashes? Trap {
     let total: u64 = widen_chain(1u1, 127u7, 8191u13, 2147483647u31, 9223372036854775807u63, -128i8);
     let expected: u64 = 1u64 +% 127u64 +% 8191u64 +% 2147483647u64 +% 9223372036854775807u64;
     let narrowed: u13 = narrow_guarded(8191u64, -128i64);
-    match total == expected && narrowed == 8191u13 {
+    transition total == expected && narrowed == 8191u13 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -645,7 +645,7 @@ machine main() crashes? Trap {{
     bump_wide(@mutable rec);
     let w_sum: u64 = sum_wide(rec);
     let p_sum: u64 = sum_36_params({});
-    match w_sum == {expected_record_sum}u64 && p_sum == {expected_parameter_sum}u64 {{
+    transition w_sum == {expected_record_sum}u64 && p_sum == {expected_parameter_sum}u64 {{
         true -> {{}},
         false -> {{ crash Trap; }},
     }}
@@ -773,14 +773,18 @@ fn axis2_nested_16_levels_and_32_variant_sum() {
 machine sum_all_variants(remaining: u64, acc: u64) -> u64
     terminates by remaining
 {{
-    match remaining == 0u64 {{
+    transition remaining == 0u64 {{
         true -> acc,
-        false -> {{
+        false -> sum_all_variants_advance(remaining, acc),
+    }}
+
+    machine sum_all_variants_advance(remaining: u64, acc: u64) -> u64
+    terminates by remaining
+        requires remaining > 0u64 {{
             let idx: u64 = remaining - 1u64;
             let val: u64 = eval_variant(make_variant(idx));
             sum_all_variants(idx, acc +% val)
-        }},
-    }}
+        }}
 }}
 "#
     )
@@ -806,7 +810,7 @@ machine main() crashes? Trap {{
     let nested: Level15 = build_nested(100u64);
     let deep_val: u64 = read_deepest(nested);
     let variant_total: u64 = sum_all_variants(32u64, 0u64);
-    match deep_val == {expected_deep}u64 && variant_total == {expected_sum}u64 {{
+    transition deep_val == {expected_deep}u64 && variant_total == {expected_sum}u64 {{
         true -> {{}},
         false -> {{ crash Trap; }},
     }}
@@ -859,7 +863,7 @@ fn axis2_cfg_220_blocks_diamond_and_mutual_recursion_ranked() {
 machine tri_a(remaining: u64, acc: u64) -> u64
     terminates by remaining
 {{
-    match remaining == 0u64 {{
+    transition remaining == 0u64 {{
         true -> acc,
         false -> tri_b(remaining - 1u64, acc +% remaining),
     }}
@@ -868,7 +872,7 @@ machine tri_a(remaining: u64, acc: u64) -> u64
 machine tri_b(remaining: u64, acc: u64) -> u64
     terminates by remaining
 {{
-    match remaining == 0u64 {{
+    transition remaining == 0u64 {{
         true -> acc +% 1000u64,
         false -> tri_c(remaining - 1u64, acc +% (remaining *% 2u64)),
     }}
@@ -877,7 +881,7 @@ machine tri_b(remaining: u64, acc: u64) -> u64
 machine tri_c(remaining: u64, acc: u64) -> u64
     terminates by remaining
 {{
-    match remaining == 0u64 {{
+    transition remaining == 0u64 {{
         true -> acc +% 2000u64,
         false -> tri_a(remaining - 1u64, acc +% (remaining *% 3u64)),
     }}
@@ -912,7 +916,7 @@ machine tri_c(remaining: u64, acc: u64) -> u64
 machine main() crashes? Trap {{
     let d: u64 = deep_diamonds(42u64);
     let m: u64 = tri_a(25u64, 0u64);
-    match d == {expected_diamond}u64 && m == {expected_mutual}u64 {{
+    transition d == {expected_diamond}u64 && m == {expected_mutual}u64 {{
         true -> {{}},
         false -> {{ crash Trap; }},
     }}
@@ -1136,7 +1140,7 @@ use {shared}/main.omg as shared;
 machine main() crashes? Trap reaches |shared|::LeftService, |shared|::RightService {
     let l: u64 = |left|::compute_left(7u64);
     let r: u64 = |right|::compute_right(7u64);
-    match l == 20u64 && r == 39u64 {
+    transition l == 20u64 && r == 39u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -1150,7 +1154,7 @@ use {shared}/main.omg as shared;
 machine main() crashes? Trap reaches |shared|::RightService, |shared|::LeftService {
     let r: u64 = |right|::compute_right(7u64);
     let l: u64 = |left|::compute_left(7u64);
-    match l == 20u64 && r == 39u64 {
+    transition l == 20u64 && r == 39u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -1357,7 +1361,7 @@ fn axis4_negative_soundness_torture() {
         ),
         (
             "non-decreasing-ranking-measure",
-            "machine stuck(remaining: u64) -> u64 terminates by remaining { match remaining == 0u64 { true -> 0u64, false -> stuck(remaining) } }\nmachine main() { _ = stuck(5u64); }",
+            "machine stuck(remaining: u64) -> u64 terminates by remaining { transition remaining == 0u64 { true -> 0u64, false -> stuck(remaining) } }\nmachine main() { _ = stuck(5u64); }",
             "preserves the measure",
         ),
         (
@@ -1385,7 +1389,7 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
     let y2: i31 = (h +% 1i31) +| (y1 as i31);
     let y3: i63 = (k -% 1i63) +% (y2 as i63);
     let ok: bool8 = y3 == y3;
-    match ok {
+    transition ok {
         true -> x4 as u64,
         false -> 0u64,
     }
@@ -1415,7 +1419,7 @@ machine narrow_mix(a: u1, b: u7, c: u13, d: u31, e: u63, f: i7, g: i13, h: i31, 
 machine main() crashes? Trap {{
     let a: u64 = narrow_mix(1u1, 127u7, 8191u13, 2147483647u31, 9223372036854775807u63, -64i7, -4096i13, -1073741824i31, -4611686018427387904i63);
     let b: u64 = wide_call({});
-    match a == a && b == 630u64 {{
+    transition a == a && b == 630u64 {{
         true -> {{}},
         false -> {{ crash Trap; }},
     }}

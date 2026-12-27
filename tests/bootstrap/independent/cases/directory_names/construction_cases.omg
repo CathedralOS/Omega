@@ -154,7 +154,7 @@ public machine populate_construction(
         crashes? Trap
         crashes? Abort {
         let provider: @[u8] = "use relay.omg as app; machine main() -> u8 { |app|::relay(42u64, 7u64) as u8 } public machine take(x: u64, y: u64) -> u64 ensures result == x { x }";
-        transition state {
+        let selected_outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store, encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -180,7 +180,8 @@ public machine populate_construction(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
 
         machine submit_pair(
             padded: @|buf|::ByteBuffer,
@@ -191,7 +192,7 @@ public machine populate_construction(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@padded.run);
-            transition padded.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match padded.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let valid: |run|::StoreAndEncoderOutcome = |dir|::add_pair_case(
@@ -219,7 +220,8 @@ public machine populate_construction(
                         69u64
                     )
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -236,13 +238,13 @@ public machine populate_construction(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -286,7 +288,8 @@ public machine populate_construction(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_forward(
@@ -304,13 +307,13 @@ public machine populate_construction(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -331,7 +334,8 @@ public machine populate_construction(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine finish_fwd(
             enc: |wire|::PacketEncoder,
@@ -348,7 +352,7 @@ public machine populate_construction(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |wire|::encoder_add_unit(move enc, 0u32, caller, "main.omg") {
+            let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_unit(move enc, 0u32, caller, "main.omg") {
                 |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                 |wire|::AddRowOutcome::Ok { encoder as e4, index as _ } ->
@@ -372,7 +376,8 @@ public machine populate_construction(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -388,7 +393,7 @@ public machine populate_construction(
         crashes? Trap
         crashes? Abort {
         let prefix: @[u8] = "public machine answer() -> u8 { match ";
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -442,7 +447,8 @@ public machine populate_construction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_dd(
             body_buf: @|buf|::ByteBuffer,
@@ -485,7 +491,7 @@ public machine populate_construction(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -535,7 +541,8 @@ public machine populate_construction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine push_ones(
             output: |buf|::ByteBuffer,
@@ -548,17 +555,26 @@ public machine populate_construction(
             crashes? Abort {
             transition count < 11000u64 {
                 false -> |buf|::buffer_push_slice(move output, "]; a[0] }\n"),
-                true -> {
+                true -> push_ones_advance(move output, count)
+            }
+
+            machine push_ones_advance(output: |buf|::ByteBuffer, count: u64) -> |buf|::BufferGrowOutcome
+            requires count <= 11000u64
+            terminates by 11000u64 - count
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires count < 11000u64 {
                     let chunk: @[u8] = match count == 0u64 {
                         true -> "1+1",
                         false -> ",1+1"
                     };
-                    match |buf|::buffer_push_slice(move output, chunk) {
+                    let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, chunk);
+                    transition selected_branch {
                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |buf|::BufferGrowOutcome::Ok { buffer as next } -> push_ones(move next, count + 1u64)
                     }
                 }
-            }
         }
 
         machine finish_high(
@@ -574,7 +590,7 @@ public machine populate_construction(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@ans_buf.run);
-            transition ans_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match ans_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
                     add_two_pkg_two_unit(
@@ -590,7 +606,8 @@ public machine populate_construction(
                         1u64,
                         large_len
                     )
-            }
+            };
+            outcome
         }
     }
 
@@ -602,13 +619,13 @@ public machine populate_construction(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -655,7 +672,8 @@ public machine populate_construction(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_const_units(
             encoder: |wire|::PacketEncoder,
@@ -669,59 +687,161 @@ public machine populate_construction(
             transition unit_idx < 32u64 {
                 false -> |wire|::EncodeOutcome::Ok { encoder: move encoder },
                 true ->
-                    match |buf|::buffer_open(4096u64) {
+                    push_const_units_advance(move encoder, unit_idx)
+            }
+
+            machine push_const_units_advance(encoder: |wire|::PacketEncoder, unit_idx: u64) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferOpenOutcome = |buf|::buffer_open(4096u64);
+                transition selected_branch {
                         |buf|::BufferOpenOutcome::Failed -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                         |buf|::BufferOpenOutcome::Ok { buffer as c_init } ->
-                            match fill_128(move c_init, unit_idx * 128u64, 0u64) {
-                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                            push_const_units_step_2(move encoder, unit_idx, move c_init)
+                    }
+
+                machine push_const_units_step_2(encoder: |wire|::PacketEncoder, unit_idx: u64, c_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferGrowOutcome = fill_128(move c_init, unit_idx * 128u64, 0u64);
+                transition selected_branch {
+                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> push_const_units_step_3(move encoder, unit_idx, move kept_buffer),
+                                |buf|::BufferGrowOutcome::Ok { buffer as c_buf } ->
+                                    push_const_units_step_4(move encoder, unit_idx, move c_buf)
+                            }
+
+                machine push_const_units_step_3(encoder: |wire|::PacketEncoder, unit_idx: u64, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                     |buf|::buffer_close(move kept_buffer);
                                     |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                },
-                                |buf|::BufferGrowOutcome::Ok { buffer as c_buf } ->
-                                    match |buf|::buffer_open(64u64) {
-                                        |buf|::BufferOpenOutcome::Failed -> {
+                                }
+
+                machine push_const_units_step_4(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferOpenOutcome = |buf|::buffer_open(64u64);
+                transition selected_branch {
+                                        |buf|::BufferOpenOutcome::Failed -> push_const_units_step_5(move encoder, unit_idx, move c_buf),
+                                        |buf|::BufferOpenOutcome::Ok { buffer as p_init } ->
+                                            push_const_units_step_6(move encoder, unit_idx, move c_buf, move p_init)
+                                    }
+
+                machine push_const_units_step_5(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                             |buf|::buffer_close(move c_buf);
                                             |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                        },
-                                        |buf|::BufferOpenOutcome::Ok { buffer as p_init } ->
-                                            match |buf|::buffer_push_slice(move p_init, "values") {
-                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                        }
+
+                machine push_const_units_step_6(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, p_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move p_init, "values");
+                transition selected_branch {
+                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> push_const_units_step_7(move encoder, unit_idx, move c_buf, move kept_buffer),
+                                                |buf|::BufferGrowOutcome::Ok { buffer as p1 } ->
+                                                    push_const_units_step_8(move encoder, unit_idx, move c_buf, move p1)
+                                            }
+
+                machine push_const_units_step_7(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                                     |buf|::buffer_close(move kept_buffer);
                                                     |buf|::buffer_close(move c_buf);
                                                     |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                                },
-                                                |buf|::BufferGrowOutcome::Ok { buffer as p1 } ->
-                                                    match |buf|::buffer_push_u64_decimal(move p1, unit_idx) {
-                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                }
+
+                machine push_const_units_step_8(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, p1: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move p1, unit_idx);
+                transition selected_branch {
+                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> push_const_units_step_9(move encoder, unit_idx, move c_buf, move kept_buffer),
+                                                        |buf|::BufferGrowOutcome::Ok { buffer as p2 } ->
+                                                            push_const_units_step_10(move encoder, unit_idx, move c_buf, move p2)
+                                                    }
+
+                machine push_const_units_step_9(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                                             |buf|::buffer_close(move kept_buffer);
                                                             |buf|::buffer_close(move c_buf);
                                                             |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                                        },
-                                                        |buf|::BufferGrowOutcome::Ok { buffer as p2 } ->
-                                                            match |buf|::buffer_push_slice(move p2, ".omg") {
-                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
+                                                        }
+
+                machine push_const_units_step_10(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, p2: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move p2, ".omg");
+                transition selected_branch {
+                                                                |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> push_const_units_step_11(move encoder, unit_idx, move c_buf, move kept_buffer),
+                                                                |buf|::BufferGrowOutcome::Ok { buffer as p_buf } -> push_const_units_step_12(move encoder, unit_idx, move c_buf, move p_buf)
+                                                            }
+
+                machine push_const_units_step_11(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                                                     |buf|::buffer_close(move kept_buffer);
                                                                     |buf|::buffer_close(move c_buf);
                                                                     |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                                                },
-                                                                |buf|::BufferGrowOutcome::Ok { buffer as p_buf } -> {
+                                                                }
+
+                machine push_const_units_step_12(encoder: |wire|::PacketEncoder, unit_idx: u64, c_buf: |buf|::ByteBuffer, p_buf: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires unit_idx <= 32u64
+            terminates by 32u64 - unit_idx
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires unit_idx < 32u64 {
                                                                     let res: |wire|::EncodeOutcome = add_one_unit(move encoder, @c_buf, @p_buf);
                                                                     |buf|::buffer_close(move c_buf);
                                                                     |buf|::buffer_close(move p_buf);
-                                                                    match res {
+                                                                    transition res {
                                                                         |wire|::EncodeOutcome::Failed { encoder as kept_encoder } ->
                                                                             |wire|::EncodeOutcome::Failed { encoder: move kept_encoder },
                                                                         |wire|::EncodeOutcome::Ok { encoder as next_enc } ->
                                                                             push_const_units(move next_enc, unit_idx + 1u64)
                                                                     }
-                                                                }
-                                                            }
-                                                    }
-                                            }
-                                    }
-                            }
-                    }
-            }
+                                                                } } } } } } }
 
             machine fill_128(
                 output: |buf|::ByteBuffer,
@@ -736,20 +856,47 @@ public machine populate_construction(
                 transition offset < 128u64 {
                     false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
                     true ->
-                        match |buf|::buffer_push_slice(move output, "public const C") {
+                        fill_128_advance(move output, first, offset)
+                }
+
+                machine fill_128_advance(output: |buf|::ByteBuffer, first: u64, offset: u64) -> |buf|::BufferGrowOutcome
+                requires first <= 4096u64 && offset <= 128u64
+                terminates by 128u64 - offset
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires offset < 128u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, "public const C");
+                    transition selected_branch {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                                match |buf|::buffer_push_u64_decimal(move b1, first + offset) {
+                                fill_128_step_2(first, offset, move b1)
+                        }
+
+                    machine fill_128_step_2(first: u64, offset: u64, b1: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+                requires first <= 4096u64 && offset <= 128u64
+                terminates by 128u64 - offset
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires offset < 128u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b1, first + offset);
+                    transition selected_branch {
                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                     |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                                        match |buf|::buffer_push_slice(move b2, ":u8=42;\n") {
+                                        fill_128_step_3(first, offset, move b2)
+                                }
+
+                    machine fill_128_step_3(first: u64, offset: u64, b2: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+                requires first <= 4096u64 && offset <= 128u64
+                terminates by 128u64 - offset
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires offset < 128u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b2, ":u8=42;\n");
+                    transition selected_branch {
                                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                 |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                             |buf|::BufferGrowOutcome::Ok { buffer as b3 } -> fill_128(move b3, first, offset + 1u64)
-                                        }
-                                }
-                        }
-                }
+                                        } } } }
             }
 
             machine add_one_unit(
@@ -762,14 +909,15 @@ public machine populate_construction(
                 crashes? Abort {
                 let c_raw: @[u8] = |pages|::as_slice::<u8>(@c_buf.run);
                 let p_raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
-                transition c_buf.length <= c_raw.length && p_buf.length <= p_raw.length {
+                let outcome: |wire|::EncodeOutcome = match c_buf.length <= c_raw.length && p_buf.length <= p_raw.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
                         match |wire|::encoder_add_unit(move encoder, 0u32, @c_raw[0..c_buf.length], @p_raw[0..p_buf.length]) {
                             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |wire|::EncodeOutcome::Failed { encoder: move kept_encoder },
                             |wire|::AddRowOutcome::Ok { encoder as next, index as _ } -> |wire|::EncodeOutcome::Ok { encoder: move next }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -787,19 +935,46 @@ public machine populate_construction(
         transition idx < limit {
             false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
             true ->
-                match |buf|::buffer_push_slice(move output, "use {lib}/answer.omg as answer") {
+                push_import_lines_advance(move output, idx, limit)
+        }
+
+        machine push_import_lines_advance(output: |buf|::ByteBuffer, idx: u64, limit: u64) -> |buf|::BufferGrowOutcome
+        requires idx <= limit
+        terminates by limit - idx
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires idx < limit { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, "use {lib}/answer.omg as answer");
+            transition selected_branch {
                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                        match |buf|::buffer_push_u64_decimal(move b1, idx) {
+                        push_import_lines_step_2(idx, limit, move b1)
+                }
+
+            machine push_import_lines_step_2(idx: u64, limit: u64, b1: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires idx <= limit
+        terminates by limit - idx
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires idx < limit { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b1, idx);
+            transition selected_branch {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                                match |buf|::buffer_push_slice(move b2, ";\n") {
+                                push_import_lines_step_3(idx, limit, move b2)
+                        }
+
+            machine push_import_lines_step_3(idx: u64, limit: u64, b2: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+        requires idx <= limit
+        terminates by limit - idx
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires idx < limit { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b2, ";\n");
+            transition selected_branch {
                                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                     |buf|::BufferGrowOutcome::Ok { buffer as b3 } -> push_import_lines(move b3, idx + 1u64, limit)
-                                }
-                        }
-                }
-        }
+                                } } } }
     }
 
     machine add_many_imports_case(
@@ -811,13 +986,13 @@ public machine populate_construction(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } -> {
                 mutable enc: |wire|::PacketEncoder = move encoder;
                 |wire|::encoder_reset(@mutable enc);
-                transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+                match |wire|::encoder_add_package(move enc, "app", 0u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                     |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
@@ -861,7 +1036,8 @@ public machine populate_construction(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine push_alias_groups(
             encoder: |wire|::PacketEncoder,
@@ -876,19 +1052,45 @@ public machine populate_construction(
             transition start <= 4064u64 {
                 false -> |wire|::EncodeOutcome::Ok { encoder: move encoder },
                 true ->
-                    match |buf|::buffer_open(2048u64) {
+                    push_alias_groups_finish(move encoder, start, duplicate_first)
+            }
+
+            machine push_alias_groups_finish(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64) -> |wire|::EncodeOutcome
+            requires start <= 4096u64
+            terminates by 4096u64 - start
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires start <= 4064u64 { let selected_branch: |buf|::BufferOpenOutcome = |buf|::buffer_open(2048u64);
+                transition selected_branch {
                         |buf|::BufferOpenOutcome::Failed -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                         |buf|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                            match |buf|::buffer_open(64u64) {
-                                |buf|::BufferOpenOutcome::Failed -> {
-                                    |buf|::buffer_close(move s_init);
-                                    |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                                },
+                            push_alias_groups_step_2(move encoder, start, duplicate_first, move s_init)
+                    }
+
+                machine push_alias_groups_step_2(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, s_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires start <= 4096u64
+            terminates by 4096u64 - start
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires start <= 4064u64 { let selected_branch: |buf|::BufferOpenOutcome = |buf|::buffer_open(64u64);
+                transition selected_branch {
+                                |buf|::BufferOpenOutcome::Failed -> push_alias_groups_step_3(move encoder, start, move s_init),
                                 |buf|::BufferOpenOutcome::Ok { buffer as p_init } ->
                                     build_alias_unit(move encoder, start, duplicate_first, move s_init, move p_init)
                             }
-                    }
-            }
+
+                machine push_alias_groups_step_3(encoder: |wire|::PacketEncoder, start: u64, s_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+            requires start <= 4096u64
+            terminates by 4096u64 - start
+            reaches |vm|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires start <= 4064u64 {
+                                    |buf|::buffer_close(move s_init);
+                                    |wire|::EncodeOutcome::Failed { encoder: move encoder }
+                                } } }
 
             machine build_alias_unit(
                 encoder: |wire|::PacketEncoder,
@@ -901,31 +1103,75 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                match start == 0u64 && duplicate_first != 0u64 {
+                transition start == 0u64 && duplicate_first != 0u64 {
                     true ->
-                        match |buf|::buffer_push_slice(
+                        build_alias_unit_finish(move encoder, start, duplicate_first, move s_init, move p_init),
+                    false ->
+                        build_alias_unit_finish_2(move encoder, start, duplicate_first, move s_init, move p_init)
+                }
+
+                machine build_alias_unit_finish(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, s_init: |buf|::ByteBuffer, p_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires start == 0u64 && duplicate_first != 0u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(
                                 move s_init,
                                 "use {lib}/answer.omg as answer0;\nmachine main()->u8{42}use {lib}/answer.omg as answer0;\n"
-                            ) {
-                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                |buf|::buffer_close(move kept_buffer);
-                                |buf|::buffer_close(move p_init);
-                                |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                            },
+                            );
+                    transition selected_branch {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> build_alias_unit_step_2(move encoder, start, duplicate_first, move p_init, move kept_buffer),
                             |buf|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                after_src(move encoder, start, duplicate_first, push_import_lines(move s1, 2u64, 32u64), move p_init)
-                        },
-                    false ->
-                        match push_import_lines(move s_init, start, start + 32u64) {
-                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
-                                |buf|::buffer_close(move kept_buffer);
-                                |buf|::buffer_close(move p_init);
-                                |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                            },
-                            |buf|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                after_src(move encoder, start, duplicate_first, build_body(move s1, start), move p_init)
+                                build_alias_unit_step_3(move encoder, start, duplicate_first, move p_init, move s1)
                         }
-                }
+
+                    machine build_alias_unit_step_2(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, p_init: |buf|::ByteBuffer, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires start == 0u64 && duplicate_first != 0u64 {
+                                |buf|::buffer_close(move kept_buffer);
+                                |buf|::buffer_close(move p_init);
+                                |wire|::EncodeOutcome::Failed { encoder: move encoder }
+                            }
+
+                    machine build_alias_unit_step_3(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, p_init: |buf|::ByteBuffer, s1: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires start == 0u64 && duplicate_first != 0u64 { after_src(move encoder, start, duplicate_first, push_import_lines(move s1, 2u64, 32u64), move p_init) } }
+
+                machine build_alias_unit_finish_2(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, s_init: |buf|::ByteBuffer, p_init: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires !(start == 0u64 && duplicate_first != 0u64) { let selected_branch: |buf|::BufferGrowOutcome = push_import_lines(move s_init, start, start + 32u64);
+                    transition selected_branch {
+                            |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> build_alias_unit_step_2(move encoder, start, duplicate_first, move p_init, move kept_buffer),
+                            |buf|::BufferGrowOutcome::Ok { buffer as s1 } ->
+                                build_alias_unit_step_3(move encoder, start, duplicate_first, move p_init, move s1)
+                        }
+
+                    machine build_alias_unit_step_2(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, p_init: |buf|::ByteBuffer, kept_buffer: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires !(start == 0u64 && duplicate_first != 0u64) {
+                                |buf|::buffer_close(move kept_buffer);
+                                |buf|::buffer_close(move p_init);
+                                |wire|::EncodeOutcome::Failed { encoder: move encoder }
+                            }
+
+                    machine build_alias_unit_step_3(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, p_init: |buf|::ByteBuffer, s1: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires !(start == 0u64 && duplicate_first != 0u64) { after_src(move encoder, start, duplicate_first, build_body(move s1, start), move p_init) } }
             }
 
             machine after_src(
@@ -940,20 +1186,32 @@ public machine populate_construction(
                 crashes? Trap
                 crashes? Abort {
                 transition s_res {
-                    |buf|::BufferGrowOutcome::Failed { buffer as kept_store } -> {
+                    |buf|::BufferGrowOutcome::Failed { buffer as kept_store } -> after_src_finish(move encoder, start, move p_init, move kept_store),
+                    |buf|::BufferGrowOutcome::Ok { buffer as s_buf } -> after_src_finish_2(move encoder, start, duplicate_first, move p_init, move s_buf)
+                }
+
+                machine after_src_finish(encoder: |wire|::PacketEncoder, start: u64, p_init: |buf|::ByteBuffer, kept_store: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
                         |buf|::buffer_close(move kept_store);
                         |buf|::buffer_close(move p_init);
                         |wire|::EncodeOutcome::Failed { encoder: move encoder }
-                    },
-                    |buf|::BufferGrowOutcome::Ok { buffer as s_buf } -> {
+                    }
+
+                machine after_src_finish_2(encoder: |wire|::PacketEncoder, start: u64, duplicate_first: u64, p_init: |buf|::ByteBuffer, s_buf: |buf|::ByteBuffer) -> |wire|::EncodeOutcome
+                requires start <= 4064u64
+                reaches |vm|::OsPageMemory
+                crashes? Trap
+                crashes? Abort {
                         let next_e: |wire|::EncodeOutcome = build_and_send_path(move encoder, start, @s_buf, move p_init);
                         |buf|::buffer_close(move s_buf);
-                        match next_e {
+                        transition next_e {
                             |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> |wire|::EncodeOutcome::Failed { encoder: move kept_encoder },
                             |wire|::EncodeOutcome::Ok { encoder as ok_e } -> push_alias_groups(move ok_e, start + 32u64, duplicate_first)
                         }
                     }
-                }
             }
 
             machine build_and_send_path(
@@ -965,7 +1223,7 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition start == 0u64 {
+                let outcome: |wire|::EncodeOutcome = match start == 0u64 {
                     true -> after_path(move encoder, s_buf, |buf|::buffer_push_slice(move p_init, "main.omg")),
                     false ->
                         match |buf|::buffer_push_slice(move p_init, "unused") {
@@ -982,7 +1240,8 @@ public machine populate_construction(
                                     |buf|::BufferGrowOutcome::Ok { buffer as p2 } -> after_path(move encoder, s_buf, |buf|::buffer_push_slice(move p2, ".omg"))
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine after_path(
@@ -993,7 +1252,7 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition p_res {
+                let outcome: |wire|::EncodeOutcome = match p_res {
                     |buf|::BufferGrowOutcome::Failed { buffer as kp } -> {
                         |buf|::buffer_close(move kp);
                         |wire|::EncodeOutcome::Failed { encoder: move encoder }
@@ -1003,7 +1262,8 @@ public machine populate_construction(
                         |buf|::buffer_close(move p_buf);
                         res
                     }
-                }
+                };
+                outcome
             }
 
             machine build_body(
@@ -1013,14 +1273,15 @@ public machine populate_construction(
                 reaches |vm|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                match start == 0u64 {
+                let outcome: |buf|::BufferGrowOutcome = match start == 0u64 {
                     true -> finish_body(|buf|::buffer_push_slice(move output, "machine main"), start),
                     false ->
                         match |buf|::buffer_push_slice(move output, "machine unused") {
                             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |buf|::BufferGrowOutcome::Ok { buffer as b1 } -> finish_body(|buf|::buffer_push_u64_decimal(move b1, start), start)
                         }
-                }
+                };
+                outcome
 
                 machine finish_body(
                     p1_res: |buf|::BufferGrowOutcome,
@@ -1029,7 +1290,7 @@ public machine populate_construction(
                     reaches |vm|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition p1_res {
+                    let outcome: |buf|::BufferGrowOutcome = match p1_res {
                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
                             match |buf|::buffer_push_slice(move b2, "()->u8{|answer") {
@@ -1041,7 +1302,8 @@ public machine populate_construction(
                                         |buf|::BufferGrowOutcome::Ok { buffer as b4 } -> |buf|::buffer_push_slice(move b4, "|::answer()}")
                                     }
                             }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -1055,14 +1317,15 @@ public machine populate_construction(
                 crashes? Abort {
                 let s_raw: @[u8] = |pages|::as_slice::<u8>(@s_buf.run);
                 let p_raw: @[u8] = |pages|::as_slice::<u8>(@p_buf.run);
-                transition s_buf.length <= s_raw.length && p_buf.length <= p_raw.length {
+                let outcome: |wire|::EncodeOutcome = match s_buf.length <= s_raw.length && p_buf.length <= p_raw.length {
                     false -> |wire|::EncodeOutcome::Failed { encoder: move encoder },
                     true ->
                         match |wire|::encoder_add_unit(move encoder, 0u32, @s_raw[0..s_buf.length], @p_raw[0..p_buf.length]) {
                             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |wire|::EncodeOutcome::Failed { encoder: move kept_encoder },
                             |wire|::AddRowOutcome::Ok { encoder as next, index as _ } -> |wire|::EncodeOutcome::Ok { encoder: move next }
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1081,7 +1344,7 @@ public machine populate_construction(
             false -> "machine main()->u8{42}",
             true -> "machine main()->u8{42 "
         };
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -1115,7 +1378,8 @@ public machine populate_construction(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_comb(
             c_buf: @|buf|::ByteBuffer,
@@ -1130,7 +1394,7 @@ public machine populate_construction(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@c_buf.run);
-            transition c_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match c_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let status: i32 = match is_exit {
@@ -1152,7 +1416,8 @@ public machine populate_construction(
                         offset
                     )
                 }
-            }
+            };
+            outcome
         }
     }
 }

@@ -10,14 +10,16 @@ public trait LoadForwardingTests {
 public data LoadForwardingTestFn = machine() crashes? Trap;
 
 public machine run_load_forwarding_test<const Test: LoadForwardingTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,14 +29,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_forwarding_index_rows_and_constants()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted memory access rows for instruction IDs 20, 10, 20, 30, 20.
     mutable rows: [|fi|::InstAccessEntry; 5] = [
         |fi|::InstAccessEntry { instruction_id: 20u32, row_position: 4u64 },
@@ -86,7 +90,8 @@ public machine test_forwarding_index_rows_and_constants()
 
 public machine test_csr_predecessor_index_deduplication_and_lookup()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 blocks with duplicate parallel edge 0->2 (e.g., conditional with identical arms):
     //   0 -> 1, 0 -> 2, 0 -> 2 (dup), 1 -> 3, 2 -> 3.
     let edges: [|fi|::DirectedBlockEdge; 5] = [
@@ -154,7 +159,8 @@ public machine test_csr_predecessor_index_deduplication_and_lookup()
 
 public machine test_deferred_index_head_cycle_detection()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 blocks: B0 (entry, non-deferred), B1 (head, deferred, preds=[0, 2]), B2 (deferred, preds=[1]), B3 (deferred, preds=[0]).
     let deferred_blocks: [u64; 3] = [1u64, 2u64, 3u64];
     let deferred_pred_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
@@ -265,7 +271,8 @@ public machine test_deferred_index_head_cycle_detection()
 
 public machine test_load_forwarding_admission_same_block_diamond_loop_and_barriers()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_inlined: [u64; 0] = [];
     mutable facts: [|lfa|::BlockFacts; 4];
     mutable walked: [u64; 4];
@@ -1119,7 +1126,8 @@ public machine test_load_forwarding_admission_same_block_diamond_loop_and_barrie
 
 public machine test_forwarding_order_and_byte_overlap()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 0u64 };
     let right: |fi|::InstAccessEntry = |fi|::InstAccessEntry { instruction_id: 1u32, row_position: 2u64 };
     require_true(|fi|::entry_less(left, right));
@@ -1131,7 +1139,8 @@ public machine test_forwarding_order_and_byte_overlap()
 
 public machine test_forward_across_chain_with_dirty_block_facts()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_inlined: [u64; 0] = [];
     // A 40-block chain needs only one pending predecessor at a time.
     //   block 0 (entry, id 100): Store64 v1 -> place 1 @ +8
@@ -1525,8 +1534,9 @@ public machine test_forward_across_chain_with_dirty_block_facts()
     )
         requires index <= 40u64 &&
         blocks.length >= 40u64 && insts.length >= 41u64 && edges.length >= 39u64 && pred_offsets.length >= 41u64 && csr_preds.length >= 39u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             true -> {
                 let has_edge: u32 = match index < 39u64 {
                     true -> 1u32,
@@ -1580,7 +1590,7 @@ public machine test_forward_across_chain_with_dirty_block_facts()
             false -> {
                 pred_offsets[40u64] = 39u64;
             }
-        }
+        };
     }
 
     machine dirty_scratch(
@@ -1588,8 +1598,9 @@ public machine test_forward_across_chain_with_dirty_block_facts()
         index: u64
     )
         requires index <= facts.length
-        terminates by facts.length - index {
-        transition index < facts.length {
+        terminates by facts.length - index
+    {
+        match index < facts.length {
             false -> {},
             true -> {
                 facts[index] = |lfa|::BlockFacts {
@@ -1601,7 +1612,7 @@ public machine test_forward_across_chain_with_dirty_block_facts()
                 };
                 dirty_scratch(facts, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1610,8 +1621,9 @@ machine fill_reverse_inst_rows_80(
     cursor_index: u64
 )
     requires entries.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -1621,7 +1633,7 @@ machine fill_reverse_inst_rows_80(
             };
             fill_reverse_inst_rows_80(entries, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_sorted_inst_rows_80(
@@ -1630,15 +1642,16 @@ machine verify_sorted_inst_rows_80(
 )
     requires entries.length >= 80u64 && cursor_index <= 80u64
     terminates by 80u64 - cursor_index
-    crashes? Trap {
-    transition cursor_index == 80u64 {
+    crashes? Trap
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             require_true(entries[cursor_index].instruction_id == 100u32 + ((cursor_index / 2u64) as u32));
             require_true(entries[cursor_index].row_position == cursor_index);
             verify_sorted_inst_rows_80(entries, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_constant_carriers_80(
@@ -1646,8 +1659,9 @@ machine fill_reverse_constant_carriers_80(
     cursor_index: u64
 )
     requires carriers.length >= 80u64 && cursor_index <= 80u64
-    terminates by 80u64 - cursor_index {
-    transition cursor_index == 80u64 {
+    terminates by 80u64 - cursor_index
+{
+    match cursor_index == 80u64 {
         true -> {},
         false -> {
             let reverse_slot: u64 = 79u64 - cursor_index;
@@ -1663,12 +1677,13 @@ machine fill_reverse_constant_carriers_80(
             };
             fill_reverse_constant_carriers_80(carriers, cursor_index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_forwarding_index_heapsorts_80()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable inst_rows: [|fi|::InstAccessEntry; 80];
     fill_reverse_inst_rows_80(@mutable inst_rows[..], 0u64);
     |fi|::sort_instruction_rows(@mutable inst_rows[..], 80u64);
@@ -1690,7 +1705,8 @@ public machine test_forwarding_index_heapsorts_80()
 
 public machine test_inlined_callee_isolation_and_clone_inheritance()
     satisfies LoadForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `collect_inlined_call_operations` inherits specialized clone's original machine records,
     //    sorts, deduplicates, and fails closed on unsorted `is_inlined_origin`.
     let callees: [|fi|::InlinedCalleeRow; 4] = [

@@ -87,7 +87,7 @@ public machine admit_normalized_foreign_mechanism(
     validated_matches_plan: u64,
     validated_commitment: u64
 ) -> ExternalMechanismAdmission {
-    match policy_status != |tap|::POLICY_OK {
+    let outcome: ExternalMechanismAdmission = match policy_status != |tap|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
@@ -132,7 +132,8 @@ public machine admit_normalized_foreign_mechanism(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Verify a Linux direct syscall against both `host_import_policies` and
@@ -145,7 +146,7 @@ public machine admit_linux_direct_syscall_mechanism(
     policy_row_count: u64,
     mech_identity: |tap|::MechanismIdentity
 ) -> ExternalMechanismAdmission {
-    match policy_status != |tap|::POLICY_OK {
+    let outcome: ExternalMechanismAdmission = match policy_status != |tap|::POLICY_OK {
         true -> ExternalMechanismAdmission {
                 status: AUTHORITY_ERR_POLICY,
                 disposition_mask: 0u64,
@@ -190,7 +191,8 @@ public machine admit_linux_direct_syscall_mechanism(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate physical target rules for port/register operations and deduplicate
@@ -215,7 +217,7 @@ public machine admit_checked_physical_sites(
         register_has_service,
         register_requires_service
     ) == |auth_rev|::REG_VALID_OK;
-    match !port_ok || !reg_ok {
+    let outcome: CheckedPhysicalAdmission = match !port_ok || !reg_ok {
         true -> CheckedPhysicalAdmission { status: AUTHORITY_ERR_CHECKED_SITES, unique_site_count: 0u64 },
         false -> {
             let dedup: |auth_rev|::CheckedSitesResult = |auth_rev|::dedup_and_verify_checked_sites_indexed_into(sites, site_count, sites_scratch);
@@ -224,7 +226,8 @@ public machine admit_checked_physical_sites(
                 true -> CheckedPhysicalAdmission { status: AUTHORITY_OK, unique_site_count: dedup.count }
             }
         }
-    }
+    };
+    outcome
 }
 
 // End-to-end terminal-authority closure review composing:
@@ -260,7 +263,7 @@ public machine review_terminal_authority_closure(
     scoped_imports: @[|iso_exec|::ScopedImportEntry],
     scoped_import_count: u64
 ) -> AuthorityClosureReviewResult {
-    match context_header.status != |rev_ctx|::RC_OK {
+    let outcome: AuthorityClosureReviewResult = match context_header.status != |rev_ctx|::RC_OK {
         true -> fail_review(AUTHORITY_ERR_CONTEXT, context_header.status, |rcpt|::REVIEW_ERR_OK, 0u8, |iso_exec|::IE_OK),
         false -> {
             let custody_rc: u8 = |pphr|::validate_package_permission_custody_indexed_into(permission_custody_rows, permission_custody_scratch);
@@ -354,7 +357,8 @@ public machine review_terminal_authority_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authority_admit_linux_direct_syscall_mechanism(
@@ -379,7 +383,8 @@ public machine authority_encode_mechanism_identity_into(
     intrinsic_bytes: @[u8],
     out: @mutable [u8]
 ) -> |mech|::EncodedMechanismSlice
-    ensures result.len <= out.length {
+    ensures result.len <= out.length
+{
     |mech|::encode_terminal_mechanism_identity_into(header, intrinsic_bytes, out)
 }
 

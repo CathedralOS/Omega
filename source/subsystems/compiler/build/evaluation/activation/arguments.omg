@@ -28,16 +28,17 @@ public machine initial_values(
     values: @mutable [|views|::FieldSpan],
     backing: @mutable [u8]
 ) -> InitialValues {
-    transition arguments.length == 0 {
+    let outcome: InitialValues = match arguments.length == 0 {
         true -> InitialValues::Absent,
         false -> {
-            transition |catalog|::find_field(semantic, identities, records, receiver_type, "arguments") {
+            match |catalog|::find_field(semantic, identities, records, receiver_type, "arguments") {
                 |catalog|::NamedField::Absent -> InitialValues::MissingField,
                 |catalog|::NamedField::Found { value } -> retain(value.header.field_id, arguments, values, backing, 0, 0),
                 _ -> InitialValues::InvalidReceiver
             }
         }
-    }
+    };
+    outcome
 }
 
 // A hosted command already owns the argument bytes. Validate its two live
@@ -50,7 +51,7 @@ public machine retained_values(
     spans: @[|views|::FieldSpan],
     backing: @[u8]
 ) -> InitialValues {
-    transition {
+    let outcome: InitialValues = match {
         spans.length == 0 && backing.length == 0 -> InitialValues::Absent,
         spans.length == 0 -> InitialValues::InvalidArgument { index: 0 },
         _ ->
@@ -59,7 +60,8 @@ public machine retained_values(
                 |catalog|::NamedField::Found { value } -> validate(value.header.field_id, spans, backing, 0, 0),
                 _ -> InitialValues::InvalidReceiver
             }
-    }
+    };
+    outcome
 
     machine validate(
         field_id: u64,
@@ -70,8 +72,9 @@ public machine retained_values(
     ) -> InitialValues
         requires index <= spans.length
         requires used <= backing.length
-        terminates by spans.length - index {
-        transition {
+        terminates by spans.length - index
+    {
+        let outcome: InitialValues = match {
             index == spans.length && used == backing.length ->
                 InitialValues::Elements {
                     argument_index: 0,
@@ -83,12 +86,13 @@ public machine retained_values(
             spans[index].offset != used || spans[index].length > backing.length - used -> InitialValues::InvalidArgument { index: index },
             _ -> {
                 let end: u64 = used + spans[index].length;
-                transition valid(@backing[used..end]) {
+                match valid(@backing[used..end]) {
                     true -> validate(field_id, spans, backing, index + 1, end),
                     false -> InitialValues::InvalidArgument { index: index }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -107,8 +111,9 @@ machine retain(
     used: u64
 ) -> InitialValues
     requires index <= arguments.length
-    terminates by arguments.length - index {
-    transition {
+    terminates by arguments.length - index
+{
+    let outcome: InitialValues = match {
         index == arguments.length -> InitialValues::Elements {
                 argument_index: 0,
                 field_id: field_id,
@@ -118,11 +123,11 @@ machine retain(
         index >= values.length -> InitialValues::Capacity,
         _ -> {
             let value: @[u8] = arguments[index];
-            transition valid(value) {
+            match valid(value) {
                 false -> InitialValues::InvalidArgument { index: index },
                 true -> {
                     let written: |storage|::WriteResult = |storage|::write_bytes(backing, used, value);
-                    transition written.ok {
+                    match written.ok {
                         false -> InitialValues::Capacity,
                         true -> {
                             values[index] = |views|::FieldSpan { offset: used, length: value.length };
@@ -132,5 +137,6 @@ machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

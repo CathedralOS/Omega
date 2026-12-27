@@ -387,14 +387,19 @@ public machine shift_term_buf(
         terminates by 1048576 - steps
     {
         transition wp > 0 && ((wp - 1) as u64) < wt.length && ((wp - 1) as u64) < ws.length && ((wp - 1) as u64) < wf.length {
-            true -> {
+            true -> loop_s_finish(ta, wt, ws, wf, vs, wp, vp, amount, steps),
+            _ -> finish(vs, vp)
+        }
+
+        machine loop_s_finish(ta: @mutable |tm|::TermArena, wt: @mutable [u32], ws: @mutable [u32], wf: @mutable [u8], vs: @mutable [u32], wp: u32, vp: u32, amount: u32, steps: u32) -> u32
+        requires steps <= 1048576
+        terminates by 1048576 - steps
+            requires wp > 0 && ((wp - 1) as u64) < wt.length && ((wp - 1) as u64) < ws.length && ((wp - 1) as u64) < wf.length {
                 transition steps < 1048576 {
                     true -> pop(ta, wt, ws, wf, vs, wp - 1, vp, amount, steps + 1),
                     _ -> |tm|::TERM_DUMMY
                 }
-            },
-            _ -> finish(vs, vp)
-        }
+            }
     }
     machine finish(
         vs: @[u32],
@@ -859,10 +864,11 @@ machine remap_leaf(
         sc: u32,
         amount: u32
     ) -> TermRes {
-        transition t == |tm|::T_VAR && idx >= sc && idx <= 4294967295 - amount {
+        let outcome: TermRes = match t == |tm|::T_VAR && idx >= sc && idx <= 4294967295 - amount {
             true -> TermRes { handle: |tm|::term_var(ta, idx + amount), err: |lvl|::ERR_OK },
             _ -> TermRes { handle: h, err: |lvl|::ERR_OK }
-        }
+        };
+        outcome
     }
     machine chk_subst(
         la: @mutable |lvl|::LevelArena,
@@ -904,10 +910,11 @@ machine remap_leaf(
         sc: u32,
         arg: u32
     ) -> TermRes {
-        transition idx == sc {
+        let outcome: TermRes = match idx == sc {
             true -> TermRes { handle: shift_isolated(ta, arg, 0, sc), err: |lvl|::ERR_OK },
             _ -> subst_gt(ta, h, idx, sc)
-        }
+        };
+        outcome
     }
     machine subst_gt(
         ta: @mutable |tm|::TermArena,
@@ -973,13 +980,14 @@ machine remap_leaf(
         requires a0 < |lvl|::MAX_LEVELS
     {
         let lr: |lvl|::LevelRes = |lvl|::level_instantiate(la, a0 as u16, lvl_args);
-        transition lr.err == |lvl|::ERR_OK {
+        let outcome: TermRes = match lr.err == |lvl|::ERR_OK {
             true -> TermRes {
                     handle: |tm|::term_sort(la, ta, lr.handle, a1 == |tm|::SORT_STRICT),
                     err: |lvl|::ERR_OK
                 },
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: lr.err }
-        }
+        };
+        outcome
     }
     machine chk_const_lvl(
         la: @mutable |lvl|::LevelArena,
@@ -1008,13 +1016,14 @@ machine remap_leaf(
     {
         mutable buf: [u16; 8];
         let err: u8 = inst_loop(la, ta, lvl_args, @mutable buf, start, 0, n);
-        transition err == |lvl|::ERR_OK {
+        let outcome: TermRes = match err == |lvl|::ERR_OK {
             true -> TermRes {
                     handle: |tm|::term_const(la, ta, decl, @buf[0..(n as u64)]),
                     err: |lvl|::ERR_OK
                 },
             _ -> TermRes { handle: |tm|::TERM_DUMMY, err: err }
-        }
+        };
+        outcome
     }
     machine inst_loop(
         la: @mutable |lvl|::LevelArena,
@@ -1128,10 +1137,11 @@ public machine remap(
     param: u32,
     lvl_args: @[u16]
 ) -> TermRes {
-    transition remap_preserves(ta, kind, root, scope) {
+    let outcome: TermRes = match remap_preserves(ta, kind, root, scope) {
         true -> TermRes { handle: root, err: |lvl|::ERR_OK },
         _ -> run_remap(la, ta, rs, root, scope, kind, param, lvl_args)
-    }
+    };
+    outcome
     machine run_remap(
         la: @mutable |lvl|::LevelArena,
         ta: @mutable |tm|::TermArena,
@@ -1182,14 +1192,19 @@ public machine remap(
         terminates by 1048576 - steps
     {
         transition wp > 0 && wp <= REMAP_WORK_CAP {
-            true -> {
+            true -> loop_r_finish(la, ta, rs, wp, vp, kind, param, lvl_args, steps),
+            _ -> finish(rs, vp)
+        }
+
+        machine loop_r_finish(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, rs: @mutable RemapScratch, wp: u32, vp: u32, kind: u8, param: u32, lvl_args: @[u16], steps: u32) -> TermRes
+        requires steps <= 1048576
+        terminates by 1048576 - steps
+            requires wp > 0 && wp <= REMAP_WORK_CAP {
                 transition steps < 1048576 {
                     true -> pop(la, ta, rs, wp - 1, vp, kind, param, lvl_args, steps + 1),
                     _ -> TermRes { handle: |tm|::TERM_DUMMY, err: |lvl|::ERR_STEP_CEILING }
                 }
-            },
-            _ -> finish(rs, vp)
-        }
+            }
     }
     machine finish(
         rs: @RemapScratch,
@@ -1272,7 +1287,8 @@ public machine remap(
     ) -> TermRes
         requires nwp < REMAP_WORK_CAP, steps <= 1048576
     {
-        transition remap_preserves(ta, kind, h, sc) {
+        let selected_branch: bool8 = remap_preserves(ta, kind, h, sc);
+        transition selected_branch {
             true -> push_v(la, ta, rs, nwp, vp, h, kind, param, lvl_args, steps),
             _ -> enter_chk_var(la, ta, rs, nwp, vp, h, sc, kind, param, lvl_args, steps)
         }

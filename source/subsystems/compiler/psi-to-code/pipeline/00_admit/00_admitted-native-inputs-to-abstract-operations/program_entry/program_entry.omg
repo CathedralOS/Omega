@@ -170,9 +170,10 @@ machine sift_down_u32(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -187,7 +188,7 @@ machine sift_down_u32(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u32 = values[root_index];
@@ -197,7 +198,7 @@ machine sift_down_u32(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u32_heap(
@@ -206,7 +207,8 @@ machine build_u32_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -214,7 +216,7 @@ machine build_u32_heap(
             sift_down_u32(values, root_index, value_count);
             build_u32_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u32_heap(
@@ -222,7 +224,8 @@ machine drain_u32_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -233,21 +236,22 @@ machine drain_u32_heap(
             sift_down_u32(values, 0u64, last_index);
             drain_u32_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u32_heapsort(
     values: @mutable [u32],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u32_heap(values, value_count / 2u64, value_count);
             drain_u32_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine has_adjacent_duplicate_u32(
@@ -256,8 +260,9 @@ machine has_adjacent_duplicate_u32(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by byte_length - index {
-    match byte_length > 1u64 && index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length > 1u64 && index < byte_length - 1u64 {
         false -> false,
         true -> {
             match buffer[index] == buffer[index + 1u64] {
@@ -265,7 +270,8 @@ machine has_adjacent_duplicate_u32(
                 false -> has_adjacent_duplicate_u32(buffer, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u32_span(
@@ -275,8 +281,9 @@ machine binary_search_u32_span(
     span: u64
 ) -> u64
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> buffer.length,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -298,7 +305,8 @@ machine binary_search_u32_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_u32_index(
@@ -306,9 +314,10 @@ machine lookup_u32_index(
     byte_length: u64,
     target: u32
 ) -> u64
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     let direct: u64 = target as u64;
-    match direct < byte_length && buffer[direct] == target {
+    transition direct < byte_length && buffer[direct] == target {
         true -> direct,
         false -> binary_search_u32_span(buffer, target, 0u64, byte_length)
     }
@@ -317,7 +326,7 @@ machine lookup_u32_index(
 public machine validate_entry_result(
     header: EntryMachineHeader
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         header.schema == SCHEMA_UEFI_PHYSICAL ->
             match !header.machine_result_is_unit && header.machine_result_size == 8u64 && header.machine_result_align == 8u64 {
                 true -> VERDICT_OK,
@@ -329,7 +338,8 @@ public machine validate_entry_result(
                 false -> VERDICT_RESULT_SHAPE
             },
         _ -> VERDICT_RESULT_SHAPE
-    }
+    };
+    outcome
 }
 
 machine validate_uefi_params_loop(
@@ -338,8 +348,9 @@ machine validate_uefi_params_loop(
     index: u64
 ) -> u32
     requires slot_args.length == params.length && index <= slot_args.length
-    terminates by slot_args.length - index {
-    match index < slot_args.length {
+    terminates by slot_args.length - index
+{
+    let outcome: u32 = match index < slot_args.length {
         false -> VERDICT_OK,
         true -> {
             let arg: EntrySlotArg = slot_args[index];
@@ -364,7 +375,8 @@ machine validate_uefi_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_storage_claims_loop(
@@ -374,8 +386,9 @@ machine collect_storage_claims_loop(
     claim_index: u64
 ) -> bool8
     requires claims.length <= places.length && claims.length <= claim_ids.length && claim_index <= claims.length
-    terminates by claims.length - claim_index {
-    match claim_index < claims.length {
+    terminates by claims.length - claim_index
+{
+    let outcome: bool8 = match claim_index < claims.length {
         false -> true,
         true -> {
             let claim_entry: MachineEntryClaim = claims[claim_index];
@@ -389,7 +402,8 @@ machine collect_storage_claims_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_matched_loop(
@@ -398,14 +412,15 @@ machine clear_matched_loop(
     slot_index: u64
 )
     requires count <= matched_buffer.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         false -> {},
         true -> {
             matched_buffer[slot_index] = false;
             clear_matched_loop(matched_buffer, count, slot_index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `visible_parameters.rs::acquired_region_layout`:
@@ -447,8 +462,9 @@ machine validate_storage_params_loop(
     acc_bytes: u64
 ) -> VisibleParameterSummary
     requires slot_args.length == params.length && places_len <= sorted_places.length && places_len <= matched_places.length && param_index <= slot_args.length
-    terminates by slot_args.length - param_index {
-    match param_index < slot_args.length {
+    terminates by slot_args.length - param_index
+{
+    let outcome: VisibleParameterSummary = match param_index < slot_args.length {
         false -> VisibleParameterSummary {
                 verdict: VERDICT_OK,
                 accepted_count: slot_args.length,
@@ -464,7 +480,7 @@ machine validate_storage_params_loop(
             };
             let carrier_linear_ok: bool8 = (param.position as u64) == param_index && param.access == ACCESS_OWNED && param.param_is_linear && param.carrier_is_linear;
             let region_verdict: u32 = validate_acquired_region_layout(param);
-            transition {
+            match {
                 !is_storage_slot_role(slot_arg.role) ->
                     VisibleParameterSummary {
                         verdict: VERDICT_STORAGE_SHAPE,
@@ -500,7 +516,8 @@ machine validate_storage_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_visible_parameters(
@@ -515,8 +532,9 @@ public machine validate_visible_parameters(
 ) -> VisibleParameterSummary
     requires machine_claims.length <= scratch_places.length
         && machine_claims.length <= scratch_claim_ids.length
-        && machine_claims.length <= scratch_matched.length {
-    transition {
+        && machine_claims.length <= scratch_matched.length
+{
+    let outcome: VisibleParameterSummary = match {
         header.has_extra_args -> VisibleParameterSummary {
                 verdict: VERDICT_EXTRA_ARGS,
                 accepted_count: 0u64,
@@ -662,7 +680,8 @@ public machine validate_visible_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_entry_policy_loop(
@@ -674,8 +693,9 @@ machine select_entry_policy_loop(
     selected_id: u32
 ) -> SelectionOutcome
     requires index <= records.length
-    terminates by records.length - index {
-    match index < records.length {
+    terminates by records.length - index
+{
+    let outcome: SelectionOutcome = match index < records.length {
         false -> {
             match found {
                 true -> SelectionOutcome { verdict: VERDICT_OK, selected_id: selected_id },
@@ -694,7 +714,8 @@ machine select_entry_policy_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_entry_calling_policy(
@@ -714,8 +735,9 @@ machine select_signature_loop(
     selected_id: u32
 ) -> SelectionOutcome
     requires index <= records.length
-    terminates by records.length - index {
-    match index < records.length {
+    terminates by records.length - index
+{
+    let outcome: SelectionOutcome = match index < records.length {
         false -> {
             match found {
                 true -> SelectionOutcome { verdict: VERDICT_OK, selected_id: selected_id },
@@ -734,7 +756,8 @@ machine select_signature_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_entry_signature_pair(
@@ -745,7 +768,7 @@ public machine select_entry_signature_pair(
     is_direct_physical: bool8
 ) -> u32 {
     let sem: SelectionOutcome = select_signature_loop(records, policy_id, semantic_req, 0u64, false, 0u32);
-    match sem.verdict != VERDICT_OK {
+    let outcome: u32 = match sem.verdict != VERDICT_OK {
         true -> sem.verdict,
         false -> {
             let phys: SelectionOutcome = select_signature_loop(records, policy_id, physical_req, 0u64, false, 0u32);
@@ -769,13 +792,14 @@ public machine select_entry_signature_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_entry_schema(
     check: SchemaCustodyCheck
 ) -> u32 {
-    match check.custody_kind == CUSTODY_PACKAGE {
+    let outcome: u32 = match check.custody_kind == CUSTODY_PACKAGE {
         true -> {
             let owner_ok: bool8 = check.trait_has_package && check.trait_package_id == check.custody_package_id;
             let schema_ok: bool8 = check.slot_has_boundary_schema && check.slot_boundary_schema_id == check.trait_name_id;
@@ -797,7 +821,8 @@ public machine admit_entry_schema(
                 false -> VERDICT_SCHEMA_CUSTODY
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CallingApplicationCheck [copy] {
@@ -868,7 +893,7 @@ public machine validate_entry_calling_plans(
 ) -> u32 {
     let target_ok: bool8 = check.storage_slot_id == check.expected_slot_id && check.semantic_app.target_id == check.expected_native_target_id
         && check.physical_app.target_id == check.expected_native_target_id;
-    match target_ok {
+    let outcome: u32 = match target_ok {
         false -> VERDICT_ARRIVAL_TARGET_MISMATCH,
         true -> {
             match check.storage_has_semantic_identity {
@@ -894,14 +919,15 @@ public machine validate_entry_calling_plans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_physical_adapter_row(
     row: PhysicalAdapterRow,
     already_found: bool8
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         !row.has_selecting_owner -> VERDICT_ADAPTER_MISSING_OWNER,
         row.explicit_source_choice_count != 1u32 -> VERDICT_ADAPTER_NON_UNIQUE_CHOICE,
         !row.is_checked_adapter_binding -> VERDICT_ADAPTER_ABSENT,
@@ -915,7 +941,8 @@ machine validate_physical_adapter_row(
                 true -> VERDICT_ADAPTER_COMPETING,
                 false -> VERDICT_OK
             }
-    }
+    };
+    outcome
 }
 
 machine bind_physical_adapter_loop(
@@ -926,8 +953,9 @@ machine bind_physical_adapter_loop(
     selected_id: u32
 ) -> PhysicalAdapterBindingOutcome
     requires row_index <= rows.length
-    terminates by rows.length - row_index {
-    match row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: PhysicalAdapterBindingOutcome = match row_index < rows.length {
         false -> PhysicalAdapterBindingOutcome {
                 verdict: VERDICT_OK,
                 found: found,
@@ -950,7 +978,8 @@ machine bind_physical_adapter_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve and validate the unique physical entry adapter from selected provider plan rows
@@ -963,7 +992,7 @@ public machine bind_physical_entry_adapter(
     physical_requirement_id: u32,
     rows: @[PhysicalAdapterRow]
 ) -> PhysicalAdapterBindingOutcome {
-    match slot_schema == SCHEMA_UEFI_PHYSICAL || !has_calling_plans {
+    let outcome: PhysicalAdapterBindingOutcome = match slot_schema == SCHEMA_UEFI_PHYSICAL || !has_calling_plans {
         true -> PhysicalAdapterBindingOutcome {
                 verdict: VERDICT_OK,
                 found: false,
@@ -988,7 +1017,8 @@ public machine bind_physical_entry_adapter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify all canonical published-entry declaration and requirement identities survive admission
@@ -999,7 +1029,7 @@ public machine validate_published_entry_identities(
     let all_present: bool8 = check.has_machine && check.has_checked_declaration && check.has_nominal_declaration_identity && check.has_checked_callable_identity
         && check.has_checked_state_identity && check.has_declaring_schema_identity && check.has_physical_arrival_requirement && check.has_semantic_requirement_identity
         && check.has_physical_requirement_identity && check.has_root_application_identity;
-    match all_present {
+    transition all_present {
         true -> VERDICT_OK,
         false -> VERDICT_PUBLISHED_IDENTITY_MISSING
     }

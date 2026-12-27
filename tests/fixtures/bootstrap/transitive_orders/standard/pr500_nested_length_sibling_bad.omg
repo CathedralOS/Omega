@@ -30,8 +30,9 @@ machine transfer(items: @mutable [u64], other: @mutable [u64]) -> u64 {
 public machine main() -> u8 {
     mutable items: [u64; 2];
     mutable other: [u64; 1];
-    match transfer(@mutable items[..], @mutable other[..]) == 2u64 {
+    let outcome: u8 = match transfer(@mutable items[..], @mutable other[..]) == 2u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

@@ -265,7 +265,8 @@ machine scan_line_comment(
     source_bytes: @[u8],
     byte_position: u64
 ) -> u64
-    requires byte_position <= source_bytes.length {
+    requires byte_position <= source_bytes.length
+{
     |windows|::skip_line_comment_before_newline(source_bytes, byte_position)
 }
 
@@ -276,17 +277,18 @@ machine scan_block_comment(
     depth: u64
 ) -> ScanStep
     requires text_start <= source_bytes.length
-    terminates by source_bytes.length - text_start {
+    terminates by source_bytes.length - text_start
+{
     let byte_position: u64 = |windows|::skip_block_comment_text(source_bytes, text_start);
-    transition byte_position < source_bytes.length {
+    let outcome: ScanStep = match byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
             let has_next: bool8 = source_bytes.length >= 2 && byte_position <= source_bytes.length - 2;
-            transition {
+            match {
                 current_byte == 47 && has_next -> {
-                    transition source_bytes[byte_position + 1] == 42 {
+                    match source_bytes[byte_position + 1] == 42 {
                         true -> {
-                            transition depth < 1024 {
+                            match depth < 1024 {
                                 true -> scan_block_comment(source_bytes, start, byte_position + 2, depth + 1),
                                 _ -> fail_step(start)
                             }
@@ -295,9 +297,9 @@ machine scan_block_comment(
                     }
                 },
                 current_byte == 42 && has_next -> {
-                    transition source_bytes[byte_position + 1] == 47 {
+                    match source_bytes[byte_position + 1] == 47 {
                         true -> {
-                            transition depth <= 1 {
+                            match depth <= 1 {
                                 true -> ok_step(byte_position + 2, COMMENT_BLOCK),
                                 _ -> scan_block_comment(source_bytes, start, byte_position + 2, depth - 1)
                             }
@@ -309,7 +311,8 @@ machine scan_block_comment(
             }
         },
         _ -> fail_step(start)
-    }
+    };
+    outcome
 }
 
 machine scan_string(
@@ -318,25 +321,26 @@ machine scan_string(
     text_start: u64
 ) -> ScanStep
     requires text_start <= source_bytes.length
-    terminates by source_bytes.length - text_start {
+    terminates by source_bytes.length - text_start
+{
     let byte_position: u64 = |windows|::skip_quoted_chunks(source_bytes, text_start);
-    transition byte_position < source_bytes.length {
+    let outcome: ScanStep = match byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
-            transition {
+            match {
                 current_byte == 34 -> ok_step(byte_position + 1, FK_STRING),
                 current_byte == 10 || current_byte == 13 -> fail_step(byte_position),
                 current_byte == 92 -> {
-                    transition source_bytes.length >= 2 && byte_position <= source_bytes.length - 2 {
+                    match source_bytes.length >= 2 && byte_position <= source_bytes.length - 2 {
                         true -> {
                             let token_end_pos: u8 = source_bytes[byte_position + 1];
-                            transition {
+                            match {
                                 token_end_pos == 34 || token_end_pos == 92 || token_end_pos == 110 || token_end_pos == 114 || token_end_pos == 116 || token_end_pos == 48 ->
                                     scan_string(source_bytes, start, byte_position + 2),
                                 token_end_pos == 120 -> {
-                                    transition source_bytes.length >= 4 && byte_position <= source_bytes.length - 4 {
+                                    match source_bytes.length >= 4 && byte_position <= source_bytes.length - 4 {
                                         true -> {
-                                            transition is_hex_digit(source_bytes[byte_position + 2]) && is_hex_digit(source_bytes[byte_position + 3]) {
+                                            match is_hex_digit(source_bytes[byte_position + 2]) && is_hex_digit(source_bytes[byte_position + 3]) {
                                                 true -> scan_string(source_bytes, start, byte_position + 4),
                                                 _ -> fail_step(byte_position + 2)
                                             }
@@ -354,7 +358,8 @@ machine scan_string(
             }
         },
         _ -> fail_step(start)
-    }
+    };
+    outcome
 }
 
 machine is_raw_quote_start(
@@ -362,18 +367,20 @@ machine is_raw_quote_start(
     byte_position: u64
 ) -> bool8
     requires byte_position <= source_bytes.length
-    terminates by source_bytes.length - byte_position {
-    transition byte_position < source_bytes.length {
+    terminates by source_bytes.length - byte_position
+{
+    let outcome: bool8 = match byte_position < source_bytes.length {
         true -> {
             let hash_byte: u8 = source_bytes[byte_position];
-            transition {
+            match {
                 hash_byte == 35 -> is_raw_quote_start(source_bytes, byte_position + 1),
                 hash_byte == 34 -> true,
                 _ -> false
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Byte length of each punctuation kind, or zero for any other kind.
@@ -385,7 +392,8 @@ machine punctuation_kind(
     start: u64,
     first_byte: u8
 ) -> u8
-    requires start < source_bytes.length {
+    requires start < source_bytes.length
+{
     let has_second_byte: bool8 = start + 1 < source_bytes.length;
     let second_byte: u8 = match has_second_byte {
         true -> peek_next_byte(source_bytes, start + 1),
@@ -396,7 +404,7 @@ machine punctuation_kind(
         true -> peek_next_byte(source_bytes, start + 2),
         _ -> 0
     };
-    transition first_byte {
+    let outcome: u8 = match first_byte {
         43 ->
             match { // '+'
                 second_byte == 37 -> FK_PLUS_PCT,
@@ -506,13 +514,15 @@ machine punctuation_kind(
         63 -> FK_QUESTION,
         126 -> FK_TILDE,
         _ -> FK_NONE
-    }
+    };
+    outcome
 
     machine peek_next_byte(
         source_bytes: @[u8],
         byte_index: u64
     ) -> u8
-        requires byte_index < source_bytes.length {
+        requires byte_index < source_bytes.length
+    {
         source_bytes[byte_index]
     }
 }
@@ -543,7 +553,7 @@ machine add_newline_capped(
     current_newlines: u64,
     added_newlines: u64
 ) -> u64 {
-    match current_newlines >= 2 || added_newlines >= 2 {
+    transition current_newlines >= 2 || added_newlines >= 2 {
         true -> 2,
         _ -> current_newlines + added_newlines
     }
@@ -556,19 +566,21 @@ machine scan_whitespace(
     newline_count: u64
 ) -> WsScan
     requires run_start <= source_bytes.length
-    terminates by source_bytes.length - run_start {
+    terminates by source_bytes.length - run_start
+{
     let byte_position: u64 = |windows|::spaces_end(source_bytes, run_start);
-    transition byte_position < source_bytes.length {
+    let outcome: WsScan = match byte_position < source_bytes.length {
         true -> {
             let current_byte: u8 = source_bytes[byte_position];
-            transition {
+            match {
                 current_byte == 10u8 -> scan_whitespace(source_bytes, byte_position + 1, add_newline_capped(newline_count, 1)),
                 current_byte == 9u8 || current_byte == 13u8 -> scan_whitespace(source_bytes, byte_position + 1, newline_count),
                 _ -> WsScan { next_pos: byte_position, nl_count: newline_count }
             }
         },
         _ -> WsScan { next_pos: byte_position, nl_count: newline_count }
-    }
+    };
+    outcome
 }
 
 data ModelState [copy] {
@@ -596,7 +608,7 @@ public machine build_token_model(
     comments: @mutable [Comment]
 ) -> TokenModelMeta {
     let utf8_error_pos: u64 = |utf8|::validate_utf8_span(source_bytes).valid_up_to;
-    transition utf8_error_pos < source_bytes.length {
+    let outcome: TokenModelMeta = match utf8_error_pos < source_bytes.length {
         true -> metadata_error_result(STREAM_ERR_UTF8, utf8_error_pos),
         _ -> {
             mutable state: ModelState = ModelState {
@@ -616,7 +628,8 @@ public machine build_token_model(
             };
             loop_scan(source_bytes, tokens, comments, 0u64, @mutable state)
         }
-    }
+    };
+    outcome
 
     machine mark_scan_error(
         model_state: @mutable ModelState,
@@ -662,7 +675,8 @@ public machine build_token_model(
         model_state: @mutable ModelState
     ) -> TokenModelMeta
         requires byte_position <= source_bytes.length
-        terminates by source_bytes.length - byte_position {
+        terminates by source_bytes.length - byte_position
+    {
         // Most tokens follow a single space, which only marks trivia. Take it
         // here instead of spending a dispatch on it.
         let after_space: bool8 = byte_position < source_bytes.length && source_bytes[byte_position] == 32;
@@ -671,13 +685,13 @@ public machine build_token_model(
             false -> byte_position
         };
         model_state.saw_trivia = model_state.saw_trivia || after_space;
-        transition start < source_bytes.length {
+        let outcome: TokenModelMeta = match start < source_bytes.length {
             true -> {
                 dispatch(source_bytes, tokens, comments, start, model_state);
                 let next_pos: u64 = model_state.pos;
-                transition model_state.ok {
+                match model_state.ok {
                     true -> {
-                        transition next_pos <= source_bytes.length && next_pos > start {
+                        match next_pos <= source_bytes.length && next_pos > start {
                             true -> loop_scan(source_bytes, tokens, comments, next_pos, model_state),
                             _ -> metadata_error_result(STREAM_ERR_LEX, start)
                         }
@@ -686,7 +700,8 @@ public machine build_token_model(
                 }
             },
             _ -> finish_token_model(model_state)
-        }
+        };
+        outcome
     }
 
     machine dispatch(
@@ -696,10 +711,11 @@ public machine build_token_model(
         byte_position: u64,
         model_state: @mutable ModelState
     )
-        requires byte_position < source_bytes.length {
+        requires byte_position < source_bytes.length
+    {
         let first_byte: u8 = source_bytes[byte_position];
         let first_class: u8 = FIRST_BYTE_CLASS[first_byte as u64];
-        transition first_class {
+        match first_class {
             0u8 -> {
                 let whitespace_scan: WsScan = scan_whitespace(source_bytes, byte_position, 0);
                 model_state.pos = whitespace_scan.next_pos;
@@ -708,7 +724,7 @@ public machine build_token_model(
                 model_state.saw_trivia = true;
             },
             3u8 -> {
-                transition first_byte == 114 && is_raw_quote_start(source_bytes, byte_position + 1) {
+                match first_byte == 114 && is_raw_quote_start(source_bytes, byte_position + 1) {
                     true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     _ -> {
                         on_word(source_bytes, tokens, byte_position, model_state);
@@ -720,7 +736,7 @@ public machine build_token_model(
                     true -> peek_at(source_bytes, byte_position + 1),
                     _ -> 0
                 };
-                transition {
+                match {
                     second_byte == 47 && byte_position + 2 <= source_bytes.length -> {
                         let comment_end: u64 = scan_line_comment(source_bytes, byte_position + 2);
                         let stored_end: u64 = strip_trailing_cr(source_bytes, byte_position + 2, comment_end);
@@ -728,7 +744,7 @@ public machine build_token_model(
                     },
                     second_byte == 42 && byte_position + 2 <= source_bytes.length -> {
                         let scan_step: ScanStep = scan_block_comment(source_bytes, byte_position, byte_position + 2, 1);
-                        transition scan_step.ok {
+                        match scan_step.ok {
                             true -> on_comment(tokens, comments, byte_position, scan_step.next_pos, scan_step.next_pos, COMMENT_BLOCK, model_state),
                             false -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
                         }
@@ -740,14 +756,14 @@ public machine build_token_model(
             },
             2u8 -> {
                 let scan_step: ScanStep = scan_string(source_bytes, byte_position, byte_position + 1);
-                transition scan_step.ok {
+                match scan_step.ok {
                     true -> on_code_token(tokens, byte_position, scan_step.next_pos, FK_STRING, model_state),
                     _ -> mark_scan_error(model_state, STREAM_ERR_LEX, scan_step.err_pos)
                 }
             },
             4u8 -> {
                 let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
-                transition number.empty_digits || number.empty_exponent {
+                match number.empty_digits || number.empty_exponent {
                     true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                     false -> {
                         let kind: u8 = match number.is_float {
@@ -763,10 +779,10 @@ public machine build_token_model(
                     true -> peek_at(source_bytes, byte_position + 1),
                     _ -> 0
                 };
-                transition |identifiers|::is_digit(second_byte) {
+                match |identifiers|::is_digit(second_byte) {
                     true -> {
                         let number: |numbers|::NumericSpan = |numbers|::scan_number(source_bytes, byte_position);
-                        transition number.empty_digits || number.empty_exponent {
+                        match number.empty_digits || number.empty_exponent {
                             true -> mark_scan_error(model_state, STREAM_ERR_LEX, byte_position),
                             false -> {
                                 let kind: u8 = match number.is_float {
@@ -785,7 +801,7 @@ public machine build_token_model(
             _ -> {
                 on_punctuation(source_bytes, tokens, byte_position, first_byte, model_state);
             }
-        }
+        };
     }
 
     // One load finds the end of a word of up to seven bytes and holds the
@@ -796,13 +812,14 @@ public machine build_token_model(
         byte_position: u64,
         model_state: @mutable ModelState
     )
-        requires byte_position < source_bytes.length {
+        requires byte_position < source_bytes.length
+    {
         let word: u64 = match source_bytes.length - byte_position >= 8 {
             true -> |byte_obs|::load_u64_le(source_bytes, byte_position),
             false -> |words|::ALL_BITS >> 1
         };
         let stops: u64 = |words|::identifier_stops(word);
-        transition source_bytes.length - byte_position >= 8 && stops != 0 {
+        match source_bytes.length - byte_position >= 8 && stops != 0 {
             true -> {
                 let word_end: u64 = |words|::first_offset(byte_position, source_bytes.length, stops);
                 let kind: u8 = |keywords_mod|::short_word_kind(|words|::keep_lanes(word, |words|::first_lane(stops)));
@@ -813,7 +830,7 @@ public machine build_token_model(
                 let kind: u8 = |keywords_mod|::classify_keyword(source_bytes, byte_position, word_end - byte_position);
                 on_code_token(tokens, byte_position, word_end, kind, model_state);
             }
-        }
+        };
     }
 
     machine on_punctuation(
@@ -823,7 +840,8 @@ public machine build_token_model(
         first_byte: u8,
         model_state: @mutable ModelState
     )
-        requires byte_position < source_bytes.length {
+        requires byte_position < source_bytes.length
+    {
         let kind: u8 = punctuation_kind(source_bytes, byte_position, first_byte);
         let width: u64 = PUNCTUATION_WIDTH[(kind as u64) % 128] as u64;
         transition width != 0 && width <= source_bytes.length - byte_position {
@@ -836,7 +854,8 @@ public machine build_token_model(
         source_bytes: @[u8],
         byte_index: u64
     ) -> u8
-        requires byte_index < source_bytes.length {
+        requires byte_index < source_bytes.length
+    {
         source_bytes[byte_index]
     }
 
@@ -847,14 +866,15 @@ public machine build_token_model(
         min_end: u64,
         comment_end: u64
     ) -> u64 {
-        transition comment_end > min_end && comment_end <= source_bytes.length {
+        let outcome: u64 = match comment_end > min_end && comment_end <= source_bytes.length {
             true ->
                 match source_bytes[comment_end - 1] == 13 {
                     true -> comment_end - 1,
                     false -> comment_end
                 },
             false -> comment_end
-        }
+        };
+        outcome
     }
 
     machine on_comment(
@@ -883,12 +903,13 @@ public machine build_token_model(
         comment_kind: u8,
         model_state: @mutable ModelState
     )
-        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64 {
+        requires model_state.cmt_cnt < comments.length, model_state.cmt_cnt < 4294967294u64, model_state.pend_lead_len < 65535u32, model_state.pend_inl_len < 65535u32, comment_start <= 4294967295u64, stored_end >= comment_start, stored_end - comment_start <= 4294967295u64
+    {
         let token_count: u64 = model_state.tok_cnt;
         let comment_count: u64 = model_state.cmt_cnt;
         let can_attach_trailing: bool8 = model_state.nl_prev_code == 0 && model_state.pend_inl_len == 0 && model_state.pend_lead_len == 0 && token_count > 0
             && token_count <= tokens.length && comment_kind == COMMENT_LINE && has_no_trailing(tokens, token_count - 1);
-        transition {
+        match {
             can_attach_trailing -> {
                 comments[comment_count] = Comment {
                     start: comment_start as u32,
@@ -953,14 +974,15 @@ public machine build_token_model(
                 model_state.nl_last_trivia = 0;
                 model_state.saw_trivia = true;
             }
-        }
+        };
     }
 
     machine has_no_trailing(
         tokens: @[CodeToken],
         token_index: u64
     ) -> bool8
-        requires token_index < tokens.length {
+        requires token_index < tokens.length
+    {
         tokens[token_index].trailing_idx == 0
     }
 
@@ -969,7 +991,8 @@ public machine build_token_model(
         token_index: u64,
         cmt_id1: u32
     )
-        requires token_index < tokens.length {
+        requires token_index < tokens.length
+    {
         tokens[token_index].trailing_idx = cmt_id1;
     }
 
@@ -995,7 +1018,8 @@ public machine build_token_model(
         token_kind: u8,
         model_state: @mutable ModelState
     )
-        requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64 {
+        requires model_state.tok_cnt < tokens.length, model_state.pend_lead_len <= 65535u32, model_state.pend_inl_len <= 65535u32, token_start <= 4294967295u64, token_end >= token_start, token_end - token_start <= 4294967295u64
+    {
         let token_count: u64 = model_state.tok_cnt;
         let touched: bool8 = token_count > 0 && !model_state.saw_trivia;
         let blank_before: bool8 = match model_state.pend_lead_len == 0 {
@@ -1050,7 +1074,8 @@ public machine build_token_model(
         tokens: @mutable [CodeToken],
         token_index: u64
     )
-        requires token_index < tokens.length {
+        requires token_index < tokens.length
+    {
         tokens[token_index].flags = tokens[token_index].flags | FLAG_PIPE_ALIAS;
     }
 }

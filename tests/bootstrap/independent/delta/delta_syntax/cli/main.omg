@@ -25,7 +25,7 @@ machine build_dcout_frame(
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
     let magic: [u8; 8] = [255u8, 68u8, 67u8, 79u8, 85u8, 84u8, 1u8, 0u8];
-    transition |byte_buffer|::buffer_push_slice(move active, @magic[..]) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move active, @magic[..]) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as b1 } ->
             match |byte_buffer|::buffer_push_byte(move b1, tag) {
@@ -56,7 +56,8 @@ machine build_dcout_frame(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_syntax_case(
@@ -77,7 +78,7 @@ machine check_syntax_case(
     crashes? Trap
     crashes? Abort {
     let total_req: u64 = 16u64 +| paren_count +| support.length;
-    transition paren_count <= 4294967295u64 {
+    let outcome: bool8 = match paren_count <= 4294967295u64 {
         false -> false,
         true ->
             match |byte_buffer|::buffer_open(total_req) {
@@ -131,7 +132,8 @@ machine check_syntax_case(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine run_and_verify(
         compiler_path: @[u8],
@@ -153,7 +155,7 @@ machine check_syntax_case(
         let no_args: [@[u8]; 0] = [];
         let res: |proc|::ProcessResult = blocks? |proc|::execute_process(compiler_path, @no_args[..], @req_raw[0..req_len], 0u64);
         |byte_buffer|::buffer_close(move ready_req);
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 |proc|::release_process_result(move res);
                 false
@@ -179,7 +181,8 @@ machine check_syntax_case(
                         matched
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -191,7 +194,7 @@ machine print_profile_line(
     reaches |vm|::OsPageMemory + |proc_auth|::StandardOutput
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as line_buf } ->
             match |byte_buffer|::buffer_push_slice(move line_buf, "Profile ") {
@@ -235,7 +238,8 @@ machine print_profile_line(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -244,7 +248,7 @@ public machine main()
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |process_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::arg_list_collect() {
+    match |byte_buffer|::arg_list_collect() {
         |byte_buffer|::ArgListOutcome::Failed -> {
             |byte_buffer|::write_stderr_line("delta_syntax: failed to read arguments");
             |process_exit|::ProcessExit::exit_process(1i32);
@@ -279,7 +283,7 @@ public machine main()
             |byte_buffer|::arg_list_close(move args);
             |process_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 
     machine run_checks(
         compiler_path: @[u8],
@@ -290,7 +294,7 @@ public machine main()
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: i32 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> 1i32,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sup_init } ->
                 match blocks? |byte_buffer|::read_file_exact(support_path, move sup_init) {
@@ -315,7 +319,8 @@ public machine main()
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_profile(
@@ -331,7 +336,7 @@ public machine main()
         crashes? Abort {
         let frames: u64 = limit / 120u64;
         let ok_admit: bool8 = blocks? check_syntax_case(compiler_path, support, profile, frames, 1u32, 1u8, 4u32, frames, 0u64, 0u64);
-        transition ok_admit && frames < 153722867280912930u64 {
+        let outcome: bool8 = match ok_admit && frames < 153722867280912930u64 {
             false -> false,
             true -> {
                 let ok_refuse: bool8 = blocks? check_syntax_case(
@@ -351,6 +356,7 @@ public machine main()
                     true -> print_profile_line(profile, frames)
                 }
             }
-        }
+        };
+        outcome
     }
 }

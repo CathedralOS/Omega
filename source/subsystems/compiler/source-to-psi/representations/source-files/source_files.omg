@@ -60,13 +60,15 @@ public data LoadedSourcesPushOutcome {
 public machine source_origin_is_toolchain(
     origin: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     origin == SOURCE_ORIGIN_TOOLCHAIN || origin == SOURCE_ORIGIN_TOOLCHAIN_CONTRACT || origin == SOURCE_ORIGIN_TOOLCHAIN_LIBRARY
 }
 
 public machine loaded_source_default(
 ) -> LoadedSourceRecord
-    reaches none {
+    reaches none
+{
     LoadedSourceRecord {
         source_id: 0u32,
         path: ByteSliceRange { offset: 0u64, len: 0u64 },
@@ -78,17 +80,18 @@ public machine loaded_source_default(
 
 public machine loaded_sources_create(
 ) -> LoadedSourcesCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<LoadedSourceRecord>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LoadedSourcesCreateOutcome = match |dyn|::allocate::<LoadedSourceRecord>(0u64) {
         |dyn|::CreateOutcome::Failed -> LoadedSourcesCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as items } -> {
-            transition |dyn|::allocate::<u8>(0u64) {
+            match |dyn|::allocate::<u8>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<LoadedSourceRecord>(move items);
                     LoadedSourcesCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as path_bytes } -> {
-                    transition |dyn|::allocate::<u8>(0u64) {
+                    match |dyn|::allocate::<u8>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move path_bytes);
                             |dyn|::release::<LoadedSourceRecord>(move items);
@@ -107,13 +110,15 @@ public machine loaded_sources_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine loaded_sources_release(
     sources: LoadedSources
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { batch as _, items, path_bytes, text_bytes } = move sources;
     |dyn|::release::<u8>(move text_bytes);
     |dyn|::release::<u8>(move path_bytes);
@@ -123,7 +128,8 @@ public machine loaded_sources_release(
 public machine loaded_sources_clear(
     sources: @mutable LoadedSources
 )
-    reaches none {
+    reaches none
+{
     |dyn|::clear::<LoadedSourceRecord>(@mutable sources.items);
     |dyn|::clear::<u8>(@mutable sources.path_bytes);
     |dyn|::clear::<u8>(@mutable sources.text_bytes);
@@ -133,28 +139,32 @@ public machine loaded_sources_clear(
 public machine loaded_sources_len(
     sources: @LoadedSources
 ) -> u64
-    reaches none {
+    reaches none
+{
     |dyn|::len::<LoadedSourceRecord>(@sources.items)
 }
 
 public machine loaded_sources_items(
     sources: @LoadedSources
 ) -> @[LoadedSourceRecord]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<LoadedSourceRecord>(@sources.items)
 }
 
 public machine loaded_sources_path_bytes(
     sources: @LoadedSources
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@sources.path_bytes)
 }
 
 public machine loaded_sources_text_bytes(
     sources: @LoadedSources
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<u8>(@sources.text_bytes)
 }
 
@@ -166,11 +176,12 @@ public machine loaded_sources_push(
     origin: u8,
     scope: u8
 ) -> LoadedSourcesPushOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { batch as saved_batch, items, path_bytes, text_bytes } = move sources;
     let path_offset: u64 = |dyn|::len::<u8>(@path_bytes);
     let text_offset: u64 = |dyn|::len::<u8>(@text_bytes);
-    transition |dyn|::extend_bytes(move path_bytes, path) {
+    let outcome: LoadedSourcesPushOutcome = match |dyn|::extend_bytes(move path_bytes, path) {
         |dyn|::GrowOutcome::Failed { buffer as unchanged_paths } ->
             LoadedSourcesPushOutcome::Failed {
                 sources: LoadedSources {
@@ -181,7 +192,7 @@ public machine loaded_sources_push(
                 }
             },
         |dyn|::GrowOutcome::Ok { buffer as next_paths } -> {
-            transition |dyn|::extend_bytes(move text_bytes, text) {
+            match |dyn|::extend_bytes(move text_bytes, text) {
                 |dyn|::GrowOutcome::Failed { buffer as unchanged_texts } -> {
                     mutable rolled_paths: |dyn|::DynamicBuffer<u8> = move next_paths;
                     |dyn|::truncate::<u8>(@mutable rolled_paths, path_offset);
@@ -202,7 +213,7 @@ public machine loaded_sources_push(
                         origin: origin,
                         scope: scope
                     };
-                    transition |dyn|::push::<LoadedSourceRecord>(move items, record) {
+                    match |dyn|::push::<LoadedSourceRecord>(move items, record) {
                         |dyn|::GrowOutcome::Failed { buffer as unchanged_items } -> {
                             mutable rolled_paths: |dyn|::DynamicBuffer<u8> = move next_paths;
                             mutable rolled_texts: |dyn|::DynamicBuffer<u8> = move next_texts;
@@ -232,7 +243,8 @@ public machine loaded_sources_push(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Returns the matching item index, or `loaded_sources_len(sources)` when absent.
@@ -240,7 +252,8 @@ public machine loaded_sources_find_by_id(
     sources: @LoadedSources,
     source_id: u32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let items: @[LoadedSourceRecord] = loaded_sources_items(sources);
     scan(items, 0u64, source_id)
 
@@ -250,15 +263,17 @@ public machine loaded_sources_find_by_id(
         target: u32
     ) -> u64
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: u64 = match index < items.length {
             true ->
                 match items[index].source_id == target {
                     true -> index,
                     _ -> scan(items, index + 1u64, target)
                 },
             _ -> items.length
-        }
+        };
+        outcome
     }
 }
 
@@ -267,10 +282,11 @@ public machine loaded_sources_text_matches(
     index: u64,
     expected: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let items: @[LoadedSourceRecord] = loaded_sources_items(sources);
     let text_buf: @[u8] = loaded_sources_text_bytes(sources);
-    match index < items.length {
+    let outcome: bool8 = match index < items.length {
         true -> {
             let range: ByteSliceRange = items[index].text;
             match range.len == expected.length && range.offset <= text_buf.length && range.len <= text_buf.length - range.offset {
@@ -279,7 +295,8 @@ public machine loaded_sources_text_matches(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine eq_bytes(
         buffer: @[u8],
@@ -288,14 +305,16 @@ public machine loaded_sources_text_matches(
         offset: u64
     ) -> bool8
         requires offset <= expected.length && base <= buffer.length && expected.length <= buffer.length - base
-        terminates by expected.length - offset {
-        transition offset < expected.length {
+        terminates by expected.length - offset
+    {
+        let outcome: bool8 = match offset < expected.length {
             true ->
                 match buffer[base + offset] == expected[offset] {
                     true -> eq_bytes(buffer, base, expected, offset + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

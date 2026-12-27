@@ -99,28 +99,28 @@ public machine plan_direct_recovery_lookup(
     collection_stable_post: bool8,
     collection_stable_exit: bool8
 ) -> RecoveryOutcome {
-    transition (validate_canonical_origin(origin_absolute, origin_has_cur_dir, origin_has_parent_dir)) {
+    let outcome: RecoveryOutcome = match (validate_canonical_origin(origin_absolute, origin_has_cur_dir, origin_has_parent_dir)) {
         false -> RecoveryOutcome {
                 status: RECOVERY_ERR_ORIGIN_INVALID,
                 collection_verifications: 0u64,
                 timings: empty_timings()
             },
         true -> {
-            transition (lane_identity_ok) {
+            match (lane_identity_ok) {
                 false -> RecoveryOutcome {
                         status: RECOVERY_ERR_LANE_IDENTITY,
                         collection_verifications: 0u64,
                         timings: empty_timings()
                     },
                 true -> {
-                    transition (collection_exists) {
+                    match (collection_exists) {
                         false -> RecoveryOutcome {
                                 status: RECOVERY_MISS_NO_COLLECTION,
                                 collection_verifications: 0u64,
                                 timings: empty_timings()
                             },
                         true -> {
-                            transition (publication_exists) {
+                            match (publication_exists) {
                                 false -> {
                                     let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_MISS_NO_PUBLICATION);
                                     RecoveryOutcome {
@@ -136,7 +136,7 @@ public machine plan_direct_recovery_lookup(
                                     }
                                 },
                                 true -> {
-                                    transition (publication_is_symlink || !publication_is_dir) {
+                                    match (publication_is_symlink || !publication_is_dir) {
                                         true -> {
                                             let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_ERR_NOT_CONCRETE_DIR);
                                             RecoveryOutcome {
@@ -152,7 +152,7 @@ public machine plan_direct_recovery_lookup(
                                             }
                                         },
                                         false -> {
-                                            transition (routing_pin_matches) {
+                                            match (routing_pin_matches) {
                                                 false -> {
                                                     let exit_status: u64 = exit_or_changed(collection_stable_exit, RECOVERY_ERR_PIN_MISMATCH);
                                                     RecoveryOutcome {
@@ -168,7 +168,7 @@ public machine plan_direct_recovery_lookup(
                                                     }
                                                 },
                                                 true -> {
-                                                    transition (!collection_stable_pre) {
+                                                    match (!collection_stable_pre) {
                                                         true ->
                                                             RecoveryOutcome {
                                                                 status: RECOVERY_ERR_COLLECTION_CHANGED,
@@ -182,7 +182,7 @@ public machine plan_direct_recovery_lookup(
                                                                 }
                                                             },
                                                         false -> {
-                                                            transition (!snapshot_verified || !lock_identity_ok) {
+                                                            match (!snapshot_verified || !lock_identity_ok) {
                                                                 true -> {
                                                                     let exit_status: u64 = exit_or_changed(
                                                                         collection_stable_exit,
@@ -201,7 +201,7 @@ public machine plan_direct_recovery_lookup(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    transition (!collection_stable_post || !collection_stable_exit) {
+                                                                    match (!collection_stable_post || !collection_stable_exit) {
                                                                         true ->
                                                                             RecoveryOutcome {
                                                                                 status: RECOVERY_ERR_COLLECTION_CHANGED,
@@ -242,7 +242,8 @@ public machine plan_direct_recovery_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entry_kind_is_valid(
@@ -258,18 +259,19 @@ machine staged_entries_valid_and_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true -> {
             let entry: StagedEntry = entries[index];
-            transition entry_kind_is_valid(entry.kind) {
+            match entry_kind_is_valid(entry.kind) {
                 false -> false,
                 true -> {
-                    transition index > 0u64 {
+                    match index > 0u64 {
                         false -> staged_entries_valid_and_sorted_slice_loop(entries, index + 1u64),
                         true -> {
-                            transition entries[index - 1u64].path_id < entry.path_id {
+                            match entries[index - 1u64].path_id < entry.path_id {
                                 false -> false,
                                 true -> staged_entries_valid_and_sorted_slice_loop(entries, index + 1u64)
                             }
@@ -278,7 +280,8 @@ machine staged_entries_valid_and_sorted_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_entry_slice_loop(
@@ -288,8 +291,9 @@ machine binary_search_entry_slice_loop(
     target_path_id: u64
 ) -> u64
     requires low_index <= entries.length && remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> STAGE_INDEX_NOT_FOUND,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -309,14 +313,15 @@ machine binary_search_entry_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_captured_entry_index_slice(
     entries: @[StagedEntry],
     target_path_id: u64
 ) -> u64 {
-    match entries.length == 0u64 {
+    let outcome: u64 = match entries.length == 0u64 {
         true -> STAGE_INDEX_NOT_FOUND,
         false -> {
             let first_id: u64 = entries[0u64].path_id;
@@ -345,7 +350,8 @@ machine lookup_captured_entry_index_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_staged_file_replacement_slice(
@@ -358,7 +364,7 @@ public machine plan_staged_file_replacement_slice(
     current_total_bytes: u64,
     max_bytes: u64
 ) -> StageReplacementPlan {
-    transition staged_entries_valid_and_sorted_slice_loop(entries, 0u64) {
+    let outcome: StageReplacementPlan = match staged_entries_valid_and_sorted_slice_loop(entries, 0u64) {
         false ->
             StageReplacementPlan {
                 status: STAGE_ERR_INVALID_INPUT,
@@ -370,7 +376,7 @@ public machine plan_staged_file_replacement_slice(
             },
         true -> {
             let found: u64 = lookup_captured_entry_index_slice(entries, target_path_id);
-            transition (found >= entries.length) {
+            match (found >= entries.length) {
                 true ->
                     StageReplacementPlan {
                         status: STAGE_ERR_NOT_REGULAR_FILE,
@@ -382,7 +388,7 @@ public machine plan_staged_file_replacement_slice(
                     },
                 false -> {
                     let entry: StagedEntry = entries[found];
-                    transition (entry.kind != ENTRY_KIND_FILE) {
+                    match (entry.kind != ENTRY_KIND_FILE) {
                         true ->
                             StageReplacementPlan {
                                 status: STAGE_ERR_NOT_REGULAR_FILE,
@@ -393,7 +399,7 @@ public machine plan_staged_file_replacement_slice(
                                 rehashed_entries: 0u64
                             },
                         false -> {
-                            transition (entry.content_digest != expected_digest) {
+                            match (entry.content_digest != expected_digest) {
                                 true ->
                                     StageReplacementPlan {
                                         status: STAGE_ERR_SOURCE_CHANGED,
@@ -404,7 +410,7 @@ public machine plan_staged_file_replacement_slice(
                                         rehashed_entries: 0u64
                                     },
                                 false -> {
-                                    transition (current_total_bytes < entry.byte_len) {
+                                    match (current_total_bytes < entry.byte_len) {
                                         true ->
                                             StageReplacementPlan {
                                                 status: STAGE_ERR_TOO_MANY_BYTES,
@@ -416,7 +422,7 @@ public machine plan_staged_file_replacement_slice(
                                             },
                                         false -> {
                                             let without_old: u64 = current_total_bytes - entry.byte_len;
-                                            transition (without_old > U64_MAX_VALUE - replacement_len) {
+                                            match (without_old > U64_MAX_VALUE - replacement_len) {
                                                 true ->
                                                     StageReplacementPlan {
                                                         status: STAGE_ERR_TOO_MANY_BYTES,
@@ -428,7 +434,7 @@ public machine plan_staged_file_replacement_slice(
                                                     },
                                                 false -> {
                                                     let proposed: u64 = without_old + replacement_len;
-                                                    transition (proposed > max_bytes) {
+                                                    match (proposed > max_bytes) {
                                                         true ->
                                                             StageReplacementPlan {
                                                                 status: STAGE_ERR_TOO_MANY_BYTES,
@@ -439,9 +445,9 @@ public machine plan_staged_file_replacement_slice(
                                                                 rehashed_entries: 0u64
                                                             },
                                                         false -> {
-                                                            transition (replacement_bytes_identical) {
+                                                            match (replacement_bytes_identical) {
                                                                 true -> {
-                                                                    transition (replacement_len == entry.byte_len && replacement_digest == expected_digest) {
+                                                                    match (replacement_len == entry.byte_len && replacement_digest == expected_digest) {
                                                                         false ->
                                                                             StageReplacementPlan {
                                                                                 status: STAGE_ERR_SOURCE_CHANGED,
@@ -485,5 +491,6 @@ public machine plan_staged_file_replacement_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

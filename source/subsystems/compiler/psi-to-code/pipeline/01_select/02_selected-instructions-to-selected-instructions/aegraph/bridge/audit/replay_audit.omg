@@ -124,8 +124,9 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
-    match start <= limit {
+    ensures result <= limit
+{
+    let outcome: u64 = match start <= limit {
         true -> {
             let remaining: u64 = limit - start;
             match offset < remaining {
@@ -134,7 +135,8 @@ machine index_in_bounds(
             }
         },
         _ -> limit
-    }
+    };
+    outcome
 }
 
 machine span_in_bounds(
@@ -142,7 +144,7 @@ machine span_in_bounds(
     span_len: u64,
     limit: u64
 ) -> bool8 {
-    match start <= limit {
+    transition start <= limit {
         true -> span_len <= limit - start,
         _ -> false
     }
@@ -250,14 +252,15 @@ machine fill_identity_order(
     slot_index: u64
 )
     requires slot_index <= item_count
-    terminates by item_count - slot_index {
-    transition slot_index < item_count && slot_index < order.length {
+    terminates by item_count - slot_index
+{
+    match slot_index < item_count && slot_index < order.length {
         true -> {
             order[slot_index] = slot_index;
             fill_identity_order(order, item_count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine collect_output_stages_loop(
@@ -267,8 +270,9 @@ machine collect_output_stages_loop(
     stage_count: @mutable u64
 )
     requires plan_index <= plans.length
-    terminates by plans.length - plan_index {
-    transition plan_index < plans.length {
+    terminates by plans.length - plan_index
+{
+    match plan_index < plans.length {
         true -> {
             let stage: StagePlanRecord = plans[plan_index];
             match stage.owner != stage.serial {
@@ -287,7 +291,7 @@ machine collect_output_stages_loop(
             collect_output_stages_loop(plans, plan_index + 1u64, stage_order, stage_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine stage_less_than(
@@ -295,7 +299,7 @@ machine stage_less_than(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match left_index < plans.length && right_index < plans.length {
+    transition left_index < plans.length && right_index < plans.length {
         true -> plans[left_index].serial < plans[right_index].serial,
         _ -> false
     }
@@ -306,14 +310,15 @@ machine stage_order_lt(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match stage_less_than(plans, left_index, right_index) {
+    let outcome: bool8 = match stage_less_than(plans, left_index, right_index) {
         true -> true,
         false ->
             match stage_less_than(plans, right_index, left_index) {
                 true -> false,
                 false -> left_index < right_index
             }
-    }
+    };
+    outcome
 }
 
 machine stage_order_is_sorted_loop(
@@ -324,15 +329,17 @@ machine stage_order_is_sorted_loop(
 ) -> bool8
     requires count <= stage_order.length
     requires index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match stage_less_than(plans, stage_order[index], stage_order[index - 1u64]) {
                 true -> false,
                 false -> stage_order_is_sorted_loop(plans, stage_order, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine stage_order_sift_down(
@@ -343,9 +350,10 @@ machine stage_order_sift_down(
 )
     requires heap_size <= stage_order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -360,7 +368,7 @@ machine stage_order_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && stage_order_lt(plans, stage_order[root_index], stage_order[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && stage_order_lt(plans, stage_order[root_index], stage_order[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_stage: u64 = stage_order[root_index];
@@ -370,7 +378,7 @@ machine stage_order_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine stage_order_heapify_loop(
@@ -381,7 +389,8 @@ machine stage_order_heapify_loop(
 )
     requires heap_size <= stage_order.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -389,7 +398,7 @@ machine stage_order_heapify_loop(
             stage_order_sift_down(plans, stage_order, heap_size, root_index);
             stage_order_heapify_loop(plans, stage_order, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine stage_order_extract_loop(
@@ -398,7 +407,8 @@ machine stage_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= stage_order.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -409,7 +419,7 @@ machine stage_order_extract_loop(
             stage_order_sift_down(plans, stage_order, last_index, 0u64);
             stage_order_extract_loop(plans, stage_order, last_index)
         }
-    }
+    };
 }
 
 machine sort_stage_order_loop(
@@ -418,7 +428,8 @@ machine sort_stage_order_loop(
     stage_count: u64,
     slot_index: u64
 )
-    requires slot_index <= stage_count {
+    requires slot_index <= stage_count
+{
     let count: u64 = match stage_count <= stage_order.length {
         true -> stage_count,
         false -> stage_order.length
@@ -433,7 +444,7 @@ machine sort_stage_order_loop(
                     stage_order_extract_loop(plans, stage_order, count);
                 }
             }
-    }
+    };
 }
 
 machine output_obs_less_than(
@@ -441,7 +452,7 @@ machine output_obs_less_than(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match left_index < outputs.length && right_index < outputs.length {
+    let outcome: bool8 = match left_index < outputs.length && right_index < outputs.length {
         true -> {
             let left: FunctionObservationRecord = outputs[left_index];
             let right: FunctionObservationRecord = outputs[right_index];
@@ -451,7 +462,8 @@ machine output_obs_less_than(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine output_order_lt(
@@ -459,14 +471,15 @@ machine output_order_lt(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match output_obs_less_than(outputs, left_index, right_index) {
+    let outcome: bool8 = match output_obs_less_than(outputs, left_index, right_index) {
         true -> true,
         false ->
             match output_obs_less_than(outputs, right_index, left_index) {
                 true -> false,
                 false -> left_index < right_index
             }
-    }
+    };
+    outcome
 }
 
 machine output_order_is_sorted_loop(
@@ -477,15 +490,17 @@ machine output_order_is_sorted_loop(
 ) -> bool8
     requires count <= output_order.length
     requires index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match output_obs_less_than(outputs, output_order[index], output_order[index - 1u64]) {
                 true -> false,
                 false -> output_order_is_sorted_loop(outputs, output_order, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine output_order_sift_down(
@@ -496,9 +511,10 @@ machine output_order_sift_down(
 )
     requires heap_len <= output_order.length
     requires root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -513,7 +529,7 @@ machine output_order_sift_down(
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && output_order_lt(outputs, output_order[root], output_order[best]) {
+            match best > root && heap_len - best < heap_len - root && output_order_lt(outputs, output_order[root], output_order[best]) {
                 true -> {
                     let saved: u64 = output_order[root];
                     output_order[root] = output_order[best];
@@ -523,7 +539,7 @@ machine output_order_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine output_order_heapify_loop(
@@ -534,7 +550,8 @@ machine output_order_heapify_loop(
 )
     requires heap_len <= output_order.length
     requires next_root <= heap_len
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -542,7 +559,7 @@ machine output_order_heapify_loop(
             output_order_sift_down(outputs, output_order, heap_len, root);
             output_order_heapify_loop(outputs, output_order, heap_len, root)
         }
-    }
+    };
 }
 
 machine output_order_extract_loop(
@@ -551,7 +568,8 @@ machine output_order_extract_loop(
     heap_len: u64
 )
     requires heap_len <= output_order.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -562,7 +580,7 @@ machine output_order_extract_loop(
             output_order_sift_down(outputs, output_order, last, 0u64);
             output_order_extract_loop(outputs, output_order, last)
         }
-    }
+    };
 }
 
 machine sort_output_order_loop(
@@ -571,7 +589,8 @@ machine sort_output_order_loop(
     output_count: u64,
     slot_index: u64
 )
-    requires slot_index <= output_count {
+    requires slot_index <= output_count
+{
     let count: u64 = match output_count <= output_order.length {
         true -> output_count,
         false -> output_order.length
@@ -586,7 +605,7 @@ machine sort_output_order_loop(
                     output_order_extract_loop(outputs, output_order, count);
                 }
             }
-    }
+    };
 }
 
 machine collect_stage_visits_loop(
@@ -597,8 +616,9 @@ machine collect_stage_visits_loop(
     visit_count: @mutable u64
 )
     requires visit_index <= visits.length
-    terminates by visits.length - visit_index {
-    transition visit_index < visits.length {
+    terminates by visits.length - visit_index
+{
+    match visit_index < visits.length {
         true -> {
             let visit: FunctionObservationRecord = visits[visit_index];
             match visit.target_index == stage.target_index && stage.owner < visit.serial && visit.serial < stage.serial {
@@ -617,7 +637,7 @@ machine collect_stage_visits_loop(
             collect_stage_visits_loop(visits, visit_index + 1u64, stage, visit_order, visit_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine find_latest_prior_visit_loop(
@@ -631,8 +651,9 @@ machine find_latest_prior_visit_loop(
     best_visit_index: u64
 ) -> u64
     requires slot_index <= visit_count
-    terminates by visit_count - slot_index {
-    match slot_index < visit_count && slot_index < visit_order.length {
+    terminates by visit_count - slot_index
+{
+    let outcome: u64 = match slot_index < visit_count && slot_index < visit_order.length {
         false ->
             match best_found {
                 true -> best_visit_index,
@@ -672,7 +693,8 @@ machine find_latest_prior_visit_loop(
                     find_latest_prior_visit_loop(visits, visit_order, visit_count, machine_id, slot_index + 1u64, best_found, best_serial, best_visit_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_observation_slots_loop(
@@ -685,12 +707,13 @@ machine compare_observation_slots_loop(
     totals: @mutable FinalAuditTotals
 )
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index < slot_count && !totals.word_mismatch {
+    terminates by slot_count - slot_index
+{
+    match slot_index < slot_count && !totals.word_mismatch {
         true -> {
             let before_pos: u64 = index_in_bounds(before_start, slot_index, visit_values.length);
             let after_pos: u64 = index_in_bounds(after_start, slot_index, output_values.length);
-            transition before_pos < visit_values.length && after_pos < output_values.length {
+            match before_pos < visit_values.length && after_pos < output_values.length {
                 true -> {
                     compare_scalar_observation(totals, visit_values[before_pos], output_values[after_pos]);
                     compare_observation_slots_loop(visit_values, output_values, before_start, after_start, slot_count, slot_index + 1u64, totals)
@@ -699,7 +722,7 @@ machine compare_observation_slots_loop(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine check_stage_output_rows_loop(
@@ -717,8 +740,9 @@ machine check_stage_output_rows_loop(
     checked_functions: @mutable u64
 ) -> u8
     requires offset <= stage.function_count
-    terminates by stage.function_count - offset {
-    match offset < stage.function_count {
+    terminates by stage.function_count - offset
+{
+    let outcome: u8 = match offset < stage.function_count {
         false -> AUDIT_STATUS_OK,
         true -> {
             let order_pos: u64 = index_in_bounds(group_start, offset, output_order.length);
@@ -806,7 +830,8 @@ machine check_stage_output_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reconcile_stages_loop(
@@ -825,8 +850,9 @@ machine reconcile_stages_loop(
     checked_functions: @mutable u64
 ) -> u8
     requires stage_slot <= stage_count
-    terminates by stage_count - stage_slot {
-    match stage_slot < stage_count && stage_slot < stage_order.length {
+    terminates by stage_count - stage_slot
+{
+    let outcome: u8 = match stage_slot < stage_count && stage_slot < stage_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let plan_index: u64 = stage_order[stage_slot];
@@ -880,7 +906,8 @@ machine reconcile_stages_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `outputs.rs::Audit::finish`.
@@ -897,7 +924,7 @@ public machine reconcile_final_outputs_slice(
     visit_order: @mutable [u64]
 ) -> FinalAuditResult {
     mutable totals: FinalAuditTotals = empty_final_totals();
-    match plans.length > stage_order.length || visits.length > visit_order.length || outputs.length > output_order.length {
+    let outcome: FinalAuditResult = match plans.length > stage_order.length || visits.length > visit_order.length || outputs.length > output_order.length {
         true -> FinalAuditResult {
                 status: AUDIT_STATUS_CAPACITY_EXCEEDED,
                 checked_functions: 0u64,
@@ -950,7 +977,8 @@ public machine reconcile_final_outputs_slice(
                 totals: totals
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- Call-origin & inline-path reconciliation (`origins.rs`) ----------
@@ -959,42 +987,45 @@ machine cmp_u64(
     left: u64,
     right: u64
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u32(
     left: u32,
     right: u32
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u8(
     left: u8,
     right: u8
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine compare_hop_slices_loop(
@@ -1007,8 +1038,9 @@ machine compare_hop_slices_loop(
     hop_offset: u64
 ) -> i8
     requires hop_offset <= len_a
-    terminates by len_a - hop_offset {
-    match hop_offset < len_a && hop_offset < len_b {
+    terminates by len_a - hop_offset
+{
+    let outcome: i8 = match hop_offset < len_a && hop_offset < len_b {
         false -> cmp_u64(len_a, len_b),
         true -> {
             let pos_a: u64 = index_in_bounds(start_a, hop_offset, hops_a.length);
@@ -1032,7 +1064,8 @@ machine compare_hop_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hop_slice_is_prefix_loop(
@@ -1044,8 +1077,9 @@ machine hop_slice_is_prefix_loop(
     hop_offset: u64
 ) -> bool8
     requires hop_offset <= prefix_len
-    terminates by prefix_len - hop_offset {
-    match prefix_len > full_len {
+    terminates by prefix_len - hop_offset
+{
+    let outcome: bool8 = match prefix_len > full_len {
         true -> false,
         false ->
             match hop_offset < prefix_len {
@@ -1066,7 +1100,8 @@ machine hop_slice_is_prefix_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_contract_origin(
@@ -1076,7 +1111,7 @@ machine compare_contract_origin(
     right_hops: @[InlineHop]
 ) -> i8 {
     let key: i8 = cmp_u8(left.root_site_kind, right.root_site_kind);
-    match key != 0i8 {
+    let outcome: i8 = match key != 0i8 {
         true -> key,
         false -> {
             let offset: i8 = cmp_u64(left.root_owner_id, right.root_owner_id);
@@ -1091,7 +1126,8 @@ machine compare_contract_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contract_less_than(
@@ -1100,7 +1136,7 @@ machine contract_less_than(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match left_index < contracts.length && right_index < contracts.length {
+    let outcome: bool8 = match left_index < contracts.length && right_index < contracts.length {
         true -> {
             let left: ContractRecord = contracts[left_index];
             let right: ContractRecord = contracts[right_index];
@@ -1117,7 +1153,8 @@ machine contract_less_than(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine contract_order_lt(
@@ -1126,14 +1163,15 @@ machine contract_order_lt(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match contract_less_than(contracts, hops, left_index, right_index) {
+    let outcome: bool8 = match contract_less_than(contracts, hops, left_index, right_index) {
         true -> true,
         false ->
             match contract_less_than(contracts, hops, right_index, left_index) {
                 true -> false,
                 false -> left_index < right_index
             }
-    }
+    };
+    outcome
 }
 
 machine contract_order_is_sorted_loop(
@@ -1145,15 +1183,17 @@ machine contract_order_is_sorted_loop(
 ) -> bool8
     requires count <= order.length
     requires index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match contract_less_than(contracts, hops, order[index], order[index - 1u64]) {
                 true -> false,
                 false -> contract_order_is_sorted_loop(contracts, hops, order, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contract_order_sift_down(
@@ -1165,9 +1205,10 @@ machine contract_order_sift_down(
 )
     requires heap_size <= order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -1182,7 +1223,7 @@ machine contract_order_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && contract_order_lt(contracts, hops, order[root_index], order[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && contract_order_lt(contracts, hops, order[root_index], order[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_order: u64 = order[root_index];
@@ -1192,7 +1233,7 @@ machine contract_order_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine contract_order_heapify_loop(
@@ -1204,7 +1245,8 @@ machine contract_order_heapify_loop(
 )
     requires heap_size <= order.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1212,7 +1254,7 @@ machine contract_order_heapify_loop(
             contract_order_sift_down(contracts, hops, order, heap_size, root_index);
             contract_order_heapify_loop(contracts, hops, order, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine contract_order_extract_loop(
@@ -1222,7 +1264,8 @@ machine contract_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= order.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1233,7 +1276,7 @@ machine contract_order_extract_loop(
             contract_order_sift_down(contracts, hops, order, last_index, 0u64);
             contract_order_extract_loop(contracts, hops, order, last_index)
         }
-    }
+    };
 }
 
 machine sort_contract_order_loop(
@@ -1243,7 +1286,8 @@ machine sort_contract_order_loop(
     count: u64,
     slot_index: u64
 )
-    requires slot_index <= count {
+    requires slot_index <= count
+{
     let total_count: u64 = match count <= order.length {
         true -> count,
         false -> order.length
@@ -1258,7 +1302,7 @@ machine sort_contract_order_loop(
                     contract_order_extract_loop(contracts, hops, order, total_count);
                 }
             }
-    }
+    };
 }
 
 machine check_contract_spans_loop(
@@ -1268,8 +1312,9 @@ machine check_contract_spans_loop(
     contract_index: u64
 ) -> u8
     requires contract_index <= contracts.length
-    terminates by contracts.length - contract_index {
-    match contract_index < contracts.length {
+    terminates by contracts.length - contract_index
+{
+    let outcome: u8 = match contract_index < contracts.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let row: ContractRecord = contracts[contract_index];
@@ -1282,7 +1327,8 @@ machine check_contract_spans_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `origins.rs::sort_unique` adjacent prefix-overlap check.
@@ -1294,8 +1340,9 @@ machine check_disjoint_adjacent_loop(
     slot_index: u64
 ) -> u8
     requires slot_index <= count
-    terminates by count - slot_index {
-    match count > 1u64 && slot_index < count - 1u64 && slot_index + 1u64 < order.length {
+    terminates by count - slot_index
+{
+    let outcome: u8 = match count > 1u64 && slot_index < count - 1u64 && slot_index + 1u64 < order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let left_index: u64 = order[slot_index];
@@ -1314,7 +1361,8 @@ machine check_disjoint_adjacent_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_contract_paths_disjoint(
@@ -1323,7 +1371,7 @@ public machine validate_contract_paths_disjoint(
     require_empty_path: bool8,
     order_out: @mutable [u64]
 ) -> u8 {
-    match contracts.length > order_out.length {
+    let outcome: u8 = match contracts.length > order_out.length {
         true -> AUDIT_STATUS_CAPACITY_EXCEEDED,
         false -> {
             let span_status: u8 = check_contract_spans_loop(contracts, hops.length, require_empty_path, 0u64);
@@ -1341,7 +1389,8 @@ public machine validate_contract_paths_disjoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_input_contract_binary_loop(
@@ -1356,8 +1405,9 @@ machine find_input_contract_binary_loop(
     remaining_span: u64
 ) -> u64
     requires low_index <= inputs.length && remaining_span <= inputs.length - low_index
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> inputs.length,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -1433,7 +1483,8 @@ machine find_input_contract_binary_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_inline_hops_loop(
@@ -1449,8 +1500,9 @@ machine walk_inline_hops_loop(
     expected_hi: u64
 ) -> u8
     requires hop_offset <= path_len
-    terminates by path_len - hop_offset {
-    match current_source_index < inputs.length {
+    terminates by path_len - hop_offset
+{
+    let outcome: u8 = match current_source_index < inputs.length {
         false -> AUDIT_STATUS_MISSING_SOURCE_CONTRACT,
         true -> {
             let source: ContractRecord = inputs[current_source_index];
@@ -1499,7 +1551,8 @@ machine walk_inline_hops_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `origins.rs::Contract::check_source`.
@@ -1545,8 +1598,9 @@ machine contract_range_lower_bound(
 ) -> u64
     requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -1582,7 +1636,8 @@ machine contract_range_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contract_range_upper_bound(
@@ -1595,8 +1650,9 @@ machine contract_range_upper_bound(
 ) -> u64
     requires low_index <= contracts.length && remaining_span <= contracts.length - low_index
     ensures result <= contracts.length
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -1632,7 +1688,8 @@ machine contract_range_upper_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_visit_contracts_range_loop(
@@ -1649,8 +1706,9 @@ machine check_visit_contracts_range_loop(
     hop_count: @mutable u64
 ) -> u8
     requires cursor <= end_pos
-    terminates by end_pos - cursor {
-    match cursor < end_pos && cursor < visit_order.length {
+    terminates by end_pos - cursor
+{
+    let outcome: u8 = match cursor < end_pos && cursor < visit_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let row_index: u64 = visit_order[cursor];
@@ -1706,7 +1764,8 @@ machine check_visit_contracts_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_last_visit_to_output_loop(
@@ -1723,8 +1782,9 @@ machine compare_last_visit_to_output_loop(
     published_count: @mutable u64
 ) -> u8
     requires offset <= pair_count
-    terminates by pair_count - offset {
-    match offset < pair_count {
+    terminates by pair_count - offset
+{
+    let outcome: u8 = match offset < pair_count {
         false -> AUDIT_STATUS_OK,
         true -> {
             let b_ord: u64 = index_in_bounds(before_start, offset, visit_order.length);
@@ -1781,7 +1841,8 @@ machine compare_last_visit_to_output_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_stage_passes_loop(
@@ -1793,8 +1854,9 @@ machine collect_stage_passes_loop(
     pass_count: @mutable u64
 )
     requires pass_index <= passes.length
-    terminates by passes.length - pass_index {
-    transition pass_index < passes.length {
+    terminates by passes.length - pass_index
+{
+    match pass_index < passes.length {
         true -> {
             let pass_row: VisitPassRecord = passes[pass_index];
             match pass_row.target_index == input_stage.target_index && input_stage.serial < pass_row.serial && pass_row.serial < output_stage.serial {
@@ -1813,7 +1875,7 @@ machine collect_stage_passes_loop(
             collect_stage_passes_loop(passes, pass_index + 1u64, input_stage, output_stage, pass_order, pass_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine pass_less_than(
@@ -1821,7 +1883,7 @@ machine pass_less_than(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match left_index < passes.length && right_index < passes.length {
+    let outcome: bool8 = match left_index < passes.length && right_index < passes.length {
         true -> {
             let left: VisitPassRecord = passes[left_index];
             let right: VisitPassRecord = passes[right_index];
@@ -1831,7 +1893,8 @@ machine pass_less_than(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine pass_order_lt(
@@ -1839,14 +1902,15 @@ machine pass_order_lt(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    match pass_less_than(passes, left_index, right_index) {
+    let outcome: bool8 = match pass_less_than(passes, left_index, right_index) {
         true -> true,
         false ->
             match pass_less_than(passes, right_index, left_index) {
                 true -> false,
                 false -> left_index < right_index
             }
-    }
+    };
+    outcome
 }
 
 machine pass_order_is_sorted_loop(
@@ -1857,15 +1921,17 @@ machine pass_order_is_sorted_loop(
 ) -> bool8
     requires count <= pass_order.length
     requires index > 0u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match pass_less_than(passes, pass_order[index], pass_order[index - 1u64]) {
                 true -> false,
                 false -> pass_order_is_sorted_loop(passes, pass_order, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine pass_order_sift_down(
@@ -1876,9 +1942,10 @@ machine pass_order_sift_down(
 )
     requires heap_size <= pass_order.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -1893,7 +1960,7 @@ machine pass_order_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && pass_order_lt(passes, pass_order[root_index], pass_order[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && pass_order_lt(passes, pass_order[root_index], pass_order[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_pass: u64 = pass_order[root_index];
@@ -1903,7 +1970,7 @@ machine pass_order_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine pass_order_heapify_loop(
@@ -1914,7 +1981,8 @@ machine pass_order_heapify_loop(
 )
     requires heap_size <= pass_order.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1922,7 +1990,7 @@ machine pass_order_heapify_loop(
             pass_order_sift_down(passes, pass_order, heap_size, root_index);
             pass_order_heapify_loop(passes, pass_order, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine pass_order_extract_loop(
@@ -1931,7 +1999,8 @@ machine pass_order_extract_loop(
     heap_size: u64
 )
     requires heap_size <= pass_order.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -1942,7 +2011,7 @@ machine pass_order_extract_loop(
             pass_order_sift_down(passes, pass_order, last_index, 0u64);
             pass_order_extract_loop(passes, pass_order, last_index)
         }
-    }
+    };
 }
 
 machine sort_pass_order_loop(
@@ -1951,7 +2020,8 @@ machine sort_pass_order_loop(
     pass_count: u64,
     slot_index: u64
 )
-    requires slot_index <= pass_count {
+    requires slot_index <= pass_count
+{
     let count: u64 = match pass_count <= pass_order.length {
         true -> pass_count,
         false -> pass_order.length
@@ -1966,7 +2036,7 @@ machine sort_pass_order_loop(
                     pass_order_extract_loop(passes, pass_order, count);
                 }
             }
-    }
+    };
 }
 
 machine process_stage_passes_loop(
@@ -1990,8 +2060,9 @@ machine process_stage_passes_loop(
     published_count: @mutable u64
 ) -> u8
     requires pass_slot <= pass_count
-    terminates by pass_count - pass_slot {
-    match pass_slot < pass_count && pass_slot < pass_order.length {
+    terminates by pass_count - pass_slot
+{
+    let outcome: u8 = match pass_slot < pass_count && pass_slot < pass_order.length {
         false -> AUDIT_STATUS_OK,
         true -> {
             let pass_index: u64 = pass_order[pass_slot];
@@ -2107,7 +2178,8 @@ machine process_stage_passes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reconcile_origin_pairs_loop(
@@ -2129,8 +2201,9 @@ machine reconcile_origin_pairs_loop(
     pass_order: @mutable [u64]
 ) -> u8
     requires pair_slot <= plans.length
-    terminates by plans.length - pair_slot {
-    match plans.length >= 2u64 && pair_slot <= plans.length - 2u64 {
+    terminates by plans.length - pair_slot
+{
+    let outcome: u8 = match plans.length >= 2u64 && pair_slot <= plans.length - 2u64 {
         false -> AUDIT_STATUS_OK,
         true -> {
             let input_stage: StagePlanRecord = plans[pair_slot];
@@ -2186,7 +2259,8 @@ machine reconcile_origin_pairs_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `origins.rs::Audit::finish`.
@@ -2206,7 +2280,7 @@ public machine reconcile_visit_and_output_contracts_slice(
     output_contract_order: @mutable [u64],
     pass_order: @mutable [u64]
 ) -> OriginAuditResult {
-    match plans.length % 2u64 != 0u64 {
+    let outcome: OriginAuditResult = match plans.length % 2u64 != 0u64 {
         true -> OriginAuditResult {
                 status: AUDIT_STATUS_STAGE_COUNT_MISMATCH,
                 visited_count: 0u64,
@@ -2306,5 +2380,6 @@ public machine reconcile_visit_and_output_contracts_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

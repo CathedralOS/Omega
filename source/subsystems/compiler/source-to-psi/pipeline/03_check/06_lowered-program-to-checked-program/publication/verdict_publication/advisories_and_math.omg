@@ -46,15 +46,17 @@ machine count_trailing_notes(
     accumulator: u64
 ) -> u64
     requires index <= part.length && accumulator <= index
-    terminates by part.length - index {
-    match index < part.length {
+    terminates by part.length - index
+{
+    let outcome: u64 = match index < part.length {
         false -> accumulator,
         true ->
             match part[index].severity == SEV_NOTE {
                 false -> accumulator,
                 true -> count_trailing_notes(part, index + 1u64, accumulator + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine window_matches_group(
@@ -68,15 +70,17 @@ machine window_matches_group(
     requires out_start <= out.length && group_len <= out.length - out_start
     requires part_start <= part.length && group_len <= part.length - part_start
     requires offset <= group_len
-    terminates by group_len - offset {
-    match offset < group_len {
+    terminates by group_len - offset
+{
+    let outcome: bool8 = match offset < group_len {
         false -> true,
         true ->
             match diag_equal(out[out_start + offset], part[part_start + offset]) {
                 false -> false,
                 true -> window_matches_group(out, out_start, part, part_start, group_len, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine group_already_listed(
@@ -90,8 +94,9 @@ machine group_already_listed(
     requires out_len <= out.length
     requires part_start <= part.length && group_len <= part.length - part_start
     requires scan_pos <= out_len
-    terminates by out_len - scan_pos {
-    match group_len <= out_len && scan_pos <= out_len - group_len && group_len <= out.length - scan_pos {
+    terminates by out_len - scan_pos
+{
+    let outcome: bool8 = match group_len <= out_len && scan_pos <= out_len - group_len && group_len <= out.length - scan_pos {
         false -> false,
         true ->
             match window_matches_group(out, scan_pos, part, part_start, group_len, 0u64) {
@@ -102,7 +107,8 @@ machine group_already_listed(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_group_into_out(
@@ -116,14 +122,16 @@ machine copy_group_into_out(
     requires part_start <= part.length && group_len <= part.length - part_start
     requires out_start <= out.length && group_len <= out.length - out_start
     requires offset <= group_len
-    terminates by group_len - offset {
-    match offset < group_len {
+    terminates by group_len - offset
+{
+    let outcome: u64 = match offset < group_len {
         false -> out_start + group_len,
         true -> {
             out[out_start + offset] = part[part_start + offset];
             copy_group_into_out(part, part_start, group_len, out, out_start, offset + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `advisories.rs::aggregate` for one part appended into `out[0..out_len]`.
@@ -134,7 +142,7 @@ public machine append_part_advisories(
     out: @mutable [DiagnosticSummary],
     out_len: u64
 ) -> u64 {
-    match out_len <= out.length {
+    transition out_len <= out.length {
         false -> out_len,
         true -> append_part_advisories_step(part, 0u64, out, out_len)
     }
@@ -147,8 +155,9 @@ machine append_part_advisories_step(
     out_len: u64
 ) -> u64
     requires position <= part.length && out_len <= out.length
-    terminates by part.length - position {
-    match position < part.length {
+    terminates by part.length - position
+{
+    let outcome: u64 = match position < part.length {
         false -> out_len,
         true -> {
             let notes: u64 = count_trailing_notes(part, position + 1u64, 0u64);
@@ -172,7 +181,8 @@ machine append_part_advisories_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `publication.rs:307-315` rejection diagnostic deduplication:
@@ -193,8 +203,9 @@ machine has_span_msg_in_prefix(
     index: u64
 ) -> bool8
     requires out_len <= out.length && index <= out_len
-    terminates by out_len - index {
-    match index < out_len {
+    terminates by out_len - index
+{
+    let outcome: bool8 = match index < out_len {
         false -> false,
         true -> {
             let depth: DiagnosticSummary = out[index];
@@ -203,7 +214,8 @@ machine has_span_msg_in_prefix(
                 false -> has_span_msg_in_prefix(out, out_len, span_id, message_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dedup_rejection_step(
@@ -213,8 +225,9 @@ machine dedup_rejection_step(
     out_len: u64
 ) -> u64
     requires index <= input.length && out_len <= out.length
-    terminates by input.length - index {
-    match index < input.length {
+    terminates by input.length - index
+{
+    let outcome: u64 = match index < input.length {
         false -> out_len,
         true -> {
             let depth: DiagnosticSummary = input[index];
@@ -227,7 +240,8 @@ machine dedup_rejection_step(
                 false -> dedup_rejection_step(input, index + 1u64, out, out_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematics.rs::publish`: merges judged carriers into sorted
@@ -238,7 +252,8 @@ public machine publish_mathematical_carriers(
     table: @mutable [MathCarrierRow],
     cur_len: u64
 ) -> MathPublishResult
-    requires cur_len <= table.length {
+    requires cur_len <= table.length
+{
     publish_math_step(judged, 0u64, table, cur_len)
 }
 
@@ -249,8 +264,9 @@ machine find_carrier_insert_pos(
     type_identity: u64
 ) -> u64
     requires lo <= hi && hi <= table.length
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -264,7 +280,8 @@ machine find_carrier_insert_pos(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_carriers_right(
@@ -273,14 +290,16 @@ machine shift_carriers_right(
     write_idx: u64
 ) -> u64
     requires position <= write_idx && write_idx < table.length
-    terminates by write_idx - position {
-    match write_idx > position {
+    terminates by write_idx - position
+{
+    let outcome: u64 = match write_idx > position {
         false -> position,
         true -> {
             table[write_idx] = table[write_idx - 1u64];
             shift_carriers_right(table, position, write_idx - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine publish_math_step(
@@ -290,8 +309,9 @@ machine publish_math_step(
     cur_len: u64
 ) -> MathPublishResult
     requires index <= judged.length && cur_len <= table.length
-    terminates by judged.length - index {
-    match index < judged.length {
+    terminates by judged.length - index
+{
+    let outcome: MathPublishResult = match index < judged.length {
         false -> MathPublishResult { status: MATH_OK, total_len: cur_len },
         true -> {
             let row: MathCarrierRow = judged[index];
@@ -334,5 +354,6 @@ machine publish_math_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }

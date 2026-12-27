@@ -218,7 +218,7 @@ public machine lookup_hosted_builtin_settlement(
     execution_tag: u8,
     realization_matches: bool8
 ) -> HostedBuiltinCatalogEntry {
-    match is_compiler_builtin && realization_matches {
+    let outcome: HostedBuiltinCatalogEntry = match is_compiler_builtin && realization_matches {
         false -> HostedBuiltinCatalogEntry {
                 kind: HOSTED_BUILTIN_NONE,
                 identity_tag_0: 0u8,
@@ -242,14 +242,15 @@ public machine lookup_hosted_builtin_settlement(
                         identity_tag_1: 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `process_exit_argument_destination`.
 public machine process_exit_argument_destination(
     architecture: u8
 ) -> u8 {
-    match architecture {
+    transition architecture {
         1u8 -> DEST_REG_AARCH64_X0,
         2u8 -> DEST_REG_X86_RDI,
         _ -> DEST_REG_NONE
@@ -264,7 +265,7 @@ public machine signed_immediate_fits_declared(
     width_bits: u16,
     value: i64
 ) -> bool8 {
-    match is_signed_integer && has_known_width {
+    let outcome: bool8 = match is_signed_integer && has_known_width {
         false -> false,
         true ->
             match width_bits {
@@ -275,7 +276,8 @@ public machine signed_immediate_fits_declared(
                 128u16 -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `bind_scalar_form` across a hosted builtin's closed `scalar_forms`.
@@ -284,7 +286,7 @@ public machine bind_hosted_scalar_form(
     architecture: u8,
     input: HostedScalarBindingInput
 ) -> u8 {
-    match builtin_kind == HOSTED_BUILTIN_EXIT_PROCESS_I32 {
+    let outcome: u8 = match builtin_kind == HOSTED_BUILTIN_EXIT_PROCESS_I32 {
         true -> {
             let expected_dest: u8 = process_exit_argument_destination(architecture);
             let imm_ok: bool8 = input.immediate_count == 1u64 && input.runtime_count == 0u64 && input.imm_is_signed_integer && input.imm_has_known_width
@@ -315,7 +317,8 @@ public machine bind_hosted_scalar_form(
                     },
                 false -> BOUND_SCALAR_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_range_eq_loop(
@@ -329,15 +332,17 @@ machine bytes_range_eq_loop(
     requires a_off <= left_slice.length && byte_length <= left_slice.length - a_off
     requires b_off <= bytes.length && byte_length <= bytes.length - b_off
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
                 true -> bytes_range_eq_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine text_relocation_intersects_loop(
@@ -347,8 +352,9 @@ machine text_relocation_intersects_loop(
     index: u64
 ) -> bool8
     requires index <= relocs.length
-    terminates by relocs.length - index {
-    transition index < relocs.length {
+    terminates by relocs.length - index
+{
+    let outcome: bool8 = match index < relocs.length {
         false -> false,
         true -> {
             let range_value: TextRelocationSpan = relocs[index];
@@ -357,7 +363,8 @@ machine text_relocation_intersects_loop(
                 false -> text_relocation_intersects_loop(relocs, span_start, span_end, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hosted_builtin_result(
@@ -375,12 +382,13 @@ machine validate_hosted_builtin_span(
     final_image_bytes: @[u8],
     text_relocations: @[TextRelocationSpan]
 ) -> HostedBuiltinValidationResult
-    requires input.settlement_code_offset <= 18446744073709551615u64 - input.function_text_offset {
+    requires input.settlement_code_offset <= 18446744073709551615u64 - input.function_text_offset
+{
     let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
     let in_bounds: bool8 = input.settlement_code_offset <= function_bytes.length && input.byte_count <= function_bytes.length - input.settlement_code_offset
         && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
         && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
-    match {
+    let outcome: HostedBuiltinValidationResult = match {
         input.installed_text_offset != expected_obj_off -> hosted_builtin_result(HOSTED_CHILD_ERR_DETACHED_OBJECT_SPAN, bound),
         !in_bounds -> hosted_builtin_result(HOSTED_CHILD_ERR_BYTES_OUT_OF_BOUNDS, bound),
         _ -> {
@@ -412,7 +420,8 @@ machine validate_hosted_builtin_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `derive_hosted_builtin_child` validation gates 1:1.
@@ -423,7 +432,7 @@ public machine validate_hosted_builtin_child(
     final_image_bytes: @[u8],
     text_relocations: @[TextRelocationSpan]
 ) -> HostedBuiltinValidationResult {
-    match !hosted_builtin_supports_target(input.target) {
+    let outcome: HostedBuiltinValidationResult = match !hosted_builtin_supports_target(input.target) {
         true -> hosted_builtin_result(HOSTED_CHILD_ERR_TARGET_UNSUPPORTED, BOUND_SCALAR_NONE),
         false -> {
             let bound: u8 = bind_hosted_scalar_form(input.builtin_kind, input.target.architecture, input.scalar_input);
@@ -440,7 +449,8 @@ public machine validate_hosted_builtin_child(
                 _ -> validate_hosted_builtin_span(input, bound, function_bytes, object_text_bytes, final_image_bytes, text_relocations)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -509,7 +519,7 @@ public machine hash_internal_scalar_argument_source(
             |de|::dde_u64(enc, source.source_value);
             |de|::dde_u32(enc, source.instruction_index);
         }
-    }
+    };
 }
 
 // Mirrors `hashing::hash_call_site_owner`.
@@ -547,7 +557,7 @@ public machine hash_call_site_owner(
             };
             |de|::dde_byte(enc, role_tag);
         }
-    }
+    };
 }
 
 // Mirrors `settlement_identity::hash_internal_call_custody`.
@@ -596,7 +606,7 @@ public machine hosted_builtin_settlement_identity(
     |de|::dde_byte(enc, 1u8);
     |de|::dde_byte(enc, identity_tag_0);
     |de|::dde_byte(enc, identity_tag_1);
-    match !scalar_argument.is_present {
+    let outcome: SettlementIdentityResult = match !scalar_argument.is_present {
         true -> SettlementIdentityResult { status: SETTLEMENT_ID_OK, digest: |de|::dde_finish(enc) },
         false ->
             match scalar_argument.is_immediate {
@@ -619,7 +629,8 @@ public machine hosted_builtin_settlement_identity(
                     SettlementIdentityResult { status: SETTLEMENT_ID_OK, digest: |de|::dde_finish(enc) }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `settlement_identity::installed_provider_internal_call_identity`.

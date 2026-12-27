@@ -24,37 +24,44 @@ machine copy_tail(src: @[u64], dst: @mutable [u64], idx: u64)
     terminates by src.length - idx
 {
     transition idx < src.length {
-        true -> {
-            dst[idx] = src[idx];
-            copy_tail(src, dst, idx + 1u64)
-        },
+        true -> copy_tail_advance(src, dst, idx),
         false -> {}
     }
+
+    machine copy_tail_advance(src: @[u64], dst: @mutable [u64], idx: u64)
+    requires idx <= src.length, src.length <= dst.length
+    terminates by src.length - idx
+        requires idx < src.length {
+            dst[idx] = src[idx];
+            copy_tail(src, dst, idx + 1u64)
+        }
 }
 
 machine write_guarded_neg(page: @mutable [u64], used: u32, items: @[u64]) -> bool8
     requires (used as u64) <= page.length
 {
-    transition {
+    let outcome: bool8 = match {
         items.length > page.length - (used as u64) -> false,
         _ -> {
             copy_tail(items, @mutable page[(used as u64)..], 0u64);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine write_guarded_local(page: @mutable [u64], prefix: u64, items: @[u64]) -> bool8
     requires prefix <= page.length
 {
     let available: u64 = page.length - prefix;
-    match items.length <= available {
+    let outcome: bool8 = match items.length <= available {
         false -> false,
         true -> {
             copy_tail(items, @mutable page[prefix..], 0u64);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

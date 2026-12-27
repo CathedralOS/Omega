@@ -8,7 +8,8 @@ public trait CallableEnvelopesTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,14 +19,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_projected_and_named_invocation_paths()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|ce|::StructuralTypeDecl; 5] = [
         |ce|::StructuralTypeDecl {
             id: 1u64,
@@ -195,8 +198,9 @@ machine array_chain(
     index: u64
 )
     requires index <= path.length && path.length < types.length
-    terminates by path.length - index {
-    transition index < path.length {
+    terminates by path.length - index
+{
+    match index < path.length {
         false -> {},
         true -> {
             types[index] = |ce|::StructuralTypeDecl {
@@ -209,7 +213,7 @@ machine array_chain(
             path[index] = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, .. };
             array_chain(types, path, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_array_invocations(
@@ -246,7 +250,8 @@ machine validate_array_invocations(
 
 public machine test_validation_and_descriptor_projection_agree_on_long_paths()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|ce|::StructuralTypeDecl; 34] = zero_value::<[|ce|::StructuralTypeDecl; 34]>();
     mutable paths: [|ce|::PathStep; 34] = zero_value::<[|ce|::PathStep; 34]>();
     array_chain(@mutable types[..], @mutable paths[1u64..], 0u64);
@@ -361,7 +366,8 @@ machine validate_mixed_formals(
 
 public machine test_mixed_formal_positions()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let order: [u32; 7] = [
         |ce|::PARAM_SCALAR,
         |ce|::PARAM_STRUCTURAL,
@@ -420,7 +426,7 @@ machine wrote_premises(
     result: |ce|::ContractProgressPremises,
     expected: u64
 ) -> bool8 {
-    match result {
+    transition result {
         |ce|::ContractProgressPremises::Written { count } -> count == expected,
         _ -> false
     }
@@ -428,7 +434,8 @@ machine wrote_premises(
 
 public machine test_contract_progress_premises()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u64 = 4294967303u64;
     let order: [u32; 4] = [
         |ce|::PARAM_SCALAR,
@@ -503,7 +510,8 @@ machine convert_one(
 
 public machine test_invalid_contract_progress_subjects()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let steps: [|ce|::PathStep; 2] = [
         |ce|::PathStep { kind: |ce|::STEP_FIELD, id_or_name: 7u64, .. },
         |ce|::PathStep { kind: |ce|::STEP_CASE, id_or_name: 7u64, .. }
@@ -604,7 +612,8 @@ machine validate_premise(
 
 public machine test_callable_premise_carriers()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let case_id: u64 = 4294967306u64;
     let owner: |ce|::StructuralTypeDecl = |ce|::StructuralTypeDecl {
         id: 1u64,
@@ -705,7 +714,8 @@ machine validate_services(
 
 public machine test_service_membership()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordered: [u64; 4] = [1u64, 2u64, 7u64, 19u64];
     let shuffled: [u64; 4] = [19u64, 7u64, 1u64, 7u64];
     let reach: [u64; 3] = [1u64, 7u64, 19u64];
@@ -751,7 +761,8 @@ machine refine_services(
 
 public machine test_full_width_service_ids()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let low: u64 = 7u64;
     let high: u64 = 4294967303u64;
     let last: u64 = 18446744073709551615u64;
@@ -797,7 +808,8 @@ public machine test_full_width_service_ids()
 
 public machine test_validate_envelope_and_refinement()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|ce|::StructuralTypeDecl; 2] = [
         |ce|::StructuralTypeDecl {
             id: 1u64,
@@ -985,7 +997,8 @@ machine refine_paths(
 
 public machine test_refinement_requires_exact_invocation_paths()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let referent: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. };
     let indexed: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: 4294967303u64, .. };
     let steps: [|ce|::PathStep; 4] = [
@@ -1022,7 +1035,8 @@ public machine test_refinement_requires_exact_invocation_paths()
 
 public machine test_refinement_requires_exact_progress_paths()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u64 = 4294967303u64;
     let referent: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_REFERENT, .. };
     let indexed: |ce|::PathStep = |ce|::PathStep { kind: |ce|::STEP_FIXED_INDEX, index: high, .. };
@@ -1074,7 +1088,8 @@ public machine test_refinement_requires_exact_progress_paths()
 
 public machine test_sorted_and_unsorted_subset_refinement()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let req_services: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let sel_services_ok: [u64; 3] = [10u64, 30u64, 50u64];
     let sel_services_bad: [u64; 2] = [20u64, 35u64];
@@ -1163,7 +1178,8 @@ public machine test_sorted_and_unsorted_subset_refinement()
 
 public machine test_verify_termination_premises_subjects()
     satisfies CallableEnvelopesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let domains: [|ce|::StructuralDomainDecl; 2] = [
         |ce|::StructuralDomainDecl { id: 10u64, carrier: 1u64 },
         |ce|::StructuralDomainDecl { id: 20u64, carrier: 0u64 }

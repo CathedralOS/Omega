@@ -43,10 +43,11 @@ machine find_allocation_loop(
 ) -> OriginalAllocationResult
     requires row_len <= rows.length
     requires index <= row_len
-    terminates by row_len - index {
-    transition (index >= row_len) {
+    terminates by row_len - index
+{
+    let outcome: OriginalAllocationResult = match (index >= row_len) {
         true -> {
-            transition (competing) {
+            match (competing) {
                 true -> OriginalAllocationResult {
                         status: ALLOC_COMPETING,
                         depth: 0u64,
@@ -55,7 +56,7 @@ machine find_allocation_loop(
                         path_len: 0u64
                     },
                 false -> {
-                    transition (has_best) {
+                    match (has_best) {
                         true ->
                             OriginalAllocationResult {
                                 status: ALLOC_FOUND,
@@ -85,7 +86,7 @@ machine find_allocation_loop(
                 target_seg0,
                 target_seg1
             );
-            transition (!matches) {
+            match (!matches) {
                 true ->
                     find_allocation_loop(
                         rows,
@@ -103,7 +104,7 @@ machine find_allocation_loop(
                         competing
                     ),
                 false -> {
-                    transition (!has_best || row.path_len < best_path_len) {
+                    match (!has_best || row.path_len < best_path_len) {
                         true ->
                             find_allocation_loop(
                                 rows,
@@ -142,7 +143,8 @@ machine find_allocation_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalExecution::owned_allocation_at`.
@@ -154,6 +156,7 @@ public machine owned_allocation_at(
     target_seg0: u64,
     target_seg1: u64
 ) -> OriginalAllocationResult
-    requires row_len <= rows.length {
+    requires row_len <= rows.length
+{
     find_allocation_loop(rows, row_len, 0u64, target_id, target_len, target_seg0, target_seg1, false, 0u64, 0u64, 0u64, 0u64, false)
 }

@@ -104,20 +104,22 @@ public machine expr_span_start(
     tables: @|trees|::SyntaxTreeTables,
     expr_slot: u64
 ) -> u64 {
-    transition expr_slot < tables.expressions.spans.length {
+    let outcome: u64 = match expr_slot < tables.expressions.spans.length {
         true -> |exprs|::expr_spans_get(@tables.expressions, expr_slot).span.start as u64,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine expr_span_end(
     tables: @|trees|::SyntaxTreeTables,
     expr_slot: u64
 ) -> u64 {
-    transition expr_slot < tables.expressions.spans.length {
+    let outcome: u64 = match expr_slot < tables.expressions.spans.length {
         true -> |exprs|::expr_spans_get(@tables.expressions, expr_slot).span.end as u64,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public data ConstDeclEntry [copy] {
@@ -155,7 +157,7 @@ public machine is_synthetic_build_prelude_machine(
     symbol: u32
 ) -> bool8 {
     let slot: u64 = (symbol -| 1u32) as u64;
-    transition {
+    let outcome: bool8 = match {
         !|rside|::module_in_build_scope_get(resolved, 0) || resolved.build_plan == |rside|::SYMBOL_NONE -> false,
         symbol == |rside|::SYMBOL_NONE || slot >= |rside|::MAX_SYMBOLS || slot >= typed.sym_types.length -> false,
         |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MACHINE || |rside|::symbol_decl_index_get(resolved, slot) != |rside|::NO_ROOT_DECLARATION ->
@@ -169,7 +171,8 @@ public machine is_synthetic_build_prelude_machine(
                 parent_slot
             ) == |rside|::KIND_MODULE && |rside|::module_is_toolchain_get(resolved, parent_slot) && |rside|::module_in_build_scope_get(resolved, parent_slot))
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_build_prelude_spec(
@@ -179,11 +182,11 @@ public machine ensure_build_prelude_spec(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u32 {
     let existing: u32 = |pside|::find_monomorphic_spec(@prepared.specs, symbol);
-    transition existing != |pside|::SPEC_NONE {
+    let outcome: u32 = match existing != |pside|::SPEC_NONE {
         true -> existing,
         false -> {
             let slot: u64 = (symbol -| 1u32) as u64;
-            transition symbol == |rside|::SYMBOL_NONE || slot >= typed.sym_types.length {
+            match symbol == |rside|::SYMBOL_NONE || slot >= typed.sym_types.length {
                 true -> |pside|::SPEC_NONE,
                 false -> {
                     let fn_ty: u32 = |tside|::sym_types_get(typed, slot);
@@ -197,7 +200,8 @@ public machine ensure_build_prelude_spec(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Packed clients may start with only the original page allocation. Ensure
@@ -207,7 +211,7 @@ public machine ensure_page(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> bool8 {
     let count: u64 = expressions.count;
-    transition {
+    let outcome: bool8 = match {
         count > expressions.nodes.length || count > |tside|::PAGE_ROW_LIMIT -> false,
         count <= prepared.calls.length && count <= prepared.expr_const.length -> true,
         |pside|::ensure_expr_len(prepared, count) -> true,
@@ -215,7 +219,8 @@ public machine ensure_page(
             |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_CAPACITY, 0, 0, 0);
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_prep_expr(
@@ -229,11 +234,11 @@ public machine finish_prep_expr(
 ) {
     let arena_index: u32 = work.arena_index;
     let require_const: bool8 = work.require_const;
-    transition arena_index == 0u32 {
+    match arena_index == 0u32 {
         true -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
         false -> {
             let expr_slot: u64 = (arena_index - 1u32) as u64;
-            transition expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length
+            match expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length && expr_slot < tables.expressions.spans.length
                     && expr_slot < typed.expr_types.length && expr_slot < |tside|::PAGE_ROW_LIMIT && ensure_page(@tables.expressions, prepared) {
                 false -> |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32),
                 true -> {
@@ -709,7 +714,7 @@ public machine finish_prep_expr(
                 }
             }
         }
-    }
+    };
 }
 
 // Returns 0u8 when definitely non-constant leaf (no work pushed), 1u8 when
@@ -720,11 +725,11 @@ public machine push_fast_body_expr_status(
     handle: |rel|::PageHandle,
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 ) -> u8 {
-    transition handle.arena_index == 0u32 || !|pside|::is_ok(prepared) {
+    let outcome: u8 = match handle.arena_index == 0u32 || !|pside|::is_ok(prepared) {
         true -> 0u8,
         false -> {
             let expr_slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition ensure_page(@tables.expressions, prepared) && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length
+            match ensure_page(@tables.expressions, prepared) && expr_slot < tables.expressions.count && expr_slot < tables.expressions.nodes.length
                     && expr_slot < resolved.expr_syms.length && expr_slot < tables.expressions.spans.length && expr_slot < |tside|::PAGE_ROW_LIMIT {
                 false -> {
                     |pside|::record_refusal(prepared, |pside|::PREP_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32);
@@ -810,7 +815,8 @@ public machine push_fast_body_expr_status(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine seed_build_prelude_specs(

@@ -13,10 +13,10 @@ requires count >= 10 terminates?
 }
 
 machine main() crashes? Trap terminates? {
-    transition first(12, true) == 7 && second(12, true) == 2 {
+    match first(12, true) == 7 && second(12, true) == 2 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

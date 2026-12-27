@@ -57,12 +57,12 @@ public machine argument_table_copy_at(
     let arena_len: u64 = table.bytes_arena.length;
     let row_offset: u64 = argument_index *| 16u64;
     let end_off: u64 = row_offset +| 8u64;
-    transition spans_len <= spans_cap && arena_len <= arena_cap && spans_len >= 16u64 && row_offset <= spans_len - 16u64 && end_off <= spans_len - 8u64 {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match spans_len <= spans_cap && arena_len <= arena_cap && spans_len >= 16u64 && row_offset <= spans_len - 16u64 && end_off <= spans_len - 8u64 {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
         true -> {
             let start_offset: u64 = |buffer_lib|::read_u64_le(@spans_storage[0..spans_len], row_offset);
             let end_offset: u64 = |buffer_lib|::read_u64_le(@spans_storage[0..spans_len], end_off);
-            transition start_offset <= end_offset && end_offset <= arena_len {
+            match start_offset <= end_offset && end_offset <= arena_len {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move destination },
                 true -> {
                     mutable cleared: |buffer_lib|::ByteBuffer = move destination;
@@ -71,7 +71,8 @@ public machine argument_table_copy_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine argument_table_equals_at(
@@ -88,17 +89,18 @@ public machine argument_table_equals_at(
     let arena_len: u64 = table.bytes_arena.length;
     let row_offset: u64 = argument_index *| 16u64;
     let end_off: u64 = row_offset +| 8u64;
-    transition spans_len <= spans_cap && arena_len <= arena_cap && spans_len >= 16u64 && row_offset <= spans_len - 16u64 && end_off <= spans_len - 8u64 {
+    let outcome: bool8 = match spans_len <= spans_cap && arena_len <= arena_cap && spans_len >= 16u64 && row_offset <= spans_len - 16u64 && end_off <= spans_len - 8u64 {
         false -> false,
         true -> {
             let start_offset: u64 = |buffer_lib|::read_u64_le(@spans_storage[0..spans_len], row_offset);
             let end_offset: u64 = |buffer_lib|::read_u64_le(@spans_storage[0..spans_len], end_off);
-            transition start_offset <= end_offset && end_offset <= arena_len {
+            match start_offset <= end_offset && end_offset <= arena_len {
                 false -> false,
                 true -> |buffer_lib|::bytes_equal(@arena_storage[start_offset..end_offset], expected)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_all_arguments(
@@ -107,7 +109,7 @@ public machine collect_all_arguments(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(0u64) {
+    let outcome: ArgumentCollectOutcome = match |buffer_lib|::buffer_open(0u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
@@ -127,7 +129,8 @@ public machine collect_all_arguments(
                         |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_init } -> read_step(1u64, move arena_init, move spans_init, move scratch_init)
                     }
             }
-    }
+    };
+    outcome
 
     machine read_step(
         argument_index: u64,
@@ -139,8 +142,18 @@ public machine collect_all_arguments(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |process_lib|::read_argument_dynamic(argument_index, move scratch) {
-            |process_lib|::DynamicArgumentOutcome::End { buffer as kept_scratch } -> {
+        let selected_branch: |process_lib|::DynamicArgumentOutcome = |process_lib|::read_argument_dynamic(argument_index, move scratch);
+        transition selected_branch {
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept_scratch } -> read_step_finish(move bytes_arena, move spans_buffer, move kept_scratch),
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept_scratch } -> read_step_finish_2(move bytes_arena, move spans_buffer, move kept_scratch),
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as next_scratch } -> read_step_advance(argument_index, move bytes_arena, move spans_buffer, move next_scratch)
+        }
+
+        machine read_step_finish(bytes_arena: |buffer_lib|::ByteBuffer, spans_buffer: |buffer_lib|::ByteBuffer, kept_scratch: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move kept_scratch);
                 ArgumentCollectOutcome::Ok {
                     table: ArgumentTable {
@@ -148,8 +161,13 @@ public machine collect_all_arguments(
                         spans_buffer: move spans_buffer
                     }
                 }
-            },
-            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept_scratch } -> {
+            }
+
+        machine read_step_finish_2(bytes_arena: |buffer_lib|::ByteBuffer, spans_buffer: |buffer_lib|::ByteBuffer, kept_scratch: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move kept_scratch);
                 ArgumentCollectOutcome::Failed {
                     table: ArgumentTable {
@@ -157,15 +175,30 @@ public machine collect_all_arguments(
                         spans_buffer: move spans_buffer
                     }
                 }
-            },
-            |process_lib|::DynamicArgumentOutcome::Ok { buffer as next_scratch } -> {
+            }
+
+        machine read_step_advance(argument_index: u64, bytes_arena: |buffer_lib|::ByteBuffer, spans_buffer: |buffer_lib|::ByteBuffer, next_scratch: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
                 let scratch_storage: @[u8] = |pages|::as_slice::<u8>(@next_scratch.run);
                 let scratch_cap: u64 = scratch_storage.length;
                 let scratch_len: u64 = next_scratch.length;
                 let start_offset: u64 = bytes_arena.length;
                 let end_offset: u64 = start_offset +| scratch_len;
                 transition scratch_len <= scratch_cap && end_offset >= start_offset {
-                    false -> {
+                    false -> read_step_2(move bytes_arena, move spans_buffer, move next_scratch, end_offset, start_offset, scratch_len, scratch_cap),
+                    true ->
+                        read_step_3(argument_index, move bytes_arena, move spans_buffer, move next_scratch, end_offset, start_offset, scratch_len, scratch_cap)
+                }
+
+                machine read_step_2(bytes_arena: |buffer_lib|::ByteBuffer, spans_buffer: |buffer_lib|::ByteBuffer, next_scratch: |buffer_lib|::ByteBuffer, end_offset: u64, start_offset: u64, scratch_len: u64, scratch_cap: u64) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires !(scratch_len <= scratch_cap && end_offset >= start_offset) {
                         |buffer_lib|::buffer_close(move next_scratch);
                         ArgumentCollectOutcome::Failed {
                             table: ArgumentTable {
@@ -173,10 +206,38 @@ public machine collect_all_arguments(
                                 spans_buffer: move spans_buffer
                             }
                         }
-                    },
-                    true ->
-                        match |buffer_lib|::buffer_push_slice(move bytes_arena, @scratch_storage[0..scratch_len]) {
-                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } -> {
+                    }
+
+                machine read_step_3(argument_index: u64, bytes_arena: |buffer_lib|::ByteBuffer, spans_buffer: |buffer_lib|::ByteBuffer, next_scratch: |buffer_lib|::ByteBuffer, end_offset: u64, start_offset: u64, scratch_len: u64, scratch_cap: u64) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires scratch_len <= scratch_cap && end_offset >= start_offset {
+                    let selected_branch: |buffer_lib|::BufferGrowOutcome = append_argument_bytes(move bytes_arena, @next_scratch, scratch_len);
+                    transition selected_branch {
+                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_arena } -> read_step_4(move spans_buffer, move next_scratch, end_offset, start_offset, scratch_len, scratch_cap, move kept_arena),
+                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
+                                read_step_5(argument_index, move spans_buffer, move next_scratch, end_offset, start_offset, scratch_len, scratch_cap, move next_arena)
+                        }
+
+                    machine append_argument_bytes(arena: |buffer_lib|::ByteBuffer, scratch: @|buffer_lib|::ByteBuffer, size: u64) -> |buffer_lib|::BufferGrowOutcome
+                        reaches |virtual_memory|::OsPageMemory
+                        crashes? Trap
+                        crashes? Abort {
+                        let storage: @[u8] = |pages|::as_slice::<u8>(@scratch.run);
+                        transition size <= storage.length {
+                            true -> |buffer_lib|::buffer_push_slice(move arena, @storage[0..size]),
+                            false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move arena }
+                        }
+                    }
+
+                    machine read_step_4(spans_buffer: |buffer_lib|::ByteBuffer, next_scratch: |buffer_lib|::ByteBuffer, end_offset: u64, start_offset: u64, scratch_len: u64, scratch_cap: u64, kept_arena: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires scratch_len <= scratch_cap && end_offset >= start_offset {
                                 |buffer_lib|::buffer_close(move next_scratch);
                                 ArgumentCollectOutcome::Failed {
                                     table: ArgumentTable {
@@ -184,22 +245,32 @@ public machine collect_all_arguments(
                                         spans_buffer: move spans_buffer
                                     }
                                 }
-                            },
-                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_arena } ->
-                                match push_span_pair(move spans_buffer, start_offset, end_offset) {
-                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_spans } -> {
+                            }
+
+                    machine read_step_5(argument_index: u64, spans_buffer: |buffer_lib|::ByteBuffer, next_scratch: |buffer_lib|::ByteBuffer, end_offset: u64, start_offset: u64, scratch_len: u64, scratch_cap: u64, next_arena: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires scratch_len <= scratch_cap && end_offset >= start_offset { let selected_branch: |buffer_lib|::BufferGrowOutcome = push_span_pair(move spans_buffer, start_offset, end_offset);
+                    transition selected_branch {
+                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept_spans } -> read_step_6(move next_scratch, end_offset, start_offset, scratch_len, scratch_cap, move next_arena, move kept_spans),
+                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_spans } ->
+                                        read_step(argument_index +| 1u64, move next_arena, move next_spans, move next_scratch)
+                                }
+
+                    machine read_step_6(next_scratch: |buffer_lib|::ByteBuffer, end_offset: u64, start_offset: u64, scratch_len: u64, scratch_cap: u64, next_arena: |buffer_lib|::ByteBuffer, kept_spans: |buffer_lib|::ByteBuffer) -> ArgumentCollectOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires scratch_len <= scratch_cap && end_offset >= start_offset {
                                         |buffer_lib|::buffer_close(move next_scratch);
                                         ArgumentCollectOutcome::Failed {
                                             table: ArgumentTable { bytes_arena: move next_arena, spans_buffer: move kept_spans }
                                         }
-                                    },
-                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_spans } ->
-                                        read_step(argument_index +| 1u64, move next_arena, move next_spans, move next_scratch)
-                                }
-                        }
-                }
+                                    } } }
             }
-        }
     }
 
     machine push_span_pair(
@@ -210,10 +281,11 @@ public machine collect_all_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_u64_le(move spans_buffer, start_offset) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u64_le(move spans_buffer, start_offset) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> |buffer_lib|::buffer_push_u64_le(move step_one, end_offset)
-        }
+        };
+        outcome
     }
 }
 
@@ -258,7 +330,7 @@ public machine resolve_repo_root_buffer(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    transition explicit_root.length > 0u64 {
+    let outcome: |source_lib|::RootOutcome = match explicit_root.length > 0u64 {
         false ->
             match blocks? |source_lib|::find_repo_root(move output) {
                 |source_lib|::RootOutcome::Failed { buffer as kept } -> |source_lib|::RootOutcome::Failed { buffer: move kept },
@@ -272,7 +344,8 @@ public machine resolve_repo_root_buffer(
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as copied } -> blocks? canonicalize_root_strict(move copied)
             }
         }
-    }
+    };
+    outcome
 
     machine canonicalize_root_strict(
         input_root: |buffer_lib|::ByteBuffer
@@ -283,7 +356,7 @@ public machine resolve_repo_root_buffer(
         crashes? Trap
         crashes? Abort {
         let initial_cap: u64 = input_root.length +| 1u64;
-        transition |buffer_lib|::buffer_open(initial_cap) {
+        let outcome: |source_lib|::RootOutcome = match |buffer_lib|::buffer_open(initial_cap) {
             |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::RootOutcome::Failed { buffer: move input_root },
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as canonical_buffer } ->
                 match blocks? try_canonicalize_from_buffer(@input_root, move canonical_buffer) {
@@ -296,7 +369,8 @@ public machine resolve_repo_root_buffer(
                         |source_lib|::RootOutcome::Failed { buffer: move input_root }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_canonicalize_from_buffer(
@@ -311,13 +385,14 @@ public machine resolve_repo_root_buffer(
         let input_storage: @[u8] = |pages|::as_slice::<u8>(@input_root.run);
         let input_capacity: u64 = input_storage.length;
         let input_length: u64 = input_root.length;
-        transition input_length > 0u64 && input_length <= input_capacity {
+        let outcome: |source_lib|::RootOutcome = match input_length > 0u64 && input_length <= input_capacity {
             false -> |source_lib|::RootOutcome::Failed { buffer: move canonical_buffer },
             true -> {
                 let input_slice: @[u8] = @input_storage[0..input_length];
                 blocks? try_canonicalize_growing(input_slice, move canonical_buffer)
             }
-        }
+        };
+        outcome
     }
 
     machine probe_canonical_once(
@@ -326,10 +401,11 @@ public machine resolve_repo_root_buffer(
     ) -> i64
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(input_path) {
+        let outcome: i64 = match |byte_observation|::no_nul(input_path) {
             false -> -1i64,
             true -> blocks? probe_canonical_no_nul(input_path, work)
-        }
+        };
+        outcome
     }
 
     machine probe_canonical_no_nul(
@@ -343,9 +419,9 @@ public machine resolve_repo_root_buffer(
         let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable work.run);
         let canon_result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::canonicalize(input_path as + |filesystem_paths|::Path, out_slice);
         let nul_pos: u64 = find_first_nul(out_slice, 0u64);
-        match canon_result {
+        let outcome: i64 = match canon_result {
             |filesystem|::UnitResult::Ok -> {
-                transition nul_pos > 0u64 {
+                match nul_pos > 0u64 {
                     false -> -1i64,
                     true ->
                         match nul_pos <= cap_now {
@@ -364,7 +440,8 @@ public machine resolve_repo_root_buffer(
                     |filesystem|::ErrorKind::PermissionDenied -> -1i64,
                     _ -> -2i64
                 }
-        }
+        };
+        outcome
     }
 
     machine try_canonicalize_growing(
@@ -380,33 +457,92 @@ public machine resolve_repo_root_buffer(
         let target_cap: u64 = work.run.count;
         let probe_res: i64 = blocks? probe_canonical_once(input_path, @mutable work);
         transition probe_res >= 0i64 {
-            true -> {
+            true -> blocks? try_canonicalize_growing_finish(probe_res, move work),
+            false ->
+                blocks? try_canonicalize_growing_advance(input_path, probe_res, target_cap, move work)
+        }
+
+        machine try_canonicalize_growing_finish(probe_res: i64, initial_work: |buffer_lib|::ByteBuffer) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res >= 0i64 {
+            mutable work: |buffer_lib|::ByteBuffer = move initial_work;
+
                 let canon_len: u64 = probe_res as u64;
-                transition canon_len <= work.run.count {
+                let outcome: |source_lib|::RootOutcome = match canon_len <= work.run.count {
                     true -> {
                         work.length = canon_len;
                         |source_lib|::RootOutcome::Ok { buffer: move work }
                     },
                     false -> |source_lib|::RootOutcome::Failed { buffer: move work }
-                }
-            },
-            false ->
-                match probe_res == -1i64 {
+                };
+                outcome
+            }
+
+        machine try_canonicalize_growing_advance(input_path: @[u8], probe_res: i64, target_cap: u64, work: |buffer_lib|::ByteBuffer) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res < 0i64 { transition probe_res == -1i64 {
                     true -> |source_lib|::RootOutcome::Failed { buffer: move work },
-                    false -> {
+                    false -> blocks? try_canonicalize_growing_step_2(input_path, probe_res, target_cap, move work)
+                }
+
+            machine try_canonicalize_growing_step_2(input_path: @[u8], probe_res: i64, target_cap: u64, work: |buffer_lib|::ByteBuffer) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res < 0i64
+                requires probe_res != -1i64 {
                         let next_capacity: u64 = target_cap +| 4096u64;
                         |buffer_lib|::buffer_close(move work);
-                        match next_capacity > target_cap {
-                            false -> |source_lib|::RootOutcome::Failed { buffer: open_empty_buffer_fallback() },
+                        transition next_capacity > target_cap {
+                            false -> blocks? try_canonicalize_growing_step_3(probe_res, target_cap, next_capacity),
                             true ->
-                                match |buffer_lib|::buffer_open(next_capacity) {
-                                    |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::RootOutcome::Failed { buffer: open_empty_buffer_fallback() },
+                                blocks? try_canonicalize_growing_step_4(input_path, probe_res, target_cap, next_capacity)
+                        }
+
+                        machine try_canonicalize_growing_step_3(probe_res: i64, target_cap: u64, next_capacity: u64) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res < 0i64
+                requires probe_res != -1i64
+                            requires next_capacity <= target_cap { |source_lib|::RootOutcome::Failed { buffer: open_empty_buffer_fallback() } }
+
+                        machine try_canonicalize_growing_step_4(input_path: @[u8], probe_res: i64, target_cap: u64, next_capacity: u64) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res < 0i64
+                requires probe_res != -1i64
+                            requires next_capacity > target_cap { let selected_branch: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(next_capacity);
+                            transition selected_branch {
+                                    |buffer_lib|::BufferOpenOutcome::Failed -> blocks? try_canonicalize_growing_step_5(probe_res, target_cap, next_capacity),
                                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as next_work } -> blocks? try_canonicalize_growing(input_path, move next_work)
                                 }
-                        }
-                    }
-                }
-        }
+
+                            machine try_canonicalize_growing_step_5(probe_res: i64, target_cap: u64, next_capacity: u64) -> |source_lib|::RootOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires probe_res < 0i64
+                requires probe_res != -1i64
+                            requires next_capacity > target_cap { |source_lib|::RootOutcome::Failed { buffer: open_empty_buffer_fallback() } } }
+                    } }
     }
 
     machine open_empty_buffer_fallback(
@@ -414,12 +550,13 @@ public machine resolve_repo_root_buffer(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_open(0u64) {
+        let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(0u64) {
             |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
             |buffer_lib|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_nul(
@@ -432,10 +569,16 @@ public machine resolve_repo_root_buffer(
         transition cursor == bytes.length {
             true -> cursor,
             false ->
-                match bytes[cursor] == 0u8 {
+                find_first_nul_advance(bytes, cursor)
+        }
+
+        machine find_first_nul_advance(bytes: @mutable [u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+            requires cursor != bytes.length { transition bytes[cursor] == 0u8 {
                     true -> cursor,
                     false -> find_first_nul(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 }

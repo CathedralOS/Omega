@@ -30,9 +30,10 @@ machine fnv_bucket_slot(
     bucket_count: u64
 ) -> u64
     requires bucket_count > 0u64
-    ensures result < bucket_count {
+    ensures result < bucket_count
+{
     let candidate: u64 = hash & (bucket_count - 1u64);
-    match candidate < bucket_count {
+    transition candidate < bucket_count {
         true -> candidate,
         false -> 0u64
     }
@@ -43,9 +44,10 @@ machine fnv_next_slot(
     bucket_count: u64
 ) -> u64
     requires bucket_count > 0u64 && slot_index < bucket_count
-    ensures result < bucket_count {
+    ensures result < bucket_count
+{
     let next: u64 = slot_index + 1u64;
-    match next < bucket_count {
+    transition next < bucket_count {
         true -> next,
         false -> 0u64
     }
@@ -55,7 +57,7 @@ machine fnv_next_slot(
 public machine fnv_recommended_buckets(
     entry_capacity: u64
 ) -> u64 {
-    transition entry_capacity == 0u64 {
+    let outcome: u64 = match entry_capacity == 0u64 {
         true -> 0u64,
         false -> {
             let target: u64 = match entry_capacity >= 4611686018427387904u64 {
@@ -68,26 +70,47 @@ public machine fnv_recommended_buckets(
             };
             next_pow2(FNV_MIN_BUCKET_CAPACITY, floored)
         }
-    }
+    };
+    outcome
 
     machine next_pow2(
         current: u64,
         target: u64
     ) -> u64
         requires current >= 1u64 && current <= target
-        terminates by target -current {
+        terminates by target -current
+    {
         transition current >= target || current >= 9223372036854775808u64 {
             true -> current,
-            false -> {
-                let doubled: u64 = current + current;
-                transition doubled >= target {
-                    true -> doubled,
-                    false -> {
-                        transition doubled > current && target -doubled < target -current {
-                            true -> next_pow2(doubled, target),
-                            false -> current
-                        }
-                    }
+            false -> next_pow2_advance(current, target)
+        }
+
+        machine next_pow2_advance(
+            current: u64,
+            target: u64
+        ) -> u64
+            requires current >= 1u64 && current <= target
+            requires current < 9223372036854775808u64
+            terminates by target -current
+        {
+            let doubled: u64 = current + current;
+            transition doubled >= target {
+                true -> doubled,
+                false -> next_pow2_step_2(current, target, doubled)
+            }
+
+            machine next_pow2_step_2(
+                current: u64,
+                target: u64,
+                doubled: u64
+            ) -> u64
+                requires current >= 1u64 && current <= target
+                terminates by target -current
+                requires doubled < target
+            {
+                transition doubled > current && target -doubled < target -current {
+                    true -> next_pow2(doubled, target),
+                    false -> current
                 }
             }
         }
@@ -99,10 +122,11 @@ public machine fnv_needs_grow(
     entry_count: u64,
     bucket_count: u64
 ) -> bool8 {
-    transition bucket_count == 0u64 || !fnv_is_power_of_two(bucket_count) {
+    let outcome: bool8 = match bucket_count == 0u64 || !fnv_is_power_of_two(bucket_count) {
         true -> true,
         false -> entry_count >= (bucket_count >> 1u64)
-    }
+    };
+    outcome
 }
 
 // Zeroes all slots in a caller-owned bucket slice.
@@ -116,13 +140,23 @@ public machine fnv_clear_buckets(
         slot_index: u64
     )
         requires slot_index <= buckets.length
-        terminates by buckets.length - slot_index {
+        terminates by buckets.length - slot_index
+    {
         transition slot_index < buckets.length {
             false -> {},
-            true -> {
-                buckets[slot_index] = FNV_BUCKET_EMPTY;
-                clear_loop(buckets, slot_index + 1u64)
-            }
+            true -> clear_loop_advance(buckets, slot_index)
+        }
+
+        machine clear_loop_advance(
+            buckets: @mutable [u32],
+            slot_index: u64
+        )
+            requires slot_index <= buckets.length
+            terminates by buckets.length - slot_index
+            requires slot_index < buckets.length
+        {
+            buckets[slot_index] = FNV_BUCKET_EMPTY;
+            clear_loop(buckets, slot_index + 1u64)
         }
     }
 }
@@ -173,7 +207,8 @@ public machine fnv1a_mix_bytes(
         byte_index: u64
     ) -> u64
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
+        terminates by bytes.length - byte_index
+    {
         transition byte_index < bytes.length {
             false -> state,
             true -> mix_loop((state ^ (bytes[byte_index] as u64)) *% FNV1A_64_PRIME, bytes, byte_index + 1u64)
@@ -288,14 +323,27 @@ machine byte_slice_equals_pool(
         byte_index: u64
     ) -> bool8
         requires text_start <= text_pool.length && query.length <= text_pool.length - text_start && byte_index <= query.length
-        terminates by query.length - byte_index {
+        terminates by query.length - byte_index
+    {
         transition byte_index < query.length {
             false -> true,
-            true ->
-                match text_pool[text_start + byte_index] == query[byte_index] {
-                    false -> false,
-                    true -> eq_loop(text_pool, text_start, query, byte_index + 1u64)
-                }
+            true -> eq_loop_advance(text_pool, text_start, query, byte_index)
+        }
+
+        machine eq_loop_advance(
+            text_pool: @[u8],
+            text_start: u64,
+            query: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires text_start <= text_pool.length && query.length <= text_pool.length - text_start && byte_index <= query.length
+            terminates by query.length - byte_index
+            requires byte_index < query.length
+        {
+            transition text_pool[text_start + byte_index] == query[byte_index] {
+                false -> false,
+                true -> eq_loop(text_pool, text_start, query, byte_index + 1u64)
+            }
         }
     }
 }
@@ -313,13 +361,13 @@ public machine flat_fnv_u64_clear(
     header: @mutable FlatFnvMapHeader,
     buckets: @mutable [u32]
 ) {
-    transition header.entry_count == 0u64 {
+    match header.entry_count == 0u64 {
         true -> {},
         false -> {
             header.entry_count = 0u64;
             fnv_clear_buckets(buckets);
         }
-    }
+    };
 }
 
 public machine flat_fnv_u64_get(
@@ -328,13 +376,14 @@ public machine flat_fnv_u64_get(
     buckets: @[u32],
     key: u64
 ) -> FlatFnvLookup {
-    transition buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
+    let outcome: FlatFnvLookup = match buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
         true -> lookup_absent(),
         false -> {
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_u64(key), buckets.length);
             probe(entries, header.entry_count, buckets, key, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         entries: @[FlatFnvU64Entry],
@@ -345,27 +394,94 @@ public machine flat_fnv_u64_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
-                    true -> lookup_absent(),
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < entry_count {
-                            false -> lookup_absent(),
-                            true ->
-                                match entries[entry_index].key == key {
-                                    true -> FlatFnvLookup {
-                                            found: true,
-                                            entry_index: entry_index,
-                                            value: entries[entry_index].value
-                                        },
-                                    false -> probe(entries, entry_count, buckets, key, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
-                                }
-                        }
+            false -> probe_advance(entries, entry_count, buckets, key, slot_index, probes_remaining)
+        }
+
+        machine probe_advance(
+            entries: @[FlatFnvU64Entry],
+            entry_count: u64,
+            buckets: @[u32],
+            key: u64,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvLookup
+            requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> lookup_absent(),
+                false -> probe_step_2(entries, entry_count, buckets, key, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_step_2(
+                entries: @[FlatFnvU64Entry],
+                entry_count: u64,
+                buckets: @[u32],
+                key: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvLookup
+                requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < entry_count {
+                    false -> lookup_absent(),
+                    true -> probe_step_3(entries, entry_count, buckets, key, slot_index, probes_remaining, encoded, entry_index)
+                }
+
+                machine probe_step_3(
+                    entries: @[FlatFnvU64Entry],
+                    entry_count: u64,
+                    buckets: @[u32],
+                    key: u64,
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvLookup
+                    requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < entry_count
+                {
+                    transition entries[entry_index].key == key {
+                        true -> FlatFnvLookup {
+                                found: true,
+                                entry_index: entry_index,
+                                value: entries[entry_index].value
+                            },
+                        false -> probe_step_4(entries, entry_count, buckets, key, slot_index, probes_remaining, encoded, entry_index)
+                    }
+
+                    machine probe_step_4(
+                        entries: @[FlatFnvU64Entry],
+                        entry_count: u64,
+                        buckets: @[u32],
+                        key: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64
+                    ) -> FlatFnvLookup
+                        requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < entry_count
+                        requires entries[entry_index].key != key
+                    {
+                        probe(entries, entry_count, buckets, key, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
                     }
                 }
             }
@@ -388,7 +504,7 @@ public machine flat_fnv_u64_rehash(
     entries: @[FlatFnvU64Entry],
     new_buckets: @mutable [u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         new_buckets.length == 0u64 || !fnv_is_power_of_two(new_buckets.length) -> FNV_INSERT_INVALID_BUCKETS,
         header.entry_count > entries.length || header.entry_count > FNV_MAX_U32_ENCODED_ENTRIES || header.entry_count >= new_buckets.length ->
             FNV_INSERT_CAPACITY,
@@ -396,7 +512,8 @@ public machine flat_fnv_u64_rehash(
             fnv_clear_buckets(new_buckets);
             rehash_loop(entries, header.entry_count, new_buckets, 0u64)
         }
-    }
+    };
+    outcome
 
     machine place_slot(
         new_buckets: @mutable [u32],
@@ -405,14 +522,40 @@ public machine flat_fnv_u64_rehash(
         probes_remaining: u64
     ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition {
             probes_remaining == 0u64 -> false,
-            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
-                new_buckets[slot_index] = encoded;
-                true
-            },
-            _ -> place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
+            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> place_slot_finish(new_buckets, encoded, slot_index, probes_remaining),
+            _ -> place_slot_advance(new_buckets, encoded, slot_index, probes_remaining)
+        }
+
+        machine place_slot_finish(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires new_buckets[slot_index] == FNV_BUCKET_EMPTY
+        {
+            new_buckets[slot_index] = encoded;
+            true
+        }
+
+        machine place_slot_advance(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+            requires new_buckets[slot_index] != FNV_BUCKET_EMPTY
+        {
+            place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
         }
     }
 
@@ -423,16 +566,29 @@ public machine flat_fnv_u64_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index {
+        terminates by entry_count - entry_index
+    {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
-            true -> {
-                let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_u64(entries[entry_index].key), new_buckets.length);
-                let encoded: u32 = (entry_index + 1u64) as u32;
-                transition place_slot(new_buckets, encoded, start_slot, new_buckets.length) {
-                    false -> FNV_INSERT_CAPACITY,
-                    true -> rehash_loop(entries, entry_count, new_buckets, entry_index + 1u64)
-                }
+            true -> rehash_loop_advance(entries, entry_count, new_buckets, entry_index)
+        }
+
+        machine rehash_loop_advance(
+            entries: @[FlatFnvU64Entry],
+            entry_count: u64,
+            new_buckets: @mutable [u32],
+            entry_index: u64
+        ) -> u8
+            requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
+            terminates by entry_count - entry_index
+            requires entry_index < entry_count
+        {
+            let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_u64(entries[entry_index].key), new_buckets.length);
+            let encoded: u32 = (entry_index + 1u64) as u32;
+            let selected_branch: bool8 = place_slot(new_buckets, encoded, start_slot, new_buckets.length);
+            transition selected_branch {
+                false -> FNV_INSERT_CAPACITY,
+                true -> rehash_loop(entries, entry_count, new_buckets, entry_index + 1u64)
             }
         }
     }
@@ -448,14 +604,15 @@ public machine flat_fnv_u64_insert(
     key: u64,
     value: u64
 ) -> FlatFnvInsertOutcome {
-    transition {
+    let outcome: FlatFnvInsertOutcome = match {
         buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
         header.entry_count > entries.length -> insert_failed(FNV_INSERT_CAPACITY),
         _ -> {
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_u64(key), buckets.length);
             probe_insert(header, entries, buckets, key, value, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe_insert(
         header: @mutable FlatFnvMapHeader,
@@ -467,49 +624,155 @@ public machine flat_fnv_u64_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
+            false -> probe_insert_advance(header, entries, buckets, key, value, slot_index, probes_remaining)
+        }
+
+        machine probe_insert_advance(
+            header: @mutable FlatFnvMapHeader,
+            entries: @mutable [FlatFnvU64Entry],
+            buckets: @mutable [u32],
+            key: u64,
+            value: u64,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvInsertOutcome
+            requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> probe_insert_step_2(header, entries, buckets, key, value, slot_index, probes_remaining, encoded),
+                false -> probe_insert_step_3(header, entries, buckets, key, value, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_insert_step_2(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvU64Entry],
+                buckets: @mutable [u32],
+                key: u64,
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded == FNV_BUCKET_EMPTY
+            {
+                let next_index: u64 = header.entry_count;
+                let outcome: FlatFnvInsertOutcome = match next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
+                    false -> insert_failed(FNV_INSERT_CAPACITY),
                     true -> {
-                        let next_index: u64 = header.entry_count;
-                        transition next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
-                            false -> insert_failed(FNV_INSERT_CAPACITY),
-                            true -> {
-                                entries[next_index] = FlatFnvU64Entry { key: key, value: value };
-                                buckets[slot_index] = (next_index + 1u64) as u32;
-                                header.entry_count = next_index + 1u64;
-                                FlatFnvInsertOutcome {
-                                    status: FNV_INSERT_OK,
-                                    replaced: false,
-                                    entry_index: next_index,
-                                    previous_value: 0u64
-                                }
-                            }
+                        entries[next_index] = FlatFnvU64Entry { key: key, value: value };
+                        buckets[slot_index] = (next_index + 1u64) as u32;
+                        header.entry_count = next_index + 1u64;
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: false,
+                            entry_index: next_index,
+                            previous_value: 0u64
                         }
-                    },
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < header.entry_count && entry_index < entries.length {
-                            false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
-                            true ->
-                                match entries[entry_index].key == key {
-                                    true -> {
-                                        let previous: u64 = entries[entry_index].value;
-                                        entries[entry_index] = FlatFnvU64Entry { key: key, value: value };
-                                        FlatFnvInsertOutcome {
-                                            status: FNV_INSERT_OK,
-                                            replaced: true,
-                                            entry_index: entry_index,
-                                            previous_value: previous
-                                        }
-                                    },
-                                    false ->
-                                        probe_insert(header, entries, buckets, key, value, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
-                                }
+                    }
+                };
+                outcome
+            }
+
+            machine probe_insert_step_3(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvU64Entry],
+                buckets: @mutable [u32],
+                key: u64,
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < header.entry_count && entry_index < entries.length {
+                    false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
+                    true -> probe_insert_step_4(header, entries, buckets, key, value, slot_index, probes_remaining, encoded, entry_index)
+                }
+
+                machine probe_insert_step_4(
+                    header: @mutable FlatFnvMapHeader,
+                    entries: @mutable [FlatFnvU64Entry],
+                    buckets: @mutable [u32],
+                    key: u64,
+                    value: u64,
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvInsertOutcome
+                    requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < header.entry_count && entry_index < entries.length
+                {
+                    transition entries[entry_index].key == key {
+                        true -> probe_insert_step_5(header, entries, buckets, key, value, slot_index, probes_remaining, encoded, entry_index),
+                        false -> probe_insert_step_6(header, entries, buckets, key, value, slot_index, probes_remaining, encoded, entry_index)
+                    }
+
+                    machine probe_insert_step_5(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvU64Entry],
+                        buckets: @mutable [u32],
+                        key: u64,
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < header.entry_count && entry_index < entries.length
+                        requires entries[entry_index].key == key
+                    {
+                        let previous: u64 = entries[entry_index].value;
+                        entries[entry_index] = FlatFnvU64Entry { key: key, value: value };
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: true,
+                            entry_index: entry_index,
+                            previous_value: previous
                         }
+                    }
+
+                    machine probe_insert_step_6(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvU64Entry],
+                        buckets: @mutable [u32],
+                        key: u64,
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < header.entry_count && entry_index < entries.length
+                        requires entries[entry_index].key != key
+                    {
+                        probe_insert(header, entries, buckets, key, value, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
                     }
                 }
             }
@@ -531,13 +794,13 @@ public machine flat_fnv_pair_u32_clear(
     header: @mutable FlatFnvMapHeader,
     buckets: @mutable [u32]
 ) {
-    transition header.entry_count == 0u64 {
+    match header.entry_count == 0u64 {
         true -> {},
         false -> {
             header.entry_count = 0u64;
             fnv_clear_buckets(buckets);
         }
-    }
+    };
 }
 
 public machine flat_fnv_pair_u32_get(
@@ -547,13 +810,14 @@ public machine flat_fnv_pair_u32_get(
     key_a: u32,
     key_b: u32
 ) -> FlatFnvLookup {
-    transition buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
+    let outcome: FlatFnvLookup = match buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
         true -> lookup_absent(),
         false -> {
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_pair_u32(key_a, key_b), buckets.length);
             probe(entries, header.entry_count, buckets, key_a, key_b, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         entries: @[FlatFnvPairU32Entry],
@@ -565,28 +829,93 @@ public machine flat_fnv_pair_u32_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
-                    true -> lookup_absent(),
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < entry_count {
-                            false -> lookup_absent(),
-                            true ->
-                                match entries[entry_index].key_a == key_a && entries[entry_index].key_b == key_b {
-                                    true -> FlatFnvLookup {
-                                            found: true,
-                                            entry_index: entry_index,
-                                            value: entries[entry_index].value
-                                        },
-                                    false ->
-                                        probe(entries, entry_count, buckets, key_a, key_b, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
-                                }
-                        }
+            false -> probe_advance(entries, entry_count, buckets, key_a, key_b, slot_index, probes_remaining)
+        }
+
+        machine probe_advance(
+            entries: @[FlatFnvPairU32Entry],
+            entry_count: u64,
+            buckets: @[u32],
+            key_a: u32,
+            key_b: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvLookup
+            requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> lookup_absent(),
+                false -> probe_step_2(entries, entry_count, buckets, key_a, key_b, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_step_2(
+                entries: @[FlatFnvPairU32Entry],
+                entry_count: u64,
+                buckets: @[u32],
+                key_a: u32,
+                key_b: u32,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvLookup
+                requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < entry_count {
+                    false -> lookup_absent(),
+                    true -> probe_step_3(entries, entry_count, buckets, key_a, key_b, slot_index, probes_remaining, encoded, entry_index)
+                }
+
+                machine probe_step_3(
+                    entries: @[FlatFnvPairU32Entry],
+                    entry_count: u64,
+                    buckets: @[u32],
+                    key_a: u32,
+                    key_b: u32,
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvLookup
+                    requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < entry_count
+                {
+                    transition entries[entry_index].key_a == key_a && entries[entry_index].key_b == key_b {
+                        true -> FlatFnvLookup {
+                                found: true,
+                                entry_index: entry_index,
+                                value: entries[entry_index].value
+                            },
+                        false -> probe_step_4(entries, entry_count, buckets, key_a, key_b, slot_index, probes_remaining)
+                    }
+
+                    machine probe_step_4(
+                        entries: @[FlatFnvPairU32Entry],
+                        entry_count: u64,
+                        buckets: @[u32],
+                        key_a: u32,
+                        key_b: u32,
+                        slot_index: u64,
+                        probes_remaining: u64
+                    ) -> FlatFnvLookup
+                        requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                    {
+                        probe(entries, entry_count, buckets, key_a, key_b, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
                     }
                 }
             }
@@ -609,7 +938,7 @@ public machine flat_fnv_pair_u32_rehash(
     entries: @[FlatFnvPairU32Entry],
     new_buckets: @mutable [u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         new_buckets.length == 0u64 || !fnv_is_power_of_two(new_buckets.length) -> FNV_INSERT_INVALID_BUCKETS,
         header.entry_count > entries.length || header.entry_count > FNV_MAX_U32_ENCODED_ENTRIES || header.entry_count >= new_buckets.length ->
             FNV_INSERT_CAPACITY,
@@ -617,7 +946,8 @@ public machine flat_fnv_pair_u32_rehash(
             fnv_clear_buckets(new_buckets);
             rehash_loop(entries, header.entry_count, new_buckets, 0u64)
         }
-    }
+    };
+    outcome
 
     machine place_slot(
         new_buckets: @mutable [u32],
@@ -626,14 +956,40 @@ public machine flat_fnv_pair_u32_rehash(
         probes_remaining: u64
     ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition {
             probes_remaining == 0u64 -> false,
-            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
-                new_buckets[slot_index] = encoded;
-                true
-            },
-            _ -> place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
+            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> place_slot_finish(new_buckets, encoded, slot_index, probes_remaining),
+            _ -> place_slot_advance(new_buckets, encoded, slot_index, probes_remaining)
+        }
+
+        machine place_slot_finish(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires new_buckets[slot_index] == FNV_BUCKET_EMPTY
+        {
+            new_buckets[slot_index] = encoded;
+            true
+        }
+
+        machine place_slot_advance(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+            requires new_buckets[slot_index] != FNV_BUCKET_EMPTY
+        {
+            place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
         }
     }
 
@@ -644,17 +1000,30 @@ public machine flat_fnv_pair_u32_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index {
+        terminates by entry_count - entry_index
+    {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
-            true -> {
-                let entry: FlatFnvPairU32Entry = entries[entry_index];
-                let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_pair_u32(entry.key_a, entry.key_b), new_buckets.length);
-                let encoded: u32 = (entry_index + 1u64) as u32;
-                transition place_slot(new_buckets, encoded, start_slot, new_buckets.length) {
-                    false -> FNV_INSERT_CAPACITY,
-                    true -> rehash_loop(entries, entry_count, new_buckets, entry_index + 1u64)
-                }
+            true -> rehash_loop_advance(entries, entry_count, new_buckets, entry_index)
+        }
+
+        machine rehash_loop_advance(
+            entries: @[FlatFnvPairU32Entry],
+            entry_count: u64,
+            new_buckets: @mutable [u32],
+            entry_index: u64
+        ) -> u8
+            requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
+            terminates by entry_count - entry_index
+            requires entry_index < entry_count
+        {
+            let entry: FlatFnvPairU32Entry = entries[entry_index];
+            let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_pair_u32(entry.key_a, entry.key_b), new_buckets.length);
+            let encoded: u32 = (entry_index + 1u64) as u32;
+            let selected_branch: bool8 = place_slot(new_buckets, encoded, start_slot, new_buckets.length);
+            transition selected_branch {
+                false -> FNV_INSERT_CAPACITY,
+                true -> rehash_loop(entries, entry_count, new_buckets, entry_index + 1u64)
             }
         }
     }
@@ -668,14 +1037,15 @@ public machine flat_fnv_pair_u32_insert(
     key_b: u32,
     value: u64
 ) -> FlatFnvInsertOutcome {
-    transition {
+    let outcome: FlatFnvInsertOutcome = match {
         buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
         header.entry_count > entries.length -> insert_failed(FNV_INSERT_CAPACITY),
         _ -> {
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_pair_u32(key_a, key_b), buckets.length);
             probe_insert(header, entries, buckets, key_a, key_b, value, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe_insert(
         header: @mutable FlatFnvMapHeader,
@@ -688,58 +1058,156 @@ public machine flat_fnv_pair_u32_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
+            false -> probe_insert_advance(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining)
+        }
+
+        machine probe_insert_advance(
+            header: @mutable FlatFnvMapHeader,
+            entries: @mutable [FlatFnvPairU32Entry],
+            buckets: @mutable [u32],
+            key_a: u32,
+            key_b: u32,
+            value: u64,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvInsertOutcome
+            requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> probe_insert_step_2(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining, encoded),
+                false -> probe_insert_step_3(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_insert_step_2(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvPairU32Entry],
+                buckets: @mutable [u32],
+                key_a: u32,
+                key_b: u32,
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded == FNV_BUCKET_EMPTY
+            {
+                let next_index: u64 = header.entry_count;
+                let outcome: FlatFnvInsertOutcome = match next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
+                    false -> insert_failed(FNV_INSERT_CAPACITY),
                     true -> {
-                        let next_index: u64 = header.entry_count;
-                        transition next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
-                            false -> insert_failed(FNV_INSERT_CAPACITY),
-                            true -> {
-                                entries[next_index] = FlatFnvPairU32Entry { key_a: key_a, key_b: key_b, value: value };
-                                buckets[slot_index] = (next_index + 1u64) as u32;
-                                header.entry_count = next_index + 1u64;
-                                FlatFnvInsertOutcome {
-                                    status: FNV_INSERT_OK,
-                                    replaced: false,
-                                    entry_index: next_index,
-                                    previous_value: 0u64
-                                }
-                            }
+                        entries[next_index] = FlatFnvPairU32Entry { key_a: key_a, key_b: key_b, value: value };
+                        buckets[slot_index] = (next_index + 1u64) as u32;
+                        header.entry_count = next_index + 1u64;
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: false,
+                            entry_index: next_index,
+                            previous_value: 0u64
                         }
-                    },
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < header.entry_count && entry_index < entries.length {
-                            false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
-                            true ->
-                                match entries[entry_index].key_a == key_a && entries[entry_index].key_b == key_b {
-                                    true -> {
-                                        let previous: u64 = entries[entry_index].value;
-                                        entries[entry_index] = FlatFnvPairU32Entry { key_a: key_a, key_b: key_b, value: value };
-                                        FlatFnvInsertOutcome {
-                                            status: FNV_INSERT_OK,
-                                            replaced: true,
-                                            entry_index: entry_index,
-                                            previous_value: previous
-                                        }
-                                    },
-                                    false ->
-                                        probe_insert(
-                                            header,
-                                            entries,
-                                            buckets,
-                                            key_a,
-                                            key_b,
-                                            value,
-                                            fnv_next_slot(slot_index, buckets.length),
-                                            probes_remaining - 1u64
-                                        )
-                                }
+                    }
+                };
+                outcome
+            }
+
+            machine probe_insert_step_3(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvPairU32Entry],
+                buckets: @mutable [u32],
+                key_a: u32,
+                key_b: u32,
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < header.entry_count && entry_index < entries.length {
+                    false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
+                    true -> probe_insert_step_4(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining, encoded, entry_index)
+                }
+
+                machine probe_insert_step_4(
+                    header: @mutable FlatFnvMapHeader,
+                    entries: @mutable [FlatFnvPairU32Entry],
+                    buckets: @mutable [u32],
+                    key_a: u32,
+                    key_b: u32,
+                    value: u64,
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvInsertOutcome
+                    requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < header.entry_count && entry_index < entries.length
+                {
+                    transition entries[entry_index].key_a == key_a && entries[entry_index].key_b == key_b {
+                        true -> probe_insert_step_5(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining, encoded, entry_index),
+                        false -> probe_insert_step_6(header, entries, buckets, key_a, key_b, value, slot_index, probes_remaining)
+                    }
+
+                    machine probe_insert_step_5(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvPairU32Entry],
+                        buckets: @mutable [u32],
+                        key_a: u32,
+                        key_b: u32,
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < header.entry_count && entry_index < entries.length
+                        requires entries[entry_index].key_a == key_a && entries[entry_index].key_b == key_b
+                    {
+                        let previous: u64 = entries[entry_index].value;
+                        entries[entry_index] = FlatFnvPairU32Entry { key_a: key_a, key_b: key_b, value: value };
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: true,
+                            entry_index: entry_index,
+                            previous_value: previous
                         }
+                    }
+
+                    machine probe_insert_step_6(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvPairU32Entry],
+                        buckets: @mutable [u32],
+                        key_a: u32,
+                        key_b: u32,
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                    {
+                        probe_insert(header, entries, buckets, key_a, key_b, value, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
                     }
                 }
             }
@@ -764,13 +1232,13 @@ public machine flat_fnv_bytes_clear(
     header: @mutable FlatFnvMapHeader,
     buckets: @mutable [u32]
 ) {
-    transition header.entry_count == 0u64 {
+    match header.entry_count == 0u64 {
         true -> {},
         false -> {
             header.entry_count = 0u64;
             fnv_clear_buckets(buckets);
         }
-    }
+    };
 }
 
 public machine flat_fnv_bytes_get(
@@ -781,13 +1249,14 @@ public machine flat_fnv_bytes_get(
     scope: u32,
     query: @[u8]
 ) -> FlatFnvLookup {
-    transition buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
+    let outcome: FlatFnvLookup = match buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) || header.entry_count == 0u64 || header.entry_count > entries.length {
         true -> lookup_absent(),
         false -> {
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_scoped_bytes(scope, query), buckets.length);
             probe(entries, header.entry_count, buckets, text_pool, scope, query, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         entries: @[FlatFnvBytesEntry],
@@ -800,35 +1269,114 @@ public machine flat_fnv_bytes_get(
         probes_remaining: u64
     ) -> FlatFnvLookup
         requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> lookup_absent(),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
-                    true -> lookup_absent(),
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < entry_count {
-                            false -> lookup_absent(),
-                            true -> {
-                                let entry: FlatFnvBytesEntry = entries[entry_index];
-                                match entry.scope == scope && byte_slice_equals_pool(text_pool, entry.text_start, entry.text_len, query) {
-                                    true -> FlatFnvLookup { found: true, entry_index: entry_index, value: entry.value },
-                                    false ->
-                                        probe(
-                                            entries,
-                                            entry_count,
-                                            buckets,
-                                            text_pool,
-                                            scope,
-                                            query,
-                                            fnv_next_slot(slot_index, buckets.length),
-                                            probes_remaining - 1u64
-                                        )
-                                }
-                            }
-                        }
+            false -> probe_advance(entries, entry_count, buckets, text_pool, scope, query, slot_index, probes_remaining)
+        }
+
+        machine probe_advance(
+            entries: @[FlatFnvBytesEntry],
+            entry_count: u64,
+            buckets: @[u32],
+            text_pool: @[u8],
+            scope: u32,
+            query: @[u8],
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvLookup
+            requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> lookup_absent(),
+                false -> probe_step_2(entries, entry_count, buckets, text_pool, scope, query, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_step_2(
+                entries: @[FlatFnvBytesEntry],
+                entry_count: u64,
+                buckets: @[u32],
+                text_pool: @[u8],
+                scope: u32,
+                query: @[u8],
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvLookup
+                requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < entry_count {
+                    false -> lookup_absent(),
+                    true -> probe_step_3(entries, entry_count, buckets, text_pool, scope, query, slot_index, probes_remaining, encoded, entry_index)
+                }
+
+                machine probe_step_3(
+                    entries: @[FlatFnvBytesEntry],
+                    entry_count: u64,
+                    buckets: @[u32],
+                    text_pool: @[u8],
+                    scope: u32,
+                    query: @[u8],
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvLookup
+                    requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < entry_count
+                {
+                    let entry: FlatFnvBytesEntry = entries[entry_index];
+                    let selected_branch: bool8 = entry.scope == scope && byte_slice_equals_pool(text_pool, entry.text_start, entry.text_len, query);
+                    transition selected_branch {
+                        true -> FlatFnvLookup { found: true, entry_index: entry_index, value: entry.value },
+                        false ->
+                            probe_step_5(
+                                entries,
+                                entry_count,
+                                buckets,
+                                text_pool,
+                                scope,
+                                query,
+                                slot_index,
+                                probes_remaining,
+                                encoded,
+                                entry_index,
+                                selected_branch
+                            )
+                    }
+
+                    machine probe_step_5(
+                        entries: @[FlatFnvBytesEntry],
+                        entry_count: u64,
+                        buckets: @[u32],
+                        text_pool: @[u8],
+                        scope: u32,
+                        query: @[u8],
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64,
+                        selected_branch: bool8
+                    ) -> FlatFnvLookup
+                        requires buckets.length > 0u64 && slot_index < buckets.length && entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < entry_count
+                        requires !(selected_branch)
+                    {
+                        probe(entries, entry_count, buckets, text_pool, scope, query, fnv_next_slot(slot_index, buckets.length), probes_remaining - 1u64)
                     }
                 }
             }
@@ -853,12 +1401,12 @@ public machine flat_fnv_bytes_rehash(
     text_pool: @[u8],
     new_buckets: @mutable [u32]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         new_buckets.length == 0u64 || !fnv_is_power_of_two(new_buckets.length) -> FNV_INSERT_INVALID_BUCKETS,
         header.entry_count > entries.length || header.entry_count > FNV_MAX_U32_ENCODED_ENTRIES || header.entry_count >= new_buckets.length ->
             FNV_INSERT_CAPACITY,
         _ -> {
-            transition validate_spans(entries, header.entry_count, text_pool, 0u64) {
+            match validate_spans(entries, header.entry_count, text_pool, 0u64) {
                 false -> FNV_INSERT_INVALID_TEXT_SPAN,
                 true -> {
                     fnv_clear_buckets(new_buckets);
@@ -866,7 +1414,8 @@ public machine flat_fnv_bytes_rehash(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_spans(
         entries: @[FlatFnvBytesEntry],
@@ -875,15 +1424,27 @@ public machine flat_fnv_bytes_rehash(
         entry_index: u64
     ) -> bool8
         requires entry_count <= entries.length && entry_index <= entry_count
-        terminates by entry_count - entry_index {
+        terminates by entry_count - entry_index
+    {
         transition entry_index < entry_count {
             false -> true,
-            true -> {
-                let entry: FlatFnvBytesEntry = entries[entry_index];
-                match entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start {
-                    false -> false,
-                    true -> validate_spans(entries, entry_count, text_pool, entry_index + 1u64)
-                }
+            true -> validate_spans_advance(entries, entry_count, text_pool, entry_index)
+        }
+
+        machine validate_spans_advance(
+            entries: @[FlatFnvBytesEntry],
+            entry_count: u64,
+            text_pool: @[u8],
+            entry_index: u64
+        ) -> bool8
+            requires entry_count <= entries.length && entry_index <= entry_count
+            terminates by entry_count - entry_index
+            requires entry_index < entry_count
+        {
+            let entry: FlatFnvBytesEntry = entries[entry_index];
+            transition entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start {
+                false -> false,
+                true -> validate_spans(entries, entry_count, text_pool, entry_index + 1u64)
             }
         }
     }
@@ -895,14 +1456,40 @@ public machine flat_fnv_bytes_rehash(
         probes_remaining: u64
     ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition {
             probes_remaining == 0u64 -> false,
-            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> {
-                new_buckets[slot_index] = encoded;
-                true
-            },
-            _ -> place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
+            new_buckets[slot_index] == FNV_BUCKET_EMPTY -> place_slot_finish(new_buckets, encoded, slot_index, probes_remaining),
+            _ -> place_slot_advance(new_buckets, encoded, slot_index, probes_remaining)
+        }
+
+        machine place_slot_finish(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires new_buckets[slot_index] == FNV_BUCKET_EMPTY
+        {
+            new_buckets[slot_index] = encoded;
+            true
+        }
+
+        machine place_slot_advance(
+            new_buckets: @mutable [u32],
+            encoded: u32,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> bool8
+            requires new_buckets.length > 0u64 && slot_index < new_buckets.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+            requires new_buckets[slot_index] != FNV_BUCKET_EMPTY
+        {
+            place_slot(new_buckets, encoded, fnv_next_slot(slot_index, new_buckets.length), probes_remaining - 1u64)
         }
     }
 
@@ -914,24 +1501,52 @@ public machine flat_fnv_bytes_rehash(
         entry_index: u64
     ) -> u8
         requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
-        terminates by entry_count - entry_index {
+        terminates by entry_count - entry_index
+    {
         transition entry_index < entry_count {
             false -> FNV_INSERT_OK,
-            true -> {
-                let entry: FlatFnvBytesEntry = entries[entry_index];
-                transition entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start {
-                    false -> FNV_INSERT_INVALID_TEXT_SPAN,
-                    true -> {
-                        let start_slot: u64 = fnv_bucket_slot(
-                            fnv1a_hash_scoped_bytes(entry.scope, @text_pool[entry.text_start..(entry.text_start + entry.text_len)]),
-                            new_buckets.length
-                        );
-                        let encoded: u32 = (entry_index + 1u64) as u32;
-                        transition place_slot(new_buckets, encoded, start_slot, new_buckets.length) {
-                            false -> FNV_INSERT_CAPACITY,
-                            true -> rehash_loop(entries, entry_count, text_pool, new_buckets, entry_index + 1u64)
-                        }
-                    }
+            true -> rehash_loop_advance(entries, entry_count, text_pool, new_buckets, entry_index)
+        }
+
+        machine rehash_loop_advance(
+            entries: @[FlatFnvBytesEntry],
+            entry_count: u64,
+            text_pool: @[u8],
+            new_buckets: @mutable [u32],
+            entry_index: u64
+        ) -> u8
+            requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
+            terminates by entry_count - entry_index
+            requires entry_index < entry_count
+        {
+            let entry: FlatFnvBytesEntry = entries[entry_index];
+            transition entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start {
+                false -> FNV_INSERT_INVALID_TEXT_SPAN,
+                true -> rehash_loop_step_2(entries, entry_count, text_pool, new_buckets, entry_index, entry)
+            }
+
+            machine rehash_loop_step_2(
+                entries: @[FlatFnvBytesEntry],
+                entry_count: u64,
+                text_pool: @[u8],
+                new_buckets: @mutable [u32],
+                entry_index: u64,
+                entry: FlatFnvBytesEntry
+            ) -> u8
+                requires new_buckets.length > 0u64 && entry_count <= entries.length && entry_count <= FNV_MAX_U32_ENCODED_ENTRIES && entry_index <= entry_count
+                terminates by entry_count - entry_index
+                requires entry_index < entry_count
+                requires entry.text_start <= text_pool.length && entry.text_len <= text_pool.length - entry.text_start
+            {
+                let start_slot: u64 = fnv_bucket_slot(
+                    fnv1a_hash_scoped_bytes(entry.scope, @text_pool[entry.text_start..(entry.text_start + entry.text_len)]),
+                    new_buckets.length
+                );
+                let encoded: u32 = (entry_index + 1u64) as u32;
+                let selected_branch: bool8 = place_slot(new_buckets, encoded, start_slot, new_buckets.length);
+                transition selected_branch {
+                    false -> FNV_INSERT_CAPACITY,
+                    true -> rehash_loop(entries, entry_count, text_pool, new_buckets, entry_index + 1u64)
                 }
             }
         }
@@ -948,7 +1563,7 @@ public machine flat_fnv_bytes_insert(
     text_len: u64,
     value: u64
 ) -> FlatFnvInsertOutcome {
-    transition {
+    let outcome: FlatFnvInsertOutcome = match {
         buckets.length == 0u64 || !fnv_is_power_of_two(buckets.length) -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
         !(text_start <= text_pool.length && text_len <= text_pool.length - text_start) -> insert_failed(FNV_INSERT_INVALID_TEXT_SPAN),
         header.entry_count > entries.length -> insert_failed(FNV_INSERT_CAPACITY),
@@ -957,7 +1572,8 @@ public machine flat_fnv_bytes_insert(
             let start_slot: u64 = fnv_bucket_slot(fnv1a_hash_scoped_bytes(scope, query), buckets.length);
             probe_insert(header, entries, buckets, text_pool, scope, text_start, text_len, query, value, start_slot, buckets.length)
         }
-    }
+    };
+    outcome
 
     machine probe_insert(
         header: @mutable FlatFnvMapHeader,
@@ -973,73 +1589,245 @@ public machine flat_fnv_bytes_insert(
         probes_remaining: u64
     ) -> FlatFnvInsertOutcome
         requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
-        terminates by probes_remaining {
+        terminates by probes_remaining
+    {
         transition probes_remaining == 0u64 {
             true -> insert_failed(FNV_INSERT_CAPACITY),
-            false -> {
-                let encoded: u32 = buckets[slot_index];
-                transition encoded == FNV_BUCKET_EMPTY {
+            false -> probe_insert_advance(header, entries, buckets, text_pool, scope, text_start, text_len, query, value, slot_index, probes_remaining)
+        }
+
+        machine probe_insert_advance(
+            header: @mutable FlatFnvMapHeader,
+            entries: @mutable [FlatFnvBytesEntry],
+            buckets: @mutable [u32],
+            text_pool: @[u8],
+            scope: u32,
+            text_start: u64,
+            text_len: u64,
+            query: @[u8],
+            value: u64,
+            slot_index: u64,
+            probes_remaining: u64
+        ) -> FlatFnvInsertOutcome
+            requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+            terminates by probes_remaining
+            requires probes_remaining > 0u64
+        {
+            let encoded: u32 = buckets[slot_index];
+            transition encoded == FNV_BUCKET_EMPTY {
+                true -> probe_insert_step_2(header, entries, buckets, scope, text_start, text_len, value, slot_index, probes_remaining, encoded),
+                false ->
+                    probe_insert_step_3(header, entries, buckets, text_pool, scope, text_start, text_len, query, value, slot_index, probes_remaining, encoded)
+            }
+
+            machine probe_insert_step_2(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvBytesEntry],
+                buckets: @mutable [u32],
+                scope: u32,
+                text_start: u64,
+                text_len: u64,
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded == FNV_BUCKET_EMPTY
+            {
+                let next_index: u64 = header.entry_count;
+                let outcome: FlatFnvInsertOutcome = match next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
+                    false -> insert_failed(FNV_INSERT_CAPACITY),
                     true -> {
-                        let next_index: u64 = header.entry_count;
-                        transition next_index < entries.length && next_index < FNV_MAX_U32_ENCODED_ENTRIES {
-                            false -> insert_failed(FNV_INSERT_CAPACITY),
-                            true -> {
-                                entries[next_index] = FlatFnvBytesEntry {
-                                    scope: scope,
-                                    text_start: text_start,
-                                    text_len: text_len,
-                                    value: value
-                                };
-                                buckets[slot_index] = (next_index + 1u64) as u32;
-                                header.entry_count = next_index + 1u64;
-                                FlatFnvInsertOutcome {
-                                    status: FNV_INSERT_OK,
-                                    replaced: false,
-                                    entry_index: next_index,
-                                    previous_value: 0u64
-                                }
-                            }
+                        entries[next_index] = FlatFnvBytesEntry {
+                            scope: scope,
+                            text_start: text_start,
+                            text_len: text_len,
+                            value: value
+                        };
+                        buckets[slot_index] = (next_index + 1u64) as u32;
+                        header.entry_count = next_index + 1u64;
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: false,
+                            entry_index: next_index,
+                            previous_value: 0u64
                         }
-                    },
-                    false -> {
-                        let entry_index: u64 = (encoded - 1u32) as u64;
-                        transition entry_index < header.entry_count && entry_index < entries.length {
-                            false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
-                            true -> {
-                                let existing: FlatFnvBytesEntry = entries[entry_index];
-                                match existing.scope == scope && byte_slice_equals_pool(text_pool, existing.text_start, existing.text_len, query) {
-                                    true -> {
-                                        let previous: u64 = existing.value;
-                                        entries[entry_index] = FlatFnvBytesEntry {
-                                            scope: scope,
-                                            text_start: existing.text_start,
-                                            text_len: existing.text_len,
-                                            value: value
-                                        };
-                                        FlatFnvInsertOutcome {
-                                            status: FNV_INSERT_OK,
-                                            replaced: true,
-                                            entry_index: entry_index,
-                                            previous_value: previous
-                                        }
-                                    },
-                                    false ->
-                                        probe_insert(
-                                            header,
-                                            entries,
-                                            buckets,
-                                            text_pool,
-                                            scope,
-                                            text_start,
-                                            text_len,
-                                            query,
-                                            value,
-                                            fnv_next_slot(slot_index, buckets.length),
-                                            probes_remaining - 1u64
-                                        )
-                                }
-                            }
+                    }
+                };
+                outcome
+            }
+
+            machine probe_insert_step_3(
+                header: @mutable FlatFnvMapHeader,
+                entries: @mutable [FlatFnvBytesEntry],
+                buckets: @mutable [u32],
+                text_pool: @[u8],
+                scope: u32,
+                text_start: u64,
+                text_len: u64,
+                query: @[u8],
+                value: u64,
+                slot_index: u64,
+                probes_remaining: u64,
+                encoded: u32
+            ) -> FlatFnvInsertOutcome
+                requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                terminates by probes_remaining
+                requires probes_remaining > 0u64
+                requires encoded != FNV_BUCKET_EMPTY
+            {
+                let entry_index: u64 = (encoded - 1u32) as u64;
+                transition entry_index < header.entry_count && entry_index < entries.length {
+                    false -> insert_failed(FNV_INSERT_INVALID_BUCKETS),
+                    true ->
+                        probe_insert_step_4(
+                            header,
+                            entries,
+                            buckets,
+                            text_pool,
+                            scope,
+                            text_start,
+                            text_len,
+                            query,
+                            value,
+                            slot_index,
+                            probes_remaining,
+                            encoded,
+                            entry_index
+                        )
+                }
+
+                machine probe_insert_step_4(
+                    header: @mutable FlatFnvMapHeader,
+                    entries: @mutable [FlatFnvBytesEntry],
+                    buckets: @mutable [u32],
+                    text_pool: @[u8],
+                    scope: u32,
+                    text_start: u64,
+                    text_len: u64,
+                    query: @[u8],
+                    value: u64,
+                    slot_index: u64,
+                    probes_remaining: u64,
+                    encoded: u32,
+                    entry_index: u64
+                ) -> FlatFnvInsertOutcome
+                    requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                    terminates by probes_remaining
+                    requires probes_remaining > 0u64
+                    requires encoded != FNV_BUCKET_EMPTY
+                    requires entry_index < header.entry_count && entry_index < entries.length
+                {
+                    let existing: FlatFnvBytesEntry = entries[entry_index];
+                    let selected_branch: bool8 = existing.scope == scope && byte_slice_equals_pool(text_pool, existing.text_start, existing.text_len, query);
+                    transition selected_branch {
+                        true ->
+                            probe_insert_step_7(
+                                header,
+                                entries,
+                                buckets,
+                                scope,
+                                value,
+                                slot_index,
+                                probes_remaining,
+                                encoded,
+                                entry_index,
+                                selected_branch,
+                                existing
+                            ),
+                        false ->
+                            probe_insert_step_8(
+                                header,
+                                entries,
+                                buckets,
+                                text_pool,
+                                scope,
+                                text_start,
+                                text_len,
+                                query,
+                                value,
+                                slot_index,
+                                probes_remaining,
+                                encoded,
+                                entry_index,
+                                selected_branch
+                            )
+                    }
+
+                    machine probe_insert_step_7(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvBytesEntry],
+                        buckets: @mutable [u32],
+                        scope: u32,
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64,
+                        selected_branch: bool8,
+                        existing: FlatFnvBytesEntry
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < header.entry_count && entry_index < entries.length
+                        requires selected_branch
+                    {
+                        let previous: u64 = existing.value;
+                        entries[entry_index] = FlatFnvBytesEntry {
+                            scope: scope,
+                            text_start: existing.text_start,
+                            text_len: existing.text_len,
+                            value: value
+                        };
+                        FlatFnvInsertOutcome {
+                            status: FNV_INSERT_OK,
+                            replaced: true,
+                            entry_index: entry_index,
+                            previous_value: previous
                         }
+                    }
+
+                    machine probe_insert_step_8(
+                        header: @mutable FlatFnvMapHeader,
+                        entries: @mutable [FlatFnvBytesEntry],
+                        buckets: @mutable [u32],
+                        text_pool: @[u8],
+                        scope: u32,
+                        text_start: u64,
+                        text_len: u64,
+                        query: @[u8],
+                        value: u64,
+                        slot_index: u64,
+                        probes_remaining: u64,
+                        encoded: u32,
+                        entry_index: u64,
+                        selected_branch: bool8
+                    ) -> FlatFnvInsertOutcome
+                        requires buckets.length > 0u64 && slot_index < buckets.length && header.entry_count <= entries.length
+                        terminates by probes_remaining
+                        requires probes_remaining > 0u64
+                        requires encoded != FNV_BUCKET_EMPTY
+                        requires entry_index < header.entry_count && entry_index < entries.length
+                        requires !(selected_branch)
+                    {
+                        probe_insert(
+                            header,
+                            entries,
+                            buckets,
+                            text_pool,
+                            scope,
+                            text_start,
+                            text_len,
+                            query,
+                            value,
+                            fnv_next_slot(slot_index, buckets.length),
+                            probes_remaining - 1u64
+                        )
                     }
                 }
             }

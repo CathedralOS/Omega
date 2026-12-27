@@ -122,7 +122,7 @@ public machine action_prepares_split(
 public machine action_operation(
     action: FixedActivationAction
 ) -> u8 {
-    match action.kind {
+    let outcome: u8 = match action.kind {
         0u8 -> ACT_OP_PREPARE,
         1u8 ->
             match action.progress_or_mut {
@@ -148,7 +148,8 @@ public machine action_operation(
                 false -> ACT_OP_LEASE_GET
             },
         _ -> ACT_OP_RESUME_LEASE
-    }
+    };
+    outcome
 }
 
 public machine call_binding(
@@ -164,7 +165,7 @@ public machine call_binding(
 public machine profile_wire_tag(
     profile: u8
 ) -> u8 {
-    match profile {
+    transition profile {
         2u8 -> 0u8, // LinuxX64
         1u8 -> 1u8, // LinuxArm64
         3u8 -> 2u8, // MacosArm64
@@ -190,12 +191,13 @@ public machine encode_binding(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult
-    requires position <= out.length {
-    transition out.length - position < 9u64 || binding.operation > ACT_OP_STEP_SPLIT_PROGRESS {
+    requires position <= out.length
+{
+    let outcome: EncodeResult = match out.length - position < 9u64 || binding.operation > ACT_OP_STEP_SPLIT_PROGRESS {
         true -> EncodeResult { ok: false, len: position },
         false -> {
             let second_value: |cb|::WriteResult = |cb|::write_u64(out, position, binding.boundary);
-            transition second_value.ok && second_value.next_pos < out.length {
+            match second_value.ok && second_value.next_pos < out.length {
                 true -> {
                     out[second_value.next_pos] = binding.operation;
                     EncodeResult { ok: true, len: second_value.next_pos + 1u64 }
@@ -203,7 +205,8 @@ public machine encode_binding(
                 false -> EncodeResult { ok: false, len: position }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine put_u8(
@@ -211,14 +214,16 @@ machine put_u8(
     position: u64,
     value: u8
 ) -> EncodeResult
-    requires position <= out.length {
-    transition position < out.length {
+    requires position <= out.length
+{
+    let outcome: EncodeResult = match position < out.length {
         true -> {
             out[position] = value;
             EncodeResult { ok: true, len: position + 1u64 }
         },
         false -> EncodeResult { ok: false, len: position }
-    }
+    };
+    outcome
 }
 
 machine put_u32(
@@ -226,7 +231,8 @@ machine put_u32(
     position: u64,
     value: u32
 ) -> EncodeResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let range_value: |cb|::WriteResult = |cb|::write_u32(out, position, value);
     EncodeResult { ok: range_value.ok == true, len: range_value.next_pos }
 }
@@ -236,7 +242,8 @@ machine put_u64(
     position: u64,
     value: u64
 ) -> EncodeResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let range_value: |cb|::WriteResult = |cb|::write_u64(out, position, value);
     EncodeResult { ok: range_value.ok == true, len: range_value.next_pos }
 }
@@ -246,7 +253,8 @@ machine put_field(
     position: u64,
     field: FixedField
 ) -> EncodeResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let second_value: EncodeResult = put_u32(out, position, field.offset);
     transition !second_value.ok || second_value.len > out.length {
         true -> EncodeResult { ok: false, len: position },
@@ -259,27 +267,30 @@ machine put_case(
     position: u64,
     count: FixedCase3
 ) -> EncodeResult
-    requires position <= out.length {
-    transition count.field_count > 3u8 {
+    requires position <= out.length
+{
+    let outcome: EncodeResult = match count.field_count > 3u8 {
         true -> EncodeResult { ok: false, len: position },
         false -> {
             let r_tag: EncodeResult = match count.tag < U32_MAX_U64 {
                 true -> put_u32(out, position, count.tag as u32),
                 false -> put_wide_tag(out, position, count.tag)
             };
-            transition !r_tag.ok || r_tag.len > out.length {
+            match !r_tag.ok || r_tag.len > out.length {
                 true -> EncodeResult { ok: false, len: position },
                 false -> put_case_fields(out, r_tag.len, count)
             }
         }
-    }
+    };
+    outcome
 
     machine put_wide_tag(
         out: @mutable [u8],
         position: u64,
         tag: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u32(out, position, 4294967295u32);
         transition !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
@@ -292,25 +303,26 @@ machine put_case(
         position: u64,
         count: FixedCase3
     ) -> EncodeResult
-        requires position <= out.length {
-        transition count.field_count == 0u8 {
+        requires position <= out.length
+    {
+        let outcome: EncodeResult = match count.field_count == 0u8 {
             true -> EncodeResult { ok: true, len: position },
             false -> {
                 let first_value: EncodeResult = put_field(out, position, count.f0);
-                transition !first_value.ok || first_value.len > out.length {
+                match !first_value.ok || first_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
-                        transition count.field_count == 1u8 {
+                        match count.field_count == 1u8 {
                             true -> first_value,
                             false -> {
                                 let second_value: EncodeResult = put_field(out, first_value.len, count.f1);
-                                transition !second_value.ok || second_value.len > out.length {
+                                match !second_value.ok || second_value.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> {
-                                        transition count.field_count == 2u8 {
+                                        match count.field_count == 2u8 {
                                             true -> second_value,
                                             false -> {
-                                                transition count.field_count == 3u8 {
+                                                match count.field_count == 3u8 {
                                                     true -> put_field(out, second_value.len, count.f2),
                                                     false -> EncodeResult { ok: false, len: position }
                                                 }
@@ -323,7 +335,8 @@ machine put_case(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -333,33 +346,36 @@ public machine encode_activation_call(
     out: @mutable [u8],
     position: u64
 ) -> EncodeResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let profile_ok: bool8 = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_LINUX_RISCV64;
-    transition !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
+    let outcome: EncodeResult = match !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
         true -> EncodeResult { ok: false, len: position },
         false -> {
             let first_value: EncodeResult = put_u64(out, position, call.boundary);
-            transition !first_value.ok || first_value.len > out.length {
+            match !first_value.ok || first_value.len > out.length {
                 true -> EncodeResult { ok: false, len: position },
                 false -> {
                     let second_value: EncodeResult = put_u8(out, first_value.len, profile_wire_tag(call.profile));
-                    transition !second_value.ok || second_value.len > out.length {
+                    match !second_value.ok || second_value.len > out.length {
                         true -> EncodeResult { ok: false, len: position },
                         false -> encode_action(call.action, out, second_value.len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_action(
         left: FixedActivationAction,
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let r_kind: EncodeResult = put_u8(out, position, left.kind);
-        transition !r_kind.ok || r_kind.len > out.length {
+        let outcome: EncodeResult = match !r_kind.ok || r_kind.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false ->
                 match left.kind {
@@ -374,7 +390,8 @@ public machine encode_activation_call(
                     7u8 -> encode_resume_lease(left, out, r_kind.len),
                     _ -> EncodeResult { ok: false, len: position }
                 }
-        }
+        };
+        outcome
     }
 
     machine encode_prepare(
@@ -382,24 +399,25 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
-        transition left.storage > STORAGE_SPLIT {
+        requires position <= out.length
+    {
+        let outcome: EncodeResult = match left.storage > STORAGE_SPLIT {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let first_value: EncodeResult = put_u8(out, position, left.storage);
-                transition !first_value.ok || first_value.len > out.length {
+                match !first_value.ok || first_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let second_value: EncodeResult = put_u64(out, first_value.len, left.worker);
-                        transition !second_value.ok || second_value.len > out.length {
+                        match !second_value.ok || second_value.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r2: EncodeResult = put_field(out, second_value.len, left.tag_field);
-                                transition !r2.ok || r2.len > out.length {
+                                match !r2.ok || r2.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> {
                                         let r3: EncodeResult = put_case(out, r2.len, left.case0);
-                                        transition !r3.ok || r3.len > out.length {
+                                        match !r3.ok || r3.len > out.length {
                                             true -> EncodeResult { ok: false, len: position },
                                             false -> put_case(out, r3.len, left.case1)
                                         }
@@ -410,7 +428,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_step(
@@ -419,29 +438,30 @@ public machine encode_activation_call(
         position: u64,
         has_rejected: bool8
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let pb: u8 = match left.progress_or_mut {
             true -> 1u8,
             false -> 0u8
         };
         let first_value: EncodeResult = put_u8(out, position, pb);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = put_u64(out, first_value.len, left.worker);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let r2: EncodeResult = put_field(out, second_value.len, left.tag_field);
-                        transition !r2.ok || r2.len > out.length {
+                        match !r2.ok || r2.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r3: EncodeResult = put_case(out, r2.len, left.case0);
-                                transition !r3.ok || r3.len > out.length {
+                                match !r3.ok || r3.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> {
                                         let r4: EncodeResult = put_case(out, r3.len, left.case1);
-                                        transition !r4.ok || r4.len > out.length {
+                                        match !r4.ok || r4.len > out.length {
                                             true -> EncodeResult { ok: false, len: position },
                                             false ->
                                                 match has_rejected {
@@ -456,7 +476,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_park(
@@ -464,18 +485,20 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_field(out, position, left.anchor);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = put_u32(out, first_value.len, left.reply_type);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> put_u32(out, second_value.len, left.reply_bytes)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_resume(
@@ -483,21 +506,22 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u64(out, position, left.worker);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = encode_park(left, out, first_value.len);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let r2: EncodeResult = put_field(out, second_value.len, left.tag_field);
-                        transition !r2.ok || r2.len > out.length {
+                        match !r2.ok || r2.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r3: EncodeResult = put_case(out, r2.len, left.case0);
-                                transition !r3.ok || r3.len > out.length {
+                                match !r3.ok || r3.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> put_case(out, r3.len, left.case1)
                                 }
@@ -506,7 +530,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_park_lease(
@@ -514,21 +539,22 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u8(out, position, left.mode);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = put_field(out, first_value.len, left.anchor);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let r2: EncodeResult = put_u32(out, second_value.len, left.payload_type);
-                        transition !r2.ok || r2.len > out.length {
+                        match !r2.ok || r2.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r3: EncodeResult = put_u32(out, r2.len, left.reply_type);
-                                transition !r3.ok || r3.len > out.length {
+                                match !r3.ok || r3.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> put_u32(out, r3.len, left.reply_bytes)
                                 }
@@ -537,7 +563,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_open_lease(
@@ -545,33 +572,34 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u64(out, position, left.worker);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = put_u8(out, first_value.len, left.mode);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let r2: EncodeResult = put_field(out, second_value.len, left.anchor);
-                        transition !r2.ok || r2.len > out.length {
+                        match !r2.ok || r2.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r3: EncodeResult = put_u32(out, r2.len, left.payload_type);
-                                transition !r3.ok || r3.len > out.length {
+                                match !r3.ok || r3.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> {
                                         let r4: EncodeResult = put_u32(out, r3.len, left.reply_type);
-                                        transition !r4.ok || r4.len > out.length {
+                                        match !r4.ok || r4.len > out.length {
                                             true -> EncodeResult { ok: false, len: position },
                                             false -> {
                                                 let r5: EncodeResult = put_field(out, r4.len, left.tag_field);
-                                                transition !r5.ok || r5.len > out.length {
+                                                match !r5.ok || r5.len > out.length {
                                                     true -> EncodeResult { ok: false, len: position },
                                                     false -> {
                                                         let r6: EncodeResult = put_case(out, r5.len, left.case0);
-                                                        transition !r6.ok || r6.len > out.length {
+                                                        match !r6.ok || r6.len > out.length {
                                                             true -> EncodeResult { ok: false, len: position },
                                                             false -> put_case(out, r6.len, left.case1)
                                                         }
@@ -586,7 +614,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_lease_get(
@@ -594,9 +623,10 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u64(out, position, left.worker);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let mb: u8 = match left.progress_or_mut {
@@ -605,7 +635,8 @@ public machine encode_activation_call(
                 };
                 put_u8(out, first_value.len, mb)
             }
-        }
+        };
+        outcome
     }
 
     machine encode_resume_lease(
@@ -613,21 +644,22 @@ public machine encode_activation_call(
         out: @mutable [u8],
         position: u64
     ) -> EncodeResult
-        requires position <= out.length {
+        requires position <= out.length
+    {
         let first_value: EncodeResult = put_u64(out, position, left.worker);
-        transition !first_value.ok || first_value.len > out.length {
+        let outcome: EncodeResult = match !first_value.ok || first_value.len > out.length {
             true -> EncodeResult { ok: false, len: position },
             false -> {
                 let second_value: EncodeResult = put_u8(out, first_value.len, left.mode);
-                transition !second_value.ok || second_value.len > out.length {
+                match !second_value.ok || second_value.len > out.length {
                     true -> EncodeResult { ok: false, len: position },
                     false -> {
                         let r2: EncodeResult = put_u32(out, second_value.len, left.payload_type);
-                        transition !r2.ok || r2.len > out.length {
+                        match !r2.ok || r2.len > out.length {
                             true -> EncodeResult { ok: false, len: position },
                             false -> {
                                 let r3: EncodeResult = put_u32(out, r2.len, left.reply_type);
-                                transition !r3.ok || r3.len > out.length {
+                                match !r3.ok || r3.len > out.length {
                                     true -> EncodeResult { ok: false, len: position },
                                     false -> put_u32(out, r3.len, left.reply_bytes)
                                 }
@@ -636,7 +668,8 @@ public machine encode_activation_call(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -668,11 +701,11 @@ machine align_up_16_u32(
     value: u32
 ) -> CursorStep {
     let remaining: u32 = value % 16u32;
-    transition remaining == 0u32 {
+    let outcome: CursorStep = match remaining == 0u32 {
         true -> CursorStep { ok: true, start: value, width: 0u32, next_cursor: value },
         false -> {
             let pad: u32 = 16u32 - remaining;
-            transition value > 4294967295u32 - pad {
+            match value > 4294967295u32 - pad {
                 true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
                 false -> CursorStep {
                         ok: true,
@@ -682,14 +715,15 @@ machine align_up_16_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine place_home(
     cursor: u32,
     shape: FrameShapeArg
 ) -> CursorStep {
-    transition shape.class > FRAME_VCLASS_BORROWED_SCALAR_REF {
+    let outcome: CursorStep = match shape.class > FRAME_VCLASS_BORROWED_SCALAR_REF {
         true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
         false -> {
             let word: u32 = match shape.class == FRAME_VCLASS_BORROWED_REF || shape.class == FRAME_VCLASS_BORROWED_SCALAR_REF {
@@ -697,7 +731,7 @@ machine place_home(
                 false -> shape.byte_size
             };
             let al: CursorStep = align_up_16_u32(cursor);
-            transition !al.ok || al.start > 4294967295u32 - word {
+            match !al.ok || al.start > 4294967295u32 - word {
                 true -> CursorStep { ok: false, start: 0u32, width: 0u32, next_cursor: 0u32 },
                 false -> CursorStep {
                         ok: true,
@@ -707,7 +741,8 @@ machine place_home(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FixedCallFrame::for_binding` (zero-alloc when caller only needs frame/stack geometry).
@@ -728,7 +763,8 @@ public machine plan_fixed_call_frame(
         true -> 32u32,
         false -> 0u32
     };
-    transition !arch_policy_ok || stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return || has_callbacks {
+    let outcome: FixedCallFrameSummary = match !arch_policy_ok || stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return
+            || has_callbacks {
         true -> invalid_frame(),
         false -> {
             let has_lr: bool8 = arch == |tp|::ARCH_AARCH64;
@@ -753,7 +789,7 @@ public machine plan_fixed_call_frame(
                 false -> base + 32u32
             };
             let after_params: CursorStep = advance_params(params, 0u64, start_cursor);
-            transition !after_params.ok {
+            match !after_params.ok {
                 true -> invalid_frame(),
                 false -> {
                     let res_step: CursorStep = match has_result {
@@ -765,11 +801,11 @@ public machine plan_fixed_call_frame(
                                 next_cursor: after_params.next_cursor
                             }
                     };
-                    transition !res_step.ok {
+                    match !res_step.ok {
                         true -> invalid_frame(),
                         false -> {
                             let aligned: CursorStep = align_up_16_u32(res_step.next_cursor);
-                            transition !aligned.ok {
+                            match !aligned.ok {
                                 true -> invalid_frame(),
                                 false -> finalize(arch, has_lr, out_ptr, in_ptr, back, res_step.start, res_step.width, aligned.start)
                             }
@@ -778,7 +814,8 @@ public machine plan_fixed_call_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine advance_params(
         params: @[FrameShapeArg],
@@ -786,17 +823,19 @@ public machine plan_fixed_call_frame(
         cursor: u32
     ) -> CursorStep
         requires index <= params.length
-        terminates by params.length - index {
-        transition index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: CursorStep = match index < params.length {
             true -> {
                 let st: CursorStep = place_home(cursor, params[index]);
-                transition !st.ok {
+                match !st.ok {
                     true -> st,
                     false -> advance_params(params, index + 1u64, st.next_cursor)
                 }
             },
             false -> CursorStep { ok: true, start: cursor, width: 0u32, next_cursor: cursor }
-        }
+        };
+        outcome
     }
 
     machine finalize(
@@ -809,9 +848,9 @@ public machine plan_fixed_call_frame(
         res_w: u32,
         aligned: u32
     ) -> FixedCallFrameSummary {
-        transition arch == |tp|::ARCH_X86_64 {
+        let outcome: FixedCallFrameSummary = match arch == |tp|::ARCH_X86_64 {
             true -> {
-                transition aligned > FRAME_MAX_BYTES - 8u32 {
+                match aligned > FRAME_MAX_BYTES - 8u32 {
                     true -> invalid_frame(),
                     false -> {
                         let fb: u32 = aligned + 8u32;
@@ -832,7 +871,7 @@ public machine plan_fixed_call_frame(
                 }
             },
             false -> {
-                transition aligned > FRAME_MAX_BYTES {
+                match aligned > FRAME_MAX_BYTES {
                     true -> invalid_frame(),
                     false ->
                         FixedCallFrameSummary {
@@ -850,6 +889,7 @@ public machine plan_fixed_call_frame(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

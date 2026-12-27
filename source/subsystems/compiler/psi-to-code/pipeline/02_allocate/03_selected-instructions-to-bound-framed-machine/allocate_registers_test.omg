@@ -55,7 +55,8 @@ public data AllocateRegistersTestFn = machine() reaches |vm|::OsPageMemory crash
 
 public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -63,7 +64,8 @@ machine require_ok(
     cond: bool8
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -74,7 +76,8 @@ machine require_ok(
 
     machine fail()
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -82,7 +85,8 @@ machine require_ok(
 public machine test_register_home_and_spill_invariants()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // View masks: view 0 = bit 0 (x0), view 1 = bit 0 (w0, aliases x0!), view 2 = bit 1 (x1).
     let masks: [u64; 3] = [1u64, 1u64, 2u64];
     let ranges: [|inv|::LiveRangeRow; 2] = [
@@ -154,7 +158,8 @@ public machine test_register_home_and_spill_invariants()
 public machine test_frame_layout_and_physical_facts()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sort_buf: [|inv|::FrameSlotInterval; 8];
 
     // Sorted disjoint layout passes via O(S) fast path.
@@ -228,7 +233,8 @@ public machine test_frame_layout_and_physical_facts()
 public machine test_instruction_roster_dense_sparse_and_duplicates()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Dense sorted roster (ids 10, 11, 12) -> O(1) dense_base fast path.
     mutable dense_rows: [|ir|::RosterRow; 3] = [
         |ir|::RosterRow {
@@ -365,7 +371,8 @@ public machine test_instruction_roster_dense_sparse_and_duplicates()
 public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Sparse sorted machine roster: [2, 5, 9].
     let machines: [u64; 3] = [2u64, 5u64, 9u64];
     require_ok(|psd|::is_sorted_machine_ids(@machines[..]));
@@ -577,7 +584,8 @@ public machine test_physical_stack_demand_calls_tail_calls_and_foreign()
 public machine test_physical_stack_demand_aarch64_cpu_feature_probe_and_arch_refusal()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [u64; 1] = [5u64];
     mutable roster_rows: [|ir|::RosterRow; 1] = [|ir|::RosterRow { instruction_id: 1u32, block_index: 0u32, row_index: 0u32, terminator: false }];
     mutable roster_order: [u64; 1];
@@ -776,7 +784,8 @@ machine bind_x86(
 ) -> |abf|::Stage03AllocatedBoundFunction
     requires local_capacity <= 40u64 && save_capacity <= 40u64
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(2u64, 2u64, 1u64, 0u64, 0u64);
     solver_problem.domain_count = 2u64;
     solver_problem.interference_len = 1u64;
@@ -903,7 +912,8 @@ machine bind_x86(
 public machine test_canonical_allocate_and_bind_function_pipeline()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable request: |abf|::Stage03AllocationRequest;
     request = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 1];
@@ -934,7 +944,8 @@ public machine test_canonical_allocate_and_bind_function_pipeline()
 public machine test_allocate_and_bind_refusals()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable request: |abf|::Stage03AllocationRequest;
     request = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 1];
@@ -958,7 +969,8 @@ public machine test_allocate_and_bind_refusals()
 public machine test_darwin_paired_saved_registers()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable solver_problem: |s3_solver|::SolverProblem = |inputs|::problem_with_storage(3u64, 3u64, 3u64, 0u64, 0u64);
     // View 0 = x0 (caller-saved), View 1 = x19 (callee-saved), View 2 = x20 (callee-saved).
     // Domain 0 -> x0, Domain 1 -> x19, Domain 2 -> x20; all mutually interfering.
@@ -1200,8 +1212,9 @@ machine fill_test_local_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         false -> {},
         true -> {
             slots[index] = |s3_fl|::LocalSlotIn {
@@ -1212,13 +1225,14 @@ machine fill_test_local_slots(
             };
             fill_test_local_slots(slots, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_allocate_and_bind_function_into()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let request: |abf|::Stage03AllocationRequest = allocation_request();
     mutable locals: [|s3_fl|::LocalSlotIn; 40];
     fill_test_local_slots(@mutable locals[..], 0u64);
@@ -1255,7 +1269,8 @@ public data Stage03AllocateTestFn = machine(bufs: @mutable Stage03AllocateTestBu
 
 public machine with_stage03_allocate_bufs<const Test: Stage03AllocateTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Stage03AllocateTestBufs;
     Test(@mutable bufs);
 }
@@ -1281,7 +1296,8 @@ machine seed_stage03_allocate_selected(
     requires si_blocks.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
-    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     selected.admitted = true;
     selected.refusal_code = |selected_ir|::REWRITE_OK;
     selected.refusal_site = 0u64;
@@ -1346,7 +1362,8 @@ public machine test_allocate_selected_instructions(
 )
     satisfies Stage03AllocatePipelineBridgeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // AArch64 AAPCS64 propagates argument registers through allocation.
     seed_stage03_allocate_selected(
         |selected_ir|::SEL_ARCH_AARCH64,
@@ -1484,7 +1501,8 @@ public machine test_allocate_selected_instructions(
 public machine test_home_assignment()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Live-range point ordering positive and negative twins.
     let early: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 1u32 };
     let late: |s3_ha_dm|::LiveRangePoint = |s3_ha_dm|::LiveRangePoint { block: 0u32, step: 4u32 };
@@ -1544,7 +1562,8 @@ public machine test_home_assignment()
 public machine test_runtime_spill_uses()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|s3_rsu_entry|::rsu_is_call_or_heavy_clobber(true, false, 0u64));
     require_ok(!|s3_rsu_entry|::rsu_is_call_or_heavy_clobber(false, false, 2u64));
 
@@ -1572,7 +1591,8 @@ public machine test_runtime_spill_uses()
 public machine test_post_alloc_and_recovery()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. post_allocation/plan: root validation positive & negative twins + home sort/lookup
     let roots_ok: |s3_pao_plan|::PlanRootFacts = |s3_pao_plan|::PlanRootFacts {
         selected_target: 1u32,
@@ -1758,7 +1778,8 @@ public machine test_post_alloc_and_recovery()
 public machine test_call_plans()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. foreign_call_results: structural result layout positive & fail-closed negative twin
     let lay_ok: |s3_cp_fcr|::StructuralResultLayoutCheck = |s3_cp_fcr|::StructuralResultLayoutCheck {
         has_scalar_ref_codec: false,
@@ -1905,7 +1926,8 @@ public machine test_call_plans()
 public machine test_frame_contracts_and_operand_queries()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_SYSV_AMD64);
     let bad_contract: |abf|::TargetContractOutcome = |abf|::canonical_target_frame_contract(|tp|::ARCH_X86_64, |s3_fp|::ABI_AAPCS64);
     require_ok(ok_contract.valid);
@@ -1944,7 +1966,8 @@ public machine test_frame_contracts_and_operand_queries()
 public machine test_instruction_roster_stable_heapsort_with_scratch()
     satisfies AllocateRegistersTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted rows with duplicate instruction_id=20 verify O(N log N) stable block-order preservation.
     mutable rows: [|ir|::RosterRow; 5];
     rows[0u64] = |ir|::RosterRow {

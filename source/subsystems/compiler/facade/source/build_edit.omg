@@ -12,7 +12,7 @@ public machine discover(
     page: @|declarations|::Page,
     receiver: @[u8]
 ) -> Discovery {
-    transition |driver|::discover_build_layout(source, page, receiver) {
+    let outcome: Discovery = match |driver|::discover_build_layout(source, page, receiver) {
         |driver|::LayoutDiscovery::Found { layout } ->
             Discovery::Found {
                 indent_start: layout.indent_start,
@@ -23,7 +23,8 @@ public machine discover(
             },
         |driver|::LayoutDiscovery::NonCanonicalSignature -> Discovery::NonCanonicalSignature,
         |driver|::LayoutDiscovery::NonCanonicalBodyLayout -> Discovery::NonCanonicalBodyLayout
-    }
+    };
+    outcome
 }
 
 public machine dependency_import(

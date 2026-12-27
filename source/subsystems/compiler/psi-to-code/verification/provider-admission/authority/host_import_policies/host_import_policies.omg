@@ -66,7 +66,7 @@ public machine classify_linux_direct_syscall(
     is_arm64: bool8,
     number: u32
 ) -> AuthorityLookup {
-    match is_arm64 {
+    let outcome: AuthorityLookup = match is_arm64 {
         false ->
             match number == 60u32 || number == 231u32 {
                 true -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
@@ -85,7 +85,8 @@ public machine classify_linux_direct_syscall(
                         false -> AuthorityLookup { known: false, classes: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `target::LinuxFilesystemOperation::from_syscall` across all 24 syscalls on x86_64 and arm64.
@@ -93,7 +94,7 @@ public machine linux_fs_operation_from_syscall(
     is_arm64: bool8,
     number: u32
 ) -> u64 {
-    match is_arm64 {
+    let outcome: u64 = match is_arm64 {
         false ->
             match {
                 number == 5u32 || number == 262u32 || number == 267u32 -> LINUX_FS_META_QUERY,
@@ -124,14 +125,15 @@ public machine linux_fs_operation_from_syscall(
                 number == 68u32 -> LINUX_FS_PWRITE64,
                 _ -> LINUX_FS_UNKNOWN
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_linux_fs_operation(
     op_kind: u64,
     private_namespace: bool8
 ) -> AuthorityLookup {
-    match {
+    transition {
         op_kind == LINUX_FS_META_QUERY -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
         op_kind == LINUX_FS_SET_META -> AuthorityLookup { known: true, classes: CLASS_FS_META_MUTATE },
         op_kind == LINUX_FS_NAMESPACE -> AuthorityLookup { known: true, classes: CLASS_FS_NAMESPACE_MUTATE },
@@ -162,7 +164,7 @@ public machine classify_linux_syscall_operation(
     number: u32,
     checked_arg_contract_nonzero: bool8
 ) -> AuthorityLookup {
-    match checked_arg_contract_nonzero {
+    let outcome: AuthorityLookup = match checked_arg_contract_nonzero {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> {
             let direct: AuthorityLookup = classify_linux_direct_syscall(is_arm64, number);
@@ -171,7 +173,8 @@ public machine classify_linux_syscall_operation(
                 false -> classify_linux_fs_operation(linux_fs_operation_from_syscall(is_arm64, number), false)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `posix_operations.rs::private_linux_syscall_authority`.
@@ -180,7 +183,7 @@ public machine classify_private_linux_syscall(
     number: u32,
     checked_arg_contract_nonzero: bool8
 ) -> AuthorityLookup {
-    match checked_arg_contract_nonzero {
+    let outcome: AuthorityLookup = match checked_arg_contract_nonzero {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> {
             let is_read: bool8 = match is_arm64 {
@@ -207,7 +210,8 @@ public machine classify_private_linux_syscall(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_windows_import(
@@ -216,7 +220,7 @@ public machine classify_windows_import(
     admitted_plan_contract: bool8,
     win_op: u64
 ) -> AuthorityLookup {
-    match {
+    transition {
         !(imports_through_pe && impl_contract_nonzero && admitted_plan_contract) -> AuthorityLookup { known: false, classes: 0u64 },
         win_op == WIN_OP_HELPER -> AuthorityLookup { known: true, classes: CLASS_NONE },
         win_op == WIN_OP_EXIT_PROCESS -> AuthorityLookup { known: true, classes: CLASS_PROCESS_TERMINATION },
@@ -247,7 +251,7 @@ machine compare_reviewed_import_key(
     b_hi: u64,
     b_lo: u64
 ) -> i8 {
-    match a_target < b_target {
+    let outcome: i8 = match a_target < b_target {
         true -> -1i8,
         false ->
             match a_target > b_target {
@@ -270,7 +274,8 @@ machine compare_reviewed_import_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_sorted_reviewed_imports(
@@ -278,8 +283,9 @@ public machine is_strictly_sorted_reviewed_imports(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match index > 0u64 && compare_reviewed_import_key(
@@ -293,7 +299,8 @@ public machine is_strictly_sorted_reviewed_imports(
                 true -> false,
                 false -> is_strictly_sorted_reviewed_imports(rows, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_reviewed_imports(
@@ -302,14 +309,15 @@ machine copy_reviewed_imports(
     index: u64
 )
     requires source.length <= destination.length && index <= source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         false -> done(),
         true -> {
             destination[index] = source[index];
             copy_reviewed_imports(source, destination, index + 1u64)
         }
-    }
+    };
 
     machine done() {
     }
@@ -321,12 +329,13 @@ machine sift_down_reviewed_imports(
     heap_size: u64
 )
     requires root_index <= heap_size && heap_size <= rows.length
-    terminates by heap_size - root_index {
-    transition root_index < heap_size {
+    terminates by heap_size - root_index
+{
+    match root_index < heap_size {
         false -> {},
         true -> {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 false -> {},
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
@@ -348,7 +357,7 @@ machine sift_down_reviewed_imports(
                         },
                         false -> left_child
                     };
-                    transition heap_size - largest_child < heap_size - root_index && compare_reviewed_import_key(
+                    match heap_size - largest_child < heap_size - root_index && compare_reviewed_import_key(
                             rows[largest_child].target,
                             rows[largest_child].locator_hi,
                             rows[largest_child].locator_lo,
@@ -367,7 +376,7 @@ machine sift_down_reviewed_imports(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_heap_reviewed_imports(
@@ -376,15 +385,16 @@ machine build_heap_reviewed_imports(
     index: u64
 )
     requires count <= rows.length && index <= count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         false -> done(),
         true -> {
             let next: u64 = index - 1u64;
             sift_down_reviewed_imports(rows, next, count);
             build_heap_reviewed_imports(rows, count, next)
         }
-    }
+    };
 
     machine done() {
     }
@@ -395,8 +405,9 @@ machine drain_heap_reviewed_imports(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         false -> done(),
         true -> {
             let last: u64 = end - 1u64;
@@ -406,7 +417,7 @@ machine drain_heap_reviewed_imports(
             sift_down_reviewed_imports(rows, 0u64, last);
             drain_heap_reviewed_imports(rows, last)
         }
-    }
+    };
 
     machine done() {
     }
@@ -418,15 +429,17 @@ machine has_dup_reviewed_imports(
     index: u64
 ) -> bool8
     requires count <= rows.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match index > 0u64 && rows[index - 1u64].target == rows[index].target && rows[index - 1u64].locator_hi == rows[index].locator_hi && rows[index - 1u64].locator_lo == rows[index].locator_lo {
                 true -> true,
                 false -> has_dup_reviewed_imports(rows, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Prepares a sorted, duplicate-free reviewed import locator table in O(N log N)
@@ -435,7 +448,7 @@ public machine prepare_reviewed_import_table_into(
     rows: @[ReviewedImportRow],
     out: @mutable [ReviewedImportRow]
 ) -> u8 {
-    match out.length < rows.length {
+    let outcome: u8 = match out.length < rows.length {
         true -> IMPORT_TABLE_SCRATCH_TOO_SMALL,
         false -> {
             copy_reviewed_imports(rows, out, 0u64);
@@ -456,7 +469,8 @@ public machine prepare_reviewed_import_table_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_reviewed_import(
@@ -469,8 +483,9 @@ machine binary_search_reviewed_import(
 ) -> u64
     requires lo <= rows.length && span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> rows.length,
         false -> {
             let half: u64 = span / 2u64;
@@ -499,7 +514,8 @@ machine binary_search_reviewed_import(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) lookup on a caller-prepared strictly sorted reviewed-import table.
@@ -511,7 +527,7 @@ public machine lookup_reviewed_import_verified_sorted(
     impl_contract_nonzero: bool8,
     admitted_plan_contract: bool8
 ) -> AuthorityLookup {
-    match impl_contract_nonzero && admitted_plan_contract {
+    let outcome: AuthorityLookup = match impl_contract_nonzero && admitted_plan_contract {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> {
             let index: u64 = binary_search_reviewed_import(rows, target, locator_hi, locator_lo, 0u64, rows.length);
@@ -520,7 +536,8 @@ public machine lookup_reviewed_import_verified_sorted(
                 true -> AuthorityLookup { known: true, classes: rows[index].classes }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed lookup that verifies strict sortedness before binary search.
@@ -532,17 +549,18 @@ public machine lookup_reviewed_import_sorted(
     impl_contract_nonzero: bool8,
     admitted_plan_contract: bool8
 ) -> AuthorityLookup {
-    match impl_contract_nonzero && admitted_plan_contract && is_strictly_sorted_reviewed_imports(rows, 0u64) {
+    let outcome: AuthorityLookup = match impl_contract_nonzero && admitted_plan_contract && is_strictly_sorted_reviewed_imports(rows, 0u64) {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> lookup_reviewed_import_verified_sorted(rows, target, locator_hi, locator_lo, true, true)
-    }
+    };
+    outcome
 }
 
 machine args_match_3(
     selected: @[u64],
     original: @[u64]
 ) -> bool8 {
-    match selected.length == 3u64 && original.length == 3u64 {
+    transition selected.length == 3u64 && original.length == 3u64 {
         false -> false,
         true -> selected[0u64] == original[0u64] && selected[1u64] == original[1u64] && selected[2u64] == original[2u64]
     }

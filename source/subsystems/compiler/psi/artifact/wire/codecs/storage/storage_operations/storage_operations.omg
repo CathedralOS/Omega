@@ -38,7 +38,7 @@ public machine select_optional_step_opcode(
     projected_tag: u8,
     step_count: u32
 ) -> u8 {
-    match step_count == 0u32 {
+    transition step_count == 0u32 {
         true -> unprojected_tag,
         false -> projected_tag
     }
@@ -48,7 +48,7 @@ public machine select_write_only_primitive_store_opcode(
     has_range_obligation: bool8,
     step_count: u32
 ) -> u8 {
-    match has_range_obligation {
+    transition has_range_obligation {
         true -> OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED,
         false -> select_optional_step_opcode(OP_WRITE_ONLY_PRIMITIVE_STORE, OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED, step_count)
     }
@@ -58,7 +58,7 @@ public machine select_store_structural_field_opcode(
     disposition: u8,
     streaming: bool8
 ) -> OpcodeSelection {
-    match disposition == DISPOSITION_VACANT {
+    let outcome: OpcodeSelection = match disposition == DISPOSITION_VACANT {
         true ->
             match streaming {
                 false -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_VACANT },
@@ -73,5 +73,6 @@ public machine select_store_structural_field_opcode(
                         true -> OpcodeSelection { code: OK, opcode: OP_STORE_STRUCTURAL_FIELD_STREAMING }
                     }
             }
-    }
+    };
+    outcome
 }

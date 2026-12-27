@@ -98,7 +98,7 @@ public machine diff_budget_add_lines(
     baseline: u64,
     candidate: u64
 ) -> u8 {
-    match baseline <= budget.maximum_lines && budget.lines <= budget.maximum_lines - baseline && budget.lines <= 18446744073709551615u64 - baseline {
+    let outcome: u8 = match baseline <= budget.maximum_lines && budget.lines <= budget.maximum_lines - baseline && budget.lines <= 18446744073709551615u64 - baseline {
         false -> AUDIT_ERR_TOO_MANY_LINES,
         _ -> {
             let with_base: u64 = budget.lines + baseline;
@@ -110,32 +110,35 @@ public machine diff_budget_add_lines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine diff_budget_work(
     budget: @mutable DiffBudget
 ) -> u8 {
-    match budget.work < budget.maximum_work {
+    let outcome: u8 = match budget.work < budget.maximum_work {
         false -> AUDIT_ERR_DIFF_WORK_EXCEEDED,
         _ -> {
             budget.work = budget.work + 1u64;
             AUDIT_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine diff_budget_trace(
     budget: @mutable DiffBudget,
     cells: u64
 ) -> u8 {
-    match cells <= budget.maximum_trace_cells && budget.trace_cells <= budget.maximum_trace_cells - cells {
+    let outcome: u8 = match cells <= budget.maximum_trace_cells && budget.trace_cells <= budget.maximum_trace_cells - cells {
         false -> AUDIT_ERR_DIFF_TRACE_EXCEEDED,
         _ -> {
             budget.trace_cells = budget.trace_cells + cells;
             AUDIT_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_output_new(
@@ -164,7 +167,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> left + right,
         _ -> 18446744073709551615u64
     }
@@ -175,7 +178,7 @@ public machine bounded_output_push_byte(
     buffer: @mutable [u8],
     byte: u8
 ) -> u8 {
-    match state.len < state.maximum_bytes && state.len < buffer.length {
+    let outcome: u8 = match state.len < state.maximum_bytes && state.len < buffer.length {
         false -> {
             state.required_at_least = sat_add_u64(state.len, 1u64);
             AUDIT_ERR_OUTPUT_EXCEEDED
@@ -190,7 +193,8 @@ public machine bounded_output_push_byte(
             state.len = state.len + 1u64;
             AUDIT_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_output_push(
@@ -200,7 +204,7 @@ public machine bounded_output_push(
 ) -> u8 {
     let current: u64 = state.len;
     let add: u64 = bytes.length;
-    match current <= state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
+    let outcome: u8 = match current <= state.maximum_bytes && add <= state.maximum_bytes - current && current <= buffer.length && add <= buffer.length - current {
         false -> {
             state.required_at_least = sat_add_u64(current, add);
             AUDIT_ERR_OUTPUT_EXCEEDED
@@ -215,7 +219,8 @@ public machine bounded_output_push(
             state.len = current + add;
             AUDIT_OK
         }
-    }
+    };
+    outcome
 
     machine copy_bytes(
         destination: @mutable [u8],
@@ -224,14 +229,15 @@ public machine bounded_output_push(
         index: u64
     )
         requires dst_start <= destination.length && source.length <= destination.length - dst_start && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[dst_start + index] = source[index];
                 copy_bytes(destination, dst_start, source, index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -243,7 +249,7 @@ public machine bounded_output_push_u64(
     buffer: @mutable [u8],
     value: u64
 ) -> u8 {
-    match value == 0u64 {
+    let outcome: u8 = match value == 0u64 {
         true -> bounded_output_push_byte(state, buffer, 48u8),
         _ -> {
             mutable digits: [u8; 20];
@@ -264,7 +270,8 @@ public machine bounded_output_push_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine fill_digits(
         value: u64,
@@ -273,15 +280,17 @@ public machine bounded_output_push_u64(
     ) -> u64
         requires destination.length == 20u64 && count <= 20u64
         ensures result <= 20u64
-        terminates by 20u64 - count {
-        transition value > 0u64 && count < 20u64 {
+        terminates by 20u64 - count
+    {
+        let outcome: u64 = match value > 0u64 && count < 20u64 {
             true -> {
                 let depth: u8 = ((value % 10u64) + 48u64) as u8;
                 destination[count] = depth;
                 fill_digits(value / 10u64, destination, count + 1u64)
             },
             _ -> count
-        }
+        };
+        outcome
     }
 
     machine emit_rev(
@@ -291,8 +300,9 @@ public machine bounded_output_push_u64(
         remaining: u64
     ) -> u8
         requires remaining <= digits.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining > 0u64 {
             true -> {
                 let status: u8 = bounded_output_push_byte(state, buffer, digits[remaining - 1u64]);
                 match status == AUDIT_OK {
@@ -301,7 +311,8 @@ public machine bounded_output_push_u64(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -321,8 +332,9 @@ machine measure_escaped_bytes(
         accumulator: u64
     ) -> EscapedMeasure
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: EscapedMeasure = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
                 let delta: u64 = match byte == 92u8 {
@@ -339,7 +351,8 @@ machine measure_escaped_bytes(
                 }
             },
             _ -> EscapedMeasure { overflow: false, bytes: accumulator }
-        }
+        };
+        outcome
     }
 }
 
@@ -350,7 +363,8 @@ public machine bounded_output_push_escaped(
 ) -> u8 {
     let measured: EscapedMeasure = measure_escaped_bytes(bytes);
     let current: u64 = state.len;
-    match measured.overflow || current > state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length || measured.bytes > buffer.length - current {
+    let outcome: u8 = match measured.overflow || current > state.maximum_bytes || measured.bytes > state.maximum_bytes - current || current > buffer.length
+            || measured.bytes > buffer.length - current {
         true -> {
             state.required_at_least = match measured.overflow {
                 true -> 18446744073709551615u64,
@@ -366,7 +380,8 @@ public machine bounded_output_push_escaped(
                 },
                 _ -> step(state, buffer, bytes, 0u64)
             }
-    }
+    };
+    outcome
 
     machine step(
         state: @mutable BoundedOutputState,
@@ -375,8 +390,9 @@ public machine bounded_output_push_escaped(
         index: u64
     ) -> u8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u8 = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
                 let status: u8 = match byte == 92u8 {
@@ -406,7 +422,8 @@ public machine bounded_output_push_escaped(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -427,8 +444,9 @@ public machine is_model_text(
         index: u64
     ) -> bool8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match index < bytes.length {
             true -> {
                 let b0: u8 = bytes[index];
                 match b0 == 0u8 {
@@ -507,7 +525,8 @@ public machine is_model_text(
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -515,14 +534,15 @@ public machine source_line_count(
     bytes: @[u8]
 ) -> u64 {
     let lf_count: u64 = count_lf(bytes, 0u64, 0u64);
-    match bytes.length > 0u64 && bytes[bytes.length - 1u64] != 10u8 {
+    let outcome: u64 = match bytes.length > 0u64 && bytes[bytes.length - 1u64] != 10u8 {
         true ->
             match lf_count < 18446744073709551615u64 {
                 true -> lf_count + 1u64,
                 _ -> lf_count
             },
         _ -> lf_count
-    }
+    };
+    outcome
 
     machine count_lf(
         bytes: @[u8],
@@ -531,15 +551,17 @@ public machine source_line_count(
     ) -> u64
         requires index <= bytes.length && accumulator <= index
         ensures result <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u64 = match index < bytes.length {
             true ->
                 match bytes[index] == 10u8 {
                     true -> count_lf(bytes, index + 1u64, accumulator + 1u64),
                     _ -> count_lf(bytes, index + 1u64, accumulator)
                 },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -549,10 +571,11 @@ public machine split_lines(
     out_count: @mutable CountOut
 ) -> u8 {
     out_count.value = 0u64;
-    match source_line_count(bytes) > out_lines.length {
+    let outcome: u8 = match source_line_count(bytes) > out_lines.length {
         true -> AUDIT_ERR_TOO_MANY_LINES,
         _ -> scan(bytes, 0u64, 0u64, 0u64, out_lines, out_count)
-    }
+    };
+    outcome
 
     machine scan(
         bytes: @[u8],
@@ -563,8 +586,9 @@ public machine split_lines(
         out_count: @mutable CountOut
     ) -> u8
         requires start <= index && index <= bytes.length && count <= out_lines.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u8 = match index < bytes.length {
             true ->
                 match bytes[index] == 10u8 {
                     true ->
@@ -593,7 +617,8 @@ public machine split_lines(
                         AUDIT_OK
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -601,7 +626,7 @@ public machine bytes_equal(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         _ -> scan(left_slice, bytes, 0u64)
     }
@@ -612,15 +637,17 @@ public machine bytes_equal(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -630,7 +657,7 @@ machine source_line_equal(
     cand_bytes: @[u8],
     right: SourceLine
 ) -> bool8 {
-    match left.has_lf == right.has_lf && left.len == right.len && left.start <= base_bytes.length && left.len <= base_bytes.length - left.start
+    transition left.has_lf == right.has_lf && left.len == right.len && left.start <= base_bytes.length && left.len <= base_bytes.length - left.start
             && right.start <= cand_bytes.length && right.len <= cand_bytes.length - right.start {
         true -> bytes_equal(@base_bytes[left.start..left.start + left.len], @cand_bytes[right.start..right.start + right.len]),
         _ -> false
@@ -655,9 +682,10 @@ public machine myers_diff_into(
     out_edits: @mutable [Edit],
     out_edit_count: @mutable CountOut
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length
+{
     out_edit_count.value = 0u64;
-    match base_n > MAX_UNBOUNDED_SIDE_LINES || cand_n > MAX_UNBOUNDED_SIDE_LINES {
+    let outcome: u8 = match base_n > MAX_UNBOUNDED_SIDE_LINES || cand_n > MAX_UNBOUNDED_SIDE_LINES {
         true -> AUDIT_ERR_CAPACITY,
         _ -> {
             let maximum: u64 = base_n + cand_n;
@@ -697,13 +725,15 @@ public machine myers_diff_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_prev(
         buffer: @[u64],
         index: u64
     ) -> u64
-        requires index >= 1u64 && index <= buffer.length {
+        requires index >= 1u64 && index <= buffer.length
+    {
         let prefix: @[u64] = @buffer[0u64..index];
         prefix[prefix.length - 1u64]
     }
@@ -715,8 +745,9 @@ public machine myers_diff_into(
         index: u64
     )
         requires width <= frontier.length && index <= width
-        terminates by width - index {
-        transition index < width {
+        terminates by width - index
+    {
+        match index < width {
             true -> {
                 frontier[index] = match index == seed_idx {
                     true -> 1u64,
@@ -725,7 +756,7 @@ public machine myers_diff_into(
                 init_frontier(frontier, width, seed_idx, index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -744,14 +775,15 @@ public machine myers_diff_into(
             && row_start <= trace.length
             && row_len <= trace.length - row_start
             && copy_offset <= row_len
-        terminates by row_len - copy_offset {
-        transition copy_offset < row_len {
+        terminates by row_len - copy_offset
+    {
+        match copy_offset < row_len {
             true -> {
                 trace[row_start + copy_offset] = frontier[frontier_start + copy_offset];
                 copy_active_frontier_to_trace(frontier, frontier_start, trace, row_start, row_len, copy_offset + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -770,8 +802,9 @@ public machine myers_diff_into(
     ) -> SnakeOut
         requires base_n <= base_lines.length && cand_n <= cand_lines.length && first_value <= base_n && second_value <= cand_n
         ensures result.x <= base_n && result.y <= cand_n
-        terminates by base_n - first_value {
-        transition first_value < base_n && second_value < cand_n {
+        terminates by base_n - first_value
+    {
+        let outcome: SnakeOut = match first_value < base_n && second_value < cand_n {
             true ->
                 match source_line_equal(base_bytes, base_lines[first_value], cand_bytes, cand_lines[second_value]) {
                     true -> {
@@ -784,7 +817,8 @@ public machine myers_diff_into(
                     _ -> SnakeOut { status: AUDIT_OK, x: first_value, y: second_value }
                 },
             _ -> SnakeOut { status: AUDIT_OK, x: first_value, y: second_value }
-        }
+        };
+        outcome
     }
 
     machine run_diagonals(
@@ -811,8 +845,9 @@ public machine myers_diff_into(
             && frontier.length == width
             && depth <= maximum
             && step <= depth + 1u64
-        terminates by depth + 1u64 - step {
-        transition step <= depth {
+        terminates by depth + 1u64 - step
+    {
+        let outcome: DiagResult = match step <= depth {
             true -> {
                 let ws: u8 = diff_budget_work(budget);
                 match ws != AUDIT_OK {
@@ -910,7 +945,8 @@ public machine myers_diff_into(
                 }
             },
             _ -> DiagResult { status: AUDIT_OK, reached: false }
-        }
+        };
+        outcome
     }
 
     machine run_distances(
@@ -938,8 +974,9 @@ public machine myers_diff_into(
             && width == maximum + maximum + 1u64
             && frontier.length == width
             && depth <= maximum + 1u64
-        terminates by maximum + 1u64 - depth {
-        transition depth <= maximum {
+        terminates by maximum + 1u64 - depth
+    {
+        let outcome: u8 = match depth <= maximum {
             true -> {
                 let dr: DiagResult = run_diagonals(
                     base_bytes,
@@ -998,7 +1035,8 @@ public machine myers_diff_into(
                 }
             },
             _ -> AUDIT_ERR_CAPACITY
-        }
+        };
+        outcome
     }
 
     machine reconstruct(
@@ -1015,9 +1053,10 @@ public machine myers_diff_into(
             && cand_n <= MAX_UNBOUNDED_SIDE_LINES
             && maximum == base_n + cand_n
             && width == maximum + maximum + 1u64
-            && final_distance <= maximum {
+            && final_distance <= maximum
+    {
         let st: u8 = unwind_trace(base_n, cand_n, maximum, width, final_distance, trace, out_edits, out_edit_count);
-        match st != AUDIT_OK {
+        let outcome: u8 = match st != AUDIT_OK {
             true -> st,
             _ -> {
                 let count: u64 = out_edit_count.value;
@@ -1027,7 +1066,8 @@ public machine myers_diff_into(
                 };
                 AUDIT_OK
             }
-        }
+        };
+        outcome
     }
 
     machine push_edit(
@@ -1036,14 +1076,15 @@ public machine myers_diff_into(
         edit: Edit
     ) -> u8 {
         let count: u64 = out_edit_count.value;
-        match count < out_edits.length {
+        let outcome: u8 = match count < out_edits.length {
             true -> {
                 out_edits[count] = edit;
                 out_edit_count.value = count + 1u64;
                 AUDIT_OK
             },
             _ -> AUDIT_ERR_DIFF_TRACE_EXCEEDED
-        }
+        };
+        outcome
     }
 
     machine unwind_snake(
@@ -1054,8 +1095,9 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> SnakeOut
-        terminates by first_value {
-        transition first_value > prior_x && second_value > prior_y {
+        terminates by first_value
+    {
+        let outcome: SnakeOut = match first_value > prior_x && second_value > prior_y {
             true -> {
                 let nx: u64 = first_value - 1u64;
                 let ny: u64 = second_value - 1u64;
@@ -1066,7 +1108,8 @@ public machine myers_diff_into(
                 }
             },
             _ -> SnakeOut { status: AUDIT_OK, x: first_value, y: second_value }
-        }
+        };
+        outcome
     }
 
     machine unwind_tail_rem(
@@ -1074,8 +1117,9 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> u8
-        terminates by first_value {
-        transition first_value > 0u64 {
+        terminates by first_value
+    {
+        let outcome: u8 = match first_value > 0u64 {
             true -> {
                 let nx: u64 = first_value - 1u64;
                 let st: u8 = push_edit(out_edits, out_edit_count, Edit { kind: EDIT_REMOVE, baseline: nx, candidate: 0u64 });
@@ -1085,7 +1129,8 @@ public machine myers_diff_into(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 
     machine unwind_tail_add(
@@ -1093,8 +1138,9 @@ public machine myers_diff_into(
         out_edits: @mutable [Edit],
         out_edit_count: @mutable CountOut
     ) -> u8
-        terminates by second_value {
-        transition second_value > 0u64 {
+        terminates by second_value
+    {
+        let outcome: u8 = match second_value > 0u64 {
             true -> {
                 let ny: u64 = second_value - 1u64;
                 let st: u8 = push_edit(out_edits, out_edit_count, Edit { kind: EDIT_ADD, baseline: 0u64, candidate: ny });
@@ -1104,7 +1150,8 @@ public machine myers_diff_into(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 
     machine unwind_trace(
@@ -1122,8 +1169,9 @@ public machine myers_diff_into(
             && maximum <= MAX_UNBOUNDED_SIDE_LINES * 2u64
             && width == maximum + maximum + 1u64
             && depth <= maximum
-        terminates by depth {
-        transition depth > 0u64 {
+        terminates by depth
+    {
+        let outcome: u8 = match depth > 0u64 {
             true -> {
                 let prior_d: u64 = depth - 1u64;
                 let prior_row: u64 = prior_d * prior_d;
@@ -1238,7 +1286,8 @@ public machine myers_diff_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reverse_edits(
@@ -1247,8 +1296,9 @@ public machine myers_diff_into(
         hi: u64
     )
         requires lo < array.length && hi < array.length
-        terminates by hi {
-        transition lo < hi {
+        terminates by hi
+    {
+        match lo < hi {
             true -> {
                 let temporary: Edit = array[lo];
                 array[lo] = array[hi];
@@ -1256,7 +1306,7 @@ public machine myers_diff_into(
                 reverse_edits(array, lo + 1u64, hi - 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -1270,7 +1320,7 @@ public machine render_source_line(
     source_bytes: @[u8],
     line: SourceLine
 ) -> u8 {
-    match line.start <= source_bytes.length && line.len <= source_bytes.length - line.start {
+    let outcome: u8 = match line.start <= source_bytes.length && line.len <= source_bytes.length - line.start {
         false -> AUDIT_ERR_CAPACITY,
         _ ->
             match out_state.measure_only {
@@ -1287,7 +1337,8 @@ public machine render_source_line(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine emit_line(
         out_state: @mutable BoundedOutputState,
@@ -1296,9 +1347,10 @@ public machine render_source_line(
         source_bytes: @[u8],
         line: SourceLine
     ) -> u8
-        requires line.start <= source_bytes.length && line.len <= source_bytes.length - line.start {
+        requires line.start <= source_bytes.length && line.len <= source_bytes.length - line.start
+    {
         let s0: u8 = bounded_output_push(out_state, out_buf, lane);
-        match s0 != AUDIT_OK {
+        let outcome: u8 = match s0 != AUDIT_OK {
             true -> s0,
             _ -> {
                 let sep_lf: [u8; 4] = " lf ";
@@ -1318,7 +1370,8 @@ public machine render_source_line(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1347,8 +1400,9 @@ public machine render_hunks_streaming(
     edits: @[Edit],
     edit_n: u64
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length {
-    match out_state.measure_only {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
+{
+    let outcome: u8 = match out_state.measure_only {
         true -> {
             mutable nums: LineNums = LineNums { old_line: 1u64, new_line: 1u64, cursor: 0u64 };
             stream_hunks(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n, 0u64, edit_n, @mutable nums)
@@ -1382,7 +1436,8 @@ public machine render_hunks_streaming(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_next_change(
         edits: @[Edit],
@@ -1391,21 +1446,23 @@ public machine render_hunks_streaming(
     ) -> u64
         requires edit_n <= edits.length && scan_index <= edit_n
         ensures result <= edit_n
-        terminates by edit_n - scan_index {
-        transition scan_index < edit_n {
+        terminates by edit_n - scan_index
+    {
+        let outcome: u64 = match scan_index < edit_n {
             true ->
                 match edits[scan_index].kind != EDIT_EQUAL {
                     true -> scan_index,
                     _ -> find_next_change(edits, edit_n, scan_index + 1u64)
                 },
             _ -> edit_n
-        }
+        };
+        outcome
     }
 
     machine clamp_hunk_start(
         change_index: u64
     ) -> u64 {
-        match change_index >= CONTEXT_LINES {
+        transition change_index >= CONTEXT_LINES {
             true -> change_index - CONTEXT_LINES,
             _ -> 0u64
         }
@@ -1415,9 +1472,10 @@ public machine render_hunks_streaming(
         change_index: u64,
         edit_n: u64
     ) -> u64
-        ensures result <= edit_n {
+        ensures result <= edit_n
+    {
         let pad: u64 = CONTEXT_LINES + 1u64;
-        match edit_n >= pad && change_index < edit_n - pad {
+        transition edit_n >= pad && change_index < edit_n - pad {
             true -> change_index + pad,
             _ -> edit_n
         }
@@ -1431,8 +1489,9 @@ public machine render_hunks_streaming(
     ) -> HunkScanOut
         requires edit_n <= edits.length && scan_index <= edit_n && hunk_end <= edit_n
         ensures result.hunk_end <= edit_n && result.next_search_index <= edit_n
-        terminates by edit_n - scan_index {
-        transition scan_index < edit_n {
+        terminates by edit_n - scan_index
+    {
+        let outcome: HunkScanOut = match scan_index < edit_n {
             true -> {
                 let candidate_start: u64 = clamp_hunk_start(scan_index);
                 match edits[scan_index].kind != EDIT_EQUAL {
@@ -1452,7 +1511,8 @@ public machine render_hunks_streaming(
                 }
             },
             _ -> HunkScanOut { hunk_end: hunk_end, next_search_index: edit_n }
-        }
+        };
+        outcome
     }
 
     machine advance_one(
@@ -1500,15 +1560,16 @@ public machine render_hunks_streaming(
         nums: @mutable LineNums
     )
         requires edit_n <= edits.length && target <= edit_n && nums.cursor <= edit_n
-        terminates by edit_n - nums.cursor {
-        transition nums.cursor < target {
+        terminates by edit_n - nums.cursor
+    {
+        match nums.cursor < target {
             true -> {
                 advance_one(edits[nums.cursor], nums);
                 nums.cursor = nums.cursor + 1u64;
                 skip_to(edits, edit_n, target, nums)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -1522,8 +1583,9 @@ public machine render_hunks_streaming(
         new_count: u64
     ) -> HunkLineCounts
         requires hunk_end <= edits.length && edit_index <= hunk_end && old_count <= edit_index && new_count <= edit_index
-        terminates by hunk_end - edit_index {
-        transition edit_index < hunk_end {
+        terminates by hunk_end - edit_index
+    {
+        let outcome: HunkLineCounts = match edit_index < hunk_end {
             true -> {
                 let kind: u8 = edits[edit_index].kind;
                 let next_old: u64 = match kind != EDIT_ADD {
@@ -1537,7 +1599,8 @@ public machine render_hunks_streaming(
                 count_hunk_lines(edits, hunk_end, edit_index + 1u64, next_old, next_new)
             },
             _ -> HunkLineCounts { old_count: old_count, new_count: new_count }
-        }
+        };
+        outcome
     }
 
     machine emit_hunk_lines(
@@ -1555,8 +1618,9 @@ public machine render_hunks_streaming(
         nums: @mutable LineNums
     ) -> u8
         requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && end <= edit_n && nums.cursor <= edit_n
-        terminates by edit_n - nums.cursor {
-        transition nums.cursor < end {
+        terminates by edit_n - nums.cursor
+    {
+        let outcome: u8 = match nums.cursor < end {
             true -> {
                 let entry: Edit = edits[nums.cursor];
                 let lbl_ctx: [u8; 7] = "context";
@@ -1589,7 +1653,8 @@ public machine render_hunks_streaming(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 
     machine stream_hunks(
@@ -1608,9 +1673,10 @@ public machine render_hunks_streaming(
         nums: @mutable LineNums
     ) -> u8
         requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length && search_index <= edit_n
-        terminates by remaining_edits {
+        terminates by remaining_edits
+    {
         let first_change: u64 = find_next_change(edits, edit_n, search_index);
-        transition first_change < edit_n {
+        let outcome: u8 = match first_change < edit_n {
             true -> {
                 let hunk_start: u64 = clamp_hunk_start(first_change);
                 let initial_end: u64 = clamp_hunk_end(first_change, edit_n);
@@ -1710,7 +1776,8 @@ public machine render_hunks_streaming(
                 }
             },
             _ -> AUDIT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -1752,7 +1819,8 @@ public machine review_audit_myers_diff_into(
     out_edits: @mutable [Edit],
     out_edit_count: @mutable CountOut
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length
+{
     myers_diff_into(base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, budget, frontier, trace, out_edits, out_edit_count)
 }
 
@@ -1768,7 +1836,8 @@ public machine review_audit_render_hunks_streaming(
     edits: @[Edit],
     edit_n: u64
 ) -> u8
-    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length {
+    requires base_n <= base_lines.length && cand_n <= cand_lines.length && edit_n <= edits.length
+{
     render_hunks_streaming(out_state, out_buf, base_bytes, base_lines, base_n, cand_bytes, cand_lines, cand_n, edits, edit_n)
 }
 
@@ -1782,7 +1851,8 @@ public machine review_audit_merge_changed_entries(
     out_changed: @mutable [|sn|::ChangedEntry],
     out_count: @mutable CountOut
 ) -> u8
-    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64 {
+    requires base_n <= base_entries.length && cand_n <= cand_entries.length && base_n <= 4611686018427387903u64 && cand_n <= 4611686018427387903u64
+{
     |sn|::merge_changed_entries(base_pool, base_entries, base_n, cand_pool, cand_entries, cand_n, out_changed, out_count)
 }
 

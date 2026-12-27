@@ -19,10 +19,10 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    transition probe() == 0u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() {
+    match probe() == 0u32 && |integer|::width_bits::<u32>() == 32u64 && !|integer|::is_signed::<u32>() {
         true -> done(),
         _ -> wrong()
-    }
+    };
 
     machine done() {
     }

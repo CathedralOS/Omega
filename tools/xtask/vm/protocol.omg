@@ -113,7 +113,7 @@ machine allocate_arena_text(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match text.length == 0u64 {
@@ -127,7 +127,8 @@ machine allocate_arena_text(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine replace_arena_text(
@@ -147,10 +148,11 @@ machine relative_path_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: RelativePathOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> RelativePathOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> RelativePathOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine fetch_error(
@@ -159,10 +161,11 @@ machine fetch_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: FetchOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> FetchOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> FetchOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine report_parse_error(
@@ -171,10 +174,11 @@ machine report_parse_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: ReportParseOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> ReportParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> ReportParseOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine status_render_error(
@@ -183,10 +187,11 @@ machine status_render_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: StatusRenderOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> StatusRenderOutcome::Error { message: move arena }
-    }
+    };
+    outcome
 }
 
 machine trim_cr_end(
@@ -237,7 +242,7 @@ machine try_parse_i32_decimal(
 ) -> ParsedI32
     reaches none {
     let trimmed: @[u8] = trim_ascii_slice(bytes);
-    transition trimmed.length == 0u64 {
+    let outcome: ParsedI32 = match trimmed.length == 0u64 {
         true -> ParsedI32::Invalid,
         false -> {
             let is_negative: bool8 = trimmed[0] == 45u8;
@@ -262,14 +267,15 @@ machine try_parse_i32_decimal(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine report_summary_state(
     summary: @ReportSummary
 ) -> JobState
     reaches none {
-    transition summary.has_exit {
+    let outcome: JobState = match summary.has_exit {
         true ->
             match summary.exit_code == 75i32 && !summary.has_running {
                 true -> JobState::Refused,
@@ -284,7 +290,8 @@ public machine report_summary_state(
                         false -> JobState::Starting
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine report_summary_has_elapsed(
@@ -389,10 +396,11 @@ public machine validate_label(
     label: @[u8]
 ) -> bool8
     reaches none {
-    transition label.length == 0u64 {
+    let outcome: bool8 = match label.length == 0u64 {
         true -> false,
         false -> (is_ascii_alphanumeric(label[0]) || label[0] == 95u8) && check_label_chars(label, 0u64)
-    }
+    };
+    outcome
 
     machine check_label_chars(
         bytes: @[u8],
@@ -401,7 +409,7 @@ public machine validate_label(
         requires position <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: bool8 = match position >= bytes.length {
             true -> true,
             false -> {
                 let byte_value: u8 = bytes[position];
@@ -411,7 +419,8 @@ public machine validate_label(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -421,7 +430,7 @@ public machine validate_relative_path(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition path_bytes.length == 0u64 {
+    let outcome: RelativePathOutcome = match path_bytes.length == 0u64 {
         true -> relative_path_error("relative path cannot be empty"),
         false ->
             match path_bytes[0] == 47u8 {
@@ -432,7 +441,8 @@ public machine validate_relative_path(
                         false -> scan_segments(path_bytes, 0u64, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_segments(
         bytes: @[u8],
@@ -444,7 +454,7 @@ public machine validate_relative_path(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= bytes.length {
+        let outcome: RelativePathOutcome = match position >= bytes.length {
             true ->
                 match position == segment_start {
                     true -> relative_path_error("relative path cannot end with `/` or have empty segments"),
@@ -477,7 +487,8 @@ public machine validate_relative_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_dot_segment(
@@ -509,7 +520,7 @@ public machine append_sh_quote(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= bytes.length {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= bytes.length {
             true -> move grow_state,
             false -> {
                 let tick: u64 = |byte_text|::find_byte(bytes, 39u8, position);
@@ -523,7 +534,8 @@ public machine append_sh_quote(
                     false -> move step_chunk
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -544,7 +556,7 @@ public machine pick_heredoc_delimiter(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(64u64) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(64u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "OMEGA_VM_JOB_");
@@ -566,7 +578,8 @@ public machine pick_heredoc_delimiter(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine line_matches_delimiter(
             bytes: @[u8],
@@ -576,7 +589,7 @@ public machine pick_heredoc_delimiter(
             requires offset <= bytes.length
             terminates by bytes.length - offset
             reaches none {
-            transition offset >= bytes.length {
+            let outcome: bool8 = match offset >= bytes.length {
                 true -> false,
                 false -> {
                     let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
@@ -593,7 +606,8 @@ public machine pick_heredoc_delimiter(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -622,7 +636,7 @@ public machine remote_workspace_prelude(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition explicit_repo.length == 0u64 {
+    let outcome: |page_arena|::ArenaOpenOutcome = match explicit_repo.length == 0u64 {
         true -> allocate_arena_text(remote_prelude_sh()),
         false -> {
             let reserve: u64 = |page_arena|::checked_add_u64(explicit_repo.length, 2048u64);
@@ -648,7 +662,8 @@ public machine remote_workspace_prelude(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine push_sh_quote_outcome(
         grow_state: |page_arena|::ArenaGrowOutcome,
@@ -678,7 +693,7 @@ machine open_labeled_report_summary(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(label_slice) {
+    let outcome: ReportParseOutcome = match allocate_arena_text(label_slice) {
         |page_arena|::ArenaOpenOutcome::Failed -> ReportParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena as empty_label } ->
             match |page_arena|::open_arena(128u64) {
@@ -714,7 +729,8 @@ machine open_labeled_report_summary(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slice_after_space(
@@ -739,7 +755,7 @@ machine apply_single_report_field(
     crashes? Trap
     crashes? Abort {
     mutable updated: ReportSummary = move summary;
-    transition |byte_text|::bytes_equal(field_key, "path") {
+    let outcome: ReportParseOutcome = match |byte_text|::bytes_equal(field_key, "path") {
         true ->
             match replace_arena_text(move updated.path_arena, value_slice) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
@@ -810,7 +826,8 @@ machine apply_single_report_field(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine apply_exit_alive_log_field(
         summary: ReportSummary,
@@ -822,7 +839,7 @@ machine apply_single_report_field(
         crashes? Trap
         crashes? Abort {
         mutable updated: ReportSummary = move summary;
-        transition |byte_text|::bytes_equal(field_key, "exit") {
+        let outcome: ReportParseOutcome = match |byte_text|::bytes_equal(field_key, "exit") {
             true -> apply_exit_field(move updated, trim_ascii_slice(value_slice)),
             false ->
                 match |byte_text|::bytes_equal(field_key, "alive") {
@@ -851,7 +868,8 @@ machine apply_single_report_field(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_exit_field(
@@ -862,7 +880,7 @@ machine apply_single_report_field(
         crashes? Trap
         crashes? Abort {
         mutable updated: ReportSummary = move summary;
-        transition trimmed_exit.length == 0u64 {
+        let outcome: ReportParseOutcome = match trimmed_exit.length == 0u64 {
             true -> ReportParseOutcome::Ready { summary: move updated },
             false -> {
                 let space_offset: u64 = |byte_text|::find_byte(trimmed_exit, 32u8, 0u64);
@@ -899,7 +917,8 @@ machine apply_single_report_field(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -910,11 +929,12 @@ public machine parse_report_status(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition open_empty_report_summary() {
+    let outcome: ReportParseOutcome = match open_empty_report_summary() {
         ReportParseOutcome::OutOfMemory -> ReportParseOutcome::OutOfMemory,
         ReportParseOutcome::Error { message } -> ReportParseOutcome::Error { message: move message },
         ReportParseOutcome::Ready { summary } -> scan_single_report(report_bytes, 0u64, 0u64, move summary)
-    }
+    };
+    outcome
 
     machine scan_single_report(
         bytes: @[u8],
@@ -927,7 +947,7 @@ public machine parse_report_status(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: ReportParseOutcome = match offset >= bytes.length {
             true ->
                 match record_count == 1u64 {
                     true -> ReportParseOutcome::Ready { summary: move summary },
@@ -995,7 +1015,8 @@ public machine parse_report_status(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1009,7 +1030,7 @@ machine push_duration_text(
     let hours: u64 = seconds / 3600u64;
     let minutes: u64 = (seconds / 60u64) % 60u64;
     let remaining_seconds: u64 = seconds % 60u64;
-    transition hours > 0u64 {
+    let outcome: |page_arena|::ArenaGrowOutcome = match hours > 0u64 {
         true -> {
             let with_h: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
                 |arithmetic|::push_arena_u64_checked(move grow_state, hours),
@@ -1029,7 +1050,8 @@ machine push_duration_text(
                 },
                 false -> |arithmetic|::push_arena_slice_checked(|arithmetic|::push_arena_u64_checked(move grow_state, remaining_seconds), "s")
             }
-    }
+    };
+    outcome
 
     machine push_two_digit_u64(
         state: |page_arena|::ArenaGrowOutcome,
@@ -1062,7 +1084,7 @@ machine append_headline_into(
     let with_colon: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move with_prefix, ": ");
     let has_elapsed: bool8 = report_summary_has_elapsed(summary);
     let elapsed_seconds: u64 = report_summary_elapsed(summary);
-    transition report_summary_state(summary) {
+    let outcome: |page_arena|::ArenaGrowOutcome = match report_summary_state(summary) {
         JobState::Starting -> |arithmetic|::push_arena_slice_checked(move with_colon, "starting: vm-heavy has not taken the lock yet"),
         JobState::Running ->
             match has_elapsed {
@@ -1099,7 +1121,8 @@ machine append_headline_into(
                     ),
                 false -> |arithmetic|::push_arena_slice_checked(move with_colon, "lost: its runner is gone without an exit record (VM restart or kill?)")
             }
-    }
+    };
+    outcome
 
     machine push_i32_decimal_checked(
         grow_state: |page_arena|::ArenaGrowOutcome,
@@ -1109,10 +1132,11 @@ machine append_headline_into(
         crashes? Trap
         crashes? Abort {
         let wide: i64 = signed_value as i64;
-        transition wide < 0i64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match wide < 0i64 {
             true -> |arithmetic|::push_arena_u64_checked(|arithmetic|::push_arena_slice_checked(move grow_state, "-"), (0i64 - wide) as u64),
             false -> |arithmetic|::push_arena_u64_checked(move grow_state, wide as u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -1124,7 +1148,7 @@ public machine render_report_headline(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(summary.label_arena.used_bytes, 160u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match append_headline_into(|page_arena|::ArenaGrowOutcome::Ready { arena: move arena }, host, summary) {
@@ -1134,7 +1158,8 @@ public machine render_report_headline(
                 },
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
-    }
+    };
+    outcome
 }
 
 public machine render_report_text(
@@ -1148,7 +1173,7 @@ public machine render_report_text(
     crashes? Abort {
     let log_slice: @[u8] = arena_slice(@summary.log_arena);
     let path_slice: @[u8] = arena_slice(@summary.path_arena);
-    match summarize_log_bytes(log_slice) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match summarize_log_bytes(log_slice) {
         LogSummaryOutcome::OutOfMemory -> |page_arena|::ArenaOpenOutcome::Failed,
         LogSummaryOutcome::Ready { summary as log_summary } -> {
             let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(log_slice.length, 512u64));
@@ -1156,7 +1181,8 @@ public machine render_report_text(
             log_summary_close(move log_summary);
             move rendered_arena
         }
-    }
+    };
+    outcome
 
     machine build_report_body(
         host: @[u8],
@@ -1171,7 +1197,7 @@ public machine render_report_text(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let with_headline: |page_arena|::ArenaGrowOutcome = append_headline_into(
@@ -1224,7 +1250,8 @@ public machine render_report_text(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_failed_tests(
@@ -1236,10 +1263,11 @@ public machine render_report_text(
         crashes? Trap
         crashes? Abort {
         let count: u64 = |page_arena|::text_list_count(failed_tests);
-        transition count == 0u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match count == 0u64 {
             true -> move grow_state,
             false -> step_failed(|arithmetic|::push_arena_slice_checked(move grow_state, "  FAILED:\n"), failed_tests, 0u64, count)
-        }
+        };
+        outcome
 
         machine step_failed(
             state: |page_arena|::ArenaGrowOutcome,
@@ -1252,7 +1280,7 @@ public machine render_report_text(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
                 true -> move state,
                 false -> {
                     let next: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1261,7 +1289,8 @@ public machine render_report_text(
                     );
                     step_failed(move next, list, position + 1u64, total)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1278,7 +1307,7 @@ public machine render_report_text(
         crashes? Trap
         crashes? Abort {
         let unique_count: u64 = |page_arena|::text_list_count(lines_list);
-        transition unique_count == 0u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match unique_count == 0u64 {
             true -> move grow_state,
             false -> {
                 let header: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1293,7 +1322,8 @@ public machine render_report_text(
                 );
                 step_group_items(move header, lines_list, 0u64, unique_count, log_slice, trim_match)
             }
-        }
+        };
+        outcome
 
         machine count_line_occurrences(
             log_bytes: @[u8],
@@ -1305,7 +1335,7 @@ public machine render_report_text(
             requires offset <= log_bytes.length
             terminates by log_bytes.length - offset
             reaches none {
-            transition offset >= log_bytes.length {
+            let outcome: u64 = match offset >= log_bytes.length {
                 true -> accumulated,
                 false -> {
                     let newline_offset: u64 = |byte_text|::find_byte(log_bytes, 10u8, offset);
@@ -1332,7 +1362,8 @@ public machine render_report_text(
                     };
                     count_line_occurrences(log_bytes, next_offset, needle, trim_match, accumulated +% added)
                 }
-            }
+            };
+            outcome
         }
 
         machine step_group_items(
@@ -1348,7 +1379,7 @@ public machine render_report_text(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
                 true -> move state,
                 false -> {
                     let item_text: @[u8] = list_item_slice(lines_list, position);
@@ -1366,7 +1397,8 @@ public machine render_report_text(
                     };
                     step_group_items(|arithmetic|::push_arena_slice_checked(move next_state, "\n"), lines_list, position + 1u64, total, log_slice, trim_match)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1385,7 +1417,7 @@ public machine render_report_text(
             true -> lines_limit,
             false -> total_lines
         };
-        transition tail_count == 0u64 {
+        let outcome: |page_arena|::ArenaGrowOutcome = match tail_count == 0u64 {
             true ->
                 |arithmetic|::push_arena_slice_checked(
                     |arithmetic|::push_arena_u64_checked(
@@ -1417,7 +1449,8 @@ public machine render_report_text(
                 );
                 emit_tail_from(move with_header, log_slice, 0u64, 0u64, skip_count)
             }
-        }
+        };
+        outcome
 
         machine count_log_lines(
             bytes: @[u8],
@@ -1427,7 +1460,7 @@ public machine render_report_text(
             requires offset <= bytes.length
             terminates by bytes.length - offset
             reaches none {
-            transition offset >= bytes.length {
+            let outcome: u64 = match offset >= bytes.length {
                 true -> accumulated,
                 false -> {
                     let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
@@ -1437,7 +1470,8 @@ public machine render_report_text(
                     };
                     count_log_lines(bytes, next_offset, accumulated +% 1u64)
                 }
-            }
+            };
+            outcome
         }
 
         machine emit_tail_from(
@@ -1452,7 +1486,7 @@ public machine render_report_text(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition offset >= bytes.length {
+            let outcome: |page_arena|::ArenaGrowOutcome = match offset >= bytes.length {
                 true -> move state,
                 false -> {
                     let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
@@ -1473,7 +1507,8 @@ public machine render_report_text(
                     };
                     emit_tail_from(move next_state, bytes, next_offset, line_index +% 1u64, skip_count)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1487,7 +1522,7 @@ public machine parse_and_render_status_list(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(host.length, |page_arena|::checked_add_u64(report_bytes.length, 512u64));
-    match |page_arena|::open_arena(reserve) {
+    let outcome: StatusRenderOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena as body_arena } ->
             match open_empty_report_summary() {
@@ -1510,7 +1545,8 @@ public machine parse_and_render_status_list(
                             scan_list_lines(host, report_bytes, 0u64, false, false, 0u64, move lock_arena, move summary, move body_arena)
                     }
             }
-    }
+    };
+    outcome
 
     machine flush_report_into_body(
         host: @[u8],
@@ -1521,7 +1557,7 @@ public machine parse_and_render_status_list(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !has_active {
+        let outcome: |page_arena|::ArenaGrowOutcome = match !has_active {
             true -> |page_arena|::ArenaGrowOutcome::Ready { arena: move body_arena },
             false ->
                 |arithmetic|::push_arena_slice_checked(
@@ -1532,7 +1568,8 @@ public machine parse_and_render_status_list(
                     ),
                     "\n"
                 )
-        }
+        };
+        outcome
     }
 
     machine assemble_list_output(
@@ -1549,7 +1586,7 @@ public machine parse_and_render_status_list(
             host.length,
             |page_arena|::checked_add_u64(lock_owner.length, |page_arena|::checked_add_u64(body_slice.length, 128u64))
         );
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: StatusRenderOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> StatusRenderOutcome::OutOfMemory,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let with_host: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, host), ": ");
@@ -1573,7 +1610,8 @@ public machine parse_and_render_status_list(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> StatusRenderOutcome::Ready { rendered: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_list_lines(
@@ -1592,7 +1630,7 @@ public machine parse_and_render_status_list(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: StatusRenderOutcome = match offset >= bytes.length {
             true ->
                 match flush_report_into_body(host, has_active, @summary, move body_arena) {
                     |page_arena|::ArenaGrowOutcome::Failed { arena as kept } -> {
@@ -1723,7 +1761,8 @@ public machine parse_and_render_status_list(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1747,14 +1786,15 @@ machine terminal_shown_line(
         ensures result <= bytes.length
         terminates by position
         reaches none {
-        transition position == 0u64 {
+        let outcome: u64 = match position == 0u64 {
             true -> 0u64,
             false ->
                 match bytes[position - 1u64] == 13u8 {
                     true -> trim_trailing_cr(bytes, position - 1u64),
                     false -> position
                 }
-        }
+        };
+        outcome
     }
 
     machine find_last_cr(
@@ -1765,7 +1805,7 @@ machine terminal_shown_line(
         requires position <= bytes.length
         terminates by bytes.length - position
         reaches none {
-        transition position >= bytes.length {
+        let outcome: u64 = match position >= bytes.length {
             true -> found,
             false -> {
                 let next_found: u64 = match bytes[position] == 13u8 {
@@ -1774,7 +1814,8 @@ machine terminal_shown_line(
                 };
                 find_last_cr(bytes, position + 1u64, next_found)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1785,7 +1826,7 @@ public machine summarize_log_bytes(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |page_arena|::text_list_open() {
+    let outcome: LogSummaryOutcome = match |page_arena|::text_list_open() {
         |page_arena|::TextListOpenOutcome::Failed -> LogSummaryOutcome::OutOfMemory,
         |page_arena|::TextListOpenOutcome::Ready { list as failed_list } ->
             match |page_arena|::text_list_open() {
@@ -1817,7 +1858,8 @@ public machine summarize_log_bytes(
                             )
                     }
             }
-    }
+    };
+    outcome
 
     machine push_if_new_line(
         list: |page_arena|::TextList,
@@ -1843,14 +1885,15 @@ public machine summarize_log_bytes(
         requires position <= total
         terminates by total - position
         reaches none {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> false,
             false ->
                 match |byte_text|::bytes_equal(list_item_slice(list, position), target) {
                     true -> true,
                     false -> contains_item(list, target, position + 1u64, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_log_lines(
@@ -1863,7 +1906,7 @@ public machine summarize_log_bytes(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: LogSummaryOutcome = match offset >= bytes.length {
             true -> LogSummaryOutcome::Ready { summary: move summary_accumulated },
             false -> {
                 let newline_offset: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
@@ -1962,7 +2005,8 @@ public machine summarize_log_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_failed_test_when(
@@ -2001,7 +2045,7 @@ public machine validate_fetch_stream(
     crashes? Trap
     crashes? Abort {
     let first_newline: u64 = |byte_text|::find_byte(stream_bytes, 10u8, 0u64);
-    transition first_newline >= stream_bytes.length {
+    let outcome: FetchOutcome = match first_newline >= stream_bytes.length {
         true -> fetch_error("empty or missing header line in fetch stream"),
         false -> {
             let header_end: u64 = trim_cr_end(stream_bytes, 0u64, first_newline);
@@ -2015,16 +2059,18 @@ public machine validate_fetch_stream(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine parse_size_line(
         line: @[u8]
     ) -> |byte_text|::ParsedU64
         reaches none {
-        match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
+        let outcome: |byte_text|::ParsedU64 = match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
             false -> |byte_text|::ParsedU64::Invalid,
             true -> |byte_text|::parse_u64_decimal(trim_ascii_slice(@line[5..line.length]))
-        }
+        };
+        outcome
     }
 
     machine validate_single_file(
@@ -2036,7 +2082,7 @@ public machine validate_fetch_stream(
         crashes? Trap
         crashes? Abort {
         let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
-        transition size_newline >= bytes.length {
+        let outcome: FetchOutcome = match size_newline >= bytes.length {
             true -> fetch_error("missing SIZE line in fetch stream"),
             false -> {
                 let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
@@ -2054,7 +2100,8 @@ public machine validate_fetch_stream(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_directory_records(
@@ -2068,7 +2115,7 @@ public machine validate_fetch_stream(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: FetchOutcome = match offset >= bytes.length {
             true -> FetchOutcome::Ready {
                     summary: FetchSummary { file_count: files_count, byte_count: bytes_total }
                 },
@@ -2125,7 +2172,8 @@ public machine validate_fetch_stream(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2140,7 +2188,7 @@ public machine unpack_fetch_stream(
     crashes? Trap
     crashes? Abort {
     let validation: FetchOutcome = validate_fetch_stream(stream_bytes);
-    transition move validation {
+    let outcome: FetchOutcome = match move validation {
         FetchOutcome::OutOfMemory -> FetchOutcome::OutOfMemory,
         FetchOutcome::Error { message } -> FetchOutcome::Error { message: move message },
         FetchOutcome::Ready { summary as validated_summary } ->
@@ -2164,16 +2212,18 @@ public machine unpack_fetch_stream(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine parse_exact_size_line(
         line: @[u8]
     ) -> |byte_text|::ParsedU64
         reaches none {
-        match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
+        let outcome: |byte_text|::ParsedU64 = match line.length >= 5u64 && |byte_text|::starts_with(line, "SIZE ") {
             false -> |byte_text|::ParsedU64::Invalid,
             true -> |byte_text|::parse_u64_decimal(trim_ascii_slice(@line[5..line.length]))
-        }
+        };
+        outcome
     }
 
     machine write_target_file(
@@ -2190,7 +2240,7 @@ public machine unpack_fetch_stream(
             true -> blocks? |arithmetic|::ensure_directory_path(@destination_path[0..last_slash]),
             false -> true
         };
-        match directory_ok {
+        transition directory_ok {
             false -> false,
             true -> blocks? |host_io|::write_file_exact(destination_path, payload)
         }
@@ -2203,7 +2253,7 @@ public machine unpack_fetch_stream(
             requires position <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> found,
                 false -> {
                     let is_separator: bool8 = bytes[position] == 47u8 || bytes[position] == 92u8;
@@ -2213,7 +2263,8 @@ public machine unpack_fetch_stream(
                     };
                     find_last_slash(bytes, position + 1u64, next_found)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2229,7 +2280,7 @@ public machine unpack_fetch_stream(
         crashes? Trap
         crashes? Abort {
         let size_newline: u64 = |byte_text|::find_byte(bytes, 10u8, size_start);
-        transition size_newline >= bytes.length {
+        let outcome: FetchOutcome = match size_newline >= bytes.length {
             true -> fetch_error("missing SIZE line in fetch stream"),
             false -> {
                 let size_end: u64 = trim_cr_end(bytes, size_start, size_newline);
@@ -2254,7 +2305,8 @@ public machine unpack_fetch_stream(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine unpack_directory_records(
@@ -2270,7 +2322,7 @@ public machine unpack_fetch_stream(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition offset >= bytes.length {
+        let outcome: FetchOutcome = match offset >= bytes.length {
             true -> FetchOutcome::Ready {
                     summary: FetchSummary { file_count: files_count, byte_count: bytes_total }
                 },
@@ -2327,7 +2379,8 @@ public machine unpack_fetch_stream(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_directory_entry(
@@ -2341,7 +2394,7 @@ public machine unpack_fetch_stream(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(base_directory.length, |page_arena|::checked_add_u64(relative_path.length, 16u64));
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, base_directory, relative_path) {
@@ -2355,7 +2408,8 @@ public machine unpack_fetch_stream(
                         wrote_target_ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2364,7 +2418,7 @@ public machine classify_complexity_outcome(
     stdout_bytes: @[u8]
 ) -> @[u8]
     reaches none {
-    transition exit_code == 75i32 {
+    let outcome: @[u8] = match exit_code == 75i32 {
         true -> "Runner busy",
         false ->
             match exit_code == 124i32 || exit_code == 137i32 {
@@ -2408,13 +2462,14 @@ public machine classify_complexity_outcome(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine extract_last_line(
         bytes: @[u8]
     ) -> @[u8]
         reaches none {
-        transition bytes.length == 0u64 {
+        let outcome: @[u8] = match bytes.length == 0u64 {
             true -> bytes,
             false -> {
                 let without_lf: u64 = match bytes[bytes.length - 1u64] == 10u8 {
@@ -2425,7 +2480,8 @@ public machine classify_complexity_outcome(
                 let line_end: u64 = trim_cr_end(bytes, line_start, without_lf);
                 @bytes[line_start..line_end]
             }
-        }
+        };
+        outcome
 
         machine find_prev_newline(
             data: @[u8],
@@ -2435,14 +2491,15 @@ public machine classify_complexity_outcome(
             ensures result <= position && result <= data.length
             terminates by position
             reaches none {
-            transition position == 0u64 {
+            let outcome: u64 = match position == 0u64 {
                 true -> 0u64,
                 false ->
                     match data [position - 1u64] == 10u8 {
                         true -> position,
                         false -> find_prev_newline(data, position - 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }

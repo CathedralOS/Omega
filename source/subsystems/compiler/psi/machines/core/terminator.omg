@@ -50,14 +50,16 @@ machine push_place_range_step(
     requires place_count <= places.length - range_start
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates by place_count - place_index {
-    transition place_index == place_count || output_count == output_ids.length {
+    terminates by place_count - place_index
+{
+    let outcome: u64 = match place_index == place_count || output_count == output_ids.length {
         true -> output_count,
         false -> {
             output_ids[output_count] = places[range_start + place_index];
             push_place_range_step(places, range_start, place_index + 1u64, place_count, output_ids, output_count + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine push_one_place(
@@ -66,14 +68,16 @@ machine push_one_place(
     output_count: u64
 ) -> u64
     requires output_count <= output_ids.length
-    ensures result <= output_ids.length {
-    transition output_count < output_ids.length {
+    ensures result <= output_ids.length
+{
+    let outcome: u64 = match output_count < output_ids.length {
         true -> {
             output_ids[output_count] = place_id;
             output_count + 1u64
         },
         false -> output_count
-    }
+    };
+    outcome
 }
 
 machine collect_successor_edges_step(
@@ -89,14 +93,16 @@ machine collect_successor_edges_step(
     requires successor_count <= successors.length - range_start
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates by successor_count - successor_index {
-    transition successor_index == successor_count || output_count == output_ids.length {
+    terminates by successor_count - successor_index
+{
+    let outcome: u64 = match successor_index == successor_count || output_count == output_ids.length {
         true -> output_count,
         false -> {
             output_ids[output_count] = successors[range_start + successor_index].edge;
             collect_successor_edges_step(successors, range_start, successor_index + 1u64, successor_count, output_ids, output_count + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine terminator_collect_edges(
@@ -104,15 +110,16 @@ public machine terminator_collect_edges(
     successors: @[EdgeRow],
     output_ids: @mutable [u32]
 ) -> u64 {
-    transition terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
+    let outcome: u64 = match terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
-            transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
+            match terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
                 true -> collect_successor_edges_step(successors, terminator.succ_start, 0u64, terminator.succ_len, output_ids, 0u64),
                 false -> 0u64
             }
         },
         false -> push_one_place(terminator.single_edge, output_ids, 0u64)
-    }
+    };
+    outcome
 }
 
 machine collect_successor_targets_step(
@@ -129,13 +136,14 @@ machine collect_successor_targets_step(
     requires successor_count <= successors.length - range_start
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates by successor_count - successor_index {
-    transition successor_index == successor_count || output_count == output_ids.length {
+    terminates by successor_count - successor_index
+{
+    let outcome: u64 = match successor_index == successor_count || output_count == output_ids.length {
         true -> output_count,
         false -> {
             let edge_row: EdgeRow = successors[range_start + successor_index];
             let keep_target: bool8 = !only_runtime_args || (!edge_row.dispatch && (edge_row.scalar_arg_len > 0u64 || edge_row.struct_arg_len > 0u64));
-            transition keep_target {
+            match keep_target {
                 true -> {
                     output_ids[output_count] = edge_row.target;
                     collect_successor_targets_step(
@@ -160,7 +168,8 @@ machine collect_successor_targets_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine terminator_collect_successor_targets(
@@ -169,15 +178,16 @@ public machine terminator_collect_successor_targets(
     only_runtime_args: bool8,
     output_ids: @mutable [u32]
 ) -> u64 {
-    transition terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
+    let outcome: u64 = match terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
-            transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
+            match terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
                 true -> collect_successor_targets_step(successors, terminator.succ_start, 0u64, terminator.succ_len, only_runtime_args, output_ids, 0u64),
                 false -> 0u64
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine collect_successor_structural_args_step(
@@ -194,8 +204,9 @@ machine collect_successor_structural_args_step(
     requires successor_count <= successors.length - range_start
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates by successor_count - successor_index {
-    transition successor_index == successor_count {
+    terminates by successor_count - successor_index
+{
+    let outcome: u64 = match successor_index == successor_count {
         true -> output_count,
         false -> {
             let edge_row: EdgeRow = successors[range_start + successor_index];
@@ -210,7 +221,8 @@ machine collect_successor_structural_args_step(
                 next_output_count
             )
         }
-    }
+    };
+    outcome
 }
 
 machine collect_successor_cleanups_step(
@@ -227,15 +239,17 @@ machine collect_successor_cleanups_step(
     requires successor_count <= successors.length - range_start
     requires output_count <= output_ids.length
     ensures result <= output_ids.length
-    terminates by successor_count - successor_index {
-    transition successor_index == successor_count {
+    terminates by successor_count - successor_index
+{
+    let outcome: u64 = match successor_index == successor_count {
         true -> output_count,
         false -> {
             let edge_row: EdgeRow = successors[range_start + successor_index];
             let next_output_count: u64 = append_range_checked(cleanup_places, edge_row.cleanup_start, edge_row.cleanup_len, output_ids, output_count);
             collect_successor_cleanups_step(successors, range_start, successor_index + 1u64, successor_count, cleanup_places, output_ids, next_output_count)
         }
-    }
+    };
+    outcome
 }
 
 machine append_range_checked(
@@ -246,7 +260,8 @@ machine append_range_checked(
     output_count: u64
 ) -> u64
     requires output_count <= output_ids.length
-    ensures result <= output_ids.length {
+    ensures result <= output_ids.length
+{
     transition range_start <= source_places.length && range_length <= source_places.length - range_start {
         true -> push_place_range_step(source_places, range_start, 0u64, range_length, output_ids, output_count),
         false -> output_count
@@ -258,21 +273,23 @@ machine append_terminator_head_uses(
     argument_places: @[u32],
     output_ids: @mutable [u32]
 ) -> u64
-    ensures result <= output_ids.length {
-    transition terminator.kind == TERM_INVOKE_NO_NORMAL || terminator.kind == TERM_EXTERNAL_COMPLETION {
+    ensures result <= output_ids.length
+{
+    let outcome: u64 = match terminator.kind == TERM_INVOKE_NO_NORMAL || terminator.kind == TERM_EXTERNAL_COMPLETION {
         true -> append_range_checked(argument_places, terminator.call_arg_start, terminator.call_arg_len, output_ids, 0u64),
         false -> {
-            transition terminator.kind == TERM_STRUCTURAL_CASE || terminator.kind == TERM_ELIMINATE_EMPTY || terminator.kind == TERM_RETURN_STRUCTURAL {
+            match terminator.kind == TERM_STRUCTURAL_CASE || terminator.kind == TERM_ELIMINATE_EMPTY || terminator.kind == TERM_RETURN_STRUCTURAL {
                 true -> push_one_place(terminator.source_place, output_ids, 0u64),
                 false -> {
-                    transition terminator.kind == TERM_PRIVILEGE_EXIT && terminator.has_source_place {
+                    match terminator.kind == TERM_PRIVILEGE_EXIT && terminator.has_source_place {
                         true -> push_one_place(terminator.source_place, output_ids, 0u64),
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine terminator_execution_storage_uses(
@@ -281,11 +298,12 @@ public machine terminator_execution_storage_uses(
     argument_places: @[u32],
     output_ids: @mutable [u32]
 ) -> u64
-    ensures result <= output_ids.length {
+    ensures result <= output_ids.length
+{
     let after_head_count: u64 = append_terminator_head_uses(terminator, argument_places, output_ids);
-    transition terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
+    let outcome: u64 = match terminator.kind == TERM_JUMP || terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
-            transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
+            match terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
                 true ->
                     collect_successor_structural_args_step(
                         successors,
@@ -300,7 +318,8 @@ public machine terminator_execution_storage_uses(
             }
         },
         false -> after_head_count
-    }
+    };
+    outcome
 }
 
 public machine terminator_all_storage_uses(
@@ -310,11 +329,12 @@ public machine terminator_all_storage_uses(
     cleanup_places: @[u32],
     output_ids: @mutable [u32]
 ) -> u64
-    ensures result <= output_ids.length {
+    ensures result <= output_ids.length
+{
     let after_execution_count: u64 = terminator_execution_storage_uses(terminator, successors, argument_places, output_ids);
-    transition terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
+    let outcome: u64 = match terminator.kind == TERM_CONDITIONAL || terminator.kind == TERM_STRUCTURAL_CASE {
         true -> {
-            transition terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
+            match terminator.succ_start <= successors.length && terminator.succ_len <= successors.length - terminator.succ_start {
                 true ->
                     collect_successor_cleanups_step(
                         successors,
@@ -329,10 +349,11 @@ public machine terminator_all_storage_uses(
             }
         },
         false -> {
-            transition terminator.kind == TERM_JUMP || terminator.kind == TERM_RETURN || terminator.kind == TERM_RETURN_UNIT || terminator.kind == TERM_RETURN_STRUCTURAL {
+            match terminator.kind == TERM_JUMP || terminator.kind == TERM_RETURN || terminator.kind == TERM_RETURN_UNIT || terminator.kind == TERM_RETURN_STRUCTURAL {
                 true -> append_range_checked(cleanup_places, terminator.single_cleanup_start, terminator.single_cleanup_len, output_ids, after_execution_count),
                 false -> after_execution_count
             }
         }
-    }
+    };
+    outcome
 }

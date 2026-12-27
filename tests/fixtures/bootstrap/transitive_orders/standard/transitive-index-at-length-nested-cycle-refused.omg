@@ -1,13 +1,14 @@
 
 machine need(s: @[u64], n: u64) -> u64 requires n <= s.length { n }
 machine run(s: @[u64], a: u64, b: u64) -> u64 {
-    match b <= a {
+    let outcome: u64 = match b <= a {
         false -> 0u64,
         true -> match a <= b {
             true -> need(s, a),
             false -> 0u64
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     let arr: [u64; 4] = [1u64, 2u64, 3u64, 4u64];

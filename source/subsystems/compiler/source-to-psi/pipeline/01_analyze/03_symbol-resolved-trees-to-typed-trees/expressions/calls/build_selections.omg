@@ -25,7 +25,8 @@ machine type_build_selection(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires slot < resolved.call_routes.length && slot < typed.call_targets.length {
+    requires slot < resolved.call_routes.length && slot < typed.call_targets.length
+{
     let expressions: @|exprs|::ExpressionTable = @tables.expressions;
     let args: |rel|::PageHandleSpan = site.arguments;
     let at: u64 = args.start.arena_index as u64;
@@ -64,7 +65,7 @@ machine type_build_selection(
     let used: u64 = expressions.handle_count as u64;
     let requirement: u32 = requirement_symbol(resolved, site.machine_arguments, route);
     let selected: |vocabulary|::CoreVocabularyResult = |rside|::symbol_vocabulary(resolved, requirement);
-    transition {
+    let outcome: u32 = match {
         |tside|::description_route(route) -> describe(source, expressions, resolved, typed, slot, site, route, plan, commit, call, start, end),
         !root && !static_arity(route.operation, site.machine_arguments.count as u64) ->
             refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 0, site.machine_arguments.count),
@@ -91,7 +92,7 @@ machine type_build_selection(
             };
             let builder: u32 = |queries|::get_expr_type(typed, operand);
             let argument_end: u64 = (at -| 1) + (args.count as u64);
-            transition {
+            match {
                 !|tside|::types_compatible(@typed.pool, input, builder) -> refuse(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, input, builder),
                 index >= 4294967295u64 || !|tside|::reserve_selection(typed, index) || slot >= typed.selection_ids.length ->
                     refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
@@ -141,8 +142,8 @@ machine type_build_selection(
                         true -> |build_root_operands|::retain_product(source, expressions, site, paired, @mutable typed.selection_names),
                         false -> |tside|::ProductOperands { .. }
                     };
-                    transition index >= 4294967295u64 || (root && (request_row.slot == 0 || (!description && request_row.implementation == 0)))
-                            || (designated && operands.subject.name == 0) || (paired && operands.provider.name == 0) {
+                    match index >= 4294967295u64 || (root && (request_row.slot == 0 || (!description && request_row.implementation == 0))) || (designated
+                            && operands.subject.name == 0) || (paired && operands.provider.name == 0) {
                         true -> refuse(typed, |tside|::TYPE_REFUSAL_CAPACITY, start, end, 0, 0),
                         false -> {
                             |tside|::selections_set(
@@ -184,7 +185,8 @@ machine type_build_selection(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Rust product_queries::description_request replaces the authored
     // core call with exactly one zero-argument protocol commit. Its
@@ -204,7 +206,7 @@ machine type_build_selection(
         end: u64
     ) -> u32 {
         let index: u64 = typed.selection_count;
-        transition {
+        let outcome: u32 = match {
             site.arguments.count != 1 || site.machine_arguments.count != 0 || site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 ->
                 refuse(typed, |tside|::TYPE_REFUSAL_ARITY_MISMATCH, start, end, 1, site.arguments.count),
             slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.selection_ids.length || index >= 4294967295u64 || !|tside|::reserve_selection(typed, index) ->
@@ -223,7 +225,7 @@ machine type_build_selection(
                     |build_ops|::BUILD_OP_CASE_DESCRIPTION -> query.vocab.sub == |vocabulary|::REFL_CASE_OF && record.vocab.sub == |vocabulary|::REFL_CASE_INFO,
                     _ -> false
                 };
-                transition {
+                match {
                     declaration == 0 || (declaration as u64) > resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, (declaration - 1) as u64) != |rside|::KIND_MACHINE ->
                         refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
                     !query.found || query.vocab.tag != |vocabulary|::CV_REFLECTION || !record.found || record.vocab.tag != |vocabulary|::CV_REFLECTION || !paired ->
@@ -260,7 +262,7 @@ machine type_build_selection(
                             names: site.arguments,
                             ..
                         };
-                        transition |tside|::valid_description(typed, row) && index < 4294967295u64 {
+                        match |tside|::valid_description(typed, row) && index < 4294967295u64 {
                             false -> refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, declaration, commit),
                             true -> {
                                 |tside|::selections_set(typed, index, row);
@@ -274,7 +276,8 @@ machine type_build_selection(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine requirement_symbol(
@@ -303,7 +306,7 @@ machine type_build_selection(
         let first: u64 = span.start.arena_index as u64;
         let used: u64 = expressions.static_count as u64;
         let req_slot: u64 = (requirement as u64) -| 1u64;
-        transition {
+        let outcome: bool8 = match {
             requirement == |rside|::SYMBOL_NONE || req_slot >= resolved.type_parameters.length || |rside|::type_parameters_get(resolved, req_slot).count != 0u32 ->
                 false,
             span.count != 1u32 || used > expressions.static_arguments.length || first == 0u64 || first > used -> false,
@@ -312,7 +315,8 @@ machine type_build_selection(
                     |exprs|::StaticMachineArgument::Name { application,.. } -> !|exprs|::has_application(application) && application.member.arena_index == 0u32,
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine boundary_requirement(
@@ -320,10 +324,11 @@ machine type_build_selection(
         symbol: u32
     ) -> bool8 {
         let index: u64 = (symbol as u64) -| 1;
-        transition {
+        let outcome: bool8 = match {
             symbol == 0 || symbol > resolved.symbol_count || index >= resolved.symbol_kind.length || index >= resolved.symbol_is_boundary_trait.length -> false,
             _ -> |rside|::symbol_kind_get(resolved, index) == |rside|::KIND_TRAIT && |rside|::symbol_is_boundary_trait_get(resolved, index)
-        }
+        };
+        outcome
     }
 
     // product_selections.rs checks declaration roles before invoking the
@@ -348,7 +353,7 @@ machine type_build_selection(
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let used: u64 = expressions.static_count as u64;
-        transition {
+        let outcome: bool8 = match {
             // Readiness also needs a Build-side boundary requirement.
             operation == |build_ops|::BUILD_OP_PROVIDER_READINESS -> false,
             site.evidence_arguments.count != 0 || site.lifetime_arguments.count != 0 || span.start.generation != site.callee.generation -> false,
@@ -361,7 +366,8 @@ machine type_build_selection(
                     _ -> false
                 },
             _ -> names(expressions, operation, span.start.generation, first - 1, 0, count)
-        }
+        };
+        outcome
 
         machine names(
             expressions: @|exprs|::ExpressionTable,
@@ -372,8 +378,9 @@ machine type_build_selection(
             count: u64
         ) -> bool8
             requires base <= expressions.static_arguments.length && index <= count && count <= 4294967295u64
-            terminates by count - index {
-            transition {
+            terminates by count - index
+        {
+            let outcome: bool8 = match {
                 index == count -> true,
                 base + index >= expressions.static_arguments.length -> false,
                 _ -> {
@@ -386,7 +393,7 @@ machine type_build_selection(
                             let role: |build_ops|::ProductOperandRoleResult = |build_ops|::build_op_product_operand_role(operation, index);
                             let nominal: bool8 = role.found && (role.role == |build_ops|::ROLE_BOUNDARY_SUBJECT || role.role == |build_ops|::ROLE_PROVIDER
                                 || role.role == |build_ops|::ROLE_ROOT_GRANT_SUBJECT || role.role == |build_ops|::ROLE_TEST_REQUIREMENT || role.role == |build_ops|::ROLE_REQUIREMENT);
-                            transition {
+                            match {
                                 limit > expressions.path_members.length || at == 0 || at > limit || length == 0 || length > limit - at + 1 -> false,
                                 path.start.generation != generation || !role.found || (|exprs|::has_application(application) && !nominal) -> false,
                                 role.role == |build_ops|::ROLE_TEST_REQUIREMENT && !|build_root_operands|::test_requirement(expressions, application, generation, base + index) ->
@@ -398,7 +405,8 @@ machine type_build_selection(
                         _ -> false
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -418,12 +426,13 @@ machine type_build_selection(
         end: u64
     ) -> bool8
         requires index > 0 && index <= arity
-        terminates by arity - index {
+        terminates by arity - index
+    {
         let slot: u64 = match description {
             true -> (at as u64) + (index as u64),
             false -> (at as u64) + ((index - 1) as u64)
         };
-        transition {
+        let outcome: bool8 = match {
             index == arity -> true,
             slot >= expressions.expression_handles.length -> {
                 _ = refuse(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, start, end, 0, 0);
@@ -438,7 +447,7 @@ machine type_build_selection(
                     true -> parameter(@typed.pool, helper, 0),
                     false -> expected
                 };
-                transition {
+                match {
                     target && (!signature(@typed.pool, helper, 1, |tside|::TYPE_U64) || expected != |tside|::TYPE_U64) -> {
                         _ = refuse(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, start, end, 0, helper);
                         false
@@ -450,7 +459,8 @@ machine type_build_selection(
                     _ -> values(expressions, at, description, call, plan, resolved, typed, index + 1, arity, start, end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine requirement(
@@ -458,16 +468,17 @@ machine type_build_selection(
         operation: u8
     ) -> u32 {
         let name: u32 = |rside|::lookup_name_id(@resolved.names, |build_ops|::selection_protocol_requirement_name(operation));
-        transition resolved.selection_protocol == 0 || name == 0 {
+        let outcome: u32 = match resolved.selection_protocol == 0 || name == 0 {
             true -> |rside|::SYMBOL_NONE,
             false -> {
                 let state_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_STATE);
-                transition state_sym != |rside|::SYMBOL_NONE || !|rside|::module_in_build_scope_get(resolved, 0) {
+                match state_sym != |rside|::SYMBOL_NONE || !|rside|::module_in_build_scope_get(resolved, 0) {
                     true -> state_sym,
                     false -> |rside|::find_child_by_name_and_kind(resolved, resolved.selection_protocol, name, |rside|::KIND_MACHINE)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine signature(
@@ -485,10 +496,11 @@ machine type_build_selection(
         index: u32
     ) -> u32 {
         let slot: u64 = (|tside|::type_data_a(pool, ty) as u64) + (index as u64);
-        transition index < |tside|::type_data_b(pool, ty) && slot < (pool.args_count as u64) && slot < pool.args.length {
+        let outcome: u32 = match index < |tside|::type_data_b(pool, ty) && slot < (pool.args_count as u64) && slot < pool.args.length {
             true -> |tside|::pool_args_get(pool, slot),
             false -> |tside|::TYPE_NONE
-        }
+        };
+        outcome
     }
 
     machine refuse(

@@ -126,7 +126,7 @@ machine item_slice(
     reaches none {
     let total: u64 = |page_arena|::text_list_count(list);
     let backing: @[u8] = |pages|::as_slice::<u8>(@list.payload.run);
-    transition position < total {
+    let outcome: @[u8] = match position < total {
         false -> @backing[0..0],
         true -> {
             let span: |byte_text|::ByteSpan = |page_arena|::text_list_item_span(list, position, backing.length);
@@ -134,7 +134,8 @@ machine item_slice(
             let span_start: u64 = |page_arena|::minimum_u64(span.start, span_end);
             @backing[span_start..span_end]
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_arena_text(
@@ -144,7 +145,7 @@ machine allocate_arena_text(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(text.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
             match text.length == 0u64 {
@@ -158,7 +159,8 @@ machine allocate_arena_text(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine replace_arena_text(
@@ -234,10 +236,11 @@ machine make_usage_error(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_arena_text(text) {
+    let outcome: VmParseOutcome = match allocate_arena_text(text) {
         |page_arena|::ArenaOpenOutcome::Failed -> VmParseOutcome::OutOfMemory,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> VmParseOutcome::UsageError { message: move arena }
-    }
+    };
+    outcome
 }
 
 public machine parse_vm_arguments(
@@ -270,7 +273,7 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match host_open {
+        let outcome: VmParseOutcome = match host_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move job_open);
                 close_optional_arena(move relative_open);
@@ -312,7 +315,8 @@ public machine parse_vm_arguments(
                                 )
                         }
                 }
-        }
+        };
+        outcome
 
         machine close_optional_list(
             outcome: |page_arena|::TextListOpenOutcome
@@ -340,7 +344,7 @@ public machine parse_vm_arguments(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match output_open {
+            let outcome: VmParseOutcome = match output_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |page_arena|::arena_close(move host);
                     |page_arena|::arena_close(move job_name);
@@ -390,7 +394,8 @@ public machine parse_vm_arguments(
                                     )
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -398,7 +403,7 @@ public machine parse_vm_arguments(
         text: @[u8]
     ) -> VmSubcommand
         reaches none {
-        transition |byte_text|::bytes_equal(text, "start") {
+        let outcome: VmSubcommand = match |byte_text|::bytes_equal(text, "start") {
             true -> VmSubcommand::Start,
             false ->
                 match |byte_text|::bytes_equal(text, "status") {
@@ -429,7 +434,8 @@ public machine parse_vm_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_tail_arguments(
@@ -443,7 +449,7 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::TextListOutcome = match position >= total {
             true -> |page_arena|::TextListOutcome::Ready { list: move accumulated },
             false -> {
                 let slice: @[u8] = item_slice(arguments, position);
@@ -452,7 +458,8 @@ public machine parse_vm_arguments(
                     |page_arena|::TextListOutcome::Ready { list as ready } -> copy_tail_arguments(arguments, position + 1u64, total, move ready)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dispatch_subcommand(
@@ -464,7 +471,7 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition total == 0u64 {
+        let outcome: VmParseOutcome = match total == 0u64 {
             true -> {
                 vm_options_close(move options);
                 make_usage_error("missing vm subcommand")
@@ -489,7 +496,8 @@ public machine parse_vm_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine is_help_vm_subcommand(
             subcommand: VmSubcommand
@@ -546,7 +554,7 @@ public machine parse_vm_arguments(
         crashes? Trap
         crashes? Abort {
         mutable updated: VmCliOptions = move options;
-        match copy_tail_arguments(arguments, position, total, move updated.command_arguments) {
+        let outcome: VmParseOutcome = match copy_tail_arguments(arguments, position, total, move updated.command_arguments) {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 updated.command_arguments = move kept;
                 vm_options_close(move updated);
@@ -556,7 +564,8 @@ public machine parse_vm_arguments(
                 updated.command_arguments = move ready_commands;
                 VmParseOutcome::Ready { options: move updated }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_start_arguments(
@@ -570,7 +579,7 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match total >= 3u64 && position <= total - 3u64 {
+        let outcome: VmParseOutcome = match total >= 3u64 && position <= total - 3u64 {
             false -> {
                 vm_options_close(move options);
                 make_usage_error("start requires <host> <label> (<script> | -- <command...>)")
@@ -598,7 +607,8 @@ public machine parse_vm_arguments(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine update_start_script(
@@ -614,7 +624,7 @@ public machine parse_vm_arguments(
         let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.host, host_slice);
         let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, label_slice);
         let next_script: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.script_file, script_slice);
-        match next_host {
+        let outcome: VmParseOutcome = match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
                 close_optional_arena(move next_script);
@@ -654,7 +664,8 @@ public machine parse_vm_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine update_start_command(
@@ -674,7 +685,7 @@ public machine parse_vm_arguments(
         let next_host: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.host, host_slice);
         let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, label_slice);
         let copied_commands: |page_arena|::TextListOutcome = copy_tail_arguments(arguments, command_start, total, move updated.command_arguments);
-        match next_host {
+        let outcome: VmParseOutcome = match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
                 |page_arena|::arena_close(move updated.remote_relative);
@@ -717,7 +728,8 @@ public machine parse_vm_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_view_arguments(
@@ -747,7 +759,7 @@ public machine parse_vm_arguments(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= total {
+            let outcome: VmParseOutcome = match position >= total {
                 true ->
                     match positional_count == 0u64 || (require_job && positional_count != 2u64) {
                         true -> {
@@ -814,7 +826,8 @@ public machine parse_vm_arguments(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine assign_view_positional(
@@ -832,7 +845,7 @@ public machine parse_vm_arguments(
             crashes? Trap
             crashes? Abort {
             mutable updated: VmCliOptions = move options;
-            match positional_count == 0u64 {
+            let outcome: VmParseOutcome = match positional_count == 0u64 {
                 true ->
                     match replace_arena_text(move updated.host, text) {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
@@ -864,7 +877,8 @@ public machine parse_vm_arguments(
                             scan_view(arguments, position + 1u64, total, require_job, 2u64, move updated)
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -878,7 +892,7 @@ public machine parse_vm_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match total - position == 4u64 {
+        let outcome: VmParseOutcome = match total - position == 4u64 {
             false -> {
                 vm_options_close(move options);
                 make_usage_error("fetch requires <host> <label> <remote-path> <local-path>")
@@ -890,7 +904,8 @@ public machine parse_vm_arguments(
                 let local_slice: @[u8] = item_slice(arguments, position +% 3u64);
                 assign_fetch_fields(host_slice, job_slice, relative_slice, local_slice, move options)
             }
-        }
+        };
+        outcome
     }
 
     machine assign_fetch_fields(
@@ -908,7 +923,7 @@ public machine parse_vm_arguments(
         let next_job: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.job_name, job_slice);
         let next_relative: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.remote_relative, relative_slice);
         let next_output: |page_arena|::ArenaOpenOutcome = replace_arena_text(move updated.output_directory, local_slice);
-        match next_host {
+        let outcome: VmParseOutcome = match next_host {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 close_optional_arena(move next_job);
                 close_optional_arena(move next_relative);
@@ -960,7 +975,8 @@ public machine parse_vm_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -984,7 +1000,7 @@ machine append_status_target_tail(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition label.length > 0u64 {
+    let selected_outcome: |page_arena|::ArenaGrowOutcome = match label.length > 0u64 {
         true -> {
             let with_directory: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move outcome, "dir=\"$jobs\"/");
             let with_label: |page_arena|::ArenaGrowOutcome = push_arena_sh_quoted(move with_directory, label);
@@ -998,7 +1014,8 @@ machine append_status_target_tail(
                 move outcome,
                 "lock=\"$HOME/omega-agent/heavy.lock\"\nif [ -d \"$lock\" ]; then printf 'lock %s\\n' \"$(cat \"$lock/owner\" 2> /dev/null | tr -d '\\r')\"; else printf 'lock\\n'; fi\nfor d in \"$jobs\"/*/; do\n  if [ -d \"$d\" ]; then report \"${d%/}\" brief; fi\ndone\n"
             )
-    }
+    };
+    selected_outcome
 }
 
 machine append_follow_from(
@@ -1022,7 +1039,7 @@ public machine normalize_job_lf_alloc(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(source_body.length, 32u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let needs_shebang: bool8 = !(source_body.length >= 2u64 && source_body[0] == 35u8 && source_body[1] == 33u8);
@@ -1038,7 +1055,8 @@ public machine normalize_job_lf_alloc(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 
     machine maybe_push_shebang(
         arena: |page_arena|::PageArena,
@@ -1076,7 +1094,7 @@ public machine normalize_job_lf_alloc(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= bytes.length {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= bytes.length {
             true -> move grow_state,
             false -> {
                 let cr_offset: u64 = |byte_text|::find_byte(bytes, 13u8, position);
@@ -1094,7 +1112,8 @@ public machine normalize_job_lf_alloc(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1106,7 +1125,7 @@ public machine build_remote_fetch_script(
     crashes? Trap
     crashes? Abort {
     let reserve: u64 = |page_arena|::checked_add_u64(label.length, |page_arena|::checked_add_u64(remote_relative.length, 512u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, "set -eu\ntarget=\"$HOME/omega-agent/jobs\"/");
@@ -1125,7 +1144,8 @@ public machine build_remote_fetch_script(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_remote_status_script(
@@ -1136,7 +1156,7 @@ public machine build_remote_status_script(
     crashes? Abort {
     let prelude: @[u8] = |protocol|::remote_status_prelude_sh();
     let reserve: u64 = |page_arena|::checked_add_u64(prelude.length, |page_arena|::checked_add_u64(label.length, 384u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let with_prelude: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move arena, prelude);
@@ -1149,7 +1169,8 @@ public machine build_remote_status_script(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_remote_follow_script(
@@ -1162,7 +1183,7 @@ public machine build_remote_follow_script(
     crashes? Abort {
     let prelude: @[u8] = |protocol|::remote_status_prelude_sh();
     let reserve: u64 = |page_arena|::checked_add_u64(prelude.length, |page_arena|::checked_add_u64(label.length, 512u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let with_head: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1187,7 +1208,8 @@ public machine build_remote_follow_script(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_remote_wait_quiet_script(
@@ -1198,7 +1220,7 @@ public machine build_remote_wait_quiet_script(
     crashes? Abort {
     let prelude: @[u8] = |protocol|::remote_status_prelude_sh();
     let reserve: u64 = |page_arena|::checked_add_u64(prelude.length, |page_arena|::checked_add_u64(label.length, 384u64));
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let with_head: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1218,7 +1240,8 @@ public machine build_remote_wait_quiet_script(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_remote_start_script(
@@ -1241,7 +1264,7 @@ public machine build_remote_start_script_with_mbx(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition normalize_job_lf_alloc(job_body) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match normalize_job_lf_alloc(job_body) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena as normalized_job } -> {
             let normalized_slice: @[u8] = arena_slice(@normalized_job);
@@ -1249,7 +1272,8 @@ public machine build_remote_start_script_with_mbx(
             |page_arena|::arena_close(move normalized_job);
             move start_script_output
         }
-    }
+    };
+    outcome
 
     machine build_with_normalized_job(
         label: @[u8],
@@ -1262,7 +1286,7 @@ public machine build_remote_start_script_with_mbx(
         crashes? Abort {
         let runner_body: @[u8] = |protocol|::remote_runner_sh();
         let job_delimiter_outcome: |page_arena|::ArenaOpenOutcome = |protocol|::pick_heredoc_delimiter(normalized_job);
-        transition move job_delimiter_outcome {
+        let outcome: |page_arena|::ArenaOpenOutcome = match move job_delimiter_outcome {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as job_delimiter } -> {
                 let runner_delimiter_outcome: |page_arena|::ArenaOpenOutcome = |protocol|::pick_heredoc_delimiter(runner_body);
@@ -1286,7 +1310,8 @@ public machine build_remote_start_script_with_mbx(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_start_script(
@@ -1311,7 +1336,7 @@ public machine build_remote_start_script_with_mbx(
                 )
             )
         );
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                 let script_with_label_key: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -1373,7 +1398,8 @@ public machine build_remote_start_script_with_mbx(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1387,7 +1413,7 @@ public machine build_command_job_body(
     let count: u64 = |page_arena|::text_list_count(command_arguments);
     let payload_length: u64 = |page_arena|::checked_add_u64(command_arguments.payload.used_bytes, count *% 8u64);
     let reserve: u64 = |page_arena|::checked_add_u64(payload_length, 128u64);
-    transition |page_arena|::open_arena(reserve) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
         |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
         |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
             let prefix: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(
@@ -1404,7 +1430,8 @@ public machine build_command_job_body(
                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
             }
         }
-    }
+    };
+    outcome
 
     machine append_quoted_tokens(
         list: @|page_arena|::TextList,
@@ -1417,14 +1444,15 @@ public machine build_command_job_body(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: |page_arena|::ArenaGrowOutcome = match position >= total {
             true -> move grow_state,
             false -> {
                 let with_space: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(move grow_state, " ");
                 let with_token: |page_arena|::ArenaGrowOutcome = push_arena_sh_quoted(move with_space, item_slice(list, position));
                 append_quoted_tokens(list, position + 1u64, total, move with_token)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1436,7 +1464,7 @@ public machine run_vm_cli(
     reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition parse_vm_arguments(arguments) {
+    let outcome: i32 = match parse_vm_arguments(arguments) {
         VmParseOutcome::OutOfMemory -> {
             |stderr|::ErrorConsole::write_line("vm: out of memory");
             2i32
@@ -1464,7 +1492,8 @@ public machine run_vm_cli(
             vm_options_close(move options);
             code
         }
-    }
+    };
+    outcome
 
     machine clamp_nonzero_exit_code(
         exit_code: i32
@@ -1485,7 +1514,7 @@ public machine run_vm_cli(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(repo_root.length, 32u64);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, repo_root, "tools/mbx-version") {
@@ -1510,14 +1539,15 @@ public machine run_vm_cli(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_label_or_fail(
         label_slice: @[u8]
     ) -> bool8
         reaches |process_authority|::StandardError {
-        transition |protocol|::validate_label(label_slice) {
+        let outcome: bool8 = match |protocol|::validate_label(label_slice) {
             true -> true,
             false -> {
                 |stderr|::ErrorConsole::write("vm: invalid job label `");
@@ -1525,7 +1555,8 @@ public machine run_vm_cli(
                 |stderr|::ErrorConsole::write_line("`");
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine validate_relative_path_or_fail(
@@ -1534,7 +1565,7 @@ public machine run_vm_cli(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition |protocol|::validate_relative_path(relative_slice) {
+        let outcome: i32 = match |protocol|::validate_relative_path(relative_slice) {
             |protocol|::RelativePathOutcome::OutOfMemory -> 2i32,
             |protocol|::RelativePathOutcome::Error { message } -> {
                 |stderr|::ErrorConsole::write("vm: ");
@@ -1543,7 +1574,8 @@ public machine run_vm_cli(
                 1i32
             },
             |protocol|::RelativePathOutcome::Valid -> 0i32
-        }
+        };
+        outcome
     }
 
     machine run_ssh_checked_stdout(
@@ -1567,7 +1599,7 @@ public machine run_vm_cli(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition move capture {
+        let outcome: SshStdoutOutcome = match move capture {
             |process_runner|::CommandCapture::Failed { kind as _unused_kind } -> {
                 |stderr|::ErrorConsole::write("vm: cannot start ssh ");
                 |stderr|::ErrorConsole::write_line(host);
@@ -1583,7 +1615,7 @@ public machine run_vm_cli(
                 let exited_signal_or_timeout: bool8 = !result.exited;
                 let exited_255: bool8 = result.exited && result.exit_code == 255u32;
                 let process_exit_code: u32 = result.exit_code;
-                transition exited_ok {
+                match exited_ok {
                     true -> {
                         let output_arena_open: |page_arena|::ArenaOpenOutcome = allocate_arena_text(|process_runner|::completed_capture_stdout_slice(@result));
                         |process_runner|::completed_capture_close(move result);
@@ -1621,7 +1653,8 @@ public machine run_vm_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_start_stdout(
@@ -1634,7 +1667,7 @@ public machine run_vm_cli(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition move stdout_outcome {
+        let outcome: StartOutcome = match move stdout_outcome {
             SshStdoutOutcome::OutOfMemory -> StartOutcome { report_ready: false, active: false, exit_code: 2i32 },
             SshStdoutOutcome::Failed { exit_code } -> StartOutcome { report_ready: false, active: false, exit_code: exit_code },
             SshStdoutOutcome::Ready { arena as stdout_arena } -> {
@@ -1696,7 +1729,8 @@ public machine run_vm_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine emit_follow_hints(
             host_slice: @[u8],
@@ -1733,7 +1767,7 @@ public machine run_vm_cli(
                 move version_open
             }
         };
-        transition move mbx_open {
+        let outcome: StartOutcome = match move mbx_open {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("vm: out of memory");
                 StartOutcome { report_ready: false, active: false, exit_code: 2i32 }
@@ -1743,7 +1777,8 @@ public machine run_vm_cli(
                 |page_arena|::arena_close(move version_arena);
                 blocks? return_start_outcome(host_slice, label_slice, move start_open, print_follow_hints)
             }
-        }
+        };
+        outcome
 
         machine return_start_outcome(
             host_slice: @[u8],
@@ -1756,14 +1791,15 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition move start_open {
+            let outcome: StartOutcome = match move start_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> StartOutcome { report_ready: false, active: false, exit_code: 2i32 },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as script } -> {
                     let output_arena_open: SshStdoutOutcome = blocks? run_ssh_checked_stdout(host_slice, arena_slice(@script), 90000u64);
                     |page_arena|::arena_close(move script);
                     process_start_stdout(host_slice, label_slice, move output_arena_open, print_follow_hints)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1777,7 +1813,7 @@ public machine run_vm_cli(
         crashes? Abort {
         let host_slice: @[u8] = arena_slice(@options.host);
         let label_slice: @[u8] = arena_slice(@options.job_name);
-        transition !validate_label_or_fail(label_slice) {
+        let selected_outcome: i32 = match !validate_label_or_fail(label_slice) {
             true -> 1i32,
             false -> {
                 let job_body_open: |page_arena|::ArenaOpenOutcome = match options.use_command_mode {
@@ -1803,7 +1839,8 @@ public machine run_vm_cli(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
 
         machine read_script_file_checked(
             path_bytes: @[u8]
@@ -1813,10 +1850,11 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match blocks? |host_io|::read_file_exact(path_bytes) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match blocks? |host_io|::read_file_exact(path_bytes) {
                 |host_io|::FileReadOutcome::Ready { arena } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
                 |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> |page_arena|::ArenaOpenOutcome::Failed
-            }
+            };
+            outcome
         }
     }
 
@@ -1831,7 +1869,7 @@ public machine run_vm_cli(
         let host_slice: @[u8] = arena_slice(@options.host);
         let label_slice: @[u8] = arena_slice(@options.job_name);
         let invalid_label: bool8 = options.has_job_name && !validate_label_or_fail(label_slice);
-        transition invalid_label {
+        let outcome: i32 = match invalid_label {
             true -> 1i32,
             false ->
                 match build_remote_status_script(label_slice) {
@@ -1889,7 +1927,8 @@ public machine run_vm_cli(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine run_follow_command(
@@ -1902,7 +1941,7 @@ public machine run_vm_cli(
         crashes? Abort {
         let host_slice: @[u8] = arena_slice(@options.host);
         let label_slice: @[u8] = arena_slice(@options.job_name);
-        transition !validate_label_or_fail(label_slice) {
+        let outcome: i32 = match !validate_label_or_fail(label_slice) {
             true -> 1i32,
             false ->
                 match build_remote_follow_script(label_slice, options.lines_limit, options.show_all_lines) {
@@ -1921,7 +1960,8 @@ public machine run_vm_cli(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine query_final_job_exit(
             host_slice: @[u8],
@@ -1932,7 +1972,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match build_remote_status_script(label_slice) {
+            let outcome: i32 = match build_remote_status_script(label_slice) {
                 |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as status_script } -> {
                     let stdout_open: SshStdoutOutcome = blocks? run_ssh_checked_stdout(host_slice, arena_slice(@status_script), 60000u64);
@@ -1986,7 +2026,8 @@ public machine run_vm_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2001,7 +2042,7 @@ public machine run_vm_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition !validate_label_or_fail(label_slice) {
+        let outcome: i32 = match !validate_label_or_fail(label_slice) {
             true -> 1i32,
             false -> {
                 let relative_code: i32 = validate_relative_path_or_fail(relative_slice);
@@ -2043,7 +2084,8 @@ public machine run_vm_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine format_and_print_fetch_summary(
             file_count: u64,
@@ -2061,7 +2103,7 @@ public machine run_vm_cli(
                 |page_arena|::checked_add_u64(relative_slice.length, output_slice.length)
             );
             let reserve: u64 = |page_arena|::checked_add_u64(extra_length, 128u64);
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: i32 = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     |stderr|::ErrorConsole::write_line("vm fetch: out of memory");
                     2i32
@@ -2092,7 +2134,8 @@ public machine run_vm_cli(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine push_u64_decimal_checked(
@@ -2134,7 +2177,7 @@ public machine run_vm_cli(
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(revision.length, 32u64);
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, revision), "^{commit}") {
@@ -2148,7 +2191,8 @@ public machine run_vm_cli(
                         move revision_parse_output
                     }
                 }
-        }
+        };
+        outcome
 
         machine run_git_revision_parse(
             repo_root: @[u8],
@@ -2159,7 +2203,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::TextListOpenOutcome::Ready { list as git_arguments } ->
                     match |page_arena|::text_list_open() {
@@ -2205,7 +2249,8 @@ public machine run_vm_cli(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine extract_trimmed_hash(
@@ -2218,15 +2263,16 @@ public machine run_vm_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition ok_code {
+            let outcome: |page_arena|::ArenaOpenOutcome = match ok_code {
                 false -> |page_arena|::ArenaOpenOutcome::Failed,
                 true -> {
-                    transition trimmed_end > trimmed_start {
+                    match trimmed_end > trimmed_start {
                         false -> |page_arena|::ArenaOpenOutcome::Failed,
                         true -> allocate_arena_text(@output_slice[trimmed_start..trimmed_end])
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine run_git_with_tool_outcome(
@@ -2240,7 +2286,7 @@ public machine run_vm_cli(
             reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition move git_tool_outcome {
+            let outcome: |process_runner|::CommandCapture = match move git_tool_outcome {
                 |page_arena|::ArenaOpenOutcome::Failed -> |process_runner|::CommandCapture::Failed { kind: |console_process|::ProcessErrorKind::NotFound },
                 |page_arena|::ArenaOpenOutcome::Ready { arena as git_arena } -> {
                     let inner: |process_runner|::CommandCapture = blocks? |process_runner|::run_command_captured(
@@ -2255,7 +2301,8 @@ public machine run_vm_cli(
                     |page_arena|::arena_close(move git_arena);
                     move inner
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2270,7 +2317,7 @@ public machine run_vm_cli(
         crashes? Trap
         crashes? Abort {
         let wait_script_open: |page_arena|::ArenaOpenOutcome = open_wait_script(label_slice, follow_logs);
-        transition move wait_script_open {
+        let outcome: i32 = match move wait_script_open {
             |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
             |page_arena|::ArenaOpenOutcome::Ready { arena as wait_script } -> {
                 let wait_command_exit: i32 = match follow_logs {
@@ -2362,7 +2409,8 @@ public machine run_vm_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine open_wait_script(
             label_slice: @[u8],
@@ -2399,14 +2447,15 @@ public machine run_vm_cli(
             ensures result <= bytes.length
             terminates by bytes.length - position
             reaches none {
-            transition position >= bytes.length {
+            let outcome: u64 = match position >= bytes.length {
                 true -> position,
                 false ->
                     match bytes[position] == 46u8 || bytes[position] == 45u8 {
                         true -> skip_leading_label_punctuation(bytes, position + 1u64),
                         false -> position
                     }
-            }
+            };
+            outcome
         }
 
         machine step_sanitize_fragment(
@@ -2419,7 +2468,7 @@ public machine run_vm_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition position >= bytes.length {
+            let outcome: |page_arena|::ArenaGrowOutcome = match position >= bytes.length {
                 true -> move state,
                 false -> {
                     let byte_value: u8 = bytes[position];
@@ -2431,7 +2480,8 @@ public machine run_vm_cli(
                     };
                     step_sanitize_fragment(move next_state, bytes, position + 1u64)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2444,7 +2494,7 @@ public machine run_vm_cli(
         crashes? Abort {
         let is_absolute_path: bool8 = (path_slice.length >= 1u64 && (path_slice[0] == 47u8 || path_slice[0] == 92u8)) || (path_slice.length >= 3u64
             && path_slice[1] == 58u8 && (path_slice[2] == 47u8 || path_slice[2] == 92u8));
-        transition is_absolute_path {
+        let outcome: |page_arena|::ArenaOpenOutcome = match is_absolute_path {
             true -> allocate_arena_text(path_slice),
             false -> {
                 let reserve: u64 = |page_arena|::checked_add_u64(base_root.length, |page_arena|::checked_add_u64(path_slice.length, 32u64));
@@ -2460,7 +2510,8 @@ public machine run_vm_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine join_two_paths(
@@ -2475,7 +2526,7 @@ public machine run_vm_cli(
             base_root.length,
             |page_arena|::checked_add_u64(first_segment.length, |page_arena|::checked_add_u64(second_segment.length, 32u64))
         );
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, base_root, first_segment) {
@@ -2489,7 +2540,8 @@ public machine run_vm_cli(
                         move joined_path_output
                     }
                 }
-        }
+        };
+        outcome
 
         machine join_one_segment(
             prefix_slice: @[u8],
@@ -2499,7 +2551,7 @@ public machine run_vm_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(reserve) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                     match |host_io|::path_join_into(move arena, prefix_slice, segment) {
@@ -2509,7 +2561,8 @@ public machine run_vm_cli(
                         },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2524,7 +2577,7 @@ public machine run_vm_cli(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: i32 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> 2i32,
             |page_arena|::TextListOpenOutcome::Ready { list as open_environment } ->
                 match |host_io|::push_standard_inherited_env(move open_environment, "", "", "") {
@@ -2579,7 +2632,8 @@ public machine run_vm_cli(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine run_with_tool_path(
             tool_open: |page_arena|::ArenaOpenOutcome,
@@ -2594,7 +2648,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition move tool_open {
+            let outcome: |process_runner|::CommandCapture = match move tool_open {
                 |page_arena|::ArenaOpenOutcome::Failed ->
                     blocks? |process_runner|::run_command_captured(tool_name, tool_arguments, work_directory, environment_list, "", timeout_ms, 0u32),
                 |page_arena|::ArenaOpenOutcome::Ready { arena as tool_arena } -> {
@@ -2610,7 +2664,8 @@ public machine run_vm_cli(
                     |page_arena|::arena_close(move tool_arena);
                     move capture
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2623,7 +2678,7 @@ public machine run_vm_cli(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory + |process_authority|::StandardOutput
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::read_file_exact(file_path) {
+        let outcome: bool8 = match blocks? |host_io|::read_file_exact(file_path) {
             |host_io|::FileReadOutcome::Failed { kind as _unused_kind } -> false,
             |host_io|::FileReadOutcome::Ready { arena as file_arena } -> {
                 match leading_newline {
@@ -2634,7 +2689,8 @@ public machine run_vm_cli(
                 |page_arena|::arena_close(move file_arena);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine close_optional_arena_local(
@@ -2657,7 +2713,7 @@ public machine run_vm_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |orchestrate|::parse_complexity_arguments(tail_arguments) {
+        let outcome: i32 = match |orchestrate|::parse_complexity_arguments(tail_arguments) {
             |orchestrate|::ComplexityParseOutcome::OutOfMemory -> 2i32,
             |orchestrate|::ComplexityParseOutcome::Error { message } -> {
                 |stderr|::ErrorConsole::write("vm: ");
@@ -2676,7 +2732,8 @@ public machine run_vm_cli(
                 |orchestrate|::complexity_options_close(move options);
                 code
             }
-        }
+        };
+        outcome
 
         machine execute_complexity(
             options: @|orchestrate|::ComplexityOptions
@@ -2688,7 +2745,7 @@ public machine run_vm_cli(
             crashes? Abort {
             let explicit_label: @[u8] = arena_slice(@options.label);
             let bad_explicit_label: bool8 = options.has_label && !validate_label_or_fail(explicit_label);
-            transition bad_explicit_label {
+            let outcome: i32 = match bad_explicit_label {
                 true -> 1i32,
                 false ->
                     match blocks? |repository|::find_repo_root() {
@@ -2706,7 +2763,8 @@ public machine run_vm_cli(
                             code
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine execute_revision_complexity(
@@ -2720,7 +2778,7 @@ public machine run_vm_cli(
             crashes? Abort {
             let baseline_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_optional_commit(root_slice, arena_slice(@options.base_revision), "origin/main");
             let head_open: |page_arena|::ArenaOpenOutcome = blocks? resolve_optional_commit(root_slice, arena_slice(@options.head_revision), "HEAD");
-            match baseline_open {
+            let outcome: i32 = match baseline_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> {
                     close_optional_arena_local(move head_open);
                     |stderr|::ErrorConsole::write_line("vm complexity: cannot resolve base git revision");
@@ -2746,7 +2804,8 @@ public machine run_vm_cli(
                             run_code
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine execute_pr_complexity(
@@ -2759,7 +2818,7 @@ public machine run_vm_cli(
             crashes? Trap
             crashes? Abort {
             let pr_open: |page_arena|::ArenaOpenOutcome = format_u64_arena(options.pr_number);
-            transition move pr_open {
+            let outcome: i32 = match move pr_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as pr_arena } -> {
                     let pr_slice: @[u8] = arena_slice(@pr_arena);
@@ -2767,7 +2826,8 @@ public machine run_vm_cli(
                     |page_arena|::arena_close(move pr_arena);
                     code
                 }
-            }
+            };
+            outcome
         }
 
         machine run_pr_gh_view(
@@ -2780,7 +2840,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::text_list_open() {
+            let outcome: i32 = match |page_arena|::text_list_open() {
                 |page_arena|::TextListOpenOutcome::Failed -> 2i32,
                 |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
                     match |arithmetic|::push_list_step(
@@ -2869,7 +2929,8 @@ public machine run_vm_cli(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine run_pr_with_json(
@@ -2883,7 +2944,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition |json_codec|::json_parse(json_bytes) {
+            let outcome: i32 = match |json_codec|::json_parse(json_bytes) {
                 |json_codec|::JsonParseOutcome::Error { offset as _unused_offset } -> {
                     |stderr|::ErrorConsole::write("vm complexity: invalid JSON from `gh pr view ");
                     |stderr|::ErrorConsole::write(pr_slice);
@@ -2944,7 +3005,8 @@ public machine run_vm_cli(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine extract_pr_commit(
@@ -2958,7 +3020,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            transition explicit_revision.length > 0u64 {
+            let outcome: |page_arena|::ArenaOpenOutcome = match explicit_revision.length > 0u64 {
                 true -> blocks? resolve_local_git_commit(root_slice, explicit_revision),
                 false -> {
                     let node: u64 = |json_codec|::json_object_get(document, 0u64, field_name);
@@ -2985,7 +3047,8 @@ public machine run_vm_cli(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_pr_fetch_ref(
@@ -2995,7 +3058,7 @@ public machine run_vm_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition explicit_fetch.length > 0u64 {
+            let outcome: |page_arena|::ArenaOpenOutcome = match explicit_fetch.length > 0u64 {
                 true -> allocate_arena_text(explicit_fetch),
                 false ->
                     match |page_arena|::open_arena(|page_arena|::checked_add_u64(pr_slice.length, 32u64)) {
@@ -3012,7 +3075,8 @@ public machine run_vm_cli(
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine resolve_optional_commit(
@@ -3037,7 +3101,7 @@ public machine run_vm_cli(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |page_arena|::open_arena(32u64) {
+            let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(32u64) {
                 |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                 |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                     match |page_arena|::arena_push_u64_decimal(move arena, number) {
@@ -3047,7 +3111,8 @@ public machine run_vm_cli(
                         },
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                     }
-            }
+            };
+            outcome
         }
 
         machine run_complexity_with_hashes(
@@ -3067,7 +3132,7 @@ public machine run_vm_cli(
             let target_slice: @[u8] = arena_slice(@options.target_name);
             let explicit_repo: @[u8] = arena_slice(@options.repo_path);
             let default_label_open: |page_arena|::ArenaOpenOutcome = build_complexity_label(explicit_label, head_commit_hash);
-            match default_label_open {
+            let outcome: i32 = match default_label_open {
                 |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as label_arena } -> {
                     let label_slice: @[u8] = arena_slice(@label_arena);
@@ -3127,7 +3192,8 @@ public machine run_vm_cli(
                     |page_arena|::arena_close(move label_arena);
                     exit_code
                 }
-            }
+            };
+            outcome
 
             machine print_and_comment_complexity(
                 root_slice: @[u8],
@@ -3140,7 +3206,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let summary_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute(dest_slice, "summary.md");
-                transition move summary_open {
+                let outcome: i32 = match move summary_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as summary_path } -> {
                         let summary_slice: @[u8] = arena_slice(@summary_path);
@@ -3160,7 +3226,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move summary_path);
                         code
                     }
-                }
+                };
+                outcome
             }
 
             machine post_pr_complexity_comment(
@@ -3174,7 +3241,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let pr_open: |page_arena|::ArenaOpenOutcome = format_u64_arena(pr_number);
-                transition move pr_open {
+                let outcome: i32 = match move pr_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as pr_arena } -> {
                         let pr_slice: @[u8] = arena_slice(@pr_arena);
@@ -3212,7 +3279,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move pr_arena);
                         exit_code
                     }
-                }
+                };
+                outcome
             }
 
             machine build_complexity_label(
@@ -3223,7 +3291,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let short_end: u64 = |page_arena|::minimum_u64(head_commit_hash.length, 11u64);
-                transition explicit_label.length > 0u64 {
+                let outcome: |page_arena|::ArenaOpenOutcome = match explicit_label.length > 0u64 {
                     true -> allocate_arena_text(explicit_label),
                     false ->
                         match |page_arena|::open_arena(32u64) {
@@ -3240,7 +3308,8 @@ public machine run_vm_cli(
                                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine resolve_complexity_output_directory(
@@ -3268,7 +3337,7 @@ public machine run_vm_cli(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition |orchestrate|::parse_refresh_arguments(mode, tail_arguments) {
+        let outcome: i32 = match |orchestrate|::parse_refresh_arguments(mode, tail_arguments) {
             |orchestrate|::RefreshParseOutcome::OutOfMemory -> 2i32,
             |orchestrate|::RefreshParseOutcome::Error { message } -> {
                 |stderr|::ErrorConsole::write("vm: ");
@@ -3294,7 +3363,8 @@ public machine run_vm_cli(
                 |orchestrate|::refresh_options_close(move options);
                 code
             }
-        }
+        };
+        outcome
 
         machine execute_refresh(
             mode: @[u8],
@@ -3305,7 +3375,7 @@ public machine run_vm_cli(
             reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match blocks? |repository|::find_repo_root() {
+            let outcome: i32 = match blocks? |repository|::find_repo_root() {
                 |repository|::RepoRootOutcome::NotFound -> {
                     |stderr|::ErrorConsole::write_line("vm: cannot locate Omega repo root");
                     1i32
@@ -3335,7 +3405,8 @@ public machine run_vm_cli(
                     |page_arena|::arena_close(move root_arena);
                     code
                 }
-            }
+            };
+            outcome
 
             machine execute_status_refresh(
                 root_slice: @[u8],
@@ -3359,7 +3430,7 @@ public machine run_vm_cli(
                     true -> 1i32,
                     false -> validate_all_status_host_labels(explicit_prefix, commit_slice, @options.hosts, 0u64, host_count)
                 };
-                transition labels_status != 0i32 {
+                let outcome: i32 = match labels_status != 0i32 {
                     true -> {
                         close_optional_arena_local(move artifacts_open);
                         close_optional_arena_local(move mbx_open);
@@ -3463,7 +3534,8 @@ public machine run_vm_cli(
                                     }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine open_status_results_slots(
@@ -3474,10 +3546,11 @@ public machine run_vm_cli(
                 crashes? Abort {
                 let slot_bytes: u64 = |page_arena|::checked_add_u64(host_count, host_count);
                 let reserve: u64 = |page_arena|::checked_add_u64(slot_bytes, 16u64);
-                transition |page_arena|::open_arena(reserve) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } -> fill_two_byte_slots(move arena, host_count)
-                }
+                };
+                outcome
 
                 machine fill_two_byte_slots(
                     arena: |page_arena|::PageArena,
@@ -3487,7 +3560,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition remaining == 0u64 {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match remaining == 0u64 {
                         true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move arena },
                         false ->
                             match |page_arena|::arena_push_slice(move arena, "\0\0") {
@@ -3497,7 +3570,8 @@ public machine run_vm_cli(
                                 },
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as grown } -> fill_two_byte_slots(move grown, remaining - 1u64)
                             }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -3515,7 +3589,7 @@ public machine run_vm_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition |orchestrate|::open_ssh_session_arena(host_count) {
+                let outcome: StatusHostsStartOutcome = match |orchestrate|::open_ssh_session_arena(host_count) {
                     |page_arena|::ArenaOpenOutcome::Failed -> {
                         |page_arena|::arena_close(move slots_arena);
                         StatusHostsStartOutcome::OutOfMemory
@@ -3548,7 +3622,8 @@ public machine run_vm_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine spawn_all_status_starts(
                     commit_slice: @[u8],
@@ -3564,7 +3639,7 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition slot_index >= host_count {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match slot_index >= host_count {
                         true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move sessions_arena },
                         false -> {
                             let host_slice: @[u8] = item_slice(@options.hosts, slot_index);
@@ -3614,7 +3689,8 @@ public machine run_vm_cli(
                                     blocks? spawn_all_status_starts(commit_slice, options, mbx_slice, slot_index + 1u64, host_count, move next_sessions)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine finish_all_status_starts(
@@ -3631,7 +3707,7 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition slot_index >= host_count {
+                    let selected_outcome: |page_arena|::PageArena = match slot_index >= host_count {
                         true -> move slots_arena,
                         false -> {
                             let host_slice: @[u8] = item_slice(@options.hosts, slot_index);
@@ -3683,21 +3759,23 @@ public machine run_vm_cli(
                             let next_slots: |page_arena|::PageArena = record_status_slot(move slots_arena, slot_index, slot_state, clamped_byte);
                             blocks? finish_all_status_starts(commit_slice, options, sessions_arena, slot_index + 1u64, host_count, move next_slots)
                         }
-                    }
+                    };
+                    selected_outcome
                 }
 
                 machine clamp_exit_to_u8(
                     exit_code: i32
                 ) -> u8
                     reaches none {
-                    transition exit_code <= 0i32 {
+                    let outcome: u8 = match exit_code <= 0i32 {
                         true -> 1u8,
                         false ->
                             match exit_code > 255i32 {
                                 true -> 1u8,
                                 false -> exit_code as u8
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine record_status_slot(
@@ -3770,7 +3848,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                     crashes? Trap
                     crashes? Abort {
-                    transition slot_index >= host_count {
+                    let outcome: StatusHostsStartOutcome = match slot_index >= host_count {
                         true ->
                             match first_error != 0i32 {
                                 true -> {
@@ -3811,7 +3889,8 @@ public machine run_vm_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -3827,7 +3906,7 @@ public machine run_vm_cli(
                         emit_u64_stderr((0i64 - (value as i64)) as u64);
                     },
                     false -> emit_u64_stderr(value as u64)
-                }
+                };
 
                 machine emit_u64_stderr(
                     number_value: u64
@@ -3835,7 +3914,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                     crashes? Trap
                     crashes? Abort {
-                    transition |page_arena|::open_arena(32u64) {
+                    match |page_arena|::open_arena(32u64) {
                         |page_arena|::ArenaOpenOutcome::Failed -> |stderr|::ErrorConsole::write("?"),
                         |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                             match |arithmetic|::push_arena_u64_checked(|page_arena|::ArenaGrowOutcome::Ready { arena: move arena }, number_value) {
@@ -3848,7 +3927,7 @@ public machine run_vm_cli(
                                     |page_arena|::arena_close(move ready);
                                 }
                             }
-                    }
+                    };
                 }
             }
 
@@ -3866,7 +3945,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let _unused_host_index: u64 = host_index;
-                transition |orchestrate|::open_ssh_session_arena(host_count) {
+                let outcome: i32 = match |orchestrate|::open_ssh_session_arena(host_count) {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as initial_sessions } -> {
                         let spawned_waits: |page_arena|::ArenaOpenOutcome = blocks? spawn_all_wait_sessions(
@@ -3886,7 +3965,8 @@ public machine run_vm_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine step_wait_session_slot(
                     commit_slice: @[u8],
@@ -3900,10 +3980,11 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition read_active_slot_flag(active_slots, slot_index) == 49u8 {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match read_active_slot_flag(active_slots, slot_index) == 49u8 {
                         false -> |orchestrate|::push_ssh_session_marker(move sessions_arena, 0u64),
                         true -> blocks? spawn_wait_session_for_host(commit_slice, options, slot_index, move sessions_arena)
-                    }
+                    };
+                    outcome
                 }
 
                 machine spawn_wait_session_for_host(
@@ -3918,11 +3999,12 @@ public machine run_vm_cli(
                     crashes? Trap
                     crashes? Abort {
                     let host_slice: @[u8] = item_slice(@options.hosts, slot_index);
-                    transition build_status_host_label(arena_slice(@options.label_text), commit_slice, host_slice) {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match build_status_host_label(arena_slice(@options.label_text), commit_slice, host_slice) {
                         |page_arena|::ArenaOpenOutcome::Failed -> |orchestrate|::push_ssh_session_marker(move sessions_arena, 4u64),
                         |page_arena|::ArenaOpenOutcome::Ready { arena as label_arena } ->
                             blocks? spawn_wait_session_with_label(host_slice, move label_arena, move sessions_arena)
-                    }
+                    };
+                    outcome
                 }
 
                 machine spawn_wait_session_with_label(
@@ -3937,7 +4019,7 @@ public machine run_vm_cli(
                     crashes? Abort {
                     let label_slice: @[u8] = arena_slice(@label_arena);
                     let wait_open: |page_arena|::ArenaOpenOutcome = build_remote_wait_quiet_script(label_slice);
-                    match move wait_open {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match move wait_open {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
                             |page_arena|::arena_close(move label_arena);
                             |orchestrate|::push_ssh_session_marker(move sessions_arena, 4u64)
@@ -3957,7 +4039,8 @@ public machine run_vm_cli(
                             |page_arena|::arena_close(move wait_script);
                             blocks? |orchestrate|::push_ssh_session_outcome(move sessions_arena, move session_outcome)
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine spawn_all_wait_sessions(
@@ -3974,7 +4057,7 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition slot_index >= host_count {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match slot_index >= host_count {
                         true -> |page_arena|::ArenaOpenOutcome::Ready { arena: move sessions_arena },
                         false -> {
                             let grown_outcome: |page_arena|::ArenaGrowOutcome = blocks? step_wait_session_slot(
@@ -3994,7 +4077,8 @@ public machine run_vm_cli(
                                     blocks? spawn_all_wait_sessions(commit_slice, options, active_slots, slot_index + 1u64, host_count, move next_sessions)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine finish_all_wait_sessions(
@@ -4011,7 +4095,7 @@ public machine run_vm_cli(
                     reaches |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::StandardError + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition slot_index >= host_count {
+                    let outcome: i32 = match slot_index >= host_count {
                         true ->
                             match saw_oom {
                                 true -> 2i32,
@@ -4089,7 +4173,8 @@ public machine run_vm_cli(
                             };
                             blocks? finish_all_wait_sessions(options, sessions_arena, slot_index + 1u64, host_count, next_oom, next_first_error)
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -4121,7 +4206,7 @@ public machine run_vm_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition host_index >= host_count {
+                let outcome: StatusFetchOutcome = match host_index >= host_count {
                     true -> StatusFetchOutcome::Ready { gates: move gates },
                     false -> {
                         let host_slice: @[u8] = item_slice(@options.hosts, host_index);
@@ -4183,7 +4268,8 @@ public machine run_vm_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine check_finished_host_status(
                     host_slice: @[u8],
@@ -4194,7 +4280,7 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition build_remote_status_script(label_slice) {
+                    let outcome: i32 = match build_remote_status_script(label_slice) {
                         |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as status_script } -> {
                             let output_arena_open: SshStdoutOutcome = blocks? run_ssh_checked_stdout(host_slice, arena_slice(@status_script), 60000u64);
@@ -4255,7 +4341,8 @@ public machine run_vm_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -4270,7 +4357,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let output_arena_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute(root_slice, arena_slice(@options.out_path));
-                transition move output_arena_open {
+                let outcome: i32 = match move output_arena_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as output_arena } -> {
                         let output_slice: @[u8] = arena_slice(@output_arena);
@@ -4330,7 +4417,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move output_arena);
                         code
                     }
-                }
+                };
+                outcome
 
                 machine append_gate_flags(
                     state: |page_arena|::TextListOutcome,
@@ -4343,7 +4431,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition position >= total {
+                    let outcome: |page_arena|::TextListOutcome = match position >= total {
                         true -> move state,
                         false ->
                             append_gate_flags(
@@ -4352,7 +4440,8 @@ public machine run_vm_cli(
                                 position + 1u64,
                                 total
                             )
-                    }
+                    };
+                    outcome
                 }
 
                 machine append_optional_flag_pair(
@@ -4363,10 +4452,11 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition value.length > 0u64 {
+                    let outcome: |page_arena|::TextListOutcome = match value.length > 0u64 {
                         true -> |arithmetic|::push_list_step(|arithmetic|::push_list_step(move state, flag), value),
                         false -> move state
-                    }
+                    };
+                    outcome
                 }
 
                 machine append_bool_flag(
@@ -4405,7 +4495,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition remaining == 0u64 {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match remaining == 0u64 {
                         true -> |orchestrate|::build_status_refresh_job_script(commit_slice, options, ""),
                         false -> {
                             let entry_index: u64 = remaining - 1u64;
@@ -4416,7 +4506,8 @@ public machine run_vm_cli(
                                 false -> step_find_override(commit_slice, options, overrides, host_slice, entry_index)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -4428,7 +4519,7 @@ public machine run_vm_cli(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition explicit_artifacts.length > 0u64 {
+                let outcome: |page_arena|::ArenaOpenOutcome = match explicit_artifacts.length > 0u64 {
                     true -> join_relative_or_absolute(root_slice, explicit_artifacts),
                     false -> {
                         let short_end: u64 = |page_arena|::minimum_u64(commit_slice.length, 11u64);
@@ -4452,7 +4543,8 @@ public machine run_vm_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine validate_all_status_host_labels(
@@ -4467,7 +4559,7 @@ public machine run_vm_cli(
                 reaches |virtual_memory|::OsPageMemory + |process_authority|::StandardError
                 crashes? Trap
                 crashes? Abort {
-                transition host_index >= host_count {
+                let outcome: i32 = match host_index >= host_count {
                     true -> 0i32,
                     false -> {
                         let host_slice: @[u8] = item_slice(hosts, host_index);
@@ -4483,7 +4575,8 @@ public machine run_vm_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine build_status_host_label(
@@ -4495,7 +4588,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let reserve: u64 = |page_arena|::checked_add_u64(explicit_prefix.length, |page_arena|::checked_add_u64(host_slice.length, 32u64));
-                transition |page_arena|::open_arena(reserve) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                         let with_prefix: |page_arena|::ArenaGrowOutcome = push_status_prefix(move arena, explicit_prefix, commit_slice);
@@ -4509,7 +4602,8 @@ public machine run_vm_cli(
                             |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine push_status_prefix(
                     arena: |page_arena|::PageArena,
@@ -4520,10 +4614,11 @@ public machine run_vm_cli(
                     crashes? Trap
                     crashes? Abort {
                     let short_end: u64 = |page_arena|::minimum_u64(commit_slice.length, 11u64);
-                    transition explicit_prefix.length > 0u64 {
+                    let outcome: |page_arena|::ArenaGrowOutcome = match explicit_prefix.length > 0u64 {
                         true -> |page_arena|::arena_push_slice(move arena, explicit_prefix),
                         false -> |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move arena, "status-"), @commit_slice[0..short_end])
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -4535,7 +4630,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let reserve: u64 = |page_arena|::checked_add_u64(host_slice.length, 32u64);
-                transition |page_arena|::open_arena(reserve) {
+                let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
                     |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
                     |page_arena|::ArenaOpenOutcome::Ready { arena } -> {
                         let finished: |page_arena|::ArenaGrowOutcome = |arithmetic|::push_arena_slice_checked(
@@ -4557,7 +4652,8 @@ public machine run_vm_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine execute_bench_refresh(
@@ -4570,10 +4666,11 @@ public machine run_vm_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition |page_arena|::text_list_count(@options.hosts) > 0u64 {
+                let outcome: i32 = match |page_arena|::text_list_count(@options.hosts) > 0u64 {
                     true -> blocks? execute_bench_on_host(root_slice, commit_slice, item_slice(@options.hosts, 0u64), options),
                     false -> blocks? execute_bench_on_host(root_slice, commit_slice, "omega-linux", options)
-                }
+                };
+                outcome
             }
 
             machine execute_bench_on_host(
@@ -4588,7 +4685,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let local_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute(root_slice, arena_slice(@options.data_file));
-                transition move local_open {
+                let outcome: i32 = match move local_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as local_arena } -> {
                         let local_slice: @[u8] = arena_slice(@local_arena);
@@ -4604,7 +4701,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move local_arena);
                         code
                     }
-                }
+                };
+                outcome
             }
 
             machine run_bench_refresh_verified(
@@ -4625,7 +4723,7 @@ public machine run_vm_cli(
                     options.has_label,
                     commit_slice
                 );
-                transition move label_open {
+                let outcome: i32 = match move label_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as label_arena } -> {
                         let label_slice: @[u8] = arena_slice(@label_arena);
@@ -4669,7 +4767,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move label_arena);
                         code
                     }
-                }
+                };
+                outcome
             }
 
             machine fetch_and_validate_bench(
@@ -4686,7 +4785,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let host_fetch_code: i32 = blocks? run_fetch_into(host_slice, label_slice, "artifacts/host.json", local_data_slice);
-                transition host_fetch_code != 0i32 {
+                let outcome: i32 = match host_fetch_code != 0i32 {
                     true -> host_fetch_code,
                     false -> {
                         let capture_open: |page_arena|::ArenaOpenOutcome = resolve_bench_artifacts_directory(
@@ -4716,7 +4815,8 @@ public machine run_vm_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine run_local_bench_validate(
                     root_slice: @[u8]
@@ -4726,7 +4826,7 @@ public machine run_vm_cli(
                     reaches |filesystem_authority|::FilesystemMetadataQuery + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                     crashes? Trap
                     crashes? Abort {
-                    transition |page_arena|::text_list_open() {
+                    let outcome: i32 = match |page_arena|::text_list_open() {
                         |page_arena|::TextListOpenOutcome::Failed -> 2i32,
                         |page_arena|::TextListOpenOutcome::Ready { list as initial_arguments } ->
                             match |arithmetic|::push_list_step(
@@ -4743,7 +4843,8 @@ public machine run_vm_cli(
                                     code
                                 }
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine resolve_bench_artifacts_directory(
@@ -4755,7 +4856,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition explicit_artifacts.length > 0u64 {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match explicit_artifacts.length > 0u64 {
                         true -> {
                             let baseline_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute(root_slice, explicit_artifacts);
                             match move baseline_open {
@@ -4811,7 +4912,8 @@ public machine run_vm_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -4825,10 +4927,11 @@ public machine run_vm_cli(
                 reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
                 crashes? Trap
                 crashes? Abort {
-                transition |page_arena|::text_list_count(@options.hosts) > 0u64 {
+                let outcome: i32 = match |page_arena|::text_list_count(@options.hosts) > 0u64 {
                     true -> blocks? execute_qualify_on_host(root_slice, commit_slice, item_slice(@options.hosts, 0u64), options),
                     false -> blocks? execute_qualify_on_host(root_slice, commit_slice, "omega-linux", options)
-                }
+                };
+                outcome
             }
 
             machine execute_qualify_on_host(
@@ -4850,7 +4953,7 @@ public machine run_vm_cli(
                     host_slice,
                     commit_slice
                 );
-                transition move label_open {
+                let outcome: i32 = match move label_open {
                     |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                     |page_arena|::ArenaOpenOutcome::Ready { arena as label_arena } -> {
                         let label_slice: @[u8] = arena_slice(@label_arena);
@@ -4887,7 +4990,8 @@ public machine run_vm_cli(
                         |page_arena|::arena_close(move label_arena);
                         code
                     }
-                }
+                };
+                outcome
 
                 machine open_qualify_label_for_host(
                     explicit_label: @[u8],
@@ -4914,7 +5018,7 @@ public machine run_vm_cli(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition has_explicit_label {
+                    let outcome: |page_arena|::ArenaOpenOutcome = match has_explicit_label {
                         true -> allocate_arena_text(explicit_label),
                         false -> {
                             let short_end: u64 = |page_arena|::minimum_u64(commit_slice.length, 11u64);
@@ -4939,7 +5043,8 @@ public machine run_vm_cli(
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine fetch_qualify_artifacts(
@@ -4957,7 +5062,7 @@ public machine run_vm_cli(
                         true -> join_relative_or_absolute(root_slice, arena_slice(@options.out_path)),
                         false -> join_two_paths(root_slice, "build/vm-reports", label_slice)
                     };
-                    transition move output_arena_open {
+                    let outcome: i32 = match move output_arena_open {
                         |page_arena|::ArenaOpenOutcome::Failed -> 2i32,
                         |page_arena|::ArenaOpenOutcome::Ready { arena as output_arena } -> {
                             let output_slice: @[u8] = arena_slice(@output_arena);
@@ -5014,7 +5119,8 @@ public machine run_vm_cli(
                             |page_arena|::arena_close(move output_arena);
                             code
                         }
-                    }
+                    };
+                    outcome
                 }
 
                 machine fetch_one_qualify_file(
@@ -5030,7 +5136,7 @@ public machine run_vm_cli(
                     crashes? Abort {
                     let remote_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute("artifacts/qualify", filename);
                     let local_open: |page_arena|::ArenaOpenOutcome = join_relative_or_absolute(output_slice, filename);
-                    transition move remote_open {
+                    let outcome: i32 = match move remote_open {
                         |page_arena|::ArenaOpenOutcome::Failed -> {
                             close_optional_arena_local(move local_open);
                             2i32
@@ -5048,7 +5154,8 @@ public machine run_vm_cli(
                                     code
                                 }
                             }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -5062,7 +5169,7 @@ public machine run_vm_cli(
                 crashes? Trap
                 crashes? Abort {
                 let short_end: u64 = |page_arena|::minimum_u64(commit_slice.length, 11u64);
-                transition has_explicit_label {
+                let outcome: |page_arena|::ArenaOpenOutcome = match has_explicit_label {
                     true -> allocate_arena_text(explicit_label),
                     false ->
                         match |page_arena|::open_arena(64u64) {
@@ -5088,7 +5195,8 @@ public machine run_vm_cli(
                                 }
                             }
                         }
-                }
+                };
+                outcome
             }
         }
     }

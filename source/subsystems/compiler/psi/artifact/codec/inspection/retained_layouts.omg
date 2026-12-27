@@ -385,18 +385,20 @@ machine places_fit_compact(
     left: u64
 ) -> bool8
     requires left <= layout.place_requirements.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    let outcome: bool8 = match left == 0u64 {
         true -> true,
         false -> {
             let index: u64 = left - 1u64;
             let req: |inputs|::RequirementSpan = layout.place_requirements[index];
-            transition req.start <= 4294967295u64 && req.end <= 4294967295u64 {
+            match req.start <= 4294967295u64 && req.end <= 4294967295u64 {
                 false -> false,
                 true -> places_fit_compact(layout, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domains_fit_compact(
@@ -404,18 +406,20 @@ machine domains_fit_compact(
     left: u64
 ) -> bool8
     requires left <= layout.domains.rows.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    let outcome: bool8 = match left == 0u64 {
         true -> true,
         false -> {
             let index: u64 = left - 1u64;
             let dom: |homes|::Domain = layout.domains.rows[index];
-            transition dom.first <= 65535u64 && dom.count <= 65535u64 && dom.prefix <= 65535u64 && dom.clauses.start <= 4294967295u64 && dom.clauses.end <= 4294967295u64 {
+            match dom.first <= 65535u64 && dom.count <= 65535u64 && dom.prefix <= 65535u64 && dom.clauses.start <= 4294967295u64 && dom.clauses.end <= 4294967295u64 {
                 false -> false,
                 true -> domains_fit_compact(layout, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_field_key_segments(
@@ -425,17 +429,19 @@ machine count_field_key_segments(
     used: u64
 ) -> u64
     requires index <= count && count <= layout.field_keys.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> used,
         false -> {
             let depth: u64 = layout.field_keys[index].depth;
-            transition depth > layout.field_keys[index].ids.length || depth > 255u64 {
+            match depth > layout.field_keys[index].ids.length || depth > 255u64 {
                 true -> 18446744073709551615u64,
                 false -> count_field_key_segments(layout, index + 1, count, used +| depth)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insufficient(
@@ -460,7 +466,7 @@ public machine retain(
         true -> count_field_key_segments(layout, 0, layout.field_count, 0),
         false -> 18446744073709551615u64
     };
-    transition {
+    let outcome: bool8 = match {
         layout.place_count > layout.first.length || layout.field_count > layout.fields.length || layout.domains.count > layout.domains.rows.length -> false,
         segments == 18446744073709551615u64 || !places_fit_compact(layout, layout.place_count) || !domains_fit_compact(layout, layout.domains.count) -> false,
         tables.place_count > places.length || tables.field_count > fields.length || tables.key_segment_count > key_segments.length || tables.domain_count > domains.length ->
@@ -497,7 +503,8 @@ public machine retain(
             tables.domain_count = domain_start + layout.domains.count;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine restore(
@@ -509,7 +516,7 @@ public machine restore(
     span: @Span,
     layout: @mutable |scalar|::FieldLayout
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         tables.place_count > places.length || span.first_place > tables.place_count || span.place_count > tables.place_count - span.first_place || span.place_count > layout.first.length ->
             false,
         tables.field_count > fields.length || span.first_field > tables.field_count || span.field_count > tables.field_count - span.first_field || span.field_count > layout.fields.length ->
@@ -529,7 +536,8 @@ public machine restore(
             load_domains(@domains[span.first_domain..span.first_domain + span.domain_count], layout, span.domain_count);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_places(
@@ -538,8 +546,9 @@ machine store_places(
     left: u64
 )
     requires left <= rows.length && left <= layout.first.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    match left == 0u64 {
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
@@ -557,7 +566,7 @@ machine store_places(
             };
             store_places(rows, layout, index)
         }
-    }
+    };
 }
 
 machine load_places(
@@ -566,8 +575,9 @@ machine load_places(
     left: u64
 )
     requires left <= rows.length && left <= layout.first.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    match left == 0u64 {
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
@@ -580,7 +590,7 @@ machine load_places(
             };
             load_places(rows, layout, index)
         }
-    }
+    };
 }
 
 machine copy_segments_in(
@@ -591,14 +601,15 @@ machine copy_segments_in(
     depth: u64
 )
     requires seg_index <= depth && depth <= source.length && dest_start <= destination.length && depth <= destination.length - dest_start
-    terminates by depth - seg_index {
-    transition seg_index == depth {
+    terminates by depth - seg_index
+{
+    match seg_index == depth {
         true -> {},
         false -> {
             destination[dest_start + seg_index] = source[seg_index];
             copy_segments_in(destination, dest_start, source, seg_index + 1u64, depth)
         }
-    }
+    };
 }
 
 machine store_fields(
@@ -610,8 +621,9 @@ machine store_fields(
     count: u64
 ) -> u64
     requires index <= count && count <= rows.length && count <= layout.fields.length && seg_cursor <= key_segments.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> seg_cursor,
         false -> {
             let key: |homes|::FieldKey = layout.field_keys[index];
@@ -634,7 +646,8 @@ machine store_fields(
             rows[index].key_depth = packed_depth;
             store_fields(rows, key_segments, seg_cursor + depth, layout, index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine fields_keys_valid(
@@ -643,20 +656,22 @@ machine fields_keys_valid(
     left: u64
 ) -> bool8
     requires left <= rows.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    let outcome: bool8 = match left == 0u64 {
         true -> true,
         false -> {
             let index: u64 = left - 1u64;
             let first: u64 = rows[index].key_first_segment;
             let depth: u64 = rows[index].key_depth as u64;
             let key: |homes|::FieldKey = |homes|::FieldKey { .. };
-            transition depth > key.ids.length || first > segment_count || depth > segment_count - first {
+            match depth > key.ids.length || first > segment_count || depth > segment_count - first {
                 true -> false,
                 false -> fields_keys_valid(rows, segment_count, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_segments_out(
@@ -667,8 +682,9 @@ machine copy_segments_out(
     seg_index: u64
 )
     requires seg_index <= destination.length && depth <= destination.length && src_start <= source.length && depth <= source.length - src_start
-    terminates by destination.length - seg_index {
-    transition seg_index == destination.length {
+    terminates by destination.length - seg_index
+{
+    match seg_index == destination.length {
         true -> {},
         false -> {
             destination[seg_index] = match seg_index < depth {
@@ -677,7 +693,7 @@ machine copy_segments_out(
             };
             copy_segments_out(destination, source, src_start, depth, seg_index + 1u64)
         }
-    }
+    };
 }
 
 machine load_fields(
@@ -687,8 +703,9 @@ machine load_fields(
     left: u64
 )
     requires left <= rows.length && left <= layout.fields.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    match left == 0u64 {
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
@@ -713,7 +730,7 @@ machine load_fields(
             };
             load_fields(rows, key_segments, layout, index)
         }
-    }
+    };
 }
 
 machine store_domains(
@@ -722,8 +739,9 @@ machine store_domains(
     left: u64
 )
     requires left <= rows.length && left <= layout.domains.rows.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    match left == 0u64 {
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
@@ -752,7 +770,7 @@ machine store_domains(
             };
             store_domains(rows, layout, index)
         }
-    }
+    };
 }
 
 machine load_domains(
@@ -761,8 +779,9 @@ machine load_domains(
     left: u64
 )
     requires left <= rows.length && left <= layout.domains.rows.length
-    terminates by left {
-    transition left == 0u64 {
+    terminates by left
+{
+    match left == 0u64 {
         true -> {},
         false -> {
             let index: u64 = left - 1u64;
@@ -777,7 +796,7 @@ machine load_domains(
             };
             load_domains(rows, layout, index)
         }
-    }
+    };
 }
 
 // Share the growable clause buffer, with disjoint spans for the
@@ -799,7 +818,7 @@ public machine retain_parameter_facts(
     mutable count: u64;
     let base: u64 = body.first_block;
     let length: u64 = body.block_count;
-    transition {
+    let outcome: bool8 = match {
         first > clauses.length || start == 0 || end <= start || end > bytes.length -> false,
         base > blocks.length || length > blocks.length - base -> false,
         !|guards|::collect_parameter_facts(@bytes[start..end], locals, @blocks[base..base + length], parameters, @mutable clauses[first..], @mutable count, length) ->
@@ -812,7 +831,8 @@ public machine retain_parameter_facts(
             tables.clause_count = first + count;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Large contracts are decoded directly into the unused suffix. Report
@@ -823,12 +843,13 @@ public machine entry_space(
     input: @|conditions|::Conditions
 ) -> bool8 {
     let start: u64 = tables.clause_count;
-    transition start <= capacity && input.count <= input.rows.length {
+    let outcome: bool8 = match start <= capacity && input.count <= input.rows.length {
         false -> false,
         true ->
             (input.count <= capacity - start && input.additional <= capacity - start - input.count && input.nested <= capacity - start - input.count - input.additional)
                 || insufficient(tables, Shortage::Clauses)
-    }
+    };
+    outcome
 }
 
 public machine retain_entry(
@@ -840,7 +861,7 @@ public machine retain_entry(
     let first: u64 = tables.clause_count;
     let roots: u64 = input.count +| input.additional;
     let count: u64 = roots +| input.nested;
-    transition {
+    let outcome: bool8 = match {
         input.additional == 0 && input.nested == 0 -> retain_clauses(tables, clauses, input, span),
         input.count > input.rows.length || (input.additional != 0 && input.count != input.rows.length) || roots -| input.count != input.additional || count -| roots != input.nested || first > clauses.length || count > clauses.length - first ->
             false,
@@ -851,7 +872,8 @@ public machine retain_entry(
             tables.clause_count = first +| count;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine restore_entry(
@@ -862,7 +884,7 @@ public machine restore_entry(
 ) -> bool8 {
     let first: u64 = span.first;
     let count: u64 = span.count;
-    transition {
+    let outcome: bool8 = match {
         tables.clause_count > clauses.length || first > tables.clause_count || count > tables.clause_count - first || span.nested > count -> false,
         _ -> {
             let roots: u64 = count - span.nested;
@@ -871,7 +893,8 @@ public machine restore_entry(
             output.nested = span.nested;
             ok
         }
-    }
+    };
+    outcome
 }
 
 public machine retain_clauses(
@@ -883,7 +906,7 @@ public machine retain_clauses(
     tables.shortage = Shortage::None;
     let first: u64 = tables.clause_count;
     let count: u64 = input.count;
-    transition {
+    let outcome: bool8 = match {
         input.additional != 0 || input.nested != 0 || count > input.rows.length || first > clauses.length -> false,
         count > clauses.length - first -> insufficient(tables, Shortage::Clauses),
         _ -> {
@@ -894,7 +917,8 @@ public machine retain_clauses(
             tables.clause_count = first + count;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine restore_clauses(
@@ -905,7 +929,7 @@ public machine restore_clauses(
 ) -> bool8 {
     let first: u64 = span.first;
     let count: u64 = span.count;
-    transition {
+    let outcome: bool8 = match {
         span.nested != 0 || count > output.rows.length || tables.clause_count > clauses.length || first > tables.clause_count || count > tables.clause_count - first ->
             false,
         _ -> {
@@ -915,7 +939,8 @@ public machine restore_clauses(
             output.nested = 0;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine copy_clauses(
@@ -924,12 +949,13 @@ machine copy_clauses(
     left: u64
 )
     requires left <= source.length && left <= destination.length
-    terminates by left {
-    transition left == 0 {
+    terminates by left
+{
+    match left == 0 {
         true -> {},
         false -> {
             destination[left - 1] = source[left - 1];
             copy_clauses(source, destination, left - 1)
         }
-    }
+    };
 }

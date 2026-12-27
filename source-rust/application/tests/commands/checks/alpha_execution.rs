@@ -509,10 +509,10 @@ machine pressure(n: u64) -> u64 {
 }
 
 machine main() crashes? Trap {
-    transition pressure(3) == 55808 {
+    match pressure(3) == 55808 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 "#;
 
@@ -524,10 +524,10 @@ machine below(value: i8, limit: i16) -> bool8 {
 machine main() crashes? Trap {
     mutable value: i8 = 127i8;
     value = value +% 1i8;
-    transition below(value, 0i16) {
+    match below(value, 0i16) {
         false -> {},
         true -> { crash Trap; }
-    }
+    };
 }
 "#;
 
@@ -738,7 +738,7 @@ machine expect(value: bool8) crashes? Trap {
 }
 
 machine eval_entry(entry: @Entry) -> u64 {
-    match entry.status {
+    transition entry.status {
         Status::Empty -> entry.id,
         Status::Value { amount } -> entry.id +% amount
     }
@@ -751,7 +751,7 @@ machine eval_entry_has_value(entry: @Entry) -> bool8 {
 machine eval_slice(items: @[Status], idx: u64) -> u64
     requires idx < items.length
 {
-    match items[idx] {
+    transition items[idx] {
         Status::Empty -> 0u64,
         Status::Value { amount } -> amount
     }
@@ -973,7 +973,7 @@ machine expect(cond: bool8) crashes? Trap {
 }
 
 machine shape_area(is_circle: bool8, a: u16, b: u16) -> u32 {
-    transition is_circle {
+    let outcome: u32 = match is_circle {
         true -> {
             let s: Shape = Shape::Circle { radius: a as u32 };
             let is_rect: bool8 = s in Shape::Rect;
@@ -1000,7 +1000,8 @@ machine shape_area(is_circle: bool8, a: u16, b: u16) -> u32 {
             };
             base +% bonus
         }
-    }
+    };
+    outcome
 }
 
 machine bit_mix(x: u32, y: u32) -> u32 {
@@ -1121,11 +1122,16 @@ machine add_u16_view(v: @mutable [u16], idx: u64, delta: u16)
 {
     transition idx == v.length {
         true -> {},
-        false -> {
+        false -> add_u16_view_advance(v, idx, delta)
+    }
+
+    machine add_u16_view_advance(v: @mutable [u16], idx: u64, delta: u16)
+    requires idx <= v.length
+    terminates by v.length - idx
+        requires idx != v.length {
             v[idx] = v[idx] +% delta;
             add_u16_view(v, idx + 1, delta)
         }
-    }
 }
 
 machine sum_points(pts: @[Point], idx: u64, acc: u32) -> u32
@@ -1144,11 +1150,16 @@ machine bump_points(pts: @mutable [Point], idx: u64, dy: u16)
 {
     transition idx == pts.length {
         true -> {},
-        false -> {
+        false -> bump_points_advance(pts, idx, dy)
+    }
+
+    machine bump_points_advance(pts: @mutable [Point], idx: u64, dy: u16)
+    requires idx <= pts.length
+    terminates by pts.length - idx
+        requires idx != pts.length {
             pts[idx].y = pts[idx].y +% dy;
             bump_points(pts, idx + 1, dy)
         }
-    }
 }
 
 machine count_byte(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
@@ -1157,14 +1168,19 @@ machine count_byte(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
 {
     transition idx == s.length {
         true -> acc,
-        false -> {
+        false -> count_byte_advance(s, target, idx, acc)
+    }
+
+    machine count_byte_advance(s: @[u8], target: u8, idx: u64, acc: u32) -> u32
+    requires idx <= s.length
+    terminates by s.length - idx
+        requires idx != s.length {
             let hit: u32 = match s[idx] == target {
                 true -> 1u32,
                 false -> 0u32
             };
             count_byte(s, target, idx + 1, acc +% hit)
         }
-    }
 }
 
 machine shape_score(s: @Shape) -> u32 {
@@ -1339,21 +1355,21 @@ machine sum_triple(t: Triple) -> u32 {
 }
 
 machine make_shape(is_circle: bool8, a: u16, b: u16) -> Shape {
-    match is_circle {
+    transition is_circle {
         true -> Shape::Circle { radius: a as u32 },
         false -> Shape::Rect { w: a, h: b }
     }
 }
 
 machine score_shape(s: Shape) -> u32 {
-    match s {
+    transition s {
         Shape::Circle { radius } -> radius *% radius,
         Shape::Rect { w, h } -> (w as u32) *% (h as u32)
     }
 }
 
 machine pick_point_ref<'a>(first: bool8, a: @'a Point, b: @'a Point) -> @'a Point {
-    match first {
+    transition first {
         true -> a,
         false -> b
     }
@@ -1450,7 +1466,7 @@ machine bump_i16(v: @mutable i16, delta: i16) {
 }
 
 machine pick_u32_ref<'a>(first: bool8, a: @'a u32, b: @'a u32) -> @'a u32 {
-    match first {
+    transition first {
         true -> a,
         false -> b
     }
@@ -1551,7 +1567,13 @@ machine count_alpha_in_lexer<'src>(lex: @mutable Lexer<'src>, acc: u32) -> u32
 {
     transition lex.pos == lex.source.length {
         true -> acc,
-        false -> {
+        false -> count_alpha_in_lexer_advance(lex, acc)
+    }
+
+    machine count_alpha_in_lexer_advance(lex: @mutable Lexer<'src>, acc: u32) -> u32
+    requires lex.pos <= lex.source.length
+    terminates by lex.source.length - lex.pos
+        requires lex.pos != lex.source.length {
             let ch: u8 = lex.source[lex.pos];
             let hit: u32 = match ch == 97u8 {
                 true -> 1u32,
@@ -1560,7 +1582,6 @@ machine count_alpha_in_lexer<'src>(lex: @mutable Lexer<'src>, acc: u32) -> u32
             lex.pos = lex.pos + 1;
             count_alpha_in_lexer(lex, acc +% hit)
         }
-    }
 }
 
 machine advance_lexer_slice<'src>(lex: @mutable Lexer<'src>, skip: u64)
@@ -1606,13 +1627,13 @@ machine test_lexer() crashes? Trap {
     expect(lex.source.length == 11);
     expect(count_alpha_in_lexer(@mutable lex, 0u32) == 5u32);
     advance_lexer_slice(@mutable lex, 4);
-    transition lex.source.length == 7 && lex.pos == 0 {
+    match lex.source.length == 7 && lex.pos == 0 {
         true -> {
             expect(lex.source[0] == 99u8);
             expect(count_alpha_in_lexer(@mutable lex, 0u32) == 3u32);
         },
         false -> { crash Trap; }
-    }
+    };
 }
 
 machine test_table() crashes? Trap {
@@ -1707,7 +1728,7 @@ machine bump_and_pack(counter: @mutable Counter, delta: u64) -> WideResult {
 }
 
 machine select_unary(idx: u64) -> UnaryOp {
-    match idx {
+    transition idx {
         0 -> inc_one,
         1 -> double_val,
         _ -> add_ten
@@ -2071,7 +2092,7 @@ machine entry_start()
         |fs|::IoResult::Error { kind as _ } -> {
             crash Abort;
         }
-    }
+    };
 }
 "#;
     let directory = project::stage(
@@ -2157,11 +2178,18 @@ machine push_range(
     transition index == limit {
         true -> true,
         false ->
-            match |dynbuf|::push_in_place::<u64>(slot, index) {
+            push_range_advance(slot, index, limit)
+    }
+
+    machine push_range_advance(slot: @mutable |dynbuf|::DynamicBuffer<u64>, index: u64, limit: u64) -> bool8
+    requires index <= limit
+    reaches |vm|::OsPageMemory
+    terminates by limit - index
+        requires index != limit { let selected_branch: bool8 = |dynbuf|::push_in_place::<u64>(slot, index);
+        transition selected_branch {
                 false -> false,
                 true -> push_range(slot, index + 1u64, limit)
-            }
-    }
+            } }
 }
 
 machine verify_buffers(
@@ -2171,7 +2199,7 @@ machine verify_buffers(
     reaches |vm|::OsPageMemory {
     let first_init: @[u64] = |dynbuf|::as_slice::<u64>(first);
     let second_init: @[u64] = |dynbuf|::as_slice::<u64>(second);
-    transition first_init.length == 4u64 && second_init.length == 2u64
+    let outcome: i32 = match first_init.length == 4u64 && second_init.length == 2u64
         && first_init[0u64] == 0u64 && first_init[1u64] == 0u64
         && first_init[2u64] == 0u64 && first_init[3u64] == 0u64
         && second_init[0u64] == 0u64 && second_init[1u64] == 0u64 {
@@ -2185,12 +2213,12 @@ machine verify_buffers(
             let second_mut: @mutable [u64] = |dynbuf|::as_mut_slice::<u64>(second);
             second_mut[0u64] = 7u64;
             second_mut[1u64] = 11u64;
-            transition push_range(first, 4u64, 520u64) {
+            match push_range(first, 4u64, 520u64) {
                 false -> 13i32,
                 true -> {
                     let grown: @[u64] = |dynbuf|::as_slice::<u64>(first);
                     let intact: @[u64] = |dynbuf|::as_slice::<u64>(second);
-                    transition grown.length == 520u64 && intact.length == 2u64
+                    match grown.length == 520u64 && intact.length == 2u64
                         && grown[0u64] == 10u64 && grown[3u64] == 40u64
                         && grown[4u64] == 4u64 && grown[511u64] == 511u64
                         && grown[512u64] == 512u64 && grown[519u64] == 519u64
@@ -2201,16 +2229,17 @@ machine verify_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entry_start()
     reaches |vm|::OsPageMemory + |process_exit|::ProcessExit {
-    transition |dynbuf|::allocate_zeroed::<u64>(4u64) {
+    match |dynbuf|::allocate_zeroed::<u64>(4u64) {
         |dynbuf|::CreateOutcome::Failed -> |process_exit|::ProcessExit::exit_process(1i32),
         |dynbuf|::CreateOutcome::Ok { buffer as owned_first } -> {
             mutable first: |dynbuf|::DynamicBuffer<u64> = move owned_first;
-            transition |dynbuf|::allocate_zeroed::<u64>(2u64) {
+            match |dynbuf|::allocate_zeroed::<u64>(2u64) {
                 |dynbuf|::CreateOutcome::Failed -> {
                     |dynbuf|::release::<u64>(move first);
                     |process_exit|::ProcessExit::exit_process(2i32);
@@ -2224,7 +2253,7 @@ machine entry_start()
                 }
             }
         }
-    }
+    };
 }
 "#;
     let directory = project::stage(

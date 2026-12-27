@@ -55,12 +55,12 @@ public machine record_instruction_use(
     block_id: u64,
     instruction_index: u64
 ) {
-    transition (value_id < summaries.length) {
+    match (value_id < summaries.length) {
         false -> {},
         true -> {
             let current: ValueUseSummary = summaries[value_id];
             let same_one: bool8 = current.instruction_state == INST_USE_ONE && current.instruction_block_id == block_id && current.instruction_index == instruction_index;
-            transition (current.instruction_state == INST_USE_NONE) {
+            match (current.instruction_state == INST_USE_NONE) {
                 true -> {
                     summaries[value_id] = ValueUseSummary {
                         instruction_state: INST_USE_ONE,
@@ -71,7 +71,7 @@ public machine record_instruction_use(
                     };
                 },
                 false -> {
-                    transition same_one {
+                    match same_one {
                         true -> {},
                         false -> {
                             summaries[value_id] = ValueUseSummary {
@@ -86,7 +86,7 @@ public machine record_instruction_use(
                 }
             }
         }
-    }
+    };
 }
 
 public machine record_terminator_use(
@@ -94,12 +94,12 @@ public machine record_terminator_use(
     value_id: u64,
     block_id: u64
 ) {
-    transition (value_id < summaries.length) {
+    match (value_id < summaries.length) {
         false -> {},
         true -> {
             let current: ValueUseSummary = summaries[value_id];
             let same_one: bool8 = current.terminator_state == TERM_USE_ONE && current.terminator_block_id == block_id;
-            transition (current.terminator_state == TERM_USE_NONE) {
+            match (current.terminator_state == TERM_USE_NONE) {
                 true -> {
                     summaries[value_id] = ValueUseSummary {
                         instruction_state: current.instruction_state,
@@ -110,7 +110,7 @@ public machine record_terminator_use(
                     };
                 },
                 false -> {
-                    transition same_one {
+                    match same_one {
                         true -> {},
                         false -> {
                             summaries[value_id] = ValueUseSummary {
@@ -125,7 +125,7 @@ public machine record_terminator_use(
                 }
             }
         }
-    }
+    };
 }
 
 public machine has_external_live_use(
@@ -135,7 +135,7 @@ public machine has_external_live_use(
     next_live_position: u64,
     plan_starts_at_end: bool8
 ) -> bool8 {
-    transition (value_id < summaries.length) {
+    let outcome: bool8 = match (value_id < summaries.length) {
         false -> true,
         true -> {
             let slot: ValueUseSummary = summaries[value_id];
@@ -160,7 +160,8 @@ public machine has_external_live_use(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine value_only_consumed_by(
@@ -169,7 +170,7 @@ public machine value_only_consumed_by(
     consumer_index: u64,
     value_id: u64
 ) -> bool8 {
-    transition (value_id < summaries.length) {
+    let outcome: bool8 = match (value_id < summaries.length) {
         false -> false,
         true -> {
             let slot: ValueUseSummary = summaries[value_id];
@@ -186,7 +187,8 @@ public machine value_only_consumed_by(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BranchInstructionRow [copy] {
@@ -236,19 +238,21 @@ machine edge_blocks_condition_fusion(
         binding_index: u64
     ) -> bool8
         requires binding_index <= bindings.length
-        terminates by bindings.length - binding_index {
-        transition (binding_index < bindings.length) {
+        terminates by bindings.length - binding_index
+    {
+        let outcome: bool8 = match (binding_index < bindings.length) {
             false -> false,
             true -> {
                 let binding: ConditionalEdgeBinding = bindings[binding_index];
                 let blocks_non_boolean: bool8 = binding.parameter_is_required && binding.argument_value_id == condition_id && !binding.is_boolean_scalar;
                 let blocks_structural: bool8 = binding.is_structural_index_use && binding.argument_value_id == condition_id;
-                transition (blocks_non_boolean || blocks_structural) {
+                match (blocks_non_boolean || blocks_structural) {
                     true -> true,
                     false -> scan_bindings(bindings, condition_id, binding_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -257,7 +261,8 @@ machine operation_in_absorbed_prefix(
     absorbed_count: u64,
     operation_id: u64
 ) -> bool8
-    requires absorbed_count <= absorbed_constants.length {
+    requires absorbed_count <= absorbed_constants.length
+{
     scan_absorbed(absorbed_constants, absorbed_count, operation_id, 0u64)
 
     machine scan_absorbed(
@@ -267,16 +272,18 @@ machine operation_in_absorbed_prefix(
         absorbed_index: u64
     ) -> bool8
         requires count <= constants.length && absorbed_index <= count
-        terminates by count - absorbed_index {
-        transition (absorbed_index < count) {
+        terminates by count - absorbed_index
+    {
+        let outcome: bool8 = match (absorbed_index < count) {
             false -> false,
             true -> {
-                transition (constants[absorbed_index] == target_operation) {
+                match (constants[absorbed_index] == target_operation) {
                     true -> true,
                     false -> scan_absorbed(constants, count, target_operation, absorbed_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -293,7 +300,8 @@ public machine materialized_branch_compare_index(
     absorbed_count: u64
 ) -> MaterializedCompareMatch
     requires suffix_start <= instructions.length
-    requires absorbed_count <= absorbed_constants.length {
+    requires absorbed_count <= absorbed_constants.length
+{
     scan_backward(instructions, suffix_start, base_value_id, absorbed_constants, absorbed_count)
 
     machine scan_backward(
@@ -305,14 +313,15 @@ public machine materialized_branch_compare_index(
     ) -> MaterializedCompareMatch
         requires remaining <= rows.length
         requires count <= constants.length
-        terminates by remaining {
-        transition (remaining == 0u64) {
+        terminates by remaining
+    {
+        let outcome: MaterializedCompareMatch = match (remaining == 0u64) {
             true -> MaterializedCompareMatch { found: false, instruction_index: 0u64 },
             false -> {
                 let instruction_index: u64 = remaining - 1u64;
                 let row: BranchInstructionRow = rows[instruction_index];
                 let skipped: bool8 = row.is_dead_elidable_scalar || operation_in_absorbed_prefix(constants, count, row.operation_id);
-                transition skipped {
+                match skipped {
                     true -> scan_backward(rows, instruction_index, base_id, constants, count),
                     false -> {
                         let matches_le: bool8 = row.row_kind == ROW_KIND_COMPARE_LE && row.operand_types_match && row.has_result && row.result_value_id == base_id;
@@ -320,7 +329,8 @@ public machine materialized_branch_compare_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,7 +348,7 @@ machine classify_branch_row_step(
     row: BranchInstructionRow,
     float_branch_fusion_enabled: bool8
 ) -> ClassifiedRowStep {
-    match row.row_kind == ROW_KIND_BOOLEAN_GUARD {
+    let outcome: ClassifiedRowStep = match row.row_kind == ROW_KIND_BOOLEAN_GUARD {
         true ->
             ClassifiedRowStep {
                 valid: true,
@@ -411,7 +421,8 @@ machine classify_branch_row_step(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine maybe_push_absorbed_constant(
@@ -423,14 +434,16 @@ machine maybe_push_absorbed_constant(
 ) -> u64
     requires max_absorbed_count == absorbed_constants_out.length
     requires absorbed_count <= max_absorbed_count
-    ensures result <= max_absorbed_count {
-    transition (should_push && absorbed_count < max_absorbed_count) {
+    ensures result <= max_absorbed_count
+{
+    let outcome: u64 = match (should_push && absorbed_count < max_absorbed_count) {
         true -> {
             absorbed_constants_out[absorbed_count] = operation_id;
             absorbed_count + 1u64
         },
         false -> absorbed_count
-    }
+    };
+    outcome
 }
 
 machine walk_branch_suffix(
@@ -454,9 +467,10 @@ machine walk_branch_suffix(
     requires absorbed_count <= max_absorbed_count
     ensures result.suffix_start <= instructions.length
     ensures result.absorbed_constant_count <= max_absorbed_count
-    terminates by remaining {
+    terminates by remaining
+{
     let instruction_count: u64 = instructions.length;
-    transition (remaining == 0u64) {
+    let outcome: BranchPlanResult = match (remaining == 0u64) {
         true ->
             BranchPlanResult {
                 suffix_start: plan_start,
@@ -473,7 +487,7 @@ machine walk_branch_suffix(
         false -> {
             let instruction_position: u64 = remaining - 1u64;
             let row: BranchInstructionRow = instructions[instruction_position];
-            transition (!row.has_result) {
+            match (!row.has_result) {
                 true ->
                     BranchPlanResult {
                         suffix_start: plan_start,
@@ -488,14 +502,14 @@ machine walk_branch_suffix(
                         absorbed_constant_count: absorbed_count
                     },
                 false -> {
-                    transition (row.result_value_id != required_value_id) {
+                    match (row.result_value_id != required_value_id) {
                         true -> {
                             let skip_row: bool8 = row.is_dead_elidable_scalar || operation_in_absorbed_prefix(
                                 @absorbed_constants_out[..],
                                 absorbed_count,
                                 row.operation_id
                             );
-                            transition skip_row {
+                            match skip_row {
                                 true ->
                                     walk_branch_suffix(
                                         block_id,
@@ -536,7 +550,7 @@ machine walk_branch_suffix(
                                 next_live_position,
                                 plan_start == instruction_count
                             );
-                            transition (!step.valid || external_use) {
+                            match (!step.valid || external_use) {
                                 true ->
                                     BranchPlanResult {
                                         suffix_start: plan_start,
@@ -564,7 +578,7 @@ machine walk_branch_suffix(
                                         can_absorb_literal,
                                         step.literal_operation_id
                                     );
-                                    transition (!step.has_preceding) {
+                                    match (!step.has_preceding) {
                                         true ->
                                             BranchPlanResult {
                                                 suffix_start: instruction_position,
@@ -608,7 +622,8 @@ machine walk_branch_suffix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_branch_with_uses(
@@ -622,9 +637,10 @@ public machine plan_branch_with_uses(
     absorbed_constants_out: @mutable [u64],
     max_absorbed_count: u64
 ) -> BranchPlanResult
-    requires max_absorbed_count == absorbed_constants_out.length {
+    requires max_absorbed_count == absorbed_constants_out.length
+{
     let instruction_count: u64 = instructions.length;
-    transition (!is_conditional) {
+    let outcome: BranchPlanResult = match (!is_conditional) {
         true ->
             BranchPlanResult {
                 suffix_start: instruction_count,
@@ -639,7 +655,7 @@ public machine plan_branch_with_uses(
                 absorbed_constant_count: 0u64
             },
         false -> {
-            transition (edge_blocks_condition_fusion(edge_bindings, condition_value_id)) {
+            match (edge_blocks_condition_fusion(edge_bindings, condition_value_id)) {
                 true -> {
                     let mat: MaterializedCompareMatch = materialized_branch_compare_index(
                         instructions,
@@ -677,7 +693,7 @@ public machine plan_branch_with_uses(
                         0u64,
                         0u64
                     );
-                    transition walk.has_comparison {
+                    match walk.has_comparison {
                         true -> walk,
                         false -> {
                             let mat: MaterializedCompareMatch = materialized_branch_compare_index(
@@ -704,7 +720,8 @@ public machine plan_branch_with_uses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data LiveFlagDecision [copy] {
@@ -719,7 +736,7 @@ public machine select_live_flag_predicate(
     last_defined_register_matches_base: bool8,
     last_instruction_kind: u8
 ) -> LiveFlagDecision {
-    match has_last_instruction && last_defined_register_matches_base {
+    let outcome: LiveFlagDecision = match has_last_instruction && last_defined_register_matches_base {
         true ->
             match last_instruction_kind == LAST_EMITTED_MATERIALIZE_BOOL_EQ {
                 true -> LiveFlagDecision {
@@ -769,5 +786,6 @@ public machine select_live_flag_predicate(
                 signed: false,
                 flip_invert: true
             }
-    }
+    };
+    outcome
 }

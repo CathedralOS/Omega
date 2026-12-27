@@ -1,4 +1,4 @@
 machine main() -> u8 {
-    transition empty() { 1 -> 42, _ -> 7 }
+    let outcome: u8 = match empty() { 1 -> 42, _ -> 7 }; outcome
 }
 machine empty() {}

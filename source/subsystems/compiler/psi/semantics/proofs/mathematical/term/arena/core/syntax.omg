@@ -53,7 +53,7 @@ public machine canonicalize(
 ) -> |tw|::TermOpResult {
     let count: u64 = $cursor;
     let present: bool8 = original < byte_length && (original as u64) < nodes.length && equal(nodes[original as u64], node);
-    transition {
+    let outcome: |tw|::TermOpResult = match {
         node.tag == |tw|::TERM_DUMMY || node.tag > |tw|::TERM_CONSTANT || (byte_length as u64) > nodes.length || count > scratch.length ->
             |tw|::TermOpResult {
                 status: |tw|::KERNEL_ERR_INVALID_HANDLE,
@@ -65,7 +65,7 @@ public machine canonicalize(
             let bucket: u64 = syntax_hash(node) % scratch.length;
             let head: u32 = scratch[bucket].head;
             let hit: u32 = find(@scratch[..], bucket, count, @nodes[..], byte_length, node, head);
-            transition hit < byte_length {
+            match hit < byte_length {
                 true -> |tw|::TermOpResult {
                         status: |tw|::KERNEL_OK,
                         handle: hit,
@@ -90,7 +90,8 @@ public machine canonicalize(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine materialize(
         nodes: @mutable [|tw|::TermNode],
@@ -99,7 +100,7 @@ public machine canonicalize(
         original: u32,
         present: bool8
     ) -> |tw|::TermOpResult {
-        transition present {
+        let outcome: |tw|::TermOpResult = match present {
             true -> |tw|::TermOpResult {
                     status: |tw|::KERNEL_OK,
                     handle: original,
@@ -107,7 +108,8 @@ public machine canonicalize(
                     budget: |tw|::budget_default()
                 },
             false -> |tw|::term_push(nodes, length, node)
-        }
+        };
+        outcome
     }
 
     // A link is a one-based position in this judgment's dense prefix.
@@ -122,19 +124,21 @@ public machine canonicalize(
         node: |tw|::TermNode,
         link: u32
     ) -> u32
-        terminates by link {
-        transition {
+        terminates by link
+    {
+        let outcome: u32 = match {
             link == 0 || (link as u64) > count || (link as u64) > scratch.length -> byte_length,
             _ -> {
                 let entry: Slot = scratch[(link - 1) as u64];
                 let index: u64 = entry.handle as u64;
-                transition {
+                match {
                     (entry.home as u64) != bucket -> byte_length,
                     entry.handle < byte_length && index < nodes.length && equal(node, nodes[index]) -> entry.handle,
                     entry.previous < link -> find(scratch, bucket, count, nodes, byte_length, node, entry.previous),
                     _ -> byte_length
                 }
             }
-        }
+        };
+        outcome
     }
 }

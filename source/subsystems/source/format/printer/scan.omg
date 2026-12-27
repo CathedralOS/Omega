@@ -32,13 +32,14 @@ public machine is_ident(
     token_index: u64,
     name: @[u8]
 ) -> bool8 {
-    transition token_index < tokens.length {
+    let outcome: bool8 = match token_index < tokens.length {
         true -> {
             let token: |stream|::CodeToken = tokens[token_index];
             token.kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(source, token.start as u64, token.len as u64, name)
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine is_machine_clause_keyword(
@@ -46,7 +47,7 @@ public machine is_machine_clause_keyword(
     start: u64,
     length: u64
 ) -> bool8 {
-    transition length {
+    let outcome: bool8 = match length {
         5 -> {
             let kw_word: [u8; 5] = "where";
             |stream|::span_eq_bytes(source, start, length, @kw_word[..])
@@ -90,7 +91,8 @@ public machine is_machine_clause_keyword(
             |stream|::span_eq_bytes(source, start, length, @kw_opt0[..]) || |stream|::span_eq_bytes(source, start, length, @kw_opt1[..])
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine is_decl_clause_keyword(
@@ -98,7 +100,7 @@ public machine is_decl_clause_keyword(
     start: u64,
     length: u64
 ) -> bool8 {
-    transition length {
+    let outcome: bool8 = match length {
         6 -> {
             let kw_word: [u8; 6] = "access";
             |stream|::span_eq_bytes(source, start, length, @kw_word[..])
@@ -112,7 +114,8 @@ public machine is_decl_clause_keyword(
             |stream|::span_eq_bytes(source, start, length, @kw_word[..])
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine is_keyword_like_space_before_paren(
@@ -128,7 +131,7 @@ machine is_keyword_like_space_before_paren(
     machine check_paren_word(
         word: @[u8]
     ) -> bool8 {
-        transition word.length {
+        let outcome: bool8 = match word.length {
             2 -> {
                 let b0: u8 = word[0u64];
                 let b1: u8 = word[1u64];
@@ -157,7 +160,8 @@ machine is_keyword_like_space_before_paren(
                 value == 8315178084276987250u64 || value == 8314892193990145395u64
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -174,7 +178,7 @@ machine is_keyword_like_space_before_bracket(
     machine check_bracket_word(
         word: @[u8]
     ) -> bool8 {
-        transition word.length {
+        let outcome: bool8 = match word.length {
             2 -> {
                 let b0: u8 = word[0u64];
                 let b1: u8 = word[1u64];
@@ -197,7 +201,8 @@ machine is_keyword_like_space_before_bracket(
             },
             8 -> |byte_obs|::load_u64_le(word, 0u64) == 8315178084276987250u64,
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -206,13 +211,14 @@ machine starts_ascii_upper(
     start: u64,
     byte_length: u64
 ) -> bool8 {
-    transition byte_length > 0 && start < source.length {
+    let outcome: bool8 = match byte_length > 0 && start < source.length {
         true -> {
             let first_byte: u8 = source[start];
             first_byte >= 65 && first_byte <= 90
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // --- Precomputation passes (all O(N), flat u32 tables, 0 = NONE) ------------
@@ -234,19 +240,19 @@ public machine compute_delim_match(
         requires token_index <= count
         terminates by count - token_index
     {
-        transition token_index < count && token_index < table.length {
+        match token_index < count && token_index < table.length {
             true -> {
                 table[token_index] = 0;
                 zero_delim_table(table, count, token_index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine matching_open(
         close_kind: u8
     ) -> u8 {
-        match close_kind {
+        transition close_kind {
             |stream|::FK_RPAREN -> |stream|::FK_LPAREN,
             |stream|::FK_RBRACKET -> |stream|::FK_LBRACKET,
             |stream|::FK_RBRACE -> |stream|::FK_LBRACE,
@@ -265,12 +271,12 @@ public machine compute_delim_match(
         requires token_index <= token_count
         terminates by token_count - token_index
     {
-        transition token_index < token_count && token_index < tokens.length && token_index < delim_match.length {
+        let outcome: bool8 = match token_index < token_count && token_index < tokens.length && token_index < delim_match.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
-                transition {
+                match {
                     kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_LBRACE -> {
-                        transition stack_top < stack.length && token_index < 4294967294u64 {
+                        match stack_top < stack.length && token_index < 4294967294u64 {
                             true -> {
                                 stack[stack_top] = token_index as u32;
                                 scan_delimiters(tokens, token_count, delim_match, stack, token_index + 1, stack_top + 1)
@@ -279,13 +285,13 @@ public machine compute_delim_match(
                         }
                     },
                     kind == |stream|::FK_RPAREN || kind == |stream|::FK_RBRACKET || kind == |stream|::FK_RBRACE -> {
-                        transition stack_top > 0 && stack_top <= stack.length {
+                        match stack_top > 0 && stack_top <= stack.length {
                             true -> {
                                 let open_index: u64 = stack[stack_top - 1] as u64;
                                 let want_open: u8 = matching_open(kind);
                                 let matched: bool8 = open_index < tokens.length && open_index < delim_match.length && tokens[open_index].kind == want_open
                                     && token_index < 4294967294u64 && open_index < 4294967294u64;
-                                transition matched {
+                                match matched {
                                     true -> {
                                         delim_match[open_index] = (token_index + 1) as u32;
                                         delim_match[token_index] = (open_index + 1) as u32;
@@ -301,7 +307,8 @@ public machine compute_delim_match(
                 }
             },
             false -> token_index == token_count
-        }
+        };
+        outcome
     }
 }
 
@@ -323,13 +330,13 @@ public machine compute_generic_brackets(
         requires token_index <= count
         terminates by count - token_index
     {
-        transition token_index < count && token_index < table.length {
+        match token_index < count && token_index < table.length {
             true -> {
                 table[token_index] = 0;
                 zero_generic_table(table, count, token_index + 1)
             },
             _ -> {}
-        }
+        };
     }
 
     machine scan_generic_openers(
@@ -343,12 +350,12 @@ public machine compute_generic_brackets(
         requires token_index <= token_count
         terminates by token_count - token_index
     {
-        transition token_index < token_count && token_index < tokens.length && token_index < generic_close.length {
+        match token_index < token_count && token_index < tokens.length && token_index < generic_close.length {
             true -> {
-                transition tokens[token_index].kind == |stream|::FK_LT && can_open_generics(source, tokens, token_index) {
+                match tokens[token_index].kind == |stream|::FK_LT && can_open_generics(source, tokens, token_index) {
                     true -> {
                         let close_pos: u64 = match_generic_close(source, tokens, delim_match, token_count, token_index);
-                        transition close_pos > 0 && close_pos - 1 < generic_close.length && token_index < 4294967294u64 && close_pos <= 4294967294u64 {
+                        match close_pos > 0 && close_pos - 1 < generic_close.length && token_index < 4294967294u64 && close_pos <= 4294967294u64 {
                             true -> {
                                 let close_index: u64 = close_pos - 1;
                                 generic_close[token_index] = (close_index + 1) as u32;
@@ -362,7 +369,7 @@ public machine compute_generic_brackets(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine can_open_generics(
@@ -385,14 +392,15 @@ public machine compute_generic_brackets(
     {
         let prev: |stream|::CodeToken = tokens[lt_index - 1];
         let kw_domain: [u8; 6] = "domain";
-        transition {
+        let outcome: bool8 = match {
             prev.kind == |stream|::FK_COLON2 -> true,
             prev.kind == |stream|::FK_IDENT && starts_ascii_upper(source, prev.start as u64, prev.len as u64) -> true,
             prev.kind == |stream|::FK_IDENT && is_preceded_by_decl_kw(source, tokens, lt_index - 1) -> true,
             prev.kind == |stream|::FK_KW_MACHINE || prev.kind == |stream|::FK_KW_DATA -> true,
             prev.kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(source, prev.start as u64, prev.len as u64, @kw_domain[..]) -> true,
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine is_preceded_by_decl_kw(
@@ -416,11 +424,11 @@ public machine compute_generic_brackets(
         requires earliest_index <= scan_index
         terminates by scan_index - earliest_index
     {
-        transition scan_index > earliest_index && scan_index - 1 < tokens.length {
+        let outcome: bool8 = match scan_index > earliest_index && scan_index - 1 < tokens.length {
             true -> {
                 let candidate: |stream|::CodeToken = tokens[scan_index - 1];
                 let kind: u8 = candidate.kind;
-                transition kind {
+                match kind {
                     |stream|::FK_KW_MACHINE -> true,
                     |stream|::FK_KW_DATA -> true,
                     |stream|::FK_KW_STATE -> true,
@@ -445,7 +453,7 @@ public machine compute_generic_brackets(
                     |stream|::FK_KW_AS -> false,
                     |stream|::FK_KW_USE -> false,
                     |stream|::FK_IDENT -> {
-                        transition {
+                        match {
                             is_decl_header_ident(source, candidate.start as u64, candidate.len as u64) -> true,
                             is_decl_header_stop_ident(source, candidate.start as u64, candidate.len as u64) -> false,
                             _ -> scan_decl_kw_back(source, tokens, scan_index - 1, earliest_index)
@@ -455,7 +463,8 @@ public machine compute_generic_brackets(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine is_decl_header_ident(
@@ -463,7 +472,7 @@ public machine compute_generic_brackets(
         start: u64,
         length: u64
     ) -> bool8 {
-        transition length {
+        let outcome: bool8 = match length {
             5 -> {
                 let kw_trait: [u8; 5] = "trait";
                 |stream|::span_eq_bytes(source, start, length, @kw_trait[..])
@@ -481,7 +490,8 @@ public machine compute_generic_brackets(
                 |stream|::span_eq_bytes(source, start, length, @kw_proposition[..])
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine is_decl_header_stop_ident(
@@ -489,7 +499,7 @@ public machine compute_generic_brackets(
         start: u64,
         length: u64
     ) -> bool8 {
-        transition length {
+        let outcome: bool8 = match length {
             2 -> {
                 let kw_in: [u8; 2] = "in";
                 |stream|::span_eq_bytes(source, start, length, @kw_in[..])
@@ -525,7 +535,8 @@ public machine compute_generic_brackets(
                 |stream|::span_eq_bytes(source, start, length, @kw_terminates[..])
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine match_generic_close(
@@ -552,7 +563,7 @@ public machine compute_generic_brackets(
             requires token_index <= token_count
             terminates by token_count - token_index
         {
-            transition token_index < token_count && token_index < tokens.length {
+            let outcome: u64 = match token_index < token_count && token_index < tokens.length {
                 true -> {
                     let kind: u8 = tokens[token_index].kind;
                     let flat: bool8 = paren == 0 && bracket == 0;
@@ -562,30 +573,30 @@ public machine compute_generic_brackets(
                         true -> delim_match[token_index] as u64,
                         _ -> 0u64
                     };
-                    transition jump_target > token_index && jump_target <= token_count && token_count - jump_target < token_count - token_index {
+                    match jump_target > token_index && jump_target <= token_count && token_count - jump_target < token_count - token_index {
                         true -> scan_generic_close(source, tokens, delim_match, token_count, jump_target, angle, paren, bracket),
                         _ -> {
-                            transition {
+                            match {
                                 kind == |stream|::FK_LPAREN -> {
-                                    transition paren < 1024 {
+                                    match paren < 1024 {
                                         true -> scan_generic_close(source, tokens, delim_match, token_count, token_index + 1, angle, paren + 1, bracket),
                                         _ -> 0
                                     }
                                 },
                                 kind == |stream|::FK_RPAREN -> {
-                                    transition paren == 0 {
+                                    match paren == 0 {
                                         true -> 0,
                                         _ -> scan_generic_close(source, tokens, delim_match, token_count, token_index + 1, angle, paren - 1, bracket)
                                     }
                                 },
                                 kind == |stream|::FK_LBRACKET -> {
-                                    transition bracket < 1024 {
+                                    match bracket < 1024 {
                                         true -> scan_generic_close(source, tokens, delim_match, token_count, token_index + 1, angle, paren, bracket + 1),
                                         _ -> 0
                                     }
                                 },
                                 kind == |stream|::FK_RBRACKET -> {
-                                    transition bracket == 0 {
+                                    match bracket == 0 {
                                         true -> 0,
                                         _ -> scan_generic_close(source, tokens, delim_match, token_count, token_index + 1, angle, paren, bracket - 1)
                                     }
@@ -594,13 +605,13 @@ public machine compute_generic_brackets(
                                 flat && (kind == |stream|::FK_AMP2 || kind == |stream|::FK_PIPE2 || kind == |stream|::FK_EQ2 || kind == |stream|::FK_NEQ || kind == |stream|::FK_LE || kind == |stream|::FK_GE) ->
                                     0,
                                 flat && kind == |stream|::FK_LT -> {
-                                    transition angle < 1024 {
+                                    match angle < 1024 {
                                         true -> scan_generic_close(source, tokens, delim_match, token_count, token_index + 1, angle + 1, paren, bracket),
                                         _ -> 0
                                     }
                                 },
                                 flat && kind == |stream|::FK_GT -> {
-                                    transition angle <= 1 {
+                                    match angle <= 1 {
                                         true ->
                                             match valid_after_generic_close(source, tokens, token_count, token_index) && token_index < 4294967294u64 {
                                                 true -> token_index + 1,
@@ -615,7 +626,8 @@ public machine compute_generic_brackets(
                     }
                 },
                 _ -> 0
-            }
+            };
+            outcome
         }
     }
 
@@ -681,7 +693,7 @@ const SPACE_CLASS: [u8; 128] = [
 machine token_space_class(
     kind: u8
 ) -> u8 {
-    match kind < 128u8 {
+    transition kind < 128u8 {
         true -> SPACE_CLASS[kind as u64],
         _ -> 0u8
     }
@@ -695,7 +707,7 @@ machine check_punct_glue_byte(
     requires cur_start < source.length
 {
     let cur_byte: u8 = source[cur_start];
-    match prev_kind {
+    transition prev_kind {
         |stream|::FK_PLUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
         |stream|::FK_MINUS -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 62 || cur_byte == 61,
         |stream|::FK_STAR -> cur_byte == 37 || cur_byte == 124 || cur_byte == 33 || cur_byte == 61,
@@ -765,7 +777,7 @@ public machine needs_space(
         let cur_is_generic: bool8 = generic_close[cur_index] != 0;
         let cur_start: u64 = tokens[cur_index].start as u64;
         let cur_len: u32 = tokens[cur_index].len;
-        transition {
+        let outcome: bool8 = match {
             // Preserve touching `>>`, `>>%`, `>>|`, `>>!`, `>>=` when not generic close.
             touched && prev_kind == |stream|::FK_GT && !prev_is_generic && (cur_cls & 16u8) != 0u8 -> false,
             // Never glue two non-touching punctuation tokens into a longer lexeme/comment.
@@ -788,7 +800,8 @@ public machine needs_space(
             // Index `a[i]`, postfix `)[`, `][` (but space before `[copy]`/`[linear]`/`[erased]`/`[relevant]` and after `'lifetime`).
             cur_kind == |stream|::FK_LBRACKET && glues_before_lbracket(source, tokens, token_count, @tokens[prev_index], prev_index, cur_index) -> false,
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine is_unary_minus(
@@ -796,14 +809,15 @@ public machine needs_space(
         tokens: @[|stream|::CodeToken],
         token_index: u64
     ) -> bool8 {
-        transition token_index == 0 {
+        let outcome: bool8 = match token_index == 0 {
             true -> true,
             _ ->
                 match token_index - 1 < tokens.length {
                     true -> check_token_before_minus(source, tokens, token_index - 1),
                     _ -> false
                 }
-        }
+        };
+        outcome
 
         machine check_token_before_minus(
             source: @[u8],
@@ -814,7 +828,7 @@ public machine needs_space(
         {
             let before_token: |stream|::CodeToken = tokens[before_index];
             let before_kind: u8 = before_token.kind;
-            transition {
+            let outcome: bool8 = match {
                 before_kind == |stream|::FK_KW_AS -> false,
                 |stream|::is_punct(before_kind) ->
                     !(before_kind == |stream|::FK_RPAREN || before_kind == |stream|::FK_RBRACKET || before_kind == |stream|::FK_RBRACE || before_kind == |stream|::FK_GT),
@@ -823,7 +837,8 @@ public machine needs_space(
                 before_kind == |stream|::FK_IDENT -> is_unary_prev_ident(source, before_token.start as u64, before_token.len as u64),
                 |stream|::is_numeric(before_kind) || before_kind == |stream|::FK_STRING -> false,
                 _ -> true
-            }
+            };
+            outcome
         }
 
         machine is_unary_prev_ident(
@@ -839,7 +854,7 @@ public machine needs_space(
             machine check_unary_word(
                 word: @[u8]
             ) -> bool8 {
-                transition word.length {
+                let outcome: bool8 = match word.length {
                     2 -> {
                         let b0: u8 = word[0u64];
                         let b1: u8 = word[1u64];
@@ -852,7 +867,8 @@ public machine needs_space(
                     7 -> |byte_obs|::load_u32_le(word, 0u64) == 1970499173u32 && word[4u64] == 114u8 && word[5u64] == 101u8 && word[6u64] == 115u8,
                     8 -> |byte_obs|::load_u64_le(word, 0u64) == 8315178084276987250u64,
                     _ -> false
-                }
+                };
+                outcome
             }
         }
     }
@@ -862,12 +878,13 @@ public machine needs_space(
         prev: @|stream|::CodeToken
     ) -> bool8 {
         let prev_kind: u8 = prev.kind;
-        match {
+        let outcome: bool8 = match {
             prev_kind == |stream|::FK_IDENT -> !is_keyword_like_space_before_paren(source, prev.start as u64, prev.len as u64),
             prev_kind == |stream|::FK_KW_MACHINE -> true,
             prev_kind == |stream|::FK_RPAREN || prev_kind == |stream|::FK_RBRACKET || prev_kind == |stream|::FK_GT -> true,
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine is_attribute_bracket(
@@ -896,7 +913,7 @@ public machine needs_space(
             requires token_limit <= tokens.length, cursor <= token_limit
             terminates by token_limit - cursor
         {
-            transition cursor < token_limit {
+            let outcome: bool8 = match cursor < token_limit {
                 false -> false,
                 true -> {
                     let attr_token: |stream|::CodeToken = tokens[cursor];
@@ -905,23 +922,24 @@ public machine needs_space(
                     let is_known_attr: bool8 = attr_token.kind == |stream|::FK_IDENT && attr_start <= source.length && attr_len <= source.length - attr_start
                         && check_attr_word(@source[attr_start..attr_start + attr_len]);
                     let next_cursor: u64 = cursor + 1u64;
-                    transition is_known_attr && next_cursor < token_limit {
+                    match is_known_attr && next_cursor < token_limit {
                         false -> false,
                         true -> {
                             let separator_kind: u8 = tokens[next_cursor].kind;
-                            transition separator_kind == |stream|::FK_COMMA {
+                            match separator_kind == |stream|::FK_COMMA {
                                 true -> check_attribute_tokens(source, tokens, token_limit, next_cursor + 1u64),
                                 false -> separator_kind == |stream|::FK_RBRACKET
                             }
                         }
                     }
                 }
-            }
+            };
+            outcome
 
             machine check_attr_word(
                 word: @[u8]
             ) -> bool8 {
-                transition word.length {
+                let outcome: bool8 = match word.length {
                     4 -> |byte_obs|::load_u32_le(word, 0u64) == 2037411683u32,
                     6 -> {
                         let head: u32 = |byte_obs|::load_u32_le(word, 0u64);
@@ -931,7 +949,8 @@ public machine needs_space(
                     },
                     8 -> |byte_obs|::load_u64_le(word, 0u64) == 8389750316973450610u64,
                     _ -> false
-                }
+                };
+                outcome
             }
         }
     }
@@ -947,7 +966,7 @@ public machine needs_space(
         let prev_kind: u8 = prev.kind;
         let contextual_name: bool8 = prev_kind == |stream|::FK_KW_STATE || prev_kind == |stream|::FK_KW_DATA || prev_kind == |stream|::FK_KW_STRUCT;
         let prev_is_lifetime: bool8 = prev_index > 0 && prev_index - 1 < tokens.length && tokens[prev_index - 1].kind == |stream|::FK_APOSTROPHE;
-        match {
+        let outcome: bool8 = match {
             prev_kind == |stream|::FK_IDENT || contextual_name ->
                 !(prev_is_lifetime || is_attribute_bracket(source, tokens, token_count, cur_index) || is_keyword_like_space_before_bracket(
                     source,
@@ -956,7 +975,8 @@ public machine needs_space(
                 )),
             prev_kind == |stream|::FK_RPAREN || prev_kind == |stream|::FK_RBRACKET -> true,
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -968,7 +988,7 @@ public machine find_matching_delim(
     open: u64,
     limit: u64
 ) -> u64 {
-    transition open < delim_match.length {
+    let outcome: u64 = match open < delim_match.length {
         true -> {
             let match_pos: u64 = delim_match[open] as u64;
             match match_pos > 0 && (match_pos - 1) < limit && (match_pos - 1) > open {
@@ -977,7 +997,8 @@ public machine find_matching_delim(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Returns `idx + 1` (1-based) of first top-level `target` in `start..end`, else `0`.
@@ -1007,11 +1028,11 @@ public machine find_top_level(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                transition flat && kind == target && token_index < 4294967294u64 {
+                match flat && kind == target && token_index < 4294967294u64 {
                     true -> (token_index + 1),
                     _ -> {
                         let is_open: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_LBRACE;
@@ -1019,7 +1040,7 @@ public machine find_top_level(
                             true -> find_matching_delim(delim_match, token_index, end),
                             _ -> 0
                         };
-                        transition {
+                        match {
                             matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
                                 scan_top_level_target(tokens, delim_match, matched_end, end, target, 0, 0, 0),
                             kind == |stream|::FK_LPAREN ->
@@ -1112,7 +1133,8 @@ public machine find_top_level(
                 }
             },
             _ -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -1145,12 +1167,12 @@ public machine has_top_level_ident(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: bool8 = match token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                transition flat && kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(source, token.start as u64, token.len as u64, name) {
+                match flat && kind == |stream|::FK_IDENT && |stream|::span_eq_bytes(source, token.start as u64, token.len as u64, name) {
                     true -> true,
                     _ -> {
                         let is_open: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET || kind == |stream|::FK_LBRACE;
@@ -1158,7 +1180,7 @@ public machine has_top_level_ident(
                             true -> find_matching_delim(delim_match, token_index, end),
                             _ -> 0
                         };
-                        transition {
+                        match {
                             matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
                                 scan_top_level_ident(source, tokens, delim_match, matched_end, end, name, 0, 0, 0),
                             kind == |stream|::FK_LPAREN ->
@@ -1257,7 +1279,8 @@ public machine has_top_level_ident(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1282,14 +1305,14 @@ public machine find_decl_body_or_semi(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
-                transition {
+                match {
                     (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 -> token_index + 1,
                     kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET -> {
                         let matched_end: u64 = find_matching_delim(delim_match, token_index, end);
-                        transition matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
+                        match matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
                             true -> scan_flat(tokens, delim_match, matched_end, end),
                             _ ->
                                 scan_decl_body_or_semi(
@@ -1315,7 +1338,8 @@ public machine find_decl_body_or_semi(
                 }
             },
             _ -> 0
-        }
+        };
+        outcome
     }
 
     machine scan_decl_body_or_semi(
@@ -1330,11 +1354,11 @@ public machine find_decl_body_or_semi(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                transition flat && (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 {
+                match flat && (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) && token_index < 4294967294u64 {
                     true -> (token_index + 1),
                     _ -> {
                         let is_open: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_LBRACKET;
@@ -1342,7 +1366,7 @@ public machine find_decl_body_or_semi(
                             true -> find_matching_delim(delim_match, token_index, end),
                             _ -> 0
                         };
-                        transition {
+                        match {
                             matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
                                 scan_flat(tokens, delim_match, matched_end, end),
                             kind == |stream|::FK_LPAREN ->
@@ -1429,7 +1453,8 @@ public machine find_decl_body_or_semi(
                 }
             },
             _ -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -1453,11 +1478,12 @@ public machine detect_machine_decl(
         true -> after_boundary + 1,
         _ -> after_boundary
     };
-    match after_asm < end && after_asm < tokens.length && tok_kind(tokens, after_asm) == |stream|::FK_KW_MACHINE && after_asm + 1 < end && after_asm + 1 < tokens.length
-            && tok_kind(tokens, after_asm + 1) != |stream|::FK_LPAREN && after_asm < 4294967294u64 {
+    let outcome: u64 = match after_asm < end && after_asm < tokens.length && tok_kind(tokens, after_asm) == |stream|::FK_KW_MACHINE && after_asm + 1 < end
+            && after_asm + 1 < tokens.length && tok_kind(tokens, after_asm + 1) != |stream|::FK_LPAREN && after_asm < 4294967294u64 {
         true -> after_asm + 1,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine is_decl_with_block(
@@ -1481,7 +1507,7 @@ public machine is_decl_with_block(
         true -> after_public + 1,
         _ -> after_public
     };
-    transition after_boundary >= end || after_boundary >= tokens.length {
+    let outcome: bool8 = match after_boundary >= end || after_boundary >= tokens.length {
         true -> false,
         _ -> {
             let kind: u8 = tok_kind(tokens, after_boundary);
@@ -1512,7 +1538,8 @@ public machine is_decl_with_block(
                     ) == 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_statement_end(
@@ -1541,11 +1568,11 @@ public machine find_statement_end(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: StmtEnd = match token_index < end && token_index < tokens.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0;
-                transition {
+                match {
                     flat && kind == |stream|::FK_SEMI && token_index < 4294967294u64 -> StmtEnd { stmt_end: token_index, semi: token_index + 1 },
                     flat && token_index > start && (detect_machine_decl(source, tokens, token_index, end) > 0 || is_decl_with_block(source, tokens, delim_match, token_index, end)) ->
                         StmtEnd { stmt_end: token_index, semi: 0 },
@@ -1555,7 +1582,7 @@ public machine find_statement_end(
                             true -> find_matching_delim(delim_match, token_index, end),
                             _ -> 0
                         };
-                        transition {
+                        match {
                             matched_end > token_index && matched_end <= end && end - matched_end < end - token_index ->
                                 scan_statement_end(source, tokens, delim_match, start, matched_end, end, 0, 0, 0),
                             kind == |stream|::FK_LPAREN ->
@@ -1654,7 +1681,8 @@ public machine find_statement_end(
                 }
             },
             _ -> StmtEnd { stmt_end: end, semi: 0 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1680,7 +1708,7 @@ public machine scan_machine_name_and_generics(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
@@ -1691,10 +1719,10 @@ public machine scan_machine_name_and_generics(
                 let starts_signature: bool8 = kind == |stream|::FK_LPAREN || kind == |stream|::FK_ARROW;
                 let ends_header: bool8 = kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI;
                 let clause: bool8 = !expects_name && kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64);
-                transition {
+                match {
                     starts_signature || ends_header || clause -> token_index,
                     kind == |stream|::FK_LT && generic_end > token_index -> {
-                        transition generic_end <= end && end - generic_end < end - token_index {
+                        match generic_end <= end && end - generic_end < end - token_index {
                             true -> scan_name_and_generics(source, tokens, generic_close, generic_end, end),
                             _ -> generic_end
                         }
@@ -1703,7 +1731,8 @@ public machine scan_machine_name_and_generics(
                 }
             },
             _ -> token_index
-        }
+        };
+        outcome
     }
 }
 
@@ -1732,13 +1761,13 @@ public machine scan_until_clause_start(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && angle == 0;
                 let is_generic: bool8 = generic_close[token_index] != 0;
-                transition {
+                match {
                     flat && kind == |stream|::FK_IDENT && is_machine_clause_keyword(source, token.start as u64, token.len as u64) -> token_index,
                     flat && (kind == |stream|::FK_LBRACE || kind == |stream|::FK_SEMI) -> token_index,
                     kind == |stream|::FK_LPAREN ->
@@ -1829,7 +1858,8 @@ public machine scan_until_clause_start(
                 }
             },
             _ -> end
-        }
+        };
+        outcome
     }
 }
 
@@ -1858,13 +1888,13 @@ public machine find_decl_clause_start(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && angle == 0;
                 let is_generic: bool8 = generic_close[token_index] != 0;
-                transition {
+                match {
                     flat && kind == |stream|::FK_IDENT && is_decl_clause_keyword(source, token.start as u64, token.len as u64) -> token_index,
                     kind == |stream|::FK_LPAREN ->
                         scan_decl_clause(
@@ -1954,7 +1984,8 @@ public machine find_decl_clause_start(
                 }
             },
             _ -> end
-        }
+        };
+        outcome
     }
 }
 
@@ -1968,7 +1999,7 @@ machine push_item(
     comma_pos: u64
 ) -> bool8 {
     let write_index: u64 = $top;
-    transition write_index < scratch.length && item_start <= 4294967295u64 && item_end <= 4294967295u64 && comma_pos <= 4294967295u64 {
+    let outcome: bool8 = match write_index < scratch.length && item_start <= 4294967295u64 && item_end <= 4294967295u64 && comma_pos <= 4294967295u64 {
         true -> {
             scratch[write_index] = ListItem {
                 start: item_start as u32,
@@ -1979,7 +2010,8 @@ machine push_item(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine split_header_clauses(
@@ -2035,7 +2067,7 @@ public machine split_header_clauses(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: SplitSpan = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
@@ -2052,7 +2084,7 @@ public machine split_header_clauses(
                     true -> push_item(scratch, top, clause_start, token_index, 0),
                     _ -> true
                 };
-                transition !push_ok {
+                match !push_ok {
                     true -> SplitSpan { base: base, len: 0, ok: false },
                     _ -> {
                         let next_start: u64 = match do_split {
@@ -2100,7 +2132,8 @@ public machine split_header_clauses(
                 }
             },
             _ -> finish_header_clauses(clause_start, end, scratch, top, base)
-        }
+        };
+        outcome
     }
 }
 
@@ -2136,7 +2169,7 @@ public machine split_decl_clauses(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: SplitSpan = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let kind: u8 = token.kind;
@@ -2146,7 +2179,7 @@ public machine split_decl_clauses(
                     true -> push_item(scratch, top, clause_start, token_index, 0),
                     _ -> true
                 };
-                transition !push_ok {
+                match !push_ok {
                     true -> SplitSpan { base: base, len: 0, ok: false },
                     _ -> {
                         let next_start: u64 = match do_split {
@@ -2198,7 +2231,8 @@ public machine split_decl_clauses(
                 };
                 SplitSpan { base: base, len: byte_length, ok: ok }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2254,17 +2288,17 @@ public machine split_comma_list(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length && token_index < generic_close.length {
+        let outcome: SplitSpan = match token_index < end && token_index < tokens.length && token_index < generic_close.length {
             true -> {
                 let kind: u8 = tokens[token_index].kind;
                 let flat: bool8 = paren == 0 && bracket == 0 && brace == 0 && angle == 0;
-                transition flat && kind == |stream|::FK_COMMA && token_index < 4294967294u64 {
+                match flat && kind == |stream|::FK_COMMA && token_index < 4294967294u64 {
                     true -> {
                         let ok: bool8 = match item_start < token_index {
                             true -> push_item(scratch, top, item_start, token_index, token_index + 1),
                             _ -> true
                         };
-                        transition ok {
+                        match ok {
                             true -> scan_comma_items(tokens, delim_match, generic_close, token_index + 1, token_index + 1, end, 0, 0, 0, 0, scratch, top, base),
                             _ -> SplitSpan { base: base, len: 0, ok: false }
                         }
@@ -2275,7 +2309,7 @@ public machine split_comma_list(
                             true -> find_matching_delim(delim_match, token_index, end),
                             _ -> 0
                         };
-                        transition matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
+                        match matched_end > token_index && matched_end <= end && end - matched_end < end - token_index {
                             true -> scan_comma_items(tokens, delim_match, generic_close, item_start, matched_end, end, 0, 0, 0, 0, scratch, top, base),
                             _ -> {
                                 let is_generic: bool8 = generic_close[token_index] != 0;
@@ -2320,7 +2354,8 @@ public machine split_comma_list(
                 }
             },
             _ -> finish_list(item_start, end, scratch, top, base)
-        }
+        };
+        outcome
     }
 }
 
@@ -2349,10 +2384,10 @@ machine scan_transition_arms(
     requires position <= end
     terminates by end - position
 {
-    transition position < end {
+    let outcome: SplitSpan = match position < end {
         true -> {
             let arrow_pos: u64 = find_top_level(tokens, delim_match, position, end, |stream|::FK_ARROW);
-            transition arrow_pos == 0 {
+            match arrow_pos == 0 {
                 true -> {
                     let ok: bool8 = push_item(scratch, top, position, end, 0);
                     finish_transition_arms(top, base, ok)
@@ -2364,7 +2399,7 @@ machine scan_transition_arms(
                         true -> find_matching_delim(delim_match, rhs, end),
                         _ -> 0
                     };
-                    transition rbrace_pos > 0 && rbrace_pos <= end {
+                    match rbrace_pos > 0 && rbrace_pos <= end {
                         true -> {
                             let rbrace: u64 = rbrace_pos - 1;
                             let has_comma: bool8 = rbrace + 1 < end && tok_kind(tokens, rbrace + 1) == |stream|::FK_COMMA && rbrace + 1 < 4294967294u64;
@@ -2372,13 +2407,13 @@ machine scan_transition_arms(
                                 true -> push_item(scratch, top, position, rbrace + 1, rbrace + 2),
                                 _ -> push_item(scratch, top, position, rbrace + 1, 0)
                             };
-                            transition ok {
+                            match ok {
                                 true -> {
                                     let next_pos: u64 = match has_comma {
                                         true -> rbrace + 2,
                                         _ -> rbrace + 1
                                     };
-                                    transition next_pos <= end && end - next_pos < end - position {
+                                    match next_pos <= end && end - next_pos < end - position {
                                         true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
                                         _ -> finish_transition_arms(top, base, true)
                                     }
@@ -2388,14 +2423,14 @@ machine scan_transition_arms(
                         },
                         _ -> {
                             let comma_pos: u64 = find_top_level(tokens, delim_match, rhs, end, |stream|::FK_COMMA);
-                            transition comma_pos > 0 && comma_pos <= end {
+                            match comma_pos > 0 && comma_pos <= end {
                                 true -> {
                                     let comma: u64 = comma_pos - 1;
                                     let ok: bool8 = push_item(scratch, top, position, comma, comma_pos);
-                                    transition ok {
+                                    match ok {
                                         true -> {
                                             let next_pos: u64 = comma + 1;
-                                            transition next_pos <= end && end - next_pos < end - position {
+                                            match next_pos <= end && end - next_pos < end - position {
                                                 true -> scan_transition_arms(tokens, delim_match, next_pos, end, scratch, top, base),
                                                 _ -> finish_transition_arms(top, base, true)
                                             }
@@ -2414,7 +2449,8 @@ machine scan_transition_arms(
             }
         },
         _ -> finish_transition_arms(top, base, true)
-    }
+    };
+    outcome
 }
 
 public machine split_transition_arms(
@@ -2451,7 +2487,7 @@ public machine items_are_scalar_literals(
         requires item_index <= item_count
         terminates by item_count - item_index
     {
-        transition item_index < item_count {
+        let outcome: bool8 = match item_index < item_count {
             true ->
                 match base <= scratch.length && item_index < scratch.length - base {
                     true ->
@@ -2462,7 +2498,8 @@ public machine items_are_scalar_literals(
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine is_scalar_literal(
@@ -2472,11 +2509,12 @@ public machine items_are_scalar_literals(
         let item_start: u64 = item.start as u64;
         let item_end: u64 = item.end as u64;
         let first_kind: u8 = tok_kind(tokens, item_start);
-        match {
+        let outcome: bool8 = match {
             item_start + 1 == item_end -> |stream|::is_numeric(first_kind) || first_kind == |stream|::FK_KW_TRUE || first_kind == |stream|::FK_KW_FALSE,
             item_start + 2 == item_end -> first_kind == |stream|::FK_MINUS && |stream|::is_numeric(tok_kind(tokens, item_start + 1)),
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2500,7 +2538,7 @@ public machine measure_inline_width(
         left: u64,
         right: u64
     ) -> u64 {
-        match left <= 1000000000 && right <= 1000000000 {
+        transition left <= 1000000000 && right <= 1000000000 {
             true -> left + right,
             _ -> 1000000000
         }
@@ -2515,13 +2553,14 @@ public machine measure_inline_width(
         requires comment_index <= comment_end
         terminates by comment_end - comment_index
     {
-        transition comment_index < comment_end && comment_index < comments.length {
+        let outcome: u64 = match comment_index < comment_end && comment_index < comments.length {
             true -> {
                 let next_width: u64 = saturating_add(width_acc, saturating_add(comments[comment_index].len as u64, 2));
                 sum_inline_comments(comments, comment_index + 1, comment_end, next_width)
             },
             _ -> width_acc
-        }
+        };
+        outcome
     }
 
     machine accumulate_inline_width(
@@ -2538,7 +2577,7 @@ public machine measure_inline_width(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: u64 = match token_index < end && token_index < tokens.length {
             true -> {
                 let space_width: u64 = match token_index > start && needs_space(source, tokens, token_count, generic_close, token_index - 1, token_index) {
                     true -> 1,
@@ -2552,7 +2591,8 @@ public machine measure_inline_width(
                 accumulate_inline_width(source, tokens, token_count, comments, generic_close, start, token_index + 1, end, next_width)
             },
             _ -> width_acc
-        }
+        };
+        outcome
     }
 }
 
@@ -2575,17 +2615,18 @@ public machine range_has_internal_comments(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: bool8 = match token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let hit: bool8 = (token_index > start && (token.leading_len > 0 || token.inline_len > 0)) || (token_index + 1 < end && token.trailing_idx != 0);
-                transition hit {
+                match hit {
                     true -> true,
                     _ -> scan_internal_comments(tokens, start, token_index + 1, end)
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2604,13 +2645,14 @@ public machine expr_wants_multiline(
         comments: @[|stream|::Comment],
         trailing_id: u32
     ) -> bool8 {
-        transition trailing_id > 0 && ((trailing_id - 1) as u64) < comments.length {
+        let outcome: bool8 = match trailing_id > 0 && ((trailing_id - 1) as u64) < comments.length {
             true -> {
                 let comment_index: u64 = (trailing_id - 1) as u64;
                 comments[comment_index].kind == |stream|::COMMENT_LINE
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine scan_multiline_triggers(
@@ -2623,18 +2665,19 @@ public machine expr_wants_multiline(
         requires token_index <= end
         terminates by end - token_index
     {
-        transition token_index < end && token_index < tokens.length {
+        let outcome: bool8 = match token_index < end && token_index < tokens.length {
             true -> {
                 let token: |stream|::CodeToken = tokens[token_index];
                 let hit: bool8 = token.kind == |stream|::FK_KW_TRANSITION || token.kind == |stream|::FK_KW_MATCH || (token_index > start && token.leading_len > 0)
                     || (token_index + 1 < end && trailing_is_line(comments, token.trailing_idx));
-                transition hit {
+                match hit {
                     true -> true,
                     _ -> scan_multiline_triggers(tokens, comments, start, token_index + 1, end)
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2642,10 +2685,11 @@ public machine tok_kind(
     tokens: @[|stream|::CodeToken],
     token_index: u64
 ) -> u8 {
-    transition token_index < tokens.length {
+    let outcome: u8 = match token_index < tokens.length {
         true -> {
             tokens[token_index].kind
         },
         _ -> |stream|::FK_NONE
-    }
+    };
+    outcome
 }

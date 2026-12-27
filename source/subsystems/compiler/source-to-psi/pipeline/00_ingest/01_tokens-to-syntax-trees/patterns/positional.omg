@@ -77,8 +77,9 @@ public machine starts_positional_arm(
         contents: GroupContents
     ) -> bool8
         requires index <= kinds.length && depth <= index
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index < kinds.length {
             false -> !(contents in GroupContents::Grouped),
             true -> {
                 let code: u8 = kinds[index];
@@ -104,7 +105,8 @@ public machine starts_positional_arm(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -121,7 +123,8 @@ public machine append_positional_pattern(
 ) -> PositionalPatternResult {
     let first: u64 = table.match_field_count as u64;
     let incomplete: PositionalPatternResult = PositionalPatternResult { status: POS_ERR_TOO_MANY_COMPONENTS, next_pos: start, .. };
-    transition first <= table.match_fields.length && stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    let outcome: PositionalPatternResult = match first <= table.match_fields.length && stream.finished && start <= end && end <= stream.token_len
+            && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
         false -> incomplete,
         true -> {
             let parsed: PositionalPatternResult = parse_positional_pattern(
@@ -133,7 +136,7 @@ public machine append_positional_pattern(
                 generation,
                 @mutable |values|::expr_match_fields_mut_slice(table)[first..]
             );
-            transition {
+            match {
                 parsed.status != POS_OK -> parsed,
                 parsed.row_len > table.match_fields.length - first || parsed.row_len > 4294967295u64 - first -> incomplete,
                 _ -> {
@@ -142,7 +145,8 @@ public machine append_positional_pattern(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Write the pattern directly into the caller's free row span. Only the
@@ -156,7 +160,8 @@ public machine parse_positional_pattern(
     generation: u32,
     rows: @mutable [|values|::TableMatchField]
 ) -> PositionalPatternResult
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |cm|::COMPACT_MAX_TOKENS
+{
     let kinds: @[u8] = |cm|::stream_kinds_range(stream, 0u64, end);
     let opening: u64 = |cm|::stream_next_semantic(stream, start, end);
     transition opening < kinds.length && kinds[opening] == |delimiters|::LEFT_PAREN {
@@ -176,9 +181,10 @@ public machine parse_positional_pattern(
         count: u64
     ) -> PositionalPatternResult
         requires start <= kinds.length && count <= rows.length && count <= start && kinds.length <= |cm|::COMPACT_MAX_TOKENS
-        terminates by rows.length - count {
+        terminates by rows.length - count
+    {
         let position: u64 = |cm|::next_semantic(kinds, start);
-        transition position < kinds.length {
+        let outcome: PositionalPatternResult = match position < kinds.length {
             false -> refuse(POS_ERR_EXPECTED_CLOSE, position),
             true -> {
                 let code: u8 = kinds[position];
@@ -186,7 +192,7 @@ public machine parse_positional_pattern(
                 let written: |cm|::TokenSpan = |cm|::stream_span(stream, position);
                 let first: u64 = written.start as u64;
                 let limit: u64 = written.end as u64;
-                transition {
+                match {
                     code == |delimiters|::RIGHT_PAREN -> finish(following, count, false),
                     code == PUNCT_DOT_DOT ->
                         match {
@@ -208,7 +214,7 @@ public machine parse_positional_pattern(
                         let waived: bool8 = |keywords|::lexeme_equals(spelling, "_");
                         let comma: bool8 = following < kinds.length && kinds[following] == |delimiters|::COMMA;
                         let close: bool8 = following < kinds.length && kinds[following] == |delimiters|::RIGHT_PAREN;
-                        transition {
+                        match {
                             |keywords|::lexeme_equals(spelling, "true") || |keywords|::lexeme_equals(spelling, "false") ->
                                 refuse(POS_ERR_INVALID_COMPONENT, position),
                             !comma && !close ->
@@ -235,7 +241,7 @@ public machine parse_positional_pattern(
                                         false -> |values|::MatchFieldAction::Bind { binding: |ids|::ident_source_backed(generation, span) }
                                     }
                                 };
-                                transition comma {
+                                match comma {
                                     true -> parse_components(stream, source, kinds, opening, following + 1u64, source_id, generation, rows, count + 1u64),
                                     false -> finish(|cm|::next_semantic(kinds, following + 1u64), count + 1u64, false)
                                 }
@@ -244,7 +250,8 @@ public machine parse_positional_pattern(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine refuse(

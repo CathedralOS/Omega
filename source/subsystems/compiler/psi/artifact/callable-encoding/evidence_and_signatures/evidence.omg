@@ -93,7 +93,7 @@ public machine encode_callable_owner(
     offset: u64,
     row: CallableOwnerRow
 ) -> |sig|::WireCursor {
-    match row.tag != OWNER_MACHINE && row.tag != OWNER_RUNTIME {
+    let outcome: |sig|::WireCursor = match row.tag != OWNER_MACHINE && row.tag != OWNER_RUNTIME {
         true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
         false ->
             match row.id == 0u32 {
@@ -110,7 +110,8 @@ public machine encode_callable_owner(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_callable_owner(
@@ -118,7 +119,7 @@ public machine decode_callable_owner(
     offset: u64
 ) -> DecodedCallableOwner {
     let r_tag: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    match r_tag.code != |sig|::OK {
+    let outcome: DecodedCallableOwner = match r_tag.code != |sig|::OK {
         true -> DecodedCallableOwner { code: r_tag.code, offset: offset, row: empty_owner() },
         false ->
             match r_tag.value != OWNER_MACHINE && r_tag.value != OWNER_RUNTIME {
@@ -139,7 +140,8 @@ public machine decode_callable_owner(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_lane_kind(
@@ -147,7 +149,7 @@ public machine encode_lane_kind(
     offset: u64,
     kind: u8
 ) -> |sig|::WireCursor {
-    match kind != LANE_REQUIRES && kind != LANE_ENSURES {
+    transition kind != LANE_REQUIRES && kind != LANE_ENSURES {
         true -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset },
         false -> |sig|::write_u8(buffer, offset, kind)
     }
@@ -158,14 +160,15 @@ public machine decode_lane_kind(
     offset: u64
 ) -> |sig|::ReadU8 {
     let range_value: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    match range_value.code != |sig|::OK {
+    let outcome: |sig|::ReadU8 = match range_value.code != |sig|::OK {
         true -> range_value,
         false ->
             match range_value.value != LANE_REQUIRES && range_value.value != LANE_ENSURES {
                 true -> |sig|::ReadU8 { code: |sig|::ERR_INVALID_TAG, offset: offset, value: 0u8 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_subject(
@@ -173,7 +176,7 @@ public machine encode_subject(
     offset: u64,
     row: SubjectRow
 ) -> |sig|::WireCursor {
-    match row.tag == SUBJECT_PARAMETER {
+    let outcome: |sig|::WireCursor = match row.tag == SUBJECT_PARAMETER {
         true -> {
             let needed: u64 = match row.has_steps {
                 true -> 14u64,
@@ -215,7 +218,8 @@ public machine encode_subject(
                     },
                 false -> |sig|::WireCursor { code: |sig|::ERR_INVALID_TAG, offset: offset }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_subject(
@@ -223,7 +227,7 @@ public machine decode_subject(
     offset: u64
 ) -> DecodedSubject {
     let r_tag: |sig|::ReadU8 = |sig|::read_u8(buffer, offset);
-    match r_tag.code != |sig|::OK {
+    let outcome: DecodedSubject = match r_tag.code != |sig|::OK {
         true -> DecodedSubject { code: r_tag.code, offset: offset, row: empty_subject() },
         false ->
             match r_tag.value == SUBJECT_PARAMETER {
@@ -272,7 +276,8 @@ public machine decode_subject(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_evidence_lane_head(
@@ -280,7 +285,7 @@ public machine encode_evidence_lane_head(
     offset: u64,
     row: EvidenceLaneRow
 ) -> |sig|::WireCursor {
-    match row.term_id == 0u32 || row.owner.id == 0u32 {
+    let outcome: |sig|::WireCursor = match row.term_id == 0u32 || row.owner.id == 0u32 {
         true -> |sig|::WireCursor { code: |sig|::ERR_ZERO_IDENTITY, offset: offset },
         false ->
             match (row.kind != LANE_REQUIRES && row.kind != LANE_ENSURES) || (row.owner.tag != OWNER_MACHINE && row.owner.tag != OWNER_RUNTIME) {
@@ -335,7 +340,8 @@ public machine encode_evidence_lane_head(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_evidence_lane_head(
@@ -343,7 +349,7 @@ public machine decode_evidence_lane_head(
     offset: u64
 ) -> DecodedEvidenceLane {
     let r_own: DecodedCallableOwner = decode_callable_owner(buffer, offset);
-    match r_own.code != |sig|::OK {
+    let outcome: DecodedEvidenceLane = match r_own.code != |sig|::OK {
         true -> DecodedEvidenceLane { code: r_own.code, offset: offset, row: empty_lane() },
         false -> {
             let r_kind: |sig|::ReadU8 = decode_lane_kind(buffer, r_own.offset);
@@ -434,5 +440,6 @@ public machine decode_evidence_lane_head(
                 }
             }
         }
-    }
+    };
+    outcome
 }

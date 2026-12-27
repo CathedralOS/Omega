@@ -11,7 +11,8 @@ public trait PsiSemanticsSupplyContractsTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -28,8 +29,9 @@ machine fill_dense_hierarchy(
     earlier_parents: u64
 ) -> u64
     requires services.length == 20u64 && slot > 0u64 && slot <= 20u64
-    terminates by 20u64 - slot {
-    transition slot < 20u64 {
+    terminates by 20u64 - slot
+{
+    let outcome: u64 = match slot < 20u64 {
         true -> {
             services[slot] = |bs|::ServiceDeclRow {
                 service_id: (slot + 1u64) as u32,
@@ -38,12 +40,14 @@ machine fill_dense_hierarchy(
             fill_dense_hierarchy(services, slot + 1u64, earlier_parents | (1u64 << slot))
         },
         _ -> earlier_parents
-    }
+    };
+    outcome
 }
 
 public machine dense_service_hierarchy_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable services: [|bs|::ServiceDeclRow; 20];
     let parents: u64 = fill_dense_hierarchy(@mutable services[..], 1u64, 0u64);
     services[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: parents };
@@ -57,8 +61,9 @@ machine fill_forward_chain(
     slot: u64
 ) -> u64
     requires services.length >= 64u64 && slot <= 63u64
-    terminates by 63u64 - slot {
-    transition slot < 63u64 {
+    terminates by 63u64 - slot
+{
+    let outcome: u64 = match slot < 63u64 {
         true -> {
             services[slot] = |bs|::ServiceDeclRow {
                 service_id: (slot + 1u64) as u32,
@@ -70,12 +75,14 @@ machine fill_forward_chain(
             services[63u64] = |bs|::ServiceDeclRow { service_id: 64u32, parents_mask: 0u64 };
             slot
         }
-    }
+    };
+    outcome
 }
 
 public machine full_width_service_mask_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable services: [|bs|::ServiceDeclRow; 65];
     _ = fill_forward_chain(@mutable services[..], 0u64);
     let all_services: u64 = 18446744073709551615u64;
@@ -90,7 +97,8 @@ public machine full_width_service_mask_test()
 
 public machine service_masks_respect_active_slots_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable services: [|bs|::ServiceDeclRow; 2];
     expect(|bs|::validate_service_hierarchy(@services[..], 0u64) == |bs|::BS_OK);
     expect(|bs|::validate_service_contract_mask(@services[..], 0u64, 0u64) == |bs|::BS_OK);
@@ -107,7 +115,8 @@ public machine service_masks_respect_active_slots_test()
 
 public machine sparse_machine_reach_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Only three machines participate. The other slots need no visits.
     mutable rows: [u64; 1025];
     rows[1024u64] = 8u64;
@@ -122,7 +131,8 @@ public machine sparse_machine_reach_test()
 
 public machine recursive_machine_reach_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [u64; 4] = [1u64, 2u64, 4u64, 8u64];
     let edges: [|bs|::CallEdgeRow; 6] = [
         |bs|::CallEdgeRow { caller_idx: 0u64, callee_idx: 1u64 },
@@ -144,7 +154,8 @@ public machine recursive_machine_reach_test()
 
 public machine body_services_inheritance_cycle_and_worklist_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // S0 (id=10, no parents), S1 (id=20, parent=S0), S2 (id=30, parent=S1)
     mutable services: [|bs|::ServiceDeclRow; 3];
     services[0u64] = |bs|::ServiceDeclRow { service_id: 10u32, parents_mask: 0u64 };
@@ -174,7 +185,8 @@ public machine body_services_inheritance_cycle_and_worklist_test()
 
 public machine domain_issuance_routes_and_exclusion_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machine_entry: |di|::CheckedMachineDeclRow = |di|::CheckedMachineDeclRow {
         machine_id: 7u32,
         has_declaration: true,
@@ -253,7 +265,8 @@ public machine domain_issuance_routes_and_exclusion_test()
 
 public machine external_completion_argument_forwarding_and_faults_test()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Formal param: v1.
     // B0 (entry): Jump -> B1(v1)
     // B1 (param v2): ExternalCompletion(kind=1, args=[v2]) -> forwards v1 unchanged -> OK!
@@ -373,7 +386,8 @@ public machine external_completion_argument_forwarding_and_faults_test()
 
 public machine test_wired_all_supply_contracts_entrypoints()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // body_services: valid hierarchy & reach propagation vs cycle rejection
     mutable svcs: [|bs|::ServiceDeclRow; 2];
     svcs[0u64] = |bs|::ServiceDeclRow { service_id: 1u32, parents_mask: 0u64 };
@@ -485,7 +499,8 @@ public machine test_wired_all_supply_contracts_entrypoints()
 
 public machine test_unbounded_external_completions_past_legacy_caps()
     satisfies PsiSemanticsSupplyContractsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 132-block CFG (past legacy blocks_len <= 128, frames <= 32, done <= 64 caps):
     // B0..B61: filler crash blocks; B62 -> B63(v1) -> ... -> B131(v69) -> ExternalCompletion(v70).
     // Formal param is v1; B_{63+k} (k = 0..68) has param v_{k+2} (69 block params total).
@@ -569,8 +584,9 @@ public machine test_unbounded_external_completions_past_legacy_caps()
         requires block_params.length == 69u64 && edge_args.length == 70u64 &&
         blocks.length == 132u64
         requires index <= 132u64
-        terminates by 132u64 - index {
-        transition index < 132u64 {
+        terminates by 132u64 - index
+    {
+        match index < 132u64 {
             false -> {},
             true -> {
                 match index < 62u64 {
@@ -636,6 +652,6 @@ public machine test_unbounded_external_completions_past_legacy_caps()
                 };
                 fill_ext_chain(block_params, edge_args, blocks, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -102,15 +102,17 @@ machine find_type(
     entry_index: u64
 ) -> LookupIdx
     requires entry_index <= types.length
-    terminates by types.length - entry_index {
-    transition entry_index < types.length {
+    terminates by types.length - entry_index
+{
+    let outcome: LookupIdx = match entry_index < types.length {
         false -> LookupIdx { found: false, index: 0u64 },
         true ->
             match types[entry_index].id == type_id {
                 true -> LookupIdx { found: true, index: entry_index },
                 _ -> find_type(types, type_id, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_clean_opaque(
@@ -118,13 +120,14 @@ machine is_clean_opaque(
     type_id: u64
 ) -> bool8 {
     let found: LookupIdx = find_type(types, type_id, 0u64);
-    match found.found && found.index < types.length {
+    let outcome: bool8 = match found.found && found.index < types.length {
         true -> {
             let type_entry: TypeMeta = types[found.index];
             type_entry.shape_kind == SHAPE_OPAQUE && !type_entry.has_cleanup && !type_entry.has_requires
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine all_clean_opaque(
@@ -135,8 +138,9 @@ machine all_clean_opaque(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset < byte_length {
         false -> true,
         true ->
             match start > witness_ids.length || offset >= witness_ids.length - start {
@@ -147,7 +151,8 @@ machine all_clean_opaque(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_schema_bsearch(
@@ -164,8 +169,9 @@ machine find_schema_bsearch(
     ) -> LookupIdx
         requires lo <= schemas.length
         requires span <= schemas.length - lo
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: LookupIdx = match span == 0u64 {
             true -> LookupIdx { found: false, index: 0u64 },
             false -> {
                 let span_m1: u64 = span - 1u64;
@@ -186,7 +192,8 @@ machine find_schema_bsearch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -199,7 +206,7 @@ public machine validate_package_catalog(
     sites: @[PackageSiteRow],
     witness_ids: @[u64]
 ) -> u8 {
-    match !schemas_strictly_ascending(schemas) || !sites_strictly_ascending(sites) {
+    let outcome: u8 = match !schemas_strictly_ascending(schemas) || !sites_strictly_ascending(sites) {
         true -> CAT_DUPLICATE_OR_UNORDERED,
         _ -> {
             let s_err: u8 = check_schemas(types, schemas, witness_ids, 0u64);
@@ -208,12 +215,13 @@ public machine validate_package_catalog(
                 _ -> check_openings(types, schemas, openings, witness_ids, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine schemas_strictly_ascending(
         schemas: @[PackageSchemaRow]
     ) -> bool8 {
-        match schemas.length <= 1u64 {
+        transition schemas.length <= 1u64 {
             true -> true,
             _ -> check_asc(schemas, schemas[0u64].record, 1u64)
         }
@@ -224,8 +232,9 @@ public machine validate_package_catalog(
             index: u64
         ) -> bool8
             requires index <= schemas.length
-            terminates by schemas.length - index {
-            transition index < schemas.length {
+            terminates by schemas.length - index
+        {
+            let outcome: bool8 = match index < schemas.length {
                 false -> true,
                 true -> {
                     let current: u64 = schemas[index].record;
@@ -234,14 +243,15 @@ public machine validate_package_catalog(
                         _ -> check_asc(schemas, current, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
     machine sites_strictly_ascending(
         sites: @[PackageSiteRow]
     ) -> bool8 {
-        match sites.length <= 1u64 {
+        transition sites.length <= 1u64 {
             true -> true,
             _ -> check_asc(sites, sites[0u64].machine_id, sites[0u64].operation_id, 1u64)
         }
@@ -253,8 +263,9 @@ public machine validate_package_catalog(
             index: u64
         ) -> bool8
             requires index <= sites.length
-            terminates by sites.length - index {
-            transition index < sites.length {
+            terminates by sites.length - index
+        {
+            let outcome: bool8 = match index < sites.length {
                 false -> true,
                 true -> {
                     let current: PackageSiteRow = sites[index];
@@ -264,7 +275,8 @@ public machine validate_package_catalog(
                         _ -> check_asc(sites, current.machine_id, current.operation_id, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -275,8 +287,9 @@ public machine validate_package_catalog(
         entry_index: u64
     ) -> u8
         requires entry_index <= schemas.length
-        terminates by schemas.length - entry_index {
-        transition entry_index < schemas.length {
+        terminates by schemas.length - entry_index
+    {
+        let outcome: u8 = match entry_index < schemas.length {
             false -> CAT_OK,
             true -> {
                 let row: PackageSchemaRow = schemas[entry_index];
@@ -291,7 +304,8 @@ public machine validate_package_catalog(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_openings(
@@ -302,8 +316,9 @@ public machine validate_package_catalog(
         entry_index: u64
     ) -> u8
         requires entry_index <= openings.length
-        terminates by openings.length - entry_index {
-        transition entry_index < openings.length {
+        terminates by openings.length - entry_index
+    {
+        let outcome: u8 = match entry_index < openings.length {
             false -> CAT_OK,
             true -> {
                 let row: PackageOpeningRow = openings[entry_index];
@@ -325,7 +340,8 @@ public machine validate_package_catalog(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -344,15 +360,17 @@ public machine bind_witness_substitution(
         index: u64
     ) -> bool8
         requires index <= list.length
-        terminates by list.length - index {
-        transition index < list.length {
+        terminates by list.length - index
+    {
+        let outcome: bool8 = match index < list.length {
             false -> false,
             true ->
                 match list[index] == target {
                     true -> true,
                     _ -> contains_id(list, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine lookup(
@@ -361,15 +379,17 @@ public machine bind_witness_substitution(
         entry_index: u64
     ) -> LookupIdx
         requires entry_index <= bindings.length
-        terminates by bindings.length - entry_index {
-        transition entry_index < bindings.length {
+        terminates by bindings.length - entry_index
+    {
+        let outcome: LookupIdx = match entry_index < bindings.length {
             false -> LookupIdx { found: false, index: 0 },
             true ->
                 match bindings[entry_index].formal == formal {
                     true -> LookupIdx { found: true, index: entry_index },
                     false -> lookup(bindings, formal, entry_index + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_pairs(
@@ -381,8 +401,9 @@ public machine bind_witness_substitution(
         count: u64
     ) -> bool8
         requires entry_index <= pairs.length && count <= bindings.length
-        terminates by pairs.length - entry_index {
-        transition entry_index < pairs.length {
+        terminates by pairs.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < pairs.length {
             false -> true,
             true -> {
                 let pair: TypePair = pairs[entry_index];
@@ -408,7 +429,8 @@ public machine bind_witness_substitution(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -422,14 +444,15 @@ public machine validate_package_sites(
     projected: @mutable [ProjectedOrigin]
 ) -> u8 {
     let result: SiteCollectResult = collect_sites(openings, sites, projected, 0, 0);
-    match result.err != SITE_OK {
+    let outcome: u8 = match result.err != SITE_OK {
         true -> result.err,
         false ->
             match result.count <= projected.length {
                 true -> check_ops(schemas, sites, @projected[..result.count], ops, 0),
                 false -> SITE_PROJECTION_SPACE_EXHAUSTED
             }
-    }
+    };
+    outcome
 
     machine has_projected(
         projected: @[ProjectedOrigin],
@@ -437,8 +460,9 @@ public machine validate_package_sites(
         index: u64
     ) -> bool8
         requires index <= projected.length
-        terminates by projected.length - index {
-        transition index < projected.length {
+        terminates by projected.length - index
+    {
+        let outcome: bool8 = match index < projected.length {
             false -> false,
             true -> {
                 let row: ProjectedOrigin = projected[index];
@@ -447,7 +471,8 @@ public machine validate_package_sites(
                     false -> has_projected(projected, key, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_sites(
@@ -458,8 +483,9 @@ public machine validate_package_sites(
         count: u64
     ) -> SiteCollectResult
         requires index <= sites.length && count <= projected.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: SiteCollectResult = match index < sites.length {
             false -> SiteCollectResult { err: SITE_OK, count: count },
             true -> {
                 let state: PackageSiteRow = sites[index];
@@ -490,7 +516,8 @@ public machine validate_package_sites(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_site_event(
@@ -500,8 +527,9 @@ public machine validate_package_sites(
         index: u64
     ) -> u8
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u8 = match index < sites.length {
             false -> EVENT_NONE,
             true -> {
                 let state: PackageSiteRow = sites[index];
@@ -510,7 +538,8 @@ public machine validate_package_sites(
                     _ -> find_site_event(sites, machine_id, op_id, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_ops(
@@ -521,8 +550,9 @@ public machine validate_package_sites(
         index: u64
     ) -> u8
         requires index <= ops.length
-        terminates by ops.length - index {
-        transition index < ops.length {
+        terminates by ops.length - index
+    {
+        let outcome: u8 = match index < ops.length {
             false -> SITE_OK,
             true -> {
                 let operation: OperationCheckRow = ops[index];
@@ -552,6 +582,7 @@ public machine validate_package_sites(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

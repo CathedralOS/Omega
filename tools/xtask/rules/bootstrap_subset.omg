@@ -35,7 +35,7 @@ machine is_identifier(
     text: @[u8]
 ) -> bool8
     reaches none {
-    transition text.length > 0 {
+    let outcome: bool8 = match text.length > 0 {
         false -> false,
         true -> {
             let first: u8 = text[0];
@@ -45,7 +45,8 @@ machine is_identifier(
                 true -> all_ident(text, 1, text.length - 1)
             }
         }
-    }
+    };
+    outcome
 
     machine all_ident(
         text: @[u8],
@@ -55,14 +56,15 @@ machine is_identifier(
         requires remaining <= text.length && index == text.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match is_ident_byte(text[index]) {
                     true -> all_ident(text, index + 1, remaining - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -128,7 +130,7 @@ machine lex_omega_for_subset(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition byte_index < text.length {
+        let outcome: SubsetTokenList = match byte_index < text.length {
             false -> move list,
             true -> {
                 let byte: u8 = text[byte_index];
@@ -155,7 +157,8 @@ machine lex_omega_for_subset(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_line_comment(
@@ -166,14 +169,15 @@ machine lex_omega_for_subset(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match text[scan_position] == 10 {
                     true -> scan_position,
                     false -> skip_line_comment(text, scan_position + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_block_comment(
@@ -184,7 +188,7 @@ machine lex_omega_for_subset(
     ) -> BlockCommentOutcome
         terminates?
         reaches none {
-        transition scan_position < text.length && comment_depth > 0 {
+        let outcome: BlockCommentOutcome = match scan_position < text.length && comment_depth > 0 {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
                 match text[scan_position] == 10 {
@@ -199,7 +203,8 @@ machine lex_omega_for_subset(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine count_hashes(
@@ -210,14 +215,15 @@ machine lex_omega_for_subset(
         requires scan_position <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> accumulator,
             true ->
                 match text[scan_position] == 35 {
                     true -> count_hashes(text, scan_position + 1, accumulator +| 1),
                     false -> accumulator
                 }
-        }
+        };
+        outcome
     }
 
     machine matches_hashes(
@@ -227,14 +233,15 @@ machine lex_omega_for_subset(
     ) -> bool8
         reaches none
         terminates by needed {
-        transition needed > 0 {
+        let outcome: bool8 = match needed > 0 {
             false -> true,
             true ->
                 match scan_position < text.length && text[scan_position] == 35 {
                     true -> matches_hashes(text, scan_position + 1, needed - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_raw_string(
@@ -245,7 +252,7 @@ machine lex_omega_for_subset(
     ) -> BlockCommentOutcome
         terminates?
         reaches none {
-        transition scan_position < text.length {
+        let outcome: BlockCommentOutcome = match scan_position < text.length {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
                 match text[scan_position] == 10 {
@@ -259,7 +266,8 @@ machine lex_omega_for_subset(
                             false -> skip_raw_string(text, scan_position + 1, line, hash_count)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_normal_string(
@@ -269,7 +277,7 @@ machine lex_omega_for_subset(
     ) -> BlockCommentOutcome
         terminates?
         reaches none {
-        transition scan_position < text.length {
+        let outcome: BlockCommentOutcome = match scan_position < text.length {
             false -> BlockCommentOutcome { next_index: scan_position, next_line: line },
             true ->
                 match text[scan_position] == 92 {
@@ -291,7 +299,8 @@ machine lex_omega_for_subset(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine lex_after_comments(
@@ -313,7 +322,7 @@ machine lex_omega_for_subset(
         };
         let quote_idx_view: u64 = byte_index +| 1 +| hashes_view;
         let is_raw_string: bool8 = byte == 114 && quote_idx_view < text.length && text[quote_idx_view] == 34;
-        transition is_raw_string {
+        let outcome: SubsetTokenList = match is_raw_string {
             true -> {
                 let ending_offset_view: BlockCommentOutcome = skip_raw_string(text, quote_idx_view +| 1, line, hashes_view);
                 let next_list: SubsetTokenList = push_token(move list, "\"\"", ending_offset_view.next_line, depth);
@@ -334,7 +343,8 @@ machine lex_omega_for_subset(
                     },
                     false -> lex_char_or_punct(text, byte_index, line, depth, move list)
                 }
-        }
+        };
+        outcome
     }
 
     machine lex_char_or_punct(
@@ -355,7 +365,7 @@ machine lex_omega_for_subset(
         let esc3: u64 = byte_index +| 3;
         let is_esc_char: bool8 = byte == 39 && esc1 < text.length && esc2 < text.length && esc3 < text.length && text[esc1] == 92 && text[esc3] == 39;
         let is_plain_char: bool8 = byte == 39 && esc1 < text.length && esc2 < text.length && text[esc1] != 10 && text[esc1] != 39 && text[esc2] == 39;
-        transition is_esc_char {
+        let outcome: SubsetTokenList = match is_esc_char {
             true -> {
                 let next_list: SubsetTokenList = push_token(move list, "''", line, depth);
                 lex_loop(text, byte_index +| 4, line, depth, move next_list)
@@ -368,7 +378,8 @@ machine lex_omega_for_subset(
                     },
                     false -> lex_delim_or_ident(text, byte_index, line, depth, move list)
                 }
-        }
+        };
+        outcome
     }
 
     machine lex_delim_or_ident(
@@ -384,7 +395,7 @@ machine lex_omega_for_subset(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let byte: u8 = text[byte_index];
-        transition byte == 123 {
+        let outcome: SubsetTokenList = match byte == 123 {
             true -> {
                 let next_list: SubsetTokenList = push_token(move list, "{", line, depth);
                 lex_loop(text, byte_index + 1, line, depth +| 1, move next_list)
@@ -419,7 +430,8 @@ machine lex_omega_for_subset(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine consume_ident(
@@ -430,14 +442,15 @@ machine lex_omega_for_subset(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match is_ident_byte(text[scan_position]) {
                     true -> consume_ident(text, scan_position + 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -472,14 +485,15 @@ machine is_statement_or_item_start(
     token_index: u64
 ) -> bool8
     reaches none {
-    transition token_index == 0 {
+    let outcome: bool8 = match token_index == 0 {
         true -> true,
         false ->
             |byte_helpers|::slice_equal(prev, ";") || |byte_helpers|::slice_equal(prev, "{") || |byte_helpers|::slice_equal(prev, "}") || |byte_helpers|::slice_equal(
                 prev,
                 "public"
             ) || |byte_helpers|::slice_equal(prev, "boundary")
-    }
+    };
+    outcome
 }
 
 machine emit_subset_violation(
@@ -493,7 +507,7 @@ machine emit_subset_violation(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
             let message_step_zero: |byte_helpers|::DynamicBytes = append_slice(move output_storage, rel_path);
@@ -516,7 +530,8 @@ machine emit_subset_violation(
             |byte_helpers|::buffer_release(move message_step_nine);
             move next_v
         }
-    }
+    };
+    outcome
 
     machine append_slice(
         buffer: |byte_helpers|::DynamicBytes,
@@ -525,10 +540,11 @@ machine emit_subset_violation(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_append_bytes(move buffer, slice) {
+        let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer, slice) {
             |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_item } -> move failed_item
-        }
+        };
+        outcome
     }
 }
 
@@ -547,7 +563,7 @@ public machine import_tokens(
         },
         |dyn|::StringListOutcome::Ok { list } -> move list
     };
-    match |dyn|::u64_list_new(64) {
+    let outcome: |dyn|::StringList = match |dyn|::u64_list_new(64) {
         |dyn|::U64ListOutcome::Failed -> {
             |dyn|::string_list_release(move spellings);
             crash Abort;
@@ -557,7 +573,8 @@ public machine import_tokens(
             |dyn|::u64_list_release(move meta);
             move tokens
         }
-    }
+    };
+    outcome
 }
 
 public machine check_source_text(
@@ -569,7 +586,7 @@ public machine check_source_text(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> move violations,
         |dyn|::StringListOutcome::Ok { list as tok_strings } ->
             match |dyn|::u64_list_new(64) {
@@ -584,7 +601,8 @@ public machine check_source_text(
                     move next_v
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_tokens(
         rel_path: @[u8],
@@ -596,7 +614,7 @@ public machine check_source_text(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition token_index < tokens.tokens.count {
+        let outcome: |dyn|::StringList = match token_index < tokens.tokens.count {
             false -> move violations,
             true -> {
                 let tok_text_view: @[u8] = |pages|::as_slice::<u8>(@tokens.tokens.text.run);
@@ -657,7 +675,8 @@ public machine check_source_text(
                         check_any_depth(rel_path, tokens, token_index, tok, prev_tok, line, has_next1, has_next2, next1, next2, item_start, move violations)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_top_level(
@@ -679,7 +698,7 @@ public machine check_source_text(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "trait") {
+        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "boundary") && has_next1 && |byte_helpers|::slice_equal(next1, "trait") {
             true -> {
                 let next_v: |dyn|::StringList = emit_subset_violation(
                     move violations,
@@ -763,7 +782,8 @@ public machine check_source_text(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_top_level_more(
@@ -789,7 +809,7 @@ public machine check_source_text(
             tok,
             "theorem"
         ) || |byte_helpers|::slice_equal(tok, "proof")) && has_next1 && is_identifier(next1);
-        transition |byte_helpers|::slice_equal(tok, "alias") && has_next1 && is_identifier(next1) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "alias") && has_next1 && is_identifier(next1) {
             true -> {
                 let next_v: |dyn|::StringList = emit_subset_violation(
                     move violations,
@@ -866,7 +886,8 @@ public machine check_source_text(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_generic_decl_violation(
@@ -914,13 +935,13 @@ public machine check_source_text(
         ) -> u8
             terminates?
             reaches none {
-            transition cursor >= tokens.tokens.count {
+            let outcome: u8 = match cursor >= tokens.tokens.count {
                 true -> 3u8,
                 false -> {
                     let text_view: @[u8] = |pages|::as_slice::<u8>(@tokens.tokens.text.run);
                     let current_span: |byte_helpers|::ByteSpan = token_span(tokens, cursor, text_view.length);
                     let current_tok: @[u8] = @text_view[current_span.start..current_span.end_offset];
-                    transition {
+                    match {
                         bracket_depth == 0u64 && |byte_helpers|::slice_equal(current_tok, ">") ->
                             match is_data_decl && saw_lifetime && saw_type {
                                 true -> 3u8,
@@ -954,7 +975,8 @@ public machine check_source_text(
                         _ -> 3u8
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -968,7 +990,7 @@ public machine check_source_text(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, "conformance `") {
@@ -996,7 +1018,8 @@ public machine check_source_text(
                 |byte_helpers|::buffer_release(move message_step_two);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine check_any_depth(
@@ -1017,7 +1040,7 @@ public machine check_source_text(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::slice_equal(tok, "machine") && item_start && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
+        let outcome: |dyn|::StringList = match |byte_helpers|::slice_equal(tok, "machine") && item_start && has_next1 && is_identifier(next1) && has_next2 && |byte_helpers|::slice_equal(
                 next2,
                 "<"
             ) {
@@ -1081,7 +1104,8 @@ public machine check_source_text(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1101,7 +1125,7 @@ public machine bootstrap_subset_violations(
         "source/subsystems/interpreter",
         "source/subsystems/package-manager"
     ];
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> move violations,
         |dyn|::StringListOutcome::Ok { list as collected } -> {
             let gathered: GatherOutcome = blocks? gather_roots(@roots[..], 0, repo_root, move collected, move violations);
@@ -1111,7 +1135,8 @@ public machine bootstrap_subset_violations(
             |dyn|::string_list_release(move files);
             move final_v
         }
-    }
+    };
+    outcome
 
     machine gather_roots(
         roots: @[@[u8]],
@@ -1125,7 +1150,7 @@ public machine bootstrap_subset_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition root_index < roots.length {
+        let outcome: GatherOutcome = match root_index < roots.length {
             false -> GatherOutcome { files: move files, violations: move violations },
             true ->
                 match |byte_helpers|::buffer_allocate(repo_root.length +| roots[root_index].length +| 4) {
@@ -1157,7 +1182,8 @@ public machine bootstrap_subset_violations(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_files(
@@ -1171,7 +1197,7 @@ public machine bootstrap_subset_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition file_index < files.count {
+        let outcome: |dyn|::StringList = match file_index < files.count {
             false -> move violations,
             true -> {
                 let f_text_view: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
@@ -1189,7 +1215,8 @@ public machine bootstrap_subset_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_file(
@@ -1202,7 +1229,7 @@ public machine bootstrap_subset_violations(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(4096) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(4096) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as source_file_storage } ->
                 match blocks? |dyn|::read_entire_file_exact(full_path, move source_file_storage) {
@@ -1219,7 +1246,8 @@ public machine bootstrap_subset_violations(
                         move next_v
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_read_error(
@@ -1229,7 +1257,7 @@ public machine bootstrap_subset_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(rel.length +| 64) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(rel.length +| 64) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as message_buffer } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move message_buffer, rel) {
@@ -1247,6 +1275,7 @@ public machine bootstrap_subset_violations(
                 |byte_helpers|::buffer_release(move message_step_one);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }

@@ -79,7 +79,7 @@ machine encode_validity_scope(
     scope: |ft|::FactValidityScope
 ) {
     |dde|::dde_byte(encoder, scope.kind);
-    match scope.kind != |ft|::SCOPE_MACHINE_ENTRY {
+    transition scope.kind != |ft|::SCOPE_MACHINE_ENTRY {
         true -> |dde|::dde_u64(encoder, scope.site),
         false -> {}
     }
@@ -107,7 +107,7 @@ machine encode_subject_identity(
             |dde|::dde_u32(encoder, subject.count);
         },
         _ -> |dde|::dde_byte(encoder, 255u8)
-    }
+    };
 }
 
 machine encode_boundary_disposition(
@@ -132,7 +132,7 @@ machine encode_boundary_disposition(
         4u8 -> |dde|::dde_u32(encoder, disposition.physical_carrier),
         5u8 -> {},
         _ -> |dde|::dde_byte(encoder, 255u8)
-    }
+    };
 }
 
 machine mutated_sealed_site_witness_digest(
@@ -180,17 +180,18 @@ machine non_matching_leaf_subject(
     avoid: |ft|::FactSubjectIdentity
 ) -> |ft|::FactSubjectIdentity {
     let fallback: |ft|::FactSubjectIdentity = |ft|::subject_terminator_site(0u64);
-    match !|ft|::subject_eq(avoid, fallback) {
+    let outcome: |ft|::FactSubjectIdentity = match !|ft|::subject_eq(avoid, fallback) {
         true -> fallback,
         false -> |ft|::subject_terminator_site(1u64)
-    }
+    };
+    outcome
 }
 
 public machine sorted_subjects_is_subset(
     required: @[|ft|::FactSubjectIdentity],
     available: @[|ft|::FactSubjectIdentity]
 ) -> bool8 {
-    match required.length > available.length {
+    transition required.length > available.length {
         true -> false,
         false -> scan_subset(required, available, 0u64, 0u64)
     }
@@ -202,8 +203,10 @@ public machine sorted_subjects_is_subset(
     ) -> u64
         requires avail_index <= avail.length
         ensures result <= avail.length
-        terminates by avail.length - avail_index {
-        transition avail_index < avail.length && |ft_core|::compare_subject(avail[avail_index], target) < 0i8 {
+        terminates by avail.length - avail_index
+    {
+        let selected_branch: bool8 = avail_index < avail.length && |ft_core|::compare_subject(avail[avail_index], target) < 0i8;
+        transition selected_branch {
             true -> advance_available(avail, target, avail_index + 1u64),
             false -> avail_index
         }
@@ -216,8 +219,9 @@ public machine sorted_subjects_is_subset(
         avail_index: u64
     ) -> bool8
         requires req_index <= req.length && avail_index <= avail.length
-        terminates by req.length - req_index {
-        transition req_index < req.length {
+        terminates by req.length - req_index
+    {
+        let outcome: bool8 = match req_index < req.length {
             true -> {
                 let next_avail: u64 = advance_available(avail, req[req_index], avail_index);
                 match next_avail < avail.length && |ft|::subject_eq(avail[next_avail], req[req_index]) {
@@ -226,7 +230,8 @@ public machine sorted_subjects_is_subset(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -245,7 +250,7 @@ machine carrier_proof_matches_exact(
         upstream_proof.has_operation,
         upstream_proof.operation_id
     ) == 0i8 && |ft_core|::disposition_eq(downstream_proof.disposition, upstream_proof.disposition);
-    match header_matches {
+    let outcome: bool8 = match header_matches {
         false -> false,
         true -> {
             let up_unbound: bool8 = upstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
@@ -266,7 +271,8 @@ machine carrier_proof_matches_exact(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_downstream_carrier_proof(
@@ -277,13 +283,14 @@ machine find_downstream_carrier_proof(
 ) -> |ft_core|::DownstreamProofMatch {
     let exact_start: u64 = lower_bound_exact(downstream_proofs, upstream_proof, 0u64, downstream_proofs.length);
     let exact_match: |ft_core|::DownstreamProofMatch = scan_exact(upstream_subjects, upstream_proof, downstream_subjects, downstream_proofs, exact_start);
-    match exact_match.found {
+    let outcome: |ft_core|::DownstreamProofMatch = match exact_match.found {
         true -> exact_match,
         false -> {
             let ob_start: u64 = lower_bound_obligation(downstream_proofs, upstream_proof.obligation_id, 0u64, downstream_proofs.length);
             scan_obligation(upstream_proof, downstream_proofs, ob_start)
         }
-    }
+    };
+    outcome
 
     machine empty_proof(
     ) -> |ft_core|::RetainedProofIdentity {
@@ -302,7 +309,7 @@ machine find_downstream_carrier_proof(
         target: |ft_core|::RetainedProofIdentity
     ) -> i8 {
         let ob_cmp: i8 = |ft_core|::compare_u64(candidate.obligation_id, target.obligation_id);
-        match ob_cmp != 0i8 {
+        let outcome: i8 = match ob_cmp != 0i8 {
             true -> ob_cmp,
             false -> {
                 let d_cmp: i8 = |ft_core|::compare_bytes(@candidate.accepted_fact[..], @target.accepted_fact[..]);
@@ -311,7 +318,8 @@ machine find_downstream_carrier_proof(
                     false -> |ft_core|::compare_optional_operation(candidate.has_operation, candidate.operation_id, target.has_operation, target.operation_id)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound_exact(
@@ -322,8 +330,9 @@ machine find_downstream_carrier_proof(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -339,7 +348,8 @@ machine find_downstream_carrier_proof(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine scan_exact(
@@ -350,15 +360,17 @@ machine find_downstream_carrier_proof(
         position: u64
     ) -> |ft_core|::DownstreamProofMatch
         requires position <= down_proofs.length
-        terminates by down_proofs.length - position {
-        transition position < down_proofs.length && compare_exact_prefix(down_proofs[position], up_proof) == 0i8 {
+        terminates by down_proofs.length - position
+    {
+        let outcome: |ft_core|::DownstreamProofMatch = match position < down_proofs.length && compare_exact_prefix(down_proofs[position], up_proof) == 0i8 {
             true ->
                 match carrier_proof_matches_exact(up_subjs, up_proof, down_subjs, down_proofs[position]) {
                     true -> |ft_core|::DownstreamProofMatch { found: true, proof: down_proofs[position] },
                     false -> scan_exact(up_subjs, up_proof, down_subjs, down_proofs, position + 1u64)
                 },
             false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
-        }
+        };
+        outcome
     }
 
     machine lower_bound_obligation(
@@ -369,8 +381,9 @@ machine find_downstream_carrier_proof(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -386,7 +399,8 @@ machine find_downstream_carrier_proof(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine scan_obligation(
@@ -395,8 +409,9 @@ machine find_downstream_carrier_proof(
         position: u64
     ) -> |ft_core|::DownstreamProofMatch
         requires position <= down_proofs.length
-        terminates by down_proofs.length - position {
-        transition position < down_proofs.length && down_proofs[position].obligation_id == up_proof.obligation_id {
+        terminates by down_proofs.length - position
+    {
+        let outcome: |ft_core|::DownstreamProofMatch = match position < down_proofs.length && down_proofs[position].obligation_id == up_proof.obligation_id {
             true ->
                 match |ft_core|::compare_optional_operation(
                         down_proofs[position].has_operation,
@@ -408,7 +423,8 @@ machine find_downstream_carrier_proof(
                     false -> scan_obligation(up_proof, down_proofs, position + 1u64)
                 },
             false -> |ft_core|::DownstreamProofMatch { found: false, proof: empty_proof() }
-        }
+        };
+        outcome
     }
 }
 
@@ -459,7 +475,7 @@ machine ledger_push_consumer_use(
         false -> {
             $overflowed = true;
         }
-    }
+    };
 }
 
 machine ledger_push_multi_subject(
@@ -470,7 +486,7 @@ machine ledger_push_multi_subject(
 ) -> |ft|::MultiSubjectSet {
     let start_offset: u32 = |ft_core|::saturating_u64_to_u32($member_count);
     let added: u32 = |ft_core|::saturating_u64_to_u32(subjects.length);
-    match $member_count <= members_out.length && subjects.length <= members_out.length - $member_count {
+    let outcome: |ft|::MultiSubjectSet = match $member_count <= members_out.length && subjects.length <= members_out.length - $member_count {
         true -> {
             copy_members(subjects, 0u64, members_out, member_count);
             |ft|::MultiSubjectSet { offset: start_offset, count: added }
@@ -479,7 +495,8 @@ machine ledger_push_multi_subject(
             $overflowed = true;
             |ft|::MultiSubjectSet { offset: start_offset, count: 0u32 }
         }
-    }
+    };
+    outcome
 
     machine copy_members(
         source: @[|ft|::FactSubjectIdentity],
@@ -488,15 +505,16 @@ machine ledger_push_multi_subject(
         dst_cnt: @mutable u64
     )
         requires position <= source.length
-        terminates by source.length - position {
-        transition position < source.length && $dst_cnt < destination.length {
+        terminates by source.length - position
+    {
+        match position < source.length && $dst_cnt < destination.length {
             true -> {
                 destination[$dst_cnt] = source[position];
                 $dst_cnt = $dst_cnt + 1u64;
                 copy_members(source, position + 1u64, destination, dst_cnt)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -507,7 +525,7 @@ machine lookup_parameter_range_opt(
     value_id: u64
 ) -> |vr|::OptValueRange {
     let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_rows, machine_id);
-    match m_idx < machine_rows.length && m_idx < ranges.count {
+    let outcome: |vr|::OptValueRange = match m_idx < machine_rows.length && m_idx < ranges.count {
         true -> |vr|::machine_ranges_parameter(@machine_rows[m_idx].ranges, value_id),
         false -> |vr|::OptValueRange {
                 some: false,
@@ -516,7 +534,8 @@ machine lookup_parameter_range_opt(
                     max: |vr|::i128_from_u64(0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_return_range_opt(
@@ -525,7 +544,7 @@ machine lookup_return_range_opt(
     machine_id: u64
 ) -> |vr|::OptValueRange {
     let m_idx: u64 = |vr|::proved_ranges_find_machine_idx(ranges, machine_rows, machine_id);
-    match m_idx < machine_rows.length && m_idx < ranges.count && machine_rows[m_idx].ranges.has_return_range {
+    let outcome: |vr|::OptValueRange = match m_idx < machine_rows.length && m_idx < ranges.count && machine_rows[m_idx].ranges.has_return_range {
         true -> |vr|::OptValueRange { some: true, value: machine_rows[m_idx].ranges.return_range },
         false -> |vr|::OptValueRange {
                 some: false,
@@ -534,7 +553,8 @@ machine lookup_return_range_opt(
                     max: |vr|::i128_from_u64(0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_parameter_order(
@@ -552,7 +572,7 @@ machine lookup_parameter_order(
         false -> left_value_id
     };
     let raw: |vr|::ValueOrder = scan(orders, machine_id, canonical_left, canonical_right, 0u64);
-    match raw.bits == 0u8 || left_value_id <= right_value_id {
+    transition raw.bits == 0u8 || left_value_id <= right_value_id {
         true -> raw,
         false -> |vr|::value_order_reversed(raw)
     }
@@ -565,8 +585,9 @@ machine lookup_parameter_order(
         position: u64
     ) -> |vr|::ValueOrder
         requires position <= array.length
-        terminates by array.length - position {
-        transition position < array.length {
+        terminates by array.length - position
+    {
+        let outcome: |vr|::ValueOrder = match position < array.length {
             true -> {
                 let item: |vr|::ParameterOrder = array[position];
                 let item_l: u64 = match item.left_value_id <= item.right_value_id {
@@ -587,7 +608,8 @@ machine lookup_parameter_order(
                 }
             },
             false -> |vr|::ValueOrder { bits: |vr|::VALUE_ORDER_NONE }
-        }
+        };
+        outcome
     }
 }
 
@@ -596,7 +618,7 @@ machine find_downstream_sealed_index_order(
     target: |vr|::SealedIndexOrder
 ) -> u64 {
     let span: |ft_core|::TableIndexSpan = |ft_table|::sealed_index_orders_span(downstream_orders, target.machine_id);
-    match span.start <= downstream_orders.length && span.count <= downstream_orders.length - span.start {
+    let outcome: u64 = match span.start <= downstream_orders.length && span.count <= downstream_orders.length - span.start {
         true -> {
             let exact: u64 = bsearch_exact(downstream_orders, target, span.start, span.count);
             match exact < downstream_orders.length {
@@ -612,7 +634,8 @@ machine find_downstream_sealed_index_order(
             }
         },
         false -> downstream_orders.length
-    }
+    };
+    outcome
 
     machine bsearch_exact(
         array: @[|vr|::SealedIndexOrder],
@@ -621,8 +644,9 @@ machine find_downstream_sealed_index_order(
         span: u64
     ) -> u64
         requires low <= array.length && span <= array.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -643,7 +667,8 @@ machine find_downstream_sealed_index_order(
                 }
             },
             false -> array.length
-        }
+        };
+        outcome
     }
 
     machine lower_bound_op_ob(
@@ -655,8 +680,9 @@ machine find_downstream_sealed_index_order(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -674,7 +700,8 @@ machine find_downstream_sealed_index_order(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -683,7 +710,7 @@ machine find_downstream_entry_range(
     row: |ft_core|::EntryContractRangeProvenance
 ) -> u64 {
     let span: |ft_core|::TableIndexSpan = |ft_table|::entry_range_provenance_span(downstream_rows, row.machine_id, row.value_id);
-    match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
+    let outcome: u64 = match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
             let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
@@ -709,7 +736,8 @@ machine find_downstream_entry_range(
             }
         },
         false -> downstream_rows.length
-    }
+    };
+    outcome
 
     machine bsearch_exact(
         array: @[|ft_core|::EntryContractRangeProvenance],
@@ -718,8 +746,9 @@ machine find_downstream_entry_range(
         span: u64
     ) -> u64
         requires low <= array.length && span <= array.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -740,7 +769,8 @@ machine find_downstream_entry_range(
                 }
             },
             false -> array.length
-        }
+        };
+        outcome
     }
 
     machine cmp_digest_key(
@@ -748,7 +778,7 @@ machine find_downstream_entry_range(
         target: |ft_core|::EntryContractRangeProvenance
     ) -> i8 {
         let c_cmp: i8 = |ft_core|::compare_u64(count.contract_id, target.contract_id);
-        match c_cmp != 0i8 {
+        let outcome: i8 = match c_cmp != 0i8 {
             true -> c_cmp,
             false -> {
                 let o_cmp: i8 = |ft_core|::compare_clause_origin(count.clause_origin, target.clause_origin);
@@ -757,7 +787,8 @@ machine find_downstream_entry_range(
                     false -> |ft_core|::compare_bytes(@count.clause_digest[..], @target.clause_digest[..])
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound_digest(
@@ -768,8 +799,9 @@ machine find_downstream_entry_range(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -785,7 +817,8 @@ machine find_downstream_entry_range(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine lower_bound_origin(
@@ -796,8 +829,9 @@ machine find_downstream_entry_range(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -815,7 +849,8 @@ machine find_downstream_entry_range(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -824,7 +859,7 @@ machine find_downstream_entry_order(
     row: |ft_core|::EntryContractOrderProvenance
 ) -> u64 {
     let span: |ft_core|::TableIndexSpan = |ft_table|::entry_order_provenance_span(downstream_rows, row.machine_id, row.left_value_id, row.right_value_id);
-    match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
+    let outcome: u64 = match span.start <= downstream_rows.length && span.count <= downstream_rows.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
             let exact: u64 = bsearch_exact(downstream_rows, row, span.start, span.count);
@@ -850,7 +885,8 @@ machine find_downstream_entry_order(
             }
         },
         false -> downstream_rows.length
-    }
+    };
+    outcome
 
     machine bsearch_exact(
         array: @[|ft_core|::EntryContractOrderProvenance],
@@ -859,8 +895,9 @@ machine find_downstream_entry_order(
         span: u64
     ) -> u64
         requires low <= array.length && span <= array.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -881,7 +918,8 @@ machine find_downstream_entry_order(
                 }
             },
             false -> array.length
-        }
+        };
+        outcome
     }
 
     machine cmp_digest_key(
@@ -889,7 +927,7 @@ machine find_downstream_entry_order(
         target: |ft_core|::EntryContractOrderProvenance
     ) -> i8 {
         let c_cmp: i8 = |ft_core|::compare_u64(count.contract_id, target.contract_id);
-        match c_cmp != 0i8 {
+        let outcome: i8 = match c_cmp != 0i8 {
             true -> c_cmp,
             false -> {
                 let o_cmp: i8 = |ft_core|::compare_clause_origin(count.clause_origin, target.clause_origin);
@@ -898,7 +936,8 @@ machine find_downstream_entry_order(
                     false -> |ft_core|::compare_bytes(@count.clause_digest[..], @target.clause_digest[..])
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound_digest(
@@ -909,8 +948,9 @@ machine find_downstream_entry_order(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -926,7 +966,8 @@ machine find_downstream_entry_order(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine lower_bound_origin(
@@ -937,8 +978,9 @@ machine find_downstream_entry_order(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -956,7 +998,8 @@ machine find_downstream_entry_order(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -965,7 +1008,7 @@ machine find_downstream_sealed_site_fact(
     site_fact: |ft_core|::SealedSiteFact
 ) -> u64 {
     let span: |ft_core|::TableIndexSpan = |ft_table|::sealed_site_facts_span(downstream_facts, site_fact.machine_id);
-    match span.start <= downstream_facts.length && span.count <= downstream_facts.length - span.start {
+    let outcome: u64 = match span.start <= downstream_facts.length && span.count <= downstream_facts.length - span.start {
         true -> {
             let end: u64 = span.start + span.count;
             let exact: u64 = bsearch_exact(downstream_facts, site_fact, span.start, span.count);
@@ -982,7 +1025,8 @@ machine find_downstream_sealed_site_fact(
             }
         },
         false -> downstream_facts.length
-    }
+    };
+    outcome
 
     machine bsearch_exact(
         array: @[|ft_core|::SealedSiteFact],
@@ -991,8 +1035,9 @@ machine find_downstream_sealed_site_fact(
         span: u64
     ) -> u64
         requires low <= array.length && span <= array.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1013,7 +1058,8 @@ machine find_downstream_sealed_site_fact(
                 }
             },
             false -> array.length
-        }
+        };
+        outcome
     }
 
     machine lower_bound_owner_ob(
@@ -1024,8 +1070,9 @@ machine find_downstream_sealed_site_fact(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1043,7 +1090,8 @@ machine find_downstream_sealed_site_fact(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1288,7 +1336,7 @@ public machine account_proved_value_ranges_boundary(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine account_params_loop(
@@ -1308,14 +1356,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires p_limit <= |vr|::VR_MAX_PARAMS && p_idx <= p_limit
-        terminates by p_limit - p_idx {
-        transition p_idx < p_limit {
+        terminates by p_limit - p_idx
+    {
+        match p_idx < p_limit {
             true -> {
                 account_one_param(enc, machine_id, m_ranges.params[p_idx], down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_params_loop(enc, machine_id, m_ranges, p_limit, p_idx + 1u64, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_machine_return(
@@ -1389,7 +1438,7 @@ public machine account_proved_value_ranges_boundary(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine account_machines_loop(
@@ -1409,8 +1458,9 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires m_limit <= up_rows.length && m_idx <= m_limit
-        terminates by m_limit - m_idx {
-        transition m_idx < m_limit {
+        terminates by m_limit - m_idx
+    {
+        match m_idx < m_limit {
             true -> {
                 let row: |vr|::MachineRangesRow = up_rows[m_idx];
                 let p_limit: u64 = match row.ranges.param_count <= |vr|::VR_MAX_PARAMS {
@@ -1425,7 +1475,7 @@ public machine account_proved_value_ranges_boundary(
                 account_machines_loop(enc, up_ranges, up_rows, m_limit, m_idx + 1u64, down_ranges, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_param_order(
@@ -1508,7 +1558,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine account_param_orders_loop(
@@ -1527,14 +1577,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires order_index <= up_orders.length
-        terminates by up_orders.length - order_index {
-        transition order_index < up_orders.length {
+        terminates by up_orders.length - order_index
+    {
+        match order_index < up_orders.length {
             true -> {
                 account_one_param_order(enc, up_orders[order_index], down_orders, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
                 account_param_orders_loop(enc, up_orders, order_index + 1u64, down_orders, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_sealed_index_order(
@@ -1598,7 +1649,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine account_sealed_index_orders_loop(
@@ -1614,14 +1665,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires order_index <= up_orders.length
-        terminates by up_orders.length - order_index {
-        transition order_index < up_orders.length {
+        terminates by up_orders.length - order_index
+    {
+        match order_index < up_orders.length {
             true -> {
                 account_one_sealed_index_order(up_orders[order_index], down_orders, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_sealed_index_orders_loop(up_orders, order_index + 1u64, down_orders, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_entry_range(
@@ -1700,7 +1752,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine account_entry_ranges_loop(
@@ -1717,14 +1769,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires row_index <= up_rows.length
-        terminates by up_rows.length - row_index {
-        transition row_index < up_rows.length {
+        terminates by up_rows.length - row_index
+    {
+        match row_index < up_rows.length {
             true -> {
                 account_one_entry_range(enc, up_rows[row_index], down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_entry_ranges_loop(enc, up_rows, row_index + 1u64, down_rows, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_entry_order(
@@ -1815,7 +1868,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine account_entry_orders_loop(
@@ -1834,14 +1887,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires row_index <= up_rows.length
-        terminates by up_rows.length - row_index {
-        transition row_index < up_rows.length {
+        terminates by up_rows.length - row_index
+    {
+        match row_index < up_rows.length {
             true -> {
                 account_one_entry_order(enc, up_rows[row_index], down_rows, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf);
                 account_entry_orders_loop(enc, up_rows, row_index + 1u64, down_rows, right, obs_mask, f_out, f_cnt, m_out, m_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_sealed_site(
@@ -1908,7 +1962,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine account_sealed_sites_loop(
@@ -1925,14 +1979,15 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires site_index <= up_facts.length
-        terminates by up_facts.length - site_index {
-        transition site_index < up_facts.length {
+        terminates by up_facts.length - site_index
+    {
+        match site_index < up_facts.length {
             true -> {
                 account_one_sealed_site(enc, up_facts[site_index], down_facts, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf);
                 account_sealed_sites_loop(enc, up_facts, site_index + 1u64, down_facts, right, obs_mask, f_out, f_cnt, u_out, u_cnt, ovf)
             },
             false -> {}
-        }
+        };
     }
 
     machine account_zero_proof_subjects(
@@ -1952,8 +2007,9 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires subj_index <= up_subjects.length
-        terminates by up_subjects.length - subj_index {
-        transition subj_index < up_subjects.length {
+        terminates by up_subjects.length - subj_index
+    {
+        match subj_index < up_subjects.length {
             true -> {
                 let subj: |ft|::FactSubjectIdentity = up_subjects[subj_index];
                 $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_OPERATION_SAFETY_OBLIGATION);
@@ -2030,7 +2086,7 @@ public machine account_proved_value_ranges_boundary(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_carrier_proof(
@@ -2148,7 +2204,7 @@ public machine account_proved_value_ranges_boundary(
                     |ft|::disposition_unexplained_loss()
                 );
             }
-        }
+        };
     }
 
     machine compute_observed_carrier_subject(
@@ -2165,7 +2221,7 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     ) -> |ft|::FactSubjectIdentity {
         let has_cand_bound: bool8 = candidate.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (candidate.subject_index as u64) < down_subjects.length;
-        match has_bound_up {
+        let outcome: |ft|::FactSubjectIdentity = match has_bound_up {
             true ->
                 match has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) && preserves_all_subjects {
                     true -> bound_up,
@@ -2215,7 +2271,8 @@ public machine account_proved_value_ranges_boundary(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine account_carrier_proofs_loop(
@@ -2240,8 +2297,9 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires proof_index <= up_proofs.length
-        terminates by up_proofs.length - proof_index {
-        transition proof_index < up_proofs.length {
+        terminates by up_proofs.length - proof_index
+    {
+        match proof_index < up_proofs.length {
             true -> {
                 account_one_carrier_proof(
                     enc,
@@ -2286,7 +2344,7 @@ public machine account_proved_value_ranges_boundary(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine account_one_carrier_entry(
@@ -2412,7 +2470,7 @@ public machine account_proved_value_ranges_boundary(
             false -> {
                 $ovf = true;
             }
-        }
+        };
     }
 
     machine account_carriers_loop(
@@ -2435,8 +2493,9 @@ public machine account_proved_value_ranges_boundary(
         ovf: @mutable bool8
     )
         requires entry_index <= up_entries.length
-        terminates by up_entries.length - entry_index {
-        transition entry_index < up_entries.length {
+        terminates by up_entries.length - entry_index
+    {
+        match entry_index < up_entries.length {
             true -> {
                 account_one_carrier_entry(
                     enc,
@@ -2477,7 +2536,7 @@ public machine account_proved_value_ranges_boundary(
                 )
             },
             false -> {}
-        }
+        };
     }
 }
 

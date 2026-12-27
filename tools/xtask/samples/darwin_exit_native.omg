@@ -261,14 +261,15 @@ machine read_darwin_errno(
 ) -> i32
     reaches none {
     let ptr_addr: u64 = DarwinSignalLibc::errno_ptr();
-    transition ptr_addr == 0u64 {
+    let outcome: i32 = match ptr_addr == 0u64 {
         true -> 0i32,
         false -> {
             mutable errno_bytes: [u8; 4];
             _ = DarwinSignalLibc::copy_errno(@mutable errno_bytes, ptr_addr, 4u64);
             read_i32_le(@errno_bytes[..], 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine read_i32_le(
@@ -336,7 +337,7 @@ public DarwinSigchldHandler satisfies DarwinSigchldCallback {
         reaches none {
         let _ignored_signal_number: i32 = signal_number;
         let _ignored_context: u64 = context_address;
-        transition siginfo_address == 0u64 {
+        match siginfo_address == 0u64 {
             true -> {},
             false -> {
                 mutable current_stack: [u8; 24];
@@ -352,7 +353,7 @@ public DarwinSigchldHandler satisfies DarwinSigchldCallback {
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -383,10 +384,11 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |host_io|::create_new_file_exact(record_path, "") {
+        let outcome: bool8 = match blocks? |host_io|::create_new_file_exact(record_path, "") {
             false -> false,
             true -> blocks? run_observed_child(executable_path, record_path)
-        }
+        };
+        outcome
     }
 
     machine run_observed_child(
@@ -402,7 +404,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
             true -> executable_path.length + 1u64,
             false -> executable_path.length
         };
-        transition |page_arena|::open_arena(initial_bytes) {
+        let selected_outcome: bool8 = match |page_arena|::open_arena(initial_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as exe_arena } ->
                 match |page_arena|::arena_push_slice(move exe_arena, executable_path) {
@@ -440,7 +442,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine execute_with_altstack(
@@ -451,7 +454,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         crashes? Trap
         crashes? Abort {
         mutable pipe_fds: [i32; 2];
-        transition DarwinSignalLibc::pipe_create(@mutable pipe_fds) != 0i32 {
+        let selected_outcome: |darwin_exit|::DarwinObserveOutcome = match DarwinSignalLibc::pipe_create(@mutable pipe_fds) != 0i32 {
             true -> |darwin_exit|::DarwinObserveOutcome::Failed,
             false -> {
                 let read_fd: i32 = pipe_fds[0];
@@ -482,7 +485,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine setup_and_wait(
@@ -501,7 +505,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
             true -> -1i32,
             false -> DarwinSignalLibc::fcntl_cmd(read_fd, DARWIN_F_SETFL, (read_flags as i64) | DARWIN_O_NONBLOCK)
         };
-        transition cloexec_read_status != 0i32 || cloexec_write_status != 0i32 || nonblock_status != 0i32 {
+        let outcome: |darwin_exit|::DarwinObserveOutcome = match cloexec_read_status != 0i32 || cloexec_write_status != 0i32 || nonblock_status != 0i32 {
             true -> |darwin_exit|::DarwinObserveOutcome::Failed,
             false -> {
                 let signal_stack_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(signal_stack_run);
@@ -535,7 +539,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine block_fork_and_collect(
@@ -550,7 +555,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
             @mutable blocked_mask,
             DARWIN_SIGCHLD
         ) == 0i32 && DarwinSignalLibc::sigprocmask(DARWIN_SIG_BLOCK, @blocked_mask, @mutable original_mask) == 0i32;
-        transition signal_mask_installed {
+        let selected_outcome: |darwin_exit|::DarwinObserveOutcome = match signal_mask_installed {
             false -> |darwin_exit|::DarwinObserveOutcome::Failed,
             true -> {
                 mutable waiting_mask: u32 = original_mask;
@@ -562,7 +567,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                 _ = DarwinSignalLibc::sigprocmask_restore(DARWIN_SIG_SETMASK, @original_mask, 0u64);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine spawn_and_reap(
@@ -576,7 +582,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         let path_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable cstr_arena.run);
         let path_addr: u64 = DarwinSliceAddressHost::address_of(path_mut);
         let child_pid: i32 = DarwinSignalLibc::fork_child();
-        transition child_pid < 0i32 {
+        let outcome: |darwin_exit|::DarwinObserveOutcome = match child_pid < 0i32 {
             true -> |darwin_exit|::DarwinObserveOutcome::Failed,
             false ->
                 match child_pid == 0i32 {
@@ -594,7 +600,8 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                     },
                     false -> wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask)
                 }
-        }
+        };
+        outcome
     }
 
     machine wait_signal_packet_and_reap(
@@ -606,30 +613,31 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         reaches none {
         mutable packet: [u8; 12];
         let read_bytes: i64 = DarwinSignalLibc::read_packet12(read_fd, @mutable packet, 12u64);
-        transition read_bytes < 0i64 {
-            true -> {
+        mutable packet_code: i32 = 0;
+        mutable packet_status: i32 = 0;
+        let retry: bool8 = match {
+            read_bytes < 0i64 -> {
                 let read_errno: i32 = read_darwin_errno();
                 match read_errno == DARWIN_EAGAIN || read_errno == DARWIN_EINTR {
                     true -> {
                         _ = DarwinSignalLibc::sigsuspend(@waiting_mask);
-                        wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask)
+                        true
                     },
-                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
+                    false -> false
                 }
             },
-            false ->
-                match read_bytes != 12i64 {
-                    true -> |darwin_exit|::DarwinObserveOutcome::Failed,
-                    false -> {
-                        let packet_pid: i32 = read_i32_le(@packet[..], 0u64);
-                        let packet_code: i32 = read_i32_le(@packet[..], 4u64);
-                        let packet_status: i32 = read_i32_le(@packet[..], 8u64);
-                        match packet_pid == child_pid {
-                            false -> wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask),
-                            true -> finish_waitpid(child_pid, packet_code, packet_status)
-                        }
-                    }
-                }
+            read_bytes == 12i64 -> {
+                let packet_pid: i32 = read_i32_le(@packet[..], 0u64);
+                packet_code = read_i32_le(@packet[..], 4u64);
+                packet_status = read_i32_le(@packet[..], 8u64);
+                packet_pid != child_pid
+            },
+            _ -> false
+        };
+        transition {
+            retry -> wait_signal_packet_and_reap(read_fd, child_pid, waiting_mask),
+            read_bytes == 12i64 -> finish_waitpid(child_pid, packet_code, packet_status),
+            _ -> |darwin_exit|::DarwinObserveOutcome::Failed
         }
     }
 
@@ -642,13 +650,14 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
         reaches none {
         mutable wait_status_word: i32 = 0i32;
         let waited: i32 = DarwinSignalLibc::waitpid(child_pid, @mutable wait_status_word, 0i32);
-        transition waited < 0i32 {
-            true ->
-                match read_darwin_errno() == DARWIN_EINTR {
-                    true -> finish_waitpid(child_pid, si_code, si_status),
-                    false -> |darwin_exit|::DarwinObserveOutcome::Failed
-                },
-            false -> reconcile_status(wait_status_word, si_code, si_status)
+        let retry: bool8 = match waited < 0i32 {
+            true -> read_darwin_errno() == DARWIN_EINTR,
+            false -> false
+        };
+        transition {
+            retry -> finish_waitpid(child_pid, si_code, si_status),
+            waited < 0i32 -> |darwin_exit|::DarwinObserveOutcome::Failed,
+            _ -> reconcile_status(wait_status_word, si_code, si_status)
         }
     }
 
@@ -659,7 +668,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
     ) -> |darwin_exit|::DarwinObserveOutcome
         reaches none {
         let term_signal: i32 = wait_status & 127i32;
-        transition term_signal == 0i32 {
+        let outcome: |darwin_exit|::DarwinObserveOutcome = match term_signal == 0i32 {
             true -> {
                 let low_byte: i32 = (wait_status >> 8i32) & 255i32;
                 match si_code == DARWIN_CLD_EXITED && low_byte == (si_status & 255i32) {
@@ -672,6 +681,7 @@ public DarwinExitDarwin satisfies |darwin_exit|::DarwinExitHost {
                     true -> |darwin_exit|::DarwinObserveOutcome::Signaled { wait_status: wait_status, signal_number: term_signal },
                     false -> |darwin_exit|::DarwinObserveOutcome::Failed
                 }
-        }
+        };
+        outcome
     }
 }

@@ -301,7 +301,7 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
     let source = r#"
             data Carrier [copy] { total: u64; tag: u64; }
             public machine reading(x: u64) -> u64 ensures result >= 1000u64 {
-                match x >= 1000u64 { true -> x, false -> 1000u64 }
+                transition x >= 1000u64 { true -> x, false -> 1000u64 }
             }
             public machine main(flag: bool8, x: u64) -> u64 {
                 let carrier: Carrier = match flag {
@@ -319,9 +319,10 @@ fn structural_join_snapshots_preserve_branch_local_call_postconditions() {
         "{positive:?}"
     );
     let weak = source.replace(
-            "ensures result >= 1000u64 {\n                match x >= 1000u64 { true -> x, false -> 1000u64 }",
-            "ensures result >= 999u64 {\n                match x >= 999u64 { true -> x, false -> 999u64 }",
+            "ensures result >= 1000u64 {\n                transition x >= 1000u64 { true -> x, false -> 1000u64 }",
+            "ensures result >= 999u64 {\n                transition x >= 999u64 { true -> x, false -> 999u64 }",
         );
+    assert_ne!(weak, source);
     let negative = judged(&weak);
     assert!(
             negative
@@ -627,10 +628,11 @@ fn conjunction_guard_keeps_each_decided_callee_guarantee_across_its_result_join(
             public machine within(x: u64) -> u64
             requires x >= 10u64 && x < 100u64 { x }
             public machine main(x: u64) -> u64 {
-                transition positive(x) && low(x) && high(x) {
+                let outcome: u64 = match positive(x) && low(x) && high(x) {
                     true -> within(x),
                     false -> zero()
-                }
+                };
+                outcome
                 machine zero() -> u64 { 0u64 }
             }
         "#;
@@ -897,7 +899,7 @@ fn inline_match_preserves_interval_bounds_and_boolean_equality_guards() {
                 true -> 2u64,
                 false -> 1u64
             };
-            match prefix.length <= 4u64 && dec <= suffix_len {
+            transition prefix.length <= 4u64 && dec <= suffix_len {
                 true -> comps + same_parity,
                 false -> comps
             }

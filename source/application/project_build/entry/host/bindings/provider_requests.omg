@@ -28,8 +28,9 @@ public machine install(
     index: u64,
     row: @|providers|::Binding
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         row.group_referent != 0 && (!row.targeted || row.option.target || row.option.storage != 0) -> false,
         row.targeted && (row.option.target || (row.option.storage == 0 && row.group_referent == 0)) -> false,
         row.option.target && row.option.storage == 0 -> false,
@@ -43,7 +44,8 @@ public machine install(
             };
             |tickets|::install_provider(host, buffers, site(row.prepare), site(row.select), index, form)
         }
-    }
+    };
+    outcome
 }
 
 // A settings argument borrows an issued whole record. An option instead
@@ -55,14 +57,14 @@ public machine arguments(
     let call: |requests|::Pending = vm.waiting.call;
     let value: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
     let invalid: |tickets|::Arguments = |tickets|::Arguments::Invalid;
-    transition {
+    let outcome: |tickets|::Arguments = match {
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.result_place != 0 || call.result_type != 0 -> invalid,
         call.site.boundary_id != row.select.boundary_id || call.site.machine_id != row.select.machine_id || call.site.operation_id != row.select.operation_id ->
             invalid,
         call.receiver_root == 0 || call.receiver_root > vm.next_root_id || call.scalar_count == 0 || !|binding|::unsigned(value) -> invalid,
         row.group_referent != 0 -> {
             let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
-            transition {
+            match {
                 !row.targeted || row.option.target || row.option.storage != 0 || call.scalar_count != 2 || call.structural_count != 1 -> invalid,
                 call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_scalar != 0 -> invalid,
                 !|binding|::unsigned(|storage|::tmp_scalar_at(vm, 1).val) || loan.type_id != row.group_referent -> invalid,
@@ -83,12 +85,12 @@ public machine arguments(
         call.structural_count != 1 || (!row.targeted && call.scalar_count != 1) || (row.targeted && call.scalar_count != 2) -> invalid,
         _ -> {
             let home: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
-            transition {
+            match {
                 home.kind != |storage|::PLACE_HOME || home.access != |tags|::ACCESS_OWNED || home.path.len != 0 -> invalid,
                 home.root_id == 0 || home.root_id == call.receiver_root || home.root_id > vm.next_root_id || home.type_id != row.option.storage -> invalid,
                 _ -> {
                     let active: |storage|::CaseLookupResult = |storage|::case_get(vm, home.root_id, home.path);
-                    transition active.found {
+                    match active.found {
                         false -> invalid,
                         true ->
                             match |options|::read(@row.option, home.type_id, active.case_id) {
@@ -113,5 +115,6 @@ public machine arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -101,12 +101,13 @@ public machine resolve_operation_origin(
         span: u64
     ) -> ResolvedPair
         requires low <= rows.length && span <= rows.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: ResolvedPair = match span > 0u64 {
             false -> ResolvedPair { origin_machine: owner_machine, origin_id: operation },
             true -> {
                 let half: u64 = (span - 1u64) / 2u64;
-                transition half <= span - 1u64 && half <= rows.length - low {
+                match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: operation },
                     true -> {
                         let mid: u64 = low + half;
@@ -125,7 +126,8 @@ public machine resolve_operation_origin(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -135,7 +137,8 @@ public machine resolve_operation_origin_unsorted(
     owner_machine: u64,
     operation: u64
 ) -> ResolvedPair
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     scan_loop(rows, count, owner_machine, operation, 0u64)
 
     machine scan_loop(
@@ -146,8 +149,9 @@ public machine resolve_operation_origin_unsorted(
         index: u64
     ) -> ResolvedPair
         requires count <= rows.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ResolvedPair = match index < count {
             false -> ResolvedPair { origin_machine: owner_machine, origin_id: operation },
             true ->
                 match rows[index].operation == operation {
@@ -157,7 +161,8 @@ public machine resolve_operation_origin_unsorted(
                         },
                     false -> scan_loop(rows, count, owner_machine, operation, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -177,12 +182,13 @@ public machine resolve_edge_origin(
         span: u64
     ) -> ResolvedPair
         requires low <= rows.length && span <= rows.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: ResolvedPair = match span > 0u64 {
             false -> ResolvedPair { origin_machine: owner_machine, origin_id: edge },
             true -> {
                 let half: u64 = (span - 1u64) / 2u64;
-                transition half <= span - 1u64 && half <= rows.length - low {
+                match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: edge },
                     true -> {
                         let mid: u64 = low + half;
@@ -201,7 +207,8 @@ public machine resolve_edge_origin(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -221,12 +228,13 @@ public machine resolve_block_origin(
         span: u64
     ) -> ResolvedPair
         requires low <= rows.length && span <= rows.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: ResolvedPair = match span > 0u64 {
             false -> ResolvedPair { origin_machine: owner_machine, origin_id: block },
             true -> {
                 let half: u64 = (span - 1u64) / 2u64;
-                transition half <= span - 1u64 && half <= rows.length - low {
+                match half <= span - 1u64 && half <= rows.length - low {
                     false -> ResolvedPair { origin_machine: owner_machine, origin_id: block },
                     true -> {
                         let mid: u64 = low + half;
@@ -245,7 +253,8 @@ public machine resolve_block_origin(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -270,8 +279,9 @@ public machine resolve_obligation_origin(
         span: u64
     ) -> ResolvedObligation
         requires low <= obligation_rows.length && span <= obligation_rows.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: ResolvedObligation = match span > 0u64 {
             false -> {
                 let op_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
                 ResolvedObligation {
@@ -282,7 +292,7 @@ public machine resolve_obligation_origin(
             },
             true -> {
                 let half: u64 = (span - 1u64) / 2u64;
-                transition half <= span - 1u64 && half <= obligation_rows.length - low {
+                match half <= span - 1u64 && half <= obligation_rows.length - low {
                     false -> {
                         let op_origin: ResolvedPair = resolve_operation_origin(operation_rows, owner_machine, operation);
                         ResolvedObligation {
@@ -312,7 +322,8 @@ public machine resolve_obligation_origin(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -325,7 +336,8 @@ public machine resolve_obligation_origin_unsorted(
     operation: u64,
     obligation: u64
 ) -> ResolvedObligation
-    requires obligation_count <= obligation_rows.length && operation_count <= operation_rows.length {
+    requires obligation_count <= obligation_rows.length && operation_count <= operation_rows.length
+{
     scan_loop(obligation_rows, obligation_count, operation_rows, operation_count, owner_machine, operation, obligation, 0u64)
 
     machine scan_loop(
@@ -339,8 +351,9 @@ public machine resolve_obligation_origin_unsorted(
         index: u64
     ) -> ResolvedObligation
         requires obligation_count <= obligation_rows.length && operation_count <= operation_rows.length && index <= obligation_count
-        terminates by obligation_count - index {
-        transition index < obligation_count {
+        terminates by obligation_count - index
+    {
+        let outcome: ResolvedObligation = match index < obligation_count {
             false -> {
                 let op_origin: ResolvedPair = resolve_operation_origin_unsorted(operation_rows, operation_count, owner_machine, operation);
                 ResolvedObligation {
@@ -361,7 +374,8 @@ public machine resolve_obligation_origin_unsorted(
                     false -> scan_loop(obligation_rows, obligation_count, operation_rows, operation_count, owner_machine, operation, obligation, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -370,13 +384,14 @@ public machine sort_inlined_operation_origins(
     rows: @mutable [InlinedOperationOrigin],
     count: u64
 )
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             outer(rows, count, 1u64);
         }
-    }
+    };
 
     machine shift_insert(
         rows: @mutable [InlinedOperationOrigin],
@@ -384,8 +399,9 @@ public machine sort_inlined_operation_origins(
         entry: InlinedOperationOrigin
     )
         requires pos < rows.length
-        terminates by pos {
-        transition pos == 0u64 {
+        terminates by pos
+    {
+        match pos == 0u64 {
             true -> {
                 rows[0u64] = entry;
             },
@@ -401,7 +417,7 @@ public machine sort_inlined_operation_origins(
                     }
                 }
             }
-        }
+        };
     }
 
     machine outer(
@@ -410,15 +426,16 @@ public machine sort_inlined_operation_origins(
         index: u64
     )
         requires count <= rows.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: InlinedOperationOrigin = rows[index];
                 shift_insert(rows, index, entry);
                 outer(rows, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -431,11 +448,12 @@ machine paths_equal(
     offset: u64
 ) -> bool8
     requires left_len == right_len && offset <= left_len
-    terminates by left_len - offset {
-    transition offset < left_len {
+    terminates by left_len - offset
+{
+    let outcome: bool8 = match offset < left_len {
         false -> true,
         true -> {
-            transition left_start <= segments.length && offset < segments.length - left_start && right_start <= segments.length && offset < segments.length - right_start {
+            match left_start <= segments.length && offset < segments.length - left_start && right_start <= segments.length && offset < segments.length - right_start {
                 false -> false,
                 true -> {
                     let left_seg: |compat|::StructuralPathSegmentDesc = segments[left_start + offset];
@@ -447,7 +465,8 @@ machine paths_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_existing_copy_place(
@@ -461,8 +480,9 @@ machine find_existing_copy_place(
     index: u64
 ) -> u64
     requires copy_count <= copies.length && index <= copy_count
-    terminates by copy_count - index {
-    transition index < copy_count {
+    terminates by copy_count - index
+{
+    let outcome: u64 = match index < copy_count {
         false -> |compat|::NO_PLACE,
         true -> {
             let existing: MaterializedCopyPlan = copies[index];
@@ -476,7 +496,8 @@ machine find_existing_copy_place(
                 false -> find_existing_copy_place(copies, copy_count, segments, structural_type_id, source_place, path_start, path_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_place(
@@ -486,15 +507,17 @@ machine contains_place(
     index: u64
 ) -> bool8
     requires count <= places.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match places[index] == needle {
                 true -> true,
                 false -> contains_place(places, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Plans deduplicated `StructuralLeafCopy` operations and `InlinedOperationOrigin`
@@ -515,7 +538,8 @@ public machine emit_materialized_shared_borrow_copies(
     out_origins: @mutable [InlinedOperationOrigin],
     origin_write_start: u64
 ) -> MaterializedCopyEmitResult
-    requires materialized_count <= materialized_params.length && origin_write_start <= out_origins.length {
+    requires materialized_count <= materialized_params.length && origin_write_start <= out_origins.length
+{
     let call_origin: ResolvedPair = resolve_operation_origin(caller_op_origins, caller_machine, call_site_op);
     let pair_count: u64 = match params.length < args.length {
         true -> params.length,
@@ -565,8 +589,9 @@ public machine emit_materialized_shared_borrow_copies(
             && copy_count <= out_copies.length
             && binding_count <= out_bindings.length
             && origin_count <= out_origins.length
-        terminates by pair_count - index {
-        transition index < pair_count {
+        terminates by pair_count - index
+    {
+        let outcome: MaterializedCopyEmitResult = match index < pair_count {
             false ->
                 MaterializedCopyEmitResult {
                     ok: true,
@@ -610,9 +635,9 @@ public machine emit_materialized_shared_borrow_copies(
                             arg.path_len,
                             0u64
                         );
-                        transition existing_place != |compat|::NO_PLACE {
+                        match existing_place != |compat|::NO_PLACE {
                             true -> {
-                                transition binding_count < out_bindings.length {
+                                match binding_count < out_bindings.length {
                                     false ->
                                         MaterializedCopyEmitResult {
                                             ok: false,
@@ -646,7 +671,7 @@ public machine emit_materialized_shared_borrow_copies(
                                 }
                             },
                             false -> {
-                                transition copy_count < out_copies.length && binding_count < out_bindings.length && origin_count < out_origins.length
+                                match copy_count < out_copies.length && binding_count < out_bindings.length && origin_count < out_origins.length
                                         && next_op_id < 18446744073709551615u64 && next_place_id < 18446744073709551615u64 {
                                     false ->
                                         MaterializedCopyEmitResult {
@@ -699,7 +724,8 @@ public machine emit_materialized_shared_borrow_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -724,14 +750,15 @@ public machine fold_impossible_cpu_feature_probe(
 ) -> ProbeFoldResult {
     let is_x86_feature: bool8 = feature_tag == PROBE_FEATURE_X86_AVX2 || feature_tag == PROBE_FEATURE_X86_SSSE3 || feature_tag == PROBE_FEATURE_X86_AES_PCLMUL;
     let is_aarch64_feature: bool8 = feature_tag == PROBE_FEATURE_AARCH64_NEON || feature_tag == PROBE_FEATURE_AARCH64_AES;
-    match is_x86_feature && target_arch != PROBE_ARCH_X86_64 {
+    let outcome: ProbeFoldResult = match is_x86_feature && target_arch != PROBE_ARCH_X86_64 {
         true -> ProbeFoldResult { is_impossible: true, folded_value: false },
         false ->
             match is_aarch64_feature && target_arch != PROBE_ARCH_AARCH64 {
                 true -> ProbeFoldResult { is_impossible: true, folded_value: false },
                 false -> ProbeFoldResult { is_impossible: false, folded_value: false }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `inline_site.rs::fold_impossible_cpu_feature_probes` (`a1afd300d` / `#29116`).
@@ -863,7 +890,7 @@ machine unchanged_probe_fold_summary(
 machine valid_probe_op_kind(
     kind: u8
 ) -> bool8 {
-    match {
+    transition {
         kind == PROBE_OP_OTHER -> true,
         kind == PROBE_OP_CPU_FEATURE_PROBE -> true,
         kind == PROBE_OP_BOOL_CONST -> true,
@@ -876,7 +903,7 @@ machine valid_probe_op_kind(
 machine valid_probe_term_kind(
     kind: u8
 ) -> bool8 {
-    match {
+    transition {
         kind == PROBE_TERM_OTHER -> true,
         kind == PROBE_TERM_JUMP -> true,
         kind == PROBE_TERM_CONDITIONAL -> true,
@@ -889,15 +916,17 @@ machine validate_probe_ops(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index >= ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index >= ops.length {
         true -> true,
         false ->
             match valid_probe_op_kind(ops[index].kind) {
                 false -> false,
                 true -> validate_probe_ops(ops, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_probe_bindings(
@@ -905,8 +934,9 @@ machine validate_probe_bindings(
     index: u64
 ) -> bool8
     requires index <= bindings.length
-    terminates by bindings.length - index {
-    transition index >= bindings.length {
+    terminates by bindings.length - index
+{
+    let outcome: bool8 = match index >= bindings.length {
         true -> true,
         false -> {
             let slot: u8 = bindings[index].edge_slot;
@@ -915,7 +945,8 @@ machine validate_probe_bindings(
                 true -> validate_probe_bindings(bindings, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_probe_blocks(
@@ -928,8 +959,9 @@ machine validate_probe_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> true,
         false -> {
             let block: ProbeFoldBlockDesc = blocks[index];
@@ -943,7 +975,8 @@ machine validate_probe_blocks(
                 true -> validate_probe_blocks(blocks, ops_len, bindings_len, struct_params_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_probe_blocks(
@@ -953,14 +986,15 @@ machine copy_probe_blocks(
     index: u64
 )
     requires count <= source.length && count <= dest.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             dest[index] = source[index];
             copy_probe_blocks(source, dest, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_probe_ops(
@@ -970,14 +1004,15 @@ machine copy_probe_ops(
     index: u64
 )
     requires count <= source.length && count <= dest.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             dest[index] = source[index];
             copy_probe_ops(source, dest, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_probe_bool8(
@@ -987,14 +1022,15 @@ machine fill_probe_bool8(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             buffer[index] = value;
             fill_probe_bool8(buffer, count, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_probe_u64(
@@ -1004,14 +1040,15 @@ machine fill_probe_u64(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             buffer[index] = value;
             fill_probe_u64(buffer, count, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_probe_block_index(
@@ -1024,15 +1061,17 @@ machine find_probe_block_index(
     ensures result <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: u64 = match index >= blocks.length {
         true -> blocks.length,
         false ->
             match blocks[index].block_id == block_id {
                 true -> index,
                 false -> find_probe_block_index(blocks, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_const_bool_index(
@@ -1043,15 +1082,17 @@ machine find_const_bool_index(
 ) -> u64
     requires count <= entries.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false ->
             match entries[index].value_id == value_id {
                 true -> index,
                 false -> find_const_bool_index(entries, count, value_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine insert_const_bool(
@@ -1061,12 +1102,13 @@ machine insert_const_bool(
     value: bool8
 ) -> ConstBoolInsertResult
     requires count <= entries.length
-    ensures result.new_count <= entries.length {
+    ensures result.new_count <= entries.length
+{
     let existing: u64 = find_const_bool_index(@entries[..], count, value_id, 0u64);
-    transition existing < count {
+    let outcome: ConstBoolInsertResult = match existing < count {
         true -> ConstBoolInsertResult { ok: true, inserted: false, new_count: count },
         false -> {
-            transition count < entries.length {
+            match count < entries.length {
                 false -> ConstBoolInsertResult { ok: false, inserted: false, new_count: count },
                 true -> {
                     entries[count] = ProbeConstBoolEntry { value_id: value_id, value: value };
@@ -1074,7 +1116,8 @@ machine insert_const_bool(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_probe_ops_in_block(
@@ -1089,8 +1132,9 @@ machine scan_probe_ops_in_block(
 ) -> ProbeScanResult
     requires op_start <= ops.length && op_len <= ops.length - op_start && offset <= op_len && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
-    terminates by op_len - offset {
-    transition offset >= op_len {
+    terminates by op_len - offset
+{
+    let outcome: ProbeScanResult = match offset >= op_len {
         true -> ProbeScanResult {
                 ok: true,
                 folded_count: folded_count,
@@ -1153,7 +1197,8 @@ machine scan_probe_ops_in_block(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_probes_all_blocks(
@@ -1171,8 +1216,9 @@ machine scan_probes_all_blocks(
     blocks.length && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
     terminates by
-    blocks.length - block_index {
-    transition block_index >= blocks.length {
+    blocks.length - block_index
+{
+    let outcome: ProbeScanResult = match block_index >= blocks.length {
         true -> ProbeScanResult {
                 ok: true,
                 folded_count: folded_count,
@@ -1183,7 +1229,7 @@ machine scan_probes_all_blocks(
                 false -> scan_probes_all_blocks(target_arch, blocks, alive_blocks, ops, block_index + 1u64, const_bools, const_count, folded_count),
                 true -> {
                     let block: ProbeFoldBlockDesc = blocks[block_index];
-                    transition block.op_start <= ops.length && block.op_len <= ops.length - block.op_start {
+                    match block.op_start <= ops.length && block.op_len <= ops.length - block.op_start {
                         false -> ProbeScanResult {
                                 ok: false,
                                 folded_count: folded_count,
@@ -1218,7 +1264,8 @@ machine scan_probes_all_blocks(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine bump_pred_count(
@@ -1227,14 +1274,15 @@ machine bump_pred_count(
     pred_counts: @mutable [u64]
 )
     requires
-    blocks.length <= pred_counts.length {
+    blocks.length <= pred_counts.length
+{
     let target_idx: u64 = find_probe_block_index(blocks, target_id, 0u64);
-    transition target_idx < blocks.length {
+    match target_idx < blocks.length {
         false -> {},
         true -> {
             pred_counts[target_idx] = pred_counts[target_idx] +| 1u64;
         }
-    }
+    };
 }
 
 machine count_probe_predecessors(
@@ -1248,8 +1296,9 @@ machine count_probe_predecessors(
     blocks.length <= pred_counts.length && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> true,
         false ->
             match alive_blocks[index] {
@@ -1271,7 +1320,8 @@ machine count_probe_predecessors(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine propagate_bool_ops_in_block(
@@ -1285,8 +1335,9 @@ machine propagate_bool_ops_in_block(
 ) -> PropagateResult
     requires op_start <= ops.length && op_len <= ops.length - op_start && offset <= op_len && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
-    terminates by op_len - offset {
-    transition offset >= op_len {
+    terminates by op_len - offset
+{
+    let outcome: PropagateResult = match offset >= op_len {
         true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
         false -> {
             let op: ProbeFoldOpDesc = ops[op_start + offset];
@@ -1329,7 +1380,8 @@ machine propagate_bool_ops_in_block(
                 _ -> PropagateResult { ok: false, progressed: progressed, const_count: const_count }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_jump_bindings(
@@ -1344,8 +1396,9 @@ machine propagate_jump_bindings(
 ) -> PropagateResult
     requires binding_start <= bindings.length && binding_len <= bindings.length - binding_start && offset <= binding_len && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
-    terminates by binding_len - offset {
-    transition offset >= binding_len {
+    terminates by binding_len - offset
+{
+    let outcome: PropagateResult = match offset >= binding_len {
         true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
         false -> {
             let binding: ProbeFoldJumpBinding = bindings[binding_start + offset];
@@ -1378,7 +1431,8 @@ machine propagate_jump_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_single_block(
@@ -1393,8 +1447,10 @@ machine propagate_single_block(
 ) -> PropagateResult
     requires
     blocks.length <= pred_counts.length && const_count <= const_bools.length
-    ensures result.const_count <= const_bools.length {
-    transition block.op_start <= ops.length && block.op_len <= ops.length - block.op_start && block.binding_start <= bindings.length && block.binding_len <= bindings.length - block.binding_start {
+    ensures result.const_count <= const_bools.length
+{
+    let outcome: PropagateResult = match block.op_start <= ops.length && block.op_len <= ops.length - block.op_start && block.binding_start <= bindings.length
+            && block.binding_len <= bindings.length - block.binding_start {
         false -> PropagateResult { ok: false, progressed: progressed, const_count: const_count },
         true -> {
             let op_res: PropagateResult = propagate_bool_ops_in_block(ops, block.op_start, block.op_len, 0u64, const_bools, const_count, progressed);
@@ -1416,7 +1472,8 @@ machine propagate_single_block(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_all_blocks_once(
@@ -1436,8 +1493,9 @@ machine propagate_all_blocks_once(
     blocks.length && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
     terminates by
-    blocks.length - block_index {
-    transition block_index >= blocks.length {
+    blocks.length - block_index
+{
+    let outcome: PropagateResult = match block_index >= blocks.length {
         true -> PropagateResult { ok: true, progressed: progressed, const_count: const_count },
         false ->
             match alive_blocks[block_index] {
@@ -1470,7 +1528,8 @@ machine propagate_all_blocks_once(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine propagate_inner_fixpoint(
@@ -1488,8 +1547,9 @@ machine propagate_inner_fixpoint(
     blocks.length <= alive_blocks.length &&
     blocks.length <= pred_counts.length && const_count <= const_bools.length
     ensures result.const_count <= const_bools.length
-    terminates by remaining_iters {
-    transition remaining_iters == 0u64 {
+    terminates by remaining_iters
+{
+    let outcome: PropagateResult = match remaining_iters == 0u64 {
         true -> PropagateResult {
                 ok: true,
                 progressed: any_progressed,
@@ -1521,7 +1581,8 @@ machine propagate_inner_fixpoint(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fold_constant_conditionals(
@@ -1536,8 +1597,9 @@ machine fold_constant_conditionals(
     blocks.length <= alive_blocks.length && const_count <= const_bools.length && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: FoldBranchResult = match index >= blocks.length {
         true -> FoldBranchResult { ok: true, folded_count: folded_count },
         false ->
             match alive_blocks[index] {
@@ -1584,7 +1646,8 @@ machine fold_constant_conditionals(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine enqueue_block_if_unseen(
@@ -1599,15 +1662,16 @@ machine enqueue_block_if_unseen(
     blocks.length <= alive_blocks.length &&
     blocks.length <= reachable.length &&
     blocks.length <= worklist.length && worklist_len <= worklist.length
-    ensures result.new_worklist_len <= worklist.length {
+    ensures result.new_worklist_len <= worklist.length
+{
     let target_idx: u64 = find_probe_block_index(blocks, target_id, 0u64);
-    transition target_idx < blocks.length {
+    let outcome: ProbeReachResult = match target_idx < blocks.length {
         false -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
         true ->
             match alive_blocks[target_idx] && !reachable[target_idx] {
                 false -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
                 true -> {
-                    transition worklist_len < worklist.length {
+                    match worklist_len < worklist.length {
                         false -> ProbeReachResult { ok: false, new_worklist_len: worklist_len },
                         true -> {
                             reachable[target_idx] = true;
@@ -1617,7 +1681,8 @@ machine enqueue_block_if_unseen(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine seed_entry_blocks(
@@ -1635,14 +1700,15 @@ machine seed_entry_blocks(
     blocks.length && worklist_len <= worklist.length
     ensures result.new_worklist_len <= worklist.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: ProbeReachResult = match index >= blocks.length {
         true -> ProbeReachResult { ok: true, new_worklist_len: worklist_len },
         false ->
             match alive_blocks[index] && blocks[index].is_entry && !reachable[index] {
                 false -> seed_entry_blocks(blocks, alive_blocks, index + 1u64, reachable, worklist, worklist_len),
                 true -> {
-                    transition worklist_len < worklist.length {
+                    match worklist_len < worklist.length {
                         false -> ProbeReachResult { ok: false, new_worklist_len: worklist_len },
                         true -> {
                             reachable[index] = true;
@@ -1652,7 +1718,8 @@ machine seed_entry_blocks(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine enqueue_block_successors(
@@ -1667,8 +1734,9 @@ machine enqueue_block_successors(
     blocks.length <= alive_blocks.length &&
     blocks.length <= reachable.length &&
     blocks.length <= worklist.length && popped_len <= worklist.length
-    ensures result.new_worklist_len <= worklist.length {
-    match {
+    ensures result.new_worklist_len <= worklist.length
+{
+    let outcome: ProbeReachResult = match {
         block.terminator_kind == PROBE_TERM_JUMP -> enqueue_block_if_unseen(blocks, alive_blocks, block.when_true_target, reachable, worklist, popped_len),
         block.terminator_kind == PROBE_TERM_CONDITIONAL -> {
             let true_res: ProbeReachResult = enqueue_block_if_unseen(blocks, alive_blocks, block.when_true_target, reachable, worklist, popped_len);
@@ -1679,7 +1747,8 @@ machine enqueue_block_successors(
         },
         block.terminator_kind == PROBE_TERM_OTHER -> ProbeReachResult { ok: true, new_worklist_len: popped_len },
         _ -> ProbeReachResult { ok: false, new_worklist_len: popped_len }
-    }
+    };
+    outcome
 }
 
 machine walk_reachable_blocks(
@@ -1696,16 +1765,17 @@ machine walk_reachable_blocks(
     blocks.length <= worklist.length && worklist_len <= worklist.length && pops_done <=
     blocks.length
     terminates by
-    blocks.length - pops_done {
-    transition worklist_len == 0u64 {
+    blocks.length - pops_done
+{
+    let outcome: bool8 = match worklist_len == 0u64 {
         true -> true,
         false -> {
-            transition pops_done >= blocks.length {
+            match pops_done >= blocks.length {
                 true -> false,
                 false -> {
                     let popped_len: u64 = worklist_len - 1u64;
                     let block_index: u64 = worklist[popped_len];
-                    transition block_index < blocks.length {
+                    match block_index < blocks.length {
                         false -> false,
                         true -> {
                             let res: ProbeReachResult = enqueue_block_successors(blocks, alive_blocks, blocks[block_index], reachable, worklist, popped_len);
@@ -1718,7 +1788,8 @@ machine walk_reachable_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_claim_place(
@@ -1727,15 +1798,17 @@ machine contains_claim_place(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    transition index >= claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index >= claims.length {
         true -> false,
         false ->
             match claims[index] == place_id {
                 true -> true,
                 false -> contains_claim_place(claims, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine block_params_conflict_claims(
@@ -1746,15 +1819,17 @@ machine block_params_conflict_claims(
     claims: @[u64]
 ) -> bool8
     requires start <= struct_param_places.length && len <= struct_param_places.length - start && offset <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: bool8 = match offset >= len {
         true -> false,
         false ->
             match contains_claim_place(claims, struct_param_places[start + offset], 0u64) {
                 true -> true,
                 false -> block_params_conflict_claims(struct_param_places, start, len, offset + 1u64, claims)
             }
-    }
+    };
+    outcome
 }
 
 machine block_ops_conflict_claims(
@@ -1765,8 +1840,9 @@ machine block_ops_conflict_claims(
     claims: @[u64]
 ) -> bool8
     requires start <= ops.length && len <= ops.length - start && offset <= len
-    terminates by len - offset {
-    transition offset >= len {
+    terminates by len - offset
+{
+    let outcome: bool8 = match offset >= len {
         true -> false,
         false -> {
             let op: ProbeFoldOpDesc = ops[start + offset];
@@ -1775,7 +1851,8 @@ machine block_ops_conflict_claims(
                 false -> block_ops_conflict_claims(ops, start, len, offset + 1u64, claims)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_eliminated_block_conflicts_claims(
@@ -1792,8 +1869,9 @@ machine any_eliminated_block_conflicts_claims(
     blocks.length <= reachable.length && index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index >= blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index >= blocks.length {
         true -> false,
         false ->
             match alive_blocks[index] && !reachable[index] {
@@ -1802,7 +1880,7 @@ machine any_eliminated_block_conflicts_claims(
                     let block: ProbeFoldBlockDesc = blocks[index];
                     let params_ok: bool8 = block.struct_param_start <= struct_param_places.length && block.struct_param_len <= struct_param_places.length - block.struct_param_start;
                     let ops_ok: bool8 = block.op_start <= ops.length && block.op_len <= ops.length - block.op_start;
-                    transition params_ok && ops_ok {
+                    match params_ok && ops_ok {
                         false -> true,
                         true -> {
                             let param_hit: bool8 = block_params_conflict_claims(
@@ -1821,7 +1899,8 @@ machine any_eliminated_block_conflicts_claims(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine mark_unreachable_blocks_dead(
@@ -1832,8 +1911,9 @@ machine mark_unreachable_blocks_dead(
     pruned_count: u64
 ) -> u64
     requires block_count <= alive_blocks.length && block_count <= reachable.length && index <= block_count
-    terminates by block_count - index {
-    transition index >= block_count {
+    terminates by block_count - index
+{
+    let outcome: u64 = match index >= block_count {
         true -> pruned_count,
         false ->
             match alive_blocks[index] && !reachable[index] {
@@ -1843,7 +1923,8 @@ machine mark_unreachable_blocks_dead(
                 },
                 false -> mark_unreachable_blocks_dead(alive_blocks, reachable, block_count, index + 1u64, pruned_count)
             }
-    }
+    };
+    outcome
 }
 
 machine restore_claim_backup(
@@ -1861,7 +1942,7 @@ machine restore_claim_backup(
             copy_probe_ops(backup_ops, ops, ops.length, 0u64);
             fill_probe_bool8(alive_blocks, blocks.length, true, 0u64);
         }
-    }
+    };
 }
 
 data PruneStepResult [copy] {
@@ -1895,14 +1976,15 @@ machine run_probe_prune_step(
     requires
     blocks.length <= alive_blocks.length &&
     blocks.length <= reachable.length &&
-    blocks.length <= worklist.length {
+    blocks.length <= worklist.length
+{
     fill_probe_bool8(reachable, blocks.length, false, 0u64);
     let seeded: ProbeReachResult = seed_entry_blocks(@blocks[..], @alive_blocks[..], 0u64, reachable, worklist, 0u64);
     let walked: bool8 = match seeded.ok {
         false -> false,
         true -> walk_reachable_blocks(@blocks[..], @alive_blocks[..], reachable, worklist, seeded.new_worklist_len, 0u64)
     };
-    transition walked {
+    let outcome: PruneStepResult = match walked {
         false -> {
             restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
             PruneStepResult { ok: false, rolled_back: false, newly_pruned: 0u64 }
@@ -1928,7 +2010,8 @@ machine run_probe_prune_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_probe_fold_iteration(
@@ -1953,9 +2036,10 @@ machine run_probe_fold_iteration(
     blocks.length <= pred_counts.length &&
     blocks.length <= reachable.length &&
     blocks.length <= worklist.length && const_count <= const_bools.length
-    ensures result.const_count <= const_bools.length {
+    ensures result.const_count <= const_bools.length
+{
     let scan: ProbeScanResult = scan_probes_all_blocks(target_arch, @blocks[..], @alive_blocks[..], ops, 0u64, const_bools, const_count, 0u64);
-    transition scan.ok {
+    let outcome: SingleIterResult = match scan.ok {
         false -> {
             restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
             SingleIterResult {
@@ -1969,7 +2053,7 @@ machine run_probe_fold_iteration(
             }
         },
         true -> {
-            transition scan.const_count == 0u64 {
+            match scan.const_count == 0u64 {
                 true ->
                     SingleIterResult {
                         ok: true,
@@ -1983,7 +2067,7 @@ machine run_probe_fold_iteration(
                 false -> {
                     fill_probe_u64(pred_counts, blocks.length, 0u64, 0u64);
                     let pred_ok: bool8 = count_probe_predecessors(@blocks[..], @alive_blocks[..], pred_counts, 0u64);
-                    transition pred_ok {
+                    match pred_ok {
                         false -> {
                             restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
                             SingleIterResult {
@@ -2018,7 +2102,8 @@ machine run_probe_fold_iteration(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_probe_propagate_and_fold(
@@ -2043,7 +2128,8 @@ machine run_probe_propagate_and_fold(
     blocks.length <= pred_counts.length &&
     blocks.length <= reachable.length &&
     blocks.length <= worklist.length && scan_const_count <= const_bools.length
-    ensures result.const_count <= const_bools.length {
+    ensures result.const_count <= const_bools.length
+{
     let prop: PropagateResult = propagate_inner_fixpoint(
         @blocks[..],
         @alive_blocks[..],
@@ -2055,7 +2141,7 @@ machine run_probe_propagate_and_fold(
         PROBE_MAX_INNER_ITERATIONS,
         false
     );
-    transition prop.ok {
+    let outcome: SingleIterResult = match prop.ok {
         false -> {
             restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
             SingleIterResult {
@@ -2070,7 +2156,7 @@ machine run_probe_propagate_and_fold(
         },
         true -> {
             let br: FoldBranchResult = fold_constant_conditionals(blocks, @alive_blocks[..], @const_bools[..], prop.const_count, 0u64, 0u64);
-            transition br.ok {
+            match br.ok {
                 false -> {
                     restore_claim_backup(has_claims, blocks, backup_blocks, ops, backup_ops, alive_blocks);
                     SingleIterResult {
@@ -2123,7 +2209,8 @@ machine run_probe_propagate_and_fold(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_fold_outer_loop(
@@ -2152,8 +2239,9 @@ machine probe_fold_outer_loop(
     blocks.length <= pred_counts.length &&
     blocks.length <= reachable.length &&
     blocks.length <= worklist.length && const_count <= const_bools.length
-    terminates by remaining_iters {
-    transition remaining_iters == 0u64 {
+    terminates by remaining_iters
+{
+    let outcome: ProbeFoldSummary = match remaining_iters == 0u64 {
         true ->
             ProbeFoldSummary {
                 ok: true,
@@ -2222,7 +2310,8 @@ machine probe_fold_outer_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fold_impossible_cpu_feature_probes_fixpoint(
@@ -2245,7 +2334,7 @@ public machine fold_impossible_cpu_feature_probes_fixpoint(
         && (!has_claims || (backup_blocks.length >= blocks.length && backup_ops.length >= ops.length));
     let data_ok: bool8 = validate_probe_blocks(@blocks[..], ops.length, bindings.length, struct_param_places.length, 0u64) && validate_probe_ops(@ops[..], 0u64)
         && validate_probe_bindings(bindings, 0u64);
-    transition scratch_ok && data_ok {
+    let outcome: ProbeFoldSummary = match scratch_ok && data_ok {
         false -> failed_probe_fold_summary(),
         true -> {
             fill_probe_bool8(alive_blocks, blocks.length, true, 0u64);
@@ -2278,5 +2367,6 @@ public machine fold_impossible_cpu_feature_probes_fixpoint(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }

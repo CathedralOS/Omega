@@ -4,10 +4,10 @@ public machine bad_write_owner(has_owner: bool8, owner_val: u64, out: @mutable [
         _ -> 0u64
     };
     let pkgs_fit: bool8 = owner_pkg <= out.length;
-    transition !pkgs_fit {
+    let outcome: u64 = match !pkgs_fit {
         true -> 0u64,
         _ -> {
-            transition has_owner {
+            match has_owner {
                 true -> 0u64,
                 _ -> {
                     out[0u64] = owner_val;
@@ -15,10 +15,11 @@ public machine bad_write_owner(has_owner: bool8, owner_val: u64, out: @mutable [
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable out: [u64; 1] = [0u64];
-    match bad_write_owner(false, 42u64, @mutable out[..]) == 42u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match bad_write_owner(false, 42u64, @mutable out[..]) == 42u64 { true -> 42u8, false -> 1u8 }; outcome
 }

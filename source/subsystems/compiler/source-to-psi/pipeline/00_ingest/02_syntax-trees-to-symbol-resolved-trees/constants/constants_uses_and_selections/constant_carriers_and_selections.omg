@@ -55,8 +55,9 @@ public machine has_nominal_carrier(
     root_type_node: u32,
     remaining_steps: u32
 ) -> bool8
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match remaining_steps == 0u32 || (root_type_node as u64) >= type_nodes.length {
         true -> false,
         false -> {
             let node: ResolvedTypeNode = type_nodes[root_type_node as u64];
@@ -67,7 +68,8 @@ public machine has_nominal_carrier(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reconstruct resolved carrier equality from symbol handles and array geometry.
@@ -77,8 +79,9 @@ public machine same_resolved_carrier(
     right_type_node: u32,
     remaining_steps: u32
 ) -> bool8
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (left_type_node as u64) >= type_nodes.length || (right_type_node as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match remaining_steps == 0u32 || (left_type_node as u64) >= type_nodes.length || (right_type_node as u64) >= type_nodes.length {
         true -> false,
         false -> {
             let left_node: ResolvedTypeNode = type_nodes[left_type_node as u64];
@@ -97,7 +100,8 @@ public machine same_resolved_carrier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass classification of a decoded canonical constant value using a
@@ -122,8 +126,8 @@ public machine classify_canonical_encoding_with_visited(
     work_stack: @mutable [u32],
     visited: @mutable [u64]
 ) -> EncodingClassification {
-    transition (root_value_node as u64) >= nodes.length || work_stack.length == 0u64 || work_stack.length > 1048576u64 || visited.length == 0u64
-            || visited.length > 16384u64 {
+    let outcome: EncodingClassification = match (root_value_node as u64) >= nodes.length || work_stack.length == 0u64 || work_stack.length > 1048576u64
+            || visited.length == 0u64 || visited.length > 16384u64 {
         true -> EncodingClassification { has_nominal_carrier: false, is_structured: false },
         false -> {
             let root_node: DecodedConstValueNode = nodes[root_value_node as u64];
@@ -134,21 +138,23 @@ public machine classify_canonical_encoding_with_visited(
             let nominal: bool8 = scan_for_nominal_carrier(nodes, child_indices, work_stack, 1u64, visited, visited_cap, visited_cap);
             EncodingClassification { has_nominal_carrier: nominal, is_structured: structured }
         }
-    }
+    };
+    outcome
 
     machine zero_bitmap(
         bm: @mutable [u64],
         index: u64
     )
         requires index <= bm.length
-        terminates by bm.length - index {
-        transition index == bm.length {
+        terminates by bm.length - index
+    {
+        match index == bm.length {
             true -> {},
             false -> {
                 bm[index] = 0u64;
                 zero_bitmap(bm, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_array_children(
@@ -158,14 +164,16 @@ public machine classify_canonical_encoding_with_visited(
         work_stack: @mutable [u32],
         stack_depth: u64
     ) -> u64
-        terminates by child_remaining {
-        transition child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
+        terminates by child_remaining
+    {
+        let outcome: u64 = match child_remaining == 0u64 || child_offset >= child_indices.length || stack_depth >= work_stack.length {
             true -> stack_depth,
             false -> {
                 work_stack[stack_depth] = child_indices[child_offset];
                 push_array_children(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_for_nominal_carrier(
@@ -182,20 +190,21 @@ public machine classify_canonical_encoding_with_visited(
         requires visited.length <= 16384u64
         requires visited_cap <= 1048576u64
         requires rem_unvisited <= visited_cap
-        terminates by 1048577u64 * rem_unvisited + stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by 1048577u64 * rem_unvisited + stack_depth
+    {
+        let outcome: bool8 = match stack_depth == 0u64 {
             true -> false,
             false -> {
                 let popped_depth: u64 = stack_depth - 1u64;
                 let value_index: u32 = work_stack[popped_depth];
                 let value_slot: u64 = value_index as u64;
                 let word_idx: u64 = value_slot >> 6u64;
-                transition value_slot >= nodes.length || value_slot >= visited_cap || word_idx >= visited.length {
+                match value_slot >= nodes.length || value_slot >= visited_cap || word_idx >= visited.length {
                     true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                     false -> {
                         let bit_mask: u64 = 1u64 << (value_slot & 63u64);
                         let already_seen: bool8 = (visited[word_idx] & bit_mask) != 0u64;
-                        transition already_seen {
+                        match already_seen {
                             true -> scan_for_nominal_carrier(nodes, child_indices, work_stack, popped_depth, visited, visited_cap, rem_unvisited),
                             false -> {
                                 visited[word_idx] = visited[word_idx] | bit_mask;
@@ -211,7 +220,7 @@ public machine classify_canonical_encoding_with_visited(
                                             work_stack,
                                             popped_depth
                                         );
-                                        transition rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                        match rem_unvisited > 0u64 && next_depth <= work_stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
                                             true ->
                                                 scan_for_nominal_carrier(
                                                     nodes,
@@ -232,7 +241,8 @@ public machine classify_canonical_encoding_with_visited(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,7 +264,7 @@ public machine retain_scalar_numeric_landing(
     existing_landing: u32,
     declared_landing: u32
 ) -> ScalarLandingResult {
-    match literal_kind {
+    let outcome: ScalarLandingResult = match literal_kind {
         0u32 ->
             match is_integer_landing(declared_landing) {
                 true ->
@@ -326,7 +336,8 @@ public machine retain_scalar_numeric_landing(
                 resulting_literal_kind: literal_kind,
                 resulting_landing: existing_landing
             }
-    }
+    };
+    outcome
 }
 
 // Module type-scoped constants require an accessible data carrier in their declaring source.

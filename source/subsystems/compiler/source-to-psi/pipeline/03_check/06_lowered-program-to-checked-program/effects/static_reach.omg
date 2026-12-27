@@ -66,8 +66,9 @@ machine binary_search_u64_loop(
 ) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -86,7 +87,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine generic_decls_strictly_ordered_loop(
@@ -96,8 +98,9 @@ machine generic_decls_strictly_ordered_loop(
 ) -> bool8
     requires count <= decls.length
     requires index <= count
-    terminates by count - index {
-    match count == 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
             match index < count - 1u64 {
@@ -108,7 +111,8 @@ machine generic_decls_strictly_ordered_loop(
                         false -> generic_decls_strictly_ordered_loop(decls, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_generic_decl_loop(
@@ -119,8 +123,9 @@ machine binary_search_generic_decl_loop(
 ) -> bool8
     requires lo <= hi
     requires hi <= decls.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -142,7 +147,8 @@ machine binary_search_generic_decl_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_meta_bsearch_loop(
@@ -153,8 +159,9 @@ machine find_machine_meta_bsearch_loop(
 ) -> u64
     requires lo <= hi
     requires hi <= machines.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> machines.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -173,7 +180,8 @@ machine find_machine_meta_bsearch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) dense probe at `target_id - 1` before binary search.
@@ -182,12 +190,13 @@ machine find_machine_meta(
     machine_count: u64,
     target_id: u64
 ) -> u64
-    requires machine_count <= machines.length {
+    requires machine_count <= machines.length
+{
     let dense_hit: bool8 = match target_id > 0u64 && target_id <= machine_count {
         true -> machines[target_id - 1u64].id == target_id,
         false -> false
     };
-    match dense_hit {
+    let outcome: u64 = match dense_hit {
         true -> target_id - 1u64,
         false -> {
             let found: u64 = find_machine_meta_bsearch_loop(machines, 0u64, machine_count, target_id);
@@ -196,7 +205,8 @@ machine find_machine_meta(
                 false -> machine_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_generic_binder_coverage_loop(
@@ -215,8 +225,9 @@ machine check_generic_binder_coverage_loop(
     requires undecl_count <= sorted_undeclared.length
     requires generic_decl_count <= generic_decls.length
     requires index <= machine_count
-    terminates by machine_count - index {
-    match index < machine_count {
+    terminates by machine_count - index
+{
+    let outcome: u64 = match index < machine_count {
         false -> STATIC_REACH_OK,
         true -> {
             let machine_entry: MachineMetaRow = machines[index];
@@ -246,7 +257,8 @@ machine check_generic_binder_coverage_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_reach_params_loop(
@@ -256,15 +268,17 @@ machine check_reach_params_loop(
 ) -> u64
     requires param_count <= params.length
     requires index <= param_count
-    terminates by param_count - index {
-    match index < param_count {
+    terminates by param_count - index
+{
+    let outcome: u64 = match index < param_count {
         false -> STATIC_REACH_OK,
         true ->
             match params[index].has_originating_header {
                 false -> STATIC_REACH_PARAM_NO_HEADER,
                 true -> check_reach_params_loop(params, param_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_param_pair_loop(
@@ -276,8 +290,9 @@ machine find_param_pair_loop(
 ) -> bool8
     requires param_count <= params.length
     requires index <= param_count
-    terminates by param_count - index {
-    match index < param_count {
+    terminates by param_count - index
+{
+    let outcome: bool8 = match index < param_count {
         false -> false,
         true -> {
             let parameter: StaticReachParamRow = params[index];
@@ -286,7 +301,8 @@ machine find_param_pair_loop(
                 false -> find_param_pair_loop(params, param_count, owner, requirement, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushChildrenResult [copy] {
@@ -307,8 +323,9 @@ machine push_app_children_loop(
     requires offset <= child_count
     requires sp <= pending.length
     ensures result.sp <= pending.length
-    terminates by child_count - offset {
-    match offset < child_count {
+    terminates by child_count - offset
+{
+    let outcome: PushChildrenResult = match offset < child_count {
         false -> PushChildrenResult { ok: true, sp: sp },
         true -> {
             let child_idx: u64 = child_start + offset;
@@ -320,7 +337,8 @@ machine push_app_children_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_app_arg_refinement(
@@ -331,8 +349,9 @@ machine check_app_arg_refinement(
     param_count: u64
 ) -> bool8
     requires conformance_count <= conformances.length
-    requires param_count <= params.length {
-    match arg.conformance_idx < conformance_count {
+    requires param_count <= params.length
+{
+    let outcome: bool8 = match arg.conformance_idx < conformance_count {
         false -> false,
         true -> {
             let quotient: StaticConformanceRow = conformances[arg.conformance_idx];
@@ -356,7 +375,8 @@ machine check_app_arg_refinement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_app_visited(
@@ -364,14 +384,15 @@ machine zero_app_visited(
     index: u64
 )
     requires index <= bm.length
-    terminates by bm.length - index {
+    terminates by bm.length - index
+{
     match index == bm.length {
         true -> {},
         false -> {
             bm[index] = 0u64;
             zero_app_visited(bm, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_app_stack_loop(
@@ -392,8 +413,9 @@ machine validate_app_stack_loop(
     requires pending.length <= 1048576u64
     requires sp <= pending.length
     requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 1048577u64 * rem_unvisited + sp
+{
+    let outcome: u64 = match sp == 0u64 {
         true -> STATIC_REACH_OK,
         false -> {
             let top: u64 = sp - 1u64;
@@ -463,7 +485,8 @@ machine validate_app_stack_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_root_apps_loop(
@@ -484,8 +507,9 @@ machine validate_root_apps_loop(
     requires conformance_count <= conformances.length
     requires param_count <= params.length
     requires index <= root_count
-    terminates by root_count - index {
-    match index < root_count {
+    terminates by root_count - index
+{
+    let outcome: u64 = match index < root_count {
         false -> STATIC_REACH_OK,
         true ->
             match pending.length > 0u64 && pending.length <= 1048576u64 {
@@ -528,7 +552,8 @@ machine validate_root_apps_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_generic_decls_loop(
@@ -545,8 +570,9 @@ machine validate_generic_decls_loop(
     requires machine_count <= machines.length
     requires req_count <= sorted_requirements.length
     requires index <= generic_decl_count
-    terminates by generic_decl_count - index {
-    match index < generic_decl_count {
+    terminates by generic_decl_count - index
+{
+    let outcome: u64 = match index < generic_decl_count {
         false -> STATIC_REACH_OK,
         true -> {
             let decl: GenericCallableDeclRow = generic_decls[index];
@@ -582,7 +608,8 @@ machine validate_generic_decls_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate static reach metadata and generic callable declarations using
@@ -615,8 +642,9 @@ public machine validate_static_reach_module_into(
     requires app_root_count <= app_roots.length
     requires app_arg_count <= app_args.length
     requires conformance_count <= conformances.length
-    requires generic_decl_count <= generic_decls.length {
-    match !has_generic_binders && param_count == 0u64 && app_root_count == 0u64 && generic_decl_count == 0u64 {
+    requires generic_decl_count <= generic_decls.length
+{
+    let outcome: u64 = match !has_generic_binders && param_count == 0u64 && app_root_count == 0u64 && generic_decl_count == 0u64 {
         true -> STATIC_REACH_OK,
         false ->
             match generic_decls_strictly_ordered_loop(generic_decls, generic_decl_count, 0u64) {
@@ -681,5 +709,6 @@ public machine validate_static_reach_module_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

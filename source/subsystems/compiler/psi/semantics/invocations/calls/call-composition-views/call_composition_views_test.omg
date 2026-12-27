@@ -9,8 +9,9 @@ public trait CallCompositionViewsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine assert_true(
 
 public machine test_fixed_byte_view_windows_and_loans()
     satisfies CallCompositionViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_arr_16: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
         type_id: 1u32,
         shape_kind: |ccv|::SHAPE_FIXED_ARRAY,
@@ -188,7 +190,8 @@ public machine test_fixed_byte_view_windows_and_loans()
 
 public machine test_element_array_and_bounded_byte_owner()
     satisfies CallCompositionViewsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let elem_view: |ccv|::TypeShapeSpec = |ccv|::TypeShapeSpec {
         type_id: 10u32,
         shape_kind: |ccv|::SHAPE_ELEMENT_VIEW,

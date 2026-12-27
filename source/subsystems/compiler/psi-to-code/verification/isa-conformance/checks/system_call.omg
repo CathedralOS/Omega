@@ -53,8 +53,9 @@ public data MachineEffectDeclaration [copy] {
 public machine representative_syscall_number(
     case_index: u64
 ) -> i64
-    reaches none {
-    match case_index == 0u64 {
+    reaches none
+{
+    let outcome: i64 = match case_index == 0u64 {
         true -> 0i64,
         false ->
             match case_index == 1u64 {
@@ -65,15 +66,17 @@ public machine representative_syscall_number(
                         false -> 9223372036854775807i64 // i64::MAX
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine perturbed_representative_syscall_number(
     case_index: u64
 ) -> i64
-    reaches none {
+    reaches none
+{
     // Exact `number ^ 1` for each representative syscall number.
-    match case_index == 0u64 {
+    let outcome: i64 = match case_index == 0u64 {
         true -> 1i64,
         false ->
             match case_index == 1u64 {
@@ -84,12 +87,14 @@ public machine perturbed_representative_syscall_number(
                         false -> 9223372036854775806i64 // i64::MAX ^ 1
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine system_call_encoding_invalid(
 ) -> SystemCallEncoding
-    reaches none {
+    reaches none
+{
     SystemCallEncoding {
         ok: false,
         stream: |harness|::byte_stream_empty(),
@@ -107,7 +112,8 @@ public machine system_call_encodings_equal(
     left: SystemCallEncoding,
     right: SystemCallEncoding
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::encoded_effects_equal(left.effects, right.effects)
 }
 
@@ -117,8 +123,9 @@ public machine expected_linux_syscall_view(
     architecture: u8,
     operand_index: u64
 ) -> u16
-    reaches none {
-    match architecture == |harness|::ARCH_X86_64 {
+    reaches none
+{
+    let outcome: u16 = match architecture == |harness|::ARCH_X86_64 {
         true ->
             // rax(0), rdi(7), rsi(6), rdx(2), r10(10), r8(8), r9(9)
             match operand_index == 0u64 {
@@ -183,30 +190,34 @@ public machine expected_linux_syscall_view(
                     },
                 false -> 65535u16
             }
-    }
+    };
+    outcome
 }
 
 public machine canonical_linux_syscall_clobbers(
     architecture: u8
 ) -> |harness|::RegisterViewList
-    reaches none {
-    match architecture == |harness|::ARCH_X86_64 {
+    reaches none
+{
+    let outcome: |harness|::RegisterViewList = match architecture == |harness|::ARCH_X86_64 {
         true -> |harness|::register_view_list_two(1u16, 11u16), // rcx, r11
         false ->
             match architecture == |harness|::ARCH_AARCH64 {
                 true -> |harness|::register_view_list_two(8u16, 16u16), // x8, x16
                 false -> |harness|::register_view_list_empty()
             }
-    }
+    };
+    outcome
 }
 
 public machine build_linux_syscall_row(
     architecture: u8,
     arity: u64
 ) -> SystemCallConstraintRow
-    reaches none {
+    reaches none
+{
     mutable row: SystemCallConstraintRow;
-    match (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && arity <= 6u64 {
+    let outcome: SystemCallConstraintRow = match (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && arity <= 6u64 {
         false -> {
             row.key_family = |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL;
             row.key_variant = 65535u16;
@@ -222,7 +233,8 @@ public machine build_linux_syscall_row(
             fill_operands(architecture, 0u64, row.operand_count, @mutable row);
             row
         }
-    }
+    };
+    outcome
 
     machine fill_operands(
         target_arch: u8,
@@ -232,7 +244,8 @@ public machine build_linux_syscall_row(
     )
         reaches none
         requires operand_index <= total_operands && total_operands <= 7u64
-        terminates by total_operands - operand_index {
+        terminates by total_operands - operand_index
+    {
         match operand_index < total_operands {
             false -> {},
             true -> {
@@ -243,7 +256,7 @@ public machine build_linux_syscall_row(
                 };
                 fill_operands(target_arch, operand_index + 1u64, total_operands, destination)
             }
-        }
+        };
     }
 }
 
@@ -256,11 +269,12 @@ public machine encode_system_call(
     accesses: @[u8],
     syscall_number: i64
 ) -> SystemCallEncoding
-    reaches none {
+    reaches none
+{
     let architecture: u8 = |harness|::target_architecture(target_profile);
     let basic_valid: bool8 = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
         && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64 && accesses.length == views.count;
-    match basic_valid && operands_match_abi(architecture, views, accesses, 0u64, views.count) {
+    let outcome: SystemCallEncoding = match basic_valid && operands_match_abi(architecture, views, accesses, 0u64, views.count) {
         false -> system_call_encoding_invalid(),
         true -> {
             let number_bits: u64 = syscall_number as u64;
@@ -301,7 +315,8 @@ public machine encode_system_call(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine operands_match_abi(
         target_arch: u8,
@@ -312,8 +327,9 @@ public machine encode_system_call(
     ) -> bool8
         reaches none
         requires operand_index <= total_operands && total_operands <= 7u64 && total_operands <= operand_accesses.length
-        terminates by total_operands - operand_index {
-        match operand_index < total_operands {
+        terminates by total_operands - operand_index
+    {
+        let outcome: bool8 = match operand_index < total_operands {
             false -> true,
             true -> {
                 let expected_view: u16 = expected_linux_syscall_view(target_arch, operand_index);
@@ -326,7 +342,8 @@ public machine encode_system_call(
                     true -> operands_match_abi(target_arch, operand_views, operand_accesses, operand_index + 1u64, total_operands)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_u32_le(
@@ -335,7 +352,8 @@ public machine encode_system_call(
         destination: @mutable |harness|::ByteStream
     )
         reaches none
-        requires offset <= 28u64 {
+        requires offset <= 28u64
+    {
         destination.bytes[offset] = (word & 255u32) as u8;
         destination.bytes[offset + 1u64] = ((word / 256u32) & 255u32) as u8;
         destination.bytes[offset + 2u64] = ((word / 65536u32) & 255u32) as u8;
@@ -348,7 +366,8 @@ public machine encode_system_call(
         destination: @mutable |harness|::ByteStream
     )
         reaches none
-        requires offset <= 24u64 {
+        requires offset <= 24u64
+    {
         let low_word: u32 = (value & 4294967295u64) as u32;
         let high_word: u32 = (value / 4294967296u64) as u32;
         write_u32_le(low_word, offset, destination);
@@ -363,12 +382,14 @@ public machine validate_system_call(
     syscall_number: i64,
     stream: |harness|::ByteStream
 ) -> SystemCallEncoding
-    reaches none {
+    reaches none
+{
     let expected: SystemCallEncoding = encode_system_call(target_profile, views, accesses, syscall_number);
-    match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
+    let outcome: SystemCallEncoding = match expected.ok && |harness|::byte_streams_equal(expected.stream, stream) {
         true -> expected,
         false -> system_call_encoding_invalid()
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `system_call::conformance`.
@@ -378,12 +399,15 @@ public machine run_system_call_conformance(
     rows: @[SystemCallConstraintRow],
     forged_view: u16
 ) -> |harness|::ConformanceVerdict
-    reaches none {
+    reaches none
+{
     let architecture: u8 = |harness|::target_architecture(target_profile);
-    match |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) {
+    let outcome: |harness|::ConformanceVerdict = match |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64
+            || architecture == |harness|::ARCH_AARCH64) {
         false -> |harness|::verdict_fail(SYSCALL_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
         true -> check_rows(target_profile, other_target_profile, rows, forged_view, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine check_rows(
         primary_target: u8,
@@ -396,8 +420,9 @@ public machine run_system_call_conformance(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires row_index <= entries.length
-        terminates by entries.length - row_index {
-        match row_index < entries.length {
+        terminates by entries.length - row_index
+    {
+        let outcome: |harness|::ConformanceVerdict = match row_index < entries.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let row: SystemCallConstraintRow = entries[row_index];
@@ -467,7 +492,8 @@ public machine run_system_call_conformance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_numbers_for_row(
@@ -483,8 +509,9 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires number_index <= REPRESENTATIVE_SYSCALL_COUNT
-        terminates by REPRESENTATIVE_SYSCALL_COUNT - number_index {
-        match number_index < REPRESENTATIVE_SYSCALL_COUNT {
+        terminates by REPRESENTATIVE_SYSCALL_COUNT - number_index
+    {
+        let outcome: |harness|::ConformanceVerdict = match number_index < REPRESENTATIVE_SYSCALL_COUNT {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let syscall_number: i64 = representative_syscall_number(number_index);
@@ -630,7 +657,8 @@ public machine run_system_call_conformance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_syscall_bit_flips(
@@ -648,8 +676,9 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires byte_index <= stream_length && stream_length <= |harness|::MAX_STREAM_BYTES
-        terminates by stream_length - byte_index {
-        match byte_index < stream_length {
+        terminates by stream_length - byte_index
+    {
+        let outcome: |harness|::ConformanceVerdict = match byte_index < stream_length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let byte_verdict: |harness|::ConformanceVerdict = check_syscall_byte_bits(
@@ -681,7 +710,8 @@ public machine run_system_call_conformance(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_syscall_byte_bits(
@@ -699,8 +729,9 @@ public machine run_system_call_conformance(
         reaches none
         requires row.operand_count <= 7u64
         requires bit_index <= 8u8
-        terminates by 8u8 - bit_index {
-        match bit_index < 8u8 {
+        terminates by 8u8 - bit_index
+    {
+        let outcome: |harness|::ConformanceVerdict = match bit_index < 8u8 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let forged: |harness|::ByteStream = |harness|::byte_stream_flip_bit(stream, byte_index, bit_index);
@@ -721,7 +752,8 @@ public machine run_system_call_conformance(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -729,8 +761,9 @@ public machine run_system_call_conformance(
 public machine validate_machine_effect_declaration(
     row: MachineEffectDeclaration
 ) -> bool8
-    reaches none {
-    match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
+    reaches none
+{
+    let outcome: bool8 = match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
         false -> row.constraint_family == |harness|::CONSTRAINT_FAMILY_GENERAL,
         true ->
             row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL && row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1
@@ -739,7 +772,8 @@ public machine validate_machine_effect_declaration(
                 |harness|::memory_effect_none()
             ) && |harness|::stack_effects_equal(row.encoded.stack, |harness|::stack_effect_unchanged()) && row.encoded.trap == |harness|::TRAP_BEHAVIOR_NONE_V1
                 && |harness|::register_view_lists_equal(row.encoded.implicit_unit_clobbers, row.expected_clobbers)
-    }
+    };
+    outcome
 }
 
 // Validate an arbitrary-length slice of MachineEffectDeclaration rows against
@@ -747,7 +781,8 @@ public machine validate_machine_effect_declaration(
 public machine validate_machine_effect_catalog_slice(
     declarations: @[MachineEffectDeclaration]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check_declarations(declarations, 0u64)
 
     machine check_declarations(
@@ -756,15 +791,17 @@ public machine validate_machine_effect_catalog_slice(
     ) -> bool8
         reaches none
         requires declaration_index <= rows.length
-        terminates by rows.length - declaration_index {
-        match declaration_index < rows.length {
+        terminates by rows.length - declaration_index
+    {
+        let outcome: bool8 = match declaration_index < rows.length {
             false -> true,
             true ->
                 match validate_machine_effect_declaration(rows[declaration_index]) {
                     false -> false,
                     true -> check_declarations(rows, declaration_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -778,9 +815,10 @@ public machine run_system_call_effects_conformance_slice(
     stack_pointer: u16,
     other_normalized_foreign_families: @[u8]
 ) -> |harness|::ConformanceVerdict
-    reaches none {
+    reaches none
+{
     let keys_verdict: |harness|::ConformanceVerdict = check_keys(declarations, key_variants, stack_pointer, 0u64, 0u64, 0u64);
-    match keys_verdict.passed {
+    let outcome: |harness|::ConformanceVerdict = match keys_verdict.passed {
         false -> keys_verdict,
         true ->
             match validate_machine_effect_catalog_slice(declarations) {
@@ -800,7 +838,8 @@ public machine run_system_call_effects_conformance_slice(
                         true -> keys_verdict
                     }
             }
-    }
+    };
+    outcome
 
     machine find_declaration_slot(
         rows: @[MachineEffectDeclaration],
@@ -810,8 +849,9 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires declaration_index <= rows.length
         ensures result <= rows.length
-        terminates by rows.length - declaration_index {
-        match declaration_index < rows.length {
+        terminates by rows.length - declaration_index
+    {
+        let outcome: u64 = match declaration_index < rows.length {
             false -> rows.length,
             true -> {
                 let row: MachineEffectDeclaration = rows[declaration_index];
@@ -820,7 +860,8 @@ public machine run_system_call_effects_conformance_slice(
                     false -> find_declaration_slot(rows, variant, declaration_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_catalog_with_override(
@@ -832,8 +873,9 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires override_slot < rows.length
         requires declaration_index <= rows.length
-        terminates by rows.length - declaration_index {
-        match declaration_index < rows.length {
+        terminates by rows.length - declaration_index
+    {
+        let outcome: bool8 = match declaration_index < rows.length {
             false -> true,
             true -> {
                 let row: MachineEffectDeclaration = match declaration_index == override_slot {
@@ -845,7 +887,8 @@ public machine run_system_call_effects_conformance_slice(
                     true -> validate_catalog_with_override(rows, override_slot, override_row, declaration_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_four_corruptions(
@@ -860,8 +903,9 @@ public machine run_system_call_effects_conformance_slice(
         reaches none
         requires slot < rows.length
         requires corruption_kind <= 4u64
-        terminates by 4u64 - corruption_kind {
-        match corruption_kind < 4u64 {
+        terminates by 4u64 - corruption_kind
+    {
+        let outcome: |harness|::ConformanceVerdict = match corruption_kind < 4u64 {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 mutable forged_row: MachineEffectDeclaration = rows[slot];
@@ -900,7 +944,8 @@ public machine run_system_call_effects_conformance_slice(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_keys(
@@ -913,8 +958,9 @@ public machine run_system_call_effects_conformance_slice(
     ) -> |harness|::ConformanceVerdict
         reaches none
         requires key_index <= variants.length
-        terminates by variants.length - key_index {
-        match key_index < variants.length {
+        terminates by variants.length - key_index
+    {
+        let outcome: |harness|::ConformanceVerdict = match key_index < variants.length {
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let slot: u64 = find_declaration_slot(rows, variants[key_index], 0u64);
@@ -976,7 +1022,8 @@ public machine run_system_call_effects_conformance_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_other_has_no_syscall(
@@ -985,14 +1032,16 @@ public machine run_system_call_effects_conformance_slice(
     ) -> bool8
         reaches none
         requires key_index <= families.length
-        terminates by families.length - key_index {
-        match key_index < families.length {
+        terminates by families.length - key_index
+    {
+        let outcome: bool8 = match key_index < families.length {
             false -> true,
             true ->
                 match families[key_index] == |harness|::CONSTRAINT_FAMILY_GENERAL {
                     false -> false,
                     true -> check_other_has_no_syscall(families, key_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

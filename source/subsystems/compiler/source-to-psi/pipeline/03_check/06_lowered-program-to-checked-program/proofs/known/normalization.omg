@@ -44,7 +44,7 @@ public machine parent_declaration(
     parent: NormalizedPremisesMeta,
     index: u64
 ) -> u64 {
-    match index >= child.declared_count {
+    let outcome: u64 = match index >= child.declared_count {
         true -> INVALID_FACT,
         false ->
             match index < child.assumption_count {
@@ -67,7 +67,8 @@ public machine parent_declaration(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine init_result_rows(
@@ -77,7 +78,8 @@ machine init_result_rows(
 )
     requires byte_length <= rows.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
@@ -89,7 +91,7 @@ machine init_result_rows(
             };
             init_result_rows(rows, position + 1u64, byte_length)
         }
-    }
+    };
 }
 
 public machine begin_preparation(
@@ -98,7 +100,8 @@ public machine begin_preparation(
     rows: @mutable [ResultRow]
 ) -> NormalizedPremisesMeta
     requires declared <= rows.length
-    ensures result.eq_fact_len == 0u64 {
+    ensures result.eq_fact_len == 0u64
+{
     init_result_rows(rows, 0u64, declared);
     NormalizedPremisesMeta {
         assumption_count: assumptions,
@@ -117,7 +120,8 @@ machine inherit_declared_loop(
 )
     requires byte_length <= child_facts.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
@@ -137,7 +141,7 @@ machine inherit_declared_loop(
             };
             inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, position + 1u64, byte_length)
         }
-    }
+    };
 }
 
 // Share parent proof caches for all declared child facts with identical proposition.
@@ -148,7 +152,8 @@ public machine inherit_declared_proofs(
     child_facts: @mutable [FactSlot],
     child_fact_count: u64
 )
-    requires child_fact_count <= child_facts.length {
+    requires child_fact_count <= child_facts.length
+{
     inherit_declared_loop(child_meta, parent_meta, parent_facts, child_facts, 0u64, child_fact_count)
 }
 
@@ -174,8 +179,9 @@ machine verify_selected_equations(
     requires byte_length <= parent_eq_facts.length - eq_start
     requires byte_length <= selected.length
     requires position <= byte_length
-    terminates by byte_length - position {
-    match position < byte_length {
+    terminates by byte_length - position
+{
+    let outcome: MatchEqResult = match position < byte_length {
         false -> MatchEqResult { matched: true, all_shared: all_shared },
         true -> {
             let old_eq: u64 = parent_eq_facts[eq_start + position];
@@ -213,7 +219,8 @@ machine verify_selected_equations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check if `index` can reuse the parent's normalization outcome (`BranchPreparation::inherited`).
@@ -229,9 +236,10 @@ public machine check_inherited(
     selected: @[u64],
     selected_len: u64
 ) -> InheritedOutcome
-    requires selected_len <= selected.length {
+    requires selected_len <= selected.length
+{
     let old: u64 = parent_declaration(child_meta, parent_meta, index);
-    match old < parent_rows.length && old < parent_facts.length && index < child_facts.length {
+    let outcome: InheritedOutcome = match old < parent_rows.length && old < parent_facts.length && index < child_facts.length {
         false -> InheritedOutcome {
                 kind: INHERITED_NONE,
                 parent_result_fact: 0u64,
@@ -294,7 +302,8 @@ public machine check_inherited(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data AppendEqResult [copy] {
@@ -314,8 +323,9 @@ machine append_eq_facts(
     requires position <= byte_length
     requires written <= eq_facts.length
     ensures result.written <= eq_facts.length
-    terminates by byte_length - position {
-    match position < byte_length {
+    terminates by byte_length - position
+{
+    let outcome: AppendEqResult = match position < byte_length {
         false -> AppendEqResult { ok: true, written: written },
         true -> {
             let sel_idx: u64 = selected[position];
@@ -327,7 +337,8 @@ machine append_eq_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Record a normalized premise row and its selected equation facts (`BranchPreparation::record`).
@@ -343,8 +354,9 @@ public machine record_normalized_row(
 ) -> NormalizedPremisesMeta
     requires meta.eq_fact_len <= eq_facts.length
     requires selected_len <= selected.length
-    ensures result.eq_fact_len <= eq_facts.length {
-    match index < meta.declared_count && index < rows.length {
+    ensures result.eq_fact_len <= eq_facts.length
+{
+    let outcome: NormalizedPremisesMeta = match index < meta.declared_count && index < rows.length {
         false -> meta,
         true -> {
             let start: u64 = meta.eq_fact_len;
@@ -366,5 +378,6 @@ public machine record_normalized_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }

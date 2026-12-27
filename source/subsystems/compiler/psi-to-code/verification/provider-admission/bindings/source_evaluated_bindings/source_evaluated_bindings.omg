@@ -68,14 +68,15 @@ public machine clear_demand(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         true -> {
             slots[index] = Demand::Ignored;
             clear_demand(slots, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine mark(
@@ -84,12 +85,13 @@ machine mark(
     index: u64
 ) -> bool8
     requires index <= demanded.length
-    terminates by demanded.length - index {
-    transition index < demanded.length {
+    terminates by demanded.length - index
+{
+    let outcome: bool8 = match index < demanded.length {
         false -> true,
         true -> {
             let key: u64 = demanded[index] as u64;
-            transition key > 0 && key < slots.length {
+            match key > 0 && key < slots.length {
                 true -> {
                     slots[key] = Demand::Requested;
                     mark(slots, demanded, index + 1)
@@ -97,13 +99,14 @@ machine mark(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ignored(
     slot: Demand
 ) -> bool8 {
-    match slot {
+    transition slot {
         Demand::Ignored -> true,
         _ -> false
     }
@@ -120,13 +123,14 @@ machine collect(
 ) -> Result
     requires imports <= index && index <= rows.length
     requires slots.length == names.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: Result = match index < rows.length {
         false -> Result::Prepared { count: imports },
         true -> {
             let row: PlanRow = rows[index];
             let key: u64 = row.requirement as u64;
-            transition {
+            match {
                 key == 0 || key >= names.length -> Result::InvalidIdentity,
                 ignored(slots[key]) -> collect(slots, names, text_len, remaining, rows, index + 1, imports),
                 names[key].start >= names[key].end || names[key].end > text_len -> Result::InvalidIdentity,
@@ -139,7 +143,7 @@ machine collect(
                                 Demand::SystemCall -> Result::AmbiguousSystemCall,
                                 _ -> {
                                     slots[key] = Demand::Import;
-                                    transition {
+                                    match {
                                         |stack|::digest_is_zero(@locator_digest) -> Result::InvalidPlan,
                                         remaining == 0 -> Result::InsufficientStorage,
                                         _ -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports + 1)
@@ -150,7 +154,7 @@ machine collect(
                             match slots[key] {
                                 Demand::Requested -> {
                                     slots[key] = Demand::SystemCall;
-                                    transition remaining > 0 {
+                                    match remaining > 0 {
                                         true -> collect(slots, names, text_len, remaining - 1, rows, index + 1, imports),
                                         false -> Result::InsufficientStorage
                                     }
@@ -169,7 +173,8 @@ machine collect(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust frames every part, including the last, with a trailing 0xff.
@@ -265,13 +270,14 @@ machine mint(
 ) -> Result
     requires index <= rows.length
     requires slots.length == names.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: Result = match index < rows.length {
         false -> Result::Prepared { count: next_syscall },
         true -> {
             let row: PlanRow = rows[index];
             let key: u64 = row.requirement as u64;
-            transition {
+            match {
                 key >= slots.length -> Result::InvalidIdentity,
                 ignored(slots[key]) -> mint(enc, text, names, rows, slots, out, index + 1, next_import, next_syscall),
                 names[key].start >= names[key].end || names[key].end > text.length -> Result::InvalidIdentity,
@@ -320,7 +326,7 @@ machine mint(
                                         row.requirement,
                                         @mutable contribution
                                     );
-                                    transition status == |stack|::ERR_OK {
+                                    match status == |stack|::ERR_OK {
                                         false -> Result::RefusedStack { reason: status },
                                         true -> {
                                             let execution: Execution = import_execution(requirement, locator_digest, report);
@@ -339,7 +345,8 @@ machine mint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_source_evaluated_bindings(
@@ -350,14 +357,14 @@ public machine prepare_source_evaluated_bindings(
     scratch: @mutable [Demand],
     out: @mutable [Settlement]
 ) -> Result {
-    transition {
+    let outcome: Result = match {
         demanded.length == 0 || rows.length == 0 -> Result::Prepared { count: 0 },
         scratch.length < names.length -> Result::InsufficientStorage,
         _ -> {
             mutable enc: |de|::DomainDigestEncoder;
             let slots: @mutable [Demand] = @mutable scratch[0..names.length];
             clear_demand(slots, 0);
-            transition mark(slots, demanded, 0) {
+            match mark(slots, demanded, 0) {
                 false -> Result::InvalidIdentity,
                 true -> {
                     let collected: Result = collect(slots, names, text.length, out.length, rows, 0, 0);
@@ -368,5 +375,6 @@ public machine prepare_source_evaluated_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }

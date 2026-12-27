@@ -52,13 +52,19 @@ machine bytes_eq_loop(
     terminates by left.length - index {
     transition index >= left.length {
         true -> true,
-        false -> {
-            match left[index] == right[index] {
+        false -> bytes_eq_loop_advance(left, right, index)
+    }
+
+    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index
+        requires index < left.length {
+            transition left[index] == right[index] {
                 true -> bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
         }
-    }
 }
 
 machine bytes_eq(
@@ -173,11 +179,17 @@ machine clear_decode_tables(
     terminates by 2048u64 - index {
     transition index >= 2048u64 {
         true -> {},
-        false -> {
+        false -> clear_decode_tables_advance(workspace, index)
+    }
+
+    machine clear_decode_tables_advance(workspace: @mutable AuditWorkspace, index: u64)
+    requires index <= 2048u64
+    reaches none
+    terminates by 2048u64 - index
+        requires index < 2048u64 {
             workspace.addr_to_slot[index] = 0xFFFFu16;
             clear_decode_tables(workspace, index + 1u64)
         }
-    }
 }
 
 machine clear_opcode_counts(
@@ -189,11 +201,17 @@ machine clear_opcode_counts(
     terminates by 21u64 - index {
     transition index >= 21u64 {
         true -> {},
-        false -> {
+        false -> clear_opcode_counts_advance(workspace, index)
+    }
+
+    machine clear_opcode_counts_advance(workspace: @mutable AuditWorkspace, index: u64)
+    requires index <= 21u64
+    reaches none
+    terminates by 21u64 - index
+        requires index < 21u64 {
             workspace.opcode_counts[index] = 0u64;
             clear_opcode_counts(workspace, index + 1u64)
         }
-    }
 }
 
 machine clear_visited(
@@ -205,11 +223,17 @@ machine clear_visited(
     terminates by MAX_INSTRUCTIONS - index {
     transition index >= MAX_INSTRUCTIONS {
         true -> {},
-        false -> {
+        false -> clear_visited_advance(workspace, index)
+    }
+
+    machine clear_visited_advance(workspace: @mutable AuditWorkspace, index: u64)
+    requires index <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - index
+        requires index < MAX_INSTRUCTIONS {
             workspace.visited[index] = false;
             clear_visited(workspace, index + 1u64)
         }
-    }
 }
 
 // Operand kinds from Alpha's written encoding (0=none, 1=reg(1), 2=word(8)).
@@ -217,7 +241,7 @@ machine opcode_width(
     opcode: u8
 ) -> u64
     reaches none {
-    match opcode {
+    transition opcode {
         0x00u8 -> 1u64,
         0x01u8 -> 9u64,
         0x02u8 -> 2u64,
@@ -249,13 +273,14 @@ machine read_byte_checked(
     out: @mutable [u64; 1]
 ) -> bool8
     reaches none {
-    transition offset < bytes.length {
+    let outcome: bool8 = match offset < bytes.length {
         false -> false,
         true -> {
             out[0] = bytes[offset] as u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine read_word_checked(
@@ -264,13 +289,14 @@ machine read_word_checked(
     out: @mutable [u64; 1]
 ) -> bool8
     reaches none {
-    transition bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
+    let outcome: bool8 = match bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         false -> false,
         true -> {
             out[0] = |byte_obs|::load_u64_le(bytes, offset);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine read_operands_for_opcode(
@@ -283,7 +309,7 @@ machine read_operands_for_opcode(
     requires after_opcode <= tape.length, slot < MAX_INSTRUCTIONS
     reaches none {
     let operand_bytes: u64 = opcode_width(opcode);
-    transition operand_bytes > 10u64 || operand_bytes > tape.length - after_opcode {
+    let outcome: bool8 = match operand_bytes > 10u64 || operand_bytes > tape.length - after_opcode {
         true -> false,
         false -> {
             mutable operand0: [u64; 1] = [0u64];
@@ -317,7 +343,8 @@ machine read_operands_for_opcode(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_partition(
@@ -331,24 +358,59 @@ machine decode_partition(
     reaches none
     terminates by MAX_INSTRUCTIONS - slot_count {
     transition cursor == CODE_END {
-        true -> {
+        true -> decode_partition_finish(tape, cursor, slot_count, count_out),
+        false -> decode_partition_advance(tape, cursor, workspace, slot_count, count_out)
+    }
+
+    machine decode_partition_finish(tape: @[u8], cursor: u64, slot_count: u64, count_out: @mutable [u64; 1]) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor == CODE_END {
             count_out[0] = slot_count;
             true
-        },
-        false -> {
+        }
+
+    machine decode_partition_advance(tape: @[u8], cursor: u64, workspace: @mutable AuditWorkspace, slot_count: u64, count_out: @mutable [u64; 1]) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor != CODE_END {
             transition slot_count >= MAX_INSTRUCTIONS || cursor >= 2048u64 {
                 true -> false,
-                false -> {
+                false -> decode_partition_step_2(tape, cursor, workspace, slot_count, count_out)
+            }
+
+            machine decode_partition_step_2(tape: @[u8], cursor: u64, workspace: @mutable AuditWorkspace, slot_count: u64, count_out: @mutable [u64; 1]) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor != CODE_END {
                     let opcode: u8 = tape[cursor];
                     let operand_bytes: u64 = opcode_width(opcode);
                     let after_opcode: u64 = cursor + 1u64;
                     transition operand_bytes > 10u64 || operand_bytes > CODE_END - after_opcode {
                         true -> false,
-                        false -> {
+                        false -> decode_partition_step_3(tape, cursor, workspace, slot_count, count_out, after_opcode, operand_bytes, opcode)
+                    }
+
+                    machine decode_partition_step_3(tape: @[u8], cursor: u64, workspace: @mutable AuditWorkspace, slot_count: u64, count_out: @mutable [u64; 1], after_opcode: u64, operand_bytes: u64, opcode: u8) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor != CODE_END {
                             let ok: bool8 = read_operands_for_opcode(tape, after_opcode, opcode, workspace, slot_count);
-                            match ok {
+                            transition ok {
                                 false -> false,
-                                true -> {
+                                true -> decode_partition_step_4(tape, cursor, workspace, slot_count, count_out, after_opcode, operand_bytes, opcode, ok)
+                            }
+
+                            machine decode_partition_step_4(tape: @[u8], cursor: u64, workspace: @mutable AuditWorkspace, slot_count: u64, count_out: @mutable [u64; 1], after_opcode: u64, operand_bytes: u64, opcode: u8, ok: bool8) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor != CODE_END
+                                requires ok {
                                     let next_cursor: u64 = after_opcode + operand_bytes;
                                     workspace.addr_to_slot[cursor] = slot_count as u16;
                                     workspace.slot_start[slot_count] = cursor;
@@ -357,26 +419,30 @@ machine decode_partition(
                                     let opcode_index: u64 = opcode as u64;
                                     transition opcode_index < 21u64 {
                                         false -> false,
-                                        true -> {
+                                        true -> decode_partition_step_5(tape, cursor, workspace, slot_count, count_out, ok, opcode_index, next_cursor)
+                                    }
+
+                                    machine decode_partition_step_5(tape: @[u8], cursor: u64, workspace: @mutable AuditWorkspace, slot_count: u64, count_out: @mutable [u64; 1], ok: bool8, opcode_index: u64, next_cursor: u64) -> bool8
+    requires CODE_END <= tape.length, cursor <= CODE_END, slot_count <= MAX_INSTRUCTIONS
+    reaches none
+    terminates by MAX_INSTRUCTIONS - slot_count
+        requires cursor != CODE_END
+                                requires ok
+                                        requires opcode_index < 21u64 {
                                             workspace.opcode_counts[opcode_index] = workspace.opcode_counts[opcode_index] +% 1u64;
                                             decode_partition(tape, next_cursor, workspace, slot_count + 1u64, count_out)
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine expected_opcode_count(
     opcode: u64
 ) -> u64
     reaches none {
-    match opcode {
+    transition opcode {
         0u64 -> 4u64,
         1u64 -> 37u64,
         2u64 -> 55u64,
@@ -411,13 +477,20 @@ machine check_inventory_loop(
     terminates by 21u64 - index {
     transition index == 21u64 {
         true -> true,
-        false -> {
-            match workspace.opcode_counts[index] == expected_opcode_count(index) {
+        false -> check_inventory_loop_advance(workspace, index)
+    }
+
+    machine check_inventory_loop_advance(workspace: @AuditWorkspace, index: u64) -> bool8
+    requires index <= 21u64
+    reaches none
+    terminates by 21u64 - index
+        requires index != 21u64 {
+            let selected_branch: bool8 = workspace.opcode_counts[index] == expected_opcode_count(index);
+            transition selected_branch {
                 false -> false,
                 true -> check_inventory_loop(workspace, index + 1u64)
             }
         }
-    }
 }
 
 machine enqueue_target(
@@ -427,22 +500,22 @@ machine enqueue_target(
     seen_count: @mutable [u64; 1]
 ) -> bool8
     reaches none {
-    transition target_addr >= CODE_END || target_addr >= 2048u64 {
+    let outcome: bool8 = match target_addr >= CODE_END || target_addr >= 2048u64 {
         true -> false,
         false -> {
             let slot_u16: u16 = workspace.addr_to_slot[target_addr];
-            transition slot_u16 == 0xFFFFu16 {
+            match slot_u16 == 0xFFFFu16 {
                 true -> false,
                 false -> {
                     let slot: u64 = slot_u16 as u64;
-                    transition slot >= MAX_INSTRUCTIONS {
+                    match slot >= MAX_INSTRUCTIONS {
                         true -> false,
                         false -> {
                             match workspace.visited[slot] {
                                 true -> true,
                                 false -> {
                                     let queue_index: u64 = queue_len[0];
-                                    transition queue_index >= MAX_INSTRUCTIONS {
+                                    match queue_index >= MAX_INSTRUCTIONS {
                                         true -> false,
                                         false -> {
                                             workspace.visited[slot] = true;
@@ -459,7 +532,8 @@ machine enqueue_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_reachability(
@@ -471,7 +545,7 @@ machine check_reachability(
     clear_visited(workspace, 0u64);
     mutable queue_len: [u64; 1] = [0u64];
     mutable seen_count: [u64; 1] = [0u64];
-    match enqueue_target(workspace, 0u64, @mutable queue_len, @mutable seen_count) {
+    let outcome: bool8 = match enqueue_target(workspace, 0u64, @mutable queue_len, @mutable seen_count) {
         false -> false,
         true -> {
             match bfs_walk(workspace, 0u64, @mutable queue_len, @mutable seen_count, MAX_INSTRUCTIONS * 4u64) {
@@ -479,7 +553,8 @@ machine check_reachability(
                 true -> seen_count[0] == total_instructions
             }
         }
-    }
+    };
+    outcome
 
     machine bfs_walk(
         workspace: @mutable AuditWorkspace,
@@ -492,18 +567,48 @@ machine check_reachability(
         terminates by fuel {
         transition fuel == 0u64 {
             true -> false,
-            false -> {
+            false -> bfs_walk_advance(workspace, head, queue_len, seen_count, fuel)
+        }
+
+        machine bfs_walk_advance(workspace: @mutable AuditWorkspace, head: u64, queue_len: @mutable [u64; 1], seen_count: @mutable [u64; 1], fuel: u64) -> bool8
+        reaches none
+        terminates by fuel
+            requires fuel > 0u64 {
                 let current_queue_len: u64 = queue_len[0];
                 transition head >= current_queue_len {
                     true -> true,
-                    false -> {
+                    false -> bfs_walk_step_2(workspace, head, queue_len, seen_count, fuel, current_queue_len)
+                }
+
+                machine bfs_walk_step_2(workspace: @mutable AuditWorkspace, head: u64, queue_len: @mutable [u64; 1], seen_count: @mutable [u64; 1], fuel: u64, current_queue_len: u64) -> bool8
+        reaches none
+        terminates by fuel
+            requires fuel > 0u64
+                    requires head < current_queue_len {
                         transition head >= MAX_INSTRUCTIONS {
                             true -> false,
-                            false -> {
+                            false -> bfs_walk_step_3(workspace, head, queue_len, seen_count, fuel, current_queue_len)
+                        }
+
+                        machine bfs_walk_step_3(workspace: @mutable AuditWorkspace, head: u64, queue_len: @mutable [u64; 1], seen_count: @mutable [u64; 1], fuel: u64, current_queue_len: u64) -> bool8
+        reaches none
+        terminates by fuel
+            requires fuel > 0u64
+                    requires head < current_queue_len
+                            requires head < MAX_INSTRUCTIONS {
                                 let slot: u64 = workspace.bfs_queue[head];
                                 transition slot >= MAX_INSTRUCTIONS {
                                     true -> false,
-                                    false -> {
+                                    false -> bfs_walk_step_4(workspace, head, queue_len, seen_count, fuel, current_queue_len, slot)
+                                }
+
+                                machine bfs_walk_step_4(workspace: @mutable AuditWorkspace, head: u64, queue_len: @mutable [u64; 1], seen_count: @mutable [u64; 1], fuel: u64, current_queue_len: u64, slot: u64) -> bool8
+        reaches none
+        terminates by fuel
+            requires fuel > 0u64
+                    requires head < current_queue_len
+                            requires head < MAX_INSTRUCTIONS
+                                    requires slot < MAX_INSTRUCTIONS {
                                         let slot_opcode: u8 = workspace.slot_op[slot];
                                         let following: u64 = workspace.slot_end[slot];
                                         let ok_succ: bool8 = match slot_opcode {
@@ -547,18 +652,14 @@ machine check_reachability(
                                                 ),
                                             _ -> enqueue_target(workspace, following, queue_len, seen_count)
                                         };
-                                        match ok_succ {
+                                        transition ok_succ {
                                             false -> false,
                                             true -> bfs_walk(workspace, head + 1u64, queue_len, seen_count, fuel - 1u64)
                                         }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -573,7 +674,7 @@ machine check_table_bytes(
 ) -> bool8
     reaches none {
     let expected: @[u8] = expected_table_blob();
-    transition table_slice.length < expected.length {
+    let outcome: bool8 = match table_slice.length < expected.length {
         true -> false,
         false -> {
             match bytes_eq(@table_slice[0..expected.length], expected) {
@@ -581,7 +682,8 @@ machine check_table_bytes(
                 true -> all_zero(table_slice, expected.length)
             }
         }
-    }
+    };
+    outcome
 
     machine all_zero(
         bytes: @[u8],
@@ -592,13 +694,19 @@ machine check_table_bytes(
         terminates by bytes.length - offset {
         transition offset == bytes.length {
             true -> true,
-            false -> {
-                match bytes[offset] == 0u8 {
+            false -> all_zero_advance(bytes, offset)
+        }
+
+        machine all_zero_advance(bytes: @[u8], offset: u64) -> bool8
+        requires offset <= bytes.length
+        reaches none
+        terminates by bytes.length - offset
+            requires offset != bytes.length {
+                transition bytes[offset] == 0u8 {
                     true -> all_zero(bytes, offset + 1u64),
                     false -> false
                 }
             }
-        }
     }
 }
 
@@ -610,15 +718,15 @@ machine check_initial_entry(
     expected_end: u64
 ) -> bool8
     reaches none {
-    transition addr >= 2048u64 {
+    let outcome: bool8 = match addr >= 2048u64 {
         true -> false,
         false -> {
             let slot_u16: u16 = workspace.addr_to_slot[addr];
-            transition slot_u16 == 0xFFFFu16 {
+            match slot_u16 == 0xFFFFu16 {
                 true -> false,
                 false -> {
                     let slot: u64 = slot_u16 as u64;
-                    transition slot >= MAX_INSTRUCTIONS {
+                    match slot >= MAX_INSTRUCTIONS {
                         true -> false,
                         false ->
                             workspace.slot_op[slot] == 0x01u8 && workspace.slot_op0[slot] == expected_reg && workspace.slot_op1[slot] == expected_value
@@ -627,7 +735,8 @@ machine check_initial_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_initial_sequence(
@@ -645,14 +754,14 @@ public machine audit_beta_root(
     tape: @[u8],
     workspace: @mutable AuditWorkspace
 ) -> AuditOutcome {
-    transition source.length == EXPECTED_SOURCE_SIZE {
+    let outcome: AuditOutcome = match source.length == EXPECTED_SOURCE_SIZE {
         false -> AuditOutcome::SourceSizeMismatch,
         true -> {
             let src_digest: [u8; 32] = expected_source_digest();
             match digest_matches(@mutable workspace.sha_state, source, @src_digest) {
                 false -> AuditOutcome::SourceDigestMismatch,
                 true -> {
-                    transition tape.length == EXPECTED_TAPE_SIZE {
+                    match tape.length == EXPECTED_TAPE_SIZE {
                         false -> AuditOutcome::TapeSizeMismatch,
                         true -> {
                             let tape_digest: [u8; 32] = expected_tape_digest();
@@ -661,10 +770,10 @@ public machine audit_beta_root(
                                 true -> {
                                     match |beta_asm|::assemble(source, @mutable workspace.reconstructed[..], @mutable workspace.counts) {
                                         |beta_asm|::AssembleOutcome::Ok { written } -> {
-                                            transition written == tape.length && bytes_eq(@workspace.reconstructed[0..written], tape) {
+                                            match written == tape.length && bytes_eq(@workspace.reconstructed[0..written], tape) {
                                                 false -> AuditOutcome::ReassemblyDisagrees,
                                                 true -> {
-                                                    transition workspace.counts[0] == 52u64 && workspace.counts[1] == 253u64 && workspace.counts[2] == 20u64 {
+                                                    match workspace.counts[0] == 52u64 && workspace.counts[1] == 253u64 && workspace.counts[2] == 20u64 {
                                                         false -> AuditOutcome::SourceInventoryMismatch,
                                                         true -> audit_decoded_tape(tape, workspace)
                                                     }
@@ -680,7 +789,8 @@ public machine audit_beta_root(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine audit_decoded_tape(
         tape: @[u8],
@@ -691,11 +801,11 @@ public machine audit_beta_root(
         clear_decode_tables(workspace, 0u64);
         clear_opcode_counts(workspace, 0u64);
         mutable count_out: [u64; 1] = [0u64];
-        match decode_partition(tape, 0u64, workspace, 0u64, @mutable count_out) {
+        let outcome: AuditOutcome = match decode_partition(tape, 0u64, workspace, 0u64, @mutable count_out) {
             false -> AuditOutcome::InvalidInstruction,
             true -> {
                 let total_ins: u64 = count_out[0];
-                transition total_ins <= MAX_INSTRUCTIONS {
+                match total_ins <= MAX_INSTRUCTIONS {
                     false -> AuditOutcome::InvalidInstruction,
                     true -> {
                         match check_inventory_loop(workspace, 0u64) {
@@ -720,6 +830,7 @@ public machine audit_beta_root(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

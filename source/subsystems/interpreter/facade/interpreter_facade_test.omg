@@ -65,8 +65,9 @@ public trait InterpreterFacadeTests {
 machine assert_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -585,8 +586,9 @@ machine fill_component_arguments(
     requires index <= arguments.length
     requires parameters.length == arguments.length
     requires arguments.length == 9u64
-    terminates by arguments.length - index {
-    transition index < arguments.length {
+    terminates by arguments.length - index
+{
+    match index < arguments.length {
         false -> {},
         true -> {
             mutable parameter: |comp_args|::ComponentParameterSpec;
@@ -603,7 +605,7 @@ machine fill_component_arguments(
             arguments[index] = argument;
             fill_component_arguments(parameters, arguments, index + 1u64)
         }
-    }
+    };
 }
 
 machine stage_component_arguments(
@@ -715,7 +717,8 @@ machine valid_component_return_check(
 
 public machine test_interpreter_start_artifact_and_work_bounded_stepping()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(9001u64, 10u64, 2u64, 1u64, 12u64);
     let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
 
@@ -765,7 +768,8 @@ public machine test_interpreter_start_artifact_and_work_bounded_stepping()
 
 public machine test_runtime_borrows_the_produced_terminal_storage()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(4242u64, 1u64, 0u64, 0u64, 15u64);
     let reopened: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
 
@@ -799,7 +803,8 @@ public machine test_runtime_borrows_the_produced_terminal_storage()
 
 public machine test_component_preparation_companions_and_transitive_children()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(100u64, 1u64, 0u64, 0u64, 5u64);
     let child_artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(200u64, 2u64, 0u64, 0u64, 3u64);
 
@@ -874,7 +879,8 @@ public machine test_component_preparation_companions_and_transitive_children()
 
 public machine test_embedded_instance_admission_funding_capabilities_and_boundary_twins()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins across Layer 1 (instance admission, activation funding, capabilities, boundary marshaling).
     let inst_req: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
     let inst_ok: |admit|::InstanceAdmissionOutcome = |admit|::admit_embedded_instance_entry(@inst_req);
@@ -929,7 +935,8 @@ public machine test_embedded_instance_admission_funding_capabilities_and_boundar
 
 public machine test_vm_dispatch_call_frames_block_bindings_and_terminator_twins()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins across Layer 2 (VM/processor, call frames, block bindings, terminators).
     let vm_req: |disp|::VmScalarDispatchRequest = valid_vm_dispatch_request();
     let vm_ok: |disp|::VmScalarDispatchOutcome = |disp|::execute_vm_scalar_step_and_edge(@vm_req);
@@ -988,7 +995,8 @@ machine assert_invalid_backing(
     request: @|memrec|::MemoryExtentAndHomeRequest,
     entries: @[|mref_placed|::PrivateEntryRecord]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     let outcome: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(request, entries, 7777u64, @homes[..]);
     assert_true(outcome.status == |memrec|::MEMORY_ERR_REFERENCE_OR_RAM_ACCESS && outcome.detail_code == |mref_placed|::PLACED_ERR_MALFORMED);
@@ -998,7 +1006,8 @@ machine assert_home_refused(
     request: @|memrec|::MemoryExtentAndHomeRequest,
     homes: @[|original_homes|::OriginalHomeEntry]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
     let refused: |memrec|::MemoryExtentAndHomeOutcome = |ife|::facade_admit_memory_extent_and_home(request, @no_entries[..], 7777u64, homes);
     assert_true(refused.status == |memrec|::MEMORY_ERR_ORIGINAL_HOME_OR_FD && refused.detail_code == |memrec|::HOME_NOT_AUTHENTICATED);
@@ -1007,7 +1016,8 @@ machine assert_home_refused(
 
 public machine test_extent_requires_retained_original_storage()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
     mutable homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     assert_home_refused(@request, @homes[0u64..0u64]);
@@ -1040,7 +1050,8 @@ public machine test_extent_requires_retained_original_storage()
 
 public machine test_extent_rejects_failed_native_descriptor()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
     let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
     mutable request: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
@@ -1057,7 +1068,8 @@ public machine test_extent_rejects_failed_native_descriptor()
 
 public machine test_memory_extent_rejects_stale_frame()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
     let original: |memrec|::MemoryExtentAndHomeRequest = valid_extent_and_home_request();
     mutable request: |memrec|::MemoryExtentAndHomeRequest = original;
@@ -1076,7 +1088,8 @@ public machine test_memory_extent_rejects_stale_frame()
 
 public machine test_memory_extent_requires_live_private_entry()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|mref_placed|::PrivateEntryRecord; 2] = [
         |mref_placed|::PrivateEntryRecord {
             recipe_id: 5u64,
@@ -1110,7 +1123,8 @@ public machine test_memory_extent_requires_live_private_entry()
 
 public machine test_memory_extents_custody_homes_references_and_slots_twins()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins across Layer 3A (extents, claims, mappings, original homes, references, custody, slots).
     let no_entries: [|mref_placed|::PrivateEntryRecord; 0] = [];
     let homes: [|original_homes|::OriginalHomeEntry; 1] = [retained_home()];
@@ -1166,7 +1180,8 @@ public machine test_memory_extents_custody_homes_references_and_slots_twins()
 
 public machine test_record_constructors_bytes_and_structural_storage_twins()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins across Layer 3B (record constructors, byte layouts, structural storage/copy/observe/mutate).
     let rec_req: |memrec|::RecordConstructionRequest = valid_record_construction_request();
     let rec_ok: |memrec|::RecordConstructionOutcome = |memrec|::construct_and_verify_record(@rec_req);
@@ -1222,7 +1237,8 @@ public machine test_record_constructors_bytes_and_structural_storage_twins()
 
 public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_twins()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(7777u64, 10u64, 1u64, 1u64, 8u64);
     let inst_req: |admit|::InstanceAdmissionRequest = valid_instance_admission_request();
     let fund_req: |admit|::ActivationFundingRequest = valid_activation_funding_request();
@@ -1376,7 +1392,8 @@ public machine test_end_to_end_embedded_hosted_session_and_component_dispatch_tw
 
 public machine test_embedding_boundary_subsystem_entrypoints_wiring()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |beffects_os|::TerminalOriginalStorageRoot = |beffects_os|::TerminalOriginalStorageRoot {
         artifact_identity: 1u64,
         namespace_id: 2u64,
@@ -1426,7 +1443,8 @@ public machine test_embedding_boundary_subsystem_entrypoints_wiring()
 
 public machine test_memory_primitives_providers_and_references_wiring()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let aligned: u64 = |mprim_gm|::align_up_u64(13u64, 8u64);
     assert_true(aligned == 16u64 && |mprim_acc|::ordering_valid_for_load(|mprim_acc|::ORD_ACQUIRE));
     assert_true(!|mprim_acc|::ordering_valid_for_load(|mprim_acc|::ORD_RELEASE));
@@ -1441,7 +1459,8 @@ public machine test_memory_primitives_providers_and_references_wiring()
 
 public machine test_wired_host_subsystems_readiness()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok: |hb|::HostSubsystemsReadinessOutcome = |hb|::verify_host_subsystems_readiness(
         |hfs_core|::DELEGATION_MAPPED,
         257i64,
@@ -1466,7 +1485,8 @@ public machine test_wired_host_subsystems_readiness()
 
 public machine test_wired_all_interpreter_facade_entrypoints()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. admission_and_funding.omg (fail-closed zeroed admission request)
     mutable adm_req: |admit|::InstanceAdmissionRequest;
     let adm_out: |admit|::InstanceAdmissionOutcome = |ife|::facade_admit_embedded_instance_entry(@adm_req);
@@ -1501,7 +1521,8 @@ machine component_record(
     child_start: u64,
     child_count: u64
 ) -> |comp|::RuntimeComponentRecord
-    requires component_id <= 10000u64 {
+    requires component_id <= 10000u64
+{
     let artifact: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(identity, 1u64, 0u64, 0u64, 3u64);
     |comp|::RuntimeComponentRecord {
         component_id: component_id,
@@ -1532,8 +1553,9 @@ machine populate_chain_components(
     requires chain_count == 8u64
     requires components.length >= 15u64
     requires child_ids.length >= 14u64
-    terminates by chain_count - step_index {
-    transition step_index < chain_count {
+    terminates by chain_count - step_index
+{
+    match step_index < chain_count {
         false -> {},
         true -> {
             let component_slot: u64 = 6u64 + step_index;
@@ -1548,12 +1570,13 @@ machine populate_chain_components(
             components[component_slot] = component_record(component_id, 2000u64 + component_id, child_slot, child_count);
             populate_chain_components(components, child_ids, step_index + 1u64, chain_count)
         }
-    }
+    };
 }
 
 public machine test_component_depth_and_child_ranges()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 15 components:
     // Root 100 has 6 direct children: 101..106.
     // Child 106 extends into a chain 106 -> 107 -> ... -> 114 (depth 9).
@@ -1624,7 +1647,8 @@ public machine test_component_depth_and_child_ranges()
 
 public machine test_prepare_component_binding_and_dispatch_indexed()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable components: [|comp|::RuntimeComponentRecord; 122];
     mutable child_ids: [u64; 119];
     fill_component_tree120(@mutable components[..], @mutable child_ids[..], 0u64);
@@ -1738,8 +1762,9 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
         index: u64
     )
         requires comps.length == 122u64 && children.length == 119u64 && index <= 122u64
-        terminates by 122u64 - index {
-        transition index < 122u64 {
+        terminates by 122u64 - index
+    {
+        match index < 122u64 {
             false -> {},
             true -> {
                 match index == 0u64 {
@@ -1789,7 +1814,7 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
                 };
                 fill_component_tree120(comps, children, index + 1u64)
             }
-        }
+        };
     }
 
     machine dirty_slots(
@@ -1797,21 +1822,23 @@ public machine test_prepare_component_binding_and_dispatch_indexed()
         index: u64
     )
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        match index < slots.length {
             false -> {},
             true -> {
                 slots[index].id = 1000;
                 slots[index].visiting = true;
                 dirty_slots(slots, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_component_roster_sharing_cycles_and_duplicate_selections()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1 -> [2, 3], 2 -> [4], 3 -> [2]. The second path to 4 is longer.
     mutable rows: [|comp|::RuntimeComponentRecord; 4];
     rows[0] = component_record(1, 101, 0, 2);
@@ -1847,7 +1874,8 @@ public machine test_component_roster_sharing_cycles_and_duplicate_selections()
 
 public machine test_untrusted_artifact_requires_containable_grants()
     satisfies InterpreterFacadeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let produced: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_from_parts(8888u64, 1u64, 0u64, 0u64, 10u64);
     let received: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_reopened_from_bytes(produced);
     let contained: |interp|::CanonicalTerminalArtifactView = |interp|::canonical_artifact_admit_contained(received);

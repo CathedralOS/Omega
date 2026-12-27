@@ -16,8 +16,9 @@ public trait CompilerBuildRootTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine require_true(
 public machine test_selected_build_prepares_its_prelude()
     satisfies CompilerBuildRootTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable manifest: |manifest_planner|::ParsedBuildManifest;
     let request: |manifest_planner|::BuildPlanRequest = |manifest_planner|::default_plan_request();
 
@@ -123,13 +125,14 @@ public machine test_selected_build_prepares_its_prelude()
         index: u64
     )
         requires index <= entry.length
-        terminates by entry.length - index {
-        transition {
+        terminates by entry.length - index
+    {
+        match {
             index >= entry.length || index >= pool.length -> {},
             _ -> {
                 pool[index] = entry[index];
                 seed(pool, entry, index + 1)
             }
-        }
+        };
     }
 }

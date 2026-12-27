@@ -37,7 +37,8 @@ machine require_ok(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -49,7 +50,8 @@ machine require_ok(
 machine order_sym(
     arena_index: u32
 ) -> |demand_order_pkg|::SymbolKey
-    reaches none {
+    reaches none
+{
     |demand_order_pkg|::SymbolKey { arena_index: arena_index, generation: 1u32 }
 }
 
@@ -68,7 +70,8 @@ machine check_frontier(
     route_description_bytes: @[u8],
     requested_route_bytes: @[u8]
 ) -> |demand_stage|::DemandFrontierOutcome
-    reaches none {
+    reaches none
+{
     // Acyclic 2-round demand graph: value 0 (holder sym 0) depends on value 1 (holder sym 1).
     let no_described: [|demand_order_pkg|::SymbolKey; 0] = [];
     let reach_roots: [|demand_order_pkg|::SymbolKey; 1] = [order_sym(0u32)];
@@ -217,7 +220,8 @@ machine check_frontier(
 
 public machine test_demand_order_frontier_and_domain_reflection_twins()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let acyclic_rows: [|demanded_values_pkg|::SymbolDependencyRow; 2] = [
         |demanded_values_pkg|::SymbolDependencyRow {
             valid: true,
@@ -449,7 +453,8 @@ machine check_constant(
     initializer_check: |constants_stage|::ConstantInitializerCheck,
     evaluation_receipts: @[|const_val_pkg|::EvaluationReceiptRow]
 ) -> |constants_stage|::ConstantsPipelineOutcome
-    reaches none {
+    reaches none
+{
     let valid_carrier: [|const_args_pkg|::CarrierNode; 1] = [|const_args_pkg|::CarrierNode { kind: |const_args_pkg|::CARRIER_NAMED, has_domains: false, domains_closed: true, symbol: 1u32, is_builtin_int: true, is_builtin_bool: false, is_canonical_supported: true, is_closed_data: false, has_requires_facts: false, has_closed_array_len: false, element_index: 0u64, field_start: 0u64, field_end: 0u64 }];
     let no_field_refs: [u64; 0] = [];
     let no_subs: [|const_args_pkg|::CarrierSubRow; 0] = [];
@@ -587,7 +592,8 @@ machine check_constant(
 
 public machine test_constants_providers_initializers_and_receipts_twins()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let owner_decls: [|const_args_pkg|::OwnerDeclRow; 1] = [|const_args_pkg|::OwnerDeclRow { is_valid: true, refusal_decl: 2u32, is_demanded: true }];
     let prov_id_a: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(10u64, 20u64, 30u64, 40u64);
     let prov_id_b: |const_prov_pkg|::ProviderIdentity = |const_prov_pkg|::provider_identity(99u64, 20u64, 30u64, 40u64);
@@ -731,7 +737,8 @@ machine check_layout(
     bit_spans: @[|layout_place_pkg|::BitSpanRow],
     walker_recast_nodes: @[|layout_recast_pkg|::TypeRefNode]
 ) -> |layouts_stage|::FixedLayoutsPipelineOutcome
-    reaches none {
+    reaches none
+{
     let ok_scopes: [|layout_inv_pkg|::TargetScopeRow; 2] = [
         |layout_inv_pkg|::TargetScopeRow {
             target_id: 1u32,
@@ -897,7 +904,8 @@ machine check_layout(
 
 public machine test_fixed_layouts_schema_placements_recasts_and_reflection_twins()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
         record_size: 32u64,
         record_alignment: 8u64,
@@ -1098,7 +1106,8 @@ machine check_layout_plans(
     record_entries: @[|layout_validate_pkg|::ReturnedRecordEntry],
     tagged_entries: @[|layout_tagged_pkg|::ReturnedPlanEntry]
 ) -> |layouts_stage|::FixedLayoutPlanValidationOutcome
-    reaches none {
+    reaches none
+{
     let target_facts: |layout_reflect_pkg|::LayoutTargetFacts = |layout_reflect_pkg|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -1207,7 +1216,8 @@ machine check_layout_plans(
 
 public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_INT, value_bits: 64, planned_size: 0u64, planned_alignment: 0u64, referee_checked_shape_data: false, array_elem_type: 0u64, array_len: 0u64, has_array_len: false, data_has_quotient: false, common_fields_start: 0u64, common_fields_len: 0u64, cases_start: 0u64, cases_len: 0u64 }];
     let retired_ids: [u64; 2] = [9u64, 5u64];
     mutable ok_members: [|layout_reflect_pkg|::ReflectedMember; 2] = [
@@ -1317,7 +1327,8 @@ public machine test_fixed_layout_reflection_record_and_tagged_plan_twins()
 
 public machine test_boolean_fragment_coverage_uses_declared_bits()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(placement(1, 1, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
     require_ok(placement(8, 1, 8) == |layout_validate_pkg|::VAL_ERR_INCOMPLETE_FRAGMENTS);
     require_ok(placement(8, 8, 8) == |layout_validate_pkg|::VAL_ERR_NONE);
@@ -1330,7 +1341,8 @@ public machine test_boolean_fragment_coverage_uses_declared_bits()
         placed: u64,
         container: u64
     ) -> u8
-        crashes? Trap {
+        crashes? Trap
+    {
         let types: [|layout_reflect_pkg|::ReflectedTypeRow; 1] = [|layout_reflect_pkg|::ReflectedTypeRow { kind: |layout_reflect_pkg|::TYPE_KIND_PRIMITIVE_BOOL, value_bits: declared,.. }];
         let fields: [|layout_reflect_pkg|::NestedFieldRef; 0] = [];
         let cases: [|layout_reflect_pkg|::NestedCaseRef; 0] = [];
@@ -1391,7 +1403,8 @@ public machine test_boolean_fragment_coverage_uses_declared_bits()
 
 public machine test_fixed_layout_field_geometry_and_offsets()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::field_integer_geometry(32);
     let empty: |layout_reflect_pkg|::FieldGeometryOutcome = |layout_reflect_pkg|::field_integer_geometry(0);
     require_ok(word.error == |layout_reflect_pkg|::REFL_OK && word.geometry.byte_size == 4);
@@ -1411,7 +1424,8 @@ public machine test_fixed_layout_field_geometry_and_offsets()
 
 public machine test_empty_schedule_accepts_any_positive_round_limit()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|ref|::refusal_is_ok(|ref|::refusal_ok()));
     require_ok(|layouts_stage|::is_power_of_two_u64(8u64));
     require_ok(!|layouts_stage|::is_power_of_two_u64(6u64));
@@ -1474,8 +1488,9 @@ machine fill_chain_schedule(
         && node_count <= waits_for_itself.length
         && node_index <= node_count
     terminates by node_count - node_index
-    reaches none {
-    transition node_index < node_count {
+    reaches none
+{
+    match node_index < node_count {
         false -> {},
         true -> {
             let sym_id: u32 = node_index as u32;
@@ -1495,7 +1510,7 @@ machine fill_chain_schedule(
             };
             fill_chain_schedule(holder_spans, holder_symbols, read_spans, read_symbols, waits_for_itself, node_index + 1u64, node_count)
         }
-    }
+    };
 }
 
 machine fill_reach_chain(
@@ -1510,8 +1525,9 @@ machine fill_reach_chain(
         && row_count - 1u64 <= dependency_edges.length
         && row_index <= row_count
     terminates by row_count - row_index
-    reaches none {
-    transition row_index < row_count {
+    reaches none
+{
+    match row_index < row_count {
         false -> {},
         true -> {
             let last_index: u64 = row_count - 1u64;
@@ -1540,7 +1556,7 @@ machine fill_reach_chain(
             };
             fill_reach_chain(dependency_rows, dependency_edges, row_index + 1u64, row_count)
         }
-    }
+    };
 }
 
 machine fill_candidate_machines(
@@ -1550,8 +1566,9 @@ machine fill_candidate_machines(
 )
     requires machine_count <= 1024u64 && machine_count <= machines.length && machine_index <= machine_count
     terminates by machine_count - machine_index
-    reaches none {
-    transition machine_index < machine_count {
+    reaches none
+{
+    match machine_index < machine_count {
         false -> {},
         true -> {
             machines[machine_index] = |candidates_pkg|::MachineDesc {
@@ -1562,7 +1579,7 @@ machine fill_candidate_machines(
             };
             fill_candidate_machines(machines, machine_index + 1u64, machine_count)
         }
-    }
+    };
 }
 
 machine fill_layout_data_defs(
@@ -1572,8 +1589,9 @@ machine fill_layout_data_defs(
 )
     requires def_count <= 1024u64 && def_count <= defs.length && def_index <= def_count
     terminates by def_count - def_index
-    reaches none {
-    transition def_index < def_count {
+    reaches none
+{
+    match def_index < def_count {
         false -> {},
         true -> {
             defs[def_index] = |candidates_pkg|::DataDefDesc {
@@ -1585,7 +1603,7 @@ machine fill_layout_data_defs(
             };
             fill_layout_data_defs(defs, def_index + 1u64, def_count)
         }
-    }
+    };
 }
 
 machine fill_initial_scope_ids(
@@ -1595,14 +1613,15 @@ machine fill_initial_scope_ids(
 )
     requires entry_count <= 1024u64 && entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index
-    reaches none {
-    transition entry_index < entry_count {
+    reaches none
+{
+    match entry_index < entry_count {
         false -> {},
         true -> {
             entries[entry_index] = (500u64 + entry_index) as u32;
             fill_initial_scope_ids(entries, entry_index + 1u64, entry_count)
         }
-    }
+    };
 }
 
 data ChainEnd [copy] {
@@ -1618,7 +1637,8 @@ machine check_chain_schedule(
     item_count: u64
 ) -> |ref|::CtiRefusal
     requires waiting_count <= 40u64 && item_count <= 40u64
-    reaches none {
+    reaches none
+{
     mutable holder_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
     mutable holder_symbols: [|demand_order_pkg|::SymbolKey; 40] = zero_value::<[|demand_order_pkg|::SymbolKey; 40]>();
     mutable read_spans: [|demand_order_pkg|::SliceSpan; 40] = zero_value::<[|demand_order_pkg|::SliceSpan; 40]>();
@@ -1684,7 +1704,8 @@ machine check_chain_schedule(
 
 public machine test_demand_schedule_round_limit_and_cycle()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|ref|::refusal_is_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 40u64, 40u64)));
     require_ok(check_chain_schedule(ChainEnd::Ready, 39u64, 40u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ROUND_LIMIT);
     require_ok(check_chain_schedule(ChainEnd::Ready, 40u64, 39u64, 40u64).code == |ref|::CTI_ERR_DEMAND_ORDER_BUILD);
@@ -1703,7 +1724,8 @@ data ShortFrontierBuffer [copy] {
 machine wide_frontier(
     short: ShortFrontierBuffer
 ) -> |demand_stage|::DemandFrontierOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     // 72 reachable symbols (>64), 36 reflect targets (>32), 20 layout defs (>16), 41 scope entries (>32).
     mutable dependency_rows: [|demanded_values_pkg|::SymbolDependencyRow; 72] = zero_value::<[|demanded_values_pkg|::SymbolDependencyRow; 72]>();
     mutable dependency_edges: [|demand_order_pkg|::SymbolKey; 71] = zero_value::<[|demand_order_pkg|::SymbolKey; 71]>();
@@ -1878,7 +1900,8 @@ machine wide_frontier(
 
 public machine test_wide_frontier_and_insufficient_scratch()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_wide: |demand_stage|::DemandFrontierOutcome = wide_frontier(ShortFrontierBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.source_reach_count == 72u64 && ok_wide.executed_reach_count == 72u64);
@@ -1909,7 +1932,8 @@ data ShortLayoutsBuffer [copy] {
 machine wide_layouts(
     short: ShortLayoutsBuffer
 ) -> |layouts_stage|::FixedLayoutsPipelineOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_geom: |layouts_stage|::FixedLayoutGeometryContract = |layouts_stage|::FixedLayoutGeometryContract {
         record_size: 320u64,
         record_alignment: 8u64,
@@ -2097,7 +2121,8 @@ machine wide_layouts(
         reaches none
         requires dest_fields.length == 64u64
         requires field_index <= 64u64
-        terminates by 64u64 - field_index {
+        terminates by 64u64 - field_index
+    {
         match field_index < 64u64 {
             false -> {},
             true -> {
@@ -2112,7 +2137,7 @@ machine wide_layouts(
                 };
                 fill_64_schema_fields(field_index + 1u64, dest_fields)
             }
-        }
+        };
     }
 
     machine fill_calls(
@@ -2124,7 +2149,8 @@ machine wide_layouts(
         requires dest_emitted.length == WIDE_SITES
         requires dest_source.length == WIDE_SITES
         requires call_index <= WIDE_SITES
-        terminates by WIDE_SITES - call_index {
+        terminates by WIDE_SITES - call_index
+    {
         match call_index < WIDE_SITES {
             false -> {},
             true -> {
@@ -2146,7 +2172,7 @@ machine wide_layouts(
                 };
                 fill_calls(call_index + 1u64, dest_emitted, dest_source)
             }
-        }
+        };
     }
 
     machine fill_receipts(
@@ -2156,7 +2182,8 @@ machine wide_layouts(
         reaches none
         requires dest_receipts.length == WIDE_RECEIPTS
         requires receipt_index <= WIDE_RECEIPTS
-        terminates by WIDE_RECEIPTS - receipt_index {
+        terminates by WIDE_RECEIPTS - receipt_index
+    {
         match receipt_index < WIDE_RECEIPTS {
             false -> {},
             true -> {
@@ -2179,7 +2206,7 @@ machine wide_layouts(
                 };
                 fill_receipts(receipt_index + 1u64, dest_receipts)
             }
-        }
+        };
     }
 
     machine fill_40_bit_spans(
@@ -2189,7 +2216,8 @@ machine wide_layouts(
         reaches none
         requires dest_spans.length == 40u64
         requires span_index <= 40u64
-        terminates by 40u64 - span_index {
+        terminates by 40u64 - span_index
+    {
         match span_index < 40u64 {
             false -> {},
             true -> {
@@ -2197,13 +2225,14 @@ machine wide_layouts(
                 dest_spans[span_index] = |layout_place_pkg|::BitSpanRow { start_bit: start_bit, end_bit: start_bit + 8u64 };
                 fill_40_bit_spans(span_index + 1u64, dest_spans)
             }
-        }
+        };
     }
 }
 
 public machine test_wide_layouts_and_insufficient_scratch()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_wide: |layouts_stage|::FixedLayoutsPipelineOutcome = wide_layouts(ShortLayoutsBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.schema_field_count == 64u64);
@@ -2237,7 +2266,8 @@ data ShortPlansBuffer [copy] {
 machine wide_plans(
     short: ShortPlansBuffer
 ) -> |layouts_stage|::FixedLayoutPlanValidationOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     let target_facts: |layout_reflect_pkg|::LayoutTargetFacts = |layout_reflect_pkg|::LayoutTargetFacts {
         pointer_size: 8u64,
         pointer_alignment: 8u64,
@@ -2390,14 +2420,15 @@ machine wide_plans(
         reaches none
         requires dest_ids.length == 72u64
         requires retire_index <= 72u64
-        terminates by 72u64 - retire_index {
+        terminates by 72u64 - retire_index
+    {
         match retire_index < 72u64 {
             false -> {},
             true -> {
                 dest_ids[retire_index] = 172u64 - retire_index;
                 fill_72_retirements(retire_index + 1u64, dest_ids)
             }
-        }
+        };
     }
 
     machine fill_72_record_fields(
@@ -2409,7 +2440,8 @@ machine wide_plans(
         requires dest_entries.length == 72u64
         requires dest_schema.length == 72u64
         requires field_index <= 72u64
-        terminates by 72u64 - field_index {
+        terminates by 72u64 - field_index
+    {
         match field_index < 72u64 {
             false -> {},
             true -> {
@@ -2419,7 +2451,7 @@ machine wide_plans(
                 dest_schema[field_index] = |layout_validate_pkg|::record_schema_field(field_key, 4u64, 4u64, true, 32u64);
                 fill_72_record_fields(field_index + 1u64, dest_entries, dest_schema)
             }
-        }
+        };
     }
 
     machine fill_36_tagged_cases(
@@ -2433,7 +2465,8 @@ machine wide_plans(
         requires dest_cases.length == 36u64
         requires dest_payloads.length == 36u64
         requires case_index <= 36u64
-        terminates by 36u64 - case_index {
+        terminates by 36u64 - case_index
+    {
         match case_index < 36u64 {
             false -> {},
             true -> {
@@ -2446,13 +2479,14 @@ machine wide_plans(
                 dest_payloads[case_index] = |layout_tagged_pkg|::schema_field_spec(payload_key, 0u64, 4u64, 4u64);
                 fill_36_tagged_cases(case_index + 1u64, dest_entries, dest_cases, dest_payloads)
             }
-        }
+        };
     }
 }
 
 public machine test_wide_plans_and_insufficient_scratch()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_wide: |layouts_stage|::FixedLayoutPlanValidationOutcome = wide_plans(ShortPlansBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.retired_count == 72u64);
@@ -2482,7 +2516,8 @@ data ShortConstantsBuffer [copy] {
 machine wide_constants(
     short: ShortConstantsBuffer
 ) -> |constants_stage|::ConstantsPipelineOutcome
-    crashes? Trap {
+    crashes? Trap
+{
     // 72 carrier nodes and 72 extent expr nodes.
     mutable carrier_nodes: [|const_args_pkg|::CarrierNode; 72];
     fill_72_carrier_chain(0u64, @mutable carrier_nodes[0u64..72u64]);
@@ -2661,7 +2696,8 @@ machine wide_constants(
         reaches none
         requires dest_nodes.length == 72u64
         requires node_index <= 72u64
-        terminates by 72u64 - node_index {
+        terminates by 72u64 - node_index
+    {
         match node_index < 72u64 {
             false -> {},
             true -> {
@@ -2703,7 +2739,7 @@ machine wide_constants(
                 };
                 fill_72_carrier_chain(node_index + 1u64, dest_nodes)
             }
-        }
+        };
     }
 
     machine fill_72_extent_chain(
@@ -2713,7 +2749,8 @@ machine wide_constants(
         reaches none
         requires dest_exprs.length == 72u64
         requires node_index <= 72u64
-        terminates by 72u64 - node_index {
+        terminates by 72u64 - node_index
+    {
         match node_index < 72u64 {
             false -> {},
             true -> {
@@ -2741,7 +2778,7 @@ machine wide_constants(
                 };
                 fill_72_extent_chain(node_index + 1u64, dest_exprs)
             }
-        }
+        };
     }
 
     machine fill_20_owner_decls(
@@ -2751,7 +2788,8 @@ machine wide_constants(
         reaches none
         requires dest_owners.length == 20u64
         requires owner_index <= 20u64
-        terminates by 20u64 - owner_index {
+        terminates by 20u64 - owner_index
+    {
         match owner_index < 20u64 {
             false -> {},
             true -> {
@@ -2762,7 +2800,7 @@ machine wide_constants(
                 };
                 fill_20_owner_decls(owner_index + 1u64, dest_owners)
             }
-        }
+        };
     }
 
     machine fill_40_provider_reqs(
@@ -2774,7 +2812,8 @@ machine wide_constants(
         reaches none
         requires dest_reqs.length == 40u64
         requires target_index <= 20u64
-        terminates by 20u64 - target_index {
+        terminates by 20u64 - target_index
+    {
         match target_index < 20u64 {
             false -> {},
             true -> {
@@ -2789,7 +2828,7 @@ machine wide_constants(
                 );
                 fill_40_provider_reqs(target_index + 1u64, prov_a, prov_b, dest_reqs)
             }
-        }
+        };
     }
 
     machine fill_20_init_decls(
@@ -2799,7 +2838,8 @@ machine wide_constants(
         reaches none
         requires dest_decls.length == 20u64
         requires decl_index <= 20u64
-        terminates by 20u64 - decl_index {
+        terminates by 20u64 - decl_index
+    {
         match decl_index < 20u64 {
             false -> {},
             true -> {
@@ -2815,7 +2855,7 @@ machine wide_constants(
                 };
                 fill_20_init_decls(decl_index + 1u64, dest_decls)
             }
-        }
+        };
     }
 
     machine fill_20_receipts(
@@ -2827,7 +2867,8 @@ machine wide_constants(
         requires dest_decls.length == 20u64
         requires dest_receipts.length == 20u64
         requires receipt_index <= 20u64
-        terminates by 20u64 - receipt_index {
+        terminates by 20u64 - receipt_index
+    {
         match receipt_index < 20u64 {
             false -> {},
             true -> {
@@ -2856,7 +2897,7 @@ machine wide_constants(
                 };
                 fill_20_receipts(receipt_index + 1u64, dest_decls, dest_receipts)
             }
-        }
+        };
     }
 
     machine fill_12_overrides_and_20_reached(
@@ -2874,7 +2915,8 @@ machine wide_constants(
         requires dest_overrides.length == 12u64
         requires dest_reached.length == 20u64
         requires symbol_index <= 20u64
-        terminates by 20u64 - symbol_index {
+        terminates by 20u64 - symbol_index
+    {
         match symbol_index < 20u64 {
             false -> {},
             true -> {
@@ -2911,13 +2953,14 @@ machine wide_constants(
                 };
                 fill_12_overrides_and_20_reached(symbol_index + 1u64, dest_owners, dest_conformances, dest_coords, dest_overrides, dest_reached)
             }
-        }
+        };
     }
 }
 
 public machine test_wide_constants_and_insufficient_scratch()
     satisfies CompileTimeInvocationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_wide: |constants_stage|::ConstantsPipelineOutcome = wide_constants(ShortConstantsBuffer::None);
     require_ok(|ref|::refusal_is_ok(ok_wide.refusal));
     require_ok(ok_wide.extent_status == |const_args_pkg|::EXTENT_OK_DEFAULT_U64);

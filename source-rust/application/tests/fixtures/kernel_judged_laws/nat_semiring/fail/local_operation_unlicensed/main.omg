@@ -10,8 +10,11 @@ terminates by a
 {
     transition a {
         |nat|::Nat::Zero -> (b),
-        |nat|::Nat::Succ { prev } -> |nat|::Nat::Succ { prev: plus_local(prev, b) }
+        |nat|::Nat::Succ { prev } -> plus_local_advance(a, b, prev)
     }
+
+    machine plus_local_advance(a: |nat|::Nat, b: |nat|::Nat, prev: |nat|::Nat) -> |nat|::Nat
+terminates by a { |nat|::Nat::Succ { prev: plus_local(prev, b) } }
 }
 
 machine relies_on_nothing(a: |nat|::Nat, b: |nat|::Nat, c: |nat|::Nat)

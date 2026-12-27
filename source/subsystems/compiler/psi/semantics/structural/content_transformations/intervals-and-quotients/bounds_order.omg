@@ -34,15 +34,17 @@ machine bounds_order_scan_inline(
     position: u64
 ) -> bool8
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
+    terminates by entry_count - position
+{
+    let outcome: bool8 = match position == entry_count {
         true -> false,
         false ->
             match order_pair_eq(entries[position], pair) {
                 true -> true,
                 false -> bounds_order_scan_inline(entries, entry_count, pair, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_u32_slots_loop(
@@ -50,14 +52,15 @@ machine clear_u32_slots_loop(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index == slots.length {
+    terminates by slots.length - index
+{
+    match index == slots.length {
         true -> {},
         false -> {
             slots[index] = 0u32;
             clear_u32_slots_loop(slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine next_slot_wrap(
@@ -65,8 +68,9 @@ machine next_slot_wrap(
     capacity: u64
 ) -> u64
     requires capacity > 0u64 && slot_position < capacity
-    ensures result < capacity {
-    match slot_position + 1u64 == capacity {
+    ensures result < capacity
+{
+    transition slot_position + 1u64 == capacity {
         true -> 0u64,
         false -> slot_position + 1u64
     }
@@ -83,8 +87,9 @@ machine probe(
     requires entry_count <= entries.length
     requires slots.length > 0u64 && slot_position < slots.length
     ensures result <= slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
             let encoded: u64 = slots[slot_position] as u64;
@@ -102,7 +107,8 @@ machine probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_order(
@@ -111,16 +117,18 @@ machine index_order(
     count: u64,
     pair: TermOrderPair
 ) -> bool8
-    requires count <= entries.length && count < MAX_U32_SLOT_ENTRIES && slots.length > 0 {
+    requires count <= entries.length && count < MAX_U32_SLOT_ENTRIES && slots.length > 0
+{
     let first: u64 = hash_order_pair(pair) % slots.length;
     let slot: u64 = probe(entries, count, @slots[..], pair, first, slots.length);
-    transition slot < slots.length && slots[slot] == 0 {
+    let outcome: bool8 = match slot < slots.length && slots[slot] == 0 {
         false -> false,
         true -> {
             slots[slot] = (count + 1) as u32;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine promote(
@@ -133,8 +141,9 @@ machine promote(
     requires entry_count <= MAX_U32_SLOT_ENTRIES
     requires slots.length > 0u64
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    transition entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_count {
         true -> true,
         false -> {
             match index_order(entries, slots, entry_index, entries[entry_index]) {
@@ -142,7 +151,8 @@ machine promote(
                 true -> promote(entries, entry_count, slots, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Inline membership uses no buckets. Beyond the inline threshold the
@@ -154,7 +164,7 @@ public machine contains_order(
     pair: TermOrderPair
 ) -> bool8 {
     let count: u64 = header.entry_count;
-    transition {
+    let outcome: bool8 = match {
         count > entries.length -> false,
         count <= BOUNDS_ORDER_INLINE_LIMIT -> bounds_order_scan_inline(entries, count, pair, 0),
         count > slots.length || slots.length == 0 -> false,
@@ -162,7 +172,8 @@ public machine contains_order(
             let slot: u64 = probe(entries, count, slots, pair, hash_order_pair(pair) % slots.length, slots.length);
             slot < slots.length && slots[slot] != 0
         }
-    }
+    };
+    outcome
 }
 
 // A reverse order also creates a mutual order. Reserve both before
@@ -180,17 +191,17 @@ public machine record(
     let pair: TermOrderPair = TermOrderPair { lower: lower, upper: upper };
     let reverse: TermOrderPair = TermOrderPair { lower: upper, upper: lower };
     let prior: BoundsOrderHeader = BoundsOrderHeader { entry_count: count, mutual_count: mutual };
-    transition {
+    let outcome: bool8 = match {
         lower == upper || count >= entries.length || count >= MAX_U32_SLOT_ENTRIES || mutual > mutual_orders.length -> false,
         count >= BOUNDS_ORDER_INLINE_LIMIT && count >= slots.length -> false,
         _ -> {
             let paired: bool8 = contains_order(prior, @entries[..], @slots[..], reverse);
-            transition {
+            match {
                 paired && mutual >= mutual_orders.length -> false,
                 !insert(entries, slots, count, pair) -> false,
                 _ -> {
                     header.entry_count = count + 1;
-                    transition paired && mutual < mutual_orders.length {
+                    match paired && mutual < mutual_orders.length {
                         false -> true,
                         true -> {
                             mutual_orders[mutual] = pair;
@@ -201,7 +212,8 @@ public machine record(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert(
@@ -210,14 +222,15 @@ machine insert(
     count: u64,
     pair: TermOrderPair
 ) -> bool8
-    requires count < entries.length && count < MAX_U32_SLOT_ENTRIES {
-    transition {
+    requires count < entries.length && count < MAX_U32_SLOT_ENTRIES
+{
+    let outcome: bool8 = match {
         count <= BOUNDS_ORDER_INLINE_LIMIT -> {
-            transition bounds_order_scan_inline(@entries[..], count, pair, 0) {
+            match bounds_order_scan_inline(@entries[..], count, pair, 0) {
                 true -> false,
                 false -> {
                     entries[count] = pair;
-                    transition {
+                    match {
                         count < BOUNDS_ORDER_INLINE_LIMIT -> true,
                         slots.length == 0 -> false,
                         _ -> {
@@ -234,5 +247,6 @@ machine insert(
             entries[count] = pair;
             true
         }
-    }
+    };
+    outcome
 }

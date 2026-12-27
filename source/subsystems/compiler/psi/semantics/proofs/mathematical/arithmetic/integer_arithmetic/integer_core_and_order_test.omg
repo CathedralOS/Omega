@@ -38,7 +38,8 @@ public trait IntegerCoreAndOrderTests {
 public data IntegerArithmeticTestFn = machine(buffers: @mutable IntegerArithmeticTestBufs) crashes? Trap;
 
 public machine with_integer_arithmetic_bufs<const Test: IntegerArithmeticTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffers: IntegerArithmeticTestBufs;
     Test(@mutable buffers);
 }
@@ -50,7 +51,7 @@ machine same_term(
     capacity: u64
 ) -> bool8 {
     let count: u64 = buffers.arena.term_count;
-    transition {
+    let outcome: bool8 = match {
         buffers.arena.status != |ico|::ARITH_STATUS_OK -> false,
         count >(|ico|::U32_MAXIMUM as u64) || capacity > buffers.visits.length -> false,
         _ -> {
@@ -69,7 +70,8 @@ machine same_term(
                 @mutable buffers.parameters[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 machine matches_type(
@@ -79,13 +81,14 @@ machine matches_type(
     capacity: u64
 ) -> bool8 {
     let index: u64 = declaration as u64;
-    transition index < buffers.arena.declaration_count && index < buffers.decls.length {
+    let outcome: bool8 = match index < buffers.arena.declaration_count && index < buffers.decls.length {
         false -> false,
         true -> {
             let entry: |tw|::Declaration = buffers.decls[index];
             entry.has_body && entry.kind in |tw|::DeclarationKind::Ordinary && same_term(buffers, entry.ty, expected, capacity)
         }
-    }
+    };
+    outcome
 }
 
 // Type checking runs in the kernel's integer theory integration test.
@@ -95,8 +98,9 @@ machine require_no_assumptions(
     count: u64
 )
     crashes? Trap
-    terminates by count {
-    transition {
+    terminates by count
+{
+    match {
         count > decls.length -> {
             crash Trap;
         },
@@ -105,16 +109,17 @@ machine require_no_assumptions(
             require_true(!|tw|::declaration_is_assumption(decls[count - 1]));
             require_no_assumptions(decls, count - 1)
         }
-    }
+    };
 }
 
 machine declaration_at(
     decls: @[|tw|::Declaration],
     index: u32
 ) -> |tw|::Declaration
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = index as u64;
-    match slot < decls.length {
+    transition slot < decls.length {
         true -> decls[slot],
         false -> {
             crash Trap;
@@ -151,7 +156,8 @@ machine expect_assumptions(
     root: u32,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let found: |assumptions|::Result = reachable_assumptions(buffers, root);
     require_true(found.status == |tw|::KERNEL_OK && found.count == expected);
 }
@@ -163,9 +169,10 @@ machine require_proof_dependency(
     root: u32,
     lemma: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let index: u64 = lemma as u64;
-    transition index < buffers.decls.length {
+    match index < buffers.decls.length {
         false -> require_true(false),
         true -> {
             let saved: |tw|::Declaration = buffers.decls[index];
@@ -174,15 +181,16 @@ machine require_proof_dependency(
             expect_assumptions(buffers, root, 1);
             buffers.decls[index] = saved;
         }
-    }
+    };
 }
 
 machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -194,7 +202,8 @@ public machine test_division_laws_rollback_and_reuse(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
@@ -275,7 +284,8 @@ public machine test_lazy_compare_ops_layer_isolation(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
@@ -306,7 +316,8 @@ public machine test_integer_declaration_shapes_and_assumption_closure(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
@@ -456,7 +467,8 @@ public machine test_forged_multiply_pow2_and_assumption_conclusions_rejected(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
     require_true(|theory|::ensure_standard_integer_theory(
@@ -599,7 +611,8 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
     require_true(|ico|::ensure_integer_core(
@@ -816,7 +829,7 @@ public machine test_proof_combinators_shifting_and_structural_equality(
     // An incomplete block fails at its head even when the type is valid.
     let last: u64 = bad_tag_decl as u64;
     let ctor: u64 = core_table.nat_zero as u64;
-    transition last < buffers.decls.length && ctor < buffers.decls.length {
+    match last < buffers.decls.length && ctor < buffers.decls.length {
         false -> {
             crash Trap;
         },
@@ -837,7 +850,7 @@ public machine test_proof_combinators_shifting_and_structural_equality(
             require_true(!matches_type(buffers, core_table.nat_zero, buffers.decls[ctor].ty, 512));
             require_true(!|groups|::containing(@buffers.decls[..last], ctor).valid);
         }
-    }
+    };
 }
 
 machine build_nested_pi_chain_step(
@@ -847,21 +860,24 @@ machine build_nested_pi_chain_step(
     body_term: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> body_term,
         false -> {
             let wrapped: u32 = |ico|::term_pi(arena, terms, domain_term, body_term);
             build_nested_pi_chain_step(arena, terms, domain_term, wrapped, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_slice_shift_equality_peel_closed_and_assumptions(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
 
@@ -1005,7 +1021,8 @@ machine check_motive_level(
     decls: @[|tw|::Declaration],
     recursor: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let declaration: |tw|::Declaration = declaration_at(decls, recursor);
     require_true(declaration.level_arity == 1);
     let signature: |tw|::TermNode = |ico|::arena_get_term(arena, terms, declaration.ty);
@@ -1020,7 +1037,8 @@ public machine test_group_proofs_use_universe_polymorphic_induction(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
     require_true(|theory|::ensure_integer_order_laws(
@@ -1053,7 +1071,8 @@ public machine test_integer_emission_preserves_the_last_complete_prefix(
     buffers: @mutable IntegerArithmeticTestBufs
 )
     satisfies IntegerCoreAndOrderTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |ico|::integer_arena_init(@mutable buffers.arena, buffers.terms.length);
     |ico|::integer_theory_reset(@mutable buffers.theory);
     require_true(!|ico|::ensure_integer_core(

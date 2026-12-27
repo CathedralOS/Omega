@@ -24,7 +24,8 @@ public data BudgetTestBufs {
 public data BudgetTestFn = machine(bufs: @mutable BudgetTestBufs) crashes? Trap;
 
 public machine with_budget_bufs<const Test: BudgetTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BudgetTestBufs;
     Test(@mutable bufs);
 }
@@ -39,8 +40,9 @@ public trait WorkerBudgetTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -52,7 +54,8 @@ public machine test_host_workers_and_pool_deque_order(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wb|::default_host_workers(0u64) == 1u64);
     require_ok(|wb|::default_host_workers(1u64) == 1u64);
     require_ok(|wb|::default_host_workers(8u64) == 8u64);
@@ -99,7 +102,8 @@ public machine test_indexed_batch_and_chunk_planning(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _w: u64 = bufs.pool.workers;
     let p_empty: |wb|::BatchPlan = |wb|::plan_indexed_batch(0u64, 4u64, 4u64);
     require_ok(p_empty.runs_inline && p_empty.helpers == 0u64);
@@ -137,7 +141,8 @@ public machine test_scope_lifecycle_and_earliest_match_and_try_collect(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |wb|::scope_init(@mutable bufs.scope);
     require_ok(bufs.scope.pending == 1u64 && !bufs.scope.done);
     require_ok(|wb|::scope_spawn_one(@mutable bufs.scope));
@@ -174,7 +179,8 @@ public machine test_join_context_and_batch_execution_panic_cancellation(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outside: |wb|::WorkerContextState = |wb|::WorkerContextState { on_budget_worker: false, pool_workers: 4u64 };
     require_ok(|wb|::context_current_workers(@outside) == 1u64);
     require_ok(|wb|::context_needs_worker_entry(@outside));
@@ -226,7 +232,8 @@ public machine test_parallel_combinators_flattening_and_collectors(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Range planning including inverted empty ranges.
     let valid_range: |par|::ParRangePlan = |par|::par_range_plan(10u64, 15u64);
     require_ok(valid_range.length == 5u64);
@@ -321,7 +328,8 @@ public machine test_experiment_and_event_report_counts(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |wb|::event_report_init(@mutable bufs.report_state);
     require_ok(!|wb|::event_report_enabled(@bufs.report_state));
     // Recording while reporting is disabled is a no-op.
@@ -396,7 +404,8 @@ public machine test_lineage_descendant_stealing_epoch_skip_and_join_slot(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Build lineage hierarchy: root(1) -> child_a(2) -> grand_a(3), and sibling root -> child_b(4).
     mutable arena_state: |wb|::LineageArenaState = |wb|::lineage_arena_state_new();
     mutable lineage_nodes: [|wb|::LineageNode; 8];
@@ -503,14 +512,27 @@ machine fill_even_events_64(
     index: u64
 ) -> bool8
     requires index <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - index {
-    match index < 64u64 {
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
         false -> true,
-        true ->
-            match |wb|::event_table_add_slice(rows, byte_length, 1u64, index * 2u64, 3u64) {
-                false -> false,
-                true -> fill_even_events_64(rows, byte_length, index + 1u64)
-            }
+        true -> fill_even_events_64_advance(rows, byte_length, index)
+    }
+
+    machine fill_even_events_64_advance(
+        rows: @mutable [|wb|::EventCountRow],
+        byte_length: @mutable u64,
+        index: u64
+    ) -> bool8
+        requires index <= 64u64 && rows.length >= 64u64
+        terminates by 64u64 - index
+        requires index < 64u64
+    {
+        let selected_branch: bool8 = |wb|::event_table_add_slice(rows, byte_length, 1u64, index * 2u64, 3u64);
+        transition selected_branch {
+            false -> false,
+            true -> fill_even_events_64(rows, byte_length, index + 1u64)
+        }
     }
 }
 
@@ -520,19 +542,31 @@ machine fill_shifted_events_64(
     index: u64
 ) -> bool8
     requires index <= 64u64 && rows.length >= 64u64
-    terminates by 64u64 - index {
-    match index < 64u64 {
+    terminates by 64u64 - index
+{
+    transition index < 64u64 {
         false -> true,
-        true -> {
-            // 32 overlapping even tags (64..126) + 32 odd tags (1..63) inserted in ascending key order (64..126, then 1..63 -> exercises both tail & binary search!).
-            let tag: u64 = match index < 32u64 {
-                true -> (index + 32u64) * 2u64,
-                false -> (index - 32u64) * 2u64 + 1u64
-            };
-            match |wb|::event_table_add_slice(rows, byte_length, 1u64, tag, 5u64) {
-                false -> false,
-                true -> fill_shifted_events_64(rows, byte_length, index + 1u64)
-            }
+        true -> fill_shifted_events_64_advance(rows, byte_length, index)
+    }
+
+    machine fill_shifted_events_64_advance(
+        rows: @mutable [|wb|::EventCountRow],
+        byte_length: @mutable u64,
+        index: u64
+    ) -> bool8
+        requires index <= 64u64 && rows.length >= 64u64
+        terminates by 64u64 - index
+        requires index < 64u64
+    {
+        // 32 overlapping even tags (64..126) + 32 odd tags (1..63) inserted in ascending key order (64..126, then 1..63 -> exercises both tail & binary search!).
+        let tag: u64 = match index < 32u64 {
+            true -> (index + 32u64) * 2u64,
+            false -> (index - 32u64) * 2u64 + 1u64
+        };
+        let selected_branch: bool8 = |wb|::event_table_add_slice(rows, byte_length, 1u64, tag, 5u64);
+        transition selected_branch {
+            false -> false,
+            true -> fill_shifted_events_64(rows, byte_length, index + 1u64)
         }
     }
 }
@@ -543,20 +577,31 @@ machine spawn_lineage_chain_80(
     index: u64
 ) -> bool8
     requires index <= 80u64 && nodes.length >= 80u64
-    terminates by 80u64 - index {
-    match index < 80u64 {
+    terminates by 80u64 - index
+{
+    transition index < 80u64 {
         false -> true,
-        true -> {
-            let has_parent: bool8 = index > 0u64;
-            let parent_idx: u64 = match index > 0u64 {
-                true -> index - 1u64,
-                false -> 0u64
-            };
-            let outcome: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
-            match outcome.ok {
-                false -> false,
-                true -> spawn_lineage_chain_80(state, nodes, index + 1u64)
-            }
+        true -> spawn_lineage_chain_80_advance(state, nodes, index)
+    }
+
+    machine spawn_lineage_chain_80_advance(
+        state: @mutable |wb|::LineageArenaState,
+        nodes: @mutable [|wb|::LineageNode],
+        index: u64
+    ) -> bool8
+        requires index <= 80u64 && nodes.length >= 80u64
+        terminates by 80u64 - index
+        requires index < 80u64
+    {
+        let has_parent: bool8 = index > 0u64;
+        let parent_idx: u64 = match index > 0u64 {
+            true -> index - 1u64,
+            false -> 0u64
+        };
+        let outcome: |wb|::LineageSpawnResult = |wb|::lineage_spawn_child_slice(state, nodes, has_parent, parent_idx);
+        transition outcome.ok {
+            false -> false,
+            true -> spawn_lineage_chain_80(state, nodes, index + 1u64)
         }
     }
 }
@@ -565,7 +610,8 @@ public machine test_worker_budget_unbounded_slices_over_64(
     bufs: @mutable BudgetTestBufs
 )
     satisfies WorkerBudgetTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Keep parameter live cleanly.
     |wb|::join_slot_init(@mutable bufs.join_slot);
 

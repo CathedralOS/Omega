@@ -78,7 +78,7 @@ public machine attribute_legalization_error(
     has_operation: bool8,
     operation: u64
 ) -> LegalizationDiagnostic {
-    match error.kind == LEG_ERR_INSTRUCTION_METADATA && !error.has_machine {
+    let outcome: LegalizationDiagnostic = match error.kind == LEG_ERR_INSTRUCTION_METADATA && !error.has_machine {
         true ->
             LegalizationDiagnostic {
                 kind: error.kind,
@@ -101,7 +101,8 @@ public machine attribute_legalization_error(
                     },
                 false -> error
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -135,8 +136,9 @@ machine bind_provider_executions_slice_loop(
     index: u64
 ) -> ProviderBindingOut
     requires index <= settlements.length
-    terminates by settlements.length - index {
-    transition index < settlements.length {
+    terminates by settlements.length - index
+{
+    let outcome: ProviderBindingOut = match index < settlements.length {
         false -> ProviderBindingOut {
                 err: LERR_OK,
                 failing_boundary: 0u64,
@@ -174,7 +176,8 @@ machine bind_provider_executions_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_provider_executions(
@@ -199,8 +202,8 @@ public data LoweringContext [copy] {
 public machine target_opt_rule_owner(
     rule: u8
 ) -> u8 {
-    match rule == OPT_UNSIGNED_POW2_REM_MASK || rule == OPT_X86_SCALED_INDEXED_LOAD || rule == OPT_TARGET_TAIL_CALL_OPTIMIZATION || rule == OPT_TARGET_INSTRUCTION_FUSION
-            || rule == OPT_TARGET_SCALAR_CLEANUP {
+    let outcome: u8 = match rule == OPT_UNSIGNED_POW2_REM_MASK || rule == OPT_X86_SCALED_INDEXED_LOAD || rule == OPT_TARGET_TAIL_CALL_OPTIMIZATION
+            || rule == OPT_TARGET_INSTRUCTION_FUSION || rule == OPT_TARGET_SCALAR_CLEANUP {
         true -> TARGET_OPT_OWNER_INSTRUCTION_SELECTION,
         false ->
             match rule == OPT_SELECTED_ACYCLIC_CALL_INLINING {
@@ -219,7 +222,8 @@ public machine target_opt_rule_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_target_opt_rules_slice_loop(
@@ -228,8 +232,9 @@ machine check_target_opt_rules_slice_loop(
     index: u64
 ) -> u16
     requires index <= rules.length
-    terminates by rules.length - index {
-    transition index < rules.length {
+    terminates by rules.length - index
+{
+    let outcome: u16 = match index < rules.length {
         false -> LERR_OK,
         true -> {
             let rule_id: u8 = rules[index];
@@ -243,7 +248,8 @@ machine check_target_opt_rules_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine require_lowering_context(
@@ -251,7 +257,7 @@ public machine require_lowering_context(
     rules: @[u8]
 ) -> u16 {
     let rule_err: u16 = check_target_opt_rules_slice_loop(header.target_arch, rules, 0u64);
-    match rule_err != LERR_OK {
+    let outcome: u16 = match rule_err != LERR_OK {
         true -> rule_err,
         false ->
             match !header.facts_context_ok || !header.runtime_evidence_ok {
@@ -266,7 +272,8 @@ public machine require_lowering_context(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data PrivateRefWriteOut [copy] {
@@ -287,18 +294,19 @@ machine binary_search_u64_exact(
     needle: u64
 ) -> bool8
     requires low <= sorted.length && span <= sorted.length - low
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span > 0u64 {
         false -> false,
         true -> {
             let span_minus_one: u64 = span - 1u64;
             let half: u64 = span_minus_one / 2u64;
-            transition half <= span_minus_one && half <= sorted.length - low {
+            match half <= span_minus_one && half <= sorted.length - low {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
                     let current: u64 = sorted[mid];
-                    transition current == needle {
+                    match current == needle {
                         true -> true,
                         false ->
                             match current < needle {
@@ -309,7 +317,8 @@ machine binary_search_u64_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_u64_heap_down(
@@ -318,9 +327,10 @@ machine sift_u64_heap_down(
     root_index: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -335,7 +345,7 @@ machine sift_u64_heap_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let root_value: u64 = values[root_index];
@@ -345,7 +355,7 @@ machine sift_u64_heap_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_max_heap(
@@ -354,7 +364,8 @@ machine build_u64_max_heap(
     parent_index: u64
 )
     requires heap_size <= values.length && parent_index < heap_size
-    terminates by parent_index {
+    terminates by parent_index
+{
     sift_u64_heap_down(values, heap_size, parent_index);
     transition parent_index == 0u64 {
         true -> {},
@@ -367,8 +378,9 @@ machine drain_u64_max_heap(
     remaining_size: u64
 )
     requires remaining_size <= values.length
-    terminates by remaining_size {
-    transition remaining_size <= 1u64 {
+    terminates by remaining_size
+{
+    match remaining_size <= 1u64 {
         true -> {},
         false -> {
             let swap_index: u64 = remaining_size - 1u64;
@@ -378,7 +390,7 @@ machine drain_u64_max_heap(
             sift_u64_heap_down(values, swap_index, 0u64);
             drain_u64_max_heap(values, swap_index)
         }
-    }
+    };
 }
 
 machine dedup_sorted_u64_prefix(
@@ -389,8 +401,9 @@ machine dedup_sorted_u64_prefix(
 ) -> u64
     requires count <= values.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
     ensures result <= count
-    terminates by count - read_index {
-    transition read_index < count {
+    terminates by count - read_index
+{
+    let outcome: u64 = match read_index < count {
         false -> write_index,
         true -> {
             let candidate: u64 = values[read_index];
@@ -402,7 +415,8 @@ machine dedup_sorted_u64_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_and_dedup_u64_prefix(
@@ -410,8 +424,9 @@ machine sort_and_dedup_u64_prefix(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count {
-    transition count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
@@ -419,7 +434,8 @@ machine sort_and_dedup_u64_prefix(
             drain_u64_max_heap(values, count);
             dedup_sorted_u64_prefix(values, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_private_refs_slice_loop(
@@ -430,12 +446,13 @@ machine collect_private_refs_slice_loop(
 ) -> PrivateRefIngestState
     requires accumulator.count <= out_ids.length && index <= raw.length
     ensures result.count <= out_ids.length
-    terminates by raw.length - index {
-    transition index < raw.length {
+    terminates by raw.length - index
+{
+    let outcome: PrivateRefIngestState = match index < raw.length {
         false -> accumulator,
         true -> {
             let value: u64 = raw[index];
-            transition accumulator.count < out_ids.length {
+            match accumulator.count < out_ids.length {
                 true -> {
                     let next_sorted: bool8 = match accumulator.count == 0u64 {
                         true -> true,
@@ -472,7 +489,7 @@ machine collect_private_refs_slice_loop(
                                 index + 1u64
                             ),
                         false -> {
-                            transition compacted_count < out_ids.length {
+                            match compacted_count < out_ids.length {
                                 true -> {
                                     let next_sorted: bool8 = match compacted_count == 0u64 {
                                         true -> true,
@@ -507,7 +524,8 @@ machine collect_private_refs_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_retained_private_references_into(
@@ -515,7 +533,8 @@ public machine collect_retained_private_references_into(
     installed_interrupt_callbacks: @[u64],
     out_ids: @mutable [u64]
 ) -> PrivateRefWriteOut
-    ensures result.count <= out_ids.length {
+    ensures result.count <= out_ids.length
+{
     let after_foreign: PrivateRefIngestState = collect_private_refs_slice_loop(
         foreign_callbacks,
         out_ids,
@@ -577,15 +596,17 @@ machine find_entry_machine_slice_loop(
     index: u64
 ) -> bool8
     requires index <= funcs.length
-    terminates by funcs.length - index {
-    transition index < funcs.length {
+    terminates by funcs.length - index
+{
+    let outcome: bool8 = match index < funcs.length {
         false -> false,
         true ->
             match funcs[index].machine_id == entry_machine {
                 true -> true,
                 false -> find_entry_machine_slice_loop(funcs, entry_machine, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_min_fma_slice_loop(
@@ -595,8 +616,9 @@ machine find_min_fma_slice_loop(
     index: u64
 ) -> MinFmaOut
     requires index <= funcs.length
-    terminates by funcs.length - index {
-    transition index < funcs.length {
+    terminates by funcs.length - index
+{
+    let outcome: MinFmaOut = match index < funcs.length {
         false -> MinFmaOut { min_op_id: best, found: found },
         true -> {
             let function: CoordinationFuncSpec = funcs[index];
@@ -611,7 +633,8 @@ machine find_min_fma_slice_loop(
                 false -> find_min_fma_slice_loop(funcs, found, best, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_functions_slice_loop(
@@ -619,8 +642,9 @@ machine lower_functions_slice_loop(
     index: u64
 ) -> CoordinationOut
     requires index <= funcs.length
-    terminates by funcs.length - index {
-    transition index < funcs.length {
+    terminates by funcs.length - index
+{
+    let outcome: CoordinationOut = match index < funcs.length {
         false -> CoordinationOut {
                 err: LERR_OK,
                 failing_machine: 0u64,
@@ -659,14 +683,15 @@ machine lower_functions_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine coordinate_target_lowering(
     header: @CoordinationPlan,
     funcs: @[CoordinationFuncSpec]
 ) -> CoordinationOut {
-    match header.has_profile && (!header.profile_known || !header.profile_matches_target) {
+    let outcome: CoordinationOut = match header.has_profile && (!header.profile_known || !header.profile_matches_target) {
         true -> CoordinationOut {
                 err: LERR_FOREIGN_LOWERING_FACTS,
                 failing_machine: header.entry_machine,
@@ -762,7 +787,8 @@ public machine coordinate_target_lowering(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -801,8 +827,9 @@ machine project_emission_ops_slice_loop(
     requires index <= ops.length
     requires accumulator.occurrence_count <= index && accumulator.boundary_site_count <= index && accumulator.descriptor_count <= index
     requires accumulator.primitive_local_count <= index && accumulator.scalar_call_result_count <= index && accumulator.ram_obligation_count <= index
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: EmissionFactsSummary = match index < ops.length {
         false -> accumulator,
         true -> {
             let operation: EmissionOpSpec = ops[index];
@@ -837,7 +864,8 @@ machine project_emission_ops_slice_loop(
             };
             project_emission_ops_slice_loop(ops, next_acc, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine project_emission_function_facts(
@@ -896,7 +924,7 @@ public machine validate_retain_target_operations(
         || spec.facts_proj_final_unit != spec.opt_unit_id || spec.opt_plan_psi != spec.working_psi || spec.closed_module_psi != spec.working_psi
         || spec.prepared_psi != spec.working_psi || spec.prepared_target != spec.working_target || spec.prepared_entry != spec.working_entry || spec.prepared_profile != spec.working_profile
         || spec.receipt_unit_id != spec.opt_unit_id || spec.receipt_schedule != spec.opt_unit_schedule;
-    match mismatch || !spec.issue_audit_ok {
+    transition mismatch || !spec.issue_audit_ok {
         true -> LERR_REPLAY_SEAL_MISMATCH,
         false -> LERR_OK
     }
@@ -923,7 +951,7 @@ public machine lower_abstract_body_pipeline(
     settlements: @[AdmittedSettlementSpec],
     funcs: @[CoordinationFuncSpec]
 ) -> AbstractBodyPipelineOut {
-    match !header.admit_abstract_body_ok {
+    let outcome: AbstractBodyPipelineOut = match !header.admit_abstract_body_ok {
         true -> AbstractBodyPipelineOut {
                 err: LERR_ABSTRACT_INPUT,
                 retained_replay: false,
@@ -994,7 +1022,8 @@ public machine lower_abstract_body_pipeline(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1020,8 +1049,9 @@ machine project_roster_rows_slice_loop(
     index: u64
 ) -> LegalizedRosterOut
     requires emitted <= index && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: LegalizedRosterOut = match index < rows.length {
         false ->
             LegalizedRosterOut {
                 diag: LegalizationDiagnostic {
@@ -1061,7 +1091,8 @@ machine project_roster_rows_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_params_slice_loop(
@@ -1069,15 +1100,17 @@ machine check_scalar_params_slice_loop(
     index: u64
 ) -> bool8
     requires index <= param_types_valid.length
-    terminates by param_types_valid.length - index {
-    transition index < param_types_valid.length {
+    terminates by param_types_valid.length - index
+{
+    let outcome: bool8 = match index < param_types_valid.length {
         false -> true,
         true ->
             match !param_types_valid[index] {
                 true -> false,
                 false -> check_scalar_params_slice_loop(param_types_valid, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine derive_function_roster_projection(
@@ -1088,7 +1121,7 @@ public machine derive_function_roster_projection(
     terminator_ok: bool8,
     structural_contract_ok: bool8
 ) -> LegalizedRosterOut {
-    match !geometry_found {
+    let outcome: LegalizedRosterOut = match !geometry_found {
         true ->
             LegalizedRosterOut {
                 diag: LegalizationDiagnostic {
@@ -1134,5 +1167,6 @@ public machine derive_function_roster_projection(
                     }
             }
         }
-    }
+    };
+    outcome
 }

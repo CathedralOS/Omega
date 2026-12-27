@@ -2,7 +2,7 @@
 machine appended_count(used: u32, count: u64) -> u32
     requires count <= 4294967295u64 - (used as u64)
 {
-    match used < 4294967295u32 && count > 0u64 {
+    transition used < 4294967295u32 && count > 0u64 {
         false -> 0u32,
         true -> count as u32
     }

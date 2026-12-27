@@ -10,7 +10,8 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> {},
         _ -> {
@@ -21,7 +22,8 @@ machine require_true(
 
 public machine test_leaf_rule_classification()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|evidence|::is_leaf_rule(|evidence|::RULE_PRIMITIVE) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_FLOAT_EXACT) && |evidence|::is_leaf_rule(|evidence|::RULE_INT_CORRELATED_FORBIDDEN_ROOTS)
         && !|evidence|::is_leaf_rule(|evidence|::RULE_INT_ORDER_WEAKENING) && !|evidence|::is_leaf_rule(|evidence|::RULE_EQ_TRANSITIVITY));
 }
@@ -36,11 +38,12 @@ machine build_unary_chain(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates by depth - step {
-    transition step == depth {
+    terminates by depth - step
+{
+    let outcome: bool8 = match step == depth {
         true -> true,
         false -> {
-            transition step == 0u64 {
+            match step == 0u64 {
                 true -> build_unary_chain(nodes, base_offset, 1u64, depth, rule_kind),
                 false -> {
                     let prev_idx: u64 = base_offset + (step - 1u64);
@@ -50,7 +53,8 @@ machine build_unary_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_diamond_dag(
@@ -62,11 +66,12 @@ machine build_diamond_dag(
     requires base_offset <= nodes.length
     requires depth <= nodes.length - base_offset
     requires step <= depth
-    terminates by depth - step {
-    transition step == depth {
+    terminates by depth - step
+{
+    let outcome: bool8 = match step == depth {
         true -> true,
         false -> {
-            transition step == 0u64 {
+            match step == 0u64 {
                 true -> build_diamond_dag(nodes, base_offset, 1u64, depth),
                 false -> {
                     let prev_idx: u64 = base_offset + (step - 1u64);
@@ -76,13 +81,15 @@ machine build_diamond_dag(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `node_ops.rs` deep chain & diamond DAG equality tests.
 public machine deep_chain_and_diamond_dag_equality_test()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable links: [u64; 121];
     mutable nodes: [|evidence|::ProofNode; 128];
     mutable children: [u64; 4];
@@ -122,7 +129,8 @@ public machine deep_chain_and_diamond_dag_equality_test()
 
 public machine multi_child_rules_equality_test()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable links: [u64; 8];
     mutable nodes: [|evidence|::ProofNode; 8];
     mutable children: [u64; 6];
@@ -209,7 +217,8 @@ public machine multi_child_rules_equality_test()
 
 public machine test_leaf_conclusions()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable links: [u64; 2];
     let nodes: [|evidence|::ProofNode; 2] = [
         |evidence|::make_leaf_node(10u64, |evidence|::RULE_ASSUMPTION, 1u64),
@@ -222,7 +231,8 @@ public machine test_leaf_conclusions()
 
 public machine test_proof_nodes_equal_unbounded_slices()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Child lists do not require a second scratch stack.
     //    nodes[0..159] = left children, nodes[160..319] = identical right children,
     //    nodes[320] = left transport root (160 children), nodes[321] = right transport root (160 children).
@@ -276,8 +286,9 @@ public machine test_proof_nodes_equal_unbounded_slices()
         index: u64
     )
         requires nodes.length == 322u64 && children.length == 320u64 && index <= 160u64
-        terminates by 160u64 - index {
-        transition index < 160u64 {
+        terminates by 160u64 - index
+    {
+        match index < 160u64 {
             true -> {
                 nodes[index] = |evidence|::make_leaf_node(100u64 + index, |evidence|::RULE_ASSUMPTION, index);
                 nodes[160u64 + index] = |evidence|::make_leaf_node(100u64 + index, |evidence|::RULE_ASSUMPTION, index);
@@ -286,7 +297,7 @@ public machine test_proof_nodes_equal_unbounded_slices()
                 fill_wide_160(nodes, children, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_leaf_pad(
@@ -294,20 +305,22 @@ public machine test_proof_nodes_equal_unbounded_slices()
         index: u64
     )
         requires nodes.length == 1054u64 && index <= 1054u64
-        terminates by 1054u64 - index {
-        transition index < 1054u64 {
+        terminates by 1054u64 - index
+    {
+        match index < 1054u64 {
             true -> {
                 nodes[index] = |evidence|::make_leaf_node(1u64, |evidence|::RULE_PRIMITIVE, 0u64);
                 fill_leaf_pad(nodes, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_independent_diamonds_and_malformed_shared_premises()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|evidence|::ProofNode; 128];
     mutable links: [u64; 128];
     let children: [u64; 1] = [0];
@@ -334,7 +347,8 @@ public machine test_independent_diamonds_and_malformed_shared_premises()
 
 public machine test_repeated_premises_constrain_all_distinct_counterparts()
     satisfies PsiProofEvidenceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|evidence|::ProofNode; 6];
     mutable links: [u64; 6];
     let children: [u64; 8] = [3, 2, 1, 3, 2, 1, 0, 0];

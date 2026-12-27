@@ -30,7 +30,7 @@ public machine capture_wait_ms(
     enforce_timeout: bool8
 ) -> u32
     reaches none {
-    transition {
+    let outcome: u32 = match {
         !enforce_timeout -> 100,
         now_ticks >= deadline_ticks -> 0,
         frequency == 0 -> 1,
@@ -42,7 +42,8 @@ public machine capture_wait_ms(
                 _ -> remaining as u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CommandOutput {
@@ -88,7 +89,7 @@ public machine reserve_directory(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true ->
             match blocks? |fs_helpers|::ensure_parent_directory(path) {
@@ -100,7 +101,8 @@ public machine reserve_directory(
                 |fs_helpers|::WriteOutcome::InvalidPath -> false,
                 |fs_helpers|::WriteOutcome::Failed -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine reserve_unique_directory(
@@ -112,7 +114,7 @@ public machine reserve_unique_directory(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |byte_obs|::no_nul(parent) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(parent) {
         false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         true ->
             match blocks? |filesystem|::Filesystem::create_dir_all(parent as + |fs_paths|::Path) {
@@ -124,7 +126,8 @@ public machine reserve_unique_directory(
                     blocks? try_create_unique(parent, process_id as u64, initial_nonce, is_win, 0, move out_buffer)
                 }
             }
-    }
+    };
+    outcome
 
     machine try_create_unique(
         parent: @[u8],
@@ -139,7 +142,7 @@ public machine reserve_unique_directory(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition attempts >= 1024 {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match attempts >= 1024 {
             true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move buffer },
             false -> {
                 mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
@@ -164,17 +167,19 @@ public machine reserve_unique_directory(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine create_dir_checked(
             path: @[u8]
         ) -> |filesystem|::UnitResult
             blocks?
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(path) {
+            let outcome: |filesystem|::UnitResult = match |byte_obs|::no_nul(path) {
                 false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
                 true -> blocks? |filesystem|::Filesystem::create_dir(path as + |fs_paths|::Path)
-            }
+            };
+            outcome
         }
     }
 
@@ -206,7 +211,7 @@ public machine write_new_file(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> {
             let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -230,7 +235,8 @@ public machine write_new_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_json_file(
@@ -240,7 +246,7 @@ public machine write_json_file(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> {
             let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -264,7 +270,8 @@ public machine write_json_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_recorded(
@@ -284,7 +291,7 @@ public machine run_recorded(
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory + |proc_auth|::ProcessArguments {
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition timeout_milliseconds == 0u64 {
+    let selected_outcome: CommandOutput = match timeout_milliseconds == 0u64 {
         true ->
             CommandOutput {
                 succeeded: false,
@@ -380,7 +387,8 @@ public machine run_recorded(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine reserve_recording_files(
         directory: @[u8],
@@ -398,7 +406,7 @@ public machine run_recorded(
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let out_reserved: bool8 = blocks? reserve_empty_file(directory, name, ".stdout", is_win);
-        transition out_reserved {
+        let outcome: bool8 = match out_reserved {
             false -> false,
             true -> {
                 let err_reserved: bool8 = blocks? reserve_empty_file(directory, name, ".stderr", is_win);
@@ -423,7 +431,8 @@ public machine run_recorded(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reserve_empty_file(
@@ -437,7 +446,7 @@ public machine run_recorded(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                 match build_suffixed_path(move path_storage, directory, name, suffix, is_win) {
@@ -453,7 +462,8 @@ public machine run_recorded(
                         reserved
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_outputs_and_receipt(
@@ -513,7 +523,7 @@ public machine run_recorded(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let raw_content: @[u8] = |pages|::as_slice::<u8>(@content.run);
         let content_slice: @[u8] = @raw_content[0..|bytes|::min_u64(content.length, raw_content.length)];
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                 match build_suffixed_path(move path_storage, directory, name, suffix, is_win) {
@@ -529,7 +539,8 @@ public machine run_recorded(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_receipt_file_mode(
@@ -554,7 +565,7 @@ public machine run_recorded(
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
         let stdout_path_result: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096);
-        transition stdout_path_result {
+        let outcome: bool8 = match stdout_path_result {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as stdout_backing_bytes } ->
                 match build_suffixed_path(move stdout_backing_bytes, directory, name, ".stdout", is_win) {
@@ -649,7 +660,8 @@ public machine run_recorded(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_suffixed_path(
@@ -664,10 +676,11 @@ public machine run_recorded(
         reaches |virtual_memory|::OsPageMemory {
         mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
         |bytes|::buffer_clear(@mutable mutable_buffer);
-        match |bytes|::path_join_to_buffer(move mutable_buffer, directory, name, is_win) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::path_join_to_buffer(move mutable_buffer, directory, name, is_win) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as base_path } -> |bytes|::buffer_append_bytes(move base_path, suffix)
-        }
+        };
+        outcome
     }
 
     machine build_receipt_json(
@@ -708,7 +721,7 @@ public machine run_recorded(
         let step11: |bytes|::BufferAppendOutcome = append_optional_container(move step10, !is_initial_reservation && !spawn_failed, container_kind);
         let step12: |bytes|::BufferAppendOutcome = append_post_run_fields(move step11, is_initial_reservation, spawn_failed, timed_out, succeeded, exit_code);
         let step13: |bytes|::BufferAppendOutcome = append_u64_or_fail(move step12, "elapsed_ms", elapsed_ms, false);
-        match step13 {
+        transition step13 {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as finished } -> |bytes|::buffer_append_bytes(move finished, "}\n")
         }
@@ -750,7 +763,7 @@ public machine run_recorded(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition is_initial_reservation {
+            let selected_outcome: |bytes|::BufferAppendOutcome = match is_initial_reservation {
                 true -> append_identity_or_fail(move outcome),
                 false -> {
                     let after_exit: |bytes|::BufferAppendOutcome = append_optional_exit_code(move outcome, !spawn_failed && !timed_out, exit_code);
@@ -762,7 +775,8 @@ public machine run_recorded(
                     let after_timeout: |bytes|::BufferAppendOutcome = append_optional_timeout_cleanup(move after_cleanup, timed_out, cleanup_value);
                     append_optional_error_label(move after_timeout, !succeeded, timed_out, spawn_failed)
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine append_optional_exit_code(
@@ -802,7 +816,7 @@ public machine run_recorded(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition should_emit {
+            let selected_outcome: |bytes|::BufferAppendOutcome = match should_emit {
                 false -> append_identity_or_fail(move outcome),
                 true -> {
                     let error_label: @[u8] = match timed_out {
@@ -815,7 +829,8 @@ public machine run_recorded(
                     };
                     append_string_or_fail(move outcome, "error", error_label, true)
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine append_string_or_fail(
@@ -873,7 +888,7 @@ public machine run_recorded(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition outcome {
+            let selected_outcome: |bytes|::BufferAppendOutcome = match outcome {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
                     match |json|::append_json_key_prefix(move current_buffer, 1, "process_container") {
@@ -889,7 +904,8 @@ public machine run_recorded(
                                     }
                             }
                     }
-            }
+            };
+            selected_outcome
         }
 
         machine append_arguments_array_field(
@@ -899,7 +915,7 @@ public machine run_recorded(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition outcome {
+            let selected_outcome: |bytes|::BufferAppendOutcome = match outcome {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
                     match |json|::append_json_key_prefix(move current_buffer, 1, "arguments") {
@@ -915,7 +931,8 @@ public machine run_recorded(
                                     }
                             }
                     }
-            }
+            };
+            selected_outcome
 
             machine append_argument_items(
                 buffer: |bytes|::DynamicBytes,
@@ -927,7 +944,7 @@ public machine run_recorded(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by items.length - position {
-                transition position >= items.length {
+                let outcome: |bytes|::BufferAppendOutcome = match position >= items.length {
                     true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                     false -> {
                         let sep_added: |bytes|::BufferAppendOutcome = match position > 0u64 {
@@ -943,7 +960,8 @@ public machine run_recorded(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -954,7 +972,7 @@ public machine run_recorded(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition outcome {
+            let selected_outcome: |bytes|::BufferAppendOutcome = match outcome {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as current_buffer } ->
                     match |json|::append_json_key_prefix(move current_buffer, 1, "environment_overrides") {
@@ -970,7 +988,8 @@ public machine run_recorded(
                                     }
                             }
                     }
-            }
+            };
+            selected_outcome
 
             machine append_env_items(
                 buffer: |bytes|::DynamicBytes,
@@ -982,7 +1001,7 @@ public machine run_recorded(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by entries.length - position {
-                transition position >= entries.length {
+                let outcome: |bytes|::BufferAppendOutcome = match position >= entries.length {
                     true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                     false -> {
                         let sep_added: |bytes|::BufferAppendOutcome = match position > 0u64 {
@@ -1027,7 +1046,8 @@ public machine run_recorded(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -1048,14 +1068,15 @@ machine has_path_separator(
     program: @[u8]
 ) -> bool8
     reaches none {
-    match |bytes|::find_byte_from(program, 47, 0) {
+    let outcome: bool8 = match |bytes|::find_byte_from(program, 47, 0) {
         |bytes|::FindOutcome::Found { index as _ } -> true,
         |bytes|::FindOutcome::NotFound ->
             match |bytes|::find_byte_from(program, 92, 0) {
                 |bytes|::FindOutcome::Found { index as _ } -> true,
                 |bytes|::FindOutcome::NotFound -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_program_in_path(
@@ -1068,7 +1089,7 @@ public machine resolve_program_in_path(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition has_path_separator(program) {
+    let outcome: PathResolveOutcome = match has_path_separator(program) {
         true -> {
             |bytes|::buffer_release(move env_buffer);
             mutable mut_out: |bytes|::DynamicBytes = move out_buffer;
@@ -1101,7 +1122,8 @@ public machine resolve_program_in_path(
                     search_res
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_segments(
         program: @[u8],
@@ -1116,7 +1138,7 @@ public machine resolve_program_in_path(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition start <= env_slice.length {
+        let outcome: PathResolveOutcome = match start <= env_slice.length {
             false -> PathResolveOutcome::NotFound { path_buffer: move candidate },
             true -> {
                 let end: u64 = match |bytes|::find_byte_from(env_slice, separator, start) {
@@ -1149,7 +1171,8 @@ public machine resolve_program_in_path(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine next_segment(
@@ -1184,7 +1207,7 @@ public machine resolve_program_in_path(
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable mutable_buffer: |bytes|::DynamicBytes = move buffer;
         |bytes|::buffer_clear(@mutable mutable_buffer);
-        match |bytes|::path_join_to_buffer(move mutable_buffer, directory, program, is_win) {
+        let outcome: PathResolveOutcome = match |bytes|::path_join_to_buffer(move mutable_buffer, directory, program, is_win) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> PathResolveOutcome::NotFound { path_buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as joined } ->
                 match append_exe {
@@ -1195,7 +1218,8 @@ public machine resolve_program_in_path(
                         },
                     false -> blocks? check_candidate_path(move joined)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_candidate_path(
@@ -1205,10 +1229,11 @@ public machine resolve_program_in_path(
         reaches |fs_auth|::FilesystemMetadataQuery {
         let raw_ready: @[u8] = |pages|::as_slice::<u8>(@ready.run);
         let candidate_path: @[u8] = @raw_ready[0..|bytes|::min_u64(ready.length, raw_ready.length)];
-        transition blocks? path_is_regular_file(candidate_path) {
+        let outcome: PathResolveOutcome = match blocks? path_is_regular_file(candidate_path) {
             true -> PathResolveOutcome::Found { path_buffer: move ready },
             false -> PathResolveOutcome::NotFound { path_buffer: move ready }
-        }
+        };
+        outcome
     }
 
     machine path_is_regular_file(
@@ -1216,7 +1241,7 @@ public machine resolve_program_in_path(
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(candidate_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(candidate_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::metadata_path(candidate_path as + |fs_paths|::Path) {
@@ -1227,7 +1252,8 @@ public machine resolve_program_in_path(
                         },
                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1258,7 +1284,7 @@ public machine drain_available_pipe(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition was_truncated {
+        let outcome: DrainPipeOutcome = match was_truncated {
             true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
             false ->
                 match blocks? |console_process|::PipeProbe::available(pipe) {
@@ -1299,7 +1325,8 @@ public machine drain_available_pipe(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1319,7 +1346,7 @@ machine append_capped(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let used: u64 = buffer.length;
-    transition used >= limit {
+    let outcome: DrainPipeOutcome = match used >= limit {
         true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
         false -> {
             let room: u64 = limit - used;
@@ -1335,7 +1362,8 @@ machine append_capped(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine drain_pipe_to_eof(
@@ -1365,7 +1393,7 @@ public machine drain_pipe_to_eof(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition was_truncated {
+        let outcome: DrainPipeOutcome = match was_truncated {
             true -> DrainPipeOutcome { buffer: move buffer, truncated: true, read_error: false },
             false ->
                 match blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, chunk, 131072) {
@@ -1392,7 +1420,8 @@ public machine drain_pipe_to_eof(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1410,7 +1439,7 @@ machine spawn_command(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory {
-    transition has_path_separator(executable) {
+    let outcome: |console_process|::SpawnOutcome = match has_path_separator(executable) {
         true -> blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio),
         false ->
             match |bytes|::buffer_allocate(4096) {
@@ -1443,7 +1472,8 @@ machine spawn_command(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_command_with_timeout(
@@ -1468,7 +1498,7 @@ public machine run_command_with_timeout(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
+    let outcome: CommandOutput = match blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } ->
             CommandOutput {
                 succeeded: false,
@@ -1503,7 +1533,8 @@ public machine run_command_with_timeout(
                 timeout_milliseconds > 0
             )
         }
-    }
+    };
+    outcome
 
     machine compute_deadline_ticks(
         start_ticks: u64,
@@ -1511,7 +1542,7 @@ public machine run_command_with_timeout(
         timeout_milliseconds: u64
     ) -> u64
         reaches none {
-        transition timeout_milliseconds == 0 || ticks_per_second == 0 {
+        let outcome: u64 = match timeout_milliseconds == 0 || ticks_per_second == 0 {
             true -> start_ticks,
             false -> {
                 let seconds: u64 = timeout_milliseconds / 1000;
@@ -1519,7 +1550,8 @@ public machine run_command_with_timeout(
                 let extra_ticks: u64 = ((seconds *| ticks_per_second) +| ((rem_ms *| ticks_per_second) / 1000));
                 start_ticks +| extra_ticks
             }
-        }
+        };
+        outcome
     }
 
     machine elapsed_ms_since(
@@ -1528,13 +1560,14 @@ public machine run_command_with_timeout(
     ) -> u64
         reaches |time_host|::TimeHost {
         let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-        transition now_ticks <= start_ticks || ticks_per_second == 0 {
+        let outcome: u64 = match now_ticks <= start_ticks || ticks_per_second == 0 {
             true -> 0,
             false -> {
                 let delta: u64 = now_ticks - start_ticks;
                 (delta *| 1000) / ticks_per_second
             }
-        }
+        };
+        outcome
     }
 
     machine poll_until_done(
@@ -1567,7 +1600,7 @@ public machine run_command_with_timeout(
             truncated as err_trunc_now,
             read_error as err_read_err
         } = move err_step;
-        transition out_read_err || err_read_err {
+        let outcome: CommandOutput = match out_read_err || err_read_err {
             true -> {
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
                 _ = |console_process|::ConsoleProcessService::close_reader(move out_pipe);
@@ -1698,7 +1731,8 @@ public machine run_command_with_timeout(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1713,7 +1747,7 @@ machine map_exit_status_i32(
     status: |console_process|::ExitStatus
 ) -> i32
     reaches none {
-    transition status {
+    let outcome: i32 = match status {
         |console_process|::ExitStatus::Exited { code } ->
             match code <= 2147483647u32 {
                 true -> code as i32,
@@ -1725,7 +1759,8 @@ machine map_exit_status_i32(
                 false -> 1i32
             },
         |console_process|::ExitStatus::Unknown -> 1i32
-    }
+    };
+    outcome
 }
 
 machine write_all_pipe_ignoring_broken_pipe(
@@ -1747,7 +1782,7 @@ machine write_all_pipe_ignoring_broken_pipe(
         requires remaining <= bytes.length && offset == bytes.length - remaining
         terminates?
         reaches none {
-        transition remaining == 0u64 {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false ->
                 match blocks? |console_process|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..bytes.length]) {
@@ -1767,7 +1802,8 @@ machine write_all_pipe_ignoring_broken_pipe(
                             _ -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1787,7 +1823,7 @@ public machine run_command_inherited(
         stdout: |console_process|::StreamMode::Inherit,
         stderr: |console_process|::StreamMode::Inherit
     };
-    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
+    let outcome: i32 = match blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } -> 127i32,
         |console_process|::SpawnOutcome::Ok { child as spawned } -> {
             let |console_process|::SpawnedChild {
@@ -1804,7 +1840,8 @@ public machine run_command_inherited(
                 |console_process|::WaitOutcome::Ok { status } -> map_exit_status_i32(status)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_inherited_with_stdin(
@@ -1824,7 +1861,7 @@ public machine run_inherited_with_stdin(
         stdout: |console_process|::StreamMode::Inherit,
         stderr: |console_process|::StreamMode::Inherit
     };
-    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
+    let outcome: InheritedStdinOutcome = match blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } -> InheritedStdinOutcome::SpawnFailed,
         |console_process|::SpawnOutcome::Ok { child as spawned } -> {
             let |console_process|::SpawnedChild {
@@ -1848,7 +1885,8 @@ public machine run_inherited_with_stdin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PumpStep [copy] {
@@ -1880,7 +1918,7 @@ public machine run_command_with_stdin(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
+    let outcome: CommandOutput = match blocks? spawn_command(executable, arguments, working_directory, environment, stdio) {
         |console_process|::SpawnOutcome::Error { kind as _ } ->
             CommandOutput {
                 succeeded: false,
@@ -1919,14 +1957,15 @@ public machine run_command_with_stdin(
                 timeout_milliseconds > 0u64
             )
         }
-    }
+    };
+    outcome
 
     machine prepare_stdin_pipe(
         stdin_pipe: |console_process|::PipeWriter,
         close_now: bool8
     ) -> |console_process|::PipeWriter
         reaches none {
-        transition close_now {
+        let outcome: |console_process|::PipeWriter = match close_now {
             true -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
                 |console_process|::PipeWriter { handle: 0u64 }
@@ -1935,7 +1974,8 @@ public machine run_command_with_stdin(
                 _ = |console_process|::ConsoleProcessService::set_writer_nonblocking(@stdin_pipe);
                 stdin_pipe
             }
-        }
+        };
+        outcome
     }
 
     machine compute_stdin_deadline(
@@ -1944,7 +1984,7 @@ public machine run_command_with_stdin(
         timeout_milliseconds: u64
     ) -> u64
         reaches none {
-        transition timeout_milliseconds == 0u64 || ticks_per_second == 0u64 {
+        let outcome: u64 = match timeout_milliseconds == 0u64 || ticks_per_second == 0u64 {
             true -> start_ticks,
             false -> {
                 let seconds: u64 = timeout_milliseconds / 1000u64;
@@ -1952,7 +1992,8 @@ public machine run_command_with_stdin(
                 let extra_ticks: u64 = (seconds *| ticks_per_second) +| ((rem_milliseconds *| ticks_per_second) / 1000u64);
                 start_ticks +| extra_ticks
             }
-        }
+        };
+        outcome
     }
 
     machine elapsed_ms_since_start(
@@ -1961,13 +2002,14 @@ public machine run_command_with_stdin(
     ) -> u64
         reaches |time_host|::TimeHost {
         let now_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-        transition now_ticks <= start_ticks || ticks_per_second == 0u64 {
+        let outcome: u64 = match now_ticks <= start_ticks || ticks_per_second == 0u64 {
             true -> 0u64,
             false -> {
                 let delta: u64 = now_ticks - start_ticks;
                 (delta *| 1000u64) / ticks_per_second
             }
-        }
+        };
+        outcome
     }
 
     machine pump_stdin_chunk(
@@ -1978,7 +2020,7 @@ public machine run_command_with_stdin(
         blocks?
         terminates?
         reaches |launch_auth|::ProgramLaunch {
-        transition !|console_process|::pipe_writer_is_open(stdin_pipe) || offset >= stdin_bytes.length {
+        let outcome: PumpStep = match !|console_process|::pipe_writer_is_open(stdin_pipe) || offset >= stdin_bytes.length {
             true -> PumpStep {
                     next_offset: offset,
                     write_failed: false,
@@ -2001,21 +2043,22 @@ public machine run_command_with_stdin(
                             _ -> PumpStep { next_offset: offset, write_failed: true, done: true }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_stdin_if_open(
         stdin_pipe: |console_process|::PipeWriter
     )
         reaches none {
-        transition |console_process|::pipe_writer_is_open(@stdin_pipe) {
+        match |console_process|::pipe_writer_is_open(@stdin_pipe) {
             true -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
             },
             false -> {
                 let |console_process|::PipeWriter { handle as _ } = move stdin_pipe;
             }
-        }
+        };
     }
 
     machine advance_stdin_pipe(
@@ -2023,13 +2066,14 @@ public machine run_command_with_stdin(
         close_now: bool8
     ) -> |console_process|::PipeWriter
         reaches none {
-        transition close_now {
+        let outcome: |console_process|::PipeWriter = match close_now {
             true -> {
                 close_stdin_if_open(move stdin_pipe);
                 |console_process|::PipeWriter { handle: 0u64 }
             },
             false -> stdin_pipe
-        }
+        };
+        outcome
     }
 
     machine poll_stdin_loop(
@@ -2078,7 +2122,7 @@ public machine run_command_with_stdin(
             truncated as err_trunc_now,
             read_error as err_read_err
         } = move err_step;
-        transition out_read_err || err_read_err {
+        let outcome: CommandOutput = match out_read_err || err_read_err {
             true -> {
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move proc_handle);
                 close_stdin_if_open(move next_stdin_pipe);
@@ -2231,6 +2275,7 @@ public machine run_command_with_stdin(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

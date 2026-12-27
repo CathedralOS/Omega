@@ -40,7 +40,7 @@ public data OriginMatchResult [copy] {
 public machine state_signature_exposure(
     public_signature: bool8
 ) -> u8 {
-    match public_signature {
+    transition public_signature {
         true -> STATE_EXPOSURE_PUBLIC,
         false -> STATE_EXPOSURE_PRIVATE
     }
@@ -60,7 +60,7 @@ public machine validate_outcome_ensures_contract(
     result_name_matches: bool8,
     case_name_matches: bool8
 ) -> u8 {
-    match has_result_sum {
+    let outcome: u8 = match has_result_sum {
         false -> CONTRACT_ERR_NOT_TOP_LEVEL,
         true ->
             match path_member_count == 2u32 {
@@ -75,7 +75,8 @@ public machine validate_outcome_ensures_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine write_u32_at(
@@ -83,12 +84,12 @@ machine write_u32_at(
     index: u64,
     value: u32
 ) {
-    transition index < buffer.length {
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine sat_add_u32(
@@ -96,7 +97,7 @@ machine sat_add_u32(
     right: u32
 ) -> u32 {
     let max_u32: u32 = 4294967295u32;
-    match left <= max_u32 - right {
+    transition left <= max_u32 - right {
         true -> left + right,
         false -> max_u32
     }
@@ -111,8 +112,9 @@ machine shift_origins_from_start(
     shifted: u32
 ) -> u32
     requires index <= limit
-    terminates by limit - index {
-    match index < limit && index < origin_offsets.length {
+    terminates by limit - index
+{
+    let outcome: u32 = match index < limit && index < origin_offsets.length {
         false -> shifted,
         true -> {
             let current: u32 = origin_offsets[index];
@@ -125,7 +127,8 @@ machine shift_origins_from_start(
             };
             shift_origins_from_start(origin_offsets, index + 1u64, limit, run_start, delta, next_shifted)
         }
-    }
+    };
+    outcome
 }
 
 public machine apply_statement_chunk(
@@ -189,8 +192,9 @@ machine advance_origin_cursor(
     target_index: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 || cursor >= count {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 || cursor >= count {
         true -> cursor,
         false -> {
             let index: u64 = cursor as u64;
@@ -203,7 +207,8 @@ machine advance_origin_cursor(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine match_statement_origin_at_cursor(
@@ -219,7 +224,7 @@ public machine match_statement_origin_at_cursor(
     };
     let position: u32 = advance_origin_cursor(origin_offsets, cursor, count, target_index, budget);
     let index: u64 = position as u64;
-    match position < count && index < origin_offsets.length && index < origin_ids.length {
+    let outcome: OriginMatchResult = match position < count && index < origin_offsets.length && index < origin_ids.length {
         false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: position },
         true ->
             match origin_offsets[index] == target_index {
@@ -230,5 +235,6 @@ public machine match_statement_origin_at_cursor(
                     },
                 false -> OriginMatchResult { matched: false, origin_id: 0u32, next_cursor: position }
             }
-    }
+    };
+    outcome
 }

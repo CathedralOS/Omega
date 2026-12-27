@@ -11,7 +11,7 @@ public machine safety_operation(
     inst: |ir|::LoweredInst
 ) -> u8 {
     let remainder: bool8 = inst.op == |ir|::OP_MOD;
-    match {
+    let outcome: u8 = match {
         inst.op == |ir|::OP_ADD && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_ADD,
         inst.op == |ir|::OP_SUB && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_SUBTRACT,
         inst.op == |ir|::OP_MUL && inst.imm_u64 == 0 -> |wire|::OP_EXACT_INTEGER_MULTIPLY,
@@ -34,7 +34,8 @@ public machine safety_operation(
                 false -> |wire|::OP_SATURATING_INTEGER_DIVIDE
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Ranges belong to lowered instructions. Equality axioms belong to the
@@ -50,7 +51,7 @@ public machine fact(
 ) -> |evidence|::OperandFact {
     let id: u64 = operand as u64;
     let unknown: |evidence|::OperandFact = |evidence|::OperandFact { .. };
-    transition id > 0 && id <= verdict.value_rows.length && value != 0 && first <= input.op_count && input.op_count <= input.ops.length {
+    let outcome: |evidence|::OperandFact = match id > 0 && id <= verdict.value_rows.length && value != 0 && first <= input.op_count && input.op_count <= input.ops.length {
         false -> unknown,
         true -> {
             let def: |scalar|::ScalarOperation = producer(@input.ops[first..input.op_count], value, input.op_count - first);
@@ -70,7 +71,7 @@ public machine fact(
                 true -> range.maximum,
                 false -> literal_value
             };
-            transition {
+            match {
                 !known || low > high || low < -9223372036854775808i128 || high > 18446744073709551615i128 -> unknown,
                 def.kind == |publication|::OP_STRUCTURAL_DISPATCH && !current_read(input, def.constant, changed_homes) -> unknown,
                 literal && range.known && (low != high || (low & 18446744073709551615i128) != (def.constant as i128)) -> unknown,
@@ -92,21 +93,23 @@ public machine fact(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine current_read(
         input: @|publication|::CanonicalPublishInput,
         index: u64,
         changed_homes: @[bool8]
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             index >= input.struct_op_count || index >= input.struct_ops.length -> false,
             input.struct_ops[index].op_tag != |wire|::OP_PRIMITIVE_SCALAR_READ -> true,
             _ -> {
                 let place: u64 = input.struct_ops[index].id_a;
                 place > 0 && place <= changed_homes.length && !changed_homes[place - 1]
             }
-        }
+        };
+        outcome
     }
 
     machine producer(
@@ -114,7 +117,8 @@ public machine fact(
         value: u64,
         end: u64
     ) -> |scalar|::ScalarOperation
-        requires end <= operations.length {
+        requires end <= operations.length
+    {
         transition {
             end == 0u64 -> |scalar|::ScalarOperation { .. },
             operations[end - 1u64].result.id == value -> operations[end - 1u64],
@@ -130,7 +134,8 @@ public machine fact(
         ) -> u64
             requires cursor <= high && high <= operations.length
             ensures result >= cursor && result <= high
-            terminates by high - cursor {
+            terminates by high - cursor
+        {
             transition {
                 cursor == high -> high,
                 operations[cursor].result.id != 0u64 -> cursor,
@@ -145,20 +150,22 @@ public machine fact(
             high: u64
         ) -> |scalar|::ScalarOperation
             requires low <= high && high <= operations.length
-            terminates by high - low {
-            transition low >= high {
+            terminates by high - low
+        {
+            let outcome: |scalar|::ScalarOperation = match low >= high {
                 true -> |scalar|::ScalarOperation { .. },
                 false -> {
                     let mid: u64 = low + ((high - low) / 2u64);
                     let probe: u64 = find_nonzero(operations, mid, high);
-                    transition {
+                    match {
                         probe == high -> search(operations, value, low, mid),
                         operations[probe].result.id == value -> operations[probe],
                         operations[probe].result.id < value -> search(operations, value, probe + 1u64, high),
                         _ -> search(operations, value, low, mid)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -168,7 +175,7 @@ public machine fact(
         signed: bool8
     ) -> i128 {
         let bits: u64 = width as u64;
-        transition {
+        let outcome: i128 = match {
             bits == 0u64 || bits > 64u64 -> 0i128,
             bits == 64u64 ->
                 match signed && raw >= 9223372036854775808u64 {
@@ -184,7 +191,8 @@ public machine fact(
                     false -> masked as i128
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine magnitude(

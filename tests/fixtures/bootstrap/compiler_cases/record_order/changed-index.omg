@@ -4,7 +4,8 @@ data Context { size: u32; entries: [u32; 128]; }
             mutable updated_index: u32 = index;
             let distance:u32=updated_index+1;
             updated_index=0;
-            transition updated_index<ctx.size {
+            let outcome: u8 = match updated_index<ctx.size {
                 true->match ctx.size-distance==0 {true->42,_->7}, _->7
-            }
+            };
+            outcome
         }

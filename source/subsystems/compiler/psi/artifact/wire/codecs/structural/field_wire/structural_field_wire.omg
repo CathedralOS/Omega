@@ -151,13 +151,14 @@ public machine encode_field(
     field: @FieldDeclaration
 ) -> u8 {
     let hdr: WireCursor = encode_structural_field_header(bytes, writer.offset, field.header);
-    match hdr.code == OK {
+    let outcome: u8 = match hdr.code == OK {
         false -> field_error(hdr.code),
         true -> {
             writer.offset = hdr.offset;
             encode_field_type(writer, bytes, field.field_type)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_field_type(
@@ -165,7 +166,7 @@ public machine encode_field_type(
     bytes: @mutable [u8],
     field_type: FieldType
 ) -> u8 {
-    match field_type {
+    let outcome: u8 = match field_type {
         FieldType::Scalar { value } -> write_tagged_scalar(writer, bytes, TAG_FIELD_SCALAR, value),
         FieldType::Atomic { value } -> write_tagged_scalar(writer, bytes, TAG_FIELD_ATOMIC, value),
         FieldType::Structural { type_id } -> {
@@ -228,7 +229,8 @@ public machine encode_field_type(
         },
         FieldType::BoundedInteger { bounds } -> write_bounded_integer(writer, bytes, TAG_FIELD_BOUNDED_INTEGER, bounds),
         FieldType::AtomicBoundedInteger { bounds } -> write_bounded_integer(writer, bytes, TAG_FIELD_ATOMIC_BOUNDED_INTEGER, bounds)
-    }
+    };
+    outcome
 
     machine write_tagged_scalar(
         writer: @mutable |wire|::WireWriter,
@@ -237,7 +239,7 @@ public machine encode_field_type(
         value: |places|::ScalarTypeWire
     ) -> u8 {
         let s0: u8 = |wire|::write_u8(writer, bytes, tag);
-        match s0 == |codec|::CODEC_OK {
+        transition s0 == |codec|::CODEC_OK {
             true -> |places|::encode_scalar_type_wire(writer, bytes, value),
             false -> s0
         }
@@ -248,7 +250,7 @@ public machine encode_field_type(
         bytes: @mutable [u8],
         value: |integers|::IntegerValue
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             value.sign_tag != 1u8 && value.sign_tag != 2u8 -> |codec|::CODEC_ERR_INVALID_TAG,
             _ -> {
                 let s0: u8 = |wire|::write_u8(writer, bytes, value.sign_tag);
@@ -261,7 +263,8 @@ public machine encode_field_type(
                     false -> s1
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_bounded_integer(
@@ -271,7 +274,7 @@ public machine encode_field_type(
         bounds: |integers|::IntegerRange
     ) -> u8 {
         let carrier: |places|::ScalarTypeWire = bounds.integer_type;
-        transition {
+        let outcome: u8 = match {
             carrier.tag != |places|::SCALAR_INTEGER || (carrier.sub_tag != 1u8 && carrier.sub_tag != 2u8) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
             carrier.width_bits == 0u16 || carrier.width_bits > 128u16 || !|integers|::valid_endpoints(bounds) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
             _ -> {
@@ -293,7 +296,8 @@ public machine encode_field_type(
                     false -> s3
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -303,7 +307,7 @@ public machine decode_field(
     out: @mutable FieldDeclaration
 ) -> u8 {
     let header: DecodeStructuralFieldHeader = decode_structural_field_header(bytes, offset);
-    match header.code == OK {
+    let outcome: u8 = match header.code == OK {
         false -> field_error(header.code),
         true -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: header.offset };
@@ -319,7 +323,8 @@ public machine decode_field(
             };
             status
         }
-    }
+    };
+    outcome
 }
 
 // Scalar restrictions and atomic residents also use this tagged payload
@@ -332,13 +337,13 @@ public machine decode_field_type(
 ) -> u8 {
     let start: u64 = reader.offset;
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         tag.value == TAG_FIELD_SCALAR || tag.value == TAG_FIELD_ATOMIC -> scalar(reader, bytes, tag.value, 0, out),
         tag.value == TAG_FIELD_BOUNDED_INTEGER || tag.value == TAG_FIELD_ATOMIC_BOUNDED_INTEGER -> {
             mutable bounds: |integers|::IntegerRange;
             let status: u8 = |integers|::read_range(reader, bytes, @mutable bounds);
-            transition {
+            match {
                 status != |codec|::CODEC_OK -> status,
                 // BoundedIntegerType permits only fixed signed or unsigned carriers.
                 bounds.integer_type.sub_tag > 2 || !|integers|::valid_endpoints(bounds) -> |codec|::CODEC_ERR_MALFORMED_PROPOSITION,
@@ -363,7 +368,7 @@ public machine decode_field_type(
         },
         tag.value == TAG_FIELD_ERASED_PLAIN || tag.value == TAG_FIELD_ERASED_SCALAR -> {
             let identity: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            transition {
+            match {
                 identity.status != |codec|::CODEC_OK -> identity.status,
                 tag.value == TAG_FIELD_ERASED_SCALAR -> scalar(reader, bytes, tag.value, identity.value, out),
                 _ -> {
@@ -405,7 +410,8 @@ public machine decode_field_type(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine scalar(
@@ -416,7 +422,7 @@ machine scalar(
     out: @mutable FieldType
 ) -> u8 {
     let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         decoded.status != |codec|::CODEC_OK -> decoded.status,
         tag == TAG_FIELD_SCALAR -> {
             $out = FieldType::Scalar { value: decoded.value };
@@ -431,7 +437,8 @@ machine scalar(
             |codec|::CODEC_OK
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 public machine write_u8(
@@ -439,13 +446,14 @@ public machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset >= buffer.length {
+    let outcome: WireCursor = match offset >= buffer.length {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u32_le(
@@ -453,13 +461,14 @@ public machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u32_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 4u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64_le(
@@ -467,20 +476,21 @@ public machine write_u64_le(
     offset: u64,
     value: u64
 ) -> WireCursor {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: WireCursor = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             |byte_obs|::store_u64_le(buffer, offset, value);
             WireCursor { code: OK, offset: offset + 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset >= buffer.length {
+    transition offset >= buffer.length {
         true -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         false -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -490,28 +500,30 @@ public machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match offset <= buffer.length && 4u64 <= buffer.length - offset {
+    let outcome: ReadU32 = match offset <= buffer.length && 4u64 <= buffer.length - offset {
         false -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         true -> ReadU32 {
                 code: OK,
                 offset: offset + 4u64,
                 value: |byte_obs|::load_u32_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU64 {
-    match offset <= buffer.length && 8u64 <= buffer.length - offset {
+    let outcome: ReadU64 = match offset <= buffer.length && 8u64 <= buffer.length - offset {
         false -> ReadU64 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u64 },
         true -> ReadU64 {
                 code: OK,
                 offset: offset + 8u64,
                 value: |byte_obs|::load_u64_le(buffer, offset)
             }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_field_type_tag(
@@ -531,7 +543,7 @@ public machine encode_byte_sequence_carrier(
     offset: u64,
     carrier: ByteSequenceCarrierRecord
 ) -> WireCursor {
-    match carrier.tag == TAG_CARRIER_BORROWED_VIEW {
+    let outcome: WireCursor = match carrier.tag == TAG_CARRIER_BORROWED_VIEW {
         true ->
             match carrier.access > TAG_ACCESS_WRITE_ONLY_BORROW {
                 true -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
@@ -574,7 +586,8 @@ public machine encode_byte_sequence_carrier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_bounded_view_carrier(
@@ -585,7 +598,7 @@ machine decode_bounded_view_carrier(
 ) -> DecodeCarrier {
     let access_read: ReadU8 = read_u8(buffer, payload_offset);
     let capacity_read: ReadU64 = read_u64_le(buffer, access_read.offset);
-    match {
+    transition {
         access_read.code != OK -> DecodeCarrier {
                 code: access_read.code,
                 offset: start_offset,
@@ -616,7 +629,7 @@ public machine decode_byte_sequence_carrier(
 ) -> DecodeCarrier {
     let fallback: ByteSequenceCarrierRecord = ByteSequenceCarrierRecord { tag: 0u8, access: 0u8, capacity: 0u64 };
     let tag_read: ReadU8 = read_u8(buffer, offset);
-    match {
+    let outcome: DecodeCarrier = match {
         tag_read.code != OK -> DecodeCarrier { code: tag_read.code, offset: offset, value: fallback },
         tag_read.value == TAG_CARRIER_BORROWED_VIEW -> {
             let access_read: ReadU8 = read_u8(buffer, tag_read.offset);
@@ -653,7 +666,8 @@ public machine decode_byte_sequence_carrier(
         },
         tag_read.value == TAG_CARRIER_BOUNDED_VIEW -> decode_bounded_view_carrier(buffer, offset, tag_read.offset, fallback),
         _ -> DecodeCarrier { code: ERR_INVALID_TAG, offset: offset, value: fallback }
-    }
+    };
+    outcome
 }
 
 public machine encode_predicate_byte_sequence_field(
@@ -661,7 +675,7 @@ public machine encode_predicate_byte_sequence_field(
     offset: u64,
     record: PredicateByteSeqRecord
 ) -> WireCursor {
-    match is_valid_nonempty_predicate_bits(record.predicate_bits) {
+    let outcome: WireCursor = match is_valid_nonempty_predicate_bits(record.predicate_bits) {
         false -> WireCursor { code: ERR_INVALID_PREDICATE_BITS, offset: offset },
         true -> {
             let first_value: WireCursor = write_u8(buffer, offset, TAG_FIELD_PREDICATE_BYTE_SEQUENCE);
@@ -676,7 +690,8 @@ public machine encode_predicate_byte_sequence_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_predicate_byte_sequence_field(
@@ -686,7 +701,7 @@ public machine decode_predicate_byte_sequence_field(
     let empty_c: ByteSequenceCarrierRecord = ByteSequenceCarrierRecord { tag: 0u8, access: 0u8, capacity: 0u64 };
     let fallback: PredicateByteSeqRecord = PredicateByteSeqRecord { carrier: empty_c, predicate_bits: 0u8 };
     let first_value: ReadU8 = read_u8(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodePredicateByteSeq = match first_value.code == OK {
         false -> DecodePredicateByteSeq { code: first_value.code, offset: offset, value: fallback },
         true ->
             match first_value.value != TAG_FIELD_PREDICATE_BYTE_SEQUENCE {
@@ -718,7 +733,8 @@ public machine decode_predicate_byte_sequence_field(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_structural_field_inline_carrier(
@@ -727,7 +743,7 @@ machine encode_structural_field_inline_carrier(
     has_inline_carrier: bool8,
     inline_carrier: u64
 ) -> WireCursor {
-    match has_inline_carrier {
+    let outcome: WireCursor = match has_inline_carrier {
         false -> write_u8(buffer, offset, 0u8),
         true -> {
             let after_flag: WireCursor = write_u8(buffer, offset, 1u8);
@@ -736,7 +752,8 @@ machine encode_structural_field_inline_carrier(
                 true -> write_u64_le(buffer, after_flag.offset, inline_carrier)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_structural_field_header(
@@ -744,7 +761,7 @@ public machine encode_structural_field_header(
     offset: u64,
     hdr: StructuralFieldHeader
 ) -> WireCursor {
-    match {
+    let outcome: WireCursor = match {
         hdr.field_id == 0u64 || (hdr.has_inline_carrier && hdr.inline_carrier == 0u64) -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         hdr.relevance != TAG_RELEVANCE_RELEVANT && hdr.relevance != TAG_RELEVANCE_ERASED -> WireCursor { code: ERR_INVALID_TAG, offset: offset },
         _ -> {
@@ -773,7 +790,8 @@ public machine encode_structural_field_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_structural_field_inline_carrier(
@@ -787,7 +805,7 @@ machine decode_structural_field_inline_carrier(
     fallback: StructuralFieldHeader
 ) -> DecodeStructuralFieldHeader {
     let flag_read: ReadU8 = read_u8(buffer, flag_offset);
-    match {
+    let outcome: DecodeStructuralFieldHeader = match {
         flag_read.code != OK -> DecodeStructuralFieldHeader { code: flag_read.code, offset: start_offset, value: fallback },
         flag_read.value == 0u8 ->
             DecodeStructuralFieldHeader {
@@ -835,7 +853,8 @@ machine decode_structural_field_inline_carrier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_structural_field_header(
@@ -854,7 +873,7 @@ public machine decode_structural_field_header(
     let identity_read: ReadU32 = read_u32_le(buffer, field_id_read.offset);
     let decl_identity_read: ReadU32 = read_u32_le(buffer, identity_read.offset);
     let relevance_read: ReadU8 = read_u8(buffer, decl_identity_read.offset);
-    match {
+    transition {
         field_id_read.code != OK -> DecodeStructuralFieldHeader { code: field_id_read.code, offset: offset, value: fallback },
         field_id_read.value == 0u64 -> DecodeStructuralFieldHeader { code: ERR_ZERO_IDENTITY, offset: offset, value: fallback },
         identity_read.code != OK -> DecodeStructuralFieldHeader { code: identity_read.code, offset: offset, value: fallback },

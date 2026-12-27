@@ -2,13 +2,14 @@ machine read_unless_end(entries: @mutable [u64], count: @mutable u64, pos: u64) 
     requires $count <= entries.length
     requires pos <= $count {
     let cur_count: u64 = $count;
-    match pos == cur_count {
+    let outcome: u64 = match pos == cur_count {
         true -> 0u64,
         false -> {
             $count = 0u64;
             entries[pos]
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable entries: [u64; 3] = [10u64, 42u64, 7u64];

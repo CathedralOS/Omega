@@ -11,15 +11,17 @@ public trait BranchAndCompareTests {
 public data BranchAndCompareTestFn = machine() crashes? Trap;
 
 public machine run_branch_and_compare_test<const Test: BranchAndCompareTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -84,7 +86,8 @@ machine make_vreg(
 
 public machine test_materialized_bits_refusals_and_reaching_events()
     satisfies BranchAndCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
     mutable mat: |cs|::CondInstruction = make_inst(0u32, |cs|::INST_MAT_I64);
     mat.imm_unsigned = 42u64;
@@ -123,7 +126,8 @@ public machine test_materialized_bits_refusals_and_reaching_events()
 
 public machine test_constant_boolean_and_constant_branch_folding()
     satisfies BranchAndCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
     mutable mat0: |cs|::CondInstruction = make_inst(0u32, |cs|::INST_MAT_I64);
     mat0.imm_unsigned = 7u64;
@@ -246,7 +250,8 @@ public machine test_constant_boolean_and_constant_branch_folding()
 
 public machine test_dead_redundant_and_equivalent_compare_safety()
     satisfies BranchAndCompareTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let vregs: [|cs|::CondVregInfo; 3] = [make_vreg(0u32), make_vreg(1u32), make_vreg(2u32)];
     mutable cmp1: |cs|::CondInstruction = make_inst(10u32, |cs|::INST_CMP_I64_ZERO);
     cmp1.operand_count = 1u8;

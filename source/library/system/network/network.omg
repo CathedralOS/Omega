@@ -275,7 +275,8 @@ public machine endpoint_is_loopback(
         index: u64
     ) -> bool8
         requires index <= 15
-        terminates by 2 * (15 - index) + 1 {
+        terminates by 2 * (15 - index) + 1
+    {
         transition index < 15 {
             true -> step_v6(addr, index),
             _ -> (addr.octets[15] == 1)
@@ -287,7 +288,8 @@ public machine endpoint_is_loopback(
         index: u64
     ) -> bool8
         requires index < 15
-        terminates by 2 * (15 - index) {
+        terminates by 2 * (15 - index)
+    {
         transition addr.octets[index] == 0 {
             true -> check_v6_loopback(addr, index + 1),
             _ -> false
@@ -350,14 +352,15 @@ public machine is_valid_hostname(
         remaining: u64
     ) -> bool8
         requires remaining <= host.length
-        terminates by remaining {
-        transition remaining > 0 {
-            true ->
-                match valid_char(host [remaining - 1]) {
-                    true -> walk(host, remaining - 1),
-                    false -> false
-                },
-            _ -> true
+        terminates by remaining
+    {
+        let valid: bool8 = match remaining > 0 {
+            true -> valid_char(host [remaining - 1]),
+            false -> true
+        };
+        transition remaining > 0 && valid {
+            true -> walk(host, remaining - 1),
+            false -> valid
         }
     }
 }

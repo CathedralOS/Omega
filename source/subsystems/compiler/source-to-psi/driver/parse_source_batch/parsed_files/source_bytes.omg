@@ -11,8 +11,9 @@ public machine compare_bytes(
 ) -> Ordering
     reaches none
     requires left.length == right.length, index <= left.length
-    terminates by left.length - index {
-    transition index < left.length {
+    terminates by left.length - index
+{
+    let outcome: Ordering = match index < left.length {
         false -> Ordering::Equal,
         true ->
             match left[index] == right[index] {
@@ -23,7 +24,8 @@ public machine compare_bytes(
                         false -> Ordering::Greater
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine matches_source(
@@ -31,8 +33,9 @@ public machine matches_source(
     start: u64,
     source: @[u8]
 ) -> bool8
-    reaches none {
-    match start <= sources.length {
+    reaches none
+{
+    let outcome: bool8 = match start <= sources.length {
         false -> false,
         true -> {
             let tail: @[u8] = @sources[start..sources.length];
@@ -41,5 +44,6 @@ public machine matches_source(
                 true -> compare_bytes(@tail[0..source.length], source, 0) in Ordering::Equal
             }
         }
-    }
+    };
+    outcome
 }

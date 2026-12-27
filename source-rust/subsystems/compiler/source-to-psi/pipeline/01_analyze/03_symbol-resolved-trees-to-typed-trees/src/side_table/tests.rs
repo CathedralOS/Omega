@@ -123,14 +123,15 @@ fn saved_payload_fields_keep_their_pattern_owner() {
         data Pair [copy] { left: u64; right: u64; }
         data Node [copy] { case Single(item: u64); case Double(item: Pair); }
         machine read(x: Node, y: Node) -> u64 {
-            transition x {
+            let outcome: u64 = match x {
                 Node::Double { item as pair } ->
                     match y {
                         Node::Single { item as number } -> pair.left,
                         _ -> pair.right
                     },
                 _ -> 0
-            }
+            };
+            outcome
         }
     ";
     let program = parse_resolve_and_type(source);
@@ -573,7 +574,7 @@ fn qualified_patterns_bind_the_payload_of_the_selected_case() {
         )
     };
     let source = "machine enabled(reading: |sensor|::Reading) -> bool8 {
-        match reading { |sensor|::Reading::Flag { value } -> value, _ -> false }
+        transition reading { |sensor|::Reading::Flag { value } -> value, _ -> false }
     }";
     let valid = check(source);
     assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
@@ -1626,7 +1627,7 @@ fn types_sum_variants_match_destructuring_and_pattern_bindings_end_to_end() {
         }
 
         machine unwrap_or(opt: Option<i32>, fallback: i32) -> i32 {
-            match opt {
+            transition opt {
                 Option::Some { value as v } -> v,
                 Option::None -> fallback
             }
@@ -1662,7 +1663,7 @@ fn types_attached_methods_multi_state_transitions_and_overloads_end_to_end() {
 
         machine convert(x: i32) -> i32 { x + 1 }
         machine convert(flag: bool8) -> i32 {
-            match flag {
+            transition flag {
                 true -> 1,
                 false -> 0
             }
@@ -2458,7 +2459,7 @@ fn a_destructure_cannot_select_another_packages_case() {
     let definition = "public data Reading { case Sample(value: u64); }";
     let source = format!(
         "{definition} machine read(input: Reading) -> u64 {{
-            match input {{ Reading::Sample {{ value }} -> value }}
+            transition input {{ Reading::Sample {{ value }} -> value }}
         }}"
     );
     let valid = type_with_sensor_import(&source, definition);
@@ -3268,7 +3269,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
             case Boolean(value: bool8);
         }
         machine extract<T>(v: Value<T>) -> T {
-            match v {
+            transition v {
                 Value::Integer { value } -> value,
                 Value::Boolean { value } -> value
             }
@@ -3310,7 +3311,7 @@ fn types_trait_projection_recast_unbounded_ints_width_generics_and_case_equation
             case Boolean(value: bool8);
         }
         machine extract_bad<T>(v: Unconstrained<T>) -> T {
-            match v {
+            transition v {
                 Unconstrained::Integer { value } -> value,
                 Unconstrained::Boolean { value } -> value
             }
@@ -3363,7 +3364,7 @@ fn types_alias_variants_float_from_int_slice_str_eq_borrow_literals_and_requires
             let _mapped: u64 = apply_transform::<inc>(5u64);
             mutable val: u64 = 10u64;
             dispatch_inc(@mutable val);
-            match picked {
+            transition picked {
                 Chosen::Some { value } -> value,
                 Chosen::Empty -> 0u64
             }
@@ -3559,16 +3560,17 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
         }
 
         machine diverging_block(flag: bool8) -> u64 {
-            transition flag {
+            let outcome: u64 = match flag {
                 true -> {
                     let next: u64 = 1;
-                    transition next == 1 {
+                    match next == 1 {
                         true -> done(next),
                         false -> done(0)
                     }
                 },
                 false -> 0
-            }
+            };
+            outcome
             machine done(v: u64) -> u64 { v }
         }
     ";
@@ -3588,10 +3590,11 @@ fn types_address_offset_old_contract_layout_storage_atomic_once_and_lexicographi
     // so returning it where u64 is expected must fail closed with TypeMismatch.
     let invalid = "
         machine bad_block(flag: bool8) -> u64 {
-            transition flag {
+            let outcome: u64 = match flag {
                 true -> { let _x: u64 = 1; },
                 false -> 0
-            }
+            };
+            outcome
         }
     ";
     let typed_invalid = parse_resolve_and_type(invalid);
@@ -5906,7 +5909,7 @@ fn user_declared_unit_data_and_const_generic_shadow_builtin_unit_name() {
 
     let const_source = "
         machine leaf<const Unit: bool8>() -> u64 {
-            match Unit { true -> 1u64, false -> 0u64 }
+            transition Unit { true -> 1u64, false -> 0u64 }
         }
         machine forward<const Unit: bool8>() -> u64 {
             leaf::<Unit>()
@@ -7127,7 +7130,7 @@ fn boolean_conditions_preserve_nested_match_carrier_widths() {
         "machine choose(flag: bool8, value: bool8) -> bool8 { flag || match flag { true -> value, false -> flag } }",
         "machine mixed(limit_is_length: bool8, left: u64, right: u64, flag: bool8) -> bool8 { left < right && match limit_is_length { true -> flag, false -> left == right } }",
         "machine guarded(flag: bool8, value: bool8) -> u8 requires match flag { true -> value, false -> flag } { 1u8 }",
-        "machine nested_guard(flag: bool8, value: bool8) -> bool1 { match { match flag { true -> value, false -> flag } -> true, _ -> false } }",
+        "machine nested_guard(flag: bool8, value: bool8) -> bool1 { let outcome: bool1 = match { match flag { true -> value, false -> flag } -> true, _ -> false }; outcome }",
     ] {
         let program = parse_resolve_and_type(source);
         assert!(

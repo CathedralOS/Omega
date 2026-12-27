@@ -21,7 +21,8 @@ public trait SemanticExtensionAccessAndTailTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -44,14 +45,15 @@ machine nonzero_digest(
     )
         requires dst.length == 32u64
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index >= 32u64 {
+        terminates by 32u64 - index
+    {
+        match index >= 32u64 {
             true -> {},
             false -> {
                 dst[index] = (seed +% (index as u8)) | 1u8;
                 fill(dst, seed, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -92,7 +94,8 @@ machine make_valid_machine_decl(
 
 public machine test_provider_exports_and_packages_roundtrip()
     satisfies SemanticExtensionAccessAndTailTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 512];
 
     // 1. provider_exports round-trip through provider_and_schema_catalog + ordering refusal.
@@ -175,7 +178,8 @@ public machine test_provider_exports_and_packages_roundtrip()
 
 public machine test_tail_demands_callbacks_interrupts_candidates_and_tasks()
     satisfies SemanticExtensionAccessAndTailTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 1024];
     mutable param_scratch: [u32; 8];
     let text_bytes: [u8; 10] = [
@@ -327,7 +331,8 @@ public machine test_tail_demands_callbacks_interrupts_candidates_and_tasks()
 
 public machine test_access_qualification_and_calling_roundtrip()
     satisfies SemanticExtensionAccessAndTailTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buf: [u8; 1024];
     let text_bytes: [u8; 4] = [102u8, 108u8, 101u8, 114u8];
     let f_span: |ext|::ExtensionByteSpan = |ext|::ExtensionByteSpan { start: 0u64, len: 2u64 };

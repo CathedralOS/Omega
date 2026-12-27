@@ -29,7 +29,8 @@ machine add_i32_checked_val(
     right: i32
 ) -> i32
     requires ((left as i64) + (right as i64)) >= -2147483648i64 && ((left as i64) + (right as i64)) <= 2147483647i64
-    reaches none {
+    reaches none
+{
     ((left as i64) + (right as i64)) as i32
 }
 
@@ -37,8 +38,9 @@ public machine offset_indexed_kind(
     kind: |cl|::CountedInstKind,
     stream_byte_displacement: i32
 ) -> OffsetKindResult
-    reaches none {
-    match stream_byte_displacement == 0i32 {
+    reaches none
+{
+    let outcome: OffsetKindResult = match stream_byte_displacement == 0i32 {
         true -> OffsetKindResult { valid: true, kind: kind },
         false ->
             match kind {
@@ -109,12 +111,14 @@ public machine offset_indexed_kind(
                     OffsetKindResult { valid: true, kind: kind },
                 |cl|::CountedInstKind::Other -> OffsetKindResult { valid: true, kind: kind }
             }
-    }
+    };
+    outcome
 }
 
 machine invalid_plan(
 ) -> InterleaveCfgPlan
-    reaches none {
+    reaches none
+{
     InterleaveCfgPlan {
         valid: false,
         group_iterations: 0u64,
@@ -138,7 +142,8 @@ public machine plan_interleaved_loop(
     next_block_id: u32,
     out_displacements: @mutable [i32]
 ) -> InterleaveCfgPlan
-    reaches none {
+    reaches none
+{
     let ipv: u32 = shape.iterations_per_vector;
     let ilv: u32 = shape.interleave;
     let shape_ok: bool8 = (ipv == 1u32 && (ilv == 2u32 || ilv == 4u32) && !has_widening_plan) || (ipv == 2u32 && (ilv == 2u32 || ilv == 4u32)
@@ -154,7 +159,7 @@ public machine plan_interleaved_loop(
     };
     let stream_count_u64: u64 = ilv as u64;
     let pre_ok: bool8 = shape_ok && units_per_iter > 0u64 && candidate.step > 0u64 && stream_count_u64 <= out_displacements.length && next_block_id < 4294967293u32;
-    match pre_ok {
+    let outcome: InterleaveCfgPlan = match pre_ok {
         false -> invalid_plan(),
         true -> {
             let group_iters: u64 = (|lc|::loop_shape_iterations_per_group(shape) as u64) / units_per_iter;
@@ -208,7 +213,8 @@ public machine plan_interleaved_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fill_displacements(
         out_buf: @mutable [i32],
@@ -218,8 +224,9 @@ public machine plan_interleaved_loop(
     )
         requires count <= out_buf.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let prod: i64 = match index <= 2147483647u64 {
@@ -232,6 +239,6 @@ public machine plan_interleaved_loop(
                 };
                 fill_displacements(out_buf, count, bytes_per_vec, index + 1u64)
             }
-        }
+        };
     }
 }

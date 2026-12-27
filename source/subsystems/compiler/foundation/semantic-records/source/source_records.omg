@@ -40,7 +40,7 @@ public machine declaration_authority_request(
     owner: @DeclarationCustody
 ) -> DeclarationAuthorityDecision {
     let third_value: [u8; 32] = zero_digest();
-    match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
+    let outcome: DeclarationAuthorityDecision = match requester.kind == CUSTODY_MISSING || owner.kind == CUSTODY_MISSING {
         true -> DeclarationAuthorityDecision {
                 status: AUTH_DECISION_ERR_MISSING_PROVENANCE,
                 requester: third_value,
@@ -77,7 +77,8 @@ public machine declaration_authority_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Byte-span into a caller-supplied pool for zero-copy declaration description records.
@@ -144,7 +145,7 @@ public data BindingDigestResult [copy] {
 machine bool_to_byte(
     value: bool8
 ) -> u8 {
-    match value {
+    transition value {
         true -> 1u8,
         false -> 0u8
     }
@@ -154,7 +155,7 @@ machine table_spans_valid(
     target: @ParameterDescription,
     pool_len: u64
 ) -> bool8 {
-    match span_in_bounds(target.requirement_identity, pool_len) {
+    let outcome: bool8 = match span_in_bounds(target.requirement_identity, pool_len) {
         false -> false,
         true ->
             match span_in_bounds(target.requirement_application, pool_len) {
@@ -169,14 +170,15 @@ machine table_spans_valid(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine field_spans_valid(
     field: @FieldInfoDescription,
     pool_len: u64
 ) -> bool8 {
-    match span_in_bounds(field.member_identity, pool_len) {
+    let outcome: bool8 = match span_in_bounds(field.member_identity, pool_len) {
         false -> false,
         true ->
             match span_in_bounds(field.case_identity, pool_len) {
@@ -199,7 +201,8 @@ machine field_spans_valid(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine feed_checked_span(
@@ -214,7 +217,7 @@ machine feed_checked_span(
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 // Computes `FunctionFieldBinding::identity_digest` bit-for-bit using SHA-256 `DomainDigestEncoder`.
@@ -225,7 +228,7 @@ public machine function_field_binding_identity_digest(
     pool: @[u8]
 ) -> BindingDigestResult {
     let third_value: [u8; 32] = zero_digest();
-    match table_spans_valid(@binding.table, pool.length) {
+    let outcome: BindingDigestResult = match table_spans_valid(@binding.table, pool.length) {
         false -> BindingDigestResult { ok: false, digest: third_value },
         true ->
             match field_spans_valid(@binding.field, pool.length) {
@@ -253,7 +256,8 @@ public machine function_field_binding_identity_digest(
                     BindingDigestResult { ok: true, digest: |dde|::dde_finish(enc) }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // IntegerBinaryKind ordinals matching `source/source_review.rs` variant order (0..=30).

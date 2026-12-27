@@ -66,7 +66,7 @@ public machine main()
             |stderr|::ErrorConsole::write_line("usage: derivation_comparison_gate PREPARED_DIRECTORY [GATE_DIRECTORY]");
             |proc_exit|::ProcessExit::exit_process(2);
         }
-    }
+    };
 }
 
 machine run_gate(
@@ -78,7 +78,7 @@ machine run_gate(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::ProcessArguments {
-    match |gate_mod|::join_path2_dynamic(temp_dir, "implementation.gamma") {
+    let outcome: i32 = match |gate_mod|::join_path2_dynamic(temp_dir, "implementation.gamma") {
         |stack_mod|::DynamicBufferOutcome::Failed -> 1,
         |stack_mod|::DynamicBufferOutcome::Ok { buffer as impl_buffer } -> {
             mutable live_impl: |stack_mod|::DynamicBuffer = move impl_buffer;
@@ -136,7 +136,8 @@ machine run_gate(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine run_with_request_arena(
         evaluator_path: @[u8],
@@ -150,7 +151,7 @@ machine run_gate(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |stack_mod|::allocate_secondary_byte_arena(65536u64) {
+        let outcome: i32 = match |stack_mod|::allocate_secondary_byte_arena(65536u64) {
             |stack_mod|::SecondaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as allocated_request } -> {
                 let cases_ok: bool8 = blocks? run_cases_loop(0u64, evaluator_path, entries_ro, entry_offsets, entry_lengths, move allocated_request);
@@ -162,7 +163,8 @@ machine run_gate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_cases_loop(
@@ -180,12 +182,20 @@ machine run_gate(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition index < |fixtures_mod|::TOTAL_CASES {
-            false -> {
-                |stack_mod|::release_secondary_byte_arena(move req_arena);
-                true
-            },
+            false -> blocks? run_cases_loop_finish(index, entry_offsets, entry_lengths, move req_arena),
             true -> blocks? build_and_invoke_case(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, move req_arena)
         }
+
+        machine run_cases_loop_finish(index: u64, entry_offsets: @[u64], entry_lengths: @[u64], req_arena: |stack_mod|::SecondaryByteArena) -> bool8
+        requires index <= |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
+                |stack_mod|::release_secondary_byte_arena(move req_arena);
+                true
+            }
     }
 
     machine build_and_invoke_case(
@@ -220,46 +230,171 @@ machine run_gate(
             @mutable timeout_secs
         );
         transition req_state.overflow {
-            true -> {
+            true -> blocks? build_and_invoke_case_advance(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, req_state, current_cap, move live_req_arena),
+            false -> blocks? build_and_invoke_case_finish(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, name, timeout_secs, entry_index, exp_state, req_state, exp_buffer, req_buffer, move live_req_arena)
+        }
+
+        machine build_and_invoke_case_advance(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], req_state: |wire_mod|::ByteBufferState, current_cap: u64, live_req_arena: |stack_mod|::SecondaryByteArena) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires req_state.overflow {
                 let next_cap: u64 = match current_cap <= 0x7FFFFFFFFFFFFFFFu64 && current_cap > 0 {
                     true -> current_cap * 2,
                     false -> 0
                 };
                 transition next_cap > current_cap {
-                    false -> {
+                    false -> blocks? build_and_invoke_case_step_2(index, entry_offsets, entry_lengths, req_state, current_cap, move live_req_arena, next_cap),
+                    true -> blocks? build_and_invoke_case_step_3(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, req_state, current_cap, move live_req_arena, next_cap)
+                }
+
+                machine build_and_invoke_case_step_2(index: u64, entry_offsets: @[u64], entry_lengths: @[u64], req_state: |wire_mod|::ByteBufferState, current_cap: u64, live_req_arena: |stack_mod|::SecondaryByteArena, next_cap: u64) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires req_state.overflow
+                    requires next_cap <= current_cap {
                         |stack_mod|::release_secondary_byte_arena(move live_req_arena);
                         false
-                    },
-                    true -> {
-                        transition |stack_mod|::grow_secondary_byte_arena(move live_req_arena, 0, next_cap) {
+                    }
+
+                machine build_and_invoke_case_step_3(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], req_state: |wire_mod|::ByteBufferState, current_cap: u64, live_req_arena: |stack_mod|::SecondaryByteArena, next_cap: u64) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires req_state.overflow
+                    requires next_cap > current_cap {
+                        let selected_branch: |stack_mod|::SecondaryByteArenaOutcome = |stack_mod|::grow_secondary_byte_arena(move live_req_arena, 0, next_cap);
+                        transition selected_branch {
                             |stack_mod|::SecondaryByteArenaOutcome::Failed -> false,
                             |stack_mod|::SecondaryByteArenaOutcome::Ok { arena as grown_req } ->
                                 blocks? build_and_invoke_case(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, move grown_req)
                         }
                     }
-                }
-            },
-            false -> {
+            }
+
+        machine build_and_invoke_case_finish(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], name: @[u8], timeout_secs: u64, entry_index: u64, initial_exp_state: |wire_mod|::ByteBufferState, initial_req_state: |wire_mod|::ByteBufferState, initial_exp_buffer: [u8; 128], req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(initial_req_state.overflow) {
+            mutable exp_state: |wire_mod|::ByteBufferState = initial_exp_state;
+            mutable req_state: |wire_mod|::ByteBufferState = initial_req_state;
+            mutable exp_buffer: [u8; 128] = initial_exp_buffer;
+
                 transition !exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 8 {
-                    false -> {
+                    false -> blocks? build_and_invoke_case_step_2(index, entry_offsets, entry_lengths, entry_index, req_buffer, move live_req_arena, req_state, exp_state),
+                    true -> blocks? build_and_invoke_case_step_3(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, name, timeout_secs, entry_index, req_buffer, move live_req_arena, exp_buffer, req_state, exp_state)
+                }
+
+                machine build_and_invoke_case_step_2(index: u64, entry_offsets: @[u64], entry_lengths: @[u64], entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, req_state: |wire_mod|::ByteBufferState, exp_state: |wire_mod|::ByteBufferState) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(initial_req_state.overflow)
+                    requires !(!exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 8) {
                         |stack_mod|::release_secondary_byte_arena(move live_req_arena);
                         false
-                    },
-                    true -> {
+                    }
+
+                machine build_and_invoke_case_step_3(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], name: @[u8], timeout_secs: u64, entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, initial_exp_buffer: [u8; 128], initial_req_state: |wire_mod|::ByteBufferState, initial_exp_state: |wire_mod|::ByteBufferState) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(req_state.overflow)
+                    requires !initial_exp_state.overflow && initial_req_state.length <= req_buffer.length && initial_exp_state.length <= 128 && entry_index < 8 {
+                    mutable exp_buffer: [u8; 128] = initial_exp_buffer;
+                    mutable req_state: |wire_mod|::ByteBufferState = initial_req_state;
+                    mutable exp_state: |wire_mod|::ByteBufferState = initial_exp_state;
+
                         let source_off: u64 = entry_offsets[entry_index];
                         let source_len: u64 = entry_lengths[entry_index];
                         transition source_off <= entries_buffer.length {
-                            false -> {
+                            false -> blocks? build_and_invoke_case_step_4(index, entries_buffer, entry_offsets, entry_lengths, entry_index, req_buffer, move live_req_arena, source_off),
+                            true -> blocks? build_and_invoke_case_step_5(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, name, timeout_secs, entry_index, req_buffer, move live_req_arena, source_len, source_off, exp_state, req_state, exp_buffer)
+                        }
+
+                        machine build_and_invoke_case_step_4(index: u64, entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, source_off: u64) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(initial_req_state.overflow)
+                    requires !initial_exp_state.overflow && initial_req_state.length <= req_buffer.length && initial_exp_state.length <= 128 && entry_index < 8
+                            requires source_off > entries_buffer.length {
                                 |stack_mod|::release_secondary_byte_arena(move live_req_arena);
                                 false
-                            },
-                            true -> {
+                            }
+
+                        machine build_and_invoke_case_step_5(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], name: @[u8], timeout_secs: u64, entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, source_len: u64, source_off: u64, initial_exp_state: |wire_mod|::ByteBufferState, initial_req_state: |wire_mod|::ByteBufferState, initial_exp_buffer: [u8; 128]) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(initial_req_state.overflow)
+                    requires !initial_exp_state.overflow && initial_req_state.length <= req_buffer.length && initial_exp_state.length <= 128 && entry_index < 8
+                            requires source_off <= entries_buffer.length {
+                            mutable exp_state: |wire_mod|::ByteBufferState = initial_exp_state;
+                            mutable req_state: |wire_mod|::ByteBufferState = initial_req_state;
+                            mutable exp_buffer: [u8; 128] = initial_exp_buffer;
+
                                 transition source_len <= entries_buffer.length - source_off {
-                                    false -> {
+                                    false -> blocks? build_and_invoke_case_step_6(index, entries_buffer, entry_offsets, entry_lengths, entry_index, req_buffer, move live_req_arena, source_len, source_off),
+                                    true -> blocks? build_and_invoke_case_step_7(index, evaluator_path, entries_buffer, entry_offsets, entry_lengths, name, timeout_secs, entry_index, req_buffer, move live_req_arena, source_len, source_off, exp_buffer, req_state, exp_state)
+                                }
+
+                                machine build_and_invoke_case_step_6(index: u64, entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, source_len: u64, source_off: u64) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(req_state.overflow)
+                    requires !exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 8
+                            requires source_off <= entries_buffer.length
+                                    requires source_len > entries_buffer.length - source_off {
                                         |stack_mod|::release_secondary_byte_arena(move live_req_arena);
                                         false
-                                    },
-                                    true -> {
+                                    }
+
+                                machine build_and_invoke_case_step_7(index: u64, evaluator_path: @[u8], entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], name: @[u8], timeout_secs: u64, entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, source_len: u64, source_off: u64, initial_exp_buffer: [u8; 128], initial_req_state: |wire_mod|::ByteBufferState, initial_exp_state: |wire_mod|::ByteBufferState) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(req_state.overflow)
+                    requires !exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 8
+                            requires source_off <= entries_buffer.length
+                                    requires source_len <= entries_buffer.length - source_off {
+                                    mutable exp_buffer: [u8; 128] = initial_exp_buffer;
+                                    mutable req_state: |wire_mod|::ByteBufferState = initial_req_state;
+                                    mutable exp_state: |wire_mod|::ByteBufferState = initial_exp_state;
+
                                         let ok_case: bool8 = blocks? invoke_case_slice(
                                             name,
                                             evaluator_path,
@@ -270,11 +405,8 @@ machine run_gate(
                                             @exp_buffer[0..exp_state.length],
                                             timeout_secs
                                         );
-                                        match ok_case {
-                                            false -> {
-                                                |stack_mod|::release_secondary_byte_arena(move live_req_arena);
-                                                false
-                                            },
+                                        transition ok_case {
+                                            false -> blocks? build_and_invoke_case_step_8(index, entries_buffer, entry_offsets, entry_lengths, entry_index, req_buffer, move live_req_arena, source_len, source_off, ok_case),
                                             true ->
                                                 blocks? run_cases_loop(
                                                     index + 1,
@@ -285,14 +417,26 @@ machine run_gate(
                                                     move live_req_arena
                                                 )
                                         }
+
+                                        machine build_and_invoke_case_step_8(index: u64, entries_buffer: @[u8], entry_offsets: @[u64], entry_lengths: @[u64], entry_index: u64, req_buffer: @mutable [u8], live_req_arena: |stack_mod|::SecondaryByteArena, source_len: u64, source_off: u64, ok_case: bool8) -> bool8
+        requires index < |fixtures_mod|::TOTAL_CASES && entry_offsets.length == 8 && entry_lengths.length == 8
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(req_state.overflow)
+                    requires !exp_state.overflow && req_state.length <= req_buffer.length && exp_state.length <= 128 && entry_index < 8
+                            requires source_off <= entries_buffer.length
+                                    requires source_len <= entries_buffer.length - source_off
+                                            requires !(ok_case) {
+                                                |stack_mod|::release_secondary_byte_arena(move live_req_arena);
+                                                false
+                                            }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine invoke_case_slice(

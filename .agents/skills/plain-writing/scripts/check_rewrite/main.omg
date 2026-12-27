@@ -180,7 +180,8 @@ terminates? {
     machine step(data: @[u8], i: u64, e: u64) -> u64
     requires i < e && e <= data.length
     terminates? {
-        transition is_ws(data[i]) {
+        let selected_branch: bool8 = is_ws(data[i]);
+        transition selected_branch {
             true -> walk(data, i + 1, e),
             _ -> i
         }
@@ -205,7 +206,8 @@ terminates? {
     machine step(data: @[u8], s: u64, i: u64) -> u64
     requires s < i && i <= data.length
     terminates? {
-        transition is_ws(data[i - 1]) {
+        let selected_branch: bool8 = is_ws(data[i - 1]);
+        transition selected_branch {
             true -> walk(data, s, i - 1),
             _ -> i
         }
@@ -269,10 +271,16 @@ terminates? {
     machine step(s: @[u8], i: u64, in_w: bool8, acc: u64) -> u64
     requires i < s.length
     terminates? {
-        transition is_ws(s[i]) {
+        let selected_branch: bool8 = is_ws(s[i]);
+        transition selected_branch {
             true -> walk(s, i + 1, false, acc),
-            _ -> walk(s, i + 1, true, match !in_w && acc < 10000000 { true -> acc + 1, _ -> acc })
+            _ -> step_finish(s, i, in_w, acc, selected_branch)
         }
+
+        machine step_finish(s: @[u8], i: u64, in_w: bool8, acc: u64, selected_branch: bool8) -> u64
+    requires i < s.length
+    terminates?
+            requires !(selected_branch) { walk(s, i + 1, true, match !in_w && acc < 10000000 { true -> acc + 1, _ -> acc }) }
     }
 }
 
@@ -364,7 +372,8 @@ terminates? {
     requires l1.start <= l1.end && l1.end <= old_d.length && l1.next <= old_d.length
         && l2.start <= l2.end && l2.end <= new_d.length && l2.next <= new_d.length
     terminates? {
-        transition slice_eq(@old_d[l1.start..l1.end], @new_d[l2.start..l2.end]) {
+        let selected_branch: bool8 = slice_eq(@old_d[l1.start..l1.end], @new_d[l2.start..l2.end]);
+        transition selected_branch {
             true -> walk(old_d, l1.next, new_d, l2.next),
             _ -> false
         }
@@ -458,12 +467,17 @@ terminates? {
     requires start <= j && j < s.length
     terminates? {
         transition s[j] == 96 {
-            true -> {
-                marker_add(ms, KIND_CODE, @s[start..j]);
-                scan_backticks(s, j + 1, ms)
-            },
+            true -> check_bt_end_finish(s, start, j, ms),
             _ -> find_bt_end(s, start, j + 1, ms)
         }
+
+        machine check_bt_end_finish(s: @[u8], start: u64, j: u64, ms: @mutable MarkerSet)
+    requires start <= j && j < s.length
+    terminates?
+            requires s[j] == 96 {
+                marker_add(ms, KIND_CODE, @s[start..j]);
+                scan_backticks(s, j + 1, ms)
+            }
     }
 
     machine scan_links(s: @[u8], i: u64, ms: @mutable MarkerSet)
@@ -504,14 +518,23 @@ terminates? {
     requires start <= j && j < s.length
     terminates? {
         let c: u8 = s[j];
-        transition {
-            c == 41 -> {
-                marker_add(ms, KIND_LINK, @s[start..j]);
-                scan_links(s, j + 1, ms)
-            },
-            is_ws(c) -> scan_links(s, j + 1, ms),
+        let chosen_arm: u32 = match {
+            c == 41 -> 0u32,
+            is_ws(c) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> check_link_end_finish(s, start, j, ms),
+            1u32 -> scan_links(s, j + 1, ms),
             _ -> find_link_end(s, start, j + 1, ms)
         }
+
+        machine check_link_end_finish(s: @[u8], start: u64, j: u64, ms: @mutable MarkerSet)
+    requires start <= j && j < s.length
+    terminates? {
+                marker_add(ms, KIND_LINK, @s[start..j]);
+                scan_links(s, j + 1, ms)
+            }
     }
 
     machine scan_tasks(s: @[u8], i: u64, ms: @mutable MarkerSet)
@@ -543,7 +566,8 @@ terminates? {
     machine step_task3(s: @[u8], i2: u64, ms: @mutable MarkerSet)
     requires i2 < s.length
     terminates? {
-        transition is_upper(s[i2]) {
+        let selected_branch: bool8 = is_upper(s[i2]);
+        transition selected_branch {
             true -> walk_task(s, i2, i2 + 1, false, ms),
             _ -> scan_tasks(s, i2, ms)
         }
@@ -560,9 +584,15 @@ terminates? {
     requires start < j && j < s.length
     terminates? {
         let c: u8 = s[j];
-        transition {
-            is_upper_digit(c) -> walk_task(s, start, j + 1, has_dash, ms),
-            c == 45 && j + 1 < s.length && is_upper_digit(s[j + 1]) -> walk_task(s, start, j + 2, true, ms),
+        let condition_met: bool8 = is_upper_digit(c);
+        let chosen_arm: u32 = match {
+            condition_met -> 0u32,
+            c == 45 && j + 1 < s.length && is_upper_digit(s[j + 1]) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> walk_task(s, start, j + 1, has_dash, ms),
+            1u32 -> walk_task(s, start, j + 2, true, ms),
             _ -> finish_task(s, start, j, has_dash, ms)
         }
     }
@@ -604,15 +634,20 @@ terminates? {
     requires start <= j && j < s.length
     terminates? {
         transition s[j] == 34 {
-            true -> {
+            true -> check_q_end_finish(s, start, j, ms),
+            _ -> find_q_end(s, start, j + 1, ms)
+        }
+
+        machine check_q_end_finish(s: @[u8], start: u64, j: u64, ms: @mutable MarkerSet)
+    requires start <= j && j < s.length
+    terminates?
+            requires s[j] == 34 {
                 match j - start >= 3 {
                     true -> marker_add(ms, KIND_QUOTED, @s[start..j]),
                     _ -> {}
                 };
                 scan_quoted(s, j + 1, ms)
-            },
-            _ -> find_q_end(s, start, j + 1, ms)
-        }
+            }
     }
 }
 
@@ -639,17 +674,29 @@ terminates? {
         let ts: u64 = trim_start(data, pos, le);
         let te: u64 = trim_end(data, ts, le);
         let next: u64 = match eol < data.length { true -> eol + 1, _ -> eol };
+        let condition_met: bool8 = starts_with_fence(data, ts, te);
         transition {
-            starts_with_fence(data, ts, te) -> walk(data, next, !in_fence, ms),
-            in_fence -> {
+            condition_met -> walk(data, next, !in_fence, ms),
+            in_fence -> step_finish(data, pos, in_fence, ms, next, te, ts),
+            _ -> step_finish_3(data, pos, in_fence, ms, condition_met, next, le)
+        }
+
+        machine step_finish(data: @[u8], pos: u64, in_fence: bool8, ms: @mutable MarkerSet, next: u64, te: u64, ts: u64)
+    requires pos < data.length
+    terminates?
+            requires in_fence {
                 marker_add(ms, KIND_CODE, @data[ts..te]);
                 walk(data, next, true, ms)
-            },
-            _ -> {
+            }
+
+        machine step_finish_3(data: @[u8], pos: u64, in_fence: bool8, ms: @mutable MarkerSet, condition_met: bool8, next: u64, le: u64)
+    requires pos < data.length
+    terminates?
+            requires !(condition_met)
+            requires !(in_fence) {
                 extract_line_markers(@data[pos..le], ms);
                 walk(data, next, false, ms)
             }
-        }
     }
 }
 
@@ -784,10 +831,11 @@ reaches |fs_auth|::FilesystemContentRead
       + |fs_auth|::FilesystemMetadataMutation
       + |fs_auth|::FilesystemMetadataQuery
       + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(p) {
+    let outcome: ReadRes = match |byte_obs|::no_nul(p) {
         true -> blocks? do_meta(p, buf),
         _ -> (ReadRes { ok: false, len: 0 })
-    }
+    };
+    outcome
     machine do_meta(p: @[u8], buf: @mutable [u8; 131072]) -> ReadRes
     requires |byte_obs|::no_nul(p)
     blocks?
@@ -851,7 +899,8 @@ terminates? {
     requires pos < raw.length && out.count < MAX_TOKENS
     terminates? {
         let idx: u64 = out.count;
-        transition is_ws(raw[pos]) {
+        let selected_branch: bool8 = is_ws(raw[pos]);
+        transition selected_branch {
             true -> skip_ws(raw, pos + 1, out),
             _ -> start(raw, pos, out, idx)
         }
@@ -874,7 +923,8 @@ terminates? {
     requires pos < raw.length && idx < MAX_TOKENS
     terminates? {
         let c: u8 = raw[pos];
-        transition is_ws(c) {
+        let selected_branch: bool8 = is_ws(c);
+        transition selected_branch {
             true -> done_t(raw, pos, out, idx),
             _ -> push_t(raw, pos, out, idx, c)
         }
@@ -923,7 +973,7 @@ terminates? {
         && r2.failed && r2.lost_count == 4
         && !r3.failed && !r3.code_changed
         && r4.failed && r4.code_changed;
-    transition ok {
+    let outcome: i32 = match ok {
         true -> {
             |console|::Console::write_line("PASS: check_rewrite self-tests");
             0
@@ -932,7 +982,8 @@ terminates? {
             |stderr|::ErrorConsole::write_line("FAIL: check_rewrite self-tests");
             1
         }
-    }
+    };
+    outcome
 }
 
 machine run_git_base_mode(al: @ArgList, st: @mutable CheckState) -> i32
@@ -965,8 +1016,22 @@ reaches |proc_auth|::StandardOutput
           + |fs_auth|::FilesystemNamespaceMutation {
         transition i < al.count && i < MAX_TOKENS {
             true -> blocks? step_file(al, i, any_failed, st),
-            _ -> match any_failed { true -> 1, _ -> 0 }
+            _ -> blocks? walk_files_finish(al, i, any_failed)
         }
+
+        machine walk_files_finish(al: @ArgList, i: u64, any_failed: bool8) -> i32
+    requires al.count >= 4
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardOutput
+          + |proc_auth|::StandardError
+          + |prog_auth|::ProgramLaunch
+          + |fs_auth|::FilesystemContentRead
+          + |fs_auth|::FilesystemContentWrite
+          + |fs_auth|::FilesystemMetadataMutation
+          + |fs_auth|::FilesystemMetadataQuery
+          + |fs_auth|::FilesystemNamespaceMutation
+            requires !(i < al.count && i < MAX_TOKENS) { transition any_failed { true -> 1, _ -> 0 } }
     }
 
     machine step_file(al: @ArgList, i: u64, any_failed: bool8, st: @mutable CheckState) -> i32
@@ -1001,7 +1066,7 @@ reaches |proc_auth|::StandardOutput
         let path_t: Token = al.items[i];
         let bl: u64 = base_t.len;
         let pl: u64 = path_t.len;
-        match bl <= TOK_CAP && pl <= TOK_CAP {
+        transition bl <= TOK_CAP && pl <= TOK_CAP {
             true -> blocks? fetch_and_cmp(@base_t.bytes[0..bl], @path_t.bytes[0..pl], any_failed, st),
             _ -> true
         }
@@ -1037,14 +1102,15 @@ reaches |proc_auth|::StandardOutput
             |plaunch|::RunResult::Exited { status } -> status == 0 && !git_r.stdout_truncated,
             _ -> false
         };
-        match git_ok && git_r.stdout_len <= FILE_CAP {
+        let selected_outcome: bool8 = match git_ok && git_r.stdout_len <= FILE_CAP {
             true -> blocks? read_new_and_cmp(path, git_r.stdout_len, any_failed, st),
             _ -> {
                 |console|::Console::write(path);
                 |console|::Console::write_line(": new file, nothing to compare");
                 any_failed
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_git_show<'a>(spec: @'a [u8], st: @mutable CheckState) -> |plaunch|::CapturedRunResult
@@ -1073,7 +1139,7 @@ reaches |proc_auth|::StandardOutput
           + |fs_auth|::FilesystemMetadataQuery
           + |fs_auth|::FilesystemNamespaceMutation {
         let nr: ReadRes = blocks? read_file_all(path, @mutable st.new_buf);
-        transition nr.ok && nr.len <= FILE_CAP {
+        let outcome: bool8 = match nr.ok && nr.len <= FILE_CAP {
             true -> {
                 let cmp: CompareOutcome = compare_docs(path, @st.old_buf[0..old_len], @st.new_buf[0..nr.len], @mutable st.old_markers, @mutable st.new_markers, false);
                 any_failed || cmp.failed
@@ -1083,7 +1149,8 @@ reaches |proc_auth|::StandardOutput
                 |stderr|::ErrorConsole::write_line(path);
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1099,7 +1166,7 @@ reaches |proc_auth|::StandardOutput
       + |fs_auth|::FilesystemNamespaceMutation {
     let r_old: ReadRes = blocks? read_file_all(old_path, @mutable st.old_buf);
     let r_new: ReadRes = blocks? read_file_all(new_path, @mutable st.new_buf);
-    transition r_old.ok && r_old.len <= FILE_CAP && r_new.ok && r_new.len <= FILE_CAP {
+    let outcome: i32 = match r_old.ok && r_old.len <= FILE_CAP && r_new.ok && r_new.len <= FILE_CAP {
         true -> {
             let cmp: CompareOutcome = compare_docs(new_path, @st.old_buf[0..r_old.len], @st.new_buf[0..r_new.len], @mutable st.old_markers, @mutable st.new_markers, false);
             match cmp.failed { true -> 1, _ -> 0 }
@@ -1108,7 +1175,8 @@ reaches |proc_auth|::StandardOutput
             |stderr|::ErrorConsole::write_line("failed to read input file(s)");
             2
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -1163,7 +1231,7 @@ reaches |proc_auth|::ProcessArguments
           + |fs_auth|::FilesystemNamespaceMutation {
         let t1: Token = al.items[1];
         let l1: u64 = t1.len;
-        match l1 <= TOK_CAP {
+        transition l1 <= TOK_CAP {
             true -> blocks? match_cmd(@t1.bytes[0..l1], al, st),
             _ -> usage()
         }
@@ -1180,12 +1248,13 @@ reaches |proc_auth|::ProcessArguments
           + |fs_auth|::FilesystemMetadataMutation
           + |fs_auth|::FilesystemMetadataQuery
           + |fs_auth|::FilesystemNamespaceMutation {
-        transition {
+        let outcome: i32 = match {
             slice_eq(cmd, "--self-test") -> run_self_test(st),
             slice_eq(cmd, "--base") -> blocks? run_git_base_mode(al, st),
             slice_eq(cmd, "--old") -> blocks? dispatch_pair(al, st),
             _ -> usage()
-        }
+        };
+        outcome
     }
 
     machine dispatch_pair(al: @ArgList, st: @mutable CheckState) -> i32
@@ -1218,11 +1287,12 @@ reaches |proc_auth|::ProcessArguments
         let old_t: Token = al.items[2];
         let flag_t: Token = al.items[3];
         let new_t: Token = al.items[4];
-        match old_t.len <= TOK_CAP && flag_t.len <= TOK_CAP && new_t.len <= TOK_CAP
+        let outcome: i32 = match old_t.len <= TOK_CAP && flag_t.len <= TOK_CAP && new_t.len <= TOK_CAP
             && slice_eq(@flag_t.bytes[0..flag_t.len], "--new") {
             true -> blocks? run_pair_mode(@old_t.bytes[0..old_t.len], @new_t.bytes[0..new_t.len], st),
             _ -> usage()
-        }
+        };
+        outcome
     }
 
     machine usage() -> i32 reaches |proc_auth|::StandardError {

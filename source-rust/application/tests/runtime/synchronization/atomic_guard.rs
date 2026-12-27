@@ -367,12 +367,17 @@ machine custom_park_retry(word: @AtomicU64)
     let prev: u64 = word.swap(1u64, Receive);
     transition prev == 0u64 {
         true -> {},
-        false -> {
+        false -> blocks? custom_park_retry_advance(word, prev)
+    }
+
+    machine custom_park_retry_advance(word: @AtomicU64, prev: u64)
+    reaches |wait_wake|::WaitWake
+    blocks?
+        requires prev > 0u64 {
             let _: |synchronization|::SynchronizationAcquisition = |synchronization|::AtomicParking::acquisition_progress();
             let _: |wait_wake|::WaitOutcome = blocks? |synchronization|::AtomicParking::wait(word, prev);
             blocks? custom_park_retry(word)
         }
-    }
 }
 "#;
     let body = "    mutable cell: AtomicU64;\n    blocks? custom_park_retry(@cell);";

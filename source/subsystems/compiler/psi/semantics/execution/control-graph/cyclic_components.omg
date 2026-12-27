@@ -27,11 +27,11 @@ public machine control_cycle_members(
     incoming: @mutable [u64],
     leaders: @mutable [u64]
 ) -> CycleOutcome {
-    transition offsets.length > 1 {
+    let outcome: CycleOutcome = match offsets.length > 1 {
         false -> CycleOutcome::InvalidGraph,
         true -> {
             let count: u64 = offsets.length - 1;
-            transition {
+            match {
                 entry >= count -> CycleOutcome::InvalidGraph,
                 count > marks.length || count > queue.length || count > cursors.length || count > finished.length || count > leaders.length ->
                     CycleOutcome::InsufficientSpace,
@@ -47,7 +47,7 @@ public machine control_cycle_members(
                         cursors,
                         finished
                     );
-                    transition {
+                    match {
                         order.finished_count == 0 -> CycleOutcome::InvalidGraph,
                         order.finished_count != count -> CycleOutcome::Unreachable,
                         !order.has_back_edge -> {
@@ -63,7 +63,8 @@ public machine control_cycle_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine label_clear(
@@ -72,14 +73,15 @@ machine label_clear(
     index: u64
 )
     requires index <= count && count <= leaders.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             leaders[index] = ACYCLIC;
             label_clear(leaders, count, index + 1)
         }
-    }
+    };
 }
 
 data Component [copy] {
@@ -99,12 +101,13 @@ machine enqueue(
     component: Component
 ) -> Component
     requires count <= marks.length && count <= queue.length && index <= end_pos && end_pos <= incoming.length
-    terminates by end_pos - index {
-    transition index < end_pos {
+    terminates by end_pos - index
+{
+    let outcome: Component = match index < end_pos {
         false -> component,
         true -> {
             let pred: u64 = incoming[index];
-            transition {
+            match {
                 pred >= count -> Component { size: 0, .. },
                 pred == block ->
                     enqueue(
@@ -147,7 +150,8 @@ machine enqueue(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -160,17 +164,18 @@ machine collect(
     component: Component
 ) -> Component
     requires count < offsets.length && count <= marks.length && count <= queue.length && cursor <= count
-    terminates by count - cursor {
-    transition cursor < count && cursor < component.size {
+    terminates by count - cursor
+{
+    let outcome: Component = match cursor < count && cursor < component.size {
         false -> component,
         true -> {
             let block: u64 = queue[cursor];
-            transition block < count {
+            match block < count {
                 false -> Component { size: 0, .. },
                 true -> {
                     let start: u64 = offsets[block];
                     let end_pos: u64 = offsets[block + 1];
-                    transition start <= end_pos && end_pos <= incoming.length {
+                    match start <= end_pos && end_pos <= incoming.length {
                         false -> Component { size: 0, .. },
                         true -> {
                             let next: Component = enqueue(incoming, count, block, marks, queue, start, end_pos, component);
@@ -180,7 +185,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine label_members(
@@ -191,12 +197,13 @@ machine label_members(
     index: u64
 ) -> bool8
     requires size <= queue.length && index <= size
-    terminates by size - index {
-    transition index < size {
+    terminates by size - index
+{
+    let outcome: bool8 = match index < size {
         false -> true,
         true -> {
             let member: u64 = queue[index];
-            transition member < leaders.length {
+            match member < leaders.length {
                 false -> false,
                 true -> {
                     leaders[member] = minimum;
@@ -204,7 +211,8 @@ machine label_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine classify(
@@ -220,12 +228,13 @@ machine classify(
 ) -> CycleOutcome
     requires count < offsets.length && count <= marks.length && count <= queue.length
     requires remaining <= count && count <= finished.length && count <= leaders.length && cycles <= count
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: CycleOutcome = match remaining > 0 {
         false -> CycleOutcome::Classified { count: cycles },
         true -> {
             let root: u64 = finished[remaining - 1];
-            transition {
+            match {
                 root >= count -> CycleOutcome::InvalidGraph,
                 marks[root] == 3 -> classify(offsets, incoming, count, finished, marks, queue, leaders, remaining - 1, cycles),
                 _ -> {
@@ -237,7 +246,7 @@ machine classify(
                         true -> group.minimum,
                         false -> ACYCLIC
                     };
-                    transition {
+                    match {
                         group.size == 0 || group.size > count || cycles >= count -> CycleOutcome::InvalidGraph,
                         !label_members(queue, leaders, group.size, leader, 0) -> CycleOutcome::InvalidGraph,
                         _ -> {
@@ -251,5 +260,6 @@ machine classify(
                 }
             }
         }
-    }
+    };
+    outcome
 }

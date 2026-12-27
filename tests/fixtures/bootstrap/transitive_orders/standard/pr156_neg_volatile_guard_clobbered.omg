@@ -4,13 +4,14 @@ data Frame [copy] {
 
 machine bad_volatile(s: @[u64], frame_in: Frame, unknown: u64) -> u64 {
     mutable frame: Frame = frame_in;
-    transition frame.cursor < s.length {
+    let outcome: u64 = match frame.cursor < s.length {
         false -> 0u64,
         true -> {
             frame.cursor = unknown;
             s[frame.cursor]
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 { 42u8 }

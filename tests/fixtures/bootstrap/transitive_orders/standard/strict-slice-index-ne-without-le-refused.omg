@@ -1,5 +1,5 @@
 machine bad(text: @[u8], w: u64) -> u8 {
-    match w == text.length {
+    transition w == text.length {
         true -> 0u8,
         false -> text[w]
     }

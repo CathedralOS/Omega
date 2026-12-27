@@ -85,12 +85,13 @@ machine test_program(
     reaches |vmem|::OsPageMemory
     crashes? Trap
 {
-    transition |ir|::lowered_program_create() {
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 data PreparedPair [linear] {
@@ -113,23 +114,23 @@ machine prepared_pair_create(
 ) -> PreparedPairCreateOutcome
     reaches |vmem|::OsPageMemory
 {
-    transition |packed|::block_create() {
+    let outcome: PreparedPairCreateOutcome = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> PreparedPairCreateOutcome::Failed,
         |packed|::BlockCreateOutcome::Ok { block as pages } -> {
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     |packed|::block_release(move pages);
                     PreparedPairCreateOutcome::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_page } -> {
-                    transition |side|::resolved_syntax_side_table_create() {
+                    match |side|::resolved_syntax_side_table_create() {
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                             |syntax|::parsed_text_release(move entry_page);
                             |packed|::block_release(move pages);
                             PreparedPairCreateOutcome::Failed
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> {
-                            transition |types|::typed_syntax_side_table_create() {
+                            match |types|::typed_syntax_side_table_create() {
                                 |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                                     |side|::resolved_syntax_side_table_release(move symbols);
                                     |syntax|::parsed_text_release(move entry_page);
@@ -137,7 +138,7 @@ machine prepared_pair_create(
                                     PreparedPairCreateOutcome::Failed
                                 },
                                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                                    transition |prep|::prepared_syntax_side_table_create() {
+                                    match |prep|::prepared_syntax_side_table_create() {
                                         |prep|::PreparedCreateOutcome::Failed -> {
                                             |types|::typed_syntax_side_table_release(move typed);
                                             |side|::resolved_syntax_side_table_release(move symbols);
@@ -189,7 +190,8 @@ machine prepared_pair_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepared_pair_release(
@@ -511,8 +513,8 @@ public machine test_checked_application_uses_the_selected_entry_alias(
     satisfies PublicationTests::run
     crashes? Trap
 {
-    let entry: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }";
-    let bytes: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { transition |selected|::value() == 31u64 { true -> {}, false -> { crash Trap; } } }public machine value() -> u64 { 31u64 }";
+    let entry: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { let selected_subject: bool8 = |selected|::value() == 31u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
+    let bytes: @[u8] = "use absent.omg; use helper.omg as selected; machine main() crashes? Trap { let selected_subject: bool8 = |selected|::value() == 31u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }public machine value() -> u64 { 31u64 }";
     let split: u64 = entry.length;
     check(split < bytes.length);
     // IDs index the complete source inventory. Only the helper needs a
@@ -758,7 +760,7 @@ public machine test_publication_requires_closed_machine_instances(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             mutable bytes: [u8; 16384];
-            let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { transition identity::<bool8>(true) && identity::<u64>(77u64) == 77u64 { true -> {}, false -> { crash Trap; } } }";
+            let source: @[u8] = "machine identity<T>(value: T) -> T { value } machine main() crashes? Trap { let selected_subject: bool8 = identity::<bool8>(true) && identity::<u64>(77u64) == 77u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.machine_count == 3);
             check(work.prepared.specs.type_args_count == 2);
@@ -1698,7 +1700,7 @@ public machine test_publish_guarded_cli_elements(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             mutable bytes: [u8; 32768];
-            let guarded: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let first: @[u8] = arguments[0]; let last: @[u8] = arguments[3]; match first.length == last.length { true -> {}, false -> { crash Trap; } } }, _ -> { crash Trap; } } }";
+            let guarded: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { match arguments.length { 4 -> { let first: @[u8] = arguments[0]; let last: @[u8] = arguments[3]; match first.length == last.length { true -> {}, false -> { crash Trap; } } }, _ -> { crash Trap; } }; }";
             check(|envelope|::parse_through_check_text(guarded, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             let launch: |envelope|::ApplicationPublication = |envelope|::publish_checked_cli_application("start", 1, 1, @work, publishing, @mutable bytes[..]);
             check(launch.ok);
@@ -1706,7 +1708,7 @@ public machine test_publish_guarded_cli_elements(
             check(launch.written > 0);
             check(launch.written <= bytes.length);
 
-            let past_end: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { transition arguments.length { 4 -> { let past: @[u8] = arguments[4]; }, _ -> { crash Trap; } } }";
+            let past_end: @[u8] = "machine start(arguments: @[@[u8]]) crashes? Trap { match arguments.length { 4 -> { let past: @[u8] = arguments[4]; }, _ -> { crash Trap; } }; }";
             check(|envelope|::parse_through_check_text(past_end, @mutable work) in |envelope|::ParseThroughCheckResult::CheckRefused);
             let too_wide: @[u8] = "machine start(arguments: @[@[u8]]) { let first: @[u8] = arguments[18446744073709551616]; }";
             check(|envelope|::parse_through_check_text(too_wide, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
@@ -2875,13 +2877,13 @@ machine check_installed_calls(
         crashes? Trap
         requires owner > 0 && owner <= symbols.module_intrinsic_file.length
     {
-        transition file_id == 0 {
+        match file_id == 0 {
             true -> check(|side|::module_intrinsic_file_get(symbols, owner - 1) != 0),
             false -> {
                 check(|side|::module_intrinsic_file_get(symbols, owner - 1) == 0);
                 |side|::module_intrinsic_file_set(symbols, owner - 1, file_id);
             }
-        }
+        };
     }
 
     machine scan(
@@ -2895,14 +2897,14 @@ machine check_installed_calls(
         crashes? Trap
         terminates by ((program.inst_count as u64) -| at)
     {
-        transition {
+        let outcome: u64 = match {
             at >= (program.inst_count as u64) -> count,
             at >= program.insts.length -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
                 check(inst.op != |ir|::OP_CALL);
                 check(inst.op != |ir|::OP_BOUNDARY_CALL);
-                transition inst.op == opcode {
+                match inst.op == opcode {
                     false -> scan(program, opcode, expected, arity, at + 1, count),
                     true -> {
                         check(count < expected.length);
@@ -2918,7 +2920,8 @@ machine check_installed_calls(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2950,14 +2953,14 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
         crashes? Trap
         terminates by ((program.inst_count as u64) -| at)
     {
-        transition {
+        let outcome: u32 = match {
             at >= (program.inst_count as u64) -> count,
             at >= program.insts.length -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
                 check(inst.op != |ir|::OP_CALL);
                 let load: bool8 = inst.op == |ir|::OP_BYTE_WORD_READ;
-                transition load || inst.op == |ir|::OP_BYTE_WORD_WRITE {
+                match load || inst.op == |ir|::OP_BYTE_WORD_WRITE {
                     false -> accesses(program, at + 1, count, read),
                     true -> {
                         check(inst.arg_a > 0);
@@ -2967,7 +2970,7 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
                         let offset: |ir|::LoweredInst = |ir|::insts_at(program, (inst.arg_b as u64) - 1);
                         check(offset.type_id == |types|::TYPE_U64);
                         check(offset.op == |ir|::OP_CONST_UINT);
-                        transition load {
+                        match load {
                             true -> {
                                 check(inst.imm_u64 == 0);
                                 check(((count == 0 && inst.type_id == |types|::TYPE_U32 && offset.imm_u64 == 2) || (count == 2 && inst.type_id == |types|::TYPE_U64
@@ -2985,7 +2988,8 @@ public machine test_installed_byte_words_preserve_view_offset_and_width()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3020,13 +3024,13 @@ machine lower_observations(
         crashes? Trap
         terminates by ((program.inst_count as u64) -| at)
     {
-        transition {
+        let outcome: u32 = match {
             at >= (program.inst_count as u64) -> found,
             at >= program.insts.length -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, at);
                 check(inst.op != |ir|::OP_CALL);
-                transition inst.op == |ir|::OP_BYTE_PREDICATE {
+                match inst.op == |ir|::OP_BYTE_PREDICATE {
                     true -> {
                         check(inst.arg_a > 0);
                         check((inst.arg_a as u64) <= at);
@@ -3037,7 +3041,8 @@ machine lower_observations(
                     false -> observations(program, result, at + 1, found)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3705,7 +3710,7 @@ machine check_catalog(
     )
         crashes? Trap
     {
-        transition accepted {
+        match accepted {
             false -> {},
             true -> {
                 check(|ir|::is_ok(program));
@@ -3719,7 +3724,7 @@ machine check_catalog(
                 |side|::ranking_views_set(symbols, slot, |side|::RankingViewSelection::Unresolved);
                 |lower|::lower_prepared_file(source, file, symbols, typed, prepared, program);
             }
-        }
+        };
     }
 
     machine maybe_check_bad_ranking_handle(
@@ -3734,7 +3739,7 @@ machine check_catalog(
     )
         crashes? Trap
     {
-        transition rank.view_arguments.count != 0 {
+        match rank.view_arguments.count != 0 {
             false -> {},
             true -> {
                 mutable row_w_2389: |types|::RankingExpressionCustody = |types|::ranking_expression_custody_get(typed, slot);
@@ -3745,7 +3750,7 @@ machine check_catalog(
                 check(program.machine_count == 0);
                 |types|::ranking_expression_custody_set(typed, slot, rank);
             }
-        }
+        };
     }
 }
 
@@ -4208,7 +4213,7 @@ public machine test_declared_inference_matches_nested_formals()
     }
 }
 
-public machine test_nested_transition_leaves_return_from_the_machine()
+public machine test_successor_transitions_return_from_each_machine()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
@@ -4218,18 +4223,18 @@ public machine test_nested_transition_leaves_return_from_the_machine()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let source: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { transition a { true -> { let x: u64 = 8u64; transition b { true -> x, _ -> 2 } }, _ -> { transition b { false -> 3, _ -> 4 } } } }";
+            let source: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { transition a { true -> left(b), _ -> right(b) } machine left(b: bool8) -> u64 { let x: u64 = 8u64; transition b { true -> x, _ -> 2 } } machine right(b: bool8) -> u64 { transition b { false -> 3, _ -> 4 } } }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            // The two inner decisions each terminate twice. No join or
-            // synthetic return is needed after either decision.
-            check(work.lowered.block_count == 7);
+            // Each successor owns its decision and both return edges.
+            check(work.lowered.machine_count == 3);
+            check(work.lowered.block_count == 9);
             check(|ir|::blocks_at(@work.lowered, 0).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 1).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 2).terminator_kind == |ir|::TERM_BRANCH);
-            check(|ir|::blocks_at(@work.lowered, 3).terminator_kind == |ir|::TERM_RETURN);
+            check(|ir|::blocks_at(@work.lowered, 3).terminator_kind == |ir|::TERM_BRANCH);
             check(|ir|::blocks_at(@work.lowered, 4).terminator_kind == |ir|::TERM_RETURN);
             check(|ir|::blocks_at(@work.lowered, 5).terminator_kind == |ir|::TERM_RETURN);
-            check(|ir|::blocks_at(@work.lowered, 6).terminator_kind == |ir|::TERM_RETURN);
+            check(|ir|::blocks_at(@work.lowered, 6).terminator_kind == |ir|::TERM_BRANCH);
+            check(|ir|::blocks_at(@work.lowered, 7).terminator_kind == |ir|::TERM_RETURN);
+            check(|ir|::blocks_at(@work.lowered, 8).terminator_kind == |ir|::TERM_RETURN);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -4246,7 +4251,7 @@ public machine test_returned_field_limit_checks_each_match_arm()
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             expect(
-                "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; match m == 0 { true -> R { used: i, .. }, false -> R { used: i, extra: m } } }",
+                "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; transition m == 0 { true -> R { used: i, .. }, false -> R { used: i, extra: m } } }",
                 true,
                 @mutable work
             );
@@ -4271,7 +4276,7 @@ public machine test_returned_field_limit_checks_each_match_arm()
                 @mutable work
             );
             expect(
-                "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; match m == 0 { true -> R { used: i, .. }, false -> R { used: m, extra: m } } }",
+                "data R [copy] { used: u64; extra: u64; } machine step(x: R, n: u64, m: u64) -> R requires x.used <= n ensures result.used <= n { let i: u64 = match x.used < n { true -> x.used + 1, false -> x.used }; transition m == 0 { true -> R { used: i, .. }, false -> R { used: m, extra: m } } }",
                 false,
                 @mutable work
             );
@@ -4303,7 +4308,7 @@ public machine test_returned_field_limit_checks_each_match_arm()
     }
 }
 
-public machine test_match_exit_uses_machine_result_instead_of_join_type()
+public machine test_nested_match_checks_the_local_join_type()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
@@ -4313,16 +4318,16 @@ public machine test_match_exit_uses_machine_result_instead_of_join_type()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let exit: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { transition b { true -> 1u64, _ -> 2u64 } }, _ -> false }; 3u64 }";
+            let exit: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { match b { true -> true, _ -> false } }, _ -> false }; 3u64 }";
             check(|envelope|::parse_through_check_text(exit, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
-            let wrong: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { transition b { true -> true, _ -> 2u64 } }, _ -> false }; 3u64 }";
+            let wrong: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { let seen: bool8 = match a { true -> { match b { true -> true, _ -> 2u64 } }, _ -> false }; 3u64 }";
             check(|envelope|::parse_through_check_text(wrong, @mutable work) in |envelope|::ParseThroughCheckResult::TypeRefused);
             |envelope|::stage06_workspace_release(move work);
         }
     };
 }
 
-public machine test_nested_transition_refuses_missing_or_closed_exits()
+public machine test_parser_refuses_nested_and_unreachable_transitions()
     satisfies LowerSourceBatchTests::run
     crashes? Trap
 {
@@ -4333,9 +4338,9 @@ public machine test_nested_transition_refuses_missing_or_closed_exits()
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             let partial: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 { transition a { true -> { transition b { true -> 1u64 } }, _ -> 3u64 } }";
-            check(|envelope|::parse_through_check_text(partial, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+            check(|envelope|::parse_through_check_text(partial, @mutable work) in |envelope|::ParseThroughCheckResult::ParseFailed);
             let closed: @[u8] = "machine choose(a: bool8, b: bool8) -> u64 crashes? Trap { transition a { true -> { crash Trap; transition b { true -> 1u64, _ -> 2u64 } }, _ -> 3u64 } }";
-            check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::LowerRefused);
+            check(|envelope|::parse_through_check_text(closed, @mutable work) in |envelope|::ParseThroughCheckResult::ParseFailed);
             |envelope|::stage06_workspace_release(move work);
         }
     };
@@ -4354,7 +4359,7 @@ public machine test_saved_case_patterns_publish_on_borrowed_subjects(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             mutable bytes: [u8; 32768];
-            let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; transition selected(@v) { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool8 { match v { Variant::Data { .. } -> true, _ -> false } }";
+            let source: @[u8] = "data Variant { case Plain; case Data(value: u64); } machine main() crashes? Trap { let v: Variant = Variant::Data { value: 7u64 }; let selected_subject: bool8 = selected(@v); transition selected_subject { false -> { crash Trap; }, true -> {} } } machine selected(v: @Variant) -> bool8 { let selected_output: bool8 = match v { Variant::Data { .. } -> true, _ -> false }; selected_output }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
             check(result.ok);
@@ -4598,7 +4603,7 @@ public machine test_prefix_read_uses_the_checked_window_end(
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
             mutable bytes: [u8; 16384];
-            let text: @[u8] = "machine last(xs: @[u8], n: u64) -> u8 requires n > 0 && n <= xs.length { let part: @[u8] = @xs[0..n]; let len: u64 = part.length; part[len - 1] } machine main() crashes? Trap { let a: [u8; 4] = [4, 7, 8, 9]; transition last(@a[..], 3) == 8 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
+            let text: @[u8] = "machine last(xs: @[u8], n: u64) -> u8 requires n > 0 && n <= xs.length { let part: @[u8] = @xs[0..n]; let len: u64 = part.length; part[len - 1] } machine main() crashes? Trap { let a: [u8; 4] = [4, 7, 8, 9]; let selected_subject: bool8 = last(@a[..], 3) == 8; transition selected_subject { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }";
             check(|envelope|::parse_through_check_text(text, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             let result: |envelope|::ApplicationPublication = |envelope|::publish_checked_application("main", 1, @work, publishing, @mutable bytes[..]);
             check(result.ok);
@@ -4621,11 +4626,12 @@ public machine test_prefix_read_uses_the_checked_window_end(
     ) -> u64
         terminates by count
     {
-        transition {
+        let outcome: u64 = match {
             count == 0 || count > work.lowered.insts.length -> |verdict|::MAX_CHECKED_VALUES,
             |ir|::insts_at(@work.lowered, count - 1).op == |ir|::OP_COLLECTION_WINDOW && |ir|::insts_at(@work.lowered, count - 1).imm_u64 != 0 -> count - 1,
             _ -> prefix(work, count - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -4717,7 +4723,7 @@ public machine test_write_after_index_guard()
     crashes? Trap
 {
     expect_projected_length(
-        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row) -> u64 { transition r.first < 4 { true -> { r.first = 5; r.table[r.first] }, false -> 0u64 } }",
+        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row) -> u64 { let selected_output: u64 = match r.first < 4 { true -> { r.first = 5; r.table[r.first] }, false -> 0u64 }; selected_output }",
         false
     );
 }
@@ -4727,7 +4733,7 @@ public machine test_write_on_one_incoming_path_invalidates_the_guard()
     crashes? Trap
 {
     expect_projected_length(
-        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row, change: bool8) -> u64 { transition r.first < 4 { true -> { match change { true -> { r.first = 5; }, false -> {} }; r.table[r.first] }, false -> 0u64 } }",
+        "data Row [copy] { first: u64; table: [u64; 4]; } machine read(r: @mutable Row, change: bool8) -> u64 { let selected_output: u64 = match r.first < 4 { true -> { match change { true -> { r.first = 5; }, false -> {} }; r.table[r.first] }, false -> 0u64 }; selected_output }",
         false
     );
 }
@@ -4757,7 +4763,7 @@ public machine test_guard_before_mutating_call()
     crashes? Trap
 {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine replace(b: @mutable R) { b.x = b.y; } machine ok(b: @mutable R) -> bool8 { let selected_output: bool8 = match b.x.length > 0 { true -> { replace(b); b.x[0].length == 0 }, false -> false }; selected_output }",
         false
     );
 }
@@ -4827,7 +4833,7 @@ public machine test_replacing_the_field_invalidates_its_length()
     crashes? Trap
 {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { b.x = b.y; b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { let selected_output: bool8 = match b.x.length > 0 { true -> { b.x = b.y; b.x[0].length == 0 }, false -> false }; selected_output }",
         false
     );
 }
@@ -4837,7 +4843,7 @@ public machine test_writing_a_sibling_preserves_the_length()
     crashes? Trap
 {
     expect_projected_length(
-        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { transition b.x.length > 0 { true -> { b.y = b.x; b.x[0].length == 0 }, false -> false } }",
+        "data R<'s> { x: @'s[@'s[u8]]; y: @'s[@'s[u8]]; } machine ok(b: @mutable R) -> bool8 { let selected_output: bool8 = match b.x.length > 0 { true -> { b.y = b.x; b.x[0].length == 0 }, false -> false }; selected_output }",
         true
     );
 }
@@ -4990,7 +4996,7 @@ public machine test_window_uses_unchanged_ordered_projections()
                 @mutable work
             );
             reject(
-                "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], r: @mutable Span) -> u64 { transition xs.length >= r.limit && r.limit >= r.end && r.end >= r.first { true -> { r.end = 42; xs[r.first..r.end].length }, false -> 0 } }",
+                "data Span [copy] { first: u64; end: u64; limit: u64; } machine size(xs: @[u8], r: @mutable Span) -> u64 { let selected_output: u64 = match xs.length >= r.limit && r.limit >= r.end && r.end >= r.first { true -> { r.end = 42; xs[r.first..r.end].length }, false -> 0 }; selected_output }",
                 @mutable work
             );
 
@@ -5042,7 +5048,7 @@ public machine test_payload_ordinal_belongs_to_its_case()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { match x { Packet::Hit { item, .. } -> item, _ -> 0u64 } }";
+            let source: @[u8] = "data Packet<T> { case Hit(flag: bool8, item: T); case Empty; } machine take(x: @Packet<u64>) -> u64 { let selected_output: u64 = match x { Packet::Hit { item, .. } -> item, _ -> 0u64 }; selected_output }";
             check(|envelope|::parse_through_check_text(source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
             check(work.lowered.case_count == 2);
             check(|ir|::insts_at(@work.lowered, 3).op == |ir|::OP_FIELD_READ);
@@ -5081,23 +5087,23 @@ machine multi_file_lower_workspace_create(
 ) -> MultiFileLowerWorkspaceCreateOutcome
     reaches |vmem|::OsPageMemory
 {
-    transition |packed|::block_create() {
+    let outcome: MultiFileLowerWorkspaceCreateOutcome = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> MultiFileLowerWorkspaceCreateOutcome::Failed,
         |packed|::BlockCreateOutcome::Ok { block as pages } -> {
-            transition |syntax|::parsed_text_create() {
+            match |syntax|::parsed_text_create() {
                 |syntax|::ParsedTextCreateOutcome::Failed -> {
                     |packed|::block_release(move pages);
                     MultiFileLowerWorkspaceCreateOutcome::Failed
                 },
                 |syntax|::ParsedTextCreateOutcome::Ok { parsed as entry_page } -> {
-                    transition |side|::resolved_syntax_side_table_create() {
+                    match |side|::resolved_syntax_side_table_create() {
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                             |syntax|::parsed_text_release(move entry_page);
                             |packed|::block_release(move pages);
                             MultiFileLowerWorkspaceCreateOutcome::Failed
                         },
                         |side|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> {
-                            transition |types|::typed_syntax_side_table_create() {
+                            match |types|::typed_syntax_side_table_create() {
                                 |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
                                     |side|::resolved_syntax_side_table_release(move symbols);
                                     |syntax|::parsed_text_release(move entry_page);
@@ -5105,7 +5111,7 @@ machine multi_file_lower_workspace_create(
                                     MultiFileLowerWorkspaceCreateOutcome::Failed
                                 },
                                 |types|::TypedSyntaxSideTableCreateOutcome::Ok { typed } -> {
-                                    transition |prep|::prepared_syntax_side_table_create() {
+                                    match |prep|::prepared_syntax_side_table_create() {
                                         |prep|::PreparedCreateOutcome::Failed -> {
                                             |types|::typed_syntax_side_table_release(move typed);
                                             |side|::resolved_syntax_side_table_release(move symbols);
@@ -5171,7 +5177,8 @@ machine multi_file_lower_workspace_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine multi_file_lower_workspace_release(
@@ -5249,7 +5256,7 @@ public machine test_publish_sibling_core_and_system_imports()
     mutable files: [|custody|::SourceFile; 4];
     let user: u8 = |custody|::SOURCE_ORIGIN_USER;
     let bundled: u8 = |custody|::SOURCE_ORIGIN_TOOLCHAIN;
-    let entry: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() crashes? Trap { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
+    let entry: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() crashes? Trap { let selected_subject: bool8 = |h|::step(|math|::base()) +| |console|::tag() == 8u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0, "app", "app/main.omg", entry, user);
     files[1] = append_batch_file(@mutable pool[..], @mutable cursor, 1, "app", "app/helper.omg", "public machine step(v: u64) -> u64 { v +| 1u64 }", user);
     files[2] = append_batch_file(
@@ -5283,7 +5290,7 @@ public machine test_publish_sibling_core_and_system_imports()
                     crash Trap;
                 }
             };
-            let undeclared: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() { transition |h|::step(|math|::base()) +| |console|::tag() == 8u64 { true -> {}, false -> { crash Trap; } } }";
+            let undeclared: @[u8] = "use helper.omg as h; use {omega}/core/math.omg; use {system}/console.omg; machine main() { let selected_subject: bool8 = |h|::step(|math|::base()) +| |console|::tag() == 8u64; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
             files[0] = append_batch_file(@mutable pool[..], @mutable cursor, 0, "app", "app/main.omg", undeclared, user);
             check(publish_imported_files(undeclared, @files[..], @pool[..], 41u32, @mutable work) in |lower|::PublishedBatchResult::CheckFailed);
             let missing: @[u8] = "use {system}/missing.omg; machine main() {}";
@@ -5317,7 +5324,7 @@ machine append_batch_file(
     crashes? Trap
 {
     let start: u64 = $cursor;
-    transition start <= bytes.length {
+    let outcome: |custody|::SourceFile = match start <= bytes.length {
         false -> {
             crash Trap;
         },
@@ -5337,7 +5344,8 @@ machine append_batch_file(
                 ..
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_imported_files(
@@ -5483,7 +5491,7 @@ machine check_default_call(
     )
         crashes? Trap
     {
-        transition outcome {
+        match outcome {
             |type_batch|::ModuleResult::Complete -> {
                 check(valid);
                 let entry_types: |type_batch|::TypedPage = |type_batch|::page_at(@work.typed_pages, 0);
@@ -5560,7 +5568,7 @@ machine check_default_call(
             },
             |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(!valid && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_TYPE_MISMATCH),
             _ -> check(false)
-        }
+        };
     }
 
     machine default_site(
@@ -5622,7 +5630,7 @@ public machine test_resolve_imported_generic_alias_in_local_type()
     satisfies ImportedApplicationTests::run
     crashes? Trap
 {
-    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let buffer: |buffers|::Padded<3u64> = [0u8, 0u8, 0u8, 42u8]; transition |helper|::step(|math|::base()) == 8u64 && buffer[3u64] == 42u8 { true -> {}, false -> { crash Trap; } } }";
+    let entry: @[u8] = "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let buffer: |buffers|::Padded<3u64> = [0u8, 0u8, 0u8, 42u8]; let selected_subject: bool8 = |helper|::step(|math|::base()) == 8u64 && buffer[3u64] == 42u8; transition selected_subject { true -> {}, false -> { crash Trap; } } }";
     let supplier: @[u8] = "public data Padded<const Count: u64> = [u8; Count + 1u64];";
     mutable pool: [u8; 2048];
     match multi_file_lower_workspace_create() {
@@ -5718,7 +5726,7 @@ public machine test_imported_record_array_keeps_field_and_case_order()
         requires index <= program.insts.length
         terminates by program.insts.length - index
     {
-        transition {
+        match {
             index >= program.insts.length || index >= program.inst_count as u64 -> {
                 crash Trap;
             },
@@ -5732,7 +5740,7 @@ public machine test_imported_record_array_keeps_field_and_case_order()
                 check(first != second);
             },
             _ -> check_rows(program, index + 1)
-        }
+        };
     }
 
     machine check_row(
@@ -5759,12 +5767,13 @@ public machine test_imported_record_array_keeps_field_and_case_order()
     ) -> |ir|::LoweredInst
         crashes? Trap
     {
-        transition slot < program.arg_count as u64 && slot < program.args.length {
+        let outcome: |ir|::LoweredInst = match slot < program.arg_count as u64 && slot < program.args.length {
             true -> instruction(program, |ir|::args_at(program, slot)),
             false -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 
     machine instruction(
@@ -5850,9 +5859,9 @@ machine check_package_batch(
         BatchCase::Stored ->
             "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; const Last: u8 = 42u8; const Stored: |buffers|::Padded<3u64> = [17u8, 0u8, 0u8, Last]; machine main() crashes? Trap { let value: [u8; 4] = Stored; transition value[3u64] == 42u8 && Stored[0u64] == 17u8 { true -> {}, false -> { crash Trap; } } }",
         BatchCase::Calls ->
-            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { transition |helper|::step(|math|::base()) == |buffers|::capacity() { true -> {}, false -> { crash Trap; } } }",
+            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; machine main() crashes? Trap { let selected_subject: bool8 = |helper|::step(|math|::base()) == |buffers|::capacity(); transition selected_subject { true -> {}, false -> { crash Trap; } } }",
         _ ->
-            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; data Four = |buffers|::Padded<3u64>; machine main() crashes? Trap { transition |helper|::step(|math|::base()) == |buffers|::capacity() { true -> {}, false -> { crash Trap; } } }"
+            "use helper.omg; use {leaf}/buffers/buffers.omg; use {omega}/core/math.omg; data Four = |buffers|::Padded<3u64>; machine main() crashes? Trap { let selected_subject: bool8 = |helper|::step(|math|::base()) == |buffers|::capacity(); transition selected_subject { true -> {}, false -> { crash Trap; } } }"
     };
     let supplier: @[u8] = match scenario {
         BatchCase::UnknownAnnotation -> "public data Padded<const Count: Missing> = [u8; Count + 1u64]; public machine capacity() -> u64 { 8u64 }",
@@ -5943,7 +5952,7 @@ machine check_program_page_backed(
 ) -> bool8
     reaches |vmem|::OsPageMemory
 {
-    transition |checking|::machine_check_scratch_create() {
+    let outcome: bool8 = match |checking|::machine_check_scratch_create() {
         |checking|::MachineCheckScratchCreateOutcome::Failed -> {
             checked.admitted = false;
             false
@@ -5954,7 +5963,8 @@ machine check_program_page_backed(
             |checking|::machine_check_scratch_release(move scratch);
             |checking|::is_admitted(checked)
         }
-    }
+    };
+    outcome
 }
 
 // Keep the verdict and publication buffers in a separate frame from the
@@ -5991,7 +6001,7 @@ machine publish_imported_files(
         @mutable work.prepared,
         @mutable work.program
     );
-    transition lowered {
+    let outcome: |lower|::PublishedBatchResult = match lowered {
         |lower|::ImportedBatchResult::Complete { import_count } -> {
             mutable checked: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
                 |verdict|::VerdictCreateOutcome::Failed -> {
@@ -6001,7 +6011,7 @@ machine publish_imported_files(
             };
             mutable publication: |stage07|::CanonicalPsiPublishWorkspace;
             mutable artifact: [u8; 32768];
-            transition check_program_page_backed(@work.program, @mutable checked) {
+            match check_program_page_backed(@work.program, @mutable checked) {
                 false -> {
                     |verdict|::verdict_release(move checked);
                     |lower|::PublishedBatchResult::CheckFailed
@@ -6016,7 +6026,7 @@ machine publish_imported_files(
                         @mutable artifact[..]
                     );
                     |verdict|::verdict_release(move checked);
-                    transition published.result.ok && published.result.written > 0 {
+                    match published.result.ok && published.result.written > 0 {
                         true ->
                             |lower|::PublishedBatchResult::Complete {
                                 import_count: import_count,
@@ -6029,7 +6039,8 @@ machine publish_imported_files(
             }
         },
         _ -> |lower|::PublishedBatchResult::LoweringFailed { result: lowered }
-    }
+    };
+    outcome
 }
 
 public machine test_record_default_requires_bound_field_domains_and_zero()
@@ -6141,7 +6152,7 @@ public machine test_closed_tuple_dispatch()
         },
         |envelope|::Stage05WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage05Workspace = move work_init;
-            let source: @[u8] = "data Step = machine(kept: bool8) -> bool8; machine left(kept: bool8) -> bool8 { kept } machine right(kept: bool8) -> bool8 { true } machine pair<const First: Step, const Second: Step>(kept: bool8) -> bool8 { transition First(kept) { true -> Second(kept), _ -> false } } machine apply<const Observe: Step>(kept: bool8) -> bool8 { Observe(kept) } machine main() -> bool8 { apply::<pair<left, right>>(true) }";
+            let source: @[u8] = "data Step = machine(kept: bool8) -> bool8; machine left(kept: bool8) -> bool8 { kept } machine right(kept: bool8) -> bool8 { true } machine pair<const First: Step, const Second: Step>(kept: bool8) -> bool8 { let selected_subject: bool8 = First(kept); transition selected_subject { true -> Second(kept), _ -> false } } machine apply<const Observe: Step>(kept: bool8) -> bool8 { Observe(kept) } machine main() -> bool8 { apply::<pair<left, right>>(true) }";
             check(|envelope|::parse_through_lower_text(source, @mutable work) in |envelope|::ParseThroughLowerResult::Complete);
             |envelope|::stage05_workspace_release(move work);
         }
@@ -6253,7 +6264,7 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
         requires index <= program.insts.length
         terminates by program.insts.length - index
     {
-        transition index < program.insts.length && index < (program.inst_count as u64) {
+        let outcome: bool8 = match index < program.insts.length && index < (program.inst_count as u64) {
             false -> false,
             true -> {
                 match |ir|::insts_at(program, index).op == |ir|::OP_CONST_FLOAT && |ir|::insts_at(program, index).arg_a == width_flag && |ir|::insts_at(
@@ -6264,7 +6275,8 @@ public machine test_unary_float_negation_preserves_ieee754_negative_zero()
                     false -> scan(program, width_flag, bits, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -6684,7 +6696,7 @@ public machine test_partial_affine_destruct_copy_field_read_source_twins()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let positive_source: @[u8] = "public data Ticket [linear] { handle: u64; } public data PageBuf<Element> [linear] { count: u64; ticket: Ticket; } public data DynBuf<Element [copy]> [linear] requires self.length <= self.high_water, self.high_water <= self.run.count { run: PageBuf<Element>; length: u64; high_water: u64; } machine zero_sub<Element [copy]>(run: PageBuf<Element>, start: u64, end: u64) -> PageBuf<Element> requires start < end, end <= run.count ensures result.count == run.count reaches none { move run } machine zero_dirty_in_place<Element [copy]>(target: @mutable DynBuf<Element>, start: u64, end: u64) -> bool8 reaches none { transition start < end && end <= target.run.count { false -> true, true -> { let old_buf: DynBuf<Element> = move $target; let { run, length as old_len, high_water as old_hw } = move old_buf; let cleared_run: PageBuf<Element> = zero_sub::<Element>(move run, start, end); $target = DynBuf::<Element> { run: move cleared_run, length: old_len, high_water: old_hw }; true } } } public machine driver(target: @mutable DynBuf<u64>, start: u64, end: u64) -> bool8 reaches none { zero_dirty_in_place::<u64>(target, start, end) }";
+            let positive_source: @[u8] = "public data Ticket [linear] { handle: u64; } public data PageBuf<Element> [linear] { count: u64; ticket: Ticket; } public data DynBuf<Element [copy]> [linear] requires self.length <= self.high_water, self.high_water <= self.run.count { run: PageBuf<Element>; length: u64; high_water: u64; } machine zero_sub<Element [copy]>(run: PageBuf<Element>, start: u64, end: u64) -> PageBuf<Element> requires start < end, end <= run.count ensures result.count == run.count reaches none { move run } machine zero_dirty_in_place<Element [copy]>(target: @mutable DynBuf<Element>, start: u64, end: u64) -> bool8 reaches none { let outcome: bool8 = match start < end && end <= target.run.count { false -> true, true -> { let old_buf: DynBuf<Element> = move $target; let { run, length as old_len, high_water as old_hw } = move old_buf; let cleared_run: PageBuf<Element> = zero_sub::<Element>(move run, start, end); $target = DynBuf::<Element> { run: move cleared_run, length: old_len, high_water: old_hw }; true } }; outcome } public machine driver(target: @mutable DynBuf<u64>, start: u64, end: u64) -> bool8 reaches none { zero_dirty_in_place::<u64>(target, start, end) }";
             check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
 
             let negative_moved_field: @[u8] = "public data Ticket [linear] { handle: u64; } public data OwnedBox [linear] { ticket: Ticket; count: u64; } machine drop_ticket(ticket: Ticket) reaches none { let { handle } = move ticket; let _dropped: u64 = handle; } public machine driver(box: OwnedBox) -> u64 reaches none { let { ticket as first_ticket, count as first_count } = move box; drop_ticket(move first_ticket); let { ticket as second_ticket, count as second_count } = move box; drop_ticket(move second_ticket); let _unused: u64 = second_count; first_count }";
@@ -6704,7 +6716,7 @@ public machine test_chunk_bytes_strict_embed_gt_and_mul_range_source_twins()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let positive_source: @[u8] = "public machine align_up_16(bytes: u64) -> u64 requires bytes > 0u64, bytes <= 1073741824u64 ensures result >= bytes, result > 0u64, result <= 1073741840u64 reaches none { let aligned_blocks: u64 = (bytes + 15u64) / 16u64; let aligned_bytes: u64 = aligned_blocks * 16u64; match aligned_bytes >= bytes { true -> aligned_bytes, false -> bytes } } public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741824 ensures embed(result) >= embed(count) * embed(size_of::<Element>()), result > 0u64, result <= 1073741840u64 reaches none { let raw_bytes: u64 = count * size_of::<Element>(); align_up_16(raw_bytes) } public data Pair [copy] { first: u64; second: u64; } public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<Pair>()) <= 1073741824 reaches none { chunk_bytes::<Pair>(count) }";
+            let positive_source: @[u8] = "public machine align_up_16(bytes: u64) -> u64 requires bytes > 0u64, bytes <= 1073741824u64 ensures result >= bytes, result > 0u64, result <= 1073741840u64 reaches none { let aligned_blocks: u64 = (bytes + 15u64) / 16u64; let aligned_bytes: u64 = aligned_blocks * 16u64; transition aligned_bytes >= bytes { true -> aligned_bytes, false -> bytes } } public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741824 ensures embed(result) >= embed(count) * embed(size_of::<Element>()), result > 0u64, result <= 1073741840u64 reaches none { let raw_bytes: u64 = count * size_of::<Element>(); align_up_16(raw_bytes) } public data Pair [copy] { first: u64; second: u64; } public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<Pair>()) <= 1073741824 reaches none { chunk_bytes::<Pair>(count) }";
             check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
 
             let negative_zst: @[u8] = "public machine chunk_bytes<Element>(count: u64) -> u64 requires count > 0u64, embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= 1073741824 reaches none { count * size_of::<Element>() } public data EmptyUnit [copy] {} public machine driver(count: u64) -> u64 requires count > 0u64, embed(count) * embed(size_of::<EmptyUnit>()) <= 1073741824 reaches none { chunk_bytes::<EmptyUnit>(count) }";
@@ -6729,7 +6741,7 @@ public machine test_adopt_zeroed_page_and_adopt_chunk_source_twins()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let positive_source: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } public data Extent [linear] { base: address; length: u64; } public data ZeroedExtentParts [linear] { taken: ZeroedExtent; rest: ZeroedExtent; } public data Run<Element> [linear] requires embed(self.byte_length) == embed(self.count) * embed(size_of::<Element>()) { base: address; count: u64; byte_length: u64; } public data PageRun<Element> [linear] requires self.run.count != 0u64 || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64 || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<Element>()) { run: Run<Element>; tail_slack: Extent; } public data SlabChunk<Element> [linear] requires self.page_run.run.base == self.base, embed(self.page_run.run.count) * embed(size_of::<Element>()) + embed(self.page_run.tail_slack.length) == embed(self.byte_length), self.byte_length > 0u64 { base: address; byte_length: u64; page_run: PageRun<Element>; } machine forget_zeroed(extent: ZeroedExtent) -> Extent ensures result.base == extent.base, result.length == extent.length reaches none { let { base, length } = move extent; Extent { base: base, length: length } } machine split_zeroed_extent(whole: ZeroedExtent, requested: u64) -> ZeroedExtentParts requires requested <= whole.length, embed(whole.base) + embed(whole.length) <= address::Bound ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64 || result.rest.base == whole.base, result.rest.length == 0u64 || embed(result.rest.base) == embed(whole.base) + embed(requested) reaches none { let { base, length } = move whole; let rest_length: u64 = length - requested; transition requested == length { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { transition requested == 0u64 { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { let rest_base: address = base + requested; ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: rest_base, length: rest_length } } } } } } } machine empty_at_address<Element>(base: address) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(base) % embed(align_of::<Element>()) == 0 ensures result.base == base, result.count == 0u64 crashes? Trap reaches none { crash Trap; } machine adopt_zeroed<Element>(storage: ZeroedExtent, count: u64) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<Element>()), embed(storage.base) % embed(align_of::<Element>()) == 0 ensures result.base == storage.base, result.count == count crashes? Trap reaches none { let { base, length } = move storage; let _drop_base: address = base; let _drop_len: u64 = length; crash Trap; } public machine adopt_zeroed_page<Element>(storage: ZeroedExtent, count: u64) -> PageRun<Element> requires embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<Element>()) + embed(result.tail_slack.length) == embed(storage.length) crashes? Trap reaches none { transition count == 0u64 { true -> { let empty_run: Run<Element> = empty_at_address::<Element>(storage.base); let tail_extent: Extent = forget_zeroed(move storage); PageRun { run: move empty_run, tail_slack: move tail_extent } }, false -> { let occupied_bytes: u64 = count * size_of::<Element>(); let parts: ZeroedExtentParts = split_zeroed_extent(move storage, occupied_bytes); let { taken, rest } = move parts; let live_run: Run<Element> = adopt_zeroed::<Element>(move taken, count); let tail_extent: Extent = forget_zeroed(move rest); PageRun { run: move live_run, tail_slack: move tail_extent } } } } public machine adopt_chunk<Element>(storage: ZeroedExtent, count: u64) -> SlabChunk<Element> requires count > 0u64, embed(size_of::<Element>()) > 0, storage.length > 0u64, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.base == storage.base, result.byte_length == storage.length, result.page_run.run.count == count crashes? Trap reaches none { let saved_base: address = storage.base; let saved_len: u64 = storage.length; let page_run: PageRun<Element> = adopt_zeroed_page::<Element>(move storage, count); SlabChunk::<Element> { base: saved_base, byte_length: saved_len, page_run: move page_run } } public data Pair [copy] { first: u64; second: u64; } public machine driver(storage: ZeroedExtent, count: u64) -> SlabChunk<Pair> requires count > 0u64, storage.length > 0u64, embed(count) * embed(size_of::<Pair>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Pair>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound crashes? Trap reaches none { adopt_chunk::<Pair>(move storage, count) }";
+            let positive_source: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } public data Extent [linear] { base: address; length: u64; } public data ZeroedExtentParts [linear] { taken: ZeroedExtent; rest: ZeroedExtent; } public data Run<Element> [linear] requires embed(self.byte_length) == embed(self.count) * embed(size_of::<Element>()) { base: address; count: u64; byte_length: u64; } public data PageRun<Element> [linear] requires self.run.count != 0u64 || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64 || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<Element>()) { run: Run<Element>; tail_slack: Extent; } public data SlabChunk<Element> [linear] requires self.page_run.run.base == self.base, embed(self.page_run.run.count) * embed(size_of::<Element>()) + embed(self.page_run.tail_slack.length) == embed(self.byte_length), self.byte_length > 0u64 { base: address; byte_length: u64; page_run: PageRun<Element>; } machine forget_zeroed(extent: ZeroedExtent) -> Extent ensures result.base == extent.base, result.length == extent.length reaches none { let { base, length } = move extent; Extent { base: base, length: length } } machine split_zeroed_extent(whole: ZeroedExtent, requested: u64) -> ZeroedExtentParts requires requested <= whole.length, embed(whole.base) + embed(whole.length) <= address::Bound ensures result.taken.base == whole.base, result.taken.length == requested, result.taken.length <= whole.length, result.rest.length == whole.length - requested, embed(result.taken.length) + embed(result.rest.length) == embed(whole.length), requested != 0u64 || result.rest.base == whole.base, result.rest.length == 0u64 || embed(result.rest.base) == embed(whole.base) + embed(requested) reaches none { let { base, length } = move whole; let rest_length: u64 = length - requested; let outcome: ZeroedExtentParts = match requested == length { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { match requested == 0u64 { true -> ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: base, length: rest_length } }, false -> { let rest_base: address = base + requested; ZeroedExtentParts { taken: ZeroedExtent { base: base, length: requested }, rest: ZeroedExtent { base: rest_base, length: rest_length } } } } } }; move outcome } machine empty_at_address<Element>(base: address) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(base) % embed(align_of::<Element>()) == 0 ensures result.base == base, result.count == 0u64 crashes? Trap reaches none { crash Trap; } machine adopt_zeroed<Element>(storage: ZeroedExtent, count: u64) -> Run<Element> requires embed(size_of::<Element>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<Element>()), embed(storage.base) % embed(align_of::<Element>()) == 0 ensures result.base == storage.base, result.count == count crashes? Trap reaches none { let { base, length } = move storage; let _drop_base: address = base; let _drop_len: u64 = length; crash Trap; } public machine adopt_zeroed_page<Element>(storage: ZeroedExtent, count: u64) -> PageRun<Element> requires embed(size_of::<Element>()) > 0, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<Element>()) + embed(result.tail_slack.length) == embed(storage.length) crashes? Trap reaches none { let outcome: PageRun<Element> = match count == 0u64 { true -> { let empty_run: Run<Element> = empty_at_address::<Element>(storage.base); let tail_extent: Extent = forget_zeroed(move storage); PageRun { run: move empty_run, tail_slack: move tail_extent } }, false -> { let occupied_bytes: u64 = count * size_of::<Element>(); let parts: ZeroedExtentParts = split_zeroed_extent(move storage, occupied_bytes); let { taken, rest } = move parts; let live_run: Run<Element> = adopt_zeroed::<Element>(move taken, count); let tail_extent: Extent = forget_zeroed(move rest); PageRun { run: move live_run, tail_slack: move tail_extent } } }; move outcome } public machine adopt_chunk<Element>(storage: ZeroedExtent, count: u64) -> SlabChunk<Element> requires count > 0u64, embed(size_of::<Element>()) > 0, storage.length > 0u64, embed(count) * embed(size_of::<Element>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Element>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound ensures result.base == storage.base, result.byte_length == storage.length, result.page_run.run.count == count crashes? Trap reaches none { let saved_base: address = storage.base; let saved_len: u64 = storage.length; let page_run: PageRun<Element> = adopt_zeroed_page::<Element>(move storage, count); SlabChunk::<Element> { base: saved_base, byte_length: saved_len, page_run: move page_run } } public data Pair [copy] { first: u64; second: u64; } public machine driver(storage: ZeroedExtent, count: u64) -> SlabChunk<Pair> requires count > 0u64, storage.length > 0u64, embed(count) * embed(size_of::<Pair>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<Pair>()) == 0, embed(storage.base) + embed(storage.length) <= address::Bound crashes? Trap reaches none { adopt_chunk::<Pair>(move storage, count) }";
             check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
 
             let negative_missing_len_bound: @[u8] = "public data ZeroedExtent [linear] { base: address; length: u64; } machine consume_split(whole: ZeroedExtent, requested: u64) -> u64 requires requested <= whole.length reaches none { let { base, length } = move whole; let _drop_base: address = base; length - requested } public machine bad_adopt(storage: ZeroedExtent, count: u64) -> u64 requires embed(count) * 16 <= 1073741824 reaches none { let occupied_bytes: u64 = count * 16u64; consume_split(move storage, occupied_bytes) }";
@@ -6758,7 +6770,7 @@ public machine test_zero_subrange_field_no_wrap_source_twins()
         },
         |envelope|::Stage06WorkspaceCreateOutcome::Ok { workspace as work_init } -> {
             mutable work: |envelope|::Stage06Workspace = move work_init;
-            let positive_source: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine lemma_no_wrap_from_u64_bound(base: address, length: u64) requires (base as u64) <= 18446744073709551615u64 - length ensures embed(base) + embed(length) <= address::Bound crashes? Trap reaches none { crash Trap; } machine zero_prefix<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) <= address::Bound ensures result.count == run.count crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; match (run.base as u64) <= 18446744073709551615u64 - end_bytes { false -> move run, true -> { lemma_no_wrap_from_u64_bound(run.base, end_bytes); zero_prefix::<u64>(move run, end_bytes) } } }";
+            let positive_source: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine lemma_no_wrap_from_u64_bound(base: address, length: u64) requires (base as u64) <= 18446744073709551615u64 - length ensures embed(base) + embed(length) <= address::Bound crashes? Trap reaches none { crash Trap; } machine zero_prefix<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) <= address::Bound ensures result.count == run.count crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; let outcome: PageBuf<u64> = match (run.base as u64) <= 18446744073709551615u64 - end_bytes { false -> move run, true -> { lemma_no_wrap_from_u64_bound(run.base, end_bytes); zero_prefix::<u64>(move run, end_bytes) } }; move outcome }";
             check(|envelope|::parse_through_check_text(positive_source, @mutable work) in |envelope|::ParseThroughCheckResult::Complete);
 
             let negative_no_lemma: @[u8] = "public data CheckedProduct [copy] { ok: bool8; total: u64; } public data PageBuf<Element> [linear] requires embed(self.stride) == embed(size_of::<Element>()) { base: address; count: u64; stride: u64; } machine zero_prefix<Element [copy]>(run: PageBuf<Element>, end_bytes: u64) -> PageBuf<Element> requires embed(run.base) + embed(end_bytes) <= address::Bound crashes? Trap reaches none { let { base, count, stride } = move run; let _drop_base: address = base; let _drop_count: u64 = count; let _drop_stride: u64 = stride; crash Trap; } public machine driver(run: PageBuf<u64>, end_product: CheckedProduct) -> PageBuf<u64> crashes? Trap reaches none { let end_bytes: u64 = end_product.total; zero_prefix::<u64>(move run, end_bytes) }";

@@ -70,13 +70,14 @@ public machine arena_set_used_bytes(
     new_used: u64
 ) -> bool8
     reaches none {
-    transition new_used <= arena.capacity_bytes {
+    let outcome: bool8 = match new_used <= arena.capacity_bytes {
         true -> {
             arena.used_bytes = new_used;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine arena_close(
@@ -107,7 +108,7 @@ public machine open_arena(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |pages|::allocate_bytes(page_bytes) {
+        let outcome: ArenaOpenOutcome = match |pages|::allocate_bytes(page_bytes) {
             |pages|::ZeroedAllocation::<u8>::Failed -> {
                 ArenaOpenOutcome::Failed
             },
@@ -122,7 +123,8 @@ public machine open_arena(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -136,13 +138,13 @@ machine copy_bytes_at(
     requires destination_offset <= destination.length, total_count <= destination.length - destination_offset, total_count <= source.length, position <= total_count
     terminates by total_count - position
     reaches none {
-    transition position < total_count {
+    match position < total_count {
         true -> {
             destination[destination_offset + position] = source[position];
             copy_bytes_at(destination, destination_offset, source, position + 1u64, total_count)
         },
         false -> noop()
-    }
+    };
 
     machine noop()
         reaches none {
@@ -183,7 +185,7 @@ public machine arena_reserve_exact(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |pages|::allocate_bytes(page_bytes) {
+        let outcome: ArenaGrowOutcome = match |pages|::allocate_bytes(page_bytes) {
             |pages|::ZeroedAllocation::<u8>::Failed -> {
                 ArenaGrowOutcome::Failed { arena: move old_arena }
             },
@@ -197,7 +199,8 @@ public machine arena_reserve_exact(
                 };
                 finish_reallocate(move fresh_arena, move old_arena)
             }
-        }
+        };
+        outcome
     }
 
     machine finish_reallocate(
@@ -249,7 +252,7 @@ machine arena_ensure_additional(
     let current_used: u64 = arena.used_bytes;
     let current_capacity: u64 = arena.capacity_bytes;
     let max_u64: u64 = 18446744073709551615u64;
-    transition additional_bytes > max_u64 - current_used {
+    let outcome: ArenaGrowOutcome = match additional_bytes > max_u64 - current_used {
         true -> ArenaGrowOutcome::Failed { arena: move arena },
         false -> {
             let required_total: u64 = current_used + additional_bytes;
@@ -258,7 +261,8 @@ machine arena_ensure_additional(
                 false -> arena_reserve_exact(move arena, required_total)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_add_u64(
@@ -321,10 +325,11 @@ public machine arena_push_byte(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition arena_ensure_additional(move arena, 1u64) {
+    let outcome: ArenaGrowOutcome = match arena_ensure_additional(move arena, 1u64) {
         ArenaGrowOutcome::Failed { arena as kept } -> ArenaGrowOutcome::Failed { arena: move kept },
         ArenaGrowOutcome::Ready { arena as next_arena } -> write_single_byte(move next_arena, byte_value)
-    }
+    };
+    outcome
 
     machine write_single_byte(
         target_arena: PageArena,
@@ -333,7 +338,7 @@ public machine arena_push_byte(
         reaches none {
         mutable updated: PageArena = move target_arena;
         let write_index: u64 = updated.used_bytes;
-        transition write_index < 18446744073709551615u64 {
+        let outcome: ArenaGrowOutcome = match write_index < 18446744073709551615u64 {
             false -> ArenaGrowOutcome::Failed { arena: move updated },
             true -> {
                 let wrote: bool8 = write_byte_into_run(@mutable updated.run, write_index, byte_value);
@@ -345,7 +350,8 @@ public machine arena_push_byte(
                     false -> ArenaGrowOutcome::Failed { arena: move updated }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_byte_into_run(
@@ -355,13 +361,14 @@ public machine arena_push_byte(
     ) -> bool8
         reaches none {
         let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(target_run);
-        transition write_index < slice_mut.length {
+        let outcome: bool8 = match write_index < slice_mut.length {
             true -> {
                 slice_mut[write_index] = byte_value;
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -372,14 +379,15 @@ public machine arena_push_slice(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition bytes.length == 0u64 {
+    let outcome: ArenaGrowOutcome = match bytes.length == 0u64 {
         true -> ArenaGrowOutcome::Ready { arena: move arena },
         false ->
             match arena_ensure_additional(move arena, bytes.length) {
                 ArenaGrowOutcome::Failed { arena as kept } -> ArenaGrowOutcome::Failed { arena: move kept },
                 ArenaGrowOutcome::Ready { arena as next_arena } -> append_into_ready(move next_arena, bytes)
             }
-    }
+    };
+    outcome
 
     machine append_into_ready(
         target_arena: PageArena,
@@ -389,7 +397,7 @@ public machine arena_push_slice(
         mutable updated: PageArena = move target_arena;
         let offset: u64 = updated.used_bytes;
         let count: u64 = bytes.length;
-        transition offset <= 18446744073709551615u64 - count {
+        let outcome: ArenaGrowOutcome = match offset <= 18446744073709551615u64 - count {
             false -> ArenaGrowOutcome::Failed { arena: move updated },
             true -> {
                 let copied: bool8 = copy_slice_into_run(@mutable updated.run, offset, count, bytes);
@@ -401,7 +409,8 @@ public machine arena_push_slice(
                     false -> ArenaGrowOutcome::Failed { arena: move updated }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_slice_into_run(
@@ -413,13 +422,14 @@ public machine arena_push_slice(
         requires count <= bytes.length
         reaches none {
         let slice_mut: @mutable [u8] = |pages|::as_mut_slice::<u8>(target_run);
-        transition offset <= slice_mut.length && count <= slice_mut.length - offset {
+        let outcome: bool8 = match offset <= slice_mut.length && count <= slice_mut.length - offset {
             true -> {
                 copy_bytes_at(slice_mut, offset, bytes, 0u64, count);
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -498,7 +508,7 @@ public machine arena_push_u64_decimal(
         ensures result <= 24u64
         terminates by 24u64 - written
         reaches none {
-        transition remaining_value == 0u64 {
+        let outcome: u64 = match remaining_value == 0u64 {
             true ->
                 match written == 0u64 {
                     true -> {
@@ -521,7 +531,8 @@ public machine arena_push_u64_decimal(
                     },
                     false -> written
                 }
-        }
+        };
+        outcome
     }
 
     machine reverse_digits(
@@ -533,14 +544,14 @@ public machine arena_push_u64_decimal(
         requires count <= 24u64, position <= count
         terminates by count - position
         reaches none {
-        transition position < count {
+        match position < count {
             true -> {
                 let source_position: u64 = (count - 1u64) - position;
                 destination[position] = source[source_position];
                 reverse_digits(destination, source, position + 1u64, count)
             },
             false -> noop()
-        }
+        };
 
         machine noop()
             reaches none {
@@ -555,7 +566,7 @@ public machine arena_push_i64_decimal(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition value >= 0i64 {
+    let outcome: ArenaGrowOutcome = match value >= 0i64 {
         true -> arena_push_u64_decimal(move arena, value as u64),
         false ->
             match value == -9223372036854775808i64 {
@@ -568,7 +579,8 @@ public machine arena_push_i64_decimal(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_hex_slice(
@@ -578,7 +590,7 @@ public machine arena_push_hex_slice(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition digest.length > 9223372036854775807u64 {
+    let outcome: ArenaGrowOutcome = match digest.length > 9223372036854775807u64 {
         true -> ArenaGrowOutcome::Failed { arena: move arena },
         false -> {
             let hex_bytes_needed: u64 = digest.length * 2u64;
@@ -590,7 +602,8 @@ public machine arena_push_hex_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine push_hex_chunks(
         target_arena: PageArena,
@@ -603,7 +616,7 @@ public machine arena_push_hex_slice(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition start_offset >= source_bytes.length {
+        let outcome: ArenaGrowOutcome = match start_offset >= source_bytes.length {
             true -> ArenaGrowOutcome::Ready { arena: move target_arena },
             false -> {
                 let remaining_count: u64 = source_bytes.length - start_offset;
@@ -618,7 +631,8 @@ public machine arena_push_hex_slice(
                     ArenaGrowOutcome::Ready { arena as next_arena } -> push_hex_chunks(move next_arena, source_bytes, start_offset + chunk_count, chunk_hex)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_chunk(
@@ -631,7 +645,7 @@ public machine arena_push_hex_slice(
         requires chunk_count <= 64u64, source_base <= source_bytes.length, chunk_count <= source_bytes.length - source_base, position <= chunk_count
         terminates by chunk_count - position
         reaches none {
-        transition position < chunk_count {
+        match position < chunk_count {
             true -> {
                 let current_byte: u8 = source_bytes[source_base + position];
                 let high_nibble: u8 = (current_byte >> 4u8) & 15u8;
@@ -642,7 +656,7 @@ public machine arena_push_hex_slice(
                 encode_chunk(source_bytes, source_base, destination, position + 1u64, chunk_count)
             },
             false -> noop()
-        }
+        };
 
         machine noop()
             reaches none {
@@ -666,10 +680,11 @@ public machine text_list_open(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition open_arena(4096u64) {
+    let outcome: TextListOpenOutcome = match open_arena(4096u64) {
         ArenaOpenOutcome::Failed -> TextListOpenOutcome::Failed,
         ArenaOpenOutcome::Ready { arena as payload_arena } -> open_offsets(move payload_arena)
-    }
+    };
+    outcome
 
     machine open_offsets(
         payload_arena: PageArena
@@ -677,7 +692,7 @@ public machine text_list_open(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition open_arena(4096u64) {
+        let outcome: TextListOpenOutcome = match open_arena(4096u64) {
             ArenaOpenOutcome::Failed -> {
                 arena_close(move payload_arena);
                 TextListOpenOutcome::Failed
@@ -690,7 +705,8 @@ public machine text_list_open(
                         entry_count: 0u64
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -741,7 +757,7 @@ public machine text_list_push(
     crashes? Abort {
     let start_offset: u64 = list.payload.used_bytes;
     let item_length: u64 = text.length;
-    transition arena_push_slice(move list.payload, text) {
+    let outcome: TextListOutcome = match arena_push_slice(move list.payload, text) {
         ArenaGrowOutcome::Failed { arena as kept_payload } ->
             TextListOutcome::Failed {
                 list: TextList {
@@ -752,7 +768,8 @@ public machine text_list_push(
             },
         ArenaGrowOutcome::Ready { arena as next_payload } ->
             append_offset_pair(move next_payload, move list.offsets, list.entry_count, start_offset, item_length)
-    }
+    };
+    outcome
 
     machine append_offset_pair(
         payload: PageArena,
@@ -764,7 +781,7 @@ public machine text_list_push(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition arena_push_u64_le(move offsets, start_offset) {
+        let outcome: TextListOutcome = match arena_push_u64_le(move offsets, start_offset) {
             ArenaGrowOutcome::Failed { arena as kept_offsets } ->
                 TextListOutcome::Failed {
                     list: TextList {
@@ -797,7 +814,8 @@ public machine text_list_push(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -871,7 +889,7 @@ public machine text_list_item_bytes_total(
         requires position <= total, byte_limit <= 1000000000u64, accumulated <= 1000000000u64
         terminates by total - position
         reaches none {
-        transition position < total {
+        let outcome: u64 = match position < total {
             false -> accumulated,
             true -> {
                 let span: |byte_text|::ByteSpan = text_list_item_span(list, position, payload_length);
@@ -890,7 +908,8 @@ public machine text_list_item_bytes_total(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

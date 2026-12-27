@@ -32,7 +32,8 @@ public machine loc_set_eq(
 public machine bit_mask_u64(
     shift: u64
 ) -> u64
-    requires shift < 64u64 {
+    requires shift < 64u64
+{
     1u64 << shift
 }
 
@@ -40,8 +41,9 @@ public machine loc_set_contains(
     set: LocSet128,
     id: u64
 ) -> bool8
-    requires id < 128u64 {
-    transition (id < 64u64) {
+    requires id < 128u64
+{
+    let outcome: bool8 = match (id < 64u64) {
         true -> {
             let bit: u64 = bit_mask_u64(id);
             (set.lo & bit) != 0u64
@@ -50,15 +52,17 @@ public machine loc_set_contains(
             let bit: u64 = bit_mask_u64(id - 64u64);
             (set.hi & bit) != 0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine loc_set_insert(
     set: LocSet128,
     id: u64
 ) -> LocSetInsertResult
-    requires id < 128u64 {
-    transition (id < 64u64) {
+    requires id < 128u64
+{
+    let outcome: LocSetInsertResult = match (id < 64u64) {
         true -> {
             let bit: u64 = bit_mask_u64(id);
             let next_lo: u64 = set.lo | bit;
@@ -75,7 +79,8 @@ public machine loc_set_insert(
                 changed: next_hi != set.hi
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine loc_set_union(
@@ -113,15 +118,15 @@ public machine contents_step_may_match(
     right: ContentsStep
 ) -> bool8 {
     let valid_kinds: bool8 = left.kind >= 1u64 && left.kind <= 5u64 && right.kind >= 1u64 && right.kind <= 5u64;
-    transition (!valid_kinds) {
+    let outcome: bool8 = match (!valid_kinds) {
         true -> false,
         false -> {
-            transition (left.kind == 5u64 && right.kind == 5u64) {
+            match (left.kind == 5u64 && right.kind == 5u64) {
                 true -> {
                     left.payload == right.payload
                 },
                 false -> {
-                    transition ((left.kind == 5u64 && right.kind == 2u64) || (left.kind == 2u64 && right.kind == 5u64)) {
+                    match ((left.kind == 5u64 && right.kind == 2u64) || (left.kind == 2u64 && right.kind == 5u64)) {
                         true -> true,
                         false -> {
                             left.kind == right.kind && left.payload == right.payload
@@ -130,7 +135,8 @@ public machine contents_step_may_match(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // AccessKind: 0 = Owned, 1 = Shared, 2 = Mutable
@@ -187,7 +193,8 @@ machine stop_at(
     table: DeadTailCutoffTable,
     index: u64
 ) -> DeadTailStop
-    requires index < 4u64 {
+    requires index < 4u64
+{
     transition (index) {
         0u64 -> table.p0,
         1u64 -> table.p1,
@@ -203,12 +210,14 @@ public machine dead_tail_stops_after(
     at_block: u64,
     at_ordinal: u64
 ) -> bool8
-    requires table.len <= 4u64 {
-    transition (!table.acyclic || place_id == 0u64 || place_id > table.len) {
+    requires table.len <= 4u64
+{
+    let outcome: bool8 = match (!table.acyclic || place_id == 0u64 || place_id > table.len) {
         true -> false,
         false -> {
             let stop: DeadTailStop = stop_at(table, place_id - 1u64);
             stop.has_stop && at_block == stop.block && at_ordinal >= stop.stop_ordinal
         }
-    }
+    };
+    outcome
 }

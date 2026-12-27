@@ -18,9 +18,10 @@ machine read_u64_le_at(
     data: @[u8],
     offset: u64
 ) -> u64
-    requires data.length >= 8u64 && offset <= data.length - 8u64 {
-    let lo: u32 = |cb|::u32_from_le_bytes(data [offset], data [offset + 1u64], data [offset + 2u64], data [offset + 3u64]);
-    let hi: u32 = |cb|::u32_from_le_bytes(data [offset + 4u64], data [offset + 5u64], data [offset + 6u64], data [offset + 7u64]);
+    requires data.length >= 8u64 && offset <= data.length - 8u64
+{
+    let lo: u32 = |cb|::u32_from_le_bytes(data[offset], data[offset + 1u64], data[offset + 2u64], data[offset + 3u64]);
+    let hi: u32 = |cb|::u32_from_le_bytes(data[offset + 4u64], data[offset + 5u64], data[offset + 6u64], data[offset + 7u64]);
     (lo as u64) | ((hi as u64) << 32u64)
 }
 
@@ -39,8 +40,9 @@ machine decode_regions_slice_loop(
     out_region_lengths: @mutable [u64]
 ) -> bool8
     requires count <= out_region_bases.length && count <= out_region_lengths.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match data.length >= 16u64 && offset <= data.length - 16u64 {
                 true -> {
@@ -78,7 +80,8 @@ machine decode_regions_slice_loop(
                 false -> false
             },
         false -> includes_entry
-    }
+    };
+    outcome
 }
 
 // Decodes a runtime code layout descriptor into caller-owned unbounded region
@@ -95,7 +98,7 @@ public machine read_runtime_code_layout_slices(
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
 ) -> bool8 {
-    match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
+    let outcome: bool8 = match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
             && offset <= 18446744073709551615u64 - data_address {
         true -> {
             let addr_at_off: u64 = data_address + offset;
@@ -136,7 +139,8 @@ public machine read_runtime_code_layout_slices(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Validates that every root descriptor has both a unique `machine_id` and a
@@ -147,15 +151,17 @@ machine check_pair_unique_loop(
     inner_index: u64
 ) -> bool8
     requires index <= rows.length && inner_index <= rows.length
-    terminates by rows.length - inner_index {
-    transition inner_index < rows.length {
+    terminates by rows.length - inner_index
+{
+    let outcome: bool8 = match inner_index < rows.length {
         true ->
             match index < rows.length && (rows[index].machine_id == rows[inner_index].machine_id || rows[index].data_offset == rows[inner_index].data_offset) {
                 true -> false,
                 false -> check_pair_unique_loop(rows, index, inner_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_all_unique_loop(
@@ -163,15 +169,17 @@ machine check_all_unique_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         true ->
             match check_pair_unique_loop(rows, index, index + 1u64) {
                 true -> check_all_unique_loop(rows, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine strictly_increasing_both_loop(
@@ -179,26 +187,29 @@ machine strictly_increasing_both_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         true ->
             match rows[index - 1u64].machine_id < rows[index].machine_id && rows[index - 1u64].data_offset < rows[index].data_offset {
                 true -> strictly_increasing_both_loop(rows, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine validate_unique_root_descriptors(
     rows: @[RootDescriptorKey]
 ) -> bool8 {
-    match rows.length <= 1u64 {
+    let outcome: bool8 = match rows.length <= 1u64 {
         true -> true,
         false ->
             match strictly_increasing_both_loop(rows, 1u64) {
                 true -> true,
                 false -> check_all_unique_loop(rows, 0u64)
             }
-    }
+    };
+    outcome
 }

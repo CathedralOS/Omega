@@ -60,22 +60,23 @@ machine bsearch_pkg_slice_loop(
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= pkgs.length && remaining_span <= upper_bound - low_index
     ensures result == NO_IDX_SENTINEL || result < upper_bound
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < upper_bound - low_index {
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
                     let mk: u64 = pkgs[mid].key_id;
-                    transition mk == key_id {
+                    match mk == key_id {
                         true -> mid,
                         false -> {
-                            transition mk < key_id {
+                            match mk < key_id {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                         true -> bsearch_pkg_slice_loop(pkgs, key_id, next_low, upper_bound, next_span),
                                         false -> NO_IDX_SENTINEL
                                     }
@@ -89,7 +90,8 @@ machine bsearch_pkg_slice_loop(
             }
         },
         false -> NO_IDX_SENTINEL
-    }
+    };
+    outcome
 }
 
 machine bsearch_pkg_slice(
@@ -98,15 +100,16 @@ machine bsearch_pkg_slice(
     key_id: u64
 ) -> u64
     requires pkg_len <= pkgs.length
-    ensures result == NO_IDX_SENTINEL || result < pkg_len {
-    match pkg_len == 0u64 {
+    ensures result == NO_IDX_SENTINEL || result < pkg_len
+{
+    let outcome: u64 = match pkg_len == 0u64 {
         true -> NO_IDX_SENTINEL,
         false -> {
             let first_key: u64 = pkgs[0u64].key_id;
-            transition first_key == key_id {
+            match first_key == key_id {
                 true -> 0u64,
                 false -> {
-                    transition first_key > key_id {
+                    match first_key > key_id {
                         true -> NO_IDX_SENTINEL,
                         false -> {
                             let last_index: u64 = pkg_len - 1u64;
@@ -114,10 +117,10 @@ machine bsearch_pkg_slice(
                                 true -> NO_IDX_SENTINEL,
                                 false -> {
                                     let last_key: u64 = pkgs[last_index].key_id;
-                                    transition last_key == key_id {
+                                    match last_key == key_id {
                                         true -> last_index,
                                         false -> {
-                                            transition last_key < key_id {
+                                            match last_key < key_id {
                                                 true -> NO_IDX_SENTINEL,
                                                 false -> {
                                                     match last_index == 1u64 {
@@ -135,7 +138,8 @@ machine bsearch_pkg_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_edge_key(
@@ -145,22 +149,22 @@ machine cmp_edge_key(
     ordinal: u64
 ) -> u64 {
     // 0 = Less, 1 = Equal, 2 = Greater
-    transition edge.requester_key < req_key {
+    let outcome: u64 = match edge.requester_key < req_key {
         true -> 0u64,
         false -> {
-            transition edge.requester_key > req_key {
+            match edge.requester_key > req_key {
                 true -> 2u64,
                 false -> {
-                    transition edge.purpose < purpose {
+                    match edge.purpose < purpose {
                         true -> 0u64,
                         false -> {
-                            transition edge.purpose > purpose {
+                            match edge.purpose > purpose {
                                 true -> 2u64,
                                 false -> {
-                                    transition edge.ordinal < ordinal {
+                                    match edge.ordinal < ordinal {
                                         true -> 0u64,
                                         false -> {
-                                            transition edge.ordinal > ordinal {
+                                            match edge.ordinal > ordinal {
                                                 true -> 2u64,
                                                 false -> 1u64
                                             }
@@ -173,7 +177,8 @@ machine cmp_edge_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_edge_slice_loop(
@@ -187,22 +192,23 @@ machine bsearch_edge_slice_loop(
 ) -> u64
     requires low_index <= upper_bound && upper_bound <= edges.length && remaining_span <= upper_bound - low_index
     ensures result == NO_IDX_SENTINEL || result < upper_bound
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < upper_bound - low_index {
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 true -> {
                     let mid: u64 = low_index + half_span;
                     let count: u64 = cmp_edge_key(edges[mid], req_key, purpose, ordinal);
-                    transition count == 1u64 {
+                    match count == 1u64 {
                         true -> mid,
                         false -> {
-                            transition count == 0u64 {
+                            match count == 0u64 {
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                         true -> bsearch_edge_slice_loop(edges, req_key, purpose, ordinal, next_low, upper_bound, next_span),
                                         false -> NO_IDX_SENTINEL
                                     }
@@ -216,7 +222,8 @@ machine bsearch_edge_slice_loop(
             }
         },
         false -> NO_IDX_SENTINEL
-    }
+    };
+    outcome
 }
 
 machine bsearch_edge_slice(
@@ -227,15 +234,16 @@ machine bsearch_edge_slice(
     ordinal: u64
 ) -> u64
     requires edge_len <= edges.length
-    ensures result == NO_IDX_SENTINEL || result < edge_len {
-    match edge_len == 0u64 {
+    ensures result == NO_IDX_SENTINEL || result < edge_len
+{
+    let outcome: u64 = match edge_len == 0u64 {
         true -> NO_IDX_SENTINEL,
         false -> {
             let first_cmp: u64 = cmp_edge_key(edges[0u64], req_key, purpose, ordinal);
-            transition first_cmp == 1u64 {
+            match first_cmp == 1u64 {
                 true -> 0u64,
                 false -> {
-                    transition first_cmp == 2u64 {
+                    match first_cmp == 2u64 {
                         true -> NO_IDX_SENTINEL,
                         false -> {
                             let last_index: u64 = edge_len - 1u64;
@@ -243,10 +251,10 @@ machine bsearch_edge_slice(
                                 true -> NO_IDX_SENTINEL,
                                 false -> {
                                     let last_cmp: u64 = cmp_edge_key(edges[last_index], req_key, purpose, ordinal);
-                                    transition last_cmp == 1u64 {
+                                    match last_cmp == 1u64 {
                                         true -> last_index,
                                         false -> {
-                                            transition last_cmp == 0u64 {
+                                            match last_cmp == 0u64 {
                                                 true -> NO_IDX_SENTINEL,
                                                 false -> {
                                                     match last_index == 1u64 {
@@ -264,7 +272,8 @@ machine bsearch_edge_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pkgs_sorted_slice_loop(
@@ -273,23 +282,26 @@ machine pkgs_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires pkg_len <= pkgs.length && index <= pkg_len
-    terminates by pkg_len - index {
-    transition index >= 1u64 && index < pkg_len {
+    terminates by pkg_len - index
+{
+    let outcome: bool8 = match index >= 1u64 && index < pkg_len {
         false -> true,
         true -> {
-            transition pkgs[index - 1u64].key_id >= pkgs[index].key_id {
+            match pkgs[index - 1u64].key_id >= pkgs[index].key_id {
                 true -> false,
                 false -> pkgs_sorted_slice_loop(pkgs, pkg_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pkgs_sorted_slice(
     pkgs: @[LockedPackageRow],
     pkg_len: u64
 ) -> bool8
-    requires pkg_len <= pkgs.length {
+    requires pkg_len <= pkgs.length
+{
     transition pkg_len <= 1u64 {
         true -> true,
         false -> pkgs_sorted_slice_loop(pkgs, pkg_len, 1u64)
@@ -302,24 +314,27 @@ machine edges_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires edge_len <= edges.length && index <= edge_len
-    terminates by edge_len - index {
-    transition index >= 1u64 && index < edge_len {
+    terminates by edge_len - index
+{
+    let outcome: bool8 = match index >= 1u64 && index < edge_len {
         false -> true,
         true -> {
             let current: LockedEdgeRow = edges[index];
-            transition cmp_edge_key(edges[index - 1u64], current.requester_key, current.purpose, current.ordinal) != 0u64 {
+            match cmp_edge_key(edges[index - 1u64], current.requester_key, current.purpose, current.ordinal) != 0u64 {
                 true -> false,
                 false -> edges_sorted_slice_loop(edges, edge_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edges_sorted_slice(
     edges: @[LockedEdgeRow],
     edge_len: u64
 ) -> bool8
-    requires edge_len <= edges.length {
+    requires edge_len <= edges.length
+{
     transition edge_len <= 1u64 {
         true -> true,
         false -> edges_sorted_slice_loop(edges, edge_len, 1u64)
@@ -334,21 +349,22 @@ machine check_locked_request_slice(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    transition edge_len <= edges.length && purpose <= PURPOSE_BUILD && edges_sorted_slice(edges, edge_len) {
+    let outcome: u64 = match edge_len <= edges.length && purpose <= PURPOSE_BUILD && edges_sorted_slice(edges, edge_len) {
         false -> ADM_ERR_OCCURRENCE_ABSENT,
         true -> {
             let eidx: u64 = bsearch_edge_slice(edges, edge_len, req_key, purpose, ordinal);
-            transition eidx != NO_IDX_SENTINEL && eidx < edge_len {
+            match eidx != NO_IDX_SENTINEL && eidx < edge_len {
                 false -> ADM_ERR_OCCURRENCE_ABSENT,
                 true -> {
-                    transition edges[eidx].request_hash == request_hash {
+                    match edges[eidx].request_hash == request_hash {
                         true -> ADM_OK,
                         false -> ADM_ERR_REQUEST_DIFFERS
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_locked_source_request_in_slice(
@@ -366,22 +382,22 @@ public machine admit_locked_source_request_in_slice(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    transition pkg_len <= pkgs.length && pkgs_sorted_slice(pkgs, pkg_len) {
+    let outcome: u64 = match pkg_len <= pkgs.length && pkgs_sorted_slice(pkgs, pkg_len) {
         false -> ADM_ERR_REQUESTER_ABSENT,
         true -> {
             let pidx: u64 = bsearch_pkg_slice(pkgs, pkg_len, actual_key);
-            transition pidx != NO_IDX_SENTINEL && pidx < pkg_len {
+            match pidx != NO_IDX_SENTINEL && pidx < pkg_len {
                 false -> ADM_ERR_REQUESTER_ABSENT,
                 true -> {
                     let exp: LockedPackageRow = pkgs[pidx];
                     let mutable_root: bool8 = is_main_graph && actual_key == root_key;
-                    transition !mutable_root && actual_resolution != exp.resolution_id {
+                    match !mutable_root && actual_resolution != exp.resolution_id {
                         true -> ADM_ERR_CONTENT_DIFFERS,
                         false -> {
-                            transition actual_nav != exp.nav_id {
+                            match actual_nav != exp.nav_id {
                                 true -> ADM_ERR_NAV_DIFFERS,
                                 false -> {
-                                    transition actual_proj_hash != exp.projection_hash {
+                                    match actual_proj_hash != exp.projection_hash {
                                         true -> ADM_ERR_PROJ_DIFFERS,
                                         false -> check_locked_request_slice(edges, edge_len, actual_key, purpose, ordinal, request_hash)
                                     }
@@ -392,7 +408,8 @@ public machine admit_locked_source_request_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OriginScan [copy] {
@@ -406,13 +423,14 @@ machine owner_differs_slice(
     first_idx: u64,
     position: LockedPackageRow
 ) -> bool8 {
-    transition first_idx < pkgs.length {
+    let outcome: bool8 = match first_idx < pkgs.length {
         false -> false,
         true -> {
             let field_value: LockedPackageRow = pkgs[first_idx];
             field_value.key_id != position.key_id || field_value.resolution_id != position.resolution_id
         }
-    }
+    };
+    outcome
 }
 
 machine scan_origin_matches_slice(
@@ -424,16 +442,17 @@ machine scan_origin_matches_slice(
     accumulator: OriginScan
 ) -> OriginScan
     requires pkg_len <= pkgs.length && index <= pkg_len
-    terminates by pkg_len - index {
-    transition index < pkg_len {
+    terminates by pkg_len - index
+{
+    let outcome: OriginScan = match index < pkg_len {
         false -> accumulator,
         true -> {
             let position: LockedPackageRow = pkgs[index];
             let matches: bool8 = position.lineage == lineage && position.nav_id == nav_id;
-            transition !matches {
+            match !matches {
                 true -> scan_origin_matches_slice(pkgs, pkg_len, lineage, nav_id, index + 1u64, accumulator),
                 false -> {
-                    transition !accumulator.has_match {
+                    match !accumulator.has_match {
                         true -> {
                             let next_acc: OriginScan = OriginScan { has_match: true, distinct_owner: false, first_idx: index };
                             scan_origin_matches_slice(pkgs, pkg_len, lineage, nav_id, index + 1u64, next_acc)
@@ -451,7 +470,8 @@ machine scan_origin_matches_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CatalogObserverScan [copy] {
@@ -473,12 +493,13 @@ machine scan_catalog_observer_slice(
     accumulator: CatalogObserverScan
 ) -> CatalogObserverScan
     requires cat_len <= cats.length && index <= cat_len
-    terminates by cat_len - index {
-    transition index < cat_len {
+    terminates by cat_len - index
+{
+    let outcome: CatalogObserverScan = match index < cat_len {
         false -> accumulator,
         true -> {
             let count: LockedCatalogRow = cats[index];
-            transition count.observer_lineage == lineage && count.observer_nav == nav_id {
+            match count.observer_lineage == lineage && count.observer_nav == nav_id {
                 false ->
                     scan_catalog_observer_slice(cats, cat_len, lineage, nav_id, origin_resolution, purpose, ordinal, request_hash, index + 1u64, accumulator),
                 true -> {
@@ -493,7 +514,8 @@ machine scan_catalog_observer_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_locked_issued_source_request_in_slice(
@@ -512,7 +534,7 @@ public machine admit_locked_issued_source_request_in_slice(
     ordinal: u64,
     request_hash: u64
 ) -> u64 {
-    transition pkg_len > pkgs.length || cat_len > cats.length {
+    let outcome: u64 = match pkg_len > pkgs.length || cat_len > cats.length {
         true -> ADM_ERR_REQUESTER_ABSENT,
         false -> {
             let init_s: OriginScan = OriginScan {
@@ -521,7 +543,7 @@ public machine admit_locked_issued_source_request_in_slice(
                 first_idx: NO_IDX_SENTINEL
             };
             let scan: OriginScan = scan_origin_matches_slice(pkgs, pkg_len, origin_lineage, origin_nav, 0u64, init_s);
-            transition !scan.has_match {
+            match !scan.has_match {
                 true -> {
                     let init_cat: CatalogObserverScan = CatalogObserverScan {
                         saw_observer: false,
@@ -540,10 +562,10 @@ public machine admit_locked_issued_source_request_in_slice(
                         0u64,
                         init_cat
                     );
-                    transition !cat_scan.saw_observer {
+                    match !cat_scan.saw_observer {
                         true -> ADM_ERR_REQUESTER_ABSENT,
                         false -> {
-                            transition !cat_scan.resolution_conflict && cat_scan.matched_request {
+                            match !cat_scan.resolution_conflict && cat_scan.matched_request {
                                 true -> ADM_OK,
                                 false -> ADM_ERR_CATALOG_DIFFERS
                             }
@@ -551,12 +573,12 @@ public machine admit_locked_issued_source_request_in_slice(
                     }
                 },
                 false -> {
-                    transition scan.distinct_owner || scan.first_idx >= pkg_len {
+                    match scan.distinct_owner || scan.first_idx >= pkg_len {
                         true -> ADM_ERR_MULTI_OWNER,
                         false -> {
                             let exp: LockedPackageRow = pkgs[scan.first_idx];
                             let mutable_root: bool8 = allows_mutable_root && exp.key_id == root_key;
-                            transition !mutable_root && exp.resolution_id != origin_resolution {
+                            match !mutable_root && exp.resolution_id != origin_resolution {
                                 true -> ADM_ERR_CONTENT_DIFFERS,
                                 false -> check_locked_request_slice(edges, edge_len, exp.key_id, purpose, ordinal, request_hash)
                             }
@@ -565,7 +587,8 @@ public machine admit_locked_issued_source_request_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_build_activation_slice_loop(
@@ -578,19 +601,20 @@ machine scan_build_activation_slice_loop(
     saw_recorded: bool8
 ) -> u64
     requires pkg_len <= pkgs.length && index <= pkg_len
-    terminates by pkg_len - index {
-    transition index < pkg_len {
+    terminates by pkg_len - index
+{
+    let outcome: u64 = match index < pkg_len {
         false -> {
-            transition saw_recorded {
+            match saw_recorded {
                 true -> ADM_ERR_STALE_RECORDED,
                 false -> ADM_ERR_UNRECORDED_BUILD
             }
         },
         true -> {
             let position: LockedPackageRow = pkgs[index];
-            transition position.lineage == origin_lineage && position.nav_id == origin_nav {
+            match position.lineage == origin_lineage && position.nav_id == origin_nav {
                 true -> {
-                    transition position.resolution_id == origin_resolution {
+                    match position.resolution_id == origin_resolution {
                         true -> ADM_OK,
                         false -> scan_build_activation_slice_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, index + 1u64, true)
                     }
@@ -598,7 +622,8 @@ machine scan_build_activation_slice_loop(
                 false -> scan_build_activation_slice_loop(pkgs, pkg_len, origin_lineage, origin_nav, origin_resolution, index + 1u64, saw_recorded)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_locked_build_activation_in_slice(
@@ -645,12 +670,13 @@ public machine admit_private_artifact_store_base(
     prefix_has_os_symlink: bool8,
     canonicalized_prefix_valid: bool8
 ) -> u8 {
-    match base_component_is_symlink {
+    let outcome: u8 = match base_component_is_symlink {
         true -> STORE_BASE_ERR_BASE_IS_SYMLINK,
         false ->
             match prefix_has_os_symlink && !canonicalized_prefix_valid {
                 true -> STORE_BASE_ERR_UNRESOLVED_PREFIX,
                 false -> STORE_BASE_OK
             }
-    }
+    };
+    outcome
 }

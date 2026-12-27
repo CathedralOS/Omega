@@ -66,7 +66,8 @@ machine push_heap<T [copy], const Less: HeapOrder<T>>(
         terminates?
         requires at < 16 {
         let parent: u64 = at / 2;
-        transition at > 0 && Less(@handle.items[at], @handle.items[parent]) {
+        let selected_branch: bool8 = at > 0 && Less(@handle.items[at], @handle.items[parent]);
+        transition selected_branch {
             true -> sift(handle, at, parent),
             _ -> {}
         }
@@ -158,7 +159,8 @@ machine pop_heap<T [copy], const Less: HeapOrder<T>>(
                 },
             false -> at
         };
-        transition child != at && child < count && Less(@handle.items[child], @handle.items[at]) {
+        let selected_branch: bool8 = child != at && child < count && Less(@handle.items[child], @handle.items[at]);
+        transition selected_branch {
             true -> swap(handle, at, child, count),
             _ -> {}
         }

@@ -56,8 +56,9 @@ machine scan_state_span(
 ) -> u64
     requires start <= 4294967295u64 && byte_length <= 4294967295u64 && index <= byte_length
     ensures result <= rows.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             let position: u64 = start + index;
             match position < rows.length {
@@ -70,7 +71,8 @@ machine scan_state_span(
             }
         },
         _ -> rows.length
-    }
+    };
+    outcome
 }
 
 // Resolves a state or trait-signature return type via its parent owner span first
@@ -83,7 +85,7 @@ public machine lookup_declared_call_return(
     target_valid: bool8
 ) -> CallReturnLookup {
     let tidx: u64 = target as u64;
-    match !target_valid || tidx >= symbols.length {
+    let outcome: CallReturnLookup = match !target_valid || tidx >= symbols.length {
         true -> CallReturnLookup {
                 found: false,
                 return_type: 0u32,
@@ -121,7 +123,8 @@ public machine lookup_declared_call_return(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PeelTypeNode [copy] {
@@ -142,8 +145,9 @@ public machine peel_type_reference(
         steps: u64
     ) -> u32
         requires steps <= types.length
-        terminates by types.length - steps {
-        transition steps < types.length {
+        terminates by types.length - steps
+    {
+        let outcome: u32 = match steps < types.length {
             true -> {
                 let index: u64 = current as u64;
                 match index >= types.length {
@@ -158,7 +162,8 @@ public machine peel_type_reference(
                 }
             },
             _ -> current
-        }
+        };
+        outcome
     }
 }
 
@@ -189,8 +194,9 @@ public machine probe_computed_receiver_chain(
         steps: u64
     ) -> ReceiverProbeResult
         requires steps <= exprs.length
-        terminates by exprs.length - steps {
-        transition steps < exprs.length {
+        terminates by exprs.length - steps
+    {
+        let outcome: ReceiverProbeResult = match steps < exprs.length {
             true -> {
                 let index: u64 = current as u64;
                 match index >= exprs.length {
@@ -229,7 +235,8 @@ public machine probe_computed_receiver_chain(
                     call_target: 0u32,
                     projection_depth: 0u64
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -349,8 +356,9 @@ machine fallback_find_attached_machine(
 ) -> AttachedMachineLookup
     requires machines.length <= 4294967295u64
     requires machine_cursor <= machines.length
-    terminates by machines.length - machine_cursor {
-    transition machine_cursor < machines.length {
+    terminates by machines.length - machine_cursor
+{
+    let outcome: AttachedMachineLookup = match machine_cursor < machines.length {
         true -> {
             let machine_row: AttachedMachineRow = machines[machine_cursor];
             match machine_row.machine_symbol == target_machine_symbol && machine_row.attached_data_symbol == owner_data_symbol {
@@ -367,7 +375,8 @@ machine fallback_find_attached_machine(
                 machine_index: 0u32,
                 used_unique_index_fast_path: false
             }
-    }
+    };
+    outcome
 }
 
 // Checks the O(1) unique machine-symbol index first, falling back to linear
@@ -378,9 +387,10 @@ public machine lookup_attached_method_machine_indexed(
     target_machine_symbol: u32,
     owner_data_symbol: u32
 ) -> AttachedMachineLookup
-    requires machines.length <= 4294967295u64 {
+    requires machines.length <= 4294967295u64
+{
     let symbol_slot: u64 = target_machine_symbol as u64;
-    match symbol_slot < symbol_positions.length {
+    let outcome: AttachedMachineLookup = match symbol_slot < symbol_positions.length {
         true -> {
             let entry: AttachedMachinePosition = symbol_positions[symbol_slot];
             let machine_slot: u64 = entry.machine_index as u64;
@@ -402,7 +412,8 @@ public machine lookup_attached_method_machine_indexed(
             }
         },
         false -> fallback_find_attached_machine(machines, target_machine_symbol, owner_data_symbol, 0u64)
-    }
+    };
+    outcome
 }
 
 // Mirrors `names_replaced_prelude_operation` with early short-circuit on
@@ -415,14 +426,15 @@ public machine check_replaced_prelude_operation(
     selected_is_prelude: bool8,
     matches_core_reflection_protocol: bool8
 ) -> bool8 {
-    match selected_symbol == target_symbol || !target_is_prelude || !target_parent_is_trait {
+    let outcome: bool8 = match selected_symbol == target_symbol || !target_is_prelude || !target_parent_is_trait {
         true -> false,
         false ->
             match selected_is_prelude {
                 true -> true,
                 false -> matches_core_reflection_protocol
             }
-    }
+    };
+    outcome
 }
 
 public data MachineEquationRow [copy] {
@@ -441,8 +453,9 @@ machine fallback_check_machine_equations(
     machine_cursor: u64
 ) -> MachineEquationCheck
     requires machine_cursor <= machines.length
-    terminates by machines.length - machine_cursor {
-    transition machine_cursor < machines.length {
+    terminates by machines.length - machine_cursor
+{
+    let outcome: MachineEquationCheck = match machine_cursor < machines.length {
         true -> {
             let machine_row: MachineEquationRow = machines[machine_cursor];
             match machine_row.machine_symbol == owner_machine_symbol && machine_row.has_structural_type_equations {
@@ -457,7 +470,8 @@ machine fallback_check_machine_equations(
                 has_structural_equations: false,
                 used_unique_index_fast_path: false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lowerer.rs` late-selected receiver method equation check:
@@ -468,7 +482,7 @@ public machine check_late_selected_receiver_equations(
     owner_machine_symbol: u32
 ) -> MachineEquationCheck {
     let symbol_slot: u64 = owner_machine_symbol as u64;
-    match symbol_slot < symbol_positions.length {
+    let outcome: MachineEquationCheck = match symbol_slot < symbol_positions.length {
         true -> {
             let entry: AttachedMachinePosition = symbol_positions[symbol_slot];
             match !entry.present {
@@ -493,7 +507,8 @@ public machine check_late_selected_receiver_equations(
                 has_structural_equations: false,
                 used_unique_index_fast_path: true
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `product_queries::operation` prelude fast-reject before namespace resolution.
@@ -502,7 +517,7 @@ public machine product_query_prelude_fast_check(
     qualifier_matches_namespace: bool8,
     namespace_is_build_prelude_module: bool8
 ) -> bool8 {
-    match !declaration_is_build_prelude {
+    transition !declaration_is_build_prelude {
         true -> false,
         false -> qualifier_matches_namespace && namespace_is_build_prelude_module
     }

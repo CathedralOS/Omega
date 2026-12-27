@@ -40,9 +40,10 @@ public machine append_transfer(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let at: u64 = program.instruction_count;
-    transition at < si_instructions.length {
+    let outcome: bool8 = match at < si_instructions.length {
         false -> false,
         true -> {
             let bits: u16 = |ir|::integer_bits(ty);
@@ -67,7 +68,8 @@ public machine append_transfer(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine extend(
@@ -89,7 +91,8 @@ machine extend(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     source < |selected|::MAX_SELECTED_VREGS && result < |selected|::MAX_SELECTED_VREGS && append_transfer(
         program,
         si_functions,
@@ -127,10 +130,11 @@ public machine normalize(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let bits: u16 = |ir|::integer_bits(ty);
     let temp: u64 = $next;
-    transition {
+    let outcome: u64 = match {
         bits == 0 || bits == 64 -> value,
         temp >= |selected|::MAX_SELECTED_VREGS || !extend(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, value, temp, ty) ->
             |selected|::MAX_SELECTED_VREGS,
@@ -138,7 +142,8 @@ public machine normalize(
             $next = temp + 1;
             temp
         }
-    }
+    };
+    outcome
 }
 
 public machine normalized_result(
@@ -161,9 +166,10 @@ public machine normalized_result(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let bits: u16 = |ir|::integer_bits(ty);
-    transition {
+    let outcome: bool8 = match {
         !narrow || bits == 0 || bits == 64 ->
             append(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, instruction),
         temp >= |selected|::MAX_SELECTED_VREGS -> false,
@@ -184,7 +190,8 @@ public machine normalized_result(
                 ty
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine append(
@@ -204,10 +211,11 @@ public machine append(
     requires si_terminators.length == |selected|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected|::MAX_SELECTED_INSTRUCTIONS
+{
     let at: u64 = program.instruction_count;
     let destination: u64 = (instruction.destination_vreg as u64);
-    transition at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS {
+    let outcome: bool8 = match at < si_instructions.length && destination < |selected|::MAX_SELECTED_VREGS {
         false -> false,
         true -> {
             si_instructions[at] = $instruction;
@@ -233,5 +241,6 @@ public machine append(
             };
             true
         }
-    }
+    };
+    outcome
 }

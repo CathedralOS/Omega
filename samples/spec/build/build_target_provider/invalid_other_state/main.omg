@@ -7,9 +7,7 @@ machine journey(
 )
     reaches |provider|::Reading<17u64>
     crashes? Trap {
-    transition {
-        _ -> consume(|provider|::Reading::<17u64>::total(), expected)
-    }
+    consume(|provider|::Reading::<17u64>::total(), expected)
 
     machine consume(
         total: u64,

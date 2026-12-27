@@ -84,47 +84,19 @@ public data ImportedLookupResult [copy] {
 
 public machine bytes32_zero(
 ) -> [u8; 32]
-    reaches none {
+    reaches none
+{
     [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8
     ]
 }
 
 public machine bytes32_is_zero(
     digest: [u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan_zero(@digest[..], 0u64)
 
     machine scan_zero(
@@ -133,29 +105,33 @@ public machine bytes32_is_zero(
     ) -> bool8
         reaches none
         requires bytes.length == 32u64 && byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             false -> true,
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> false,
                     false -> scan_zero(bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 public machine imported_decl_kind_valid(
     kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     kind >= IMPORTED_DECL_KIND_DATA && kind <= IMPORTED_DECL_KIND_PROPOSITION
 }
 
 public machine imported_decl_kind_to_symbol_kind(
     kind: u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         kind == IMPORTED_DECL_KIND_DATA -> |rside|::KIND_DATA,
         kind == IMPORTED_DECL_KIND_MACHINE -> |rside|::KIND_MACHINE,
@@ -175,7 +151,8 @@ public machine lookup_imported_symbol(
     target_symbol: u32
 ) -> ImportedLookupResult
     reaches none
-    ensures !result.found || result.index < bindings.length {
+    ensures !result.found || result.index < bindings.length
+{
     search_loop(bindings, target_symbol, 0u64, bindings.length)
 
     machine search_loop(
@@ -187,16 +164,17 @@ public machine lookup_imported_symbol(
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= bindings.length
         ensures !result.found || result.index < bindings.length
-        terminates by upper_bound - lower_bound {
-        transition lower_bound < upper_bound {
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: ImportedLookupResult = match lower_bound < upper_bound {
             false -> ImportedLookupResult { found: false, index: 0u64 },
             true -> {
                 let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
-                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                match midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
                     false -> ImportedLookupResult { found: false, index: 0u64 },
                     true -> {
                         let entry_symbol: u32 = bindings[midpoint].symbol;
-                        transition {
+                        match {
                             entry_symbol == target_symbol -> ImportedLookupResult { found: true, index: midpoint },
                             entry_symbol < target_symbol -> search_loop(bindings, target_symbol, midpoint + 1u64, upper_bound),
                             _ -> search_loop(bindings, target_symbol, lower_bound, midpoint)
@@ -204,7 +182,8 @@ public machine lookup_imported_symbol(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -215,7 +194,8 @@ public machine lookup_imported_machine_summary(
     target_symbol: u32
 ) -> ImportedLookupResult
     reaches none
-    ensures !result.found || result.index < machines.length {
+    ensures !result.found || result.index < machines.length
+{
     search_loop(machines, target_symbol, 0u64, machines.length)
 
     machine search_loop(
@@ -227,16 +207,17 @@ public machine lookup_imported_machine_summary(
         reaches none
         requires lower_bound <= upper_bound && upper_bound <= machines.length
         ensures !result.found || result.index < machines.length
-        terminates by upper_bound - lower_bound {
-        transition lower_bound < upper_bound {
+        terminates by upper_bound - lower_bound
+    {
+        let outcome: ImportedLookupResult = match lower_bound < upper_bound {
             false -> ImportedLookupResult { found: false, index: 0u64 },
             true -> {
                 let midpoint: u64 = lower_bound + (upper_bound - lower_bound) / 2u64;
-                transition midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
+                match midpoint >= lower_bound && midpoint < upper_bound && midpoint - lower_bound < upper_bound - lower_bound && upper_bound - (midpoint + 1u64) < upper_bound - lower_bound {
                     false -> ImportedLookupResult { found: false, index: 0u64 },
                     true -> {
                         let entry_symbol: u32 = machines[midpoint].symbol;
-                        transition {
+                        match {
                             entry_symbol == target_symbol -> ImportedLookupResult { found: true, index: midpoint },
                             entry_symbol < target_symbol -> search_loop(machines, target_symbol, midpoint + 1u64, upper_bound),
                             _ -> search_loop(machines, target_symbol, lower_bound, midpoint)
@@ -244,6 +225,7 @@ public machine lookup_imported_machine_summary(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

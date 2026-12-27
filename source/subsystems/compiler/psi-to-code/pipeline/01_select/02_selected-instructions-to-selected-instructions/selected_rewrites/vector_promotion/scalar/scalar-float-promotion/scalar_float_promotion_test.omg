@@ -9,14 +9,16 @@ public trait ScalarFloatPromotionTests {
 public data ScalarFloatPromotionTestFn = machine() crashes? Trap;
 
 public machine run_scalar_float_promotion_test<const Test: ScalarFloatPromotionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -26,14 +28,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_ops_hsum_and_bridge_modes()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|sfp|::is_supported_binary(|sfp|::OP_ADD));
     require_true(|sfp|::is_supported_binary(|sfp|::OP_MAXIMUM));
     require_true(!|sfp|::is_supported_binary(|sfp|::OP_SQUARE_ROOT));
@@ -67,7 +71,8 @@ public machine test_ops_hsum_and_bridge_modes()
 
 public machine test_frame_addrs_and_invalidation()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let insts: [|sfp|::FrameAddrInst; 4] = [
         |sfp|::FrameAddrInst {
             kind: |sfp|::FRAME_INST_COPY_I64,
@@ -177,7 +182,8 @@ public machine test_frame_addrs_and_invalidation()
 
 public machine test_float_block_param_planning_and_materialization()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let blocks: [|bp|::FloatBlockDescriptor; 3] = [
         |bp|::FloatBlockDescriptor {
             is_entry_block: true,
@@ -395,7 +401,8 @@ public machine test_float_block_param_planning_and_materialization()
 
 public machine test_cascading_dead_promoted_gpr_param_pruning()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Param 10 (block 1, idx 0) feeds param 20 (block 2, idx 0); param 20 only self-loops.
     // Param 30 (block 1, idx 1) is used in an instruction body and must stay live.
     // Round 1 prunes param 20 (marking its edge bindings unused, including the one consuming param 10).
@@ -473,7 +480,8 @@ public machine test_cascading_dead_promoted_gpr_param_pruning()
 
 public machine test_float_param_csr_offsets_and_fast_exit_gates()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 blocks: B0 has 0 params, B1 has 2 params [0..2], B2 has 0 params, B3 has 1 param [2..3].
     let planned: [|bp|::PlannedFloatBlockParam; 3] = [
         |bp|::PlannedFloatBlockParam {
@@ -522,7 +530,8 @@ public machine test_float_param_csr_offsets_and_fast_exit_gates()
 
 public machine test_sorted_vec128_store_lane_range_lookup()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let stores: [|sfp|::SortedVec128StoreEntry; 4] = [
         |sfp|::SortedVec128StoreEntry { slot_id: 0u32, byte_offset: 0u32, vector_vreg: 10u32 },
         |sfp|::SortedVec128StoreEntry { slot_id: 1u32, byte_offset: 16u32, vector_vreg: 20u32 },
@@ -611,7 +620,8 @@ public machine test_sorted_vec128_store_lane_range_lookup()
 
 public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Reverse-ordered chain 1 -> 2 (+8) -> 3 (+0) -> 4 (+16), cycle 4 -> 2,
     // overflow 4 -> 5 (+4294967295), disconnected cycle 7 <-> 8.
     let insts: [|sfp|::FrameAddrInst; 8] = [
@@ -698,7 +708,8 @@ public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
 
 public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 72 vregs (> 64) and 70 reverse-ordered insts (> 64):
     // insts[69] seeds v0 = (slot 1, offset 4); insts[0..69] derive v69 <- ... <- v0 (+4 each => v69 offset 280).
     // v71 is marked multi_def so it stays unknown.
@@ -774,8 +785,9 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
         index: u64
     )
         requires buffer.length == 70u64 && index <= 69u64
-        terminates by 69u64 - index {
-        transition index < 69u64 {
+        terminates by 69u64 - index
+    {
+        match index < 69u64 {
             false -> {},
             true -> {
                 let source: u64 = 68u64 - index;
@@ -788,7 +800,7 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
                 };
                 fill_reverse_insts(buffer, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -796,7 +808,8 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
 // positive/negative twins for empty versus non-empty `boundary_settlements`.
 public machine test_boundary_settlements_gate_for_scalar_float_promotion()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|bp|::can_promote_scalar_floats_in_function(0u64, true));
     require_true(!|bp|::can_promote_scalar_floats_in_function(1u64, true));
     require_true(!|bp|::can_promote_scalar_floats_in_function(0u64, false));
@@ -804,7 +817,8 @@ public machine test_boundary_settlements_gate_for_scalar_float_promotion()
 
 public machine test_float_param_csr_offsets_and_lookup()
     satisfies ScalarFloatPromotionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let planned: [|bp|::PlannedFloatBlockParam; 3] = [
         |bp|::PlannedFloatBlockParam {
             block_index: 1u32,

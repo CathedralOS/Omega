@@ -15,7 +15,8 @@ machine require_ok(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -30,19 +31,21 @@ machine push_many_work_items(
     prepared: @mutable |pside|::PreparedSyntaxSideTable
 )
     requires index <= total
-    terminates by total - index {
-    transition index < total {
+    terminates by total - index
+{
+    match index < total {
         false -> {},
         true -> {
             |ps_tpl|::push_item(|pside|::PreparedWorkItem { kind: |prep|::WORK_EXPR_FINISH, arena_index: index + 1u32,.. }, prepared);
             push_many_work_items(total, index + 1u32, prepared)
         }
-    }
+    };
 }
 
 public machine test_worklist_grows_past_4096_items()
     satisfies Stage04GrowthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |trees|::syntax_tree_tables_create() {
         |trees|::SyntaxTreeTablesCreateOutcome::Failed -> {
             crash Trap;
@@ -72,12 +75,13 @@ public machine test_worklist_grows_past_4096_items()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_specialization_includes_seventeenth_type()
     satisfies Stage04GrowthTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |static_args|::allocate_arguments(17u64) {
         |static_args|::WideAllocation::Failed -> {
             crash Trap;
@@ -87,13 +91,14 @@ public machine test_specialization_includes_seventeenth_type()
             check_last_type(|dyn|::as_mut_slice::<u32>(@mutable wide.symbols));
             |static_args|::release_arguments(move wide);
         }
-    }
+    };
 }
 
 machine check_last_type(
     types: @mutable [u32]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let structures: [u32; 0] = [];
     let flags: [bool8; 0] = [];
     let constants: [u64; 0] = [];

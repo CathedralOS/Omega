@@ -21,13 +21,14 @@ machine test_udp_loopback(
         reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let server_endpoint: |net|::EndpointAddress = listener.local;
         let client_result: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(|net|::ipv4_endpoint(127, 0, 0, 1, 0));
-        transition client_result {
+        let outcome: bool8 = match client_result {
             |net|::DatagramSocketOutcome::Ok { socket } -> blocks? exchange(listener, socket, server_endpoint),
             |net|::DatagramSocketOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_datagram(listener);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine exchange(
@@ -105,21 +106,23 @@ machine test_udp_loopback(
 machine connect(peer: |net|::EndpointAddress) -> |poll|::Connect
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
-    transition blocks? |poll|::Tcp::start(peer) {
+    let outcome: |poll|::Connect = match blocks? |poll|::Tcp::start(peer) {
         |poll|::Connect::PendingConnection { attempt } -> blocks? |poll|::finish(attempt, 3000),
         |poll|::Connect::Connected { flow } -> |poll|::Connect::Connected { flow: flow },
         |poll|::Connect::Error { kind } -> |poll|::Connect::Error { kind: kind }
-    }
+    };
+    outcome
 }
 
 machine test_tcp() -> bool8
     blocks?
     reaches |net_auth|::Network + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive + |net_auth|::NetworkServe {
     let local: |net|::EndpointAddress = |net|::ipv4_endpoint(127, 0, 0, 1, 0);
-    transition blocks? |net|::NetworkService::bind_listener(local, 2) {
+    let outcome: bool8 = match blocks? |net|::NetworkService::bind_listener(local, 2) {
         |net|::ListenerOutcome::Ok { listener } -> blocks? listening(listener),
         _ -> false
-    }
+    };
+    outcome
 
     machine listening(listener: |net|::ListenerSocket) -> bool8
         blocks?
@@ -134,7 +137,7 @@ machine test_tcp() -> bool8
             _ -> false
         };
         _ = blocks? |net|::NetworkService::close_listener(listener);
-        transition blocks? connect(peer) {
+        let outcome: bool8 = match blocks? connect(peer) {
             |poll|::Connect::Error { kind } -> exchange && (kind in |net|::NetworkErrorKind::Refused),
             |poll|::Connect::PendingConnection { attempt } -> {
                 _ = blocks? |poll|::Tcp::cancel(attempt);
@@ -144,7 +147,8 @@ machine test_tcp() -> bool8
                 _ = blocks? |net|::NetworkService::close_flow(flow);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine connected(listener: @|net|::ListenerSocket, client: |net|::ConnectedFlow) -> bool8
@@ -180,10 +184,11 @@ machine test_tcp() -> bool8
         _ = blocks? |net|::NetworkService::close_flow(server);
         let ready: bool8 = |poll|::Readiness::watch(@mutable slots[..], 0, @client.socket, true, false);
         _ = blocks? |poll|::Readiness::wait(@mutable slots[..], 3000);
-        transition blocks? |net|::NetworkService::receive_flow(client, @mutable buffer[..], 1) {
+        let outcome: bool8 = match blocks? |net|::NetworkService::receive_flow(client, @mutable buffer[..], 1) {
             |net|::TransferOutcome::Ok { count } -> eof && ready && count == 1 && buffer[0] == 88,
             _ -> false
-        }
+        };
+        outcome
     }
 }
 

@@ -31,7 +31,7 @@ public machine format_owner_record(
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
     let prefix: [u8; 35] = owner_prefix();
-    match root.length == 0u64 || out.length < 36u64 || root.length > out.length - 36u64 {
+    let outcome: |cw|::WriteNameResult = match root.length == 0u64 || out.length < 36u64 || root.length > out.length - 36u64 {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             let end_root: u64 = 35u64 + root.length;
@@ -40,7 +40,8 @@ public machine format_owner_record(
             out[end_root] = 10u8; // '\n'
             |cw|::WriteNameResult { ok: true, len: end_root + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `check_owner` parsing and comparison of `.omega-owner`.
@@ -49,7 +50,7 @@ public machine check_owner_record(
     requested_root: @[u8]
 ) -> OwnerCheckResult {
     let prefix: [u8; 35] = owner_prefix();
-    match contents.length <= 36u64 {
+    let outcome: OwnerCheckResult = match contents.length <= 36u64 {
         true -> OwnerCheckResult {
                 status: OWNER_INVALID,
                 recorded_start: 0u64,
@@ -79,14 +80,15 @@ public machine check_owner_record(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine same_object(
     first: ObjectIdentity,
     second: ObjectIdentity
 ) -> bool8 {
-    match first {
+    let outcome: bool8 = match first {
         ObjectIdentity::Known { dev, ino } ->
             match second {
                 ObjectIdentity::Known { dev as other_dev, ino as other_ino } -> dev == other_dev && ino == other_ino,
@@ -99,7 +101,8 @@ public machine same_object(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Compare the complete canonical spelling as well as the underlying object.
@@ -117,7 +120,7 @@ machine write_u64_decimal(
     out: @mutable [u8],
     position: u64
 ) -> |cw|::WriteNameResult {
-    match position > out.length {
+    let outcome: |cw|::WriteNameResult = match position > out.length {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             mutable digits: [u8; 20];
@@ -130,7 +133,8 @@ machine write_u64_decimal(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine extract_digits(
         value: u64,
@@ -139,15 +143,17 @@ machine write_u64_decimal(
     ) -> u64
         requires buffer.length == 20u64
         requires count <= 20u64
-        terminates by 20u64 - count {
-        transition count == 0u64 || (value > 0u64 && count < 20u64) {
+        terminates by 20u64 - count
+    {
+        let outcome: u64 = match count == 0u64 || (value > 0u64 && count < 20u64) {
             true -> {
                 let depth: u64 = value % 10u64;
                 buffer[count] = 48u8 + (depth as u8);
                 extract_digits(value / 10u64, buffer, count + 1u64)
             },
             _ -> count
-        }
+        };
+        outcome
     }
 
     machine write_rev(
@@ -161,15 +167,16 @@ machine write_u64_decimal(
         requires base <= destination.length
         requires count <= destination.length - base
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 let src_idx: u64 = (count - 1u64) - index;
                 destination[base + index] = buffer[src_idx];
                 write_rev(buffer, count, destination, base, index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -181,13 +188,14 @@ machine append_literal(
     position: u64,
     source: @[u8]
 ) -> |cw|::WriteNameResult {
-    match position > destination.length || source.length > destination.length - position {
+    let outcome: |cw|::WriteNameResult = match position > destination.length || source.length > destination.length - position {
         true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
         _ -> {
             |cw|::copy_bytes(@mutable destination[position..position + source.length], source, 0u64);
             |cw|::WriteNameResult { ok: true, len: position + source.length }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `output_directory.rs::acquire` occupant marker layout:
@@ -208,7 +216,7 @@ public machine format_occupant_record(
     let label: |cw|::WriteNameResult = append_literal(out, process.len, "\nhost ");
     let machine_name: |cw|::WriteNameResult = append_literal(out, label.len, host);
     let timestamp: |cw|::WriteNameResult = number_field(out, machine_name.len, "\nunix_ms ", unix_ms);
-    match prefix.ok && entry.ok && process.ok && label.ok && machine_name.ok && timestamp.ok {
+    transition prefix.ok && entry.ok && process.ok && label.ok && machine_name.ok && timestamp.ok {
         true -> append_literal(out, timestamp.len, "\n"),
         false -> |cw|::WriteNameResult { ok: false, len: 0 }
     }
@@ -220,7 +228,7 @@ public machine format_occupant_record(
         value: u64
     ) -> |cw|::WriteNameResult {
         let field: |cw|::WriteNameResult = append_literal(buffer, position, name);
-        match field.ok {
+        transition field.ok {
             true -> write_u64_decimal(value, buffer, field.len),
             false -> field
         }
@@ -233,7 +241,7 @@ public machine format_occupant_detail(
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
     let first_nl: u64 = find_nl(contents, 0u64);
-    match first_nl >= contents.length {
+    transition first_nl >= contents.length {
         true -> |cw|::WriteNameResult { ok: true, len: 0u64 },
         _ -> join_lines(@contents[first_nl + 1u64..contents.length], out, 0u64, false)
     }
@@ -244,15 +252,17 @@ public machine format_occupant_detail(
     ) -> u64
         requires index <= slice.length
         ensures result <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: u64 = match index < slice.length {
             true ->
                 match slice[index] == 10u8 {
                     true -> index,
                     _ -> find_nl(slice, index + 1u64)
                 },
             _ -> slice.length
-        }
+        };
+        outcome
     }
 
     machine join_lines(
@@ -262,8 +272,9 @@ public machine format_occupant_detail(
         wrote_any: bool8
     ) -> |cw|::WriteNameResult
         requires position <= destination.length
-        terminates by remaining.length {
-        transition remaining.length > 0u64 {
+        terminates by remaining.length
+    {
+        let outcome: |cw|::WriteNameResult = match remaining.length > 0u64 {
             true -> {
                 let nl_pos: u64 = find_nl(remaining, 0u64);
                 let line_end: u64 = match nl_pos < remaining.length && nl_pos > 0u64 && remaining[nl_pos - 1u64] == 13u8 {
@@ -291,7 +302,8 @@ public machine format_occupant_detail(
                 }
             },
             _ -> |cw|::WriteNameResult { ok: true, len: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -322,7 +334,7 @@ machine append_component(
     windows: bool8
 ) -> |cw|::WriteNameResult {
     let position: u64 = base.len;
-    transition {
+    let outcome: |cw|::WriteNameResult = match {
         !base.ok || position > out.length -> |cw|::WriteNameResult { ok: false, len: 0 },
         component.length == 0 -> base,
         position == 0 || out[position - 1] == 47u8 || (windows && out[position - 1] == 92u8) -> append_literal(out, position, component),
@@ -334,7 +346,8 @@ machine append_component(
             };
             append_literal(out, position + 1, component)
         }
-    }
+    };
+    outcome
 }
 
 public data Conflict [copy] {
@@ -355,7 +368,7 @@ public machine format_conflict(
     requested: @[u8],
     destination: @mutable [u8]
 ) -> u64 {
-    match reason {
+    transition reason {
         Conflict::CannotCreate -> occupied(directory, "cannot create the occupancy record", destination),
         Conflict::Occupied -> occupied(directory, detail, destination),
         Conflict::AliasedRoot ->
@@ -418,7 +431,7 @@ public machine format_conflict(
         let middle: |cw|::WriteNameResult = append_literal(buffer, primary.len, separator);
         let secondary: |cw|::WriteNameResult = append_literal(buffer, middle.len, second);
         let end: |cw|::WriteNameResult = append_literal(buffer, secondary.len, suffix);
-        match start.ok && named.ok && explained.ok && primary.ok && middle.ok && secondary.ok && end.ok {
+        transition start.ok && named.ok && explained.ok && primary.ok && middle.ok && secondary.ok && end.ok {
             true -> end.len,
             false -> 0u64
         }

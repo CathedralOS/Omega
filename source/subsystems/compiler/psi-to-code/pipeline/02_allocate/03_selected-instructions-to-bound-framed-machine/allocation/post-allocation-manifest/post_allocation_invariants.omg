@@ -91,8 +91,9 @@ machine check_machine_alignment_loop(
     requires selected_machines.length == range_machines.length
     requires selected_machines.length == home_machines.length
     requires index <= selected_machines.length
-    terminates by selected_machines.length - index {
-    transition index < selected_machines.length {
+    terminates by selected_machines.length - index
+{
+    let outcome: InvariantOutcome = match index < selected_machines.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -117,7 +118,8 @@ machine check_machine_alignment_loop(
                 false -> check_machine_alignment_loop(selected_machines, range_machines, home_machines, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_program_function_alignment(
@@ -125,7 +127,7 @@ public machine verify_program_function_alignment(
     range_machines: @[u64],
     home_machines: @[u64]
 ) -> InvariantOutcome {
-    match selected_machines.length != range_machines.length || selected_machines.length != home_machines.length {
+    transition selected_machines.length != range_machines.length || selected_machines.length != home_machines.length {
         true ->
             InvariantOutcome {
                 status: INVARIANT_ERR_FUNCTION_COUNT_MISMATCH,
@@ -153,7 +155,7 @@ public machine footprints_intersect(
 machine first_set_bit_u64(
     mask: u64
 ) -> u32 {
-    match mask == 0u64 {
+    let outcome: u32 = match mask == 0u64 {
         true -> NO_SHARED_UNIT,
         false -> {
             let s0: u32 = match (mask & 0x00000000ffffffffu64) == 0u64 {
@@ -187,7 +189,8 @@ machine first_set_bit_u64(
             };
             s0 + s1 + s2 + s3 + s4 + s5
         }
-    }
+    };
+    outcome
 }
 
 public machine first_shared_unit(
@@ -195,7 +198,7 @@ public machine first_shared_unit(
     right: ViewFootprintMask
 ) -> u32 {
     let lo_shared: u64 = left.lo & right.lo;
-    match lo_shared != 0u64 {
+    let outcome: u32 = match lo_shared != 0u64 {
         true -> first_set_bit_u64(lo_shared),
         false -> {
             let hi_shared: u64 = left.hi & right.hi;
@@ -210,7 +213,8 @@ public machine first_shared_unit(
                 false -> NO_SHARED_UNIT
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_assigned_loop(
@@ -218,14 +222,15 @@ machine clear_assigned_loop(
     index: u64
 )
     requires index <= assigned.length
-    terminates by assigned.length - index {
-    transition index < assigned.length {
+    terminates by assigned.length - index
+{
+    match index < assigned.length {
         false -> {},
         true -> {
             assigned[index] = NO_VIEW_ASSIGNED;
             clear_assigned_loop(assigned, index + 1u64)
         }
-    }
+    };
 }
 
 machine record_homes_loop(
@@ -235,8 +240,9 @@ machine record_homes_loop(
     index: u64
 ) -> InvariantOutcome
     requires index <= assignments.length
-    terminates by assignments.length - index {
-    transition index < assignments.length {
+    terminates by assignments.length - index
+{
+    let outcome: InvariantOutcome = match index < assignments.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -290,7 +296,8 @@ machine record_homes_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_live_ranges_assigned_loop(
@@ -299,8 +306,9 @@ machine check_live_ranges_assigned_loop(
     index: u64
 ) -> InvariantOutcome
     requires index <= ranges.length
-    terminates by ranges.length - index {
-    transition index < ranges.length {
+    terminates by ranges.length - index
+{
+    let outcome: InvariantOutcome = match index < ranges.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -328,7 +336,8 @@ machine check_live_ranges_assigned_loop(
                 false -> check_live_ranges_assigned_loop(ranges, assigned, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_interference_edges_loop(
@@ -338,8 +347,9 @@ machine check_interference_edges_loop(
     index: u64
 ) -> InvariantOutcome
     requires index <= edges.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: InvariantOutcome = match index < edges.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -396,7 +406,8 @@ machine check_interference_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_function_register_homes(
@@ -408,7 +419,7 @@ public machine verify_function_register_homes(
 ) -> InvariantOutcome {
     clear_assigned_loop(assigned_scratch, 0u64);
     let second_value: InvariantOutcome = record_homes_loop(assignments, footprints.length, assigned_scratch, 0u64);
-    match second_value.status != INVARIANT_OK {
+    let outcome: InvariantOutcome = match second_value.status != INVARIANT_OK {
         true -> second_value,
         false -> {
             let r2: InvariantOutcome = check_live_ranges_assigned_loop(ranges, @assigned_scratch[..], 0u64);
@@ -417,7 +428,8 @@ public machine verify_function_register_homes(
                 false -> check_interference_edges_loop(edges, @assigned_scratch[..], footprints, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -430,15 +442,17 @@ machine contains_u32_loop(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         false -> false,
         true ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u32_loop(items, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_inst_pos_loop(
@@ -449,8 +463,9 @@ machine find_inst_pos_loop(
     index: u64
 ) -> u64
     requires base <= index && index <= end && end <= insts.length
-    ensures base <= result && result <= end {
-    match index == base && base < end {
+    ensures base <= result && result <= end
+{
+    let outcome: u64 = match index == base && base < end {
         true -> {
             let first_id: u64 = insts[base].inst_id as u64;
             let n64: u64 = needle as u64;
@@ -472,7 +487,8 @@ machine find_inst_pos_loop(
             }
         },
         false -> scan(insts, base, end, needle, index)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @[BlockInstRow],
@@ -483,15 +499,17 @@ machine find_inst_pos_loop(
     ) -> u64
         requires lo <= position && position <= hi && hi <= rows.length
         ensures lo <= result && result <= hi
-        terminates by hi - position {
-        transition position < hi {
+        terminates by hi - position
+    {
+        let outcome: u64 = match position < hi {
             false -> hi,
             true ->
                 match rows[position].inst_id == wanted {
                     true -> position,
                     false -> scan(rows, lo, hi, wanted, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -509,8 +527,9 @@ machine scan_block_reverse_loop(
     victim_boundaries: @[u32]
 ) -> BlockScanOutcome
     requires base <= end && end <= insts.length
-    terminates by end - base {
-    transition end > base {
+    terminates by end - base
+{
+    let outcome: BlockScanOutcome = match end > base {
         false -> BlockScanOutcome { kind: 2u8, clobbering_inst: 0u32 },
         true -> {
             let position: u64 = end - 1u64;
@@ -524,7 +543,8 @@ machine scan_block_reverse_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bools_loop(
@@ -532,14 +552,15 @@ machine clear_bools_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bools_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public data PushPredsResult [copy] {
@@ -557,8 +578,9 @@ machine push_preds_loop(
 ) -> PushPredsResult
     requires edge_end <= pred_edges.length && edge_idx <= edge_end && sp <= worklist.length
     ensures result.new_sp <= worklist.length
-    terminates by edge_end - edge_idx {
-    transition edge_idx < edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: PushPredsResult = match edge_idx < edge_end {
         false -> PushPredsResult { ok: true, new_sp: sp },
         true -> {
             let pred: u32 = pred_edges[edge_idx];
@@ -580,7 +602,8 @@ machine push_preds_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_preds_loop(
@@ -596,8 +619,9 @@ machine walk_preds_loop(
     steps_remaining: u64
 ) -> InvariantOutcome
     requires sp <= worklist.length
-    terminates by steps_remaining {
-    transition sp > 0u64 && steps_remaining > 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: InvariantOutcome = match sp > 0u64 && steps_remaining > 0u64 {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -760,7 +784,8 @@ machine walk_preds_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_reloads_loop(
@@ -775,8 +800,9 @@ machine verify_reloads_loop(
     index: u64
 ) -> InvariantOutcome
     requires index <= victim_reloads.length
-    terminates by victim_reloads.length - index {
-    transition index < victim_reloads.length {
+    terminates by victim_reloads.length - index
+{
+    let outcome: InvariantOutcome = match index < victim_reloads.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -949,7 +975,8 @@ machine verify_reloads_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_spill_reload_not_clobbered(
@@ -962,7 +989,7 @@ public machine verify_spill_reload_not_clobbered(
     visited_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u32]
 ) -> InvariantOutcome {
-    match victim_reloads.length == 0u64 {
+    let outcome: InvariantOutcome = match victim_reloads.length == 0u64 {
         true ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -988,7 +1015,8 @@ public machine verify_spill_reload_not_clobbered(
                     verify_reloads_loop(blocks, insts, pred_offsets, pred_edges, victim_boundaries, victim_reloads, visited_scratch, worklist_scratch, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,8 +1044,9 @@ machine scan_frame_slots_loop(
     st: SortedScanState
 ) -> SortedScanState
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: SortedScanState = match index < slots.length {
         false -> st,
         true -> {
             let slot: FrameLayoutSlotRow = slots[index];
@@ -1143,7 +1172,8 @@ machine scan_frame_slots_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_unsorted_pair_inner_loop(
@@ -1152,8 +1182,9 @@ machine check_unsorted_pair_inner_loop(
     inner_index: u64
 ) -> InvariantOutcome
     requires index < slots.length && inner_index <= slots.length
-    terminates by slots.length - inner_index {
-    transition inner_index < slots.length {
+    terminates by slots.length - inner_index
+{
+    let outcome: InvariantOutcome = match inner_index < slots.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -1182,7 +1213,8 @@ machine check_unsorted_pair_inner_loop(
                 false -> check_unsorted_pair_inner_loop(slots, index, inner_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_unsorted_pairs_loop(
@@ -1190,8 +1222,9 @@ machine check_unsorted_pairs_loop(
     index: u64
 ) -> InvariantOutcome
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: InvariantOutcome = match index < slots.length {
         false ->
             InvariantOutcome {
                 status: INVARIANT_OK,
@@ -1208,7 +1241,8 @@ machine check_unsorted_pairs_loop(
                 false -> check_unsorted_pairs_loop(slots, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_frame_layout_disjointness(
@@ -1229,7 +1263,7 @@ public machine verify_frame_layout_disjointness(
         nonempty_count: 0u64
     };
     let st: SortedScanState = scan_frame_slots_loop(slots, frame_size, 0u64, init);
-    match st.status != INVARIANT_OK {
+    let outcome: InvariantOutcome = match st.status != INVARIANT_OK {
         true ->
             InvariantOutcome {
                 status: st.status,
@@ -1276,5 +1310,6 @@ public machine verify_frame_layout_disjointness(
                         false -> check_unsorted_pairs_loop(slots, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }

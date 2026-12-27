@@ -26,7 +26,8 @@ public trait RegionExtentTests {
 public data RegionExtentTestFn = machine(bufs: @mutable RegionExtentTestBufs) crashes? Trap;
 
 public machine with_region_extent_bufs<const Test: RegionExtentTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: RegionExtentTestBufs;
     Test(@mutable bufs);
 }
@@ -35,8 +36,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,7 +49,8 @@ machine require_true(
 machine seed_kind(
     domains: @mutable [u8]
 ) -> |re|::ExtentKind
-    requires domains.length >= 16u64 {
+    requires domains.length >= 16u64
+{
     domains[0] = 69u8; // 'E'
     domains[4] = 82u8; // 'R'
     domains[8] = 71u8; // 'G'
@@ -65,7 +68,8 @@ public machine test_region_extent_place_and_replay_with_gaps(
     bufs: @mutable RegionExtentTestBufs
 )
     satisfies RegionExtentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let kind: |re|::ExtentKind = seed_kind(@mutable bufs.domains[..]);
     // 20-byte extent with leading gap [0..2), region0 [2..8), middle gap [8..12), region1 [12..16), trailing gap [16..20).
     bufs.bytes[0] = 0xCCu8;
@@ -204,7 +208,8 @@ public machine test_region_extent_fail_closed_refusals(
     bufs: @mutable RegionExtentTestBufs
 )
     satisfies RegionExtentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let kind: |re|::ExtentKind = seed_kind(@mutable bufs.domains[..]);
     let bad_kind: |re|::ExtentKind = |re|::ExtentKind {
         kind_id: 99u8,

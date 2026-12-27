@@ -22,10 +22,10 @@ public data InstructionHazardSummary [copy] {
 public machine unrostered_reach(
     summary: InstructionHazardSummary
 ) -> u8 {
-    transition summary.is_private_spill_or_boundary_store {
+    let outcome: u8 = match summary.is_private_spill_or_boundary_store {
         true -> REACH_PRIVATE,
         _ -> {
-            transition summary.is_call_or_barrier || summary.is_control_flow_terminator {
+            match summary.is_call_or_barrier || summary.is_control_flow_terminator {
                 true -> REACH_UNACCOUNTED,
                 _ ->
                     match summary.memory_effect {
@@ -36,5 +36,6 @@ public machine unrostered_reach(
                     }
             }
         }
-    }
+    };
+    outcome
 }

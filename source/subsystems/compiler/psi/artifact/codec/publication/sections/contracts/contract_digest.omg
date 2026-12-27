@@ -49,17 +49,19 @@ machine publish_empty_frame(
     ) -> bool8
         requires first <= |scalar|::MAX_BLOCKS && count <= |scalar|::MAX_BLOCKS - first
         requires offset <= count
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
             true -> true,
             false -> {
                 let row: |scalar|::ScalarBlock = input.blocks.rows[first + offset];
-                transition {
+                match {
                     !operations(input, parameters, row.first_op, row.op_count, 0) -> false,
                     _ -> frame_blocks(input, parameters, first, count, offset + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // The empty list only covers local effects. A projected store can
@@ -70,7 +72,7 @@ machine publish_empty_frame(
         parameters: @[|canon|::PublishedStructuralParam]
     ) -> bool8 {
         let tag: u8 = operation.op_tag;
-        match {
+        let outcome: bool8 = match {
             tag == |sop_enc|::OP_TRAPPING_INTEGER || tag == |sop_enc|::OP_BOUNDARY_CALL || tag == |sop_enc|::OP_ESTABLISH_BYTE_SEQUENCE_LITERAL -> true,
             // The descriptor analysis cannot derive a precise frame for
             // IEEE operations. Omit the claim in both the digest and wire.
@@ -87,7 +89,8 @@ machine publish_empty_frame(
             tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_VACANT || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_REPLACE || tag == |storage_ops|::OP_STORE_STRUCTURAL_FIELD_STREAMING || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE || tag == |sop_enc|::OP_STRUCTURAL_SCALAR_FIELD_STORE_RANGED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED || tag == |sop_enc|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
                 writable(parameters, operation.id_a, 0),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine writable(
@@ -96,17 +99,19 @@ machine publish_empty_frame(
         index: u64
     ) -> bool8
         requires index <= parameters.length
-        terminates by parameters.length - index {
-        transition index < parameters.length {
+        terminates by parameters.length - index
+    {
+        let outcome: bool8 = match index < parameters.length {
             false -> false,
             true -> {
                 let param: |canon|::PublishedStructuralParam = parameters[index];
-                transition (destination == 0 || param.place_id == destination) && (param.access == |decl_tags|::ACCESS_MUTABLE_BORROW || param.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
+                match (destination == 0 || param.place_id == destination) && (param.access == |decl_tags|::ACCESS_MUTABLE_BORROW || param.access == |decl_tags|::ACCESS_WRITE_ONLY_BORROW) {
                     true -> true,
                     false -> writable(parameters, destination, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine operations(
@@ -117,19 +122,21 @@ machine publish_empty_frame(
         offset: u64
     ) -> bool8
         requires offset <= count
-        terminates by count - offset {
-        transition {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match {
             first > |canon|::CANONICAL_MAX_OPS || count > |canon|::CANONICAL_MAX_OPS - first -> false,
             offset == count -> true,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[first + offset];
-                transition {
+                match {
                     operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && (operation.constant >= input.struct_op_count || operation.constant >= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS || opaque_write_frame(input.struct_ops[operation.constant], parameters)) ->
                         false,
                     _ -> operations(input, parameters, first, count, offset + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -141,7 +148,8 @@ machine compute_contract_digest(
     index: u64,
     path: @[u8]
 ) -> [u8; 32]
-    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    requires index < |canon|::CANONICAL_MAX_MACHINES
+{
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     let base: [u8; 32] = match |identity_table|::declaration(input, spec) {
         |identity_table|::Declaration::Helper { .. } -> {
@@ -157,7 +165,7 @@ machine compute_contract_digest(
         },
         _ -> scalar_contract_digest(input, scratch, index)
     };
-    transition |machine_decl|::is_zero_digest(@base) {
+    let outcome: [u8; 32] = match |machine_decl|::is_zero_digest(@base) {
         true -> base,
         false -> {
             mutable enc: |digest|::DomainDigestEncoder;
@@ -174,14 +182,15 @@ machine compute_contract_digest(
             );
             committed.digest
         }
-    }
+    };
+    outcome
 }
 
 machine operand(
     id: u64,
     literal: i128
 ) -> |comparison|::IntegerTerm {
-    match id == 0 {
+    transition id == 0 {
         true -> |comparison|::IntegerTerm::Literal { value: literal },
         false -> |comparison|::IntegerTerm::Value { id: id }
     }
@@ -193,8 +202,9 @@ machine commit_clauses(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         first >= props.length -> false,
         _ -> {
@@ -211,7 +221,7 @@ machine commit_clauses(
                 left: operand(prop.left_value_id, prop.left_literal),
                 right: operand(prop.right_value_id, prop.right_literal)
             };
-            transition (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
+            match (prop.relation_tag == |evidence|::SCALAR_PROP_MATH_LESS_OR_EQUAL && prop.left_literal > 0i128 && prop.left_literal <= (18446744073709551615u64 as i128)
                     && prop.right_literal >= 0i128 && prop.right_literal <= (18446744073709551615u64 as i128) && |comparison|::hash_embedded_sum_for_commitment(
                     enc,
                     prop.carrier.width,
@@ -226,7 +236,8 @@ machine commit_clauses(
                 true -> commit_clauses(enc, props, first + 1, count - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match declaration_contract_commitment in the Rust declaration producer.
@@ -238,7 +249,8 @@ machine scalar_contract_digest(
     scratch: @|canon|::CanonicalPublishScratch,
     index: u64
 ) -> [u8; 32]
-    requires index < |canon|::CANONICAL_MAX_MACHINES {
+    requires index < |canon|::CANONICAL_MAX_MACHINES
+{
     let spec: |canon|::PublishedMachineSpec = input.machines[index];
     let promises: |canon|::ScalarPromises = spec.promises;
     mutable enc: |digest|::DomainDigestEncoder;
@@ -278,8 +290,12 @@ machine scalar_contract_digest(
     // Rust hashes the requirement count followed by the ordered premises and
     // guarantees. There is no second length prefix for the guarantees.
     |digest|::dde_len(@mutable enc, spec.contract_require_count as u64);
-    transition typed && commit_clauses(@mutable enc, @input.contract_requires[..], spec.first_contract_require as u64, spec.contract_require_count as u64)
-            && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
+    let outcome: [u8; 32] = match typed && commit_clauses(
+            @mutable enc,
+            @input.contract_requires[..],
+            spec.first_contract_require as u64,
+            spec.contract_require_count as u64
+        ) && commit_clauses(@mutable enc, @input.contract_ensures[..], spec.first_contract_ensure as u64, spec.contract_ensure_count as u64) {
         true -> {
             let has_trap: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_TRAP) != 0u8;
             let has_abort: bool8 = (promises.crash_mask & |scalar|::CRASH_MASK_ABORT) != 0u8;
@@ -342,7 +358,8 @@ machine scalar_contract_digest(
             |canon|::clear_digest(@mutable invalid, 0);
             invalid
         }
-    }
+    };
+    outcome
 
     // declaration_contract_commitment hashes only nonempty rows, by sorted
     // portable identity. The entries tuple starts with a Rust str discriminator.
@@ -355,7 +372,7 @@ machine scalar_contract_digest(
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8 {
         mutable ids: [u32; |canon|::CANONICAL_MAX_SERVICES];
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> true,
             count > |canon|::CANONICAL_MAX_SERVICES || !|publication_lists|::collect_sorted_machine_service_idents(input, scratch, first, count, @mutable ids[..]) ->
                 false,
@@ -370,7 +387,8 @@ machine scalar_contract_digest(
                 |digest|::dde_len(enc, count);
                 commit_service_idents(scratch, @ids[..], count, 0, enc)
             }
-        }
+        };
+        outcome
     }
 
     machine commit_service_idents(
@@ -381,12 +399,14 @@ machine scalar_contract_digest(
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8
         requires index <= count, count <= ids.length
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
             index == count -> true,
             commit_identity(scratch, ids[index], enc) -> commit_service_idents(scratch, ids, count, index + 1u64, enc),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine commit_formals(
@@ -396,20 +416,22 @@ machine scalar_contract_digest(
         remaining: u64,
         enc: @mutable |digest|::DomainDigestEncoder
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             at >= |canon|::CANONICAL_MAX_PARAMS -> false,
             _ -> {
                 |digest|::dde_bool(enc, input.params[at].is_mutable);
                 |digest|::dde_bool(enc, false); // not a const binder
                 |digest|::dde_u64(enc, 0); // BindingRelevance::Relevant
-                transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                match commit_identity(scratch, scratch.param_type_idx[at], enc) {
                     true -> commit_formals(input, scratch, at + 1, remaining - 1, enc),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine commit_mixed_formals(
@@ -428,18 +450,19 @@ machine scalar_contract_digest(
         requires spec.first_param <= |canon|::CANONICAL_MAX_PARAMS, spec.param_count <= |canon|::CANONICAL_MAX_PARAMS - spec.first_param
         requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
         requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-        terminates by order_count - order_off {
-        transition order_off == order_count {
+        terminates by order_count - order_off
+    {
+        let outcome: bool8 = match order_off == order_count {
             true -> scalar_off == spec.param_count && struct_off == (spec.structural_param_count as u64),
             false -> {
                 let kind: u8 = input.machine_param_order[order_first + order_off];
-                transition {
+                match {
                     kind == |contract|::PARAM_KIND_SCALAR && scalar_off < spec.param_count -> {
                         let at: u64 = spec.first_param + scalar_off;
                         |digest|::dde_bool(enc, input.params[at].is_mutable);
                         |digest|::dde_bool(enc, false);
                         |digest|::dde_u64(enc, 0);
-                        transition commit_identity(scratch, scratch.param_type_idx[at], enc) {
+                        match commit_identity(scratch, scratch.param_type_idx[at], enc) {
                             true -> commit_mixed_formals(input, scratch, spec, order_first, order_count, order_off + 1u64, scalar_off + 1u64, struct_off, enc),
                             false -> false
                         }
@@ -447,19 +470,19 @@ machine scalar_contract_digest(
                     kind == |contract|::PARAM_KIND_STRUCTURAL -> {
                         let sp_first: u64 = spec.first_structural_param as u64;
                         let sp_cnt: u64 = spec.structural_param_count as u64;
-                        transition struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
+                        match struct_off < sp_cnt && sp_first <= input.structural_param_count && sp_cnt <= input.structural_param_count - sp_first
                                 && sp_first <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS && struct_off < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS - sp_first {
                             false -> false,
                             true -> {
                                 let sp: |canon|::PublishedStructuralParam = input.structural_params[sp_first + struct_off];
                                 let tslot: u64 = |machine_graph|::find_structural_type_slot_top(input, sp.structural_type, 0u64);
-                                transition tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+                                match tslot < input.structural_type_count && tslot < |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
                                     false -> false,
                                     true -> {
                                         |digest|::dde_bool(enc, sp.is_mutable);
                                         |digest|::dde_bool(enc, false);
                                         |digest|::dde_u64(enc, 0);
-                                        transition commit_identity(scratch, scratch.structural_type_id_idx[tslot], enc) {
+                                        match commit_identity(scratch, scratch.structural_type_id_idx[tslot], enc) {
                                             true ->
                                                 commit_mixed_formals(
                                                     input,
@@ -482,7 +505,8 @@ machine scalar_contract_digest(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -492,7 +516,7 @@ machine commit_identity(
     enc: @mutable |digest|::DomainDigestEncoder
 ) -> bool8 {
     let slot: |prefix|::IdentitySlot = |publication_lists|::identity_slot(scratch, id);
-    transition slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
+    let outcome: bool8 = match slot.start < slot.end && slot.end <= |canon|::CANONICAL_MAX_ID_TEXT {
         true -> {
             // Rust Hash for str terminates UTF-8 with 0xff.
             |digest|::dde_raw(enc, @scratch.identity_text[slot.start..slot.end]);
@@ -500,5 +524,6 @@ machine commit_identity(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }

@@ -25,12 +25,13 @@ machine validate_param_order_counts(
 ) -> bool8
     requires offset <= count, first <= input.machine_param_order_count, count <= input.machine_param_order_count - first
     requires input.machine_param_order_count <= |canon|::CANONICAL_MAX_MACHINE_PARAM_ORDER
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> scalars == expected_scalars && structs == expected_structs,
         false -> {
             let key: u8 = input.machine_param_order[first + offset];
-            transition {
+            match {
                 key == |contract|::PARAM_KIND_SCALAR && scalars < |canon|::CANONICAL_MAX_PARAMS ->
                     validate_param_order_counts(input, first, count, offset + 1u64, scalars + 1u64, structs, expected_scalars, expected_structs),
                 key == |contract|::PARAM_KIND_STRUCTURAL && structs < |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS ->
@@ -38,7 +39,8 @@ machine validate_param_order_counts(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_struct_param_place(
@@ -50,7 +52,8 @@ machine has_dup_struct_param_place(
 ) -> bool8
     requires offset <= limit, first <= input.structural_param_count, limit <= input.structural_param_count - first
     requires input.structural_param_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PARAMS
-    terminates by limit - offset {
+    terminates by limit - offset
+{
     transition {
         offset == limit -> false,
         input.structural_params[first + offset].place_id == place_id -> true,
@@ -70,8 +73,9 @@ machine validate_structural_param_slice(
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
     requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let sp: |canon|::PublishedStructuralParam = input.structural_params[first + offset];
@@ -90,12 +94,13 @@ machine validate_structural_param_slice(
                 && |decl_tags|::decode_multiplicity_tag(sp.multiplicity).status == |decl_err|::CODEC_OK && |decl_tags|::decode_structural_access_tag(sp.access).status == |decl_err|::CODEC_OK
                 && qf <= input.struct_id_count && qc <= input.struct_id_count - qf && |operation_checks|::validate_sorted_domain_ids(input, qf, qc, 0u64, 0u64)
                 && |operand_paths|::materialize_path_quals(input, pqf, pqc, @mutable pqs[..]);
-            transition ok {
+            match ok {
                 true -> validate_structural_param_slice(input, first, count, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_struct_place(
@@ -107,7 +112,8 @@ machine has_dup_struct_place(
 ) -> bool8
     requires offset <= limit, first <= input.structural_place_count, limit <= input.structural_place_count - first
     requires input.structural_place_count <= |canon|::CANONICAL_MAX_STRUCTURAL_PLACES
-    terminates by limit - offset {
+    terminates by limit - offset
+{
     transition {
         offset == limit -> false,
         input.structural_places[first + offset].place_id == place_id -> true,
@@ -130,8 +136,9 @@ machine validate_structural_places_slice(
     blocks.count - spec.first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let pl: |canon|::PublishedStructuralPlace = input.structural_places[first + offset];
@@ -147,7 +154,7 @@ machine validate_structural_places_slice(
                     key.id_a != 0u64 && |machine_graph|::find_machine_block_by_id_top(input, spec.first_block, spec.block_count, key.id_a, 0u64) < spec.block_count,
                 _ -> false
             };
-            transition pl.place_id != 0u64 && offset <= input.structural_place_count - first && !has_dup_struct_place(input, first, offset, pl.place_id, 0u64)
+            match pl.place_id != 0u64 && offset <= input.structural_place_count - first && !has_dup_struct_place(input, first, offset, pl.place_id, 0u64)
                     && kind_ok {
                 true -> {
                     let next: u64 = match key.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL {
@@ -159,7 +166,8 @@ machine validate_structural_places_slice(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_cleanup_actions_slice(
@@ -173,8 +181,9 @@ machine validate_cleanup_actions_slice(
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let act: |canon|::PublishedCleanupAction = input.cleanup_actions[first + offset];
@@ -212,12 +221,13 @@ machine validate_cleanup_actions_slice(
                     ),
                 _ -> false
             };
-            transition ok {
+            match ok {
                 true -> validate_cleanup_actions_slice(input, first, count, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_case_succs_slice(
@@ -239,8 +249,9 @@ machine validate_case_succs_slice(
     blocks.count - spec.first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let cs: |canon|::PublishedCaseSucc = input.case_succs[first + offset];
@@ -264,12 +275,13 @@ machine validate_case_succs_slice(
                 sac,
                 @mutable sargs[..]
             ) && cf <= input.cleanup_action_count && cc <= input.cleanup_action_count - cf && validate_cleanup_actions_slice(input, cf, cc, 0u64);
-            transition ok {
+            match ok {
                 true -> validate_case_succs_slice(input, spec, first, count, offset + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_block_ext_slot(
@@ -281,7 +293,8 @@ machine has_dup_block_ext_slot(
 ) -> bool8
     requires offset <= limit, first <= input.block_ext_count, limit <= input.block_ext_count - first
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    terminates by limit - offset {
+    terminates by limit - offset
+{
     transition {
         offset == limit -> false,
         input.block_exts[first + offset].block_slot == block_slot -> true,
@@ -312,8 +325,9 @@ machine validate_block_exts_slice(
     blocks.count - spec.first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let ext: |canon|::PublishedBlockExt = input.block_exts[first + offset];
@@ -321,7 +335,7 @@ machine validate_block_exts_slice(
             let spf: u64 = ext.first_struct_param as u64;
             let spc: u64 = ext.struct_param_count as u64;
             let slot_owned: bool8 = bslot >= spec.first_block && bslot - spec.first_block < spec.block_count && bslot < |scalar|::MAX_BLOCKS;
-            transition slot_owned && offset <= input.block_ext_count - first && !has_dup_block_ext_slot(input, first, offset, ext.block_slot, 0u64)
+            match slot_owned && offset <= input.block_ext_count - first && !has_dup_block_ext_slot(input, first, offset, ext.block_slot, 0u64)
                     && spf <= input.structural_param_count && spc <= input.structural_param_count - spf {
                 false -> false,
                 true -> {
@@ -396,14 +410,15 @@ machine validate_block_exts_slice(
                                 && cc <= input.cleanup_action_count - cf && validate_cleanup_actions_slice(input, cf, cc, 0u64),
                         _ -> false
                     };
-                    transition params_ok && term_ok {
+                    match params_ok && term_ok {
                         true -> validate_block_exts_slice(input, spec, first, count, offset + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_structural(
@@ -431,8 +446,9 @@ machine validate_blocks_structural(
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
     requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    terminates by spec.block_count - index {
-    transition index == spec.block_count {
+    terminates by spec.block_count - index
+{
+    let outcome: bool8 = match index == spec.block_count {
         true -> true,
         false -> {
             let bslot: u64 = spec.first_block + index;
@@ -456,7 +472,7 @@ machine validate_blocks_structural(
             };
             let fop: u64 = row.first_op;
             let nop: u64 = row.op_count;
-            transition res_return_ok && fop <= input.op_count && nop <= input.op_count - fop && (nop == 0u64 || |operation_checks|::validate_ops_in_block(
+            match res_return_ok && fop <= input.op_count && nop <= input.op_count - fop && (nop == 0u64 || |operation_checks|::validate_ops_in_block(
                     input,
                     scratch,
                     m_idx,
@@ -468,7 +484,8 @@ machine validate_blocks_structural(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_machine_structural_spec(
@@ -499,7 +516,8 @@ machine validate_machine_structural_spec(
     requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
     requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
+    requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
+{
     let pof: u64 = spec.first_param_order as u64;
     let poc: u64 = spec.param_order_count as u64;
     let plf: u64 = spec.first_structural_place as u64;
@@ -508,8 +526,9 @@ machine validate_machine_structural_spec(
     let spc: u64 = spec.structural_param_count as u64;
     let bef: u64 = spec.first_block_ext as u64;
     let bec: u64 = spec.block_ext_count as u64;
-    transition pof <= input.machine_param_order_count && poc <= input.machine_param_order_count - pof && plf <= input.structural_place_count && plc <= input.structural_place_count - plf
-            && spf <= input.structural_param_count && spc <= input.structural_param_count - spf && bef <= input.block_ext_count && bec <= input.block_ext_count - bef {
+    let outcome: bool8 = match pof <= input.machine_param_order_count && poc <= input.machine_param_order_count - pof && plf <= input.structural_place_count
+            && plc <= input.structural_place_count - plf && spf <= input.structural_param_count && spc <= input.structural_param_count - spf && bef <= input.block_ext_count
+            && bec <= input.block_ext_count - bef {
         false -> false,
         true -> {
             let order_ok: bool8 = match poc == 0u64 && spc == 0u64 {
@@ -519,7 +538,8 @@ machine validate_machine_structural_spec(
             order_ok && validate_structural_param_slice(input, spf, spc, 0u64) && validate_structural_places_slice(input, spec, plf, plc, 0u64, 0)
                 && validate_block_exts_slice(input, spec, bef, bec, 0u64) && validate_blocks_structural(input, scratch, m_idx, spec, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Start at every normal return. When a value is a block parameter,
@@ -534,7 +554,7 @@ machine prove_unsigned_return_paths(
 ) -> bool8 {
     // The general contract checker already validated the carrier and result
     // operand. This walk also handles jumps forwarding a block parameter.
-    transition {
+    let outcome: bool8 = match {
         spec.block_ext_count != 0 || prop.carrier.signed || prop.carrier.width == 0 || prop.carrier.width > 64 -> false,
         prop.left_value_id != 0 && prop.right_value_id != 0 -> false,
         targets.length == 0 || spec.first_block > input.blocks.rows.length || spec.block_count > input.blocks.rows.length - spec.first_block -> false,
@@ -542,7 +562,8 @@ machine prove_unsigned_return_paths(
             targets[0] = 0;
             prove(input, spec, prop, targets, 0, 1)
         }
-    }
+    };
+    outcome
 
     machine prove(
         input: @|canon|::CanonicalPublishInput,
@@ -556,18 +577,20 @@ machine prove_unsigned_return_paths(
         requires spec.first_block <= input.
         blocks.rows.length, spec.block_count <= input.
         blocks.rows.length - spec.first_block
-        terminates by targets.length - current {
-        transition current == count {
+        terminates by targets.length - current
+    {
+        let outcome: bool8 = match current == count {
             true -> true,
             false -> {
                 let target: u64 = targets[current];
                 let next: u64 = incoming(input, spec, prop, target, targets, count, 0, false);
-                transition {
+                match {
                     next < count || next > targets.length -> false,
                     _ -> prove(input, spec, prop, targets, current + 1, next)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine incoming(
@@ -584,8 +607,9 @@ machine prove_unsigned_return_paths(
         blocks.rows.length, spec.block_count <= input.
         blocks.rows.length - spec.first_block
         requires index <= spec.block_count, count <= targets.length
-        terminates by spec.block_count - index {
-        transition {
+        terminates by spec.block_count - index
+    {
+        let outcome: u64 = match {
             index == spec.block_count && found -> count,
             index == spec.block_count -> 0,
             _ -> {
@@ -611,11 +635,11 @@ machine prove_unsigned_return_paths(
                     |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
                     _ -> false
                 };
-                transition {
+                match {
                     !required -> incoming(input, spec, prop, target, targets, count, index + 1, found),
                     value == 0 || value == spec.result.id -> 0,
                     row.param_count == 1 && row.first_param < input.blocks.param_count && row.first_param < input.blocks.params.length && input.blocks.params[row.first_param].id == value -> {
-                        transition row.id != 0 && row.id != spec.entry_block && count < targets.length && |scalar|::same_type(
+                        match row.id != 0 && row.id != spec.entry_block && count < targets.length && |scalar|::same_type(
                                 input.blocks.params[row.first_param].scalar_type,
                                 spec.result.scalar_type
                             ) {
@@ -631,7 +655,8 @@ machine prove_unsigned_return_paths(
                     _ -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine literal(
@@ -641,13 +666,14 @@ machine prove_unsigned_return_paths(
         value: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = row.first_op +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[slot];
-                transition {
+                match {
                     operation.result.id != value -> literal(input, prop, row, value, remaining - 1),
                     operation.kind != |scalar|::INTEGER_CONSTANT || operation.constant_high != 0 || operation.obligation != 0 -> false,
                     !|scalar|::same_type(operation.result.scalar_type, prop.carrier) -> false,
@@ -669,7 +695,8 @@ machine prove_unsigned_return_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine upper_fits(
@@ -677,7 +704,7 @@ machine prove_unsigned_return_paths(
         limit: u64,
         strict: bool8
     ) -> bool8 {
-        match candidate == limit {
+        transition candidate == limit {
             true -> !strict,
             false -> candidate < limit
         }
@@ -692,13 +719,14 @@ machine prove_unsigned_return_paths(
         remaining: u64,
         width: u16
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = row.first_op +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[slot];
-                transition {
+                match {
                     operation.result.id != value -> const_upper_fits(input, limit, strict, row, value, remaining - 1, width),
                     operation.kind != |scalar|::INTEGER_CONSTANT || operation.constant_high != 0 || operation.obligation != 0 -> false,
                     !|scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(width)) -> false,
@@ -706,7 +734,8 @@ machine prove_unsigned_return_paths(
                     _ -> upper_fits(operation.constant, limit, strict)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Proves an unconditional unsigned upper bound (result <= limit or result < limit)
@@ -720,13 +749,14 @@ machine prove_unsigned_return_paths(
         remaining: u64,
         expected_width: u16
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = row.first_op +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= input.op_count || slot >= input.ops.length -> false,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[slot];
-                transition {
+                match {
                     operation.result.id != value -> proved_unsigned_upper(input, limit, strict, row, value, remaining - 1, expected_width),
                     operation.result.scalar_type.signed || operation.result.scalar_type.width == 0 || operation.result.scalar_type.width > 64 -> false,
                     expected_width != 0 && !|scalar|::same_type(operation.result.scalar_type, |scalar|::unsigned_type(expected_width)) -> false,
@@ -748,7 +778,7 @@ machine prove_unsigned_return_paths(
                         proved_unsigned_upper(input, limit, strict, row, operation.left, remaining - 1, 0),
                     operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && operation.constant < input.struct_op_count && operation.constant < input.struct_ops.length -> {
                         let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
-                        transition sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST && sop.id_a != 0 && sop.id_b != 0 {
+                        match sop.op_tag == |sop_enc|::OP_INTEGER_EXACT_CAST && sop.id_a != 0 && sop.id_b != 0 {
                             true -> proved_unsigned_upper(input, limit, strict, row, sop.id_a, remaining - 1, 0),
                             false -> false
                         }
@@ -756,6 +786,7 @@ machine prove_unsigned_return_paths(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

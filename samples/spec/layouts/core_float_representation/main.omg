@@ -8,10 +8,10 @@ machine main()
     let observed: u32 = |float|::to_bits(presented);
     let difference: u32 = observed - 0xFF80_0123u32;
     let quieted: u32 = |float|::to_bits(|float|::quiet::<f32>(presented));
-    transition difference == 0u32 && |float|::is_signaling_nan::<f32>(presented) && quieted == 0xFFC0_0123u32 {
+    match difference == 0u32 && |float|::is_signaling_nan::<f32>(presented) && quieted == 0xFFC0_0123u32 {
         true -> done(),
         _ -> wrong()
-    }
+    };
 
     machine done() {
     }

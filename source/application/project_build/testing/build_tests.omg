@@ -55,7 +55,8 @@ public machine execute<'a>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     report.count = 0;
     let start: u64 = pages.files[0].source.start;
     let byte_length: u64 = pages.files[0].source.len;
@@ -108,12 +109,13 @@ machine allocate_and_run<'a>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<StreamBuffers>(1u64) {
+    crashes? Abort
+{
+    let outcome: |test_entries|::GroupRunResult = match |vm_pages|::allocate_zeroed::<StreamBuffers>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<StreamBuffers> = move owned;
-            transition |decode|::allocate() {
+            match |decode|::allocate() {
                 |decode|::Allocation::Failed -> {
                     |vm_pages|::release_plain::<StreamBuffers>(move storage);
                     |test_entries|::GroupRunResult::DiscoveryFailed
@@ -157,7 +159,8 @@ machine allocate_and_run<'a>(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_roster<'a>(
@@ -184,8 +187,9 @@ machine run_roster<'a>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |roster|::next(roster, cursor) {
+    crashes? Abort
+{
+    let outcome: |test_entries|::GroupRunResult = match |roster|::next(roster, cursor) {
         |roster|::Step::Invalid -> |test_entries|::GroupRunResult::DiscoveryFailed,
         |roster|::Step::Done { totals, last_failure } ->
             |test_entries|::GroupRunResult::Completed {
@@ -195,7 +199,7 @@ machine run_roster<'a>(
             },
         |roster|::Step::Test { requirement, symbol, adapter, engines as plan, after } -> {
             let group_index: u64 = after.registration;
-            transition {
+            match {
                 slots.length == 0 || group_index >= execution.dependencies.groups.rows.length -> |test_entries|::GroupRunResult::DiscoveryFailed,
                 _ -> {
                     let verdict: |outcomes|::Verdict = match !plan.psi && !plan.native {
@@ -227,7 +231,7 @@ machine run_roster<'a>(
                                 scratch
                             )
                     };
-                    transition |outcomes|::append(report, after.registration, symbol, verdict) {
+                    match |outcomes|::append(report, after.registration, symbol, verdict) {
                         false -> |test_entries|::GroupRunResult::DiscoveryFailed,
                         true ->
                             blocks? run_roster(
@@ -254,7 +258,8 @@ machine run_roster<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_psi_capture(
@@ -272,13 +277,14 @@ machine run_psi_capture(
 ) -> |results|::Psi
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |storage|::create_interpreter_state() {
+    crashes? Trap
+{
+    let outcome: |results|::Psi = match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> |results|::Psi::Disabled,
         |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
             mutable vm: |storage|::InterpreterState = move live_vm;
             mutable host_slot: |private_fs_host|::PrivateFsHostSlot = |private_fs_host|::create_slot();
-            transition |private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, target, private_filesystem) {
+            match |private_fs_host|::prepare_slot(@mutable host_slot, @mutable vm, target, private_filesystem) {
                 false -> {
                     |storage|::set_private_fs_active(@mutable vm, false);
                     |private_fs_host|::release_slot(move host_slot);
@@ -286,7 +292,7 @@ machine run_psi_capture(
                     |results|::Psi::Disabled
                 },
                 true -> {
-                    transition |storage|::create_catalog_buffers() {
+                    match |storage|::create_catalog_buffers() {
                         |storage|::CatalogBuffersOutcome::Failed -> {
                             |storage|::set_private_fs_active(@mutable vm, false);
                             |private_fs_host|::release_slot(move host_slot);
@@ -321,7 +327,8 @@ machine run_psi_capture(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_native_admission(
@@ -331,8 +338,9 @@ machine inspect_native_admission(
     execution: @mutable |activation|::InterpreterWorkspace,
     scratch: @mutable |decode|::Storage
 ) -> |native_admission|::Result
-    reaches |vm|::OsPageMemory {
-    transition |storage|::create_catalog_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |native_admission|::Result = match |storage|::create_catalog_buffers() {
         |storage|::CatalogBuffersOutcome::Failed -> |native_admission|::Result::Invalid,
         |storage|::CatalogBuffersOutcome::Ok { buffers as owned_cat } -> {
             mutable catalog_bufs: |storage|::CatalogBuffers = move owned_cat;
@@ -349,7 +357,8 @@ machine inspect_native_admission(
             |storage|::release_catalog_buffers(move catalog_bufs);
             inspected
         }
-    }
+    };
+    outcome
 }
 
 machine run_native_with_stdin(
@@ -367,20 +376,22 @@ machine run_native_with_stdin(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let stdin_view: |group_streams|::View = |group_streams|::lookup_stdin(groups_streams, registration);
-    transition stdin_view {
+    let outcome: |results|::Native = match stdin_view {
         |group_streams|::View::Invalid -> |results|::Native::Incomplete,
         |group_streams|::View::Omitted -> blocks? |native_test|::run_with_stdin(directory, target, published, emission, artifact_buf, "", stdout, stderr),
         |group_streams|::View::Present { start, length } -> {
             let bytes: @[u8] = |group_streams|::bytes_slice(groups_streams);
-            transition start <= bytes.length && length <= bytes.length - start {
+            match start <= bytes.length && length <= bytes.length - start {
                 false -> |results|::Native::Incomplete,
                 true ->
                     blocks? |native_test|::run_with_stdin(directory, target, published, emission, artifact_buf, @bytes[start..start + length], stdout, stderr)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_single_entry<'a>(
@@ -413,7 +424,8 @@ machine run_single_entry<'a>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let published: |frontend|::ApplicationPublication = |registered_sources|::publish(
         input,
         source,
@@ -427,10 +439,8 @@ machine run_single_entry<'a>(
         @mutable emission.publication,
         artifact_buf
     );
-    transition !published.ok || published.written == 0 || published.written > artifact_buf.length || published.entry_machine_id == 0 || !|decode|::prepare(
-            scratch,
-            @artifact_buf[..published.written]
-        ) {
+    let outcome: |outcomes|::Verdict = match !published.ok || published.written == 0 || published.written > artifact_buf.length || published.entry_machine_id == 0
+            || !|decode|::prepare(scratch, @artifact_buf[..published.written]) {
         true -> |outcomes|::Verdict::Failed { reason: |diagnostic|::Failure::PsiFailed },
         false -> {
             let host: u8 = |hosted|::HostTarget::profile();
@@ -511,5 +521,6 @@ machine run_single_entry<'a>(
             );
             |outcomes|::for_build(failure, plan, compare, native)
         }
-    }
+    };
+    outcome
 }

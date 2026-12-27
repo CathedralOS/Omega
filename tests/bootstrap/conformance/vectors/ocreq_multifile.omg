@@ -65,10 +65,19 @@ public machine append_ocreq_multifile_cases(
         transition group_index >= OCREQ_MULTIFILE_GROUP_COUNT {
             true -> |case_table|::OcreqCaseListStepOutcome::Ok { list: move current },
             false ->
-                match append_ocreq_multifile_group(move current, group_index) {
+                append_range_advance(move current, group_index)
+        }
+
+        machine append_range_advance(current: |case_table|::OcreqCaseList, group_index: u64) -> |case_table|::OcreqCaseListStepOutcome
+        requires group_index <= OCREQ_MULTIFILE_GROUP_COUNT
+        terminates by OCREQ_MULTIFILE_GROUP_COUNT - group_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires group_index < OCREQ_MULTIFILE_GROUP_COUNT { let selected_branch: |case_table|::OcreqCaseListStepOutcome = append_ocreq_multifile_group(move current, group_index);
+            transition selected_branch {
                     |case_table|::OcreqCaseListStepOutcome::Failed { list as kept } -> |case_table|::OcreqCaseListStepOutcome::Failed { list: move kept },
                     |case_table|::OcreqCaseListStepOutcome::Ok { list as next_list } -> append_range(move next_list, group_index + 1u64)
-                }
-        }
+                } }
     }
 }

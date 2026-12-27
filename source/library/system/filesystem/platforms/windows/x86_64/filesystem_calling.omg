@@ -6,7 +6,7 @@ public WindowsFilesystemTransferCalling satisfies |abi|::CallingPolicy {
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
         let accepted: bool8 = |transfer|::windows_filesystem_transfer_signature(@signature);
-        transition accepted {
+        let result_plan: |abi|::BoundaryPlanResult = match accepted {
             true -> |abi|::BoundaryPlanResult::Accepted { plan: |transfer|::windows_filesystem_transfer_entry() },
             _ ->
                 |abi|::BoundaryPlanResult::Rejected {
@@ -14,6 +14,7 @@ public WindowsFilesystemTransferCalling satisfies |abi|::CallingPolicy {
                         reason: "expected handle, whole byte view, count reference and overlapped" as + |abi|::Utf8
                     }
                 }
-        }
+        };
+        result_plan
     }
 }

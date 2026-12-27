@@ -27,7 +27,8 @@ HeldAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(
             @schema,
             |layout|::Issuance::Only {
@@ -43,7 +44,8 @@ CheckedOutAccess satisfies |layout|::AccessPolicy {
     machine plan(
         schema: |reflect|::TypeSchema
     ) -> |layout|::AccessPlan
-        reaches none {
+        reaches none
+    {
         mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Only { routes: [|reflect|::callable(commit_range)] });
         |access|::allow_writers(@mutable plan, schema, []);
         plan
@@ -118,14 +120,16 @@ boundary trait NativePages {
 
 public machine page_size(
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     NativePages::page_size()
 }
 
 public machine reserve(
     byte_count: u64
 ) -> ReserveResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let unit: u64 = page_size();
     let length: u64 = match unit > 0 && byte_count > 0 {
         true -> {
@@ -137,31 +141,37 @@ public machine reserve(
         },
         false -> 0
     };
-    transition byte_count > 0 && length > 0 {
-        true -> {
-            let base: u64 = NativePages::reserve(length);
-            match {
-                base == 0 -> ReserveResult::Failed,
-                base <= 18446744073709551615u64 - length ->
-                    ReserveResult::Ok {
-                        reservation: Reservation {
-                            region: Range { base: base, length: length } as + Range::Held
-                        }
-                    },
-                _ -> {
-                    _ = NativePages::release(base, length);
-                    ReserveResult::Failed
+    let base: u64 = match byte_count > 0 && length > 0 {
+        true -> NativePages::reserve(length),
+        false -> 0
+    };
+    transition {
+        base == 0 -> ReserveResult::Failed,
+        base <= 18446744073709551615u64 - length ->
+            ReserveResult::Ok {
+                reservation: Reservation {
+                    region: Range { base: base, length: length } as + Range::Held
                 }
-            }
-        },
-        false -> ReserveResult::Failed
+            },
+        _ -> release_invalid_range(base, length)
+    }
+
+    machine release_invalid_range(
+        base: u64,
+        length: u64
+    ) -> ReserveResult
+        reaches |vm|::OsPageMemory
+    {
+        _ = NativePages::release(base, length);
+        ReserveResult::Failed
     }
 }
 
 public machine commit(
     reservation: Reservation
 ) -> CommitResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let length: u64 = reservation.region.length;
     commit_range(reservation, 0, length)
 }
@@ -173,7 +183,8 @@ public machine commit_range(
     offset: u64,
     length: u64
 ) -> CommitResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let origin: u64 = reservation.region.base;
     let capacity: u64 = reservation.region.length;
     let unit: u64 = page_size();
@@ -181,10 +192,10 @@ public machine commit_range(
         true -> origin + offset,
         false -> 0
     };
-    transition unit > 0 && offset % unit == 0 && length > 0 && length % unit == 0 && offset < capacity && length <= capacity - offset && base != 0
-            && base <= 18446744073709551615u64 - length && NativePages::writable(base, length) {
+    let outcome: CommitResult = match unit > 0 && offset % unit == 0 && length > 0 && length % unit == 0 && offset < capacity && length <= capacity - offset
+            && base != 0 && base <= 18446744073709551615u64 - length && NativePages::writable(base, length) {
         true -> {
-            transition |vm|::grant_unknown_mapping(base as address, length) {
+            match |vm|::grant_unknown_mapping(base as address, length) {
                 |backing|::BackingOutcome::Acquired { mapping } -> {
                     let { region } = move reservation;
                     let _old_region: Range in Range::Held = region;
@@ -219,7 +230,8 @@ public machine commit_range(
             }
         },
         false -> CommitResult::Failed { reservation: move reservation }
-    }
+    };
+    move outcome
 }
 
 // A failed OS transition gives back only a reservation, never a writable
@@ -228,8 +240,9 @@ public machine retire(
     pages: Writable,
     protection: Protection
 ) -> RetireResult
-    reaches |vm|::OsPageMemory {
-    transition pages.receipt.base == (pages.storage.base as u64) && pages.receipt.length == pages.storage.length {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: RetireResult = match pages.receipt.base == (pages.storage.base as u64) && pages.receipt.length == pages.storage.length {
         true -> {
             let { receipt, storage } = move pages;
             let raw: |vm|::RawMapping = |vm|::discard_mapping(move storage);
@@ -245,13 +258,15 @@ public machine retire(
             }
         },
         false -> RetireResult::Mismatch { pages: move pages }
-    }
+    };
+    move outcome
 }
 
 public machine release(
     reservation: Reservation
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { region } = move reservation;
     NativePages::release(region.base, region.length)
 }
@@ -263,23 +278,24 @@ public machine whole_pages(
     length: u64,
     unit: u64
 ) -> Range {
-    transition unit == 0 || unit > length || base > 18446744073709551615u64 - length {
+    let outcome: Range = match unit == 0 || unit > length || base > 18446744073709551615u64 - length {
         true -> Range { base: 0, length: 0 },
         false -> {
             let skip: u64 = (unit - base % unit) % unit;
-            transition skip >= length || base > 18446744073709551615u64 - skip {
+            match skip >= length || base > 18446744073709551615u64 - skip {
                 true -> Range { base: 0, length: 0 },
                 false -> {
                     let bytes: u64 = length - skip;
                     let tail: u64 = bytes % unit;
-                    transition tail >= bytes {
+                    match tail >= bytes {
                         true -> Range { base: 0, length: 0 },
                         false -> Range { base: base + skip, length: bytes - tail }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -289,7 +305,8 @@ public machine whole_pages(
 
 public data PageBuffer<T> [linear]
     requires embed(self.stride) == embed(size_of::<T>()), embed(self.live_bytes) == embed(self.count) * embed(self.stride), embed(self.base) % embed(align_of::<T>()) == 0, |region|::no_wrap(self.base, self.byte_length), embed(self.live_bytes) + embed(self.tail_length) == embed(self.byte_length), self.tail_length == 0
-        || embed(self.tail_base) == embed(self.base) + embed(self.live_bytes) {
+        || embed(self.tail_base) == embed(self.base) + embed(self.live_bytes)
+{
     base: address;
     count: u64;
     stride: u64;
@@ -319,7 +336,8 @@ machine lemma_no_wrap_lt(
 )
     requires |region|::no_wrap(base, large), small < large
     ensures embed(base) + embed(small) < address::Bound
-    reaches none {
+    reaches none
+{
 }
 
 data CheckedProduct {
@@ -334,7 +352,8 @@ machine lemma_mul_pred(
 )
     requires embed(next_remaining) + 1 == embed(remaining)
     ensures embed(remaining) * embed(step) == embed(next_remaining) * embed(step) + embed(step)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_twice_left(
@@ -344,7 +363,8 @@ machine lemma_mul_twice_left(
 )
     requires embed(remaining) == embed(half) + embed(half)
     ensures embed(remaining) * embed(step) == embed(half) * embed(step) + embed(half) * embed(step)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_twice_right(
@@ -354,7 +374,15 @@ machine lemma_mul_twice_right(
 )
     requires embed(doubled) == embed(step) + embed(step)
     ensures embed(half) * embed(doubled) == embed(half) * embed(step) + embed(half) * embed(step)
-    reaches none {
+    reaches none
+{
+}
+
+data ProductStep [copy] {
+    ok: bool8;
+    remaining: u64;
+    step: u64;
+    accumulator: u64;
 }
 
 machine checked_mul_accum(
@@ -367,35 +395,81 @@ machine checked_mul_accum(
     reaches none
     requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
     ensures !result.ok || embed(result.total) == embed(count) * embed(stride)
-    terminates by remaining {
-    transition remaining == 0u64 {
-        true -> CheckedProduct { ok: true, total: accumulator },
-        false -> {
-            let half: u64 = remaining / 2u64;
-            transition remaining == half + half {
-                true -> {
-                    transition step > 18446744073709551615u64 - step {
-                        true -> CheckedProduct { ok: false, total: 0u64 },
-                        false -> {
-                            let doubled: u64 = step + step;
-                            lemma_mul_twice_left(remaining, half, step);
-                            lemma_mul_twice_right(half, step, doubled);
-                            checked_mul_accum(count, stride, half, doubled, accumulator)
-                        }
-                    }
-                },
-                false -> {
-                    transition step > 18446744073709551615u64 - accumulator {
-                        true -> CheckedProduct { ok: false, total: 0u64 },
-                        false -> {
-                            let next_accumulator: u64 = accumulator + step;
-                            let next_remaining: u64 = remaining - 1u64;
-                            lemma_mul_pred(remaining, next_remaining, step);
-                            checked_mul_accum(count, stride, next_remaining, step, next_accumulator)
-                        }
-                    }
-                }
-            }
+    terminates by remaining
+{
+    let next: ProductStep = product_step(count, stride, remaining, step, accumulator);
+    transition {
+        remaining == 0u64 -> CheckedProduct { ok: true, total: accumulator },
+        next.ok == false -> CheckedProduct { ok: false, total: 0u64 },
+        _ -> checked_mul_accum(count, stride, next.remaining, next.step, next.accumulator)
+    }
+}
+
+machine product_step(
+    count: u64,
+    stride: u64,
+    remaining: u64,
+    step: u64,
+    accumulator: u64
+) -> ProductStep
+    reaches none
+    requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
+    ensures !result.ok
+        || result.remaining < remaining, !result.ok
+        || embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
+{
+    let half: u64 = remaining / 2u64;
+    transition {
+        remaining == 0u64 -> ProductStep { ok: false, remaining: 0u64, step: 0u64, accumulator: 0u64 },
+        remaining == half + half && half < remaining && step <= 18446744073709551615u64 - step -> double_step(count, stride, remaining, step, accumulator, half),
+        remaining != half + half && step <= 18446744073709551615u64 - accumulator -> add_step(count, stride, remaining, step, accumulator),
+        _ -> ProductStep { ok: false, remaining: 0u64, step: 0u64, accumulator: 0u64 }
+    }
+
+    machine double_step(
+        count: u64,
+        stride: u64,
+        remaining: u64,
+        step: u64,
+        accumulator: u64,
+        half: u64
+    ) -> ProductStep
+        reaches none
+        requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
+        ensures result.remaining < remaining, embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
+        requires remaining > 0u64, half < remaining, embed(remaining) == embed(half) + embed(half), step <= 18446744073709551615u64 - step
+    {
+        let doubled: u64 = step + step;
+        lemma_mul_twice_left(remaining, half, step);
+        lemma_mul_twice_right(half, step, doubled);
+        ProductStep {
+            ok: true,
+            remaining: half,
+            step: doubled,
+            accumulator: accumulator
+        }
+    }
+
+    machine add_step(
+        count: u64,
+        stride: u64,
+        remaining: u64,
+        step: u64,
+        accumulator: u64
+    ) -> ProductStep
+        reaches none
+        requires embed(accumulator) + embed(remaining) * embed(step) == embed(count) * embed(stride)
+        ensures result.remaining < remaining, embed(result.accumulator) + embed(result.remaining) * embed(result.step) == embed(count) * embed(stride)
+        requires remaining > 0u64, step <= 18446744073709551615u64 - accumulator
+    {
+        let next_accumulator: u64 = accumulator + step;
+        let next_remaining: u64 = remaining - 1u64;
+        lemma_mul_pred(remaining, next_remaining, step);
+        ProductStep {
+            ok: true,
+            remaining: next_remaining,
+            step: step,
+            accumulator: next_accumulator
         }
     }
 }
@@ -406,39 +480,62 @@ machine checked_mul_accum(
 public machine allocate_zeroed<T>(
     needed: u64
 ) -> ZeroedAllocation<T>
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let stride: u64 = size_of::<T>();
     let align: u64 = align_of::<T>();
     transition stride == 0u64 || align == 0u64 || needed == 0u64 {
         true -> ZeroedAllocation::<T>::Failed,
-        false -> {
-            let product: CheckedProduct = checked_mul_accum(needed, stride, needed, stride, 0u64);
-            transition product.ok {
-                false -> ZeroedAllocation::<T>::Failed,
-                true -> {
-                    let total: u64 = product.total;
-                    let rounded: u64 = |vm|::page_round_up_4k(total);
-                    transition total == 0u64 || rounded < total {
-                        true -> ZeroedAllocation::<T>::Failed,
-                        false -> {
-                            transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-                                |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<T>::Failed,
-                                |vm|::VirtualMemoryResult::Ok { mapping } -> {
-                                    transition mapping.length < total || (mapping.base as u64) % align != 0u64 {
-                                        true -> {
-                                            |vm|::deallocate_zeroed(move mapping);
-                                            ZeroedAllocation::<T>::Failed
-                                        },
-                                        false -> adopt_from_mapping::<T>(move mapping, needed, stride, total)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        false -> allocate_elements::<T>(needed, stride, align)
     }
+}
+
+machine allocate_elements<T>(
+    needed: u64,
+    stride: u64,
+    align: u64
+) -> ZeroedAllocation<T>
+    requires stride == size_of::<T>(), align == align_of::<T>(), align > 0
+    reaches |vm|::OsPageMemory
+{
+    let product: CheckedProduct = checked_mul_accum(needed, stride, needed, stride, 0u64);
+    let total: u64 = product.total;
+    let rounded: u64 = match product.ok {
+        true -> |vm|::page_round_up_4k(total),
+        false -> 0u64
+    };
+    transition product.ok && total > 0u64 && rounded >= total {
+        true -> allocate_mapping::<T>(needed, stride, align, total, rounded),
+        false -> ZeroedAllocation::<T>::Failed
+    }
+}
+
+machine allocate_mapping<T>(
+    needed: u64,
+    stride: u64,
+    align: u64,
+    total: u64,
+    rounded: u64
+) -> ZeroedAllocation<T>
+    requires stride == size_of::<T>(), align == align_of::<T>(), align > 0
+    requires embed(total) == embed(needed) * embed(stride)
+    reaches |vm|::OsPageMemory
+{
+    let result: |vm|::VirtualMemoryResult = |vm|::VirtualMemoryHost::try_allocate(rounded);
+    transition result {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<T>::Failed,
+        |vm|::VirtualMemoryResult::Ok { mapping } if mapping.length < total || (mapping.base as u64) % align != 0u64 -> reject_mapping::<T>(move mapping),
+        |vm|::VirtualMemoryResult::Ok { mapping } -> adopt_from_mapping::<T>(move mapping, needed, stride, total)
+    }
+}
+
+machine reject_mapping<T>(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+) -> ZeroedAllocation<T>
+    reaches |vm|::OsPageMemory
+{
+    |vm|::deallocate_zeroed(move mapping);
+    ZeroedAllocation::<T>::Failed
 }
 
 // Constructs a zero-capacity `PageBuffer<T>` without any OS virtual-memory
@@ -447,32 +544,42 @@ public machine allocate_zeroed<T>(
 public machine allocate_empty_zeroed<T>(
 ) -> ZeroedAllocation<T>
     reaches |vm|::OsPageMemory
-    ensures result in ZeroedAllocation::Failed || result.storage.count == 0u64 {
+    ensures result in ZeroedAllocation::Failed || result.storage.count == 0u64
+{
     let stride: u64 = size_of::<T>();
     let align: u64 = align_of::<T>();
-    transition stride == 0u64 || align == 0u64 {
+    let base: address = align as address;
+    transition stride == 0u64 || align == 0u64 || base == 0 || (base as u64) % align != 0u64 {
         true -> ZeroedAllocation::<T>::Failed,
-        false -> {
-            let base: address = align as address;
-            transition base == 0 || (base as u64) % align != 0u64 {
-                true -> ZeroedAllocation::<T>::Failed,
-                false -> {
-                    transition |vm|::grant_zeroed_mapping(base, 0u64) {
-                        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<T>::Failed,
-                        |vm|::VirtualMemoryResult::Ok { mapping } -> {
-                            transition (mapping.base as u64) % align != 0u64 {
-                                true -> {
-                                    _ = |vm|::discard_mapping(|vm|::forget_zeroed(move mapping));
-                                    ZeroedAllocation::<T>::Failed
-                                },
-                                false -> adopt_from_mapping::<T>(move mapping, 0u64, stride, 0u64)
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        false -> empty_mapping::<T>(base)
     }
+}
+
+machine empty_mapping<T>(
+    base: address
+) -> ZeroedAllocation<T>
+    requires base != 0
+    reaches |vm|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed || result.storage.count == 0u64
+{
+    let stride: u64 = size_of::<T>();
+    let align: u64 = align_of::<T>();
+    let result: |vm|::VirtualMemoryResult = |vm|::grant_zeroed_mapping(base, 0u64);
+    transition result {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<T>::Failed,
+        |vm|::VirtualMemoryResult::Ok { mapping } if align == 0u64 || (mapping.base as u64) % align != 0u64 -> reject_empty_mapping::<T>(move mapping),
+        |vm|::VirtualMemoryResult::Ok { mapping } -> adopt_from_mapping::<T>(move mapping, 0u64, stride, 0u64)
+    }
+}
+
+machine reject_empty_mapping<T>(
+    mapping: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, |vm|::OsPageTicket>
+) -> ZeroedAllocation<T>
+    reaches |vm|::OsPageMemory
+    ensures result in ZeroedAllocation::Failed
+{
+    _ = |vm|::discard_mapping(|vm|::forget_zeroed(move mapping));
+    ZeroedAllocation::<T>::Failed
 }
 
 machine adopt_from_mapping<T>(
@@ -483,7 +590,8 @@ machine adopt_from_mapping<T>(
 ) -> ZeroedAllocation<T>
     reaches none
     requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
-    ensures result in ZeroedAllocation::Failed || result.storage.count == needed {
+    ensures result in ZeroedAllocation::Failed || result.storage.count == needed
+{
     let { base, length, region as r, ticket } = move mapping;
     let elem_stride: u64 = stride;
     let elem_count: u64 = needed;
@@ -521,9 +629,10 @@ machine adopt_from_mapping<T>(
 public machine allocate_bytes(
     byte_count: u64
 ) -> ZeroedAllocation<u8>
-    reaches |vm|::OsPageMemory {
-    transition |vm|::VirtualMemoryHost::try_allocate(byte_count) {
-        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<u8>::Failed,
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ZeroedAllocation<u8> = match |vm|::VirtualMemoryHost::try_allocate(byte_count) {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedAllocation::<u8>::Failed {},
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
             let { base, length, region as r, ticket } = move mapping;
             let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, base, 0u64> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, length, base, 0u64>(move r);
@@ -545,7 +654,8 @@ public machine allocate_bytes(
                 }
             }
         }
-    }
+    };
+    move outcome
 }
 
 // Zero-initializes `needed` elements of plain zero-valid `T` inside an
@@ -555,25 +665,27 @@ public machine zero_initialize_mapping<T>(
     storage: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>,
     needed: u64
 ) -> UnknownInitOutcome<T>
-    reaches none {
+    reaches none
+{
     let stride: u64 = size_of::<T>();
     let align: u64 = align_of::<T>();
-    transition stride == 0u64 || align == 0u64 || needed == 0u64 {
+    let outcome: UnknownInitOutcome<T> = match stride == 0u64 || align == 0u64 || needed == 0u64 {
         true -> UnknownInitOutcome::<T>::Rejected { storage: move storage },
         false -> {
             let product: CheckedProduct = checked_mul_accum(needed, stride, needed, stride, 0u64);
-            transition product.ok {
+            match product.ok {
                 false -> UnknownInitOutcome::<T>::Rejected { storage: move storage },
                 true -> {
                     let total: u64 = product.total;
-                    transition total == 0u64 || storage.length < total || (storage.base as u64) % align != 0u64 {
+                    match total == 0u64 || storage.length < total || (storage.base as u64) % align != 0u64 {
                         true -> UnknownInitOutcome::<T>::Rejected { storage: move storage },
                         false -> init_checked::<T>(move storage, needed, stride, total)
                     }
                 }
             }
         }
-    }
+    };
+    move outcome
 }
 
 machine init_checked<T>(
@@ -583,7 +695,8 @@ machine init_checked<T>(
     total: u64
 ) -> UnknownInitOutcome<T>
     reaches none
-    requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0 {
+    requires embed(stride) == embed(size_of::<T>()), embed(total) == embed(needed) * embed(stride), embed(total) <= embed(mapping.length), embed(mapping.base) % embed(align_of::<T>()) == 0
+{
     let { base, length, region as r, ticket } = move mapping;
     let elem_stride: u64 = stride;
     let elem_count: u64 = needed;
@@ -623,7 +736,8 @@ public machine as_slice<'view, T>(
     buffer: @'view PageBuffer<T>
 ) -> @'view [T]
     reaches none
-    ensures result.length == buffer.count {
+    ensures result.length == buffer.count
+{
     let base: address = buffer.base;
     let count: u64 = buffer.count;
     let stride: u64 = buffer.stride;
@@ -634,7 +748,8 @@ public machine as_mut_slice<'view, T>(
     buffer: @'view mutable PageBuffer<T>
 ) -> @'view mutable [T]
     reaches none
-    ensures result.length == buffer.count {
+    ensures result.length == buffer.count
+{
     let base: address = buffer.base;
     let count: u64 = buffer.count;
     let stride: u64 = buffer.stride;
@@ -647,7 +762,8 @@ public machine into_backing_plain<T>(
     buffer: PageBuffer<T>
 ) -> |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket>
     reaches none
-    ensures result.base == buffer.base, result.length == buffer.byte_length {
+    ensures result.base == buffer.base, result.length == buffer.byte_length
+{
     let {
         base,
         count,
@@ -678,12 +794,13 @@ public machine into_backing_plain<T>(
 public machine release_plain<T>(
     buffer: PageBuffer<T>
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let backing: |backing|::AcquiredRegion<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, |vm|::OsPageTicket> = into_backing_plain::<T>(move buffer);
-    transition backing.length == 0u64 {
+    match backing.length == 0u64 {
         true -> {
             _ = |vm|::discard_mapping(move backing);
         },
         false -> |vm|::VirtualMemoryHost::deallocate(move backing)
-    }
+    };
 }

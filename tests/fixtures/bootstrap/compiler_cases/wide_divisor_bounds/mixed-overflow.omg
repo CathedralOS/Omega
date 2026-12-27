@@ -3,5 +3,5 @@ machine calculate(value: u64) -> u64 {
 }
 
 machine main() -> u8 {
-    transition calculate(18446744073709551615) == 18446744073709551615 { true -> 42, _ -> 0 }
+    let outcome: u8 = match calculate(18446744073709551615) == 18446744073709551615 { true -> 42, _ -> 0 }; outcome
 }

@@ -23,16 +23,16 @@ public machine record_machine(
     roots: @mutable |planner|::EntryDeclarations
 ) {
     let slot: u64 = declaration.path.start.arena_index as u64;
-    transition {
+    match {
         !is_free_machine(declaration) -> {},
         slot == 0 || slot > members.length -> {
             roots.malformed = true;
         },
         _ -> {
             let name: |ids|::Identifier = members[slot - 1];
-            transition {
+            match {
                 matches_name(source, @tables.expressions.path_text, name, "build") -> {
-                    transition {
+                    match {
                         roots.free_build_machine_count != 0 -> {
                             roots.free_build_machine_count = 2;
                         },
@@ -58,7 +58,7 @@ public machine record_machine(
                 _ -> {}
             }
         }
-    }
+    };
 }
 
 public machine record_data(
@@ -80,17 +80,18 @@ machine matches_name(
     let end: u64 = name.source_span.span.end as u64;
     let owned_start: u64 = name.owned_start as u64;
     let owned_len: u64 = name.owned_len as u64;
-    transition {
+    let outcome: bool8 = match {
         name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start <= end && end <= source.length -> |target_prof|::bytes_eq(@source[start..end], expected),
         name.kind == |ids|::IDENT_KIND_OWNED && arena.owned_len <= arena.owned_bytes.length && owned_start <= arena.owned_len && owned_len <= arena.owned_len - owned_start -> {
             let owned_end: u64 = owned_start + owned_len;
-            transition owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
+            match owned_start <= owned_end && owned_end <= arena.owned_bytes.length {
                 true -> |target_prof|::bytes_eq(@arena.owned_bytes[owned_start..owned_end], expected),
                 false -> false
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // This is a capture hint only. The checked receiver must still choose a
@@ -107,21 +108,21 @@ public machine successor_literal(
     generation: u32,
     slot: u64
 ) -> SuccessorLiteral {
-    transition {
+    let outcome: SuccessorLiteral = match {
         generation == 0 || slot >= expressions.count || slot >= expressions.nodes.length -> SuccessorLiteral::Absent,
         _ ->
             match |values|::expr_nodes_get(expressions, slot) {
                 |values|::ExpressionNode::StructLiteral { slot as lit_slot } if (lit_slot as u64) < expressions.struct_literals.length -> {
                     let value: |values|::TableStructLiteral = |values|::expr_struct_literals_get(expressions, lit_slot as u64);
                     let first: u64 = value.fields.start.arena_index as u64;
-                    transition {
+                    match {
                         value.fields.count != 1 || value.fields.start.generation != generation || first == 0 || first > expressions.fields.length || first > expressions.field_count as u64 ->
                             SuccessorLiteral::Absent,
                         !matches_name(source, @expressions.path_text, value.constructor_name, "BuildProduct::InterpretedBuild") -> SuccessorLiteral::Absent,
                         _ -> {
                             let field: |values|::TableStructLiteralField = |values|::expr_fields_get(expressions, first - 1);
                             let id: u64 = field.value.arena_index as u64;
-                            transition {
+                            match {
                                 field.qualifier.kind != |ids|::IDENT_KIND_MISSING || !matches_name(source, @expressions.path_text, field.name, "entry") ->
                                     SuccessorLiteral::Absent,
                                 field.value.generation != generation || id == 0 || id > expressions.count || id > expressions.nodes.length ->
@@ -131,7 +132,7 @@ public machine successor_literal(
                                         |values|::ExpressionNode::String { byte_start, byte_end } -> {
                                             let start: u64 = byte_start as u64;
                                             let end: u64 = byte_end as u64;
-                                            transition start < end && end <= decoded.length && |declarations|::build_entry_is_valid(@decoded[start..end]) {
+                                            match start < end && end <= decoded.length && |declarations|::build_entry_is_valid(@decoded[start..end]) {
                                                 true -> SuccessorLiteral::Present { start: start, end: end },
                                                 false -> SuccessorLiteral::Absent
                                             }
@@ -144,5 +145,6 @@ public machine successor_literal(
                 },
                 _ -> SuccessorLiteral::Absent
             }
-    }
+    };
+    outcome
 }

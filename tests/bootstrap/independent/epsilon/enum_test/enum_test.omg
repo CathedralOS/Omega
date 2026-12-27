@@ -106,10 +106,11 @@ public machine build_byte_class_output(
     crashes? Abort {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    match |byte_buffer|::buffer_reserve_total(move active, payload.length *| 12u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_reserve_total(move active, payload.length *| 12u64) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as reserved } -> append_rows(payload, 0u64, move reserved)
-    }
+    };
+    outcome
 
     machine append_rows(
         payload: @[u8],
@@ -122,14 +123,22 @@ public machine build_byte_class_output(
         crashes? Abort {
         transition byte_index >= payload.length {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false -> {
+            false -> append_rows_advance(payload, byte_index, move output)
+        }
+
+        machine append_rows_advance(payload: @[u8], byte_index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_index < payload.length {
                 let row: [u8; 12] = byte_class_output_for_byte(payload[byte_index]);
-                match |byte_buffer|::buffer_push_slice(move output, @row[..]) {
+                let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, @row[..]);
+                transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buf } -> append_rows(payload, byte_index + 1u64, move next_buf)
                 }
             }
-        }
     }
 }
 
@@ -142,10 +151,11 @@ public machine build_wrong_base_source(
     crashes? Abort {
     let call_pattern: @[u8] = "omega_digit_in_base(value, selected)";
     let replacement: @[u8] = "omega_digit_in_base(value, value)";
-    transition |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_count(source, call_pattern) == 1u64 {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> |byte_buffer|::buffer_replace_single(source, call_pattern, replacement, move output)
-    }
+    };
+    outcome
 }
 
 public machine byte_class_wrong_base_case(
@@ -156,7 +166,7 @@ public machine byte_class_wrong_base_case(
     crashes? Trap
     crashes? Abort {
     let call_pattern: @[u8] = "omega_digit_in_base(value, selected)";
-    transition |byte_buffer|::bytes_count(case_source, call_pattern) == 1u64 {
+    let outcome: WrongBaseResult = match |byte_buffer|::bytes_count(case_source, call_pattern) == 1u64 {
         false -> WrongBaseResult { ok: false, offset: 0u64, source: move output },
         true ->
             match |byte_buffer|::bytes_find_from(case_source, call_pattern, 0u64) {
@@ -167,7 +177,8 @@ public machine byte_class_wrong_base_case(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready } -> WrongBaseResult { ok: true, offset: offset, source: move ready }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine byte_class_common_source(
@@ -181,7 +192,7 @@ public machine byte_class_common_source(
     crashes? Abort {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    match |byte_buffer|::buffer_open(16384u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(16384u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move active },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as decl_init } ->
             match blocks? |controls_mod|::read_joined_file(repo_root, "bootstrap/omega/compiler/representations.epsilon", move decl_init) {
@@ -195,7 +206,8 @@ public machine byte_class_common_source(
                     built
                 }
             }
-    }
+    };
+    outcome
 
     machine append_parts(
         repo_root: @[u8],
@@ -210,7 +222,7 @@ public machine byte_class_common_source(
         let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buf.run);
         let decl_length: u64 = |byte_buffer|::min_u64(decl_buf.length, decl_raw.length);
         let decl_slice: @[u8] = @decl_raw[0..decl_length];
-        transition |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::FindOutcome::Found { offset as start_offset } ->
                 match start_offset <= decl_slice.length {
@@ -225,7 +237,8 @@ public machine byte_class_common_source(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_and_join_all(
@@ -239,7 +252,7 @@ public machine byte_class_common_source(
         crashes? Trap
         crashes? Abort {
         let console: @[u8] = "boundary trait Console {\n    machine exit_process(return_code: i32) -> never;\n    machine write_byte(value: i32);\n    machine read_byte() -> i32;\n    machine write_line(text: @[u8]);\n}\ndata Main { console: Console; }\n";
-        match |byte_buffer|::buffer_open(16384u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(16384u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
                 match blocks? |controls_mod|::read_joined_file(repo_root, "bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon", move lex_init) {
@@ -289,7 +302,8 @@ public machine byte_class_common_source(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -302,7 +316,7 @@ public machine byte_class_case(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? byte_class_common_source(repo_root, move output) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match blocks? byte_class_common_source(repo_root, move output) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as common_buf } ->
             match |byte_buffer|::buffer_open(4096u64) {
@@ -322,7 +336,8 @@ public machine byte_class_case(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine parent_dir_slice(
@@ -344,14 +359,21 @@ machine parent_dir_slice(
         reaches none {
         transition end_offset == 0u64 {
             true -> 0u64,
-            false -> {
+            false -> trim_trailing_seps_advance(bytes, end_offset)
+        }
+
+        machine trim_trailing_seps_advance(bytes: @[u8], end_offset: u64) -> u64
+        requires end_offset <= bytes.length
+        ensures result <= bytes.length
+        terminates by end_offset
+        reaches none
+            requires end_offset > 0u64 {
                 let last: u8 = bytes[end_offset - 1u64];
-                match last == 47u8 || last == 92u8 {
+                transition last == 47u8 || last == 92u8 {
                     true -> trim_trailing_seps(bytes, end_offset - 1u64),
                     false -> end_offset
                 }
             }
-        }
     }
 
     machine find_last_sep(
@@ -364,14 +386,21 @@ machine parent_dir_slice(
         reaches none {
         transition cursor == 0u64 {
             true -> 0u64,
-            false -> {
+            false -> find_last_sep_advance(bytes, cursor)
+        }
+
+        machine find_last_sep_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        ensures result <= bytes.length
+        terminates by cursor
+        reaches none
+            requires cursor > 0u64 {
                 let ch: u8 = bytes[cursor - 1u64];
-                match ch == 47u8 || ch == 92u8 {
+                transition ch == 47u8 || ch == 92u8 {
                     true -> cursor - 1u64,
                     false -> find_last_sep(bytes, cursor - 1u64)
                 }
             }
-        }
     }
 }
 
@@ -388,7 +417,7 @@ public machine run_enum_suite(
     crashes? Trap
     crashes? Abort {
     let dir_ok: bool8 = blocks? ensure_work_dir(work_dir);
-    transition dir_ok {
+    let outcome: bool8 = match dir_ok {
         false -> false,
         true -> {
             let _: bool8 = blocks? |controls_mod|::write_enum_state_json(work_dir, "running");
@@ -403,21 +432,23 @@ public machine run_enum_suite(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine ensure_work_dir(
         directory_path: @[u8]
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(directory_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(directory_path) {
             false -> false,
             true ->
                 match blocks? |fs|::Filesystem::create_dir_all(directory_path as + |paths|::Path) {
                     |fs|::UnitResult::Ok -> true,
                     |fs|::UnitResult::Error { .. } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine load_support_for_enum(
@@ -431,7 +462,7 @@ public machine run_enum_suite(
         crashes? Trap
         crashes? Abort {
         let parent: @[u8] = parent_dir_slice(work_dir);
-        transition parent.length > 0u64 {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match parent.length > 0u64 {
             false -> blocks? |composition_mod|::load_support(repo_root, move output),
             true ->
                 match |byte_buffer|::buffer_open(4096u64) {
@@ -457,7 +488,8 @@ public machine run_enum_suite(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine choose_support_load(
             exists: bool8,
@@ -491,7 +523,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sup_init } ->
                 match blocks? load_support_for_enum(repo_root, work_dir, move sup_init) {
@@ -516,7 +548,8 @@ public machine run_enum_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_evaluator_closure_and_exe(
@@ -534,7 +567,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as closure_init } ->
                 match blocks? |composition_mod|::load_evaluator_closure(repo_root, move closure_init) {
@@ -566,7 +599,8 @@ public machine run_enum_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine resolve_or_build_evaluator(
@@ -590,7 +624,7 @@ public machine run_enum_suite(
             false -> ""
         };
         let parent: @[u8] = parent_dir_slice(work_dir);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ev_init } ->
                 match build_evaluator_candidate_path(parent, exe_suffix, move ev_init) {
@@ -616,7 +650,8 @@ public machine run_enum_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
 
         machine dispatch_with_parent_ev(
             repo_root: @[u8],
@@ -666,7 +701,7 @@ public machine run_enum_suite(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_open(32u64) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(32u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as name_init } ->
                     match |byte_buffer|::buffer_push_slice(move name_init, "epsilon") {
@@ -689,7 +724,8 @@ public machine run_enum_suite(
                                 }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine build_local_evaluator_and_run(
@@ -708,7 +744,7 @@ public machine run_enum_suite(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_open(4096u64) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as ev_init } ->
                     match |byte_buffer|::join_path(work_dir, "enum-evaluator", move ev_init) {
@@ -748,7 +784,8 @@ public machine run_enum_suite(
                             ok
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -769,7 +806,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(16384u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(16384u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as lex_init } ->
                 match blocks? |controls_mod|::read_joined_file(repo_root, "bootstrap/omega/compiler/source-to-tokens/byte_classes.epsilon", move lex_init) {
@@ -839,7 +876,8 @@ public machine run_enum_suite(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_with_loaded_slices(
@@ -868,7 +906,7 @@ public machine run_enum_suite(
         let decl_raw: @[u8] = |pages|::as_slice::<u8>(@decl_buf.run);
         let decl_length: u64 = |byte_buffer|::min_u64(decl_buf.length, decl_raw.length);
         let decl_slice: @[u8] = @decl_raw[0..decl_length];
-        transition |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
+        let outcome: bool8 = match |byte_buffer|::bytes_find_from(decl_slice, "data OmegaNumericBase {", 0u64) {
             |byte_buffer|::FindOutcome::Missing -> false,
             |byte_buffer|::FindOutcome::Found { offset as start_offset } ->
                 match start_offset <= decl_slice.length {
@@ -926,7 +964,8 @@ public machine run_enum_suite(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_source_and_decode(
@@ -955,7 +994,7 @@ public machine run_enum_suite(
         let source: @[u8] = @src_raw[0..src_length];
         let wrote_src: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum.epsilon", source);
         let obs: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(compiler_exe, source);
-        transition wrote_src && obs.ok && obs.exit_code == 0u32 {
+        let outcome: bool8 = match wrote_src && obs.ok && obs.exit_code == 0u32 {
             false -> {
                 |process_mod|::release_process_result(move obs);
                 false
@@ -1006,7 +1045,8 @@ public machine run_enum_suite(
                 |byte_buffer|::buffer_close(move obs_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine link_target_and_build(
@@ -1031,7 +1071,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as drv_init } ->
                 match blocks? |controls_mod|::read_joined_file(repo_root, "tests/bootstrap/independent/epsilon/values/enum_driver.delta", move drv_init) {
@@ -1093,7 +1133,8 @@ public machine run_enum_suite(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_delta_receipt_and_run_all(
@@ -1119,7 +1160,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(target.length +| support.length +| 32u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(target.length +| support.length +| 32u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                 match |process_mod|::delta_request(target, support, 1u32, move req_init) {
@@ -1133,7 +1174,7 @@ public machine run_enum_suite(
                         let wrote_req: bool8 = blocks? |controls_mod|::write_work_file(work_dir, "enum-target.request", @req_raw[0..req_length]);
                         let d_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(delta_exe, @req_raw[0..req_length]);
                         |byte_buffer|::buffer_close(move req_buf);
-                        transition wrote_req && d_res.ok && d_res.exit_code == 0u32 {
+                        match wrote_req && d_res.ok && d_res.exit_code == 0u32 {
                             false -> {
                                 |process_mod|::release_process_result(move d_res);
                                 false
@@ -1178,7 +1219,8 @@ public machine run_enum_suite(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_gamma_and_execute_all(
@@ -1204,7 +1246,7 @@ public machine run_enum_suite(
         crashes? Trap
         crashes? Abort {
         let g_res: |process_mod|::ProcessResult = blocks? |controls_mod|::run_simple_process(gamma_exe, receipt);
-        transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+        let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
                 |process_mod|::release_process_result(move g_res);
                 false
@@ -1263,7 +1305,8 @@ public machine run_enum_suite(
                 |byte_buffer|::buffer_close(move bin_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine run_all_checks(
@@ -1291,7 +1334,7 @@ public machine run_enum_suite(
         crashes? Abort {
         mutable payload: [u8; 256];
         fill_bytes_256(@mutable payload[..], 0u64);
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as exp_init } ->
                 match build_byte_class_output(@payload[..], move exp_init) {
@@ -1338,7 +1381,8 @@ public machine run_enum_suite(
                         ref_ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_reference_and_edges(
@@ -1366,7 +1410,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as ref_src_init } ->
                 match blocks? byte_class_case(repo_root, move ref_src_init) {
@@ -1440,7 +1484,8 @@ public machine run_enum_suite(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_evaluator_frame(
@@ -1457,7 +1502,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(64u64 +| expected_tail.length) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(64u64 +| expected_tail.length) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as obs_init } ->
                 match blocks? |controls_mod|::run_evaluator_reference(work_dir, evaluator_exe, closure, source, payload, label, move obs_init) {
@@ -1478,7 +1523,8 @@ public machine run_enum_suite(
                         matched
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_edge_case(
@@ -1519,7 +1565,7 @@ public machine run_enum_suite(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(ref_source.length +| 64u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(ref_source.length +| 64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as wb_init } -> {
                 let wb_res: WrongBaseResult = byte_class_wrong_base_case(ref_source, move wb_init);
@@ -1544,7 +1590,8 @@ public machine run_enum_suite(
                 |byte_buffer|::buffer_close(move wb_buf);
                 check_ok
             }
-        }
+        };
+        outcome
     }
 
     machine verify_alpha_invalid_and_report(
@@ -1581,7 +1628,7 @@ public machine run_enum_suite(
             true -> blocks? |controls_mod|::check_unsupported_controls(work_dir, compiler_exe, evaluator_exe, closure, source)
         };
         let _: @[u8] = common;
-        transition unsupported_ok {
+        let outcome: bool8 = match unsupported_ok {
             false -> false,
             true -> {
                 let finished_ticks: u64 = blocks? |time_host|::TimeHost::monotonic_ticks();
@@ -1601,7 +1648,8 @@ public machine run_enum_suite(
                     elapsed_nanos / 1000000u64
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine fill_bytes_256(
@@ -1612,10 +1660,14 @@ public machine run_enum_suite(
         reaches none {
         transition byte_index >= 256u64 || byte_index >= target.length {
             true -> {},
-            false -> {
+            false -> fill_bytes_256_advance(target, byte_index)
+        }
+
+        machine fill_bytes_256_advance(target: @mutable [u8], byte_index: u64)
+        terminates?
+        reaches none {
                 target [byte_index] = byte_index as u8;
                 fill_bytes_256(target, byte_index + 1u64)
             }
-        }
     }
 }

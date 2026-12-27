@@ -74,7 +74,7 @@ public data Selection [copy] {
 machine selected(
     result_row: |selection|::Selection
 ) -> Selection {
-    match result_row {
+    transition result_row {
         |selection|::Selection::NotFound -> Selection::NotFound,
         |selection|::Selection::Ambiguous -> Selection::Ambiguous,
         |selection|::Selection::Found { machine_id, symbol } -> Selection::Found { machine_id: machine_id, symbol: symbol }
@@ -116,10 +116,11 @@ public machine extract_complexity(
     checked: @|driver|::CheckedSource,
     output: @mutable ExtractionWorkspace
 ) -> Extraction {
-    transition |complexity|::extract(checked, output) {
+    let outcome: Extraction = match |complexity|::extract(checked, output) {
         |complexity|::Extraction::Invalid -> Extraction::Invalid,
         |complexity|::Extraction::Capacity -> Extraction::Capacity,
         |complexity|::Extraction::Names -> Extraction::Names,
         |complexity|::Extraction::Ready { count } -> Extraction::Ready { count: count }
-    }
+    };
+    outcome
 }

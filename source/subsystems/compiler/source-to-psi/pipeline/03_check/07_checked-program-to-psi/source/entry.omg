@@ -27,7 +27,7 @@ public machine issue_entry_metadata(
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
     let saved_length: u64 = metadata.pool_len;
-    transition {
+    let outcome: bool8 = match {
         schema_req_count > schema_reqs.length || module_pool_len > module_pool.length -> false,
         owners_state > OWNERS_OK || (owners_state == OWNERS_ERR && owner_error.length == 0) -> false,
         owners_state == OWNERS_OK && owners_count > owners_rows.length -> false,
@@ -35,7 +35,7 @@ public machine issue_entry_metadata(
         saved_length > metadata.pool.length || metadata.calling_location_count > metadata.calling_locations.length -> false,
         _ -> {
             let requests: @[|selections|::SchemaRequestInfo] = @schema_reqs[..schema_req_count];
-            transition issue_rows(artifact, requests, module_pool_len, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, 0)
+            match issue_rows(artifact, requests, module_pool_len, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, 0)
                     && issue_calling_status(owners_state, owner_error, metadata) {
                 true -> {
                     |publication|::pub_canonicalize(metadata);
@@ -49,7 +49,8 @@ public machine issue_entry_metadata(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine issue_calling_status(
@@ -57,7 +58,7 @@ machine issue_calling_status(
     owner_error: @[u8],
     metadata: @mutable |publication|::PublishedEntryMetadata
 ) -> bool8 {
-    transition owners_state == OWNERS_OK {
+    let outcome: bool8 = match owners_state == OWNERS_OK {
         true -> true,
         false -> {
             let reason: @[u8] = match owners_state == OWNERS_NONE {
@@ -65,7 +66,7 @@ machine issue_calling_status(
                 false -> owner_error
             };
             let message: |provenance|::TextSpan = |publication|::pub_push_bytes(metadata, reason);
-            transition message.len == 0 {
+            match message.len == 0 {
                 true -> false,
                 false -> {
                     metadata.calling_custody_ok = false;
@@ -74,7 +75,8 @@ machine issue_calling_status(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine issue_rows(
@@ -90,8 +92,9 @@ machine issue_rows(
     index: u64
 ) -> bool8
     requires index <= requests.length
-    terminates by requests.length - index {
-    transition index < requests.length {
+    terminates by requests.length - index
+{
+    let outcome: bool8 = match index < requests.length {
         false -> true,
         true -> {
             let request: |selections|::SchemaRequestInfo = requests[index];
@@ -100,7 +103,7 @@ machine issue_rows(
             let start: u64 = request.identity_text.start as u64;
             let size: u64 = request.identity_text.len as u64;
             let present: bool8 = declaration != 0 && size != 0 && start <= pool_length && size <= pool_length - start;
-            transition {
+            match {
                 request.is_entry && !seen(previous, declaration, true, 0) && !issue_owner(artifact, owners_artifact, owners_rows, owners_count, owners_state, owner_error, declaration, present, true, metadata) ->
                     false,
                 owners_state == OWNERS_OK && request.is_calling_policy && !seen(previous, declaration, false, 0) && !issue_owner(artifact, owners_artifact, owners_rows, owners_count, owners_state, owner_error, declaration, present, false, metadata) ->
@@ -108,7 +111,8 @@ machine issue_rows(
                 _ -> issue_rows(artifact, requests, pool_length, owners_artifact, owners_rows, owners_count, owners_state, owner_error, metadata, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen(
@@ -118,8 +122,9 @@ machine seen(
     index: u64
 ) -> bool8
     requires index <= previous.length
-    terminates by previous.length - index {
-    transition index < previous.length {
+    terminates by previous.length - index
+{
+    let outcome: bool8 = match index < previous.length {
         false -> false,
         true -> {
             let request: |selections|::SchemaRequestInfo = previous[index];
@@ -127,12 +132,13 @@ machine seen(
                 true -> request.is_entry,
                 false -> request.is_calling_policy
             };
-            transition same_role && request.identity_index == declaration {
+            match same_role && request.identity_index == declaration {
                 true -> true,
                 false -> seen(previous, declaration, entry, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine issue_owner(

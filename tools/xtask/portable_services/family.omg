@@ -109,13 +109,14 @@ machine append_bytes_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_bytes(move target, slice) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move target, slice) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine append_byte_safe(
@@ -125,13 +126,14 @@ machine append_byte_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_byte(move target, byte_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move target, byte_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_safe(
@@ -141,13 +143,14 @@ machine append_u64_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_u64(move target, number_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move target, number_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> move grown,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_string_list_checked(
@@ -155,12 +158,13 @@ machine new_string_list_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Ok { list } -> move list,
         |dyn|::StringListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_u64_list_checked(
@@ -169,12 +173,13 @@ machine new_u64_list_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::u64_list_new(initial_capacity) {
+    let outcome: |dyn|::U64List = match |dyn|::u64_list_new(initial_capacity) {
         |dyn|::U64ListOutcome::Ok { list } -> move list,
         |dyn|::U64ListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_string_map_checked(
@@ -182,12 +187,13 @@ machine new_string_map_checked(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Ok { map } -> move map,
         |dyn|::StringMapOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_string_safe(
@@ -197,13 +203,14 @@ machine push_string_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_push(move list, text) {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move list, text) {
         |dyn|::StringListPushOutcome::Ok { list as updated } -> move updated,
         |dyn|::StringListPushOutcome::Failed { list as unchanged } -> {
             |dyn|::string_list_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_u64_safe(
@@ -213,13 +220,14 @@ machine push_u64_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::u64_list_push(move list, number_value) {
+    let outcome: |dyn|::U64List = match |dyn|::u64_list_push(move list, number_value) {
         |dyn|::U64ListPushOutcome::Ok { list as updated } -> move updated,
         |dyn|::U64ListPushOutcome::Failed { list as unchanged } -> {
             |dyn|::u64_list_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine insert_map_safe(
@@ -230,14 +238,15 @@ machine insert_map_safe(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, mapped_value) {
         |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
         |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
         |dyn|::MapInsertOutcome::Failed { map as unchanged } -> {
             |dyn|::string_map_release(move unchanged);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 public machine family_new(
@@ -314,14 +323,15 @@ machine skip_leading_whitespace(
     terminates by text.length - offset
     reaches none
     ensures result >= offset && result <= text.length {
-    transition offset < text.length {
+    let outcome: u64 = match offset < text.length {
         false -> offset,
         true ->
             match |byte_helpers|::is_ascii_whitespace(text[offset]) {
                 true -> skip_leading_whitespace(text, offset + 1),
                 false -> offset
             }
-    }
+    };
+    outcome
 }
 
 machine trim_end_whitespace<'a>(
@@ -339,14 +349,15 @@ machine trim_end_whitespace<'a>(
         terminates by remaining_count
         reaches none
         ensures result <= text.length {
-        transition remaining_count > 0 {
+        let outcome: u64 = match remaining_count > 0 {
             false -> 0,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[remaining_count - 1]) {
                     true -> scan_back(text, remaining_count - 1),
                     false -> remaining_count
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -361,7 +372,7 @@ public machine classify_line(
     };
     let line: @[u8] = @line_view[start_offset..line_view.length];
     let first: @[u8] = |facts_mod|::ident(line);
-    transition first.length == 0 {
+    let outcome: ClassifyResult = match first.length == 0 {
         true -> ClassifyResult { kind: TOP_LEVEL_NONE, name_start: 0, name_end: 0 },
         false -> {
             let after_first_ws: u64 = skip_leading_whitespace(line, first.length);
@@ -416,7 +427,8 @@ public machine classify_line(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_trait_path_end(
         text: @[u8],
@@ -426,14 +438,15 @@ public machine classify_line(
         terminates by text.length - offset
         reaches none
         ensures result >= offset && result <= text.length {
-        transition offset < text.length {
+        let outcome: u64 = match offset < text.length {
             false -> offset,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[offset]) || text[offset] == 123 {
                     true -> offset,
                     false -> scan_trait_path_end(text, offset + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_other_keyword(
@@ -446,7 +459,7 @@ public machine classify_line(
             "boundary"
         ) || |byte_helpers|::slice_equal(keyword, "domain") || |byte_helpers|::slice_equal(keyword, "trait") || |byte_helpers|::slice_equal(keyword, "enum")
             || |byte_helpers|::slice_equal(keyword, "const") || |byte_helpers|::slice_equal(keyword, "type");
-        match matched {
+        transition matched {
             true -> ClassifyResult { kind: TOP_LEVEL_OTHER, name_start: 0, name_end: 0 },
             false -> ClassifyResult { kind: TOP_LEVEL_NONE, name_start: 0, name_end: 0 }
         }
@@ -473,7 +486,7 @@ machine satisfied_member<'a>(
             @body[trimmed_start..body.length]
         }
     };
-    transition |byte_helpers|::starts_with(tail_slice, "satisfies") {
+    let outcome: @'a [u8] = match |byte_helpers|::starts_with(tail_slice, "satisfies") {
         false -> @body[0..0],
         true -> {
             let after_sat: u64 = skip_leading_whitespace(tail_slice, 9);
@@ -497,7 +510,8 @@ machine satisfied_member<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine generic_const_params(
@@ -518,14 +532,15 @@ machine generic_const_params(
         |byte_helpers|::FindOutcome::NotFound -> first_line.length
     };
     let before_args: @[u8] = @first_line[0..before_args_end];
-    transition |byte_helpers|::find_byte_from(before_args, 60, 0) {
+    let outcome: |dyn|::StringList = match |byte_helpers|::find_byte_from(before_args, 60, 0) {
         |byte_helpers|::FindOutcome::NotFound -> move out_params,
         |byte_helpers|::FindOutcome::Found { index as open_lt } ->
             match |byte_helpers|::find_byte_from(before_args, 62, open_lt + 1) {
                 |byte_helpers|::FindOutcome::NotFound -> move out_params,
                 |byte_helpers|::FindOutcome::Found { index as close_gt } -> collect_params(@before_args[(open_lt + 1)..close_gt], 0, move out_params)
             }
-    }
+    };
+    outcome
 
     machine collect_params(
         params_text: @[u8],
@@ -536,7 +551,7 @@ machine generic_const_params(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset <= params_text.length {
+        let outcome: |dyn|::StringList = match offset <= params_text.length {
             false -> move out_params,
             true -> {
                 let comma_position: u64 = match |byte_helpers|::find_byte_from(params_text, 44, offset) {
@@ -560,7 +575,8 @@ machine generic_const_params(
                     false -> move next_params
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -582,7 +598,7 @@ public machine is_translation(
         byte_value: u8
     ) -> u8
         reaches none {
-        match byte_value >= 65 && byte_value <= 90 {
+        transition byte_value >= 65 && byte_value <= 90 {
             true -> byte_value + 32,
             false -> byte_value
         }
@@ -604,7 +620,7 @@ public machine is_translation(
             requires offset <= haystack.length
             terminates by haystack.length - offset
             reaches none {
-            transition lower_needle.length <= haystack.length && offset <= haystack.length - lower_needle.length {
+            let outcome: bool8 = match lower_needle.length <= haystack.length && offset <= haystack.length - lower_needle.length {
                 false -> false,
                 true ->
                     match matches_ci_at(haystack, lower_needle, offset, 0) {
@@ -615,7 +631,8 @@ public machine is_translation(
                                 false -> false
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine matches_ci_at(
@@ -628,14 +645,15 @@ public machine is_translation(
             terminates by lower_needle.length - position
             reaches none {
             let byte_position: u64 = base +| position;
-            transition position < lower_needle.length && byte_position < haystack.length {
+            let outcome: bool8 = match position < lower_needle.length && byte_position < haystack.length {
                 false -> !(position < lower_needle.length),
                 true ->
                     match to_lower_byte(haystack[byte_position]) == lower_needle[position] {
                         true -> matches_ci_at(haystack, lower_needle, base, position + 1),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -646,7 +664,7 @@ public machine is_translation(
         terminates?
         reaches none {
         let suffix: @[u8] = "_kind";
-        transition name.length >= 5 && offset <= name.length - 5 {
+        let outcome: bool8 = match name.length >= 5 && offset <= name.length - 5 {
             false -> false,
             true -> {
                 let matched: bool8 = to_lower_byte(name[offset]) == 95 && to_lower_byte(name[offset + 1]) == 107 && to_lower_byte(name[offset + 2]) == 105
@@ -666,7 +684,8 @@ public machine is_translation(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -684,13 +703,14 @@ public machine called_names(
         prefix: @[u8]
     ) -> bool8
         reaches none {
-        transition |byte_helpers|::ends_with(prefix, "::") {
+        let outcome: bool8 = match |byte_helpers|::ends_with(prefix, "::") {
             false -> false,
             true -> {
                 let owner_length: u64 = prefix.length - 2;
                 owner_length > 0 && |facts_mod|::is_word(prefix[owner_length - 1])
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_last_ws_token_is_machine(
@@ -698,13 +718,14 @@ public machine called_names(
     ) -> bool8
         reaches none {
         let trimmed: @[u8] = trim_end_whitespace(prefix);
-        transition |byte_helpers|::ends_with(trimmed, "machine") {
+        let outcome: bool8 = match |byte_helpers|::ends_with(trimmed, "machine") {
             false -> false,
             true -> {
                 let before_length: u64 = trimmed.length - 7;
                 before_length == 0 || |byte_helpers|::is_ascii_whitespace(trimmed[before_length - 1])
             }
-        }
+        };
+        outcome
     }
 
     machine scan_words(
@@ -717,7 +738,7 @@ public machine called_names(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let token: |facts_mod|::WordToken = |facts_mod|::next_word(body, offset);
-        transition token.found {
+        let outcome: |dyn|::StringList = match token.found {
             false -> move out_names,
             true -> {
                 let word: @[u8] = @body[token.start..token.end];
@@ -772,7 +793,8 @@ public machine called_names(
 
                 scan_words(body, token.next_offset, move next_names)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -784,24 +806,26 @@ public machine nested_machine_names(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    match |byte_helpers|::find_byte_from(body, 123u8, 0u64) {
+    let outcome: |dyn|::StringList = match |byte_helpers|::find_byte_from(body, 123u8, 0u64) {
         |byte_helpers|::FindOutcome::NotFound -> move out_names,
         |byte_helpers|::FindOutcome::Found { index as open_brace } ->
             scan_nested(body, open_brace +| 1u64, move out_names)
-    }
+    };
+    outcome
 
     machine prefix_is_machine_keyword(
         prefix: @[u8]
     ) -> bool8
         reaches none {
         let trimmed: @[u8] = trim_end_whitespace(prefix);
-        transition |byte_helpers|::ends_with(trimmed, "machine") {
+        let outcome: bool8 = match |byte_helpers|::ends_with(trimmed, "machine") {
             false -> false,
             true -> {
                 let before_length: u64 = trimmed.length - 7;
                 before_length == 0 || |byte_helpers|::is_ascii_whitespace(trimmed[before_length - 1])
             }
-        }
+        };
+        outcome
     }
 
     machine scan_nested(
@@ -814,7 +838,7 @@ public machine nested_machine_names(
         terminates?
         reaches |vm_api|::OsPageMemory {
         let token: |facts_mod|::WordToken = |facts_mod|::next_word(body, offset);
-        transition token.found {
+        let outcome: |dyn|::StringList = match token.found {
             false -> move out_names,
             true -> {
                 let word: @[u8] = @body[token.start..token.end];
@@ -826,7 +850,8 @@ public machine nested_machine_names(
                 };
                 scan_nested(body, token.next_offset, move next_names)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -953,10 +978,11 @@ machine is_full_ident_range(
     requires start_position <= end_position && end_position <= text.length
     terminates?
     reaches none {
-    transition start_position >= end_position {
+    let outcome: bool8 = match start_position >= end_position {
         true -> false,
         false -> (|facts_mod|::is_ascii_alpha(text[start_position]) || text[start_position] == 95) && rest_are_word(text, start_position + 1, end_position)
-    }
+    };
+    outcome
 
     machine rest_are_word(
         text: @[u8],
@@ -966,14 +992,15 @@ machine is_full_ident_range(
         requires offset <= end_position && end_position <= text.length
         terminates by end_position - offset
         reaches none {
-        transition offset < end_position {
+        let outcome: bool8 = match offset < end_position {
             false -> true,
             true ->
                 match |facts_mod|::is_word(text[offset]) {
                     true -> rest_are_word(text, offset + 1, end_position),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -986,7 +1013,7 @@ public machine family_add_source(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    match |dyn|::string_map_lookup(@family.file_map, relative_file) {
+    let outcome: FamilyMutationOutcome = match |dyn|::string_map_lookup(@family.file_map, relative_file) {
         |dyn|::MapLookupOutcome::Found { entry_index as _, value as _ } -> FamilyMutationOutcome::Ok { family: move family },
         |dyn|::MapLookupOutcome::NotFound ->
             match |facts_mod|::file_aliases(source_text) {
@@ -1058,7 +1085,8 @@ public machine family_add_source(
                     move mut_outcome
                 }
             }
-    }
+    };
+    outcome
 
     machine register_aliases(
         family: Family,
@@ -1070,7 +1098,7 @@ public machine family_add_source(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < aliases.aliases.count {
+        let outcome: Family = match position < aliases.aliases.count {
             false -> move family,
             true -> {
                 let al_text_view: @[u8] = |pages|::as_slice::<u8>(@aliases.aliases.text.run);
@@ -1140,7 +1168,8 @@ public machine family_add_source(
                 };
                 register_aliases(move updated, file_id, aliases, position + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine process_declarations(
@@ -1197,7 +1226,7 @@ public machine family_add_source(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: TopLevelSpans = match offset < text.length {
             false -> TopLevelSpans {
                     starts: move starts,
                     kinds: move kinds,
@@ -1224,7 +1253,8 @@ public machine family_add_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_toplevel_blocks(
@@ -1243,7 +1273,7 @@ public machine family_add_source(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < starts.count {
+        let outcome: FamilyMutationOutcome = match position < starts.count {
             false -> FamilyMutationOutcome::Ok { family: move family },
             true -> {
                 let start_position: u64 = |dyn|::u64_list_get(starts, position);
@@ -1455,7 +1485,8 @@ public machine family_add_source(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_provider_members(
@@ -1495,7 +1526,7 @@ public machine family_add_source(
             named_files_local as scan_files,
             named_machines_local as scan_machines
         } = move scan_outcome;
-        match scan_ok {
+        let outcome: FamilyMutationOutcome = match scan_ok {
             false -> {
                 |dyn|::u64_list_release(move scan_starts);
                 |dyn|::u64_list_release(move scan_inline);
@@ -1526,7 +1557,8 @@ public machine family_add_source(
                 |dyn|::string_list_release(move scan_machines);
                 move commit_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine trimmed_end_offset(
@@ -1538,14 +1570,15 @@ public machine family_add_source(
         ensures result >= start_position && result <= end_position
         terminates by end_position - start_position
         reaches none {
-        transition end_position > start_position {
+        let outcome: u64 = match end_position > start_position {
             false -> start_position,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[end_position - 1]) {
                     true -> trimmed_end_offset(text, start_position, end_position - 1),
                     false -> end_position
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_member_lines<'f, 'b, 'a>(
@@ -1564,7 +1597,7 @@ public machine family_add_source(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < block_body.length {
+        let outcome: MemberScanOutcome = match offset < block_body.length {
             false ->
                 MemberScanOutcome {
                     ok: true,
@@ -1673,7 +1706,8 @@ public machine family_add_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_member_mapping_line<'f, 'b, 'a>(
@@ -1706,7 +1740,7 @@ public machine family_add_source(
             true -> |byte_helpers|::find_subslice_from(without_semi, " = ", 0),
             false -> |byte_helpers|::FindOutcome::NotFound
         };
-        match eq_info {
+        let outcome: MemberScanOutcome = match eq_info {
             |byte_helpers|::FindOutcome::NotFound ->
                 scan_member_lines(
                     relative_file,
@@ -1878,7 +1912,8 @@ public machine family_add_source(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_member_mapping<'f, 'b, 'a>(
@@ -1913,7 +1948,7 @@ public machine family_add_source(
         let safe_mach_end: u64 = |byte_helpers|::min_u64(mach_abs_end, block_body.length);
         let safe_mach_start: u64 = |byte_helpers|::min_u64(mach_abs_start, safe_mach_end);
         let valid_machine_ident: bool8 = is_full_ident_range(block_body, safe_mach_start, safe_mach_end);
-        transition valid_machine_ident {
+        let outcome: MemberScanOutcome = match valid_machine_ident {
             false -> {
                 let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(
                     |facts_mod|::make_bytes("unreadable member mapping `"),
@@ -1956,7 +1991,8 @@ public machine family_add_source(
                     move next_machines
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine rfind_colon_colon(
@@ -1972,14 +2008,15 @@ public machine family_add_source(
             requires remaining_position <= text.length
             terminates by remaining_position
             reaches none {
-            transition remaining_position >= 2 {
+            let outcome: u64 = match remaining_position >= 2 {
                 false -> NO_NODE,
                 true ->
                     match text[remaining_position - 2] == 58 && text[remaining_position - 1] == 58 {
                         true -> remaining_position - 2,
                         false -> scan_rev(text, remaining_position - 1)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -2000,7 +2037,7 @@ public machine family_add_source(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < local_starts.count {
+        let outcome: FamilyMutationOutcome = match position < local_starts.count {
             false -> FamilyMutationOutcome::Ok { family: move family },
             true -> {
                 let ln_text_view: @[u8] = |pages|::as_slice::<u8>(@local_names.text.run);
@@ -2193,7 +2230,8 @@ public machine family_add_source(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2207,7 +2245,7 @@ public machine family_select(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    match |dyn|::string_map_lookup(@family.file_map, relative_file) {
+    let outcome: FamilyMutationOutcome = match |dyn|::string_map_lookup(@family.file_map, relative_file) {
         |dyn|::MapLookupOutcome::NotFound -> {
             let error_step_zero: |byte_helpers|::DynamicBytes = append_bytes_safe(|facts_mod|::make_bytes(service), ": cannot find provider `");
             let error_step_one: |byte_helpers|::DynamicBytes = append_bytes_safe(move error_step_zero, provider);
@@ -2304,7 +2342,8 @@ public machine family_select(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_prior_selected_members(
         service: @[u8],
@@ -2317,7 +2356,7 @@ public machine family_select(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition node_id == NO_NODE {
+        let outcome: |dyn|::StringMap = match node_id == NO_NODE {
             true -> move selected_map,
             false -> {
                 let member_text_view: @[u8] = |pages|::as_slice::<u8>(@selected_names.text.run);
@@ -2334,7 +2373,8 @@ public machine family_select(
                 };
                 clear_prior_selected_members(service, next_node_id, selected_names, selected_nexts, move next_map)
             }
-        }
+        };
+        outcome
     }
 
     machine make_missing_member_error(
@@ -2448,7 +2488,7 @@ public machine family_select(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition member_id == NO_NODE {
+        let outcome: FamilyMutationOutcome = match member_id == NO_NODE {
             true -> FamilyMutationOutcome::Ok { family: move family },
             false -> {
                 let next_member_id: u64 = |dyn|::u64_list_get(@family.member_nexts, member_id);
@@ -2511,7 +2551,8 @@ public machine family_select(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2548,14 +2589,15 @@ public machine family_load(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition family_new() {
+    let outcome: FamilyOutcome = match family_new() {
         FamilyOutcome::Failed { error_message } -> FamilyOutcome::Failed { error_message: move error_message },
         FamilyOutcome::Ok { family as empty_family } -> {
             let pending0: |dyn|::StringList = seed_pending(target, selections, 0, new_string_list_checked());
             let load_outcome: FamilyOutcome = blocks? load_loop(system_root, move empty_family, move pending0, 0);
             move load_outcome
         }
-    }
+    };
+    outcome
 
     machine seed_pending(
         target: @[u8],
@@ -2567,7 +2609,7 @@ public machine family_load(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < selections.targets.count {
+        let outcome: |dyn|::StringList = match position < selections.targets.count {
             false -> move pending,
             true -> {
                 let st_text_view: @[u8] = |pages|::as_slice::<u8>(@selections.targets.text.run);
@@ -2583,7 +2625,8 @@ public machine family_load(
                 };
                 seed_pending(target, selections, position + 1, move next_pending)
             }
-        }
+        };
+        outcome
     }
 
     machine load_loop(
@@ -2597,7 +2640,7 @@ public machine family_load(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition position < pending.count {
+        let outcome: FamilyOutcome = match position < pending.count {
             false -> {
                 |dyn|::string_list_release(move pending);
                 FamilyOutcome::Ok { family: move family }
@@ -2650,7 +2693,8 @@ public machine family_load(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enqueue_local_imports(
@@ -2661,7 +2705,7 @@ public machine family_load(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |facts_mod|::file_aliases(source_text) {
+        let outcome: PendingQueueOutcome = match |facts_mod|::file_aliases(source_text) {
             |facts_mod|::AliasTableOutcome::Failed ->
                 PendingQueueOutcome::Failed {
                     pending: move pending,
@@ -2672,7 +2716,8 @@ public machine family_load(
                 |facts_mod|::release_file_alias_table(move aliases);
                 move updated
             }
-        }
+        };
+        outcome
 
         machine push_alias_paths(
             paths: @|dyn|::StringList,
@@ -2683,7 +2728,7 @@ public machine family_load(
             crashes? Abort
             terminates?
             reaches |vm_api|::OsPageMemory {
-            transition position < paths.count {
+            let outcome: PendingQueueOutcome = match position < paths.count {
                 false -> PendingQueueOutcome::Ok { pending: move pending },
                 true -> {
                     let ap_text_view: @[u8] = |pages|::as_slice::<u8>(@paths.text.run);
@@ -2703,7 +2748,8 @@ public machine family_load(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2733,10 +2779,11 @@ public machine family_member_facts(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition remaining_count == 0 {
+        let outcome: |dyn|::U64List = match remaining_count == 0 {
             true -> move list,
             false -> fill_zeros(push_u64_safe(move list, 0), remaining_count - 1)
-        }
+        };
+        outcome
     }
 
     machine walk_closure(
@@ -2749,7 +2796,7 @@ public machine family_member_facts(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition pending.count == 0 {
+        let outcome: MemberFactsOutcome = match pending.count == 0 {
             true -> {
                 |dyn|::u64_list_release(move seen);
                 |dyn|::u64_list_release(move pending);
@@ -2799,7 +2846,8 @@ public machine family_member_facts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine list_contains(
@@ -2809,14 +2857,15 @@ public machine family_member_facts(
     ) -> bool8
         terminates?
         reaches none {
-        transition position < list.count {
+        let outcome: bool8 = match position < list.count {
             false -> false,
             true ->
                 match |dyn|::string_list_item_equal(list, position, needle) {
                     true -> true,
                     false -> list_contains(list, needle, position + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_if_unseen(
@@ -2827,7 +2876,7 @@ public machine family_member_facts(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition callee_id < seen.count && |dyn|::u64_list_get(@seen, callee_id) == 0 {
+        let outcome: SeenPendingPair = match callee_id < seen.count && |dyn|::u64_list_get(@seen, callee_id) == 0 {
             false -> SeenPendingPair { seen: move seen, pending: move pending },
             true -> {
                 mutable next_seen: |dyn|::U64List = move seen;
@@ -2835,7 +2884,8 @@ public machine family_member_facts(
                 let next_pending: |dyn|::U64List = push_u64_safe(move pending, callee_id);
                 SeenPendingPair { seen: move next_seen, pending: move next_pending }
             }
-        }
+        };
+        outcome
     }
 
     machine push_machine_list(
@@ -2848,7 +2898,7 @@ public machine family_member_facts(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition node_id == NO_NODE {
+        let outcome: SeenPendingPair = match node_id == NO_NODE {
             true -> SeenPendingPair { seen: move seen, pending: move pending },
             false -> {
                 let callee_id: u64 = |dyn|::u64_list_get(@family.machine_node_bodies, node_id);
@@ -2857,7 +2907,8 @@ public machine family_member_facts(
                 let SeenPendingPair { seen as next_seen, pending as next_pending } = move pushed;
                 push_machine_list(family, next_node_id, move next_seen, move next_pending)
             }
-        }
+        };
+        outcome
     }
 
     machine process_calls(
@@ -2875,7 +2926,7 @@ public machine family_member_facts(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition position < calls.count {
+        let outcome: CallWalkOutcome = match position < calls.count {
             false -> CallWalkOutcome {
                     ok: true,
                     error_message: |facts_mod|::make_bytes(""),
@@ -3085,7 +3136,8 @@ public machine family_member_facts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_local_or_global_call(
@@ -3110,7 +3162,7 @@ public machine family_member_facts(
         let safe_lk_pc_length: u64 = |byte_helpers|::min_u64(local_key.length, lk_pc_view.length);
         let local_lookup: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(@family.file_machine_map, @lk_pc_view[0..safe_lk_pc_length]);
         |byte_helpers|::buffer_release(move local_key);
-        match local_lookup {
+        let outcome: CallWalkOutcome = match local_lookup {
             |dyn|::MapLookupOutcome::Found { entry_index as _, value as callee_id } -> {
                 let pushed: SeenPendingPair = push_if_unseen(move seen, move pending, callee_id);
                 let SeenPendingPair { seen as next_seen, pending as next_pending } = move pushed;
@@ -3131,6 +3183,7 @@ public machine family_member_facts(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

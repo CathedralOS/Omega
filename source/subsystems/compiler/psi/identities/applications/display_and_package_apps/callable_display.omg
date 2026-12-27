@@ -26,7 +26,8 @@ machine matches_at(
     index: u64
 ) -> bool8
     requires index <= pattern.length
-    terminates by pattern.length - index {
+    terminates by pattern.length - index
+{
     transition {
         index == pattern.length -> true,
         offset >= text.length || text[offset] != pattern[index] -> false,
@@ -41,12 +42,14 @@ machine find_marker(
 ) -> u64
     requires cursor <= text.length
     ensures result <= text.length
-    terminates by text.length - cursor {
-    transition {
+    terminates by text.length - cursor
+{
+    let outcome: u64 = match {
         cursor == text.length || marker.length > text.length - cursor -> text.length,
         matches_at(text, cursor, marker, 0) -> cursor,
         _ -> find_marker(text, marker, cursor + 1)
-    }
+    };
+    outcome
 }
 
 machine call_body(
@@ -54,14 +57,15 @@ machine call_body(
     tag: @[u8]
 ) -> Field {
     let bounds: |parser|::CallBoundsResult = |parser|::parse_call_bounds(text);
-    match bounds.ok && bounds.tag_len == tag.length && matches_at(text, 0, tag, 0) {
+    let outcome: Field = match bounds.ok && bounds.tag_len == tag.length && matches_at(text, 0, tag, 0) {
         true -> Field {
                 found: true,
                 start: bounds.inner_start,
                 end: bounds.inner_end
             },
         false -> Field { .. }
-    }
+    };
+    outcome
 }
 
 // Inspect immediate children only. A nested owner may itself contain
@@ -72,13 +76,14 @@ machine find_field(
     cursor: u64
 ) -> Field
     requires cursor <= text.length
-    terminates by text.length - cursor {
+    terminates by text.length - cursor
+{
     let part: |parser|::TopLevelPartResult = |parser|::next_top_level_part(text, cursor, false);
-    transition {
+    let outcome: Field = match {
         !part.has_part || part.part_start > part.part_end || part.part_end > text.length -> Field { .. },
         _ -> {
             let value: Field = call_body(@text[part.part_start..part.part_end], tag);
-            transition {
+            match {
                 value.found && value.start <= value.end && value.end <= part.part_end - part.part_start ->
                     Field {
                         found: true,
@@ -89,7 +94,8 @@ machine find_field(
                 _ -> Field { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_at(
@@ -98,7 +104,8 @@ machine field_at(
     container: @[u8],
     tag: @[u8]
 ) -> Field
-    requires offset <= text.length {
+    requires offset <= text.length
+{
     let body: Field = call_body(@text[offset..], container);
     transition body.found && body.start <= body.end && body.end <= text.length - offset {
         true -> find_field(@text[0..offset + body.end], tag, offset + body.start),
@@ -114,8 +121,9 @@ machine copy_atom(
     written: u64
 ) -> DisplayResult
     requires cursor <= source.length, written <= destination.length
-    terminates by source.length - cursor {
-    transition {
+    terminates by source.length - cursor
+{
+    let outcome: DisplayResult = match {
         cursor == source.length -> DisplayResult { ok: true, length: written },
         written == destination.length -> DisplayResult { .. },
         _ -> {
@@ -126,7 +134,8 @@ machine copy_atom(
             destination[written] = source[position];
             copy_atom(source, destination, unescape, position + 1, written + 1)
         }
-    }
+    };
+    outcome
 }
 
 // Source and destination may overlap. Moving left keeps all unread bytes intact.
@@ -139,8 +148,9 @@ machine compact_bytes(
 ) -> u64
     requires destination <= cursor && cursor <= end && end <= text.length
     ensures result >= destination && result <= end
-    terminates by end - cursor {
-    transition cursor == end {
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor == end {
         true -> destination,
         false -> {
             let position: u64 = match unescape && text[cursor] == 92 && cursor + 1 < end {
@@ -150,7 +160,8 @@ machine compact_bytes(
             text[destination] = text[position];
             compact_bytes(text, destination + 1, position + 1, end, unescape)
         }
-    }
+    };
+    outcome
 }
 
 // Strip simple type wrappers before looking for an authored path.
@@ -160,9 +171,10 @@ machine type_payload(
     end: u64
 ) -> Field
     requires start <= end && end <= text.length
-    terminates by end - start {
+    terminates by end - start
+{
     let call: |parser|::CallBoundsResult = |parser|::parse_call_bounds(@text[start..end]);
-    transition {
+    let outcome: Field = match {
         !call.ok || call.inner_start == 0 || call.inner_start > call.inner_end || call.inner_end > end - start -> Field { found: true, start: start, end: end },
         matches_at(text, start, "named(", 0) || matches_at(text, start, "name(", 0) || matches_at(text, start, "index-expression(", 0) || matches_at(text, start, "compiler-type(", 0) ->
             type_payload(text, start + call.inner_start, start + call.inner_end),
@@ -174,7 +186,8 @@ machine type_payload(
                 end: start + call.inner_end
             },
         _ -> Field { found: true, start: start, end: end }
-    }
+    };
+    outcome
 }
 
 // Keep only the last owner component, stopping before its local ordinal.
@@ -185,7 +198,8 @@ machine owner_component(
     end: u64
 ) -> Field
     requires cursor <= text.length
-    terminates by text.length - cursor {
+    terminates by text.length - cursor
+{
     transition {
         cursor == text.length -> Field { found: true, start: start, end: end },
         text[cursor] == 58 && cursor + 1 < text.length && text[cursor + 1] == 58 -> owner_component(text, cursor + 2, cursor + 2, text.length),
@@ -197,29 +211,32 @@ machine owner_component(
 machine compact_nested_machine(
     path: @mutable [u8]
 ) -> u64
-    ensures result <= path.length {
+    ensures result <= path.length
+{
     let marker: u64 = find_marker(@path[..], "::nested-machine(", 0);
-    transition {
+    let outcome: u64 = match {
         marker == path.length || marker + 1 == path.length -> path.length,
         _ -> {
             let suffix_start: u64 = marker + 2;
             let written: u64 = compact_nested_suffix(@mutable path[suffix_start..]);
             suffix_start + written
         }
-    }
+    };
+    outcome
 }
 
 machine owner_name(
     suffix: @[u8],
     owner: Field
 ) -> Field
-    requires owner.start <= owner.end && owner.end <= suffix.length {
+    requires owner.start <= owner.end && owner.end <= suffix.length
+{
     let payload: Field = type_payload(suffix, owner.start, owner.end);
     let path: Field = match payload.found {
         true -> payload,
         false -> owner
     };
-    transition {
+    let outcome: Field = match {
         path.start > path.end || path.end > owner.end -> Field { .. },
         _ -> {
             let marker: u64 = find_marker(@suffix[0..path.end], "::nested-machine(", path.start);
@@ -227,12 +244,13 @@ machine owner_name(
                 true -> field_at(@suffix[0..path.end], marker + 2, "nested-machine", "name"),
                 false -> path
             };
-            transition component.found && component.start <= component.end && component.end <= path.end {
+            match component.found && component.start <= component.end && component.end <= path.end {
                 true -> owner_component(@suffix[0..component.end], component.start, component.start, component.end),
                 false -> Field { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read both immediate fields before overwriting the encoded suffix. Its
@@ -240,14 +258,15 @@ machine owner_name(
 machine compact_nested_suffix(
     suffix: @mutable [u8]
 ) -> u64
-    ensures result <= suffix.length {
+    ensures result <= suffix.length
+{
     let owner: Field = field_at(@suffix[..], 0, "nested-machine", "owner");
     let name: Field = field_at(@suffix[..], 0, "nested-machine", "name");
-    transition {
+    let outcome: u64 = match {
         !owner.found || !name.found || owner.start > owner.end || owner.end > name.start || name.start > name.end || name.end > suffix.length -> suffix.length,
         _ -> {
             let component: Field = owner_name(@suffix[..], owner);
-            transition {
+            match {
                 !component.found || component.start > component.end || component.end >= name.start || component.end + 1 >= name.start -> suffix.length,
                 _ -> {
                     let written: u64 = compact_bytes(suffix, 0, component.start, component.end, true);
@@ -257,21 +276,23 @@ machine compact_nested_suffix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_path(
     text: @mutable [u8],
     field: Field
 ) -> DisplayResult {
-    transition field.found && field.start <= field.end && field.end <= text.length {
+    let outcome: DisplayResult = match field.found && field.start <= field.end && field.end <= text.length {
         false -> DisplayResult { ok: true, length: text.length },
         true -> {
             let written: u64 = compact_bytes(text, 0, field.start, field.end, true);
             let length: u64 = compact_nested_machine(@mutable text[0..written]);
             DisplayResult { ok: true, length: length }
         }
-    }
+    };
+    outcome
 }
 
 // A compound type has one nested element. Only arrays and slices have
@@ -305,9 +326,10 @@ machine parameter_layer(
     layer: TypeLayer
 ) -> TypeLayer
     requires cursor <= text.length
-    terminates by text.length - cursor {
+    terminates by text.length - cursor
+{
     let part: |parser|::TopLevelPartResult = |parser|::next_top_level_part(text, cursor, cursor == text.length);
-    transition {
+    let outcome: TypeLayer = match {
         !part.has_part || part.part_start > part.part_end || part.part_end > text.length -> layer,
         _ -> {
             let value: @[u8] = @text[part.part_start..part.part_end];
@@ -321,12 +343,13 @@ machine parameter_layer(
                     next.element = Field { found: true, start: part.part_start, end: part.part_end };
                 }
             };
-            transition !part.next_done && part.next_offset > cursor && part.next_offset <= text.length {
+            match !part.next_done && part.next_offset > cursor && part.next_offset <= text.length {
                 true -> parameter_layer(text, part.next_offset, next),
                 false -> next
             }
         }
-    }
+    };
+    outcome
 }
 
 // A cheap dispatch before parsing the common simple names. Escaped
@@ -342,7 +365,7 @@ machine type_layer(
 ) -> TypeLayer {
     let call: |parser|::CallBoundsResult = |parser|::parse_call_bounds(text);
     let plain: TypeLayer = TypeLayer { prefix: Prefix::Plain, .. };
-    transition {
+    let outcome: TypeLayer = match {
         !call.ok || call.inner_start == 0 || call.inner_start > call.inner_end || call.inner_end > text.length -> plain,
         matches_at(text, 0, "slice(", 0) ->
             TypeLayer {
@@ -365,7 +388,7 @@ machine type_layer(
                 start: second.part_start,
                 end: second.part_end
             };
-            transition {
+            match {
                 !element.found || element.start > element.end || element.end > body.length || !second.next_done -> plain,
                 matches_at(text, 0, "array(", 0) && extra.found -> TypeLayer { prefix: Prefix::Bracket, element: element, bound: extra },
                 extra.start > extra.end || extra.end > body.length -> plain,
@@ -376,7 +399,8 @@ machine type_layer(
                 _ -> plain
             }
         }
-    }
+    };
+    outcome
 }
 
 // Grow prefixes from the left and closing brackets from the right.
@@ -392,7 +416,7 @@ machine write_suffix(
         _ -> false
     };
     let bound: Field = layer.bound;
-    transition {
+    let outcome: DisplayResult = match {
         !bracket -> DisplayResult { ok: true, .. },
         output.length == 0 -> DisplayResult { .. },
         !bound.found -> {
@@ -402,7 +426,7 @@ machine write_suffix(
         bound.start > bound.end || bound.end > text.length -> DisplayResult { .. },
         _ -> {
             let value: Field = type_payload(text, bound.start, bound.end);
-            transition {
+            match {
                 !value.found || value.start > value.end || value.end > text.length || output.length < 3 || value.end - value.start > output.length - 3 ->
                     DisplayResult { .. },
                 _ -> {
@@ -411,14 +435,15 @@ machine write_suffix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_bound(
     value: @[u8],
     output: @mutable [u8]
 ) -> DisplayResult {
-    transition output.length < 3 {
+    let outcome: DisplayResult = match output.length < 3 {
         true -> DisplayResult { .. },
         false -> {
             output[0] = 59;
@@ -428,7 +453,8 @@ machine write_bound(
             output[close] = 93;
             DisplayResult { ok: bound.ok, length: output.length }
         }
-    }
+    };
+    outcome
 }
 
 machine write_type(
@@ -438,16 +464,17 @@ machine write_type(
     suffix: u64
 ) -> DisplayResult
     requires written <= suffix && suffix <= output.length
-    terminates by text.length {
+    terminates by text.length
+{
     let layer: TypeLayer = match compound_tag(text) {
         true -> type_layer(text),
         false -> TypeLayer { prefix: Prefix::Plain, .. }
     };
     let element: Field = layer.element;
-    transition {
+    let outcome: DisplayResult = match {
         !element.found -> {
             let leaf: DisplayResult = display_leaf(text, @mutable output[written..suffix]);
-            transition leaf.ok && leaf.length <= suffix - written {
+            match leaf.ok && leaf.length <= suffix - written {
                 false -> DisplayResult { .. },
                 true -> {
                     let length: u64 = compact_bytes(output, written + leaf.length, suffix, output.length, false);
@@ -466,25 +493,27 @@ machine write_type(
                 Prefix::Bracket -> "["
             };
             let head: DisplayResult = copy_atom(prefix, @mutable output[0..suffix], false, 0, written);
-            transition !head.ok || head.length > suffix {
+            match !head.ok || head.length > suffix {
                 true -> DisplayResult { .. },
                 false -> {
                     let tail: DisplayResult = write_suffix(text, layer, @mutable output[head.length..suffix]);
-                    transition tail.ok && tail.length <= suffix - head.length {
+                    match tail.ok && tail.length <= suffix - head.length {
                         false -> DisplayResult { .. },
                         true -> write_type(@text[element.start..element.end], output, head.length, suffix - tail.length)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_decoded(
     storage: @mutable [u8],
     boundary: u64
 ) -> DisplayResult
-    requires boundary <= storage.length {
+    requires boundary <= storage.length
+{
     let result: DisplayResult = write_type(@storage[boundary..], @mutable storage[0..boundary], 0, boundary);
     result
 }
@@ -495,19 +524,20 @@ public machine display_type(
 ) -> DisplayResult {
     // A whole escaped parameter can arrive as one atom. Decode it into
     // the unused end of the pool before reading its balanced calls.
-    transition {
+    let outcome: DisplayResult = match {
         !compound_tag(identity) -> display_leaf(identity, destination),
         find_marker(identity, "\\", 0) == identity.length -> write_type(identity, destination, 0, destination.length),
         identity.length > destination.length -> DisplayResult { .. },
         _ -> {
             let boundary: u64 = destination.length - identity.length;
             let decoded: DisplayResult = copy_atom(identity, destination, true, 0, boundary);
-            transition decoded.ok && decoded.length >= boundary && decoded.length <= destination.length {
+            match decoded.ok && decoded.length >= boundary && decoded.length <= destination.length {
                 true -> write_decoded(@mutable destination[0..decoded.length], boundary),
                 false -> DisplayResult { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine display_leaf(
@@ -521,13 +551,14 @@ machine display_leaf(
         true -> copy_atom(@identity[payload.start..payload.end], destination, true, 0, 0),
         false -> copy_atom(identity, destination, true, 0, 0)
     };
-    transition decoded.ok && decoded.length <= destination.length {
+    let outcome: DisplayResult = match decoded.ok && decoded.length <= destination.length {
         false -> DisplayResult { .. },
         true -> {
             let field: Field = type_payload(@destination[0..decoded.length], 0, decoded.length);
             compact_path(@mutable destination[0..decoded.length], field)
         }
-    }
+    };
+    outcome
 }
 
 machine find_last_hash_index(
@@ -539,15 +570,17 @@ machine find_last_hash_index(
     requires cursor <= text.length
     requires !found || last_index < text.length
     ensures !result.found || result.start < text.length
-    terminates by text.length - cursor {
-    transition cursor == text.length {
+    terminates by text.length - cursor
+{
+    let outcome: Field = match cursor == text.length {
         true -> Field { found: found, start: last_index, end: text.length },
         false ->
             match text[cursor] == 35u8 {
                 true -> find_last_hash_index(text, cursor + 1, true, cursor),
                 false -> find_last_hash_index(text, cursor + 1, found, last_index)
             }
-    }
+    };
+    outcome
 }
 
 machine all_ascii_digits(
@@ -555,15 +588,17 @@ machine all_ascii_digits(
     cursor: u64
 ) -> bool8
     requires cursor <= text.length
-    terminates by text.length - cursor {
-    transition cursor == text.length {
+    terminates by text.length - cursor
+{
+    let outcome: bool8 = match cursor == text.length {
         true -> true,
         false ->
             match text[cursor] >= 48u8 && text[cursor] <= 57u8 {
                 true -> all_ascii_digits(text, cursor + 1),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine strip_nominal_wrappers(
@@ -604,7 +639,7 @@ public machine callable_display_path(
 ) -> DisplayResult {
     let head: @[u8] = "named-callable(path(";
     let marker: u64 = find_marker(identity, head, 0);
-    transition head.length > identity.length - marker {
+    let outcome: DisplayResult = match head.length > identity.length - marker {
         true -> {
             let machine_prefix: @[u8] = "machine ";
             let bare_start: u64 = match identity.length >= machine_prefix.length && matches_at(identity, 0, machine_prefix, 0) {
@@ -633,11 +668,11 @@ public machine callable_display_path(
             let start: u64 = marker + head.length;
             let encoded: @[u8] = @identity[start..identity.length];
             let payload: |parser|::AtomPayloadScan = |parser|::scan_atom_payload(encoded);
-            transition !payload.ok || payload.payload_len > encoded.length {
+            match !payload.ok || payload.payload_len > encoded.length {
                 true -> copy_atom(identity, destination, false, 0, 0),
                 false -> {
                     let decoded: DisplayResult = copy_atom(@encoded[0..payload.payload_len], destination, payload.saw_escape, 0, 0);
-                    transition decoded.ok && decoded.length <= destination.length {
+                    match decoded.ok && decoded.length <= destination.length {
                         false -> DisplayResult { .. },
                         true -> {
                             let wrapped: Field = strip_nominal_wrappers(@destination[0..decoded.length]);
@@ -651,5 +686,6 @@ public machine callable_display_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }

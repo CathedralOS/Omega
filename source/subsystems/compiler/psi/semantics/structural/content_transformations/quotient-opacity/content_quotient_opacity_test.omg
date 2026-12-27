@@ -8,8 +8,9 @@ public trait ContentQuotientOpacityTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_contains_quotient_storage_and_paths()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Graph:
     // 0: plain scalar leaf
     // 1: opaque quotient type
@@ -142,7 +144,8 @@ public machine test_contains_quotient_storage_and_paths()
 
 public machine test_quotient_operation_and_case_validation()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|cqo|::is_quotient_result_transport_op(|cqo|::OP_CASE_LEAF_COPY));
     assert_true(!|cqo|::is_quotient_projection_transport_op(|cqo|::OP_CASE_LEAF_COPY));
     assert_true(|cqo|::is_quotient_result_transport_op(|cqo|::OP_CALL_STRUCTURAL_SCALAR_ARGS));
@@ -245,7 +248,8 @@ data LargeQuotientScratch {
 
 public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: LargeQuotientScratch;
     fill_4200_chain(@mutable scratch.nodes[..], @mutable scratch.edges[..], 0u64);
 
@@ -303,8 +307,9 @@ public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
         index: u64
     )
         requires nodes.length == 4200u64 && edges.length == 4200u64 && index <= 4200u64
-        terminates by 4200u64 - index {
-        transition index < 4200u64 {
+        terminates by 4200u64 - index
+    {
+        match index < 4200u64 {
             false -> {},
             true -> {
                 match index == 4199u64 {
@@ -330,13 +335,14 @@ public machine test_unbounded_4200_nodes_quotient_storage_and_view_checks()
                 };
                 fill_4200_chain(nodes, edges, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_shared_edges_need_one_slot_per_node()
     satisfies ContentQuotientOpacityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|cqo|::QuotientTypeNode; 2] = [
         |cqo|::QuotientTypeNode {
             present: true,

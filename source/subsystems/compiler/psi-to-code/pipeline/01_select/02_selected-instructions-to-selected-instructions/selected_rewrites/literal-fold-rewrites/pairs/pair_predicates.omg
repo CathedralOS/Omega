@@ -49,14 +49,15 @@ machine clear_visited_slice(
     index: u64
 )
     requires limit_count <= visited.length && index <= limit_count
-    terminates by limit_count - index {
-    transition index < limit_count {
+    terminates by limit_count - index
+{
+    match index < limit_count {
         false -> {},
         true -> {
             visited[index] = false;
             clear_visited_slice(visited, limit_count, index + 1u64)
         }
-    }
+    };
 }
 
 machine scan_block_for_equality_readers(
@@ -67,23 +68,25 @@ machine scan_block_for_equality_readers(
 ) -> BlockScanResult
     requires inst_index <= end
     requires end <= insts.length
-    terminates by end - inst_index {
-    transition inst_index >= end {
+    terminates by end - inst_index
+{
+    let outcome: BlockScanResult = match inst_index >= end {
         true -> BlockScanResult { ok: true, killed: false },
         _ -> {
             let inst: CfgInst = insts[inst_index];
             let reads_unit: bool8 = (inst.uses_unit_mask & unit_mask) != 0u64;
-            transition reads_unit && !equality_sensing_reader(inst.kind) {
+            match reads_unit && !equality_sensing_reader(inst.kind) {
                 true -> BlockScanResult { ok: false, killed: false },
                 _ -> {
-                    transition (inst.kills_unit_mask & unit_mask) != 0u64 {
+                    match (inst.kills_unit_mask & unit_mask) != 0u64 {
                         true -> BlockScanResult { ok: true, killed: true },
                         _ -> scan_block_for_equality_readers(insts, inst_index + 1u64, end, unit_mask)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushSuccsResult [copy] {
@@ -103,18 +106,19 @@ machine push_succs_dfs(
     requires succ_end <= succs.length
     requires f_len <= frontier.length
     ensures result.len >= f_len && result.len <= frontier.length
-    terminates by succ_end - succ_index {
-    transition succ_index >= succ_end {
+    terminates by succ_end - succ_index
+{
+    let outcome: PushSuccsResult = match succ_index >= succ_end {
         true -> PushSuccsResult { len: f_len, overflow: false },
         _ -> {
             let target: u64 = succs[succ_index] as u64;
-            transition target >= visited.length {
+            match target >= visited.length {
                 true -> PushSuccsResult { len: f_len, overflow: true },
                 _ -> {
-                    transition visited[target] {
+                    match visited[target] {
                         true -> push_succs_dfs(succs, succ_index + 1u64, succ_end, visited, frontier, f_len),
                         _ -> {
-                            transition f_len >= frontier.length {
+                            match f_len >= frontier.length {
                                 true -> PushSuccsResult { len: f_len, overflow: true },
                                 _ -> {
                                     visited[target] = true;
@@ -127,7 +131,8 @@ machine push_succs_dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine equality_dfs_loop(
@@ -141,13 +146,14 @@ machine equality_dfs_loop(
     rem_unvisited: u64
 ) -> bool8
     requires f_len <= frontier.length && frontier.length <= 1048576u64 && rem_unvisited <= 1048576u64
-    terminates by 2u64 * rem_unvisited + f_len {
-    transition f_len == 0u64 {
+    terminates by 2u64 * rem_unvisited + f_len
+{
+    let selected_outcome: bool8 = match f_len == 0u64 {
         true -> true,
         _ -> {
             let next_len: u64 = f_len - 1u64;
             let current: u64 = frontier[next_len] as u64;
-            transition current >= blocks.length {
+            match current >= blocks.length {
                 true -> false,
                 _ -> {
                     let block: CfgBlock = blocks[current];
@@ -155,27 +161,27 @@ machine equality_dfs_loop(
                     let i_end: u64 = i_start + (block.insts_len as u64);
                     let s_start: u64 = block.succs_start as u64;
                     let s_end: u64 = s_start + (block.succs_len as u64);
-                    transition i_start > insts.length || i_end > insts.length || s_start > succs.length || s_end > succs.length {
+                    match i_start > insts.length || i_end > insts.length || s_start > succs.length || s_end > succs.length {
                         true -> false,
                         _ -> {
                             let outcome: BlockScanResult = scan_block_for_equality_readers(insts, i_start, i_end, unit_mask);
-                            transition !outcome.ok {
+                            match !outcome.ok {
                                 true -> false,
                                 _ -> {
-                                    transition outcome.killed {
+                                    match outcome.killed {
                                         true -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, next_len, rem_unvisited),
                                         _ -> {
                                             let pushed_res: PushSuccsResult = push_succs_dfs(succs, s_start, s_end, visited, frontier, next_len);
-                                            transition pushed_res.overflow {
+                                            match pushed_res.overflow {
                                                 true -> false,
                                                 _ -> {
                                                     let pushed: u64 = pushed_res.len;
                                                     let added: u64 = pushed - next_len;
-                                                    transition added <= rem_unvisited {
+                                                    match added <= rem_unvisited {
                                                         false -> false,
                                                         true -> {
                                                             let next_rem: u64 = rem_unvisited - added;
-                                                            transition 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
+                                                            match 2u64 * next_rem + pushed < 2u64 * rem_unvisited + f_len {
                                                                 true -> equality_dfs_loop(blocks, insts, succs, unit_mask, visited, frontier, pushed, next_rem),
                                                                 false -> false
                                                             }
@@ -192,7 +198,8 @@ machine equality_dfs_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Dense-visited CFG DFS matching backported `predicates.rs::swapped_unit_readers_equality_only`.
@@ -207,7 +214,7 @@ public machine swapped_unit_readers_equality_only(
     frontier: @mutable [u32]
 ) -> bool8 {
     let vis_cap: u64 = visited.length;
-    transition unit_mask == 0u64 || block_index >= blocks.length || vis_cap < blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
+    let outcome: bool8 = match unit_mask == 0u64 || block_index >= blocks.length || vis_cap < blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
         true -> false,
         _ -> {
             let block: CfgBlock = blocks[block_index];
@@ -216,23 +223,23 @@ public machine swapped_unit_readers_equality_only(
             let i_end: u64 = i_start + i_len;
             let s_start: u64 = block.succs_start as u64;
             let s_end: u64 = s_start + (block.succs_len as u64);
-            transition consumer_offset >= i_len || i_start > insts.length || i_end > insts.length || s_start > succs.length || s_end > succs.length {
+            match consumer_offset >= i_len || i_start > insts.length || i_end > insts.length || s_start > succs.length || s_end > succs.length {
                 true -> false,
                 _ -> {
                     let scan_from: u64 = i_start + consumer_offset + 1u64;
-                    transition scan_from > i_end {
+                    match scan_from > i_end {
                         true -> false,
                         _ -> {
                             let first_res: BlockScanResult = scan_block_for_equality_readers(insts, scan_from, i_end, unit_mask);
-                            transition !first_res.ok {
+                            match !first_res.ok {
                                 true -> false,
                                 _ -> {
-                                    transition first_res.killed {
+                                    match first_res.killed {
                                         true -> true,
                                         _ -> {
                                             clear_visited_slice(visited, blocks.length, 0u64);
                                             let pushed_res: PushSuccsResult = push_succs_dfs(succs, s_start, s_end, visited, frontier, 0u64);
-                                            transition pushed_res.overflow || pushed_res.len > vis_cap {
+                                            match pushed_res.overflow || pushed_res.len > vis_cap {
                                                 true -> false,
                                                 _ -> {
                                                     let pushed: u64 = pushed_res.len;
@@ -249,7 +256,8 @@ public machine swapped_unit_readers_equality_only(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_row_operands_loop(
@@ -259,19 +267,21 @@ machine validate_row_operands_loop(
     first_class: u16
 ) -> bool8
     requires op_index <= operands.length
-    terminates by operands.length - op_index {
-    transition op_index >= operands.length {
+    terminates by operands.length - op_index
+{
+    let outcome: bool8 = match op_index >= operands.length {
         true -> true,
         _ -> {
             let operation: RowOperand = operands[op_index];
             let want_access: u8 = expected_row_access(op_index, survives);
             let ok: bool8 = (operation.operand as u64) == op_index && operation.access == want_access && operation.admitted && operation.reg_class == first_class;
-            transition !ok {
+            match !ok {
                 true -> false,
                 _ -> validate_row_operands_loop(operands, op_index + 1u64, survives, first_class)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expected_row_access(
@@ -294,35 +304,37 @@ public machine validate_immediate_row(
 ) -> bool8 {
     let survives: u64 = bool_to_u64(binds_surviving);
     let expected_len: u64 = expected_row_len(binds_surviving, binds_result);
-    transition operands.length != expected_len || implicit_defs_empty != scalar_result || !row_units_admitted {
+    let outcome: bool8 = match operands.length != expected_len || implicit_defs_empty != scalar_result || !row_units_admitted {
         true -> false,
         _ -> {
-            transition operands.length == 0u64 {
+            match operands.length == 0u64 {
                 true -> true,
                 _ -> validate_row_operands_loop(operands, 0u64, survives, operands[0u64].reg_class)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expected_row_len(
     binds_surviving: bool8,
     binds_result: bool8
 ) -> u64 {
-    transition binds_surviving {
+    let outcome: u64 = match binds_surviving {
         true -> {
-            transition binds_result {
+            match binds_result {
                 true -> 2u64,
                 _ -> 1u64
             }
         },
         _ -> {
-            transition binds_result {
+            match binds_result {
                 true -> 1u64,
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bool_to_u64(

@@ -510,14 +510,14 @@ machine early_return_diamond(step: u64, carry: u64) -> u64 {{
     let w_step: u64 in |numeric_policy|::Wrapping = step as + |numeric_policy|::Wrapping;
     let w_carry: u64 in |numeric_policy|::Wrapping = carry as + |numeric_policy|::Wrapping;
     let low_bits: u64 = (step ^ carry) & {mod_mask}u64;
-    transition low_bits == 0u64 {{
+    let outcome: u64 = match low_bits == 0u64 {{
         true -> ((w_carry + {salt_a}u64) ^ (w_step * 17u64)) as - |numeric_policy|::Wrapping,
         false -> {{
             let mid_left: u64 in |numeric_policy|::Wrapping = match (step & 3u64) < 2u64 {{
                 true -> (w_carry ^ {salt_b}u64) + w_step * 5u64,
                 false -> (w_carry + {salt_c}u64) ^ (w_step * 11u64)
             }};
-            transition low_bits == 3u64 && step > {thresh_a}u64 {{
+            match low_bits == 3u64 && step > {thresh_a}u64 {{
                 true -> (mid_left ^ (w_step << 3u64)) as - |numeric_policy|::Wrapping,
                 false -> {{
                     let nested: u64 in |numeric_policy|::Wrapping = match step < {thresh_b}u64 {{
@@ -534,7 +534,8 @@ machine early_return_diamond(step: u64, carry: u64) -> u64 {{
                 }}
             }}
         }}
-    }}
+    }};
+    outcome
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
@@ -547,12 +548,17 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition index == {iterations}u64 {{
             true -> acc,
-            false -> {{
+            false -> run_loop_advance(index, acc)
+        }}
+
+        machine run_loop_advance(index: u64, acc: u64) -> u64
+        requires index <= {iterations}u64
+        terminates by {iterations}u64 - index
+            requires index != {iterations}u64 {{
                 let probe: u64 = early_return_diamond(index, acc);
                 let next_acc: u64 = mix_digest(acc, probe);
                 run_loop(index + 1u64, next_acc)
             }}
-        }}
     }}
 }}
 "#
@@ -587,7 +593,13 @@ machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in:
     {{
         transition inner_idx == {inner_limit}u64 {{
             true -> acc,
-            false -> {{
+            false -> walk_advance(inner_idx, acc, fixed_outer, k_x, k_y, slice)
+        }}
+
+        machine walk_advance(inner_idx: u64, acc: u64, fixed_outer: u64, k_x: u64, k_y: u64, slice: @[u64]) -> u64
+        requires inner_idx <= {inner_limit}u64 && slice.length == {array_len}u64
+        terminates by {inner_limit}u64 - inner_idx
+            requires inner_idx != {inner_limit}u64 {{
                 let w_x: u64 in |numeric_policy|::Wrapping = k_x as + |numeric_policy|::Wrapping;
                 let w_y: u64 in |numeric_policy|::Wrapping = k_y as + |numeric_policy|::Wrapping;
                 let invariant_term: u64 in |numeric_policy|::Wrapping = (w_x * 13u64 + w_y * 7u64) ^ (fixed_outer as + |numeric_policy|::Wrapping);
@@ -596,7 +608,6 @@ machine inner_scan(outer_idx: u64, inv_x: u64, inv_y: u64, data: @[u64], acc_in:
                 let combined: u64 in |numeric_policy|::Wrapping = (acc as + |numeric_policy|::Wrapping) + invariant_term + elem + (inner_idx as + |numeric_policy|::Wrapping);
                 walk(inner_idx + 1u64, combined as - |numeric_policy|::Wrapping, fixed_outer, k_x, k_y, slice)
             }}
-        }}
     }}
 }}
 
@@ -612,14 +623,19 @@ machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
     {{
         transition idx == {array_len}u64 {{
             true -> {{}},
-            false -> {{
+            false -> pass_one_advance(idx, arr, scale)
+        }}
+
+        machine pass_one_advance(idx: u64, arr: @mutable [u64], scale: u64)
+        requires idx <= {array_len}u64 && arr.length == {array_len}u64
+        terminates by {array_len}u64 - idx
+            requires idx != {array_len}u64 {{
                 let cur: u64 in |numeric_policy|::Wrapping = arr[idx] as + |numeric_policy|::Wrapping;
                 let w_scale: u64 in |numeric_policy|::Wrapping = scale as + |numeric_policy|::Wrapping;
                 let updated: u64 in |numeric_policy|::Wrapping = cur * w_scale + (idx as + |numeric_policy|::Wrapping) * 3u64;
                 arr[idx] = updated as - |numeric_policy|::Wrapping;
                 pass_one(idx + 1u64, arr, scale)
             }}
-        }}
     }}
 
     machine pass_two(idx: u64, total: u64, arr: @mutable [u64]) -> u64
@@ -628,11 +644,16 @@ machine fused_passes(buf: @mutable [u64], factor: u64) -> u64
     {{
         transition idx == {array_len}u64 {{
             true -> total,
-            false -> {{
+            false -> pass_two_advance(idx, total, arr)
+        }}
+
+        machine pass_two_advance(idx: u64, total: u64, arr: @mutable [u64]) -> u64
+        requires idx <= {array_len}u64 && arr.length == {array_len}u64
+        terminates by {array_len}u64 - idx
+            requires idx != {array_len}u64 {{
                 let next_total: u64 = mix_digest(total, arr[idx]);
                 pass_two(idx + 1u64, next_total, arr)
             }}
-        }}
     }}
 }}
 
@@ -648,11 +669,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition outer_idx == {outer_limit}u64 {{
             true -> acc,
-            false -> {{
+            false -> outer_loop_advance(outer_idx, acc, data)
+        }}
+
+        machine outer_loop_advance(outer_idx: u64, acc: u64, data: @[u64]) -> u64
+        requires outer_idx <= {outer_limit}u64 && data.length == {array_len}u64
+        terminates by {outer_limit}u64 - outer_idx
+            requires outer_idx != {outer_limit}u64 {{
                 let next_acc: u64 = inner_scan(outer_idx, {inv_a}u64, {inv_b}u64, data, acc);
                 outer_loop(outer_idx + 1u64, mix_digest(acc, next_acc), data)
             }}
-        }}
     }}
 }}
 "#
@@ -711,7 +737,7 @@ machine dense_jump_table(code: u64, base: u64) -> u64 {{
 }}
 
 machine eval_packet(pkt: Packet, acc: u64) -> u64 {{
-    transition pkt {{
+    let outcome: u64 = match pkt {{
         Packet::Empty -> mix_digest(acc, 0x1111u64),
         Packet::Small {{ tag, payload }} -> {{
             let combined: u64 = ((tag as u64) << 32u64) | (payload as u64);
@@ -725,7 +751,8 @@ machine eval_packet(pkt: Packet, acc: u64) -> u64 {{
             let packed: u64 = ((first as u64) << 24u64) | ((second as u64) << 8u64) | (flags as u64);
             dense_jump_table((flags as u64) % 12u64, mix_digest(acc, packed))
         }}
-    }}
+    }};
+    outcome
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
@@ -738,13 +765,18 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition step == {rounds}u64 {{
             true -> acc,
-            false -> {{
+            false -> drive_advance(step, acc)
+        }}
+
+        machine drive_advance(step: u64, acc: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+            requires step != {rounds}u64 {{
                 let switched: u64 = dense_jump_table(step % 12u64, acc);
                 let pkt: Packet = classify(step + (switched & 7u64), switched);
                 let next_acc: u64 = eval_packet(pkt, acc);
                 drive(step + 1u64, next_acc)
             }}
-        }}
     }}
 }}
 "#,
@@ -825,12 +857,17 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition step == {rounds}u64 {{
             true -> mix_digest(left, right),
-            false -> {{
+            false -> run_steps_advance(step, left, right)
+        }}
+
+        machine run_steps_advance(step: u64, left: u64, right: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+            requires step != {rounds}u64 {{
                 let next_left: u64 = dag_pressure_kernel(left, right, step);
                 let next_right: u64 = mix_digest(right, next_left);
                 run_steps(step + 1u64, next_left, next_right)
             }}
-        }}
     }}
 }}
 "#,
@@ -896,11 +933,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition idx == {rounds}u64 {{
             true -> acc,
-            false -> {{
+            false -> step_loop_advance(idx, acc)
+        }}
+
+        machine step_loop_advance(idx: u64, acc: u64) -> u64
+        requires idx <= {rounds}u64
+        terminates by {rounds}u64 - idx
+            requires idx != {rounds}u64 {{
                 let transformed: u64 = bitpack_and_extend(acc, idx);
                 step_loop(idx + 1u64, mix_digest(acc, transformed))
             }}
-        }}
     }}
 }}
 "#
@@ -982,11 +1024,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition step == {rounds}u64 {{
             true -> acc,
-            false -> {{
+            false -> run_rounds_advance(step, acc, w, m, b)
+        }}
+
+        machine run_rounds_advance(step: u64, acc: u64, w: @mutable [u64], m: @mutable [u32], b: @mutable [u8]) -> u64
+        requires step <= {rounds}u64 && w.length == 16u64 && m.length == 16u64 && b.length == 16u64
+        terminates by {rounds}u64 - step
+            requires step != {rounds}u64 {{
                 let delta: u64 = mix_typed_slices(w, m, b, step);
                 run_rounds(step + 1u64, mix_digest(acc, delta), w, m, b)
             }}
-        }}
     }}
 
     machine fold_all(idx: u64, acc: u64, w: @[u64], m: @[u32], b: @[u8]) -> u64
@@ -995,11 +1042,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition idx == 16u64 {{
             true -> acc,
-            false -> {{
+            false -> fold_all_advance(idx, acc, w, m, b)
+        }}
+
+        machine fold_all_advance(idx: u64, acc: u64, w: @[u64], m: @[u32], b: @[u8]) -> u64
+        requires idx <= 16u64 && w.length == 16u64 && m.length == 16u64 && b.length == 16u64
+        terminates by 16u64 - idx
+            requires idx != 16u64 {{
                 let combined: u64 = w[idx] ^ ((m[idx] as u64) << 16u64) ^ (b[idx] as u64);
                 fold_all(idx + 1u64, mix_digest(acc, combined), w, m, b)
             }}
-        }}
     }}
 }}
 "#,
@@ -1097,13 +1149,18 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition step == {rounds}u64 {{
             true -> {{}},
-            false -> {{
+            false -> drive_advance(step, rec)
+        }}
+
+        machine drive_advance(step: u64, rec: @mutable MachineRecord)
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+            requires step != {rounds}u64 {{
                 update_disjoint_fields(@mutable rec.primary, @rec.secondary, @mutable rec.inner, step);
                 let updated: MachineRecord = transform_record_by_value($rec, step);
                 $rec = updated;
                 drive(step + 1u64, rec)
             }}
-        }}
     }}
 }}
 "#
@@ -1169,12 +1226,22 @@ public machine main() reaches |process_authority|::StandardOutput {{
         terminates by {rounds}u64 - step
     {{
         transition step == {rounds}u64 {{
-            true -> mix_digest(r0, mix_digest(r1, r2)),
-            false -> {{
+            true -> hot_loop_finish(step, r0, r1, r2),
+            false -> hot_loop_advance(step, r0, r1, r2)
+        }}
+
+        machine hot_loop_finish(step: u64, r0: u64, r1: u64, r2: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+            requires step == {rounds}u64 {{ mix_digest(r0, mix_digest(r1, r2)) }}
+
+        machine hot_loop_advance(step: u64, r0: u64, r1: u64, r2: u64) -> u64
+        requires step <= {rounds}u64
+        terminates by {rounds}u64 - step
+            requires step != {rounds}u64 {{
                 let out: u64 = top_chain(r0, r1, r2, step);
                 hot_loop(step + 1u64, out, r0 ^ step, wrap_add_u64(r1, out & 255u64))
             }}
-        }}
     }}
 }}
 "#
@@ -1216,7 +1283,13 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
     {{
         transition idx == {len}u64 {{
             true -> {{}},
-            false -> {{
+            false -> scale_loop_advance(idx, dst, src, offset)
+        }}
+
+        machine scale_loop_advance(idx: u64, dst: @mutable [f64], src: @[f32], offset: f64)
+        requires idx <= {len}u64 && dst.length == {len}u64 && src.length == {len}u64
+        terminates by {len}u64 - idx
+            requires idx != {len}u64 {{
                 let widened: f64 = src[idx] as f64;
                 let cur: f64 = dst[idx];
                 let picked: f64 = match cur >= widened {{
@@ -1226,7 +1299,6 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
                 dst[idx] = picked;
                 scale_loop(idx + 1u64, dst, src, offset)
             }}
-        }}
     }}
 
     machine sum_loop(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
@@ -1234,12 +1306,23 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
         terminates by {len}u64 - idx
     {{
         transition idx == {len}u64 {{
-            true -> {{
+            true -> sum_loop_finish(idx, total, branch_mask, arr),
+            false -> sum_loop_advance(idx, total, branch_mask, arr)
+        }}
+
+        machine sum_loop_finish(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
+        requires idx <= {len}u64 && arr.length == {len}u64
+        terminates by {len}u64 - idx
+            requires idx == {len}u64 {{
                 // Hash the exact IEEE-754 64-bit representation of `total`.
                 let ieee_bits: u64 = bits_f64_to_u64(total);
                 mix_digest(ieee_bits, branch_mask)
-            }},
-            false -> {{
+            }}
+
+        machine sum_loop_advance(idx: u64, total: f64, branch_mask: u64, arr: @mutable [f64]) -> u64
+        requires idx <= {len}u64 && arr.length == {len}u64
+        terminates by {len}u64 - idx
+            requires idx != {len}u64 {{
                 let elem: f64 = arr[idx];
                 let bit: u64 = match elem > 0.0f64 {{
                     true -> wrap_shl_u64(1u64, idx),
@@ -1247,7 +1330,6 @@ machine float_slice_reduce(xs: @mutable [f64], ys: @[f32], bias: f64) -> u64
                 }};
                 sum_loop(idx + 1u64, total + elem, branch_mask | bit, arr)
             }}
-        }}
     }}
 }}
 
@@ -1299,11 +1381,12 @@ machine leaf_mix(a: u64, b: u64) -> u64 {{
 }}
 
 machine make_action(step: u64, val: u64) -> Action {{
-    transition wrap_add_u64(step, val & 7u64) % 3u64 {{
+    let outcome: Action = match wrap_add_u64(step, val & 7u64) % 3u64 {{
         0u64 -> Action::Fold {{ delta: leaf_mix(val, step) }},
         1u64 -> Action::Shift {{ amount: ((val & 7u64) + 1u64) as u8, signed_val: bits_u16_to_i16((val & 65535u64) as u16) }},
         _ -> Action::Swap {{ idx_a: val % 12u64, idx_b: (val >> 4u64) % 12u64 }}
-    }}
+    }};
+    outcome
 }}
 
 machine apply_action(
@@ -1314,7 +1397,7 @@ machine apply_action(
 ) -> u64
     requires buf.length == 12u64
 {{
-    transition act {{
+    let outcome: u64 = match act {{
         Action::Fold {{ delta }} -> {{
             let pos: u64 = step % 12u64;
             // Dead store overwritten immediately before read-back.
@@ -1336,7 +1419,7 @@ machine apply_action(
             combined
         }},
         Action::Swap {{ idx_a, idx_b }} -> {{
-            transition idx_a < 12u64 && idx_b < 12u64 {{
+            match idx_a < 12u64 && idx_b < 12u64 {{
                 true -> {{
                     let tmp_a: u64 = buf[idx_a];
                     let tmp_b: u64 = buf[idx_b];
@@ -1349,7 +1432,8 @@ machine apply_action(
                 false -> chaos.acc
             }}
         }}
-    }}
+    }};
+    outcome
 }}
 
 public machine main() reaches |process_authority|::StandardOutput {{
@@ -1365,11 +1449,16 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition outer_idx == {outer_rounds}u64 {{
             true -> {{}},
-            false -> {{
+            false -> outer_advance(outer_idx, st, arr)
+        }}
+
+        machine outer_advance(outer_idx: u64, st: @mutable ChaosState, arr: @mutable [u64])
+        requires outer_idx <= {outer_rounds}u64 && arr.length == 12u64
+        terminates by {outer_rounds}u64 - outer_idx
+            requires outer_idx != {outer_rounds}u64 {{
                 inner(0u64, outer_idx, st, arr);
                 outer(outer_idx + 1u64, st, arr)
             }}
-        }}
     }}
 
     machine inner(inner_idx: u64, outer_idx: u64, st: @mutable ChaosState, arr: @mutable [u64])
@@ -1378,13 +1467,18 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition inner_idx == {inner_rounds}u64 {{
             true -> {{}},
-            false -> {{
+            false -> inner_advance(inner_idx, outer_idx, st, arr)
+        }}
+
+        machine inner_advance(inner_idx: u64, outer_idx: u64, st: @mutable ChaosState, arr: @mutable [u64])
+        requires inner_idx <= {inner_rounds}u64 && outer_idx < {outer_rounds}u64 && arr.length == 12u64
+        terminates by {inner_rounds}u64 - inner_idx
+            requires inner_idx != {inner_rounds}u64 {{
                 let step: u64 = outer_idx * {inner_rounds}u64 + inner_idx;
                 let act: Action = make_action(step, st.acc);
                 let _delta: u64 = apply_action(act, st, arr, step);
                 inner(inner_idx + 1u64, outer_idx, st, arr)
             }}
-        }}
     }}
 
     machine fold_buf(idx: u64, acc: u64, arr: @[u64]) -> u64
@@ -1393,8 +1487,13 @@ public machine main() reaches |process_authority|::StandardOutput {{
     {{
         transition idx == 12u64 {{
             true -> acc,
-            false -> fold_buf(idx + 1u64, mix_digest(acc, arr[idx]), arr)
+            false -> fold_buf_advance(idx, acc, arr)
         }}
+
+        machine fold_buf_advance(idx: u64, acc: u64, arr: @[u64]) -> u64
+        requires idx <= 12u64 && arr.length == 12u64
+        terminates by 12u64 - idx
+            requires idx != 12u64 {{ fold_buf(idx + 1u64, mix_digest(acc, arr[idx]), arr) }}
     }}
 }}
 "#,

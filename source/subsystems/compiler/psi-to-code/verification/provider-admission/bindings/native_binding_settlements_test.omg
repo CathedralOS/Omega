@@ -14,14 +14,16 @@ public trait NativeBindingSettlementTests {
 public data SettlementTest = machine() crashes? Trap;
 
 public machine run_settlement_test<const Test: SettlementTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -102,7 +104,8 @@ machine run_batch(
 
 public machine test_scope_filters_only_after_contract_and_execution_checks()
     satisfies NativeBindingSettlementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u64; 0] = [];
     let reached: [u64; 1] = [2];
     let selected: [u64; 1] = [501];
@@ -172,12 +175,13 @@ public machine test_scope_filters_only_after_contract_and_execution_checks()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output()
     satisfies NativeBindingSettlementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|bd|::RetainedNativeBinding; 48];
     mutable apps: [|physical|::InstalledCalling; 48];
     mutable reached: [u64; 48];
@@ -216,7 +220,7 @@ public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output
         _ -> {
             crash Trap;
         }
-    }
+    };
 
     machine fill(
         batch: @mutable [|bd|::RetainedNativeBinding; 48],
@@ -225,8 +229,9 @@ public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output
         index: u64
     )
         requires index <= 48
-        terminates by 48 - index {
-        transition index < 48 {
+        terminates by 48 - index
+    {
+        match index < 48 {
             true -> {
                 batch[index] = binding(48 - index);
                 installed_apps[index] = installed(48 - index);
@@ -234,6 +239,6 @@ public machine test_many_bindings_preserve_order_and_fail_closed_on_short_output
                 fill(batch, installed_apps, demand, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

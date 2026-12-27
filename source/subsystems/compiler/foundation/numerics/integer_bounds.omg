@@ -48,7 +48,7 @@ machine checked_add_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    match right >= 0i64 {
+    let outcome: CheckedI64 = match right >= 0i64 {
         true ->
             match left <= 9223372036854775807i64 - right {
                 true -> CheckedI64 { ok: true, value: left + right },
@@ -59,14 +59,15 @@ machine checked_add_i64(
                 true -> CheckedI64 { ok: true, value: left + right },
                 false -> CheckedI64 { ok: false, value: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 machine checked_sub_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    match right >= 0i64 {
+    let outcome: CheckedI64 = match right >= 0i64 {
         true ->
             match left >= -9223372036854775808i64 + right {
                 true -> CheckedI64 { ok: true, value: left - right },
@@ -77,7 +78,8 @@ machine checked_sub_i64(
                 true -> CheckedI64 { ok: true, value: left - right },
                 false -> CheckedI64 { ok: false, value: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 // Conservative exact i64 multiply (bounds operands to +/- 3_037_000_499 so product fits i64).
@@ -85,21 +87,22 @@ machine checked_mul_i64(
     left: i64,
     right: i64
 ) -> CheckedI64 {
-    match left == 0i64 || right == 0i64 {
+    let outcome: CheckedI64 = match left == 0i64 || right == 0i64 {
         true -> CheckedI64 { ok: true, value: 0i64 },
         false ->
             match left >= -3037000499i64 && left <= 3037000499i64 && right >= -3037000499i64 && right <= 3037000499i64 {
                 true -> CheckedI64 { ok: true, value: left * right },
                 false -> CheckedI64 { ok: false, value: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 machine min_i64(
     left: i64,
     right: i64
 ) -> i64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -109,7 +112,7 @@ machine max_i64(
     left: i64,
     right: i64
 ) -> i64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -122,7 +125,7 @@ machine eval_integer_bound_binary(
     rl: i64,
     rh: i64
 ) -> BoundsEvalResult {
-    match kind {
+    let outcome: BoundsEvalResult = match kind {
         3u8 -> {
             let lo: CheckedI64 = checked_add_i64(ll, rl);
             let hi: CheckedI64 = checked_add_i64(lh, rh);
@@ -212,7 +215,8 @@ machine eval_integer_bound_binary(
             BoundsEvalResult { status: BOUNDS_OK, low: always, high: possible }
         },
         _ -> BoundsEvalResult { status: BOUNDS_ERR_INVALID_OP, low: 0i64, high: 0i64 }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_integer_bounds_with_scratch(
@@ -222,8 +226,9 @@ public machine evaluate_integer_bounds_with_scratch(
     st_low: @mutable [i64],
     st_high: @mutable [i64]
 ) -> BoundsEvalResult
-    requires obs_present.length == obs_values.length && st_low.length == st_high.length {
-    match steps.length {
+    requires obs_present.length == obs_values.length && st_low.length == st_high.length
+{
+    transition steps.length {
         0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
         _ -> eval_loop_slice(steps, obs_present, obs_values, 0u64, st_low, st_high, 0u64)
     }
@@ -238,8 +243,9 @@ public machine evaluate_integer_bounds_with_scratch(
         sp: u64
     ) -> BoundsEvalResult
         requires step_index <= steps.length && st_low.length == st_high.length && sp <= st_low.length && obs_present.length == obs_values.length
-        terminates by steps.length - step_index {
-        transition step_index < steps.length {
+        terminates by steps.length - step_index
+    {
+        let selected_outcome: BoundsEvalResult = match step_index < steps.length {
             true -> {
                 let state: IntegerBoundStep = steps[step_index];
                 match state.kind {
@@ -303,7 +309,8 @@ public machine evaluate_integer_bounds_with_scratch(
                     true -> BoundsEvalResult { status: BOUNDS_OK, low: st_low[0u64], high: st_high[0u64] },
                     false -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -312,8 +319,9 @@ public machine evaluate_integer_bounds(
     obs_present: @[bool8],
     obs_values: @[i64]
 ) -> BoundsEvalResult
-    requires obs_present.length == obs_values.length {
-    match steps.length {
+    requires obs_present.length == obs_values.length
+{
+    transition steps.length {
         0u64 -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 },
         1u64 -> eval_single_step(steps[0u64], obs_present, obs_values),
         _ -> eval_multi_step(steps, obs_present, obs_values)
@@ -324,8 +332,9 @@ public machine evaluate_integer_bounds(
         obs_present: @[bool8],
         obs_values: @[i64]
     ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length {
-        match state.kind {
+        requires obs_present.length == obs_values.length
+    {
+        let outcome: BoundsEvalResult = match state.kind {
             0u8 -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_STEP, low: 0i64, high: 0i64 },
             1u8 ->
                 match state.low > state.high {
@@ -347,7 +356,8 @@ public machine evaluate_integer_bounds(
                 }
             },
             _ -> BoundsEvalResult { status: BOUNDS_ERR_MISSING_OPERAND, low: 0i64, high: 0i64 }
-        }
+        };
+        outcome
     }
 
     machine eval_multi_step(
@@ -355,7 +365,8 @@ public machine evaluate_integer_bounds(
         obs_present: @[bool8],
         obs_values: @[i64]
     ) -> BoundsEvalResult
-        requires obs_present.length == obs_values.length {
+        requires obs_present.length == obs_values.length
+    {
         mutable st_low: [i64; BOUNDS_STACK_MAX];
         mutable st_high: [i64; BOUNDS_STACK_MAX];
         eval_loop(steps, obs_present, obs_values, 0u64, @mutable st_low[..], @mutable st_high[..], 0u64)
@@ -371,8 +382,9 @@ public machine evaluate_integer_bounds(
         sp: u64
     ) -> BoundsEvalResult
         requires step_index <= steps.length && st_low.length == st_high.length && sp <= st_low.length && obs_present.length == obs_values.length
-        terminates by steps.length - step_index {
-        transition step_index < steps.length {
+        terminates by steps.length - step_index
+    {
+        let selected_outcome: BoundsEvalResult = match step_index < steps.length {
             true -> {
                 let state: IntegerBoundStep = steps[step_index];
                 match state.kind {
@@ -436,7 +448,8 @@ public machine evaluate_integer_bounds(
                     true -> BoundsEvalResult { status: BOUNDS_OK, low: st_low[0u64], high: st_high[0u64] },
                     false -> BoundsEvalResult { status: BOUNDS_ERR_ARITY, low: 0i64, high: 0i64 }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine apply_binary(
@@ -446,7 +459,7 @@ public machine evaluate_integer_bounds(
         rl: i64,
         rh: i64
     ) -> BoundsEvalResult {
-        match kind {
+        let outcome: BoundsEvalResult = match kind {
             3u8 -> {
                 let lo: CheckedI64 = checked_add_i64(ll, rl);
                 let hi: CheckedI64 = checked_add_i64(lh, rh);
@@ -536,6 +549,7 @@ public machine evaluate_integer_bounds(
                 BoundsEvalResult { status: BOUNDS_OK, low: always, high: possible }
             },
             _ -> BoundsEvalResult { status: BOUNDS_ERR_INVALID_OP, low: 0i64, high: 0i64 }
-        }
+        };
+        outcome
     }
 }

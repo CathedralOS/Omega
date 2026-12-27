@@ -89,16 +89,17 @@ public machine is_bare_bodyless_signature(
 public machine machine_interface_exposure(
     header: MachineHeaderFlags
 ) -> u8 {
-    match header.is_public || (header.is_boundary && !is_token_bearing_boundary_signature(header)) {
+    let outcome: u8 = match header.is_public || (header.is_boundary && !is_token_bearing_boundary_signature(header)) {
         true -> EXPOSURE_PUBLIC,
         false -> EXPOSURE_PRIVATE
-    }
+    };
+    outcome
 }
 
 public machine nested_machine_header_is_valid(
     header: MachineHeaderFlags
 ) -> bool8 {
-    match header.has_lexical_parent {
+    transition header.has_lexical_parent {
         false -> true,
         true -> !(header.is_public || header.has_attached_data || header.is_boundary || header.has_spelling)
     }
@@ -109,7 +110,7 @@ public machine classify_machine_supply_mode(
 ) -> u8 {
     let header: MachineHeaderFlags = input.header;
     let compiler_provided: bool8 = is_bare_bodyless_signature(header);
-    match compiler_provided {
+    let outcome: u8 = match compiler_provided {
         true -> SUPPLY_COMPILER_PROVIDED,
         false -> {
             let top_level_req: bool8 = is_token_bearing_boundary_signature(header) || (header.is_bodyless && header.is_boundary && input.is_float_operation_requirement);
@@ -142,13 +143,14 @@ public machine classify_machine_supply_mode(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_compiler_selection_partition(
     input: PartitionClassificationInput
 ) -> PartitionResult {
-    match input.parent_has_partition {
+    let outcome: PartitionResult = match input.parent_has_partition {
         true -> PartitionResult { has_partition: true, ordinal: input.parent_partition_ordinal },
         false ->
             match input.has_default_body_trait {
@@ -172,7 +174,8 @@ public machine resolve_compiler_selection_partition(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_termination_interface(
@@ -180,14 +183,15 @@ public machine classify_termination_interface(
     is_boundary: bool8,
     is_bodyless: bool8
 ) -> u8 {
-    match terminates_guarantee {
+    let outcome: u8 = match terminates_guarantee {
         true -> TERM_PUBLISHED_TERMINATES,
         false ->
             match is_boundary || is_bodyless {
                 true -> TERM_PUBLISHED_NO_GUARANTEE,
                 false -> TERM_INTERNAL_DERIVED
             }
-    }
+    };
+    outcome
 }
 
 public machine build_termination_plan_summary(
@@ -209,7 +213,7 @@ public machine classify_machine_body_status(
     defer_machine_bodies: bool8,
     is_bodyless: bool8
 ) -> u8 {
-    match defer_machine_bodies && !is_bodyless {
+    transition defer_machine_bodies && !is_bodyless {
         true -> BODY_STATUS_DEFERRED,
         false -> BODY_STATUS_COMPLETE
     }
@@ -227,7 +231,7 @@ public machine intersect_asm_target_applicability(
     left: u8,
     right: u8
 ) -> u8 {
-    match left == ASM_TARGET_CONFLICT || right == ASM_TARGET_CONFLICT {
+    let outcome: u8 = match left == ASM_TARGET_CONFLICT || right == ASM_TARGET_CONFLICT {
         true -> ASM_TARGET_CONFLICT,
         false ->
             match left == ASM_TARGET_ANY {
@@ -238,7 +242,8 @@ public machine intersect_asm_target_applicability(
                         false -> ASM_TARGET_CONFLICT
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fold_asm_targets_loop(
@@ -247,8 +252,9 @@ machine fold_asm_targets_loop(
     accum: u8
 ) -> u8
     requires index <= state_targets.length
-    terminates by state_targets.length - index {
-    match index < state_targets.length {
+    terminates by state_targets.length - index
+{
+    let outcome: u8 = match index < state_targets.length {
         false -> accum,
         true -> {
             let next: u8 = intersect_asm_target_applicability(accum, state_targets[index]);
@@ -257,7 +263,8 @@ machine fold_asm_targets_loop(
                 false -> fold_asm_targets_loop(state_targets, index + 1u64, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fold_state_asm_target_requirements(
@@ -282,8 +289,9 @@ machine collect_first_external_via_step(
 ) -> ExternalViaSummary
     requires clause_binding_ids.length == clause_has_via_expr.length
     requires index <= clause_binding_ids.length
-    terminates by clause_binding_ids.length - index {
-    match index >= clause_binding_ids.length {
+    terminates by clause_binding_ids.length - index
+{
+    let outcome: ExternalViaSummary = match index >= clause_binding_ids.length {
         true -> accum,
         false -> {
             let binding_id: u32 = clause_binding_ids[index];
@@ -304,7 +312,8 @@ machine collect_first_external_via_step(
                 false -> collect_first_external_via_step(clause_binding_ids, clause_has_via_expr, index + 1u64, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -316,7 +325,8 @@ public machine collect_first_external_via(
     clause_binding_ids: @[u32],
     clause_has_via_expr: @[bool8]
 ) -> ExternalViaSummary
-    requires clause_binding_ids.length == clause_has_via_expr.length {
+    requires clause_binding_ids.length == clause_has_via_expr.length
+{
     collect_first_external_via_step(
         clause_binding_ids,
         clause_has_via_expr,

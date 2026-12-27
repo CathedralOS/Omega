@@ -91,14 +91,15 @@ machine same_image(
     requires remaining <= left.length && remaining <= right.length
     terminates by remaining
 {
-    transition remaining > 0 {
+    let outcome: bool8 = match remaining > 0 {
         false -> true,
         true ->
             match left[remaining - 1] == right[remaining - 1] {
                 false -> false,
                 true -> same_image(left, right, remaining - 1)
             }
-    }
+    };
+    outcome
 }
 
 machine little_endian(

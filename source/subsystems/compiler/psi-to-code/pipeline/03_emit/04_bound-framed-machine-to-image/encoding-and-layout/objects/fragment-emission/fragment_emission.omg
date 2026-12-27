@@ -198,7 +198,7 @@ machine is_valid_call_state(
 public machine fragment_call_state(
     state: u8
 ) -> u8 {
-    match state == CALL_STATE_IMPORT {
+    transition state == CALL_STATE_IMPORT {
         true -> CALL_STATE_IMPORT,
         false -> CALL_STATE_FIXED_ACTIVATION
     }
@@ -211,14 +211,15 @@ machine aligned_strict_loop(
     index: u64
 ) -> bool8
     requires selected.length == layout.length && selected.length == protocol.length && index <= selected.length
-    terminates by selected.length - index {
-    transition index < selected.length {
+    terminates by selected.length - index
+{
+    let outcome: bool8 = match index < selected.length {
         true -> {
             let mask: u64 = selected[index];
             match mask == layout[index] && mask == protocol[index] {
                 true -> {
                     let next: u64 = index + 1u64;
-                    transition next < selected.length {
+                    match next < selected.length {
                         true ->
                             match mask < selected[next] {
                                 true -> aligned_strict_loop(selected, layout, protocol, next),
@@ -231,7 +232,8 @@ machine aligned_strict_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // O(N) single-pass check that selected, layout, and protocol function rosters
@@ -296,7 +298,7 @@ public machine translate_internal_fixup(
     offset: u64
 ) -> InternalFixupResult {
     let field_value: InternalFixupRow = row.internal_fixup;
-    match !field_value.present {
+    let outcome: InternalFixupResult = match !field_value.present {
         true ->
             match origin.has_callee {
                 true -> InternalFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_internal_placed() },
@@ -332,7 +334,8 @@ public machine translate_internal_fixup(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of fragment_emission::translate_foreign_fixup (scalar header; callbacks translated separately).
@@ -342,7 +345,7 @@ public machine translate_foreign_fixup(
     offset: u64
 ) -> ForeignFixupResult {
     let field_value: ForeignFixupRow = row.foreign_fixup;
-    match origin.import_free {
+    let outcome: ForeignFixupResult = match origin.import_free {
         true ->
             match field_value.present || row.internal_fixup.present || row.has_branch {
                 true -> ForeignFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_foreign_placed() },
@@ -389,7 +392,8 @@ public machine translate_foreign_fixup(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data CallbackTranslateResult [copy] {
@@ -412,7 +416,7 @@ public machine translate_callback_materialization(
     let code_off: u64 = cb.code_row_offset as u64;
     let p_off: u64 = cb.patch_row_offset as u64;
     let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
-    match cb.encoding_kind == CB_ENC_X86_REL32 {
+    let outcome: CallbackTranslateResult = match cb.encoding_kind == CB_ENC_X86_REL32 {
         true ->
             match offset <= MAX_U64 - code_off && offset <= MAX_U64 - p_off {
                 true ->
@@ -449,7 +453,8 @@ public machine translate_callback_materialization(
                     },
                 false -> CallbackTranslateResult { error: FE_ERR_ROOT_MISMATCH, placed: empty }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of fragment_emission::translate_byte_literal_fixup.
@@ -459,7 +464,7 @@ public machine translate_image_address_fixup(
     offset: u64
 ) -> ImageFixupResult {
     let field_value: ImageFixupRow = row.image_fixup;
-    match field_value.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
+    let outcome: ImageFixupResult = match field_value.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
         true -> ImageFixupResult { error: FE_OK, placed: empty_image_placed() },
         false ->
             match field_value.fields_kind != IMG_FIELDS_NONE && origin.has_image_ref && field_value.reference_id == origin.image_ref_id && !row.has_branch {
@@ -503,7 +508,8 @@ public machine translate_image_address_fixup(
                 },
                 false -> ImageFixupResult { error: FE_ERR_ROOT_MISMATCH, placed: empty_image_placed() }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_loop(
@@ -519,9 +525,10 @@ machine copy_bytes_loop(
         && dst_start <= destination.length
         && byte_length <= destination.length - dst_start
         && index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length >= 8u64 && index <= byte_length - 8u64 && source.length >= 8u64 && src_start <= source.length - 8u64 && index <= source.length - src_start - 8u64
-            && destination.length >= 8u64 && dst_start <= destination.length - 8u64 && index <= destination.length - dst_start - 8u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length >= 8u64 && index <= byte_length - 8u64 && source.length >= 8u64 && src_start <= source.length - 8u64
+            && index <= source.length - src_start - 8u64 && destination.length >= 8u64 && dst_start <= destination.length - 8u64 && index <= destination.length - dst_start - 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, dst_start + index, |byte_obs|::load_u64_le(source, src_start + index));
             copy_bytes_loop(source, src_start, destination, dst_start, byte_length, index + 8u64)
@@ -534,7 +541,8 @@ machine copy_bytes_loop(
                 },
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 machine emit_instructions_loop(
@@ -550,8 +558,9 @@ machine emit_instructions_loop(
     out_span_pos: u64
 ) -> EmitSummary
     requires index <= rows.length && index <= origins.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
-    terminates by remaining {
-    transition remaining > 0u64 && index < rows.length && index < origins.length {
+    terminates by remaining
+{
+    let outcome: EmitSummary = match remaining > 0u64 && index < rows.length && index < origins.length {
         true -> {
             let row: ResolvedFormRow = rows[index];
             let orig: InstructionOriginRow = origins[index];
@@ -595,7 +604,7 @@ machine emit_instructions_loop(
                                                 false -> {
                                                     let b_start: u64 = row.bytes_start;
                                                     let b_len: u64 = row.bytes_len;
-                                                    transition b_start <= row_bytes.length && b_len <= row_bytes.length - b_start && b_len <= out_bytes.length - out_byte_pos
+                                                    match b_start <= row_bytes.length && b_len <= row_bytes.length - b_start && b_len <= out_bytes.length - out_byte_pos
                                                             && source_off <= MAX_U64 - b_len && out_span_pos < out_spans.length {
                                                         true -> {
                                                             _ = copy_bytes_loop(row_bytes, b_start, out_bytes, out_byte_pos, b_len, 0u64);
@@ -653,7 +662,8 @@ machine emit_instructions_loop(
                         emitted_spans: out_span_pos
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_blocks_loop(
@@ -671,8 +681,9 @@ machine emit_blocks_loop(
     requires b_idx <=
     blocks.length && out_byte_pos <= out_bytes.length && out_span_pos <= out_spans.length
     terminates by
-    blocks.length - b_idx {
-    transition b_idx < blocks.length {
+    blocks.length - b_idx
+{
+    let selected_outcome: EmitSummary = match b_idx < blocks.length {
         true -> {
             let block: BlockLayoutRow = blocks[b_idx];
             match source_off != block.offset {
@@ -684,7 +695,7 @@ machine emit_blocks_loop(
                 false -> {
                     let start: u64 = block.inst_start;
                     let count: u64 = block.inst_count;
-                    transition start == out_span_pos && start <= rows.length && start <= origins.length {
+                    match start == out_span_pos && start <= rows.length && start <= origins.length {
                         true -> {
                             let outcome: EmitSummary = emit_instructions_loop(
                                 origins,
@@ -698,8 +709,7 @@ machine emit_blocks_loop(
                                 out_spans,
                                 out_span_pos
                             );
-                            transition outcome.error == FE_OK && outcome.total_bytes >= out_byte_pos && outcome.total_bytes <= out_bytes.length
-                                    && outcome.emitted_spans <= out_spans.length {
+                            match outcome.error == FE_OK && outcome.total_bytes >= out_byte_pos && outcome.total_bytes <= out_bytes.length && outcome.emitted_spans <= out_spans.length {
                                 true -> {
                                     let wrote: u64 = outcome.total_bytes - out_byte_pos;
                                     match wrote == block.byte_count && source_off <= MAX_U64 - wrote {
@@ -741,7 +751,8 @@ machine emit_blocks_loop(
                 total_bytes: out_byte_pos,
                 emitted_spans: out_span_pos
             }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of fragment_emission::emit_function (ordinary unframed projection into fragment bytes & spans).
@@ -754,7 +765,7 @@ public machine emit_function_fragment(
     out_bytes: @mutable [u8],
     out_spans: @mutable [EmittedSpanRow]
 ) -> EmitSummary {
-    match rows.length != origins.length {
+    let selected_outcome: EmitSummary = match rows.length != origins.length {
         true -> EmitSummary {
                 error: FE_ERR_ROOT_MISMATCH,
                 total_bytes: 0u64,
@@ -771,7 +782,8 @@ public machine emit_function_fragment(
                 false -> outcome
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // --- validate.rs 1:1 port (independent replay in row coordinate system) ---
@@ -781,7 +793,7 @@ machine matches_relative_offset(
     relative: u16,
     absolute: u64
 ) -> bool8 {
-    match absolute >= row_offset {
+    transition absolute >= row_offset {
         true -> absolute - row_offset == (relative as u64),
         false -> false
     }
@@ -800,15 +812,17 @@ machine bytes_equal_loop(
         && b_off <= bytes.length
         && byte_length <= bytes.length - b_off
         && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true ->
             match left_slice[a_off + index] == bytes[b_off + index] {
                 true -> bytes_equal_loop(left_slice, a_off, bytes, b_off, byte_length, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 // 1:1 port of validate::check_foreign_call_fixup (scalar fields).
@@ -819,7 +833,7 @@ public machine validate_foreign_call_fixup(
 ) -> u8 {
     let slice: ForeignFixupRow = row.foreign_fixup;
     let place: ForeignFixupPlaced = span.foreign_fixup;
-    match !slice.present && !place.present {
+    let outcome: u8 = match !slice.present && !place.present {
         true ->
             match origin.import_free {
                 true ->
@@ -848,7 +862,8 @@ public machine validate_foreign_call_fixup(
                 true -> FE_OK,
                 _ -> FE_ERR_ARTIFACT_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of validate::check_instruction_span.
@@ -862,7 +877,7 @@ public machine validate_instruction_span(
     let header_ok: bool8 = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_start == span.offset
         && span.bytes_len == row.bytes_len && span.provenance_tag == origin.provenance_tag && span.control_tag == origin.control_tag && span.has_branch == row.has_branch
         && span.branch_tag == row.branch_tag;
-    match !header_ok {
+    let outcome: u8 = match !header_ok {
         true -> FE_ERR_ARTIFACT_MISMATCH,
         false -> {
             let f_status: u8 = validate_foreign_call_fixup(origin, row, span);
@@ -914,7 +929,7 @@ public machine validate_instruction_span(
                             let r_start: u64 = row.bytes_start;
                             let r_len: u64 = row.bytes_len;
                             let c_start: u64 = span.offset;
-                            transition r_start <= row_bytes.length && r_len <= row_bytes.length - r_start && c_start <= claimed_bytes.length && r_len <= claimed_bytes.length - c_start {
+                            match r_start <= row_bytes.length && r_len <= row_bytes.length - r_start && c_start <= claimed_bytes.length && r_len <= claimed_bytes.length - c_start {
                                 true ->
                                     match bytes_equal_loop(row_bytes, r_start, claimed_bytes, c_start, r_len, 0u64) {
                                         true -> FE_OK,
@@ -927,7 +942,8 @@ public machine validate_instruction_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_spans_loop(
@@ -940,8 +956,9 @@ machine validate_spans_loop(
     offset: u64
 ) -> u8
     requires index <= rows.length && rows.length == origins.length && rows.length == spans.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index < rows.length {
         true -> {
             let row: ResolvedFormRow = rows[index];
             let orig: InstructionOriginRow = origins[index];
@@ -966,7 +983,8 @@ machine validate_spans_loop(
                 true -> FE_OK,
                 false -> FE_ERR_ARTIFACT_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of validate::validate_resolved_function_fragments (single-function replay check).
@@ -988,21 +1006,23 @@ machine block_origin_ids_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= block_ids.length
-    terminates by block_ids.length - index {
-    match index < block_ids.length {
+    terminates by block_ids.length - index
+{
+    let outcome: bool8 = match index < block_ids.length {
         false -> true,
         true ->
             match block_ids[index - 1u64] <= block_ids[index] {
                 false -> false,
                 true -> block_origin_ids_sorted_loop(block_ids, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine block_origin_ids_sorted(
     block_ids: @[u32]
 ) -> bool8 {
-    match block_ids.length <= 1u64 {
+    transition block_ids.length <= 1u64 {
         true -> true,
         false -> block_origin_ids_sorted_loop(block_ids, 1u64)
     }
@@ -1017,8 +1037,9 @@ machine lower_bound_block_origin_id(
     requires lo <= block_ids.length
     requires byte_length <= block_ids.length - lo
     ensures result <= block_ids.length
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -1033,7 +1054,8 @@ machine lower_bound_block_origin_id(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_origin_linear(
@@ -1043,15 +1065,17 @@ machine find_block_origin_linear(
 ) -> u64
     requires index <= block_ids.length
     ensures result <= block_ids.length
-    terminates by block_ids.length - index {
-    match index < block_ids.length {
+    terminates by block_ids.length - index
+{
+    let outcome: u64 = match index < block_ids.length {
         false -> block_ids.length,
         true ->
             match block_ids[index] == target_id {
                 true -> index,
                 false -> find_block_origin_linear(block_ids, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `find_block_origin` + `BlockOriginLookup` over a dense SoA `@[u32]` block-ID column:
@@ -1063,8 +1087,9 @@ public machine lookup_block_origin_index(
     target_id: u32,
     is_sorted: bool8
 ) -> u64
-    ensures result <= block_ids.length {
-    match hint_index < block_ids.length && block_ids[hint_index] == target_id {
+    ensures result <= block_ids.length
+{
+    let outcome: u64 = match hint_index < block_ids.length && block_ids[hint_index] == target_id {
         true -> hint_index,
         false ->
             match is_sorted {
@@ -1083,5 +1108,6 @@ public machine lookup_block_origin_index(
                 },
                 false -> find_block_origin_linear(block_ids, target_id, 0u64)
             }
-    }
+    };
+    outcome
 }

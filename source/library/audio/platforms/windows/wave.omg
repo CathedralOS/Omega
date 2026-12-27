@@ -7,7 +7,8 @@ machine wave_format(
     format: |pcm|::Format,
     unsigned8: bool8
 ) -> [u32; 5]
-    requires format.rate <= 1073741823 && format.channels <= 2 {
+    requires format.rate <= 1073741823 && format.channels <= 2
+{
     let alignment: u32 = match unsigned8 {
         true -> format.channels,
         false -> format.channels * 2
@@ -32,16 +33,17 @@ PcmOutput satisfies |pcm|::NativeOutput {
         unsigned8: bool8
     ) -> |pcm|::Opened
         blocks?
-        reaches |sound|::AudioOutput {
+        reaches |sound|::AudioOutput
+    {
         let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };
-        transition available && |pcm|::valid(format) && format.channels <= 2 && format.rate <= 1073741823 {
+        let outcome: |pcm|::Opened = match available && |pcm|::valid(format) && format.channels <= 2 && format.rate <= 1073741823 {
             true -> {
                 let wave: [u32; 5] = wave_format(format, unsigned8);
                 let event: u64 = |device_api|::Event::create(0, 0, 0, 0);
-                transition event != 0 {
+                match event != 0 {
                     true -> {
                         mutable handle: u64;
                         // WAVE_MAPPER, CALLBACK_EVENT
@@ -58,7 +60,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
                 }
             },
             false -> |pcm|::Opened::Error { status: -22 }
-        }
+        };
+        outcome
     }
 
     machine write(
@@ -69,16 +72,17 @@ PcmOutput satisfies |pcm|::NativeOutput {
         frames: u64
     ) -> i64
         blocks?
-        reaches |sound|::AudioOutput {
+        reaches |sound|::AudioOutput
+    {
         let stride: u64 = frame_bytes as u64;
-        transition stride >= 1 && stride <= 4 && frames <= 1073741823 {
+        let outcome: i64 = match stride >= 1 && stride <= 4 && frames <= 1073741823 {
             true -> {
                 // WAVEHDR on both 64-bit targets: pointer, byte count and
                 // recorded byte count, user, flags/loops, next, reserved.
                 let bytes: u64 = frames * stride;
                 mutable header: [u64; 6] = [pointer, bytes, 0, 0, 0, 0];
                 let ready: i32 = blocks? |device_api|::WaveOutput::prepare(handle, @mutable header, 48);
-                transition ready == 0 {
+                match ready == 0 {
                     true -> {
                         let clear: i32 = |device_api|::Event::reset(completion);
                         let queued: i32 = match clear != 0 {
@@ -96,7 +100,7 @@ PcmOutput satisfies |pcm|::NativeOutput {
                             true -> blocks? |device_api|::WaveOutput::unprepare(handle, @mutable header, 48),
                             false -> -1
                         };
-                        transition returned == 0 {
+                        match returned == 0 {
                             true -> frames as i64,
                             false -> {
                                 _ = blocks? |device_api|::WaveOutput::reset(handle);
@@ -109,7 +113,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
                 }
             },
             false -> -22
-        }
+        };
+        outcome
     }
 
     // Every write already waits for completion.
@@ -119,7 +124,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |sound|::AudioOutput {
+        reaches |sound|::AudioOutput
+    {
         0
     }
 
@@ -129,11 +135,12 @@ PcmOutput satisfies |pcm|::NativeOutput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |sound|::AudioOutput {
+        reaches |sound|::AudioOutput
+    {
         _ = blocks? |device_api|::WaveOutput::reset(handle);
         let closed: i32 = blocks? |device_api|::WaveOutput::close(handle);
         let released: i32 = |device_api|::Event::close(completion);
-        match closed == 0 && released != 0 {
+        transition closed == 0 && released != 0 {
             true -> 0,
             false -> -1
         }
@@ -146,16 +153,17 @@ PcmInput satisfies |pcm|::NativeInput {
         format: |pcm|::Format
     ) -> |pcm|::Opened
         blocks?
-        reaches |sound|::AudioInput {
+        reaches |sound|::AudioInput
+    {
         let available: bool8 = match device {
             |pcm|::Device::Default -> true,
             _ -> false
         };
-        transition available && |pcm|::valid(format) && format.channels <= 2 && format.rate <= 1073741823 {
+        let outcome: |pcm|::Opened = match available && |pcm|::valid(format) && format.channels <= 2 && format.rate <= 1073741823 {
             true -> {
                 let wave: [u32; 5] = wave_format(format, false);
                 let event: u64 = |device_api|::Event::create(0, 0, 0, 0);
-                transition event != 0 {
+                match event != 0 {
                     true -> {
                         mutable handle: u64;
                         // WAVE_MAPPER, CALLBACK_EVENT
@@ -172,7 +180,8 @@ PcmInput satisfies |pcm|::NativeInput {
                 }
             },
             false -> |pcm|::Opened::Error { status: -22 }
-        }
+        };
+        outcome
     }
 
     machine read(
@@ -184,17 +193,18 @@ PcmInput satisfies |pcm|::NativeInput {
     ) -> i64
         blocks?
         reaches |sound|::AudioInput
-        requires samples.length > 0 && frames <= samples.length {
+        requires samples.length > 0 && frames <= samples.length
+    {
         let pointer: u64 = address_of(@mutable samples[0]) as u64;
         let channels: u64 = channels_count as u64;
-        transition channels >= 1 && channels <= 2 && frames <= 1073741823 {
+        let outcome: i64 = match channels >= 1 && channels <= 2 && frames <= 1073741823 {
             true -> {
                 // WAVEHDR on both 64-bit targets: pointer, byte count and
                 // recorded byte count, user, flags/loops, next, reserved.
                 let bytes: u64 = frames * channels * 2;
                 mutable header: [u64; 6] = [pointer, bytes, 0, 0, 0, 0];
                 let ready: i32 = blocks? |device_api|::WaveInput::prepare(handle, @mutable header, 48);
-                transition ready == 0 {
+                match ready == 0 {
                     true -> {
                         let clear: i32 = |device_api|::Event::reset(completion);
                         let queued: i32 = match clear != 0 {
@@ -215,7 +225,7 @@ PcmInput satisfies |pcm|::NativeInput {
                             true -> blocks? |device_api|::WaveInput::unprepare(handle, @mutable header, 48),
                             false -> -1
                         };
-                        transition returned == 0 {
+                        match returned == 0 {
                             true -> {
                                 let recorded: u64 = header[1] >> 32;
                                 match recorded <= bytes && recorded % (channels * 2) == 0 {
@@ -234,7 +244,8 @@ PcmInput satisfies |pcm|::NativeInput {
                 }
             },
             false -> -22
-        }
+        };
+        outcome
     }
 
     machine close(
@@ -243,11 +254,12 @@ PcmInput satisfies |pcm|::NativeInput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |sound|::AudioInput {
+        reaches |sound|::AudioInput
+    {
         _ = blocks? |device_api|::WaveInput::reset(handle);
         let closed: i32 = blocks? |device_api|::WaveInput::close(handle);
         let released: i32 = |device_api|::Event::close(completion);
-        match closed == 0 && released != 0 {
+        transition closed == 0 && released != 0 {
             true -> 0,
             false -> -1
         }

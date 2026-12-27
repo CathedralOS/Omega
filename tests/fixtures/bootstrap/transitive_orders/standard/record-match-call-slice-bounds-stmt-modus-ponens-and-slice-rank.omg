@@ -33,7 +33,14 @@ machine collect_loop(
 {
     transition idx < defs.length {
         false -> counts,
-        true -> {
+        true -> collect_loop_advance(defs, idx, out, counts)
+    }
+
+    machine collect_loop_advance(defs: @[u64], idx: u64, out: @mutable [u64], counts: OutputCounts) -> OutputCounts
+    requires idx <= defs.length && counts.written_count <= out.length
+    ensures result.written_count <= out.length
+    terminates by defs.length - idx
+        requires idx < defs.length {
             let v: u64 = defs[idx];
             let next_written: OutputCounts = match v > 1u64 {
                 false -> counts,
@@ -49,7 +56,6 @@ machine collect_loop(
             };
             collect_loop(defs, idx + 1u64, out, next_written)
         }
-    }
 }
 
 machine collect_entry(defs: @[u64], out: @mutable [u64]) -> OutputCounts
@@ -77,7 +83,7 @@ machine visit_step(
     requires src_cap <= out_src.length && src_len <= src_cap
         && exec_cap <= out_exec.length && exec_len <= exec_cap
 {
-    match src_len >= src_cap || (executes && exec_len >= exec_cap) {
+    let outcome: u64 = match src_len >= src_cap || (executes && exec_len >= exec_cap) {
         true -> 0u64,
         false -> {
             out_src[src_len] = val;
@@ -90,15 +96,21 @@ machine visit_step(
             };
             next_exec
         }
-    }
+    };
+    outcome
 }
 
 machine shrink_prefix(slots: @[u64], acc: u64) -> u64
     terminates by slots.length
 {
-    match slots.length == 0u64 {
+    transition slots.length == 0u64 {
         true -> acc,
-        false -> {
+        false -> shrink_prefix_advance(slots, acc)
+    }
+
+    machine shrink_prefix_advance(slots: @[u64], acc: u64) -> u64
+    terminates by slots.length
+        requires slots.length > 0u64 {
             let last: u64 = slots[slots.length - 1u64];
             let next_acc: u64 = match last < 100u64 && acc < 100u64 {
                 true -> acc + last,
@@ -106,15 +118,19 @@ machine shrink_prefix(slots: @[u64], acc: u64) -> u64
             };
             shrink_prefix(@slots[0u64..slots.length - 1u64], next_acc)
         }
-    }
 }
 
 machine shrink_tail(slots: @[u64], acc: u64) -> u64
     terminates by slots.length
 {
-    match slots.length == 0u64 {
+    transition slots.length == 0u64 {
         true -> acc,
-        false -> {
+        false -> shrink_tail_advance(slots, acc)
+    }
+
+    machine shrink_tail_advance(slots: @[u64], acc: u64) -> u64
+    terminates by slots.length
+        requires slots.length > 0u64 {
             let head: u64 = slots[0u64];
             let next_acc: u64 = match head < 100u64 && acc < 100u64 {
                 true -> acc + head,
@@ -122,7 +138,6 @@ machine shrink_tail(slots: @[u64], acc: u64) -> u64
             };
             shrink_tail(@slots[1u64..slots.length], next_acc)
         }
-    }
 }
 
 machine main() -> u8 {
@@ -138,7 +153,7 @@ machine main() -> u8 {
     let nums: [u64; 3] = [3u64, 4u64, 5u64];
     let p_sum: u64 = shrink_prefix(@nums[0u64..3u64], 0u64);
     let t_sum: u64 = shrink_tail(@nums[0u64..3u64], 0u64);
-    match c_a.written_count == 2u64 && c_b.written_count == 1u64
+    transition c_a.written_count == 2u64 && c_b.written_count == 1u64
         && e1 == 1u64 && e2 == 2u64 && exec_buf[0u64] == 11u64
         && p_sum == 12u64 && t_sum == 12u64 {
         true -> 42u8,

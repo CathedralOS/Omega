@@ -36,7 +36,7 @@ public machine classify_data_member_introducer(
     following_token: u64,
     after_nested_declaration: bool8
 ) -> u64 {
-    match leading_word {
+    let outcome: u64 = match leading_word {
         // MEMBER_WORD_PUBLIC
         5u64 -> {
             match following_token {
@@ -98,7 +98,8 @@ public machine classify_data_member_introducer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Track the open declaration by its two page offsets. Identity zero is a
@@ -138,7 +139,7 @@ public machine validate(
 public machine member_identity(
     member: |decl|::DataMember
 ) -> |numbers|::OptU64 {
-    match member {
+    transition member {
         |decl|::DataMember::Field { value } -> value.identity,
         |decl|::DataMember::Variant { identity,.. } -> identity
     }
@@ -183,8 +184,9 @@ machine seen_live(
     number: u64,
     end: u64
 ) -> bool8
-    terminates by end {
-    transition end > scope.first {
+    terminates by end
+{
+    let outcome: bool8 = match end > scope.first {
         false -> false,
         true -> {
             let previous: |numbers|::OptU64 = match {
@@ -192,12 +194,13 @@ machine seen_live(
                 !scope.payload && end <= table.data_members.length -> member_identity(|trees|::tables_data_members_get(table, end - 1)),
                 _ -> |numbers|::OptU64 { .. }
             };
-            transition previous.some && previous.value == number {
+            match previous.some && previous.value == number {
                 true -> true,
                 false -> seen_live(table, scope, number, end - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen_retired(
@@ -206,14 +209,16 @@ machine seen_retired(
     number: u64,
     end: u64
 ) -> bool8
-    terminates by end {
-    transition end > first && end <= page.values.length {
+    terminates by end
+{
+    let outcome: bool8 = match end > first && end <= page.values.length {
         false -> false,
         true -> {
-            transition |trees|::retired_values_get(page, end - 1) == number {
+            match |trees|::retired_values_get(page, end - 1) == number {
                 true -> true,
                 false -> seen_retired(page, first, number, end - 1)
             }
         }
-    }
+    };
+    outcome
 }

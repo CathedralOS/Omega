@@ -16,19 +16,21 @@ machine lookup(
     width: u32
 ) -> u32
     requires remaining <= cells.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining > 0u64 {
         false -> |graph|::INVALID,
         true -> {
             let index: u64 = remaining - 1u64;
             let node: |graph|::Node = cells[index].node;
-            transition node.kind == |graph|::TERM && node.width == width && node.key.origin == key.origin && node.key.root == key.root && node.key.version == key.version
+            match node.kind == |graph|::TERM && node.width == width && node.key.origin == key.origin && node.key.root == key.root && node.key.version == key.version
                     && node.key.field == key.field && index < 4294967295u64 {
                 true -> index as u32,
                 false -> lookup(cells, index, key, width)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind(
@@ -47,7 +49,7 @@ public machine bind(
                 && key.field > 0u32) || (key.origin == EXTENT && key.field == 0u32 && width == 64u32)),
         _ -> false
     };
-    transition !valid || state.failed || count > cells.length || width > 64u32 {
+    let outcome: |graph|::Endpoint = match !valid || state.failed || count > cells.length || width > 64u32 {
         true -> {
             state.failed = true;
             |graph|::point(|graph|::INVALID)
@@ -59,5 +61,6 @@ public machine bind(
                 true -> |graph|::point(|goals|::append(state, cells, |graph|::Node { kind: |graph|::TERM, key: key, width: width,.. }))
             }
         }
-    }
+    };
+    outcome
 }

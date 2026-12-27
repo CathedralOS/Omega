@@ -70,8 +70,9 @@ machine scan_field_queries(
 ) -> FieldQueryLookup
     requires cursor <= machines.length
     requires match_count <= cursor
-    terminates by machines.length - cursor {
-    transition cursor == machines.length {
+    terminates by machines.length - cursor
+{
+    let outcome: FieldQueryLookup = match cursor == machines.length {
         true ->
             match match_count == 1u64 {
                 true -> FieldQueryLookup {
@@ -92,10 +93,10 @@ machine scan_field_queries(
         false -> {
             let machine_entry: MachineVocabEntry = machines[cursor];
             let matched: bool8 = machine_entry.is_reflect_field_vocab && machine_entry.has_source_file && machine_entry.source_file_id == target_file_id;
-            transition matched {
+            match matched {
                 false -> scan_field_queries(machines, target_file_id, cursor + 1u64, match_count, found_machine, found_entry),
                 true -> {
-                    transition match_count >= 1u64 {
+                    match match_count >= 1u64 {
                         true -> FieldQueryLookup {
                                 status: FIELD_QUERY_AMBIGUOUS,
                                 machine_symbol: 0u32,
@@ -106,7 +107,8 @@ machine scan_field_queries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_unique_field_query(
@@ -125,9 +127,10 @@ public machine plan_record_close_emission(
     has_lexical_owner: bool8,
     included_field_count: u64
 ) -> RecordClosePlan
-    requires included_field_count <= MAX_INCLUDED_FIELDS {
+    requires included_field_count <= MAX_INCLUDED_FIELDS
+{
     let static_ok: bool8 = static_arg_count == 2u64 || static_arg_count == 3u64;
-    transition static_ok {
+    let outcome: RecordClosePlan = match static_ok {
         false -> RecordClosePlan {
                 err_kind: CLOSE_ERR_WRONG_STATIC_ARITY,
                 capture_local_count: 0u64,
@@ -138,21 +141,21 @@ public machine plan_record_close_emission(
                 true -> 1u64,
                 false -> 2u64
             };
-            transition value_arg_count == expected_values {
+            match value_arg_count == expected_values {
                 false -> RecordClosePlan {
                         err_kind: CLOSE_ERR_WRONG_VALUE_ARITY,
                         capture_local_count: 0u64,
                         total_statement_count: 0u64
                     },
                 true -> {
-                    transition callback_has_own_args {
+                    match callback_has_own_args {
                         true -> RecordClosePlan {
                                 err_kind: CLOSE_ERR_CALLBACK_HAS_ARGS,
                                 capture_local_count: 0u64,
                                 total_statement_count: 0u64
                             },
                         false -> {
-                            transition has_lexical_owner {
+                            match has_lexical_owner {
                                 false -> RecordClosePlan {
                                         err_kind: CLOSE_ERR_MISSING_OWNER,
                                         capture_local_count: 0u64,
@@ -175,7 +178,8 @@ public machine plan_record_close_emission(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EmitReplacementResult [copy] {
@@ -197,11 +201,12 @@ machine emit_replacement_stmts(
     requires reloc_count <= out_len
     ensures result.new_out_len <= out.length
     ensures result.new_reloc_count <= result.new_out_len
-    terminates by replacement.length - cursor {
-    transition cursor == replacement.length {
+    terminates by replacement.length - cursor
+{
+    let outcome: EmitReplacementResult = match cursor == replacement.length {
         true -> EmitReplacementResult { ok: true, new_out_len: out_len, new_reloc_count: reloc_count },
         false -> {
-            transition out_len < out.length {
+            match out_len < out.length {
                 false -> EmitReplacementResult {
                         ok: false,
                         new_out_len: out_len,
@@ -222,7 +227,8 @@ machine emit_replacement_stmts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine splice_body_loop(
@@ -238,8 +244,9 @@ machine splice_body_loop(
     requires cursor <= original_stmts.length
     requires out_len <= out.length
     requires reloc_count <= out_len
-    terminates by original_stmts.length - cursor {
-    transition cursor == original_stmts.length {
+    terminates by original_stmts.length - cursor
+{
+    let outcome: SplicePlanResult = match cursor == original_stmts.length {
         true -> SplicePlanResult {
                 ok: true,
                 total_count: out_len,
@@ -247,10 +254,10 @@ machine splice_body_loop(
             },
         false -> {
             let orig: u32 = original_stmts[cursor];
-            transition orig == site_stmt_id && !spliced_site {
+            match orig == site_stmt_id && !spliced_site {
                 true -> {
                     let rep: EmitReplacementResult = emit_replacement_stmts(replacement, site_stmt_id, 0u64, out, out_len, reloc_count);
-                    transition rep.ok {
+                    match rep.ok {
                         false -> SplicePlanResult {
                                 ok: false,
                                 total_count: rep.new_out_len,
@@ -260,7 +267,7 @@ machine splice_body_loop(
                     }
                 },
                 false -> {
-                    transition out_len < out.length {
+                    match out_len < out.length {
                         false -> SplicePlanResult {
                                 ok: false,
                                 total_count: out_len,
@@ -278,7 +285,8 @@ machine splice_body_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `replace` in `reflected_fields.rs`.

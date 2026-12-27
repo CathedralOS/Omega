@@ -13,7 +13,7 @@ machine scan_sub(
 }
 
 machine bad_slice(haystack: @[u8], needle: @[u8], other: @[u8]) -> u8 {
-    match needle.length == 0u64 || other.length == 0u64 || needle.length > haystack.length || other.length > haystack.length {
+    transition needle.length == 0u64 || other.length == 0u64 || needle.length > haystack.length || other.length > haystack.length {
         true -> 0u8,
         false -> scan_sub(haystack, needle, haystack.length - other.length + 1u64)
     }

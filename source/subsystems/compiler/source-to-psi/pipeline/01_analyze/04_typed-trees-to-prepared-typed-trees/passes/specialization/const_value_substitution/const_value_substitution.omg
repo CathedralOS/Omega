@@ -93,8 +93,9 @@ machine scan_operands_summary_loop(
     strictly_sorted: bool8
 ) -> OperandScanSummary
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index {
-    transition operand_index < operands.length {
+    terminates by operands.length - operand_index
+{
+    let outcome: OperandScanSummary = match operand_index < operands.length {
         false -> OperandScanSummary { any_closed: any_closed, strictly_sorted: strictly_sorted },
         true -> {
             let operand: ClosedValueOperand = operands[operand_index];
@@ -105,7 +106,8 @@ machine scan_operands_summary_loop(
             };
             scan_operands_summary_loop(operands, operand_index + 1u64, next_any_closed, next_sorted)
         }
-    }
+    };
+    outcome
 }
 
 machine find_ordered_parameter(
@@ -116,8 +118,9 @@ machine find_ordered_parameter(
 ) -> u64
     requires first <= operands.length, remaining <= operands.length - first
     ensures result <= operands.length
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0 {
         false -> operands.length,
         true -> {
             let half: u64 = remaining / 2;
@@ -135,7 +138,8 @@ machine find_ordered_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_first_parameter(
@@ -145,7 +149,8 @@ machine find_first_parameter(
 ) -> u64
     requires index <= operands.length
     ensures result <= operands.length
-    terminates by operands.length - index {
+    terminates by operands.length - index
+{
     transition {
         index == operands.length -> operands.length,
         operands[index].parameter_symbol == symbol -> index,
@@ -159,7 +164,8 @@ machine find_closed_operand(
     operands_sorted: bool8,
     symbol: u64
 ) -> u64
-    ensures result <= operands.length {
+    ensures result <= operands.length
+{
     let index: u64 = match operands_sorted {
         true -> find_ordered_parameter(operands, 0, operands.length, symbol),
         false -> find_first_parameter(operands, 0, symbol)
@@ -186,8 +192,9 @@ machine replace_names_and_detect_projections_loop(
     requires first_projection <= last_projection_end, last_projection_end <= expression_index
     ensures result.first_projection <= result.last_projection_end
     ensures result.last_projection_end <= expression_count
-    terminates by expression_count - expression_index {
-    transition expression_index < expression_count {
+    terminates by expression_count - expression_index
+{
+    let outcome: NameReplaceScanResult = match expression_index < expression_count {
         false ->
             NameReplaceScanResult {
                 replaced_name_count: replaced_count,
@@ -283,7 +290,8 @@ machine replace_names_and_detect_projections_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_struct_field_loop(
@@ -297,15 +305,17 @@ machine find_struct_field_loop(
     requires field_count <= struct_fields.length - field_offset
     requires field_index <= field_count
     ensures result <= field_count
-    terminates by field_count - field_index {
-    transition field_index < field_count {
+    terminates by field_count - field_index
+{
+    let outcome: u64 = match field_index < field_count {
         false -> field_count,
         true ->
             match struct_fields[field_offset + field_index].field_symbol == target_field_symbol {
                 true -> field_index,
                 false -> find_struct_field_loop(struct_fields, field_offset, field_count, field_index + 1u64, target_field_symbol)
             }
-    }
+    };
+    outcome
 }
 
 // Slot zero is a valid expression. The end of the live slice denotes a miss.
@@ -315,9 +325,10 @@ machine literal_projection(
     struct_fields: @[StructFieldRow],
     array_elements: @[u64]
 ) -> u64
-    requires expression_index < expressions.length {
+    requires expression_index < expressions.length
+{
     let node: ExprNodeRow = expressions[expression_index];
-    match {
+    let outcome: u64 = match {
         node.kind == EXPR_KIND_MEMBER && node.field_symbol != 0 && node.receiver_index < expressions.length -> {
             let receiver: ExprNodeRow = expressions[node.receiver_index];
             match receiver.kind == EXPR_KIND_STRUCT_LITERAL && !receiver.has_case_symbol && receiver.child_offset <= struct_fields.length && receiver.child_count <= struct_fields.length - receiver.child_offset {
@@ -341,7 +352,8 @@ machine literal_projection(
             }
         },
         _ -> expressions.length
-    }
+    };
+    outcome
 }
 
 data ProjectionPass [copy] {
@@ -358,8 +370,9 @@ machine fold_projections_single_pass_loop(
     progress: ProjectionPass
 ) -> ProjectionPass
     requires expression_index <= scan_end, scan_end <= expressions.length
-    terminates by scan_end - expression_index {
-    transition expression_index < scan_end {
+    terminates by scan_end - expression_index
+{
+    let outcome: ProjectionPass = match expression_index < scan_end {
         false -> progress,
         true -> {
             let projected: u64 = literal_projection(@expressions[..], expression_index, struct_fields, array_elements);
@@ -377,7 +390,8 @@ machine fold_projections_single_pass_loop(
             };
             fold_projections_single_pass_loop(expressions, scan_end, expression_index + 1, struct_fields, array_elements, next)
         }
-    }
+    };
+    outcome
 }
 
 machine fold_projections_fixpoint_loop(
@@ -392,7 +406,8 @@ machine fold_projections_fixpoint_loop(
     passes_remaining: u64
 ) -> ValueSubstitutionSummary
     requires scan_start <= scan_end, scan_end <= expressions.length
-    terminates by passes_remaining {
+    terminates by passes_remaining
+{
     let progress: ProjectionPass = fold_projections_single_pass_loop(expressions, scan_end, scan_start, struct_fields, array_elements, ProjectionPass { .. });
     let next_total: u64 = total_folded +| progress.folded;
     let next_passes: u64 = passes_run +| 1;
@@ -432,10 +447,11 @@ public machine substitute_values_and_fold_projections(
     array_elements: @[u64]
 ) -> ValueSubstitutionSummary
     requires expression_start <= expression_count, expression_count <= expressions.length
-    requires operand_count <= operands.length {
+    requires operand_count <= operands.length
+{
     let bindings: @[ClosedValueOperand] = @operands[..operand_count];
     let operand_summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
-    match operand_summary.any_closed {
+    let outcome: ValueSubstitutionSummary = match operand_summary.any_closed {
         false -> ValueSubstitutionSummary {
                 replaced_name_count: 0u64,
                 had_projections: false,
@@ -479,7 +495,8 @@ public machine substitute_values_and_fold_projections(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // A failed substitution must leave the source fields available for a later application.
@@ -491,7 +508,8 @@ public machine fold_struct_fields_in_place(
     operands: @[ClosedValueOperand],
     operand_count: u64
 ) -> AggregateFoldResult
-    requires field_count <= fields.length, operand_count <= operands.length {
+    requires field_count <= fields.length, operand_count <= operands.length
+{
     let bindings: @[ClosedValueOperand] = @operands[..operand_count];
     let summary: OperandScanSummary = scan_operands_summary_loop(bindings, 0, false, true);
     let checked: AggregateFoldResult = fold_fields(@mutable fields[..field_count], 0, expressions, bindings, summary.strictly_sorted, false, false);
@@ -510,13 +528,14 @@ public machine fold_struct_fields_in_place(
         changed: bool8
     ) -> AggregateFoldResult
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: AggregateFoldResult = match index < fields.length {
             false -> AggregateFoldResult { all_resolved: true, changed: changed },
             true -> {
                 let original: u64 = fields[index].value_expr_index;
                 let replacement: u64 = field_value(expressions, original, bindings, ordered);
-                transition replacement < expressions.length {
+                match replacement < expressions.length {
                     false -> AggregateFoldResult { .. },
                     true -> {
                         match publish && replacement != original {
@@ -529,7 +548,8 @@ public machine fold_struct_fields_in_place(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -540,23 +560,24 @@ machine field_value(
     bindings: @[ClosedValueOperand],
     ordered: bool8
 ) -> u64 {
-    transition original < expressions.length {
+    let outcome: u64 = match original < expressions.length {
         false -> expressions.length,
         true -> {
             let node: ExprNodeRow = expressions[original];
-            transition {
+            match {
                 node.kind == EXPR_KIND_INTEGER || node.kind == EXPR_KIND_BOOLEAN -> original,
                 node.kind != EXPR_KIND_NAME || node.symbol == 0 || node.has_static_application || node.member_count != 1 -> expressions.length,
                 _ -> {
                     let slot: u64 = find_closed_operand(bindings, ordered, node.symbol);
-                    transition slot < bindings.length {
+                    match slot < bindings.length {
                         false -> expressions.length,
                         true -> materialized_field(expressions, bindings[slot])
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialized_field(
@@ -582,7 +603,7 @@ public machine evaluate_exact_const_binary_u64(
     right_value: u64,
     carrier_max: u64
 ) -> ConstIntEvalOutcome {
-    match left_value > carrier_max || right_value > carrier_max {
+    let outcome: ConstIntEvalOutcome = match left_value > carrier_max || right_value > carrier_max {
         true -> ConstIntEvalOutcome {
                 status: EVAL_REJECTED_RANGE,
                 value: 0u64,
@@ -639,5 +660,6 @@ public machine evaluate_exact_const_binary_u64(
                         carrier_max: carrier_max
                     }
             }
-    }
+    };
+    outcome
 }

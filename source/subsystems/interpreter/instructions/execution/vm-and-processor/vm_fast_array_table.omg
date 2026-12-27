@@ -18,7 +18,8 @@ machine min_u64(
     right: u64
 ) -> u64
     ensures result <= left
-    ensures result <= right {
+    ensures result <= right
+{
     transition (left < right) {
         true -> left,
         false -> right
@@ -65,15 +66,17 @@ machine find_fast_array_descriptor_slice(
 ) -> u64
     requires entry_position <= active_count
     requires active_count <= descriptors.length
-    terminates by active_count - entry_position {
-    match entry_position < active_count {
+    terminates by active_count - entry_position
+{
+    let outcome: u64 = match entry_position < active_count {
         false -> |vm|::MISSING_INDEX,
         true ->
             match descriptors[entry_position].field_identity == field_identity {
                 true -> entry_position,
                 false -> find_fast_array_descriptor_slice(descriptors, entry_position + 1u64, active_count, field_identity)
             }
-    }
+    };
+    outcome
 }
 
 machine clear_present_range_slice(
@@ -85,14 +88,15 @@ machine clear_present_range_slice(
     requires start <= present_pool.length
     requires length <= present_pool.length - start
     requires offset <= length
-    terminates by length - offset {
+    terminates by length - offset
+{
     match offset < length {
         false -> {},
         true -> {
             present_pool[start + offset] = false;
             clear_present_range_slice(present_pool, start, offset + 1u64, length)
         }
-    }
+    };
 }
 
 public machine fast_array_table_get_slices(
@@ -105,7 +109,7 @@ public machine fast_array_table_get_slices(
     field_identity: u64,
     element_index: u64
 ) -> FastArrayLookup {
-    match !state.valid || state.version != version || state.opaque_identity != opaque_identity {
+    let outcome: FastArrayLookup = match !state.valid || state.version != version || state.opaque_identity != opaque_identity {
         true -> FastArrayLookup { found: false, value: 0u64 },
         false -> {
             let active_count: u64 = min_u64(state.active_count, descriptors.length);
@@ -132,7 +136,8 @@ public machine fast_array_table_get_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fast_array_table_set_slices(
@@ -147,7 +152,7 @@ public machine fast_array_table_set_slices(
     array_length: u64,
     value: u64
 ) -> FastArrayTableState {
-    match element_index >= array_length || array_length == 0u64 {
+    let outcome: FastArrayTableState = match element_index >= array_length || array_length == 0u64 {
         true -> state,
         false -> {
             let needs_reset: bool8 = !state.valid || state.version != version || state.opaque_identity != opaque_identity;
@@ -230,5 +235,6 @@ public machine fast_array_table_set_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

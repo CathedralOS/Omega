@@ -50,7 +50,8 @@ machine wasm32_wasi_p2_entry_plan(
     machine physical_shape(
         result: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_integer_shape(@result, 4) {
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@result, 4);
+        transition valid {
             true -> build_physical(),
             _ -> reject()
         }

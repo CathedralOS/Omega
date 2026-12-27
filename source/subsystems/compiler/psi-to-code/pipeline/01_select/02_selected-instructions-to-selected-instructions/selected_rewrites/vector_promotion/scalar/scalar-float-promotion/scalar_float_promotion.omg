@@ -105,7 +105,7 @@ public machine unary_source_is_double(
     operation: u8,
     dst_double: bool8
 ) -> bool8 {
-    match operation == OP_CONVERT_FORMAT {
+    transition operation == OP_CONVERT_FORMAT {
         true -> !dst_double,
         _ -> dst_double
     }
@@ -131,7 +131,7 @@ public machine match_f32x4_hsum_tree(
     b0: u8,
     b1: u8
 ) -> HsumPlan {
-    match first_arg == 0u8 && second_arg == 2u8 && b0 == 1u8 && b1 == 3u8 {
+    let outcome: HsumPlan = match first_arg == 0u8 && second_arg == 2u8 && b0 == 1u8 && b1 == 3u8 {
         true -> HsumPlan {
                 matched: true,
                 shuf1: 0x0eu8,
@@ -217,7 +217,8 @@ public machine match_f32x4_hsum_tree(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ScalarFloatKeys::resolve` bridging-mode selection.
@@ -229,7 +230,7 @@ public machine resolve_bridge_mode(
     ops_match_vec128: bool8,
     ops_match_float64: bool8
 ) -> u8 {
-    match !has_scalar_ops {
+    let outcome: u8 = match !has_scalar_ops {
         true -> BRIDGE_UNSUPPORTED,
         _ ->
             match bits_use_vec128 {
@@ -252,7 +253,8 @@ public machine resolve_bridge_mode(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // One use-chain head and one queue slot per register. Links index the
@@ -267,14 +269,15 @@ machine clear_addresses(
     count: u64
 )
     requires count <= out.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    match count > 0u64 {
         false -> {},
         true -> {
             out[count - 1u64] = FrameAddrEntry { .. };
             clear_addresses(out, count - 1u64)
         }
-    }
+    };
 }
 
 machine reset_work(
@@ -283,14 +286,15 @@ machine reset_work(
     count: u64
 )
     requires count <= work.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    match count > 0u64 {
         false -> {},
         true -> {
             work[count - 1u64] = FrameWork { first_use: end, .. };
             reset_work(work, end, count - 1u64)
         }
-    }
+    };
 }
 
 // Prepend uses in reverse instruction order. This preserves Rust's stable
@@ -303,15 +307,16 @@ machine link_uses(
     count: u64
 ) -> bool8
     requires count <= insts.length && count <= links.length && multi_def.length == work.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 0u64 {
         false -> true,
         true -> {
             let index: u64 = count - 1u64;
             let row: FrameAddrInst = insts[index];
             let source: u64 = row.src_vreg as u64;
             let destination: u64 = row.dst_vreg as u64;
-            transition {
+            match {
                 row.kind == FRAME_INST_OTHER -> link_uses(insts, multi_def, work, links, index),
                 destination >= multi_def.length -> false,
                 row.kind == FRAME_INST_FRAME_ADDRESS -> link_uses(insts, multi_def, work, links, index),
@@ -325,7 +330,8 @@ machine link_uses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue_address(
@@ -337,8 +343,9 @@ machine enqueue_address(
     offset: u64
 ) -> u64
     requires tail <= work.length
-    ensures result <= work.length {
-    match destination < out.length && offset <= 4294967295u64 && tail < work.length {
+    ensures result <= work.length
+{
+    let outcome: u64 = match destination < out.length && offset <= 4294967295u64 && tail < work.length {
         false -> tail,
         true ->
             match out[destination].known {
@@ -349,7 +356,8 @@ machine enqueue_address(
                     tail + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine seed_addresses(
@@ -363,8 +371,9 @@ machine seed_addresses(
 ) -> u64
     requires index <= insts.length && tail <= work.length
     ensures result <= work.length
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: u64 = match index < insts.length {
         false -> tail,
         true -> {
             let row: FrameAddrInst = insts[index];
@@ -377,7 +386,8 @@ machine seed_addresses(
             };
             seed_addresses(insts, local, multi_def, out, work, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 // Queue each register once. Every visit consumes one register or one
@@ -393,17 +403,18 @@ machine propagate_addresses(
     steps: u128
 ) -> bool8
     requires tail <= work.length && insts.length <= links.length
-    terminates by steps {
-    transition {
+    terminates by steps
+{
+    let outcome: bool8 = match {
         head >= tail -> true,
         steps == 0u128 -> false,
         _ -> {
             let source: u64 = work[head].queued;
-            transition {
+            match {
                 source >= out.length -> false,
                 edge >= insts.length -> {
                     let next: u64 = head + 1u64;
-                    transition {
+                    match {
                         next >= tail -> true,
                         work[next].queued >= work.length -> false,
                         _ -> propagate_addresses(insts, links, out, work, next, tail, work[work[next].queued].first_use, steps - 1u128)
@@ -421,7 +432,8 @@ machine propagate_addresses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_non_escaping_frame_addrs(
@@ -453,13 +465,14 @@ public machine collect_non_escaping_frame_addrs(
             }
         }
     };
-    match ok {
+    let outcome: bool8 = match ok {
         true -> true,
         false -> {
             clear_addresses(out, out.length);
             false
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_float_promotion.rs::invalidate_vreg`.
@@ -479,8 +492,9 @@ public machine invalidate_vreg(
         index: u64
     )
         requires index <= gpr_to_xmm.length
-        terminates by gpr_to_xmm.length - index {
-        transition index < gpr_to_xmm.length {
+        terminates by gpr_to_xmm.length - index
+    {
+        match index < gpr_to_xmm.length {
             true -> {
                 let row: GprXmmEntry = gpr_to_xmm[index];
                 match row.active && (row.gpr == vreg || row.xmm == vreg) {
@@ -492,7 +506,7 @@ public machine invalidate_vreg(
                 clear_gx(vreg, gpr_to_xmm, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_pl(
@@ -501,8 +515,9 @@ public machine invalidate_vreg(
         entry_index: u64
     )
         requires entry_index <= pending_loads.length
-        terminates by pending_loads.length - entry_index {
-        transition entry_index < pending_loads.length {
+        terminates by pending_loads.length - entry_index
+    {
+        match entry_index < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[entry_index];
                 let drop_row: bool8 = row.active && (row.gpr == vreg || (row.addr_kind == ADDR_KIND_OFFSET && row.base == vreg) || (row.addr_kind == ADDR_KIND_INDEXED
@@ -525,7 +540,7 @@ public machine invalidate_vreg(
                 clear_pl(vreg, pending_loads, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_st(
@@ -534,8 +549,9 @@ public machine invalidate_vreg(
         index: u64
     )
         requires index <= local_stores.length
-        terminates by local_stores.length - index {
-        transition index < local_stores.length {
+        terminates by local_stores.length - index
+    {
+        match index < local_stores.length {
             true -> {
                 let row: LocalVec128StoreEntry = local_stores[index];
                 match row.active && row.vec_vreg == vreg {
@@ -547,7 +563,7 @@ public machine invalidate_vreg(
                 clear_st(vreg, local_stores, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -578,7 +594,7 @@ public machine invalidate_store_at_frame(
             evict_loads_for_slot(base_entry.slot, frame_addrs, pending_loads, 0u64);
         },
         _ -> clear_all_loads(pending_loads, 0u64)
-    }
+    };
 
     machine evict_stores(
         slot: u32,
@@ -589,8 +605,9 @@ public machine invalidate_store_at_frame(
         index: u64
     )
         requires index <= local_stores.length
-        terminates by local_stores.length - index {
-        transition index < local_stores.length {
+        terminates by local_stores.length - index
+    {
+        match index < local_stores.length {
             true -> {
                 let row: LocalVec128StoreEntry = local_stores[index];
                 let drop_row: bool8 = match row.active && row.slot == slot {
@@ -610,7 +627,7 @@ public machine invalidate_store_at_frame(
                 evict_stores(slot, total_ok, total_off, store_len, local_stores, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine evict_loads_for_slot(
@@ -620,8 +637,9 @@ public machine invalidate_store_at_frame(
         entry_index: u64
     )
         requires entry_index <= pending_loads.length
-        terminates by pending_loads.length - entry_index {
-        transition entry_index < pending_loads.length {
+        terminates by pending_loads.length - entry_index
+    {
+        match entry_index < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[entry_index];
                 let drop_row: bool8 = match row.active {
@@ -656,7 +674,7 @@ public machine invalidate_store_at_frame(
                 evict_loads_for_slot(slot, frame_addrs, pending_loads, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_all_loads(
@@ -664,8 +682,9 @@ public machine invalidate_store_at_frame(
         entry_index: u64
     )
         requires entry_index <= pending_loads.length
-        terminates by pending_loads.length - entry_index {
-        transition entry_index < pending_loads.length {
+        terminates by pending_loads.length - entry_index
+    {
+        match entry_index < pending_loads.length {
             true -> {
                 pending_loads[entry_index] = PendingLoadEntry {
                     active: false,
@@ -680,7 +699,7 @@ public machine invalidate_store_at_frame(
                 clear_all_loads(pending_loads, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -701,7 +720,7 @@ machine vec128_store_key_less(
     slot_id: u32,
     byte_offset: u32
 ) -> bool8 {
-    match entry.slot_id != slot_id {
+    transition entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false -> entry.byte_offset < byte_offset
     }
@@ -714,7 +733,8 @@ machine lower_bound_vec128_store(
     min_offset: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     search_span(entries, entry_count, slot_id, min_offset, 0u64, entry_count)
 
     machine search_span(
@@ -727,8 +747,9 @@ machine lower_bound_vec128_store(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -749,7 +770,8 @@ machine lower_bound_vec128_store(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -759,23 +781,26 @@ machine vec128_stores_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index >= 1u64 && index <= entry_count
-    terminates by entry_count - index {
-    transition index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true ->
             match vec128_store_key_less(entries[index - 1u64], entries[index].slot_id, entries[index].byte_offset) {
                 false -> false,
                 true -> vec128_stores_strictly_sorted_loop(entries, entry_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine vec128_stores_strictly_sorted(
     entries: @[SortedVec128StoreEntry],
     entry_count: u64
 ) -> bool8
-    requires entry_count <= entries.length {
-    match entry_count <= 1u64 {
+    requires entry_count <= entries.length
+{
+    transition entry_count <= 1u64 {
         true -> true,
         false -> vec128_stores_strictly_sorted_loop(entries, entry_count, 1u64)
     }
@@ -789,8 +814,9 @@ public machine find_covering_vec128_store_lane(
     slot_id: u32,
     total_offset: u32
 ) -> Vec128LaneLookupResult
-    requires entry_count <= entries.length {
-    match vec128_stores_strictly_sorted(entries, entry_count) {
+    requires entry_count <= entries.length
+{
+    let outcome: Vec128LaneLookupResult = match vec128_stores_strictly_sorted(entries, entry_count) {
         false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
         true -> {
             let min_offset: u32 = match total_offset >= 15u32 {
@@ -800,7 +826,8 @@ public machine find_covering_vec128_store_lane(
             let start_index: u64 = lower_bound_vec128_store(entries, entry_count, slot_id, min_offset);
             scan_window(entries, entry_count, slot_id, total_offset, start_index)
         }
-    }
+    };
+    outcome
 
     machine scan_window(
         rows: @[SortedVec128StoreEntry],
@@ -810,8 +837,9 @@ public machine find_covering_vec128_store_lane(
         entry_index: u64
     ) -> Vec128LaneLookupResult
         requires limit_count <= rows.length && entry_index <= limit_count
-        terminates by limit_count - entry_index {
-        transition entry_index < limit_count {
+        terminates by limit_count - entry_index
+    {
+        let outcome: Vec128LaneLookupResult = match entry_index < limit_count {
             false -> Vec128LaneLookupResult { matched: false, vector_vreg: 0u32, lane_index: 0u8 },
             true -> {
                 let entry: SortedVec128StoreEntry = rows[entry_index];
@@ -830,6 +858,7 @@ public machine find_covering_vec128_store_lane(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

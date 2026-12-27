@@ -49,13 +49,15 @@ public data SerialProjectionOutcome [copy] {
 machine outcome_ok(
     live_count: u64
 ) -> SerialProjectionOutcome
-    reaches none {
+    reaches none
+{
     SerialProjectionOutcome { status: SYNC_OK, live_body_count: live_count, .. }
 }
 
 machine outcome_invalid(
 ) -> SerialProjectionOutcome
-    reaches none {
+    reaches none
+{
     SerialProjectionOutcome { status: SYNC_ERR_INVALID_PROVISION, .. }
 }
 
@@ -64,7 +66,8 @@ machine outcome_unsupported(
     tag: u8,
     fact: u8
 ) -> SerialProjectionOutcome
-    reaches none {
+    reaches none
+{
     SerialProjectionOutcome {
         status: SYNC_ERR_UNSUPPORTED_SYNC,
         offending_machine: machine_id,
@@ -80,10 +83,11 @@ public machine resolution_valid(
     fact: u8,
     target: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     // Only a selected guest provider has a machine target. A missing
     // import can describe either kind of slot, but can never run.
-    transition {
+    let outcome: bool8 = match {
         target != 0u64 ->
             match is_exit {
                 true -> fact == 3u8,
@@ -92,7 +96,8 @@ public machine resolution_valid(
         fact == 253u8 -> true,
         is_exit -> fact == 5u8,
         _ -> fact == 4u8 || fact == 6u8 || fact == 8u8 || fact == 11u8 || fact == 12u8 || fact == 13u8 || fact == 18u8
-    }
+    };
+    outcome
 }
 
 // Mirrors serial.rs::allowed. A checked upgrade reborrows known storage.
@@ -102,8 +107,9 @@ public machine row_allowed(
     fact: u8,
     live: bool8
 ) -> bool8
-    reaches none {
-    match tag {
+    reaches none
+{
+    let outcome: bool8 = match tag {
         0u8 -> fact == 0u8,
         121u8 -> fact == 1u8,
         71u8 -> fact == 9u8,
@@ -131,7 +137,8 @@ public machine row_allowed(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine binding_key_lt(
@@ -140,7 +147,8 @@ machine binding_key_lt(
     b_id: u64,
     b_exit: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (a_id < b_id) || (a_id == b_id && !a_exit && b_exit)
 }
 
@@ -150,7 +158,8 @@ public machine binding_lookup_sorted(
     boundary_id: u64,
     is_exit: bool8
 ) -> u64
-    reaches none {
+    reaches none
+{
     search_binding(sorted_bindings, boundary_id, is_exit, 0u64, sorted_bindings.length)
 
     machine search_binding(
@@ -162,8 +171,9 @@ public machine binding_lookup_sorted(
     ) -> u64
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -190,7 +200,8 @@ public machine binding_lookup_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -200,7 +211,8 @@ machine offer_key_lt(
     b_boundary: u64,
     b_candidate: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (a_boundary < b_boundary) || (a_boundary == b_boundary && a_candidate < b_candidate)
 }
 
@@ -210,7 +222,8 @@ public machine offer_exists_sorted(
     boundary_id: u64,
     candidate_machine_id: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     search_offer(sorted_offers, boundary_id, candidate_machine_id, 0u64, sorted_offers.length)
 
     machine search_offer(
@@ -222,8 +235,9 @@ public machine offer_exists_sorted(
     ) -> bool8
         requires low_index <= rows.length
         requires remaining_span <= rows.length - low_index
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -250,7 +264,8 @@ public machine offer_exists_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,7 +275,8 @@ machine lookup_id_slot(
     target_id: u64
 ) -> u64
     requires count <= sorted_ids.length
-    reaches none {
+    reaches none
+{
     search_id(sorted_ids, target_id, 0u64, count)
 
     machine search_id(
@@ -271,8 +287,9 @@ machine lookup_id_slot(
     ) -> u64
         requires low_index <= ids.length
         requires remaining_span <= ids.length - low_index
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> INDEX_ABSENT,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -299,7 +316,8 @@ machine lookup_id_slot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -309,7 +327,8 @@ machine insert_id_slot(
     entry: IdSlot
 ) -> bool8
     requires current_len < ids.length
-    reaches none {
+    reaches none
+{
     ids[current_len] = entry;
     sift_down(ids, current_len)
 
@@ -318,8 +337,9 @@ machine insert_id_slot(
         position: u64
     ) -> bool8
         requires position < table.length
-        terminates by position {
-        match position == 0u64 {
+        terminates by position
+    {
+        let outcome: bool8 = match position == 0u64 {
             true -> true,
             false -> {
                 let prev_idx: u64 = position - 1u64;
@@ -338,7 +358,8 @@ machine insert_id_slot(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -354,8 +375,9 @@ machine build_sorted_id_index(
     requires bodies.length <= live_flags.length
     requires index <= bodies.length
     terminates by bodies.length - index
-    reaches none {
-    match index == bodies.length {
+    reaches none
+{
+    let outcome: bool8 = match index == bodies.length {
         true -> true,
         false -> {
             let body: SerialBodySlice = bodies[index];
@@ -372,7 +394,8 @@ machine build_sorted_id_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine body_has_catalog_call(
@@ -385,8 +408,9 @@ machine body_has_catalog_call(
     requires byte_length <= rows_pool.length - start
     requires offset <= byte_length
     terminates by byte_length - offset
-    reaches none {
-    match offset == byte_length {
+    reaches none
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> false,
         false -> {
             let row: SerialSyncRow = rows_pool[start + offset];
@@ -395,7 +419,8 @@ machine body_has_catalog_call(
                 false -> body_has_catalog_call(rows_pool, start, byte_length, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_targets(
@@ -417,8 +442,9 @@ machine push_targets(
     requires sp <= worklist.length
     ensures result <= worklist.length
     terminates by byte_length - offset
-    reaches none {
-    match sp >= worklist.length {
+    reaches none
+{
+    let outcome: u64 = match sp >= worklist.length {
         true -> worklist.length,
         false ->
             match offset >= byte_length {
@@ -441,7 +467,8 @@ machine push_targets(
                     push_targets(targets, start, byte_length, offset + 1u64, sorted_ids, body_count, live_flags, worklist, next_sp)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine traverse_live(
@@ -461,8 +488,9 @@ machine traverse_live(
     requires sp <= worklist.length
     requires visited_count <= bodies.length
     terminates by bodies.length - visited_count
-    reaches none {
-    match sp == 0u64 || visited_count == bodies.length {
+    reaches none
+{
+    let outcome: u64 = match sp == 0u64 || visited_count == bodies.length {
         true -> visited_count,
         false -> {
             let pop_idx: u64 = sp - 1u64;
@@ -511,7 +539,8 @@ machine traverse_live(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_body_calls_closed(
@@ -530,8 +559,9 @@ machine verify_body_calls_closed(
     requires body_count <= sorted_ids.length
     requires body_count <= live_flags.length
     terminates by byte_length - offset
-    reaches none {
-    match offset == byte_length {
+    reaches none
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false -> {
             let target_id: u64 = calls_pool[start + offset];
@@ -541,7 +571,8 @@ machine verify_body_calls_closed(
                 true -> verify_body_calls_closed(calls_pool, start, byte_length, offset + 1u64, sorted_ids, body_count, live_flags, caller_live)
             }
         }
-    }
+    };
+    outcome
 }
 
 data BodyRowsCheck [copy] {
@@ -564,8 +595,9 @@ machine verify_body_rows(
     requires byte_length <= rows_pool.length - start
     requires offset <= byte_length
     terminates by byte_length - offset
-    reaches none {
-    match offset == byte_length {
+    reaches none
+{
+    let outcome: BodyRowsCheck = match offset == byte_length {
         true -> BodyRowsCheck { ok: true, provider_edges: provider_edges, .. },
         false -> {
             let row: SerialSyncRow = rows_pool[start + offset];
@@ -587,7 +619,8 @@ machine verify_body_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_catalog_closed(
@@ -602,8 +635,9 @@ machine verify_catalog_closed(
     requires body_count <= sorted_ids.length
     requires body_count <= live_flags.length
     terminates by catalog.length - offset
-    reaches none {
-    match offset == catalog.length {
+    reaches none
+{
+    let outcome: bool8 = match offset == catalog.length {
         true -> true,
         false -> {
             let target_id: u64 = catalog[offset];
@@ -613,7 +647,8 @@ machine verify_catalog_closed(
                 true -> verify_catalog_closed(catalog, offset + 1u64, sorted_ids, body_count, live_flags, catalog_required)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_all_bodies(
@@ -633,8 +668,9 @@ machine verify_all_bodies(
     requires bodies.length <= live_flags.length
     requires index <= bodies.length
     terminates by bodies.length - index
-    reaches none {
-    match index == bodies.length {
+    reaches none
+{
+    let outcome: SerialProjectionOutcome = match index == bodies.length {
         true ->
             match catalog_present == (catalog.length == 0u64) {
                 true -> outcome_invalid(),
@@ -705,7 +741,8 @@ machine verify_all_bodies(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `serial.rs::Projection::check` with `#24447` dormant portable crossings:
@@ -722,8 +759,10 @@ public machine admit_serial_projection_with_dormant(
     worklist: @mutable [u64],
     dormant_portable_crossings: bool8
 ) -> SerialProjectionOutcome
-    reaches none {
-    match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length || bodies.length > worklist.length {
+    reaches none
+{
+    let outcome: SerialProjectionOutcome = match bodies.length == 0u64 || bodies.length > id_slots.length || bodies.length > live_flags.length
+            || bodies.length > worklist.length {
         true -> outcome_invalid(),
         false ->
             match !build_sorted_id_index(bodies, calls_pool.length, rows_pool.length, id_slots, live_flags, 0u64) {
@@ -757,7 +796,8 @@ public machine admit_serial_projection_with_dormant(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `serial.rs::Projection::check`: builds a sorted flat ID index (never
@@ -774,6 +814,7 @@ public machine admit_serial_projection(
     live_flags: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> SerialProjectionOutcome
-    reaches none {
+    reaches none
+{
     admit_serial_projection_with_dormant(entry_id, bodies, calls_pool, rows_pool, catalog, id_slots, live_flags, worklist, false)
 }

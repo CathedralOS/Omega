@@ -14,7 +14,7 @@ public data PackageCommandStatusKind [copy] {
 public machine package_command_exit_status(
     status: PackageCommandStatusKind
 ) -> i32 {
-    match status {
+    transition status {
         PackageCommandStatusKind::Published -> 0i32,
         PackageCommandStatusKind::ReviewDiscarded -> 0i32,
         PackageCommandStatusKind::ReviewRequired -> 3i32
@@ -25,14 +25,15 @@ public machine package_audit_exit_status(
     complete: bool8,
     requires_decision: bool8
 ) -> i32 {
-    match !complete {
+    let outcome: i32 = match !complete {
         true -> 1i32,
         false ->
             match requires_decision {
                 true -> 3i32,
                 false -> 0i32
             }
-    }
+    };
+    outcome
 }
 
 public machine should_continue_accept_all(
@@ -40,20 +41,21 @@ public machine should_continue_accept_all(
     status: PackageCommandStatusKind,
     completed_rounds: u64
 ) -> bool8 {
-    match accept_all && completed_rounds < ACCEPT_ALL_MAX_ROUNDS {
+    let outcome: bool8 = match accept_all && completed_rounds < ACCEPT_ALL_MAX_ROUNDS {
         false -> false,
         true ->
             match status {
                 PackageCommandStatusKind::ReviewRequired -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine rewrite_compiler_failure_exit(
     compiler_halt_code: i32
 ) -> i32 {
-    match compiler_halt_code <= 2i32 {
+    transition compiler_halt_code <= 2i32 {
         true -> REWRITE_FAILURE_EXIT,
         false -> compiler_halt_code
     }
@@ -63,21 +65,22 @@ public machine rewrite_outcome_exit(
     check_mode: bool8,
     planned_file_count: u64
 ) -> i32 {
-    match planned_file_count == 0u64 {
+    let outcome: i32 = match planned_file_count == 0u64 {
         true -> 0i32,
         false ->
             match check_mode {
                 true -> 1i32,
                 false -> 0i32
             }
-    }
+    };
+    outcome
 }
 
 public machine inspection_artifact_error_exit(
     is_diagnostics_error: bool8,
     compiler_halt_code: i32
 ) -> i32 {
-    match is_diagnostics_error {
+    transition is_diagnostics_error {
         true -> compiler_halt_code,
         false -> 1i32
     }
@@ -96,7 +99,7 @@ public machine compiler_refusal_halt_code(
     has_defect_error: bool8,
     all_errors_incomplete: bool8
 ) -> i32 {
-    match {
+    transition {
         !has_error -> COMPILER_HALT_REJECT,
         has_defect_error -> COMPILER_HALT_INTERNAL_FAILURE,
         all_errors_incomplete -> COMPILER_HALT_INCOMPLETE,
@@ -119,7 +122,7 @@ public machine package_source_audit_exit_status(
     storage_ok: bool8,
     inspection_ok: bool8
 ) -> i32 {
-    match {
+    transition {
         !adapter_valid || !request_valid -> USAGE_ERROR_EXIT,
         !storage_ok || !inspection_ok -> 1i32,
         _ -> 0i32
@@ -131,7 +134,7 @@ public machine package_source_audit_exit_status(
 public machine package_command_report_needs_newline(
     report_bytes: @[u8]
 ) -> bool8 {
-    match report_bytes.length == 0u64 {
+    transition report_bytes.length == 0u64 {
         true -> false,
         false -> report_bytes[report_bytes.length - 1u64] != 10u8
     }
@@ -150,7 +153,7 @@ public machine classify_git_source_audit_outcome(
     stdout_length: u64,
     stdout_capacity: u64
 ) -> u8 {
-    match {
+    transition {
         !exited -> GIT_AUDIT_ABNORMAL_EXIT,
         exit_code != 0u32 -> GIT_AUDIT_COMMAND_FAILED,
         stdout_length == 0u64 || stdout_length > stdout_capacity -> GIT_AUDIT_NO_REFS,

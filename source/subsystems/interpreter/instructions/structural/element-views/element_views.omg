@@ -76,12 +76,13 @@ public machine access_admits_referent(
 public machine element_view_len(
     view: ElementViewMeta
 ) -> u64 {
-    transition (view.window_end >= view.window_start) {
+    let outcome: u64 = match (view.window_end >= view.window_start) {
         true -> {
             view.window_end - view.window_start
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `ElementView::indexed_path`: bounds-checks `index < len()` and computes `window.start + index`.
@@ -108,8 +109,10 @@ public machine element_view_subslice(
 ) -> SubsliceResult {
     let length: u64 = element_view_len(view);
     let ws: u64 = view.window_start;
-    transition view.window_end < view.window_start || !|referent|::subslice_in_bounds(start, end, length) || !access_admits_referent(access, view.access)
-            || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
+    let outcome: SubsliceResult = match view.window_end < view.window_start || !|referent|::subslice_in_bounds(start, end, length) || !access_admits_referent(
+            access,
+            view.access
+        ) || ws > U64_MAX_EV - start || ws > U64_MAX_EV - end {
         true -> SubsliceResult { ok: false, view: view },
         false ->
             SubsliceResult {
@@ -131,7 +134,8 @@ public machine element_view_subslice(
                     access: access
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ElementView::lends_same_array_storage` (scalar-first short-circuit order).
@@ -139,15 +143,15 @@ public machine lends_same_array_storage(
     expected: ElementViewMeta,
     actual: ElementViewMeta
 ) -> bool8 {
-    transition (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.window_end < expected.window_start
+    let outcome: bool8 = match (expected.backing_kind != BACKING_STRUCTURAL || actual.backing_kind != BACKING_STRUCTURAL || expected.window_end < expected.window_start
             || expected.collection_identity != actual.collection_identity || expected.collection_type != actual.collection_type || expected.window_start != actual.window_start
             || expected.window_end != actual.window_end || !access_admits_referent(actual.access, expected.access) || expected.collection_path_tag != actual.collection_path_tag) {
         true -> false,
         false -> {
-            transition (expected.has_home != actual.has_home) {
+            match (expected.has_home != actual.has_home) {
                 true -> false,
                 false -> {
-                    transition (!expected.has_home) {
+                    match (!expected.has_home) {
                         true -> true,
                         false -> {
                             expected.home_storage_id == actual.home_storage_id && expected.home_path_tag == actual.home_path_tag
@@ -156,7 +160,8 @@ public machine lends_same_array_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ElementView::lends_structural_storage` (scalar identity & access check first).
@@ -167,13 +172,14 @@ public machine lends_structural_storage(
     has_leading_fixed_index: bool8,
     leading_index: u64
 ) -> bool8 {
-    transition (view.backing_kind != BACKING_STRUCTURAL || view.access != ACCESS_MUTABLE_BORROW || selected_identity != view.collection_identity
+    let outcome: bool8 = match (view.backing_kind != BACKING_STRUCTURAL || view.access != ACCESS_MUTABLE_BORROW || selected_identity != view.collection_identity
             || !matches_collection_prefix || !has_leading_fixed_index) {
         true -> false,
         false -> {
             leading_index >= view.window_start && leading_index < view.window_end
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ElementView::captured_structural_index` for structural backing.
@@ -262,25 +268,26 @@ public machine owned_multiplicity(
     is_owned_element_view_decl: bool8,
     declared_owned_mult: u8
 ) -> u8 {
-    transition (view.access == ACCESS_SHARED_BORROW && view.backing_kind == BACKING_IMMUTABLE_SEQUENCE && is_owned_element_view_decl) {
+    let outcome: u8 = match (view.access == ACCESS_SHARED_BORROW && view.backing_kind == BACKING_IMMUTABLE_SEQUENCE && is_owned_element_view_decl) {
         true -> {
-            transition (declared_owned_mult == MULT_UNRESTRICTED || declared_owned_mult == MULT_AFFINE) {
+            match (declared_owned_mult == MULT_UNRESTRICTED || declared_owned_mult == MULT_AFFINE) {
                 true -> declared_owned_mult,
                 false -> MULT_NONE
             }
         },
         false -> {
-            transition (view.access == ACCESS_SHARED_BORROW) {
+            match (view.access == ACCESS_SHARED_BORROW) {
                 true -> MULT_UNRESTRICTED,
                 false -> {
-                    transition (view.access == ACCESS_MUTABLE_BORROW) {
+                    match (view.access == ACCESS_MUTABLE_BORROW) {
                         true -> MULT_AFFINE,
                         false -> MULT_NONE
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_structural_summary(

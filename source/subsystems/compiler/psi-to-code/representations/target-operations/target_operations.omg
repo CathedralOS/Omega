@@ -52,8 +52,9 @@ public machine function(
     functions: @[|cf|::TargetFunctionDesc],
     machine_id: u64
 ) -> u64
-    ensures result <= functions.length {
-    match machine_id == 0u64 {
+    ensures result <= functions.length
+{
+    transition machine_id == 0u64 {
         true -> 0u64,
         _ -> scan(functions, 0u64, machine_id)
     }
@@ -65,7 +66,8 @@ public machine function(
     ) -> u64
         requires index <= functions.length
         ensures result <= functions.length
-        terminates by functions.length - index {
+        terminates by functions.length - index
+    {
         transition {
             index == functions.length -> 0u64,
             functions[index].machine_id != machine_id -> scan(functions, index + 1u64, machine_id),
@@ -290,7 +292,8 @@ public machine lookup_target_structural_parameter(
     parameters: @[|cf|::StructuralParameterDesc],
     place: u64
 ) -> u64
-    ensures result <= parameters.length {
+    ensures result <= parameters.length
+{
     |cf|::structural_parameter(block, parameters, place)
 }
 

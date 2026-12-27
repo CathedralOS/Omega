@@ -24,10 +24,10 @@ public machine main(
     blocks?
     terminates?
     crashes? Trap {
-    transition blocks? |console|::Console::read_byte() {
+    match blocks? |console|::Console::read_byte() {
         |console|::ByteRead::Byte { value } -> compare(application, value),
         _ -> bad(application)
-    }
+    };
 
     machine compare(
         application: @mutable Main,
@@ -35,10 +35,10 @@ public machine main(
     )
         terminates? {
         let floating: f64 = |float_operations|::F64::from_i32(value);
-        transition same(floating, 65.0) && !same(floating, 66.0) {
+        match same(floating, 65.0) && !same(floating, 66.0) {
             true -> done(application),
             false -> bad(application)
-        }
+        };
     }
 
     machine done(

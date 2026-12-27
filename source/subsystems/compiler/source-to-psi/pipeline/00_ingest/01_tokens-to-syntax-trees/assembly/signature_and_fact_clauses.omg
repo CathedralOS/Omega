@@ -42,7 +42,7 @@ public const NAMED_SIGNATURE_DUPLICATE_TERMINATES_OPT_OUT: u32 = 4u32;
 public machine classify_signature_clause_word(
     word_bytes: @[u8]
 ) -> u32 {
-    transition word_bytes.length == 6u64 {
+    let outcome: u32 = match word_bytes.length == 6u64 {
         true -> {
             let is_blocks: bool8 = word_bytes[0u64] == 98u8 && word_bytes[1u64] == 108u8 && word_bytes[2u64] == 111u8 && word_bytes[3u64] == 99u8
                 && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 115u8;
@@ -52,11 +52,11 @@ public machine classify_signature_clause_word(
             }
         },
         false -> {
-            transition word_bytes.length == 7u64 {
+            match word_bytes.length == 7u64 {
                 true -> {
-                    transition word_bytes[0u64] == 101u8 {
+                    match word_bytes[0u64] == 101u8 {
                         true -> {
-                            transition word_bytes[1u64] == 110u8 {
+                            match word_bytes[1u64] == 110u8 {
                                 true -> {
                                     let is_ensures: bool8 = word_bytes[2u64] == 115u8 && word_bytes[3u64] == 117u8 && word_bytes[4u64] == 114u8
                                         && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
@@ -76,7 +76,7 @@ public machine classify_signature_clause_word(
                             }
                         },
                         false -> {
-                            transition word_bytes[0u64] == 114u8 {
+                            match word_bytes[0u64] == 114u8 {
                                 true -> {
                                     let is_reaches: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 97u8 && word_bytes[3u64] == 99u8
                                         && word_bytes[4u64] == 104u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
@@ -86,7 +86,7 @@ public machine classify_signature_clause_word(
                                     }
                                 },
                                 false -> {
-                                    transition word_bytes[0u64] == 105u8 {
+                                    match word_bytes[0u64] == 105u8 {
                                         true -> {
                                             let is_invokes: bool8 = word_bytes[1u64] == 110u8 && word_bytes[2u64] == 118u8 && word_bytes[3u64] == 111u8
                                                 && word_bytes[4u64] == 107u8 && word_bytes[5u64] == 101u8 && word_bytes[6u64] == 115u8;
@@ -110,9 +110,9 @@ public machine classify_signature_clause_word(
                     }
                 },
                 false -> {
-                    transition word_bytes.length == 8u64 {
+                    match word_bytes.length == 8u64 {
                         true -> {
-                            transition word_bytes[0u64] == 114u8 {
+                            match word_bytes[0u64] == 114u8 {
                                 true -> {
                                     let is_requires: bool8 = word_bytes[1u64] == 101u8 && word_bytes[2u64] == 113u8 && word_bytes[3u64] == 117u8
                                         && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 114u8 && word_bytes[6u64] == 101u8 && word_bytes[7u64] == 115u8;
@@ -133,7 +133,7 @@ public machine classify_signature_clause_word(
                             }
                         },
                         false -> {
-                            transition word_bytes.length == 10u64 {
+                            match word_bytes.length == 10u64 {
                                 true -> {
                                     let is_terminates: bool8 = word_bytes[0u64] == 116u8 && word_bytes[1u64] == 101u8 && word_bytes[2u64] == 114u8
                                         && word_bytes[3u64] == 109u8 && word_bytes[4u64] == 105u8 && word_bytes[5u64] == 110u8 && word_bytes[6u64] == 97u8
@@ -150,7 +150,8 @@ public machine classify_signature_clause_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-lookup boundary predicate for bodyless signature proof-fact lists.
@@ -158,17 +159,18 @@ public machine is_signature_clause_boundary_word(
     clause_word_kind: u32,
     clause_word_is_operand: bool8
 ) -> bool8 {
-    transition clause_word_kind == SIGNATURE_CLAUSE_REQUIRES || clause_word_kind == SIGNATURE_CLAUSE_ENSURES {
+    let outcome: bool8 = match clause_word_kind == SIGNATURE_CLAUSE_REQUIRES || clause_word_kind == SIGNATURE_CLAUSE_ENSURES {
         true -> true,
         false -> {
-            transition clause_word_kind == SIGNATURE_CLAUSE_OTHER {
+            match clause_word_kind == SIGNATURE_CLAUSE_OTHER {
                 true -> false,
                 false -> {
                     !clause_word_is_operand
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate bodyless signature clause multiplicity and named-contract single-proposition rule.
@@ -179,16 +181,16 @@ public machine validate_signature_clauses(
     blocks_clause_count: u32,
     terminates_opt_out_count: u32
 ) -> u32 {
-    transition suspends_clause_count > 1u32 {
+    let outcome: u32 = match suspends_clause_count > 1u32 {
         true -> NAMED_SIGNATURE_DUPLICATE_SUSPENDS,
         false -> {
-            transition blocks_clause_count > 1u32 {
+            match blocks_clause_count > 1u32 {
                 true -> NAMED_SIGNATURE_DUPLICATE_BLOCKS,
                 false -> {
-                    transition terminates_opt_out_count > 1u32 {
+                    match terminates_opt_out_count > 1u32 {
                         true -> NAMED_SIGNATURE_DUPLICATE_TERMINATES_OPT_OUT,
                         false -> {
-                            transition has_named_binding && proposition_count != 1u32 {
+                            match has_named_binding && proposition_count != 1u32 {
                                 true -> NAMED_SIGNATURE_MULTIPLE_PROPOSITIONS,
                                 false -> NAMED_SIGNATURE_OK
                             }
@@ -197,7 +199,8 @@ public machine validate_signature_clauses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Classify the right-hand side of `value in <tokens>` into:
@@ -221,20 +224,21 @@ public machine classify_membership_fact_rhs(
         domain_count: u64,
         saw_pipe: bool8
     ) -> u32 {
-        transition domain_count == 0u64 {
+        let outcome: u32 = match domain_count == 0u64 {
             true -> MEMBERSHIP_FACT_RANGE,
             false -> {
-                transition saw_pipe {
+                match saw_pipe {
                     true -> MEMBERSHIP_FACT_DISJUNCTION_EXPRESSION,
                     false -> {
-                        transition domain_count == 1u64 {
+                        match domain_count == 1u64 {
                             true -> MEMBERSHIP_FACT_SINGLE_DOMAIN,
                             false -> MEMBERSHIP_FACT_CONJUNCTION_DOMAINS
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_token(
@@ -250,14 +254,15 @@ public machine classify_membership_fact_rhs(
         requires token_index <= token_count
         requires domain_count <= token_index
         requires angle_depth <= token_index
-        terminates by (token_count - token_index) -> |nat|::Nat::Descending {
-        transition token_index >= token_count {
+        terminates by (token_count - token_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u32 = match token_index >= token_count {
             true -> {
-                transition phase == 1u32 || phase == 4u32 {
+                match phase == 1u32 || phase == 4u32 {
                     true -> finish_domains(domain_count, saw_pipe),
                     false -> {
                         // Unclosed `<...>` still routes to the domain parser to diagnose the unfinished application.
-                        transition phase == 3u32 {
+                        match phase == 3u32 {
                             true -> finish_domains(domain_count, saw_pipe),
                             false -> MEMBERSHIP_FACT_RANGE
                         }
@@ -267,31 +272,31 @@ public machine classify_membership_fact_rhs(
             false -> {
                 let current_kind: u32 = token_kinds[token_index];
                 let next_index: u64 = token_index + 1u64;
-                transition phase == 0u32 {
+                match phase == 0u32 {
                     true -> {
-                        transition current_kind == FACT_TOKEN_IDENTIFIER {
+                        match current_kind == FACT_TOKEN_IDENTIFIER {
                             true -> scan_token(token_kinds, token_count, next_index, 1u32, domain_count + 1u64, 0u64, saw_pipe),
                             false -> MEMBERSHIP_FACT_RANGE
                         }
                     },
                     false -> {
-                        transition phase == 1u32 {
+                        match phase == 1u32 {
                             true -> {
-                                transition current_kind == FACT_TOKEN_COLON_COLON {
+                                match current_kind == FACT_TOKEN_COLON_COLON {
                                     true -> scan_token(token_kinds, token_count, next_index, 2u32, domain_count, 0u64, saw_pipe),
                                     false -> {
-                                        transition current_kind == FACT_TOKEN_LESS {
+                                        match current_kind == FACT_TOKEN_LESS {
                                             true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, 1u64, saw_pipe),
                                             false -> {
-                                                transition current_kind == FACT_TOKEN_AMPERSAND {
+                                                match current_kind == FACT_TOKEN_AMPERSAND {
                                                     true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, saw_pipe),
                                                     false -> {
-                                                        transition current_kind == FACT_TOKEN_PIPE {
+                                                        match current_kind == FACT_TOKEN_PIPE {
                                                             true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
                                                             false -> {
                                                                 let ends_fact: bool8 = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
                                                                     || current_kind == FACT_TOKEN_SEMICOLON;
-                                                                transition ends_fact {
+                                                                match ends_fact {
                                                                     true -> finish_domains(domain_count, saw_pipe),
                                                                     false -> MEMBERSHIP_FACT_RANGE
                                                                 }
@@ -305,12 +310,12 @@ public machine classify_membership_fact_rhs(
                                 }
                             },
                             false -> {
-                                transition phase == 2u32 {
+                                match phase == 2u32 {
                                     true -> {
-                                        transition current_kind == FACT_TOKEN_IDENTIFIER {
+                                        match current_kind == FACT_TOKEN_IDENTIFIER {
                                             true -> scan_token(token_kinds, token_count, next_index, 1u32, domain_count, 0u64, saw_pipe),
                                             false -> {
-                                                transition current_kind == FACT_TOKEN_LESS {
+                                                match current_kind == FACT_TOKEN_LESS {
                                                     true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, 1u64, saw_pipe),
                                                     false -> MEMBERSHIP_FACT_RANGE
                                                 }
@@ -318,14 +323,14 @@ public machine classify_membership_fact_rhs(
                                         }
                                     },
                                     false -> {
-                                        transition phase == 3u32 {
+                                        match phase == 3u32 {
                                             true -> {
-                                                transition current_kind == FACT_TOKEN_LESS {
+                                                match current_kind == FACT_TOKEN_LESS {
                                                     true -> scan_token(token_kinds, token_count, next_index, 3u32, domain_count, angle_depth + 1u64, saw_pipe),
                                                     false -> {
-                                                        transition current_kind == FACT_TOKEN_GREATER {
+                                                        match current_kind == FACT_TOKEN_GREATER {
                                                             true -> {
-                                                                transition angle_depth <= 1u64 {
+                                                                match angle_depth <= 1u64 {
                                                                     true -> scan_token(token_kinds, token_count, next_index, 4u32, domain_count, 0u64, saw_pipe),
                                                                     false ->
                                                                         scan_token(
@@ -346,15 +351,15 @@ public machine classify_membership_fact_rhs(
                                             },
                                             false -> {
                                                 // phase == 4: after closing `>`
-                                                transition current_kind == FACT_TOKEN_AMPERSAND {
+                                                match current_kind == FACT_TOKEN_AMPERSAND {
                                                     true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, saw_pipe),
                                                     false -> {
-                                                        transition current_kind == FACT_TOKEN_PIPE {
+                                                        match current_kind == FACT_TOKEN_PIPE {
                                                             true -> scan_token(token_kinds, token_count, next_index, 0u32, domain_count, 0u64, true),
                                                             false -> {
                                                                 let ends_fact: bool8 = current_kind == FACT_TOKEN_TERMINATOR || current_kind == FACT_TOKEN_COMMA
                                                                     || current_kind == FACT_TOKEN_SEMICOLON;
-                                                                transition ends_fact {
+                                                                match ends_fact {
                                                                     true -> finish_domains(domain_count, saw_pipe),
                                                                     false -> MEMBERSHIP_FACT_RANGE
                                                                 }
@@ -371,6 +376,7 @@ public machine classify_membership_fact_rhs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

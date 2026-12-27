@@ -38,22 +38,25 @@ machine invocation_scope_loop(
     cursor: u64
 ) -> u8
     requires cursor <= tokens.length && tokens.length == sites.length
-    terminates by tokens.length - cursor {
-    transition cursor < tokens.length {
+    terminates by tokens.length - cursor
+{
+    let outcome: u8 = match cursor < tokens.length {
         false -> |vd|::SCOPE_EXECUTABLE,
         true ->
             match tokens[cursor].internal_wait || sites[cursor].is_callback {
                 true -> |vd|::SCOPE_OPEN_INTERFACE,
                 false -> invocation_scope_loop(tokens, sites, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine invocation_scope(
     tokens: @[|tw|::LiveToken],
     sites: @[TokenSiteMeta]
 ) -> u8
-    requires tokens.length == sites.length {
+    requires tokens.length == sites.length
+{
     invocation_scope_loop(tokens, sites, 0u64)
 }
 
@@ -64,7 +67,7 @@ machine mask_path_for_executable(
     path: |tw|::PlacePath,
     input_count: u64
 ) -> |tw|::PlacePath {
-    match path.root < input_count {
+    transition path.root < input_count {
         true -> |tw|::PlacePath { root: |tw|::UNKNOWN_ROOT, start: 0u64, length: 0u64 },
         false -> path
     }
@@ -76,8 +79,9 @@ machine mask_tokens_loop(
     cursor: u64
 )
     requires cursor <= tokens.length
-    terminates by tokens.length - cursor {
-    transition cursor < tokens.length {
+    terminates by tokens.length - cursor
+{
+    match cursor < tokens.length {
         false -> {},
         true -> {
             let current: |tw|::LiveToken = tokens[cursor];
@@ -93,7 +97,7 @@ machine mask_tokens_loop(
             tokens[cursor].target = mask_path_for_executable(current.target, input_count);
             mask_tokens_loop(tokens, input_count, cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine apply_executable_scope(
@@ -115,8 +119,9 @@ machine validate_readiness_loop(
     cursor: u64
 ) -> |vd|::PrivateWaitFailure
     requires cursor <= steps.length
-    terminates by steps.length - cursor {
-    transition cursor < steps.length {
+    terminates by steps.length - cursor
+{
+    let outcome: |vd|::PrivateWaitFailure = match cursor < steps.length {
         false -> |vd|::ok_wait_result(),
         true -> {
             let step: ReadinessStepRow = steps[cursor];
@@ -138,7 +143,8 @@ machine validate_readiness_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_readiness_chain(
@@ -146,7 +152,7 @@ public machine validate_readiness_chain(
     entry_machine: u64,
     parked_boundary: u64
 ) -> |vd|::PrivateWaitFailure {
-    match steps.length == 0u64 {
+    transition steps.length == 0u64 {
         true -> |vd|::wait_failure(entry_machine, 0u64, |vd|::FAIL_UNPROVED_CONTINUATION),
         false -> validate_readiness_loop(steps, entry_machine, parked_boundary, 0u64)
     }
@@ -158,15 +164,17 @@ machine find_first_unknown_callback(
 ) -> u64
     requires cursor <= sites.length
     ensures result <= sites.length
-    terminates by sites.length - cursor {
-    transition cursor < sites.length {
+    terminates by sites.length - cursor
+{
+    let outcome: u64 = match cursor < sites.length {
         false -> sites.length,
         true ->
             match sites[cursor].is_unknown_callback || sites[cursor].is_missing_import {
                 true -> cursor,
                 false -> find_first_unknown_callback(sites, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TokenSummary::verify` in `linear.rs`: checks unknown/missing-import
@@ -178,8 +186,9 @@ public machine verify_token_summary(
     installed_handlers: @[|tw|::PlacePath],
     edges_scratch: @mutable [|tw|::WaitEdge]
 ) -> |vd|::PrivateWaitFailure
-    requires tokens.length == sites.length {
-    match tokens.length == 0u64 {
+    requires tokens.length == sites.length
+{
+    let outcome: |vd|::PrivateWaitFailure = match tokens.length == 0u64 {
         true -> |vd|::ok_wait_result(),
         false -> {
             let bad_cb: u64 = find_first_unknown_callback(sites, 0u64);
@@ -204,5 +213,6 @@ public machine verify_token_summary(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -77,10 +77,11 @@ machine macos_x86_64_entry_plan(
         apple: |abi|::ValueShape,
         result: |abi|::ValueShape
     ) -> |abi|::BoundaryPlanResult {
-        transition |shapes|::hosted_entry_integer_shape(@argc, 4) && |shapes|::hosted_entry_integer_shape(@argv, 8) && |shapes|::hosted_entry_integer_shape(
-                @envp,
-                8
-            ) && |shapes|::hosted_entry_integer_shape(@apple, 8) && |shapes|::hosted_entry_integer_shape(@result, 4) {
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argc, 4) && |shapes|::hosted_entry_integer_shape(@argv, 8) && |shapes|::hosted_entry_integer_shape(
+            @envp,
+            8
+        ) && |shapes|::hosted_entry_integer_shape(@apple, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
+        transition valid {
             true -> build_physical(),
             _ -> reject()
         }

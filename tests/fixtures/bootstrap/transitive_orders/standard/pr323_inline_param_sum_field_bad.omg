@@ -5,7 +5,7 @@ machine pad_up(
     requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
     ensures result >= value && result <= value + alignment {
     let rem: u64 = value % alignment;
-    match rem == 0u64 {
+    transition rem == 0u64 {
         true -> value,
         false -> value + (alignment - rem)
     }
@@ -27,7 +27,7 @@ machine make_layout_bad(
 public machine main(
 ) -> u8 {
     let laid: Layout = make_layout_bad(1990u64, 16u64);
-    match laid.size == 2000u64 {
+    transition laid.size == 2000u64 {
         true -> 42u8,
         _ -> 1u8
     }

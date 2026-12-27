@@ -33,7 +33,7 @@ data PopFrameOutcome {
 
 machine pop_frame(pool: FramePool) -> PopFrameOutcome {
     let { free_base, free_length, free_region } = pool;
-    match free_length < 4096u64 {
+    let outcome: PopFrameOutcome = match free_length < 4096u64 {
         true -> PopFrameOutcome::Exhausted {
             pool: FramePool {
                 free_base: free_base,
@@ -75,7 +75,8 @@ machine pop_frame(pool: FramePool) -> PopFrameOutcome {
                 },
             }
         },
-    }
+    };
+    outcome
 }
 
 machine push_frame_adjacent(frame: PhysicalFrame, pool: FramePool) -> FramePool
@@ -393,7 +394,7 @@ machine allocate_and_release(host: @mutable Host, bytes: u64) -> u64
     crashes? Trap
     crashes? Abort
 {
-    transition |backing|::BackingAcquisition::<
+    let outcome: u64 = match |backing|::BackingAcquisition::<
         OsRole,
         |region|::ActiveVirtual,
         Host,
@@ -412,7 +413,8 @@ machine allocate_and_release(host: @mutable Host, bytes: u64) -> u64
             acquired_length
         },
         |backing|::BackingOutcome::Failed { reason } -> reason.code,
-    }
+    };
+    outcome
 }
 
 data ProcessA {}

@@ -37,12 +37,13 @@ public machine bind(
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let admitted: bool8 = match catalog {
         |libraries|::Catalog::Request -> true,
         |libraries|::Catalog::Installed { digest } -> |supply|::matches_closed_bundles(plan, plan_buffers, host, host_bufs, children, digest, bytes, entries)
     };
-    match admitted {
+    transition admitted {
         true -> project(plan, plan_buffers, children, catalog, bytes, entries, entry, inputs, additional, scratch, product_pool),
         false -> |pages|::Result::Refused
     }
@@ -59,7 +60,7 @@ public machine is_description_only(
     requests: @|authored|::EntryImports,
     index: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index >= requests.package_count || index >= requests.packages.length -> false,
         _ -> {
             let request: |authored|::PendingPackage = requests.packages[index];
@@ -72,7 +73,8 @@ public machine is_description_only(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_deferred(
@@ -84,14 +86,15 @@ machine mark_deferred(
     index: u64
 )
     requires index <= requests.package_count && requests.package_count <= deferred.length
-    terminates by requests.package_count - index {
-    transition index == requests.package_count {
+    terminates by requests.package_count - index
+{
+    match index == requests.package_count {
         true -> {},
         false -> {
             deferred[index] = is_description_only(entry, additional, restored, requests, index);
             mark_deferred(entry, additional, restored, requests, deferred, index + 1)
         }
-    }
+    };
 }
 
 const PROJECT_ROOTS_SMALL: u64 = 32u64;
@@ -118,13 +121,14 @@ machine project_in(
     deferred: @mutable [bool8]
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let length: u64 = inputs.prepared.byte_count;
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
     mutable next: |pages|::Extension;
     let package_count: u64 = inputs.requests.package_count;
-    transition {
+    let outcome: |pages|::Result = match {
         length > product_pool.length || files == 0 || files > inputs.files.length || files > generations.length -> |pages|::Result::Refused,
         package_count > deferred.length || package_count > inputs.requests.packages.length -> |pages|::Result::Capacity,
         slots > roots.length -> |pages|::Result::Capacity,
@@ -150,9 +154,9 @@ machine project_in(
                 @deferred[..package_count],
                 @mutable next
             );
-            transition installed {
+            match installed {
                 |pages|::Result::Bound { .. } -> {
-                    transition |sources|::parse_supplied(inputs, page_additional, scratch, product_pool, @mutable next.selection, @mutable next.prepared) {
+                    match |sources|::parse_supplied(inputs, page_additional, scratch, product_pool, @mutable next.selection, @mutable next.prepared) {
                         |batch|::BatchResult::Complete { .. } -> {
                             inputs.prepared = next.prepared;
                             inputs.selection.flags = next.selection.flags;
@@ -166,7 +170,8 @@ machine project_in(
                 _ -> installed
             }
         }
-    }
+    };
+    outcome
 
     machine read_pages(
         entry: @|syntax|::ParsedText,
@@ -177,8 +182,9 @@ machine project_in(
         index: u64
     ) -> bool8
         requires index <= generations.length
-        terminates by generations.length - index {
-        transition {
+        terminates by generations.length - index
+    {
+        let outcome: bool8 = match {
             index == generations.length -> true,
             index >= inputs.files.length || (index > 0 && !|packed|::read(|packed|::view(additional), index - 1, restored)) -> false,
             _ -> {
@@ -187,7 +193,7 @@ machine project_in(
                     true -> identify(entry, length),
                     false -> identify(restored, length)
                 };
-                transition {
+                match {
                     (generation as u64) != index +| 1 -> false,
                     _ -> {
                         generations[index] = generation;
@@ -195,14 +201,15 @@ machine project_in(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine identify(
         page: @|syntax|::ParsedText,
         length: u64
     ) -> u32 {
-        match page.roots.tables.text.count == 1 && (page.roots.tables.text.sources[0].text_len as u64) == length {
+        transition page.roots.tables.text.count == 1 && (page.roots.tables.text.sources[0].text_len as u64) == length {
             true -> page.roots.tables.text.sources[0].generation,
             false -> 0
         }
@@ -218,12 +225,14 @@ machine checkout_roots(
     slot: u64
 ) -> bool8
     requires slot <= roots.length
-    terminates by roots.length - slot {
-    transition {
+    terminates by roots.length - slot
+{
+    let outcome: bool8 = match {
         slot == roots.length -> true,
         !directory_root(|children|::installed(children, slot), catalog, inventory, used, @mutable roots[slot]) -> false,
         _ -> checkout_roots(children, catalog, inventory, used, roots, slot + 1)
-    }
+    };
+    outcome
 }
 
 machine directory_root(
@@ -233,10 +242,10 @@ machine directory_root(
     used: u64,
     root: @mutable |custody|::TextSpan
 ) -> bool8 {
-    transition source {
+    let outcome: bool8 = match source {
         |children|::Member::Unavailable -> false,
         |children|::Member::Snapshot { first, end, root as start, limit,.. } -> {
-            transition {
+            match {
                 !(catalog in |libraries|::Catalog::Request) || first >= end || end > inventory.length || start >= limit || limit > used -> false,
                 _ -> {
                     root.start = start;
@@ -246,11 +255,11 @@ machine directory_root(
             }
         },
         |children|::Member::Installed { directory,.. } -> {
-            transition catalog in |libraries|::Catalog::Installed && directory < inventory.length {
+            match catalog in |libraries|::Catalog::Installed && directory < inventory.length {
                 false -> false,
                 true -> {
                     let row: |member|::Entry = inventory[directory];
-                    transition {
+                    match {
                         !row.directory || row.start >= row.end || row.end > used -> false,
                         _ -> {
                             root.start = row.start;
@@ -261,7 +270,8 @@ machine directory_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine project_small(
@@ -278,7 +288,8 @@ machine project_small(
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_SMALL];
     mutable generations: [u32; PROJECT_FILES_SMALL];
     mutable deferred: [bool8; PROJECT_PACKAGES_SMALL];
@@ -314,7 +325,8 @@ machine project_medium(
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roots: [|custody|::TextSpan; PROJECT_ROOTS_MEDIUM];
     mutable generations: [u32; PROJECT_FILES_MEDIUM];
     mutable deferred: [bool8; PROJECT_PACKAGES_MEDIUM];
@@ -353,8 +365,9 @@ machine project_large(
     package_count: u64
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |db|::allocate_zeroed::<|custody|::TextSpan>(slots) {
+    crashes? Trap
+{
+    let outcome: |pages|::Result = match |db|::allocate_zeroed::<|custody|::TextSpan>(slots) {
         |db|::CreateOutcome::<|custody|::TextSpan>::Failed -> |pages|::Result::Capacity,
         |db|::CreateOutcome::<|custody|::TextSpan>::Ok { buffer as owned_roots } -> {
             mutable roots: |db|::DynamicBuffer<|custody|::TextSpan> = move owned_roots;
@@ -377,7 +390,8 @@ machine project_large(
             |db|::release::<|custody|::TextSpan>(move roots);
             res
         }
-    }
+    };
+    outcome
 }
 
 machine project_large_with_roots(
@@ -397,8 +411,9 @@ machine project_large_with_roots(
     package_count: u64
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |db|::allocate_zeroed::<u32>(files) {
+    crashes? Trap
+{
+    let outcome: |pages|::Result = match |db|::allocate_zeroed::<u32>(files) {
         |db|::CreateOutcome::<u32>::Failed -> |pages|::Result::Capacity,
         |db|::CreateOutcome::<u32>::Ok { buffer as owned_generations } ->
             match |db|::allocate_zeroed::<bool8>(package_count) {
@@ -430,7 +445,8 @@ machine project_large_with_roots(
                     res
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine project(
@@ -447,7 +463,8 @@ machine project(
     product_pool: @mutable [u8]
 ) -> |pages|::Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let files: u64 = inputs.prepared.file_count;
     let slots: u64 = plan.dependency_count;
     let package_count: u64 = inputs.requests.package_count;

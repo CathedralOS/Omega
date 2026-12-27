@@ -21,7 +21,8 @@ public trait PhysicalRecipesTests {
 public data PhysicalRecipesTestFn = machine() crashes? Trap;
 
 public machine run_physical_recipes_test<const Test: PhysicalRecipesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -29,7 +30,8 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
+    crashes? Trap
+{
     match ok {
         true -> {},
         _ -> {
@@ -40,7 +42,8 @@ machine require_true(
 
 public machine test_fixed_control_layouts_across_targets()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // SysV AMD64 (Linux x86-64): 64B context * 2 + 10 * 8B = 208B, fp=56, vec=0
     let sysv: |fa|::FixedControlLayout = |fa|::fixed_control_layout_for_target(|tp|::target_linux_x64());
     require_true(sysv.caller_context == 0u32 && sysv.worker_context == 64u32 && sysv.backing_length == 128u32);
@@ -93,7 +96,8 @@ machine try_entry(
     scratch: u64,
     capacity: u64
 ) -> |be|::CallableContext
-    requires scratch <= 3 && capacity <= 3 {
+    requires scratch <= 3 && capacity <= 3
+{
     mutable seen: [bool8; 3];
     |be|::plan_callable_entry(
         field_value.internal,
@@ -119,7 +123,8 @@ machine try_entry(
 machine word(
     index: u64
 ) -> |pi|::PlacementRef
-    requires index < 3 {
+    requires index < 3
+{
     |pi|::PlacementRef {
         shape: |cc|::shape_integer(8, 8),
         locations: |pi|::SliceRange { start: index, end: index + 1 }
@@ -128,7 +133,8 @@ machine word(
 
 public machine test_callable_entry_permutation_and_identity_transport()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let plan: |cp|::CallPlanSummary = |cp|::CallPlanSummary {
         policy: |cc|::POLICY_SYSTEM_V_AMD64,
         param_count: 3,
@@ -229,7 +235,8 @@ public machine test_callable_entry_permutation_and_identity_transport()
 
 public machine test_stack_switch_validation_and_frame_recipes()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32);
     require_true(|be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
     require_true(|be|::stack_overhead_bytes(32u32) == 40u64);
@@ -336,7 +343,8 @@ public machine test_stack_switch_validation_and_frame_recipes()
 
 public machine test_call_stack_bias_and_empty_recipe()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|be|::call_stack_bias(|tp|::ARCH_X86_64) == 8u32 && |be|::call_stack_bias(|tp|::ARCH_AARCH64) == 0u32);
     let empty_ops: [|he|::HostedEntryOperation; 0] = [];
     require_true(|he|::count_calls(@empty_ops[..]) == 0u64);
@@ -344,7 +352,8 @@ public machine test_call_stack_bias_and_empty_recipe()
 
 public machine test_callable_entry_with_large_evaluated_plan()
     satisfies PhysicalRecipesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ordinals: [u32; 72];
     mutable codecs: [|be|::EntryScalarCodecOpt; 72];
     mutable out: [|be|::NativeEntryParameter; 72];
@@ -396,7 +405,8 @@ public machine test_callable_entry_with_large_evaluated_plan()
         codecs: @[|be|::EntryScalarCodecOpt],
         out: @mutable [|be|::NativeEntryParameter]
     ) -> |be|::CallableContext
-        crashes? Trap {
+        crashes? Trap
+    {
         let callbacks: [|pi|::CallbackMatRef; 0] = [];
         let fields: [u64; 0] = [];
         mutable seen: [bool8; 72];
@@ -436,8 +446,9 @@ public machine test_callable_entry_with_large_evaluated_plan()
         index: u64
     )
         requires index <= ordinals.length && ordinals.length == 72 && shapes.length == 72 && codecs.length == 72
-        terminates by ordinals.length - index {
-        transition index < ordinals.length {
+        terminates by ordinals.length - index
+    {
+        match index < ordinals.length {
             false -> {},
             true -> {
                 ordinals[index] = index as u32;
@@ -445,6 +456,6 @@ public machine test_callable_entry_with_large_evaluated_plan()
                 codecs[index] = |be|::EntryScalarCodecOpt { present: true, codec: 1 };
                 init(ordinals, shapes, codecs, index + 1)
             }
-        }
+        };
     }
 }

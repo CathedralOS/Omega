@@ -21,7 +21,8 @@ public trait ComponentDescriptionTests {
 }
 
 public machine with_component_description_bufs<const Test: ComponentDescriptionTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ComponentDescriptionTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +31,9 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -42,7 +44,8 @@ machine require_true(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
     out
@@ -53,14 +56,15 @@ machine make_digest(
         index: u64
     )
         requires destination.length == 32u64 && seed <= 200u8 && index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         match index < 32u64 {
             true -> {
                 destination[index] = seed + (index as u8);
                 fill(destination, seed, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -353,7 +357,8 @@ public machine test_component_wire_tag_ranges(
     _bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify frontier tags: 1, 2, 3 only.
     require_true(|r|::frontier_tag_valid(1u8));
     require_true(|r|::frontier_tag_valid(2u8));
@@ -386,7 +391,8 @@ public machine test_component_round_trip_all_nine_rosters(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
     let enc: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc.ok);
@@ -428,7 +434,8 @@ public machine test_decode_rejects_bad_magic_schema_tags_zero_service_utf8_and_t
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
     let enc: |wf|::EncodeResult = test_encode(@bufs.src, @mutable bufs.wire[..]);
     require_true(enc.ok && enc.written < 4096u64);
@@ -479,7 +486,8 @@ public machine test_decode_rejects_non_canonical_roster_order_and_duplicates(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
 
     // Swap export order so export[0] > export[1] -> DEC_ERR_NON_CANONICAL_ORDER.
@@ -514,7 +522,8 @@ public machine test_verify_entries_exports_and_assumptions(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
     populate_full_description(@mutable bufs.dst);
 
@@ -555,7 +564,8 @@ public machine test_verify_imports_obligations_and_providers(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
 
     // Configure matching unsealed outgoing requirement, import slot, import obligation,
@@ -625,7 +635,8 @@ public machine test_realized_permissions_and_assumption_binding_index(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.src.provider_count = 0u64;
 
     // 1. Strictly-sorted realized permissions with O(log N) binary-search lookup.
@@ -667,7 +678,8 @@ public machine test_verify_provider_claims_disjoint_and_outgoing_boundary_eviden
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     populate_full_description(@mutable bufs.src);
 
     // Configure two disjoint providers with strictly sorted requirement lists:
@@ -785,7 +797,8 @@ public machine test_retained_provider_plan_closure_wiring(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused_len: u64 = bufs.wire.length;
     let plan_digest: [u8; 32] = make_digest(0x44u8);
     let wrong_digest: [u8; 32] = make_digest(0x45u8);
@@ -1123,7 +1136,8 @@ public machine test_wired_all_component_description_entrypoints(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. permission_and_assumption_index.omg
     require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 3u64) < 0i8);
     require_true(|cde|::cd_perm_key_cmp(1u64, 2u64, 1u64, 2u64) == 0i8);
@@ -1174,8 +1188,9 @@ machine init_cd_unbounded_methods_48(
         && exports.length == 24u64
         && plan_digest.length == 32u64
         && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         true -> {
             let req_id: u64 = match reverse_reqs {
                 true -> 10000u64 + (47u64 - index) * 10u64,
@@ -1249,7 +1264,7 @@ machine init_cd_unbounded_methods_48(
             init_cd_unbounded_methods_48(methods, raw_rows, claimed, sealed, exports, plan_digest, reverse_reqs, index + 1u64)
         },
         false -> {}
-    }
+    };
 
     machine copy_digest32(
         source: @[u8],
@@ -1257,14 +1272,15 @@ machine init_cd_unbounded_methods_48(
         key: u64
     )
         requires source.length == 32u64 && destination.length == 32u64 && key <= 32u64
-        terminates by 32u64 - key {
-        transition key < 32u64 {
+        terminates by 32u64 - key
+    {
+        match key < 32u64 {
             true -> {
                 destination[key] = source[key];
                 copy_digest32(source, destination, key + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1272,7 +1288,8 @@ public machine test_retained_provider_plan_closure_unbounded_48(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _unused_len: u64 = bufs.wire.length;
     let plan_digest: [u8; 32] = make_digest(0x61u8);
     let wrong_digest: [u8; 32] = make_digest(0x62u8);
@@ -1616,7 +1633,8 @@ machine intern_indexed_label(
     index: u64
 ) -> |r|::ByteSpan
     requires index < 100u64
-    crashes? Trap {
+    crashes? Trap
+{
     let tens_digit: u8 = 48u8 + ((index / 10u64) as u8);
     let ones_digit: u8 = 48u8 + ((index % 10u64) as u8);
     let label: [u8; 16] = [
@@ -1647,14 +1665,15 @@ machine fill_unbounded_artifact_bytes(
     byte_index: u64
 )
     requires artifact_bytes.length >= 600u64 && byte_index <= 600u64
-    terminates by 600u64 - byte_index {
-    transition byte_index < 600u64 {
+    terminates by 600u64 - byte_index
+{
+    match byte_index < 600u64 {
         false -> {},
         true -> {
             artifact_bytes[byte_index] = ((byte_index % 251u64) as u8);
             fill_unbounded_artifact_bytes(artifact_bytes, byte_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_unbounded_description_rosters(
@@ -1679,8 +1698,9 @@ machine fill_unbounded_description_rosters(
     requires providers.length >= 24u64 && obligations.length >= 48u64 && assumptions.length >= 24u64
     requires row_index <= 24u64
     terminates by 24u64 - row_index
-    crashes? Trap {
-    transition row_index < 24u64 {
+    crashes? Trap
+{
+    match row_index < 24u64 {
         false -> {},
         true -> {
             let import_span: |r|::ByteSpan = intern_indexed_label(text_pool, text_len, 105u8, row_index);
@@ -1769,14 +1789,15 @@ machine fill_unbounded_description_rosters(
                 row_index + 1u64
             )
         }
-    }
+    };
 }
 
 public machine test_unbounded_component_description_slices(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.wire.length == 4096u64);
 
     // Exceeds every legacy cap simultaneously:
@@ -1981,7 +2002,8 @@ public machine test_verification_malformed_obligations_zero_seal_and_conflicting
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.wire.length == 4096u64);
     let pool: @[u8] = "req_acust_a";
     let req_span: |r|::ByteSpan = |r|::ByteSpan { start: 0u32, len: 5u32 };
@@ -2111,7 +2133,8 @@ public machine test_checked_export_package_flags_and_wire_reset_hardening(
     bufs: @mutable ComponentDescriptionTestBufs
 )
     satisfies ComponentDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.wire.length == 4096u64);
 
     // 1. Checked-export optional package comparison ignores stale IDs when absent and rejects >1 tags.

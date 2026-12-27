@@ -830,7 +830,7 @@ public RowXorShard satisfies |worker_pool|::ByteSliceShardTask {
             input0: @[u8], input1: @[u8], output: @mutable [u8],
             base_off: u64, salt: u8, i: u64
         ) reaches none terminates? {
-            transition i < output.length {
+            match i < output.length {
                 true -> {
                     let g: u64 = base_off +% i;
                     let a: u8 = match g < input0.length { true -> input0[g], false -> 0u8 };
@@ -839,7 +839,7 @@ public RowXorShard satisfies |worker_pool|::ByteSliceShardTask {
                     loop_bytes(input0, input1, output, base_off, salt, i + 1u64)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -872,27 +872,35 @@ public machine main()
     machine init_bufs(a: @mutable [u8; 4096], b: @mutable [u8; 4096], i: u64)
     requires i <= 4096u64 terminates? {
         transition i < 4096u64 {
-            true -> {
+            true -> init_bufs_advance(a, b, i),
+            false -> {}
+        }
+
+        machine init_bufs_advance(a: @mutable [u8; 4096], b: @mutable [u8; 4096], i: u64)
+    requires i <= 4096u64 terminates?
+            requires i < 4096u64 {
                 a[i] = ((i *% 7u64) & 255u64) as u8;
                 b[i] = ((i *% 13u64 +% 5u64) & 255u64) as u8;
                 init_bufs(a, b, i + 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine verify_out(a: @[u8; 4096], b: @[u8; 4096], out: @[u8; 4096], salt: u8, i: u64) -> bool8
     requires i <= 4096u64 terminates? {
         transition i < 4096u64 {
-            true -> {
+            true -> verify_out_advance(a, b, out, salt, i),
+            false -> true
+        }
+
+        machine verify_out_advance(a: @[u8; 4096], b: @[u8; 4096], out: @[u8; 4096], salt: u8, i: u64) -> bool8
+    requires i <= 4096u64 terminates?
+            requires i < 4096u64 {
                 let expected: u8 = (a[i] +% b[i]) ^ salt;
                 transition out[i] == expected {
                     true -> verify_out(a, b, out, salt, i + 1u64),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 "#,

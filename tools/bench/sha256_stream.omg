@@ -63,7 +63,14 @@ machine compress_loaded_words(
         requires index >= 16 && index <= 64
         terminates? {
         transition index <= 60 {
-            true -> {
+            true -> extend_words_4_advance(st, index),
+            false -> {}
+        }
+
+        machine extend_words_4_advance(st: @mutable Sha256Stream, index: u64)
+        requires index >= 16 && index <= 64
+        terminates?
+            requires index <= 60 {
                 let x0: u32 in |num_policy|::Wrapping = st.w[index - 15];
                 let y0: u32 in |num_policy|::Wrapping = st.w[index - 2];
                 let s00: u32 in |num_policy|::Wrapping = ((x0 >> 7) | (x0 << 25)) ^ ((x0 >> 18) | (x0 << 14)) ^ (x0 >> 3);
@@ -89,9 +96,7 @@ machine compress_loaded_words(
                 st.w[index + 3] = st.w[index - 13] + s03 + st.w[index - 4] + s13;
 
                 extend_words_4(st, index + 4)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_rounds_4(
@@ -109,7 +114,14 @@ machine compress_loaded_words(
         requires index <= 64
         terminates? {
         transition index <= 60 {
-            true -> {
+            true -> run_rounds_4_advance(st, index, left, right, count, depth, entry, field_value, group, hh),
+            false -> run_rounds_4_finish(st, index, left, right, count, depth, entry, field_value, group, hh)
+        }
+
+        machine run_rounds_4_advance(st: @mutable Sha256Stream, index: u64, left: u32 in |num_policy|::Wrapping, right: u32 in |num_policy|::Wrapping, count: u32 in |num_policy|::Wrapping, depth: u32 in |num_policy|::Wrapping, entry: u32 in |num_policy|::Wrapping, field_value: u32 in |num_policy|::Wrapping, group: u32 in |num_policy|::Wrapping, hh: u32 in |num_policy|::Wrapping)
+        requires index <= 64
+        terminates?
+            requires index <= 60 {
                 // Round i + 0
                 let kw0: u32 = ROUND_K[index];
                 let t10: u32 in |num_policy|::Wrapping = hh + (((entry >> 6) | (entry << 26)) ^ ((entry >> 11) | (entry << 21)) ^ ((entry >> 25) | (entry << 7))) + (group ^ (entry & (field_value ^ group))) + (kw0 as + |num_policy|::Wrapping) + st.w[index];
@@ -139,8 +151,12 @@ machine compress_loaded_words(
                 let a3: u32 in |num_policy|::Wrapping = t13 + t23;
 
                 run_rounds_4(st, index + 4, a3, a2, second_arg, first_arg, e3, b2, c1, d0)
-            },
-            false -> {
+            }
+
+        machine run_rounds_4_finish(st: @mutable Sha256Stream, index: u64, left: u32 in |num_policy|::Wrapping, right: u32 in |num_policy|::Wrapping, count: u32 in |num_policy|::Wrapping, depth: u32 in |num_policy|::Wrapping, entry: u32 in |num_policy|::Wrapping, field_value: u32 in |num_policy|::Wrapping, group: u32 in |num_policy|::Wrapping, hh: u32 in |num_policy|::Wrapping)
+        requires index <= 64
+        terminates?
+            requires index > 60 {
                 st.h[0] = st.h[0] + left;
                 st.h[1] = st.h[1] + right;
                 st.h[2] = st.h[2] + count;
@@ -150,7 +166,6 @@ machine compress_loaded_words(
                 st.h[6] = st.h[6] + group;
                 st.h[7] = st.h[7] + hh;
             }
-        }
     }
 }
 
@@ -182,16 +197,21 @@ machine compress_block(
         requires index <= 16
         terminates? {
         transition index <= 12 {
-            true -> {
+            true -> load_words_4_advance(st, index),
+            false -> {}
+        }
+
+        machine load_words_4_advance(st: @mutable Sha256Stream, index: u64)
+        requires index <= 16
+        terminates?
+            requires index <= 12 {
                 let right: u64 = index * 4;
                 st.w[index] = load_be32(st.block[right], st.block[right + 1], st.block[right + 2], st.block[right + 3]);
                 st.w[index + 1] = load_be32(st.block[right + 4], st.block[right + 5], st.block[right + 6], st.block[right + 7]);
                 st.w[index + 2] = load_be32(st.block[right + 8], st.block[right + 9], st.block[right + 10], st.block[right + 11]);
                 st.w[index + 3] = load_be32(st.block[right + 12], st.block[right + 13], st.block[right + 14], st.block[right + 15]);
                 load_words_4(st, index + 4)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -212,16 +232,21 @@ machine compress_slice_block(
         requires block.length == 64 && index <= 16
         terminates? {
         transition index <= 12 {
-            true -> {
+            true -> load_words_4_advance(st, block, index),
+            false -> {}
+        }
+
+        machine load_words_4_advance(st: @mutable Sha256Stream, block: @[u8], index: u64)
+        requires block.length == 64 && index <= 16
+        terminates?
+            requires index <= 12 {
                 let right: u64 = index * 4;
                 st.w[index] = load_be32(block[right], block[right + 1], block[right + 2], block[right + 3]);
                 st.w[index + 1] = load_be32(block[right + 4], block[right + 5], block[right + 6], block[right + 7]);
                 st.w[index + 2] = load_be32(block[right + 8], block[right + 9], block[right + 10], block[right + 11]);
                 st.w[index + 3] = load_be32(block[right + 12], block[right + 13], block[right + 14], block[right + 15]);
                 load_words_4(st, block, index + 4)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -248,31 +273,61 @@ machine update_bytes(
         let bl: u64 = st.block_len;
         // Fast path: when no partial block is staged, compress aligned 64-byte chunks directly from `data`.
         transition bl == 0 && data.length - index >= 64 {
-            true -> {
+            true -> walk_advance(st, data, index, bl),
+            false -> walk_advance_2(st, data, index, bl)
+        }
+
+        machine walk_advance(st: @mutable Sha256Stream, data: @[u8], index: u64, bl: u64)
+        requires index <= data.length
+        terminates?
+            requires bl == 0 && data.length - index >= 64 {
                 compress_slice_block(st, @data [index..(index + 64)]);
                 walk(st, data, index + 64)
-            },
-            false -> {
+            }
+
+        machine walk_advance_2(st: @mutable Sha256Stream, data: @[u8], index: u64, bl: u64)
+        requires index <= data.length
+        terminates?
+            requires !(bl == 0 && data.length - index >= 64) {
                 transition index < data.length && bl < 64 {
-                    true -> {
+                    true -> walk_step_2(st, data, index, bl),
+                    false -> {}
+                }
+
+                machine walk_step_2(st: @mutable Sha256Stream, data: @[u8], index: u64, bl: u64)
+        requires index <= data.length
+        terminates?
+            requires !(bl == 0 && data.length - index >= 64)
+                    requires index < data.length && bl < 64 {
                         st.block[bl] = data [index];
                         let next_bl: u64 = bl + 1;
                         transition next_bl == 64 {
-                            true -> {
+                            true -> walk_step_3(st, data, index, bl, next_bl),
+                            false -> walk_step_4(st, data, index, bl, next_bl)
+                        }
+
+                        machine walk_step_3(st: @mutable Sha256Stream, data: @[u8], index: u64, bl: u64, next_bl: u64)
+        requires index <= data.length
+        terminates?
+            requires !(bl == 0 && data.length - index >= 64)
+                    requires index < data.length && bl < 64
+                            requires next_bl == 64 {
                                 st.block_len = 0;
                                 compress_block(st);
                                 walk(st, data, index + 1)
-                            },
-                            false -> {
+                            }
+
+                        machine walk_step_4(st: @mutable Sha256Stream, data: @[u8], index: u64, bl: u64, next_bl: u64)
+        requires index <= data.length
+        terminates?
+            requires !(bl == 0 && data.length - index >= 64)
+                    requires index < data.length && bl < 64
+                            requires next_bl != 64 {
                                 st.block_len = next_bl;
                                 walk(st, data, index + 1)
                             }
-                        }
-                    },
-                    false -> {}
-                }
+                    }
             }
-        }
     }
 }
 
@@ -280,15 +335,16 @@ machine hex_nibble(
     value: u8
 ) -> u8
     terminates? {
-    transition value < 10 {
+    let outcome: u8 = match value < 10 {
         true -> (48 + value),
         false -> {
-            transition value < 16 {
+            match value < 16 {
                 true -> (87 + value),
                 false -> 48
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_hex(
@@ -316,7 +372,7 @@ machine finalize_hex(
         terminates? {
         st.block[bl] = 128;
         let next: u64 = bl + 1;
-        transition next > 56 {
+        match next > 56 {
             true -> {
                 zero_range(st, next, 64);
                 compress_block(st);
@@ -327,7 +383,7 @@ machine finalize_hex(
                 zero_range(st, next, 56);
                 write_len_and_finish(st, total_bits, out_hex)
             }
-        }
+        };
     }
 
     machine zero_range(
@@ -338,12 +394,17 @@ machine finalize_hex(
         requires index <= end && end <= 64
         terminates? {
         transition index < end {
-            true -> {
-                st.block[index] = 0;
-                zero_range(st, index + 1, end)
-            },
+            true -> zero_range_advance(st, index, end),
             false -> {}
         }
+
+        machine zero_range_advance(st: @mutable Sha256Stream, index: u64, end: u64)
+        requires index <= end && end <= 64
+        terminates?
+            requires index < end {
+                st.block[index] = 0;
+                zero_range(st, index + 1, end)
+            }
     }
 
     machine write_len_and_finish(
@@ -372,7 +433,14 @@ machine finalize_hex(
         requires index <= 8
         terminates? {
         transition index < 8 {
-            true -> {
+            true -> emit_words_advance(st, index, out_hex),
+            false -> {}
+        }
+
+        machine emit_words_advance(st: @Sha256Stream, index: u64, out_hex: @mutable [u8; 64])
+        requires index <= 8
+        terminates?
+            requires index < 8 {
                 let word: u32 = st.h[index] as - |num_policy|::Wrapping;
                 let base: u64 = index * 8;
                 out_hex[base] = hex_nibble(((word >> 28) & 15) as u8);
@@ -384,9 +452,7 @@ machine finalize_hex(
                 out_hex[base + 6] = hex_nibble(((word >> 4) & 15) as u8);
                 out_hex[base + 7] = hex_nibble((word & 15) as u8);
                 emit_words(st, index + 1, out_hex)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -399,10 +465,11 @@ public machine sha256_file_hex(
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         true -> blocks? hash_open(path, out_hex),
         false -> false
-    }
+    };
+    outcome
 
     machine hash_open(
         path: @[u8],
@@ -412,7 +479,7 @@ public machine sha256_file_hex(
         blocks?
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
-        match opened {
+        let outcome: bool8 = match opened {
             |fs|::OpenResult::Ok { file } -> {
                 mutable st: Sha256Stream;
                 init_state(@mutable st);
@@ -432,7 +499,8 @@ public machine sha256_file_hex(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine read_loop(
@@ -443,22 +511,37 @@ public machine sha256_file_hex(
         blocks?
         terminates? {
         let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable chunk[0..READ_CHUNK_CAP], READ_CHUNK_CAP);
-        match outcome {
-            |fs|::IoResult::Ok { count } -> {
-                transition count == 0 {
-                    true -> true,
-                    false -> {
-                        transition count <= READ_CHUNK_CAP {
-                            true -> {
-                                update_bytes(st, @chunk[0..count]);
-                                blocks? read_loop(file, st, chunk)
-                            },
-                            false -> false
-                        }
-                    }
-                }
-            },
+        transition outcome {
+            |fs|::IoResult::Ok { count } -> blocks? read_loop_advance(file, st, chunk, count),
             _ -> false
         }
+
+        machine read_loop_advance(file: |fs|::File, st: @mutable Sha256Stream, chunk: @mutable [u8; 16384], count: u64) -> bool8
+        blocks?
+        terminates? {
+                transition count == 0 {
+                    true -> true,
+                    false -> blocks? read_loop_step_2(file, st, chunk, count)
+                }
+
+                machine read_loop_step_2(file: |fs|::File, st: @mutable Sha256Stream, chunk: @mutable [u8; 16384], count: u64) -> bool8
+        blocks?
+        terminates?
+                    requires count != 0 {
+                        transition count <= READ_CHUNK_CAP {
+                            true -> blocks? read_loop_step_3(file, st, chunk, count),
+                            false -> false
+                        }
+
+                        machine read_loop_step_3(file: |fs|::File, st: @mutable Sha256Stream, chunk: @mutable [u8; 16384], count: u64) -> bool8
+        blocks?
+        terminates?
+                    requires count != 0
+                            requires count <= READ_CHUNK_CAP {
+                                update_bytes(st, @chunk[0..count]);
+                                blocks? read_loop(file, st, chunk)
+                            }
+                    }
+            }
     }
 }

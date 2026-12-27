@@ -30,7 +30,7 @@ machine expect_reduced(
         |surface|::ReducedStatus::Invalid -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine expect_decimal(
@@ -59,12 +59,19 @@ machine expect_decimal(
         terminates by left.length - index
         crashes? Trap {
         transition index < left.length {
-            true -> {
-                require_true(left[index] == right[index]);
-                check_bytes(left, right, index + 1u64)
-            },
+            true -> check_bytes_advance(left, right, index),
             false -> {}
         }
+
+        machine check_bytes_advance(left: @[u8], right: @[u8], index: u64)
+        requires left.length == right.length && index <= left.length
+        reaches none
+        terminates by left.length - index
+        crashes? Trap
+            requires index < left.length {
+                require_true(left[index] == right[index]);
+                check_bytes(left, right, index + 1u64)
+            }
     }
 }
 

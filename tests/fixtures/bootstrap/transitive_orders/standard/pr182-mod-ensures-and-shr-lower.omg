@@ -8,7 +8,7 @@ machine slot_for_slice(sig: u64, slots: @[u64]) -> u64
 }
 
 machine word_index_after_low(sig: u64) -> u64 {
-    match sig < 64u64 {
+    transition sig < 64u64 {
         true -> 0u64,
         false -> (sig >> 6u64) - 1u64
     }
@@ -18,7 +18,7 @@ public machine main() -> u8 {
     let arr: [u64; 3] = [10u64, 20u64, 30u64];
     let s: u64 = slot_for_slice(131u64, @arr[..]);
     let w: u64 = word_index_after_low(192u64);
-    match s < 3u64 && w == 2u64 {
+    transition s < 3u64 && w == 2u64 {
         true -> 42u8,
         false -> 1u8
     }

@@ -15,13 +15,13 @@ machine copy_first(
 {
     let input: @[u64] = |native|::borrow_slice_at::<u64>(input_address, element_count);
     let output: @mutable [u64] = |native|::borrow_slice_mut_at::<u64>(output_address, element_count);
-    transition input.length > 0u64 && output.length > 0u64 {
+    match input.length > 0u64 && output.length > 0u64 {
         true -> {
             output[0u64] = input[0u64];
         },
         false -> {
         }
-    }
+    };
 }
 
 machine main()

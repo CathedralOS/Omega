@@ -91,7 +91,8 @@ machine empty_fixup(
 machine template_error(
     error_code: u8
 ) -> X86NormalizedForeignCallTemplateResult
-    ensures result.byte_length == 0u64 {
+    ensures result.byte_length == 0u64
+{
     X86NormalizedForeignCallTemplateResult {
         ok: false,
         error: error_code,
@@ -121,16 +122,18 @@ machine placements_slice_eq(
     placement_index: u64
 ) -> bool8
     requires left.length == right.length && placement_index <= left.length
-    terminates by left.length - placement_index {
-    transition placement_index < left.length {
+    terminates by left.length - placement_index
+{
+    let outcome: bool8 = match placement_index < left.length {
         true -> {
-            transition placement_eq(left[placement_index], right[placement_index]) {
+            match placement_eq(left[placement_index], right[placement_index]) {
                 true -> placements_slice_eq(left, right, placement_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine bytes_equal(
@@ -139,16 +142,18 @@ machine bytes_equal(
     byte_index: u64
 ) -> bool8
     requires left.length == right.length && byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         true -> {
-            transition left[byte_index] == right[byte_index] {
+            match left[byte_index] == right[byte_index] {
                 true -> bytes_equal(left, right, byte_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine append_seven_lea_rip(
@@ -158,8 +163,9 @@ machine append_seven_lea_rip(
     modrm_byte: u8
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    match output.length >= 7u64 && position <= output.length - 7u64 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |selected_form|::AppendResult = match output.length >= 7u64 && position <= output.length - 7u64 {
         true -> {
             output[position] = rex_byte;
             output[position + 1u64] = 0x8du8;
@@ -171,7 +177,8 @@ machine append_seven_lea_rip(
             |selected_form|::AppendResult { ok: true, next_len: position + 7u64 }
         },
         false -> |selected_form|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 machine append_record_field_loop(
@@ -183,8 +190,9 @@ machine append_record_field_loop(
 ) -> |selected_form|::AppendResult
     requires position <= output.length && placement_index <= placements.length
     ensures result.next_len <= output.length
-    terminates by placements.length - placement_index {
-    transition placement_index < placements.length {
+    terminates by placements.length - placement_index
+{
+    let outcome: |selected_form|::AppendResult = match placement_index < placements.length {
         true -> {
             let step: |selected_form|::AppendResult = |callback_field|::append_x86_64_callback_field_fragment(
                 output,
@@ -195,13 +203,14 @@ machine append_record_field_loop(
                 |native_arch|::reg_x86_gpr(0u8),
                 placements[placement_index]
             );
-            transition step.ok {
+            match step.ok {
                 true -> append_record_field_loop(output, step.next_len, root_register, placements, placement_index + 1u64),
                 false -> step
             }
         },
         false -> |selected_form|::AppendResult { ok: true, next_len: position }
-    }
+    };
+    outcome
 }
 
 public machine append_x86_64_callback_group_bytes(
@@ -211,11 +220,12 @@ public machine append_x86_64_callback_group_bytes(
     placements: @[|scalar_fragments|::LayoutPlacementReport]
 ) -> |selected_form|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition {
+    ensures result.next_len <= output.length
+{
+    let outcome: |selected_form|::AppendResult = match {
         destination.kind == CALLBACK_DEST_REGISTER -> {
             let encoded_register: |target_effects|::OptU8 = |target_effects|::x86_64_machine_register_encoding(destination.register);
-            transition !encoded_register.some || encoded_register.value >= 16u8 {
+            match !encoded_register.some || encoded_register.value >= 16u8 {
                 true -> |selected_form|::AppendResult { ok: false, next_len: position },
                 false -> {
                     let register_index: u8 = encoded_register.value;
@@ -228,14 +238,14 @@ public machine append_x86_64_callback_group_bytes(
             }
         },
         destination.kind == CALLBACK_DEST_OUTGOING_STACK -> {
-            transition destination.stack_byte_offset > 2147483647u32 {
+            match destination.stack_byte_offset > 2147483647u32 {
                 true -> |selected_form|::AppendResult { ok: false, next_len: position },
                 false -> {
                     let step_lea: |selected_form|::AppendResult = append_seven_lea_rip(output, position, 0x4cu8, 0x1du8);
-                    transition !step_lea.ok {
+                    match !step_lea.ok {
                         true -> step_lea,
                         false -> {
-                            transition destination.stack_byte_offset <= 127u32 {
+                            match destination.stack_byte_offset <= 127u32 {
                                 true -> {
                                     match output.length >= 5u64 && step_lea.next_len <= output.length - 5u64 {
                                         true -> {
@@ -275,11 +285,11 @@ public machine append_x86_64_callback_group_bytes(
         destination.kind == CALLBACK_DEST_RECORD_FIELD -> {
             let start: u64 = destination.placement_start;
             let count: u64 = destination.placement_count;
-            transition count == 0u64 || start > placements.length || count > placements.length - start {
+            match count == 0u64 || start > placements.length || count > placements.length - start {
                 true -> |selected_form|::AppendResult { ok: false, next_len: position },
                 false -> {
                     let step_lea: |selected_form|::AppendResult = append_seven_lea_rip(output, position, 0x4cu8, 0x1du8);
-                    transition !step_lea.ok {
+                    match !step_lea.ok {
                         true -> step_lea,
                         false -> append_record_field_loop(output, step_lea.next_len, destination.register, placements[start..start + count], 0u64)
                     }
@@ -287,7 +297,8 @@ public machine append_x86_64_callback_group_bytes(
             }
         },
         _ -> |selected_form|::AppendResult { ok: false, next_len: position }
-    }
+    };
+    outcome
 }
 
 public machine check_x86_64_callback_destinations(
@@ -307,7 +318,7 @@ public machine check_x86_64_callback_destinations(
         destination: X86CallbackDestination,
         destination_placements: @[|scalar_fragments|::LayoutPlacementReport]
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             !contract.is_field && contract.is_register_location && destination.kind == CALLBACK_DEST_REGISTER ->
                 register_eq(contract.register, destination.register),
             !contract.is_field && !contract.is_register_location && destination.kind == CALLBACK_DEST_OUTGOING_STACK -> {
@@ -320,7 +331,7 @@ public machine check_x86_64_callback_destinations(
                 let dst_count: u64 = destination.placement_count;
                 let valid_slices: bool8 = exp_count == dst_count && exp_start <= expected_placements.length && exp_count <= expected_placements.length - exp_start
                     && dst_start <= destination_placements.length && dst_count <= destination_placements.length - dst_start;
-                transition valid_slices && register_eq(contract.register, destination.register) {
+                match valid_slices && register_eq(contract.register, destination.register) {
                     true ->
                         placements_slice_eq(
                             expected_placements[exp_start..exp_start + exp_count],
@@ -331,7 +342,8 @@ public machine check_x86_64_callback_destinations(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine verify_loop(
@@ -342,19 +354,21 @@ public machine check_x86_64_callback_destinations(
         callback_index: u64
     ) -> u8
         requires expected_callbacks.length == destinations.length && callback_index <= destinations.length
-        terminates by destinations.length - callback_index {
-        transition callback_index < destinations.length {
+        terminates by destinations.length - callback_index
+    {
+        let outcome: u8 = match callback_index < destinations.length {
             true -> {
                 let contract: X86ExpectedCallbackContract = expected_callbacks[callback_index];
                 let destination: X86CallbackDestination = destinations[callback_index];
                 let matched: bool8 = callback_contract_matches(contract, expected_placements, destination, destination_placements);
-                transition matched {
+                match matched {
                     true -> verify_loop(expected_callbacks, expected_placements, destinations, destination_placements, callback_index + 1u64),
                     false -> TEMPLATE_ERR_OPERAND_VIEW_MISMATCH
                 }
             },
             false -> TEMPLATE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -367,7 +381,8 @@ machine build_bytes_and_fixup(
     output: @mutable [u8],
     materializations: @mutable [X86CallbackMaterialization]
 ) -> X86NormalizedForeignCallTemplateResult
-    ensures result.byte_length <= output.length {
+    ensures result.byte_length <= output.length
+{
     transition (is_fixed_activation && destinations.length != 0u64) || destinations.length > materializations.length {
         true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
         false -> emit_destinations_loop(boundary_id, ordinal, is_fixed_activation, destinations, destination_placements, output, materializations, 0u64, 0u64)
@@ -386,12 +401,13 @@ machine build_bytes_and_fixup(
     ) -> X86NormalizedForeignCallTemplateResult
         requires callback_index <= destinations.length && destinations.length <= materializations.length && position <= output.length
         ensures result.byte_length <= output.length
-        terminates by destinations.length - callback_index {
-        transition callback_index < destinations.length {
+        terminates by destinations.length - callback_index
+    {
+        let outcome: X86NormalizedForeignCallTemplateResult = match callback_index < destinations.length {
             true -> {
                 let destination: X86CallbackDestination = destinations[callback_index];
                 let step: |selected_form|::AppendResult = append_x86_64_callback_group_bytes(output, position, destination, destination_placements);
-                transition !step.ok || step.next_len < position || position > 65530u64 || step.next_len > 65530u64 {
+                match !step.ok || step.next_len < position || position > 65530u64 || step.next_len > 65530u64 {
                     true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                     false -> {
                         let offset_u16: u16 = position as u16;
@@ -417,7 +433,7 @@ machine build_bytes_and_fixup(
                 }
             },
             false -> {
-                transition position > 65530u64 || output.length < 5u64 || position > output.length - 5u64 {
+                match position > 65530u64 || output.length < 5u64 || position > output.length - 5u64 {
                     true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                     false -> {
                         output[position] = 0xe8u8;
@@ -449,7 +465,8 @@ machine build_bytes_and_fixup(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -468,8 +485,9 @@ machine materializations_equal(
     materialization_index: u64
 ) -> bool8
     requires left.length == right.length && materialization_index <= left.length
-    terminates by left.length - materialization_index {
-    transition materialization_index < left.length {
+    terminates by left.length - materialization_index
+{
+    let outcome: bool8 = match materialization_index < left.length {
         true -> {
             let left_row: X86CallbackMaterialization = left[materialization_index];
             let right_row: X86CallbackMaterialization = right[materialization_index];
@@ -477,13 +495,14 @@ machine materializations_equal(
                 && left_row.relocation_byte_offset == right_row.relocation_byte_offset && left_row.destination.kind == right_row.destination.kind
                 && register_eq(left_row.destination.register, right_row.destination.register) && left_row.destination.stack_byte_offset == right_row.destination.stack_byte_offset
                 && left_row.destination.placement_count == right_row.destination.placement_count;
-            transition row_matches {
+            match row_matches {
                 true -> materializations_equal(left, right, materialization_index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine encode_x86_64_normalized_foreign_call_template(
@@ -498,8 +517,9 @@ public machine encode_x86_64_normalized_foreign_call_template(
     output: @mutable [u8],
     materializations: @mutable [X86CallbackMaterialization]
 ) -> X86NormalizedForeignCallTemplateResult
-    ensures result.byte_length <= output.length {
-    transition !is_normalized_foreign_call {
+    ensures result.byte_length <= output.length
+{
+    let outcome: X86NormalizedForeignCallTemplateResult = match !is_normalized_foreign_call {
         true -> template_error(TEMPLATE_ERR_INSTRUCTION_KIND_MISMATCH),
         false -> {
             let built: X86NormalizedForeignCallTemplateResult = build_bytes_and_fixup(
@@ -511,7 +531,7 @@ public machine encode_x86_64_normalized_foreign_call_template(
                 output,
                 materializations
             );
-            transition !built.ok {
+            match !built.ok {
                 true -> built,
                 false -> {
                     let check_status: u8 = check_x86_64_callback_destinations(expected_callbacks, expected_placements, destinations, destination_placements);
@@ -522,7 +542,8 @@ public machine encode_x86_64_normalized_foreign_call_template(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_x86_64_normalized_foreign_call_template(
@@ -540,12 +561,13 @@ public machine validate_x86_64_normalized_foreign_call_template(
     scratch_bytes: @mutable [u8],
     scratch_materializations: @mutable [X86CallbackMaterialization]
 ) -> X86NormalizedForeignCallTemplateResult
-    ensures result.byte_length <= scratch_bytes.length {
-    transition !is_normalized_foreign_call {
+    ensures result.byte_length <= scratch_bytes.length
+{
+    let outcome: X86NormalizedForeignCallTemplateResult = match !is_normalized_foreign_call {
         true -> template_error(TEMPLATE_ERR_INSTRUCTION_KIND_MISMATCH),
         false -> {
             let check_status: u8 = check_x86_64_callback_destinations(expected_callbacks, expected_placements, destinations, destination_placements);
-            transition check_status != TEMPLATE_OK {
+            match check_status != TEMPLATE_OK {
                 true -> template_error(check_status),
                 false -> {
                     let expected: X86NormalizedForeignCallTemplateResult = build_bytes_and_fixup(
@@ -557,14 +579,14 @@ public machine validate_x86_64_normalized_foreign_call_template(
                         scratch_bytes,
                         scratch_materializations
                     );
-                    transition !expected.ok {
+                    match !expected.ok {
                         true -> expected,
                         false -> {
-                            transition candidate_bytes.length != expected.byte_length {
+                            match candidate_bytes.length != expected.byte_length {
                                 true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                                 false -> {
                                     let bytes_match: bool8 = bytes_equal(candidate_bytes, @scratch_bytes[0u64..expected.byte_length], 0u64);
-                                    transition !bytes_match {
+                                    match !bytes_match {
                                         true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                                         false -> {
                                             let callback_count: u64 = expected.fixup.callback_count;
@@ -587,5 +609,6 @@ public machine validate_x86_64_normalized_foreign_call_template(
                 }
             }
         }
-    }
+    };
+    outcome
 }

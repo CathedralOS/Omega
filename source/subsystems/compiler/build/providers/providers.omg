@@ -42,15 +42,17 @@ machine settled_roster_matches(
     index: u64
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match {
         recovered.length > plans.length -> false,
         index == plans.length -> true,
         plans[index].toolchain_settled != (index >= plans.length - recovered.length) -> false,
         plans[index].toolchain_settled && !|settled_roster|::contains_u64(recovered, recovered.length, |provider_plans|::report_key(@plans[index].plan_digest)) ->
             false,
         _ -> settled_roster_matches(plans, recovered, index + 1)
-    }
+    };
+    outcome
 }
 
 public machine admit_and_settle_providers(
@@ -70,7 +72,7 @@ public machine admit_and_settle_providers(
     let role: u8 = |provider_acceptance|::role_canonical_tag(binding.role);
     let acceptance: u8 = |provider_acceptance|::validate_accepted_binding(binding, declaration_path, permissions, permission_bytes, permission_ids);
     let header: u8 = |schema_validation|::validate_plan_header(request.plan_header);
-    transition {
+    let outcome: ProviderPhaseResult = match {
         |provider_acceptance|::digest32_is_zero(@binding.package_digest[..]) || |provider_acceptance|::digest32_is_zero(@binding.normalized_schema_digest[..]) ->
             refused(role, PROVIDER_ERR_ACCEPTANCE, |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH),
         acceptance == |provider_acceptance|::ACC_BIND_ERR_ROLE_PLAN_MISMATCH || acceptance == |provider_acceptance|::ACC_BIND_ERR_INVALID_DECL_PATH ->
@@ -89,7 +91,7 @@ public machine admit_and_settle_providers(
                 schema_methods,
                 plan_rows
             );
-            transition {
+            match {
                 !|provider_acceptance|::digest32_eq(@plan.schema_digest[..], @binding.normalized_schema_digest[..]) ->
                     refused(role, PROVIDER_ERR_ACCEPTANCE, |provider_acceptance|::ACC_BIND_ERR_SCHEMA_MISMATCH),
                 binding.has_selected_plan_digest && !|provider_acceptance|::digest32_eq(@plan.plan_digest[..], @binding.selected_provider_plan_digest[..]) ->
@@ -97,7 +99,7 @@ public machine admit_and_settle_providers(
                 plan_status != |provider_selections|::PLAN_OK -> refused(role, PROVIDER_ERR_PLAN_INVALID, plan_status),
                 _ -> {
                     let closure: u8 = |provider_selections|::validate_selected_provider_plans(selected_plans);
-                    transition {
+                    match {
                         closure != |provider_selections|::SEL_OK -> refused(role, PROVIDER_ERR_DUPLICATE_OR_CONFLICT, closure),
                         !settled_roster_matches(selected_plans, recovered_settled_ids, 0) ->
                             refused(role, PROVIDER_ERR_CLOSURE_RECOVERY, RECOVERY_ROSTER_CHANGED),
@@ -115,7 +117,8 @@ public machine admit_and_settle_providers(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine refused(
         role: u8,

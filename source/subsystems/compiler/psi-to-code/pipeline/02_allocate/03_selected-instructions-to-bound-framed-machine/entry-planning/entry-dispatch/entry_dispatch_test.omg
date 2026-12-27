@@ -18,7 +18,8 @@ public trait EntryDispatchTests {
 public data EntryDispatchTestFn = machine() crashes? Trap;
 
 public machine run_entry_dispatch_test<const Test: EntryDispatchTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -26,7 +27,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match actual == expected {
         true -> {},
         false -> {
@@ -38,7 +40,8 @@ machine assert_eq_u64(
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -49,7 +52,8 @@ machine assert_true(
 
 public machine test_returning_job_homes_packing_and_fits()
     satisfies EntryDispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4B/4A integer arg at offset 8 -> end=12; 8B/8A float result aligned to 16 -> end=24.
     let scalar: [bool8; 1] = [true];
     let args: [|pi|::PlacementRef; 1] = [|pi|::PlacementRef { shape: |cc|::shape_integer(4, 4),.. }];
@@ -146,7 +150,8 @@ machine plan_empty(
 
 public machine test_linux_arguments_use_measured_headroom()
     satisfies EntryDispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ops: [|recipe|::HostedEntryOperation; 4];
     let boundary: u64 = |tp|::POSIX_LOADER_STACK_LIMIT_BYTES - |tp|::LOADER_STACK_HEADROOM_BYTES - 24;
     mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_X64, boundary);
@@ -194,7 +199,8 @@ public machine test_linux_arguments_use_measured_headroom()
 
 public machine test_target_loader_and_owned_reserves()
     satisfies EntryDispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ops: [|recipe|::HostedEntryOperation; 16];
     mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_WINDOWS_X64, 64);
     assert_true(
@@ -243,7 +249,8 @@ public machine test_target_loader_and_owned_reserves()
 
 public machine test_receiver_operations_and_storage_share_extents()
     satisfies EntryDispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_X64, 8);
     req.selection = |hp|::EntrySelection::Receiver {
         receipt: receipt(req, |tp|::profile_program_entry_slot(req.profile))
@@ -310,15 +317,17 @@ machine custody_mismatch(
     req: |hp|::HostedProgramEntryRequest
 ) -> bool8 {
     mutable ops: [|recipe|::HostedEntryOperation; 16];
-    match plan_empty(req, @mutable ops[..]) {
+    let outcome: bool8 = match plan_empty(req, @mutable ops[..]) {
         |hp|::Plan::CustodyMismatch -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine test_entry_selection_custody()
     satisfies EntryDispatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ops: [|recipe|::HostedEntryOperation; 16];
     assert_true(custody_mismatch(measured_request(|tp|::PROFILE_UEFI_X64, 64)));
     mutable req: |hp|::HostedProgramEntryRequest = measured_request(|tp|::PROFILE_LINUX_ARM64, 64);

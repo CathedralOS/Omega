@@ -53,21 +53,22 @@ public machine dominance_forest(
     intervals: @mutable [DominanceInterval]
 ) -> bool8 {
     let count: u64 = ordered.length;
-    transition {
+    let outcome: bool8 = match {
         count >= 4294967294u64 || roots.length != count || nodes.length <= count || intervals.length < count -> false,
         offsets.length != count + 1u64 -> false,
         offsets[0] != 0u32 || offsets[count] as u64 != predecessors.length -> false,
         _ -> {
             clear(nodes, count, 0);
             nodes[count].parent = count as u32;
-            transition {
+            match {
                 !rank_and_validate(offsets, predecessors, ordered, roots, nodes, 0) -> false,
                 !solve(offsets, predecessors, ordered, roots, nodes, count + 1u64) -> false,
                 !link_tree(ordered, nodes, 0) -> false,
                 _ -> tour(nodes, intervals, count, count, 0, 0, 2u64 * count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear(
@@ -76,7 +77,8 @@ machine clear(
     index: u64
 )
     requires count < nodes.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     nodes[index] = DominanceNode {
         rank: 0,
         parent: NO_PARENT,
@@ -95,15 +97,17 @@ machine valid_predecessors(
     index: u64
 ) -> bool8
     requires index <= preds.length
-    terminates by preds.length - index {
-    transition index < preds.length {
+    terminates by preds.length - index
+{
+    let outcome: bool8 = match index < preds.length {
         false -> true,
         true ->
             match (preds[index] as u64) < count {
                 false -> false,
                 true -> valid_predecessors(preds, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine rank_and_validate(
@@ -117,15 +121,16 @@ machine rank_and_validate(
     requires ordered.length < 4294967294u64 && ordered.length + 1u64 <= offsets.length
     requires ordered.length == roots.length && ordered.length < nodes.length
     requires index <= ordered.length
-    terminates by ordered.length - index {
-    transition index < ordered.length {
+    terminates by ordered.length - index
+{
+    let outcome: bool8 = match index < ordered.length {
         false -> valid_predecessors(preds, ordered.length, 0),
         true -> {
             let block: u64 = ordered[index] as u64;
-            transition block >= ordered.length || offsets[index] > offsets[index + 1u64] {
+            match block >= ordered.length || offsets[index] > offsets[index + 1u64] {
                 true -> false,
                 false -> {
-                    transition nodes[block].rank != 0u32 {
+                    match nodes[block].rank != 0u32 {
                         true -> false,
                         false -> {
                             nodes[block].rank = (index + 1u64) as u32;
@@ -141,7 +146,8 @@ machine rank_and_validate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Every parent has a lower rank. One step reduces the larger rank, so
@@ -154,14 +160,15 @@ machine intersect(
     remaining: u64
 ) -> u32
     requires count < nodes.length
-    terminates by remaining {
-    transition (left as u64) > count || (right as u64) > count {
+    terminates by remaining
+{
+    let outcome: u32 = match (left as u64) > count || (right as u64) > count {
         true -> NO_PARENT,
         false -> {
-            transition left == right {
+            match left == right {
                 true -> left,
                 false -> {
-                    transition remaining > 0u64 {
+                    match remaining > 0u64 {
                         false -> NO_PARENT,
                         true ->
                             match nodes[left as u64].rank > nodes[right as u64].rank {
@@ -172,7 +179,8 @@ machine intersect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine meet_predecessors(
@@ -184,12 +192,13 @@ machine meet_predecessors(
     common: u32
 ) -> u32
     requires count < nodes.length && index <= end_pos && end_pos <= preds.length
-    terminates by end_pos - index {
-    transition index < end_pos {
+    terminates by end_pos - index
+{
+    let outcome: u32 = match index < end_pos {
         false -> common,
         true -> {
             let pred: u32 = preds[index];
-            transition (pred as u64) < count {
+            match (pred as u64) < count {
                 false -> NO_PARENT,
                 true -> {
                     let next: u32 = match nodes[pred as u64].parent == NO_PARENT {
@@ -204,7 +213,8 @@ machine meet_predecessors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Pass [copy] {
@@ -224,8 +234,9 @@ machine sweep(
 ) -> Pass
     requires ordered.length < offsets.length && ordered.length == roots.length
     requires ordered.length < nodes.length && index <= ordered.length
-    terminates by ordered.length - index {
-    transition index < ordered.length {
+    terminates by ordered.length - index
+{
+    let outcome: Pass = match index < ordered.length {
         false ->
             match changed {
                 true -> Pass::Changed,
@@ -233,17 +244,17 @@ machine sweep(
             },
         true -> {
             let block: u64 = ordered[index] as u64;
-            transition {
+            match {
                 block >= ordered.length || block + 1u64 >= offsets.length -> Pass::Invalid,
                 roots[block] -> sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed),
                 _ -> {
                     let start: u64 = offsets[block] as u64;
                     let end_pos: u64 = offsets[block + 1u64] as u64;
-                    transition start <= end_pos && end_pos <= preds.length {
+                    match start <= end_pos && end_pos <= preds.length {
                         false -> Pass::Invalid,
                         true -> {
                             let common: u32 = meet_predecessors(preds, nodes, ordered.length, start, end_pos, NO_PARENT);
-                            transition {
+                            match {
                                 // Defer a block until a predecessor is reachable. Linking
                                 // still refuses any unresolved row after convergence.
                                 common == NO_PARENT -> sweep(offsets, preds, ordered, roots, nodes, index + 1u64, changed),
@@ -260,7 +271,8 @@ machine sweep(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine solve(
@@ -273,8 +285,9 @@ machine solve(
 ) -> bool8
     requires ordered.length < offsets.length && ordered.length == roots.length
     requires ordered.length < nodes.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true ->
             match sweep(offsets, preds, ordered, roots, nodes, 0, false) {
@@ -282,7 +295,8 @@ machine solve(
                 Pass::Stable -> true,
                 Pass::Changed -> solve(offsets, preds, ordered, roots, nodes, remaining - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine link_tree(
@@ -291,16 +305,17 @@ machine link_tree(
     index: u64
 ) -> bool8
     requires ordered.length < nodes.length && index <= ordered.length
-    terminates by ordered.length - index {
-    transition index < ordered.length {
+    terminates by ordered.length - index
+{
+    let outcome: bool8 = match index < ordered.length {
         false -> true,
         true -> {
             let block: u64 = ordered[index] as u64;
-            transition block < ordered.length {
+            match block < ordered.length {
                 false -> false,
                 true -> {
                     let parent: u64 = nodes[block].parent as u64;
-                    transition parent <= ordered.length {
+                    match parent <= ordered.length {
                         false -> false,
                         true -> {
                             let sibling: u32 = nodes[parent].first_child;
@@ -312,7 +327,8 @@ machine link_tree(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each real node is entered and left once. Consume child links on
@@ -328,12 +344,13 @@ machine tour(
 ) -> bool8
     requires count < 4294967294u64 && count < nodes.length && count <= intervals.length
     requires current <= count && clock <= count && depth <= count
-    terminates by remaining {
+    terminates by remaining
+{
     let child: u64 = nodes[current].first_child as u64;
-    transition remaining == 0u64 {
+    let outcome: bool8 = match remaining == 0u64 {
         true -> current == count && clock == count && depth == 0u64 && child == (NO_PARENT as u64),
         false -> {
-            transition child < count && depth < count && clock < count {
+            match child < count && depth < count && clock < count {
                 true -> {
                     let sibling: u32 = nodes[child].next_sibling;
                     nodes[current].first_child = sibling;
@@ -351,7 +368,7 @@ machine tour(
                 },
                 false -> {
                     let parent: u64 = nodes[current].parent as u64;
-                    transition current < count && depth > 0u64 && parent <= count && child == (NO_PARENT as u64) {
+                    match current < count && depth > 0u64 && parent <= count && child == (NO_PARENT as u64) {
                         false -> false,
                         true -> {
                             intervals[current].traversal_end = clock as u32;
@@ -361,5 +378,6 @@ machine tour(
                 }
             }
         }
-    }
+    };
+    outcome
 }

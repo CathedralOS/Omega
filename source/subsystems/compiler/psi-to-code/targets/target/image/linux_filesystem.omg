@@ -31,7 +31,7 @@ public machine linux_fs_op_from_syscall(
     profile: u8,
     number: i64
 ) -> u8 {
-    match profile {
+    let outcome: u8 = match profile {
         2u8 ->
             match number {
                 257i64 -> LINUX_FS_OPENAT,
@@ -89,5 +89,6 @@ public machine linux_fs_op_from_syscall(
                 _ -> LINUX_FS_NONE
             },
         _ -> LINUX_FS_NONE
-    }
+    };
+    outcome
 }

@@ -35,7 +35,7 @@ public machine resolve_function_field_candidate(
     require_readable: bool8,
     candidates: @[FunctionFieldCandidate]
 ) -> FunctionFieldResult {
-    match !owner_matches {
+    transition !owner_matches {
         true -> FunctionFieldResult { status: FF_OWNER_MISMATCH, byte_offset: 0u32 },
         false -> scan(candidates, target_member_hash, pointer_bytes, require_readable, 0, 0, 0)
     }
@@ -51,8 +51,9 @@ public machine resolve_function_field_candidate(
     ) -> FunctionFieldResult
         requires index <= cs.length
         requires matched_idx <= cs.length
-        terminates by cs.length - index {
-        transition index < cs.length {
+        terminates by cs.length - index
+    {
+        let outcome: FunctionFieldResult = match index < cs.length {
             true ->
                 match cs[index].member_hash == target {
                     true ->
@@ -89,7 +90,8 @@ public machine resolve_function_field_candidate(
                     },
                     false -> FunctionFieldResult { status: FF_MEMBER_MISSING, byte_offset: 0u32 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -175,10 +177,11 @@ public machine select_table_formal(
         lane: u64
     ) -> TableFormalSelection
         requires lane <= index && index <= order.length
-        terminates by order.length - index {
-        transition {
+        terminates by order.length - index
+    {
+        let outcome: TableFormalSelection = match {
             index == order.length -> {
-                transition {
+                match {
                     lane >= parameters.length || (parameters[lane].position as u64) != lane || !parameters[lane].is_readable_borrow ->
                         TableFormalSelection { status: SEL_ERR_NOT_READABLE_BORROW, .. },
                     _ -> TableFormalSelection {
@@ -192,7 +195,8 @@ public machine select_table_formal(
             order[index] == PARAM_KIND_STRUCTURAL && index < (formal as u64) -> select_lane(order, parameters, formal, index + 1u64, lane + 1u64),
             order[index] == PARAM_KIND_SCALAR || order[index] == PARAM_KIND_STRUCTURAL -> select_lane(order, parameters, formal, index + 1u64, lane),
             _ -> TableFormalSelection { status: SEL_ERR_INVALID_PARAM_KIND, .. }
-        }
+        };
+        outcome
     }
 }
 
@@ -204,7 +208,7 @@ public machine compute_function_field_dispatch(
     has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32
 ) -> FunctionFieldDispatchResult {
-    match has_dispatch_only_formal && dispatch_only_formal != formal {
+    transition has_dispatch_only_formal && dispatch_only_formal != formal {
         true -> FunctionFieldDispatchResult {
                 status: DISPATCH_ERR_OMITS_OTHER_FORMAL,
                 byte_offset: 0u32,
@@ -235,8 +239,9 @@ public machine verify_wrapper_closure_ops(
         invoked_view: bool8
     ) -> bool8
         requires index <= ops.length
-        terminates by ops.length - index {
-        transition index < ops.length {
+        terminates by ops.length - index
+    {
+        let outcome: bool8 = match index < ops.length {
             true -> {
                 let operation: WrapperClosureOp = ops[index];
                 match operation.is_indirect_call_or_borrow_at || operation.constructs_extent {
@@ -265,7 +270,8 @@ public machine verify_wrapper_closure_ops(
                 }
             },
             false -> invoked_view
-        }
+        };
+        outcome
     }
 }
 
@@ -278,19 +284,20 @@ public machine admits_sealed_table_domain(
     external_entry_supplies: bool8,
     routes: @[SealedIssuerRoute]
 ) -> bool8 {
-    match !carrier_matches || !has_sealed_routes {
+    let outcome: bool8 = match !carrier_matches || !has_sealed_routes {
         true -> false,
         false ->
             match routes.length == 0u64 {
                 true -> external_entry_supplies,
                 false -> all_routes_admitted(routes, 0u64)
             }
-    }
+    };
+    outcome
 
     machine route_admitted(
         range_value: SealedIssuerRoute
     ) -> bool8 {
-        match range_value.kind {
+        transition range_value.kind {
             0u8 -> range_value.native_binding_admitted,
             1u8 -> !range_value.authorizes_checked_body && range_value.external_entry_supplies,
             2u8 -> !range_value.authorizes_checked_body && range_value.extent_provenance_admitted,
@@ -304,14 +311,16 @@ public machine admits_sealed_table_domain(
         index: u64
     ) -> bool8
         requires index <= routes.length
-        terminates by routes.length - index {
-        transition index < routes.length {
+        terminates by routes.length - index
+    {
+        let outcome: bool8 = match index < routes.length {
             true ->
                 match route_admitted(routes[index]) {
                     false -> false,
                     true -> all_routes_admitted(routes, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

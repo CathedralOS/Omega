@@ -236,7 +236,7 @@ machine lc_emit_definition(
     inst: LcEmittedInst
 ) -> LcStatus {
     let register: u32 = st.next_reg;
-    transition {
+    let outcome: LcStatus = match {
         register == 4294967295u32 -> LcStatus::CapacityError,
         register != inst.dst_reg -> LcStatus::InvalidError,
         _ -> {
@@ -249,7 +249,8 @@ machine lc_emit_definition(
                 _ -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lc_emit(
@@ -258,14 +259,15 @@ machine lc_emit(
     inst: LcEmittedInst
 ) -> LcStatus {
     let index: u64 = st.inst_len;
-    transition index < insts.length {
+    let outcome: LcStatus = match index < insts.length {
         false -> LcStatus::CapacityError,
         true -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             LcStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine lc_push_pointer(
@@ -275,14 +277,15 @@ machine lc_push_pointer(
     reg_id: u32
 ) -> LcStatus {
     let index: u64 = st.pointer_len;
-    transition index < pointers.length {
+    let outcome: LcStatus = match index < pointers.length {
         false -> LcStatus::CapacityError,
         true -> {
             pointers[index] = |salc|::PointerBinding { slot_id: place_id, register_id: reg_id as u64 };
             st.pointer_len = index + 1u64;
             LcStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine lc_record_pending_op(
@@ -292,14 +295,15 @@ machine lc_record_pending_op(
     work_count: u32
 ) -> LcStatus {
     let index: u64 = st.pending_op_len;
-    transition index < pending_ops.length {
+    let outcome: LcStatus = match index < pending_ops.length {
         false -> LcStatus::CapacityError,
         true -> {
             pending_ops[index] = LcPendingOperation { operation_id: op_id, work_count: work_count };
             st.pending_op_len = index + 1u64;
             LcStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine lc_first_pointer_loop(
@@ -310,15 +314,17 @@ machine lc_first_pointer_loop(
 ) -> |salc|::OptionalU64
     requires byte_length <= pointers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: |salc|::OptionalU64 = match index < byte_length {
         false -> |salc|::OptionalU64 { found: false, value: 0u64 },
         true ->
             match pointers[index].slot_id == target {
                 true -> |salc|::OptionalU64 { found: true, value: pointers[index].register_id },
                 false -> lc_first_pointer_loop(pointers, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lc_any_pointer_loop(
@@ -329,7 +335,8 @@ machine lc_any_pointer_loop(
 ) -> bool8
     requires byte_length <= pointers.length
     requires index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     lc_first_pointer_loop(pointers, byte_length, target, index).found
 }
 
@@ -349,8 +356,9 @@ machine lc_unique_pointer_check_loop(
 ) -> UniquePtrCheck
     requires byte_length <= pointers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: UniquePtrCheck = match index < byte_length {
         false -> UniquePtrCheck { found: found_so_far, duplicate: false, reg_id: reg_so_far },
         true ->
             match pointers[index].slot_id == target {
@@ -360,14 +368,15 @@ machine lc_unique_pointer_check_loop(
                         true -> UniquePtrCheck { found: false, duplicate: true, reg_id: 0u32 },
                         false -> {
                             let r64: u64 = pointers[index].register_id;
-                            transition r64 <= 4294967295u64 {
+                            match r64 <= 4294967295u64 {
                                 false -> UniquePtrCheck { found: false, duplicate: true, reg_id: 0u32 },
                                 true -> lc_unique_pointer_check_loop(pointers, byte_length, target, index + 1u64, true, r64 as u32)
                             }
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -396,8 +405,9 @@ machine collect_overlapping_fragments_loop(
 ) -> bool8
     requires frag_len <= fragments.length
     requires index <= frag_len
-    terminates by frag_len - index {
-    transition index < frag_len {
+    terminates by frag_len - index
+{
+    let outcome: bool8 = match index < frag_len {
         false -> true,
         true -> {
             let field_value: |salc|::TransportFragmentEntry = fragments[index];
@@ -417,7 +427,7 @@ machine collect_overlapping_fragments_loop(
                         out_items
                     ),
                 true -> {
-                    transition field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
+                    match field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
                         false ->
                             collect_overlapping_fragments_loop(
                                 fragments,
@@ -461,7 +471,7 @@ machine collect_overlapping_fragments_loop(
                                         },
                                         false -> {
                                             let cur_len: u64 = out.len;
-                                            transition cur_len < out_items.length {
+                                            match cur_len < out_items.length {
                                                 false -> {
                                                     out.ok = false;
                                                     out.overflowed = true;
@@ -499,14 +509,15 @@ machine collect_overlapping_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fragment_less(
     left: |salc|::TransportFragmentEntry,
     right: |salc|::TransportFragmentEntry
 ) -> bool8 {
-    match left.byte_offset != right.byte_offset {
+    let outcome: bool8 = match left.byte_offset != right.byte_offset {
         true -> left.byte_offset < right.byte_offset,
         false ->
             match left.byte_size != right.byte_size {
@@ -517,7 +528,8 @@ machine fragment_less(
                         false -> left.slot_id < right.slot_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fragments_is_sorted_loop(
@@ -527,15 +539,17 @@ machine fragments_is_sorted_loop(
 ) -> bool8
     requires byte_length <= array.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match index > 0u64 && fragment_less(array[index], array[index - 1u64]) {
                 true -> false,
                 false -> fragments_is_sorted_loop(array, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine fragments_sift_down(
@@ -544,9 +558,10 @@ machine fragments_sift_down(
     heap_len: u64
 )
     requires heap_len <= array.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -560,7 +575,7 @@ machine fragments_sift_down(
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && fragment_less(array[root], array[best]) {
+            match best > root && heap_len - best < heap_len - root && fragment_less(array[root], array[best]) {
                 true -> {
                     let temporary: |salc|::TransportFragmentEntry = array[root];
                     array[root] = array[best];
@@ -571,7 +586,7 @@ machine fragments_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine fragments_heapify_loop(
@@ -580,15 +595,16 @@ machine fragments_heapify_loop(
     byte_length: u64
 )
     requires byte_length <= array.length && index <= byte_length
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             fragments_sift_down(array, parent, byte_length);
             fragments_heapify_loop(array, parent, byte_length)
         },
         false -> {}
-    }
+    };
 }
 
 machine fragments_extract_loop(
@@ -596,8 +612,9 @@ machine fragments_extract_loop(
     end: u64
 )
     requires end <= array.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: |salc|::TransportFragmentEntry = array[0u64];
@@ -607,7 +624,7 @@ machine fragments_extract_loop(
             fragments_extract_loop(array, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_fragments_loop(
@@ -616,15 +633,17 @@ machine sort_fragments_loop(
     _idx: u64
 ) -> bool8
     requires byte_length <= array.length
-    requires _idx <= byte_length {
-    match byte_length > 1u64 && !fragments_is_sorted_loop(array, byte_length, 1u64) {
+    requires _idx <= byte_length
+{
+    let outcome: bool8 = match byte_length > 1u64 && !fragments_is_sorted_loop(array, byte_length, 1u64) {
         true -> {
             fragments_heapify_loop(array, byte_length / 2u64, byte_length);
             fragments_extract_loop(array, byte_length);
             true
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine validate_collected_fragments_loop(
@@ -637,12 +656,13 @@ machine validate_collected_fragments_loop(
     requires byte_length <= array.length
     requires index <= byte_length
     requires leaf_end <= 4294967295u64
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> cursor == leaf_end,
         true -> {
             let field_value: |salc|::TransportFragmentEntry = array[index];
-            transition field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
+            match field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let f_end: u64 = field_value.byte_offset + field_value.byte_size;
@@ -653,7 +673,8 @@ machine validate_collected_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_fragment_stores_loop(
@@ -669,19 +690,19 @@ machine emit_fragment_stores_loop(
 ) -> LcStatus
     requires byte_length <= array.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: LcStatus = match index < byte_length {
         false -> LcStatus::Ok,
         true -> {
             let field_value: |salc|::TransportFragmentEntry = array[index];
             let src_off64: u64 = src_byte_offset as u64;
-            transition field_value.byte_offset >= src_off64 && field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64
-                    && field_value.register_id <= 4294967295u64 {
+            match field_value.byte_offset >= src_off64 && field_value.byte_offset <= 4294967295u64 && field_value.byte_size <= 4294967295u64 && field_value.register_id <= 4294967295u64 {
                 false -> LcStatus::InvalidError,
                 true -> {
                     let rel_off: u64 = field_value.byte_offset - src_off64;
                     let dst_off64: u64 = (destination.byte_offset as u64) + rel_off;
-                    transition dst_off64 <= 4294967295u64 {
+                    match dst_off64 <= 4294967295u64 {
                         false -> LcStatus::InvalidError,
                         true -> {
                             let dst_off32: u32 = dst_off64 as u32;
@@ -754,7 +775,8 @@ machine emit_fragment_stores_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_copy_from_fragments(
@@ -770,13 +792,13 @@ public machine emit_copy_from_fragments(
     pending_ops: @mutable [LcPendingOperation],
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
-    match index_count > 0u64 {
+    let outcome: LcStatus = match index_count > 0u64 {
         true -> LcStatus::InvalidError,
         false -> {
             let start64: u64 = byte_offset as u64;
             let end64: u64 = start64 + (shape_byte_size as u64);
             let frag_len: u64 = st.fragment_len;
-            transition end64 <= 4294967295u64 && frag_len <= fragments.length {
+            match end64 <= 4294967295u64 && frag_len <= fragments.length {
                 false -> LcStatus::InvalidError,
                 true -> {
                     mutable col: CollectedFragmentsHeader = CollectedFragmentsHeader { ok: true, overflowed: false, len: 0u64, needs_sort: false };
@@ -800,7 +822,7 @@ public machine emit_copy_from_fragments(
                                 true -> LcStatus::InvalidError,
                                 false -> {
                                     let col_len: u64 = col.len;
-                                    transition col_len <= collected_scratch.length {
+                                    match col_len <= collected_scratch.length {
                                         false -> LcStatus::CapacityError,
                                         true -> {
                                             match col.needs_sort {
@@ -832,7 +854,8 @@ public machine emit_copy_from_fragments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -850,7 +873,7 @@ machine resolve_unique_ptr_step(
     place_id: u64
 ) -> StepRegResult {
     let ptr_len: u64 = st.pointer_len;
-    transition ptr_len <= pointers.length {
+    let outcome: StepRegResult = match ptr_len <= pointers.length {
         false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
         true -> {
             let up: UniquePtrCheck = lc_unique_pointer_check_loop(pointers, ptr_len, place_id, 0u64, false, 0u32);
@@ -859,7 +882,8 @@ machine resolve_unique_ptr_step(
                 true -> StepRegResult { status: LcStatus::Ok, reg: up.reg_id }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_first_ptr_step(
@@ -868,21 +892,22 @@ machine resolve_first_ptr_step(
     place_id: u64
 ) -> StepRegResult {
     let ptr_len: u64 = st.pointer_len;
-    transition ptr_len <= pointers.length {
+    let outcome: StepRegResult = match ptr_len <= pointers.length {
         false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
         true -> {
             let lk: |salc|::OptionalU64 = lc_first_pointer_loop(pointers, ptr_len, place_id, 0u64);
             match lk.found {
                 false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
                 true -> {
-                    transition lk.value <= 4294967295u64 {
+                    match lk.value <= 4294967295u64 {
                         false -> StepRegResult { status: LcStatus::InvalidError, reg: 0u32 },
                         true -> StepRegResult { status: LcStatus::Ok, reg: lk.value as u32 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_owned_copy_entry(
@@ -895,7 +920,7 @@ machine record_owned_copy_entry(
     copy_start: u64
 ) -> LcStatus {
     let oc_idx: u64 = st.owned_copy_len;
-    transition oc_idx < owned_copies.length && copy_start <= 4294967295u64 && st.inst_len <= 4294967295u64 {
+    let outcome: LcStatus = match oc_idx < owned_copies.length && copy_start <= 4294967295u64 && st.inst_len <= 4294967295u64 {
         false -> LcStatus::CapacityError,
         true -> {
             owned_copies[oc_idx] = LcOwnedCopy {
@@ -909,7 +934,8 @@ machine record_owned_copy_entry(
             st.owned_copy_len = oc_idx + 1u64;
             LcStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine emit_cross_references_loop(
@@ -924,8 +950,9 @@ machine emit_cross_references_loop(
 ) -> StepRegResult
     requires consumed <= indices.length
     requires entry_index <= consumed
-    terminates by consumed - entry_index {
-    transition entry_index < consumed {
+    terminates by consumed - entry_index
+{
+    let outcome: StepRegResult = match entry_index < consumed {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
             let next_reg: u32 = st.next_reg;
@@ -953,7 +980,8 @@ machine emit_cross_references_loop(
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_scale_indices_loop(
@@ -967,8 +995,9 @@ machine emit_scale_indices_loop(
     insts: @mutable [LcEmittedInst]
 ) -> StepRegResult
     requires entry_index <= indices.length
-    terminates by indices.length - entry_index {
-    transition entry_index < indices.length {
+    terminates by indices.length - entry_index
+{
+    let outcome: StepRegResult = match entry_index < indices.length {
         false -> StepRegResult { status: LcStatus::Ok, reg: cur_reg },
         true -> {
             let next_reg: u32 = st.next_reg;
@@ -996,7 +1025,8 @@ machine emit_scale_indices_loop(
                 _ -> StepRegResult { status: st_em, reg: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1039,12 +1069,12 @@ machine is_immutable_copy_alias_eligible(
     let base_ok: bool8 = is_ordinary && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims && !input.result_has_qual_establishments
         && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor && input.is_immutable_result && input.is_immutable_source
         && input.source_has_root_type && !input.source_is_view_descriptor;
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true ->
             match is_whole {
                 true -> {
-                    transition (input.byte_offset as u64) <= 1073741824u64 && (input.shape_byte_size as u64) <= 1073741824u64 {
+                    match (input.byte_offset as u64) <= 1073741824u64 && (input.shape_byte_size as u64) <= 1073741824u64 {
                         false -> false,
                         true ->
                             |salc|::can_alias_immutable_copy(
@@ -1064,7 +1094,7 @@ machine is_immutable_copy_alias_eligible(
                     match input.has_structural && input.has_geometry && input.geometry_byte_offset == input.byte_offset {
                         false -> false,
                         true -> {
-                            transition (input.byte_offset as u64) <= 1073741824u64 && (input.shape_byte_size as u64) <= 1073741824u64 {
+                            match (input.byte_offset as u64) <= 1073741824u64 && (input.shape_byte_size as u64) <= 1073741824u64 {
                                 false -> false,
                                 true ->
                                     |salc|::can_alias_immutable_copy(
@@ -1082,7 +1112,8 @@ machine is_immutable_copy_alias_eligible(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_fragments_to_place_loop(
@@ -1095,12 +1126,13 @@ machine copy_fragments_to_place_loop(
 ) -> LcStatus
     requires byte_length <= array.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: LcStatus = match index < byte_length {
         false -> LcStatus::Ok,
         true -> {
             let f_len: u64 = st.fragment_len;
-            transition f_len < fragments.length {
+            match f_len < fragments.length {
                 false -> LcStatus::CapacityError,
                 true -> {
                     let src_f: |salc|::TransportFragmentEntry = array[index];
@@ -1116,7 +1148,8 @@ machine copy_fragments_to_place_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data FragmentCopyAliasResult [copy] {
@@ -1139,12 +1172,12 @@ machine try_fragment_copy_alias(
     let guards_ok: bool8 = whole && input.byte_offset == 0u32 && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims
         && !input.result_has_qual_establishments && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor
         && input.is_fragment_eligible && input.is_immutable_source;
-    match guards_ok {
+    let outcome: FragmentCopyAliasResult = match guards_ok {
         false -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
         true -> {
             let ptr_len: u64 = st.pointer_len;
             let frag_len: u64 = st.fragment_len;
-            transition ptr_len <= pointers.length && frag_len <= fragments.length {
+            match ptr_len <= pointers.length && frag_len <= fragments.length {
                 false -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
                 true ->
                     match lc_any_pointer_loop(pointers, ptr_len, input.source_place_id, 0u64) {
@@ -1171,7 +1204,7 @@ machine try_fragment_copy_alias(
                                         true -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
                                         false -> {
                                             let col_len: u64 = col.len;
-                                            transition col_len <= collected_scratch.length {
+                                            match col_len <= collected_scratch.length {
                                                 false -> FragmentCopyAliasResult { status: LcStatus::CapacityError, matched: false },
                                                 true -> {
                                                     match col.needs_sort {
@@ -1207,7 +1240,8 @@ machine try_fragment_copy_alias(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_runtime_strides_aligned(
@@ -1217,15 +1251,17 @@ machine all_runtime_strides_aligned(
 ) -> bool8
     requires required_align > 0u64
     requires index <= indices.length
-    terminates by indices.length - index {
-    transition index < indices.length {
+    terminates by indices.length - index
+{
+    let outcome: bool8 = match index < indices.length {
         false -> true,
         true ->
             match ((indices[index].stride as u64) % required_align) == 0u64 {
                 false -> false,
                 true -> all_runtime_strides_aligned(indices, required_align, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_same_block_alias_eligible(
@@ -1244,7 +1280,7 @@ machine is_same_block_alias_eligible(
     let base_ok: bool8 = is_ordinary && input.shape_byte_size > 0u32 && input.shape_alignment > 0u16 && !input.result_has_claims && !input.result_has_qual_establishments
         && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor && input.is_same_block_unmutated && input.has_structural
         && input.source_has_root_type;
-    match base_ok {
+    let outcome: bool8 = match base_ok {
         false -> false,
         true ->
             match is_whole {
@@ -1263,7 +1299,8 @@ machine is_same_block_alias_eligible(
                         && all_runtime_strides_aligned(indices, align64, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 data SameBlockResult [copy] {
@@ -1280,7 +1317,7 @@ machine try_same_block_leaf_copy_alias(
     insts: @mutable [LcEmittedInst],
     pointers: @[|salc|::PointerBinding]
 ) -> SameBlockResult {
-    match is_same_block_alias_eligible(input, indices) {
+    let outcome: SameBlockResult = match is_same_block_alias_eligible(input, indices) {
         false -> SameBlockResult {
                 status: LcStatus::Ok,
                 matched: false,
@@ -1346,7 +1383,7 @@ machine try_same_block_leaf_copy_alias(
                         emitted_instruction: false
                     },
                 LcStatus::Ok -> {
-                    transition input.cross_ref_consumed_indices <= indices.length {
+                    match input.cross_ref_consumed_indices <= indices.length {
                         false -> SameBlockResult {
                                 status: LcStatus::InvalidError,
                                 matched: false,
@@ -1443,7 +1480,8 @@ machine try_same_block_leaf_copy_alias(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_leaf_copy_local_slot_path(
@@ -1463,7 +1501,7 @@ machine emit_leaf_copy_local_slot_path(
         false -> 1u32
     };
     let s_idx: u64 = st.local_slot_len;
-    transition s_idx < local_slots.length && st.next_slot < 4294967295u32 && st.next_reg < 4294967295u32 && st.inst_len < insts.length {
+    let outcome: LcStatus = match s_idx < local_slots.length && st.next_slot < 4294967295u32 && st.next_reg < 4294967295u32 && st.inst_len < insts.length {
         false -> LcStatus::CapacityError,
         true -> {
             let slot_id: u32 = st.next_slot;
@@ -1578,7 +1616,7 @@ machine emit_leaf_copy_local_slot_path(
                                         LcStatus::CapacityError -> LcStatus::CapacityError,
                                         LcStatus::CustodyError -> LcStatus::CustodyError,
                                         LcStatus::Ok -> {
-                                            transition input.cross_ref_consumed_indices <= indices.length {
+                                            match input.cross_ref_consumed_indices <= indices.length {
                                                 false -> LcStatus::InvalidError,
                                                 true -> {
                                                     let xr: StepRegResult = emit_cross_references_loop(
@@ -1679,7 +1717,8 @@ machine emit_leaf_copy_local_slot_path(
                 _ -> st_fa
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_leaf_copy(
@@ -1696,10 +1735,10 @@ public machine emit_leaf_copy(
 ) -> LcStatus {
     // 1. shared_parameter_alias
     let shared_ok: bool8 = is_shared_param_alias_eligible(input, indices.length);
-    match shared_ok {
+    let outcome: LcStatus = match shared_ok {
         true -> {
             let ptr_len: u64 = st.pointer_len;
-            transition ptr_len <= pointers.length {
+            match ptr_len <= pointers.length {
                 false -> LcStatus::InvalidError,
                 true -> {
                     let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.source_place_id, 0u64, false, 0u32);
@@ -1723,7 +1762,8 @@ public machine emit_leaf_copy(
             }
         },
         false -> emit_leaf_copy_after_shared(input, indices, st, insts, local_slots, pointers, fragments, owned_copies, pending_ops, collected_scratch)
-    }
+    };
+    outcome
 }
 
 machine emit_leaf_copy_after_shared(
@@ -1739,10 +1779,10 @@ machine emit_leaf_copy_after_shared(
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     // 2. immutable_copy_alias
-    match is_immutable_copy_alias_eligible(input, indices.length) {
+    let outcome: LcStatus = match is_immutable_copy_alias_eligible(input, indices.length) {
         true -> {
             let ptr_len: u64 = st.pointer_len;
-            transition ptr_len <= pointers.length {
+            match ptr_len <= pointers.length {
                 false -> LcStatus::InvalidError,
                 true -> {
                     let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.source_place_id, 0u64, false, 0u32);
@@ -1800,7 +1840,8 @@ machine emit_leaf_copy_after_shared(
             }
         },
         false -> emit_leaf_copy_after_immutable(input, indices, st, insts, local_slots, pointers, fragments, owned_copies, pending_ops, collected_scratch)
-    }
+    };
+    outcome
 }
 
 machine emit_leaf_copy_after_immutable(
@@ -1817,7 +1858,7 @@ machine emit_leaf_copy_after_immutable(
 ) -> LcStatus {
     // 3. fragment_copy_alias
     let frag_res: FragmentCopyAliasResult = try_fragment_copy_alias(input, indices.length, st, @pointers[..], fragments, collected_scratch);
-    match frag_res.status {
+    let outcome: LcStatus = match frag_res.status {
         LcStatus::Ok ->
             match frag_res.matched {
                 true -> lc_record_pending_op(st, pending_ops, input.operation_id, input.work_count),
@@ -1861,7 +1902,8 @@ machine emit_leaf_copy_after_immutable(
                 }
             },
         _ -> frag_res.status
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1871,7 +1913,7 @@ machine emit_leaf_copy_after_immutable(
 machine destination_admits_reseat(
     input: LcReseatInput
 ) -> bool8 {
-    match input.dest_root_kind {
+    let outcome: bool8 = match input.dest_root_kind {
         LcWindowRootKind::Parameter -> {
             let access_ok: bool8 = match input.dest_param_access {
                 |salc|::StorageAccessKind::Owned -> true,
@@ -1883,7 +1925,8 @@ machine destination_admits_reseat(
         },
         LcWindowRootKind::OwnedResult -> true,
         LcWindowRootKind::OwnedBlockParameter -> input.dest_block_home_matches
-    }
+    };
+    outcome
 }
 
 data ForwardFragmentsResult [copy] {
@@ -1902,8 +1945,9 @@ machine forward_deferred_fragments_loop(
 ) -> ForwardFragmentsResult
     requires existing_len <= fragments.length
     requires index <= existing_len
-    terminates by existing_len - index {
-    transition index < existing_len {
+    terminates by existing_len - index
+{
+    let outcome: ForwardFragmentsResult = match index < existing_len {
         false -> ForwardFragmentsResult { status: LcStatus::Ok, forwarded_any: forwarded_any },
         true -> {
             let field_value: |salc|::TransportFragmentEntry = fragments[index];
@@ -1911,7 +1955,7 @@ machine forward_deferred_fragments_loop(
                 false -> forward_deferred_fragments_loop(existing_len, value_place_id, dest_place_id, index + 1u64, forwarded_any, st, fragments),
                 true -> {
                     let out_idx: u64 = st.fragment_len;
-                    transition out_idx < fragments.length {
+                    match out_idx < fragments.length {
                         false -> ForwardFragmentsResult { status: LcStatus::CapacityError, forwarded_any: false },
                         true -> {
                             fragments[out_idx] = |salc|::TransportFragmentEntry {
@@ -1928,7 +1972,8 @@ machine forward_deferred_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PackedVecLookup [copy] {
@@ -1944,8 +1989,9 @@ machine find_packed_vector_loop(
 ) -> PackedVecLookup
     requires byte_length <= vecs.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: PackedVecLookup = match index < byte_length {
         false -> PackedVecLookup {
                 found: false,
                 binding: LcPackedVectorBinding { place_id: 0u64, vreg: 0u32, byte_size: 0u32 }
@@ -1955,7 +2001,8 @@ machine find_packed_vector_loop(
                 true -> PackedVecLookup { found: true, binding: vecs[index] },
                 false -> find_packed_vector_loop(vecs, byte_length, target_place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine emit_deferred_reseat(
@@ -1969,7 +2016,7 @@ machine emit_deferred_reseat(
     let ptr_len: u64 = st.pointer_len;
     let existing_frags: u64 = st.fragment_len;
     let pv_len: u64 = st.packed_vector_len;
-    transition ptr_len <= pointers.length && existing_frags <= fragments.length && pv_len <= packed_vectors.length {
+    let outcome: LcStatus = match ptr_len <= pointers.length && existing_frags <= fragments.length && pv_len <= packed_vectors.length {
         false -> LcStatus::InvalidError,
         true -> {
             let up: UniquePtrCheck = lc_unique_pointer_check_loop(@pointers[..], ptr_len, input.value_place_id, 0u64, false, 0u32);
@@ -2004,7 +2051,7 @@ machine emit_deferred_reseat(
                                                 false -> LcStatus::InvalidError,
                                                 true -> {
                                                     let pv_idx: u64 = st.packed_vector_len;
-                                                    transition pv_idx < packed_vectors.length {
+                                                    match pv_idx < packed_vectors.length {
                                                         false -> LcStatus::CapacityError,
                                                         true -> {
                                                             let st_pp: LcStatus = lc_record_pending_op(st, pending_ops, input.operation_id, input.work_count);
@@ -2032,7 +2079,8 @@ machine emit_deferred_reseat(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_reseat(
@@ -2046,7 +2094,7 @@ public machine emit_reseat(
     pending_ops: @mutable [LcPendingOperation],
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
-    match input.row_has_result || !destination_admits_reseat(input) {
+    let outcome: LcStatus = match input.row_has_result || !destination_admits_reseat(input) {
         true -> LcStatus::InvalidError,
         false ->
             match input.shape_byte_size == 0u32 {
@@ -2061,7 +2109,7 @@ public machine emit_reseat(
                                 false -> LcStatus::InvalidError,
                                 true -> {
                                     let ptr_len: u64 = st.pointer_len;
-                                    transition input.stored_address_leaf_index <= indices.length && ptr_len <= pointers.length {
+                                    match input.stored_address_leaf_index <= indices.length && ptr_len <= pointers.length {
                                         false -> LcStatus::InvalidError,
                                         true -> {
                                             let root_step: StepRegResult = match input.stored_address_emits {
@@ -2121,7 +2169,7 @@ public machine emit_reseat(
                                                                 collected_scratch
                                                             ),
                                                         |salc|::ReseatTransferMode::StreamingBulkCopy -> {
-                                                            transition home_lk.value <= 4294967295u64 {
+                                                            match home_lk.value <= 4294967295u64 {
                                                                 false -> LcStatus::InvalidError,
                                                                 true ->
                                                                     lc_emit(
@@ -2145,7 +2193,7 @@ public machine emit_reseat(
                                                             }
                                                         },
                                                         |salc|::ReseatTransferMode::ByteCopy -> {
-                                                            transition home_lk.value <= 4294967295u64 {
+                                                            match home_lk.value <= 4294967295u64 {
                                                                 false -> LcStatus::InvalidError,
                                                                 true ->
                                                                     lc_emit(
@@ -2179,7 +2227,8 @@ public machine emit_reseat(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -2193,7 +2242,7 @@ public machine emit_project_operand(
     insts: @mutable [LcEmittedInst],
     pointers: @[|salc|::PointerBinding]
 ) -> LcProjectedOperand {
-    match !input.has_structural || !input.root_type_found || !input.formation_geometry_found {
+    let outcome: LcProjectedOperand = match !input.has_structural || !input.root_type_found || !input.formation_geometry_found {
         true -> LcProjectedOperand {
                 status: LcStatus::InvalidError,
                 has_pointer: false,
@@ -2270,7 +2319,7 @@ public machine emit_project_operand(
                                 index_start: 0u64
                             },
                         LcStatus::Ok -> {
-                            transition input.cross_ref_consumed_indices <= indices.length {
+                            match input.cross_ref_consumed_indices <= indices.length {
                                 false ->
                                     LcProjectedOperand {
                                         status: LcStatus::InvalidError,
@@ -2336,7 +2385,8 @@ public machine emit_project_operand(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine emit_copy_operand(
@@ -2354,7 +2404,7 @@ public machine emit_copy_operand(
         |salc|::StorageAccessKind::Owned -> true,
         _ -> false
     };
-    match is_owned {
+    let outcome: LcStatus = match is_owned {
         false -> LcStatus::CustodyError,
         true ->
             match input.shape_byte_size == 0u32 {
@@ -2365,7 +2415,7 @@ public machine emit_copy_operand(
                         LcStatus::Ok ->
                             match proj.has_pointer {
                                 false -> {
-                                    transition proj.index_start <= indices.length {
+                                    match proj.index_start <= indices.length {
                                         false -> LcStatus::InvalidError,
                                         true ->
                                             emit_copy_from_fragments(
@@ -2384,7 +2434,7 @@ public machine emit_copy_operand(
                                     }
                                 },
                                 true -> {
-                                    transition proj.index_start <= indices.length {
+                                    match proj.index_start <= indices.length {
                                         false -> LcStatus::InvalidError,
                                         true -> {
                                             let rem_indices: u64 = indices.length - proj.index_start;
@@ -2414,5 +2464,6 @@ public machine emit_copy_operand(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

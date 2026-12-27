@@ -107,45 +107,45 @@ public machine true_bound_for_select_cond(
     imm_u: u64,
     imm_s: i64
 ) -> Bound {
-    transition cond == COND_UGE {
+    let outcome: Bound = match cond == COND_UGE {
         true -> Bound { kind: BOUND_ULO, uval: imm_u, sval: 0i64 },
         false -> {
-            transition cond == COND_UGT {
+            match cond == COND_UGT {
                 true -> {
-                    transition imm_u < |md|::MAX_U64 {
+                    match imm_u < |md|::MAX_U64 {
                         true -> Bound { kind: BOUND_ULO, uval: imm_u + 1u64, sval: 0i64 },
                         false -> empty_bound()
                     }
                 },
                 false -> {
-                    transition cond == COND_ULT {
+                    match cond == COND_ULT {
                         true -> Bound { kind: BOUND_UHI_EXCL, uval: imm_u, sval: 0i64 },
                         false -> {
-                            transition cond == COND_ULE {
+                            match cond == COND_ULE {
                                 true -> {
-                                    transition imm_u < |md|::MAX_U64 {
+                                    match imm_u < |md|::MAX_U64 {
                                         true -> Bound { kind: BOUND_UHI_EXCL, uval: imm_u + 1u64, sval: 0i64 },
                                         false -> empty_bound()
                                     }
                                 },
                                 false -> {
-                                    transition cond == COND_IGE {
+                                    match cond == COND_IGE {
                                         true -> Bound { kind: BOUND_SLO, uval: 0u64, sval: imm_s },
                                         false -> {
-                                            transition cond == COND_IGT {
+                                            match cond == COND_IGT {
                                                 true -> {
-                                                    transition imm_s < 9223372036854775807i64 {
+                                                    match imm_s < 9223372036854775807i64 {
                                                         true -> Bound { kind: BOUND_SLO, uval: 0u64, sval: imm_s + 1i64 },
                                                         false -> empty_bound()
                                                     }
                                                 },
                                                 false -> {
-                                                    transition cond == COND_ILT {
+                                                    match cond == COND_ILT {
                                                         true -> Bound { kind: BOUND_SHI_EXCL, uval: 0u64, sval: imm_s },
                                                         false -> {
-                                                            transition cond == COND_ILE {
+                                                            match cond == COND_ILE {
                                                                 true -> {
-                                                                    transition imm_s < 9223372036854775807i64 {
+                                                                    match imm_s < 9223372036854775807i64 {
                                                                         true -> Bound { kind: BOUND_SHI_EXCL, uval: 0u64, sval: imm_s + 1i64 },
                                                                         false -> empty_bound()
                                                                     }
@@ -165,7 +165,8 @@ public machine true_bound_for_select_cond(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine combine_unsigned_pair(
@@ -173,16 +174,17 @@ machine combine_unsigned_pair(
     hi: u64
 ) -> RangeFold {
     let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
-    transition lo >= 1u64 && lo <= 4095u64 && hi > lo {
+    let outcome: RangeFold = match lo >= 1u64 && lo <= 4095u64 && hi > lo {
         true -> {
             let width: u64 = hi - lo;
-            transition width >= 1u64 && width <= 4095u64 {
+            match width >= 1u64 && width <= 4095u64 {
                 true -> RangeFold { valid: true, lo: lo, width: width },
                 false -> none
             }
         },
         false -> none
-    }
+    };
+    outcome
 }
 
 machine combine_signed_pair(
@@ -190,18 +192,19 @@ machine combine_signed_pair(
     hi: i64
 ) -> RangeFold {
     let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
-    transition lo >= 1i64 && lo <= 4095i64 && hi > lo {
+    let outcome: RangeFold = match lo >= 1i64 && lo <= 4095i64 && hi > lo {
         true -> {
             let lo_u: u64 = lo as u64;
             let hi_u: u64 = hi as u64;
             let width: u64 = hi_u - lo_u;
-            transition width >= 1u64 && width <= 4095u64 {
+            match width >= 1u64 && width <= 4095u64 {
                 true -> RangeFold { valid: true, lo: lo_u, width: width },
                 false -> none
             }
         },
         false -> none
-    }
+    };
+    outcome
 }
 
 public machine combine_half_open_range(
@@ -209,16 +212,16 @@ public machine combine_half_open_range(
     right: Bound
 ) -> RangeFold {
     let none: RangeFold = RangeFold { valid: false, lo: 0u64, width: 0u64 };
-    transition left.kind == BOUND_ULO && right.kind == BOUND_UHI_EXCL {
+    let outcome: RangeFold = match left.kind == BOUND_ULO && right.kind == BOUND_UHI_EXCL {
         true -> combine_unsigned_pair(left.uval, right.uval),
         false -> {
-            transition left.kind == BOUND_UHI_EXCL && right.kind == BOUND_ULO {
+            match left.kind == BOUND_UHI_EXCL && right.kind == BOUND_ULO {
                 true -> combine_unsigned_pair(right.uval, left.uval),
                 false -> {
-                    transition left.kind == BOUND_SLO && right.kind == BOUND_SHI_EXCL {
+                    match left.kind == BOUND_SLO && right.kind == BOUND_SHI_EXCL {
                         true -> combine_signed_pair(left.sval, right.sval),
                         false -> {
-                            transition left.kind == BOUND_SHI_EXCL && right.kind == BOUND_SLO {
+                            match left.kind == BOUND_SHI_EXCL && right.kind == BOUND_SLO {
                                 true -> combine_signed_pair(right.sval, left.sval),
                                 false -> none
                             }
@@ -227,7 +230,8 @@ public machine combine_half_open_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_fallthrough_acyclic(
@@ -237,20 +241,21 @@ machine walk_fallthrough_acyclic(
     b2_idx: u64,
     fallthrough_next: @[u64]
 ) -> bool8
-    terminates by steps_left {
-    transition cursor == NONE_IDX {
+    terminates by steps_left
+{
+    let outcome: bool8 = match cursor == NONE_IDX {
         true -> true,
         false -> {
-            transition steps_left == 0u64 {
+            match steps_left == 0u64 {
                 true -> false,
                 false -> {
-                    transition cursor == b1_idx {
+                    match cursor == b1_idx {
                         true -> false,
                         false -> {
-                            transition cursor == b2_idx {
+                            match cursor == b2_idx {
                                 true -> true,
                                 false -> {
-                                    transition cursor < fallthrough_next.length {
+                                    match cursor < fallthrough_next.length {
                                         true -> walk_fallthrough_acyclic(fallthrough_next[cursor], steps_left - 1u64, b1_idx, b2_idx, fallthrough_next),
                                         false -> false
                                     }
@@ -261,27 +266,29 @@ machine walk_fallthrough_acyclic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_two_bools(
     left_flag: bool8,
     flag: bool8
 ) -> u64 {
-    transition left_flag {
+    let outcome: u64 = match left_flag {
         true -> {
-            transition flag {
+            match flag {
                 true -> 2u64,
                 false -> 1u64
             }
         },
         false -> {
-            transition flag {
+            match flag {
                 true -> 1u64,
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine can_assign_folded_fallthrough(
@@ -296,18 +303,21 @@ public machine can_assign_folded_fallthrough(
     requires b1_idx < fallthrough_next.length
     requires b2_idx < fallthrough_next.length
     requires target_idx < dead_blocks.length
-    requires target_idx < fallthrough_pred_counts.length {
-    transition target_idx >= fallthrough_next.length || target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx || dead_blocks[target_idx] != 0u8 {
+    requires target_idx < fallthrough_pred_counts.length
+{
+    let outcome: bool8 = match target_idx >= fallthrough_next.length || target_idx == b1_idx || target_idx == b2_idx || target_idx == entry_idx
+            || dead_blocks[target_idx] != 0u8 {
         true -> false,
         false -> {
             let released: u64 = count_two_bools(fallthrough_next[b1_idx] == target_idx, fallthrough_next[b2_idx] == target_idx);
             let cur_preds: u64 = fallthrough_pred_counts[target_idx];
-            transition cur_preds > released {
+            match cur_preds > released {
                 true -> false,
                 false -> walk_fallthrough_acyclic(target_idx, fallthrough_next.length, b1_idx, b2_idx, fallthrough_next)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `strength_reduce.rs` settlement skip gate (`#19205`):
@@ -365,22 +375,24 @@ public machine compute_flags_live_on_entry_into(
             seed_live(blocks, live_on_entry, 0u64);
             propagate_live_loop(blocks, live_on_entry, blocks.length);
         }
-    }
+    };
 
     machine dense_block_ids(
         bs: @[FlagsLiveBlock],
         index: u64
     ) -> bool8
         requires index <= bs.length
-        terminates by bs.length - index {
-        transition index < bs.length {
+        terminates by bs.length - index
+    {
+        let outcome: bool8 = match index < bs.length {
             false -> true,
             true ->
                 match (bs[index].block_id as u64) != index {
                     true -> false,
                     false -> dense_block_ids(bs, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine fill_bool_all(
@@ -389,14 +401,15 @@ public machine compute_flags_live_on_entry_into(
         value: bool8
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = value;
                 fill_bool_all(buffer, index + 1u64, value)
             }
-        }
+        };
     }
 
     machine seed_live(
@@ -405,8 +418,9 @@ public machine compute_flags_live_on_entry_into(
         index: u64
     )
         requires index <= bs.length && bs.length <= live.length
-        terminates by bs.length - index {
-        transition index < bs.length {
+        terminates by bs.length - index
+    {
+        match index < bs.length {
             false -> {},
             true -> {
                 let block: FlagsLiveBlock = bs[index];
@@ -415,7 +429,7 @@ public machine compute_flags_live_on_entry_into(
                 live[index] = block.reads_flags_before_write || oob_succ;
                 seed_live(bs, live, index + 1u64)
             }
-        }
+        };
     }
 
     machine propagate_round(
@@ -425,8 +439,9 @@ public machine compute_flags_live_on_entry_into(
         changed: bool8
     ) -> bool8
         requires index <= bs.length && bs.length <= live.length
-        terminates by bs.length - index {
-        transition index < bs.length {
+        terminates by bs.length - index
+    {
+        let outcome: bool8 = match index < bs.length {
             false -> changed,
             true -> {
                 let block: FlagsLiveBlock = bs[index];
@@ -449,7 +464,8 @@ public machine compute_flags_live_on_entry_into(
                 };
                 propagate_round(bs, live, index + 1u64, next_changed)
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_live_loop(
@@ -458,15 +474,16 @@ public machine compute_flags_live_on_entry_into(
         remaining: u64
     )
         requires bs.length <= live.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true ->
                 match propagate_round(bs, live, 0u64, false) {
                     false -> {},
                     true -> propagate_live_loop(bs, live, remaining - 1u64)
                 }
-        }
+        };
     }
 }
 
@@ -474,15 +491,15 @@ public machine immediate_shift_dir(
     kind: u8,
     shift: u8
 ) -> u8 {
-    transition shift <= 63u8 {
+    let outcome: u8 = match shift <= 63u8 {
         true -> {
-            transition kind == IK_SHL_IMM {
+            match kind == IK_SHL_IMM {
                 true -> SH_LEFT,
                 false -> {
-                    transition kind == IK_SHR_U_IMM {
+                    match kind == IK_SHR_U_IMM {
                         true -> SH_RIGHT_U,
                         false -> {
-                            transition kind == IK_SHR_S_IMM {
+                            match kind == IK_SHR_S_IMM {
                                 true -> SH_RIGHT_S,
                                 false -> SH_NONE
                             }
@@ -492,29 +509,30 @@ public machine immediate_shift_dir(
             }
         },
         false -> SH_NONE
-    }
+    };
+    outcome
 }
 
 public machine ubfx_mask_width(
     inst: FuseInst
 ) -> u8 {
-    transition inst.kind == IK_AND_MASK && inst.width >= 1u8 && inst.width <= 63u8 {
+    let outcome: u8 = match inst.kind == IK_AND_MASK && inst.width >= 1u8 && inst.width <= 63u8 {
         true -> inst.width,
         false -> {
-            transition inst.kind == IK_ZEXT_U8 {
+            match inst.kind == IK_ZEXT_U8 {
                 true -> 8u8,
                 false -> {
-                    transition inst.kind == IK_ZEXT_U16 {
+                    match inst.kind == IK_ZEXT_U16 {
                         true -> 16u8,
                         false -> {
-                            transition inst.kind == IK_ZEXT_U32 {
+                            match inst.kind == IK_ZEXT_U32 {
                                 true -> 32u8,
                                 false -> {
                                     let mask: u64 = inst.imm_mask;
-                                    transition inst.kind == IK_AND_IMM && mask > 0u64 && mask < |md|::MAX_U64 {
+                                    match inst.kind == IK_AND_IMM && mask > 0u64 && mask < |md|::MAX_U64 {
                                         true -> {
                                             let m1: u64 = mask + 1u64;
-                                            transition (mask & m1) == 0u64 {
+                                            match (mask & m1) == 0u64 {
                                                 true -> |md|::trailing_zeros_u64(m1),
                                                 false -> 0u8
                                             }
@@ -528,7 +546,8 @@ public machine ubfx_mask_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine get_u32_at(
@@ -549,13 +568,14 @@ machine set_u32_if(
 ) -> u64 {
     let entry_index: u64 = index as u64;
     let blen: u64 = buffer.length;
-    transition entry_index < blen {
+    let outcome: u64 = match entry_index < blen {
         true -> {
             buffer[entry_index] = value;
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine is_settlement_blocked_loop(
@@ -568,18 +588,20 @@ machine is_settlement_blocked_loop(
 ) -> bool8
     requires s_count <= settlements.length
     requires settlement_index <= s_count
-    terminates by s_count - settlement_index {
-    transition settlement_index >= s_count {
+    terminates by s_count - settlement_index
+{
+    let outcome: bool8 = match settlement_index >= s_count {
         true -> false,
         false -> {
             let position: u64 = settlements[settlement_index];
             let hit: bool8 = position == sh_pos || (has_work && position > sh_pos && position <= key);
-            transition hit {
+            match hit {
                 true -> true,
                 false -> is_settlement_blocked_loop(settlements, settlement_index + 1u64, s_count, sh_pos, key, has_work)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inst_def_reg(
@@ -595,15 +617,16 @@ machine inst_def_reg(
 machine inst_value_def(
     inst: FuseInst
 ) -> u32 {
-    transition inst.op_count == 2u8 {
+    let outcome: u32 = match inst.op_count == 2u8 {
         true -> inst.op1,
         false -> {
-            transition inst.op_count == 3u8 {
+            match inst.op_count == 3u8 {
                 true -> inst.op2,
                 false -> 4294967295u32
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_intervening_blocked_loop(
@@ -617,24 +640,26 @@ machine is_intervening_blocked_loop(
     requires key <= insts.length
     requires key <= deleted.length
     requires scan_index <= key
-    terminates by key - scan_index {
-    transition scan_index >= key {
+    terminates by key - scan_index
+{
+    let outcome: bool8 = match scan_index >= key {
         true -> false,
         false -> {
-            transition deleted[scan_index] != 0u8 {
+            match deleted[scan_index] != 0u8 {
                 true -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, key, src_reg, has_work),
                 false -> {
                     let mid: FuseInst = insts[scan_index];
                     let redefs_src: bool8 = inst_def_reg(mid) == src_reg;
                     let barrier: bool8 = has_work && mid.kind == IK_BARRIER;
-                    transition redefs_src || barrier {
+                    match redefs_src || barrier {
                         true -> true,
                         false -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, key, src_reg, has_work)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_shift_producer_rev(
@@ -645,39 +670,41 @@ machine find_shift_producer_rev(
 ) -> u64
     requires p_plus1 <= insts.length
     requires p_plus1 <= deleted.length
-    terminates by p_plus1 {
-    transition p_plus1 == 0u64 {
+    terminates by p_plus1
+{
+    let outcome: u64 = match p_plus1 == 0u64 {
         true -> NONE_IDX,
         false -> {
             let position: u64 = p_plus1 - 1u64;
-            transition deleted[position] != 0u8 {
+            match deleted[position] != 0u8 {
                 true -> find_shift_producer_rev(insts, deleted, position, sh_reg),
                 false -> {
                     let inst: FuseInst = insts[position];
-                    transition inst.op_count == 2u8 && inst_def_reg(inst) == sh_reg {
+                    match inst.op_count == 2u8 && inst_def_reg(inst) == sh_reg {
                         true -> position,
                         false -> find_shift_producer_rev(insts, deleted, position, sh_reg)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine consumer_alu_op(
     kind: u8,
     is_aarch64: bool8
 ) -> u8 {
-    transition kind == IK_OR && is_aarch64 {
+    let outcome: u8 = match kind == IK_OR && is_aarch64 {
         true -> ALU_OR,
         false -> {
-            transition kind == IK_XOR && is_aarch64 {
+            match kind == IK_XOR && is_aarch64 {
                 true -> ALU_XOR,
                 false -> {
-                    transition kind == IK_AND && is_aarch64 {
+                    match kind == IK_AND && is_aarch64 {
                         true -> ALU_AND,
                         false -> {
-                            transition kind == IK_SUB && is_aarch64 {
+                            match kind == IK_SUB && is_aarch64 {
                                 true -> ALU_SUB,
                                 false -> ALU_NONE
                             }
@@ -686,7 +713,8 @@ machine consumer_alu_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_alu_consumer(
@@ -713,23 +741,24 @@ machine try_fuse_alu_operand(
 ) -> bool8
     requires key < insts.length
     requires key < deleted.length
-    requires settlement_count <= settlements.length {
-    transition sh_reg == other_reg || get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
+    requires settlement_count <= settlements.length
+{
+    let outcome: bool8 = match sh_reg == other_reg || get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
         true -> false,
         false -> {
             let sh_pos: u64 = find_shift_producer_rev(insts, deleted, key, sh_reg);
-            transition sh_pos == NONE_IDX || sh_pos >= key {
+            match sh_pos == NONE_IDX || sh_pos >= key {
                 true -> false,
                 false -> {
                     let prod: FuseInst = insts[sh_pos];
                     let dir: u8 = immediate_shift_dir(prod.kind, prod.shift);
                     let valid_dir: bool8 = dir != SH_NONE && (is_aarch64 || (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift >= 1u8 && prod.shift <= max_add_shift));
-                    transition prod.is_pinned_or_mem || !valid_dir {
+                    match prod.is_pinned_or_mem || !valid_dir {
                         true -> false,
                         false -> {
                             let s_blk: bool8 = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, key, prod.has_work_or_obl);
                             let m_blk: bool8 = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, key, prod.op0, prod.has_work_or_obl);
-                            transition s_blk || m_blk {
+                            match s_blk || m_blk {
                                 true -> false,
                                 false -> {
                                     let left_add: bool8 = alu_op == ALU_NONE && dir == SH_LEFT && prod.shift != 0u8;
@@ -773,7 +802,8 @@ machine try_fuse_alu_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_fuse_ubfx_at(
@@ -788,30 +818,31 @@ machine try_fuse_ubfx_at(
 ) -> bool8
     requires key < insts.length
     requires key < deleted.length
-    requires settlement_count <= settlements.length {
+    requires settlement_count <= settlements.length
+{
     let inst: FuseInst = insts[key];
     let width: u8 = ubfx_mask_width(inst);
-    transition !is_aarch64 || width == 0u8 || inst.op_count != 2u8 || inst.is_pinned_or_mem {
+    let outcome: bool8 = match !is_aarch64 || width == 0u8 || inst.op_count != 2u8 || inst.is_pinned_or_mem {
         true -> false,
         false -> {
             let sh_reg: u32 = inst.op0;
             let dst_reg: u32 = inst.op1;
-            transition get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
+            match get_u32_at(defs, sh_reg) != 1u32 || get_u32_at(uses, sh_reg) != 1u32 {
                 true -> false,
                 false -> {
                     let sh_pos: u64 = find_shift_producer_rev(insts, deleted, key, sh_reg);
-                    transition sh_pos == NONE_IDX || sh_pos >= key {
+                    match sh_pos == NONE_IDX || sh_pos >= key {
                         true -> false,
                         false -> {
                             let prod: FuseInst = insts[sh_pos];
                             let sum_bits: u64 = (prod.shift as u64) + (width as u64);
                             // A field ending at input bit 63 contains no sign-fill bits.
-                            transition (prod.kind != IK_SHR_U_IMM && prod.kind != IK_SHR_S_IMM) || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
+                            match (prod.kind != IK_SHR_U_IMM && prod.kind != IK_SHR_S_IMM) || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
                                 true -> false,
                                 false -> {
                                     let s_blk: bool8 = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, key, prod.has_work_or_obl);
                                     let m_blk: bool8 = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, key, prod.op0, prod.has_work_or_obl);
-                                    transition s_blk || m_blk {
+                                    match s_blk || m_blk {
                                         true -> false,
                                         false -> {
                                             insts[key] = FuseInst {
@@ -841,7 +872,8 @@ machine try_fuse_ubfx_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reset_u8_loop(
@@ -851,14 +883,16 @@ machine reset_u8_loop(
 ) -> u64
     requires count <= buffer.length
     requires elem_index <= count
-    terminates by count - elem_index {
-    transition elem_index >= count {
+    terminates by count - elem_index
+{
+    let outcome: u64 = match elem_index >= count {
         true -> 0u64,
         false -> {
             buffer[elem_index] = 0u8;
             reset_u8_loop(buffer, elem_index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_fuse_inst_if(
@@ -867,13 +901,14 @@ machine copy_fuse_inst_if(
     value: FuseInst
 ) -> u64 {
     let ilen: u64 = insts.length;
-    transition destination < ilen {
+    let outcome: u64 = match destination < ilen {
         true -> {
             insts[destination] = value;
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine build_prefix_and_compact(
@@ -889,15 +924,16 @@ machine build_prefix_and_compact(
     requires byte_length < prefix_map.length
     requires write_index <= read_index
     requires read_index <= byte_length
-    terminates by byte_length - read_index {
-    transition read_index >= byte_length {
+    terminates by byte_length - read_index
+{
+    let outcome: u64 = match read_index >= byte_length {
         true -> {
             prefix_map[byte_length] = write_index;
             write_index
         },
         false -> {
             prefix_map[read_index] = write_index;
-            transition deleted[read_index] == 0u8 {
+            match deleted[read_index] == 0u8 {
                 true -> {
                     let current: FuseInst = insts[read_index];
                     _ = copy_fuse_inst_if(insts, write_index, current);
@@ -906,7 +942,8 @@ machine build_prefix_and_compact(
                 false -> build_prefix_and_compact(insts, deleted, prefix_map, read_index + 1u64, write_index, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fuse_block_loop(
@@ -927,8 +964,9 @@ machine fuse_block_loop(
     requires settlement_count <= settlements.length
     requires fused_acc <= key
     requires key <= byte_length
-    terminates by byte_length - key {
-    transition key >= byte_length {
+    terminates by byte_length - key
+{
+    let outcome: u64 = match key >= byte_length {
         true -> fused_acc,
         false -> {
             let did_narrow_or_test: bool8 = match is_aarch64 {
@@ -939,7 +977,7 @@ machine fuse_block_loop(
                 true -> false,
                 false -> try_fuse_ubfx_at(insts, deleted, defs, uses, settlements, settlement_count, key, is_aarch64)
             };
-            transition did_narrow_or_test || did_extract {
+            match did_narrow_or_test || did_extract {
                 true ->
                     fuse_block_loop(
                         insts,
@@ -958,7 +996,7 @@ machine fuse_block_loop(
                     let inst: FuseInst = insts[key];
                     let compare: bool8 = is_aarch64 && inst.kind == IK_CMP && inst.op_count == 2u8;
                     let alu: bool8 = inst.op_count == 3u8 && is_alu_consumer(inst.kind, is_aarch64);
-                    transition !inst.is_pinned_or_mem && (compare || alu) {
+                    match !inst.is_pinned_or_mem && (compare || alu) {
                         true -> {
                             let alu_op: u8 = match compare {
                                 true -> ALU_COMPARE,
@@ -980,7 +1018,7 @@ machine fuse_block_loop(
                                 is_aarch64,
                                 max_add_shift
                             );
-                            transition did_rhs {
+                            match did_rhs {
                                 true ->
                                     fuse_block_loop(
                                         insts,
@@ -996,7 +1034,7 @@ machine fuse_block_loop(
                                         fused_acc + 1u64
                                     ),
                                 false -> {
-                                    transition comm {
+                                    match comm {
                                         true -> {
                                             let did_lhs: bool8 = try_fuse_alu_operand(
                                                 insts,
@@ -1013,7 +1051,7 @@ machine fuse_block_loop(
                                                 is_aarch64,
                                                 max_add_shift
                                             );
-                                            transition did_lhs {
+                                            match did_lhs {
                                                 true ->
                                                     fuse_block_loop(
                                                         insts,
@@ -1080,7 +1118,8 @@ machine fuse_block_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fuse_block_shifted_alu_and_ubfx(
@@ -1098,13 +1137,14 @@ public machine fuse_block_shifted_alu_and_ubfx(
     requires byte_length <= insts.length
     requires byte_length <= deleted.length
     requires byte_length < prefix_map.length
-    requires settlement_count <= settlements.length {
-    transition byte_length < 2u64 {
+    requires settlement_count <= settlements.length
+{
+    let outcome: FuseResult = match byte_length < 2u64 {
         true -> FuseResult { changed: false, new_len: byte_length, fused_count: 0u64 },
         false -> {
             _ = reset_u8_loop(deleted, 0u64, byte_length);
             let fused: u64 = fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, 1u64, byte_length, is_aarch64, max_add_shift, 0u64);
-            transition fused > 0u64 {
+            match fused > 0u64 {
                 true -> {
                     let new_len: u64 = build_prefix_and_compact(insts, deleted, prefix_map, 0u64, 0u64, byte_length);
                     FuseResult { changed: true, new_len: new_len, fused_count: fused }
@@ -1112,7 +1152,8 @@ public machine fuse_block_shifted_alu_and_ubfx(
                 false -> FuseResult { changed: false, new_len: byte_length, fused_count: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flag observations reachable before another NZCV writer. The selected
@@ -1146,8 +1187,9 @@ machine find_definition(
 ) -> u64
     requires before <= insts.length
     requires before <= deleted.length
-    terminates by before {
-    match before {
+    terminates by before
+{
+    let outcome: u64 = match before {
         0u64 -> NONE_IDX,
         _ -> {
             let position: u64 = before - 1u64;
@@ -1156,7 +1198,8 @@ machine find_definition(
                 false -> find_definition(insts, deleted, position, register)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine word_shift_at(
@@ -1170,7 +1213,8 @@ machine word_shift_at(
 ) -> WordShift
     requires before <= insts.length
     requires before <= deleted.length
-    terminates by before {
+    terminates by before
+{
     let missing: WordShift = WordShift {
         direction: SH_NONE,
         shift: 0u8,
@@ -1179,7 +1223,7 @@ machine word_shift_at(
         normalization: NONE_IDX
     };
     let position: u64 = find_definition(insts, deleted, before, register);
-    match position < before && get_u32_at(defs, register) == 1u32 && get_u32_at(uses, register) == 1u32 {
+    let outcome: WordShift = match position < before && get_u32_at(defs, register) == 1u32 && get_u32_at(uses, register) == 1u32 {
         true -> {
             let row: FuseInst = insts[position];
             match {
@@ -1205,7 +1249,8 @@ machine word_shift_at(
             }
         },
         false -> missing
-    }
+    };
+    outcome
 }
 
 machine low_word_direction(
@@ -1214,9 +1259,10 @@ machine low_word_direction(
     sh: WordShift
 ) -> u8
     requires sh.producer <= insts.length
-    requires sh.producer <= deleted.length {
+    requires sh.producer <= deleted.length
+{
     let valid_dir: bool8 = sh.direction == SH_LEFT || sh.direction == SH_RIGHT_U || sh.direction == SH_RIGHT_S;
-    match {
+    let outcome: u8 = match {
         !valid_dir || sh.shift >= 32u8 -> SH_NONE,
         sh.shift == 0u8 || sh.direction == SH_LEFT -> sh.direction,
         _ -> {
@@ -1237,7 +1283,8 @@ machine low_word_direction(
                 false -> SH_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settled_between(
@@ -1249,8 +1296,9 @@ machine settled_between(
 ) -> bool8
     requires count <= settlements.length
     requires settlement_index <= count
-    terminates by count - settlement_index {
-    match settlement_index < count {
+    terminates by count - settlement_index
+{
+    let outcome: bool8 = match settlement_index < count {
         true -> {
             let position: u64 = settlements[settlement_index];
             match position >= start && position <= end {
@@ -1259,7 +1307,8 @@ machine settled_between(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine word_alu_operand(
@@ -1273,10 +1322,11 @@ machine word_alu_operand(
     commuted: bool8
 ) -> WordShift
     requires alu_pos < insts.length
-    requires alu_pos < deleted.length {
+    requires alu_pos < deleted.length
+{
     let row: FuseInst = insts[alu_pos];
     let pre_fused: bool8 = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
-    match {
+    let outcome: WordShift = match {
         commuted && (pre_fused || row.kind == IK_SUB) -> WordShift {
                 direction: SH_NONE,
                 shift: 0u8,
@@ -1298,13 +1348,14 @@ machine word_alu_operand(
             }
         },
         _ -> word_shift_at(insts, deleted, defs, uses, alu_pos, shifted, NONE_IDX)
-    }
+    };
+    outcome
 }
 
 machine word_alu_kind(
     row: FuseInst
 ) -> u8 {
-    match {
+    transition {
         row.kind == IK_ADD -> ALU_ADD,
         row.kind == IK_ADD_SHIFTED_LEFT -> ALU_ADD,
         row.kind == IK_SUB -> ALU_SUB,
@@ -1324,7 +1375,8 @@ machine stable_operand(
     register: u32
 ) -> bool8
     requires end <= insts.length
-    requires end <= deleted.length {
+    requires end <= deleted.length
+{
     let position: u64 = find_definition(insts, deleted, end, register);
     position == NONE_IDX || position < start
 }
@@ -1346,10 +1398,11 @@ machine try_narrow_alu_pair(
     requires end < insts.length
     requires end < deleted.length
     requires alu_pos < end
-    requires settlement_count <= settlements.length {
+    requires settlement_count <= settlements.length
+{
     let alu: FuseInst = insts[alu_pos];
     let pre_fused: bool8 = alu.kind == IK_SHIFTED_ALU || alu.kind == IK_ADD_SHIFTED_LEFT;
-    match !pre_fused && base == shifted {
+    let outcome: bool8 = match !pre_fused && base == shifted {
         true -> false,
         false -> {
             let sh: WordShift = word_alu_operand(insts, deleted, defs, uses, alu_pos, base, shifted, commuted);
@@ -1358,7 +1411,8 @@ machine try_narrow_alu_pair(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_narrow_fold(
@@ -1372,9 +1426,10 @@ machine try_narrow_fold(
 ) -> bool8
     requires end < insts.length
     requires end < deleted.length
-    requires settlement_count <= settlements.length {
+    requires settlement_count <= settlements.length
+{
     let row: FuseInst = insts[end];
-    match {
+    let outcome: bool8 = match {
         row.is_pinned_or_mem -> false,
         row.kind == IK_ZEXT_U32 && row.op_count == 2u8 && get_u32_at(defs, row.op0) == 1u32 && get_u32_at(uses, row.op0) == 1u32 -> {
             let alu_pos: u64 = find_definition(insts, deleted, end, row.op0);
@@ -1449,7 +1504,8 @@ machine try_narrow_fold(
         row.kind == IK_CMP_ZERO && row.op_count == 1u8 && get_u32_at(defs, row.op0) == 1u32 && get_u32_at(uses, row.op0) == 1u32 ->
             try_test_fold(insts, deleted, settlements, settlement_count, end),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine crosses_barrier(
@@ -1460,15 +1516,17 @@ machine crosses_barrier(
 ) -> bool8
     requires end <= insts.length
     requires position <= end
-    terminates by end - position {
-    match moves_work && position < end {
+    terminates by end - position
+{
+    let outcome: bool8 = match moves_work && position < end {
         true ->
             match insts[position].kind == IK_BARRIER {
                 true -> true,
                 false -> crosses_barrier(insts, position + 1u64, end, moves_work)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine install_word_fold(
@@ -1487,7 +1545,8 @@ machine install_word_fold(
     requires end < deleted.length
     requires sh.producer <= alu_pos
     requires alu_pos < end
-    requires settlement_count <= settlements.length {
+    requires settlement_count <= settlements.length
+{
     let dir: u8 = low_word_direction(insts, deleted, sh);
     let row: FuseInst = insts[end];
     let prod: FuseInst = insts[sh.producer];
@@ -1504,7 +1563,7 @@ machine install_word_fold(
         true -> crosses_barrier(insts, sh.normalization + 1u64, end, norm_work),
         false -> false
     };
-    match dir != SH_NONE && source_stable && !shift_blocked && !alu_blocked && !norm_blocked && !settled_between(
+    let outcome: bool8 = match dir != SH_NONE && source_stable && !shift_blocked && !alu_blocked && !norm_blocked && !settled_between(
             settlements,
             settlement_count,
             0u64,
@@ -1547,7 +1606,8 @@ machine install_word_fold(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine try_test_fold(
@@ -1559,10 +1619,11 @@ machine try_test_fold(
 ) -> bool8
     requires end < insts.length
     requires end < deleted.length
-    requires settlement_count <= settlements.length {
+    requires settlement_count <= settlements.length
+{
     let row: FuseInst = insts[end];
     let producer: u64 = find_definition(insts, deleted, end, row.op0);
-    match producer < end {
+    let outcome: bool8 = match producer < end {
         true -> {
             let and_row: FuseInst = insts[producer];
             let word: bool8 = and_row.kind == IK_SHIFTED_WORD;
@@ -1612,7 +1673,8 @@ machine try_test_fold(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public data CopyConstEdge [copy] {
@@ -1640,7 +1702,8 @@ public machine propagate_single_def_copy_consts_csr(
     requires copy_offsets.length >= vreg_count + 1u64
     requires copy_targets.length >= copy_edges.length
     requires worklist.length >= vreg_count
-    ensures result <= vreg_count {
+    ensures result <= vreg_count
+{
     zero_u64_slice(copy_offsets, vreg_count + 1u64, 0u64);
     let seed_len: u64 = seed_const_vregs(vreg_count, has_const, worklist, 0u64, 0u64);
     match copy_edges.length > 0u64 && seed_len > 0u64 && seed_len <= worklist.length {
@@ -1661,14 +1724,15 @@ public machine propagate_single_def_copy_consts_csr(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = 0u64;
                 zero_u64_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine seed_const_vregs(
@@ -1681,8 +1745,9 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= 256u64 && known_flags.length >= v_count && wl.length >= v_count
         requires vreg_index <= v_count && byte_length <= vreg_index
         ensures result <= v_count
-        terminates by v_count - vreg_index {
-        transition vreg_index < v_count {
+        terminates by v_count - vreg_index
+    {
+        let outcome: u64 = match vreg_index < v_count {
             false -> byte_length,
             true ->
                 match known_flags[vreg_index] {
@@ -1692,7 +1757,8 @@ public machine propagate_single_def_copy_consts_csr(
                     },
                     false -> seed_const_vregs(v_count, known_flags, wl, vreg_index + 1u64, byte_length)
                 }
-        }
+        };
+        outcome
     }
 
     machine count_copy_edges(
@@ -1704,8 +1770,9 @@ public machine propagate_single_def_copy_consts_csr(
     )
         requires v_count <= 256u64 && defs.length >= v_count && offsets.length >= v_count + 1u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length {
             false -> {},
             true -> {
                 let edge: CopyConstEdge = edges[edge_index];
@@ -1722,7 +1789,7 @@ public machine propagate_single_def_copy_consts_csr(
                 };
                 count_copy_edges(v_count, defs, edges, offsets, edge_index + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_sum_offsets(
@@ -1732,8 +1799,9 @@ public machine propagate_single_def_copy_consts_csr(
         running_sum: u64
     )
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64 && vreg_index <= v_count
-        terminates by v_count - vreg_index {
-        transition vreg_index < v_count {
+        terminates by v_count - vreg_index
+    {
+        match vreg_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
             },
@@ -1742,7 +1810,7 @@ public machine propagate_single_def_copy_consts_csr(
                 offsets[vreg_index] = running_sum;
                 prefix_sum_offsets(offsets, v_count, vreg_index + 1u64, next_sum)
             }
-        }
+        };
     }
 
     machine fill_copy_csr(
@@ -1755,8 +1823,9 @@ public machine propagate_single_def_copy_consts_csr(
     )
         requires v_count <= 256u64 && defs.length >= v_count && cursors.length >= v_count + 1u64
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length {
             false -> {},
             true -> {
                 let edge: CopyConstEdge = edges[edge_index];
@@ -1779,14 +1848,15 @@ public machine propagate_single_def_copy_consts_csr(
                 };
                 fill_copy_csr(v_count, defs, edges, cursors, targets, edge_index + 1u64)
             }
-        }
+        };
     }
 
     machine restore_offsets(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= 256u64 && offsets.length >= v_count + 1u64 {
+        requires v_count <= 256u64 && offsets.length >= v_count + 1u64
+    {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -1794,8 +1864,9 @@ public machine propagate_single_def_copy_consts_csr(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor {
-            transition cursor > 0u64 {
+            terminates by cursor
+        {
+            match cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
                 },
@@ -1803,7 +1874,7 @@ public machine propagate_single_def_copy_consts_csr(
                     rows[cursor] = rows[cursor - 1u64];
                     shift_back(rows, cursor - 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1821,8 +1892,9 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= known_flags.length && v_count <= vals.length && v_count <= wl.length
         requires end_pos <= targets.length && position <= end_pos && stack_len <= wl.length
         ensures result <= wl.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: u64 = match position < end_pos {
             false -> stack_len,
             true -> {
                 let destination: u64 = targets[position];
@@ -1838,7 +1910,8 @@ public machine propagate_single_def_copy_consts_csr(
                 };
                 propagate_from_src(v_count, src_val, targets, position + 1u64, end_pos, known_flags, vals, wl, next_len)
             }
-        }
+        };
+        outcome
     }
 
     machine drain_copy_worklist(
@@ -1854,8 +1927,9 @@ public machine propagate_single_def_copy_consts_csr(
         requires v_count <= 256u64 && offsets.length >= v_count + 1u64
         requires known_flags.length >= v_count && vals.length >= v_count && wl.length >= v_count
         requires stack_len <= wl.length
-        terminates by budget {
-        transition stack_len == 0u64 || budget == 0u64 {
+        terminates by budget
+    {
+        match stack_len == 0u64 || budget == 0u64 {
             true -> {},
             false -> {
                 let top: u64 = stack_len - 1u64;
@@ -1873,7 +1947,7 @@ public machine propagate_single_def_copy_consts_csr(
                     }
                 }
             }
-        }
+        };
     }
 
     machine count_known_consts(
@@ -1884,14 +1958,16 @@ public machine propagate_single_def_copy_consts_csr(
     ) -> u64
         requires v_count <= known_flags.length && vreg_index <= v_count && accumulator <= vreg_index
         ensures result <= v_count
-        terminates by v_count - vreg_index {
-        transition vreg_index < v_count {
+        terminates by v_count - vreg_index
+    {
+        let outcome: u64 = match vreg_index < v_count {
             false -> accumulator,
             true ->
                 match known_flags[vreg_index] {
                     true -> count_known_consts(v_count, known_flags, vreg_index + 1u64, accumulator + 1u64),
                     false -> count_known_consts(v_count, known_flags, vreg_index + 1u64, accumulator)
                 }
-        }
+        };
+        outcome
     }
 }

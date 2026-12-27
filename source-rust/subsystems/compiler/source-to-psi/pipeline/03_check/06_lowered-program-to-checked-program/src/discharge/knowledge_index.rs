@@ -544,7 +544,7 @@ fn arrival_knowledge_matches_pointwise_dominance() {
 machine entry(opcode: u8, left: u64, right: u64, known: @[bool8]) -> u64 {
     let left_known: bool8 = left < known.length && known[left];
     let right_known: bool8 = right < known.length && known[right];
-    match {
+    transition {
         left_known && right_known && opcode == 2u8 -> left +% right,
         left_known && right_known && opcode == 3u8 -> left -% right,
         left == right && opcode == 4u8 -> 0u64,

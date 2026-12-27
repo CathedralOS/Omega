@@ -10,14 +10,16 @@ public trait PlaceAliasingTests {
 public data PlaceAliasingTestFn = machine() crashes? Trap;
 
 public machine run_place_aliasing_test<const Test: PlaceAliasingTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -27,14 +29,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_deferred_local_walk_and_leaf_copy_aliasing()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Straight-line 2-block chain: block 0 (establish at inst 0, unrelated at inst 1)
     // -> plain jump -> block 1 (pred_count=1, full store from place 99 at inst 2).
     mutable blocks: [|pa|::StraightLineBlockSummary; 2];
@@ -141,7 +145,8 @@ public machine test_deferred_local_walk_and_leaf_copy_aliasing()
 
 public machine test_indirect_return_chain_and_gpr_placement()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Record op 100 (place 1) -> deferred store op 101 into local (establish 102, place 2) -> indirect return of (102, place 2).
     mutable hops: [|pa|::DeferredHopEntry; 1];
     hops[0u64] = |pa|::DeferredHopEntry {
@@ -184,7 +189,8 @@ public machine test_indirect_return_chain_and_gpr_placement()
 
 public machine test_fragment_compatibility_and_gpr_return_hops()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Scalar read word-boundary checks: [4..8) stays in word 0, [6..10) straddles word 0/1.
     require_true(|lvf|::direct_fragment_scalar_read_ok(4u32, 4u32));
     require_true(!|lvf|::direct_fragment_scalar_read_ok(6u32, 4u32));
@@ -295,7 +301,8 @@ public machine test_fragment_compatibility_and_gpr_return_hops()
 
 public machine test_local_vector_only_straight_line_chain()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Ascending 2-block straight-line chain: B0 (producer at 0, deferred store to place 2 at 1) -> B1 (2 vector consumers of place 2).
     let blocks: [|lvf|::LocalVectorBlock; 2] = [
         |lvf|::LocalVectorBlock {
@@ -375,7 +382,8 @@ public machine test_local_vector_only_straight_line_chain()
 
 public machine test_place_mention_index_range_and_same_block_containment()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entries: [|pa|::PlaceMentionEntry; 5] = [
         |pa|::PlaceMentionEntry { place_id: 2u32, block_index: 0u32, inst_index: 1u32 },
         |pa|::PlaceMentionEntry { place_id: 5u32, block_index: 1u32, inst_index: 2u32 },
@@ -476,7 +484,8 @@ machine make_empty_pa_block(
 
 public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_return()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
         has_structural: true,
         has_indirect_return: true,
@@ -621,7 +630,8 @@ public machine test_place_aliasing_full_analyze_deferred_overwritten_and_direct_
 
 public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragment_eligibility()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
         has_structural: true,
         has_indirect_return: false,
@@ -793,7 +803,8 @@ public machine test_place_aliasing_full_analyze_same_block_leaf_copy_and_fragmen
 
 public machine test_mutating_place_access_does_not_poison_disjoint_places()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
         has_structural: true,
         has_indirect_return: true,
@@ -914,7 +925,8 @@ public machine test_mutating_place_access_does_not_poison_disjoint_places()
 
 public machine test_wired_place_aliasing_entrypoints()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|lvf|::direct_fragment_scalar_read_ok(0u32, 8u32));
     require_true(!|lvf|::direct_fragment_scalar_read_ok(6u32, 4u32));
     mutable events: [|pa|::ReturnHopEvent; 1];
@@ -930,8 +942,9 @@ machine fill_reverse_pa_params(
     slot_index: u64
 )
     requires params.length <= 200u64 && slot_index <= params.length
-    terminates by params.length - slot_index {
-    transition slot_index < params.length {
+    terminates by params.length - slot_index
+{
+    match slot_index < params.length {
         false -> {},
         true -> {
             let reverse_place: u32 = (200u64 - slot_index) as u32;
@@ -945,7 +958,7 @@ machine fill_reverse_pa_params(
             };
             fill_reverse_pa_params(params, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_deferred_pairs(
@@ -954,13 +967,14 @@ machine fill_reverse_deferred_pairs(
     pair_count: u64
 )
     requires pair_count <= 24u64 && pair_index <= pair_count
-    terminates by pair_count - pair_index {
-    transition pair_index < pair_count {
+    terminates by pair_count - pair_index
+{
+    match pair_index < pair_count {
         false -> {},
         true -> {
             let est_slot: u64 = pair_index + pair_index;
             let store_slot: u64 = est_slot + 1u64;
-            transition est_slot < insts.length && store_slot < insts.length {
+            match est_slot < insts.length && store_slot < insts.length {
                 false -> {},
                 true -> {
                     let local_place: u32 = (500u64 - pair_index) as u32;
@@ -994,12 +1008,13 @@ machine fill_reverse_deferred_pairs(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_heapsort_and_sole_store_bsearch_large_inputs()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
         has_structural: true,
         has_indirect_return: false,
@@ -1087,8 +1102,9 @@ machine fill_large_scale_params(
     index: u64
 )
     requires params.length == 180u64 && index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    match index < params.length {
         false -> {},
         true -> {
             // 0..139: MutableBorrow (140 mutated & other_mutated > former 128 cap).
@@ -1107,7 +1123,7 @@ machine fill_large_scale_params(
             };
             fill_large_scale_params(params, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_large_scale_blocks_and_insts(
@@ -1119,8 +1135,9 @@ machine fill_large_scale_blocks_and_insts(
     blocks.length == 40u64 && insts.length == 280u64 && block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx {
-    transition block_idx < blocks.length {
+    blocks.length - block_idx
+{
+    match block_idx < blocks.length {
         false -> {},
         true -> {
             // Each of the 40 blocks (> former 32 cap) holds 7 instructions (280 total):
@@ -1222,12 +1239,13 @@ machine fill_large_scale_blocks_and_insts(
 
             fill_large_scale_blocks_and_insts(blocks, insts, block_idx + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_place_aliasing_slices_and_fail_closed_overflow()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fn_in: |paa|::PaFunctionInput = |paa|::PaFunctionInput {
         has_structural: true,
         has_indirect_return: true,
@@ -1400,7 +1418,8 @@ data LargeChainAliasingScratch {
 
 public machine test_lifted_256_block_caps_deferred_and_local_vector()
     satisfies PlaceAliasingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: LargeChainAliasingScratch;
 
     // 1. 400-block straight-line deferred-local walk (> old 256 cap).
@@ -1485,8 +1504,9 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
     )
         requires
         blocks.length == 400u64 && index <= 400u64
-        terminates by 400u64 - index {
-        transition index < 400u64 {
+        terminates by 400u64 - index
+    {
+        match index < 400u64 {
             false -> {},
             true -> {
                 let is_last: bool8 = index == 399u64;
@@ -1513,7 +1533,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
                 };
                 fill_sl_blocks(blocks, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_lv_blocks(
@@ -1522,8 +1542,9 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
     )
         requires
         blocks.length == 401u64 && index <= 401u64
-        terminates by 401u64 - index {
-        transition index < 401u64 {
+        terminates by 401u64 - index
+    {
+        match index < 401u64 {
             false -> {},
             true -> {
                 let is_outside: bool8 = index == 400u64;
@@ -1557,6 +1578,6 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
                 };
                 fill_lv_blocks(blocks, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -322,10 +322,10 @@ machine check_neon_integer_and_float()
 machine check_dotprod()
     crashes? Trap
 {
-    transition |arm|::cpu_supports(|arm|::Feature::DotProd) {
+    match |arm|::cpu_supports(|arm|::Feature::DotProd) {
         true -> run(),
         false -> skip()
-    }
+    };
 
     machine run()
         requires |arm|::cpu_supports(|arm|::Feature::DotProd)
@@ -356,10 +356,10 @@ machine check_dotprod()
 machine check_pmull()
     crashes? Trap
 {
-    transition |arm|::cpu_supports(|arm|::Feature::Pmull) {
+    match |arm|::cpu_supports(|arm|::Feature::Pmull) {
         true -> run(),
         false -> skip()
-    }
+    };
 
     machine run()
         requires |arm|::cpu_supports(|arm|::Feature::Pmull)

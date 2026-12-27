@@ -26,13 +26,14 @@ machine write_b(s: @mutable State) -> u64
 machine maybe_write_b(s: @mutable State, t: Tag) -> u64
     terminates?
 {
-    transition t {
+    let outcome: u64 = match t {
         Tag::A -> {
             let _: u64 = write_b(s);
             0u64
         },
         Tag::B -> 0u64
-    }
+    };
+    outcome
 }
 
 machine spill_like(s: @mutable State)
@@ -63,13 +64,14 @@ machine leave_and_charge(s: @mutable State, amount: u64) -> u64
         },
         _ -> {}
     };
-    match amount <= s.rem {
+    let outcome: u64 = match amount <= s.rem {
         true -> {
             s.rem = s.rem - amount;
             s.rem
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine compact_count(flags: @[bool8], i: u64, w: u64, n: u64) -> u64
@@ -79,15 +81,28 @@ machine compact_count(flags: @[bool8], i: u64, w: u64, n: u64) -> u64
 {
     transition i < n {
         true ->
-            match flags[i] {
-                true -> {
-                    let next_w: u64 = w + 1u64;
-                    compact_count(flags, i + 1u64, next_w, n)
-                },
-                _ -> compact_count(flags, i + 1u64, w, n)
-            },
+            compact_count_advance(flags, i, w, n),
         _ -> w
     }
+
+    machine compact_count_advance(flags: @[bool8], i: u64, w: u64, n: u64) -> u64
+    requires w <= i && i <= n && n <= flags.length
+    ensures result <= n
+    terminates?
+        requires i < n { transition flags[i] {
+                true -> compact_count_step_2(flags, i, w, n),
+                _ -> compact_count(flags, i + 1u64, w, n)
+            }
+
+        machine compact_count_step_2(flags: @[bool8], i: u64, w: u64, n: u64) -> u64
+    requires w <= i && i <= n && n <= flags.length
+    ensures result <= n
+    terminates?
+        requires i < n
+            requires flags[i] {
+                    let next_w: u64 = w + 1u64;
+                    compact_count(flags, i + 1u64, next_w, n)
+                } }
 }
 
 machine strict_below(n: u64) -> u64
@@ -112,7 +127,7 @@ machine main() -> u8
     let fl: [bool8; 4] = [true, false, true, true];
     let kept: u64 = compact_count(@fl[0..4], 0u64, 0u64, 4u64);
     let sb: u64 = strict_below(4u64);
-    match z == 0u64 && a1 == 10u64 && s.b == 9u64 && s.depth == 3u64 && r1 == 18u64 && kept == 3u64 && sb == 0u64 {
+    transition z == 0u64 && a1 == 10u64 && s.b == 9u64 && s.depth == 3u64 && r1 == 18u64 && kept == 3u64 && sb == 0u64 {
         true -> 42u8,
         _ -> 1u8
     }

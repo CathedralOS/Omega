@@ -16,7 +16,7 @@ machine require_true(
 )
     reaches none
     crashes? Trap {
-    match condition {
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;

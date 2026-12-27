@@ -72,20 +72,21 @@ public machine try_applied_requirement_head(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> RequirementHead {
-    transition after_static_path(stream, cursor, generation) {
+    let outcome: RequirementHead = match after_static_path(stream, cursor, generation) {
         PathEnd::Invalid -> RequirementHead::Absent,
         PathEnd::Found { rest as separator,.. } -> {
-            transition at_expression_arguments(stream, separator) {
+            match at_expression_arguments(stream, separator) {
                 false -> RequirementHead::Absent,
                 true -> {
-                    transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
+                    match |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, separator)) {
                         |input|::StaticArgumentEnd::Closed { closing, rest } -> applied_requirement_member(stream, separator, closing, rest, generation),
                         _ -> RequirementHead::Absent
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PathEnd [copy] {
@@ -100,10 +101,11 @@ machine after_static_path(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> PathEnd {
-    transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+    let outcome: PathEnd = match |input|::take_optional_file_qualifier(stream, cursor, generation) {
         |input|::FileQualifierResult::Expected { .. } -> PathEnd::Invalid,
         |input|::FileQualifierResult::Taken { rest,.. } -> after_members(stream, rest, true, |tokens|::COMPACT_MAX_TOKENS)
-    }
+    };
+    outcome
 
     machine after_members(
         stream: @|tokens|::CompactTokenStream,
@@ -114,11 +116,12 @@ machine after_static_path(
         terminates by remaining
     {
         let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-        transition {
+        let outcome: PathEnd = match {
             !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, cursor)) -> PathEnd::Invalid,
             remaining > 0 && |input|::at_path_member(stream, rest) -> after_members(stream, |input|::cursor_advance(stream, rest), false, remaining - 1),
             _ -> PathEnd::Found { rest: rest, single_member: single_member }
-        }
+        };
+        outcome
     }
 }
 
@@ -146,21 +149,21 @@ machine called_member(
 ) -> RequirementHead
     terminates by remaining
 {
-    transition remaining > 0 && |input|::at_path_member(stream, separator) {
+    let outcome: RequirementHead = match remaining > 0 && |input|::at_path_member(stream, separator) {
         false -> RequirementHead::Uninvoked { rest: separator },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, separator);
-            transition |input|::take_identifier(stream, start, generation) {
+            match |input|::take_identifier(stream, start, generation) {
                 |input|::IdentifierResult::Refused { .. } -> RequirementHead::Absent,
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let boundary: |input|::StaticArgumentEnd = match at_expression_arguments(stream, rest) {
                         true -> |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)),
                         false -> |input|::StaticArgumentEnd::Closed { closing: (start.pos as u64), rest: rest }
                     };
-                    transition boundary {
+                    match boundary {
                         |input|::StaticArgumentEnd::Unclosed -> RequirementHead::Absent,
                         |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
-                            transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+                            match |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
                                 true -> RequirementHead::Called {
                                         separator: root,
                                         head_end: head_end,
@@ -175,7 +178,8 @@ machine called_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_parse_static_machine_arguments(
@@ -192,12 +196,13 @@ public machine try_parse_static_machine_arguments(
     let index: u64 = callee.arena_index as u64;
     // A rewind shortens the published prefix without clearing its tail.
     // The default handle requests only the argument list of an invoked call.
-    transition {
+    let outcome: Result = match {
         index > table.count || index > table.nodes.length || (index != 0 && callee.generation != generation) -> Result::Invalid,
         index > 0 && |values|::expr_kind(table, index - 1) == |values|::EXPR_NAME ->
             parse_application(source, stream, separator, generation, pending, table, SelectionPosition::Expression),
         _ -> parse_static_argument_list(source, stream, separator, generation, pending, table, SelectionPosition::Expression, false)
-    }
+    };
+    outcome
 }
 
 // expressions/postfix.rs::SelectionPosition. Type applications open with
@@ -222,7 +227,7 @@ public machine parse_application(
     reaches |vm|::OsPageMemory
 {
     let declaration: bool8 = position in SelectionPosition::Declaration;
-    transition declaration && |input|::cursor_code(stream, separator) != LESS {
+    let outcome: Result = match declaration && |input|::cursor_code(stream, separator) != LESS {
         true -> Result::Uninvoked {
                 application: |values|::StaticSymbolApplication { .. },
                 after: separator,
@@ -231,12 +236,13 @@ public machine parse_application(
         false -> {
             let head: Result = parse_static_argument_list(source, stream, separator, generation, pending, table, position, true);
             let limit: u64 = |values|::EXPRESSION_SLOT_LIMIT;
-            transition declaration {
+            match declaration {
                 true -> head,
                 false -> finish_selection(source, stream, generation, pending, table, Selection { .. }, head, position, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_static_argument_list(
@@ -255,13 +261,13 @@ machine parse_static_argument_list(
         SelectionPosition::Expression -> |input|::cursor_advance(stream, separator),
         _ -> separator
     };
-    transition |input|::after_static_argument_list_with_brace_mode(stream, less, position in SelectionPosition::Expression) {
+    let outcome: Result = match |input|::after_static_argument_list_with_brace_mode(stream, less, position in SelectionPosition::Expression) {
         |input|::StaticArgumentEnd::Unclosed -> Result::Invalid,
         |input|::StaticArgumentEnd::Closed { rest,.. } -> {
             // Only names can carry an application without a call. Check
             // their arguments too, so malformed selections remain errors.
             let invoked: bool8 = position in SelectionPosition::Expression && |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN;
-            transition invoked || allows_selection {
+            match invoked || allows_selection {
                 false -> Result::Invalid,
                 true -> {
                     let first: |input|::ParserCursor = |input|::cursor_advance(stream, less);
@@ -285,7 +291,8 @@ machine parse_static_argument_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // expressions/postfix.rs::parse_name_selection. Immediate and resumed
@@ -305,9 +312,9 @@ machine finish_selection(
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
-    transition result {
+    let outcome: Result = match result {
         Result::Invalid -> {
-            transition selection.path.count != 0 && position in SelectionPosition::Expression {
+            match selection.path.count != 0 && position in SelectionPosition::Expression {
                 true -> Result::InvalidMember { separator: selection.separator },
                 false -> result
             }
@@ -332,14 +339,14 @@ machine finish_selection(
                         |values|::StaticMachineArgument::Name { path: selection.path, application: application }
                     )
             };
-            transition {
+            match {
                 !first && (parent.arena_index == 0 || !attach_member(table, @mutable root, selection.parent, parent)) -> Result::Incomplete,
                 |input|::cursor_code(stream, after) != |input|::PUNCT_COLON_COLON -> Result::Uninvoked { application: root, end: end, after: after },
                 !|input|::at_path_member(stream, after) -> Result::Invalid,
                 remaining == 0 -> Result::Incomplete,
                 _ -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-                    transition |paths|::parse_path_handle_span(source, stream, start, generation, table, |paths|::PathSpelling::LastMember) {
+                    match |paths|::parse_path_handle_span(source, stream, start, generation, table, |paths|::PathSpelling::LastMember) {
                         |paths|::PathResult::Expected { .. } -> Result::Invalid,
                         |paths|::PathResult::Full -> Result::Incomplete,
                         |paths|::PathResult::Parsed { name, members, rest } -> {
@@ -370,7 +377,8 @@ machine finish_selection(
             }
         },
         _ -> result
-    }
+    };
+    outcome
 }
 
 machine attach_member(
@@ -380,14 +388,14 @@ machine attach_member(
     member: |rel|::PageHandle
 ) -> bool8 {
     let index: u64 = parent.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         index == 0 -> {
             root.member = member;
             true
         },
         index > table.static_arguments.length -> false,
         _ -> {
-            transition |values|::expr_static_arguments_get(table, index - 1) {
+            match |values|::expr_static_arguments_get(table, index - 1) {
                 |values|::StaticMachineArgument::Name { path, application } -> {
                     mutable linked: |values|::StaticSymbolApplication = application;
                     linked.member = member;
@@ -397,7 +405,8 @@ machine attach_member(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // A path may be an inline name, the head of a type or part of a value.
@@ -416,7 +425,7 @@ machine application_starts_value(
     after: |input|::ParserCursor,
     generation: u32
 ) -> bool8 {
-    transition |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
+    let outcome: bool8 = match |input|::cursor_code(stream, after) == |input|::PUNCT_LEFT_PAREN {
         true -> true,
         false -> {
             match applied_requirement_member(stream, separator, closing, after, generation) {
@@ -425,7 +434,8 @@ machine application_starts_value(
                 RequirementHead::Absent -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine path_route(
@@ -434,11 +444,11 @@ machine path_route(
     cursor: |input|::ParserCursor,
     generation: u32
 ) -> Route {
-    transition after_static_path(stream, cursor, generation) {
+    let outcome: Route = match after_static_path(stream, cursor, generation) {
         PathEnd::Invalid -> Route::Value,
         PathEnd::Found { rest, single_member } -> {
             let tail: u8 = |input|::cursor_code(stream, rest);
-            transition {
+            match {
                 single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))), "bool") ->
                     Route::Type,
                 tail == GREATER || tail == |input|::PUNCT_COMMA -> Route::Inline,
@@ -453,10 +463,10 @@ machine path_route(
                     }
                 },
                 at_expression_arguments(stream, rest) -> {
-                    transition |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
+                    match |input|::after_static_argument_list(stream, |input|::cursor_advance(stream, rest)) {
                         |input|::StaticArgumentEnd::Closed { closing, rest as after } -> {
                             let after_code: u8 = |input|::cursor_code(stream, after);
-                            transition {
+                            match {
                                 after_code == |input|::PUNCT_LEFT_BRACKET || |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in") ->
                                     Route::Type,
                                 application_starts_value(stream, rest, closing, after, generation) -> Route::Value,
@@ -471,7 +481,8 @@ machine path_route(
                 _ -> Route::Value
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirror postfix.rs::try_parse_static_argument after parse_measured_selection:
@@ -486,23 +497,23 @@ machine selection_tail_route(
 ) -> Route
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: Route = match remaining == 0 {
         true -> Route::Inline,
         false -> {
-            transition |input|::after_static_argument_list(stream, cursor) {
+            match |input|::after_static_argument_list(stream, cursor) {
                 |input|::StaticArgumentEnd::Unclosed -> Route::Inline,
                 |input|::StaticArgumentEnd::Closed { rest as after,.. } -> {
                     let after_code: u8 = |input|::cursor_code(stream, after);
-                    transition {
+                    match {
                         after_code == GREATER || after_code == |input|::PUNCT_COMMA -> Route::Inline,
                         after_code == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
                         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in") -> Route::Type,
                         after_code == |input|::PUNCT_COLON_COLON && |input|::at_path_member(stream, after) -> {
-                            transition after_static_path(stream, |input|::cursor_advance(stream, after), generation) {
+                            match after_static_path(stream, |input|::cursor_advance(stream, after), generation) {
                                 PathEnd::Invalid -> Route::Value,
                                 PathEnd::Found { rest as member_rest,.. } -> {
                                     let member_code: u8 = |input|::cursor_code(stream, member_rest);
-                                    transition {
+                                    match {
                                         member_code == GREATER || member_code == |input|::PUNCT_COMMA -> Route::Inline,
                                         member_code == |input|::PUNCT_LEFT_BRACKET -> Route::Type,
                                         |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (member_rest.pos as u64))), "in") ->
@@ -520,7 +531,8 @@ machine selection_tail_route(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A failed value probe leaves the member name intact. A committed
@@ -580,7 +592,7 @@ machine finish_list(
     arguments: |rel|::PageHandleSpan,
     lifetimes: |rel|::PageHandleSpan
 ) -> Result {
-    transition invoked {
+    let outcome: Result = match invoked {
         true -> Result::Call {
                 items: StaticCallArguments { arguments: arguments, lifetimes: lifetimes },
                 opening: after
@@ -591,7 +603,8 @@ machine finish_list(
                 end: |tokens|::stream_span(stream, (closing.pos as u64)).end as u64,
                 after: after
             }
-    }
+    };
+    outcome
 }
 
 // Each list owns a pending suffix. Children publish first so a call
@@ -630,16 +643,16 @@ public machine pending_create(
 ) -> PendingCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
+    let outcome: PendingCreateOutcome = match |dyn|::allocate::<|values|::StaticMachineArgument>(0u64) {
         |dyn|::CreateOutcome::Failed -> PendingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as items } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|values|::StaticMachineArgument>(move items);
                     PendingCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as ends } -> {
-                    transition |dyn|::allocate::<ArgumentList>(0u64) {
+                    match |dyn|::allocate::<ArgumentList>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move ends);
                             |dyn|::release::<|values|::StaticMachineArgument>(move items);
@@ -659,7 +672,8 @@ public machine pending_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pending_release(
@@ -688,7 +702,7 @@ machine ensure_pending_item_slot(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition slot == 18446744073709551615u64 {
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
             let needed: u64 = slot + 1u64;
@@ -697,7 +711,8 @@ machine ensure_pending_item_slot(
                 needed
             )
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_pending_parent_slot(
@@ -733,11 +748,11 @@ machine copy_arguments_from_buffers(
 {
     let items_view: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(items_buffer);
     let ends_view: @[u32] = |dyn|::as_slice::<u32>(ends_buffer);
-    transition first <= end && index < destination.length && index < out_ends.length && end <= items_view.length && end <= ends_view.length && index < end - first {
+    match first <= end && index < destination.length && index < out_ends.length && end <= items_view.length && end <= ends_view.length && index < end - first {
         false -> {},
         true -> {
             let source_index: u64 = first + index;
-            transition source_index < items_view.length && source_index < ends_view.length {
+            match source_index < items_view.length && source_index < ends_view.length {
                 false -> {},
                 true -> {
                     destination[index] = items_view[source_index];
@@ -746,7 +761,7 @@ machine copy_arguments_from_buffers(
                 }
             }
         }
-    }
+    };
 }
 
 // Only a suspended type operand owns pending rows across this boundary.
@@ -778,10 +793,10 @@ machine run_arguments(
     reaches |vm|::OsPageMemory
     terminates by remaining
 {
-    transition step {
+    let outcome: Result = match step {
         ArgumentStep::Stop { result } -> result,
         _ -> {
-            transition remaining > 0 {
+            match remaining > 0 {
                 false -> Result::Incomplete,
                 true -> {
                     let next: ArgumentStep = match step {
@@ -793,7 +808,8 @@ machine run_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_argument(
@@ -811,18 +827,18 @@ machine read_argument(
     // A selected path member must stay a name. Its own argument list
     // starts a new scope and can suspend for a type or value as usual.
     let can_suspend: bool8 = list.owner_count == 0;
-    transition {
+    let outcome: ArgumentStep = match {
         head == APOSTROPHE -> read_lifetime(stream, cursor, generation, table, pending, list),
         head >= |tokens|::INT_BASE && head < |tokens|::FLOAT_BASE -> {
             // expressions/postfix.rs::try_parse_static_argument. Only a standalone
             // integer is decoded here. The expression parser owns a larger value.
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
             let tail: u8 = |input|::cursor_code(stream, rest);
-            transition can_suspend && tail != GREATER && tail != |input|::PUNCT_COMMA {
+            match can_suspend && tail != GREATER && tail != |input|::PUNCT_COMMA {
                 true -> suspend_operand(list, cursor, Route::Value),
                 false -> {
                     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
-                    transition |literals|::parse_integer_literal(source, span, |tokens|::decode_integer_literal_kind(head), rest) {
+                    match |literals|::parse_integer_literal(source, span, |tokens|::decode_integer_literal_kind(head), rest) {
                         |literals|::IntegerResult::Taken { value, digits,.. } -> {
                             let item: |values|::StaticMachineArgument = |values|::StaticMachineArgument::ConstLiteral { value: value, digits: digits };
                             store_argument(stream, generation, table, pending, Taken::Value { item: item, rest: rest }, list)
@@ -833,7 +849,7 @@ machine read_argument(
             }
         },
         head == |input|::PUNCT_LEFT_BRACKET || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_AT -> {
-            transition can_suspend {
+            match can_suspend {
                 true -> suspend_operand(list, cursor, Route::Type),
                 false -> ArgumentStep::Stop { result: Result::Incomplete }
             }
@@ -846,7 +862,7 @@ machine read_argument(
                 true -> path_route(source, stream, cursor, generation),
                 false -> Route::Inline
             };
-            transition route {
+            match route {
                 Route::Inline -> {
                     let taken: Taken = take_path_argument(source, stream, cursor, generation, table);
                     store_argument(stream, generation, table, pending, taken, list)
@@ -854,7 +870,8 @@ machine read_argument(
                 _ -> suspend_operand(list, cursor, route)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine suspend_operand(
@@ -887,12 +904,12 @@ machine read_lifetime(
     reaches |vm|::OsPageMemory
 {
     let slot: u32 = table.lifetime_count;
-    transition {
+    let outcome: ArgumentStep = match {
         pending.count != list.first -> ArgumentStep::Stop { result: Result::Invalid },
         slot >= 4294967295u32 || !|page_growth|::ensure_slot::<|ids|::Identifier>(@mutable table.lifetimes, slot) ->
             ArgumentStep::Stop { result: Result::Incomplete },
         _ -> {
-            transition |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
+            match |input|::take_identifier(stream, |input|::cursor_advance(stream, cursor), generation) {
                 |input|::IdentifierResult::Refused { .. } -> ArgumentStep::Stop { result: Result::Invalid },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let comma: bool8 = |input|::cursor_code(stream, rest) == |input|::PUNCT_COMMA;
@@ -904,7 +921,7 @@ machine read_lifetime(
                     table.lifetime_count = slot + 1u32;
                     mutable current: ArgumentList = list;
                     current.lifetime_end = table.lifetime_count;
-                    transition {
+                    match {
                         |input|::cursor_code(stream, next) == GREATER ->
                             finish_arguments(stream, next, generation, pending, current, |rel|::PageHandleSpan { .. }),
                         comma -> ArgumentStep::Read { cursor: next, list: current },
@@ -913,7 +930,8 @@ machine read_lifetime(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine store_argument(
@@ -927,7 +945,7 @@ machine store_argument(
     reaches |vm|::OsPageMemory
 {
     let slot: u64 = pending.count;
-    transition taken {
+    let outcome: ArgumentStep = match taken {
         Taken::Invalid -> ArgumentStep::Stop { result: Result::Invalid },
         Taken::Incomplete -> ArgumentStep::Stop { result: Result::Incomplete },
         Taken::Value { item, rest } -> {
@@ -938,11 +956,11 @@ machine store_argument(
                 true -> |input|::cursor_advance(stream, rest),
                 false -> rest
             };
-            transition {
+            match {
                 list.owner_count == 0 && |input|::cursor_code(stream, next) == GREATER -> close_arguments(stream, next, generation, table, pending, list, item),
                 !ensure_pending_item_slot(pending, slot) -> ArgumentStep::Stop { result: Result::Incomplete },
                 _ -> {
-                    transition slot < |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && slot < |dyn|::len::<u32>(@pending.ends) {
+                    match slot < |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && slot < |dyn|::len::<u32>(@pending.ends) {
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
                             let items_slot: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
@@ -959,7 +977,8 @@ machine store_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Members after an application belong to that argument, never to its
@@ -974,18 +993,19 @@ machine link_members(
     terminates by count
 {
     let items: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable pending.items);
-    transition {
+    let outcome: bool8 = match {
         owner_count == 0 || count == owner_count -> true,
         count < 2 || count > items.length -> false,
         _ -> {
-            transition items[count - 2] {
+            let previous: |values|::StaticMachineArgument = items[count - 2];
+            match previous {
                 |values|::StaticMachineArgument::Name { path, application } -> {
                     let member: |rel|::PageHandle = |values|::insert_static_argument(table, generation, items[count - 1]);
                     mutable linked: |values|::StaticSymbolApplication = application;
                     linked.member = member;
                     items[count - 2] = |values|::StaticMachineArgument::Name { path: path, application: linked };
                     pending.count = count - 1;
-                    transition member.arena_index == 0 {
+                    match member.arena_index == 0 {
                         true -> false,
                         false -> link_members(pending, table, generation, owner_count, count - 1)
                     }
@@ -993,7 +1013,8 @@ machine link_members(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // In argument position both Name<T> and Name::<T> apply the name.
@@ -1011,16 +1032,16 @@ machine extend_argument(
     let depth: u64 = pending.depth;
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let current_items: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items);
-    transition {
+    let outcome: ArgumentStep = match {
         count <= list.first || count > current_items.length -> ArgumentStep::Stop { result: Result::Invalid },
         _ -> {
-            transition current_items[count - 1] {
+            match current_items[count - 1] {
                 |values|::StaticMachineArgument::Name { application,.. } -> {
                     let applied: bool8 = |values|::has_application(application);
                     let head: u8 = |input|::cursor_code(stream, after);
-                    transition {
+                    match {
                         |input|::at_path_member(stream, cursor) -> {
-                            transition applied && (|tokens|::compact_is_identifier_for_parser(head) || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE) {
+                            match applied && (|tokens|::compact_is_identifier_for_parser(head) || head == |tokens|::PUNCT_BASE + |punct|::PUNCT_PIPE) {
                                 false -> ArgumentStep::Stop { result: Result::Invalid },
                                 true -> {
                                     mutable chain: ArgumentList = list;
@@ -1062,7 +1083,8 @@ machine extend_argument(
                 _ -> ArgumentStep::Stop { result: Result::Invalid }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine argument_suffix(
@@ -1077,7 +1099,7 @@ machine argument_suffix(
 {
     let count: u64 = pending.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: ArgumentStep = match {
         code == LESS || code == |input|::PUNCT_COLON_COLON -> extend_argument(stream, cursor, pending, list, table.lifetime_count),
         code == |input|::PUNCT_LEFT_PAREN -> ArgumentStep::Stop { result: Result::Incomplete },
         !link_members(pending, table, generation, list.owner_count, count) -> ArgumentStep::Stop { result: Result::Incomplete },
@@ -1086,12 +1108,12 @@ machine argument_suffix(
                 true -> |input|::cursor_advance(stream, cursor),
                 false -> cursor
             };
-            transition {
+            match {
                 |input|::cursor_code(stream, closing) == GREATER -> {
                     // Linking an application leaves its root on the stack.
                     let end: u64 = pending.count;
                     let items: @[|values|::StaticMachineArgument] = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items);
-                    transition end > list.first && end <= items.length {
+                    match end > list.first && end <= items.length {
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
                             let last: |values|::StaticMachineArgument = items[end - 1];
@@ -1116,7 +1138,8 @@ machine argument_suffix(
                 _ -> ArgumentStep::Stop { result: Result::Invalid }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publish a static argument only after both its value and delimiter fit.
@@ -1148,21 +1171,21 @@ machine close_arguments(
     let first: u64 = list.first;
     let end: u64 = pending.count;
     let base: u64 = table.static_count as u64;
-    transition first <= end && end <= |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && end <= |dyn|::len::<u32>(@pending.ends) {
+    let outcome: ArgumentStep = match first <= end && end <= |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) && end <= |dyn|::len::<u32>(@pending.ends) {
         false -> ArgumentStep::Stop { result: Result::Incomplete },
         true -> {
             let count: u64 = end - first;
-            transition base < |values|::EXPRESSION_SLOT_LIMIT {
+            match base < |values|::EXPRESSION_SLOT_LIMIT {
                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                 true -> {
-                    transition count <= 18446744073709551615u64 - base && count < |values|::EXPRESSION_SLOT_LIMIT - base {
+                    match count <= 18446744073709551615u64 - base && count < |values|::EXPRESSION_SLOT_LIMIT - base {
                         false -> ArgumentStep::Stop { result: Result::Incomplete },
                         true -> {
                             let last_slot: u64 = base + count;
                             let reserved: bool8 = last_slot < 4294967294u64 && ensure_static_slot(table, last_slot as u32);
                             let arguments_view: @mutable [|values|::StaticMachineArgument] = |dyn|::as_mut_slice::<|values|::StaticMachineArgument>(@mutable table.static_arguments);
                             let ends_view: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable table.static_argument_ends);
-                            transition reserved && base <= last_slot && last_slot < arguments_view.length && last_slot < ends_view.length && last_slot < 4294967295u64 {
+                            match reserved && base <= last_slot && last_slot < arguments_view.length && last_slot < ends_view.length && last_slot < 4294967295u64 {
                                 false -> ArgumentStep::Stop { result: Result::Incomplete },
                                 true -> {
                                     match first < end {
@@ -1191,7 +1214,8 @@ machine close_arguments(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A nested application attaches to the same pending owner whether its
@@ -1208,13 +1232,13 @@ machine finish_arguments(
     let depth: u64 = pending.depth;
     let lifetimes: |rel|::PageHandleSpan = span(list.lifetime_base, list.lifetime_end, generation);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, closing);
-    transition {
+    let outcome: ArgumentStep = match {
         depth == list.root_depth -> ArgumentStep::Stop {
                 result: finish_list(stream, closing, after, list.site in ListSite::Call, arguments, lifetimes)
             },
         depth > 0 && depth <= |dyn|::len::<ArgumentList>(@pending.parents) && first > 0 && first <= |dyn|::len::<|values|::StaticMachineArgument>(@pending.items) -> {
             let prev_item: |values|::StaticMachineArgument = |dyn|::as_slice::<|values|::StaticMachineArgument>(@pending.items)[first - 1];
-            transition prev_item {
+            match prev_item {
                 |values|::StaticMachineArgument::Name { path,.. } -> {
                     let application: |values|::StaticSymbolApplication = |values|::StaticSymbolApplication {
                         arguments: arguments,
@@ -1231,7 +1255,8 @@ machine finish_arguments(
             }
         },
         _ -> ArgumentStep::Stop { result: Result::Incomplete }
-    }
+    };
+    outcome
 }
 
 machine span(
@@ -1261,11 +1286,11 @@ machine take_path_argument(
     generation: u32,
     table: @mutable |values|::ExpressionTable
 ) -> Taken {
-    transition |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::StaticArgument) {
+    let outcome: Taken = match |paths|::parse_path_handle_span(source, stream, cursor, generation, table, |paths|::PathSpelling::StaticArgument) {
         |paths|::PathResult::Expected { .. } -> Taken::Invalid,
         |paths|::PathResult::Full -> Taken::Incomplete,
         |paths|::PathResult::Parsed { name, members, rest } -> {
-            transition members.start.arena_index == 0 {
+            match members.start.arena_index == 0 {
                 false -> Taken::Value {
                         item: |values|::StaticMachineArgument::Name { path: members, .. },
                         rest: rest
@@ -1273,7 +1298,8 @@ machine take_path_argument(
                 true -> projection(stream, rest, generation, name)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine projection(
@@ -1282,12 +1308,13 @@ machine projection(
     generation: u32,
     term: |ids|::Identifier
 ) -> Taken {
-    transition |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
+    let outcome: Taken = match |input|::take_identifier(stream, |input|::cursor_advance(stream, dot), generation) {
         |input|::IdentifierResult::Refused { .. } -> Taken::Invalid,
         |input|::IdentifierResult::Taken { member, rest } ->
             Taken::Value {
                 item: |values|::StaticMachineArgument::EvidenceProjection { term: term, member: member },
                 rest: rest
             }
-    }
+    };
+    outcome
 }

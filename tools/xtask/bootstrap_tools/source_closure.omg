@@ -57,7 +57,7 @@ machine classify_header(
     line: @[u8]
 ) -> HeaderKind
     reaches none {
-    transition |bytes|::slice_equal(line, "GammaSourceClosureV2") {
+    let outcome: HeaderKind = match |bytes|::slice_equal(line, "GammaSourceClosureV2") {
         true -> HeaderKind::Gamma,
         false ->
             match |bytes|::slice_equal(line, "DeltaSourceClosureV2") {
@@ -68,7 +68,8 @@ machine classify_header(
                         false -> HeaderKind::Invalid
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_allowed_source_byte(
@@ -92,14 +93,15 @@ public machine find_forbidden_byte(
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: |bytes|::FindOutcome = match remaining > 0 {
             false -> |bytes|::FindOutcome::NotFound,
             true ->
                 match is_allowed_source_byte(bytes[index]) {
                     false -> |bytes|::FindOutcome::Found { index: index },
                     true -> scan(bytes, index + 1, remaining - 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -117,14 +119,15 @@ public machine all_ascii_bytes(
         requires remaining <= bytes.length && index == bytes.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match bytes[index] <= 127 {
                     false -> false,
                     true -> scan(bytes, index + 1, remaining - 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +142,7 @@ public machine is_canonical_decimal(
     text: @[u8]
 ) -> bool8
     reaches none {
-    transition text.length == 0 {
+    let outcome: bool8 = match text.length == 0 {
         true -> false,
         false ->
             match text[0] == 48 {
@@ -150,7 +153,8 @@ public machine is_canonical_decimal(
                         true -> check_digits(text, 1, text.length - 1)
                     }
             }
-    }
+    };
+    outcome
 
     machine check_digits(
         text: @[u8],
@@ -160,14 +164,15 @@ public machine is_canonical_decimal(
         requires remaining <= text.length && index == text.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match |bytes|::is_ascii_digit(text[index]) {
                     true -> check_digits(text, index + 1, remaining - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -201,14 +206,15 @@ machine next_line(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length {
+        let outcome: u64 = match position < text.length {
             false -> position,
             true ->
                 match text[position] == 10 || text[position] == 13 {
                     true -> position,
                     false -> find_eol(text, position + 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -218,20 +224,21 @@ machine path_extension<'a>(
     reaches none {
     let span_bounds_1: |bytes|::ByteSpan = |bytes|::path_file_name_span(path);
     let name: @'a [u8] = @path[span_bounds_1.start..span_bounds_1.end];
-    transition |bytes|::rfind_byte(name, 46) {
+    let outcome: @'a [u8] = match |bytes|::rfind_byte(name, 46) {
         |bytes|::FindOutcome::NotFound -> @name[0..0],
         |bytes|::FindOutcome::Found { index } -> {
-            transition name.length > 0 && index > 0 && index < name.length - 1 {
+            match name.length > 0 && index > 0 && index < name.length - 1 {
                 false -> @name[0..0],
                 true -> {
-                    transition index <= name.length {
+                    match index <= name.length {
                         true -> @name[index..name.length],
                         false -> @name[0..0]
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_source_inventory_suffix(
@@ -246,14 +253,15 @@ public machine is_canonical_posix_member_path(
     spelling: @[u8]
 ) -> bool8
     reaches none {
-    transition spelling.length == 0 {
+    let outcome: bool8 = match spelling.length == 0 {
         true -> false,
         false ->
             match spelling[0] == 47 || spelling[spelling.length - 1] == 47 {
                 true -> false,
                 false -> scan_segments(spelling, 0, spelling.length)
             }
-    }
+    };
+    outcome
 
     machine scan_segments(
         spelling: @[u8],
@@ -263,7 +271,7 @@ public machine is_canonical_posix_member_path(
         requires start <= limit && limit == spelling.length
         reaches none
         terminates by limit - start {
-        transition start < limit {
+        let outcome: bool8 = match start < limit {
             false -> true,
             true -> {
                 let slash_pos: u64 = match |bytes|::find_byte_from(spelling, 47, start) {
@@ -289,7 +297,8 @@ public machine is_canonical_posix_member_path(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine valid_chars(
@@ -300,7 +309,7 @@ public machine is_canonical_posix_member_path(
         requires remaining <= segment.length && index == segment.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true -> {
                 let byte: u8 = segment[index];
@@ -309,7 +318,8 @@ public machine is_canonical_posix_member_path(
                     false -> valid_chars(segment, index + 1, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -337,7 +347,7 @@ machine ensure_regular_file(
 ) -> bool8
     blocks?
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> {
             refuse_write_with(label, " is not a regular file");
             false
@@ -357,7 +367,8 @@ machine ensure_regular_file(
                     false
                 }
             }
-    }
+    };
+    outcome
 }
 
 data MemberPassOutcome {
@@ -411,7 +422,7 @@ machine verify_member_path_no_symlinks(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition is_canonical_posix_member_path(spelling) {
+    let outcome: bool8 = match is_canonical_posix_member_path(spelling) {
         false -> {
             refuse_write_with("noncanonical member path: ", spelling);
             false
@@ -434,7 +445,8 @@ machine verify_member_path_no_symlinks(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine walk_components(
         root_dir: @[u8],
@@ -448,7 +460,7 @@ machine verify_member_path_no_symlinks(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition segment_start == 0 {
+        let outcome: bool8 = match segment_start == 0 {
             false -> blocks? walk_from_prefix(root_dir, spelling, segment_start, is_win, move candidate_buffer),
             true ->
                 match |bytes|::buffer_append_bytes(move candidate_buffer, root_dir) {
@@ -459,7 +471,8 @@ machine verify_member_path_no_symlinks(
                     |bytes|::BufferAppendOutcome::Ok { buffer as prefix_buffer } ->
                         blocks? walk_from_prefix(root_dir, spelling, segment_start, is_win, move prefix_buffer)
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_from_prefix(
@@ -474,7 +487,7 @@ machine verify_member_path_no_symlinks(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition segment_start < spelling.length {
+        let outcome: bool8 = match segment_start < spelling.length {
             false -> {
                 let final_path: @[u8] = |bytes|::buffer_slice(@prefix_buffer);
                 let is_reg: bool8 = blocks? path_is_symlink_regular_file(final_path);
@@ -520,7 +533,8 @@ machine verify_member_path_no_symlinks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_part_and_check(
@@ -536,7 +550,7 @@ machine verify_member_path_no_symlinks(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move prefix_buffer, part) {
+        let outcome: bool8 = match |bytes|::buffer_append_bytes(move prefix_buffer, part) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                 |bytes|::buffer_release(move failed);
                 false
@@ -558,7 +572,8 @@ machine verify_member_path_no_symlinks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine path_is_symlink_regular_file(
@@ -566,7 +581,7 @@ machine verify_member_path_no_symlinks(
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::symlink_metadata(path as + |fs_paths|::Path) {
@@ -577,7 +592,8 @@ machine verify_member_path_no_symlinks(
                         },
                     |filesystem|::MetadataResult::Error { kind as _ } -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine check_no_symlink_at_path(
@@ -586,7 +602,7 @@ machine verify_member_path_no_symlinks(
     ) -> bool8
         blocks?
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(cur_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(cur_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::symlink_metadata(cur_path as + |fs_paths|::Path) {
@@ -628,7 +644,8 @@ machine verify_member_path_no_symlinks(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -642,7 +659,7 @@ machine collect_and_check_inventory(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |slist|::list_allocate() {
+    let outcome: bool8 = match |slist|::list_allocate() {
         |slist|::StringListCreateOutcome::Failed -> {
             |slist|::list_release(move members);
             refuse_write("source inventory allocation failed");
@@ -693,7 +710,8 @@ machine collect_and_check_inventory(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine walk_dirs(
         root_dir: @[u8],
@@ -706,7 +724,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition dir_stack.count > 0 {
+        let outcome: WalkOutcome = match dir_stack.count > 0 {
             false -> WalkOutcome {
                     ok: true,
                     inventory: move inventory,
@@ -777,7 +795,8 @@ machine collect_and_check_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_built_dir(
@@ -818,7 +837,7 @@ machine collect_and_check_inventory(
             inventory as next_inv,
             dir_stack as next_stack
         } = move walked;
-        match scan_ok {
+        transition scan_ok {
             false -> WalkOutcome {
                     ok: false,
                     inventory: move next_inv,
@@ -833,10 +852,11 @@ machine collect_and_check_inventory(
     ) -> |filesystem|::OpenDirResult
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(full_dir) {
+        let outcome: |filesystem|::OpenDirResult = match |byte_obs|::no_nul(full_dir) {
             false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> blocks? |filesystem|::Filesystem::open_dir(full_dir as + |fs_paths|::Path)
-        }
+        };
+        outcome
     }
 
     machine scan_dir_entries(
@@ -852,7 +872,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+        let outcome: WalkOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
             |filesystem|::DirEntryResult::End -> WalkOutcome {
                     ok: true,
                     inventory: move inventory,
@@ -889,7 +909,8 @@ machine collect_and_check_inventory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify_and_record(
@@ -904,7 +925,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
                     ok: false,
                     inventory: move inventory,
@@ -927,7 +948,8 @@ machine collect_and_check_inventory(
                         entry_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_entry_metadata(
@@ -941,7 +963,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(full_entry) {
+        let outcome: WalkOutcome = match |byte_obs|::no_nul(full_entry) {
             false -> WalkOutcome {
                     ok: false,
                     inventory: move inventory,
@@ -1003,7 +1025,8 @@ machine collect_and_check_inventory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine record_subdir(
@@ -1015,7 +1038,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
                     ok: false,
                     inventory: move inventory,
@@ -1038,7 +1061,8 @@ machine collect_and_check_inventory(
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_rel } -> push_subdir_rel(move inventory, move dir_stack, move next_rel)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_subdir_rel(
@@ -1052,7 +1076,7 @@ machine collect_and_check_inventory(
         let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
         let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move dir_stack, rel_slice);
         |bytes|::buffer_release(move next_rel);
-        transition pushed {
+        let outcome: WalkOutcome = match pushed {
             |slist|::StringListAppendOutcome::Ok { list as next_stack } -> WalkOutcome {
                     ok: true,
                     inventory: move inventory,
@@ -1066,7 +1090,8 @@ machine collect_and_check_inventory(
                     dir_stack: move failed_stack
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_inventory_file(
@@ -1078,7 +1103,7 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: WalkOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> WalkOutcome {
                     ok: false,
                     inventory: move inventory,
@@ -1101,7 +1126,8 @@ machine collect_and_check_inventory(
                     |bytes|::BufferAppendOutcome::Ok { buffer as next_rel } -> push_inv_rel(move inventory, move dir_stack, move next_rel)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_inv_rel(
@@ -1115,7 +1141,7 @@ machine collect_and_check_inventory(
         let rel_slice: @[u8] = |bytes|::buffer_slice(@next_rel);
         let pushed: |slist|::StringListAppendOutcome = |slist|::list_push(move inventory, rel_slice);
         |bytes|::buffer_release(move next_rel);
-        transition pushed {
+        let outcome: WalkOutcome = match pushed {
             |slist|::StringListAppendOutcome::Ok { list as next_inv } -> WalkOutcome {
                     ok: true,
                     inventory: move next_inv,
@@ -1129,7 +1155,8 @@ machine collect_and_check_inventory(
                     dir_stack: move dir_stack
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compare_sorted_inventories(
@@ -1145,7 +1172,7 @@ machine collect_and_check_inventory(
         let inv_text_len: u64 = |bytes|::min_u64(inventory.text.length, raw_inv_text.length);
         let raw_mem_text: @[u8] = |pages|::as_slice::<u8>(@members.text.run);
         let mem_text_len: u64 = |bytes|::min_u64(members.text.length, raw_mem_text.length);
-        match |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as diff_buffer } -> {
                 let total_rem: u64 = inv_count +| mem_count;
@@ -1184,7 +1211,8 @@ machine collect_and_check_inventory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine diff_step(
@@ -1207,7 +1235,7 @@ machine collect_and_check_inventory(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition inventory_index < inv_count || member_index < mem_count {
+        let outcome: |bytes|::BufferAppendOutcome = match inventory_index < inv_count || member_index < mem_count {
             false -> |bytes|::BufferAppendOutcome::Ok { buffer: move diff_buffer },
             true ->
                 match inventory_index < inv_count && member_index < mem_count && remaining >= 2 {
@@ -1335,7 +1363,8 @@ machine collect_and_check_inventory(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_quoted_item(
@@ -1346,14 +1375,15 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition first_item {
+        let outcome: |bytes|::BufferAppendOutcome = match first_item {
             true -> append_quoted_body(move buffer, item),
             false ->
                 match |bytes|::buffer_append_bytes(move buffer, ", ") {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as opened } -> append_quoted_body(move opened, item)
                 }
-        }
+        };
+        outcome
     }
 
     machine append_quoted_body(
@@ -1363,14 +1393,15 @@ machine collect_and_check_inventory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_byte(move buffer, 39) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_byte(move buffer, 39) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as quoted } ->
                 match |bytes|::buffer_append_bytes(move quoted, item) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as filled } -> |bytes|::buffer_append_byte(move filled, 39)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1391,7 +1422,7 @@ public machine materialize_manifest(
     reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     mutable cleared_out: |bytes|::DynamicBytes = move packed_out;
     |bytes|::buffer_clear(@mutable cleared_out);
-    transition all_ascii_bytes(manifest_bytes) {
+    let outcome: ClosureVerifyOutcome = match all_ascii_bytes(manifest_bytes) {
         false -> {
             refuse_write("manifest is not ASCII");
             ClosureVerifyOutcome::Error { packed: move cleared_out }
@@ -1422,7 +1453,8 @@ public machine materialize_manifest(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine materialize_with_header(
         manifest_path: @[u8],
@@ -1447,7 +1479,7 @@ public machine materialize_manifest(
                 }
         };
         let second_line: @[u8] = @manifest_bytes[second_split.line_start..second_split.line_end];
-        transition has_second_line && |bytes|::starts_with(second_line, "# packed ") && second_line.length >= 9 {
+        let outcome: ClosureVerifyOutcome = match has_second_line && |bytes|::starts_with(second_line, "# packed ") && second_line.length >= 9 {
             false -> {
                 refuse_write("missing or malformed packed identity");
                 ClosureVerifyOutcome::Error { packed: move packed_out }
@@ -1492,7 +1524,8 @@ public machine materialize_manifest(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_and_pack(
@@ -1509,7 +1542,7 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition members_offset >= manifest_bytes.length {
+        let outcome: ClosureVerifyOutcome = match members_offset >= manifest_bytes.length {
             true -> {
                 refuse_write("manifest has no members");
                 ClosureVerifyOutcome::Error { packed: move packed_out }
@@ -1539,7 +1572,8 @@ public machine materialize_manifest(
                         )
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine process_members_and_verify(
@@ -1572,7 +1606,7 @@ public machine materialize_manifest(
             header_kind
         );
         let MemberPassOutcome { verify as packed_res, members as filled_members } = move member_pass;
-        transition packed_res {
+        let outcome: ClosureVerifyOutcome = match packed_res {
             ClosureVerifyOutcome::Error { packed as err_buffer } -> {
                 |slist|::list_release(move filled_members);
                 ClosureVerifyOutcome::Error { packed: move err_buffer }
@@ -1608,7 +1642,8 @@ public machine materialize_manifest(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine member_loop(
@@ -1628,7 +1663,7 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition offset < manifest_bytes.length {
+        let outcome: MemberPassOutcome = match offset < manifest_bytes.length {
             false -> MemberPassOutcome {
                     verify: ClosureVerifyOutcome::Ok { packed: move packed_out, suffix_kind: header_kind },
                     members: move members
@@ -1691,7 +1726,8 @@ public machine materialize_manifest(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_member_fields<'a>(
@@ -1699,7 +1735,7 @@ public machine materialize_manifest(
         line_number: u64
     ) -> MemberFieldsOutcome<'a>
         reaches |proc_auth|::StandardError {
-        transition line.length >= 7 && |bytes|::starts_with(line, "member ") {
+        let outcome: MemberFieldsOutcome<'a> = match line.length >= 7 && |bytes|::starts_with(line, "member ") {
             false -> fail_malformed(line_number),
             true ->
                 match |bytes|::find_byte_from(line, 32, 7) {
@@ -1718,7 +1754,8 @@ public machine materialize_manifest(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine fail_malformed(
             line_number: u64
@@ -1741,7 +1778,7 @@ public machine materialize_manifest(
         mutable digits: [u8; 24];
         let count: u64 = |bytes|::format_u64(line_number, @mutable digits[..]);
         let line_str: @[u8] = @digits[0..count];
-        transition is_canonical_decimal(length_text) {
+        let outcome: bool8 = match is_canonical_decimal(length_text) {
             false -> {
                 refuse_write_with("noncanonical member length at line ", line_str);
                 false
@@ -1754,7 +1791,8 @@ public machine materialize_manifest(
                     },
                     false -> true
                 }
-        }
+        };
+        outcome
     }
 
     machine load_and_verify_member(
@@ -1769,7 +1807,7 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move packed_out },
             |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                 match |bytes|::path_join_to_buffer(move path_storage, manifest_dir, spelling, is_win) {
@@ -1814,7 +1852,8 @@ public machine materialize_manifest(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_and_append(
@@ -1826,7 +1865,7 @@ public machine materialize_manifest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-        transition find_forbidden_byte(source_bytes) {
+        let outcome: |bytes|::BufferAppendOutcome = match find_forbidden_byte(source_bytes) {
             |bytes|::FindOutcome::Found { index as offset } -> {
                 mutable off_digits: [u8; 24];
                 let off_count: u64 = |bytes|::format_u64(offset, @mutable off_digits[..]);
@@ -1852,7 +1891,8 @@ public machine materialize_manifest(
                     true -> |bytes|::buffer_append_bytes(move packed_out, source_bytes)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1869,7 +1909,7 @@ public machine run_cli(
         true -> arguments.count - arg_start,
         false -> 0u64
     };
-    transition sub_count {
+    let outcome: i32 = match sub_count {
         2 -> {
             let slist_full_text_4: @[u8] = |bytes|::buffer_slice(@arguments.text);
             let slist_item_span_4: |slist|::StringSpanRange = |slist|::list_span(arguments, arg_start, slist_full_text_4.length);
@@ -1900,7 +1940,8 @@ public machine run_cli(
             }
         },
         _ -> print_usage()
-    }
+    };
+    outcome
 
     machine print_usage(
     ) -> i32
@@ -1920,7 +1961,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition blocks? ensure_regular_file(manifest_path, "manifest") {
+        let outcome: i32 = match blocks? ensure_regular_file(manifest_path, "manifest") {
             false -> 1,
             true ->
                 match |bytes|::buffer_allocate(65536) {
@@ -1950,7 +1991,8 @@ public machine run_cli(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine maybe_prepend_and_write(
@@ -1965,7 +2007,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_prefix {
+        let outcome: i32 = match has_prefix {
             false -> blocks? write_output_atomic(output_path, move body_buffer),
             true -> {
                 let expected_suffix: @[u8] = header_suffix(suffix_kind);
@@ -2047,7 +2089,8 @@ public machine run_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_output_atomic(

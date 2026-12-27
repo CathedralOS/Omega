@@ -71,7 +71,7 @@ public machine bytes_cmp_bounded(
     bytes: @[u8],
     b_len: u64
 ) -> i8 {
-    match a_len > left_slice.length || b_len > bytes.length {
+    transition a_len > left_slice.length || b_len > bytes.length {
         true -> BYTES_CMP_INVALID,
         _ -> scan(left_slice, bytes, a_len, b_len, 0u64)
     }
@@ -84,8 +84,9 @@ public machine bytes_cmp_bounded(
         index: u64
     ) -> i8
         requires al <= left_slice.length && bl <= bytes.length && index <= al && index <= bl
-        terminates by al - index {
-        transition index < al && index < bl {
+        terminates by al - index
+    {
+        let outcome: i8 = match index < al && index < bl {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -104,7 +105,8 @@ public machine bytes_cmp_bounded(
                             _ -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -144,15 +146,17 @@ machine rows_valid(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         true ->
             match row_valid(text_pool, @rows[index]) {
                 true -> rows_valid(text_pool, rows, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine checked_context_eq(
@@ -160,7 +164,7 @@ public machine checked_context_eq(
     left: @CheckedContextSummary,
     right: @CheckedContextSummary
 ) -> bool8 {
-    match left.present != right.present {
+    let outcome: bool8 = match left.present != right.present {
         true -> false,
         _ ->
             match !left.present {
@@ -182,7 +186,8 @@ public machine checked_context_eq(
                         right.build_profile_len
                     ) == 0i8)
             }
-    }
+    };
+    outcome
 }
 
 public machine acceptance_row_key_cmp(
@@ -190,14 +195,15 @@ public machine acceptance_row_key_cmp(
     left: @AcceptanceRowRecord,
     right: @AcceptanceRowRecord
 ) -> i8 {
-    match left.kind_tag < right.kind_tag {
+    let outcome: i8 = match left.kind_tag < right.kind_tag {
         true -> -1i8,
         _ ->
             match left.kind_tag > right.kind_tag {
                 true -> 1i8,
                 false -> text_compare(text_pool, left.key_start, left.key_len, text_pool, right.key_start, right.key_len)
             }
-    }
+    };
+    outcome
 }
 
 public machine acceptance_row_eq(
@@ -224,7 +230,8 @@ const MAX_ROW_CHARGE: u64 = 9223372036854775807u64;
 machine row_byte_charge(
     row: @AcceptanceRowRecord
 ) -> u64
-    ensures result <= MAX_ROW_CHARGE {
+    ensures result <= MAX_ROW_CHARGE
+{
     transition row.key_len <= MAX_ROW_CHARGE && row.canonical_bytes_len <= MAX_ROW_CHARGE - row.key_len && row.canonical_text_len <= MAX_ROW_CHARGE - (row.key_len + row.canonical_bytes_len) {
         true -> row.key_len + row.canonical_bytes_len + row.canonical_text_len,
         false -> MAX_ROW_CHARGE
@@ -258,11 +265,12 @@ public machine append_rows(
     out_offset: u64
 ) -> MergeRowsResult
     requires out_offset <= out.length
-    ensures result.written <= out.length {
+    ensures result.written <= out.length
+{
     let inputs_ok: bool8 = context_valid(text_pool, @baseline_context) && context_valid(text_pool, @candidate_context) && rows_valid(text_pool, baseline, 0u64)
         && rows_valid(text_pool, candidate, 0u64);
     let occurrence_changed: bool8 = !checked_context_eq(text_pool, @baseline_context, @candidate_context);
-    match !inputs_ok {
+    let outcome: MergeRowsResult = match !inputs_ok {
         true -> MergeRowsResult { status: |lim|::CMP_ERR_INVALID_INPUT, written: 0u64 },
         _ ->
             match baseline.length <= |lim|::U64_MAX - candidate.length {
@@ -302,7 +310,8 @@ public machine append_rows(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine count_walk(
         text_pool: @[u8],
@@ -316,8 +325,9 @@ public machine append_rows(
     ) -> CountCharge
         requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires li <= baseline.length && ri <= candidate.length
-        terminates by baseline.length - li + candidate.length - ri {
-        transition li < baseline.length || ri < candidate.length {
+        terminates by baseline.length - li + candidate.length - ri
+    {
+        let outcome: CountCharge = match li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {
                     true -> {
@@ -402,7 +412,8 @@ public machine append_rows(
                         }
                 },
             _ -> CountCharge { status: |lim|::CMP_OK, count: count, bytes: bytes }
-        }
+        };
+        outcome
     }
 
     machine emit_walk(
@@ -421,8 +432,9 @@ public machine append_rows(
         requires baseline.length <= |lim|::U64_MAX - candidate.length
         requires written <= destination.length && li <= baseline.length && ri <= candidate.length
         ensures result <= destination.length
-        terminates by baseline.length - li + candidate.length - ri {
-        transition li < baseline.length || ri < candidate.length {
+        terminates by baseline.length - li + candidate.length - ri
+    {
+        let outcome: u64 = match li < baseline.length || ri < candidate.length {
             true ->
                 match li < baseline.length && ri < candidate.length {
                     true -> {
@@ -641,6 +653,7 @@ public machine append_rows(
                         }
                 },
             _ -> written
-        }
+        };
+        outcome
     }
 }

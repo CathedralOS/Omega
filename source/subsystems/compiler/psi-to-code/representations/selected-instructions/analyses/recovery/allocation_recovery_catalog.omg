@@ -31,7 +31,7 @@ public machine select_allocation_recovery_entry(
     selections: @[u16],
     sel_len: u64
 ) -> CatalogLookupResult {
-    transition (phase != PHASE_ALLOCATION_RECOVERY) {
+    let outcome: CatalogLookupResult = match (phase != PHASE_ALLOCATION_RECOVERY) {
         true -> CatalogLookupResult {
                 status: CAT_ERR_WRONG_PHASE,
                 optimization: 0u16,
@@ -39,7 +39,7 @@ public machine select_allocation_recovery_entry(
                 rule: RULE_NONE
             },
         false -> {
-            transition (sel_len == 0u64) {
+            match (sel_len == 0u64) {
                 true -> CatalogLookupResult {
                         status: CAT_OK_NONE,
                         optimization: 0u16,
@@ -47,7 +47,7 @@ public machine select_allocation_recovery_entry(
                         rule: RULE_NONE
                     },
                 false -> {
-                    transition (sel_len > 1u64 || selections.length == 0u64) {
+                    match (sel_len > 1u64 || selections.length == 0u64) {
                         true -> CatalogLookupResult {
                                 status: CAT_ERR_UNSUPPORTED_COMPOSITION,
                                 optimization: 0u16,
@@ -56,7 +56,7 @@ public machine select_allocation_recovery_entry(
                             },
                         false -> {
                             let opt: u16 = selections[0u64];
-                            transition (opt == OPT_SHARED_ENTRY_FIXED_VIEW_COPY) {
+                            match (opt == OPT_SHARED_ENTRY_FIXED_VIEW_COPY) {
                                 true ->
                                     CatalogLookupResult {
                                         status: CAT_OK_SELECTED,
@@ -65,7 +65,7 @@ public machine select_allocation_recovery_entry(
                                         rule: RULE_FIXED_VIEW_COPIES
                                     },
                                 false -> {
-                                    transition (opt == OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT) {
+                                    match (opt == OPT_ACTIVE_RESIDENT_IMMEDIATE_U64_REMAT) {
                                         true ->
                                             CatalogLookupResult {
                                                 status: CAT_OK_SELECTED,
@@ -88,5 +88,6 @@ public machine select_allocation_recovery_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }

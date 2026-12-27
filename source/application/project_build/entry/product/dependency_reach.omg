@@ -42,8 +42,9 @@ machine walk_create(
     machine_count: u64,
     edge_count: u64
 ) -> WalkOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u64>(machine_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WalkOutcome = match |db|::allocate_zeroed::<u64>(machine_count) {
         |db|::CreateOutcome::<u64>::Failed -> WalkOutcome::Failed,
         |db|::CreateOutcome::<u64>::Ok { buffer as first } ->
             match |db|::allocate_zeroed::<u64>(edge_count) {
@@ -53,7 +54,8 @@ machine walk_create(
                 },
                 |db|::CreateOutcome::<u64>::Ok { buffer as next } -> walk_create_tail(machine_count, move first, move next)
             }
-    }
+    };
+    outcome
 }
 
 machine walk_create_tail(
@@ -61,8 +63,9 @@ machine walk_create_tail(
     first: |db|::DynamicBuffer<u64>,
     next: |db|::DynamicBuffer<u64>
 ) -> WalkOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<bool8>(machine_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: WalkOutcome = match |db|::allocate_zeroed::<bool8>(machine_count) {
         |db|::CreateOutcome::<bool8>::Failed -> {
             |db|::release::<u64>(move next);
             |db|::release::<u64>(move first);
@@ -97,7 +100,8 @@ machine walk_create_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Installed service edges and sealed operations both depend on the selected
@@ -116,7 +120,8 @@ public machine check(
     entry: u64,
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let entries: [u64; 1] = [entry];
     check_entries(closure, closure_bufs, product, program, verdict, @entries[..], scratch)
 }
@@ -132,7 +137,8 @@ public machine check_entries(
     entries: @[u64],
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let resolved: @|symbols|::Publication = @program.types.publication;
     let typed: @|types|::LoweredTypes = @program.types;
     let count: u64 = program.machine_count as u64;
@@ -140,7 +146,7 @@ public machine check_entries(
     let call_edges: @[|checked|::CheckedCall] = |checked|::checked_calls_slice(verdict);
     let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
     let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
-    transition {
+    let outcome: Result = match {
         !verdict.admitted || verdict.checked_machine_count != program.machine_count || (product.registered && !|packages|::readable(closure, closure_bufs)) ->
             Result::Unresolved,
         entries.length == 0 || !valid_entries(entries, count, 0) || length > call_edges.length -> Result::Unresolved,
@@ -191,7 +197,8 @@ public machine check_entries(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine valid_entries(
@@ -200,7 +207,8 @@ machine valid_entries(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
+    terminates by entries.length - index
+{
     transition {
         index == entries.length -> true,
         entries[index] == 0 || entries[index] > count -> false,
@@ -225,12 +233,12 @@ machine check_with_buffers(
     owners: @mutable [|symbols|::FileOwner],
     scratch: @mutable |canonical|::CanonicalPublishInput
 ) -> Result {
-    transition {
+    let outcome: Result = match {
         count > seen.length || count > queue.length || count > first.length || count > owners.length || call_edges.length > next.length -> Result::Unresolved,
         !index_calls(call_edges, count, first, next, call_edges.length) -> Result::Unresolved,
         _ -> {
             mutable walk_length: u64 = 0;
-            transition !seed(entries, seen, queue, @mutable walk_length, 0) || !visit(
+            match !seed(entries, seen, queue, @mutable walk_length, 0) || !visit(
                     program,
                     resolved,
                     call_edges,
@@ -249,14 +257,15 @@ machine check_with_buffers(
                         true -> crossings(closure, closure_bufs, program, resolved, call_edges, seen, owners, scratch, 0),
                         false -> Result::Admitted
                     };
-                    transition uses in Result::Admitted && typed.boundary_count != 0 {
+                    match uses in Result::Admitted && typed.boundary_count != 0 {
                         true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, 0),
                         false -> uses
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine seed(
         entries: @[u64],
@@ -266,14 +275,15 @@ machine check_with_buffers(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index == entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index == entries.length {
             true -> true,
             false -> {
                 let entry: u64 = entries[index];
                 let slot: u64 = entry -| 1;
                 let end: u64 = $length;
-                transition {
+                match {
                     entry == 0 || slot >= seen.length -> false,
                     seen[slot] -> seed(entries, seen, queue, length, index + 1),
                     end >= queue.length -> false,
@@ -285,7 +295,8 @@ machine check_with_buffers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -297,14 +308,15 @@ machine index_calls(
     remaining: u64
 ) -> bool8
     requires remaining <= calls.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > next.length -> false,
         _ -> {
             let edge: |checked|::CheckedCall = calls[remaining - 1];
             let caller: u64 = edge.caller_slot as u64;
-            transition {
+            match {
                 caller >= count || caller >= first.length || (edge.callee_slot as u64) >= count -> false,
                 _ -> {
                     next[remaining - 1] = first[caller];
@@ -313,7 +325,8 @@ machine index_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -330,27 +343,29 @@ machine visit(
     index: u64
 ) -> bool8
     requires index <= queue.length
-    terminates by queue.length - index {
-    transition {
+    terminates by queue.length - index
+{
+    let outcome: bool8 = match {
         index == $walk_length -> true,
         index == queue.length -> false,
         _ -> {
             let slot: u64 = queue[index];
-            transition {
+            match {
                 slot >= program.machines.length || slot >= owners.length || slot >= first.length -> false,
                 _ -> {
                     scratch.name_len = 0;
                     let name: |storage|::Name = |storage|::push_declaration_path(resolved, |ir|::machines_at(program, slot).sym_id, scratch);
                     owners[slot] = name.owner;
                     let head: u64 = first[slot];
-                    transition {
+                    match {
                         name.len == 0 || !enqueue(calls, next, seen, queue, walk_length, head, calls.length) -> false,
                         _ -> visit(program, resolved, calls, first, next, seen, queue, walk_length, owners, scratch, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine enqueue(
         calls: @[|checked|::CheckedCall],
@@ -361,15 +376,16 @@ machine visit(
         edge: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             edge == 0 -> true,
             remaining == 0 || edge > calls.length || edge > next.length -> false,
             _ -> {
                 let target: u64 = calls[edge - 1].callee_slot as u64;
                 let following: u64 = next[edge - 1];
                 let end: u64 = $walk_length;
-                transition {
+                match {
                     target >= seen.length -> false,
                     seen[target] -> enqueue(calls, next, seen, queue, walk_length, following, remaining - 1),
                     end >= queue.length -> false,
@@ -381,7 +397,8 @@ machine visit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -397,8 +414,9 @@ machine crossings(
     index: u64
 ) -> Result
     requires index <= calls.length
-    terminates by calls.length - index {
-    transition index == calls.length {
+    terminates by calls.length - index
+{
+    let outcome: Result = match index == calls.length {
         true -> Result::Admitted,
         false -> {
             let call: |checked|::CheckedCall = calls[index];
@@ -423,12 +441,13 @@ machine crossings(
                         owners[callee]
                     )
             };
-            transition result in Result::Admitted {
+            match result in Result::Admitted {
                 true -> crossings(closure, closure_bufs, program, resolved, calls, seen, owners, scratch, index + 1),
                 false -> result
             }
         }
-    }
+    };
+    outcome
 }
 
 // A machine row and a boundary requirement have the same service
@@ -449,7 +468,7 @@ machine check_use(
     from_owner: |symbols|::FileOwner,
     to_owner: |symbols|::FileOwner
 ) -> Result {
-    transition {
+    let outcome: Result = match {
         call.row >= rows.rows.length -> Result::Unresolved,
         |ir|::service_row_count(rows, call.row) == 0 -> Result::Admitted,
         _ ->
@@ -469,7 +488,8 @@ machine check_use(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Stage 06 already followed the selected bodies, including stored calls.
@@ -489,8 +509,9 @@ machine bindings(
     index: u64
 ) -> Result
     requires index <= queue.length
-    terminates by queue.length - index {
-    transition {
+    terminates by queue.length - index
+{
+    let outcome: Result = match {
         index == walk_length -> Result::Admitted,
         index == queue.length || queue[index] >= program.machines.length -> Result::Unresolved,
         _ -> {
@@ -498,18 +519,19 @@ machine bindings(
             let body: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
             let first: u64 = body.block_start as u64;
             let end: u64 = first + (body.block_count as u64);
-            transition {
+            match {
                 slot >= owners.length || first > end || end > program.blocks.length || end >(program.block_count as u64) -> Result::Unresolved,
                 _ -> {
                     let result: Result = blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, slot, owners[slot], first, end);
-                    transition result in Result::Admitted {
+                    match result in Result::Admitted {
                         true -> bindings(closure, closure_bufs, product, resolved, typed, program, queue, walk_length, owners, scratch, index + 1),
                         false -> result
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine blocks_in_body(
         closure: @|packages|::Closure,
@@ -525,25 +547,27 @@ machine bindings(
         end: u64
     ) -> Result
         requires index <= end && end <= (program.blocks.length)
-        terminates by end - index {
-        transition index == end {
+        terminates by end - index
+    {
+        let outcome: Result = match index == end {
             true -> Result::Admitted,
             false -> {
                 let block: |ir|::LoweredBlock = |ir|::blocks_at(program, index);
                 let first: u64 = block.inst_start as u64;
                 let limit: u64 = first + (block.inst_count as u64);
-                transition {
+                match {
                     first > limit || limit > program.insts.length || limit >(program.inst_count as u64) -> Result::Unresolved,
                     _ -> {
                         let result: Result = sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, first, limit);
-                        transition result in Result::Admitted {
+                        match result in Result::Admitted {
                             true -> blocks_in_body(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end),
                             false -> result
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sites(
@@ -560,8 +584,9 @@ machine bindings(
         end: u64
     ) -> Result
         requires index <= end && end <= program.insts.length
-        terminates by end - index {
-        transition index == end {
+        terminates by end - index
+    {
+        let outcome: Result = match index == end {
             true -> Result::Admitted,
             false -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, index);
@@ -610,12 +635,13 @@ machine bindings(
                         }
                     }
                 };
-                transition result in Result::Admitted {
+                match result in Result::Admitted {
                     false -> result,
                     true -> sites(closure, closure_bufs, product, resolved, typed, program, scratch, caller, owner, index + 1, end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine selected(
@@ -624,13 +650,15 @@ machine bindings(
         index: u64
     ) -> bool8
         requires index <= program.boundary_provider_selection_count
-        terminates by program.boundary_provider_selection_count - index {
-        transition {
+        terminates by program.boundary_provider_selection_count - index
+    {
+        let outcome: bool8 = match {
             index == program.boundary_provider_selection_count || index >= program.boundary_provider_selections.length -> false,
             |ir|::boundary_provider_selections_at(program, index).requirement_member != member -> selected(program, member, index + 1),
             _ ->
                 |ir|::boundary_provider_selections_at(program, index).provider_machine > 0 && |ir|::boundary_provider_selections_at(program, index).provider_machine <= program.machine_count
-        }
+        };
+        outcome
     }
 }
 
@@ -638,10 +666,11 @@ machine package_key(
     closure: @|packages|::Closure,
     key: |provenance|::PackageKeyIdentity
 ) -> |graph|::PackageKeyDigest {
-    match |provenance|::package_key_is_valid(key) {
+    let outcome: |graph|::PackageKeyDigest = match |provenance|::package_key_is_valid(key) {
         true -> |graph|::PackageKeyDigest { bytes: key.digest },
         false -> closure.root
-    }
+    };
+    outcome
 }
 
 // Without an exact source alias every matching registration must admit
@@ -659,26 +688,28 @@ machine check_edges(
     found: bool8
 ) -> Result
     requires index <= closure.length
-    terminates by closure.length - index {
+    terminates by closure.length - index
+{
     let edges_view: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(closure_bufs);
-    transition {
+    let outcome: Result = match {
         index == closure.length && found -> Result::Admitted,
         index == closure.length || index >= edges_view.length -> Result::Unresolved,
         _ -> {
             let edge: |graph|::PackageDependencyEdge = edges_view[index];
-            transition {
+            match {
                 !|graph|::digest_eq(@edge.requester, issuer) || !|graph|::digest_eq(@edge.target, target) ->
                     check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, found),
                 _ -> {
                     let result: Result = services(closure, closure_bufs, resolved, rows, scratch, call, index, edge.alias_offset, 0);
-                    transition result in Result::Admitted {
+                    match result in Result::Admitted {
                         false -> result,
                         true -> check_edges(closure, closure_bufs, resolved, rows, scratch, call, issuer, target, index + 1, true)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine services(
@@ -693,31 +724,32 @@ machine services(
     index: u64
 ) -> Result
     requires index <= |ir|::MAX_SERVICE_REACH
-    terminates by |ir|::MAX_SERVICE_REACH - index {
+    terminates by |ir|::MAX_SERVICE_REACH - index
+{
     let slot: u64 = call.row;
-    transition {
+    let outcome: Result = match {
         slot >= rows.rows.length -> Result::Unresolved,
         index == |ir|::service_row_count(rows, slot) -> Result::Admitted,
         index == |ir|::MAX_SERVICE_REACH -> Result::Unresolved,
         _ -> {
             let one_based: u64 = |ir|::service_row_slot_at(rows, slot) as u64;
-            transition one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
+            match one_based == 0u64 || one_based > |ir|::MAX_SERVICE_ROW_SLOTS {
                 true -> Result::Unresolved,
                 false -> {
                     let base: u64 = (one_based - 1u64) * |ir|::MAX_SERVICE_REACH;
                     let position: u64 = base +| index;
                     let row_syms: @[u64] = |ir|::service_row_symbols_slice(rows);
-                    transition position >= row_syms.length {
+                    match position >= row_syms.length {
                         true -> Result::Unresolved,
                         false -> {
                             let symbol: u64 = row_syms[position];
-                            transition {
+                            match {
                                 symbol == 0 || symbol > 4294967295u64 || symbol >(resolved.symbol_count as u64) -> Result::Unresolved,
                                 _ -> {
                                     scratch.name_len = 0;
                                     let name: |storage|::Name = |boundaries|::service_name(resolved, symbol as u32, closure.root.bytes, scratch);
                                     let end: u64 = name.start +| name.len;
-                                    transition {
+                                    match {
                                         name.start >= end || end > scratch.name_pool.length -> Result::Unresolved,
                                         !permits(closure, closure_bufs, alias_offset, symbol as u32, @scratch.name_pool[name.start..end], 0) ->
                                             Result::Exceeded {
@@ -735,7 +767,8 @@ machine services(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unused requirements also need a declaration. An unresolved path
@@ -746,8 +779,9 @@ machine resolved_ceilings(
     index: u64
 ) -> bool8
     requires index <= closure.ceilings.count
-    terminates by closure.ceilings.count - index {
-    transition {
+    terminates by closure.ceilings.count - index
+{
+    let outcome: bool8 = match {
         index == closure.ceilings.count -> true,
         index >= ceiling_services.length || !ceiling_services[index].bound -> false,
         _ -> {
@@ -762,7 +796,8 @@ machine resolved_ceilings(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine permits(
@@ -774,10 +809,11 @@ machine permits(
     index: u64
 ) -> bool8
     requires index <= closure.ceilings.count
-    terminates by closure.ceilings.count - index {
+    terminates by closure.ceilings.count - index
+{
     let ceiling_services: @[|ceilings|::Service] = |ceilings|::services_slice(@closure_bufs.ceilings);
     let ceiling_names: @[u8] = |ceilings|::names_slice(@closure_bufs.ceilings);
-    transition {
+    let outcome: bool8 = match {
         index == closure.ceilings.count || index >= ceiling_services.length -> false,
         _ -> {
             let row: |ceilings|::Service = ceiling_services[index];
@@ -791,5 +827,6 @@ machine permits(
                 false -> permits(closure, closure_bufs, offset, owner, service, index + 1)
             }
         }
-    }
+    };
+    outcome
 }

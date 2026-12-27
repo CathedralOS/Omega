@@ -72,7 +72,7 @@ fn publish_answer(remote: &Path) -> String {
 
 const APP: &str = r#"use {pinned_answers}/answer.omg as answer;
 machine main() crashes? Trap {
-    transition |answer|::value() { 37u64 -> passed(), _ -> failed() }
+    match |answer|::value() { 37u64 -> passed(), _ -> failed() };
     machine passed() {}
     machine failed() crashes? Trap { crash Trap; }
 }"#;
@@ -246,7 +246,8 @@ machine build(plan: @mutable BuildPlan) {{
     let main = r#"use {east}/answer.omg as east;
 use {west}/answer.omg as west;
 machine main() crashes? Trap {
-    transition |east|::value() == 37u64 && |west|::value() == 37u64 { true -> passed(), false -> failed() }
+    let both_selected: bool8 = |east|::value() == 37u64 && |west|::value() == 37u64;
+    transition both_selected { true -> passed(), false -> failed() }
     machine passed() {}
     machine failed() crashes? Trap { crash Trap; }
 }"#;

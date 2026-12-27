@@ -13,13 +13,14 @@ machine use_prog(program: @Prog, count: u64) -> u8
     42u8
 }
 machine check_it(program: @Prog) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !valid(program) -> 1u8,
         _ -> match program.function_count > 1u64 {
             true -> use_prog(program, program.function_count),
             false -> 42u8
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable p: Prog;

@@ -86,7 +86,8 @@ public data ProjectedHostAtomCheck [copy] {
 public machine evaluate_case_projection_discriminators(
     discriminators: @[CaseDiscriminatorCheck]
 ) -> u8
-    reaches none {
+    reaches none
+{
     check_step(discriminators, 0u64)
 
     machine check_step(
@@ -94,19 +95,21 @@ public machine evaluate_case_projection_discriminators(
         step_index: u64
     ) -> u8
         requires step_index <= checks.length
-        terminates by checks.length - step_index {
-        transition step_index < checks.length {
+        terminates by checks.length - step_index
+    {
+        let outcome: u8 = match step_index < checks.length {
             false -> CASE_PROJ_ACTIVE,
             true -> {
                 let entry: CaseDiscriminatorCheck = checks[step_index];
-                transition {
+                match {
                     entry.stored_case_id == 0u64 -> CASE_PROJ_ERR_MISSING_DISCRIMINATOR,
                     !entry.stored_case_is_declared -> CASE_PROJ_ERR_UNDECLARED_CASE,
                     entry.stored_case_id != entry.expected_case_id -> CASE_PROJ_INACTIVE,
                     _ -> check_step(checks, step_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -119,8 +122,9 @@ public machine validate_actual_storage_path_steps(
     target_starts_with_root: bool8,
     suffix_steps: @[StoragePathStep]
 ) -> u8
-    reaches none {
-    match root_opaque_identity != target_opaque_identity || !target_starts_with_root {
+    reaches none
+{
+    transition root_opaque_identity != target_opaque_identity || !target_starts_with_root {
         true -> PATH_WALK_ERR_PREFIX_MISMATCH,
         false -> walk_steps(suffix_steps, 0u64, false)
     }
@@ -131,8 +135,9 @@ public machine validate_actual_storage_path_steps(
         has_pending_case: bool8
     ) -> u8
         requires step_index <= steps.length
-        terminates by steps.length - step_index {
-        transition step_index < steps.length {
+        terminates by steps.length - step_index
+    {
+        let outcome: u8 = match step_index < steps.length {
             false ->
                 match has_pending_case {
                     true -> PATH_WALK_ERR_DANGLING_CASE,
@@ -165,7 +170,8 @@ public machine validate_actual_storage_path_steps(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -180,8 +186,9 @@ public machine host_homes_overlap(
         && left_home.path_length <= path_segments.length - left_home.path_start
         && right_home.path_start <= path_segments.length
         && right_home.path_length <= path_segments.length - right_home.path_start
-    reaches none {
-    match left_home.opaque_identity != right_home.opaque_identity {
+    reaches none
+{
+    let outcome: bool8 = match left_home.opaque_identity != right_home.opaque_identity {
         true -> false,
         false -> {
             let left_slice: @[u32] = @path_segments[left_home.path_start..left_home.path_start + left_home.path_length];
@@ -192,7 +199,8 @@ public machine host_homes_overlap(
             };
             prefix_matches(left_slice, right_slice, 0u64, common_length)
         }
-    }
+    };
+    outcome
 
     machine prefix_matches(
         left: @[u32],
@@ -201,15 +209,17 @@ public machine host_homes_overlap(
         compare_length: u64
     ) -> bool8
         requires compare_length <= left.length && compare_length <= right.length && segment_index <= compare_length
-        terminates by compare_length - segment_index {
-        transition segment_index < compare_length {
+        terminates by compare_length - segment_index
+    {
+        let outcome: bool8 = match segment_index < compare_length {
             false -> true,
             true ->
                 match left[segment_index] != right[segment_index] {
                     true -> false,
                     false -> prefix_matches(left, right, segment_index + 1u64, compare_length)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -217,8 +227,9 @@ public machine host_homes_overlap(
 public machine validate_projected_host_atom_binding(
     check: ProjectedHostAtomCheck
 ) -> u8
-    reaches none {
-    match check.parameter_access == ATOM_ACCESS_OWNED {
+    reaches none
+{
+    let outcome: u8 = match check.parameter_access == ATOM_ACCESS_OWNED {
         true -> HOST_ATOM_ERR_OWNED_PARAMETER,
         false ->
             match check.parameter_access == ATOM_ACCESS_SHARED_BORROW || check.parameter_access == ATOM_ACCESS_MUTABLE_BORROW {
@@ -235,7 +246,8 @@ public machine validate_projected_host_atom_binding(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data ProjectedQualificationRow [copy] {
@@ -319,9 +331,10 @@ public machine filter_active_projected_qualifications(
     discriminators: @[CaseDiscriminatorCheck]
 ) -> ActiveQualificationFilterResult
     requires count <= rows.length
-    reaches none {
+    reaches none
+{
     let preflight_status: u8 = preflight_rows(@rows[..], count, discriminators, 0u64);
-    match preflight_status != CASE_PROJ_ACTIVE {
+    transition preflight_status != CASE_PROJ_ACTIVE {
         true -> ActiveQualificationFilterResult { status: preflight_status, kept_count: 0u64 },
         false -> scan_rows(rows, count, discriminators, 0u64, 0u64)
     }
@@ -333,8 +346,9 @@ public machine filter_active_projected_qualifications(
         index: u64
     ) -> u8
         requires count <= rows.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             false -> CASE_PROJ_ACTIVE,
             true -> {
                 let row: ProjectedQualificationRow = rows[index];
@@ -350,7 +364,8 @@ public machine filter_active_projected_qualifications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_rows(
@@ -361,8 +376,9 @@ public machine filter_active_projected_qualifications(
         kept: u64
     ) -> ActiveQualificationFilterResult
         requires count <= rows.length && index <= count && kept <= index
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ActiveQualificationFilterResult = match index < count {
             false -> ActiveQualificationFilterResult { status: CASE_PROJ_ACTIVE, kept_count: kept },
             true -> {
                 let row: ProjectedQualificationRow = rows[index];
@@ -392,7 +408,8 @@ public machine filter_active_projected_qualifications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -404,7 +421,8 @@ public machine select_live_reference_storage_owner(
     candidates: @[ReferenceStorageOwnerCandidate],
     target_opaque_identity: u64
 ) -> ReferenceOwnerSelection
-    reaches none {
+    reaches none
+{
     scan(candidates, target_opaque_identity, 0u64, false, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -417,8 +435,9 @@ public machine select_live_reference_storage_owner(
         consensus_type_id: u64
     ) -> ReferenceOwnerSelection
         requires index <= candidates.length
-        terminates by candidates.length - index {
-        transition index < candidates.length {
+        terminates by candidates.length - index
+    {
+        let outcome: ReferenceOwnerSelection = match index < candidates.length {
             false ->
                 ReferenceOwnerSelection {
                     status: CASE_OWNER_OK,
@@ -469,7 +488,8 @@ public machine select_live_reference_storage_owner(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -483,8 +503,9 @@ public machine resolve_actual_storage_type_from_owners(
     reference_candidates: @[ReferenceStorageOwnerCandidate],
     target_opaque_identity: u64
 ) -> ActualStorageTypeResult
-    reaches none {
-    match has_activation_owner {
+    reaches none
+{
+    let outcome: ActualStorageTypeResult = match has_activation_owner {
         true -> ActualStorageTypeResult {
                 status: CASE_OWNER_OK,
                 storage_type_id: activation_owner_type_id
@@ -509,7 +530,8 @@ public machine resolve_actual_storage_type_from_owners(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_direct(
         owners: @[DirectStorageOwnerCandidate],
@@ -519,8 +541,9 @@ public machine resolve_actual_storage_type_from_owners(
         actual_type_id: u64
     ) -> ActualStorageTypeResult
         requires index <= owners.length
-        terminates by owners.length - index {
-        transition index < owners.length {
+        terminates by owners.length - index
+    {
+        let outcome: ActualStorageTypeResult = match index < owners.length {
             false ->
                 match has_actual {
                     true -> ActualStorageTypeResult { status: CASE_OWNER_OK, storage_type_id: actual_type_id },
@@ -537,7 +560,8 @@ public machine resolve_actual_storage_type_from_owners(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -545,7 +569,8 @@ public machine resolve_actual_storage_type_from_owners(
 public machine validate_case_payload_projection_steps(
     steps: @[CasePayloadPathStep]
 ) -> u8
-    reaches none {
+    reaches none
+{
     walk(steps, 0u64, false, false)
 
     machine walk(
@@ -555,8 +580,9 @@ public machine validate_case_payload_projection_steps(
         saw_case: bool8
     ) -> u8
         requires index <= steps.length
-        terminates by steps.length - index {
-        transition index < steps.length {
+        terminates by steps.length - index
+    {
+        let outcome: u8 = match index < steps.length {
             false ->
                 match !saw_case {
                     true -> PAYLOAD_PROJ_ERR_NO_CASE_SEEN,
@@ -603,7 +629,8 @@ public machine validate_case_payload_projection_steps(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -618,8 +645,9 @@ public machine validate_active_field_declarations(
     expected_case_id: u64,
     case_declared: bool8
 ) -> ActiveFieldDeclOutcome
-    reaches none {
-    match has_case {
+    reaches none
+{
+    let outcome: ActiveFieldDeclOutcome = match has_case {
         true ->
             match is_sum_type && stored_case_present && stored_case_type_matches && stored_case_id == expected_case_id && case_declared {
                 true -> ActiveFieldDeclOutcome {
@@ -639,7 +667,8 @@ public machine validate_active_field_declarations(
                         field_namespace: FIELD_NS_MEMBER
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `case_membership.rs:503-524` (`observe_structural_case`).
@@ -650,8 +679,9 @@ public machine observe_structural_case_value(
     case_type_matches: bool8,
     case_id: u64
 ) -> ObserveCaseOutcome
-    reaches none {
-    match !place_exists {
+    reaches none
+{
+    let outcome: ObserveCaseOutcome = match !place_exists {
         true -> ObserveCaseOutcome { status: CASE_OWNER_ERR_PLACE_MISSING, case_id: 0u64 },
         false ->
             match !projection_resolved {
@@ -666,5 +696,6 @@ public machine observe_structural_case_value(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

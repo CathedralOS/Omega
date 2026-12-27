@@ -5,7 +5,14 @@ machine loop_bad(bytes: @[u8], idx: u64) -> bool8
 {
     transition idx >= bytes.length {
         true -> true,
-        _ -> {
+        _ -> loop_bad_advance(bytes, idx)
+    }
+
+    machine loop_bad_advance(bytes: @[u8], idx: u64) -> bool8
+    requires idx <= bytes.length
+    reaches none
+    terminates by bytes.length - idx
+        requires idx < bytes.length {
             let i1: u64 = idx + 0u64;
             let i2: u64 = i1 + 0u64;
             transition i2 <= bytes.length {
@@ -13,8 +20,7 @@ machine loop_bad(bytes: @[u8], idx: u64) -> bool8
                 _ -> false
             }
         }
-    }
 }
 public machine main() -> u8 reaches none {
-    transition loop_bad("a", 0u64) { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match loop_bad("a", 0u64) { true -> 42u8, _ -> 1u8 }; outcome
 }

@@ -101,10 +101,10 @@ machine main(
         copy(@mutable main.message.storage, label as + Ascii, 6);
         main.message.used = 10;
         |console|::Console::write_line(live(@main.message) as - Ascii);
-        transition (live(@main.message) as - Ascii) == "ALERT temp" {
+        match (live(@main.message) as - Ascii) == "ALERT temp" {
             true -> blocks? ok(main),
             _ -> blocks? bad(main)
-        }
+        };
     }
 
     machine normal(
@@ -117,10 +117,10 @@ machine main(
         copy(@mutable main.message.storage, label as + Ascii, 3);
         main.message.used = 7;
         |console|::Console::write_line(live(@main.message) as - Ascii);
-        transition (live(@main.message) as - Ascii) == "ok temp" {
+        match (live(@main.message) as - Ascii) == "ok temp" {
             true -> blocks? ok(main),
             _ -> blocks? bad(main)
-        }
+        };
     }
 
     machine ok(

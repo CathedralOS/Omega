@@ -33,15 +33,17 @@ machine find_entry_length(
 ) -> u64
     requires count <= lengths.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false ->
             match lengths[index].place_id == place_id {
                 true -> index,
                 false -> find_entry_length(lengths, count, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Records `(machine_id, value_id, canonical_value_id)` for every read (including
@@ -56,7 +58,8 @@ public machine record_parameter_lengths(
     written: u64
 ) -> LengthForwardResult
     requires entry_count <= entry_lengths.length && written <= out_forwarded.length
-    ensures result.count <= out_forwarded.length {
+    ensures result.count <= out_forwarded.length
+{
     walk_reads(machine_id, entry_lengths, entry_count, reads, 0u64, out_forwarded, written)
 
     machine walk_reads(
@@ -70,8 +73,9 @@ public machine record_parameter_lengths(
     ) -> LengthForwardResult
         requires entry_count <= entry_lengths.length && index <= reads.length && written <= out_forwarded.length
         ensures result.count <= out_forwarded.length
-        terminates by reads.length - index {
-        transition index >= reads.length {
+        terminates by reads.length - index
+    {
+        let outcome: LengthForwardResult = match index >= reads.length {
             true -> LengthForwardResult { ok: true, count: written },
             false -> {
                 let read: @BlockLengthRead = @reads[index];
@@ -92,6 +96,7 @@ public machine record_parameter_lengths(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

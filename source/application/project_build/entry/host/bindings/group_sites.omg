@@ -21,14 +21,15 @@ machine collect_small(
     index: u64
 ) -> bool8
     requires index <= rows.count
-    terminates by rows.count - index {
-    transition {
+    terminates by rows.count - index
+{
+    let outcome: bool8 = match {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
         calls.length - count < 2 -> false,
         _ -> {
             let row: |groups|::Binding = rows.rows[index];
-            transition {
+            match {
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
@@ -38,7 +39,8 @@ machine collect_small(
                 _ -> collect_small(rows, group_names, calls, count +| 2, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_and_append_groups(
@@ -51,15 +53,16 @@ machine check_and_append_groups(
     requires rows.count <= rows.rows.length
     requires index <= rows.count
     requires count <= calls.length
-    terminates by rows.count - index {
-    transition {
+    terminates by rows.count - index
+{
+    let outcome: bool8 = match {
         index == rows.count -> true,
         calls.length < 2 || count > calls.length - 2 -> false,
         _ -> {
             let row: |groups|::Binding = rows.rows[index];
             let first: |requests|::Site = |bindings|::request_site(row.prepare);
             let second: |requests|::Site = |bindings|::request_site(row.registration);
-            transition {
+            match {
                 row.prepare.machine_id != row.registration.machine_id || row.prepare.operation_id >= row.registration.operation_id || row.prepare.boundary_id == row.registration.boundary_id ->
                     false,
                 row.request.source_span.span.start >= row.request.source_span.span.end -> false,
@@ -73,7 +76,8 @@ machine check_and_append_groups(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -83,13 +87,14 @@ machine collect(
     count: u64,
     index: u64
 ) -> bool8
-    requires index <= rows.count {
-    transition {
+    requires index <= rows.count
+{
+    let outcome: bool8 = match {
         count > calls.length || rows.count > rows.rows.length -> false,
         index == rows.count -> true,
         _ -> {
             let remaining: u64 = rows.count - index;
-            transition {
+            match {
                 remaining >(calls.length - count) / 2 -> false,
                 (count +| remaining) +| remaining <= 16 -> collect_small(rows, group_names, calls, count, index),
                 !|bindings|::check_existing_sites_valid(@calls[..count], 0) -> false,
@@ -97,7 +102,8 @@ machine collect(
                 _ -> |bindings|::sort_and_verify_sites(calls, (count +| remaining) +| remaining)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install(
@@ -111,7 +117,8 @@ machine install(
     semantic: @[u8],
     names: @[|prefix|::IdentitySlot]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let types: u64 = summary.counts.structural_type_count;
     let declarations: u64 = summary.counts.boundary_machine_count;
     let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
@@ -139,12 +146,13 @@ machine find_group_upper_bound(
     end: u64
 ) -> u64
     requires first <= end && end <= rows.length
-    terminates by end - first {
-    transition first == end {
+    terminates by end - first
+{
+    let outcome: u64 = match first == end {
         true -> first,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> first,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> first,
                 site_order_le(rows[middle].prepare.machine_id, rows[middle].prepare.operation_id, site.machine_id, site.operation_id) ->
@@ -152,7 +160,8 @@ machine find_group_upper_bound(
                 _ -> find_group_upper_bound(rows, site, first, middle)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_checked(
@@ -160,15 +169,15 @@ machine contains_checked(
     sorted: bool8,
     site: |requests|::Site
 ) -> bool8 {
-    transition sorted {
+    let outcome: bool8 = match sorted {
         false -> contains (rows, site, 0),
         true -> {
             let upper: u64 = find_group_upper_bound(rows, site, 0, rows.length);
-            transition upper == 0 || upper > rows.length {
+            match upper == 0 || upper > rows.length {
                 true -> false,
                 false -> {
                     let row: |groups|::Binding = rows[upper - 1];
-                    transition {
+                    match {
                         row.prepare.machine_id == site.machine_id && row.prepare.operation_id == site.operation_id ->
                             row.prepare.boundary_id == site.boundary_id,
                         row.registration.machine_id == site.machine_id && row.registration.operation_id == site.operation_id ->
@@ -178,7 +187,8 @@ machine contains_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains(
@@ -187,7 +197,8 @@ machine contains(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> false,
         rows[index].prepare.machine_id == site.machine_id && rows[index].prepare.operation_id == site.operation_id ->

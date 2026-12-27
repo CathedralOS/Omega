@@ -63,7 +63,7 @@ machine construction_byte_arena() -> u8 {
     small.bytes[8] = 73;
     let saved: ByteTail = small;
     small.bytes[1] = 3;
-    transition input.unit_count == 305 && input.bytes[0] == 42 &&
+    let outcome: u8 = match input.unit_count == 305 && input.bytes[0] == 42 &&
         input.bytes[4194302] == 41 && input.bytes[4194303] == 255 &&
         saved.bytes[1] == 255 && saved.bytes[8] == 73 && saved.after == 77 &&
         small.bytes[0] == 19 && small.bytes[1] == 3 &&
@@ -73,7 +73,8 @@ machine construction_byte_arena() -> u8 {
         byte_or_zero(@input.bytes[4194302..4194304], 1 as +Trapping) == 255 &&
         byte_or_zero(@input.bytes[4194302..4194304], 2 as +Trapping) == 0 {
         true -> pass(), _ -> miss()
-    }
+    };
+    outcome
     machine pass() -> u8 { 42 }
     machine miss() -> u8 { 7 }
 }
@@ -111,10 +112,11 @@ machine main() -> u8 {
     path.length = 255;
     let path_last: bool8 = module_path_append(@mutable path, 73);
     let path_full: bool8 = module_path_append(@mutable path, 99);
-    transition read_helper_names() == 42 && disjoint_reference_parameters() && unit.id.value == id.value && canary == 77 && first == 41 && absent == 0 && last == 42 && retained && unit.length == 131072 && !unit.last_retained && preserved == 42 && path_last && !path_full && path.length == 256 && path.bytes[255] == 73 && qualified_array_element_copy() == 42 && indexed_record_fields() == 42 && construction_byte_arena() == 42 {
+    let outcome: u8 = match read_helper_names() == 42 && disjoint_reference_parameters() && unit.id.value == id.value && canary == 77 && first == 41 && absent == 0 && last == 42 && retained && unit.length == 131072 && !unit.last_retained && preserved == 42 && path_last && !path_full && path.length == 256 && path.bytes[255] == 73 && qualified_array_element_copy() == 42 && indexed_record_fields() == 42 && construction_byte_arena() == 42 {
         true -> yes(),
         _ -> no()
-    }
+    };
+    outcome
     machine yes() -> u8 { 42 }
     machine no() -> u8 { 1 }
 }

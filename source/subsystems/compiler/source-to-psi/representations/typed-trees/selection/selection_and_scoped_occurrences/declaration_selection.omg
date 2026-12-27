@@ -12,14 +12,15 @@ public machine symbol_key_lt(
     left: SymbolKey,
     right: SymbolKey
 ) -> bool8 {
-    match left.arena_index < right.arena_index {
+    let outcome: bool8 = match left.arena_index < right.arena_index {
         true -> true,
         false ->
             match left.arena_index == right.arena_index {
                 true -> left.generation < right.generation,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine symbol_key_eq(
@@ -38,8 +39,9 @@ machine partition_point_loop(
 ) -> u64
     requires lo <= limit && limit <= rows.length && size <= limit - lo
     ensures result <= limit
-    terminates by size {
-    match size == 0u64 {
+    terminates by size
+{
+    let outcome: u64 = match size == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = size / 2u64;
@@ -63,7 +65,8 @@ machine partition_point_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selection_contains(
@@ -72,7 +75,8 @@ public machine selection_contains(
     byte_length: u64,
     target: SymbolKey
 ) -> bool8
-    requires byte_length <= symbols.length {
+    requires byte_length <= symbols.length
+{
     let position: u64 = partition_point_loop(symbols, 0u64, byte_length, byte_length, target);
     let in_list: bool8 = match position < byte_length {
         false -> false,
@@ -90,8 +94,9 @@ machine copy_tail(
 ) -> u64
     requires index <= byte_length && byte_length <= source.length && written <= out.length
     ensures result <= out.length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         false -> written,
         true ->
             match written < out.length {
@@ -101,7 +106,8 @@ machine copy_tail(
                     copy_tail(source, index + 1u64, byte_length, out, written + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine union_loop(
@@ -117,8 +123,9 @@ machine union_loop(
 ) -> u64
     requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> written,
         false ->
             match index < left_len {
@@ -173,7 +180,8 @@ machine union_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine sorted_symbol_union(
@@ -184,7 +192,8 @@ public machine sorted_symbol_union(
     out: @mutable [SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     union_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
 }
 
@@ -201,8 +210,9 @@ machine intersection_loop(
 ) -> u64
     requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> written,
         false ->
             match index < left_len {
@@ -241,7 +251,8 @@ machine intersection_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine sorted_symbol_intersection(
@@ -252,7 +263,8 @@ public machine sorted_symbol_intersection(
     out: @mutable [SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     intersection_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
 }
 
@@ -269,8 +281,9 @@ machine difference_loop(
 ) -> u64
     requires index <= left_len && left_len <= left.length && inner_index <= right_len && right_len <= right.length && written <= out.length
     ensures result <= out.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> written,
         false ->
             match index < left_len {
@@ -300,7 +313,8 @@ machine difference_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine sorted_symbol_difference(
@@ -311,7 +325,8 @@ public machine sorted_symbol_difference(
     out: @mutable [SymbolKey]
 ) -> u64
     requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     difference_loop(left, left_len, 0u64, right, right_len, 0u64, out, 0u64, left_len + right_len)
 }
 
@@ -324,8 +339,9 @@ public machine selection_intersect(
     right_len: u64,
     out: @mutable [SymbolKey]
 ) -> SelectionResult
-    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64 {
-    match left_excluded {
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    let outcome: SelectionResult = match left_excluded {
         true ->
             match right_excluded {
                 true -> SelectionResult {
@@ -348,7 +364,8 @@ public machine selection_intersect(
                         len: sorted_symbol_intersection(left, left_len, right, right_len, out)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine selection_excluding(
@@ -360,8 +377,9 @@ public machine selection_excluding(
     right_len: u64,
     out: @mutable [SymbolKey]
 ) -> SelectionResult
-    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64 {
-    match left_excluded {
+    requires left_len <= left.length && left_len <= 4294967295u64 && right_len <= right.length && right_len <= 4294967295u64
+{
+    let outcome: SelectionResult = match left_excluded {
         true ->
             match right_excluded {
                 true -> SelectionResult {
@@ -384,5 +402,6 @@ public machine selection_excluding(
                         len: sorted_symbol_difference(left, left_len, right, right_len, out)
                     }
             }
-    }
+    };
+    outcome
 }

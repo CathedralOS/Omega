@@ -31,8 +31,9 @@ machine assert_check(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -43,7 +44,8 @@ machine assert_check(
 // Adjacent operands of a Rust-encoded structural LessOrEqual clause.
 public machine test_integer_leaf_operands()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     let bytes: @[u8] = "\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x02\0\0\0\x03\x0b\0\0\0\0\0\0\0\x01\x1c\0\0\0\0\0\0\0\x02\x40\0";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -60,7 +62,8 @@ public machine test_integer_leaf_operands()
 
 public machine test_compact_literal_ranges()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     let all: u64 = 18446744073709551615u64;
     let top: u64 = 9223372036854775808u64;
@@ -93,7 +96,8 @@ public machine test_compact_literal_ranges()
         high: u64,
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable writer: |w|::WireWriter = |w|::writer_new();
         assert_check(|w|::write_u32(@mutable writer, @mutable scratch.wire_a[..], 1) == |err|::CODEC_OK);
         assert_check(|w|::write_u8(@mutable writer, @mutable scratch.wire_a[..], 3) == |err|::CODEC_OK);
@@ -117,7 +121,8 @@ public machine test_compact_literal_ranges()
 
 public machine test_integer_leaf_paths_and_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     let entry: @[u8] = "\x01\0\0\0\x2b\x09\0\0\0\0\0\0\0\x01\0\0\0\x04\x04";
     let extent: @[u8] = "\x01\0\0\0\x24\x09\0\0\0\0\0\0\0\0\0\0\0\x02\x40\0";
@@ -145,7 +150,8 @@ public machine test_integer_leaf_paths_and_refusals()
         bytes: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable reader: |w|::WireReader = |w|::reader_new();
         mutable row: |leaf|::IntegerLeaf;
         assert_check(|leaf|::decode_integer_leaf(@mutable reader, bytes, @mutable scratch.segments[..], @mutable row) == expected);
@@ -154,7 +160,8 @@ public machine test_integer_leaf_paths_and_refusals()
 
 public machine test_structural_requirements_preserve_order_and_extent()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Truth and Falsehood are distinct tables in the Rust record fixture.
     let bytes: @[u8] = "\xff\x02\0\0\0\x01\0\0\0\x01\x01\0\0\0\x02\xaa";
     mutable reader: |w|::WireReader = |w|::reader_new();
@@ -169,7 +176,8 @@ public machine test_structural_requirements_preserve_order_and_extent()
 // count) and clauses align >= 1, align <= 16, count <= 64.
 public machine test_encode_u64_field_bounds()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let expected: @[u8] = "\x03\0\0\0\x01\0\0\0\x06\x01\0\0\0\x03\x02\x40\0\x02\x01\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x03\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x10\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x06\x01\0\0\0\x23\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x04\0\0\0\0\0\0\0\x02\x40\0\x01\0\0\0\x03\x02\x40\0\x02\x40\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0";
     mutable bounds: [|clauses|::U64FieldBound; 3];
     bounds[0] = |clauses|::U64FieldBound::AtLeast { field: 3, limit: 1 };
@@ -199,7 +207,8 @@ public machine test_encode_u64_field_bounds()
 
 public machine test_structural_requirements_use_proposition_framing()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CpuSupports uses the same architecture and feature tags in every section.
     check_list("\x01\0\0\0\x01\0\0\0\x1e\0\x01");
     reject("\x01\0\0\0\x01\0\0\0\x1e\0\0", |err|::CODEC_ERR_INVALID_TAG);
@@ -224,20 +233,22 @@ public machine test_structural_requirements_use_proposition_framing()
         index: u64
     )
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        match index < path.length {
             false -> {},
             true -> {
                 path[index] = |sf|::SEG_REFERENT;
                 fill(path, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_requirement_connectives_and_membership()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rows 1 and 2 form a conjunction. The disjunction consumes rows 0 and 3.
     let nested: @[u8] = "\x01\0\0\0\x05\0\0\0\x02\x01\x0d\x01\0\0\0\0\0\0\0\0\0\0\0\x0b\0\0\0\0\0\0\0\x07\x02\0\0\0\x01\0\0\0\x02\0\0\0\x0a\x02\0\0\0\0\0\0\0\x03\0\0\0";
     // Atom implies truth. Wrap it with IsMere, Squash, Boxed and Universal.
@@ -253,7 +264,8 @@ public machine test_requirement_connectives_and_membership()
 machine check_list(
     bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reader: |w|::WireReader = |w|::reader_new();
     let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes);
     assert_check(span.status == |err|::CODEC_OK && span.clause_count == 1 && span.start == 0 && span.end == bytes.length);
@@ -261,7 +273,8 @@ machine check_list(
 
 public machine test_domain_guards()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust floor domain propositions. ValidUtf8(subject) == true, then
     // Extent::Granted's two projected integers summed and compared to 2^64.
     check_guard("\x01\0\0\0\x04\x01\0\0\0\x27\x01\x01\0\0\0\0\0\0\0\0\0\0\0\x01\0\0\0\x02\x01");
@@ -272,7 +285,8 @@ public machine test_domain_guards()
     machine check_guard(
         bytes: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable reader: |w|::WireReader = |w|::reader_new();
         assert_check(|tables|::read(@mutable reader, bytes, |tables|::Mode::Framed).status == |err|::CODEC_OK);
         assert_check(reader.offset == bytes.length);
@@ -284,8 +298,9 @@ public machine test_domain_guards()
         length: u64
     ) -> bool8
         requires length <= bytes.length
-        terminates by length {
-        match length > 0 {
+        terminates by length
+    {
+        let outcome: bool8 = match length > 0 {
             false -> true,
             true -> {
                 mutable reader: |w|::WireReader = |w|::reader_new();
@@ -295,13 +310,15 @@ public machine test_domain_guards()
                     false -> reject_prefixes(bytes, length - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_domain_guard_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Byte predicates are required single bits. Reject absent and combined masks.
     reject("\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\0", |err|::CODEC_ERR_INVALID_TAG);
     reject("\x01\0\0\0\x01\0\0\0\x04\x01\0\0\0\x27\x03", |err|::CODEC_ERR_INVALID_TAG);
@@ -327,7 +344,8 @@ public machine test_domain_guard_refusals()
 
 public machine test_ieee_comparisons_in_structural_requirements()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two direct field operands, then two scalar term tables per bound.
     check_list("\x01\0\0\0\x01\0\0\0\x0b\x03\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x02\0\0\0\0\0\0\0");
     check_list("\x01\0\0\0\x01\0\0\0\x11\x04\x01\x01\0\0\0\x25\x01\0\0\xc0\x3f\x01\0\0\0\x26\x01\0\0\0\0\0\0\0\x01\0\0\0\x01\x01\0\0\0\0\0\0\0\x01");
@@ -360,7 +378,8 @@ public machine test_ieee_comparisons_in_structural_requirements()
 
 public machine test_requirement_table_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let noncanonical: u8 = |err|::CODEC_ERR_NON_CANONICAL_TERM_TABLE;
     reject("\0\0\0\0", |err|::CODEC_ERR_MALFORMED_STRUCTURAL);
     reject("\x01\0\0\0\0\0\0\0", noncanonical);
@@ -381,7 +400,8 @@ machine reject(
     bytes: @[u8],
     expected: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reader: |w|::WireReader = |w|::reader_new();
     let span: |clauses|::ReadRequirements = |clauses|::decode_structural_requirements(@mutable reader, bytes);
     assert_check(span.status == expected && span.clause_count == 0 && span.start == 0 && span.end == 0);
@@ -391,7 +411,7 @@ machine slices_equal(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length != bytes.length {
+    transition left_slice.length != bytes.length {
         true -> false,
         _ -> scan(left_slice, bytes, 0u64)
     }
@@ -402,21 +422,24 @@ machine slices_equal(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] != bytes[index] {
                     true -> false,
                     _ -> scan(left_slice, bytes, index + 1u64)
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine test_structural_fields_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     mutable wr: |w|::WireWriter = |w|::writer_new();
     assert_check(|sf|::encode_ieee_float_format(@mutable wr, @mutable bufs.wire_a[..], |sf|::IEEE_FORMAT_BINARY32) == |err|::CODEC_OK);
@@ -467,7 +490,8 @@ public machine test_structural_fields_round_trip_and_refusals()
 
 public machine test_quotient_catalog_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     |qt|::quotient_catalog_reset(@mutable bufs.cat_in);
     let t_decl: [u8; 4] = [100u8, 101u8, 99u8, 108u8];
@@ -573,7 +597,8 @@ public machine test_quotient_catalog_round_trip_and_refusals()
 
 public machine test_content_projection_postorder_round_trip_and_refusals()
     satisfies FinalCodecsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FinalCodecsTestBufs;
     // Build Quantity: Add(Successor(SubjectField(["len"])), Natural("4"))
     // Postorder rows:

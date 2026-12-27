@@ -46,15 +46,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    match index >= items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index >= items.length {
         true -> false,
         false ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u64(items, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bodies_contain_machine(
@@ -63,15 +65,17 @@ machine bodies_contain_machine(
     index: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    match index >= bodies.length {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match index >= bodies.length {
         true -> false,
         false ->
             match bodies[index].machine_id == machine_id {
                 true -> true,
                 false -> bodies_contain_machine(bodies, machine_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_known_machine(
@@ -79,10 +83,11 @@ machine is_known_machine(
     bodies: @[UnoptimizedBody],
     machine_id: u64
 ) -> bool8 {
-    match contains_u64(known_machines, machine_id, 0u64) {
+    let outcome: bool8 = match contains_u64(known_machines, machine_id, 0u64) {
         true -> true,
         false -> bodies_contain_machine(bodies, machine_id, 0u64)
-    }
+    };
+    outcome
 }
 
 machine bodies_strictly_increasing(
@@ -91,8 +96,9 @@ machine bodies_strictly_increasing(
     prev_id: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    match index >= bodies.length {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match index >= bodies.length {
         true -> true,
         false -> {
             let id: u64 = bodies[index].machine_id;
@@ -101,14 +107,15 @@ machine bodies_strictly_increasing(
                 false -> bodies_strictly_increasing(bodies, index + 1u64, id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine same_contribution(
     left: UnoptimizedOp,
     right: UnoptimizedOp
 ) -> bool8 {
-    match left.kind == right.kind {
+    transition left.kind == right.kind {
         false -> false,
         true -> left.target_id == right.target_id
     }
@@ -120,8 +127,9 @@ machine retained_has_contribution(
     remaining: u64,
     current: UnoptimizedOp
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false ->
             match start >= retained_ops.length {
@@ -132,7 +140,8 @@ machine retained_has_contribution(
                         false -> retained_has_contribution(retained_ops, start +% 1u64, remaining - 1u64, current)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_captured_contributions(
@@ -143,8 +152,9 @@ machine check_captured_contributions(
     cap_start: u64,
     cap_rem: u64
 ) -> u32
-    terminates by cap_rem {
-    match cap_rem == 0u64 {
+    terminates by cap_rem
+{
+    let outcome: u32 = match cap_rem == 0u64 {
         true -> OK,
         false ->
             match cap_start >= captured_ops.length {
@@ -155,7 +165,8 @@ machine check_captured_contributions(
                         true -> check_captured_contributions(retained_ops, ret_start, ret_count, captured_ops, cap_start +% 1u64, cap_rem - 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_op(
@@ -165,7 +176,7 @@ machine validate_op(
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32 {
-    match operation.site_role > SITE_CLEANUP {
+    let outcome: u32 = match operation.site_role > SITE_CLEANUP {
         true -> ERR_INVALID_OP_OR_SITE,
         false ->
             match operation.kind == OP_INVOCATION {
@@ -217,7 +228,8 @@ machine validate_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_body_ops(
@@ -229,8 +241,9 @@ machine validate_body_ops(
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> OK,
         false ->
             match start >= retained_ops.length {
@@ -243,7 +256,8 @@ machine validate_body_ops(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_bodies_loop(
@@ -256,8 +270,9 @@ machine validate_bodies_loop(
     index: u64
 ) -> u32
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    match index >= bodies.length {
+    terminates by bodies.length - index
+{
+    let outcome: u32 = match index >= bodies.length {
         true -> OK,
         false -> {
             let body: UnoptimizedBody = bodies[index];
@@ -284,7 +299,8 @@ machine validate_bodies_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate(
@@ -295,12 +311,13 @@ public machine validate(
     known_boundaries: @[u64],
     known_services: @[u64]
 ) -> u32 {
-    match bodies.length == 0u64 {
+    let outcome: u32 = match bodies.length == 0u64 {
         true -> OK,
         false ->
             match bodies_strictly_increasing(bodies, 1u64, bodies[0u64].machine_id) {
                 false -> ERR_BODIES_ORDER,
                 true -> validate_bodies_loop(bodies, retained_ops, captured_ops, known_machines, known_boundaries, known_services, 0u64)
             }
-    }
+    };
+    outcome
 }

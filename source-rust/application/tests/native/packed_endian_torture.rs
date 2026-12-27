@@ -220,7 +220,7 @@ machine plan_packed(schema: |layout|::Schema, big_endian: bool8) -> |layout|::La
         size_is_dynamic: false,
         align: 1
     };
-    match schema.case_count == 0 && schema.field_count > 0 && schema.field_count <= 64 {
+    transition schema.case_count == 0 && schema.field_count > 0 && schema.field_count <= 64 {
         true -> pack_fields(schema.field_count, schema.fields, initial, 0, 0, 0, big_endian, 65),
         _ -> pack_unsupported(initial)
     }
@@ -248,7 +248,15 @@ machine emit_byte_fragments(
     requires entry_index <= 64 && byte_size <= 8 && byte_pos <= byte_size && entry_index + (byte_size - byte_pos) <= 64 && base_offset <= 1000000u64
 {
     transition byte_pos < byte_size {
-        true -> {
+        true -> emit_byte_fragments_advance(move plan, entry_index, field_key, base_offset, byte_size, byte_pos, big_endian),
+        false -> plan
+    }
+
+    machine emit_byte_fragments_advance(plan: |layout|::LayoutPlan, entry_index: u64, field_key: u64, base_offset: u64, byte_size: u64, byte_pos: u64, big_endian: bool8) -> |layout|::LayoutPlan
+    reaches none
+    terminates by byte_size - byte_pos
+    requires entry_index <= 64 && byte_size <= 8 && byte_pos <= byte_size && entry_index + (byte_size - byte_pos) <= 64 && base_offset <= 1000000u64
+        requires byte_pos < byte_size {
             let container_offset: u64 = match big_endian {
                 true -> base_offset + (byte_size - 1u64 - byte_pos),
                 false -> base_offset + byte_pos
@@ -266,9 +274,7 @@ machine emit_byte_fragments(
             };
             updated.entry_count = entry_index + 1u64;
             emit_byte_fragments(updated, entry_index + 1u64, field_key, base_offset, byte_size, byte_pos + 1u64, big_endian)
-        },
-        false -> plan
-    }
+        }
 }
 
 machine pack_fields(
@@ -306,11 +312,35 @@ machine pack_fields(
         let field_align: u64 = fields[field_index].align;
         let field_key: u64 = fields[field_index].key;
         transition field_size <= 100000u64 && byte_offset + field_size <= 1000000u64 {
-            true -> {
-                match field_align == 1u64 {
-                    true -> {
+            true -> place_one_finish(field_count, fields, move plan, field_index, entry_index, byte_offset, big_endian, remaining_steps, field_key, field_align, field_size),
+            false -> pack_unsupported(plan)
+        }
+
+        machine place_one_finish(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, field_index: u64, entry_index: u64, byte_offset: u64, big_endian: bool8, remaining_steps: u64, field_key: u64, field_align: u64, field_size: u64) -> |layout|::LayoutPlan
+        terminates by remaining_steps
+        requires field_index < 64 && entry_index <= 64 && remaining_steps >= 1 && remaining_steps <= 64 && byte_offset <= 1000000u64
+            requires field_size <= 100000u64 && byte_offset + field_size <= 1000000u64 {
+                transition field_align == 1u64 {
+                    true -> place_one_step_2(field_count, fields, move plan, field_index, entry_index, byte_offset, big_endian, remaining_steps, field_key, field_align, field_size),
+                    false -> place_one_step_3(field_count, fields, plan, field_index, entry_index, byte_offset, big_endian, remaining_steps, field_key, field_align, field_size)
+                }
+
+                machine place_one_step_2(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, field_index: u64, entry_index: u64, byte_offset: u64, big_endian: bool8, remaining_steps: u64, field_key: u64, field_align: u64, field_size: u64) -> |layout|::LayoutPlan
+        terminates by remaining_steps
+        requires field_index < 64 && entry_index <= 64 && remaining_steps >= 1 && remaining_steps <= 64 && byte_offset <= 1000000u64
+            requires field_size <= 100000u64 && byte_offset + field_size <= 1000000u64
+                    requires field_align == 1u64 {
                         transition entry_index < 64u64 {
-                            true -> {
+                            true -> place_one_step_4(field_count, fields, move plan, field_index, entry_index, byte_offset, big_endian, remaining_steps, field_key, field_align, field_size),
+                            false -> pack_unsupported(plan)
+                        }
+
+                        machine place_one_step_4(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, field_index: u64, entry_index: u64, byte_offset: u64, big_endian: bool8, remaining_steps: u64, field_key: u64, field_align: u64, field_size: u64) -> |layout|::LayoutPlan
+        terminates by remaining_steps
+        requires field_index < 64 && entry_index <= 64 && remaining_steps >= 1 && remaining_steps <= 64 && byte_offset <= 1000000u64
+            requires field_size <= 100000u64 && byte_offset + field_size <= 1000000u64
+                    requires field_align == 1u64
+                            requires entry_index < 64u64 {
                                 mutable updated: |layout|::LayoutPlan = move plan;
                                 updated.entries[entry_index] = |layout|::FieldEntry {
                                     key: field_key,
@@ -318,23 +348,30 @@ machine pack_fields(
                                 };
                                 updated.entry_count = entry_index + 1u64;
                                 pack_fields(field_count, fields, updated, field_index + 1u64, entry_index + 1u64, byte_offset + field_size, big_endian, remaining_steps)
-                            },
+                            }
+                    }
+
+                machine place_one_step_3(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, field_index: u64, entry_index: u64, byte_offset: u64, big_endian: bool8, remaining_steps: u64, field_key: u64, field_align: u64, field_size: u64) -> |layout|::LayoutPlan
+        terminates by remaining_steps
+        requires field_index < 64 && entry_index <= 64 && remaining_steps >= 1 && remaining_steps <= 64 && byte_offset <= 1000000u64
+            requires field_size <= 100000u64 && byte_offset + field_size <= 1000000u64
+                    requires field_align != 1u64 {
+                        transition field_size <= 8u64 && entry_index + field_size <= 64u64 {
+                            true -> place_one_step_4(field_count, fields, plan, field_index, entry_index, byte_offset, big_endian, remaining_steps, field_key, field_align, field_size),
                             false -> pack_unsupported(plan)
                         }
-                    },
-                    false -> {
-                        transition field_size <= 8u64 && entry_index + field_size <= 64u64 {
-                            true -> {
+
+                        machine place_one_step_4(field_count: u64, fields: [|layout|::SchemaField; 64], plan: |layout|::LayoutPlan, field_index: u64, entry_index: u64, byte_offset: u64, big_endian: bool8, remaining_steps: u64, field_key: u64, field_align: u64, field_size: u64) -> |layout|::LayoutPlan
+        terminates by remaining_steps
+        requires field_index < 64 && entry_index <= 64 && remaining_steps >= 1 && remaining_steps <= 64 && byte_offset <= 1000000u64
+            requires field_size <= 100000u64 && byte_offset + field_size <= 1000000u64
+                    requires field_align != 1u64
+                            requires field_size <= 8u64 && entry_index + field_size <= 64u64 {
                                 let next_plan: |layout|::LayoutPlan = emit_byte_fragments(plan, entry_index, field_key, byte_offset, field_size, 0u64, big_endian);
                                 pack_fields(field_count, fields, next_plan, field_index + 1u64, entry_index + field_size, byte_offset + field_size, big_endian, remaining_steps)
-                            },
-                            false -> pack_unsupported(plan)
-                        }
+                            }
                     }
-                }
-            },
-            false -> pack_unsupported(plan)
-        }
+            }
     }
     machine finish_pack(
         plan: |layout|::LayoutPlan,
@@ -351,7 +388,7 @@ machine hex_digit(nibble: u8) -> u8
     requires nibble < 16u8
     reaches none
 {
-    match nibble < 10u8 {
+    transition nibble < 10u8 {
         true -> 48u8 + nibble,
         false -> 87u8 + nibble
     }
@@ -371,16 +408,22 @@ machine emit_hex_bytes(label: @[u8], bytes: @[u8])
         reaches |streams|::StandardOutput
     {
         transition byte_index < bytes.length {
-            true -> {
+            true -> emit_loop_advance(bytes, byte_index),
+            false -> {}
+        }
+
+        machine emit_loop_advance(bytes: @[u8], byte_index: u64)
+        terminates by bytes.length - byte_index
+        requires byte_index <= bytes.length
+        reaches |streams|::StandardOutput
+            requires byte_index < bytes.length {
                 let current_byte: u8 = bytes[byte_index];
                 let high_nibble: u8 = current_byte / 16u8;
                 let low_nibble: u8 = current_byte % 16u8;
                 let pair: [u8; 2] = [hex_digit(high_nibble), hex_digit(low_nibble)];
                 |console|::Console::write(@pair[..]);
                 emit_loop(bytes, byte_index + 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -498,7 +541,7 @@ machine roundtrip_inner_be_by_value(input: PackedBe<InnerIntPayload>) -> PackedB
 machine mutate_outer_in_place(target: @mutable PackedLe<OuterPackedPayload>)
     reaches none
 {{
-    transition target.inner_le.unaligned_u64 <= 5000000000000000000u64
+    match target.inner_le.unaligned_u64 <= 5000000000000000000u64
         && target.inner_be.unaligned_u32 <= 3000000000u32
         && target.packed_array[0].unaligned_u16 <= 50000u16
         && target.packed_array[0].unaligned_u64 <= 5000000000000000000u64 {{
@@ -510,7 +553,7 @@ machine mutate_outer_in_place(target: @mutable PackedLe<OuterPackedPayload>)
             target.tail_u64 = target.inner_le.unaligned_u64 + target.packed_array[2].unaligned_u64;
         }},
         false -> {{}}
-    }}
+    }};
 }}
 
 public machine main()
@@ -752,12 +795,18 @@ machine poison_stack_frame(seed: u8) -> u64
         reaches none
     {{
         transition byte_index < target.length {{
-            true -> {{
-                target[byte_index] = byte_value;
-                fill_scratch(target, byte_index + 1u64, byte_value)
-            }},
+            true -> fill_scratch_advance(target, byte_index, byte_value),
             false -> {{}}
         }}
+
+        machine fill_scratch_advance(target: @mutable [u8], byte_index: u64, byte_value: u8)
+        terminates by target.length - byte_index
+        requires byte_index <= target.length
+        reaches none
+            requires byte_index < target.length {{
+                target[byte_index] = byte_value;
+                fill_scratch(target, byte_index + 1u64, byte_value)
+            }}
     }}
 }}
 
@@ -1235,12 +1284,18 @@ public machine main()
         reaches none
     {{
         transition byte_index < target.length {{
-            true -> {{
-                target[byte_index] = byte_value;
-                fill_wire(target, byte_index + 1u64, byte_value)
-            }},
+            true -> fill_wire_advance(target, byte_index, byte_value),
             false -> {{}}
         }}
+
+        machine fill_wire_advance(target: @mutable [u8], byte_index: u64, byte_value: u8)
+        terminates by target.length - byte_index
+        requires byte_index <= target.length
+        reaches none
+            requires byte_index < target.length {{
+                target[byte_index] = byte_value;
+                fill_wire(target, byte_index + 1u64, byte_value)
+            }}
     }}
 }}
 "#

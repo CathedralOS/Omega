@@ -6,7 +6,7 @@ machine checked(position: u64, limit: u64) -> u64
 machine advance(first: u64, second: u64, limit: u64, pick: bool8) -> u64
     requires first <= limit && second <= limit
     reaches none {
-    transition first < limit || second <= limit {
+    let outcome: u64 = match first < limit || second <= limit {
         true -> {
             let take_first: bool8 = first < limit && (second >= limit || pick);
             match take_first {
@@ -15,12 +15,14 @@ machine advance(first: u64, second: u64, limit: u64, pick: bool8) -> u64
             }
         },
         _ -> second
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
-    match advance(42u64, 41u64, 42u64, false) == 42u64 {
+    let outcome: u8 = match advance(42u64, 41u64, 42u64, false) == 42u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

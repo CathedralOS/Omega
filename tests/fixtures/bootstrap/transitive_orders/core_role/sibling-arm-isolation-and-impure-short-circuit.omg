@@ -2,7 +2,7 @@ data Ws { a: u64; b: [u32; 64]; }
 machine touch(ws: @mutable Ws) -> bool8 { ws.a = 1u64; true }
 machine zero_it(v: @mutable u64) { $v = 0u64; }
 machine impure_sc_or(ws: @mutable Ws, wl: @mutable u64) -> u64 {
-    transition $wl > 0u64 && $wl <= 64u64 {
+    let outcome: u64 = match $wl > 0u64 && $wl <= 64u64 {
         true -> match !touch(ws) || $wl >= 64u64 {
             true -> 0u64,
             _ -> {
@@ -11,10 +11,11 @@ machine impure_sc_or(ws: @mutable Ws, wl: @mutable u64) -> u64 {
             }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 machine impure_sc_and(ws: @mutable Ws, wl: @mutable u64) -> u64 {
-    transition true {
+    let outcome: u64 = match true {
         true -> match touch(ws) && $wl < 64u64 {
             true -> {
                 ws.b[$wl] = 13u32;
@@ -22,10 +23,11 @@ machine impure_sc_and(ws: @mutable Ws, wl: @mutable u64) -> u64 {
             },
             _ -> 0u64
         }
-    }
+    };
+    outcome
 }
 machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool8) -> u64 {
-    transition $wl > 0u64 && $wl <= 64u64 {
+    let outcome: u64 = match $wl > 0u64 && $wl <= 64u64 {
         true -> match branch {
             true -> {
                 ws.a = 9u64;
@@ -41,10 +43,11 @@ machine sibling_isolated(ws: @mutable Ws, wl: @mutable u64, branch: bool8) -> u6
             }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 machine nested_stmt_sibling(wl: @mutable u64, branch: bool8) -> u64 {
-    match $wl > 0u64 && $wl <= 64u64 {
+    let outcome: u64 = match $wl > 0u64 && $wl <= 64u64 {
         true -> match branch {
             true -> {
                 $wl = 0u64;
@@ -57,7 +60,8 @@ machine nested_stmt_sibling(wl: @mutable u64, branch: bool8) -> u64 {
             }
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable ws: Ws;
@@ -67,5 +71,5 @@ machine main() -> u8 {
     let r3: u64 = sibling_isolated(@mutable ws, @mutable wl, false);
     let r4: u64 = nested_stmt_sibling(@mutable wl, false);
     // r1=11, r2=13, r3=(5-1)+10=14 (wl=4), r4=(4-1)+1=4 -> 11+13+14+4 = 42
-    match r1 == 11u64 && r2 == 13u64 && r3 == 14u64 && r4 == 4u64 { true -> 42u8, _ -> 7u8 }
+    transition r1 == 11u64 && r2 == 13u64 && r3 == 14u64 && r4 == 4u64 { true -> 42u8, _ -> 7u8 }
 }

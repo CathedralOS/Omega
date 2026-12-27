@@ -150,11 +150,17 @@ machine copy_digest_into_lineage(
     terminates by 32u64 - digest_index {
     transition digest_index == 32u64 {
         true -> {},
-        false -> {
+        false -> copy_digest_into_lineage_advance(digest, destination, digest_index)
+    }
+
+    machine copy_digest_into_lineage_advance(digest: @[u8; 32], destination: @mutable [u8; 45], digest_index: u64)
+    requires digest_index <= 32u64
+    reaches none
+    terminates by 32u64 - digest_index
+        requires digest_index != 32u64 {
             destination[1u64 + digest_index] = digest[digest_index];
             copy_digest_into_lineage(digest, destination, digest_index + 1u64)
         }
-    }
 }
 
 public machine test_epsilon_literal_encoding()
@@ -207,13 +213,18 @@ public machine test_sha256_stream_pure_vectors()
         reaches none
         terminates by remaining {
         transition remaining > 0u64 {
-            true -> {
+            true -> feed_chunks_advance(state, chunk, remaining),
+            false -> {}
+        }
+
+        machine feed_chunks_advance(state: @mutable |sha256_stream|::Sha256Stream, chunk: @[u8], remaining: u64)
+        reaches none
+        terminates by remaining
+            requires remaining > 0u64 {
                 |sha256_stream|::sha256_update(state, chunk);
                 transition {
                     _ -> feed_chunks(state, chunk, remaining - 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }

@@ -38,19 +38,22 @@ public data ColdSpanTableCreateOutcome {
 
 public machine cold_span_table_create(
 ) -> ColdSpanTableCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<ColdByteSpan>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ColdSpanTableCreateOutcome = match |dyn|::allocate::<ColdByteSpan>(0u64) {
         |dyn|::CreateOutcome::Failed -> ColdSpanTableCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } -> ColdSpanTableCreateOutcome::Ok {
                 table: ColdSpanTable { source_id: 0u32, spans: move buffer, count: 0u32 }
             }
-    }
+    };
+    outcome
 }
 
 public machine cold_span_table_release(
     table: ColdSpanTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { source_id as _, spans, count as _ } = move table;
     |dyn|::release::<ColdByteSpan>(move spans);
 }
@@ -94,9 +97,10 @@ public machine cold_span_table_push(
     table: @mutable ColdSpanTable,
     span: ColdByteSpan
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let index: u64 = table.count as u64;
-    transition index < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<ColdByteSpan>(@mutable table.spans, index + 1u64) {
+    let outcome: u32 = match index < 4294967294u64 && |dyn|::ensure_len_zeroed_in_place::<ColdByteSpan>(@mutable table.spans, index + 1u64) {
         true -> {
             let view: @mutable [ColdByteSpan] = |dyn|::as_mut_slice::<ColdByteSpan>(@mutable table.spans);
             view[index] = span;
@@ -104,7 +108,8 @@ public machine cold_span_table_push(
             (index + 1u64) as u32
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine cold_span_table_get(
@@ -113,7 +118,7 @@ public machine cold_span_table_get(
 ) -> ColdByteSpan {
     let slot: u64 = arena_index as u64;
     let view: @[ColdByteSpan] = |dyn|::as_slice::<ColdByteSpan>(@table.spans);
-    match slot > 0u64 && slot <= (table.count as u64) && slot <= view.length {
+    transition slot > 0u64 && slot <= (table.count as u64) && slot <= view.length {
         true -> view[slot - 1u64],
         false -> ColdByteSpan { .. }
     }
@@ -152,7 +157,7 @@ public machine cold_span_table_rewind(
             table.count = checkpoint.count;
         },
         false -> {}
-    }
+    };
 }
 
 // Computes 1-based `(line, column)` lazily by scanning `source[0..limit]` only
@@ -176,23 +181,36 @@ public machine cold_span_line_column(
         column: u32
     ) -> DiagnosticLineColumn
         requires offset <= limit, limit <= source.length
-        terminates by limit - offset {
+        terminates by limit - offset
+    {
         transition offset < limit {
             false -> DiagnosticLineColumn { line: line, column: column },
-            true -> {
-                let byte_value: u8 = source[offset];
-                let next_offset: u64 = offset + 1u64;
-                transition byte_value == 10u8 {
-                    true -> scan_newlines(source, next_offset, limit, line +% 1u32, 1u32),
-                    false -> {
-                        let next_column: u32 = match byte_value == 13u8 {
-                            true -> column,
-                            false -> column +% 1u32
-                        };
-                        scan_newlines(source, next_offset, limit, line, next_column)
-                    }
-                }
-            }
+            true -> scan_newlines_advance(source, offset, limit, line, column)
+        }
+
+        machine scan_newlines_advance(
+            source: @[u8],
+            offset: u64,
+            limit: u64,
+            line: u32,
+            column: u32
+        ) -> DiagnosticLineColumn
+            requires offset <= limit, limit <= source.length
+            terminates by limit - offset
+            requires offset < limit
+        {
+            let byte_value: u8 = source[offset];
+            let next_offset: u64 = offset + 1u64;
+            let next_column: u32 = match byte_value {
+                10u8 -> 1u32,
+                13u8 -> column,
+                _ -> column +% 1u32
+            };
+            let next_line: u32 = match byte_value == 10u8 {
+                true -> line +% 1u32,
+                false -> line
+            };
+            scan_newlines(source, next_offset, limit, next_line, next_column)
         }
     }
 }

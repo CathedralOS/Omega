@@ -5,7 +5,7 @@ machine eq_len_sum(a: @[u8], b: @[u8]) -> u64
     a.length
 }
 machine cross_depth_eq(a: @[u8], b: @[u8], c: @[u8]) -> u64 {
-    match b.length != c.length {
+    let outcome: u64 = match b.length != c.length {
         true -> 0u64,
         false -> {
             match a.length != c.length {
@@ -13,16 +13,18 @@ machine cross_depth_eq(a: @[u8], b: @[u8], c: @[u8]) -> u64 {
                 false -> eq_len_sum(a, b)
             }
         }
-    }
+    };
+    outcome
 }
 machine push_item(w: @mutable [u32], n: u64, v: u32) -> u64
     requires n <= w.length
     ensures result <= w.length
 {
-    match n < w.length {
+    let outcome: u64 = match n < w.length {
         true -> { w[n] = v; n + 1u64 },
         false -> n
-    }
+    };
+    outcome
 }
 machine accept_len(w: @mutable [u32], n: u64) -> u64
     requires n <= w.length
@@ -47,16 +49,21 @@ machine is_sorted_adj(arr: @[u8; 8], i: u64, len: u64) -> bool8
     terminates by len - i
 {
     transition i + 1u64 < len {
-        true -> {
+        true -> is_sorted_adj_advance(arr, i, len),
+        _ -> true
+    }
+
+    machine is_sorted_adj_advance(arr: @[u8; 8], i: u64, len: u64) -> bool8
+    requires len <= 8u64 && i <= len
+    terminates by len - i
+        requires i + 1u64 < len {
             let a: u8 = arr[i];
             let b: u8 = arr[i + 1u64];
             transition b < a {
                 true -> false,
                 _ -> is_sorted_adj(arr, i + 1u64, len)
             }
-        },
-        _ -> true
-    }
+        }
 }
 machine bsearch_lower(arr: @[u8; 8], lo: u64, hi: u64, target: u8) -> u64
     requires lo <= hi && hi <= 8u64
@@ -64,25 +71,45 @@ machine bsearch_lower(arr: @[u8; 8], lo: u64, hi: u64, target: u8) -> u64
     terminates by hi - lo
 {
     transition lo < hi {
-        true -> {
+        true -> bsearch_lower_advance(arr, lo, hi, target),
+        _ -> lo
+    }
+
+    machine bsearch_lower_advance(arr: @[u8; 8], lo: u64, hi: u64, target: u8) -> u64
+    requires lo <= hi && hi <= 8u64
+    ensures result >= lo, result <= hi
+    terminates by hi - lo
+        requires lo < hi {
             let mid: u64 = lo + ((hi - lo) / 2u64);
             transition arr[mid] < target {
-                true -> {
+                true -> bsearch_lower_step_2(arr, lo, hi, target, mid),
+                _ ->
+                    bsearch_lower_step_3(arr, lo, hi, target, mid)
+            }
+
+            machine bsearch_lower_step_2(arr: @[u8; 8], lo: u64, hi: u64, target: u8, mid: u64) -> u64
+    requires lo <= hi && hi <= 8u64
+    ensures result >= lo, result <= hi
+    terminates by hi - lo
+        requires lo < hi
+                requires arr[mid] < target {
                     let next_lo: u64 = mid + 1u64;
-                    match hi - next_lo < hi - lo {
+                    transition hi - next_lo < hi - lo {
                         true -> bsearch_lower(arr, next_lo, hi, target),
                         false -> lo
                     }
-                },
-                _ ->
-                    match mid - lo < hi - lo {
+                }
+
+            machine bsearch_lower_step_3(arr: @[u8; 8], lo: u64, hi: u64, target: u8, mid: u64) -> u64
+    requires lo <= hi && hi <= 8u64
+    ensures result >= lo, result <= hi
+    terminates by hi - lo
+        requires lo < hi
+                requires arr[mid] >= target { transition mid - lo < hi - lo {
                         true -> bsearch_lower(arr, lo, mid, target),
                         false -> lo
-                    }
-            }
-        },
-        _ -> lo
-    }
+                    } }
+        }
 }
 machine main() -> u8 {
     let s: u64 = cross_depth_eq("abc", "def", "ghi");
@@ -91,7 +118,7 @@ machine main() -> u8 {
     let arr: [u8; 8] = [1u8, 2u8, 4u8, 7u8, 9u8, 12u8, 15u8, 20u8];
     let sorted: bool8 = is_sorted_adj(@arr, 0u64, 8u64);
     let pos: u64 = bsearch_lower(@arr, 0u64, 8u64, 9u8);
-    match s == 3u64 && wn == 1u64 && w[0u64] == 9u32 && sorted && pos == 4u64 {
+    transition s == 3u64 && wn == 1u64 && w[0u64] == 9u32 && sorted && pos == 4u64 {
         true -> 42u8,
         false -> 7u8
     }

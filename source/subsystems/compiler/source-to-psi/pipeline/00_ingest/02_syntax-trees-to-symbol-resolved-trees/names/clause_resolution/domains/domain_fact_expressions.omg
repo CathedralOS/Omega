@@ -25,8 +25,9 @@ machine find_unique_field_step(
     matched_count: u32,
     matched_symbol: u32
 ) -> LogicalMemberRewrite
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: LogicalMemberRewrite = match remaining == 0u64 {
         true ->
             match matched_count == 1u32 {
                 true -> LogicalMemberRewrite { should_rewrite: true, field_symbol: matched_symbol },
@@ -51,7 +52,8 @@ machine find_unique_field_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_logical_self_member_rewrite(
@@ -60,7 +62,7 @@ public machine classify_logical_self_member_rewrite(
     locals: @[ProofLocalEntry],
     member_hash: u64
 ) -> LogicalMemberRewrite {
-    match logical_data_subject && receiver_is_bare_self {
+    transition logical_data_subject && receiver_is_bare_self {
         false -> LogicalMemberRewrite { should_rewrite: false, field_symbol: FIELD_SYMBOL_INVALID },
         true -> find_unique_field_step(locals, member_hash, 0u64, locals.length, 0u32, FIELD_SYMBOL_INVALID)
     }
@@ -78,8 +80,9 @@ machine count_local_name_matches(
     remaining: u64,
     found: u32
 ) -> u32
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match remaining == 0u64 {
         true -> found,
         false ->
             match cursor < locals.length {
@@ -94,7 +97,8 @@ machine count_local_name_matches(
                         false -> count_local_name_matches(locals, target_hash, cursor + 1u64, remaining - 1u64, found)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_proof_free_call_target(
@@ -103,7 +107,7 @@ public machine classify_proof_free_call_target(
     global_free_symbol_valid: bool8
 ) -> u8 {
     let matches: u32 = count_local_name_matches(locals, target_hash, 0u64, locals.length, 0u32);
-    match matches {
+    let outcome: u8 = match matches {
         1u32 -> FREE_CALL_LOCAL_UNSERVED,
         2u32 -> FREE_CALL_LOCAL_AMBIGUOUS,
         _ ->
@@ -111,7 +115,8 @@ public machine classify_proof_free_call_target(
                 true -> FREE_CALL_GLOBAL_RESOLVED,
                 false -> FREE_CALL_GLOBAL_UNRESOLVED
             }
-    }
+    };
+    outcome
 }
 
 public data ProofMembershipOutcome [copy] {
@@ -138,15 +143,17 @@ machine any_value_param_step(
     index: u64
 ) -> bool8
     requires index <= param_is_value.length
-    terminates by param_is_value.length - index {
-    match index >= param_is_value.length {
+    terminates by param_is_value.length - index
+{
+    let outcome: bool8 = match index >= param_is_value.length {
         true -> false,
         false ->
             match param_is_value[index] {
                 true -> true,
                 false -> any_value_param_step(param_is_value, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -178,7 +185,7 @@ public machine evaluate_data_zero_gate_short_circuit(
     saw_membership: bool8,
     memberships_admit_zero: bool8
 ) -> ZeroGatePlan {
-    match first_variant_gates_zero {
+    let outcome: ZeroGatePlan = match first_variant_gates_zero {
         true -> ZeroGatePlan { zero_gated: true, evaluated_memberships: false },
         false ->
             match has_requires_facts {
@@ -192,5 +199,6 @@ public machine evaluate_data_zero_gate_short_circuit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

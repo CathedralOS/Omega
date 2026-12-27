@@ -9,7 +9,7 @@ public const ORDERING_BYTES_CASE_COUNT: u64 = 22;
 public machine ordering_bytes_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "ordering_byte_zero_equal",
         1 -> "ordering_byte_maximum_equal",
         2 -> "ordering_byte_varied_equal",
@@ -39,7 +39,7 @@ public machine ordering_bytes_case_name(
 machine byte_case_left(
     base_idx: u64
 ) -> u64 {
-    match base_idx {
+    transition base_idx {
         0 -> 0,
         1 -> 255,
         2 -> 165,
@@ -59,7 +59,7 @@ machine byte_case_left(
 machine byte_case_right(
     base_idx: u64
 ) -> u64 {
-    match base_idx {
+    transition base_idx {
         0 -> 0,
         1 -> 255,
         2 -> 165,
@@ -79,7 +79,7 @@ machine byte_case_right(
 machine byte_case_expected_kind(
     base_idx: u64
 ) -> u64 {
-    match base_idx {
+    transition base_idx {
         0 -> 1,
         1 -> 1,
         2 -> 1,
@@ -104,13 +104,13 @@ public machine build_ordering_bytes_case(
     expected_buffer: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) {
-    transition index < ORDERING_BYTES_CASE_COUNT {
+    match index < ORDERING_BYTES_CASE_COUNT {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
         true -> run_valid_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state)
-    }
+    };
 
     machine run_valid_case(
         index: u64,
@@ -157,7 +157,7 @@ public machine build_ordering_bytes_case(
         let left: u64 = byte_case_left(base_idx);
         let right: u64 = byte_case_right(base_idx);
         let expected: u64 = byte_case_expected_kind(base_idx);
-        transition left < 256 && right < 256 {
+        match left < 256 && right < 256 {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
@@ -296,7 +296,7 @@ public machine build_ordering_bytes_case(
                     }
                 }
             }
-        }
+        };
     }
 
     machine emit_wrong_owner_envelope(
@@ -360,13 +360,13 @@ public machine build_ordering_bytes_case(
         let coordinate: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12 + bounded_prefix_bytes + 12;
         |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-        transition !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
+        match !rows.overflow && !request_state.overflow && definitions_ok && prop_ok && prefix_ok {
             false -> {
                 request_state.overflow = true;
                 expected_state.overflow = true;
             },
             true -> |wire_mod|::push_failure_expectation(expected_buffer, expected_state, 0x01u8, 12u64, coordinate, 0u64, 0u64)
-        }
+        };
 
         machine sum_prefix_before(
             rows: @|literal_rows|::LiteralRows,
@@ -378,14 +378,18 @@ public machine build_ordering_bytes_case(
             terminates by |literal_rows|::LIT_MAX_PROOFS - position {
             transition final_1based >= 1 && position < final_1based - 1 && position < rows.proof_count && position < |literal_rows|::LIT_MAX_PROOFS {
                 false -> accum,
-                true -> {
+                true -> sum_prefix_before_advance(rows, final_1based, position, accum)
+            }
+
+            machine sum_prefix_before_advance(rows: @|literal_rows|::LiteralRows, final_1based: u64, position: u64, accum: u64) -> u64
+            requires position <= |literal_rows|::LIT_MAX_PROOFS
+            terminates by |literal_rows|::LIT_MAX_PROOFS - position {
                     let words: u64 = rows.proof_lengths[position] as u64;
                     transition words <= 4096 && accum <= 16777216 {
                         false -> 0xFFFFFFFFFFFFFFFFu64,
                         true -> sum_prefix_before(rows, final_1based, position + 1, accum + 4 + (words * 4))
                     }
                 }
-            }
         }
     }
 }

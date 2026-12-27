@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine require_true(
 
 public machine test_policy_suffixes_and_operations()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|pol|::suffix(|pol|::DOMAIN_EXACT) == |pol|::SUFFIX_UNWRITTEN);
     require_true(|pol|::suffix(|pol|::DOMAIN_WRAPPING) == |pol|::SUFFIX_TOTAL_WRAPPING);
     require_true(|pol|::suffix(|pol|::DOMAIN_SATURATING) == |pol|::SUFFIX_TOTAL_SATURATING);
@@ -66,15 +68,17 @@ machine signed_to_bits(
     bits: u64
 ) -> u64
     requires bits >= 1u64 && bits <= 32u64
-    requires value >= -2147483648i64 && value <= 2147483647i64 {
+    requires value >= -2147483648i64 && value <= 2147483647i64
+{
     let mask: u64 = (1u64 << bits) - 1u64;
-    match value >= 0i64 {
+    let outcome: u64 = match value >= 0i64 {
         true -> (value as u64) & mask,
         false -> {
             let mag: u64 = (0i64 - value) as u64;
             (0u64 -% mag) & mask
         }
-    }
+    };
+    outcome
 }
 
 machine clamp_unsigned(
@@ -84,10 +88,11 @@ machine clamp_unsigned(
 ) -> u64
     requires bits >= 1u64 && bits <= 32u64
     requires count < bits
-    requires value <= 4294967295u64 {
+    requires value <= 4294967295u64
+{
     let limit: u64 = (1u64 << bits) - 1u64;
     let shifted: u64 = value << count;
-    match shifted > limit {
+    transition shifted > limit {
         true -> limit,
         false -> shifted
     }
@@ -100,7 +105,8 @@ machine clamp_signed_bits(
 ) -> u64
     requires bits >= 1u64 && bits <= 32u64
     requires count < bits
-    requires value >= -2147483648i64 && value <= 2147483647i64 {
+    requires value >= -2147483648i64 && value <= 2147483647i64
+{
     let half: i64 = (1u64 << (bits - 1u64)) as i64;
     let low: i64 = 0i64 - half;
     let high: i64 = half - 1i64;
@@ -122,7 +128,7 @@ machine clamp_signed_bits(
             }
         }
     };
-    match clamped >= -2147483648i64 && clamped <= 2147483647i64 {
+    transition clamped >= -2147483648i64 && clamped <= 2147483647i64 {
         true -> signed_to_bits(clamped, bits),
         false -> 0u64
     }
@@ -142,8 +148,9 @@ machine check_unsigned_counts(
     requires (plan.node_count as u64) <= 14u64
     requires (plan.result_slot as u64) < 16u64
     crashes? Trap
-    terminates by bits - count {
-    transition count < bits {
+    terminates by bits - count
+{
+    match count < bits {
         true -> {
             let got: u64 = |pol|::eval_saturating_shift_left_dag(false, bits, value, count, nodes, plan);
             let expected: u64 = clamp_unsigned(value, count, bits);
@@ -151,7 +158,7 @@ machine check_unsigned_counts(
             check_unsigned_counts(bits, value, count + 1u64, nodes, plan)
         },
         _ -> {}
-    }
+    };
 }
 
 machine check_unsigned_width(
@@ -163,7 +170,8 @@ machine check_unsigned_width(
     requires nodes.length >= 16u64
     requires (plan.node_count as u64) <= 14u64
     requires (plan.result_slot as u64) < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let max_u: u64 = (1u64 << bits) - 1u64;
     check_unsigned_counts(bits, 0u64, 0u64, nodes, plan);
     check_unsigned_counts(bits, 1u64, 0u64, nodes, plan);
@@ -186,8 +194,9 @@ machine check_signed_counts(
     requires (plan.node_count as u64) <= 14u64
     requires (plan.result_slot as u64) < 16u64
     crashes? Trap
-    terminates by bits - count {
-    transition count < bits {
+    terminates by bits - count
+{
+    match count < bits {
         true -> {
             let raw_bits: u64 = signed_to_bits(value, bits);
             let got: u64 = |pol|::eval_saturating_shift_left_dag(true, bits, raw_bits, count, nodes, plan);
@@ -196,7 +205,7 @@ machine check_signed_counts(
             check_signed_counts(bits, value, count + 1u64, nodes, plan)
         },
         _ -> {}
-    }
+    };
 }
 
 machine check_signed_sample(
@@ -212,8 +221,9 @@ machine check_signed_sample(
     requires nodes.length >= 16u64
     requires (plan.node_count as u64) <= 14u64
     requires (plan.result_slot as u64) < 16u64
-    crashes? Trap {
-    match value >= low && value <= high {
+    crashes? Trap
+{
+    transition value >= low && value <= high {
         true -> check_signed_counts(bits, value, 0u64, nodes, plan),
         false -> {}
     }
@@ -228,7 +238,8 @@ machine check_signed_width(
     requires nodes.length >= 16u64
     requires (plan.node_count as u64) <= 14u64
     requires (plan.result_slot as u64) < 16u64
-    crashes? Trap {
+    crashes? Trap
+{
     let half: i64 = (1u64 << (bits - 1u64)) as i64;
     let low: i64 = 0i64 - half;
     let high: i64 = half - 1i64;
@@ -241,7 +252,8 @@ machine check_signed_width(
 
 public machine test_saturating_shift_left_dag_matches_clamping()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let third_value: |pol|::ShiftDagNode = |pol|::empty_shift_node();
     mutable nodes: [|pol|::ShiftDagNode; 16] = [
         third_value,
@@ -281,7 +293,8 @@ public machine test_saturating_shift_left_dag_matches_clamping()
 
 public machine test_unserved_refusal_and_callback_witness()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let witness: |uns|::CallbackWitness = |uns|::callback_witness(10u32, 20u32, 30u32, true, 40u32);
     require_true(witness.parameter == 10u32 && witness.has_requirement_target && witness.requirement_target == 40u32);
 
@@ -300,7 +313,8 @@ public machine test_unserved_refusal_and_callback_witness()
 
 public machine test_canonical_clauses_and_float_sources()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pair: |canon|::OrderedPair = |canon|::canonicalize_equality_pair(8u64, 3u64);
     require_true(pair.left == 3u64 && pair.right == 8u64);
 
@@ -386,7 +400,8 @@ public machine test_canonical_clauses_and_float_sources()
 
 public machine test_wired_lowering_core_entrypoints()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ordered: |canon|::OrderedPair = |entrypoints|::canonicalize_equality_pair(9u64, 3u64);
     let already: |canon|::OrderedPair = |entrypoints|::canonicalize_equality_pair(2u64, 8u64);
     require_true(ordered.left == 3u64 && ordered.right == 9u64);
@@ -401,7 +416,8 @@ public machine test_wired_lowering_core_entrypoints()
 
 public machine test_canonical_clauses_with_scratch_stable_and_fail_closed()
     satisfies Stage05LoweringCoreTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero: |canon|::AssociatedClause = |canon|::AssociatedClause { order_key: 0u64, proposition_id: 0u32, associated_id: 0u32 };
     mutable scratch: [|canon|::AssociatedClause; 9] = [zero, zero, zero, zero, zero, zero, zero, zero, zero];
     mutable rows: [|canon|::AssociatedClause; 9] = [

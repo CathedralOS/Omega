@@ -31,7 +31,7 @@ machine literal_matches_carrier(
     let width: u32 = |types|::type_data_b(pool, carrier);
     let unbounded: u32 = |types|::type_data_c(pool, carrier);
     let exact_landing: bool8 = literal.landing.domain == |numeric|::ARITH_EXACT;
-    transition |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || literal.is_large {
+    let outcome: bool8 = match |types|::type_kind(pool, carrier) != |types|::TY_KIND_INT || literal.is_large {
         true -> false,
         false ->
             match width == 0u32 {
@@ -67,7 +67,8 @@ machine literal_matches_carrier(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine integers_match_carrier(
@@ -88,7 +89,8 @@ machine literal_matches_expr(
     expected_generation: u32
 ) -> bool8 {
     let slot: u64 = handle.arena_index as u64;
-    transition handle.generation == 0u32 || handle.generation != expected_generation || slot == 0u64 || slot > expressions.nodes.length || slot > expressions.count {
+    let outcome: bool8 = match handle.generation == 0u32 || handle.generation != expected_generation || slot == 0u64 || slot > expressions.nodes.length
+            || slot > expressions.count {
         true -> false,
         false ->
             match |exprs|::expr_nodes_get(expressions, slot - 1u64) {
@@ -96,7 +98,8 @@ machine literal_matches_expr(
                     integers_match_carrier(pool, carrier, literal, |exprs|::expr_integer_expressions_get(expressions, int_slot as u64).value),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine operands_match(
@@ -109,7 +112,7 @@ machine operands_match(
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
     let generation: u32 = tables.text.sources[0].generation;
-    match expected {
+    let outcome: bool8 = match expected {
         StaticValueOperand::Absent -> false,
         StaticValueOperand::Expression { handle as expected_handle } ->
             match supplied {
@@ -127,7 +130,8 @@ machine operands_match(
                 StaticValueOperand::ConstLiteral { value as supplied_literal } ->
                     integers_match_carrier(@typed.pool, carrier, expected_literal, supplied_literal)
             }
-    }
+    };
+    outcome
 }
 
 machine operand(
@@ -137,7 +141,7 @@ machine operand(
 ) -> StaticValueOperand {
     let index: u64 = (arguments.start.arena_index as u64) + (offset as u64);
     let slot: u64 = index -| 1;
-    transition {
+    let outcome: StaticValueOperand = match {
         offset >= arguments.count || arguments.start.arena_index == 0 || arguments.start.generation != tables.text.sources[0].generation ->
             StaticValueOperand::Absent,
         index == 0 || index >(tables.expressions.static_count as u64) -> StaticValueOperand::Absent,
@@ -169,7 +173,8 @@ machine operand(
                 |exprs|::StaticMachineArgument::Name { .. } -> StaticValueOperand::Absent,
                 |exprs|::StaticMachineArgument::EvidenceProjection { .. } -> StaticValueOperand::Absent
             }
-    }
+    };
+    outcome
 }
 
 public machine check(
@@ -183,11 +188,11 @@ public machine check(
     typed: @mutable |types|::TypedSyntaxSideTable
 ) {
     let id: u64 = owner as u64;
-    transition {
+    match {
         id == 0 || id > resolved.type_parameters.length || arguments.count == 0 -> {},
         |symbols|::generic_binders_get(resolved, id - 1).plain_types || |symbols|::type_parameters_get(resolved, id - 1).start.generation != tables.text.sources[0].generation -> {},
         _ -> visit(bytes, tables, resolved, owner, |symbols|::type_parameters_get(resolved, id - 1), arguments, start, end, arguments.count, typed)
-    }
+    };
 
     machine visit(
         bytes: @|spelling_pool|::StringPool,
@@ -204,7 +209,7 @@ public machine check(
         terminates by remaining
     {
         let index: u64 = (arguments.start.arena_index as u64) + (remaining as u64);
-        transition {
+        match {
             remaining == 0 || !|types|::is_ok(typed) -> {},
             index < 2 || index - 2 >= tables.expressions.static_arguments.length || index - 2 >= resolved.static_syms.length ->
                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, start, end, owner, 0),
@@ -243,7 +248,7 @@ public machine check(
                 };
                 visit(bytes, tables, resolved, owner, formals, arguments, start, end, remaining - 1, typed)
             }
-        }
+        };
     }
 }
 
@@ -260,7 +265,7 @@ machine matches_provider(
     typed: @|types|::TypedSyntaxSideTable
 ) -> bool8 {
     let selected: u64 = provider as u64;
-    transition {
+    let outcome: bool8 = match {
         formal >= tables.generics.types.length || formal >= tables.generics.type_count as u64 || selected == 0 || selected > |symbols|::MAX_SYMBOLS -> false,
         |symbols|::type_parameters_get(resolved, selected - 1).count != 1 || |symbols|::type_parameters_get(resolved, selected - 1).start.generation != tables.text.sources[0].generation ->
             false,
@@ -276,7 +281,7 @@ machine matches_provider(
                 |decl|::TypeParameterKind::Machine -> 0u64,
                 |decl|::TypeParameterKind::InferredMachine -> 0u64
             };
-            transition {
+            match {
                 reference == 0 || reference > tables.type_references.nodes.length || reference > resolved.type_syms.length || head.name == 0 || head.qualifier != 0 || head.subject_name == 0 ->
                     false,
                 _ -> {
@@ -291,14 +296,14 @@ machine matches_provider(
                             },
                         _ -> 0
                     };
-                    transition {
+                    match {
                         |declarations|::lookup_symbol_kind(resolved, required) != |symbols|::KIND_TRAIT || |symbols|::lookup_lexical(resolved, provider, head.name, |symbols|::NS_TYPE) != required ->
                             false,
                         !|declarations|::binder_of(resolved, parameter, provider) || source == 0 || source > resolved.type_syms.length -> false,
                         _ -> {
                             let subject: u32 = |symbols|::type_syms_get(resolved, source - 1);
                             let id: u64 = subject as u64;
-                            transition {
+                            match {
                                 !|declarations|::binder_of(resolved, subject, owner) || id == 0 || id > resolved.symbol_decl_index.length -> false,
                                 _ -> {
                                     let position: u32 = argument_position(resolved, subject, formals);
@@ -320,7 +325,8 @@ machine matches_provider(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine argument_position(
@@ -329,7 +335,7 @@ machine argument_position(
     formals: |rel|::PageHandleSpan
 ) -> u32 {
     let index: u64 = subject as u64;
-    transition index > 0 && index <= resolved.symbol_decl_index.length {
+    let outcome: u32 = match index > 0 && index <= resolved.symbol_decl_index.length {
         false -> formals.count,
         true -> {
             let parameter: u32 = |symbols|::symbol_decl_index_get(resolved, index - 1) +| 1;
@@ -338,7 +344,8 @@ machine argument_position(
                 false -> formals.count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Structural equality here is sufficient evidence for an open argument.
@@ -354,7 +361,7 @@ public machine same_value(
 ) -> bool8 {
     let left: u64 = expected.arena_index as u64;
     let right: u64 = supplied.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         expected.generation == 0 || expected.generation != supplied.generation || expected.generation != tables.text.sources[0].generation -> false,
         left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
             false,
@@ -396,7 +403,8 @@ public machine same_value(
                 _ -> scalar(tables, resolved, expected, supplied, carrier, typed, tables.expressions.count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_elements(
@@ -412,13 +420,14 @@ machine compare_elements(
 {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         left < 2 || right < 2 || left - 2 >= tables.expressions.expression_handles.length || right - 2 >= tables.expressions.expression_handles.length -> false,
         !scalar(tables, resolved, |exprs|::expr_expression_handles_get(@tables.expressions, left - 2), |exprs|::expr_expression_handles_get(@tables.expressions, right - 2), carrier, typed, tables.expressions.count) ->
             false,
         _ -> compare_elements(tables, resolved, expected, supplied, carrier, typed, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine field(
@@ -429,7 +438,8 @@ machine field(
 ) -> u32 {
     let start: u64 = item.name.source_span.span.start as u64;
     let end: u64 = item.name.source_span.span.end as u64;
-    transition item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end && end <= bytes.length {
+    let outcome: u32 = match item.qualifier.kind == |ids|::IDENT_KIND_MISSING && item.name.kind == |ids|::IDENT_KIND_SOURCE_BACKED && start < end
+            && end <= bytes.length {
         false -> 0,
         true ->
             |symbols|::find_child_by_name_and_kind(
@@ -438,7 +448,8 @@ machine field(
                 |symbols|::lookup_name_id(@resolved.names, |spelling_pool|::spelling(bytes, start, end)),
                 |symbols|::KIND_FIELD
             )
-    }
+    };
+    outcome
 }
 
 machine compare_fields(
@@ -455,20 +466,21 @@ machine compare_fields(
 {
     let left: u64 = (expected.start.arena_index as u64) + (remaining as u64);
     let right: u64 = (supplied.start.arena_index as u64) + (remaining as u64);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         left < 2 || right < 2 || left - 2 >= tables.expressions.fields.length || right - 2 >= tables.expressions.fields.length -> false,
         _ -> {
             let formal: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, left - 2);
             let actual: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, right - 2);
             let symbol: u32 = field(bytes, resolved, owner, formal);
-            transition {
+            match {
                 symbol == 0 || symbol != field(bytes, resolved, owner, actual) -> false,
                 !scalar(tables, resolved, formal.value, actual.value, |declarations|::get_sym_type(typed, symbol), typed, tables.expressions.count) -> false,
                 _ -> compare_fields(bytes, tables, resolved, expected, supplied, owner, typed, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 data Pair [copy] {
@@ -499,11 +511,12 @@ machine scalar(
 ) -> bool8 {
     mutable stack: [Pair; SCALAR_PAIRS];
     stack[0] = Pair { expected: expected, supplied: supplied };
-    match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
+    let outcome: bool8 = match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
         ScalarMatch::Equal -> true,
         ScalarMatch::Different -> false,
         ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 0)
-    }
+    };
+    outcome
 
     // Start over with a larger table. The last one has a row for every
     // expression on the page.
@@ -520,11 +533,11 @@ machine scalar(
         requires attempt < WIDER_TABLES
         terminates by WIDER_TABLES - attempt
     {
-        transition attempt == 0 {
+        let outcome: bool8 = match attempt == 0 {
             true -> {
                 mutable stack: [Pair; WIDE_SCALAR_PAIRS];
                 stack[0] = Pair { expected: expected, supplied: supplied };
-                transition compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
+                match compare(tables, resolved, @mutable stack[..], 1, carrier, typed, fuel) {
                     ScalarMatch::Equal -> true,
                     ScalarMatch::Different -> false,
                     ScalarMatch::TableFull -> compare_widening(tables, resolved, expected, supplied, carrier, typed, fuel, 1)
@@ -532,7 +545,7 @@ machine scalar(
             },
             false -> {
                 let rows: u64 = tables.expressions.count;
-                transition |dyn|::allocate_zeroed::<Pair>(rows) {
+                match |dyn|::allocate_zeroed::<Pair>(rows) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as stack_init } -> {
                         mutable stack: |dyn|::DynamicBuffer<Pair> = move stack_init;
@@ -546,7 +559,8 @@ machine scalar(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compare_with_stack(
@@ -597,14 +611,14 @@ machine scalar(
         requires stack.length <= |exprs|::EXPRESSION_SLOT_LIMIT
         terminates by fuel
     {
-        transition {
+        let outcome: ScalarMatch = match {
             count == 0 -> ScalarMatch::Equal,
             count > stack.length || fuel == 0 -> ScalarMatch::Different,
             _ -> {
                 let pair: Pair = stack[count - 1];
                 let left: u64 = pair.expected.arena_index as u64;
                 let right: u64 = pair.supplied.arena_index as u64;
-                transition {
+                match {
                     pair.expected.generation != pair.supplied.generation || pair.expected.generation != tables.text.sources[0].generation ->
                         ScalarMatch::Different,
                     left == 0 || left > tables.expressions.nodes.length || left > tables.expressions.count || right == 0 || right > tables.expressions.nodes.length || right > tables.expressions.count ->
@@ -662,7 +676,7 @@ machine scalar(
                                 },
                             _ -> count
                         };
-                        transition {
+                        match {
                             next == count -> ScalarMatch::Different,
                             next > stack.length -> ScalarMatch::TableFull,
                             _ -> compare(tables, resolved, stack, next, carrier, typed, fuel - 1)
@@ -670,6 +684,7 @@ machine scalar(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

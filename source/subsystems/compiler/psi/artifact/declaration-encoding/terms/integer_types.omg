@@ -49,7 +49,8 @@ public data IntegerLookupResult [copy] {
 
 public machine encoded_integer_types_new(
 ) -> EncodedIntegerTypesTable
-    reaches none {
+    reaches none
+{
     mutable tbl: EncodedIntegerTypesTable;
     tbl.len = 0u64;
     tbl.fixed_signed_lo = 0u64;
@@ -63,9 +64,10 @@ machine contains_fixed_bit(
     tbl: @EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> bool8
-    reaches none {
-    transition integer.width_kind == INT_WIDTH_FIXED && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) && integer.bits >= 1u16
-            && integer.bits <= 128u16 {
+    reaches none
+{
+    let outcome: bool8 = match integer.width_kind == INT_WIDTH_FIXED && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED)
+            && integer.bits >= 1u16 && integer.bits <= 128u16 {
         false -> false,
         true ->
             match integer.bits <= 64u16 {
@@ -84,15 +86,17 @@ machine contains_fixed_bit(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine mark_fixed_bit(
     tbl: @mutable EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 )
-    reaches none {
-    transition integer.width_kind == INT_WIDTH_FIXED && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) && integer.bits >= 1u16
+    reaches none
+{
+    match integer.width_kind == INT_WIDTH_FIXED && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) && integer.bits >= 1u16
             && integer.bits <= 128u16 {
         false -> {},
         true ->
@@ -120,13 +124,14 @@ machine mark_fixed_bit(
                     }
                 }
             }
-    }
+    };
 }
 
 machine int_key_pack(
     spec: IntegerTypeSpec
 ) -> u32
-    reaches none {
+    reaches none
+{
     (((spec.sign as u32) <<% 24u32) | ((spec.width_kind as u32) <<% 16u32)) | (spec.bits as u32)
 }
 
@@ -136,8 +141,9 @@ public machine valid_closed_width(
     address: bool8,
     bits: u16
 ) -> bool8
-    reaches none {
-    match address {
+    reaches none
+{
+    transition address {
         true -> bits >= 1 && bits <= 128,
         false -> bits >= 1 && bits <= 4096
     }
@@ -146,7 +152,8 @@ public machine valid_closed_width(
 machine int_close(
     spec: IntegerTypeSpec
 ) -> IntegerLookupResult
-    reaches none {
+    reaches none
+{
     let address: bool8 = spec.width_kind == INT_WIDTH_ADDRESS;
     let valid_kind: bool8 = match address {
         true -> spec.sign == INT_SIGN_UNSIGNED,
@@ -169,8 +176,9 @@ machine int_lower_bound(
 ) -> u64
     requires entry_count <= entries.length
     ensures result <= entry_count
-    reaches none {
-    match entry_count == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match entry_count == 0u64 {
         true -> 0u64,
         false -> {
             match int_key_pack(entries[0u64].key) >= packed {
@@ -188,7 +196,8 @@ machine int_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search(
         entries: @[EncodedIntegerEntry],
@@ -200,8 +209,9 @@ machine int_lower_bound(
         requires entry_count <= entries.length && low_index <= entry_count && remaining_span <= entry_count - low_index
         ensures result <= entry_count
         reaches none
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -217,7 +227,8 @@ machine int_lower_bound(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -228,14 +239,15 @@ machine int_shift(
 )
     requires insert_index <= slot_index && slot_index < INT_MAX_TYPES
     reaches none
-    terminates by slot_index - insert_index {
-    transition slot_index > insert_index {
+    terminates by slot_index - insert_index
+{
+    match slot_index > insert_index {
         true -> {
             tbl.entries[slot_index] = tbl.entries[slot_index - 1u64];
             int_shift(tbl, insert_index, slot_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_closed_entry(
@@ -245,12 +257,13 @@ machine insert_closed_entry(
     insert_index: u64
 ) -> u8
     requires entry_count <= INT_MAX_TYPES && insert_index <= entry_count
-    reaches none {
+    reaches none
+{
     let closed_res: IntegerLookupResult = int_close(integer);
-    transition closed_res.status != |err|::CODEC_OK {
+    let outcome: u8 = match closed_res.status != |err|::CODEC_OK {
         true -> closed_res.status,
         false -> {
-            transition entry_count < INT_MAX_TYPES {
+            match entry_count < INT_MAX_TYPES {
                 true -> {
                     int_shift(tbl, insert_index, entry_count);
                     tbl.entries[insert_index] = EncodedIntegerEntry { key: integer, closed: closed_res.closed };
@@ -261,26 +274,29 @@ machine insert_closed_entry(
                 false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_table_entry(
     tbl: @mutable EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> u8
-    reaches none {
+    reaches none
+{
     let entry_count: u64 = tbl.len;
-    transition entry_count <= INT_MAX_TYPES {
+    let outcome: u8 = match entry_count <= INT_MAX_TYPES {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
             let packed: u32 = int_key_pack(integer);
             // O(1) fast path for empty table or monotonically increasing tail inserts.
-            transition entry_count == 0u64 || int_key_pack(tbl.entries[entry_count - 1u64].key) < packed {
+            match entry_count == 0u64 || int_key_pack(tbl.entries[entry_count - 1u64].key) < packed {
                 true -> insert_closed_entry(tbl, integer, entry_count, entry_count),
                 false -> record_existing_or_insert(tbl, integer, entry_count, packed)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_existing_or_insert(
@@ -290,8 +306,9 @@ machine record_existing_or_insert(
     packed: u32
 ) -> u8
     requires entry_count > 0u64 && entry_count <= INT_MAX_TYPES
-    reaches none {
-    match int_key_pack(tbl.entries[entry_count - 1u64].key) == packed {
+    reaches none
+{
+    let outcome: u8 = match int_key_pack(tbl.entries[entry_count - 1u64].key) == packed {
         true -> {
             mark_fixed_bit(tbl, integer);
             |err|::CODEC_OK
@@ -302,7 +319,7 @@ machine record_existing_or_insert(
                 true -> int_key_pack(tbl.entries[insert_index].key) == packed,
                 false -> false
             };
-            transition exists {
+            match exists {
                 true -> {
                     mark_fixed_bit(tbl, integer);
                     |err|::CODEC_OK
@@ -310,15 +327,17 @@ machine record_existing_or_insert(
                 false -> insert_closed_entry(tbl, integer, entry_count, insert_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoded_integer_types_record(
     tbl: @mutable EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> u8
-    reaches none {
-    transition integer.width_kind == INT_WIDTH_UNBOUNDED {
+    reaches none
+{
+    let outcome: u8 = match integer.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
             match integer.bits == 0 && (integer.sign == INT_SIGN_UNSIGNED || integer.sign == INT_SIGN_SIGNED) {
                 true -> |err|::CODEC_OK,
@@ -330,7 +349,8 @@ public machine encoded_integer_types_record(
                 true -> |err|::CODEC_OK,
                 false -> record_table_entry(tbl, integer)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_integer_entries(
@@ -342,14 +362,15 @@ machine copy_integer_entries(
 )
     requires dst_start <= INT_MAX_TYPES && entry_count <= INT_MAX_TYPES - dst_start && entry_count <= source.length && entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index {
-    transition entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index < entry_count {
         true -> {
             destination.entries[dst_start + entry_index] = source[entry_index];
             copy_integer_entries(destination, source, dst_start, entry_count, entry_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 data MergeEntriesResult [copy] {
@@ -370,10 +391,11 @@ machine merge_sorted_entries(
     requires left_count <= INT_MAX_TYPES && left_rem <= left_count && right_count <= INT_MAX_TYPES && right_rem <= right_count && merged_count <= merged.length
     ensures result.merged_count <= merged.length
     reaches none
-    terminates by merged.length - merged_count {
+    terminates by merged.length - merged_count
+{
     let left_index: u64 = left_count - left_rem;
     let right_index: u64 = right_count - right_rem;
-    transition left_rem > 0u64 || right_rem > 0u64 {
+    let outcome: MergeEntriesResult = match left_rem > 0u64 || right_rem > 0u64 {
         true ->
             match left_rem > 0u64 && right_rem > 0u64 {
                 true ->
@@ -442,14 +464,16 @@ machine merge_sorted_entries(
                     }
             },
         false -> MergeEntriesResult { status: |err|::CODEC_OK, merged_count: merged_count }
-    }
+    };
+    outcome
 }
 
 machine merge_fixed_bits(
     destination: @mutable EncodedIntegerTypesTable,
     source: @EncodedIntegerTypesTable
 )
-    reaches none {
+    reaches none
+{
     destination.fixed_signed_lo = destination.fixed_signed_lo | source.fixed_signed_lo;
     destination.fixed_signed_hi = destination.fixed_signed_hi | source.fixed_signed_hi;
     destination.fixed_unsigned_lo = destination.fixed_unsigned_lo | source.fixed_unsigned_lo;
@@ -463,15 +487,17 @@ machine merge_nonempty_tables(
     src_count: u64
 ) -> u8
     requires dst_count > 0u64 && dst_count <= INT_MAX_TYPES && src_count > 0u64 && src_count <= INT_MAX_TYPES
-    reaches none {
-    match src_count == 1u64 && contains_fixed_bit(destination, source.entries[0u64].key) {
+    reaches none
+{
+    let outcome: u8 = match src_count == 1u64 && contains_fixed_bit(destination, source.entries[0u64].key) {
         true -> |err|::CODEC_OK,
         false ->
             match int_key_pack(destination.entries[dst_count - 1u64].key) < int_key_pack(source.entries[0u64].key) {
                 true -> append_sorted_entries(destination, source, dst_count, src_count),
                 false -> merge_overlapping_entries(destination, source, dst_count, src_count)
             }
-    }
+    };
+    outcome
 }
 
 machine append_sorted_entries(
@@ -481,8 +507,9 @@ machine append_sorted_entries(
     src_count: u64
 ) -> u8
     requires dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES
-    reaches none {
-    match src_count <= INT_MAX_TYPES - dst_count {
+    reaches none
+{
+    let outcome: u8 = match src_count <= INT_MAX_TYPES - dst_count {
         true -> {
             copy_integer_entries(destination, @source.entries[..], dst_count, src_count, 0u64);
             destination.len = dst_count + src_count;
@@ -490,7 +517,8 @@ machine append_sorted_entries(
             |err|::CODEC_OK
         },
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG
-    }
+    };
+    outcome
 }
 
 machine merge_overlapping_entries(
@@ -500,10 +528,11 @@ machine merge_overlapping_entries(
     src_count: u64
 ) -> u8
     requires dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES
-    reaches none {
+    reaches none
+{
     mutable merged: [EncodedIntegerEntry; 16];
     let merge_result: MergeEntriesResult = merge_sorted_entries(destination, dst_count, dst_count, source, src_count, src_count, @mutable merged[..], 0u64);
-    match merge_result.status != |err|::CODEC_OK {
+    let outcome: u8 = match merge_result.status != |err|::CODEC_OK {
         true -> merge_result.status,
         false -> {
             copy_integer_entries(destination, @merged[..], 0u64, merge_result.merged_count, 0u64);
@@ -511,17 +540,19 @@ machine merge_overlapping_entries(
             merge_fixed_bits(destination, source);
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine encoded_integer_types_merge(
     destination: @mutable EncodedIntegerTypesTable,
     source: @EncodedIntegerTypesTable
 ) -> u8
-    reaches none {
+    reaches none
+{
     let dst_count: u64 = destination.len;
     let src_count: u64 = source.len;
-    match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
+    let outcome: u8 = match dst_count <= INT_MAX_TYPES && src_count <= INT_MAX_TYPES {
         false -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         true ->
             match src_count == 0u64 {
@@ -540,25 +571,27 @@ public machine encoded_integer_types_merge(
                         false -> merge_nonempty_tables(destination, source, dst_count, src_count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_table_entry(
     tbl: @EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> IntegerLookupResult
-    reaches none {
+    reaches none
+{
     let entry_count: u64 = tbl.len;
     let missing: IntegerLookupResult = IntegerLookupResult {
         status: |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         closed: ClosedIntegerSpec { sign: 0u8, bits: 0u16, is_address: false }
     };
-    transition entry_count <= INT_MAX_TYPES {
+    let outcome: IntegerLookupResult = match entry_count <= INT_MAX_TYPES {
         false -> missing,
         true -> {
             let packed: u32 = int_key_pack(integer);
             let entry_index: u64 = int_lower_bound(@tbl.entries[..], entry_count, packed);
-            transition entry_index < entry_count && int_key_pack(tbl.entries[entry_index].key) == packed {
+            match entry_index < entry_count && int_key_pack(tbl.entries[entry_index].key) == packed {
                 true -> IntegerLookupResult {
                         status: |err|::CODEC_OK,
                         closed: tbl.entries[entry_index].closed
@@ -566,15 +599,17 @@ machine lookup_table_entry(
                 false -> missing
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encoded_integer_types_lookup(
     tbl: @EncodedIntegerTypesTable,
     integer: IntegerTypeSpec
 ) -> IntegerLookupResult
-    reaches none {
-    transition integer.width_kind == INT_WIDTH_UNBOUNDED {
+    reaches none
+{
+    let outcome: IntegerLookupResult = match integer.width_kind == INT_WIDTH_UNBOUNDED {
         true ->
             IntegerLookupResult {
                 status: |err|::CODEC_ERR_INTEGER_WIDTH_CLOSURE,
@@ -588,5 +623,6 @@ public machine encoded_integer_types_lookup(
                     },
                 false -> lookup_table_entry(tbl, integer)
             }
-    }
+    };
+    outcome
 }

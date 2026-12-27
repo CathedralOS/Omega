@@ -72,7 +72,7 @@ public data EvaluatedBindingReceipt [copy] {
 public machine evaluated_binding_usage_validate(
     usage: @EvaluatedBindingUsage
 ) -> u8 {
-    match usage.usage_schema_version == 0u32 || usage.step_schedule_marker == 0u32 {
+    transition usage.usage_schema_version == 0u32 || usage.step_schedule_marker == 0u32 {
         true -> EVAL_BIND_ERR_ZERO_SCHEMA_OR_SCHEDULE,
         false -> EVAL_BIND_OK
     }
@@ -89,7 +89,7 @@ public machine evaluated_binding_receipt_from_evaluation(
     enc: @mutable |dde|::DomainDigestEncoder,
     out: @mutable EvaluatedBindingReceipt
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         |acc|::digest32_is_zero(@inputs.producer_closure_digest[..]) || |acc|::digest32_is_zero(@inputs.evaluation_digest[..]) || |acc|::digest32_is_zero(@inputs.materialization_digest[..]) ->
             EVAL_BIND_ERR_ZERO_DIGEST,
         evaluated_binding_usage_validate(@inputs.evaluation_usage) != EVAL_BIND_OK -> EVAL_BIND_ERR_ZERO_SCHEMA_OR_SCHEDULE,
@@ -99,7 +99,7 @@ public machine evaluated_binding_receipt_from_evaluation(
             EVAL_BIND_ERR_INVALID_TABLE,
         _ -> {
             let intern: |acc|::IdentitySliceInternResult = |acc|::id_slice_intern(bytes, table.text_len, identities, table.entries_len, producer_callable);
-            transition !intern.ok {
+            match !intern.ok {
                 true -> EVAL_BIND_ERR_CAPACITY,
                 false -> {
                     |dde|::dde_init(enc, @DOMAIN_EVAL_RECEIPT_V1[..]);
@@ -143,7 +143,8 @@ public machine evaluated_binding_receipt_from_evaluation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluated_binding_receipt_with_build_origin(
@@ -155,11 +156,12 @@ public machine evaluated_binding_receipt_with_build_origin(
     enc: @mutable |dde|::DomainDigestEncoder
 ) -> u8 {
     let index: u64 = origin.requirement_identity as u64;
-    transition {
+    let outcome: u8 = match {
         index == 0 || index >= table.entries_len || table.entries_len > identities.length || index >= identities.length || identities[0].len != 0 || table.text_len > bytes.length || |acc|::digest32_is_zero(@origin.source_occurrence_digest[..]) || origin.vocabulary_marker == 0 || |acc|::digest32_is_zero(@origin.program_fingerprint[..]) || origin.work_schedule == 0 || origin.storage_schedule == 0 || |acc|::digest32_is_zero(@origin.observation_digest[..]) ->
             EVAL_BIND_ERR_INVALID_ORIGIN,
         _ -> resolve(receipt, origin, @bytes[..table.text_len], identities[index].start as u64, identities[index].len as u64, enc)
-    }
+    };
+    outcome
 
     machine resolve(
         receipt: @mutable EvaluatedBindingReceipt,
@@ -169,16 +171,17 @@ public machine evaluated_binding_receipt_with_build_origin(
         length: u64,
         enc: @mutable |dde|::DomainDigestEncoder
     ) -> u8 {
-        transition start < pool.length && length > 0 {
+        let outcome: u8 = match start < pool.length && length > 0 {
             false -> EVAL_BIND_ERR_INVALID_ORIGIN,
             true -> {
                 let rest: @[u8] = @pool[start..];
-                transition length <= rest.length {
+                match length <= rest.length {
                     false -> EVAL_BIND_ERR_INVALID_ORIGIN,
                     true -> attach(receipt, origin, @rest[..length], enc)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine attach(
@@ -187,7 +190,7 @@ public machine evaluated_binding_receipt_with_build_origin(
         requirement_text: @[u8],
         enc: @mutable |dde|::DomainDigestEncoder
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             !|text|::is_valid_utf8_range(requirement_text, 0, requirement_text.length) -> EVAL_BIND_ERR_INVALID_ORIGIN,
             receipt.has_build_origin || !receipt.inputs.has_producer_package -> EVAL_BIND_ERR_DUPLICATE_OR_UNBOUND_ORIGIN,
             _ -> {
@@ -206,7 +209,8 @@ public machine evaluated_binding_receipt_with_build_origin(
                 receipt.build_origin = origin;
                 EVAL_BIND_OK
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -226,10 +230,11 @@ public machine validate_evaluated_foreign_import(
     locator_digest: [u8; 32],
     receipt: @EvaluatedBindingReceipt
 ) -> u8 {
-    match |acc|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator_digest[..]) {
+    let outcome: u8 = match |acc|::digest32_eq(@receipt.inputs.locator_identity_digest[..], @locator_digest[..]) {
         true -> EVAL_BIND_OK,
         false -> EVAL_BIND_ERR_LOCATOR_MISMATCH
-    }
+    };
+    outcome
 }
 
 public machine validate_evaluated_foreign_syscall(
@@ -238,7 +243,7 @@ public machine validate_evaluated_foreign_syscall(
     receipt: @EvaluatedBindingReceipt,
     enc: @mutable |dde|::DomainDigestEncoder
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         !|tp|::profile_is_valid(target) || |tp|::profile_platform_family(target) != |tp|::FAMILY_LINUX -> EVAL_BIND_ERR_INVALID_SYSCALL_TARGET,
         number > 4294967295u64 -> EVAL_BIND_ERR_SYSCALL_NUMBER_RANGE,
         _ -> {
@@ -248,5 +253,6 @@ public machine validate_evaluated_foreign_syscall(
                 false -> EVAL_BIND_ERR_LOCATOR_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }

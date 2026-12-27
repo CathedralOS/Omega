@@ -112,13 +112,14 @@ public machine source_range(
     owner: @|own|::SyntaxTextOwner,
     slab_len: u64
 ) -> |spans|::SyntaxSpan
-    ensures result.start <= result.end, result.end <= slab_len {
+    ensures result.start <= result.end, result.end <= slab_len
+{
     let entry: |own|::RetainedSourceEntry = |own|::owner_lookup(owner, sp.source_handle);
     let base: u64 = entry.text_offset as u64;
     let start: u64 = sp.span_start as u64;
     let end: u64 = sp.span_end as u64;
-    transition sp.kind == FLOAT_KIND_SOURCE_BACKED && entry.generation != 0 && start < end && end <= (entry.text_len as u64) && base <= slab_len
-            && end <= slab_len - base {
+    let outcome: |spans|::SyntaxSpan = match sp.kind == FLOAT_KIND_SOURCE_BACKED && entry.generation != 0 && start < end && end <= (entry.text_len as u64)
+            && base <= slab_len && end <= slab_len - base {
         true -> {
             let abs_start: u64 = base + start;
             let abs_end: u64 = base + end;
@@ -128,7 +129,8 @@ public machine source_range(
             }
         },
         false -> |spans|::SyntaxSpan { start: 0u32, end: 0u32 }
-    }
+    };
+    outcome
 }
 
 // Authored literals keep their optional suffix in the text. Only a
@@ -145,7 +147,7 @@ public machine landing(
     owner: @|own|::SyntaxTextOwner,
     source: @[u8]
 ) -> FloatLanding {
-    transition {
+    let outcome: FloatLanding = match {
         spelling.kind == FLOAT_KIND_SOURCE_BACKED -> {
             let span: |spans|::SyntaxSpan = source_range(spelling, owner, source.length);
             text_landing(@source[(span.start as u64)..(span.end as u64)])
@@ -154,14 +156,15 @@ public machine landing(
         spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F32 -> FloatLanding::F32,
         spelling.kind == FLOAT_KIND_MATERIALIZED && spelling.format == FLOAT_FMT_F64 -> FloatLanding::F64,
         _ -> FloatLanding::Invalid
-    }
+    };
+    outcome
 }
 
 machine text_landing(
     text: @[u8]
 ) -> FloatLanding {
     let split: |numbers|::FloatSuffixSplit = |numbers|::float_strip_suffix(text);
-    match {
+    transition {
         split.body_len == 0 -> FloatLanding::Invalid,
         split.landing == |numbers|::FLOAT_FMT_F32 -> FloatLanding::F32,
         split.landing == |numbers|::FLOAT_FMT_F64 -> FloatLanding::F64,
@@ -175,7 +178,7 @@ public machine float_spelling_resolve_bytes(
     slab: @[u8]
 ) -> ResolvedFloatBytes {
     mutable out: [u8; 32];
-    transition sp.kind == FLOAT_KIND_SOURCE_BACKED {
+    let outcome: ResolvedFloatBytes = match sp.kind == FLOAT_KIND_SOURCE_BACKED {
         false -> {
             let count: u64 = match sp.owned_len <= FLOAT_SPELLING_MAX_BYTES {
                 true -> sp.owned_len,
@@ -186,7 +189,7 @@ public machine float_spelling_resolve_bytes(
         _ -> {
             let span: |spans|::SyntaxSpan = source_range(sp, owner, slab.length);
             let text: @[u8] = @slab[span.start..span.end];
-            transition text.length > 0 && text.length <= FLOAT_SPELLING_MAX_BYTES {
+            match text.length > 0 && text.length <= FLOAT_SPELLING_MAX_BYTES {
                 false -> ResolvedFloatBytes { valid: false, len: 0u64, bytes: out },
                 true -> {
                     copy_slice(text, @mutable out, 0u64);
@@ -194,7 +197,8 @@ public machine float_spelling_resolve_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_slice(
         text: @[u8],
@@ -202,13 +206,24 @@ public machine float_spelling_resolve_bytes(
         byte_index: u64
     )
         requires byte_index <= text.length && text.length <= FLOAT_SPELLING_MAX_BYTES
-        terminates by text.length - byte_index {
+        terminates by text.length - byte_index
+    {
         transition byte_index < text.length {
-            true -> {
-                destination[byte_index] = text[byte_index];
-                copy_slice(text, destination, byte_index + 1u64)
-            },
+            true -> copy_slice_advance(text, destination, byte_index),
             false -> {}
+        }
+
+        machine copy_slice_advance(
+            text: @[u8],
+            destination: @mutable [u8; 32],
+            byte_index: u64
+        )
+            requires byte_index <= text.length && text.length <= FLOAT_SPELLING_MAX_BYTES
+            terminates by text.length - byte_index
+            requires byte_index < text.length
+        {
+            destination[byte_index] = text[byte_index];
+            copy_slice(text, destination, byte_index + 1u64)
         }
     }
 }
@@ -231,15 +246,27 @@ machine bytes_eq_32(
         byte_index: u64
     ) -> bool8
         requires byte_index <= length && length <= FLOAT_SPELLING_MAX_BYTES
-        terminates by length - byte_index {
+        terminates by length - byte_index
+    {
         transition byte_index < length {
-            true -> {
-                transition left_slice[byte_index] == bytes[byte_index] {
-                    true -> step(left_slice, bytes, length, byte_index + 1u64),
-                    _ -> false
-                }
-            },
+            true -> step_advance(left_slice, bytes, length, byte_index),
             false -> true
+        }
+
+        machine step_advance(
+            left_slice: @[u8; 32],
+            bytes: @[u8; 32],
+            length: u64,
+            byte_index: u64
+        ) -> bool8
+            requires byte_index <= length && length <= FLOAT_SPELLING_MAX_BYTES
+            terminates by length - byte_index
+            requires byte_index < length
+        {
+            transition left_slice[byte_index] == bytes[byte_index] {
+                true -> step(left_slice, bytes, length, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -254,7 +281,7 @@ public machine float_spelling_negated(
     span_start: u32,
     span_end: u32
 ) -> FloatSpelling {
-    transition sp.kind == FLOAT_KIND_MATERIALIZED {
+    let selected_outcome: FloatSpelling = match sp.kind == FLOAT_KIND_MATERIALIZED {
         true -> {
             let flipped: u64 = match sp.format == FLOAT_FMT_F32 {
                 true -> sp.presented_bits ^ 2147483648u64,
@@ -274,12 +301,13 @@ public machine float_spelling_negated(
         },
         _ -> {
             let outcome: ResolvedFloatBytes = float_spelling_resolve_bytes(sp, owner, slab);
-            transition outcome.valid && outcome.len <= outcome.bytes.length {
+            match outcome.valid && outcome.len <= outcome.bytes.length {
                 true -> negate_text(@outcome.bytes[..outcome.len], source_id, span_start, span_end),
                 false -> FloatSpelling { .. }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Keep a contiguous spelling in the retained file, even when the
@@ -295,9 +323,9 @@ public machine negated_in_file(
     let id: u32 = location.source_id;
     let left: u32 = location.span.start;
     let right: u32 = location.span.end;
-    transition {
+    let outcome: FloatSpelling = match {
         spelling.kind == FLOAT_KIND_SOURCE_BACKED && start < end && end <= source.length -> {
-            transition {
+            match {
                 source[start] == 45 && spelling.span_start < spelling.span_end ->
                     float_spelling_source_backed(spelling.source_handle, id, spelling.span_start + 1u32, spelling.span_end),
                 location.span.end == start && (location.span.start as u64) < start && (location.span.start as u64) < source.length && source[location.span.start as u64] == 45 ->
@@ -308,7 +336,8 @@ public machine negated_in_file(
         spelling.kind == FLOAT_KIND_OWNED && spelling.owned_len <= spelling.owned_bytes.length ->
             negate_text(@spelling.owned_bytes[..spelling.owned_len], id, left, right),
         _ -> FloatSpelling { .. }
-    }
+    };
+    outcome
 }
 
 machine negate_text(
@@ -317,7 +346,7 @@ machine negate_text(
     start: u32,
     end: u32
 ) -> FloatSpelling {
-    transition text.length == 0 {
+    let outcome: FloatSpelling = match text.length == 0 {
         true -> FloatSpelling { .. },
         false -> {
             let skip: u64 = match text[0] == 45 || text[0] == 43 {
@@ -330,7 +359,7 @@ machine negate_text(
             };
             mutable out: [u8; 32];
             out[0] = 45;
-            transition skip <= text.length && sign <= out.length && text.length - skip <= out.length - sign {
+            match skip <= text.length && sign <= out.length && text.length - skip <= out.length - sign {
                 false -> FloatSpelling { .. },
                 true -> {
                     copy_digits(@text[skip..], @mutable out, sign, 0);
@@ -338,7 +367,8 @@ machine negate_text(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_digits(
@@ -348,13 +378,25 @@ machine copy_digits(
     index: u64
 )
     requires base <= out.length && text.length <= out.length - base && index <= text.length
-    terminates by text.length - index {
+    terminates by text.length - index
+{
     transition index < text.length {
-        true -> {
-            out[base + index] = text[index];
-            copy_digits(text, out, base, index + 1)
-        },
+        true -> copy_digits_advance(text, out, base, index),
         false -> {}
+    }
+
+    machine copy_digits_advance(
+        text: @[u8],
+        out: @mutable [u8; 32],
+        base: u64,
+        index: u64
+    )
+        requires base <= out.length && text.length <= out.length - base && index <= text.length
+        terminates by text.length - index
+        requires index < text.length
+    {
+        out[base + index] = text[index];
+        copy_digits(text, out, base, index + 1)
     }
 }
 
@@ -371,7 +413,7 @@ public machine float_spelling_same_syntax(
 ) -> bool8 {
     let l_mat: bool8 = left.kind == FLOAT_KIND_MATERIALIZED;
     let r_mat: bool8 = right.kind == FLOAT_KIND_MATERIALIZED;
-    transition l_mat || r_mat {
+    let outcome: bool8 = match l_mat || r_mat {
         true ->
             match l_mat && r_mat {
                 false -> false,
@@ -386,7 +428,7 @@ public machine float_spelling_same_syntax(
         _ -> {
             let fast_same: bool8 = same_owner && left.kind == FLOAT_KIND_SOURCE_BACKED && right.kind == FLOAT_KIND_SOURCE_BACKED && left.source_handle.arena_index == right.source_handle.arena_index
                 && left.source_handle.generation == right.source_handle.generation && left.span_start == right.span_start && left.span_end == right.span_end;
-            transition fast_same {
+            match fast_same {
                 true -> true,
                 _ -> {
                     let lb: ResolvedFloatBytes = float_spelling_resolve_bytes(left, left_owner, left_slab);
@@ -395,7 +437,8 @@ public machine float_spelling_same_syntax(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pooled_landing(
@@ -403,11 +446,12 @@ public machine pooled_landing(
     owner: @|own|::SyntaxTextOwner,
     pool: @|strings|::StringPool
 ) -> FloatLanding {
-    match spelling.kind == FLOAT_KIND_SOURCE_BACKED {
+    let outcome: FloatLanding = match spelling.kind == FLOAT_KIND_SOURCE_BACKED {
         true -> {
             let span: |spans|::SyntaxSpan = source_range(spelling, owner, pool.length);
             text_landing(|strings|::spelling(pool, span.start as u64, span.end as u64))
         },
         false -> landing(spelling, owner, "")
-    }
+    };
+    outcome
 }

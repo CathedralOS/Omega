@@ -37,8 +37,9 @@ machine nonzero_local_cap(
     count: u64
 ) -> u64
     ensures result >= 1u64
-    reaches none {
-    match count == 0u64 {
+    reaches none
+{
+    transition count == 0u64 {
         true -> 1u64,
         false -> count
     }
@@ -48,8 +49,9 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left <= right {
+    ensures result <= left && result <= right
+{
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -59,8 +61,9 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result >= left && result >= right {
-    match left >= right {
+    ensures result >= left && result >= right
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -85,7 +88,8 @@ data HostedFoldBuffersOutcome {
 machine release_hosted_fold_buffers(
     bufs: HostedFoldBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let HostedFoldBuffers {
         plan_rows,
         scratch_fns,
@@ -117,8 +121,9 @@ machine alloc_hosted_fold_tail(
     ev_cap: u64
 ) -> HostedFoldBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64 {
-    match |dyn|::allocate_zeroed::<u32>(arg_cap) {
+    requires arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64
+{
+    let outcome: HostedFoldBuffersOutcome = match |dyn|::allocate_zeroed::<u32>(arg_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|tail_transfers|::Member>(move plan_rows);
             |dyn|::release::<|abstract_ir|::AdmittedFunctionInput>(move scratch_fns);
@@ -175,7 +180,8 @@ machine alloc_hosted_fold_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_hosted_fold_buffers(
@@ -188,8 +194,9 @@ machine alloc_hosted_fold_buffers(
     ev_cap: u64
 ) -> HostedFoldBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires fn_cap >= 1u64 && blk_cap >= 1u64 && op_cap >= 1u64 && arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64 {
-    match |dyn|::allocate_zeroed::<|tail_transfers|::Member>(fn_cap) {
+    requires fn_cap >= 1u64 && blk_cap >= 1u64 && op_cap >= 1u64 && arg_cap >= 1u64 && bind_cap >= 1u64 && ev_idx_cap >= 1u64 && ev_cap >= 1u64
+{
+    let outcome: HostedFoldBuffersOutcome = match |dyn|::allocate_zeroed::<|tail_transfers|::Member>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> HostedFoldBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as plan_rows } ->
             match |dyn|::allocate_zeroed::<|abstract_ir|::AdmittedFunctionInput>(fn_cap) {
@@ -226,7 +233,8 @@ machine alloc_hosted_fold_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fold_recursive_groups_with_buffers(
@@ -254,14 +262,15 @@ machine fold_recursive_groups_with_buffers(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     let c_fn: u64 = nonzero_local_cap(fn_cap);
     let c_blk: u64 = nonzero_local_cap(blk_cap);
     let c_op: u64 = nonzero_local_cap(op_cap);
     let c_arg: u64 = nonzero_local_cap(arg_cap);
     let c_bind: u64 = nonzero_local_cap(bind_cap);
     let c_ev: u64 = nonzero_local_cap(ev_cap);
-    match alloc_hosted_fold_buffers(c_fn, c_blk, c_op, c_arg, c_bind, c_op, c_ev) {
+    let outcome: u8 = match alloc_hosted_fold_buffers(c_fn, c_blk, c_op, c_arg, c_bind, c_op, c_ev) {
         HostedFoldBuffersOutcome::Failed -> |tail_transfers|::FOLD_INVALID,
         HostedFoldBuffersOutcome::Ok { bufs as raw } -> {
             mutable bufs: HostedFoldBuffers = move raw;
@@ -283,7 +292,8 @@ machine fold_recursive_groups_with_buffers(
             release_hosted_fold_buffers(move bufs);
             status
         }
-    }
+    };
+    outcome
 
     machine run_hosted_fold(
         machines: @[|scalar_inspection|::MachineSummary],
@@ -306,7 +316,8 @@ machine fold_recursive_groups_with_buffers(
             && ad_args.length <= 4294967295u64
             && ad_bindings.length <= 4294967295u64
             && ad_ev_idx.length <= 4294967295u64
-            && ad_ev_rows.length <= 4294967295u64 {
+            && ad_ev_rows.length <= 4294967295u64
+    {
         let plan_rows: @mutable [|tail_transfers|::Member] = |dyn|::as_mut_slice::<|tail_transfers|::Member>(@mutable bufs.plan_rows);
         let scratch_fns: @mutable [|abstract_ir|::AdmittedFunctionInput] = |dyn|::as_mut_slice::<|abstract_ir|::AdmittedFunctionInput>(@mutable bufs.scratch_fns);
         let scratch_blks: @mutable [|abstract_ir|::AdmittedBlockInput] = |dyn|::as_mut_slice::<|abstract_ir|::AdmittedBlockInput>(@mutable bufs.scratch_blks);
@@ -334,7 +345,7 @@ machine fold_recursive_groups_with_buffers(
             @mutable extra_blocks,
             @mutable extra_bindings
         );
-        match plan_ok {
+        let outcome: u8 = match plan_ok {
             false -> |tail_transfers|::FOLD_INVALID,
             true -> {
                 let needed_blk: u64 = min_u64(ad_blks.length, input_program.block_count +| extra_blocks);
@@ -363,7 +374,8 @@ machine fold_recursive_groups_with_buffers(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -386,7 +398,8 @@ machine fold_recursive_groups(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     let fn_cap: u64 = input_program.function_count;
     let est_blk: u64 = min_u64(ad_blks.length, (input_program.block_count +| input_program.block_count) +| 16u64);
     let est_bind: u64 = min_u64(ad_bindings.length, (input_program.bindings.count +| input_program.bindings.count) +| 64u64);
@@ -408,7 +421,7 @@ machine fold_recursive_groups(
         est_bind,
         input_program.evidence_count
     );
-    match first_status {
+    let outcome: bool8 = match first_status {
         |tail_transfers|::FOLD_OK -> true,
         |tail_transfers|::FOLD_OVERFLOW ->
             fold_recursive_groups_with_buffers(
@@ -430,7 +443,8 @@ machine fold_recursive_groups(
                 ad_ev_rows.length
             ) == |tail_transfers|::FOLD_OK,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine lower_input(
@@ -470,7 +484,8 @@ public machine lower_input(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     mutable has_recursive: bool8 = false;
     let translated: |bridge|::BlockTranslationStatus = |bridge|::translate_input(
         @mutable has_recursive,
@@ -503,7 +518,7 @@ public machine lower_input(
         ad_blks,
         ad_ops
     );
-    transition {
+    let outcome: |bridge|::BlockTranslationStatus = match {
         !translated.ok || !has_recursive -> translated,
         !fold_recursive_groups(machines, input_program, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops) ->
             |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE, .. },
@@ -513,7 +528,8 @@ public machine lower_input(
                 total_ops: input_program.operation_count,
                 ..
             }
-    }
+    };
+    outcome
 }
 
 // Capacity plan doubled geometrically on capacity retry with no arbitrary cap.
@@ -540,7 +556,8 @@ public data DynamicInspectionBuffersOutcome {
 public machine release_dynamic_inspection_buffers(
     bufs: DynamicInspectionBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let DynamicInspectionBuffers {
         declaration_scratch,
         goals,
@@ -575,8 +592,9 @@ machine alloc_dyn_insp_tail2(
     clause_cap: u64
 ) -> DynamicInspectionBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64 {
-    match |dyn|::allocate_zeroed::<u64>(key_cap) {
+    requires key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64
+{
+    let outcome: DynamicInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<u64>(key_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move declaration_scratch);
             |dyn|::release::<|evidence|::GoalLink>(move goals);
@@ -627,7 +645,8 @@ machine alloc_dyn_insp_tail2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_dyn_insp_tail1(
@@ -642,8 +661,9 @@ machine alloc_dyn_insp_tail1(
     clause_cap: u64
 ) -> DynamicInspectionBuffersOutcome
     reaches |vm|::OsPageMemory
-    requires graph_cap >= 1u64 && place_cap >= 1u64 && field_cap >= 1u64 && key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64 {
-    match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(graph_cap) {
+    requires graph_cap >= 1u64 && place_cap >= 1u64 && field_cap >= 1u64 && key_cap >= 1u64 && domain_cap >= 1u64 && clause_cap >= 1u64
+{
+    let outcome: DynamicInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<|scope|::GraphMachine>(graph_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move declaration_scratch);
             |dyn|::release::<|evidence|::GoalLink>(move goals);
@@ -683,7 +703,8 @@ machine alloc_dyn_insp_tail1(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine alloc_dynamic_inspection_buffers(
@@ -706,8 +727,9 @@ public machine alloc_dynamic_inspection_buffers(
         && field_cap >= 1u64
         && key_cap >= 1u64
         && domain_cap >= 1u64
-        && clause_cap >= 1u64 {
-    match |dyn|::allocate_zeroed::<u8>(decl_cap) {
+        && clause_cap >= 1u64
+{
+    let outcome: DynamicInspectionBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(decl_cap) {
         |dyn|::CreateOutcome::Failed -> DynamicInspectionBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as declaration_scratch } ->
             match |dyn|::allocate_zeroed::<|evidence|::GoalLink>(goal_cap) {
@@ -736,12 +758,14 @@ public machine alloc_dynamic_inspection_buffers(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine alloc_default_dynamic_inspection_buffers(
 ) -> DynamicInspectionBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     alloc_dynamic_inspection_buffers(16384u64, 512u64, 128u64, 256u64, 1024u64, 2048u64, 4096u64, 256u64, 256u64)
 }
 
@@ -749,8 +773,9 @@ public machine grow_missing_layout(
     buffers: @mutable DynamicInspectionBuffers,
     shortage: |retained|::Shortage
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    match shortage {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match shortage {
         |retained|::Shortage::None -> false,
         |retained|::Shortage::Places -> {
             let current: u64 = |dyn|::as_slice::<|retained|::Place>(@buffers.rl_places).length;
@@ -777,40 +802,43 @@ public machine grow_missing_layout(
             let next: u64 = doubled_cap(current);
             next > current && |dyn|::resize_zeroed_in_place::<|conditions|::Comparison>(@mutable buffers.rl_clauses, next)
         }
-    }
+    };
+    outcome
 }
 
 machine doubled_cap(
     current: u64
 ) -> u64 {
-    match current == 0u64 {
+    let outcome: u64 = match current == 0u64 {
         true -> 64u64,
         false ->
             match current > 4611686018427387904u64 {
                 true -> current,
                 false -> current * 2u64
             }
-    }
+    };
+    outcome
 }
 
 public machine grow_retained_layout_buffers(
     bufs: @mutable DynamicInspectionBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let next_places: u64 = doubled_cap(|dyn|::as_slice::<|retained|::Place>(@bufs.rl_places).length);
-    transition !|dyn|::resize_zeroed_in_place::<|retained|::Place>(@mutable bufs.rl_places, next_places) {
+    let outcome: bool8 = match !|dyn|::resize_zeroed_in_place::<|retained|::Place>(@mutable bufs.rl_places, next_places) {
         true -> false,
         false -> {
             let next_fields: u64 = doubled_cap(|dyn|::as_slice::<|retained|::Field>(@bufs.rl_fields).length);
-            transition !|dyn|::resize_zeroed_in_place::<|retained|::Field>(@mutable bufs.rl_fields, next_fields) {
+            match !|dyn|::resize_zeroed_in_place::<|retained|::Field>(@mutable bufs.rl_fields, next_fields) {
                 true -> false,
                 false -> {
                     let next_keys: u64 = doubled_cap(|dyn|::as_slice::<u64>(@bufs.rl_key_segments).length);
-                    transition !|dyn|::resize_zeroed_in_place::<u64>(@mutable bufs.rl_key_segments, next_keys) {
+                    match !|dyn|::resize_zeroed_in_place::<u64>(@mutable bufs.rl_key_segments, next_keys) {
                         true -> false,
                         false -> {
                             let next_domains: u64 = doubled_cap(|dyn|::as_slice::<|retained|::DomainRow>(@bufs.rl_domains).length);
-                            transition !|dyn|::resize_zeroed_in_place::<|retained|::DomainRow>(@mutable bufs.rl_domains, next_domains) {
+                            match !|dyn|::resize_zeroed_in_place::<|retained|::DomainRow>(@mutable bufs.rl_domains, next_domains) {
                                 true -> false,
                                 false -> {
                                     let next_clauses: u64 = doubled_cap(|dyn|::as_slice::<|conditions|::Comparison>(@bufs.rl_clauses).length);
@@ -822,27 +850,29 @@ public machine grow_retained_layout_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine grow_dynamic_inspection_buffers(
     bufs: @mutable DynamicInspectionBuffers
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let next_decl: u64 = doubled_cap(|dyn|::as_slice::<u8>(@bufs.declaration_scratch).length);
-    transition !|dyn|::resize_zeroed_in_place::<u8>(@mutable bufs.declaration_scratch, next_decl) {
+    let outcome: bool8 = match !|dyn|::resize_zeroed_in_place::<u8>(@mutable bufs.declaration_scratch, next_decl) {
         true -> false,
         false -> {
             let next_goals: u64 = doubled_cap(|dyn|::as_slice::<|evidence|::GoalLink>(@bufs.goals).length);
-            transition !|dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable bufs.goals, next_goals) {
+            match !|dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable bufs.goals, next_goals) {
                 true -> false,
                 false -> {
                     let next_types: u64 = doubled_cap(|dyn|::as_slice::<u32>(@bufs.types).length);
-                    transition !|dyn|::resize_zeroed_in_place::<u32>(@mutable bufs.types, next_types) {
+                    match !|dyn|::resize_zeroed_in_place::<u32>(@mutable bufs.types, next_types) {
                         true -> false,
                         false -> {
                             let next_graph: u64 = doubled_cap(|dyn|::as_slice::<|scope|::GraphMachine>(@bufs.graph_rows).length);
-                            transition !|dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(@mutable bufs.graph_rows, next_graph) {
+                            match !|dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(@mutable bufs.graph_rows, next_graph) {
                                 true -> false,
                                 false -> grow_retained_layout_buffers(bufs)
                             }
@@ -851,7 +881,8 @@ public machine grow_dynamic_inspection_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each successful retry doubles a deficient slice or supplies the exact
@@ -863,9 +894,10 @@ machine grow_reported_storage(
     scratch: @|scalar_inspection|::InspectionWorkspace,
     byte_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let graph: u64 = |dyn|::as_slice::<|scope|::GraphMachine>(@buffers.graph_rows).length;
-    transition {
+    let outcome: bool8 = match {
         !(scratch.summary.layouts.shortage in |retained|::Shortage::None) -> grow_missing_layout(buffers, scratch.summary.layouts.shortage),
         scratch.graph_required > graph ->
             scratch.graph_required <= byte_count / 8 && |dyn|::resize_zeroed_in_place::<|scope|::GraphMachine>(
@@ -890,7 +922,8 @@ machine grow_reported_storage(
             )) && (next_goals <= goals || |dyn|::resize_zeroed_in_place::<|evidence|::GoalLink>(@mutable buffers.goals, next_goals))
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine inspect_saved_program_dynamic(
@@ -913,7 +946,8 @@ public machine inspect_saved_program_dynamic(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     dyn_bufs: @mutable DynamicInspectionBuffers
 ) -> |bridge|::BlockTranslationStatus
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     attempt(
         artifact_bytes,
         load_limits,
@@ -958,7 +992,8 @@ public machine inspect_saved_program_dynamic(
         remaining_grows: u64
     ) -> |bridge|::BlockTranslationStatus
         reaches |vm|::OsPageMemory
-        terminates by remaining_grows {
+        terminates by remaining_grows
+    {
         |scalar_inspection|::reset_capacity_requests(scratch);
         let status: |bridge|::BlockTranslationStatus = |bridge|::inspect_saved_program(
             artifact_bytes,
@@ -988,7 +1023,8 @@ public machine inspect_saved_program_dynamic(
             |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
             |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable dyn_bufs.rl_clauses)
         );
-        transition status.ok || remaining_grows == 0u64 || status.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY || status.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE {
+        let outcome: |bridge|::BlockTranslationStatus = match status.ok || remaining_grows == 0u64 || status.error_code == |bridge|::BRIDGE_ERR_MISSING_ENTRY
+                || status.error_code == |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE {
             true -> status,
             false ->
                 match grow_reported_storage(dyn_bufs, scratch, artifact_bytes.length) {
@@ -1016,7 +1052,8 @@ public machine inspect_saved_program_dynamic(
                             remaining_grows - 1u64
                         )
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1040,7 +1077,8 @@ public machine inspect_program_dynamic(
     scratch: @mutable |scalar_inspection|::InspectionWorkspace,
     dyn_bufs: @mutable DynamicInspectionBuffers
 ) -> |scalar_inspection|::InspectionStatus
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     attempt(
         artifact,
         limits,
@@ -1085,7 +1123,8 @@ public machine inspect_program_dynamic(
         remaining_grows: u64
     ) -> |scalar_inspection|::InspectionStatus
         reaches |vm|::OsPageMemory
-        terminates by remaining_grows {
+        terminates by remaining_grows
+    {
         let status: |scalar_inspection|::InspectionStatus = |scalar_inspection|::inspect_program(
             artifact,
             limits,
@@ -1114,7 +1153,8 @@ public machine inspect_program_dynamic(
             |dyn|::as_mut_slice::<|retained|::DomainRow>(@mutable dyn_bufs.rl_domains),
             |dyn|::as_mut_slice::<|conditions|::Comparison>(@mutable dyn_bufs.rl_clauses)
         );
-        transition (status in |scalar_inspection|::InspectionStatus::Program) || remaining_grows == 0u64 || (status in |scalar_inspection|::InspectionStatus::MissingEntry) {
+        let outcome: |scalar_inspection|::InspectionStatus = match (status in |scalar_inspection|::InspectionStatus::Program) || remaining_grows == 0u64
+                || (status in |scalar_inspection|::InspectionStatus::MissingEntry) {
             true -> status,
             false ->
                 match grow_reported_storage(dyn_bufs, scratch, artifact.length) {
@@ -1142,7 +1182,8 @@ public machine inspect_program_dynamic(
                             remaining_grows - 1u64
                         )
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1211,7 +1252,8 @@ data DecodeCoreOutcome {
 machine release_decode_core(
     bufs: DecodeCoreBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let DecodeCoreBuffers {
         machines,
         parameters,
@@ -1251,8 +1293,9 @@ machine alloc_decode_core_part3(
     block_literals: |dyn|::DynamicBuffer<u8>,
     caps: HostedCapacities
 ) -> DecodeCoreOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|inputs|::Input>(nonzero_local_cap(caps.records)) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DecodeCoreOutcome = match |dyn|::allocate_zeroed::<|inputs|::Input>(nonzero_local_cap(caps.records)) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
             |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
@@ -1329,7 +1372,8 @@ machine alloc_decode_core_part3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_decode_core_part2(
@@ -1339,8 +1383,9 @@ machine alloc_decode_core_part2(
     arguments: |dyn|::DynamicBuffer<u64>,
     caps: HostedCapacities
 ) -> DecodeCoreOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(nonzero_local_cap(caps.identities)) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DecodeCoreOutcome = match |dyn|::allocate_zeroed::<|semantic_prefix|::IdentitySlot>(nonzero_local_cap(caps.identities)) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scalar_inspection|::MachineSummary>(move machines);
             |dyn|::release::<|scalar_body|::ScalarValue>(move parameters);
@@ -1396,14 +1441,16 @@ machine alloc_decode_core_part2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_decode_core(
     caps: HostedCapacities
 ) -> DecodeCoreOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(nonzero_local_cap(caps.machines)) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: DecodeCoreOutcome = match |dyn|::allocate_zeroed::<|scalar_inspection|::MachineSummary>(nonzero_local_cap(caps.machines)) {
         |dyn|::CreateOutcome::Failed -> DecodeCoreOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as machines } ->
             match |dyn|::allocate_zeroed::<|scalar_body|::ScalarValue>(nonzero_local_cap(caps.params)) {
@@ -1431,7 +1478,8 @@ machine alloc_decode_core(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data CatalogBuffersA [linear] {
@@ -1453,7 +1501,8 @@ data CatalogBuffersAOutcome {
 machine release_catalog_a(
     bufs: CatalogBuffersA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let CatalogBuffersA {
         scalar_invariants,
         structural_types,
@@ -1481,9 +1530,10 @@ machine alloc_catalog_a_tail(
     calling_abi_signatures: |dyn|::DynamicBuffer<|access_calling|::CallingAbiSignatureRow>,
     caps: HostedCapacities
 ) -> CatalogBuffersAOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
-    match |dyn|::allocate_zeroed::<|access_calling|::CallingPolicyRequestRow>(nonzero_local_cap(caps.policy_requests)) {
+    let outcome: CatalogBuffersAOutcome = match |dyn|::allocate_zeroed::<|access_calling|::CallingPolicyRequestRow>(nonzero_local_cap(caps.policy_requests)) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|proof_crash|::InvariantSpan>(move scalar_invariants);
             |dyn|::release::<|record_types|::StructuralRow>(move structural_types);
@@ -1540,16 +1590,18 @@ machine alloc_catalog_a_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_catalog_a(
     caps: HostedCapacities
 ) -> CatalogBuffersAOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
     let st: u64 = nonzero_local_cap(caps.structural_types);
-    match |dyn|::allocate_zeroed::<|proof_crash|::InvariantSpan>(m) {
+    let outcome: CatalogBuffersAOutcome = match |dyn|::allocate_zeroed::<|proof_crash|::InvariantSpan>(m) {
         |dyn|::CreateOutcome::Failed -> CatalogBuffersAOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as scalar_invariants } ->
             match |dyn|::allocate_zeroed::<|record_types|::StructuralRow>(st) {
@@ -1583,7 +1635,8 @@ machine alloc_catalog_a(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data CatalogBuffersB [linear] {
@@ -1610,7 +1663,8 @@ data CatalogBuffersBOutcome {
 machine release_catalog_b(
     bufs: CatalogBuffersB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let CatalogBuffersB {
         machine_envelopes,
         boundary_envelopes,
@@ -1653,10 +1707,11 @@ machine alloc_catalog_b_part3(
     declaration_envelopes: |dyn|::DynamicBuffer<|callables|::DeclarationEnvelopeRow>,
     caps: HostedCapacities
 ) -> CatalogBuffersBOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
     let pol: u64 = nonzero_local_cap(caps.policy_requests);
-    match |dyn|::allocate_zeroed::<u32>(pol) {
+    let outcome: CatalogBuffersBOutcome = match |dyn|::allocate_zeroed::<u32>(pol) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
@@ -1738,7 +1793,8 @@ machine alloc_catalog_b_part3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_catalog_b_part2(
@@ -1748,10 +1804,11 @@ machine alloc_catalog_b_part2(
     bindings: |dyn|::DynamicBuffer<|scope|::ProviderBody>,
     caps: HostedCapacities
 ) -> CatalogBuffersBOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
     let st: u64 = nonzero_local_cap(caps.structural_types);
-    match |dyn|::allocate_zeroed::<|catalog|::MachineEntryRow>(m) {
+    let outcome: CatalogBuffersBOutcome = match |dyn|::allocate_zeroed::<|catalog|::MachineEntryRow>(m) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move machine_envelopes);
             |dyn|::release::<|callables|::OptionalEnvelopeRow>(move boundary_envelopes);
@@ -1822,15 +1879,17 @@ machine alloc_catalog_b_part2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_catalog_b(
     caps: HostedCapacities
 ) -> CatalogBuffersBOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
-    match |dyn|::allocate_zeroed::<|callables|::OptionalEnvelopeRow>(m) {
+    let outcome: CatalogBuffersBOutcome = match |dyn|::allocate_zeroed::<|callables|::OptionalEnvelopeRow>(m) {
         |dyn|::CreateOutcome::Failed -> CatalogBuffersBOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as machine_envelopes } ->
             match |dyn|::allocate_zeroed::<|callables|::OptionalEnvelopeRow>(m) {
@@ -1858,7 +1917,8 @@ machine alloc_catalog_b(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data LinkBuffers [linear] {
@@ -1885,7 +1945,8 @@ data LinkBuffersOutcome {
 machine release_link_buffers(
     bufs: LinkBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let LinkBuffers {
         graph_sites,
         graph_progress,
@@ -1928,9 +1989,10 @@ machine alloc_link_part3(
     open: |dyn|::DynamicBuffer<u64>,
     caps: HostedCapacities
 ) -> LinkBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let cold: u64 = nonzero_local_cap(caps.rt);
-    match |dyn|::allocate_zeroed::<|conditions|::Term>(cold) {
+    let outcome: LinkBuffersOutcome = match |dyn|::allocate_zeroed::<|conditions|::Term>(cold) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
             |dyn|::release::<bool8>(move graph_progress);
@@ -2012,7 +2074,8 @@ machine alloc_link_part3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_link_part2(
@@ -2022,9 +2085,10 @@ machine alloc_link_part2(
     heads: |dyn|::DynamicBuffer<u64>,
     caps: HostedCapacities
 ) -> LinkBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let m: u64 = nonzero_local_cap(caps.machines);
-    match |dyn|::allocate_zeroed::<u64>(m) {
+    let outcome: LinkBuffersOutcome = match |dyn|::allocate_zeroed::<u64>(m) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scalar_body|::CallSite>(move graph_sites);
             |dyn|::release::<bool8>(move graph_progress);
@@ -2095,17 +2159,19 @@ machine alloc_link_part2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_link_buffers(
     caps: HostedCapacities
 ) -> LinkBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let sites: u64 = nonzero_local_cap(caps.ops);
     let rec: u64 = nonzero_local_cap(caps.records);
     let blk: u64 = nonzero_local_cap(caps.blocks);
-    match |dyn|::allocate_zeroed::<|scalar_body|::CallSite>(sites) {
+    let outcome: LinkBuffersOutcome = match |dyn|::allocate_zeroed::<|scalar_body|::CallSite>(sites) {
         |dyn|::CreateOutcome::Failed -> LinkBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as graph_sites } ->
             match |dyn|::allocate_zeroed::<bool8>(sites) {
@@ -2133,7 +2199,8 @@ machine alloc_link_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data FlowScratchBuffers [linear] {
@@ -2159,7 +2226,8 @@ data FlowScratchOutcome {
 machine release_flow_scratch(
     bufs: FlowScratchBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let FlowScratchBuffers {
         tail_edges,
         tail_callees,
@@ -2200,8 +2268,9 @@ machine alloc_flow_part3(
     fb: u64
 ) -> FlowScratchOutcome
     reaches |vm|::OsPageMemory
-    requires fb >= 1u64 {
-    match |dyn|::allocate_zeroed::<u8>(fb) {
+    requires fb >= 1u64
+{
+    let outcome: FlowScratchOutcome = match |dyn|::allocate_zeroed::<u8>(fb) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move tail_edges);
             |dyn|::release::<u64>(move tail_callees);
@@ -2278,7 +2347,8 @@ machine alloc_flow_part3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_flow_part2(
@@ -2290,8 +2360,9 @@ machine alloc_flow_part2(
     proof_words: u64
 ) -> FlowScratchOutcome
     reaches |vm|::OsPageMemory
-    requires fb >= 1u64 {
-    match |dyn|::allocate_zeroed::<u64>(fb +| 1u64) {
+    requires fb >= 1u64
+{
+    let outcome: FlowScratchOutcome = match |dyn|::allocate_zeroed::<u64>(fb +| 1u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move tail_edges);
             |dyn|::release::<u64>(move tail_callees);
@@ -2352,16 +2423,18 @@ machine alloc_flow_part2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_flow_scratch(
     caps: HostedCapacities
 ) -> FlowScratchOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let fb: u64 = nonzero_local_cap(caps.flow_blocks);
     let rt_cap: u64 = nonzero_local_cap(caps.ops);
-    match |dyn|::allocate_zeroed::<u64>(fb) {
+    let outcome: FlowScratchOutcome = match |dyn|::allocate_zeroed::<u64>(fb) {
         |dyn|::CreateOutcome::Failed -> FlowScratchOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as tail_edges } ->
             match |dyn|::allocate_zeroed::<u64>(fb) {
@@ -2396,7 +2469,8 @@ machine alloc_flow_scratch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data HostedAttemptOutcome [copy] {
@@ -2434,7 +2508,8 @@ machine inspect_with_growing_storage(
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
-    terminates by remaining {
+    terminates by remaining
+{
     // Each proof sees one machine layout. All stores and projected calls in
     // this attempt reuse the same two tables, independent of the call count.
     let field_count: u64 = scratch.row_scratch.body.layout.fields.length;
@@ -2481,7 +2556,7 @@ machine inspect_with_growing_storage(
                 }
             }
     };
-    transition {
+    let outcome: HostedAttemptOutcome = match {
         !(attempt in HostedAttemptOutcome::Retry) || (!scratch.graph.parameter_shortage && scratch.summary.layouts.shortage in |retained|::Shortage::None) ->
             attempt,
         remaining == 0 || !grow_reported_storage(dyn_bufs, scratch, artifact_bytes.length) ->
@@ -2511,7 +2586,8 @@ machine inspect_with_growing_storage(
                 scratch,
                 remaining - 1
             )
-    }
+    };
+    outcome
 }
 
 machine run_hosted_attempt(
@@ -2544,9 +2620,10 @@ machine run_hosted_attempt(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
-    transition |bridge|::arch_for_profile(selected_profile) == 255u8 {
+    let selected_outcome: HostedAttemptOutcome = match |bridge|::arch_for_profile(selected_profile) == 255u8 {
         true ->
             HostedAttemptOutcome::Done {
                 status: |bridge|::BlockTranslationStatus {
@@ -2718,7 +2795,8 @@ machine run_hosted_attempt(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine run_with_dyn_insp(
@@ -2749,7 +2827,8 @@ machine run_with_dyn_insp(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
     let decl_cap: u64 = max_u64(16384u64, caps.block_literals);
     let goal_cap: u64 = max_u64(512u64, caps.machines *| 4u64);
     let type_cap: u64 = max_u64(128u64, caps.structural_types *| 2u64);
@@ -2759,7 +2838,17 @@ machine run_with_dyn_insp(
     let key_cap: u64 = max_u64(4096u64, caps.machines *| 16u64);
     let domain_cap: u64 = max_u64(256u64, caps.machines *| 2u64);
     let clause_cap: u64 = max_u64(256u64, caps.machines *| 2u64);
-    match alloc_dynamic_inspection_buffers(decl_cap, goal_cap, type_cap, graph_cap, place_cap, field_cap, key_cap, domain_cap, clause_cap) {
+    let selected_outcome: HostedAttemptOutcome = match alloc_dynamic_inspection_buffers(
+            decl_cap,
+            goal_cap,
+            type_cap,
+            graph_cap,
+            place_cap,
+            field_cap,
+            key_cap,
+            domain_cap,
+            clause_cap
+        ) {
         DynamicInspectionBuffersOutcome::Failed ->
             HostedAttemptOutcome::Done {
                 status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
@@ -2791,7 +2880,8 @@ machine run_with_dyn_insp(
             release_dynamic_inspection_buffers(move dyn_bufs);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine inspect_and_lower_with_caps(
@@ -2817,8 +2907,9 @@ machine inspect_and_lower_with_caps(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
-    match alloc_decode_core(caps) {
+        && ad_ev_rows.length <= 4294967295u64
+{
+    let selected_outcome: HostedAttemptOutcome = match alloc_decode_core(caps) {
         DecodeCoreOutcome::Failed ->
             HostedAttemptOutcome::Done {
                 status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
@@ -2872,7 +2963,8 @@ machine inspect_and_lower_with_caps(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine run_with_links_and_flow(
         artifact_bytes: @[u8],
@@ -2900,8 +2992,9 @@ machine inspect_and_lower_with_caps(
             && ad_args.length <= 4294967295u64
             && ad_bindings.length <= 4294967295u64
             && ad_ev_idx.length <= 4294967295u64
-            && ad_ev_rows.length <= 4294967295u64 {
-        match alloc_link_buffers(caps) {
+            && ad_ev_rows.length <= 4294967295u64
+    {
+        let selected_outcome: HostedAttemptOutcome = match alloc_link_buffers(caps) {
             LinkBuffersOutcome::Failed ->
                 HostedAttemptOutcome::Done {
                     status: |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. }
@@ -2944,7 +3037,8 @@ machine inspect_and_lower_with_caps(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -2973,7 +3067,8 @@ machine inspect_and_lower_grow(
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
         && ad_ev_rows.length <= 4294967295u64
-    terminates by remaining_doublings {
+    terminates by remaining_doublings
+{
     let attempt: HostedAttemptOutcome = inspect_and_lower_with_caps(
         artifact_bytes,
         load_limits,
@@ -2990,7 +3085,7 @@ machine inspect_and_lower_grow(
         ad_ops,
         scratch
     );
-    transition attempt {
+    let outcome: |bridge|::BlockTranslationStatus = match attempt {
         HostedAttemptOutcome::Done { status } -> status,
         HostedAttemptOutcome::Retry ->
             match remaining_doublings == 0u64 {
@@ -3014,7 +3109,8 @@ machine inspect_and_lower_grow(
                         scratch
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine initial_hosted_capacities(
@@ -3106,8 +3202,9 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
-    transition artifact_bytes.length < 16u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
+    let outcome: |bridge|::BlockTranslationStatus = match artifact_bytes.length < 16u64 {
         true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
         false ->
             inspect_and_lower_grow(
@@ -3127,7 +3224,8 @@ public machine inspect_and_lower_to_admitted_hosted_with_scratch(
                 ad_ops,
                 scratch
             )
-    }
+    };
+    outcome
 }
 
 // Growable `DynamicBuffer`-backed decode and lowering entry so Alpha and hosted
@@ -3153,8 +3251,9 @@ public machine inspect_and_lower_to_admitted_hosted(
         && ad_args.length <= 4294967295u64
         && ad_bindings.length <= 4294967295u64
         && ad_ev_idx.length <= 4294967295u64
-        && ad_ev_rows.length <= 4294967295u64 {
-    transition artifact_bytes.length < 16u64 {
+        && ad_ev_rows.length <= 4294967295u64
+{
+    let selected_outcome: |bridge|::BlockTranslationStatus = match artifact_bytes.length < 16u64 {
         true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },
         false ->
             match |pages|::allocate_zeroed::<|scalar_inspection|::InspectionWorkspace>(1u64) {
@@ -3180,7 +3279,8 @@ public machine inspect_and_lower_to_admitted_hosted(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine run_with_page_scratch(
         artifact_bytes: @[u8],
@@ -3204,7 +3304,8 @@ public machine inspect_and_lower_to_admitted_hosted(
             && ad_args.length <= 4294967295u64
             && ad_bindings.length <= 4294967295u64
             && ad_ev_idx.length <= 4294967295u64
-            && ad_ev_rows.length <= 4294967295u64 {
+            && ad_ev_rows.length <= 4294967295u64
+    {
         let scratch_slice: @mutable [|scalar_inspection|::InspectionWorkspace] = |pages|::as_mut_slice::<|scalar_inspection|::InspectionWorkspace>(scratch_buf);
         transition scratch_slice.length == 0u64 {
             true -> |bridge|::BlockTranslationStatus { error_code: |bridge|::BRIDGE_ERR_INVALID_PSIART, .. },

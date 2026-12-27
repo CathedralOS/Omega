@@ -29,7 +29,7 @@ machine opcode(
     action: PlaceAction,
     count: u32
 ) -> u8 {
-    match action {
+    transition action {
         PlaceAction::PrimitiveScalarRead -> |storage|::select_optional_step_opcode(READ_ROOT, READ_PROJECTED, count),
         PlaceAction::ReleaseReference -> |storage|::select_optional_step_opcode(RELEASE_ROOT, RELEASE_PROJECTED, count),
         PlaceAction::StructuralLeafCopy -> LEAF_COPY,
@@ -49,7 +49,7 @@ public machine encode_place_operation(
     bytes: @mutable [u8],
     operation: @PlaceOperation
 ) -> u8 {
-    match operation.path.len <= |places|::PL_MAX_SEGMENTS {
+    let outcome: u8 = match operation.path.len <= |places|::PL_MAX_SEGMENTS {
         false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
         true -> {
             let tag: u8 = opcode(operation.action, operation.path.len as u32);
@@ -58,7 +58,7 @@ public machine encode_place_operation(
                 false -> header,
                 true -> {
                     let place: u8 = |wire|::write_id(writer, bytes, operation.place);
-                    transition {
+                    match {
                         place != |codec|::CODEC_OK -> place,
                         omits_path(tag) -> write_tail(writer, bytes, operation.action),
                         _ -> {
@@ -72,7 +72,8 @@ public machine encode_place_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_tail(
@@ -80,7 +81,7 @@ machine write_tail(
     bytes: @mutable [u8],
     action: PlaceAction
 ) -> u8 {
-    match action {
+    let outcome: u8 = match action {
         PlaceAction::WriteOnlyPrimitiveStore { value } -> |wire|::write_id(writer, bytes, value),
         PlaceAction::RestrictedPrimitiveStore { value, obligation } -> {
             let stored: u8 = |wire|::write_id(writer, bytes, value);
@@ -92,7 +93,8 @@ machine write_tail(
         PlaceAction::PrimitiveScalarRead -> |codec|::CODEC_OK,
         PlaceAction::ReleaseReference -> |codec|::CODEC_OK,
         PlaceAction::StructuralLeafCopy -> |codec|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 machine needs_projection(
@@ -109,7 +111,7 @@ machine read_path(
     tag: u8,
     path: @mutable |places|::StructuralPathList
 ) -> u8 {
-    match omits_path(tag) {
+    let outcome: u8 = match omits_path(tag) {
         true -> {
             path.len = 0;
             |codec|::CODEC_OK
@@ -121,7 +123,8 @@ machine read_path(
                 false -> status
             }
         }
-    }
+    };
+    outcome
 }
 
 // Publish the cursor and operation only after the full payload succeeds.
@@ -132,7 +135,7 @@ public machine decode_place_operation(
 ) -> u8 {
     mutable cursor: |wire|::WireReader = |wire|::WireReader { offset: reader.offset };
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor, bytes);
-    transition {
+    let outcome: u8 = match {
         tag.status != |codec|::CODEC_OK -> tag.status,
         !omits_path(tag.value) && !needs_projection(tag.value) && tag.value != LEAF_COPY && tag.value != |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED ->
             |codec|::CODEC_ERR_INVALID_TAG,
@@ -161,7 +164,8 @@ public machine decode_place_operation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_action(
@@ -170,7 +174,7 @@ machine read_action(
     tag: u8,
     operation: @mutable PlaceOperation
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         tag == READ_ROOT || tag == READ_PROJECTED -> {
             operation.action = PlaceAction::PrimitiveScalarRead;
             |codec|::CODEC_OK
@@ -185,7 +189,7 @@ machine read_action(
         },
         _ -> {
             let value: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            transition {
+            match {
                 value.status != |codec|::CODEC_OK -> value.status,
                 tag == |storage|::OP_WRITE_ONLY_PRIMITIVE_STORE_RESTRICTED -> {
                     let proof: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -203,5 +207,6 @@ machine read_action(
                 }
             }
         }
-    }
+    };
+    outcome
 }

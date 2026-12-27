@@ -437,6 +437,9 @@ impl<'input> SideTableTyper<'input> {
                 self.local_bindings.truncate(saved_scope_depth);
             }
             StatementNode::Dispatch(dispatch_handle) => {
+                // Only an authored dispatch restricts operator calls. The
+                // parser also uses Transition for ordinary machine returns.
+                let enclosing_transition = std::mem::replace(&mut self.in_transition, true);
                 let dispatch = self.ast.statements.dispatch(*dispatch_handle);
                 let mut subject_types = Vec::new();
                 for &subject in self.ast.statements.expression_handles(dispatch.subjects) {
@@ -460,6 +463,7 @@ impl<'input> SideTableTyper<'input> {
                     self.active_type_equations.truncate(saved_equations);
                     self.local_bindings.truncate(saved_scope_depth);
                 }
+                self.in_transition = enclosing_transition;
             }
             StatementNode::AssemblyFact(fact) => {
                 self.check_bool_condition(fact.expression);

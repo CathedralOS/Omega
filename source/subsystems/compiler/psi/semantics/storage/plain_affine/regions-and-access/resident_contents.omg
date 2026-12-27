@@ -43,60 +43,65 @@ machine bool_cmp(
     left_flag: bool8,
     flag: bool8
 ) -> i8
-    reaches none {
-    match left_flag == flag {
+    reaches none
+{
+    let outcome: i8 = match left_flag == flag {
         true -> 0i8,
         false ->
             match flag {
                 true -> -1i8,
                 false -> 1i8
             }
-    }
+    };
+    outcome
 }
 
 machine u64_cmp(
     left: u64,
     right: u64
 ) -> i8
-    reaches none {
-    transition left < right {
+    reaches none
+{
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false -> {
-            transition left > right {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine slot_cmp(
     left: ResidentSlot,
     right: ResidentSlot
 ) -> i8
-    reaches none {
+    reaches none
+{
     let c0: i8 = u64_cmp(left.owner_place, right.owner_place);
-    transition c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         false -> {
             let c1: i8 = bool_cmp(left.has_owner_seg, right.has_owner_seg);
-            transition c1 != 0i8 {
+            match c1 != 0i8 {
                 true -> c1,
                 false -> {
                     let c2: i8 = u64_cmp(left.owner_seg, right.owner_seg);
-                    transition c2 != 0i8 {
+                    match c2 != 0i8 {
                         true -> c2,
                         false -> {
                             let c3: i8 = u64_cmp(left.carrier, right.carrier);
-                            transition c3 != 0i8 {
+                            match c3 != 0i8 {
                                 true -> c3,
                                 false -> {
                                     let c4: i8 = u64_cmp(left.field_seg, right.field_seg);
-                                    transition c4 != 0i8 {
+                                    match c4 != 0i8 {
                                         true -> c4,
                                         false -> {
                                             let c5: i8 = bool_cmp(left.has_elem_seg, right.has_elem_seg);
-                                            transition c5 != 0i8 {
+                                            match c5 != 0i8 {
                                                 true -> c5,
                                                 false -> u64_cmp(left.elem_seg, right.elem_seg)
                                             }
@@ -109,14 +114,16 @@ public machine slot_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine slot_same_location(
     left: ResidentSlot,
     right: ResidentSlot
 ) -> bool8
-    reaches none {
+    reaches none
+{
     slot_cmp(left, right) == 0i8
 }
 
@@ -126,7 +133,8 @@ public machine slot_intersects(
     left: ResidentSlot,
     right: ResidentSlot
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let owner_overlap: bool8 = (!left.has_owner_seg) || (!right.has_owner_seg) || (left.owner_seg == right.owner_seg);
     let field_overlap: bool8 = (left.field_seg == right.field_seg) && ((!left.has_elem_seg) || (!right.has_elem_seg) || (left.elem_seg == right.elem_seg));
     left.owner_place == right.owner_place && owner_overlap && ((left.carrier != right.carrier) || field_overlap)
@@ -136,7 +144,8 @@ machine valid_claim_span(
     entry: ResidentEntry,
     claim_length: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         entry.field_kind == RC_FIELD_VACANT -> entry.claim_count == 0u64,
         entry.field_kind != RC_FIELD_INSTALLED -> false,
@@ -149,13 +158,15 @@ machine field_eq(
     right: ResidentEntry,
     claims: @[u64]
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         left.field_kind != right.field_kind || left.claim_count != right.claim_count -> false,
         !valid_claim_span(left, claims.length) || !valid_claim_span(right, claims.length) -> false,
         left.claim_start == right.claim_start -> true,
         _ -> equal_claims(claims, left.claim_start, right.claim_start, left.claim_count)
-    }
+    };
+    outcome
 
     machine equal_claims(
         claims: @[u64],
@@ -164,7 +175,8 @@ machine field_eq(
         remaining: u64
     ) -> bool8
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0u64 -> true,
             left >= claims.length || right >= claims.length -> false,
@@ -182,8 +194,9 @@ machine rc_lower_bound(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     reaches none
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -199,7 +212,8 @@ machine rc_lower_bound(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rc_shift_right_slice(
@@ -209,14 +223,15 @@ machine rc_shift_right_slice(
 )
     requires position <= current && current < entries.length
     reaches none
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             entries[current] = entries[current - 1u64];
             rc_shift_right_slice(entries, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine rc_shift_left_slice(
@@ -226,14 +241,15 @@ machine rc_shift_left_slice(
 )
     requires last < entries.length && index <= last
     reaches none
-    terminates by last - index {
-    transition index < last {
+    terminates by last - index
+{
+    match index < last {
         true -> {
             entries[index] = entries[index + 1u64];
             rc_shift_left_slice(entries, index + 1u64, last)
         },
         false -> {}
-    }
+    };
 }
 
 // Caller-owned slice variant of `rc_get` with no fixed slot cap.
@@ -244,17 +260,19 @@ public machine rc_get_slice(
     slot: ResidentSlot
 ) -> u64
     reaches none
-    ensures result <= entries.length {
-    transition byte_length > 0u64 && byte_length <= entries.length {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match byte_length > 0u64 && byte_length <= entries.length {
         false -> 0u64,
         true -> {
             let position: u64 = rc_lower_bound(@entries[..byte_length], 0u64, byte_length, slot);
-            transition position < byte_length && slot_same_location(entries[position].slot, slot) {
+            match position < byte_length && slot_same_location(entries[position].slot, slot) {
                 true -> position + 1u64,
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `rc_insert` with no fixed slot cap.
@@ -265,22 +283,23 @@ public machine rc_insert_slice(
     byte_length: @mutable u64,
     entry: ResidentEntry
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let cur_len: u64 = $byte_length;
-    transition cur_len <= entries.length {
+    let outcome: bool8 = match cur_len <= entries.length {
         true -> {
             let position: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, entry.slot);
             let hit: bool8 = match position < cur_len {
                 true -> slot_cmp(entries[position].slot, entry.slot) == 0i8,
                 false -> false
             };
-            transition hit {
+            match hit {
                 true -> {
                     entries[position] = entry;
                     true
                 },
                 false -> {
-                    transition cur_len < entries.length && position <= cur_len {
+                    match cur_len < entries.length && position <= cur_len {
                         true -> {
                             rc_shift_right_slice(entries, position, cur_len);
                             entries[position] = entry;
@@ -293,7 +312,8 @@ public machine rc_insert_slice(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `rc_remove` with no fixed slot cap.
@@ -304,14 +324,15 @@ public machine rc_remove_slice(
     byte_length: @mutable u64,
     slot: ResidentSlot
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let cur_len: u64 = $byte_length;
-    transition cur_len > 0u64 && cur_len <= entries.length {
+    let outcome: bool8 = match cur_len > 0u64 && cur_len <= entries.length {
         true -> {
             let position: u64 = rc_lower_bound(@entries[0u64..cur_len], 0u64, cur_len, slot);
-            transition position < cur_len {
+            match position < cur_len {
                 true -> {
-                    transition slot_cmp(entries[position].slot, slot) == 0i8 {
+                    match slot_cmp(entries[position].slot, slot) == 0i8 {
                         true -> {
                             let last: u64 = cur_len - 1u64;
                             rc_shift_left_slice(entries, position, last);
@@ -325,7 +346,8 @@ public machine rc_remove_slice(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine rc_vacant_owner_slice_loop(
@@ -335,17 +357,19 @@ machine rc_vacant_owner_slice_loop(
 ) -> VacantOwnerResult
     requires byte_length <= entries.length && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: VacantOwnerResult = match index < byte_length {
         true -> {
             let entry: ResidentEntry = entries[index];
-            transition entry.field_kind == RC_FIELD_VACANT {
+            match entry.field_kind == RC_FIELD_VACANT {
                 true -> VacantOwnerResult { found: true, place: entry.slot.owner_place },
                 false -> rc_vacant_owner_slice_loop(entries, index + 1u64, byte_length)
             }
         },
         false -> VacantOwnerResult { found: false, place: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `rc_vacant_owner` with no fixed slot cap.
@@ -353,7 +377,8 @@ public machine rc_vacant_owner_slice(
     entries: @[ResidentEntry],
     byte_length: u64
 ) -> VacantOwnerResult
-    reaches none {
+    reaches none
+{
     transition byte_length <= entries.length {
         true -> rc_vacant_owner_slice_loop(entries, 0u64, byte_length),
         false -> VacantOwnerResult { found: false, place: 0u64 }
@@ -371,7 +396,8 @@ machine claim_slot(
     roster: @[ClaimSlot],
     identity: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition {
         identity == 0u64 -> 0u64,
         identity <= roster.length && roster[identity - 1u64].identity == identity -> identity,
@@ -386,18 +412,19 @@ machine claim_slot(
     ) -> u64
         requires start <= roster.length, count <= roster.length - start
         reaches none
-        terminates by count {
-        transition count == 0u64 {
+        terminates by count
+    {
+        let outcome: u64 = match count == 0u64 {
             true -> 0u64,
             false -> {
                 let remaining: u64 = count - 1u64;
                 let half: u64 = count / 2u64;
-                transition half <= remaining && half < roster.length - start {
+                match half <= remaining && half < roster.length - start {
                     false -> 0u64,
                     true -> {
                         let middle: u64 = start + half;
                         let candidate: u64 = roster[middle].identity;
-                        transition {
+                        match {
                             candidate == identity -> middle + 1u64,
                             candidate < identity -> search(roster, identity, middle + 1u64, remaining - half),
                             _ -> search(roster, identity, start, half)
@@ -405,7 +432,8 @@ machine claim_slot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -413,18 +441,20 @@ machine prepare_claim_words(
     words: @mutable [u64],
     slot_count: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let needed: u64 = match slot_count == 0u64 {
         true -> 0u64,
         false -> ((slot_count - 1u64) >> 6u64) + 1u64
     };
-    transition needed <= words.length {
+    let outcome: bool8 = match needed <= words.length {
         false -> false,
         true -> {
             clear_claim_words(words, needed);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine clear_claim_words(
@@ -433,14 +463,15 @@ machine clear_claim_words(
 )
     reaches none
     requires remaining <= words.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             words[remaining - 1u64] = 0u64;
             clear_claim_words(words, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine check_installed_claims(
@@ -452,18 +483,19 @@ machine check_installed_claims(
 ) -> u8
     reaches none
     requires index <= claims.length
-    terminates by claims.length - index {
-    transition index < claims.length {
+    terminates by claims.length - index
+{
+    let outcome: u8 = match index < claims.length {
         false -> status,
         true -> {
             let handle: u64 = claim_slot(roster, claims[index]);
-            transition handle > 0u64 && handle <= roster.length {
+            match handle > 0u64 && handle <= roster.length {
                 false -> RC_ERR_INVALID_CLAIM,
                 true -> {
                     let slot: u64 = handle - 1u64;
                     let word: u64 = slot >> 6u64;
                     let mask: u64 = 1u64 << (slot & 63u64);
-                    transition {
+                    match {
                         word >= words.length -> RC_ERR_CLAIM_SCRATCH,
                         (words[word] & mask) != 0u64 -> RC_ERR_DUP_RESIDENT_CLAIM,
                         _ -> {
@@ -479,7 +511,8 @@ machine check_installed_claims(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors ClaimsState::check_resident_claims over Contents::installed_claims.
@@ -490,7 +523,8 @@ public machine rc_check_claims(
     roster: @[ClaimSlot],
     words: @mutable [u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     walk(entries, 0u64, claims, roster, words, false, RC_OK)
 
     machine walk(
@@ -504,20 +538,21 @@ public machine rc_check_claims(
     ) -> u8
         reaches none
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             false -> status,
             true -> {
                 let entry: ResidentEntry = entries[index];
                 let start: u64 = entry.claim_start;
                 let count: u64 = entry.claim_count;
-                transition {
+                match {
                     !valid_claim_span(entry, claims.length) -> RC_ERR_INVALID_CLAIM,
                     count == 0u64 -> walk(entries, index + 1u64, claims, roster, words, initialized, status),
                     !initialized && !prepare_claim_words(words, roster.length) -> RC_ERR_CLAIM_SCRATCH,
                     start <= claims.length && count <= claims.length - start -> {
                         let checked: u8 = check_installed_claims(@claims[start..start + count], 0u64, roster, words, status);
-                        transition {
+                        match {
                             checked == RC_OK || checked == RC_ERR_LOCAL_OVERLAP_CLAIM -> walk(entries, index + 1u64, claims, roster, words, true, checked),
                             _ -> checked
                         }
@@ -525,7 +560,8 @@ public machine rc_check_claims(
                     _ -> RC_ERR_INVALID_CLAIM
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -538,18 +574,20 @@ machine rc_meet_slice_loop(
 ) -> bool8
     requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let ea: ResidentEntry = left_slice[index];
             let eb: ResidentEntry = bytes[index];
-            transition slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb, claims) {
+            match slot_same_location(ea.slot, eb.slot) && field_eq(ea, eb, claims) {
                 true -> rc_meet_slice_loop(left_slice, bytes, claims, index + 1u64, byte_length),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `rc_meet_agrees` with no fixed slot cap.
@@ -560,8 +598,9 @@ public machine rc_meet_agrees_slice(
     b_len: u64,
     claims: @[u64]
 ) -> u8
-    reaches none {
-    transition a_len != b_len || a_len > left_slice.length || b_len > bytes.length {
+    reaches none
+{
+    let outcome: u8 = match a_len != b_len || a_len > left_slice.length || b_len > bytes.length {
         true -> RC_ERR_MEET_MISMATCH,
         false -> {
             match rc_meet_slice_loop(left_slice, bytes, claims, 0u64, a_len) {
@@ -569,7 +608,8 @@ public machine rc_meet_agrees_slice(
                 false -> RC_ERR_MEET_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rc_owner_aliases(
@@ -578,7 +618,8 @@ machine rc_owner_aliases(
     has_seg: bool8,
     seg: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     slot.owner_place == place && ((!slot.has_owner_seg) || (!has_seg) || (slot.owner_seg == seg))
 }
 
@@ -592,17 +633,19 @@ machine rc_has_aliased_vacancy_slice(
 ) -> bool8
     requires byte_length <= entries.length && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let entry: ResidentEntry = entries[index];
-            transition entry.field_kind == RC_FIELD_VACANT && rc_owner_aliases(entry.slot, place, has_seg, seg) {
+            match entry.field_kind == RC_FIELD_VACANT && rc_owner_aliases(entry.slot, place, has_seg, seg) {
                 true -> true,
                 false -> rc_has_aliased_vacancy_slice(entries, place, has_seg, seg, index + 1u64, byte_length)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine rc_retain_unaliased_slice(
@@ -617,8 +660,9 @@ machine rc_retain_unaliased_slice(
     requires byte_length <= entries.length && read_idx <= byte_length && write_idx <= byte_length
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length || write_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length || write_idx >= byte_length {
         true -> write_idx,
         false -> {
             let entry: ResidentEntry = entries[read_idx];
@@ -630,7 +674,8 @@ machine rc_retain_unaliased_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `rc_expose_owner` with no fixed slot cap.
@@ -642,17 +687,18 @@ public machine rc_expose_owner_slice(
     has_seg: bool8,
     seg: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let cur_len: u64 = $byte_length;
-    transition cur_len == 0u64 {
+    let outcome: u8 = match cur_len == 0u64 {
         true -> RC_OK,
         false -> {
-            transition cur_len <= entries.length {
+            match cur_len <= entries.length {
                 true -> {
-                    transition rc_has_aliased_vacancy_slice(@entries[..], place, has_seg, seg, 0u64, cur_len) {
+                    match rc_has_aliased_vacancy_slice(@entries[..], place, has_seg, seg, 0u64, cur_len) {
                         true -> RC_ERR_UNRESTORED,
                         false -> {
-                            transition may_replace {
+                            match may_replace {
                                 true -> {
                                     let new_len: u64 = rc_retain_unaliased_slice(entries, place, has_seg, seg, 0u64, 0u64, cur_len);
                                     $byte_length = new_len;
@@ -666,5 +712,6 @@ public machine rc_expose_owner_slice(
                 false -> RC_ERR_UNRESTORED
             }
         }
-    }
+    };
+    outcome
 }

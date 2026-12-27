@@ -38,7 +38,7 @@ public data RecordSubjectResult [copy] {
 public machine value_pattern(
     value: |relocation|::PageHandle
 ) -> |control_flow|::DispatchPattern {
-    match value.arena_index != 0u32 {
+    transition value.arena_index != 0u32 {
         true -> |control_flow|::DispatchPattern { pattern: |values|::MatchPattern::Value { value: value }, .. },
         false -> |control_flow|::DispatchPattern { .. }
     }
@@ -78,7 +78,7 @@ public machine finish_dispatch_row(
     };
     let path: u8 = classify_dispatch_row_path(subject_count, kinds, first);
     let tuple: bool8 = path == ROW_PATH_TUPLE_PATTERN;
-    transition {
+    let outcome: ParsedRow = match {
         subject_count == 0u64 && guard.arena_index != 0u32 -> ParsedRow::ExpectedTransitionPattern,
         subject_count == 0u64 && count != 1u64 -> ParsedRow::SubjectlessTuple,
         subject_count == 0u64 ->
@@ -112,7 +112,8 @@ public machine finish_dispatch_row(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine guard_only(
         guard: |relocation|::PageHandle
@@ -128,17 +129,19 @@ public machine finish_dispatch_row(
         index: u64
     ) -> bool8
         requires index <= components.length
-        terminates by components.length - index {
-        transition index < subjects && index < components.length {
+        terminates by components.length - index
+    {
+        let outcome: bool8 = match index < subjects && index < components.length {
             false -> false,
             true -> {
                 let selectors: |relocation|::PageHandleSpan = |control_flow|::dispatch_pattern_proof_selectors(components[index]);
-                transition selectors.count != 0 {
+                match selectors.count != 0 {
                     true -> true,
                     false -> has_selector(components, subjects, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,11 +157,12 @@ public machine finish_match_row(
     used: u32,
     generation: u32
 ) -> ParsedRow
-    requires (used as u64) <= page.length {
+    requires (used as u64) <= page.length
+{
     let row: ParsedRow = finish_dispatch_row(source, kinds, subject_count, components, bindings, guard, used, generation);
-    match row {
+    let outcome: ParsedRow = match row {
         ParsedRow::Parsed { patterns,.. } -> {
-            transition {
+            match {
                 patterns.count == 0u32 -> row,
                 components.length > page.length - (used as u64) -> ParsedRow::Full,
                 _ -> {
@@ -168,7 +172,8 @@ public machine finish_match_row(
             }
         },
         _ -> row
-    }
+    };
+    outcome
 
     machine append(
         output: @mutable [|values|::MatchPattern],
@@ -176,14 +181,15 @@ public machine finish_match_row(
         index: u64
     )
         requires index <= patterns.length, patterns.length <= output.length
-        terminates by patterns.length - index {
-        transition index < patterns.length {
+        terminates by patterns.length - index
+    {
+        match index < patterns.length {
             true -> {
                 output[index] = patterns[index].pattern;
                 append(output, patterns, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -208,12 +214,13 @@ public machine parse_bare_decomposition(
     let span: |cm|::TokenSpan = |cm|::stream_span(stream, (cursor.pos as u64));
     let first: u64 = span.start as u64;
     let last: u64 = span.end as u64;
-    transition {
+    let outcome: BareDecomposition = match {
         cursor.pos >= cursor.end || cursor.end > |cm|::stream_kinds_len(stream) || first >= last || last > source.length -> BareDecomposition::None,
-        !|heads|::is_bare_binding_pattern_head(|cm|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), @source[first..last]) -> BareDecomposition::None,
+        !|heads|::is_bare_binding_pattern_head(|cm|::stream_kinds_range(stream, (cursor.pos as u64), (cursor.end as u64)), @source[first..last]) ->
+            BareDecomposition::None,
         _ -> {
             let pair: |bindings|::SubjectBinding = |bindings|::capture_subject(stream, cursor, table, capture);
-            transition pair.name.arena_index == 0 || pair.saved.arena_index == 0 {
+            match pair.name.arena_index == 0 || pair.saved.arena_index == 0 {
                 true -> BareDecomposition::Full,
                 false -> {
                     let pattern: |values|::TableDestructurePattern = |values|::TableDestructurePattern { subject_binding: pair.name, has_rest: true, .. };
@@ -228,7 +235,8 @@ public machine parse_bare_decomposition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller supplies the pattern range before the arrow. A comma inside
@@ -239,10 +247,10 @@ public machine classify_dispatch_row_path(
     pattern: |values|::MatchPattern
 ) -> u8 {
     let first: u64 = |cm|::next_semantic(kinds, 0u64);
-    transition {
+    let outcome: u8 = match {
         subject_count == 1u64 && (pattern in |values|::MatchPattern::Destructure) -> ROW_PATH_DECOMPOSITION,
         first < kinds.length && kinds[first] == |delimiters|::LEFT_PAREN -> {
-            transition {
+            match {
                 subject_count >= 2u64 -> ROW_PATH_TUPLE_PATTERN,
                 subject_count == 1u64 -> ROW_PATH_MULTI_VALUE,
                 _ -> {
@@ -257,7 +265,8 @@ public machine classify_dispatch_row_path(
         },
         subject_count == 0u64 -> ROW_PATH_SUBJECTLESS_SINGLE,
         _ -> ROW_PATH_SINGLE_VALUE
-    }
+    };
+    outcome
 }
 
 // Mirrors `Decomposition::into_pattern`: skip duplicate scan when there is at most one binding and no proof selectors.
@@ -277,16 +286,18 @@ public machine record_binding_subject(
     candidate: BindingSubjectEntry
 ) -> RecordSubjectResult
     requires entry_count <= entries.length, candidate.subject.arena_index != 0u32, candidate.name.start < candidate.name.end
-        && (candidate.name.end as u64) <= source.length {
+        && (candidate.name.end as u64) <= source.length
+{
     let found_index: u64 = find_subject_entry(source, entries, entry_count, 0u64, candidate.name);
-    match {
+    let outcome: RecordSubjectResult = match {
         found_index < entry_count -> RecordSubjectResult::Duplicate { existing_subject: entries[found_index].subject },
         entry_count == entries.length -> RecordSubjectResult::Full,
         _ -> {
             entries[entry_count] = candidate;
             RecordSubjectResult::Inserted { entry_count: entry_count + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine find_subject_entry(
@@ -298,16 +309,18 @@ machine find_subject_entry(
 ) -> u64
     requires scan_index <= entry_count, entry_count <= entries.length
     ensures result <= entry_count
-    terminates by entry_count - scan_index {
-    transition scan_index < entry_count {
+    terminates by entry_count - scan_index
+{
+    let outcome: u64 = match scan_index < entry_count {
         false -> entry_count,
         true -> {
-            transition |cm|::same_spelling(source, entries[scan_index].name, name) {
+            match |cm|::same_spelling(source, entries[scan_index].name, name) {
                 true -> scan_index,
                 false -> find_subject_entry(source, entries, entry_count, scan_index + 1u64, name)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BindingCheck [copy] {
@@ -324,10 +337,11 @@ public machine validate_arm_bindings(
     fields: @[|cm|::TokenSpan],
     selectors: @[|cm|::TokenSpan]
 ) -> BindingCheck {
-    match needs_arm_duplicate_check(fields.length, selectors.length) {
+    let outcome: BindingCheck = match needs_arm_duplicate_check(fields.length, selectors.length) {
         false -> BindingCheck::Valid,
         true -> scan(source, fields, selectors, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         source: @[u8],
@@ -336,18 +350,20 @@ public machine validate_arm_bindings(
         index: u64
     ) -> BindingCheck
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: BindingCheck = match index < fields.length {
             false -> BindingCheck::Valid,
             true -> {
                 let name: |cm|::TokenSpan = fields[index];
-                transition {
+                match {
                     |cm|::contains_spelling(source, @fields[0u64..index], name) -> BindingCheck::DuplicateInArm { name: name },
                     |cm|::contains_spelling(source, selectors, name) -> BindingCheck::DuplicateProofSelector { name: name },
                     _ -> scan(source, fields, selectors, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -364,10 +380,11 @@ public machine validate_tuple_destructure_bindings(
     source: @[u8],
     entries: @[BindingSubjectEntry]
 ) -> BindingCheck {
-    transition entries.length > 1u64 && !same_subject(entries[0u64].subject, entries[entries.length - 1u64].subject) {
+    let outcome: BindingCheck = match entries.length > 1u64 && !same_subject(entries[0u64].subject, entries[entries.length - 1u64].subject) {
         true -> scan(source, entries, 1u64, 0u64),
         false -> BindingCheck::Valid
-    }
+    };
+    outcome
 
     machine scan(
         source: @[u8],
@@ -376,8 +393,9 @@ public machine validate_tuple_destructure_bindings(
         subject_start: u64
     ) -> BindingCheck
         requires subject_start < index && index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: BindingCheck = match index < entries.length {
             false -> BindingCheck::Valid,
             true -> {
                 let entry: BindingSubjectEntry = entries[index];
@@ -385,11 +403,12 @@ public machine validate_tuple_destructure_bindings(
                     true -> subject_start,
                     false -> index
                 };
-                transition prefix_count != 0 && find_subject_entry(source, entries, prefix_count, 0u64, entry.name) < prefix_count {
+                match prefix_count != 0 && find_subject_entry(source, entries, prefix_count, 0u64, entry.name) < prefix_count {
                     true -> BindingCheck::DuplicateAcrossTupleSubjects { name: entry.name },
                     false -> scan(source, entries, index + 1u64, prefix_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }

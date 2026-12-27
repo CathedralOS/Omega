@@ -16,7 +16,7 @@ machine write(source: @[u8], output: @mutable [u8], limits: Limits)
             let position: u64 = advance(source, 16u64);
             output[position] = 42u8;
         }
-    }
+    };
 }
 
 public machine main() -> u8 {

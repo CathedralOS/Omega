@@ -57,14 +57,15 @@ public machine clamp_u64(
     requires low <= high
     reaches none
     ensures result >= low && result <= high {
-    transition value < low {
+    let outcome: u64 = match value < low {
         true -> low,
         false ->
             match value > high {
                 true -> high,
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 public machine copy_bytes<'destination_life, 'source_life>(
@@ -86,7 +87,7 @@ public machine copy_bytes<'destination_life, 'source_life>(
         requires total <= destination.length && total <= source_bytes.length && offset <= total
         reaches none
         terminates by total - offset {
-        transition {
+        match {
             total >= 32u64 && offset <= total - 32u64 -> {
                 |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source_bytes, offset));
                 |byte_obs|::store_u64_le(destination, offset + 8u64, |byte_obs|::load_u64_le(source_bytes, offset + 8u64));
@@ -103,7 +104,7 @@ public machine copy_bytes<'destination_life, 'source_life>(
                 copy_step(destination, source_bytes, offset + 1u64, total)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -114,14 +115,15 @@ public machine copy_bytes_at<'destination_life, 'source_life>(
 ) -> u64
     reaches none
     ensures result <= source_bytes.length {
-    transition destination_offset <= destination.length {
+    let outcome: u64 = match destination_offset <= destination.length {
         false -> 0u64,
         true -> {
             let count: u64 = min_u64(destination.length - destination_offset, source_bytes.length);
             copy_step(@mutable destination[destination_offset..destination_offset + count], source_bytes, 0u64, count);
             count
         }
-    }
+    };
+    outcome
 
     machine copy_step<'destination_life, 'source_life>(
         dst_window: @'destination_life mutable [u8],
@@ -132,7 +134,7 @@ public machine copy_bytes_at<'destination_life, 'source_life>(
         requires total <= dst_window.length && total <= source_bytes.length && offset <= total
         reaches none
         terminates by total - offset {
-        transition {
+        match {
             total >= 32u64 && offset <= total - 32u64 -> {
                 |byte_obs|::store_u64_le(dst_window, offset, |byte_obs|::load_u64_le(source_bytes, offset));
                 |byte_obs|::store_u64_le(dst_window, offset + 8u64, |byte_obs|::load_u64_le(source_bytes, offset + 8u64));
@@ -149,7 +151,7 @@ public machine copy_bytes_at<'destination_life, 'source_life>(
                 copy_step(dst_window, source_bytes, offset + 1u64, total)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -171,7 +173,7 @@ public machine slice_equal(
         requires left.length == right.length && offset <= left.length
         reaches none
         terminates by left.length - offset {
-        transition {
+        let outcome: bool8 = match {
             left.length >= 32u64 && offset <= left.length - 32u64 ->
                 match |byte_obs|::load_u64_le(left, offset) == |byte_obs|::load_u64_le(right, offset) && |byte_obs|::load_u64_le(left, offset + 8u64) == |byte_obs|::load_u64_le(
                         right,
@@ -194,7 +196,8 @@ public machine slice_equal(
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -215,7 +218,7 @@ public machine slice_compare_lex(
         requires remaining <= left.length && remaining <= right.length && index <= left.length - remaining && index <= right.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: i8 = match remaining > 0u64 {
             false ->
                 match left.length < right.length {
                     true -> -1i8,
@@ -234,7 +237,8 @@ public machine slice_compare_lex(
                             false -> step(left, right, index + 1u64, remaining - 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -275,7 +279,7 @@ public machine buffer_allocate(
     reaches |virtual_memory|::OsPageMemory {
     let target: u64 = max_u64(minimum_capacity, 4096u64);
     let rounded: u64 = |virtual_memory|::page_round_up_4k(target);
-    transition rounded == 0u64 || rounded < target {
+    let outcome: BufferCreateOutcome = match rounded == 0u64 || rounded < target {
         true -> BufferCreateOutcome::Failed,
         false ->
             match |pages|::allocate_bytes(rounded) {
@@ -284,7 +288,8 @@ public machine buffer_allocate(
                     BufferCreateOutcome::Ok { buffer: DynamicBytes { run: move run, length: 0u64 } }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine buffer_release(
@@ -321,7 +326,7 @@ public machine buffer_reallocate_exact(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition required_capacity <= buffer.run.count {
+    let outcome: BufferReuseOutcome = match required_capacity <= buffer.run.count {
         true -> {
             mutable reused: DynamicBytes = move buffer;
             buffer_clear(@mutable reused);
@@ -335,7 +340,8 @@ public machine buffer_reallocate_exact(
                     BufferReuseOutcome::Ok { buffer: move allocated }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine buffer_write_bytes(
@@ -345,7 +351,7 @@ public machine buffer_write_bytes(
     reaches none {
     let capacity: u64 = buffer.run.count;
     let bounded_length: u64 = min_u64(buffer.length, capacity);
-    transition bytes.length <= capacity && bounded_length <= capacity - bytes.length {
+    let outcome: bool8 = match bytes.length <= capacity && bounded_length <= capacity - bytes.length {
         false -> false,
         true -> {
             let destination: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
@@ -353,7 +359,8 @@ public machine buffer_write_bytes(
             buffer_set_length(buffer, bounded_length + bytes.length);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine buffer_write_byte(
@@ -371,7 +378,7 @@ public machine buffer_write_os_normalized_bytes(
     windows: bool8
 ) -> bool8
     reaches none {
-    transition !windows {
+    let outcome: bool8 = match !windows {
         true -> buffer_write_bytes(buffer, source_bytes),
         false -> {
             let capacity: u64 = buffer.run.count;
@@ -386,7 +393,8 @@ public machine buffer_write_os_normalized_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_normalized(
         destination: @mutable [u8],
@@ -398,7 +406,7 @@ public machine buffer_write_os_normalized_bytes(
         requires total <= source_bytes.length && destination_offset <= destination.length && total <= destination.length - destination_offset && index <= total
         reaches none
         terminates by total - index {
-        transition index < total {
+        match index < total {
             false -> {},
             true -> {
                 let source_byte: u8 = source_bytes[index];
@@ -408,7 +416,7 @@ public machine buffer_write_os_normalized_bytes(
                 };
                 copy_normalized(destination, destination_offset, source_bytes, index + 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -422,14 +430,15 @@ public machine buffer_write_joined2<'destination_lifetime, 'first_lifetime, 'sec
     let bounded_length: u64 = min_u64(buffer.length, capacity);
     let free_capacity: u64 = capacity - bounded_length;
     let needed: u64 = first.length +| second.length;
-    transition needed <= free_capacity && first.length <= needed {
+    let outcome: bool8 = match needed <= free_capacity && first.length <= needed {
         false -> false,
         true -> {
             let wrote_first: bool8 = buffer_write_bytes(buffer, first);
             let wrote_second: bool8 = buffer_write_bytes(buffer, second);
             wrote_first && wrote_second
         }
-    }
+    };
+    outcome
 }
 
 public machine buffer_write_joined3<'destination_lifetime, 'first_lifetime, 'second_lifetime, 'third_lifetime>(
@@ -444,7 +453,7 @@ public machine buffer_write_joined3<'destination_lifetime, 'first_lifetime, 'sec
     let free_capacity: u64 = capacity - bounded_length;
     let pair_length: u64 = first.length +| second.length;
     let needed: u64 = pair_length +| third.length;
-    transition needed <= free_capacity && first.length <= pair_length && pair_length <= needed {
+    let outcome: bool8 = match needed <= free_capacity && first.length <= pair_length && pair_length <= needed {
         false -> false,
         true -> {
             let wrote_first: bool8 = buffer_write_bytes(buffer, first);
@@ -452,7 +461,8 @@ public machine buffer_write_joined3<'destination_lifetime, 'first_lifetime, 'sec
             let wrote_third: bool8 = buffer_write_bytes(buffer, third);
             wrote_first && wrote_second && wrote_third
         }
-    }
+    };
+    outcome
 }
 
 // Helpers for `DynamicBytes` callers: borrow bytes locally at the call site via
@@ -602,7 +612,7 @@ public machine paged_create(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition buffer_allocate(initial_bytes) {
+    let outcome: PagedCreateOutcome = match buffer_allocate(initial_bytes) {
         BufferCreateOutcome::Failed -> PagedCreateOutcome::Failed,
         BufferCreateOutcome::Ok { buffer } ->
             PagedCreateOutcome::Ok {
@@ -614,7 +624,8 @@ public machine paged_create(
                     length: 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine paged_from_buffer(
@@ -663,7 +674,7 @@ public machine paged_reserve_head(
     reaches |virtual_memory|::OsPageMemory {
     let capacity: u64 = paged.head.run.count;
     let used: u64 = min_u64(paged.head.length, capacity);
-    transition needed_bytes <= capacity - used {
+    let outcome: PagedModifyOutcome = match needed_bytes <= capacity - used {
         true -> PagedModifyOutcome::Ok { paged: move paged },
         false -> {
             let minimum: u64 = max_u64(needed_bytes, min_new_slab_bytes);
@@ -676,7 +687,8 @@ public machine paged_reserve_head(
                 BufferCreateOutcome::Ok { buffer as next_head } -> install_head(move paged, move next_head, used)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each full head normally moves into a free slot without copying its bytes.
@@ -691,7 +703,7 @@ machine install_head(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
     let length: u64 = paged.length;
-    transition {
+    let outcome: PagedModifyOutcome = match {
         used != 0u64 && paged.slab_count >= 8u64 ->
             match paged_flatten_exact_or_keep(move paged) {
                 PagedFlattenOutcome::Failed { paged as unchanged } -> {
@@ -742,7 +754,8 @@ machine install_head(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine paged_append_bytes(
@@ -753,7 +766,7 @@ public machine paged_append_bytes(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition paged_reserve_head(move paged, bytes.length, min_new_slab_bytes) {
+    let outcome: PagedModifyOutcome = match paged_reserve_head(move paged, bytes.length, min_new_slab_bytes) {
         PagedModifyOutcome::Failed { paged as failed } -> PagedModifyOutcome::Failed { paged: move failed },
         PagedModifyOutcome::Ok { paged as reserved } -> {
             mutable working: PagedBytes = move reserved;
@@ -765,7 +778,8 @@ public machine paged_append_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine paged_append_posix_path(
@@ -776,7 +790,7 @@ public machine paged_append_posix_path(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition paged_reserve_head(move paged, source_path.length, min_new_slab_bytes) {
+    let outcome: PagedModifyOutcome = match paged_reserve_head(move paged, source_path.length, min_new_slab_bytes) {
         PagedModifyOutcome::Failed { paged as failed } -> PagedModifyOutcome::Failed { paged: move failed },
         PagedModifyOutcome::Ok { paged as reserved } -> {
             mutable working: PagedBytes = move reserved;
@@ -794,7 +808,8 @@ public machine paged_append_posix_path(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_posix_step<'destination_lifetime, 'source_lifetime>(
         destination: @'destination_lifetime mutable [u8],
@@ -806,7 +821,7 @@ public machine paged_append_posix_path(
         requires destination_offset <= destination.length && total <= destination.length - destination_offset && total <= source_path.length && index <= total
         reaches none
         terminates by total - index {
-        transition index < total {
+        match index < total {
             false -> {},
             true -> {
                 destination[destination_offset + index] = match source_path[index] == 92u8 {
@@ -815,7 +830,7 @@ public machine paged_append_posix_path(
                 };
                 write_posix_step(destination, destination_offset, source_path, index + 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -839,7 +854,7 @@ public machine paged_append_os_joined_path(
         false -> 47u8
     };
     let total_needed: u64 = base.length +| leaf.length +| separator_bytes;
-    transition paged_reserve_head(move paged, total_needed, min_new_slab_bytes) {
+    let outcome: PagedModifyOutcome = match paged_reserve_head(move paged, total_needed, min_new_slab_bytes) {
         PagedModifyOutcome::Failed { paged as failed } -> PagedModifyOutcome::Failed { paged: move failed },
         PagedModifyOutcome::Ok { paged as reserved } -> {
             mutable working: PagedBytes = move reserved;
@@ -870,7 +885,8 @@ public machine paged_append_os_joined_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine paged_byte_at(
@@ -878,14 +894,15 @@ public machine paged_byte_at(
     byte_offset: u64
 ) -> u8
     reaches none {
-    transition byte_offset >= paged.length {
+    let outcome: u8 = match byte_offset >= paged.length {
         true -> 0u8,
         false ->
             match byte_offset >= paged.head_base {
                 true -> read_byte_in_buffer(@paged.head, byte_offset - paged.head_base),
                 false -> read_byte_in_bands(paged, byte_offset)
             }
-    }
+    };
+    outcome
 
     machine read_byte_in_buffer(
         buffer: @DynamicBytes,
@@ -905,14 +922,15 @@ public machine paged_byte_at(
         byte_offset: u64
     ) -> ByteFindOutcome
         reaches none {
-        transition slot {
+        let outcome: ByteFindOutcome = match slot {
             SlabSlot::Empty -> ByteFindOutcome::Miss,
             SlabSlot::Filled { base_offset, chunk } ->
                 match byte_offset >= base_offset {
                     false -> ByteFindOutcome::Miss,
                     true -> ByteFindOutcome::Hit { value: read_byte_in_buffer(chunk, byte_offset - base_offset) }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_byte_in_band(
@@ -920,7 +938,7 @@ public machine paged_byte_at(
         byte_offset: u64
     ) -> ByteFindOutcome
         reaches none {
-        transition read_byte_in_slot(@band.slot_7, byte_offset) {
+        let outcome: ByteFindOutcome = match read_byte_in_slot(@band.slot_7, byte_offset) {
             ByteFindOutcome::Hit { value } -> ByteFindOutcome::Hit { value: value },
             ByteFindOutcome::Miss ->
                 match read_byte_in_slot(@band.slot_6, byte_offset) {
@@ -947,7 +965,8 @@ public machine paged_byte_at(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_byte_in_bands(
@@ -955,10 +974,11 @@ public machine paged_byte_at(
         byte_offset: u64
     ) -> u8
         reaches none {
-        transition read_byte_in_band(@paged.slabs, byte_offset) {
+        let outcome: u8 = match read_byte_in_band(@paged.slabs, byte_offset) {
             ByteFindOutcome::Hit { value } -> value,
             ByteFindOutcome::Miss -> 0u8
-        }
+        };
+        outcome
     }
 }
 
@@ -969,7 +989,7 @@ public machine paged_equal_slice(
     expected: @[u8]
 ) -> bool8
     reaches none {
-    transition length != expected.length || offset > paged.length || length > paged.length - offset {
+    let outcome: bool8 = match length != expected.length || offset > paged.length || length > paged.length - offset {
         true -> false,
         false ->
             match length == 0u64 {
@@ -980,7 +1000,8 @@ public machine paged_equal_slice(
                         false -> equal_by_byte(paged, offset, expected, 0u64, expected.length)
                     }
             }
-    }
+    };
+    outcome
 
     machine slice_equal_chunk(
         buffer: @DynamicBytes,
@@ -1006,14 +1027,15 @@ public machine paged_equal_slice(
         requires remaining <= expected.length && index == expected.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true ->
                 match paged_byte_at(paged, offset +| index) == expected[index] {
                     false -> false,
                     true -> equal_by_byte(paged, offset, expected, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1039,7 +1061,7 @@ public machine paged_compare_ranges(
     ) -> i8
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: i8 = match remaining > 0u64 {
             true -> {
                 let left_byte: u8 = paged_byte_at(paged, left_offset +| index);
                 let right_byte: u8 = paged_byte_at(paged, right_offset +| index);
@@ -1061,7 +1083,8 @@ public machine paged_compare_ranges(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1086,7 +1109,7 @@ public machine paged_compare_range_with_slice(
         requires remaining <= expected.length && index <= expected.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: i8 = match remaining > 0u64 {
             true -> {
                 let left_byte: u8 = paged_byte_at(paged, offset +| index);
                 let right_byte: u8 = expected[index];
@@ -1108,7 +1131,8 @@ public machine paged_compare_range_with_slice(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1138,13 +1162,13 @@ public machine paged_copy_range(
         requires remaining <= destination.length && index <= destination.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 destination[index] = paged_byte_at(paged, offset +| index);
                 copy_step(paged, offset, destination, index + 1u64, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1165,13 +1189,14 @@ public machine paged_fnv1a_hash(
     ) -> u64
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             false -> accumulator,
             true -> {
                 let next_hash: u64 = (accumulator ^ (paged_byte_at(paged, offset +| index) as u64)) *% 1099511628211u64;
                 step(paged, offset, index +| 1u64, remaining - 1u64, next_hash)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1180,7 +1205,7 @@ public machine paged_read_u64_le(
     byte_offset: u64
 ) -> u64
     reaches none {
-    transition byte_offset >= paged.head_base {
+    let outcome: u64 = match byte_offset >= paged.head_base {
         true -> read_buffer_u64_le(@paged.head, byte_offset - paged.head_base),
         false ->
             match byte_offset <= 18446744073709551615u64 - 8u64 && (byte_offset + 8u64) <= paged.length {
@@ -1194,7 +1219,8 @@ public machine paged_read_u64_le(
                         byte_offset + 5u64
                     ) as u64) << 40) | ((paged_byte_at(paged, byte_offset + 6u64) as u64) << 48) | ((paged_byte_at(paged, byte_offset + 7u64) as u64) << 56))
             }
-    }
+    };
+    outcome
 
     machine read_buffer_u64_le(
         buffer: @DynamicBytes,
@@ -1218,7 +1244,7 @@ public machine paged_zero_bytes_at(
 )
     reaches none {
     let range_end: u64 = byte_offset +| byte_width;
-    transition byte_width > 0u64 {
+    match byte_width > 0u64 {
         false -> {},
         true -> {
             match byte_offset < paged.head_base {
@@ -1227,7 +1253,7 @@ public machine paged_zero_bytes_at(
             };
             zero_in_buffer(@mutable paged.head, paged.head_base, byte_offset, range_end);
         }
-    }
+    };
 
     machine zero_in_buffer(
         buffer: @mutable DynamicBytes,
@@ -1242,14 +1268,14 @@ public machine paged_zero_bytes_at(
         let slab_end: u64 = base_offset +| bounded_length;
         let overlap_start: u64 = max_u64(range_start, base_offset);
         let overlap_end: u64 = min_u64(range_end, slab_end);
-        transition overlap_start < overlap_end {
+        match overlap_start < overlap_end {
             false -> {},
             true -> {
                 let local_offset: u64 = overlap_start - base_offset;
                 let clear_count: u64 = overlap_end - overlap_start;
                 zero_window(writable_slice, bounded_length, local_offset, clear_count);
             }
-        }
+        };
     }
 
     machine zero_in_slot(
@@ -1304,13 +1330,13 @@ public machine paged_zero_bytes_at(
             requires remaining <= writable_bytes.length && position <= writable_bytes.length - remaining
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            match remaining > 0u64 {
                 false -> {},
                 true -> {
                     writable_bytes[position] = 0u8;
                     zero_step(writable_bytes, position + 1u64, remaining - 1u64)
                 }
-            }
+            };
         }
     }
 }
@@ -1322,7 +1348,7 @@ public machine paged_write_bytes_at(
 )
     reaches none {
     let range_end: u64 = byte_offset +| bytes.length;
-    transition bytes.length > 0u64 {
+    match bytes.length > 0u64 {
         false -> {},
         true -> {
             match byte_offset < paged.head_base {
@@ -1331,7 +1357,7 @@ public machine paged_write_bytes_at(
             };
             write_in_buffer(@mutable paged.head, paged.head_base, byte_offset, range_end, bytes);
         }
-    }
+    };
 
     machine write_in_buffer(
         buffer: @mutable DynamicBytes,
@@ -1347,7 +1373,7 @@ public machine paged_write_bytes_at(
         let slab_end: u64 = base_offset +| bounded_length;
         let overlap_start: u64 = max_u64(range_start, base_offset);
         let overlap_end: u64 = min_u64(range_end, slab_end);
-        transition overlap_start < overlap_end {
+        match overlap_start < overlap_end {
             false -> {},
             true -> {
                 let local_offset: u64 = overlap_start - base_offset;
@@ -1359,7 +1385,7 @@ public machine paged_write_bytes_at(
                     true -> write_window(writable_slice, bounded_length, local_offset, @bytes[source_start..source_end])
                 }
             }
-        }
+        };
     }
 
     machine write_in_slot(
@@ -1400,12 +1426,12 @@ public machine paged_write_bytes_at(
     )
         reaches none {
         let slice_length: u64 = min_u64(bounded_length, writable_bytes.length);
-        transition local_offset <= slice_length && bytes.length <= slice_length - local_offset {
+        match local_offset <= slice_length && bytes.length <= slice_length - local_offset {
             false -> {},
             true -> {
                 _ = copy_bytes_at(writable_bytes, local_offset, bytes);
             }
-        }
+        };
     }
 }
 
@@ -1428,12 +1454,12 @@ machine copy_slice_into_buffer<'destination_lifetime, 'source_lifetime>(
     )
         reaches none {
         let slice_length: u64 = min_u64(bounded_length, writable_bytes.length);
-        transition local_offset <= slice_length && bytes.length <= slice_length - local_offset {
+        match local_offset <= slice_length && bytes.length <= slice_length - local_offset {
             false -> {},
             true -> {
                 _ = copy_bytes_at(writable_bytes, local_offset, bytes);
             }
-        }
+        };
     }
 }
 
@@ -1443,13 +1469,14 @@ public machine paged_flatten_exact(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition paged_flatten_exact_or_keep(move paged) {
+    let outcome: BufferCreateOutcome = match paged_flatten_exact_or_keep(move paged) {
         PagedFlattenOutcome::Ok { buffer } -> BufferCreateOutcome::Ok { buffer: move buffer },
         PagedFlattenOutcome::Failed { paged as failed_paged } -> {
             paged_release(move failed_paged);
             BufferCreateOutcome::Failed
         }
-    }
+    };
+    outcome
 }
 
 public machine paged_flatten_exact_or_keep(
@@ -1460,7 +1487,7 @@ public machine paged_flatten_exact_or_keep(
     reaches |virtual_memory|::OsPageMemory {
     let total_bytes: u64 = paged.length;
     let head_base: u64 = paged.head_base;
-    transition paged.slab_count == 0u64 {
+    let outcome: PagedFlattenOutcome = match paged.slab_count == 0u64 {
         true -> {
             let PagedBytes { head_base as _, head, slabs, slab_count as _, length as _ } = move paged;
             slab_band_release(move slabs);
@@ -1479,7 +1506,8 @@ public machine paged_flatten_exact_or_keep(
                     PagedFlattenOutcome::Ok { buffer: move filled_buffer }
                 }
             }
-    }
+    };
+    outcome
 
     machine drain_slot_into(
         slot: SlabSlot,
@@ -1488,7 +1516,7 @@ public machine paged_flatten_exact_or_keep(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition slot {
+        let outcome: DynamicBytes = match slot {
             SlabSlot::Empty -> move destination,
             SlabSlot::Filled { base_offset, chunk } -> {
                 mutable working: DynamicBytes = move destination;
@@ -1496,7 +1524,8 @@ public machine paged_flatten_exact_or_keep(
                 buffer_release(move chunk);
                 move working
             }
-        }
+        };
+        outcome
     }
 
     machine drain_band_into(
@@ -1544,7 +1573,7 @@ public machine format_u64(
 ) -> u64
     reaches none
     ensures result <= output.length {
-    transition output.length == 0u64 {
+    let outcome: u64 = match output.length == 0u64 {
         true -> 0u64,
         false ->
             match value == 0u64 {
@@ -1554,7 +1583,8 @@ public machine format_u64(
                 },
                 false -> write_digits(value, output)
             }
-    }
+    };
+    outcome
 
     machine write_digits(
         value: u64,
@@ -1578,14 +1608,15 @@ public machine format_u64(
             reaches none
             ensures result <= 24u64
             terminates by remaining {
-            transition remaining > 0u64 && written < 24u64 {
+            let outcome: u64 = match remaining > 0u64 && written < 24u64 {
                 false -> written,
                 true -> {
                     let digit: u64 = remaining % 10u64;
                     digits[written] = (48u64 + digit) as u8;
                     collect_digits(remaining / 10u64, digits, written + 1u64)
                 }
-            }
+            };
+            outcome
         }
 
         machine reverse_into_output(
@@ -1597,13 +1628,13 @@ public machine format_u64(
             requires count <= 24u64 && count <= output.length && index <= count
             reaches none
             terminates by count - index {
-            transition index < count {
+            match index < count {
                 false -> {},
                 true -> {
                     output[index] = reversed[count - 1u64 - index];
                     reverse_into_output(reversed, output, index + 1u64, count)
                 }
-            }
+            };
         }
     }
 }
@@ -1628,14 +1659,15 @@ public machine find_byte_from(
         requires remaining <= haystack.length && index == haystack.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: FindOutcome = match remaining > 0u64 {
             false -> FindOutcome::NotFound,
             true ->
                 match haystack[index] == needle {
                     true -> FindOutcome::Found { index: index },
                     false -> step(haystack, needle, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1654,7 +1686,7 @@ public machine rfind_byte(
         requires remaining <= haystack.length
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: FindOutcome = match remaining > 0u64 {
             false -> FindOutcome::NotFound,
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -1663,7 +1695,8 @@ public machine rfind_byte(
                     false -> scan(haystack, needle, index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1686,7 +1719,7 @@ public machine path_join_to_buffer(
         false -> 0u64
     };
     let total_needed: u64 = base.length +| leaf.length +| separator_bytes;
-    transition buffer_reallocate_exact(move buffer, total_needed) {
+    let outcome: BufferReuseOutcome = match buffer_reallocate_exact(move buffer, total_needed) {
         BufferReuseOutcome::Failed { buffer as failed } -> BufferReuseOutcome::Failed { buffer: move failed },
         BufferReuseOutcome::Ok { buffer as ready } -> {
             mutable working: DynamicBytes = move ready;
@@ -1711,7 +1744,8 @@ public machine path_join_to_buffer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_utf8(
@@ -1727,7 +1761,7 @@ public machine is_valid_utf8(
     ) -> bool8
         reaches none
         terminates? {
-        transition position < bytes.length {
+        let outcome: bool8 = match position < bytes.length {
             false -> true,
             true -> {
                 let lead: u8 = bytes[position];
@@ -1764,6 +1798,7 @@ public machine is_valid_utf8(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

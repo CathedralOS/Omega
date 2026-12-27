@@ -27,7 +27,7 @@ machine main() crashes? Trap {
     let nan64: f64 = 0.0f64 / 0.0f64;
     let infinity32: f32 = 1.0f32 / 0.0f32;
     let infinity64: f64 = 1.0f64 / 0.0f64;
-    transition signed32(42.75f32) == 42i32
+    match signed32(42.75f32) == 42i32
         && signed32(-42.75f32) == -42i32
         && signed64(42.75f64) == 42i32
         && signed64(-42.75f64) == -42i32
@@ -53,7 +53,7 @@ machine main() crashes? Trap {
         && unsigned32(0.0f32) == 0u32 && unsigned64(-0.0f64) == 0u32 {
         true -> done(),
         _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

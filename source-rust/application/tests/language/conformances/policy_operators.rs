@@ -94,7 +94,7 @@ machine value() -> u8 {
         4u8, 1u8 as + |numeric_policy|::Wrapping)
 }
 machine main() crashes? Trap {
-    transition value() == 8u8 { true -> done(), false -> wrong() }
+    match value() == 8u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

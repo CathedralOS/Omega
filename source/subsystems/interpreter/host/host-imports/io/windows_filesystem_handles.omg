@@ -47,8 +47,9 @@ public machine translate_windows_guest_handle(
     active_length: u64,
     guest_handle: i64
 ) -> WindowsHandleTranslateResult
-    requires active_length <= slots.length {
-    match guest_handle == 0i64 {
+    requires active_length <= slots.length
+{
+    let outcome: WindowsHandleTranslateResult = match guest_handle == 0i64 {
         true -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_OK, native_handle: 0i64 },
         false ->
             match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
@@ -74,7 +75,8 @@ public machine translate_windows_guest_handle(
                 },
                 false -> WindowsHandleTranslateResult { status: HANDLE_TRANSLATE_UNKNOWN, native_handle: -1i64 }
             }
-    }
+    };
+    outcome
 }
 
 machine acquire_windows_handle_scan(
@@ -88,8 +90,9 @@ machine acquire_windows_handle_scan(
     requires scan_index <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
     ensures result.table_state.first_free_slot <= result.table_state.active_length
-    terminates by table_state.active_length - scan_index {
-    match scan_index < table_state.active_length {
+    terminates by table_state.active_length - scan_index
+{
+    let outcome: WindowsHandleAcquireResult = match scan_index < table_state.active_length {
         true ->
             match slots[scan_index].state == HANDLE_SLOT_EMPTY {
                 true ->
@@ -123,7 +126,8 @@ machine acquire_windows_handle_scan(
                 },
                 false -> WindowsHandleAcquireResult { guest_handle: -1i64, table_state: table_state, .. }
             }
-    }
+    };
+    outcome
 }
 
 public machine acquire_windows_guest_handle(
@@ -134,8 +138,9 @@ public machine acquire_windows_guest_handle(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
-    match native_handle == 0i64 || native_handle == -1i64 {
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
+    transition native_handle == 0i64 || native_handle == -1i64 {
         true -> WindowsHandleAcquireResult {
                 succeeded: true,
                 guest_handle: native_handle,
@@ -153,8 +158,9 @@ public machine close_windows_handle_succeeded(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.active_length <= slots.length
-    ensures result.first_free_slot <= result.active_length {
-    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+    ensures result.first_free_slot <= result.active_length
+{
+    let outcome: WindowsHandleTableState = match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         true -> {
             let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
             match slot_index < table_state.active_length {
@@ -172,7 +178,8 @@ public machine close_windows_handle_succeeded(
             }
         },
         false -> table_state
-    }
+    };
+    outcome
 }
 
 public machine mark_windows_handle_uncertain(
@@ -180,8 +187,9 @@ public machine mark_windows_handle_uncertain(
     active_length: u64,
     guest_handle: i64
 ) -> bool8
-    requires active_length <= slots.length {
-    match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
+    requires active_length <= slots.length
+{
+    let outcome: bool8 = match guest_handle >= FIRST_GUEST_WINDOWS_HANDLE {
         true -> {
             let slot_index: u64 = (guest_handle - FIRST_GUEST_WINDOWS_HANDLE) as u64;
             match slot_index < active_length {
@@ -193,7 +201,8 @@ public machine mark_windows_handle_uncertain(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine validate_open_relative_attributes(
@@ -211,7 +220,7 @@ public machine validate_open_relative_unicode(
     name_byte_length: u16,
     name_byte_capacity: u16
 ) -> UnicodeLengthResult {
-    match name_byte_length > 0u16 && name_byte_length <= 8190u16 && (name_byte_length & 1u16) == 0u16 && name_byte_capacity == 8192u16 {
+    transition name_byte_length > 0u16 && name_byte_length <= 8190u16 && (name_byte_length & 1u16) == 0u16 && name_byte_capacity == 8192u16 {
         true -> UnicodeLengthResult {
                 is_valid: true,
                 utf16_unit_count: (name_byte_length / 2u16) as u64
@@ -233,8 +242,9 @@ machine scan_wide_nul_loop(
     pair_offset: u64
 ) -> bool8
     requires pair_offset <= raw_bytes.length
-    terminates by raw_bytes.length - pair_offset {
-    match pair_offset < raw_bytes.length {
+    terminates by raw_bytes.length - pair_offset
+{
+    let outcome: bool8 = match pair_offset < raw_bytes.length {
         true -> {
             let second_offset: u64 = pair_offset + 1u64;
             match second_offset < raw_bytes.length {
@@ -247,13 +257,14 @@ machine scan_wide_nul_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine validate_wide_path_terminated(
     raw_bytes: @[u8]
 ) -> bool8 {
-    match (raw_bytes.length & 1u64) == 0u64 {
+    transition (raw_bytes.length & 1u64) == 0u64 {
         true -> scan_wide_nul_loop(raw_bytes, 0u64),
         false -> false
     }
@@ -276,15 +287,17 @@ machine advance_sorted_utf16_cursor(
     requires entry_count <= sorted_entries.length
     requires cursor_index <= entry_count
     ensures result <= entry_count
-    terminates by entry_count - cursor_index {
-    match cursor_index < entry_count {
+    terminates by entry_count - cursor_index
+{
+    let outcome: u64 = match cursor_index < entry_count {
         false -> cursor_index,
         true ->
             match sorted_entries[cursor_index].element_index < target_element_index {
                 true -> advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index + 1u64, target_element_index),
                 false -> cursor_index
             }
-    }
+    };
+    outcome
 }
 
 machine extract_sorted_utf16_units_loop(
@@ -299,8 +312,9 @@ machine extract_sorted_utf16_units_loop(
     requires cursor_index <= entry_count
     requires unit_count <= output_units.length
     requires expected_element_index <= unit_count
-    terminates by unit_count - expected_element_index {
-    match expected_element_index < unit_count {
+    terminates by unit_count - expected_element_index
+{
+    let outcome: bool8 = match expected_element_index < unit_count {
         false -> true,
         true -> {
             let matched_index: u64 = advance_sorted_utf16_cursor(sorted_entries, entry_count, cursor_index, expected_element_index);
@@ -325,7 +339,8 @@ machine extract_sorted_utf16_units_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_sorted_utf16_units(
@@ -335,6 +350,7 @@ public machine extract_sorted_utf16_units(
     output_units: @mutable [u16]
 ) -> bool8
     requires entry_count <= sorted_entries.length
-    requires unit_count <= output_units.length {
+    requires unit_count <= output_units.length
+{
     extract_sorted_utf16_units_loop(sorted_entries, entry_count, 0u64, 0u64, unit_count, output_units)
 }

@@ -332,7 +332,8 @@ const NAME_SERVICE_COUNT: [u8; 13] = "service_count";
 public machine empty_normalized_access_plan(
     status: u8
 ) -> NormalizedAccessPlan
-    reaches none {
+    reaches none
+{
     NormalizedAccessPlan {
         status: status,
         root_handle: 0u32,
@@ -352,7 +353,8 @@ public machine empty_normalized_access_plan(
 
 public machine empty_observation_row(
 ) -> ObservationRow
-    reaches none {
+    reaches none
+{
     ObservationRow {
         region_handle: 0u32,
         has_demand: false,
@@ -367,8 +369,9 @@ public machine empty_observation_row(
 public machine observation_row_has_active_operation(
     row: ObservationRow
 ) -> bool8
-    reaches none {
-    match !row.has_demand {
+    reaches none
+{
+    let outcome: bool8 = match !row.has_demand {
         true -> false,
         false ->
             match row.demand_kind == OBSERVATION_KIND_STABLE || row.demand_kind == OBSERVATION_KIND_ATOMIC {
@@ -379,7 +382,8 @@ public machine observation_row_has_active_operation(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine count_matching_field_name_loop(
@@ -395,8 +399,9 @@ machine count_matching_field_name_loop(
     requires payload_start <= fields.length && payload_length <= fields.length - payload_start
     requires field_offset <= payload_length
     requires matched_count <= field_offset
-    terminates by payload_length - field_offset {
-    transition field_offset < payload_length {
+    terminates by payload_length - field_offset
+{
+    let outcome: u64 = match field_offset < payload_length {
         false -> matched_count,
         true -> {
             let slot: |reflection|::NamedFieldSlot = fields[payload_start + field_offset];
@@ -406,7 +411,8 @@ machine count_matching_field_name_loop(
             };
             count_matching_field_name_loop(fields, byte_pool, payload_start, payload_length, expected_name, field_offset + 1u64, next_matched)
         }
-    }
+    };
+    outcome
 }
 
 machine field_present_once(
@@ -417,7 +423,8 @@ machine field_present_once(
     expected_name: @[u8]
 ) -> bool8
     reaches none
-    requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
+    requires payload_start <= fields.length && payload_length <= fields.length - payload_start
+{
     count_matching_field_name_loop(fields, byte_pool, payload_start, payload_length, expected_name, 0u64, 0u64) == 1u64
 }
 
@@ -435,8 +442,9 @@ machine lookup_field_loop(
     reaches none
     requires payload_start <= fields.length && payload_length <= fields.length - payload_start
     requires field_offset <= payload_length
-    terminates by payload_length - field_offset {
-    transition field_offset < payload_length {
+    terminates by payload_length - field_offset
+{
+    let outcome: FieldLookupOutcome = match field_offset < payload_length {
         false ->
             match found_any {
                 true -> FieldLookupOutcome { status: PLAN_STATUS_OK, value_node: found_node },
@@ -453,7 +461,8 @@ machine lookup_field_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_named_field(
@@ -463,8 +472,9 @@ public machine lookup_named_field(
     payload_length: u64,
     expected_name: @[u8]
 ) -> FieldLookupOutcome
-    reaches none {
-    match payload_start <= fields.length && payload_length <= fields.length - payload_start {
+    reaches none
+{
+    transition payload_start <= fields.length && payload_length <= fields.length - payload_start {
         false -> FieldLookupOutcome { status: PLAN_ERR_MISSING_FIELD, value_node: 0u32 },
         true -> lookup_field_loop(fields, byte_pool, payload_start, payload_length, expected_name, 0u64, false, 0u32)
     }
@@ -479,9 +489,10 @@ machine read_bool_field(
     expected_name: @[u8],
     out_value: @mutable bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let looked_up: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, expected_name);
-    match looked_up.status != PLAN_STATUS_OK {
+    let outcome: u8 = match looked_up.status != PLAN_STATUS_OK {
         true -> looked_up.status,
         false -> {
             let position: u64 = looked_up.value_node as u64;
@@ -493,7 +504,8 @@ machine read_bool_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_word_field(
@@ -506,9 +518,10 @@ machine read_word_field(
     out_value: @mutable u64,
     out_overflow: @mutable bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let looked_up: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, expected_name);
-    match looked_up.status != PLAN_STATUS_OK {
+    let outcome: u8 = match looked_up.status != PLAN_STATUS_OK {
         true -> looked_up.status,
         false -> {
             let position: u64 = looked_up.value_node as u64;
@@ -521,7 +534,8 @@ machine read_word_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_bytes_field(
@@ -533,9 +547,10 @@ machine read_bytes_field(
     expected_name: @[u8],
     out_span: @mutable |reflection|::ByteSpan
 ) -> u8
-    reaches none {
+    reaches none
+{
     let looked_up: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, expected_name);
-    match looked_up.status != PLAN_STATUS_OK {
+    let outcome: u8 = match looked_up.status != PLAN_STATUS_OK {
         true -> looked_up.status,
         false -> {
             let position: u64 = looked_up.value_node as u64;
@@ -547,13 +562,15 @@ machine read_bytes_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_active_slice(
     status: u8
 ) -> ActiveSliceOutcome
-    reaches none {
+    reaches none
+{
     ActiveSliceOutcome { status: status, array_start: 0u64, active_count: 0u64 }
 }
 
@@ -568,10 +585,11 @@ machine decode_active_slice(
     array_field_name: @[u8],
     count_field_name: @[u8]
 ) -> ActiveSliceOutcome
-    reaches none {
+    reaches none
+{
     let array_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, payload_start, payload_length, array_field_name);
     let array_position: u64 = array_lookup.value_node as u64;
-    match true {
+    let outcome: ActiveSliceOutcome = match true {
         _ if array_lookup.status != PLAN_STATUS_OK -> failed_active_slice(array_lookup.status),
         _ if array_position < nodes.length && nodes[array_position].kind == |reflection|::VALUE_KIND_ARRAY -> {
             let array_node: |reflection|::ValueNode = nodes[array_position];
@@ -606,7 +624,8 @@ machine decode_active_slice(
             }
         },
         _ -> failed_active_slice(PLAN_ERR_NOT_ARRAY)
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::callable`.
@@ -617,9 +636,10 @@ machine decode_callable_node(
     node_index: u32,
     out_callable: @mutable |reflection|::CallableDescription
 ) -> u8
-    reaches none {
+    reaches none
+{
     let position: u64 = node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: u8 = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
         false -> PLAN_ERR_NOT_CASE,
         true -> {
             let case_node: |reflection|::ValueNode = nodes[position];
@@ -695,7 +715,8 @@ machine decode_callable_node(
                 _ -> PLAN_ERR_ROSTER_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_callers_loop(
@@ -715,8 +736,9 @@ machine decode_callers_loop(
     requires element_offset <= element_count
     requires callers_start <= pool_cursor && pool_cursor <= caller_pool.length
     ensures result.next_pool_count <= caller_pool.length
-    terminates by element_count - element_offset {
-    transition element_offset < element_count {
+    terminates by element_count - element_offset
+{
+    let outcome: DecodeCallersOutcome = match element_offset < element_count {
         false ->
             DecodeCallersOutcome {
                 status: PLAN_STATUS_OK,
@@ -761,7 +783,8 @@ machine decode_callers_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_callers_array(
@@ -775,9 +798,10 @@ machine decode_callers_array(
 ) -> DecodeCallersOutcome
     reaches none
     requires pool_count <= caller_pool.length
-    ensures result.next_pool_count <= caller_pool.length {
+    ensures result.next_pool_count <= caller_pool.length
+{
     let position: u64 = array_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_ARRAY {
+    let outcome: DecodeCallersOutcome = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_ARRAY {
         false -> DecodeCallersOutcome {
                 status: PLAN_ERR_NOT_ARRAY,
                 callers_start: pool_count,
@@ -808,7 +832,8 @@ machine decode_callers_array(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort governed fields in place by `member_identity` byte order (proven total).
@@ -823,14 +848,15 @@ machine copy_schema_fields_loop(
     requires source_start <= source_fields.length && field_count <= source_fields.length - source_start
     requires field_count <= sorted_members.length
     requires field_index <= field_count
-    terminates by field_count - field_index {
-    transition field_index < field_count {
+    terminates by field_count - field_index
+{
+    match field_index < field_count {
         false -> {},
         true -> {
             sorted_members[field_index] = source_fields[source_start + field_index];
             copy_schema_fields_loop(source_fields, source_start, field_count, field_index + 1u64, sorted_members)
         }
-    }
+    };
 }
 
 machine sift_down_members_by_identity(
@@ -841,9 +867,10 @@ machine sift_down_members_by_identity(
 )
     reaches none
     requires heap_size <= sorted_members.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -863,7 +890,7 @@ machine sift_down_members_by_identity(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && |reflection|::byte_spans_compare(
+            match heap_size - largest_child < heap_size - root_index && |reflection|::byte_spans_compare(
                     schema_bytes,
                     sorted_members[root_index].member_identity,
                     schema_bytes,
@@ -878,7 +905,7 @@ machine sift_down_members_by_identity(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_members_by_identity_heap(
@@ -889,7 +916,8 @@ machine build_members_by_identity_heap(
 )
     reaches none
     requires member_count <= sorted_members.length && remaining_roots <= member_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -897,7 +925,7 @@ machine build_members_by_identity_heap(
             sift_down_members_by_identity(sorted_members, schema_bytes, root_index, member_count);
             build_members_by_identity_heap(sorted_members, schema_bytes, root_index, member_count)
         }
-    }
+    };
 }
 
 machine drain_members_by_identity_heap(
@@ -907,7 +935,8 @@ machine drain_members_by_identity_heap(
 )
     reaches none
     requires heap_size <= sorted_members.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -918,7 +947,7 @@ machine drain_members_by_identity_heap(
             sift_down_members_by_identity(sorted_members, schema_bytes, 0u64, last_index);
             drain_members_by_identity_heap(sorted_members, schema_bytes, last_index)
         }
-    }
+    };
 }
 
 machine sort_members_by_identity_heapsort(
@@ -927,14 +956,15 @@ machine sort_members_by_identity_heapsort(
     schema_bytes: @[u8]
 )
     reaches none
-    requires member_count <= sorted_members.length {
+    requires member_count <= sorted_members.length
+{
     match member_count <= 1u64 {
         true -> {},
         false -> {
             build_members_by_identity_heap(sorted_members, schema_bytes, member_count / 2u64, member_count);
             drain_members_by_identity_heap(sorted_members, schema_bytes, member_count)
         }
-    }
+    };
 }
 
 machine has_duplicate_member_identity_loop(
@@ -946,8 +976,9 @@ machine has_duplicate_member_identity_loop(
     reaches none
     requires member_count <= sorted_members.length
     requires check_index <= member_count
-    terminates by member_count - check_index {
-    transition member_count > 1u64 && check_index < member_count - 1u64 {
+    terminates by member_count - check_index
+{
+    let outcome: bool8 = match member_count > 1u64 && check_index < member_count - 1u64 {
         false -> false,
         true ->
             match |reflection|::byte_spans_equal(
@@ -959,7 +990,8 @@ machine has_duplicate_member_identity_loop(
                 true -> true,
                 false -> has_duplicate_member_identity_loop(sorted_members, member_count, schema_bytes, check_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Binary search in sorted `sorted_members[0..member_count]` by `member_identity`.
@@ -974,8 +1006,9 @@ machine find_member_by_identity_loop(
     reaches none
     requires low_index <= sorted_members.length && remaining_span <= sorted_members.length - low_index
     ensures result <= sorted_members.length
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         false -> sorted_members.length,
         true -> {
             let span_minus_one: u64 = remaining_span - 1u64;
@@ -1004,7 +1037,8 @@ machine find_member_by_identity_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine described_field_roster_ok(
@@ -1014,7 +1048,8 @@ machine described_field_roster_ok(
     payload_length: u64
 ) -> bool8
     reaches none
-    requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
+    requires payload_start <= fields.length && payload_length <= fields.length - payload_start
+{
     payload_length == 11u64 && field_present_once(fields, byte_pool, payload_start, payload_length, @NAME_MEMBER_IDENTITY[..]) && field_present_once(
         fields,
         byte_pool,
@@ -1058,8 +1093,9 @@ machine verify_described_field_correspondence(
     payload_length: u64
 ) -> DecodeFieldOutcome
     reaches none
-    requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
-    match expected.owner_case_valid && !expected.owner_case_is_case_node {
+    requires payload_start <= fields.length && payload_length <= fields.length - payload_start
+{
+    let outcome: DecodeFieldOutcome = match expected.owner_case_valid && !expected.owner_case_is_case_node {
         true -> DecodeFieldOutcome { status: PLAN_ERR_FIELD_LOST_CASE_OWNER, field_handle: 0u32 },
         false -> {
             mutable case_identity: |reflection|::ByteSpan = |reflection|::empty_byte_span();
@@ -1142,7 +1178,8 @@ machine verify_described_field_correspondence(
                 _ -> DecodeFieldOutcome { status: PLAN_ERR_FIELD_CORRESPONDENCE, field_handle: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_described_field_payload(
@@ -1160,7 +1197,8 @@ machine decode_described_field_payload(
 ) -> DecodeFieldOutcome
     reaches none
     requires member_count <= sorted_members.length
-    requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
+    requires payload_start <= fields.length && payload_length <= fields.length - payload_start
+{
     mutable owner_identity: |reflection|::ByteSpan = |reflection|::empty_byte_span();
     mutable owner_application: |reflection|::ByteSpan = |reflection|::empty_byte_span();
     mutable source_revision: |reflection|::ByteSpan = |reflection|::empty_byte_span();
@@ -1180,7 +1218,7 @@ machine decode_described_field_payload(
         schema_bytes,
         schema_header.application_identity
     ) && |reflection|::byte_spans_equal(byte_pool, source_revision, revision_bytes, revision_span);
-    match true {
+    let outcome: DecodeFieldOutcome = match true {
         _ if status_rev != PLAN_STATUS_OK -> DecodeFieldOutcome { status: status_rev, field_handle: 0u32 },
         _ if !owner_matches -> DecodeFieldOutcome { status: PLAN_ERR_FIELD_FOREIGN_OWNER, field_handle: 0u32 },
         _ -> {
@@ -1213,7 +1251,8 @@ machine decode_described_field_payload(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::described_field`.
@@ -1230,9 +1269,10 @@ machine decode_described_field(
     field_node_index: u32
 ) -> DecodeFieldOutcome
     reaches none
-    requires member_count <= sorted_members.length {
+    requires member_count <= sorted_members.length
+{
     let position: u64 = field_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: DecodeFieldOutcome = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeFieldOutcome { status: PLAN_ERR_NOT_RECORD, field_handle: 0u32 },
         true -> {
             let record_node: |reflection|::ValueNode = nodes[position];
@@ -1263,7 +1303,8 @@ machine decode_described_field(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_collection_image_loop(
@@ -1276,15 +1317,17 @@ machine find_collection_image_loop(
     reaches none
     requires image_index <= collection_images.length
     ensures result <= collection_images.length
-    terminates by collection_images.length - image_index {
-    transition image_index < collection_images.length {
+    terminates by collection_images.length - image_index
+{
+    let outcome: u64 = match image_index < collection_images.length {
         false -> collection_images.length,
         true ->
             match |reflection|::byte_spans_equal(schema_bytes, collection_images[image_index].runtime_image, byte_pool, storage_span) {
                 true -> image_index,
                 false -> find_collection_image_loop(collection_images, schema_bytes, byte_pool, storage_span, image_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine decode_collection_fields_loop(
@@ -1304,8 +1347,9 @@ machine decode_collection_fields_loop(
     requires member_count <= sorted_members.length
     requires output_count <= output_regions.length
     ensures result.region_count <= output_regions.length
-    terminates by fields_length - field_offset {
-    transition field_offset < fields_length {
+    terminates by fields_length - field_offset
+{
+    let outcome: DecodeRegionsOutcome = match field_offset < fields_length {
         false -> DecodeRegionsOutcome { status: PLAN_STATUS_OK, region_count: output_count },
         true -> {
             let supplied_field: SchemaFieldRecord = collection_fields[fields_start + field_offset];
@@ -1384,7 +1428,8 @@ machine decode_collection_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_collection_from_image(
@@ -1400,11 +1445,12 @@ machine decode_collection_from_image(
 ) -> DecodeRegionsOutcome
     reaches none
     requires member_count <= sorted_members.length
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let owner_ok: bool8 = |reflection|::byte_spans_equal(schema_bytes, supplied_header.owner_identity, schema_bytes, schema_header.owner_identity)
         && |reflection|::byte_spans_equal(schema_bytes, supplied_header.application_identity, schema_bytes, schema_header.application_identity)
         && |reflection|::byte_spans_equal(schema_bytes, supplied_header.source_revision, revision_bytes, revision_span);
-    match true {
+    transition true {
         _ if !schema_header.has_application_identity -> failed_regions(PLAN_ERR_MISSING_OWNER_APPLICATION),
         _ if !supplied_header.has_application_identity -> failed_regions(PLAN_ERR_COLLECTION_MISSING_APP),
         _ if !owner_ok -> failed_regions(PLAN_ERR_COLLECTION_FOREIGN_OWNER),
@@ -1442,9 +1488,10 @@ machine decode_described_field_collection(
 ) -> DecodeRegionsOutcome
     reaches none
     requires member_count <= sorted_members.length
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let position: u64 = collection_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: DecodeRegionsOutcome = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> failed_regions(PLAN_ERR_NOT_RECORD),
         true -> {
             let record_node: |reflection|::ValueNode = nodes[position];
@@ -1496,7 +1543,8 @@ machine decode_described_field_collection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_field_list_loop(
@@ -1522,8 +1570,9 @@ machine decode_field_list_loop(
     requires element_offset <= element_count
     requires output_count <= output_regions.length
     ensures result.region_count <= output_regions.length
-    terminates by element_count - element_offset {
-    transition element_offset < element_count {
+    terminates by element_count - element_offset
+{
+    let outcome: DecodeRegionsOutcome = match element_offset < element_count {
         false -> DecodeRegionsOutcome { status: PLAN_STATUS_OK, region_count: output_count },
         true -> {
             let decoded: DecodeFieldOutcome = decode_described_field(
@@ -1566,14 +1615,16 @@ machine decode_field_list_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_regions(
     status: u8
 ) -> DecodeRegionsOutcome
     reaches none
-    ensures result.region_count == 0u64 {
+    ensures result.region_count == 0u64
+{
     DecodeRegionsOutcome { status: status, region_count: 0u64 }
 }
 
@@ -1589,7 +1640,8 @@ machine decode_region_subject(
 ) -> DecodeRegionsOutcome
     reaches none
     requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let roster_ok: bool8 = case_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -1601,7 +1653,7 @@ machine decode_region_subject(
         false -> FieldLookupOutcome { status: PLAN_ERR_ROSTER_MISMATCH, value_node: 0u32 },
         true -> lookup_named_field(fields, byte_pool, case_node.payload_start, case_node.payload_length, @NAME_SCHEMA[..])
     };
-    match true {
+    let outcome: DecodeRegionsOutcome = match true {
         _ if schema_field.status != PLAN_STATUS_OK -> failed_regions(schema_field.status),
         _ if !|reflection|::values_equal(nodes, fields, array_elements, byte_pool, schema_field.value_node, schema_value_node, PLAN_EQUALITY_MAX_DEPTH) ->
             failed_regions(PLAN_ERR_SUBJECT_SCHEMA_MISMATCH),
@@ -1610,7 +1662,8 @@ machine decode_region_subject(
             DecodeRegionsOutcome { status: PLAN_STATUS_OK, region_count: 1u64 }
         },
         _ -> failed_regions(PLAN_ERR_BUFFER_CAPACITY)
-    }
+    };
+    outcome
 }
 
 machine decode_region_field(
@@ -1629,7 +1682,8 @@ machine decode_region_field(
     reaches none
     requires member_count <= sorted_members.length
     requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let roster_ok: bool8 = case_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -1657,14 +1711,15 @@ machine decode_region_field(
                 field_lookup.value_node
             )
     };
-    match true {
+    let outcome: DecodeRegionsOutcome = match true {
         _ if decoded.status != PLAN_STATUS_OK -> failed_regions(decoded.status),
         _ if output_regions.length > 0u64 -> {
             output_regions[0u64] = decoded.field_handle;
             DecodeRegionsOutcome { status: PLAN_STATUS_OK, region_count: 1u64 }
         },
         _ -> failed_regions(PLAN_ERR_BUFFER_CAPACITY)
-    }
+    };
+    outcome
 }
 
 machine decode_region_fields(
@@ -1685,7 +1740,8 @@ machine decode_region_fields(
     reaches none
     requires member_count <= sorted_members.length
     requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let roster_ok: bool8 = case_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -1697,7 +1753,7 @@ machine decode_region_fields(
         false -> FieldLookupOutcome { status: PLAN_ERR_ROSTER_MISMATCH, value_node: 0u32 },
         true -> lookup_named_field(fields, byte_pool, case_node.payload_start, case_node.payload_length, @NAME_FIELDS[..])
     };
-    match fields_lookup.status != PLAN_STATUS_OK {
+    transition fields_lookup.status != PLAN_STATUS_OK {
         true -> failed_regions(fields_lookup.status),
         false ->
             decode_described_field_collection(
@@ -1735,7 +1791,8 @@ machine decode_region_field_list(
     reaches none
     requires member_count <= sorted_members.length
     requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let roster_ok: bool8 = case_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -1748,7 +1805,7 @@ machine decode_region_field_list(
         true -> lookup_named_field(fields, byte_pool, case_node.payload_start, case_node.payload_length, @NAME_FIELDS[..])
     };
     let list_position: u64 = list_lookup.value_node as u64;
-    match true {
+    let outcome: DecodeRegionsOutcome = match true {
         _ if list_lookup.status != PLAN_STATUS_OK -> failed_regions(list_lookup.status),
         _ if list_position < nodes.length && nodes[list_position].kind == |reflection|::VALUE_KIND_ARRAY -> {
             let list_node: |reflection|::ValueNode = nodes[list_position];
@@ -1775,7 +1832,8 @@ machine decode_region_field_list(
             }
         },
         _ -> failed_regions(PLAN_ERR_NOT_ARRAY)
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::regions`.
@@ -1798,9 +1856,10 @@ machine decode_regions(
 ) -> DecodeRegionsOutcome
     reaches none
     requires member_count <= sorted_members.length
-    ensures result.region_count <= output_regions.length {
+    ensures result.region_count <= output_regions.length
+{
     let position: u64 = region_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: DecodeRegionsOutcome = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
         false -> failed_regions(PLAN_ERR_NOT_CASE),
         true -> {
             let case_node: |reflection|::ValueNode = nodes[position];
@@ -1868,7 +1927,8 @@ machine decode_regions(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::exposure`.
@@ -1878,9 +1938,10 @@ machine decode_exposure(
     exposure_node_index: u32,
     out_exposure: @mutable u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let position: u64 = exposure_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: u8 = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
         false -> PLAN_ERR_NOT_CASE,
         true -> {
             let case_node: |reflection|::ValueNode = nodes[position];
@@ -1903,7 +1964,8 @@ machine decode_exposure(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_atomic_operations_mask(
@@ -1913,9 +1975,10 @@ machine decode_atomic_operations_mask(
     operations_node_index: u32,
     out_mask: @mutable u16
 ) -> u8
-    reaches none {
+    reaches none
+{
     let position: u64 = operations_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: u8 = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> PLAN_ERR_NOT_RECORD,
         true -> {
             let record_node: |reflection|::ValueNode = nodes[position];
@@ -2208,13 +2271,15 @@ machine decode_atomic_operations_mask(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_observation(
     status: u8
 ) -> DecodeObservationOutcome
-    reaches none {
+    reaches none
+{
     DecodeObservationOutcome { status: status, row: empty_observation_row() }
 }
 
@@ -2226,7 +2291,8 @@ machine decode_stable_observation(
     field_handle: u32
 ) -> DecodeObservationOutcome
     reaches none
-    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start {
+    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
+{
     let roster_ok: bool8 = case_node.payload_length == 5u64 && field_present_once(
         fields,
         byte_pool,
@@ -2246,7 +2312,7 @@ machine decode_stable_observation(
         case_node.payload_length,
         @NAME_EXPOSURE[..]
     );
-    match roster_ok {
+    let outcome: DecodeObservationOutcome = match roster_ok {
         false -> failed_observation(PLAN_ERR_ROSTER_MISMATCH),
         true -> {
             mutable flag_read: bool8 = false;
@@ -2326,7 +2392,8 @@ machine decode_stable_observation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_external_read_kind(
@@ -2335,9 +2402,10 @@ machine decode_external_read_kind(
     read_node_index: u32,
     out_read_kind: @mutable u8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let read_pos: u64 = read_node_index as u64;
-    match read_pos < nodes.length && nodes[read_pos].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: u8 = match read_pos < nodes.length && nodes[read_pos].kind == |reflection|::VALUE_KIND_CASE {
         false -> PLAN_ERR_NOT_CASE,
         true -> {
             let read_case: |reflection|::ValueNode = nodes[read_pos];
@@ -2361,7 +2429,8 @@ machine decode_external_read_kind(
                 _ -> PLAN_ERR_EXTERNAL_READ_KIND
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_external_observation(
@@ -2372,7 +2441,8 @@ machine decode_external_observation(
     field_handle: u32
 ) -> DecodeObservationOutcome
     reaches none
-    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start {
+    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
+{
     let roster_ok: bool8 = case_node.payload_length == 3u64 && field_present_once(
         fields,
         byte_pool,
@@ -2386,7 +2456,7 @@ machine decode_external_observation(
         case_node.payload_length,
         @NAME_EXPOSURE[..]
     );
-    match roster_ok {
+    let outcome: DecodeObservationOutcome = match roster_ok {
         false -> failed_observation(PLAN_ERR_ROSTER_MISMATCH),
         true -> {
             let read_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, case_node.payload_start, case_node.payload_length, @NAME_READ[..]);
@@ -2426,7 +2496,8 @@ machine decode_external_observation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_atomic_observation(
@@ -2437,7 +2508,8 @@ machine decode_atomic_observation(
     field_handle: u32
 ) -> DecodeObservationOutcome
     reaches none
-    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start {
+    requires case_node.payload_start <= fields.length && case_node.payload_length <= fields.length - case_node.payload_start
+{
     let roster_ok: bool8 = case_node.payload_length == 2u64 && field_present_once(
         fields,
         byte_pool,
@@ -2445,7 +2517,7 @@ machine decode_atomic_observation(
         case_node.payload_length,
         @NAME_OPERATIONS[..]
     ) && field_present_once(fields, byte_pool, case_node.payload_start, case_node.payload_length, @NAME_EXPOSURE[..]);
-    match roster_ok {
+    let outcome: DecodeObservationOutcome = match roster_ok {
         false -> failed_observation(PLAN_ERR_ROSTER_MISMATCH),
         true -> {
             let operations_lookup: FieldLookupOutcome = lookup_named_field(
@@ -2490,7 +2562,8 @@ machine decode_atomic_observation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::observation`.
@@ -2501,9 +2574,10 @@ machine decode_observation(
     field_handle: u32,
     access_node_index: u32
 ) -> DecodeObservationOutcome
-    reaches none {
+    reaches none
+{
     let position: u64 = access_node_index as u64;
-    match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: DecodeObservationOutcome = match position < nodes.length && nodes[position].kind == |reflection|::VALUE_KIND_CASE {
         false -> failed_observation(PLAN_ERR_NOT_CASE),
         true -> {
             let case_node: |reflection|::ValueNode = nodes[position];
@@ -2537,7 +2611,8 @@ machine decode_observation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_callers_slice_loop(
@@ -2551,14 +2626,15 @@ machine copy_callers_slice_loop(
     requires source_start <= caller_pool.length && caller_count <= caller_pool.length - source_start
     requires destination_start <= caller_pool.length && caller_count <= caller_pool.length - destination_start
     requires caller_offset <= caller_count
-    terminates by caller_count - caller_offset {
-    transition caller_offset < caller_count {
+    terminates by caller_count - caller_offset
+{
+    match caller_offset < caller_count {
         false -> {},
         true -> {
             caller_pool[destination_start + caller_offset] = caller_pool[source_start + caller_offset];
             copy_callers_slice_loop(caller_pool, source_start, destination_start, caller_count, caller_offset + 1u64)
         }
-    }
+    };
 }
 
 machine append_rule_rows_for_regions_loop(
@@ -2580,8 +2656,9 @@ machine append_rule_rows_for_regions_loop(
     requires row_cursor <= output_rows.length
     ensures result.row_count <= output_rows.length
     ensures result.next_caller_pool_count <= caller_pool.length
-    terminates by region_count - region_index {
-    transition region_index < region_count {
+    terminates by region_count - region_index
+{
+    let outcome: DecodeRuleSetOutcome = match region_index < region_count {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_STATUS_OK,
                 row_count: row_cursor,
@@ -2643,7 +2720,8 @@ machine append_rule_rows_for_regions_loop(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine decode_one_rule_set_entry(
@@ -2672,9 +2750,10 @@ machine decode_one_rule_set_entry(
     requires pool_cursor <= caller_pool.length
     requires row_cursor <= output_rows.length
     ensures result.row_count <= output_rows.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let row_pos: u64 = row_node_index as u64;
-    match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: DecodeRuleSetOutcome = match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 row_count: row_cursor,
@@ -2772,7 +2851,8 @@ machine decode_one_rule_set_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_rule_set_loop(
@@ -2806,8 +2886,9 @@ machine decode_rule_set_loop(
     requires row_cursor <= output_rows.length
     ensures result.row_count <= output_rows.length
     ensures result.next_caller_pool_count <= caller_pool.length
-    terminates by active_count - active_offset {
-    transition active_offset < active_count {
+    terminates by active_count - active_offset
+{
+    let outcome: DecodeRuleSetOutcome = match active_offset < active_count {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_STATUS_OK,
                 row_count: row_cursor,
@@ -2863,7 +2944,8 @@ machine decode_rule_set_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_one_observation_entry(
@@ -2883,9 +2965,10 @@ machine decode_one_observation_entry(
     reaches none
     requires member_count <= sorted_members.length
     requires output_cursor <= output_observations.length
-    ensures result.observation_count <= output_observations.length {
+    ensures result.observation_count <= output_observations.length
+{
     let row_pos: u64 = row_node_index as u64;
-    match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: DecodeObservationsOutcome = match row_pos < nodes.length && nodes[row_pos].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeObservationsOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 observation_count: output_cursor
@@ -2955,7 +3038,8 @@ machine decode_one_observation_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_observations_loop(
@@ -2981,8 +3065,9 @@ machine decode_observations_loop(
     requires active_offset <= active_count
     requires output_cursor <= output_observations.length
     ensures result.observation_count <= output_observations.length
-    terminates by active_count - active_offset {
-    transition active_offset < active_count {
+    terminates by active_count - active_offset
+{
+    let outcome: DecodeObservationsOutcome = match active_offset < active_count {
         false -> DecodeObservationsOutcome { status: PLAN_STATUS_OK, observation_count: output_cursor },
         true -> {
             let step: DecodeObservationsOutcome = decode_one_observation_entry(
@@ -3021,7 +3106,8 @@ machine decode_observations_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_reach_services_loop(
@@ -3038,8 +3124,9 @@ machine decode_reach_services_loop(
     requires active_offset <= active_count
     requires output_cursor <= output_services.length
     ensures result.service_count <= output_services.length
-    terminates by active_count - active_offset {
-    transition active_offset < active_count {
+    terminates by active_count - active_offset
+{
+    let outcome: DecodeReachOutcome = match active_offset < active_count {
         false -> DecodeReachOutcome { status: PLAN_STATUS_OK, service_count: output_cursor },
         true -> {
             let service_pos: u64 = array_elements[active_start + active_offset] as u64;
@@ -3075,7 +3162,8 @@ machine decode_reach_services_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify every described callable in caller_pool[0..described_count] matches at least one known source callable description.
@@ -3088,15 +3176,17 @@ machine source_describes_callable_loop(
 ) -> bool8
     reaches none
     requires known_index <= known_callables.length
-    terminates by known_callables.length - known_index {
-    transition known_index < known_callables.length {
+    terminates by known_callables.length - known_index
+{
+    let outcome: bool8 = match known_index < known_callables.length {
         false -> false,
         true ->
             match |reflection|::callable_descriptions_equal(known_bytes, known_callables[known_index], target_bytes, target_callable) {
                 true -> true,
                 false -> source_describes_callable_loop(known_callables, known_bytes, target_bytes, target_callable, known_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine authenticate_described_callables_loop(
@@ -3110,15 +3200,17 @@ machine authenticate_described_callables_loop(
     reaches none
     requires described_count <= described.length
     requires entry_index <= described_count
-    terminates by described_count - entry_index {
-    transition entry_index < described_count {
+    terminates by described_count - entry_index
+{
+    let outcome: u8 = match entry_index < described_count {
         false -> PLAN_STATUS_OK,
         true ->
             match source_describes_callable_loop(known_callables, known_bytes, described_bytes, described[entry_index], 0u64) {
                 false -> PLAN_ERR_CALLABLE_UNAUTHENTICATED,
                 true -> authenticate_described_callables_loop(described, described_count, described_bytes, known_callables, known_bytes, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Canonical sort + dedup helpers for `access_admission::normalize_access_plan`.
@@ -3130,9 +3222,10 @@ machine sift_down_callers(
 )
     reaches none
     requires heap_size <= callers.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -3147,7 +3240,7 @@ machine sift_down_callers(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && |reflection|::callable_descriptions_compare(
+            match heap_size - largest_child < heap_size - root_index && |reflection|::callable_descriptions_compare(
                     byte_pool,
                     callers[root_index],
                     callers[largest_child]
@@ -3161,7 +3254,7 @@ machine sift_down_callers(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_callers_heap(
@@ -3172,7 +3265,8 @@ machine build_callers_heap(
 )
     reaches none
     requires caller_count <= callers.length && remaining_roots <= caller_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -3180,7 +3274,7 @@ machine build_callers_heap(
             sift_down_callers(callers, byte_pool, root_index, caller_count);
             build_callers_heap(callers, byte_pool, root_index, caller_count)
         }
-    }
+    };
 }
 
 machine drain_callers_heap(
@@ -3190,7 +3284,8 @@ machine drain_callers_heap(
 )
     reaches none
     requires heap_size <= callers.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -3201,7 +3296,7 @@ machine drain_callers_heap(
             sift_down_callers(callers, byte_pool, 0u64, last_index);
             drain_callers_heap(callers, byte_pool, last_index)
         }
-    }
+    };
 }
 
 machine sort_callers_slice_heapsort(
@@ -3211,7 +3306,8 @@ machine sort_callers_slice_heapsort(
     slice_length: u64
 )
     reaches none
-    requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start {
+    requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
+{
     match slice_length <= 1u64 {
         true -> {},
         false -> {
@@ -3219,7 +3315,7 @@ machine sort_callers_slice_heapsort(
             build_callers_heap(@mutable caller_pool[slice_start..slice_end], byte_pool, slice_length / 2u64, slice_length);
             drain_callers_heap(@mutable caller_pool[slice_start..slice_end], byte_pool, slice_length)
         }
-    }
+    };
 }
 
 machine dedup_sorted_callers_loop(
@@ -3234,8 +3330,9 @@ machine dedup_sorted_callers_loop(
     requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
     requires write_offset <= read_offset && read_offset <= slice_length
     ensures result <= slice_length
-    terminates by slice_length - read_offset {
-    transition read_offset < slice_length {
+    terminates by slice_length - read_offset
+{
+    let outcome: u64 = match read_offset < slice_length {
         false -> write_offset,
         true -> {
             let current: |reflection|::CallableDescription = caller_pool[slice_start + read_offset];
@@ -3251,7 +3348,8 @@ machine dedup_sorted_callers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_callers_well_formed_loop(
@@ -3264,15 +3362,17 @@ machine validate_callers_well_formed_loop(
     reaches none
     requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
     requires offset <= slice_length
-    terminates by slice_length - offset {
-    transition offset < slice_length {
+    terminates by slice_length - offset
+{
+    let outcome: bool8 = match offset < slice_length {
         false -> true,
         true ->
             match |reflection|::callable_description_is_well_formed(byte_pool, caller_pool[slice_start + offset]) {
                 false -> false,
                 true -> validate_callers_well_formed_loop(caller_pool, byte_pool, slice_start, slice_length, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine compare_caller_slices_loop(
@@ -3290,8 +3390,9 @@ machine compare_caller_slices_loop(
     requires right_start <= caller_pool.length && right_length <= caller_pool.length - right_start
     requires common_length <= left_length && common_length <= right_length
     requires offset <= common_length
-    terminates by common_length - offset {
-    transition offset < common_length {
+    terminates by common_length - offset
+{
+    let outcome: i8 = match offset < common_length {
         false ->
             match left_length < right_length {
                 true -> -1i8,
@@ -3308,7 +3409,8 @@ machine compare_caller_slices_loop(
                 false -> compare_caller_slices_loop(caller_pool, byte_pool, left_start, left_length, right_start, right_length, common_length, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_caller_rule_rows(
@@ -3317,8 +3419,9 @@ machine compare_caller_rule_rows(
     left_row: CallerRuleRow,
     right_row: CallerRuleRow
 ) -> i8
-    reaches none {
-    match left_row.region_handle != right_row.region_handle {
+    reaches none
+{
+    let outcome: i8 = match left_row.region_handle != right_row.region_handle {
         true ->
             match left_row.region_handle < right_row.region_handle {
                 true -> -1i8,
@@ -3345,7 +3448,8 @@ machine compare_caller_rule_rows(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_member_by_handle_loop(
@@ -3358,15 +3462,17 @@ machine find_member_by_handle_loop(
     requires member_count <= sorted_members.length
     requires member_index <= member_count
     ensures result <= member_count
-    terminates by member_count - member_index {
-    transition member_index < member_count {
+    terminates by member_count - member_index
+{
+    let outcome: u64 = match member_index < member_count {
         false -> member_count,
         true ->
             match sorted_members[member_index].handle == target_handle {
                 true -> member_index,
                 false -> find_member_by_handle_loop(sorted_members, member_count, target_handle, member_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine normalize_rule_rows_callers_loop(
@@ -3383,8 +3489,9 @@ machine normalize_rule_rows_callers_loop(
     requires row_count <= rows.length
     requires member_count <= sorted_members.length
     requires row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index < row_count {
         false -> PLAN_STATUS_OK,
         true -> {
             let row: CallerRuleRow = rows[row_index];
@@ -3427,7 +3534,8 @@ machine normalize_rule_rows_callers_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_rule_rows(
@@ -3439,9 +3547,10 @@ machine sift_down_rule_rows(
 )
     reaches none
     requires heap_size <= rows.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -3456,12 +3565,7 @@ machine sift_down_rule_rows(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && compare_caller_rule_rows(
-                    caller_pool,
-                    byte_pool,
-                    rows[root_index],
-                    rows[largest_child]
-                ) < 0i8 {
+            match heap_size - largest_child < heap_size - root_index && compare_caller_rule_rows(caller_pool, byte_pool, rows[root_index], rows[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
                     let saved_root: CallerRuleRow = rows[root_index];
@@ -3471,7 +3575,7 @@ machine sift_down_rule_rows(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_rule_rows_heap(
@@ -3483,7 +3587,8 @@ machine build_rule_rows_heap(
 )
     reaches none
     requires row_count <= rows.length && remaining_roots <= row_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -3491,7 +3596,7 @@ machine build_rule_rows_heap(
             sift_down_rule_rows(rows, caller_pool, byte_pool, root_index, row_count);
             build_rule_rows_heap(rows, caller_pool, byte_pool, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_rule_rows_heap(
@@ -3502,7 +3607,8 @@ machine drain_rule_rows_heap(
 )
     reaches none
     requires heap_size <= rows.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -3513,7 +3619,7 @@ machine drain_rule_rows_heap(
             sift_down_rule_rows(rows, caller_pool, byte_pool, 0u64, last_index);
             drain_rule_rows_heap(rows, caller_pool, byte_pool, last_index)
         }
-    }
+    };
 }
 
 machine sort_rule_rows_heapsort(
@@ -3523,14 +3629,15 @@ machine sort_rule_rows_heapsort(
     byte_pool: @[u8]
 )
     reaches none
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_rule_rows_heap(rows, caller_pool, byte_pool, row_count / 2u64, row_count);
             drain_rule_rows_heap(rows, caller_pool, byte_pool, row_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_rule_rows_loop(
@@ -3545,8 +3652,9 @@ machine dedup_sorted_rule_rows_loop(
     requires row_count <= rows.length
     requires write_index <= read_index && read_index <= row_count
     ensures result <= row_count
-    terminates by row_count - read_index {
-    transition read_index < row_count {
+    terminates by row_count - read_index
+{
+    let outcome: u64 = match read_index < row_count {
         false -> write_index,
         true -> {
             let current: CallerRuleRow = rows[read_index];
@@ -3562,15 +3670,17 @@ machine dedup_sorted_rule_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_observation_rows(
     left_row: ObservationRow,
     right_row: ObservationRow
 ) -> i8
-    reaches none {
-    match true {
+    reaches none
+{
+    let outcome: i8 = match true {
         _ if left_row.region_handle < right_row.region_handle -> -1i8,
         _ if left_row.region_handle > right_row.region_handle -> 1i8,
         _ if !left_row.has_demand && right_row.has_demand -> -1i8,
@@ -3589,7 +3699,8 @@ machine compare_observation_rows(
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine validate_observations_against_members_loop(
@@ -3603,8 +3714,9 @@ machine validate_observations_against_members_loop(
     requires observation_count <= observations.length
     requires member_count <= sorted_members.length
     requires observation_index <= observation_count
-    terminates by observation_count - observation_index {
-    transition observation_index < observation_count {
+    terminates by observation_count - observation_index
+{
+    let outcome: u8 = match observation_index < observation_count {
         false -> PLAN_STATUS_OK,
         true -> {
             let row: ObservationRow = observations[observation_index];
@@ -3619,7 +3731,8 @@ machine validate_observations_against_members_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_observations(
@@ -3629,9 +3742,10 @@ machine sift_down_observations(
 )
     reaches none
     requires heap_size <= observations.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -3646,7 +3760,7 @@ machine sift_down_observations(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && compare_observation_rows(observations[root_index], observations[largest_child]) < 0i8 {
+            match heap_size - largest_child < heap_size - root_index && compare_observation_rows(observations[root_index], observations[largest_child]) < 0i8 {
                 false -> {},
                 true -> {
                     let saved_root: ObservationRow = observations[root_index];
@@ -3656,7 +3770,7 @@ machine sift_down_observations(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_observations_heap(
@@ -3666,7 +3780,8 @@ machine build_observations_heap(
 )
     reaches none
     requires observation_count <= observations.length && remaining_roots <= observation_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -3674,7 +3789,7 @@ machine build_observations_heap(
             sift_down_observations(observations, root_index, observation_count);
             build_observations_heap(observations, root_index, observation_count)
         }
-    }
+    };
 }
 
 machine drain_observations_heap(
@@ -3683,7 +3798,8 @@ machine drain_observations_heap(
 )
     reaches none
     requires heap_size <= observations.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -3694,7 +3810,7 @@ machine drain_observations_heap(
             sift_down_observations(observations, 0u64, last_index);
             drain_observations_heap(observations, last_index)
         }
-    }
+    };
 }
 
 machine sort_observations_heapsort(
@@ -3702,14 +3818,15 @@ machine sort_observations_heapsort(
     observation_count: u64
 )
     reaches none
-    requires observation_count <= observations.length {
+    requires observation_count <= observations.length
+{
     match observation_count <= 1u64 {
         true -> {},
         false -> {
             build_observations_heap(observations, observation_count / 2u64, observation_count);
             drain_observations_heap(observations, observation_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_observations_loop(
@@ -3722,8 +3839,9 @@ machine dedup_sorted_observations_loop(
     requires observation_count <= observations.length
     requires write_index <= read_index && read_index <= observation_count
     ensures result <= observation_count
-    terminates by observation_count - read_index {
-    transition read_index < observation_count {
+    terminates by observation_count - read_index
+{
+    let outcome: u64 = match read_index < observation_count {
         false -> write_index,
         true -> {
             let current: ObservationRow = observations[read_index];
@@ -3739,7 +3857,8 @@ machine dedup_sorted_observations_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_services(
@@ -3749,9 +3868,10 @@ machine sift_down_services(
 )
     reaches none
     requires heap_size <= services.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -3766,7 +3886,7 @@ machine sift_down_services(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && services[root_index] < services[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && services[root_index] < services[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u64 = services[root_index];
@@ -3776,7 +3896,7 @@ machine sift_down_services(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_services_heap(
@@ -3786,7 +3906,8 @@ machine build_services_heap(
 )
     reaches none
     requires service_count <= services.length && remaining_roots <= service_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -3794,7 +3915,7 @@ machine build_services_heap(
             sift_down_services(services, root_index, service_count);
             build_services_heap(services, root_index, service_count)
         }
-    }
+    };
 }
 
 machine drain_services_heap(
@@ -3803,7 +3924,8 @@ machine drain_services_heap(
 )
     reaches none
     requires heap_size <= services.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -3814,7 +3936,7 @@ machine drain_services_heap(
             sift_down_services(services, 0u64, last_index);
             drain_services_heap(services, last_index)
         }
-    }
+    };
 }
 
 machine sort_services_heapsort(
@@ -3822,14 +3944,15 @@ machine sort_services_heapsort(
     service_count: u64
 )
     reaches none
-    requires service_count <= services.length {
+    requires service_count <= services.length
+{
     match service_count <= 1u64 {
         true -> {},
         false -> {
             build_services_heap(services, service_count / 2u64, service_count);
             drain_services_heap(services, service_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_services_loop(
@@ -3842,8 +3965,9 @@ machine dedup_sorted_services_loop(
     requires service_count <= services.length
     requires write_index <= read_index && read_index <= service_count
     ensures result <= service_count
-    terminates by service_count - read_index {
-    transition read_index < service_count {
+    terminates by service_count - read_index
+{
+    let outcome: u64 = match read_index < service_count {
         false -> write_index,
         true -> {
             let current: u64 = services[read_index];
@@ -3859,7 +3983,8 @@ machine dedup_sorted_services_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_type_schema_arg_loop(
@@ -3870,8 +3995,9 @@ machine find_unique_type_schema_arg_loop(
 ) -> UniqueTypeSchemaArgOutcome
     reaches none
     requires argument_index <= call_arguments.length
-    terminates by call_arguments.length - argument_index {
-    transition argument_index < call_arguments.length {
+    terminates by call_arguments.length - argument_index
+{
+    let outcome: UniqueTypeSchemaArgOutcome = match argument_index < call_arguments.length {
         false ->
             match found_any {
                 true -> UniqueTypeSchemaArgOutcome { status: PLAN_STATUS_OK, schema_value_node: found_node },
@@ -3901,7 +4027,8 @@ machine find_unique_type_schema_arg_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine caller_in_slice_loop(
@@ -3915,15 +4042,17 @@ machine caller_in_slice_loop(
     reaches none
     requires slice_start <= caller_pool.length && slice_length <= caller_pool.length - slice_start
     requires offset <= slice_length
-    terminates by slice_length - offset {
-    transition offset < slice_length {
+    terminates by slice_length - offset
+{
+    let outcome: bool8 = match offset < slice_length {
         false -> false,
         true ->
             match |reflection|::callable_descriptions_equal(byte_pool, caller_pool[slice_start + offset], byte_pool, target) {
                 true -> true,
                 false -> caller_in_slice_loop(caller_pool, byte_pool, slice_start, slice_length, target, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine auto_cleanup_allowed_by_all_consumers_loop(
@@ -3937,8 +4066,9 @@ machine auto_cleanup_allowed_by_all_consumers_loop(
     reaches none
     requires consumer_row_count <= consumers.length
     requires row_index <= consumer_row_count
-    terminates by consumer_row_count - row_index {
-    transition row_index < consumer_row_count {
+    terminates by consumer_row_count - row_index
+{
+    let outcome: bool8 = match row_index < consumer_row_count {
         false -> true,
         true -> {
             let row: CallerRuleRow = consumers[row_index];
@@ -3951,7 +4081,8 @@ machine auto_cleanup_allowed_by_all_consumers_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_one_consumer_rule(
@@ -3970,9 +4101,10 @@ machine decode_one_consumer_rule(
     requires pool_count <= caller_pool.length
     requires row_count <= consumers.length
     ensures result.row_count <= consumers.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let entry_pos: u64 = entry_node_index as u64;
-    match entry_pos < nodes.length && nodes[entry_pos].kind == |reflection|::VALUE_KIND_STRUCT {
+    let outcome: DecodeRuleSetOutcome = match entry_pos < nodes.length && nodes[entry_pos].kind == |reflection|::VALUE_KIND_STRUCT {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_ERR_NOT_RECORD,
                 row_count: row_count,
@@ -4044,7 +4176,8 @@ machine decode_one_consumer_rule(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_consumer_rules_loop(
@@ -4068,8 +4201,9 @@ machine decode_consumer_rules_loop(
     requires row_count <= consumers.length
     ensures result.row_count <= consumers.length
     ensures result.next_caller_pool_count <= caller_pool.length
-    terminates by active_count - entry_offset {
-    transition entry_offset < active_count {
+    terminates by active_count - entry_offset
+{
+    let outcome: DecodeRuleSetOutcome = match entry_offset < active_count {
         false -> DecodeRuleSetOutcome {
                 status: PLAN_STATUS_OK,
                 row_count: row_count,
@@ -4107,7 +4241,8 @@ machine decode_consumer_rules_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cleanup_outcome_none(
@@ -4115,7 +4250,8 @@ machine cleanup_outcome_none(
     pool_count: u64
 ) -> DecodeCleanupOutcome
     reaches none
-    ensures result.next_caller_pool_count == pool_count {
+    ensures result.next_caller_pool_count == pool_count
+{
     DecodeCleanupOutcome {
         status: status,
         has_auto_cleanup: false,
@@ -4135,7 +4271,8 @@ machine decode_auto_cleanup_machine(
     reaches none
     requires cleanup_node.payload_start <= fields.length && cleanup_node.payload_length <= fields.length - cleanup_node.payload_start
     requires pool_count <= caller_pool.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let roster_ok: bool8 = cleanup_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -4147,7 +4284,7 @@ machine decode_auto_cleanup_machine(
         false -> FieldLookupOutcome { status: PLAN_ERR_ROSTER_MISMATCH, value_node: 0u32 },
         true -> lookup_named_field(fields, byte_pool, cleanup_node.payload_start, cleanup_node.payload_length, @NAME_CLEANUP[..])
     };
-    match true {
+    let outcome: DecodeCleanupOutcome = match true {
         _ if target_lookup.status != PLAN_STATUS_OK -> cleanup_outcome_none(target_lookup.status, pool_count),
         _ if pool_count < caller_pool.length -> {
             mutable decoded_cleanup: |reflection|::CallableDescription = |reflection|::empty_callable_description();
@@ -4166,7 +4303,8 @@ machine decode_auto_cleanup_machine(
             }
         },
         _ -> cleanup_outcome_none(PLAN_ERR_BUFFER_CAPACITY, pool_count)
-    }
+    };
+    outcome
 }
 
 machine decode_auto_cleanup(
@@ -4179,9 +4317,10 @@ machine decode_auto_cleanup(
 ) -> DecodeCleanupOutcome
     reaches none
     requires pool_count <= caller_pool.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let cleanup_pos: u64 = cleanup_node_index as u64;
-    match cleanup_pos < nodes.length && nodes[cleanup_pos].kind == |reflection|::VALUE_KIND_CASE {
+    let outcome: DecodeCleanupOutcome = match cleanup_pos < nodes.length && nodes[cleanup_pos].kind == |reflection|::VALUE_KIND_CASE {
         false -> cleanup_outcome_none(PLAN_ERR_NOT_CASE, pool_count),
         true -> {
             let cleanup_node: |reflection|::ValueNode = nodes[cleanup_pos];
@@ -4199,7 +4338,8 @@ machine decode_auto_cleanup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data NormalizeRuleListOutcome [copy] {
@@ -4227,16 +4367,18 @@ machine normalize_rule_list(
     reaches none
     requires row_count <= rows.length
     requires member_count <= sorted_members.length
-    ensures result.unique_count <= rows.length {
+    ensures result.unique_count <= rows.length
+{
     let status: u8 = normalize_rule_rows_callers_loop(rows, row_count, root_handle, sorted_members, member_count, caller_pool, byte_pool, 0u64);
-    match status != PLAN_STATUS_OK {
+    let outcome: NormalizeRuleListOutcome = match status != PLAN_STATUS_OK {
         true -> NormalizeRuleListOutcome { status: status, unique_count: 0u64 },
         false -> {
             sort_rule_rows_heapsort(rows, row_count, caller_pool, byte_pool);
             let unique_count: u64 = dedup_sorted_rule_rows_loop(rows, row_count, caller_pool, byte_pool, 0u64, 0u64);
             NormalizeRuleListOutcome { status: PLAN_STATUS_OK, unique_count: unique_count }
         }
-    }
+    };
+    outcome
 }
 
 machine auto_cleanup_package_owned(
@@ -4244,12 +4386,17 @@ machine auto_cleanup_package_owned(
     domain_package_identity: |reflection|::ByteSpan,
     carrier_package_identity: |reflection|::ByteSpan
 ) -> bool8
-    reaches none {
-    domain_package_identity.byte_length > 0u64
-        && carrier_package_identity.byte_length > 0u64
-        && |reflection|::byte_span_in_bounds(package_bytes.length, domain_package_identity)
-        && |reflection|::byte_span_in_bounds(package_bytes.length, carrier_package_identity)
-        && |reflection|::byte_spans_equal(package_bytes, domain_package_identity, package_bytes, carrier_package_identity)
+    reaches none
+{
+    domain_package_identity.byte_length > 0u64 && carrier_package_identity.byte_length > 0u64 && |reflection|::byte_span_in_bounds(
+        package_bytes.length,
+        domain_package_identity
+    ) && |reflection|::byte_span_in_bounds(package_bytes.length, carrier_package_identity) && |reflection|::byte_spans_equal(
+        package_bytes,
+        domain_package_identity,
+        package_bytes,
+        carrier_package_identity
+    )
 }
 
 machine validate_auto_cleanup_authorization(
@@ -4264,14 +4411,18 @@ machine validate_auto_cleanup_authorization(
     unique_consumer_count: u64
 ) -> u8
     reaches none
-    requires unique_consumer_count <= consumers.length {
-    match has_auto_cleanup {
+    requires unique_consumer_count <= consumers.length
+{
+    let outcome: u8 = match has_auto_cleanup {
         false -> PLAN_STATUS_OK,
         true ->
             match auto_cleanup_package_owned(package_bytes, domain_package_identity, carrier_package_identity) {
                 false -> PLAN_ERR_FOREIGN_AUTO_CLEANUP_PACKAGE,
                 true ->
-                    match auto_cleanup_index < caller_pool.length && |reflection|::callable_description_is_well_formed(byte_pool, caller_pool[auto_cleanup_index]) {
+                    match auto_cleanup_index < caller_pool.length && |reflection|::callable_description_is_well_formed(
+                            byte_pool,
+                            caller_pool[auto_cleanup_index]
+                        ) {
                         false -> PLAN_ERR_BAD_CALLER_IDENTITY,
                         true ->
                             match unique_consumer_count > 0u64 && auto_cleanup_allowed_by_all_consumers_loop(
@@ -4287,7 +4438,8 @@ machine validate_auto_cleanup_authorization(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine finalize_normalized_access_plan(
@@ -4318,9 +4470,20 @@ machine finalize_normalized_access_plan(
     requires member_count <= sorted_members.length
     requires unique_consumer_count <= consumers.length
     requires observation_count <= observations.length
-    requires reach_service_count <= reach_services.length {
-    let cleanup_status: u8 = validate_auto_cleanup_authorization(has_auto_cleanup, auto_cleanup_index, domain_package_identity, carrier_package_identity, package_bytes, caller_pool, byte_pool, consumers, unique_consumer_count);
-    match cleanup_status != PLAN_STATUS_OK {
+    requires reach_service_count <= reach_services.length
+{
+    let cleanup_status: u8 = validate_auto_cleanup_authorization(
+        has_auto_cleanup,
+        auto_cleanup_index,
+        domain_package_identity,
+        carrier_package_identity,
+        package_bytes,
+        caller_pool,
+        byte_pool,
+        consumers,
+        unique_consumer_count
+    );
+    let outcome: NormalizedAccessPlan = match cleanup_status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(cleanup_status),
         false -> {
             let obs_status: u8 = validate_observations_against_members_loop(observations, observation_count, sorted_members, member_count, 0u64);
@@ -4349,7 +4512,8 @@ machine finalize_normalized_access_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `access_admission::normalize_access_plan`.
@@ -4386,7 +4550,8 @@ public machine normalize_access_plan(
     requires writer_row_count <= writers.length
     requires consumer_row_count <= consumers.length
     requires observation_count <= observations.length
-    requires reach_service_count <= reach_services.length {
+    requires reach_service_count <= reach_services.length
+{
     let issuance_bounds_ok: bool8 = match !has_issuance {
         true -> true,
         false -> issuance_start <= caller_pool.length && issuance_length <= caller_pool.length - issuance_start
@@ -4396,7 +4561,7 @@ public machine normalize_access_plan(
         _ if !has_issuance -> true,
         _ -> validate_callers_well_formed_loop(caller_pool, byte_pool, issuance_start, issuance_length, 0u64)
     };
-    match issuance_bounds_ok && issuance_valid {
+    let outcome: NormalizedAccessPlan = match issuance_bounds_ok && issuance_valid {
         false -> empty_normalized_access_plan(PLAN_ERR_BAD_CALLER_IDENTITY),
         true -> {
             let normalized_issuance_length: u64 = match has_issuance {
@@ -4452,15 +4617,17 @@ public machine normalize_access_plan(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_plan_receipt_header(
     receipt: PlanReceiptEnvelope,
     call_arguments_length: u64
 ) -> u8
-    reaches none {
-    match true {
+    reaches none
+{
+    transition true {
         _ if !receipt.site_matches -> PLAN_ERR_RECEIPT_SITE,
         _ if !receipt.charge_valid -> PLAN_ERR_RECEIPT_CHARGE,
         _ if !receipt.caller_exists -> PLAN_ERR_CALLER_MISSING,
@@ -4480,7 +4647,8 @@ machine plan_node_roster_ok(
     payload_length: u64
 ) -> bool8
     reaches none
-    requires payload_start <= fields.length && payload_length <= fields.length - payload_start {
+    requires payload_start <= fields.length && payload_length <= fields.length - payload_start
+{
     payload_length == 12u64 && field_present_once(fields, byte_pool, payload_start, payload_length, @NAME_SCHEMA[..]) && field_present_once(
         fields,
         byte_pool,
@@ -4546,9 +4714,10 @@ machine validate_and_decode_plan_node(
     scratch_regions: @mutable [u32]
 ) -> NormalizedAccessPlan
     reaches none
-    requires member_count <= sorted_members.length {
+    requires member_count <= sorted_members.length
+{
     let plan_pos: u64 = receipt.result_node as u64;
-    match true {
+    let outcome: NormalizedAccessPlan = match true {
         _ if !receipt.is_materialized -> empty_normalized_access_plan(PLAN_ERR_NOT_MATERIALIZED),
         _ if plan_pos < nodes.length && nodes[plan_pos].kind == |reflection|::VALUE_KIND_STRUCT -> {
             let plan_node: |reflection|::ValueNode = nodes[plan_pos];
@@ -4603,7 +4772,8 @@ machine validate_and_decode_plan_node(
             }
         },
         _ -> empty_normalized_access_plan(PLAN_ERR_NOT_RECORD)
-    }
+    };
+    outcome
 }
 
 // Mirrors `returned_plan.rs::normalize_for_schema` 1:1.
@@ -4632,9 +4802,10 @@ public machine normalize_for_schema(
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32]
 ) -> NormalizedAccessPlan
-    reaches none {
+    reaches none
+{
     let header_status: u8 = validate_plan_receipt_header(receipt, call_arguments.length);
-    match header_status != PLAN_STATUS_OK {
+    let outcome: NormalizedAccessPlan = match header_status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(header_status),
         false -> {
             let schema_arg: UniqueTypeSchemaArgOutcome = find_unique_type_schema_arg_loop(call_arguments, 0u64, false, 0u32);
@@ -4679,13 +4850,15 @@ public machine normalize_for_schema(
                 _ -> empty_normalized_access_plan(PLAN_ERR_BUFFER_CAPACITY)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_issuance(
     status: u8
 ) -> DecodeIssuanceOutcome
-    reaches none {
+    reaches none
+{
     DecodeIssuanceOutcome {
         status: status,
         has_issuance: false,
@@ -4704,7 +4877,8 @@ machine decode_issuance_only(
     caller_pool: @mutable [|reflection|::CallableDescription]
 ) -> DecodeIssuanceOutcome
     reaches none
-    requires issuance_node.payload_start <= fields.length && issuance_node.payload_length <= fields.length - issuance_node.payload_start {
+    requires issuance_node.payload_start <= fields.length && issuance_node.payload_length <= fields.length - issuance_node.payload_start
+{
     let routes_roster_ok: bool8 = issuance_node.payload_length == 1u64 && field_present_once(
         fields,
         byte_pool,
@@ -4712,7 +4886,7 @@ machine decode_issuance_only(
         issuance_node.payload_length,
         @NAME_ROUTES[..]
     );
-    match routes_roster_ok {
+    let outcome: DecodeIssuanceOutcome = match routes_roster_ok {
         false -> failed_issuance(PLAN_ERR_ROSTER_MISMATCH),
         true -> {
             let routes_lookup: FieldLookupOutcome = lookup_named_field(
@@ -4744,7 +4918,8 @@ machine decode_issuance_only(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_issuance_section(
@@ -4756,10 +4931,11 @@ machine decode_issuance_section(
     caller_pool: @mutable [|reflection|::CallableDescription]
 ) -> DecodeIssuanceOutcome
     reaches none
-    requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start {
+    requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
+{
     let issuance_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, plan_node.payload_start, plan_node.payload_length, @NAME_ISSUANCE[..]);
     let issuance_pos: u64 = issuance_lookup.value_node as u64;
-    match true {
+    let outcome: DecodeIssuanceOutcome = match true {
         _ if issuance_lookup.status != PLAN_STATUS_OK -> failed_issuance(issuance_lookup.status),
         _ if issuance_pos < nodes.length && nodes[issuance_pos].kind == |reflection|::VALUE_KIND_CASE -> {
             let issuance_node: |reflection|::ValueNode = nodes[issuance_pos];
@@ -4778,7 +4954,8 @@ machine decode_issuance_section(
             }
         },
         _ -> failed_issuance(PLAN_ERR_NOT_CASE)
-    }
+    };
+    outcome
 }
 
 machine decode_plan_body(
@@ -4810,9 +4987,10 @@ machine decode_plan_body(
 ) -> NormalizedAccessPlan
     reaches none
     requires member_count <= sorted_members.length
-    requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start {
+    requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
+{
     let issuance: DecodeIssuanceOutcome = decode_issuance_section(plan_node, nodes, fields, array_elements, byte_pool, caller_pool);
-    match issuance.status == PLAN_STATUS_OK && issuance.caller_pool_count <= caller_pool.length {
+    transition issuance.status == PLAN_STATUS_OK && issuance.caller_pool_count <= caller_pool.length {
         false -> empty_normalized_access_plan(issuance.status),
         true ->
             decode_plan_rules_and_finalize(
@@ -4876,7 +5054,8 @@ machine decode_plan_rule_section(
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
     requires initial_pool_count <= caller_pool.length
     ensures result.row_count <= output_rows.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let active: ActiveSliceOutcome = decode_active_slice(
         nodes,
         fields,
@@ -4887,7 +5066,7 @@ machine decode_plan_rule_section(
         array_field_name,
         count_field_name
     );
-    match true {
+    transition true {
         _ if active.status != PLAN_STATUS_OK -> DecodeRuleSetOutcome {
                 status: active.status,
                 row_count: 0u64,
@@ -4942,7 +5121,8 @@ machine decode_plan_observations_section(
     reaches none
     requires member_count <= sorted_members.length
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
-    ensures result.observation_count <= observations.length {
+    ensures result.observation_count <= observations.length
+{
     let active_obs: ActiveSliceOutcome = decode_active_slice(
         nodes,
         fields,
@@ -4953,7 +5133,7 @@ machine decode_plan_observations_section(
         @NAME_FIELDS[..],
         @NAME_FIELD_COUNT[..]
     );
-    match true {
+    transition true {
         _ if active_obs.status != PLAN_STATUS_OK -> DecodeObservationsOutcome { status: active_obs.status, observation_count: 0u64 },
         _ if active_obs.array_start <= array_elements.length && active_obs.active_count <= array_elements.length - active_obs.array_start ->
             decode_observations_loop(
@@ -4987,10 +5167,11 @@ machine decode_plan_reach_section(
 ) -> DecodeReachOutcome
     reaches none
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
-    ensures result.service_count <= reach_services.length {
+    ensures result.service_count <= reach_services.length
+{
     let reach_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, plan_node.payload_start, plan_node.payload_length, @NAME_REACH[..]);
     let reach_pos: u64 = reach_lookup.value_node as u64;
-    match true {
+    let outcome: DecodeReachOutcome = match true {
         _ if reach_lookup.status != PLAN_STATUS_OK -> DecodeReachOutcome { status: reach_lookup.status, service_count: 0u64 },
         _ if reach_pos < nodes.length && nodes[reach_pos].kind == |reflection|::VALUE_KIND_STRUCT -> {
             let reach_node: |reflection|::ValueNode = nodes[reach_pos];
@@ -5037,7 +5218,8 @@ machine decode_plan_reach_section(
             }
         },
         _ -> DecodeReachOutcome { status: PLAN_ERR_NOT_RECORD, service_count: 0u64 }
-    }
+    };
+    outcome
 }
 
 machine decode_plan_consumers_section(
@@ -5055,7 +5237,8 @@ machine decode_plan_consumers_section(
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
     requires initial_pool_count <= caller_pool.length
     ensures result.row_count <= consumers.length
-    ensures result.next_caller_pool_count <= caller_pool.length {
+    ensures result.next_caller_pool_count <= caller_pool.length
+{
     let active_consumers: ActiveSliceOutcome = decode_active_slice(
         nodes,
         fields,
@@ -5066,7 +5249,7 @@ machine decode_plan_consumers_section(
         @NAME_CONSUMERS[..],
         @NAME_CONSUMER_COUNT[..]
     );
-    match true {
+    transition true {
         _ if active_consumers.status != PLAN_STATUS_OK ->
             DecodeRuleSetOutcome {
                 status: active_consumers.status,
@@ -5133,9 +5316,10 @@ machine decode_plan_cleanup_and_normalize(
     requires writer_row_count <= writers.length
     requires consumer_row_count <= consumers.length
     requires observation_count <= observations.length
-    requires reach_service_count <= reach_services.length {
+    requires reach_service_count <= reach_services.length
+{
     let cleanup_lookup: FieldLookupOutcome = lookup_named_field(fields, byte_pool, plan_node.payload_start, plan_node.payload_length, @NAME_CLEANUP[..]);
-    match cleanup_lookup.status != PLAN_STATUS_OK {
+    let outcome: NormalizedAccessPlan = match cleanup_lookup.status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(cleanup_lookup.status),
         false -> {
             let decoded_cleanup: DecodeCleanupOutcome = decode_auto_cleanup(nodes, fields, byte_pool, cleanup_lookup.value_node, caller_pool, pool_count);
@@ -5183,7 +5367,8 @@ machine decode_plan_cleanup_and_normalize(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_plan_rules_and_finalize(
@@ -5220,7 +5405,8 @@ machine decode_plan_rules_and_finalize(
     reaches none
     requires member_count <= sorted_members.length
     requires plan_node.payload_start <= fields.length && plan_node.payload_length <= fields.length - plan_node.payload_start
-    requires initial_caller_pool_count <= caller_pool.length {
+    requires initial_caller_pool_count <= caller_pool.length
+{
     let decoded_readers: DecodeRuleSetOutcome = decode_plan_rule_section(
         plan_node,
         @NAME_READERS[..],
@@ -5243,7 +5429,7 @@ machine decode_plan_rules_and_finalize(
         readers,
         scratch_regions
     );
-    match decoded_readers.status != PLAN_STATUS_OK {
+    let outcome: NormalizedAccessPlan = match decoded_readers.status != PLAN_STATUS_OK {
         true -> empty_normalized_access_plan(decoded_readers.status),
         false -> {
             let decoded_writers: DecodeRuleSetOutcome = decode_plan_rule_section(
@@ -5345,5 +5531,6 @@ machine decode_plan_rules_and_finalize(
                 }
             }
         }
-    }
+    };
+    outcome
 }

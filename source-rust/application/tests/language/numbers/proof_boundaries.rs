@@ -142,12 +142,12 @@ fn mathematical_assumptions_cannot_decide_runtime_branches_or_results() {
             machine yes() {} machine no() {} }";
     checked_image(source, true);
     for replacement in [
-        "transition decide()",
-        "let result: bool8 = decide(); transition result",
+        "match decide() { true -> yes(), _ -> no() };",
+        "let result: bool8 = decide(); transition result { true -> yes(), _ -> no() }",
     ] {
         refuse_change(
             source,
-            "transition true",
+            "transition true { true -> yes(), _ -> no() }",
             replacement,
             "mathematical binding has no executable realization",
         );

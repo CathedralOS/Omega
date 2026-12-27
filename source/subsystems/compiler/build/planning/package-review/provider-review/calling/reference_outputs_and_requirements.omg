@@ -65,7 +65,7 @@ public data ResultLifetimeGroupRange [copy] {
 public machine structural_access_from_reference_access(
     reference_access: u8
 ) -> u8 {
-    match reference_access == REFERENCE_ACCESS_SHARED {
+    let outcome: u8 = match reference_access == REFERENCE_ACCESS_SHARED {
         true -> STRUCTURAL_ACCESS_SHARED_BORROW,
         false ->
             match reference_access == REFERENCE_ACCESS_MUTABLE {
@@ -76,7 +76,8 @@ public machine structural_access_from_reference_access(
                         false -> STRUCTURAL_ACCESS_INVALID
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_result_elision_mode(
@@ -85,9 +86,10 @@ public machine select_result_elision_mode(
     first_declared_region_identity: u64
 ) -> ResultElisionDecision
     requires next_elided_count <= 1000000u64
-    requires declared_matching_count <= 1000000u64 {
+    requires declared_matching_count <= 1000000u64
+{
     let total_candidates: u64 = next_elided_count + declared_matching_count;
-    match total_candidates == 0u64 {
+    let outcome: ResultElisionDecision = match total_candidates == 0u64 {
         true -> ResultElisionDecision {
                 elision_kind: ELISION_RESULT_NONE,
                 region_kind: REGION_KIND_ELIDED,
@@ -115,15 +117,17 @@ public machine select_result_elision_mode(
                         region_identity: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_elided_region(
     decision: ResultElisionDecision,
     next_elided_count: u64
 ) -> ResolvedElidedRegion
-    requires next_elided_count <= 1000000u64 {
-    match decision.elision_kind == ELISION_INPUT || decision.elision_kind == ELISION_RESULT_NONE {
+    requires next_elided_count <= 1000000u64
+{
+    let outcome: ResolvedElidedRegion = match decision.elision_kind == ELISION_INPUT || decision.elision_kind == ELISION_RESULT_NONE {
         true ->
             ResolvedElidedRegion {
                 resolved: true,
@@ -147,7 +151,8 @@ public machine resolve_elided_region(
                         next_elided_count: next_elided_count
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine normalize_storage_path_loop(
@@ -160,8 +165,9 @@ machine normalize_storage_path_loop(
     requires segment_count <= raw_segments.length
     requires segment_count <= normalized_out.length
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index {
-    match segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: StoragePathNormalizationResult = match segment_index == segment_count {
         true -> StoragePathNormalizationResult {
                 valid: true,
                 rewrote_fixed_index: rewrote_any,
@@ -191,7 +197,8 @@ machine normalize_storage_path_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine segments_all_valid(
@@ -201,15 +208,17 @@ machine segments_all_valid(
 ) -> bool8
     requires segment_count <= raw_segments.length
     requires segment_index <= segment_count
-    terminates by segment_count - segment_index {
-    match segment_index == segment_count {
+    terminates by segment_count - segment_index
+{
+    let outcome: bool8 = match segment_index == segment_count {
         true -> true,
         false ->
             match raw_segments[segment_index].segment_kind > PATH_SEGMENT_REFERENT {
                 true -> false,
                 false -> segments_all_valid(raw_segments, segment_count, segment_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine normalize_declared_storage_path(
@@ -218,15 +227,17 @@ public machine normalize_declared_storage_path(
     normalized_out: @mutable [StoragePathSegment]
 ) -> StoragePathNormalizationResult
     requires segment_count <= raw_segments.length
-    requires segment_count <= normalized_out.length {
-    match segments_all_valid(raw_segments, segment_count, 0u64) {
+    requires segment_count <= normalized_out.length
+{
+    let outcome: StoragePathNormalizationResult = match segments_all_valid(raw_segments, segment_count, 0u64) {
         false -> StoragePathNormalizationResult {
                 valid: false,
                 rewrote_fixed_index: false,
                 segment_count: 0u64
             },
         true -> normalize_storage_path_loop(raw_segments, segment_count, 0u64, normalized_out, false)
-    }
+    };
+    outcome
 }
 
 public machine data_definition_is_retained(
@@ -304,8 +315,9 @@ machine entries_sorted_non_decreasing(
 ) -> bool8
     requires entry_count <= entries.length
     requires index <= entry_count
-    terminates by entry_count - index {
-    match entry_count <= 1u64 || index >= entry_count - 1u64 {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match entry_count <= 1u64 || index >= entry_count - 1u64 {
         true -> true,
         false -> {
             let current: SortedSourcePathEntry = entries[index];
@@ -316,7 +328,8 @@ machine entries_sorted_non_decreasing(
                 true -> entries_sorted_non_decreasing(entries, entry_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_sorted_result_paths_loop(
@@ -332,8 +345,9 @@ machine group_sorted_result_paths_loop(
     requires entry_index <= entry_count
     requires group_count <= entry_index
     ensures result <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index < entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: u64 = match entry_index < entry_count {
         false -> group_count,
         true -> {
             let entry: SortedSourcePathEntry = sorted_entries[entry_index];
@@ -371,7 +385,8 @@ machine group_sorted_result_paths_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine group_sorted_result_paths_by_source_set(
@@ -381,9 +396,11 @@ public machine group_sorted_result_paths_by_source_set(
 ) -> u64
     requires entry_count <= sorted_entries.length
     requires entry_count <= groups_out.length
-    ensures result <= entry_count {
-    match entries_sorted_non_decreasing(sorted_entries, entry_count, 0u64) {
+    ensures result <= entry_count
+{
+    let outcome: u64 = match entries_sorted_non_decreasing(sorted_entries, entry_count, 0u64) {
         false -> 0u64,
         true -> group_sorted_result_paths_loop(sorted_entries, entry_count, 0u64, groups_out, 0u64, 0u64)
-    }
+    };
+    outcome
 }

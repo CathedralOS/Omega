@@ -25,7 +25,7 @@ public machine declared_type_signature(
     result_type: @[u8]
 ) -> DeclaredTypeSignatureResult {
     mutable zero: [u8; 32];
-    match result_type.length == 0u64 {
+    let outcome: DeclaredTypeSignatureResult = match result_type.length == 0u64 {
         true -> DeclaredTypeSignatureResult { ok: false, digest: zero },
         false -> {
             |dde|::dde_init(encoder, @DOMAIN_DECLARED_TYPES[..]);
@@ -39,7 +39,8 @@ public machine declared_type_signature(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine hash_parameters(
         encoder: @mutable |dde|::DomainDigestEncoder,
@@ -48,8 +49,9 @@ public machine declared_type_signature(
         parameter_index: u64
     ) -> bool8
         requires parameter_index <= parameters.length
-        terminates by parameters.length - parameter_index {
-        transition parameter_index < parameters.length {
+        terminates by parameters.length - parameter_index
+    {
+        let outcome: bool8 = match parameter_index < parameters.length {
             true -> {
                 let span: TextSpan = parameters[parameter_index];
                 match span.len > 0u64 && span.start <= pool.length && span.len <= pool.length - span.start {
@@ -62,7 +64,8 @@ public machine declared_type_signature(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -89,7 +92,7 @@ public machine service_contract_write_package_identity(
 machine flag_byte(
     flag: bool8
 ) -> u8 {
-    match flag {
+    transition flag {
         true -> 1u8,
         false -> 0u8
     }

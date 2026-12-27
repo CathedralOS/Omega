@@ -34,21 +34,25 @@ data SeqPredicate<T> = machine(value: @T) -> bool8;
 machine map<T, U, const F: SeqTransform<T, U>>(
     items: Seq<T>
 ) -> Seq<U>
-    terminates by items {
-    transition items {
+    terminates by items
+{
+    let outcome: Seq<U> = match items {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> Seq::Cons { head: F(head), tail: map::<F>(tail) }
-    }
+    };
+    outcome
 }
 
 machine filter<T, const Predicate: SeqPredicate<T>>(
     items: Seq<T>
 ) -> Seq<T>
-    terminates by items {
-    transition items {
+    terminates by items
+{
+    let outcome: Seq<T> = match items {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> choose(Predicate(head), head, filter::<Predicate>(tail))
-    }
+    };
+    outcome
 
     machine choose(
         keep: bool8,
@@ -66,16 +70,19 @@ machine filter<T, const Predicate: SeqPredicate<T>>(
 public machine length(
     s: Seq<u64>
 ) -> |nat|::Nat
-    terminates by s {
-    transition s {
+    terminates by s
+{
+    let outcome: |nat|::Nat = match s {
         Seq::Empty -> |nat|::Nat::Zero,
         Seq::Cons { head, tail } -> |nat|::Nat::Succ { prev: length(tail) }
-    }
+    };
+    outcome
 }
 
 // length of the empty sequence is Zero (compute-mode: unfold the Empty arm).
 machine length_empty()
-    ensures |proof|::Identity::<|nat|::Nat>(length(Seq::Empty), |nat|::Nat::Zero) {
+    ensures |proof|::Identity::<|nat|::Nat>(length(Seq::Empty), |nat|::Nat::Zero)
+{
 }
 
 // length's recursive step: length(Cons(x, s)) == Succ(length(s)) -- one
@@ -85,7 +92,8 @@ machine length_cons(
     x: u64,
     s: Seq<u64>
 )
-    ensures |proof|::Identity::<|nat|::Nat>(length(Seq::Cons { head: x, tail: s }), |nat|::Nat::Succ { prev: length(s) }) {
+    ensures |proof|::Identity::<|nat|::Nat>(length(Seq::Cons { head: x, tail: s }), |nat|::Nat::Succ { prev: length(s) })
+{
 }
 
 // Concatenation, structurally recursive on the first sequence.
@@ -93,11 +101,13 @@ public machine append(
     s: Seq<u64>,
     t: Seq<u64>
 ) -> Seq<u64>
-    terminates by s {
-    transition s {
+    terminates by s
+{
+    let outcome: Seq<u64> = match s {
         Seq::Empty -> (t),
         Seq::Cons { head, tail } -> Seq::Cons { head: head, tail: append(tail, t) }
-    }
+    };
+    outcome
 }
 
 // append's right identity, by induction on `s`. Lean analog:
@@ -106,11 +116,13 @@ machine append_empty_right(
     s: Seq<u64>
 ) -> Seq<u64>
     terminates by s
-    ensures |proof|::Identity::<Seq<u64>>(append(s, Seq::Empty), s) {
-    transition s {
+    ensures |proof|::Identity::<Seq<u64>>(append(s, Seq::Empty), s)
+{
+    let outcome: Seq<u64> = match s {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> Seq::Cons { head: head, tail: append_empty_right(tail) }
-    }
+    };
+    outcome
 }
 
 // append associates, by induction on the outermost first sequence. Lean
@@ -121,11 +133,13 @@ machine append_assoc(
     u: Seq<u64>
 ) -> Seq<u64>
     terminates by s
-    ensures |proof|::Identity::<Seq<u64>>(append(append(s, t), u), append(s, append(t, u))) {
-    transition s {
+    ensures |proof|::Identity::<Seq<u64>>(append(append(s, t), u), append(s, append(t, u)))
+{
+    let outcome: Seq<u64> = match s {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> Seq::Cons { head: head, tail: append_assoc(tail, t, u) }
-    }
+    };
+    outcome
 }
 
 // `length` distributes over `append`, proved by structural induction on `s`.
@@ -135,11 +149,13 @@ public machine length_append(
     t: Seq<u64>
 ) -> |nat|::Nat
     terminates by s
-    ensures |proof|::Identity::<|nat|::Nat>(length(append(s, t)), |nat|::add(length(s), length(t))) {
-    transition s {
+    ensures |proof|::Identity::<|nat|::Nat>(length(append(s, t)), |nat|::add(length(s), length(t)))
+{
+    let outcome: |nat|::Nat = match s {
         Seq::Empty -> |nat|::Nat::Zero,
         Seq::Cons { head, tail } -> |nat|::Nat::Succ { prev: length_append(tail, t) }
-    }
+    };
+    outcome
 }
 
 // Reversal, structurally recursive (the naive quadratic form: each step
@@ -148,11 +164,13 @@ public machine length_append(
 machine reverse(
     s: Seq<u64>
 ) -> Seq<u64>
-    terminates by s {
-    transition s {
+    terminates by s
+{
+    let outcome: Seq<u64> = match s {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> (append(reverse(tail), Seq::Cons { head: head, tail: Seq::Empty }))
-    }
+    };
+    outcome
 }
 
 // Reversal preserves length, proved by induction on `s`: the step case cites
@@ -163,7 +181,8 @@ machine length_reverse(
     s: Seq<u64>
 ) -> |nat|::Nat
     terminates by s
-    ensures |proof|::Identity::<|nat|::Nat>(length(reverse(s)), length(s)) {
+    ensures |proof|::Identity::<|nat|::Nat>(length(reverse(s)), length(s))
+{
     transition s {
         Seq::Empty -> |nat|::Nat::Zero,
         Seq::Cons { head, tail } -> lr_step(head, tail)
@@ -176,9 +195,7 @@ machine length_reverse(
         _ = length_append(reverse(tail), Seq::Cons { head: head, tail: Seq::Empty });
         _ = |nat|::add_succ_law(length(tail), |nat|::Nat::Zero);
         |nat|::add_zero_right(length(tail));
-        transition {
-            _ -> |nat|::Nat::Succ { prev: length_reverse(tail) }
-        }
+        |nat|::Nat::Succ { prev: length_reverse(tail) }
     }
 }
 
@@ -191,7 +208,8 @@ machine reverse_append(
     t: Seq<u64>
 ) -> Seq<u64>
     terminates by s
-    ensures |proof|::Identity::<Seq<u64>>(reverse(append(s, t)), append(reverse(t), reverse(s))) {
+    ensures |proof|::Identity::<Seq<u64>>(reverse(append(s, t)), append(reverse(t), reverse(s)))
+{
     transition s {
         Seq::Empty -> ra_base(t),
         Seq::Cons { head, tail } -> ra_step(head, tail, t)
@@ -229,7 +247,8 @@ machine reverse_reverse(
     s: Seq<u64>
 ) -> Seq<u64>
     terminates by s
-    ensures |proof|::Identity::<Seq<u64>>(reverse(reverse(s)), s) {
+    ensures |proof|::Identity::<Seq<u64>>(reverse(reverse(s)), s)
+{
     transition s {
         Seq::Empty -> Seq::Empty,
         Seq::Cons { head, tail } -> rr_step(head, tail)
@@ -240,9 +259,7 @@ machine reverse_reverse(
         tail: Seq<u64>
     ) -> Seq<u64> {
         _ = reverse_append(reverse(tail), Seq::Cons { head: head, tail: Seq::Empty });
-        transition {
-            _ -> Seq::Cons { head: head, tail: reverse_reverse(tail) }
-        }
+        Seq::Cons { head: head, tail: reverse_reverse(tail) }
     }
 }
 
@@ -263,7 +280,8 @@ machine reverse_snoc(
     s: Seq<u64>,
     x: u64
 ) -> Seq<u64>
-    ensures |proof|::Identity::<Seq<u64>>(reverse(snoc(s, x)), Seq::Cons { head: x, tail: reverse(s) }) {
+    ensures |proof|::Identity::<Seq<u64>>(reverse(snoc(s, x)), Seq::Cons { head: x, tail: reverse(s) })
+{
     _ = reverse_append(s, Seq::Cons { head: x, tail: Seq::Empty });
     transition {
         _ -> (reverse(s))
@@ -279,7 +297,8 @@ machine length_snoc(
     s: Seq<u64>,
     x: u64
 ) -> |nat|::Nat
-    ensures |proof|::Identity::<|nat|::Nat>(length(snoc(s, x)), |nat|::Nat::Succ { prev: length(s) }) {
+    ensures |proof|::Identity::<|nat|::Nat>(length(snoc(s, x)), |nat|::Nat::Succ { prev: length(s) })
+{
     _ = length_append(s, Seq::Cons { head: x, tail: Seq::Empty });
     _ = |nat|::add_one_right(length(s));
     transition {
@@ -295,7 +314,8 @@ machine snoc_append(
     t: Seq<u64>,
     x: u64
 ) -> Seq<u64>
-    ensures |proof|::Identity::<Seq<u64>>(snoc(append(s, t), x), append(s, snoc(t, x))) {
+    ensures |proof|::Identity::<Seq<u64>>(snoc(append(s, t), x), append(s, snoc(t, x)))
+{
     _ = append_assoc(s, t, Seq::Cons { head: x, tail: Seq::Empty });
     transition {
         _ -> (append(s, t))
@@ -308,7 +328,8 @@ machine snoc_reverse(
     x: u64,
     s: Seq<u64>
 ) -> Seq<u64>
-    ensures |proof|::Identity::<Seq<u64>>(reverse(Seq::Cons { head: x, tail: s }), snoc(reverse(s), x)) {
+    ensures |proof|::Identity::<Seq<u64>>(reverse(Seq::Cons { head: x, tail: s }), snoc(reverse(s), x))
+{
     transition {
         _ -> (reverse(s))
     }

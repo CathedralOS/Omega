@@ -162,7 +162,7 @@ machine min_bound(
     current: u64,
     candidate: u64
 ) -> u64 {
-    match !has_current || candidate < current {
+    transition !has_current || candidate < current {
         true -> candidate,
         false -> current
     }
@@ -183,8 +183,9 @@ machine scan_group_clauses(
     requires group_len <= clauses.length - group_start
     requires clause_offset <= group_len
     requires stack_depth <= pending.length
-    terminates by group_len - clause_offset {
-    match clause_offset == group_len {
+    terminates by group_len - clause_offset
+{
+    let outcome: GroupScanState = match clause_offset == group_len {
         true -> GroupScanState {
                 status: REQUIRES_OK,
                 sp: stack_depth,
@@ -266,7 +267,8 @@ machine scan_group_clauses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_pending_groups(
@@ -280,8 +282,9 @@ machine walk_pending_groups(
     remaining_groups: u64
 ) -> UpperBoundOutcome
     requires stack_depth <= pending.length
-    terminates by remaining_groups {
-    match stack_depth == 0u64 {
+    terminates by remaining_groups
+{
+    let outcome: UpperBoundOutcome = match stack_depth == 0u64 {
         true -> UpperBoundOutcome {
                 status: REQUIRES_OK,
                 found: found,
@@ -363,7 +366,8 @@ machine walk_pending_groups(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Read only unconditional conjuncts using caller-owned `pending_groups` scratch
@@ -378,7 +382,7 @@ public machine literal_scalar_upper_bound_with_scratch(
     max_visit_groups: u64,
     pending_groups: @mutable [ClauseSpan]
 ) -> UpperBoundOutcome {
-    match pending_groups.length == 0u64 || root_start > clauses.length {
+    let outcome: UpperBoundOutcome = match pending_groups.length == 0u64 || root_start > clauses.length {
         true -> UpperBoundOutcome {
                 status: REQUIRES_INVALID_SPAN,
                 found: false,
@@ -398,5 +402,6 @@ public machine literal_scalar_upper_bound_with_scratch(
                     walk_pending_groups(clauses, subject_id, pending_groups, 1u64, false, 0u64, step_budget, max_visit_groups)
                 }
             }
-    }
+    };
+    outcome
 }

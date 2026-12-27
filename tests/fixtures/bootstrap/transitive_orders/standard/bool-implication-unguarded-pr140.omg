@@ -11,5 +11,5 @@ machine contains(table: @Table, start: u64, count: u64) -> bool8
 machine main() -> u8 {
     mutable t: Table;
     t.count = 10u64;
-    match contains(@t, 2u64, 4u64) { true -> 42, _ -> 1 }
+    let outcome: u8 = match contains(@t, 2u64, 4u64) { true -> 42, _ -> 1 }; outcome
 }

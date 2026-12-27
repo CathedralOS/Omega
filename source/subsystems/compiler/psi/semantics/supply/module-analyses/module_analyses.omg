@@ -51,7 +51,8 @@ public data AffectedMachinesOutcome [copy] {
 public machine slot_kind_index(
     kind: u8
 ) -> u64
-    ensures result < 4u64 {
+    ensures result < 4u64
+{
     transition kind {
         0u8 -> 0u64,
         1u8 -> 1u64,
@@ -79,13 +80,14 @@ public machine contains_sorted_u64(
     count: u64,
     target: u64
 ) -> bool8
-    requires count <= values.length {
-    transition !|slice_ordering|::u64_prefix_is_nondecreasing(values, count) {
+    requires count <= values.length
+{
+    let outcome: bool8 = match !|slice_ordering|::u64_prefix_is_nondecreasing(values, count) {
         true -> false,
         false -> {
-            transition target < count {
+            match target < count {
                 true -> {
-                    transition values[target] == target {
+                    match values[target] == target {
                         true -> true,
                         false -> |slice_ordering|::binary_search_u64_prefix(values, count, target)
                     }
@@ -93,14 +95,16 @@ public machine contains_sorted_u64(
                 false -> |slice_ordering|::binary_search_u64_prefix(values, count, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine sort_u64_if_needed(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length {
+    requires count <= values.length
+{
     |slice_ordering|::heapsort_u64_prefix_if_unsorted(values, count);
 }
 
@@ -109,7 +113,8 @@ public machine sort_dedup_u64(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count {
+    ensures result <= count
+{
     |slice_ordering|::sort_and_dedup_u64_prefix(values, count)
 }
 
@@ -119,14 +124,16 @@ machine push_u64(
     value: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
-    transition count < buffer.length {
+    ensures result <= buffer.length
+{
+    let outcome: u64 = match count < buffer.length {
         true -> {
             buffer[count] = value;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine push_if(
@@ -136,7 +143,8 @@ machine push_if(
     value: u64
 ) -> u64
     requires count <= buffer.length
-    ensures result <= buffer.length {
+    ensures result <= buffer.length
+{
     transition cond {
         true -> push_u64(buffer, count, value),
         false -> count
@@ -149,11 +157,12 @@ machine push_edge_callees(
     written: u64
 ) -> u64
     requires written <= out.length
-    ensures result <= out.length {
-    transition edge.has_activation_step {
+    ensures result <= out.length
+{
+    let outcome: u64 = match edge.has_activation_step {
         true -> push_u64(out, written, edge.activation_worker),
         false -> {
-            transition edge.target_kind {
+            match edge.target_kind {
                 0u8 -> push_u64(out, written, edge.primary_callee),
                 1u8 -> push_u64(out, written, edge.primary_callee),
                 3u8 -> push_u64(out, written, edge.primary_callee),
@@ -164,7 +173,8 @@ machine push_edge_callees(
                 _ -> written
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_callees_loop(
@@ -178,14 +188,16 @@ machine collect_callees_loop(
     requires index <= edge_count
     requires written <= out.length
     ensures result <= out.length
-    terminates by edge_count - index {
-    transition index < edge_count {
+    terminates by edge_count - index
+{
+    let outcome: u64 = match index < edge_count {
         true -> {
             let next_written: u64 = push_edge_callees(edges[index], out, written);
             collect_callees_loop(edges, edge_count, index + 1u64, out, next_written)
         },
         false -> written
-    }
+    };
+    outcome
 }
 
 // Collects, sorts, and deduplicates callees from a row's invocation edges
@@ -196,7 +208,8 @@ public machine collect_sorted_callees(
     out: @mutable [u64]
 ) -> u64
     requires edge_count <= edges.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let raw: u64 = collect_callees_loop(edges, edge_count, 0u64, out, 0u64);
     sort_dedup_u64(out, raw)
 }
@@ -220,11 +233,12 @@ machine clear_mutated_slots_loop(
 )
     requires mutated_count <= mutated_slots.length
     requires index <= mutated_count
-    terminates by mutated_count - index {
-    transition index < mutated_count {
+    terminates by mutated_count - index
+{
+    match index < mutated_count {
         true -> {
             let slot: u64 = mutated_slots[index];
-            transition slot < states.length {
+            match slot < states.length {
                 true -> {
                     states[slot] = DescriptorRow::Cold;
                     clear_mutated_slots_loop(mutated_slots, mutated_count, index + 1u64, states)
@@ -233,7 +247,7 @@ machine clear_mutated_slots_loop(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // Invalidates only edited slots and bumps the family ID when `mutated_count > 0`
@@ -245,8 +259,9 @@ public machine invalidate_family_slots(
     mutated_count: u64,
     states: @mutable [DescriptorRow]
 ) -> RowFamilyHeader
-    requires mutated_count <= mutated_slots.length {
-    transition mutated_count == 0u64 {
+    requires mutated_count <= mutated_slots.length
+{
+    let outcome: RowFamilyHeader = match mutated_count == 0u64 {
         true -> header,
         false -> {
             clear_mutated_slots_loop(mutated_slots, mutated_count, 0u64, states);
@@ -256,7 +271,8 @@ public machine invalidate_family_slots(
                 types_len: header.types_len
             }
         }
-    }
+    };
+    outcome
 }
 
 // Matches `DescriptorRowView::entry_state_cell` eligibility checks.
@@ -270,16 +286,17 @@ public machine entry_state_cell_eligible(
     states: @[DescriptorRow],
     same_machine_ptr: bool8
 ) -> bool8
-    requires member_count <= members.length {
-    transition family.slot_kind <= SLOT_ACCESS_ORIGINS && requested_kind <= SLOT_ACCESS_ORIGINS && slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
+    requires member_count <= members.length
+{
+    let outcome: bool8 = match family.slot_kind <= SLOT_ACCESS_ORIGINS && requested_kind <= SLOT_ACCESS_ORIGINS && slot_kind_index(family.slot_kind) == slot_kind_index(requested_kind) {
         true -> {
-            transition family.types_len == requested_types_len {
+            match family.types_len == requested_types_len {
                 true -> {
-                    transition contains_sorted_u64(members, member_count, machine_slot) {
+                    match contains_sorted_u64(members, member_count, machine_slot) {
                         true -> {
-                            transition machine_slot < states.length {
+                            match machine_slot < states.length {
                                 true -> {
-                                    transition states[machine_slot] in DescriptorRow::Ready {
+                                    match states[machine_slot] in DescriptorRow::Ready {
                                         true -> same_machine_ptr,
                                         false -> false
                                     }
@@ -294,7 +311,8 @@ public machine entry_state_cell_eligible(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine clear_bools_loop(
@@ -304,14 +322,15 @@ machine clear_bools_loop(
 )
     requires count <= flags.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             flags[index] = false;
             clear_bools_loop(flags, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine push_slice_loop(
@@ -325,14 +344,16 @@ machine push_slice_loop(
     requires end <= source.length
     requires dst_len <= destination.length
     ensures result <= destination.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: u64 = match start < end {
         true -> {
             let next_len: u64 = push_u64(destination, dst_len, source[start]);
             push_slice_loop(source, start + 1u64, end, destination, next_len)
         },
         false -> dst_len
-    }
+    };
+    outcome
 }
 
 public data ClosureOutcome [copy] {
@@ -365,8 +386,9 @@ machine enqueue(
     walk: @mutable Reach
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
-    transition index == ids.length {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match index == ids.length {
         true -> true,
         false -> {
             let id: u64 = ids[index];
@@ -394,12 +416,13 @@ machine enqueue(
                     true
                 }
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> enqueue(ids, index + 1, by_id, dense, seen, reached, walk)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit_rows(
@@ -413,8 +436,9 @@ machine visit_rows(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == walk.count -> true,
         index >= rows.length || index >= reached.length -> false,
         reached[index] >= rows.length -> false,
@@ -449,12 +473,13 @@ machine visit_rows(
                         }
                     }
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> visit_rows(by_id, dense, rows, callees, seen, reached, walk, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust checks for dynamic reanalysis first, then the first failed row
@@ -468,7 +493,7 @@ public machine descriptor_closure(
     seen: @mutable [bool8],
     reached: @mutable [u64]
 ) -> ClosureOutcome {
-    transition {
+    let outcome: ClosureOutcome = match {
         by_id.length != rows.length || seen.length < rows.length -> ClosureOutcome::Incomplete,
         dense.length == 0 && !|slots|::entries_strictly_sorted(by_id, by_id.length) -> ClosureOutcome::Incomplete,
         _ -> {
@@ -482,7 +507,7 @@ public machine descriptor_closure(
                 error_code: 0,
                 first_failed: 0
             };
-            transition {
+            match {
                 !enqueue(roots, 0, by_id, dense, seen, reached, @mutable walk) -> ClosureOutcome::Incomplete,
                 !visit_rows(by_id, dense, rows, callees, seen, reached, @mutable walk, 0) -> ClosureOutcome::Incomplete,
                 walk.recompute -> ClosureOutcome::Recompute,
@@ -495,7 +520,8 @@ public machine descriptor_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A zero link ends either chain. The caller supplies one slot per machine
@@ -527,8 +553,9 @@ machine reset_caller_slots(
     count: u64
 )
     requires count <= slots_by_machine.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    match count > 0u64 {
         true -> {
             slots_by_machine[count - 1u64] = CallerSlot {
                 first_caller: 0u32,
@@ -539,7 +566,7 @@ machine reset_caller_slots(
             reset_caller_slots(slots_by_machine, count - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // A local edit alone does not propagate. It can still become reachable
@@ -549,7 +576,8 @@ machine enqueue_caller(
     walk: @mutable CallerWalk,
     slot: u64
 )
-    requires slot < slots_by_machine.length && slot < 4294967295u64 {
+    requires slot < slots_by_machine.length && slot < 4294967295u64
+{
     match slots_by_machine[slot].reached {
         false -> {
             slots_by_machine[slot].affected = true;
@@ -558,7 +586,7 @@ machine enqueue_caller(
             walk.pending = (slot + 1u64) as u32;
         },
         true -> {}
-    }
+    };
 }
 
 machine seed_edits(
@@ -573,11 +601,12 @@ machine seed_edits(
 ) -> bool8
     requires count <= machines.length
     requires slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 0u64 {
         true -> {
             let lookup: |slots|::SlotLookup = |slots|::lookup_machine_slot(machines[count - 1u64], by_id, slot_count, dense_handles);
-            transition lookup.found && lookup.slot < slot_count {
+            match lookup.found && lookup.slot < slot_count {
                 true -> {
                     match propagate {
                         true -> {
@@ -593,7 +622,8 @@ machine seed_edits(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine index_callees(
@@ -609,12 +639,13 @@ machine index_callees(
     walk: @mutable CallerWalk
 ) -> bool8
     requires caller_slot < slot_count && slot_count <= by_id.length && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64
-    terminates by remaining {
-    transition remaining > 0u64 && position < callee_pool.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && position < callee_pool.length {
         true -> {
             let target: |slots|::SlotLookup = |slots|::lookup_machine_slot(callee_pool[position], by_id, slot_count, dense_handles);
             let index: u64 = walk.link_count;
-            transition target.found && target.slot < slot_count && index < links.length && index < 4294967295u64 {
+            match target.found && target.slot < slot_count && index < links.length && index < 4294967295u64 {
                 true -> {
                     links[index] = CallerLink {
                         caller_slot: caller_slot as u32,
@@ -630,7 +661,8 @@ machine index_callees(
         false -> {
             remaining == 0u64 && position <= callee_pool.length
         }
-    }
+    };
+    outcome
 }
 
 // Resolve each active row once while verifying that it can be used.
@@ -649,8 +681,9 @@ machine index_warm_rows(
 ) -> bool8
     requires slot <= slot_count && slot_count <= rows.length && slot_count <= has_blocks_and_borrowed.length && slot_count <= 4294967295u64
     requires slot_count <= by_id.length && slot_count <= slots_by_machine.length
-    terminates by slot_count - slot {
-    transition slot < slot_count {
+    terminates by slot_count - slot
+{
+    let outcome: bool8 = match slot < slot_count {
         true -> {
             let valid: bool8 = match rows[slot] {
                 DescriptorRow::Failed { .. } -> false,
@@ -658,14 +691,15 @@ machine index_warm_rows(
                 DescriptorRow::Ready { start, count, dynamic } ->
                     !dynamic && index_callees(slot, callee_pool, start, count, by_id, slot_count, dense_handles, slots_by_machine, links, walk)
             };
-            transition valid {
+            match valid {
                 true ->
                     index_warm_rows(slot + 1u64, slot_count, rows, has_blocks_and_borrowed, callee_pool, by_id, dense_handles, slots_by_machine, links, walk),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine enqueue_callers(
@@ -675,16 +709,17 @@ machine enqueue_callers(
     walk: @mutable CallerWalk,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let link: u64 = handle as u64;
-    transition link == 0u64 {
+    let outcome: bool8 = match link == 0u64 {
         true -> true,
         false -> {
-            transition link <= links.length && remaining > 0u64 {
+            match link <= links.length && remaining > 0u64 {
                 true -> {
                     let entry: CallerLink = links[link - 1u64];
                     let slot: u64 = entry.caller_slot as u64;
-                    transition slot < slots_by_machine.length && slot < 4294967295u64 {
+                    match slot < slots_by_machine.length && slot < 4294967295u64 {
                         true -> {
                             enqueue_caller(slots_by_machine, walk, slot);
                             enqueue_callers(entry.previous, links, slots_by_machine, walk, remaining - 1u64)
@@ -695,7 +730,8 @@ machine enqueue_callers(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // enqueue_caller marks a slot before linking it, so the machine count
@@ -706,16 +742,17 @@ machine reach_callers(
     walk: @mutable CallerWalk,
     budget: u64
 ) -> bool8
-    terminates by budget {
+    terminates by budget
+{
     let pending: u64 = walk.pending as u64;
-    transition pending == 0u64 {
+    let outcome: bool8 = match pending == 0u64 {
         true -> true,
         false -> {
-            transition budget > 0u64 && pending <= slots_by_machine.length {
+            match budget > 0u64 && pending <= slots_by_machine.length {
                 true -> {
                     let target: CallerSlot = slots_by_machine[pending - 1u64];
                     walk.pending = target.next_pending;
-                    transition enqueue_callers(target.first_caller, links, slots_by_machine, walk, links.length) {
+                    match enqueue_callers(target.first_caller, links, slots_by_machine, walk, links.length) {
                         true -> reach_callers(slots_by_machine, links, walk, budget - 1u64),
                         false -> false
                     }
@@ -723,7 +760,8 @@ machine reach_callers(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The identity roster is already sorted and unique.
@@ -737,15 +775,16 @@ machine emit_affected(
 ) -> AffectedMachinesOutcome
     requires index <= slot_count && slot_count <= by_id.length && slot_count <= slots_by_machine.length
     requires count <= affected.length
-    terminates by slot_count - index {
-    transition index < slot_count {
+    terminates by slot_count - index
+{
+    let outcome: AffectedMachinesOutcome = match index < slot_count {
         true -> {
             let entry: |slots|::MachineSlotEntry = by_id[index];
-            transition entry.slot < slot_count {
+            match entry.slot < slot_count {
                 true -> {
-                    transition slots_by_machine[entry.slot].affected {
+                    match slots_by_machine[entry.slot].affected {
                         true -> {
-                            transition count < affected.length {
+                            match count < affected.length {
                                 true -> {
                                     affected[count] = entry.id;
                                     emit_affected(by_id, slot_count, index + 1u64, slots_by_machine, affected, count + 1u64)
@@ -760,7 +799,8 @@ machine emit_affected(
             }
         },
         false -> AffectedMachinesOutcome { exact: true, count: count }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `ModuleAnalyses::reference_end_affected_machines`.
@@ -782,8 +822,9 @@ public machine reference_end_affected_machines(
     affected_out: @mutable [u64]
 ) -> AffectedMachinesOutcome
     requires local_count <= local_only.length && summary_count <= summary_changed.length
-    requires slot_count <= by_id.length && slot_count <= rows.length && slot_count <= has_blocks_and_borrowed.length {
-    transition summary_count == 0u64 {
+    requires slot_count <= by_id.length && slot_count <= rows.length && slot_count <= has_blocks_and_borrowed.length
+{
+    let outcome: AffectedMachinesOutcome = match summary_count == 0u64 {
         true ->
             match local_count <= affected_out.length {
                 true -> {
@@ -794,15 +835,15 @@ public machine reference_end_affected_machines(
                 false -> full_scan()
             },
         false -> {
-            transition !has_dynamic_slots && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64 {
+            match !has_dynamic_slots && slot_count <= slots_by_machine.length && slot_count <= 4294967295u64 {
                 true -> {
                     mutable walk: CallerWalk;
                     reset_caller_slots(slots_by_machine, slot_count);
-                    transition seed_edits(local_only, local_count, false, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
+                    match seed_edits(local_only, local_count, false, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
                         true -> {
-                            transition seed_edits(summary_changed, summary_count, true, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
+                            match seed_edits(summary_changed, summary_count, true, by_id, slot_count, dense_handles, slots_by_machine, @mutable walk) {
                                 true -> {
-                                    transition index_warm_rows(
+                                    match index_warm_rows(
                                             0u64,
                                             slot_count,
                                             rows,
@@ -815,7 +856,7 @@ public machine reference_end_affected_machines(
                                             @mutable walk
                                         ) {
                                         true -> {
-                                            transition reach_callers(slots_by_machine, @links[..], @mutable walk, slot_count) {
+                                            match reach_callers(slots_by_machine, @links[..], @mutable walk, slot_count) {
                                                 true -> emit_affected(by_id, slot_count, 0u64, @slots_by_machine[..], affected_out, 0u64),
                                                 false -> full_scan()
                                             }
@@ -832,5 +873,6 @@ public machine reference_end_affected_machines(
                 false -> full_scan()
             }
         }
-    }
+    };
+    outcome
 }

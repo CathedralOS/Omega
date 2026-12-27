@@ -1,6 +1,6 @@
 
 machine bad(start: u64, total: u64, eff: u64) -> u64 {
-    match start >= total {
+    let outcome: u64 = match start >= total {
         true -> total,
         _ -> {
             let rem: u64 = total - start;
@@ -8,6 +8,7 @@ machine bad(start: u64, total: u64, eff: u64) -> u64 {
             take = total;
             start + take
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { let _x: u64 = bad(1u64, 10u64, 5u64); 42u8 }

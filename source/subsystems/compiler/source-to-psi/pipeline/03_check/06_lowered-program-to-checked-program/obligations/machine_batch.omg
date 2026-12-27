@@ -75,7 +75,7 @@ machine sat_add(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> max_u64,
         false -> left + right
     }
@@ -85,7 +85,7 @@ machine sat_mul4(
     first_value: u64
 ) -> u64 {
     let limit: u64 = 4611686018427387903u64;
-    match first_value > limit {
+    transition first_value > limit {
         true -> 18446744073709551615u64,
         false -> first_value * 4u64
     }
@@ -127,7 +127,7 @@ public machine job_comes_before(
     left: BatchJob,
     right: BatchJob
 ) -> bool8 {
-    match left.priority != right.priority {
+    let outcome: bool8 = match left.priority != right.priority {
         true -> left.priority > right.priority,
         false ->
             match left.obligations_count != right.obligations_count {
@@ -138,7 +138,8 @@ public machine job_comes_before(
                         false -> left.machine_id < right.machine_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine jobs_already_lpt_loop(
@@ -148,8 +149,9 @@ machine jobs_already_lpt_loop(
 ) -> bool8
     requires limit < jobs.length
     requires position <= limit
-    terminates by limit - position {
-    match position >= limit {
+    terminates by limit - position
+{
+    let outcome: bool8 = match position >= limit {
         true -> true,
         false -> {
             let current: BatchJob = jobs[position];
@@ -159,7 +161,8 @@ machine jobs_already_lpt_loop(
                 false -> jobs_already_lpt_loop(jobs, limit, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_jobs_lpt(
@@ -169,9 +172,10 @@ machine sift_down_jobs_lpt(
 )
     requires heap_length <= jobs.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -186,7 +190,7 @@ machine sift_down_jobs_lpt(
                 },
                 false -> left_child
             };
-            transition heap_length - largest_child < heap_length - root_index && job_comes_before(jobs[root_index], jobs[largest_child]) {
+            match heap_length - largest_child < heap_length - root_index && job_comes_before(jobs[root_index], jobs[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: BatchJob = jobs[root_index];
@@ -196,7 +200,7 @@ machine sift_down_jobs_lpt(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_jobs_lpt_heap(
@@ -206,7 +210,8 @@ machine build_jobs_lpt_heap(
 )
     requires heap_length <= jobs.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -214,7 +219,7 @@ machine build_jobs_lpt_heap(
             sift_down_jobs_lpt(jobs, heap_length, root_index);
             build_jobs_lpt_heap(jobs, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_jobs_lpt_heap(
@@ -222,7 +227,8 @@ machine extract_jobs_lpt_heap(
     heap_length: u64
 )
     requires heap_length <= jobs.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -233,21 +239,22 @@ machine extract_jobs_lpt_heap(
             sift_down_jobs_lpt(jobs, last_index, 0u64);
             extract_jobs_lpt_heap(jobs, last_index)
         }
-    }
+    };
 }
 
 machine sort_jobs_lpt_heapsort(
     jobs: @mutable [BatchJob],
     job_count: u64
 )
-    requires job_count <= jobs.length {
+    requires job_count <= jobs.length
+{
     match job_count <= 1u64 {
         true -> {},
         false -> {
             build_jobs_lpt_heap(jobs, job_count, job_count / 2u64);
             extract_jobs_lpt_heap(jobs, job_count);
         }
-    }
+    };
 }
 
 // Sort jobs into LPT order; skips sorting in O(N) when already ordered.
@@ -255,7 +262,8 @@ public machine sort_jobs_lpt(
     jobs: @mutable [BatchJob],
     count: u64
 )
-    requires count <= jobs.length {
+    requires count <= jobs.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
@@ -267,7 +275,7 @@ public machine sort_jobs_lpt(
                 }
             }
         }
-    }
+    };
 }
 
 machine find_failure_code(
@@ -278,8 +286,9 @@ machine find_failure_code(
 ) -> u64
     requires spec_count <= specs.length
     requires position <= spec_count
-    terminates by spec_count - position {
-    match position >= spec_count {
+    terminates by spec_count - position
+{
+    let outcome: u64 = match position >= spec_count {
         true -> 0u64,
         false -> {
             let spec: FailureSpec = specs[position];
@@ -288,7 +297,8 @@ machine find_failure_code(
                 false -> find_failure_code(specs, spec_count, machine_id, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine execute_one_job(
@@ -297,8 +307,9 @@ machine execute_one_job(
     spec_count: u64,
     first_failure: u64
 ) -> BatchOutcome
-    requires spec_count <= specs.length {
-    match job.machine_id > first_failure {
+    requires spec_count <= specs.length
+{
+    let outcome: BatchOutcome = match job.machine_id > first_failure {
         true -> BatchOutcome {
                 machine_id: job.machine_id,
                 status: STATUS_CANCELED,
@@ -322,21 +333,23 @@ machine execute_one_job(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine update_first_failure(
     first_failure: u64,
     outcome: BatchOutcome
 ) -> u64 {
-    match outcome.status == STATUS_REFUSED {
+    let selected_outcome: u64 = match outcome.status == STATUS_REFUSED {
         true ->
             match outcome.machine_id < first_failure {
                 true -> outcome.machine_id,
                 false -> first_failure
             },
         false -> first_failure
-    }
+    };
+    selected_outcome
 }
 
 machine execute_scheduled_loop(
@@ -353,8 +366,9 @@ machine execute_scheduled_loop(
     outcomes.length
     requires spec_count <= specs.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let selected_outcome: u64 = match position >= count {
         true -> first_failure,
         false -> {
             let job: BatchJob = scheduled[position];
@@ -363,7 +377,8 @@ machine execute_scheduled_loop(
             let next_fail: u64 = update_first_failure(first_failure, outcome);
             execute_scheduled_loop(scheduled, count, specs, spec_count, position + 1u64, next_fail, outcomes)
         }
-    }
+    };
+    selected_outcome
 }
 
 // Execute jobs in their scheduled LPT order with lowest-failing-ID cancellation.
@@ -378,7 +393,8 @@ public machine execute_scheduled_batch(
     requires count <= scheduled.length
     requires count <=
     outcomes.length
-    requires spec_count <= specs.length {
+    requires spec_count <= specs.length
+{
     execute_scheduled_loop(scheduled, count, specs, spec_count, 0u64, 18446744073709551615u64, outcomes)
 }
 
@@ -389,14 +405,16 @@ machine clear_seen_loop(
 ) -> u64
     requires count <= seen.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: u64 = match position >= count {
         true -> count,
         false -> {
             seen[position] = 0u8;
             clear_seen_loop(seen, count, position + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_dense_loop(
@@ -411,8 +429,9 @@ machine scatter_dense_loop(
     requires count <= seen.length
     requires count <= ordered.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: bool8 = match position >= count {
         true -> true,
         false -> {
             let item: BatchOutcome = outcomes[position];
@@ -435,7 +454,8 @@ machine scatter_dense_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(N) dense-ID scatter restoration: when machine IDs are dense 1..=count,
@@ -450,7 +470,8 @@ public machine restore_identity_order_dense(
     requires count <=
     outcomes.length
     requires count <= seen.length
-    requires count <= ordered.length {
+    requires count <= ordered.length
+{
     let _cleared: u64 = clear_seen_loop(seen, count, 0u64);
     scatter_dense_loop(outcomes, count, 0u64, seen, ordered)
 }
@@ -463,14 +484,16 @@ machine sum_activity_loop(
 ) -> u64
     requires count <= ordered.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: u64 = match position >= count {
         true -> accumulator,
         false -> {
             let next_acc: u64 = sat_add(accumulator, ordered[position].activity_count);
             sum_activity_loop(ordered, count, position + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_canceled_loop(
@@ -481,8 +504,9 @@ machine count_canceled_loop(
 ) -> u64
     requires count <= ordered.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: u64 = match position >= count {
         true -> accumulator,
         false -> {
             let is_canceled: u64 = match ordered[position].status == STATUS_CANCELED {
@@ -491,7 +515,8 @@ machine count_canceled_loop(
             };
             count_canceled_loop(ordered, count, position + 1u64, sat_add(accumulator, is_canceled))
         }
-    }
+    };
+    outcome
 }
 
 machine select_verdict_loop(
@@ -504,8 +529,9 @@ machine select_verdict_loop(
 ) -> BatchSummary
     requires count <= ordered.length
     requires position <= count
-    terminates by count - position {
-    match position >= count {
+    terminates by count - position
+{
+    let outcome: BatchSummary = match position >= count {
         true ->
             BatchSummary {
                 status: SUMMARY_OK,
@@ -554,7 +580,8 @@ machine select_verdict_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Merge every completed job's activity first, then scan identity-ordered
@@ -564,7 +591,8 @@ public machine collect_batch_summary(
     ordered: @[BatchOutcome],
     count: u64
 ) -> BatchSummary
-    requires count <= ordered.length {
+    requires count <= ordered.length
+{
     let total_activity: u64 = sum_activity_loop(ordered, count, 0u64, 0u64);
     let canceled_count: u64 = count_canceled_loop(ordered, count, 0u64, 0u64);
     select_verdict_loop(ordered, count, 0u64, total_activity, canceled_count, 0u64)

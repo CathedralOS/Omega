@@ -73,9 +73,11 @@ machine strip_bridges(
     id: u64
 ) -> u64
     requires id < nodes.length
-    terminates by id {
+    terminates by id
+{
     let node: TreeNode = nodes[id];
-    transition is_bridge_op(node.op) && node.left < id {
+    let selected_branch: bool8 = is_bridge_op(node.op) && node.left < id;
+    transition selected_branch {
         true -> strip_bridges(nodes, node.left),
         _ -> id
     }
@@ -88,14 +90,15 @@ public machine matches_lane(
     lane: u64,
     displacement: u32
 ) -> bool8 {
-    transition first >= nodes.length || lane >= nodes.length {
+    let outcome: bool8 = match first >= nodes.length || lane >= nodes.length {
         true -> false,
         _ -> {
             mutable stack: [MatchFrame; 24];
             stack[0u64] = MatchFrame { first: first, lane: lane, state: MATCH_ENTER };
             match_stack(nodes, displacement, @mutable stack[..], 1u64, false, false, 4096u64)
         }
-    }
+    };
+    outcome
 }
 
 machine match_stack(
@@ -107,8 +110,9 @@ machine match_stack(
     last_result: bool8,
     steps: u64
 ) -> bool8
-    terminates by steps {
-    transition {
+    terminates by steps
+{
+    let outcome: bool8 = match {
         returning && size == 0u64 -> last_result,
         steps == 0u64 || size == 0u64 || size > stack.length -> false,
         returning -> {
@@ -116,14 +120,14 @@ machine match_stack(
             let frame: MatchFrame = stack[at];
             let field_value: u64 = frame.first;
             let left_bound: u64 = frame.lane;
-            transition field_value < nodes.length && left_bound < nodes.length {
+            match field_value < nodes.length && left_bound < nodes.length {
                 false -> false,
                 true -> {
                     let left_value: TreeNode = nodes[field_value];
                     let second: TreeNode = nodes[left_bound];
-                    transition {
+                    match {
                         frame.state == MATCH_WAIT_DIRECT_LEFT -> {
-                            transition {
+                            match {
                                 last_result && size < stack.length -> {
                                     stack[at].state = MATCH_WAIT_DIRECT_RIGHT;
                                     stack[size] = MatchFrame {
@@ -146,7 +150,7 @@ machine match_stack(
                             }
                         },
                         frame.state == MATCH_WAIT_DIRECT_RIGHT -> {
-                            transition {
+                            match {
                                 last_result -> match_stack(nodes, displacement, stack, at, true, true, steps - 1u64),
                                 commutative(left_value.op) && size < stack.length -> {
                                     stack[at].state = MATCH_WAIT_SWAP_LEFT;
@@ -161,7 +165,7 @@ machine match_stack(
                             }
                         },
                         frame.state == MATCH_WAIT_SWAP_LEFT -> {
-                            transition last_result && size < stack.length {
+                            match last_result && size < stack.length {
                                 true -> {
                                     stack[at].state = MATCH_WAIT_SWAP_RIGHT;
                                     stack[size] = MatchFrame {
@@ -184,17 +188,17 @@ machine match_stack(
             let frame: MatchFrame = stack[at];
             let flag: u64 = frame.first;
             let level: u64 = frame.lane;
-            transition flag < nodes.length && level < nodes.length {
+            match flag < nodes.length && level < nodes.length {
                 false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                 true -> {
                     let a_id: u64 = strip_bridges(nodes, flag);
                     let b_id: u64 = strip_bridges(nodes, level);
-                    transition a_id < nodes.length && b_id < nodes.length {
+                    match a_id < nodes.length && b_id < nodes.length {
                         false -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                         true -> {
                             let first_value: TreeNode = nodes[a_id];
                             let right_value: TreeNode = nodes[b_id];
-                            transition {
+                            match {
                                 first_value.op != right_value.op -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                                 first_value.op == LOAD -> {
                                     let load_ok: bool8 = first_value.base == right_value.base && first_value.place == right_value.place && first_value.origin == right_value.origin
@@ -217,7 +221,8 @@ machine match_stack(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Store [copy] {
@@ -263,23 +268,23 @@ public machine pack_window(
     used: @mutable [bool8],
     packed: @mutable [PackedRow]
 ) -> u64 {
-    transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 18446744073709551599u64 || nodes.length != facts.length
+    let outcome: u64 = match !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 18446744073709551599u64 || nodes.length != facts.length
             || nodes.length != used.length || stores.length == 0u64 {
         true -> 0u64,
         _ -> {
             let first: Store = stores[0u64];
             let width: u32 = first.width;
-            transition {
+            match {
                 width != 1u32 && width != 2u32 && width != 4u32 && width != 8u32 -> 0u64,
                 stores.length > 16u64 || stores.length != (16u32 / width) as u64 || !encodable_offset(first.offset) -> 0u64,
                 _ -> {
                     clear_used(used, 0u64);
                     let plan: u64 = check_lanes(nodes, facts, stores, first, used, packed, 0u64, 0u64);
                     let closed: bool8 = all_used(used, 0u64);
-                    transition plan == 0u64 || plan >= packed.length || !closed {
+                    match plan == 0u64 || plan >= packed.length || !closed {
                         true -> 0u64,
                         _ -> {
-                            transition plan + 1u64 >= nodes.length + stores.length {
+                            match plan + 1u64 >= nodes.length + stores.length {
                                 true -> 0u64,
                                 _ -> {
                                     packed[plan] = PackedRow {
@@ -301,7 +306,8 @@ public machine pack_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_used(
@@ -309,14 +315,15 @@ machine clear_used(
     index: u64
 )
     requires index <= used.length
-    terminates by used.length - index {
-    transition index < used.length {
+    terminates by used.length - index
+{
+    match index < used.length {
         true -> {
             used[index] = false;
             clear_used(used, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine all_used(
@@ -324,8 +331,9 @@ machine all_used(
     index: u64
 ) -> bool8
     requires index <= used.length
-    terminates by used.length - index {
-    transition index >= used.length {
+    terminates by used.length - index
+{
+    let outcome: bool8 = match index >= used.length {
         true -> true,
         _ -> {
             match used[index] {
@@ -333,7 +341,8 @@ machine all_used(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_lanes(
@@ -347,8 +356,9 @@ machine check_lanes(
     count: u64
 ) -> u64
     requires lane <= stores.length
-    terminates by stores.length - lane {
-    transition {
+    terminates by stores.length - lane
+{
+    let outcome: u64 = match {
         lane >= stores.length -> count,
         lane >= 16u64 || first.width > 8u32 -> 0u64,
         _ -> {
@@ -359,20 +369,20 @@ machine check_lanes(
                 true -> true,
                 _ -> matches_lane(nodes, first.root, row.root, displacement)
             };
-            transition !row.effects_preserved || !row.memory_contract || !row.stable_base || row.base != first.base || row.place != first.place
-                    || row.origin != first.origin || row.width != first.width || (row.offset as u64) != (first.offset as u64) + (displacement as u64)
-                    || !binary || !same {
+            match !row.effects_preserved || !row.memory_contract || !row.stable_base || row.base != first.base || row.place != first.place || row.origin != first.origin
+                    || row.width != first.width || (row.offset as u64) != (first.offset as u64) + (displacement as u64) || !binary || !same {
                 true -> 0u64,
                 _ -> {
                     let next: u64 = trace(nodes, facts, first, used, packed, row.root, lane == 0u64, count, 9u64);
-                    transition next == 18446744073709551615u64 {
+                    match next == 18446744073709551615u64 {
                         true -> 0u64,
                         _ -> check_lanes(nodes, facts, stores, first, used, packed, lane + 1u64, next)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_root(
@@ -381,17 +391,19 @@ machine binary_root(
     width: u32,
     depth: u64
 ) -> bool8
-    terminates by id {
-    transition depth >= 9u64 || id >= nodes.length {
+    terminates by id
+{
+    let outcome: bool8 = match depth >= 9u64 || id >= nodes.length {
         true -> false,
         _ -> {
             let node: TreeNode = nodes[id];
-            transition {
+            match {
                 bridge_matches_width(node.op, width) && node.left < id -> binary_root(nodes, node.left, width, depth + 1u64),
                 _ -> is_binary_op(node.op)
             }
         }
-    }
+    };
+    outcome
 }
 
 data TraceFrame [copy] {
@@ -428,36 +440,37 @@ machine trace_stack(
     count: u64,
     steps: u64
 ) -> u64
-    terminates by steps {
+    terminates by steps
+{
     let invalid: u64 = 18446744073709551615u64;
-    transition {
+    let outcome: u64 = match {
         size == 0u64 -> count,
         steps == 0u64 || size > stack.length -> invalid,
         _ -> {
             let at: u64 = size - 1u64;
             let frame: TraceFrame = stack[at];
             let id: u64 = frame.id;
-            transition frame.fuel == 0u64 || id >= nodes.length || id >= facts.length || id >= used.length {
+            match frame.fuel == 0u64 || id >= nodes.length || id >= facts.length || id >= used.length {
                 true -> invalid,
                 _ -> {
                     let node: TreeNode = nodes[id];
                     let row: NodeFacts = facts[id];
                     let bridge: bool8 = is_bridge_op(node.op);
-                    transition {
+                    match {
                         frame.expanded -> {
                             let next: u64 = emit_row(node, store, packed, id, emit, count);
-                            transition next == invalid {
+                            match next == invalid {
                                 true -> invalid,
                                 _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next, steps - 1u64)
                             }
                         },
                         used[id] || row.occurrences != 2u64 || !row.effects_preserved -> invalid,
                         node.op == LOAD -> {
-                            transition safe_load(node, row, store, emit) {
+                            match safe_load(node, row, store, emit) {
                                 true -> {
                                     used[id] = true;
                                     let next: u64 = emit_row(node, store, packed, id, emit, count);
-                                    transition next == invalid {
+                                    match next == invalid {
                                         true -> invalid,
                                         _ -> trace_stack(nodes, facts, store, used, packed, stack, at, emit, next, steps - 1u64)
                                     }
@@ -474,7 +487,7 @@ machine trace_stack(
                             let left_at: u64 = size +% 1u64;
                             used[id] = true;
                             stack[at].expanded = true;
-                            transition {
+                            match {
                                 left_at >= stack.length || size >= stack.length -> invalid,
                                 bridge -> {
                                     stack[size] = left;
@@ -491,7 +504,8 @@ machine trace_stack(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_row(
@@ -503,10 +517,10 @@ machine emit_row(
     count: u64
 ) -> u64 {
     let invalid: u64 = 18446744073709551615u64;
-    transition {
+    let outcome: u64 = match {
         !emit -> count,
         is_bridge_op(node.op) -> {
-            transition count > 0u64 && count <= packed.length {
+            match count > 0u64 && count <= packed.length {
                 true -> {
                     packed[count - 1u64].result = id;
                     count
@@ -529,7 +543,8 @@ machine emit_row(
             };
             count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine safe_load(

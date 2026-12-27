@@ -31,6 +31,6 @@ machine main() -> u8 terminates? {
     let invalid: |signature|::SigCheckRes = |signature|::check_signature(
         @mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch,
         @mutable context, @mutable inferred, @declarations[1..2], @mutable steps);
-    match valid.err == |levels|::ERR_OK && dependencies == 3u64 && invalid.failed_decl == 0 &&
+    transition valid.err == |levels|::ERR_OK && dependencies == 3u64 && invalid.failed_decl == 0 &&
         invalid.err == |levels|::ERR_UNKNOWN_DECLARATION { true -> 42, _ -> 7 }
 }

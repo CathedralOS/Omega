@@ -27,7 +27,7 @@ public machine prepare(
 )
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<Frame>(0u64) {
+    match |dyn|::allocate::<Frame>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             let at: u64 = root.arena_index as u64;
             let span: |rel|::SyntaxSpan = match at > 0 && at <= page.count && at <= page.spans.length {
@@ -55,7 +55,7 @@ public machine prepare(
             |dyn|::release::<Frame>(move frames);
             publish_result(page, root, error, current, value, prepared);
         }
-    }
+    };
 }
 
 machine publish_result(
@@ -121,7 +121,7 @@ machine evaluate_dynamic(
     reaches |vm|::OsPageMemory
     terminates by fuel
 {
-    transition {
+    let outcome: u8 = match {
         value.valid != 0 && $depth == 0 -> |prep|::PREP_REFUSAL_NONE,
         fuel == 0 -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
         _ -> {
@@ -129,12 +129,13 @@ machine evaluate_dynamic(
                 true -> enter_dynamic(page, typed, generation, frames, depth, current, value),
                 false -> resume_slice(explicit_cast, |dyn|::as_mut_slice::<Frame>(frames), depth, current, value)
             };
-            transition error == |prep|::PREP_REFUSAL_NONE {
+            match error == |prep|::PREP_REFUSAL_NONE {
                 true -> evaluate_dynamic(page, typed, generation, explicit_cast, frames, depth, current, value, fuel - 1),
                 false -> error
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enter_dynamic(
@@ -151,7 +152,7 @@ machine enter_dynamic(
     let current: |rel|::PageHandle = $current_ref;
     let index: u64 = current.arena_index as u64;
     let depth: u64 = $depth_ref;
-    transition {
+    let outcome: u8 = match {
         generation == 0 || current.generation != generation || index == 0 || index > page.count || index > page.nodes.length || index > typed.expr_types.length ->
             |prep|::PREP_REFUSAL_INVALID_HANDLE,
         |types|::expr_types_get(typed, index - 1) != |types|::TYPE_UNTYPED_INT -> |prep|::PREP_REFUSAL_NON_CONST_EXPR,
@@ -201,7 +202,8 @@ machine enter_dynamic(
                     },
                 _ -> |prep|::PREP_REFUSAL_NON_CONST_EXPR
             }
-    }
+    };
+    outcome
 }
 
 machine resume_slice(
@@ -212,11 +214,11 @@ machine resume_slice(
     value_ref: @mutable |bn|::BigRational
 ) -> u8 {
     let depth: u64 = $depth_ref;
-    transition depth > 0 && depth <= frames.length {
+    let outcome: u8 = match depth > 0 && depth <= frames.length {
         false -> |prep|::PREP_REFUSAL_INVALID_HANDLE,
         true -> {
             let frame: Frame = frames[depth - 1];
-            transition frame.left.valid == 0 {
+            match frame.left.valid == 0 {
                 true -> {
                     frames[depth - 1].left = $value_ref;
                     $current_ref = frame.right;
@@ -246,5 +248,6 @@ machine resume_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

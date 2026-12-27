@@ -203,7 +203,7 @@ public machine place_aliasing_facts_empty(
 public machine instruction_may_mutate_existing_memory(
     kind: PaInstKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         PaInstKind::PureScalar -> false,
         PaInstKind::PackedUnary -> false,
         PaInstKind::PackedBinary -> false,
@@ -228,7 +228,7 @@ public machine instruction_may_mutate_existing_memory(
 machine is_aliasing_mult(
     mask: PaMultiplicity
 ) -> bool8 {
-    match mask {
+    transition mask {
         PaMultiplicity::Unrestricted -> true,
         PaMultiplicity::Affine -> true,
         PaMultiplicity::Linear -> false
@@ -243,15 +243,16 @@ machine heapsort_u32_prefix(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [u32],
@@ -259,9 +260,10 @@ machine heapsort_u32_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -276,7 +278,7 @@ machine heapsort_u32_prefix(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
                     true -> {
                         let saved: u32 = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -286,7 +288,7 @@ machine heapsort_u32_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -295,7 +297,8 @@ machine heapsort_u32_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -308,8 +311,9 @@ machine heapsort_u32_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -319,7 +323,7 @@ machine heapsort_u32_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -333,12 +337,13 @@ machine dedup_u32_loop(
     requires r_idx <= byte_length
     requires w_idx <= r_idx
     ensures result <= byte_length
-    terminates by byte_length - r_idx {
-    transition r_idx < byte_length {
+    terminates by byte_length - r_idx
+{
+    let outcome: u64 = match r_idx < byte_length {
         false -> w_idx,
         true -> {
             let value: u32 = array[r_idx];
-            transition w_idx > 0u64 {
+            match w_idx > 0u64 {
                 true ->
                     match array[w_idx - 1u64] == value {
                         true -> dedup_u32_loop(array, byte_length, r_idx + 1u64, w_idx),
@@ -353,7 +358,8 @@ machine dedup_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_u32(
@@ -366,16 +372,17 @@ machine bsearch_u32(
     requires byte_length <= array.length
     requires low <= byte_length
     requires remaining <= byte_length - low
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true -> {
             let half: u64 = remaining / 2u64;
-            transition half < remaining && half <= byte_length - low {
+            match half < remaining && half <= byte_length - low {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
-                    transition mid < byte_length {
+                    match mid < byte_length {
                         false -> false,
                         true -> {
                             let value: u32 = array[mid];
@@ -392,7 +399,8 @@ machine bsearch_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_u32_loop(
@@ -405,12 +413,13 @@ machine lower_bound_u32_loop(
     requires byte_length <= sorted.length
     requires low_index <= byte_length && remaining_span <= byte_length - low_index
     ensures result <= byte_length
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= byte_length - low_index {
+            match half_span < remaining_span && half_span <= byte_length - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
@@ -421,7 +430,8 @@ machine lower_bound_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_sole_u32(
@@ -429,22 +439,24 @@ machine has_sole_u32(
     byte_length: u64,
     target: u32
 ) -> bool8
-    requires byte_length <= sorted.length {
+    requires byte_length <= sorted.length
+{
     let position: u64 = lower_bound_u32_loop(sorted, byte_length, target, 0u64, byte_length);
-    transition position < byte_length {
+    let outcome: bool8 = match position < byte_length {
         false -> false,
         true ->
             match sorted[position] == target {
                 false -> false,
                 true -> {
                     let next_pos: u64 = position + 1u64;
-                    transition next_pos < byte_length {
+                    match next_pos < byte_length {
                         false -> true,
                         true -> sorted[next_pos] != target
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Sort/dedup for `OpPlacePair`.
@@ -466,15 +478,16 @@ machine heapsort_op_place_prefix(
     values: @mutable [OpPlacePair],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [OpPlacePair],
@@ -482,9 +495,10 @@ machine heapsort_op_place_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -499,10 +513,7 @@ machine heapsort_op_place_prefix(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && op_place_lt(
-                        heap[root_index],
-                        heap[largest_child]
-                    ) {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && op_place_lt(heap[root_index], heap[largest_child]) {
                     true -> {
                         let saved: OpPlacePair = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -512,7 +523,7 @@ machine heapsort_op_place_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -521,7 +532,8 @@ machine heapsort_op_place_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -534,8 +546,9 @@ machine heapsort_op_place_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -545,7 +558,7 @@ machine heapsort_op_place_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -559,12 +572,13 @@ machine dedup_op_place_loop(
     requires r_idx <= byte_length
     requires w_idx <= r_idx
     ensures result <= byte_length
-    terminates by byte_length - r_idx {
-    transition r_idx < byte_length {
+    terminates by byte_length - r_idx
+{
+    let outcome: u64 = match r_idx < byte_length {
         false -> w_idx,
         true -> {
             let value: OpPlacePair = array[r_idx];
-            transition w_idx > 0u64 {
+            match w_idx > 0u64 {
                 true ->
                     match op_place_eq(array[w_idx - 1u64], value) {
                         true -> dedup_op_place_loop(array, byte_length, r_idx + 1u64, w_idx),
@@ -579,7 +593,8 @@ machine dedup_op_place_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_op_place(
@@ -592,16 +607,17 @@ machine bsearch_op_place(
     requires byte_length <= array.length
     requires low <= byte_length
     requires remaining <= byte_length - low
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> false,
         true -> {
             let half: u64 = remaining / 2u64;
-            transition half < remaining && half <= byte_length - low {
+            match half < remaining && half <= byte_length - low {
                 false -> false,
                 true -> {
                     let mid: u64 = low + half;
-                    transition mid < byte_length {
+                    match mid < byte_length {
                         false -> false,
                         true -> {
                             let value: OpPlacePair = array[mid];
@@ -618,7 +634,8 @@ machine bsearch_op_place(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort/bsearch for `DeferredLocalAlias` by `dest_place`.
@@ -626,15 +643,16 @@ machine heapsort_deferred_prefix(
     values: @mutable [DeferredLocalAlias],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [DeferredLocalAlias],
@@ -642,9 +660,10 @@ machine heapsort_deferred_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -659,7 +678,7 @@ machine heapsort_deferred_prefix(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].dest_place < heap[largest_child].dest_place {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].dest_place < heap[largest_child].dest_place {
                     true -> {
                         let saved: DeferredLocalAlias = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -669,7 +688,7 @@ machine heapsort_deferred_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -678,7 +697,8 @@ machine heapsort_deferred_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -691,8 +711,9 @@ machine heapsort_deferred_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -702,7 +723,7 @@ machine heapsort_deferred_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -721,8 +742,9 @@ machine bsearch_deferred(
     requires byte_length <= array.length
     requires low <= byte_length
     requires remaining <= byte_length - low
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: DeferredLookup = match remaining > 0u64 {
         false -> DeferredLookup {
                 found: false,
                 entry: DeferredLocalAlias {
@@ -734,7 +756,7 @@ machine bsearch_deferred(
             },
         true -> {
             let half: u64 = remaining / 2u64;
-            transition half < remaining && half <= byte_length - low {
+            match half < remaining && half <= byte_length - low {
                 false -> DeferredLookup {
                         found: false,
                         entry: DeferredLocalAlias {
@@ -746,7 +768,7 @@ machine bsearch_deferred(
                     },
                 true -> {
                     let mid: u64 = low + half;
-                    transition mid < byte_length {
+                    match mid < byte_length {
                         false ->
                             DeferredLookup {
                                 found: false,
@@ -772,7 +794,8 @@ machine bsearch_deferred(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort/dedup/bsearch for `PointerBackedEntry` by `place_id`.
@@ -780,15 +803,16 @@ machine heapsort_pointer_backed_prefix(
     values: @mutable [PointerBackedEntry],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [PointerBackedEntry],
@@ -796,9 +820,10 @@ machine heapsort_pointer_backed_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -813,7 +838,7 @@ machine heapsort_pointer_backed_prefix(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].place_id < heap[largest_child].place_id {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index].place_id < heap[largest_child].place_id {
                     true -> {
                         let saved: PointerBackedEntry = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -823,7 +848,7 @@ machine heapsort_pointer_backed_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -832,7 +857,8 @@ machine heapsort_pointer_backed_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -845,8 +871,9 @@ machine heapsort_pointer_backed_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -856,7 +883,7 @@ machine heapsort_pointer_backed_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -875,22 +902,23 @@ machine bsearch_pb(
     requires byte_length <= array.length
     requires low <= byte_length
     requires remaining <= byte_length - low
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: PbLookup = match remaining > 0u64 {
         false -> PbLookup {
                 found: false,
                 entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
             },
         true -> {
             let half: u64 = remaining / 2u64;
-            transition half < remaining && half <= byte_length - low {
+            match half < remaining && half <= byte_length - low {
                 false -> PbLookup {
                         found: false,
                         entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
                     },
                 true -> {
                     let mid: u64 = low + half;
-                    transition mid < byte_length {
+                    match mid < byte_length {
                         false -> PbLookup {
                                 found: false,
                                 entry: PointerBackedEntry { place_id: 0u32, byte_size: 0u32, alignment: 0u16 }
@@ -910,7 +938,8 @@ machine bsearch_pb(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort/dedup for `PlaceMentionEntry` by `(place_id, block_index, inst_index)`.
@@ -933,15 +962,16 @@ machine heapsort_mentions_prefix(
     values: @mutable [|pa|::PlaceMentionEntry],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [|pa|::PlaceMentionEntry],
@@ -949,9 +979,10 @@ machine heapsort_mentions_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -966,7 +997,7 @@ machine heapsort_mentions_prefix(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && mention_lt(heap[root_index], heap[largest_child]) {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && mention_lt(heap[root_index], heap[largest_child]) {
                     true -> {
                         let saved: |pa|::PlaceMentionEntry = heap[root_index];
                         heap[root_index] = heap[largest_child];
@@ -976,7 +1007,7 @@ machine heapsort_mentions_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -985,7 +1016,8 @@ machine heapsort_mentions_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -998,8 +1030,9 @@ machine heapsort_mentions_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -1009,7 +1042,7 @@ machine heapsort_mentions_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -1023,12 +1056,13 @@ machine dedup_mentions_loop(
     requires r_idx <= byte_length
     requires w_idx <= r_idx
     ensures result <= byte_length
-    terminates by byte_length - r_idx {
-    transition r_idx < byte_length {
+    terminates by byte_length - r_idx
+{
+    let outcome: u64 = match r_idx < byte_length {
         false -> w_idx,
         true -> {
             let value: |pa|::PlaceMentionEntry = array[r_idx];
-            transition w_idx > 0u64 {
+            match w_idx > 0u64 {
                 true ->
                     match mention_eq(array[w_idx - 1u64], value) {
                         true -> dedup_mentions_loop(array, byte_length, r_idx + 1u64, w_idx),
@@ -1043,7 +1077,8 @@ machine dedup_mentions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1068,14 +1103,15 @@ machine zero_u32_prefix(
 )
     requires byte_length <= array.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             array[index] = 0u32;
             zero_u32_prefix(array, byte_length, index + 1u64)
         }
-    }
+    };
 }
 
 machine push_mutated(
@@ -1084,7 +1120,7 @@ machine push_mutated(
     place_id: u32
 ) -> bool8 {
     let index: u64 = hdr.mutated_len;
-    transition index < mutated.length {
+    let outcome: bool8 = match index < mutated.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1094,7 +1130,8 @@ machine push_mutated(
             hdr.mutated_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_other_mutated(
@@ -1104,7 +1141,7 @@ machine push_other_mutated(
     place_id: u32
 ) -> bool8 {
     let index: u64 = sc.other_mutated_len;
-    transition index < other_mutated.length {
+    let outcome: bool8 = match index < other_mutated.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1114,7 +1151,8 @@ machine push_other_mutated(
             sc.other_mutated_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_both_mutated(
@@ -1135,7 +1173,7 @@ machine push_needs_home(
     place_id: u32
 ) -> bool8 {
     let index: u64 = hdr.needs_memory_home_len;
-    transition index < needs_memory_home.length {
+    let outcome: bool8 = match index < needs_memory_home.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1145,7 +1183,8 @@ machine push_needs_home(
             hdr.needs_memory_home_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_stored(
@@ -1155,7 +1194,7 @@ machine push_stored(
     place_id: u32
 ) -> bool8 {
     let index: u64 = sc.stored_len;
-    transition index < stored_places.length {
+    let outcome: bool8 = match index < stored_places.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1165,7 +1204,8 @@ machine push_stored(
             sc.stored_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_pb(
@@ -1177,7 +1217,7 @@ machine push_pb(
     alignment: u16
 ) -> bool8 {
     let index: u64 = sc.pb_len;
-    transition index < pointer_backed.length {
+    let outcome: bool8 = match index < pointer_backed.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1191,7 +1231,8 @@ machine push_pb(
             sc.pb_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_mention(
@@ -1202,7 +1243,7 @@ machine push_mention(
     inst_idx: u32
 ) -> bool8 {
     let index: u64 = hdr.mention_len;
-    transition index < mention_entries.length {
+    let outcome: bool8 = match index < mention_entries.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -1216,7 +1257,8 @@ machine push_mention(
             hdr.mention_len = index + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1233,8 +1275,9 @@ machine scan_func_params_loop(
     pointer_backed: @mutable [PointerBackedEntry]
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> true,
         true -> {
             let parameter: PaFuncParam = params[index];
@@ -1258,7 +1301,8 @@ machine scan_func_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_u32_slice_both_mutated(
@@ -1271,14 +1315,16 @@ machine scan_u32_slice_both_mutated(
     other_mutated: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= places.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             _ = push_both_mutated(hdr, mutated, sc, other_mutated, places[start]);
             scan_u32_slice_both_mutated(places, start + 1u64, end, hdr, mutated, sc, other_mutated)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_u32_slice_needs_home(
@@ -1289,14 +1335,16 @@ machine scan_u32_slice_needs_home(
     needs_memory_home: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= places.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             _ = push_needs_home(hdr, needs_memory_home, places[start]);
             scan_u32_slice_needs_home(places, start + 1u64, end, hdr, needs_memory_home)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_call_args_loop(
@@ -1311,8 +1359,9 @@ machine scan_call_args_loop(
     other_mutated: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= args.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             let left: PaCallArg = args[start];
@@ -1341,7 +1390,8 @@ machine scan_call_args_loop(
             };
             scan_call_args_loop(args, start + 1u64, end, allow_owned_readonly, hdr, mutated, needs_memory_home, sc, other_mutated)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_record_args_loop(
@@ -1353,8 +1403,9 @@ machine scan_record_args_loop(
     needs_memory_home: @mutable [u32]
 ) -> bool8
     requires start <= end && end <= args.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             let left: PaCallArg = args[start];
@@ -1370,7 +1421,8 @@ machine scan_record_args_loop(
             };
             scan_record_args_loop(args, start + 1u64, end, all_need_home, hdr, needs_memory_home)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_result_if_restricted(
@@ -1380,10 +1432,11 @@ machine mark_result_if_restricted(
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
 ) -> bool8 {
-    match row.has_result_place && (row.result_has_claims || row.result_has_quals || !is_aliasing_mult(row.result_multiplicity)) {
+    let outcome: bool8 = match row.has_result_place && (row.result_has_claims || row.result_has_quals || !is_aliasing_mult(row.result_multiplicity)) {
         true -> push_both_mutated(hdr, mutated, sc, other_mutated, row.result_place_id),
         false -> true
-    }
+    };
+    outcome
 }
 
 machine scan_block_insts_step3(
@@ -1400,8 +1453,9 @@ machine scan_block_insts_step3(
     pointer_backed: @mutable [PointerBackedEntry]
 ) -> bool8
     requires start <= end && end <= insts.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             let row: PaInstruction = insts[start];
@@ -1684,7 +1738,8 @@ machine scan_block_insts_step3(
                     scan_block_insts_step3(insts, args, start + 1u64, end, hdr, mutated, needs_memory_home, sc, other_mutated, stored_places, pointer_backed)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_blocks_step2_3(
@@ -1707,8 +1762,9 @@ machine scan_blocks_step2_3(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         true -> {
             let block: PaBlock = blocks[index];
@@ -1788,7 +1844,8 @@ machine scan_blocks_step2_3(
                 pointer_backed
             )
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1800,18 +1857,18 @@ machine bump_pred_count(
     pred_counts: @mutable [u32],
     target_block: u32
 ) -> bool8 {
-    match target_block == |pa|::NONE_BLOCK {
+    let outcome: bool8 = match target_block == |pa|::NONE_BLOCK {
         true -> true,
         false -> {
             let position: u64 = target_block as u64;
-            transition position < pred_counts.length {
+            match position < pred_counts.length {
                 false -> {
                     hdr.overflowed = true;
                     false
                 },
                 true -> {
                     let current: u32 = pred_counts[position];
-                    transition current < 4294967295u32 {
+                    match current < 4294967295u32 {
                         true -> {
                             pred_counts[position] = current + 1u32;
                             true
@@ -1821,7 +1878,8 @@ machine bump_pred_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compute_pred_counts_loop(
@@ -1833,8 +1891,9 @@ machine compute_pred_counts_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         true -> {
             let block: PaBlock = blocks[index];
@@ -1859,7 +1918,8 @@ machine compute_pred_counts_loop(
             };
             compute_pred_counts_loop(blocks, index + 1u64, hdr, pred_counts)
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -1869,7 +1929,7 @@ machine compute_pred_counts_loop(
 machine inst_kind_has_place_mentions(
     kind: PaInstKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         PaInstKind::PureScalar -> false,
         PaInstKind::PackedUnary -> true,
         PaInstKind::PackedBinary -> true,
@@ -1896,7 +1956,7 @@ machine inst_mentions_place_exact(
     args: @[PaCallArg],
     target: u32
 ) -> bool8 {
-    match inst_kind_has_place_mentions(row.kind) {
+    let outcome: bool8 = match inst_kind_has_place_mentions(row.kind) {
         false -> false,
         true -> {
             let direct_hit: bool8 = (row.has_result_place && row.result_place_id == target) || (row.has_src_0 && row.src_place_0 == target) || (row.has_src_1
@@ -1910,7 +1970,8 @@ machine inst_mentions_place_exact(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine args_mention_place_loop(
@@ -1920,15 +1981,17 @@ machine args_mention_place_loop(
     target: u32
 ) -> bool8
     requires start <= end && end <= args.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> false,
         true ->
             match args[start].place_id == target {
                 true -> true,
                 false -> args_mention_place_loop(args, start + 1u64, end, target)
             }
-    }
+    };
+    outcome
 }
 
 data Step5WalkStep [copy] {
@@ -1957,8 +2020,9 @@ machine step5_scan_insts_range(
     requires start <= end && end <= insts.length
     requires mutated_len <= mutated.length
     requires pb_len <= pointer_backed.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: Step5WalkStep = match start < end {
         false -> Step5WalkStep {
                 stopped: false,
                 found_full_overwrite: false,
@@ -2028,7 +2092,8 @@ machine step5_scan_insts_range(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step5_stop_step(
@@ -2054,9 +2119,10 @@ machine step5_try_enter_plain_jump(
     requires cur_block <
     blocks.length
     requires next_pos <
-    blocks.length && next_pos < pred_counts.length && next_pos < visited_stamp.length && cur_block < visited_stamp.length {
+    blocks.length && next_pos < pred_counts.length && next_pos < visited_stamp.length && cur_block < visited_stamp.length
+{
     let next_blk: PaBlock = blocks[next_pos];
-    match pred_counts[next_pos] != 1u32 || next_blk.is_entry_block || next_blk.param_len > 0u64 {
+    let outcome: bool8 = match pred_counts[next_pos] != 1u32 || next_blk.is_entry_block || next_blk.param_len > 0u64 {
         true -> false,
         false -> {
             match !crossed_jump {
@@ -2079,7 +2145,8 @@ machine step5_try_enter_plain_jump(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step5_walk_blocks(
@@ -2107,12 +2174,13 @@ machine step5_walk_blocks(
     blocks.length
     requires mutated_len <= mutated.length
     requires pb_len <= pointer_backed.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: Step5WalkStep = match remaining > 0u64 {
         false -> step5_stop_step(),
         true -> {
             let block: PaBlock = blocks[cur_block];
-            transition block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start && start_offset <= block.inst_len {
+            match block.inst_start <= insts.length && block.inst_len <= insts.length - block.inst_start && start_offset <= block.inst_len {
                 false -> step5_stop_step(),
                 true -> {
                     let step_res: Step5WalkStep = step5_scan_insts_range(
@@ -2131,7 +2199,7 @@ machine step5_walk_blocks(
                         pb_len
                     );
                     let next_pos: u64 = block.plain_jump_target as u64;
-                    transition !step_res.stopped && block.plain_jump_target != |pa|::NONE_BLOCK && next_pos < blocks.length && next_pos < pred_counts.length
+                    match !step_res.stopped && block.plain_jump_target != |pa|::NONE_BLOCK && next_pos < blocks.length && next_pos < pred_counts.length
                             && next_pos < visited_stamp.length && cur_block < visited_stamp.length {
                         false -> step_res,
                         true ->
@@ -2164,7 +2232,8 @@ machine step5_walk_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step5_record_walk_outcome(
@@ -2210,7 +2279,7 @@ machine step5_record_walk_outcome(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine step5_process_local_inst(
@@ -2233,8 +2302,10 @@ machine step5_process_local_inst(
     visited_stamp: @mutable [u32]
 ) -> bool8
     requires block_idx <
-    blocks.length {
-    match sc.stored_len <= stored_places.length && sc.other_mutated_len <= other_mutated.length && hdr.mutated_len <= mutated.length && sc.pb_len <= pointer_backed.length {
+    blocks.length
+{
+    let outcome: bool8 = match sc.stored_len <= stored_places.length && sc.other_mutated_len <= other_mutated.length && hdr.mutated_len <= mutated.length
+            && sc.pb_len <= pointer_backed.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -2273,7 +2344,8 @@ machine step5_process_local_inst(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step5_block_insts_loop(
@@ -2300,8 +2372,9 @@ machine step5_block_insts_loop(
     blocks.length
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx {
-    transition local_idx < inst_len {
+    terminates by inst_len - local_idx
+{
+    let outcome: bool8 = match local_idx < inst_len {
         false -> true,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
@@ -2332,7 +2405,7 @@ machine step5_block_insts_loop(
                         visited_stamp
                     )
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true ->
                     step5_block_insts_loop(
@@ -2357,7 +2430,8 @@ machine step5_block_insts_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step5_blocks_loop(
@@ -2380,8 +2454,9 @@ machine step5_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx {
-    transition block_idx < blocks.length {
+    blocks.length - block_idx
+{
+    let outcome: bool8 = match block_idx < blocks.length {
         false -> true,
         true -> {
             let block: PaBlock = blocks[block_idx];
@@ -2428,7 +2503,8 @@ machine step5_blocks_loop(
                 visited_stamp
             )
         }
-    }
+    };
+    outcome
 }
 
 machine add_deferred_homes_loop(
@@ -2440,8 +2516,9 @@ machine add_deferred_homes_loop(
 ) -> bool8
     requires count <= deferred_locals.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let error: DeferredLocalAlias = deferred_locals[index];
@@ -2449,7 +2526,8 @@ machine add_deferred_homes_loop(
             _ = push_needs_home(hdr, needs_memory_home, error.dest_place);
             add_deferred_homes_loop(deferred_locals, count, index + 1u64, hdr, needs_memory_home)
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -2466,14 +2544,16 @@ machine push_arg_mentions_loop(
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires start <= end && end <= args.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             _ = push_mention(hdr, mention_entries, args[start].place_id, block_u32, inst_u32);
             push_arg_mentions_loop(args, start + 1u64, end, block_u32, inst_u32, hdr, mention_entries)
         }
-    }
+    };
+    outcome
 }
 
 machine build_mentions_insts_loop(
@@ -2488,11 +2568,12 @@ machine build_mentions_insts_loop(
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx {
-    transition local_idx < inst_len {
+    terminates by inst_len - local_idx
+{
+    let outcome: bool8 = match local_idx < inst_len {
         false -> true,
         true -> {
-            transition local_idx <= 4294967295u64 {
+            match local_idx <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let row: PaInstruction = insts[inst_start + local_idx];
@@ -2536,7 +2617,8 @@ machine build_mentions_insts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_term_mentions_loop(
@@ -2548,14 +2630,16 @@ machine push_term_mentions_loop(
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
 ) -> bool8
     requires start <= end && end <= term_places.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             _ = push_mention(hdr, mention_entries, term_places[start], block_u32, |pa|::TERMINATOR_MENTION_SITE);
             push_term_mentions_loop(term_places, start + 1u64, end, block_u32, hdr, mention_entries)
         }
-    }
+    };
+    outcome
 }
 
 machine build_mentions_blocks_loop(
@@ -2570,11 +2654,12 @@ machine build_mentions_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx {
-    transition block_idx < blocks.length {
+    blocks.length - block_idx
+{
+    let outcome: bool8 = match block_idx < blocks.length {
         false -> true,
         true -> {
-            transition block_idx <= 4294967295u64 {
+            match block_idx <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let block: PaBlock = blocks[block_idx];
@@ -2608,7 +2693,8 @@ machine build_mentions_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -2647,12 +2733,13 @@ machine step6_scan_inst_mention(
     cur_place: u32,
     accumulator: Step6HopScan
 ) -> Step6HopScan
-    requires deferred_len <= deferred.length {
+    requires deferred_len <= deferred.length
+{
     let is_store: bool8 = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place && match row.kind {
         PaInstKind::StoreStructuralField -> true,
         _ -> false
     };
-    match {
+    let outcome: Step6HopScan = match {
         row.operation_id == cur_producer || row.operation_id == cur_store_op -> accumulator,
         m_block_index != owner_block || accumulator.has_next_hop || !is_store -> step6_hop_fail(),
         _ -> {
@@ -2670,7 +2757,8 @@ machine step6_scan_inst_mention(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step6_scan_one_mention(
@@ -2685,8 +2773,9 @@ machine step6_scan_one_mention(
     cur_place: u32,
     accumulator: Step6HopScan
 ) -> Step6HopScan
-    requires deferred_len <= deferred.length {
-    match mask.inst_index == |pa|::TERMINATOR_MENTION_SITE {
+    requires deferred_len <= deferred.length
+{
+    let outcome: Step6HopScan = match mask.inst_index == |pa|::TERMINATOR_MENTION_SITE {
         true ->
             match mask.block_index == owner_block {
                 false -> step6_hop_fail(),
@@ -2732,7 +2821,8 @@ machine step6_scan_one_mention(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step6_scan_mentions_loop(
@@ -2751,8 +2841,9 @@ machine step6_scan_mentions_loop(
 ) -> Step6HopScan
     requires deferred_len <= deferred.length
     requires start <= end && end <= mentions.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: Step6HopScan = match start < end {
         false -> accumulator,
         true ->
             match !accumulator.sole_use_ok {
@@ -2770,7 +2861,7 @@ machine step6_scan_mentions_loop(
                         cur_place,
                         accumulator
                     );
-                    transition next_acc.sole_use_ok {
+                    match next_acc.sole_use_ok {
                         false -> next_acc,
                         true ->
                             step6_scan_mentions_loop(
@@ -2790,7 +2881,8 @@ machine step6_scan_mentions_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine step6_trace_hops(
@@ -2810,12 +2902,13 @@ machine step6_trace_hops(
 ) -> bool8
     requires mention_len <= mention_entries.length
     requires deferred_len <= deferred_locals.length
-    terminates by remaining_hops {
-    transition remaining_hops > 0u64 {
+    terminates by remaining_hops
+{
+    let outcome: bool8 = match remaining_hops > 0u64 {
         false -> false,
         true -> {
             let rng: |pa|::MentionRange = |pa|::find_place_mention_range(@mention_entries[..mention_len], cur_place);
-            transition rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
+            match rng.start_index <= mention_len && rng.count <= mention_len - rng.start_index {
                 false -> false,
                 true -> {
                     let init_acc: Step6HopScan = Step6HopScan {
@@ -2840,7 +2933,7 @@ machine step6_trace_hops(
                         rng.start_index + rng.count,
                         init_acc
                     );
-                    transition {
+                    match {
                         !scanned.sole_use_ok -> false,
                         !scanned.has_next_hop -> cur_producer == return_producer && cur_place == return_place,
                         scanned.owner_term_mentions -> false,
@@ -2864,7 +2957,8 @@ machine step6_trace_hops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step6_process_record_inst(
@@ -2882,7 +2976,7 @@ machine step6_process_record_inst(
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
 ) -> bool8 {
-    match hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.deferred_len <= deferred_locals.length {
+    let outcome: bool8 = match hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length && hdr.deferred_len <= deferred_locals.length {
         false -> {
             hdr.overflowed = true;
             false
@@ -2935,7 +3029,8 @@ machine step6_process_record_inst(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step6_block_insts_loop(
@@ -2957,8 +3052,9 @@ machine step6_block_insts_loop(
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx {
-    transition local_idx < inst_len {
+    terminates by inst_len - local_idx
+{
+    let outcome: bool8 = match local_idx < inst_len {
         false -> true,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
@@ -2985,7 +3081,7 @@ machine step6_block_insts_loop(
                         direct_indirect_return_records
                     )
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true ->
                     step6_block_insts_loop(
@@ -3007,7 +3103,8 @@ machine step6_block_insts_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step6_blocks_loop(
@@ -3025,11 +3122,12 @@ machine step6_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx {
-    transition block_idx < blocks.length {
+    blocks.length - block_idx
+{
+    let outcome: bool8 = match block_idx < blocks.length {
         false -> true,
         true -> {
-            transition block_idx <= 4294967295u64 {
+            match block_idx <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let block: PaBlock = blocks[block_idx];
@@ -3074,7 +3172,8 @@ machine step6_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -3094,8 +3193,9 @@ machine find_max_use_in_mentions(
     accumulator: MaxUseScan
 ) -> MaxUseScan
     requires start <= end && end <= mentions.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: MaxUseScan = match start < end {
         false -> accumulator,
         true -> {
             let mask: |pa|::PlaceMentionEntry = mentions[start];
@@ -3111,7 +3211,8 @@ machine find_max_use_in_mentions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_intervening_mutation_loop(
@@ -3120,15 +3221,17 @@ machine any_intervening_mutation_loop(
     end: u64
 ) -> bool8
     requires start <= end && end <= insts.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> false,
         true ->
             match instruction_may_mutate_existing_memory(insts[start].kind) {
                 true -> true,
                 false -> any_intervening_mutation_loop(insts, start + 1u64, end)
             }
-    }
+    };
+    outcome
 }
 
 machine call_args_owned_no_binding_loop(
@@ -3138,8 +3241,9 @@ machine call_args_owned_no_binding_loop(
     target: u32
 ) -> bool8
     requires start <= end && end <= args.length
-    terminates by end - start {
-    transition start < end {
+    terminates by end - start
+{
+    let outcome: bool8 = match start < end {
         false -> true,
         true -> {
             let left: PaCallArg = args[start];
@@ -3157,7 +3261,8 @@ machine call_args_owned_no_binding_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step7_last_use_safe(
@@ -3165,7 +3270,7 @@ machine step7_last_use_safe(
     args: @[PaCallArg],
     result_place_id: u32
 ) -> bool8 {
-    match !instruction_may_mutate_existing_memory(last_row.kind) {
+    let outcome: bool8 = match !instruction_may_mutate_existing_memory(last_row.kind) {
         true -> true,
         false ->
             match last_row.kind {
@@ -3176,7 +3281,8 @@ machine step7_last_use_safe(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine step7_check_same_block_window(
@@ -3189,8 +3295,9 @@ machine step7_check_same_block_window(
     result_place_id: u32
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
-    requires local_idx < inst_len {
-    match max_inst > local_idx && max_inst < inst_len {
+    requires local_idx < inst_len
+{
+    let outcome: bool8 = match max_inst > local_idx && max_inst < inst_len {
         false -> false,
         true -> {
             let s_from: u64 = inst_start + local_idx + 1u64;
@@ -3204,7 +3311,8 @@ machine step7_check_same_block_window(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step7_process_inst(
@@ -3220,8 +3328,9 @@ machine step7_process_inst(
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
-    requires local_idx < inst_len {
-    match local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length {
+    requires local_idx < inst_len
+{
+    let outcome: bool8 = match local_idx <= 4294967295u64 && hdr.mutated_len <= mutated.length && hdr.mention_len <= mention_entries.length {
         false -> false,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
@@ -3290,7 +3399,8 @@ machine step7_process_inst(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step7_block_insts_loop(
@@ -3307,22 +3417,12 @@ machine step7_block_insts_loop(
 ) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
-    terminates by inst_len - local_idx {
-    transition local_idx < inst_len {
+    terminates by inst_len - local_idx
+{
+    let outcome: bool8 = match local_idx < inst_len {
         false -> true,
         true -> {
-            transition step7_process_inst(
-                    insts,
-                    args,
-                    owner_block,
-                    inst_start,
-                    inst_len,
-                    local_idx,
-                    hdr,
-                    mutated,
-                    mention_entries,
-                    same_block_unmutated_leaf_copies
-                ) {
+            match step7_process_inst(insts, args, owner_block, inst_start, inst_len, local_idx, hdr, mutated, mention_entries, same_block_unmutated_leaf_copies) {
                 false -> false,
                 true ->
                     step7_block_insts_loop(
@@ -3339,7 +3439,8 @@ machine step7_block_insts_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step7_blocks_loop(
@@ -3355,11 +3456,12 @@ machine step7_blocks_loop(
     requires block_idx <=
     blocks.length
     terminates by
-    blocks.length - block_idx {
-    transition block_idx < blocks.length {
+    blocks.length - block_idx
+{
+    let outcome: bool8 = match block_idx < blocks.length {
         false -> true,
         true -> {
-            transition block_idx <= 4294967295u64 {
+            match block_idx <= 4294967295u64 {
                 false -> false,
                 true -> {
                     let block: PaBlock = blocks[block_idx];
@@ -3384,7 +3486,8 @@ machine step7_blocks_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // -----------------------------------------------------------------------------
@@ -3395,13 +3498,14 @@ machine sort_and_dedup_u32_checked(
     array: @mutable [u32],
     byte_length: u64
 ) -> u64 {
-    transition byte_length <= array.length {
+    let outcome: u64 = match byte_length <= array.length {
         false -> byte_length,
         true -> {
             heapsort_u32_prefix(array, byte_length);
             dedup_u32_loop(array, byte_length, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine analyze_place_aliasing(
@@ -3670,10 +3774,11 @@ public machine facts_is_immutable_result(
     mutated: @[u32],
     place_id: u32
 ) -> bool8 {
-    transition !hdr.overflowed && hdr.mutated_len <= mutated.length {
+    let outcome: bool8 = match !hdr.overflowed && hdr.mutated_len <= mutated.length {
         false -> false,
         true -> !bsearch_u32(mutated, hdr.mutated_len, place_id, 0u64, hdr.mutated_len)
-    }
+    };
+    outcome
 }
 
 public machine facts_is_fragment_eligible(
@@ -3682,7 +3787,7 @@ public machine facts_is_fragment_eligible(
     needs_memory_home: @[u32],
     place_id: u32
 ) -> bool8 {
-    transition !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.needs_memory_home_len <= needs_memory_home.length {
+    let outcome: bool8 = match !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.needs_memory_home_len <= needs_memory_home.length {
         false -> false,
         true ->
             !bsearch_u32(mutated, hdr.mutated_len, place_id, 0u64, hdr.mutated_len) && !bsearch_u32(
@@ -3692,7 +3797,8 @@ public machine facts_is_fragment_eligible(
                 0u64,
                 hdr.needs_memory_home_len
             )
-    }
+    };
+    outcome
 }
 
 public machine facts_is_immutable_source(
@@ -3701,7 +3807,7 @@ public machine facts_is_immutable_source(
     deferred_locals: @[DeferredLocalAlias],
     place_id: u32
 ) -> bool8 {
-    transition !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.deferred_len <= deferred_locals.length {
+    let outcome: bool8 = match !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true ->
             !bsearch_u32(mutated, hdr.mutated_len, place_id, 0u64, hdr.mutated_len) || bsearch_deferred(
@@ -3711,7 +3817,8 @@ public machine facts_is_immutable_source(
                 0u64,
                 hdr.deferred_len
             ).found
-    }
+    };
+    outcome
 }
 
 public machine facts_is_deferred_establish(
@@ -3720,13 +3827,14 @@ public machine facts_is_deferred_establish(
     op_id: u32,
     place_id: u32
 ) -> bool8 {
-    transition !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
+    let outcome: bool8 = match !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true -> {
             let lk: DeferredLookup = bsearch_deferred(deferred_locals, hdr.deferred_len, place_id, 0u64, hdr.deferred_len);
             lk.found && lk.entry.establish_op == op_id
         }
-    }
+    };
+    outcome
 }
 
 public machine facts_is_deferred_store(
@@ -3736,11 +3844,12 @@ public machine facts_is_deferred_store(
     dest_place: u32,
     src_place: u32
 ) -> bool8 {
-    transition !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
+    let outcome: bool8 = match !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true -> {
             let lk: DeferredLookup = bsearch_deferred(deferred_locals, hdr.deferred_len, dest_place, 0u64, hdr.deferred_len);
             lk.found && lk.entry.store_op == op_id && lk.entry.source_place == src_place
         }
-    }
+    };
+    outcome
 }

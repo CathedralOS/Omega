@@ -23,10 +23,11 @@ machine publish(
     count: u64,
     used: u64
 ) -> Prefix {
-    transition |bytes|::valid_utf8(name) {
+    let outcome: Prefix = match |bytes|::valid_utf8(name) {
         true -> append(id, name, entries, names, count, used),
         false -> append(id, "�", entries, names, count, used)
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -37,7 +38,7 @@ machine append(
     count: u64,
     used: u64
 ) -> Prefix {
-    transition count < entries.length && used <= names.length && name.length <= names.length - used {
+    let outcome: Prefix = match count < entries.length && used <= names.length && name.length <= names.length - used {
         true -> {
             let end: u64 = used + name.length;
             _ = |slice_ops|::copy_bytes_range(name, @mutable names[used..end], 0u64, 0u64, name.length);
@@ -50,5 +51,6 @@ machine append(
             Prefix::More { count: count + 1, used: end }
         },
         false -> full(count, used)
-    }
+    };
+    outcome
 }

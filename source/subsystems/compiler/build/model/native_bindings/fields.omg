@@ -2,7 +2,7 @@
 // Primitive reads and shared allocation accounting belong to record-storage.
 // Keep the first error so no prefix can become a successful installation.
 use {omega_record_storage}/reader.omg as rr;
-use {omega_record_storage}/limits.omg as limits;
+use {omega_record_storage}/limits.omg;
 
 public data Cursor {
     reader: |rr|::RecordReader;
@@ -18,20 +18,24 @@ public machine accept(
     cursor: @mutable Cursor,
     status: |limits|::RecordStatus
 ) {
-    transition cursor.status.code == |limits|::REC_OK {
-        true -> { cursor.status = status; },
+    match cursor.status.code == |limits|::REC_OK {
+        true -> {
+            cursor.status = status;
+        },
         false -> {}
-    }
+    };
 }
 
 public machine require_valid(
     cursor: @mutable Cursor,
     valid: bool8
 ) {
-    transition !valid && cursor.status.code == |limits|::REC_OK {
-        true -> { cursor.status = |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, cursor.reader.position); },
+    match !valid && cursor.status.code == |limits|::REC_OK {
+        true -> {
+            cursor.status = |limits|::status_err(|limits|::REC_ERR_INVALID_TAG, cursor.reader.position);
+        },
         false -> {}
-    }
+    };
 }
 
 public machine byte(
@@ -131,7 +135,8 @@ machine nonzero(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
+    terminates by bytes.length - index
+{
     transition {
         index == bytes.length -> false,
         bytes[index] != 0u8 -> true,
@@ -159,15 +164,14 @@ public machine shared(
     value_size: u64
 ) -> u64 {
     mutable header: |rr|::RecordReaderHeader = |rr|::rr_header_of(@cursor.reader);
-    match first {
+    let outcome: u64 = match first {
         false -> {
             let result: |rr|::ReadU64Res = |rr|::rr_shared_slice(@header, @slots[..], identity, type_tag);
             accept(cursor, result.status);
             result.value
         },
         true -> {
-            let status: |limits|::RecordStatus = match header.shared_count >= slots.length
-                && identity > 0u64 && identity - 1u64 == header.shared_count {
+            let status: |limits|::RecordStatus = match header.shared_count >= slots.length && identity > 0u64 && identity - 1u64 == header.shared_count {
                 true -> |limits|::status_err(|limits|::REC_ERR_BUFFER_CAP, header.position),
                 false -> |rr|::rr_begin_shared_slice(@mutable header, slots, identity)
             };
@@ -179,7 +183,8 @@ public machine shared(
             accept(cursor, charge);
             cursor.reader.position
         }
-    }
+    };
+    outcome
 }
 
 public machine publish(
@@ -189,17 +194,15 @@ public machine publish(
     type_tag: u64,
     offset: u64
 ) {
-    transition cursor.status.code == |limits|::REC_OK {
+    match cursor.status.code == |limits|::REC_OK {
         true -> {
             mutable header: |rr|::RecordReaderHeader = |rr|::rr_header_of(@cursor.reader);
             // The shared table owns one reference in addition to the Arc
             // allocation charged at definition. Back-references are free.
-            let status: |limits|::RecordStatus = |rr|::rr_finish_shared_slice(
-                @mutable header, slots, identity, type_tag, offset, 8u64
-            );
+            let status: |limits|::RecordStatus = |rr|::rr_finish_shared_slice(@mutable header, slots, identity, type_tag, offset, 8u64);
             |rr|::rr_header_write(@mutable cursor.reader, header);
             accept(cursor, status);
         },
         false -> {}
-    }
+    };
 }

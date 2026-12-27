@@ -16,10 +16,14 @@ public machine horizontal(byte: i32) -> bool8 {
 }
 
 public machine skip_space(byte: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
-    transition horizontal(byte) {
-        true -> blocks? skip_space(blocks? next()),
+    let selected_branch: bool8 = horizontal(byte);
+    transition selected_branch {
+        true -> blocks? skip_space_advance(selected_branch),
         false -> byte
     }
+
+    machine skip_space_advance(selected_branch: bool8) -> i32 reaches |process|::StandardInput blocks? terminates?
+        requires selected_branch { blocks? skip_space(blocks? next()) }
 }
 
 public machine literal(bytes: @[u8]) -> bool8 reaches |process|::StandardInput blocks? terminates? {
@@ -37,10 +41,11 @@ public machine literal(bytes: @[u8]) -> bool8 reaches |process|::StandardInput b
 }
 
 public machine line_end(byte: i32) -> i32 reaches |process|::StandardInput blocks? terminates? {
-    transition byte == 13 {
+    let outcome: i32 = match byte == 13 {
         true -> blocks? after_cr(blocks? next()),
         false -> byte
-    }
+    };
+    outcome
     machine after_cr(byte: i32) -> i32 {
         transition byte == 10 { true -> 10, false -> -3 }
     }

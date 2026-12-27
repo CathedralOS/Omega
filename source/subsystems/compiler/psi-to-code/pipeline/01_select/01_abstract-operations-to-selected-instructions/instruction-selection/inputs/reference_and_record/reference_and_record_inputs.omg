@@ -56,14 +56,15 @@ public machine place_record_field_offset(
     requires storage_bytes <= 1073741824u64
     requires storage_align >= 1u64
     requires storage_align <= 4096u64
-    ensures result.next_cursor <= record_total_bytes {
+    ensures result.next_cursor <= record_total_bytes
+{
     let aligned_offset: u64 = match mode {
         FieldLayoutMode::AuthoredDirectOffset -> authored_offset,
         FieldLayoutMode::AuthoredFragmentedEnvelope -> authored_offset,
         FieldLayoutMode::NaturalAligned -> ((cursor + (storage_align - 1u64)) / storage_align) * storage_align
     };
     let end: u64 = aligned_offset + storage_bytes;
-    match end <= record_total_bytes {
+    transition end <= record_total_bytes {
         true -> FieldStepResult { valid: true, field_offset: aligned_offset, next_cursor: end },
         false -> FieldStepResult { valid: false, field_offset: 0u64, next_cursor: 0u64 }
     }
@@ -83,7 +84,7 @@ public machine descriptor_field_is_readable(
     parent_multiplicity: MultiplicityKind,
     expected_is_shared: bool8
 ) -> bool8 {
-    match actual_access {
+    let outcome: bool8 = match actual_access {
         BorrowAccessKind::SharedBorrow -> true,
         BorrowAccessKind::MutableBorrow ->
             match parent_multiplicity {
@@ -91,13 +92,14 @@ public machine descriptor_field_is_readable(
                 _ -> expected_is_shared
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine address_join_carrier_shape(
     is_scalar_storage: bool8
 ) -> CarrierShape {
-    match is_scalar_storage {
+    transition is_scalar_storage {
         true -> CarrierShape { byte_size: 16u64, alignment: 8u64 },
         false -> CarrierShape { byte_size: 8u64, alignment: 8u64 }
     }
@@ -110,7 +112,7 @@ public machine address_join_storage_bytes(
     codec_bytes: u64,
     lent_bytes: u64
 ) -> u64 {
-    match has_pointer_slots {
+    let outcome: u64 = match has_pointer_slots {
         true -> 8u64,
         false ->
             match is_scalar_descriptor {
@@ -121,7 +123,8 @@ public machine address_join_storage_bytes(
                         false -> lent_bytes
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine bounded_owner_loan_eligible(
@@ -144,7 +147,7 @@ public machine merge_uniform_codec(
     state: CodecLatticeState,
     incoming_codec_id: u64
 ) -> CodecLatticeState {
-    match state.kind {
+    let outcome: CodecLatticeState = match state.kind {
         CodecLatticeKind::Unset -> CodecLatticeState { kind: CodecLatticeKind::Uniform, codec_id: incoming_codec_id },
         CodecLatticeKind::Uniform ->
             match state.codec_id == incoming_codec_id {
@@ -152,5 +155,6 @@ public machine merge_uniform_codec(
                 false -> CodecLatticeState { kind: CodecLatticeKind::Conflict, codec_id: 0u64 }
             },
         CodecLatticeKind::Conflict -> CodecLatticeState { kind: CodecLatticeKind::Conflict, codec_id: 0u64 }
-    }
+    };
+    outcome
 }

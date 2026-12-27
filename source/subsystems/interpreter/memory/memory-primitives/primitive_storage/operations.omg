@@ -114,10 +114,11 @@ public data ReenteredRetirementOutcome [copy] {
 public machine validate_primitive_establishment(
     input: PrimitiveEstablishInput
 ) -> u8
-    reaches none {
+    reaches none
+{
     let ok: bool8 = input.has_structural_result && input.local_type_matches_result && input.producer_matches_operation && !input.place_already_occupied
         && input.shape_is_primitive_scalar && input.scalar_matches_expected && input.scalar_belongs_to_type && (!input.has_restriction || input.scalar_satisfies_restriction);
-    match ok {
+    transition ok {
         true -> PSO_OK,
         false -> PSO_ERR_MALFORMED
     }
@@ -127,8 +128,9 @@ public machine validate_primitive_establishment(
 public machine validate_scalar_field_at_carrier(
     input: ScalarFieldCarrierInput
 ) -> u8
-    reaches none {
-    match input.view_tip_kind == VIEW_TIP_SCALAR_REGION || input.view_tip_kind == VIEW_TIP_AGGREGATE_NON_SCALAR {
+    reaches none
+{
+    let outcome: u8 = match input.view_tip_kind == VIEW_TIP_SCALAR_REGION || input.view_tip_kind == VIEW_TIP_AGGREGATE_NON_SCALAR {
         true ->
             match input.view_tip_kind == VIEW_TIP_AGGREGATE_NON_SCALAR && !input.view_backing_matches_carrier {
                 true -> PSO_ERR_MALFORMED,
@@ -168,7 +170,8 @@ public machine validate_scalar_field_at_carrier(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::scalar_field_projection_read` value coercion checks (lines 204-220).
@@ -178,8 +181,9 @@ public machine validate_scalar_field_read_coercion(
     callable_structural_widens: bool8,
     observed_stored_matches_requested: bool8
 ) -> ScalarFieldReadCoercionResult
-    reaches none {
-    match !stored_value_present {
+    reaches none
+{
+    let outcome: ScalarFieldReadCoercionResult = match !stored_value_present {
         true -> ScalarFieldReadCoercionResult { status: PSO_ERR_SCALAR_FIELD_MISSING, .. },
         false ->
             match !value_matches_observed_stored_type && !callable_structural_widens {
@@ -189,7 +193,8 @@ public machine validate_scalar_field_read_coercion(
                         needs_reference_observation: !observed_stored_matches_requested
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::read_primitive_argument` (lines 281-324).
@@ -201,9 +206,10 @@ public machine validate_read_primitive_argument_route(
     current_type_matches_param: bool8,
     param_shape_is_expected_scalar: bool8
 ) -> ReadPrimitiveArgRouteResult
-    reaches none {
+    reaches none
+{
     let access_ok: bool8 = argument_access == ACCESS_OWNED || argument_access == ACCESS_SHARED_BORROW || argument_access == ACCESS_MUTABLE_BORROW;
-    match !access_ok {
+    let outcome: ReadPrimitiveArgRouteResult = match !access_ok {
         true -> ReadPrimitiveArgRouteResult { status: PSO_ERR_MALFORMED, route: 0u8 },
         false ->
             match combined_path_is_empty && is_owned_structural_parameter {
@@ -214,7 +220,8 @@ public machine validate_read_primitive_argument_route(
                         false -> ReadPrimitiveArgRouteResult { status: PSO_OK, route: READ_ROUTE_DIRECT_VIEW }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::read_primitive_storage` CaseTagByte LE/BE extraction (lines 381-409).
@@ -227,8 +234,10 @@ public machine extract_case_tag_byte(
     tag_value: u64,
     is_little_endian: bool8
 ) -> CaseTagByteOutcome
-    reaches none {
-    match !is_resolved_target_sum || !case_owner_matches || !case_tag_found || tag_byte_size == 0u64 || tag_byte_size > 8u64 || byte_index >= tag_byte_size {
+    reaches none
+{
+    let outcome: CaseTagByteOutcome = match !is_resolved_target_sum || !case_owner_matches || !case_tag_found || tag_byte_size == 0u64 || tag_byte_size > 8u64
+            || byte_index >= tag_byte_size {
         true -> CaseTagByteOutcome { status: PSO_ERR_MALFORMED, byte_value: 0u8 },
         false -> {
             let shift_bytes: u64 = match is_little_endian {
@@ -239,15 +248,17 @@ public machine extract_case_tag_byte(
             let extracted: u8 = ((tag_value >> shift_bits) & 255u64) as u8;
             CaseTagByteOutcome { status: PSO_OK, byte_value: extracted }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::read_primitive_storage` dispatch & coercion contract (lines 339-478).
 public machine validate_read_primitive_storage_dispatch(
     input: ReadStorageDispatchInput
 ) -> ReadStorageDispatchOutcome
-    reaches none {
-    match input.expected_scalar_type != input.storage_scalar_type {
+    reaches none
+{
+    let outcome: ReadStorageDispatchOutcome = match input.expected_scalar_type != input.storage_scalar_type {
         true -> ReadStorageDispatchOutcome { status: PSO_ERR_MALFORMED, dispatch_kind: 0u8 },
         false ->
             match input.endpoint_kind == |ps|::ENDPOINT_PROJECTION {
@@ -318,7 +329,8 @@ public machine validate_read_primitive_storage_dispatch(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Streaming RFC 3629 UTF-8 state machine:
@@ -335,8 +347,9 @@ machine utf8_step_byte(
     state: u8,
     byte: u8
 ) -> u8
-    reaches none {
-    match state == 0u8 {
+    reaches none
+{
+    let outcome: u8 = match state == 0u8 {
         true ->
             match byte <= 127u8 {
                 true -> 0u8,
@@ -423,7 +436,8 @@ machine utf8_step_byte(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_utf8_write_loop(
@@ -437,8 +451,9 @@ machine validate_utf8_write_loop(
     requires length <= bytes.length
     requires index <= length
     terminates by length - index
-    reaches none {
-    match index < length {
+    reaches none
+{
+    let outcome: u8 = match index < length {
         false ->
             match state == 0u8 {
                 true -> PSO_OK,
@@ -455,7 +470,8 @@ machine validate_utf8_write_loop(
                 false -> validate_utf8_write_loop(bytes, length, written_index, replacement, index + 1u64, next_state)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::validate_utf8_primitive_write` (lines 510-592).
@@ -469,8 +485,9 @@ public machine validate_utf8_primitive_write(
     replacement: u8
 ) -> u8
     requires length <= bytes.length
-    reaches none {
-    match !path_ends_with_fixed_index || !array_is_literal_fixed_array || !replacement_is_u8 || written_index >= length {
+    reaches none
+{
+    transition !path_ends_with_fixed_index || !array_is_literal_fixed_array || !replacement_is_u8 || written_index >= length {
         true -> PSO_ERR_MALFORMED,
         false -> validate_utf8_write_loop(bytes, length, written_index, replacement, 0u64, 0u8)
     }
@@ -483,8 +500,9 @@ public machine validate_commit_primitive_store_endpoint(
     scalar_field_cell_present: bool8,
     scalar_is_unsigned_byte: bool8
 ) -> u8
-    reaches none {
-    match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
+    reaches none
+{
+    let outcome: u8 = match endpoint_kind == |ps|::ENDPOINT_OWNED_ARRAY_ELEMENT {
         true ->
             match owned_array_backing_present {
                 true -> PSO_OK,
@@ -511,7 +529,8 @@ public machine validate_commit_primitive_store_endpoint(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_reentered_retirements_loop(
@@ -526,8 +545,9 @@ machine collect_reentered_retirements_loop(
     requires index <= entry_count
     requires written <= out_retired_places.length
     terminates by entry_count - index
-    reaches none {
-    match index < entry_count {
+    reaches none
+{
+    let outcome: ReenteredRetirementOutcome = match index < entry_count {
         false -> ReenteredRetirementOutcome { status: PSO_OK, retired_count: written, .. },
         true -> {
             let entry: BlockPlaceEntry = entries[index];
@@ -557,7 +577,8 @@ machine collect_reentered_retirements_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations.rs::retire_reentered_results` (lines 703-782).
@@ -569,8 +590,9 @@ public machine collect_and_check_reentered_retirements(
     out_retired_places: @mutable [u64]
 ) -> ReenteredRetirementOutcome
     requires entry_count <= entries.length
-    reaches none {
-    match !target_block_exists {
+    reaches none
+{
+    transition !target_block_exists {
         true -> ReenteredRetirementOutcome { status: PSO_ERR_MALFORMED, .. },
         false -> collect_reentered_retirements_loop(target_block_id, entries, entry_count, 0u64, out_retired_places, 0u64)
     }

@@ -169,9 +169,14 @@ public machine real(
         crashes? Trap
         terminates? {
         transition position < 16 {
-            true -> digit((value - |float_operations|::F64::from_i32(whole)) * 10.0, exponent, position + 1),
+            true -> next_finish(value, exponent, position, whole),
             _ -> end(exponent)
         }
+
+        machine next_finish(value: f64, exponent: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping, whole: i32)
+        crashes? Trap
+        terminates?
+            requires position < 16 { digit((value - |float_operations|::F64::from_i32(whole)) * 10.0, exponent, position + 1) }
     }
 
     machine end(
@@ -231,9 +236,7 @@ public machine precise_real(
         crashes? Trap
         terminates? {
         let reciprocal: |precision|::Precise = |precision|::Precise { high: 0.1, low: -0.000000000000000005551115123125782702118 };
-        transition {
-            _ -> normalize(|precision|::multiply(value, reciprocal), exponent + 1)
-        }
+        normalize(|precision|::multiply(value, reciprocal), exponent + 1)
     }
 
     machine increase(
@@ -242,9 +245,7 @@ public machine precise_real(
     )
         crashes? Trap
         terminates? {
-        transition {
-            _ -> normalize(|precision|::multiply(value, |precision|::Precise { high: 10.0, low: 0.0 }), exponent - 1)
-        }
+        normalize(|precision|::multiply(value, |precision|::Precise { high: 10.0, low: 0.0 }), exponent - 1)
     }
 
     machine digit(
@@ -256,7 +257,8 @@ public machine precise_real(
         terminates? {
         let converted: i32 in |numeric_policy|::Saturating = |float_operations|::I32::from_f64(value.high);
         let whole: i32 in |numeric_policy|::Wrapping = (converted as - |numeric_policy|::Saturating) as i32 + |numeric_policy|::Wrapping;
-        transition value.high == |float_operations|::F64::from_i32(whole as - |numeric_policy|::Wrapping) && value.low < 0.0 {
+        let selected_branch: bool8 = value.high == |float_operations|::F64::from_i32(whole as - |numeric_policy|::Wrapping) && value.low < 0.0;
+        transition selected_branch {
             true -> emit(value, exponent, position, whole - 1),
             _ -> emit(value, exponent, position, whole)
         }
@@ -304,9 +306,14 @@ public machine precise_real(
             value.low
         );
         transition position < 18 {
-            true -> digit(|precision|::multiply(remainder, |precision|::Precise { high: 10.0, low: 0.0 }), exponent, position + 1),
+            true -> next_finish(exponent, position, remainder),
             _ -> end(exponent)
         }
+
+        machine next_finish(exponent: i64 in |numeric_policy|::Wrapping, position: i32 in |numeric_policy|::Wrapping, remainder: |precision|::Precise)
+        crashes? Trap
+        terminates?
+            requires position < 18 { digit(|precision|::multiply(remainder, |precision|::Precise { high: 10.0, low: 0.0 }), exponent, position + 1) }
     }
 
     machine end(

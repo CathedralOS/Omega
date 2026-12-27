@@ -133,9 +133,10 @@ machine sift_down_packed_range(
     heap_count: u64
 )
     requires heap_count <= row.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -150,7 +151,7 @@ machine sift_down_packed_range(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && row[root_index] < row[best_child] {
+            match heap_count - best_child < heap_count - root_index && row[root_index] < row[best_child] {
                 false -> {},
                 true -> {
                     let saved_root: u32 = row[root_index];
@@ -160,7 +161,7 @@ machine sift_down_packed_range(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_packed_range_heap(
@@ -169,7 +170,8 @@ machine build_packed_range_heap(
     entry_count: u64
 )
     requires entry_count <= row.length && remaining_roots <= entry_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -177,7 +179,7 @@ machine build_packed_range_heap(
             sift_down_packed_range(row, root_index, entry_count);
             build_packed_range_heap(row, root_index, entry_count)
         }
-    }
+    };
 }
 
 machine drain_packed_range_heap(
@@ -185,7 +187,8 @@ machine drain_packed_range_heap(
     heap_count: u64
 )
     requires heap_count <= row.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -196,7 +199,7 @@ machine drain_packed_range_heap(
             sift_down_packed_range(row, 0u64, last_index);
             drain_packed_range_heap(row, last_index)
         }
-    }
+    };
 }
 
 machine sort_packed_range_heapsort(
@@ -209,7 +212,7 @@ machine sort_packed_range_heapsort(
             build_packed_range_heap(row, entry_count / 2u64, entry_count);
             drain_packed_range_heap(row, entry_count)
         }
-    }
+    };
 }
 
 machine dedup_merge_range_loop(
@@ -219,8 +222,9 @@ machine dedup_merge_range_loop(
 ) -> u64
     requires row.length > 0u64 && index <= row.length && kept < row.length
     ensures result <= row.length
-    terminates by row.length - index {
-    transition index < row.length {
+    terminates by row.length - index
+{
+    let outcome: u64 = match index < row.length {
         true -> {
             let current: u32 = row[index];
             let prev: u32 = row[kept];
@@ -231,7 +235,7 @@ machine dedup_merge_range_loop(
                 },
                 false -> {
                     let next_kept: u64 = kept + 1u64;
-                    transition next_kept < row.length {
+                    match next_kept < row.length {
                         true -> {
                             row[next_kept] = current;
                             dedup_merge_range_loop(row, index + 1u64, next_kept)
@@ -244,7 +248,8 @@ machine dedup_merge_range_loop(
         false -> {
             kept + 1u64
         }
-    }
+    };
+    outcome
 }
 
 public machine sort_and_merge_conflict_row(
@@ -253,16 +258,18 @@ public machine sort_and_merge_conflict_row(
     end: u64
 ) -> u64
     requires start <= end && end <= entries.length
-    ensures result <= end - start {
+    ensures result <= end - start
+{
     let byte_length: u64 = end - start;
-    transition byte_length > 1u64 {
+    let outcome: u64 = match byte_length > 1u64 {
         true -> {
             let sub: @mutable [u32] = @mutable entries[start..end];
             sort_packed_range_heapsort(sub);
             dedup_merge_range_loop(sub, 1u64, 0u64)
         },
         false -> byte_length
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -275,29 +282,32 @@ machine zero_u32_loop(
     index: u64
 )
     requires index <= byte_length && byte_length <= array.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             array[index] = 0u32;
             zero_u32_loop(array, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine maybe_inc_u32(
     array: @mutable [u32],
     slot: u64
 ) -> bool8
-    requires slot < array.length {
+    requires slot < array.length
+{
     let current: u32 = array[slot];
-    transition current < 4294967295u32 {
+    let outcome: bool8 = match current < 4294967295u32 {
         true -> {
             array[slot] = current + 1u32;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine count_edges_loop(
@@ -307,8 +317,9 @@ machine count_edges_loop(
     offsets: @mutable [u32]
 ) -> bool8
     requires index <= edges.length && offsets.length > domain_count
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index < edges.length {
         true -> {
             let edge: ConflictEdgeDesc = edges[index];
             let left_bound: u64 = edge.left_domain as u64;
@@ -333,7 +344,8 @@ machine count_edges_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine maybe_add_prefix_u32(
@@ -341,15 +353,17 @@ machine maybe_add_prefix_u32(
     slot: u64,
     prev: u32
 ) -> bool8
-    requires slot < offsets.length {
+    requires slot < offsets.length
+{
     let current: u32 = offsets[slot];
-    transition current <= 4294967295u32 - prev {
+    let outcome: bool8 = match current <= 4294967295u32 - prev {
         true -> {
             offsets[slot] = current + prev;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine prefix_sum_u32_loop(
@@ -358,8 +372,9 @@ machine prefix_sum_u32_loop(
     index: u64
 ) -> bool8
     requires index <= domain_count && offsets.length > domain_count
-    terminates by domain_count - index {
-    transition index < domain_count {
+    terminates by domain_count - index
+{
+    let outcome: bool8 = match index < domain_count {
         true -> {
             let prev: u32 = offsets[index];
             match maybe_add_prefix_u32(offsets, index + 1u64, prev) {
@@ -368,7 +383,8 @@ machine prefix_sum_u32_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_u32_loop(
@@ -378,14 +394,15 @@ machine copy_u32_loop(
     destination: @mutable [u32]
 )
     requires index <= byte_length && byte_length <= source.length && byte_length <= destination.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             destination[index] = source[index];
             copy_u32_loop(source, byte_length, index + 1u64, destination)
         },
         false -> {}
-    }
+    };
 }
 
 machine maybe_write_neighbor(
@@ -394,17 +411,19 @@ machine maybe_write_neighbor(
     slot: u64,
     packed: u32
 ) -> bool8
-    requires slot < cursors.length {
+    requires slot < cursors.length
+{
     let position: u32 = cursors[slot];
     let pos64: u64 = position as u64;
-    transition pos64 < entries.length && position < 4294967295u32 {
+    let outcome: bool8 = match pos64 < entries.length && position < 4294967295u32 {
         true -> {
             entries[pos64] = packed;
             cursors[slot] = position + 1u32;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine scatter_edges_loop(
@@ -415,8 +434,9 @@ machine scatter_edges_loop(
     entries: @mutable [u32]
 ) -> bool8
     requires index <= edges.length && domain_count <= cursors.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index < edges.length {
         true -> {
             let edge: ConflictEdgeDesc = edges[index];
             let left_bound: u64 = edge.left_domain as u64;
@@ -441,7 +461,8 @@ machine scatter_edges_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine normalize_all_rows_loop(
@@ -452,12 +473,13 @@ machine normalize_all_rows_loop(
     entries: @mutable [u32]
 ) -> bool8
     requires index <= domain_count && domain_count <= offsets.length && domain_count <= row_ends.length
-    terminates by domain_count - index {
-    transition index < domain_count {
+    terminates by domain_count - index
+{
+    let outcome: bool8 = match index < domain_count {
         true -> {
             let start: u64 = offsets[index] as u64;
             let end: u64 = row_ends[index] as u64;
-            transition start <= end && end <= entries.length {
+            match start <= end && end <= entries.length {
                 true -> {
                     let kept: u64 = sort_and_merge_conflict_row(entries, start, end);
                     let new_end: u64 = start + kept;
@@ -473,7 +495,8 @@ machine normalize_all_rows_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine invalidate_csr_rows_loop(
@@ -483,8 +506,9 @@ machine invalidate_csr_rows_loop(
     row_ends: @mutable [u32]
 )
     requires index <= domain_count && offsets.length > domain_count && row_ends.length >= domain_count
-    terminates by domain_count - index {
-    transition index < domain_count {
+    terminates by domain_count - index
+{
+    match index < domain_count {
         true -> {
             offsets[index] = 1u32;
             row_ends[index] = 0u32;
@@ -493,7 +517,7 @@ machine invalidate_csr_rows_loop(
         false -> {
             offsets[domain_count] = 0u32;
         }
-    }
+    };
 }
 
 public machine build_domain_conflict_csr(
@@ -503,7 +527,8 @@ public machine build_domain_conflict_csr(
     row_ends: @mutable [u32],
     entries: @mutable [u32]
 )
-    requires offsets.length > domain_count && row_ends.length >= domain_count {
+    requires offsets.length > domain_count && row_ends.length >= domain_count
+{
     match domain_count > 536870912u64 {
         true -> {
             invalidate_csr_rows_loop(domain_count, 0u64, offsets, row_ends);
@@ -533,7 +558,7 @@ public machine build_domain_conflict_csr(
                 }
             };
         }
-    }
+    };
 }
 
 // Binary search for `(left, right)` relation pair in sorted CSR row.
@@ -544,15 +569,16 @@ machine lookup_row_bsearch(
     span: u64
 ) -> DomainPair
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: DomainPair = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= entries.length - lo {
+            match half < span && half <= entries.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let remaining: u64 = span - half;
-                    transition remaining >= 1u64 {
+                    match remaining >= 1u64 {
                         true -> {
                             let right_span: u64 = remaining - 1u64;
                             let nid: u32 = neighbor_id(entries[mid]);
@@ -572,7 +598,8 @@ machine lookup_row_bsearch(
             }
         },
         false -> DomainPair { interferes: false, left_defines: false, right_defines: false }
-    }
+    };
+    outcome
 }
 
 machine row_strictly_sorted_loop(
@@ -580,15 +607,17 @@ machine row_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true ->
             match neighbor_id(entries[index - 1u64]) < neighbor_id(entries[index]) {
                 false -> false,
                 true -> row_strictly_sorted_loop(entries, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_domain_pair(
@@ -599,7 +628,7 @@ public machine lookup_domain_pair(
     right: u32
 ) -> DomainPair {
     let fail_closed: DomainPair = DomainPair { interferes: true, left_defines: true, right_defines: true };
-    match left < offsets.length && left < row_ends.length && right < 536870912u32 {
+    let outcome: DomainPair = match left < offsets.length && left < row_ends.length && right < 536870912u32 {
         false -> fail_closed,
         true -> {
             let start: u64 = offsets[left] as u64;
@@ -608,7 +637,7 @@ public machine lookup_domain_pair(
                 true -> end <= (offsets[left + 1u64] as u64),
                 false -> true
             };
-            transition start <= end && end <= entries.length && next_start_ok {
+            match start <= end && end <= entries.length && next_start_ok {
                 true -> {
                     let row: @[u32] = @entries[start..end];
                     let span: u64 = end - start;
@@ -624,7 +653,8 @@ public machine lookup_domain_pair(
                 false -> fail_closed
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -635,12 +665,13 @@ public machine lookup_domain_pair(
 public machine popcount64(
     first_value: u64
 ) -> u16
-    ensures result <= 64u16 {
+    ensures result <= 64u16
+{
     let x1: u64 = (first_value & 0x5555555555555555u64) +% ((first_value >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
     let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
-    match sum <= 64u64 {
+    transition sum <= 64u64 {
         true -> sum as u16,
         false -> 64u16
     }
@@ -652,14 +683,15 @@ machine zero_u64_loop(
     index: u64
 )
     requires index <= byte_length && byte_length <= array.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             array[index] = 0u64;
             zero_u64_loop(array, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_view_pair_inner(
@@ -678,8 +710,9 @@ machine fill_view_pair_inner(
         && view_count <= views.length
         && view_count <= 64u64
         && conflict_masks_flat.length >= view_count * 8u64
-    terminates by view_count - right_idx {
-    transition right_idx < view_count {
+    terminates by view_count - right_idx
+{
+    let outcome: u64 = match right_idx < view_count {
         true -> {
             let rv: ViewUnitMasks = views[right_idx];
             let right_all: u64 = rv.read_units | rv.write_units;
@@ -695,7 +728,7 @@ machine fill_view_pair_inner(
                 },
                 false -> any_acc
             };
-            transition conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
+            match conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
                 true -> {
                     let end: u64 = base + 8u64;
                     let slot: @mutable [u64] = @mutable conflict_masks_flat[base..end];
@@ -726,7 +759,8 @@ machine fill_view_pair_inner(
             }
         },
         false -> any_acc
-    }
+    };
+    outcome
 }
 
 machine fill_view_pair_outer(
@@ -741,8 +775,9 @@ machine fill_view_pair_outer(
         && view_count <= any_conflict_mask.length
         && view_count <= 64u64
         && conflict_masks_flat.length >= view_count * 8u64
-    terminates by view_count - left_idx {
-    transition left_idx < view_count {
+    terminates by view_count - left_idx
+{
+    match left_idx < view_count {
         true -> {
             let lv: ViewUnitMasks = views[left_idx];
             let left_all: u64 = lv.read_units | lv.write_units;
@@ -751,7 +786,7 @@ machine fill_view_pair_outer(
             fill_view_pair_outer(views, view_count, left_idx + 1u64, any_conflict_mask, conflict_masks_flat)
         },
         false -> {}
-    }
+    };
 }
 
 machine combine_conflict_masks_loop(
@@ -760,11 +795,12 @@ machine combine_conflict_masks_loop(
     conflict_masks_flat: @mutable [u64]
 )
     requires index <= view_count && view_count <= 64u64 && conflict_masks_flat.length >= view_count * 8u64
-    terminates by view_count - index {
-    transition index < view_count {
+    terminates by view_count - index
+{
+    match index < view_count {
         true -> {
             let base: u64 = index * 8u64;
-            transition conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
+            match conflict_masks_flat.length >= 8u64 && base <= conflict_masks_flat.length - 8u64 {
                 true -> {
                     let end: u64 = base + 8u64;
                     let slot: @mutable [u64] = @mutable conflict_masks_flat[base..end];
@@ -781,7 +817,7 @@ machine combine_conflict_masks_loop(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine precompute_physical_conflict_tables(
@@ -789,7 +825,8 @@ public machine precompute_physical_conflict_tables(
     any_conflict_mask: @mutable [u64],
     conflict_masks_flat: @mutable [u64]
 )
-    requires views.length <= 64u64 && views.length <= any_conflict_mask.length && conflict_masks_flat.length >= views.length * 8u64 {
+    requires views.length <= 64u64 && views.length <= any_conflict_mask.length && conflict_masks_flat.length >= views.length * 8u64
+{
     let vc: u64 = views.length;
     zero_u64_loop(conflict_masks_flat, vc * 8u64, 0u64);
     fill_view_pair_outer(views, vc, 0u64, any_conflict_mask, conflict_masks_flat);
@@ -808,8 +845,9 @@ machine summarize_counts_loop(
     out_counts: @mutable [u16]
 ) -> PhysicalConflictSummary
     requires index <= view_count && view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
-    terminates by view_count - index {
-    transition index < view_count {
+    terminates by view_count - index
+{
+    let outcome: PhysicalConflictSummary = match index < view_count {
         true -> {
             match (used_views_mask & BIT64[index]) != 0u64 {
                 true -> {
@@ -839,7 +877,8 @@ machine summarize_counts_loop(
                 max_any_physical_conflicts: max_c,
                 uniform_physical_conflicts: uniform
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_used_physical_counts(
@@ -848,7 +887,8 @@ public machine compute_used_physical_counts(
     used_views_mask: u64,
     out_counts: @mutable [u16]
 ) -> PhysicalConflictSummary
-    requires view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64 {
+    requires view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
+{
     summarize_counts_loop(any_conflict_mask, view_count, used_views_mask, 0u64, 0u16, false, 0u16, true, out_counts)
 }
 
@@ -858,7 +898,7 @@ public machine query_conflict_mask(
     other_view: u16
 ) -> u64 {
     let index: u64 = (other_view as u64) * 8u64 + (domain_pair_to_mask(pair) as u64);
-    match index < conflict_masks_flat.length {
+    transition index < conflict_masks_flat.length {
         true -> conflict_masks_flat[index],
         false -> 18446744073709551615u64
     }
@@ -886,10 +926,11 @@ public machine propagate_singleton_domains_csr_worklist(
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
     requires queue.length >= domain_count
-    requires processed.length >= domain_count {
+    requires processed.length >= domain_count
+{
     zero_bool_slice(processed, domain_count, 0u64);
     let seed: SingletonRelaxResult = seed_singleton_domains(domain_count, domain_masks, queue, processed, 0u64, 0u64);
-    match seed.satisfiable && seed.queue_tail <= queue.length {
+    transition seed.satisfiable && seed.queue_tail <= queue.length {
         false -> false,
         true ->
             drain_singleton_queue(
@@ -913,14 +954,15 @@ public machine propagate_singleton_domains_csr_worklist(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = false;
                 zero_bool_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine is_singleton_mask(
@@ -933,8 +975,9 @@ public machine propagate_singleton_domains_csr_worklist(
     machine find_single_view_bit(
         mask: u64
     ) -> u64
-        ensures result <= 64u64 {
-        match mask == 0u64 {
+        ensures result <= 64u64
+    {
+        let outcome: u64 = match mask == 0u64 {
             true -> 64u64,
             false -> {
                 let b5: u64 = match (mask & 0xffffffffu64) == 0u64 {
@@ -968,7 +1011,8 @@ public machine propagate_singleton_domains_csr_worklist(
                 };
                 b5 + b4 + b3 + b2 + b1 + b0
             }
-        }
+        };
+        outcome
     }
 
     machine seed_singleton_domains(
@@ -981,8 +1025,9 @@ public machine propagate_singleton_domains_csr_worklist(
     ) -> SingletonRelaxResult
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires domain_index <= d_count && tail <= domain_index
-        terminates by d_count - domain_index {
-        transition domain_index < d_count {
+        terminates by d_count - domain_index
+    {
+        let outcome: SingletonRelaxResult = match domain_index < d_count {
             false -> SingletonRelaxResult { satisfiable: true, queue_tail: tail },
             true -> {
                 let domain_mask: u64 = masks[domain_index];
@@ -999,7 +1044,8 @@ public machine propagate_singleton_domains_csr_worklist(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine relax_neighbors_for_singleton(
@@ -1018,8 +1064,9 @@ public machine propagate_singleton_domains_csr_worklist(
         requires end_pos <= nbrs.length && position <= end_pos
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires tail <= wl.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: SingletonRelaxResult = match position < end_pos {
             false -> SingletonRelaxResult { satisfiable: true, queue_tail: tail },
             true -> {
                 let packed: u32 = nbrs[position];
@@ -1064,7 +1111,8 @@ public machine propagate_singleton_domains_csr_worklist(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_singleton_queue(
@@ -1083,8 +1131,9 @@ public machine propagate_singleton_domains_csr_worklist(
         requires offs.length > d_count && ends.length >= d_count
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires head <= tail && tail <= wl.length
-        terminates by budget {
-        transition head >= tail {
+        terminates by budget
+    {
+        let outcome: bool8 = match head >= tail {
             true -> true,
             false ->
                 match budget == 0u64 {
@@ -1146,6 +1195,7 @@ public machine propagate_singleton_domains_csr_worklist(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

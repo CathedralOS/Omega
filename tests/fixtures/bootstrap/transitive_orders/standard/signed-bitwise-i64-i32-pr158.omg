@@ -4,8 +4,9 @@ public machine check_bits(v: i64, w: i32) -> bool8 {
     m == 42i64 && x == 42i32
 }
 public machine main() -> u8 {
-    match check_bits(-246i64, 37i32) && !check_bits(-256i64, 37i32) {
+    let outcome: u8 = match check_bits(-246i64, 37i32) && !check_bits(-256i64, 37i32) {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

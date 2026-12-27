@@ -24,7 +24,7 @@ public machine classify_rewrite_expression_action(
     name_matches_binding: bool8,
     binding_is_field_component: bool8
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         visible_field_count == 0u64 && active_capture_count == 0u64 -> REWRITE_ACTION_IDENTITY,
         node_kind == REWRITE_NODE_LEAF_LITERAL -> REWRITE_ACTION_IDENTITY,
         node_kind == REWRITE_NODE_SAVED_SUBJECT ->
@@ -39,7 +39,8 @@ public machine classify_rewrite_expression_action(
                 _ -> REWRITE_ACTION_TO_SAVED_SUBJECT
             },
         _ -> REWRITE_ACTION_DESCEND_COPY_ON_CHANGE
-    }
+    };
+    outcome
 }
 
 public machine call_needs_rewrite_allocation(
@@ -65,8 +66,9 @@ public machine count_unshadowed_bindings(
     outer: @[|cm|::TokenSpan],
     shadows: @[|cm|::TokenSpan]
 ) -> u64
-    ensures result <= outer.length {
-    match shadows.length == 0u64 {
+    ensures result <= outer.length
+{
+    transition shadows.length == 0u64 {
         true -> outer.length,
         false -> count(source, outer, shadows, 0u64, 0u64)
     }
@@ -80,8 +82,9 @@ public machine count_unshadowed_bindings(
     ) -> u64
         requires kept <= index && index <= outer.length
         ensures result <= outer.length
-        terminates by outer.length - index {
-        transition index < outer.length {
+        terminates by outer.length - index
+    {
+        let outcome: u64 = match index < outer.length {
             false -> kept,
             true -> {
                 let next: u64 = match |cm|::contains_spelling(source, shadows, outer[index]) {
@@ -90,7 +93,8 @@ public machine count_unshadowed_bindings(
                 };
                 count(source, outer, shadows, index + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }
 

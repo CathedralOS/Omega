@@ -11,7 +11,8 @@ public trait SourceFrontierAndFileReadTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -21,7 +22,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -38,23 +40,26 @@ machine digests_equal(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index == 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index == 32u64 {
             true -> true,
             _ -> {
-                transition left_slice[index] != bytes[index] {
+                match left_slice[index] != bytes[index] {
                     true -> false,
                     _ -> walk(left_slice, bytes, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 // Mirrors `file_read.rs` 4-point drift checks and chunked BLAKE3 streaming.
 public machine test_drift_checked_canonical_file_hash()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let payload: [u8; 25] = "public machine entry() {}";
     let base: |fr|::CanonicalFileMetadata = |fr|::CanonicalFileMetadata {
         is_file: true,
@@ -131,7 +136,8 @@ public machine test_drift_checked_canonical_file_hash()
 // visited operand dedup, and described entry seeding.
 public machine test_source_frontier_and_checkpoint_seeding()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted unique `build_files` insertion and fast-path lookup.
     mutable build_files: [u64; 4];
     let i1: |sf|::SortedInsertResult = |sf|::insert_sorted_unique_u64(@mutable build_files[..], 0u64, 30u64);
@@ -211,7 +217,8 @@ public machine test_source_frontier_and_checkpoint_seeding()
 
 public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted u64 frontier fails closed on search and insert without mutating buf.
     mutable bad_u64: [u64; 3] = [30u64, 10u64, 0u64];
     require_true(!|sf|::registered_root_contains_build_file(@bad_u64[..], 2u64, 30u64));
@@ -276,7 +283,8 @@ public machine test_fail_closed_unsorted_frontier_origins_and_atomic_drift()
 
 public machine test_shared_build_library_admission_and_refusals()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cache: |sf|::SharedBuildLibraryCache = |sf|::shared_build_library_cache_empty();
 
     // Declared-package overlap and mismatched installed-root slot refuse without touching cache.
@@ -385,7 +393,8 @@ public machine test_shared_build_library_admission_and_refusals()
 
 public machine test_wired_source_frontier_and_file_read_entrypoints()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable meta_a: |fr|::CanonicalFileMetadata;
     meta_a.is_file = true;
     meta_a.byte_length = 32u64;
@@ -409,17 +418,19 @@ machine seed_ascending_u64_presorted(
     requires count <= buffer.length
     requires count <= 1000000u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let selected_outcome: u64 = match index < count {
         false -> index,
         true -> {
             let outcome: |sf|::SortedInsertResult = |entrypoints|::insert_sorted_unique_u64_presorted(buffer, index, (index + 1u64) * 10u64);
-            transition outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
+            match outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
                 true -> seed_ascending_u64_presorted(buffer, count, index + 1u64),
                 _ -> 0u64
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine seed_ascending_operands_presorted(
@@ -430,23 +441,26 @@ machine seed_ascending_operands_presorted(
     requires count <= buffer.length
     requires count <= 1000000u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let selected_outcome: u64 = match index < count {
         false -> index,
         true -> {
             let key: |sf|::OperandVisitKey = |sf|::OperandVisitKey { source_id: index + 1u64, alias_id: (index + 1u64) * 3u64 };
             let outcome: |sf|::SortedInsertResult = |entrypoints|::insert_visited_operand_presorted(buffer, index, key);
-            transition outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
+            match outcome.status == |sf|::INSERT_OK_NEW && outcome.new_len == index + 1u64 {
                 true -> seed_ascending_operands_presorted(buffer, count, index + 1u64),
                 _ -> 0u64
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine test_presorted_frontier_lookups_and_inserts()
     satisfies SourceFrontierAndFileReadTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Ascending 32-element fast-path append + middle insert + duplicate + capacity fail-closed.
     mutable files: [u64; 34];
     let seeded_len: u64 = seed_ascending_u64_presorted(@mutable files[..], 32u64, 0u64);

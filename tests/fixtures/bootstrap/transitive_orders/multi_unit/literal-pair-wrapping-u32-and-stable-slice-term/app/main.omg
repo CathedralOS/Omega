@@ -7,7 +7,7 @@ machine use_pair(step_t: u64) -> u64
     requires step_t == 58 || step_t == 65
 {
     let a: u64 = forward_pair(step_t);
-    match step_t <= 65 && step_t >= 58 {
+    transition step_t <= 65 && step_t >= 58 {
         true -> a,
         _ -> 0
     }
@@ -47,14 +47,14 @@ machine wshl32(a: u32, s: u8) -> u32 {
 }
 
 machine cast_wide_i32(raw: u32) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         _ -> 0i32
     }
 }
 
 machine cast_wide_i64(raw: u64) -> i64 {
-    match raw < 9223372036854775808u64 {
+    transition raw < 9223372036854775808u64 {
         true -> raw as i64,
         _ -> 0i64
     }
@@ -67,9 +67,14 @@ machine run_sibling(acc: u32, t: u64) -> u32
     terminates?
 {
     transition t < 4 {
-        true -> run_sibling(bump_val(acc), t + 1),
+        true -> run_sibling_advance(acc, t),
         _ -> acc
     }
+
+    machine run_sibling_advance(acc: u32, t: u64) -> u32
+    requires t <= 4
+    terminates?
+        requires t < 4 { run_sibling(bump_val(acc), t + 1) }
 }
 
 machine consume_chunk(f: @mutable Flag, block: @[u8], base: u64)
@@ -87,13 +92,14 @@ machine finish_chunk(block: @[u8], pos: u64) -> u64
 machine feed_chunk(f: @mutable Flag, data: @[u8], pos: u64) -> u64
     requires pos < data.length
 {
-    match f.busy == 0 && 64 <= data.length - pos {
+    let outcome: u64 = match f.busy == 0 && 64 <= data.length - pos {
         true -> {
             consume_chunk(f, data, pos);
             finish_chunk(data, pos + 64)
         },
         _ -> pos
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 terminates? {
@@ -111,7 +117,7 @@ machine main() -> u8 terminates? {
     mutable buf: [u8; 64];
     buf[0] = 7u8;
     let next_pos: u64 = feed_chunk(@mutable fl, @buf[..], 0);
-    match p1 == 0 && p2 == 7 &&
+    transition p1 == 0 && p2 == 7 &&
         wa == 1u32 && ws == 4294967294u32 && wm == 1u32 && wl == 2u32 &&
         ci32 == 2147483647i32 && ci64 == 9223372036854775807i64 &&
         sib == 14u32 && fl.busy == 7 && next_pos == 64 {

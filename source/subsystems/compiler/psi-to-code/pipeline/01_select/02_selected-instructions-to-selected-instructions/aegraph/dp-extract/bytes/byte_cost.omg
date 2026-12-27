@@ -66,7 +66,7 @@ machine operand_pair_aliases(
 ) -> u8 {
     let left_pos: u64 = left_operand as u64;
     let right_pos: u64 = right_operand as u64;
-    match left_pos < operand_views.length && right_pos < operand_views.length {
+    let outcome: u8 = match left_pos < operand_views.length && right_pos < operand_views.length {
         false -> 2u8,
         true -> {
             let left_view: u64 = operand_views[left_pos] as u64;
@@ -80,7 +80,8 @@ machine operand_pair_aliases(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 0 = false, 1 = true, 2 = invalid operand or view index
@@ -93,7 +94,7 @@ machine operand_aliases_view(
 ) -> u8 {
     let op_pos: u64 = operand_slot as u64;
     let tv: u64 = target_view as u64;
-    match op_pos < operand_views.length && tv < view_count && tv < unit_masks.length {
+    let outcome: u8 = match op_pos < operand_views.length && tv < view_count && tv < unit_masks.length {
         false -> 2u8,
         true -> {
             let op_view: u64 = operand_views[op_pos] as u64;
@@ -106,7 +107,8 @@ machine operand_aliases_view(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 0 = not applicable, 1 = applicable, 2 = invalid predicate
@@ -116,7 +118,7 @@ machine eval_alternative_applicability(
     unit_masks: @[u64],
     operand_views: @[u16]
 ) -> u8 {
-    match spec.applicability == APP_ALWAYS {
+    let outcome: u8 = match spec.applicability == APP_ALWAYS {
         true -> 1u8,
         false ->
             match spec.applicability == APP_OPTIMIZATION_SELECTED {
@@ -211,7 +213,8 @@ machine eval_alternative_applicability(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_baseline_key_loop(
@@ -224,12 +227,13 @@ machine resolve_baseline_key_loop(
     chosen_key: AlternativeKey
 ) -> BaselineKeyResult
     requires alternative_index <= alternatives.length
-    terminates by alternatives.length - alternative_index {
+    terminates by alternatives.length - alternative_index
+{
     let none_res: BaselineKeyResult = BaselineKeyResult {
         found: false,
         key: AlternativeKey { family: 0u16, variant: 0u16 }
     };
-    transition alternative_index < alternatives.length {
+    let outcome: BaselineKeyResult = match alternative_index < alternatives.length {
         true -> {
             let alt: AlternativeSpec = alternatives[alternative_index];
             let eval_res: u8 = eval_alternative_applicability(alt, view_count, unit_masks, operand_views);
@@ -248,7 +252,8 @@ machine resolve_baseline_key_loop(
             }
         },
         false -> BaselineKeyResult { found: has_chosen, key: chosen_key }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aegraph/byte_cost.rs::baseline_key` 1:1.
@@ -269,8 +274,9 @@ machine check_inputs_loop(
     input_index: u64
 ) -> bool8
     requires input_count <= operands.length && input_index <= input_count
-    terminates by input_count - input_index {
-    transition input_index < input_count {
+    terminates by input_count - input_index
+{
+    let outcome: bool8 = match input_index < input_count {
         true -> {
             let inp: OperandBindingSpec = operands[input_index];
             match inp.is_def || inp.virtual_register == result_vreg {
@@ -279,7 +285,8 @@ machine check_inputs_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine find_earlier_vreg_slot_loop(
@@ -290,15 +297,17 @@ machine find_earlier_vreg_slot_loop(
 ) -> u64
     requires limit <= operands.length && earlier_index <= limit
     ensures result <= limit
-    terminates by limit - earlier_index {
-    transition earlier_index < limit {
+    terminates by limit - earlier_index
+{
+    let outcome: u64 = match earlier_index < limit {
         true ->
             match operands[earlier_index].virtual_register == target_vreg {
                 true -> earlier_index,
                 false -> find_earlier_vreg_slot_loop(operands, limit, target_vreg, earlier_index + 1u64)
             },
         false -> limit
-    }
+    };
+    outcome
 }
 
 machine bind_operands_loop(
@@ -310,8 +319,9 @@ machine bind_operands_loop(
 ) -> bool8
     requires operands.length <= 4u64 && out_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
     requires operand_index <= operands.length
-    terminates by operands.length - operand_index {
-    transition operand_index < operands.length {
+    terminates by operands.length - operand_index
+{
+    let outcome: bool8 = match operand_index < operands.length {
         true -> {
             let operation: OperandBindingSpec = operands[operand_index];
             match (operation.operand_position as u64) != operand_index || operation.has_fixed_view || operation.has_tied_to {
@@ -328,7 +338,8 @@ machine bind_operands_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Mirrors `aegraph/byte_cost.rs::encoded_bytes` operand validation & canonical low-register slot binding 1:1.
@@ -344,7 +355,7 @@ public machine bind_baseline_operand_views(
         views: [0u16, 0u16, 0u16, 0u16]
     };
     let arch_ok: bool8 = arch == BYTE_COST_ARCH_X86_64 || arch == BYTE_COST_ARCH_AARCH64;
-    match !arch_ok || operands.length == 0u64 || operands.length > 4u64 || scalar_views.length < 4u64 || vector_views.length < 4u64 {
+    let outcome: BaselineViewsResult = match !arch_ok || operands.length == 0u64 || operands.length > 4u64 || scalar_views.length < 4u64 || vector_views.length < 4u64 {
         true -> invalid,
         false -> {
             let input_count: u64 = operands.length - 1u64;
@@ -360,7 +371,8 @@ public machine bind_baseline_operand_views(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Exact baseline low-register immediate materialization length on x86_64
@@ -370,7 +382,7 @@ public machine x86_mov_imm64_bytes(
     bits: u64
 ) -> u32 {
     let low: u64 = bits & 4294967295u64;
-    match low == bits {
+    let outcome: u32 = match low == bits {
         true -> 5u32,
         false -> {
             let sign_bit: u64 = low & 2147483648u64;
@@ -383,13 +395,15 @@ public machine x86_mov_imm64_bytes(
                 false -> 10u32
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arm64_nonzero_chunks(
     bits: u64
 ) -> u32
-    ensures result <= 4u32 {
+    ensures result <= 4u32
+{
     let c0: u32 = match (bits & 65535u64) != 0u64 {
         true -> 1u32,
         false -> 0u32
@@ -433,8 +447,9 @@ machine sum_sequence_bytes_loop(
     accumulator: u64
 ) -> SequenceBytesResult
     requires row_bytes.length == row_valid.length && row_index <= row_bytes.length
-    terminates by row_bytes.length - row_index {
-    transition row_index < row_bytes.length {
+    terminates by row_bytes.length - row_index
+{
+    let outcome: SequenceBytesResult = match row_index < row_bytes.length {
         true ->
             match !row_valid[row_index] {
                 true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
@@ -453,7 +468,8 @@ machine sum_sequence_bytes_loop(
                 }
             },
         false -> SequenceBytesResult { valid: true, total_bytes: accumulator }
-    }
+    };
+    outcome
 }
 
 // Mirrors `aegraph/byte_cost.rs::sequence_bytes` 1:1.
@@ -461,7 +477,7 @@ public machine sum_sequence_bytes(
     row_bytes: @[u32],
     row_valid: @[bool8]
 ) -> SequenceBytesResult {
-    match row_bytes.length != row_valid.length {
+    transition row_bytes.length != row_valid.length {
         true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },
         false -> sum_sequence_bytes_loop(row_bytes, row_valid, 0u64, 0u64)
     }

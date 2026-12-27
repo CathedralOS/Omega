@@ -201,15 +201,15 @@ public machine align_up_u64(
     value: u64,
     align: u64
 ) -> u64 {
-    transition (align <= 1u64) {
+    let outcome: u64 = match (align <= 1u64) {
         true -> value,
         false -> {
             let remaining: u64 = value % align;
-            transition (remaining == 0u64) {
+            match (remaining == 0u64) {
                 true -> value,
                 false -> {
                     let add: u64 = align - remaining;
-                    transition (value > 18446744073709551615u64 - add) {
+                    match (value > 18446744073709551615u64 - add) {
                         true -> 18446744073709551615u64,
                         false -> {
                             value + add
@@ -218,7 +218,8 @@ public machine align_up_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine max_u64(
@@ -253,12 +254,13 @@ machine effective_int_bits(
 machine ceil_div8(
     eff_bits: u64
 ) -> u64 {
-    transition (eff_bits <= 18446744073709551608u64) {
+    let outcome: u64 = match (eff_bits <= 18446744073709551608u64) {
         true -> {
             (eff_bits + 7u64) / 8u64
         },
         false -> 2305843009213693951u64
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_size_align`.
@@ -267,27 +269,27 @@ public machine scalar_size_align(
     bits: u64,
     pointer_bytes: u64
 ) -> SizeAlign {
-    transition (kind == SCALAR_KIND_BOOL) {
+    let outcome: SizeAlign = match (kind == SCALAR_KIND_BOOL) {
         true -> SizeAlign { size: 1u64, align: 1u64 },
         false -> {
-            transition (kind == SCALAR_KIND_F32) {
+            match (kind == SCALAR_KIND_F32) {
                 true -> SizeAlign { size: 4u64, align: 4u64 },
                 false -> {
-                    transition (kind == SCALAR_KIND_F64) {
+                    match (kind == SCALAR_KIND_F64) {
                         true -> SizeAlign { size: 8u64, align: 8u64 },
                         false -> {
-                            transition (kind == SCALAR_KIND_CALLABLE) {
+                            match (kind == SCALAR_KIND_CALLABLE) {
                                 true -> {
                                     let position: u64 = max_u64(pointer_bytes, 4u64);
                                     SizeAlign { size: position, align: position }
                                 },
                                 false -> {
-                                    transition (kind == SCALAR_KIND_ADDR) {
+                                    match (kind == SCALAR_KIND_ADDR) {
                                         true -> {
-                                            transition (bits == 32u64) {
+                                            match (bits == 32u64) {
                                                 true -> SizeAlign { size: 4u64, align: 4u64 },
                                                 false -> {
-                                                    transition (bits == 64u64) {
+                                                    match (bits == 64u64) {
                                                         true -> SizeAlign { size: 8u64, align: 8u64 },
                                                         false -> {
                                                             let pointer: u64 = max_u64(pointer_bytes, 4u64);
@@ -312,7 +314,8 @@ public machine scalar_size_align(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search `spans` (sorted by ascending `base`) for `partition_point(|s| s.base <= addr)`.
@@ -326,8 +329,9 @@ machine span_partition_point_loop(
     requires count <= spans.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -343,7 +347,8 @@ machine span_partition_point_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_guest_span_at(
@@ -354,20 +359,22 @@ machine check_guest_span_at(
     end: u64
 ) -> FindSpanResult
     requires count <= spans.length
-    requires span_idx < count {
+    requires span_idx < count
+{
     let span: GuestSpanRow = spans[span_idx];
     let base: u64 = span.base;
     let byte_len: u64 = span.byte_len;
-    transition (base > 4294967295u64 || byte_len > 4294967295u64 - base || address < base) {
+    let outcome: FindSpanResult = match (base > 4294967295u64 || byte_len > 4294967295u64 - base || address < base) {
         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
         false -> {
             let span_end: u64 = base + byte_len;
-            transition (end <= span_end) {
+            match (end <= span_end) {
                 true -> FindSpanResult { found: true, span_idx: span_idx, offset: address - base },
                 false -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GuestAddressTable::find_span`.
@@ -377,23 +384,24 @@ public machine find_guest_span(
     address: u64,
     byte_length: u64
 ) -> FindSpanResult
-    requires count <= spans.length {
-    transition (count == 0u64 || address > 4294967295u64 || byte_length > 4294967295u64 || address > 4294967295u64 - byte_length) {
+    requires count <= spans.length
+{
+    let outcome: FindSpanResult = match (count == 0u64 || address > 4294967295u64 || byte_length > 4294967295u64 || address > 4294967295u64 - byte_length) {
         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
         false -> {
-            transition (address < spans[0u64].base) {
+            match (address < spans[0u64].base) {
                 true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
                 false -> {
                     let end: u64 = address + byte_length;
                     let last_idx: u64 = count - 1u64;
-                    transition (address >= spans[last_idx].base) {
+                    match (address >= spans[last_idx].base) {
                         true -> check_guest_span_at(spans, count, last_idx, address, end),
                         false ->
                             match last_idx <= 1u64 {
                                 true -> check_guest_span_at(spans, count, 0u64, address, end),
                                 false -> {
                                     let index: u64 = span_partition_point_loop(spans, count, 1u64, last_idx - 1u64, address);
-                                    transition (index == 0u64 || index > count) {
+                                    match (index == 0u64 || index > count) {
                                         true -> FindSpanResult { found: false, span_idx: 0u64, offset: 0u64 },
                                         false -> check_guest_span_at(spans, count, index - 1u64, address, end)
                                     }
@@ -403,7 +411,8 @@ public machine find_guest_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encode_scalar_bytes` for little-endian u64 up to 8 bytes into caller buffer.
@@ -414,14 +423,15 @@ public machine encode_u64_le_loop(
     out: @mutable [u8]
 )
     requires index <= out.length
-    terminates by out.length - index {
-    transition (index >= byte_count || index >= out.length) {
+    terminates by out.length - index
+{
+    match (index >= byte_count || index >= out.length) {
         true -> {},
         false -> {
             out[index] = (raw % 256u64) as u8;
             encode_u64_le_loop(raw / 256u64, byte_count, index + 1u64, out)
         }
-    }
+    };
 }
 
 machine decode_u64_le_rev_loop(
@@ -429,15 +439,17 @@ machine decode_u64_le_rev_loop(
     remaining: u64,
     accumulator: u64
 ) -> u64
-    terminates by remaining {
-    transition (remaining == 0u64 || remaining > bytes.length || accumulator > 72057594037927935u64) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining == 0u64 || remaining > bytes.length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
             let next_rem: u64 = remaining - 1u64;
             let right: u64 = bytes[next_rem] as u64;
             decode_u64_le_rev_loop(bytes, next_rem, accumulator * 256u64 + right)
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_u64_le(
@@ -455,8 +467,9 @@ machine zero_fill_slice_loop(
 )
     requires write_index <= write_end
     requires write_end <= out.length
-    terminates by write_end - write_index {
-    transition write_end - write_index >= 32u64 && out.length >= 32u64 && write_index <= out.length - 32u64 {
+    terminates by write_end - write_index
+{
+    match write_end - write_index >= 32u64 && out.length >= 32u64 && write_index <= out.length - 32u64 {
         true -> {
             |byte_obs|::store_u64_le(out, write_index, 0u64);
             |byte_obs|::store_u64_le(out, write_index + 8u64, 0u64);
@@ -486,7 +499,7 @@ machine zero_fill_slice_loop(
                             }
                     }
             }
-    }
+    };
 }
 
 // Mirrors `guest_memory.rs::read_place_range` zero-byte-array fast path:
@@ -499,7 +512,7 @@ public machine fill_zeroed_byte_array_overlap(
     byte_length: u64,
     out: @mutable [u8]
 ) -> u64 {
-    transition (req_offset >= req_end || byte_length > 18446744073709551615u64 - node_offset) {
+    let outcome: u64 = match (req_offset >= req_end || byte_length > 18446744073709551615u64 - node_offset) {
         true -> 0u64,
         false -> {
             let node_end: u64 = node_offset + byte_length;
@@ -511,12 +524,12 @@ public machine fill_zeroed_byte_array_overlap(
                 true -> req_end,
                 false -> node_end
             };
-            transition (overlap_start < req_offset || overlap_start >= overlap_end) {
+            match (overlap_start < req_offset || overlap_start >= overlap_end) {
                 true -> 0u64,
                 false -> {
                     let out_start: u64 = overlap_start - req_offset;
                     let out_end: u64 = overlap_end - req_offset;
-                    transition (out_start > out_end || out_end > out.length) {
+                    match (out_start > out_end || out_end > out.length) {
                         true -> 0u64,
                         false -> {
                             zero_fill_slice_loop(out, out_start, out_end);
@@ -526,7 +539,8 @@ public machine fill_zeroed_byte_array_overlap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -538,22 +552,23 @@ public machine align_up_u32_checked(
     value: u64,
     align: u64
 ) -> CheckedU64Result {
-    transition (align == 0u64 || value > U32_MAX_U64 || align > U32_MAX_U64) {
+    let outcome: CheckedU64Result = match (align == 0u64 || value > U32_MAX_U64 || align > U32_MAX_U64) {
         true -> CheckedU64Result { ok: false, value: 0u64 },
         false -> {
             let remaining: u64 = value % align;
-            transition (remaining == 0u64) {
+            match (remaining == 0u64) {
                 true -> CheckedU64Result { ok: true, value: value },
                 false -> {
                     let add: u64 = align - remaining;
-                    transition (value > U32_MAX_U64 - add) {
+                    match (value > U32_MAX_U64 - add) {
                         true -> CheckedU64Result { ok: false, value: 0u64 },
                         false -> CheckedU64Result { ok: true, value: value + add }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_add_u64(
@@ -582,8 +597,9 @@ machine saturating_mul_u64_loop(
     accumulator: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition (remaining == 0u64 || left == 0u64 || right == 0u64) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining == 0u64 || left == 0u64 || right == 0u64) {
         true -> accumulator,
         false -> {
             let next_acc: u64 = match (right % 2u64) == 1u64 {
@@ -591,12 +607,13 @@ machine saturating_mul_u64_loop(
                 false -> accumulator
             };
             let next_b: u64 = right / 2u64;
-            transition (next_b == 0u64) {
+            match (next_b == 0u64) {
                 true -> next_acc,
                 false -> saturating_mul_u64_loop(saturating_add_u64(left, left), next_b, next_acc, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine saturating_mul_u64(
@@ -612,12 +629,13 @@ machine checked_mul_u64_loop(
     accumulator: u64,
     remaining: u64
 ) -> CheckedU64Result
-    terminates by remaining {
-    transition (remaining == 0u64 || left == 0u64 || right == 0u64) {
+    terminates by remaining
+{
+    let outcome: CheckedU64Result = match (remaining == 0u64 || left == 0u64 || right == 0u64) {
         true -> CheckedU64Result { ok: true, value: accumulator },
         false -> {
             let add_overflow: bool8 = (right % 2u64) == 1u64 && accumulator > U64_MAX_VALUE - left;
-            transition (add_overflow) {
+            match (add_overflow) {
                 true -> CheckedU64Result { ok: false, value: 0u64 },
                 false -> {
                     let next_acc: u64 = match (right % 2u64) == 1u64 {
@@ -625,10 +643,10 @@ machine checked_mul_u64_loop(
                         false -> accumulator
                     };
                     let next_b: u64 = right / 2u64;
-                    transition (next_b == 0u64) {
+                    match (next_b == 0u64) {
                         true -> CheckedU64Result { ok: true, value: next_acc },
                         false -> {
-                            transition (left > U64_MAX_VALUE - left) {
+                            match (left > U64_MAX_VALUE - left) {
                                 true -> CheckedU64Result { ok: false, value: 0u64 },
                                 false -> checked_mul_u64_loop(left + left, next_b, next_acc, remaining - 1u64)
                             }
@@ -637,7 +655,8 @@ machine checked_mul_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine checked_mul_u64(
@@ -651,17 +670,18 @@ public machine div_ceil_u64(
     value: u64,
     divisor: u64
 ) -> u64 {
-    transition (divisor == 0u64) {
+    let outcome: u64 = match (divisor == 0u64) {
         true -> 0u64,
         false -> {
             let quotient: u64 = value / divisor;
             let range_value: u64 = value % divisor;
-            transition (range_value != 0u64) {
+            match (range_value != 0u64) {
                 true -> saturating_add_u64(quotient, 1u64),
                 false -> quotient
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -681,15 +701,16 @@ machine compare_u64_order(
     left: u64,
     right: u64
 ) -> u8 {
-    transition (left < right) {
+    let outcome: u8 = match (left < right) {
         true -> GUEST_ORDER_LESS,
         false -> {
-            transition (left > right) {
+            match (left > right) {
                 true -> GUEST_ORDER_GREATER,
                 false -> GUEST_ORDER_EQUAL
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_coord_slices_loop(
@@ -703,21 +724,22 @@ machine compare_coord_slices_loop(
     index: u64
 ) -> u8
     requires index <= common_len
-    terminates by common_len - index {
-    transition (index >= common_len) {
+    terminates by common_len - index
+{
+    let outcome: u8 = match (index >= common_len) {
         true -> compare_u64_order(len_a, len_b),
         false -> {
-            transition (start_a >= pool_a.length || common_len > pool_a.length - start_a || start_b >= pool_b.length || common_len > pool_b.length - start_b) {
+            match (start_a >= pool_a.length || common_len > pool_a.length - start_a || start_b >= pool_b.length || common_len > pool_b.length - start_b) {
                 true -> compare_u64_order(len_a, len_b),
                 false -> {
                     let ca: |sa|::Coordinate = pool_a[start_a + index];
                     let cb: |sa|::Coordinate = pool_b[start_b + index];
                     let kind_cmp: u8 = compare_u64_order(ca.kind, cb.kind);
-                    transition (kind_cmp != GUEST_ORDER_EQUAL) {
+                    match (kind_cmp != GUEST_ORDER_EQUAL) {
                         true -> kind_cmp,
                         false -> {
                             let val_cmp: u8 = compare_u64_order(ca.value, cb.value);
-                            transition (val_cmp != GUEST_ORDER_EQUAL) {
+                            match (val_cmp != GUEST_ORDER_EQUAL) {
                                 true -> val_cmp,
                                 false -> compare_coord_slices_loop(pool_a, start_a, len_a, pool_b, start_b, len_b, common_len, index + 1u64)
                             }
@@ -726,7 +748,8 @@ machine compare_coord_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Ord` on `ScalarStorageAddress` (`namespace`, `root`, `path`).
@@ -737,11 +760,11 @@ public machine compare_guest_storage_keys(
     pool_b: @[|sa|::Coordinate]
 ) -> u8 {
     let ns_cmp: u8 = compare_u64_order(left.namespace, right.namespace);
-    transition (ns_cmp != GUEST_ORDER_EQUAL) {
+    let outcome: u8 = match (ns_cmp != GUEST_ORDER_EQUAL) {
         true -> ns_cmp,
         false -> {
             let root_cmp: u8 = compare_u64_order(left.root, right.root);
-            transition (root_cmp != GUEST_ORDER_EQUAL) {
+            match (root_cmp != GUEST_ORDER_EQUAL) {
                 true -> root_cmp,
                 false -> {
                     let common_len: u64 = min_u64(left.path_len, right.path_len);
@@ -749,7 +772,8 @@ public machine compare_guest_storage_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_fill_u64_range_loop(
@@ -759,14 +783,15 @@ machine zero_fill_u64_range_loop(
 )
     requires start <= end
     requires end <= buffer.length
-    terminates by end - start {
-    transition (start >= end) {
+    terminates by end - start
+{
+    match (start >= end) {
         true -> {},
         false -> {
             buffer[start] = UNALLOCATED_GUEST_MACHINE;
             zero_fill_u64_range_loop(buffer, start + 1u64, end)
         }
-    }
+    };
 }
 
 // Mirrors `GuestAddressTable::alloc_machine`.
@@ -775,28 +800,27 @@ public machine guest_address_table_alloc_machine(
     by_machine: @mutable [u64],
     machine_id: u64
 ) -> GuestAllocResult {
-    transition (machine_id == 0u64 || state.by_machine_len > by_machine.length) {
+    let outcome: GuestAllocResult = match (machine_id == 0u64 || state.by_machine_len > by_machine.length) {
         true -> GuestAllocResult { ok: false, address: 0u64, next_state: state },
         false -> {
             let index: u64 = machine_id - 1u64;
-            transition (index >= by_machine.length) {
+            match (index >= by_machine.length) {
                 true -> GuestAllocResult { ok: false, address: 0u64, next_state: state },
                 false -> {
                     let has_existing: bool8 = index < state.by_machine_len && by_machine[index] != UNALLOCATED_GUEST_MACHINE;
-                    transition (has_existing) {
+                    match (has_existing) {
                         true -> GuestAllocResult { ok: true, address: by_machine[index], next_state: state },
                         false -> {
                             let addr: u64 = state.machine_cursor;
-                            transition (addr == UNALLOCATED_GUEST_MACHINE || addr < GUEST_MACHINE_BASE || addr > GUEST_MACHINE_LIMIT - GUEST_MACHINE_STEP) {
+                            match (addr == UNALLOCATED_GUEST_MACHINE || addr < GUEST_MACHINE_BASE || addr > GUEST_MACHINE_LIMIT - GUEST_MACHINE_STEP) {
                                 true -> GuestAllocResult { ok: false, address: 0u64, next_state: state },
                                 false -> {
                                     let next_cursor: u64 = addr + GUEST_MACHINE_STEP;
                                     let needed_len: u64 = index + 1u64;
-                                    let new_len: u64 = match
-                                    state.by_machine_len >= needed_len {
-                                        true -> state.by_machine_len, false -> needed_len
-                                    }
-                                    ;
+                                    let new_len: u64 = match state.by_machine_len >= needed_len {
+                                        true -> state.by_machine_len,
+                                        false -> needed_len
+                                    };
                                     match state.by_machine_len < new_len {
                                         true -> {
                                             zero_fill_u64_range_loop(by_machine, state.by_machine_len, new_len);
@@ -819,7 +843,8 @@ public machine guest_address_table_alloc_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data StorageBinarySearchResult [copy] {
@@ -840,8 +865,9 @@ machine storage_binary_search_loop(
     requires count <= by_storage.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: StorageBinarySearchResult = match span == 0u64 {
         true -> StorageBinarySearchResult { found: false, index: lo },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -862,7 +888,8 @@ machine storage_binary_search_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GuestAddressTable::get_storage`.
@@ -873,28 +900,29 @@ public machine guest_address_table_get_storage(
     key: GuestStorageKey,
     key_coords: @[|sa|::Coordinate]
 ) -> GuestLookupResult {
-    transition (state.by_storage_len == 0u64 || state.by_storage_len > by_storage.length || key.path_start > key_coords.length || key.path_len > key_coords.length - key.path_start) {
+    let outcome: GuestLookupResult = match (state.by_storage_len == 0u64 || state.by_storage_len > by_storage.length || key.path_start > key_coords.length
+            || key.path_len > key_coords.length - key.path_start) {
         true -> GuestLookupResult { found: false, address: 0u64 },
         false -> {
             let first_cmp: u8 = compare_guest_storage_keys(key, key_coords, by_storage[0u64].key, entry_coords);
-            transition (first_cmp == GUEST_ORDER_LESS) {
+            match (first_cmp == GUEST_ORDER_LESS) {
                 true -> GuestLookupResult { found: false, address: 0u64 },
                 false -> {
-                    transition (first_cmp == GUEST_ORDER_EQUAL) {
+                    match (first_cmp == GUEST_ORDER_EQUAL) {
                         true -> GuestLookupResult { found: true, address: by_storage[0u64].base },
                         false -> {
                             let last_index: u64 = state.by_storage_len - 1u64;
-                            transition (last_index == 0u64) {
+                            match (last_index == 0u64) {
                                 true -> GuestLookupResult { found: false, address: 0u64 },
                                 false -> {
                                     let last_cmp: u8 = compare_guest_storage_keys(key, key_coords, by_storage[last_index].key, entry_coords);
-                                    transition (last_cmp == GUEST_ORDER_GREATER) {
+                                    match (last_cmp == GUEST_ORDER_GREATER) {
                                         true -> GuestLookupResult { found: false, address: 0u64 },
                                         false -> {
-                                            transition (last_cmp == GUEST_ORDER_EQUAL) {
+                                            match (last_cmp == GUEST_ORDER_EQUAL) {
                                                 true -> GuestLookupResult { found: true, address: by_storage[last_index].base },
                                                 false -> {
-                                                    transition (last_index <= 1u64) {
+                                                    match (last_index <= 1u64) {
                                                         true -> GuestLookupResult { found: false, address: 0u64 },
                                                         false -> {
                                                             let search: StorageBinarySearchResult = storage_binary_search_loop(
@@ -906,7 +934,7 @@ public machine guest_address_table_get_storage(
                                                                 1u64,
                                                                 last_index - 1u64
                                                             );
-                                                            transition (search.found && search.index < state.by_storage_len) {
+                                                            match (search.found && search.index < state.by_storage_len) {
                                                                 true -> GuestLookupResult { found: true, address: by_storage[search.index].base },
                                                                 false -> GuestLookupResult { found: false, address: 0u64 }
                                                             }
@@ -923,7 +951,8 @@ public machine guest_address_table_get_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine storage_find_insert_pos(
@@ -933,29 +962,30 @@ machine storage_find_insert_pos(
     key: GuestStorageKey,
     key_coords: @[|sa|::Coordinate]
 ) -> StorageBinarySearchResult
-    requires count <= by_storage.length {
-    transition (count == 0u64) {
+    requires count <= by_storage.length
+{
+    let outcome: StorageBinarySearchResult = match (count == 0u64) {
         true -> StorageBinarySearchResult { found: false, index: 0u64 },
         false -> {
             let last_index: u64 = count - 1u64;
             let last_cmp: u8 = compare_guest_storage_keys(key, key_coords, by_storage[last_index].key, entry_coords);
-            transition (last_cmp == GUEST_ORDER_GREATER) {
+            match (last_cmp == GUEST_ORDER_GREATER) {
                 true -> StorageBinarySearchResult { found: false, index: count },
                 false -> {
-                    transition (last_cmp == GUEST_ORDER_EQUAL) {
+                    match (last_cmp == GUEST_ORDER_EQUAL) {
                         true -> StorageBinarySearchResult { found: true, index: last_index },
                         false -> {
-                            transition (last_index == 0u64) {
+                            match (last_index == 0u64) {
                                 true -> StorageBinarySearchResult { found: false, index: 0u64 },
                                 false -> {
                                     let first_cmp: u8 = compare_guest_storage_keys(key, key_coords, by_storage[0u64].key, entry_coords);
-                                    transition (first_cmp == GUEST_ORDER_LESS) {
+                                    match (first_cmp == GUEST_ORDER_LESS) {
                                         true -> StorageBinarySearchResult { found: false, index: 0u64 },
                                         false -> {
-                                            transition (first_cmp == GUEST_ORDER_EQUAL) {
+                                            match (first_cmp == GUEST_ORDER_EQUAL) {
                                                 true -> StorageBinarySearchResult { found: true, index: 0u64 },
                                                 false -> {
-                                                    transition (last_index <= 1u64) {
+                                                    match (last_index <= 1u64) {
                                                         true -> StorageBinarySearchResult { found: false, index: 1u64 },
                                                         false ->
                                                             storage_binary_search_loop(
@@ -979,7 +1009,8 @@ machine storage_find_insert_pos(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_storage_entries_right_loop(
@@ -989,14 +1020,15 @@ machine shift_storage_entries_right_loop(
 )
     requires insert_at <= cursor
     requires cursor < by_storage.length
-    terminates by cursor - insert_at {
-    transition (cursor <= insert_at) {
+    terminates by cursor - insert_at
+{
+    match (cursor <= insert_at) {
         true -> {},
         false -> {
             by_storage[cursor] = by_storage[cursor - 1u64];
             shift_storage_entries_right_loop(by_storage, insert_at, cursor - 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `GuestAddressTable::insert_storage`.
@@ -1010,12 +1042,12 @@ public machine guest_address_table_insert_storage(
     key_coords: @[|sa|::Coordinate],
     span: GuestExposedSpanMeta
 ) -> GuestInsertResult {
-    transition (state.by_storage_len > by_storage.length || state.spans_len > spans.length || state.spans_len > span_rows.length || key.path_start > key_coords.length
-            || key.path_len > key_coords.length - key.path_start) {
+    let outcome: GuestInsertResult = match (state.by_storage_len > by_storage.length || state.spans_len > spans.length || state.spans_len > span_rows.length
+            || key.path_start > key_coords.length || key.path_len > key_coords.length - key.path_start) {
         true -> GuestInsertResult { ok: false, inserted: false, address: 0u64, next_state: state },
         false -> {
             let position: StorageBinarySearchResult = storage_find_insert_pos(@by_storage[..], state.by_storage_len, entry_coords, key, key_coords);
-            transition (position.found && position.index < state.by_storage_len) {
+            match (position.found && position.index < state.by_storage_len) {
                 true -> GuestInsertResult {
                         ok: true,
                         address: by_storage[position.index].base,
@@ -1023,14 +1055,14 @@ public machine guest_address_table_insert_storage(
                         ..
                     },
                 false -> {
-                    transition (state.by_storage_len >= by_storage.length || state.spans_len >= spans.length || state.spans_len >= span_rows.length
+                    match (state.by_storage_len >= by_storage.length || state.spans_len >= spans.length || state.spans_len >= span_rows.length
                             || position.index > state.by_storage_len) {
                         true -> GuestInsertResult { ok: false, inserted: false, address: 0u64, next_state: state },
                         false -> {
                             let raw_advance: u64 = max_u64(span.byte_len, GUEST_STORAGE_MIN_ADVANCE);
                             let advance: CheckedU64Result = align_up_u32_checked(raw_advance, GUEST_STORAGE_ALIGN);
                             let base: u64 = state.storage_cursor;
-                            transition (!advance.ok || base > GUEST_STORAGE_LIMIT || advance.value > GUEST_STORAGE_LIMIT - base) {
+                            match (!advance.ok || base > GUEST_STORAGE_LIMIT || advance.value > GUEST_STORAGE_LIMIT - base) {
                                 true -> GuestInsertResult { ok: false, inserted: false, address: 0u64, next_state: state },
                                 false -> {
                                     let next_cursor: u64 = base + advance.value;
@@ -1071,7 +1103,8 @@ public machine guest_address_table_insert_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1101,16 +1134,18 @@ machine find_type_decl_loop(
     entry_index: u64
 ) -> TypeLookupResult
     requires entry_index <= types.length
-    terminates by types.length - entry_index {
-    transition (entry_index >= types.length) {
+    terminates by types.length - entry_index
+{
+    let outcome: TypeLookupResult = match (entry_index >= types.length) {
         true -> TypeLookupResult { found: false, index: 0u64 },
         false -> {
-            transition (types[entry_index].type_id == type_id) {
+            match (types[entry_index].type_id == type_id) {
                 true -> TypeLookupResult { found: true, index: entry_index },
                 false -> find_type_decl_loop(types, type_id, entry_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_u8_primitive_scalar_type(
@@ -1118,14 +1153,15 @@ public machine is_u8_primitive_scalar_type(
     type_id: u64
 ) -> bool8 {
     let found: TypeLookupResult = find_type_decl_loop(types, type_id, 0u64);
-    transition (!found.found || found.index >= types.length) {
+    let outcome: bool8 = match (!found.found || found.index >= types.length) {
         true -> false,
         false -> {
             let decl: GuestStructuralTypeDecl = types[found.index];
             decl.shape == GUEST_TYPE_SHAPE_PRIMITIVE_SCALAR && decl.scalar.kind == SCALAR_KIND_INT && decl.scalar.bits == 8u64 && !decl.scalar.is_address
                 && !decl.scalar.is_signed
         }
-    }
+    };
+    outcome
 }
 
 const LAYOUT_FRAME_FIXED_ARRAY: u8 = 0u8;
@@ -1156,33 +1192,34 @@ machine layout_eval_stack_loop(
     fuel: u64
 ) -> SizeAlign
     requires depth <= stack.length
-    terminates by fuel {
-    transition (fuel == 0u64) {
+    terminates by fuel
+{
+    let outcome: SizeAlign = match (fuel == 0u64) {
         true -> SizeAlign { size: 0u64, align: 1u64 },
         false -> {
-            transition (!has_child_result) {
+            match (!has_child_result) {
                 true -> {
                     let found: TypeLookupResult = find_type_decl_loop(types, pending_type_id, 0u64);
-                    transition (!found.found || found.index >= types.length) {
+                    match (!found.found || found.index >= types.length) {
                         true -> {
                             let leaf: SizeAlign = SizeAlign { size: 0u64, align: 1u64 };
-                            transition (depth == 0u64) {
+                            match (depth == 0u64) {
                                 true -> leaf,
                                 false -> layout_eval_stack_loop(types, fields, pointer_bytes, stack, depth, max_depth, true, leaf, 0u64, fuel - 1u64)
                             }
                         },
                         false -> {
                             let decl: GuestStructuralTypeDecl = types[found.index];
-                            transition (decl.shape == GUEST_TYPE_SHAPE_FIXED_ARRAY) {
+                            match (decl.shape == GUEST_TYPE_SHAPE_FIXED_ARRAY) {
                                 true -> {
                                     let count: u64 = match decl.has_literal_length {
                                         true -> decl.literal_length,
                                         false -> 0u64
                                     };
-                                    transition (depth >= stack.length || depth >= max_depth) {
+                                    match (depth >= stack.length || depth >= max_depth) {
                                         true -> {
                                             let leaf: SizeAlign = SizeAlign { size: 0u64, align: 1u64 };
-                                            transition (depth == 0u64) {
+                                            match (depth == 0u64) {
                                                 true -> leaf,
                                                 false ->
                                                     layout_eval_stack_loop(types, fields, pointer_bytes, stack, depth, max_depth, true, leaf, 0u64, fuel - 1u64)
@@ -1212,16 +1249,16 @@ machine layout_eval_stack_loop(
                                     }
                                 },
                                 false -> {
-                                    transition (decl.shape == GUEST_TYPE_SHAPE_RECORD_AUTHORED) {
+                                    match (decl.shape == GUEST_TYPE_SHAPE_RECORD_AUTHORED) {
                                         true -> {
                                             let init_align: u64 = max_u64(decl.authored_byte_alignment, 1u64);
-                                            transition (depth >= stack.length || depth >= max_depth) {
+                                            match (depth >= stack.length || depth >= max_depth) {
                                                 true -> {
                                                     let leaf: SizeAlign = SizeAlign {
                                                         size: align_up_u64(decl.authored_byte_size, init_align),
                                                         align: init_align
                                                     };
-                                                    transition (depth == 0u64) {
+                                                    match (depth == 0u64) {
                                                         true -> leaf,
                                                         false ->
                                                             layout_eval_stack_loop(
@@ -1263,12 +1300,12 @@ machine layout_eval_stack_loop(
                                             }
                                         },
                                         false -> {
-                                            transition (decl.shape == GUEST_TYPE_SHAPE_RECORD_AUTO) {
+                                            match (decl.shape == GUEST_TYPE_SHAPE_RECORD_AUTO) {
                                                 true -> {
-                                                    transition (depth >= stack.length || depth >= max_depth) {
+                                                    match (depth >= stack.length || depth >= max_depth) {
                                                         true -> {
                                                             let leaf: SizeAlign = SizeAlign { size: 0u64, align: 1u64 };
-                                                            transition (depth == 0u64) {
+                                                            match (depth == 0u64) {
                                                                 true -> leaf,
                                                                 false ->
                                                                     layout_eval_stack_loop(
@@ -1333,7 +1370,7 @@ machine layout_eval_stack_loop(
                                                                     }
                                                             }
                                                     };
-                                                    transition (depth == 0u64) {
+                                                    match (depth == 0u64) {
                                                         true -> leaf,
                                                         false ->
                                                             layout_eval_stack_loop(
@@ -1359,12 +1396,12 @@ machine layout_eval_stack_loop(
                     }
                 },
                 false -> {
-                    transition (depth == 0u64) {
+                    match (depth == 0u64) {
                         true -> child_result,
                         false -> {
                             let top_idx: u64 = depth - 1u64;
                             let frame: LayoutStackFrame = stack[top_idx];
-                            transition (frame.kind == LAYOUT_FRAME_FIXED_ARRAY) {
+                            match (frame.kind == LAYOUT_FRAME_FIXED_ARRAY) {
                                 true -> {
                                     let eff_align: u64 = max_u64(child_result.align, 1u64);
                                     let stride: u64 = align_up_u64(child_result.size, eff_align);
@@ -1372,7 +1409,7 @@ machine layout_eval_stack_loop(
                                         size: saturating_mul_u64(stride, frame.count_or_start),
                                         align: eff_align
                                     };
-                                    transition (top_idx == 0u64) {
+                                    match (top_idx == 0u64) {
                                         true -> done,
                                         false -> layout_eval_stack_loop(types, fields, pointer_bytes, stack, top_idx, max_depth, true, done, 0u64, fuel - 1u64)
                                     }
@@ -1402,13 +1439,13 @@ machine layout_eval_stack_loop(
                                         false -> frame.next_idx
                                     };
                                     let start_pos: u64 = frame.count_or_start;
-                                    transition (cur_idx >= frame.fields_len || start_pos >= fields.length || cur_idx >= fields.length - start_pos) {
+                                    match (cur_idx >= frame.fields_len || start_pos >= fields.length || cur_idx >= fields.length - start_pos) {
                                         true -> {
                                             let done: SizeAlign = SizeAlign {
                                                 size: align_up_u64(folded_size, folded_align),
                                                 align: folded_align
                                             };
-                                            transition (top_idx == 0u64) {
+                                            match (top_idx == 0u64) {
                                                 true -> done,
                                                 false ->
                                                     layout_eval_stack_loop(
@@ -1428,7 +1465,7 @@ machine layout_eval_stack_loop(
                                         false -> {
                                             let field_pos: u64 = start_pos + cur_idx;
                                             let field: GuestRecordFieldDecl = fields[field_pos];
-                                            transition (frame.kind == LAYOUT_FRAME_RECORD_AUTO && field.is_erased) {
+                                            match (frame.kind == LAYOUT_FRAME_RECORD_AUTO && field.is_erased) {
                                                 true -> {
                                                     stack[top_idx] = LayoutStackFrame {
                                                         kind: frame.kind,
@@ -1457,7 +1494,7 @@ machine layout_eval_stack_loop(
                                                         true -> field.authored_byte_offset,
                                                         false -> 0u64
                                                     };
-                                                    transition (field.is_scalar) {
+                                                    match (field.is_scalar) {
                                                         true -> {
                                                             let sa_val: SizeAlign = guest_scalar_type_size_align(field.scalar, pointer_bytes);
                                                             stack[top_idx] = LayoutStackFrame {
@@ -1484,7 +1521,7 @@ machine layout_eval_stack_loop(
                                                             )
                                                         },
                                                         false -> {
-                                                            transition (field.is_structural) {
+                                                            match (field.is_structural) {
                                                                 true -> {
                                                                     stack[top_idx] = LayoutStackFrame {
                                                                         kind: frame.kind,
@@ -1547,7 +1584,8 @@ machine layout_eval_stack_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `type_size_align`.
@@ -1574,15 +1612,16 @@ machine guest_field_size_align(
     pointer_bytes: u64,
     max_depth: u64
 ) -> SizeAlign {
-    transition (field.is_scalar) {
+    let outcome: SizeAlign = match (field.is_scalar) {
         true -> guest_scalar_type_size_align(field.scalar, pointer_bytes),
         false -> {
-            transition (field.is_structural && max_depth > 0u64) {
+            match (field.is_structural && max_depth > 0u64) {
                 true -> guest_type_size_align(types, fields, field.structural_type_id, pointer_bytes, max_depth - 1u64),
                 false -> SizeAlign { size: 0u64, align: 1u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authored_record_offsets_loop(
@@ -1598,12 +1637,13 @@ machine authored_record_offsets_loop(
 ) -> u64
     requires index <= fields_len
     requires written <= out_rows.length
-    terminates by fields_len - index {
-    transition (index >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
+    terminates by fields_len - index
+{
+    let outcome: u64 = match (index >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
         true -> written,
         false -> {
             let field: GuestRecordFieldDecl = fields[fields_start + index];
-            transition (field.is_erased || written >= out_rows.length) {
+            match (field.is_erased || written >= out_rows.length) {
                 true -> authored_record_offsets_loop(types, fields, fields_start, fields_len, index + 1u64, pointer_bytes, max_depth, out_rows, written),
                 false -> {
                     let sa_val: SizeAlign = guest_field_size_align(types, fields, field, pointer_bytes, max_depth);
@@ -1620,7 +1660,8 @@ machine authored_record_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine auto_record_offsets_loop(
@@ -1637,12 +1678,13 @@ machine auto_record_offsets_loop(
 ) -> u64
     requires index <= fields_len
     requires written <= out_rows.length
-    terminates by fields_len - index {
-    transition (index >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
+    terminates by fields_len - index
+{
+    let outcome: u64 = match (index >= fields_len || fields_start >= fields.length || fields_len > fields.length - fields_start) {
         true -> written,
         false -> {
             let field: GuestRecordFieldDecl = fields[fields_start + index];
-            transition (field.is_erased || written >= out_rows.length) {
+            match (field.is_erased || written >= out_rows.length) {
                 true -> auto_record_offsets_loop(types, fields, fields_start, fields_len, index + 1u64, pointer_bytes, max_depth, cursor, out_rows, written),
                 false -> {
                     let sa_val: SizeAlign = guest_field_size_align(types, fields, field, pointer_bytes, max_depth);
@@ -1668,7 +1710,8 @@ machine auto_record_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `record_field_offsets`.
@@ -1701,25 +1744,25 @@ machine empty_scalar_value(
 public machine zero_scalar_for_type(
     scalar: GuestScalarType
 ) -> GuestScalarDecodeResult {
-    transition (scalar.kind == SCALAR_KIND_BOOL) {
+    let outcome: GuestScalarDecodeResult = match (scalar.kind == SCALAR_KIND_BOOL) {
         true -> GuestScalarDecodeResult {
                 ok: true,
                 value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_BOOL, .. }
             },
         false -> {
-            transition (scalar.kind == SCALAR_KIND_F32) {
+            match (scalar.kind == SCALAR_KIND_F32) {
                 true -> GuestScalarDecodeResult {
                         ok: true,
                         value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F32, .. }
                     },
                 false -> {
-                    transition (scalar.kind == SCALAR_KIND_F64) {
+                    match (scalar.kind == SCALAR_KIND_F64) {
                         true -> GuestScalarDecodeResult {
                                 ok: true,
                                 value: GuestScalarValue { value_kind: GUEST_SCALAR_VALUE_F64, .. }
                             },
                         false -> {
-                            transition (scalar.kind == SCALAR_KIND_INT || scalar.kind == SCALAR_KIND_ADDR) {
+                            match (scalar.kind == SCALAR_KIND_INT || scalar.kind == SCALAR_KIND_ADDR) {
                                 true ->
                                     GuestScalarDecodeResult {
                                         ok: true,
@@ -1736,7 +1779,8 @@ public machine zero_scalar_for_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_bytes_loop(
@@ -1746,7 +1790,8 @@ machine zero_bytes_loop(
 )
     requires byte_length <= out.length
     requires index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     zero_fill_slice_loop(out, index, byte_length);
 }
 
@@ -1756,8 +1801,9 @@ machine write_u64_le_offset_loop(
     offset: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    match {
         (remaining == 8u64 && out.length >= 8u64 && offset <= out.length - 8u64) -> {
             |byte_obs|::store_u64_le(out, offset, raw);
         },
@@ -1769,7 +1815,7 @@ machine write_u64_le_offset_loop(
             out[offset] = (raw % 256u64) as u8;
             write_u64_le_offset_loop(raw / 256u64, out, offset + 1u64, remaining - 1u64)
         }
-    }
+    };
 }
 
 machine read_u64_le_end_rev_loop(
@@ -1778,15 +1824,17 @@ machine read_u64_le_end_rev_loop(
     remaining: u64,
     accumulator: u64
 ) -> u64
-    terminates by remaining {
-    transition (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
+    terminates by remaining
+{
+    let outcome: u64 = match (remaining == 0u64 || end_pos == 0u64 || end_pos > bytes.length || accumulator > 72057594037927935u64) {
         true -> accumulator,
         false -> {
             let prev_pos: u64 = end_pos - 1u64;
             let right: u64 = bytes[prev_pos] as u64;
             read_u64_le_end_rev_loop(bytes, prev_pos, remaining - 1u64, accumulator * 256u64 + right)
         }
-    }
+    };
+    outcome
 }
 
 machine read_u64_le_offset_rev_loop(
@@ -1795,12 +1843,13 @@ machine read_u64_le_offset_rev_loop(
     remaining: u64,
     accumulator: u64
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         (offset > bytes.length || remaining > bytes.length - offset) -> accumulator,
         (accumulator == 0u64 && remaining == 8u64 && bytes.length >= 8u64 && offset <= bytes.length - 8u64) -> |byte_obs|::load_u64_le(bytes, offset),
         (accumulator == 0u64 && remaining == 4u64 && bytes.length >= 4u64 && offset <= bytes.length - 4u64) -> |byte_obs|::load_u32_le(bytes, offset) as u64,
         _ -> read_u64_le_end_rev_loop(bytes, offset + remaining, remaining, accumulator)
-    }
+    };
+    outcome
 }
 
 // Mirrors `encode_scalar_bytes` across Boolean, F32, F64, 128-bit Integer, and HostAddress.
@@ -1812,7 +1861,7 @@ public machine encode_scalar_bytes(
 ) -> GuestScalarEncodeResult {
     let sa_val: SizeAlign = guest_scalar_type_size_align(scalar, pointer_bytes);
     let byte_length: u64 = sa_val.size;
-    transition (byte_length > out.length) {
+    let outcome: GuestScalarEncodeResult = match (byte_length > out.length) {
         true -> GuestScalarEncodeResult { ok: false, written_len: 0u64 },
         false -> {
             zero_bytes_loop(out, byte_length, 0u64);
@@ -1864,7 +1913,8 @@ public machine encode_scalar_bytes(
             };
             GuestScalarEncodeResult { ok: true, written_len: byte_length }
         }
-    }
+    };
+    outcome
 }
 
 data DecodedInt128 [copy] {
@@ -1877,13 +1927,13 @@ machine mask_unsigned_128(
     hi: u64,
     bits: u64
 ) -> DecodedInt128 {
-    transition (bits >= 128u64) {
+    let outcome: DecodedInt128 = match (bits >= 128u64) {
         true -> DecodedInt128 { lo: lo, hi: hi },
         false -> {
-            transition (bits == 64u64) {
+            match (bits == 64u64) {
                 true -> DecodedInt128 { lo: lo, hi: 0u64 },
                 false -> {
-                    transition (bits < 64u64) {
+                    match (bits < 64u64) {
                         true -> {
                             let mask: u64 = (1u64 << bits) - 1u64;
                             DecodedInt128 { lo: lo & mask, hi: 0u64 }
@@ -1897,7 +1947,8 @@ machine mask_unsigned_128(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sign_extend_128(
@@ -1905,10 +1956,10 @@ machine sign_extend_128(
     hi: u64,
     bits: u64
 ) -> DecodedInt128 {
-    transition (bits == 0u64 || bits >= 128u64) {
+    let outcome: DecodedInt128 = match (bits == 0u64 || bits >= 128u64) {
         true -> DecodedInt128 { lo: lo, hi: hi },
         false -> {
-            transition (bits == 64u64) {
+            match (bits == 64u64) {
                 true -> {
                     let is_neg: bool8 = ((lo >> 63u64) & 1u64) != 0u64;
                     let ext_hi: u64 = match is_neg {
@@ -1918,12 +1969,12 @@ machine sign_extend_128(
                     DecodedInt128 { lo: lo, hi: ext_hi }
                 },
                 false -> {
-                    transition (bits < 64u64) {
+                    match (bits < 64u64) {
                         true -> {
                             let mask: u64 = (1u64 << bits) - 1u64;
                             let sign_bit: u64 = 1u64 << (bits - 1u64);
                             let low_val: u64 = lo & mask;
-                            transition ((low_val & sign_bit) != 0u64) {
+                            match ((low_val & sign_bit) != 0u64) {
                                 true -> {
                                     let upper_ones: u64 = U64_MAX_VALUE - mask;
                                     DecodedInt128 { lo: low_val | upper_ones, hi: U64_MAX_VALUE }
@@ -1936,7 +1987,7 @@ machine sign_extend_128(
                             let hi_mask: u64 = (1u64 << hi_bits) - 1u64;
                             let hi_sign: u64 = 1u64 << (hi_bits - 1u64);
                             let hi_low: u64 = hi & hi_mask;
-                            transition ((hi_low & hi_sign) != 0u64) {
+                            match ((hi_low & hi_sign) != 0u64) {
                                 true -> {
                                     let hi_upper: u64 = U64_MAX_VALUE - hi_mask;
                                     DecodedInt128 { lo: lo, hi: hi_low | hi_upper }
@@ -1948,7 +1999,8 @@ machine sign_extend_128(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_scalar_bytes`.
@@ -1959,12 +2011,12 @@ public machine decode_scalar_bytes(
 ) -> GuestScalarDecodeResult {
     let sa_val: SizeAlign = guest_scalar_type_size_align(scalar, pointer_bytes);
     let byte_size: u64 = sa_val.size;
-    transition (bytes.length < byte_size) {
+    let outcome: GuestScalarDecodeResult = match (bytes.length < byte_size) {
         true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
         false -> {
-            transition (scalar.kind == SCALAR_KIND_BOOL) {
+            match (scalar.kind == SCALAR_KIND_BOOL) {
                 true -> {
-                    transition (byte_size < 1u64) {
+                    match (byte_size < 1u64) {
                         true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                         false ->
                             GuestScalarDecodeResult {
@@ -1978,9 +2030,9 @@ public machine decode_scalar_bytes(
                     }
                 },
                 false -> {
-                    transition (scalar.kind == SCALAR_KIND_F32) {
+                    match (scalar.kind == SCALAR_KIND_F32) {
                         true -> {
-                            transition (byte_size < 4u64) {
+                            match (byte_size < 4u64) {
                                 true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                                 false -> {
                                     let bits: u64 = read_u64_le_offset_rev_loop(bytes, 0u64, 4u64, 0u64);
@@ -1992,9 +2044,9 @@ public machine decode_scalar_bytes(
                             }
                         },
                         false -> {
-                            transition (scalar.kind == SCALAR_KIND_F64) {
+                            match (scalar.kind == SCALAR_KIND_F64) {
                                 true -> {
-                                    transition (byte_size < 8u64) {
+                                    match (byte_size < 8u64) {
                                         true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                                         false -> {
                                             let bits: u64 = read_u64_le_offset_rev_loop(bytes, 0u64, 8u64, 0u64);
@@ -2006,13 +2058,13 @@ public machine decode_scalar_bytes(
                                     }
                                 },
                                 false -> {
-                                    transition (scalar.kind == SCALAR_KIND_INT || scalar.kind == SCALAR_KIND_ADDR) {
+                                    match (scalar.kind == SCALAR_KIND_INT || scalar.kind == SCALAR_KIND_ADDR) {
                                         true -> {
                                             let eff_bits: u64 = match scalar.bits != 0u64 {
                                                 true -> scalar.bits,
                                                 false -> saturating_mul_u64(pointer_bytes, 8u64)
                                             };
-                                            transition (eff_bits == 0u64 || eff_bits > 128u64) {
+                                            match (eff_bits == 0u64 || eff_bits > 128u64) {
                                                 true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                                                 false -> {
                                                     let lo_len: u64 = min_u64(byte_size, 8u64);
@@ -2047,7 +2099,8 @@ public machine decode_scalar_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2090,19 +2143,20 @@ public machine compute_guest_element_window(
     stride: u64,
     elem_count: u64
 ) -> GuestElementWindow {
-    transition (stride == 0u64 || req_len == 0u64 || elem_count == 0u64) {
+    let outcome: GuestElementWindow = match (stride == 0u64 || req_len == 0u64 || elem_count == 0u64) {
         true -> GuestElementWindow { first_elem: 0u64, last_elem: 0u64 },
         false -> {
             let req_end: u64 = saturating_add_u64(req_offset, req_len);
             let first: u64 = saturating_sub_u64(req_offset, node_offset) / stride;
             let raw_last: u64 = div_ceil_u64(saturating_sub_u64(req_end, node_offset), stride);
             let last: u64 = min_u64(raw_last, elem_count);
-            transition (first >= last) {
+            match (first >= last) {
                 true -> GuestElementWindow { first_elem: 0u64, last_elem: 0u64 },
                 false -> GuestElementWindow { first_elem: first, last_elem: last }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scalar_array_path_slice_loop(
@@ -2116,25 +2170,27 @@ machine scalar_array_path_slice_loop(
     requires step_count <= step_indices.length
     requires step_count <= step_lengths.length
     requires index <= step_count
-    terminates by step_count - index {
-    transition (index >= step_count) {
+    terminates by step_count - index
+{
+    let outcome: ScalarArraySliceResult = match (index >= step_count) {
         true -> ScalarArraySliceResult { ok: true, base_index: start, elem_count: total },
         false -> {
             let step_len: u64 = step_lengths[index];
             let step_idx: u64 = step_indices[index];
-            transition (step_len == 0u64 || step_idx >= step_len) {
+            match (step_len == 0u64 || step_idx >= step_len) {
                 true -> ScalarArraySliceResult { ok: false, base_index: 0u64, elem_count: 0u64 },
                 false -> {
                     let chunk: u64 = total / step_len;
                     let delta: CheckedU64Result = checked_mul_u64(step_idx, chunk);
-                    transition (!delta.ok || start > U64_MAX_VALUE - delta.value) {
+                    match (!delta.ok || start > U64_MAX_VALUE - delta.value) {
                         true -> ScalarArraySliceResult { ok: false, base_index: 0u64, elem_count: 0u64 },
                         false -> scalar_array_path_slice_loop(step_indices, step_lengths, step_count, index + 1u64, start + delta.value, chunk)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_array_base_index_stride` path reduction loop.
@@ -2145,7 +2201,8 @@ public machine compute_scalar_array_path_slice(
     step_count: u64
 ) -> ScalarArraySliceResult
     requires step_count <= step_indices.length
-    requires step_count <= step_lengths.length {
+    requires step_count <= step_lengths.length
+{
     scalar_array_path_slice_loop(step_indices, step_lengths, step_count, 0u64, 0u64, array_len)
 }
 
@@ -2157,8 +2214,9 @@ machine copy_region_words(
     remaining: u64
 )
     requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-    terminates by remaining {
-    transition remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
+    terminates by remaining
+{
+    match remaining >= 32u64 && destination.length >= 32u64 && dst_off <= destination.length - 32u64 && source.length >= 32u64 && src_off <= source.length - 32u64 {
         true -> {
             let word0: u64 = |byte_obs|::load_u64_le(source, src_off);
             let word1: u64 = |byte_obs|::load_u64_le(source, src_off + 8u64);
@@ -2171,7 +2229,7 @@ machine copy_region_words(
             copy_region_words(destination, dst_off + 32u64, source, src_off + 32u64, remaining - 32u64)
         },
         false -> copy_region_tail(destination, dst_off, source, src_off, remaining)
-    }
+    };
 
     machine copy_region_tail(
         destination: @mutable [u8],
@@ -2181,8 +2239,9 @@ machine copy_region_words(
         remaining: u64
     )
         requires dst_off <= destination.length, remaining <= destination.length - dst_off, src_off <= source.length, remaining <= source.length - src_off
-        terminates by remaining {
-        transition remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
+        terminates by remaining
+    {
+        match remaining >= 8u64 && destination.length >= 8u64 && dst_off <= destination.length - 8u64 && source.length >= 8u64 && src_off <= source.length - 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, dst_off, |byte_obs|::load_u64_le(source, src_off));
                 copy_region_tail(destination, dst_off + 8u64, source, src_off + 8u64, remaining - 8u64)
@@ -2202,7 +2261,7 @@ machine copy_region_words(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -2216,7 +2275,8 @@ machine copy_byte_slice_loop(
 )
     requires index <= byte_length
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
-    requires src_start <= source.length && byte_length <= source.length - src_start {
+    requires src_start <= source.length && byte_length <= source.length - src_start
+{
     let dst_off: u64 = dst_start + index;
     let src_off: u64 = src_start + index;
     let remaining: u64 = byte_length - index;
@@ -2239,7 +2299,7 @@ public machine read_modify_write_scalar_cell(
 ) -> GuestScalarDecodeResult {
     let sa_val: SizeAlign = guest_scalar_type_size_align(scalar, pointer_bytes);
     let byte_size: u64 = sa_val.size;
-    transition (byte_size == 0u64 || byte_size > 16u64) {
+    let outcome: GuestScalarDecodeResult = match (byte_size == 0u64 || byte_size > 16u64) {
         true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
         false -> {
             let overlap: GuestByteOverlap = compute_guest_byte_overlap(node_offset, byte_size, req_offset, bytes.length);
@@ -2247,15 +2307,15 @@ public machine read_modify_write_scalar_cell(
                 true -> GuestScalarDecodeResult { ok: true, value: current },
                 false -> zero_scalar_for_type(scalar)
             };
-            transition (!base_res.ok) {
+            match (!base_res.ok) {
                 true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                 false -> {
-                    transition (!overlap.has_overlap) {
+                    match (!overlap.has_overlap) {
                         true -> base_res,
                         false -> {
                             mutable scratch: [u8; 16];
                             let enc: GuestScalarEncodeResult = encode_scalar_bytes(scalar, base_res.value, pointer_bytes, @mutable scratch[..]);
-                            transition (!enc.ok || overlap.node_rel_start > 16u64 || overlap.copy_len > 16u64 - overlap.node_rel_start || overlap.req_rel_start > bytes.length
+                            match (!enc.ok || overlap.node_rel_start > 16u64 || overlap.copy_len > 16u64 - overlap.node_rel_start || overlap.req_rel_start > bytes.length
                                     || overlap.copy_len > bytes.length - overlap.req_rel_start) {
                                 true -> GuestScalarDecodeResult { ok: false, value: empty_scalar_value() },
                                 false -> {
@@ -2268,7 +2328,8 @@ public machine read_modify_write_scalar_cell(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_scalar_array_range_loop(
@@ -2284,20 +2345,21 @@ machine read_scalar_array_range_loop(
     out: @mutable [u8]
 ) -> bool8
     requires elem_i <= last_elem
-    terminates by last_elem - elem_i {
-    transition (elem_i >= last_elem) {
+    terminates by last_elem - elem_i
+{
+    let outcome: bool8 = match (elem_i >= last_elem) {
         true -> true,
         false -> {
-            transition (base_index > U64_MAX_VALUE - elem_i) {
+            match (base_index > U64_MAX_VALUE - elem_i) {
                 true -> false,
                 false -> {
                     let cell_idx: u64 = base_index + elem_i;
-                    transition (cell_idx >= cells.length) {
+                    match (cell_idx >= cells.length) {
                         true -> false,
                         false -> {
                             mutable scratch: [u8; 16];
                             let enc: GuestScalarEncodeResult = encode_scalar_bytes(leaf_scalar, cells[cell_idx], pointer_bytes, @mutable scratch[..]);
-                            transition (!enc.ok) {
+                            match (!enc.ok) {
                                 true -> false,
                                 false -> {
                                     let overlap: GuestByteOverlap = compute_guest_byte_overlap(elem_byte_start, elem_size, offset, out.length);
@@ -2327,7 +2389,8 @@ machine read_scalar_array_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `read_scalar_array_range`.
@@ -2341,16 +2404,16 @@ public machine read_scalar_array_range_bytes(
     out: @mutable [u8]
 ) -> bool8 {
     zero_bytes_loop(out, out.length, 0u64);
-    transition (out.length == 0u64) {
+    let outcome: bool8 = match (out.length == 0u64) {
         true -> true,
         false -> {
             let sa_val: SizeAlign = guest_scalar_type_size_align(leaf_scalar, pointer_bytes);
             let elem_size: u64 = sa_val.size;
-            transition (elem_size == 0u64 || elem_size > 16u64) {
+            match (elem_size == 0u64 || elem_size > 16u64) {
                 true -> false,
                 false -> {
                     let win: GuestElementWindow = compute_guest_element_window(0u64, offset, out.length, elem_size, elem_count);
-                    transition (win.first_elem >= win.last_elem) {
+                    match (win.first_elem >= win.last_elem) {
                         true -> true,
                         false -> {
                             let start_byte: u64 = saturating_mul_u64(win.first_elem, elem_size);
@@ -2371,7 +2434,8 @@ public machine read_scalar_array_range_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_scalar_array_range_loop(
@@ -2388,15 +2452,16 @@ machine write_scalar_array_range_loop(
     bytes: @[u8]
 ) -> bool8
     requires elem_i <= last_elem
-    terminates by last_elem - elem_i {
-    transition (elem_i >= last_elem) {
+    terminates by last_elem - elem_i
+{
+    let outcome: bool8 = match (elem_i >= last_elem) {
         true -> true,
         false -> {
-            transition (base_index > U64_MAX_VALUE - elem_i) {
+            match (base_index > U64_MAX_VALUE - elem_i) {
                 true -> false,
                 false -> {
                     let cell_idx: u64 = base_index + elem_i;
-                    transition (cell_idx >= cells.length || cell_idx >= initialized.length) {
+                    match (cell_idx >= cells.length || cell_idx >= initialized.length) {
                         true -> false,
                         false -> {
                             let updated: GuestScalarDecodeResult = read_modify_write_scalar_cell(
@@ -2408,7 +2473,7 @@ machine write_scalar_array_range_loop(
                                 offset,
                                 bytes
                             );
-                            transition (!updated.ok) {
+                            match (!updated.ok) {
                                 true -> false,
                                 false -> {
                                     cells[cell_idx] = updated.value;
@@ -2433,7 +2498,8 @@ machine write_scalar_array_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `write_scalar_array_range`.
@@ -2447,16 +2513,16 @@ public machine write_scalar_array_range_bytes(
     offset: u64,
     bytes: @[u8]
 ) -> bool8 {
-    transition (bytes.length == 0u64) {
+    let outcome: bool8 = match (bytes.length == 0u64) {
         true -> true,
         false -> {
             let sa_val: SizeAlign = guest_scalar_type_size_align(leaf_scalar, pointer_bytes);
             let elem_size: u64 = sa_val.size;
-            transition (elem_size == 0u64 || elem_size > 16u64) {
+            match (elem_size == 0u64 || elem_size > 16u64) {
                 true -> false,
                 false -> {
                     let win: GuestElementWindow = compute_guest_element_window(0u64, offset, bytes.length, elem_size, elem_count);
-                    transition (win.first_elem >= win.last_elem) {
+                    match (win.first_elem >= win.last_elem) {
                         true -> true,
                         false -> {
                             let start_byte: u64 = saturating_mul_u64(win.first_elem, elem_size);
@@ -2478,5 +2544,6 @@ public machine write_scalar_array_range_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }

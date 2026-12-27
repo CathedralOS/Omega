@@ -14,8 +14,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -25,7 +26,8 @@ machine assert_true(
 
 public machine test_declared_extent_term_ownership_and_integer_widening()
     satisfies StorageReadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lit: |sel|::DeclaredExtentResult = |sel|::declared_extent_term(|sel|::ArrayExtentInput {
         kind: |sel|::EXTENT_LITERAL,
         literal_len: 16u64,
@@ -84,7 +86,8 @@ public machine test_declared_extent_term_ownership_and_integer_widening()
 
 public machine test_read_coordinates_observation_key_and_captured_selector()
     satisfies StorageReadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let values: [|sel|::ValueOriginInfo; 4] = [
         // v0: machine parameter
         |sel|::ValueOriginInfo {
@@ -199,7 +202,8 @@ public machine test_read_coordinates_observation_key_and_captured_selector()
 
 public machine test_index_segment_bounds_views_and_referent_refusal()
     satisfies StorageReadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Dynamic view crossing referent refuses immediately.
     let ref_err: |sel|::IndexSegmentResult = |sel|::resolve_index_segment(|sel|::IndexSegmentInput {
         parent_shape: |sel|::PARENT_DYNAMIC_VIEW,
@@ -270,7 +274,8 @@ public machine test_index_segment_bounds_views_and_referent_refusal()
 
 public machine test_read_observations_payloads_unchanged_walk_and_local_write_lookup()
     satisfies StorageReadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Read classification rejects wide byte reads and provider-origin views.
     assert_true(|obs|::classify_recordable_read(|obs|::ReadSourceInput {
         has_read_leaf: true,
@@ -482,7 +487,8 @@ public machine test_read_observations_payloads_unchanged_walk_and_local_write_lo
 
 public machine test_reads_entrypoints_wiring()
     satisfies StorageReadsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let single_leaf: |sel|::ValueOriginInfo = |sel|::ValueOriginInfo {
         origin_kind: |sel|::ORIGIN_MACHINE_PARAM,
         owner_block: 0u64,

@@ -51,7 +51,7 @@ public machine execute(
         catalog_bufs,
         vm
     );
-    transition run {
+    let outcome: Evaluation = match run {
         |engine|::RecordPreparation::InvalidInput -> Evaluation::InvalidInput,
         |engine|::RecordPreparation::Stopped { event } -> Evaluation::Stopped { event: event },
         |engine|::RecordPreparation::Ready { summary } -> {
@@ -62,7 +62,7 @@ public machine execute(
             let types: u64 = summary.counts.structural_type_count;
             let m_rows: @[|storage|::CatalogMachineRow] = |storage|::catalog_machines(catalog_bufs);
             let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
-            transition {
+            match {
                 start > artifact.length || length > artifact.length - start || names > identities.length -> Evaluation::InvalidPlan,
                 machines > m_rows.length || types > st_rows.length -> Evaluation::InvalidPlan,
                 _ -> {
@@ -79,7 +79,7 @@ public machine execute(
                     };
                     let event: |engine|::RunEvent = |engine|::run_record_value(artifact, root, tables, catalog_bufs, vm);
                     let selected: |storage|::IndexLookupResult = |storage|::find_machine_index(@m_rows[..machines], entry);
-                    transition {
+                    match {
                         root == 0 -> Evaluation::InvalidInput,
                         !(event in |engine|::RunEvent::CompleteNonUnit) -> Evaluation::Stopped { event: event },
                         !selected.found || selected.index >= m_rows.length -> Evaluation::InvalidPlan,
@@ -90,5 +90,6 @@ public machine execute(
                 }
             }
         }
-    }
+    };
+    outcome
 }

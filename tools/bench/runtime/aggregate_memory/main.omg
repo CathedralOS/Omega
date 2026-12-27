@@ -176,12 +176,17 @@ machine sweep_once(
         terminates? {
         transition index < N_RECORDS {
             true -> step(items, index, iter, sx, sy, xe, summary),
-            false -> {
+            false -> walk_finish(items, index, sx, sy, xe, summary)
+        }
+
+        machine walk_finish(items: @mutable [Particle], index: u64, sx: u64, sy: u64, xe: u64, summary: @mutable Summary)
+        requires items.length == N_RECORDS && index <= N_RECORDS
+        terminates?
+            requires index >= N_RECORDS {
                 summary.sum_x = sx;
                 summary.sum_y = sy;
                 summary.xor_e = xe;
             }
-        }
     }
 
     machine step(
@@ -252,12 +257,16 @@ machine run_iters(
 )
     terminates? {
     transition iter < iters {
-        true -> {
-            sweep_once(@mutable width.items[..], iter, @mutable width.summary);
-            run_iters(width, iter + 1, iters)
-        },
+        true -> run_iters_advance(width, iter, iters),
         false -> {}
     }
+
+    machine run_iters_advance(width: @mutable World, iter: u64, iters: u64)
+    terminates?
+        requires iter < iters {
+            sweep_once(@mutable width.items[..], iter, @mutable width.summary);
+            run_iters(width, iter + 1, iters)
+        }
 }
 
 public machine main()
@@ -270,13 +279,13 @@ public machine main()
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 10000);
     let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 4242);
-    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+    match p_iters.ok && p_seed.ok && p_iters.value > 0 {
         true -> run_it(p_iters.value, p_seed.value),
         false -> {
             |console|::Console::write_line("usage: bench_runtime_aggregate_memory <iters> [seed]");
             |proc_exit|::ProcessExit::exit_process(2);
         }
-    }
+    };
 
     machine run_it(
         iters: u64,

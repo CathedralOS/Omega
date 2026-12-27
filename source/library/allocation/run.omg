@@ -11,7 +11,8 @@ use {omega}/language/core/memory/resident.omg;
 // (`size_of::<Run<T>>() == 16`).
 
 public data Run<T> [linear]
-    requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), |region|::no_wrap(self.base, self.byte_length), embed(self.base) + embed(self.count) * embed(size_of::<T>()) <= address::Bound, embed(self.base) % embed(align_of::<T>()) == 0 {
+    requires self.stride == size_of::<T>(), embed(size_of::<T>()) > 0, embed(self.count) * embed(size_of::<T>()) <= 18446744073709551615, embed(self.byte_length) == embed(self.count) * embed(size_of::<T>()), |region|::no_wrap(self.base, self.byte_length), embed(self.base) + embed(self.count) * embed(size_of::<T>()) <= address::Bound, embed(self.base) % embed(align_of::<T>()) == 0
+{
     base: address;
     count: u64;
     stride [erased]: u64;
@@ -40,7 +41,8 @@ public data RelocatedRun<T> [linear] {
 public data PageRun<T> [linear]
     requires embed(self.run.count) * embed(size_of::<T>()) + embed(self.tail_slack.length) <= 18446744073709551615, self.run.count != 0u64
         || self.tail_slack.base == self.run.base, self.tail_slack.length == 0u64
-        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<T>()) {
+        || embed(self.tail_slack.base) == embed(self.run.base) + embed(self.run.count) * embed(size_of::<T>())
+{
     run: Run<T>;
     tail_slack: |ext|::Extent;
 }
@@ -53,7 +55,8 @@ machine lemma_no_wrap_eq(
 )
     requires |region|::no_wrap(base, length), embed(count) * embed(stride) <= embed(length)
     ensures embed(base) + embed(count) * embed(stride) <= address::Bound
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_no_wrap_from_mul(
@@ -64,7 +67,8 @@ machine lemma_no_wrap_from_mul(
 )
     requires embed(base) + embed(count) * embed(stride) <= address::Bound, embed(length) <= embed(count) * embed(stride)
     ensures |region|::no_wrap(base, length)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_no_wrap_lt(
@@ -74,7 +78,8 @@ machine lemma_no_wrap_lt(
 )
     requires |region|::no_wrap(base, large), small < large
     ensures embed(base) + embed(small) < address::Bound
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_succ(
@@ -84,7 +89,8 @@ machine lemma_mul_succ(
 )
     requires embed(second_arg) == embed(left) + 1
     ensures embed(second_arg) * embed(right) == embed(left) * embed(right) + embed(right)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_lt(
@@ -96,7 +102,8 @@ machine lemma_mul_lt(
 )
     requires cut < count, stride > 0u64, embed(left_bytes) == embed(cut) * embed(stride), embed(total_bytes) == embed(count) * embed(stride)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     let cut_plus_one: u64 = cut + 1u64;
     lemma_mul_succ(cut, cut_plus_one, stride);
     lemma_mul_mono_le(cut_plus_one, count, stride);
@@ -113,7 +120,8 @@ machine lemma_mul_lt_finish(
 )
     requires stride > 0u64, embed(left_bytes) == embed(cut) * embed(stride), embed(cut_plus_one) * embed(stride) == embed(cut) * embed(stride) + embed(stride), embed(cut_plus_one) * embed(stride) <= embed(count) * embed(stride), embed(total_bytes) == embed(count) * embed(stride)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     lemma_mul_sum_le(cut, cut_plus_one, count, stride);
     lemma_eq_le(left_bytes, stride, total_bytes, cut, count, stride);
 }
@@ -126,7 +134,8 @@ machine lemma_mul_sum_le(
 )
     requires embed(cut_plus_one) * embed(stride) == embed(cut) * embed(stride) + embed(stride), embed(cut_plus_one) * embed(stride) <= embed(count) * embed(stride)
     ensures embed(cut) * embed(stride) + embed(stride) <= embed(count) * embed(stride)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_eq_le(
@@ -139,7 +148,8 @@ machine lemma_eq_le(
 )
     requires stride > 0u64, stride == slice, embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures left_bytes < total_bytes
-    reaches none {
+    reaches none
+{
     lemma_eq_sum_le(left_bytes, stride, total_bytes, cut, count, slice);
     lemma_add_pos_lt(left_bytes, stride, total_bytes);
 }
@@ -151,9 +161,10 @@ machine lemma_add_pos_lt(
 )
     requires delta >= 1u64, embed(left) + embed(delta) <= embed(right)
     ensures left < right
-    reaches none {
+    reaches none
+{
     let sum: u64 = left + delta;
-    match sum <= right {
+    transition sum <= right {
         true -> {},
         false -> {}
     }
@@ -169,7 +180,8 @@ machine lemma_eq_sum_le(
 )
     requires embed(left_bytes) == embed(cut) * embed(slice), embed(total_bytes) == embed(count) * embed(slice), embed(cut) * embed(slice) + embed(stride) <= embed(count) * embed(slice)
     ensures embed(left_bytes) + embed(stride) <= embed(total_bytes)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_mul_mono_le(
@@ -179,7 +191,8 @@ machine lemma_mul_mono_le(
 )
     requires left <= right
     ensures embed(left) * embed(slice) <= embed(right) * embed(slice)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_sum_eq(
@@ -191,7 +204,8 @@ machine lemma_sum_eq(
 )
     requires embed(right_base) == embed(left_base) + embed(left_bytes), embed(total_bytes) == embed(left_bytes) + embed(right_bytes)
     ensures embed(left_base) + embed(total_bytes) == embed(right_base) + embed(right_bytes)
-    reaches none {
+    reaches none
+{
 }
 
 machine lemma_no_wrap_merge(
@@ -203,7 +217,8 @@ machine lemma_no_wrap_merge(
 )
     requires embed(right_base) == embed(left_base) + embed(left_bytes), |region|::no_wrap(right_base, right_bytes), embed(total_bytes) == embed(left_bytes) + embed(right_bytes)
     ensures |region|::no_wrap(left_base, total_bytes)
-    reaches none {
+    reaches none
+{
     lemma_sum_eq(left_base, right_base, left_bytes, right_bytes, total_bytes);
 }
 
@@ -212,7 +227,8 @@ public machine empty<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, storage.length == 0u64, embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == 0u64
-    reaches none {
+    reaches none
+{
     let { base, length, region as zero_region } = move storage;
     let element_stride: u64 = size_of::<T>();
     let empty_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, 0u64> in |each|::EachAt::Custody = |resident|::zero_initialize::<|region|::UnknownFill, T, base, element_stride, 0u64, length>(
@@ -234,7 +250,8 @@ public machine empty_at_address<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(base) % embed(align_of::<T>()) == 0
     ensures result.base == base, result.count == 0u64
-    reaches none {
+    reaches none
+{
     let element_stride: u64 = size_of::<T>();
     let empty_live: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, element_stride, 0u64>();
     Run {
@@ -250,7 +267,8 @@ public machine retire_empty<T>(
     run: Run<T>
 )
     requires run.count == 0u64
-    reaches none {
+    reaches none
+{
     let { base, count as _, live } = move run;
     let stride: u64 = size_of::<T>();
     |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64>(move live);
@@ -260,7 +278,8 @@ public machine as_slice<'backing, T>(
     run: @'backing Run<T>
 ) -> @'backing [T]
     ensures result.length == run.count
-    reaches none {
+    reaches none
+{
     let base: address = run.base;
     let count: u64 = run.count;
     let stride: u64 = size_of::<T>();
@@ -271,7 +290,8 @@ public machine as_mut_slice<'backing, T>(
     run: @'backing mutable Run<T>
 ) -> @'backing mutable [T]
     ensures result.length == run.count
-    reaches none {
+    reaches none
+{
     let base: address = run.base;
     let count: u64 = run.count;
     let stride: u64 = size_of::<T>();
@@ -284,7 +304,8 @@ public machine adopt_zeroed<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == count
-    reaches none {
+    reaches none
+{
     let { base, length, region as zeroed } = move storage;
     let element_stride: u64 = size_of::<T>();
     lemma_no_wrap_eq(base, length, count, element_stride);
@@ -304,7 +325,8 @@ public machine zero_initialize<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(count) * embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == count
-    reaches none {
+    reaches none
+{
     let { base, length, region as vacant } = move storage;
     let element_stride: u64 = size_of::<T>();
     lemma_no_wrap_eq(base, length, count, element_stride);
@@ -326,7 +348,8 @@ public machine retire_plain<T>(
     run: Run<T>
 ) -> |ext|::Extent
     ensures result.base == run.base, embed(result.length) == embed(run.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base, count, live } = move run;
     let stride: u64 = size_of::<T>();
     let byte_length: u64 = count * size_of::<T>();
@@ -340,7 +363,8 @@ public machine initialize_one<T>(
 ) -> Run<T>
     requires embed(size_of::<T>()) > 0, embed(storage.length) == embed(size_of::<T>()), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.base == storage.base, result.count == 1u64
-    reaches none {
+    reaches none
+{
     let { base, length, region as vacant } = move storage;
     let element_stride: u64 = size_of::<T>();
     lemma_no_wrap_eq(base, length, 1u64, element_stride);
@@ -364,7 +388,8 @@ public machine extract_one<T>(
 ) -> ExtractedElement<T>
     requires run.count == 1u64
     ensures result.vacated.base == run.base, embed(result.vacated.length) == embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base, count as _, live } = move run;
     let stride: u64 = size_of::<T>();
     let item: |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable> = |each|::into_one_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 1u64, 0u64, base>(move live);
@@ -383,7 +408,8 @@ public machine split<T>(
     requires cut <= run.count
     ensures result.left.base == run.base, result.left.count == cut, result.right.count == run.count - cut, result.right.count == 0u64
         || embed(result.right.base) == embed(run.base) + embed(cut) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base, count, live } = move run;
     let stride: u64 = size_of::<T>();
     let total_bytes: u64 = count * size_of::<T>();
@@ -392,7 +418,7 @@ public machine split<T>(
     let right_bytes: u64 = total_bytes - left_bytes;
     let split_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, cut, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, cut>(move live);
     let { left as left_live, right as right_unshifted } = move split_parts;
-    transition cut < count {
+    let outcome: RunParts<T> = match cut < count {
         false -> {
             |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, cut, count>(move right_unshifted);
             let empty_right: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64>();
@@ -436,7 +462,8 @@ public machine split<T>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge<T>(
@@ -449,11 +476,12 @@ public machine merge<T>(
     ensures embed(result.count) == embed(left.count) + embed(right.count), left.count == 0u64
         || result.base == left.base, left.count != 0u64
         || result.base == right.base
-    reaches none {
+    reaches none
+{
     let { base as left_base, count as left_count, live as left_live } = move left;
     let { base as right_base, count as right_count, live as right_live } = move right;
     let stride: u64 = size_of::<T>();
-    transition left_count == 0u64 {
+    let outcome: Run<T> = match left_count == 0u64 {
         true -> {
             let right_bytes: u64 = right_count * size_of::<T>();
             |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, left_base> in |resident|::Resident::Live<|resident|::Movable>, left_base, stride, 0u64, 0u64>(move left_live);
@@ -466,7 +494,7 @@ public machine merge<T>(
             }
         },
         false -> {
-            transition right_count == 0u64 {
+            match right_count == 0u64 {
                 true -> {
                     let left_bytes: u64 = left_count * size_of::<T>();
                     |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, right_base> in |resident|::Resident::Live<|resident|::Movable>, right_base, stride, 0u64, 0u64>(move right_live);
@@ -500,7 +528,8 @@ public machine merge<T>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine relocate<T>(
@@ -509,7 +538,8 @@ public machine relocate<T>(
 ) -> RelocatedRun<T>
     requires embed(destination.length) == embed(run.count) * embed(size_of::<T>()), embed(destination.base) % embed(align_of::<T>()) == 0
     ensures result.run.base == destination.base, result.run.count == run.count, result.vacated.base == run.base, embed(result.vacated.length) == embed(run.count) * embed(size_of::<T>())
-    reaches none {
+    reaches none
+{
     let { base as src_base, count, live } = move run;
     let {
         base as dst_base,
@@ -550,8 +580,9 @@ public machine adopt_zeroed_page<T>(
 ) -> PageRun<T>
     requires embed(size_of::<T>()) > 0, embed(count) * embed(size_of::<T>()) <= embed(storage.length), embed(storage.base) % embed(align_of::<T>()) == 0
     ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<T>()) + embed(result.tail_slack.length) == embed(storage.length)
-    reaches none {
-    transition count == 0u64 {
+    reaches none
+{
+    let outcome: PageRun<T> = match count == 0u64 {
         true -> {
             let empty_run: Run<T> = empty_at_address::<T>(storage.base);
             let tail_extent: |ext|::Extent = |ext|::forget_zeroed(move storage);
@@ -565,7 +596,8 @@ public machine adopt_zeroed_page<T>(
             let tail_extent: |ext|::Extent = |ext|::forget_zeroed(move rest);
             PageRun { run: move live_run, tail_slack: move tail_extent }
         }
-    }
+    };
+    outcome
 }
 
 // Retire a `PageRun<T>` of plain non-linear `T` in zero runtime instructions
@@ -574,9 +606,10 @@ public machine retire_plain_page<T>(
     page_run: PageRun<T>
 ) -> |ext|::Extent
     ensures result.base == page_run.run.base, embed(result.length) == embed(page_run.run.count) * embed(size_of::<T>()) + embed(page_run.tail_slack.length)
-    reaches none {
+    reaches none
+{
     let { run, tail_slack } = move page_run;
-    transition run.count == 0u64 {
+    let outcome: |ext|::Extent = match run.count == 0u64 {
         true -> {
             retire_empty::<T>(move run);
             move tail_slack
@@ -585,14 +618,16 @@ public machine retire_plain_page<T>(
             let vacated_prefix: |ext|::Extent = retire_plain::<T>(move run);
             |ext|::merge_extents(move vacated_prefix, move tail_slack)
         }
-    }
+    };
+    outcome
 }
 
 public machine as_page_slice<'backing, T>(
     page_run: @'backing PageRun<T>
 ) -> @'backing [T]
     ensures result.length == page_run.run.count
-    reaches none {
+    reaches none
+{
     as_slice::<T>(@page_run.run)
 }
 
@@ -600,6 +635,7 @@ public machine as_page_mut_slice<'backing, T>(
     page_run: @'backing mutable PageRun<T>
 ) -> @'backing mutable [T]
     ensures result.length == page_run.run.count
-    reaches none {
+    reaches none
+{
     as_mut_slice::<T>(@mutable page_run.run)
 }

@@ -20,7 +20,8 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
+    ensures cond
+{
     transition cond {
         true -> {},
         false -> {
@@ -36,8 +37,9 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap {
-    transition text.length <= pool.length - pool_len {
+    crashes? Trap
+{
+    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
         },
@@ -46,7 +48,8 @@ machine append_literal(
             let span: |obl|::TextSpan = |obl|::TextSpan { offset: pool_len, len: text.length };
             PoolWrite { span: span, next_len: pool_len + text.length }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_literal(
@@ -58,32 +61,36 @@ machine copy_literal(
     requires destination <= pool.length
     requires source.length <= pool.length - destination
     requires index <= source.length
-    terminates by source.length - index {
-    transition index == source.length {
+    terminates by source.length - index
+{
+    match index == source.length {
         true -> {},
         false -> {
             pool[destination + index] = source[index];
             copy_literal(pool, destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine empty_obligations(
 ) -> |dyn|::DynamicBuffer<|obl|::OutputObligationRow>
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |dyn|::allocate::<|obl|::OutputObligationRow>(0u64) {
+    crashes? Trap
+{
+    let outcome: |dyn|::DynamicBuffer<|obl|::OutputObligationRow> = match |dyn|::allocate::<|obl|::OutputObligationRow>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
         |dyn|::CreateOutcome::Ok { buffer } -> move buffer
-    }
+    };
+    outcome
 }
 
 public machine test_obligations_completion_failure_and_custody()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     let p_out_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
     let p_out: PoolWrite = append_literal(@mutable pool[..], p_out_a.next_len, "out");
@@ -195,7 +202,8 @@ public machine test_obligations_completion_failure_and_custody()
 public machine test_descriptors_mapped_readers_and_staging()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     let p_src: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
     let p_sealed: PoolWrite = append_literal(@mutable pool[..], p_src.next_len, "gen/sealed.omg");
@@ -268,7 +276,8 @@ public machine test_descriptors_mapped_readers_and_staging()
 public machine test_runtime_ledger_resolution_forwarding_and_attempts()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 512];
     let p_good: PoolWrite = append_literal(@mutable pool[..], 0u64, "src/lib.omg");
     let p_empty: PoolWrite = append_literal(@mutable pool[..], p_good.next_len, "");
@@ -447,7 +456,8 @@ public machine test_runtime_ledger_resolution_forwarding_and_attempts()
 public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 64];
     let p_a: PoolWrite = append_literal(@mutable pool[..], 0u64, "out/a.bin");
     let p_b: PoolWrite = append_literal(@mutable pool[..], p_a.next_len, "out/b.bin");
@@ -549,7 +559,8 @@ public machine test_fail_closed_spans_flags_tags_and_attempt_lifecycle()
 public machine test_grow_obligations_and_reject_invalid_names()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: |dyn|::DynamicBuffer<|obl|::OutputObligationRow> = empty_obligations();
     mutable pool: [u8; 8192];
     seed(@mutable pool[..], @mutable rows, 0u64);
@@ -570,8 +581,9 @@ public machine test_grow_obligations_and_reject_invalid_names()
         requires index <= pool.length
         reaches |vm|::OsPageMemory
         crashes? Trap
-        terminates by pool.length - index {
-        transition index < pool.length && index + 1u64 < pool.length {
+        terminates by pool.length - index
+    {
+        match index < pool.length && index + 1u64 < pool.length {
             true -> {
                 pool[index] = (48u64 + (index / 128u64) % 64u64) as u8;
                 pool[index + 1u64] = (48u64 + (index / 2u64) % 64u64) as u8;
@@ -585,14 +597,15 @@ public machine test_grow_obligations_and_reject_invalid_names()
                 seed(pool, rows, index + 2u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_wired_filesystem_runtime_entrypoints()
     satisfies FilesystemRuntimeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entrypoints|::classify_open_flags(0i32, false) == |dms|::OPEN_FLAGS_READ_OK);
     require_true(|entrypoints|::classify_open_flags(0i32, true) == |dms|::OPEN_FLAGS_REFUSE_WRITE);
 

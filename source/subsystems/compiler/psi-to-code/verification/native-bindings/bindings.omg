@@ -99,10 +99,11 @@ public machine identity_digest(
     |de|::dde_u64(@mutable enc, rows.length);
     hash_rows(@mutable enc, rows, 0);
     |de|::dde_u64(@mutable enc, suppliers.length);
-    match hash_suppliers(@mutable enc, suppliers, 0u64) {
+    let outcome: BindingsDigestResult = match hash_suppliers(@mutable enc, suppliers, 0u64) {
         true -> BindingsDigestResult { ok: true, digest: |de|::dde_finish(@enc) },
         false -> BindingsDigestResult { ok: false, digest: zero }
-    }
+    };
+    outcome
 
     machine hash_rows(
         entry: @mutable |de|::DomainDigestEncoder,
@@ -110,8 +111,9 @@ public machine identity_digest(
         index: u64
     )
         requires index <= rs.length
-        terminates by rs.length - index {
-        transition index < rs.length {
+        terminates by rs.length - index
+    {
+        match index < rs.length {
             true -> {
                 let range_value: RetainedNativeBinding = rs[index];
                 |de|::dde_u64(entry, range_value.boundary_id);
@@ -120,7 +122,7 @@ public machine identity_digest(
                 hash_rows(entry, rs, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine hash_suppliers(
@@ -129,12 +131,13 @@ public machine identity_digest(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index < entries.length {
             false -> true,
             true -> {
                 let supplier: EntryTableSupplier = entries[index];
-                transition supplier.kind {
+                match supplier.kind {
                     1u8 -> {
                         |de|::dde_byte(encoder, supplier.kind);
                         |de|::dde_u64(encoder, supplier.machine_id);
@@ -149,7 +152,8 @@ public machine identity_digest(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -164,15 +168,17 @@ machine boundary_ordered(
     boundary_index: u64
 ) -> bool8
     requires ids.length >= 1u64 && boundary_index >= 1u64 && boundary_index <= ids.length
-    terminates by ids.length - boundary_index {
-    transition boundary_index < ids.length {
+    terminates by ids.length - boundary_index
+{
+    let outcome: bool8 = match boundary_index < ids.length {
         true ->
             match ids[boundary_index - 1u64].boundary_id < ids[boundary_index].boundary_id {
                 true -> boundary_ordered(ids, boundary_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine unique_small_batch(
@@ -180,15 +186,17 @@ machine unique_small_batch(
     outer_index: u64
 ) -> bool8
     requires outer_index <= ids.length
-    terminates by ids.length - outer_index {
-    transition outer_index < ids.length {
+    terminates by ids.length - outer_index
+{
+    let outcome: bool8 = match outer_index < ids.length {
         true ->
             match has_dup(ids, ids[outer_index].boundary_id, outer_index + 1u64) {
                 true -> false,
                 false -> unique_small_batch(ids, outer_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 
     machine has_dup(
         xs: @[RetainedNativeBinding],
@@ -196,15 +204,17 @@ machine unique_small_batch(
         scan_index: u64
     ) -> bool8
         requires scan_index <= xs.length
-        terminates by xs.length - scan_index {
-        transition scan_index < xs.length {
+        terminates by xs.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < xs.length {
             true ->
                 match xs[scan_index].boundary_id == value {
                     true -> true,
                     false -> has_dup(xs, value, scan_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -215,28 +225,30 @@ machine copy_boundaries(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index].boundary_id;
             copy_boundaries(source, destination, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_u64_heapsort(
     xs: @mutable [u64],
     count: u64
 )
-    requires count <= xs.length {
+    requires count <= xs.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_heap(xs, count, count / 2u64);
             extract_heap(xs, count);
         }
-    }
+    };
 
     machine sift_down(
         array: @mutable [u64],
@@ -244,9 +256,10 @@ machine sort_u64_heapsort(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= array.length
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_size - tail_count;
@@ -260,7 +273,7 @@ machine sort_u64_heapsort(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
+                match heap_size - largest_child < heap_size - root_index && array[root_index] < array[largest_child] {
                     true -> {
                         let saved_root: u64 = array[root_index];
                         array[root_index] = array[largest_child];
@@ -271,7 +284,7 @@ machine sort_u64_heapsort(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -280,15 +293,16 @@ machine sort_u64_heapsort(
         remaining: u64
     )
         requires heap_size <= array.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down(array, root_index, heap_size);
                 build_heap(array, heap_size, root_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -296,8 +310,9 @@ machine sort_u64_heapsort(
         heap_size: u64
     )
         requires heap_size <= array.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
                 let saved_root: u64 = array[0u64];
@@ -307,7 +322,7 @@ machine sort_u64_heapsort(
                 extract_heap(array, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -317,15 +332,17 @@ machine u64_sorted_has_dup(
     count: u64
 ) -> bool8
     requires index >= 1u64 && index <= count && count <= xs.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match xs[index - 1u64] == xs[index] {
                 true -> true,
                 false -> u64_sorted_has_dup(xs, index + 1u64, count)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Inspect the same rows that contribute to the native Build binding digest.
@@ -334,7 +351,7 @@ public machine check_unique_boundaries(
     scratch: @mutable [u64]
 ) -> u8 {
     let count: u64 = rows.length;
-    transition {
+    let outcome: u8 = match {
         count < 2 -> BOUNDARY_UNIQUE_OK,
         boundary_ordered(rows, 1) -> BOUNDARY_UNIQUE_OK,
         count <= BOUNDARY_LINEAR_LIMIT ->
@@ -346,12 +363,13 @@ public machine check_unique_boundaries(
         _ -> {
             copy_boundaries(rows, scratch, 0, count);
             sort_u64_heapsort(scratch, count);
-            transition u64_sorted_has_dup(@scratch[..], 1, count) {
+            match u64_sorted_has_dup(@scratch[..], 1, count) {
                 true -> BOUNDARY_UNIQUE_DUPLICATE,
                 false -> BOUNDARY_UNIQUE_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_binding_contract(
@@ -361,7 +379,7 @@ public machine validate_binding_contract(
         true -> !count.has_capture && count.template_matches_entry && count.method_arg_count > 0,
         false -> count.method_arg_count == 0
     };
-    transition {
+    let outcome: u8 = match {
         !count.target_matches -> ADMIT_TARGET_MISMATCH,
         !count.schema_commitment_nonzero || !count.schema_commitment_matches -> ADMIT_SCHEMA_COMMITMENT_INVALID,
         !spec_ok -> ADMIT_SPECIALIZATION_INVALID,
@@ -376,7 +394,8 @@ public machine validate_binding_contract(
                 true -> ADMIT_OK,
                 false -> ADMIT_SIGNATURE_MISSING
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `result_erasure::validate_erased_structural_result`.
@@ -453,7 +472,7 @@ public machine validate_native_calling(
         EvaluatedNativeBinding::Syscall { .. } -> false
     };
     let entry: RetainedCallingAppEntry = app.entry;
-    transition {
+    let outcome: CallingResult = match {
         entry.abi_id != row.abi_id || entry.requirement_id != row.requirement_id || !|native_target|::native_target_eq(app.target, target) || (app.has_dispatch_only_formal && !field) ->
             CallingResult { status: CALL_ERR_ABI_TARGET_DISPATCH, .. },
         !matches_schema(row, entry, retained) -> CallingResult { status: CALL_ERR_RETAINED_CALLING_MISMATCH, .. },
@@ -462,12 +481,13 @@ public machine validate_native_calling(
             CallingResult { status: CALL_ERR_CALLBACK_BINDERS, .. },
         _ -> {
             let execution: |boundary|::NativeBindingExecution = |boundary|::native_binding_execution_new(row.receipt_digest, row.contract, entry.commitment);
-            transition execution.valid {
+            match execution.valid {
                 true -> CallingResult { status: CALL_OK, execution: execution },
                 false -> CallingResult { status: CALL_ERR_INCOMPLETE_COMMITMENT, .. }
             }
         }
-    }
+    };
+    outcome
 
     machine matches_schema(
         binding: RetainedNativeBinding,
@@ -487,19 +507,21 @@ public machine validate_native_calling(
         index: u64
     ) -> bool8
         requires index <= apps.length
-        terminates by apps.length - index {
-        transition index < apps.length {
+        terminates by apps.length - index
+    {
+        let outcome: bool8 = match index < apps.length {
             false -> true,
             true -> {
                 let range_value: RetainedCallingAppEntry = apps[index];
                 let same: bool8 = range_value.requirement_id != entry.requirement_id || (range_value.abi_id == entry.abi_id && range_value.report_fingerprint == entry.report_fingerprint
                     && compare_digest(@range_value.commitment, @entry.commitment) == 0 && compare_digest(@range_value.promise, @entry.promise) == 0);
-                transition same {
+                match same {
                     false -> false,
                     true -> check_retained_apps(entry, apps, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -538,7 +560,8 @@ public machine compare_digest(
         index: u64
     ) -> i32
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> 0,
             left[index] < right[index] -> -1,
@@ -552,7 +575,7 @@ machine opaque_order(
     left: OpaqueCustodyRow,
     right: OpaqueCustodyRow
 ) -> i32 {
-    transition {
+    let outcome: i32 = match {
         left.shape_root < right.shape_root -> -1,
         left.shape_root > right.shape_root -> 1,
         left.report_fingerprint < right.report_fingerprint -> -1,
@@ -560,7 +583,7 @@ machine opaque_order(
         _ -> {
             let selected: i32 = compare_digest(@left.selected_commitment, @right.selected_commitment);
             let conformance: i32 = compare_digest(@left.conformance_commitment, @right.conformance_commitment);
-            transition {
+            match {
                 selected != 0 -> selected,
                 conformance != 0 -> conformance,
                 left.schema_version < right.schema_version -> -1,
@@ -570,7 +593,8 @@ machine opaque_order(
                 _ -> -1
             }
         }
-    }
+    };
+    outcome
 }
 
 machine opaque_row_eq(
@@ -593,15 +617,17 @@ machine opaque_rows_equal_and_strictly_sorted(
     index: u64
 ) -> bool8
     requires expected.length == actual.length && index <= actual.length
-    terminates by actual.length - index {
-    transition index < actual.length {
+    terminates by actual.length - index
+{
+    let outcome: bool8 = match index < actual.length {
         true ->
             match opaque_row_eq(expected[index], actual[index]) && (index == 0u64 || opaque_row_lt(actual[index - 1u64], actual[index])) {
                 true -> opaque_rows_equal_and_strictly_sorted(expected, actual, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine opaque_rows_nondecreasing(
@@ -609,15 +635,17 @@ machine opaque_rows_nondecreasing(
     index: u64
 ) -> bool8
     requires xs.length >= 1u64 && index >= 1u64 && index <= xs.length
-    terminates by xs.length - index {
-    transition index < xs.length {
+    terminates by xs.length - index
+{
+    let outcome: bool8 = match index < xs.length {
         true ->
             match !opaque_row_lt(xs[index], xs[index - 1u64]) {
                 true -> opaque_rows_nondecreasing(xs, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine opaque_rows_sorted_has_dup(
@@ -626,15 +654,17 @@ machine opaque_rows_sorted_has_dup(
     count: u64
 ) -> bool8
     requires index >= 1u64 && index <= count && count <= xs.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match opaque_row_eq(xs[index - 1u64], xs[index]) {
                 true -> true,
                 false -> opaque_rows_sorted_has_dup(xs, index + 1u64, count)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine copy_opaque_rows(
@@ -644,28 +674,30 @@ machine copy_opaque_rows(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[index];
             copy_opaque_rows(source, destination, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_opaque_rows_heapsort(
     xs: @mutable [OpaqueCustodyRow],
     count: u64
 )
-    requires count <= xs.length {
+    requires count <= xs.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_heap(xs, count, count / 2u64);
             extract_heap(xs, count);
         }
-    }
+    };
 
     machine sift_down(
         array: @mutable [OpaqueCustodyRow],
@@ -673,9 +705,10 @@ machine sort_opaque_rows_heapsort(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= array.length
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_size - tail_count;
@@ -689,7 +722,7 @@ machine sort_opaque_rows_heapsort(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && opaque_row_lt(array[root_index], array[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && opaque_row_lt(array[root_index], array[largest_child]) {
                     true -> {
                         let saved_root: OpaqueCustodyRow = array[root_index];
                         array[root_index] = array[largest_child];
@@ -700,7 +733,7 @@ machine sort_opaque_rows_heapsort(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -709,15 +742,16 @@ machine sort_opaque_rows_heapsort(
         remaining: u64
     )
         requires heap_size <= array.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down(array, root_index, heap_size);
                 build_heap(array, heap_size, root_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -725,8 +759,9 @@ machine sort_opaque_rows_heapsort(
         heap_size: u64
     )
         requires heap_size <= array.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
                 let saved_root: OpaqueCustodyRow = array[0u64];
@@ -736,7 +771,7 @@ machine sort_opaque_rows_heapsort(
                 extract_heap(array, last_index)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -746,7 +781,8 @@ machine bsearch_opaque_row(
     target: OpaqueCustodyRow
 ) -> u64
     requires count <= sorted.length
-    ensures result <= count {
+    ensures result <= count
+{
     search(sorted, count, target, 0u64, count)
 
     machine search(
@@ -758,8 +794,9 @@ machine bsearch_opaque_row(
     ) -> u64
         requires limit <= xs.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -779,7 +816,8 @@ machine bsearch_opaque_row(
                 }
             },
             false -> limit
-        }
+        };
+        outcome
     }
 }
 
@@ -789,14 +827,15 @@ machine clear_bool_prefix(
     count: u64
 )
     requires index <= count && count <= xs.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             xs[index] = false;
             clear_bool_prefix(xs, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine match_sorted_roster(
@@ -805,17 +844,19 @@ machine match_sorted_roster(
     count: u64,
     seen_scratch: @mutable [bool8]
 ) -> u8
-    requires expected.length == count && count <= sorted_actual.length && count <= seen_scratch.length {
+    requires expected.length == count && count <= sorted_actual.length && count <= seen_scratch.length
+{
     clear_bool_prefix(seen_scratch, 0u64, count);
     let outcome: u8 = scan(expected, sorted_actual, count, seen_scratch, 0u64, false);
-    match outcome != OPAQUE_OK {
+    let selected_outcome: u8 = match outcome != OPAQUE_OK {
         true -> outcome,
         false ->
             match count > 1u64 && opaque_rows_sorted_has_dup(sorted_actual, 1u64, count) {
                 true -> OPAQUE_ERR_DUP_OR_UNMATCHED,
                 false -> OPAQUE_OK
             }
-    }
+    };
+    selected_outcome
 
     machine scan(
         exp: @[OpaqueCustodyRow],
@@ -826,8 +867,9 @@ machine match_sorted_roster(
         saw_dup: bool8
     ) -> u8
         requires exp.length == byte_length && byte_length <= act.length && byte_length <= seen.length && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u8 = match index < byte_length {
             true -> {
                 let entry_index: u64 = bsearch_opaque_row(act, byte_length, exp[index]);
                 match entry_index >= byte_length {
@@ -844,7 +886,8 @@ machine match_sorted_roster(
                     true -> OPAQUE_ERR_DUP_OR_UNMATCHED,
                     false -> OPAQUE_OK
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -857,7 +900,7 @@ public machine validate_opaque_applications_roster(
     seen: @mutable [bool8]
 ) -> u8 {
     let count: u64 = actual.length;
-    transition {
+    let outcome: u8 = match {
         expected.length != count -> OPAQUE_ERR_LEN_MISMATCH,
         count == 0 || opaque_rows_equal_and_strictly_sorted(expected, actual, 0) -> OPAQUE_OK,
         count > seen.length -> OPAQUE_ERR_CAPACITY,
@@ -868,7 +911,8 @@ public machine validate_opaque_applications_roster(
             sort_opaque_rows_heapsort(sorted, count);
             match_sorted_roster(expected, @sorted[..], count, seen)
         }
-    }
+    };
+    outcome
 }
 
 public const RESULT_KIND_UNIT: u8 = 0u8;
@@ -887,7 +931,7 @@ public machine entry_table_supplier_less(
     left: EntryTableSupplier,
     right: EntryTableSupplier
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> left.kind < right.kind,
         false ->
             match left.machine_id != right.machine_id {
@@ -898,7 +942,8 @@ public machine entry_table_supplier_less(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine entry_table_supplier_equal(
@@ -914,8 +959,9 @@ public machine entry_table_supplier_equal(
 public machine sort_and_dedup_entry_table_suppliers(
     suppliers: @mutable [EntryTableSupplier]
 ) -> u64
-    ensures result <= suppliers.length {
-    match suppliers.length <= 1u64 {
+    ensures result <= suppliers.length
+{
+    let outcome: u64 = match suppliers.length <= 1u64 {
         true -> suppliers.length,
         false ->
             match is_strictly_sorted(@suppliers[..], 1u64) {
@@ -932,22 +978,25 @@ public machine sort_and_dedup_entry_table_suppliers(
                     dedup_sorted(suppliers, 1u64, 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine is_strictly_sorted(
         xs: @[EntryTableSupplier],
         supplier_index: u64
     ) -> bool8
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
-        terminates by xs.length - supplier_index {
-        transition supplier_index < xs.length {
+        terminates by xs.length - supplier_index
+    {
+        let outcome: bool8 = match supplier_index < xs.length {
             true ->
                 match entry_table_supplier_less(xs[supplier_index - 1u64], xs[supplier_index]) {
                     true -> is_strictly_sorted(xs, supplier_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine is_nondecreasing(
@@ -955,15 +1004,17 @@ public machine sort_and_dedup_entry_table_suppliers(
         supplier_index: u64
     ) -> bool8
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
-        terminates by xs.length - supplier_index {
-        transition supplier_index < xs.length {
+        terminates by xs.length - supplier_index
+    {
+        let outcome: bool8 = match supplier_index < xs.length {
             true ->
                 match !entry_table_supplier_less(xs[supplier_index], xs[supplier_index - 1u64]) {
                     true -> is_nondecreasing(xs, supplier_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -972,9 +1023,10 @@ public machine sort_and_dedup_entry_table_suppliers(
         heap_size: u64
     )
         requires root_index < heap_size && heap_size <= xs.length
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_size - tail_count;
@@ -988,7 +1040,7 @@ public machine sort_and_dedup_entry_table_suppliers(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && entry_table_supplier_less(xs[root_index], xs[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && entry_table_supplier_less(xs[root_index], xs[largest_child]) {
                     true -> {
                         let saved_root: EntryTableSupplier = xs[root_index];
                         xs[root_index] = xs[largest_child];
@@ -999,7 +1051,7 @@ public machine sort_and_dedup_entry_table_suppliers(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine build_heap(
@@ -1008,15 +1060,16 @@ public machine sort_and_dedup_entry_table_suppliers(
         remaining: u64
     )
         requires heap_size <= xs.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down(xs, root_index, heap_size);
                 build_heap(xs, heap_size, root_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_heap(
@@ -1024,8 +1077,9 @@ public machine sort_and_dedup_entry_table_suppliers(
         heap_size: u64
     )
         requires heap_size <= xs.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
                 let saved_root: EntryTableSupplier = xs[0u64];
@@ -1035,7 +1089,7 @@ public machine sort_and_dedup_entry_table_suppliers(
                 extract_heap(xs, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -1045,8 +1099,9 @@ public machine sort_and_dedup_entry_table_suppliers(
     ) -> u64
         requires xs.length >= 1u64 && write_count >= 1u64 && write_count <= read_index && read_index <= xs.length
         ensures result <= xs.length
-        terminates by xs.length - read_index {
-        transition read_index < xs.length {
+        terminates by xs.length - read_index
+    {
+        let outcome: u64 = match read_index < xs.length {
             true -> {
                 let current: EntryTableSupplier = xs[read_index];
                 let last_written: EntryTableSupplier = xs[write_count - 1u64];
@@ -1064,7 +1119,8 @@ public machine sort_and_dedup_entry_table_suppliers(
                 }
             },
             false -> write_count
-        }
+        };
+        outcome
     }
 }
 
@@ -1078,7 +1134,7 @@ public machine validate_native_geometry_result(
     erased_by_external: bool8,
     proved_empty: bool8
 ) -> u8 {
-    match boundary_result_kind {
+    let outcome: u8 = match boundary_result_kind {
         0u8 ->
             match !has_signature_result {
                 true -> RESULT_GEOM_OK,
@@ -1107,5 +1163,6 @@ public machine validate_native_geometry_result(
                     }
             },
         _ -> RESULT_GEOM_ERR_MISMATCH
-    }
+    };
+    outcome
 }

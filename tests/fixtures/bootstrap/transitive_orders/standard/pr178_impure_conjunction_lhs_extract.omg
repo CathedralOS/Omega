@@ -4,16 +4,17 @@ machine helper_ok(x: u64) -> bool8 reaches none {
 }
 
 machine read_guarded(xs: @[u64], idx: u64) -> u64 reaches none {
-    transition idx < xs.length && helper_ok(0u64) {
+    let outcome: u64 = match idx < xs.length && helper_ok(0u64) {
         true -> xs[idx],
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     let arr: [u64; 2] = [42u64, 7u64];
     let out: u64 = read_guarded(@arr[..], 0u64);
-    match out == 42u64 {
+    transition out == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

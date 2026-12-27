@@ -9,8 +9,9 @@ public trait ExecutionPolicyTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -24,22 +25,24 @@ machine bytes_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         true -> bytes_eq_loop(left_slice, bytes, 0u64)
     }
@@ -47,7 +50,8 @@ machine bytes_eq(
 
 public machine test_work_budgets_and_contained_limits()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |ep|::ContainedPolicyLimits = |ep|::contained_default_limits();
     assert_true(|ep|::contained_limits_consistent(limits));
     assert_true(limits.stdout_bytes == 16777216u64);
@@ -69,7 +73,8 @@ public machine test_work_budgets_and_contained_limits()
 
 public machine test_termination_classification_and_tsv_sanitization()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_out: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(true, false);
     let unavail: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, true);
     let failed: |ep|::TerminalOutcomeKind = |ep|::classify_terminal_outcome(false, false);
@@ -106,7 +111,8 @@ public machine test_termination_classification_and_tsv_sanitization()
 
 public machine test_work_budget_and_contained_admission_twins()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins: omitted budget or positive explicit budget admits execution.
     assert_true(|ep|::validate_work_budget(false, 0u64));
     assert_true(|ep|::validate_work_budget(true, 1u64));
@@ -129,7 +135,8 @@ public machine test_work_budget_and_contained_admission_twins()
 
 public machine test_observation_tsv_and_case_batch_formatting()
     satisfies ExecutionPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     let empty_detail: [u8; 0] = [];
     let crash_detail: [u8; 4] = "Trap";

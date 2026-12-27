@@ -156,10 +156,11 @@ public machine combine_uniform_op(
     prev: u8,
     combine_op: u8
 ) -> u8 {
-    transition is_valid_combine_op(combine_op) && (chain_len == 1u64 || prev == combine_op) {
+    let outcome: u8 = match is_valid_combine_op(combine_op) && (chain_len == 1u64 || prev == combine_op) {
         true -> combine_op,
         false -> OP_NONE
-    }
+    };
+    outcome
 }
 
 public machine ccmp_form_for(
@@ -168,7 +169,7 @@ public machine ccmp_form_for(
     allow_swap: bool8
 ) -> CcmpFormMatch {
     let rejected: CcmpFormMatch = CcmpFormMatch { form_kind: FORM_NONE, eff_cond: |conditions|::NONE, .. };
-    transition {
+    let outcome: CcmpFormMatch = match {
         !|conditions|::valid(cond) || ins.op0_access != ACCESS_USE -> rejected,
         ins.kind == INST_CMP_ZERO && ins.op_count == 1 -> CcmpFormMatch { form_kind: FORM_IMM, eff_cond: cond, .. },
         ins.kind == INST_CMP_IMM && ins.op_count == 1 && ins.imm_val <= 31 -> CcmpFormMatch {
@@ -179,13 +180,14 @@ public machine ccmp_form_for(
             },
         ins.kind == INST_CMP_PAIR && ins.op_count == 2 && ins.op1_access == ACCESS_USE -> {
             let swapped: u8 = |conditions|::encoding(cond).swapped;
-            transition allow_swap && !cond_can_materialize_boolean(cond) && cond_can_materialize_boolean(swapped) {
+            match allow_swap && !cond_can_materialize_boolean(cond) && cond_can_materialize_boolean(swapped) {
                 true -> CcmpFormMatch { form_kind: FORM_REG, swap: true, eff_cond: swapped, .. },
                 false -> CcmpFormMatch { form_kind: FORM_REG, eff_cond: cond, .. }
             }
         },
         _ -> rejected
-    }
+    };
+    outcome
 }
 
 // Compute the liveness at the block exit once before the fixed-point scan.
@@ -223,20 +225,22 @@ machine nzcv_live_loop(
 ) -> bool8
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index {
-    transition inst_index >= inst_count {
+    terminates by inst_count - inst_index
+{
+    let outcome: bool8 = match inst_index >= inst_count {
         true -> exit_reads_nzcv,
         false -> {
             let ins: InstRec = insts[inst_index];
-            transition ins.reads_nzcv {
+            match ins.reads_nzcv {
                 true -> true,
                 false -> {
-                    transition ins.writes_nzcv {
+                    match ins.writes_nzcv {
                         true -> false,
                         false -> nzcv_live_loop(insts, inst_count, inst_index + 1u64, exit_reads_nzcv)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

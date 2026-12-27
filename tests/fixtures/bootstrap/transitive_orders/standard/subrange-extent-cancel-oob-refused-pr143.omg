@@ -4,13 +4,14 @@ machine bad_subrange(items: @[u64], low: u64, last_index: u64) -> u64
     requires last_index < items.length
 {
     let sub: @[u64] = @items[low..items.length];
-    transition last_index <= sub.length {
+    let outcome: u64 = match last_index <= sub.length {
         true -> {
             let rem: u64 = 1u64 + last_index;
             let head: @[u64] = @sub[0u64..rem];
             head.length
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 machine main() -> u8 { 42u8 }

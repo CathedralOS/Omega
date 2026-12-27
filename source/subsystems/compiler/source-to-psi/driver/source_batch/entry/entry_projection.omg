@@ -57,8 +57,9 @@ machine allocate_requirements_for(
     scopes: |dyn|::DynamicBuffer<|scopes|::CollectedScopeEntry>,
     imports: |dyn|::DynamicBuffer<ImportedParent>
 ) -> LocalSurfaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<Requirement>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LocalSurfaceCreateOutcome = match |dyn|::allocate::<Requirement>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<ImportedParent>(move imports);
             |dyn|::release::<|scopes|::CollectedScopeEntry>(move scopes);
@@ -79,50 +80,58 @@ machine allocate_requirements_for(
                     types: move types
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_imports_for(
     types: |typed|::TypedSyntaxSideTable,
     scopes: |dyn|::DynamicBuffer<|scopes|::CollectedScopeEntry>
 ) -> LocalSurfaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<ImportedParent>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LocalSurfaceCreateOutcome = match |dyn|::allocate::<ImportedParent>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|scopes|::CollectedScopeEntry>(move scopes);
             |typed|::typed_syntax_side_table_release(move types);
             LocalSurfaceCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as imports } -> allocate_requirements_for(move types, move scopes, move imports)
-    }
+    };
+    outcome
 }
 
 machine allocate_scopes_for(
     types: |typed|::TypedSyntaxSideTable
 ) -> LocalSurfaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<|scopes|::CollectedScopeEntry>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LocalSurfaceCreateOutcome = match |dyn|::allocate::<|scopes|::CollectedScopeEntry>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |typed|::typed_syntax_side_table_release(move types);
             LocalSurfaceCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as scopes } -> allocate_imports_for(move types, move scopes)
-    }
+    };
+    outcome
 }
 
 public machine local_surface_create(
 ) -> LocalSurfaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |typed|::typed_syntax_side_table_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LocalSurfaceCreateOutcome = match |typed|::typed_syntax_side_table_create() {
         |typed|::TypedSyntaxSideTableCreateOutcome::Failed -> LocalSurfaceCreateOutcome::Failed,
         |typed|::TypedSyntaxSideTableCreateOutcome::Ok { typed as types } -> allocate_scopes_for(move types)
-    }
+    };
+    outcome
 }
 
 public machine local_surface_release(
     surface: LocalSurface
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         selection as _,
         scopes,
@@ -143,14 +152,16 @@ public machine local_surface_release(
 public machine imports_slice(
     surface: @LocalSurface
 ) -> @[ImportedParent]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<ImportedParent>(@surface.imports)
 }
 
 public machine requirements_slice(
     surface: @LocalSurface
 ) -> @[Requirement]
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<Requirement>(@surface.requirements)
 }
 
@@ -185,18 +196,19 @@ public machine project_owned_entry(
     surface: @mutable LocalSurface
 ) -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     clear(surface);
     let selected: |candidates|::Selection = |candidates|::select_owned_entry(profile, schema, input, files, generation, workspace);
     let index: u64 = workspace.file_index;
-    transition selected {
+    let outcome: Result = match selected {
         |candidates|::Selection::Selected { source_id, symbol,.. } -> {
-            transition index < files.length {
+            match index < files.length {
                 false -> Result::Refused,
                 true -> {
                     let file: |targets|::EntryContractSourceFile = files[index];
                     let source: @[u8] = file_bytes(input, file);
-                    transition file.source_id == source_id as u64 && source.length > 0 && project_boundary(
+                    match file.source_id == source_id as u64 && source.length > 0 && project_boundary(
                             source,
                             symbol,
                             generation,
@@ -220,7 +232,8 @@ public machine project_owned_entry(
             }
         },
         _ -> Result::Refused
-    }
+    };
+    outcome
 }
 
 machine file_bytes(
@@ -243,15 +256,16 @@ public machine project_boundary(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     surface: @mutable LocalSurface
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let definition: |declarations|::TraitDefinition = boundary(roots, table, symbol as u64);
-    transition {
+    let outcome: bool8 = match {
         !definition.is_boundary -> false,
         !set_initial_scope(surface, symbol) -> false,
         _ -> {
             let collected: bool8 = collect(source, roots, table, surface, symbol, generation, definition.parents, 0);
             let scope_count: u64 = surface.scope_count;
-            transition collected && index_scopes(source, roots, table, surface, generation, scope_count) {
+            match collected && index_scopes(source, roots, table, surface, generation, scope_count) {
                 false -> false,
                 true -> {
                     |typing|::init_typed_side_table(table, @mutable surface.types);
@@ -270,15 +284,17 @@ public machine project_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine set_initial_scope(
     surface: @mutable LocalSurface,
     symbol: u32
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition !|dyn|::ensure_len_zeroed_in_place::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes, 1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes, 1u64) {
         true -> false,
         false -> {
             let scopes_mut: @mutable [|scopes|::CollectedScopeEntry] = |dyn|::as_mut_slice::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes);
@@ -286,7 +302,8 @@ machine set_initial_scope(
             surface.scope_count = 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 // A closed, non-generic trait has one application in this page. Its
@@ -306,12 +323,12 @@ machine boundary(
     id: u64
 ) -> |declarations|::TraitDefinition {
     let missing: |declarations|::TraitDefinition = |declarations|::TraitDefinition { .. };
-    transition {
+    let outcome: |declarations|::TraitDefinition = match {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> missing,
         |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_TRAIT -> missing,
         _ -> {
             let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
-            transition index < roots.count && index < roots.items.length {
+            match index < roots.count && index < roots.items.length {
                 false -> missing,
                 true -> {
                     let root: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -326,7 +343,8 @@ machine boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -341,20 +359,21 @@ machine collect(
 ) -> bool8
     requires ordinal <= parents.count
     reaches |vm|::OsPageMemory
-    terminates by parents.count - ordinal {
+    terminates by parents.count - ordinal
+{
     let first: u64 = parents.start.arena_index as u64;
     let slot: u64 = first + (ordinal as u64);
-    transition {
+    let outcome: bool8 = match {
         ordinal == parents.count -> true,
         first == 0 || parents.start.generation != generation || slot == 0 || slot > roots.tables.type_references.argument_count -> false,
         _ -> {
             let offset: u64 = slot - 1;
-            transition offset < roots.tables.type_references.arguments.length {
+            match offset < roots.tables.type_references.arguments.length {
                 false -> false,
                 true -> {
                     let reference: |rel|::PageHandle = |types|::tref_arguments_get(@roots.tables.type_references, offset);
                     let node: u64 = reference.arena_index as u64;
-                    transition reference.generation == generation && node > 0 && node <= roots.tables.type_references.count && node <= roots.tables.type_references.nodes.length {
+                    match reference.generation == generation && node > 0 && node <= roots.tables.type_references.count && node <= roots.tables.type_references.nodes.length {
                         false -> false,
                         true -> {
                             let syntax: |types|::TypeReferenceNode = |types|::tref_nodes_get(@roots.tables.type_references, node - 1);
@@ -367,7 +386,7 @@ machine collect(
                                 true -> record_imported_parent(source, roots, surface, reference, ordinal as u64, generation),
                                 false -> syntax in |types|::TypeReferenceNode::Named && local_parent(source, roots, table, surface, symbol, reference)
                             };
-                            transition recorded {
+                            match recorded {
                                 false -> false,
                                 true -> collect(source, roots, table, surface, symbol, generation, parents, ordinal + 1)
                             }
@@ -376,7 +395,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine record_imported_parent(
         source: @[u8],
@@ -386,13 +406,14 @@ machine collect(
         ordinal: u64,
         generation: u32
     ) -> bool8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let position: u64 = surface.import_count;
-        transition !|dyn|::ensure_len_zeroed_in_place::<ImportedParent>(@mutable surface.imports, position +| 1u64) {
+        let outcome: bool8 = match !|dyn|::ensure_len_zeroed_in_place::<ImportedParent>(@mutable surface.imports, position +| 1u64) {
             true -> false,
             false -> {
                 let imports_mut: @mutable [ImportedParent] = |dyn|::as_mut_slice::<ImportedParent>(@mutable surface.imports);
-                transition position < imports_mut.length {
+                match position < imports_mut.length {
                     false -> false,
                     true -> {
                         let prior: |calling|::Policy = surface.policy;
@@ -403,7 +424,8 @@ machine collect(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -415,13 +437,14 @@ machine local_parent(
     root: u32,
     reference: |rel|::PageHandle
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let parent: u32 = |resolve|::resolve_type_reference(source, @roots.tables, @roots.signatures, @roots.parameters, reference, root, table);
     let definition: |declarations|::TraitDefinition = boundary(roots, table, parent as u64);
     let active: [u64; 1] = [root as u64];
     let count: u64 = surface.scope_count;
     let key: |scopes|::CollectedScopeEntry = local_scope(parent);
-    transition {
+    let outcome: bool8 = match {
         !|symbols|::is_ok(table) || !definition.is_boundary || definition.parents.count != 0 -> false,
         _ -> {
             let status: u8 = |scopes|::admit_collected_scope(
@@ -432,7 +455,7 @@ machine local_parent(
                 key.declaration_symbol,
                 key.application_identity
             );
-            transition status {
+            match status {
                 |scopes|::SCOPE_DUPLICATE_SAME -> true,
                 |scopes|::SCOPE_OK ->
                     match |dyn|::ensure_len_zeroed_in_place::<|scopes|::CollectedScopeEntry>(@mutable surface.scopes, count +| 1u64) {
@@ -452,7 +475,8 @@ machine local_parent(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust collects receivers in source order, methods in reverse receiver
@@ -465,21 +489,23 @@ machine index_scopes(
     generation: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let scopes_view: @[|scopes|::CollectedScopeEntry] = |dyn|::as_slice::<|scopes|::CollectedScopeEntry>(@surface.scopes);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > scopes_view.length -> false,
         _ -> {
             let owner: u64 = scopes_view[remaining - 1].declaration_symbol;
             let declaration: |declarations|::TraitDefinition = boundary(roots, table, owner);
-            transition declaration.is_boundary && owner <= 4294967295 && (declaration.machines.count == 0 || declaration.machines.start.generation == generation)
+            match declaration.is_boundary && owner <= 4294967295 && (declaration.machines.count == 0 || declaration.machines.start.generation == generation)
                     && index_requirements(source, roots, table, surface, owner as u32, declaration.machines, 0) {
                 true -> index_scopes(source, roots, table, surface, generation, remaining - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_requirements(
@@ -493,24 +519,25 @@ machine index_requirements(
 ) -> bool8
     requires index <= signatures.count
     reaches |vm|::OsPageMemory
-    terminates by signatures.count - index {
+    terminates by signatures.count - index
+{
     let position: u64 = surface.requirement_count;
     let id: u64 = (signatures.start.arena_index as u64) + (index as u64);
-    transition {
+    let outcome: bool8 = match {
         index == signatures.count -> true,
         id == 0 || id > roots.signatures.used as u64 -> false,
         _ -> {
             let offset: u64 = id - 1;
-            transition offset < roots.signatures.items.length {
+            match offset < roots.signatures.items.length {
                 false -> false,
                 true -> {
                     let signature: |declarations|::Machine = |declarations|::mach_items_get(@roots.signatures, offset);
-                    transition signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
+                    match signature.bodyless && signature.boundary && signature.generics.type_parameters.count == 0 && signature.generics.lifetime_parameters.count == 0
                             && signature.native_callback_parameters.count == 0 && signature.path.count == 1 {
                         false -> false,
                         true -> {
                             let symbol: u32 = |symbols|::find_child_by_decl_and_kind(table, owner, offset as u32, |symbols|::KIND_STATE);
-                            transition symbol > 0 && |symbols|::is_ok(table) {
+                            match symbol > 0 && |symbols|::is_ok(table) {
                                 false -> false,
                                 true -> {
                                     |resolve|::resolve_machine_body(
@@ -533,7 +560,7 @@ machine index_requirements(
                                             ..
                                         }
                                     );
-                                    transition pushed && |symbols|::is_ok(table) {
+                                    match pushed && |symbols|::is_ok(table) {
                                         false -> false,
                                         true -> {
                                             surface.requirement_count = position +| 1u64;
@@ -547,7 +574,8 @@ machine index_requirements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_signatures(
@@ -558,15 +586,16 @@ machine type_signatures(
     requirement_count: u64
 ) -> bool8
     requires index <= requirement_count
-    terminates by requirement_count - index {
+    terminates by requirement_count - index
+{
     let reqs_ro: @[Requirement] = |dyn|::as_slice::<Requirement>(@surface.requirements);
-    transition {
+    let outcome: bool8 = match {
         index == requirement_count -> |typed|::is_ok(@surface.types),
         index >= reqs_ro.length -> false,
         _ -> {
             let method: Requirement = reqs_ro[index];
             let id: u64 = method.symbol as u64;
-            transition id > 0 && id <= surface.types.sym_types.length && method.signature_index < roots.signatures.items.length {
+            match id > 0 && id <= surface.types.sym_types.length && method.signature_index < roots.signatures.items.length {
                 false -> false,
                 true -> {
                     |typing|::type_machine_signature(
@@ -580,14 +609,15 @@ machine type_signatures(
                     let value: u32 = |typed|::sym_types_get(@surface.types, id - 1);
                     let reqs_mut: @mutable [Requirement] = |dyn|::as_mut_slice::<Requirement>(@mutable surface.requirements);
                     reqs_mut[index].machine_type = value;
-                    transition |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
+                    match |typed|::is_ok(@surface.types) && |typed|::type_kind(@surface.types.pool, value) == |typed|::TY_KIND_MACHINE {
                         true -> type_signatures(roots, table, surface, index + 1, requirement_count),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Entry projection has already resolved the domains on the two formals.
@@ -606,24 +636,25 @@ public machine type_arrival_record(
         false -> 0
     };
     let id: u64 = owner as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > table.symbol_count as u64 || id > table.symbol_decl_index.length || id > table.symbol_kind.length -> false,
         |symbols|::symbol_kind_get(table, id - 1) != |symbols|::KIND_DATA || id > table.symbol_name.length -> false,
         !|symbols|::name_equals(@table.names, |symbols|::symbol_name_get(table, id - 1), expected) -> false,
         _ -> {
             let index: u64 = |symbols|::symbol_decl_index_get(table, id - 1) as u64;
-            transition index < roots.count && index < roots.items.length {
+            match index < roots.count && index < roots.items.length {
                 false -> false,
                 true -> {
                     let root: |parser|::Root = |parser|::root_items_get(roots, index);
-                    transition root {
+                    match root {
                         |parser|::Root::Data { item } -> type_record(source, roots, item, owner, table, @mutable surface.types),
                         _ -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine storage_owner(
@@ -631,7 +662,7 @@ machine storage_owner(
     signature: u32
 ) -> u32 {
     let first: u64 = |typed|::type_data_a(pool, signature) as u64;
-    transition {
+    let outcome: u32 = match {
         |typed|::type_kind(pool, signature) != |typed|::TY_KIND_MACHINE -> 0,
         |typed|::type_data_b(pool, signature) != 2 || |typed|::type_data_c(pool, signature) != |typed|::TYPE_UNIT -> 0,
         first + 1 >= pool.args_count as u64 || first + 1 >= pool.args.length -> 0,
@@ -642,7 +673,8 @@ machine storage_owner(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_record(
@@ -653,10 +685,10 @@ machine type_record(
     table: @mutable |symbols|::ResolvedSyntaxSideTable,
     types: @mutable |typed|::TypedSyntaxSideTable
 ) -> bool8 {
-    transition item {
+    let outcome: bool8 = match item {
         |records|::DataItem::Definition { definition } -> {
             |resolve|::resolve_data_types(source, @roots.tables, @roots.signatures, @roots.parameters, @roots.clauses, definition, owner, table);
-            transition |resolve|::is_ok(table) {
+            match |resolve|::is_ok(table) {
                 false -> false,
                 true -> {
                     |typing|::type_data_definition(@roots.tables, table, definition, owner, types);
@@ -666,7 +698,8 @@ machine type_record(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Both storage parameters consume this linear record by value. Check its
@@ -679,14 +712,15 @@ machine arrival_layout(
     types: @|typed|::TypedSyntaxSideTable
 ) -> bool8 {
     let first: u64 = definition.members.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !definition.is_public || definition.properties.multiplicity != |semantics|::MULTIPLICITY_LINEAR -> false,
         definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0 -> false,
         definition.members.count != 2 || first == 0 || first >= roots.tables.data_member_count || first >= roots.tables.data_members.length -> false,
         _ ->
             field(table, types, owner, |syntax_trees|::tables_data_members_get(@roots.tables, first - 1), first - 1, "base", |typed|::TYPE_ADDRESS)
                 && field(table, types, owner, |syntax_trees|::tables_data_members_get(@roots.tables, first), first, "length", |typed|::TYPE_U64)
-    }
+    };
+    outcome
 
     machine field(
         table: @|symbols|::ResolvedSyntaxSideTable,
@@ -698,7 +732,7 @@ machine arrival_layout(
         expected: u32
     ) -> bool8 {
         let symbol: u64 = |symbols|::find_child_by_name_and_kind(table, owner, |symbols|::lookup_name_id(@table.names, name), |symbols|::KIND_FIELD) as u64;
-        transition {
+        let outcome: bool8 = match {
             symbol == 0 || symbol > types.sym_types.length || symbol > table.symbol_decl_index.length -> false,
             |symbols|::symbol_decl_index_get(table, symbol - 1) as u64 != index || |typed|::sym_types_get(types, symbol - 1) != expected -> false,
             _ ->
@@ -706,6 +740,7 @@ machine arrival_layout(
                     |decl|::DataMember::Field { value } -> !value.is_erased,
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }

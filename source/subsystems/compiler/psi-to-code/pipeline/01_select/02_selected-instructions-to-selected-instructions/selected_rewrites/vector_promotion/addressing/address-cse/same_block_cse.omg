@@ -74,7 +74,7 @@ public machine key_lt(
     left: PureKey,
     right: PureKey
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> left.kind < right.kind,
         false ->
             match left.base != right.base {
@@ -93,7 +93,8 @@ public machine key_lt(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data SeenEntry [copy] {
@@ -135,14 +136,16 @@ machine fnv1a_byte_slice(
         digest: u64
     ) -> u64
         requires offset <= len
-        terminates by len - offset {
-        transition offset < len && base <= bytes.length && offset < bytes.length - base {
+        terminates by len - offset
+    {
+        let outcome: u64 = match offset < len && base <= bytes.length && offset < bytes.length - base {
             false -> digest,
             true -> {
                 let next_digest: u64 = (digest ^ (bytes[base + offset] as u64)) *% FNV_PRIME_U64;
                 hash_loop(bytes, base, len, offset + 1u64, next_digest)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -166,11 +169,12 @@ machine bytes_range_eq(
         offset: u64
     ) -> bool8
         requires offset <= len
-        terminates by len - offset {
-        transition offset < len {
+        terminates by len - offset
+    {
+        let outcome: bool8 = match offset < len {
             false -> true,
             true -> {
-                transition l_base <= bytes.length && r_base <= bytes.length && offset < bytes.length - l_base && offset < bytes.length - r_base {
+                match l_base <= bytes.length && r_base <= bytes.length && offset < bytes.length - l_base && offset < bytes.length - r_base {
                     false -> false,
                     true ->
                         match bytes[l_base + offset] == bytes[r_base + offset] {
@@ -179,7 +183,8 @@ machine bytes_range_eq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -192,13 +197,14 @@ public machine intern_literal_content(
     bytes_start: u64,
     bytes_len: u64
 ) -> InternResult {
-    transition current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
+    let outcome: InternResult = match current_len > entries.length || current_len > 4294967295u64 || bytes_start > pool.length || bytes_len > pool.length - bytes_start {
         true -> InternResult { ok: false, content_id: 0u32, next_len: current_len },
         false -> {
             let digest: u64 = fnv1a_byte_slice(pool, bytes_start, bytes_len);
             search_loop(pool, entries, current_len, digest, bytes_start, bytes_len, 0u64)
         }
-    }
+    };
+    outcome
 
     machine search_loop(
         bytes: @[u8],
@@ -210,8 +216,9 @@ public machine intern_literal_content(
         entry_index: u64
     ) -> InternResult
         requires len <= table.length && len <= 4294967295u64 && entry_index <= len
-        terminates by len - entry_index {
-        transition entry_index < len {
+        terminates by len - entry_index
+    {
+        let outcome: InternResult = match entry_index < len {
             true -> {
                 let row: LiteralContentInternerEntry = table[entry_index];
                 match row.digest == digest && bytes_range_eq(bytes, row.bytes_start, row.bytes_len, start, span) {
@@ -220,7 +227,7 @@ public machine intern_literal_content(
                 }
             },
             false -> {
-                transition len < table.length && len <= 4294967295u64 {
+                match len < table.length && len <= 4294967295u64 {
                     false -> InternResult { ok: false, content_id: 0u32, next_len: len },
                     true -> {
                         table[len] = LiteralContentInternerEntry { digest: digest, bytes_start: start, bytes_len: span };
@@ -228,7 +235,8 @@ public machine intern_literal_content(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -236,16 +244,17 @@ machine resolve_vreg(
     repl_map: @[u64],
     value: u64
 ) -> u64 {
-    transition value < repl_map.length {
+    let outcome: u64 = match value < repl_map.length {
         true -> {
             let mapped: u64 = repl_map[value];
-            transition mapped != |regs|::EMPTY_IDX {
+            match mapped != |regs|::EMPTY_IDX {
                 true -> mapped,
                 false -> value
             }
         },
         false -> value
-    }
+    };
+    outcome
 }
 
 machine vreg_meta_at(
@@ -399,11 +408,11 @@ machine extract_image_addr_key(
     let meta_img: VregMeta = vreg_meta_at(vreg_meta, destination_img);
     let ok: bool8 = destination_img != |regs|::EMPTY_IDX && destination_img < facts.length && facts[destination_img].definitions == 1 && meta_img.valid
         && inst_index < literal_facts.length;
-    transition !ok {
+    let outcome: ExtractedKey = match !ok {
         true -> empty_result,
         false -> {
             let lit: ImageAddrLiteralFact = literal_facts[inst_index];
-            transition lit.has_published {
+            match lit.has_published {
                 false -> exact_image_addr_key(lit, meta_img, destination_img, intern_len),
                 true -> {
                     let interned: InternResult = intern_literal_content(literal_pool, interner, intern_len, lit.bytes_start, lit.bytes_len);
@@ -428,7 +437,8 @@ machine extract_image_addr_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_seen(
@@ -450,8 +460,9 @@ machine lower_bound_seen(
     ) -> u64
         requires low_index <= rows.length && span_length <= rows.length - low_index
         ensures result <= rows.length
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -472,7 +483,8 @@ machine lower_bound_seen(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -482,14 +494,15 @@ machine shift_seen_right(
     cursor_index: u64
 )
     requires insert_pos <= cursor_index && cursor_index < seen.length
-    terminates by cursor_index - insert_pos {
-    transition cursor_index > insert_pos {
+    terminates by cursor_index - insert_pos
+{
+    match cursor_index > insert_pos {
         true -> {
             seen[cursor_index] = seen[cursor_index - 1u64];
             shift_seen_right(seen, insert_pos, cursor_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_seen_at_sorted(
@@ -500,14 +513,15 @@ machine insert_seen_at_sorted(
     destination: u64,
     inst_index: u64
 ) -> u64 {
-    match seen_len < seen.length && insert_pos <= seen_len {
+    let outcome: u64 = match seen_len < seen.length && insert_pos <= seen_len {
         true -> {
             shift_seen_right(seen, insert_pos, seen_len);
             seen[insert_pos] = SeenEntry { key: kind, vreg: destination, inst_idx: inst_index };
             seen_len + 1u64
         },
         false -> seen_len
-    }
+    };
+    outcome
 }
 
 machine clear_repl_map_loop(
@@ -515,14 +529,16 @@ machine clear_repl_map_loop(
     position: u64
 ) -> u64
     requires position <= buffer.length
-    terminates by buffer.length - position {
-    transition position >= buffer.length {
+    terminates by buffer.length - position
+{
+    let outcome: u64 = match position >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[position] = |regs|::EMPTY_IDX;
             clear_repl_map_loop(buffer, position + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_loop(
@@ -531,14 +547,16 @@ machine clear_bool_loop(
     limit: u64
 ) -> u64
     requires position <= buffer.length
-    terminates by buffer.length - position {
-    transition position >= limit || position >= buffer.length {
+    terminates by buffer.length - position
+{
+    let outcome: u64 = match position >= limit || position >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[position] = false;
             clear_bool_loop(buffer, position + 1u64, limit)
         }
-    }
+    };
+    outcome
 }
 
 data ScanBlockState [copy] {
@@ -555,13 +573,14 @@ machine push_preserved_owner(
     prev_idx: u64,
     owner_operation: u32
 ) -> u64 {
-    transition count < preserved.length {
+    let outcome: u64 = match count < preserved.length {
         true -> {
             preserved[count] = PreservedImageOwner { prev_idx: prev_idx, owner_operation: owner_operation };
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine maybe_preserve_image_owner(
@@ -595,12 +614,13 @@ machine cse_scan_block_loop(
     st: ScanBlockState
 ) -> ScanBlockState
     requires inst_index <= insts.length
-    terminates by insts.length - inst_index {
-    transition inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
+    terminates by insts.length - inst_index
+{
+    let outcome: ScanBlockState = match inst_index >= inst_count || inst_index >= insts.length || inst_index >= delete_flags.length {
         true -> st,
         false -> {
             let ins: |regs|::InstRec = insts[inst_index];
-            transition ins.kind == |regs|::INST_CALL_LIKE {
+            match ins.kind == |regs|::INST_CALL_LIKE {
                 true ->
                     cse_scan_block_loop(
                         block_idx,
@@ -637,7 +657,7 @@ machine cse_scan_block_loop(
                         interner,
                         st.intern_len
                     );
-                    transition ext.key.kind == KEY_NONE {
+                    match ext.key.kind == KEY_NONE {
                         true ->
                             cse_scan_block_loop(
                                 block_idx,
@@ -668,11 +688,11 @@ machine cse_scan_block_loop(
                             let local_ok: bool8 = !dst_constrained && |regs|::local_use(facts, ext.dst, block_idx) && !ins.other_origin_dep;
                             let slot_pos: u64 = lower_bound_seen(seen, st.seen_len, ext.key);
                             let exact_hit: bool8 = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
-                            transition exact_hit && slot_pos < seen.length {
+                            match exact_hit && slot_pos < seen.length {
                                 true -> {
                                     let prev: SeenEntry = seen[slot_pos];
                                     let within: bool8 = prev.inst_idx <= inst_index && (inst_index - prev.inst_idx) <= ext.max_dist;
-                                    transition local_ok && within && ext.dst < repl_map.length && st.prov_count < prov_moves.length {
+                                    match local_ok && within && ext.dst < repl_map.length && st.prov_count < prov_moves.length {
                                         true -> {
                                             repl_map[ext.dst] = prev.vreg;
                                             delete_flags[inst_index] = true;
@@ -777,18 +797,20 @@ machine cse_scan_block_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sat_inc_u64(
     first_value: u64
 ) -> u64 {
-    transition first_value < 18446744073709551615u64 {
+    let outcome: u64 = match first_value < 18446744073709551615u64 {
         true -> {
             first_value + 1u64
         },
         false -> first_value
-    }
+    };
+    outcome
 }
 
 machine push_prov_move(
@@ -797,13 +819,14 @@ machine push_prov_move(
     src_idx: u64,
     dst_idx: u64
 ) -> u64 {
-    transition count < prov_moves.length {
+    let outcome: u64 = match count < prov_moves.length {
         true -> {
             prov_moves[count] = ProvMove { src_idx: src_idx, dst_idx: dst_idx };
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine rewrite_op_if_use(
@@ -826,11 +849,12 @@ machine rewrite_and_compact_loop(
     write_pos: u64
 ) -> u64
     requires read_pos <= insts.length
-    terminates by insts.length - read_pos {
-    transition read_pos >= inst_count || read_pos >= insts.length || read_pos >= delete_flags.length {
+    terminates by insts.length - read_pos
+{
+    let outcome: u64 = match read_pos >= inst_count || read_pos >= insts.length || read_pos >= delete_flags.length {
         true -> write_pos,
         false -> {
-            transition delete_flags[read_pos] {
+            match delete_flags[read_pos] {
                 true -> rewrite_and_compact_loop(insts, inst_count, delete_flags, repl_map, read_pos + 1u64, write_pos),
                 false -> {
                     let old: |regs|::InstRec = insts[read_pos];
@@ -852,7 +876,8 @@ machine rewrite_and_compact_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_inst_if(
@@ -860,13 +885,14 @@ machine write_inst_if(
     position: u64,
     value: |regs|::InstRec
 ) -> u64 {
-    transition position < insts.length {
+    let outcome: u64 = match position < insts.length {
         true -> {
             insts[position] = value;
             position + 1u64
         },
         false -> position
-    }
+    };
+    outcome
 }
 
 // Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates_with_scratch`
@@ -887,7 +913,7 @@ public machine cse_same_block_with_literals(
     prov_moves: @mutable [ProvMove],
     preserved_owners: @mutable [PreservedImageOwner]
 ) -> CseWithLiteralsResult {
-    transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
+    let outcome: CseWithLiteralsResult = match block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> CseWithLiteralsResult {
                 changed: false,
                 kept_len: inst_count,
@@ -920,7 +946,7 @@ public machine cse_same_block_with_literals(
                     preserved_owner_count: 0u64
                 }
             );
-            transition st.repl_count == 0u64 {
+            match st.repl_count == 0u64 {
                 true -> CseWithLiteralsResult {
                         changed: false,
                         kept_len: inst_count,
@@ -938,7 +964,8 @@ public machine cse_same_block_with_literals(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `address_cse.rs::cse_same_block_address_offsets_and_immediates` (`#19184`):

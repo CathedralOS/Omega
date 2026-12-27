@@ -71,15 +71,15 @@ public machine scalar_field_accepts_literal(
 ) -> bool8 {
     let valid_lit: bool8 = is_valid_value_carrier(lit_carrier_kind);
     let same_carrier: bool8 = field.carrier_kind == lit_carrier_kind && field.carrier_tag == lit_carrier_tag;
-    transition !valid_lit || !same_carrier || !is_valid_scalar_field_kind(field.kind) {
+    let outcome: bool8 = match !valid_lit || !same_carrier || !is_valid_scalar_field_kind(field.kind) {
         true -> false,
         false -> {
-            transition field.kind == SF_BOUNDED_INTEGER || field.kind == SF_ATOMIC_BOUNDED_INTEGER {
+            match field.kind == SF_BOUNDED_INTEGER || field.kind == SF_ATOMIC_BOUNDED_INTEGER {
                 true -> {
                     lit_value >= field.min_val && lit_value <= field.max_val
                 },
                 false -> {
-                    transition field.kind == SF_REFINED_SCALAR {
+                    match field.kind == SF_REFINED_SCALAR {
                         true -> {
                             lit_value == 0i64 && field.refined_admits_zero
                         },
@@ -88,22 +88,24 @@ public machine scalar_field_accepts_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_field_accepts_zero` with the unconstrained fast-path.
 public machine scalar_field_accepts_zero(
     field: ScalarFieldSpec
 ) -> bool8 {
-    transition !is_valid_scalar_field_kind(field.kind) || !is_valid_value_carrier(field.carrier_kind) {
+    let outcome: bool8 = match !is_valid_scalar_field_kind(field.kind) || !is_valid_value_carrier(field.carrier_kind) {
         true -> false,
         false -> {
-            transition !scalar_field_requires_initialization_evidence(field) {
+            match !scalar_field_requires_initialization_evidence(field) {
                 true -> true,
                 false -> scalar_field_accepts_literal(field, field.carrier_kind, field.carrier_tag, 0i64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_field_entails(established, required)` for interval & plain scalar fields.
@@ -113,18 +115,18 @@ public machine scalar_field_entails(
 ) -> bool8 {
     let valid_kinds: bool8 = is_valid_scalar_field_kind(established.kind) && is_valid_scalar_field_kind(required.kind);
     let same_carrier: bool8 = is_valid_scalar_carrier(established.carrier_kind) && established.carrier_kind == required.carrier_kind && established.carrier_tag == required.carrier_tag;
-    transition !valid_kinds || !same_carrier {
+    let outcome: bool8 = match !valid_kinds || !same_carrier {
         true -> false,
         false -> {
-            transition required.kind == SF_ATOMIC_BOUNDED_INTEGER {
+            match required.kind == SF_ATOMIC_BOUNDED_INTEGER {
                 true -> {
                     established.kind == SF_ATOMIC_BOUNDED_INTEGER && established.min_val == required.min_val && established.max_val == required.max_val
                 },
                 false -> {
-                    transition !scalar_field_requires_evidence(required) {
+                    match !scalar_field_requires_evidence(required) {
                         true -> true,
                         false -> {
-                            transition required.kind == SF_BOUNDED_INTEGER {
+                            match required.kind == SF_BOUNDED_INTEGER {
                                 false -> {
                                     established.kind == required.kind && established.min_val == required.min_val && established.max_val == required.max_val
                                         && established.refined_admits_zero == required.refined_admits_zero
@@ -139,22 +141,24 @@ public machine scalar_field_entails(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_domain_admits_zero`.
 public machine scalar_domain_admits_zero(
     domain: ScalarDomainZeroSpec
 ) -> bool8 {
-    transition domain.has_establishment_routes || !is_valid_scalar_carrier(domain.carrier_kind) {
+    let outcome: bool8 = match domain.has_establishment_routes || !is_valid_scalar_carrier(domain.carrier_kind) {
         true -> false,
         false -> {
-            transition !domain.has_predicate {
+            match !domain.has_predicate {
                 true -> true,
                 false -> {
                     is_valid_value_carrier(domain.carrier_kind) && domain.predicate_holds_at_zero
                 }
             }
         }
-    }
+    };
+    outcome
 }

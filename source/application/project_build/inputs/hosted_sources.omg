@@ -42,7 +42,7 @@ public data Stage [copy] {
 public machine stage_origin(
     stage: Stage
 ) -> |shared|::Origin {
-    match stage {
+    transition stage {
         Stage::Build -> |shared|::Origin::Build,
         Stage::Product -> |shared|::Origin::Product
     }
@@ -67,7 +67,7 @@ public machine with_entries<'stage, 'library>(
     bytes: @'stage [u8],
     primary: u64
 ) -> Origin<'stage, 'library> {
-    match origin {
+    transition origin {
         Origin::Bound { inputs, inputs_pool, inputs_successor_pool, frozen, access, author,.. } ->
             Origin::Bound {
                 inputs: inputs,
@@ -85,14 +85,15 @@ public machine with_entries<'stage, 'library>(
 machine has_packages<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> bool8 {
-    match origin {
+    let outcome: bool8 = match origin {
         Origin::Bound { access, frozen,.. } ->
             match access {
                 Access::Application { registered,.. } -> registered && !frozen,
                 Access::Local -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine retain<'stage, 'library>(
@@ -109,7 +110,8 @@ public machine retain<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? retain_with_supply_unbound(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, |shared|::ExtraSupply::None)
 }
 
@@ -128,7 +130,8 @@ public machine retain_with_packages<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? retain_with_supply(source, parsed, logical_path, prefix, inventory, workspace, packages_bufs, slabs, origin, |shared|::ExtraSupply::None)
 }
 
@@ -148,7 +151,8 @@ public machine retain_with_extra<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? retain_with_supply(
         source,
         parsed,
@@ -178,11 +182,13 @@ machine retain_with_supply_unbound<'stage, 'library, 'extras>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition source_origin(origin) in |shared|::Origin::Build {
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match source_origin(origin) in |shared|::Origin::Build {
         true -> blocks? retain_build(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin),
         false -> blocks? retain_product(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, extras, Supply::Local)
-    }
+    };
+    outcome
 }
 
 machine retain_with_supply<'stage, 'library, 'extras>(
@@ -201,13 +207,14 @@ machine retain_with_supply<'stage, 'library, 'extras>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition {
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match {
         source_origin(origin) in |shared|::Origin::Build -> blocks? retain_build(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin),
         !has_packages(origin) -> blocks? retain_product(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, extras, Supply::Local),
         _ -> {
             let ready: bool8 = blocks? begin_product(source, logical_path, workspace, slabs, origin);
-            transition {
+            match {
                 !ready -> invalid_entry(workspace, slabs, |shared|::BatchCause::Entry),
                 !|services|::reserve_dynamic(@mutable workspace.packages, packages_bufs, @mutable slabs.scratch.sources.requests) ->
                     invalid_entry(workspace, slabs, |shared|::BatchCause::Packages),
@@ -226,7 +233,8 @@ machine retain_with_supply<'stage, 'library, 'extras>(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_build<'stage, 'library>(
@@ -243,9 +251,10 @@ machine retain_build<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let needed: u64 = |shared|::snapshot_bytes(source.length +| logical_path.length);
-    transition !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
+    let outcome: |batch|::BatchResult = match !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, needed) {
         true -> |batch|::BatchResult::PageCapacity,
         false ->
             match |shared|::seed_build(source, parsed, workspace, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)) {
@@ -253,9 +262,9 @@ machine retain_build<'stage, 'library>(
                 |shared|::Seed::Capacity -> |batch|::BatchResult::PageCapacity,
                 |shared|::Seed::Ready -> {
                     let result: |batch|::BatchResult = blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, 0);
-                    transition result {
+                    match result {
                         |batch|::BatchResult::Complete { count } -> {
-                            transition {
+                            match {
                                 !|shared|::reserve_product_suffix(@mutable slabs.product_pool, workspace.captured.used, logical_path.length) ->
                                     |batch|::BatchResult::PageCapacity,
                                 workspace.successors.reservations.requests.local_count != 0 && !blocks? capture_successors(logical_path, prefix, inventory, workspace, |hosted_pages|::slice_bytes(@slabs.product_pool), @mutable slabs.successor_pool, 0) ->
@@ -270,7 +279,8 @@ machine retain_build<'stage, 'library>(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine discover_unbound<'stage, 'library>(
@@ -285,11 +295,12 @@ machine discover_unbound<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |shared|::next_pages(workspace, cursor) {
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match |shared|::next_pages(workspace, cursor) {
         |shared|::Discovery::Stopped { result } -> result,
         |shared|::Discovery::Read { limit, first, end } -> {
-            transition {
+            match {
                 cursor > limit || limit != workspace.requests.local_count -> |batch|::BatchResult::InvalidSource,
                 !blocks? read(origin, @workspace.packages, @workspace.requests, inventory, prefix, @mutable slabs.product_pool, @mutable workspace.captured, cursor) ->
                     |batch|::BatchResult::InvalidSource,
@@ -305,14 +316,15 @@ machine discover_unbound<'stage, 'library>(
                         first,
                         end
                     );
-                    transition parsed {
+                    match parsed {
                         |batch|::BatchResult::Complete { .. } -> blocks? discover_unbound(origin, prefix, inventory, workspace, slabs, limit),
                         _ -> parsed
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Supply<'packages> [copy] {
@@ -336,8 +348,9 @@ machine begin_product<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> bool8
     reaches |vm|::OsPageMemory
-    blocks? {
-    transition {
+    blocks?
+{
+    let outcome: bool8 = match {
         !|db|::ensure_len_zeroed_in_place::<u8>(@mutable slabs.product_pool, source.length +| logical_path.length) -> false,
         !|shared|::start_product(logical_path, source, workspace, @mutable slabs.scratch.sources, |hosted_pages|::borrow_bytes(@mutable slabs.product_pool)) ->
             false,
@@ -350,7 +363,8 @@ machine begin_product<'stage, 'library>(
                         Entries::Captured { files, bytes, primary } -> |shared|::reserve_entries(files, bytes, primary, @mutable slabs.scratch.sources, 0)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine retain_product<'stage, 'library, 'extras>(
@@ -369,11 +383,13 @@ machine retain_product<'stage, 'library, 'extras>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition blocks? begin_product(source, logical_path, workspace, slabs, origin) {
+    crashes? Abort
+{
+    let outcome: |batch|::BatchResult = match blocks? begin_product(source, logical_path, workspace, slabs, origin) {
         false -> invalid_entry(workspace, slabs, |shared|::BatchCause::Entry),
         true -> blocks? collect_product(source, parsed, logical_path, prefix, inventory, workspace, slabs, origin, extras, supply)
-    }
+    };
+    outcome
 }
 
 machine collect_product<'stage, 'library, 'extras>(
@@ -392,7 +408,8 @@ machine collect_product<'stage, 'library, 'extras>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let selected: bool8 = match extras {
         |shared|::ExtraSupply::None -> true,
         |shared|::ExtraSupply::Present { extras as providers } ->
@@ -400,7 +417,7 @@ machine collect_product<'stage, 'library, 'extras>(
     };
     let empty: [|graph|::PackageKeyDigest; 0] = [];
     let no_edges: [|graph|::PackageDependencyEdge; 0] = [];
-    transition {
+    let outcome: |batch|::BatchResult = match {
         !selected -> invalid_entry(workspace, slabs, |shared|::BatchCause::PrivateRoots),
         _ ->
             match supply {
@@ -429,7 +446,7 @@ machine collect_product<'stage, 'library, 'extras>(
                     let count: u64 = workspace.packages.count;
                     let length: u64 = workspace.packages.length;
                     let used: u64 = workspace.packages.used;
-                    transition {
+                    match {
                         !|packages|::readable(@workspace.packages, buffers) || count > keys.length || length > edges.length || used > aliases.length ->
                             invalid_entry(workspace, slabs, |shared|::BatchCause::Packages),
                         _ ->
@@ -453,7 +470,8 @@ machine collect_product<'stage, 'library, 'extras>(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data ProductCapture<'stage, 'library, 'packages, 'graph> [copy] {
@@ -478,13 +496,15 @@ machine discover_product<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let capture: ProductCapture = ProductCapture { origin: origin, supply: supply, graph: graph };
     let private_count: u64 = slabs.scratch.sources.requests.header.local_count;
-    transition !|shared|::scan_imports(source, parsed, 0, 1, graph, @mutable slabs.scratch.sources.requests, 0) {
+    let outcome: |batch|::BatchResult = match !|shared|::scan_imports(source, parsed, 0, 1, graph, @mutable slabs.scratch.sources.requests, 0) {
         true -> invalid_entry(workspace, slabs, |shared|::BatchCause::Imports),
         false -> blocks? discover(prefix, inventory, workspace, slabs, @capture, logical_path, private_count, 0)
-    }
+    };
+    outcome
 }
 
 machine discover(
@@ -501,10 +521,11 @@ machine discover(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let header: |authored|::EntryImportsHeader = slabs.scratch.sources.requests.header;
     let limit: u64 = header.local_count;
-    transition {
+    let outcome: |batch|::BatchResult = match {
         cursor > limit -> invalid_entry(workspace, slabs, |shared|::BatchCause::Incomplete),
         cursor == limit ->
             |shared|::finish_product(
@@ -519,14 +540,15 @@ machine discover(
             ),
         _ -> {
             let wave: |batch|::BatchResult = blocks? capture_wave(prefix, inventory, workspace, slabs, capture, cursor, limit);
-            transition wave {
+            match wave {
                 |batch|::BatchResult::Complete { .. } -> blocks? discover(prefix, inventory, workspace, slabs, capture, logical_path, private_count, limit),
                 |batch|::BatchResult::InvalidSource -> wave,
                 |batch|::BatchResult::Refused { .. } -> wave,
                 |batch|::BatchResult::PageCapacity -> wave
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_wave(
@@ -542,10 +564,11 @@ machine capture_wave(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let first: u64 = cursor +| 1;
     let end: u64 = limit +| 1;
-    transition {
+    let outcome: |batch|::BatchResult = match {
         !|db|::ensure_len_zeroed_in_place::<|custody|::SourceFile>(@mutable slabs.scratch.sources.files, end) || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable slabs.scratch.sources.executable, limit) ->
             |batch|::BatchResult::PageCapacity,
         _ -> {
@@ -560,7 +583,7 @@ machine capture_wave(
                 |db|::as_mut_slice::<bool8>(@mutable slabs.scratch.sources.executable),
                 cursor
             );
-            transition {
+            match {
                 !(captured in |batch|::BatchResult::Complete) -> captured,
                 _ ->
                     |shared|::scan_wave(
@@ -574,7 +597,8 @@ machine capture_wave(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_product(
@@ -592,20 +616,21 @@ machine read_product(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let header: |authored|::EntryImportsHeader = requests.header;
     let paths: @[u8] = |db|::as_slice::<u8>(@requests.paths);
     let names: @[|custody|::TextSpan] = |db|::as_slice::<|custody|::TextSpan>(@requests.local_paths);
     let owners: @[u64] = |db|::as_slice::<u64>(@requests.owners);
     let index: u64 = slot +| 1;
-    transition {
+    let outcome: |batch|::BatchResult = match {
         slot == header.local_count -> |batch|::BatchResult::Complete { count: index },
         slot >= names.length || slot >= owners.length || slot >= executable.length || index >= files.length || workspace.captured.used > pool.length ->
             |shared|::batch_failure(workspace, |shared|::BatchCause::Incomplete, index, |custody|::TextSpan { .. }, true, header),
         _ -> {
             let path: |custody|::TextSpan = names[slot];
             let owner: u64 = owners[slot];
-            transition {
+            match {
                 header.used > paths.length || path.start > header.used || path.len == 0 || path.len > header.used - path.start ->
                     |shared|::batch_failure(workspace, |shared|::BatchCause::Path, index, path, true, header),
                 _ -> {
@@ -630,7 +655,7 @@ machine read_product(
                                 slot
                             )
                     };
-                    transition {
+                    match {
                         !stored -> |shared|::batch_failure(workspace, |shared|::BatchCause::Capture, index, path, true, header),
                         _ -> {
                             mutable file: |custody|::SourceFile = workspace.captured.files[0];
@@ -651,7 +676,8 @@ machine read_product(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read<'stage, 'library>(
@@ -669,21 +695,22 @@ public machine read<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition {
+    crashes? Abort
+{
+    let outcome: bool8 = match {
         slot == imports.local_count -> true,
         slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || captured.used > pool.length -> false,
         _ -> {
             let path: |custody|::TextSpan = imports.local_paths[slot];
             let first: u64 = path.start;
             let end: u64 = first +| path.len;
-            transition {
+            match {
                 first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
                 _ -> {
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
                     let stored: bool8 = blocks? read_selected_unbound(origin, name, owner, inventory, prefix, pool, captured, slot, slot);
-                    transition stored {
+                    match stored {
                         false -> false,
                         true -> {
                             match owner == 0 && origin in Origin::Bound {
@@ -700,7 +727,8 @@ public machine read<'stage, 'library>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_with_packages<'stage, 'library>(
@@ -719,21 +747,22 @@ public machine read_with_packages<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition {
+    crashes? Abort
+{
+    let outcome: bool8 = match {
         slot == imports.local_count -> true,
         slot >= captured.files.length || slot >= imports.local_paths.length || slot >= imports.owners.length || captured.used > pool.length -> false,
         _ -> {
             let path: |custody|::TextSpan = imports.local_paths[slot];
             let first: u64 = path.start;
             let end: u64 = first +| path.len;
-            transition {
+            match {
                 first >= end || end > imports.used || end > imports.paths.length || end - first != path.len -> false,
                 _ -> {
                     let name: @[u8] = @imports.paths[first..end];
                     let owner: u64 = imports.owners[slot];
                     let stored: bool8 = blocks? read_selected(origin, graph, packages_bufs, name, owner, inventory, prefix, pool, captured, slot, slot);
-                    transition stored {
+                    match stored {
                         false -> false,
                         true -> {
                             match owner == 0 && origin in Origin::Bound {
@@ -750,7 +779,8 @@ public machine read_with_packages<'stage, 'library>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_selected_unbound<'stage, 'library>(
@@ -769,8 +799,9 @@ machine read_selected_unbound<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    match origin {
+    crashes? Abort
+{
+    let outcome: bool8 = match origin {
         Origin::Bound { inputs, inputs_pool, inputs_successor_pool, frozen, entries,.. } ->
             match owner == 0 {
                 true ->
@@ -798,7 +829,8 @@ machine read_selected_unbound<'stage, 'library>(
                 false -> false
             },
         _ -> owner == 0 && blocks? |hosted_imports|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
-    }
+    };
+    outcome
 }
 
 // The same local path may be a Build input, a reserved successor input
@@ -822,8 +854,9 @@ machine read_selected<'stage, 'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    match origin {
+    crashes? Abort
+{
+    let outcome: bool8 = match origin {
         Origin::Bound { inputs, inputs_pool, inputs_successor_pool, frozen, access, entries,.. } ->
             match owner == 0 {
                 true ->
@@ -856,7 +889,8 @@ machine read_selected<'stage, 'library>(
                     }
             },
         _ -> owner == 0 && blocks? |hosted_imports|::read_file(inventory, prefix, name, pool, captured, slot) in |local|::Stored::Present
-    }
+    };
+    outcome
 }
 
 machine bound_file(
@@ -876,11 +910,12 @@ machine bound_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let root: |custody|::TextSpan = inputs.files[0].path;
     let prior: u64 = |authored|::local_slot(@inputs.requests, name);
     let reserved: u64 = |authored|::local_slot(@inputs.successors.reservations.requests, name);
-    transition {
+    let outcome: bool8 = match {
         root.len == 0 || root.start > inputs_pool.length || root.len > inputs_pool.length - root.start -> false,
         |tokens|::bytes_equal(name, @inputs_pool[root.start..root.start + root.len]) -> false,
         prior > inputs.requests.local_count || reserved > inputs.successors.reservations.requests.local_count -> false,
@@ -897,7 +932,8 @@ machine bound_file(
             prior < inputs.captured.files.length && inputs.captured.used <= inputs_pool.length && inputs.captured.files[prior].dependency_scope == |provenance|::DEP_SCOPE_BUILD
                 && reuse_member(name, inputs.captured.files[prior], @inputs_pool[..inputs.captured.used], pool, files, slot),
         _ -> blocks? |hosted_imports|::read_file(inventory, prefix, name, pool, files, slot) in |local|::Stored::Present
-    }
+    };
+    outcome
 }
 
 machine reuse_member(
@@ -908,17 +944,19 @@ machine reuse_member(
     files: @mutable |local|::Captured,
     output: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let first: u64 = file.path.start;
     let body: u64 = file.source.start;
     let end: u64 = body +| file.source.len;
-    transition {
+    let outcome: bool8 = match {
         file.origin != |custody|::SOURCE_ORIGIN_USER -> false,
         first >= body || body > bytes.length || body >= end || end > bytes.length -> false,
         body - first != file.path.len || end - body != file.source.len -> false,
         !|tokens|::bytes_equal(name, @bytes[first..body]) -> false,
         _ -> |local|::store_growing(name, @bytes[body..end], pool, files, output) in |local|::Stored::Present
-    }
+    };
+    outcome
 }
 
 machine capture_successors(
@@ -934,8 +972,9 @@ machine capture_successors(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition {
+    crashes? Abort
+{
+    let outcome: bool8 = match {
         slot == workspace.successors.reservations.requests.local_count -> true,
         slot >= workspace.successors.reservations.requests.local_paths.length || slot >= workspace.successors.captured.files.length || slot >= workspace.successors.absent.length ->
             false,
@@ -943,7 +982,7 @@ machine capture_successors(
             let path: |custody|::TextSpan = workspace.successors.reservations.requests.local_paths[slot];
             let first: u64 = path.start;
             let end: u64 = first +| path.len;
-            transition {
+            match {
                 first >= end || end > workspace.successors.reservations.requests.used || end > workspace.successors.reservations.requests.paths.length || end - first != path.len ->
                     false,
                 _ -> {
@@ -986,14 +1025,15 @@ machine capture_successors(
                             true
                         }
                     };
-                    transition ok {
+                    match ok {
                         false -> false,
                         true -> blocks? capture_successors(logical_path, prefix, inventory, workspace, product_pool, successor_pool, slot + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_file(
@@ -1013,9 +1053,10 @@ machine capture_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let prior: u64 = |authored|::local_slot(active, name);
-    transition {
+    let outcome: |local|::Stored = match {
         slot >= future.files.length || future.used > pool.length || length > bytes.length -> |local|::Stored::Capacity,
         |tokens|::bytes_equal(name, logical_path) -> |local|::store_growing(name, @bytes[..length], pool, future, slot),
         prior == active.local_count -> blocks? |hosted_imports|::read_file(inventory, prefix, name, pool, future, slot),
@@ -1024,12 +1065,13 @@ machine capture_file(
             let span: |custody|::TextSpan = captured.files[prior].source;
             let first: u64 = span.start;
             let end: u64 = first +| span.len;
-            transition first <= end && end <= captured.used && end <= bytes.length && end - first == span.len {
+            match first <= end && end <= captured.used && end <= bytes.length && end - first == span.len {
                 false -> |local|::Stored::Capacity,
                 true -> |local|::store_growing(name, @bytes[first..end], pool, future, slot)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_successor(
@@ -1038,19 +1080,20 @@ machine scan_successor(
     page: @mutable |syntax|::ParsedText,
     slot: u64
 ) -> bool8
-    crashes? Trap {
-    transition slot < future.captured.files.length {
+    crashes? Trap
+{
+    let outcome: bool8 = match slot < future.captured.files.length {
         false -> false,
         true -> {
             let span: |custody|::TextSpan = future.captured.files[slot].source;
             let start: u64 = span.start;
             let end: u64 = start +| span.len;
-            transition {
+            match {
                 start > end || end > future.captured.used || end > successor_pool.length || end - start != span.len -> false,
                 _ -> {
                     let source: @[u8] = @successor_pool[start..end];
                     let generation: u32 = (slot + 1) as u32;
-                    transition |syntax|::parse_page(source, slot as u32, generation, page) {
+                    match |syntax|::parse_page(source, slot as u32, generation, page) {
                         |syntax|::ParseResult::Complete ->
                             |shared|::page_imports_unbound(source, page, slot, generation, |shared|::Origin::Build, @mutable future.reservations.requests, 0)
                                 && |shared|::scan_literals(source, page, generation, @mutable future.reservations, 0),
@@ -1059,14 +1102,16 @@ machine scan_successor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine source_origin<'stage, 'library>(
     origin: Origin<'stage, 'library>
 ) -> |shared|::Origin {
-    match origin {
+    let outcome: |shared|::Origin = match origin {
         Origin::Unbound { stage } -> stage_origin(stage),
         Origin::Bound { author,.. } -> |shared|::Origin::Bound { author: author, registered: has_packages(origin) }
-    }
+    };
+    outcome
 }

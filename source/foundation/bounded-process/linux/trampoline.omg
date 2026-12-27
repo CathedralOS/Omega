@@ -72,7 +72,8 @@ machine read_u32_le(
     input: @[u8],
     offset: u64
 ) -> u32
-    requires input.length >= 4u64 && offset <= input.length - 4u64 {
+    requires input.length >= 4u64 && offset <= input.length - 4u64
+{
     let b0: u32 = input[offset] as u32;
     let b1: u32 = (input[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (input[offset + 2u64] as u32) << 16u32;
@@ -84,7 +85,8 @@ machine read_u64_le(
     input: @[u8],
     offset: u64
 ) -> u64
-    requires input.length >= 8u64 && offset <= input.length - 8u64 {
+    requires input.length >= 8u64 && offset <= input.length - 8u64
+{
     let low: u64 = read_u32_le(input, offset) as u64;
     let high: u64 = read_u32_le(input, offset + 4u64) as u64;
     low | (high << 32u64)
@@ -95,7 +97,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires output.length >= 4u64 && offset <= output.length - 4u64 {
+    requires output.length >= 4u64 && offset <= output.length - 4u64
+{
     output[offset] = (value & 255u32) as u8;
     output[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
     output[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -105,7 +108,7 @@ machine write_u32_le(
 machine u32_bits_to_i32(
     raw: u32
 ) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         false -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
     }
@@ -114,7 +117,7 @@ machine u32_bits_to_i32(
 machine i32_to_u32_bits(
     value: i32
 ) -> u32 {
-    match value >= 0i32 {
+    transition value >= 0i32 {
         true -> value as u32,
         false -> ((value + 2147483647i32 + 1i32) as u32) + 2147483648u32
     }
@@ -125,7 +128,7 @@ public machine decode_launch_header_and_rlimits(
     payload: @[u8],
     output_rlimits: @mutable [|lsw|::LinuxRlimitEntry]
 ) -> DecodedLaunchHeader {
-    match payload.length < 12u64 {
+    let outcome: DecodedLaunchHeader = match payload.length < 12u64 {
         true ->
             DecodedLaunchHeader {
                 status: DECODE_ERR_TRUNCATED,
@@ -203,7 +206,8 @@ public machine decode_launch_header_and_rlimits(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_rlimits_loop(
         payload: @[u8],
@@ -218,41 +222,20 @@ public machine decode_launch_header_and_rlimits(
         requires limit_count <= output_rlimits.length
         requires limit_index <= limit_count
         requires read_offset <= payload.length
-        terminates by limit_count - limit_index {
+        terminates by limit_count - limit_index
+    {
         transition limit_index < limit_count {
             true ->
-                match payload.length - read_offset < 20u64 {
-                    true ->
-                        DecodedLaunchHeader {
-                            status: DECODE_ERR_TRUNCATED,
-                            create_private_files: create_private_files,
-                            has_current_dir: has_current_dir,
-                            has_private_root: has_private_root,
-                            limit_count: limit_index,
-                            bytes_consumed: read_offset
-                        },
-                    false -> {
-                        let slot: @[u8] = @payload[read_offset..read_offset + 20u64];
-                        let resource_id: i32 = u32_bits_to_i32(read_u32_le(slot, 0u64));
-                        let soft_limit: u64 = read_u64_le(slot, 4u64);
-                        let hard_limit: u64 = read_u64_le(slot, 12u64);
-                        output_rlimits[limit_index] = |lsw|::LinuxRlimitEntry {
-                            resource_id: resource_id,
-                            soft_limit: soft_limit,
-                            hard_limit: hard_limit
-                        };
-                        decode_rlimits_loop(
-                            payload,
-                            read_offset + 20u64,
-                            output_rlimits,
-                            limit_count,
-                            limit_index + 1u64,
-                            create_private_files,
-                            has_current_dir,
-                            has_private_root
-                        )
-                    }
-                },
+                decode_rlimits_loop_advance(
+                    payload,
+                    read_offset,
+                    output_rlimits,
+                    limit_count,
+                    limit_index,
+                    create_private_files,
+                    has_current_dir,
+                    has_private_root
+                ),
             false ->
                 DecodedLaunchHeader {
                     status: DECODE_OK,
@@ -262,6 +245,84 @@ public machine decode_launch_header_and_rlimits(
                     limit_count: limit_count,
                     bytes_consumed: read_offset
                 }
+        }
+
+        machine decode_rlimits_loop_advance(
+            payload: @[u8],
+            read_offset: u64,
+            output_rlimits: @mutable [|lsw|::LinuxRlimitEntry],
+            limit_count: u64,
+            limit_index: u64,
+            create_private_files: bool8,
+            has_current_dir: bool8,
+            has_private_root: bool8
+        ) -> DecodedLaunchHeader
+            requires limit_count <= output_rlimits.length
+            requires limit_index <= limit_count
+            requires read_offset <= payload.length
+            terminates by limit_count - limit_index
+            requires limit_index < limit_count
+        {
+            transition payload.length - read_offset < 20u64 {
+                true ->
+                    DecodedLaunchHeader {
+                        status: DECODE_ERR_TRUNCATED,
+                        create_private_files: create_private_files,
+                        has_current_dir: has_current_dir,
+                        has_private_root: has_private_root,
+                        limit_count: limit_index,
+                        bytes_consumed: read_offset
+                    },
+                false ->
+                    decode_rlimits_loop_step_2(
+                        payload,
+                        read_offset,
+                        output_rlimits,
+                        limit_count,
+                        limit_index,
+                        create_private_files,
+                        has_current_dir,
+                        has_private_root
+                    )
+            }
+
+            machine decode_rlimits_loop_step_2(
+                payload: @[u8],
+                read_offset: u64,
+                output_rlimits: @mutable [|lsw|::LinuxRlimitEntry],
+                limit_count: u64,
+                limit_index: u64,
+                create_private_files: bool8,
+                has_current_dir: bool8,
+                has_private_root: bool8
+            ) -> DecodedLaunchHeader
+                requires limit_count <= output_rlimits.length
+                requires limit_index <= limit_count
+                requires read_offset <= payload.length
+                terminates by limit_count - limit_index
+                requires limit_index < limit_count
+                requires payload.length - read_offset >= 20u64
+            {
+                let slot: @[u8] = @payload[read_offset..read_offset + 20u64];
+                let resource_id: i32 = u32_bits_to_i32(read_u32_le(slot, 0u64));
+                let soft_limit: u64 = read_u64_le(slot, 4u64);
+                let hard_limit: u64 = read_u64_le(slot, 12u64);
+                output_rlimits[limit_index] = |lsw|::LinuxRlimitEntry {
+                    resource_id: resource_id,
+                    soft_limit: soft_limit,
+                    hard_limit: hard_limit
+                };
+                decode_rlimits_loop(
+                    payload,
+                    read_offset + 20u64,
+                    output_rlimits,
+                    limit_count,
+                    limit_index + 1u64,
+                    create_private_files,
+                    has_current_dir,
+                    has_private_root
+                )
+            }
         }
     }
 }
@@ -283,7 +344,7 @@ public machine parse_scm_rights_cmsg_buffer(
     control_bytes: @[u8],
     output_descriptors: @mutable [i32]
 ) -> ScmRightsParseResult {
-    match marker_byte_count != 1u64 || marker_byte != 70u8 {
+    transition marker_byte_count != 1u64 || marker_byte != 70u8 {
         true -> ScmRightsParseResult {
                 valid_marker: false,
                 descriptors_parsed: 0u64,
@@ -301,8 +362,10 @@ public machine parse_scm_rights_cmsg_buffer(
     ) -> ScmRightsParseResult
         requires byte_offset <= control_bytes.length
         requires written_count <= output_descriptors.length
-        terminates by control_bytes.length - byte_offset {
-        transition control_bytes.length - byte_offset >= CMSG_HEADER_BYTES_64 {
+        terminates by control_bytes.length - byte_offset
+    {
+        mutable next_offset: u64 = byte_offset;
+        let result: ScmRightsParseResult = match control_bytes.length - byte_offset >= CMSG_HEADER_BYTES_64 {
             true -> {
                 let header_slice: @[u8] = @control_bytes[byte_offset..byte_offset + CMSG_HEADER_BYTES_64];
                 let cmsg_length: u64 = read_u64_le(header_slice, 0u64);
@@ -339,11 +402,11 @@ public machine parse_scm_rights_cmsg_buffer(
                         let tail_space: u64 = control_bytes.length - after_cmsg;
                         match padding <= tail_space {
                             true -> {
-                                let next_offset: u64 = add_bounded(after_cmsg, padding, control_bytes.length);
-                                walk_cmsgs(control_bytes, next_offset, output_descriptors, extraction.descriptors_parsed, extraction.overflowed_output)
+                                next_offset = add_bounded(after_cmsg, padding, control_bytes.length);
                             },
-                            false -> extraction
-                        }
+                            false -> {}
+                        };
+                        extraction
                     }
                 }
             },
@@ -352,6 +415,10 @@ public machine parse_scm_rights_cmsg_buffer(
                     descriptors_parsed: written_count,
                     overflowed_output: overflowed_output
                 }
+        };
+        transition next_offset > byte_offset && next_offset <= control_bytes.length && result.descriptors_parsed <= output_descriptors.length {
+            true -> walk_cmsgs(control_bytes, next_offset, output_descriptors, result.descriptors_parsed, result.overflowed_output),
+            false -> result
         }
     }
 
@@ -362,7 +429,8 @@ public machine parse_scm_rights_cmsg_buffer(
     ) -> u64
         requires base <= limit
         requires delta <= limit - base
-        ensures result >= base && result <= limit {
+        ensures result >= base && result <= limit
+    {
         base + delta
     }
 
@@ -376,23 +444,54 @@ public machine parse_scm_rights_cmsg_buffer(
         requires byte_offset <= payload.length
         requires written_count <= output_descriptors.length
         ensures result.descriptors_parsed <= output_descriptors.length
-        terminates by payload.length - byte_offset {
+        terminates by payload.length - byte_offset
+    {
         transition payload.length - byte_offset >= 4u64 {
-            true -> {
-                let received_descriptor: i32 = u32_bits_to_i32(read_u32_le(payload, byte_offset));
-                match written_count < output_descriptors.length {
-                    true -> {
-                        output_descriptors[written_count] = received_descriptor;
-                        extract_descriptors(payload, byte_offset + 4u64, output_descriptors, written_count + 1u64, overflowed_output)
-                    },
-                    false -> extract_descriptors(payload, byte_offset + 4u64, output_descriptors, written_count, true)
-                }
-            },
+            true -> extract_descriptors_advance(payload, byte_offset, output_descriptors, written_count, overflowed_output),
             false -> ScmRightsParseResult {
                     valid_marker: true,
                     descriptors_parsed: written_count,
                     overflowed_output: overflowed_output
                 }
+        }
+
+        machine extract_descriptors_advance(
+            payload: @[u8],
+            byte_offset: u64,
+            output_descriptors: @mutable [i32],
+            written_count: u64,
+            overflowed_output: bool8
+        ) -> ScmRightsParseResult
+            requires byte_offset <= payload.length
+            requires written_count <= output_descriptors.length
+            ensures result.descriptors_parsed <= output_descriptors.length
+            terminates by payload.length - byte_offset
+            requires payload.length - byte_offset >= 4u64
+        {
+            let received_descriptor: i32 = u32_bits_to_i32(read_u32_le(payload, byte_offset));
+            transition written_count < output_descriptors.length {
+                true -> extract_descriptors_step_2(payload, byte_offset, output_descriptors, written_count, overflowed_output, received_descriptor),
+                false -> extract_descriptors(payload, byte_offset + 4u64, output_descriptors, written_count, true)
+            }
+
+            machine extract_descriptors_step_2(
+                payload: @[u8],
+                byte_offset: u64,
+                output_descriptors: @mutable [i32],
+                written_count: u64,
+                overflowed_output: bool8,
+                received_descriptor: i32
+            ) -> ScmRightsParseResult
+                requires byte_offset <= payload.length
+                requires written_count <= output_descriptors.length
+                ensures result.descriptors_parsed <= output_descriptors.length
+                terminates by payload.length - byte_offset
+                requires payload.length - byte_offset >= 4u64
+                requires written_count < output_descriptors.length
+            {
+                output_descriptors[written_count] = received_descriptor;
+                extract_descriptors(payload, byte_offset + 4u64, output_descriptors, written_count + 1u64, overflowed_output)
+            }
         }
     }
 }
@@ -403,7 +502,8 @@ public machine plan_child_descriptor_relocation(
     received_descriptors: @[i32],
     err_write_descriptor: i32
 ) -> ChildRelocationPlan
-    requires target_descriptors.length == received_descriptors.length {
+    requires target_descriptors.length == received_descriptors.length
+{
     let max_target: i32 = find_max_target(target_descriptors, 0u64, CTRL_FD);
     let err_write_needs_relocation: bool8 = err_write_descriptor <= max_target;
     let effective_err_descriptor: i32 = match err_write_needs_relocation {
@@ -437,17 +537,28 @@ public machine plan_child_descriptor_relocation(
         current_max: i32
     ) -> i32
         requires descriptor_index <= target_descriptors.length
-        terminates by target_descriptors.length - descriptor_index {
+        terminates by target_descriptors.length - descriptor_index
+    {
         transition descriptor_index < target_descriptors.length {
-            true -> {
-                let candidate: i32 = target_descriptors[descriptor_index];
-                let next_max: i32 = match candidate > current_max {
-                    true -> candidate,
-                    false -> current_max
-                };
-                find_max_target(target_descriptors, descriptor_index + 1u64, next_max)
-            },
+            true -> find_max_target_advance(target_descriptors, descriptor_index, current_max),
             false -> current_max
+        }
+
+        machine find_max_target_advance(
+            target_descriptors: @[i32],
+            descriptor_index: u64,
+            current_max: i32
+        ) -> i32
+            requires descriptor_index <= target_descriptors.length
+            terminates by target_descriptors.length - descriptor_index
+            requires descriptor_index < target_descriptors.length
+        {
+            let candidate: i32 = target_descriptors[descriptor_index];
+            let next_max: i32 = match candidate > current_max {
+                true -> candidate,
+                false -> current_max
+            };
+            find_max_target(target_descriptors, descriptor_index + 1u64, next_max)
         }
     }
 
@@ -461,18 +572,33 @@ public machine plan_child_descriptor_relocation(
         requires descriptor_index <= received_descriptors.length
         requires in_place_count <= descriptor_index
         ensures result <= received_descriptors.length
-        terminates by received_descriptors.length - descriptor_index {
+        terminates by received_descriptors.length - descriptor_index
+    {
         transition descriptor_index < received_descriptors.length {
-            true -> {
-                let received: i32 = received_descriptors[descriptor_index];
-                let stays_in_place: bool8 = received > max_target && received != effective_err_descriptor;
-                let next_count: u64 = match stays_in_place {
-                    true -> in_place_count + 1u64,
-                    false -> in_place_count
-                };
-                count_in_place(received_descriptors, max_target, effective_err_descriptor, descriptor_index + 1u64, next_count)
-            },
+            true -> count_in_place_advance(received_descriptors, max_target, effective_err_descriptor, descriptor_index, in_place_count),
             false -> in_place_count
+        }
+
+        machine count_in_place_advance(
+            received_descriptors: @[i32],
+            max_target: i32,
+            effective_err_descriptor: i32,
+            descriptor_index: u64,
+            in_place_count: u64
+        ) -> u64
+            requires descriptor_index <= received_descriptors.length
+            requires in_place_count <= descriptor_index
+            ensures result <= received_descriptors.length
+            terminates by received_descriptors.length - descriptor_index
+            requires descriptor_index < received_descriptors.length
+        {
+            let received: i32 = received_descriptors[descriptor_index];
+            let stays_in_place: bool8 = received > max_target && received != effective_err_descriptor;
+            let next_count: u64 = match stays_in_place {
+                true -> in_place_count + 1u64,
+                false -> in_place_count
+            };
+            count_in_place(received_descriptors, max_target, effective_err_descriptor, descriptor_index + 1u64, next_count)
         }
     }
 }
@@ -483,14 +609,15 @@ public machine encode_spawn_reply_frame(
     pid_or_errno: i32,
     output: @mutable [u8]
 ) -> bool8 {
-    match output.length < |lsw|::SPAWN_REPLY_BYTES {
+    let outcome: bool8 = match output.length < |lsw|::SPAWN_REPLY_BYTES {
         true -> false,
         false -> {
             write_u32_le(output, 0u64, i32_to_u32_bits(reply_kind));
             write_u32_le(output, 4u64, i32_to_u32_bits(pid_or_errno));
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `send_completion` (152 bytes: raw_status LE + 0i32 LE + 144-byte rusage).
@@ -499,7 +626,7 @@ public machine encode_completion_frame(
     raw_rusage: @[u8; 144],
     output: @mutable [u8]
 ) -> bool8 {
-    match output.length < |lsw|::COMPLETION_FRAME_BYTES {
+    let outcome: bool8 = match output.length < |lsw|::COMPLETION_FRAME_BYTES {
         true -> false,
         false -> {
             write_u32_le(output, 0u64, i32_to_u32_bits(raw_status));
@@ -507,7 +634,8 @@ public machine encode_completion_frame(
             copy_rusage_bytes(@mutable output[8u64..152u64], raw_rusage, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_rusage_bytes(
         destination: @mutable [u8],
@@ -515,13 +643,24 @@ public machine encode_completion_frame(
         byte_index: u64
     )
         requires destination.length == 144u64 && byte_index <= 144u64
-        terminates by 144u64 - byte_index {
+        terminates by 144u64 - byte_index
+    {
         transition byte_index < 144u64 {
-            true -> {
-                destination[byte_index] = source[byte_index];
-                copy_rusage_bytes(destination, source, byte_index + 1u64)
-            },
+            true -> copy_rusage_bytes_advance(destination, source, byte_index),
             false -> {}
+        }
+
+        machine copy_rusage_bytes_advance(
+            destination: @mutable [u8],
+            source: @[u8; 144],
+            byte_index: u64
+        )
+            requires destination.length == 144u64 && byte_index <= 144u64
+            terminates by 144u64 - byte_index
+            requires byte_index < 144u64
+        {
+            destination[byte_index] = source[byte_index];
+            copy_rusage_bytes(destination, source, byte_index + 1u64)
         }
     }
 }
@@ -539,16 +678,26 @@ public machine select_execve_failure_errno(
         candidate_index: u64
     ) -> i32
         requires candidate_index <= candidate_errnos.length
-        terminates by candidate_errnos.length - candidate_index {
+        terminates by candidate_errnos.length - candidate_index
+    {
         transition candidate_index < candidate_errnos.length {
-            true -> {
-                let error_number: i32 = candidate_errnos[candidate_index];
-                match error_number != ERRNO_ENOENT && error_number != ERRNO_ENOTDIR {
-                    true -> error_number,
-                    false -> scan_errnos(candidate_errnos, candidate_index + 1u64)
-                }
-            },
+            true -> scan_errnos_advance(candidate_errnos, candidate_index),
             false -> ERRNO_ENOENT
+        }
+
+        machine scan_errnos_advance(
+            candidate_errnos: @[i32],
+            candidate_index: u64
+        ) -> i32
+            requires candidate_index <= candidate_errnos.length
+            terminates by candidate_errnos.length - candidate_index
+            requires candidate_index < candidate_errnos.length
+        {
+            let error_number: i32 = candidate_errnos[candidate_index];
+            transition error_number != ERRNO_ENOENT && error_number != ERRNO_ENOTDIR {
+                true -> error_number,
+                false -> scan_errnos(candidate_errnos, candidate_index + 1u64)
+            }
         }
     }
 }
@@ -559,7 +708,7 @@ public machine classify_trampoline_poll_revents(
     ctrl_revents: i16
 ) -> u8 {
     let disconnect_mask: i16 = POLLHUP_BIT | POLLERR_BIT | POLLNVAL_BIT;
-    match (ctrl_revents & disconnect_mask) != 0i16 {
+    transition (ctrl_revents & disconnect_mask) != 0i16 {
         true -> POLL_ACTION_TERMINATE_AND_REAP,
         false -> POLL_ACTION_CONTINUE
     }

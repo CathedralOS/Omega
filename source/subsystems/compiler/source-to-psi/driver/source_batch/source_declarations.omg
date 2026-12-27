@@ -20,7 +20,7 @@ public machine declaration(
     page: @Page,
     index: u64
 ) -> Declaration {
-    transition {
+    let outcome: Declaration = match {
         index == page.roots.count -> Declaration::End,
         index > page.roots.count || index >= page.roots.items.length -> Declaration::Invalid,
         _ -> {
@@ -48,7 +48,8 @@ public machine declaration(
                 _ -> Declaration::Other
             }
         }
-    }
+    };
+    outcome
 }
 
 // The Build and Product scans share a page. Decide the role of each import
@@ -65,7 +66,7 @@ public machine page_import(
     generation: u32,
     index: u64
 ) -> Import {
-    transition {
+    let outcome: Import = match {
         index == page.roots.import_count -> Import::End,
         index > page.roots.import_count || index >= page.roots.imports.length -> Import::Invalid,
         _ -> {
@@ -73,7 +74,7 @@ public machine page_import(
             let count: u64 = |parser|::root_imports_get(@page.roots, index).components.count as u64;
             let begin: u64 = first -| 1;
             let end: u64 = begin +| count;
-            transition {
+            match {
                 |parser|::root_imports_get(@page.roots, index).span.source_id != source_id || |parser|::root_imports_get(@page.roots, index).components.start.generation != generation ->
                     Import::Invalid,
                 first == 0 || count == 0 || begin >= end || end - begin != count -> Import::Invalid,
@@ -87,7 +88,8 @@ public machine page_import(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine description_only(
@@ -96,11 +98,12 @@ public machine description_only(
     generation: u32,
     index: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         generation == 0 || index >= page.roots.import_count || index >= page.roots.imports.length -> false,
         |parser|::root_imports_get(@page.roots, index).span.source_id != source_id -> false,
         _ -> |qualifiers|::description_only(@page.roots.qualifiers, |parser|::root_imports_get(@page.roots, index), generation)
-    }
+    };
+    outcome
 }
 
 // The checked Product may declare several records and machine signatures.
@@ -124,20 +127,21 @@ machine records_on_page(
     found: bool8
 ) -> bool8
     requires index <= count && count <= roots.items.length
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> found,
         _ -> {
             let row: |parser|::Root = |parser|::root_items_get(roots, index);
-            transition row {
+            match row {
                 |parser|::Root::Use { index as ordinal } -> {
-                    transition ordinal < roots.import_count {
+                    match ordinal < roots.import_count {
                         true -> records_on_page(roots, index + 1, count, found),
                         false -> false
                     }
                 },
                 |parser|::Root::Machine { declaration } -> {
-                    transition {
+                    match {
                         declaration.bodyless || declaration.boundary || declaration.nested_machines.count != 0 || declaration.path.count != 1 -> false,
                         declaration.generics.type_parameters.count != 0 || declaration.generics.lifetime_parameters.count != 0 -> false,
                         _ -> records_on_page(roots, index + 1, count, found)
@@ -151,7 +155,7 @@ machine records_on_page(
                                 && definition.requires_facts.count == 0 && definition.quotient.carrier.arena_index == 0,
                         _ -> false
                     };
-                    transition accepted {
+                    match accepted {
                         true -> records_on_page(roots, index + 1, count, true),
                         false -> false
                     }
@@ -159,7 +163,8 @@ machine records_on_page(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine single_machine(

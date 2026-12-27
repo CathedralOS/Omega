@@ -143,8 +143,9 @@ public machine integer_admits(
     spec: IntSpec,
     raw_bits: i64
 ) -> bool8
-    reaches none {
-    match spec.is_signed {
+    reaches none
+{
+    let outcome: bool8 = match spec.is_signed {
         true ->
             match spec.width_bits {
                 8u8 -> raw_bits >= -128i64 && raw_bits <= 127i64,
@@ -161,14 +162,16 @@ public machine integer_admits(
                 64u8 -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine int_spec_eq(
     left: IntSpec,
     right: IntSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.is_signed == right.is_signed && left.width_bits == right.width_bits
 }
 
@@ -179,15 +182,17 @@ machine find_formal_zero_loop(
     requires index <= formals.length
     ensures result <= formals.length
     reaches none
-    terminates by formals.length - index {
-    match index == formals.length {
+    terminates by formals.length - index
+{
+    let outcome: u64 = match index == formals.length {
         true -> formals.length,
         false ->
             match formals[index].position == 0u32 {
                 true -> index,
                 false -> find_formal_zero_loop(formals, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_case_loop(
@@ -199,15 +204,17 @@ machine find_case_loop(
     requires index <= end && end <= cases.length
     ensures result <= end
     reaches none
-    terminates by end - index {
-    match index == end {
+    terminates by end - index
+{
+    let outcome: u64 = match index == end {
         true -> end,
         false ->
             match cases[index].identity == variant_identity {
                 true -> index,
                 false -> find_case_loop(cases, index + 1u64, end, variant_identity)
             }
-    }
+    };
+    outcome
 }
 
 machine find_field_by_id_loop(
@@ -220,15 +227,17 @@ machine find_field_by_id_loop(
     requires base <= fields.length && byte_length <= fields.length - base && offset <= byte_length
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: u64 = match offset == byte_length {
         true -> byte_length,
         false ->
             match fields[base + offset].field_id == field_id {
                 true -> offset,
                 false -> find_field_by_id_loop(fields, base, offset + 1u64, byte_length, field_id)
             }
-    }
+    };
+    outcome
 }
 
 data ResolveFieldResult [copy] {
@@ -252,8 +261,9 @@ machine resolve_clause_field(
     expected_spec: IntSpec
 ) -> ResolveFieldResult
     requires f_start <= fields.length && f_len <= fields.length - f_start && b_start <= bindings.length && b_len <= bindings.length - b_start && f_len == b_len
-    reaches none {
-    match seg_count != 1u8 {
+    reaches none
+{
+    let outcome: ResolveFieldResult = match seg_count != 1u8 {
         true -> ResolveFieldResult { error: SCHEMA_ERR_CLAUSE_PATH, val: 0i64 },
         false ->
             match version != VERSION_CURRENT || root != 1u32 {
@@ -278,7 +288,8 @@ machine resolve_clause_field(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_cmp(
@@ -287,8 +298,9 @@ machine eval_cmp(
     lhs: i64,
     rhs: i64
 ) -> bool8
-    reaches none {
-    match is_signed {
+    reaches none
+{
+    let outcome: bool8 = match is_signed {
         true ->
             match operation {
                 0u8 -> lhs == rhs,
@@ -312,7 +324,8 @@ machine eval_cmp(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_clauses_loop(
@@ -335,8 +348,9 @@ machine check_clauses_loop(
         && b_len <= bindings.length - b_start
         && f_len == b_len
     reaches none
-    terminates by c_end - c_idx {
-    match c_idx == c_end {
+    terminates by c_end - c_idx
+{
+    let outcome: u8 = match c_idx == c_end {
         true -> SCHEMA_OK,
         false -> {
             let cl: SchemaClause = clauses[c_idx];
@@ -391,7 +405,8 @@ machine check_clauses_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data WorkEntry [copy] {
@@ -428,13 +443,14 @@ machine push_array_runs_loop(
     requires index <= end && end <= items.length && work_len <= work.length
     ensures result.next_w <= work.length
     reaches none
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: PushArrayResult = match index == end {
         true -> PushArrayResult { error: SCHEMA_OK, next_w: work_len, skipped: skipped },
         false -> {
             let item: u32 = items[index];
             let current: u64 = item as u64;
-            transition {
+            match {
                 current >= values.length -> PushArrayResult {
                         error: SCHEMA_ERR_SHAPE_MISMATCH,
                         next_w: work_len,
@@ -453,7 +469,8 @@ machine push_array_runs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CheckFieldsResult [copy] {
@@ -480,8 +497,9 @@ machine check_fields_loop(
         && w_len <= work.length
     ensures result.next_w <= work.length
     reaches none
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: CheckFieldsResult = match offset == byte_length {
         true -> CheckFieldsResult { error: SCHEMA_OK, next_w: w_len },
         false -> {
             let field: SchemaFieldDecl = fields[f_start + offset];
@@ -513,7 +531,8 @@ machine check_fields_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CheckOneStep [copy] {
@@ -528,7 +547,8 @@ machine step_err(
     next_w: u64
 ) -> CheckOneStep
     ensures result.next_w == next_w
-    reaches none {
+    reaches none
+{
     CheckOneStep {
         error: error,
         next_w: next_w,
@@ -555,8 +575,9 @@ machine finish_node_clauses(
     requires binding_start <= field_bindings.length && binding_len <= field_bindings.length - binding_start
     requires field_len == binding_len
     ensures result.next_w == next_w
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: CheckOneStep = match {
         req_len == 0u64 -> CheckOneStep {
                 error: SCHEMA_OK,
                 next_w: next_w,
@@ -590,7 +611,8 @@ machine finish_node_clauses(
                 clauses_delta: req_len
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_fields_and_clauses(
@@ -609,10 +631,11 @@ machine check_fields_and_clauses(
 ) -> CheckOneStep
     requires pop_w <= work.length
     ensures result.next_w <= work.length
-    reaches none {
+    reaches none
+{
     let valid_roster: bool8 = field_len == binding_len && field_start <= fields.length && field_len <= fields.length - field_start && binding_start <= field_bindings.length
         && binding_len <= field_bindings.length - binding_start;
-    match valid_roster {
+    let outcome: CheckOneStep = match valid_roster {
         false -> step_err(SCHEMA_ERR_FIELD_ROSTER, pop_w),
         true -> {
             let field_res: CheckFieldsResult = check_fields_loop(fields, field_start, field_bindings, binding_start, values, 0u64, field_len, work, pop_w);
@@ -635,7 +658,8 @@ machine check_fields_and_clauses(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_array_node(
@@ -651,12 +675,13 @@ machine check_array_node(
 ) -> CheckOneStep
     requires pop_w <= work.length
     ensures result.next_w <= work.length
-    reaches none {
+    reaches none
+{
     let child_start: u64 = value.child_start;
     let child_len: u64 = value.child_len;
     let valid_array: bool8 = value.kind == VAL_ARRAY && decl.array_has_literal_len && decl.array_literal_len == child_len && child_start <= array_items.length
         && child_len <= array_items.length - child_start;
-    match valid_array {
+    let outcome: CheckOneStep = match valid_array {
         false -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         true -> {
             let pushed: PushArrayResult = push_array_runs_loop(
@@ -694,7 +719,8 @@ machine check_array_node(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_case_node(
@@ -710,10 +736,11 @@ machine check_case_node(
 ) -> CheckOneStep
     requires pop_w <= work.length
     ensures result.next_w <= work.length
-    reaches none {
+    reaches none
+{
     let case_start: u64 = decl.case_start;
     let case_len: u64 = decl.case_len;
-    match {
+    let outcome: CheckOneStep = match {
         value.kind != VAL_CASE -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         !(case_start <= cases.length && case_len <= cases.length - case_start) -> step_err(SCHEMA_ERR_ABSENT_CASE, pop_w),
         _ -> {
@@ -740,7 +767,8 @@ machine check_case_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_one_node(
@@ -758,10 +786,11 @@ machine check_one_node(
 ) -> CheckOneStep
     requires pop_w <= work.length
     ensures result.next_w <= work.length
-    reaches none {
+    reaches none
+{
     let t_u64: u64 = ty_id as u64;
     let v_u64: u64 = val_idx as u64;
-    match {
+    let outcome: CheckOneStep = match {
         t_u64 >= types.length -> step_err(SCHEMA_ERR_MISSING_TYPE, pop_w),
         v_u64 >= values.length -> step_err(SCHEMA_ERR_SHAPE_MISMATCH, pop_w),
         _ -> {
@@ -818,7 +847,8 @@ machine check_one_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_visited_loop(
@@ -828,14 +858,15 @@ machine clear_visited_loop(
 )
     requires count <= visited.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             visited[index] = Visit::Unseen;
             clear_visited_loop(visited, index + 1u64, count)
         }
-    }
+    };
 }
 
 // Each pending value remembers the stack height before it scheduled its
@@ -846,12 +877,13 @@ machine finish_parent(
     active: u64,
     work_len: u64
 ) -> u64
-    reaches none {
-    transition active < visited.length {
+    reaches none
+{
+    let outcome: u64 = match active < visited.length {
         false -> active,
         true -> {
             let state: Visit = visited[active];
-            transition state {
+            match state {
                 Visit::Checking { type_id, parent, base } ->
                     match base == work_len {
                         true -> {
@@ -863,7 +895,8 @@ machine finish_parent(
                 _ -> active
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_worklist_loop(
@@ -883,13 +916,14 @@ machine check_worklist_loop(
 ) -> SchemaAdmitOutcome
     requires work_len <= work.length && values.length <= visited.length
     reaches none
-    terminates by steps_remaining {
+    terminates by steps_remaining
+{
     let parent: u64 = match outcome.error == SCHEMA_OK {
         true -> finish_parent(visited, active, work_len),
         false -> active
     };
     mutable result: SchemaAdmitOutcome = outcome;
-    transition {
+    let selected_outcome: SchemaAdmitOutcome = match {
         outcome.error != SCHEMA_OK || (work_len == 0 && active == visited.length) -> outcome,
         steps_remaining == 0 -> {
             result.error = SCHEMA_ERR_CAPACITY;
@@ -919,14 +953,14 @@ machine check_worklist_loop(
             let top: u64 = work_len - 1;
             let entry: WorkEntry = work[top];
             let index: u64 = entry.val_idx as u64;
-            transition {
+            match {
                 index >= values.length -> {
                     result.error = SCHEMA_ERR_SHAPE_MISMATCH;
                     result
                 },
                 _ -> {
                     let state: Visit = visited[index];
-                    transition {
+                    match {
                         checked_for(state, entry.ty_id) -> {
                             check_worklist_loop(
                                 types,
@@ -987,14 +1021,16 @@ machine check_worklist_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine checked_for(
         state: Visit,
         required: u32
     ) -> bool8
-        reaches none {
-        match state {
+        reaches none
+    {
+        transition state {
             Visit::Checked { type_id } -> type_id == required,
             _ -> false
         }
@@ -1016,9 +1052,10 @@ public machine admit_schema_input(
     work: @mutable [WorkEntry],
     visited: @mutable [Visit]
 ) -> SchemaAdmitOutcome
-    reaches none {
+    reaches none
+{
     let f_idx: u64 = find_formal_zero_loop(formals, 0u64);
-    match f_idx == formals.length {
+    let outcome: SchemaAdmitOutcome = match f_idx == formals.length {
         true -> SchemaAdmitOutcome {
                 error: SCHEMA_ERR_MISSING_FORMAL,
                 checked_nodes: 0u64,
@@ -1067,5 +1104,6 @@ public machine admit_schema_input(
                     }
             }
         }
-    }
+    };
+    outcome
 }

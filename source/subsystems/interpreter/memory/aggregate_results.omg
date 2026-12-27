@@ -32,7 +32,7 @@ machine shape(
 ) -> |storage|::IndexLookupResult {
     let found: |storage|::IndexLookupResult = |idx|::find_structural_row_loop(rows, type_id, 0);
     let absent: |storage|::IndexLookupResult = |storage|::IndexLookupResult { .. };
-    transition {
+    let outcome: |storage|::IndexLookupResult = match {
         type_id == 0 || !found.found || found.index >= rows.length -> absent,
         _ -> {
             let row: |records|::StructuralRow = rows[found.index];
@@ -43,7 +43,8 @@ machine shape(
                 false -> absent
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the authenticated, already consumed suspension reaches this point.
@@ -57,16 +58,17 @@ machine bind(
     bytes: @[u8],
     vm: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let found: |storage|::IndexLookupResult = shape(rows, call.result_type);
-    transition {
+    let outcome: bool8 = match {
         !found.found || found.index >= rows.length || call.result_place == 0 || |storage|::frame_get_place(vm, call.result_place).found -> false,
         call.structural_count != 0 || call.scalar_count != 0 || vm.next_root_id == 18446744073709551615 -> false,
         _ -> {
             let row: |records|::StructuralRow = rows[found.index];
             let end: u64 = row.payload_end;
             let root: u64 = vm.next_root_id + 1;
-            transition {
+            match {
                 row.field_count != cells.length || end > semantic.length || row.header.shape.offset >= end -> false,
                 _ -> {
                     let declarations: @[u8] = @semantic[..end];
@@ -83,7 +85,7 @@ machine bind(
                         path: |storage|::empty_path(),
                         ..
                     };
-                    transition {
+                    match {
                         count.status != |codec|::CODEC_OK || (count.value as u64) != cells.length -> false,
                         write_fields(declarations, reader.offset, cells, bytes, root, 0, vm) && |storage|::frame_set_place(vm, call.result_place, home) -> {
                             vm.next_root_id = root;
@@ -99,7 +101,8 @@ machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_fields(
@@ -113,13 +116,21 @@ machine write_fields(
 ) -> bool8
     reaches |vmem|::OsPageMemory
     requires index <= cells.length
-    terminates by cells.length - index {
+    terminates by cells.length - index
+{
     mutable field: |fields|::FieldDeclaration;
-    transition {
-        index == cells.length -> offset == declarations.length,
-        |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> false,
-        field.header.field_id != cells[index].id || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> false,
-        !write_field(@field, cells[index].value, bytes, root, vm) -> false,
+    let chosen_arm: u32 = match {
+        index == cells.length -> 0u32,
+        |fields|::decode_field(declarations, offset, @mutable field) != |codec|::CODEC_OK -> 1u32,
+        field.header.field_id != cells[index].id || field.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> 2u32,
+        !write_field(@field, cells[index].value, bytes, root, vm) -> 3u32,
+        _ -> 4u32
+    };
+    transition chosen_arm {
+        0u32 -> offset == declarations.length,
+        1u32 -> false,
+        2u32 -> false,
+        3u32 -> false,
         _ -> write_fields(declarations, field.end, cells, bytes, root, index + 1, vm)
     }
 }
@@ -131,9 +142,10 @@ machine write_field(
     root: u64,
     vm: @mutable |storage|::InterpreterState
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, field.header.identity as u64);
-    transition field.field_type {
+    let outcome: bool8 = match field.field_type {
         |fields|::FieldType::Scalar { value as kind } -> {
             match supplied {
                 Value::Word { value } ->
@@ -148,15 +160,15 @@ machine write_field(
             }
         },
         |fields|::FieldType::ByteSequence { carrier } -> {
-            transition supplied {
+            match supplied {
                 Value::Bytes { offset, length } -> {
-                    transition {
+                    match {
                         !field.header.has_inline_carrier || carrier.tag != |fields|::TAG_CARRIER_BORROWED_VIEW || carrier.access != |fields|::TAG_ACCESS_SHARED_BORROW ->
                             false,
                         offset > bytes.length || length > bytes.length - offset -> false,
                         _ -> {
                             let block: |storage|::ArenaAllocResult = |storage|::arena_alloc(vm, length);
-                            transition {
+                            match {
                                 !block.ok || block.offset > |dyn|::len::<u8>(@vm.byte_arena) || length > |dyn|::len::<u8>(@vm.byte_arena) - block.offset ->
                                     false,
                                 _ -> {
@@ -185,5 +197,6 @@ machine write_field(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

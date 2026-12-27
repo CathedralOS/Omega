@@ -31,7 +31,8 @@ trait ArgumentFile {
 
 machine open_command_line<const File: ArgumentFile>(
 ) -> i32
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     // /proc/self/cmdline
     let path: [u8; 20] = [
         47, 112, 114, 111, 99, 47, 115, 101, 108, 102, 47, 99, 109, 100, 108, 105, 110, 101, 0, 0
@@ -50,19 +51,28 @@ machine read_argument<const File: ArgumentFile>(
     index: u64,
     output: @mutable [u8]
 ) -> |arguments|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let descriptor: i32 = open_command_line::<File>();
     transition descriptor >= 0 {
-        true -> {
-            mutable scan: Scan = Scan { skip: index, length: 0, found: false, overflow: false };
-            // A procfs file offset is a signed 64-bit integer. Each successful
-            // nonempty read advances it by at least one byte.
-            let answer: |arguments|::ArgumentRead = read_chunks::<File>(descriptor, output, @mutable scan, 9223372036854775807);
-            _ = File::close(descriptor);
-            answer
-        },
+        true -> read_open_argument::<File>(descriptor, index, output),
         false -> |arguments|::ArgumentRead::Error
     }
+}
+
+machine read_open_argument<const File: ArgumentFile>(
+    descriptor: i32,
+    index: u64,
+    output: @mutable [u8]
+) -> |arguments|::ArgumentRead
+    reaches |process|::ProcessArguments
+{
+    mutable scan: Scan = Scan { skip: index, length: 0, found: false, overflow: false };
+    // A procfs file offset is a signed 64-bit integer. Each successful
+    // nonempty read advances it by at least one byte.
+    let answer: |arguments|::ArgumentRead = read_chunks::<File>(descriptor, output, @mutable scan, 9223372036854775807);
+    _ = File::close(descriptor);
+    answer
 }
 
 machine read_chunks<const File: ArgumentFile>(
@@ -72,22 +82,23 @@ machine read_chunks<const File: ArgumentFile>(
     remaining: u64
 ) -> |arguments|::ArgumentRead
     reaches |process|::ProcessArguments
-    terminates by remaining {
+    terminates by remaining
+{
     mutable chunk: [u8; 1024];
     let received: i64 = File::read(fd, @mutable chunk[..]);
-    transition {
-        received == 0 && scan.length == 0 -> |arguments|::ArgumentRead::End,
-        received > 0 && received <= 1024 && remaining > 0 -> {
+    match received > 0 && received <= 1024 && remaining > 0 {
+        true -> {
             let count: u64 = received as u64;
             consume(@chunk[0..count], output, scan, 0, count);
-            transition {
-                scan.overflow -> |arguments|::ArgumentRead::Error,
-                scan.found && scan.length <= output.length -> |arguments|::ArgumentRead::Ok { length: scan.length },
-                scan.found -> |arguments|::ArgumentRead::InsufficientStorage { required: scan.length },
-                _ -> read_chunks::<File>(fd, output, scan, remaining - 1)
-            }
         },
-        _ -> |arguments|::ArgumentRead::Error
+        false -> {}
+    };
+    transition {
+        received == 0 && scan.length == 0 -> |arguments|::ArgumentRead::End,
+        received <= 0 || received > 1024 || remaining == 0 || scan.overflow -> |arguments|::ArgumentRead::Error,
+        scan.found && scan.length <= output.length -> |arguments|::ArgumentRead::Ok { length: scan.length },
+        scan.found -> |arguments|::ArgumentRead::InsufficientStorage { required: scan.length },
+        _ -> read_chunks::<File>(fd, output, scan, remaining - 1)
     }
 }
 
@@ -98,20 +109,22 @@ machine consume(
     position: u64,
     remaining: u64
 )
-    terminates by remaining {
-    transition position < input.length && remaining > 0 {
+    terminates by remaining
+{
+    let more: bool8 = match position < input.length && remaining > 0 {
         true -> {
             let byte: u8 = input[position];
             let length: u64 = scan.length;
             let skip: u64 = scan.skip;
-            transition {
+            match {
                 byte == 0 && skip == 0 -> {
                     scan.found = true;
+                    false
                 },
                 byte == 0 -> {
                     scan.skip = skip - 1;
                     scan.length = 0;
-                    consume(input, output, scan, position + 1, remaining - 1)
+                    true
                 },
                 length < 9223372036854775807 -> {
                     match skip == 0 && length < output.length {
@@ -121,13 +134,18 @@ machine consume(
                         false -> {}
                     };
                     scan.length = length + 1;
-                    consume(input, output, scan, position + 1, remaining - 1)
+                    true
                 },
                 _ -> {
                     scan.overflow = true;
+                    false
                 }
             }
         },
+        false -> false
+    };
+    transition more && remaining > 0 && position < input.length {
+        true -> consume(input, output, scan, position + 1, remaining - 1),
         false -> {}
     }
 }
@@ -138,7 +156,8 @@ machine read_command_line<const File: ArgumentFile>(
     out_line: @mutable [u8]
 ) -> u64
     ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let fd: i32 = open_command_line::<File>();
     let capacity: u64 = out_line.length;
     transition fd >= 0 && capacity > 0 {
@@ -151,14 +170,15 @@ machine close_if_open<const File: ArgumentFile>(
     fd: i32
 ) -> u64
     ensures result == 0
-    reaches none {
-    transition fd >= 0 {
+    reaches none
+{
+    match fd >= 0 {
         true -> {
             _ = File::close(fd);
-            0
         },
-        false -> 0
-    }
+        false -> {}
+    };
+    0
 }
 
 machine read_and_format<const File: ArgumentFile>(
@@ -168,7 +188,8 @@ machine read_and_format<const File: ArgumentFile>(
 ) -> u64
     requires capacity > 0, capacity == out_line.length
     ensures result <= out_line.length
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let total: u64 = read_loop::<File>(fd, out_line, 0, capacity, capacity);
     _ = File::close(fd);
     format_read(out_line, total)
@@ -179,7 +200,8 @@ machine format_read(
     total: u64
 ) -> u64
     requires total <= out_line.length
-    ensures result <= out_line.length {
+    ensures result <= out_line.length
+{
     let trimmed: u64 = trim_trailing_nuls(out_line, total, out_line.length);
     replace_nuls(out_line, 0, trimmed, out_line.length);
     trimmed
@@ -195,7 +217,8 @@ machine read_loop<const File: ArgumentFile>(
     requires position <= capacity, remaining <= capacity
     ensures result <= capacity
     reaches |process|::ProcessArguments
-    terminates by remaining {
+    terminates by remaining
+{
     let count: u64 = read_once::<File>(fd, out_line, position, remaining);
     transition count > 0 && count <= remaining && count <= capacity - position {
         true -> read_loop::<File>(fd, out_line, position + count, remaining - count, capacity),
@@ -210,7 +233,8 @@ machine read_once<const File: ArgumentFile>(
     remaining: u64
 ) -> u64
     ensures result <= remaining
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     transition position < out_line.length {
         true -> read_chunk::<File>(fd, out_line, position, remaining),
         false -> 0
@@ -225,7 +249,8 @@ machine read_chunk<const File: ArgumentFile>(
 ) -> u64
     requires position < out_line.length
     ensures result <= remaining
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let capacity: u64 = out_line.length;
     let got: i64 = File::read(fd, @mutable out_line[position..capacity]);
     transition got > 0 {
@@ -239,7 +264,8 @@ machine clamp_got(
     remaining: u64
 ) -> u64
     requires ug > 0
-    ensures result <= remaining {
+    ensures result <= remaining
+{
     transition ug <= remaining {
         true -> ug,
         false -> remaining
@@ -253,7 +279,8 @@ machine trim_trailing_nuls(
 ) -> u64
     requires capacity == buffer.length, byte_length <= capacity
     ensures result <= capacity
-    terminates by byte_length {
+    terminates by byte_length
+{
     transition byte_length > 0 {
         true -> check_tail(buffer, byte_length, capacity),
         false -> 0
@@ -267,7 +294,8 @@ machine check_tail(
 ) -> u64
     requires capacity == buffer.length, byte_length > 0, byte_length <= capacity
     ensures result <= capacity
-    terminates by byte_length {
+    terminates by byte_length
+{
     transition buffer[byte_length - 1] == 0 {
         true -> trim_trailing_nuls(buffer, byte_length - 1, capacity),
         false -> byte_length
@@ -281,18 +309,20 @@ machine replace_nuls(
     capacity: u64
 )
     requires capacity == buffer.length, limit <= capacity, position <= limit
-    terminates by limit - position {
-    transition position < limit {
+    terminates by limit - position
+{
+    let found: u64 = match position < limit {
+        true -> |slice_ops|::find_byte(@buffer[..limit], 0u8, position),
+        false -> limit
+    };
+    match found >= position && found < limit {
         true -> {
-            let found: u64 = |slice_ops|::find_byte(@buffer[..limit], 0u8, position);
-            transition found >= position && found < limit {
-                true -> {
-                    buffer[found] = 32;
-                    replace_nuls(buffer, found + 1, limit, capacity)
-                },
-                false -> {}
-            }
+            buffer[found] = 32;
         },
+        false -> {}
+    };
+    transition found >= position && found < limit {
+        true -> replace_nuls(buffer, found + 1, limit, capacity),
         false -> {}
     }
 }

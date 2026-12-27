@@ -26,7 +26,7 @@ public machine target_supports_elf_interpreter(
 public machine declared_elf_interpreter_default_path(
     target: u8
 ) -> @[u8] {
-    match target {
+    transition target {
         2u8 -> "/lib64/ld-linux-x86-64.so.2",
         1u8 -> "/lib/ld-linux-aarch64.so.1",
         _ -> ""
@@ -38,23 +38,25 @@ machine find_nul_byte(
     byte_index: u64
 ) -> u64
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index < bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < bytes.length {
         true -> {
-            transition bytes[byte_index] == 0u8 {
+            match bytes[byte_index] == 0u8 {
                 true -> byte_index,
                 _ -> find_nul_byte(bytes, byte_index + 1u64)
             }
         },
         _ -> bytes.length
-    }
+    };
+    outcome
 }
 
 public machine normalize_elf_interpreter_plan(
     path: @[u8],
     target: u8
 ) -> NormalizedElfInterpreterPlan {
-    transition !target_supports_elf_interpreter(target) {
+    let outcome: NormalizedElfInterpreterPlan = match !target_supports_elf_interpreter(target) {
         true -> NormalizedElfInterpreterPlan {
                 error: ELF_LOADER_ERR_UNSUPPORTED_TARGET,
                 nul_offset: 0u64,
@@ -62,7 +64,7 @@ public machine normalize_elf_interpreter_plan(
                 path_len: 0u64
             },
         _ -> {
-            transition path.length == 0u64 {
+            match path.length == 0u64 {
                 true -> NormalizedElfInterpreterPlan {
                         error: ELF_LOADER_ERR_EMPTY_PATH,
                         nul_offset: 0u64,
@@ -70,7 +72,7 @@ public machine normalize_elf_interpreter_plan(
                         path_len: 0u64
                     },
                 _ -> {
-                    transition path[0u64] != 47u8 {
+                    match path[0u64] != 47u8 {
                         true -> NormalizedElfInterpreterPlan {
                                 error: ELF_LOADER_ERR_RELATIVE_PATH,
                                 nul_offset: 0u64,
@@ -79,7 +81,7 @@ public machine normalize_elf_interpreter_plan(
                             },
                         _ -> {
                             let nul_pos: u64 = find_nul_byte(path, 0u64);
-                            transition nul_pos < path.length {
+                            match nul_pos < path.length {
                                 true ->
                                     NormalizedElfInterpreterPlan {
                                         error: ELF_LOADER_ERR_FORBIDDEN_NUL,
@@ -99,7 +101,8 @@ public machine normalize_elf_interpreter_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declared_elf_interpreter_default(

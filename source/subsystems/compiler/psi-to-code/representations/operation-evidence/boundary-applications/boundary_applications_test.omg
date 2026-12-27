@@ -22,7 +22,8 @@ public trait BoundaryApplicationsTests {
 public data BoundaryAppTestFn = machine(bufs: @mutable BoundaryAppTestBufs) crashes? Trap;
 
 public machine with_boundary_app_bufs<const Test: BoundaryAppTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BoundaryAppTestBufs;
     Test(@mutable bufs);
 }
@@ -30,7 +31,8 @@ public machine with_boundary_app_bufs<const Test: BoundaryAppTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -40,7 +42,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -58,14 +61,15 @@ machine fill32(
         index: u64
     )
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 depth[index] = value;
                 go(depth, value, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -79,7 +83,8 @@ public machine test_opaque_applications_canonicalize_and_conflict(
     _bufs: @mutable BoundaryAppTestBufs
 )
     satisfies BoundaryApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 64];
     let r_req: |oa|::OpaqueTextPushResult = |oa|::opaque_apps_push_text_slice(@mutable pool[..], 0u64, "service::send");
     require_true(r_req.ok);
@@ -188,7 +193,8 @@ public machine test_realization_commitments_and_native_binding(
     _bufs: @mutable BoundaryAppTestBufs
 )
     satisfies BoundaryApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let z32: [u8; 32] = fill32(0u8);
     let ones: [u8; 32] = fill32(1u8);
     let twos: [u8; 32] = fill32(2u8);
@@ -240,7 +246,8 @@ public machine test_coverage_identities_intrinsics_and_replay(
     bufs: @mutable BoundaryAppTestBufs
 )
     satisfies BoundaryApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let term: |real|::TerminalPsiIdentity = sample_terminal();
     let r_ng: |real|::BoundaryApplicationRealization = |real|::realization_nongeneric(2u32, 3u32, fill32(3u8));
     let c_plan1: |real|::CompanionResult = |real|::companion_new(1u64, fill32(1u8), r_ng);
@@ -446,7 +453,8 @@ public machine test_wired_boundary_applications_entrypoints(
     bufs: @mutable BoundaryAppTestBufs
 )
     satisfies BoundaryApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable zero_d: [u8; 32];
     mutable nz_d: [u8; 32];
     nz_d[0u64] = 1u8;
@@ -507,7 +515,8 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
     bufs: @mutable BoundaryAppTestBufs
 )
     satisfies BoundaryApplicationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Opaque applications: 48 rows (> OPAQUE_MAX_ROWS = 32) in a single ABI chunk + duplicate + conflict + undersized scratch.
     mutable opaque_pool: [u8; 128];
     let r_req: |oa|::OpaqueTextPushResult = |oa|::opaque_apps_push_text_slice(@mutable opaque_pool[..], 0u64, "service::bulk");
@@ -657,8 +666,9 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         index: u64
     )
         requires index <= 48u64 && 48u64 <= rows.length
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 let rev: u64 = 48u64 - index;
                 rows[index] = |oa|::BoundaryOpaqueRepresentationApplication {
@@ -672,7 +682,7 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                 fill_opaque_rows(rows, req, app, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_bulk_args(
@@ -682,8 +692,9 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         index: u64
     )
         requires index <= 72u64 && 72u64 <= args.length
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             true -> {
                 args[index] = match (index & 1u64) == 0u64 {
                     true ->
@@ -706,7 +717,7 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                 fill_bulk_args(args, vt, ve, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_bulk_demands_and_companions(
@@ -717,8 +728,9 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
         index: u64
     )
         requires index <= 48u64 && 48u64 <= demand_rows.length && 48u64 <= demand_ops.length && 48u64 <= comps_in.length
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 let operation: u64 = index + 1u64;
                 let rev_op: u64 = 48u64 - index;
@@ -747,6 +759,6 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
                 fill_bulk_demands_and_companions(demand_rows, demand_ops, comps_in, ov, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }

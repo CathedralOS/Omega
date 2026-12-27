@@ -54,15 +54,17 @@ public machine digest32_is_nonzero(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match depth[index] != 0u8 {
                     true -> true,
                     false -> scan(depth, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -78,15 +80,17 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -100,14 +104,15 @@ public machine psi_identity_eq(
 machine has_strong_commitments(
     range_value: @BoundaryApplicationRealization
 ) -> bool8 {
-    match range_value.role {
+    let outcome: bool8 = match range_value.role {
         0u8 -> digest32_is_nonzero(@range_value.commitment_a),
         1u8 -> digest32_is_nonzero(@range_value.commitment_a) && digest32_is_nonzero(@range_value.commitment_b),
         2u8 -> true,
         3u8 ->
             digest32_is_nonzero(@range_value.commitment_a) && digest32_is_nonzero(@range_value.commitment_b) && digest32_is_nonzero(@range_value.commitment_c),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine empty_companion(
@@ -121,7 +126,7 @@ public machine companion_new(
     selected_plan_digest: [u8; 32],
     realization: BoundaryApplicationRealization
 ) -> CompanionResult {
-    match realization.role == ROLE_NATIVE_BINDING {
+    let outcome: CompanionResult = match realization.role == ROLE_NATIVE_BINDING {
         true -> CompanionResult { status: REAL_ERR_NATIVE_PLAN, companion: empty_companion() },
         false ->
             match !digest32_is_nonzero(@selected_plan_digest) {
@@ -144,7 +149,8 @@ public machine companion_new(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine realization_nongeneric(
@@ -180,7 +186,8 @@ public machine realization_specialized(
 public machine realization_intrinsic(
     execution_bytes: @[u8]
 ) -> BoundaryApplicationRealization
-    requires execution_bytes.length <= INTRINSIC_MAX_BYTES {
+    requires execution_bytes.length <= INTRINSIC_MAX_BYTES
+{
     mutable range_value: BoundaryApplicationRealization;
     range_value.role = ROLE_EXACT_COMPILER_INTRINSIC;
     range_value.intrinsic_len = execution_bytes.length as u8;
@@ -193,14 +200,15 @@ public machine realization_intrinsic(
         index: u64
     )
         requires index <= source.length && source.length <= INTRINSIC_MAX_BYTES
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 range_value.intrinsic_bytes[index] = source[index];
                 copy_intr(range_value, source, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -216,7 +224,7 @@ public machine companion_native_binding(
     range_value.commitment_a = receipt;
     range_value.commitment_b = contract;
     range_value.commitment_c = calling;
-    match !has_strong_commitments(@range_value) {
+    let outcome: CompanionResult = match !has_strong_commitments(@range_value) {
         true -> CompanionResult {
                 status: REAL_ERR_EMPTY_COMMITMENT,
                 companion: empty_companion()
@@ -231,7 +239,8 @@ public machine companion_native_binding(
                     realization: range_value
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine companion_is_valid(
@@ -250,7 +259,7 @@ public machine companion_is_valid(
 machine ops_strictly_ascending(
     ops: @[u64]
 ) -> bool8 {
-    match ops.length <= 1u64 {
+    transition ops.length <= 1u64 {
         true -> true,
         false -> walk(ops, 0u64)
     }
@@ -260,15 +269,17 @@ machine ops_strictly_ascending(
         index: u64
     ) -> bool8
         requires ops.length >= 2u64 && index <= ops.length - 1u64
-        terminates by ops.length - 1u64 - index {
-        transition index < ops.length - 1u64 {
+        terminates by ops.length - 1u64 - index
+    {
+        let outcome: bool8 = match index < ops.length - 1u64 {
             true ->
                 match ops[index] < ops[index + 1u64] {
                     true -> walk(ops, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -280,7 +291,7 @@ public machine realizations_new_slices(
     input: @[BoundaryApplicationRealizationCompanion],
     out_rows: @mutable [BoundaryApplicationRealizationCompanion]
 ) -> u8 {
-    match input.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
+    let outcome: u8 = match input.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
         true -> REAL_ERR_DEMAND_MISMATCH,
         false ->
             match input.length <= out_rows.length {
@@ -305,22 +316,25 @@ public machine realizations_new_slices(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_valid_in(
         input: @[BoundaryApplicationRealizationCompanion],
         index: u64
     ) -> bool8
         requires index <= input.length
-        terminates by input.length - index {
-        transition index < input.length {
+        terminates by input.length - index
+    {
+        let outcome: bool8 = match index < input.length {
             true ->
                 match companion_is_valid(@input[index]) {
                     true -> all_valid_in(input, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine copy_in(
@@ -329,14 +343,15 @@ public machine realizations_new_slices(
         index: u64
     )
         requires index <= input.length && input.length <= out_rows.length
-        terminates by input.length - index {
-        transition index < input.length {
+        terminates by input.length - index
+    {
+        match index < input.length {
             true -> {
                 out_rows[index] = input[index];
                 copy_in(input, out_rows, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine rows_non_decreasing(
@@ -345,15 +360,17 @@ public machine realizations_new_slices(
         index: u64
     ) -> bool8
         requires count <= rows.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match rows[index - 1u64].terminal_operation <= rows[index].terminal_operation {
                     true -> rows_non_decreasing(rows, count, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down_ops(
@@ -362,9 +379,10 @@ public machine realizations_new_slices(
         heap_len: u64
     )
         requires heap_len <= rows.length && root < heap_len
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = heap_len - rem_after_left;
@@ -389,7 +407,7 @@ public machine realizations_new_slices(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heap_build_ops(
@@ -398,15 +416,16 @@ public machine realizations_new_slices(
         rem_parents: u64
     )
         requires count <= rows.length && rem_parents <= count
-        terminates by rem_parents {
-        transition rem_parents > 0u64 {
+        terminates by rem_parents
+    {
+        match rem_parents > 0u64 {
             true -> {
                 let parent: u64 = rem_parents - 1u64;
                 sift_down_ops(rows, parent, count);
                 heap_build_ops(rows, count, parent)
             },
             false -> {}
-        }
+        };
     }
 
     machine heap_extract_ops(
@@ -414,8 +433,9 @@ public machine realizations_new_slices(
         heap_len: u64
     )
         requires heap_len <= rows.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let max_row: BoundaryApplicationRealizationCompanion = rows[0u64];
@@ -425,7 +445,7 @@ public machine realizations_new_slices(
                 heap_extract_ops(rows, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine ops_align(
@@ -434,15 +454,17 @@ public machine realizations_new_slices(
         index: u64
     ) -> bool8
         requires index <= demand_ops.length && demand_ops.length <= rows.length
-        terminates by demand_ops.length - index {
-        transition index < demand_ops.length {
+        terminates by demand_ops.length - index
+    {
+        let outcome: bool8 = match index < demand_ops.length {
             true ->
                 match rows[index].terminal_operation == demand_ops[index] {
                     true -> ops_align(rows, demand_ops, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -452,14 +474,15 @@ public machine realizations_validate_for_demands_slices(
     demand_terminal: @TerminalPsiIdentity,
     demand_ops: @[u64]
 ) -> u8 {
-    match !psi_identity_eq(reals_terminal, demand_terminal) || real_rows.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
+    let outcome: u8 = match !psi_identity_eq(reals_terminal, demand_terminal) || real_rows.length != demand_ops.length || !ops_strictly_ascending(demand_ops) {
         true -> REAL_ERR_DEMAND_MISMATCH,
         false ->
             match check_align(real_rows, demand_ops, 0u64) {
                 true -> REAL_OK,
                 false -> REAL_ERR_DEMAND_MISMATCH
             }
-    }
+    };
+    outcome
 
     machine check_align(
         real_rows: @[BoundaryApplicationRealizationCompanion],
@@ -467,14 +490,16 @@ public machine realizations_validate_for_demands_slices(
         index: u64
     ) -> bool8
         requires index <= demand_ops.length && demand_ops.length <= real_rows.length
-        terminates by demand_ops.length - index {
-        transition index < demand_ops.length {
+        terminates by demand_ops.length - index
+    {
+        let outcome: bool8 = match index < demand_ops.length {
             true ->
                 match real_rows[index].terminal_operation == demand_ops[index] && companion_is_valid(@real_rows[index]) {
                     true -> check_align(real_rows, demand_ops, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }

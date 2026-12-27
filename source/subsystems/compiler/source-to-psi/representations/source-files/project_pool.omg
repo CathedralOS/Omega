@@ -64,7 +64,8 @@ public machine pool_layout_new(
 ) -> PoolPartitionLayout
     requires meta_cap <= 4611686018427387903u64
     requires retained_cap <= 4611686018427387903u64
-    requires stream_cap <= 4611686018427387903u64 {
+    requires stream_cap <= 4611686018427387903u64
+{
     let retained_base: u64 = meta_cap;
     let stream_base: u64 = retained_base + retained_cap;
     let total_bytes: u64 = stream_base + stream_cap;
@@ -100,14 +101,15 @@ machine copy_slice_into(
     byte_index: u64
 )
     requires destination <= backing.length && source.length <= backing.length - destination && byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
         true -> {
             backing[destination + byte_index] = source[byte_index];
             copy_slice_into(backing, destination, source, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_internal_bytes(
@@ -120,15 +122,16 @@ machine copy_internal_bytes(
     requires source_start <= backing.length && byte_count <= backing.length - source_start
     requires destination <= backing.length && byte_count <= backing.length - destination
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
-    transition byte_index < byte_count {
+    terminates by byte_count - byte_index
+{
+    match byte_index < byte_count {
         true -> {
             let value: u8 = backing[source_start + byte_index];
             backing[destination + byte_index] = value;
             copy_internal_bytes(backing, source_start, destination, byte_count, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Appends persistent metadata bytes (e.g. normalized file path or package name) into `[meta_base..meta_base+meta_cap)`.
@@ -137,13 +140,13 @@ public machine pool_append_meta(
     backing: @mutable [u8],
     source: @[u8]
 ) -> PoolSpanResult {
-    let meta_limit: u64 = match
-    state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
-        true -> state.layout.meta_base + state.layout.meta_cap, _ -> 0u64
-    }
-    ;
+    let meta_limit: u64 = match state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
+        true -> state.layout.meta_base + state.layout.meta_cap,
+        _ -> 0u64
+    };
     let dest: u64 = state.meta_end;
-    transition dest <= meta_limit && source.length <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && source.length <= backing.length - dest {
+    let outcome: PoolSpanResult = match dest <= meta_limit && source.length <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length
+            && source.length <= backing.length - dest {
         true -> {
             copy_slice_into(backing, dest, source, 0u64);
             state.meta_end = dest + source.length;
@@ -153,7 +156,8 @@ public machine pool_append_meta(
             }
         },
         _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
-    }
+    };
+    outcome
 }
 
 // Copies a byte span already inside `backing` into persistent metadata (no-op if already in metadata).
@@ -162,19 +166,18 @@ public machine pool_copy_span_to_meta(
     backing: @mutable [u8],
     span: PoolByteSpan
 ) -> PoolSpanResult {
-    let meta_limit: u64 = match
-    state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
-        true -> state.layout.meta_base + state.layout.meta_cap, _ -> 0u64
-    }
-    ;
-    transition {
+    let meta_limit: u64 = match state.layout.meta_base <= backing.length && state.layout.meta_cap <= backing.length - state.layout.meta_base {
+        true -> state.layout.meta_base + state.layout.meta_cap,
+        _ -> 0u64
+    };
+    let outcome: PoolSpanResult = match {
         span.len == 0u64 -> PoolSpanResult { status: POOL_OK, span: pool_span_empty() },
         span.start > backing.length || span.len > backing.length - span.start -> PoolSpanResult { status: POOL_ERR_INVALID_SPAN, span: pool_span_empty() },
         span.start >= state.layout.meta_base && span.start <= meta_limit && span.len <= meta_limit - span.start ->
             PoolSpanResult { status: POOL_OK, span: span },
         _ -> {
             let dest: u64 = state.meta_end;
-            transition dest <= meta_limit && span.len <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && span.len <= backing.length - dest {
+            match dest <= meta_limit && span.len <= meta_limit - dest && meta_limit <= backing.length && dest <= backing.length && span.len <= backing.length - dest {
                 true -> {
                     copy_internal_bytes(backing, span.start, dest, span.len, 0u64);
                     state.meta_end = dest + span.len;
@@ -186,7 +189,8 @@ public machine pool_copy_span_to_meta(
                 _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) reset of the active stream window, preserving persistent metadata and retained declarations.
@@ -194,11 +198,10 @@ public machine pool_reset_stream_window(
     state: @mutable ProjectPoolState
 ) {
     state.stream_end = state.layout.stream_base;
-    state.stream_window_generation = match
-    state.stream_window_generation < 18446744073709551615u64 {
-        true -> state.stream_window_generation + 1u64, _ -> state.stream_window_generation
-    }
-    ;
+    state.stream_window_generation = match state.stream_window_generation < 18446744073709551615u64 {
+        true -> state.stream_window_generation + 1u64,
+        _ -> state.stream_window_generation
+    };
 }
 
 // Recycles the active stream window and loads a new source file/chunk into `[stream_base..stream_base+stream_cap)`.
@@ -208,29 +211,28 @@ public machine pool_load_stream_window(
     chunk: @[u8]
 ) -> PoolSpanResult {
     let stream_base: u64 = state.layout.stream_base;
-    let stream_limit: u64 = match stream_base <= backing.length &&
-    state.layout.stream_cap <= backing.length - stream_base {
-        true -> stream_base + state.layout.stream_cap, _ -> 0u64
-    }
-    ;
-    transition stream_base <= stream_limit && chunk.length <= stream_limit - stream_base && stream_limit <= backing.length && stream_base <= backing.length
-            && chunk.length <= backing.length - stream_base {
+    let stream_limit: u64 = match stream_base <= backing.length && state.layout.stream_cap <= backing.length - stream_base {
+        true -> stream_base + state.layout.stream_cap,
+        _ -> 0u64
+    };
+    let outcome: PoolSpanResult = match stream_base <= stream_limit && chunk.length <= stream_limit - stream_base && stream_limit <= backing.length
+            && stream_base <= backing.length && chunk.length <= backing.length - stream_base {
         true -> {
             pool_reset_stream_window(state);
             copy_slice_into(backing, stream_base, chunk, 0u64);
             state.stream_end = stream_base + chunk.length;
-            state.total_source_bytes_streamed = match
-            state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
-                true -> state.total_source_bytes_streamed + chunk.length, _ -> 18446744073709551615u64
-            }
-            ;
+            state.total_source_bytes_streamed = match state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
+                true -> state.total_source_bytes_streamed + chunk.length,
+                _ -> 18446744073709551615u64
+            };
             PoolSpanResult {
                 status: POOL_OK,
                 span: PoolByteSpan { start: stream_base, len: chunk.length }
             }
         },
         _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
-    }
+    };
+    outcome
 }
 
 // Appends an additional source chunk into the current active stream window without recycling it.
@@ -240,29 +242,28 @@ public machine pool_append_to_stream_window(
     chunk: @[u8]
 ) -> PoolSpanResult {
     let stream_base: u64 = state.layout.stream_base;
-    let stream_limit: u64 = match stream_base <= backing.length &&
-    state.layout.stream_cap <= backing.length - stream_base {
-        true -> stream_base + state.layout.stream_cap, _ -> 0u64
-    }
-    ;
+    let stream_limit: u64 = match stream_base <= backing.length && state.layout.stream_cap <= backing.length - stream_base {
+        true -> stream_base + state.layout.stream_cap,
+        _ -> 0u64
+    };
     let dest: u64 = state.stream_end;
-    transition dest >= stream_base && dest <= stream_limit && chunk.length <= stream_limit - dest && stream_limit <= backing.length && dest <= backing.length
-            && chunk.length <= backing.length - dest {
+    let outcome: PoolSpanResult = match dest >= stream_base && dest <= stream_limit && chunk.length <= stream_limit - dest && stream_limit <= backing.length
+            && dest <= backing.length && chunk.length <= backing.length - dest {
         true -> {
             copy_slice_into(backing, dest, chunk, 0u64);
             state.stream_end = dest + chunk.length;
-            state.total_source_bytes_streamed = match
-            state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
-                true -> state.total_source_bytes_streamed + chunk.length, _ -> 18446744073709551615u64
-            }
-            ;
+            state.total_source_bytes_streamed = match state.total_source_bytes_streamed <= 18446744073709551615u64 - chunk.length {
+                true -> state.total_source_bytes_streamed + chunk.length,
+                _ -> 18446744073709551615u64
+            };
             PoolSpanResult {
                 status: POOL_OK,
                 span: PoolByteSpan { start: dest, len: chunk.length }
             }
         },
         _ -> PoolSpanResult { status: POOL_ERR_CAPACITY, span: pool_span_empty() }
-    }
+    };
+    outcome
 }
 
 // Copies declaration spans (headers, contracts, initializers) from the active stream window
@@ -275,11 +276,10 @@ public machine retain_stream_declarations(
     out_retained: @mutable [PoolByteSpan]
 ) -> RetainDeclsResult {
     let retained_base: u64 = state.layout.retained_base;
-    let retained_limit: u64 = match retained_base <= backing.length &&
-    state.layout.retained_cap <= backing.length - retained_base {
-        true -> retained_base + state.layout.retained_cap, _ -> 0u64
-    }
-    ;
+    let retained_limit: u64 = match retained_base <= backing.length && state.layout.retained_cap <= backing.length - retained_base {
+        true -> retained_base + state.layout.retained_cap,
+        _ -> 0u64
+    };
     transition decl_spans.length > out_retained.length {
         true -> RetainDeclsResult { status: POOL_ERR_OUTPUT_TOO_SMALL, retained_count: 0u64 },
         _ -> retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, 0u64)
@@ -296,11 +296,12 @@ public machine retain_stream_declarations(
     ) -> RetainDeclsResult
         requires decl_spans.length <= out_retained.length && retained_limit <= backing.length
         requires decl_index <= decl_spans.length
-        terminates by decl_spans.length - decl_index {
-        transition decl_index < decl_spans.length {
+        terminates by decl_spans.length - decl_index
+    {
+        let outcome: RetainDeclsResult = match decl_index < decl_spans.length {
             true -> {
                 let src_span: PoolByteSpan = decl_spans[decl_index];
-                transition {
+                match {
                     src_span.len == 0u64 -> {
                         out_retained[decl_index] = pool_span_empty();
                         retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, decl_index + 1u64)
@@ -313,16 +314,15 @@ public machine retain_stream_declarations(
                     },
                     _ -> {
                         let dest: u64 = state.retained_end;
-                        transition dest >= retained_base && dest <= retained_limit && src_span.len <= retained_limit - dest && dest <= backing.length
+                        match dest >= retained_base && dest <= retained_limit && src_span.len <= retained_limit - dest && dest <= backing.length
                                 && src_span.len <= backing.length - dest {
                             true -> {
                                 copy_internal_bytes(backing, src_span.start, dest, src_span.len, 0u64);
                                 state.retained_end = dest + src_span.len;
-                                state.retained_decl_count = match
-                                state.retained_decl_count < 18446744073709551615u64 {
-                                    true -> state.retained_decl_count + 1u64, _ -> state.retained_decl_count
-                                }
-                                ;
+                                state.retained_decl_count = match state.retained_decl_count < 18446744073709551615u64 {
+                                    true -> state.retained_decl_count + 1u64,
+                                    _ -> state.retained_decl_count
+                                };
                                 out_retained[decl_index] = PoolByteSpan { start: dest, len: src_span.len };
                                 retain_loop(state, backing, retained_base, retained_limit, decl_spans, out_retained, decl_index + 1u64)
                             },
@@ -332,6 +332,7 @@ public machine retain_stream_declarations(
                 }
             },
             _ -> RetainDeclsResult { status: POOL_OK, retained_count: decl_spans.length }
-        }
+        };
+        outcome
     }
 }

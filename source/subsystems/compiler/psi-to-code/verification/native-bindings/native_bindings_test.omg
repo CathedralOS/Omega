@@ -23,14 +23,16 @@ public trait NativeBindingsTests {
 public data NativeBindingsTestFn = machine() crashes? Trap;
 
 public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -40,7 +42,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -96,21 +99,24 @@ machine digests_eq(
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
-        transition index < 32 {
+        terminates by 32 - index
+    {
+        let outcome: bool8 = match index < 32 {
             true ->
                 match first_value[index] == second_value[index] {
                     true -> scan(first_value, second_value, index + 1),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine test_unknown_supplier_refuses_entire_digest()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|bd|::RetainedNativeBinding; 1];
     let suppliers: [|bd|::EntryTableSupplier; 3] = [
         |bd|::EntryTableSupplier {
@@ -133,7 +139,8 @@ public machine test_unknown_supplier_refuses_entire_digest()
 
 public machine test_bindings_digest_and_admission()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|bd|::RetainedNativeBinding; 1] = [|bd|::RetainedNativeBinding { boundary_id: 7, receipt_digest: d32(1u8), schema_digest: d32(2u8),.. }];
     let sup_a: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_PHYSICAL_ENTRY, machine_id: 11, boundary_id: 7 }];
     let sup_b: [|bd|::EntryTableSupplier; 1] = [|bd|::EntryTableSupplier { kind: |bd|::SUPPLIER_FOREIGN_EXPORT, machine_id: 11, boundary_id: 0 }];
@@ -220,7 +227,8 @@ public machine test_bindings_digest_and_admission()
 
 public machine test_function_field_resolution()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|ff|::FunctionFieldCandidate; 3] = [
         |ff|::FunctionFieldCandidate {
             member_hash: 100,
@@ -275,7 +283,8 @@ public machine test_function_field_resolution()
 
 public machine test_native_calling_realization_and_opaque_roster()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Calling application gates: dispatch_only_formal requires function_field binding;
     // retained calling apps must match commitment and promise; callback binders must be closed.
     let target: |native_target|::NativeTarget = |native_target|::target_linux_x64();
@@ -431,7 +440,8 @@ public machine test_native_calling_realization_and_opaque_roster()
 
 public machine test_table_formal_selects_the_declared_structural_lane()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let order: [u8; 4] = [
         |ff|::PARAM_KIND_SCALAR,
         |ff|::PARAM_KIND_STRUCTURAL,
@@ -478,7 +488,8 @@ public machine test_table_formal_selects_the_declared_structural_lane()
 
 public machine test_function_field_dispatch_and_issuer_provenance()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Dispatch calculation refuses omitting a different formal.
     let d_ok: |ff|::FunctionFieldDispatchResult = |ff|::compute_function_field_dispatch(3u32, 16u32, 2u32, true, 3u32);
     require_true(d_ok.status == |ff|::DISPATCH_OK && d_ok.dispatch_only && d_ok.byte_offset == 16u32 && d_ok.table_operand == 2u32);
@@ -516,7 +527,8 @@ public machine test_function_field_dispatch_and_issuer_provenance()
 
 public machine test_provenance_graphs_and_supplier_canonicalization()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. EntryTableSupplier canonical sort + dedup and result geometry dispatch.
     mutable suppliers: [|bd|::EntryTableSupplier; 4] = [
         |bd|::EntryTableSupplier {
@@ -863,7 +875,8 @@ public machine test_provenance_graphs_and_supplier_canonicalization()
 
 public machine test_access_view_field_dense_set_and_domain_supply()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. resolve_access_view_function_field: descriptor offset, fallback region offset, error cases.
     let view_fields: [|ffp|::AccessViewFieldRow; 5] = [
         |ffp|::AccessViewFieldRow {
@@ -1123,7 +1136,8 @@ public machine test_access_view_field_dense_set_and_domain_supply()
 
 public machine test_access_view_table_and_cycle_guarded_domain_graph()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. admits_access_view_table & admits_handoff_entry_route.
     let good_plans: [|ffp|::LifecycleCarrierPlan; 2] = [
         |ffp|::LifecycleCarrierPlan {
@@ -1280,7 +1294,8 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
 
 public machine test_wired_all_native_bindings_entrypoints()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. bindings.omg (positive unique vs fail-closed duplicate boundary)
 
     // 2. function_field.omg (positive match vs fail-closed owner mismatch)
@@ -1308,8 +1323,9 @@ machine nb_init_80_call_chain_step(
     edges: @mutable [|prov|::MachineCallEdge]
 )
     requires 79u64 <= edges.length && index <= 79u64
-    terminates by 79u64 - index {
-    transition index == 79u64 {
+    terminates by 79u64 - index
+{
+    match index == 79u64 {
         true -> {},
         false -> {
             // Machine chain 0 -> 1 -> ... -> 79 (exceeding MAX_GRAPH_NODES=64).
@@ -1319,7 +1335,7 @@ machine nb_init_80_call_chain_step(
             };
             nb_init_80_call_chain_step(index + 1u64, edges)
         }
-    }
+    };
 }
 
 machine nb_init_80_type_chain_step(
@@ -1327,8 +1343,9 @@ machine nb_init_80_type_chain_step(
     edges: @mutable [|prov|::StructuralTypeEdge]
 )
     requires 78u64 <= edges.length && index <= 78u64
-    terminates by 78u64 - index {
-    transition index == 78u64 {
+    terminates by 78u64 - index
+{
+    match index == 78u64 {
         true -> {},
         false -> {
             // Type chain 0 -> 1 -> ... -> 78 (carrier = 78, extent = 79 isolated).
@@ -1338,12 +1355,13 @@ machine nb_init_80_type_chain_step(
             };
             nb_init_80_type_chain_step(index + 1u64, edges)
         }
-    }
+    };
 }
 
 public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80 machines (0..79) and 80 structural types (0..79), both exceeding MAX_GRAPH_NODES=64:
     // - Call chain 0 -> 1 -> ... -> 79 with back-edge 79 -> 0 (cycle).
     // - Type chain 0 -> 1 -> ... -> 78 (carrier = 78); type 79 = extent_carrier (unreachable from 0).
@@ -1603,7 +1621,8 @@ public machine test_provenance_csr_u32_eighty_machines_types_and_fail_closed()
 
 public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. check_unique_boundaries: 48 ascending (0 scratch), 48 reversed (48 vs 47 scratch), dup.
     mutable asc_ids: [|bd|::RetainedNativeBinding; 48];
     mutable rev_ids: [|bd|::RetainedNativeBinding; 48];
@@ -1672,8 +1691,9 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         index: u64
     )
         requires out.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 out[index].boundary_id = match reversed {
                     true -> 48u64 - index,
@@ -1682,7 +1702,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                 fill_ids_48(out, reversed, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_suppliers_48(
@@ -1690,8 +1710,9 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         index: u64
     )
         requires out.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 let key: u64 = 24u64 - (index / 2u64);
                 let kind: u8 = match key <= 12u64 {
@@ -1709,7 +1730,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                 fill_suppliers_48(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_suppliers_24(
@@ -1717,8 +1738,9 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         index: u64
     ) -> bool8
         requires array.length >= 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        let outcome: bool8 = match index < 24u64 {
             true -> {
                 let key: u64 = index + 1u64;
                 let expected_kind: u8 = match key <= 12u64 {
@@ -1731,7 +1753,8 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine fill_opaque_48(
@@ -1740,8 +1763,9 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
         index: u64
     )
         requires out.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             true -> {
                 let value: u64 = match reversed {
                     true -> 48u64 - index,
@@ -1758,13 +1782,14 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
                 fill_opaque_48(out, reversed, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
 public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |native_target|::PROFILE_LINUX_X64;
     let cpu: |native_target|::NativeTarget = |native_target|::target_linux_x64();
     let policy: u8 = |cc|::policy_native_syscall_for_target(cpu);
@@ -1877,12 +1902,13 @@ public machine test_syscall_requires_the_kernel_plan_for_the_installed_signature
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_import_stack_is_bound_to_the_receipt_and_profile()
     satisfies NativeBindingsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let profile: u8 = |native_target|::PROFILE_UEFI_X64;
     let params: [|cc|::ValueShape; 0] = [];
     mutable placements: [|pi|::PlacementRef; 0];
@@ -1934,5 +1960,5 @@ public machine test_import_stack_is_bound_to_the_receipt_and_profile()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }

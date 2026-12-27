@@ -32,8 +32,9 @@ public machine epoch_table_reset(
     slots: @mutable [EpochSlot]
 )
     ensures table.epoch != 0u32
-    reaches none {
-    transition table.epoch == 0u32 || table.epoch == LAST_EPOCH {
+    reaches none
+{
+    match table.epoch == 0u32 || table.epoch == LAST_EPOCH {
         true -> {
             clear_slots(slots, 0u64);
             table.epoch = 1u32;
@@ -41,7 +42,7 @@ public machine epoch_table_reset(
         false -> {
             table.epoch = table.epoch + 1u32;
         }
-    }
+    };
 
     machine clear_slots(
         slots: @mutable [EpochSlot],
@@ -49,13 +50,24 @@ public machine epoch_table_reset(
     )
         requires slot_index <= slots.length
         reaches none
-        terminates by slots.length - slot_index {
+        terminates by slots.length - slot_index
+    {
         transition slot_index < slots.length {
-            true -> {
-                slots[slot_index] = EpochSlot { epoch: 0u32, value: 0u32 };
-                clear_slots(slots, slot_index + 1u64)
-            },
+            true -> clear_slots_advance(slots, slot_index),
             false -> {}
+        }
+
+        machine clear_slots_advance(
+            slots: @mutable [EpochSlot],
+            slot_index: u64
+        )
+            requires slot_index <= slots.length
+            reaches none
+            terminates by slots.length - slot_index
+            requires slot_index < slots.length
+        {
+            slots[slot_index] = EpochSlot { epoch: 0u32, value: 0u32 };
+            clear_slots(slots, slot_index + 1u64)
         }
     }
 }
@@ -68,15 +80,17 @@ public machine epoch_table_set(
     id: u32,
     value: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let slot_index: u64 = id as u64;
-    transition slot_index < slots.length && table.epoch != 0u32 {
+    let outcome: bool8 = match slot_index < slots.length && table.epoch != 0u32 {
         true -> {
             slots[slot_index] = EpochSlot { epoch: table.epoch, value: value };
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine epoch_table_get(
@@ -84,9 +98,10 @@ public machine epoch_table_get(
     slots: @[EpochSlot],
     id: u32
 ) -> EpochLookup
-    reaches none {
+    reaches none
+{
     let slot_index: u64 = id as u64;
-    transition slot_index < slots.length && table.epoch != 0u32 {
+    let outcome: EpochLookup = match slot_index < slots.length && table.epoch != 0u32 {
         true -> {
             let slot: EpochSlot = slots[slot_index];
             match slot.epoch == table.epoch {
@@ -95,5 +110,6 @@ public machine epoch_table_get(
             }
         },
         false -> EpochLookup { found: false, value: 0u32 }
-    }
+    };
+    outcome
 }

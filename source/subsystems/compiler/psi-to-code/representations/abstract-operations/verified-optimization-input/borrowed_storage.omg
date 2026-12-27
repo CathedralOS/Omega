@@ -65,8 +65,9 @@ machine contains_sorted_u64_loop(
     remaining: u64
 ) -> bool8
     requires byte_length <= array.length && lo <= hi && hi <= byte_length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -85,7 +86,8 @@ machine contains_sorted_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_sift_down(
@@ -95,9 +97,10 @@ machine u64_sift_down(
 )
     requires heap_len <= array.length
     requires root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -112,7 +115,7 @@ machine u64_sift_down(
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_len - best_child < heap_len - root_index && array[root_index] < array[best_child] {
+            match best_child > root_index && heap_len - best_child < heap_len - root_index && array[root_index] < array[best_child] {
                 true -> {
                     let saved: u64 = array[root_index];
                     array[root_index] = array[best_child];
@@ -122,7 +125,7 @@ machine u64_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine u64_build_heap(
@@ -131,7 +134,8 @@ machine u64_build_heap(
     cursor: u64
 )
     requires byte_length <= array.length && cursor <= byte_length
-    terminates by cursor {
+    terminates by cursor
+{
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -139,7 +143,7 @@ machine u64_build_heap(
             u64_sift_down(array, byte_length, parent_index);
             u64_build_heap(array, byte_length, parent_index)
         }
-    }
+    };
 }
 
 machine u64_drain_heap(
@@ -147,7 +151,8 @@ machine u64_drain_heap(
     remaining: u64
 )
     requires remaining <= array.length
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining > 1u64 {
         false -> {},
         true -> {
@@ -158,7 +163,7 @@ machine u64_drain_heap(
             u64_sift_down(array, last_index, 0u64);
             u64_drain_heap(array, last_index)
         }
-    }
+    };
 }
 
 machine u64_compact_sorted(
@@ -169,8 +174,9 @@ machine u64_compact_sorted(
 ) -> u64
     requires byte_length <= array.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - read_index {
-    transition read_index < byte_length {
+    terminates by byte_length - read_index
+{
+    let outcome: u64 = match read_index < byte_length {
         false -> write_len,
         true -> {
             let current_val: u64 = array[read_index];
@@ -182,7 +188,8 @@ machine u64_compact_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_dedup_u64(
@@ -190,15 +197,17 @@ machine sort_dedup_u64(
     byte_length: u64
 ) -> u64
     requires byte_length <= array.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             u64_build_heap(array, byte_length, byte_length / 2u64);
             u64_drain_heap(array, byte_length);
             u64_compact_sorted(array, byte_length, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_compacting(
@@ -207,7 +216,7 @@ machine append_u64_compacting(
     value: u64
 ) -> u8 {
     let total_count: u64 = $count;
-    transition total_count > array.length {
+    let outcome: u8 = match total_count > array.length {
         true -> BS_ERR_CAPACITY,
         false ->
             match total_count < array.length {
@@ -233,7 +242,8 @@ machine append_u64_compacting(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_boundary_results_loop(
@@ -243,14 +253,15 @@ machine collect_boundary_results_loop(
     out_count: @mutable u64
 ) -> u8
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
-    transition index < boundaries.length {
+    terminates by boundaries.length - index
+{
+    let outcome: u8 = match index < boundaries.length {
         true -> {
             let right: PlanBoundaryEntry = boundaries[index];
-            transition right.has_structural_result {
+            match right.has_structural_result {
                 true -> {
                     let st: u8 = append_u64_compacting(out_results, out_count, right.result_type_id);
-                    transition st != BS_OK {
+                    match st != BS_OK {
                         true -> st,
                         false -> collect_boundary_results_loop(boundaries, index + 1u64, out_results, out_count)
                     }
@@ -259,7 +270,8 @@ machine collect_boundary_results_loop(
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine collect_result_referents_loop(
@@ -271,17 +283,18 @@ machine collect_result_referents_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires result_count <= results.length && index <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u8 = match index < types.length {
         true -> {
             let ty: StructuralTypeEntry = types[index];
-            transition ty.shape_kind == SHAPE_REFERENCE {
+            match ty.shape_kind == SHAPE_REFERENCE {
                 true -> {
                     let in_res: bool8 = contains_sorted_u64_loop(results, result_count, ty.id, 0u64, result_count, result_count);
-                    transition in_res {
+                    match in_res {
                         true -> {
                             let st: u8 = append_u64_compacting(out_roots, out_root_count, ty.referent_type_id);
-                            transition st != BS_OK {
+                            match st != BS_OK {
                                 true -> st,
                                 false -> collect_result_referents_loop(types, results, result_count, index + 1u64, out_roots, out_root_count)
                             }
@@ -293,7 +306,8 @@ machine collect_result_referents_loop(
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine insert_u64_slice_into_roots_loop(
@@ -305,17 +319,19 @@ machine insert_u64_slice_into_roots_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= source.length && byte_length <= source.length - start && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u8 = match index < byte_length {
         true -> {
             let st: u8 = append_u64_compacting(out_roots, out_root_count, source[start + index]);
-            transition st != BS_OK {
+            match st != BS_OK {
                 true -> st,
                 false -> insert_u64_slice_into_roots_loop(source, start, byte_length, index + 1u64, out_roots, out_root_count)
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine collect_boundary_param_slice_loop(
@@ -328,20 +344,22 @@ machine collect_boundary_param_slice_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires start <= params.length && byte_length <= params.length - start && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u8 = match index < byte_length {
         true -> {
             let parameter: BoundaryStructuralParam = params[start + index];
             let rb: bool8 = is_reading_borrow(parameter.access);
             $needs_backing = $needs_backing || rb;
             let st: u8 = append_u64_compacting(out_roots, out_root_count, parameter.structural_type_id);
-            transition st != BS_OK {
+            match st != BS_OK {
                 true -> st,
                 false -> collect_boundary_param_slice_loop(params, start, byte_length, index + 1u64, needs_backing, out_roots, out_root_count)
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine collect_all_boundary_params_loop(
@@ -353,20 +371,21 @@ machine collect_all_boundary_params_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires bi <= boundaries.length
-    terminates by boundaries.length - bi {
-    transition bi < boundaries.length {
+    terminates by boundaries.length - bi
+{
+    let outcome: u8 = match bi < boundaries.length {
         true -> {
             let right: PlanBoundaryEntry = boundaries[bi];
             let ps: u64 = right.params_start;
             let pl: u64 = right.params_len;
-            transition ps > params.length {
+            match ps > params.length {
                 true -> BS_ERR_CAPACITY,
                 false -> {
-                    transition pl > params.length - ps {
+                    match pl > params.length - ps {
                         true -> BS_ERR_CAPACITY,
                         false -> {
                             let st: u8 = collect_boundary_param_slice_loop(params, ps, pl, 0u64, needs_backing, out_roots, out_root_count);
-                            transition st != BS_OK {
+                            match st != BS_OK {
                                 true -> st,
                                 false -> collect_all_boundary_params_loop(boundaries, params, bi + 1u64, needs_backing, out_roots, out_root_count)
                             }
@@ -376,7 +395,8 @@ machine collect_all_boundary_params_loop(
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine collect_backing_functions_loop(
@@ -388,26 +408,27 @@ machine collect_backing_functions_loop(
     out_root_count: @mutable u64
 ) -> u8
     requires fi <= functions.length
-    terminates by functions.length - fi {
-    transition fi < functions.length {
+    terminates by functions.length - fi
+{
+    let outcome: u8 = match fi < functions.length {
         true -> {
             let function: PlanFunctionStorageEntry = functions[fi];
             let os: u64 = function.owned_params_start;
             let ol: u64 = function.owned_params_len;
             let ms: u64 = function.mat_results_start;
             let ml: u64 = function.mat_results_len;
-            transition os > owned_param_types.length || ms > mat_result_types.length {
+            match os > owned_param_types.length || ms > mat_result_types.length {
                 true -> BS_ERR_CAPACITY,
                 false -> {
-                    transition ol > owned_param_types.length - os || ml > mat_result_types.length - ms {
+                    match ol > owned_param_types.length - os || ml > mat_result_types.length - ms {
                         true -> BS_ERR_CAPACITY,
                         false -> {
                             let st1: u8 = insert_u64_slice_into_roots_loop(owned_param_types, os, ol, 0u64, out_roots, out_root_count);
-                            transition st1 != BS_OK {
+                            match st1 != BS_OK {
                                 true -> st1,
                                 false -> {
                                     let st2: u8 = insert_u64_slice_into_roots_loop(mat_result_types, ms, ml, 0u64, out_roots, out_root_count);
-                                    transition st2 != BS_OK {
+                                    match st2 != BS_OK {
                                         true -> st2,
                                         false ->
                                             collect_backing_functions_loop(functions, owned_param_types, mat_result_types, fi + 1u64, out_roots, out_root_count)
@@ -420,7 +441,8 @@ machine collect_backing_functions_loop(
             }
         },
         false -> BS_OK
-    }
+    };
+    outcome
 }
 
 machine find_type_entry_loop(
@@ -429,16 +451,18 @@ machine find_type_entry_loop(
     index: u64
 ) -> u64
     requires index <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index < types.length {
         true -> {
-            transition types[index].id == type_id {
+            match types[index].id == type_id {
                 true -> index,
                 false -> find_type_entry_loop(types, type_id, index + 1u64)
             }
         },
         false -> types.length
-    }
+    };
+    outcome
 }
 
 machine mix_digest(
@@ -454,16 +478,18 @@ machine check_dense_ids_loop(
     index: u64
 ) -> bool8
     requires index <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: bool8 = match index < types.length {
         true -> {
-            transition types[index].id != index + 1u64 {
+            match types[index].id != index + 1u64 {
                 true -> false,
                 false -> check_dense_ids_loop(types, index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine seal_roots_loop(
@@ -475,12 +501,13 @@ machine seal_roots_loop(
     digest_acc: u64
 ) -> AdmittedBorrowedStorageSummary
     requires root_count <= roots.length && index <= root_count && layout_count <= index
-    terminates by root_count - index {
-    transition index < root_count {
+    terminates by root_count - index
+{
+    let outcome: AdmittedBorrowedStorageSummary = match index < root_count {
         true -> {
             let tid: u64 = roots[index];
             let tidx: u64 = find_type_entry_loop(types, tid, 0u64);
-            transition tidx < types.length && types[tidx].has_native_layout {
+            match tidx < types.length && types[tidx].has_native_layout {
                 true ->
                     seal_roots_loop(
                         types,
@@ -499,7 +526,8 @@ machine seal_roots_loop(
                 sealed_layout_count: layout_count,
                 sealed_digest: digest_acc
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_borrowed_storage(
@@ -507,8 +535,9 @@ public machine resolve_borrowed_storage(
     roots: @[u64],
     root_count: u64
 ) -> AdmittedBorrowedStorageSummary
-    requires root_count <= roots.length {
-    transition root_count == 0u64 {
+    requires root_count <= roots.length
+{
+    let outcome: AdmittedBorrowedStorageSummary = match root_count == 0u64 {
         true -> AdmittedBorrowedStorageSummary {
                 status: BS_OK,
                 root_count: 0u64,
@@ -517,7 +546,7 @@ public machine resolve_borrowed_storage(
             },
         false -> {
             let dense: bool8 = check_dense_ids_loop(types, 0u64);
-            transition !dense {
+            match !dense {
                 true -> AdmittedBorrowedStorageSummary {
                         status: BS_ERR_NON_DENSE,
                         root_count: root_count,
@@ -527,7 +556,8 @@ public machine resolve_borrowed_storage(
                 false -> seal_roots_loop(types, roots, root_count, 0u64, 0u64, 14695981039346656037u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_borrowed_storage_from_plan_slice(
@@ -542,7 +572,7 @@ public machine admit_borrowed_storage_from_plan_slice(
 ) -> AdmittedBorrowedStorageSummary {
     mutable result_count: u64 = 0u64;
     let st_res: u8 = collect_boundary_results_loop(boundaries, 0u64, result_types_buf, @mutable result_count);
-    transition st_res != BS_OK || result_count > result_types_buf.length {
+    let outcome: AdmittedBorrowedStorageSummary = match st_res != BS_OK || result_count > result_types_buf.length {
         true -> AdmittedBorrowedStorageSummary {
                 status: BS_ERR_CAPACITY,
                 root_count: 0u64,
@@ -553,7 +583,7 @@ public machine admit_borrowed_storage_from_plan_slice(
             result_count = sort_dedup_u64(result_types_buf, result_count);
             mutable root_count: u64 = 0u64;
             let st_ref: u8 = maybe_collect_result_referents_and_results(types, @result_types_buf[..], result_count, roots_buf, @mutable root_count);
-            transition st_ref != BS_OK {
+            match st_ref != BS_OK {
                 true -> AdmittedBorrowedStorageSummary {
                         status: st_ref,
                         root_count: 0u64,
@@ -563,7 +593,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                 false -> {
                     mutable needs_backing: bool8 = false;
                     let st_bp: u8 = collect_all_boundary_params_loop(boundaries, boundary_params, 0u64, @mutable needs_backing, roots_buf, @mutable root_count);
-                    transition st_bp != BS_OK {
+                    match st_bp != BS_OK {
                         true -> AdmittedBorrowedStorageSummary {
                                 status: st_bp,
                                 root_count: 0u64,
@@ -572,7 +602,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                             },
                         false -> {
                             let st_bk: u8 = maybe_collect_backing(needs_backing, functions, owned_param_types, mat_result_types, roots_buf, @mutable root_count);
-                            transition st_bk != BS_OK || root_count > roots_buf.length {
+                            match st_bk != BS_OK || root_count > roots_buf.length {
                                 true ->
                                     AdmittedBorrowedStorageSummary {
                                         status: BS_ERR_CAPACITY,
@@ -590,7 +620,8 @@ public machine admit_borrowed_storage_from_plan_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_collect_result_referents_and_results(
@@ -600,17 +631,19 @@ machine maybe_collect_result_referents_and_results(
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
-    requires result_count <= results.length {
-    transition result_count == 0u64 {
+    requires result_count <= results.length
+{
+    let outcome: u8 = match result_count == 0u64 {
         true -> BS_OK,
         false -> {
             let st1: u8 = collect_result_referents_loop(types, results, result_count, 0u64, out_roots, out_root_count);
-            transition st1 != BS_OK {
+            match st1 != BS_OK {
                 true -> st1,
                 false -> insert_u64_slice_into_roots_loop(results, 0u64, result_count, 0u64, out_roots, out_root_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_collect_backing(

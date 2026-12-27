@@ -36,7 +36,7 @@ public machine evex_vl_requirement(
     machine check_bw(
         t: u16
     ) -> u8 {
-        match t == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 || t == |vm|::VOP_VEC128_PURE_BW || t == |vm|::VOP_VEC256_PURE_BW {
+        transition t == |vm|::VOP_VEC512_WIDEN_U8X32_TO_I16X32 || t == |vm|::VOP_VEC128_PURE_BW || t == |vm|::VOP_VEC256_PURE_BW {
             true -> EVEX_REQ_AVX512BW,
             false -> EVEX_REQ_NONE
         }

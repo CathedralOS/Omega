@@ -169,7 +169,7 @@ public data WindowBounds [copy] {
 public machine preferred_buffer_scale(
     window: @Window
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         window.backend != 1 || window.scale.surface_version < 3 -> 1,
         window.scale.surface_version >= 6 ->
             match window.scale.preferred > 0 {
@@ -178,7 +178,8 @@ public machine preferred_buffer_scale(
             },
         window.scale.entered && window.scale.output > 0 -> window.scale.output,
         _ -> 1
-    }
+    };
+    outcome
 }
 
 // The pending scale is committed together with the next successful
@@ -187,14 +188,15 @@ public machine set_buffer_scale(
     window: @mutable Window,
     scale: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         window.backend != 1 -> window.backend != 0 && scale == 1,
         scale == 0 || scale > 8192 || (scale > 1 && window.scale.surface_version < 3) -> false,
         _ -> {
             window.scale.requested = scale;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine valid_dimensions(
@@ -202,7 +204,8 @@ public machine valid_dimensions(
     width: u32,
     height: u32
 ) -> bool8
-    ensures !result || (width <= 8192 && height <= 8192) {
+    ensures !result || (width <= 8192 && height <= 8192)
+{
     window.backend == 0 && width > 0 && width <= 8192 && height > 0 && height <= 8192 && window.minimum_width <= width && window.minimum_height <= height
 }
 
@@ -213,7 +216,8 @@ public machine valid_start(
     title: @[u8],
     bounds: WindowBounds
 ) -> bool8
-    ensures !result || (bounds.width <= 8192 && bounds.height <= 8192 && title.length <= 4083) {
+    ensures !result || (bounds.width <= 8192 && bounds.height <= 8192 && title.length <= 4083)
+{
     valid_dimensions(window, bounds.width, bounds.height) && title.length <= 4083 && |bytes|::no_nul(title) && |bytes|::valid_utf8(title)
 }
 
@@ -292,7 +296,7 @@ public machine report_resize(
     width: u32,
     height: u32
 ) -> bool8 {
-    transition client_size_changed(window, width, height) {
+    let outcome: bool8 = match client_size_changed(window, width, height) {
         false -> false,
         true -> {
             window.client_width = width;
@@ -302,7 +306,8 @@ public machine report_resize(
             event.kind = RESIZED;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Win32, X11 and AppKit borrow a fresh pixel span on every presentation.
@@ -312,14 +317,15 @@ public machine resize_borrowed_surface(
     width: u32,
     height: u32
 ) -> bool8 {
-    transition window.backend >= 2 && window.backend <= 4 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
+    let outcome: bool8 = match window.backend >= 2 && window.backend <= 4 && width > 0 && width <= 8192 && height > 0 && height <= 8192 {
         true -> {
             window.width = width;
             window.height = height;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 // Begin while handling a button press. Release after the drag ends or is
@@ -342,13 +348,14 @@ public ImplicitDragCapture satisfies DragCapture {
     machine begin(
         window: @mutable Window
     ) -> bool8 {
-        transition window.backend != 0 && |input|::any_pressed(window.input.buttons) {
+        let outcome: bool8 = match window.backend != 0 && |input|::any_pressed(window.input.buttons) {
             true -> {
                 window.input.drag_capture = true;
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine release(
@@ -369,7 +376,7 @@ public machine pending_text(
     let scalar: u32 = state.pending;
     state.pending = 0;
     event.kind = 0;
-    transition |input|::printable(scalar) {
+    let outcome: bool8 = match |input|::printable(scalar) {
         true -> {
             event.input.timestamp_ms = state.pending_time_ms;
             event.input.scalar = scalar;
@@ -378,7 +385,8 @@ public machine pending_text(
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine focus(

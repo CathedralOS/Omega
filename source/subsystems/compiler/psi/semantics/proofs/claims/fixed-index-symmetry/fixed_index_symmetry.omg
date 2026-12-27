@@ -42,7 +42,7 @@ public data PathSeg [copy] {
 public machine bit_u64(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         false -> 0u64
     }
@@ -61,8 +61,9 @@ public machine popcount_u64(
     ) -> u64
         requires bit <= 64u64 && accumulator <= bit
         ensures result <= 64u64
-        terminates by 64u64 - bit {
-        transition bit < 64u64 {
+        terminates by 64u64 - bit
+    {
+        let outcome: u64 = match bit < 64u64 {
             true -> {
                 let inc: u64 = match (mask & bit_u64(bit)) != 0u64 {
                     true -> 1u64,
@@ -71,7 +72,8 @@ public machine popcount_u64(
                 count(mask, bit + 1u64, accumulator + inc)
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -88,7 +90,7 @@ public machine range_mask(
         true -> end,
         false -> 64u64
     };
-    match lo >= hi {
+    transition lo >= hi {
         true -> 0u64,
         false -> fill(lo, hi, 0u64)
     }
@@ -99,11 +101,13 @@ public machine range_mask(
         accumulator: u64
     ) -> u64
         requires index <= hi && hi <= 64u64
-        terminates by hi - index {
-        transition index < hi {
+        terminates by hi - index
+    {
+        let outcome: u64 = match index < hi {
             true -> fill(index + 1u64, hi, accumulator | bit_u64(index)),
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -111,8 +115,9 @@ public machine range_mask(
 public machine access_bits(
     access: u32
 ) -> u32
-    ensures result <= 3u32 {
-    match access == ACCESS_SHARED_BORROW {
+    ensures result <= 3u32
+{
+    let outcome: u32 = match access == ACCESS_SHARED_BORROW {
         true -> 1u32,
         false ->
             match access == ACCESS_MUTABLE_BORROW {
@@ -123,7 +128,8 @@ public machine access_bits(
                         false -> 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `fixed_index_symmetry::binding_tag`.
@@ -152,8 +158,9 @@ public machine refine_mask(
     mask: u64
 ) -> u64
     requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES {
-    match mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
+    ensures result <= MAX_CLASSES
+{
+    transition mask == 0u64 || mask == ~0u64 || class_count == MAX_CLASSES {
         true -> class_count,
         false -> sweep(classes, class_count, class_count, mask, 0u64)
     }
@@ -167,8 +174,9 @@ public machine refine_mask(
     ) -> u64
         requires classes.length == MAX_CLASSES && existing <= MAX_CLASSES && count <= MAX_CLASSES && index <= existing
         ensures result <= MAX_CLASSES
-        terminates by existing - index {
-        transition index < existing {
+        terminates by existing - index
+    {
+        let outcome: u64 = match index < existing {
             true -> {
                 let third: u64 = classes[index];
                 let inside: u64 = third & mask;
@@ -182,7 +190,8 @@ public machine refine_mask(
                 }
             },
             false -> count
-        }
+        };
+        outcome
     }
 }
 
@@ -193,8 +202,9 @@ public machine split_singletons(
     mask: u64
 ) -> u64
     requires classes.length == MAX_CLASSES && class_count <= MAX_CLASSES
-    ensures result <= MAX_CLASSES {
-    match mask == 0u64 || class_count == MAX_CLASSES {
+    ensures result <= MAX_CLASSES
+{
+    transition mask == 0u64 || class_count == MAX_CLASSES {
         true -> class_count,
         false -> walk_classes(classes, class_count, class_count, mask, 0u64)
     }
@@ -204,8 +214,9 @@ public machine split_singletons(
         bit_index: u64
     ) -> u64
         requires bit_index <= 64u64
-        terminates by 64u64 - bit_index {
-        transition bit_index < 64u64 {
+        terminates by 64u64 - bit_index
+    {
+        let outcome: u64 = match bit_index < 64u64 {
             true -> {
                 let candidate_bit: u64 = bit_u64(bit_index);
                 match (bits & candidate_bit) != 0u64 {
@@ -214,7 +225,8 @@ public machine split_singletons(
                 }
             },
             false -> 0u64
-        }
+        };
+        outcome
     }
 
     machine append_singleton_bits(
@@ -225,8 +237,9 @@ public machine split_singletons(
     ) -> u64
         requires classes.length == MAX_CLASSES && current_count <= MAX_CLASSES && bit_index <= 64u64
         ensures result <= MAX_CLASSES
-        terminates by 64u64 - bit_index {
-        transition bit_index < 64u64 && remaining_bits != 0u64 {
+        terminates by 64u64 - bit_index
+    {
+        let outcome: u64 = match bit_index < 64u64 && remaining_bits != 0u64 {
             true -> {
                 let candidate_bit: u64 = bit_u64(bit_index);
                 match (remaining_bits & candidate_bit) != 0u64 && current_count < MAX_CLASSES {
@@ -238,7 +251,8 @@ public machine split_singletons(
                 }
             },
             false -> current_count
-        }
+        };
+        outcome
     }
 
     machine walk_classes(
@@ -250,8 +264,9 @@ public machine split_singletons(
     ) -> u64
         requires classes.length == MAX_CLASSES && existing_count <= MAX_CLASSES && current_count <= MAX_CLASSES && class_index <= existing_count
         ensures result <= MAX_CLASSES
-        terminates by existing_count - class_index {
-        transition class_index < existing_count {
+        terminates by existing_count - class_index
+    {
+        let outcome: u64 = match class_index < existing_count {
             true -> {
                 let class_mask: u64 = classes[class_index];
                 let has_multiple: bool8 = class_mask != 0u64 && (class_mask & (class_mask - 1u64)) != 0u64;
@@ -277,7 +292,8 @@ public machine split_singletons(
                 }
             },
             false -> current_count
-        }
+        };
+        outcome
     }
 }
 
@@ -287,7 +303,8 @@ public machine build_class_of(
     class_count: u64,
     class_of: @mutable [u32]
 )
-    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES {
+    requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES
+{
     let _done: u64 = walk_classes(classes, class_count, class_of, 0u64);
 
     machine fill_bits(
@@ -297,8 +314,9 @@ public machine build_class_of(
         bit: u64
     ) -> u64
         requires class_of.length == MAX_CLASSES && bit <= 64u64
-        terminates by 64u64 - bit {
-        transition bit < 64u64 {
+        terminates by 64u64 - bit
+    {
+        let outcome: u64 = match bit < 64u64 {
             true -> {
                 match (mask & bit_u64(bit)) != 0u64 {
                     true -> {
@@ -309,7 +327,8 @@ public machine build_class_of(
                 fill_bits(mask, cid, class_of, bit + 1u64)
             },
             false -> bit
-        }
+        };
+        outcome
     }
 
     machine walk_classes(
@@ -319,14 +338,16 @@ public machine build_class_of(
         cid: u64
     ) -> u64
         requires classes.length == MAX_CLASSES && class_of.length == MAX_CLASSES && class_count <= MAX_CLASSES && cid <= class_count
-        terminates by class_count - cid {
-        transition cid < class_count {
+        terminates by class_count - cid
+    {
+        let outcome: u64 = match cid < class_count {
             true -> {
                 let _f: u64 = fill_bits(classes[cid], cid as u32, class_of, 0u64);
                 walk_classes(classes, class_count, class_of, cid + 1u64)
             },
             false -> cid
-        }
+        };
+        outcome
     }
 }
 
@@ -337,7 +358,8 @@ public machine swap_fixed_index_path(
     left: u64,
     right: u64
 )
-    requires source.length <= destination.length {
+    requires source.length <= destination.length
+{
     let _done: u64 = copy(source, destination, left, right, 0u64);
 
     machine copy(
@@ -348,8 +370,9 @@ public machine swap_fixed_index_path(
         index: u64
     ) -> u64
         requires source.length <= destination.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: u64 = match index < source.length {
             true -> {
                 let seg: PathSeg = source[index];
                 let out_seg: PathSeg = match seg.kind == SEG_FIXED_INDEX {
@@ -368,7 +391,8 @@ public machine swap_fixed_index_path(
                 copy(source, destination, left, right, index + 1u64)
             },
             false -> index
-        }
+        };
+        outcome
     }
 }
 
@@ -378,7 +402,8 @@ public machine classify_segment_scan(
     segment_starts: @[u64],
     segment_ends: @[u64]
 ) -> SegmentScanOutcome
-    requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length {
+    requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
+{
     walk(segment_kinds, segment_starts, segment_ends, 0u64, 0u64, 0u32, 0u64, 0u64, false, false)
 
     machine walk(
@@ -395,8 +420,9 @@ public machine classify_segment_scan(
     ) -> SegmentScanOutcome
         requires segment_kinds.length == segment_starts.length && segment_kinds.length == segment_ends.length
         requires segment_index <= segment_kinds.length && index_count <= 2u64
-        terminates by segment_kinds.length - segment_index {
-        transition segment_index < segment_kinds.length {
+        terminates by segment_kinds.length - segment_index
+    {
+        let outcome: SegmentScanOutcome = match segment_index < segment_kinds.length {
             false ->
                 match index_count == 0u64 {
                     true ->
@@ -513,6 +539,7 @@ public machine classify_segment_scan(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

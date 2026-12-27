@@ -10,15 +10,17 @@ public trait NativeStackDemandTests {
 public data NativeStackDemandTestFn = machine() crashes? Trap;
 
 public machine run_native_stack_demand_test<const Test: NativeStackDemandTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -28,7 +30,8 @@ machine require_ok(
 
 public machine test_diamond_call_graph_ceiling_and_peak_path()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let functions: [|ps|::PhysicalStackFunction; 4] = [
         |ps|::PhysicalStackFunction {
             machine_id: 10,
@@ -130,7 +133,8 @@ public machine test_diamond_call_graph_ceiling_and_peak_path()
 
 public machine test_foreign_callback_composition_and_hosted_flags()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let functions: [|ps|::PhysicalStackFunction; 1] = [|ps|::PhysicalStackFunction { machine_id: 1, local: |ps|::local_finite(32), foreign_count: 1u32,.. }];
     let calls: [|ps|::PhysicalStackCall; 0] = [];
     let foreign_calls: [|ps|::PhysicalForeignStackCall; 1] = [|ps|::PhysicalForeignStackCall { owner_id: 7, caller_live_bytes: 48, extent_kind: |ps|::FOREIGN_ADMITTED, has_extent_bytes: true, extent_bytes: 64, callback_count: 2,.. }];
@@ -201,7 +205,8 @@ public machine test_foreign_callback_composition_and_hosted_flags()
 
 public machine test_cycle_and_missing_entry_rejection()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable functions: [|ps|::PhysicalStackFunction; 2] = [
         |ps|::PhysicalStackFunction {
             machine_id: 1,
@@ -311,7 +316,8 @@ public machine test_cycle_and_missing_entry_rejection()
 
 public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable functions: [|ps|::PhysicalStackFunction; 2] = [
         |ps|::PhysicalStackFunction {
             machine_id: 1,
@@ -386,7 +392,8 @@ public machine test_stack_composition_checks_physical_ranges_and_byte_overflow()
 
 public machine test_hosted_frames_merge_and_open_addressed_intern()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_value: |hfi|::DigestWords = |hfi|::DigestWords { w0: 1u64, w1: 0u64, w2: 0u64, w3: 0u64 };
     let r2: |hfi|::DigestWords = |hfi|::DigestWords { w0: 2u64, w1: 0u64, w2: 0u64, w3: 0u64 };
     let r3: |hfi|::DigestWords = |hfi|::DigestWords { w0: 3u64, w1: 0u64, w2: 0u64, w3: 0u64 };
@@ -429,7 +436,8 @@ public machine test_hosted_frames_merge_and_open_addressed_intern()
 
 public machine test_invalid_physical_evidence_fails_closed()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ps_fn0: |ps|::PhysicalStackFunction = |ps|::PhysicalStackFunction {
         machine_id: 0u64,
         local: |ps|::local_finite(32u64),
@@ -508,7 +516,8 @@ public machine test_invalid_physical_evidence_fails_closed()
 // callback with `has_hosted_instruction` propagates the host-stack requirement.
 public machine test_reachable_hosted_instructions_keep_frame_and_require_host_stack()
     satisfies NativeStackDemandTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // entry(1, 32B) -> callee(2, HostedInstruction(688B)) with caller_live=48B.
     mutable ps_fns: [|ps|::PhysicalStackFunction; 2] = [
         |ps|::PhysicalStackFunction {

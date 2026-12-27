@@ -29,7 +29,7 @@ public machine wasi64_fs_check_ptr_u32(
 machine wasi64_errno_kind(
     errno: i32
 ) -> |filesystem|::ErrorKind {
-    match errno {
+    transition errno {
         2i32 -> |filesystem|::ErrorKind::PermissionDenied,
         6i32 -> |filesystem|::ErrorKind::WouldBlock,
         8i32 -> |filesystem|::ErrorKind::BadDescriptor,
@@ -85,7 +85,8 @@ machine wasi64_copy_path(
         offset: u64
     ) -> @[u8]
         requires offset <= path_bytes.length
-        terminates by path_bytes.length - offset {
+        terminates by path_bytes.length - offset
+    {
         transition offset < path_bytes.length && path_bytes[offset] == 47u8 {
             true -> strip_slashes(path_bytes, offset + 1u64),
             false -> path_bytes[offset..]
@@ -103,13 +104,14 @@ machine wasi64_copy_path(
         buffer: @mutable [u8; 4096],
         source: @[u8]
     ) -> Wasi64PathCopy {
-        transition source.length > 4095u64 {
+        let outcome: Wasi64PathCopy = match source.length > 4095u64 {
             true -> Wasi64PathCopy { ok: false, len: 0u32 },
             false -> {
                 copy_step(buffer, source, 0u64, source.length);
                 Wasi64PathCopy { ok: true, len: source.length as u32 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_step(
@@ -119,12 +121,16 @@ machine wasi64_copy_path(
         take: u64
     )
         requires index <= take, take <= source.length, take <= 4095u64
-        terminates by take - index {
-        transition index < take {
+        terminates by take - index
+    {
+        match index < take {
             true -> {
                 buffer[index] = source[index];
-                copy_step(buffer, source, index + 1u64, take)
             },
+            false -> {}
+        };
+        transition index < take {
+            true -> copy_step(buffer, source, index + 1u64, take),
             false -> {}
         }
     }
@@ -137,12 +143,16 @@ machine wasi64_copy_slice_4k(
     limit: u64
 )
     requires index <= limit
-    terminates by limit - index {
-    transition index < limit && index < source.length && index < 4096u64 {
+    terminates by limit - index
+{
+    match index < limit && index < source.length && index < 4096u64 {
         true -> {
             buffer[index] = source[index];
-            wasi64_copy_slice_4k(buffer, source, index + 1u64, limit)
         },
+        false -> {}
+    };
+    transition index < limit && index < source.length && index < 4096u64 {
+        true -> wasi64_copy_slice_4k(buffer, source, index + 1u64, limit),
         false -> {}
     }
 }
@@ -154,12 +164,16 @@ machine wasi64_copy_4k_to_slice(
     count: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index < count && index < destination.length && index < 4096u64 {
+    terminates by count - index
+{
+    match index < count && index < destination.length && index < 4096u64 {
         true -> {
             destination[index] = source[index];
-            wasi64_copy_4k_to_slice(destination, source, index + 1u64, count)
         },
+        false -> {}
+    };
+    transition index < count && index < destination.length && index < 4096u64 {
+        true -> wasi64_copy_4k_to_slice(destination, source, index + 1u64, count),
         false -> {}
     }
 }
@@ -170,17 +184,18 @@ machine wasi64_open_path(
     fdflags: u32
 ) -> |filesystem|::OpenResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable pbuf: [u8; 4096];
     let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-    transition pcopy.ok {
+    let outcome: |filesystem|::OpenResult = match pcopy.ok {
         false -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
         true -> {
             mutable opened: [u32; 1] = [0u32];
             let rights: u64 = 536870911u64;
             let pbuf_raw: u64 = address_of(@pbuf) as u64;
             let opened_raw: u64 = address_of(@mutable opened) as u64;
-            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && opened_raw != 0u64 && opened_raw <= 4294967295u64 {
+            match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && opened_raw != 0u64 && opened_raw <= 4294967295u64 {
                 false -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_open(
@@ -195,14 +210,15 @@ machine wasi64_open_path(
                         opened_raw as u32
                     );
                     let fd: u32 = opened[0u64];
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::OpenResult::Ok { file: |filesystem|::File { handle: (fd as u64) + 1u64 } }),
                         false -> (|filesystem|::OpenResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wasi64_decode_filestat(
@@ -257,7 +273,8 @@ machine read_le_u64(
     buffer: @[u8; 1024],
     position: u64
 ) -> u64
-    requires position <= 1016u64 {
+    requires position <= 1016u64
+{
     (buffer[position] as u64) | ((buffer[position + 1u64] as u64) << 8u64) | ((buffer[position + 2u64] as u64) << 16u64) | ((buffer[position + 3u64] as u64) << 24u64) | ((buffer[position + 4u64] as u64) << 32u64) | ((buffer[position + 5u64] as u64) << 40u64) | ((buffer[position + 6u64] as u64) << 48u64) | ((buffer[position + 7u64] as u64) << 56u64)
 }
 
@@ -265,7 +282,8 @@ machine read_le_u32(
     buffer: @[u8; 1024],
     position: u64
 ) -> u64
-    requires position <= 1020u64 {
+    requires position <= 1020u64
+{
     (buffer[position] as u64) | ((buffer[position + 1u64] as u64) << 8u64) | ((buffer[position + 2u64] as u64) << 16u64) | ((buffer[position + 3u64] as u64) << 24u64)
 }
 
@@ -275,7 +293,8 @@ machine wasi64_fs_read(
     count: u64
 ) -> |filesystem|::IoResult
     blocks?
-    reaches |authority|::FilesystemContentRead {
+    reaches |authority|::FilesystemContentRead
+{
     let fd: i32 = wasi64_fs_fd(file);
     transition fd < 0i32 {
         true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -288,7 +307,8 @@ machine wasi64_fs_read(
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         let capacity: u64 = match count < buffer.length {
             true -> count,
             false -> buffer.length
@@ -310,30 +330,32 @@ machine wasi64_fs_read(
     ) -> |filesystem|::IoResult
         requires want > 0u64, want <= 4096u64
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         mutable temporary: [u8; 4096];
         mutable nread: [u32; 1] = [0u32];
         let tmp_raw: u64 = address_of(@temporary) as u64;
         let nr_raw: u64 = address_of(@mutable nread) as u64;
-        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
+        let outcome: |filesystem|::IoResult = match tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
             true -> {
                 mutable iov: Wasi64FsIoVec;
                 iov.buf = tmp_raw as u32;
                 iov.buf_len = want as u32;
                 let iov_raw: u64 = address_of(@iov) as u64;
-                transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                match iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_read(fd, iov_raw as u32, 1u32, nr_raw as u32);
-                        transition rc != 0i32 {
+                        match rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi64_errno_kind(rc) }),
                             false -> finish_read(buffer, @temporary, nread[0u64] as u64, want)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_read(
@@ -356,7 +378,8 @@ machine wasi64_fs_write(
     bytes: @[u8]
 ) -> |filesystem|::IoResult
     blocks?
-    reaches |authority|::FilesystemContentWrite {
+    reaches |authority|::FilesystemContentWrite
+{
     let fd: i32 = wasi64_fs_fd(file);
     transition fd < 0i32 {
         true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -368,7 +391,8 @@ machine wasi64_fs_write(
         bytes: @[u8]
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let take: u64 = match bytes.length > 4096u64 {
             true -> 4096u64,
             false -> bytes.length
@@ -386,31 +410,33 @@ machine wasi64_fs_write(
     ) -> |filesystem|::IoResult
         requires take > 0u64, take <= 4096u64
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         mutable temporary: [u8; 4096];
         wasi64_copy_slice_4k(@mutable temporary, bytes, 0u64, take);
         mutable nwritten: [u32; 1] = [0u32];
         let tmp_raw: u64 = address_of(@temporary) as u64;
         let nw_raw: u64 = address_of(@mutable nwritten) as u64;
-        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+        let outcome: |filesystem|::IoResult = match tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
             true -> {
                 mutable iov: Wasi64FsIoVec;
                 iov.buf = tmp_raw as u32;
                 iov.buf_len = take as u32;
                 let iov_raw: u64 = address_of(@iov) as u64;
-                transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                match iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_write(fd, iov_raw as u32, 1u32, nw_raw as u32);
-                        transition rc != 0i32 {
+                        match rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi64_errno_kind(rc) }),
                             false -> (|filesystem|::IoResult::Ok { count: nwritten[0u64] as u64 })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -418,7 +444,8 @@ machine wasi64_fs_close(
     file: |filesystem|::File
 ) -> |filesystem|::UnitResult
     reaches none
-    blocks? {
+    blocks?
+{
     let fd: i32 = wasi64_fs_fd(file);
     transition fd < 0i32 {
         true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -429,12 +456,14 @@ machine wasi64_fs_close(
         fd: i32
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_close(fd);
-        transition rc == 0i32 {
+        let outcome: |filesystem|::UnitResult = match rc == 0i32 {
             true -> (|filesystem|::UnitResult::Ok),
             false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
-        }
+        };
+        outcome
     }
 }
 
@@ -442,93 +471,101 @@ machine wasi64_fs_metadata_path(
     path: @[u8] in |paths|::Path
 ) -> |filesystem|::MetadataResult
     blocks?
-    reaches |authority|::FilesystemMetadataQuery {
+    reaches |authority|::FilesystemMetadataQuery
+{
     mutable pbuf: [u8; 4096];
     let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-    transition pcopy.ok {
+    let outcome: |filesystem|::MetadataResult = match pcopy.ok {
         false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
         true -> {
             mutable st: [u64; 8];
             let pbuf_raw: u64 = address_of(@pbuf) as u64;
             let st_raw: u64 = address_of(@st) as u64;
-            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
+            match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
                 false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_filestat_get(3i32, 1u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::MetadataResult::Ok { meta: wasi64_decode_filestat(@st) }),
                         false -> (|filesystem|::MetadataResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wasi64_fs_try_exists(
     path: @[u8] in |paths|::Path
 ) -> |filesystem|::ExistsResult
     blocks?
-    reaches |authority|::FilesystemMetadataQuery {
+    reaches |authority|::FilesystemMetadataQuery
+{
     let mres: |filesystem|::MetadataResult = blocks? wasi64_fs_metadata_path(path);
-    transition mres {
+    let outcome: |filesystem|::ExistsResult = match mres {
         |filesystem|::MetadataResult::Ok { meta } -> (|filesystem|::ExistsResult::Yes),
         |filesystem|::MetadataResult::Error { kind } ->
             match kind {
                 |filesystem|::ErrorKind::NotFound -> |filesystem|::ExistsResult::No,
                 _ -> |filesystem|::ExistsResult::Error { kind: kind }
             }
-    }
+    };
+    outcome
 }
 
 machine wasi64_fs_create_dir(
     path: @[u8] in |paths|::Path
 ) -> |filesystem|::UnitResult
     blocks?
-    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+{
     mutable pbuf: [u8; 4096];
     let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-    transition pcopy.ok {
+    let outcome: |filesystem|::UnitResult = match pcopy.ok {
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
         true -> {
             let pbuf_raw: u64 = address_of(@pbuf) as u64;
-            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
+            match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                 false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_create_directory(3i32, pbuf_raw as u32, pcopy.len);
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wasi64_fs_remove_dir(
     path: @[u8] in |paths|::Path
 ) -> |filesystem|::UnitResult
     blocks?
-    reaches |authority|::FilesystemNamespaceMutation {
+    reaches |authority|::FilesystemNamespaceMutation
+{
     mutable pbuf: [u8; 4096];
     let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-    transition pcopy.ok {
+    let outcome: |filesystem|::UnitResult = match pcopy.ok {
         false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
         true -> {
             let pbuf_raw: u64 = address_of(@pbuf) as u64;
-            transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
+            match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                 false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_remove_directory(3i32, pbuf_raw as u32, pcopy.len);
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Wasi64DirMeta {
@@ -545,7 +582,8 @@ machine wasi64_fs_readdir_step(
 ) -> |filesystem|::DirEntryResult
     blocks?
     terminates?
-    reaches |authority|::DirectoryEnumeration {
+    reaches |authority|::DirectoryEnumeration
+{
     transition meta.finished {
         true -> (|filesystem|::DirEntryResult::End),
         false -> blocks? step_dir(fd, records, meta)
@@ -558,7 +596,8 @@ machine wasi64_fs_readdir_step(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         let byte_offset: u64 = meta.offset;
         let byte_length: u64 = meta.length;
         transition byte_length >= 24u64 && byte_length <= 1024u64 && byte_offset <= 1000u64 && byte_offset <= byte_length - 24u64 {
@@ -574,7 +613,8 @@ machine wasi64_fs_readdir_step(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         transition fd < 0i32 {
             true -> (|filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
             false -> blocks? call_readdir(fd, records, meta)
@@ -588,21 +628,28 @@ machine wasi64_fs_readdir_step(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         mutable temporary: [u8; 1024];
         mutable used: [u32; 1] = [0u32];
         let cookie: u64 = |numeric|::narrow_i64_to_u64_wrapping(meta.position);
         let tmp_raw: u64 = address_of(@temporary) as u64;
         let used_raw: u64 = address_of(@mutable used) as u64;
-        transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64 {
-            false -> (|filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other }),
-            true -> {
-                let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_readdir(fd, tmp_raw as u32, 1024u32, cookie, used_raw as u32);
-                transition rc != 0i32 {
-                    true -> (|filesystem|::DirEntryResult::Error { kind: wasi64_errno_kind(rc) }),
-                    false -> blocks? store_refill(fd, records, meta, @temporary, used[0u64] as u64)
-                }
-            }
+        let valid: bool8 = tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64;
+        let status: i32 = match valid {
+            true -> blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_readdir(fd, tmp_raw as u32, 1024u32, cookie, used_raw as u32),
+            false -> 0i32
+        };
+        transition {
+            !valid -> (|filesystem|::DirEntryResult::Error { kind: |filesystem|::ErrorKind::Other }),
+            status != 0i32 -> refill_error(status),
+            _ -> blocks? store_refill(fd, records, meta, @temporary, used[0u64] as u64)
+        }
+
+        machine refill_error(
+            rc: i32
+        ) -> |filesystem|::DirEntryResult {
+            |filesystem|::DirEntryResult::Error { kind: wasi64_errno_kind(rc) }
         }
     }
 
@@ -615,7 +662,8 @@ machine wasi64_fs_readdir_step(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         let clamped: u64 = match used > 1024u64 {
             true -> 1024u64,
             false -> used
@@ -636,7 +684,8 @@ machine wasi64_fs_readdir_step(
         requires clamped <= 1024u64
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         copy_rec(records, temporary, 0u64, clamped);
         meta.offset = 0u64;
         meta.length = clamped;
@@ -650,12 +699,16 @@ machine wasi64_fs_readdir_step(
         limit: u64
     )
         requires index <= limit, limit <= 1024u64
-        terminates by limit - index {
-        transition index < limit && index < 1024u64 {
+        terminates by limit - index
+    {
+        match index < limit && index < 1024u64 {
             true -> {
                 records[index] = temporary[index];
-                copy_rec(records, temporary, index + 1u64, limit)
             },
+            false -> {}
+        };
+        transition index < limit && index < 1024u64 {
+            true -> copy_rec(records, temporary, index + 1u64, limit),
             false -> {}
         }
     }
@@ -670,7 +723,8 @@ machine wasi64_fs_readdir_step(
         requires offset <= 1000u64, length >= 24u64, length <= 1024u64, offset <= length - 24u64
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         let next_cookie: u64 = read_le_u64(records, offset);
         let namelen: u64 = read_le_u32(records, offset + 16u64);
         let dtype: u8 = records[offset + 20u64];
@@ -689,7 +743,8 @@ machine wasi64_fs_readdir_step(
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         transition offset == 0u64 {
             true -> finish_end(meta),
             false -> blocks? refill(fd, records, meta)
@@ -708,17 +763,14 @@ machine wasi64_fs_readdir_step(
         requires name_start <= 1024u64, namelen <= 1024u64 - name_start
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration {
+        reaches |authority|::DirectoryEnumeration
+    {
         meta.offset = name_start + namelen;
         meta.position = |numeric|::narrow_u64_to_i64_wrapping(next_cookie);
-        transition name_start < 1024u64 && name_start <= 1022u64 {
-            true -> {
-                let is_dot: bool8 = (namelen == 1u64 && records[name_start] == 46u8) || (namelen == 2u64 && records[name_start] == 46u8 && records[name_start + 1u64] == 46u8);
-                transition is_dot {
-                    true -> blocks? step_dir(fd, records, meta),
-                    false -> build_dir_entry(records, name_start, namelen, dtype)
-                }
-            },
+        let is_dot: bool8 = name_start <= 1022u64 && ((namelen == 1u64 && records[name_start] == 46u8) || (namelen == 2u64 && records[name_start] == 46u8
+            && records[name_start + 1u64] == 46u8));
+        transition is_dot {
+            true -> blocks? step_dir(fd, records, meta),
             false -> build_dir_entry(records, name_start, namelen, dtype)
         }
     }
@@ -729,7 +781,8 @@ machine wasi64_fs_readdir_step(
         namelen: u64,
         dtype: u8
     ) -> |filesystem|::DirEntryResult
-        requires name_start <= 1024u64, namelen <= 1024u64 - name_start {
+        requires name_start <= 1024u64, namelen <= 1024u64 - name_start
+    {
         mutable entry: |filesystem|::DirEntry;
         entry.is_dir = dtype == 3u8;
         entry.is_file = dtype == 4u8;
@@ -754,12 +807,16 @@ machine wasi64_fs_readdir_step(
         limit: u64
     )
         requires index <= limit, limit <= 765u64, limit <= source.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 entry.name[index] = source[index];
-                copy_entry_name(source, entry, index + 1u64, limit)
             },
+            false -> {}
+        };
+        transition index < limit {
+            true -> copy_entry_name(source, entry, index + 1u64, limit),
             false -> {}
         }
     }
@@ -777,7 +834,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         // CREAT (1) | TRUNC (8) = 9
         blocks? wasi64_open_path(path, 9u32, 0u32)
     }
@@ -786,7 +844,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         // CREAT (1) | EXCL (4) = 5
         blocks? wasi64_open_path(path, 5u32, 0u32)
     }
@@ -795,7 +854,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? wasi64_open_path(path, 0u32, 0u32)
     }
 
@@ -803,7 +863,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         // CREAT (1), fdflags = APPEND (1)
         blocks? wasi64_open_path(path, 1u32, 1u32)
     }
@@ -814,7 +875,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         blocks? wasi64_fs_read(file, buffer, count)
     }
 
@@ -823,7 +885,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         bytes: @[u8]
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         blocks? wasi64_fs_write(file, bytes)
     }
 
@@ -831,7 +894,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         blocks? wasi64_fs_close(file)
     }
 
@@ -841,7 +905,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 9u32, 0u32);
         transition outcome {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
@@ -855,7 +920,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::UnitResult
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentWrite
+        {
             transition offset >= bytes.length {
                 true -> blocks? close_ok(file),
                 false -> blocks? write_next(file, bytes, offset)
@@ -870,7 +936,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             requires offset < bytes.length
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentWrite
+        {
             let wr: |filesystem|::IoResult = blocks? wasi64_fs_write(file, bytes[offset..]);
             transition wr {
                 |filesystem|::IoResult::Error { kind } -> blocks? close_err(file, kind),
@@ -887,15 +954,12 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             requires offset < bytes.length
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentWrite {
-            transition count == 0u64 || count > bytes.length - offset {
-                true -> {
-                    transition count == 0u64 {
-                        true -> blocks? close_err(file, |filesystem|::ErrorKind::WriteZero),
-                        false -> blocks? close_ok(file)
-                    }
-                },
-                false -> blocks? write_loop(file, bytes, offset + count)
+            reaches |authority|::FilesystemContentWrite
+        {
+            transition {
+                count == 0u64 -> blocks? close_err(file, |filesystem|::ErrorKind::WriteZero),
+                count > bytes.length - offset -> blocks? close_ok(file),
+                _ -> blocks? write_loop(file, bytes, offset + count)
             }
         }
 
@@ -903,7 +967,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             file: |filesystem|::File
         ) -> |filesystem|::UnitResult
             blocks?
-            reaches none {
+            reaches none
+        {
             blocks? wasi64_fs_close(file)
         }
 
@@ -912,7 +977,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             kind: |filesystem|::ErrorKind
         ) -> |filesystem|::UnitResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::UnitResult::Error { kind: kind }
         }
@@ -924,7 +990,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 0u32, 0u32);
         transition outcome {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
@@ -937,7 +1004,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             count: u64
         ) -> |filesystem|::IoResult
             blocks?
-            reaches |authority|::FilesystemContentRead {
+            reaches |authority|::FilesystemContentRead
+        {
             let rd: |filesystem|::IoResult = blocks? wasi64_fs_read(file, buffer, count);
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             rd
@@ -952,7 +1020,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+    {
         let _cap: u64 = capacity;
         let src_res: |filesystem|::OpenResult = blocks? wasi64_open_path(from, 0u32, 0u32);
         transition src_res {
@@ -967,7 +1036,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        {
             let dst_res: |filesystem|::OpenResult = blocks? wasi64_open_path(to, 9u32, 0u32);
             transition dst_res {
                 |filesystem|::OpenResult::Error { kind } -> blocks? close_src_err(src_file, kind),
@@ -983,7 +1053,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        {
             let rd: |filesystem|::IoResult = blocks? wasi64_fs_read(src_file, buffer, buffer.length);
             transition rd {
                 |filesystem|::IoResult::Error { kind } -> blocks? close_both_err(src_file, dst_file, kind),
@@ -1000,7 +1071,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        {
             transition count == 0u64 {
                 true -> blocks? close_both_ok(src_file, dst_file, total),
                 false -> blocks? write_chunk(src_file, dst_file, buffer, total, count)
@@ -1016,7 +1088,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+        {
             let capped: u64 = match rd_count <= buffer.length {
                 true -> rd_count,
                 false -> buffer.length
@@ -1024,12 +1097,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             let wr: |filesystem|::IoResult = blocks? wasi64_fs_write(dst_file, buffer[0..capped]);
             transition wr {
                 |filesystem|::IoResult::Error { kind } -> blocks? close_both_err(src_file, dst_file, kind),
-                |filesystem|::IoResult::Ok { count } -> {
-                    transition total <= 18446744073709551615u64 - count {
-                        true -> blocks? copy_loop(src_file, dst_file, buffer, total + count),
-                        false -> blocks? close_both_err(src_file, dst_file, |filesystem|::ErrorKind::InvalidInput)
-                    }
-                }
+                |filesystem|::IoResult::Ok { count } if total <= 18446744073709551615u64 - count -> blocks? copy_loop(src_file, dst_file, buffer, total + count),
+                _ -> blocks? close_both_err(src_file, dst_file, |filesystem|::ErrorKind::InvalidInput)
             }
         }
 
@@ -1038,7 +1107,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             kind: |filesystem|::ErrorKind
         ) -> |filesystem|::IoResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(src_file);
             |filesystem|::IoResult::Error { kind: kind }
         }
@@ -1049,7 +1119,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             kind: |filesystem|::ErrorKind
         ) -> |filesystem|::IoResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c1: |filesystem|::UnitResult = blocks? wasi64_fs_close(src_file);
             let _c2: |filesystem|::UnitResult = blocks? wasi64_fs_close(dst_file);
             |filesystem|::IoResult::Error { kind: kind }
@@ -1061,7 +1132,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             total: u64
         ) -> |filesystem|::IoResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c1: |filesystem|::UnitResult = blocks? wasi64_fs_close(src_file);
             let _c2: |filesystem|::UnitResult = blocks? wasi64_fs_close(dst_file);
             |filesystem|::IoResult::Ok { count: total }
@@ -1072,7 +1144,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> bool8
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         let ex: |filesystem|::ExistsResult = blocks? wasi64_fs_try_exists(path);
         transition ex {
             |filesystem|::ExistsResult::Yes -> true,
@@ -1084,7 +1157,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::ExistsResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         blocks? wasi64_fs_try_exists(path)
     }
 
@@ -1092,7 +1166,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         blocks? wasi64_fs_metadata_path(path)
     }
 
@@ -1100,59 +1175,64 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         mutable pbuf: [u8; 4096];
         let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-        transition pcopy.ok {
+        let outcome: |filesystem|::MetadataResult = match pcopy.ok {
             false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 mutable st: [u64; 8];
                 let pbuf_raw: u64 = address_of(@pbuf) as u64;
                 let st_raw: u64 = address_of(@st) as u64;
-                transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
+                match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && st_raw != 0u64 && st_raw <= 4294967295u64 {
                     false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_filestat_get(3i32, 0u32, pbuf_raw as u32, pcopy.len, st_raw as u32);
-                        transition rc == 0i32 {
+                        match rc == 0i32 {
                             true -> (|filesystem|::MetadataResult::Ok { meta: wasi64_decode_filestat(@st) }),
                             false -> (|filesystem|::MetadataResult::Error { kind: wasi64_errno_kind(rc) })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine remove(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         mutable pbuf: [u8; 4096];
         let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-        transition pcopy.ok {
+        let outcome: |filesystem|::UnitResult = match pcopy.ok {
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 let pbuf_raw: u64 = address_of(@pbuf) as u64;
-                transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
+                match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_unlink_file(3i32, pbuf_raw as u32, pcopy.len);
-                        transition rc == 0i32 {
+                        match rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine create_dir(
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         blocks? wasi64_fs_create_dir(path)
     }
 
@@ -1160,7 +1240,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         blocks? wasi64_fs_remove_dir(path)
     }
 
@@ -1168,16 +1249,18 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::FilesystemMetadataQuery
+    {
         let direct: |filesystem|::UnitResult = blocks? wasi64_fs_create_dir(path);
-        transition direct {
+        let outcome: |filesystem|::UnitResult = match direct {
             |filesystem|::UnitResult::Ok -> (|filesystem|::UnitResult::Ok),
             |filesystem|::UnitResult::Error { kind } ->
                 match kind {
                     |filesystem|::ErrorKind::AlreadyExists -> |filesystem|::UnitResult::Ok,
                     _ -> (|filesystem|::UnitResult::Error { kind: kind })
                 }
-        }
+        };
+        outcome
     }
 
     machine read_dir_is_empty(
@@ -1185,7 +1268,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::EmptyResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 2u32, 0u32);
         transition outcome {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::EmptyResult::Error { kind: kind }),
@@ -1197,7 +1281,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::EmptyResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        {
             let fd: i32 = wasi64_fs_fd(file);
             mutable records: [u8; 1024];
             mutable meta: Wasi64DirMeta;
@@ -1216,7 +1301,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         perms: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+    {
         let _p: @[u8] in |paths|::Path = path;
         let _pm: |filesystem|::Permissions = perms;
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
@@ -1227,28 +1313,30 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         link: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         mutable tbuf: [u8; 4096];
         let tcopy: Wasi64PathCopy = wasi64_copy_path(@mutable tbuf, target);
         mutable lbuf: [u8; 4096];
         let lcopy: Wasi64PathCopy = wasi64_copy_path(@mutable lbuf, link);
-        transition tcopy.ok && lcopy.ok {
+        let outcome: |filesystem|::UnitResult = match tcopy.ok && lcopy.ok {
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 let tbuf_raw: u64 = address_of(@tbuf) as u64;
                 let lbuf_raw: u64 = address_of(@lbuf) as u64;
-                transition tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
+                match tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_symlink(tbuf_raw as u32, tcopy.len, 3i32, lbuf_raw as u32, lcopy.len);
-                        transition rc == 0i32 {
+                        match rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_link(
@@ -1257,10 +1345,11 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         count: u64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         mutable pbuf: [u8; 4096];
         let pcopy: Wasi64PathCopy = wasi64_copy_path(@mutable pbuf, path);
-        transition pcopy.ok {
+        let outcome: |filesystem|::IoResult = match pcopy.ok {
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 let capacity: u64 = match count < buffer.length {
@@ -1276,7 +1365,7 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
                 let pbuf_raw: u64 = address_of(@pbuf) as u64;
                 let out_raw: u64 = address_of(@out) as u64;
                 let used_raw: u64 = address_of(@mutable used) as u64;
-                transition pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && out_raw != 0u64 && out_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64 {
+                match pbuf_raw != 0u64 && pbuf_raw <= 4294967295u64 && out_raw != 0u64 && out_raw <= 4294967295u64 && used_raw != 0u64 && used_raw <= 4294967295u64 {
                     false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_readlink(
@@ -1287,14 +1376,15 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
                             want as u32,
                             used_raw as u32
                         );
-                        transition rc != 0i32 {
+                        match rc != 0i32 {
                             true -> (|filesystem|::IoResult::Error { kind: wasi64_errno_kind(rc) }),
                             false -> finish_link(buffer, @out, used[0u64] as u64, want)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine finish_link(
             buffer: @mutable [u8],
@@ -1316,7 +1406,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         perms: |filesystem|::Permissions
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation
+    {
         let _f: |filesystem|::File = file;
         let _pm: |filesystem|::Permissions = perms;
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
@@ -1327,17 +1418,18 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         to: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         mutable fbuf: [u8; 4096];
         let fcopy: Wasi64PathCopy = wasi64_copy_path(@mutable fbuf, from);
         mutable tbuf: [u8; 4096];
         let tcopy: Wasi64PathCopy = wasi64_copy_path(@mutable tbuf, to);
-        transition fcopy.ok && tcopy.ok {
+        let outcome: |filesystem|::UnitResult = match fcopy.ok && tcopy.ok {
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 let fbuf_raw: u64 = address_of(@fbuf) as u64;
                 let tbuf_raw: u64 = address_of(@tbuf) as u64;
-                transition fbuf_raw != 0u64 && fbuf_raw <= 4294967295u64 && tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 {
+                match fbuf_raw != 0u64 && fbuf_raw <= 4294967295u64 && tbuf_raw != 0u64 && tbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_rename(
@@ -1348,14 +1440,15 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
                             tbuf_raw as u32,
                             tcopy.len
                         );
-                        transition rc == 0i32 {
+                        match rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine set_len(
@@ -1363,7 +1456,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         length: i64
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 || length < 0i64 {
             true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
@@ -1375,12 +1469,14 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             size: u64
         ) -> |filesystem|::UnitResult
             blocks?
-            reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation {
+            reaches |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation
+        {
             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_set_size(fd, size);
-            transition rc == 0i32 {
+            let outcome: |filesystem|::UnitResult = match rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
-            }
+            };
+            outcome
         }
     }
 
@@ -1388,7 +1484,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 {
             true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -1399,12 +1496,14 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             fd: i32
         ) -> |filesystem|::UnitResult
             reaches none
-            blocks? {
+            blocks?
+        {
             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_sync(fd);
-            transition rc == 0i32 {
+            let outcome: |filesystem|::UnitResult = match rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
-            }
+            };
+            outcome
         }
     }
 
@@ -1412,7 +1511,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 {
             true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -1423,12 +1523,14 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             fd: i32
         ) -> |filesystem|::UnitResult
             reaches none
-            blocks? {
+            blocks?
+        {
             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_datasync(fd);
-            transition rc == 0i32 {
+            let outcome: |filesystem|::UnitResult = match rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
-            }
+            };
+            outcome
         }
     }
 
@@ -1436,7 +1538,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::OpenResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
@@ -1447,7 +1550,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         let _p: @[u8] in |paths|::Path = path;
         let _u: i32 = uid;
         let _g: i32 = gid;
@@ -1460,7 +1564,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         let _p: @[u8] in |paths|::Path = path;
         let _u: i32 = uid;
         let _g: i32 = gid;
@@ -1473,7 +1578,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         gid: i32
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         let _f: |filesystem|::File = file;
         let _u: i32 = uid;
         let _g: i32 = gid;
@@ -1484,7 +1590,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::MetadataResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 {
             true -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::BadDescriptor }),
@@ -1495,19 +1602,21 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             fd: i32
         ) -> |filesystem|::MetadataResult
             blocks?
-            reaches |authority|::FilesystemMetadataQuery {
+            reaches |authority|::FilesystemMetadataQuery
+        {
             mutable st: [u64; 8];
             let st_raw: u64 = address_of(@st) as u64;
-            transition st_raw != 0u64 && st_raw <= 4294967295u64 {
+            let outcome: |filesystem|::MetadataResult = match st_raw != 0u64 && st_raw <= 4294967295u64 {
                 false -> (|filesystem|::MetadataResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_get(fd, st_raw as u32);
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::MetadataResult::Ok { meta: wasi64_decode_filestat(@st) }),
                         false -> (|filesystem|::MetadataResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1516,7 +1625,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         options: |filesystem|::OpenOptions
     ) -> |filesystem|::OpenResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+    {
         let conflict: bool8 = options.truncate && (!options.write || options.append) && !options.create_new;
         transition conflict {
             true -> (|filesystem|::OpenResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
@@ -1528,7 +1638,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             options: |filesystem|::OpenOptions
         ) -> |filesystem|::OpenResult
             blocks?
-            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation {
+            reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
+        {
             let of_creat: u32 = match options.create || options.create_new {
                 true -> 1u32,
                 false -> 0u32
@@ -1554,18 +1665,17 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         path: @[u8] in |paths|::Path
     ) -> |filesystem|::OpenDirResult
         blocks?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 2u32, 0u32);
         transition outcome {
-            |filesystem|::OpenResult::Error { kind } -> (|filesystem|::OpenDirResult::Error { kind: kind }),
+            |filesystem|::OpenResult::Error { kind } -> |filesystem|::OpenDirResult::Error { kind: kind },
             |filesystem|::OpenResult::Ok { file } ->
-                (|filesystem|::OpenDirResult::Ok { directory: |filesystem|::ReadDir { cursor: opened(file) as + |filesystem|::DirectoryCursor::Open, }, })
-        }
-
-        machine opened(
-            file: |filesystem|::File
-        ) -> |filesystem|::DirectoryCursor {
-            |filesystem|::DirectoryCursor { handle: file.handle, .. }
+                |filesystem|::OpenDirResult::Ok {
+                    directory: |filesystem|::ReadDir {
+                        cursor: |filesystem|::DirectoryCursor { handle: file.handle, .. } as + |filesystem|::DirectoryCursor::Open
+                    }
+                }
         }
     }
 
@@ -1574,7 +1684,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         transition directory.cursor.finished {
             true -> (|filesystem|::DirEntryResult::End),
             false -> blocks? advance(directory)
@@ -1585,7 +1696,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::DirEntryResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        {
             let fd: i32 = wasi64_fs_fd(|filesystem|::File { handle: directory.cursor.handle });
             mutable meta: Wasi64DirMeta = Wasi64DirMeta {
                 offset: directory.cursor.offset,
@@ -1606,7 +1718,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         directory: |filesystem|::ReadDir
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches none {
+        reaches none
+    {
         let fd: i32 = wasi64_fs_fd(|filesystem|::File { handle: directory.cursor.handle });
         let |filesystem|::ReadDir { cursor } = move directory;
         transition fd < 0i32 {
@@ -1618,12 +1731,14 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             fd: i32
         ) -> |filesystem|::UnitResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_close(fd);
-            transition rc == 0i32 {
+            let outcome: |filesystem|::UnitResult = match rc == 0i32 {
                 true -> (|filesystem|::UnitResult::Ok),
                 false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
-            }
+            };
+            outcome
         }
     }
 
@@ -1632,7 +1747,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::IoResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 2u32, 0u32);
         transition outcome {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
@@ -1644,7 +1760,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration {
+            reaches |authority|::DirectoryEnumeration
+        {
             let fd: i32 = wasi64_fs_fd(file);
             mutable records: [u8; 1024];
             mutable meta: Wasi64DirMeta;
@@ -1660,17 +1777,13 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration {
+            reaches |authority|::DirectoryEnumeration
+        {
             let next: |filesystem|::DirEntryResult = blocks? wasi64_fs_readdir_step(fd, records, meta);
             transition next {
                 |filesystem|::DirEntryResult::Error { kind } -> blocks? close_err(file, kind),
-                |filesystem|::DirEntryResult::End -> blocks? close_ok(file, count),
-                |filesystem|::DirEntryResult::Ok { entry } -> {
-                    transition count < 18446744073709551615u64 {
-                        true -> blocks? count_loop(file, fd, records, meta, count + 1u64),
-                        false -> blocks? close_ok(file, count)
-                    }
-                }
+                |filesystem|::DirEntryResult::Ok { .. } if count < 18446744073709551615u64 -> blocks? count_loop(file, fd, records, meta, count + 1u64),
+                _ -> blocks? close_ok(file, count)
             }
         }
 
@@ -1679,7 +1792,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             kind: |filesystem|::ErrorKind
         ) -> |filesystem|::IoResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::IoResult::Error { kind: kind }
         }
@@ -1689,7 +1803,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             total_count: u64
         ) -> |filesystem|::IoResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::IoResult::Ok { count: total_count }
         }
@@ -1701,7 +1816,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::DirEntryResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         let outcome: |filesystem|::OpenResult = blocks? wasi64_open_path(path, 2u32, 0u32);
         transition outcome {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::DirEntryResult::Error { kind: kind }),
@@ -1714,7 +1830,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::DirEntryResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        {
             let fd: i32 = wasi64_fs_fd(file);
             mutable records: [u8; 1024];
             mutable meta: Wasi64DirMeta;
@@ -1731,21 +1848,15 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::DirEntryResult
             blocks?
             terminates?
-            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+            reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+        {
             let next: |filesystem|::DirEntryResult = blocks? wasi64_fs_readdir_step(fd, records, meta);
             transition next {
-                |filesystem|::DirEntryResult::Ok { entry } ->
-                    match current == target {
-                        true -> blocks? finish_hit(file, entry),
-                        false -> {
-                            transition current < 18446744073709551615u64 {
-                                true -> blocks? nth_loop(file, fd, records, meta, target, current + 1u64),
-                                false -> blocks? finish_end(file)
-                            }
-                        }
-                    },
+                |filesystem|::DirEntryResult::Ok { entry } if current == target -> blocks? finish_hit(file, entry),
+                |filesystem|::DirEntryResult::Ok { .. } if current < 18446744073709551615u64 ->
+                    blocks? nth_loop(file, fd, records, meta, target, current + 1u64),
                 |filesystem|::DirEntryResult::Error { kind } -> blocks? finish_err(file, kind),
-                |filesystem|::DirEntryResult::End -> blocks? finish_end(file)
+                _ -> blocks? finish_end(file)
             }
         }
 
@@ -1754,7 +1865,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             entry: |filesystem|::DirEntry
         ) -> |filesystem|::DirEntryResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::DirEntryResult::Ok { entry: entry }
         }
@@ -1764,7 +1876,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             kind: |filesystem|::ErrorKind
         ) -> |filesystem|::DirEntryResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::DirEntryResult::Error { kind: kind }
         }
@@ -1773,7 +1886,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             file: |filesystem|::File
         ) -> |filesystem|::DirEntryResult
             blocks?
-            reaches none {
+            reaches none
+        {
             let _c: |filesystem|::UnitResult = blocks? wasi64_fs_close(file);
             |filesystem|::DirEntryResult::End
         }
@@ -1784,7 +1898,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
     ) -> |filesystem|::UnitResult
         blocks?
         terminates?
-        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         blocks? wasi64_fs_remove_dir(path)
     }
 
@@ -1795,7 +1910,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         offset: i64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 || offset < 0i64 {
             true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
@@ -1809,7 +1925,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             offset: i64
         ) -> |filesystem|::IoResult
             blocks?
-            reaches |authority|::FilesystemContentRead {
+            reaches |authority|::FilesystemContentRead
+        {
             let capacity: u64 = match count < buffer.length {
                 true -> count,
                 false -> buffer.length
@@ -1832,30 +1949,32 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             requires want > 0u64, want <= 4096u64
             blocks?
-            reaches |authority|::FilesystemContentRead {
+            reaches |authority|::FilesystemContentRead
+        {
             mutable temporary: [u8; 4096];
             mutable nread: [u32; 1] = [0u32];
             let tmp_raw: u64 = address_of(@temporary) as u64;
             let nr_raw: u64 = address_of(@mutable nread) as u64;
-            transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
+            let outcome: |filesystem|::IoResult = match tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nr_raw != 0u64 && nr_raw <= 4294967295u64 {
                 false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     mutable iov: Wasi64FsIoVec;
                     iov.buf = tmp_raw as u32;
                     iov.buf_len = want as u32;
                     let iov_raw: u64 = address_of(@iov) as u64;
-                    transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                    match iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                         true -> {
                             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_pread(fd, iov_raw as u32, 1u32, offset, nr_raw as u32);
-                            transition rc != 0i32 {
+                            match rc != 0i32 {
                                 true -> (|filesystem|::IoResult::Error { kind: wasi64_errno_kind(rc) }),
                                 false -> finish_pread(buffer, @temporary, nread[0u64] as u64, want)
                             }
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine finish_pread(
@@ -1879,7 +1998,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         offset: i64
     ) -> |filesystem|::IoResult
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition fd < 0i32 || offset < 0i64 {
             true -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
@@ -1892,7 +2012,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             offset: i64
         ) -> |filesystem|::IoResult
             blocks?
-            reaches |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentWrite
+        {
             let take: u64 = match bytes.length > 4096u64 {
                 true -> 4096u64,
                 false -> bytes.length
@@ -1911,31 +2032,33 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         ) -> |filesystem|::IoResult
             requires take > 0u64, take <= 4096u64
             blocks?
-            reaches |authority|::FilesystemContentWrite {
+            reaches |authority|::FilesystemContentWrite
+        {
             mutable temporary: [u8; 4096];
             wasi64_copy_slice_4k(@mutable temporary, bytes, 0u64, take);
             mutable nwritten: [u32; 1] = [0u32];
             let tmp_raw: u64 = address_of(@temporary) as u64;
             let nw_raw: u64 = address_of(@mutable nwritten) as u64;
-            transition tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
+            let outcome: |filesystem|::IoResult = match tmp_raw != 0u64 && tmp_raw <= 4294967295u64 && nw_raw != 0u64 && nw_raw <= 4294967295u64 {
                 false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                 true -> {
                     mutable iov: Wasi64FsIoVec;
                     iov.buf = tmp_raw as u32;
                     iov.buf_len = take as u32;
                     let iov_raw: u64 = address_of(@iov) as u64;
-                    transition iov_raw != 0u64 && iov_raw <= 4294967295u64 {
+                    match iov_raw != 0u64 && iov_raw <= 4294967295u64 {
                         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other }),
                         true -> {
                             let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_pwrite(fd, iov_raw as u32, 1u32, offset, nw_raw as u32);
-                            transition rc != 0i32 {
+                            match rc != 0i32 {
                                 true -> (|filesystem|::IoResult::Error { kind: wasi64_errno_kind(rc) }),
                                 false -> (|filesystem|::IoResult::Ok { count: nwritten[0u64] as u64 })
                             }
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1944,17 +2067,18 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         link: @[u8] in |paths|::Path
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemNamespaceMutation {
+        reaches |authority|::FilesystemNamespaceMutation
+    {
         mutable obuf: [u8; 4096];
         let ocopy: Wasi64PathCopy = wasi64_copy_path(@mutable obuf, original);
         mutable lbuf: [u8; 4096];
         let lcopy: Wasi64PathCopy = wasi64_copy_path(@mutable lbuf, link);
-        transition ocopy.ok && lcopy.ok {
+        let outcome: |filesystem|::UnitResult = match ocopy.ok && lcopy.ok {
             false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
             true -> {
                 let obuf_raw: u64 = address_of(@obuf) as u64;
                 let lbuf_raw: u64 = address_of(@lbuf) as u64;
-                transition obuf_raw != 0u64 && obuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
+                match obuf_raw != 0u64 && obuf_raw <= 4294967295u64 && lbuf_raw != 0u64 && lbuf_raw <= 4294967295u64 {
                     false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Other }),
                     true -> {
                         let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::path_link(
@@ -1966,14 +2090,15 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
                             lbuf_raw as u32,
                             lcopy.len
                         );
-                        transition rc == 0i32 {
+                        match rc == 0i32 {
                             true -> (|filesystem|::UnitResult::Ok),
                             false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine set_times(
@@ -1982,7 +2107,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         modified: i64
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataMutation {
+        reaches |authority|::FilesystemMetadataMutation
+    {
         let fd: i32 = wasi64_fs_fd(file);
         transition {
             fd < 0i32 -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput }),
@@ -1996,8 +2122,9 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             modified_s: u64
         ) -> |filesystem|::UnitResult
             blocks?
-            reaches |authority|::FilesystemMetadataMutation {
-            transition accessed_s <= 18446744073u64 && modified_s <= 18446744073u64 {
+            reaches |authority|::FilesystemMetadataMutation
+        {
+            let outcome: |filesystem|::UnitResult = match accessed_s <= 18446744073u64 && modified_s <= 18446744073u64 {
                 true -> {
                     let rc: i32 = blocks? |wasm64_wasi_fs_io|::Wasm64WasiFsIo::fd_filestat_set_times(
                         fd,
@@ -2005,13 +2132,14 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
                         modified_s * 1000000000u64,
                         5u32
                     );
-                    transition rc == 0i32 {
+                    match rc == 0i32 {
                         true -> (|filesystem|::UnitResult::Ok),
                         false -> (|filesystem|::UnitResult::Error { kind: wasi64_errno_kind(rc) })
                     }
                 },
                 false -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported })
-            }
+            };
+            outcome
         }
     }
 
@@ -2020,7 +2148,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         buffer: @mutable [u8]
     ) -> |filesystem|::UnitResult
         blocks?
-        reaches |authority|::FilesystemMetadataQuery {
+        reaches |authority|::FilesystemMetadataQuery
+    {
         let mres: |filesystem|::MetadataResult = blocks? wasi64_fs_metadata_path(path);
         transition mres {
             |filesystem|::MetadataResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
@@ -2044,12 +2173,16 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
             index: u64
         ) -> |filesystem|::UnitResult
             requires index <= path.length, path.length <= buffer.length
-            terminates by path.length - index {
-            transition index < path.length {
+            terminates by path.length - index
+        {
+            match index < path.length {
                 true -> {
                     buffer[index] = path[index];
-                    do_copy(path, buffer, index + 1u64)
                 },
+                false -> {}
+            };
+            transition index < path.length {
+                true -> do_copy(path, buffer, index + 1u64),
                 false -> (|filesystem|::UnitResult::Ok)
             }
         }
@@ -2059,7 +2192,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
@@ -2068,7 +2202,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }
@@ -2077,7 +2212,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::TryLockResult::Unsupported
     }
@@ -2086,7 +2222,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::TryLockResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::TryLockResult::Unsupported
     }
@@ -2095,7 +2232,8 @@ public Wasm64WasiFilesystem satisfies |filesystem|::Filesystem {
         file: |filesystem|::File
     ) -> |filesystem|::UnitResult
         reaches none
-        blocks? {
+        blocks?
+    {
         let _f: |filesystem|::File = file;
         |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::Unsupported }
     }

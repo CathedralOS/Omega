@@ -1,7 +1,7 @@
 
 machine bad(input: @[u8], init: u64) -> u8 {
     mutable offset: u64 = init;
-    match offset <= input.length && 65u64 <= input.length - offset {
+    let outcome: u8 = match offset <= input.length && 65u64 <= input.length - offset {
         false -> 0u8,
         true -> {
             offset = input.length;
@@ -10,7 +10,8 @@ machine bad(input: @[u8], init: u64) -> u8 {
                 false -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

@@ -3,6 +3,6 @@ data Counter {value:u32;}
         machine safe(n:u32, stamp:u8)->u8 requires n<=32 {stamp}
         machine compare(n:u32, c:@mutable Counter)->u8 {
             let allowed:bool8=n<=32;
-            match allowed {true->safe(n,tick(c)),_->0}
+            let outcome: u8 = match allowed {true->safe(n,tick(c)),_->0}; outcome
         }
         machine main()->u8 {mutable c:Counter; compare(3,@mutable c)}

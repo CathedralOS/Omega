@@ -32,16 +32,17 @@ machine next_table(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    transition cursor == 0 || cursor >= output.length {
+    let outcome: u64 = match cursor == 0 || cursor >= output.length {
         true -> 0u64,
         false -> {
             let length: u64 = |packed|::write(input, @mutable output[cursor..], dictionary, model, stream);
-            transition length == 0 || length > output.length - cursor {
+            match length == 0 || length > output.length - cursor {
                 true -> 0u64,
                 false -> cursor + length
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -56,7 +57,7 @@ public machine write(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> u64 {
-    transition output.length < HEADER {
+    let outcome: u64 = match output.length < HEADER {
         true -> 0u64,
         false -> {
             output[0] = 80;
@@ -78,7 +79,8 @@ public machine write(
             let control: u64 = next_table(blocks, output, bodies, dictionary, model, stream);
             next_table(operations, output, control, dictionary, model, stream)
         }
-    }
+    };
+    outcome
 }
 
 data Cursor [copy] {
@@ -96,11 +98,11 @@ machine take(
 ) -> Cursor {
     let start: u64 = cursor.position;
     let offset: u64 = cursor.expanded;
-    transition start == 0 || start >= bytes.length || offset > arena.length {
+    let outcome: Cursor = match start == 0 || start >= bytes.length || offset > arena.length {
         true -> Cursor { .. },
         false -> {
             let table: |packed|::Read = |packed|::read(@bytes[start..], @mutable arena[offset..], dictionary, model, stream);
-            transition !table.ok || table.next > bytes.length - start || table.length > arena.length - offset {
+            match !table.ok || table.next > bytes.length - start || table.length > arena.length - offset {
                 true -> Cursor { .. },
                 false -> Cursor {
                         position: start + table.next,
@@ -108,7 +110,8 @@ machine take(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read(
@@ -118,7 +121,7 @@ public machine read(
     model: @mutable [u32],
     stream: @mutable [u8]
 ) -> Columns {
-    transition header(bytes) {
+    let outcome: Columns = match header(bytes) {
         false -> Columns { .. },
         true -> {
             let names: Cursor = take(bytes, arena, Cursor { position: HEADER, expanded: 0 }, dictionary, model, stream);
@@ -127,7 +130,7 @@ public machine read(
             let bodies: Cursor = take(bytes, arena, proved, dictionary, model, stream);
             let control: Cursor = take(bytes, arena, bodies, dictionary, model, stream);
             let rows: Cursor = take(bytes, arena, control, dictionary, model, stream);
-            transition rows.position != bytes.length {
+            match rows.position != bytes.length {
                 true -> Columns { .. },
                 false ->
                     Columns {
@@ -141,5 +144,6 @@ public machine read(
                     }
             }
         }
-    }
+    };
+    outcome
 }

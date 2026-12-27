@@ -43,7 +43,7 @@ public machine par_chunk_bounds(
     chunk_size: u64,
     chunk_idx: u64
 ) -> ChunkBounds {
-    match chunk_size == 0u64 || slice_len == 0u64 {
+    let outcome: ChunkBounds = match chunk_size == 0u64 || slice_len == 0u64 {
         true -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 },
         false -> {
             let count: u64 = par_chunk_count(slice_len, chunk_size);
@@ -65,7 +65,8 @@ public machine par_chunk_bounds(
                 false -> ChunkBounds { valid: false, lo: 0u64, hi: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine with_min_len_plan(
@@ -112,7 +113,7 @@ public machine earliest_record(
             table.value = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine try_collect_init(
@@ -137,7 +138,7 @@ public machine try_collect_record_error(
             table.first_err_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 public data ParRangePlan [copy] {
@@ -215,7 +216,7 @@ public machine par_range_plan(
     range_start: u64,
     range_end: u64
 ) -> ParRangePlan {
-    match range_end > range_start {
+    transition range_end > range_start {
         true -> ParRangePlan {
                 range_start: range_start,
                 range_end: range_end,
@@ -229,7 +230,7 @@ public machine par_range_item_at(
     plan: @ParRangePlan,
     item_index: u64
 ) -> RangeItemResult {
-    match plan.range_start <= plan.range_end && item_index < plan.range_end - plan.range_start {
+    transition plan.range_start <= plan.range_end && item_index < plan.range_end - plan.range_start {
         true -> RangeItemResult { valid: true, value: plan.range_start + item_index },
         false -> RangeItemResult { valid: false, value: 0u64 }
     }
@@ -304,7 +305,7 @@ public machine try_for_each_record_error(
             tracker.earliest_error_code = error_code;
         },
         false -> {}
-    }
+    };
 }
 
 machine flatten_optional_slots_loop(
@@ -317,30 +318,23 @@ machine flatten_optional_slots_loop(
     requires slot_index <= slots.length
     requires write_index <= output_values.length
     requires total_populated <= slot_index
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
+    match slot_index < slots.length && slots[slot_index].is_some && write_index < output_values.length {
+        true -> {
+            output_values[write_index] = slots[slot_index].value;
+        },
+        false -> {}
+    };
     transition {
         slot_index >= slots.length -> FlattenOutcome {
                 written_count: write_index,
                 total_count: total_populated,
                 complete: write_index == total_populated
             },
-        _ -> {
-            let slot: OptionalSlotU64 = slots[slot_index];
-            let next_slot_index: u64 = slot_index + 1u64;
-            match slot.is_some {
-                true -> {
-                    let next_total: u64 = total_populated + 1u64;
-                    match write_index < output_values.length {
-                        true -> {
-                            output_values[write_index] = slot.value;
-                            flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index + 1u64, next_total)
-                        },
-                        false -> flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index, next_total)
-                    }
-                },
-                false -> flatten_optional_slots_loop(slots, next_slot_index, output_values, write_index, total_populated)
-            }
-        }
+        !slots[slot_index].is_some -> flatten_optional_slots_loop(slots, slot_index + 1u64, output_values, write_index, total_populated),
+        write_index < output_values.length -> flatten_optional_slots_loop(slots, slot_index + 1u64, output_values, write_index + 1u64, total_populated + 1u64),
+        _ -> flatten_optional_slots_loop(slots, slot_index + 1u64, output_values, write_index, total_populated + 1u64)
     }
 }
 
@@ -358,13 +352,25 @@ machine copy_u64_slice_loop(
 )
     requires item_index <= source_values.length
     requires source_values.length <= output_values.length
-    terminates by source_values.length - item_index {
+    terminates by source_values.length - item_index
+{
     transition {
         item_index >= source_values.length -> {},
-        _ -> {
-            output_values[item_index] = source_values[item_index];
-            copy_u64_slice_loop(source_values, output_values, item_index + 1u64)
-        }
+        _ -> copy_u64_slice_loop_advance(source_values, output_values, item_index)
+    }
+
+    machine copy_u64_slice_loop_advance(
+        source_values: @[u64],
+        output_values: @mutable [u64],
+        item_index: u64
+    )
+        requires item_index <= source_values.length
+        requires source_values.length <= output_values.length
+        terminates by source_values.length - item_index
+        requires item_index < source_values.length
+    {
+        output_values[item_index] = source_values[item_index];
+        copy_u64_slice_loop(source_values, output_values, item_index + 1u64)
     }
 }
 
@@ -379,7 +385,8 @@ machine flatten_segmented_slots_loop(
 ) -> FlattenOutcome
     requires segment_index <= segments.length
     requires write_index <= output_values.length
-    terminates by segments.length - segment_index {
+    terminates by segments.length - segment_index
+{
     transition {
         segment_index >= segments.length ->
             FlattenOutcome {
@@ -387,39 +394,75 @@ machine flatten_segmented_slots_loop(
                 total_count: total_count,
                 complete: all_valid && write_index == total_count
             },
-        _ -> {
-            let segment: SegmentSpan = segments[segment_index];
-            let next_segment_index: u64 = segment_index + 1u64;
-            match segment.start_offset <= source_values.length && segment.item_count <= source_values.length - segment.start_offset && total_count <= 18446744073709551615u64 - segment.item_count {
+        _ -> flatten_segmented_slots_loop_advance(segments, segment_index, source_values, output_values, write_index, total_count, all_valid)
+    }
+
+    machine flatten_segmented_slots_loop_advance(
+        segments: @[SegmentSpan],
+        segment_index: u64,
+        source_values: @[u64],
+        output_values: @mutable [u64],
+        write_index: u64,
+        total_count: u64,
+        all_valid: bool8
+    ) -> FlattenOutcome
+        requires segment_index <= segments.length
+        requires write_index <= output_values.length
+        terminates by segments.length - segment_index
+        requires segment_index < segments.length
+    {
+        let segment: SegmentSpan = segments[segment_index];
+        transition segment.start_offset <= source_values.length && segment.item_count <= source_values.length - segment.start_offset && total_count <= 18446744073709551615u64 - segment.item_count {
+            true -> copy_segment(segments, segment_index, source_values, output_values, write_index, total_count, all_valid, segment),
+            false -> FlattenOutcome {
+                    written_count: write_index,
+                    total_count: total_count,
+                    complete: false
+                }
+        }
+
+        machine copy_segment(
+            segments: @[SegmentSpan],
+            segment_index: u64,
+            source_values: @[u64],
+            output_values: @mutable [u64],
+            write_index: u64,
+            total_count: u64,
+            all_valid: bool8,
+            segment: SegmentSpan
+        ) -> FlattenOutcome
+            requires segment_index <= segments.length
+            requires write_index <= output_values.length
+            terminates by segments.length - segment_index
+            requires segment_index < segments.length
+            requires segment.start_offset <= source_values.length
+                && segment.item_count <= source_values.length - segment.start_offset
+                && total_count <= 18446744073709551615u64 - segment.item_count
+        {
+            let segment_slice: @[u64] = @source_values[segment.start_offset..segment.start_offset + segment.item_count];
+            let output_capacity: u64 = output_values.length;
+            let remaining_output: u64 = output_capacity - write_index;
+            let next_total: u64 = total_count + segment.item_count;
+            match segment_slice.length <= remaining_output {
                 true -> {
-                    let segment_slice: @[u64] = @source_values[segment.start_offset..segment.start_offset + segment.item_count];
-                    let output_capacity: u64 = output_values.length;
-                    let remaining_output: u64 = output_capacity - write_index;
-                    let next_total: u64 = total_count + segment.item_count;
-                    match segment_slice.length <= remaining_output {
-                        true -> {
-                            copy_u64_slice_loop(segment_slice, @mutable output_values[write_index..write_index + segment_slice.length], 0u64);
-                            flatten_segmented_slots_loop(
-                                segments,
-                                next_segment_index,
-                                source_values,
-                                output_values,
-                                write_index + segment_slice.length,
-                                next_total,
-                                all_valid
-                            )
-                        },
-                        false -> {
-                            copy_u64_slice_loop(@segment_slice[0u64..remaining_output], @mutable output_values[write_index..output_capacity], 0u64);
-                            flatten_segmented_slots_loop(segments, next_segment_index, source_values, output_values, output_capacity, next_total, false)
-                        }
-                    }
+                    copy_u64_slice_loop(segment_slice, @mutable output_values[write_index..write_index + segment_slice.length], 0u64);
                 },
-                false -> FlattenOutcome {
-                        written_count: write_index,
-                        total_count: total_count,
-                        complete: false
-                    }
+                false -> {
+                    copy_u64_slice_loop(@segment_slice[0u64..remaining_output], @mutable output_values[write_index..output_capacity], 0u64);
+                }
+            };
+            transition segment_slice.length <= remaining_output {
+                true ->
+                    flatten_segmented_slots_loop(
+                        segments,
+                        segment_index + 1u64,
+                        source_values,
+                        output_values,
+                        write_index + segment_slice.length,
+                        next_total,
+                        all_valid
+                    ),
+                false -> flatten_segmented_slots_loop(segments, segment_index + 1u64, source_values, output_values, output_capacity, next_total, false)
             }
         }
     }
@@ -440,7 +483,8 @@ machine collect_result_slots_loop(
 ) -> ResultCollectOutcome
     requires slot_index <= slots.length
     requires slots.length <= output_values.length
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
     transition {
         slot_index >= slots.length -> ResultCollectOutcome {
                 is_ok: true,
@@ -448,20 +492,44 @@ machine collect_result_slots_loop(
                 first_error_index: NO_MATCH_INDEX,
                 first_error_code: 0u32
             },
-        _ -> {
-            let slot: ResultSlotU64 = slots[slot_index];
-            match slot.is_ok {
-                true -> {
-                    output_values[slot_index] = slot.ok_value;
-                    collect_result_slots_loop(slots, slot_index + 1u64, output_values)
-                },
-                false -> ResultCollectOutcome {
-                        is_ok: false,
-                        written_count: slot_index,
-                        first_error_index: slot_index,
-                        first_error_code: slot.error_code
-                    }
-            }
+        _ -> collect_result_slots_loop_advance(slots, slot_index, output_values)
+    }
+
+    machine collect_result_slots_loop_advance(
+        slots: @[ResultSlotU64],
+        slot_index: u64,
+        output_values: @mutable [u64]
+    ) -> ResultCollectOutcome
+        requires slot_index <= slots.length
+        requires slots.length <= output_values.length
+        terminates by slots.length - slot_index
+        requires slot_index < slots.length
+    {
+        let slot: ResultSlotU64 = slots[slot_index];
+        transition slot.is_ok {
+            true -> collect_result_slots_loop_step_2(slots, slot_index, output_values, slot),
+            false -> ResultCollectOutcome {
+                    is_ok: false,
+                    written_count: slot_index,
+                    first_error_index: slot_index,
+                    first_error_code: slot.error_code
+                }
+        }
+
+        machine collect_result_slots_loop_step_2(
+            slots: @[ResultSlotU64],
+            slot_index: u64,
+            output_values: @mutable [u64],
+            slot: ResultSlotU64
+        ) -> ResultCollectOutcome
+            requires slot_index <= slots.length
+            requires slots.length <= output_values.length
+            terminates by slots.length - slot_index
+            requires slot_index < slots.length
+            requires slot.is_ok
+        {
+            output_values[slot_index] = slot.ok_value;
+            collect_result_slots_loop(slots, slot_index + 1u64, output_values)
         }
     }
 }
@@ -470,7 +538,7 @@ public machine collect_result_slots_u64(
     slots: @[ResultSlotU64],
     output_values: @mutable [u64]
 ) -> ResultCollectOutcome {
-    match slots.length <= output_values.length {
+    transition slots.length <= output_values.length {
         true -> collect_result_slots_loop(slots, 0u64, output_values),
         false -> ResultCollectOutcome {
                 is_ok: false,
@@ -488,26 +556,51 @@ machine collect_option_slots_loop(
 ) -> OptionCollectOutcome
     requires slot_index <= slots.length
     requires slots.length <= output_values.length
-    terminates by slots.length - slot_index {
+    terminates by slots.length - slot_index
+{
     transition {
         slot_index >= slots.length -> OptionCollectOutcome {
                 is_some: true,
                 written_count: slot_index,
                 first_none_index: NO_MATCH_INDEX
             },
-        _ -> {
-            let slot: OptionalSlotU64 = slots[slot_index];
-            match slot.is_some {
-                true -> {
-                    output_values[slot_index] = slot.value;
-                    collect_option_slots_loop(slots, slot_index + 1u64, output_values)
-                },
-                false -> OptionCollectOutcome {
-                        is_some: false,
-                        written_count: slot_index,
-                        first_none_index: slot_index
-                    }
-            }
+        _ -> collect_option_slots_loop_advance(slots, slot_index, output_values)
+    }
+
+    machine collect_option_slots_loop_advance(
+        slots: @[OptionalSlotU64],
+        slot_index: u64,
+        output_values: @mutable [u64]
+    ) -> OptionCollectOutcome
+        requires slot_index <= slots.length
+        requires slots.length <= output_values.length
+        terminates by slots.length - slot_index
+        requires slot_index < slots.length
+    {
+        let slot: OptionalSlotU64 = slots[slot_index];
+        transition slot.is_some {
+            true -> collect_option_slots_loop_step_2(slots, slot_index, output_values, slot),
+            false -> OptionCollectOutcome {
+                    is_some: false,
+                    written_count: slot_index,
+                    first_none_index: slot_index
+                }
+        }
+
+        machine collect_option_slots_loop_step_2(
+            slots: @[OptionalSlotU64],
+            slot_index: u64,
+            output_values: @mutable [u64],
+            slot: OptionalSlotU64
+        ) -> OptionCollectOutcome
+            requires slot_index <= slots.length
+            requires slots.length <= output_values.length
+            terminates by slots.length - slot_index
+            requires slot_index < slots.length
+            requires slot.is_some
+        {
+            output_values[slot_index] = slot.value;
+            collect_option_slots_loop(slots, slot_index + 1u64, output_values)
         }
     }
 }
@@ -516,7 +609,7 @@ public machine collect_option_slots_u64(
     slots: @[OptionalSlotU64],
     output_values: @mutable [u64]
 ) -> OptionCollectOutcome {
-    match slots.length <= output_values.length {
+    transition slots.length <= output_values.length {
         true -> collect_option_slots_loop(slots, 0u64, output_values),
         false -> OptionCollectOutcome {
                 is_some: false,
@@ -535,7 +628,8 @@ machine min_by_key_loop(
     best_key: u64
 ) -> MinByKeyResult
     requires item_index <= items.length
-    terminates by items.length - item_index {
+    terminates by items.length - item_index
+{
     transition {
         item_index >= items.length -> MinByKeyResult {
                 found: best_found,
@@ -543,13 +637,26 @@ machine min_by_key_loop(
                 winning_value: best_value,
                 winning_key: best_key
             },
-        _ -> {
-            let candidate: KeyedItemU64 = items[item_index];
-            let takes_lead: bool8 = !best_found || candidate.key < best_key;
-            match takes_lead {
-                true -> min_by_key_loop(items, item_index + 1u64, true, item_index, candidate.value, candidate.key),
-                false -> min_by_key_loop(items, item_index + 1u64, best_found, best_index, best_value, best_key)
-            }
+        _ -> min_by_key_loop_advance(items, item_index, best_found, best_index, best_value, best_key)
+    }
+
+    machine min_by_key_loop_advance(
+        items: @[KeyedItemU64],
+        item_index: u64,
+        best_found: bool8,
+        best_index: u64,
+        best_value: u64,
+        best_key: u64
+    ) -> MinByKeyResult
+        requires item_index <= items.length
+        terminates by items.length - item_index
+        requires item_index < items.length
+    {
+        let candidate: KeyedItemU64 = items[item_index];
+        let takes_lead: bool8 = !best_found || candidate.key < best_key;
+        transition takes_lead {
+            true -> min_by_key_loop(items, item_index + 1u64, true, item_index, candidate.value, candidate.key),
+            false -> min_by_key_loop(items, item_index + 1u64, best_found, best_index, best_value, best_key)
         }
     }
 }

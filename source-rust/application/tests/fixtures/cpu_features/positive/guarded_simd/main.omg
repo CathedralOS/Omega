@@ -22,10 +22,11 @@ machine dispatch(
     left: @[i32; 8],
     right: @[i32; 8]
 ) -> [i32; 8] {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    let outcome: [i32; 8] = match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> add(left, right),
         false -> fallback()
-    }
+    };
+    outcome
 
     machine fallback(
     ) -> [i32; 8] {
@@ -49,10 +50,10 @@ machine dispatch_result()
 {
     let values: [i32; 8] = [1i32, 2i32, 3i32, 4i32, 5i32, 6i32, 7i32, 8i32];
     let result: [i32; 8] = dispatch(@values, @values);
-    transition |x86|::cpu_supports(|x86|::Feature::Avx2) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx2) {
         true -> verify(result[7], 16i32),
         false -> verify(result[7], 0i32)
-    }
+    };
 
     machine verify(
         actual: i32,

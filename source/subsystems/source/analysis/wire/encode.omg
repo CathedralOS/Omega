@@ -29,15 +29,16 @@ machine write_byte_tx(
     value: u8,
     write_output: bool8
 ) -> |wire|::WriteOutcome {
-    transition write_output {
+    let outcome: |wire|::WriteOutcome = match write_output {
         true -> |wire|::write_byte(output, cursor, value),
         false -> {
-            transition cursor < output.length {
+            match cursor < output.length {
                 true -> |wire|::WriteOutcome { ok: true, next_cursor: cursor + 1u64 },
                 false -> |wire|::WriteOutcome { ok: false, next_cursor: cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u32_tx(
@@ -46,15 +47,16 @@ machine write_u32_tx(
     value: u32,
     write_output: bool8
 ) -> |wire|::WriteOutcome {
-    transition write_output {
+    let outcome: |wire|::WriteOutcome = match write_output {
         true -> |wire|::write_u32_le(output, cursor, value),
         false -> {
-            transition cursor <= output.length && 4u64 <= output.length - cursor {
+            match cursor <= output.length && 4u64 <= output.length - cursor {
                 true -> |wire|::WriteOutcome { ok: true, next_cursor: cursor + 4u64 },
                 false -> |wire|::WriteOutcome { ok: false, next_cursor: cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_u32_tx(
@@ -75,15 +77,16 @@ machine write_u64_tx(
     value: u64,
     write_output: bool8
 ) -> |wire|::WriteOutcome {
-    transition write_output {
+    let outcome: |wire|::WriteOutcome = match write_output {
         true -> |wire|::write_u64_le(output, cursor, value),
         false -> {
-            transition cursor <= output.length && 8u64 <= output.length - cursor {
+            match cursor <= output.length && 8u64 <= output.length - cursor {
                 true -> |wire|::WriteOutcome { ok: true, next_cursor: cursor + 8u64 },
                 false -> |wire|::WriteOutcome { ok: false, next_cursor: cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_option_u64_tx(
@@ -93,19 +96,20 @@ machine write_option_u64_tx(
     value: u64,
     write_output: bool8
 ) -> |wire|::WriteOutcome {
-    transition write_output {
+    let outcome: |wire|::WriteOutcome = match write_output {
         true -> |wire|::write_option_u64_le(output, cursor, present, value),
         false -> {
             let needed: u64 = match present {
                 true -> 9u64,
                 false -> 1u64
             };
-            transition cursor <= output.length && needed <= output.length - cursor {
+            match cursor <= output.length && needed <= output.length - cursor {
                 true -> |wire|::WriteOutcome { ok: true, next_cursor: cursor + needed },
                 false -> |wire|::WriteOutcome { ok: false, next_cursor: cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_header_tx(
@@ -113,15 +117,16 @@ machine write_header_tx(
     cursor: u64,
     write_output: bool8
 ) -> |wire|::WriteOutcome {
-    transition write_output {
+    let outcome: |wire|::WriteOutcome = match write_output {
         true -> |wire|::write_header_magic_and_version(output, cursor),
         false -> {
-            transition cursor <= output.length && 12u64 <= output.length - cursor {
+            match cursor <= output.length && 12u64 <= output.length - cursor {
                 true -> |wire|::WriteOutcome { ok: true, next_cursor: cursor + 12u64 },
                 false -> |wire|::WriteOutcome { ok: false, next_cursor: cursor }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_string_entry(
@@ -133,10 +138,11 @@ machine push_string_entry(
 ) -> CollectTablesOutcome
     requires string_count <= strings.length
     ensures result.string_count <= strings.length
-    ensures result.identity_count == 0u64 {
+    ensures result.identity_count == 0u64
+{
     let src_start: u64 = slice.offset as u64;
     let text_len: u64 = slice.length as u64;
-    transition src_start > text_pool.length || text_len > text_pool.length - src_start {
+    let outcome: CollectTablesOutcome = match src_start > text_pool.length || text_len > text_pool.length - src_start {
         true ->
             CollectTablesOutcome {
                 status: |wire|::WIRE_ERR_INVALID_TABLE,
@@ -145,7 +151,7 @@ machine push_string_entry(
                 remaining_text: remaining_text
             },
         false -> {
-            transition !|wire|::utf8_is_valid(text_pool, src_start, src_start + text_len) {
+            match !|wire|::utf8_is_valid(text_pool, src_start, src_start + text_len) {
                 true ->
                     CollectTablesOutcome {
                         status: |wire|::WIRE_ERR_INVALID_TABLE,
@@ -154,7 +160,7 @@ machine push_string_entry(
                         remaining_text: remaining_text
                     },
                 false -> {
-                    transition text_len > remaining_text {
+                    match text_len > remaining_text {
                         true ->
                             CollectTablesOutcome {
                                 status: |wire|::WIRE_ERR_LENGTH_OVERFLOW,
@@ -163,7 +169,7 @@ machine push_string_entry(
                                 remaining_text: remaining_text
                             },
                         false -> {
-                            transition string_count >= strings.length {
+                            match string_count >= strings.length {
                                 true ->
                                     CollectTablesOutcome {
                                         status: |wire|::WIRE_ERR_CAPACITY,
@@ -186,7 +192,8 @@ machine push_string_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_identity_entry(
@@ -198,8 +205,9 @@ machine push_identity_entry(
 ) -> CollectTablesOutcome
     requires identity_count <= identities.length
     ensures result.string_count == 0u64
-    ensures result.identity_count <= identities.length {
-    transition identity_count >= identities.length {
+    ensures result.identity_count <= identities.length
+{
+    let outcome: CollectTablesOutcome = match identity_count >= identities.length {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_ERR_CAPACITY,
                 string_count: 0u64,
@@ -220,7 +228,8 @@ machine push_identity_entry(
                 remaining_text: 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_padding_field_strings(
@@ -237,8 +246,9 @@ machine collect_padding_field_strings(
     requires string_count <= strings.length
     ensures result.string_count <= strings.length
     ensures result.identity_count == 0u64
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: CollectTablesOutcome = match cursor == end_index {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
                 string_count: string_count,
@@ -247,12 +257,13 @@ machine collect_padding_field_strings(
             },
         false -> {
             let pushed: CollectTablesOutcome = push_string_entry(text_pool, strings, string_count, remaining_text, padding_fields[cursor].name);
-            transition pushed.status != |wire|::WIRE_OK {
+            match pushed.status != |wire|::WIRE_OK {
                 true -> pushed,
                 false -> collect_padding_field_strings(text_pool, padding_fields, cursor + 1u64, end_index, strings, pushed.string_count, pushed.remaining_text)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_sparse_field_strings(
@@ -269,8 +280,9 @@ machine collect_sparse_field_strings(
     requires string_count <= strings.length
     ensures result.string_count <= strings.length
     ensures result.identity_count == 0u64
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: CollectTablesOutcome = match cursor == end_index {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
                 string_count: string_count,
@@ -279,12 +291,13 @@ machine collect_sparse_field_strings(
             },
         false -> {
             let pushed: CollectTablesOutcome = push_string_entry(text_pool, strings, string_count, remaining_text, sparse_fields[cursor]);
-            transition pushed.status != |wire|::WIRE_OK {
+            match pushed.status != |wire|::WIRE_OK {
                 true -> pushed,
                 false -> collect_sparse_field_strings(text_pool, sparse_fields, cursor + 1u64, end_index, strings, pushed.string_count, pushed.remaining_text)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_single_finding_evidence_tables(
@@ -301,12 +314,13 @@ machine collect_single_finding_evidence_tables(
     requires string_count <= strings.length
     requires identity_count <= identities.length
     ensures result.string_count <= strings.length
-    ensures result.identity_count <= identities.length {
-    match {
+    ensures result.identity_count <= identities.length
+{
+    let outcome: CollectTablesOutcome = match {
         finding.rule == |model|::RULE_PADDING -> {
             let field_start: u64 = finding.padding.fields_start as u64;
             let field_count: u64 = finding.padding.fields_count as u64;
-            transition field_start <= padding_fields.length && field_count <= padding_fields.length - field_start {
+            match field_start <= padding_fields.length && field_count <= padding_fields.length - field_start {
                 false ->
                     CollectTablesOutcome {
                         status: |wire|::WIRE_ERR_INVALID_EVIDENCE,
@@ -335,7 +349,7 @@ machine collect_single_finding_evidence_tables(
         },
         finding.rule == |model|::RULE_SPARSE -> {
             let with_name: CollectTablesOutcome = push_string_entry(text_pool, strings, string_count, remaining_text, finding.sparse.name);
-            transition with_name.status != |wire|::WIRE_OK {
+            match with_name.status != |wire|::WIRE_OK {
                 true ->
                     CollectTablesOutcome {
                         status: with_name.status,
@@ -351,7 +365,7 @@ machine collect_single_finding_evidence_tables(
                         finding.sparse.element,
                         finding.sparse.name
                     );
-                    transition with_identity.status != |wire|::WIRE_OK {
+                    match with_identity.status != |wire|::WIRE_OK {
                         true ->
                             CollectTablesOutcome {
                                 status: with_identity.status,
@@ -362,7 +376,7 @@ machine collect_single_finding_evidence_tables(
                         false -> {
                             let field_start: u64 = finding.sparse.fields_start as u64;
                             let field_count: u64 = finding.sparse.fields_count as u64;
-                            transition field_start <= sparse_fields.length && field_count <= sparse_fields.length - field_start {
+                            match field_start <= sparse_fields.length && field_count <= sparse_fields.length - field_start {
                                 false ->
                                     CollectTablesOutcome {
                                         status: |wire|::WIRE_ERR_INVALID_EVIDENCE,
@@ -411,7 +425,8 @@ machine collect_single_finding_evidence_tables(
                 remaining_text: with_via.remaining_text
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_single_finding_tables(
@@ -430,9 +445,10 @@ machine collect_single_finding_tables(
     requires string_count <= strings.length
     requires identity_count <= identities.length
     ensures result.string_count <= strings.length
-    ensures result.identity_count <= identities.length {
+    ensures result.identity_count <= identities.length
+{
     let valid_status: u8 = |wire|::validate_finding(finding, config, padding_fields, padding_orders);
-    transition valid_status != |wire|::WIRE_OK {
+    let outcome: CollectTablesOutcome = match valid_status != |wire|::WIRE_OK {
         true -> CollectTablesOutcome {
                 status: valid_status,
                 string_count: string_count,
@@ -441,7 +457,7 @@ machine collect_single_finding_tables(
             },
         false -> {
             let with_subject: CollectTablesOutcome = push_string_entry(text_pool, strings, string_count, remaining_text, finding.subject);
-            transition with_subject.status != |wire|::WIRE_OK {
+            match with_subject.status != |wire|::WIRE_OK {
                 true ->
                     CollectTablesOutcome {
                         status: with_subject.status,
@@ -457,7 +473,7 @@ machine collect_single_finding_tables(
                         finding.subject_id,
                         finding.subject
                     );
-                    transition with_identity.status != |wire|::WIRE_OK {
+                    match with_identity.status != |wire|::WIRE_OK {
                         true ->
                             CollectTablesOutcome {
                                 status: with_identity.status,
@@ -470,7 +486,7 @@ machine collect_single_finding_tables(
                                 true -> push_string_entry(text_pool, strings, with_subject.string_count, with_subject.remaining_text, finding.location.path),
                                 _ -> with_subject
                             };
-                            transition with_location.status != |wire|::WIRE_OK {
+                            match with_location.status != |wire|::WIRE_OK {
                                 true ->
                                     CollectTablesOutcome {
                                         status: with_location.status,
@@ -496,7 +512,8 @@ machine collect_single_finding_tables(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_finding_tables_step(
@@ -520,8 +537,9 @@ machine collect_finding_tables_step(
     requires identity_count <= identities.length
     ensures result.string_count <= strings.length
     ensures result.identity_count <= identities.length
-    terminates by finding_count - cursor {
-    transition cursor == finding_count {
+    terminates by finding_count - cursor
+{
+    let outcome: CollectTablesOutcome = match cursor == finding_count {
         true -> CollectTablesOutcome {
                 status: |wire|::WIRE_OK,
                 string_count: string_count,
@@ -542,7 +560,7 @@ machine collect_finding_tables_step(
                 identity_count,
                 remaining_text
             );
-            transition step_outcome.status != |wire|::WIRE_OK {
+            match step_outcome.status != |wire|::WIRE_OK {
                 true -> step_outcome,
                 false ->
                     collect_finding_tables_step(
@@ -562,7 +580,8 @@ machine collect_finding_tables_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine strings_non_decreasing_loop(
@@ -573,16 +592,18 @@ machine strings_non_decreasing_loop(
 ) -> bool8
     requires count <= strings.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && |model|::compare_text_slices(text_pool, strings[index], text_pool, strings[index - 1u64]) == |model|::ORDER_LESS {
+            match index > 0u64 && |model|::compare_text_slices(text_pool, strings[index], text_pool, strings[index - 1u64]) == |model|::ORDER_LESS {
                 true -> false,
                 false -> strings_non_decreasing_loop(text_pool, strings, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_strings_loop(
@@ -593,9 +614,10 @@ machine sift_down_strings_loop(
 )
     requires heap_size <= strings.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -610,7 +632,7 @@ machine sift_down_strings_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && |model|::compare_text_slices(
+            match heap_size - largest_child < heap_size - root_index && |model|::compare_text_slices(
                     text_pool,
                     strings[root_index],
                     text_pool,
@@ -625,7 +647,7 @@ machine sift_down_strings_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_strings_heap_loop(
@@ -636,15 +658,16 @@ machine build_strings_heap_loop(
 )
     requires count <= strings.length
     requires next_start <= count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_strings_loop(text_pool, strings, root_index, count);
             build_strings_heap_loop(text_pool, strings, count, root_index)
         }
-    }
+    };
 }
 
 machine drain_strings_heap_loop(
@@ -653,8 +676,9 @@ machine drain_strings_heap_loop(
     heap_size: u64
 )
     requires heap_size <= strings.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -664,7 +688,7 @@ machine drain_strings_heap_loop(
             sift_down_strings_loop(text_pool, strings, 0u64, last_index);
             drain_strings_heap_loop(text_pool, strings, last_index)
         }
-    }
+    };
 }
 
 machine sort_strings(
@@ -674,15 +698,16 @@ machine sort_strings(
     count: u64
 )
     requires count <= strings.length
-    requires cursor <= count {
+    requires cursor <= count
+{
     let _unused_cursor: u64 = cursor;
-    transition count > 1u64 && !strings_non_decreasing_loop(text_pool, @strings[..], count, 1u64) {
+    match count > 1u64 && !strings_non_decreasing_loop(text_pool, @strings[..], count, 1u64) {
         true -> {
             build_strings_heap_loop(text_pool, strings, count, count / 2u64);
             drain_strings_heap_loop(text_pool, strings, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_strings_step(
@@ -696,13 +721,14 @@ machine dedup_strings_step(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor {
-    transition read_cursor == total_count {
+    terminates by total_count - read_cursor
+{
+    let outcome: u64 = match read_cursor == total_count {
         true -> write_count,
         false -> {
             let current: |model|::TextSlice = strings[read_cursor];
             let is_dup: bool8 = write_count > 0u64 && |model|::text_slices_equal(text_pool, strings[write_count - 1u64], text_pool, current);
-            transition is_dup || write_count >= total_count {
+            match is_dup || write_count >= total_count {
                 true -> dedup_strings_step(text_pool, strings, read_cursor + 1u64, write_count, total_count),
                 false -> {
                     strings[write_count] = current;
@@ -710,7 +736,8 @@ machine dedup_strings_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_identities(
@@ -719,16 +746,17 @@ machine compare_identities(
     right: |wire|::WireIdentityEntry
 ) -> i8 {
     let kind_order: i8 = |model|::compare_u8(left.kind, right.kind);
-    transition kind_order != |model|::ORDER_EQUAL {
+    let outcome: i8 = match kind_order != |model|::ORDER_EQUAL {
         true -> kind_order,
         false -> {
             let id_order: i8 = |model|::compare_u64(left.semantic_id, right.semantic_id);
-            transition id_order != |model|::ORDER_EQUAL {
+            match id_order != |model|::ORDER_EQUAL {
                 true -> id_order,
                 false -> |model|::compare_text_slices(text_pool, left.name_slice, text_pool, right.name_slice)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine identities_non_decreasing_loop(
@@ -739,16 +767,18 @@ machine identities_non_decreasing_loop(
 ) -> bool8
     requires count <= identities.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
-            transition index > 0u64 && compare_identities(text_pool, identities[index], identities[index - 1u64]) == |model|::ORDER_LESS {
+            match index > 0u64 && compare_identities(text_pool, identities[index], identities[index - 1u64]) == |model|::ORDER_LESS {
                 true -> false,
                 false -> identities_non_decreasing_loop(text_pool, identities, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_identities_loop(
@@ -759,9 +789,10 @@ machine sift_down_identities_loop(
 )
     requires heap_size <= identities.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -776,7 +807,7 @@ machine sift_down_identities_loop(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && compare_identities(text_pool, identities[root_index], identities[largest_child]) == |model|::ORDER_LESS {
+            match heap_size - largest_child < heap_size - root_index && compare_identities(text_pool, identities[root_index], identities[largest_child]) == |model|::ORDER_LESS {
                 false -> {},
                 true -> {
                     let saved_identity: |wire|::WireIdentityEntry = identities[root_index];
@@ -786,7 +817,7 @@ machine sift_down_identities_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_identities_heap_loop(
@@ -797,15 +828,16 @@ machine build_identities_heap_loop(
 )
     requires count <= identities.length
     requires next_start <= count
-    terminates by next_start {
-    transition next_start == 0u64 {
+    terminates by next_start
+{
+    match next_start == 0u64 {
         true -> {},
         false -> {
             let root_index: u64 = next_start - 1u64;
             sift_down_identities_loop(text_pool, identities, root_index, count);
             build_identities_heap_loop(text_pool, identities, count, root_index)
         }
-    }
+    };
 }
 
 machine drain_identities_heap_loop(
@@ -814,8 +846,9 @@ machine drain_identities_heap_loop(
     heap_size: u64
 )
     requires heap_size <= identities.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last_index: u64 = heap_size - 1u64;
@@ -825,7 +858,7 @@ machine drain_identities_heap_loop(
             sift_down_identities_loop(text_pool, identities, 0u64, last_index);
             drain_identities_heap_loop(text_pool, identities, last_index)
         }
-    }
+    };
 }
 
 machine sort_identities(
@@ -835,15 +868,16 @@ machine sort_identities(
     count: u64
 )
     requires count <= identities.length
-    requires cursor <= count {
+    requires cursor <= count
+{
     let _unused_cursor: u64 = cursor;
-    transition count > 1u64 && !identities_non_decreasing_loop(text_pool, @identities[..], count, 1u64) {
+    match count > 1u64 && !identities_non_decreasing_loop(text_pool, @identities[..], count, 1u64) {
         true -> {
             build_identities_heap_loop(text_pool, identities, count, count / 2u64);
             drain_identities_heap_loop(text_pool, identities, count);
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_identities_step(
@@ -857,13 +891,14 @@ machine dedup_identities_step(
     requires read_cursor <= total_count
     requires write_count <= read_cursor
     ensures result <= total_count
-    terminates by total_count - read_cursor {
-    transition read_cursor == total_count {
+    terminates by total_count - read_cursor
+{
+    let outcome: u64 = match read_cursor == total_count {
         true -> write_count,
         false -> {
             let current: |wire|::WireIdentityEntry = identities[read_cursor];
             let is_dup: bool8 = write_count > 0u64 && compare_identities(text_pool, identities[write_count - 1u64], current) == |model|::ORDER_EQUAL;
-            transition is_dup || write_count >= total_count {
+            match is_dup || write_count >= total_count {
                 true -> dedup_identities_step(text_pool, identities, read_cursor + 1u64, write_count, total_count),
                 false -> {
                     identities[write_count] = current;
@@ -871,7 +906,8 @@ machine dedup_identities_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_string_ref(
@@ -883,30 +919,31 @@ machine find_string_ref(
 ) -> IndexLookup
     requires low <= high
     requires high <= strings.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: IndexLookup = match low == high {
         true -> IndexLookup { found: false, index: 0u32 },
         false -> {
             let middle: u64 = low + (high - low) / 2u64;
             let ord: i8 = |model|::compare_text_slices(text_pool, strings[middle], text_pool, target);
-            transition ord == |model|::ORDER_EQUAL {
+            match ord == |model|::ORDER_EQUAL {
                 true -> {
-                    transition middle > 4294967295u64 {
+                    match middle > 4294967295u64 {
                         true -> IndexLookup { found: false, index: 0u32 },
                         false -> IndexLookup { found: true, index: middle as u32 }
                     }
                 },
                 false -> {
-                    transition ord == |model|::ORDER_LESS {
+                    match ord == |model|::ORDER_LESS {
                         true -> {
                             let next_low: u64 = middle + 1u64;
-                            transition high - next_low < high - low {
+                            match high - next_low < high - low {
                                 true -> find_string_ref(text_pool, strings, next_low, high, target),
                                 _ -> IndexLookup { found: false, index: 0u32 }
                             }
                         },
                         false -> {
-                            transition middle - low < high - low {
+                            match middle - low < high - low {
                                 true -> find_string_ref(text_pool, strings, low, middle, target),
                                 _ -> IndexLookup { found: false, index: 0u32 }
                             }
@@ -915,7 +952,8 @@ machine find_string_ref(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_identity_ref(
@@ -927,30 +965,31 @@ machine find_identity_ref(
 ) -> IndexLookup
     requires low <= high
     requires high <= identities.length
-    terminates by high - low {
-    transition low == high {
+    terminates by high - low
+{
+    let outcome: IndexLookup = match low == high {
         true -> IndexLookup { found: false, index: 0u32 },
         false -> {
             let middle: u64 = low + (high - low) / 2u64;
             let ord: i8 = compare_identities(text_pool, identities[middle], target);
-            transition ord == |model|::ORDER_EQUAL {
+            match ord == |model|::ORDER_EQUAL {
                 true -> {
-                    transition middle > 4294967295u64 {
+                    match middle > 4294967295u64 {
                         true -> IndexLookup { found: false, index: 0u32 },
                         false -> IndexLookup { found: true, index: middle as u32 }
                     }
                 },
                 false -> {
-                    transition ord == |model|::ORDER_LESS {
+                    match ord == |model|::ORDER_LESS {
                         true -> {
                             let next_low: u64 = middle + 1u64;
-                            transition high - next_low < high - low {
+                            match high - next_low < high - low {
                                 true -> find_identity_ref(text_pool, identities, next_low, high, target),
                                 _ -> IndexLookup { found: false, index: 0u32 }
                             }
                         },
                         false -> {
-                            transition middle - low < high - low {
+                            match middle - low < high - low {
                                 true -> find_identity_ref(text_pool, identities, low, middle, target),
                                 _ -> IndexLookup { found: false, index: 0u32 }
                             }
@@ -959,7 +998,8 @@ machine find_identity_ref(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_string_bytes_step(
@@ -975,14 +1015,15 @@ machine write_string_bytes_step(
     requires src_start <= text_pool.length
     requires length <= text_pool.length - src_start
     requires cursor <= length
-    terminates by length - cursor {
-    transition cursor == length {
+    terminates by length - cursor
+{
+    match cursor == length {
         true -> {},
         false -> {
             output[out_start + cursor] = text_pool[src_start + cursor];
             write_string_bytes_step(output, out_start, text_pool, src_start, cursor + 1u64, length)
         }
-    }
+    };
 }
 
 machine write_string_table_entries(
@@ -996,21 +1037,22 @@ machine write_string_table_entries(
 ) -> EncodeOutcome
     requires string_count <= strings.length
     requires cursor <= string_count
-    terminates by string_count - cursor {
-    transition cursor == string_count {
+    terminates by string_count - cursor
+{
+    let outcome: EncodeOutcome = match cursor == string_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let slice: |model|::TextSlice = strings[cursor];
             let src_start: u64 = slice.offset as u64;
             let length: u64 = slice.length as u64;
-            transition src_start > text_pool.length || length > text_pool.length - src_start {
+            match src_start > text_pool.length || length > text_pool.length - src_start {
                 true -> EncodeOutcome {
                         status: |wire|::WIRE_ERR_INVALID_TABLE,
                         bytes_written: out_cursor
                     },
                 false -> {
                     let wlen: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, slice.length, write_output);
-                    transition wlen.ok && wlen.next_cursor <= output.length && length <= output.length - wlen.next_cursor {
+                    match wlen.ok && wlen.next_cursor <= output.length && length <= output.length - wlen.next_cursor {
                         false -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                         true -> {
                             let next_out_cursor: u64 = wlen.next_cursor +% length;
@@ -1026,7 +1068,8 @@ machine write_string_table_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_identity_table_entries(
@@ -1043,8 +1086,9 @@ machine write_identity_table_entries(
     requires string_count <= strings.length
     requires identity_count <= identities.length
     requires cursor <= identity_count
-    terminates by identity_count - cursor {
-    transition cursor == identity_count {
+    terminates by identity_count - cursor
+{
+    let outcome: EncodeOutcome = match cursor == identity_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let entry: |wire|::WireIdentityEntry = identities[cursor];
@@ -1054,17 +1098,17 @@ machine write_identity_table_entries(
                 _ -> w1
             };
             let sref: IndexLookup = find_string_ref(text_pool, strings, 0u64, string_count, entry.name_slice);
-            transition !w2.ok {
+            match !w2.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                 false -> {
-                    transition !sref.found {
+                    match !sref.found {
                         true -> EncodeOutcome {
                                 status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                                 bytes_written: out_cursor
                             },
                         false -> {
                             let w3: |wire|::WriteOutcome = write_u32_tx(output, w2.next_cursor, sref.index, write_output);
-                            transition !w3.ok {
+                            match !w3.ok {
                                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                                 false ->
                                     write_identity_table_entries(
@@ -1084,7 +1128,8 @@ machine write_identity_table_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_padding_fields_wire(
@@ -1101,13 +1146,14 @@ machine write_padding_fields_wire(
     requires string_count <= strings.length
     requires end_index <= fields.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: EncodeOutcome = match cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let field: |model|::Field = fields[cursor];
             let sref: IndexLookup = find_string_ref(text_pool, strings, 0u64, string_count, field.name);
-            transition !sref.found {
+            match !sref.found {
                 true -> EncodeOutcome {
                         status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                         bytes_written: out_cursor
@@ -1126,7 +1172,7 @@ machine write_padding_fields_wire(
                         true -> write_u32_tx(output, w3.next_cursor, field.alignment, write_output),
                         _ -> w3
                     };
-                    transition !w4.ok {
+                    match !w4.ok {
                         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                         false ->
                             write_padding_fields_wire(output, w4.next_cursor, text_pool, strings, string_count, fields, cursor + 1u64, end_index, write_output)
@@ -1134,7 +1180,8 @@ machine write_padding_fields_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_u32_list_wire(
@@ -1147,17 +1194,19 @@ machine write_u32_list_wire(
 ) -> EncodeOutcome
     requires end_index <= values.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: EncodeOutcome = match cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let width: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, values[cursor], write_output);
-            transition !width.ok {
+            match !width.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                 false -> write_u32_list_wire(output, width.next_cursor, values, cursor + 1u64, end_index, write_output)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_sparse_fields_wire(
@@ -1174,19 +1223,20 @@ machine write_sparse_fields_wire(
     requires string_count <= strings.length
     requires end_index <= sparse_fields.length
     requires cursor <= end_index
-    terminates by end_index - cursor {
-    transition cursor == end_index {
+    terminates by end_index - cursor
+{
+    let outcome: EncodeOutcome = match cursor == end_index {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let sref: IndexLookup = find_string_ref(text_pool, strings, 0u64, string_count, sparse_fields[cursor]);
-            transition !sref.found {
+            match !sref.found {
                 true -> EncodeOutcome {
                         status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                         bytes_written: out_cursor
                     },
                 false -> {
                     let width: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, sref.index, write_output);
-                    transition !width.ok {
+                    match !width.ok {
                         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                         false ->
                             write_sparse_fields_wire(
@@ -1204,7 +1254,8 @@ machine write_sparse_fields_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_finding_location_wire(
@@ -1216,8 +1267,9 @@ machine encode_finding_location_wire(
     finding: |model|::Finding,
     write_output: bool8
 ) -> EncodeOutcome
-    requires string_count <= strings.length {
-    match finding.has_location {
+    requires string_count <= strings.length
+{
+    let outcome: EncodeOutcome = match finding.has_location {
         false -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         true -> {
             let path_ref: IndexLookup = find_string_ref(text_pool, strings, 0u64, string_count, finding.location.path);
@@ -1243,7 +1295,8 @@ machine encode_finding_location_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_padding_evidence_wire(
@@ -1257,7 +1310,8 @@ machine encode_padding_evidence_wire(
     padding_orders: @[u32],
     write_output: bool8
 ) -> EncodeOutcome
-    requires string_count <= strings.length {
+    requires string_count <= strings.length
+{
     let wp1: |wire|::WriteOutcome = write_u32_tx(output, out_cursor, evidence.size, write_output);
     let wp2: |wire|::WriteOutcome = match wp1.ok {
         true -> write_u32_tx(output, wp1.next_cursor, evidence.alignment, write_output),
@@ -1287,7 +1341,7 @@ machine encode_padding_evidence_wire(
     let field_count: u64 = evidence.fields_count as u64;
     let order_start: u64 = evidence.order_start as u64;
     let order_count: u64 = evidence.order_count as u64;
-    match !wp7.ok {
+    let outcome: EncodeOutcome = match !wp7.ok {
         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
         false ->
             match field_start <= padding_fields.length && field_count <= padding_fields.length - field_start && order_start <= padding_orders.length
@@ -1314,7 +1368,8 @@ machine encode_padding_evidence_wire(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_sparse_evidence_wire(
@@ -1330,7 +1385,8 @@ machine encode_sparse_evidence_wire(
     write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
-    requires identity_count <= identities.length {
+    requires identity_count <= identities.length
+{
     let elem_entry: |wire|::WireIdentityEntry = |wire|::WireIdentityEntry {
         kind: |wire|::IDENTITY_KIND_RECORD,
         semantic_id: evidence.element,
@@ -1338,7 +1394,7 @@ machine encode_sparse_evidence_wire(
         name_slice: evidence.name
     };
     let elem_ref: IndexLookup = find_identity_ref(text_pool, identities, 0u64, identity_count, elem_entry);
-    match !elem_ref.found {
+    let outcome: EncodeOutcome = match !elem_ref.found {
         true -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                 bytes_written: out_cursor
@@ -1386,7 +1442,8 @@ machine encode_sparse_evidence_wire(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_allocation_via_wire(
@@ -1398,8 +1455,9 @@ machine encode_allocation_via_wire(
     evidence: |model|::AllocationEvidence,
     write_output: bool8
 ) -> EncodeOutcome
-    requires string_count <= strings.length {
-    match evidence.has_via {
+    requires string_count <= strings.length
+{
+    let outcome: EncodeOutcome = match evidence.has_via {
         false -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         true -> {
             let via_ref: IndexLookup = find_string_ref(text_pool, strings, 0u64, string_count, evidence.via);
@@ -1417,7 +1475,8 @@ machine encode_allocation_via_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_allocation_evidence_wire(
@@ -1429,10 +1488,11 @@ machine encode_allocation_evidence_wire(
     evidence: |model|::AllocationEvidence,
     write_output: bool8
 ) -> EncodeOutcome
-    requires string_count <= strings.length {
+    requires string_count <= strings.length
+{
     let kind_tag: |wire|::TagDecodeOutcome = |wire|::allocation_kind_to_tag(evidence.kind);
     let lifetime_tag: |wire|::TagDecodeOutcome = |wire|::lifetime_to_tag(evidence.lifetime);
-    transition !kind_tag.ok || !lifetime_tag.ok {
+    let outcome: EncodeOutcome = match !kind_tag.ok || !lifetime_tag.ok {
         true -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_INVALID_TAG,
                 bytes_written: out_cursor
@@ -1471,11 +1531,11 @@ machine encode_allocation_evidence_wire(
                 true -> write_byte_tx(output, wa7.next_cursor, via_flag, write_output),
                 _ -> wa7
             };
-            transition !wa8.ok {
+            match !wa8.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                 false -> {
                     let after_via: EncodeOutcome = encode_allocation_via_wire(output, wa8.next_cursor, text_pool, strings, string_count, evidence, write_output);
-                    transition after_via.status != |wire|::WIRE_OK {
+                    match after_via.status != |wire|::WIRE_OK {
                         true -> after_via,
                         false -> {
                             let wa9: |wire|::WriteOutcome = write_option_u64_tx(
@@ -1497,7 +1557,8 @@ machine encode_allocation_evidence_wire(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_single_finding_body(
@@ -1515,11 +1576,12 @@ machine encode_single_finding_body(
     write_output: bool8
 ) -> EncodeOutcome
     requires string_count <= strings.length
-    requires identity_count <= identities.length {
+    requires identity_count <= identities.length
+{
     let rule_tag: |wire|::TagDecodeOutcome = |wire|::rule_to_tag(finding.rule);
     let obs_tag: |wire|::TagDecodeOutcome = |wire|::confidence_to_tag(finding.observation);
     let advice_tag: |wire|::TagDecodeOutcome = |wire|::confidence_to_tag(finding.advice);
-    transition !rule_tag.ok || !obs_tag.ok || !advice_tag.ok {
+    let outcome: EncodeOutcome = match !rule_tag.ok || !obs_tag.ok || !advice_tag.ok {
         true -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_INVALID_TAG,
                 bytes_written: out_cursor
@@ -1532,7 +1594,7 @@ machine encode_single_finding_body(
                 name_slice: finding.subject
             };
             let subject_ref: IndexLookup = find_identity_ref(text_pool, identities, 0u64, identity_count, subject_entry);
-            transition !subject_ref.found {
+            match !subject_ref.found {
                 true -> EncodeOutcome {
                         status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                         bytes_written: out_cursor
@@ -1559,7 +1621,7 @@ machine encode_single_finding_body(
                         true -> write_byte_tx(output, w4.next_cursor, loc_flag, write_output),
                         _ -> w4
                     };
-                    transition !w5.ok {
+                    match !w5.ok {
                         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                         false -> {
                             let after_loc: EncodeOutcome = encode_finding_location_wire(
@@ -1614,7 +1676,8 @@ machine encode_single_finding_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_findings_loop(
@@ -1637,13 +1700,14 @@ machine encode_findings_loop(
     requires identity_count <= identities.length
     requires finding_count <= findings.length
     requires cursor <= finding_count
-    terminates by finding_count - cursor {
-    transition cursor == finding_count {
+    terminates by finding_count - cursor
+{
+    let outcome: EncodeOutcome = match cursor == finding_count {
         true -> EncodeOutcome { status: |wire|::WIRE_OK, bytes_written: out_cursor },
         false -> {
             let length_offset: u64 = out_cursor;
             let reserve: |wire|::WriteOutcome = write_u32_tx(output, length_offset, 0u32, write_output);
-            transition !reserve.ok {
+            match !reserve.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: out_cursor },
                 false -> {
                     let body: EncodeOutcome = encode_single_finding_body(
@@ -1660,17 +1724,17 @@ machine encode_findings_loop(
                         sparse_fields,
                         write_output
                     );
-                    transition body.status != |wire|::WIRE_OK {
+                    match body.status != |wire|::WIRE_OK {
                         true -> body,
                         false -> {
-                            transition body.bytes_written < reserve.next_cursor || (body.bytes_written - reserve.next_cursor) > 4294967295u64 {
+                            match body.bytes_written < reserve.next_cursor || (body.bytes_written - reserve.next_cursor) > 4294967295u64 {
                                 true -> EncodeOutcome {
                                         status: |wire|::WIRE_ERR_LENGTH_OVERFLOW,
                                         bytes_written: body.bytes_written
                                     },
                                 false -> {
                                     let frame_len: u32 = (body.bytes_written - reserve.next_cursor) as u32;
-                                    transition !patch_u32_tx(output, length_offset, frame_len, write_output) {
+                                    match !patch_u32_tx(output, length_offset, frame_len, write_output) {
                                         true -> EncodeOutcome {
                                                 status: |wire|::WIRE_ERR_CAPACITY,
                                                 bytes_written: body.bytes_written
@@ -1700,7 +1764,8 @@ machine encode_findings_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_report_metadata_and_findings(
@@ -1721,9 +1786,10 @@ machine encode_report_metadata_and_findings(
 ) -> EncodeOutcome
     requires unique_strings <= strings.length
     requires unique_identities <= identities.length
-    requires finding_count <= findings.length {
+    requires finding_count <= findings.length
+{
     let target_ref: IndexLookup = find_string_ref(text_pool, strings, 0u64, unique_strings, report.target);
-    transition !target_ref.found {
+    let outcome: EncodeOutcome = match !target_ref.found {
         true -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_INVALID_REFERENCE,
                 bytes_written: 0u64
@@ -1799,7 +1865,7 @@ machine encode_report_metadata_and_findings(
                 true -> write_u32_tx(output, w14.next_cursor, report.finding_count, write_output),
                 _ -> w14
             };
-            transition !w15.ok {
+            match !w15.ok {
                 true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: 0u64 },
                 false -> {
                     let finished: EncodeOutcome = encode_findings_loop(
@@ -1818,14 +1884,15 @@ machine encode_report_metadata_and_findings(
                         sparse_fields,
                         write_output
                     );
-                    transition finished.status != |wire|::WIRE_OK {
+                    match finished.status != |wire|::WIRE_OK {
                         true -> EncodeOutcome { status: finished.status, bytes_written: 0u64 },
                         false -> finished
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_report_body(
@@ -1847,21 +1914,22 @@ machine encode_report_body(
     requires unique_strings <= 4294967295u64
     requires unique_identities <= identities.length
     requires unique_identities <= 4294967295u64
-    requires finding_count <= findings.length {
+    requires finding_count <= findings.length
+{
     let w_hdr: |wire|::WriteOutcome = write_header_tx(output, 0u64, write_output);
     let w_scnt: |wire|::WriteOutcome = match w_hdr.ok {
         true -> write_u32_tx(output, w_hdr.next_cursor, unique_strings as u32, write_output),
         _ -> w_hdr
     };
-    transition !w_scnt.ok {
+    let outcome: EncodeOutcome = match !w_scnt.ok {
         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: 0u64 },
         false -> {
             let after_strings: EncodeOutcome = write_string_table_entries(output, w_scnt.next_cursor, text_pool, strings, 0u64, unique_strings, write_output);
-            transition after_strings.status != |wire|::WIRE_OK {
+            match after_strings.status != |wire|::WIRE_OK {
                 true -> EncodeOutcome { status: after_strings.status, bytes_written: 0u64 },
                 false -> {
                     let w_icnt: |wire|::WriteOutcome = write_u32_tx(output, after_strings.bytes_written, unique_identities as u32, write_output);
-                    transition !w_icnt.ok {
+                    match !w_icnt.ok {
                         true -> EncodeOutcome { status: |wire|::WIRE_ERR_CAPACITY, bytes_written: 0u64 },
                         false -> {
                             let after_idents: EncodeOutcome = write_identity_table_entries(
@@ -1875,7 +1943,7 @@ machine encode_report_body(
                                 unique_identities,
                                 write_output
                             );
-                            transition after_idents.status != |wire|::WIRE_OK {
+                            match after_idents.status != |wire|::WIRE_OK {
                                 true -> EncodeOutcome { status: after_idents.status, bytes_written: 0u64 },
                                 false ->
                                     encode_report_metadata_and_findings(
@@ -1900,7 +1968,8 @@ machine encode_report_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_report_two_pass(
@@ -1919,8 +1988,9 @@ machine encode_report_two_pass(
 ) -> EncodeOutcome
     requires unique_strings <= strings_scratch.length
     requires unique_identities <= identities_scratch.length
-    requires finding_count <= findings.length {
-    transition unique_strings > 4294967295u64 || unique_identities > 4294967295u64 {
+    requires finding_count <= findings.length
+{
+    let outcome: EncodeOutcome = match unique_strings > 4294967295u64 || unique_identities > 4294967295u64 {
         true -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_LENGTH_OVERFLOW,
                 bytes_written: 0u64
@@ -1941,7 +2011,7 @@ machine encode_report_two_pass(
                 output,
                 false
             );
-            transition preflight.status != |wire|::WIRE_OK {
+            match preflight.status != |wire|::WIRE_OK {
                 true -> EncodeOutcome { status: preflight.status, bytes_written: 0u64 },
                 false ->
                     encode_report_body(
@@ -1961,7 +2031,8 @@ machine encode_report_two_pass(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wire/encode.rs::encode`.
@@ -1977,7 +2048,7 @@ public machine encode_report(
     output: @mutable [u8]
 ) -> EncodeOutcome {
     let finding_count: u64 = report.finding_count as u64;
-    match {
+    let outcome: EncodeOutcome = match {
         |model|::config_validate(report.config) != |model|::CONFIG_OK -> EncodeOutcome { status: |wire|::WIRE_ERR_INVALID_CONFIG, bytes_written: 0u64 },
         finding_count > findings.length -> EncodeOutcome {
                 status: |wire|::WIRE_ERR_INVALID_EVIDENCE,
@@ -1985,7 +2056,7 @@ public machine encode_report(
             },
         _ -> {
             let s0: CollectTablesOutcome = push_string_entry(text_pool, strings_scratch, 0u64, |wire|::WIRE_TEXT_LIMIT, report.target);
-            transition s0.status != |wire|::WIRE_OK {
+            match s0.status != |wire|::WIRE_OK {
                 true -> EncodeOutcome { status: s0.status, bytes_written: 0u64 },
                 false -> {
                     let collected: CollectTablesOutcome = collect_finding_tables_step(
@@ -2003,7 +2074,7 @@ public machine encode_report(
                         0u64,
                         s0.remaining_text
                     );
-                    transition collected.status != |wire|::WIRE_OK {
+                    match collected.status != |wire|::WIRE_OK {
                         true -> EncodeOutcome { status: collected.status, bytes_written: 0u64 },
                         false -> {
                             sort_strings(text_pool, strings_scratch, 0u64, collected.string_count);
@@ -2029,5 +2100,6 @@ public machine encode_report(
                 }
             }
         }
-    }
+    };
+    outcome
 }

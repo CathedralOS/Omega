@@ -31,7 +31,7 @@ public machine decode_integer_leaf(
     out: @mutable IntegerLeaf
 ) -> u8 {
     let tag: |w|::ReadU8Result = read_leaf_tag(reader, bytes);
-    match tag.status == |err|::CODEC_OK {
+    transition tag.status == |err|::CODEC_OK {
         true -> decode_integer_row(reader, bytes, segments, tag.value, out),
         false -> tag.status
     }
@@ -71,11 +71,11 @@ machine field(
     out: @mutable IntegerLeaf
 ) -> u8 {
     let root: |w|::ReadU64Result = |w|::read_id(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         root.status != |err|::CODEC_OK -> root.status,
         _ -> {
             let path: |w|::ReadU64Result = |sf|::decode_canonical_structural_path(reader, bytes, segments);
-            transition {
+            match {
                 path.status != |err|::CODEC_OK -> path.status,
                 _ -> {
                     let integer: |pl|::ReadScalarTypeResult = |pl|::decode_integer_type_wire(reader, bytes);
@@ -94,7 +94,8 @@ machine field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine literal(
@@ -103,11 +104,11 @@ machine literal(
     out: @mutable IntegerLeaf
 ) -> u8 {
     let integer: |pl|::ReadScalarTypeResult = |pl|::decode_integer_type_wire(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         integer.status != |err|::CODEC_OK -> integer.status,
         _ -> {
             let sign: |w|::ReadU8Result = |w|::read_u8(reader, bytes);
-            transition {
+            match {
                 sign.status != |err|::CODEC_OK -> sign.status,
                 sign.value != 1 && sign.value != 2 -> |err|::CODEC_ERR_INVALID_TAG,
                 reader.offset > bytes.length || bytes.length - reader.offset < 16 -> |err|::CODEC_ERR_UNEXPECTED_END,
@@ -115,7 +116,7 @@ machine literal(
                     let low: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
                     let high: |w|::ReadU64Result = |w|::read_u64(reader, bytes);
                     let value: |iv|::IntegerValue = |iv|::IntegerValue { sign_tag: sign.value, low: low.value, high: high.value };
-                    transition {
+                    match {
                         low.status != |err|::CODEC_OK -> low.status,
                         high.status != |err|::CODEC_OK -> high.status,
                         !|iv|::admits(integer.value, value) -> |err|::CODEC_ERR_MALFORMED_PROPOSITION,
@@ -132,5 +133,6 @@ machine literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }

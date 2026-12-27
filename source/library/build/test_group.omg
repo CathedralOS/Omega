@@ -98,15 +98,16 @@ public machine engine(
     machine engine_number(
         selected: TestEngine
     ) -> u64 {
-        match selected {
+        transition selected {
             TestEngine::Psi -> 0u64,
             TestEngine::Native -> 1u64
         }
     }
+
     machine policy_number(
         policy: TestEnginePolicy
     ) -> u64 {
-        match policy {
+        transition policy {
             TestEnginePolicy::IfAvailable -> 0u64,
             TestEnginePolicy::Required -> 1u64,
             TestEnginePolicy::Disabled -> 2u64

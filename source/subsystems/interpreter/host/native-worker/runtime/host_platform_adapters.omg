@@ -47,7 +47,7 @@ public data ClockReadingResult [copy] {
 public machine validate_windows_clock_selector(
     selector: u32
 ) -> u8 {
-    match selector == WINDOWS_CLOCK_REALTIME || selector == WINDOWS_CLOCK_MONOTONIC {
+    transition selector == WINDOWS_CLOCK_REALTIME || selector == WINDOWS_CLOCK_MONOTONIC {
         true -> CLOCK_OK,
         false -> CLOCK_ERR_UNSUPPORTED_SELECTOR
     }
@@ -69,8 +69,9 @@ machine checked_mul_u64(
         multiplier: u64,
         accumulator: u64
     ) -> CheckedU64
-        terminates by multiplier {
-        transition {
+        terminates by multiplier
+    {
+        let outcome: CheckedU64 = match {
             multiplier == 0u64 -> CheckedU64 { ok: true, value: accumulator },
             _ -> {
                 let odd_bit: bool8 = (multiplier & 1u64) == 1u64;
@@ -93,7 +94,8 @@ machine checked_mul_u64(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,7 +103,7 @@ public machine timespec_to_nanoseconds(
     seconds: i64,
     nanoseconds: i64
 ) -> ClockReadingResult {
-    match seconds < 0i64 {
+    let outcome: ClockReadingResult = match seconds < 0i64 {
         true -> ClockReadingResult { status: CLOCK_ERR_NEGATIVE_SECONDS, nanoseconds: 0u64 },
         false ->
             match nanoseconds < 0i64 {
@@ -128,7 +130,8 @@ public machine timespec_to_nanoseconds(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Host Process Identity (`host_process.rs`) ---
@@ -149,7 +152,7 @@ public machine translate_linux_process_status(
     has_errno: bool8,
     raw_errno: i32
 ) -> ProcessIdentityResult {
-    match !is_linux_host {
+    let outcome: ProcessIdentityResult = match !is_linux_host {
         true -> ProcessIdentityResult { status: PROCESS_ERR_UNSUPPORTED_HOST, process_value: 0i32 },
         false ->
             match raw_status == -1i64 {
@@ -164,7 +167,8 @@ public machine translate_linux_process_status(
                         false -> ProcessIdentityResult { status: PROCESS_ERR_STATUS_OVERFLOW, process_value: 0i32 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- Windows GUI Adapters (`host_windows_gui.rs`) ---
@@ -189,15 +193,17 @@ machine contains_nul_byte_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition {
+    terminates by bytes.length - byte_index
+{
+    let outcome: bool8 = match {
         byte_index >= bytes.length -> false,
         _ ->
             match bytes[byte_index] == 0u8 {
                 true -> true,
                 false -> contains_nul_byte_loop(bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_create_window_ex_a_inputs(
@@ -205,14 +211,15 @@ public machine validate_create_window_ex_a_inputs(
     title: @[u8],
     creation_data: u64
 ) -> u8 {
-    match !contains_nul_byte_loop(class_name, 0u64) || !contains_nul_byte_loop(title, 0u64) {
+    let outcome: u8 = match !contains_nul_byte_loop(class_name, 0u64) || !contains_nul_byte_loop(title, 0u64) {
         true -> GUI_ERR_MISSING_NUL_TERMINATOR,
         false ->
             match creation_data != 0u64 {
                 true -> GUI_ERR_NON_NULL_CREATION_DATA,
                 false -> GUI_OK
             }
-    }
+    };
+    outcome
 }
 
 machine pack_win64_message_loop(
@@ -221,8 +228,9 @@ machine pack_win64_message_loop(
     word_index: u64
 )
     requires word_index <= WIN64_MESSAGE_WORDS
-    terminates by WIN64_MESSAGE_WORDS - word_index {
-    transition {
+    terminates by WIN64_MESSAGE_WORDS - word_index
+{
+    match {
         word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
@@ -230,7 +238,7 @@ machine pack_win64_message_loop(
             aligned_words[word_index] = read_word.value;
             pack_win64_message_loop(message_bytes, aligned_words, word_index + 1u64)
         }
-    }
+    };
 }
 
 public machine pack_win64_message(
@@ -246,15 +254,16 @@ machine unpack_win64_message_loop(
     word_index: u64
 )
     requires word_index <= WIN64_MESSAGE_WORDS
-    terminates by WIN64_MESSAGE_WORDS - word_index {
-    transition {
+    terminates by WIN64_MESSAGE_WORDS - word_index
+{
+    match {
         word_index >= WIN64_MESSAGE_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
             _ = |cb|::write_u64(@mutable message_bytes[..], byte_offset, aligned_words[word_index]);
             unpack_win64_message_loop(aligned_words, message_bytes, word_index + 1u64)
         }
-    }
+    };
 }
 
 public machine unpack_win64_message(
@@ -270,8 +279,9 @@ machine pack_win32_rect_loop(
     word_index: u64
 )
     requires word_index <= WIN32_RECT_WORDS
-    terminates by WIN32_RECT_WORDS - word_index {
-    transition {
+    terminates by WIN32_RECT_WORDS - word_index
+{
+    match {
         word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 4u64;
@@ -279,7 +289,7 @@ machine pack_win32_rect_loop(
             aligned_words[word_index] = |cb|::i32_from_u32_bits(read_word.value);
             pack_win32_rect_loop(rect_bytes, aligned_words, word_index + 1u64)
         }
-    }
+    };
 }
 
 public machine pack_win32_rect(
@@ -295,8 +305,9 @@ machine unpack_win32_rect_loop(
     word_index: u64
 )
     requires word_index <= WIN32_RECT_WORDS
-    terminates by WIN32_RECT_WORDS - word_index {
-    transition {
+    terminates by WIN32_RECT_WORDS - word_index
+{
+    match {
         word_index >= WIN32_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 4u64;
@@ -304,7 +315,7 @@ machine unpack_win32_rect_loop(
             _ = |cb|::write_bytes(@mutable rect_bytes[..], byte_offset, @encoded[..]);
             unpack_win32_rect_loop(aligned_words, rect_bytes, word_index + 1u64)
         }
-    }
+    };
 }
 
 public machine unpack_win32_rect(
@@ -317,8 +328,9 @@ public machine unpack_win32_rect(
 machine unsigned_abs_i32_to_u64(
     signed_value: i32
 ) -> u64
-    ensures result <= 2147483648u64 {
-    match signed_value >= 0i32 {
+    ensures result <= 2147483648u64
+{
+    transition signed_value >= 0i32 {
         true -> (signed_value as i64) as u64,
         false -> (-(signed_value as i64)) as u64
     }
@@ -332,7 +344,7 @@ public machine validate_stretch_dibits_inputs(
     pixel_buffer_length: u64,
     info_bytes: @[u8]
 ) -> StretchDibitsValidationResult {
-    match info_bytes.length < BITMAP_INFO_HEADER_MIN_BYTES {
+    let outcome: StretchDibitsValidationResult = match info_bytes.length < BITMAP_INFO_HEADER_MIN_BYTES {
         true -> StretchDibitsValidationResult { status: GUI_ERR_INFO_TOO_SMALL, required_pixel_bytes: 0u64 },
         false ->
             match source_x < 0i32 || source_y < 0i32 || source_width <= 0i32 || source_height <= 0i32 {
@@ -392,7 +404,8 @@ public machine validate_stretch_dibits_inputs(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Windows Winsock2 Adapters (`host_windows_network.rs`) ---
@@ -405,14 +418,15 @@ public machine validate_winsock_length(
     requested_length: i32,
     buffer_capacity: u64
 ) -> u8 {
-    match requested_length < 0i32 {
+    let outcome: u8 = match requested_length < 0i32 {
         true -> WINSOCK_ERR_NEGATIVE_LENGTH,
         false ->
             match (requested_length as u64) > buffer_capacity {
                 true -> WINSOCK_ERR_EXCEEDS_CAPACITY,
                 false -> WINSOCK_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_winsock_address_length(
@@ -441,7 +455,7 @@ public machine validate_windows_logical_processor_info_return(
     returned_length: u32
 ) -> WindowsLogicalProcInfoResult {
     let valid: bool8 = is_windows_host && requested_capacity <= 4294967295u64 && api_ok != 0i32 && (returned_length as u64) <= requested_capacity;
-    match valid {
+    transition valid {
         true -> WindowsLogicalProcInfoResult { ok: true, truncated_length: returned_length as u64 },
         false -> WindowsLogicalProcInfoResult { ok: false, truncated_length: 0u64 }
     }
@@ -483,10 +497,11 @@ public data CgKeyStateValidationResult [copy] {
 public machine validate_macos_c_string_buffer(
     bytes: @[u8]
 ) -> u8 {
-    match bytes.length == 0u64 || !contains_nul_byte_loop(bytes, 0u64) {
+    let outcome: u8 = match bytes.length == 0u64 || !contains_nul_byte_loop(bytes, 0u64) {
         true -> MACOS_GUI_ERR_EMPTY_OR_UNTERMINATED_CSTR,
         false -> MACOS_GUI_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors `host_macos_gui.rs::validate_cf_data_create_inputs` and empty-slice null pointer guard.
@@ -494,7 +509,7 @@ public machine validate_cf_data_create_inputs(
     allocator: u64,
     byte_length: u64
 ) -> CfDataValidationResult {
-    match allocator != 0u64 {
+    let outcome: CfDataValidationResult = match allocator != 0u64 {
         true -> CfDataValidationResult {
                 status: MACOS_GUI_ERR_NON_NULL_ALLOCATOR,
                 cf_index: 0i64,
@@ -513,14 +528,15 @@ public machine validate_cf_data_create_inputs(
                         pass_null_data_ptr: byte_length == 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host_macos_gui.rs::validate_cg_image_create_decode`.
 public machine validate_cg_image_create_decode(
     decode: u64
 ) -> u8 {
-    match decode != 0u64 {
+    transition decode != 0u64 {
         true -> MACOS_GUI_ERR_NON_NULL_DECODE,
         false -> MACOS_GUI_OK
     }
@@ -531,7 +547,7 @@ public machine validate_cg_event_source_key_state_inputs(
     state_id: u64,
     keycode: u64
 ) -> CgKeyStateValidationResult {
-    match state_id > 2147483647u64 {
+    let outcome: CgKeyStateValidationResult = match state_id > 2147483647u64 {
         true -> CgKeyStateValidationResult {
                 status: MACOS_GUI_ERR_STATE_ID_OVERFLOW,
                 state_id: 0i32,
@@ -550,7 +566,8 @@ public machine validate_cg_event_source_key_state_inputs(
                         keycode: keycode as u16
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `host_macos_gui.rs::macos_gui::to_handle`.
@@ -558,7 +575,7 @@ public machine validate_macos_gui_handle_bounds(
     raw_handle: u64,
     is_32bit_host: bool8
 ) -> u8 {
-    match is_32bit_host && raw_handle > 4294967295u64 {
+    transition is_32bit_host && raw_handle > 4294967295u64 {
         true -> MACOS_GUI_ERR_HANDLE_OVERFLOW,
         false -> MACOS_GUI_OK
     }
@@ -570,8 +587,9 @@ machine unpack_cocoa_rect_bits_loop(
     word_index: u64
 )
     requires word_index <= COCOA_RECT_WORDS
-    terminates by COCOA_RECT_WORDS - word_index {
-    transition {
+    terminates by COCOA_RECT_WORDS - word_index
+{
+    match {
         word_index >= COCOA_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
@@ -579,7 +597,7 @@ machine unpack_cocoa_rect_bits_loop(
             out_f64_bits[word_index] = read_word.value;
             unpack_cocoa_rect_bits_loop(rect_bytes, out_f64_bits, word_index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `host_macos_gui.rs::unpack_cocoa_rect`: extracts 4 little-endian IEEE 754 f64 bit patterns.
@@ -596,15 +614,16 @@ machine pack_cocoa_rect_bits_loop(
     word_index: u64
 )
     requires word_index <= COCOA_RECT_WORDS
-    terminates by COCOA_RECT_WORDS - word_index {
-    transition {
+    terminates by COCOA_RECT_WORDS - word_index
+{
+    match {
         word_index >= COCOA_RECT_WORDS -> {},
         _ -> {
             let byte_offset: u64 = word_index * 8u64;
             _ = |cb|::write_u64(@mutable out_rect_bytes[..], byte_offset, f64_bits[word_index]);
             pack_cocoa_rect_bits_loop(f64_bits, out_rect_bytes, word_index + 1u64)
         }
-    }
+    };
 }
 
 public machine pack_cocoa_rect_bits(
@@ -618,7 +637,7 @@ public machine pack_cocoa_rect_bits(
 public machine macos_gui_framework_path(
     framework: u8
 ) -> @[u8] {
-    match framework {
+    transition framework {
         0u8 -> "/System/Library/Frameworks/AppKit.framework/AppKit",
         1u8 -> "/usr/lib/libobjc.A.dylib",
         2u8 -> "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics",

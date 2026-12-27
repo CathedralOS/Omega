@@ -151,20 +151,21 @@ public machine hash_leaf(
 public machine exact_fact_hash_eligible(
     position: PropNode
 ) -> bool8 {
-    match position.kind == PROP_TRUTH || position.kind == PROP_FALSEHOOD {
+    let outcome: bool8 = match position.kind == PROP_TRUTH || position.kind == PROP_FALSEHOOD {
         true -> true,
         false ->
             match position.kind == PROP_EQUAL || position.kind == PROP_LESS_THAN || position.kind == PROP_LESS_OR_EQUAL {
                 true -> leaf_is_hashable(position.left) && leaf_is_hashable(position.right),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine exact_fact_key(
     position: PropNode
 ) -> KeyOrdinal {
-    match exact_fact_hash_eligible(position) {
+    let outcome: KeyOrdinal = match exact_fact_hash_eligible(position) {
         false -> KeyOrdinal { has_key: false, key: 0u64, ordinal: 0u64 },
         true -> {
             let h0: u64 = mix_u64(14695981039346656037u64, position.kind);
@@ -172,7 +173,8 @@ public machine exact_fact_key(
             let h2: u64 = mix_u64(h1, hash_leaf(position.right));
             KeyOrdinal { has_key: true, key: h2, ordinal: 0u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Hash key for an implication conclusion: Equal hashes endpoints commutatively.
@@ -180,7 +182,7 @@ public machine implication_conclusion_key(
     position: PropNode
 ) -> u64 {
     let base: u64 = mix_u64(14695981039346656037u64, position.kind);
-    match exact_fact_hash_eligible(position) {
+    let outcome: u64 = match exact_fact_hash_eligible(position) {
         false -> mix_u64(base, 0u64),
         true ->
             match position.kind == PROP_EQUAL {
@@ -203,7 +205,8 @@ public machine implication_conclusion_key(
                     mix_u64(base, ek.key)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Compare two KeyOrdinals lexicographically by `(has_key, key, ordinal)`.
@@ -211,14 +214,15 @@ machine key_ord_less(
     left: KeyOrdinal,
     right: KeyOrdinal
 ) -> bool8 {
-    match left.has_key != right.has_key {
+    let outcome: bool8 = match left.has_key != right.has_key {
         true -> !left.has_key,
         false ->
             match left.key != right.key {
                 true -> left.key < right.key,
                 false -> left.ordinal < right.ordinal
             }
-    }
+    };
+    outcome
 }
 
 machine key_only_less(
@@ -226,7 +230,7 @@ machine key_only_less(
     has_key: bool8,
     key: u64
 ) -> bool8 {
-    match left.has_key != has_key {
+    transition left.has_key != has_key {
         true -> !left.has_key,
         false -> left.key < key
     }
@@ -237,7 +241,7 @@ machine key_only_le(
     has_key: bool8,
     key: u64
 ) -> bool8 {
-    match left.has_key != has_key {
+    transition left.has_key != has_key {
         true -> !left.has_key,
         false -> left.key <= key
     }
@@ -252,7 +256,8 @@ machine sift_down_key_ords(
 )
     requires heap_count <= buffer.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -283,7 +288,7 @@ machine sift_down_key_ords(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_key_ords_heap(
@@ -293,7 +298,8 @@ machine build_key_ords_heap(
 )
     requires heap_count <= buffer.length
     requires next_root <= heap_count
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -301,7 +307,7 @@ machine build_key_ords_heap(
             sift_down_key_ords(buffer, heap_count, root_index);
             build_key_ords_heap(buffer, heap_count, root_index)
         }
-    }
+    };
 }
 
 machine extract_key_ords_heap(
@@ -309,7 +315,8 @@ machine extract_key_ords_heap(
     heap_count: u64
 )
     requires heap_count <= buffer.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -320,21 +327,22 @@ machine extract_key_ords_heap(
             sift_down_key_ords(buffer, last_index, 0u64);
             extract_key_ords_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_key_ords_heapsort(
     buffer: @mutable [KeyOrdinal],
     byte_length: u64
 )
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             build_key_ords_heap(buffer, byte_length, byte_length / 2u64);
             extract_key_ords_heap(buffer, byte_length);
         }
-    }
+    };
 }
 
 machine partition_lower(
@@ -349,8 +357,9 @@ machine partition_lower(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -369,7 +378,8 @@ machine partition_lower(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_upper(
@@ -384,8 +394,9 @@ machine partition_upper(
     requires hi <= limit
     requires lo <= hi
     ensures result <= limit
-    terminates by hi - lo {
-    match lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -404,7 +415,8 @@ machine partition_upper(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build `ImplicationConclusions` sorted table from facts `fact_nodes[0..fact_count]`.
@@ -420,8 +432,9 @@ machine fill_implications(
     requires position <= fact_count
     requires written <= out.length
     ensures result <= out.length
-    terminates by fact_count - position {
-    match position < fact_count {
+    terminates by fact_count - position
+{
+    let outcome: u64 = match position < fact_count {
         false -> written,
         true -> {
             let nid: u64 = fact_nodes[position];
@@ -445,7 +458,8 @@ machine fill_implications(
             };
             fill_implications(nodes, fact_nodes, fact_count, position + 1u64, out, next_w)
         }
-    }
+    };
+    outcome
 }
 
 public machine build_implication_conclusions(
@@ -455,7 +469,8 @@ public machine build_implication_conclusions(
     out: @mutable [KeyOrdinal]
 ) -> u64
     requires fact_count <= fact_nodes.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let count: u64 = fill_implications(nodes, fact_nodes, fact_count, 0u64, out, 0u64);
     match count > 1u64 {
         true -> sort_key_ords_heapsort(out, count),
@@ -471,8 +486,9 @@ public machine implication_candidates(
 ) -> RangeU64
     requires table_len <= table.length
     ensures result.start <= table_len
-    ensures result.end <= table_len {
-    match table_len == 0u64 {
+    ensures result.end <= table_len
+{
+    let outcome: RangeU64 = match table_len == 0u64 {
         true -> RangeU64 { start: 0u64, end: 0u64 },
         false -> {
             let kind: u64 = implication_conclusion_key(goal);
@@ -491,7 +507,8 @@ public machine implication_candidates(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Build `ExactFacts` sorted table from `fact_nodes[0..fact_count]`.
@@ -505,7 +522,8 @@ machine fill_exact_facts(
     requires fact_count <= fact_nodes.length
     requires fact_count <= out.length
     requires position <= fact_count
-    terminates by fact_count - position {
+    terminates by fact_count - position
+{
     match position < fact_count {
         false -> {},
         true -> {
@@ -520,7 +538,7 @@ machine fill_exact_facts(
             out[position] = entry;
             fill_exact_facts(nodes, fact_nodes, fact_count, position + 1u64, out)
         }
-    }
+    };
 }
 
 public machine build_exact_facts(
@@ -531,7 +549,8 @@ public machine build_exact_facts(
 ) -> u64
     requires fact_count <= fact_nodes.length
     requires fact_count <= out.length
-    ensures result == fact_count {
+    ensures result == fact_count
+{
     fill_exact_facts(nodes, fact_nodes, fact_count, 0u64, out);
     match fact_count > 1u64 {
         true -> sort_key_ords_heapsort(out, fact_count),
@@ -558,8 +577,9 @@ machine scan_exact_bucket(
 ) -> u64
     requires end <= table.length
     requires position <= end
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         false -> INVALID_U64,
         true -> {
             let ord: u64 = table[position].ordinal;
@@ -578,7 +598,8 @@ machine scan_exact_bucket(
                 false -> scan_exact_bucket(table, position + 1u64, end, nodes, fact_nodes, goal)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine exact_fact_find(
@@ -588,8 +609,9 @@ public machine exact_fact_find(
     fact_nodes: @[u64],
     goal: PropNode
 ) -> u64
-    requires table_len <= table.length {
-    match table_len == 0u64 {
+    requires table_len <= table.length
+{
+    let outcome: u64 = match table_len == 0u64 {
         true -> INVALID_U64,
         false -> {
             let ek: KeyOrdinal = exact_fact_key(goal);
@@ -611,14 +633,15 @@ public machine exact_fact_find(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Direct scalar bound recognition (`fact_tables::direct_scalar_bound_value`).
 public machine direct_scalar_bound_value(
     position: PropNode
 ) -> DirectBound {
-    match position.kind == PROP_EQUAL {
+    let outcome: DirectBound = match position.kind == PROP_EQUAL {
         true ->
             match position.left.kind == LEAF_VALUE && position.left.is_integer && position.right.kind == LEAF_INT_LIT {
                 true -> DirectBound {
@@ -676,7 +699,8 @@ public machine direct_scalar_bound_value(
                         has_upper: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Push conjunction children onto a flat stack for iterative traversal.
@@ -691,8 +715,9 @@ machine push_children(
     requires position <= end
     requires sp <= stack.length
     ensures result <= stack.length
-    terminates by end - position {
-    match position < end {
+    terminates by end - position
+{
+    let outcome: u64 = match position < end {
         false -> sp,
         true ->
             match sp < stack.length {
@@ -702,7 +727,8 @@ machine push_children(
                     push_children(children, position + 1u64, end, stack, sp + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine arm_bound_dir_loop(
@@ -719,8 +745,9 @@ machine arm_bound_dir_loop(
     requires stack.length <= 1048576u64
     requires sp <= stack.length
     requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 1048577u64 * rem_unvisited + sp
+{
+    let outcome: DirectBound = match sp == 0u64 {
         true -> DirectBound {
                 present: has_lower || has_upper,
                 value_id: target,
@@ -751,15 +778,14 @@ machine arm_bound_dir_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true -> arm_bound_dir_loop(nodes, children, target, stack, sp2, has_lower, has_upper, visited, next_rem),
                                                 false ->
@@ -797,7 +823,8 @@ machine arm_bound_dir_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_slice(
@@ -807,14 +834,15 @@ machine clear_bool_slice(
 )
     requires byte_length <= buffer.length
     requires position <= byte_length
-    terminates by byte_length - position {
+    terminates by byte_length - position
+{
     match position < byte_length {
         false -> {},
         true -> {
             buffer[position] = false;
             clear_bool_slice(buffer, position + 1u64, byte_length)
         }
-    }
+    };
 }
 
 machine min_visit_cap(
@@ -822,12 +850,13 @@ machine min_visit_cap(
     visited_len: u64
 ) -> u64
     ensures result <= visited_len
-    ensures result <= 1048576u64 {
+    ensures result <= 1048576u64
+{
     let bounded_nodes: u64 = match node_len <= visited_len {
         true -> node_len,
         false -> visited_len
     };
-    match bounded_nodes <= 1048576u64 {
+    transition bounded_nodes <= 1048576u64 {
         true -> bounded_nodes,
         false -> 1048576u64
     }
@@ -841,8 +870,9 @@ public machine arm_direct_bound_directions_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> DirectBound
-    requires stack.length >= 1u64 {
-    match stack.length <= 1048576u64 {
+    requires stack.length >= 1u64
+{
+    let outcome: DirectBound = match stack.length <= 1048576u64 {
         false -> DirectBound {
                 present: false,
                 value_id: target,
@@ -855,7 +885,8 @@ public machine arm_direct_bound_directions_with_scratch(
             stack[0u64] = arm_id;
             arm_bound_dir_loop(nodes, children, target, stack, 1u64, false, false, visited, init_rem)
         }
-    }
+    };
+    outcome
 }
 
 machine find_candidate_slot_u64(
@@ -867,15 +898,17 @@ machine find_candidate_slot_u64(
     requires byte_length <= buffer.length
     requires position <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - position {
-    match position < byte_length {
+    terminates by byte_length - position
+{
+    let outcome: u64 = match position < byte_length {
         false -> byte_length,
         true ->
             match buffer[position] == value {
                 true -> position,
                 false -> find_candidate_slot_u64(buffer, position + 1u64, byte_length, value)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_arm0_candidates(
@@ -899,8 +932,9 @@ machine collect_arm0_candidates(
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
-    terminates by 1048577u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 1048577u64 * rem_unvisited + sp
+{
+    let outcome: u64 = match sp == 0u64 {
         true -> cand_len,
         false -> {
             let cur_id: u64 = stack[sp - 1u64];
@@ -921,15 +955,14 @@ machine collect_arm0_candidates(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     collect_arm0_candidates(
@@ -980,7 +1013,8 @@ machine collect_arm0_candidates(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_arm_candidates_loop(
@@ -1001,7 +1035,8 @@ machine scan_arm_candidates_loop(
     requires cand_len <= arm_lower.length
     requires cand_len <= arm_upper.length
     requires rem_unvisited <= 1048576u64
-    terminates by 1048577u64 * rem_unvisited + sp {
+    terminates by 1048577u64 * rem_unvisited + sp
+{
     match sp == 0u64 {
         true -> {},
         false -> {
@@ -1023,15 +1058,14 @@ machine scan_arm_candidates_loop(
                                         true -> {
                                             let state: u64 = current.premise_or_start;
                                             let left_bound: u64 = current.conclusion_or_len;
-                                            let sp2: u64 = match
-                                            state <= children.length {
-                                                true -> match left_bound <= children.length -
-                                                state {
-                                                    true -> push_children(children, state, state + left_bound, stack, next_sp), false -> next_sp
-                                                }
-                                                , false -> next_sp
-                                            }
-                                            ;
+                                            let sp2: u64 = match state <= children.length {
+                                                true ->
+                                                    match left_bound <= children.length - state {
+                                                        true -> push_children(children, state, state + left_bound, stack, next_sp),
+                                                        false -> next_sp
+                                                    },
+                                                false -> next_sp
+                                            };
                                             match (1048577u64 * next_rem + sp2) < (1048577u64 * rem_unvisited + sp) {
                                                 true ->
                                                     scan_arm_candidates_loop(
@@ -1072,7 +1106,7 @@ machine scan_arm_candidates_loop(
                     }
             }
         }
-    }
+    };
 }
 
 machine intersect_and_compact_candidates(
@@ -1096,8 +1130,9 @@ machine intersect_and_compact_candidates(
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
-    terminates by cand_len - read_index {
-    match read_index < cand_len {
+    terminates by cand_len - read_index
+{
+    let outcome: u64 = match read_index < cand_len {
         false -> write_index,
         true -> {
             let next_lower: bool8 = cand_lower[read_index] && arm_lower[read_index];
@@ -1112,7 +1147,8 @@ machine intersect_and_compact_candidates(
                 false -> intersect_and_compact_candidates(cands, cand_lower, cand_upper, arm_lower, arm_upper, read_index + 1u64, write_index, cand_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine filter_remaining_arms_loop(
@@ -1141,8 +1177,9 @@ machine filter_remaining_arms_loop(
     ensures result <= cands.length
     ensures result <= cand_lower.length
     ensures result <= cand_upper.length
-    terminates by arm_end - arm_pos {
-    match cand_len == 0u64 || arm_pos >= arm_end {
+    terminates by arm_end - arm_pos
+{
+    let outcome: u64 = match cand_len == 0u64 || arm_pos >= arm_end {
         true -> cand_len,
         false -> {
             clear_bool_slice(arm_lower, 0u64, cand_len);
@@ -1167,7 +1204,8 @@ machine filter_remaining_arms_loop(
                 surviving
             )
         }
-    }
+    };
+    outcome
 }
 
 machine copy_surviving_candidates(
@@ -1179,14 +1217,15 @@ machine copy_surviving_candidates(
     requires limit <= cands.length
     requires limit <= out.length
     requires position <= limit
-    terminates by limit - position {
+    terminates by limit - position
+{
     match position < limit {
         false -> {},
         true -> {
             out[position] = cands[position];
             copy_surviving_candidates(cands, out, position + 1u64, limit)
         }
-    }
+    };
 }
 
 // Find all values that have a unanimous lower or upper direct scalar bound across
@@ -1210,9 +1249,10 @@ public machine unanimous_disjunction_bound_values_with_scratch(
     requires arm_end <= children.length
     requires arm_start <= arm_end
     requires stack.length >= 1u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let scratch_ok: bool8 = (arm_start < arm_end) && (stack.length <= 1048576u64) && (cand_lower.length <= arm_lower.length) && (cand_upper.length <= arm_upper.length);
-    match scratch_ok {
+    let outcome: u64 = match scratch_ok {
         false -> 0u64,
         true -> {
             let init_rem: u64 = min_visit_cap(nodes.length, visited.length);
@@ -1240,7 +1280,8 @@ public machine unanimous_disjunction_bound_values_with_scratch(
             copy_surviving_candidates(cands, out, 0u64, written);
             written
         }
-    }
+    };
+    outcome
 }
 
 machine collect_all_disjunction_facts_loop(
@@ -1255,8 +1296,9 @@ machine collect_all_disjunction_facts_loop(
     requires fact_index <= fact_count
     requires written <= out_disjunctions.length
     ensures result <= out_disjunctions.length
-    terminates by fact_count - fact_index {
-    match fact_index < fact_count {
+    terminates by fact_count - fact_index
+{
+    let outcome: u64 = match fact_index < fact_count {
         false -> written,
         true -> {
             let node_id: u64 = fact_nodes[fact_index];
@@ -1269,7 +1311,8 @@ machine collect_all_disjunction_facts_loop(
             };
             collect_all_disjunction_facts_loop(nodes, fact_nodes, fact_count, fact_index + 1u64, out_disjunctions, next_written)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `BoundFacts::all_disjunctions()`: collect ordinals of all
@@ -1281,7 +1324,8 @@ public machine collect_all_disjunction_facts(
     out_disjunctions: @mutable [u64]
 ) -> u64
     requires fact_count <= fact_nodes.length
-    ensures result <= out_disjunctions.length {
+    ensures result <= out_disjunctions.length
+{
     collect_all_disjunction_facts_loop(nodes, fact_nodes, fact_count, 0u64, out_disjunctions, 0u64)
 }
 
@@ -1297,7 +1341,8 @@ public machine bound_facts_next(
     cursor: BoundFactCursor
 ) -> NextBoundResult
     requires value_count < by_value_offsets.length
-    requires fallback_len <= fallback.length {
+    requires fallback_len <= fallback.length
+{
     let has_local_range: bool8 = value_id < value_count;
     let l_start: u64 = match has_local_range {
         true -> by_value_offsets[value_id],
@@ -1326,7 +1371,7 @@ public machine bound_facts_next(
         true -> fallback[cursor.fallback_position],
         false -> 0u64
     };
-    match has_local && has_fb {
+    let outcome: NextBoundResult = match has_local && has_fb {
         true -> {
             let next_vp: u64 = match local_val <= fb_val {
                 true -> cursor.value_position + 1u64,
@@ -1371,7 +1416,8 @@ public machine bound_facts_next(
                         false -> NextBoundResult { present: false, fact_index: 0u64, cursor: cursor }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // `ProofSearchActivity` scope/continuation/budget helpers.
@@ -1392,7 +1438,7 @@ public machine activity_with_mode(
 public machine activity_index_expansion_terms(
     act: ProofSearchActivity
 ) -> u64 {
-    match act.has_index_limit {
+    transition act.has_index_limit {
         true -> act.index_expansion_terms,
         false -> DEFAULT_PROOF_INDEX_EXPANSION_TERMS
     }
@@ -1436,7 +1482,7 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match right <= INVALID_U64 - left {
+    transition right <= INVALID_U64 - left {
         true -> left + right,
         false -> INVALID_U64
     }
@@ -1498,14 +1544,15 @@ machine zero_bound_offsets(
 )
     requires index <= count
     requires count <= buffer.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             buffer[index] = 0u64;
             zero_bound_offsets(index + 1u64, count, buffer)
         }
-    }
+    };
 }
 
 machine count_value_fact_degrees(
@@ -1518,7 +1565,8 @@ machine count_value_fact_degrees(
     requires pair_index <= pair_count
     requires pair_count <= pairs.length
     requires value_count < offsets.length
-    terminates by pair_count - pair_index {
+    terminates by pair_count - pair_index
+{
     match pair_index >= pair_count {
         true -> {},
         false -> {
@@ -1537,7 +1585,7 @@ machine count_value_fact_degrees(
             };
             count_value_fact_degrees(pair_index + 1u64, pair_count, value_count, pairs, offsets)
         }
-    }
+    };
 }
 
 machine prefix_sum_bound_offsets(
@@ -1547,8 +1595,9 @@ machine prefix_sum_bound_offsets(
 ) -> u64
     requires slot_index <= value_count
     requires value_count < offsets.length
-    terminates by value_count - slot_index {
-    match slot_index >= value_count {
+    terminates by value_count - slot_index
+{
+    let outcome: u64 = match slot_index >= value_count {
         true -> offsets[value_count],
         false -> {
             let prev: u64 = offsets[slot_index];
@@ -1561,7 +1610,8 @@ machine prefix_sum_bound_offsets(
             };
             prefix_sum_bound_offsets(slot_index + 1u64, value_count, offsets)
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bound_cursors(
@@ -1573,14 +1623,15 @@ machine copy_bound_cursors(
     requires index <= count
     requires count <= source.length
     requires count <= destination.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_bound_cursors(index + 1u64, count, source, destination)
         }
-    }
+    };
 }
 
 machine scatter_value_fact_pairs(
@@ -1596,8 +1647,9 @@ machine scatter_value_fact_pairs(
     requires pair_count <= pairs.length
     requires value_count <= write_cursors.length
     requires written <= 1048576u64
-    terminates by pair_count - pair_index {
-    match pair_index >= pair_count {
+    terminates by pair_count - pair_index
+{
+    let outcome: u64 = match pair_index >= pair_count {
         true -> written,
         false -> {
             let pair: ValueFactPair = pairs[pair_index];
@@ -1617,7 +1669,8 @@ machine scatter_value_fact_pairs(
             };
             scatter_value_fact_pairs(pair_index + 1u64, pair_count, value_count, next_written, pairs, write_cursors, by_value_facts)
         }
-    }
+    };
+    outcome
 }
 
 // Build flat two-pass CSR `by_value_offsets`/`by_value_facts` from deduplicated
@@ -1633,7 +1686,8 @@ public machine build_bound_facts_csr(
 ) -> u64
     requires pair_count <= pairs.length
     requires value_count < by_value_offsets.length
-    requires value_count <= write_cursors.length {
+    requires value_count <= write_cursors.length
+{
     zero_bound_offsets(0u64, value_count + 1u64, by_value_offsets);
     count_value_fact_degrees(0u64, pair_count, value_count, pairs, by_value_offsets);
     let _total: u64 = prefix_sum_bound_offsets(0u64, value_count, by_value_offsets);
@@ -1656,7 +1710,7 @@ machine value_fact_pair_less(
     left: ValueFactPair,
     right: ValueFactPair
 ) -> bool8 {
-    match left.value_id != right.value_id {
+    transition left.value_id != right.value_id {
         true -> left.value_id < right.value_id,
         false -> left.fact_index < right.fact_index
     }
@@ -1676,7 +1730,8 @@ machine sift_down_value_fact_pairs(
 )
     requires heap_length <= pairs.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -1707,7 +1762,7 @@ machine sift_down_value_fact_pairs(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_value_fact_pairs_heap(
@@ -1717,7 +1772,8 @@ machine build_value_fact_pairs_heap(
 )
     requires heap_length <= pairs.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -1725,7 +1781,7 @@ machine build_value_fact_pairs_heap(
             sift_down_value_fact_pairs(pairs, heap_length, root_index);
             build_value_fact_pairs_heap(pairs, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_value_fact_pairs_heap(
@@ -1733,7 +1789,8 @@ machine extract_value_fact_pairs_heap(
     heap_length: u64
 )
     requires heap_length <= pairs.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -1744,21 +1801,22 @@ machine extract_value_fact_pairs_heap(
             sift_down_value_fact_pairs(pairs, last_index, 0u64);
             extract_value_fact_pairs_heap(pairs, last_index)
         }
-    }
+    };
 }
 
 machine sort_value_fact_pairs_heapsort(
     pairs: @mutable [ValueFactPair],
     pair_count: u64
 )
-    requires pair_count <= pairs.length {
+    requires pair_count <= pairs.length
+{
     match pair_count <= 1u64 {
         true -> {},
         false -> {
             build_value_fact_pairs_heap(pairs, pair_count, pair_count / 2u64);
             extract_value_fact_pairs_heap(pairs, pair_count);
         }
-    }
+    };
 }
 
 machine dedup_sorted_value_fact_pairs_loop(
@@ -1772,8 +1830,9 @@ machine dedup_sorted_value_fact_pairs_loop(
     requires write_index <= read_index
     ensures result <= pair_count
     ensures result <= pairs.length
-    terminates by pair_count - read_index {
-    match read_index < pair_count {
+    terminates by pair_count - read_index
+{
+    let outcome: u64 = match read_index < pair_count {
         false -> write_index,
         true -> {
             let current: ValueFactPair = pairs[read_index];
@@ -1789,7 +1848,8 @@ machine dedup_sorted_value_fact_pairs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_sorted_overflow_pairs_loop(
@@ -1810,8 +1870,9 @@ machine pack_sorted_overflow_pairs_loop(
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
     ensures result.fact_count <= overflow_facts.length
-    terminates by unique_count - pair_index {
-    match pair_index < unique_count {
+    terminates by unique_count - pair_index
+{
+    let outcome: OverflowCsrSummary = match pair_index < unique_count {
         false -> {
             overflow_offsets[key_count] = fact_count;
             OverflowCsrSummary { key_count: key_count, fact_count: fact_count }
@@ -1867,7 +1928,8 @@ machine pack_sorted_overflow_pairs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_overflow_value_facts_csr(
@@ -1881,8 +1943,9 @@ public machine build_overflow_value_facts_csr(
     requires overflow_offsets.length > 0u64
     ensures result.key_count <= overflow_keys.length
     ensures result.key_count < overflow_offsets.length
-    ensures result.fact_count <= overflow_facts.length {
-    match pair_count == 0u64 {
+    ensures result.fact_count <= overflow_facts.length
+{
+    let outcome: OverflowCsrSummary = match pair_count == 0u64 {
         true -> {
             overflow_offsets[0u64] = 0u64;
             OverflowCsrSummary { key_count: 0u64, fact_count: 0u64 }
@@ -1897,7 +1960,8 @@ public machine build_overflow_value_facts_csr(
             let unique_count: u64 = dedup_sorted_value_fact_pairs_loop(pairs, pair_count, 0u64, 0u64);
             pack_sorted_overflow_pairs_loop(pairs, unique_count, 0u64, overflow_keys, overflow_offsets, overflow_facts, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine find_overflow_key_loop(
@@ -1911,8 +1975,9 @@ machine find_overflow_key_loop(
     requires low_index <= key_count
     requires remaining_span <= key_count - low_index
     ensures result <= key_count
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -1934,7 +1999,8 @@ machine find_overflow_key_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_overflow_value_facts_range(
@@ -1944,9 +2010,10 @@ public machine lookup_overflow_value_facts_range(
     target_value: u64
 ) -> RangeU64
     requires key_count <= overflow_keys.length
-    requires key_count < overflow_offsets.length {
+    requires key_count < overflow_offsets.length
+{
     let key_index: u64 = find_overflow_key_loop(overflow_keys, key_count, target_value, 0u64, key_count);
-    match key_index < key_count && overflow_keys[key_index] == target_value {
+    transition key_index < key_count && overflow_keys[key_index] == target_value {
         true -> RangeU64 {
                 start: overflow_offsets[key_index],
                 end: overflow_offsets[key_index + 1u64]
@@ -1987,8 +2054,9 @@ public machine implication_premise_boolean_refuted(
     bool_known: @[bool8],
     bool_value: @[bool8]
 ) -> bool8
-    requires bool_known.length == bool_value.length {
-    match premise_node.kind == PROP_EQUAL {
+    requires bool_known.length == bool_value.length
+{
+    let outcome: bool8 = match premise_node.kind == PROP_EQUAL {
         false -> false,
         true ->
             match premise_node.left.kind == LEAF_VALUE && premise_node.right.kind == LEAF_BOOL {
@@ -2013,7 +2081,8 @@ public machine implication_premise_boolean_refuted(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine filter_implications_loop(
@@ -2039,8 +2108,9 @@ machine filter_implications_loop(
     requires skipped_discharged <= fact_index
     requires skipped_refuted <= fact_index
     requires hashed_implications <= fact_index
-    terminates by fact_count - fact_index {
-    match fact_index < fact_count {
+    terminates by fact_count - fact_index
+{
+    let outcome: FilteredImplicationSummary = match fact_index < fact_count {
         false ->
             FilteredImplicationSummary {
                 kept_count: kept_count,
@@ -2141,7 +2211,8 @@ machine filter_implications_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Filters active implications in O(N) without walking refuted or discharged
@@ -2158,7 +2229,8 @@ public machine filter_active_implications(
 ) -> FilteredImplicationSummary
     requires fact_count <= fact_nodes.length
     requires fact_count <= fact_discharged.length
-    requires bool_known.length == bool_value.length {
+    requires bool_known.length == bool_value.length
+{
     filter_implications_loop(
         nodes,
         fact_nodes,

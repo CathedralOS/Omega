@@ -28,7 +28,7 @@ public machine normalize_coeff_mod(
     value: i64,
     modulus: i64
 ) -> i64 {
-    match modulus <= 0i64 {
+    let outcome: i64 = match modulus <= 0i64 {
         true -> value,
         false ->
             match value >= 0i64 && value < modulus {
@@ -41,13 +41,14 @@ public machine normalize_coeff_mod(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine negate_i64(
     value: i64
 ) -> CheckedI64 {
-    match value == -9223372036854775808i64 {
+    transition value == -9223372036854775808i64 {
         true -> CheckedI64 { ok: false, value: 0i64 },
         false -> CheckedI64 { ok: true, value: 0i64 -% value }
     }
@@ -77,7 +78,7 @@ machine push_term(
     modulus: i64
 ) -> MergeResult {
     let reduced: i64 = normalize_coeff_mod(coeff, modulus);
-    match reduced == 0i64 {
+    let outcome: MergeResult = match reduced == 0i64 {
         true -> MergeResult { ok: true, len: out_len },
         false ->
             match out_len >= out.length {
@@ -87,7 +88,8 @@ machine push_term(
                     MergeResult { ok: true, len: out_len + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine merge_step(
@@ -108,10 +110,11 @@ machine merge_step(
         && rem_r <= rhs_bound
         && lhs_bound <= 4294967295u64
         && rhs_bound <= 4294967295u64
-    terminates by rem_l + rem_r {
+    terminates by rem_l + rem_r
+{
     let has_l: bool8 = rem_l > 0u64;
     let has_r: bool8 = rem_r > 0u64;
-    match !has_l && !has_r {
+    let outcome: MergeResult = match !has_l && !has_r {
         true -> MergeResult { ok: true, len: out_len },
         false ->
             match has_l && !has_r {
@@ -213,7 +216,8 @@ machine merge_step(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine merge_normal_forms(
@@ -225,7 +229,7 @@ public machine merge_normal_forms(
     modulus: i64,
     out: @mutable [MonomialTerm]
 ) -> MergeResult {
-    match lhs_len > lhs.length || rhs_len > rhs.length || lhs_len > 4294967295u64 || rhs_len > 4294967295u64 {
+    transition lhs_len > lhs.length || rhs_len > rhs.length || lhs_len > 4294967295u64 || rhs_len > 4294967295u64 {
         true -> MergeResult { ok: false, len: 0u64 },
         false -> merge_step(lhs, lhs_len, lhs_len, rhs, rhs_len, rhs_len, negate_rhs, modulus, out, 0u64)
     }
@@ -241,7 +245,7 @@ public machine forms_equal_modulo(
     scratch: @mutable [MonomialTerm]
 ) -> bool8 {
     let diff: MergeResult = merge_normal_forms(lhs, lhs_len, rhs, rhs_len, true, modulus, scratch);
-    match diff.ok && diff.len == 0u64 {
+    let outcome: bool8 = match diff.ok && diff.len == 0u64 {
         true -> true,
         false ->
             match !allow_negated {
@@ -251,7 +255,8 @@ public machine forms_equal_modulo(
                     sum.ok && sum.len == 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine cast_interval_intersect(

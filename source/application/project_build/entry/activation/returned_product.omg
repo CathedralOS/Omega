@@ -44,7 +44,7 @@ public machine complete_closed(
     output: @mutable [u8]
 ) -> Destination {
     let product: Destination = read(semantic, identities, records, vm, receiver, root, output);
-    transition {
+    let outcome: Destination = match {
         !(product in Destination::Unselected) && !(product in Destination::Named) && !(product in Destination::Successor) -> product,
         _ ->
             match active_case(semantic, identities, records, vm, receiver, root, "package_root") {
@@ -52,7 +52,7 @@ public machine complete_closed(
                     match selected {
                         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
                             let label: |views|::FieldSpan = case_label(semantic, identities, identity as u64);
-                            transition {
+                            match {
                                 |views|::view_bytes_equal(semantic, label, "Directory") -> Destination::DirectoryNeedsHost,
                                 field_count != 0 || !|views|::view_bytes_equal(semantic, label, "Current") -> Destination::InvalidPackageRoot,
                                 !empty_directories(semantic, identities, records, receiver) -> Destination::InvalidDirectories,
@@ -67,7 +67,7 @@ public machine complete_closed(
                                         false,
                                         false
                                     );
-                                    transition {
+                                    match {
                                         status == |lifecycle|::COMPLETION_MISSING_PROJECT_ROLE -> Destination::MissingProjectRole,
                                         status == |lifecycle|::COMPLETION_OK -> product,
                                         _ -> Destination::InvalidPlan
@@ -79,7 +79,8 @@ public machine complete_closed(
                     },
                 _ -> Destination::InvalidPackageRoot
             }
-    }
+    };
+    outcome
 }
 
 // Without a host the only possible BuildDirectories is its empty record.
@@ -89,7 +90,7 @@ machine empty_directories(
     records: @[|catalog|::StructuralRow],
     receiver: u64
 ) -> bool8 {
-    transition |catalog|::find_field(semantic, identities, records, receiver, "directories") {
+    let outcome: bool8 = match |catalog|::find_field(semantic, identities, records, receiver, "directories") {
         |catalog|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Structural { type_id } ->
@@ -97,7 +98,8 @@ machine empty_directories(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 
     machine empty_record(
         rows: @[|catalog|::StructuralRow],
@@ -106,12 +108,13 @@ machine empty_directories(
         end: u64
     ) -> bool8
         requires first <= end && end <= rows.length
-        terminates by end - first {
-        transition first == end || id == 0 {
+        terminates by end - first
+    {
+        let outcome: bool8 = match first == end || id == 0 {
             true -> false,
             false -> {
                 let middle: u64 = first + (end - first) / 2;
-                transition {
+                match {
                     middle < first || middle >= end -> false,
                     end - (middle + 1) >= end - first || middle - first >= end - first -> false,
                     rows[middle].header.type_id < id -> empty_record(rows, id, middle + 1, end),
@@ -119,7 +122,8 @@ machine empty_directories(
                     _ -> rows[middle].header.shape.shape_tag == |types|::TAG_RECORD_PACKED && rows[middle].field_count == 0 && rows[middle].clause_count == 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -132,11 +136,12 @@ public machine read(
     root: u64,
     output: @mutable [u8]
 ) -> Destination {
-    transition active_case(semantic, identities, records, vm, receiver, root, "product") {
+    let outcome: Destination = match active_case(semantic, identities, records, vm, receiver, root, "product") {
         Selection::Selected { selected, path } -> decode(semantic, identities, selected, vm, root, path, output),
         Selection::InvalidCase -> Destination::InvalidCase,
         Selection::InvalidPlan -> Destination::InvalidPlan
-    }
+    };
+    outcome
 }
 
 data Selection [copy] {
@@ -154,11 +159,11 @@ machine active_case(
     root: u64,
     key: @[u8]
 ) -> Selection {
-    transition |catalog|::find_field(semantic, identities, records, receiver, key) {
+    let outcome: Selection = match |catalog|::find_field(semantic, identities, records, receiver, key) {
         |catalog|::NamedField::Found { value } -> {
             let path: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, value.header.identity as u64);
             let active: |storage|::CaseLookupResult = |storage|::case_get(vm, root, path);
-            transition {
+            match {
                 root == 0 || value.header.relevance != |fields|::TAG_RELEVANCE_RELEVANT -> Selection::InvalidPlan,
                 !active.found || active.case_id == 0 -> Selection::InvalidCase,
                 _ ->
@@ -173,7 +178,8 @@ machine active_case(
             }
         },
         _ -> Selection::InvalidPlan
-    }
+    };
+    outcome
 }
 
 machine decode(
@@ -185,10 +191,10 @@ machine decode(
     path: |storage|::PathKey,
     output: @mutable [u8]
 ) -> Destination {
-    transition selected {
+    let outcome: Destination = match selected {
         |catalog|::CaseLookup::Found { identity, field_count,.. } -> {
             let variant: u8 = case_kind(semantic, identities, identity as u64);
-            transition {
+            match {
                 variant == |project|::PRODUCT_VARIANT_UNSELECTED && field_count == 0 -> Destination::Unselected,
                 variant == |project|::PRODUCT_VARIANT_WORKSPACE -> Destination::WorkspaceNeedsHost,
                 !|project|::product_variant_has_named_identity(variant) && variant != |project|::PRODUCT_VARIANT_INTERPRETED_BUILD -> Destination::InvalidCase,
@@ -198,11 +204,11 @@ machine decode(
                         true -> "entry",
                         false -> "name"
                     };
-                    transition |catalog|::find_case_field(semantic, identities, selected, key) {
+                    match |catalog|::find_case_field(semantic, identities, selected, key) {
                         |catalog|::NamedField::Found { value } -> {
                             let field: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, value.header.identity as u64);
                             let stored: |storage|::PlaceLookupResult = |storage|::byte_field_get(vm, root, field);
-                            transition {
+                            match {
                                 !stored.found || !shared_view(@value) -> Destination::InvalidPayload,
                                 stored.binding.access != |tags|::ACCESS_SHARED_BORROW && stored.binding.access != |tags|::ACCESS_OWNED ->
                                     Destination::InvalidPayload,
@@ -218,7 +224,8 @@ machine decode(
             }
         },
         _ -> Destination::InvalidCase
-    }
+    };
+    outcome
 }
 
 machine shared_view(
@@ -240,11 +247,11 @@ machine retain(
     let start: u64 = binding.offset;
     let length: u64 = binding.len;
     let successor: bool8 = variant == |project|::PRODUCT_VARIANT_INTERPRETED_BUILD;
-    transition {
+    let outcome: Destination = match {
         length > binding.cap || start > backing.length || length > backing.length - start -> Destination::InvalidPayload,
         _ -> {
             let text: @[u8] = @backing[start..start + length];
-            transition {
+            match {
                 !|bytes|::valid_utf8(text) -> Destination::InvalidText,
                 successor && !|declarations|::build_entry_is_valid(text) -> Destination::InvalidEntryPath,
                 // The original name is part of a project identity diagnostic.
@@ -255,7 +262,8 @@ machine retain(
                 _ -> Destination::Named { variant: variant, length: length }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine case_kind(
@@ -264,7 +272,7 @@ machine case_kind(
     id: u64
 ) -> u8 {
     let label: |views|::FieldSpan = case_label(semantic, identities, id);
-    transition {
+    let outcome: u8 = match {
         |views|::view_bytes_equal(semantic, label, "Unselected") -> |project|::PRODUCT_VARIANT_UNSELECTED,
         |views|::view_bytes_equal(semantic, label, "Package") -> |project|::PRODUCT_VARIANT_PACKAGE,
         |views|::view_bytes_equal(semantic, label, "Application") -> |project|::PRODUCT_VARIANT_APPLICATION,
@@ -272,7 +280,8 @@ machine case_kind(
         |views|::view_bytes_equal(semantic, label, "InterpretedBuild") -> |project|::PRODUCT_VARIANT_INTERPRETED_BUILD,
         |views|::view_bytes_equal(semantic, label, "Workspace") -> |project|::PRODUCT_VARIANT_WORKSPACE,
         _ -> 255
-    }
+    };
+    outcome
 }
 
 // The Rust evaluator matches the last component of a qualified case.
@@ -281,11 +290,11 @@ public machine case_label(
     identities: @[|prefix|::IdentitySlot],
     id: u64
 ) -> |views|::FieldSpan {
-    transition {
+    let outcome: |views|::FieldSpan = match {
         id == 0 || id >= identities.length -> |views|::FieldSpan { .. },
         _ -> {
             let full: |prefix|::IdentitySlot = identities[id];
-            transition {
+            match {
                 full.start >= full.end || full.end > semantic.length -> |views|::FieldSpan { .. },
                 _ -> {
                     let start: u64 = last(@semantic[full.start..full.end], full.end - full.start);
@@ -296,7 +305,8 @@ public machine case_label(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine last(
         name: @[u8],
@@ -304,7 +314,8 @@ public machine case_label(
     ) -> u64
         requires end <= name.length
         ensures result <= end
-        terminates by end {
+        terminates by end
+    {
         transition {
             end < 2 -> 0,
             name[end - 1] == 58 && name[end - 2] == 58 -> end,

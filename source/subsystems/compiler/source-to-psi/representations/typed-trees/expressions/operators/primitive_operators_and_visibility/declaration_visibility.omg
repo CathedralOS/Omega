@@ -60,8 +60,9 @@ machine owning_machine_retained_loop(
     current: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match current == INVALID_SYM || remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match current == INVALID_SYM || remaining == 0u64 {
         true -> true,
         false -> {
             let index: u64 = current as u64;
@@ -76,7 +77,8 @@ machine owning_machine_retained_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine owning_machine_is_retained(
@@ -94,8 +96,9 @@ machine consistent_visibility_loop(
     seen: u8
 ) -> u8
     requires index <= headers.length
-    terminates by headers.length - index {
-    match index == headers.length {
+    terminates by headers.length - index
+{
+    let outcome: u8 = match index == headers.length {
         true -> seen,
         false -> {
             let row: RetainedHeader = headers[index];
@@ -117,7 +120,8 @@ machine consistent_visibility_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_retained_measure_loop(
@@ -126,8 +130,9 @@ machine has_retained_measure_loop(
     index: u64
 ) -> bool8
     requires index <= headers.length
-    terminates by headers.length - index {
-    match index == headers.length {
+    terminates by headers.length - index
+{
+    let outcome: bool8 = match index == headers.length {
         true -> false,
         false -> {
             let row: RetainedHeader = headers[index];
@@ -136,7 +141,8 @@ machine has_retained_measure_loop(
                 false -> has_retained_measure_loop(headers, target_symbol, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine climb_transparent_parents_loop(
@@ -144,8 +150,9 @@ machine climb_transparent_parents_loop(
     current: u32,
     remaining: u64
 ) -> u32
-    terminates by remaining {
-    match current == INVALID_SYM || remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u32 = match current == INVALID_SYM || remaining == 0u64 {
         true -> current,
         false -> {
             let index: u64 = current as u64;
@@ -160,7 +167,8 @@ machine climb_transparent_parents_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine declaration_visibility_loop(
@@ -169,8 +177,9 @@ machine declaration_visibility_loop(
     current: u32,
     remaining: u64
 ) -> u8
-    terminates by remaining {
-    match current == INVALID_SYM || remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match current == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {
             let index: u64 = current as u64;
@@ -200,7 +209,8 @@ machine declaration_visibility_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declaration_visibility(
@@ -219,15 +229,17 @@ machine visited_contains_u32_loop(
 ) -> bool8
     requires byte_length <= visited.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false ->
             match visited[index] == target {
                 true -> true,
                 false -> visited_contains_u32_loop(visited, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine authored_machine_visibility(
@@ -236,7 +248,7 @@ machine authored_machine_visibility(
     machine_sym: u32
 ) -> u8 {
     let index: u64 = machine_sym as u64;
-    match machine_sym == INVALID_SYM || index >= symbols.length {
+    let outcome: u8 = match machine_sym == INVALID_SYM || index >= symbols.length {
         true -> VIS_NONE,
         false -> {
             let owner: u32 = symbols[index].declaration_owner;
@@ -246,7 +258,8 @@ machine authored_machine_visibility(
                 false -> declaration_visibility(symbols, headers, machine_sym)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authored_chain_loop(
@@ -258,8 +271,9 @@ machine authored_chain_loop(
     remaining: u64
 ) -> u8
     requires v_len <= visited.length
-    terminates by remaining {
-    match declaration == INVALID_SYM || remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match declaration == INVALID_SYM || remaining == 0u64 {
         true -> VIS_NONE,
         false -> {
             let index: u64 = declaration as u64;
@@ -289,7 +303,8 @@ machine authored_chain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authored_selection_visibility(
@@ -299,7 +314,7 @@ public machine authored_selection_visibility(
     visited: @mutable [u32]
 ) -> u8 {
     let index: u64 = symbol as u64;
-    match symbol == INVALID_SYM || index >= symbols.length {
+    let outcome: u8 = match symbol == INVALID_SYM || index >= symbols.length {
         true -> VIS_NONE,
         false -> {
             let entry: SymbolEntry = symbols[index];
@@ -317,5 +332,6 @@ public machine authored_selection_visibility(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -69,8 +69,9 @@ public machine match_vec_lanes(
     byte_length: u64,
     start_byte: u8
 ) -> MatchVregResult
-    requires byte_length <= slice.length && byte_length <= 16u64 && (start_byte as u64) + byte_length <= 255u64 {
-    match byte_length == 0u64 {
+    requires byte_length <= slice.length && byte_length <= 16u64 && (start_byte as u64) + byte_length <= 255u64
+{
+    let outcome: MatchVregResult = match byte_length == 0u64 {
         true -> MatchVregResult { matched: false, vreg: 0u32 },
         _ -> {
             let first: SymByte = slice[0u64];
@@ -85,7 +86,8 @@ public machine match_vec_lanes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check(
         slice: @[SymByte],
@@ -95,8 +97,9 @@ public machine match_vec_lanes(
         index: u64
     ) -> bool8
         requires byte_length <= slice.length && index <= byte_length && byte_length <= 16u64 && start_u64 <= 255u64 && start_u64 + byte_length <= 255u64
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
                 let sb: SymByte = slice[index];
                 let expected: u64 = start_u64 + index;
@@ -106,7 +109,8 @@ public machine match_vec_lanes(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -116,8 +120,9 @@ public machine match_gpr_bytes(
     slice: @[SymByte],
     byte_length: u64
 ) -> MatchVregResult
-    requires byte_length <= slice.length && byte_length <= 8u64 {
-    match byte_length == 0u64 {
+    requires byte_length <= slice.length && byte_length <= 8u64
+{
+    let outcome: MatchVregResult = match byte_length == 0u64 {
         true -> MatchVregResult { matched: false, vreg: 0u32 },
         _ -> {
             let first: SymByte = slice[0u64];
@@ -132,7 +137,8 @@ public machine match_gpr_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check(
         slice: @[SymByte],
@@ -141,8 +147,9 @@ public machine match_gpr_bytes(
         index: u64
     ) -> bool8
         requires byte_length <= slice.length && index <= byte_length && byte_length <= 8u64
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true -> {
                 let sb: SymByte = slice[index];
                 match sb.kind == SYM_GPR_BYTE && sb.vreg == vreg && (sb.byte_or_lane as u64) == index {
@@ -151,7 +158,8 @@ public machine match_gpr_bytes(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -159,9 +167,10 @@ public machine match_gpr_bytes(
 public machine match_vec_half_bytes(
     slice: @[SymByte]
 ) -> MatchHalfResult
-    requires slice.length >= 8u64 {
+    requires slice.length >= 8u64
+{
     let lo: MatchVregResult = match_vec_lanes(slice, 8u64, 0u8);
-    match lo.matched {
+    let outcome: MatchHalfResult = match lo.matched {
         true -> MatchHalfResult { matched: true, vreg: lo.vreg, is_upper: false },
         _ -> {
             let hi: MatchVregResult = match_vec_lanes(slice, 8u64, 8u8);
@@ -170,38 +179,43 @@ public machine match_vec_half_bytes(
                 _ -> MatchHalfResult { matched: false, vreg: 0u32, is_upper: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `cleanup.rs::extract_const_pair`: decodes 16 constant bytes into `(lo, hi)` u64s.
 public machine extract_const_pair(
     slice: @[SymByte]
 ) -> ConstPairResult
-    requires slice.length >= 16u64 {
+    requires slice.length >= 16u64
+{
     let all_const: bool8 = check_const(slice, 0u64);
-    match all_const {
+    let outcome: ConstPairResult = match all_const {
         false -> ConstPairResult { matched: false, lo: 0u64, hi: 0u64 },
         _ -> {
             let lo: u64 = read_le64(slice, 0u64, 0u64, 0u64);
             let hi: u64 = read_le64(slice, 8u64, 0u64, 0u64);
             ConstPairResult { matched: true, lo: lo, hi: hi }
         }
-    }
+    };
+    outcome
 
     machine check_const(
         slice: @[SymByte],
         index: u64
     ) -> bool8
         requires slice.length >= 16u64 && index <= 16u64
-        terminates by 16u64 - index {
-        transition index < 16u64 {
+        terminates by 16u64 - index
+    {
+        let outcome: bool8 = match index < 16u64 {
             true ->
                 match slice[index].kind == SYM_CONST {
                     true -> check_const(slice, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine read_le64(
@@ -211,8 +225,9 @@ public machine extract_const_pair(
         accumulator: u64
     ) -> u64
         requires slice.length >= 16u64 && base <= 8u64 && index <= 8u64
-        terminates by 8u64 - index {
-        transition index < 8u64 {
+        terminates by 8u64 - index
+    {
+        let outcome: u64 = match index < 8u64 {
             true -> {
                 let right: u64 = slice[base + index].byte_or_lane as u64;
                 let shift: u64 = index * 8u64;
@@ -220,7 +235,8 @@ public machine extract_const_pair(
                 read_le64(slice, base, index + 1u64, next_acc)
             },
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -231,8 +247,9 @@ public machine intervals_cover_range(
     start: u64,
     end: u64
 ) -> bool8
-    requires count <= intervals.length {
-    match start >= end || count == 0u64 {
+    requires count <= intervals.length
+{
+    transition start >= end || count == 0u64 {
         true -> false,
         _ -> expand(intervals, count, start, end, count)
     }
@@ -244,8 +261,9 @@ public machine intervals_cover_range(
         covered: u64
     ) -> u64
         requires count <= intervals.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             true -> {
                 let iv: ByteInterval = intervals[index];
                 let next_cov: u64 = match iv.lo <= covered && iv.hi > covered {
@@ -255,7 +273,8 @@ public machine intervals_cover_range(
                 sweep(intervals, count, index + 1u64, next_cov)
             },
             _ -> covered
-        }
+        };
+        outcome
     }
 
     machine expand(
@@ -266,8 +285,9 @@ public machine intervals_cover_range(
         remaining: u64
     ) -> bool8
         requires count <= intervals.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             true -> {
                 let next_cov: u64 = sweep(intervals, count, 0u64, covered);
                 match next_cov >= end {
@@ -280,7 +300,8 @@ public machine intervals_cover_range(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -295,10 +316,11 @@ public machine can_invert_fallthrough(
     fallthrough_next: @[u64],
     num_blocks: u64
 ) -> bool8
-    requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks {
+    requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks
+{
     let basic_bad: bool8 = block_id >= num_blocks || old_zero >= num_blocks || entry_block >= num_blocks || old_nonzero == entry_block || old_nonzero == block_id
         || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
-    match basic_bad {
+    transition basic_bad {
         true -> false,
         _ -> walk(block_id, old_nonzero, fallthrough_next, num_blocks, num_blocks + 1u64)
     }
@@ -311,8 +333,9 @@ public machine can_invert_fallthrough(
         remaining: u64
     ) -> bool8
         requires num_blocks <= fallthrough_next.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             true ->
                 match cursor == NO_BLOCK {
                     true -> true,
@@ -323,7 +346,8 @@ public machine can_invert_fallthrough(
                         }
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -333,14 +357,15 @@ public machine record_vreg_block(
     prev_state: u64,
     b_idx: u64
 ) -> u64 {
-    match prev_state == NO_BLOCK {
+    let outcome: u64 = match prev_state == NO_BLOCK {
         true -> b_idx,
         _ ->
             match prev_state == b_idx {
                 true -> b_idx,
                 _ -> MULTI_BLOCK
             }
-    }
+    };
+    outcome
 }
 
 public machine is_vreg_local_to_block(
@@ -367,14 +392,15 @@ machine known_frame_load_key_less(
     byte_offset: u32,
     byte_width: u8
 ) -> bool8 {
-    match left.slot_id != slot_id {
+    let outcome: bool8 = match left.slot_id != slot_id {
         true -> left.slot_id < slot_id,
         false ->
             match left.byte_offset != byte_offset {
                 true -> left.byte_offset < byte_offset,
                 false -> left.byte_width < byte_width
             }
-    }
+    };
+    outcome
 }
 
 machine known_frame_load_key_equals(
@@ -394,7 +420,8 @@ machine lower_bound_known_frame_load(
     byte_width: u8
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     search_span(entries, entry_count, slot_id, byte_offset, byte_width, 0u64, entry_count)
 
     machine search_span(
@@ -408,8 +435,9 @@ machine lower_bound_known_frame_load(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -430,7 +458,8 @@ machine lower_bound_known_frame_load(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -441,7 +470,8 @@ machine insert_known_frame_load_sorted_at(
     new_entry: KnownFrameLoadEntry
 ) -> u64
     requires entry_count < entries.length && insert_index <= entry_count
-    ensures result == entry_count + 1u64 {
+    ensures result == entry_count + 1u64
+{
     shift_right(entries, entry_count, insert_index);
     entries[insert_index] = new_entry;
     entry_count + 1u64
@@ -452,14 +482,15 @@ machine insert_known_frame_load_sorted_at(
         insert_index: u64
     )
         requires write_index < entries.length && insert_index <= write_index
-        terminates by write_index - insert_index {
-        transition write_index > insert_index {
+        terminates by write_index - insert_index
+    {
+        match write_index > insert_index {
             false -> {},
             true -> {
                 entries[write_index] = entries[write_index - 1u64];
                 shift_right(entries, write_index - 1u64, insert_index)
             }
-        }
+        };
     }
 }
 
@@ -475,8 +506,9 @@ public machine lookup_or_insert_known_frame_load(
     value_vreg: u32
 ) -> KnownFrameLoadLookupResult
     requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length {
-    match byte_width == 0u8 {
+    ensures result.entry_count <= entries.length
+{
+    let outcome: KnownFrameLoadLookupResult = match byte_width == 0u8 {
         true -> KnownFrameLoadLookupResult { found: false, previous_vreg: 0u32, entry_count: entry_count },
         false -> {
             let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
@@ -522,7 +554,8 @@ public machine lookup_or_insert_known_frame_load(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `known_frame_loads.insert((slot, byte_offset, width), root)` after
@@ -536,8 +569,9 @@ public machine record_known_frame_load(
     value_vreg: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entries.length {
-    match byte_width == 0u8 {
+    ensures result <= entries.length
+{
+    let outcome: u64 = match byte_width == 0u8 {
         true -> entry_count,
         false -> {
             let candidate: KnownFrameLoadEntry = KnownFrameLoadEntry {
@@ -575,7 +609,8 @@ public machine record_known_frame_load(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `known_frame_loads.retain(...)` overlap invalidation in
@@ -589,7 +624,8 @@ public machine invalidate_overlapping_frame_loads(
     write_width: u32
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     let write_start: u64 = write_offset as u64;
     let write_end: u64 = write_start + (write_width as u64);
     compact(entries, entry_count, slot_id, write_start, write_end, write_width == 0u32, 0u64, 0u64)
@@ -606,8 +642,9 @@ public machine invalidate_overlapping_frame_loads(
     ) -> u64
         requires entry_count <= entries.length && write_index <= read_index && read_index <= entry_count
         ensures result <= entry_count
-        terminates by entry_count - read_index {
-        transition read_index < entry_count {
+        terminates by entry_count - read_index
+    {
+        let outcome: u64 = match read_index < entry_count {
             false -> write_index,
             true -> {
                 let entry: KnownFrameLoadEntry = entries[read_index];
@@ -623,7 +660,8 @@ public machine invalidate_overlapping_frame_loads(
                     false -> compact(entries, entry_count, slot_id, write_start, write_end, unknown_write_extent, read_index + 1u64, write_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -653,7 +691,7 @@ public machine collect_settled_blocks_into(
     settled_flags: @mutable [bool8]
 ) -> bool8 {
     clear_bool_slice(settled_flags, 0u64);
-    match settlement_blocks.length == 0u64 {
+    let outcome: bool8 = match settlement_blocks.length == 0u64 {
         true -> false,
         false -> {
             let overflowed: bool8 = mark_loop(settlement_blocks, settled_flags, 0u64, false);
@@ -665,21 +703,23 @@ public machine collect_settled_blocks_into(
             };
             true
         }
-    }
+    };
+    outcome
 
     machine clear_bool_slice(
         buffer: @mutable [bool8],
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = false;
                 clear_bool_slice(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_bool_slice(
@@ -688,14 +728,15 @@ public machine collect_settled_blocks_into(
         value: bool8
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = value;
                 fill_bool_slice(buffer, index + 1u64, value)
             }
-        }
+        };
     }
 
     machine mark_loop(
@@ -707,8 +748,9 @@ public machine collect_settled_blocks_into(
         requires index <=
         blocks.length
         terminates by
-        blocks.length - index {
-        transition index < blocks.length {
+        blocks.length - index
+    {
+        let outcome: bool8 = match index < blocks.length {
             false -> overflowed,
             true -> {
                 let right: u64 = blocks[index] as u64;
@@ -720,7 +762,8 @@ public machine collect_settled_blocks_into(
                     false -> mark_loop(blocks, flags, index + 1u64, true)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -746,14 +789,15 @@ public machine count_vreg_uses_with_spills_into(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = 0u32;
                 zero_counts(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine tally_slice(
@@ -763,8 +807,9 @@ public machine count_vreg_uses_with_spills_into(
         all_in_bounds: bool8
     ) -> bool8
         requires index <= vregs.length
-        terminates by vregs.length - index {
-        transition index < vregs.length {
+        terminates by vregs.length - index
+    {
+        let outcome: bool8 = match index < vregs.length {
             false -> all_in_bounds,
             true -> {
                 let value: u64 = vregs[index] as u64;
@@ -782,7 +827,8 @@ public machine count_vreg_uses_with_spills_into(
                     false -> tally_slice(vregs, buffer, index + 1u64, false)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -807,14 +853,15 @@ public machine step_flags_live_backward(
     inst_reads_flag_unit: bool8,
     inst_writes_or_clobbers_flag_unit: bool8
 ) -> bool8 {
-    match inst_reads_flag_unit {
+    let outcome: bool8 = match inst_reads_flag_unit {
         true -> true,
         false ->
             match inst_writes_or_clobbers_flag_unit {
                 true -> false,
                 false -> cur_flags_live
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `cleanup.rs::fold_boolean_branches` Pass 1 dead-compare deletion (`#19175`, `#19184`).
@@ -876,7 +923,8 @@ machine sorted_u64_contains(
     needle: u64
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     step(values, 0u64, count, needle)
 
     machine step(
@@ -887,8 +935,9 @@ machine sorted_u64_contains(
     ) -> bool8
         requires high <= values.length && low <= high
         reaches none
-        terminates by high - low {
-        transition low < high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low < high {
             false -> false,
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -902,7 +951,8 @@ machine sorted_u64_contains(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -912,7 +962,8 @@ machine sorted_u32_contains(
     needle: u32
 ) -> bool8
     requires count <= values.length
-    reaches none {
+    reaches none
+{
     step(values, 0u64, count, needle)
 
     machine step(
@@ -923,8 +974,9 @@ machine sorted_u32_contains(
     ) -> bool8
         requires high <= values.length && low <= high
         reaches none
-        terminates by high - low {
-        transition low < high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low < high {
             false -> false,
             true -> {
                 let mid: u64 = low + ((high - low) / 2u64);
@@ -938,7 +990,8 @@ machine sorted_u32_contains(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -950,8 +1003,9 @@ public machine has_protected_foreign_op(
     protected_count: u64
 ) -> bool8
     requires op_count <= inst_operations.length && protected_count <= protected_foreign_ops.length
-    reaches none {
-    match protected_count == 0u64 {
+    reaches none
+{
+    transition protected_count == 0u64 {
         true -> false,
         false -> scan_ops(inst_operations, op_count, protected_foreign_ops, protected_count, 0u64)
     }
@@ -965,15 +1019,17 @@ public machine has_protected_foreign_op(
     ) -> bool8
         requires op_count <= inst_operations.length && protected_count <= protected_foreign_ops.length && index <= op_count
         reaches none
-        terminates by op_count - index {
-        transition index < op_count {
+        terminates by op_count - index
+    {
+        let outcome: bool8 = match index < op_count {
             false -> false,
             true ->
                 match sorted_u64_contains(protected_foreign_ops, protected_count, inst_operations[index]) {
                     true -> true,
                     false -> scan_ops(inst_operations, op_count, protected_foreign_ops, protected_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -990,15 +1046,17 @@ public machine is_protected_foreign_instruction(
     requires op_count <= inst_operations.length
         && protected_ops_count <= protected_foreign_ops.length
         && protected_returns_count <= protected_foreign_return_insts.length
-    reaches none {
-    match has_protected_foreign_op(inst_operations, op_count, protected_foreign_ops, protected_ops_count) {
+    reaches none
+{
+    let outcome: bool8 = match has_protected_foreign_op(inst_operations, op_count, protected_foreign_ops, protected_ops_count) {
         true -> true,
         false ->
             match protected_returns_count == 0u64 {
                 true -> false,
                 false -> sorted_u32_contains(protected_foreign_return_insts, protected_returns_count, inst_id)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `cleanup.rs::is_provenance_transfer_host` (`#28422`): fails closed on
@@ -1017,7 +1075,8 @@ public machine is_provenance_transfer_host(
     requires op_count <= inst_operations.length
         && protected_ops_count <= protected_foreign_ops.length
         && protected_returns_count <= protected_foreign_return_insts.length
-    reaches none {
+    reaches none
+{
     let kind_allowed: bool8 = match kind {
         ProvenanceHostKind::OrdinaryNonCall -> true,
         ProvenanceHostKind::CallLike -> false,
@@ -1025,7 +1084,7 @@ public machine is_provenance_transfer_host(
         ProvenanceHostKind::FrameAddress -> false,
         ProvenanceHostKind::Unknown -> false
     };
-    match kind_allowed {
+    let outcome: bool8 = match kind_allowed {
         false -> false,
         true ->
             !is_protected_foreign_instruction(
@@ -1037,5 +1096,6 @@ public machine is_provenance_transfer_host(
                 protected_foreign_return_insts,
                 protected_returns_count
             )
-    }
+    };
+    outcome
 }

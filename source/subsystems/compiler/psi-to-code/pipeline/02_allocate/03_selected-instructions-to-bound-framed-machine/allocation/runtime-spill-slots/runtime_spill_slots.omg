@@ -53,9 +53,10 @@ machine ring_tail_index(
     q_len: u64
 ) -> u64
     requires q_len > 0u64 && q_head < q_len && q_count < q_len
-    ensures result < q_len {
+    ensures result < q_len
+{
     let remaining: u64 = q_len - q_head;
-    match q_count < remaining {
+    transition q_count < remaining {
         true -> q_head + q_count,
         false -> q_count - remaining
     }
@@ -81,8 +82,9 @@ machine propagate_succs_loop(
         && q_head < queue.length
         && q_count <= queue.length
     ensures result.count <= queue.length
-    terminates by edge_end - edge_idx {
-    match edge_idx < edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: QueuePushResult = match edge_idx < edge_end {
         false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             let destination: u64 = succ_targets[edge_idx];
@@ -95,7 +97,7 @@ machine propagate_succs_loop(
                     let changed: bool8 = merged != prev;
                     match changed && last_def[destination] == NO_DEF && !queued[destination] {
                         true -> {
-                            transition q_count < queue.length {
+                            match q_count < queue.length {
                                 true -> {
                                     let slot: u64 = ring_tail_index(q_head, q_count, queue.length);
                                     queued[destination] = true;
@@ -121,7 +123,8 @@ machine propagate_succs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reaching_worklist_loop(
@@ -141,8 +144,9 @@ machine reaching_worklist_loop(
         && queue.length > 0u64
         && q_head < queue.length
         && q_count <= queue.length
-    terminates by steps_left {
-    transition {
+    terminates by steps_left
+{
+    let outcome: bool8 = match {
         q_count == 0u64 -> true,
         steps_left == 0u64 -> false,
         _ -> {
@@ -152,12 +156,12 @@ machine reaching_worklist_loop(
                 false -> 0u64
             };
             let rem_count: u64 = q_count - 1u64;
-            transition block < entry_masks.length {
+            match block < entry_masks.length {
                 false -> false,
                 true -> {
                     queued[block] = false;
                     let def_id: u32 = last_def[block];
-                    transition def_id != NO_DEF && def_id >= 64u32 {
+                    match def_id != NO_DEF && def_id >= 64u32 {
                         true -> false,
                         false -> {
                             let out_mask: u64 = match def_id != NO_DEF {
@@ -175,7 +179,7 @@ machine reaching_worklist_loop(
                                         false -> QueuePushResult { ok: true, count: rem_count }
                                     }
                             };
-                            transition pushed.ok {
+                            match pushed.ok {
                                 true ->
                                     reaching_worklist_loop(
                                         last_def,
@@ -195,7 +199,8 @@ machine reaching_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_reaching_queue_loop(
@@ -208,15 +213,16 @@ machine seed_reaching_queue_loop(
 ) -> QueuePushResult
     requires last_def.length == entry_masks.length && queued.length == entry_masks.length && block <= last_def.length && q_count <= queue.length
     ensures result.count <= queue.length
-    terminates by last_def.length - block {
-    match block < last_def.length {
+    terminates by last_def.length - block
+{
+    let outcome: QueuePushResult = match block < last_def.length {
         false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             entry_masks[block] = 0u64;
             let def_id: u32 = last_def[block];
             match def_id != NO_DEF {
                 true -> {
-                    transition def_id >= 64u32 || q_count >= queue.length {
+                    match def_id >= 64u32 || q_count >= queue.length {
                         true -> QueuePushResult { ok: false, count: q_count },
                         false -> {
                             queued[block] = true;
@@ -231,7 +237,8 @@ machine seed_reaching_queue_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes 64-bit reaching-definition entry masks via ring-buffer BFS worklist
@@ -247,7 +254,8 @@ public machine compute_reaching_entries(
     queue: @mutable [u64],
     budget: u64
 ) -> bool8
-    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length {
+    requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length
+{
     let seeded: QueuePushResult = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
     transition {
         !seeded.ok -> false,
@@ -264,8 +272,9 @@ machine uf_find_loop(
 ) -> u64
     requires current < parent.length
     ensures result < parent.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match budget == 0u64 {
         true -> current,
         false -> {
             let up: u64 = parent[current];
@@ -274,7 +283,8 @@ machine uf_find_loop(
                 false -> uf_find_loop(parent, up, budget - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine uf_find(
@@ -282,7 +292,8 @@ public machine uf_find(
     member: u64
 ) -> u64
     requires member < parent.length
-    ensures result < parent.length {
+    ensures result < parent.length
+{
     uf_find_loop(parent, member, parent.length)
 }
 
@@ -296,8 +307,9 @@ machine merge_mask_loop(
 ) -> u64
     requires bit <= 64u64 && rep <= parent.length
     ensures result <= parent.length
-    terminates by 64u64 - bit {
-    match rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length {
+    terminates by 64u64 - bit
+{
+    let outcome: u64 = match rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length {
         true ->
             match has_rep {
                 true -> rep,
@@ -328,20 +340,22 @@ machine merge_mask_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge_reaching_mask(
     parent: @mutable [u64],
     mask: u64
 ) -> u64
-    ensures result <= parent.length {
+    ensures result <= parent.length
+{
     let count: u64 = parent.length;
     let out_of_range: bool8 = match count < 64u64 {
         true -> (mask >> count) != 0u64,
         false -> false
     };
-    match mask == 0u64 || out_of_range {
+    transition mask == 0u64 || out_of_range {
         true -> count,
         false -> merge_mask_loop(parent, mask, 0u64, false, count)
     }
@@ -356,8 +370,9 @@ machine lookup_slot_span(
     span: u64
 ) -> u32
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u32 = match span == 0u64 {
         true -> fallback_slot,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -378,7 +393,8 @@ machine lookup_slot_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inst_slots_strictly_sorted_loop(
@@ -386,15 +402,17 @@ machine inst_slots_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true ->
             match index == 0u64 || entries[index - 1u64].inst_idx < entries[index].inst_idx {
                 true -> inst_slots_strictly_sorted_loop(entries, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_sorted_load_slot(
@@ -402,10 +420,11 @@ public machine lookup_sorted_load_slot(
     target_inst: u64,
     fallback_slot: u32
 ) -> u32 {
-    match inst_slots_strictly_sorted_loop(entries, 0u64) {
+    let outcome: u32 = match inst_slots_strictly_sorted_loop(entries, 0u64) {
         false -> fallback_slot,
         true -> lookup_slot_span(entries, target_inst, fallback_slot, 0u64, entries.length)
-    }
+    };
+    outcome
 }
 
 // Simulates intra-block EXISTING vs NEW slot occupancy to verify safe slot sharing.
@@ -417,8 +436,9 @@ machine step_block_slot_events_loop(
     prev_inst_idx: u64
 ) -> BlockSlotStepResult
     requires index <= events.length
-    terminates by events.length - index {
-    match index < events.length {
+    terminates by events.length - index
+{
+    let outcome: BlockSlotStepResult = match index < events.length {
         false -> BlockSlotStepResult { ok: true, exit_state: cur_state },
         true -> {
             let ev: SlotTimelineEvent = events[index];
@@ -442,14 +462,15 @@ machine step_block_slot_events_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_block_slot_interference(
     entry_state: u8,
     events: @[SlotTimelineEvent]
 ) -> BlockSlotStepResult {
-    match entry_state != STATE_NONE && entry_state != STATE_EXISTING && entry_state != STATE_NEW {
+    transition entry_state != STATE_NONE && entry_state != STATE_EXISTING && entry_state != STATE_NEW {
         true -> BlockSlotStepResult { ok: false, exit_state: STATE_CONFLICT },
         false -> step_block_slot_events_loop(events, 0u64, entry_state, false, 0u64)
     }
@@ -478,7 +499,8 @@ public machine bucket_window_positions(
     cursors: @mutable [u64],
     bucketed_out: @mutable [WindowPositionEntry]
 ) -> u64
-    requires window_count < offsets_out.length && window_count <= cursors.length && positions.length <= bucketed_out.length {
+    requires window_count < offsets_out.length && window_count <= cursors.length && positions.length <= bucketed_out.length
+{
     zero_counts(window_count, cursors, 0u64);
     let total_valid: u64 = count_positions(window_count, positions, cursors, 0u64, 0u64);
     prefix_sum_offsets(window_count, cursors, offsets_out, 0u64, 0u64);
@@ -491,14 +513,15 @@ public machine bucket_window_positions(
         window_index: u64
     )
         requires window_count <= counts.length && window_index <= window_count
-        terminates by window_count - window_index {
-        transition window_index < window_count {
+        terminates by window_count - window_index
+    {
+        match window_index < window_count {
             false -> {},
             true -> {
                 counts[window_index] = 0u64;
                 zero_counts(window_count, counts, window_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_positions(
@@ -509,8 +532,9 @@ public machine bucket_window_positions(
         valid_count: u64
     ) -> u64
         requires window_count <= counts.length && pos_index <= positions.length && valid_count <= pos_index
-        terminates by positions.length - pos_index {
-        transition pos_index < positions.length {
+        terminates by positions.length - pos_index
+    {
+        let outcome: u64 = match pos_index < positions.length {
             false -> valid_count,
             true -> {
                 let entry: WindowPositionEntry = positions[pos_index];
@@ -524,7 +548,8 @@ public machine bucket_window_positions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_offsets(
@@ -535,8 +560,9 @@ public machine bucket_window_positions(
         running_offset: u64
     )
         requires window_count < offsets_out.length && window_count <= cursors.length && window_index <= window_count
-        terminates by window_count - window_index {
-        transition window_index < window_count {
+        terminates by window_count - window_index
+    {
+        match window_index < window_count {
             false -> {
                 offsets_out[window_count] = running_offset;
             },
@@ -548,7 +574,7 @@ public machine bucket_window_positions(
                 let next_offset: u64 = running_offset +% bucket_len;
                 prefix_sum_offsets(window_count, cursors, offsets_out, window_index + 1u64, next_offset)
             }
-        }
+        };
     }
 
     machine scatter_positions(
@@ -559,8 +585,9 @@ public machine bucket_window_positions(
         pos_index: u64
     )
         requires window_count <= cursors.length && pos_index <= positions.length
-        terminates by positions.length - pos_index {
-        transition pos_index < positions.length {
+        terminates by positions.length - pos_index
+    {
+        match pos_index < positions.length {
             false -> {},
             true -> {
                 let entry: WindowPositionEntry = positions[pos_index];
@@ -580,7 +607,7 @@ public machine bucket_window_positions(
                 };
                 scatter_positions(window_count, positions, cursors, bucketed_out, pos_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -595,8 +622,9 @@ machine sparse_ranges_valid_loop(
     index: u64
 ) -> bool8
     requires index <= ranges.length
-    terminates by ranges.length - index {
-    match index < ranges.length {
+    terminates by ranges.length - index
+{
+    let outcome: bool8 = match index < ranges.length {
         false -> true,
         true -> {
             let current: SparseBlockRange = ranges[index];
@@ -605,7 +633,8 @@ machine sparse_ranges_valid_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `SparseBlockTable::block_slice` in `slot/slot.rs`:
@@ -614,7 +643,7 @@ public machine lookup_sparse_block_range(
     ranges: @[SparseBlockRange],
     target_block_index: u32
 ) -> SparseBlockRange {
-    match !sparse_ranges_valid_loop(ranges, 0u64) || ranges.length == 0u64 {
+    let outcome: SparseBlockRange = match !sparse_ranges_valid_loop(ranges, 0u64) || ranges.length == 0u64 {
         true -> SparseBlockRange {
                 block_index: target_block_index,
                 start_offset: 0u32,
@@ -635,7 +664,8 @@ public machine lookup_sparse_block_range(
                 },
                 false -> search_sparse_block_range(ranges, target_block_index, 0u64, ranges.length)
             }
-    }
+    };
+    outcome
 
     machine search_sparse_block_range(
         ranges: @[SparseBlockRange],
@@ -644,8 +674,9 @@ public machine lookup_sparse_block_range(
         span_length: u64
     ) -> SparseBlockRange
         requires low_index <= ranges.length && span_length <= ranges.length - low_index
-        terminates by span_length {
-        match span_length == 0u64 {
+        terminates by span_length
+    {
+        let outcome: SparseBlockRange = match span_length == 0u64 {
             true -> SparseBlockRange {
                     block_index: target_block_index,
                     start_offset: 0u32,
@@ -674,7 +705,8 @@ public machine lookup_sparse_block_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -695,7 +727,8 @@ public machine bucket_valid_slot_accesses(
     cursors: @mutable [u64],
     bucketed_out: @mutable [RawSlotAccessEntry]
 ) -> u64
-    requires slot_count <= invalid_slots.length && slot_count < offsets_out.length && slot_count <= cursors.length && raw_accesses.length <= bucketed_out.length {
+    requires slot_count <= invalid_slots.length && slot_count < offsets_out.length && slot_count <= cursors.length && raw_accesses.length <= bucketed_out.length
+{
     zero_slot_counts(slot_count, cursors, 0u64);
     let valid_total: u64 = count_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, 0u64, 0u64);
     prefix_sum_slot_offsets(slot_count, cursors, offsets_out, 0u64, 0u64);
@@ -708,14 +741,15 @@ public machine bucket_valid_slot_accesses(
         slot_index: u64
     )
         requires slot_count <= counts.length && slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        match slot_index < slot_count {
             false -> {},
             true -> {
                 counts[slot_index] = 0u64;
                 zero_slot_counts(slot_count, counts, slot_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_valid_accesses(
@@ -727,8 +761,9 @@ public machine bucket_valid_slot_accesses(
         valid_count: u64
     ) -> u64
         requires slot_count <= invalid_slots.length && slot_count <= counts.length && entry_index <= raw_accesses.length && valid_count <= entry_index
-        terminates by raw_accesses.length - entry_index {
-        transition entry_index < raw_accesses.length {
+        terminates by raw_accesses.length - entry_index
+    {
+        let outcome: u64 = match entry_index < raw_accesses.length {
             false -> valid_count,
             true -> {
                 let entry: RawSlotAccessEntry = raw_accesses[entry_index];
@@ -742,7 +777,8 @@ public machine bucket_valid_slot_accesses(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_slot_offsets(
@@ -753,8 +789,9 @@ public machine bucket_valid_slot_accesses(
         running_offset: u64
     )
         requires slot_count < offsets_out.length && slot_count <= cursors.length && slot_index <= slot_count
-        terminates by slot_count - slot_index {
-        transition slot_index < slot_count {
+        terminates by slot_count - slot_index
+    {
+        match slot_index < slot_count {
             false -> {
                 offsets_out[slot_count] = running_offset;
             },
@@ -766,7 +803,7 @@ public machine bucket_valid_slot_accesses(
                 let next_offset: u64 = running_offset +% bucket_length;
                 prefix_sum_slot_offsets(slot_count, cursors, offsets_out, slot_index + 1u64, next_offset)
             }
-        }
+        };
     }
 
     machine scatter_valid_accesses(
@@ -778,8 +815,9 @@ public machine bucket_valid_slot_accesses(
         entry_index: u64
     )
         requires slot_count <= invalid_slots.length && slot_count <= cursors.length && entry_index <= raw_accesses.length
-        terminates by raw_accesses.length - entry_index {
-        transition entry_index < raw_accesses.length {
+        terminates by raw_accesses.length - entry_index
+    {
+        match entry_index < raw_accesses.length {
             false -> {},
             true -> {
                 let entry: RawSlotAccessEntry = raw_accesses[entry_index];
@@ -799,7 +837,7 @@ public machine bucket_valid_slot_accesses(
                 };
                 scatter_valid_accesses(slot_count, invalid_slots, raw_accesses, cursors, bucketed_out, entry_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -808,15 +846,17 @@ machine u32_non_decreasing_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true ->
             match index == 0u64 || values[index - 1u64] <= values[index] {
                 true -> u32_non_decreasing_loop(values, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine contains_sorted_u32_span(
@@ -826,8 +866,9 @@ machine contains_sorted_u32_span(
     span: u64
 ) -> bool8
     requires lo <= values.length && span <= values.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -848,7 +889,8 @@ machine contains_sorted_u32_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_u32_lt_span(
@@ -859,8 +901,9 @@ machine partition_point_u32_lt_span(
 ) -> u64
     requires lo <= values.length && span <= values.length - lo
     ensures result <= values.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -876,7 +919,8 @@ machine partition_point_u32_lt_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_u32_le_span(
@@ -887,8 +931,9 @@ machine partition_point_u32_le_span(
 ) -> u64
     requires lo <= values.length && span <= values.length - lo
     ensures result <= values.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -904,7 +949,8 @@ machine partition_point_u32_le_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_u32_lt_u64_span(
@@ -915,8 +961,9 @@ machine partition_point_u32_lt_u64_span(
 ) -> u64
     requires lo <= values.length && span <= values.length - lo
     ensures result <= values.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -932,7 +979,8 @@ machine partition_point_u32_lt_u64_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_point_load_le_span(
@@ -943,8 +991,9 @@ machine partition_point_load_le_span(
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
     ensures result <= entries.length
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -960,7 +1009,8 @@ machine partition_point_load_le_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `BlockUsePositions::reload_index` (`slot/slot.rs`, #18176):
@@ -981,7 +1031,7 @@ public machine resolve_block_reload_index(
         dedicated,
         0u64
     ) && u32_non_decreasing_loop(span_closes, 0u64);
-    match !inputs_ok {
+    let outcome: u32 = match !inputs_ok {
         true -> use_index,
         false ->
             match contains_sorted_u32_span(pinned, use_index, 0u64, pinned.length) || contains_sorted_u32_span(dedicated, use_index, 0u64, dedicated.length) {
@@ -1004,7 +1054,8 @@ public machine resolve_block_reload_index(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_intervening_existing_store_loop(
@@ -1014,8 +1065,9 @@ machine has_intervening_existing_store_loop(
     store_pos: u64
 ) -> bool8
     requires index <= events.length
-    terminates by events.length - index {
-    match index < events.length {
+    terminates by events.length - index
+{
+    let outcome: bool8 = match index < events.length {
         false -> false,
         true -> {
             let ev: SlotTimelineEvent = events[index];
@@ -1026,7 +1078,8 @@ machine has_intervening_existing_store_loop(
                 false -> has_intervening_existing_store_loop(events, index + 1u64, reload_pos, store_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_intervening_new_store_loop(
@@ -1037,8 +1090,9 @@ machine has_intervening_new_store_loop(
     load_slot: u32
 ) -> bool8
     requires index <= new_stores.length
-    terminates by new_stores.length - index {
-    match index < new_stores.length {
+    terminates by new_stores.length - index
+{
+    let outcome: bool8 = match index < new_stores.length {
         false -> false,
         true -> {
             let st: InstSlotEntry = new_stores[index];
@@ -1047,7 +1101,8 @@ machine has_intervening_new_store_loop(
                 false -> has_intervening_new_store_loop(new_stores, index + 1u64, reload_pos, store_pos, load_slot)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Direction A same-slot store elision guards in
@@ -1070,7 +1125,7 @@ public machine can_elide_same_slot_store(
 ) -> bool8 {
     let basic_ok: bool8 = !block_has_settlements && reload_pos <= use_pos && use_pos <= store_pos && u32_non_decreasing_loop(span_closes, 0u64)
         && inst_slots_strictly_sorted_loop(load_insts, 0u64);
-    match !basic_ok {
+    let outcome: bool8 = match !basic_ok {
         true -> false,
         false -> {
             let starves: bool8 = match shared_reload && reload_pos == use_pos {
@@ -1103,7 +1158,8 @@ public machine can_elide_same_slot_store(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Multi-word reaching-definition helpers mirroring `slot/reaching.rs` (`DefinitionEntries`
@@ -1115,14 +1171,15 @@ machine zero_u64_prefix_loop(
     index: u64
 )
     requires index <= count && count <= buffer.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u64;
             zero_u64_prefix_loop(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `slot/reaching.rs::replace`: clears `state[0..words]` and sets bit `definition`.
@@ -1134,14 +1191,15 @@ public machine replace_reaching_words(
 ) -> bool8 {
     let word_idx: u64 = definition / 64u64;
     let bit_idx: u64 = definition % 64u64;
-    transition words > 0u64 && words <= state.length && word_idx < words {
+    let outcome: bool8 = match words > 0u64 && words <= state.length && word_idx < words {
         false -> false,
         true -> {
             zero_u64_prefix_loop(state, words, 0u64);
-            state [word_idx] = 1u64 << bit_idx;
+            state[word_idx] = 1u64 << bit_idx;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine copy_block_words_loop(
@@ -1152,14 +1210,15 @@ machine copy_block_words_loop(
     index: u64
 )
     requires index <= words && words <= destination.length && src_base <= entry_words.length && words <= entry_words.length - src_base
-    terminates by words - index {
-    transition index < words {
+    terminates by words - index
+{
+    match index < words {
         false -> {},
         true -> {
             destination[index] = entry_words[src_base + index];
             copy_block_words_loop(entry_words, src_base, words, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine or_block_words_loop(
@@ -1171,17 +1230,19 @@ machine or_block_words_loop(
     changed: bool8
 ) -> bool8
     requires index <= words && words <= state.length && dst_base <= entry_words.length && words <= entry_words.length - dst_base
-    terminates by words - index {
-    transition index < words {
+    terminates by words - index
+{
+    let outcome: bool8 = match index < words {
         false -> changed,
         true -> {
             let position: u64 = dst_base + index;
             let prev: u64 = entry_words[position];
-            let merged: u64 = prev | state [index];
+            let merged: u64 = prev | state[index];
             entry_words[position] = merged;
             or_block_words_loop(entry_words, dst_base, state, words, index + 1u64, changed || merged != prev)
         }
-    }
+    };
+    outcome
 }
 
 machine seed_multiword_queue_loop(
@@ -1194,15 +1255,16 @@ machine seed_multiword_queue_loop(
 ) -> QueuePushResult
     requires words_per_block > 0u64 && queued.length == last_def.length && block <= last_def.length && q_count <= queue.length
     ensures result.count <= queue.length
-    terminates by last_def.length - block {
-    transition block < last_def.length {
+    terminates by last_def.length - block
+{
+    let outcome: QueuePushResult = match block < last_def.length {
         false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             let def_id: u32 = last_def[block];
             match def_id != NO_DEF {
                 true -> {
                     let word_idx: u64 = (def_id as u64) / 64u64;
-                    transition word_idx >= words_per_block || q_count >= queue.length {
+                    match word_idx >= words_per_block || q_count >= queue.length {
                         true -> QueuePushResult { ok: false, count: q_count },
                         false -> {
                             queued[block] = true;
@@ -1217,7 +1279,8 @@ machine seed_multiword_queue_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_multiword_succs_loop(
@@ -1244,22 +1307,23 @@ machine propagate_multiword_succs_loop(
         && q_head < queue.length
         && q_count <= queue.length
     ensures result.count <= queue.length
-    terminates by edge_end - edge_idx {
-    transition edge_idx < edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: QueuePushResult = match edge_idx < edge_end {
         false -> QueuePushResult { ok: true, count: q_count },
         true -> {
             let destination: u64 = succ_targets[edge_idx];
-            transition destination < last_def.length {
+            match destination < last_def.length {
                 false -> QueuePushResult { ok: false, count: q_count },
                 true -> {
                     let dst_base: u64 = destination * words_per_block;
-                    transition dst_base <= entry_words.length && words_per_block <= entry_words.length - dst_base {
+                    match dst_base <= entry_words.length && words_per_block <= entry_words.length - dst_base {
                         false -> QueuePushResult { ok: false, count: q_count },
                         true -> {
                             let changed: bool8 = or_block_words_loop(entry_words, dst_base, state, words_per_block, 0u64, false);
                             match changed && last_def[destination] == NO_DEF && !queued[destination] {
                                 true -> {
-                                    transition q_count < queue.length {
+                                    match q_count < queue.length {
                                         true -> {
                                             let slot: u64 = ring_tail_index(q_head, q_count, queue.length);
                                             queued[destination] = true;
@@ -1301,7 +1365,8 @@ machine propagate_multiword_succs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_block_words_checked(
@@ -1310,13 +1375,14 @@ machine copy_block_words_checked(
     words: u64,
     destination: @mutable [u64]
 ) -> bool8 {
-    transition words <= destination.length && src_base <= entry_words.length && words <= entry_words.length - src_base {
+    let outcome: bool8 = match words <= destination.length && src_base <= entry_words.length && words <= entry_words.length - src_base {
         false -> false,
         true -> {
             copy_block_words_loop(entry_words, src_base, words, destination, 0u64);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine multiword_worklist_loop(
@@ -1341,8 +1407,9 @@ machine multiword_worklist_loop(
         && queue.length > 0u64
         && q_head < queue.length
         && q_count <= queue.length
-    terminates by steps_left {
-    transition {
+    terminates by steps_left
+{
+    let outcome: bool8 = match {
         q_count == 0u64 -> true,
         steps_left == 0u64 -> false,
         _ -> {
@@ -1352,7 +1419,7 @@ machine multiword_worklist_loop(
                 false -> 0u64
             };
             let rem_count: u64 = q_count - 1u64;
-            transition block < last_def.length {
+            match block < last_def.length {
                 false -> false,
                 true -> {
                     queued[block] = false;
@@ -1387,7 +1454,7 @@ machine multiword_worklist_loop(
                                         false -> QueuePushResult { ok: true, count: rem_count }
                                     }
                             };
-                            transition pushed.ok {
+                            match pushed.ok {
                                 true ->
                                     multiword_worklist_loop(
                                         last_def,
@@ -1409,7 +1476,8 @@ machine multiword_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes arbitrary-width reaching-definition entry bitsets (`slot/reaching.rs::DefinitionEntries`).
@@ -1427,20 +1495,20 @@ public machine compute_reaching_entries_multiword(
     queue: @mutable [u64],
     budget: u64
 ) -> bool8 {
-    transition words_per_block == 0u64 || words_per_block > 4294967295u64 || last_def.length > 4294967295u64 || queued.length != last_def.length
+    let outcome: bool8 = match words_per_block == 0u64 || words_per_block > 4294967295u64 || last_def.length > 4294967295u64 || queued.length != last_def.length
             || succ_offsets.length <= last_def.length || state_scratch.length < words_per_block {
         true -> false,
         false -> {
             let total_words: u64 = last_def.length * words_per_block;
-            transition total_words > entry_words.length {
+            match total_words > entry_words.length {
                 true -> false,
                 false -> {
-                    transition words_per_block == 1u64 && entry_words.length == last_def.length {
+                    match words_per_block == 1u64 && entry_words.length == last_def.length {
                         true -> compute_reaching_entries(last_def, succ_offsets, succ_targets, entry_words, queued, queue, budget),
                         false -> {
                             zero_u64_prefix_loop(entry_words, total_words, 0u64);
                             let seeded: QueuePushResult = seed_multiword_queue_loop(last_def, words_per_block, queued, queue, 0u64, 0u64);
-                            transition {
+                            match {
                                 !seeded.ok -> false,
                                 seeded.count == 0u64 -> true,
                                 _ ->
@@ -1463,7 +1531,8 @@ public machine compute_reaching_entries_multiword(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates that every set bit across `state_words` indexes strictly `< limit`.
@@ -1473,19 +1542,20 @@ machine words_bits_in_range_loop(
     limit: u64
 ) -> bool8
     requires word_idx <= state_words.length
-    terminates by state_words.length - word_idx {
-    transition word_idx < state_words.length {
+    terminates by state_words.length - word_idx
+{
+    let outcome: bool8 = match word_idx < state_words.length {
         false -> true,
         true -> {
             let word: u64 = state_words[word_idx];
             match word == 0u64 {
                 true -> words_bits_in_range_loop(state_words, word_idx + 1u64, limit),
                 false -> {
-                    transition word_idx > 18446744073709551615u64 / 64u64 {
+                    match word_idx > 18446744073709551615u64 / 64u64 {
                         true -> false,
                         false -> {
                             let base_bit: u64 = word_idx * 64u64;
-                            transition base_bit >= limit {
+                            match base_bit >= limit {
                                 true -> false,
                                 false -> {
                                     let rem_bits: u64 = limit - base_bit;
@@ -1504,7 +1574,8 @@ machine words_bits_in_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MergeWordState [copy] {
@@ -1522,8 +1593,9 @@ machine merge_word_bits_loop(
 ) -> MergeWordState
     requires bit <= 64u64 && rep <= parent.length && base_bit <= parent.length
     ensures result.rep <= parent.length
-    terminates by 64u64 - bit {
-    transition rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length - base_bit {
+    terminates by 64u64 - bit
+{
+    let outcome: MergeWordState = match rem_mask == 0u64 || bit >= 64u64 || bit >= parent.length - base_bit {
         true -> MergeWordState { has_rep: has_rep, rep: rep },
         false -> {
             let next_mask: u64 = rem_mask >> 1u64;
@@ -1532,7 +1604,7 @@ machine merge_word_bits_loop(
                 false -> {
                     let def_idx: u64 = base_bit + bit;
                     let range_value: u64 = uf_find(parent, def_idx);
-                    transition has_rep && rep < parent.length {
+                    match has_rep && rep < parent.length {
                         false -> merge_word_bits_loop(parent, base_bit, next_mask, bit + 1u64, true, range_value),
                         true -> {
                             let rep_root: u64 = match parent[rep] == rep {
@@ -1551,7 +1623,8 @@ machine merge_word_bits_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_words_loop(
@@ -1563,8 +1636,9 @@ machine merge_words_loop(
 ) -> u64
     requires word_idx <= state_words.length && rep <= parent.length
     ensures result <= parent.length
-    terminates by state_words.length - word_idx {
-    transition word_idx < state_words.length {
+    terminates by state_words.length - word_idx
+{
+    let outcome: u64 = match word_idx < state_words.length {
         false ->
             match has_rep {
                 true -> rep,
@@ -1575,11 +1649,11 @@ machine merge_words_loop(
             match word == 0u64 {
                 true -> merge_words_loop(parent, state_words, word_idx + 1u64, has_rep, rep),
                 false -> {
-                    transition word_idx <= 18446744073709551615u64 / 64u64 {
+                    match word_idx <= 18446744073709551615u64 / 64u64 {
                         false -> parent.length,
                         true -> {
                             let base_bit: u64 = word_idx * 64u64;
-                            transition base_bit < parent.length {
+                            match base_bit < parent.length {
                                 false -> parent.length,
                                 true -> {
                                     let st: MergeWordState = merge_word_bits_loop(parent, base_bit, word, 0u64, has_rep, rep);
@@ -1591,7 +1665,8 @@ machine merge_words_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unions all definition bits set across `state_words` into a single equivalence class
@@ -1601,12 +1676,14 @@ public machine merge_reaching_words(
     parent: @mutable [u64],
     state_words: @[u64]
 ) -> u64
-    ensures result <= parent.length {
+    ensures result <= parent.length
+{
     let count: u64 = parent.length;
-    match !words_bits_in_range_loop(state_words, 0u64, count) {
+    let outcome: u64 = match !words_bits_in_range_loop(state_words, 0u64, count) {
         true -> count,
         false -> merge_words_loop(parent, state_words, 0u64, false, count)
-    }
+    };
+    outcome
 }
 
 public machine runtime_spill_slots_empty_vreg(
@@ -1627,7 +1704,8 @@ public machine runtime_spill_slots_uf_find(
     member: u64
 ) -> u64
     requires member < parent.length
-    ensures result < parent.length {
+    ensures result < parent.length
+{
     uf_find(parent, member)
 }
 
@@ -1638,7 +1716,8 @@ public machine runtime_spill_slots_bucket_window_positions(
     cursors: @mutable [u64],
     bucketed_out: @mutable [WindowPositionEntry]
 ) -> u64
-    requires window_count < offsets_out.length && window_count <= cursors.length && positions.length <= bucketed_out.length {
+    requires window_count < offsets_out.length && window_count <= cursors.length && positions.length <= bucketed_out.length
+{
     bucket_window_positions(window_count, positions, offsets_out, cursors, bucketed_out)
 }
 
@@ -1650,7 +1729,8 @@ public machine runtime_spill_slots_bucket_valid_slot_accesses(
     cursors: @mutable [u64],
     bucketed_out: @mutable [RawSlotAccessEntry]
 ) -> u64
-    requires slot_count <= invalid_slots.length && slot_count < offsets_out.length && slot_count <= cursors.length && raw_accesses.length <= bucketed_out.length {
+    requires slot_count <= invalid_slots.length && slot_count < offsets_out.length && slot_count <= cursors.length && raw_accesses.length <= bucketed_out.length
+{
     bucket_valid_slot_accesses(slot_count, invalid_slots, raw_accesses, offsets_out, cursors, bucketed_out)
 }
 

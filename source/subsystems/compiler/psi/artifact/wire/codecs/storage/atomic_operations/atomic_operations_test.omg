@@ -8,8 +8,9 @@ public trait AtomicOperationsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_once_custody_and_atomic_events_round_trip()
     satisfies AtomicOperationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // Canonical CompareExchangeOnce (SingleAttempt + Observing + CompareExchangeOnceOutcome).
@@ -81,7 +83,8 @@ public machine test_once_custody_and_atomic_events_round_trip()
 
 public machine test_fence_orderings_and_malformed_wire_custody()
     satisfies AtomicOperationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 16];
 
     assert_true(|ao|::is_valid_fence_ordering(|ao|::TAG_FENCE_RECEIVE));

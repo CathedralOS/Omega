@@ -9,7 +9,7 @@ machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
     requires page_index < plan.page_count
     requires plan.files_per_page > 0u64 || page_index < split_ends.length
 {
-    match plan.files_per_page == 0u64 {
+    let outcome: u64 = match plan.files_per_page == 0u64 {
         true -> split_ends[page_index],
         false -> {
             let page: u64 = page_index + 1u64;
@@ -18,7 +18,8 @@ machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
                 false -> plan.count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_split(plan: PageEnds, idx: u64, splits: @[u64]) -> u64
@@ -37,7 +38,7 @@ public machine main() -> u8 {
     let splits: [u64; 2] = [12u64, 30u64];
     let p_split: PageEnds = PageEnds { count: 30u64, files_per_page: 0u64, page_count: 2u64 };
     let p_uniform: PageEnds = PageEnds { count: 40u64, files_per_page: 15u64, page_count: 3u64 };
-    match p_split.page_count > 0u64 && p_uniform.page_count > 1u64 && p_uniform.files_per_page > 0u64 {
+    let outcome: u8 = match p_split.page_count > 0u64 && p_uniform.page_count > 1u64 && p_uniform.files_per_page > 0u64 {
         true -> {
             let a: u64 = call_split(p_split, 0u64, @splits[..]);
             let b: u64 = call_uniform(p_uniform, 1u64, @splits[0..0]);
@@ -47,5 +48,6 @@ public machine main() -> u8 {
             }
         },
         false -> 1u8
-    }
+    };
+    outcome
 }

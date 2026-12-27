@@ -1,8 +1,9 @@
 
 machine bad(x: u8) -> u8 {
-    match x {
+    let outcome: u8 = match x {
         2u32 -> { 1u8 },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 machine main() -> u8 { bad(2u8) }

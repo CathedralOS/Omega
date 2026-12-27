@@ -163,7 +163,7 @@ public machine unwind_table_push(
     entry: UnwindEntry
 ) -> u8 {
     let current_count: u64 = state.count;
-    transition {
+    let outcome: u8 = match {
         !unwind_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
         current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
         current_count > 0u64 && entry.code_start < entries[current_count - 1u64].code_end -> TABLE_ERR_NON_MONOTONIC,
@@ -173,7 +173,8 @@ public machine unwind_table_push(
             state.dirty = 1u8;
             TABLE_OK
         }
-    }
+    };
+    outcome
 }
 
 // Appends a validated unwind entry even if out of `code_start` order,
@@ -185,7 +186,7 @@ public machine unwind_table_push_unordered(
     entry: UnwindEntry
 ) -> u8 {
     let current_count: u64 = state.count;
-    transition {
+    let outcome: u8 = match {
         !unwind_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
         current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
         _ -> {
@@ -200,7 +201,8 @@ public machine unwind_table_push_unordered(
             state.dirty = 1u8;
             TABLE_OK
         }
-    }
+    };
+    outcome
 }
 
 // `dirty`-gated O(dirty) reset returning the cleared row count (0 in O(1) when clean).
@@ -208,21 +210,21 @@ public machine unwind_table_reset_dirty(
     state: @mutable UnwindTableState,
     entries: @mutable [UnwindEntry]
 ) -> u64 {
-    transition state.dirty == 0u8 {
+    let outcome: u64 = match state.dirty == 0u8 {
         true -> 0u64,
         false -> {
-            let clear_end: u64 = match
-            state.count <= entries.length {
-                true -> state.count, false -> entries.length
-            }
-            ;
+            let clear_end: u64 = match state.count <= entries.length {
+                true -> state.count,
+                false -> entries.length
+            };
             clear_loop(entries, 0u64, clear_end);
             state.count = 0u64;
             state.dirty = 0u8;
             state.sorted = true;
             clear_end
         }
-    }
+    };
+    outcome
 
     machine clear_loop(
         entries: @mutable [UnwindEntry],
@@ -230,14 +232,15 @@ public machine unwind_table_reset_dirty(
         clear_end: u64
     )
         requires clear_end <= entries.length && entry_index <= clear_end
-        terminates by clear_end - entry_index {
-        transition entry_index < clear_end {
+        terminates by clear_end - entry_index
+    {
+        match entry_index < clear_end {
             true -> {
                 entries[entry_index] = unwind_entry_zero();
                 clear_loop(entries, entry_index + 1u64, clear_end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -254,14 +257,15 @@ machine unwind_order_gt(
     left_index: u64,
     right_index: u64
 ) -> bool8 {
-    transition left_index < entries.length && right_index < entries.length {
+    let outcome: bool8 = match left_index < entries.length && right_index < entries.length {
         false -> left_index > right_index,
         true -> {
             let left_start: u32 = entries[left_index].code_start;
             let right_start: u32 = entries[right_index].code_start;
             left_start > right_start || (left_start == right_start && left_index > right_index)
         }
-    }
+    };
+    outcome
 }
 
 // Sorts active unwind entries by `code_start` in place via cycle decomposition
@@ -271,12 +275,11 @@ public machine unwind_table_ensure_sorted_by_code_start(
     entries: @mutable [UnwindEntry],
     sort_order: @mutable [u64]
 ) -> u8 {
-    let active: u64 = match
-    state.count <= entries.length {
-        true -> state.count, false -> entries.length
-    }
-    ;
-    transition {
+    let active: u64 = match state.count <= entries.length {
+        true -> state.count,
+        false -> entries.length
+    };
+    let outcome: u8 = match {
         state.sorted || active <= 1u64 -> {
             state.sorted = true;
             TABLE_OK
@@ -299,7 +302,8 @@ public machine unwind_table_ensure_sorted_by_code_start(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_order(
         order: @mutable [u64],
@@ -307,14 +311,15 @@ public machine unwind_table_ensure_sorted_by_code_start(
         index: u64
     )
         requires count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = index;
                 init_order(order, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine sift_down_order(
@@ -324,9 +329,10 @@ public machine unwind_table_ensure_sorted_by_code_start(
         root_index: u64
     )
         requires heap_len <= order.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -341,7 +347,7 @@ public machine unwind_table_ensure_sorted_by_code_start(
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && unwind_order_gt(entries, order[largest_child], order[root_index]) {
+                match heap_len - largest_child < heap_len - root_index && unwind_order_gt(entries, order[largest_child], order[root_index]) {
                     true -> {
                         let saved: u64 = order[root_index];
                         order[root_index] = order[largest_child];
@@ -351,7 +357,7 @@ public machine unwind_table_ensure_sorted_by_code_start(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine heapify_order(
@@ -361,15 +367,16 @@ public machine unwind_table_ensure_sorted_by_code_start(
         cursor: u64
     )
         requires count <= order.length && cursor <= count
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = cursor - 1u64;
                 sift_down_order(entries, order, count, root_index);
                 heapify_order(entries, order, count, root_index)
             }
-        }
+        };
     }
 
     machine extract_order(
@@ -378,8 +385,9 @@ public machine unwind_table_ensure_sorted_by_code_start(
         heap_len: u64
     )
         requires heap_len <= order.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_len - 1u64;
@@ -389,7 +397,7 @@ public machine unwind_table_ensure_sorted_by_code_start(
                 sift_down_order(entries, order, last_index, 0u64);
                 extract_order(entries, order, last_index)
             }
-        }
+        };
     }
 
     machine follow_cycle(
@@ -402,19 +410,20 @@ public machine unwind_table_ensure_sorted_by_code_start(
         steps_left: u64
     ) -> u8
         requires count <= entries.length && count <= order.length && start_index < count && destination < count
-        terminates by steps_left {
-        transition steps_left == 0u64 {
+        terminates by steps_left
+    {
+        let outcome: u8 = match steps_left == 0u64 {
             true -> TABLE_ERR_INVALID_ENTRY,
             false -> {
                 let source: u64 = order[destination];
                 order[destination] = U64_VISITED;
-                transition source == start_index {
+                match source == start_index {
                     true -> {
                         entries[destination] = saved_entry;
                         TABLE_OK
                     },
                     false -> {
-                        transition source < count {
+                        match source < count {
                             true -> {
                                 entries[destination] = entries[source];
                                 follow_cycle(entries, order, count, start_index, source, saved_entry, steps_left - 1u64)
@@ -424,7 +433,8 @@ public machine unwind_table_ensure_sorted_by_code_start(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine permute_cycles(
@@ -434,12 +444,13 @@ public machine unwind_table_ensure_sorted_by_code_start(
         start_index: u64
     ) -> u8
         requires count <= entries.length && count <= order.length && start_index <= count
-        terminates by count - start_index {
-        transition start_index < count {
+        terminates by count - start_index
+    {
+        let outcome: u8 = match start_index < count {
             false -> TABLE_OK,
             true -> {
                 let first_src: u64 = order[start_index];
-                transition first_src == start_index || first_src == U64_VISITED {
+                match first_src == start_index || first_src == U64_VISITED {
                     true -> permute_cycles(entries, order, count, start_index + 1u64),
                     false -> {
                         let saved_entry: UnwindEntry = entries[start_index];
@@ -451,7 +462,8 @@ public machine unwind_table_ensure_sorted_by_code_start(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_order(
@@ -460,14 +472,15 @@ public machine unwind_table_ensure_sorted_by_code_start(
         index: u64
     )
         requires count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 order[index] = 0u64;
                 clear_order(order, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -480,7 +493,7 @@ public machine unwind_table_record_function(
     incoming: @[UnwindEntry]
 ) -> u8 {
     let _cleared: u64 = unwind_table_reset_dirty(state, entries);
-    transition incoming.length == 0u64 {
+    let outcome: u8 = match incoming.length == 0u64 {
         true -> TABLE_OK,
         false -> {
             let push_rc: u8 = push_all(state, entries, incoming, 0u64);
@@ -489,7 +502,8 @@ public machine unwind_table_record_function(
                 false -> unwind_table_ensure_sorted_by_code_start(state, entries, sort_order)
             }
         }
-    }
+    };
+    outcome
 
     machine push_all(
         state: @mutable UnwindTableState,
@@ -498,8 +512,9 @@ public machine unwind_table_record_function(
         index: u64
     ) -> u8
         requires index <= incoming.length
-        terminates by incoming.length - index {
-        transition index < incoming.length {
+        terminates by incoming.length - index
+    {
+        let outcome: u8 = match index < incoming.length {
             false -> TABLE_OK,
             true -> {
                 let rc: u8 = unwind_table_push_unordered(state, entries, incoming[index]);
@@ -508,7 +523,8 @@ public machine unwind_table_record_function(
                     false -> rc
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -519,12 +535,12 @@ public machine unwind_table_find_pc(
     entries: @[UnwindEntry],
     pc_offset: u32
 ) -> TableLookupResult
-    ensures !result.found || result.index < entries.length {
-    let active: u64 = match
-    state.count <= entries.length {
-        true -> state.count, false -> entries.length
-    }
-    ;
+    ensures !result.found || result.index < entries.length
+{
+    let active: u64 = match state.count <= entries.length {
+        true -> state.count,
+        false -> entries.length
+    };
     transition state.sorted {
         true -> search_loop(entries, active, pc_offset, 0u64, active),
         false -> linear_loop(entries, active, pc_offset, 0u64)
@@ -538,8 +554,9 @@ public machine unwind_table_find_pc(
     ) -> TableLookupResult
         requires active <= entries.length && index <= active
         ensures !result.found || result.index < entries.length
-        terminates by active - index {
-        transition index < active {
+        terminates by active - index
+    {
+        let outcome: TableLookupResult = match index < active {
             false -> TableLookupResult { found: false, index: 0u64 },
             true -> {
                 let row: UnwindEntry = entries[index];
@@ -548,7 +565,8 @@ public machine unwind_table_find_pc(
                     false -> linear_loop(entries, active, pc_offset, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine search_loop(
@@ -560,17 +578,18 @@ public machine unwind_table_find_pc(
     ) -> TableLookupResult
         requires active <= entries.length && low_index <= active && remaining_span <= active - low_index
         ensures !result.found || result.index < entries.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: TableLookupResult = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= active - low_index {
+                match half_span < remaining_span && half_span <= active - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        transition mid_index < active {
+                        match mid_index < active {
                             true -> {
                                 let row: UnwindEntry = entries[mid_index];
-                                transition {
+                                match {
                                     pc_offset < row.code_start -> search_loop(entries, active, pc_offset, low_index, half_span),
                                     pc_offset >= row.code_end -> {
                                         let consumed_span: u64 = half_span + 1u64;
@@ -587,7 +606,8 @@ public machine unwind_table_find_pc(
                 }
             },
             false -> TableLookupResult { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -605,7 +625,7 @@ public machine line_map_push(
     entry: LineMapEntry
 ) -> u8 {
     let current_count: u64 = state.count;
-    transition {
+    let outcome: u8 = match {
         !line_map_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
         current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
         current_count > 0u64 && entry.code_offset < entries[current_count - 1u64].code_offset -> TABLE_ERR_NON_MONOTONIC,
@@ -615,7 +635,8 @@ public machine line_map_push(
             state.dirty = 1u8;
             TABLE_OK
         }
-    }
+    };
+    outcome
 }
 
 // Appends a validated line-map entry even when `code_offset` decreases,
@@ -626,7 +647,7 @@ public machine line_map_push_unordered(
     entry: LineMapEntry
 ) -> u8 {
     let current_count: u64 = state.count;
-    transition {
+    let outcome: u8 = match {
         !line_map_entry_valid(entry) -> TABLE_ERR_INVALID_ENTRY,
         current_count >= entries.length -> TABLE_ERR_NEEDS_GROWTH,
         _ -> {
@@ -641,7 +662,8 @@ public machine line_map_push_unordered(
             state.dirty = 1u8;
             TABLE_OK
         }
-    }
+    };
+    outcome
 }
 
 // Appends `entry` only when `(file_id, line, column, flags)` differs from the
@@ -652,7 +674,7 @@ public machine line_map_push_dedup(
     entry: LineMapEntry
 ) -> PushDedupResult {
     let current_count: u64 = state.count;
-    transition {
+    let outcome: PushDedupResult = match {
         !line_map_entry_valid(entry) -> PushDedupResult { status: TABLE_ERR_INVALID_ENTRY, pushed: false },
         current_count > 0u64 && current_count <= entries.length -> {
             let prev: LineMapEntry = entries[current_count - 1u64];
@@ -669,7 +691,8 @@ public machine line_map_push_dedup(
             let rc: u8 = line_map_push_unordered(state, entries, entry);
             PushDedupResult { status: rc, pushed: rc == TABLE_OK }
         }
-    }
+    };
+    outcome
 }
 
 // Incremental O(N) byte-offset to one-based `(line, column)` cursor matching
@@ -716,8 +739,9 @@ public machine line_cursor_advance_to(
         limit: u64
     )
         requires limit <= source.length && pos <= limit
-        terminates by limit - pos {
-        transition pos < limit {
+        terminates by limit - pos
+    {
+        match pos < limit {
             false -> {},
             true -> {
                 match source[pos] == 10u8 {
@@ -734,7 +758,7 @@ public machine line_cursor_advance_to(
                 };
                 scan_newlines(cursor, source, pos + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -748,8 +772,9 @@ machine record_with_cursor(
     index: u64
 ) -> u8
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    transition index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u8 = match index < pairs.length {
         false -> TABLE_OK,
         true -> {
             let pair: CodeByteOffsetPair = pairs[index];
@@ -774,7 +799,8 @@ machine record_with_cursor(
                 false -> res.status
             }
         }
-    }
+    };
+    outcome
 }
 
 // Converts `(code_offset, source_byte_offset)` pairs into deduplicated
@@ -809,21 +835,21 @@ public machine line_map_reset_dirty(
     state: @mutable LineMapTableState,
     entries: @mutable [LineMapEntry]
 ) -> u64 {
-    transition state.dirty == 0u8 {
+    let outcome: u64 = match state.dirty == 0u8 {
         true -> 0u64,
         false -> {
-            let clear_end: u64 = match
-            state.count <= entries.length {
-                true -> state.count, false -> entries.length
-            }
-            ;
+            let clear_end: u64 = match state.count <= entries.length {
+                true -> state.count,
+                false -> entries.length
+            };
             clear_loop(entries, 0u64, clear_end);
             state.count = 0u64;
             state.dirty = 0u8;
             state.sorted = true;
             clear_end
         }
-    }
+    };
+    outcome
 
     machine clear_loop(
         entries: @mutable [LineMapEntry],
@@ -831,14 +857,15 @@ public machine line_map_reset_dirty(
         clear_end: u64
     )
         requires clear_end <= entries.length && entry_index <= clear_end
-        terminates by clear_end - entry_index {
-        transition entry_index < clear_end {
+        terminates by clear_end - entry_index
+    {
+        match entry_index < clear_end {
             true -> {
                 entries[entry_index] = line_map_entry_zero();
                 clear_loop(entries, entry_index + 1u64, clear_end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -857,12 +884,12 @@ public machine line_map_find_pc(
     entries: @[LineMapEntry],
     pc_offset: u32
 ) -> TableLookupResult
-    ensures !result.found || result.index < entries.length {
-    let active: u64 = match
-    state.count <= entries.length {
-        true -> state.count, false -> entries.length
-    }
-    ;
+    ensures !result.found || result.index < entries.length
+{
+    let active: u64 = match state.count <= entries.length {
+        true -> state.count,
+        false -> entries.length
+    };
     transition {
         active == 0u64 -> TableLookupResult { found: false, index: 0u64 },
         !state.sorted -> linear_max_loop(entries, active, pc_offset, 0u64, false, 0u64, 0u32),
@@ -881,8 +908,9 @@ public machine line_map_find_pc(
     ) -> TableLookupResult
         requires active <= entries.length && index <= active && (!found || best_index < active)
         ensures !result.found || result.index < entries.length
-        terminates by active - index {
-        transition index < active {
+        terminates by active - index
+    {
+        let outcome: TableLookupResult = match index < active {
             false -> TableLookupResult { found: found, index: best_index },
             true -> {
                 let off: u32 = entries[index].code_offset;
@@ -892,7 +920,8 @@ public machine line_map_find_pc(
                     false -> linear_max_loop(entries, active, pc_offset, index + 1u64, found, best_index, best_offset)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine upper_bound_loop(
@@ -905,14 +934,15 @@ public machine line_map_find_pc(
     ) -> TableLookupResult
         requires active <= entries.length && low_index <= active && remaining_span <= active - low_index && best_index < active
         ensures !result.found || result.index < entries.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: TableLookupResult = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span <= active - low_index {
+                match half_span < remaining_span && half_span <= active - low_index {
                     true -> {
                         let mid_index: u64 = low_index + half_span;
-                        transition mid_index < active {
+                        match mid_index < active {
                             true ->
                                 match entries[mid_index].code_offset <= pc_offset {
                                     true -> {
@@ -929,6 +959,7 @@ public machine line_map_find_pc(
                 }
             },
             false -> TableLookupResult { found: true, index: best_index }
-        }
+        };
+        outcome
     }
 }

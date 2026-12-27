@@ -795,21 +795,22 @@ data Expr [copy] {
 }
 
 machine eval(expr: Expr) -> i64 {
-    match expr {
+    let outcome: i64 = match expr {
         Expr::Lit { value } -> value,
         Expr::Add { left, right } -> {
-            transition left >= -1000 && left <= 1000 && right >= -1000 && right <= 1000 {
+            match left >= -1000 && left <= 1000 && right >= -1000 && right <= 1000 {
                 true -> left + right,
                 false -> 0,
             }
         },
         Expr::Mul { left, right } -> {
-            transition left >= -1000 && left <= 1000 && right >= -1000 && right <= 1000 {
+            match left >= -1000 && left <= 1000 && right >= -1000 && right <= 1000 {
                 true -> left * right,
                 false -> 0,
             }
         },
-    }
+    };
+    outcome
 }
 
 machine swap_pair<A [copy], B [copy]>(pair: Pair<A, B>) -> Pair<B, A> {

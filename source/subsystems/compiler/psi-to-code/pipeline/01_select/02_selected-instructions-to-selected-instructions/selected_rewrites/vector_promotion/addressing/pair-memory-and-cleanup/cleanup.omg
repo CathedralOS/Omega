@@ -52,7 +52,7 @@ public machine can_invert_fallthrough(
     fallthrough_next_count: u64
 ) -> bool8 {
     let nz_idx: u64 = old_nonzero as u64;
-    match nz_idx >= fallthrough_pred_counts.length {
+    let outcome: bool8 = match nz_idx >= fallthrough_pred_counts.length {
         true -> false,
         false -> {
             let pred_count: u32 = fallthrough_pred_counts[nz_idx];
@@ -61,7 +61,8 @@ public machine can_invert_fallthrough(
                 false -> walk(block_id, old_nonzero, fallthrough_has_next, fallthrough_next, 0u64, fallthrough_next_count)
             }
         }
-    }
+    };
+    outcome
 
     machine walk(
         block_id: u32,
@@ -72,8 +73,9 @@ public machine can_invert_fallthrough(
         limit: u64
     ) -> bool8
         requires step <= limit
-        terminates by limit - step {
-        match cursor == block_id {
+        terminates by limit - step
+    {
+        let outcome: bool8 = match cursor == block_id {
             true -> false,
             false -> {
                 let c_idx: u64 = cursor as u64;
@@ -90,7 +92,8 @@ public machine can_invert_fallthrough(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -99,7 +102,7 @@ machine plan_lt(
     true_is_when_zero: bool8,
     can_invert: bool8
 ) -> BoolBranchPlan {
-    match !true_is_when_zero {
+    let outcome: BoolBranchPlan = match !true_is_when_zero {
         true -> BoolBranchPlan {
                 kind: plan_kind,
                 swap_cmp_operands: false,
@@ -124,7 +127,8 @@ machine plan_lt(
                         invert_branch: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine plan_le(
@@ -143,7 +147,7 @@ machine plan_le(
         bumped_imm: 0u64,
         invert_branch: false
     };
-    match cmp_kind == 6u8 && cmp_is_swappable_reg_cmp {
+    let outcome: BoolBranchPlan = match cmp_kind == 6u8 && cmp_is_swappable_reg_cmp {
         true ->
             match true_is_when_zero {
                 true -> BoolBranchPlan {
@@ -198,7 +202,8 @@ machine plan_le(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_boolean_branch_fold(
@@ -217,7 +222,7 @@ public machine plan_boolean_branch_fold(
         bumped_imm: 0u64,
         invert_branch: false
     };
-    match cset_kind {
+    let outcome: BoolBranchPlan = match cset_kind {
         1u8 ->
             match true_is_when_zero {
                 true -> BoolBranchPlan {
@@ -244,7 +249,8 @@ public machine plan_boolean_branch_fold(
         4u8 -> plan_le(2u8, cmp_kind, cmp_is_swappable_reg_cmp, cmp_imm, max_scalar_imm, true_is_when_zero, can_invert),
         5u8 -> plan_le(3u8, cmp_kind, cmp_is_swappable_reg_cmp, cmp_imm, max_scalar_imm, true_is_when_zero, can_invert),
         _ -> none
-    }
+    };
+    outcome
 }
 
 public machine mark_dead_booleans_and_compares(
@@ -258,7 +264,7 @@ public machine mark_dead_booleans_and_compares(
     can_transfer_to_term: bool8,
     removed: @mutable [bool8]
 ) -> u64 {
-    match is_block_settled || removed.length < insts.length {
+    let outcome: u64 = match is_block_settled || removed.length < insts.length {
         true -> {
             let removed_len: u64 = removed.length;
             clear_removed(removed, removed_len, 0u64);
@@ -269,7 +275,8 @@ public machine mark_dead_booleans_and_compares(
             let initial_nzcv_live: bool8 = term_reads_flags || !flags_dead_into_successors;
             walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, initial_nzcv_live, 0u64)
         }
-    }
+    };
+    outcome
 
     machine clear_removed(
         removed: @mutable [bool8],
@@ -277,14 +284,15 @@ public machine mark_dead_booleans_and_compares(
         index: u64
     )
         requires count <= removed.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 removed[index] = false;
                 clear_removed(removed, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine walk(
@@ -299,8 +307,9 @@ public machine mark_dead_booleans_and_compares(
         removed_count: u64
     ) -> u64
         requires remaining <= insts.length && insts.length <= removed.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> removed_count,
             true -> {
                 let index: u64 = remaining - 1u64;
@@ -358,7 +367,8 @@ public machine mark_dead_booleans_and_compares(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -367,7 +377,7 @@ public machine intervals_cover_range(
     start: u64,
     end: u64
 ) -> bool8 {
-    match start < end {
+    transition start < end {
         false -> false,
         true -> advance(intervals, start, end, 0u64)
     }
@@ -379,8 +389,9 @@ public machine intervals_cover_range(
         steps: u64
     ) -> bool8
         requires steps <= intervals.length
-        terminates by intervals.length - steps {
-        transition covered < end && steps < intervals.length {
+        terminates by intervals.length - steps
+    {
+        let outcome: bool8 = match covered < end && steps < intervals.length {
             false -> {
                 covered >= end
             },
@@ -391,7 +402,8 @@ public machine intervals_cover_range(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine extend_once(
@@ -401,8 +413,9 @@ public machine intervals_cover_range(
         best: u64
     ) -> u64
         requires index <= intervals.length
-        terminates by intervals.length - index {
-        transition index < intervals.length {
+        terminates by intervals.length - index
+    {
+        let outcome: u64 = match index < intervals.length {
             false -> best,
             true -> {
                 let iv: ByteInterval = intervals[index];
@@ -412,6 +425,7 @@ public machine intervals_cover_range(
                 };
                 extend_once(intervals, covered, index + 1u64, next_best)
             }
-        }
+        };
+        outcome
     }
 }

@@ -36,9 +36,10 @@ machine sat_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let room: u64 = U64_MAX - left;
-    match right > room {
+    transition right > room {
         true -> U64_MAX,
         false -> left + right
     }
@@ -56,14 +57,15 @@ machine copy_u64_slice(
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
     requires offset <= byte_length
     terminates by byte_length - offset
-    reaches none {
+    reaches none
+{
     match offset >= byte_length {
         true -> {},
         false -> {
             destination[dst_start + offset] = source[src_start + offset];
             copy_u64_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
-    }
+    };
 }
 
 machine copy_work_slice(
@@ -78,14 +80,15 @@ machine copy_work_slice(
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
     requires offset <= byte_length
     terminates by byte_length - offset
-    reaches none {
+    reaches none
+{
     match offset >= byte_length {
         true -> {},
         false -> {
             destination[dst_start + offset] = source[src_start + offset];
             copy_work_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
-    }
+    };
 }
 
 // =========================================================================
@@ -98,7 +101,8 @@ machine op_pos_lt(
     b_pos: u64
 ) -> bool8
     requires a_pos < ops.length && b_pos < ops.length
-    reaches none {
+    reaches none
+{
     let ka: u64 = ops[a_pos];
     let kb: u64 = ops[b_pos];
     ka < kb || (ka == kb && a_pos < b_pos)
@@ -112,9 +116,10 @@ machine sift_down_op_pos(
 )
     requires heap_len <= position.length && heap_len <= ops.length && root < heap_len
     terminates by heap_len - root
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -133,7 +138,7 @@ machine sift_down_op_pos(
             };
             let p_root: u64 = position[root];
             let p_best: u64 = position[best];
-            transition best > root && heap_len - best < heap_len - root && p_root < ops.length && p_best < ops.length && op_pos_lt(ops, p_root, p_best) {
+            match best > root && heap_len - best < heap_len - root && p_root < ops.length && p_best < ops.length && op_pos_lt(ops, p_root, p_best) {
                 false -> {},
                 true -> {
                     let temporary: u64 = position[root];
@@ -143,7 +148,7 @@ machine sift_down_op_pos(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_op_heap(
@@ -154,7 +159,8 @@ machine build_op_heap(
 )
     requires count <= position.length && count <= ops.length && remaining <= count
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -162,7 +168,7 @@ machine build_op_heap(
             sift_down_op_pos(ops, position, index, count);
             build_op_heap(ops, position, count, index)
         }
-    }
+    };
 }
 
 machine drain_op_heap(
@@ -172,7 +178,8 @@ machine drain_op_heap(
 )
     requires heap_len <= position.length && heap_len <= ops.length
     terminates by heap_len
-    reaches none {
+    reaches none
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -183,7 +190,7 @@ machine drain_op_heap(
             sift_down_op_pos(ops, position, 0u64, last);
             drain_op_heap(ops, position, last)
         }
-    }
+    };
 }
 
 machine init_positions_and_removed(
@@ -194,7 +201,8 @@ machine init_positions_and_removed(
 )
     requires count <= position.length && count <= removed.length && index <= count
     terminates by count - index
-    reaches none {
+    reaches none
+{
     match index >= count {
         true -> {},
         false -> {
@@ -202,7 +210,7 @@ machine init_positions_and_removed(
             removed[index] = false;
             init_positions_and_removed(position, removed, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine ops_contains_before(
@@ -213,15 +221,17 @@ machine ops_contains_before(
 ) -> bool8
     requires limit <= ops.length && index <= limit
     terminates by limit - index
-    reaches none {
-    match index >= limit {
+    reaches none
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match ops[index] == needle {
                 true -> true,
                 false -> ops_contains_before(ops, limit, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine coalesce_ops_small(
@@ -233,8 +243,9 @@ machine coalesce_ops_small(
     requires total <= ops.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false -> {
             let item: u64 = ops[cursor];
@@ -246,7 +257,8 @@ machine coalesce_ops_small(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_dup_ops_sorted(
@@ -261,7 +273,8 @@ machine mark_dup_ops_sorted(
     requires total <= ops.length && total <= position.length && total <= removed.length
     requires index <= total && first_pos < total
     terminates by total - index
-    reaches none {
+    reaches none
+{
     match index >= total {
         true -> {},
         false -> {
@@ -283,7 +296,7 @@ machine mark_dup_ops_sorted(
                     }
             }
         }
-    }
+    };
 }
 
 machine compact_ops_removed(
@@ -296,8 +309,9 @@ machine compact_ops_removed(
     requires total <= ops.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false ->
             match removed[cursor] {
@@ -307,7 +321,8 @@ machine compact_ops_removed(
                     compact_ops_removed(ops, removed, total, cursor + 1u64, kept + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 data GatherPrefix [copy] {
@@ -327,18 +342,19 @@ machine gather_ops_rev(
     requires remaining <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
     terminates by remaining
-    reaches none {
-    transition (remaining == 0u64) {
+    reaches none
+{
+    let outcome: GatherPrefix = match (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
             let index: u64 = remaining - 1u64;
             let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
-            transition (sp_start <= pool.length) {
+            match (sp_start <= pool.length) {
                 false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                 true -> {
-                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                    match (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
                         false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                         true -> {
                             copy_u64_slice(pool, sp_start, sp_len, out, written, 0u64);
@@ -353,7 +369,8 @@ machine gather_ops_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provenance.rs::merge_transfers` for `operations`:
@@ -367,9 +384,10 @@ public machine merge_operations_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool8]
 ) -> MergeResult
-    reaches none {
+    reaches none
+{
     let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_ops, 0u64, 0u64);
-    match !gathered.ok || target_ops.length > out_ops.length - gathered.written {
+    let outcome: MergeResult = match !gathered.ok || target_ops.length > out_ops.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
         false ->
             match gathered.prefix == 0u64 {
@@ -418,7 +436,8 @@ public machine merge_operations_transfers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -429,7 +448,8 @@ machine work_key_eq(
     left: WorkSettlementEntry,
     right: WorkSettlementEntry
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.site_kind == right.site_kind && left.site_id == right.site_id
 }
 
@@ -439,7 +459,8 @@ machine work_pos_lt(
     b_pos: u64
 ) -> bool8
     requires a_pos < work.length && b_pos < work.length
-    reaches none {
+    reaches none
+{
     let left: WorkSettlementEntry = work[a_pos];
     let right: WorkSettlementEntry = work[b_pos];
     left.site_kind < right.site_kind || (left.site_kind == right.site_kind && (left.site_id < right.site_id || (left.site_id == right.site_id && a_pos < b_pos)))
@@ -453,9 +474,10 @@ machine sift_down_work_pos(
 )
     requires heap_len <= position.length && heap_len <= work.length && root < heap_len
     terminates by heap_len - root
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -474,7 +496,7 @@ machine sift_down_work_pos(
             };
             let p_root: u64 = position[root];
             let p_best: u64 = position[best];
-            transition best > root && heap_len - best < heap_len - root && p_root < work.length && p_best < work.length && work_pos_lt(work, p_root, p_best) {
+            match best > root && heap_len - best < heap_len - root && p_root < work.length && p_best < work.length && work_pos_lt(work, p_root, p_best) {
                 false -> {},
                 true -> {
                     let temporary: u64 = position[root];
@@ -484,7 +506,7 @@ machine sift_down_work_pos(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_work_heap(
@@ -495,7 +517,8 @@ machine build_work_heap(
 )
     requires count <= position.length && count <= work.length && remaining <= count
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -503,7 +526,7 @@ machine build_work_heap(
             sift_down_work_pos(work, position, index, count);
             build_work_heap(work, position, count, index)
         }
-    }
+    };
 }
 
 machine drain_work_heap(
@@ -513,7 +536,8 @@ machine drain_work_heap(
 )
     requires heap_len <= position.length && heap_len <= work.length
     terminates by heap_len
-    reaches none {
+    reaches none
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -524,7 +548,7 @@ machine drain_work_heap(
             sift_down_work_pos(work, position, 0u64, last);
             drain_work_heap(work, position, last)
         }
-    }
+    };
 }
 
 machine work_find_before(
@@ -536,15 +560,17 @@ machine work_find_before(
     requires limit <= work.length && index <= limit
     ensures result <= limit
     terminates by limit - index
-    reaches none {
-    match index >= limit {
+    reaches none
+{
+    let outcome: u64 = match index >= limit {
         true -> limit,
         false ->
             match work_key_eq(work[index], needle) {
                 true -> index,
                 false -> work_find_before(work, limit, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine coalesce_work_small(
@@ -556,8 +582,9 @@ machine coalesce_work_small(
     requires total <= work.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false -> {
             let item: WorkSettlementEntry = work[cursor];
@@ -578,7 +605,8 @@ machine coalesce_work_small(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_dup_work_sorted(
@@ -593,7 +621,8 @@ machine mark_dup_work_sorted(
     requires total <= work.length && total <= position.length && total <= removed.length
     requires index <= total && first_pos < total
     terminates by total - index
-    reaches none {
+    reaches none
+{
     match index >= total {
         true -> {},
         false -> {
@@ -623,7 +652,7 @@ machine mark_dup_work_sorted(
                 }
             }
         }
-    }
+    };
 }
 
 machine compact_work_removed(
@@ -636,8 +665,9 @@ machine compact_work_removed(
     requires total <= work.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false ->
             match removed[cursor] {
@@ -647,7 +677,8 @@ machine compact_work_removed(
                     compact_work_removed(work, removed, total, cursor + 1u64, kept + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine gather_work_rev(
@@ -661,18 +692,19 @@ machine gather_work_rev(
     requires remaining <= spans.length && written <= out.length && prefix <= written
     ensures result.written <= out.length && result.prefix <= result.written
     terminates by remaining
-    reaches none {
-    transition (remaining == 0u64) {
+    reaches none
+{
+    let outcome: GatherPrefix = match (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: prefix },
         false -> {
             let index: u64 = remaining - 1u64;
             let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
-            transition (sp_start <= pool.length) {
+            match (sp_start <= pool.length) {
                 false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                 true -> {
-                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                    match (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
                         false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                         true -> {
                             copy_work_slice(pool, sp_start, sp_len, out, written, 0u64);
@@ -687,7 +719,8 @@ machine gather_work_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provenance.rs::merge_transfers` for `work`:
@@ -701,9 +734,10 @@ public machine merge_work_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool8]
 ) -> MergeResult
-    reaches none {
+    reaches none
+{
     let gathered: GatherPrefix = gather_work_rev(source_pool, source_spans, source_spans.length, out_work, 0u64, 0u64);
-    match !gathered.ok || target_work.length > out_work.length - gathered.written {
+    let outcome: MergeResult = match !gathered.ok || target_work.length > out_work.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
         false ->
             match gathered.prefix == 0u64 {
@@ -744,7 +778,8 @@ public machine merge_work_transfers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -758,8 +793,9 @@ machine is_sorted_u64(
 ) -> bool8
     requires count <= vals.length && index <= count
     terminates by count - index
-    reaches none {
-    match index < count {
+    reaches none
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -772,7 +808,8 @@ machine is_sorted_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -782,9 +819,10 @@ machine sift_down_u64(
 )
     requires heap_len <= vals.length && root < heap_len
     terminates by heap_len - root
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -799,7 +837,7 @@ machine sift_down_u64(
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && vals[root] < vals[best] {
+            match best > root && heap_len - best < heap_len - root && vals[root] < vals[best] {
                 false -> {},
                 true -> {
                     let temporary: u64 = vals[root];
@@ -809,7 +847,7 @@ machine sift_down_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -819,7 +857,8 @@ machine build_u64_heap(
 )
     requires count <= vals.length && remaining <= count
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -827,7 +866,7 @@ machine build_u64_heap(
             sift_down_u64(vals, index, count);
             build_u64_heap(vals, count, index)
         }
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -836,7 +875,8 @@ machine drain_u64_heap(
 )
     requires heap_len <= vals.length
     terminates by heap_len
-    reaches none {
+    reaches none
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -847,7 +887,7 @@ machine drain_u64_heap(
             sift_down_u64(vals, 0u64, last);
             drain_u64_heap(vals, last)
         }
-    }
+    };
 }
 
 machine dedup_sorted_u64(
@@ -859,8 +899,9 @@ machine dedup_sorted_u64(
     requires count <= vals.length && kept >= 1u64 && kept <= cursor && cursor <= count
     ensures result <= count
     terminates by count - cursor
-    reaches none {
-    match cursor >= count {
+    reaches none
+{
+    let outcome: u64 = match cursor >= count {
         true -> kept,
         false -> {
             let value: u64 = vals[cursor];
@@ -872,7 +913,8 @@ machine dedup_sorted_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provenance.rs::merge_set` for `edges` and `obligations`:
@@ -883,9 +925,10 @@ public machine merge_u64_set_transfers(
     source_spans: @[SpanRange],
     out_set: @mutable [u64]
 ) -> MergeResult
-    reaches none {
+    reaches none
+{
     let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_set, 0u64, 0u64);
-    match !gathered.ok || target_set.length > out_set.length - gathered.written {
+    let outcome: MergeResult = match !gathered.ok || target_set.length > out_set.length - gathered.written {
         true -> MergeResult { ok: false, len: 0u64 },
         false ->
             match gathered.written == 0u64 {
@@ -917,7 +960,8 @@ public machine merge_u64_set_transfers(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedInstructionProvenance::work_settles_only_claimed_sites`:
@@ -927,7 +971,8 @@ public machine work_settles_only_claimed_sites(
     edges: @[u64],
     work: @[WorkSettlementEntry]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check_loop(ops, edges, work, 0u64)
 
     machine check_loop(
@@ -938,8 +983,9 @@ public machine work_settles_only_claimed_sites(
     ) -> bool8
         requires index <= work_list.length
         terminates by work_list.length - index
-        reaches none {
-        match index >= work_list.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= work_list.length {
             true -> true,
             false -> {
                 let item: WorkSettlementEntry = work_list[index];
@@ -957,7 +1003,8 @@ public machine work_settles_only_claimed_sites(
                     false -> check_loop(op_list, edge_list, work_list, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -969,7 +1016,8 @@ machine inlined_obl_eq(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
 
@@ -977,7 +1025,8 @@ machine inlined_obl_key_lt(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.obligation_id < right.obligation_id)
 }
 
@@ -987,7 +1036,8 @@ machine inlined_obl_pos_lt(
     b_pos: u64
 ) -> bool8
     requires a_pos < items.length && b_pos < items.length
-    reaches none {
+    reaches none
+{
     let left: InlinedObligationEntry = items[a_pos];
     let right: InlinedObligationEntry = items[b_pos];
     inlined_obl_key_lt(left, right) || (inlined_obl_eq(left, right) && a_pos < b_pos)
@@ -1005,14 +1055,15 @@ machine copy_inlined_obl_slice(
     requires dst_start <= destination.length && byte_length <= destination.length - dst_start
     requires offset <= byte_length
     terminates by byte_length - offset
-    reaches none {
+    reaches none
+{
     match offset >= byte_length {
         true -> {},
         false -> {
             destination[dst_start + offset] = source[src_start + offset];
             copy_inlined_obl_slice(source, src_start, byte_length, destination, dst_start, offset + 1u64)
         }
-    }
+    };
 }
 
 machine gather_inlined_obl_rev(
@@ -1025,18 +1076,19 @@ machine gather_inlined_obl_rev(
     requires remaining <= spans.length && written <= out.length
     ensures !result.ok || (result.written >= written && result.written <= out.length)
     terminates by remaining
-    reaches none {
-    transition (remaining == 0u64) {
+    reaches none
+{
+    let outcome: GatherPrefix = match (remaining == 0u64) {
         true -> GatherPrefix { ok: true, written: written, prefix: 0u64 },
         false -> {
             let index: u64 = remaining - 1u64;
             let sp: SpanRange = spans[index];
             let sp_start: u64 = sp.start;
             let sp_len: u64 = sp.len;
-            transition (sp_start <= pool.length) {
+            match (sp_start <= pool.length) {
                 false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                 true -> {
-                    transition (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
+                    match (sp_len <= pool.length - sp_start && sp_len <= out.length - written) {
                         false -> GatherPrefix { ok: false, written: 0u64, prefix: 0u64 },
                         true -> {
                             copy_inlined_obl_slice(pool, sp_start, sp_len, out, written, 0u64);
@@ -1046,7 +1098,8 @@ machine gather_inlined_obl_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inlined_obl_contains_before(
@@ -1057,15 +1110,17 @@ machine inlined_obl_contains_before(
 ) -> bool8
     requires limit <= items.length && index <= limit
     terminates by limit - index
-    reaches none {
-    match index >= limit {
+    reaches none
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match inlined_obl_eq(items[index], needle) {
                 true -> true,
                 false -> inlined_obl_contains_before(items, limit, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine dedup_inlined_obl_small(
@@ -1077,8 +1132,9 @@ machine dedup_inlined_obl_small(
     requires total <= items.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false -> {
             let current: InlinedObligationEntry = items[cursor];
@@ -1090,7 +1146,8 @@ machine dedup_inlined_obl_small(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_inlined_obl_pos(
@@ -1101,9 +1158,10 @@ machine sift_down_inlined_obl_pos(
 )
     requires heap_len <= position.length && heap_len <= items.length && root < heap_len
     terminates by heap_len - root
-    reaches none {
+    reaches none
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -1122,7 +1180,7 @@ machine sift_down_inlined_obl_pos(
             };
             let p_root: u64 = position[root];
             let p_best: u64 = position[best];
-            transition best > root && heap_len - best < heap_len - root && p_root < items.length && p_best < items.length && inlined_obl_pos_lt(
+            match best > root && heap_len - best < heap_len - root && p_root < items.length && p_best < items.length && inlined_obl_pos_lt(
                     items,
                     p_root,
                     p_best
@@ -1136,7 +1194,7 @@ machine sift_down_inlined_obl_pos(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_inlined_obl_heap(
@@ -1147,7 +1205,8 @@ machine build_inlined_obl_heap(
 )
     requires count <= position.length && count <= items.length && remaining <= count
     terminates by remaining
-    reaches none {
+    reaches none
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -1155,7 +1214,7 @@ machine build_inlined_obl_heap(
             sift_down_inlined_obl_pos(items, position, index, count);
             build_inlined_obl_heap(items, position, count, index)
         }
-    }
+    };
 }
 
 machine drain_inlined_obl_heap(
@@ -1165,7 +1224,8 @@ machine drain_inlined_obl_heap(
 )
     requires heap_len <= position.length && heap_len <= items.length
     terminates by heap_len
-    reaches none {
+    reaches none
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -1176,7 +1236,7 @@ machine drain_inlined_obl_heap(
             sift_down_inlined_obl_pos(items, position, 0u64, last);
             drain_inlined_obl_heap(items, position, last)
         }
-    }
+    };
 }
 
 machine mark_dup_inlined_obl_sorted(
@@ -1190,7 +1250,8 @@ machine mark_dup_inlined_obl_sorted(
 )
     requires total <= items.length && total <= position.length && total <= removed.length && first_pos < total && index <= total
     terminates by total - index
-    reaches none {
+    reaches none
+{
     match index >= total {
         true -> {},
         false -> {
@@ -1212,7 +1273,7 @@ machine mark_dup_inlined_obl_sorted(
                     }
             }
         }
-    }
+    };
 }
 
 machine compact_inlined_obl_removed(
@@ -1225,8 +1286,9 @@ machine compact_inlined_obl_removed(
     requires total <= items.length && total <= removed.length && kept <= cursor && cursor <= total
     ensures result <= total
     terminates by total - cursor
-    reaches none {
-    match cursor >= total {
+    reaches none
+{
+    let outcome: u64 = match cursor >= total {
         true -> kept,
         false ->
             match removed[cursor] {
@@ -1236,7 +1298,8 @@ machine compact_inlined_obl_removed(
                     compact_inlined_obl_removed(items, removed, total, cursor + 1u64, kept + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `provenance.rs::merge_transfers` (`#20016`) +
@@ -1252,8 +1315,9 @@ public machine merge_inlined_obligation_transfers(
     pos_scratch: @mutable [u64],
     removed_scratch: @mutable [bool8]
 ) -> MergeResult
-    reaches none {
-    match target_inlined.length > out_inlined.length {
+    reaches none
+{
+    let outcome: MergeResult = match target_inlined.length > out_inlined.length {
         true -> MergeResult { ok: false, len: 0u64 },
         false -> {
             copy_inlined_obl_slice(target_inlined, 0u64, target_inlined.length, out_inlined, 0u64, 0u64);
@@ -1301,7 +1365,8 @@ public machine merge_inlined_obligation_transfers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedInstructionProvenance::has_any_obligations` (`#20016`).
@@ -1309,6 +1374,7 @@ public machine has_any_obligations(
     obligations: @[u64],
     inlined_obligations: @[InlinedObligationEntry]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     obligations.length > 0u64 || inlined_obligations.length > 0u64
 }

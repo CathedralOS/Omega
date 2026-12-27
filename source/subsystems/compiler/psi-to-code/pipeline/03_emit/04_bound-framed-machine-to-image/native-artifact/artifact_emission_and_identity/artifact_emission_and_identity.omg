@@ -52,7 +52,7 @@ public machine is_valid_evidence_scope_tag(
 public machine scope_requires_coverage(
     scope_tag: u8
 ) -> bool8 {
-    match scope_tag {
+    transition scope_tag {
         1u8 -> true,
         2u8 -> true,
         _ -> false
@@ -72,8 +72,9 @@ machine bsearch_u64_loop(
 ) -> BSearchResult
     requires lo <= array.length
     requires span <= array.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: BSearchResult = match span == 0u64 {
         true -> BSearchResult { found: false, idx: 0u64 },
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -94,7 +95,8 @@ machine bsearch_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u8_prefix_loop(
@@ -103,14 +105,15 @@ machine zero_u8_prefix_loop(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u8;
             zero_u8_prefix_loop(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine count_ops_single_pass_loop(
@@ -121,8 +124,9 @@ machine count_ops_single_pass_loop(
 ) -> u8
     requires sorted_targets.length <= counts.length
     requires op_remaining <= module_ops.length
-    terminates by op_remaining {
-    match op_remaining == 0u64 {
+    terminates by op_remaining
+{
+    let outcome: u8 = match op_remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let op_idx: u64 = op_remaining - 1u64;
@@ -141,7 +145,8 @@ machine count_ops_single_pass_loop(
                 false -> count_ops_single_pass_loop(sorted_targets, module_ops, op_idx, counts)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_counts_one_loop(
@@ -149,8 +154,9 @@ machine all_counts_one_loop(
     remaining: u64
 ) -> bool8
     requires remaining <= counts.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> true,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -159,7 +165,8 @@ machine all_counts_one_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_arr_strictly_sorted(
@@ -167,8 +174,9 @@ machine u64_arr_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    transition index < array.length {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match index < array.length {
         false -> true,
         true ->
             match index > 0u64 {
@@ -179,7 +187,8 @@ machine u64_arr_strictly_sorted(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_boundary_application_coverage_with_scratch(
@@ -192,7 +201,7 @@ public machine validate_boundary_application_coverage_with_scratch(
     module_ops: @[u64],
     counts_scratch: @mutable [u8]
 ) -> u8 {
-    match !is_valid_evidence_scope_tag(scope_tag) {
+    let outcome: u8 = match !is_valid_evidence_scope_tag(scope_tag) {
         true -> ERR_MISSING_COVERAGE,
         false ->
             match !has_coverage {
@@ -240,7 +249,8 @@ public machine validate_boundary_application_coverage_with_scratch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -266,8 +276,9 @@ machine closed_row_conflicts_loop(
     selected_id: u64
 ) -> bool8
     requires remaining <= closed_rows.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -277,7 +288,8 @@ machine closed_row_conflicts_loop(
                 false -> closed_row_conflicts_loop(closed_rows, index, requirement_id, selected_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closed_rows_valid_loop(
@@ -285,8 +297,9 @@ machine closed_rows_valid_loop(
     index: u64
 ) -> bool8
     requires index <= closed_rows.length
-    terminates by closed_rows.length - index {
-    transition index < closed_rows.length {
+    terminates by closed_rows.length - index
+{
+    let outcome: bool8 = match index < closed_rows.length {
         false -> true,
         true -> {
             let row: ClosedRequirementRow = closed_rows[index];
@@ -300,7 +313,8 @@ machine closed_rows_valid_loop(
                 false -> closed_rows_valid_loop(closed_rows, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_ext_reqs_loop(
@@ -314,8 +328,9 @@ machine validate_ext_reqs_loop(
     closed_rows: @[ClosedRequirementRow]
 ) -> u8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u8 = match index < rows.length {
         false -> ERR_OK,
         true -> {
             let row: ExternalRequirementRow = rows[index];
@@ -331,7 +346,8 @@ machine validate_ext_reqs_loop(
                 false -> validate_ext_reqs_loop(rows, index + 1u64, true, row.requirement_id, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_external_requirement_applications(
@@ -341,10 +357,11 @@ public machine validate_external_requirement_applications(
     sorted_req_ids: @[u64],
     closed_rows: @[ClosedRequirementRow]
 ) -> u8 {
-    match !u64_arr_strictly_sorted(sorted_req_ids, 0u64) || !closed_rows_valid_loop(closed_rows, 0u64) {
+    let outcome: u8 = match !u64_arr_strictly_sorted(sorted_req_ids, 0u64) || !closed_rows_valid_loop(closed_rows, 0u64) {
         true -> ERR_EXTERNAL_COORD_INVALID,
         false -> validate_ext_reqs_loop(rows, 0u64, false, 0u64, plan_report_id, plan_digest, sorted_req_ids, closed_rows)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -368,7 +385,7 @@ public data RetainedValidationSpec [copy] {
 public machine validate_retained_native_artifact(
     state: RetainedValidationSpec
 ) -> u8 {
-    match state.object_psi != state.manifest_semantic || state.image_psi != state.manifest_semantic {
+    let outcome: u8 = match state.object_psi != state.manifest_semantic || state.image_psi != state.manifest_semantic {
         true -> ERR_SEMANTIC_DISAGREES,
         false ->
             match state.object_target != state.artifact_target || state.image_target != state.artifact_target {
@@ -391,7 +408,8 @@ public machine validate_retained_native_artifact(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_program_image_runtime(
@@ -399,7 +417,7 @@ public machine validate_program_image_runtime(
     runtime_matches_image: bool8,
     component_count: u64
 ) -> u8 {
-    match has_runtime {
+    let outcome: u8 = match has_runtime {
         true ->
             match runtime_matches_image {
                 true -> ERR_OK,
@@ -410,7 +428,8 @@ public machine validate_program_image_runtime(
                 true -> ERR_OK,
                 false -> ERR_RUNTIME_ROSTER
             }
-    }
+    };
+    outcome
 }
 
 public data MachineFmaRow [copy] {
@@ -423,8 +442,9 @@ machine scan_fma_loop(
     remaining: u64
 ) -> u8
     requires remaining <= machines.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true -> ERR_OK,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -434,7 +454,8 @@ machine scan_fma_loop(
                 false -> scan_fma_loop(machines, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_ieee_float_fma_occurrences(
@@ -450,7 +471,7 @@ public machine validate_ieee_float_fma_occurrences(
 public machine is_valid_execution_record_tag(
     tag: u8
 ) -> bool8 {
-    match tag {
+    transition tag {
         0u8 -> true,
         1u8 -> true,
         2u8 -> true,
@@ -462,7 +483,7 @@ public machine is_valid_execution_record_tag(
 public machine is_valid_cpu_requirement_tag(
     tag: u8
 ) -> bool8 {
-    match tag {
+    transition tag {
         0u8 -> true,
         1u8 -> true,
         _ -> false

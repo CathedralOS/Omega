@@ -31,7 +31,7 @@ public machine count_with_scratch(
                 false -> 0
             }
     };
-    transition {
+    let outcome: u64 = match {
         build == 0 || product_files == 0 || mask == 0 -> 0,
         _ -> {
             let firmware: bool8 = (mask & |contracts|::contract_bit(|contracts|::CONTRACT_UEFI_X64)) != 0;
@@ -43,7 +43,8 @@ public machine count_with_scratch(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_dynamic(
@@ -54,24 +55,25 @@ machine count_dynamic(
     selected: @|contracts|::EntryContractSelection,
     occurrence_capacity: u64
 ) -> u64
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
         |dyn|::CreateOutcome::Failed -> 0u64,
         |dyn|::CreateOutcome::Ok { buffer as roots_raw } -> {
-            transition |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
+            match |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|catalog|::Occurrence>(move roots_raw);
                     0u64
                 },
                 |dyn|::CreateOutcome::Ok { buffer as active_raw } -> {
-                    transition |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
+                    match |dyn|::allocate_zeroed::<bool8>(|catalog|::FILE_COUNT) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<bool8>(move active_raw);
                             |dyn|::release::<|catalog|::Occurrence>(move roots_raw);
                             0u64
                         },
                         |dyn|::CreateOutcome::Ok { buffer as expanded_raw } -> {
-                            transition |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
+                            match |dyn|::allocate_zeroed::<|catalog|::Occurrence>(occurrence_capacity) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<bool8>(move expanded_raw);
                                     |dyn|::release::<bool8>(move active_raw);
@@ -106,7 +108,8 @@ machine count_dynamic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine count(
@@ -117,15 +120,17 @@ public machine count(
     count: u64,
     selected: @|contracts|::EntryContractSelection
 ) -> u64
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match {
         build_files == 0 && !implicit -> 0,
         product_files == 0 || count > imports.length -> 0,
         _ -> {
             let needed: u64 = |catalog|::FILE_COUNT +| count +| |catalog|::CATALOG_IMPORT_COUNT;
             count_dynamic(implicit, build_files, product_files, @imports[..count], selected, needed)
         }
-    }
+    };
+    outcome
 }
 
 // The physical entry imports calling.omg (and entry_shapes.omg for hosted
@@ -157,8 +162,9 @@ machine collect(
     used: u64
 ) -> u64
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: u64 = match {
         index == limit -> used,
         used >= roots.length -> 18446744073709551615u64,
         index < |catalog|::FILE_COUNT -> {
@@ -183,7 +189,7 @@ machine collect(
         },
         _ -> {
             let ordinal: u64 = index - |catalog|::FILE_COUNT;
-            transition {
+            match {
                 ordinal >= imports.length -> used,
                 imports[ordinal].target in |catalog|::Target::Installed -> {
                     roots[used] = imports[ordinal];
@@ -192,5 +198,6 @@ machine collect(
                 _ -> collect(imports, firmware, roots, limit, index + 1, used)
             }
         }
-    }
+    };
+    outcome
 }

@@ -39,13 +39,14 @@ machine write_u64_decimal(
 ) -> |tm|::WriteNameResult {
     mutable temporary: [u8; 20];
     let digits: u64 = fill_rev(value, @mutable temporary[..], 0u64);
-    match digits <= out.length && digits <= 20u64 {
+    let outcome: |tm|::WriteNameResult = match digits <= out.length && digits <= 20u64 {
         true -> {
             reverse_copy(out, @temporary[0u64..digits], 0u64);
             |tm|::WriteNameResult { ok: true, len: digits }
         },
         false -> |tm|::WriteNameResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 
     machine fill_rev(
         value: u64,
@@ -53,14 +54,16 @@ machine write_u64_decimal(
         count: u64
     ) -> u64
         requires buffer.length == 20u64
-        requires count <= 20u64 {
-        match value == 0u64 && count == 0u64 {
+        requires count <= 20u64
+    {
+        let outcome: u64 = match value == 0u64 && count == 0u64 {
             true -> {
                 buffer[0u64] = 48u8;
                 1u64
             },
             false -> loop_digits(value, buffer, count)
-        }
+        };
+        outcome
     }
 
     machine loop_digits(
@@ -70,15 +73,17 @@ machine write_u64_decimal(
     ) -> u64
         requires buffer.length == 20u64
         requires count <= 20u64
-        terminates by 20u64 - count {
-        transition value > 0u64 && count < 20u64 {
+        terminates by 20u64 - count
+    {
+        let outcome: u64 = match value > 0u64 && count < 20u64 {
             true -> {
                 let depth: u64 = value % 10u64;
                 buffer[count] = (48u64 + depth) as u8;
                 loop_digits(value / 10u64, buffer, count + 1u64)
             },
             false -> count
-        }
+        };
+        outcome
     }
 
     machine reverse_copy(
@@ -88,14 +93,15 @@ machine write_u64_decimal(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[(source.length - 1u64) - index];
                 reverse_copy(destination, source, index + 1u64)
             },
             false -> done()
-        }
+        };
     }
 
     machine done() {
@@ -106,13 +112,14 @@ machine write_hex32(
     digest: @[u8; 32],
     out: @mutable [u8]
 ) -> bool8 {
-    match out.length < 64u64 {
+    let outcome: bool8 = match out.length < 64u64 {
         true -> false,
         false -> {
             hex_loop(digest, out, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine hex_loop(
         depth: @[u8; 32],
@@ -121,8 +128,9 @@ machine write_hex32(
     )
         requires buffer.length >= 64u64
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 let byte: u8 = depth[index];
                 let hi: u64 = ((byte >> 4u8) & 15u8) as u64;
@@ -133,7 +141,7 @@ machine write_hex32(
                 hex_loop(depth, buffer, index + 1u64)
             },
             false -> done()
-        }
+        };
     }
 
     machine done() {
@@ -149,7 +157,7 @@ public machine write_private_callback_symbol_name(
 ) -> |tm|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 18] = "__omega_callback_v";
-    match capacity < 86u64 {
+    let outcome: |tm|::WriteNameResult = match capacity < 86u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..18u64]);
@@ -178,7 +186,8 @@ public machine write_private_callback_symbol_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `normalized_foreign_import_symbol_name`: `__omega_foreign_import_<64-hex>`.
@@ -187,14 +196,15 @@ public machine write_foreign_import_symbol_name(
     out: @mutable [u8]
 ) -> |tm|::WriteNameResult {
     let prefix: [u8; 23] = "__omega_foreign_import_";
-    match out.length < 87u64 {
+    let outcome: |tm|::WriteNameResult = match out.length < 87u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..23u64]);
             _ = write_hex32(@digest, @mutable out[23u64..87u64]);
             |tm|::WriteNameResult { ok: true, len: 87u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `normalized_import_symbol_name` for Component locators: `__omega_component_import_<64-hex>`.
@@ -203,14 +213,15 @@ public machine write_component_import_symbol_name(
     out: @mutable [u8]
 ) -> |tm|::WriteNameResult {
     let prefix: [u8; 25] = "__omega_component_import_";
-    match out.length < 89u64 {
+    let outcome: |tm|::WriteNameResult = match out.length < 89u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
             _ = write_hex32(@digest, @mutable out[25u64..89u64]);
             |tm|::WriteNameResult { ok: true, len: 89u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `canonical_private_machine_symbol_name`: `__omega_terminal_machine_<machine>`.
@@ -220,7 +231,7 @@ public machine write_canonical_private_machine_symbol_name(
 ) -> |tm|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 25] = "__omega_terminal_machine_";
-    match capacity < 26u64 {
+    let outcome: |tm|::WriteNameResult = match capacity < 26u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..25u64]);
@@ -230,7 +241,8 @@ public machine write_canonical_private_machine_symbol_name(
                 false -> |tm|::WriteNameResult { ok: true, len: 25u64 + width.len }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation canonical name match for `__omega_terminal_machine_<machine>`.
@@ -238,7 +250,7 @@ public machine matches_canonical_private_machine_symbol_name(
     name: @[u8],
     machine_id: u64
 ) -> bool8 {
-    match name.length < 26u64 || name.length > 45u64 {
+    let outcome: bool8 = match name.length < 26u64 || name.length > 45u64 {
         true -> false,
         false -> {
             mutable expected: [u8; 48];
@@ -248,7 +260,8 @@ public machine matches_canonical_private_machine_symbol_name(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `canonical_normalized_foreign_import_symbol_name`: `__omega_terminal_normalized_foreign_import_<boundary>_<ordinal>`.
@@ -259,7 +272,7 @@ public machine write_canonical_foreign_import_symbol_name(
 ) -> |tm|::WriteNameResult {
     let capacity: u64 = out.length;
     let prefix: [u8; 43] = "__omega_terminal_normalized_foreign_import_";
-    match capacity < 46u64 {
+    let outcome: |tm|::WriteNameResult = match capacity < 46u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..43u64]);
@@ -283,7 +296,8 @@ public machine write_canonical_foreign_import_symbol_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation canonical name match for `__omega_terminal_normalized_foreign_import_<boundary>_<ordinal>`.
@@ -292,7 +306,7 @@ public machine matches_canonical_foreign_import_symbol_name(
     boundary_id: u64,
     ordinal: u32
 ) -> bool8 {
-    match name.length < 46u64 || name.length > 74u64 {
+    let outcome: bool8 = match name.length < 46u64 || name.length > 74u64 {
         true -> false,
         false -> {
             mutable expected: [u8; 80];
@@ -302,7 +316,8 @@ public machine matches_canonical_foreign_import_symbol_name(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine digest_eq(
@@ -317,15 +332,17 @@ machine digest_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> loop_eq(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -346,8 +363,9 @@ public machine find_unique_import_symbol(
         sym_idx: u64
     ) -> |cb|::OptU64
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: |cb|::OptU64 = match index < rows.length {
             true ->
                 match digest_eq(@rows[index].locator_digest, digest) {
                     true ->
@@ -368,7 +386,8 @@ public machine find_unique_import_symbol(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -379,7 +398,7 @@ public machine find_unique_function_symbol(
     identity_valid: bool8,
     identity_hash: u64
 ) -> |cb|::OptU64 {
-    match !identity_valid {
+    transition !identity_valid {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> scan(fn_symbols, symbols, identity_hash, 0u64, 0u64, 0u64)
     }
@@ -393,8 +412,9 @@ public machine find_unique_function_symbol(
         sym_idx: u64
     ) -> |cb|::OptU64
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: |cb|::OptU64 = match index < rows.length {
             true ->
                 match rows[index].identity_valid && rows[index].identity_hash == hash {
                     true ->
@@ -415,7 +435,8 @@ public machine find_unique_function_symbol(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -437,21 +458,21 @@ public machine write_readable_machine_symbol_name(
 ) -> |tm|::WriteNameResult {
     let prefix: [u8; 8] = "_omega_m";
     let capacity: u64 = out.length;
-    transition capacity < 9u64 {
+    let outcome: |tm|::WriteNameResult = match capacity < 9u64 {
         true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
         false -> {
             _ = |tm|::write_literal(@prefix[..], @mutable out[0u64..8u64]);
             let digits: |tm|::WriteNameResult = write_u64_decimal(machine_id, @mutable out[8u64..capacity]);
-            transition !digits.ok || digits.len == 0u64 || digits.len > 20u64 || digits.len > capacity - 8u64 {
+            match !digits.ok || digits.len == 0u64 || digits.len > 20u64 || digits.len > capacity - 8u64 {
                 true -> |tm|::WriteNameResult { ok: false, len: 0u64 },
                 false -> {
                     let base_len: u64 = 8u64 + digits.len;
-                    transition raw_name.length == 0u64 || base_len >= capacity {
+                    match raw_name.length == 0u64 || base_len >= capacity {
                         true -> |tm|::WriteNameResult { ok: true, len: base_len },
                         false -> {
                             // Need room for optional `_` separator + sanitized suffix.
                             let dst_base: u64 = base_len + 1u64;
-                            transition dst_base >= capacity {
+                            match dst_base >= capacity {
                                 true -> |tm|::WriteNameResult { ok: true, len: base_len },
                                 false -> {
                                     let avail: u64 = capacity - dst_base;
@@ -460,7 +481,7 @@ public machine write_readable_machine_symbol_name(
                                         false -> READABLE_SYMBOL_MAX_SUFFIX_LEN
                                     };
                                     let suf_len: u64 = sanitize_loop(raw_name, out, dst_base, 0u64, 0u64, false, max_suf);
-                                    transition suf_len == 0u64 {
+                                    match suf_len == 0u64 {
                                         true -> |tm|::WriteNameResult { ok: true, len: base_len },
                                         false -> {
                                             out[base_len] = 95u8;
@@ -474,7 +495,8 @@ public machine write_readable_machine_symbol_name(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine sanitize_loop(
         source: @[u8],
@@ -487,21 +509,22 @@ public machine write_readable_machine_symbol_name(
     ) -> u64
         requires src_idx <= source.length && written <= max_len && dst_base <= destination.length && max_len <= destination.length - dst_base
         ensures result <= max_len
-        terminates by source.length - src_idx {
-        transition src_idx >= source.length || written >= max_len {
+        terminates by source.length - src_idx
+    {
+        let outcome: u64 = match src_idx >= source.length || written >= max_len {
             true -> written,
             false -> {
                 let ch: u8 = source[src_idx];
-                transition is_ident_byte(ch) && ch != 95u8 {
+                match is_ident_byte(ch) && ch != 95u8 {
                     true -> {
-                        transition pending_sep && written > 0u64 {
+                        match pending_sep && written > 0u64 {
                             true -> {
-                                transition max_len - written < 2u64 {
+                                match max_len - written < 2u64 {
                                     true -> written,
                                     false -> {
                                         let pos_sep: u64 = dst_base + written;
                                         let pos_ch: u64 = pos_sep + 1u64;
-                                        transition pos_ch >= destination.length {
+                                        match pos_ch >= destination.length {
                                             true -> written,
                                             false -> {
                                                 destination[pos_sep] = 95u8;
@@ -521,6 +544,7 @@ public machine write_readable_machine_symbol_name(
                     false -> sanitize_loop(source, destination, dst_base, src_idx + 1u64, written, written > 0u64, max_len)
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -33,7 +33,7 @@ pub(super) fn declarations() -> String {
 fn enable_machine() -> String {
     let count = Optimization::ALL.len();
     let mut text = format!(
-        "machine optimization_selection_slot(optimization: Optimization) -> u64\nensures result < {count}u64\n{{\n    match optimization {{\n"
+        "machine optimization_selection_slot(optimization: Optimization) -> u64\nensures result < {count}u64\n{{\n    transition optimization {{\n"
     );
     for (slot, optimization) in Optimization::ALL.into_iter().enumerate() {
         text.push_str(&format!(

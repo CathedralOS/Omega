@@ -35,7 +35,7 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap {
-    match cond {
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;

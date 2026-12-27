@@ -47,13 +47,13 @@ machine make_digest(
         requires index <= 32u64
         terminates by 32u64 - index
     {
-        transition index >= 32u64 {
+        match index >= 32u64 {
             true -> {},
             false -> {
                 dst[index] = seed;
                 fill(dst, seed, index + 1u64)
             }
-        }
+        };
     }
 }
 

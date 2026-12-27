@@ -62,7 +62,8 @@ public trait TargetAarch64Tests {
 public data TargetAarch64TestFn = machine(bufs: @mutable TargetAarch64Bufs) crashes? Trap;
 
 public machine with_a64_bufs<const Test: TargetAarch64TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TargetAarch64Bufs;
     Test(@mutable bufs);
 }
@@ -70,7 +71,8 @@ public machine with_a64_bufs<const Test: TargetAarch64TestFn>()
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -80,7 +82,8 @@ machine assert_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -89,7 +92,8 @@ public machine test_abi_thunks_frames_floats_and_saturating(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Import thunk decode + patch (2 pages ahead, offset 0x38 => adrp=0xd0000010, ldr=0xf9401e10).
     mutable thunk: [u8; 12];
     _ = |cb|::write_u32(@mutable thunk[..], 0u64, |it|::ADRP_X16);
@@ -170,7 +174,8 @@ public machine test_write_line_generated_entry_and_inspection(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Linux AArch64 write_line layout & short-count decode ("hi\n", 3 bytes => start=48, end=51, total=52).
     let wlay: |wl|::WriteLineLayout = |wl|::layout(2u64);
     assert_true(wlay.ok && wlay.data_start == 48u64 && wlay.data_end == 51u64 && wlay.total_end == 52u64);
@@ -253,7 +258,8 @@ public machine test_physical_model_and_preservation_storage(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lay: |pm|::A64PhysicalModelLayout = |pm|::build_aarch64_physical_register_model(
         @mutable bufs.units[..],
         @mutable bufs.views[..],
@@ -393,7 +399,8 @@ public machine test_form_effects(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Address word counts & pinned max constants (`form_effects/mod.rs`).
     assert_true(|fe|::address_word_count(0u64) == 1u64);
     assert_true(|fe|::address_word_count(4095u64) == 1u64);
@@ -598,7 +605,8 @@ public machine test_calling_and_keys(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // ABI & platform register reservation (`constraint_keys.rs`).
     assert_true(|ck|::aarch64_selected_abi(|tp|::target_linux_arm64()) == |ck|::ABI_AAPCS64);
     assert_true(|ck|::aarch64_selected_abi(|tp|::target_macos_arm64()) == |ck|::ABI_DARWIN);
@@ -800,12 +808,13 @@ public machine test_calling_and_keys(
         range_value: |rv|::SliceRange,
         expected: u64
     ) -> bool8 {
-        transition range_value.start <= range_value.end {
+        let outcome: bool8 = match range_value.start <= range_value.end {
             true -> {
                 range_value.end - range_value.start == expected
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine op_view_eq(
@@ -813,12 +822,13 @@ public machine test_calling_and_keys(
         index: u64,
         expected_view: u16
     ) -> bool8 {
-        transition index < ops.length {
+        let outcome: bool8 = match index < ops.length {
             true -> {
                 ops[index].fixed_view == expected_view
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -826,7 +836,8 @@ public machine test_catalog_and_machine_effects(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
     let win: |tp|::NativeTarget = |tp|::target_windows_arm64();
@@ -1047,8 +1058,9 @@ machine pack_words_le(
     word_index: u64
 )
     requires words.length <= 32u64 && output.length >= 128u64 && word_index <= words.length
-    terminates by words.length - word_index {
-    transition word_index < words.length {
+    terminates by words.length - word_index
+{
+    match word_index < words.length {
         true -> {
             let encoded: [u8; 4] = |cb|::u32_to_le_bytes(words[word_index]);
             let base: u64 = word_index * 4u64;
@@ -1059,7 +1071,7 @@ machine pack_words_le(
             pack_words_le(words, output, word_index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine inspect_words(
@@ -1067,7 +1079,8 @@ machine inspect_words(
     byte_scratch: @mutable [u8],
     range_scratch: @mutable [|mem_insp|::StoreByteRange]
 ) -> |mem_insp|::MemoryTransfers
-    requires words.length <= 32u64 && byte_scratch.length >= 128u64 {
+    requires words.length <= 32u64 && byte_scratch.length >= 128u64
+{
     pack_words_le(words, byte_scratch, 0u64);
     |mem_insp|::inspect_aarch64_memory_transfers(@byte_scratch[0u64..words.length * 4u64], range_scratch)
 }
@@ -1076,7 +1089,8 @@ public machine test_memory_inspection_transfers(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable byte_scratch: [u8; 128];
     mutable range_scratch: [|mem_insp|::StoreByteRange; 32];
 
@@ -1141,7 +1155,8 @@ public machine test_wired_all_target_aarch64_entrypoints(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let x0: |na|::MachineRegister = |na|::MachineRegister { wire_class: |na|::REG_CLASS_AARCH64_X, index: 0u8 };
     let empty_places: [|sf|::LayoutPlacementReport; 0] = [];
     assert_true(!|a64_ep|::a64_callback_field_bytes(x0, @empty_places[..]).some);
@@ -1202,7 +1217,8 @@ machine write_le_u32_word(
     byte_off: u64,
     word: u32
 )
-    requires out.length >= 4u64 && byte_off <= out.length - 4u64 {
+    requires out.length >= 4u64 && byte_off <= out.length - 4u64
+{
     out[byte_off] = (word & 255u32) as u8;
     out[byte_off + 1u64] = ((word >> 8u32) & 255u32) as u8;
     out[byte_off + 2u64] = ((word >> 16u32) & 255u32) as u8;
@@ -1214,15 +1230,16 @@ machine fill_ascending_stores_bytes(
     index: u64
 )
     requires out.length == 64u64 && index <= 16u64
-    terminates by 16u64 - index {
-    transition index < 16u64 {
+    terminates by 16u64 - index
+{
+    match index < 16u64 {
         true -> {
             let word: u32 = 0xf900_0020u32 | ((index as u32) << 10u32);
             write_le_u32_word(out, index * 4u64, word);
             fill_ascending_stores_bytes(out, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_descending_dup_stores_bytes(
@@ -1230,8 +1247,9 @@ machine fill_descending_dup_stores_bytes(
     index: u64
 )
     requires out.length == 192u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         true -> {
             let slot: u32 = (23u64 - index) as u32;
             let word: u32 = 0xf900_0020u32 | (slot << 10u32);
@@ -1240,14 +1258,15 @@ machine fill_descending_dup_stores_bytes(
             fill_descending_dup_stores_bytes(out, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_memory_inspection_heapsort_and_fast_paths(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(bufs.name_pool.length == 4096u64);
     mutable range_scratch: [|mem_insp|::StoreByteRange; 64];
 
@@ -1277,7 +1296,8 @@ public machine test_indexed_load_declarations(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
     check(lin, |ce|::MSEM_LOAD8_INDEXED, |ce|::MSEM_LOAD_INDEXED8, 1);
     check(lin, |ce|::MSEM_LOAD16_INDEXED, |ce|::MSEM_LOAD_INDEXED16, 2);
@@ -1290,7 +1310,8 @@ public machine test_indexed_load_declarations(
         explicit_scale: u16,
         width: u16
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let fixed: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(implicit_scale, target, 0, false, 0);
         let indexed: |ce|::MachineEffectDecl = |ce|::aarch64_machine_effect_declaration(explicit_scale, target, 0, false, 0);
         assert_true(fixed.err == |ce|::EFF_ERR_NONE && fixed.memory == |ce|::MEM_READ_POINTER && fixed.effects.memory_bytes == width && fixed.effects.memory_tag == |ce|::MEM_READ_INDEXED_POINTER);
@@ -1305,7 +1326,8 @@ public machine test_pr1_decoder_inspection_effects_and_physical_model(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Generated entry: mrs/msr fpcr (with xzr rules) and 64-bit extended-register ADD/SUB (UXTX #0).
     mutable one_word: [u8; 4];
     write_le_u32_word(@mutable one_word[..], 0u64, 0xd53b_4409u32); // mrs x9, fpcr
@@ -1639,7 +1661,8 @@ public machine test_pr2_constraint_keys_calling_emitters_and_catalog_validation(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
     let win: |tp|::NativeTarget = |tp|::target_windows_arm64();
@@ -2033,14 +2056,15 @@ public machine test_pr2_constraint_keys_calling_emitters_and_catalog_validation(
         row_index: u64
     )
         requires rows.length == req_out.length && row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
             true -> {
                 req_out[row_index] = rows[row_index].key;
                 fill_req_from_rows(rows, req_out, row_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine slice_range_len_eq(
@@ -2072,13 +2096,14 @@ public machine test_pr2_constraint_keys_calling_emitters_and_catalog_validation(
         expected_family: u8,
         expected_variant: u32
     ) -> bool8 {
-        transition base_index < keys.length && offset < keys.length - base_index {
+        let outcome: bool8 = match base_index < keys.length && offset < keys.length - base_index {
             true -> {
                 let target_index: u64 = base_index + offset;
                 keys[target_index].family == expected_family && keys[target_index].variant == expected_variant
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine row_shapes_eq(
@@ -2087,13 +2112,14 @@ public machine test_pr2_constraint_keys_calling_emitters_and_catalog_validation(
         expected_ops: u64,
         expected_clobbers: u64
     ) -> bool8 {
-        transition row_index < rows.length {
+        let outcome: bool8 = match row_index < rows.length {
             true -> {
                 let row: |cc|::RegisterInstructionConstraint = rows[row_index];
                 slice_range_len_eq(row.operands, expected_ops) && slice_range_len_eq(row.clobbers, expected_clobbers)
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -2101,7 +2127,8 @@ public machine test_pr3_machine_effect_catalog_validator_and_facade_exports(
     bufs: @mutable TargetAarch64Bufs
 )
     satisfies TargetAarch64Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lin: |tp|::NativeTarget = |tp|::target_linux_arm64();
     let mac: |tp|::NativeTarget = |tp|::target_macos_arm64();
     let win: |tp|::NativeTarget = |tp|::target_windows_arm64();

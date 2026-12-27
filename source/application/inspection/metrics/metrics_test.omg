@@ -8,8 +8,9 @@ public trait CompileReportingAndMetricsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,34 +20,11 @@ machine assert_true(
 
 public machine test_proc_status_and_stat_parsers()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "Name:\tx\nVmHWM:\t 45678 kB\n" (25 bytes)
     let status: [u8; 25] = [
-        78u8,
-        97u8,
-        109u8,
-        101u8,
-        58u8,
-        9u8,
-        120u8,
-        10u8,
-        86u8,
-        109u8,
-        72u8,
-        87u8,
-        77u8,
-        58u8,
-        9u8,
-        32u8,
-        52u8,
-        53u8,
-        54u8,
-        55u8,
-        56u8,
-        32u8,
-        107u8,
-        66u8,
-        10u8
+        78u8, 97u8, 109u8, 101u8, 58u8, 9u8, 120u8, 10u8, 86u8, 109u8, 72u8, 87u8, 77u8, 58u8, 9u8, 32u8, 52u8, 53u8, 54u8, 55u8, 56u8, 32u8, 107u8, 66u8, 10u8
     ];
     let hwm: |crm|::OptionalU64 = |crm|::parse_proc_status_vm_hwm_kib(@status[..]);
     assert_true(hwm.found && hwm.value == 45678u64);
@@ -56,45 +34,8 @@ public machine test_proc_status_and_stat_parsers()
 
     // "42 (a (b)) R 1 42 42 0 -1 0 1234 0 56 0" (39 bytes)
     let stat: [u8; 39] = [
-        52u8,
-        50u8,
-        32u8,
-        40u8,
-        97u8,
-        32u8,
-        40u8,
-        98u8,
-        41u8,
-        41u8,
-        32u8,
-        82u8,
-        32u8,
-        49u8,
-        32u8,
-        52u8,
-        50u8,
-        32u8,
-        52u8,
-        50u8,
-        32u8,
-        48u8,
-        32u8,
-        45u8,
-        49u8,
-        32u8,
-        48u8,
-        32u8,
-        49u8,
-        50u8,
-        51u8,
-        52u8,
-        32u8,
-        48u8,
-        32u8,
-        53u8,
-        54u8,
-        32u8,
-        48u8
+        52u8, 50u8, 32u8, 40u8, 97u8, 32u8, 40u8, 98u8, 41u8, 41u8, 32u8, 82u8, 32u8, 49u8, 32u8, 52u8, 50u8, 32u8, 52u8, 50u8, 32u8, 48u8, 32u8, 45u8, 49u8,
+        32u8, 48u8, 32u8, 49u8, 50u8, 51u8, 52u8, 32u8, 48u8, 32u8, 53u8, 54u8, 32u8, 48u8
     ];
     let faults: |crm|::ProcPageFaults = |crm|::parse_proc_stat_page_faults(@stat[..]);
     assert_true(faults.found && faults.minor_faults == 1234u64 && faults.major_faults == 56u64);
@@ -105,7 +46,8 @@ public machine test_proc_status_and_stat_parsers()
 
 public machine test_rate_tiers_flows_and_saved_program_policy()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |crm|::classify_rate_tier(250000000u64) {
         |crm|::RateDisplayTier::MillionsNoDecimal -> {},
         _ -> {
@@ -167,7 +109,8 @@ public machine test_rate_tiers_flows_and_saved_program_policy()
 
 public machine test_reporting_metrics_rate_and_outcome_twins()
     satisfies CompileReportingAndMetricsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins: exact throughput rates, tier classification, and saved-program exit codes.
     assert_true(|crm|::compute_units_per_second(5000u64, 1000u64) == 5000000u64);
     assert_true(|crm|::compute_units_per_second(250u64, 500000u64) == 500u64);

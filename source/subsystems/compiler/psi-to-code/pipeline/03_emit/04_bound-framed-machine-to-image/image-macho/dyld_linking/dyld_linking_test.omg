@@ -12,14 +12,16 @@ public trait DyldLinkingTests {
 public data DyldLinkingTestFn = machine() crashes? Trap;
 
 public machine run_dyld_linking_test<const Test: DyldLinkingTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -33,7 +35,8 @@ machine put_le_u32(
     offset: u64,
     value: u32
 )
-    requires buf.length >= 4u64 && offset <= buf.length - 4u64 {
+    requires buf.length >= 4u64 && offset <= buf.length - 4u64
+{
     buf[offset] = (value & 0xffu32) as u8;
     buf[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     buf[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -45,7 +48,8 @@ machine put_le_u64(
     offset: u64,
     value: u64
 )
-    requires buf.length >= 8u64 && offset <= buf.length - 8u64 {
+    requires buf.length >= 8u64 && offset <= buf.length - 8u64
+{
     buf[offset] = (value & 0xffu64) as u8;
     buf[offset + 1u64] = ((value >> 8u64) & 0xffu64) as u8;
     buf[offset + 2u64] = ((value >> 16u64) & 0xffu64) as u8;
@@ -62,8 +66,9 @@ machine init_lib_pool(
     index: u64
 )
     requires index <= spans.length && spans.length <= 26u64 && pool.length >= 104u64
-    terminates by spans.length - index {
-    transition index >= spans.length {
+    terminates by spans.length - index
+{
+    match index >= spans.length {
         true -> {},
         false -> {
             let base: u64 = index * 4u64;
@@ -74,7 +79,7 @@ machine init_lib_pool(
             spans[index] = |mimp|::TextSpan { start: base, len: 3u64 };
             init_lib_pool(pool, spans, index + 1u64)
         }
-    }
+    };
 }
 
 machine emit_load_dylibs(
@@ -85,11 +90,12 @@ machine emit_load_dylibs(
 ) -> u64
     requires total <= 26u64 && index <= total && cursor <= image.length
     ensures result <= image.length
-    terminates by total - index {
-    transition index >= total {
+    terminates by total - index
+{
+    let outcome: u64 = match index >= total {
         true -> cursor,
         false -> {
-            transition image.length < 32u64 || cursor > image.length - 32u64 {
+            match image.length < 32u64 || cursor > image.length - 32u64 {
                 true -> image.length,
                 false -> {
                     put_le_u32(image, cursor, 0xcu32); // LC_LOAD_DYLIB
@@ -103,7 +109,8 @@ machine emit_load_dylibs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -114,19 +121,21 @@ machine copy_bytes(
     cursor: u64
 )
     requires cursor <= count && count <= src.length && dst_off <= dst.length && count <= dst.length - dst_off
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    match cursor >= count {
         true -> {},
         false -> {
             dst[dst_off + cursor] = src[cursor];
             copy_bytes(dst, dst_off, src, count, cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine test_macho_uleb_dylib_binding_and_loader_fixups()
     satisfies DyldLinkingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Roster planning supports 18 distinct dylibs (beyond the legacy 15 IMM cap).
     mutable pool: [u8; 104];
     mutable lib_spans: [|mimp|::TextSpan; 18];

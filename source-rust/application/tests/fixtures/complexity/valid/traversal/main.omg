@@ -9,13 +9,17 @@ machine search(
 {
     transition remaining == 0 {
         true -> false,
-        false -> {
+        false -> search_advance(remaining, key)
+    }
+
+    machine search_advance(remaining: u64, key: u64) -> bool8
+    terminates by remaining
+        requires remaining != 0 {
             transition remaining == key {
                 true -> true,
                 false -> search(remaining - 1, key)
             }
         }
-    }
 }
 
 machine lookup(
@@ -35,11 +39,16 @@ machine repeated(
     transition records == 0 {
         true -> {
         },
-        false -> {
+        false -> repeated_advance(records, owners)
+    }
+
+    machine repeated_advance(records: u64, owners: u64)
+    requires records <= 16 && owners <= 32
+    terminates by records
+        requires records != 0 {
             lookup(owners, records);
             repeated(records - 1, owners)
         }
-    }
 }
 
 machine single(
@@ -83,11 +92,16 @@ machine pairs(
     transition items == 0 {
         true -> {
         },
-        false -> {
+        false -> pairs_advance(items)
+    }
+
+    machine pairs_advance(items: u64)
+    requires items <= 16
+    terminates by items
+        requires items != 0 {
             lookup(items - 1, items);
             pairs(items - 1)
         }
-    }
 }
 
 data Ticket access |layout|::DroppedBy<|reflect|::callable(release)> {
@@ -114,17 +128,21 @@ machine clean_each(
     transition count == 0 {
         true -> {
         },
-        false -> {
+        false -> clean_each_advance(count)
+    }
+
+    machine clean_each_advance(count: u64)
+    terminates by count
+        requires count != 0 {
             observe(@Ticket { value: count });
             clean_each(count - 1)
         }
-    }
 }
 
 machine branch(
     select: bool8
 ) {
-    transition select {
+    match select {
         true -> {
             cleanup();
         },
@@ -132,7 +150,7 @@ machine branch(
             cleanup();
             cleanup();
         }
-    }
+    };
 }
 
 boundary trait Host {
@@ -164,11 +182,16 @@ machine copy_bytes(
     terminates by text.length - position
 {
     transition position < text.length {
-        true -> {
-            copy_bytes(text, position + 1)
-        },
+        true -> copy_bytes_advance(text, position),
         false -> {}
     }
+
+    machine copy_bytes_advance(text: @[u8], position: u64)
+    requires position <= text.length
+    terminates by text.length - position
+        requires position < text.length {
+            copy_bytes(text, position + 1)
+        }
 }
 
 machine append_bytes(text: @[u8]) {
@@ -180,11 +203,15 @@ machine escape_lines(count: u64)
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> escape_lines_advance(count)
+    }
+
+    machine escape_lines_advance(count: u64)
+    terminates by count
+        requires count != 0 {
             append_bytes("\\n");
             escape_lines(count - 1)
         }
-    }
 }
 
 machine variable_copy(count: u64, text: @[u8])
@@ -192,11 +219,15 @@ machine variable_copy(count: u64, text: @[u8])
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> variable_copy_advance(count, text)
+    }
+
+    machine variable_copy_advance(count: u64, text: @[u8])
+    terminates by count
+        requires count != 0 {
             append_bytes(text);
             variable_copy(count - 1, text)
         }
-    }
 }
 
 machine mixed_copies(count: u64)
@@ -204,12 +235,16 @@ machine mixed_copies(count: u64)
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> mixed_copies_advance(count)
+    }
+
+    machine mixed_copies_advance(count: u64)
+    terminates by count
+        requires count != 0 {
             append_bytes("a");
             append_bytes("wide");
             mixed_copies(count - 1)
         }
-    }
 }
 
 machine alternate(count: u64, first: @[u8])
@@ -217,11 +252,15 @@ machine alternate(count: u64, first: @[u8])
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> alternate_advance(count, first)
+    }
+
+    machine alternate_advance(count: u64, first: @[u8])
+    terminates by count
+        requires count != 0 {
             append_bytes(first);
             alternate(count - 1, "wide")
         }
-    }
 }
 
 machine changing_copy() {
@@ -236,11 +275,15 @@ machine search_each(
 {
     transition records == 0 {
         true -> {},
-        false -> {
+        false -> search_each_advance(records, owners)
+    }
+
+    machine search_each_advance(records: u64, owners: u64)
+    terminates by records
+        requires records != 0 {
             lookup(owners, 0);
             search_each(records - 1, owners)
         }
-    }
 }
 
 machine runner(first: @[u8], second: @[u8]) {
@@ -256,11 +299,15 @@ machine middle(items: u64)
 {
     transition items == 0 {
         true -> {},
-        false -> {
+        false -> middle_advance(items)
+    }
+
+    machine middle_advance(items: u64)
+    terminates by items
+        requires items != 0 {
             copy_bytes("ab", 0);
             middle(items - 1)
         }
-    }
 }
 
 machine outer(count: u64)
@@ -268,11 +315,15 @@ machine outer(count: u64)
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> outer_advance(count)
+    }
+
+    machine outer_advance(count: u64)
+    terminates by count
+        requires count != 0 {
             middle(3);
             outer(count - 1)
         }
-    }
 }
 
 machine nested_driver() { outer(4); }
@@ -283,11 +334,16 @@ machine repeated_pairs(count: u64)
 {
     transition count == 0 {
         true -> {},
-        false -> {
+        false -> repeated_pairs_advance(count)
+    }
+
+    machine repeated_pairs_advance(count: u64)
+    requires count <= 3
+    terminates by count
+        requires count != 0 {
             pairs(16);
             repeated_pairs(count - 1)
         }
-    }
 }
 
 data Record { count: u64; }

@@ -167,7 +167,7 @@ public machine empty_realization(
 public machine exec_id_is_numeric(
     id: CompilerIntrinsicExecutionIdentity
 ) -> bool8 {
-    match id.kind {
+    let outcome: bool8 = match id.kind {
         1u8 -> true,
         2u8 ->
             match |bf|::builtin_fn_is_float_family(id.builtin_ordinal) {
@@ -177,7 +177,8 @@ public machine exec_id_is_numeric(
         3u8 -> true,
         4u8 -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine exec_id_eq(
@@ -284,7 +285,7 @@ machine format_bearing_builtin(
 ) -> OptRealization {
     let f32: u8 = |sc|::IEEE_FMT_BINARY32;
     let f64: u8 = |sc|::IEEE_FMT_BINARY64;
-    match ord {
+    let outcome: OptRealization = match ord {
         31u64 -> nearest_arithmetic(OP_CLASSIFY, f32),
         32u64 -> nearest_arithmetic(OP_CLASSIFY, f64),
         35u64 -> nearest_directed_binary(FBIN_ADD, ROUND_TOWARD_ZERO, f32),
@@ -328,13 +329,14 @@ machine format_bearing_builtin(
         23u64 -> nearest_arithmetic(OP_MULTIPLY_THEN_ADD, f32),
         24u64 -> nearest_arithmetic(OP_MULTIPLY_THEN_ADD, f64),
         _ -> OptRealization { some: false, value: empty_realization() }
-    }
+    };
+    outcome
 }
 
 machine exact_integer_carrier(
     numeric: CompilerNumericType
 ) -> u8 {
-    match numeric.kind != NUM_TYPE_INTEGER {
+    let outcome: u8 = match numeric.kind != NUM_TYPE_INTEGER {
         true -> CARRIER_NONE,
         false ->
             match numeric.int_signed {
@@ -355,7 +357,8 @@ machine exact_integer_carrier(
                         _ -> CARRIER_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 const IEEE_FMT_NONE: u8 = 0u8;
@@ -363,7 +366,7 @@ const IEEE_FMT_NONE: u8 = 0u8;
 machine numeric_to_ieee_format(
     numeric: CompilerNumericType
 ) -> u8 {
-    match numeric.kind {
+    transition numeric.kind {
         1u8 -> |sc|::IEEE_FMT_BINARY32,
         2u8 -> |sc|::IEEE_FMT_BINARY64,
         _ -> IEEE_FMT_NONE
@@ -376,7 +379,7 @@ public machine catalog_realization(
     boundary_format: u8
 ) -> OptRealization {
     let none: OptRealization = OptRealization { some: false, value: empty_realization() };
-    match identity.kind {
+    let outcome: OptRealization = match identity.kind {
         1u8 -> {
             let fmt: u8 = identity.format;
             match fmt != |sc|::IEEE_FMT_BINARY32 && fmt != |sc|::IEEE_FMT_BINARY64 {
@@ -488,7 +491,8 @@ public machine catalog_realization(
             }
         },
         _ -> none
-    }
+    };
+    outcome
 
     machine make_compare(
         rel: u8,
@@ -578,7 +582,7 @@ public machine realization_signature_matches(
     result_scalar: |sc|::ScalarTypeDesc
 ) -> bool8 {
     let format_valid: bool8 = range_value.format == |sc|::IEEE_FMT_BINARY32 || range_value.format == |sc|::IEEE_FMT_BINARY64;
-    match format_valid {
+    let outcome: bool8 = match format_valid {
         false -> false,
         true -> {
             let field_value: |sc|::ScalarTypeDesc = scalar_float(range_value.format);
@@ -666,5 +670,6 @@ public machine realization_signature_matches(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

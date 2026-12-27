@@ -37,7 +37,8 @@ public trait PublicationTests {
 public data PublicationTestFn = machine(bufs: @mutable PublicationTestBufs) crashes? Trap;
 
 public machine with_publication_bufs<const Test: PublicationTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PublicationTestBufs;
     Test(@mutable bufs);
 }
@@ -45,7 +46,8 @@ public machine with_publication_bufs<const Test: PublicationTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -55,7 +57,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -64,7 +67,7 @@ machine bytes_eq_slice(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> scan(left_slice, bytes, 0u64),
         _ -> false
     }
@@ -75,15 +78,17 @@ machine bytes_eq_slice(
         byte_index: u64
     ) -> bool8
         requires byte_index <= left_bytes.length && left_bytes.length == right_bytes.length
-        terminates by left_bytes.length - byte_index {
-        transition byte_index < left_bytes.length {
+        terminates by left_bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left_bytes.length {
             true ->
                 match left_bytes[byte_index] == right_bytes[byte_index] {
                     true -> scan(left_bytes, right_bytes, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -92,14 +97,16 @@ public machine test_provenance_replay(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_replay(bufs, 1025, |rlim|::REC_OK);
 }
 
 // The native program-size group exercises the complete overflow case.
 // The streaming replay must preserve rows that cannot fit in a directory.
 public machine check_provenance_overflow()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PublicationTestBufs;
     check_replay(@mutable bufs, |mp|::PROV_MAX_MACHINES + 1, |rlim|::REC_ERR_BUFFER_CAP);
 }
@@ -109,7 +116,8 @@ machine check_replay(
     count: u64,
     expected_read: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |rw|::rw_init(@mutable bufs.writer, limits);
     require_true(|rw|::rw_sequence(@mutable bufs.writer, @mutable bufs.wire_a[..], count).code == |rlim|::REC_OK);
@@ -131,15 +139,17 @@ machine check_replay(
         id: u64,
         callers: bool8
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             |rw|::rw_write_nonzero_u64(writer, bytes, id).code != |rlim|::REC_OK -> false,
             callers && |rw|::rw_write_nonzero_u64(writer, bytes, 1).code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_str(writer, bytes, "run").code != |rlim|::REC_OK -> false,
             !callers && |rw|::rw_write_u8(writer, bytes, 0).code != |rlim|::REC_OK -> false,
             _ -> write_rows(writer, bytes, remaining - 1, id +| 1, callers)
-        }
+        };
+        outcome
     }
 
     machine same_prefix(
@@ -147,7 +157,7 @@ machine check_replay(
         right: @[u8],
         count: u64
     ) -> bool8 {
-        match count <= left.length && count <= right.length {
+        transition count <= left.length && count <= right.length {
             true -> bytes_eq_slice(@left[..count], @right[..count]),
             false -> false
         }
@@ -158,7 +168,8 @@ public machine test_provenance_replay_validation(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A source span ending at 131 exercises the multibyte varint path.
     let valid: @[u8] = "\x01\x01\0\0\0\0\0\0\0\x01\x61\x01\x01\x02\x83\x01\0";
     check(bufs, valid, |rlim|::REC_OK);
@@ -178,7 +189,8 @@ public machine test_provenance_replay_validation(
         input: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
         require_true(|rr|::rr_init(@mutable scratch.reader, input.length, limits).code == |rlim|::REC_OK);
         |rw|::rw_init(@mutable scratch.writer, limits);
@@ -191,7 +203,8 @@ public machine test_package_custody_record(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust codegen_heavy entry owner with empty provenance and calling lists.
     let bytes: @[u8] = "\0\0\0\x01\x70\x09\0\0\0\0\x20\x25\x65\xfb\x40\x6e\x14\xda\xbd\xac\x9a\xef\xe6\x9f\x70\xc4\x31\xec\x30\x8a\x85\x75\x4d\xdc\x13\x6f\x49\x10\xc9\x1b\xe3\xdf\x01\0\0\0";
     let limits: |rlim|::RecordLimits = |rlim|::record_limits_default();
@@ -214,7 +227,8 @@ public machine test_machine_provenance_root_attribution_and_wire(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     let root_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(7u64), |st|::span_new(10u64, 42u64));
     |mp|::prov_init(@mutable bufs.prov_a);
@@ -315,7 +329,8 @@ public machine test_interleaved_edges_and_sparse_ids(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sparse: u64 = |mp|::PROV_MAX_MACHINES + 1;
     let edges: [|mp|::BehaviorEdge; 5] = [
         |mp|::BehaviorEdge { machine: 1, kind: |mp|::EDGE_DIRECT, target: sparse },
@@ -340,7 +355,8 @@ public machine test_published_entry_wire_and_validation(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     |pe|::pub_init(@mutable bufs.pub_a, false);
 
@@ -484,7 +500,8 @@ public machine test_exported_machine_extension_wire_and_validation(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limit: |rlim|::RecordLimits = |rlim|::record_limits_default();
     let empty_u32: [u32; 0] = [];
     let known: [u64; 2] = [1u64, 2u64];
@@ -779,14 +796,15 @@ machine make_digest(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        match byte_index < 32u64 {
             true -> {
                 digest_bytes[byte_index] = fill_byte;
                 fill(digest_bytes, fill_byte, byte_index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -794,7 +812,8 @@ public machine test_checked_program_entry_receipt_roundtrip(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sig: [u8; 32] = make_digest(3u8);
     let fp: [u8; 32] = make_digest(9u8);
     let mname: [u8; 4] = "main";
@@ -821,7 +840,8 @@ public machine test_rust_named_machine_declaration(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The 21 declaration bytes from Rust `psi inspect --machine tick --output tick.psi main.omg`
     // for `machine tick(x: u32) -> u32 { x +% 1u32 }` in a package.
     let bytes: [u8; 21] = [
@@ -843,7 +863,8 @@ public machine test_machine_provenance_dense_and_tail_append_fast_paths(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     |mp|::prov_init(@mutable bufs.prov_a);
     let n1: [u8; 2] = "m1";
@@ -957,7 +978,8 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_span: |st|::SourceSpan = |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64));
     let machine_name: [u8; 12] = "hosted_entry";
     let location_path: [u8; 7] = "src.omg";
@@ -1028,15 +1050,17 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         machine_count: u64
     ) -> bool8
         requires machine_index <= machine_count && machine_count <= |mp|::PROV_MAX_MACHINES
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        let outcome: bool8 = match machine_index < machine_count {
             true ->
                 match |mp|::prov_name(provenance, machine_index + 1u64, name, false, span) {
                     true -> push_machines(provenance, name, span, machine_index + 1u64, machine_count),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine push_callers(
@@ -1045,15 +1069,17 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         caller_count: u64
     ) -> bool8
         requires caller_index <= caller_count && caller_count <= |mp|::PROV_MAX_CALLERS
-        terminates by caller_count - caller_index {
-        transition caller_index < caller_count {
+        terminates by caller_count - caller_index
+    {
+        let outcome: bool8 = match caller_index < caller_count {
             true ->
                 match |mp|::prov_record_caller(provenance, caller_index + 2u64, caller_index + 1u64) {
                     true -> push_callers(provenance, caller_index + 1u64, caller_count),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine push_owners_and_locations(
@@ -1063,8 +1089,9 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
         row_count: u64
     ) -> bool8
         requires row_index <= row_count && row_count <= 256u64
-        terminates by row_count - row_index {
-        transition row_index < row_count {
+        terminates by row_count - row_index
+    {
+        let outcome: bool8 = match row_index < row_count {
             true -> {
                 let declaration: u32 = (row_index + 1u64) as u32;
                 let owner_ok: bool8 = |pe|::pub_push_entry_custody(
@@ -1089,7 +1116,8 @@ public machine test_hosted_scale_provenance_and_published_entry_roundtrip(
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1097,7 +1125,8 @@ public machine test_wired_all_publication_entrypoints(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let third_value: [u8; 32] = |pe|::zero_digest();
     require_true(|entry|::publication_receipt_new(third_value, "entry", 1u32, third_value, 7u64, @mutable bufs.receipt_a));
     require_true(bufs.receipt_a.terminal_entry == 7u64);
@@ -1113,7 +1142,8 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     bufs: @mutable PublicationTestBufs
 )
     satisfies PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     |pe|::pub_init(@mutable bufs.pub_a, false);
     let path_bytes: [u8; 9] = "pkg/a.omg";
     let target_bytes: [u8; 11] = "macos_arm64";
@@ -1168,8 +1198,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         row_count: u64
     ) -> bool8
         requires row_index <= row_count && row_count <= 96u64
-        terminates by row_count - row_index {
-        transition row_index < row_count {
+        terminates by row_count - row_index
+    {
+        let outcome: bool8 = match row_index < row_count {
             false -> true,
             true -> {
                 let decl: u32 = (row_count - row_index) as u32;
@@ -1203,7 +1234,8 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_reverse_relocs(
@@ -1212,8 +1244,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         count: u64
     ) -> bool8
         requires index <= count && count <= 64u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let rev: u64 = (count - 1u64) - index;
@@ -1227,7 +1260,8 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_reverse_exports(
@@ -1239,8 +1273,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
         count: u64
     ) -> bool8
         requires index <= count && count <= 32u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true -> {
                 let rev: u64 = (count - 1u64) - index;
@@ -1269,7 +1304,8 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_sorted_owners_and_locations(
@@ -1279,8 +1315,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 96u64
         terminates by count - index
-        crashes? Trap {
-        transition index < count {
+        crashes? Trap
+    {
+        match index < count {
             false -> {},
             true -> {
                 let expected: u32 = (index + 1u64) as u32;
@@ -1290,7 +1327,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                 require_true(metadata.calling_locations[index].location.line == expected);
                 verify_sorted_owners_and_locations(metadata, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine verify_sorted_exports(
@@ -1300,8 +1337,9 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 32u64
         terminates by count - index
-        crashes? Trap {
-        transition index < count {
+        crashes? Trap
+    {
+        match index < count {
             false -> {},
             true -> {
                 let sp: |mp|::TextSpan = metadata.exported_data[index].declaration_path;
@@ -1318,7 +1356,7 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
                 };
                 verify_sorted_exports(metadata, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine verify_sorted_relocs(
@@ -1329,14 +1367,15 @@ public machine test_pub_canonicalize_large_reverse_heapsorts(
     )
         requires index <= count && count <= 64u64 && base <= |pe|::PUB_MAX_RELOCS && count <= |pe|::PUB_MAX_RELOCS - base
         terminates by count - index
-        crashes? Trap {
-        transition index < count {
+        crashes? Trap
+    {
+        match index < count {
             false -> {},
             true -> {
                 let reloc: |pe|::ExportedDataRelocation = metadata.relocs[base + index];
                 require_true(reloc.offset == index * 8u64 && reloc.target_machine == 1000u64 + index);
                 verify_sorted_relocs(metadata, base, index + 1u64, count)
             }
-        }
+        };
     }
 }

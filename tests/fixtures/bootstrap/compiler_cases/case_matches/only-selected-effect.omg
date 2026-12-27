@@ -9,5 +9,5 @@ data Choice [copy] {case Empty;case Item(code:u8,tag:u8);}
                 Choice::Item {code,tag as _}->take(@mutable count,code),
                 Choice::Empty->miss(@mutable count)
             };
-            match answer==9 && count.second && !count.first && count.reads==1 {true->42,_->7}
+            transition answer==9 && count.second && !count.first && count.reads==1 {true->42,_->7}
         }

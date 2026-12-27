@@ -36,7 +36,7 @@ All 10 applications pass with `native exit 0` and `interp exit: 0`.
 ### The oracle discriminates
 
 The recorded 0 exit is discriminating:
-- At runtime, with `lhs == 15i64` and `rhs == 8i64`, `prod == 120i64`, `headroom == 80i64`, `margin == 70i64`, and `headroom + margin == 150i64`. The transition `probe() == 150 { true -> done() _ -> bad() }` routes to `machine done() {}`, exiting 0. A 1-token perturbation of the demanded result (`transition probe() == 150` to `transition probe() == 151` in `main.omg`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
+- At runtime, with `lhs == 15i64` and `rhs == 8i64`, `prod == 120i64`, `headroom == 80i64`, `margin == 70i64`, and `headroom + margin == 150i64`. The local match `match probe() == 150 { true -> done(), _ -> bad() };` routes to `machine done() {}`, exiting 0. A 1-token perturbation of the demanded result (`match probe() == 150` to `match probe() == 151` in `main.omg`) routes execution to `machine bad() { crash Trap; }`, trapping both engines (`native exit -1073741795` / `interp crash: Trap (host presentation agrees)`).
 - In each invalid twin, `lhs` upper bound is widened to `21i64` so `prod` can reach `210i64 > 200i64`. Proof obligation checking statically detects that `verify_prod` contract precondition `value <= 200i64` cannot be satisfied, failing closed under the **Contract precondition** obligation class with `cannot prove requires contract for call`. None reaches native execution.
 
 Check all nine invalid twins with:

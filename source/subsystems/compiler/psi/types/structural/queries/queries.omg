@@ -19,7 +19,8 @@ machine scan_type(
     id: u64
 ) -> u64
     requires cursor <= types.length
-    terminates by types.length - cursor {
+    terminates by types.length - cursor
+{
     transition {
         cursor == types.length -> NOT_FOUND,
         types[cursor].id == id -> cursor,
@@ -34,19 +35,21 @@ public machine find_structural_type(
     type_count: u64,
     id: u64
 ) -> u64
-    requires type_count <= types.length {
-    transition {
+    requires type_count <= types.length
+{
+    let outcome: u64 = match {
         id == 0 || type_count == 0 -> NOT_FOUND,
         types[0].id == id -> 0,
         id > 1 && id <= type_count && types[id - 1].id == id && types[id - 2].id < id -> id - 1,
         _ -> {
             let position: u64 = lower_bound(types, id, 0, type_count);
-            transition position < type_count && types[position].id == id {
+            match position < type_count && types[position].id == id {
                 true -> position,
                 false -> scan_type(@types[..type_count], 0, id)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         types: @[|f|::StructuralTypeDecl],
@@ -55,18 +58,20 @@ public machine find_structural_type(
         end: u64
     ) -> u64
         requires start <= end, end <= types.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2;
-                transition {
+                match {
                     middle >= end -> end,
                     types[middle].id < id -> lower_bound(types, id, middle + 1, end),
                     _ -> lower_bound(types, id, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -79,18 +84,20 @@ machine field_by_identity_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index {
-    transition field_index == end {
+    terminates by end - field_index
+{
+    let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
             let ok: bool8 = field_decl.identity == identity && (!require_live || !field_decl.erased);
-            transition ok {
+            match ok {
                 true -> field_index,
                 false -> field_by_identity_step(fields, field_index + 1u64, end, identity, require_live)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine field_by_identity(
@@ -100,7 +107,8 @@ public machine field_by_identity(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires byte_length <= fields.length - start {
+    requires byte_length <= fields.length - start
+{
     field_by_identity_step(fields, start, start + byte_length, identity, false)
 }
 
@@ -111,7 +119,8 @@ public machine live_field_by_identity(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires byte_length <= fields.length - start {
+    requires byte_length <= fields.length - start
+{
     field_by_identity_step(fields, start, start + byte_length, identity, true)
 }
 
@@ -125,8 +134,9 @@ machine count_field_id_capped_step(
     requires field_index <= end
     requires end <= fields.length
     requires seen <= 2u64
-    terminates by end - field_index {
-    transition field_index == end || seen == 2u64 {
+    terminates by end - field_index
+{
+    let outcome: u64 = match field_index == end || seen == 2u64 {
         true -> seen,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
@@ -136,7 +146,8 @@ machine count_field_id_capped_step(
             };
             count_field_id_capped_step(fields, field_index + 1u64, end, target_id, next_seen)
         }
-    }
+    };
+    outcome
 }
 
 machine live_field_in_range(
@@ -146,25 +157,27 @@ machine live_field_in_range(
     identity: u32
 ) -> u64
     requires start <= end
-    requires end <= fields.length {
+    requires end <= fields.length
+{
     let first: u64 = field_by_identity_step(fields, start, end, identity, false);
-    transition first < end {
+    let outcome: u64 = match first < end {
         false -> NOT_FOUND,
         true -> {
             let field_decl: |f|::StructuralFieldDecl = fields[first];
             let second: u64 = field_by_identity_step(fields, first + 1u64, end, identity, false);
-            transition second < end || field_decl.erased {
+            match second < end || field_decl.erased {
                 true -> NOT_FOUND,
                 false -> {
                     let id_count: u64 = count_field_id_capped_step(fields, start, end, field_decl.id, 0u64);
-                    transition id_count == 1u64 {
+                    match id_count == 1u64 {
                         true -> first,
                         false -> NOT_FOUND
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `queries.rs::live_field`: unique identity, non-erased, and unique field id (short-circuited at 2).
@@ -175,7 +188,8 @@ public machine live_field(
     identity: u32
 ) -> u64
     requires start <= fields.length
-    requires byte_length <= fields.length - start {
+    requires byte_length <= fields.length - start
+{
     live_field_in_range(fields, start, start + byte_length, identity)
 }
 
@@ -187,16 +201,18 @@ machine contains_u64_step(
 ) -> bool8
     requires item_index <= item_count
     requires item_count <= items.length
-    terminates by item_count - item_index {
-    transition item_index == item_count {
+    terminates by item_count - item_index
+{
+    let outcome: bool8 = match item_index == item_count {
         true -> false,
         false -> {
-            transition items[item_index] == needle {
+            match items[item_index] == needle {
                 true -> true,
                 false -> contains_u64_step(items, item_index + 1u64, item_count, needle)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unique_structural_declaration(
@@ -207,20 +223,22 @@ public machine unique_structural_declaration(
     visiting_len: u64
 ) -> u64
     requires type_count <= types.length
-    requires visiting_len <= visiting.length {
+    requires visiting_len <= visiting.length
+{
     // Uniqueness needs the first occurrence even in an unordered table.
-    transition id == 0 || contains_u64_step(visiting, 0, visiting_len, id) {
+    let outcome: u64 = match id == 0 || contains_u64_step(visiting, 0, visiting_len, id) {
         true -> NOT_FOUND,
         false -> {
             let active: @[|f|::StructuralTypeDecl] = @types[..type_count];
             let first: u64 = scan_type(active, 0, id);
-            transition {
+            match {
                 first >= active.length -> NOT_FOUND,
                 scan_type(active, first + 1, id) != NOT_FOUND -> NOT_FOUND,
                 _ -> first
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_case_step(
@@ -231,17 +249,19 @@ machine find_case_step(
 ) -> u64
     requires case_index <= end
     requires end <= cases.length
-    terminates by end - case_index {
-    transition case_index == end {
+    terminates by end - case_index
+{
+    let outcome: u64 = match case_index == end {
         true -> NOT_FOUND,
         false -> {
             let case_decl: |f|::StructuralCaseDecl = cases[case_index];
-            transition case_decl.id == id {
+            match case_decl.id == id {
                 true -> case_index,
                 false -> find_case_step(cases, case_index + 1u64, end, id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_structural_case(
@@ -251,34 +271,35 @@ public machine find_structural_case(
     id: u64
 ) -> u64
     requires start <= cases.length
-    requires byte_length <= cases.length - start {
+    requires byte_length <= cases.length - start
+{
     let end: u64 = start + byte_length;
-    transition byte_length > 0u64 && start < cases.length {
+    let outcome: u64 = match byte_length > 0u64 && start < cases.length {
         false -> NOT_FOUND,
         true -> {
             let first_id: u64 = cases[start].id;
-            transition id >= first_id {
+            match id >= first_id {
                 false -> find_case_step(cases, start, end, id),
                 true -> {
                     let delta: u64 = id - first_id;
-                    transition delta < byte_length && delta < cases.length - start {
+                    match delta < byte_length && delta < cases.length - start {
                         false -> find_case_step(cases, start, end, id),
                         true -> {
                             let slot: u64 = start + delta;
-                            transition slot < cases.length {
+                            match slot < cases.length {
                                 false -> find_case_step(cases, start, end, id),
                                 true -> {
-                                    transition cases[slot].id == id {
+                                    match cases[slot].id == id {
                                         false -> find_case_step(cases, start, end, id),
                                         true -> {
-                                            transition delta == 0u64 {
+                                            match delta == 0u64 {
                                                 true -> slot,
                                                 false -> {
-                                                    transition slot > 0u64 {
+                                                    match slot > 0u64 {
                                                         false -> find_case_step(cases, start, end, id),
                                                         true -> {
                                                             let prev: |f|::StructuralCaseDecl = cases[slot - 1u64];
-                                                            transition prev.id < id {
+                                                            match prev.id < id {
                                                                 true -> slot,
                                                                 false -> find_case_step(cases, start, end, id)
                                                             }
@@ -295,7 +316,8 @@ public machine find_structural_case(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine live_field_by_id_step(
@@ -306,17 +328,19 @@ machine live_field_by_id_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index {
-    transition field_index == end {
+    terminates by end - field_index
+{
+    let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            transition field_decl.id == id && !field_decl.erased {
+            match field_decl.id == id && !field_decl.erased {
                 true -> field_index,
                 false -> live_field_by_id_step(fields, field_index + 1u64, end, id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `queries.rs::live_field_by_id`: O(1) base-offset probe with linear fallback.
@@ -327,35 +351,36 @@ public machine live_field_by_id(
     id: u64
 ) -> u64
     requires start <= fields.length
-    requires byte_length <= fields.length - start {
+    requires byte_length <= fields.length - start
+{
     let end: u64 = start + byte_length;
-    transition byte_length > 0u64 && start < fields.length {
+    let outcome: u64 = match byte_length > 0u64 && start < fields.length {
         false -> NOT_FOUND,
         true -> {
             let first_id: u64 = fields[start].id;
-            transition id >= first_id {
+            match id >= first_id {
                 false -> live_field_by_id_step(fields, start, end, id),
                 true -> {
                     let delta: u64 = id - first_id;
-                    transition delta < byte_length && delta < fields.length - start {
+                    match delta < byte_length && delta < fields.length - start {
                         false -> live_field_by_id_step(fields, start, end, id),
                         true -> {
                             let slot: u64 = start + delta;
-                            transition slot < fields.length {
+                            match slot < fields.length {
                                 false -> live_field_by_id_step(fields, start, end, id),
                                 true -> {
                                     let candidate: |f|::StructuralFieldDecl = fields[slot];
-                                    transition candidate.id == id && !candidate.erased {
+                                    match candidate.id == id && !candidate.erased {
                                         false -> live_field_by_id_step(fields, start, end, id),
                                         true -> {
-                                            transition delta == 0u64 {
+                                            match delta == 0u64 {
                                                 true -> slot,
                                                 false -> {
-                                                    transition slot > 0u64 {
+                                                    match slot > 0u64 {
                                                         false -> live_field_by_id_step(fields, start, end, id),
                                                         true -> {
                                                             let prev: |f|::StructuralFieldDecl = fields[slot - 1u64];
-                                                            transition prev.id < id {
+                                                            match prev.id < id {
                                                                 true -> slot,
                                                                 false -> live_field_by_id_step(fields, start, end, id)
                                                             }
@@ -372,7 +397,8 @@ public machine live_field_by_id(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mark declarations when enqueued. Every index is scheduled at most once,
@@ -399,17 +425,18 @@ public machine type_contains(
     pending: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8 {
-    transition visited.length < types.length {
+    let outcome: bool8 = match visited.length < types.length {
         true -> true,
         false -> {
             clear_visited_flags(visited, 0, types.length);
             mutable walk: Walk = Walk { query: query, pending_len: 0 };
-            transition enqueue(types, root, pending, visited, @mutable walk) {
+            match enqueue(types, root, pending, visited, @mutable walk) {
                 false -> true,
                 true -> visit(types, cases, fields, pending, visited, @mutable walk, types.length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue(
@@ -419,10 +446,11 @@ machine enqueue(
     visited: @mutable [bool8],
     walk: @mutable Walk
 ) -> bool8
-    requires types.length <= visited.length {
+    requires types.length <= visited.length
+{
     let index: u64 = find_structural_type(types, types.length, id);
     let slot: u64 = walk.pending_len;
-    transition {
+    let outcome: bool8 = match {
         index >= types.length -> true,
         visited[index] -> true,
         slot >= pending.length -> false,
@@ -432,7 +460,8 @@ machine enqueue(
             walk.pending_len = slot + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -445,21 +474,23 @@ machine visit(
     remaining: u64
 ) -> bool8
     requires types.length <= visited.length
-    terminates by remaining {
+    terminates by remaining
+{
     let count: u64 = walk.pending_len;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> false,
         count > pending.length || remaining == 0 -> true,
         _ -> {
             let index: u64 = pending[count - 1];
             walk.pending_len = count - 1;
-            transition {
+            match {
                 index >= types.length -> true,
                 inspect(types, types[index], cases, fields, pending, visited, walk) -> true,
                 _ -> visit(types, cases, fields, pending, visited, walk, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect(
@@ -471,7 +502,8 @@ machine inspect(
     visited: @mutable [bool8],
     walk: @mutable Walk
 ) -> bool8
-    requires types.length <= visited.length {
+    requires types.length <= visited.length
+{
     let shape: u8 = decl.shape_kind;
     let borrowed: bool8 = match walk.query {
         Query::BorrowedStorage -> |f|::shape_is_borrowed_descriptor(decl) || decl.has_erased_lifetimes,
@@ -482,7 +514,7 @@ machine inspect(
         _ -> false
     };
     let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
-    transition {
+    let outcome: bool8 = match {
         borrowed || shape == |f|::SHAPE_REFERENCE -> true,
         shape == |f|::SHAPE_TYPE_PARAMETER || shape == |f|::SHAPE_BORROWING_OPAQUE -> !concrete,
         (shape == |f|::SHAPE_FIXED_ARRAY && !decl.fixed_array_is_zero) || (shape == |f|::SHAPE_ELEMENT_VIEW && !concrete) ->
@@ -491,7 +523,8 @@ machine inspect(
         !mixed && shape != |f|::SHAPE_SUM -> false,
         decl.cases_start > cases.length || decl.cases_len > cases.length - decl.cases_start -> true,
         _ -> scan_cases(types, cases, fields, decl.cases_start, decl.cases_start + decl.cases_len, pending, visited, walk)
-    }
+    };
+    outcome
 }
 
 machine scan_cases(
@@ -505,12 +538,14 @@ machine scan_cases(
     walk: @mutable Walk
 ) -> bool8
     requires types.length <= visited.length && index <= end && end <= cases.length
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: bool8 = match {
         index == end -> false,
         scan_fields(types, fields, cases[index].fields_start, cases[index].fields_len, pending, visited, walk) -> true,
         _ -> scan_cases(types, cases, fields, index + 1, end, pending, visited, walk)
-    }
+    };
+    outcome
 }
 
 machine scan_fields(
@@ -523,8 +558,9 @@ machine scan_fields(
     walk: @mutable Walk
 ) -> bool8
     requires types.length <= visited.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         index >= fields.length -> index != fields.length || remaining != 0,
         remaining == 0 -> false,
         _ -> {
@@ -533,13 +569,14 @@ machine scan_fields(
                 Query::BorrowedStorage -> !field.erased && |f|::field_has_borrowed_byte_view(field.field_type),
                 _ -> false
             };
-            transition {
+            match {
                 borrowed -> true,
                 field.field_type.kind == |f|::FIELD_STRUCTURAL && !enqueue(types, field.field_type.structural_id, pending, visited, walk) -> true,
                 _ -> scan_fields(types, fields, index + 1, remaining - 1, pending, visited, walk)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_visited_flags(
@@ -548,14 +585,15 @@ machine clear_visited_flags(
     count: u64
 )
     requires count <= visited.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             visited[index] = false;
             clear_visited_flags(visited, index + 1u64, count)
         },
         false -> {}
-    }
+    };
 }
 
 // Initializer member queries (`structural_initializer_path` / `uninitialized_constructor_member`).
@@ -579,22 +617,24 @@ machine find_nth_live_field_step(
 ) -> u64
     requires field_index <= end
     requires end <= fields.length
-    terminates by end - field_index {
-    transition field_index == end {
+    terminates by end - field_index
+{
+    let outcome: u64 = match field_index == end {
         true -> NOT_FOUND,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            transition field_decl.erased {
+            match field_decl.erased {
                 true -> find_nth_live_field_step(fields, field_index + 1u64, end, remaining),
                 false -> {
-                    transition remaining == 0u64 {
+                    match remaining == 0u64 {
                         true -> field_index,
                         false -> find_nth_live_field_step(fields, field_index + 1u64, end, remaining - 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_live_fields_step(
@@ -606,17 +646,19 @@ machine count_live_fields_step(
     requires field_index <= end
     requires end <= fields.length
     requires live_count <= field_index
-    terminates by end - field_index {
-    transition field_index == end {
+    terminates by end - field_index
+{
+    let outcome: u64 = match field_index == end {
         true -> live_count,
         false -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            transition field_decl.erased {
+            match field_decl.erased {
                 true -> count_live_fields_step(fields, field_index + 1u64, end, live_count),
                 false -> count_live_fields_step(fields, field_index + 1u64, end, live_count + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_target_in_range(
@@ -629,7 +671,8 @@ machine field_target_in_range(
     expected_field_id: u64
 ) -> InitializerTarget
     requires start <= end
-    requires end <= fields.length {
+    requires end <= fields.length
+{
     let invalid: InitializerTarget = InitializerTarget {
         valid: false,
         has_case: false,
@@ -637,11 +680,11 @@ machine field_target_in_range(
         field_identity: 0u32
     };
     let field_index: u64 = find_nth_live_field_step(fields, start, end, ordinal);
-    transition field_index < end {
+    let outcome: InitializerTarget = match field_index < end {
         false -> invalid,
         true -> {
             let field_decl: |f|::StructuralFieldDecl = fields[field_index];
-            transition field_decl.id == expected_field_id {
+            match field_decl.id == expected_field_id {
                 false -> invalid,
                 true -> InitializerTarget {
                         valid: true,
@@ -651,7 +694,8 @@ machine field_target_in_range(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `queries.rs::structural_initializer_declarations` + `structural_initializer_path`:
@@ -684,16 +728,16 @@ public machine structural_initializer_target(
         false -> 0u64
     };
 
-    transition d_start <= fields.length && d_len <= fields.length - d_start {
+    let outcome: InitializerTarget = match d_start <= fields.length && d_len <= fields.length - d_start {
         false -> invalid,
         true -> {
-            transition !has_selected_case {
+            match !has_selected_case {
                 true -> {
-                    transition !is_record {
+                    match !is_record {
                         true -> invalid,
                         false -> {
                             let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
-                            transition ordinal < direct_live {
+                            match ordinal < direct_live {
                                 true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
                                 false -> invalid
                             }
@@ -701,26 +745,26 @@ public machine structural_initializer_target(
                     }
                 },
                 false -> {
-                    transition !is_sum_like {
+                    match !is_sum_like {
                         true -> invalid,
                         false -> {
                             let c_start: u64 = decl.cases_start;
                             let c_len: u64 = decl.cases_len;
-                            transition c_start <= cases.length && c_len <= cases.length - c_start {
+                            match c_start <= cases.length && c_len <= cases.length - c_start {
                                 false -> invalid,
                                 true -> {
                                     let case_index: u64 = find_structural_case(cases, c_start, c_len, selected_case);
-                                    transition case_index < c_start + c_len && case_index < cases.length {
+                                    match case_index < c_start + c_len && case_index < cases.length {
                                         false -> invalid,
                                         true -> {
                                             let direct_live: u64 = count_live_fields_step(fields, d_start, d_start + d_len, 0u64);
-                                            transition ordinal < direct_live {
+                                            match ordinal < direct_live {
                                                 true -> field_target_in_range(fields, d_start, d_start + d_len, ordinal, false, 0u64, expected_field_id),
                                                 false -> {
                                                     let case_decl: |f|::StructuralCaseDecl = cases[case_index];
                                                     let p_start: u64 = case_decl.fields_start;
                                                     let p_len: u64 = case_decl.fields_len;
-                                                    transition p_start <= fields.length && p_len <= fields.length - p_start {
+                                                    match p_start <= fields.length && p_len <= fields.length - p_start {
                                                         false -> invalid,
                                                         true ->
                                                             field_target_in_range(
@@ -744,7 +788,8 @@ public machine structural_initializer_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Published writes use structural field IDs. Each step must resolve one
@@ -765,9 +810,10 @@ public machine write_targets_sum(
         index: u64
     ) -> bool8
         requires index <= path.length
-        terminates by path.length - index {
+        terminates by path.length - index
+    {
         let row: u64 = unique_structural_declaration(types, types.length, root, @path[..0], 0);
-        transition row < types.length {
+        let outcome: bool8 = match row < types.length {
             false -> false,
             true -> {
                 let decl: |f|::StructuralTypeDecl = types[row];
@@ -775,14 +821,14 @@ public machine write_targets_sum(
                 let mixed: bool8 = shape == |f|::SHAPE_MIXED || shape == |f|::SHAPE_TARGET_SUM;
                 let start: u64 = decl.fields_start;
                 let count: u64 = decl.fields_len;
-                transition {
+                match {
                     index == path.length -> shape == |f|::SHAPE_SUM || mixed,
                     shape != |f|::SHAPE_RECORD && !mixed -> false,
                     start > fields.length || count > fields.length - start || path[index] == 0 -> false,
                     count_field_id_capped_step(fields, start, start + count, path[index], 0) != 1 -> false,
                     _ -> {
                         let position: u64 = live_field_by_id(fields, start, count, path[index]);
-                        transition {
+                        match {
                             position >= fields.length -> false,
                             fields[position].field_type.kind != |f|::FIELD_STRUCTURAL -> false,
                             _ -> follow(types, fields, fields[position].field_type.structural_id, path, index + 1)
@@ -790,6 +836,7 @@ public machine write_targets_sum(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

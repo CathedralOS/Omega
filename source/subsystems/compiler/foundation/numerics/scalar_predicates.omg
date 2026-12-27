@@ -73,7 +73,7 @@ public machine pred_op_compare_i64(
     left: i64,
     right: i64
 ) -> EvalScalarResult {
-    match operation {
+    let outcome: EvalScalarResult = match operation {
         2u8 -> EvalScalarResult { some: true, value: scalar_bool(left == right) },
         3u8 -> EvalScalarResult { some: true, value: scalar_bool(left != right) },
         4u8 -> EvalScalarResult { some: true, value: scalar_bool(left < right) },
@@ -81,7 +81,8 @@ public machine pred_op_compare_i64(
         6u8 -> EvalScalarResult { some: true, value: scalar_bool(left > right) },
         7u8 -> EvalScalarResult { some: true, value: scalar_bool(left >= right) },
         _ -> EvalScalarResult { some: false, value: scalar_unknown() }
-    }
+    };
+    outcome
 }
 
 public machine predicate_node_value_kind(
@@ -90,7 +91,7 @@ public machine predicate_node_value_kind(
     right_kind: u8,
     leaf_kind: u8
 ) -> u8 {
-    match node.kind {
+    let outcome: u8 = match node.kind {
         1u8 ->
             match node.value.kind {
                 1u8 -> KIND_INTEGER,
@@ -149,7 +150,8 @@ public machine predicate_node_value_kind(
                 _ -> KIND_NONE
             },
         _ -> KIND_NONE
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed iterative cycle-detecting short-circuiting predicate
@@ -167,10 +169,11 @@ public machine evaluate_predicate_nodes_with_scratch(
     active: @mutable [u32],
     max_steps: u64
 ) -> EvalScalarResult
-    requires leaf_present.length == leaf_values.length {
+    requires leaf_present.length == leaf_values.length
+{
     let scratch_ok: bool8 = (st_kind.length >= 1u64) && (st_kind.length <= 1048576u64) && (st_ref.length == st_kind.length) && (st_op.length == st_kind.length)
         && (st_val.length == st_kind.length) && (active.length <= 1048576u64);
-    transition scratch_ok {
+    let outcome: EvalScalarResult = match scratch_ok {
         false -> EvalScalarResult { some: false, value: scalar_unknown() },
         true -> {
             st_kind[0u64] = PSTEP_ENTER;
@@ -193,7 +196,8 @@ public machine evaluate_predicate_nodes_with_scratch(
                 max_steps
             )
         }
-    }
+    };
+    outcome
 
     machine active_contains(
         active: @[u32],
@@ -202,15 +206,17 @@ public machine evaluate_predicate_nodes_with_scratch(
         active_index: u64
     ) -> bool8
         requires active_index <= byte_length && byte_length <= active.length
-        terminates by byte_length - active_index {
-        transition active_index < byte_length {
+        terminates by byte_length - active_index
+    {
+        let outcome: bool8 = match active_index < byte_length {
             true ->
                 match active[active_index] == target {
                     true -> true,
                     false -> active_contains(active, byte_length, target, active_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine step_loop(
@@ -239,8 +245,9 @@ public machine evaluate_predicate_nodes_with_scratch(
             && ap <= active.length
             && fuel <= max_steps
         requires leaf_present.length == leaf_values.length
-        terminates by max_steps - fuel {
-        transition sp > 0u64 && fuel < max_steps {
+        terminates by max_steps - fuel
+    {
+        let outcome: EvalScalarResult = match sp > 0u64 && fuel < max_steps {
             true -> {
                 let top: u64 = sp - 1u64;
                 let sk: u8 = st_kind[top];
@@ -555,6 +562,7 @@ public machine evaluate_predicate_nodes_with_scratch(
                     true -> EvalScalarResult { some: true, value: cur_val },
                     false -> EvalScalarResult { some: false, value: scalar_unknown() }
                 }
-        }
+        };
+        outcome
     }
 }

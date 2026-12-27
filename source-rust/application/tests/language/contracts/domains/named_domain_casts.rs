@@ -119,7 +119,7 @@ machine take(d: i32 in Km) -> i32 ensures result == (d as -Km) {
 machine pick(flag: bool8) -> i32 in Positive
 ensures (result as -Positive) <= 2
 {
-    match flag {
+    transition flag {
         true -> 1 as +Positive,
         false -> 2 as +Positive
     }
@@ -875,7 +875,7 @@ data Envelope<T [copy]> [copy] { payload: T; }
 machine main() crashes? Trap {
     let byte: Envelope<u8> in Accepted = Envelope { payload: 19u8 } as +Accepted;
     let wide: Envelope<u64> in Accepted = Envelope { payload: 21u64 } as +Accepted;
-    match byte.payload == 19u8 && wide.payload == 21u64 {
+    transition byte.payload == 19u8 && wide.payload == 21u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -929,7 +929,7 @@ fn domain_integer_literal_comparison_preserves_the_qualification() {
 machine read(now: u32 in Small) -> bool8 { now > 100u32 }
 machine main() crashes? Trap {
     let now: u32 in Small = 99u32 as +Small;
-    match read(now) { true -> { crash Trap; }, false -> {} }
+    match read(now) { true -> { crash Trap; }, false -> {} };
 }
 "#;
     assert_source_silent_return(source);

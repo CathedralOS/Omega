@@ -36,7 +36,7 @@ machine is_pow2_u16(
     value: u16
 ) -> bool8 {
     let entry_value: u64 = value as u64;
-    match entry_value == 0u64 {
+    transition entry_value == 0u64 {
         true -> false,
         false -> (entry_value & (entry_value - 1u64)) == 0u64
     }
@@ -46,7 +46,7 @@ machine max_u16(
     lhs: u16,
     rhs: u16
 ) -> u16 {
-    match lhs >= rhs {
+    transition lhs >= rhs {
         true -> lhs,
         false -> rhs
     }
@@ -64,7 +64,7 @@ machine add_returning_home(
     current_align: u16,
     spec: |cc|::OptValueShape
 ) -> AddHomeStepResult {
-    match spec.some {
+    let outcome: AddHomeStepResult = match spec.some {
         false -> AddHomeStepResult {
                 status: RC_STATUS_OK,
                 offset: end,
@@ -129,7 +129,8 @@ machine add_returning_home(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Packs the backing-length header (8 bytes) plus optional scalar argument and
@@ -139,7 +140,7 @@ machine pack_returning_job_homes(
     result: |cc|::OptValueShape
 ) -> PackReturningHomesResult {
     let arg_res: AddHomeStepResult = add_returning_home(8u32, 8u16, argument);
-    match arg_res.status == RC_STATUS_OK {
+    let outcome: PackReturningHomesResult = match arg_res.status == RC_STATUS_OK {
         false -> PackReturningHomesResult { status: arg_res.status, homes: empty_returning_homes() },
         true -> {
             let ret_res: AddHomeStepResult = add_returning_home(arg_res.next_end, arg_res.next_align, result);
@@ -157,7 +158,8 @@ machine pack_returning_job_homes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether caller-supplied `[base, base + length)` satisfies alignment,
@@ -169,10 +171,11 @@ public machine returning_job_fits(
 ) -> bool8 {
     let homes: ReturningJobHomes = planned.homes;
     let align: u64 = homes.alignment as u64;
-    match planned.status != RC_STATUS_OK || base == 0u64 || align == 0 || !is_pow2_u16(homes.alignment) {
+    let outcome: bool8 = match planned.status != RC_STATUS_OK || base == 0u64 || align == 0 || !is_pow2_u16(homes.alignment) {
         true -> false,
         false -> (base % align) == 0u64 && (homes.bytes as u64) <= length && length <= MAX_U64_VAL - base
-    }
+    };
+    outcome
 }
 
 // A returning job receives either no argument or one scalar job. The native
@@ -183,7 +186,7 @@ public machine plan_returning_job_bridge(
     parameters: @[|pi|::PlacementRef],
     has_scalar: @[bool8]
 ) -> PackReturningHomesResult {
-    match target.pointer_size != 8 || target.pointer_alignment != 8 || call.error != |cp|::PLAN_OK || call.param_count != parameters.length {
+    let outcome: PackReturningHomesResult = match target.pointer_size != 8 || target.pointer_alignment != 8 || call.error != |cp|::PLAN_OK || call.param_count != parameters.length {
         true -> PackReturningHomesResult {
                 status: RC_STATUS_INCOMPATIBLE_PLAN,
                 homes: empty_returning_homes()
@@ -202,5 +205,6 @@ public machine plan_returning_job_bridge(
                     }
             }
         }
-    }
+    };
+    outcome
 }

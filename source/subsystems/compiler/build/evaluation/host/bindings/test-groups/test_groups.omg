@@ -58,7 +58,7 @@ public machine decode_test_engine_config(
     engine_code: u64,
     policy_code: u64
 ) -> DecodedEngineConfig {
-    match !target_is_known {
+    let outcome: DecodedEngineConfig = match !target_is_known {
         true -> DecodedEngineConfig {
                 status: ENGINE_CONFIG_UNKNOWN_TARGET,
                 target_code: 0u64,
@@ -100,7 +100,8 @@ public machine decode_test_engine_config(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine locate(
@@ -110,11 +111,13 @@ machine locate(
     search: |settings|::Search
 ) -> |settings|::Search
     requires cursor <= rows.length
-    terminates by rows.length - cursor {
-    transition cursor == rows.length || search.invalid {
+    terminates by rows.length - cursor
+{
+    let outcome: |settings|::Search = match cursor == rows.length || search.invalid {
         true -> search,
         false -> locate(rows, target, cursor + 1, |settings|::observe(search, cursor + 1, rows[cursor].target_code, target))
-    }
+    };
+    outcome
 }
 
 machine shift_engine_rows_right(
@@ -124,14 +127,15 @@ machine shift_engine_rows_right(
 )
     requires cursor_index < rows.length
     requires insert_index <= cursor_index
-    terminates by cursor_index - insert_index {
+    terminates by cursor_index - insert_index
+{
     match cursor_index > insert_index {
         true -> {
             rows[cursor_index] = rows[cursor_index - 1u64];
             shift_engine_rows_right(rows, insert_index, cursor_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine apply_engine_policy(
@@ -139,7 +143,7 @@ public machine apply_engine_policy(
     is_native: bool8,
     policy: u8
 ) -> TestTargetEngineRow {
-    match is_native {
+    transition is_native {
         true -> TestTargetEngineRow {
                 target_code: row.target_code,
                 psi_policy: row.psi_policy,
@@ -161,11 +165,12 @@ public machine upsert_test_target_engine(
     policy: u8
 ) -> UpsertEngineResult
     requires row_count <= rows.length
-    ensures result.updated_count <= rows.length {
+    ensures result.updated_count <= rows.length
+{
     let refused: UpsertEngineResult = UpsertEngineResult { updated_count: row_count, .. };
     let slot: |settings|::Search = locate(@rows[..row_count], target_code, 0, |settings|::Search { .. });
     let index: u64 = slot.index;
-    transition {
+    let outcome: UpsertEngineResult = match {
         policy > ENGINE_POLICY_DISABLED || slot.invalid || index > row_count -> refused,
         index < row_count && rows[index].target_code == target_code -> {
             rows[index] = apply_engine_policy(rows[index], is_native, policy);
@@ -185,7 +190,8 @@ public machine upsert_test_target_engine(
             );
             UpsertEngineResult { ok: true, updated_count: row_count + 1, inserted_new: true }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_groups_validate_fixture_request(

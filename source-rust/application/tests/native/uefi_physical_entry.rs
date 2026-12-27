@@ -147,7 +147,7 @@ public TestFirmwareMapping satisfies |backing|::VirtualMapping<TestFirmwareMapRo
     {
         let base: address = request.base;
         let length: u64 = request.length;
-        match length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::MappingOutcome<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, TestFirmwareTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> =
                     |region|::Region {};
@@ -163,7 +163,8 @@ public TestFirmwareMapping satisfies |backing|::VirtualMapping<TestFirmwareMapRo
                 }
             },
             false -> |backing|::MappingOutcome::Failed { reason: 1u64 },
-        }
+        };
+        outcome
     }
 }
 
@@ -176,7 +177,7 @@ machine map_firmware_range(
     crashes? Trap
     crashes? Abort
 {
-    match |backing|::VirtualMapping::<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>::activate(
+    let outcome: |backing|::BackedRange = match |backing|::VirtualMapping::<TestFirmwareMapRole, |region|::ActiveVirtual, |region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, FirmwareRangeRequest, TestFirmwareTicket, u64>::activate(
         FirmwareRangeRequest { base: expected_base, length: min_length }
     ) {
         |backing|::MappingOutcome::Mapped { mapping } -> {
@@ -194,7 +195,8 @@ machine map_firmware_range(
         |backing|::MappingOutcome::Failed { reason as _ } -> {
             crash Trap;
         },
-    }
+    };
+    outcome
 }
 
 machine retire_backed_range(storage: |backing|::BackedRange) reaches none {
@@ -368,11 +370,12 @@ terminates?
 {
     let suffix: address = |program_image|::ProgramImage::retained_suffix_start();
     LoaderTelemetry::record(suffix);
-    match |integrity|::validate_system_table(system_table as - |session|::FirmwareArrival, 0x00020000u32)
+    let outcome: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn = match |integrity|::validate_system_table(system_table as - |session|::FirmwareArrival, 0x00020000u32)
         && system_table.boot_services != 0u64 {
         true -> |firmware|::return_to_firmware(session, |boot|::EFI_SUCCESS),
         false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
-    }
+    };
+    outcome
 }
 "#;
 
@@ -482,28 +485,31 @@ public NoopBootConsole satisfies BootConsoleProtocol {{
 machine inspect_console_out(
     con_backing: @|backing|::BackedRange in |table_views|::EfiConsoleOutTableBacking
 ) -> bool8 {{
-    transition |table_views|::view_console_out_table(con_backing) {{
+    let outcome: bool8 = match |table_views|::view_console_out_table(con_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.output_string != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
-    }}
+    }};
+    outcome
 }}
 
 machine inspect_runtime_services(
     rt_backing: @|backing|::BackedRange in |table_views|::EfiRuntimeServicesTableBacking
 ) -> bool8 {{
-    transition |table_views|::view_runtime_services_table(rt_backing) {{
+    let outcome: bool8 = match |table_views|::view_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
-    }}
+    }};
+    outcome
 }}
 
 machine inspect_post_exit_runtime_services(
     rt_backing: @|backing|::BackedRange in |handoff|::EfiPostExitRuntimeServicesTableBacking
 ) -> bool8 {{
-    transition |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
+    let outcome: bool8 = match |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} -> (view.set_virtual_address_map != 0),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false)
-    }}
+    }};
+    outcome
 }}
 
 data BootPhaseResult [linear] {{
@@ -620,13 +626,14 @@ invokes |handoff|::EfiPostExitRuntimeBackings
 crashes? Trap crashes? Abort
 terminates?
 {{
-    match |integrity|::validate_system_table(system_table as - |session|::FirmwareArrival, 0x00020000u32)
+    let outcome: |firmware|::EfiReturn in |session|::EfiReturn::PreExitReturn = match |integrity|::validate_system_table(system_table as - |session|::FirmwareArrival, 0x00020000u32)
         && system_table.boot_services != 0u64
         && system_table.console_out != 0u64
         && system_table.runtime_services != 0u64 {{
         true -> run_handoff(session, system_table),
         false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
-    }}
+    }};
+    outcome
 
     machine run_handoff(
         session: |session|::EfiBootSession in |session|::EfiBootSession::Active,
@@ -655,7 +662,7 @@ terminates?
         let phase: BootPhaseResult = execute_boot_services(session, @bs_backing);
         |table_views|::EfiSystemTableBackings::release_boot_services_backing(bs_backing);
 
-        match phase {{
+        transition phase {{
             BootPhaseResult::Exited {{ exited, snapshot, runtime }} ->
                 kernel_main(exited, snapshot, runtime, system_table),
             BootPhaseResult::EarlyReturn {{ session as active_session, status }} ->
@@ -670,13 +677,14 @@ terminates?
         bs_backing: @|backing|::BackedRange in |table_views|::EfiBootServicesTableBacking
     ) -> BootPhaseResult
     {{
-        transition |table_views|::view_boot_services_table(bs_backing) {{
+        let outcome: BootPhaseResult = match |table_views|::view_boot_services_table(bs_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} -> drive_exit(session, view),
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> BootPhaseResult::EarlyReturn {{
                 session: session,
                 status: |boot|::EFI_INVALID_PARAMETER,
             }},
-        }}
+        }};
+        outcome
     }}
 
     machine drive_exit(
@@ -690,7 +698,7 @@ terminates?
             0x100000 as address,
             4096u64
         );
-        match first_map {{
+        let selected_outcome: BootPhaseResult = match first_map {{
             |handoff|::MemoryMapAcquireOutcome::Ready {{ snapshot }} -> {{
                 let outcome: |handoff|::ExitBootServicesOutcome =
                     |handoff|::exit_boot_services(session, bs, snapshot);
@@ -788,7 +796,8 @@ terminates?
                     session: session,
                     status: status,
                 }},
-        }}
+        }};
+        selected_outcome
     }}
 }}
 "#
@@ -1164,7 +1173,7 @@ invokes |table_views|::EfiSystemTableBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
-    match system_table.boot_services != 0u64 {{
+    transition system_table.boot_services != 0u64 {{
         true -> bypass(session, system_table),
         false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
     }}
@@ -1185,11 +1194,12 @@ crashes? Trap crashes? Abort
         bs_backing: @|backing|::BackedRange in |table_views|::EfiBootServicesTableBacking,
         handle: u64
     ) -> u64 {{
-        transition |table_views|::view_boot_services_table(bs_backing) {{
+        let outcome: u64 = match |table_views|::view_boot_services_table(bs_backing) {{
             |layout|::AccessOutcome::Ready {{ view }} ->
                 |handoff|::UefiExitBootServicesLeaf::exit_boot_services(view, handle, 0u64),
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER),
-        }}
+        }};
+        outcome
     }}
 }}
 "#
@@ -1207,11 +1217,12 @@ machine call_private_rt(
 reaches |boot|::UefiRuntimeServices
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 {{
-    transition |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
+    let outcome: u64 = match |handoff|::view_post_exit_runtime_services_table(rt_backing) {{
         |layout|::AccessOutcome::Ready {{ view }} ->
             |handoff|::UefiRuntimeServicesLeaf::set_virtual_address_map(view, 40u64, 40u64, 1u32, 0x100000u64),
         |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER),
-    }}
+    }};
+    outcome
 }}
 
 public machine efi_main(
@@ -1251,7 +1262,7 @@ crashes? Trap crashes? Abort
         session: @|session|::EfiBootSession in |session|::EfiBootSession::Active,
         raw_backing: @|backing|::BackedRange
     ) -> u64 {{
-        transition |access|::view_backing::<
+        let outcome: u64 = match |access|::view_backing::<
             |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
             |table_views|::EfiFirmwareTableRole
         >(raw_backing) {{
@@ -1271,7 +1282,8 @@ crashes? Trap crashes? Abort
                 )
             }},
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (|boot|::EFI_INVALID_PARAMETER),
-        }}
+        }};
+        outcome
     }}
 }}
 "#
@@ -1301,7 +1313,7 @@ crashes? Trap crashes? Abort
     machine forge_view(
         raw_backing: @|backing|::BackedRange
     ) -> bool8 {{
-        transition |access|::view_backing::<
+        let outcome: bool8 = match |access|::view_backing::<
             |tables|::EfiBootServicesTable in |table_views|::EfiBootServicesFirmwareTable,
             |table_views|::EfiFirmwareTableRole
         >(raw_backing) {{
@@ -1311,7 +1323,8 @@ crashes? Trap crashes? Abort
                 true
             }},
             |layout|::AccessOutcome::Rejected {{ returned, reason }} -> (false),
-        }}
+        }};
+        outcome
     }}
 }}
 "#
@@ -1430,7 +1443,7 @@ invokes |table_views|::EfiSystemTableBackings
 invokes |layout|::ResourceProfileSupply<|table_views|::EfiFirmwareTableRole>
 crashes? Trap crashes? Abort
 {{
-    match system_table.console_out != 0u64 {{
+    transition system_table.console_out != 0u64 {{
         true -> bad_view(session, system_table),
         false -> |firmware|::return_to_firmware(session, |boot|::EFI_INVALID_PARAMETER),
     }}

@@ -24,8 +24,9 @@ machine assert_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -88,7 +89,8 @@ machine make_default_node(
 
 public machine test_reference_access_loan_lender_and_competing_borrows_match_rust()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // `reference_access` maps StructuralAccess -> ReferenceAccess 1:1.
     assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_SHARED_BORROW) == |conflicts_mod|::REF_SHARED);
     assert_true(|verify_mod|::reference_access(|conflicts_mod|::STRUCT_MUTABLE_BORROW) == |conflicts_mod|::REF_MUTABLE);
@@ -255,7 +257,8 @@ public machine test_reference_access_loan_lender_and_competing_borrows_match_rus
 
 public machine test_loan_region_respects_parent_and_can_govern_same_use()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted image origins: parent = [(1, 10), (1, 20), (2, 5)], child_ok = [(1, 20), (2, 5)], child_bad = [(1, 15)].
     let image_origins: [|verify_mod|::ImageBytesOrigin; 6] = [
         |verify_mod|::ImageBytesOrigin { machine_identifier: 1u64, place_identifier: 10u64 },
@@ -481,7 +484,8 @@ machine member(
 
 public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|fields|::StructuralTypeDecl; 5] = [
         decl(1, |fields|::SHAPE_PRIMITIVE_SCALAR, 0, 0),
         decl(2, |fields|::SHAPE_SUM, 0, 0),
@@ -888,7 +892,8 @@ public machine test_reference_graph_demand_sum_write_reuse_and_graph_refusal()
 
 public machine test_loan_source_refusal_and_malformed_ir_classifications()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `loans.rs::loan_source_refusal` exact four-way classification.
     let exceeds_refusal: |verify_mod|::RefusalRecord = |verify_mod|::loan_source_refusal(
         1u64,
@@ -939,7 +944,8 @@ public machine test_loan_source_refusal_and_malformed_ir_classifications()
 
 public machine test_selected_cells_and_proved_distinct_elements_for_indexed_views_and_windows()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Paths:
     //   [0..2]: RuntimeIndex(101), Field(0)
     //   [2..4]: RuntimeIndex(102), Field(0)
@@ -1079,7 +1085,8 @@ public machine test_selected_cells_and_proved_distinct_elements_for_indexed_view
 
 public machine test_prune_borrowed_address_headers_and_cleanup_flow_gating()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |sources_formation_mod|::FormedLoanRecord = |sources_formation_mod|::empty_formed_loan_record();
     let formed_loans: [|sources_formation_mod|::FormedLoanRecord; 1] = [|sources_formation_mod|::FormedLoanRecord { obligation: 77u64, has_invocation: false, invocation_identifier: 0u64, argument_position: 0u64, access: |conflicts_mod|::REF_MUTABLE, region_kind: |conflicts_mod|::REGION_STORAGE, region_provider_access: |conflicts_mod|::STRUCT_OWNED, region_root_place: 10u64, region_path_start: 0u64, region_path_length: 0u64, has_single_place: true, has_runtime_index: false, has_single_window: false, has_native_operand: false, has_parent_access: false, parent_access: |conflicts_mod|::REF_NONE, lender_kind: |conflicts_mod|::LENDER_OWNER, lender_loan: 0u64, has_from_query: false, from_root_place: 0u64, from_step_start: 0u64, from_step_count: 0u64, from_slot_is_view_descriptor: false, upgrades_shared: false, permitted: true, at_block: 1u64, at_position: 0u64, formed_in_block: 1u64, has_lifetime: true, live_start: 0u64, live_count: 0u64, holder_start: 0u64, holder_count: 2u64, reborrows_previous: false, has_returned_by: false, returned_by_invocation: 0u64, has_holder: base.has_holder, holder_place: 0u64 }];
     let headers: [|verify_mod|::AddressHeaderSpec; 2] = [
@@ -1163,7 +1170,8 @@ public machine test_prune_borrowed_address_headers_and_cleanup_flow_gating()
 
 public machine test_verify_loans_end_to_end_conflicts_index_proof_and_escaped_callables()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 formed loans:
     //   0 (ob 10): call 5 arg 0 -> mutable rows[idx_a]
     //   1 (ob 11): call 5 arg 1 -> mutable rows[idx_b] (conflicts with 0 without oracle; accepted WITH oracle!)
@@ -1504,7 +1512,8 @@ public machine test_verify_loans_end_to_end_conflicts_index_proof_and_escaped_ca
 
 public machine test_verify_loans_returned_region_sparing_and_retained_earlier_loan()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 3 formed loans:
     //   0 (ob 20): retained mutable loan held at (block 1, pos 3) on place 9
     //   1 (ob 21): call 7 arg 0 on place 9 at (block 1, pos 3) -> conflicts with retained loan 0, recording earlier_loan == 20!
@@ -1863,7 +1872,8 @@ public machine test_verify_loans_returned_region_sparing_and_retained_earlier_lo
 
 public machine test_sum_write_uses_live_unique_field_ids()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|fields|::StructuralTypeDecl; 3] = [
         decl(1, |fields|::SHAPE_RECORD, 0, 1),
         decl(2, |fields|::SHAPE_MIXED, 1, 1),
@@ -1887,7 +1897,8 @@ public machine test_sum_write_uses_live_unique_field_ids()
 
 public machine test_borrowed_storage_handles_cycles_wide_records_and_bad_spans()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|fields|::StructuralTypeDecl; 3] = [
         decl(1, |fields|::SHAPE_RECORD, 0, 72),
         decl(2, |fields|::SHAPE_RECORD, 0, 1),
@@ -1941,20 +1952,22 @@ public machine test_borrowed_storage_handles_cycles_wide_records_and_bad_spans()
         index: u64
     )
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
+        terminates by rows.length - index
+    {
+        match index == rows.length {
             true -> {},
             false -> {
                 rows[index] = member(index + 1, 2);
                 fill(rows, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_write_only_and_invalid_provider_access_fail_closed()
     satisfies LoansVerificationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segs: [|conflicts_mod|::PathSegment; 2] = [
         |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 0u64 },
         |conflicts_mod|::PathSegment { kind: |conflicts_mod|::SEG_FIELD, index_or_field: 1u64 }

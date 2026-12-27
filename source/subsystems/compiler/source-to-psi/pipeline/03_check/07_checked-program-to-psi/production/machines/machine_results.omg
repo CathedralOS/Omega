@@ -30,7 +30,7 @@ public data Shape [copy] {
 public machine destination_type(
     shape: Shape
 ) -> u64 {
-    match shape.uninhabited {
+    transition shape.uninhabited {
         true -> 0,
         false -> shape.storage
     }
@@ -59,11 +59,11 @@ public machine describe(
         @typed.pool,
         target
     ) == |types|::TY_KIND_ARRAY;
-    transition {
+    let outcome: Shape = match {
         erased -> plain,
         reference && |views|::shared_bytes(@typed.pool, ty) -> {
             let id: u64 = |views|::declare(@typed.pool, ty, |storage|::ids_mut_slice(map), input);
-            transition id == 0 {
+            match id == 0 {
                 true -> plain,
                 false ->
                     Shape {
@@ -84,7 +84,7 @@ public machine describe(
                 |storage|::Declaration::Ready { id } -> id,
                 _ -> 0
             };
-            transition referent == 0 {
+            match referent == 0 {
                 true -> plain,
                 false -> {
                     let existing_id: u64 = |storage|::id_at(map, key);
@@ -96,7 +96,7 @@ public machine describe(
                         },
                         false -> existing_id
                     };
-                    transition resolved_id == 0 {
+                    match resolved_id == 0 {
                         true -> plain,
                         false ->
                             Shape {
@@ -121,7 +121,7 @@ public machine describe(
                 _ -> 0
             };
             let valid: bool8 = storage_id != 0 && storage_id <= input.structural_type_count && storage_id <= input.structural_types.length;
-            transition {
+            match {
                 uninhabited && (!valid || !|codec|::has_empty_domain(input, storage_id)) -> Shape { source: ty, .. },
                 !valid -> plain,
                 _ -> {
@@ -130,7 +130,7 @@ public machine describe(
                     // Linear records return by ownership transfer; non-linear records require descriptor cleanup.
                     let linear_allowed: bool8 = record.multiplicity == |tags|::MULTIPLICITY_LINEAR && (record.shape_tag == |stype|::TAG_RECORD_PACKED
                         || record.shape_tag == |stype|::TAG_SUM) && !record.has_erased_lifetimes;
-                    transition !uninhabited && !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
+                    match !uninhabited && !linear_allowed && (record.owns_linear_claim || !record.descriptor_cleanup) {
                         true -> plain,
                         false ->
                             Shape {
@@ -146,7 +146,8 @@ public machine describe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine return_place(
@@ -160,7 +161,7 @@ public machine return_place(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) || id > places.length -> false,
         |ir|::insts_at(program, id - 1).type_id != shape.source -> false,
         shape.referent != 0 && (|ir|::insts_at(program, id - 1).op == |ir|::OP_CALL || |ir|::insts_at(program, id - 1).op == |ir|::OP_BOUNDARY_CALL) -> {
@@ -177,5 +178,6 @@ public machine return_place(
             |codec|::push_structural_return(input, block_slot_index, edge, place)
         },
         _ -> |codec|::push_structural_return(input, block_slot_index, edge, |projection|::whole(places[id - 1]))
-    }
+    };
+    outcome
 }

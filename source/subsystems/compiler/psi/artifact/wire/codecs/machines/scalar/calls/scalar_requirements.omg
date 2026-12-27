@@ -49,15 +49,17 @@ public machine load_prefix(
         rows: @mutable [Comparison],
         left: u64
     ) -> bool8
-        terminates by left {
-        transition {
+        terminates by left
+    {
+        let outcome: bool8 = match {
             left == 0 -> true,
             left > rows.length || left > source.length -> false,
             _ -> {
                 rows[left - 1] = source[left - 1];
                 copy(source, rows, left - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -74,7 +76,7 @@ public machine read_obligations(
 ) -> bool8 {
     let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, cursor_position);
     ids.count = count.value as u64;
-    transition {
+    let outcome: bool8 = match {
         !count.ok || cursor_position.offset > bytes.length || ids.count >(bytes.length - cursor_position.offset) / 8 -> false,
         ids.count == 0 -> true,
         _ -> {
@@ -82,7 +84,8 @@ public machine read_obligations(
             ids.first = first.value;
             first.ok && first.value != 0 && consecutive(bytes, cursor_position, first.value, ids.count -| 1)
         }
-    }
+    };
+    outcome
 
     machine consecutive(
         bytes: @[u8],
@@ -90,17 +93,19 @@ public machine read_obligations(
         prior: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
-                transition id.ok && id.value != 0 && id.value == prior +% 1 {
+                match id.ok && id.value != 0 && id.value == prior +% 1 {
                     true -> consecutive(bytes, cursor_position, id.value, remaining - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -148,7 +153,7 @@ public machine get_expression(
     slot: u16
 ) -> Term {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= rows.length {
+    transition index != 0u64 && index <= pool.count && index <= rows.length {
         true -> rows[index - 1u64],
         false -> Term::Invalid
     }
@@ -161,7 +166,7 @@ public machine set_expression(
     value: Term
 ) -> bool8 {
     let existing: u64 = ($slot) as u64;
-    transition {
+    let outcome: bool8 = match {
         value in Term::Invalid -> {
             $slot = 0u16;
             true
@@ -178,13 +183,14 @@ public machine set_expression(
             $slot = (at + 1u64) as u16;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine operand_id(
     value: Operand
 ) -> u64 {
-    match value {
+    transition value {
         Operand::Value { id } -> id,
         _ -> 0
     }
@@ -194,7 +200,7 @@ machine same_operand(
     left: Operand,
     right: Operand
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         Operand::Value { id } -> id != 0 && id == operand_id(right),
         Operand::Widened { id, width } ->
             match right {
@@ -213,13 +219,14 @@ machine same_operand(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine value_id(
     term: Term
 ) -> u64 {
-    match term {
+    transition term {
         Term::Value { id } -> id,
         _ -> 0
     }
@@ -230,7 +237,7 @@ public machine value_id(
 public machine formal_id(
     term: Term
 ) -> u64 {
-    match term {
+    let outcome: u64 = match term {
         Term::Additive { left, right,.. } ->
             match operand_id(left) == 0 {
                 true -> operand_id(right),
@@ -241,14 +248,15 @@ public machine formal_id(
         Term::Remainder { id,.. } -> id,
         Term::Widened { id,.. } -> id,
         _ -> value_id(term)
-    }
+    };
+    outcome
 }
 
 public machine input_type(
     operand: Term,
     carrier: |scalar|::ScalarType
 ) -> |scalar|::ScalarType {
-    match operand {
+    transition operand {
         Term::Affine { width,.. } -> |scalar|::unsigned_type(width),
         Term::ScaledSum { width,.. } -> |scalar|::unsigned_type(width),
         Term::Indexed { width,.. } -> |scalar|::unsigned_type(width),
@@ -276,19 +284,19 @@ machine term(
     mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-    transition {
+    let outcome: Term = match {
         size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> Term::Invalid,
         size.value == 2 && tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
             let index: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
             let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-            transition {
+            match {
                 id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Term::Invalid,
                 operation.status != |err|::CODEC_OK -> Term::Invalid,
                 operation.value != 40 -> {
                     $source = index;
-                    transition widening(bytes, @mutable reader, operation.value, index, ty) {
+                    match widening(bytes, @mutable reader, operation.value, index, ty) {
                         true -> Term::Value { id: id.value },
                         false -> Term::Invalid
                     }
@@ -299,7 +307,7 @@ machine term(
                     let element: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
                     mutable path: |homes|::FieldPath;
                     let status: u8 = |homes|::read_field_path(@mutable reader, bytes, false, @mutable path);
-                    transition {
+                    match {
                         root.status != |err|::CODEC_OK || element.status != |err|::CODEC_OK || status != |err|::CODEC_OK -> Term::Invalid,
                         !|scalar|::same_type(ty, |scalar|::admitted_type(element.value)) -> Term::Invalid,
                         _ -> array_field(locals, formals, |homes|::local_id(locals, root.value), @mutable path, ty, id.value, index.width)
@@ -318,7 +326,7 @@ machine term(
         },
         size.value == 1 && tag.value == 2 && |scalar|::is_boolean(ty) -> {
             let value: |wire|::ReadBoolResult = |wire|::read_bool(@mutable reader, bytes);
-            transition {
+            match {
                 value.status != |err|::CODEC_OK -> Term::Invalid,
                 value.value -> Term::Constant { bits: 1 },
                 _ -> Term::Constant { bits: 0 }
@@ -333,7 +341,8 @@ machine term(
             }
         },
         _ -> closed(bytes, ty)
-    }
+    };
+    outcome
 }
 
 machine read_field(
@@ -360,7 +369,7 @@ machine read_field(
     };
     let ty: |scalar|::ScalarType = $stored;
     let depth: u64 = path.len;
-    transition {
+    let outcome: Term = match {
         root.status != |err|::CODEC_OK || place == 0 || place > formals || place > locals.slots.length -> Term::Invalid,
         status != |err|::CODEC_OK || depth > path.segments.length -> Term::Invalid,
         // The same length field selected by OP_BYTE_SEQUENCE_LENGTH.
@@ -373,7 +382,7 @@ machine read_field(
         },
         depth == 0 -> {
             let home: |homes|::Place = locals.slots[place - 1];
-            transition tag == 35 && home.primitive && home.count == 1 && home.first < field_end && home.first < locals.scalars.length && |scalar|::same_type(
+            match tag == 35 && home.primitive && home.count == 1 && home.first < field_end && home.first < locals.scalars.length && |scalar|::same_type(
                     ty,
                     |scalar|::admitted_type(locals.scalars[home.first])
                 ) {
@@ -389,7 +398,7 @@ machine read_field(
             let home: |homes|::Place = locals.slots[place - 1];
             let slot: u64 = selected.first;
             let at: u64 = home.first +| slot;
-            transition selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
+            match selected.id != 0 && selected.storage == 0 && slot < home.count && at < locals.scalars.length && |scalar|::same_type(
                     ty,
                     |scalar|::admitted_type(locals.scalars[at])
                 ) {
@@ -397,7 +406,8 @@ machine read_field(
                 false -> Term::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine closed(
@@ -408,10 +418,11 @@ public machine closed(
     // for the empty view across the evaluator call.
     mutable fields: [|predicates|::Field; 1];
     let value: |ranges|::ScalarInterval = |predicates|::evaluate(bytes, |predicates|::Subject { .. }, @fields[..0]).value;
-    match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
+    let outcome: Term = match value.valid && value.lo == value.hi && |scalar|::same_type(value.ty, ty) {
         true -> Term::Constant { bits: |ranges|::word(value.lo) },
         false -> Term::Invalid
-    }
+    };
+    outcome
 }
 
 // A StructuralRead (40) uses projection 4 for the postfix index.
@@ -426,13 +437,13 @@ machine array_field(
     width: u16
 ) -> Term {
     let depth: u64 = path.len;
-    transition {
+    let outcome: Term = match {
         place == 0 || place > formals || place > locals.slots.length || depth == 0 || depth > path.segments.length -> Term::Invalid,
         depth == 1 -> {
             // A scalar array uses a separate element descriptor, with no
             // record field slots. The first index selects the element.
             let home: |homes|::Place = locals.slots[place - 1];
-            transition {
+            match {
                 home.extent == 0 || home.count != 0 || !|scalar|::same_type(ty, |scalar|::admitted_type(home.element)) -> Term::Invalid,
                 id == 0 && path.segments[0].tag == |paths|::SEG_FIXED_INDEX && path.segments[0].value < home.extent ->
                     Term::ArrayElement {
@@ -457,7 +468,7 @@ machine array_field(
             let home: |homes|::Place = locals.slots[place - 1];
             let at: u64 = home.first +| member.first;
             let fixed: u64 = path.segments[depth - 1].value;
-            transition {
+            match {
                 member.storage == 0 || member.nested || member.width == 0 || member.first >= home.count || member.width > home.count - member.first ->
                     Term::Invalid,
                 at >= locals.scalars.length || !|scalar|::same_type(ty, |scalar|::admitted_type(locals.scalars[at])) -> Term::Invalid,
@@ -472,7 +483,8 @@ machine array_field(
                 _ -> Term::Field { place: place, slot: member.first +| fixed }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The proposition reader has checked the postfix child handles. Retain
@@ -517,7 +529,7 @@ machine binary(
     let right: Operand = operand(bytes, reader, locals, formals, next.value, ty, @mutable second);
     let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
     let result: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-    transition {
+    let outcome: Term = match {
         first == 3 && next.value != 1 && next.value != 35 -> {
             $source = ty;
             closed(bytes, ty)
@@ -539,7 +551,8 @@ machine binary(
                 _ -> Term::Invalid
             },
         _ -> Term::Invalid
-    }
+    };
+    outcome
 
     // The proposition reader checked all postfix handles. Keep the
     // original width, even when the result binder has a narrower type.
@@ -559,7 +572,7 @@ machine binary(
             true -> left,
             false -> right
         };
-        transition {
+        let outcome: Term = match {
             !(value in Operand::Value) || !(factor in Operand::Constant) -> Term::Invalid,
             reader.offset > bytes.length || bytes.length - reader.offset < 8 -> Term::Invalid,
             _ -> {
@@ -569,7 +582,7 @@ machine binary(
                 };
                 // Skip the two already verified handles of the product.
                 reader.offset = reader.offset + 8;
-                transition reader.offset == bytes.length {
+                match reader.offset == bytes.length {
                     true -> Term::Affine {
                             id: operand_id(value),
                             width: ty.width,
@@ -581,7 +594,7 @@ machine binary(
                         let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
                         let add: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
                         let output: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
-                        transition {
+                        match {
                             tag.value != 3 || !literal.valid || !|scalar|::same_type(literal.ty, ty) -> Term::Invalid,
                             add.value != 25 || output.status != |err|::CODEC_OK || !|scalar|::same_type(ty, |scalar|::admitted_type(output.value)) ->
                                 Term::Invalid,
@@ -596,7 +609,8 @@ machine binary(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine operand(
@@ -608,11 +622,11 @@ machine binary(
         ty: |scalar|::ScalarType,
         source: @mutable |scalar|::ScalarType
     ) -> Operand {
-        transition {
+        let outcome: Operand = match {
             tag == 3 -> {
                 let literal: |ranges|::ScalarInterval = |predicates|::literal(bytes, reader);
                 $source = literal.ty;
-                transition literal.valid && |scalar|::same_type(literal.ty, ty) {
+                match literal.valid && |scalar|::same_type(literal.ty, ty) {
                     true -> Operand::Constant { bits: |ranges|::word(literal.lo) },
                     false -> Operand::Invalid
                 }
@@ -621,7 +635,7 @@ machine binary(
                 mutable stored: |scalar|::ScalarType;
                 let field: Term = read_field(bytes, reader, locals, formals, locals.parameter_fields, tag, @mutable stored);
                 $source = ty;
-                transition {
+                match {
                     !|scalar|::fixed_integer(stored) -> Operand::Invalid,
                     !|scalar|::same_type(stored, ty) && !extension(bytes, reader, stored, ty) -> Operand::Invalid,
                     _ ->
@@ -641,13 +655,14 @@ machine binary(
                 let input: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, bytes);
                 let original: |scalar|::ScalarType = |scalar|::admitted_type(input.value);
                 $source = original;
-                transition {
+                match {
                     id.status != |err|::CODEC_OK || id.value == 0 || input.status != |err|::CODEC_OK -> Operand::Invalid,
                     !|scalar|::same_type(ty, original) && !extension(bytes, reader, original, ty) -> Operand::Invalid,
                     _ -> Operand::Value { id: id.value }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -657,7 +672,7 @@ public machine required_factor(
     fact: Comparison,
     subject: Term
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         fact.relation != |proposition|::EQUAL -> 0,
         _ ->
             match fact.left {
@@ -672,7 +687,8 @@ public machine required_factor(
                     },
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 // Canonical order compares the complete encoded propositions or terms.
@@ -692,7 +708,8 @@ public machine before(
         end: u64
     ) -> bool8
         requires left <= split && split <= right && right <= end && end <= bytes.length
-        terminates by end - right {
+        terminates by end - right
+    {
         transition {
             right == end -> false,
             left == split -> true,
@@ -729,10 +746,11 @@ machine math_value(
     let source: |places|::ReadScalarTypeResult = |places|::decode_integer_type_wire(reader, bytes);
     let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
     let ty: |scalar|::ScalarType = |scalar|::admitted_type(source.value);
-    transition source.status == |err|::CODEC_OK && id.status == |err|::CODEC_OK && |scalar|::fixed_integer(ty) {
+    let outcome: |scalar|::ScalarValue = match source.status == |err|::CODEC_OK && id.status == |err|::CODEC_OK && |scalar|::fixed_integer(ty) {
         true -> |scalar|::ScalarValue { id: id.value, scalar_type: ty },
         false -> |scalar|::ScalarValue { .. }
-    }
+    };
+    outcome
 }
 
 // An embedding keeps the operand's declared integer type. In particular,
@@ -742,7 +760,7 @@ public machine embedded_value(
     locals: @|homes|::Locals
 ) -> |scalar|::ScalarValue {
     let embedded: MathOperand = math_operand(bytes, locals, locals.count);
-    match embedded.value {
+    transition embedded.value {
         Term::Value { id } -> |scalar|::ScalarValue { id: id, scalar_type: embedded.carrier },
         _ -> |scalar|::ScalarValue { .. }
     }
@@ -757,11 +775,11 @@ machine math_operand(
     mutable reader: |wire|::WireReader;
     let size: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-    transition {
+    let outcome: MathOperand = match {
         size.status != |err|::CODEC_OK || tag.status != |err|::CODEC_OK -> invalid,
         tag.value == 2 -> {
             let left: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
-            transition {
+            match {
                 left.id == 0 -> invalid,
                 size.value == 1 && reader.offset == bytes.length -> MathOperand {
                         value: Term::Value { id: left.id },
@@ -781,7 +799,7 @@ machine math_operand(
                     let add_tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     let add_a: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
                     let add_b: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-                    transition s2.status == |err|::CODEC_OK && s2.value == 2u8 && factor_val.id != 0u64 && factor_val.id != left.id && !left.scalar_type.signed
+                    match s2.status == |err|::CODEC_OK && s2.value == 2u8 && factor_val.id != 0u64 && factor_val.id != left.id && !left.scalar_type.signed
                             && left.scalar_type.width <= 64u16 && |scalar|::same_type(left.scalar_type, factor_val.scalar_type) && s3.status == |err|::CODEC_OK
                             && s3.value == 1u8 && neg.status == |err|::CODEC_OK && neg.value == 0u8 && scale_lo.status == |err|::CODEC_OK && scale_lo.value > 0u64
                             && scale_hi.status == |err|::CODEC_OK && scale_hi.value == 0u64 && mul_tag.status == |err|::CODEC_OK && mul_tag.value == 5u8
@@ -808,7 +826,7 @@ machine math_operand(
                     let right: |scalar|::ScalarValue = math_value(bytes, @mutable reader);
                     let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     // The proposition reader validated the postfix handles.
-                    transition {
+                    match {
                         second.status != |err|::CODEC_OK || second.value != 2 || right.id == 0 || !|scalar|::same_type(left.scalar_type, right.scalar_type) ->
                             invalid,
                         operation.status != |err|::CODEC_OK || reader.offset > bytes.length || bytes.length - reader.offset != 8 -> invalid,
@@ -831,7 +849,7 @@ machine math_operand(
             let sign: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let magnitude: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
             let upper: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
-            transition {
+            match {
                 sign.status != |err|::CODEC_OK || sign.value > 1 || magnitude.status != |err|::CODEC_OK || upper.status != |err|::CODEC_OK || upper.value != 0 || reader.offset != bytes.length ->
                     invalid,
                 sign.value == 0 -> MathOperand {
@@ -852,12 +870,12 @@ machine math_operand(
             mutable source: |places|::ScalarTypeWire;
             let status: u8 = |proposition|::read_scalar_term(@mutable reader, bytes, @mutable source);
             let carrier: |scalar|::ScalarType = |scalar|::unsigned_type(64);
-            transition status == |err|::CODEC_OK && |scalar|::same_type(|scalar|::admitted_type(source), carrier) {
+            match status == |err|::CODEC_OK && |scalar|::same_type(|scalar|::admitted_type(source), carrier) {
                 false -> invalid,
                 true -> {
                     mutable original: |scalar|::ScalarType;
                     let operand: Term = term(@bytes[start..bytes.length], locals, formals, locals.parameter_fields, carrier, @mutable original);
-                    transition |scalar|::same_type(carrier, original) {
+                    match |scalar|::same_type(carrier, original) {
                         true -> MathOperand { value: operand, carrier: carrier, .. },
                         false -> invalid
                     }
@@ -865,7 +883,8 @@ machine math_operand(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 // A compound clause still has one call obligation. Keep its postorder
@@ -886,12 +905,12 @@ public machine read_formula(
     let count: u64 = begin.stack.row_count as u64;
     let first: u64 = roots +| $nested;
     mutable stack: |terms|::TermTableStack = begin.stack;
-    transition {
+    let outcome: Comparison = match {
         begin.status != |err|::CODEC_OK || count < 3 -> Comparison { .. },
         _ -> {
             let end: u64 = first +| count;
             $nested = $nested +| count;
-            transition {
+            match {
                 first > end || end > rows.length || end - first != count -> Comparison { .. },
                 !decode(bytes, @mutable reader, @mutable stack, locals, formals, @mutable rows[first..end], 0) -> Comparison { .. },
                 _ -> {
@@ -905,7 +924,8 @@ public machine read_formula(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode(
         bytes: @[u8],
@@ -917,11 +937,12 @@ public machine read_formula(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         let start: u64 = reader.offset;
         let live: u64 = stack.len;
         mutable operands: |proposition|::Operands;
-        transition {
+        let outcome: bool8 = match {
             index == rows.length -> |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK,
             start >= bytes.length || |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
             stack.len > live -> false,
@@ -954,7 +975,7 @@ public machine read_formula(
                         },
                     _ -> Comparison { .. }
                 };
-                transition {
+                match {
                     row.relation != tag || tag == 0 || (order && !|scalar|::fixed_integer(row.ty)) -> false,
                     |terms|::term_table_push_row(stack) != |err|::CODEC_OK -> false,
                     _ -> {
@@ -963,7 +984,8 @@ public machine read_formula(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -976,7 +998,7 @@ public machine read_entry(
     // A closed logical table starts with a literal after the row
     // count. Preserve one requirement per call obligation.
     let first: u64 = cursor_position.offset +| 4;
-    transition {
+    let outcome: Comparison = match {
         first < bytes.length && (bytes[first] == |proposition|::TRUTH || bytes[first] == |proposition|::FALSEHOOD) ->
             match |guarantees|::predicate(bytes, locals, cursor_position, |guarantees|::Witness { .. }) {
                 true -> Comparison {
@@ -988,7 +1010,8 @@ public machine read_entry(
             },
         first < bytes.length && bytes[first] == |proposition|::LESS -> ordered_requirement(bytes, locals, formals, cursor_position),
         _ -> read_predicate(bytes, locals, formals, cursor_position)
-    }
+    };
+    outcome
 }
 
 // The ordered pair x < y, y < x under a binary disjunction denotes
@@ -1004,11 +1027,11 @@ public machine ordered_requirement(
     let start: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
     mutable stack: |terms|::TermTableStack = start.stack;
     mutable operands: |proposition|::Operands;
-    transition {
+    let outcome: Comparison = match {
         start.status != |err|::CODEC_OK -> Comparison { .. },
         stack.row_count == 1 -> {
             let single: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
-            transition single.relation != 0 && |terms|::term_table_finish_single_root(@stack) == |err|::CODEC_OK {
+            match single.relation != 0 && |terms|::term_table_finish_single_root(@stack) == |err|::CODEC_OK {
                 true -> {
                     cursor_position.offset = reader.offset;
                     single
@@ -1020,7 +1043,7 @@ public machine ordered_requirement(
         _ -> {
             let first: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
             let second: Comparison = strict_order(bytes, locals, formals, @mutable reader, @mutable stack);
-            transition {
+            match {
                 first.relation != |proposition|::LESS || second.relation != |proposition|::LESS || !|scalar|::same_type(first.ty, second.ty) ->
                     Comparison { .. },
                 !same(first.left, second.right) || !same(first.right, second.left) -> Comparison { .. },
@@ -1039,7 +1062,8 @@ public machine ordered_requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine strict_order(
         bytes: @[u8],
@@ -1050,7 +1074,7 @@ public machine ordered_requirement(
     ) -> Comparison {
         let start: u64 = reader.offset;
         mutable operands: |proposition|::Operands;
-        transition {
+        let outcome: Comparison = match {
             start >= bytes.length || bytes[start] != |proposition|::LESS -> Comparison { .. },
             |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK || |terms|::term_table_push_row(stack) != |err|::CODEC_OK ->
                 Comparison { .. },
@@ -1069,7 +1093,8 @@ public machine ordered_requirement(
                         ..
                     }
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1084,18 +1109,18 @@ machine read_predicate(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: cursor_position.offset };
     let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
     cursor_position.offset = reader.offset;
-    transition {
+    let outcome: Comparison = match {
         row.tag == 17u8 -> ieee_requirement(bytes, row),
         row.tag == |proposition|::EQUAL -> {
             let claim: |views|::BytePredicate = |views|::byte_predicate(bytes, locals, row);
             let place: u64 = claim.place;
-            transition {
+            match {
                 claim.mask == 0 -> comparison(bytes, locals, formals, row),
                 place == 0 || place > formals || place > locals.slots.length || !before(bytes, row.operands.left, row.operands.right, row.end) ->
                     Comparison { .. },
                 _ -> {
                     let view: |homes|::Place = locals.slots[place - 1];
-                    transition view.live && view.byte_view && !view.view_mutable && view.view_field_count == 0 && view.count == 2 && !|homes|::is_write_only(
+                    match view.live && view.byte_view && !view.view_mutable && view.view_field_count == 0 && view.count == 2 && !|homes|::is_write_only(
                             locals,
                             place
                         ) && |scalar|::same_type(|elements|::view_scalar_type(view), |scalar|::unsigned_type(8)) {
@@ -1121,7 +1146,7 @@ machine read_predicate(
             let depth: u32 = |wire|::read_u32(@mutable reader, bytes).value;
             let key: u64 = |wire|::read_id(@mutable reader, bytes).value;
             let place: u64 = |homes|::local_id(locals, root);
-            transition {
+            match {
                 depth != 0 || reader.offset != row.end || place == 0 || place > formals -> Comparison { .. },
                 !|homes|::live_sum(locals, place) || |sets|::contains (locals.readable_parameters, place) -> Comparison { .. },
                 !|homes|::bind_case(locals, place, key) -> Comparison { .. },
@@ -1134,7 +1159,8 @@ machine read_predicate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Normalize mathematical comparisons only after checking the operand
@@ -1145,13 +1171,14 @@ machine fits_literal(
     target: |scalar|::ScalarType
 ) -> bool8 {
     let interval: |ranges|::ScalarInterval = |ranges|::full_range(target);
-    match literal.value {
+    let outcome: bool8 = match literal.value {
         Term::Constant { bits } -> {
             let value: i128 = |guarantees|::integer_value(bits, literal.carrier.signed);
             interval.valid && interval.lo <= value && value <= interval.hi
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // The mathematical equality order is structural. Literal signs sort
@@ -1162,7 +1189,7 @@ machine ordered_math(
     bytes: @[u8],
     row: |proposition|::Statement
 ) -> bool8 {
-    transition left.value {
+    let outcome: bool8 = match left.value {
         Term::Constant { bits } ->
             match right.value {
                 Term::Constant { bits as other } ->
@@ -1180,13 +1207,14 @@ machine ordered_math(
                 _ -> before(bytes, row.operands.left, row.operands.right, row.end)
             },
         _ -> !(right.value in Term::Constant) && before(bytes, row.operands.left, row.operands.right, row.end)
-    }
+    };
+    outcome
 }
 
 public machine integer_relation(
     tag: u8
 ) -> u8 {
-    match {
+    transition {
         tag >= |proposition|::EQUAL && tag <= |proposition|::LESS_OR_EQUAL -> tag,
         tag >= |proposition|::MATH_EQUAL && tag <= |proposition|::MATH_LESS_OR_EQUAL -> tag - |proposition|::MATH_EQUAL + |proposition|::EQUAL,
         _ -> 0
@@ -1198,14 +1226,15 @@ machine unsigned_order(
     value: Term,
     width: u16
 ) -> Term {
-    match value {
+    let outcome: Term = match value {
         Term::Value { id } ->
             match width < 64 {
                 true -> Term::Widened { id: id, width: width },
                 false -> value
             },
         _ -> value
-    }
+    };
+    outcome
 }
 
 public machine comparison(
@@ -1230,7 +1259,7 @@ public machine view_length_bound(
     let right: u64 = row.operands.right;
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     mutable stored: |scalar|::ScalarType;
-    transition {
+    let outcome: Term = match {
         locals.result_place == 0 || locals.result_place <= formals || locals.result_place > locals.count -> Term::Invalid,
         row.status != |err|::CODEC_OK || row.rows != 1 || row.tag != |proposition|::EQUAL || row.operands.boolean -> Term::Invalid,
         (row.operands.carrier >> 16) != 2 || (row.operands.carrier & 65535) != 64 || left >= right || right >= row.end || row.end > bytes.length ->
@@ -1238,7 +1267,8 @@ public machine view_length_bound(
         result_length(@bytes[right..row.end], locals) -> term(@bytes[left..right], locals, formals, locals.parameter_fields, ty, @mutable stored),
         result_length(@bytes[left..right], locals) -> term(@bytes[right..row.end], locals, formals, locals.parameter_fields, ty, @mutable stored),
         _ -> Term::Invalid
-    }
+    };
+    outcome
 
     machine result_length(
         bytes: @[u8],
@@ -1273,7 +1303,7 @@ machine scoped_comparison(
 ) -> Comparison {
     let ty: u32 = row.operands.carrier >> 16;
     let width: u16 = (row.operands.carrier & 65535) as u16;
-    transition {
+    let outcome: Comparison = match {
         row.status != |err|::CODEC_OK || row.rows != 1 -> Comparison { .. },
         row.operands.left >= row.operands.right || row.operands.right >= row.end || row.end > bytes.length -> Comparison { .. },
         row.tag >= |proposition|::MATH_EQUAL && row.tag <= |proposition|::MATH_LESS_OR_EQUAL -> {
@@ -1281,7 +1311,7 @@ machine scoped_comparison(
             let right: MathOperand = math_operand(@bytes[row.operands.right..row.end], locals, formals);
             let equality: bool8 = row.tag == |proposition|::MATH_EQUAL;
             let relation: u8 = integer_relation(row.tag);
-            transition {
+            match {
                 left.value in Term::Invalid || right.value in Term::Invalid -> Comparison { .. },
                 equality && !ordered_math(left, right, bytes, row) -> Comparison { .. },
                 left.needs_fit || right.needs_fit ->
@@ -1330,13 +1360,13 @@ machine scoped_comparison(
             mutable second: |scalar|::ScalarType;
             let left: Term = term(@bytes[row.operands.left..row.operands.right], locals, formals, field_end, carrier, @mutable first);
             let right: Term = term(@bytes[row.operands.right..row.end], locals, formals, field_end, carrier, @mutable second);
-            transition {
+            match {
                 left in Term::Invalid || right in Term::Invalid -> Comparison { .. },
                 // A widening and a value already at u64 compare on the
                 // destination carrier. Keep the source width on the
                 // converted operand for formal and operation checks.
                 !|scalar|::same_type(first, second) -> {
-                    transition row.tag == |proposition|::EQUAL && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && !first.signed && !second.signed
+                    match row.tag == |proposition|::EQUAL && |scalar|::same_type(carrier, |scalar|::unsigned_type(64)) && !first.signed && !second.signed
                             && (first.width == 64 || second.width == 64) && left in Term::Value && right in Term::Value && before(
                             bytes,
                             row.operands.left,
@@ -1361,7 +1391,8 @@ machine scoped_comparison(
                 _ -> Comparison { relation: row.tag, ty: first, left: left, right: right }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compare one ordered leaf after substituting an entire immutable
@@ -1381,7 +1412,7 @@ machine rename_element(
     place: u64,
     owner: u64
 ) -> Term {
-    match term {
+    let outcome: Term = match term {
         Term::Constant { .. } -> term,
         Term::ArrayElement { place as other, extent, index } ->
             match place == other && index < extent {
@@ -1389,14 +1420,15 @@ machine rename_element(
                 false -> Term::Invalid
             },
         _ -> Term::Invalid
-    }
+    };
+    outcome
 }
 
 public machine same(
     left_value: Term,
     second: Term
 ) -> bool8 {
-    transition left_value {
+    let outcome: bool8 = match left_value {
         Term::Invalid -> false,
         Term::Formula { .. } -> false,
         Term::Children { .. } -> false,
@@ -1457,7 +1489,8 @@ public machine same(
                 Term::Field { place as position, slot as field_value } -> place == position && slot == field_value,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Both terms have already been checked against the comparison carrier.
@@ -1468,7 +1501,7 @@ public machine closed_comparison(
         true -> 9223372036854775808u64,
         false -> 0
     };
-    transition goal.left {
+    let outcome: bool8 = match goal.left {
         Term::Constant { bits } ->
             match goal.right {
                 Term::Constant { bits as other } ->
@@ -1483,7 +1516,8 @@ public machine closed_comparison(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine entails_comparison(
@@ -1505,31 +1539,34 @@ public machine proved(
     caller: @Conditions,
     goal: Comparison
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         goal.relation == |proposition|::TRUTH -> true,
         goal.left in Term::Invalid || goal.right in Term::Invalid || goal.relation == 0 -> false,
         goal.left in Term::Constant && goal.right in Term::Constant -> closed_comparison(goal),
         !|scalar|::is_float(goal.ty) && same(goal.left, goal.right) -> goal.relation == |proposition|::EQUAL || goal.relation == |proposition|::LESS_OR_EQUAL,
         _ -> implied(caller, caller.count, goal)
-    }
+    };
+    outcome
 
     machine implied(
         caller: @Conditions,
         remaining: u64,
         goal: Comparison
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || remaining > caller.rows.length -> false,
             _ -> {
                 let fact: Comparison = caller.rows[remaining - 1];
-                transition {
+                match {
                     fact.relation == 0 -> false,
                     entails_comparison(fact, goal) -> true,
                     _ -> implied(caller, remaining - 1, goal)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1542,7 +1579,7 @@ public machine ieee_requirement(
     bytes: @[u8],
     row: |proposition|::Statement
 ) -> Comparison {
-    transition {
+    let outcome: Comparison = match {
         row.status != |err|::CODEC_OK || row.rows != 1 || row.end > bytes.length -> Comparison { .. },
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.start +| 1 };
@@ -1556,13 +1593,14 @@ public machine ieee_requirement(
             let ty: |scalar|::ScalarType = |scalar|::float_type(width);
             let left: Term = ieee_operand(bytes, @mutable reader, format, ty);
             let right: Term = ieee_operand(bytes, @mutable reader, format, ty);
-            transition {
+            match {
                 kind < |paths|::IEEE_CMP_EQUAL || kind > |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL || width == 0 -> Comparison { .. },
                 left in Term::Invalid || right in Term::Invalid || reader.offset != row.end -> Comparison { .. },
                 _ -> Comparison { relation: IEEE_BASE + kind, ty: ty, left: left, right: right }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ieee_operand(
@@ -1573,7 +1611,7 @@ public machine ieee_operand(
 ) -> Term {
     let size: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
     let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: Term = match {
         size.value != 1 || tag.status != |err|::CODEC_OK -> Term::Invalid,
         tag.value == 1 -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1598,7 +1636,8 @@ public machine ieee_operand(
                 false -> Term::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compare at the declared precision. Signed zeros are equal and NaN
@@ -1609,7 +1648,7 @@ machine ieee_closed(
     left: u64,
     right: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         width == 32 && left <= 4294967295u64 && right <= 4294967295u64 -> {
             let a: f32 = |float|::from_bits(left as u32);
             let b: f32 = |float|::from_bits(right as u32);
@@ -1621,7 +1660,8 @@ machine ieee_closed(
             holds(relation, a == b, a < b, a <= b)
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine holds(
         relation: u8,
@@ -1629,7 +1669,7 @@ machine ieee_closed(
         less: bool8,
         at_most: bool8
     ) -> bool8 {
-        match relation -| IEEE_BASE {
+        transition relation -| IEEE_BASE {
             |paths|::IEEE_CMP_EQUAL -> equal,
             |paths|::IEEE_CMP_NOT_EQUAL -> !equal,
             |paths|::IEEE_CMP_LESS_THAN -> less,
@@ -1652,7 +1692,7 @@ public machine opposite(
     row: Comparison
 ) -> Comparison {
     mutable result: Comparison = row;
-    transition {
+    let outcome: Comparison = match {
         row.relation == |proposition|::EQUAL -> {
             result.relation = |ranges|::NOT_EQUAL;
             result
@@ -1667,7 +1707,8 @@ public machine opposite(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine combine(
@@ -1675,7 +1716,7 @@ public machine combine(
     children: @[u32]
 ) -> u32 {
     let count: u64 = children.length;
-    transition {
+    let outcome: u32 = match {
         count == 0 && relation == |proposition|::TRUTH -> PROVED,
         count == 0 && relation == |proposition|::FALSEHOOD -> DISPROVED,
         count < 2 -> INVALID_PROOF,
@@ -1689,7 +1730,8 @@ public machine combine(
         relation == |proposition|::CONJUNCTION -> fold(children, DISPROVED, PROVED, count),
         relation == |proposition|::DISJUNCTION -> fold(children, PROVED, DISPROVED, count),
         _ -> INVALID_PROOF
-    }
+    };
+    outcome
 }
 
 machine fold(
@@ -1699,7 +1741,8 @@ machine fold(
     remaining: u64
 ) -> u32
     requires remaining <= children.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> fallback,
         children[remaining - 1] > DISPROVED -> INVALID_PROOF,

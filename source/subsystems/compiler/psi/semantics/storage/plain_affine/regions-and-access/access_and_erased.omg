@@ -7,16 +7,16 @@ public machine classify_unavailable_at(
     initializing: bool8,
     available: bool8
 ) -> u64 {
-    transition (tracked) {
+    let outcome: u64 = match (tracked) {
         false -> 0u64,
         true -> {
-            transition (has_region) {
+            match (has_region) {
                 false -> 2u64,
                 true -> {
-                    transition (initializing) {
+                    match (initializing) {
                         true -> 1u64,
                         false -> {
-                            transition (available) {
+                            match (available) {
                                 true -> 0u64,
                                 false -> 2u64
                             }
@@ -25,7 +25,8 @@ public machine classify_unavailable_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Argument transfer check mirroring `Analysis::argument`:
@@ -50,16 +51,16 @@ public machine check_argument_transfer(
     region_contains_partition: bool8,
     nominal_ancestors_partitioned: bool8
 ) -> TransferCheckOutcome {
-    transition (consume && affine && access_owned) {
+    let outcome: TransferCheckOutcome = match (consume && affine && access_owned) {
         false -> TransferCheckOutcome { ok: true, code: 0u64, vacates_whole_home: false },
         true -> {
-            transition (region_contains_partition) {
+            match (region_contains_partition) {
                 true -> TransferCheckOutcome { ok: false, code: 1u64, vacates_whole_home: false },
                 false -> {
-                    transition (nominal_ancestors_partitioned) {
+                    match (nominal_ancestors_partitioned) {
                         false -> TransferCheckOutcome { ok: false, code: 2u64, vacates_whole_home: false },
                         true -> {
-                            transition ((!root_owned) && ((!lends_window) || path_empty)) {
+                            match ((!root_owned) && ((!lends_window) || path_empty)) {
                                 true -> TransferCheckOutcome { ok: false, code: 3u64, vacates_whole_home: false },
                                 false -> TransferCheckOutcome {
                                         ok: true,
@@ -72,7 +73,8 @@ public machine check_argument_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `erased::retire`: silent runtime last-use retirement keeps proof availability
@@ -120,13 +122,13 @@ machine check_placed_store_target(
     value_linear: bool8,
     value_discardable: bool8
 ) -> PlacedCheckResult {
-    transition (store_target) {
+    let outcome: PlacedCheckResult = match (store_target) {
         1u64 -> PlacedCheckResult { ok: true, code: 0u64 },
         0u64 -> {
-            transition (settled && value_linear) {
+            match (settled && value_linear) {
                 true -> PlacedCheckResult { ok: false, code: 6u64 },
                 false -> {
-                    transition (settled && (!value_discardable)) {
+                    match (settled && (!value_discardable)) {
                         true -> PlacedCheckResult { ok: false, code: 7u64 },
                         false -> PlacedCheckResult { ok: true, code: 0u64 }
                     }
@@ -134,19 +136,20 @@ machine check_placed_store_target(
             }
         },
         2u64 -> {
-            transition (settled) {
+            match (settled) {
                 true -> PlacedCheckResult { ok: false, code: 8u64 },
                 false -> PlacedCheckResult { ok: true, code: 0u64 }
             }
         },
         3u64 -> {
-            transition (settled) {
+            match (settled) {
                 true -> PlacedCheckResult { ok: false, code: 9u64 },
                 false -> PlacedCheckResult { ok: true, code: 0u64 }
             }
         },
         _ -> PlacedCheckResult { ok: true, code: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine check_placed_accessor(
@@ -163,28 +166,28 @@ public machine check_placed_accessor(
     settled: bool8
 ) -> PlacedCheckResult {
     let mutates: bool8 = accessor_kind != 0u64;
-    transition (mutates && (!receiver_exclusive)) {
+    let outcome: PlacedCheckResult = match (mutates && (!receiver_exclusive)) {
         true -> PlacedCheckResult { ok: false, code: 1u64 },
         false -> {
-            transition (mutates && (!lender_owned_or_exclusive)) {
+            match (mutates && (!lender_owned_or_exclusive)) {
                 true -> PlacedCheckResult { ok: false, code: 2u64 },
                 false -> {
-                    transition (accessor_kind) {
+                    match (accessor_kind) {
                         0u64 -> {
-                            transition (value_copyable) {
+                            match (value_copyable) {
                                 true -> PlacedCheckResult { ok: true, code: 0u64 },
                                 false -> PlacedCheckResult { ok: false, code: 3u64 }
                             }
                         },
                         2u64 -> {
-                            transition (nominal_ancestors_partitioned) {
+                            match (nominal_ancestors_partitioned) {
                                 true -> PlacedCheckResult { ok: true, code: 0u64 },
                                 false -> PlacedCheckResult { ok: false, code: 4u64 }
                             }
                         },
                         3u64 -> PlacedCheckResult { ok: true, code: 0u64 },
                         1u64 -> {
-                            transition ((!region_base) || region_contains_partition) {
+                            match ((!region_base) || region_contains_partition) {
                                 true -> PlacedCheckResult { ok: false, code: 5u64 },
                                 false -> check_placed_store_target(store_target, settled, value_linear, value_discardable)
                             }
@@ -194,7 +197,8 @@ public machine check_placed_accessor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `storage/plain_affine/walk/operations.rs` erased component field check:
@@ -212,8 +216,9 @@ public machine classify_erased_component_disposition(
     is_erased_relevance: bool8,
     field_type_kind: u8
 ) -> u8
-    reaches none {
-    match field_type_kind {
+    reaches none
+{
+    let outcome: u8 = match field_type_kind {
         0u8 ->
             match is_erased_relevance {
                 true -> ERASED_DISP_UNSUPPORTED,
@@ -230,13 +235,15 @@ public machine classify_erased_component_disposition(
                 false -> ERASED_DISP_UNSUPPORTED
             },
         _ -> ERASED_DISP_UNSUPPORTED
-    }
+    };
+    outcome
 }
 
 public machine erased_component_field_is_skipped(
     is_erased_relevance: bool8,
     field_type_kind: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     classify_erased_component_disposition(is_erased_relevance, field_type_kind) == ERASED_DISP_SKIP
 }

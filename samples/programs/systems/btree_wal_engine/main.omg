@@ -82,7 +82,8 @@ machine verify(
         terminates?
         requires key <= 25 && digest < 1000003 {
         let value: u64 = |tree|::get(tree, key);
-        transition value == expected(count, key) && value <= 65535 {
+        let selected_branch: bool8 = value == expected(count, key) && value <= 65535;
+        transition selected_branch {
             true -> advance(tree, count, key, (digest * 131 + value + key) % 1000003),
             _ -> 1000003
         }
@@ -121,7 +122,8 @@ machine workload(
         terminates?
         requires sequence < 63 {
         let record: |wal|::Record = operation(sequence);
-        transition |wal|::append(log, record) {
+        let selected_branch: bool8 = |wal|::append(log, record);
+        transition selected_branch {
             true -> mutate(log, live, record, sequence + 1),
             _ -> false
         }
@@ -198,9 +200,14 @@ machine recover(
         terminates?
         requires sequence < 64 {
         let record: |wal|::Record = |wal|::decode(@frames[sequence], sequence);
-        transition {
-            record.kind == 0 -> finish(tree, committed, sequence),
-            apply(tree, record) -> replay(frames, tree, bytes, committed, sequence + 1),
+        let chosen_arm: u32 = match {
+            record.kind == 0 -> 0u32,
+            apply(tree, record) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> finish(tree, committed, sequence),
+            1u32 -> replay(frames, tree, bytes, committed, sequence + 1),
             _ -> 1000003
         }
     }

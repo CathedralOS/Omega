@@ -77,7 +77,7 @@ data PushNeighborsResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -94,7 +94,7 @@ public machine classify_equality_fact(
     let absent: u32 = |tsm|::TE_ABSENT;
     let is_eq: bool8 = operation == FACT_OP_EQUAL || operation == FACT_OP_NOT_EQUAL;
     let negated: bool8 = operation == FACT_OP_NOT_EQUAL;
-    match is_eq {
+    let outcome: ClassifiedFact = match is_eq {
         false -> ClassifiedFact {
                 kind: EQ_KIND_NON_TYPE,
                 binder_index: absent,
@@ -124,7 +124,8 @@ public machine classify_equality_fact(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine classify_binder_vs_other(
         binder_idx: u32,
@@ -132,7 +133,7 @@ public machine classify_equality_fact(
         other_handle: u32,
         negated: bool8
     ) -> ClassifiedFact {
-        match other_side {
+        transition other_side {
             0u32 -> ClassifiedFact {
                     kind: EQ_KIND_STRUCTURAL,
                     binder_index: binder_idx,
@@ -173,27 +174,30 @@ public machine defined_through_cycle(
 ) -> bool8 {
     let cleared: u64 = clear_visited(visited, 0u64);
     let _unused: u64 = cleared;
-    match stack.length == 0u64 {
+    let outcome: bool8 = match stack.length == 0u64 {
         true -> true,
         false -> {
             stack[0u64] = start;
             dfs(start, edges, visited, stack, 1u64, step_budget)
         }
-    }
+    };
+    outcome
 
     machine clear_visited(
         visited: @mutable [bool8],
         index: u64
     ) -> u64
         requires index <= visited.length
-        terminates by visited.length - index {
-        match index == visited.length {
+        terminates by visited.length - index
+    {
+        let outcome: u64 = match index == visited.length {
             true -> index,
             false -> {
                 visited[index] = false;
                 clear_visited(visited, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine push_neighbors(
@@ -207,8 +211,9 @@ public machine defined_through_cycle(
     ) -> PushNeighborsResult
         requires edge_idx <= edges.length && stack_len <= stack.length
         ensures result.next_len <= stack.length
-        terminates by edges.length - edge_idx {
-        match edge_idx == edges.length {
+        terminates by edges.length - edge_idx
+    {
+        let outcome: PushNeighborsResult = match edge_idx == edges.length {
             true -> PushNeighborsResult { hit_cycle: false, next_len: stack_len },
             false -> {
                 let edge: DepEdge = edges[edge_idx];
@@ -239,7 +244,8 @@ public machine defined_through_cycle(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dfs(
@@ -251,8 +257,9 @@ public machine defined_through_cycle(
         budget: u64
     ) -> bool8
         requires stack_len <= stack.length
-        terminates by budget {
-        match stack_len == 0u64 {
+        terminates by budget
+    {
+        let selected_outcome: bool8 = match stack_len == 0u64 {
             true -> false,
             false ->
                 match budget == 0u64 {
@@ -267,7 +274,8 @@ public machine defined_through_cycle(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -278,7 +286,7 @@ machine branch_refuted_by_constructor(
     bindings: @[|tsm|::BindingSlot]
 ) -> bool8 {
     let index: u64 = eq_idx as u64;
-    match index >= equations.length {
+    let outcome: bool8 = match index >= equations.length {
         true -> false,
         false -> {
             let eq: TypeEquationRow = equations[index];
@@ -299,7 +307,8 @@ machine branch_refuted_by_constructor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_structural_equation(
@@ -318,9 +327,10 @@ machine apply_structural_equation(
     step_budget: u64
 ) -> |tsm|::ConstructResult
     requires params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length {
+    ensures result.next_arena_len <= out_types.length
+{
     let b_idx: u64 = eq.binder_index as u64;
-    match b_idx >= params.length {
+    let outcome: |tsm|::ConstructResult = match b_idx >= params.length {
         true -> |tsm|::ConstructResult {
                 status: APPLY_MISMATCH,
                 handle: 0u32,
@@ -411,7 +421,8 @@ machine apply_structural_equation(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_top_equation(
@@ -431,9 +442,10 @@ machine apply_top_equation(
     step_budget: u64
 ) -> |tsm|::ConstructResult
     requires eq_idx < equations.length && params.length <= bindings.length && out_len <= out_types.length
-    ensures result.next_arena_len <= out_types.length {
+    ensures result.next_arena_len <= out_types.length
+{
     let eq: TypeEquationRow = equations[eq_idx];
-    match eq.kind {
+    let outcome: |tsm|::ConstructResult = match eq.kind {
         1u32 ->
             apply_structural_equation(
                 eq,
@@ -544,7 +556,8 @@ machine apply_top_equation(
                 next_arena_len: out_len
             },
         _ -> |tsm|::ConstructResult { status: APPLY_SETTLED, handle: 0u32, next_arena_len: out_len }
-    }
+    };
+    outcome
 }
 
 // Fixed-point equation solver over `top_count` top-level equations (indices 0..top_count).
@@ -569,7 +582,8 @@ public machine solve_type_equations(
     max_rounds: u64,
     step_budget: u64
 ) -> SolveReport
-    requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length {
+    requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length
+{
     let _c: u64 = init_settled(settled, top_count, 0u64);
     run_rounds(
         top_count,
@@ -600,14 +614,16 @@ public machine solve_type_equations(
         index: u64
     ) -> u64
         requires index <= top_count && top_count <= settled.length
-        terminates by top_count - index {
-        match index == top_count {
+        terminates by top_count - index
+    {
+        let outcome: u64 = match index == top_count {
             true -> index,
             false -> {
                 settled[index] = false;
                 init_settled(settled, top_count, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine find_unbound_binder(
@@ -616,15 +632,17 @@ public machine solve_type_equations(
         index: u64
     ) -> u64
         requires index <= param_count && param_count <= bindings.length
-        terminates by param_count - index {
-        match index == param_count {
+        terminates by param_count - index
+    {
+        let outcome: u64 = match index == param_count {
             true -> param_count,
             false ->
                 match bindings[index].tag == |tsm|::BINDING_UNBOUND {
                     true -> index,
                     false -> find_unbound_binder(bindings, param_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_unsettled_eq(
@@ -633,15 +651,17 @@ public machine solve_type_equations(
         index: u64
     ) -> u64
         requires index <= top_count && top_count <= settled.length
-        terminates by top_count - index {
-        match index == top_count {
+        terminates by top_count - index
+    {
+        let outcome: u64 = match index == top_count {
             true -> top_count,
             false ->
                 match !settled[index] {
                     true -> index,
                     false -> find_unsettled_eq(settled, top_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine run_one_round(
@@ -669,8 +689,9 @@ public machine solve_type_equations(
             && params.length <= bindings.length
             && out_len <= out_types.length
         ensures result.next_out_len <= out_types.length
-        terminates by top_count - index {
-        match index == top_count {
+        terminates by top_count - index
+    {
+        let selected_outcome: RoundResult = match index == top_count {
             true -> RoundResult {
                     status: SOLVE_OK,
                     progressed: progressed,
@@ -776,7 +797,8 @@ public machine solve_type_equations(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine run_rounds(
@@ -802,8 +824,9 @@ public machine solve_type_equations(
         step_budget: u64
     ) -> SolveReport
         requires top_count <= equations.length && top_count <= settled.length && params.length <= bindings.length && out_len <= out_types.length
-        terminates by rounds_left {
-        match rounds_left == 0u64 {
+        terminates by rounds_left
+    {
+        let outcome: SolveReport = match rounds_left == 0u64 {
             true -> finish_solve(top_count, dep_edges, params, bindings, settled, cycle_visited, cycle_stack, rounds_done, step_budget),
             false -> {
                 let rr: RoundResult = run_one_round(
@@ -864,7 +887,8 @@ public machine solve_type_equations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_solve(
@@ -878,9 +902,10 @@ public machine solve_type_equations(
         rounds_done: u64,
         step_budget: u64
     ) -> SolveReport
-        requires top_count <= settled.length && params.length <= bindings.length {
+        requires top_count <= settled.length && params.length <= bindings.length
+    {
         let unbound: u64 = find_unbound_binder(bindings, params.length, 0u64);
-        match unbound < params.length {
+        let outcome: SolveReport = match unbound < params.length {
             true -> {
                 let binder_u32: u32 = clamp_u64_to_u32(unbound);
                 let is_cycle: bool8 = defined_through_cycle(binder_u32, dep_edges, cycle_visited, cycle_stack, step_budget);
@@ -912,6 +937,7 @@ public machine solve_type_equations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

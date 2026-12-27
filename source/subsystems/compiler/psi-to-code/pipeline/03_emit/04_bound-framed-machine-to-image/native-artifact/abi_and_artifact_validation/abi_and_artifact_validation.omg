@@ -35,8 +35,9 @@ machine scalar_params_match_loop(
     index: u64
 ) -> bool8
     requires declared.length == retained.length && index <= declared.length
-    terminates by declared.length - index {
-    match index >= declared.length {
+    terminates by declared.length - index
+{
+    let outcome: bool8 = match index >= declared.length {
         true -> true,
         false -> {
             let depth: ScalarParamRow = declared[index];
@@ -46,7 +47,8 @@ machine scalar_params_match_loop(
                 true -> scalar_params_match_loop(declared, retained, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine structural_params_match_loop(
@@ -55,8 +57,9 @@ machine structural_params_match_loop(
     index: u64
 ) -> bool8
     requires declared.length == retained.length && index <= declared.length
-    terminates by declared.length - index {
-    match index >= declared.length {
+    terminates by declared.length - index
+{
+    let outcome: bool8 = match index >= declared.length {
         true -> true,
         false -> {
             let depth: StructuralParamRow = declared[index];
@@ -68,7 +71,8 @@ machine structural_params_match_loop(
                 true -> structural_params_match_loop(declared, retained, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine matches_terminal_machine_abi(
@@ -82,12 +86,13 @@ public machine matches_terminal_machine_abi(
     declared_structurals: @[StructuralParamRow],
     retained_structurals: @[StructuralParamRow]
 ) -> bool8 {
-    match declared_attachment == retained_attachment && has_scalar_result && declared_result.value_id == retained_result.value_id && declared_result.scalar_type_tag == retained_result.scalar_type_tag
-            && declared_scalars.length == retained_scalars.length && declared_structurals.length == retained_structurals.length {
+    let outcome: bool8 = match declared_attachment == retained_attachment && has_scalar_result && declared_result.value_id == retained_result.value_id
+            && declared_result.scalar_type_tag == retained_result.scalar_type_tag && declared_scalars.length == retained_scalars.length && declared_structurals.length == retained_structurals.length {
         false -> false,
         true ->
             scalar_params_match_loop(declared_scalars, retained_scalars, 0u64) && structural_params_match_loop(declared_structurals, retained_structurals, 0u64)
-    }
+    };
+    outcome
 }
 
 public machine validate_wasm_header_and_name(
@@ -95,7 +100,7 @@ public machine validate_wasm_header_and_name(
     wasm_bytes: @[u8],
     file_name_len: u64
 ) -> bool8 {
-    match file_name_len > 0u64 && wasm_bytes.length >= 8u64 {
+    let outcome: bool8 = match file_name_len > 0u64 && wasm_bytes.length >= 8u64 {
         false -> false,
         true -> {
             let magic_ok: bool8 = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
@@ -112,7 +117,8 @@ public machine validate_wasm_header_and_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine signed_immediate_fits_declared(
@@ -121,7 +127,7 @@ public machine signed_immediate_fits_declared(
     has_known_width: bool8,
     width_bits: u64
 ) -> bool8 {
-    match is_signed_integer && has_known_width {
+    let outcome: bool8 = match is_signed_integer && has_known_width {
         false -> false,
         true ->
             match width_bits == 8u64 {
@@ -136,5 +142,6 @@ public machine signed_immediate_fits_declared(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

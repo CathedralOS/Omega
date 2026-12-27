@@ -14,8 +14,9 @@ public machine check(
     options: |compile|::PsiInput,
     workspace: @mutable |executable|::Workspace
 ) -> bool8
-    reaches |process|::StandardError + |vm|::OsPageMemory {
-    match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
+    reaches |process|::StandardError + |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |executable|::inspect_saved_with_slots(bytes, options.identity, ids, workspace) {
         |executable|::SavedInspection::Malformed { reason } -> {
             |err|::ErrorConsole::write("error: ");
             |diagnostics|::report(reason);
@@ -26,5 +27,6 @@ public machine check(
             false
         },
         |executable|::SavedInspection::Matched -> true
-    }
+    };
+    outcome
 }

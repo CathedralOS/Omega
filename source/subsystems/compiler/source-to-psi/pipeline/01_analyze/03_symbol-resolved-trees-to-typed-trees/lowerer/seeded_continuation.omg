@@ -41,16 +41,18 @@ machine find_selected_ordinal(
 ) -> u64
     requires cursor <= selected.length
     ensures result <= selected.length
-    terminates by selected.length - cursor {
-    transition cursor == selected.length {
+    terminates by selected.length - cursor
+{
+    let outcome: u64 = match cursor == selected.length {
         true -> selected.length,
         false -> {
-            transition symbol_key_eq(selected[cursor], target) {
+            match symbol_key_eq(selected[cursor], target) {
                 true -> cursor,
                 false -> find_selected_ordinal(selected, target, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_selected_duplicates(
@@ -58,17 +60,19 @@ machine scan_selected_duplicates(
     outer: u64
 ) -> bool8
     requires outer <= selected.length
-    terminates by selected.length - outer {
-    transition outer == selected.length {
+    terminates by selected.length - outer
+{
+    let outcome: bool8 = match outer == selected.length {
         true -> true,
         false -> {
             let dup_idx: u64 = find_selected_ordinal(selected, selected[outer], outer + 1u64);
-            transition dup_idx < selected.length {
+            match dup_idx < selected.length {
                 true -> false,
                 false -> scan_selected_duplicates(selected, outer + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedMachineSet::from_unique`: rejects duplicate handles while
@@ -91,8 +95,9 @@ machine scan_retained_machines(
     requires base.length <= candidate.length
     requires cursor <= base.length
     requires unique_matched <= cursor
-    terminates by base.length - cursor {
-    transition cursor == base.length {
+    terminates by base.length - cursor
+{
+    let outcome: bool8 = match cursor == base.length {
         true -> {
             unique_matched == selected.length
         },
@@ -100,12 +105,12 @@ machine scan_retained_machines(
             let old_row: MachineCompletionRow = base[cursor];
             let new_row: MachineCompletionRow = candidate[cursor];
             let sel_ord: u64 = find_selected_ordinal(selected, old_row.symbol, 0u64);
-            transition sel_ord == selected.length {
+            match sel_ord == selected.length {
                 true -> {
                     let unchanged: bool8 = symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == new_row.body_status) && (old_row.header_hash == new_row.header_hash)
                         && (old_row.full_body_hash == new_row.full_body_hash) && (old_row.state_count == new_row.state_count) && (old_row.owned_data_count == new_row.owned_data_count)
                         && (old_row.satisfies_count == new_row.satisfies_count);
-                    transition unchanged {
+                    match unchanged {
                         false -> false,
                         true -> scan_retained_machines(base, candidate, selected, matched_words, cursor + 1u64, unique_matched)
                     }
@@ -119,14 +124,15 @@ machine scan_retained_machines(
                     let transition_ok: bool8 = inserted.ok && symbol_key_eq(old_row.symbol, new_row.symbol) && (old_row.body_status == BODY_STATUS_DEFERRED)
                         && (new_row.body_status == BODY_STATUS_COMPLETE) && (old_row.header_hash == new_row.header_hash) && (new_row.state_count >= old_row.state_count)
                         && (old_row.owned_data_count == new_row.owned_data_count) && (old_row.satisfies_count == new_row.satisfies_count);
-                    transition transition_ok {
+                    match transition_ok {
                         false -> false,
                         true -> scan_retained_machines(base, candidate, selected, matched_words, cursor + 1u64, next_matched)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resolved_completion_retains_declarations`: verifies every unselected
@@ -141,22 +147,24 @@ public machine check_completion_retains_declarations(
     selected: @[SymbolHandleKey],
     matched_words: @mutable [u64]
 ) -> bool8
-    requires base.length <= 1048576u64 {
+    requires base.length <= 1048576u64
+{
     let lengths_ok: bool8 = (candidate.length >= base.length) && (selected.length <= base.length);
-    transition lengths_ok {
+    let outcome: bool8 = match lengths_ok {
         false -> false,
         true -> {
-            transition validate_unique_selected_machines(selected) {
+            match validate_unique_selected_machines(selected) {
                 false -> false,
                 true -> {
-                    transition |bitset|::bitset_word_count(selected.length) <= matched_words.length && |bitset|::bitset_assign_prefix(matched_words, 0u64) {
+                    match |bitset|::bitset_word_count(selected.length) <= matched_words.length && |bitset|::bitset_assign_prefix(matched_words, 0u64) {
                         false -> false,
                         true -> scan_retained_machines(base, candidate, selected, matched_words, 0u64, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prefix_u64_equal(
@@ -166,16 +174,18 @@ machine prefix_u64_equal(
 ) -> bool8
     requires base.length <= candidate.length
     requires cursor <= base.length
-    terminates by base.length - cursor {
-    transition cursor == base.length {
+    terminates by base.length - cursor
+{
+    let outcome: bool8 = match cursor == base.length {
         true -> true,
         false -> {
-            transition base[cursor] == candidate[cursor] {
+            match base[cursor] == candidate[cursor] {
                 false -> false,
                 true -> prefix_u64_equal(base, candidate, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resolved_normalized_prefix_is_retained`: ensures statement, transition
@@ -189,7 +199,7 @@ public machine check_normalized_prefix_retained(
     candidate_types: @[u64]
 ) -> bool8 {
     let counts_ok: bool8 = (candidate_statements.length >= base_statements.length) && (candidate_targets.length >= base_targets.length) && (candidate_types.length >= base_types.length);
-    transition counts_ok {
+    let outcome: bool8 = match counts_ok {
         false -> false,
         true -> {
             prefix_u64_equal(base_statements, candidate_statements, 0u64) && prefix_u64_equal(base_targets, candidate_targets, 0u64) && prefix_u64_equal(
@@ -198,7 +208,8 @@ public machine check_normalized_prefix_retained(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `join_resolved_semantics`: verifies prefix retention against both
@@ -211,13 +222,14 @@ public machine classify_semantic_join_plan(
     source_starts_with_candidate: bool8
 ) -> u32 {
     let prefixes_ok: bool8 = source_starts_with_base && source_starts_with_candidate && (source_len >= base_len) && (source_len >= candidate_len);
-    transition prefixes_ok {
+    let outcome: u32 = match prefixes_ok {
         false -> JOIN_PLAN_ERR_PREFIX_CHANGED,
         true -> {
-            transition source_len == candidate_len {
+            match source_len == candidate_len {
                 true -> JOIN_PLAN_SKIP_EQUAL,
                 false -> JOIN_PLAN_COPY_EXTENDED
             }
         }
-    }
+    };
+    outcome
 }

@@ -2,7 +2,7 @@ machine scan_count(entries: @mutable [u64], count: @mutable u64, pos: u64) -> u6
     requires $count <= entries.length
     requires pos <= $count
     terminates by $count - pos {
-    match pos < $count {
+    transition pos < $count {
         false -> pos,
         true -> scan_count(entries, count, pos)
     }

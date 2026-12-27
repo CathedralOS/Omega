@@ -60,14 +60,15 @@ public machine path_strip_prefix(
     full: |sp|::PathSpan,
     prefix: |sp|::PathSpan
 ) -> PathStripResult {
-    transition {
+    let outcome: PathStripResult = match {
         prefix.len > full.len || full.start > 18446744073709551615 - prefix.len -> PathStripResult { matched: false, suffix: empty_path() },
         !|sp|::structural_path_starts_with(path_steps, full, prefix) -> PathStripResult { matched: false, suffix: empty_path() },
         _ -> PathStripResult {
                 matched: true,
                 suffix: |sp|::PathSpan { start: full.start + prefix.len, len: full.len - prefix.len }
             }
-    }
+    };
+    outcome
 }
 
 public machine path_eq(
@@ -86,8 +87,9 @@ public machine copy_steps(
     dest: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         source >= steps.length || dest >= steps.length -> false,
         _ -> {
@@ -95,7 +97,8 @@ public machine copy_steps(
             steps[dest] = item;
             copy_steps(steps, source + 1, dest + 1, count - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine search_place(
@@ -105,19 +108,21 @@ machine search_place(
     place: u64
 ) -> u64
     requires start <= end && end <= entries.length
-    terminates by end - start {
-    match start == end {
+    terminates by end - start
+{
+    let outcome: u64 = match start == end {
         true -> start,
         false -> {
             let middle: u64 = start + (end - start) / 2u64;
-            transition {
+            match {
                 middle < start || middle >= end -> start,
                 end - (middle + 1u64) >= end - start || middle - start >= end - start -> start,
                 entries[middle].place < place -> search_place(entries, middle + 1u64, end, place),
                 _ -> search_place(entries, start, middle, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lower_bound_place(
@@ -271,8 +276,9 @@ public machine compare_paths(
         index: u64
     ) -> i8
         requires index <= left.length && index <= right.length
-        terminates by left.length - index {
-        transition {
+        terminates by left.length - index
+    {
+        let outcome: i8 = match {
             index == left.length && index == right.length -> CMP_EQ,
             index == left.length -> CMP_LT,
             index == right.length -> CMP_GT,
@@ -289,7 +295,8 @@ public machine compare_paths(
                     _ -> compare(left, right, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,8 +305,9 @@ public machine compare_frontier_entries(
     left: FrontierEntry,
     right: FrontierEntry
 ) -> i8
-    reaches none {
-    match left.place < right.place {
+    reaches none
+{
+    let outcome: i8 = match left.place < right.place {
         true -> CMP_LT,
         false ->
             match left.place > right.place {
@@ -320,7 +328,8 @@ public machine compare_frontier_entries(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine frontier_lower_bound_entry_loop(
@@ -333,8 +342,9 @@ machine frontier_lower_bound_entry_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none {
-    match span == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -350,7 +360,8 @@ machine frontier_lower_bound_entry_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_frontier_right_loop(
@@ -360,14 +371,15 @@ machine shift_frontier_right_loop(
 )
     requires cursor < entries.length
     terminates by cursor
-    reaches none {
-    transition cursor > from_pos {
+    reaches none
+{
+    match cursor > from_pos {
         false -> {},
         true -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_frontier_right_loop(entries, from_pos, cursor - 1u64)
         }
-    }
+    };
 }
 
 machine upper_bound_place_loop(
@@ -379,8 +391,9 @@ machine upper_bound_place_loop(
     requires low <= entries.length
     requires span <= entries.length - low
     terminates by span
-    reaches none {
-    match span == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -396,7 +409,8 @@ machine upper_bound_place_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_place_loop(
@@ -408,8 +422,9 @@ machine bsearch_sorted_place_loop(
     requires low <= roots.length
     requires span <= roots.length - low
     terminates by span
-    reaches none {
-    match span == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -430,7 +445,8 @@ machine bsearch_sorted_place_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::contains_sorted_place` (O(1) endpoint/direct-offset + binary search).
@@ -440,8 +456,9 @@ public machine contains_sorted_place(
     target: u64
 ) -> bool8
     requires count <= roots.length
-    reaches none {
-    match count == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false -> {
             let first: u64 = roots[0u64];
@@ -480,13 +497,15 @@ public machine contains_sorted_place(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binds_root(
     param: AffineParamSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     param.multiplicity == MULT_AFFINE && (param.access == ACCESS_OWNED || param.is_view_descriptor)
 }
 
@@ -497,12 +516,14 @@ machine earlier_root(
 ) -> bool8
     requires index <= params.length
     terminates by params.length - index
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         index >= params.length -> false,
         params[index].place == place && binds_root(params[index]) -> true,
         _ -> earlier_root(params, place, index + 1)
-    }
+    };
+    outcome
 }
 
 machine check_roots(
@@ -512,8 +533,9 @@ machine check_roots(
 ) -> u8
     requires index <= params.length
     terminates by params.length - index
-    reaches none {
-    transition index < params.length {
+    reaches none
+{
+    let outcome: u8 = match index < params.length {
         false -> FRONTIER_OK,
         true -> {
             let parameter: AffineParamSpec = params[index];
@@ -525,7 +547,8 @@ machine check_roots(
                 _ -> check_roots(params, index + 1, available - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_roots(
@@ -538,8 +561,9 @@ machine bind_roots(
     requires index <= params.length && count <= entries.length
     ensures result.count <= entries.length
     terminates by params.length - index
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match {
         index >= params.length -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: count },
         !binds_root(params[index]) -> bind_roots(path_steps, params, entries, index + 1, count),
         _ -> {
@@ -554,7 +578,8 @@ machine bind_roots(
                 false -> FrontierOpOutcome { status: FRONTIER_ERR_MALFORMED, consumed: false, count: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bind_affine_frontier_types(
@@ -563,7 +588,8 @@ public machine bind_affine_frontier_types(
     entries: @mutable [FrontierEntry]
 ) -> FrontierOpOutcome
     ensures result.count <= entries.length
-    reaches none {
+    reaches none
+{
     let status: u8 = check_roots(params, 0, entries.length);
     transition status == FRONTIER_OK {
         true -> bind_roots(path_steps, params, entries, 0, 0),
@@ -574,8 +600,9 @@ public machine bind_affine_frontier_types(
 public machine cleanup_field_type(
     field: FrontierFieldDecl
 ) -> CleanupFieldTypeResult
-    reaches none {
-    match field.field_kind == FIELD_KIND_STRUCTURAL {
+    reaches none
+{
+    let outcome: CleanupFieldTypeResult = match field.field_kind == FIELD_KIND_STRUCTURAL {
         true -> CleanupFieldTypeResult {
                 status: FRONTIER_OK,
                 has_type: true,
@@ -606,7 +633,8 @@ public machine cleanup_field_type(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data TypeDeclLookup [copy] {
@@ -623,15 +651,17 @@ machine find_type_decl_loop(
     requires type_count <= type_decls.length
     requires index <= type_count
     terminates by type_count - index
-    reaches none {
-    match index < type_count {
+    reaches none
+{
+    let outcome: TypeDeclLookup = match index < type_count {
         false -> TypeDeclLookup { found: false, index: 0u64 },
         true ->
             match type_decls[index].type_id == type_id {
                 true -> TypeDeclLookup { found: true, index: index },
                 false -> find_type_decl_loop(type_decls, type_count, type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data ActiveCaseLookup [copy] {
@@ -664,10 +694,11 @@ machine active_case(
     root: ProjectionRoot
 ) -> ActiveCaseLookup {
     let below: PathStripResult = path_strip_prefix(steps, parent.path, root.replacement_path);
-    transition {
+    let outcome: ActiveCaseLookup = match {
         root.replaced && parent.place == root.place && below.matched -> find_binding(steps, cases, root.value, below.suffix, 0),
         _ -> find_binding(steps, cases, ClaimPathEntry { place: parent.place, path: empty_path() }, parent.path, 0)
-    }
+    };
+    outcome
 
     machine find_binding(
         steps: @[|sp|::PathSegment],
@@ -677,8 +708,9 @@ machine active_case(
         index: u64
     ) -> ActiveCaseLookup
         requires index <= cases.length
-        terminates by cases.length - index {
-        transition {
+        terminates by cases.length - index
+    {
+        let outcome: ActiveCaseLookup = match {
             index == cases.length -> ActiveCaseLookup { found: false, case_id: 0 },
             _ -> {
                 let row: ActiveCaseBinding = cases[index];
@@ -689,7 +721,8 @@ machine active_case(
                     _ -> find_binding(steps, cases, base, suffix, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -709,8 +742,9 @@ machine any_claim_overlaps_path_loop(
     requires claim_count <= claims.length
     requires index <= claim_count
     terminates by claim_count - index
-    reaches none {
-    match index < claim_count {
+    reaches none
+{
+    let outcome: bool8 = match index < claim_count {
         false -> false,
         true -> {
             let count: ClaimPathEntry = claims[index];
@@ -719,7 +753,8 @@ machine any_claim_overlaps_path_loop(
                 false -> any_claim_overlaps_path_loop(path_steps, claims, claim_count, place, target_path, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::consume_affine_discard`.
@@ -731,15 +766,16 @@ machine shift_frontier_left_loop(
     requires entry_count <= entries.length
     requires slot_index < entry_count
     terminates by entry_count - slot_index
-    reaches none {
+    reaches none
+{
     let next_index: u64 = slot_index + 1u64;
-    transition (next_index >= entry_count) {
+    match (next_index >= entry_count) {
         true -> {},
         false -> {
             entries[slot_index] = entries[next_index];
             shift_frontier_left_loop(entries, entry_count, next_index)
         }
-    }
+    };
 }
 
 // Mirrors `remove_affine_root` over an arbitrary-length sorted frontier slice.
@@ -750,24 +786,25 @@ public machine remove_affine_root(
 ) -> FrontierRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none {
-    transition (entry_count == 0u64) {
+    reaches none
+{
+    let outcome: FrontierRemoveResult = match (entry_count == 0u64) {
         true -> FrontierRemoveResult { removed: false, count: entry_count },
         false -> {
             let first_place: u64 = entries[0u64].place;
             let last_place: u64 = entries[entry_count - 1u64].place;
-            transition (place < first_place || place > last_place) {
+            match (place < first_place || place > last_place) {
                 true -> FrontierRemoveResult { removed: false, count: entry_count },
                 false -> {
                     let position: u64 = match place == first_place {
                         true -> 0u64,
                         false -> lower_bound_place(@entries[..entry_count], place)
                     };
-                    transition (position >= entry_count) {
+                    match (position >= entry_count) {
                         true -> FrontierRemoveResult { removed: false, count: entry_count },
                         false -> {
                             let candidate: FrontierEntry = entries[position];
-                            transition (candidate.place != place || candidate.path.len != 0u64) {
+                            match (candidate.place != place || candidate.path.len != 0u64) {
                                 true -> FrontierRemoveResult { removed: false, count: entry_count },
                                 false -> {
                                     shift_frontier_left_loop(entries, entry_count, position);
@@ -779,7 +816,8 @@ public machine remove_affine_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_projected_claims_loop(
@@ -794,24 +832,25 @@ machine scan_projected_claims_loop(
     requires claim_count <= claims.length
     requires claim_index <= claim_count
     terminates by claim_count - claim_index
-    reaches none {
-    transition (claim_index == claim_count) {
+    reaches none
+{
+    let outcome: ProjectedClaimsResult = match (claim_index == claim_count) {
         true -> ProjectedClaimsResult { ok: true, matched_count: matched_count },
         false -> {
             let claim: ClaimEntry = claims[claim_index];
-            transition (!claim.has_place || claim.place != arg_place) {
+            match (!claim.has_place || claim.place != arg_place) {
                 true -> scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count),
                 false -> {
-                    transition (|sp|::structural_path_starts_with(path_steps, claim.path, arg_path)) {
+                    match (|sp|::structural_path_starts_with(path_steps, claim.path, arg_path)) {
                         true -> {
-                            transition (matched_count < claim_count) {
+                            match (matched_count < claim_count) {
                                 false -> ProjectedClaimsResult { ok: false, matched_count: 0u64 },
                                 true ->
                                     scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count + 1u64)
                             }
                         },
                         false -> {
-                            transition (|sp|::structural_path_starts_with(path_steps, arg_path, claim.path)) {
+                            match (|sp|::structural_path_starts_with(path_steps, arg_path, claim.path)) {
                                 true -> ProjectedClaimsResult { ok: false, matched_count: 0u64 },
                                 false -> scan_projected_claims_loop(path_steps, claims, claim_count, claim_index + 1u64, arg_place, arg_path, matched_count)
                             }
@@ -820,7 +859,8 @@ machine scan_projected_claims_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `projected_ownership_claims` over an arbitrary-length claim slice.
@@ -832,7 +872,8 @@ public machine projected_ownership_claims(
     arg_path: |sp|::PathSpan
 ) -> ProjectedClaimsResult
     requires claim_count <= claims.length
-    reaches none {
+    reaches none
+{
     scan_projected_claims_loop(path_steps, claims, claim_count, 0u64, arg_place, arg_path, 0u64)
 }
 
@@ -848,8 +889,9 @@ machine remove_place_prefix_range_loop(
     requires written <= read && read <= entry_count && entry_count <= entries.length
     ensures result <= entry_count
     terminates by entry_count - read
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: u64 = match {
         read >= entry_count -> written,
         entries[read].place == target_place && |sp|::structural_path_starts_with(path_steps, entries[read].path, target_prefix) ->
             remove_place_prefix_range_loop(path_steps, entries, entry_count, read + 1, written, target_place, target_prefix),
@@ -857,7 +899,8 @@ machine remove_place_prefix_range_loop(
             entries[written] = entries[read];
             remove_place_prefix_range_loop(path_steps, entries, entry_count, read + 1, written + 1, target_place, target_prefix)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `remove_frontier_entries_for_place_prefix` over an arbitrary-length frontier slice.
@@ -870,12 +913,13 @@ public machine remove_frontier_entries_for_place_prefix(
 ) -> FrontierRemoveRangeResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none {
-    transition (entry_count == 0u64) {
+    reaches none
+{
+    let outcome: FrontierRemoveRangeResult = match (entry_count == 0u64) {
         true -> FrontierRemoveRangeResult { removed_count: 0u64, count: entry_count },
         false -> {
             let start_index: u64 = lower_bound_place(@entries[..entry_count], target_place);
-            transition (start_index >= entry_count) {
+            match (start_index >= entry_count) {
                 true -> FrontierRemoveRangeResult { removed_count: 0u64, count: entry_count },
                 false -> {
                     let next_count: u64 = remove_place_prefix_range_loop(
@@ -891,7 +935,8 @@ public machine remove_frontier_entries_for_place_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine frontier_insert(
@@ -902,8 +947,9 @@ public machine frontier_insert(
 ) -> FrontierInsertResult
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
-    match !|sp|::valid_runtime_path(path_steps, entry.path, true) {
+    reaches none
+{
+    let outcome: FrontierInsertResult = match !|sp|::valid_runtime_path(path_steps, entry.path, true) {
         true -> FrontierInsertResult { ok: false, inserted: false, count: entry_count },
         false -> {
             let position: u64 = frontier_lower_bound_entry_loop(path_steps, @entries[..], 0u64, entry_count, entry);
@@ -920,7 +966,8 @@ public machine frontier_insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine frontier_remove_entry(
@@ -931,8 +978,9 @@ public machine frontier_remove_entry(
 ) -> FrontierRemoveResult
     requires entry_count <= entries.length
     ensures result.count <= entry_count
-    reaches none {
-    match entry_count == 0u64 {
+    reaches none
+{
+    let outcome: FrontierRemoveResult = match entry_count == 0u64 {
         true -> FrontierRemoveResult { removed: false, count: entry_count },
         false -> {
             let position: u64 = frontier_lower_bound_entry_loop(path_steps, @entries[..], 0u64, entry_count, entry);
@@ -944,7 +992,8 @@ public machine frontier_remove_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine frontier_place_range(
@@ -953,8 +1002,9 @@ public machine frontier_place_range(
     place: u64
 ) -> PlaceRange
     requires entry_count <= entries.length
-    reaches none {
-    match entry_count == 0u64 {
+    reaches none
+{
+    let outcome: PlaceRange = match entry_count == 0u64 {
         true -> PlaceRange { start: 0u64, end: 0u64 },
         false -> {
             let start: u64 = lower_bound_place(@entries[..entry_count], place);
@@ -972,7 +1022,8 @@ public machine frontier_place_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // One sibling set describes a step in either direction. Splitting publishes
@@ -995,7 +1046,8 @@ machine children(
     root: ProjectionRoot,
     parent: FrontierEntry
 ) -> Children
-    reaches none {
+    reaches none
+{
     let lookup: TypeDeclLookup = find_type_decl_loop(types, types.length, parent.structural_type, 0);
     let invalid: Children = Children {
         status: FRONTIER_ERR_MALFORMED,
@@ -1006,7 +1058,7 @@ machine children(
         count: 0,
         active_case: 0
     };
-    transition {
+    let outcome: Children = match {
         !lookup.found || lookup.index >= types.length -> invalid,
         _ -> {
             let decl: FrontierTypeDecl = types[lookup.index];
@@ -1053,7 +1105,8 @@ machine children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A child is an array element or a field of the current declaration.
@@ -1071,7 +1124,7 @@ machine child_at(
     fields: @[FrontierFieldDecl],
     index: u64
 ) -> Child {
-    transition {
+    let outcome: Child = match {
         index >= group.count -> Child { status: FRONTIER_ERR_MISMATCH, .. },
         group.array ->
             Child {
@@ -1099,7 +1152,8 @@ machine child_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine earlier_child(
@@ -1108,8 +1162,9 @@ machine earlier_child(
     child: Child,
     limit: u64
 ) -> bool8
-    terminates by limit {
-    transition {
+    terminates by limit
+{
+    let outcome: bool8 = match {
         group.array || limit == 0 -> false,
         _ -> {
             let previous: Child = child_at(group, fields, limit - 1);
@@ -1118,7 +1173,8 @@ machine earlier_child(
                 false -> earlier_child(group, fields, child, limit - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine width(
@@ -1136,7 +1192,7 @@ machine selects_child(
     offset: u64,
     child: Child
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         path.start > path_steps.length || path.len > path_steps.length - path.start -> false,
         offset >= path.len -> false,
         _ -> {
@@ -1151,7 +1207,8 @@ machine selects_child(
                 _ -> suffix[field].kind == child.selector.kind && suffix[field].a == child.selector.a && suffix[field].b == 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resident_child(
@@ -1162,8 +1219,9 @@ machine resident_child(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match {
         index == entries.length -> false,
         _ -> {
             let entry: FrontierEntry = entries[index];
@@ -1175,7 +1233,8 @@ machine resident_child(
                 false -> resident_child(path_steps, entries, parent, child, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SiblingSet [copy] {
@@ -1197,8 +1256,9 @@ machine scan_children(
     state: SiblingSet
 ) -> SiblingSet
     requires index <= group.count
-    terminates by group.count - index {
-    transition {
+    terminates by group.count - index
+{
+    let outcome: SiblingSet = match {
         index == group.count -> state,
         _ -> {
             let child: Child = child_at(group, fields, index);
@@ -1234,7 +1294,8 @@ machine scan_children(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data FrontierProjection [copy] {
@@ -1262,10 +1323,11 @@ machine plan_projection(
     remaining: u64
 ) -> FrontierProjection
     terminates by remaining
-    reaches none {
+    reaches none
+{
     let current: FrontierEntry = plan.leaf;
     mutable next: FrontierProjection = plan;
-    transition {
+    let outcome: FrontierProjection = match {
         path_eq(path_steps, current.path, projection) -> plan,
         remaining == 0 || projection.start > path_steps.length || projection.len > path_steps.length - projection.start || current.path.len >= projection.len || !|sp|::structural_path_starts_with(path_steps, projection, current.path) -> {
             next.status = FRONTIER_ERR_MISMATCH;
@@ -1346,7 +1408,8 @@ machine plan_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine store_projection(
@@ -1358,7 +1421,8 @@ public machine store_projection(
     root: FrontierEntry,
     projection: |sp|::PathSpan
 ) -> FrontierProjection
-    reaches none {
+    reaches none
+{
     let plan: FrontierProjection = FrontierProjection {
         status: FRONTIER_OK,
         leaf: root,
@@ -1388,7 +1452,7 @@ machine append_selector(
     selector: |sp|::PathSegment
 ) -> bool8 {
     let at: u64 = $cursor;
-    transition {
+    let outcome: bool8 = match {
         at >= steps.length -> false,
         _ -> {
             let end: u64 = at + 1;
@@ -1396,7 +1460,8 @@ machine append_selector(
             $cursor = end;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Only siblings need new path storage. The selected child is already
@@ -1414,8 +1479,9 @@ machine publish_siblings(
 ) -> SplitStepOutcome
     requires index <= group.count && count <= entries.length
     ensures result.count <= entries.length
-    terminates by group.count - index {
-    transition {
+    terminates by group.count - index
+{
+    let outcome: SplitStepOutcome = match {
         index == group.count -> SplitStepOutcome {
                 status: FRONTIER_OK,
                 has_selected: true,
@@ -1476,7 +1542,8 @@ machine publish_siblings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_projection(
@@ -1495,8 +1562,9 @@ machine publish_projection(
     requires count <= entries.length
     ensures result.count <= entries.length
     terminates by remaining
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match {
         path_eq(@path_steps[..], current.path, projection) -> FrontierOpOutcome { status: FRONTIER_OK, consumed: true, count: count },
         remaining == 0 -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: count },
         _ -> {
@@ -1511,7 +1579,8 @@ machine publish_projection(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_projection(
@@ -1529,7 +1598,8 @@ machine split_projection(
 ) -> FrontierOpOutcome
     requires count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
+    reaches none
+{
     let kept: u64 = match remove_current && count > 0 {
         true -> count - 1,
         false -> count
@@ -1555,7 +1625,7 @@ machine split_projection(
         entries.length - kept,
         projection.len
     );
-    transition {
+    let outcome: FrontierOpOutcome = match {
         checked.status != FRONTIER_OK -> FrontierOpOutcome { status: checked.status, consumed: false, count: count },
         $path_end > path_steps.length || checked.steps_required > path_steps.length - $path_end ->
             FrontierOpOutcome { status: FRONTIER_ERR_CAPACITY, consumed: false, count: count },
@@ -1571,7 +1641,8 @@ machine split_projection(
                 true -> publish_projection(path_steps, path_end, types, fields, cases, root, entries, kept, current, projection, projection.len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine split_affine_frontier_at_projection(
@@ -1593,7 +1664,8 @@ public machine split_affine_frontier_at_projection(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
+    reaches none
+{
     split_projection(
         path_steps,
         path_end,
@@ -1620,8 +1692,9 @@ machine find_containing_entry_loop(
     requires end_index <= entries.length
     requires entry_index <= end_index
     terminates by end_index - entry_index
-    reaches none {
-    match entry_index < end_index {
+    reaches none
+{
+    let outcome: ContainingEntryLookup = match entry_index < end_index {
         false -> ContainingEntryLookup { found: false, entry: empty_frontier_entry() },
         true -> {
             let entry: FrontierEntry = entries[entry_index];
@@ -1630,7 +1703,8 @@ machine find_containing_entry_loop(
                 false -> find_containing_entry_loop(path_steps, entries, place, target_path, entry_index + 1u64, end_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 data CollectRootsResult [copy] {
@@ -1650,8 +1724,9 @@ machine collect_unique_places_loop(
     requires written_count <= out_roots.length
     ensures result.count <= out_roots.length
     terminates by entry_count - entry_index
-    reaches none {
-    match entry_index < entry_count {
+    reaches none
+{
+    let outcome: CollectRootsResult = match entry_index < entry_count {
         false -> CollectRootsResult { ok: true, count: written_count },
         true -> {
             let place_id: u64 = entries[entry_index].place;
@@ -1668,7 +1743,8 @@ machine collect_unique_places_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exclude_linear_regions_loop(
@@ -1697,8 +1773,9 @@ machine exclude_linear_regions_loop(
     requires entry_count <= entries.length
     ensures result.count <= entries.length
     terminates by claim_count - claim_index
-    reaches none {
-    match claim_index < claim_count {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match claim_index < claim_count {
         false -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         true -> {
             let claim: ClaimPathEntry = claims[claim_index];
@@ -1786,7 +1863,8 @@ machine exclude_linear_regions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::exclude_linear_regions` over unbounded frontier and root-scratch slices.
@@ -1811,8 +1889,9 @@ public machine exclude_linear_regions(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none {
-    match entry_count == 0u64 || claim_count == 0u64 {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match entry_count == 0u64 || claim_count == 0u64 {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         false -> {
             let collected: CollectRootsResult = collect_unique_places_loop(@entries[..], entry_count, 0u64, roots_scratch, 0u64);
@@ -1842,7 +1921,8 @@ public machine exclude_linear_regions(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::whole_value_frontier` writing into an unbounded caller-owned frontier slice.
@@ -1868,8 +1948,9 @@ public machine whole_value_frontier(
     requires case_count <= active_cases.length
     requires claim_count <= claims.length
     ensures result.count <= out_entries.length
-    reaches none {
-    match multiplicity != MULT_AFFINE {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match multiplicity != MULT_AFFINE {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: 0u64 },
         false -> {
             let root_entry: FrontierEntry = FrontierEntry {
@@ -1898,7 +1979,8 @@ public machine whole_value_frontier(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::consume_affine_projection_if_present` over an unbounded frontier slice.
@@ -1915,9 +1997,10 @@ public machine consume_affine_projection_if_present(
 ) -> FrontierOpOutcome
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
+    reaches none
+{
     let place_range: PlaceRange = frontier_place_range(@entries[..], entry_count, root.place);
-    match place_range.start > place_range.end || place_range.end > entry_count {
+    let outcome: FrontierOpOutcome = match place_range.start > place_range.end || place_range.end > entry_count {
         true -> FrontierOpOutcome { status: FRONTIER_OK, consumed: false, count: entry_count },
         false -> {
             let hit: ContainingEntryLookup = find_containing_entry_loop(@path_steps[..], @entries[..], root.place, arg_path, place_range.start, place_range.end);
@@ -1936,7 +2019,8 @@ public machine consume_affine_projection_if_present(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::consume_affine_projection` over an unbounded frontier slice.
@@ -1960,7 +2044,8 @@ public machine consume_affine_projection(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
+    reaches none
+{
     let outcome: FrontierOpOutcome = consume_affine_projection_if_present(
         path_steps,
         path_end,
@@ -1972,7 +2057,7 @@ public machine consume_affine_projection(
         stored_root(place, root_structural_type),
         arg_path
     );
-    match outcome.status != FRONTIER_OK {
+    let selected_outcome: FrontierOpOutcome = match outcome.status != FRONTIER_OK {
         true -> outcome,
         false ->
             match !outcome.consumed {
@@ -1983,7 +2068,8 @@ public machine consume_affine_projection(
                     },
                 false -> outcome
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `affine_frontier.rs::consume_affine_discard` over an unbounded frontier slice.
@@ -2012,8 +2098,16 @@ public machine consume_affine_discard(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= entries.length
-    reaches none {
-    match resolved_path_type != discard_structural_type || any_claim_overlaps_path_loop(@path_steps[..], claims, claim_count, discard_place, discard_path, 0u64) {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match resolved_path_type != discard_structural_type || any_claim_overlaps_path_loop(
+            @path_steps[..],
+            claims,
+            claim_count,
+            discard_place,
+            discard_path,
+            0u64
+        ) {
         true -> FrontierOpOutcome {
                 status: FRONTIER_ERR_MISMATCH,
                 consumed: false,
@@ -2035,7 +2129,8 @@ public machine consume_affine_discard(
                 root_structural_type,
                 discard_path
             )
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::consume_projected_affine_complement` over an unbounded frontier slice.
@@ -2060,8 +2155,9 @@ public machine consume_projected_affine_complement(
     requires case_count <= active_cases.length
     requires entry_count <= entries.length
     ensures result.count <= entries.length
-    reaches none {
-    match arg_access != ACCESS_OWNED || arg_path.len == 0u64 || !|sp|::valid_runtime_path(path_steps, arg_path, true) {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match arg_access != ACCESS_OWNED || arg_path.len == 0u64 || !|sp|::valid_runtime_path(path_steps, arg_path, true) {
         true -> FrontierOpOutcome {
                 status: FRONTIER_ERR_MALFORMED,
                 consumed: false,
@@ -2097,7 +2193,8 @@ public machine consume_projected_affine_complement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine filter_overlapping_entries_loop(
@@ -2115,8 +2212,9 @@ machine filter_overlapping_entries_loop(
     requires out_count <= out_entries.length
     ensures result.count <= out_entries.length
     terminates by end_index - entry_index
-    reaches none {
-    match entry_index < end_index {
+    reaches none
+{
+    let outcome: FrontierInsertResult = match entry_index < end_index {
         false -> FrontierInsertResult { ok: true, inserted: false, count: out_count },
         true -> {
             let entry: FrontierEntry = entries[entry_index];
@@ -2141,7 +2239,8 @@ machine filter_overlapping_entries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frontiers_equal_loop(
@@ -2155,15 +2254,17 @@ machine frontiers_equal_loop(
     requires entry_count <= right_entries.length
     requires entry_index <= entry_count
     terminates by entry_count - entry_index
-    reaches none {
-    match entry_index < entry_count {
+    reaches none
+{
+    let outcome: bool8 = match entry_index < entry_count {
         false -> true,
         true ->
             match compare_frontier_entries(path_steps, left_entries[entry_index], right_entries[entry_index]) != CMP_EQ {
                 true -> false,
                 false -> frontiers_equal_loop(path_steps, left_entries, right_entries, entry_count, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `affine_frontier.rs::validate_complete_affine_frontier` over unbounded frontier slices.
@@ -2193,8 +2294,9 @@ public machine validate_complete_affine_frontier(
     requires entry_count <= entries.length
     requires claim_count <= claims.length
     ensures result.count <= expected_scratch.length
-    reaches none {
-    match resolved_subject_type != expected_structural_type {
+    reaches none
+{
+    let outcome: FrontierOpOutcome = match resolved_subject_type != expected_structural_type {
         true -> FrontierOpOutcome { status: FRONTIER_ERR_MISMATCH, consumed: false, count: 0u64 },
         false -> {
             let decl_lookup: TypeDeclLookup = find_type_decl_loop(type_decls, type_count, expected_structural_type, 0u64);
@@ -2259,5 +2361,6 @@ public machine validate_complete_affine_frontier(
                 }
             }
         }
-    }
+    };
+    outcome
 }

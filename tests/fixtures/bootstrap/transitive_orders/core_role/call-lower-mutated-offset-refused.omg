@@ -10,7 +10,7 @@ machine bad(input: @[u8], init: u64) -> u8
     requires init <= input.length
 {
     mutable offset: u64 = init;
-    match offset <= input.length {
+    let outcome: u8 = match offset <= input.length {
         false -> 0u8,
         true -> {
             let nl: u64 = find_delim(input, offset);
@@ -20,7 +20,8 @@ machine bad(input: @[u8], init: u64) -> u8
                 false -> 0u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

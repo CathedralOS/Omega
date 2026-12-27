@@ -145,8 +145,9 @@ machine claim_bsearch_loop(
     requires count <= live.length
     requires lo <= count
     requires span <= count - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: ClaimLookupResult = match span == 0u64 {
         true -> ClaimLookupResult { found: false, index: lo },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -167,7 +168,8 @@ machine claim_bsearch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_claim_at(
@@ -178,8 +180,9 @@ machine probe_claim_at(
 ) -> ClaimLookupResult
     requires last_idx < live.length
     requires 1u64 <= last_idx
-    requires probe_index < last_idx {
-    match live[probe_index].id == id {
+    requires probe_index < last_idx
+{
+    transition live[probe_index].id == id {
         true -> ClaimLookupResult { found: true, index: probe_index },
         false -> claim_bsearch_loop(live, last_idx, 1u64, last_idx - 1u64, id)
     }
@@ -190,8 +193,9 @@ public machine ledger_find_claim(
     live_len: u64,
     id: u64
 ) -> ClaimLookupResult
-    requires live_len <= live.length {
-    match live_len == 0u64 {
+    requires live_len <= live.length
+{
+    let outcome: ClaimLookupResult = match live_len == 0u64 {
         true -> ClaimLookupResult { found: false, index: 0u64 },
         false -> {
             let last_idx: u64 = live_len - 1u64;
@@ -225,7 +229,8 @@ public machine ledger_find_claim(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ActivationClaimLedger::establish`.
@@ -240,8 +245,9 @@ public machine ledger_establish(
     committed: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length {
-    transition (!is_power_of_two_u64(alignment)) {
+    ensures result.new_len <= live.length
+{
+    let outcome: ClaimLedgerOpResult = match (!is_power_of_two_u64(alignment)) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_INVALID_ALIGN,
                 new_len: live_len,
@@ -250,7 +256,7 @@ public machine ledger_establish(
                 id_b: 0u64
             },
         false -> {
-            transition (committed > bound) {
+            match (committed > bound) {
                 true -> ClaimLedgerOpResult {
                         status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
                         new_len: live_len,
@@ -259,7 +265,7 @@ public machine ledger_establish(
                         id_b: 0u64
                     },
                 false -> {
-                    transition (live_len >= live.length || next_id >= |ext|::U64_MAX_VALUE) {
+                    match (live_len >= live.length || next_id >= |ext|::U64_MAX_VALUE) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_CAPACITY,
                                 new_len: live_len,
@@ -272,7 +278,7 @@ public machine ledger_establish(
                                 true -> true,
                                 false -> next_id >= live[live_len - 1u64].id
                             };
-                            transition (!monotonic_ok) {
+                            match (!monotonic_ok) {
                                 true -> ClaimLedgerOpResult {
                                         status: LC_ERR_MISMATCH,
                                         new_len: live_len,
@@ -306,7 +312,8 @@ public machine ledger_establish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ActivationClaimLedger::release` (strict LIFO order).
@@ -317,8 +324,9 @@ public machine ledger_release(
     id: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length {
-    transition (live_len == 0u64) {
+    ensures result.new_len <= live.length
+{
+    let outcome: ClaimLedgerOpResult = match (live_len == 0u64) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_NOT_LIVE,
                 new_len: live_len,
@@ -328,7 +336,7 @@ public machine ledger_release(
             },
         false -> {
             let last_idx: u64 = live_len - 1u64;
-            transition (live[last_idx].id != id) {
+            match (live[last_idx].id != id) {
                 true -> ClaimLedgerOpResult {
                         status: LC_ERR_NOT_NEWEST,
                         new_len: live_len,
@@ -345,7 +353,8 @@ public machine ledger_release(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ActivationClaimLedger::split_claim` (strict LIFO: only the newest live claim may split).
@@ -358,9 +367,10 @@ public machine ledger_split_claim(
     bound_at: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length {
+    ensures result.new_len <= live.length
+{
     let lookup: ClaimLookupResult = ledger_find_claim(live, live_len, id);
-    transition (!lookup.found || lookup.index >= live_len) {
+    let outcome: ClaimLedgerOpResult = match (!lookup.found || lookup.index >= live_len) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_NOT_LIVE,
                 new_len: live_len,
@@ -369,7 +379,7 @@ public machine ledger_split_claim(
                 id_b: 0u64
             },
         false -> {
-            transition (lookup.index + 1u64 != live_len) {
+            match (lookup.index + 1u64 != live_len) {
                 true -> ClaimLedgerOpResult {
                         status: LC_ERR_NOT_NEWEST,
                         new_len: live_len,
@@ -381,7 +391,7 @@ public machine ledger_split_claim(
                     let claim: ActivationClaim = live[lookup.index];
                     let c_comm: u64 = claim.committed;
                     let c_bound: u64 = claim.bound;
-                    transition (committed_at == 0u64 || committed_at >= c_comm || bound_at == 0u64 || bound_at >= c_bound) {
+                    match (committed_at == 0u64 || committed_at >= c_comm || bound_at == 0u64 || bound_at >= c_bound) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_INVALID_SPLIT,
                                 new_len: live_len,
@@ -392,7 +402,7 @@ public machine ledger_split_claim(
                         false -> {
                             let rem_comm: u64 = c_comm - committed_at;
                             let rem_bound: u64 = c_bound - bound_at;
-                            transition (committed_at > bound_at || rem_comm > rem_bound) {
+                            match (committed_at > bound_at || rem_comm > rem_bound) {
                                 true ->
                                     ClaimLedgerOpResult {
                                         status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
@@ -402,7 +412,7 @@ public machine ledger_split_claim(
                                         id_b: 0u64
                                     },
                                 false -> {
-                                    transition (live_len >= live.length || next_id > |ext|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
+                                    match (live_len >= live.length || next_id > |ext|::U64_MAX_VALUE - 2u64 || claim.lineage_path.depth >= 64u64) {
                                         true -> ClaimLedgerOpResult {
                                                 status: LC_ERR_CAPACITY,
                                                 new_len: live_len,
@@ -411,7 +421,7 @@ public machine ledger_split_claim(
                                                 id_b: 0u64
                                             },
                                         false -> {
-                                            transition (next_id < claim.id) {
+                                            match (next_id < claim.id) {
                                                 true ->
                                                     ClaimLedgerOpResult {
                                                         status: LC_ERR_MISMATCH,
@@ -462,7 +472,8 @@ public machine ledger_split_claim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ActivationClaimLedger::merge_claims` with O(1) newest-two fast path.
@@ -474,8 +485,9 @@ public machine ledger_merge_claims(
     upper_id: u64
 ) -> ClaimLedgerOpResult
     requires live_len <= live.length
-    ensures result.new_len <= live.length {
-    transition (live_len < 2u64) {
+    ensures result.new_len <= live.length
+{
+    let outcome: ClaimLedgerOpResult = match (live_len < 2u64) {
         true -> ClaimLedgerOpResult {
                 status: LC_ERR_NOT_LIVE,
                 new_len: live_len,
@@ -487,11 +499,11 @@ public machine ledger_merge_claims(
             let l_idx: u64 = live_len - 2u64;
             let u_idx: u64 = live_len - 1u64;
             let fast_match: bool8 = live[l_idx].id == lower_id && live[u_idx].id == upper_id;
-            transition (!fast_match) {
+            match (!fast_match) {
                 true -> {
                     let fl: ClaimLookupResult = ledger_find_claim(live, live_len, lower_id);
                     let fu: ClaimLookupResult = ledger_find_claim(live, live_len, upper_id);
-                    transition (!fl.found || !fu.found) {
+                    match (!fl.found || !fu.found) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_NOT_LIVE,
                                 new_len: live_len,
@@ -511,7 +523,7 @@ public machine ledger_merge_claims(
                 false -> {
                     let lower: ActivationClaim = live[l_idx];
                     let upper: ActivationClaim = live[u_idx];
-                    transition (lower.lineage_root != upper.lineage_root || !|ext|::split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
+                    match (lower.lineage_root != upper.lineage_root || !|ext|::split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
                         true -> ClaimLedgerOpResult {
                                 status: LC_ERR_NOT_SIBLINGS,
                                 new_len: live_len,
@@ -520,7 +532,7 @@ public machine ledger_merge_claims(
                                 id_b: 0u64
                             },
                         false -> {
-                            transition (lower.site_id != upper.site_id || lower.branch_id != upper.branch_id) {
+                            match (lower.site_id != upper.site_id || lower.branch_id != upper.branch_id) {
                                 true -> ClaimLedgerOpResult {
                                         status: LC_ERR_SITE_OR_BRANCH,
                                         new_len: live_len,
@@ -529,7 +541,7 @@ public machine ledger_merge_claims(
                                         id_b: 0u64
                                     },
                                 false -> {
-                                    transition (lower.alignment != upper.alignment || !is_power_of_two_u64(lower.alignment)) {
+                                    match (lower.alignment != upper.alignment || !is_power_of_two_u64(lower.alignment)) {
                                         true ->
                                             ClaimLedgerOpResult {
                                                 status: LC_ERR_INVALID_ALIGN,
@@ -543,7 +555,7 @@ public machine ledger_merge_claims(
                                             let ub: u64 = upper.bound;
                                             let lc: u64 = lower.committed;
                                             let uc: u64 = upper.committed;
-                                            transition (lc > lb || uc > ub) {
+                                            match (lc > lb || uc > ub) {
                                                 true ->
                                                     ClaimLedgerOpResult {
                                                         status: LC_ERR_COMMITTED_EXCEEDS_BOUND,
@@ -553,7 +565,7 @@ public machine ledger_merge_claims(
                                                         id_b: 0u64
                                                     },
                                                 false -> {
-                                                    transition (next_id >= |ext|::U64_MAX_VALUE || lb > |ext|::U64_MAX_VALUE - ub || lc > |ext|::U64_MAX_VALUE - uc) {
+                                                    match (next_id >= |ext|::U64_MAX_VALUE || lb > |ext|::U64_MAX_VALUE - ub || lc > |ext|::U64_MAX_VALUE - uc) {
                                                         true ->
                                                             ClaimLedgerOpResult {
                                                                 status: LC_ERR_CAPACITY,
@@ -563,7 +575,7 @@ public machine ledger_merge_claims(
                                                                 id_b: 0u64
                                                             },
                                                         false -> {
-                                                            transition (next_id < upper.id) {
+                                                            match (next_id < upper.id) {
                                                                 true ->
                                                                     ClaimLedgerOpResult {
                                                                         status: LC_ERR_MISMATCH,
@@ -606,7 +618,8 @@ public machine ledger_merge_claims(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `external_loans::begin_external_loan` validation.
@@ -617,7 +630,7 @@ public machine validate_begin_external_loan(
     has_reach: bool8,
     reach: ExternalReachReceipt
 ) -> u8 {
-    transition (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|ext|::rights_contains(
+    let outcome: u8 = match (loan.address_space != grant.address_space || loan.provenance != grant.provenance || !|ext|::rights_contains(
             loan.rights_mask,
             grant.required_rights
         ) || !|ext|::validate_range(loan.base, loan.length)) {
@@ -625,19 +638,19 @@ public machine validate_begin_external_loan(
         false -> {
             let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
                 && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
-            transition (!pol_ok) {
+            match (!pol_ok) {
                 true -> LC_ERR_POLARITY,
                 false -> {
-                    transition (!has_reach) {
+                    match (!has_reach) {
                         true -> LC_ERR_REACH_UNCONFINED,
                         false -> {
                             let snap_ok: bool8 = reach.loan_id == loan_id && reach.borrower == grant.borrower && reach.direction == grant.direction
                                 && reach.address_space == loan.address_space && reach.provenance == loan.provenance && reach.era == loan.era && reach.lineage_root == loan.lineage_root
                                 && reach.rights_mask == loan.rights_mask && reach.base == loan.base && reach.length == loan.length;
-                            transition (!snap_ok) {
+                            match (!snap_ok) {
                                 true -> LC_ERR_MISMATCH,
                                 false -> {
-                                    transition (!reach.confined_to_range) {
+                                    match (!reach.confined_to_range) {
                                         true -> LC_ERR_REACH_UNCONFINED,
                                         false -> LC_OK
                                     }
@@ -648,7 +661,8 @@ public machine validate_begin_external_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ExternalLoan::complete` validation.
@@ -661,7 +675,7 @@ public machine validate_complete_external_loan(
 ) -> u8 {
     let pol_ok: bool8 = (grant.direction == DIR_DEVICE_READS && loan.polarity == |ext|::POLARITY_SHARED) || (grant.direction == DIR_DEVICE_WRITES
         && loan.polarity == |ext|::POLARITY_EXCLUSIVE);
-    transition (!pol_ok) {
+    let outcome: u8 = match (!pol_ok) {
         true -> LC_ERR_POLARITY,
         false -> {
             let snap_ok: bool8 = loan.address_space == grant.address_space && loan.provenance == grant.provenance && |ext|::rights_contains(
@@ -671,17 +685,18 @@ public machine validate_complete_external_loan(
                 && receipt.reach_receipt == reach_receipt_id && receipt.address_space == loan.address_space && receipt.provenance == loan.provenance
                 && receipt.era == loan.era && receipt.lineage_root == loan.lineage_root && receipt.rights_mask == loan.rights_mask && receipt.base == loan.base
                 && receipt.length == loan.length;
-            transition (!snap_ok) {
+            match (!snap_ok) {
                 true -> LC_ERR_MISMATCH,
                 false -> {
-                    transition (!receipt.borrow_released || !|ext|::rights_contains(receipt.established_mask, grant.completion_mask)) {
+                    match (!receipt.borrow_released || !|ext|::rights_contains(receipt.established_mask, grant.completion_mask)) {
                         true -> LC_ERR_OBLIGATIONS_MISSING,
                         false -> LC_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flat 6-slot ordering coordinate binding (zero BTreeMap allocation).
@@ -692,10 +707,10 @@ public machine bind_ordering_coordinate(
     base: u64,
     length: u64
 ) -> u8 {
-    transition (kind > COORD_COMPLETION || kind >= slots.length || !|ext|::validate_range(base, length)) {
+    let outcome: u8 = match (kind > COORD_COMPLETION || kind >= slots.length || !|ext|::validate_range(base, length)) {
         true -> LC_ERR_MISMATCH,
         false -> {
-            transition (slots[kind].present) {
+            match (slots[kind].present) {
                 true -> LC_ERR_DUPLICATE_COORD,
                 false -> {
                     slots[kind] = OrderingCoordSlot {
@@ -708,7 +723,8 @@ public machine bind_ordering_coordinate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authority_equal(
@@ -738,23 +754,24 @@ machine admit_role_coverage_loop(
 ) -> u8
     requires event_count <= events.length
     requires index <= event_count
-    terminates by event_count - index {
-    transition (index >= event_count) {
+    terminates by event_count - index
+{
+    let outcome: u8 = match (index >= event_count) {
         true -> {
-            transition (covered_mask != required_roles) {
+            match (covered_mask != required_roles) {
                 true -> LC_ERR_MISSING_ROLE,
                 false -> LC_OK
             }
         },
         false -> {
             let ev: OrderingEvent = events[index];
-            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
+            match (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
                 true -> LC_ERR_MISMATCH,
                 false -> {
-                    transition ((required_roles & ev.role_bit) == 0u8) {
+                    match ((required_roles & ev.role_bit) == 0u8) {
                         true -> LC_ERR_EXTRA_ROLE,
                         false -> {
-                            transition ((covered_mask & ev.role_bit) != 0u8) {
+                            match ((covered_mask & ev.role_bit) != 0u8) {
                                 true -> LC_ERR_DUPLICATE_ROLE,
                                 false ->
                                     admit_role_coverage_loop(
@@ -774,7 +791,8 @@ machine admit_role_coverage_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_role_coverage(
@@ -797,11 +815,12 @@ public machine admit_acquisition_after_completion(
     acquisition: OrderingEvent,
     completion: OrderingEvent
 ) -> u8 {
-    transition (acquisition.role_bit != ROLE_ACQUISITION || completion.role_bit != ROLE_COMPLETION || acquisition.request != completion.request
+    let outcome: u8 = match (acquisition.role_bit != ROLE_ACQUISITION || completion.role_bit != ROLE_COMPLETION || acquisition.request != completion.request
             || acquisition.device != completion.device || acquisition.scope != completion.scope || !authority_equal(acquisition.authority, completion.authority)) {
         true -> LC_ERR_MISMATCH,
         false -> LC_OK
-    }
+    };
+    outcome
 }
 
 public const ROLE_ALL_MASK: u8 = 31u8;
@@ -820,14 +839,16 @@ machine role_set_from_bits_loop(
 ) -> u8
     requires count <= bits.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         false -> accumulator,
         true -> {
             let masked: u8 = bits[index] & ROLE_ALL_MASK;
             role_set_from_bits_loop(bits, count, index + 1u64, accumulator | masked)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `DeviceOrderingRoleSet::from_iter`: folds an arbitrary role slice
@@ -836,7 +857,8 @@ public machine role_set_from_bits(
     bits: @[u8],
     count: u64
 ) -> u8
-    requires count <= bits.length {
+    requires count <= bits.length
+{
     role_set_from_bits_loop(bits, count, 0u64, 0u8)
 }
 
@@ -861,11 +883,12 @@ machine admit_role_coverage_detailed_loop(
 ) -> RoleCoverageOutcome
     requires event_count <= events.length
     requires index <= event_count
-    terminates by event_count - index {
-    transition index >= event_count {
+    terminates by event_count - index
+{
+    let outcome: RoleCoverageOutcome = match index >= event_count {
         true -> {
             let missing: u8 = role_set_missing_mask(required_roles, covered_mask);
-            transition missing != 0u8 {
+            match missing != 0u8 {
                 true -> RoleCoverageOutcome {
                         status: LC_ERR_MISSING_ROLE,
                         covered_mask: covered_mask,
@@ -876,21 +899,21 @@ machine admit_role_coverage_detailed_loop(
         },
         false -> {
             let ev: OrderingEvent = events[index];
-            transition (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
+            match (ev.device != device || ev.scope != scope || ev.request != request || !authority_equal(ev.authority, authority) || !is_single_valid_role_bit(ev.role_bit)) {
                 true -> RoleCoverageOutcome {
                         status: LC_ERR_MISMATCH,
                         covered_mask: covered_mask,
                         missing_mask: 0u8
                     },
                 false -> {
-                    transition (required_roles & ev.role_bit) == 0u8 {
+                    match (required_roles & ev.role_bit) == 0u8 {
                         true -> RoleCoverageOutcome {
                                 status: LC_ERR_EXTRA_ROLE,
                                 covered_mask: covered_mask,
                                 missing_mask: 0u8
                             },
                         false -> {
-                            transition (covered_mask & ev.role_bit) != 0u8 {
+                            match (covered_mask & ev.role_bit) != 0u8 {
                                 true -> RoleCoverageOutcome {
                                         status: LC_ERR_DUPLICATE_ROLE,
                                         covered_mask: covered_mask,
@@ -914,7 +937,8 @@ machine admit_role_coverage_detailed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_role_coverage_detailed(
@@ -926,7 +950,8 @@ public machine admit_role_coverage_detailed(
     events: @[OrderingEvent],
     event_count: u64
 ) -> RoleCoverageOutcome
-    requires event_count <= events.length {
+    requires event_count <= events.length
+{
     transition (required_roles & ROLE_ALL_MASK) != required_roles {
         true -> RoleCoverageOutcome {
                 status: LC_ERR_MISMATCH,

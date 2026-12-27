@@ -37,10 +37,10 @@ machine main()
     let two: [u8; 2] = [5u8, 6u8];
     let first: u64 = apply::<FOUR, measure::<FOUR>>(@four);
     let second: u64 = apply::<TWO, measure::<TWO>>(@two);
-    transition hold(first, second) && first == 4 && second == 2 {
+    match hold(first, second) && first == 4 && second == 2 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

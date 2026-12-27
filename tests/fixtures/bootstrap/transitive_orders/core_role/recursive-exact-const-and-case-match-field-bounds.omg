@@ -34,21 +34,60 @@ machine scan_insts(
 {
     transition idx < xs.length {
         false -> Counts { lit_count: lits, kept_min: lits, instance_count: 0u64, clean: true },
-        true -> {
+        true -> scan_insts_advance(xs, out, idx, lits, floor)
+    }
+
+    machine scan_insts_advance(xs: @[Inst], out: @mutable [u64], idx: u64, lits: u64, floor: u64) -> Counts
+    reaches none
+    requires idx <= xs.length
+    requires lits <= idx
+    requires out.length >= xs.length
+    requires floor <= lits
+    ensures result.lit_count <= xs.length
+    ensures result.kept_min >= floor
+    ensures result.instance_count == 0u64
+    ensures result.clean == true
+    terminates by xs.length - idx
+        requires idx < xs.length {
             let row: Inst = xs[idx];
-            match row.kind {
-                InstKind::LitFalse -> {
-                    out[lits] = row.val;
-                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
-                },
-                InstKind::LitTrue -> {
-                    out[lits] = row.val;
-                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
-                },
+            transition row.kind {
+                InstKind::LitFalse -> scan_insts_step_2(xs, out, idx, lits, floor, row),
+                InstKind::LitTrue -> scan_insts_step_3(xs, out, idx, lits, floor, row),
                 InstKind::Other -> scan_insts(xs, out, idx + 1u64, lits, floor)
             }
+
+            machine scan_insts_step_2(xs: @[Inst], out: @mutable [u64], idx: u64, lits: u64, floor: u64, row: Inst) -> Counts
+    reaches none
+    requires idx <= xs.length
+    requires lits <= idx
+    requires out.length >= xs.length
+    requires floor <= lits
+    ensures result.lit_count <= xs.length
+    ensures result.kept_min >= floor
+    ensures result.instance_count == 0u64
+    ensures result.clean == true
+    terminates by xs.length - idx
+        requires idx < xs.length {
+                    out[lits] = row.val;
+                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
+                }
+
+            machine scan_insts_step_3(xs: @[Inst], out: @mutable [u64], idx: u64, lits: u64, floor: u64, row: Inst) -> Counts
+    reaches none
+    requires idx <= xs.length
+    requires lits <= idx
+    requires out.length >= xs.length
+    requires floor <= lits
+    ensures result.lit_count <= xs.length
+    ensures result.kept_min >= floor
+    ensures result.instance_count == 0u64
+    ensures result.clean == true
+    terminates by xs.length - idx
+        requires idx < xs.length {
+                    out[lits] = row.val;
+                    scan_insts(xs, out, idx + 1u64, lits + 1u64, floor)
+                }
         }
-    }
 }
 machine main() -> u8 reaches none {
     let xs: [Inst; 3] = [
@@ -58,7 +97,7 @@ machine main() -> u8 reaches none {
     ];
     mutable out: [u64; 3] = [0u64, 0u64, 0u64];
     let c: Counts = scan_insts(@xs[..], @mutable out[..], 0u64, 0u64, 0u64);
-    match c.lit_count == 2u64 && c.kept_min == 2u64 && c.instance_count == 0u64 &&
+    transition c.lit_count == 2u64 && c.kept_min == 2u64 && c.instance_count == 0u64 &&
         c.clean && out[0] == 10u64 && out[1] == 32u64 {
         true -> 42u8,
         false -> 1u8

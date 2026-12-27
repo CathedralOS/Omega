@@ -55,33 +55,35 @@ machine check_single_machine_narrowing(
         clause.clause_suspends,
         clause.clause_blocks
     );
-    transition (axes == |semantics|::WidenedOperationalAxis::Suspends) {
+    let outcome: u8 = match (axes == |semantics|::WidenedOperationalAxis::Suspends) {
         true -> REFINE_ERR_ADDS_SUSPENDS,
         false -> {
-            transition (axes == |semantics|::WidenedOperationalAxis::Blocks) {
+            match (axes == |semantics|::WidenedOperationalAxis::Blocks) {
                 true -> REFINE_ERR_ADDS_BLOCKS,
                 false -> {
-                    transition (clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row) {
+                    match (clause.service_reach_count > 0u32 && !base_m.reaches_open && !base_m.has_nonempty_reach_row) {
                         true -> REFINE_ERR_NARROWS_EMPTY_REACH,
                         false -> REFINE_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_clause_reach_mode(
     clause: RefinementClauseInput
 ) -> u8 {
-    match !clause.has_reach_keyword {
+    let outcome: u8 = match !clause.has_reach_keyword {
         true -> REACH_MODE_INHERITED,
         _ ->
             match clause.has_wildcard_reach {
                 true -> REACH_MODE_INDEPENDENT_BOUNDED,
                 _ -> REACH_MODE_CONCRETE
             }
-    }
+    };
+    outcome
 }
 
 machine seen_has(
@@ -91,15 +93,17 @@ machine seen_has(
     index: u64
 ) -> bool8
     requires index <= seen_len && seen_len <= seen_names.length
-    terminates by seen_len - index {
-    transition index < seen_len {
+    terminates by seen_len - index
+{
+    let outcome: bool8 = match index < seen_len {
         true ->
             match seen_names[index] == needle {
                 true -> true,
                 _ -> seen_has(seen_names, seen_len, needle, index + 1u64)
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Validates a trait refinement clause without cloning `base_machines` or allocating
@@ -110,8 +114,9 @@ public machine validate_refinement_clause(
     seen_names: @mutable [u32],
     seen_len: u64
 ) -> RefinementCheckResult
-    requires seen_len <= seen_names.length {
-    match clause.has_requirement_name {
+    requires seen_len <= seen_names.length
+{
+    transition clause.has_requirement_name {
         true -> match_named(base_machines, clause, seen_names, seen_len, 0u64, 0u8, 0u64),
         _ -> check_all_base(base_machines, clause, 0u64)
     }
@@ -126,8 +131,9 @@ public machine validate_refinement_clause(
         first_idx: u64
     ) -> RefinementCheckResult
         requires index <= base_machines.length && seen_len <= seen_names.length && first_idx <= base_machines.length
-        terminates by base_machines.length - index {
-        transition index < base_machines.length {
+        terminates by base_machines.length - index
+    {
+        let outcome: RefinementCheckResult = match index < base_machines.length {
             true ->
                 match base_machines[index].name_id == clause.requirement_name_id {
                     true ->
@@ -185,7 +191,8 @@ public machine validate_refinement_clause(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_all_base(
@@ -194,8 +201,9 @@ public machine validate_refinement_clause(
         index: u64
     ) -> RefinementCheckResult
         requires index <= base_machines.length
-        terminates by base_machines.length - index {
-        transition index < base_machines.length {
+        terminates by base_machines.length - index
+    {
+        let outcome: RefinementCheckResult = match index < base_machines.length {
             true -> {
                 let narrow: u8 = check_single_machine_narrowing(clause, base_machines[index]);
                 match narrow != REFINE_OK {
@@ -220,7 +228,8 @@ public machine validate_refinement_clause(
                             covered_count: base_machines.length
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -255,8 +264,9 @@ public machine finalize_provider_selections_in_place(
         already: u64
     ) -> ProviderFinalizeResult
         requires index <= occurrences.length
-        terminates by occurrences.length - index {
-        transition index < occurrences.length {
+        terminates by occurrences.length - index
+    {
+        let outcome: ProviderFinalizeResult = match index < occurrences.length {
             true -> {
                 let occ: u64 = occurrences[index] as u64;
                 match occ >= selections.length {
@@ -300,7 +310,8 @@ public machine finalize_provider_selections_in_place(
                     finalized_count: fin,
                     already_finalized_count: already
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -329,12 +340,13 @@ machine openings_lower_bound(
 ) -> u64
     requires low_index <= openings.length && remaining_span <= openings.length - low_index
     ensures result <= openings.length
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= openings.length - low_index {
+            match half_span < remaining_span && half_span <= openings.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     match openings[mid_index].state_symbol < state_symbol {
@@ -345,7 +357,8 @@ machine openings_lower_bound(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine openings_upper_bound(
@@ -356,12 +369,13 @@ machine openings_upper_bound(
 ) -> u64
     requires low_index <= openings.length && remaining_span <= openings.length - low_index
     ensures result >= low_index && result <= openings.length
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= openings.length - low_index {
+            match half_span < remaining_span && half_span <= openings.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     match openings[mid_index].state_symbol <= state_symbol {
@@ -372,7 +386,8 @@ machine openings_upper_bound(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary-searches a state-sorted package-opening table (`partition_point` + range),
@@ -382,7 +397,8 @@ public machine find_state_openings_range(
     state_symbol: u32
 ) -> OpeningRange
     ensures result.start <= openings.length
-    ensures result.count <= openings.length - result.start {
+    ensures result.count <= openings.length - result.start
+{
     let start: u64 = openings_lower_bound(openings, state_symbol, 0u64, openings.length);
     let end: u64 = openings_upper_bound(openings, state_symbol, start, openings.length - start);
     OpeningRange { start: start, count: end - start }
@@ -418,15 +434,17 @@ machine find_binding(
 ) -> u64
     requires index <= byte_length && byte_length <= bindings.length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true ->
             match bindings[index].symbol == sym {
                 true -> index,
                 _ -> find_binding(bindings, byte_length, sym, index + 1u64)
             },
         _ -> byte_length
-    }
+    };
+    outcome
 }
 
 machine invalidate_all(
@@ -436,15 +454,17 @@ machine invalidate_all(
 ) -> u64
     requires index <= byte_length && byte_length <= bindings.length
     ensures result == byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             let right: WitnessBindingRow = bindings[index];
             bindings[index] = WitnessBindingRow { symbol: right.symbol, stale: true };
             invalidate_all(bindings, byte_length, index + 1u64)
         },
         _ -> byte_length
-    }
+    };
+    outcome
 }
 
 machine record_binding(
@@ -453,9 +473,10 @@ machine record_binding(
     sym: u32
 ) -> u64
     requires byte_length <= bindings.length
-    ensures result <= bindings.length {
+    ensures result <= bindings.length
+{
     let hit: u64 = find_binding(bindings, byte_length, sym, 0u64);
-    match hit < byte_length {
+    let outcome: u64 = match hit < byte_length {
         true -> byte_length,
         _ ->
             match byte_length < bindings.length {
@@ -465,7 +486,8 @@ machine record_binding(
                 },
                 _ -> byte_length
             }
-    }
+    };
+    outcome
 }
 
 // Simulates WitnessBindings record/invalidate/read/assignment/return escape checks
@@ -475,7 +497,8 @@ public machine check_witness_escape_events(
     bindings: @mutable [WitnessBindingRow],
     binding_len: u64
 ) -> u8
-    requires binding_len <= bindings.length {
+    requires binding_len <= bindings.length
+{
     walk(events, 0u64, bindings, binding_len)
 
     machine walk(
@@ -485,8 +508,9 @@ public machine check_witness_escape_events(
         byte_length: u64
     ) -> u8
         requires index <= events.length && byte_length <= bindings.length
-        terminates by events.length - index {
-        transition index < events.length {
+        terminates by events.length - index
+    {
+        let outcome: u8 = match index < events.length {
             true -> {
                 let ev: EscapeEventRow = events[index];
                 match {
@@ -527,6 +551,7 @@ public machine check_witness_escape_events(
                 }
             },
             false -> ESC_OK
-        }
+        };
+        outcome
     }
 }

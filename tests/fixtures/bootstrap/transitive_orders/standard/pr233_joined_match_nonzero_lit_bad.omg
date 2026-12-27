@@ -20,11 +20,12 @@ public machine main() -> u8 {
         },
         false -> first <= out.rows.length && count <= out.rows.length - first
     };
-    transition !args_ok {
+    let outcome: u8 = match !args_ok {
         true -> 1u8,
         false -> {
             out.count = first + count;
             42u8
         }
-    }
+    };
+    outcome
 }

@@ -113,7 +113,7 @@ public machine permission_covers(
     child_permission: u64,
     upgrades_shared: bool8
 ) -> bool8 {
-    match permission_is_valid(parent_permission) && permission_is_valid(child_permission) {
+    let outcome: bool8 = match permission_is_valid(parent_permission) && permission_is_valid(child_permission) {
         false -> false,
         true ->
             match parent_permission == PERM_OWNED {
@@ -128,7 +128,8 @@ public machine permission_covers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Compute the attenuated permission when projecting with `requested_permission`.
@@ -138,10 +139,11 @@ public machine attenuate_permission(
     requested_permission: u64,
     upgrades_shared: bool8
 ) -> u64 {
-    match permission_covers(base_permission, requested_permission, upgrades_shared) {
+    let outcome: u64 = match permission_covers(base_permission, requested_permission, upgrades_shared) {
         true -> requested_permission,
         false -> PERM_NONE
-    }
+    };
+    outcome
 }
 
 public machine origin_step_equal(
@@ -156,7 +158,7 @@ public machine origin_step_covered_by(
     child_step: OriginStep,
     parent_step: OriginStep
 ) -> bool8 {
-    match step_kind_is_valid(child_step.kind) && step_kind_is_valid(parent_step.kind) {
+    let outcome: bool8 = match step_kind_is_valid(child_step.kind) && step_kind_is_valid(parent_step.kind) {
         false -> false,
         true ->
             match parent_step.kind == STEP_ALL_ELEMENTS {
@@ -175,7 +177,8 @@ public machine origin_step_covered_by(
                         false -> origin_step_equal(child_step, parent_step)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Check whether two individual steps can refer to overlapping storage.
@@ -183,7 +186,7 @@ public machine origin_steps_overlap(
     left_step: OriginStep,
     right_step: OriginStep
 ) -> bool8 {
-    match step_kind_is_valid(left_step.kind) && step_kind_is_valid(right_step.kind) {
+    let outcome: bool8 = match step_kind_is_valid(left_step.kind) && step_kind_is_valid(right_step.kind) {
         false -> true,
         true ->
             match left_step.kind == STEP_FIELD && right_step.kind == STEP_FIELD {
@@ -222,7 +225,8 @@ public machine origin_steps_overlap(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine steps_prefix_covered_loop(
@@ -238,15 +242,17 @@ machine steps_prefix_covered_loop(
     requires parent_len <= child_steps.length - child_start
     requires parent_len <= parent_steps.length - parent_start
     requires step_index <= parent_len
-    terminates by parent_len - step_index {
-    match step_index < parent_len {
+    terminates by parent_len - step_index
+{
+    let outcome: bool8 = match step_index < parent_len {
         false -> true,
         true ->
             match origin_step_covered_by(child_steps[child_start + step_index], parent_steps[parent_start + step_index]) {
                 false -> false,
                 true -> steps_prefix_covered_loop(child_steps, child_start, parent_steps, parent_start, parent_len, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine steps_exact_equal_loop(
@@ -262,15 +268,17 @@ machine steps_exact_equal_loop(
     requires step_len <= left_steps.length - left_start
     requires step_len <= right_steps.length - right_start
     requires step_index <= step_len
-    terminates by step_len - step_index {
-    match step_index < step_len {
+    terminates by step_len - step_index
+{
+    let outcome: bool8 = match step_index < step_len {
         false -> true,
         true ->
             match origin_step_equal(left_steps[left_start + step_index], right_steps[right_start + step_index]) {
                 false -> false,
                 true -> steps_exact_equal_loop(left_steps, left_start, right_steps, right_start, step_len, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine origin_atom_equal(
@@ -281,7 +289,7 @@ public machine origin_atom_equal(
 ) -> bool8 {
     let headers_match: bool8 = left_atom.root_place == right_atom.root_place && left_atom.root_version == right_atom.root_version && left_atom.step_len == right_atom.step_len
         && left_atom.permission == right_atom.permission;
-    match headers_match {
+    let outcome: bool8 = match headers_match {
         false -> false,
         true ->
             match left_atom.step_start <= left_steps.length && left_atom.step_len <= left_steps.length - left_atom.step_start && right_atom.step_start <= right_steps.length
@@ -289,7 +297,8 @@ public machine origin_atom_equal(
                 false -> false,
                 true -> steps_exact_equal_loop(left_steps, left_atom.step_start, right_steps, right_atom.step_start, left_atom.step_len, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unified inductive reborrow coverage for a single atom (`OriginAtom::covered_by`):
@@ -305,7 +314,7 @@ public machine origin_atom_covered_by(
     parent_steps: @[OriginStep],
     upgrades_shared: bool8
 ) -> u64 {
-    match child_atom.root_place != parent_atom.root_place {
+    let outcome: u64 = match child_atom.root_place != parent_atom.root_place {
         true -> ORIGIN_ERR_MISSING_OWNER,
         false ->
             match child_atom.root_version != parent_atom.root_version {
@@ -337,7 +346,8 @@ public machine origin_atom_covered_by(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_covering_parent_loop(
@@ -352,8 +362,9 @@ machine find_covering_parent_loop(
 ) -> u64
     requires parent_count <= parent_atoms.length
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index {
-    match parent_index < parent_count {
+    terminates by parent_count - parent_index
+{
+    let outcome: u64 = match parent_index < parent_count {
         false -> best_error,
         true -> {
             let status: u64 = origin_atom_covered_by(child_atom, child_steps, parent_atoms[parent_index], parent_steps, upgrades_shared);
@@ -378,7 +389,8 @@ machine find_covering_parent_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_children_covered_loop(
@@ -394,8 +406,9 @@ machine all_children_covered_loop(
     requires child_count <= child_atoms.length
     requires parent_count <= parent_atoms.length
     requires child_index <= child_count
-    terminates by child_count - child_index {
-    match child_index < child_count {
+    terminates by child_count - child_index
+{
+    let outcome: u64 = match child_index < child_count {
         false -> ORIGIN_OK,
         true -> {
             let cover_status: u64 = find_covering_parent_loop(
@@ -423,7 +436,8 @@ machine all_children_covered_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unified set-level reborrow coverage (`OriginSet::covered_by`):
@@ -438,8 +452,9 @@ public machine origin_set_covered_by(
     upgrades_shared: bool8
 ) -> u64
     requires child_count <= child_atoms.length
-    requires parent_count <= parent_atoms.length {
-    match child_count == 0u64 || parent_count == 0u64 {
+    requires parent_count <= parent_atoms.length
+{
+    transition child_count == 0u64 || parent_count == 0u64 {
         true -> ORIGIN_ERR_MISSING_OWNER,
         false -> all_children_covered_loop(child_atoms, child_count, child_steps, parent_atoms, parent_count, parent_steps, 0u64, upgrades_shared)
     }
@@ -458,15 +473,17 @@ machine steps_overlap_loop(
     requires common_len <= left_steps.length - left_start
     requires common_len <= right_steps.length - right_start
     requires step_index <= common_len
-    terminates by common_len - step_index {
-    match step_index < common_len {
+    terminates by common_len - step_index
+{
+    let outcome: bool8 = match step_index < common_len {
         false -> true,
         true ->
             match origin_steps_overlap(left_steps[left_start + step_index], right_steps[right_start + step_index]) {
                 false -> false,
                 true -> steps_overlap_loop(left_steps, left_start, right_steps, right_start, common_len, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unified conflict check between two compositional origin atoms.
@@ -478,7 +495,7 @@ public machine origin_atoms_conflict(
 ) -> u64 {
     let left_exclusive: bool8 = permission_is_exclusive(left_atom.permission);
     let right_exclusive: bool8 = permission_is_exclusive(right_atom.permission);
-    match !left_exclusive && !right_exclusive {
+    let outcome: u64 = match !left_exclusive && !right_exclusive {
         true -> ORIGIN_CONFLICT_NONE,
         false ->
             match left_atom.root_place != right_atom.root_place {
@@ -504,7 +521,8 @@ public machine origin_atoms_conflict(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_steps_loop(
@@ -520,14 +538,15 @@ machine copy_steps_loop(
     requires dest_start <= dest_steps.length
     requires step_count <= dest_steps.length - dest_start
     requires step_index <= step_count
-    terminates by step_count - step_index {
+    terminates by step_count - step_index
+{
     match step_index < step_count {
         false -> {},
         true -> {
             dest_steps[dest_start + step_index] = source_steps[source_start + step_index];
             copy_steps_loop(source_steps, source_start, step_count, step_index + 1u64, dest_steps, dest_start)
         }
-    }
+    };
 }
 
 machine atom_exists_in_range_loop(
@@ -540,15 +559,17 @@ machine atom_exists_in_range_loop(
 ) -> bool8
     requires out_count <= out_atoms.length
     requires scan_index <= out_count
-    terminates by out_count - scan_index {
-    match scan_index < out_count {
+    terminates by out_count - scan_index
+{
+    let outcome: bool8 = match scan_index < out_count {
         false -> false,
         true ->
             match origin_atom_equal(candidate, candidate_steps, out_atoms[scan_index], out_steps) {
                 true -> true,
                 false -> atom_exists_in_range_loop(candidate, candidate_steps, out_atoms, out_count, out_steps, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine last_step_is_reborrow(
@@ -557,8 +578,9 @@ machine last_step_is_reborrow(
     step_len: u64
 ) -> bool8
     requires step_start <= steps.length
-    requires step_len <= steps.length - step_start {
-    match step_len > 0u64 {
+    requires step_len <= steps.length - step_start
+{
+    let outcome: bool8 = match step_len > 0u64 {
         false -> false,
         true -> {
             let last_offset: u64 = step_len - 1u64;
@@ -567,7 +589,8 @@ machine last_step_is_reborrow(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine origin_project_loop(
@@ -587,8 +610,9 @@ machine origin_project_loop(
     requires atom_index <= source_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by source_count - atom_index {
-    match atom_index < source_count {
+    terminates by source_count - atom_index
+{
+    let outcome: OriginMutationResult = match atom_index < source_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
                 atom_len: out_atom_count,
@@ -665,7 +689,8 @@ machine origin_project_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Closure under projection: appends `projected_step` to every atom in the source set
@@ -680,8 +705,9 @@ public machine origin_project(
     out_atoms: @mutable [OriginAtom],
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
-    requires source_count <= source_atoms.length {
-    match step_kind_is_valid(projected_step.kind) && permission_is_valid(requested_permission) {
+    requires source_count <= source_atoms.length
+{
+    let outcome: OriginMutationResult = match step_kind_is_valid(projected_step.kind) && permission_is_valid(requested_permission) {
         false -> OriginMutationResult {
                 status: ORIGIN_ERR_INVALID_TAG,
                 atom_len: 0u64,
@@ -709,7 +735,8 @@ public machine origin_project(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine origin_append_unique_loop(
@@ -726,8 +753,9 @@ machine origin_append_unique_loop(
     requires atom_index <= source_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by source_count - atom_index {
-    match atom_index < source_count {
+    terminates by source_count - atom_index
+{
+    let outcome: OriginMutationResult = match atom_index < source_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
                 atom_len: out_atom_count,
@@ -777,7 +805,8 @@ machine origin_append_unique_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Closure under branch join: unions two OriginSets into a deduplicated OriginSet.
@@ -792,9 +821,10 @@ public machine origin_join(
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
     requires left_count <= left_atoms.length
-    requires right_count <= right_atoms.length {
+    requires right_count <= right_atoms.length
+{
     let after_left: OriginMutationResult = origin_append_unique_loop(left_atoms, left_count, left_steps, 0u64, out_atoms, 0u64, out_steps, 0u64);
-    match after_left.status == ORIGIN_OK && after_left.atom_len <= out_atoms.length && after_left.step_len <= out_steps.length {
+    transition after_left.status == ORIGIN_OK && after_left.atom_len <= out_atoms.length && after_left.step_len <= out_steps.length {
         false -> after_left,
         true -> origin_append_unique_loop(right_atoms, right_count, right_steps, 0u64, out_atoms, after_left.atom_len, out_steps, after_left.step_len)
     }
@@ -818,8 +848,9 @@ machine transfer_single_callee_atom_loop(
     requires arg_offset <= arg_len
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by arg_len - arg_offset {
-    match arg_offset < arg_len {
+    terminates by arg_len - arg_offset
+{
+    let outcome: OriginMutationResult = match arg_offset < arg_len {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
                 atom_len: out_atom_count,
@@ -888,7 +919,8 @@ machine transfer_single_callee_atom_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine origin_call_transfer_loop(
@@ -908,8 +940,9 @@ machine origin_call_transfer_loop(
     requires callee_index <= callee_count
     requires out_atom_count <= out_atoms.length
     requires out_step_count <= out_steps.length
-    terminates by callee_count - callee_index {
-    match callee_index < callee_count {
+    terminates by callee_count - callee_index
+{
+    let outcome: OriginMutationResult = match callee_index < callee_count {
         false -> OriginMutationResult {
                 status: ORIGIN_OK,
                 atom_len: out_atom_count,
@@ -968,7 +1001,8 @@ machine origin_call_transfer_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Closure under call transfer: substitutes each callee return atom's formal parameter
@@ -984,8 +1018,9 @@ public machine origin_call_transfer(
     out_atoms: @mutable [OriginAtom],
     out_steps: @mutable [OriginStep]
 ) -> OriginMutationResult
-    requires callee_count <= callee_atoms.length {
-    match callee_count == 0u64 {
+    requires callee_count <= callee_atoms.length
+{
+    transition callee_count == 0u64 {
         true -> OriginMutationResult {
                 status: ORIGIN_ERR_MISSING_OWNER,
                 atom_len: 0u64,

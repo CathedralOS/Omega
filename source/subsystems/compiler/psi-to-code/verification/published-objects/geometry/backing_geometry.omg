@@ -128,8 +128,9 @@ public machine source_operation_position(
         found_ord: u32
     ) -> SourceOpPositionResult
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: SourceOpPositionResult = match row_index < rows.length {
             true -> {
                 let row: SourceOpRow = rows[row_index];
                 match row.has_psi_operation && row.psi_operation == operation {
@@ -146,7 +147,8 @@ public machine source_operation_position(
                     true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
                     false -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -158,28 +160,31 @@ public machine source_operation_position_sorted(
     sorted_rows: @[SourceOpRow],
     operation: u64
 ) -> SourceOpPositionResult {
-    match sorted_rows.length <= 1u64 || is_sorted_ops(sorted_rows, 1u64) {
+    let outcome: SourceOpPositionResult = match sorted_rows.length <= 1u64 || is_sorted_ops(sorted_rows, 1u64) {
         false -> source_operation_position(sorted_rows, operation),
         true -> {
             let start: u64 = lower_bound(sorted_rows, operation, 0u64, sorted_rows.length);
             scan_cluster(sorted_rows, operation, start, false, 0u32, 0u32)
         }
-    }
+    };
+    outcome
 
     machine is_sorted_ops(
         rows: @[SourceOpRow],
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match index > 0u64 && rows[index - 1u64].psi_operation > rows[index].psi_operation {
                     true -> false,
                     false -> is_sorted_ops(rows, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine scan_cluster(
@@ -191,8 +196,9 @@ public machine source_operation_position_sorted(
         found_ord: u32
     ) -> SourceOpPositionResult
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length && rows[index].psi_operation == target_op {
+        terminates by rows.length - index
+    {
+        let outcome: SourceOpPositionResult = match index < rows.length && rows[index].psi_operation == target_op {
             true -> {
                 let row: SourceOpRow = rows[index];
                 match row.has_psi_operation {
@@ -209,7 +215,8 @@ public machine source_operation_position_sorted(
                     true -> SourceOpPositionResult { status: POS_OK, block_id: found_block, ordinal: found_ord },
                     false -> SourceOpPositionResult { status: POS_MISSING, block_id: 0u32, ordinal: 0u32 }
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -220,11 +227,12 @@ public machine source_operation_position_sorted(
     ) -> u64
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         ensures result <= rows.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < rows.length - low_index {
+                match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -232,7 +240,7 @@ public machine source_operation_position_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(rows, target_op, next_low, next_span),
                                     false -> low_index
                                 }
@@ -243,7 +251,8 @@ public machine source_operation_position_sorted(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -267,7 +276,7 @@ public machine selected_origin_matches(
     expected_boundary: u32,
     expected_callee: u32
 ) -> bool8 {
-    match origin_kind {
+    transition origin_kind {
         0u8 -> false,
         1u8 -> actual_boundary == expected_boundary && entry_or_candidate == expected_callee,
         2u8 -> actual_boundary == expected_boundary && provider_boundary == expected_boundary && entry_or_candidate == expected_callee,
@@ -294,8 +303,9 @@ public machine verify_resident_backing(
         found_index: u64
     ) -> u8
         requires plan_index <= plans.length && (!seen || found_index < plans.length)
-        terminates by plans.length - plan_index {
-        transition plan_index < plans.length {
+        terminates by plans.length - plan_index
+    {
+        let outcome: u8 = match plan_index < plans.length {
             true ->
                 match plans[plan_index].carrier == carrier {
                     true ->
@@ -316,7 +326,8 @@ public machine verify_resident_backing(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -328,14 +339,14 @@ public machine verify_resident_backing_sorted(
     resident_schema: u32,
     resident_commitment: u64
 ) -> u8 {
-    match sorted_plans.length <= 1u64 || is_sorted_plans(sorted_plans, 1u64) {
+    let outcome: u8 = match sorted_plans.length <= 1u64 || is_sorted_plans(sorted_plans, 1u64) {
         false -> verify_resident_backing(sorted_plans, resident_carrier, resident_schema, resident_commitment),
         true -> {
             let start: u64 = lower_bound(sorted_plans, resident_carrier, 0u64, sorted_plans.length);
-            transition start < sorted_plans.length && sorted_plans[start].carrier == resident_carrier {
+            match start < sorted_plans.length && sorted_plans[start].carrier == resident_carrier {
                 true -> {
                     let next_index: u64 = start + 1u64;
-                    transition next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
+                    match next_index < sorted_plans.length && sorted_plans[next_index].carrier == resident_carrier {
                         true -> BG_ERR_RESIDENT_NOT_UNIQUE,
                         false -> {
                             let plan: ResidentPlanRow = sorted_plans[start];
@@ -349,22 +360,25 @@ public machine verify_resident_backing_sorted(
                 false -> BG_ERR_RESIDENT_NOT_UNIQUE
             }
         }
-    }
+    };
+    outcome
 
     machine is_sorted_plans(
         plans: @[ResidentPlanRow],
         index: u64
     ) -> bool8
         requires index <= plans.length
-        terminates by plans.length - index {
-        transition index < plans.length {
+        terminates by plans.length - index
+    {
+        let outcome: bool8 = match index < plans.length {
             true ->
                 match index > 0u64 && plans[index - 1u64].carrier > plans[index].carrier {
                     true -> false,
                     false -> is_sorted_plans(plans, index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -375,11 +389,12 @@ public machine verify_resident_backing_sorted(
     ) -> u64
         requires low_index <= plans.length && remaining_span <= plans.length - low_index
         ensures result <= plans.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < plans.length - low_index {
+                match half_span < remaining_span && half_span < plans.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -387,7 +402,7 @@ public machine verify_resident_backing_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= plans.length && next_span <= plans.length - next_low && next_span < remaining_span {
+                                match next_low <= plans.length && next_span <= plans.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(plans, target_carrier, next_low, next_span),
                                     false -> low_index
                                 }
@@ -398,7 +413,8 @@ public machine verify_resident_backing_sorted(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -407,7 +423,7 @@ public machine verify_ram_backing_geometry(
     check: RamGeometryCheck,
     slots: @[LocalAllocationSlot]
 ) -> u8 {
-    match !check.projection_exact || check.projection_indirect || check.has_window || check.has_captured_at {
+    transition !check.projection_exact || check.projection_indirect || check.has_window || check.has_captured_at {
         true -> BG_ERR_PROJECTION_INEXACT,
         false -> find_and_check(check, slots, 0u64, false, 0u64)
     }
@@ -420,8 +436,9 @@ public machine verify_ram_backing_geometry(
         found_index: u64
     ) -> u8
         requires slot_index <= slots.length && (!seen || found_index < slots.length)
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        let outcome: u8 = match slot_index < slots.length {
             true -> {
                 let slot: LocalAllocationSlot = slots[slot_index];
                 match slot.has_structural_place && slot.structural_place == check.source_place {
@@ -455,7 +472,8 @@ public machine verify_ram_backing_geometry(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -468,15 +486,17 @@ machine bg_small_on_stack(
     frame_index: u64
 ) -> bool8
     requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
-    terminates by top - frame_index {
-    transition frame_index < top {
+    terminates by top - frame_index
+{
+    let outcome: bool8 = match frame_index < top {
         true ->
             match stack_m[frame_index] == mask && stack_o[frame_index] == offset {
                 true -> true,
                 false -> bg_small_on_stack(stack_m, stack_o, top, mask, offset, frame_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine bg_small_dfs(
@@ -495,8 +515,9 @@ machine bg_small_dfs(
         && stack_had_in.length >= MAX_BG_WORK
         && top <= MAX_BG_WORK
         && steps <= 256u64
-    terminates by 256u64 - steps {
-    match {
+    terminates by 256u64 - steps
+{
+    let outcome: u8 = match {
         top == 0u64 -> BG_OK,
         steps >= 256u64 -> BG_ERR_CYCLIC_ORIGIN,
         _ -> {
@@ -533,7 +554,8 @@ machine bg_small_dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BackingGeometry::check_origin` caller-substitution closure over incoming calls:
@@ -544,7 +566,7 @@ public machine verify_incoming_origin_closure(
     start_origin_id: u32,
     edges: @[IncomingOriginEdge]
 ) -> u8 {
-    match start_machine == entry_machine {
+    let outcome: u8 = match start_machine == entry_machine {
         true -> BG_ERR_ENTRY_UNCLOSED,
         false -> {
             mutable stack_m: [u32; 32];
@@ -557,7 +579,8 @@ public machine verify_incoming_origin_closure(
             stack_had_in[0u64] = false;
             bg_small_dfs(entry_machine, edges, @mutable stack_m[..], @mutable stack_o[..], @mutable stack_edge[..], @mutable stack_had_in[..], 1u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 public const BG_ERR_CAPACITY: u8 = 10u8;
@@ -590,14 +613,15 @@ machine bg_zero_u32_step(
 )
     requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             buffer[index] = 0u32;
             bg_zero_u32_step(buffer, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine bg_zero_u8_step(
@@ -607,14 +631,15 @@ machine bg_zero_u8_step(
 )
     requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             buffer[index] = 0u8;
             bg_zero_u8_step(buffer, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine bg_count_in_degrees_step(
@@ -625,8 +650,9 @@ machine bg_count_in_degrees_step(
 ) -> bool8
     requires node_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: IncomingOriginEdgeU32 = edges[index];
@@ -646,7 +672,8 @@ machine bg_count_in_degrees_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bg_prefix_sum_step(
@@ -658,8 +685,9 @@ machine bg_prefix_sum_step(
 ) -> bool8
     requires node_count < offsets.length && node_count <= cursors.length && index <= node_count && running <= BG_U32_CSR_MAX
     reaches none
-    terminates by node_count - index {
-    transition index == node_count {
+    terminates by node_count - index
+{
+    let outcome: bool8 = match index == node_count {
         true -> {
             offsets[node_count] = running as u32;
             true
@@ -675,7 +703,8 @@ machine bg_prefix_sum_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bg_scatter_edges_step(
@@ -687,8 +716,9 @@ machine bg_scatter_edges_step(
 ) -> bool8
     requires node_count <= cursors.length && edges.length < BG_U32_CSR_MAX && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let callee_u: u64 = edges[index].callee_node as u64;
@@ -708,7 +738,8 @@ machine bg_scatter_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data BgCsrStepOut {
@@ -720,14 +751,16 @@ data BgCsrStepOut {
 machine bg_csr_stop(
     status: u8
 ) -> BgCsrStepOut
-    reaches none {
+    reaches none
+{
     BgCsrStepOut { done: true, status: status, next_top: 0u64 }
 }
 
 machine bg_csr_continue(
     next_top: u64
 ) -> BgCsrStepOut
-    reaches none {
+    reaches none
+{
     BgCsrStepOut { done: false, status: BG_OK, next_top: next_top }
 }
 
@@ -747,9 +780,10 @@ machine bg_origin_csr_step_edge(
     requires node_count > 0u64 && node_count < BG_U32_CSR_MAX && node_count <= nodes.length
     requires node_count + 1u64 <= offsets.length && node_count <= state.length && node_count <= stack.length
     requires field_value < top && top <= node_count
-    reaches none {
+    reaches none
+{
     let slot: u64 = frame.edge_cursor as u64;
-    match frame.edge_cursor < 4294967294u32 && slot < edge_order.length {
+    let outcome: BgCsrStepOut = match frame.edge_cursor < 4294967294u32 && slot < edge_order.length {
         false -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
         true -> {
             stack[field_value].edge_cursor = frame.edge_cursor + 1u32;
@@ -764,11 +798,11 @@ machine bg_origin_csr_step_edge(
                         edge.caller_is_backing_local != 0u32 -> bg_csr_continue(top),
                         !(caller_u < node_count) -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         nodes[caller_u].machine_id == entry_machine -> bg_csr_stop(BG_ERR_ENTRY_UNCLOSED),
-                        state [caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
-                        state [caller_u] == 2u8 -> bg_csr_continue(top),
+                        state[caller_u] == 1u8 -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
+                        state[caller_u] == 2u8 -> bg_csr_continue(top),
                         !(top < node_count) -> bg_csr_stop(BG_ERR_CYCLIC_ORIGIN),
                         _ -> {
-                            state [caller_u] = 1u8;
+                            state[caller_u] = 1u8;
                             stack[top] = OriginDfsFrame {
                                 node_idx: edge.caller_node,
                                 edge_cursor: offsets[caller_u],
@@ -780,7 +814,8 @@ machine bg_origin_csr_step_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bg_origin_dfs_csr_step(
@@ -799,8 +834,9 @@ machine bg_origin_dfs_csr_step(
     requires node_count + 1u64 <= offsets.length && node_count <= state.length && node_count <= stack.length
     requires top <= node_count
     reaches none
-    terminates by steps_left {
-    match {
+    terminates by steps_left
+{
+    let outcome: u8 = match {
         top == 0u64 -> BG_OK,
         steps_left == 0u64 -> BG_ERR_CYCLIC_ORIGIN,
         _ -> {
@@ -814,7 +850,7 @@ machine bg_origin_dfs_csr_step(
                     let step: BgCsrStepOut = match {
                         frame.edge_cursor >= end_edge && frame.had_incoming == 0u32 -> bg_csr_stop(BG_ERR_NO_INCOMING_CALLERS),
                         frame.edge_cursor >= end_edge -> {
-                            state [unit_value] = 2u8;
+                            state[unit_value] = 2u8;
                             bg_csr_continue(field_value)
                         },
                         _ -> bg_origin_csr_step_edge(entry_machine, node_count, nodes, edges, offsets, edge_order, state, stack, field_value, frame, top)
@@ -828,7 +864,8 @@ machine bg_origin_dfs_csr_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V + E) flat-CSR 3-color iterative DFS origin-closure verifier over
@@ -846,10 +883,11 @@ public machine verify_incoming_origin_closure_csr_u32(
     state_scratch: @mutable [u8],
     stack_scratch: @mutable [OriginDfsFrame]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let start_u: u64 = start_node_idx as u64;
     let bad_dims: bool8 = node_count == 0u64 || node_count >= BG_U32_CSR_MAX || edges.length >= BG_U32_CSR_MAX || start_u >= node_count || node_count > nodes.length;
-    match {
+    let outcome: u8 = match {
         bad_dims -> BG_ERR_NO_INCOMING_CALLERS,
         node_count + 1u64 > offsets_scratch.length || node_count > cursors_scratch.length || edges.length > edge_order_scratch.length || node_count > state_scratch.length || node_count > stack_scratch.length ->
             BG_ERR_CAPACITY,
@@ -886,5 +924,6 @@ public machine verify_incoming_origin_closure_csr_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -42,21 +42,22 @@ public data AtomicObservationKind [copy] {
 public machine low_bit_mask_u64(
     width: u64
 ) -> u64 {
-    match width == 0u64 || width > 64u64 {
+    let outcome: u64 = match width == 0u64 || width > 64u64 {
         true -> 0u64,
         false ->
             match width == 64u64 {
                 true -> 18446744073709551615u64,
                 false -> (1u64 << width) - 1u64
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_low_bit_mask(
     arch: TargetArchKind,
     width: u64
 ) -> LowBitMaskStrategy {
-    match width == 0u64 || width > 64u64 {
+    let outcome: LowBitMaskStrategy = match width == 0u64 || width > 64u64 {
         true -> LowBitMaskStrategy::Invalid,
         false ->
             match width == 64u64 {
@@ -86,7 +87,8 @@ public machine classify_low_bit_mask(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_bit_fragment(
@@ -99,7 +101,7 @@ public machine validate_bit_fragment(
     let frag_ok: bool8 = width >= 1u64 && width <= 64u64;
     let dst_ok: bool8 = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
     let src_ok: bool8 = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
-    match width_ok && frag_ok && dst_ok && src_ok {
+    transition width_ok && frag_ok && dst_ok && src_ok {
         true -> ContainerValidation { valid: true, width_bytes: container_width_bits / 8u64 },
         false -> ContainerValidation { valid: false, width_bytes: 0u64 }
     }
@@ -110,14 +112,16 @@ machine wrapping_shl_u64(
     shift: u64
 ) -> u64
     requires shift < 64u64
-    terminates by shift {
-    match shift == 0u64 {
+    terminates by shift
+{
+    let outcome: u64 = match shift == 0u64 {
         true -> value,
         false -> {
             let low63: u64 = value & 9223372036854775807u64;
             wrapping_shl_u64(low63 * 2u64, shift - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine extract_fragment_bits(
@@ -129,7 +133,8 @@ public machine extract_fragment_bits(
     requires destination_lsb < 64u64
     requires source_lsb < 64u64
     requires width >= 1u64
-    requires width <= 64u64 {
+    requires width <= 64u64
+{
     let shifted: u64 = container_word >> destination_lsb;
     let masked: u64 = shifted & low_bit_mask_u64(width);
     wrapping_shl_u64(masked, source_lsb)
@@ -145,7 +150,8 @@ public machine insert_fragment_bits(
     requires destination_lsb < 64u64
     requires source_lsb < 64u64
     requires width >= 1u64
-    requires width <= 64u64 {
+    requires width <= 64u64
+{
     let source_mask: u64 = low_bit_mask_u64(width);
     let destination_mask: u64 = wrapping_shl_u64(source_mask, destination_lsb);
     let preserved: u64 = container_word & (destination_mask ^ 18446744073709551615u64);
@@ -159,7 +165,7 @@ public machine classify_scalar_access_route(
     declared_byte_size: u64,
     codec_matches_canonical: bool8
 ) -> ScalarAccessRoute {
-    match codec_byte_size != declared_byte_size || codec_byte_size == 0u64 || codec_byte_size > 8u64 {
+    let outcome: ScalarAccessRoute = match codec_byte_size != declared_byte_size || codec_byte_size == 0u64 || codec_byte_size > 8u64 {
         true -> ScalarAccessRoute::Invalid,
         false -> {
             let odd_width: bool8 = codec_byte_size == 3u64 || codec_byte_size == 5u64 || codec_byte_size == 6u64 || codec_byte_size == 7u64;
@@ -168,7 +174,8 @@ public machine classify_scalar_access_route(
                 false -> ScalarAccessRoute::DirectMemory
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_store_types_compatible(
@@ -186,7 +193,7 @@ public machine select_atomic_outcome_value(
     proposed: u64,
     tag: u64
 ) -> u64 {
-    match observation {
+    let outcome: u64 = match observation {
         AtomicObservationKind::Observing -> prior,
         AtomicObservationKind::NonObserving -> {
             let committed_mask: u64 = match tag == 1u64 {
@@ -196,7 +203,8 @@ public machine select_atomic_outcome_value(
             let selected: u64 = (prior ^ proposed) & committed_mask;
             proposed ^ selected
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_float_classify_result(

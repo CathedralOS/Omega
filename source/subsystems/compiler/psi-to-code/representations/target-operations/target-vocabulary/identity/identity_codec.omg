@@ -94,7 +94,7 @@ public machine encode_option_u64(
     some: bool8,
     value: u64
 ) {
-    transition some {
+    match some {
         true -> {
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, value);
@@ -102,7 +102,7 @@ public machine encode_option_u64(
         false -> {
             |de|::dde_byte(enc, 0u8);
         }
-    }
+    };
 }
 
 // Mirrors `identity::encode_ids` (zero-allocation streaming).
@@ -119,14 +119,15 @@ public machine encode_ids(
         index: u64
     )
         requires index <= values.length
-        terminates by values.length - index {
-        transition index < values.length {
+        terminates by values.length - index
+    {
+        match index < values.length {
             true -> {
                 |de|::dde_u64(enc, values[index]);
                 write_each(enc, values, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -135,7 +136,7 @@ public machine encode_integer(
     enc: @mutable |de|::DomainDigestEncoder,
     value: WireIntegerValue
 ) {
-    transition value.is_unsigned {
+    match value.is_unsigned {
         true -> {
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u64(enc, value.raw_bits);
@@ -144,7 +145,7 @@ public machine encode_integer(
             |de|::dde_byte(enc, 0u8);
             |de|::dde_u64(enc, value.raw_bits);
         }
-    }
+    };
 }
 
 // Mirrors `identity::encode_register`.
@@ -178,20 +179,20 @@ public machine encode_scalar_type(
     callable_contract: u64
 ) {
     |de|::dde_byte(enc, tag);
-    transition tag == WIRE_SCALAR_INTEGER {
+    match tag == WIRE_SCALAR_INTEGER {
         true -> encode_closed_integer_type(enc, integer),
         false -> {
-            transition tag == WIRE_SCALAR_FLOAT {
+            match tag == WIRE_SCALAR_FLOAT {
                 true -> |de|::dde_byte(enc, float_format),
                 false -> {
-                    transition tag == WIRE_SCALAR_CALLABLE {
+                    match tag == WIRE_SCALAR_CALLABLE {
                         true -> |de|::dde_u64(enc, callable_contract),
                         false -> {}
                     }
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `identity::encode_work`.
@@ -208,8 +209,9 @@ public machine encode_work(
         index: u64
     )
         requires index <= work.length
-        terminates by work.length - index {
-        transition index < work.length {
+        terminates by work.length - index
+    {
+        match index < work.length {
             true -> {
                 let row: WireWorkSettlement = work[index];
                 |de|::dde_byte(enc, row.site_kind);
@@ -218,7 +220,7 @@ public machine encode_work(
                 write_each(enc, work, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -236,10 +238,10 @@ public machine encode_shape(
         shape: WireValueShape
     ) {
         |de|::dde_byte(enc, shape.class_tag);
-        transition shape.class_tag == CLASS_HFA {
+        match shape.class_tag == CLASS_HFA {
             true -> |de|::dde_byte(enc, shape.class_arg0),
             false -> {
-                transition shape.class_tag == CLASS_SYSV_AGGREGATE {
+                match shape.class_tag == CLASS_SYSV_AGGREGATE {
                     true -> {
                         |de|::dde_byte(enc, shape.class_arg0);
                         |de|::dde_byte(enc, shape.class_arg1);
@@ -247,7 +249,7 @@ public machine encode_shape(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -267,12 +269,13 @@ public machine encode_suspension_site(
 public machine code_catalog_encoded_len(
     callable_bytes_len: u64
 ) -> u64 {
-    transition callable_bytes_len <= 18446744073709551607u64 {
+    let outcome: u64 = match callable_bytes_len <= 18446744073709551607u64 {
         true -> {
             8u64 + callable_bytes_len
         },
         false -> 18446744073709551615u64
-    }
+    };
+    outcome
 }
 
 public machine encode_code_catalog_frame(

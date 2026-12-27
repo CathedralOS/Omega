@@ -44,7 +44,8 @@ public machine component_input_membership_slice(
     input_index: u32,
     domain: u32
 ) -> OptDomainId
-    requires count <= memberships.length {
+    requires count <= memberships.length
+{
     scan(memberships, count, input_index, domain, 0u64)
 
     machine scan(
@@ -55,8 +56,9 @@ public machine component_input_membership_slice(
         index: u64
     ) -> OptDomainId
         requires count <= memberships.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: OptDomainId = match index < count {
             true -> {
                 let entry: MembershipMapEntry = memberships[index];
                 match entry.input_index == input_index && entry.source_domain == domain {
@@ -65,7 +67,8 @@ public machine component_input_membership_slice(
                 }
             },
             _ -> OptDomainId { found: false, domain: 0u32 }
-        }
+        };
+        outcome
     }
 }
 
@@ -74,7 +77,8 @@ public machine component_result_membership_slice(
     count: u64,
     domain: u32
 ) -> OptDomainId
-    requires count <= memberships.length {
+    requires count <= memberships.length
+{
     scan(memberships, count, domain, 0u64)
 
     machine scan(
@@ -84,8 +88,9 @@ public machine component_result_membership_slice(
         index: u64
     ) -> OptDomainId
         requires count <= memberships.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: OptDomainId = match index < count {
             true -> {
                 let entry: MembershipMapEntry = memberships[index];
                 match entry.source_domain == domain {
@@ -94,7 +99,8 @@ public machine component_result_membership_slice(
                 }
             },
             _ -> OptDomainId { found: false, domain: 0u32 }
-        }
+        };
+        outcome
     }
 }
 
@@ -133,7 +139,7 @@ public machine admit_component_provider(
     out_region_args: @mutable [u32]
 ) -> u8 {
     $out = zero_value::<AdmittedComponentProvider>();
-    transition {
+    let outcome: u8 = match {
         receiver_ident_count > receiver_ident_spans.length || receiver_boundary_count > receiver_boundaries.length || provider_ident_count > provider_ident_spans.length || provider_boundary_count > provider_boundaries.length || provider_machine_count > provider_machines.length || provider_candidate_count > provider_candidates.length || provider_region_arg_count > provider_region_args.length || tokens.length != sites.length ->
             COMP_ERR_PROVIDER_ADMISSION,
         _ -> {
@@ -219,5 +225,6 @@ public machine admit_component_provider(
                 }
             }
         }
-    }
+    };
+    outcome
 }

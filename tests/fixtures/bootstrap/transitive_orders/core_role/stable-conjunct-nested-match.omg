@@ -2,15 +2,19 @@ data Env { count: u64; vals: [u64; 128]; }
 machine helper(x: u64) -> bool8 { x == 1 }
 machine find(env: @Env, i: u64) -> u64 terminates? {
     transition i < env.count && i < 128 {
-        true -> {
+        true -> find_advance(env, i),
+        false -> 128
+    }
+
+    machine find_advance(env: @Env, i: u64) -> u64 terminates?
+        requires i < env.count && i < 128 {
             let v: u64 = env.vals[i];
             let ok: bool8 = v == 9;
-            match ok || helper(v) {
+            let selected_branch: bool8 = ok || helper(v);
+            transition selected_branch {
                 true -> i,
                 false -> find(env, i + 1)
             }
-        },
-        false -> 128
-    }
+        }
 }
-machine main() -> u8 terminates? { mutable e: Env; e.count = 3; e.vals[2] = 1; match find(@e, 0) == 2 { true -> 42, _ -> 7 } }
+machine main() -> u8 terminates? { mutable e: Env; e.count = 3; e.vals[2] = 1; let outcome: u8 = match find(@e, 0) == 2 { true -> 42, _ -> 7 }; outcome }

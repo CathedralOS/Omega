@@ -6,15 +6,21 @@ machine halve_steps(n: u64, acc: u64) -> u64
 {
     transition n == 0u64 {
         true -> acc,
-        false -> {
+        false -> halve_steps_advance(n, acc)
+    }
+
+    machine halve_steps_advance(n: u64, acc: u64) -> u64
+    requires n <= 1000u64
+    requires acc <= 1000u64
+    terminates by n
+        requires n > 0u64 {
             let half: u64 = n / 2u64;
             let rem: u64 = n - half;
-            match rem >= 1u64 && acc < 1000u64 {
+            transition rem >= 1u64 && acc < 1000u64 {
                 true -> halve_steps(rem - 1u64, acc + 1u64),
                 false -> acc
             }
         }
-    }
 }
 
 machine read_half(bytes: @[u8], idx: u64) -> u8
@@ -26,26 +32,28 @@ machine read_half(bytes: @[u8], idx: u64) -> u8
 machine fill_first_from_jobs(jobs: @[u64], stack: @mutable [u64], root: u64) -> u64
     requires jobs.length <= stack.length
 {
-    transition root < jobs.length {
+    let outcome: u64 = match root < jobs.length {
         true -> {
             stack[0u64] = jobs[root];
             stack[0u64]
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine read_plus2(bytes: @[u8], idx: u64, limit: u64) -> u8
     requires idx <= limit
     requires limit <= bytes.length - 2u64
 {
-    match idx < limit {
+    let outcome: u8 = match idx < limit {
         false -> 0u8,
         true -> {
             let i2: u64 = idx + 2u64;
             bytes[i2]
         }
-    }
+    };
+    outcome
 }
 
 machine find_cap(bytes: @[u8], pos: u64) -> u64
@@ -59,7 +67,7 @@ machine step_after_slice_call(bytes: @[u8], pos: u64) -> u64
     requires pos <= bytes.length
 {
     let sep: u64 = find_cap(bytes, pos);
-    match sep == bytes.length {
+    transition sep == bytes.length {
         true -> 0u64,
         _ -> sep + 1u64
     }

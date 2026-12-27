@@ -99,7 +99,7 @@ machine flag_at(
     flags: @[bool8],
     index: u64
 ) -> bool8 {
-    match index < flags.length {
+    transition index < flags.length {
         true -> flags[index],
         false -> false
     }
@@ -109,7 +109,7 @@ machine flag_at_conservative(
     flags: @[bool8],
     index: u64
 ) -> bool8 {
-    match index < flags.length {
+    transition index < flags.length {
         true -> flags[index],
         false -> true
     }
@@ -128,7 +128,8 @@ public machine propagate_dse_local_addrs(
     addr_clean: @mutable [bool8],
     max_rounds: u64
 ) -> u64
-    requires escaped.length == addr_clean.length {
+    requires escaped.length == addr_clean.length
+{
     run_round(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, 0u64, max_rounds)
 
     machine sweep(
@@ -143,8 +144,9 @@ public machine propagate_dse_local_addrs(
     ) -> bool8
         requires escaped.length == addr_clean.length
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition (edge_index < edges.length) {
+        terminates by edges.length - edge_index
+    {
+        let outcome: bool8 = match (edge_index < edges.length) {
             false -> changed,
             true -> {
                 let edge: AddrDerivationEdge = edges[edge_index];
@@ -154,7 +156,7 @@ public machine propagate_dse_local_addrs(
                     true -> local_addr[src_idx].is_some,
                     false -> false
                 };
-                transition has_src {
+                match has_src {
                     false -> sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, edge_index + 1u64, changed),
                     true -> {
                         let src_origin: LocalAddrOrigin = local_addr[src_idx];
@@ -195,7 +197,8 @@ public machine propagate_dse_local_addrs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark_slot_unclean(
@@ -203,7 +206,8 @@ public machine propagate_dse_local_addrs(
         addr_clean: @mutable [bool8],
         slot_idx: u64
     )
-        requires escaped.length == addr_clean.length {
+        requires escaped.length == addr_clean.length
+    {
         match slot_idx < escaped.length {
             true -> {
                 escaped[slot_idx] = true;
@@ -225,8 +229,9 @@ public machine propagate_dse_local_addrs(
     ) -> u64
         requires escaped.length == addr_clean.length
         requires rounds_done <= 1048576u64
-        terminates by remaining {
-        transition (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
+        terminates by remaining
+    {
+        let outcome: u64 = match (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
             false -> rounds_done,
             true -> {
                 let changed: bool8 = sweep(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, 0u64, false);
@@ -235,7 +240,8 @@ public machine propagate_dse_local_addrs(
                     true -> run_round(edges, is_ssa_vreg, is_entry_fixed_vreg, local_addr, escaped, addr_clean, rounds_done + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -254,8 +260,9 @@ public machine propagate_ssa_const_u64(
         changed: bool8
     ) -> bool8
         requires edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition (edge_index < edges.length) {
+        terminates by edges.length - edge_index
+    {
+        let outcome: bool8 = match (edge_index < edges.length) {
             false -> changed,
             true -> {
                 let edge: |lsf|::CopyEdge = edges[edge_index];
@@ -270,7 +277,8 @@ public machine propagate_ssa_const_u64(
                     false -> sweep(edges, const_u64, edge_index + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_round(
@@ -280,8 +288,9 @@ public machine propagate_ssa_const_u64(
         remaining: u64
     ) -> u64
         requires rounds_done <= 1048576u64
-        terminates by remaining {
-        transition (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
+        terminates by remaining
+    {
+        let outcome: u64 = match (remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64) {
             false -> rounds_done,
             true -> {
                 let changed: bool8 = sweep(edges, const_u64, 0u64, false);
@@ -290,7 +299,8 @@ public machine propagate_ssa_const_u64(
                     true -> run_round(edges, const_u64, rounds_done + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -301,7 +311,8 @@ public machine compute_entry_pre_escape_indices(
     local_addr: @[LocalAddrOrigin],
     first_escape_out: @mutable [u64]
 )
-    requires inst_count <= insts.length {
+    requires inst_count <= insts.length
+{
     let out_len: u64 = first_escape_out.length;
     init_loop(first_escape_out, out_len, inst_count, 0u64);
     scan_loop(insts, inst_count, local_addr, first_escape_out, 0u64);
@@ -313,14 +324,15 @@ public machine compute_entry_pre_escape_indices(
         index: u64
     )
         requires byte_length <= out.length && index <= byte_length
-        terminates by byte_length - index {
-        transition (index < byte_length) {
+        terminates by byte_length - index
+    {
+        match (index < byte_length) {
             false -> done(),
             true -> {
                 out[index] = default_val;
                 init_loop(out, byte_length, default_val, index + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -347,8 +359,9 @@ public machine compute_entry_pre_escape_indices(
         i_pos: u64
     )
         requires inst_count <= insts.length && i_pos <= inst_count
-        terminates by inst_count - i_pos {
-        transition (i_pos < inst_count) {
+        terminates by inst_count - i_pos
+    {
+        match (i_pos < inst_count) {
             false -> done(),
             true -> {
                 let inst: DseInstruction = insts[i_pos];
@@ -373,7 +386,7 @@ public machine compute_entry_pre_escape_indices(
                 };
                 scan_loop(insts, inst_count, local_addr, out, i_pos + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -388,8 +401,9 @@ machine slot_has_overlapping_read(
     scan_index: u64
 ) -> bool8
     requires scan_index <= slot_reads.length
-    terminates by slot_reads.length - scan_index {
-    transition (scan_index < slot_reads.length) {
+    terminates by slot_reads.length - scan_index
+{
+    let outcome: bool8 = match (scan_index < slot_reads.length) {
         false -> false,
         true -> {
             let range_value: ReadByteRange = slot_reads[scan_index];
@@ -399,7 +413,8 @@ machine slot_has_overlapping_read(
                 false -> slot_has_overlapping_read(slot_reads, slot_index, start_off, end_off, scan_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_written_not_slot(
@@ -412,8 +427,9 @@ machine retain_written_not_slot(
     requires count <= written.length
     requires write_idx <= read_idx && read_idx <= count
     ensures result <= written.length
-    terminates by count - read_idx {
-    transition (read_idx < count) {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match (read_idx < count) {
         false -> write_idx,
         true -> {
             let entry: |lsf|::WrittenByteRange = written[read_idx];
@@ -425,7 +441,8 @@ machine retain_written_not_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_written_non_overlapping(
@@ -440,8 +457,9 @@ machine retain_written_non_overlapping(
     requires count <= written.length
     requires write_idx <= read_idx && read_idx <= count
     ensures result <= written.length
-    terminates by count - read_idx {
-    transition (read_idx < count) {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match (read_idx < count) {
         false -> write_idx,
         true -> {
             let entry: |lsf|::WrittenByteRange = written[read_idx];
@@ -455,7 +473,8 @@ machine retain_written_non_overlapping(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_written_if_src(
@@ -465,8 +484,9 @@ machine retain_written_if_src(
     src_slot_index: u32
 ) -> u64
     requires count <= written.length
-    ensures result <= written.length {
-    match has_src_slot {
+    ensures result <= written.length
+{
+    transition has_src_slot {
         true -> retain_written_not_slot(written, count, src_slot_index, 0u64, 0u64),
         false -> count
     }
@@ -490,7 +510,8 @@ public machine eliminate_dead_stores_in_block_into(
     clipped_scratch: @mutable [|lsf|::ClippedInterval],
     deleted_out: @mutable [bool8]
 ) -> DseBlockResult
-    requires inst_count <= insts.length {
+    requires inst_count <= insts.length
+{
     let can_merge_prov: bool8 = term_accepts_prov || has_host_inst;
     step(
         insts,
@@ -524,8 +545,9 @@ public machine eliminate_dead_stores_in_block_into(
         end_off: u32
     ) -> u64
         requires count <= written.length
-        ensures result <= written.length {
-        match do_push && count < written.length {
+        ensures result <= written.length
+    {
+        let outcome: u64 = match do_push && count < written.length {
             true -> {
                 written[count] = |lsf|::WrittenByteRange {
                     slot_id: slot_id,
@@ -535,7 +557,8 @@ public machine eliminate_dead_stores_in_block_into(
                 count + 1u64
             },
             false -> count
-        }
+        };
+        outcome
     }
 
     machine push_written(
@@ -546,8 +569,9 @@ public machine eliminate_dead_stores_in_block_into(
         end_off: u32
     ) -> u64
         requires count <= written.length
-        ensures result <= written.length {
-        match count < written.length {
+        ensures result <= written.length
+    {
+        let outcome: u64 = match count < written.length {
             true -> {
                 written[count] = |lsf|::WrittenByteRange {
                     slot_id: slot_id,
@@ -557,7 +581,8 @@ public machine eliminate_dead_stores_in_block_into(
                 count + 1u64
             },
             false -> count
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -585,8 +610,9 @@ public machine eliminate_dead_stores_in_block_into(
         requires inst_count <= insts.length
         requires remaining <= inst_count
         requires written_count <= written.length
-        terminates by remaining {
-        transition (remaining == 0u64) {
+        terminates by remaining
+    {
+        let outcome: DseBlockResult = match (remaining == 0u64) {
             true -> DseBlockResult {
                     deleted_stores: deleted_stores,
                     merged_to_terminator: merged_term,
@@ -595,7 +621,7 @@ public machine eliminate_dead_stores_in_block_into(
             false -> {
                 let i_pos: u64 = remaining - 1u64;
                 let inst: DseInstruction = insts[i_pos];
-                transition (inst.kind == DSE_INST_CALL_OR_BARRIER) {
+                match (inst.kind == DSE_INST_CALL_OR_BARRIER) {
                     true ->
                         step(
                             insts,
@@ -620,7 +646,7 @@ public machine eliminate_dead_stores_in_block_into(
                             merged_host
                         ),
                     false -> {
-                        transition (inst.kind == DSE_INST_COPY_BYTES) {
+                        match (inst.kind == DSE_INST_COPY_BYTES) {
                             true -> {
                                 let after_kill: u64 = retain_written_if_src(written, written_count, inst.has_src_slot, inst.src_slot_index);
                                 let dst_s: u64 = inst.slot_index as u64;
@@ -661,7 +687,7 @@ public machine eliminate_dead_stores_in_block_into(
                                 )
                             },
                             false -> {
-                                transition (inst.kind == DSE_INST_LOCAL_LOAD && inst.has_slot) {
+                                match (inst.kind == DSE_INST_LOCAL_LOAD && inst.has_slot) {
                                     true -> {
                                         let next_written: u64 = retain_written_non_overlapping(
                                             written,
@@ -698,7 +724,7 @@ public machine eliminate_dead_stores_in_block_into(
                                     false -> {
                                         let is_store: bool8 = (inst.kind == DSE_INST_LOCAL_STORE || inst.kind == DSE_INST_ZERO_BYTES) && inst.has_slot
                                             && inst.start_offset < inst.end_offset;
-                                        transition is_store {
+                                        match is_store {
                                             false ->
                                                 step(
                                                     insts,
@@ -727,7 +753,7 @@ public machine eliminate_dead_stores_in_block_into(
                                                 let non_escaping: bool8 = !flag_at_conservative(escaped, s_idx);
                                                 let entry_pre: bool8 = !flag_at_conservative(never_elide, s_idx) && flag_at(addr_clean, s_idx)
                                                     && is_entry_pre_escape_block && s_idx < entry_first_escape.length && i_pos < entry_first_escape[s_idx];
-                                                transition (non_escaping || entry_pre) {
+                                                match (non_escaping || entry_pre) {
                                                     false ->
                                                         step(
                                                             insts,
@@ -853,7 +879,8 @@ public machine eliminate_dead_stores_in_block_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -892,7 +919,7 @@ public machine has_other_live_origin_fast(
     live_uses: @[u32]
 ) -> bool8 {
     let slot: u64 = inst_id as u64;
-    match slot < attachments.length {
+    let outcome: bool8 = match slot < attachments.length {
         false -> true,
         true -> {
             let current: OriginAttachment = attachments[slot];
@@ -908,7 +935,8 @@ public machine has_other_live_origin_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine cleanup_dead_pure_producers_in_block(
@@ -922,7 +950,8 @@ public machine cleanup_dead_pure_producers_in_block(
     live_uses: @mutable [u32],
     deleted: @mutable [bool8]
 ) -> u64
-    requires inst_count <= insts.length {
+    requires inst_count <= insts.length
+{
     step(insts, inst_count, can_merge_prov, is_ssa_vreg, is_entry_fixed_vreg, edge_transported, origin_attachments, live_uses, deleted, inst_count, 0u64)
 
     machine decrement_use(
@@ -952,8 +981,9 @@ public machine cleanup_dead_pure_producers_in_block(
         cleaned_count: u64
     ) -> u64
         requires inst_count <= insts.length && remaining <= inst_count
-        terminates by remaining {
-        transition (remaining == 0u64) {
+        terminates by remaining
+    {
+        let outcome: u64 = match (remaining == 0u64) {
             true -> cleaned_count,
             false -> {
                 let i_pos: u64 = remaining - 1u64;
@@ -1010,6 +1040,7 @@ public machine cleanup_dead_pure_producers_in_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

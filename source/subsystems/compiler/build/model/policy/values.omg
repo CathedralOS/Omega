@@ -64,7 +64,7 @@ public data PublishBehaviorExclusionResult [copy] {
 public machine behavior_exclusion_publish(
     authored: AuthoredBehaviorExclusion
 ) -> PublishBehaviorExclusionResult {
-    match authored.kind <= EXCL_SERVICE {
+    transition authored.kind <= EXCL_SERVICE {
         true ->
             PublishBehaviorExclusionResult {
                 ok: true,
@@ -93,7 +93,7 @@ public machine behavior_exclusion_publish(
 machine node_own_text_bytes(
     node: BuildTimeValueNode
 ) -> RetainedCountsResult {
-    match node.kind > VAL_STATIC_CALLABLE {
+    let outcome: RetainedCountsResult = match node.kind > VAL_STATIC_CALLABLE {
         true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
         false ->
             match node.kind == VAL_TEXT || node.kind == VAL_LAYOUT_TARGET {
@@ -114,7 +114,8 @@ machine node_own_text_bytes(
                         false -> RetainedCountsResult { ok: true, cells: 1u64, text_bytes: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine value_retained_counts_slice(
@@ -124,13 +125,14 @@ public machine value_retained_counts_slice(
     stack: @mutable [u32]
 ) -> RetainedCountsResult {
     let range_value: u64 = root as u64;
-    match range_value < nodes.length && stack.length >= 1u64 {
+    let outcome: RetainedCountsResult = match range_value < nodes.length && stack.length >= 1u64 {
         false -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
         true -> {
             stack[0u64] = root;
             walk(nodes, children, stack, 1u64, 0u64, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine copy_children(
         source: @[u32],
@@ -138,14 +140,15 @@ public machine value_retained_counts_slice(
         index: u64
     )
         requires source.length == destination.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_children(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk(
@@ -158,8 +161,9 @@ public machine value_retained_counts_slice(
         steps: u64
     ) -> RetainedCountsResult
         requires top <= stack.length && steps <= nodes.length
-        terminates by nodes.length - steps {
-        transition top > 0u64 {
+        terminates by nodes.length - steps
+    {
+        let outcome: RetainedCountsResult = match top > 0u64 {
             true ->
                 match steps >= nodes.length {
                     true -> RetainedCountsResult { ok: false, cells: 0u64, text_bytes: 0u64 },
@@ -199,6 +203,7 @@ public machine value_retained_counts_slice(
                     }
                 },
             false -> RetainedCountsResult { ok: true, cells: cells, text_bytes: text_bytes }
-        }
+        };
+        outcome
     }
 }

@@ -116,15 +116,15 @@ public trait Checks {
 public machine guarded()
     satisfies Checks::compare
     crashes? Trap {
-    transition |x86|::cpu_supports(|x86|::Feature::Avx512vl) {
+    match |x86|::cpu_supports(|x86|::Feature::Avx512vl) {
         true -> {
-            transition |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
+            match |x86|::cpu_supports(|x86|::Feature::Avx512bw) {
                 true -> pressure_words(),
                 false -> {}
             }
         },
         false -> {}
-    }
+    };
 }
 
 // The 24 live vectors need more than the legacy 16-register bank.

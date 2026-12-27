@@ -47,24 +47,27 @@ public machine list_profiles(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let end: u64 = match |argv|::ProcessArgumentReader::read_argument(root_arg_index, argument) {
         |argv|::ArgumentRead::Ok { length } -> blocks? |profiles|::select_file(argument, length),
         _ -> 0
     };
-    transition end > 0 && end <= argument.length {
+    let outcome: bool8 = match end > 0 && end <= argument.length {
         false -> {
             |err|::ErrorConsole::write_line("omega: cannot read profile source path");
             false
         },
         true -> blocks? |parsed|::inspect(|parsed|::Query::BuildProfiles, @argument[..end])
-    }
+    };
+    outcome
 }
 
 machine write_u64_stderr(
     value: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable buffer: [u8; 24];
     let byte_length: u64 = format_u64_digits(value, @mutable buffer[..]);
     match byte_length > 0 && byte_length <= buffer.length {
@@ -77,8 +80,9 @@ machine format_u64_digits(
     value: u64,
     out_buf: @mutable [u8]
 ) -> u64
-    ensures result <= out_buf.length {
-    transition value == 0u64 {
+    ensures result <= out_buf.length
+{
+    let outcome: u64 = match value == 0u64 {
         true ->
             match out_buf.length > 0u64 {
                 true -> {
@@ -92,7 +96,8 @@ machine format_u64_digits(
             let count: u64 = collect_digits_rev(value, @mutable rev[..], 0u64);
             copy_reversed(@rev[..], count, out_buf, 0u64)
         }
-    }
+    };
+    outcome
 
     machine collect_digits_rev(
         remaining: u64,
@@ -101,14 +106,16 @@ machine format_u64_digits(
     ) -> u64
         requires written <= rev.length
         ensures result <= rev.length
-        terminates by rev.length - written {
-        transition remaining == 0u64 || written >= rev.length {
+        terminates by rev.length - written
+    {
+        let outcome: u64 = match remaining == 0u64 || written >= rev.length {
             true -> written,
             false -> {
                 rev[written] = (48u64 + (remaining % 10u64)) as u8;
                 collect_digits_rev(remaining / 10u64, rev, written + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine copy_reversed(
@@ -120,8 +127,9 @@ machine format_u64_digits(
         requires count <= rev.length
         requires index <= count
         ensures result <= destination.length
-        terminates by count - index {
-        transition index >= count || index >= destination.length {
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count || index >= destination.length {
             true ->
                 match index <= destination.length {
                     true -> index,
@@ -131,7 +139,8 @@ machine format_u64_digits(
                 destination[index] = rev[count - 1u64 - index];
                 copy_reversed(rev, count, destination, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +148,7 @@ machine ticks_to_ms(
     delta: u64,
     freq: u64
 ) -> u64 {
-    transition freq > 0u64 {
+    let outcome: u64 = match freq > 0u64 {
         true -> {
             let milliseconds: u128 = ((delta as u128) * 1000u128) / (freq as u128);
             match milliseconds <= 18446744073709551615u128 {
@@ -148,7 +157,8 @@ machine ticks_to_ms(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine write_stage_timing_text(
@@ -156,7 +166,8 @@ machine write_stage_timing_text(
     delta: u64,
     freq: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("stage ");
     |err|::ErrorConsole::write(label);
     |err|::ErrorConsole::write(": ");
@@ -170,7 +181,8 @@ machine emit_compile_observations(
     start_ticks: u64,
     timings: @|build|::StageTimings
 )
-    reaches |process|::StandardError + |time_host|::TimeHost {
+    reaches |process|::StandardError + |time_host|::TimeHost
+{
     match request.timings {
         true -> {
             let end_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
@@ -207,16 +219,17 @@ machine is_windows_host(
 machine first_target_label(
     names: @|compile|::TargetNames
 ) -> @[u8] {
-    transition names.count > 0u64 && names.ranges.length > 0u64 {
+    let outcome: @[u8] = match names.count > 0u64 && names.ranges.length > 0u64 {
         true -> {
             let range: |sets|::NameRange = names.ranges[0u64];
-            transition range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && range.len > 0u64 {
+            match range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && range.len > 0u64 {
                 true -> @names.bytes[range.start..range.start + range.len],
                 false -> "host default"
             }
         },
         false -> "host default"
-    }
+    };
+    outcome
 }
 
 machine write_failure_report_if_requested(
@@ -227,7 +240,8 @@ machine write_failure_report_if_requested(
 )
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
+    terminates?
+{
     match report_arg_index != 0u64 {
         true -> {
             _ = blocks? |report|::write_failure(report_arg_index, target_name, message, windows);
@@ -248,11 +262,12 @@ machine write_compile_report(
 ) -> |req_outcome|::CompilerRequestOutcome
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite
     blocks?
-    terminates? {
-    transition report_arg_index == 0u64 {
+    terminates?
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match report_arg_index == 0u64 {
         true -> outcome,
         false -> {
-            transition outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
+            match outcome.kind == |req_outcome|::OUTCOME_COMPLETE {
                 true ->
                     match blocks? |report|::write(report_arg_index, entry, rows, portable_manifest, floor_only, verify, windows) {
                         true -> |req_outcome|::outcome_complete(),
@@ -279,19 +294,21 @@ machine write_compile_report(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_disabled_default_optimization_warning(
     request: |compile|::ProjectBuildRequest
 )
-    reaches |process|::StandardError {
-    transition request.mode in |compile|::ProjectBuildModeKind::Check {
+    reaches |process|::StandardError
+{
+    match request.mode in |compile|::ProjectBuildModeKind::Check {
         true -> {},
         false -> {
             let defaults: |opt_sel|::OptimizationSelections = |opt_sel|::opt_selections_default_enabled();
             let disabled: |opt_sel|::OptimizationSelections = |rollback|::rollback_disabled_defaults(request.optimization_rollback, defaults);
-            transition disabled.mask == 0u128 {
+            match disabled.mask == 0u128 {
                 true -> {},
                 false -> {
                     mutable warning_buf: [u8; 4096];
@@ -303,7 +320,7 @@ machine emit_disabled_default_optimization_warning(
                 }
             }
         }
-    }
+    };
 }
 
 public machine run_build(
@@ -316,14 +333,15 @@ public machine run_build(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let start_ticks: u64 = match request.timings {
         true -> |time_host|::TimeHost::monotonic_ticks(),
         false -> 0u64
     };
     let host_windows: bool8 = is_windows_host();
     let report_target: @[u8] = first_target_label(names);
-    transition |compile|::hosted_build_support(request) {
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |compile|::hosted_build_support(request) {
         |compile|::HostedBuildSupport::Validators -> {
             let msg: @[u8] = "omega: stage-output validators (--validator, --every-validator) are not yet wired in the hosted compiler";
             |err|::ErrorConsole::write_line(msg);
@@ -356,7 +374,7 @@ public machine run_build(
         },
         |compile|::HostedBuildSupport::Supported -> {
             let targets: |compile|::RequestedTargets = |compile|::resolve_targets(names);
-            transition targets {
+            match targets {
                 |compile|::RequestedTargets::Refused { errors, first } -> {
                     let wildcards: u64 = count_wildcards(names, 0, 0);
                     let unknown: u64 = match errors >= wildcards {
@@ -403,7 +421,8 @@ public machine run_build(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine wildcard(
@@ -418,17 +437,19 @@ machine count_wildcards(
     found: u64
 ) -> u64
     requires index <= names.ranges.length
-    terminates by names.ranges.length - index {
-    transition {
+    terminates by names.ranges.length - index
+{
+    let outcome: u64 = match {
         names.count < 2 || index >= names.count || index >= names.ranges.length -> found,
         _ -> {
             let range: |sets|::NameRange = names.ranges[index];
-            transition found < names.ranges.length && range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && wildcard(@names.bytes[range.start..range.start + range.len]) {
+            match found < names.ranges.length && range.start <= names.bytes.length && range.len <= names.bytes.length - range.start && wildcard(@names.bytes[range.start..range.start + range.len]) {
                 true -> count_wildcards(names, index + 1, found + 1),
                 false -> count_wildcards(names, index + 1, found)
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in the Rust diagnostic renderer, larger groups appear first and
@@ -442,21 +463,22 @@ machine report_group(
 )
     reaches |process|::StandardError
     requires index <= names.ranges.length
-    terminates by names.ranges.length - index {
-    transition {
+    terminates by names.ranges.length - index
+{
+    match {
         count == 0 || index >= names.count || index >= names.ranges.length -> {},
         _ -> {
             let range: |sets|::NameRange = names.ranges[index];
-            transition range.start <= names.bytes.length && range.len <= names.bytes.length - range.start {
+            match range.start <= names.bytes.length && range.len <= names.bytes.length - range.start {
                 false -> {},
                 true -> {
                     let name: @[u8] = @names.bytes[range.start..range.start + range.len];
-                    transition {
+                    match {
                         wild != (names.count > 1 && wildcard(name)) || |profile|::profile_from_target_name(name) != |profile|::PROFILE_NONE ->
                             report_group(names, verbose, wild, count, index + 1),
                         _ -> {
                             report_name(name, wild, verbose);
-                            transition {
+                            match {
                                 verbose && count > 1 -> report_group(names, verbose, wild, count - 1, index + 1),
                                 count > 1 -> {
                                     |err|::ErrorConsole::write("\n    and ");
@@ -470,13 +492,14 @@ machine report_group(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_count(
     count: u64
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     // At most 63 additional names fit in TargetNames.
     let digits: @[u8] = "0123456789";
     let tens: u64 = count / 10;
@@ -496,15 +519,17 @@ machine try_report_name_in(
     verbose: bool8,
     output: @mutable [u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let written: u64 = |compile|::render_target_refusal(name, wild, verbose, output);
-    transition written > 0 && written <= output.length {
+    let outcome: bool8 = match written > 0 && written <= output.length {
         true -> {
             |err|::ErrorConsole::write(@output[..written]);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine try_report_name_small(
@@ -512,7 +537,8 @@ machine try_report_name_small(
     wild: bool8,
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable output: [u8; TARGET_REFUSAL_SMALL];
     try_report_name_in(name, wild, verbose, @mutable output[..])
 }
@@ -522,7 +548,8 @@ machine try_report_name_medium(
     wild: bool8,
     verbose: bool8
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable output: [u8; TARGET_REFUSAL_MEDIUM];
     try_report_name_in(name, wild, verbose, @mutable output[..])
 }
@@ -532,13 +559,14 @@ machine report_name_large(
     wild: bool8,
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     // Escaping expands each input byte to at most four output bytes.
     mutable output: [u8; 18432];
-    transition try_report_name_in(name, wild, verbose, @mutable output[..]) {
+    match try_report_name_in(name, wild, verbose, @mutable output[..]) {
         true -> {},
         false -> |err|::ErrorConsole::write("\n  error: invalid target profile")
-    }
+    };
 }
 
 machine report_name(
@@ -546,18 +574,20 @@ machine report_name(
     wild: bool8,
     verbose: bool8
 )
-    reaches |process|::StandardError {
-    transition {
+    reaches |process|::StandardError
+{
+    match {
         name.length <= 128u64 && try_report_name_small(name, wild, verbose) -> {},
         name.length <= 1024u64 && try_report_name_medium(name, wild, verbose) -> {},
         _ -> report_name_large(name, wild, verbose)
-    }
+    };
 }
 
 machine report_internal_error(
     detail: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write("omega: ");
     |err|::ErrorConsole::write_line(detail);
 }
@@ -575,16 +605,17 @@ machine open_project(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let root: |argv|::ArgumentRead = match {
         request.root_arg_index != 0 -> |argv|::ProcessArgumentReader::read_argument(request.root_arg_index, argument),
         request.mode in |compile|::ProjectBuildModeKind::Check && request.discovered_length > 0 ->
             |argv|::ArgumentRead::Ok { length: request.discovered_length },
         _ -> |argv|::ArgumentRead::End
     };
-    transition root {
+    let outcome: |req_outcome|::CompilerRequestOutcome = match root {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= argument.length {
+            match length <= argument.length {
                 false -> {
                     report_internal_error("project path exceeds hosted argument buffer");
                     |req_outcome|::outcome_internal_failure()
@@ -600,9 +631,9 @@ machine open_project(
                         true -> |argv|::ArgumentRead::Ok { length: 0 },
                         false -> |argv|::ProcessArgumentReader::read_argument(destination, @mutable directory[..])
                     };
-                    transition specified {
+                    match specified {
                         |argv|::ArgumentRead::Ok { length as used } -> {
-                            transition used <= directory.length && (used > 0 || destination == 0) {
+                            match used <= directory.length && (used > 0 || destination == 0) {
                                 true -> blocks? execute_targets(entry, @directory[..used], targets, request, inputs, out_timings),
                                 false -> {
                                     report_internal_error("destination directory path exceeds hosted argument buffer");
@@ -622,7 +653,8 @@ machine open_project(
             report_internal_error("could not read project root argument");
             |req_outcome|::outcome_internal_failure()
         }
-    }
+    };
+    outcome
 }
 
 // The per-target directory buffers and staged path must remain live
@@ -645,8 +677,9 @@ machine execute_targets(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<BatchWorkspace>(1u64) {
+    crashes? Abort
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |vm_pages|::allocate_zeroed::<BatchWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
@@ -665,7 +698,8 @@ machine execute_targets(
             |vm_pages|::release_plain::<BatchWorkspace>(move storage);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine execute_targets_with_storage(
@@ -681,8 +715,9 @@ machine execute_targets_with_storage(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition slots.length > 0 {
+    crashes? Abort
+{
+    let outcome: |req_outcome|::CompilerRequestOutcome = match slots.length > 0 {
         false -> {
             report_internal_error("internal error: missing batch workspace slot");
             |req_outcome|::outcome_internal_failure()
@@ -697,7 +732,8 @@ machine execute_targets_with_storage(
             out_timings.native_emit_ticks = slots[0].project.timings.native_emit_ticks;
             ran
         }
-    }
+    };
+    outcome
 }
 
 machine check_host_packages_batch(
@@ -709,15 +745,17 @@ machine check_host_packages_batch(
     requires count <= profiles.length, index <= count
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
-    terminates? {
-    match index == count {
+    terminates?
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false ->
             match blocks? |host_packages|::check_native_host_packages(windows, profiles[index]) {
                 false -> false,
                 true -> blocks? check_host_packages_batch(windows, profiles, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_host_packages_for_targets(
@@ -726,8 +764,9 @@ machine check_host_packages_for_targets(
 ) -> bool8
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |vm|::OsPageMemory
     blocks?
-    terminates? {
-    match targets {
+    terminates?
+{
+    let outcome: bool8 = match targets {
         |compile|::RequestedTargets::Host -> blocks? |host_packages|::check_native_host_packages(windows, |hosted|::HostTarget::profile()),
         |compile|::RequestedTargets::Single { profile } -> blocks? |host_packages|::check_native_host_packages(windows, profile),
         |compile|::RequestedTargets::Batch { count, profiles } ->
@@ -737,7 +776,8 @@ machine check_host_packages_for_targets(
             },
         |compile|::RequestedTargets::Refused { .. } -> false,
         |compile|::RequestedTargets::Unavailable -> false
-    }
+    };
+    outcome
 }
 
 machine prepare_batch(
@@ -752,8 +792,9 @@ machine prepare_batch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition {
+    crashes? Abort
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match {
         !request.input.saved -> {
             mutable none: [|prefix|::IdentitySlot; 1];
             blocks? prepare_source_entry("", @mutable none[..0], entry, directory, targets, request, inputs, batch)
@@ -764,7 +805,7 @@ machine prepare_batch(
         },
         !(blocks? check_host_packages_for_targets(is_windows_host(), targets)) -> |req_outcome|::outcome_reject(),
         _ -> {
-            transition blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
+            match blocks? |snapshot|::snapshot(entry, request.input.limited, request.input.limit) {
                 |snapshot|::Snapshot::Failed { reason } -> {
                     |err|::ErrorConsole::write("error: cannot read Psi artifact ");
                     |err|::ErrorConsole::write(entry);
@@ -792,7 +833,8 @@ machine prepare_batch(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine prepare_indexed(
@@ -809,7 +851,8 @@ machine prepare_indexed(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable active: |index_pages|::Index = move index;
     let index_slots: @mutable [|prefix|::IdentitySlot] = |index_pages|::as_mut_slice(@mutable active);
     let accepted: |req_outcome|::CompilerRequestOutcome = blocks? prepare_saved_snapshot(
@@ -838,7 +881,8 @@ machine finish_entry_report(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let reported: |req_outcome|::CompilerRequestOutcome = blocks? write_compile_report(
         request.report_arg_index,
         entry,
@@ -867,18 +911,19 @@ machine prepare_source_entry(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let host_id: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
     let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-    transition parts.parent_end <= entry.length {
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match parts.parent_end <= entry.length {
         false -> {
             report_internal_error("internal error: invalid staged entry parent path");
             |req_outcome|::outcome_internal_failure()
         },
         true -> {
             blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
-            transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
+            match batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                 false -> {
                     report_internal_error("internal error: no output directory prepared for target");
                     |req_outcome|::outcome_internal_failure()
@@ -918,7 +963,8 @@ machine prepare_source_entry(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine allocate_emission_for_selected(
@@ -937,8 +983,9 @@ machine allocate_emission_for_selected(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |page_slabs|::allocate_emission() {
+    crashes? Abort
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
@@ -953,7 +1000,8 @@ machine allocate_emission_for_selected(
             |page_slabs|::release_emission(move emission);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine allocate_buffers_and_compile(
@@ -973,8 +1021,9 @@ machine allocate_buffers_and_compile(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |page_slabs|::allocate_root() {
+    crashes? Abort
+{
+    let outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
@@ -982,7 +1031,8 @@ machine allocate_buffers_and_compile(
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             blocks? compile_batch(artifact, ids, rows, batch, result, entry, path, request, inputs, project, emission, move owned_slabs)
         }
-    }
+    };
+    outcome
 }
 
 machine prepare_saved_snapshot(
@@ -999,8 +1049,9 @@ machine prepare_saved_snapshot(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |page_slabs|::allocate_emission() {
+    crashes? Abort
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match |page_slabs|::allocate_emission() {
         |page_slabs|::EmissionAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
@@ -1021,7 +1072,8 @@ machine prepare_saved_snapshot(
             |page_slabs|::release_emission(move emission);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine prepare_saved_snapshot_with_emission(
@@ -1039,19 +1091,20 @@ machine prepare_saved_snapshot_with_emission(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition emissions.length > 0 {
+    crashes? Abort
+{
+    let selected_outcome: |req_outcome|::CompilerRequestOutcome = match emissions.length > 0 {
         false -> |req_outcome|::outcome_internal_failure(),
         true -> {
             let emission: @mutable |executable|::Workspace = @mutable emissions[0];
             let host_id: u8 = |hosted|::HostTarget::profile();
             let windows: bool8 = host_id == |profile|::PROFILE_WINDOWS_X64 || host_id == |profile|::PROFILE_WINDOWS_ARM64;
             let parts: |project|::StagedEntry = |project|::staged_entry(entry, windows);
-            transition {
+            match {
                 !|saved|::check(artifact, ids, request.input, emission) -> |req_outcome|::outcome_reject(),
                 parts.parent_end <= entry.length -> {
                     blocks? |output|::prepare(targets, host_id, @entry[..parts.parent_end], entry, directory, request.mode, windows, @mutable batch.dirs);
-                    transition batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
+                    match batch.dirs.count > 0 && batch.dirs.count <= batch.dirs.rows.length {
                         false -> {
                             report_internal_error("internal error: no output directory prepared for target");
                             |req_outcome|::outcome_internal_failure()
@@ -1094,7 +1147,8 @@ machine prepare_saved_snapshot_with_emission(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine compile_batch(
@@ -1115,16 +1169,17 @@ machine compile_batch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable root: |page_slabs|::PageStorage = move owned_root;
-    transition rows.length <= 15 {
+    let outcome: |req_outcome|::CompilerRequestOutcome = match rows.length <= 15 {
         false -> {
             |page_slabs|::release(move root);
             report_internal_error("too many requested targets (maximum 15)");
             |req_outcome|::outcome_internal_failure()
         },
         true -> {
-            transition |frontend|::stage06_workspace_create() {
+            match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |page_slabs|::release(move root);
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
@@ -1132,7 +1187,7 @@ machine compile_batch(
                 },
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
-                    transition |db|::allocate_zeroed::<u8>(0u64) {
+                    match |db|::allocate_zeroed::<u8>(0u64) {
                         |db|::CreateOutcome::Failed -> {
                             |page_slabs|::release(move root);
                             |frontend|::stage06_workspace_release(move stage06);
@@ -1142,7 +1197,7 @@ machine compile_batch(
                         },
                         |db|::CreateOutcome::Ok { buffer as owned_subject_bytes } -> {
                             mutable subject_bytes: |db|::DynamicBuffer<u8> = move owned_subject_bytes;
-                            transition |db|::allocate_zeroed::<u8>(0u64) {
+                            match |db|::allocate_zeroed::<u8>(0u64) {
                                 |db|::CreateOutcome::Failed -> {
                                     |page_slabs|::release(move root);
                                     |frontend|::stage06_workspace_release(move stage06);
@@ -1165,7 +1220,7 @@ machine compile_batch(
                                         @mutable root
                                     );
                                     let windows: BatchWindows = batch_windows(@($project), @request);
-                                    transition |db|::allocate_zeroed::<u8>(windows.capacity) {
+                                    match |db|::allocate_zeroed::<u8>(windows.capacity) {
                                         |db|::CreateOutcome::Failed -> {
                                             |page_slabs|::release(move root);
                                             |frontend|::stage06_workspace_release(move stage06);
@@ -1209,7 +1264,8 @@ machine compile_batch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine load_batch(
@@ -1228,7 +1284,8 @@ machine load_batch(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let timings_enabled: bool8 = request.timings;
     project.timings = |build|::StageTimings { enabled: timings_enabled, .. };
     let open_t0: u64 = match timings_enabled {
@@ -1287,7 +1344,7 @@ machine batch_windows(
     request: @|compile|::ProjectBuildRequest
 ) -> BatchWindows {
     let retain: bool8 = request.mode in |compile|::ProjectBuildModeKind::EmitPsi;
-    transition {
+    let outcome: BatchWindows = match {
         request.input.saved || !project.loaded -> BatchWindows { .. },
         project.roots.free_build_machine_count == 0 && request.mode in |compile|::ProjectBuildModeKind::Check && !request.verify -> BatchWindows { .. },
         _ ->
@@ -1299,7 +1356,8 @@ machine batch_windows(
                 },
                 ..
             }
-    }
+    };
+    outcome
 }
 
 machine compile_batch_in_storage(
@@ -1326,9 +1384,10 @@ machine compile_batch_in_storage(
     requires rows.length <= 15
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     // Only a Build can run children, issue queries or check a bound product.
-    transition |build|::allocate_batch(move root, project) {
+    let outcome: |req_outcome|::CompilerRequestOutcome = match |build|::allocate_batch(move root, project) {
         |build|::BatchAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
@@ -1357,7 +1416,8 @@ machine compile_batch_in_storage(
             |build|::release_batch(move slabs);
             built
         }
-    }
+    };
+    outcome
 }
 
 machine compile_loaded_batch(
@@ -1384,17 +1444,18 @@ machine compile_loaded_batch(
     requires rows.length <= 15
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let artifact_end: u64 = windows.artifact_end;
     let capacity: u64 = windows.capacity;
-    transition storage.length == capacity {
+    let outcome: |req_outcome|::CompilerRequestOutcome = match storage.length == capacity {
         false -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |req_outcome|::outcome_internal_failure()
         },
         true -> {
             let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(storage);
-            transition artifact_end <= bytes.length {
+            match artifact_end <= bytes.length {
                 false -> |req_outcome|::outcome_internal_failure(),
                 true -> {
                     mutable failed: [bool8; 15];
@@ -1429,7 +1490,7 @@ machine compile_loaded_batch(
                         },
                         false -> {}
                     };
-                    transition {
+                    match {
                         count > 0 -> |req_outcome|::outcome_reject(),
                         request.mode in |compile|::ProjectBuildModeKind::EmitPsi ->
                             match blocks? |build|::save_portable(project, @bytes[artifact_end..], @rows[..], request.psi) {
@@ -1441,7 +1502,8 @@ machine compile_loaded_batch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine report_names(
@@ -1453,8 +1515,9 @@ machine report_names(
     reaches |process|::StandardError
     requires index <= rows.length
     requires rows.length <= failed.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             match failed[index] {
@@ -1469,7 +1532,7 @@ machine report_names(
             };
             report_names(rows, failed, index + 1, separated || failed[index])
         }
-    }
+    };
 }
 
 // A free main is itself the Product. A named Build has a separate
@@ -1478,7 +1541,7 @@ machine selected_file_count(
     project: @mutable |build|::Project,
     slabs: @|build|::BatchStorage
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         project.roots.free_build_machine_count == 0 && slabs.pages in |build|::BatchPages::Standalone ->
             |selected_sources|::count(
                 true,
@@ -1498,7 +1561,8 @@ machine selected_file_count(
                 @project.bound.planning.validated.entry_contracts
             ),
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine run_plan_targets(
@@ -1527,7 +1591,8 @@ machine run_plan_targets(
     requires rows.length <= failed.length
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let end: u64 = windows.artifact_end;
     transition end <= bytes.length {
         false -> rows.length,
@@ -1586,8 +1651,9 @@ machine plan_targets(
     requires rows.length <= failed.length
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition index < rows.length {
+    crashes? Abort
+{
+    let outcome: u64 = match index < rows.length {
         false -> failures,
         true -> {
             let name: @[u8] = |profile|::profile_target_name(rows[index].target);
@@ -1661,7 +1727,7 @@ machine plan_targets(
                 },
                 false -> {}
             };
-            transition target_ok {
+            match target_ok {
                 true ->
                     blocks? plan_targets(
                         artifact,
@@ -1710,7 +1776,8 @@ machine plan_targets(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine report_preparation(
@@ -1720,7 +1787,8 @@ machine report_preparation(
     path: @[u8],
     verbose: bool8
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match row.destination {
         |output|::Destination::Refused { length } -> {
             match length > 0 && length <= row.storage.length {
@@ -1729,5 +1797,5 @@ machine report_preparation(
             };
         },
         _ -> |diagnostics|::report_preparation(result, entry, path, verbose)
-    }
+    };
 }

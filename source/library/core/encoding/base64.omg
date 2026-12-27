@@ -14,7 +14,8 @@ public machine encode(
     pad: bool8
 ) -> u64
     requires source.length <= 1024u64
-    ensures result <= 2048u64 {
+    ensures result <= 2048u64
+{
     b64_encode(source, destination, 0u64, url_safe, pad)
 }
 
@@ -26,7 +27,8 @@ public machine b64_encode(
     pad: bool8
 ) -> u64
     requires position <= 2048u64 && source.length <= 1024u64
-    ensures result <= 2048u64 {
+    ensures result <= 2048u64
+{
     transition (url_safe) {
         true -> enc_loop6(@URL_TBL, source, destination, position, 0u64, pad),
         false -> enc_loop6(@STD_TBL, source, destination, position, 0u64, pad)
@@ -42,25 +44,40 @@ public machine b64_encode(
     ) -> u64
         requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
         ensures result <= 2048u64
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition (index + 5u64 < source.length && position + 8u64 <= 2048u64) {
-            true -> {
-                let packed_in: u64 = match index + 8u64 <= source.length {
-                    true -> |byte_obs|::load_u64_le(source, index),
-                    false ->
-                        (source[index] as u64) | ((source[index + 1u64] as u64) << 8u64) | ((source[index + 2u64] as u64) << 16u64) | ((source[index + 3u64] as u64) << 24u64) | ((source[index + 4u64] as u64) << 32u64) | ((source[index + 5u64] as u64) << 40u64)
-                };
-                let first_arg: u64 = packed_in & 255u64;
-                let second_arg: u64 = (packed_in >> 8u64) & 255u64;
-                let a2: u64 = (packed_in >> 16u64) & 255u64;
-                let b0: u64 = (packed_in >> 24u64) & 255u64;
-                let b1: u64 = (packed_in >> 32u64) & 255u64;
-                let b2: u64 = (packed_in >> 40u64) & 255u64;
-                let out_word: u64 = (tbl[(first_arg >> 2u64) & 63u64] as u64) | ((tbl[(((first_arg & 3u64) << 4u64) | (second_arg >> 4u64)) & 63u64] as u64) << 8u64) | ((tbl[(((second_arg & 15u64) << 2u64) | (a2 >> 6u64)) & 63u64] as u64) << 16u64) | ((tbl[a2 & 63u64] as u64) << 24u64) | ((tbl[(b0 >> 2u64) & 63u64] as u64) << 32u64) | ((tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64] as u64) << 40u64) | ((tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64] as u64) << 48u64) | ((tbl[b2 & 63u64] as u64) << 56u64);
-                |byte_obs|::store_u64_le(@mutable destination[..], position, out_word);
-                enc_loop6(tbl, source, destination, position + 8u64, index + 6u64, pad)
-            },
+            true -> enc_loop6_advance(tbl, source, destination, position, index, pad),
             false -> enc_tail(tbl, source, destination, position, index, pad)
+        }
+
+        machine enc_loop6_advance(
+            tbl: @[u8; 64],
+            source: @[u8],
+            destination: @mutable [u8; 2048],
+            position: u64,
+            index: u64,
+            pad: bool8
+        ) -> u64
+            requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
+            ensures result <= 2048u64
+            terminates by source.length - index
+            requires (index + 5u64 < source.length && position + 8u64 <= 2048u64)
+        {
+            let packed_in: u64 = match index + 8u64 <= source.length {
+                true -> |byte_obs|::load_u64_le(source, index),
+                false ->
+                    (source[index] as u64) | ((source[index + 1u64] as u64) << 8u64) | ((source[index + 2u64] as u64) << 16u64) | ((source[index + 3u64] as u64) << 24u64) | ((source[index + 4u64] as u64) << 32u64) | ((source[index + 5u64] as u64) << 40u64)
+            };
+            let first_arg: u64 = packed_in & 255u64;
+            let second_arg: u64 = (packed_in >> 8u64) & 255u64;
+            let a2: u64 = (packed_in >> 16u64) & 255u64;
+            let b0: u64 = (packed_in >> 24u64) & 255u64;
+            let b1: u64 = (packed_in >> 32u64) & 255u64;
+            let b2: u64 = (packed_in >> 40u64) & 255u64;
+            let out_word: u64 = (tbl[(first_arg >> 2u64) & 63u64] as u64) | ((tbl[(((first_arg & 3u64) << 4u64) | (second_arg >> 4u64)) & 63u64] as u64) << 8u64) | ((tbl[(((second_arg & 15u64) << 2u64) | (a2 >> 6u64)) & 63u64] as u64) << 16u64) | ((tbl[a2 & 63u64] as u64) << 24u64) | ((tbl[(b0 >> 2u64) & 63u64] as u64) << 32u64) | ((tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64] as u64) << 40u64) | ((tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64] as u64) << 48u64) | ((tbl[b2 & 63u64] as u64) << 56u64);
+            |byte_obs|::store_u64_le(@mutable destination[..], position, out_word);
+            enc_loop6(tbl, source, destination, position + 8u64, index + 6u64, pad)
         }
     }
 
@@ -74,48 +91,114 @@ public machine b64_encode(
     ) -> u64
         requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
         ensures result <= 2048u64
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition (index < source.length && position + 4u64 <= 2048u64) {
-            true -> {
-                let b0: u64 = source[index] as u64;
-                transition {
-                    index + 2u64 < source.length -> {
-                        let b1: u64 = source[index + 1u64] as u64;
-                        let b2: u64 = source[index + 2u64] as u64;
-                        destination[position] = tbl[(b0 >> 2u64) & 63u64];
-                        destination[position + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
-                        destination[position + 2u64] = tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64];
-                        destination[position + 3u64] = tbl[b2 & 63u64];
-                        enc_tail(tbl, source, destination, position + 4u64, index + 3u64, pad)
-                    },
-                    index + 1u64 < source.length -> {
-                        let b1: u64 = source[index + 1u64] as u64;
-                        destination[position] = tbl[(b0 >> 2u64) & 63u64];
-                        destination[position + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
-                        destination[position + 2u64] = tbl[((b1 & 15u64) << 2u64) & 63u64];
-                        transition (pad) {
-                            true -> {
-                                destination[position + 3u64] = 61u8;
-                                position + 4u64
-                            },
-                            false -> (position + 3u64)
-                        }
-                    },
-                    _ -> {
-                        destination[position] = tbl[(b0 >> 2u64) & 63u64];
-                        destination[position + 1u64] = tbl[((b0 & 3u64) << 4u64) & 63u64];
-                        transition (pad) {
-                            true -> {
-                                destination[position + 2u64] = 61u8;
-                                destination[position + 3u64] = 61u8;
-                                position + 4u64
-                            },
-                            false -> (position + 2u64)
-                        }
-                    }
-                }
-            },
+            true -> enc_tail_advance(tbl, source, destination, position, index, pad),
             false -> position
+        }
+
+        machine enc_tail_advance(
+            tbl: @[u8; 64],
+            source: @[u8],
+            destination: @mutable [u8; 2048],
+            position: u64,
+            index: u64,
+            pad: bool8
+        ) -> u64
+            requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
+            ensures result <= 2048u64
+            terminates by source.length - index
+            requires (index < source.length && position + 4u64 <= 2048u64)
+        {
+            let b0: u64 = source[index] as u64;
+            transition {
+                index + 2u64 < source.length -> enc_tail_step_2(tbl, source, destination, position, index, pad, b0),
+                index + 1u64 < source.length -> enc_tail_step_3(tbl, source, destination, position, index, pad, b0),
+                _ -> enc_tail_step_4(tbl, source, destination, position, index, pad, b0)
+            }
+
+            machine enc_tail_step_2(
+                tbl: @[u8; 64],
+                source: @[u8],
+                destination: @mutable [u8; 2048],
+                position: u64,
+                index: u64,
+                pad: bool8,
+                b0: u64
+            ) -> u64
+                requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
+                ensures result <= 2048u64
+                terminates by source.length - index
+                requires (index < source.length && position + 4u64 <= 2048u64)
+                requires index + 2u64 < source.length
+            {
+                let b1: u64 = source[index + 1u64] as u64;
+                let b2: u64 = source[index + 2u64] as u64;
+                destination[position] = tbl[(b0 >> 2u64) & 63u64];
+                destination[position + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
+                destination[position + 2u64] = tbl[(((b1 & 15u64) << 2u64) | (b2 >> 6u64)) & 63u64];
+                destination[position + 3u64] = tbl[b2 & 63u64];
+                enc_tail(tbl, source, destination, position + 4u64, index + 3u64, pad)
+            }
+
+            machine enc_tail_step_3(
+                tbl: @[u8; 64],
+                source: @[u8],
+                destination: @mutable [u8; 2048],
+                position: u64,
+                index: u64,
+                pad: bool8,
+                b0: u64
+            ) -> u64
+                requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
+                ensures result <= 2048u64
+                terminates by source.length - index
+                requires (index < source.length && position + 4u64 <= 2048u64)
+                requires index + 1u64 < source.length
+            {
+                let b1: u64 = source[index + 1u64] as u64;
+                destination[position] = tbl[(b0 >> 2u64) & 63u64];
+                destination[position + 1u64] = tbl[(((b0 & 3u64) << 4u64) | (b1 >> 4u64)) & 63u64];
+                destination[position + 2u64] = tbl[((b1 & 15u64) << 2u64) & 63u64];
+                let outcome: u64 = match (pad) {
+                    true -> {
+                        destination[position + 3u64] = 61u8;
+                        position + 4u64
+                    },
+                    false -> (position + 3u64)
+                };
+                outcome
+            }
+
+            machine enc_tail_step_4(
+                tbl: @[u8; 64],
+                source: @[u8],
+                destination: @mutable [u8; 2048],
+                position: u64,
+                index: u64,
+                pad: bool8,
+                b0: u64
+            ) -> u64
+                requires position <= 2048u64 && index <= source.length && source.length <= 1024u64
+                ensures result <= 2048u64
+                terminates by source.length - index
+                requires (index < source.length && position + 4u64 <= 2048u64)
+                requires index + 2u64 >= source.length
+                requires index + 1u64 >= source.length
+            {
+                destination[position] = tbl[(b0 >> 2u64) & 63u64];
+                destination[position + 1u64] = tbl[((b0 & 3u64) << 4u64) & 63u64];
+                let outcome: u64 = match (pad) {
+                    true -> {
+                        destination[position + 2u64] = 61u8;
+                        destination[position + 3u64] = 61u8;
+                        position + 4u64
+                    },
+                    false -> (position + 2u64)
+                };
+                outcome
+            }
         }
     }
 }

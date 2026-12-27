@@ -26,7 +26,8 @@ public trait BignumSpillTests {
 public data BignumSpillTestFn = machine(bufs: @mutable BignumSpillTestBufs) crashes? Trap;
 
 public machine with_spill_bufs<const Test: BignumSpillTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BignumSpillTestBufs;
     Test(@mutable bufs);
 }
@@ -34,7 +35,8 @@ public machine with_spill_bufs<const Test: BignumSpillTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -44,7 +46,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -53,7 +56,8 @@ public machine test_inline_fast_path_zero_spill(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
     let p500: |bn|::BigInt = |bs|::bi_spill_shl_bits(one, 500u64, @mutable bufs.storage[..], @mutable pool);
@@ -89,7 +93,8 @@ public machine test_spill_boundary_demotion_and_fail_closed_interop(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -151,7 +156,8 @@ public machine test_spilled_mul_and_div(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -175,7 +181,8 @@ public machine test_spilled_gcd(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -195,7 +202,8 @@ public machine test_spilled_pow10_and_decimal(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
 
     // 10^320 exceeds 1024 bits (10^308 is the 16-limb ceiling) and matches decimal parsing!
@@ -220,13 +228,24 @@ public machine test_spilled_pow10_and_decimal(
         end_idx: u64
     )
         requires index <= end_idx && end_idx <= 311u64
-        terminates by end_idx - index {
+        terminates by end_idx - index
+    {
         transition index < end_idx {
-            true -> {
-                destination[index] = 48u8;
-                fill_zeros(destination, index + 1u64, end_idx)
-            },
+            true -> fill_zeros_advance(destination, index, end_idx),
             _ -> {}
+        }
+
+        machine fill_zeros_advance(
+            destination: @mutable [u8; 311],
+            index: u64,
+            end_idx: u64
+        )
+            requires index <= end_idx && end_idx <= 311u64
+            terminates by end_idx - index
+            requires index < end_idx
+        {
+            destination[index] = 48u8;
+            fill_zeros(destination, index + 1u64, end_idx)
         }
     }
 }
@@ -235,7 +254,8 @@ public machine test_growable_spill_slice_migration(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -265,7 +285,8 @@ public machine test_spilled_rational_and_f64_subnormal_round_trip(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -318,7 +339,8 @@ public machine test_binary64_reduced_storage_boundary(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let half_normal: u64 = 2251799813685248u64;
     let inline: |bn|::ExactFloat = |bn|::ef_from_f64_bits(half_normal);
@@ -348,7 +370,8 @@ public machine test_rounding_scratch_exhaustion_and_retry(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let tiny: |bn|::ExactFloat = |bs|::ef_spill_from_f64_bits(1u64, @mutable bufs.small_storage[..], @mutable pool);
     require_true(tiny.kind == |bn|::EF_FINITE && !pool.capacity_exceeded);
@@ -367,7 +390,8 @@ machine verify_spill_div_identity(
     storage: @mutable [u64],
     pool: @mutable |bs|::BigIntSpillPool
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |bn|::BigDivRem = |bs|::bi_spill_div_rem(dividend, divisor, storage, pool);
     require_true(outcome.ok && |bs|::bi_is_valid(outcome.q) && |bs|::bi_is_valid(outcome.r));
     let prod: |bn|::BigInt = |bs|::bi_spill_mul(outcome.q, divisor, storage, pool);
@@ -386,7 +410,8 @@ public machine test_spilled_knuth_division_add_back_pow2_and_shifted_gcd(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -467,7 +492,8 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
 
     // 1. Inline 8-limb square stays inline with ZERO spill pool usage.
@@ -529,13 +555,24 @@ public machine test_spilled_symmetric_squaring_and_padded_decimal(
         end_pos: u64
     )
         requires position <= end_pos && end_pos <= destination.length
-        terminates by end_pos - position {
+        terminates by end_pos - position
+    {
         transition position < end_pos {
             false -> {},
-            true -> {
-                destination[position] = 48u8;
-                fill_ascii_zeros(destination, position + 1u64, end_pos)
-            }
+            true -> fill_ascii_zeros_advance(destination, position, end_pos)
+        }
+
+        machine fill_ascii_zeros_advance(
+            destination: @mutable [u8],
+            position: u64,
+            end_pos: u64
+        )
+            requires position <= end_pos && end_pos <= destination.length
+            terminates by end_pos - position
+            requires position < end_pos
+        {
+            destination[position] = 48u8;
+            fill_ascii_zeros(destination, position + 1u64, end_pos)
         }
     }
 }
@@ -544,7 +581,8 @@ public machine test_spilled_rational_fail_closed_and_extreme_rounding(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
 
@@ -695,7 +733,8 @@ public machine test_spilled_storage_bounds_unnormalized_inline_and_rollback(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
     let qnan: u64 = 9221120237041090560u64;
@@ -818,13 +857,24 @@ public machine test_spilled_storage_bounds_unnormalized_inline_and_rollback(
         end_idx: u64
     )
         requires index <= end_idx && end_idx <= 340u64
-        terminates by end_idx - index {
+        terminates by end_idx - index
+    {
         transition index < end_idx {
-            true -> {
-                destination[index] = 48u8;
-                fill_zeros_340(destination, index + 1u64, end_idx)
-            },
+            true -> fill_zeros_340_advance(destination, index, end_idx),
             _ -> {}
+        }
+
+        machine fill_zeros_340_advance(
+            destination: @mutable [u8; 340],
+            index: u64,
+            end_idx: u64
+        )
+            requires index <= end_idx && end_idx <= 340u64
+            terminates by end_idx - index
+            requires index < end_idx
+        {
+            destination[index] = 48u8;
+            fill_zeros_340(destination, index + 1u64, end_idx)
         }
     }
 }
@@ -833,7 +883,8 @@ public machine test_spilled_bitwise_radix_decimal_and_f32_api(
     bufs: @mutable BignumSpillTestBufs
 )
     satisfies BignumSpillTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: |bs|::BigIntSpillPool = |bs|::spill_pool_new();
     let one: |bn|::BigInt = |bn|::bi_one();
     let qnan32: u32 = 2143289344u32;
@@ -1026,13 +1077,25 @@ public machine test_spilled_bitwise_radix_decimal_and_f32_api(
         byte_val: u8
     )
         requires index <= end_idx && end_idx <= destination.length
-        terminates by end_idx - index {
+        terminates by end_idx - index
+    {
         transition index < end_idx {
-            true -> {
-                destination[index] = byte_val;
-                fill_byte(destination, index + 1u64, end_idx, byte_val)
-            },
+            true -> fill_byte_advance(destination, index, end_idx, byte_val),
             _ -> {}
+        }
+
+        machine fill_byte_advance(
+            destination: @mutable [u8],
+            index: u64,
+            end_idx: u64,
+            byte_val: u8
+        )
+            requires index <= end_idx && end_idx <= destination.length
+            terminates by end_idx - index
+            requires index < end_idx
+        {
+            destination[index] = byte_val;
+            fill_byte(destination, index + 1u64, end_idx, byte_val)
         }
     }
 
@@ -1040,7 +1103,7 @@ public machine test_spilled_bitwise_radix_decimal_and_f32_api(
         left: @[u8],
         right: @[u8]
     ) -> bool8 {
-        match left.length == right.length {
+        transition left.length == right.length {
             true -> compare(left, right, 0u64),
             _ -> false
         }
@@ -1051,14 +1114,26 @@ public machine test_spilled_bitwise_radix_decimal_and_f32_api(
             index: u64
         ) -> bool8
             requires left.length == right.length && index <= left.length
-            terminates by left.length - index {
+            terminates by left.length - index
+        {
             transition index < left.length {
-                true ->
-                    match left[index] == right[index] {
-                        true -> compare(left, right, index + 1u64),
-                        _ -> false
-                    },
+                true -> compare_advance(left, right, index),
                 _ -> true
+            }
+
+            machine compare_advance(
+                left: @[u8],
+                right: @[u8],
+                index: u64
+            ) -> bool8
+                requires left.length == right.length && index <= left.length
+                terminates by left.length - index
+                requires index < left.length
+            {
+                transition left[index] == right[index] {
+                    true -> compare(left, right, index + 1u64),
+                    _ -> false
+                }
             }
         }
     }

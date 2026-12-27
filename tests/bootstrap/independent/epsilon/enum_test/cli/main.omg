@@ -22,7 +22,7 @@ public machine main()
             |proc_exit|::ProcessExit::exit_process(1i32);
         },
         |byte_buffer|::ArgListOutcome::Ok { list as args } -> {
-            transition args.count == 4u64 {
+            match args.count == 4u64 {
                 false -> {
                     |byte_buffer|::arg_list_close(move args);
                     _ = blocks? |byte_buffer|::write_stderr_line("usage: enum_test <work_dir> <epsilon_compiler> <delta_compiler> <gamma_compiler>");
@@ -51,7 +51,7 @@ public machine main()
                             let gamma_exe: @[u8] = @arena_raw[span_gamma.start..span_gamma.start + span_gamma.length];
                             let has_unknown_option: bool8 = |byte_buffer|::is_option_arg(work_dir) || |byte_buffer|::is_option_arg(compiler_exe)
                                 || |byte_buffer|::is_option_arg(delta_exe) || |byte_buffer|::is_option_arg(gamma_exe);
-                            transition has_unknown_option {
+                            match has_unknown_option {
                                 true -> {
                                     |byte_buffer|::arg_list_close(move args);
                                     _ = blocks? |byte_buffer|::write_stderr_line("usage: enum_test <work_dir> <epsilon_compiler> <delta_compiler> <gamma_compiler>");
@@ -71,7 +71,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine launch_with_args(
         work_dir: @[u8],
@@ -84,7 +84,7 @@ public machine main()
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |byte_buffer|::find_repo_root(move root_init) {
@@ -100,6 +100,7 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }

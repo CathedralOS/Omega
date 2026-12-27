@@ -16,7 +16,8 @@ public trait InterpreterStructuralStorageTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine assert_true(
 
 public machine test_host_atoms_invalidation_and_export()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted by opaque_identity.
     mutable atoms: [|ss|::HostAtomRow; 3] = [
         |ss|::HostAtomRow {
@@ -84,7 +86,8 @@ public machine test_host_atoms_invalidation_and_export()
 
 public machine test_original_owned_allocation_resolution()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|oa|::FrameAllocationRow; 3] = [
         |oa|::FrameAllocationRow {
             depth: 0u64,
@@ -165,7 +168,8 @@ machine mk_rr_proj(
 
 public machine test_region_selected_suffix_and_elements_window()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_segs: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIELD, 1u64)];
     let proj_segs: [|rr|::OriginProjection; 1] = [mk_rr_proj(|rr|::PROJ_EXACT, |rr|::SEG_FIELD, 9u64)];
     let bad_proj_segs: [|rr|::OriginProjection; 1] = [mk_rr_proj(99u64, |rr|::SEG_FIELD, 9u64)];
@@ -206,7 +210,8 @@ public machine test_region_selected_suffix_and_elements_window()
 
 public machine test_reference_vs_view_retention_rules()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root_segs: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIELD, 2u64)];
     let proj_segs: [|rr|::OriginProjection; 2] = [
         mk_rr_proj(|rr|::PROJ_ELEMENT, |rr|::SEG_FIXED_INDEX, 0u64),
@@ -245,7 +250,8 @@ public machine test_reference_vs_view_retention_rules()
 
 public machine test_leaf_validation_atomic_policy_and_array_range()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scalar_ok: |sc|::LeafValidationInput = |sc|::LeafValidationInput {
         path_matches: true,
         expected_kind: |sc|::LEAF_SCALAR,
@@ -295,7 +301,8 @@ public machine test_leaf_validation_atomic_policy_and_array_range()
 
 public machine test_aggregate_view_region_translation_and_bit_overlap()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let view_region: |avr|::AggregateViewRegion = |avr|::AggregateViewRegion {
         structural_type: 10u64,
         byte_offset: 8u64,
@@ -344,7 +351,8 @@ public machine test_aggregate_view_region_translation_and_bit_overlap()
 
 public machine test_retained_index_subsumption_and_deduplication()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_bucket: |rr|::IdentityBucket = |rr|::IdentityBucket {
         opaque_identity: 0u64,
         whole_identity: false,
@@ -608,7 +616,8 @@ public machine test_retained_index_subsumption_and_deduplication()
 // Mirrors Rust `byte_storage_prefix_matches_only_the_same_root_and_path` (#18591).
 public machine test_byte_storage_prefix_matches_only_same_root_and_path()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let r_empty: |ss|::HostAtomRow = |ss|::HostAtomRow {
         opaque_identity: 0u64,
         path_len: 0u64,
@@ -721,7 +730,8 @@ public machine test_byte_storage_prefix_matches_only_same_root_and_path()
 
 public machine test_wired_all_structural_storage_entrypoints()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. aggregate_view_regions
     let reg_ok: |avr|::AggregateViewRegion = |avr|::AggregateViewRegion { structural_type: 1u64, byte_offset: 8u64, byte_length: 16u64 };
     assert_true(|ss_ep|::ss_aggregate_view_region_fits(reg_ok, 16u64, 32u64));
@@ -761,14 +771,15 @@ machine fill_deep_root_and_proj_loop(
     index: u64
 )
     requires root12.length == 12u64 && proj10.length == 10u64 && place22.length == 22u64 && index <= 12u64
-    terminates by 12u64 - index {
-    transition (index >= 12u64) {
+    terminates by 12u64 - index
+{
+    match (index >= 12u64) {
         true -> {},
         false -> {
             let seg: |rr|::PathSegment = |rr|::PathSegment { kind: |rr|::SEG_FIELD, value: 100u64 + index };
             root12[index] = seg;
             place22[index] = seg;
-            transition (index < 10u64) {
+            match (index < 10u64) {
                 true -> {
                     let pseg: |rr|::PathSegment = match index == 9u64 {
                         true -> |rr|::PathSegment { kind: |rr|::SEG_FIXED_INDEX, value: 7u64 },
@@ -787,7 +798,7 @@ machine fill_deep_root_and_proj_loop(
                 false -> fill_deep_root_and_proj_loop(root12, proj10, place22, index + 1u64)
             }
         }
-    }
+    };
 }
 
 machine insert_20_csr_regions_loop(
@@ -803,8 +814,9 @@ machine insert_20_csr_regions_loop(
 ) -> |rr|::RetainedIndexCsrState
     requires index <= 20u64
     terminates by 20u64 - index
-    crashes? Trap {
-    transition (index >= 20u64) {
+    crashes? Trap
+{
+    let outcome: |rr|::RetainedIndexCsrState = match (index >= 20u64) {
         true -> state,
         false -> {
             let ins: |rr|::RetainedInsertCsrResult = |ss_ep|::ss_retained_index_csr_insert(
@@ -824,12 +836,14 @@ machine insert_20_csr_regions_loop(
             assert_true(ins.status == |rr|::RETAINED_INSERTED);
             insert_20_csr_regions_loop(regions, root_segments, projections, next_in_bucket, buckets, ins.state, root12, proj10, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_retained_regions_unbounded_slices_and_csr_24()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable root12: [|rr|::PathSegment; 12];
     mutable proj10: [|rr|::OriginProjection; 10];
     mutable place22: [|rr|::PathSegment; 22];
@@ -1017,7 +1031,8 @@ public machine test_retained_regions_unbounded_slices_and_csr_24()
 
 public machine test_structural_storage_hardened_tags_deep_paths_and_live_counts()
     satisfies InterpreterStructuralStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Retained regions reject unknown kinds, unknown projection kinds, and inverted windows.
     let idx_root: [|rr|::PathSegment; 1] = [mk_rr_seg(|rr|::SEG_FIXED_INDEX, 1u64)];
     let parent_empty: [|rr|::PathSegment; 0] = [];

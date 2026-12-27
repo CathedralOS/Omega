@@ -22,7 +22,8 @@ public trait SourceAdmissionTests {
 public data CustodyTestFn = machine(bufs: @mutable CustodyTestBufs) crashes? Trap;
 
 public machine with_custody_bufs<const Test: CustodyTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: CustodyTestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +32,9 @@ machine assert_true(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -52,15 +54,17 @@ machine digest_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> cmp(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -68,7 +72,7 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> cmp(left_slice, bytes, 0u64),
         _ -> false
     }
@@ -79,15 +83,17 @@ machine bytes_eq(
         index: u64
     ) -> bool8
         requires index <= left_slice.length && left_slice.length == bytes.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> cmp(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -96,14 +102,16 @@ machine append_bytes(
     position: u64,
     source: @[u8]
 ) -> |cu|::TextSpan
-    requires position <= buffer.length {
-    match buffer.length - position >= source.length {
+    requires position <= buffer.length
+{
+    let outcome: |cu|::TextSpan = match buffer.length - position >= source.length {
         true -> {
             copy_loop(buffer, position, source, 0u64);
             |cu|::TextSpan { start: position, len: source.length }
         },
         _ -> |cu|::TextSpan { start: 0u64, len: 0u64 }
-    }
+    };
+    outcome
 
     machine copy_loop(
         buffer: @mutable [u8],
@@ -112,14 +120,15 @@ machine append_bytes(
         index: u64
     )
         requires position <= buffer.length && index <= source.length && buffer.length - position >= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 buffer[position + index] = source[index];
                 copy_loop(buffer, position, source, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -128,7 +137,8 @@ public machine test_source_commitments_preserve_published_framing(
     bufs: @mutable CustodyTestBufs
 )
     satisfies SourceAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
     let root_lit: [u8; 14] = "/compiler/core";
     let src_lit: [u8; 28] = "public machine fixture() {}\n";
@@ -197,7 +207,8 @@ public machine test_generated_and_authored_directory_namespaces(
     bufs: @mutable CustodyTestBufs
 )
     satisfies SourceAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: [u8; 17] = "workspace/package";
     let gen_path: [u8; 51] = "workspace/package/.omega/generated/audio/tables.omg";
     let audio_lit: [u8; 5] = "audio";
@@ -280,7 +291,8 @@ public machine test_prelude_capture_logical_filename_and_retained_decl(
     bufs: @mutable CustodyTestBufs
 )
     satisfies SourceAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pre_root: [u8; 15] = "<build-prelude>";
     let pre_ok: [u8; 32] = "<build-prelude>/core_ops/mod.omg";
     let pre_bad_name: [u8; 32] = "<build-prelude>/bad-name/mod.omg";
@@ -377,7 +389,8 @@ public machine test_precomputed_content_digest_reuse_and_refusals(
     bufs: @mutable CustodyTestBufs
 )
     satisfies SourceAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let path_lit: [u8; 35] = "/compiler/core/identity/fixture.omg";
     let root_lit: [u8; 14] = "/compiler/core";
     let src_lit: [u8; 28] = "public machine fixture() {}\n";
@@ -491,7 +504,8 @@ public machine test_custody_offsets_follow_the_borrowed_slice(
     bufs: @mutable CustodyTestBufs
 )
     satisfies SourceAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let parts: |cu|::ComponentListResult = |cu|::canonical_path_components(
         "dir/main.omg",
         134217729u64,

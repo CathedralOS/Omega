@@ -128,7 +128,7 @@ public machine alloc_select_buffers(
 {
     let v: u64 = |selection|::MAX_TRACKED_VREGS;
     let u64_tot: u64 = v + v + v + v + v + v + v + 1u64;
-    match |page_slab|::alloc_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(
+    let outcome: SelectBuffersOutcome = match |page_slab|::alloc_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(
             u64_tot,
             v + v,
             v + v,
@@ -140,7 +140,7 @@ public machine alloc_select_buffers(
         ) {
         |page_slab|::PageHetero8Outcome::Failed -> SelectBuffersOutcome::Failed,
         |page_slab|::PageHetero8Outcome::Ok { slab } -> {
-            transition slab.tree.lo.lo.a.page_run.run.count == u64_tot && slab.tree.lo.lo.b.page_run.run.count == v + v && slab.tree.lo.hi.a.page_run.run.count == v + v {
+            match slab.tree.lo.lo.a.page_run.run.count == u64_tot && slab.tree.lo.lo.b.page_run.run.count == v + v && slab.tree.lo.hi.a.page_run.run.count == v + v {
                 false -> {
                     |page_slab|::release_hetero8::<u64, u32, bool8, u8, |sel_funcs|::FunctionPageMeta, |sel_funcs|::FunctionSlotRef, u8, u8>(move slab);
                     SelectBuffersOutcome::Failed
@@ -208,7 +208,8 @@ public machine alloc_select_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_batch_with_buffers(

@@ -26,7 +26,7 @@ public machine main() -> u8 {
         }
     };
     reset_and_move(@mutable s);
-    match s.graph.crossing.words[0u64] == 0u64 && s.graph.crossing.words[1u64] == 0u64 &&
+    transition s.graph.crossing.words[0u64] == 0u64 && s.graph.crossing.words[1u64] == 0u64 &&
         s.graph.parameters.words[0u64] == 20u64 && s.graph.parameters.words[1u64] == 22u64 {
         true -> 42u8,
         _ -> 1u8

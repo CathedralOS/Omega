@@ -23,7 +23,7 @@ public machine write_value(
     bytes: @mutable [u8],
     value: IntegerValue
 ) -> u8 {
-    transition value.sign_tag != 1u8 && value.sign_tag != 2u8 {
+    let outcome: u8 = match value.sign_tag != 1u8 && value.sign_tag != 2u8 {
         true -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let tag: u8 = |wire|::write_u8(writer, bytes, value.sign_tag);
@@ -36,7 +36,8 @@ public machine write_value(
                 _ -> low
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_value(
@@ -45,7 +46,7 @@ public machine read_value(
     out: @mutable IntegerValue
 ) -> u8 {
     let sign: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         sign.status != |codec|::CODEC_OK -> sign.status,
         sign.value != 1 && sign.value != 2 -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
@@ -62,7 +63,8 @@ public machine read_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Callers apply their own carrier restrictions and error precedence after
@@ -108,7 +110,7 @@ public machine admits(
 ) -> bool8 {
     let is_signed_value: bool8 = value.sign_tag == 1u8;
     let width_bits: u16 = integer_type.width_bits;
-    transition {
+    let outcome: bool8 = match {
         integer_type.tag != |places|::SCALAR_INTEGER -> false,
         integer_type.sub_tag < |places|::INT_WIRE_SIGNED || integer_type.sub_tag > |places|::INT_WIRE_UNBOUNDED_UNSIGNED -> false,
         value.sign_tag != 1u8 && value.sign_tag != 2u8 -> false,
@@ -130,19 +132,20 @@ public machine admits(
                 true -> ~value.low,
                 false -> value.low
             };
-            transition {
+            match {
                 magnitude_bits < 64u16 -> (folded_high == 0u64 && (folded_low >>(magnitude_bits as u32)) == 0u64),
                 _ -> ((folded_high >>((magnitude_bits - 64u16) as u32)) == 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine less_or_equal(
     left: IntegerValue,
     right: IntegerValue
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         left.sign_tag != right.sign_tag -> false,
         left.sign_tag != 1u8 && left.sign_tag != 2u8 -> false,
         left.sign_tag == 1u8 -> {
@@ -151,5 +154,6 @@ machine less_or_equal(
             left_key < right_key || (left_key == right_key && left.low <= right.low)
         },
         _ -> (left.high < right.high || (left.high == right.high && left.low <= right.low))
-    }
+    };
+    outcome
 }

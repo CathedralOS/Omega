@@ -29,14 +29,15 @@ machine zero_states_loop(
 )
     requires count <= states.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             states[index] = 0u8;
             zero_states_loop(states, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine walk_dfs_loop(
@@ -52,8 +53,9 @@ machine walk_dfs_loop(
     requires package_count <= edge_ranges.length && package_count <= states.length && package_count <= stack.length
     requires stack_depth <= package_count
     reaches none
-    terminates by remaining_steps {
-    match stack_depth == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u8 = match stack_depth == 0u64 {
         true ->
             match visited_count == package_count {
                 true -> WALK_OK,
@@ -160,7 +162,8 @@ machine walk_dfs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data RangeBudget [copy] {
@@ -180,8 +183,9 @@ machine validate_ranges_and_count_edges_loop(
     requires accumulated_edges <= budget_cap
     ensures result.total_edges <= budget_cap
     reaches none
-    terminates by package_count - package_index {
-    transition package_index >= package_count {
+    terminates by package_count - package_index
+{
+    let outcome: RangeBudget = match package_index >= package_count {
         true -> RangeBudget { valid: true, total_edges: accumulated_edges },
         false -> {
             let range: PackageEdgeRange = edge_ranges[package_index];
@@ -204,7 +208,8 @@ machine validate_ranges_and_count_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed `walk::validate`: verifies that the pre-resolved CSR subject
@@ -218,9 +223,10 @@ public machine validate_subject_csr_walk_with_scratch(
     states: @mutable [u8],
     stack: @mutable [WalkFrame]
 ) -> u8
-    reaches none {
-    match package_count == 0u64 || package_count > MAX_UNBOUNDED_WALK_PACKAGES || edge_targets.length > MAX_UNBOUNDED_WALK_PACKAGES || package_count > edge_ranges.length
-            || package_count > states.length || package_count > stack.length || root_index >= package_count {
+    reaches none
+{
+    let outcome: u8 = match package_count == 0u64 || package_count > MAX_UNBOUNDED_WALK_PACKAGES || edge_targets.length > MAX_UNBOUNDED_WALK_PACKAGES
+            || package_count > edge_ranges.length || package_count > states.length || package_count > stack.length || root_index >= package_count {
         true -> WALK_ERR_INVALID_GRAPH,
         false -> {
             let budget_cap: u64 = (18446744073709551615u64 - package_count) - 1u64;
@@ -250,5 +256,6 @@ public machine validate_subject_csr_walk_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

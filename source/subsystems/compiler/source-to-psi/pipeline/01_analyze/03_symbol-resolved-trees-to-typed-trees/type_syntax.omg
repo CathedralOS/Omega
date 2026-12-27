@@ -43,11 +43,11 @@ public machine complete_stored_fields(
 {
     let count: u64 = resolved.symbol_count as u64;
     let limit: u64 = typed.pool.count as u64;
-    transition {
+    match {
         !|tside|::is_ok(typed) || (typed.symbol_dirty & |tside|::COLD_DATA_PARAMETERS) == 0u32 -> {},
         count > |rside|::MAX_SYMBOLS || limit > |tside|::MAX_TYPES -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
         _ -> apply_with_closure(resolved, typed, limit)
-    }
+    };
 
     // Isolate the 64 KiB `StoredArgumentClosure` frame so files without
     // generic `data` declarations never probe or zero it on the stack.
@@ -59,14 +59,14 @@ public machine complete_stored_fields(
         requires limit <= |tside|::MAX_TYPES
         reaches |vm|::OsPageMemory
     {
-        transition |tside|::storedargumentclosure_create() {
+        match |tside|::storedargumentclosure_create() {
             |tside|::StoredArgumentClosureCreateOutcome::Failed -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             |tside|::StoredArgumentClosureCreateOutcome::Ok { value as closure_init } -> {
                 mutable closure: |tside|::StoredArgumentClosure = move closure_init;
                 apply(resolved, typed, @mutable closure, 0, limit, 0u64);
                 |tside|::storedargumentclosure_release(move closure);
             }
-        }
+        };
     }
 
     machine apply(
@@ -80,7 +80,7 @@ public machine complete_stored_fields(
         requires slot <= |tside|::MAX_TYPES && limit <= |tside|::MAX_TYPES
         terminates by |tside|::MAX_TYPES - slot
     {
-        transition slot < (typed.pool.count as u64) && slot < |tside|::MAX_TYPES && |tside|::is_ok(typed) {
+        match slot < (typed.pool.count as u64) && slot < |tside|::MAX_TYPES && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 let current_count: u64 = typed.pool.count as u64;
@@ -127,7 +127,7 @@ public machine complete_stored_fields(
                 };
                 apply(resolved, typed, closure, slot + 1, active_limit, active_wave)
             }
-        }
+        };
     }
 
     // Literal arguments cannot build a growing tree of nested type
@@ -139,12 +139,13 @@ public machine complete_stored_fields(
     ) -> bool8
         terminates by count
     {
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> true,
             first >= pool.args.length || first >= (pool.args_count as u64) -> false,
             !(|tside|::argument_extent(pool, |tside|::pool_args_get(pool, first)) in |tside|::FixedArrayLength::Literal) -> false,
             _ -> constant_arguments(pool, first + 1, count - 1)
-        }
+        };
+        outcome
     }
 
     // A case's fields follow it in declaration order, before the next member.
@@ -159,7 +160,7 @@ public machine complete_stored_fields(
         terminates by remaining
     {
         let slot: u64 = (member as u64) -| 1;
-        transition {
+        match {
             member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
             remaining == 0 || slot >= |rside|::MAX_SYMBOLS || slot >= |tside|::MAX_TYPED_SYMBOLS ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
@@ -186,7 +187,7 @@ public machine complete_stored_fields(
                 };
                 members(resolved, typed, receiver, owner, |rside|::next_child_symbol(resolved, owner, member), remaining - 1)
             }
-        }
+        };
     }
 
     machine payload(
@@ -200,7 +201,7 @@ public machine complete_stored_fields(
         terminates by remaining
     {
         let slot: u64 = (member as u64) -| 1;
-        transition {
+        match {
             member == |rside|::SYMBOL_NONE || !|tside|::is_ok(typed) -> {},
             remaining == 0 || slot >= |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, member, receiver),
             _ -> {
@@ -213,7 +214,7 @@ public machine complete_stored_fields(
                 };
                 payload(resolved, typed, receiver, variant, |rside|::next_child_symbol(resolved, variant, member), remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -251,7 +252,7 @@ public machine type_domain_predicates_reusing(
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
     let empty: [|machines|::StateParameterNode; 0] = [];
-    transition facts.count > 0 {
+    match facts.count > 0 {
         true -> {
             scratch.stack.len = 0u64;
             scratch.locals.in_const_declaration = false;
@@ -259,7 +260,7 @@ public machine type_domain_predicates_reusing(
             |contracts|::type_predicates(source, tables, resolved, @empty[..], clauses, facts, false, @mutable scratch.stack, @mutable scratch.locals, typed);
         },
         false -> {}
-    }
+    };
 }
 
 public machine type_domain_predicates(
@@ -269,13 +270,13 @@ public machine type_domain_predicates(
     facts: |rel|::PageHandleSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition facts.count > 0 {
+    match facts.count > 0 {
         true -> {
             mutable scratch: TypeScratch;
             type_domain_predicates_reusing(tables, resolved, clauses, facts, @mutable scratch, typed);
         },
         false -> {}
-    }
+    };
 }
 
 public machine type_measure_body_reusing(
@@ -288,7 +289,7 @@ public machine type_measure_body_reusing(
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
     let count: u64 = parameters.used as u64;
-    transition {
+    match {
         !|tside|::is_ok(typed) -> {},
         count > parameters.items.length || (!declaration.lexicographic && declaration.body.count != 1) || (declaration.lexicographic && declaration.body.count == 0) ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -312,7 +313,7 @@ public machine type_measure_body_reusing(
                 typed
             );
         }
-    }
+    };
 }
 
 public machine type_measure_body(
@@ -341,7 +342,7 @@ machine direct_integer_ranking(
     path: |rel|::PageHandleSpan
 ) -> bool8 {
     let last: u64 = (path.start.arena_index as u64) + (path.count as u64);
-    transition {
+    let outcome: bool8 = match {
         path.count == 0 -> true,
         last < 2 || last - 2 >= tables.expressions.path_members.length -> false,
         _ -> {
@@ -349,7 +350,7 @@ machine direct_integer_ranking(
             let span: |rel|::SyntaxSpan = member.source_span.span;
             let start: u64 = member.owned_start as u64;
             let length: u64 = member.owned_len as u64;
-            transition {
+            match {
                 member.kind == |ids|::IDENT_KIND_SOURCE_BACKED && span.start < span.end && span.end <= source.length ->
                     direct_integer_view(|spelling_pool|::spelling(source, span.start as u64, span.end as u64)),
                 member.kind == |ids|::IDENT_KIND_OWNED && start <= tables.expressions.path_text.owned_len && tables.expressions.path_text.owned_len <= tables.expressions.path_text.owned_bytes.length && length <= tables.expressions.path_text.owned_len - start && start + length <= tables.expressions.path_text.owned_bytes.length ->
@@ -357,7 +358,8 @@ machine direct_integer_ranking(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_ranking_list(
@@ -375,12 +377,12 @@ machine type_ranking_list(
     requires offset <= span.count
     terminates by span.count - offset
 {
-    transition offset < span.count && |tside|::is_ok(typed) {
+    let outcome: u32 = match offset < span.count && |tside|::is_ok(typed) {
         false -> |tside|::TYPE_NONE,
         true -> {
             let at: u64 = (span.start.arena_index as u64) + (offset as u64);
             let generation: u32 = tables.text.sources[0].generation;
-            transition generation != 0 && span.start.generation == generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
+            match generation != 0 && span.start.generation == generation && at > 0 && at - 1 < (tables.expressions.handle_count as u64) && at - 1 < tables.expressions.expression_handles.length {
                 false -> {
                     |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
                     |tside|::TYPE_NONE
@@ -406,7 +408,8 @@ machine type_ranking_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // lowerer/progress.rs::settle_machine_ranking_defaults. An unresolved
@@ -417,7 +420,7 @@ public machine ranking_view(
     subject: u32,
     pool: @|tside|::TypePool
 ) -> |rside|::RankingViewSelection {
-    match declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && (selected in |rside|::RankingViewSelection::Unresolved)
+    let outcome: |rside|::RankingViewSelection = match declaration.ranking_view.count == 0 && declaration.ranking_view_arguments.count == 0 && (selected in |rside|::RankingViewSelection::Unresolved)
             && subject != |tside|::TYPE_NONE {
         false -> selected,
         true -> {
@@ -433,7 +436,8 @@ public machine ranking_view(
                 _ -> selected
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_declaration_expression(
@@ -464,10 +468,10 @@ public machine infer_unannotated_types_in_cohort(
     pending: @mutable [PendingConstant],
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition |tside|::is_ok(typed) && has_pending_initializer(@pending[..], 0u64) {
+    match |tside|::is_ok(typed) && has_pending_initializer(@pending[..], 0u64) {
         false -> {},
         true -> run_cohort(tables, resolved, pending, typed)
-    }
+    };
 
     machine has_pending_initializer(
         pending: @[PendingConstant],
@@ -476,14 +480,15 @@ public machine infer_unannotated_types_in_cohort(
         requires index <= pending.length
         terminates by pending.length - index
     {
-        transition index < pending.length {
+        let outcome: bool8 = match index < pending.length {
             false -> false,
             true ->
                 match pending[index].initializer.arena_index != 0u32 {
                     true -> true,
                     false -> has_pending_initializer(pending, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine run_cohort(
@@ -511,7 +516,7 @@ public machine infer_unannotated_types_in_cohort(
         requires root <= pending.length
         terminates by pending.length - root
     {
-        transition root < pending.length && |tside|::is_ok(typed) {
+        match root < pending.length && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 let initializer: |rel|::PageHandle = pending[root].initializer;
@@ -537,7 +542,7 @@ public machine infer_unannotated_types_in_cohort(
                 };
                 visit(source, tables, resolved, pending, root + 1, stack, locals, typed)
             }
-        }
+        };
     }
 }
 
@@ -552,12 +557,12 @@ public machine type_const_declaration_reusing(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
-    transition !|tside|::is_ok(typed) || constant_symbol == |rside|::SYMBOL_NONE {
+    match !|tside|::is_ok(typed) || constant_symbol == |rside|::SYMBOL_NONE {
         true -> {},
         false -> {
             let declared_type: u32 = |type_declarations|::type_const_signature(tables, resolved, declaration, constant_symbol, typed);
             let initializer: |rel|::PageHandle = declaration.initializer;
-            transition |tside|::is_ok(typed) && initializer.arena_index != 0 {
+            match |tside|::is_ok(typed) && initializer.arena_index != 0 {
                 false -> {},
                 true -> {
                     let parameters: [|machines|::StateParameterNode; 0] = [];
@@ -585,7 +590,7 @@ public machine type_const_declaration_reusing(
                 }
             }
         }
-    }
+    };
 }
 
 public machine type_const_declaration(
@@ -625,7 +630,7 @@ public machine type_machine_body_reusing(
 ) {
     let source: @|spelling_pool|::StringPool = @tables.spellings;
     let count: u64 = parameters.used as u64;
-    transition {
+    match {
         !|tside|::is_ok(typed) || machine_sym == |rside|::SYMBOL_NONE -> {},
         count > parameters.items.length -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
@@ -667,7 +672,7 @@ public machine type_machine_body_reusing(
                 tables.nested_machines.items.length
             );
         }
-    }
+    };
 
     machine type_preconditions(
         source: @|spelling_pool|::StringPool,
@@ -685,7 +690,7 @@ public machine type_machine_body_reusing(
         requires offset <= span.count
         terminates by span.count - offset
     {
-        transition offset < span.count && |tside|::is_ok(typed) {
+        match offset < span.count && |tside|::is_ok(typed) {
             false -> {},
             true -> {
                 match |machines|::precondition_at(clauses, span, tables.text.sources[0].generation, offset) {
@@ -732,7 +737,7 @@ public machine type_machine_body_reusing(
                 };
                 type_preconditions(source, tables, resolved, parameters, clauses, span, machine_sym, offset + 1, stack, local_ctx, typed)
             }
-        }
+        };
     }
 
     machine check_body(
@@ -841,7 +846,7 @@ public machine type_machine_body_reusing(
     )
         terminates by fuel
     {
-        transition {
+        match {
             body_stack.len == 0u64 || !|tside|::is_ok(typed) -> {},
             fuel == 0 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
             _ -> {
@@ -866,6 +871,6 @@ public machine type_machine_body_reusing(
                 };
                 drain_nested_bodies(source, tables, resolved, parameters, clauses, body_stack, stack, local_ctx, typed, fuel - 1u64)
             }
-        }
+        };
     }
 }

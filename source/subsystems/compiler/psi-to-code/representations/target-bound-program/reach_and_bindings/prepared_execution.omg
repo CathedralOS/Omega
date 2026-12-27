@@ -35,7 +35,7 @@ public machine prepared_native_execution_from_binding(
     evidence_module_psi: u64,
     evidence_valid: bool8
 ) -> PreparedExecutionOutcome {
-    transition {
+    let outcome: PreparedExecutionOutcome = match {
         scope.status != |nes|::NES_OK || scope.source.status != |nes|::NES_OK || scope.source.artifact_id != authorization_manifest || scope.reach.target_psi != artifact_view_psi ->
             PreparedExecutionOutcome { status: TBP_ERR_ARTIFACT_OR_TARGET, .. },
         issuer.token != STAGE_01_TARGET_BINDING_ISSUER.token -> PreparedExecutionOutcome { status: TBP_ERR_INVALID_ISSUER, .. },
@@ -51,5 +51,6 @@ public machine prepared_native_execution_from_binding(
                     coverage_demands_digest: coverage_demands_digest
                 }
             }
-    }
+    };
+    outcome
 }

@@ -36,7 +36,8 @@ public machine character_end(
     source: @[u8],
     offset: u64
 ) -> u64
-    requires offset < source.length {
+    requires offset < source.length
+{
     let byte: u8 = source[offset];
     let width: u64 = match {
         (byte & 128u8) == 0u8 -> 1u64,
@@ -44,7 +45,7 @@ public machine character_end(
         (byte & 240u8) == 224u8 -> 3u64,
         _ -> 4u64
     };
-    match width <= source.length - offset {
+    transition width <= source.length - offset {
         true -> offset + width,
         false -> source.length
     }
@@ -64,9 +65,10 @@ public machine read_escape(
     start: u64,
     slash: u64
 ) -> QuotedEscape
-    requires slash < source.length {
+    requires slash < source.length
+{
     let position: u64 = slash + 1u64;
-    transition position < source.length {
+    let outcome: QuotedEscape = match position < source.length {
         false -> QuotedEscape {
                 status: QUOTED_ERR_UNTERMINATED_ESCAPE,
                 start: start,
@@ -76,7 +78,7 @@ public machine read_escape(
         true -> {
             let escaped: u8 = source[position];
             let after: u64 = position + 1u64;
-            transition {
+            match {
                 escaped == 120u8 -> read_hex(source, start, after, 2u8, 0u8),
                 escaped == 117u8 -> QuotedEscape {
                         status: QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE,
@@ -102,7 +104,8 @@ public machine read_escape(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_hex(
@@ -112,8 +115,9 @@ machine read_hex(
     remaining: u8,
     value: u8
 ) -> QuotedEscape
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: QuotedEscape = match {
         remaining == 0u8 -> QuotedEscape {
                 status: QUOTED_OK,
                 start: start,
@@ -128,7 +132,7 @@ machine read_hex(
             },
         _ -> {
             let nibble: u8 = hex_nibble(source[position]);
-            transition nibble > 15u8 {
+            match nibble > 15u8 {
                 true -> QuotedEscape {
                         status: QUOTED_ERR_INVALID_HEX_DIGIT,
                         start: position,
@@ -138,7 +142,8 @@ machine read_hex(
                 false -> read_hex(source, start, position + 1u64, remaining - 1u8, (value <<% 4u8) | nibble)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Indexing only needs the validated span. Same scan and refusal sites as
@@ -147,7 +152,8 @@ public machine scan_quoted_validate(
     source: @[u8],
     start: u64
 ) -> ScannedQuotedLiteral
-    requires start < source.length {
+    requires start < source.length
+{
     scan(source, start, start + 1u64, start + 1u64)
 
     // omitted counts the consumed bytes that produced no output: the opening
@@ -159,19 +165,21 @@ public machine scan_quoted_validate(
         omitted: u64
     ) -> ScannedQuotedLiteral
         requires offset <= source.length, omitted <= offset
-        terminates by source.length - offset {
+        terminates by source.length - offset
+    {
         let position: u64 = |windows|::skip_quoted_chunks(source, offset);
-        transition position < source.length && is_plain(source[position]) {
+        let outcome: ScannedQuotedLiteral = match position < source.length && is_plain(source[position]) {
             true -> scan(source, start, position + 1u64, omitted),
             false -> {
                 let decoded: u64 = position - omitted;
                 let step: QuotedStop = read_stop(source, start, position, decoded);
-                transition step.resumes && step.literal.span_end > position && step.literal.span_end <= source.length {
+                match step.resumes && step.literal.span_end > position && step.literal.span_end <= source.length {
                     true -> scan(source, start, step.literal.span_end, step.literal.span_end - decoded - 1u64),
                     false -> step.literal
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,8 +203,9 @@ machine read_stop(
     offset: u64,
     count: u64
 ) -> QuotedStop
-    requires offset <= source.length {
-    transition {
+    requires offset <= source.length
+{
+    let outcome: QuotedStop = match {
         offset >= source.length -> refusal(QUOTED_ERR_UNTERMINATED_STRING, start, offset),
         source[offset] == 34u8 ->
             QuotedStop {
@@ -212,7 +221,7 @@ machine read_stop(
         source[offset] != 92u8 -> refusal(QUOTED_ERR_OUTSIDE_LEXICAL_PROFILE, offset, offset + 1u64),
         _ -> {
             let escape: QuotedEscape = read_escape(source, start, offset);
-            transition escape.status == QUOTED_OK {
+            match escape.status == QUOTED_OK {
                 true ->
                     QuotedStop {
                         literal: ScannedQuotedLiteral {
@@ -227,7 +236,8 @@ machine read_stop(
                 false -> refusal(escape.status, escape.start, escape.after)
             }
         }
-    }
+    };
+    outcome
 
     machine refusal(
         status: u8,
@@ -256,7 +266,8 @@ public machine scan_quoted(
     start: u64,
     out: @mutable [u8]
 ) -> ScannedQuotedLiteral
-    requires start < source.length {
+    requires start < source.length
+{
     scan(source, start, start + 1u64, out, start + 1u64)
 
     machine emit(
@@ -281,13 +292,14 @@ public machine scan_quoted(
         omitted: u64
     ) -> ScannedQuotedLiteral
         requires offset <= source.length, omitted <= offset
-        terminates by source.length - offset {
+        terminates by source.length - offset
+    {
         let count: u64 = offset - omitted;
-        transition source.length - offset >= 8u64 && count <= out.length && out.length - count >= 8u64 {
+        let outcome: ScannedQuotedLiteral = match source.length - offset >= 8u64 && count <= out.length && out.length - count >= 8u64 {
             true -> {
                 let word: u64 = |byte_obs|::load_u64_le(source, offset);
                 let stops: u64 = |windows|::quoted_stops(word);
-                transition stops == 0u64 {
+                match stops == 0u64 {
                     true -> {
                         |byte_obs|::store_u64_le(out, count, word);
                         scan(source, start, offset + 8u64, out, omitted)
@@ -301,7 +313,8 @@ public machine scan_quoted(
                 }
             },
             false -> finish(source, start, offset, out, omitted)
-        }
+        };
+        outcome
     }
 
     // Keep the destination bytes at and after the stop lane.
@@ -311,7 +324,8 @@ public machine scan_quoted(
         word: u64,
         lanes: u64
     )
-        requires count <= out.length, out.length - count >= 8u64, lanes < 8u64 {
+        requires count <= out.length, out.length - count >= 8u64, lanes < 8u64
+    {
         let mask: u64 = (1u64 <<% (lanes * 8u64)) -% 1u64;
         let kept: u64 = |byte_obs|::load_u64_le(out, count) & (mask ^ |words|::ALL_BITS);
         |byte_obs|::store_u64_le(out, count, kept | (word & mask));
@@ -325,16 +339,17 @@ public machine scan_quoted(
         omitted: u64
     ) -> ScannedQuotedLiteral
         requires offset <= source.length, omitted <= offset
-        terminates by source.length - offset {
+        terminates by source.length - offset
+    {
         let count: u64 = offset - omitted;
-        transition offset < source.length && is_plain(source[offset]) {
+        let outcome: ScannedQuotedLiteral = match offset < source.length && is_plain(source[offset]) {
             true -> {
                 emit(out, count, source[offset]);
                 scan(source, start, offset + 1u64, out, omitted)
             },
             false -> {
                 let step: QuotedStop = read_stop(source, start, offset, count);
-                transition step.resumes && step.literal.span_end > offset && step.literal.span_end <= source.length {
+                match step.resumes && step.literal.span_end > offset && step.literal.span_end <= source.length {
                     true -> {
                         emit(out, count, step.byte);
                         scan(source, start, step.literal.span_end, out, step.literal.span_end - count - 1u64)
@@ -342,6 +357,7 @@ public machine scan_quoted(
                     false -> step.literal
                 }
             }
-        }
+        };
+        outcome
     }
 }

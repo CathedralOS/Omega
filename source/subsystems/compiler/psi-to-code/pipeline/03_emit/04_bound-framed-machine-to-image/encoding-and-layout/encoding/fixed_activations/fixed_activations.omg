@@ -14,7 +14,8 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     let b0: u32 = bytes[offset] as u32;
     let b1: u32 = (bytes[offset + 1u64] as u32) << 8u32;
     let b2: u32 = (bytes[offset + 2u64] as u32) << 16u32;
@@ -27,7 +28,8 @@ machine write_u32_le(
     offset: u64,
     value: u32
 )
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     bytes[offset] = (value & 0xffu32) as u8;
     bytes[offset + 1u64] = ((value >> 8u32) & 0xffu32) as u8;
     bytes[offset + 2u64] = ((value >> 16u32) & 0xffu32) as u8;
@@ -39,9 +41,10 @@ machine patch_x86_rel32(
     field: u64,
     target: u64
 ) -> bool8
-    requires text.length >= 4u64 && field <= text.length - 4u64 {
+    requires text.length >= 4u64 && field <= text.length - 4u64
+{
     let end: u64 = field + 4u64;
-    match target >= end {
+    let outcome: bool8 = match target >= end {
         true -> {
             let diff: u64 = target -end;
             match diff <= 0x7fffffffu64 {
@@ -63,7 +66,8 @@ machine patch_x86_rel32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_aarch64_branch26(
@@ -72,8 +76,9 @@ machine patch_aarch64_branch26(
     target: u64,
     opcode_base: u32
 ) -> bool8
-    requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
-    match target >= field {
+    requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64
+{
+    let outcome: bool8 = match target >= field {
         true -> {
             let words: u64 = (target -field) >> 2u64;
             match words <= 0x01ffffffu64 {
@@ -95,7 +100,8 @@ machine patch_aarch64_branch26(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_call(
@@ -104,7 +110,7 @@ public machine resolve_call(
     field: u64,
     target: u64
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
                 false -> false,
@@ -129,7 +135,8 @@ public machine resolve_call(
                     },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_branch(
@@ -138,7 +145,7 @@ public machine resolve_branch(
     field: u64,
     target: u64
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
                 false -> false,
@@ -163,7 +170,8 @@ public machine resolve_branch(
                     },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine retarget_call(
@@ -172,7 +180,7 @@ public machine retarget_call(
     field: u64,
     target: u64
 ) -> bool8 {
-    match arch == ARCH_X86_64 {
+    let outcome: bool8 = match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
                 false -> false,
@@ -195,7 +203,8 @@ public machine retarget_call(
                     },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_fixed_activation_field_layout(
@@ -207,7 +216,7 @@ public machine validate_fixed_activation_field_layout(
     addend: i64,
     text_len: u64
 ) -> bool8 {
-    match byte_width == 4u64 && addend == 0i64 && text_len >= 4u64 && field_off <= text_len - 4u64 {
+    let outcome: bool8 = match byte_width == 4u64 && addend == 0i64 && text_len >= 4u64 && field_off <= text_len - 4u64 {
         false -> false,
         true ->
             match arch == ARCH_X86_64 {
@@ -218,7 +227,8 @@ public machine validate_fixed_activation_field_layout(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_worker_call_offset(
@@ -226,14 +236,15 @@ public machine validate_worker_call_offset(
     offset: u64,
     routine_len: u64
 ) -> bool8 {
-    match routine_len >= 4u64 && offset <= routine_len - 4u64 {
+    let outcome: bool8 = match routine_len >= 4u64 && offset <= routine_len - 4u64 {
         false -> false,
         true ->
             match arch == ARCH_X86_64 {
                 true -> offset > 0u64,
                 false -> arch == ARCH_AARCH64
             }
-    }
+    };
+    outcome
 }
 
 // Dense SoA lexicographic `(machine, text_offset)` sortedness check mirroring
@@ -242,7 +253,8 @@ public machine fixed_calls_sorted(
     machines: @[u64],
     text_offsets: @[u64]
 ) -> bool8
-    requires machines.length == text_offsets.length {
+    requires machines.length == text_offsets.length
+{
     transition machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, text_offsets, 1u64)
@@ -254,8 +266,9 @@ public machine fixed_calls_sorted(
         index: u64
     ) -> bool8
         requires ms.length == offs.length && index >= 1u64 && index <= ms.length
-        terminates by ms.length - index {
-        transition index < ms.length {
+        terminates by ms.length - index
+    {
+        let outcome: bool8 = match index < ms.length {
             false -> true,
             true -> {
                 let pm: u64 = ms[index - 1u64];
@@ -268,7 +281,8 @@ public machine fixed_calls_sorted(
                     true -> scan_sorted(ms, offs, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -292,8 +306,9 @@ public machine find_unique_fixed_call_index(
     is_sorted: bool8
 ) -> FixedCallLookupResult
     requires machines.length == text_offsets.length
-    ensures result.index <= machines.length {
-    match is_sorted {
+    ensures result.index <= machines.length
+{
+    let outcome: FixedCallLookupResult = match is_sorted {
         true -> {
             let position: u64 = lower_bound_pair(machines, text_offsets, target_machine, target_offset, 0u64, machines.length);
             match position < machines.length {
@@ -314,7 +329,8 @@ public machine find_unique_fixed_call_index(
             }
         },
         false -> scan_unique_linear(machines, text_offsets, target_machine, target_offset, 0u64, false, machines.length)
-    }
+    };
+    outcome
 
     machine lower_bound_pair(
         ms: @[u64],
@@ -326,8 +342,9 @@ public machine find_unique_fixed_call_index(
     ) -> u64
         requires ms.length == offs.length && lo <= ms.length && byte_length <= ms.length - lo
         ensures result <= ms.length
-        terminates by byte_length {
-        match byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -345,7 +362,8 @@ public machine find_unique_fixed_call_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_unique_linear(
@@ -359,8 +377,9 @@ public machine find_unique_fixed_call_index(
     ) -> FixedCallLookupResult
         requires ms.length == offs.length && entry_index <= ms.length && found_idx <= ms.length
         ensures result.index <= ms.length
-        terminates by ms.length - entry_index {
-        transition entry_index < ms.length {
+        terminates by ms.length - entry_index
+    {
+        let outcome: FixedCallLookupResult = match entry_index < ms.length {
             false ->
                 match has_match {
                     true -> FixedCallLookupResult { status: FIXED_CALL_FOUND, index: found_idx },
@@ -375,6 +394,7 @@ public machine find_unique_fixed_call_index(
                             false -> scan_unique_linear(ms, offs, tm, to, entry_index + 1u64, true, entry_index)
                         }
                 }
-        }
+        };
+        outcome
     }
 }

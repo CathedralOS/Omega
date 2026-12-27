@@ -108,7 +108,7 @@ machine saturating_add(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= U64_MAX - right {
+    transition left <= U64_MAX - right {
         true -> left + right,
         false -> U64_MAX
     }
@@ -124,7 +124,7 @@ public machine failure_ok(
 public machine predicate_negate(
     pred: ValuePredicateRow
 ) -> ValuePredicateRow {
-    match pred.kind {
+    transition pred.kind {
         0u64 -> ValuePredicateRow { kind: PRED_NE, mask: 0u64, value: pred.value },
         1u64 -> ValuePredicateRow { kind: PRED_EQ, mask: 0u64, value: pred.value },
         2u64 -> ValuePredicateRow { kind: PRED_MASK_NE, mask: pred.mask, value: pred.value },
@@ -137,7 +137,7 @@ public machine write_effect_implies(
     eff: WriteEffectRow,
     pred: ValuePredicateRow
 ) -> bool8 {
-    match eff.kind {
+    let outcome: bool8 = match eff.kind {
         0u64 ->
             match pred.kind {
                 0u64 -> eff.value == pred.value,
@@ -163,14 +163,15 @@ public machine write_effect_implies(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine write_effect_meet(
     left: WriteEffectRow,
     right: WriteEffectRow
 ) -> WriteEffectRow {
-    match left.kind == right.kind {
+    let outcome: WriteEffectRow = match left.kind == right.kind {
         false -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 },
         true ->
             match left.kind {
@@ -193,7 +194,8 @@ public machine write_effect_meet(
                     },
                 _ -> WriteEffectRow { kind: EFF_UNKNOWN, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Universal masked-subgraph acyclicity (masked_cycles.rs) ---
@@ -203,14 +205,15 @@ machine clear_u64_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = 0u64;
             clear_u64_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine clear_bool_loop(
@@ -218,14 +221,15 @@ machine clear_bool_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bool_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_next_masked_edge(
@@ -237,8 +241,9 @@ machine find_next_masked_edge(
 ) -> u64
     requires edge_idx <= edges.length
     ensures edge_idx <= result && result <= edges.length
-    terminates by edges.length - edge_idx {
-    match edge_idx < edges.length {
+    terminates by edges.length - edge_idx
+{
+    let outcome: u64 = match edge_idx < edges.length {
         false -> edges.length,
         true -> {
             let edge: MaskedCfgEdgeRow = edges[edge_idx];
@@ -249,7 +254,8 @@ machine find_next_masked_edge(
                 false -> find_next_masked_edge(edges, reachable, block_count, from_node, edge_idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine masked_dfs_loop(
@@ -268,8 +274,9 @@ machine masked_dfs_loop(
         && edges.length <= 1000000u64
         && white_count <= 1000000u64
         && stack_rem <= 1000000000000u64
-    terminates by 1000001u64 * white_count + stack_rem {
-    match stack_len == 0u64 {
+    terminates by 1000001u64 * white_count + stack_rem
+{
+    let outcome: bool8 = match stack_len == 0u64 {
         true -> true,
         false ->
             match stack_rem == 0u64 {
@@ -351,7 +358,8 @@ machine masked_dfs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine masked_roots_loop(
@@ -364,8 +372,9 @@ machine masked_roots_loop(
     start: u64
 ) -> bool8
     requires start <= block_count && stack_node.length == stack_edge.length && block_count <= 1000000u64 && edges.length <= 1000000u64
-    terminates by block_count - start {
-    match start < block_count {
+    terminates by block_count - start
+{
+    let outcome: bool8 = match start < block_count {
         false -> true,
         true ->
             match start < reachable.length && start < color.length && stack_node.length > 0u64 {
@@ -384,7 +393,8 @@ machine masked_roots_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine masked_subgraph_is_acyclic(
@@ -395,8 +405,9 @@ public machine masked_subgraph_is_acyclic(
     stack_node: @mutable [u64],
     stack_edge: @mutable [u64]
 ) -> bool8
-    requires stack_node.length == stack_edge.length {
-    match block_count == 0u64 || edges.length == 0u64 {
+    requires stack_node.length == stack_edge.length
+{
+    let outcome: bool8 = match block_count == 0u64 || edges.length == 0u64 {
         true -> true,
         false ->
             match block_count <= 1000000u64 && edges.length <= 1000000u64 {
@@ -406,7 +417,8 @@ public machine masked_subgraph_is_acyclic(
                     masked_roots_loop(block_count, reachable, edges, color, stack_node, stack_edge, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine unproved(
@@ -430,15 +442,17 @@ machine any_write_discharges_range(
     wait: WaitObligationRow
 ) -> bool8
     requires index <= end && end <= writes.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> false,
         true ->
             match write_discharges_wait(writes[index], wait) {
                 true -> true,
                 false -> any_write_discharges_range(writes, index + 1u64, end, wait)
             }
-    }
+    };
+    outcome
 }
 
 machine wait_is_discharged(
@@ -450,8 +464,9 @@ machine wait_is_discharged(
     wait: WaitObligationRow
 ) -> bool8
     requires p_idx <= participants.length
-    terminates by participants.length - p_idx {
-    match p_idx == 0u64 && any_write_discharges_range(initial_writes, 0u64, initial_writes.length, wait) {
+    terminates by participants.length - p_idx
+{
+    let outcome: bool8 = match p_idx == 0u64 && any_write_discharges_range(initial_writes, 0u64, initial_writes.length, wait) {
         true -> true,
         false ->
             match p_idx < participants.length {
@@ -472,7 +487,8 @@ machine wait_is_discharged(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_waits_discharged_loop(
@@ -485,15 +501,17 @@ machine all_waits_discharged_loop(
     w_end: u64
 ) -> bool8
     requires w_idx <= w_end && w_end <= waits.length
-    terminates by w_end - w_idx {
-    match w_idx < w_end {
+    terminates by w_end - w_idx
+{
+    let outcome: bool8 = match w_idx < w_end {
         false -> true,
         true ->
             match wait_is_discharged(initial_writes, participants, participant_writes, unblocked, 0u64, waits[w_idx]) {
                 false -> false,
                 true -> all_waits_discharged_loop(initial_writes, participants, waits, participant_writes, unblocked, w_idx + 1u64, w_end)
             }
-    }
+    };
+    outcome
 }
 
 machine wait_discharge_pass_loop(
@@ -506,8 +524,9 @@ machine wait_discharge_pass_loop(
     progressed: bool8
 ) -> bool8
     requires index <= participants.length
-    terminates by participants.length - index {
-    match index < participants.length {
+    terminates by participants.length - index
+{
+    let outcome: bool8 = match index < participants.length {
         false -> progressed,
         true ->
             match index < unblocked.length {
@@ -541,7 +560,8 @@ machine wait_discharge_pass_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine count_false_bool_loop(
@@ -550,8 +570,9 @@ machine count_false_bool_loop(
     accumulator: u64
 ) -> u64
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    match index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: u64 = match index < buffer.length {
         false -> accumulator,
         true -> {
             let inc: u64 = match buffer[index] {
@@ -560,7 +581,8 @@ machine count_false_bool_loop(
             };
             count_false_bool_loop(buffer, index + 1u64, saturating_add(accumulator, inc))
         }
-    }
+    };
+    outcome
 }
 
 machine wait_discharge_fixpoint_loop(
@@ -571,7 +593,8 @@ machine wait_discharge_fixpoint_loop(
     unblocked: @mutable [bool8],
     remaining_blocked: u64
 )
-    terminates by remaining_blocked {
+    terminates by remaining_blocked
+{
     match wait_discharge_pass_loop(initial_writes, participants, waits, participant_writes, unblocked, 0u64, false) {
         false -> {},
         true -> {
@@ -581,7 +604,7 @@ machine wait_discharge_fixpoint_loop(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine find_unsatisfied_wait_range(
@@ -594,8 +617,9 @@ machine find_unsatisfied_wait_range(
     w_end: u64
 ) -> SyncFailure
     requires w_idx <= w_end && w_end <= waits.length
-    terminates by w_end - w_idx {
-    match w_idx < w_end {
+    terminates by w_end - w_idx
+{
+    let outcome: SyncFailure = match w_idx < w_end {
         false -> failure_ok(),
         true -> {
             let width: WaitObligationRow = waits[w_idx];
@@ -608,7 +632,8 @@ machine find_unsatisfied_wait_range(
                 true -> find_unsatisfied_wait_range(initial_writes, participants, waits, participant_writes, unblocked, w_idx + 1u64, w_end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_all_waits_loop(
@@ -620,8 +645,9 @@ machine verify_all_waits_loop(
     p_idx: u64
 ) -> SyncFailure
     requires p_idx <= participants.length
-    terminates by participants.length - p_idx {
-    match p_idx < participants.length {
+    terminates by participants.length - p_idx
+{
+    let outcome: SyncFailure = match p_idx < participants.length {
         false -> failure_ok(),
         true ->
             match p_idx < unblocked.length && unblocked[p_idx] {
@@ -647,7 +673,8 @@ machine verify_all_waits_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine check_wait_discharge(
@@ -671,7 +698,8 @@ machine init_signals_loop(
     index: u64
 )
     requires index <= initial_signals.length
-    terminates by initial_signals.length - index {
+    terminates by initial_signals.length - index
+{
     match index < initial_signals.length {
         false -> {},
         true -> {
@@ -684,7 +712,7 @@ machine init_signals_loop(
                 false -> init_signals_loop(initial_signals, enabled, index + 1u64)
             }
         }
-    }
+    };
 }
 
 machine load_pool_capacities(
@@ -693,14 +721,15 @@ machine load_pool_capacities(
     pool: u64
 )
     requires pool <= capacities.length
-    terminates by capacities.length - pool {
+    terminates by capacities.length - pool
+{
     match pool < capacities.length && pool < available.length {
         false -> {},
         true -> {
             available[pool] = capacities[pool];
             load_pool_capacities(capacities, available, pool + 1u64)
         }
-    }
+    };
 }
 
 machine any_alt_signal_enabled(
@@ -710,8 +739,9 @@ machine any_alt_signal_enabled(
     end: u64
 ) -> bool8
     requires index <= end && end <= alt_signals.length
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> false,
         true -> {
             let state: u64 = alt_signals[index];
@@ -720,7 +750,8 @@ machine any_alt_signal_enabled(
                 false -> any_alt_signal_enabled(alt_signals, enabled, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enable_mask(
@@ -729,7 +760,8 @@ machine enable_mask(
     bit: u64
 )
     requires bit <= 64u64
-    terminates by 64u64 - bit {
+    terminates by 64u64 - bit
+{
     match bit < 64u64 && bit < enabled.length && mask != 0u64 {
         false -> {},
         true -> {
@@ -741,7 +773,7 @@ machine enable_mask(
             };
             enable_mask(mask >> 1u64, enabled, bit + 1u64)
         }
-    }
+    };
 }
 
 machine mask_ready(
@@ -750,15 +782,17 @@ machine mask_ready(
     bit: u64
 ) -> bool8
     requires bit <= 64u64
-    terminates by 64u64 - bit {
-    match bit < 64u64 && bit < enabled.length && mask != 0u64 {
+    terminates by 64u64 - bit
+{
+    let outcome: bool8 = match bit < 64u64 && bit < enabled.length && mask != 0u64 {
         false -> false,
         true ->
             match (mask & 1u64) != 0u64 && enabled[bit] {
                 true -> true,
                 false -> mask_ready(mask >> 1u64, enabled, bit + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine advance_participant_loop(
@@ -770,8 +804,9 @@ machine advance_participant_loop(
     available: @mutable [u64]
 ) -> u64
     requires position <= protocol.step_len
-    terminates by protocol.step_len - position {
-    match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
+    terminates by protocol.step_len - position
+{
+    let outcome: u64 = match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
         false -> position,
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
@@ -817,7 +852,8 @@ machine advance_participant_loop(
                 false -> position
             }
         }
-    }
+    };
+    outcome
 }
 
 // Count unfinished steps while each participant's position is in hand.
@@ -833,8 +869,9 @@ machine protocol_pass_loop(
     remaining: u64
 ) -> u64
     requires participant <= participants.length
-    terminates by participants.length - participant {
-    match participant < participants.length && participant < positions.length {
+    terminates by participants.length - participant
+{
+    let outcome: u64 = match participant < participants.length && participant < positions.length {
         false -> remaining,
         true -> {
             let protocol: ParticipantProtocolRow = participants[participant];
@@ -850,7 +887,8 @@ machine protocol_pass_loop(
             };
             protocol_pass_loop(participants, steps, alt_signals, positions, enabled, available, participant + 1, saturating_add(remaining, pending))
         }
-    }
+    };
+    outcome
 }
 
 machine initial_protocol_steps(
@@ -860,11 +898,13 @@ machine initial_protocol_steps(
     total: u64
 ) -> u64
     requires participant <= participants.length
-    terminates by participants.length - participant {
-    match participant < participants.length && participant < position_count {
+    terminates by participants.length - participant
+{
+    let outcome: u64 = match participant < participants.length && participant < position_count {
         false -> total,
         true -> initial_protocol_steps(participants, position_count, participant + 1, saturating_add(total, participants[participant].step_len))
-    }
+    };
+    outcome
 }
 
 machine protocol_fixpoint_loop(
@@ -876,9 +916,10 @@ machine protocol_fixpoint_loop(
     available: @mutable [u64],
     remaining_steps: u64
 ) -> bool8
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let remaining: u64 = protocol_pass_loop(participants, steps, alt_signals, positions, enabled, available, 0, 0);
-    match remaining > 0 && remaining < remaining_steps {
+    transition remaining > 0 && remaining < remaining_steps {
         true -> protocol_fixpoint_loop(participants, steps, alt_signals, positions, enabled, available, remaining),
         false -> remaining == 0
     }
@@ -894,8 +935,9 @@ machine classify_stuck_loop(
     failure: SyncFailure
 ) -> SyncFailure
     requires participant <= participants.length
-    terminates by participants.length - participant {
-    match participant < participants.length && participant < positions.length {
+    terminates by participants.length - participant
+{
+    let outcome: SyncFailure = match participant < participants.length && participant < positions.length {
         false -> failure,
         true -> {
             let protocol: ParticipantProtocolRow = participants[participant];
@@ -909,7 +951,8 @@ machine classify_stuck_loop(
                 false -> classify_stuck_loop(participants, steps, positions, participant + 1, next)
             }
         }
-    }
+    };
+    outcome
 
     machine classify_step(
         steps: @[ProtocolStepRow],
@@ -917,7 +960,7 @@ machine classify_stuck_loop(
         position: u64,
         failure: SyncFailure
     ) -> SyncFailure {
-        match start <= steps.length && position < steps.length - start {
+        let outcome: SyncFailure = match start <= steps.length && position < steps.length - start {
             false -> failure,
             true -> {
                 let step: ProtocolStepRow = steps[start + position];
@@ -936,7 +979,8 @@ machine classify_stuck_loop(
                     false -> failure
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -948,7 +992,7 @@ machine released_balance(
     held: u64,
     count: u64
 ) -> u64 {
-    match held >= count {
+    transition held >= count {
         true -> held - count,
         false -> 0u64
     }
@@ -959,7 +1003,7 @@ machine signal_ready(
     enabled: @[bool8],
     alt: @[u64]
 ) -> bool8 {
-    match st.kind == STEP_WAIT_SIGNAL {
+    let outcome: bool8 = match st.kind == STEP_WAIT_SIGNAL {
         true -> st.target_id < enabled.length && enabled[st.target_id],
         false ->
             match st.kind == STEP_WAIT_MASK {
@@ -968,7 +1012,8 @@ machine signal_ready(
                     st.kind == STEP_WAIT_ALTERNATIVE && st.alt_signal_start <= alt.length && st.alt_signal_len <= alt.length - st.alt_signal_start
                         && any_alt_signal_enabled(alt, enabled, st.alt_signal_start, st.alt_signal_start + st.alt_signal_len)
             }
-    }
+    };
+    outcome
 }
 
 data Request [copy] {
@@ -1030,8 +1075,9 @@ machine may_publish(
         participant: u64
     )
         requires participant <= parts.length
-        terminates by parts.length - participant {
-        transition participant < parts.length {
+        terminates by parts.length - participant
+    {
+        match participant < parts.length {
             true -> {
                 let protocol: ParticipantProtocolRow = parts[participant];
                 let length: u64 = match participant == request.owner {
@@ -1042,7 +1088,7 @@ machine may_publish(
                 collect_publishers(parts, steps, request, publications, participant + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine collect_steps(
@@ -1051,14 +1097,15 @@ machine may_publish(
         remaining: u64,
         publications: @mutable PossiblePublications
     )
-        terminates by remaining {
-        transition remaining > 0 && start < steps.length {
+        terminates by remaining
+    {
+        match remaining > 0 && start < steps.length {
             true -> {
                 record_publication(publications, steps[start].kind, steps[start].target_id);
                 collect_steps(steps, start + 1, remaining - 1, publications)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1076,12 +1123,13 @@ machine peak_hold(
     peak: u64
 ) -> u64
     requires position <= protocol.step_len
-    terminates by protocol.step_len - position {
+    terminates by protocol.step_len - position
+{
     let high: u64 = match held > peak {
         true -> held,
         false -> peak
     };
-    match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
+    let outcome: u64 = match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
         false -> high,
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
@@ -1114,7 +1162,8 @@ machine peak_hold(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fits_peers(
@@ -1129,8 +1178,9 @@ machine fits_peers(
     spare: u64
 ) -> bool8
     requires participant <= parts.length
-    terminates by parts.length - participant {
-    match participant < parts.length {
+    terminates by parts.length - participant
+{
+    let outcome: bool8 = match participant < parts.length {
         false -> true,
         true -> {
             let peak: u64 = match participant == request.owner {
@@ -1142,7 +1192,8 @@ machine fits_peers(
                 true -> fits_peers(parts, steps, enabled, alternatives, proved, publications, request, participant + 1u64, spare - peak)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_requests(
@@ -1160,8 +1211,9 @@ machine check_requests(
     held: u64
 ) -> SyncFailure
     requires position <= protocol.step_len
-    terminates by protocol.step_len - position {
-    match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
+    terminates by protocol.step_len - position
+{
+    let outcome: SyncFailure = match position < protocol.step_len && protocol.step_start <= steps.length && position < steps.length - protocol.step_start {
         false -> failure_ok(),
         true -> {
             let step: ProtocolStepRow = steps[protocol.step_start + position];
@@ -1207,7 +1259,8 @@ machine check_requests(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_pool(
@@ -1221,8 +1274,9 @@ machine check_pool(
     owner: u64
 ) -> SyncFailure
     requires owner <= parts.length
-    terminates by parts.length - owner {
-    match owner < parts.length {
+    terminates by parts.length - owner
+{
+    let outcome: SyncFailure = match owner < parts.length {
         false -> failure_ok(),
         true -> {
             mutable publications: PossiblePublications = zero_value::<PossiblePublications>();
@@ -1245,7 +1299,8 @@ machine check_pool(
                 true -> check_pool(parts, steps, enabled, alternatives, proved, pool, capacity, owner + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PoolPass [copy] {
@@ -1264,8 +1319,9 @@ machine prove_pools(
     pass: PoolPass
 ) -> PoolPass
     requires index <= capacities.length && capacities.length <= proved.length
-    terminates by capacities.length - index {
-    match index < capacities.length {
+    terminates by capacities.length - index
+{
+    let outcome: PoolPass = match index < capacities.length {
         false -> pass,
         true -> {
             let next: PoolPass = match proved[index] != 0 {
@@ -1284,7 +1340,8 @@ machine prove_pools(
             };
             prove_pools(participants, steps, enabled, alternatives, capacities, proved, index + 1, next)
         }
-    }
+    };
+    outcome
 }
 
 machine valid_protocol(
@@ -1293,8 +1350,9 @@ machine valid_protocol(
     index: u64
 ) -> bool8
     requires index <= participants.length
-    terminates by participants.length - index {
-    match index < participants.length {
+    terminates by participants.length - index
+{
+    let outcome: bool8 = match index < participants.length {
         false -> true,
         true -> {
             let protocol: ParticipantProtocolRow = participants[index];
@@ -1303,7 +1361,8 @@ machine valid_protocol(
                 true -> valid_protocol(participants, steps, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_capacity_interleaving(
@@ -1314,10 +1373,11 @@ machine check_capacity_interleaving(
     capacities: @[u64],
     proved: @mutable [u64]
 ) -> SyncFailure {
-    match capacities.length <= proved.length && valid_protocol(participants, steps, 0u64) {
+    let outcome: SyncFailure = match capacities.length <= proved.length && valid_protocol(participants, steps, 0u64) {
         false -> unproved(),
         true -> rounds(participants, steps, enabled, alternatives, capacities, @mutable proved[0..capacities.length], capacities.length)
-    }
+    };
+    outcome
 
     machine rounds(
         participants: @[ParticipantProtocolRow],
@@ -1329,7 +1389,8 @@ machine check_capacity_interleaving(
         remaining: u64
     ) -> SyncFailure
         requires capacities.length <= proved.length
-        terminates by remaining {
+        terminates by remaining
+    {
         let pass: PoolPass = prove_pools(
             participants,
             steps,
@@ -1340,7 +1401,7 @@ machine check_capacity_interleaving(
             0u64,
             PoolPass { changed: false, failure: failure_ok() }
         );
-        match remaining > 0u64 && pass.changed && pass.failure.cause != CAUSE_OK {
+        transition remaining > 0u64 && pass.changed && pass.failure.cause != CAUSE_OK {
             false -> pass.failure,
             true -> rounds(participants, steps, enabled, alternatives, capacities, proved, remaining - 1u64)
         }
@@ -1390,7 +1451,7 @@ public machine check_protocol_composition(
         true -> proof,
         false -> unproved()
     };
-    match complete {
+    let outcome: SyncFailure = match complete {
         true -> result,
         false -> {
             let stuck: SyncFailure = classify_stuck_loop(participants, steps, @pc[..], 0, failure_ok());
@@ -1403,7 +1464,8 @@ public machine check_protocol_composition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CsrLockTargetRow [copy] {
@@ -1423,8 +1485,9 @@ machine lock_csr_dfs_loop(
     remaining_steps: u64
 ) -> SyncFailure
     requires node_count < target_offsets.length && stack_node.length == stack_cursor.length && stack_len <= stack_node.length
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 || stack_len == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: SyncFailure = match remaining_steps == 0u64 || stack_len == 0u64 {
         true ->
             match stack_len == 0u64 {
                 true -> failure_ok(),
@@ -1512,7 +1575,8 @@ machine lock_csr_dfs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lock_csr_roots_loop(
@@ -1525,8 +1589,9 @@ machine lock_csr_roots_loop(
     start_node: u64
 ) -> SyncFailure
     requires start_node <= node_count && node_count < target_offsets.length && stack_node.length == stack_cursor.length
-    terminates by node_count - start_node {
-    match start_node == node_count {
+    terminates by node_count - start_node
+{
+    let outcome: SyncFailure = match start_node == node_count {
         true -> failure_ok(),
         false ->
             match start_node < color.length && stack_node.length > 0u64 {
@@ -1556,7 +1621,8 @@ machine lock_csr_roots_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine check_lock_order_acyclic_csr(
@@ -1567,8 +1633,9 @@ public machine check_lock_order_acyclic_csr(
     stack_node: @mutable [u64],
     stack_cursor: @mutable [u64]
 ) -> SyncFailure
-    requires stack_node.length == stack_cursor.length {
-    match target_rows.length == 0u64 {
+    requires stack_node.length == stack_cursor.length
+{
+    let outcome: SyncFailure = match target_rows.length == 0u64 {
         true -> failure_ok(),
         false ->
             match node_count < target_offsets.length && node_count <= color.length && node_count <= stack_node.length && target_offsets[0] == 0
@@ -1579,22 +1646,25 @@ public machine check_lock_order_acyclic_csr(
                     lock_csr_roots_loop(node_count, target_offsets, target_rows, color, stack_node, stack_cursor, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine ordered(
         offsets: @[u64],
         count: u64
     ) -> bool8
         requires count < offsets.length
-        terminates by count {
-        match count > 0u64 {
+        terminates by count
+    {
+        let outcome: bool8 = match count > 0u64 {
             false -> true,
             true ->
                 match offsets[count - 1u64] <= offsets[count] {
                     true -> ordered(offsets, count - 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1617,7 +1687,8 @@ machine enabled_signal_sparse_slot_for(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count {
+    ensures result < slot_count
+{
     let folded: u64 = (signal_id & 0xFFFF_FFFFu64) ^ (signal_id >> 32u64);
     (folded ^ (folded >> 5u64) ^ (folded >> 11u64) ^ (folded >> 17u64)) % slot_count
 }
@@ -1627,8 +1698,9 @@ machine enabled_signal_sparse_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
-    ensures result < slot_count {
-    match slot_index + 1u64 < slot_count {
+    ensures result < slot_count
+{
+    transition slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
     }
@@ -1642,8 +1714,9 @@ machine enabled_signal_sparse_contains_slices_loop(
     steps_remaining: u64
 ) -> bool8
     requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
-    terminates by steps_remaining {
-    match steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match steps_remaining == 0u64 {
         true -> false,
         false ->
             match sparse_occupied[slot_index] {
@@ -1661,7 +1734,8 @@ machine enabled_signal_sparse_contains_slices_loop(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine enabled_signal_sparse_insert_slices_loop(
@@ -1673,8 +1747,9 @@ machine enabled_signal_sparse_insert_slices_loop(
     steps_remaining: u64
 ) -> bool8
     requires sparse_slots.length > 0u64 && sparse_occupied.length == sparse_slots.length && slot_index < sparse_slots.length
-    terminates by steps_remaining {
-    match steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match steps_remaining == 0u64 {
         true -> false,
         false ->
             match sparse_occupied[slot_index] {
@@ -1698,7 +1773,8 @@ machine enabled_signal_sparse_insert_slices_loop(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine enabled_signals_contains_slices(
@@ -1708,7 +1784,7 @@ public machine enabled_signals_contains_slices(
     sparse_occupied: @[bool8],
     signal_id: u64
 ) -> bool8 {
-    match sparse_slots.length == sparse_occupied.length {
+    let outcome: bool8 = match sparse_slots.length == sparse_occupied.length {
         false -> false,
         true ->
             match signal_id < 64u64 {
@@ -1731,7 +1807,8 @@ public machine enabled_signals_contains_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine enabled_signals_insert_slices(
@@ -1741,7 +1818,7 @@ public machine enabled_signals_insert_slices(
     sparse_occupied: @mutable [bool8],
     signal_id: u64
 ) -> bool8 {
-    match sparse_slots.length == sparse_occupied.length {
+    let outcome: bool8 = match sparse_slots.length == sparse_occupied.length {
         false -> false,
         true ->
             match signal_id < 64u64 {
@@ -1768,5 +1845,6 @@ public machine enabled_signals_insert_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

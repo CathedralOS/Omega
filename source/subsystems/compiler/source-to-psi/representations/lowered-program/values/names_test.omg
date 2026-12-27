@@ -9,8 +9,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_slab_lookups_formal_projection_and_authored_rendering()
     satisfies NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable text: [u8; 32];
     mutable formals: [|nm|::NameSpan; 2];
     let empty: |nm|::InternTextOutcome = |nm|::intern_text(@mutable text[..], 0, "");
@@ -53,7 +55,8 @@ public machine test_slab_lookups_formal_projection_and_authored_rendering()
 
 public machine test_sites_and_call_argument_ranges()
     satisfies NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 1, start: 10, end: 20 };
     let right: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 10, end: 20 };
     let count: |nm|::SourceSpanKey = |nm|::SourceSpanKey { source_id: 2, start: 11, end: 20 };
@@ -91,7 +94,8 @@ public machine test_sites_and_call_argument_ranges()
 
 public machine test_large_tables_and_short_output()
     satisfies NamesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable text_slab: [u8; 1024];
     mutable formals: [|nm|::NameSpan; 48];
     mutable formal_sources: [u32; 48];
@@ -192,8 +196,9 @@ public machine test_large_tables_and_short_output()
     ) -> u64
         crashes? Trap
         requires formals.length == 48u64 && sources.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        let selected_outcome: u64 = match index < 48u64 {
             false -> text_len,
             true -> {
                 let outcome: |nm|::PushTextEntryOutcome = |nm|::push_name(text, text_len, formals, index, "param_formal");
@@ -202,7 +207,8 @@ public machine test_large_tables_and_short_output()
                 require_true(sres.ok && sres.next_count == index + 1u64);
                 fill_formals(text, outcome.next_text_len, formals, sources, index + 1u64)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine fill_tables(
@@ -216,8 +222,9 @@ public machine test_large_tables_and_short_output()
     ) -> u64
         crashes? Trap
         requires bindings.length == 48u64 && callees.length == 48u64 && loans.length == 48u64 && exits.length == 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        let outcome: u64 = match index < 48u64 {
             false -> text_len,
             true -> {
                 let idx_u32: u32 = index as u32;
@@ -241,7 +248,8 @@ public machine test_large_tables_and_short_output()
                 require_true(eres.ok && eres.next_count == index + 1u64);
                 fill_tables(text, lres.next_text_len, bindings, callees, loans, exits, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_clause(
@@ -252,8 +260,9 @@ public machine test_large_tables_and_short_output()
     ) -> u64
         crashes? Trap
         requires pieces.length == 24u64 && pair_idx <= 12u64
-        terminates by 12u64 - pair_idx {
-        transition pair_idx < 12u64 {
+        terminates by 12u64 - pair_idx
+    {
+        let outcome: u64 = match pair_idx < 12u64 {
             false -> text_len,
             true -> {
                 let piece_count: u64 = pair_idx * 2u64;
@@ -263,6 +272,7 @@ public machine test_large_tables_and_short_output()
                 require_true(pt.ok && pt.next_count == piece_count + 2u64);
                 fill_clause(text, pt.next_text_len, pieces, pair_idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 }

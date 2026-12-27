@@ -26,11 +26,11 @@ machine record_machine_owner(
     summary: bool8
 ) -> bool8 {
     let id: u64 = declaration as u64;
-    transition id < owners.first {
+    let outcome: bool8 = match id < owners.first {
         true -> true, // checked in a previous window
         false -> {
             let slot: u64 = id - owners.first;
-            transition {
+            match {
                 slot >= owners.rows.length -> {
                     match owners.next == 0 || id < owners.next {
                         true -> {
@@ -51,7 +51,8 @@ machine record_machine_owner(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_proof_scope(
@@ -181,7 +182,7 @@ public machine decode_proof_scope(
             ),
         false -> components_status
     };
-    match owners_status != |codec|::CODEC_OK {
+    transition owners_status != |codec|::CODEC_OK {
         true -> |pre_wire|::failed_proof_scope(owners_status, offset),
         false ->
             |cat_root|::ProofScopeResult {
@@ -207,7 +208,7 @@ public machine decode_proof_scope(
         allow_zero: bool8
     ) -> |wire|::ReadU32Result {
         let decl_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-        transition {
+        let outcome: |wire|::ReadU32Result = match {
             decl_id.status != |codec|::CODEC_OK -> decl_id,
             decl_id.value == 0u32 ->
                 match allow_zero {
@@ -216,7 +217,8 @@ public machine decode_proof_scope(
                 },
             (decl_id.value as u64) > decl_count -> |wire|::ReadU32Result { status: |codec|::CODEC_ERR_MALFORMED_STRUCTURAL, value: 0u32 },
             _ -> decl_id
-        }
+        };
+        outcome
     }
 
     machine read_decl_id_items(
@@ -226,8 +228,9 @@ public machine decode_proof_scope(
         allow_zero: bool8,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items {
-        match remaining_items == 0u64 {
+        terminates by remaining_items
+    {
+        let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_id: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, allow_zero);
@@ -236,7 +239,8 @@ public machine decode_proof_scope(
                     false -> read_decl_id_items(reader, bytes, decl_count, allow_zero, remaining_items - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_decl_id_list(
@@ -262,8 +266,9 @@ public machine decode_proof_scope(
         remaining_decls: u64,
         header_callable: u32
     ) -> u8
-        terminates by remaining_decls {
-        match remaining_decls == 0u64 {
+        terminates by remaining_decls
+    {
+        let outcome: u8 = match remaining_decls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -300,7 +305,8 @@ public machine decode_proof_scope(
                     false -> read_declarations(reader, bytes, identity_count, param_types_scratch, remaining_decls - 1u64, header_callable)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_authority_requests(
@@ -308,8 +314,9 @@ public machine decode_proof_scope(
         bytes: @[u8],
         remaining_requests: u64
     ) -> u8
-        terminates by remaining_requests {
-        match remaining_requests == 0u64 {
+        terminates by remaining_requests
+    {
+        let outcome: u8 = match remaining_requests == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let requester: |pre_wire|::OptionalPackageSpan = |pre_wire|::read_optional_package(reader, bytes, true);
@@ -322,7 +329,8 @@ public machine decode_proof_scope(
                     false -> read_authority_requests(reader, bytes, remaining_requests - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_eval_decl(
@@ -383,7 +391,7 @@ public machine decode_proof_scope(
             true -> |wire|::read_bool(reader, bytes),
             false -> |wire|::ReadBoolResult { status: refusal_status, value: false }
         };
-        transition {
+        let outcome: u8 = match {
             selections_ok.status != |codec|::CODEC_OK -> selections_ok.status,
             !selections_ok.value -> |pre_wire|::read_nonempty_string(reader, bytes),
             _ -> {
@@ -393,7 +401,8 @@ public machine decode_proof_scope(
                     false -> read_authority_requests(reader, bytes, req_count.value)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_sync_targets(
@@ -402,8 +411,9 @@ public machine decode_proof_scope(
         identity_count: u64,
         remaining_targets: u64
     ) -> u8
-        terminates by remaining_targets {
-        match remaining_targets == 0u64 {
+        terminates by remaining_targets
+    {
+        let outcome: u8 = match remaining_targets == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_ident: |wire|::ReadU32Result = |pre_wire|::read_checked_identity_index(reader, bytes, identity_count, false);
@@ -428,7 +438,8 @@ public machine decode_proof_scope(
                     false -> read_sync_targets(reader, bytes, identity_count, remaining_targets - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_callable_headers(
@@ -441,12 +452,13 @@ public machine decode_proof_scope(
         remaining_headers: u64,
         previous_decl: u32
     ) -> u8
-        terminates by remaining_headers {
-        match remaining_headers == 0u64 {
+        terminates by remaining_headers
+    {
+        let outcome: u8 = match remaining_headers == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_id: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                transition {
+                match {
                     decl_id.status != |codec|::CODEC_OK -> decl_id.status,
                     decl_id.value <= previous_decl -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     _ -> {
@@ -528,7 +540,8 @@ public machine decode_proof_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // As in proof_scope.rs::validate, both the declaration and the tagged
@@ -543,16 +556,17 @@ public machine decode_proof_scope(
         seen: @mutable |pre_wire|::AssociationIndex
     ) -> u8
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index == count {
             true -> |codec|::CODEC_OK,
             false -> {
                 let owner: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
-                transition owner.status != |codec|::CODEC_OK {
+                match owner.status != |codec|::CODEC_OK {
                     true -> owner.status,
                     false -> {
                         let target: |pre_wire|::CallableRef = |pre_wire|::read_callable_ref(reader, bytes);
-                        transition target.status != |codec|::CODEC_OK {
+                        match target.status != |codec|::CODEC_OK {
                             true -> target.status,
                             false -> {
                                 let check_target: bool8 = match target.tag == 1 {
@@ -561,7 +575,7 @@ public machine decode_proof_scope(
                                 };
                                 let check_owner: bool8 = |pre_wire|::possibly_repeated(@mutable seen.owners, owner.value as u64);
                                 mutable previous: |wire|::WireReader = |wire|::WireReader { offset: start };
-                                transition (check_owner || check_target) && !(|pre_wire|::find_association(@mutable previous, bytes, index, owner.value, target) in |pre_wire|::Association::Missing) {
+                                match (check_owner || check_target) && !(|pre_wire|::find_association(@mutable previous, bytes, index, owner.value, target) in |pre_wire|::Association::Missing) {
                                     true -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                                     false -> read_callable_associations(reader, bytes, decl_count, start, count, index + 1, seen)
                                 }
@@ -570,7 +584,8 @@ public machine decode_proof_scope(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Only revisit the two variable-width lists when a machine ID exceeds
@@ -586,8 +601,9 @@ public machine decode_proof_scope(
         first: u64,
         remaining: u64
     ) -> u8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u8 = match {
             first == 0 -> |codec|::CODEC_OK,
             remaining == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
             _ -> {
@@ -600,13 +616,14 @@ public machine decode_proof_scope(
                     false -> status
                 };
                 let next: u64 = owners.next;
-                transition {
+                match {
                     checked != |codec|::CODEC_OK || next == 0 -> checked,
                     next <= first -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> check_remaining_owners(bytes, decl_count, plan_start, plans, summary_start, summaries, next, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_plan_machines(
@@ -616,8 +633,9 @@ public machine decode_proof_scope(
         remaining_machines: u64,
         owners: @mutable ProofMachineOwners
     ) -> u8
-        terminates by remaining_machines {
-        match remaining_machines == 0u64 {
+        terminates by remaining_machines
+    {
+        let outcome: u8 = match remaining_machines == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let machine_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -637,13 +655,14 @@ public machine decode_proof_scope(
                     true -> |wire|::read_bool(reader, bytes),
                     false -> |wire|::ReadBoolResult { status: dyn_status, value: false }
                 };
-                transition {
+                match {
                     selected.status != |codec|::CODEC_OK -> selected.status,
                     !record_machine_owner(owners, machine_decl.value, false) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> read_plan_machines(reader, bytes, decl_count, remaining_machines - 1u64, owners)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_plan_dependencies(
@@ -652,8 +671,9 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items {
-        match remaining_items == 0u64 {
+        terminates by remaining_items
+    {
+        let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_id: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -670,7 +690,8 @@ public machine decode_proof_scope(
                     false -> read_plan_dependencies(reader, bytes, decl_count, remaining_items - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_provider_candidates(
@@ -679,8 +700,9 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items {
-        match remaining_items == 0u64 {
+        terminates by remaining_items
+    {
+        let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let req_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -693,7 +715,8 @@ public machine decode_proof_scope(
                     false -> read_provider_candidates(reader, bytes, decl_count, remaining_items - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_static_bindings(
@@ -702,13 +725,14 @@ public machine decode_proof_scope(
         decl_count: u64
     ) -> u8 {
         let begin: |term_table|::TermTableBeginResult = |term_table|::term_table_begin(reader, bytes, 12u64);
-        match begin.status == |codec|::CODEC_OK {
+        let outcome: u8 = match begin.status == |codec|::CODEC_OK {
             false -> begin.status,
             true -> {
                 mutable stack: |term_table|::TermTableStack = begin.stack;
                 read_binding_rows(reader, bytes, decl_count, @mutable stack, begin.stack.row_count)
             }
-        }
+        };
+        outcome
     }
 
     machine read_binding_rows(
@@ -718,8 +742,9 @@ public machine decode_proof_scope(
         stack: @mutable |term_table|::TermTableStack,
         remaining_rows: u32
     ) -> u8
-        terminates by remaining_rows {
-        match remaining_rows == 0u32 {
+        terminates by remaining_rows
+    {
+        let outcome: u8 = match remaining_rows == 0u32 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let param_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -744,7 +769,8 @@ public machine decode_proof_scope(
                     false -> read_binding_rows(reader, bytes, decl_count, stack, remaining_rows - 1u32)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_calls(
@@ -753,8 +779,9 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_calls: u64
     ) -> u8
-        terminates by remaining_calls {
-        match remaining_calls == 0u64 {
+        terminates by remaining_calls
+    {
+        let outcome: u8 = match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let binder_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, true);
@@ -779,7 +806,8 @@ public machine decode_proof_scope(
                     false -> read_calls(reader, bytes, decl_count, remaining_calls - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_call_summaries(
@@ -789,8 +817,9 @@ public machine decode_proof_scope(
         remaining_summaries: u64,
         owners: @mutable ProofMachineOwners
     ) -> u8
-        terminates by remaining_summaries {
-        match remaining_summaries == 0u64 {
+        terminates by remaining_summaries
+    {
+        let outcome: u8 = match remaining_summaries == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let machine_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -806,13 +835,14 @@ public machine decode_proof_scope(
                     true -> read_decl_id_list(reader, bytes, decl_count, false, false),
                     false -> calls_status
                 };
-                transition {
+                match {
                     cleanup_status != |codec|::CODEC_OK -> cleanup_status,
                     !record_machine_owner(owners, machine_decl.value, true) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                     _ -> read_call_summaries(reader, bytes, decl_count, remaining_summaries - 1u64, owners)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_recursive_calls(
@@ -821,8 +851,9 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_calls: u64
     ) -> u8
-        terminates by remaining_calls {
-        match remaining_calls == 0u64 {
+        terminates by remaining_calls
+    {
+        let outcome: u8 = match remaining_calls == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let caller_decl: |wire|::ReadU32Result = read_checked_decl_id(reader, bytes, decl_count, false);
@@ -839,7 +870,8 @@ public machine decode_proof_scope(
                     false -> read_recursive_calls(reader, bytes, decl_count, remaining_calls - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_recursive_components(
@@ -848,8 +880,9 @@ public machine decode_proof_scope(
         decl_count: u64,
         remaining_components: u64
     ) -> u8
-        terminates by remaining_components {
-        match remaining_components == 0u64 {
+        terminates by remaining_components
+    {
+        let outcome: u8 = match remaining_components == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let members_status: u8 = read_decl_id_list(reader, bytes, decl_count, false, true);
@@ -866,7 +899,8 @@ public machine decode_proof_scope(
                     false -> read_recursive_components(reader, bytes, decl_count, remaining_components - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -911,7 +945,7 @@ public machine decode_scalar_applications(
         true -> read_completion_conditions(@mutable reader, bytes, completion_count.value),
         false -> completion_count.status
     };
-    match completions_status != |codec|::CODEC_OK {
+    let outcome: |cat_root|::ScalarApplicationsResult = match completions_status != |codec|::CODEC_OK {
         true -> |pre_wire|::failed_scalar_applications(completions_status, offset),
         false -> {
             let scope_offset: u64 = reader.offset;
@@ -930,15 +964,17 @@ public machine decode_scalar_applications(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine read_application_decls(
         reader: @mutable |wire|::WireReader,
         bytes: @[u8],
         remaining_items: u64
     ) -> u8
-        terminates by remaining_items {
-        match remaining_items == 0u64 {
+        terminates by remaining_items
+    {
+        let outcome: u8 = match remaining_items == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let decl_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -976,7 +1012,8 @@ public machine decode_scalar_applications(
                     false -> read_application_decls(reader, bytes, remaining_items - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_condition_subject(
@@ -984,13 +1021,14 @@ public machine decode_scalar_applications(
         bytes: @[u8]
     ) -> u8 {
         let subject_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-        transition {
+        let outcome: u8 = match {
             subject_tag.status != |codec|::CODEC_OK -> subject_tag.status,
             subject_tag.value == 1u8 -> |codec|::CODEC_OK,
             subject_tag.value == 2u8 -> |wire|::read_u32(reader, bytes).status,
             subject_tag.value == 4u8 -> |wire|::read_id(reader, bytes).status,
             _ -> |codec|::CODEC_ERR_INVALID_TAG
-        }
+        };
+        outcome
     }
 
     machine read_condition_role(
@@ -1010,7 +1048,7 @@ public machine decode_scalar_applications(
         bytes: @[u8]
     ) -> u8 {
         let obs_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-        transition {
+        let outcome: u8 = match {
             obs_tag.status != |codec|::CODEC_OK -> obs_tag.status,
             obs_tag.value == 1u8 -> |pre_wire|::read_canonical_bigint(reader, bytes).status,
             obs_tag.value == 2u8 -> |wire|::read_id(reader, bytes).status,
@@ -1030,7 +1068,8 @@ public machine decode_scalar_applications(
                 }
             },
             _ -> |codec|::CODEC_ERR_INVALID_TAG
-        }
+        };
+        outcome
     }
 
     machine read_bound_steps(
@@ -1039,8 +1078,9 @@ public machine decode_scalar_applications(
         remaining_steps: u64,
         stack_depth: u64
     ) -> u8
-        terminates by remaining_steps {
-        match remaining_steps == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: u8 = match remaining_steps == 0u64 {
             true ->
                 match stack_depth == 1u64 {
                     true -> |codec|::CODEC_OK,
@@ -1048,7 +1088,7 @@ public machine decode_scalar_applications(
                 },
             false -> {
                 let step_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                transition {
+                match {
                     step_tag.status != |codec|::CODEC_OK -> step_tag.status,
                     step_tag.value == 1u8 -> {
                         let low_bound: |pre_wire|::BigIntSpan = |pre_wire|::read_canonical_bigint(reader, bytes);
@@ -1056,7 +1096,7 @@ public machine decode_scalar_applications(
                             true -> |pre_wire|::read_canonical_bigint(reader, bytes),
                             false -> low_bound
                         };
-                        transition {
+                        match {
                             high_bound.status != |codec|::CODEC_OK -> high_bound.status,
                             !|pre_wire|::bigint_less_or_equal(bytes, low_bound, high_bound) -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             stack_depth == |cat_root|::MAX_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
@@ -1065,7 +1105,7 @@ public machine decode_scalar_applications(
                     },
                     step_tag.value == 2u8 -> {
                         let obs_status: u8 = read_range_observation(reader, bytes);
-                        transition {
+                        match {
                             obs_status != |codec|::CODEC_OK -> obs_status,
                             stack_depth == |cat_root|::MAX_U64 -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG,
                             _ -> read_bound_steps(reader, bytes, remaining_steps - 1u64, stack_depth + 1u64)
@@ -1079,7 +1119,8 @@ public machine decode_scalar_applications(
                     _ -> |codec|::CODEC_ERR_INVALID_TAG
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_range_conditions(
@@ -1087,8 +1128,9 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_ranges: u64
     ) -> u8
-        terminates by remaining_ranges {
-        match remaining_ranges == 0u64 {
+        terminates by remaining_ranges
+    {
+        let outcome: u8 = match remaining_ranges == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let subject_status: u8 = read_condition_subject(reader, bytes);
@@ -1133,7 +1175,8 @@ public machine decode_scalar_applications(
                     false -> read_range_conditions(reader, bytes, remaining_ranges - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_predicate_nodes(
@@ -1144,12 +1187,13 @@ public machine decode_scalar_applications(
         node_is_boolean: @mutable [bool8]
     ) -> u8
         requires node_index <= node_count && node_is_boolean.length >= |cat_root|::PREDICATE_KIND_CAP
-        terminates by node_count - node_index {
-        match node_index == node_count {
+        terminates by node_count - node_index
+    {
+        let outcome: u8 = match node_index == node_count {
             true -> |codec|::CODEC_OK,
             false -> {
                 let node_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                transition {
+                match {
                     node_tag.status != |codec|::CODEC_OK -> node_tag.status,
                     node_tag.value == 1u8 -> {
                         let int_status: u8 = |pre_wire|::read_canonical_bigint(reader, bytes).status;
@@ -1198,7 +1242,7 @@ public machine decode_scalar_applications(
                     },
                     node_tag.value == 4u8 -> {
                         let child_idx: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                        transition {
+                        match {
                             child_idx.status != |codec|::CODEC_OK -> child_idx.status,
                             (child_idx.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             _ -> {
@@ -1214,7 +1258,7 @@ public machine decode_scalar_applications(
                     },
                     node_tag.value == 5u8 -> {
                         let child_idx: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                        transition {
+                        match {
                             child_idx.status != |codec|::CODEC_OK -> child_idx.status,
                             (child_idx.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             (child_idx.value as u64) < |cat_root|::PREDICATE_KIND_CAP && !node_is_boolean[child_idx.value as u64] ->
@@ -1240,7 +1284,7 @@ public machine decode_scalar_applications(
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: left_idx.status, value: 0u32 }
                         };
-                        transition {
+                        match {
                             right_idx.status != |codec|::CODEC_OK -> right_idx.status,
                             op_tag.value < 1u8 || op_tag.value > 8u8 -> |codec|::CODEC_ERR_INVALID_TAG,
                             (left_idx.value as u64) >= node_index || (right_idx.value as u64) >= node_index -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -1275,7 +1319,8 @@ public machine decode_scalar_applications(
                     _ -> |codec|::CODEC_ERR_INVALID_TAG
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_predicate_conditions(
@@ -1283,8 +1328,9 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_predicates: u64
     ) -> u8
-        terminates by remaining_predicates {
-        match remaining_predicates == 0u64 {
+        terminates by remaining_predicates
+    {
+        let outcome: u8 = match remaining_predicates == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let subject_status: u8 = read_condition_subject(reader, bytes);
@@ -1309,7 +1355,7 @@ public machine decode_scalar_applications(
                             true -> |wire|::read_u32(reader, bytes),
                             false -> |wire|::ReadU32Result { status: nodes_status, value: 0u32 }
                         };
-                        transition {
+                        match {
                             root_idx.status != |codec|::CODEC_OK -> root_idx.status,
                             (root_idx.value as u64) >= node_count.value -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                             (root_idx.value as u64) < |cat_root|::PREDICATE_KIND_CAP && !node_is_boolean[root_idx.value as u64] ->
@@ -1319,7 +1365,8 @@ public machine decode_scalar_applications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_completion_conditions(
@@ -1327,8 +1374,9 @@ public machine decode_scalar_applications(
         bytes: @[u8],
         remaining_completions: u64
     ) -> u8
-        terminates by remaining_completions {
-        match remaining_completions == 0u64 {
+        terminates by remaining_completions
+    {
+        let outcome: u8 = match remaining_completions == 0u64 {
             true -> |codec|::CODEC_OK,
             false -> {
                 let subject_status: u8 = read_condition_subject(reader, bytes);
@@ -1341,6 +1389,7 @@ public machine decode_scalar_applications(
                     false -> read_completion_conditions(reader, bytes, remaining_completions - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -38,7 +38,7 @@ public machine select(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = waiting.call;
-    transition {
+    let outcome: Selection = match {
         publication.refused || entry == 0 || entry != publication.entry_id -> Selection::Refused,
         !|closed|::digest32_eq(@publication.fingerprint, @waiting.summary.identity.program_fingerprint) -> Selection::Refused,
         !call.available || call.serial == 0 || call.serial != waiting.serial || call.receiver_root == 0 || !call.aggregate || call.scoped_reference ->
@@ -47,13 +47,13 @@ public machine select(
             Selection::Refused,
         _ -> {
             let index: u64 = |roster|::ordinary(publication, sites, call.site);
-            transition index > 0 && index <= publication.calls.length {
+            match index > 0 && index <= publication.calls.length {
                 false -> Selection::Refused,
                 true ->
                     match publication.calls[index - 1].request {
                         |source|::Request::ProductQuery { query } -> {
                             let operand: u32 = query.operand.subject.name;
-                            transition {
+                            match {
                                 query.occurrence == 0 || query.result_type != call.result_type || (query.operation != |ops|::BUILD_OP_PARAMETER_DESCRIPTION && query.operation != |ops|::BUILD_OP_FIELD_DESCRIPTION && query.operation != |ops|::BUILD_OP_CASE_DESCRIPTION) ->
                                     Selection::Refused,
                                 operand == 0 || operand > service_names.count || query.operand.subject.applied || query.operand.provider.name != 0 ->
@@ -69,7 +69,8 @@ public machine select(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The caller has already admitted this local Product import. Its source
@@ -100,7 +101,7 @@ machine prepare_in_scope(
     reply.serial = 0;
     reply.structural_type = 0;
     reply.count = 0;
-    transition select(publication, service_names, entry, sites, waiting) {
+    let outcome: u64 = match select(publication, service_names, entry, sites, waiting) {
         Selection::Refused -> 0,
         Selection::Selected { serial, query } -> {
             let alias: @[u8] = |deferred|::text(
@@ -116,7 +117,7 @@ machine prepare_in_scope(
                     |companion_names|::path(service_names, query.operand.subject.name)
                 )
             );
-            transition {
+            match {
                 alias.length == 0 -> 0,
                 semantic.length != waiting.summary.expanded_length || names.length != waiting.summary.identity_count || rows.length != waiting.summary.counts.structural_type_count ->
                     0,
@@ -134,10 +135,10 @@ machine prepare_in_scope(
                         source_pool,
                         payload
                     );
-                    transition answer {
+                    match answer {
                         |answers|::Answer::Refused -> 0,
                         |answers|::Answer::Described { record, written } -> {
-                            transition {
+                            match {
                                 written == 0 || written > payload.length -> 0,
                                 !|results|::project(query.operation, query.result_type, waiting.call, semantic, names, rows, record, @payload[..written], reply) ->
                                     0,
@@ -149,7 +150,8 @@ machine prepare_in_scope(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the coordinator for the same suspended entry supplies this context.
@@ -334,7 +336,7 @@ machine resume_in_scope_with_binding(
     let count: u64 = vm.waiting.summary.counts.structural_type_count;
     let st_rows: @[|storage|::CatalogStructuralRow] = |storage|::catalog_structural_types(catalog_bufs);
     mutable reply: |results|::Reply;
-    transition {
+    let outcome: |engine|::RecordStart = match {
         start > artifact.length || byte_length > artifact.length - start -> refuse(vm),
         count > st_rows.length -> refuse(vm),
         _ -> {
@@ -361,7 +363,7 @@ machine resume_in_scope_with_binding(
                 @mutable reply
             );
             let total_count: u64 = reply.count;
-            transition {
+            match {
                 used == 0 || used > payload.length || total_count == 0 || total_count > reply.fields.length -> refuse(vm),
                 use_verified ->
                     |engine|::resume_verified_with_fields(
@@ -390,7 +392,8 @@ machine resume_in_scope_with_binding(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refuse(

@@ -9,8 +9,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_constant_receipt_custody_and_target_uniqueness()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
     let c2: |cv|::SymbolKey = |cv|::sym_key(20u32, 1u64);
     let e1: |cv|::SymbolKey = |cv|::sym_key(100u32, 1u64);
@@ -111,7 +113,8 @@ public machine test_constant_receipt_custody_and_target_uniqueness()
 
 public machine test_reached_providers_transitive_closure()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Initial constant references req1 (whose parent is trait1).
     // Override 0 provides trait1 via provider1 -> conformance realization m1 -> references trait2.
     // Default 0 provides trait2 via provider2.
@@ -181,7 +184,8 @@ public machine test_reached_providers_transitive_closure()
 
 public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let req1: |cv|::SymbolKey = |cv|::sym_key(1u32, 1u64);
     let trait1: |cv|::SymbolKey = |cv|::sym_key(2u32, 1u64);
     let prov1: |cv|::SymbolKey = |cv|::sym_key(10u32, 1u64);
@@ -228,7 +232,8 @@ public machine test_rejects_unknown_subject_kind_and_malformed_coord_span()
 
 public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Override 0 provides trait_start via prov_start -> conformance realization m0
     // -> 299 call edges m0 -> m1 -> ... -> m299 -> reference edge to trait_end
     // -> default 0 provides trait_end (301 visited callees, exceeding legacy 256 cap).
@@ -306,7 +311,8 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
         reaches none
         requires dest_edges.length == 300u64
         requires edge_index <= 300u64
-        terminates by 300u64 - edge_index {
+        terminates by 300u64 - edge_index
+    {
         match edge_index < 300u64 {
             false -> {},
             true -> {
@@ -330,13 +336,14 @@ public machine test_reached_providers_exceeds_legacy_256_dfs_cap()
                 };
                 fill_300_call_chain(edge_index + 1u64, target_trait, dest_edges)
             }
-        }
+        };
     }
 }
 
 public machine test_heapsort_receipt_validation_and_unsorted_fallback()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24 constants declared in reverse order with 48 out-of-order target-specific receipts
     // (2 distinct targets per constant) to exercise symbol heapsort, slot heapsort,
     // linear sorted conflict check, and lower-bound contiguous run verification.
@@ -435,7 +442,8 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
         requires d_out.length == 24u64
         requires r_out.length == 48u64
         requires index <= 24u64
-        terminates by 24u64 - index {
+        terminates by 24u64 - index
+    {
         match index < 24u64 {
             false -> {},
             true -> {
@@ -477,7 +485,7 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
                 };
                 init_reverse_decls_and_receipts(d_out, r_out, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -485,7 +493,8 @@ public machine test_heapsort_receipt_validation_and_unsorted_fallback()
 // and cross-demand cycle detection positive/negative twins.
 public machine test_constant_issuance_crash_freedom_and_demand_cycles()
     satisfies CompileTimeConstantsValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Domain issuance twins.
     let unrestricted_policies: [|cv|::ConstantDomainPolicyRow; 2] = [
         |cv|::ConstantDomainPolicyRow {

@@ -37,9 +37,10 @@ machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     let remaining: u64 = 18446744073709551615u64 - left;
-    match right > remaining {
+    transition right > remaining {
         true -> 18446744073709551615u64,
         _ -> left + right
     }
@@ -49,7 +50,8 @@ public machine checked_publication_instruction_count(
     primary: CheckedFormMetrics,
     further_forms: @[CheckedFormMetrics]
 ) -> u64
-    reaches none {
+    reaches none
+{
     acc(further_forms, 0u64, primary.lowered_instructions)
 
     machine acc(
@@ -59,11 +61,13 @@ public machine checked_publication_instruction_count(
     ) -> u64
         requires index <= forms.length
         reaches none
-        terminates by forms.length - index {
-        transition index < forms.length {
+        terminates by forms.length - index
+    {
+        let outcome: u64 = match index < forms.length {
             true -> acc(forms, index + 1u64, saturating_add_u64(total, forms[index].lowered_instructions)),
             _ -> total
-        }
+        };
+        outcome
     }
 }
 
@@ -71,7 +75,8 @@ public machine checked_publication_obligation_count(
     primary: CheckedFormMetrics,
     further_forms: @[CheckedFormMetrics]
 ) -> u64
-    reaches none {
+    reaches none
+{
     acc(further_forms, 0u64, primary.obligations)
 
     machine acc(
@@ -81,11 +86,13 @@ public machine checked_publication_obligation_count(
     ) -> u64
         requires index <= forms.length
         reaches none
-        terminates by forms.length - index {
-        transition index < forms.length {
+        terminates by forms.length - index
+    {
+        let outcome: u64 = match index < forms.length {
             true -> acc(forms, index + 1u64, saturating_add_u64(total, forms[index].obligations)),
             _ -> total
-        }
+        };
+        outcome
     }
 }
 
@@ -96,21 +103,24 @@ public machine publish_invocation_status_for_purpose(
     purpose: u8,
     has_optimization: bool8
 ) -> u8
-    reaches none {
-    match purpose == PUB_PURPOSE_PROGRAM {
+    reaches none
+{
+    let outcome: u8 = match purpose == PUB_PURPOSE_PROGRAM {
         false -> PUB_ERR_SEMANTIC,
         true ->
             match has_optimization {
                 true -> PUB_ERR_OPTIMIZATION_WITHOUT_RECORD,
                 false -> PUB_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine publish_invocation_status(
     has_optimization: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     publish_invocation_status_for_purpose(PUB_PURPOSE_PROGRAM, has_optimization)
 }
 
@@ -136,8 +146,9 @@ public data ClauseValueView [copy] {
 public machine clause_value_is_portable(
     value: ClauseValueView
 ) -> bool8
-    reaches none {
-    match value.carrier {
+    reaches none
+{
+    transition value.carrier {
         1u8 -> value.operand == OPERAND_INPUT || value.operand == OPERAND_APP_SELECTED,
         0u8 -> value.operand == OPERAND_SCALAR || value.operand == OPERAND_APP_SELECTED,
         2u8 -> value.operand == OPERAND_FLOAT_MEANING,
@@ -148,7 +159,8 @@ public machine clause_value_is_portable(
 public machine declaration_identity_is_portable(
     values: @[ClauseValueView]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     check(values, 0u64)
 
     machine check(
@@ -157,15 +169,17 @@ public machine declaration_identity_is_portable(
     ) -> bool8
         requires index <= values.length
         reaches none
-        terminates by values.length - index {
-        transition index < values.length {
+        terminates by values.length - index
+    {
+        let outcome: bool8 = match index < values.length {
             true ->
                 match clause_value_is_portable(values[index]) {
                     true -> check(values, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -212,15 +226,17 @@ public machine withhold_unpublishable_guarantees(
     visits: @mutable [PropositionVisit]
 ) -> GuaranteeFilterResult
     ensures result.kept <= guarantees.length
-    reaches none {
-    transition visits.length < props.length {
+    reaches none
+{
+    let outcome: GuaranteeFilterResult = match visits.length < props.length {
         true -> GuaranteeFilterResult { ok: false, kept: 0u64 },
         false -> {
             reset(visits, props.length);
             let kept: u64 = compact(guarantees, props, children, values, @mutable visits[..props.length], 0u64, 0u64);
             GuaranteeFilterResult { ok: true, kept: kept }
         }
-    }
+    };
+    outcome
 
     machine reset(
         visits: @mutable [PropositionVisit],
@@ -228,14 +244,15 @@ public machine withhold_unpublishable_guarantees(
     )
         requires count <= visits.length
         reaches none
-        terminates by count {
-        transition count > 0u64 {
+        terminates by count
+    {
+        match count > 0u64 {
             true -> {
                 visits[count - 1u64] = PropositionVisit { state: UNSEEN, parent: count - 1u64, cursor: 0u64 };
                 reset(visits, count - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine compact(
@@ -250,8 +267,9 @@ public machine withhold_unpublishable_guarantees(
         requires table.length == nodes.length && read <= roots.length && write <= read
         ensures result <= roots.length
         reaches none
-        terminates by roots.length - read {
-        transition read < roots.length {
+        terminates by roots.length - read
+    {
+        let outcome: u64 = match read < roots.length {
             false -> write,
             true -> {
                 let root: u64 = roots[read];
@@ -267,7 +285,8 @@ public machine withhold_unpublishable_guarantees(
                     false -> compact(roots, nodes, edges, clauses, table, read + 1u64, write)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -283,14 +302,15 @@ machine walk(
 )
     requires current < nodes.length && table.length == nodes.length
     reaches none
-    terminates by steps {
-    transition steps > 0u64 {
+    terminates by steps
+{
+    match steps > 0u64 {
         false -> {},
         true -> {
             table[current].state = ACTIVE;
             let step: ReviewStep = inspect(nodes[current], edges, clauses, @table[..], table[current].cursor);
             let parent: u64 = table[current].parent;
-            transition step.state == ACTIVE && step.child < table.length {
+            match step.state == ACTIVE && step.child < table.length {
                 true -> {
                     table[current].cursor = step.cursor;
                     table[step.child].parent = current;
@@ -298,14 +318,14 @@ machine walk(
                 },
                 false -> {
                     table[current].state = step.state;
-                    transition parent != current && parent < nodes.length {
+                    match parent != current && parent < nodes.length {
                         true -> walk(nodes, edges, clauses, table, parent, steps - 1u64),
                         false -> {}
                     }
                 }
             }
         }
-    }
+    };
 }
 
 data ReviewStep [copy] {
@@ -321,10 +341,11 @@ machine inspect(
     table: @[PropositionVisit],
     cursor: u64
 ) -> ReviewStep
-    reaches none {
+    reaches none
+{
     let start: u64 = node.range_start;
     let count: u64 = node.range_len;
-    transition {
+    let outcome: ReviewStep = match {
         node.kind == PROP_PORTABLE_LEAF -> done(count == 0u64),
         node.kind == PROP_DECLARATION_IDENTITY -> {
             match start <= clauses.length && count <= clauses.length - start {
@@ -337,12 +358,14 @@ machine inspect(
         node.kind == PROP_BODY && count != 1u64 -> done(false),
         start > edges.length || count > edges.length - start || cursor > count -> done(false),
         _ -> scan(@edges[start..start + count], table, cursor)
-    }
+    };
+    outcome
 
     machine done(
         portable: bool8
     ) -> ReviewStep
-        reaches none {
+        reaches none
+    {
         let result_state: u8 = match portable {
             true -> PORTABLE,
             _ -> WITHHELD
@@ -357,19 +380,21 @@ machine inspect(
     ) -> ReviewStep
         requires index <= parts.length
         reaches none
-        terminates by parts.length - index {
-        transition index < parts.length {
+        terminates by parts.length - index
+    {
+        let outcome: ReviewStep = match index < parts.length {
             false -> done(true),
             true -> {
                 let child: u64 = parts[index];
-                transition {
+                match {
                     child >= visits.length -> done(false),
                     visits[child].state == UNSEEN -> ReviewStep { state: ACTIVE, child: child, cursor: index },
                     visits[child].state == PORTABLE -> scan(parts, visits, index + 1u64),
                     _ -> done(false)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -438,7 +463,8 @@ public machine validate_elaboration_for_publication(
     value_parameters: @[ValueParamEntry],
     values: @[RigidValueEntry]
 ) -> ValidationResult
-    reaches none {
+    reaches none
+{
     let empty_res: ValidationResult = ValidationResult {
         status: PUB_OK,
         static_value_machine_count: 0u64,
@@ -450,7 +476,7 @@ public machine validate_elaboration_for_publication(
         first_rigid_value: 0u32,
         undeclared_machine: 0u32
     };
-    match facts.has_installation_bound_refinement {
+    let outcome: ValidationResult = match facts.has_installation_bound_refinement {
         true ->
             ValidationResult {
                 status: PUB_ERR_INSTALLATION_REACH_REFINEMENT,
@@ -516,7 +542,8 @@ public machine validate_elaboration_for_publication(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_static(
         params: @[ValueParamEntry],
@@ -527,8 +554,9 @@ public machine validate_elaboration_for_publication(
     ) -> StaticScan
         requires index <= params.length && count <= index
         reaches none
-        terminates by params.length - index {
-        transition index < params.length {
+        terminates by params.length - index
+    {
+        let outcome: StaticScan = match index < params.length {
             true -> {
                 let row: ValueParamEntry = params[index];
                 match row.count != 0u64 {
@@ -541,7 +569,8 @@ public machine validate_elaboration_for_publication(
                 }
             },
             _ -> StaticScan { count: count, has_first: has_first, first_machine: first_m }
-        }
+        };
+        outcome
     }
 
     machine scan_rigid(
@@ -554,8 +583,9 @@ public machine validate_elaboration_for_publication(
     ) -> RigidScan
         requires index <= vals.length && count <= index
         reaches none
-        terminates by vals.length - index {
-        transition index < vals.length {
+        terminates by vals.length - index
+    {
+        let outcome: RigidScan = match index < vals.length {
             true -> {
                 let row: RigidValueEntry = vals[index];
                 match row.has_rigid {
@@ -573,6 +603,7 @@ public machine validate_elaboration_for_publication(
                     first_machine: first_m,
                     first_value: first_v
                 }
-        }
+        };
+        outcome
     }
 }

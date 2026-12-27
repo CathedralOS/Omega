@@ -20,14 +20,20 @@ machine number(
 {
     transition end == 0 {
         true -> 0,
-        false -> {
+        false -> number_advance(value, digits, end)
+    }
+
+    machine number_advance(value: u64, digits: @mutable [u8; 20], end: u64) -> u64
+    requires end <= 20
+    ensures result <= 20
+    terminates by end
+        requires end != 0 {
             digits[end - 1] = (48 + value % 10) as u8;
             transition value >= 10 {
                 true -> number(value / 10, digits, end - 1),
                 false -> end - 1
             }
         }
-    }
 }
 
 machine show(
@@ -63,7 +69,7 @@ machine probe(
     mutable parsed: |syntax|::ParsedText;
     mutable resolved: |symbols|::ResolvedSyntaxSideTable;
     mutable typed: |types|::TypedSyntaxSideTable;
-    transition {
+    match {
         !|inputs|::retain(source, @mutable workspace) -> |out|::Console::write_line("retain"),
         !(|syntax|::parse_text(source, @mutable parsed) in |syntax|::ParseResult::Complete) -> |out|::Console::write_line("parse"),
         !(|inputs|::prepare(@plan, "build.omg", @mutable workspace) in |batch|::BatchResult::Complete) -> |out|::Console::write_line("prepare"),
@@ -74,14 +80,14 @@ machine probe(
             show("names ", resolved.names.count as u64);
             show("bytes ", resolved.names.byte_len as u64);
             show("symbols ", resolved.symbol_count as u64);
-            transition result {
+            match result {
                 |resolver|::ModuleResult::Refused { source_id, refusal } -> {
                     show("resolution ", refusal.kind as u64);
                     show("file ", source_id);
                     show("offset ", refusal.span_start)
                 },
                 |resolver|::ModuleResult::Complete -> {
-                    transition |inputs|::type_entry(@parsed.roots, @mutable workspace, @mutable resolved, @mutable typed) {
+                    match |inputs|::type_entry(@parsed.roots, @mutable workspace, @mutable resolved, @mutable typed) {
                         |typing|::ModuleResult::Refused { source_id, refusal } -> {
                             show("typing ", refusal.kind as u64);
                             show("file ", source_id);
@@ -94,7 +100,7 @@ machine probe(
                 _ -> |out|::Console::write_line("resolution inputs")
             }
         }
-    }
+    };
 }
 machine start()
     reaches |process|::StandardOutput

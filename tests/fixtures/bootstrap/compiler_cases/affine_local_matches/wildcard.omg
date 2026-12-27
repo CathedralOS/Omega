@@ -6,5 +6,5 @@ data Choice {
 machine main() -> u8 {
     let original: Choice = Choice::Item { code: 42 };
     let current: Choice = move original;
-    match current { _ -> 42 }
+    transition current { _ -> 42 }
 }

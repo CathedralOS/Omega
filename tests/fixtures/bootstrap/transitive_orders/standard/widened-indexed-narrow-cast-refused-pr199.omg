@@ -6,7 +6,7 @@ machine take_le_16(x: u64) -> u64
 }
 
 machine bad_narrow(arr: @[u64; 1]) -> u64 {
-    match ((arr[0u64] & 255u64) as u8) <= 16u8 {
+    transition ((arr[0u64] & 255u64) as u8) <= 16u8 {
         true -> take_le_16(arr[0u64]),
         _ -> 0u64
     }

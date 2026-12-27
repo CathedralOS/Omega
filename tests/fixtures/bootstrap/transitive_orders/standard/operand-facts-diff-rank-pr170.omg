@@ -20,7 +20,8 @@ machine scan(c: Cursor) -> u64
     requires c.pos <= c.end
 {
     let next: Cursor = advance(c);
-    transition allow_step(next.pos) && next.pos <= next.end && next.end - next.pos < c.end - c.pos {
+    let selected_branch: bool8 = allow_step(next.pos) && next.pos <= next.end && next.end - next.pos < c.end - c.pos;
+    transition selected_branch {
         true -> scan(next),
         false -> c.pos
     }
@@ -28,8 +29,9 @@ machine scan(c: Cursor) -> u64
 
 public machine main() -> u8 {
     let c: Cursor = Cursor { pos: 1u64, end: 6u64 };
-    transition scan(c) == 6u64 {
+    let outcome: u8 = match scan(c) == 6u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

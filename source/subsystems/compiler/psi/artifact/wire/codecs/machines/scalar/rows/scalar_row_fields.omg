@@ -29,12 +29,14 @@ public machine empty_lists(
     cursor_position: @mutable |cursor|::Cursor,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         !count_is(bytes, cursor_position, 0) -> false,
         _ -> empty_lists(bytes, cursor_position, count - 1)
-    }
+    };
+    outcome
 }
 
 public machine value_decl(
@@ -53,12 +55,10 @@ public machine value_decl(
         false -> |scalar|::admitted_type(ty.value)
     };
     scalar_type.qualifications = qualifications.value;
-    transition id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok && |policies|::admits(
-            rows,
-            qualifications.value,
-            ty.value
-        ) {
+    let outcome: |scalar|::ScalarValue = match id.ok && id.value != 0 && ty.status == |err|::CODEC_OK && scalar_type.tag != 0 && qualifications.ok
+            && |policies|::admits(rows, qualifications.value, ty.value) {
         true -> |scalar|::ScalarValue { id: id.value, scalar_type: scalar_type },
         false -> |scalar|::ScalarValue { .. }
-    }
+    };
+    outcome
 }

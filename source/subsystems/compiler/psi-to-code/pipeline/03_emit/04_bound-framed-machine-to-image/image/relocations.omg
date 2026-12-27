@@ -46,7 +46,7 @@ public data RelocationRecord [copy] {
 public machine relocation_field_geometry(
     kind: u8
 ) -> RelocationFieldGeometry {
-    match kind {
+    transition kind {
         0u8 -> RelocationFieldGeometry { byte_width: 8u64, mask: 18446744073709551615u64 },
         1u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 4294967295u64 },
         2u8 -> RelocationFieldGeometry { byte_width: 4u64, mask: 1627389920u64 },
@@ -60,7 +60,7 @@ public machine relocation_kind_arch_ok(
     kind: u8,
     arch: u8
 ) -> bool8 {
-    match kind {
+    transition kind {
         0u8 -> arch == |tp|::ARCH_X86_64 || arch == |tp|::ARCH_AARCH64,
         1u8 -> arch == |tp|::ARCH_X86_64,
         2u8 -> arch == |tp|::ARCH_AARCH64,
@@ -74,7 +74,7 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> |cb|::OptU32 {
-    match offset <= bytes.length && bytes.length - offset >= 4u64 {
+    let outcome: |cb|::OptU32 = match offset <= bytes.length && bytes.length - offset >= 4u64 {
         true -> {
             let slice: @[u8] = @bytes[offset..offset + 4u64];
             |cb|::OptU32 {
@@ -83,7 +83,8 @@ machine read_u32_le(
             }
         },
         false -> |cb|::OptU32 { some: false, value: 0u32 }
-    }
+    };
+    outcome
 }
 
 machine write_u32_le(
@@ -93,7 +94,7 @@ machine write_u32_le(
 ) -> u8 {
     let enc: [u8; 4] = |cb|::u32_to_le_bytes(value);
     let wr: |cb|::WriteResult = |cb|::write_bytes(bytes, offset, @enc[..]);
-    match wr.ok {
+    transition wr.ok {
         true -> REL_OK,
         false -> REL_ERR_OOB
     }
@@ -106,7 +107,7 @@ public machine patch_absolute64(
 ) -> u8 {
     let enc: [u8; 8] = |cb|::u64_to_le_bytes(target_addr);
     let wr: |cb|::WriteResult = |cb|::write_bytes(section, offset, @enc[..]);
-    match wr.ok {
+    transition wr.ok {
         true -> REL_OK,
         false -> REL_ERR_OOB
     }
@@ -118,7 +119,7 @@ public machine patch_x86_64_relative32(
     section_addr: u64,
     target_addr: u64
 ) -> u8 {
-    match offset <= section.length && section.length - offset >= 4u64 && section_addr <= 18446744073709551611u64 && offset <= 18446744073709551611u64 - section_addr {
+    let outcome: u8 = match offset <= section.length && section.length - offset >= 4u64 && section_addr <= 18446744073709551611u64 && offset <= 18446744073709551611u64 - section_addr {
         false -> REL_ERR_OOB,
         true -> {
             let origin: u64 = section_addr + offset + 4u64;
@@ -142,7 +143,8 @@ public machine patch_x86_64_relative32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_adrp_at(
@@ -152,7 +154,7 @@ public machine patch_aarch64_adrp_at(
     instruction_addr: u64,
     symbol_addr: u64
 ) -> u8 {
-    match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 {
+    let outcome: u8 = match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         false -> {
             let inst_page: u64 = instruction_addr >> 12u64;
@@ -182,7 +184,8 @@ public machine patch_aarch64_adrp_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_adrp(
@@ -200,7 +203,7 @@ public machine patch_aarch64_add_page_offset_at(
     section_offset: u64,
     symbol_addr: u64
 ) -> u8 {
-    match (section_offset & 3u64) != 0u64 {
+    let outcome: u8 = match (section_offset & 3u64) != 0u64 {
         true -> REL_ERR_ALIGNMENT,
         false -> {
             let page_off: u32 = (symbol_addr & 4095u64) as u32;
@@ -214,7 +217,8 @@ public machine patch_aarch64_add_page_offset_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_add_page_offset(
@@ -236,7 +240,7 @@ public machine patch_aarch64_branch26_at(
         true -> ((symbol_addr - instruction_addr) & 3u64) == 0u64,
         false -> ((instruction_addr - symbol_addr) & 3u64) == 0u64
     };
-    match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 || !delta_aligned {
+    let outcome: u8 = match (section_offset & 3u64) != 0u64 || (instruction_addr & 3u64) != 0u64 || !delta_aligned {
         true -> REL_ERR_ALIGNMENT,
         false -> {
             let in_range: bool8 = match symbol_addr >= instruction_addr {
@@ -262,7 +266,8 @@ public machine patch_aarch64_branch26_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine patch_aarch64_branch26(
@@ -282,7 +287,7 @@ public machine validate_relative_relocation_target(
     expected_target: u64
 ) -> u8 {
     let current: |cb|::OptU32 = read_u32_le(section_bytes, field_offset);
-    match !current.some {
+    let outcome: u8 = match !current.some {
         true -> REL_ERR_OOB,
         false ->
             match kind {
@@ -348,7 +353,8 @@ public machine validate_relative_relocation_target(
                 },
                 _ -> REL_ERR_ARCH_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_range_eq(
@@ -357,7 +363,8 @@ machine bytes_range_eq(
     start: u64,
     end: u64
 ) -> bool8
-    requires start <= end && end <= left_slice.length && end <= bytes.length {
+    requires start <= end && end <= left_slice.length && end <= bytes.length
+{
     let sa: @[u8] = @left_slice[start..end];
     let sb: @[u8] = @bytes[start..end];
     cmp(sa, sb, 0u64)
@@ -368,15 +375,17 @@ machine bytes_range_eq(
         index: u64
     ) -> bool8
         requires sa.length == sb.length && index <= sa.length
-        terminates by sa.length - index {
-        transition index < sa.length {
+        terminates by sa.length - index
+    {
+        let outcome: bool8 = match index < sa.length {
             true ->
                 match sa[index] == sb[index] {
                     true -> cmp(sa, sb, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -390,7 +399,7 @@ machine span_less_than(
     left: SpanEntry,
     right: SpanEntry
 ) -> bool8 {
-    match left.offset != right.offset {
+    transition left.offset != right.offset {
         true -> left.offset < right.offset,
         false -> left.end < right.end
     }
@@ -403,15 +412,17 @@ machine is_sorted_spans(
 ) -> bool8
     requires span_count <= spans.length
     requires span_index >= 1u64 && span_index <= span_count
-    terminates by span_count - span_index {
-    match span_index < span_count {
+    terminates by span_count - span_index
+{
+    let outcome: bool8 = match span_index < span_count {
         false -> true,
         true ->
             match !span_less_than(spans[span_index], spans[span_index - 1u64]) {
                 true -> is_sorted_spans(spans, span_count, span_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_span(
@@ -421,9 +432,10 @@ machine sift_down_span(
 )
     requires heap_count <= spans.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -438,7 +450,7 @@ machine sift_down_span(
                 },
                 false -> left_child
             };
-            transition heap_count - best_child < heap_count - root_index && span_less_than(spans[root_index], spans[best_child]) {
+            match heap_count - best_child < heap_count - root_index && span_less_than(spans[root_index], spans[best_child]) {
                 true -> {
                     let saved: SpanEntry = spans[root_index];
                     spans[root_index] = spans[best_child];
@@ -448,7 +460,7 @@ machine sift_down_span(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine heapify_spans(
@@ -458,7 +470,8 @@ machine heapify_spans(
 )
     requires span_count <= spans.length
     requires next_cursor <= span_count
-    terminates by next_cursor {
+    terminates by next_cursor
+{
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -466,7 +479,7 @@ machine heapify_spans(
             sift_down_span(spans, span_count, root_index);
             heapify_spans(spans, span_count, root_index)
         }
-    }
+    };
 }
 
 machine extract_spans(
@@ -474,7 +487,8 @@ machine extract_spans(
     heap_count: u64
 )
     requires heap_count <= spans.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -485,14 +499,15 @@ machine extract_spans(
             sift_down_span(spans, last_index, 0u64);
             extract_spans(spans, last_index)
         }
-    }
+    };
 }
 
 machine sort_spans_heapsort(
     spans: @mutable [SpanEntry],
     span_count: u64
 )
-    requires span_count <= spans.length {
+    requires span_count <= spans.length
+{
     match span_count <= 1u64 {
         true -> {},
         false ->
@@ -503,7 +518,7 @@ machine sort_spans_heapsort(
                     extract_spans(spans, span_count)
                 }
             }
-    }
+    };
 }
 
 data CollectRes [copy] {
@@ -519,7 +534,7 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
     relocations: @[RelocationRecord],
     spans: @mutable [SpanEntry]
 ) -> u8 {
-    match final_bytes.length != encoded.length {
+    let outcome: u8 = match final_bytes.length != encoded.length {
         true -> REL_ERR_LENGTH_MISMATCH,
         false -> {
             let col: CollectRes = collect_data(encoded.length, relocations, 0u64, spans, 0u64);
@@ -535,7 +550,8 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_data(
         sec_len: u64,
@@ -545,8 +561,9 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
         count: u64
     ) -> CollectRes
         requires index <= relocs.length && count <= spans.length
-        terminates by relocs.length - index {
-        transition index < relocs.length {
+        terminates by relocs.length - index
+    {
+        let outcome: CollectRes = match index < relocs.length {
             true -> {
                 let range_value: RelocationRecord = relocs[index];
                 match range_value.section != SEC_DATA {
@@ -578,7 +595,8 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
                 }
             },
             false -> CollectRes { status: REL_OK, count: count }
-        }
+        };
+        outcome
     }
 
     machine verify_data_spans(
@@ -590,8 +608,9 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
         cursor: u64
     ) -> u8
         requires encoded.length == final_bytes.length && count <= spans.length && index <= count && cursor <= encoded.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             true -> {
                 let sp: SpanEntry = spans[index];
                 match sp.offset < cursor {
@@ -612,7 +631,8 @@ public machine validate_final_initialized_data_relocation_envelope_with_scratch(
                     true -> REL_OK,
                     false -> REL_ERR_OUTSIDE_ENVELOPE
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -624,7 +644,7 @@ public machine validate_final_text_relocation_envelope_with_scratch(
     relocations: @[RelocationRecord],
     spans: @mutable [SpanEntry]
 ) -> u8 {
-    match final_bytes.length < encoded.length {
+    let outcome: u8 = match final_bytes.length < encoded.length {
         true -> REL_ERR_LENGTH_MISMATCH,
         false -> {
             let final_prefix: @[u8] = @final_bytes[0u64..encoded.length];
@@ -641,7 +661,8 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_text(
         sec_len: u64,
@@ -651,8 +672,9 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         count: u64
     ) -> CollectRes
         requires index <= relocs.length && count <= spans.length
-        terminates by relocs.length - index {
-        transition index < relocs.length {
+        terminates by relocs.length - index
+    {
+        let outcome: CollectRes = match index < relocs.length {
             true -> {
                 let range_value: RelocationRecord = relocs[index];
                 match range_value.section != SEC_TEXT {
@@ -686,7 +708,8 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                 }
             },
             false -> CollectRes { status: REL_OK, count: count }
-        }
+        };
+        outcome
     }
 
     machine check_masked_field(
@@ -697,8 +720,9 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         width: u64
     ) -> bool8
         requires encoded.length == final_prefix.length && width <= mask_bytes.length && width <= encoded.length && index <= width
-        terminates by width - index {
-        transition index < width {
+        terminates by width - index
+    {
+        let outcome: bool8 = match index < width {
             true -> {
                 let changed: u8 = encoded[index] ^ final_prefix[index];
                 match (changed & (mask_bytes[index] ^ 255u8)) == 0u8 {
@@ -707,7 +731,8 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine verify_text_spans(
@@ -719,8 +744,9 @@ public machine validate_final_text_relocation_envelope_with_scratch(
         cursor: u64
     ) -> u8
         requires encoded.length == final_prefix.length && count <= spans.length && index <= count && cursor <= encoded.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             true -> {
                 let sp: SpanEntry = spans[index];
                 match sp.offset < cursor {
@@ -748,7 +774,8 @@ public machine validate_final_text_relocation_envelope_with_scratch(
                     true -> REL_OK,
                     false -> REL_ERR_OUTSIDE_ENVELOPE
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -788,7 +815,8 @@ machine copy_exact_bytes(
     source: @[u8],
     destination: @mutable [u8]
 )
-    requires source.length == destination.length {
+    requires source.length == destination.length
+{
     copy_step(source, destination, 0u64)
 
     machine copy_step(
@@ -797,21 +825,22 @@ machine copy_exact_bytes(
         index: u64
     )
         requires source.length == destination.length && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_step(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 machine sat_inc_u64(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> value
     }
@@ -822,7 +851,7 @@ machine flush_relocation_window(
     window: @[u8],
     state: @mutable SlidingWindowState
 ) -> u8 {
-    match !state.dirty || state.length == 0u64 {
+    let outcome: u8 = match !state.dirty || state.length == 0u64 {
         true -> REL_OK,
         false ->
             match state.length <= window.length && state.length <= backing.length && state.base <= backing.length - state.length {
@@ -834,7 +863,8 @@ machine flush_relocation_window(
                     REL_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine cover_relocation_window(
@@ -844,7 +874,7 @@ machine cover_relocation_window(
     site_offset: u64,
     site_width: u64
 ) -> u8 {
-    match site_width == 0u64 || site_width > window.length || site_width > backing.length || site_offset > backing.length - site_width {
+    let outcome: u8 = match site_width == 0u64 || site_width > window.length || site_width > backing.length || site_offset > backing.length - site_width {
         true -> REL_ERR_OOB,
         false -> {
             let already_covered: bool8 = state.length > 0u64 && site_offset >= state.base && site_offset - state.base <= state.length && site_width <= state.length - (site_offset - state.base);
@@ -880,7 +910,8 @@ machine cover_relocation_window(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_relocation_in_window(
@@ -890,8 +921,9 @@ machine apply_relocation_in_window(
     local_offset: u64,
     site: RelocationPatchSite
 ) -> u8
-    requires window_length <= window.length {
-    match site.kind {
+    requires window_length <= window.length
+{
+    let outcome: u8 = match site.kind {
         0u8 -> patch_absolute64(@mutable window[0u64..window_length], local_offset, site.target_addr),
         1u8 -> patch_x86_64_relative32(@mutable window[0u64..window_length], local_offset, window_vaddr, site.target_addr),
         2u8 ->
@@ -907,7 +939,8 @@ machine apply_relocation_in_window(
                 false -> REL_ERR_RANGE
             },
         _ -> REL_ERR_ARCH_MISMATCH
-    }
+    };
+    outcome
 }
 
 public machine patch_relocations_sliding_window(
@@ -917,7 +950,7 @@ public machine patch_relocations_sliding_window(
     arch: u8,
     sites: @[RelocationPatchSite]
 ) -> SlidingWindowResult {
-    match window.length < 8u64 {
+    let outcome: SlidingWindowResult = match window.length < 8u64 {
         true -> SlidingWindowResult {
                 status: REL_ERR_RANGE,
                 patched_count: 0u64,
@@ -934,7 +967,8 @@ public machine patch_relocations_sliding_window(
             };
             walk_sites(backing, window, section_addr, arch, sites, 0u64, @mutable state)
         }
-    }
+    };
+    outcome
 
     machine walk_sites(
         backing: @mutable [u8],
@@ -946,8 +980,9 @@ public machine patch_relocations_sliding_window(
         state: @mutable SlidingWindowState
     ) -> SlidingWindowResult
         requires site_index <= sites.length
-        terminates by sites.length - site_index {
-        transition site_index < sites.length {
+        terminates by sites.length - site_index
+    {
+        let outcome: SlidingWindowResult = match site_index < sites.length {
             false -> {
                 let final_flush: u8 = flush_relocation_window(backing, @window[..], state);
                 SlidingWindowResult {
@@ -1010,6 +1045,7 @@ public machine patch_relocations_sliding_window(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -6,13 +6,14 @@ data Out [copy] {
 machine emit_sub(dst: @mutable [u8]) -> u64
     ensures result <= dst.length
 {
-    transition dst.length > 0u64 {
+    let outcome: u64 = match dst.length > 0u64 {
         true -> {
             dst[0u64] = 42u8;
             1u64
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine append_sub(out: @mutable [u8], offset: u64) -> Out

@@ -151,22 +151,22 @@ public machine segment_lt(
     first_value: DescriptorPathSegment,
     second_value: DescriptorPathSegment
 ) -> bool8 {
-    transition first_value.kind != second_value.kind {
+    let outcome: bool8 = match first_value.kind != second_value.kind {
         true -> {
             first_value.kind < second_value.kind
         },
         false -> {
-            transition first_value.a != second_value.a {
+            match first_value.a != second_value.a {
                 true -> {
                     first_value.a < second_value.a
                 },
                 false -> {
-                    transition first_value.b != second_value.b {
+                    match first_value.b != second_value.b {
                         true -> {
                             first_value.b < second_value.b
                         },
                         false -> {
-                            transition first_value.has_c != second_value.has_c {
+                            match first_value.has_c != second_value.has_c {
                                 true -> !first_value.has_c,
                                 false -> {
                                     first_value.c < second_value.c
@@ -177,7 +177,8 @@ public machine segment_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine location_whole(
@@ -219,12 +220,14 @@ machine prefix(
     b_end: u64
 ) -> Suffix
     requires left <= a_end && a_end <= paths.length && right <= b_end && b_end <= paths.length
-    terminates by a_end - left {
-    transition {
+    terminates by a_end - left
+{
+    let outcome: Suffix = match {
         left == a_end -> Suffix { present: true, start: right },
         right == b_end || !segment_eq(paths[left], paths[right]) -> Suffix { .. },
         _ -> prefix(paths, left + 1u64, a_end, right + 1u64, b_end)
-    }
+    };
+    outcome
 }
 
 // A captured path can retain a range or representation view. Only paths
@@ -251,18 +254,20 @@ machine classify(
     canonical: bool8
 ) -> PathProperties
     requires index <= end && end <= paths.length
-    terminates by end - index {
-    transition index == end {
+    terminates by end - index
+{
+    let outcome: PathProperties = match index == end {
         true -> PathProperties { canonical: canonical, captured: true },
         false -> {
             let kind: u8 = paths[index].kind;
-            transition {
+            match {
                 kind == SEG_FIELD || kind == SEG_FIXED_INDEX || kind == SEG_CASE || kind == SEG_REFERENT -> classify(paths, index + 1u64, end, canonical),
                 kind == SEG_FIXED_RANGE || kind == SEG_REPR_VIEW -> classify(paths, index + 1u64, end, false),
                 _ -> PathProperties { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Append destination + the part of loc below source. All inputs must be
@@ -275,24 +280,24 @@ public machine location_transported(
     source: DescriptorLocation,
     destination: DescriptorLocation
 ) -> TransportResult {
-    transition {
+    let outcome: TransportResult = match {
         used > paths.length || loc.end > used || source.end > used || destination.end > used -> TransportResult::Invalid,
         loc.start > loc.end || source.start > source.end || destination.start > destination.end -> TransportResult::Invalid,
         _ -> {
             let tail: Suffix = suffix(@paths[..], source, loc);
             let prefix_len: u64 = destination.end - destination.start;
-            transition {
+            match {
                 !tail.present -> TransportResult::OutsideSource,
                 tail.start > loc.end -> TransportResult::Invalid,
                 prefix_len > paths.length - used -> TransportResult::Full,
                 _ -> {
                     let split: u64 = used + prefix_len;
                     let count: u64 = loc.end - tail.start;
-                    transition split <= 18446744073709551615u64 - count && count <= paths.length - split {
+                    match split <= 18446744073709551615u64 - count && count <= paths.length - split {
                         false -> TransportResult::Full,
                         true -> {
                             let end: u64 = split + count;
-                            transition copy_path(paths, destination.start, destination.end, used) && copy_path(paths, tail.start, loc.end, split) {
+                            match copy_path(paths, destination.start, destination.end, used) && copy_path(paths, tail.start, loc.end, split) {
                                 false -> TransportResult::Invalid,
                                 true -> TransportResult::Transported {
                                         location: DescriptorLocation { root: destination.root, start: used, end: end }
@@ -303,7 +308,8 @@ public machine location_transported(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_path(
@@ -313,15 +319,17 @@ machine copy_path(
     out: u64
 ) -> bool8
     requires source <= end && end <= paths.length
-    terminates by end - source {
-    transition {
+    terminates by end - source
+{
+    let outcome: bool8 = match {
         source == end -> true,
         out >= paths.length -> false,
         _ -> {
             paths[out] = paths[source];
             copy_path(paths, source + 1u64, end, out + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fields_intersect_step(
@@ -333,17 +341,19 @@ machine fields_intersect_step(
 ) -> bool8
     requires pair_index <= pair_count
     requires pair_count <= overlaps.length
-    terminates by pair_count - pair_index {
-    transition pair_index == pair_count {
+    terminates by pair_count - pair_index
+{
+    let outcome: bool8 = match pair_index == pair_count {
         true -> false,
         false -> {
             let row: FieldOverlapPair = overlaps[pair_index];
-            transition (row.a == first_field && row.b == second_field) || (row.a == second_field && row.b == first_field) {
+            match (row.a == first_field && row.b == second_field) || (row.a == second_field && row.b == first_field) {
                 true -> true,
                 false -> fields_intersect_step(overlaps, pair_index + 1u64, pair_count, first_field, second_field)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_dynamic_elem(
@@ -378,13 +388,14 @@ machine may_overlap_step(
     requires right_len <= right.length
     requires segment_index <= left_len
     requires segment_index <= right_len
-    terminates by left_len - segment_index {
-    transition segment_index == left_len || segment_index == right_len {
+    terminates by left_len - segment_index
+{
+    let outcome: bool8 = match segment_index == left_len || segment_index == right_len {
         true -> true,
         false -> {
             let first: DescriptorPathSegment = left[segment_index];
             let second: DescriptorPathSegment = right[segment_index];
-            transition {
+            match {
                 segment_eq(first, second) || (is_dynamic_elem(first.kind) && is_any_elem_index(second.kind)) || (is_dynamic_elem(second.kind) && is_any_elem_index(first.kind)) ->
                     may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, segment_index + 1u64),
                 first.kind == SEG_FIELD && second.kind == SEG_FIELD -> fields_intersect_step(overlaps, 0u64, overlaps_len, first.a, second.a),
@@ -397,7 +408,8 @@ machine may_overlap_step(
                 _ -> first.kind != SEG_FIXED_INDEX || second.kind != SEG_FIXED_INDEX
             }
         }
-    }
+    };
+    outcome
 }
 
 // An empty or inverted interval cannot establish disjointness.
@@ -418,6 +430,7 @@ public machine may_overlap(
 ) -> bool8
     requires overlaps_len <= overlaps.length
     requires left_len <= left.length
-    requires right_len <= right.length {
+    requires right_len <= right.length
+{
     may_overlap_step(overlaps, overlaps_len, left, left_len, right, right_len, 0u64)
 }

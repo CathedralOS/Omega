@@ -5,7 +5,7 @@ machine accept_cap(n: u64) -> u64
     n
 }
 machine bad(start: u64, len: u64) -> u64 {
-    match start <= 101 && len <= 101 - start {
+    transition start <= 101 && len <= 101 - start {
         true -> accept_cap(start + len),
         _ -> 0
     }

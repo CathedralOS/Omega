@@ -129,7 +129,7 @@ public machine scalar_arg_source_value(
 public machine scalar_arg_scalar_type(
     source: InternalUnitScalarArgumentSource
 ) -> u8 {
-    match source.kind == SCALAR_ARG_BOOLEAN_IMMEDIATE {
+    transition source.kind == SCALAR_ARG_BOOLEAN_IMMEDIATE {
         true -> SCALAR_TYPE_BOOLEAN,
         _ -> source.scalar_type
     }
@@ -150,8 +150,9 @@ public machine internal_call_plans_find_unique_function(
         found_idx: u64
     ) -> UniqueFunctionResult
         requires entry_index <= functions.length
-        terminates by functions.length - entry_index {
-        transition entry_index < functions.length {
+        terminates by functions.length - entry_index
+    {
+        let outcome: UniqueFunctionResult = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true ->
@@ -166,7 +167,8 @@ public machine internal_call_plans_find_unique_function(
                     true -> UniqueFunctionResult { status: UNIQUE_FN_OK, index: found_idx },
                     _ -> UniqueFunctionResult { status: UNIQUE_FN_MISSING, index: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -185,8 +187,9 @@ public machine call_origins_find_unique_function(
         found_idx: u64
     ) -> |lay|::OptIndex
         requires entry_index <= functions.length
-        terminates by functions.length - entry_index {
-        transition entry_index < functions.length {
+        terminates by functions.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < functions.length {
             true ->
                 match functions[entry_index].machine == machine {
                     true ->
@@ -197,6 +200,7 @@ public machine call_origins_find_unique_function(
                     _ -> scan(functions, machine, entry_index + 1u64, found_one, found_idx)
                 },
             _ -> |lay|::OptIndex { found: found_one, index: found_idx }
-        }
+        };
+        outcome
     }
 }

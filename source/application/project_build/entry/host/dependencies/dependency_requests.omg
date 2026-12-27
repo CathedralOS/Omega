@@ -104,7 +104,7 @@ public machine allocate_host_buffers(
 ) -> HostBuffersOutcome
     reaches |os_vm|::OsPageMemory
 {
-    transition |db|::allocate::<|checked|::RequiredArtifactRow>(0u64) {
+    let outcome: HostBuffersOutcome = match |db|::allocate::<|checked|::RequiredArtifactRow>(0u64) {
         |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Failed -> HostBuffersOutcome::Failed,
         |db|::CreateOutcome::<|checked|::RequiredArtifactRow>::Ok { buffer as artifacts } ->
             match |db|::allocate::<Validation>(0u64) {
@@ -132,7 +132,8 @@ public machine allocate_host_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_host_buffers_tail(
@@ -143,7 +144,7 @@ machine allocate_host_buffers_tail(
 ) -> HostBuffersOutcome
     reaches |os_vm|::OsPageMemory
 {
-    transition |db|::allocate::<Dependency>(0u64) {
+    let outcome: HostBuffersOutcome = match |db|::allocate::<Dependency>(0u64) {
         |db|::CreateOutcome::<Dependency>::Failed -> {
             |db|::release::<|registrations|::Registration>(move issued);
             |db|::release::<Site>(move sites);
@@ -200,7 +201,8 @@ machine allocate_host_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_host_buffers(
@@ -347,16 +349,16 @@ machine find_site_sorted(
     requires first <= end && end <= sites.length
     terminates by end - first
 {
-    transition first == end {
+    let outcome: Source = match first == end {
         true -> Source::Unknown,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> Source::Unknown,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> Source::Unknown,
                 _ -> {
                     let row: Site = sites[middle];
-                    transition {
+                    match {
                         row.call.machine_id < call.machine_id || (row.call.machine_id == call.machine_id && row.call.operation_id < call.operation_id) ->
                             find_site_sorted(sites, call, middle + 1, end),
                         row.call.machine_id > call.machine_id || row.call.operation_id > call.operation_id -> find_site_sorted(sites, call, first, middle),
@@ -366,7 +368,8 @@ machine find_site_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine source_at(
@@ -378,17 +381,18 @@ machine source_at(
     requires index <= sites.length
     terminates by sites.length - index
 {
-    transition index == sites.length {
+    let outcome: Source = match index == sites.length {
         true -> found,
         false -> {
             let row: Site = sites[index];
-            transition {
+            match {
                 row.call.machine_id != call.machine_id || row.call.operation_id != call.operation_id -> source_at(sites, call, index + 1, found),
                 !(found in Source::Unknown) || row.call.boundary_id != call.boundary_id || row.source in Source::Unknown -> Source::Unknown,
                 _ -> source_at(sites, call, index + 1, row.source)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Neither option handles nor delegated filesystems can be discarded as
@@ -409,11 +413,12 @@ public machine retain(
     start: u64,
     name: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start > output.length || view.len > output.length - start -> false,
         !|request_text|::retain(semantic, vm, view, output, start) -> false,
         _ -> !name || |declarations|::project_name_is_valid(@output[start..start + view.len])
-    }
+    };
+    outcome
 }
 
 // IssuedDependencyOptions::get. Resolve before minting the registration.
@@ -433,7 +438,7 @@ machine retain_reach(
     let marker: u64 = |storage|::opaque_identity(vm, value);
     let parents: u64 = host.roots.catalog.parent_count;
     let deps_view: @[Dependency] = |db|::as_slice::<Dependency>(@host_bufs.dependencies);
-    transition {
+    let outcome: bool8 = match {
         count > deps_view.length || value.access != |tags|::ACCESS_OWNED -> false,
         _ -> {
             let previous: Dependency = match count == 0 {
@@ -451,7 +456,7 @@ machine retain_reach(
             row.deferred_start = deferred;
             row.program_start = prog_start;
             row.remap_start = remap_start;
-            transition {
+            match {
                 prog_start > |dep_buffers|::programs_slice(@$dep_bufs).length || remap_start > |dep_buffers|::remaps_slice(@$dep_bufs).length -> false,
                 host.parent_grant_count > |dep_buffers|::parent_grants_slice(@$dep_bufs).length -> false,
                 marker == 0 -> empty_record(vm, value, |tags|::ACCESS_OWNED),
@@ -467,7 +472,7 @@ machine retain_reach(
                 _ -> {
                     let svc_mut: @mutable [u32] = |db|::as_mut_slice::<u32>(@mutable host_bufs.service_ids);
                     let def_mut: @mutable [|paths|::PathSpan] = |db|::as_mut_slice::<|paths|::PathSpan>(@mutable host_bufs.deferred);
-                    transition start > svc_mut.length || deferred > def_mut.length {
+                    match start > svc_mut.length || deferred > def_mut.length {
                         true -> false,
                         false -> {
                             let resolved: |sets|::ResolvedOptionsSummary = resolve_options(
@@ -506,7 +511,8 @@ machine retain_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine resolve_options(
         host: @Host,
@@ -525,11 +531,11 @@ machine retain_reach(
     {
         let failed: |sets|::ResolvedOptionsSummary = |sets|::ResolvedOptionsSummary { status: |sets|::OPT_ERR_CAPACITY, .. };
         let count: u64 = host.roots.catalog.count;
-        transition |db|::allocate_zeroed::<u8>(count) {
+        let outcome: |sets|::ResolvedOptionsSummary = match |db|::allocate_zeroed::<u8>(count) {
             |db|::CreateOutcome::Failed -> failed,
             |db|::CreateOutcome::Ok { buffer as owned_visited } -> {
                 mutable visited: |db|::DynamicBuffer<u8> = move owned_visited;
-                transition |db|::allocate_zeroed::<u64>(count) {
+                match |db|::allocate_zeroed::<u64>(count) {
                     |db|::CreateOutcome::Failed -> {
                         |db|::release::<u8>(move visited);
                         failed
@@ -559,7 +565,8 @@ machine retain_reach(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_request_programs(
@@ -573,10 +580,10 @@ machine retain_reach(
     ) -> bool8
         reaches |os_vm|::OsPageMemory
     {
-        transition prog_count == 0 {
+        let outcome: bool8 = match prog_count == 0 {
             true -> true,
             false -> {
-                transition !host.allow_program_launch || used > host.roots.service_paths.length || !|dep_buffers|::ensure_remapped_grants_len(
+                match !host.allow_program_launch || used > host.roots.service_paths.length || !|dep_buffers|::ensure_remapped_grants_len(
                         dep_bufs,
                         prog_start +| prog_count
                     ) {
@@ -608,7 +615,8 @@ machine retain_reach(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -650,7 +658,7 @@ machine issue(
     };
     let needed_text: u64 = base_end +| extra_git;
     let needed_rows: u64 = slot +| 1u64;
-    transition {
+    let outcome: u64 = match {
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
         !call.available || call.result_type == 0 || call.result_place == 0 || call.site.machine_id == 0 || call.site.operation_id == 0 || call.site.boundary_id == 0 ->
             0,
@@ -666,7 +674,8 @@ machine issue(
         !|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, needed_rows) -> 0,
         !|db|::ensure_len_zeroed_in_place::<Dependency>(@mutable host_bufs.dependencies, needed_rows) -> 0,
         _ -> issue_into_buffers(host, host_bufs, dep_bufs, call, semantic, vm, slot, source, git, options, alias, locator, start, next, base_end)
-    }
+    };
+    outcome
 }
 
 machine issue_into_buffers(
@@ -690,7 +699,7 @@ machine issue_into_buffers(
 {
     let text_ok: bool8 = retain(semantic, vm, alias, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), start, |storage|::tmp_scalar_at(vm, 0).val.lo == 1)
         && retain(semantic, vm, locator, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), next, source in Source::Bundled);
-    transition !text_ok {
+    let outcome: u64 = match !text_ok {
         true -> 0,
         false -> {
             mutable row: Dependency = Dependency {
@@ -701,7 +710,7 @@ machine issue_into_buffers(
             };
             mutable end: u64 = base_end;
             let git_ok: bool8 = !git || retain_git(semantic, vm, |db|::as_mut_slice::<u8>(@mutable host_bufs.text), @mutable row, @mutable end);
-            transition !git_ok || !retain_reach(host, host_bufs, dep_bufs, vm, |storage|::tmp_place_at(vm, options).binding, @mutable row) {
+            match !git_ok || !retain_reach(host, host_bufs, dep_bufs, vm, |storage|::tmp_place_at(vm, options).binding, @mutable row) {
                 true -> 0,
                 false -> {
                     let marker: |handles|::MintedMarker = |registrations|::issue(
@@ -711,7 +720,7 @@ machine issue_into_buffers(
                         call.result_type
                     );
                     let deps_mut: @mutable [Dependency] = |db|::as_mut_slice::<Dependency>(@mutable host_bufs.dependencies);
-                    transition marker.status != |handles|::HANDLE_OK || slot >= deps_mut.length {
+                    match marker.status != |handles|::HANDLE_OK || slot >= deps_mut.length {
                         true -> 0,
                         false -> {
                             deps_mut[slot] = row;
@@ -722,7 +731,8 @@ machine issue_into_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_git(
@@ -737,7 +747,7 @@ machine retain_git(
     let named: bool8 = |storage|::tmp_scalar_at(vm, 1).val.lo == 1;
     let start: u64 = $end;
     let next: u64 = start +| revision.len;
-    transition {
+    let outcome: bool8 = match {
         !named && package_name.len != 0 -> false,
         !retain(semantic, vm, revision, output, start, false) || !retain(semantic, vm, package_name, output, next, named) -> false,
         _ -> {
@@ -746,7 +756,8 @@ machine retain_git(
             $end = next +| package_name.len;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Record `Build::artifact_only(builder)`. Callers enforce the product-role
@@ -757,7 +768,7 @@ public machine artifact_only(
 ) -> bool8 {
     let call: |requests|::Pending = vm.waiting.call;
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
-    transition {
+    let outcome: bool8 = match {
         !host.roots.active || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> false,
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT -> false,
         call.result_type != 0 || call.result_scalar != 0 || call.result_place != 0 -> false,
@@ -771,7 +782,8 @@ public machine artifact_only(
             host.artifact_only_requests = host.artifact_only_requests +| 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Record `Build::inherit_network()` as an issued `OPTION_NETWORK` option row.
@@ -787,7 +799,7 @@ public machine inherit_network(
         result_type: call.result_type,
         identity: 0
     };
-    transition {
+    let outcome: |requests|::Reply = match {
         !host.roots.active || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> denied,
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> denied,
         call.result_place == 0 || call.result_type == 0 || call.scalar_count != 0 || call.structural_count != 0 -> denied,
@@ -809,7 +821,8 @@ public machine inherit_network(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal(
@@ -837,17 +850,18 @@ machine find_artifact_name(
     requires count <= obligations.length && index <= count
     terminates by count - index
 {
-    transition index == count {
+    let outcome: u64 = match index == count {
         true -> count,
         false -> {
             let entry: |dep_buffers|::ArtifactObligation = obligations[index];
             let valid: bool8 = entry.name_len == name.length && entry.name_start <= pool.length && entry.name_len <= pool.length - entry.name_start;
-            transition valid && bytes_equal(@pool[entry.name_start..entry.name_start + entry.name_len], name, 0u64) {
+            match valid && bytes_equal(@pool[entry.name_start..entry.name_start + entry.name_len], name, 0u64) {
                 true -> index,
                 false -> find_artifact_name(obligations, count, pool, name, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_artifact_marker(
@@ -903,7 +917,7 @@ public machine filesystem_require(
     let start: u64 = host.artifact_name_used;
     let end: u64 = start +| name.len;
     let next_slot: u64 = slot +| 1u64;
-    transition {
+    let outcome: |requests|::Reply = match {
         !valid_filesystem_plan(host, vm, call, 2u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
         name.len == 0u64 || end < start || end - start != name.len || next_slot <= slot -> denied,
@@ -912,7 +926,8 @@ public machine filesystem_require(
         !|dep_buffers|::ensure_artifact_names_len(dep_bufs, end) -> denied,
         !|request_text|::retain(semantic, vm, name, |dep_buffers|::artifact_names_mut(dep_bufs), start) -> denied,
         _ -> commit_artifact_obligation(host, host_bufs, dep_bufs, call, denied, slot, start, name.len)
-    }
+    };
+    outcome
 
     machine commit_artifact_obligation(
         host: @mutable Host,
@@ -926,12 +941,12 @@ public machine filesystem_require(
     ) -> |requests|::Reply {
         let names_view: @[u8] = |dep_buffers|::artifact_names_slice(dep_bufs);
         let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
-        transition start > names_view.length || name_len > names_view.length - start || slot >= oblig_view.length {
+        let outcome: |requests|::Reply = match start > names_view.length || name_len > names_view.length - start || slot >= oblig_view.length {
             true -> denied,
             false -> {
                 let name_slice: @[u8] = @names_view[start..start + name_len];
                 let dup: u64 = find_artifact_name(@oblig_view[..slot], slot, @names_view[..start], name_slice, 0u64);
-                transition dup < slot {
+                match dup < slot {
                     true -> denied,
                     false -> {
                         let status: u8 = |checked|::require_artifact_transition(
@@ -939,12 +954,12 @@ public machine filesystem_require(
                             @mutable host.artifact_count,
                             slot + 1u64
                         );
-                        transition status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
+                        match status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
                             true -> denied,
                             false -> {
                                 let marker: u64 = ARTIFACT_MARKER_TOP - (slot * 2u64);
                                 let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
-                                transition slot >= oblig_mut.length {
+                                match slot >= oblig_mut.length {
                                     true -> denied,
                                     false -> {
                                         oblig_mut[slot] = |dep_buffers|::ArtifactObligation {
@@ -967,7 +982,8 @@ public machine filesystem_require(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -992,18 +1008,18 @@ public machine filesystem_complete(
     let count: u64 = host.artifact_count;
     let artifacts_mut: @mutable [|checked|::RequiredArtifactRow] = |db|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
     let oblig_mut: @mutable [|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_mut(dep_bufs);
-    transition {
+    let outcome: |requests|::Reply = match {
         !valid_filesystem_plan(host, vm, call, 3u64) -> denied,
         call.result_tag != |tags|::CALL_RESULT_STRUCTURAL || call.result_place == 0u64 || call.result_type == 0u64 -> denied,
         obligation_marker == 0u64 || obligation.type_id == 0u64 || file_marker == 0u64 -> denied,
         count > artifacts_mut.length || count > oblig_mut.length -> denied,
         _ -> {
             let slot: u64 = find_artifact_marker(@oblig_mut[..count], count, obligation_marker, obligation.type_id, 0u64);
-            transition slot >= count {
+            match slot >= count {
                 true -> denied,
                 false -> {
                     let status: u8 = |checked|::complete_artifact_transition(artifacts_mut, count, slot + 1u64, file_marker, 0u64);
-                    transition status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
+                    match status != |checked|::ARTIFACT_OK || slot >= 4611686018427387903u64 {
                         true -> denied,
                         false -> {
                             let receipt: u64 = RECEIPT_MARKER_TOP - (slot * 2u64);
@@ -1018,7 +1034,8 @@ public machine filesystem_complete(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Record `BuildFilesystemOperations::fail(builder, obligation, diagnostic)`.
@@ -1034,18 +1051,19 @@ public machine filesystem_fail(
     let count: u64 = host.artifact_count;
     let artifacts_mut: @mutable [|checked|::RequiredArtifactRow] = |db|::as_mut_slice::<|checked|::RequiredArtifactRow>(@mutable host_bufs.artifacts);
     let oblig_view: @[|dep_buffers|::ArtifactObligation] = |dep_buffers|::artifact_obligations_slice(dep_bufs);
-    transition {
+    let outcome: bool8 = match {
         !valid_filesystem_plan(host, vm, call, 3u64) -> false,
         call.result_tag != |tags|::CALL_RESULT_UNIT || call.result_type != 0u64 || call.result_scalar != 0u64 || call.result_place != 0u64 -> false,
         obligation_marker == 0u64 || obligation.type_id == 0u64 || count > artifacts_mut.length || count > oblig_view.length -> false,
         _ -> {
             let slot: u64 = find_artifact_marker(@oblig_view[..count], count, obligation_marker, obligation.type_id, 0u64);
-            transition slot >= count {
+            match slot >= count {
                 true -> false,
                 false -> |checked|::fail_artifact_transition(artifacts_mut, count, slot + 1u64) == |checked|::ARTIFACT_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Authenticate `Build::validate(builder, registration)` against registrations
@@ -1061,7 +1079,7 @@ public machine validate_dependency(
     let plan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let operand: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let marker: u64 = |storage|::opaque_identity(vm, operand);
-    transition {
+    let outcome: bool8 = match {
         !host.roots.active || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> false,
         call.aggregate || call.scoped_reference || call.result_tag != |tags|::CALL_RESULT_UNIT -> false,
         call.result_type != 0 || call.result_scalar != 0 || call.result_place != 0 -> false,
@@ -1086,7 +1104,7 @@ public machine validate_dependency(
                         purpose: dependency.purpose,
                         ordinal: dependency.request_ordinal
                     };
-                    transition |db|::push_in_place::<Validation>(@mutable host_bufs.validations, row) {
+                    match |db|::push_in_place::<Validation>(@mutable host_bufs.validations, row) {
                         false -> false,
                         true -> {
                             host.validation_count = host.validation_count +| 1u64;
@@ -1097,7 +1115,8 @@ public machine validate_dependency(
                 |registrations|::Lookup::Unknown -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Consume the arguments before the interpreter reuses them. A rejected
@@ -1140,14 +1159,15 @@ machine response(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition {
+    let outcome: |requests|::Response = match {
         call.result_tag == |tags|::CALL_RESULT_STRUCTURAL -> |requests|::Response::Opaque { reply: answer(host, host_bufs, dep_bufs, semantic, vm) },
         !call.available || call.serial != vm.waiting.serial || call.serial <= host.last_serial -> |bindings|::refuse(),
         _ -> {
             host.last_serial = call.serial;
             |bindings|::respond(@mutable host.roots, buffers, host.registrations.owner.activation_id, vm)
         }
-    }
+    };
+    outcome
 }
 
 machine complete(
@@ -1167,7 +1187,7 @@ machine complete(
             |tickets|::finish(@mutable host.roots, buffers, owner, returned && original) in |tickets|::Completion::Returned
         }
     };
-    transition returned && accepted {
+    let outcome: |engine|::RecordInvocation = match returned && accepted {
         true -> invocation,
         false -> {
             host.registrations.count = 0;
@@ -1182,7 +1202,7 @@ machine complete(
             host.validation_count = 0;
             host.used = 0;
             host.roots.committed = 0;
-            transition returned {
+            match returned {
                 false -> invocation,
                 true -> |engine|::RecordInvocation {
                         event: |engine|::RunEvent::SynchronizationRefused,
@@ -1190,5 +1210,6 @@ machine complete(
                     }
             }
         }
-    }
+    };
+    outcome
 }

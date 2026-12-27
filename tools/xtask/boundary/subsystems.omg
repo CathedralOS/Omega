@@ -52,7 +52,7 @@ machine step_modules(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition module_index < total_modules {
+    let outcome: |dependencies|::ViolationListOutcome = match module_index < total_modules {
         false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
         true -> {
             let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -109,7 +109,8 @@ machine step_modules(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_module_imports(
@@ -127,7 +128,7 @@ machine check_module_imports(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition remaining > 0u64 {
+    let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
         false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
         true ->
             match |source_graph|::source_graph_import_has_package(graph, import_index) {
@@ -235,7 +236,8 @@ machine check_module_imports(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_module_paths(
@@ -253,7 +255,7 @@ machine check_module_paths(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition remaining > 0u64 {
+    let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
         false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
         true -> {
             let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(graph, path_index);
@@ -316,7 +318,8 @@ machine check_module_paths(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_path_name_check(
@@ -345,7 +348,7 @@ machine apply_path_name_check(
         false,
         ""
     ) && !|subsystems_rules|::is_build_only_registration(file, directory));
-    transition forbidden {
+    let outcome: |dependencies|::ViolationListOutcome = match forbidden {
         false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
         true ->
             match |runtime|::arena_create(file.length +| directory.length +| package_name.length +| owner.length +| reason.length +| 128u64) {
@@ -395,7 +398,8 @@ machine apply_path_name_check(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine write_arena_prefix_violation_parts(
@@ -430,7 +434,7 @@ public machine facade_driver(
     imported: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/facade") {
+    let outcome: bool8 = match |byte_buffers|::slice_equal(owner, "source/subsystems/compiler/facade") {
         false -> false,
         true ->
             match |byte_buffers|::slice_equal(provider, "source/subsystems/compiler/source-to-psi") && |byte_buffers|::slice_equal(
@@ -471,7 +475,8 @@ public machine facade_driver(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine source_violations_with_options(
@@ -484,7 +489,7 @@ public machine source_violations_with_options(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-    transition blocks? |source_graph|::read(root, move violations) {
+    let outcome: |dependencies|::ViolationListOutcome = match blocks? |source_graph|::read(root, move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::ViolationListOutcome::Failed { list: move failed_violations }
         },
@@ -525,7 +530,8 @@ public machine source_violations_with_options(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine continue_after_empty_check(
         root: @[u8],
@@ -542,7 +548,7 @@ public machine source_violations_with_options(
         crashes? Trap
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |process_authority|::StandardOutput + |virtual_memory|::OsPageMemory {
-        transition print_coverage {
+        let outcome: |dependencies|::ViolationListOutcome = match print_coverage {
             true -> {
                 emit_coverage_banner(total_modules, manifests, total_imports, total_dependencies);
                 match |source_packages|::packages_collect(@graph) {
@@ -561,7 +567,8 @@ public machine source_violations_with_options(
                     },
                     |source_packages|::PackagesCreateOutcome::Ok { packages } -> blocks? run_all_checks(root, move graph, move packages, move violations)
                 }
-        }
+        };
+        outcome
     }
 
     machine count_manifests(
@@ -572,7 +579,7 @@ public machine source_violations_with_options(
     ) -> u64
         reaches none
         terminates? {
-        transition module_index < total_modules {
+        let outcome: u64 = match module_index < total_modules {
             false -> accumulated,
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -588,7 +595,8 @@ public machine source_violations_with_options(
                 };
                 count_manifests(graph, module_index +| 1u64, total_modules, accumulated +| manifest_increment)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_coverage_banner(
@@ -636,7 +644,7 @@ public machine source_violations_with_options(
                 };
                 |byte_buffers|::buffer_release(move line);
             }
-        }
+        };
     }
 
     machine run_all_checks(
@@ -651,7 +659,7 @@ public machine source_violations_with_options(
         crashes? Abort
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         let validation_outcome: |dependencies|::ViolationListOutcome = |source_packages|::packages_validate(@packages, @graph, move violations);
-        transition validation_outcome {
+        let outcome: |dependencies|::ViolationListOutcome = match validation_outcome {
             |dependencies|::ViolationListOutcome::Failed { list as failed_check_one_list } -> {
                 |source_packages|::packages_release(move packages);
                 |source_graph|::source_graph_release(move graph);
@@ -689,7 +697,8 @@ public machine source_violations_with_options(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -714,7 +723,7 @@ public machine source_subsystem_violations(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? |source_graph|::read(root, move violations) {
+    let selected_outcome: |dependencies|::ViolationListOutcome = match blocks? |source_graph|::read(root, move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::ViolationListOutcome::Failed { list: move failed_violations }
         },
@@ -731,7 +740,8 @@ public machine source_subsystem_violations(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine check_in_memory_subsystem_graph(
@@ -742,7 +752,7 @@ public machine check_in_memory_subsystem_graph(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |source_packages|::packages_collect(graph) {
+    let outcome: |dependencies|::ViolationListOutcome = match |source_packages|::packages_collect(graph) {
         |source_packages|::PackagesCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
         |source_packages|::PackagesCreateOutcome::Ok { packages } ->
             match |source_packages|::packages_validate(@packages, graph, move violations) {
@@ -762,7 +772,8 @@ public machine check_in_memory_subsystem_graph(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine application_boundaries(
@@ -775,7 +786,7 @@ public machine application_boundaries(
     crashes? Trap
     crashes? Abort
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? |source_graph|::read_tree(root, "source/application", move violations) {
+    let selected_outcome: |dependencies|::ViolationListOutcome = match blocks? |source_graph|::read_tree(root, "source/application", move violations) {
         |source_graph|::SourceGraphReadOutcome::Failed { violations as failed_violations } -> {
             |dependencies|::ViolationListOutcome::Failed { list: move failed_violations }
         },
@@ -788,7 +799,8 @@ public machine application_boundaries(
             |source_graph|::source_graph_release(move application_graph);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine check_application_boundaries_in_memory(
@@ -802,7 +814,7 @@ public machine check_application_boundaries_in_memory(
     reaches |virtual_memory|::OsPageMemory {
     let total_subsystems: u64 = |source_graph|::source_graph_module_count(subsystems);
     let provider_count: u64 = count_provider_modules(subsystems, 0u64, total_subsystems, 0u64);
-    transition |runtime|::record_list_create(8u64, |byte_buffers|::max_u64(provider_count, 16u64)) {
+    let selected_outcome: |dependencies|::ViolationListOutcome = match |runtime|::record_list_create(8u64, |byte_buffers|::max_u64(provider_count, 16u64)) {
         |runtime|::RecordListCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
         |runtime|::RecordListCreateOutcome::Ok { list as provider_list_init } -> {
             mutable provider_modules: |runtime|::RecordList = move provider_list_init;
@@ -823,7 +835,8 @@ public machine check_application_boundaries_in_memory(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine is_provider_manifest(
         subsystems: @|source_graph|::SourceGraph,
@@ -848,7 +861,7 @@ public machine check_application_boundaries_in_memory(
     ) -> u64
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: u64 = match remaining > 0u64 {
             false -> accumulated,
             true -> {
                 let next_count: u64 = match is_provider_manifest(subsystems, module_index) {
@@ -857,7 +870,8 @@ public machine check_application_boundaries_in_memory(
                 };
                 count_provider_modules(subsystems, module_index +| 1u64, remaining - 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 
     machine populate_provider_modules(
@@ -870,7 +884,7 @@ public machine check_application_boundaries_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition module_index < total {
+        let outcome: |runtime|::RecordListCreateOutcome = match module_index < total {
             false -> |runtime|::RecordListCreateOutcome::Ok { list: move provider_modules },
             true ->
                 match is_provider_manifest(subsystems, module_index) {
@@ -888,7 +902,8 @@ public machine check_application_boundaries_in_memory(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_internal_compiler_relative(
@@ -906,10 +921,11 @@ public machine check_application_boundaries_in_memory(
     ) -> bool8
         reaches none {
         let compiler_prefix: @[u8] = "source/subsystems/compiler/";
-        transition directory.length >= compiler_prefix.length && |byte_buffers|::starts_with(directory, compiler_prefix) {
+        let outcome: bool8 = match directory.length >= compiler_prefix.length && |byte_buffers|::starts_with(directory, compiler_prefix) {
             false -> false,
             true -> is_internal_compiler_relative(@directory[compiler_prefix.length..directory.length])
-        }
+        };
+        outcome
     }
 
     machine joined_relative_under(
@@ -918,12 +934,13 @@ public machine check_application_boundaries_in_memory(
         target_prefix: @[u8]
     ) -> bool8
         reaches none {
-        transition directory_relative.length >= target_prefix.length {
+        let outcome: bool8 = match directory_relative.length >= target_prefix.length {
             true -> |runtime|::under(directory_relative, target_prefix),
             false ->
                 target_prefix.length > directory_relative.length && |byte_buffers|::starts_with(target_prefix, directory_relative) && target_prefix[directory_relative.length] == 47u8
                     && |runtime|::under(import_path, @target_prefix[(directory_relative.length + 1u64)..target_prefix.length])
-        }
+        };
+        outcome
     }
 
     machine is_internal_compiler_joined(
@@ -933,7 +950,7 @@ public machine check_application_boundaries_in_memory(
         reaches none {
         let compiler_root: @[u8] = "source/subsystems/compiler";
         let compiler_prefix: @[u8] = "source/subsystems/compiler/";
-        transition |byte_buffers|::slice_equal(directory, compiler_root) {
+        let outcome: bool8 = match |byte_buffers|::slice_equal(directory, compiler_root) {
             true -> is_internal_compiler_relative(import_path),
             false ->
                 match directory.length > compiler_prefix.length && |byte_buffers|::starts_with(directory, compiler_prefix) {
@@ -951,7 +968,8 @@ public machine check_application_boundaries_in_memory(
                         ) && !joined_relative_under(directory_relative, import_path, "source-to-psi/representations/source-files"))
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_private_compiler_package(
@@ -986,7 +1004,7 @@ public machine check_application_boundaries_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition module_index < total_modules {
+        let outcome: |dependencies|::ViolationListOutcome = match module_index < total_modules {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(application, module_index);
@@ -1035,7 +1053,8 @@ public machine check_application_boundaries_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_application_paths(
@@ -1051,7 +1070,7 @@ public machine check_application_boundaries_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let directory_span: |runtime|::TextSpan = |source_graph|::source_graph_path_directory_span(application, path_index);
@@ -1091,7 +1110,8 @@ public machine check_application_boundaries_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_application_path_violation(
@@ -1105,7 +1125,7 @@ public machine check_application_boundaries_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(file.length +| dependency_directory.length +| 128u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(file.length +| dependency_directory.length +| 128u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |runtime|::TextArenaCreateOutcome::Ok { arena } ->
                 match |source_graph|::source_graph_format_site_joined(
@@ -1130,7 +1150,8 @@ public machine check_application_boundaries_in_memory(
                         push_outcome
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_prefix_from_arena(
             arena: @|runtime|::TextArena,
@@ -1167,7 +1188,7 @@ public machine check_application_boundaries_in_memory(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true ->
                 match |source_graph|::source_graph_import_has_package(application, import_index) {
@@ -1241,7 +1262,8 @@ public machine check_application_boundaries_in_memory(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine matches_private_provider(
@@ -1256,7 +1278,7 @@ public machine check_application_boundaries_in_memory(
     ) -> bool8
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let module_index: u64 = |runtime|::record_list_get_u64(provider_modules, provider_index, 0u64);
@@ -1310,7 +1332,8 @@ public machine check_application_boundaries_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_application_import_violation(
@@ -1327,7 +1350,7 @@ public machine check_application_boundaries_in_memory(
         mutable digits: [u8; 24];
         let digit_count: u64 = |byte_buffers|::format_u64(line, @mutable digits[..]);
         let needed: u64 = file.length +| digit_count +| package_name.length +| import_path.length +| 96u64;
-        transition |byte_buffers|::buffer_allocate(needed) {
+        let outcome: |dependencies|::ViolationListOutcome = match |byte_buffers|::buffer_allocate(needed) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable work: |byte_buffers|::DynamicBytes = move buffer;
@@ -1355,6 +1378,7 @@ public machine check_application_boundaries_in_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

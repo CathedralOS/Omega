@@ -47,21 +47,21 @@ machine sum_pair(p: Pair) -> u32
 machine echo_env() -> Envelope { FULL_ENV }
 
 machine eval_kind_tail(window: @[u64], k: Kind, flag: bool8) -> u64 {
-    transition window.length >= 2u64 {
+    let outcome: u64 = match window.length >= 2u64 {
         false -> 0u64,
         true -> {
             let first: u64 = window[0u64];
             match k {
                 Kind::Node { left, offset } -> {
                     let base: u64 = (left.a as u64) + (left.b as u64) + (offset as u64);
-                    transition flag && first > 0u64 && first <= 100u64 {
+                    match flag && first > 0u64 && first <= 100u64 {
                         true -> visit(window, 2u64, base + first),
                         false -> base
                     }
                 },
                 Kind::Leaf { val } -> {
                     let v: u64 = val as u64;
-                    transition {
+                    match {
                         v >= 10u64 -> visit(window, 2u64, v + 1u64),
                         _ -> v
                     }
@@ -69,7 +69,8 @@ machine eval_kind_tail(window: @[u64], k: Kind, flag: bool8) -> u64 {
                 Kind::None -> 1u64
             }
         }
-    }
+    };
+    outcome
 
     machine visit(w: @[u64], cursor: u64, acc: u64) -> u64
         requires 2u64 <= cursor && cursor <= w.length
@@ -77,24 +78,29 @@ machine eval_kind_tail(window: @[u64], k: Kind, flag: bool8) -> u64 {
     {
         transition cursor < w.length {
             false -> acc,
-            true -> {
+            true -> visit_advance(w, cursor, acc)
+        }
+
+        machine visit_advance(w: @[u64], cursor: u64, acc: u64) -> u64
+        requires 2u64 <= cursor && cursor <= w.length
+        terminates by w.length - cursor
+            requires cursor < w.length {
                 let step: u64 = w[cursor];
-                match step < 100u64 && acc < 1000u64 {
+                transition step < 100u64 && acc < 1000u64 {
                     true -> visit(w, cursor + 1u64, acc + step),
                     false -> acc
                 }
             }
-        }
     }
 }
 
 machine nested_match_tail(flag: bool8, k: Kind) -> u64 {
-    match flag {
+    let outcome: u64 = match flag {
         true ->
             match k {
                 Kind::Leaf { val } -> {
                     let doubled: u64 = (val as u64) + (val as u64);
-                    transition doubled > 20u64 {
+                    match doubled > 20u64 {
                         true -> finish(doubled),
                         false -> 0u64
                     }
@@ -102,7 +108,8 @@ machine nested_match_tail(flag: bool8, k: Kind) -> u64 {
                 _ -> 0u64
             },
         false -> 0u64
-    }
+    };
+    outcome
 
     machine finish(v: u64) -> u64 { v }
 }
@@ -117,7 +124,7 @@ machine main() -> u8 {
     let r_leaf: u64 = eval_kind_tail(@win[..], KIND_LEAF, false);
     let r_none: u64 = eval_kind_tail(@win[..], KIND_NONE, true);
     let r_nested: u64 = nested_match_tail(true, KIND_LEAF);
-    match s1 == 7u32 && part.a == 9u32 && part.b == 0u32 &&
+    transition s1 == 7u32 && part.a == 9u32 && part.b == 0u32 &&
         env.pair.a == 3u32 && env.pair.b == 4u32 &&
         env.bounded.x == 10u32 && env.tag == 7u32 &&
         env.label[0u64] == 97u8 && env.label[3u64] == 100u8 &&

@@ -29,8 +29,9 @@ public machine unwrap_type_reference_carrier_symbol(
     root_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (root_node as u64) >= nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0u32 || (root_node as u64) >= nodes.length {
         true -> QUERY_ABSENT,
         false -> {
             let node: TypeReferenceQueryNode = nodes[root_node as u64];
@@ -41,7 +42,8 @@ public machine unwrap_type_reference_carrier_symbol(
                 _ -> QUERY_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 // Dispatch a receiver call target from an unwrapped type carrier:
@@ -55,7 +57,7 @@ public machine select_call_target_for_carrier(
     direct_state_child: u32,
     attached_data_target: u32
 ) -> u32 {
-    match carrier_symbol == QUERY_ABSENT {
+    let outcome: u32 = match carrier_symbol == QUERY_ABSENT {
         true -> QUERY_ABSENT,
         false ->
             match carrier_kind == CARRIER_KIND_TRAIT {
@@ -70,7 +72,8 @@ public machine select_call_target_for_carrier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // A machine's binders and fields precede its states. Only the first state
@@ -83,12 +86,13 @@ public machine lookup_cleanup_machine(
 ) -> |symbols|::SymbolHandle {
     mutable state: |symbols|::SymbolNode;
     mutable owner: |symbols|::SymbolNode;
-    transition {
+    let outcome: |symbols|::SymbolHandle = match {
         !|symbols|::sym_rows_get_slice(rows, byte_length, generation, selected, @mutable state) || state.kind != |kinds|::KIND_STATE -> selected,
         !|symbols|::sym_rows_get_slice(rows, byte_length, generation, state.parent, @mutable owner) || owner.kind != |kinds|::KIND_MACHINE -> selected,
         !|symbols|::sym_rows_contains_span_slice(rows, byte_length, generation, owner.children) -> selected,
         _ -> first_state(rows, owner.children.start.arena_index, owner.children.count, selected, state.parent)
-    }
+    };
+    outcome
 
     machine first_state(
         rows: @[|symbols|::SymbolNode],
@@ -97,8 +101,9 @@ public machine lookup_cleanup_machine(
         selected: |symbols|::SymbolHandle,
         parent: |symbols|::SymbolHandle
     ) -> |symbols|::SymbolHandle
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |symbols|::SymbolHandle = match {
             remaining == 0 || index == 0 || (index as u64) > rows.length || index > selected.arena_index -> selected,
             rows[(index - 1u32) as u64].kind == |kinds|::KIND_STATE ->
                 match index == selected.arena_index {
@@ -107,6 +112,7 @@ public machine lookup_cleanup_machine(
                 },
             index < selected.arena_index -> first_state(rows, index + 1u32, remaining - 1u32, selected, parent),
             _ -> selected
-        }
+        };
+        outcome
     }
 }

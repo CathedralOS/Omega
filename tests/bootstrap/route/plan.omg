@@ -224,12 +224,13 @@ machine open_buffer_or_abort(
         true -> 64u64,
         false -> initial_capacity
     };
-    transition |byte_buffer|::buffer_open(clamped) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(clamped) {
         |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferOpenOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine copy_slice_buffer(
@@ -238,13 +239,14 @@ machine copy_slice_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_slice(open_buffer_or_abort(text.length +| 16u64), text) {
+    let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(open_buffer_or_abort(text.length +| 16u64), text) {
         |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |byte_buffer|::buffer_close(move kept);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_u64_le(
@@ -280,16 +282,16 @@ public machine mode_name(
     mode: u8
 ) -> @[u8]
     reaches none {
-    transition mode == MODE_INTERPRET {
+    let outcome: @[u8] = match mode == MODE_INTERPRET {
         true -> "interpret",
         false -> {
-            transition mode == MODE_ALPHA {
+            match mode == MODE_ALPHA {
                 true -> "alpha",
                 false -> {
-                    transition mode == MODE_NATIVE {
+                    match mode == MODE_NATIVE {
                         true -> "native",
                         false -> {
-                            transition mode == MODE_ALL {
+                            match mode == MODE_ALL {
                                 true -> "all",
                                 false -> ""
                             }
@@ -298,14 +300,15 @@ public machine mode_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_mode_value(
     value: @[u8]
 ) -> u8
     reaches none {
-    transition |byte_buffer|::bytes_equal(value, "interpret") {
+    let outcome: u8 = match |byte_buffer|::bytes_equal(value, "interpret") {
         true -> MODE_INTERPRET,
         false ->
             match |byte_buffer|::bytes_equal(value, "alpha") {
@@ -320,7 +323,8 @@ public machine parse_mode_value(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_known_case_name(
@@ -357,17 +361,17 @@ public machine observation_kind(
     bytes: @[u8]
 ) -> u8
     reaches none {
-    transition bytes.length >= 5u64 && bytes[0] == 0u8 {
+    let outcome: u8 = match bytes.length >= 5u64 && bytes[0] == 0u8 {
         true -> OBS_EXIT,
         false -> {
-            transition bytes.length >= 2u64 && bytes[0] == 1u8 && bytes[1] >= 1u8 && bytes[1] <= 9u8 {
+            match bytes.length >= 2u64 && bytes[0] == 1u8 && bytes[1] >= 1u8 && bytes[1] <= 9u8 {
                 true -> OBS_TRAP,
                 false -> {
-                    transition bytes.length == 6u64 && bytes[0] == 2u8 && bytes[1] >= 1u8 && bytes[1] <= 26u8 {
+                    match bytes.length == 6u64 && bytes[0] == 2u8 && bytes[1] >= 1u8 && bytes[1] <= 26u8 {
                         true -> OBS_REJECT,
                         false -> {
                             let eeout_header: [u8; 8] = [0xffu8, 69u8, 69u8, 79u8, 85u8, 84u8, 1u8, 0u8];
-                            transition bytes.length == 40u64 && |byte_buffer|::bytes_starts_with(bytes, @eeout_header[..]) {
+                            match bytes.length == 40u64 && |byte_buffer|::bytes_starts_with(bytes, @eeout_header[..]) {
                                 true -> OBS_EEOUT,
                                 false -> OBS_INVALID
                             }
@@ -376,23 +380,24 @@ public machine observation_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine observation_kind_name(
     kind: u8
 ) -> @[u8]
     reaches none {
-    transition kind == OBS_EXIT {
+    let outcome: @[u8] = match kind == OBS_EXIT {
         true -> "exit",
         false -> {
-            transition kind == OBS_TRAP {
+            match kind == OBS_TRAP {
                 true -> "trap",
                 false -> {
-                    transition kind == OBS_REJECT {
+                    match kind == OBS_REJECT {
                         true -> "reject",
                         false -> {
-                            transition kind == OBS_EEOUT {
+                            match kind == OBS_EEOUT {
                                 true -> "eeout",
                                 false -> "invalid"
                             }
@@ -401,7 +406,8 @@ public machine observation_kind_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluates_epsilon_source(
@@ -472,7 +478,7 @@ public machine transform_deployment_source(
     crashes? Trap
     crashes? Abort {
     let original: @[u8] = "(def i_input_capacity () Int 268435455)";
-    transition |byte_buffer|::bytes_count(gamma_source, original) == 1u64 && DEPLOYMENT_INPUT_LIMIT + 1u64 <= 268435456u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_count(gamma_source, original) == 1u64 && DEPLOYMENT_INPUT_LIMIT + 1u64 <= 268435456u64 {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             let replacement: |byte_buffer|::ByteBuffer = open_buffer_or_abort(64u64);
@@ -495,7 +501,7 @@ public machine transform_deployment_source(
                                 },
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as ready_rep } -> {
                                     let rep_slice: @[u8] = |pages|::as_slice::<u8>(@ready_rep.run);
-                                    transition ready_rep.length <= rep_slice.length {
+                                    match ready_rep.length <= rep_slice.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move ready_rep);
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -516,7 +522,8 @@ public machine transform_deployment_source(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replace_with_image_size_member(
@@ -531,7 +538,7 @@ machine replace_with_image_size_member(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::bytes_count(gamma_source, original) == 1u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_count(gamma_source, original) == 1u64 {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true ->
             match |source_files|::join_path("bootstrap/gamma/compiler/linux_x86_64/image-size", member_name, open_buffer_or_abort(96u64)) {
@@ -541,7 +548,7 @@ machine replace_with_image_size_member(
                 },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as rel_buffer } -> {
                     let rel_slice: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
-                    transition rel_buffer.length <= rel_slice.length {
+                    match rel_buffer.length <= rel_slice.length {
                         false -> {
                             |byte_buffer|::buffer_close(move rel_buffer);
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -553,14 +560,14 @@ machine replace_with_image_size_member(
                                 open_buffer_or_abort(256u64)
                             );
                             |byte_buffer|::buffer_close(move rel_buffer);
-                            transition move member_outcome {
+                            match move member_outcome {
                                 |source_files|::ReadFileOutcome::Failed { buffer as kept } -> {
                                     |byte_buffer|::buffer_close(move kept);
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
                                 },
                                 |source_files|::ReadFileOutcome::Ok { buffer as member_buffer } -> {
                                     let member_slice: @[u8] = |pages|::as_slice::<u8>(@member_buffer.run);
-                                    transition member_buffer.length <= member_slice.length {
+                                    match member_buffer.length <= member_slice.length {
                                         false -> {
                                             |byte_buffer|::buffer_close(move member_buffer);
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -583,7 +590,8 @@ machine replace_with_image_size_member(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine is_space(
         byte_value: u8
@@ -603,11 +611,19 @@ machine replace_with_image_size_member(
         transition offset == bytes.length {
             true -> offset,
             false ->
-                match is_space(bytes[offset]) {
+                find_trim_start_advance(bytes, offset)
+        }
+
+        machine find_trim_start_advance(bytes: @[u8], offset: u64) -> u64
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+        ensures result <= bytes.length
+        reaches none
+            requires offset != bytes.length { let selected_branch: bool8 = is_space(bytes[offset]);
+            transition selected_branch {
                     true -> find_trim_start(bytes, offset + 1u64),
                     false -> offset
-                }
-        }
+                } }
     }
 
     machine find_trim_end(
@@ -622,11 +638,19 @@ machine replace_with_image_size_member(
         transition end == start {
             true -> end,
             false ->
-                match is_space(bytes[end - 1u64]) {
+                find_trim_end_advance(bytes, start, end)
+        }
+
+        machine find_trim_end_advance(bytes: @[u8], start: u64, end: u64) -> u64
+        requires start <= end && end <= bytes.length
+        terminates by end - start
+        ensures result >= start && result <= bytes.length
+        reaches none
+            requires end != start { let selected_branch: bool8 = is_space(bytes[end - 1u64]);
+            transition selected_branch {
                     true -> find_trim_end(bytes, start, end - 1u64),
                     false -> end
-                }
-        }
+                } }
     }
 
     machine trim_ascii_whitespace(
@@ -683,10 +707,11 @@ public machine parse_route_arguments(
         reuse_from_spans: open_buffer_or_abort(64u64),
         error_message: open_buffer_or_abort(64u64)
     };
-    transition argument_spans.length != count * 16u64 {
+    let outcome: RouteOptions = match argument_spans.length != count * 16u64 {
         true -> fail_route_options(move initial, 2u32, "invalid CLI argument span table"),
         false -> finalize_parsed(parse_loop(packed_arguments, argument_spans, count, 0u64, move initial))
-    }
+    };
+    outcome
 
     machine fail_route_options(
         options: RouteOptions,
@@ -776,12 +801,12 @@ public machine parse_route_arguments(
     ) -> ArgSliceOutcome
         reaches none {
         let max_count: u64 = spans.length / 16u64;
-        transition spans.length >= 16u64 && index < max_count {
+        let outcome: ArgSliceOutcome = match spans.length >= 16u64 && index < max_count {
             false -> ArgSliceOutcome { ok: false, value: "" },
             true -> {
                 let start_offset: u64 = index *| 16u64;
                 let end_offset: u64 = start_offset +| 8u64;
-                transition spans.length >= 16u64 && start_offset <= spans.length - 16u64 && end_offset <= spans.length - 8u64 {
+                match spans.length >= 16u64 && start_offset <= spans.length - 16u64 && end_offset <= spans.length - 8u64 {
                     false -> ArgSliceOutcome { ok: false, value: "" },
                     true -> {
                         let start: u64 = read_u64_le_at(spans, start_offset);
@@ -793,7 +818,8 @@ public machine parse_route_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_value_option(
@@ -815,11 +841,11 @@ public machine parse_route_arguments(
         argument: @[u8]
     ) -> EqualsOptionSplitOutcome
         reaches none {
-        transition argument.length >= 2u64 && |byte_buffer|::bytes_starts_with(argument, "--") {
+        let outcome: EqualsOptionSplitOutcome = match argument.length >= 2u64 && |byte_buffer|::bytes_starts_with(argument, "--") {
             false -> EqualsOptionSplitOutcome { has_equals: false, flag: "", value: "" },
             true -> {
                 let eq_pos: u64 = find_equals_byte(argument, 2u64);
-                transition eq_pos < argument.length && eq_pos <= argument.length {
+                match eq_pos < argument.length && eq_pos <= argument.length {
                     false -> EqualsOptionSplitOutcome { has_equals: false, flag: "", value: "" },
                     true -> EqualsOptionSplitOutcome {
                             has_equals: true,
@@ -828,7 +854,8 @@ public machine parse_route_arguments(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine find_equals_byte(
             bytes: @[u8],
@@ -841,11 +868,18 @@ public machine parse_route_arguments(
             transition cursor == bytes.length {
                 true -> cursor,
                 false ->
-                    match bytes[cursor] == 61u8 {
+                    find_equals_byte_advance(bytes, cursor)
+            }
+
+            machine find_equals_byte_advance(bytes: @[u8], cursor: u64) -> u64
+            requires cursor <= bytes.length
+            terminates by bytes.length - cursor
+            ensures result >= cursor && result <= bytes.length
+            reaches none
+                requires cursor != bytes.length { transition bytes[cursor] == 61u8 {
                         true -> cursor,
                         false -> find_equals_byte(bytes, cursor + 1u64)
-                    }
-            }
+                    } }
         }
     }
 
@@ -863,41 +897,235 @@ public machine parse_route_arguments(
         crashes? Abort {
         transition !options.ok || options.show_help || index == count {
             true -> move options,
-            false -> {
+            false -> parse_loop_advance(packed, spans, count, index, move options)
+        }
+
+        machine parse_loop_advance(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort {
                 let arg_outcome: ArgSliceOutcome = read_arg_slice(packed, spans, index);
                 let arg: @[u8] = arg_outcome.value;
-                transition arg_outcome.ok {
+                let selected_branch: bool8 = arg_outcome.ok;
+                transition selected_branch {
                     false -> fail_route_options(move options, 2u32, "invalid argument span"),
                     true ->
-                        match |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help") {
+                        parse_loop_step_2(packed, spans, count, index, move options, selected_branch, arg)
+                }
+
+                machine parse_loop_step_2(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8]) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch { let selected_branch_next: bool8 = |byte_buffer|::bytes_equal(arg, "-h") || |byte_buffer|::bytes_equal(arg, "--help");
+                    transition selected_branch_next {
                             true -> mark_help(move options),
                             false ->
-                                match |byte_buffer|::bytes_equal(arg, "--live-pairs") {
-                                    true -> parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, true)),
+                                parse_loop_step_3(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next)
+                        }
+
+                    machine parse_loop_step_3(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--live-pairs");
+                        transition selected_branch_next_next {
+                                    true -> parse_loop_step_4(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next),
                                     false ->
-                                        match |byte_buffer|::bytes_equal(arg, "--cumulative-pairs") {
-                                            true -> parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, false)),
+                                        parse_loop_step_5(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next)
+                                }
+
+                        machine parse_loop_step_4(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires selected_branch_next_next { parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, true)) }
+
+                        machine parse_loop_step_5(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--cumulative-pairs");
+                            transition selected_branch_next_next_next {
+                                            true -> parse_loop_step_6(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next),
                                             false ->
-                                                match |byte_buffer|::bytes_equal(arg, "--reuse-stages") {
-                                                    true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 1u8)),
+                                                parse_loop_step_7(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
+                                        }
+
+                            machine parse_loop_step_6(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires selected_branch_next_next_next { parse_loop(packed, spans, count, index + 1u64, set_live_pairs(move options, false)) }
+
+                            machine parse_loop_step_7(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next) { let selected_branch_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--reuse-stages");
+                                transition selected_branch_next_next_next_next {
+                                                    true -> parse_loop_step_8(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next),
                                                     false ->
-                                                        match |byte_buffer|::bytes_equal(arg, "--full-input") {
-                                                            true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 2u8)),
+                                                        parse_loop_step_9(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next)
+                                                }
+
+                                machine parse_loop_step_8(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires selected_branch_next_next_next_next { parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 1u8)) }
+
+                                machine parse_loop_step_9(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next) { let selected_branch_next_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--full-input");
+                                    transition selected_branch_next_next_next_next_next {
+                                                            true -> parse_loop_step_10(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next),
                                                             false ->
-                                                                match |byte_buffer|::bytes_equal(arg, "--plan") {
-                                                                    true -> parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 3u8)),
+                                                                parse_loop_step_11(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next)
+                                                        }
+
+                                    machine parse_loop_step_10(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires selected_branch_next_next_next_next_next { parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 2u8)) }
+
+                                    machine parse_loop_step_11(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next) { let selected_branch_next_next_next_next_next_next: bool8 = |byte_buffer|::bytes_equal(arg, "--plan");
+                                        transition selected_branch_next_next_next_next_next_next {
+                                                                    true -> parse_loop_step_12(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next),
                                                                     false ->
-                                                                        match is_value_option(arg) {
+                                                                        parse_loop_step_13(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next)
+                                                                }
+
+                                        machine parse_loop_step_12(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires selected_branch_next_next_next_next_next_next { parse_loop(packed, spans, count, index + 1u64, set_flag(move options, 3u8)) }
+
+                                        machine parse_loop_step_13(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next) { let selected_branch_next_next_next_next_next_next_next: bool8 = is_value_option(arg);
+                                            transition selected_branch_next_next_next_next_next_next_next {
                                                                             true ->
-                                                                                match index + 1u64 >= count {
+                                                                                parse_loop_step_14(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next),
+                                                                            false -> parse_loop_step_15(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next)
+                                                                        }
+
+                                            machine parse_loop_step_14(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires selected_branch_next_next_next_next_next_next_next { transition index + 1u64 >= count {
                                                                                     true -> fail_route_options(move options, 2u32, "expected option value"),
-                                                                                    false -> {
+                                                                                    false -> parse_loop_step_16(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next)
+                                                                                }
+
+                                                machine parse_loop_step_16(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires selected_branch_next_next_next_next_next_next_next
+                                                    requires index + 1u64 < count {
                                                                                         let value_outcome: ArgSliceOutcome = read_arg_slice(
                                                                                             packed,
                                                                                             spans,
                                                                                             index + 1u64
                                                                                         );
-                                                                                        match value_outcome.ok {
+                                                                                        transition value_outcome.ok {
                                                                                             false ->
                                                                                                 fail_route_options(
                                                                                                     move options,
@@ -905,29 +1133,94 @@ public machine parse_route_arguments(
                                                                                                     "invalid option value span"
                                                                                                 ),
                                                                                             true ->
-                                                                                                parse_loop(
+                                                                                                parse_loop_step_19(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next, value_outcome)
+                                                                                        }
+
+                                                                                        machine parse_loop_step_19(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8, value_outcome: ArgSliceOutcome) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires selected_branch_next_next_next_next_next_next_next
+                                                    requires index + 1u64 < count
+                                                                                            requires value_outcome.ok { parse_loop(
                                                                                                     packed,
                                                                                                     spans,
                                                                                                     count,
                                                                                                     index + 2u64,
                                                                                                     apply_value_option(move options, arg, value_outcome.value)
-                                                                                                )
-                                                                                        }
-                                                                                    }
-                                                                                },
-                                                                            false -> {
+                                                                                                ) }
+                                                                                    } }
+
+                                            machine parse_loop_step_15(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires !(selected_branch_next_next_next_next_next_next_next) {
                                                                                 let eq_split: EqualsOptionSplitOutcome = split_equals_option(arg);
-                                                                                transition eq_split.has_equals && is_value_option(eq_split.flag) {
+                                                                                let selected_branch_next_next_next_next_next_next_next_next: bool8 = eq_split.has_equals && is_value_option(eq_split.flag);
+                                                                                transition selected_branch_next_next_next_next_next_next_next_next {
                                                                                     true ->
-                                                                                        parse_loop(
+                                                                                        parse_loop_step_17(packed, spans, count, index, move options, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next_next, eq_split),
+                                                                                    false ->
+                                                                                        parse_loop_step_18(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next_next)
+                                                                                }
+
+                                                                                machine parse_loop_step_17(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next_next: bool8, eq_split: EqualsOptionSplitOutcome) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires !(selected_branch_next_next_next_next_next_next_next)
+                                                                                    requires selected_branch_next_next_next_next_next_next_next_next { parse_loop(
                                                                                             packed,
                                                                                             spans,
                                                                                             count,
                                                                                             index + 1u64,
                                                                                             apply_value_option(move options, eq_split.flag, eq_split.value)
-                                                                                        ),
-                                                                                    false ->
-                                                                                        match |byte_buffer|::bytes_starts_with(arg, "-") {
+                                                                                        ) }
+
+                                                                                machine parse_loop_step_18(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires !(selected_branch_next_next_next_next_next_next_next)
+                                                                                    requires !(selected_branch_next_next_next_next_next_next_next_next) { let selected_branch_next_next_next_next_next_next_next_next_next: bool8 = |byte_buffer|::bytes_starts_with(arg, "-");
+                                                                                    transition selected_branch_next_next_next_next_next_next_next_next_next {
                                                                                             true ->
                                                                                                 fail_route_options(
                                                                                                     move options,
@@ -935,26 +1228,33 @@ public machine parse_route_arguments(
                                                                                                     "unrecognized CLI option"
                                                                                                 ),
                                                                                             false ->
-                                                                                                parse_loop(
+                                                                                                parse_loop_step_20(packed, spans, count, index, move options, selected_branch, arg, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next, selected_branch_next_next_next_next_next, selected_branch_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next_next, selected_branch_next_next_next_next_next_next_next_next_next)
+                                                                                        }
+
+                                                                                    machine parse_loop_step_20(packed: @[u8], spans: @[u8], count: u64, index: u64, options: RouteOptions, selected_branch: bool8, arg: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8, selected_branch_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next_next: bool8, selected_branch_next_next_next_next_next_next_next_next_next: bool8) -> RouteOptions
+        requires index <= count
+        terminates by count - index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+                    requires selected_branch
+                        requires !(selected_branch_next)
+                            requires !(selected_branch_next_next)
+                                requires !(selected_branch_next_next_next)
+                                    requires !(selected_branch_next_next_next_next)
+                                        requires !(selected_branch_next_next_next_next_next)
+                                            requires !(selected_branch_next_next_next_next_next_next)
+                                                requires !(selected_branch_next_next_next_next_next_next_next)
+                                                                                    requires !(selected_branch_next_next_next_next_next_next_next_next)
+                                                                                        requires !(selected_branch_next_next_next_next_next_next_next_next_next) { parse_loop(
                                                                                                     packed,
                                                                                                     spans,
                                                                                                     count,
                                                                                                     index + 1u64,
                                                                                                     set_output_positional(move options, arg)
-                                                                                                )
-                                                                                        }
-                                                                                }
-                                                                            }
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
-                }
+                                                                                                ) } }
+                                                                            } } } } } } } }
             }
-        }
     }
 
     machine mark_help(
@@ -1040,7 +1340,7 @@ public machine parse_route_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition options.has_live_pairs_flag && options.live_pairs != enabled {
+        let outcome: RouteOptions = match options.has_live_pairs_flag && options.live_pairs != enabled {
             true -> fail_route_options(move options, 2u32, "argument --cumulative-pairs: not allowed with argument --live-pairs"),
             false -> {
                 let {
@@ -1114,7 +1414,8 @@ public machine parse_route_arguments(
                     error_message: move error_message
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine set_flag(
@@ -1201,7 +1502,7 @@ public machine parse_route_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition options.has_output {
+        let outcome: RouteOptions = match options.has_output {
             true -> fail_route_options(move options, 2u32, "unrecognized extra positional argument"),
             false -> {
                 let {
@@ -1276,7 +1577,8 @@ public machine parse_route_arguments(
                     error_message: move error_message
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_value_option(
@@ -1357,7 +1659,7 @@ public machine parse_route_arguments(
             reuse_from_spans: move reuse_from_spans,
             error_message: move error_message
         };
-        transition |byte_buffer|::bytes_equal(flag, "--gamma") {
+        let outcome: RouteOptions = match |byte_buffer|::bytes_equal(flag, "--gamma") {
             true -> {
                 let parsed: u8 = parse_mode_value(option_value);
                 match parsed == MODE_NONE {
@@ -1386,7 +1688,8 @@ public machine parse_route_arguments(
                             false -> apply_non_rung_value(move rebuilt, flag, option_value)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine update_rung(
@@ -1484,7 +1787,7 @@ public machine parse_route_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_equal(flag, "--source") {
+        let outcome: RouteOptions = match |byte_buffer|::bytes_equal(flag, "--source") {
             true ->
                 match options.has_case {
                     true -> fail_route_options(move options, 2u32, "--source is mutually exclusive with --case"),
@@ -1519,7 +1822,8 @@ public machine parse_route_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_remaining_options(
@@ -1530,7 +1834,7 @@ public machine parse_route_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::bytes_equal(flag, "--epsilon-interpreter") {
+        let outcome: RouteOptions = match |byte_buffer|::bytes_equal(flag, "--epsilon-interpreter") {
             true ->
                 match |byte_buffer|::bytes_equal(option_value, "direct") {
                     true -> set_epsilon_interp(move options, EPS_INTERP_DIRECT),
@@ -1599,7 +1903,8 @@ public machine parse_route_arguments(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine set_string_field(
@@ -2210,7 +2515,7 @@ public machine parse_route_arguments(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !options.ok || options.show_help {
+        let outcome: RouteOptions = match !options.ok || options.show_help {
             true -> move options,
             false ->
                 match options.gamma_mode == MODE_NONE || options.delta_mode == MODE_NONE || options.epsilon_mode == MODE_NONE {
@@ -2230,7 +2535,7 @@ public machine parse_route_arguments(
                                 }
                         };
                         let is_matrix: bool8 = options.gamma_mode == MODE_ALL || options.delta_mode == MODE_ALL || options.epsilon_mode == MODE_ALL;
-                        transition options.has_expect_omega_exit && !options.has_source {
+                        match options.has_expect_omega_exit && !options.has_source {
                             true -> fail_route_options(move options, 2u32, "--expect-omega-exit requires --source and a host exit status from 0 to 255"),
                             false ->
                                 match !options.has_output && !options.plan_only {
@@ -2306,7 +2611,8 @@ public machine parse_route_arguments(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_resolved_defaults(
@@ -2403,7 +2709,7 @@ public machine plan_step_at(
     crashes? Trap {
     let steps_slice: @[u8] = |pages|::as_slice::<u8>(@plan.steps.run);
     let max_steps: u64 = plan.steps.length / 80u64;
-    transition plan.steps.length <= steps_slice.length && plan.steps.length >= 80u64 && index < max_steps {
+    let outcome: PlannedStepMeta = match plan.steps.length <= steps_slice.length && plan.steps.length >= 80u64 && index < max_steps {
         false ->
             PlannedStepMeta {
                 ok: false,
@@ -2421,7 +2727,7 @@ public machine plan_step_at(
             },
         true -> {
             let offset: u64 = index *| 80u64;
-            transition offset <= plan.steps.length - 80u64 {
+            match offset <= plan.steps.length - 80u64 {
                 false ->
                     PlannedStepMeta {
                         ok: false,
@@ -2440,7 +2746,7 @@ public machine plan_step_at(
                 true -> {
                     let sliced: @[u8] = @steps_slice[0..plan.steps.length];
                     let tail: @[u8] = @sliced[offset..sliced.length];
-                    transition tail.length >= 80u64 {
+                    match tail.length >= 80u64 {
                         false ->
                             PlannedStepMeta {
                                 ok: false,
@@ -2475,7 +2781,8 @@ public machine plan_step_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine options_is_omega_ctor(
@@ -2531,7 +2838,7 @@ public machine build_route_plan(
         ""
     );
     let evaluate_source: bool8 = evaluates_epsilon_source(epsilon_mode, options.epsilon_interpreter);
-    transition evaluate_source {
+    let outcome: RoutePlanList = match evaluate_source {
         true -> {
             let after_file: PlannerState = append_state_step(
                 move after_closure,
@@ -2595,7 +2902,7 @@ public machine build_route_plan(
             );
             let PlannerStepOutcome { state as after_comp, reference as compiler_runner } = move compiler_step;
             let compiler_slice: @[u8] = |pages|::as_slice::<u8>(@compiler_runner.run);
-            transition expect_rejection {
+            match expect_rejection {
                 true -> {
                     let after_reject: PlannerState = match compiler_runner.length <= compiler_slice.length {
                         true ->
@@ -2671,7 +2978,8 @@ public machine build_route_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine finish_planner_state(
         state: PlannerState
@@ -2740,7 +3048,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition has_omega_exit {
+        let outcome: PlannerState = match has_omega_exit {
             false -> move after_run,
             true -> {
                 let desc: |byte_buffer|::ByteBuffer = format_omega_exit_desc(omega_exit);
@@ -2762,7 +3070,8 @@ public machine build_route_plan(
                 |byte_buffer|::buffer_close(move desc);
                 move updated
             }
-        }
+        };
+        outcome
     }
 
     machine append_string(
@@ -2773,7 +3082,7 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort {
         let start: u64 = strings.length;
-        match |byte_buffer|::buffer_push_slice(move strings, text) {
+        let outcome: StringAppendOutcome = match |byte_buffer|::buffer_push_slice(move strings, text) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> {
                 let end: u64 = buffer.length;
                 StringAppendOutcome { buffer: move buffer, start: start, end: end }
@@ -2782,7 +3091,8 @@ public machine build_route_plan(
                 |byte_buffer|::buffer_close(move kept);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine add_step(
@@ -2853,13 +3163,14 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_slice(move buffer, bytes) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_slice(move buffer, bytes) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine push_u64_or_abort(
@@ -2869,13 +3180,14 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match push_u64_le(move buffer, value) {
+        let outcome: |byte_buffer|::ByteBuffer = match push_u64_le(move buffer, value) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> move next_buffer,
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine format_two(
@@ -2886,13 +3198,14 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort {
         let init: |byte_buffer|::ByteBuffer = open_buffer_or_abort(prefix.length +| suffix.length +| 8u64);
-        match |byte_buffer|::buffer_push_two(move init, prefix, suffix) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_two(move init, prefix, suffix) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine format_four(
@@ -2929,13 +3242,14 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort {
         let prefix_buffer: |byte_buffer|::ByteBuffer = copy_slice_buffer("run the constructed Omega program on the Alpha seed and require exit ");
-        match |byte_buffer|::buffer_push_u64_decimal(move prefix_buffer, status as u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_push_u64_decimal(move prefix_buffer, status as u64) {
             |byte_buffer|::BufferGrowOutcome::Ok { buffer } -> move buffer,
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |byte_buffer|::buffer_close(move kept);
                 crash Abort;
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_gamma_interpreter_step(
@@ -2944,7 +3258,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state.has_gamma_interp {
+        let outcome: PlannerState = match state.has_gamma_interp {
             true -> move state,
             false -> {
                 let {
@@ -2980,7 +3294,8 @@ public machine build_route_plan(
                     direct_delta_ref: move direct_delta_ref
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine plan_gamma_stage(
@@ -2994,7 +3309,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition gamma_mode == MODE_INTERPRET {
+        let outcome: PlannerState = match gamma_mode == MODE_INTERPRET {
             true -> ensure_gamma_interpreter_step(move state),
             false -> {
                 let host_str: @[u8] = mode_name(gamma_mode);
@@ -3054,7 +3369,8 @@ public machine build_route_plan(
                     direct_delta_ref: move direct_delta_ref
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_reuse_step(
@@ -3085,7 +3401,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition gamma_mode == MODE_INTERPRET {
+        let outcome: PlannerStepOutcome = match gamma_mode == MODE_INTERPRET {
             true -> {
                 let next_state: PlannerState = ensure_gamma_interpreter_step(move state);
                 PlannerStepOutcome {
@@ -3121,7 +3437,8 @@ public machine build_route_plan(
                     reference: copy_slice_buffer(name)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine plan_image_into(
@@ -3312,7 +3629,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_mode == gamma_mode {
+        let outcome: PlannerStepOutcome = match target_mode == gamma_mode {
             true -> PlannerStepOutcome {
                     state: move state,
                     reference: copy_slice_buffer("gamma-host")
@@ -3322,7 +3639,7 @@ public machine build_route_plan(
                 let target_str: @[u8] = mode_name(target_mode);
                 let source_name: |byte_buffer|::ByteBuffer = format_two("gamma-to-", target_str);
                 let source_file: |byte_buffer|::ByteBuffer = format_backend_gamma_file(@source_name);
-                transition is_cached {
+                match is_cached {
                     true -> {
                         let name_slice: @[u8] = |pages|::as_slice::<u8>(@source_name.run);
                         let file_slice: @[u8] = |pages|::as_slice::<u8>(@source_file.run);
@@ -3359,7 +3676,8 @@ public machine build_route_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine plan_native_image_compiler(
@@ -3431,7 +3749,7 @@ public machine build_route_plan(
         crashes? Trap
         crashes? Abort {
         let source_slice: @[u8] = |pages|::as_slice::<u8>(@source.run);
-        match source.length <= source_slice.length && source.length > 0u64 {
+        transition source.length <= source_slice.length && source.length > 0u64 {
             true -> copy_slice_buffer(@source_slice[0..source.length]),
             false -> copy_slice_buffer(fallback)
         }
@@ -3536,7 +3854,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state.has_direct_delta {
+        let outcome: PlannerStepOutcome = match state.has_direct_delta {
             true -> {
                 let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.direct_delta_ref, "delta-interpreter");
                 PlannerStepOutcome { state: move state, reference: move reference_copy }
@@ -3557,7 +3875,8 @@ public machine build_route_plan(
                 let cached_state: PlannerState = set_direct_delta_cache(move built_state, @built_ref);
                 PlannerStepOutcome { state: move cached_state, reference: move built_ref }
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_delta_compiler(
@@ -3567,7 +3886,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state.has_delta_compiler {
+        let outcome: PlannerStepOutcome = match state.has_delta_compiler {
             true -> {
                 let reference_copy: |byte_buffer|::ByteBuffer = clone_buffer_or_fallback(@state.delta_compiler_ref, "delta-compiler");
                 PlannerStepOutcome { state: move state, reference: move reference_copy }
@@ -3588,7 +3907,8 @@ public machine build_route_plan(
                 let cached_state: PlannerState = set_delta_compiler_cache(move built_state, @built_ref);
                 PlannerStepOutcome { state: move cached_state, reference: move built_ref }
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_delta_support(
@@ -3597,10 +3917,11 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state.has_support {
+        let outcome: PlannerState = match state.has_support {
             true -> move state,
             false -> set_support_cached(append_state_step(move state, STEP_ASSEMBLE_DELTA_SUPPORT, 0u8, false, "assemble Delta support", "support.bin", "", ""))
-        }
+        };
+        outcome
     }
 
     machine plan_on_delta(
@@ -3616,7 +3937,7 @@ public machine build_route_plan(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition target_mode == MODE_INTERPRET && options.delta_interpreter == DELTA_INTERP_DIRECT {
+        let outcome: PlannerStepOutcome = match target_mode == MODE_INTERPRET && options.delta_interpreter == DELTA_INTERP_DIRECT {
             true -> {
                 let interp_step: PlannerStepOutcome = ensure_direct_delta_interpreter(move state, gamma_mode);
                 let PlannerStepOutcome { state as next_state, reference as base_ref } = move interp_step;
@@ -3702,7 +4023,8 @@ public machine build_route_plan(
                 |byte_buffer|::buffer_close(move gamma_out);
                 move step_outcome
             }
-        }
+        };
+        outcome
     }
 
     machine finish_delta_plan_with_gamma_out(
@@ -3724,7 +4046,7 @@ public machine build_route_plan(
             false -> 0u64
         };
         let gamma_file: @[u8] = @gamma_out_slice[0..gamma_safe_length];
-        transition target_mode == MODE_INTERPRET {
+        let outcome: PlannerStepOutcome = match target_mode == MODE_INTERPRET {
             true -> {
                 let next_state: PlannerState = ensure_gamma_interpreter_step(move after_trans);
                 PlannerStepOutcome {
@@ -3735,7 +4057,7 @@ public machine build_route_plan(
             false -> {
                 let use_image_compiler: bool8 = is_subject && (options_is_omega_ctor(options) || options.full_input || has_omega_exit) && options.profile == PROFILE_CONSTRUCTION
                     && gamma_mode == MODE_NATIVE && target_mode == MODE_NATIVE;
-                transition use_image_compiler {
+                match use_image_compiler {
                     true -> {
                         let after_limit: PlannerState = match options.full_input {
                             false -> move after_trans,
@@ -3826,6 +4148,7 @@ public machine build_route_plan(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

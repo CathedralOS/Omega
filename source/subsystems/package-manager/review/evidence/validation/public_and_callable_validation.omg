@@ -154,8 +154,9 @@ machine u64_subset_sorted(
     sup_start: u64,
     sup_len: u64
 ) -> bool8
-    reaches none {
-    match sub_start <= pool.length && sub_len <= pool.length - sub_start && sup_start <= pool.length && sup_len <= pool.length - sup_start {
+    reaches none
+{
+    transition sub_start <= pool.length && sub_len <= pool.length - sub_start && sup_start <= pool.length && sup_len <= pool.length - sup_start {
         false -> false,
         true -> merge_subset(pool, sub_start, sub_len, sup_start, sup_len, 0u64, 0u64)
     }
@@ -175,11 +176,12 @@ machine u64_subset_sorted(
             && sup_len <= pool.length - sup_start
             && sub_offset <= sub_len
             && sup_offset <= sup_len
-        terminates by sup_len - sup_offset {
-        transition sub_offset < sub_len {
+        terminates by sup_len - sup_offset
+    {
+        let outcome: bool8 = match sub_offset < sub_len {
             false -> true,
             true -> {
-                transition sup_offset < sup_len {
+                match sup_offset < sup_len {
                     false -> false,
                     true ->
                         match sup_len - sup_offset < sub_len - sub_offset {
@@ -187,7 +189,7 @@ machine u64_subset_sorted(
                             false -> {
                                 let sub_value: u64 = pool[sub_start + sub_offset];
                                 let sup_value: u64 = pool[sup_start + sup_offset];
-                                transition sup_value < sub_value {
+                                match sup_value < sub_value {
                                     true -> merge_subset(pool, sub_start, sub_len, sup_start, sup_len, sub_offset, sup_offset + 1u64),
                                     false ->
                                         match sup_value == sub_value {
@@ -199,7 +201,8 @@ machine u64_subset_sorted(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -210,8 +213,9 @@ public machine crash_guards_contain_truth(
     start: u64,
     byte_length: u64
 ) -> bool8
-    reaches none {
-    match byte_length > 0u64 && start < guards.length && byte_length <= guards.length - start {
+    reaches none
+{
+    transition byte_length > 0u64 && start < guards.length && byte_length <= guards.length - start {
         false -> false,
         true -> guards[start].kind == CRASH_GUARD_TRUTH
     }
@@ -224,8 +228,9 @@ public machine validate_crash_routes(
     r_len: u64,
     guards: @[CrashGuardSummary]
 ) -> u8
-    reaches none {
-    match r_start <= routes.length && r_len <= routes.length - r_start {
+    reaches none
+{
+    let outcome: u8 = match r_start <= routes.length && r_len <= routes.length - r_start {
         false -> PUB_ERR_CRASH_ROUTE_GUARDS,
         true -> {
             let r_ord: bool8 = match r_len <= 1u64 {
@@ -237,7 +242,8 @@ public machine validate_crash_routes(
                 false -> check_routes(routes, r_start, r_len, guards, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine routes_ordered(
         routes: @[CrashRouteSummary],
@@ -246,15 +252,17 @@ public machine validate_crash_routes(
         index: u64
     ) -> bool8
         requires start <= routes.length && byte_length <= routes.length - start && index >= 1u64 && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true ->
                 match routes[start + index - 1u64].cause < routes[start + index].cause {
                     false -> false,
                     true -> routes_ordered(routes, start, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine guards_ordered(
@@ -264,8 +272,9 @@ public machine validate_crash_routes(
         index: u64
     ) -> bool8
         requires start <= guards.length && byte_length <= guards.length - start && index >= 1u64 && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let left: CrashGuardSummary = guards[start + index - 1u64];
@@ -275,7 +284,8 @@ public machine validate_crash_routes(
                     true -> guards_ordered(guards, start, byte_length, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_routes(
@@ -286,8 +296,9 @@ public machine validate_crash_routes(
         index: u64
     ) -> u8
         requires r_start <= routes.length && r_len <= routes.length - r_start && index <= r_len
-        terminates by r_len - index {
-        transition index < r_len {
+        terminates by r_len - index
+    {
+        let outcome: u8 = match index < r_len {
             false -> PUB_OK,
             true -> {
                 let rt: CrashRouteSummary = routes[r_start + index];
@@ -309,7 +320,8 @@ public machine validate_crash_routes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -322,12 +334,13 @@ public machine validate_callable_policy(
     crash_routes: @[CrashRouteSummary],
     crash_guards: @[CrashGuardSummary]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let c_ord: bool8 = match callables.length <= 1u64 {
         true -> true,
         false -> callables_ordered(callables, 1u64)
     };
-    match !c_ord {
+    transition !c_ord {
         true -> PUB_ERR_UNORDERED,
         false -> check_callables(package_id, callables, service_pool, flow_pool, crash_routes, crash_guards, 0u64, 0u64)
     }
@@ -337,15 +350,17 @@ public machine validate_callable_policy(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= callables.length
-        terminates by callables.length - index {
-        transition index < callables.length {
+        terminates by callables.length - index
+    {
+        let outcome: bool8 = match index < callables.length {
             false -> true,
             true ->
                 match callables[index - 1u64].identity_id < callables[index].identity_id {
                     false -> false,
                     true -> callables_ordered(callables, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_callable_role_and_limits(
@@ -369,7 +384,7 @@ public machine validate_callable_policy(
             || !callable_row.has_declared_may_block);
         let needs_termination: bool8 = callable_row.role == |bv|::CALLABLE_ROLE_BOUNDARY || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_ASSUMPTION
             || callable_row.role == |bv|::CALLABLE_ROLE_PRIVATE_EXTERNAL;
-        transition bad_role_supply {
+        let outcome: u8 = match bad_role_supply {
             true -> PUB_ERR_ROLE_SUPPLY_MISMATCH,
             false ->
                 match missing_authority_limit {
@@ -380,7 +395,8 @@ public machine validate_callable_policy(
                             false -> validate_callable_behavior_limits(callable_row)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_callable_behavior_limits(
@@ -390,7 +406,7 @@ public machine validate_callable_policy(
             || (callable_row.has_declared_may_block && !callable_row.declared_may_block && callable_row.checked_may_block);
         let bad_checked_reach: bool8 = (!callable_row.has_checked_body_reach && callable_row.supply == |bv|::CALLABLE_SUPPLY_CHECKED_BODY) || (callable_row.has_checked_body_reach
             && callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY && callable_row.supply != |bv|::CALLABLE_SUPPLY_BOUNDARY);
-        transition callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && callable_row.unresolved_install_reach_len > 0u64 {
+        let outcome: u8 = match callable_row.role == |bv|::CALLABLE_ROLE_PUBLIC && callable_row.unresolved_install_reach_len > 0u64 {
             true -> PUB_ERR_PUBLIC_UNRESOLVED_INSTALL_REACH,
             false ->
                 match behavior_exceeds_limit {
@@ -405,7 +421,8 @@ public machine validate_callable_policy(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_callable_reach_and_crashes(
@@ -437,7 +454,7 @@ public machine validate_callable_policy(
                     callable_row.realized_reach_len
                 )
         };
-        transition !dependency_reach_ok || !concrete_reach_ok {
+        let outcome: u8 = match !dependency_reach_ok || !concrete_reach_ok {
             true -> PUB_ERR_SERVICE_REACH_EXCEEDS_BOUND,
             false -> {
                 let local_flows_included: bool8 = u64_subset_sorted(
@@ -447,21 +464,22 @@ public machine validate_callable_policy(
                     callable_row.reach_cap_flow_start,
                     callable_row.reach_cap_flow_len
                 );
-                transition !local_flows_included {
+                match !local_flows_included {
                     true -> PUB_ERR_FLOWS_OMIT_LOCAL_FACT,
                     false -> {
                         let bad_internal_crash: bool8 = callable_row.crash_interface == CRASH_IFACE_INTERNAL_INFERRED && (callable_row.crash_route_len > 0u64
                             || callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY || (callable_row.role != |bv|::CALLABLE_ROLE_BUILD && callable_row.role != |bv|::CALLABLE_ROLE_PRIVATE_CHECKED));
                         let bad_inferred_complete: bool8 = callable_row.crash_inferred_kind == CRASH_INFERRED_COMPLETE && ((callable_row.supply != |bv|::CALLABLE_SUPPLY_CHECKED_BODY
                             && callable_row.supply != |bv|::CALLABLE_SUPPLY_REQUIREMENT) || callable_row.crash_route_len > 0u64);
-                        transition bad_internal_crash || bad_inferred_complete {
+                        match bad_internal_crash || bad_inferred_complete {
                             true -> PUB_ERR_CRASH_INTERFACE_OWNER,
                             false -> validate_crash_routes(crash_routes, callable_row.crash_route_start, callable_row.crash_route_len, crash_guards)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_callable_row(
@@ -472,16 +490,17 @@ public machine validate_callable_policy(
         crash_routes: @[CrashRouteSummary],
         crash_guards: @[CrashGuardSummary]
     ) -> u8 {
-        transition callable_row.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || callable_row.identity_owner_pkg != package_id {
+        let outcome: u8 = match callable_row.identity_owner_kind != |bv|::OWNER_KIND_PACKAGE || callable_row.identity_owner_pkg != package_id {
             true -> PUB_ERR_FOREIGN_CALLABLE,
             false -> {
                 let role_error: u8 = validate_callable_role_and_limits(callable_row);
-                transition role_error != PUB_OK {
+                match role_error != PUB_OK {
                     true -> role_error,
                     false -> validate_callable_reach_and_crashes(callable_row, service_pool, flow_pool, crash_routes, crash_guards)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_callables(
@@ -495,8 +514,9 @@ public machine validate_callable_policy(
         build_count: u64
     ) -> u8
         requires callable_index <= callables.length
-        terminates by callables.length - callable_index {
-        transition callable_index < callables.length {
+        terminates by callables.length - callable_index
+    {
+        let outcome: u8 = match callable_index < callables.length {
             false -> PUB_OK,
             true -> {
                 let callable_row: CallablePolicyRow = callables[callable_index];
@@ -504,7 +524,7 @@ public machine validate_callable_policy(
                     true -> build_count + 1u64,
                     false -> build_count
                 };
-                transition next_builds > 1u64 {
+                match next_builds > 1u64 {
                     true -> PUB_ERR_MULTIPLE_BUILDS,
                     false -> {
                         let row_error: u8 = validate_callable_row(package_id, callable_row, service_pool, flow_pool, crash_routes, crash_guards);
@@ -516,7 +536,8 @@ public machine validate_callable_policy(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -529,12 +550,13 @@ public machine validate_public_data(
     payload_fields: @[DataPayloadFieldSummary],
     retired_payload_pool: @[u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let retired_ordered: bool8 = match retired_identities.length <= 1u64 {
         true -> true,
         false -> u64_strictly_ordered(retired_identities, 0u64, retired_identities.length, 1u64)
     };
-    match !retired_ordered {
+    transition !retired_ordered {
         true -> PUB_ERR_UNORDERED,
         false -> check_members(members, retired_identities, payload_fields, retired_payload_pool, 0u64, true, 0u64, true, false, 0u64)
     }
@@ -546,15 +568,17 @@ public machine validate_public_data(
         entry_index: u64
     ) -> bool8
         requires range_start <= pool.length && range_len <= pool.length - range_start && entry_index >= 1u64 && entry_index <= range_len
-        terminates by range_len - entry_index {
-        transition entry_index < range_len {
+        terminates by range_len - entry_index
+    {
+        let outcome: bool8 = match entry_index < range_len {
             false -> true,
             true ->
                 match pool[range_start + entry_index - 1u64] < pool[range_start + entry_index] {
                     false -> false,
                     true -> u64_strictly_ordered(pool, range_start, range_len, entry_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine dup_member_name_prior(
@@ -564,15 +588,17 @@ public machine validate_public_data(
         scan_index: u64
     ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_index {
             false -> false,
             true ->
                 match members[scan_index].name_hash == target_name_hash {
                     true -> true,
                     false -> dup_member_name_prior(members, target_name_hash, limit_index, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine dup_member_identity_prior(
@@ -582,8 +608,9 @@ public machine validate_public_data(
         scan_index: u64
     ) -> bool8
         requires limit_index <= members.length && scan_index <= limit_index
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_index {
             false -> false,
             true -> {
                 let prior_member: DataMemberSummary = members[scan_index];
@@ -592,7 +619,8 @@ public machine validate_public_data(
                     false -> dup_member_identity_prior(members, target_identity, limit_index, scan_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dup_payload_name_prior(
@@ -603,8 +631,9 @@ public machine validate_public_data(
         scan_index: u64
     ) -> bool8
         requires scan_index <= limit_index
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_index {
             false -> false,
             true ->
                 match range_start <= fields.length && scan_index < fields.length - range_start {
@@ -615,7 +644,8 @@ public machine validate_public_data(
                             false -> dup_payload_name_prior(fields, range_start, target_name_hash, limit_index, scan_index + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine dup_payload_identity_prior(
@@ -626,8 +656,9 @@ public machine validate_public_data(
         scan_index: u64
     ) -> bool8
         requires scan_index <= limit_index
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_index {
             false -> false,
             true ->
                 match range_start <= fields.length && scan_index < fields.length - range_start {
@@ -640,7 +671,8 @@ public machine validate_public_data(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_payload_name_duplicated(
@@ -652,8 +684,9 @@ public machine validate_public_data(
         previous_name_hash: u64,
         name_hash: u64
     ) -> bool8
-        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len {
-        transition field_index == 0u64 {
+        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len
+    {
+        let outcome: bool8 = match field_index == 0u64 {
             true -> false,
             false ->
                 match names_strictly_ascending && previous_name_hash < name_hash {
@@ -664,7 +697,8 @@ public machine validate_public_data(
                             false -> dup_payload_name_prior(fields, payload_start, name_hash, field_index, 0u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_payload_identity_duplicated(
@@ -678,8 +712,9 @@ public machine validate_public_data(
         has_identity: bool8,
         identity: u64
     ) -> bool8
-        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len {
-        transition !has_identity || !has_previous_identity {
+        requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len
+    {
+        let outcome: bool8 = match !has_identity || !has_previous_identity {
             true -> false,
             false ->
                 match identities_strictly_ascending && previous_identity < identity {
@@ -690,7 +725,8 @@ public machine validate_public_data(
                             false -> dup_payload_identity_prior(fields, payload_start, identity, field_index, 0u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_payload(
@@ -708,8 +744,9 @@ public machine validate_public_data(
         previous_identity: u64
     ) -> u8
         requires payload_start <= fields.length && payload_len <= fields.length - payload_start && field_index <= payload_len
-        terminates by payload_len - field_index {
-        transition field_index < payload_len {
+        terminates by payload_len - field_index
+    {
+        let outcome: u8 = match field_index < payload_len {
             false -> PUB_OK,
             true -> {
                 let current_field: DataPayloadFieldSummary = fields[payload_start + field_index];
@@ -733,7 +770,7 @@ public machine validate_public_data(
                     current_field.has_identity,
                     current_field.identity
                 );
-                transition name_duplicated || identity_duplicated {
+                match name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
                         let reuses_retired: bool8 = current_field.has_identity && |bv|::binary_search_u64_slice(
@@ -742,7 +779,7 @@ public machine validate_public_data(
                             retired_len,
                             current_field.identity
                         );
-                        transition reuses_retired {
+                        match reuses_retired {
                             true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
                             false -> {
                                 let next_names_ascending: bool8 = field_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_field.name_hash);
@@ -774,7 +811,8 @@ public machine validate_public_data(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_member_name_duplicated(
@@ -784,8 +822,9 @@ public machine validate_public_data(
         previous_name_hash: u64,
         name_hash: u64
     ) -> bool8
-        requires member_index <= members.length {
-        transition member_index == 0u64 {
+        requires member_index <= members.length
+    {
+        let outcome: bool8 = match member_index == 0u64 {
             true -> false,
             false ->
                 match names_strictly_ascending && previous_name_hash < name_hash {
@@ -796,7 +835,8 @@ public machine validate_public_data(
                             false -> dup_member_name_prior(members, name_hash, member_index, 0u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_member_identity_duplicated(
@@ -808,8 +848,9 @@ public machine validate_public_data(
         has_identity: bool8,
         identity: u64
     ) -> bool8
-        requires member_index <= members.length {
-        transition !has_identity || !has_previous_identity {
+        requires member_index <= members.length
+    {
+        let outcome: bool8 = match !has_identity || !has_previous_identity {
             true -> false,
             false ->
                 match identities_strictly_ascending && previous_identity < identity {
@@ -820,7 +861,8 @@ public machine validate_public_data(
                             false -> dup_member_identity_prior(members, identity, member_index, 0u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_variant_payload(
@@ -828,19 +870,19 @@ public machine validate_public_data(
         payload_fields: @[DataPayloadFieldSummary],
         retired_payload_pool: @[u64]
     ) -> u8 {
-        transition current_member.kind != DATA_MEMBER_VARIANT {
+        let outcome: u8 = match current_member.kind != DATA_MEMBER_VARIANT {
             true -> PUB_OK,
             false -> {
                 let bounds_invalid: bool8 = current_member.payload_start > payload_fields.length || current_member.payload_len > payload_fields.length - current_member.payload_start
                     || current_member.retired_payload_start > retired_payload_pool.length || current_member.retired_payload_len > retired_payload_pool.length - current_member.retired_payload_start;
-                transition bounds_invalid {
+                match bounds_invalid {
                     true -> PUB_ERR_UNORDERED,
                     false -> {
                         let retired_payload_ordered: bool8 = match current_member.retired_payload_len <= 1u64 {
                             true -> true,
                             false -> u64_strictly_ordered(retired_payload_pool, current_member.retired_payload_start, current_member.retired_payload_len, 1u64)
                         };
-                        transition !retired_payload_ordered {
+                        match !retired_payload_ordered {
                             true -> PUB_ERR_UNORDERED,
                             false ->
                                 check_payload(
@@ -861,7 +903,8 @@ public machine validate_public_data(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_members(
@@ -877,8 +920,9 @@ public machine validate_public_data(
         previous_identity: u64
     ) -> u8
         requires member_index <= members.length
-        terminates by members.length - member_index {
-        transition member_index < members.length {
+        terminates by members.length - member_index
+    {
+        let outcome: u8 = match member_index < members.length {
             false -> PUB_OK,
             true -> {
                 let current_member: DataMemberSummary = members[member_index];
@@ -898,7 +942,7 @@ public machine validate_public_data(
                     current_member.has_identity,
                     current_member.identity
                 );
-                transition name_duplicated || identity_duplicated {
+                match name_duplicated || identity_duplicated {
                     true -> PUB_ERR_DATA_REPEATED_MEMBER,
                     false -> {
                         let reuses_retired: bool8 = current_member.has_identity && |bv|::binary_search_u64_slice(
@@ -907,11 +951,11 @@ public machine validate_public_data(
                             retired_identities.length,
                             current_member.identity
                         );
-                        transition reuses_retired {
+                        match reuses_retired {
                             true -> PUB_ERR_DATA_REUSED_RETIRED_ID,
                             false -> {
                                 let payload_error: u8 = validate_variant_payload(current_member, payload_fields, retired_payload_pool);
-                                transition payload_error != PUB_OK {
+                                match payload_error != PUB_OK {
                                     true -> payload_error,
                                     false -> {
                                         let next_names_ascending: bool8 = member_index == 0u64 || (names_strictly_ascending && previous_name_hash < current_member.name_hash);
@@ -943,7 +987,8 @@ public machine validate_public_data(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -951,8 +996,9 @@ public machine validate_public_data(
 public machine validate_public_domain(
     depth: DomainPolicySummary
 ) -> u8
-    reaches none {
-    match !depth.predicate_present && depth.predicate_fact_len > 0u64 {
+    reaches none
+{
+    let outcome: u8 = match !depth.predicate_present && depth.predicate_fact_len > 0u64 {
         true -> PUB_ERR_DOMAIN_BODYLESS_PREDICATES,
         false -> {
             let bad_alias: bool8 = depth.requirements_kind == DOMAIN_REQ_ALIAS && (depth.constituent_len == 0u64 || depth.has_issuance || depth.has_access_plan
@@ -966,7 +1012,8 @@ public machine validate_public_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `public_policy/validation/declarations.rs::trait_shape` requirement
@@ -980,8 +1027,9 @@ public machine validate_trait_requirement_surface(
     result_path_hashes: @[u64],
     result_path_scratch: @mutable [u64]
 ) -> u8
-    reaches none {
-    match req.admitted_same_stack_bytes != 0u64 && (!req.trait_is_boundary || req.has_default_realization) {
+    reaches none
+{
+    let outcome: u8 = match req.admitted_same_stack_bytes != 0u64 && (!req.trait_is_boundary || req.has_default_realization) {
         true -> PUB_ERR_TRAIT_FOREIGN_STACK,
         false ->
             match req.service_reach_is_installation_bound && !req.has_service_reach {
@@ -998,7 +1046,8 @@ public machine validate_trait_requirement_surface(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_struct_positions(
         positions: @[u32],
@@ -1008,8 +1057,9 @@ public machine validate_trait_requirement_surface(
         index: u64
     ) -> bool8
         requires start <= positions.length && byte_length <= positions.length - start && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> true,
             true -> {
                 let position: u32 = positions[start + index];
@@ -1019,7 +1069,8 @@ public machine validate_trait_requirement_surface(
                     false -> check_struct_positions(positions, start, byte_length, param_count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_paths(
@@ -1031,8 +1082,9 @@ public machine validate_trait_requirement_surface(
         index: u64
     ) -> u64
         requires start <= hashes.length && byte_length <= hashes.length - start && index <= byte_length && out_len <= scratch.length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: u64 = match index < byte_length {
             false -> out_len,
             true ->
                 match out_len >= scratch.length {
@@ -1042,7 +1094,8 @@ public machine validate_trait_requirement_surface(
                         append_paths(hashes, start, byte_length, scratch, out_len + 1u64, index + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine is_u64_non_decreasing(
@@ -1051,15 +1104,17 @@ public machine validate_trait_requirement_surface(
         index: u64
     ) -> bool8
         requires count <= buffer.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match buffer[index - 1u64] <= buffer[index] {
                     true -> is_u64_non_decreasing(buffer, count, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down_u64(
@@ -1068,9 +1123,10 @@ public machine validate_trait_requirement_surface(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -1085,7 +1141,7 @@ public machine validate_trait_requirement_surface(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+                match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                     false -> {},
                     true -> {
                         let saved_value: u64 = values[root_index];
@@ -1095,7 +1151,7 @@ public machine validate_trait_requirement_surface(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap_u64(
@@ -1104,15 +1160,16 @@ public machine validate_trait_requirement_surface(
         remaining: u64
     )
         requires count <= values.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let root_index: u64 = remaining - 1u64;
                 sift_down_u64(values, root_index, count);
                 build_heap_u64(values, count, root_index)
             }
-        }
+        };
     }
 
     machine drain_heap_u64(
@@ -1120,8 +1177,9 @@ public machine validate_trait_requirement_surface(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -1131,21 +1189,22 @@ public machine validate_trait_requirement_surface(
                 sift_down_u64(values, 0u64, last_index);
                 drain_heap_u64(values, last_index)
             }
-        }
+        };
     }
 
     machine heapsort_u64(
         buffer: @mutable [u64],
         count: u64
     )
-        requires count <= buffer.length {
+        requires count <= buffer.length
+    {
         match count <= 1u64 || is_u64_non_decreasing(buffer, count, 1u64) {
             true -> {},
             false -> {
                 build_heap_u64(buffer, count, count / 2u64);
                 drain_heap_u64(buffer, count);
             }
-        }
+        };
     }
 
     machine has_adj_dup(
@@ -1154,15 +1213,17 @@ public machine validate_trait_requirement_surface(
         index: u64
     ) -> bool8
         requires count <= buffer.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match buffer[index - 1u64] == buffer[index] {
                     true -> true,
                     false -> has_adj_dup(buffer, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_borrows(
@@ -1175,8 +1236,9 @@ public machine validate_trait_requirement_surface(
         has_root_borrow: bool8
     ) -> u8
         requires index <= origins.length && path_len <= scratch.length
-        terminates by origins.length - index {
-        transition index < origins.length {
+        terminates by origins.length - index
+    {
+        let outcome: u8 = match index < origins.length {
             false ->
                 match path_len <= 1u64 {
                     true -> PUB_OK,
@@ -1221,6 +1283,7 @@ public machine validate_trait_requirement_surface(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

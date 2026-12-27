@@ -666,14 +666,15 @@ public machine complete(
     arena: @mutable IntegerProofState,
     before: Prefix
 ) -> bool8 {
-    match arena.status == ARITH_STATUS_OK {
+    let outcome: bool8 = match arena.status == ARITH_STATUS_OK {
         true -> true,
         false -> {
             arena.term_count = before.terms;
             arena.declaration_count = before.declarations;
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine integer_arena_init(
@@ -722,7 +723,7 @@ public machine arena_push_term(
     node: |tw|::TermNode
 ) -> u32 {
     let current_count: u64 = arena.term_count;
-    transition {
+    let outcome: u32 = match {
         arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
         current_count < terms.length && current_count < (U32_MAXIMUM as u64) -> {
             terms[current_count] = node;
@@ -733,7 +734,8 @@ public machine arena_push_term(
             arena.status = ARITH_STATUS_ARENA_FULL;
             U32_MAXIMUM
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_push_declaration(
@@ -742,7 +744,7 @@ public machine arena_push_declaration(
     declaration: |tw|::Declaration
 ) -> u32 {
     let current_count: u64 = arena.declaration_count;
-    transition {
+    let outcome: u32 = match {
         arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
         current_count < decls.length && current_count < (U32_MAXIMUM as u64) -> {
             decls[current_count] = declaration;
@@ -753,7 +755,8 @@ public machine arena_push_declaration(
             arena.status = ARITH_STATUS_DECL_FULL;
             U32_MAXIMUM
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_get_term(
@@ -762,7 +765,7 @@ public machine arena_get_term(
     term_handle: u32
 ) -> |tw|::TermNode {
     let handle_index: u64 = term_handle as u64;
-    match handle_index < arena.term_count && handle_index < terms.length {
+    transition handle_index < arena.term_count && handle_index < terms.length {
         true -> terms[handle_index],
         false -> |tw|::TermNode {
                 tag: |tw|::TERM_DUMMY,
@@ -843,14 +846,16 @@ public machine term_apply_many(
     head: u32,
     arguments: @[u32]
 ) -> u32
-    terminates by arguments.length {
-    transition {
+    terminates by arguments.length
+{
+    let outcome: u32 = match {
         arguments.length == 0 || arena.status != ARITH_STATUS_OK -> head,
         _ -> {
             let next: u32 = term_apply(arena, terms, head, arguments[0]);
             term_apply_many(arena, terms, next, @arguments[1..])
         }
-    }
+    };
+    outcome
 }
 
 public machine term_apply_four(
@@ -1058,7 +1063,7 @@ public machine term_box_elim(
 public machine arithmetic_status(
     status: u8
 ) -> u8 {
-    match status {
+    transition status {
         |tw|::KERNEL_ERR_ARENA_FULL -> ARITH_STATUS_ARENA_FULL,
         |tw|::KERNEL_ERR_STACK_OVERFLOW -> ARITH_STATUS_STACK_OVERFLOW,
         |tw|::KERNEL_ERR_STEP_CEILING -> ARITH_STATUS_STEP_CEILING,
@@ -1077,7 +1082,7 @@ public machine term_shift(
     shift_cutoff: u32,
     shift_amount: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         arena.status != ARITH_STATUS_OK -> U32_MAXIMUM,
         arena.term_count >(U32_MAXIMUM as u64) -> {
             arena.status = ARITH_STATUS_INVALID_HANDLE;
@@ -1096,7 +1101,7 @@ public machine term_shift(
                 work,
                 arena.shift_steps
             );
-            transition shifted.status == |tw|::KERNEL_OK {
+            match shifted.status == |tw|::KERNEL_OK {
                 true -> {
                     arena.term_count = shifted.next_len as u64;
                     shifted.handle
@@ -1107,7 +1112,8 @@ public machine term_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- High-Level Proof Combinators (`arrow`, `ascribe`, `tagged_sum`, `sym`, `trans`, `cong`, `transport`, `two_disc`) ---
@@ -1359,11 +1365,11 @@ public machine publish(
     arity: u64,
     conclusion: |shape|::Conclusion
 ) -> u32 {
-    transition arena.status == ARITH_STATUS_OK {
+    let outcome: u32 = match arena.status == ARITH_STATUS_OK {
         false -> U32_MAXIMUM,
         true -> {
             let result_type: |prefix|::PiStripResult = |prefix|::peel_pi_binders(terms, arena.term_count, declaration.ty);
-            transition result_type.valid && result_type.binder_count == arity && |shape|::matches_conclusion(terms, result_type.conclusion_term, conclusion) {
+            match result_type.valid && result_type.binder_count == arity && |shape|::matches_conclusion(terms, result_type.conclusion_term, conclusion) {
                 true -> arena_push_declaration(arena, decls, declaration),
                 false -> {
                     arena.status = ARITH_STATUS_SHAPE_MISMATCH;
@@ -1371,7 +1377,8 @@ public machine publish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine define(
@@ -1407,14 +1414,16 @@ public machine wrap_int_pis(
     binder_count: u8
 ) -> u32
     requires binder_count <= 32u8
-    terminates by binder_count as u64 {
-    transition binder_count == 0u8 {
+    terminates by binder_count as u64
+{
+    let outcome: u32 = match binder_count == 0u8 {
         true -> inner_term,
         false -> {
             let wrapped: u32 = term_pi(arena, terms, int_term, inner_term);
             wrap_int_pis(arena, terms, int_term, wrapped, binder_count - 1u8)
         }
-    }
+    };
+    outcome
 }
 
 public machine wrap_lambdas(
@@ -1425,14 +1434,16 @@ public machine wrap_lambdas(
     binder_count: u8
 ) -> u32
     requires binder_count <= 32u8
-    terminates by binder_count as u64 {
-    transition binder_count == 0u8 {
+    terminates by binder_count as u64
+{
+    let outcome: u32 = match binder_count == 0u8 {
         true -> body_term,
         false -> {
             let wrapped: u32 = term_lambda(arena, terms, domain_term, body_term);
             wrap_lambdas(arena, terms, domain_term, wrapped, binder_count - 1u8)
         }
-    }
+    };
+    outcome
 }
 
 // --- Layer 1: IntegerCore (1:1 with `core.rs::emit_core`, 28 declarations) ---
@@ -1442,14 +1453,15 @@ public machine valid_prefix(
     terms: @[|tw|::TermNode],
     decls: @[|tw|::Declaration]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         arena.status != ARITH_STATUS_OK -> false,
         arena.term_count <= terms.length && arena.declaration_count <= decls.length -> true,
         _ -> {
             arena.status = ARITH_STATUS_INVALID_HANDLE;
             false
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_integer_core(
@@ -1471,7 +1483,7 @@ machine available(
     decls: @mutable [|tw|::Declaration],
     theory: @mutable IntegerTheory
 ) -> bool8 {
-    match theory.has_core {
+    let outcome: bool8 = match theory.has_core {
         true -> arena.status == ARITH_STATUS_OK,
         false -> {
             let before: Prefix = checkpoint(arena);
@@ -1651,7 +1663,7 @@ machine available(
             let int_lt_body: u32 = build_int_lt_body(arena, terms, int_term, int_one_decl, int_add_decl, int_le_decl);
             let int_lt_decl: u32 = define(arena, terms, decls, int_rel_type, int_lt_body, 2, |shape|::Conclusion::Value);
 
-            transition complete(arena, before) {
+            match complete(arena, before) {
                 false -> false,
                 true -> {
                     theory.core = IntegerCore {
@@ -1689,7 +1701,8 @@ machine available(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_nat_add_body(

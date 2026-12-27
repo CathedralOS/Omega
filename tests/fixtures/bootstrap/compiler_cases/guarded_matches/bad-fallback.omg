@@ -1,1 +1,1 @@
-machine main()->u8 {match {true -> 42, _ -> true}}
+machine main()->u8 {transition {true -> 42, _ -> true}}

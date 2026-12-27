@@ -15,7 +15,7 @@ machine find_sep(start: u64, end: u64) -> u64
     requires start <= end
     ensures result >= start && result <= end
 {
-    match end - start > 2u64 {
+    transition end - start > 2u64 {
         true -> start + 2u64,
         false -> end
     }
@@ -26,7 +26,7 @@ machine check_atom_unbounded(text: @[u8], pos: u64) -> u8
 {
     let raw: RawSpan = scan_raw_unbounded(text, pos);
     let colon: u64 = find_sep(raw.start, raw.end);
-    match colon >= raw.end || colon == raw.start {
+    let outcome: u8 = match colon >= raw.end || colon == raw.start {
         true -> 1u8,
         false -> {
             let len_len: u64 = colon - raw.start;
@@ -35,7 +35,8 @@ machine check_atom_unbounded(text: @[u8], pos: u64) -> u8
                 false -> 2u8
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

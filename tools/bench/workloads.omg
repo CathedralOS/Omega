@@ -158,10 +158,11 @@ public machine workload_matches_filter(
         requires index < WORKLOAD_COUNT
         terminates? {
         let name: @[u8] = workload_name(index);
-        transition |text|::bytes_eq(name, filter) {
+        let outcome: bool8 = match |text|::bytes_eq(name, filter) {
             true -> true,
             false -> check_family(index, filter)
-        }
+        };
+        outcome
     }
 
     machine check_family(

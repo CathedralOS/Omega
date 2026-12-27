@@ -122,13 +122,13 @@ public machine sort_block_offsets(
         true -> count,
         false -> entries.length
     };
-    transition active_count <= 1u64 {
+    match active_count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(entries, active_count, active_count / 2u64);
             extract_max_heap(entries, active_count);
         }
-    }
+    };
 
     machine sift_down_block_offset(
         heap_entries: @mutable [BlockOffsetEntry],
@@ -136,7 +136,8 @@ public machine sort_block_offsets(
         root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -163,7 +164,7 @@ public machine sort_block_offsets(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -172,15 +173,16 @@ public machine sort_block_offsets(
         remaining: u64
     )
         requires heap_size <= heap_entries.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_block_offset(heap_entries, heap_size, start_index);
                 build_max_heap(heap_entries, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -188,8 +190,9 @@ public machine sort_block_offsets(
         heap_size: u64
     )
         requires heap_size <= heap_entries.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -199,7 +202,7 @@ public machine sort_block_offsets(
                 sift_down_block_offset(heap_entries, last_index, 0u64);
                 extract_max_heap(heap_entries, last_index)
             }
-        }
+        };
     }
 }
 
@@ -207,7 +210,7 @@ public machine has_duplicate_block_ids(
     entries: @[BlockOffsetEntry],
     count: u64
 ) -> bool8 {
-    match count > 1u64 {
+    transition count > 1u64 {
         true -> has_duplicate_block_ids_loop(entries, count, 1u64),
         false -> false
     }
@@ -219,15 +222,17 @@ machine has_duplicate_block_ids_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= count
-    terminates by count - index {
-    transition (index < count && index < entries.length) {
+    terminates by count - index
+{
+    let outcome: bool8 = match (index < count && index < entries.length) {
         false -> false,
         true ->
             match entries[index - 1u64].block_id == entries[index].block_id {
                 true -> true,
                 false -> has_duplicate_block_ids_loop(entries, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_block_offset(
@@ -235,7 +240,7 @@ public machine lookup_block_offset(
     count: u64,
     block_id: u32
 ) -> u64 {
-    match count == 0u64 || count > entries.length {
+    transition count == 0u64 || count > entries.length {
         true -> 18446744073709551615u64,
         false -> lookup_block_offset_bs(entries, 0u64, count, block_id)
     }
@@ -248,8 +253,9 @@ machine lookup_block_offset_bs(
     block_id: u32
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         false -> 18446744073709551615u64,
         true -> {
             let half: u64 = span >> 1u64;
@@ -282,7 +288,8 @@ machine lookup_block_offset_bs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -293,7 +300,7 @@ machine safe_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= 1000000000000u64 && right <= 1000000000000u64 {
+    transition left <= 1000000000000u64 && right <= 1000000000000u64 {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -303,7 +310,7 @@ machine abs_signed_diff(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left - right,
         false -> right - left
     }
@@ -316,14 +323,15 @@ machine init_row_widths(
     index: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition (index < count && index < rows.length && index < widths.length) {
+    terminates by count - index
+{
+    match (index < count && index < rows.length && index < widths.length) {
         false -> {},
         true -> {
             widths[index] = rows[index].short_width;
             init_row_widths(rows, widths, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine compute_layout_pass_blocks(
@@ -338,8 +346,9 @@ machine compute_layout_pass_blocks(
     cursor: u64
 ) -> u64
     requires block_idx <= block_count
-    terminates by block_count - block_idx {
-    transition (block_idx < block_count && block_idx < blocks.length && block_idx < block_offsets.length) {
+    terminates by block_count - block_idx
+{
+    let outcome: u64 = match (block_idx < block_count && block_idx < blocks.length && block_idx < block_offsets.length) {
         false -> cursor,
         true -> {
             let block: BlockRange = blocks[block_idx];
@@ -350,7 +359,8 @@ machine compute_layout_pass_blocks(
                 false -> compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_len, block_offsets, row_offsets, block_idx + 1u64, next_cursor)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compute_layout_pass_rows(
@@ -364,8 +374,9 @@ machine compute_layout_pass_rows(
     cursor: u64
 ) -> u64
     requires rel <= row_count
-    terminates by row_count - rel {
-    transition rel < row_count {
+    terminates by row_count - rel
+{
+    let outcome: u64 = match rel < row_count {
         false -> cursor,
         true ->
             match start_row > 1000000000u64 || rel > 1000000000u64 {
@@ -400,7 +411,8 @@ machine compute_layout_pass_rows(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_widening_pass(
@@ -414,8 +426,9 @@ machine check_widening_pass(
     changed: bool8
 ) -> u8
     requires index <= row_count
-    terminates by row_count - index {
-    transition (index < row_count && index < rows.length && index < widths.length && index < row_offsets.length) {
+    terminates by row_count - index
+{
+    let outcome: u8 = match (index < row_count && index < rows.length && index < widths.length && index < row_offsets.length) {
         false ->
             match changed {
                 true -> 1u8,
@@ -453,7 +466,8 @@ machine check_widening_pass(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_widths_fixpoint(
@@ -470,8 +484,9 @@ machine relax_widths_fixpoint(
     max_rounds: u64
 ) -> u8
     requires round <= max_rounds
-    terminates by max_rounds - round {
-    transition (round >= max_rounds) {
+    terminates by max_rounds - round
+{
+    let outcome: u8 = match (round >= max_rounds) {
         true -> FRAME_ERR_ARTIFACT_MISMATCH,
         false -> {
             let end_cursor: u64 = compute_layout_pass_blocks(blocks, block_count, rows, widths, epilogue_len, block_offsets, row_offsets, 0u64, prologue_len);
@@ -513,7 +528,8 @@ machine relax_widths_fixpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_blocks_loop(
@@ -531,8 +547,9 @@ machine finalize_blocks_loop(
     end_cursor: u64
 ) -> FrameLayoutSummary
     requires block_idx <= block_count
-    terminates by block_count - block_idx {
-    transition (block_idx < block_count && block_idx < blocks.length) {
+    terminates by block_count - block_idx
+{
+    let outcome: FrameLayoutSummary = match (block_idx < block_count && block_idx < blocks.length) {
         false ->
             FrameLayoutSummary {
                 status: FRAME_OK,
@@ -577,7 +594,8 @@ machine finalize_blocks_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_rows_loop(
@@ -596,8 +614,9 @@ machine finalize_rows_loop(
     end_cursor: u64
 ) -> FrameLayoutSummary
     requires rel <= row_count
-    terminates by row_count - rel {
-    transition rel < row_count {
+    terminates by row_count - rel
+{
+    let outcome: FrameLayoutSummary = match rel < row_count {
         false ->
             FrameLayoutSummary {
                 status: FRAME_OK,
@@ -732,7 +751,8 @@ machine finalize_rows_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_any_conditional_branch(
@@ -741,15 +761,17 @@ machine has_any_conditional_branch(
     row_index: u64
 ) -> bool8
     requires row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count && row_index < rows.length {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index < row_count && row_index < rows.length {
         false -> false,
         true ->
             match rows[row_index].is_cond_branch {
                 true -> true,
                 false -> has_any_conditional_branch(rows, row_count, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public data MachineProtocolEntry [copy] {
@@ -767,7 +789,7 @@ public machine lookup_unique_protocol_sorted(
     entry_count: u64,
     target_machine_id: u32
 ) -> u64 {
-    match entry_count == 0u64 || entry_count > entries.length {
+    transition entry_count == 0u64 || entry_count > entries.length {
         true -> PROTOCOL_LOOKUP_MISSING,
         false -> search_protocol_entry(entries, entry_count, target_machine_id, 0u64, entry_count)
     }
@@ -780,8 +802,9 @@ public machine lookup_unique_protocol_sorted(
         span_length: u64
     ) -> u64
         requires entry_count <= entries.length && low_index <= entry_count && span_length <= entry_count - low_index
-        terminates by span_length {
-        match span_length == 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length == 0u64 {
             true -> PROTOCOL_LOOKUP_MISSING,
             false -> {
                 let max_half: u64 = span_length - 1u64;
@@ -816,7 +839,8 @@ public machine lookup_unique_protocol_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -832,7 +856,7 @@ public machine apply_frame_layout(
     row_offsets: @mutable [u64],
     epilogues_out: @mutable [AppliedEpilogue]
 ) -> FrameLayoutSummary {
-    match (prologue_len == 0u64) != (epilogue_len == 0u64) {
+    let outcome: FrameLayoutSummary = match (prologue_len == 0u64) != (epilogue_len == 0u64) {
         true ->
             FrameLayoutSummary {
                 status: FRAME_ERR_UNSUPPORTED_CONTROL,
@@ -929,7 +953,8 @@ public machine apply_frame_layout(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -948,14 +973,15 @@ machine heapsort_import_keys(
     keys: @mutable [ImportKey],
     count: u64
 )
-    requires count <= keys.length {
-    transition count <= 1u64 {
+    requires count <= keys.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(keys, count, count / 2u64);
             extract_max_heap(keys, count);
         }
-    }
+    };
 
     machine sift_down_import_key(
         heap_keys: @mutable [ImportKey],
@@ -963,7 +989,8 @@ machine heapsort_import_keys(
         root_index: u64
     )
         requires heap_size <= heap_keys.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -990,7 +1017,7 @@ machine heapsort_import_keys(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -999,15 +1026,16 @@ machine heapsort_import_keys(
         remaining: u64
     )
         requires heap_size <= heap_keys.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_import_key(heap_keys, heap_size, start_index);
                 build_max_heap(heap_keys, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -1015,8 +1043,9 @@ machine heapsort_import_keys(
         heap_size: u64
     )
         requires heap_size <= heap_keys.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -1026,7 +1055,7 @@ machine heapsort_import_keys(
                 sift_down_import_key(heap_keys, last_index, 0u64);
                 extract_max_heap(heap_keys, last_index)
             }
-        }
+        };
     }
 }
 
@@ -1044,8 +1073,9 @@ machine dedup_and_number_imports(
 ) -> DedupImportsResult
     requires raw_count <= keys.length && read_idx <= raw_count && write_idx <= read_idx
     ensures result.count <= raw_count
-    terminates by raw_count - read_idx {
-    transition read_idx < raw_count {
+    terminates by raw_count - read_idx
+{
+    let outcome: DedupImportsResult = match read_idx < raw_count {
         false -> DedupImportsResult { ok: true, count: write_idx },
         true -> {
             let current: ImportKey = keys[read_idx];
@@ -1073,7 +1103,8 @@ machine dedup_and_number_imports(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_import_symbol(
@@ -1082,7 +1113,7 @@ public machine lookup_import_symbol(
     boundary: u32,
     ordinal: u32
 ) -> u64 {
-    match count == 0u64 || count > keys.length {
+    transition count == 0u64 || count > keys.length {
         true -> 18446744073709551615u64,
         false -> lookup_import_symbol_bs(keys, 0u64, count, boundary, ordinal)
     }
@@ -1096,8 +1127,9 @@ machine lookup_import_symbol_bs(
     ordinal: u32
 ) -> u64
     requires lo <= keys.length && span <= keys.length - lo
-    terminates by span {
-    transition (span > 0u64) {
+    terminates by span
+{
+    let outcome: u64 = match (span > 0u64) {
         false -> 18446744073709551615u64,
         true -> {
             let span_m1: u64 = span - 1u64;
@@ -1118,7 +1150,8 @@ machine lookup_import_symbol_bs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_import_calls_loop(
@@ -1131,8 +1164,9 @@ machine collect_import_calls_loop(
     fixed_calls: u64
 ) -> ImportTableSummary
     requires site_count <= sites.length && index <= site_count && import_calls <= index && fixed_calls <= index
-    terminates by site_count - index {
-    transition index < site_count {
+    terminates by site_count - index
+{
+    let outcome: ImportTableSummary = match index < site_count {
         false -> ImportTableSummary {
                 ok: true,
                 import_count: import_calls,
@@ -1171,7 +1205,8 @@ machine collect_import_calls_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_import_calls_loop(
@@ -1184,8 +1219,9 @@ machine bind_import_calls_loop(
     write_idx: u64
 )
     requires site_count <= sites.length && index <= site_count && write_idx <= index
-    terminates by site_count - index {
-    transition index < site_count {
+    terminates by site_count - index
+{
+    match index < site_count {
         false -> {},
         true -> {
             let site: ForeignCallSite = sites[index];
@@ -1203,7 +1239,7 @@ machine bind_import_calls_loop(
                 false -> bind_import_calls_loop(sites, site_count, keys, unique_count, bound_symbols_out, index + 1u64, write_idx)
             }
         }
-    }
+    };
 }
 
 public machine build_sorted_import_symbols(
@@ -1213,7 +1249,7 @@ public machine build_sorted_import_symbols(
     imports_out: @mutable [ImportKey],
     bound_symbols_out: @mutable [u64]
 ) -> ImportTableSummary {
-    match site_count > sites.length {
+    let outcome: ImportTableSummary = match site_count > sites.length {
         true -> ImportTableSummary {
                 ok: false,
                 import_count: 0u64,
@@ -1253,7 +1289,8 @@ public machine build_sorted_import_symbols(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1270,13 +1307,14 @@ machine next_multiple_of_pow2(
     value: u64,
     alignment: u64
 ) -> u64 {
-    match alignment == 0u64 || value > 1000000000000u64 || alignment > 16u64 {
+    let outcome: u64 = match alignment == 0u64 || value > 1000000000000u64 || alignment > 16u64 {
         true -> 18446744073709551615u64,
         false -> {
             let mask: u64 = alignment - 1u64;
             (value + mask) & (~mask)
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal(
@@ -1286,7 +1324,7 @@ machine slices_equal(
     b_start: u64,
     b_len: u64
 ) -> bool8 {
-    match a_len != b_len || a_start > source_bytes.length || a_len > source_bytes.length - a_start || b_start > source_bytes.length || b_len > source_bytes.length - b_start {
+    transition a_len != b_len || a_start > source_bytes.length || a_len > source_bytes.length - a_start || b_start > source_bytes.length || b_len > source_bytes.length - b_start {
         true -> false,
         false -> slices_equal_loop(source_bytes, a_start, b_start, a_len, 0u64)
     }
@@ -1302,15 +1340,17 @@ machine slices_equal_loop(
     requires a_start <= source_bytes.length && byte_length <= source_bytes.length - a_start
     requires b_start <= source_bytes.length && byte_length <= source_bytes.length - b_start
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match source_bytes[a_start + index] == source_bytes[b_start + index] {
                 false -> false,
                 true -> slices_equal_loop(source_bytes, a_start, b_start, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_dedup_entry(
@@ -1322,8 +1362,9 @@ machine find_dedup_entry(
     index: u64
 ) -> u64
     requires index <= dedup_count
-    terminates by dedup_count - index {
-    transition (index < dedup_count && index < dedup.length) {
+    terminates by dedup_count - index
+{
+    let outcome: u64 = match (index < dedup_count && index < dedup.length) {
         false -> 18446744073709551615u64,
         true -> {
             let entry: LiteralDedupEntry = dedup[index];
@@ -1332,7 +1373,8 @@ machine find_dedup_entry(
                 false -> find_dedup_entry(source_bytes, dedup, dedup_count, start, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_fill_pool(
@@ -1354,14 +1396,15 @@ machine zero_fill_pool_loop(
     to: u64
 )
     requires from <= to
-    terminates by to - from {
-    transition (from < to && from < pool_out.length) {
+    terminates by to - from
+{
+    match (from < to && from < pool_out.length) {
         false -> {},
         true -> {
             pool_out[from] = 0u8;
             zero_fill_pool_loop(pool_out, from + 1u64, to)
         }
-    }
+    };
 }
 
 machine copy_literal_bytes(
@@ -1375,14 +1418,15 @@ machine copy_literal_bytes(
     requires src_start <= source_bytes.length && byte_length <= source_bytes.length - src_start
     requires dst_start <= pool_out.length && byte_length <= pool_out.length - dst_start
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             pool_out[dst_start + index] = source_bytes[src_start + index];
             copy_literal_bytes(source_bytes, src_start, byte_length, pool_out, dst_start, index + 1u64)
         }
-    }
+    };
 }
 
 machine pack_literals_loop(
@@ -1399,8 +1443,9 @@ machine pack_literals_loop(
 ) -> PoolPackSummary
     requires slice_count <= slices.length && slice_count <= offsets_out.length && index <= slice_count
     requires dedup_count <= dedup_scratch.length
-    terminates by slice_count - index {
-    transition index < slice_count {
+    terminates by slice_count - index
+{
+    let outcome: PoolPackSummary = match index < slice_count {
         false -> {
             let non_empty_len: u64 = match pool_len == 0u64 {
                 true -> 1u64,
@@ -1579,7 +1624,8 @@ machine pack_literals_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pack_byte_literal_pool(
@@ -1591,7 +1637,7 @@ public machine pack_byte_literal_pool(
     offsets_out: @mutable [u64],
     dedup_scratch: @mutable [LiteralDedupEntry]
 ) -> PoolPackSummary {
-    match slice_count > slices.length || slice_count > offsets_out.length {
+    transition slice_count > slices.length || slice_count > offsets_out.length {
         true -> PoolPackSummary {
                 status: POOL_ERR_CAPACITY,
                 pool_len: 0u64,
@@ -1621,8 +1667,9 @@ public machine block_ids_strictly_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index < ids.length {
             false -> true,
             true -> {
                 let prev: u32 = ids[index - 1u64];
@@ -1632,7 +1679,8 @@ public machine block_ids_strictly_sorted(
                     true -> scan_strict(ids, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1645,16 +1693,18 @@ public machine lookup_block_offset_soa(
     target_block: u32,
     is_sorted: bool8
 ) -> BlockOffsetLookup
-    requires block_ids.length == offsets.length {
+    requires block_ids.length == offsets.length
+{
     let direct: u64 = target_block as u64;
-    match direct < block_ids.length {
+    let outcome: BlockOffsetLookup = match direct < block_ids.length {
         true ->
             match block_ids[direct] == target_block {
                 true -> BlockOffsetLookup { found: true, offset: offsets[direct] },
                 false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
             },
         false -> lookup_fallback(block_ids, offsets, target_block, is_sorted)
-    }
+    };
+    outcome
 
     machine lookup_fallback(
         ids: @[u32],
@@ -1662,8 +1712,9 @@ public machine lookup_block_offset_soa(
         target: u32,
         sorted: bool8
     ) -> BlockOffsetLookup
-        requires ids.length == offs.length {
-        match sorted {
+        requires ids.length == offs.length
+    {
+        let outcome: BlockOffsetLookup = match sorted {
             true -> {
                 let position: u64 = lower_bound_u32(ids, target, 0u64, ids.length);
                 match position < ids.length {
@@ -1676,7 +1727,8 @@ public machine lookup_block_offset_soa(
                 }
             },
             false -> scan_linear_u32(ids, offs, target, 0u64)
-        }
+        };
+        outcome
     }
 
     machine lower_bound_u32(
@@ -1687,8 +1739,9 @@ public machine lookup_block_offset_soa(
     ) -> u64
         requires lo <= ids.length && byte_length <= ids.length - lo
         ensures result <= ids.length
-        terminates by byte_length {
-        match byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -1703,7 +1756,8 @@ public machine lookup_block_offset_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear_u32(
@@ -1713,14 +1767,16 @@ public machine lookup_block_offset_soa(
         index: u64
     ) -> BlockOffsetLookup
         requires ids.length == offs.length && index <= ids.length
-        terminates by ids.length - index {
-        transition index < ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: BlockOffsetLookup = match index < ids.length {
             false -> BlockOffsetLookup { found: false, offset: 0u64 },
             true ->
                 match ids[index] == target {
                     true -> BlockOffsetLookup { found: true, offset: offs[index] },
                     false -> scan_linear_u32(ids, offs, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

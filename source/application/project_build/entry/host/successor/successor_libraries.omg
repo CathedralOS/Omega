@@ -44,11 +44,11 @@ public machine resolve(
     bytes: @[u8],
     inventory: @[|member|::Entry]
 ) -> Selection {
-    transition |supplied|::select(plan, plan_buffers, imports, index) {
+    let outcome: Selection = match |supplied|::select(plan, plan_buffers, imports, index) {
         |supplied|::Selection::Direct { dependency, request } -> {
             let start: u64 = request.path.start;
             let length: u64 = request.path.len;
-            transition {
+            match {
                 dependency != slot || work.pending != plan.dependency_count -> Selection::Refused,
                 request.source_id != source_id || request.generation != generation || request.ordinal != ordinal -> Selection::Refused,
                 start > imports.paths.length || length > imports.paths.length - start -> Selection::Refused,
@@ -67,7 +67,8 @@ public machine resolve(
             }
         },
         _ -> Selection::Refused
-    }
+    };
+    outcome
 }
 
 machine select(
@@ -84,7 +85,7 @@ machine select(
     let used: u64 = plan.normalized_pool_len;
     let plan_deps: @[|planner|::ResolvedDependencyPlan] = |planner|::plan_deps_slice(plan_buffers);
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
-    transition {
+    let outcome: Selection = match {
         plan.status != |planner|::PLAN_OK || plan.product_kind != |planner|::PRODUCT_KIND_INTERPRETED_BUILD -> Selection::Refused,
         slot >= plan.dependency_count || slot >= plan_deps.length || plan.dependency_count > plan_deps.length || used > plan_text.length -> Selection::Refused,
         _ -> {
@@ -94,7 +95,7 @@ machine select(
             let name_start: u64 = name.offset;
             let name_len: u64 = name.length;
             let name_end: u64 = name_start +| name_len;
-            transition {
+            match {
                 row.purpose != |declarations|::PURPOSE_PRODUCT || !|declarations|::build_entry_is_valid(path) -> Selection::Refused,
                 |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> Selection::Refused,
                 name_start > pool.length || name_len > pool.length - name_start || name_start > name_end || name_end > pool.length -> Selection::Refused,
@@ -120,7 +121,7 @@ machine select(
                             },
                         _ -> |member|::FileLookup::Invalid
                     };
-                    transition lookup_result {
+                    match lookup_result {
                         |member|::FileLookup::Missing -> Selection::Absent,
                         |member|::FileLookup::Invalid -> Selection::Refused,
                         |member|::FileLookup::Found { file } -> {
@@ -137,7 +138,8 @@ machine select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_key(
@@ -158,13 +160,14 @@ public machine lookup(
     inventory: @[|member|::Entry],
     path: @[u8]
 ) -> |member|::FileLookup {
-    transition {
+    let outcome: |member|::FileLookup = match {
         !|declarations|::build_entry_is_valid(path) -> |member|::FileLookup::Invalid,
         |views|::view_bytes_equal(path, |views|::FieldSpan { offset: 0, length: path.length }, "build.omg") -> |member|::FileLookup::Invalid,
         directory >= inventory.length -> |member|::FileLookup::Invalid,
         !|identity|::matches(key, library, inventory[directory], bytes, |project|::PRODUCT_VARIANT_PACKAGE, name) -> |member|::FileLookup::Invalid,
         _ -> |member|::file_in(bytes, inventory, directory, path)
-    }
+    };
+    outcome
 }
 
 // A member becomes a resolver edge only through the admitted Build
@@ -185,10 +188,10 @@ public machine bind_supplied(
     chosen: @|selected|::SourceSelection,
     pool: @[u8]
 ) -> Binding {
-    transition selection {
+    let outcome: Binding = match selection {
         Selection::Captured { package_key, file, source_id, generation as authored_generation, ordinal,.. } -> {
             let owner: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: package_key };
-            transition {
+            match {
                 generation == 0 || generation != authored_generation || source_id >= files.length || files.length > chosen.flags.length -> Binding::Refused,
                 chosen.kind != |selected|::SEL_EXPLICIT || chosen.flag_len != files.length || supplied_root.length == 0 -> Binding::Refused,
                 file.directory || file.end <= file.start || file.end > snapshot.length || file.limit < file.body || file.limit > snapshot.length ->
@@ -206,7 +209,7 @@ public machine bind_supplied(
                         0,
                         files.length
                     );
-                    transition {
+                    match {
                         id == source_id || id >= files.length -> Binding::Refused,
                         _ ->
                             Binding::Bound {
@@ -221,7 +224,8 @@ public machine bind_supplied(
             }
         },
         _ -> Binding::Refused
-    }
+    };
+    outcome
 }
 
 machine active(
@@ -229,14 +233,15 @@ machine active(
     chosen: @|selected|::SourceSelection,
     index: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index >= files.length || index >= chosen.flags.length || !chosen.flags[index] -> false,
         _ -> {
             let page: |custody|::SourceFile = files[index];
             page.source_id.index == index && page.origin == |custody|::SOURCE_ORIGIN_USER && page.resolution_stratum == |custody|::STRATUM_BASE
                 && page.dependency_scope == |provenance|::DEP_SCOPE_BUILD
         }
-    }
+    };
+    outcome
 }
 
 machine locate(
@@ -251,20 +256,22 @@ machine locate(
     found: u64
 ) -> u64
     requires index <= files.length
-    terminates by files.length - index {
-    transition {
+    terminates by files.length - index
+{
+    let outcome: u64 = match {
         index == files.length -> found,
         _ -> {
             let page: |custody|::SourceFile = files[index];
             let applies: bool8 = active(files, chosen, index) && page.has_package_identity && |provenance|::package_key_eq(page.package_identity, owner)
                 && |custody|::text_span_eq(page.package_root, pool, |custody|::TextSpan { start: 0, len: root.length }, root) && at_path(page, pool, path);
-            transition {
+            match {
                 !applies -> locate(owner, path, body, root, files, chosen, pool, index + 1, found),
                 found != files.length || !|custody|::text_span_eq(page.source, pool, |custody|::TextSpan { start: 0, len: body.length }, body) -> files.length,
                 _ -> locate(owner, path, body, root, files, chosen, pool, index + 1, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine at_path(

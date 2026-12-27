@@ -98,14 +98,15 @@ machine find_cfg_test_cutoff(
     ensures result <= source.length
     terminates by source.length - position
     reaches none {
-    transition source.length < 12u64 || position > source.length - 12u64 {
+    let outcome: u64 = match source.length < 12u64 || position > source.length - 12u64 {
         true -> source.length,
         false ->
             match |bytes|::starts_with(@source[position..], "#[cfg(test)]") {
                 true -> position,
                 false -> find_cfg_test_cutoff(source, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_test_argument_file(
@@ -123,13 +124,14 @@ machine append_bytes(
     crashes? Trap
     crashes? Abort
     reaches |vm|::OsPageMemory {
-    match |bytes|::buffer_append_bytes(move buffer, slice) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, slice) {
         |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> move ready,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_empty(
@@ -137,12 +139,13 @@ machine alloc_empty(
     crashes? Trap
     crashes? Abort
     reaches |vm|::OsPageMemory {
-    match |bytes|::buffer_allocate(256u64) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
         |bytes|::BufferCreateOutcome::Failed -> {
             crash Abort;
         },
         |bytes|::BufferCreateOutcome::Ok { buffer } -> move buffer
-    }
+    };
+    outcome
 }
 
 machine buffer_view(
@@ -160,13 +163,14 @@ machine push_violation(
     crashes? Trap
     crashes? Abort
     reaches |vm|::OsPageMemory {
-    match |dyn|::string_list_push(move errors, message) {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move errors, message) {
         |dyn|::StringListPushOutcome::Ok { list } -> move list,
         |dyn|::StringListPushOutcome::Failed { list } -> {
             |dyn|::string_list_release(move list);
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine record_flag_violation(
@@ -195,14 +199,15 @@ machine skip_to_newline(
     ensures result >= position && result <= source.length
     terminates by source.length - position
     reaches none {
-    transition position >= source.length {
+    let outcome: u64 = match position >= source.length {
         true -> source.length,
         false ->
             match source[position] == 10u8 {
                 true -> position + 1u64,
                 false -> skip_to_newline(source, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_flag_end(
@@ -213,14 +218,15 @@ machine scan_flag_end(
     ensures result >= position && result <= source.length
     terminates by source.length - position
     reaches none {
-    transition position >= source.length {
+    let outcome: u64 = match position >= source.length {
         true -> source.length,
         false ->
             match is_flag_body_byte(source[position]) {
                 true -> scan_flag_end(source, position + 1u64),
                 false -> position
             }
-    }
+    };
+    outcome
 }
 
 public machine check_source_text(
@@ -250,7 +256,7 @@ public machine check_source_text(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory {
-        transition position >= text.length {
+        let outcome: |dyn|::StringList = match position >= text.length {
             true -> move errors,
             false -> {
                 let current: u8 = text[position];
@@ -263,7 +269,8 @@ public machine check_source_text(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_string(
@@ -278,7 +285,7 @@ public machine check_source_text(
         crashes? Trap
         crashes? Abort
         reaches |vm|::OsPageMemory {
-        transition position >= text.length {
+        let outcome: |dyn|::StringList = match position >= text.length {
             true -> move errors,
             false -> {
                 let current: u8 = text[position];
@@ -307,7 +314,8 @@ public machine check_source_text(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,7 +346,7 @@ machine check_directory(
     };
     let gathered: |dyn|::CollectFilesOutcome = blocks? |dyn|::collect_files_tree(buffer_view(@directory), repo_root, extension, false, move names, move errors);
     |bytes|::buffer_release(move directory);
-    match gathered {
+    let outcome: |dyn|::StringList = match gathered {
         |dyn|::CollectFilesOutcome::Failed { files, errors as failed } -> {
             |dyn|::string_list_release(move files);
             move failed
@@ -348,7 +356,8 @@ machine check_directory(
             |dyn|::string_list_release(move files);
             move checked
         }
-    }
+    };
+    outcome
 
     machine scan_files(
         repo_root: @[u8],
@@ -362,7 +371,7 @@ machine check_directory(
         crashes? Trap
         crashes? Abort
         reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory {
-        transition index >= files.count {
+        let outcome: |dyn|::StringList = match index >= files.count {
             true -> move errors,
             false -> {
                 let pool: @[u8] = |pages|::as_slice::<u8>(@files.text.run);
@@ -387,7 +396,8 @@ machine check_directory(
                 };
                 blocks? scan_files(repo_root, files, index + 1u64, is_rust, move next_errors)
             }
-        }
+        };
+        outcome
     }
 }
 

@@ -175,7 +175,7 @@ machine consume(first: InternetAddress, second: InternetAddress) -> bool8 reache
 machine main() reaches AddressParts crashes? Trap {
     let first: InternetAddress = AddressParts::make(10, 66051);
     let moved: InternetAddress = first;
-    transition consume(moved, AddressParts::make(44048, 513)) { true -> done(), _ -> failed() }
+    match consume(moved, AddressParts::make(44048, 513)) { true -> done(), _ -> failed() };
     machine done() {}
     machine failed() crashes? Trap { crash Trap; }
 }

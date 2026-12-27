@@ -66,13 +66,14 @@ public machine integer_arithmetic_new(
     operator: u8,
     obligation: u64
 ) -> OptIntegerArithmetic {
-    match arithmetic_policy_valid(policy, operator, obligation != 0) {
+    let outcome: OptIntegerArithmetic = match arithmetic_policy_valid(policy, operator, obligation != 0) {
         true -> OptIntegerArithmetic {
                 some: true,
                 value: IntegerArithmetic { policy: policy, operator: operator, obligation: obligation }
             },
         false -> OptIntegerArithmetic { .. }
-    }
+    };
+    outcome
 }
 
 public machine shift_policy_valid(
@@ -92,7 +93,7 @@ public machine integer_arithmetic_is(
 public machine integer_arithmetic_obligation(
     arith: IntegerArithmetic
 ) -> |cb|::OptU64 {
-    match arith.obligation != 0 {
+    transition arith.obligation != 0 {
         true -> |cb|::OptU64 { some: true, value: arith.obligation },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -112,7 +113,7 @@ public machine shift_policy_exact(
 public machine shift_policy_obligation(
     policy: IntegerShiftPolicy
 ) -> |cb|::OptU64 {
-    match policy.kind == SHIFT_POLICY_EXACT {
+    transition policy.kind == SHIFT_POLICY_EXACT {
         true -> |cb|::OptU64 { some: true, value: policy.obligation },
         _ -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -121,7 +122,7 @@ public machine shift_policy_obligation(
 public machine shift_policy_overflow(
     policy: IntegerShiftPolicy
 ) -> u8 {
-    match policy.kind == SHIFT_POLICY_EXACT {
+    transition policy.kind == SHIFT_POLICY_EXACT {
         true -> OVERFLOW_EXACT,
         _ -> OVERFLOW_WRAPPING
     }

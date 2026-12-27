@@ -57,8 +57,9 @@ public data BuffersOutcome {
 
 public machine allocate_buffers(
 ) -> BuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<Frame>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: BuffersOutcome = match |db|::allocate::<Frame>(0u64) {
         |db|::CreateOutcome::<Frame>::Failed -> BuffersOutcome::Failed,
         |db|::CreateOutcome::<Frame>::Ok { buffer as frames } ->
             match |checked|::allocate_buffers() {
@@ -93,13 +94,15 @@ public machine allocate_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_buffers(
     buffers: Buffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { frames, completed, text, rows } = move buffers;
     |db|::release::<Row>(move rows);
     |db|::release::<u8>(move text);
@@ -148,12 +151,14 @@ machine active(
     index: u64
 ) -> bool8
     requires index <= stack.depth
-    terminates by stack.depth - index {
-    transition {
+    terminates by stack.depth - index
+{
+    let outcome: bool8 = match {
         index >= stack.depth -> false,
         index >= frames_slice.length || |views|::view_bytes_equal(text_slice, frames_slice[index].directory, directory) -> true,
         _ -> active(stack, frames_slice, text_slice, directory, index + 1)
-    }
+    };
+    outcome
 }
 
 // The issuer is the returned child, siblings belong to its parent.
@@ -170,7 +175,8 @@ public machine enter(
     packages: @mutable |closure|::Closure,
     packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> Step
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     mutable empty_key: [u8; 32];
     enter_frame(issuer, issuer_bufs, directory, false, 0, empty_key, result, product, siblings, stack, buffers, packages, packages_bufs)
 }
@@ -189,7 +195,8 @@ public machine enter_bundled(
     packages: @mutable |closure|::Closure,
     packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> Step
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     enter_frame(issuer, issuer_bufs, directory, true, bundled_directory, bundled_key, result, product, siblings, stack, buffers, packages, packages_bufs)
 }
 
@@ -208,7 +215,8 @@ machine enter_frame(
     packages: @mutable |closure|::Closure,
     packages_bufs: @mutable |closure|::ClosureBuffers
 ) -> Step
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = issuer.registrations.count;
     let prior: u64 = siblings.pending;
     let name: u64 = |children|::package_length(result);
@@ -220,7 +228,7 @@ machine enter_frame(
     let issuer_issued: @[|registrations|::Registration] = |requests|::issued_slice(issuer_bufs);
     let issuer_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(issuer_bufs);
     let issuer_text: @[u8] = |requests|::text_slice(issuer_bufs);
-    transition {
+    let outcome: Step = match {
         name == 0 || name > product.length || directory.length == 0 -> Step::Invalid,
         issuer.registrations.owner.activation_id == 0 || issuer.registrations.awaiting.found || count == 0 || count != issuer.registrations.product_count ->
             Step::Invalid,
@@ -241,7 +249,7 @@ machine enter_frame(
             let issued: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, names.next_pos, @issuer_text[..issuer.used]);
             let root: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, issued.next_pos, directory);
             let saved: |bytes|::WriteResult = |bytes|::write_bytes(text_mut, root.next_pos, @product[..name]);
-            transition {
+            match {
                 depth >= frames_mut.length || needed_rows > rows_mut.length || first > needed_rows || !names.ok || !issued.ok || !root.ok || !saved.ok ->
                     Step::Capacity,
                 !save(issuer_issued, issuer_deps, siblings, @mutable rows_mut[first..needed_rows], prior, prior +| count, 0) -> Step::Invalid,
@@ -273,7 +281,8 @@ machine enter_frame(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_sibling_names(
@@ -298,15 +307,16 @@ machine save(
     index: u64
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == limit -> true,
         index >= rows.length -> false,
         index < prior -> {
             let markers_view: @[|handles|::MintedMarker] = |children|::markers_slice(siblings);
             let sources_view: @[|children|::Captured] = |children|::sources_slice(siblings);
             let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(siblings);
-            transition {
+            match {
                 index >= markers_view.length || index >= sources_view.length || index >= prepared_view.length -> false,
                 _ -> {
                     rows[index] = Row::Sibling {
@@ -320,7 +330,7 @@ machine save(
         },
         _ -> {
             let slot: u64 = index - prior;
-            transition {
+            match {
                 slot >= issuer_issued.length || slot >= issuer_deps.length -> false,
                 _ -> {
                     rows[index] = Row::Request { ticket: issuer_issued[slot], description: issuer_deps[slot] };
@@ -328,7 +338,8 @@ machine save(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only acquisition and the alias join read this projection. Its registration
@@ -339,14 +350,15 @@ public machine project(
     issuer: @mutable |requests|::Host,
     issuer_bufs: @mutable |requests|::HostBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let depth: u64 = stack.depth;
     let frames_slice: @[Frame] = |db|::as_slice::<Frame>(@buffers.frames);
     let text_slice: @[u8] = |db|::as_slice::<u8>(@buffers.text);
     let rows_slice: @[Row] = |db|::as_slice::<Row>(@buffers.rows);
     issuer.registrations = |registrations|::Registrations { .. };
     issuer.used = 0;
-    transition {
+    let outcome: bool8 = match {
         depth == 0 || depth > frames_slice.length -> false,
         _ -> {
             let frame: Frame = frames_slice[depth - 1];
@@ -354,7 +366,7 @@ public machine project(
             let count: u64 = frame.registrations.count;
             let position: u64 = frame.requests.offset;
             let size: u64 = frame.requests.length;
-            transition {
+            match {
                 stack.count > rows_slice.length || start > stack.count || count == 0 || count != stack.count - start -> false,
                 stack.used > text_slice.length || position > stack.used || size > stack.used - position -> false,
                 !|requests|::restore_host_text(issuer_bufs, @text_slice[position..position + size]) -> false,
@@ -362,7 +374,7 @@ public machine project(
                 _ -> {
                     let issued_mut: @mutable [|registrations|::Registration] = |db|::as_mut_slice::<|registrations|::Registration>(@mutable issuer_bufs.issued);
                     let deps_mut: @mutable [|requests|::Dependency] = |db|::as_mut_slice::<|requests|::Dependency>(@mutable issuer_bufs.dependencies);
-                    transition restore_requests(@rows_slice[start..stack.count], issued_mut, deps_mut, count, 0) {
+                    match restore_requests(@rows_slice[start..stack.count], issued_mut, deps_mut, count, 0) {
                         false -> false,
                         true -> {
                             issuer.used = size;
@@ -373,7 +385,8 @@ public machine project(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_requests(
@@ -384,14 +397,15 @@ machine restore_requests(
     index: u64
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == limit -> true,
         index >= rows.length -> false,
         index >= issued.length || index >= dependencies.length -> false,
         _ -> {
             let row: Row = rows[index];
-            transition row {
+            match row {
                 Row::Request { ticket, description } -> {
                     issued[index] = ticket;
                     dependencies[index] = description;
@@ -400,7 +414,8 @@ machine restore_requests(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Return [copy] {
@@ -421,12 +436,13 @@ public machine leave(
     siblings: @mutable |children|::Workspace,
     product: @mutable [u8]
 ) -> Return
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let depth: u64 = stack.depth;
     let frames_slice: @[Frame] = |db|::as_slice::<Frame>(@buffers.frames);
     let text_slice: @[u8] = |db|::as_slice::<u8>(@buffers.text);
     let rows_slice: @[Row] = |db|::as_slice::<Row>(@buffers.rows);
-    transition {
+    let outcome: Return = match {
         depth == 0 || depth > frames_slice.length || !project(stack, buffers, issuer, issuer_bufs) -> Return::Invalid,
         _ -> {
             let frame: Frame = frames_slice[depth - 1];
@@ -437,7 +453,7 @@ public machine leave(
             let base: u64 = frame.package.offset;
             let length: u64 = frame.package.length;
             let result: |children|::Result = |children|::check(issuer, issuer_bufs, siblings);
-            transition result {
+            match result {
                 |children|::Result::Checked { count } -> {
                     // The next restore reuses both the child aliases and the
                     // issued registration bytes. Own the edges before either.
@@ -478,7 +494,7 @@ public machine leave(
                         }
                     };
                     |children|::reset(siblings);
-                    transition {
+                    match {
                         count != frame.registrations.count || start > rows_slice.length || prior > rows_slice.length - start -> Return::Invalid,
                         stack.used > text_slice.length || position > stack.used || size > stack.used - position || base > stack.used || length != stack.used - base ->
                             Return::Invalid,
@@ -497,7 +513,8 @@ public machine leave(
                 _ -> Return::Refused { reason: result }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_siblings(
@@ -508,15 +525,16 @@ machine restore_siblings(
 ) -> bool8
     reaches |os_vm|::OsPageMemory
     requires index <= limit
-    terminates by limit - index {
-    transition {
+    terminates by limit - index
+{
+    let outcome: bool8 = match {
         index == limit -> true,
         index >= rows.length -> false,
         _ -> {
             let row: Row = rows[index];
-            transition row {
+            match row {
                 Row::Sibling { marker, source, entry } -> {
-                    transition |children|::push_restored_sibling(siblings, marker, source, entry) {
+                    match |children|::push_restored_sibling(siblings, marker, source, entry) {
                         true -> restore_siblings(rows, siblings, limit, index + 1),
                         false -> false
                     }
@@ -524,5 +542,6 @@ machine restore_siblings(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }

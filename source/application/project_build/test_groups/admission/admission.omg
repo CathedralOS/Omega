@@ -28,11 +28,12 @@ machine same_operand(
     saved: |types|::ProductOperand,
     retained: @|retained_inputs|::CompanionNames
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         original.applied || saved.applied || original.written.start != saved.written.start || original.written.end != saved.written.end -> false,
         original.name == 0 -> saved.name == 0,
         _ -> |symbols|::name_equals(names, original.name, |retained_inputs|::path(retained, saved.name)) == true
-    }
+    };
+    outcome
 }
 
 // The returned names were copied before the publication could be reused.
@@ -45,14 +46,15 @@ machine formation(
     end: u64,
     found: u64
 ) -> u64
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u64 = match {
         end == 0 -> found,
         end > typed.selections.length -> 0,
         _ -> {
             let row: |types|::BuildSelection = |types|::selections_get(typed, end - 1);
             let span: |syntax|::SyntaxSourceSpan = row.operands.source_span;
-            transition {
+            match {
                 row.route.kind != |symbols|::CALL_PRODUCT || row.route.operation != |ops|::BUILD_OP_TEST_GROUP_REGISTRATION ->
                     formation(typed, generation, saved, names, end - 1, found),
                 span.source_id != saved.source_span.source_id || span.span.start != saved.source_span.span.start || span.span.end != saved.source_span.span.end ->
@@ -64,7 +66,8 @@ machine formation(
                 _ -> formation(typed, generation, saved, names, end - 1, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine author(
@@ -75,7 +78,7 @@ machine author(
 ) -> u32 {
     let start: u64 = file.source.start;
     let size: u64 = file.source.len;
-    transition {
+    let outcome: u32 = match {
         start > pool.length || size > pool.length - start || span.source_id != file.source_id.index -> 0,
         span.span.start >= span.span.end || span.span.end > size -> 0,
         _ -> {
@@ -83,7 +86,8 @@ machine author(
             let key: u32 = |symbols|::lookup_name_id(@resolved.names, @source[span.span.start..span.span.end]);
             |symbols|::find_direct_child_in_namespace(resolved, |symbols|::ROOT_SYMBOL, key, |symbols|::NS_VALUE)
         }
-    }
+    };
+    outcome
 }
 
 data Projection [copy] {
@@ -109,12 +113,13 @@ machine select(
     required: bool8
 ) -> u32
     requires root <= parsed.count
-    terminates by parsed.count - root {
+    terminates by parsed.count - root
+{
     let count: u64 = parsed.count;
     let imports: u64 = roots.import_count;
     let members: u64 = roots.used as u64;
     let names: u64 = parsed.used as u64;
-    transition {
+    let outcome: u32 = match {
         root == count || count > parsed.items.length || count != |resolution|::symbols(@product.resolved, binding.root_syms).length -> 0,
         imports > roots.imports.length || members > roots.members.length || names > parsed.members.length -> 0,
         _ -> {
@@ -160,14 +165,15 @@ machine select(
                     )
                 }
             };
-            transition result {
+            match result {
                 |declarations|::Selection::Requirement { symbol,.. } -> symbol,
                 |declarations|::Selection::Fixture { symbol } -> symbol,
                 |declarations|::Selection::Refused ->
                     select(session, group_names, index, build_pool, build, roots, resolved, product_pool, file, product, binding, parsed, root + 1, required)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Formations are searched by source occurrence. Keep the events in
@@ -177,15 +183,17 @@ machine rows_non_decreasing(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    match rows.length <= 1 || index >= rows.length - 1 {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match rows.length <= 1 || index >= rows.length - 1 {
         true -> true,
         false ->
             match |policy|::occurrence_key_less(rows[index + 1].occurrence, rows[index].occurrence) {
                 true -> false,
                 false -> rows_non_decreasing(rows, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 machine row_order_less(
@@ -193,14 +201,15 @@ machine row_order_less(
     left_orig: u64,
     right_orig: u64
 ) -> bool8 {
-    match left_orig < rows.length && right_orig < rows.length {
+    let outcome: bool8 = match left_orig < rows.length && right_orig < rows.length {
         false -> false,
         true ->
             |policy|::occurrence_key_less(rows[left_orig].occurrence, rows[right_orig].occurrence) || (!|policy|::occurrence_key_less(
                 rows[right_orig].occurrence,
                 rows[left_orig].occurrence
             ) && left_orig < right_orig)
-    }
+    };
+    outcome
 }
 
 machine sift_down_row_order(
@@ -212,7 +221,8 @@ machine sift_down_row_order(
 )
     requires heap_len <= order.length
     requires root < heap_len
-    terminates by steps_left {
+    terminates by steps_left
+{
     match steps_left == 0 {
         true -> {},
         false -> {
@@ -237,7 +247,7 @@ machine sift_down_row_order(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_row_order_loop(
@@ -248,7 +258,8 @@ machine heapify_row_order_loop(
 )
     requires heap_len <= order.length
     requires remaining <= heap_len
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0 {
         true -> {},
         false -> {
@@ -256,7 +267,7 @@ machine heapify_row_order_loop(
             sift_down_row_order(rows, order, heap_len, index, heap_len);
             heapify_row_order_loop(rows, order, heap_len, index)
         }
-    }
+    };
 }
 
 machine heapsort_row_order_extract_loop(
@@ -265,7 +276,8 @@ machine heapsort_row_order_extract_loop(
     end: u64
 )
     requires end <= order.length
-    terminates by end {
+    terminates by end
+{
     match end <= 1 {
         true -> {},
         false -> {
@@ -276,7 +288,7 @@ machine heapsort_row_order_extract_loop(
             sift_down_row_order(rows, order, last, 0, last);
             heapsort_row_order_extract_loop(rows, order, last)
         }
-    }
+    };
 }
 
 machine init_row_perm_loop(
@@ -287,7 +299,8 @@ machine init_row_perm_loop(
     index: u64
 )
     requires count <= 512 && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -297,7 +310,7 @@ machine init_row_perm_loop(
             orig_at_pos[index] = id;
             init_row_perm_loop(order, pos_of_orig, orig_at_pos, count, index + 1)
         }
-    }
+    };
 }
 
 machine apply_row_perm_loop(
@@ -309,7 +322,8 @@ machine apply_row_perm_loop(
     index: u64
 )
     requires count <= 512 && count <= rows.length && count <= order.length && count <= pos_of_orig.length && count <= orig_at_pos.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
@@ -340,14 +354,14 @@ machine apply_row_perm_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_rows_stable(
     rows: @mutable [|policy|::AuthoredFormationRow]
 ) {
     let count: u64 = rows.length;
-    transition {
+    match {
         count <= 1 || count > 512 -> {},
         rows_non_decreasing(@rows[..], 0) -> {},
         _ -> {
@@ -359,7 +373,7 @@ machine sort_rows_stable(
             heapsort_row_order_extract_loop(@rows[..], @mutable order[..count], count);
             apply_row_perm_loop(rows, @order[..], @mutable pos_of_orig[..], @mutable orig_at_pos[..], count, 0);
         }
-    }
+    };
 }
 
 machine refused(
@@ -379,10 +393,11 @@ machine same_entry(
     mutable starts: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     mutable lengths: [u64; |custody|::MAX_LOGICAL_PATH_SEGMENTS];
     let name: |custody|::LogicalFilenameResult = |custody|::logical_filename($file, pool, @mutable path[..], @mutable starts[..], @mutable lengths[..]);
-    transition {
+    let outcome: bool8 = match {
         name.status != |custody|::CUSTODY_OK || name.written == 0 || name.written > path.length -> false,
         _ -> |symbols|::name_equals(@product.names, |symbols|::module_filename_get(product, 0), @path[..name.written]) == true
-    }
+    };
+    outcome
 }
 
 // All symbols in a result refer to one checked Product entry. Resolve the
@@ -402,7 +417,8 @@ public machine admit(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     admit_pools(session, group_names, pool, build, roots, resolved, typed, pool, file, product, binding, page, output)
 }
 
@@ -423,7 +439,8 @@ public machine admit_pools(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     admit_single_page(session, group_names, build_pool, build, roots, resolved, typed, product_pool, file, product, binding, page, output)
 }
 
@@ -437,7 +454,8 @@ machine ordered(
     next: u64
 ) -> bool8
     requires index <= indices.length
-    terminates by indices.length - index {
+    terminates by indices.length - index
+{
     transition {
         index == indices.length -> next == count,
         indices[index] > next || indices[index] >= count -> false,
@@ -462,7 +480,7 @@ machine check_admit_preconditions(
     output_capacity: u64,
     mapped: bool8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         total_count == 0 || total_count != session.host.roots.group_count || !|group_imports|::owns_imports(session, build) -> |policy|::DECL_ACTIVATION_MISSING,
         total_count > session.groups.rows.length || total_count > rows_capacity || total_count > events_capacity || total_count > output_capacity ->
             |policy|::DECL_CAPACITY_EXCEEDED,
@@ -475,7 +493,8 @@ machine check_admit_preconditions(
         product.parsed.roots.tables.text.count != 1 || product.parsed.roots.tables.text.sources[0].generation != page.generation ->
             |policy|::DECL_OPERAND_INVALID,
         _ -> |policy|::DECL_OK
-    }
+    };
+    outcome
 }
 
 machine finalize_admission(
@@ -485,13 +504,14 @@ machine finalize_admission(
     events: @[|policy|::ExecutedDeclarationEvent],
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission {
-    transition status == |policy|::DECL_OK {
+    let outcome: |policy|::DeclarationAdmission = match status == |policy|::DECL_OK {
         false -> refused(status),
         true -> {
             sort_rows_stable(rows);
             |policy|::admit_test_groups(|tickets|::returned_to(@session.host.roots, session.groups.owner) == true, @rows[..], events, output)
         }
-    }
+    };
+    outcome
 }
 
 const ADMIT_ROWS_SMALL: u64 = 16u64;
@@ -531,7 +551,7 @@ machine admit_single_page_in(
         output.length,
         true
     );
-    transition precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
+    let outcome: |policy|::DeclarationAdmission = match precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
         false -> refused(precheck),
         true -> {
             let status: u8 = collect_single(
@@ -552,7 +572,8 @@ machine admit_single_page_in(
             );
             finalize_admission(session, status, @mutable rows[..total_count], @events[..total_count], output)
         }
-    }
+    };
+    outcome
 }
 
 machine admit_single_page_small(
@@ -642,9 +663,10 @@ machine admit_single_page_large(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needed: u64 = session.groups.count;
-    transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+    let outcome: |policy|::DeclarationAdmission = match |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
             match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
@@ -677,7 +699,8 @@ machine admit_single_page_large(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine admit_single_page(
@@ -695,7 +718,8 @@ machine admit_single_page(
     page: @|typing|::TypedPage,
     output: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= ADMIT_ROWS_SMALL ->
@@ -751,7 +775,7 @@ machine admit_pages_in<'a>(
         output.length,
         mapped
     );
-    transition precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
+    let outcome: |policy|::DeclarationAdmission = match precheck == |policy|::DECL_OK && total_count <= rows.length && total_count <= events.length {
         false -> refused(precheck),
         true -> {
             let status: u8 = collect(
@@ -775,7 +799,8 @@ machine admit_pages_in<'a>(
             );
             finalize_admission(session, status, @mutable rows[..total_count], @events[..total_count], output)
         }
-    }
+    };
+    outcome
 }
 
 machine admit_pages_small<'a>(
@@ -880,9 +905,10 @@ machine admit_pages_large<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needed: u64 = session.groups.count;
-    transition |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
+    let outcome: |policy|::DeclarationAdmission = match |db|::allocate_zeroed::<|policy|::AuthoredFormationRow>(needed) {
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Failed -> refused(|policy|::DECL_CAPACITY_EXCEEDED),
         |db|::CreateOutcome::<|policy|::AuthoredFormationRow>::Ok { buffer as owned_rows } ->
             match |db|::allocate_zeroed::<|policy|::ExecutedDeclarationEvent>(needed) {
@@ -918,7 +944,8 @@ machine admit_pages_large<'a>(
                     result
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_pages<'a>(
@@ -939,7 +966,8 @@ public machine admit_pages<'a>(
     indices: @[u64],
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> |policy|::DeclarationAdmission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let total_count: u64 = session.groups.count;
     transition {
         total_count <= ADMIT_ROWS_SMALL ->
@@ -1024,7 +1052,7 @@ machine additional<'a>(
     parsed_scratch: @mutable |source_syntax|::ParsedText
 ) -> Operands {
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, slot);
-    transition {
+    let outcome: Operands = match {
         slot == 0 || slot > pages.bindings.length || slot >= pages.files.length -> Operands { .. },
         !|product_pages|::read(pages, slot, parsed_scratch) -> Operands { .. },
         _ ->
@@ -1043,7 +1071,8 @@ machine additional<'a>(
                 @parsed_scratch.roots,
                 fixture
             )
-    }
+    };
+    outcome
 }
 
 machine operands(
@@ -1082,8 +1111,9 @@ machine store_collected_row(
     events: @mutable [|policy|::ExecutedDeclarationEvent],
     index: u64
 ) -> u8
-    requires index < rows.length && index < events.length {
-    transition {
+    requires index < rows.length && index < events.length
+{
+    let outcome: u8 = match {
         request == 0 || request > typed.selections.length -> |policy|::DECL_OCCURRENCE_MISSING,
         issuer == 0 -> |policy|::DECL_AUTHOR_INVALID,
         selected.requirement == 0 || (fixture && selected.adapter == 0) -> |policy|::DECL_OPERAND_INVALID,
@@ -1122,7 +1152,8 @@ machine store_collected_row(
             };
             |policy|::DECL_OK
         }
-    }
+    };
+    outcome
 }
 
 machine collect_single(
@@ -1142,8 +1173,9 @@ machine collect_single(
     index: u64
 ) -> u8
     requires index <= events.length
-    terminates by events.length - index {
-    transition {
+    terminates by events.length - index
+{
+    let outcome: u8 = match {
         index == events.length -> |policy|::DECL_OK,
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
         _ -> {
@@ -1167,7 +1199,7 @@ machine collect_single(
                 fixture
             );
             let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
-            transition stored == |policy|::DECL_OK {
+            match stored == |policy|::DECL_OK {
                 false -> stored,
                 true ->
                     collect_single(
@@ -1188,7 +1220,8 @@ machine collect_single(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect<'a>(
@@ -1211,8 +1244,9 @@ machine collect<'a>(
     index: u64
 ) -> u8
     requires index <= events.length
-    terminates by events.length - index {
-    transition {
+    terminates by events.length - index
+{
+    let outcome: u8 = match {
         index == events.length -> |policy|::DECL_OK,
         index >= rows.length || index >= session.groups.rows.length -> |policy|::DECL_CAPACITY_EXCEEDED,
         _ -> {
@@ -1241,7 +1275,7 @@ machine collect<'a>(
                     )
             };
             let stored: u8 = store_collected_row(session, resolved, typed, row, request, issuer, fixture, selected, rows, events, index);
-            transition stored == |policy|::DECL_OK {
+            match stored == |policy|::DECL_OK {
                 false -> stored,
                 true ->
                     collect(
@@ -1265,5 +1299,6 @@ machine collect<'a>(
                     )
             }
         }
-    }
+    };
+    outcome
 }

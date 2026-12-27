@@ -299,7 +299,7 @@ public machine intern_bytes_slice_checked(
 ) -> InternBytesResult {
     let start: u64 = $text_len;
     let length: u64 = source.length;
-    match start <= text_pool.length && length <= text_pool.length - start && start <= 4294967295u64 && length <= 4294967295u64 {
+    let outcome: InternBytesResult = match start <= text_pool.length && length <= text_pool.length - start && start <= 4294967295u64 && length <= 4294967295u64 {
         true -> {
             copy_slice_loop(text_pool, start, source, length, 0u64);
             $text_len = start + length;
@@ -309,7 +309,8 @@ public machine intern_bytes_slice_checked(
             }
         },
         false -> InternBytesResult { ok: false, span: ByteSpan { start: 0u32, len: 0u32 } }
-    }
+    };
+    outcome
 
     machine copy_slice_loop(
         text_pool: @mutable [u8],
@@ -319,14 +320,15 @@ public machine intern_bytes_slice_checked(
         byte_index: u64
     )
         requires start <= text_pool.length && length <= text_pool.length - start && length <= source.length && byte_index <= length
-        terminates by length - byte_index {
+        terminates by length - byte_index
+    {
         match byte_index < length {
             true -> {
                 text_pool[start + byte_index] = source[byte_index];
                 copy_slice_loop(text_pool, start, source, length, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -339,13 +341,14 @@ public machine span_cmp_checked_slice(
     let left_length: u64 = left_span.len as u64;
     let right_start: u64 = right_span.start as u64;
     let right_length: u64 = right_span.len as u64;
-    match left_start <= pool.length && left_length <= pool.length - left_start && right_start <= pool.length && right_length <= pool.length - right_start {
+    let outcome: SpanCmpResult = match left_start <= pool.length && left_length <= pool.length - left_start && right_start <= pool.length && right_length <= pool.length - right_start {
         true -> SpanCmpResult {
                 ok: true,
                 ordering: cmp_slice_loop(pool, left_start, left_length, right_start, right_length, 0u64)
             },
         false -> SpanCmpResult { ok: false, ordering: 0i8 }
-    }
+    };
+    outcome
 
     machine cmp_slice_loop(
         pool: @[u8],
@@ -361,8 +364,9 @@ public machine span_cmp_checked_slice(
             && right_length <= pool.length - right_start
             && byte_index <= left_length
             && byte_index <= right_length
-        terminates by left_length - byte_index {
-        match byte_index < left_length && byte_index < right_length {
+        terminates by left_length - byte_index
+    {
+        let outcome: i8 = match byte_index < left_length && byte_index < right_length {
             true -> {
                 let left_byte: u8 = pool[left_start + byte_index];
                 let right_byte: u8 = pool[right_start + byte_index];
@@ -384,7 +388,8 @@ public machine span_cmp_checked_slice(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -400,7 +405,8 @@ public machine digest32_cmp(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> i8
-    requires left_slice.length == 32u64 && bytes.length == 32u64 {
+    requires left_slice.length == 32u64 && bytes.length == 32u64
+{
     cmp_loop(left_slice, bytes, 0u64)
 
     machine cmp_loop(
@@ -409,8 +415,9 @@ public machine digest32_cmp(
         index: u64
     ) -> i8
         requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        match index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: i8 = match index < 32u64 {
             true ->
                 match left_slice[index] < bytes[index] {
                     true -> -1i8,
@@ -421,6 +428,7 @@ public machine digest32_cmp(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }

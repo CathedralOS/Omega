@@ -19,7 +19,7 @@ public machine parse_member_suffix(
     table: @mutable |values|::ExpressionTable
 ) -> MemberResult {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, dot);
-    transition |paths|::field_name(source, stream, start, receiver.generation, |paths|::FieldSite::Member, table) {
+    let outcome: MemberResult = match |paths|::field_name(source, stream, start, receiver.generation, |paths|::FieldSite::Member, table) {
         |paths|::FieldName::Full -> MemberResult::Full,
         |paths|::FieldName::ExpectedIdentifier { site } -> MemberResult::ExpectedIdentifier { site: site },
         |paths|::FieldName::Parsed { alias, qualifier, name, rest } -> {
@@ -42,5 +42,6 @@ public machine parse_member_suffix(
                 after: rest
             }
         }
-    }
+    };
+    outcome
 }

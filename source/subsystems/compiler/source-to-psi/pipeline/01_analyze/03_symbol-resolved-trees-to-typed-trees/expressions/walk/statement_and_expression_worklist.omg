@@ -36,16 +36,16 @@ machine schedule_dependency(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let index: u64 = symbol as u64;
-    transition {
+    match {
         index == 0 || index > resolved.symbol_decl_index.length || |type_declarations|::get_sym_type(typed, symbol) != |tside|::TYPE_NONE -> {},
         _ -> {
             let root: u64 = |rside|::symbol_decl_index_get(resolved, index - 1) as u64;
-            transition root < pending.length && pending[root].symbol == symbol {
+            match root < pending.length && pending[root].symbol == symbol {
                 true -> schedule_constant(tables, pending, root, reference, stack, typed),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine schedule_constant(
@@ -60,7 +60,7 @@ machine schedule_constant(
 {
     let constant: |entry|::PendingConstant = pending[root];
     // Take the initializer once. A second use before publication closes a cycle.
-    transition constant.initializer.arena_index == 0 {
+    match constant.initializer.arena_index == 0 {
         true ->
             |tside|::record_refusal(
                 typed,
@@ -75,7 +75,7 @@ machine schedule_constant(
             |work|::push_expr_work(stack, |work|::WORK_FINISH_CONSTANT, constant.initializer, 0, constant.symbol, typed);
             |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, constant.initializer, 0, 0, typed);
         }
-    }
+    };
 }
 
 machine record_leaf_type(
@@ -110,12 +110,12 @@ machine try_finish_leaf_type(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let index: u64 = handle.arena_index as u64;
-    transition index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |tside|::PAGE_ROW_LIMIT {
+    let outcome: u32 = match index == 0u64 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |tside|::PAGE_ROW_LIMIT {
         true -> |tside|::TYPE_NONE,
         false -> {
             let slot: u64 = index - 1u64;
             let node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(@tables.expressions, slot);
-            transition node {
+            match node {
                 |exprs|::ExpressionNode::Boolean { .. } -> {
                     record_leaf_type(typed, slot, |tside|::TYPE_BOOL, |local_ty|::SITE_FLAG_NONE as u8, |tq_res|::ROUTE_BUILTIN_BOOL as u8);
                     |tside|::TYPE_BOOL
@@ -158,7 +158,8 @@ machine try_finish_leaf_type(
                 _ -> |tside|::TYPE_NONE
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plain_int_binary_result(
@@ -169,7 +170,7 @@ machine plain_int_binary_result(
 ) -> u32 {
     let lhs_plain: bool8 = (lhs >= |tside|::TYPE_U8 && lhs <= |tside|::TYPE_I64) || lhs == |tside|::TYPE_UNTYPED_INT;
     let rhs_plain: bool8 = (rhs >= |tside|::TYPE_U8 && rhs <= |tside|::TYPE_I64) || rhs == |tside|::TYPE_UNTYPED_INT;
-    transition !lhs_plain || !rhs_plain {
+    let outcome: u32 = match !lhs_plain || !rhs_plain {
         true -> |tside|::TYPE_NONE,
         false ->
             match operator {
@@ -247,7 +248,8 @@ machine plain_int_binary_result(
                     },
                 _ -> |tside|::TYPE_NONE
             }
-    }
+    };
+    outcome
 }
 
 // An expansion schedules its finish first. Children then run in reverse
@@ -264,7 +266,7 @@ machine expand_expression(
 ) {
     let machine_symbol: u32 = local_ctx.machine_symbol;
     let index: u64 = item.handle.arena_index as u64;
-    transition {
+    match {
         index == 0 || index > tables.expressions.count || index > tables.expressions.nodes.length || index > |tside|::PAGE_ROW_LIMIT ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         _ -> {
@@ -319,7 +321,7 @@ machine expand_expression(
                         _ -> false
                     }
             };
-            transition leaf_done {
+            match leaf_done {
                 true -> {},
                 false -> {
                     let symbol: u32 = |rside|::expr_syms_get(resolved, slot);
@@ -565,7 +567,7 @@ machine expand_expression(
                 }
             }
         }
-    }
+    };
 }
 
 // Build routes choose their own children. For an ordinary call, push
@@ -580,7 +582,7 @@ machine schedule_call(
     stack: @mutable |work|::ExprWorkStack,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition {
+    match {
         |tside|::description_route(route) -> {},
         route.kind == |rside|::CALL_PRODUCT ->
             match |build_ops|::build_op_uses_tests_facet(route.operation) {
@@ -643,7 +645,7 @@ machine schedule_call(
                 false -> |work|::push_expr_work(stack, |work|::WORK_EXPR_EXPAND, call.receiver, 0u32, 0u32, typed)
             };
         }
-    }
+    };
 }
 
 machine drain_expr_worklist(
@@ -659,7 +661,7 @@ machine drain_expr_worklist(
 )
     terminates by fuel
 {
-    transition fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
+    match fuel == 0u64 || stack.len == 0u64 || !|tside|::is_ok(typed) {
         true -> {
             match fuel == 0u64 && stack.len > 0u64 && |tside|::is_ok(typed) {
                 true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
@@ -1170,7 +1172,7 @@ machine drain_expr_worklist(
             };
             drain_expr_worklist(source, tables, resolved, parameters, stack, local_ctx, pending, typed, fuel - 1u64)
         }
-    }
+    };
 
     machine enclosing_binding(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -1193,7 +1195,7 @@ machine drain_expr_worklist(
         local_type: u32,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        transition local_sym == |rside|::SYMBOL_NONE || local_type == |tside|::TYPE_NONE || !|tside|::is_ok(typed) {
+        match local_sym == |rside|::SYMBOL_NONE || local_type == |tside|::TYPE_NONE || !|tside|::is_ok(typed) {
             true -> {},
             false -> {
                 // The symbol column already holds the published type. Keep only
@@ -1206,7 +1208,7 @@ machine drain_expr_worklist(
                     false -> {}
                 };
             }
-        }
+        };
     }
 }
 
@@ -1218,7 +1220,7 @@ machine publish_inferred_type(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let inferred: u32 = |queries|::get_expr_type(typed, initializer);
-    transition {
+    match {
         !determined(@typed.pool, inferred, typed.pool.count) || (inferred == |tside|::TYPE_BOOL && |queries|::fresh_truth(tables, resolved, initializer, typed)) ->
             |tside|::record_refusal(
                 typed,
@@ -1237,7 +1239,7 @@ machine publish_inferred_type(
             }
         },
         _ -> |type_declarations|::set_sym_type(typed, constant_symbol, inferred)
-    }
+    };
 
     machine determined(
         pool: @|tside|::TypePool,
@@ -1247,15 +1249,17 @@ machine publish_inferred_type(
         terminates by remaining
     {
         let kind: u8 = |tside|::type_kind(pool, candidate);
-        transition (remaining == 0 || kind < |tside|::TY_KIND_UNIT || kind > |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_UNTYPED_INT || kind == |tside|::TY_KIND_UNTYPED_FLOAT) {
+        let outcome: bool8 = match (remaining == 0 || kind < |tside|::TY_KIND_UNIT || kind > |tside|::TY_KIND_ATOMIC || kind == |tside|::TY_KIND_UNTYPED_INT
+                || kind == |tside|::TY_KIND_UNTYPED_FLOAT) {
             true -> false,
             false -> {
-                transition (kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC) {
+                match (kind == |tside|::TY_KIND_ARRAY || kind == |tside|::TY_KIND_ATOMIC) {
                     true -> determined(pool, |tside|::type_data_a(pool, candidate), remaining - 1),
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1280,7 +1284,7 @@ data TypeWorkKind [copy] {
 machine decode_type_work_kind(
     kind: u8
 ) -> TypeWorkKind {
-    match {
+    transition {
         kind == |work|::WORK_STMT_SPAN -> TypeWorkKind::StmtSpan,
         kind == |work|::WORK_BLOCK_STMT_SPAN -> TypeWorkKind::BlockStmtSpan,
         kind == |work|::WORK_ARRAY_ELEMENTS -> TypeWorkKind::ArrayElements,
@@ -1307,12 +1311,12 @@ machine step_stmt_span(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let remaining: u64 = work.index as u64;
-    transition {
+    match {
         remaining == 0u64 -> {},
         work.handle.arena_index == 0u32 -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         _ -> {
             let slot: u64 = (work.handle.arena_index - 1u32) as u64;
-            transition slot < handles.length && remaining <= handles.length - slot {
+            match slot < handles.length && remaining <= handles.length - slot {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     match work.index > 1u32 && work.handle.arena_index < 4294967295u32 {
@@ -1338,7 +1342,7 @@ machine step_stmt_span(
                 }
             }
         }
-    }
+    };
 }
 
 machine check_local_callable_collision(
@@ -1349,7 +1353,7 @@ machine check_local_callable_collision(
     span: |rel|::SyntaxSpan,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    match relevance == |semantics|::RELEVANCE_RELEVANT {
+    transition relevance == |semantics|::RELEVANCE_RELEVANT {
         true -> |type_declarations|::check_callable_binding_collision(resolved, local_sym, ann_ty, span, typed),
         false -> {}
     }
@@ -1424,10 +1428,11 @@ machine peel_references(
 ) -> u32
     terminates by remaining
 {
-    transition remaining > 0u64 && |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
+    let outcome: u32 = match remaining > 0u64 && |tside|::type_kind(pool, type_id) == |tside|::TY_KIND_REFERENCE {
         true -> peel_references(pool, |tside|::type_data_a(pool, type_id), remaining - 1u64),
         false -> type_id
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `9cfc7564`: skip `Never` and report the peeled sized boolean

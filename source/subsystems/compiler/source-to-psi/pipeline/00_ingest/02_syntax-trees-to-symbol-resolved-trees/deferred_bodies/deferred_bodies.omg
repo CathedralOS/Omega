@@ -51,7 +51,7 @@ machine cmp_sym_key(
     b_idx: u32,
     b_gen: u32
 ) -> i8 {
-    match a_idx < b_idx {
+    let outcome: i8 = match a_idx < b_idx {
         true -> -1i8,
         false ->
             match a_idx > b_idx {
@@ -66,7 +66,8 @@ machine cmp_sym_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_pending_loop(
@@ -78,8 +79,9 @@ machine binary_search_pending_loop(
 ) -> u32
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u32 = match remaining_span == 0u64 {
         true -> PENDING_NOT_FOUND,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -100,7 +102,8 @@ machine binary_search_pending_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_pending_position(
@@ -108,7 +111,7 @@ public machine find_pending_position(
     sym_idx: u32,
     sym_gen: u32
 ) -> u32 {
-    match sorted_entries.length > 0u64 {
+    let outcome: u32 = match sorted_entries.length > 0u64 {
         true -> {
             let first_idx: u32 = sorted_entries[0u64].sym_idx;
             match sym_idx >= first_idx {
@@ -129,7 +132,8 @@ public machine find_pending_position(
             }
         },
         false -> PENDING_NOT_FOUND
-    }
+    };
+    outcome
 }
 
 machine clear_u8_prefix(
@@ -139,14 +143,16 @@ machine clear_u8_prefix(
 ) -> u64
     requires limit <= buffer.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         false -> index,
         true -> {
             buffer[index] = 0u8;
             clear_u8_prefix(buffer, index + 1u64, limit)
         }
-    }
+    };
+    outcome
 }
 
 machine clear_u8_slice(
@@ -154,7 +160,8 @@ machine clear_u8_slice(
     index: u64
 ) -> u64
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     clear_u8_prefix(buffer, index, buffer.length)
 }
 
@@ -163,12 +170,12 @@ machine write_u8_at(
     index: u64,
     value: u8
 ) {
-    transition index < buffer.length {
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine write_u32_at(
@@ -176,18 +183,18 @@ machine write_u32_at(
     index: u64,
     value: u32
 ) {
-    transition index < buffer.length {
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine sat_inc_u32(
     value: u32
 ) -> u32 {
-    match value < 4294967295u32 {
+    transition value < 4294967295u32 {
         true -> value + 1u32,
         false -> 4294967295u32
     }
@@ -201,8 +208,9 @@ machine propagate_callable_loop(
     count: u32
 ) -> u32
     requires index <= machines.length
-    terminates by machines.length - index {
-    match index < machines.length {
+    terminates by machines.length - index
+{
+    let outcome: u32 = match index < machines.length {
         false -> count,
         true -> {
             let node: MachineCallableNode = machines[index];
@@ -224,7 +232,8 @@ machine propagate_callable_loop(
             };
             propagate_callable_loop(machines, by_symbol_demanded, out_demanded, index + 1u64, next_count)
         }
-    }
+    };
+    outcome
 }
 
 use {compiler_foundation}/dense/epoch_table.omg as epoch;
@@ -272,8 +281,9 @@ public machine propagate_callable_type_demand_with_epoch(
         count: u32
     ) -> u32
         requires index <= machines.length
-        terminates by machines.length - index {
-        match index < machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: u32 = match index < machines.length {
             false -> count,
             true -> {
                 let node: MachineCallableNode = machines[index];
@@ -308,7 +318,8 @@ public machine propagate_callable_type_demand_with_epoch(
                 };
                 propagate_epoch_loop(machines, demand_table, demand_slots, out_demanded, index + 1u64, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -318,7 +329,7 @@ public machine machine_matches_deferred_scope(
     is_build_dep: bool8,
     is_selected_file: bool8
 ) -> bool8 {
-    match scope == SCOPE_ALL {
+    let outcome: bool8 = match scope == SCOPE_ALL {
         true -> true,
         false ->
             match scope == SCOPE_BUILD_AND_TOOLCHAIN {
@@ -333,7 +344,8 @@ public machine machine_matches_deferred_scope(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine should_include_conformance_in_demand(
@@ -349,15 +361,17 @@ machine find_symbol_in_pending(
     index: u64
 ) -> u64
     requires index <= pending_symbols.length
-    terminates by pending_symbols.length - index {
-    match index < pending_symbols.length {
+    terminates by pending_symbols.length - index
+{
+    let outcome: u64 = match index < pending_symbols.length {
         false -> pending_symbols.length,
         true ->
             match pending_symbols[index] == target {
                 true -> index,
                 false -> find_symbol_in_pending(pending_symbols, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine pending_strictly_ascending_loop(
@@ -365,8 +379,9 @@ machine pending_strictly_ascending_loop(
     index: u64
 ) -> bool8
     requires index <= pending_symbols.length
-    terminates by pending_symbols.length - index {
-    match index < pending_symbols.length {
+    terminates by pending_symbols.length - index
+{
+    let outcome: bool8 = match index < pending_symbols.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -377,7 +392,8 @@ machine pending_strictly_ascending_loop(
                         true -> pending_strictly_ascending_loop(pending_symbols, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_symbol_loop(
@@ -388,8 +404,9 @@ machine binary_search_symbol_loop(
 ) -> u64
     requires low <= pending_symbols.length
     requires span <= pending_symbols.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> pending_symbols.length,
         false -> {
             let half: u64 = span / 2u64;
@@ -409,14 +426,15 @@ machine binary_search_symbol_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_symbol_in_pending_sorted(
     pending_symbols: @[u32],
     target: u32
 ) -> u64 {
-    match pending_symbols.length > 0u64 {
+    let outcome: u64 = match pending_symbols.length > 0u64 {
         false -> pending_symbols.length,
         true -> {
             let first: u32 = pending_symbols[0u64];
@@ -431,7 +449,8 @@ machine find_symbol_in_pending_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MarkSelectedResult [copy] {
@@ -449,8 +468,9 @@ machine mark_selected_pending_loop(
     taken_count: u32
 ) -> MarkSelectedResult
     requires index <= selected_symbols.length
-    terminates by selected_symbols.length - index {
-    match index < selected_symbols.length {
+    terminates by selected_symbols.length - index
+{
+    let outcome: MarkSelectedResult = match index < selected_symbols.length {
         false -> MarkSelectedResult { ok: true, taken_count: taken_count },
         true -> {
             let sym: u32 = selected_symbols[index];
@@ -492,7 +512,8 @@ machine mark_selected_pending_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_remaining_pending_loop(
@@ -503,8 +524,9 @@ machine collect_remaining_pending_loop(
     written: u32
 ) -> u32
     requires index <= pending_symbols.length
-    terminates by pending_symbols.length - index {
-    match index < pending_symbols.length {
+    terminates by pending_symbols.length - index
+{
+    let outcome: u32 = match index < pending_symbols.length {
         false -> written,
         true -> {
             let is_taken: bool8 = match index < taken_flags.length {
@@ -519,7 +541,8 @@ machine collect_remaining_pending_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine partition_pending_batch(
@@ -544,7 +567,7 @@ public machine partition_pending_batch(
         0u64,
         0u32
     );
-    match marked.ok {
+    let outcome: PartitionSummary = match marked.ok {
         false -> PartitionSummary {
                 status: PARTITION_MISSING_PENDING,
                 taken_count: 0u32,
@@ -558,5 +581,6 @@ public machine partition_pending_batch(
                 remaining_count: remaining
             }
         }
-    }
+    };
+    outcome
 }

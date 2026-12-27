@@ -54,7 +54,8 @@ data AbiDriverBuffers [linear] {
 machine release_abi_buffers(
     bufs: AbiDriverBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let AbiDriverBuffers {
         borrowed_seal_buffer,
         borrowed_reencode_buffer,
@@ -92,39 +93,45 @@ data AbiDriverBuffersOutcome {
 
 machine alloc_abi_buffers(
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(512u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(512u64) {
         |dyn|::CreateOutcome::Failed -> AbiDriverBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as bs } -> a1(move bs)
-    }
+    };
+    outcome
 }
 
 machine a1(
     bs: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(512u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(512u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as br } -> a2(move bs, move br)
-    }
+    };
+    outcome
 }
 
 machine a2(
     bs: |dyn|::DynamicBuffer<u8>,
     br: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as pb } -> a3(move bs, move br, move pb)
-    }
+    };
+    outcome
 }
 
 machine a3(
@@ -132,8 +139,9 @@ machine a3(
     br: |dyn|::DynamicBuffer<u8>,
     pb: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -141,7 +149,8 @@ machine a3(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as eb } -> a4(move bs, move br, move pb, move eb)
-    }
+    };
+    outcome
 }
 
 machine a4(
@@ -150,8 +159,9 @@ machine a4(
     pb: |dyn|::DynamicBuffer<u8>,
     eb: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(16384u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(16384u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -160,7 +170,8 @@ machine a4(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as dg } -> a5(move bs, move br, move pb, move eb, move dg)
-    }
+    };
+    outcome
 }
 
 machine a5(
@@ -170,8 +181,9 @@ machine a5(
     eb: |dyn|::DynamicBuffer<u8>,
     dg: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -181,7 +193,8 @@ machine a5(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as fl } -> a6(move bs, move br, move pb, move eb, move dg, move fl)
-    }
+    };
+    outcome
 }
 
 machine a6(
@@ -192,8 +205,9 @@ machine a6(
     dg: |dyn|::DynamicBuffer<u8>,
     fl: |dyn|::DynamicBuffer<bool8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<bool8>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<bool8>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -204,7 +218,8 @@ machine a6(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as cv } -> a7(move bs, move br, move pb, move eb, move dg, move fl, move cv)
-    }
+    };
+    outcome
 }
 
 machine a7(
@@ -216,8 +231,9 @@ machine a7(
     fl: |dyn|::DynamicBuffer<bool8>,
     cv: |dyn|::DynamicBuffer<bool8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterUnit>(128u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterUnit>(128u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -229,7 +245,8 @@ machine a7(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as un } -> a8(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un)
-    }
+    };
+    outcome
 }
 
 machine a8(
@@ -242,8 +259,9 @@ machine a8(
     cv: |dyn|::DynamicBuffer<bool8>,
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterView>(176u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<|register_vocabulary|::RegisterView>(176u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -256,7 +274,8 @@ machine a8(
             AbiDriverBuffersOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as vw } -> a9(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw)
-    }
+    };
+    outcome
 }
 
 machine a9(
@@ -270,8 +289,9 @@ machine a9(
     un: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterUnit>,
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(4096u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(4096u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -286,7 +306,8 @@ machine a9(
         },
         |dyn|::CreateOutcome::Ok { buffer as param_count } ->
             a10(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count)
-    }
+    };
+    outcome
 }
 
 machine a10(
@@ -301,8 +322,9 @@ machine a10(
     vw: |dyn|::DynamicBuffer<|register_vocabulary|::RegisterView>,
     param_count: |dyn|::DynamicBuffer<u8>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(1536u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u16>(1536u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -318,7 +340,8 @@ machine a10(
         },
         |dyn|::CreateOutcome::Ok { buffer as up } ->
             a11(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count, move up)
-    }
+    };
+    outcome
 }
 
 machine a11(
@@ -334,8 +357,9 @@ machine a11(
     param_count: |dyn|::DynamicBuffer<u8>,
     up: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(256u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u16>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -352,7 +376,8 @@ machine a11(
         },
         |dyn|::CreateOutcome::Ok { buffer as vp } ->
             a12(move bs, move br, move pb, move eb, move dg, move fl, move cv, move un, move vw, move param_count, move up, move vp)
-    }
+    };
+    outcome
 }
 
 machine a12(
@@ -369,8 +394,9 @@ machine a12(
     up: |dyn|::DynamicBuffer<u16>,
     vp: |dyn|::DynamicBuffer<u16>
 ) -> AbiDriverBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(256u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: AbiDriverBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(256u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move bs);
             |dyn|::release::<u8>(move br);
@@ -404,7 +430,8 @@ machine a12(
                     pres_names: move pn
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data TargetAbiDriverRequest [copy] {
@@ -558,8 +585,9 @@ public machine plan_and_verify_target_abi(
     workspace: @mutable TargetAbiDriverWorkspace,
     request: TargetAbiDriverRequest
 ) -> TargetAbiDriverReport
-    reaches |vm|::OsPageMemory {
-    match alloc_abi_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TargetAbiDriverReport = match alloc_abi_buffers() {
         AbiDriverBuffersOutcome::Failed -> fail_driver_report(request.profile, |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL, 0u8),
         AbiDriverBuffersOutcome::Ok { bufs as raw } -> {
             mutable bufs: AbiDriverBuffers = move raw;
@@ -588,7 +616,8 @@ public machine plan_and_verify_target_abi(
             release_abi_buffers(move bufs);
             report
         }
-    }
+    };
+    outcome
 }
 
 machine find_environment(
@@ -598,15 +627,17 @@ machine find_environment(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> rows.length,
         true ->
             match rows[index].force_overlay == force_overlay && |target_profile|::native_target_eq(rows[index].target, target) {
                 true -> index,
                 false -> find_environment(rows, target, force_overlay, index + 1)
             }
-    }
+    };
+    outcome
 }
 
 // Only this module supplies the rows. An ordinary request constructs its own
@@ -641,14 +672,15 @@ machine plan_request(
         && name_pool.length == 4096u64
         && unit_pool.length == 1536u64
         && view_pool.length == 256u64
-        && pres_names.length == 256u64 {
+        && pres_names.length == 256u64
+{
     // Stage 1A: Hosted target profile, pointer/word geometry, and calling policy.
     let target_plan: |abi_and_layout|::HostedTargetPlan = |abi_and_layout|::plan_hosted_target_profile(
         request.profile,
         request.enforce_policy_override,
         request.policy_override
     );
-    transition !target_plan.ok {
+    let outcome: TargetAbiDriverReport = match !target_plan.ok {
         true -> fail_driver_report(request.profile, target_plan.refusal, target_plan.detail),
         false -> {
             // Stage 1B: Target realization facts, nominal layout IDs, and boundary value layout.
@@ -665,7 +697,7 @@ machine plan_request(
                 policy_identity,
                 request.record_storage_override_alignment
             );
-            transition !layout_plan.ok {
+            match !layout_plan.ok {
                 true -> fail_driver_report(request.profile, layout_plan.refusal, layout_plan.detail),
                 false -> {
                     // Stage 1C: Runtime-ABI contracts (activation owner, descriptor IO, scalar ref, borrowed storage, network addr).
@@ -681,7 +713,7 @@ machine plan_request(
                         request.scalar_desc,
                         request.borrowed_storage_alignment
                     );
-                    transition !runtime_plan.ok {
+                    match !runtime_plan.ok {
                         true -> fail_driver_report(request.profile, runtime_plan.refusal, runtime_plan.detail),
                         false -> {
                             // Stage 1D: Intrinsic catalog & target-architecture availability.
@@ -689,7 +721,7 @@ machine plan_request(
                                 target_plan.native_target,
                                 request.intrinsic_query
                             );
-                            transition !intrinsic_check.ok {
+                            match !intrinsic_check.ok {
                                 true -> fail_driver_report(request.profile, intrinsic_check.refusal, intrinsic_check.detail),
                                 false -> {
                                     // Stage 2A: Physical register model, preservation storage, reservations, and sealed environment.
@@ -720,7 +752,7 @@ machine plan_request(
                                                 request.requested_unit_id
                                             )
                                     };
-                                    transition !reg_env.ok {
+                                    match !reg_env.ok {
                                         true -> fail_driver_report(request.profile, reg_env.refusal, reg_env.detail),
                                         false -> {
                                             // Stage 2B: Ordinary boundary call-plan evaluation and commitment.
@@ -729,7 +761,7 @@ machine plan_request(
                                                 target_plan.native_target,
                                                 target_plan.calling_policy
                                             );
-                                            transition !call_plan.ok {
+                                            match !call_plan.ok {
                                                 true -> fail_driver_report(request.profile, call_plan.refusal, call_plan.detail),
                                                 false -> {
                                                     // Stage 3: Arch-specific lowering metadata, callback/frame protocols, and real ISA encoding agreement.
@@ -741,7 +773,7 @@ machine plan_request(
                                                         reg_env.physical_model_identity,
                                                         request.arch_lowering
                                                     );
-                                                    transition !arch_report.ok {
+                                                    match !arch_report.ok {
                                                         true -> fail_driver_report(request.profile, arch_report.refusal, arch_report.detail),
                                                         false ->
                                                             TargetAbiDriverReport {
@@ -791,7 +823,8 @@ machine plan_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verifies the full canonical 6-hosted-target matrix (`linux_x86_64`,
@@ -801,7 +834,8 @@ machine plan_request(
 public machine verify_all_six_hosted_targets(
     workspace: @mutable TargetAbiDriverWorkspace
 ) -> SixTargetMatrixReport
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable requests: [TargetAbiDriverRequest; 0];
     mutable results: [TargetAbiDriverReport; 0];
     verify_hosted_matrix_with_requests(workspace, @requests[..], @mutable results[..])
@@ -813,8 +847,9 @@ public machine verify_hosted_matrix_with_requests(
     results: @mutable [TargetAbiDriverReport]
 ) -> SixTargetMatrixReport
     reaches |vm|::OsPageMemory
-    requires requests.length == results.length {
-    match alloc_abi_buffers() {
+    requires requests.length == results.length
+{
+    let outcome: SixTargetMatrixReport = match alloc_abi_buffers() {
         AbiDriverBuffersOutcome::Failed -> SixTargetMatrixReport {
                 ok: false,
                 refusal: |refusals|::ABI_DRIVER_ERR_BUFFER_TOO_SMALL,
@@ -849,7 +884,8 @@ public machine verify_hosted_matrix_with_requests(
             release_abi_buffers(move bufs);
             report
         }
-    }
+    };
+    outcome
 }
 
 machine run_hosted_matrix_with_requests(
@@ -883,7 +919,8 @@ machine run_hosted_matrix_with_requests(
         && unit_pool.length == 1536u64
         && view_pool.length == 256u64
         && pres_names.length == 256u64
-        && requests.length == results.length {
+        && requests.length == results.length
+{
     let targets: [|target_profile|::NativeTarget; 9] = [
         |target_profile|::target_linux_x64(),
         |target_profile|::target_windows_x64(),
@@ -1002,8 +1039,9 @@ machine run_hosted_matrix_with_requests(
             && pres_names.length == 256u64
             && requests.length == results.length
             && index <= requests.length
-        terminates by requests.length - index {
-        transition index < requests.length {
+        terminates by requests.length - index
+    {
+        match index < requests.length {
             true -> {
                 results[index] = plan_request(
                     workspace,
@@ -1045,7 +1083,7 @@ machine run_hosted_matrix_with_requests(
                 )
             },
             false -> {}
-        }
+        };
     }
 
     machine run_target(
@@ -1082,8 +1120,9 @@ machine run_hosted_matrix_with_requests(
             && pres_names.length == 256u64
             && reports.length == 6u64
             && target_index <= 6u64
-        terminates by 6u64 - target_index {
-        transition target_index < 6u64 {
+        terminates by 6u64 - target_index
+    {
+        let outcome: SixTargetMatrixReport = match target_index < 6u64 {
             true -> {
                 let profile: u8 = ALL_SIX_HOSTED_PROFILES[target_index];
                 let request: TargetAbiDriverRequest = default_driver_request_for_profile(profile);
@@ -1106,7 +1145,7 @@ machine run_hosted_matrix_with_requests(
                     environments
                 );
                 reports[target_index] = report;
-                transition !report.ok {
+                match !report.ok {
                     true ->
                         SixTargetMatrixReport {
                             ok: false,
@@ -1166,7 +1205,8 @@ machine run_hosted_matrix_with_requests(
                     ]
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_unique_inner(
@@ -1175,15 +1215,17 @@ machine run_hosted_matrix_with_requests(
         right_index: u64
     ) -> bool8
         requires reports.length == 6u64 && left_index < 6u64 && right_index <= 6u64
-        terminates by 6u64 - right_index {
-        match right_index < 6u64 {
+        terminates by 6u64 - right_index
+    {
+        let outcome: bool8 = match right_index < 6u64 {
             false -> true,
             true ->
                 match |refusals|::digest32_equal(@reports[left_index].environment_identity, @reports[right_index].environment_identity) {
                     true -> false,
                     false -> check_unique_inner(reports, left_index, right_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_unique_outer(
@@ -1191,15 +1233,17 @@ machine run_hosted_matrix_with_requests(
         left_index: u64
     ) -> bool8
         requires reports.length == 6u64 && left_index <= 6u64
-        terminates by 6u64 - left_index {
-        match left_index < 6u64 {
+        terminates by 6u64 - left_index
+    {
+        let outcome: bool8 = match left_index < 6u64 {
             false -> true,
             true ->
                 match check_unique_inner(reports, left_index, left_index + 1u64) {
                     false -> false,
                     true -> check_unique_outer(reports, left_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 

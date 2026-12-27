@@ -22,8 +22,9 @@ machine check(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -43,8 +44,9 @@ data Files [linear] {
 machine files_create(
 ) -> Files
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition |companion_names|::companion_names_create() {
+    crashes? Trap
+{
+    let outcome: Files = match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             crash Trap;
         },
@@ -57,13 +59,15 @@ machine files_create(
                 rows: empty_rows
             }
         }
-    }
+    };
+    outcome
 }
 
 machine files_release(
     files: Files
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { names, .. } = move files;
     |companion_names|::companion_names_release(move names);
 }
@@ -84,7 +88,8 @@ machine add(
     start: u64,
     name: @[u8]
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u32 = |symbols|::intern_name(@mutable product.names, name);
     let end: u64 = start +| name.length;
     let symbol: u32 = |symbols|::insert_symbol_raw(product, kind, parent, id, true, 0, start, end);
@@ -100,7 +105,8 @@ machine prepare(
     product: @mutable |symbols|::ResolvedSyntaxSideTable,
     files: @mutable Files
 )
-    crashes? Trap {
+    crashes? Trap
+{
     files.build.has_package_identity = true;
     files.build.package_identity.digest[0] = 1;
     files.build.dependency_scope = |provenance|::DEP_SCOPE_BUILD;
@@ -143,7 +149,8 @@ machine query(
     written: u64,
     path: @[u8]
 ) -> |queries|::Query
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     mutable selected: |queries|::Query;
     selected.operation = operation;
     selected.occurrence = 1;
@@ -184,7 +191,8 @@ public machine test_parameter_answer_uses_the_selected_signature_and_live_formal
 )
     satisfies QueryAnswerTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: Files = files_create();
     run_parameter_answer_checks(product, @mutable files);
     files_release(move files);
@@ -195,7 +203,8 @@ machine run_parameter_answer_checks(
     files: @mutable Files
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload: [u8; 512];
     prepare(product, files);
     let selected: |queries|::Query = query(files, |ops|::BUILD_OP_PARAMETER_DESCRIPTION, 54, 64, "|h|::Ops::run::this");
@@ -233,7 +242,8 @@ public machine test_field_and_case_answers_preserve_their_own_member(
 )
     satisfies QueryAnswerTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: Files = files_create();
     run_field_and_case_checks(product, @mutable files);
     files_release(move files);
@@ -244,7 +254,8 @@ machine run_field_and_case_checks(
     files: @mutable Files
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload: [u8; 512];
     prepare(product, files);
     let field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");
@@ -288,7 +299,8 @@ public machine test_stale_or_ambiguous_source_cannot_supply_a_member(
 )
     satisfies QueryAnswerTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: Files = files_create();
     run_stale_source_checks(product, @mutable files);
     files_release(move files);
@@ -299,7 +311,8 @@ machine run_stale_source_checks(
     files: @mutable Files
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable payload: [u8; 512];
     prepare(product, files);
     mutable field: |queries|::Query = query(files, |ops|::BUILD_OP_FIELD_DESCRIPTION, 101, 107, "|h|::Data::item");

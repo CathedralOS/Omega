@@ -29,7 +29,8 @@ public trait RewriteTests {
 public data RewriteTestFn = machine(workspace: @mutable RewriteTestWorkspace) crashes? Trap;
 
 public machine with_rewrite_workspace<const Test: RewriteTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable workspace: RewriteTestWorkspace;
     Test(@mutable workspace);
 }
@@ -38,19 +39,22 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition condition {
         true -> ok(),
         _ -> fail()
     }
 
     machine ok()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -60,10 +64,11 @@ machine scan_tokens_ok(
     workspace: @mutable RewriteTestWorkspace
 ) -> u64
     ensures result <= 256u64
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.tokens[..]);
     require_true(!outcome.overflowed && outcome.token_count <= workspace.tokens.length);
-    match outcome.token_count <= 256u64 {
+    transition outcome.token_count <= 256u64 {
         true -> outcome.token_count,
         false -> {
             crash Trap;
@@ -79,7 +84,8 @@ machine plan_edits_ok(
 ) -> |plan|::PlannedEditsSliceResult
     requires token_count <= 256u64
     ensures result.edit_count <= 64u64
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |plan|::PlannedEditsSliceResult = |plan|::plan_file_edits_slices(
         source,
         @workspace.tokens[0u64..token_count],
@@ -87,7 +93,7 @@ machine plan_edits_ok(
         @mutable workspace.line_starts[..],
         @mutable workspace.edits[..]
     );
-    match outcome.edit_count <= 64u64 {
+    transition outcome.edit_count <= 64u64 {
         true -> outcome,
         false -> {
             crash Trap;
@@ -99,7 +105,8 @@ machine make_test_span(
     start: u64,
     length: u64
 ) -> |plan|::ByteSpan
-    reaches none {
+    reaches none
+{
     let end_offset: u64 = match start <= 1000000u64 && length <= 1000000u64 {
         true -> start + length,
         false -> start
@@ -111,7 +118,8 @@ machine slice_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left.length != right.length {
         true -> false,
         _ -> compare_at(left, right, 0u64)
@@ -124,16 +132,18 @@ machine slice_bytes_equal(
     ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         reaches none
-        terminates by left.length - byte_index {
-        transition byte_index < left.length {
+        terminates by left.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < left.length {
             true -> {
-                transition left[byte_index] == right[byte_index] {
+                match left[byte_index] == right[byte_index] {
                     false -> false,
                     true -> compare_at(left, right, byte_index + 1u64)
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -142,7 +152,8 @@ machine find_substring(
     needle: @[u8]
 ) -> u64
     ensures result <= haystack.length
-    reaches none {
+    reaches none
+{
     transition needle.length == 0u64 {
         true -> 0u64,
         _ -> scan_at(haystack, needle, 0u64)
@@ -156,17 +167,19 @@ machine find_substring(
         requires needle.length > 0u64 && start_index <= haystack.length
         ensures result <= haystack.length
         reaches none
-        terminates by haystack.length - start_index {
-        transition start_index < haystack.length && needle.length <= haystack.length - start_index {
+        terminates by haystack.length - start_index
+    {
+        let outcome: u64 = match start_index < haystack.length && needle.length <= haystack.length - start_index {
             false -> haystack.length,
             true -> {
                 let end_index: u64 = start_index + needle.length;
-                transition slice_bytes_equal(@haystack[start_index..end_index], needle) {
+                match slice_bytes_equal(@haystack[start_index..end_index], needle) {
                     true -> start_index,
                     _ -> scan_at(haystack, needle, start_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -174,7 +187,8 @@ public machine test_rewrite_rule_name_lookup(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|rules|::rewrite_rule_from_name("redundant-call-markers") == |rules|::RULE_REDUNDANT_CALL_MARKERS);
     require_true(|rules|::rewrite_rule_mask(|rules|::RULE_REDUNDANT_CALL_MARKERS) == |rules|::REWRITE_MASK_CALL_MARKERS);
     require_true(|rules|::rewrite_rule_from_name("redundant-terminates") == |rules|::RULE_REDUNDANT_TERMINATES);
@@ -218,7 +232,8 @@ public machine test_rewrite_terminates_multiline_and_inline_with_comments(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Multiline standalone `terminates?` line deleted completely.
     let multiline: [u8; 32] = "machine f()\n    terminates?\n{\n}\n";
     let expected_multiline: [u8; 16] = "machine f()\n{\n}\n";
@@ -276,7 +291,8 @@ public machine test_rewrite_effect_clauses_and_guaranteed_refusal(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: [u8; 80] = "machine f()\n    suspends?\n    blocks?\n    crashes? Trap\n    invokes on_ev\n{\n}\n  ";
     let expected: [u8; 18] = "machine f()\n{\n}\n  ";
     let token_count: u64 = scan_tokens_ok(@source[..], workspace);
@@ -346,7 +362,8 @@ public machine test_call_marker_selection_stays_with_the_prefix_inside_the_span(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine caller() -> u64 { suspends? blocks? work() }\n";
     let prefix: @[u8] = "blocks? work()";
     let start: u64 = find_substring(source, prefix);
@@ -359,19 +376,20 @@ public machine test_call_marker_selection_stays_with_the_prefix_inside_the_span(
     require_true(hit.status == |plan|::PLAN_OK && hit.edit_count == 1u64);
     let applied: |plan|::ApplyEditsResult = |plan|::apply_deletion_edits_slice(source, @workspace.edits[0u64..hit.edit_count], @mutable workspace.output[..]);
     require_true(applied.status == |plan|::PLAN_OK);
-    transition applied.written_length <= workspace.output.length {
+    match applied.written_length <= workspace.output.length {
         true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { suspends? work() }\n")),
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_call_marker_anchors_preserve_intervening_comments(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "machine caller() -> u64 { suspends? // keep\n    blocks? work() }\n";
     let count: u64 = scan_tokens_ok(source, workspace);
     verify_anchor(workspace, source, count, "suspends? // keep\n    blocks? work()");
@@ -384,7 +402,8 @@ public machine test_call_marker_anchors_preserve_intervening_comments(
         anchor: @[u8]
     )
         requires count <= 256u64
-        crashes? Trap {
+        crashes? Trap
+    {
         let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_CALL_MARKERS, target_kind: |plan|::TARGET_CALL_MARKER, anchor: make_test_span(find_substring(source, anchor), anchor.length), strip_suspend: true, strip_block: true }];
         let planned: |plan|::PlannedEditsSliceResult = plan_edits_ok(source, count, @candidates[..], workspace);
         require_true(planned.status == |plan|::PLAN_OK && planned.edit_count == 2u64);
@@ -394,12 +413,12 @@ public machine test_call_marker_anchors_preserve_intervening_comments(
             @workspace.edits[0u64..planned.edit_count],
             @mutable workspace.output[..]
         );
-        transition applied.status == |plan|::PLAN_OK && applied.written_length <= workspace.output.length {
+        match applied.status == |plan|::PLAN_OK && applied.written_length <= workspace.output.length {
             true -> require_true(slice_bytes_equal(@workspace.output[..applied.written_length], "machine caller() -> u64 { // keep\n    work() }\n")),
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -407,7 +426,8 @@ public machine test_rewrite_call_markers_dedup_and_refusals(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: [u8; 40] = "machine f() { suspends? blocks foo(); }\n";
     let expected: [u8; 30] = "machine f() { blocks foo(); }\n";
     let token_count: u64 = scan_tokens_ok(@source[..], workspace);
@@ -475,18 +495,20 @@ machine require_subslice_equal(
     expected: @[u8]
 )
     crashes? Trap
-    reaches none {
-    transition start <= end_offset && end_offset <= buffer.length {
+    reaches none
+{
+    match start <= end_offset && end_offset <= buffer.length {
         true -> require_true(slice_bytes_equal(@buffer[start..end_offset], expected)),
         false -> require_true(false)
-    }
+    };
 }
 
 public machine test_transaction_manifest_roundtrip_and_refusals(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let target_first: [u8; 12] = "src/main.omg";
     let target_second: [u8; 14] = "src/helper.omg";
     let expected_first_backup: [u8; 18] = "backup_000000.orig";
@@ -567,7 +589,8 @@ public machine test_transaction_commit_concurrent_edit_and_rollback_protocol(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let original_source: [u8; 28] = "machine a() terminates? { }\n";
     let modified_source: [u8; 20] = "machine stale() { }\n";
     require_true(|txn|::verify_no_concurrent_edit(@original_source[..], @original_source[..]));
@@ -624,7 +647,8 @@ public machine test_wired_all_rewrite_entrypoints(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lc: |plan|::LineColumn = |entry|::rewrite_line_col_at_offset("a\nb", 2u64);
     require_true(lc.line == 2u64 && lc.column == 1u64);
     require_true(|entry|::rewrite_rule_is_valid(|rules|::RULE_REDUNDANT_INVOKES));
@@ -638,7 +662,8 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build a 289-line source buffer containing 72 repeated machines:
     //   "machine f() terminates?\n{\n}\n\n" (29 bytes, 4 lines, 8 tokens each -> 72*29 = 2088 bytes, 289 lines > 256, 576 tokens > 256, 72 edits > 64!)
     mutable source: [u8; 2088];
@@ -711,8 +736,9 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
     )
         requires buffer.length == 2088u64 && cands.length == 72u64 && unit.length == 29u64
         requires index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             false -> {},
             true -> {
                 let base: u64 = index * 29u64;
@@ -726,7 +752,7 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
                 };
                 fill_units(buffer, cands, unit, index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_unit(
@@ -737,14 +763,15 @@ public machine test_rewrite_unbounded_slices_over_legacy_caps(
     )
         requires base <= 2059u64 && buffer.length == 2088u64 && unit.length == 29u64
         requires key <= 29u64
-        terminates by 29u64 - key {
-        transition key < 29u64 {
+        terminates by 29u64 - key
+    {
+        match key < 29u64 {
             false -> {},
             true -> {
                 buffer[base + key] = unit[key];
                 copy_unit(buffer, base, unit, key + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -752,7 +779,8 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build a 72-entry manifest (> 64 entries):
     // each entry is "backup_NNNNNN.orig\tf_NN.omg\n" (28 bytes * 72 = 2016 bytes).
     mutable manifest_buf: [u8; 2016];
@@ -785,20 +813,22 @@ public machine test_transaction_manifest_unbounded_slice_over_legacy_cap(
         position: u64
     ) -> u64
         requires buffer.length == 2016u64 && index <= 72u64 && position <= 2016u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        let selected_outcome: u64 = match index < 72u64 {
             false -> position,
             true -> {
                 mutable path: [u8; 8] = "f_00.omg";
                 path[2u64] = (48u64 + (index / 10u64)) as u8;
                 path[3u64] = (48u64 + (index % 10u64)) as u8;
                 let outcome: |txn|::ManifestWriteResult = |txn|::append_manifest_entry(index, @path[..], buffer, position);
-                transition outcome.status == |txn|::TXN_OK && outcome.next_offset <= 2016u64 {
+                match outcome.status == |txn|::TXN_OK && outcome.next_offset <= 2016u64 {
                     false -> 0u64,
                     true -> fill_manifest(buffer, index + 1u64, outcome.next_offset)
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -806,7 +836,8 @@ public machine test_rewrite_scanner_at_exact_capacity(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "stack /* 1 /* blocks? */ 2 */ 0x1_000 bytes // terminates?\n";
     let exact: |tok|::CodeTokenScanResult = |tok|::scan_code_tokens_slice(source, @mutable workspace.tokens[..3]);
     require_true(!exact.overflowed && exact.token_count == 3);
@@ -825,7 +856,8 @@ public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check(
         workspace,
         "public boundary trait Operations { machine read_count() reaches none crashes? Trap stack 4_096 bytes; }",
@@ -857,7 +889,8 @@ public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
         source: @[u8],
         expected: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let count: u64 = scan_tokens_ok(source, workspace);
         let keyword: u64 = find_substring(source, "crashes");
         let candidates: [|plan|::RewriteCandidateRow; 1] = [|plan|::RewriteCandidateRow { rule: |rules|::RULE_REDUNDANT_EFFECT_CLAUSES, target_kind: |plan|::TARGET_MACHINE_CRASHES, anchor: make_test_span(keyword, 7),.. }];
@@ -874,7 +907,7 @@ public machine test_removing_a_clause_keeps_the_next_stack_demand_intact(
             false -> {
                 crash Trap;
             }
-        }
+        };
     }
 }
 
@@ -882,7 +915,8 @@ public machine test_crashes_and_invokes_clause_boundaries_with_comparisons_and_s
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: [u8; 116] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    crashes? Trap blocks < 4u64\n    stack 4096 bytes\n{\n    1\n}";
     let expected: [u8; 84] = "machine g(blocks: u64) -> u64\n    satisfies Demo::run\n    stack 4096 bytes\n{\n    1\n}";
     let token_count: u64 = scan_tokens_ok(@source[..], workspace);
@@ -919,7 +953,8 @@ public machine test_same_line_clause_groups_coordinate_cleanly(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Multiple clauses alone on an indented line delete the entire line without conflict.
     let standalone_group: [u8; 48] = "machine f()\n    suspends? blocks? terminates?\n{}";
     let expected_standalone: [u8; 14] = "machine f()\n{}";
@@ -1095,14 +1130,15 @@ machine fill_rewrite_sentinel_loop(
 )
     requires cursor <= buffer.length
     reaches none
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    match cursor == buffer.length {
         true -> {},
         false -> {
             buffer[cursor] = value;
             fill_rewrite_sentinel_loop(buffer, value, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine all_rewrite_bytes_equal_loop(
@@ -1112,23 +1148,26 @@ machine all_rewrite_bytes_equal_loop(
 ) -> bool8
     requires cursor <= buffer.length
     reaches none
-    terminates by buffer.length - cursor {
-    transition cursor == buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: bool8 = match cursor == buffer.length {
         true -> true,
         false -> {
-            transition buffer[cursor] != value {
+            match buffer[cursor] != value {
                 true -> false,
                 false -> all_rewrite_bytes_equal_loop(buffer, value, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_rewrite_plan_apply_atomicity_and_manifest_utf8_hardening(
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `apply_deletion_edits_slice` 1-byte-short vs exact-fit and out-of-bounds edit #1 preserve output sentinel bytes.
     let source: @[u8] = "machine f() suspends? blocks? { work(); }\n";
     let expected: @[u8] = "machine f() { work(); }\n";
@@ -1257,7 +1296,8 @@ public machine test_rewrite_clause_inversion_utf8_boundaries_and_transaction_pha
     workspace: @mutable RewriteTestWorkspace
 )
     satisfies RewriteTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `expand_clause_deletion_span` clamps inverted spans without returning start > end.
     let inline_source: @[u8] = "machine f() suspends? blocks? { work(); }\n";
     let inverted_mid: |plan|::ByteSpan = |plan|::expand_clause_deletion_span(inline_source, |plan|::ByteSpan { start: 30u64, end: 5u64 });

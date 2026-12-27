@@ -35,12 +35,16 @@ machine number(
         terminates by place {
         transition {
             place == 0u64 -> {},
-            place == 1u64 || place <= value -> {
-                |console|::Console::write_byte(48i32 + (((value / place) % 10u64) as i32));
-                write_place(value, place / 10u64)
-            },
+            place == 1u64 || place <= value -> write_place_advance(value, place),
             _ -> write_place(value, place / 10u64)
         }
+
+        machine write_place_advance(value: u64, place: u64)
+        reaches |process|::StandardOutput
+        terminates by place {
+                |console|::Console::write_byte(48i32 + (((value / place) % 10u64) as i32));
+                write_place(value, place / 10u64)
+            }
     }
 }
 
@@ -48,10 +52,10 @@ machine describe(
     outcome: |checker|::Outcome
 )
     reaches |process|::StandardOutput {
-    transition outcome {
+    match outcome {
         |checker|::Outcome::Accepted -> |io|::stdout_write("accepted"),
         |checker|::Outcome::Refused { kind } -> {
-            transition {
+            match {
                 kind == |verdict|::CHECK_REFUSAL_PRECONDITION -> |io|::stdout_write("precondition"),
                 kind == |verdict|::CHECK_REFUSAL_POSTCONDITION -> |io|::stdout_write("postcondition"),
                 kind == |verdict|::CHECK_REFUSAL_DOMAIN_RESTORATION -> |io|::stdout_write("domain"),
@@ -72,7 +76,7 @@ machine describe(
         |checker|::Outcome::UnknownDiagnostic -> |io|::stdout_write("unclassified"),
         |checker|::Outcome::Timeout -> |io|::stdout_write("timeout"),
         |checker|::Outcome::Failed -> |io|::stdout_write("failed")
-    }
+    };
 }
 
 machine record(
@@ -83,7 +87,7 @@ machine record(
     reaches |process|::StandardOutput {
     let left: u32 = comparable(rust);
     let right: u32 = comparable(omega);
-    transition {
+    match {
         left == 0u32 || right == 0u32 -> {
             totals.errors = totals.errors +| 1u64;
             |io|::stdout_write("inconclusive");
@@ -108,12 +112,12 @@ machine record(
             totals.different = totals.different +| 1u64;
             |io|::stdout_write("different-kind");
         }
-    }
+    };
 
     machine comparable(
         outcome: |checker|::Outcome
     ) -> u32 {
-        match outcome {
+        transition outcome {
             |checker|::Outcome::Accepted -> 1u32,
             |checker|::Outcome::Refused { kind } -> 2u32 + (kind as u32),
             _ -> 0u32
@@ -132,7 +136,7 @@ machine standalone(
     crashes? Abort
     reaches |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory {
     let end: u64 = parent_end(path, path.length);
-    transition |arena|::open_arena(4096u64) {
+    let outcome: bool8 = match |arena|::open_arena(4096u64) {
         |arena|::ArenaOpenOutcome::Failed -> false,
         |arena|::ArenaOpenOutcome::Ready { arena as buffer } ->
             match |io|::path_join_into(move buffer, @path[..end], "build.omg") {
@@ -150,7 +154,8 @@ machine standalone(
                     absent
                 }
             }
-    }
+    };
+    outcome
 
     machine parent_end(
         path: @[u8],
@@ -178,14 +183,14 @@ machine check_path(
     crashes? Trap
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation {
-    transition path.length == 0u64 || path[0] == 45u8 || !|text|::ends_with(path, ".omg") {
+    match path.length == 0u64 || path[0] == 45u8 || !|text|::ends_with(path, ".omg") {
         true -> {
             |io|::stdout_write("invalid-path\t-\t-\t");
             |io|::stdout_write_line(path);
             totals.errors = totals.errors +| 1u64;
         },
         false -> {
-            transition blocks? standalone(path) {
+            match blocks? standalone(path) {
                 true -> blocks? compare(executable, path, environment, totals),
                 false -> {
                     |io|::stdout_write("not-standalone\t-\t-\t");
@@ -194,7 +199,7 @@ machine check_path(
                 }
             }
         }
-    }
+    };
 }
 
 machine compare(
@@ -208,7 +213,7 @@ machine compare(
     crashes? Trap
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation {
-    transition blocks? |io|::read_file_exact(path) {
+    match blocks? |io|::read_file_exact(path) {
         |io|::FileReadOutcome::Failed { .. } -> {
             |io|::stdout_write("read-error\t-\t-\t");
             |io|::stdout_write_line(path);
@@ -226,7 +231,7 @@ machine compare(
             |io|::stdout_write("\t");
             |io|::stdout_write_line(path);
         }
-    }
+    };
 }
 
 machine bytes<'view>(
@@ -253,7 +258,7 @@ machine finish(
     |io|::stdout_write(" inconclusive=");
     number(totals.errors);
     |io|::stdout_write_line("");
-    match {
+    transition {
         totals.errors != 0u64 -> 2i32,
         totals.missing != 0u64 || totals.unexpected != 0u64 || totals.different != 0u64 -> 1i32,
         _ -> 0i32
@@ -271,19 +276,34 @@ machine run(
     crashes? Trap
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation {
-    transition |io|::read_argument_exact(position) {
+    let selected_branch: |io|::ArgReadOutcome = |io|::read_argument_exact(position);
+    transition selected_branch {
         |io|::ArgReadOutcome::End ->
-            match position == 2u64 {
+            blocks? run_finish(position, totals),
+        |io|::ArgReadOutcome::Failed -> 2i32,
+        |io|::ArgReadOutcome::Ready { arena as path } -> blocks? run_advance(executable, environment, position, totals, move path)
+    }
+
+    machine run_finish(position: u64, totals: @mutable Totals) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation { transition position == 2u64 {
                 true -> usage(),
                 false -> finish(totals)
-            },
-        |io|::ArgReadOutcome::Failed -> 2i32,
-        |io|::ArgReadOutcome::Ready { arena as path } -> {
+            } }
+
+    machine run_advance(executable: @[u8], environment: @|arena|::TextList, position: u64, totals: @mutable Totals, path: |page_arena|::PageArena) -> i32
+    blocks?
+    terminates?
+    crashes? Trap
+    crashes? Abort
+    reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation {
             blocks? check_path(executable, bytes(@path), environment, totals);
             |arena|::arena_close(move path);
             blocks? run(executable, environment, position +| 1u64, totals)
         }
-    }
 }
 
 machine usage(
@@ -300,7 +320,7 @@ machine start(
     crashes? Trap
     crashes? Abort
     reaches |process|::ProcessArguments + |process|::StandardOutput + |launch|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs|::FilesystemContentRead + |fs|::FilesystemMetadataQuery + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation {
-    transition |arena|::text_list_open() {
+    let outcome: i32 = match |arena|::text_list_open() {
         |arena|::TextListOpenOutcome::Failed -> 2i32,
         |arena|::TextListOpenOutcome::Ready { list } ->
             match |io|::push_standard_inherited_env(move list, "", "", "") {
@@ -324,7 +344,8 @@ machine start(
                     code
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()

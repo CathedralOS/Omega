@@ -89,7 +89,7 @@ public machine check_callback_binder(
     binder: CallbackBinderSpec,
     cb: CallbackMachineSpec
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         binder.has_invokes || binder.reaches_closed -> BINDER_UNSERVED_FULL_INTERFACE,
         binder.has_conformance_bounds || binder.has_native_callback_params || !binder.all_static_params_standard -> BINDER_UNSERVED_FULL_INTERFACE,
         cb.static_param_count != binder.static_param_count || cb.has_conformance_bounds -> BINDER_REJECT_STATIC_PARAMS,
@@ -108,7 +108,8 @@ public machine check_callback_binder(
                 _ -> BINDER_UNSERVED_TERMINATION_PROOF
             },
         _ -> BINDER_UNSERVED_TERMINATION_PROOF
-    }
+    };
+    outcome
 }
 
 // Closes every candidate applied generic conformance occurrence in `roots[0..roots.length]`
@@ -126,7 +127,8 @@ public machine close_declared_conformance_apps(
     next_gen_sym: u32
 ) -> ConformanceAppCloseResult
     requires conf_len <= conf_table.length
-    ensures result.next_table_len <= conf_table.length {
+    ensures result.next_table_len <= conf_table.length
+{
     walk(conf_templates, type_refs, arg_pool, roots, 0u64, conf_table, conf_len, next_gen_sym, 0u32, 0u32)
 
     machine walk(
@@ -143,8 +145,9 @@ public machine close_declared_conformance_apps(
     ) -> ConformanceAppCloseResult
         requires index <= roots.length && conf_len <= conf_table.length
         ensures result.next_table_len <= conf_table.length
-        terminates by roots.length - index {
-        transition index < roots.length {
+        terminates by roots.length - index
+    {
+        let outcome: ConformanceAppCloseResult = match index < roots.length {
             true -> {
                 let occ: u64 = roots[index] as u64;
                 match occ >= type_refs.length {
@@ -225,7 +228,8 @@ public machine close_declared_conformance_apps(
                     next_table_len: conf_len,
                     next_gen_sym: gen_sym
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -237,7 +241,7 @@ public machine check_callable_param_binding(
     param_kinds: @[u8],
     arg_count: u64
 ) -> RequirementBindResult {
-    match param_kinds.length != arg_count {
+    let outcome: RequirementBindResult = match param_kinds.length != arg_count {
         true -> RequirementBindResult {
                 status: REQ_REJECT_ARITY,
                 binding_declaration: 0u32,
@@ -268,7 +272,8 @@ public machine check_callable_param_binding(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_kinds_in(
         kinds: @[u8],
@@ -276,15 +281,17 @@ public machine check_callable_param_binding(
         max_kind: u8
     ) -> bool8
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index < kinds.length {
             true ->
                 match kinds[index] <= max_kind {
                     true -> all_kinds_in(kinds, index + 1u64, max_kind),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -293,7 +300,7 @@ public machine check_requirement_value_binding(
     param_kinds: @[u8],
     arg_count: u64
 ) -> RequirementBindResult {
-    match all_const_or_value(param_kinds, 0u64) {
+    let outcome: RequirementBindResult = match all_const_or_value(param_kinds, 0u64) {
         false -> RequirementBindResult {
                 status: REQ_SKIPPED,
                 binding_declaration: 0u32,
@@ -316,22 +323,25 @@ public machine check_requirement_value_binding(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_const_or_value(
         kinds: @[u8],
         index: u64
     ) -> bool8
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index < kinds.length {
             true ->
                 match kinds[index] == |qp|::PARAM_KIND_CONST || kinds[index] == |qp|::PARAM_KIND_VALUE {
                     true -> all_const_or_value(kinds, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -354,8 +364,9 @@ public machine find_provider_method_range(
     ) -> u64
         requires lo <= hi && hi <= rows.length
         ensures result <= rows.length
-        terminates by hi - lo {
-        match lo == hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo == hi {
             true -> lo,
             false -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -374,7 +385,8 @@ public machine find_provider_method_range(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_end(
@@ -384,14 +396,16 @@ public machine find_provider_method_range(
     ) -> u64
         requires index <= rows.length
         ensures result >= index && result <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index < rows.length {
             true ->
                 match rows[index].requirement == target {
                     true -> scan_end(rows, target, index + 1u64),
                     _ -> index
                 },
             _ -> index
-        }
+        };
+        outcome
     }
 }

@@ -19,11 +19,15 @@ public data Installation {
     case Ready(roots: Roots);
 }
 
-public machine install(scope: @mutable |inputs|::Scope, enabled: bool8) -> Installation
+public machine install(
+    scope: @mutable |inputs|::Scope,
+    enabled: bool8
+) -> Installation
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: Installation = match {
         !enabled -> Installation::Absent,
         scope.header.count == 0 && !|inputs|::retain(scope, ".::/", true) -> Installation::Absent,
         _ -> {
@@ -31,16 +35,13 @@ public machine install(scope: @mutable |inputs|::Scope, enabled: bool8) -> Insta
             let saved: |inputs|::Scope = move $scope;
             $scope = |inputs|::empty(windows);
             let { windows as _, header, storage } = move saved;
-            transition move storage {
+            match move storage {
                 |inputs|::Storage::Empty -> Installation::Absent,
                 |inputs|::Storage::Mapped { entries as buffered, names as paths } -> {
                     mutable entries: |db|::DynamicBuffer<|mounts|::MountEntry> = move buffered;
-                    let opened: u64 = blocks? pin(
-                        |db|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries),
-                        |db|::as_slice::<u8>(@paths), header.count, 0
-                    );
+                    let opened: u64 = blocks? pin(|db|::as_mut_slice::<|mounts|::MountEntry>(@mutable entries), |db|::as_slice::<u8>(@paths), header.count, 0);
                     let roots: Roots = Roots { header: header, entries: move entries, paths: move paths };
-                    transition opened == header.count {
+                    match opened == header.count {
                         true -> Installation::Ready { roots: move roots },
                         false -> {
                             release_prefix(move roots, opened);
@@ -50,20 +51,27 @@ public machine install(scope: @mutable |inputs|::Scope, enabled: bool8) -> Insta
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
-machine pin(entries: @mutable [|mounts|::MountEntry], pool: @[u8], count: u64, index: u64) -> u64
+machine pin(
+    entries: @mutable [|mounts|::MountEntry],
+    pool: @[u8],
+    count: u64,
+    index: u64
+) -> u64
     requires index <= count
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
     blocks?
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: u64 = match {
         index == count || index >= entries.length -> index,
         _ -> {
-            let host_path: @[u8] = |names|::host(entries[index], pool);
+            let host_path: @[u8] = |names|::host (entries[index], pool);
             let fd: i32 = blocks? |live|::DirectoryHost::anchor(host_path);
-            transition fd >= 0 {
+            match fd >= 0 {
                 false -> index,
                 true -> {
                     entries[index].backing_id = fd as u64;
@@ -71,36 +79,50 @@ machine pin(entries: @mutable [|mounts|::MountEntry], pool: @[u8], count: u64, i
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
-public machine release(roots: Roots)
-    reaches |vm|::OsPageMemory {
+public machine release(
+    roots: Roots
+)
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = roots.header.count;
     release_prefix(move roots, count);
 }
 
-machine release_prefix(roots: Roots, count: u64)
-    reaches |vm|::OsPageMemory {
+machine release_prefix(
+    roots: Roots,
+    count: u64
+)
+    reaches |vm|::OsPageMemory
+{
     let { header as _, entries, paths } = move roots;
     close_prefix(|db|::as_slice::<|mounts|::MountEntry>(@entries), count);
     |db|::release::<|mounts|::MountEntry>(move entries);
     |db|::release::<u8>(move paths);
 }
 
-machine close_prefix(entries: @[|mounts|::MountEntry], count: u64)
-    terminates by count {
-    transition {
+machine close_prefix(
+    entries: @[|mounts|::MountEntry],
+    count: u64
+)
+    terminates by count
+{
+    match {
         count == 0 || count > entries.length -> {},
         _ -> {
             let fd: u64 = entries[count - 1].backing_id;
             match fd <= 2147483647 {
-                true -> { _ = |live|::DirectoryHost::close(fd as i32); },
+                true -> {
+                    _ = |live|::DirectoryHost::close(fd as i32);
+                },
                 false -> {}
             };
             close_prefix(entries, count - 1)
         }
-    }
+    };
 }
 
 public machine locate(
@@ -128,7 +150,8 @@ public machine open(
     mode: u32
 ) -> Opened
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let native: i32 = blocks? resolve(path, guest, false, flags, mode);
     Opened {
         fd: native,
@@ -136,9 +159,13 @@ public machine open(
     }
 }
 
-public machine inspect(roots: @Roots, guest: @[u8]) -> i32
+public machine inspect(
+    roots: @Roots,
+    guest: @[u8]
+) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     blocks? resolve(locate(roots, guest), guest, true, 0, 0)
 }
 
@@ -150,7 +177,8 @@ machine resolve(
     mode: u32
 ) -> i32
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |fs|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     // Access mode, create, truncate, append and temporary file creation
     // can all affect the host even before a guest issues a write.
     let writes: bool8 = (flags & (3u32 | 64u32 | 512u32 | 1024u32 | 4194304u32)) != 0;
@@ -165,8 +193,11 @@ machine resolve(
     }
 }
 
-public machine finish(active: Installation)
-    reaches |vm|::OsPageMemory {
+public machine finish(
+    active: Installation
+)
+    reaches |vm|::OsPageMemory
+{
     transition move active {
         Installation::Absent -> {},
         Installation::Ready { roots } -> release(move roots)

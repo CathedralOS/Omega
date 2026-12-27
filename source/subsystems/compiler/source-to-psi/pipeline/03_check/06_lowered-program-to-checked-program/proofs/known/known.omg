@@ -144,8 +144,9 @@ machine equations_contain_application(
 ) -> bool8
     requires equation_count <= equations.length
     requires cursor <= equation_count
-    terminates by equation_count - cursor {
-    transition cursor == equation_count {
+    terminates by equation_count - cursor
+{
+    let outcome: bool8 = match cursor == equation_count {
         true -> false,
         false -> {
             let fact_index: u64 = equations[cursor];
@@ -156,12 +157,13 @@ machine equations_contain_application(
                     row.is_application_equality && row.application_id == application_id && known_carrier_equals(row.carrier, carrier)
                 }
             };
-            transition matched {
+            match matched {
                 true -> true,
                 false -> equations_contain_application(facts, equations, equation_count, application_id, carrier, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `known.rs:2403-2430`: when a derived fact is
@@ -175,13 +177,14 @@ public machine register_derived_application_literal(
     equation_count: u64
 ) -> RegisterApplicationResult
     requires equation_count <= equations.length
-    ensures result.equation_count <= equations.length {
-    transition derived_fact_index >= facts.length {
+    ensures result.equation_count <= equations.length
+{
+    let outcome: RegisterApplicationResult = match derived_fact_index >= facts.length {
         true -> RegisterApplicationResult { registered: false, equation_count: equation_count },
         false -> {
             let derived: KnownFactEquation = facts[derived_fact_index];
             let eligible: bool8 = derived.is_application_equality && derived.application_id != 0u64 && known_rhs_is_literal(derived.rhs_kind);
-            transition {
+            match {
                 !eligible -> RegisterApplicationResult { registered: false, equation_count: equation_count },
                 equations_contain_application(facts, @equations[..], equation_count, derived.application_id, derived.carrier, 0u64) ->
                     RegisterApplicationResult { registered: false, equation_count: equation_count },
@@ -192,7 +195,8 @@ public machine register_derived_application_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_sorted_entry_step(
@@ -200,14 +204,15 @@ machine insert_sorted_entry_step(
     entry_index: u64
 )
     requires entry_index < entries.length
-    terminates by entry_index {
-    transition entry_index == 0u64 {
+    terminates by entry_index
+{
+    match entry_index == 0u64 {
         true -> {},
         false -> {
             let prev_index: u64 = entry_index - 1u64;
             let previous: ApplicationIndexEntry = entries[prev_index];
             let current: ApplicationIndexEntry = entries[entry_index];
-            transition compare_index_entries(previous, current) == 1i8 {
+            match compare_index_entries(previous, current) == 1i8 {
                 false -> {},
                 true -> {
                     entries[prev_index] = current;
@@ -216,7 +221,7 @@ machine insert_sorted_entry_step(
                 }
             }
         }
-    }
+    };
 }
 
 machine sift_down_application_entry(
@@ -227,7 +232,8 @@ machine sift_down_application_entry(
 )
     requires heap_len <= entries.length
     requires root < heap_len
-    terminates by steps_left {
+    terminates by steps_left
+{
     match steps_left == 0u64 {
         true -> {},
         false -> {
@@ -258,7 +264,7 @@ machine sift_down_application_entry(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_application_entries(
@@ -268,7 +274,8 @@ machine heapify_application_entries(
 )
     requires heap_len <= entries.length
     requires remaining <= heap_len
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -276,7 +283,7 @@ machine heapify_application_entries(
             sift_down_application_entry(entries, heap_len, index, heap_len);
             heapify_application_entries(entries, heap_len, index)
         }
-    }
+    };
 }
 
 machine heapsort_extract_application_entries(
@@ -284,7 +291,8 @@ machine heapsort_extract_application_entries(
     end: u64
 )
     requires end <= entries.length
-    terminates by end {
+    terminates by end
+{
     match end <= 1u64 {
         true -> {},
         false -> {
@@ -296,7 +304,7 @@ machine heapsort_extract_application_entries(
             sift_down_application_entry(entries, last, 0u64, last);
             heapsort_extract_application_entries(entries, last)
         }
-    }
+    };
 }
 
 machine sort_application_entries_step(
@@ -306,8 +314,9 @@ machine sort_application_entries_step(
 )
     requires entry_count <= entries.length
     requires cursor <= entry_count
-    terminates by entry_count - cursor {
-    transition cursor == entry_count {
+    terminates by entry_count - cursor
+{
+    match cursor == entry_count {
         true -> {},
         false -> {
             match cursor == 0u64 && entry_count > 16u64 {
@@ -321,7 +330,7 @@ machine sort_application_entries_step(
                 }
             }
         }
-    }
+    };
 }
 
 machine dedup_application_entries_step(
@@ -335,14 +344,15 @@ machine dedup_application_entries_step(
     requires write_count > 0u64
     requires write_count <= read_index
     ensures result <= entry_count
-    terminates by entry_count - read_index {
-    transition read_index >= entry_count || write_count >= entry_count {
+    terminates by entry_count - read_index
+{
+    let outcome: u64 = match read_index >= entry_count || write_count >= entry_count {
         true -> write_count,
         false -> {
             let prior: ApplicationIndexEntry = entries[write_count - 1u64];
             let candidate: ApplicationIndexEntry = entries[read_index];
             let same_key: bool8 = compare_application_key(prior.application_id, prior.carrier, candidate.application_id, candidate.carrier) == 0i8;
-            transition same_key {
+            match same_key {
                 true -> dedup_application_entries_step(entries, entry_count, read_index + 1u64, write_count),
                 false -> {
                     entries[write_count] = candidate;
@@ -350,7 +360,8 @@ machine dedup_application_entries_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_application_index_step(
@@ -365,8 +376,9 @@ machine append_application_index_step(
     requires cursor <= equation_count
     requires entry_count <= entries.length
     ensures result <= entries.length
-    terminates by equation_count - cursor {
-    transition cursor == equation_count {
+    terminates by equation_count - cursor
+{
+    let outcome: u64 = match cursor == equation_count {
         true -> entry_count,
         false -> {
             let fact_index: u64 = equations[cursor];
@@ -389,7 +401,8 @@ machine append_application_index_step(
             };
             append_application_index_step(facts, equations, equation_count, cursor + 1u64, entries, next_count)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `known.rs:2003-2020`: incrementally indexes new application equations
@@ -405,22 +418,23 @@ public machine update_application_index(
 ) -> ApplicationIndexState
     requires equation_count <= equations.length
     requires state.entry_count <= entries.length
-    ensures result.entry_count <= entries.length {
-    transition equation_count <= state.indexed_equations {
+    ensures result.entry_count <= entries.length
+{
+    let outcome: ApplicationIndexState = match equation_count <= state.indexed_equations {
         true -> state,
         false -> {
             let appended_count: u64 = append_application_index_step(facts, equations, equation_count, state.indexed_equations, entries, state.entry_count);
-            let final_count: u64 = match appended_count !=
-            state.entry_count && appended_count > 1u64 {
-                false -> appended_count, true -> {
+            let final_count: u64 = match appended_count != state.entry_count && appended_count > 1u64 {
+                false -> appended_count,
+                true -> {
                     sort_application_entries_step(entries, appended_count, 1u64);
                     dedup_application_entries_step(entries, appended_count, 1u64, 1u64)
                 }
-            }
-            ;
+            };
             ApplicationIndexState { entry_count: final_count, indexed_equations: equation_count }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_application_entry(
@@ -432,19 +446,20 @@ machine binary_search_application_entry(
 ) -> u64
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> NO_EQUATION_INDEX,
         false -> {
             let remaining_minus_one: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_minus_one && half_span < entries.length - low_index {
+            match half_span <= remaining_minus_one && half_span < entries.length - low_index {
                 false -> NO_EQUATION_INDEX,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     let entry: ApplicationIndexEntry = entries[mid_index];
                     let cmp: i8 = compare_application_key(entry.application_id, entry.carrier, application_id, carrier);
-                    transition {
+                    match {
                         cmp == 0i8 -> entry.equation_index,
                         cmp == -1i8 -> {
                             let next_low: u64 = mid_index + 1u64;
@@ -459,7 +474,8 @@ machine binary_search_application_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `known.rs:2048-2061`: looks up `(application_id, carrier)` in the
@@ -472,8 +488,9 @@ public machine lookup_application_equation(
     application_id: u64,
     carrier: KnownScalarCarrier
 ) -> u64
-    requires entry_count <= entries.length {
-    transition entry_count == 0u64 || available_eq_len == 0u64 || application_id == 0u64 {
+    requires entry_count <= entries.length
+{
+    let outcome: u64 = match entry_count == 0u64 || available_eq_len == 0u64 || application_id == 0u64 {
         true -> NO_EQUATION_INDEX,
         false -> {
             let found_eq: u64 = binary_search_application_entry(entries, 0u64, entry_count, application_id, carrier);
@@ -482,7 +499,8 @@ public machine lookup_application_equation(
                 false -> NO_EQUATION_INDEX
             }
         }
-    }
+    };
+    outcome
 }
 
 // Discharges a goal `ScalarTerm::Application(app, carrier) == literal` against
@@ -499,9 +517,10 @@ public machine discharge_application_literal_goal(
     goal_rhs_bits: u64
 ) -> ApplicationDischargeResult
     requires available_eq_len <= equations.length
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let eq_index: u64 = lookup_application_equation(entries, entry_count, available_eq_len, application_id, carrier);
-    transition {
+    let outcome: ApplicationDischargeResult = match {
         eq_index == NO_EQUATION_INDEX || eq_index >= available_eq_len || !known_rhs_is_literal(goal_rhs_kind) ->
             ApplicationDischargeResult {
                 discharged: false,
@@ -510,7 +529,7 @@ public machine discharge_application_literal_goal(
             },
         _ -> {
             let fact_index: u64 = equations[eq_index];
-            transition fact_index >= facts.length {
+            match fact_index >= facts.length {
                 true -> ApplicationDischargeResult {
                         discharged: false,
                         equation_index: NO_EQUATION_INDEX,
@@ -535,5 +554,6 @@ public machine discharge_application_literal_goal(
                 }
             }
         }
-    }
+    };
+    outcome
 }

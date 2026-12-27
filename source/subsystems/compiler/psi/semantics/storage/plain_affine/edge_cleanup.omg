@@ -39,13 +39,14 @@ public machine plan_edge_cleanup(
         count: u64
     ) -> EdgeCleanup
         requires remaining <= homes.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: EdgeCleanup = match remaining == 0 {
             true -> EdgeCleanup { valid: true, count: count },
             false -> {
                 let home: CleanupHome = homes[remaining - 1];
                 let id: u64 = home.structural_type;
-                transition {
+                match {
                     home.place == 0 || id == 0 || id > dispositions.length -> EdgeCleanup { .. },
                     home.consumed || home.explicitly_retired || home.needed || home.pinned ->
                         visit(homes, retained_prefix, dispositions, places, remaining - 1, count),
@@ -58,6 +59,7 @@ public machine plan_edge_cleanup(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

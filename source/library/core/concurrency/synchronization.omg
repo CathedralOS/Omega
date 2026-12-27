@@ -38,7 +38,8 @@ machine require_acquisition_progress(
     progress: SynchronizationAcquisition
 )
     reaches none
-    requires progress in SynchronizationAcquisition::FairAcquisition {
+    requires progress in SynchronizationAcquisition::FairAcquisition
+{
 }
 
 // All waiters recheck the predicate after wake or mismatch. Only sleep on
@@ -48,7 +49,8 @@ machine park(
     observed: u64
 )
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let progress: SynchronizationAcquisition = AtomicParking::acquisition_progress();
     require_acquisition_progress(progress);
     let _outcome: |wait_wake|::WaitOutcome = blocks? AtomicParking::wait(word, observed);
@@ -57,7 +59,8 @@ machine park(
 machine notify(
     word: @AtomicU64
 )
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let _count: |wait_wake|::WakeCount = AtomicParking::wake_one(word);
 }
 
@@ -73,7 +76,8 @@ public domain<T> Lock<T>::Initialized<T> access |layout|::IssuedBy<|reflect|::ca
 public machine new_lock<T>(
     value: T
 ) -> Lock<T> in Initialized<T>
-    reaches none {
+    reaches none
+{
     mutable lock: Lock<T>;
     lock.value.store(move value, NoOrdering);
     move lock as + Initialized<T>
@@ -99,14 +103,24 @@ machine reserve(
     word: @AtomicU64
 )
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let previous: u64 = word.swap(1u64, Receive);
     transition previous == 0u64 {
         true -> {},
-        false -> {
-            blocks? park(word, previous);
-            blocks? reserve(word)
-        }
+        false -> blocks? reserve_advance(word, previous)
+    }
+
+    machine reserve_advance(
+        word: @AtomicU64,
+        previous: u64
+    )
+        reaches |wait_wake|::WaitWake
+        blocks?
+        requires previous > 0u64
+    {
+        blocks? park(word, previous);
+        blocks? reserve(word)
     }
 }
 
@@ -114,7 +128,8 @@ public machine acquire<'storage, T>(
     lock: @'storage Lock<T> in Initialized<T>
 ) -> Guard<'storage, T> in Held<T>
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     blocks? reserve(@lock.held);
     let guard: Guard<'storage, T> = Guard { lock: lock, seal: ReleaseSeal::Active { debt: Debt { } } };
     guard as + Held<T>
@@ -123,7 +138,8 @@ public machine acquire<'storage, T>(
 public machine protected_value<'storage, T [copy]>(
     guard: @Guard<'storage, T> in Held<T>
 ) -> T
-    reaches none {
+    reaches none
+{
     guard.lock.value.load(NoOrdering)
 }
 
@@ -131,14 +147,16 @@ public machine set_protected_value<'storage, T>(
     guard: @mutable Guard<'storage, T> in Held<T>,
     value: T
 )
-    reaches none {
+    reaches none
+{
     guard.lock.value.store(move value, NoOrdering);
 }
 
 public machine release<'storage, T>(
     guard: Guard<'storage, T> in Held<T>
 )
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let token: Guard<'storage, T> = move guard as - Held<T>;
     let Guard { lock, seal } = move token;
     settle_release(move seal);
@@ -167,7 +185,8 @@ public machine permit_pool<Pool>(
     capacity: u64
 ) -> PermitPool<Pool> in Bounded<Pool>
     reaches none
-    requires capacity > 0u64 {
+    requires capacity > 0u64
+{
     mutable pool: PermitPool<Pool>;
     pool.available.store(capacity, Publish);
     move pool as + Bounded<Pool>
@@ -177,20 +196,39 @@ machine take_capacity(
     available: @AtomicU64
 )
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let observed: u64 = available.load(Receive);
     transition observed == 0u64 {
-        true -> {
-            blocks? park(available, observed);
-            blocks? take_capacity(available)
-        },
-        false -> {
-            let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = available
-                .compare_exchange(observed, observed - 1u64, Receive, NoOrdering);
-            transition attempt {
-                |layout|::AtomicCompareExchangeOutcome::Exchanged -> {},
-                |layout|::AtomicCompareExchangeOutcome::Mismatched { .. } -> blocks? take_capacity(available)
-            }
+        true -> blocks? take_capacity_advance(available, observed),
+        false -> blocks? take_capacity_advance_2(available, observed)
+    }
+
+    machine take_capacity_advance(
+        available: @AtomicU64,
+        observed: u64
+    )
+        reaches |wait_wake|::WaitWake
+        blocks?
+        requires observed == 0u64
+    {
+        blocks? park(available, observed);
+        blocks? take_capacity(available)
+    }
+
+    machine take_capacity_advance_2(
+        available: @AtomicU64,
+        observed: u64
+    )
+        reaches |wait_wake|::WaitWake
+        blocks?
+        requires observed > 0u64
+    {
+        let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = available
+            .compare_exchange(observed, observed - 1u64, Receive, NoOrdering);
+        transition attempt {
+            |layout|::AtomicCompareExchangeOutcome::Exchanged -> {},
+            |layout|::AtomicCompareExchangeOutcome::Mismatched { .. } -> blocks? take_capacity(available)
         }
     }
 }
@@ -199,7 +237,8 @@ public machine acquire_permit<'storage, Pool>(
     pool: @'storage PermitPool<Pool> in Bounded<Pool>
 ) -> Permit<'storage, Pool> in Reserved<Pool>
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     blocks? take_capacity(@pool.available);
     let permit: Permit<'storage, Pool> = Permit { pool: pool, seal: CapacitySeal::Active { debt: Debt { } } };
     permit as + Reserved<Pool>
@@ -208,7 +247,8 @@ public machine acquire_permit<'storage, Pool>(
 public machine release_permit<'storage, Pool>(
     permit: Permit<'storage, Pool> in Reserved<Pool>
 )
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let token: Permit<'storage, Pool> = move permit as - Reserved<Pool>;
     let Permit { pool, seal } = move token;
     settle_capacity(move seal);
@@ -233,14 +273,25 @@ machine wait_for_change(
     pending: u64
 ) -> u64
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let observed: u64 = state.load(Receive);
     transition observed == pending {
-        true -> {
-            blocks? park(state, observed);
-            blocks? wait_for_change(state, pending)
-        },
+        true -> blocks? wait_for_change_advance(state, pending, observed),
         false -> observed
+    }
+
+    machine wait_for_change_advance(
+        state: @AtomicU64,
+        pending: u64,
+        observed: u64
+    ) -> u64
+        reaches |wait_wake|::WaitWake
+        blocks?
+        requires observed == pending
+    {
+        blocks? park(state, observed);
+        blocks? wait_for_change(state, pending)
     }
 }
 
@@ -273,7 +324,8 @@ public data Completion<'storage, T> {
 public machine oneshot<'storage, T>(
     slot: @'storage mutable Slot<T>
 ) -> Completion<'storage, T>
-    reaches none {
+    reaches none
+{
     slot.state.store(EMPTY, Publish);
     let obligation: Obligation<'storage, T> = Obligation { slot: slot, seal: FulfillmentSeal::Active { debt: Debt { } } };
     let awaiter: Await<'storage, T> = Await { slot: slot, seal: WaitSeal::Active { debt: Debt { } } };
@@ -287,7 +339,8 @@ public machine fulfill<'storage, T>(
     obligation: Obligation<'storage, T> in Pending<T>,
     value: T
 )
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let token: Obligation<'storage, T> = move obligation as - Pending<T>;
     let Obligation { slot, seal } = move token;
     settle_fulfillment(move seal);
@@ -300,7 +353,8 @@ public machine wait<'storage, T>(
     awaiter: Await<'storage, T> in Waiting<T>
 ) -> T
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let token: Await<'storage, T> = move awaiter as - Waiting<T>;
     let Await { slot, seal } = move token;
     settle_wait(move seal);
@@ -364,7 +418,8 @@ public data ReceiverCloseOutcome<T> {
 public machine channel<'storage, T>(
     slot: @'storage mutable Slot<T>
 ) -> Channel<'storage, T>
-    reaches none {
+    reaches none
+{
     slot.state.store(EMPTY, Publish);
     let sender: ChannelSender<'storage, T> = ChannelSender { slot: slot, seal: CloseSeal::Active { debt: Debt { } } };
     let receiver: ChannelReceiver<'storage, T> = ChannelReceiver {
@@ -385,15 +440,16 @@ public machine send<'storage, T>(
     value: T
 ) -> SendOutcome<T>
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let observed: u64 = blocks? wait_for_change(@sender.slot.state, FULL);
-    transition (observed & RECEIVER_CLOSED) != 0u64 {
+    let outcome: SendOutcome<T> = match (observed & RECEIVER_CLOSED) != 0u64 {
         true -> SendOutcome::<T>::Closed { value: move value },
         false -> {
             sender.slot.payload.store(move value, NoOrdering);
             let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = sender.slot.state
                 .compare_exchange(EMPTY, FULL, ReceivePublish, Receive);
-            transition attempt {
+            match attempt {
                 |layout|::AtomicCompareExchangeOutcome::Exchanged -> {
                     notify(@sender.slot.state);
                     SendOutcome::<T>::Sent
@@ -404,25 +460,27 @@ public machine send<'storage, T>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_send<'storage, T>(
     sender: @mutable ChannelSender<'storage, T> in Open<T>,
     value: T
 ) -> TrySendOutcome<T>
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let observed: u64 = sender.slot.state.load(Receive);
-    transition (observed & RECEIVER_CLOSED) != 0u64 {
+    let outcome: TrySendOutcome<T> = match (observed & RECEIVER_CLOSED) != 0u64 {
         true -> TrySendOutcome::<T>::Closed { value: move value },
         false -> {
-            transition (observed & FULL) != 0u64 {
+            match (observed & FULL) != 0u64 {
                 true -> TrySendOutcome::<T>::Full { value: move value },
                 false -> {
                     sender.slot.payload.store(move value, NoOrdering);
                     let attempt: |layout|::AtomicCompareExchangeOutcome<u64> = sender.slot.state
                         .compare_exchange(EMPTY, FULL, ReceivePublish, Receive);
-                    transition attempt {
+                    match attempt {
                         |layout|::AtomicCompareExchangeOutcome::Exchanged -> {
                             notify(@sender.slot.state);
                             TrySendOutcome::<T>::Sent
@@ -435,13 +493,15 @@ public machine try_send<'storage, T>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine close<'storage, T>(
     sender: ChannelSender<'storage, T> in Open<T>
 )
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let token: ChannelSender<'storage, T> = move sender as - Open<T>;
     let ChannelSender { slot, seal } = move token;
     settle_close(move seal);
@@ -453,9 +513,10 @@ public machine receive<'storage, T>(
     receiver: @mutable ChannelReceiver<'storage, T> in Listening<T>
 ) -> Delivery<T>
     reaches |wait_wake|::WaitWake
-    blocks? {
+    blocks?
+{
     let observed: u64 = blocks? wait_for_change(@receiver.slot.state, EMPTY);
-    transition (observed & FULL) == 0u64 {
+    let outcome: Delivery<T> = match (observed & FULL) == 0u64 {
         true -> Delivery::<T>::Closed,
         false -> {
             let value: T = receiver.slot.payload.load(NoOrdering);
@@ -464,15 +525,17 @@ public machine receive<'storage, T>(
             notify(@receiver.slot.state);
             Delivery::<T>::Item { value: move value }
         }
-    }
+    };
+    outcome
 }
 
 public machine try_receive<'storage, T>(
     receiver: @mutable ChannelReceiver<'storage, T> in Listening<T>
 ) -> TryReceiveOutcome<T>
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let observed: u64 = receiver.slot.state.load(Receive);
-    transition (observed & FULL) != 0u64 {
+    let outcome: TryReceiveOutcome<T> = match (observed & FULL) != 0u64 {
         true -> {
             let value: T = receiver.slot.payload.load(NoOrdering);
             // Preserve a concurrent close while returning capacity.
@@ -481,23 +544,25 @@ public machine try_receive<'storage, T>(
             TryReceiveOutcome::<T>::Item { value: move value }
         },
         false -> {
-            transition (observed & CLOSED) != 0u64 {
+            match (observed & CLOSED) != 0u64 {
                 true -> TryReceiveOutcome::<T>::Closed,
                 false -> TryReceiveOutcome::<T>::Empty
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine close_receiver<'storage, T>(
     receiver: ChannelReceiver<'storage, T> in Listening<T>
 ) -> ReceiverCloseOutcome<T>
-    reaches |wait_wake|::WaitWake {
+    reaches |wait_wake|::WaitWake
+{
     let token: ChannelReceiver<'storage, T> = move receiver as - Listening<T>;
     let ChannelReceiver { slot, seal } = move token;
     settle_receiver_close(move seal);
     let previous: u64 = slot.state.fetch_or(RECEIVER_CLOSED, ReceivePublish);
-    transition (previous & FULL) != 0u64 {
+    let outcome: ReceiverCloseOutcome<T> = match (previous & FULL) != 0u64 {
         true -> {
             let value: T = slot.payload.load(NoOrdering);
             notify(@slot.state);
@@ -507,7 +572,8 @@ public machine close_receiver<'storage, T>(
             notify(@slot.state);
             ReceiverCloseOutcome::<T>::Empty
         }
-    }
+    };
+    outcome
 }
 
 // Transfer an owned job (including its linear endpoints) to the selected
@@ -519,72 +585,79 @@ public machine spawn<Result, Arguments, const Target: |task|::TaskWorker<Argumen
     reaches none
     blocks?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     blocks? |task|::TaskRuntime::start::<Result, Arguments, Target, Plan>(authority, move arguments)
 }
 
 machine settle_release(
     seal: ReleaseSeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         ReleaseSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }
 
 machine settle_capacity(
     seal: CapacitySeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         CapacitySeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }
 
 machine settle_fulfillment(
     seal: FulfillmentSeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         FulfillmentSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }
 
 machine settle_wait(
     seal: WaitSeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         WaitSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }
 
 machine settle_close(
     seal: CloseSeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         CloseSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }
 
 machine settle_receiver_close(
     seal: ReceiverCloseSeal
 )
-    reaches none {
-    transition move seal {
+    reaches none
+{
+    match move seal {
         ReceiverCloseSeal::Active { debt } -> {
             let Debt {} = move debt;
         }
-    }
+    };
 }

@@ -58,7 +58,7 @@ public data SchemaTypeNode [copy] {
 public machine classify_call_statement_lowering(
     input: CallDispatchInput
 ) -> CallDispatchPlan {
-    match !input.discards_result && input.is_root_binding_candidate && !input.has_build_record_owner {
+    let outcome: CallDispatchPlan = match !input.discards_result && input.is_root_binding_candidate && !input.has_build_record_owner {
         true -> CallDispatchPlan { kind: CALL_LOWER_ROOT_BINDING, scan_ref_struct_args: false },
         false ->
             match input.is_build_product_declaration || (input.target_is_static && !input.has_receiver_path) {
@@ -68,7 +68,8 @@ public machine classify_call_statement_lowering(
                         scan_ref_struct_args: input.has_ref_struct_params && input.arg_count > 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_evidence_names(
@@ -78,8 +79,9 @@ machine scan_evidence_names(
     source_id: u32
 ) -> bool8
     requires index <= evidence_name_ids.length
-    terminates by evidence_name_ids.length - index {
-    match index < evidence_name_ids.length {
+    terminates by evidence_name_ids.length - index
+{
+    let outcome: bool8 = match index < evidence_name_ids.length {
         false -> false,
         true -> {
             let entry: u32 = evidence_name_ids[index];
@@ -88,7 +90,8 @@ machine scan_evidence_names(
                 false -> scan_evidence_names(evidence_name_ids, index + 1u64, target_id, source_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine detect_evidence_forwarding(
@@ -98,7 +101,7 @@ public machine detect_evidence_forwarding(
     source_is_bare_name: bool8,
     source_id: u32
 ) -> bool8 {
-    match evidence_name_ids.length == 0u64 || !target_is_bare_name || !source_is_bare_name {
+    transition evidence_name_ids.length == 0u64 || !target_is_bare_name || !source_is_bare_name {
         true -> false,
         false -> scan_evidence_names(evidence_name_ids, 0u64, target_id, source_id)
     }
@@ -113,8 +116,9 @@ machine classify_proof_outputs_loop(
     evidence_count: u32
 ) -> ProofOutputPlan
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: ProofOutputPlan = match index < entries.length {
         false -> {
             let stmt_count: u32 = match has_runtime_value {
                 true -> 2u32,
@@ -141,7 +145,8 @@ machine classify_proof_outputs_loop(
             };
             classify_proof_outputs_loop(entries, index + 1u64, in_machine_body, next_has_runtime, next_runtime_id, next_evidence)
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_proof_output_bindings(
@@ -173,8 +178,9 @@ machine peel_record_schema_loop(
     current: u32,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 {
         true -> false,
         false -> {
             let index: u64 = current as u64;
@@ -193,7 +199,8 @@ machine peel_record_schema_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_record_schema_chain(

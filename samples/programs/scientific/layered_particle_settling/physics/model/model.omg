@@ -143,9 +143,14 @@ public machine terminal_velocity(
     ) -> f64
         terminates by remaining {
         let midpoint: f64 = (lower + upper) * 0.5;
-        transition {
-            remaining == 0 -> sign(drive, midpoint),
-            drag * midpoint * midpoint < absolute(drive) -> bisect(drive, drag, midpoint, upper, remaining - 1),
+        let chosen_arm: u32 = match {
+            remaining == 0 -> 0u32,
+            drag * midpoint * midpoint < absolute(drive) -> 1u32,
+            _ -> 2u32,
+        };
+        transition chosen_arm {
+            0u32 -> sign(drive, midpoint),
+            1u32 -> bisect(drive, drag, midpoint, upper, remaining - 1),
             _ -> bisect(drive, drag, lower, midpoint, remaining - 1)
         }
     }

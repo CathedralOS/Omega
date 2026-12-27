@@ -82,7 +82,8 @@ public machine observed_entry_length(
     inst: ObservedLengthInst,
     elements: bool8
 ) -> OptObservedLength
-    reaches none {
+    reaches none
+{
     let expected_kind: u8 = match elements {
         true -> LENGTH_KIND_ELEMENT_VIEW,
         false -> LENGTH_KIND_BYTE_SEQUENCE
@@ -90,7 +91,7 @@ public machine observed_entry_length(
     let ok: bool8 = inst.kind == expected_kind && inst.length_byte_offset == 8u64 && inst.has_result && inst.result_is_integer && !inst.result_signed
         && inst.result_bits == 64u16 && inst.source_path_len == 0u64 && inst.indices_len == 0u64 && inst.source_access == ACCESS_SHARED_BORROW
         && inst.ownership_len == 0u64;
-    match ok {
+    transition ok {
         true -> OptObservedLength {
                 has: true,
                 place: inst.source_place,
@@ -128,7 +129,8 @@ public machine find_fixed_view_shape(
     params: @[StructuralParamContract],
     place: u64
 ) -> OptFixedShape
-    reaches none {
+    reaches none
+{
     scan(params, place, 0u64, 0u64, 0u64)
 
     machine scan(
@@ -140,8 +142,9 @@ public machine find_fixed_view_shape(
     ) -> OptFixedShape
         requires index <= ps.length && (matches == 0u64 || first_idx < ps.length)
         terminates by ps.length - index
-        reaches none {
-        match index >= ps.length {
+        reaches none
+    {
+        let outcome: OptFixedShape = match index >= ps.length {
             true ->
                 match matches != 1u64 {
                     true -> OptFixedShape { has: false, shape_kind: SHAPE_OTHER },
@@ -166,7 +169,8 @@ public machine find_fixed_view_shape(
                         },
                     false -> scan(ps, target_place, index + 1u64, matches, first_idx)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -242,9 +246,10 @@ public machine check_hoisted_length(
     param_contracts: @[StructuralParamContract]
 ) -> OptHoistedPair
     requires at < entry_insts.length
-    reaches none {
+    reaches none
+{
     let load: SelectedEntryInst = entry_insts[at];
-    match !load.is_load64 || load.byte_offset != 8u64 || load.use_count != 1u8 || load.def_count != 1u8 {
+    let selected_outcome: OptHoistedPair = match !load.is_load64 || load.byte_offset != 8u64 || load.use_count != 1u8 || load.def_count != 1u8 {
         true -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 },
         false -> {
             let base_id: u64 = load.use0;
@@ -281,7 +286,8 @@ public machine check_hoisted_length(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine find_unique_vreg_idx(
         vs: @[SelectedVregInfo],
@@ -293,8 +299,9 @@ public machine check_hoisted_length(
         requires index <= vs.length && (matches == 0u64 || first_idx < vs.length)
         ensures result <= vs.length
         terminates by vs.length - index
-        reaches none {
-        match index >= vs.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= vs.length {
             true ->
                 match matches == 1u64 {
                     true -> first_idx,
@@ -309,7 +316,8 @@ public machine check_hoisted_length(
                         },
                     false -> find_unique_vreg_idx(vs, vid, index + 1u64, matches, first_idx)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_unique_read_record(
@@ -322,8 +330,9 @@ public machine check_hoisted_length(
     ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= rows.length {
             true -> seen == 1u64,
             false -> {
                 let row: MemoryAccessRow = rows[index];
@@ -337,14 +346,16 @@ public machine check_hoisted_length(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine inst_uses_vreg(
         row: SelectedEntryInst,
         vid: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         (row.use_count >= 1u8 && row.use0 == vid) || (row.use_count >= 2u8 && row.use1 == vid)
     }
 
@@ -352,7 +363,8 @@ public machine check_hoisted_length(
         row: SelectedEntryInst,
         vid: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         (row.def_count >= 1u8 && row.def0 == vid) || (row.def_count >= 2u8 && row.def1 == vid)
     }
 
@@ -364,15 +376,17 @@ public machine check_hoisted_length(
     ) -> bool8
         requires limit <= rows.length && index <= limit
         terminates by limit - index
-        reaches none {
-        match index >= limit {
+        reaches none
+    {
+        let outcome: bool8 = match index >= limit {
             true -> false,
             false ->
                 match inst_uses_vreg(rows[index], vid) {
                     true -> true,
                     false -> used_before_at(rows, limit, vid, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine redefined_elsewhere(
@@ -385,8 +399,9 @@ public machine check_hoisted_length(
     ) -> bool8
         requires index <= rows.length
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= rows.length {
             true -> false,
             false -> {
                 let row: SelectedEntryInst = rows[index];
@@ -403,7 +418,8 @@ public machine check_hoisted_length(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -426,7 +442,8 @@ public machine collect_hoisted_entry_lengths(
     forwarded_out: @mutable [ForwardedLengthRow]
 ) -> HoistedCollectResult
     ensures result.hoisted_count <= hoisted_out.length && result.forwarded_count <= forwarded_out.length
-    reaches none {
+    reaches none
+{
     let empty_entry_leg: [ObservedLengthInst; 0] = [];
     collect_hoisted_entry_lengths_with_entry_block(
         machine_id,
@@ -459,9 +476,10 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
     forwarded_out: @mutable [ForwardedLengthRow]
 ) -> HoistedCollectResult
     ensures result.hoisted_count <= hoisted_out.length && result.forwarded_count <= forwarded_out.length
-    reaches none {
+    reaches none
+{
     let f_len: u64 = forward_all_params(machine_id, param_contracts, legalized_entry_insts, legalized_insts, forwarded_out, 0u64, 0u64);
-    match selected_entry_source_block != legalized_entry_block {
+    transition selected_entry_source_block != legalized_entry_block {
         true -> HoistedCollectResult { hoisted_count: 0u64, forwarded_count: f_len },
         false ->
             walk_entry(
@@ -490,8 +508,9 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
     ) -> OptObservedLength
         requires index <= rows.length
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: OptObservedLength = match index >= rows.length {
             true -> OptObservedLength { has: false, place: 0u64, value: 0u64 },
             false -> {
                 let obs: OptObservedLength = observed_entry_length(rows[index], elements);
@@ -500,7 +519,8 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
                     false -> find_first_obs(place, elements, rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_canonical_obs(
@@ -509,9 +529,10 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
         entry_leg: @[ObservedLengthInst],
         all_leg: @[ObservedLengthInst]
     ) -> OptObservedLength
-        reaches none {
+        reaches none
+    {
         let entry_hit: OptObservedLength = find_first_obs(place, elements, entry_leg, 0u64);
-        match entry_hit.has {
+        transition entry_hit.has {
             true -> entry_hit,
             false -> find_first_obs(place, elements, all_leg, 0u64)
         }
@@ -530,8 +551,9 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
         requires index <= linsts.length && f_len <= f_out.length
         ensures result <= f_out.length
         terminates by linsts.length - index
-        reaches none {
-        match index >= linsts.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= linsts.length {
             true -> f_len,
             false -> {
                 let obs: OptObservedLength = observed_entry_length(linsts[index], elements);
@@ -547,7 +569,8 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
                     false -> forward_param_obs(mid, place, elements, canonical_val, linsts, f_out, index + 1u64, f_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine forward_all_params(
@@ -562,8 +585,9 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
         requires p_idx <= contracts.length && f_len <= f_out.length
         ensures result <= f_out.length
         terminates by contracts.length - p_idx
-        reaches none {
-        match p_idx >= contracts.length {
+        reaches none
+    {
+        let outcome: u64 = match p_idx >= contracts.length {
             true -> f_len,
             false -> {
                 let place: u64 = contracts[p_idx].place;
@@ -582,7 +606,8 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_entry(
@@ -604,8 +629,9 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
         requires at <= einsts.length && h_len <= h_out.length && f_len <= f_out_len
         ensures result.hoisted_count <= h_out.length && result.forwarded_count <= f_out_len
         terminates by einsts.length - at
-        reaches none {
-        match at >= einsts.length {
+        reaches none
+    {
+        let outcome: HoistedCollectResult = match at >= einsts.length {
             true -> HoistedCollectResult { hoisted_count: h_len, forwarded_count: f_len },
             false -> {
                 let hp: OptHoistedPair = check_hoisted_length(entry_blk, einsts, at, all_insts, vs, mems, contracts);
@@ -615,7 +641,8 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
                 };
                 walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, entry_leg, linsts, h_out, at + 1u64, next_h_len, f_len, f_out_len)
             }
-        }
+        };
+        outcome
     }
 
     machine record_hoisted_scratch(
@@ -630,10 +657,11 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
     ) -> u64
         requires h_len <= h_out.length
         ensures result <= h_out.length
-        reaches none {
+        reaches none
+    {
         let fs: OptFixedShape = find_fixed_view_shape(contracts, place);
         let shape_ok: bool8 = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
-        match !shape_ok || h_len >= h_out.length {
+        let outcome: u64 = match !shape_ok || h_len >= h_out.length {
             true -> h_len,
             false -> {
                 let elements: bool8 = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
@@ -650,7 +678,8 @@ public machine collect_hoisted_entry_lengths_with_entry_block(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -718,7 +747,8 @@ public machine int_type_eq(
     left: IntegerTypeTag,
     right: IntegerTypeTag
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.is_integer == right.is_integer && left.signed == right.signed && left.bits == right.bits && left.is_address == right.is_address
 }
 
@@ -728,7 +758,8 @@ public machine can_widen_integer_type(
     source: IntegerTypeTag,
     target: IntegerTypeTag
 ) -> bool8
-    reaches none {
+    reaches none
+{
     source.is_integer && target.is_integer && !source.is_address && !target.is_address && source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16
         && (source.signed == target.signed || (!source.signed && target.signed))
 }
@@ -737,12 +768,13 @@ public machine can_widen_integer_type(
 public machine check_integer_widening(
     row: WideningInstRow
 ) -> OptWideningMatch
-    reaches none {
+    reaches none
+{
     let ok: bool8 = row.kind == CONV_KIND_INTEGER_WIDEN && row.has_result && row.ownership_len == 0u64 && row.operand != row.result_value && can_widen_integer_type(
         row.source_type,
         row.result_type
     );
-    match ok {
+    transition ok {
         true -> OptWideningMatch {
                 has: true,
                 result_value: row.result_value,
@@ -764,15 +796,17 @@ machine digest_is_zero(
 ) -> bool8
     requires depth.length == 32u64 && index <= 32u64
     terminates by 32u64 - index
-    reaches none {
-    match index >= 32u64 {
+    reaches none
+{
+    let outcome: bool8 = match index >= 32u64 {
         true -> true,
         false ->
             match depth[index] != 0u8 {
                 true -> false,
                 false -> digest_is_zero(depth, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine digest_eq(
@@ -782,15 +816,17 @@ machine digest_eq(
 ) -> bool8
     requires left_slice.length == 32u64 && bytes.length == 32u64 && index <= 32u64
     terminates by 32u64 - index
-    reaches none {
-    match index >= 32u64 {
+    reaches none
+{
+    let outcome: bool8 = match index >= 32u64 {
         true -> true,
         false ->
             match left_slice[index] != bytes[index] {
                 true -> false,
                 false -> digest_eq(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data OptDef [copy] {
@@ -818,14 +854,16 @@ public machine collect_widening_and_exact_cast_aliases(
     aliases_out: @mutable [WideningAliasRow]
 ) -> u64
     ensures result <= aliases_out.length
-    reaches none {
-    match requires_entry_integer_normalization || exact_uses.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match requires_entry_integer_normalization || exact_uses.length == 0u64 {
         true -> 0u64,
         false -> {
             let after_widen: u64 = walk_widenings(machine_id, insts, defs, exact_uses, single_edges, aliases_out, 0u64, 0u64);
             walk_exact_casts(machine_id, insts, defs, exact_uses, evidence, aliases_out, 0u64, after_widen)
         }
-    }
+    };
+    outcome
 
     machine unique_definition(
         ds: @[LegalizedDefRow],
@@ -836,8 +874,9 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> OptDef
         requires index <= ds.length && (matches == 0u64 || first_idx < ds.length)
         terminates by ds.length - index
-        reaches none {
-        match index >= ds.length {
+        reaches none
+    {
+        let outcome: OptDef = match index >= ds.length {
             true ->
                 match matches == 1u64 {
                     true -> OptDef {
@@ -876,7 +915,8 @@ public machine collect_widening_and_exact_cast_aliases(
                         },
                     false -> unique_definition(ds, value, index + 1u64, matches, first_idx)
                 }
-        }
+        };
+        outcome
     }
 
     // Mirrors `widening.rs::collect`'s `present(value, scalar)` predicate:
@@ -888,12 +928,14 @@ public machine collect_widening_and_exact_cast_aliases(
         value: u64,
         expected_ty: IntegerTypeTag
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let def: OptDef = unique_definition(ds, value, 0u64, 0u64, 0u64);
-        match !def.has || !int_type_eq(def.scalar_type, expected_ty) {
+        let outcome: bool8 = match !def.has || !int_type_eq(def.scalar_type, expected_ty) {
             true -> false,
             false -> scan_uses(uses, value, def.scalar_type, def.def_site_id, 0u64, false)
-        }
+        };
+        outcome
 
         machine scan_uses(
             us: @[ExactOperandUse],
@@ -905,8 +947,9 @@ public machine collect_widening_and_exact_cast_aliases(
         ) -> bool8
             requires index <= us.length
             terminates by us.length - index
-            reaches none {
-            match index >= us.length {
+            reaches none
+        {
+            let outcome: bool8 = match index >= us.length {
                 true -> saw_any,
                 false -> {
                     let unit_value: ExactOperandUse = us[index];
@@ -919,7 +962,8 @@ public machine collect_widening_and_exact_cast_aliases(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -932,8 +976,9 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> OptU64
         requires index <= se.length
         terminates by se.length - index
-        reaches none {
-        match index >= se.length {
+        reaches none
+    {
+        let outcome: OptU64 = match index >= se.length {
             true ->
                 match matches == 1u64 {
                     true -> OptU64 { has: true, val: first_arg },
@@ -948,7 +993,8 @@ public machine collect_widening_and_exact_cast_aliases(
                         },
                     false -> find_single_edge_arg(se, param_val, index + 1u64, matches, first_arg)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_verified_evidence(
@@ -961,8 +1007,9 @@ public machine collect_widening_and_exact_cast_aliases(
     ) -> bool8
         requires digest.length == 32u64 && index <= ev.length
         terminates by ev.length - index
-        reaches none {
-        match index >= ev.length {
+        reaches none
+    {
+        let outcome: bool8 = match index >= ev.length {
             true -> false,
             false -> {
                 let row: VerifiedCastEvidence = ev[index];
@@ -971,7 +1018,8 @@ public machine collect_widening_and_exact_cast_aliases(
                     false -> has_verified_evidence(ev, mid, op_id, obl_id, digest, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_widenings(
@@ -987,8 +1035,9 @@ public machine collect_widening_and_exact_cast_aliases(
         requires index <= rows.length && written <= out.length
         ensures result <= out.length
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= rows.length {
             true -> written,
             false -> {
                 let width: OptWideningMatch = check_integer_widening(rows[index]);
@@ -1034,7 +1083,8 @@ public machine collect_widening_and_exact_cast_aliases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_exact_casts(
@@ -1050,8 +1100,9 @@ public machine collect_widening_and_exact_cast_aliases(
         requires index <= rows.length && written <= out.length
         ensures result <= out.length
         terminates by rows.length - index
-        reaches none {
-        match index >= rows.length {
+        reaches none
+    {
+        let outcome: u64 = match index >= rows.length {
             true -> written,
             false -> {
                 let row: WideningInstRow = rows[index];
@@ -1079,7 +1130,8 @@ public machine collect_widening_and_exact_cast_aliases(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1130,15 +1182,17 @@ machine find_vreg_for_taint(
 ) -> u64
     requires index <= vregs.length
     ensures result <= vregs.length
-    terminates by vregs.length - index {
-    transition index >= vregs.length {
+    terminates by vregs.length - index
+{
+    let outcome: u64 = match index >= vregs.length {
         true -> vregs.length,
         false ->
             match vregs[index].vreg_id == vreg_id {
                 true -> index,
                 false -> find_vreg_for_taint(vregs, vreg_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine instruction_strictly_normalizes_narrow_scalar(
@@ -1146,19 +1200,19 @@ public machine instruction_strictly_normalizes_narrow_scalar(
     vregs: @[SelectedVregInfo]
 ) -> bool8 {
     let shape_ok: bool8 = inst.operand_count == 2u8 && inst.op0_reads && !inst.op0_writes && inst.op1_writes && !inst.op1_reads && inst.op0_class == inst.op1_class;
-    transition !shape_ok {
+    let outcome: bool8 = match !shape_ok {
         true -> false,
         false -> {
             let src_idx: u64 = find_vreg_for_taint(vregs, inst.op0_vreg, 0u64);
             let dst_idx: u64 = find_vreg_for_taint(vregs, inst.op1_vreg, 0u64);
-            transition src_idx >= vregs.length || dst_idx >= vregs.length {
+            match src_idx >= vregs.length || dst_idx >= vregs.length {
                 true -> false,
                 false -> {
                     let src_reg: SelectedVregInfo = vregs[src_idx];
                     let dst_reg: SelectedVregInfo = vregs[dst_idx];
                     let regs_match: bool8 = src_reg.scalar_kind == dst_reg.scalar_kind && src_reg.scalar_signed == dst_reg.scalar_signed && src_reg.scalar_bits == dst_reg.scalar_bits
                         && src_reg.scalar_is_address == dst_reg.scalar_is_address;
-                    transition !regs_match {
+                    match !regs_match {
                         true -> false,
                         false ->
                             match {
@@ -1185,7 +1239,8 @@ public machine instruction_strictly_normalizes_narrow_scalar(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes fail-closed unnormalized external-entry-parameter taint into `tainted_out`
@@ -1198,28 +1253,30 @@ public machine compute_unnormalized_entry_taint(
 ) -> bool8 {
     clear_taint(tainted_out, 0u64);
     let seeded: u64 = seed_entry_params(vregs, tainted_out, 0u64, 0u64);
-    transition seeded == 2u64 {
+    let outcome: bool8 = match seeded == 2u64 {
         true -> false,
         false ->
             match seeded == 0u64 {
                 true -> true,
                 false -> propagate(vregs, insts, edges, tainted_out, tainted_out.length)
             }
-    }
+    };
+    outcome
 
     machine clear_taint(
         buf: @mutable [bool8],
         index: u64
     )
         requires index <= buf.length
-        terminates by buf.length - index {
-        transition index >= buf.length {
+        terminates by buf.length - index
+    {
+        match index >= buf.length {
             true -> {},
             false -> {
                 buf[index] = false;
                 clear_taint(buf, index + 1u64)
             }
-        }
+        };
     }
 
     // Returns 0 = ok, no seeds; 1 = ok, has seeds; 2 = vreg_id out of bounds.
@@ -1230,12 +1287,13 @@ public machine compute_unnormalized_entry_taint(
         state: u64
     ) -> u64
         requires index <= vs.length
-        terminates by vs.length - index {
-        transition index >= vs.length {
+        terminates by vs.length - index
+    {
+        let outcome: u64 = match index >= vs.length {
             true -> state,
             false -> {
                 let row: SelectedVregInfo = vs[index];
-                transition row.vreg_id >= buf.length {
+                match row.vreg_id >= buf.length {
                     true -> 2u64,
                     false ->
                         match row.origin_kind == VREG_ORIGIN_ENTRY_PARAM && is_narrow_or_boolean_entry_scalar(row) {
@@ -1247,7 +1305,8 @@ public machine compute_unnormalized_entry_taint(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate(
@@ -1257,8 +1316,9 @@ public machine compute_unnormalized_entry_taint(
         buf: @mutable [bool8],
         fuel: u64
     ) -> bool8
-        terminates by fuel {
-        transition fuel == 0u64 {
+        terminates by fuel
+    {
+        let outcome: bool8 = match fuel == 0u64 {
             true -> true,
             false -> {
                 let inst_changed: bool8 = step_insts(vs, is, buf, 0u64, false);
@@ -1268,7 +1328,8 @@ public machine compute_unnormalized_entry_taint(
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_insts(
@@ -1279,15 +1340,16 @@ public machine compute_unnormalized_entry_taint(
         changed: bool8
     ) -> bool8
         requires index <= is.length
-        terminates by is.length - index {
-        transition index >= is.length {
+        terminates by is.length - index
+    {
+        let outcome: bool8 = match index >= is.length {
             true -> changed,
             false -> {
                 let inst: SelectedTaintInst = is[index];
                 let r0: bool8 = inst.operand_count >= 1u8 && inst.op0_reads && inst.op0_vreg < buf.length && buf[inst.op0_vreg];
                 let r1: bool8 = inst.operand_count >= 2u8 && inst.op1_reads && inst.op1_vreg < buf.length && buf[inst.op1_vreg];
                 let reads_tainted: bool8 = r0 || r1;
-                transition !reads_tainted || instruction_strictly_normalizes_narrow_scalar(inst, vs) {
+                match !reads_tainted || instruction_strictly_normalizes_narrow_scalar(inst, vs) {
                     true -> step_insts(vs, is, buf, index + 1u64, changed),
                     false -> {
                         mutable next_changed: bool8 = changed;
@@ -1309,7 +1371,8 @@ public machine compute_unnormalized_entry_taint(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_edges(
@@ -1319,8 +1382,9 @@ public machine compute_unnormalized_entry_taint(
         changed: bool8
     ) -> bool8
         requires index <= es.length
-        terminates by es.length - index {
-        transition index >= es.length {
+        terminates by es.length - index
+    {
+        let outcome: bool8 = match index >= es.length {
             true -> changed,
             false -> {
                 let edge: SelectedTaintEdge = es[index];
@@ -1333,7 +1397,8 @@ public machine compute_unnormalized_entry_taint(
                     false -> step_edges(es, buf, index + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1356,18 +1421,20 @@ public machine collect_widening_and_exact_cast_aliases_with_taint(
     aliases_out: @mutable [WideningAliasRow]
 ) -> u64
     requires exact_uses.length <= filtered_uses_scratch.length
-    ensures result <= aliases_out.length {
+    ensures result <= aliases_out.length
+{
     let taint_ok: bool8 = match requires_entry_integer_normalization {
         true -> compute_unnormalized_entry_taint(vregs, taint_insts, taint_edges, tainted_scratch),
         false -> true
     };
-    transition !taint_ok {
+    let outcome: u64 = match !taint_ok {
         true -> 0u64,
         false -> {
             let filtered_len: u64 = filter_uses(exact_uses, requires_entry_integer_normalization, @tainted_scratch[..], filtered_uses_scratch, 0u64);
             collect_widening_and_exact_cast_aliases(machine_id, false, insts, defs, @filtered_uses_scratch[..filtered_len], single_edges, evidence, aliases_out)
         }
-    }
+    };
+    outcome
 
     machine filter_uses(
         uses: @[TaintedExactOperandUse],
@@ -1378,8 +1445,9 @@ public machine collect_widening_and_exact_cast_aliases_with_taint(
     ) -> u64
         requires uses.length <= out.length && index <= uses.length
         ensures result == uses.length
-        terminates by uses.length - index {
-        transition index >= uses.length {
+        terminates by uses.length - index
+    {
+        let outcome: u64 = match index >= uses.length {
             true -> uses.length,
             false -> {
                 let row: TaintedExactOperandUse = uses[index];
@@ -1392,6 +1460,7 @@ public machine collect_widening_and_exact_cast_aliases_with_taint(
                 };
                 filter_uses(uses, check_taint, tainted, out, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 }

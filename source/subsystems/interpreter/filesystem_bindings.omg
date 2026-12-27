@@ -18,50 +18,74 @@ use engine/paths_and_views.omg as paths;
 use boundaries.omg as bounds;
 use memory/storage.omg as st;
 
-machine field(bytes: @[u8], span: |fields|::Span) -> @[u8] {
-    match span.start < span.end && span.end <= bytes.length {
+machine field(
+    bytes: @[u8],
+    span: |fields|::Span
+) -> @[u8] {
+    transition span.start < span.end && span.end <= bytes.length {
         true -> @bytes[span.start..span.end],
         false -> @bytes[..0]
     }
 }
 
-public machine linux_platform(target: u8) -> u8 {
-    match {
+public machine linux_platform(
+    target: u8
+) -> u8 {
+    transition {
         target == |profile|::PROFILE_LINUX_X64 -> |fs|::TARGET_LINUX_X64,
         target == |profile|::PROFILE_LINUX_ARM64 -> |fs|::TARGET_LINUX_ARM64,
         _ -> |fs|::TARGET_OTHER
     }
 }
 
-machine select(target: u8, storage: @[u8], source: |native|::Locator) -> |posix|::Selection {
+machine select(
+    target: u8,
+    storage: @[u8],
+    source: |native|::Locator
+) -> |posix|::Selection {
     let platform: u8 = linux_platform(target);
-    match source {
+    let outcome: |posix|::Selection = match source {
         |native|::Locator::ElfVersioned { object, symbol, version } ->
-            |posix|::select(|fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),
-                platform, platform, field(storage, object), field(storage, symbol), field(storage, version)),
+            |posix|::select(
+                |fs|::new_filesystem_context_policy(|fs|::DELEGATION_MAPPED, false),
+                platform,
+                platform,
+                field(storage, object),
+                field(storage, symbol),
+                field(storage, version)
+            ),
         _ -> |posix|::Selection { .. }
-    }
+    };
+    outcome
 }
 
-machine integer(bytes: @[u8], offset: u64) -> |fs|::ScalarParameterInfo {
+machine integer(
+    bytes: @[u8],
+    offset: u64
+) -> |fs|::ScalarParameterInfo {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let decoded: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
-    let valid: bool8 = decoded.status == |codec|::CODEC_OK && decoded.value.tag == |places|::SCALAR_INTEGER
-        && (decoded.value.sub_tag == |places|::INT_WIRE_SIGNED || decoded.value.sub_tag == |places|::INT_WIRE_UNSIGNED);
+    let valid: bool8 = decoded.status == |codec|::CODEC_OK && decoded.value.tag == |places|::SCALAR_INTEGER && (decoded.value.sub_tag == |places|::INT_WIRE_SIGNED
+        || decoded.value.sub_tag == |places|::INT_WIRE_UNSIGNED);
     |fs|::ScalarParameterInfo {
         is_integer: valid,
         has_known_width: valid,
-        sign: match decoded.value.sub_tag == |places|::INT_WIRE_SIGNED { true -> |fs|::SIGN_SIGNED, false -> |fs|::SIGN_UNSIGNED },
+        sign: match decoded.value.sub_tag == |places|::INT_WIRE_SIGNED {
+            true -> |fs|::SIGN_SIGNED,
+            false -> |fs|::SIGN_UNSIGNED
+        },
         bits: decoded.value.width_bits
     }
 }
 
 public machine array(
-    bytes: @[u8], types: @[|structural|::StructuralRow], formal: |contracts|::StructuralParameter
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    formal: |contracts|::StructuralParameter
 ) -> |fs|::StructuralParameterInfo {
     let invalid: |fs|::StructuralParameterInfo = |fs|::StructuralParameterInfo { .. };
     let found: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, formal.storage, 0);
-    transition {
+    let outcome: |fs|::StructuralParameterInfo = match {
         formal.status != |codec|::CODEC_OK || formal.qualified || formal.multiplicity != |tags|::MULTIPLICITY_UNRESTRICTED -> invalid,
         formal.access != |tags|::ACCESS_MUTABLE_BORROW && formal.access != |tags|::ACCESS_SHARED_BORROW -> invalid,
         !found.found || found.index >= types.length -> invalid,
@@ -72,7 +96,7 @@ public machine array(
             let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
             let size: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, bytes);
             let cell: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, element.value, 0);
-            transition {
+            match {
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
                 row.header.shape.shape_tag != |stype|::TAG_FIXED_ARRAY || element.status != |codec|::CODEC_OK -> invalid,
                 extent.status != |codec|::CODEC_OK || extent.value != |stype|::EXTENT_LITERAL -> invalid,
@@ -82,28 +106,40 @@ public machine array(
                     let scalar: |fs|::ScalarParameterInfo = integer(bytes, types[cell.index].header.shape.offset);
                     |fs|::StructuralParameterInfo {
                         shape: |fs|::STRUCTURAL_SHAPE_FIXED_ARRAY,
-                        access: match formal.access == |tags|::ACCESS_MUTABLE_BORROW { true -> |fs|::ACCESS_MUTABLE_BORROW, false -> |fs|::ACCESS_SHARED_BORROW },
-                        element_sign: scalar.sign, element_bits: scalar.bits, element_count: size.value, has_literal_length: true,
-                        layout_matches: scalar.is_integer && scalar.sign == |fs|::SIGN_UNSIGNED && scalar.bits == 8, ..
+                        access: match formal.access == |tags|::ACCESS_MUTABLE_BORROW {
+                            true -> |fs|::ACCESS_MUTABLE_BORROW,
+                            false -> |fs|::ACCESS_SHARED_BORROW
+                        },
+                        element_sign: scalar.sign,
+                        element_bits: scalar.bits,
+                        element_count: size.value,
+                        has_literal_length: true,
+                        layout_matches: scalar.is_integer && scalar.sign == |fs|::SIGN_UNSIGNED && scalar.bits == 8,
+                        ..
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine libc(
-    bytes: @[u8], types: @[|structural|::StructuralRow], row: @|calling|::BoundaryMachineRow,
-    target: u8, storage: @[u8], locator: |native|::Locator
+    bytes: @[u8],
+    types: @[|structural|::StructuralRow],
+    row: @|calling|::BoundaryMachineRow,
+    target: u8,
+    storage: @[u8],
+    locator: |native|::Locator
 ) -> u8 {
     let selected: |posix|::Selection = select(target, storage, locator);
     let scalars: [|fs|::ScalarParameterInfo; 0] = [];
-    transition {
+    let outcome: u8 = match {
         selected.route != |fs|::CONFINED || row.scalar_parameter_count != 0 -> 0,
         selected.call_kind == |fs|::LIBC_CALL_ERRNO -> {
             let id: u64 = |paths|::shared_referent(types, row.result_structural_type);
             let cell: |st|::IndexLookupResult = |idx|::find_structural_row_loop(types, id, 0);
-            transition {
+            match {
                 row.parameter_count != 0 || row.structural_parameter_count != 0 -> 0,
                 row.result_tag != |tags|::CALL_RESULT_STRUCTURAL || row.result_lifetime_count != 1 -> 0,
                 id == 0 || !cell.found || cell.index >= types.length -> 0,
@@ -112,11 +148,10 @@ public machine libc(
                     let order: [u8; 0] = [];
                     let inputs: [|fs|::StructuralParameterInfo; 0] = [];
                     let result: |posix|::ResultType = |posix|::ResultType {
-                        access: |fs|::ACCESS_SHARED_BORROW, integer: integer(bytes, types[cell.index].header.shape.offset)
+                        access: |fs|::ACCESS_SHARED_BORROW,
+                        integer: integer(bytes, types[cell.index].header.shape.offset)
                     };
-                    let call: |fs|::LibcFilesystemCallState = |posix|::admit(
-                        selected, @order[..], @scalars[..], @inputs[..], result, |fs|::NAMESPACE_STATUS_OK
-                    );
+                    let call: |fs|::LibcFilesystemCallState = |posix|::admit(selected, @order[..], @scalars[..], @inputs[..], result, |fs|::NAMESPACE_STATUS_OK);
                     match call.admit_status == |fs|::LIBC_ADMIT_OK {
                         true -> |bounds|::HOST_BOUNDARY_FS_ERRNO,
                         false -> 0
@@ -133,7 +168,7 @@ public machine libc(
             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable order, bytes, 1);
             let size: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable params, bytes, 1);
             let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable output, bytes);
-            transition {
+            match {
                 count.status != |codec|::CODEC_OK || count.value != 2 || order.offset > bytes.length || 2 > bytes.length - order.offset -> 0,
                 size.status != |codec|::CODEC_OK || size.value != 2 || tag.status != |codec|::CODEC_OK || tag.value != row.result_tag -> 0,
                 _ -> {
@@ -141,10 +176,16 @@ public machine libc(
                     let dest: |contracts|::StructuralParameter = |contracts|::decode_structural_parameter(@mutable params, bytes, 1, true);
                     let inputs: [|fs|::StructuralParameterInfo; 2] = [array(bytes, types, path), array(bytes, types, dest)];
                     let result: |posix|::ResultType = |posix|::ResultType {
-                        access: |fs|::ACCESS_OWNED, integer: integer(bytes, output.offset)
+                        access: |fs|::ACCESS_OWNED,
+                        integer: integer(bytes, output.offset)
                     };
                     let call: |fs|::LibcFilesystemCallState = |posix|::admit(
-                        selected, @bytes[order.offset..order.offset + 2], @scalars[..], @inputs[..], result, |fs|::NAMESPACE_STATUS_OK
+                        selected,
+                        @bytes[order.offset..order.offset + 2],
+                        @scalars[..],
+                        @inputs[..],
+                        result,
+                        |fs|::NAMESPACE_STATUS_OK
                     );
                     match call.admit_status == |fs|::LIBC_ADMIT_OK {
                         true -> |bounds|::HOST_BOUNDARY_FS_REALPATH,
@@ -153,5 +194,6 @@ public machine libc(
                 }
             }
         }
-    }
+    };
+    outcome
 }

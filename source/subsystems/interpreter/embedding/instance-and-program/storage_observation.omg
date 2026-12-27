@@ -74,14 +74,15 @@ machine borrowed_entry_handle(
     argument_index: u32
 ) -> u64 {
     let position: u64 = argument_index as u64;
-    transition position < indices.length {
+    let outcome: u64 = match position < indices.length {
         true ->
             match indices[position] == argument_index {
                 true -> position + 1u64,
                 false -> search(indices, argument_index, 0u64, position)
             },
         false -> search(indices, argument_index, 0u64, indices.length)
-    }
+    };
+    outcome
 
     machine search(
         indices: @[u32],
@@ -90,16 +91,17 @@ machine borrowed_entry_handle(
         remaining: u64
     ) -> u64
         requires start <= indices.length && remaining <= indices.length - start
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             true -> {
                 let last: u64 = remaining - 1u64;
                 let half: u64 = remaining / 2u64;
-                transition half <= last && half < indices.length - start {
+                match half <= last && half < indices.length - start {
                     true -> {
                         let middle: u64 = start + half;
                         let candidate: u32 = indices[middle];
-                        transition {
+                        match {
                             candidate == argument_index -> middle + 1u64,
                             candidate < argument_index -> search(indices, argument_index, middle + 1u64, last - half),
                             _ -> search(indices, argument_index, start, half)
@@ -109,7 +111,8 @@ machine borrowed_entry_handle(
                 }
             },
             _ -> 0u64
-        }
+        };
+        outcome
     }
 }
 
@@ -121,7 +124,7 @@ public machine admit_observation_root(
     borrowed_indices: @[u32],
     argument_index: u32
 ) -> ObservationRootAdmitResult {
-    transition {
+    let outcome: ObservationRootAdmitResult = match {
         instance_closed -> rejected(OBS_ERR_CLOSED),
         root_kind > OBS_ROOT_ARGUMENT_AT_HOST_CALL -> rejected(OBS_ERR_MALFORMED),
         root_kind == OBS_ROOT_ARGUMENT_AT_HOST_CALL && !has_unparked_host_call -> rejected(OBS_ERR_PENDING_HOST_COMPUTATION_REQUIRED),
@@ -142,7 +145,8 @@ public machine admit_observation_root(
         execution_result_kind == EXECUTION_RESULT_SCALAR_CASE || execution_result_kind == EXECUTION_RESULT_SCALAR_ARRAY ->
             result_target(CURSOR_TARGET_RESULT_FALLBACK),
         _ -> rejected(OBS_ERR_NOT_STRUCTURAL_RESULT)
-    }
+    };
+    outcome
 
     machine rejected(
         status: u32
@@ -175,8 +179,9 @@ machine verify_live_owners_for_walker(
     found_match: bool8
 ) -> bool8
     requires owner_index <= owner_count
-    terminates by owner_count - owner_index {
-    match owner_index == owner_count || owner_index >= live_owners.length {
+    terminates by owner_count - owner_index
+{
+    let outcome: bool8 = match owner_index == owner_count || owner_index >= live_owners.length {
         true -> found_match,
         false -> {
             let owner: LiveOwnerEntry = live_owners[owner_index];
@@ -207,7 +212,8 @@ machine verify_live_owners_for_walker(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_byte_storage_for_identity(
@@ -217,15 +223,17 @@ machine any_byte_storage_for_identity(
     target_opaque_identity: u64
 ) -> bool8
     requires entry_index <= entry_count
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count || entry_index >= byte_storage_identities.length {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_count || entry_index >= byte_storage_identities.length {
         true -> false,
         false ->
             match byte_storage_identities[entry_index] == target_opaque_identity {
                 true -> true,
                 false -> any_byte_storage_for_identity(byte_storage_identities, entry_index + 1u64, entry_count, target_opaque_identity)
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_direct_walker_eligibility(
@@ -272,7 +280,8 @@ public machine evaluate_direct_walker_eligibility_with_zeroed(
     byte_storage_count: u64,
     has_zeroed_elements: bool8
 ) -> DirectWalkerEligibility {
-    match value_structural_type_id != expected_root_type_id || has_byte_region_overlays || live_owner_count > live_owners.length || byte_storage_count > byte_storage_identities.length {
+    let outcome: DirectWalkerEligibility = match value_structural_type_id != expected_root_type_id || has_byte_region_overlays || live_owner_count > live_owners.length
+            || byte_storage_count > byte_storage_identities.length {
         true -> DirectWalkerEligibility { eligible: false, root_has_byte_storage: false },
         false -> {
             let owners_valid: bool8 = match is_backed_owner {
@@ -302,7 +311,8 @@ public machine evaluate_direct_walker_eligibility_with_zeroed(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ByteLeafObservationOutcome [copy] {
@@ -320,7 +330,7 @@ public machine observe_byte_array_leaf_storage(
     zeroed_length: u64,
     is_initialized_empty: bool8
 ) -> ByteLeafObservationOutcome {
-    match is_initialized_empty {
+    let outcome: ByteLeafObservationOutcome = match is_initialized_empty {
         true -> ByteLeafObservationOutcome { status: OBS_OK, is_zeroed_view: false, byte_length: 0u64 },
         false ->
             match has_materialized_storage {
@@ -343,7 +353,8 @@ public machine observe_byte_array_leaf_storage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine count_matching_field_ids_capped(
@@ -354,8 +365,9 @@ machine count_matching_field_ids_capped(
     matches_found: u64
 ) -> u64
     requires field_index <= field_count
-    terminates by field_count - field_index {
-    match matches_found >= 2u64 || field_index == field_count || field_index >= field_ids.length {
+    terminates by field_count - field_index
+{
+    let outcome: u64 = match matches_found >= 2u64 || field_index == field_count || field_index >= field_ids.length {
         true -> matches_found,
         false -> {
             let next_matches: u64 = match field_ids[field_index] == target_field_id {
@@ -364,7 +376,8 @@ machine count_matching_field_ids_capped(
             };
             count_matching_field_ids_capped(field_ids, field_index + 1u64, field_count, target_field_id, next_matches)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_walker_scalar_field_observation(
@@ -376,7 +389,7 @@ public machine validate_walker_scalar_field_observation(
     target_field_id: u64,
     value_satisfies_field: bool8
 ) -> u32 {
-    match field_is_erased || field_kind == OBS_FIELD_ERASED || field_kind == OBS_FIELD_ATOMIC || field_kind == OBS_FIELD_ATOMIC_BOUNDED_INT {
+    let outcome: u32 = match field_is_erased || field_kind == OBS_FIELD_ERASED || field_kind == OBS_FIELD_ATOMIC || field_kind == OBS_FIELD_ATOMIC_BOUNDED_INT {
         true -> OBS_ERR_UNKNOWN_PATH,
         false ->
             match storage_is_fragmented || field_kind != OBS_FIELD_SCALAR || field_count > field_ids.length {
@@ -387,7 +400,8 @@ public machine validate_walker_scalar_field_observation(
                         false -> OBS_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_view_descriptor_home(
@@ -401,7 +415,7 @@ public machine validate_byte_view_descriptor_home(
     path_is_empty: bool8,
     has_returned_byte_sequence: bool8
 ) -> u32 {
-    match has_stored_descriptor {
+    let outcome: u32 = match has_stored_descriptor {
         true ->
             match stored_home_present && home_type_matches && home_identity_matches && home_path_matches && binding_matches_shared_home {
                 true -> OBS_OK,
@@ -413,7 +427,8 @@ public machine validate_byte_view_descriptor_home(
                 true -> OBS_OK,
                 false -> OBS_ERR_MALFORMED
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_case_observation_path(
@@ -426,7 +441,7 @@ public machine validate_case_observation_path(
     contents_is_scalar: bool8,
     stored_scalar_matches: bool8
 ) -> u32 {
-    match !has_selected_case {
+    let outcome: u32 = match !has_selected_case {
         true -> OBS_ERR_MALFORMED,
         false ->
             match path_length == 0u64 {
@@ -441,7 +456,8 @@ public machine validate_case_observation_path(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine multiply_u64_to_u128(
@@ -459,8 +475,9 @@ machine walk_scalar_array_dimensions(
     accumulated_offset: u64
 ) -> ArrayOffsetResult
     requires step_index <= step_count
-    terminates by step_count - step_index {
-    match step_index == step_count || step_index >= steps.length {
+    terminates by step_count - step_index
+{
+    let outcome: ArrayOffsetResult = match step_index == step_count || step_index >= steps.length {
         true ->
             match remaining_elements == 1u64 {
                 true -> ArrayOffsetResult { status: OBS_OK, linear_offset: accumulated_offset },
@@ -501,7 +518,8 @@ machine walk_scalar_array_dimensions(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_scalar_array_observation_offset(
@@ -511,7 +529,7 @@ public machine compute_scalar_array_observation_offset(
     terminal_is_primitive_scalar: bool8,
     element_scalar_type_matches: bool8
 ) -> ArrayOffsetResult {
-    match step_count > steps.length {
+    let outcome: ArrayOffsetResult = match step_count > steps.length {
         true -> ArrayOffsetResult { status: OBS_ERR_MALFORMED, linear_offset: 0u64 },
         false -> {
             let walked: ArrayOffsetResult = walk_scalar_array_dimensions(steps, 0u64, step_count, total_elements, 0u64);
@@ -528,7 +546,8 @@ public machine compute_scalar_array_observation_offset(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const PATH_SEG_NONE: u32 = 0u32;
@@ -617,7 +636,7 @@ public machine validate_walker_sum_case_observation(
     contents_structural_type_id: u64,
     expected_structural_type_id: u64
 ) -> u32 {
-    match has_case_contents && contents_structural_type_id == expected_structural_type_id {
+    transition has_case_contents && contents_structural_type_id == expected_structural_type_id {
         true -> OBS_OK,
         false -> OBS_ERR_MALFORMED
     }
@@ -635,7 +654,7 @@ public machine resolve_walker_primitive_scalar_endpoint(
     has_conflicting_primitive_storage: bool8,
     has_byte_storage_prefix: bool8
 ) -> PrimitiveScalarEndpointResult {
-    transition {
+    let selected_outcome: PrimitiveScalarEndpointResult = match {
         last_segment_kind > PATH_SEG_FIXED_INDEX -> PrimitiveScalarEndpointResult {
                 outcome: OBS_PRIMITIVE_ERR,
                 status: OBS_ERR_MALFORMED,
@@ -674,7 +693,8 @@ public machine resolve_walker_primitive_scalar_endpoint(
                 status: OBS_OK,
                 element_index: 0u64
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `declaration.scalar_restriction` check in `TerminalStorageWalker::observe_primitive_scalar`.
@@ -682,7 +702,7 @@ public machine validate_walker_primitive_scalar_restriction(
     has_scalar_restriction: bool8,
     value_satisfies_restriction: bool8
 ) -> u32 {
-    match has_scalar_restriction && !value_satisfies_restriction {
+    transition has_scalar_restriction && !value_satisfies_restriction {
         true -> OBS_ERR_MALFORMED,
         false -> OBS_OK
     }
@@ -696,7 +716,7 @@ public machine validate_cursor_sequence_length(
     declaration_shape_kind: u32,
     has_resolved_view: bool8
 ) -> u32 {
-    match cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT {
+    let outcome: u32 = match cursor_target_kind != CURSOR_TARGET_BORROWED_ARGUMENT && cursor_target_kind != CURSOR_TARGET_STRUCTURAL_RESULT {
         true -> OBS_ERR_NOT_STRUCTURAL_RESULT,
         false ->
             match !leaf_found || leaf_kind != LEAF_KIND_OPAQUE || declaration_shape_kind != SHAPE_KIND_ELEMENT_VIEW {
@@ -707,7 +727,8 @@ public machine validate_cursor_sequence_length(
                         false -> OBS_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalStorageCursor::descend_element` bounds and projected tip type checks.
@@ -724,14 +745,15 @@ public machine validate_cursor_descend_element(
     expected_element_type_id: u64
 ) -> u32 {
     let base: u32 = validate_cursor_sequence_length(cursor_target_kind, leaf_found, leaf_kind, declaration_shape_kind, has_resolved_view);
-    match base != OBS_OK {
+    let outcome: u32 = match base != OBS_OK {
         true -> base,
         false ->
             match index >= view_length || !has_projected_tip || projected_tip_type_id != expected_element_type_id {
                 true -> OBS_ERR_MALFORMED,
                 false -> OBS_OK
             }
-    }
+    };
+    outcome
 }
 
 machine walk_host_atom_path(
@@ -740,8 +762,9 @@ machine walk_host_atom_path(
     step_count: u64
 ) -> bool8
     requires step_index <= step_count
-    terminates by step_count - step_index {
-    match step_index == step_count || step_index >= steps.length {
+    terminates by step_count - step_index
+{
+    let outcome: bool8 = match step_index == step_count || step_index >= steps.length {
         true -> true,
         false -> {
             let step: HostAtomPathStep = steps[step_index];
@@ -754,7 +777,8 @@ machine walk_host_atom_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalInstance::borrowed_entry_host_atom` lifecycle, path, and payload checks.
@@ -769,7 +793,7 @@ public machine validate_borrowed_entry_host_atom(
     atom_payload_kind: u32,
     forward_host_atom_ok: bool8
 ) -> BorrowedEntryHostAtomResult {
-    transition {
+    let selected_outcome: BorrowedEntryHostAtomResult = match {
         instance_closed -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED },
         !has_normal_return -> BorrowedEntryHostAtomResult {
                 outcome: HOST_ATOM_OUTCOME_ERR,
@@ -782,14 +806,15 @@ public machine validate_borrowed_entry_host_atom(
         atom_payload_kind == HOST_ATOM_NONE -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_NONE, status: OBS_OK },
         atom_payload_kind == HOST_ATOM_OPAQUE && forward_host_atom_ok -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ISSUED, status: OBS_OK },
         _ -> BorrowedEntryHostAtomResult { outcome: HOST_ATOM_OUTCOME_ERR, status: OBS_ERR_MALFORMED }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `observe_leaf_with_root` and `StorageLeaf::read_byte_view` namespace / root-slot rules.
 public machine classify_leaf_observation(
     input: LeafObservationInput
 ) -> LeafObservationPlan {
-    transition {
+    let outcome: LeafObservationPlan = match {
         !input.leaf_found -> failed(OBS_ERR_UNKNOWN_PATH),
         input.leaf_kind == LEAF_KIND_OPAQUE && input.declaration_shape_kind == SHAPE_KIND_OPAQUE ->
             match !input.destination_matches_selected_prefix {
@@ -858,7 +883,8 @@ public machine classify_leaf_observation(
                 pass_returned_root_to_byte_view: true
             },
         _ -> failed(OBS_ERR_OPAQUE_CONTENTS)
-    }
+    };
+    outcome
 
     machine failed(
         status: u32

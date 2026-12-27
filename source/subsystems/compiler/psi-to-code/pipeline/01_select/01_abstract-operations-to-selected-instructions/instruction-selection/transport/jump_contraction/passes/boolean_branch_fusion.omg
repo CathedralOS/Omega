@@ -87,7 +87,7 @@ public machine invert_branch_for_fallthrough(
     branch_kind: u8,
     fallthrough_is_true: bool8
 ) -> u8 {
-    match fallthrough_is_true {
+    let outcome: u8 = match fallthrough_is_true {
         false -> branch_kind,
         true ->
             match branch_kind == BRANCH_ZERO {
@@ -114,7 +114,8 @@ public machine invert_branch_for_fallthrough(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of boolean-join block eligibility in `thread_boolean_joins` (lines 219-320).
@@ -131,7 +132,7 @@ public machine match_boolean_join_block(
 ) -> JoinMatchResult {
     let header_ok: bool8 = !is_entry_block && is_source_block && block_param_count == 1u32 && pred_count > 0u32 && !has_settlement && terminator_is_plain_bool_branch
         && instructions.length > 0u64;
-    match header_ok {
+    let outcome: JoinMatchResult = match header_ok {
         false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
         true -> {
             let cmp_index: u64 = instructions.length - 1u64;
@@ -147,7 +148,8 @@ public machine match_boolean_join_block(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_copy_chain_to_zero(
         instructions: @[BooleanChainInst],
@@ -156,8 +158,9 @@ public machine match_boolean_join_block(
         scan_index: u64
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
-        terminates by scan_index {
-        transition (scan_index == 0u64) {
+        terminates by scan_index
+    {
+        let outcome: CopyWalkResult = match (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
                 let prev_index: u64 = scan_index - 1u64;
@@ -174,7 +177,8 @@ public machine match_boolean_join_block(
                     true -> walk_copy_chain_to_zero(instructions, vreg_uses, prev.source_register, prev_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -188,7 +192,7 @@ public machine match_constant_join_predecessor(
     instructions: @[BooleanChainInst]
 ) -> ConstantPredMatchResult {
     let walk: CopyWalkResult = walk_trailing_copies(instructions, vreg_uses, vreg_result_or_scratch_inst, argument_register, instructions.length);
-    match walk.stop_index == 0u64 {
+    let outcome: ConstantPredMatchResult = match walk.stop_index == 0u64 {
         true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
         false -> {
             let mat_index: u64 = walk.stop_index - 1u64;
@@ -209,7 +213,8 @@ public machine match_constant_join_predecessor(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_trailing_copies(
         instructions: @[BooleanChainInst],
@@ -220,8 +225,9 @@ public machine match_constant_join_predecessor(
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
         ensures result.stop_index <= instructions.length
-        terminates by scan_index {
-        transition (scan_index == 0u64) {
+        terminates by scan_index
+    {
+        let outcome: CopyWalkResult = match (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
                 let prev_index: u64 = scan_index - 1u64;
@@ -238,7 +244,8 @@ public machine match_constant_join_predecessor(
                     true -> walk_trailing_copies(instructions, vreg_uses, vreg_origin_inst, prev.source_register, prev_index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -261,7 +268,7 @@ public machine plan_materialized_boolean_branch_fusion(
         dead_copy_count: 0u64,
         materialize_is_dead: false
     };
-    match !both_semantic || instructions.length == 0u64 {
+    let outcome: BooleanBranchFusionPlan = match !both_semantic || instructions.length == 0u64 {
         true -> empty_plan,
         false -> {
             let cmp_zero_index: u64 = instructions.length - 1u64;
@@ -316,7 +323,8 @@ public machine plan_materialized_boolean_branch_fusion(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_copies_plain(
         instructions: @[BooleanChainInst],
@@ -325,8 +333,9 @@ public machine plan_materialized_boolean_branch_fusion(
     ) -> CopyWalkResult
         requires scan_index <= instructions.length
         ensures result.stop_index <= scan_index
-        terminates by scan_index {
-        transition (scan_index == 0u64) {
+        terminates by scan_index
+    {
+        let outcome: CopyWalkResult = match (scan_index == 0u64) {
             true -> CopyWalkResult { valid: true, current_register: current_reg, stop_index: 0u64 },
             false -> {
                 let prev_index: u64 = scan_index - 1u64;
@@ -341,7 +350,8 @@ public machine plan_materialized_boolean_branch_fusion(
                     true -> walk_copies_plain(instructions, prev.source_register, prev_index)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_dead_copies(
@@ -355,8 +365,9 @@ public machine plan_materialized_boolean_branch_fusion(
     ) -> DeadCopyCountResult
         requires copy_start <= cursor && cursor <= instructions.length
         requires dead_so_far <= instructions.length
-        terminates by cursor - copy_start {
-        transition (cursor == copy_start) {
+        terminates by cursor - copy_start
+    {
+        let outcome: DeadCopyCountResult = match (cursor == copy_start) {
             true -> DeadCopyCountResult {
                     dead_copies: dead_so_far,
                     all_copies_dead: true,
@@ -383,7 +394,8 @@ public machine plan_materialized_boolean_branch_fusion(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_plan(
@@ -395,7 +407,8 @@ public machine plan_materialized_boolean_branch_fusion(
         remove_from: u64,
         fallthrough_is_true: bool8
     ) -> BooleanBranchFusionPlan
-        requires mat_index < instructions.length {
+        requires mat_index < instructions.length
+    {
         let empty_plan: BooleanBranchFusionPlan = BooleanBranchFusionPlan {
             matched: false,
             rewrite_kind: REWRITE_NONE,
@@ -405,7 +418,7 @@ public machine plan_materialized_boolean_branch_fusion(
             dead_copy_count: 0u64,
             materialize_is_dead: false
         };
-        match mat_kind == INST_MAT_BOOL_EQUAL {
+        let outcome: BooleanBranchFusionPlan = match mat_kind == INST_MAT_BOOL_EQUAL {
             true ->
                 BooleanBranchFusionPlan {
                     matched: true,
@@ -500,6 +513,7 @@ public machine plan_materialized_boolean_branch_fusion(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

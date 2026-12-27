@@ -53,12 +53,13 @@ machine is_aligned_power_of_two(
     offset: u64,
     alignment: u64
 ) -> bool8 {
-    transition (alignment > 0u64) {
+    let outcome: bool8 = match (alignment > 0u64) {
         false -> false,
         true -> {
             (alignment & (alignment - 1u64)) == 0u64 && (offset % alignment) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine is_integer_class(
@@ -88,7 +89,7 @@ public machine scalar_stack_placement(
     let size_ok: bool8 = byte_size == 4u64 || byte_size == 8u64 || (is_integer_class(shape_class) && (byte_size == 1u64 || byte_size == 2u64));
     let ok: bool8 = location_count == 1u64 && is_stack_location && value_byte_offset == 0u64 && class_ok && size_ok && byte_size == shape_byte_size
         && alignment >= shape_alignment && is_aligned_power_of_two(stack_byte_offset, alignment);
-    match ok {
+    transition ok {
         true -> ScalarStackSlotResult {
                 matched: true,
                 stack_byte_offset: stack_byte_offset,
@@ -119,9 +120,9 @@ public machine plan_register_arguments(
     starts: @mutable [u64]
 ) -> RegisterArgumentPlan {
     let plan: RegisterArgumentPlan = measure(arguments, 0u64, 0u64, 0u64, false);
-    match plan {
+    let outcome: RegisterArgumentPlan = match plan {
         RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } -> {
-            transition ordered_count <= order.length && arguments.length <= starts.length {
+            match ordered_count <= order.length && arguments.length <= starts.length {
                 false -> RegisterArgumentPlan::CapacityError,
                 true -> {
                     write_bank(arguments, order, starts, 1u64, 0u64, 0u64, 0u64, plan)
@@ -129,7 +130,8 @@ public machine plan_register_arguments(
             }
         },
         _ -> plan
-    }
+    };
+    outcome
 }
 
 machine measure(
@@ -140,8 +142,9 @@ machine measure(
     vector_bank: bool8
 ) -> RegisterArgumentPlan
     requires ordered <= index && index <= args.length
-    terminates by args.length - index {
-    transition index < args.length {
+    terminates by args.length - index
+{
+    let outcome: RegisterArgumentPlan = match index < args.length {
         false -> RegisterArgumentPlan::Planned {
                 ordered_count: ordered,
                 register_count: total,
@@ -150,13 +153,14 @@ machine measure(
         true -> {
             let arg: CallArgumentAbiDesc = args[index];
             let count: u64 = arg.register_location_count;
-            transition {
+            match {
                 count == 0u64 -> measure(args, index + 1u64, ordered, total, vector_bank),
                 count > 18446744073709551615u64 - total -> RegisterArgumentPlan::OperandOverflow,
                 _ -> measure(args, index + 1u64, ordered + 1u64, total + count, vector_bank || arg.value_class == CLASS_VECTOR128)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_bank(
@@ -170,10 +174,11 @@ machine write_bank(
     plan: RegisterArgumentPlan
 ) -> RegisterArgumentPlan
     requires index <= args.length && args.length <= starts.length
-    terminates by (later_banks, args.length - index) {
-    transition index < args.length {
+    terminates by (later_banks, args.length - index)
+{
+    let outcome: RegisterArgumentPlan = match index < args.length {
         false -> {
-            transition later_banks == 0u64 {
+            match later_banks == 0u64 {
                 true -> plan,
                 false -> write_bank(args, order, starts, later_banks - 1u64, 0u64, written, operand, plan)
             }
@@ -181,7 +186,7 @@ machine write_bank(
         true -> {
             let arg: CallArgumentAbiDesc = args[index];
             let count: u64 = arg.register_location_count;
-            transition {
+            match {
                 is_fp_or_vec_class(arg.value_class) != (later_banks == 0u64) ->
                     write_bank(args, order, starts, later_banks, index + 1u64, written, operand, plan),
                 count == 0u64 -> {
@@ -197,7 +202,8 @@ machine write_bank(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine argument_uses_vector128_bank(
@@ -218,14 +224,15 @@ public machine select_invocation_key_family(
     has_result_placement: bool8,
     empty_result: bool8
 ) -> u8 {
-    match structural_result && !empty_result {
+    let outcome: u8 = match structural_result && !empty_result {
         true -> KEY_FAMILY_AGGREGATE,
         false ->
             match has_result_placement && !empty_result {
                 true -> KEY_FAMILY_SCALAR,
                 false -> KEY_FAMILY_UNIT
             }
-    }
+    };
+    outcome
 }
 
 public machine integer_carrier_normalization(
@@ -234,7 +241,7 @@ public machine integer_carrier_normalization(
     is_signed: bool8,
     bits: u64
 ) -> u8 {
-    match is_boolean {
+    let outcome: u8 = match is_boolean {
         true -> NORM_ZEXT_U8,
         false ->
             match !is_integer {
@@ -269,7 +276,8 @@ public machine integer_carrier_normalization(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_float_transfer(
@@ -278,20 +286,21 @@ public machine classify_float_transfer(
     has_f32_key: bool8,
     has_f64_key: bool8
 ) -> u8 {
-    match is_f32 && has_f32_key {
+    let outcome: u8 = match is_f32 && has_f32_key {
         true -> FLOAT_TRANSFER_F32,
         false ->
             match is_f64 && has_f64_key {
                 true -> FLOAT_TRANSFER_F64,
                 false -> FLOAT_TRANSFER_NONE
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_load_transfer(
     byte_size: u64
 ) -> u8 {
-    match byte_size == 1u64 {
+    let outcome: u8 = match byte_size == 1u64 {
         true -> LOAD_8,
         false ->
             match byte_size == 2u64 {
@@ -306,5 +315,6 @@ public machine classify_load_transfer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

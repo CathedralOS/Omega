@@ -2,7 +2,7 @@
 machine bad(input: @[u8], offset: u64) -> u8
     requires offset <= 1000u64
 {
-    match offset <= input.length && 64u64 <= input.length - offset {
+    transition offset <= input.length && 64u64 <= input.length - offset {
         false -> 0u8,
         true -> input[offset + 64u64]
     }

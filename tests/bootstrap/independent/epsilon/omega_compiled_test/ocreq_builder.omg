@@ -29,11 +29,17 @@ public machine fill_digest_32(
         reaches none {
         transition byte_index < 32u64 {
             false -> {},
-            true -> {
+            true -> step_advance(target, fill_byte, byte_index)
+        }
+
+        machine step_advance(target: @mutable [u8; 32], fill_byte: u8, byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+            requires byte_index < 32u64 {
                 target [byte_index] = fill_byte;
                 step(target, fill_byte, byte_index + 1u64)
             }
-        }
     }
 }
 
@@ -45,14 +51,15 @@ public machine build_ws_lineage(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_byte(move output, 3u8) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_byte(move output, 3u8) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_tag } ->
             match |bytes_mod|::buffer_push_slice(move step_tag, @workspace[..]) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_ws } -> |ocreq_mod|::buffer_push_field(move step_ws, member)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_snap_dir(
@@ -62,10 +69,11 @@ public machine append_snap_dir(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_u32_le(move buffer, 1u32) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, 1u32) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_kind } -> |ocreq_mod|::buffer_push_field(move step_kind, path)
-    }
+    };
+    outcome
 }
 
 public machine append_snap_file(
@@ -77,7 +85,7 @@ public machine append_snap_file(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_u32_le(move buffer, 2u32) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, 2u32) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_kind } ->
             match |ocreq_mod|::buffer_push_field(move step_kind, path) {
@@ -88,7 +96,8 @@ public machine append_snap_file(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_exec } -> |ocreq_mod|::buffer_push_field(move step_exec, contents)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine append_edge_record(
@@ -101,7 +110,7 @@ public machine append_edge_record(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_push_u32_le(move buffer, requester) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, requester) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_req } ->
             match |bytes_mod|::buffer_push_u32_le(move step_req, scope) {
@@ -112,7 +121,8 @@ public machine append_edge_record(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_alias } -> |bytes_mod|::buffer_push_u32_le(move step_alias, target)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine append_named_pkg_row(
@@ -132,7 +142,7 @@ public machine append_named_pkg_row(
     mutable default_digest: [u8; 32];
     fill_digest_32(@mutable core_digest, 67u8);
     fill_digest_32(@mutable default_digest, 68u8);
-    match |ocreq_mod|::buffer_push_owner(move buffer, 1u32, build_tag, @core_digest[..], @default_digest[..]) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |ocreq_mod|::buffer_push_owner(move buffer, 1u32, build_tag, @core_digest[..], @default_digest[..]) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_owner } ->
             match |ocreq_mod|::buffer_push_field(move step_owner, name) {
@@ -173,7 +183,8 @@ public machine append_named_pkg_row(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine append_anon_pkg_row(
@@ -191,7 +202,7 @@ public machine append_anon_pkg_row(
     mutable default_digest: [u8; 32];
     fill_digest_32(@mutable core_digest, 67u8);
     fill_digest_32(@mutable default_digest, 68u8);
-    match |ocreq_mod|::buffer_push_owner(move buffer, owner_tag, build_tag, @core_digest[..], @default_digest[..]) {
+    let outcome: |bytes_mod|::BufferGrowOutcome = match |ocreq_mod|::buffer_push_owner(move buffer, owner_tag, build_tag, @core_digest[..], @default_digest[..]) {
         |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_owner } ->
             match |bytes_mod|::buffer_push_u32_le(move step_owner, role) {
@@ -202,7 +213,8 @@ public machine append_anon_pkg_row(
                         |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_sc } -> |bytes_mod|::buffer_push_slice(move step_sc, snap_entries)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine build_subject_and_eval(
@@ -224,7 +236,7 @@ public machine build_subject_and_eval(
     crashes? Abort {
     mutable dummy_override: [u8; 32];
     fill_digest_32(@mutable dummy_override, 0u8);
-    match |bytes_mod|::buffer_open(subject_bytes.length +| 128u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(subject_bytes.length +| 128u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as pkt_init } ->
             match |ocreq_mod|::append_ocreq_packet_custom(subject_bytes, 4u32, "alpha_bootstrap", false, @dummy_override[..], move pkt_init) {
@@ -251,7 +263,8 @@ public machine build_subject_and_eval(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine eval_single_named_pkg(
@@ -277,7 +290,7 @@ public machine eval_single_named_pkg(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(128u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(128u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match build_ws_lineage(workspace, member, move lin_init) {
@@ -332,7 +345,8 @@ public machine eval_single_named_pkg(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine assemble_one_named_subject(
         build_tag: u32,
@@ -347,7 +361,7 @@ public machine eval_single_named_pkg(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move sub_init, 1u32) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move sub_init, 1u32) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match append_named_pkg_row(move s0, build_tag, name, lin_slice, member, role, snap_count, snap_entries) {
@@ -362,7 +376,8 @@ public machine eval_single_named_pkg(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -396,7 +411,7 @@ public machine eval_two_named_anon_root(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(128u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(128u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as lin_init } ->
             match build_ws_lineage(workspace, dep_member, move lin_init) {
@@ -434,7 +449,8 @@ public machine eval_two_named_anon_root(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine run_named_anon_with_lin(
         repo_root: @[u8],
@@ -468,7 +484,7 @@ public machine eval_two_named_anon_root(
         crashes? Abort {
         let lin_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
         let lin_slice: @[u8] = @lin_raw[0..|bytes_mod|::min_u64(lin_buf.length, lin_raw.length)];
-        match |bytes_mod|::buffer_open(dep_snap_entries.length +| root_snap_entries.length +| 512u64) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(dep_snap_entries.length +| root_snap_entries.length +| 512u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } ->
                 match assemble_named_and_anon(
@@ -510,7 +526,8 @@ public machine eval_two_named_anon_root(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine assemble_named_and_anon(
@@ -533,7 +550,7 @@ public machine eval_two_named_anon_root(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move sub_init, 2u32) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move sub_init, 2u32) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match append_named_pkg_row(move s0, dep_build_tag, dep_name, lin_slice, dep_member, 1u32, dep_snap_count, dep_snap_entries) {
@@ -568,7 +585,8 @@ public machine eval_two_named_anon_root(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_pair_tail(
@@ -577,10 +595,11 @@ public machine eval_two_named_anon_root(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move buffer, 1u32) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, 1u32) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as step_root } -> |bytes_mod|::buffer_push_u32_le(move step_root, 2u32)
-        }
+        };
+        outcome
     }
 }
 
@@ -678,7 +697,7 @@ public machine eval_two_named_sorted_with_tags(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(128u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(128u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as a_init } ->
             match build_ws_lineage(app_workspace, app_member, move a_init) {
@@ -735,7 +754,8 @@ public machine eval_two_named_sorted_with_tags(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine sort_and_run_two(
         repo_root: @[u8],
@@ -776,7 +796,7 @@ public machine eval_two_named_sorted_with_tags(
         let dl_slice: @[u8] = @dl_raw[0..|bytes_mod|::min_u64(dep_lin_buf.length, dl_raw.length)];
         mutable app_key: [u8; 32];
         mutable dep_key: [u8; 32];
-        transition |ocreq_mod|::blake3_package_key(app_name, al_slice, @mutable app_key) {
+        let selected_outcome: |runner_mod|::ControlEvalOutcome = match |ocreq_mod|::blake3_package_key(app_name, al_slice, @mutable app_key) {
             false -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
             true ->
                 match |ocreq_mod|::blake3_package_key(dep_name, dl_slice, @mutable dep_key) {
@@ -832,7 +852,8 @@ public machine eval_two_named_sorted_with_tags(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine build_sorted_pair(
@@ -859,7 +880,7 @@ public machine eval_two_named_sorted_with_tags(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move sub_init, 2u32) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move sub_init, 2u32) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } -> {
                 let root_slot: u32 = match app_first {
@@ -893,7 +914,8 @@ public machine eval_two_named_sorted_with_tags(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_pair_edges_and_root(
@@ -909,7 +931,7 @@ public machine eval_two_named_sorted_with_tags(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move buffer, edge_count) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, edge_count) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match edge_count {
@@ -929,7 +951,8 @@ public machine eval_two_named_sorted_with_tags(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine append_pair_root(
             buffer: |bytes_mod|::ByteBuffer,
@@ -938,10 +961,11 @@ public machine eval_two_named_sorted_with_tags(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |bytes_mod|::buffer_push_u32_le(move buffer, root_slot) {
+            let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move buffer, root_slot) {
                 |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
                 |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } -> |bytes_mod|::buffer_push_u32_le(move s0, 2u32)
-            }
+            };
+            outcome
         }
     }
 }
@@ -967,7 +991,7 @@ public machine eval_single_anon_pkg(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |bytes_mod|::buffer_open(snap_entries.length +| 256u64) {
+    let selected_outcome: |runner_mod|::ControlEvalOutcome = match |bytes_mod|::buffer_open(snap_entries.length +| 256u64) {
         |bytes_mod|::BufferOpenOutcome::Failed -> |runner_mod|::ControlEvalOutcome::Failed { reports_json: move reports_json },
         |bytes_mod|::BufferOpenOutcome::Ok { buffer as sub_init } ->
             match assemble_one_anon(owner_tag, build_tag, role, snap_count, snap_entries, move sub_init) {
@@ -993,7 +1017,8 @@ public machine eval_single_anon_pkg(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 
     machine assemble_one_anon(
         owner_tag: u32,
@@ -1006,7 +1031,7 @@ public machine eval_single_anon_pkg(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |bytes_mod|::buffer_push_u32_le(move sub_init, 1u32) {
+        let outcome: |bytes_mod|::BufferGrowOutcome = match |bytes_mod|::buffer_push_u32_le(move sub_init, 1u32) {
             |bytes_mod|::BufferGrowOutcome::Failed { buffer as kept } -> |bytes_mod|::BufferGrowOutcome::Failed { buffer: move kept },
             |bytes_mod|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match append_anon_pkg_row(move s0, owner_tag, build_tag, role, snap_count, snap_entries) {
@@ -1021,6 +1046,7 @@ public machine eval_single_anon_pkg(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

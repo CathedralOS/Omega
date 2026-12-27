@@ -6,7 +6,7 @@ const PACKAGE: &str = "public boundary trait Reading<const Tag: u64> {
     machine total() -> u64 reaches none ensures result >= 1000u64;
 }
 FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
-    machine total() -> u64 ensures result >= 1000u64 { match Tag { 17u64 -> 1100u64, _ -> 1129u64 } }
+    machine total() -> u64 ensures result >= 1000u64 { transition Tag { 17u64 -> 1100u64, _ -> 1129u64 } }
 }
 data Holder<T> { value: T; }
 ";
@@ -272,7 +272,7 @@ public machine right() -> u32 { Reading::<Tag in Tag::Right>::value() }"#,
         )],
         r#"use {reading}/main.omg as provider;
 machine main() crashes? Trap {
-    transition |provider|::right() == 37u32 { true -> done(), _ -> bad() }
+    match |provider|::right() == 37u32 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }"#,

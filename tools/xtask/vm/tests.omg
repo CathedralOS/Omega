@@ -57,14 +57,15 @@ machine expect_relative_path_valid(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |protocol|::validate_relative_path(path_bytes) {
+    let outcome: bool8 = match |protocol|::validate_relative_path(path_bytes) {
         |protocol|::RelativePathOutcome::OutOfMemory -> false,
         |protocol|::RelativePathOutcome::Valid -> true,
         |protocol|::RelativePathOutcome::Error { message } -> {
             |page_arena|::arena_close(move message);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine expect_relative_path_rejected(
@@ -73,14 +74,15 @@ machine expect_relative_path_rejected(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |protocol|::validate_relative_path(path_bytes) {
+    let outcome: bool8 = match |protocol|::validate_relative_path(path_bytes) {
         |protocol|::RelativePathOutcome::OutOfMemory -> false,
         |protocol|::RelativePathOutcome::Valid -> false,
         |protocol|::RelativePathOutcome::Error { message } -> {
             |page_arena|::arena_close(move message);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine expect_fetch_rejected(
@@ -89,14 +91,15 @@ machine expect_fetch_rejected(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |protocol|::validate_fetch_stream(stream_bytes) {
+    let outcome: bool8 = match |protocol|::validate_fetch_stream(stream_bytes) {
         |protocol|::FetchOutcome::OutOfMemory -> false,
         |protocol|::FetchOutcome::Ready { summary as _unused_summary } -> false,
         |protocol|::FetchOutcome::Error { message } -> {
             |page_arena|::arena_close(move message);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine push_token(
@@ -960,7 +963,7 @@ public machine test_vm_cli_validation_and_orchestration_help()
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as open_list } ->
                 match push_token(push_token(|page_arena|::TextListOutcome::Ready { list: move open_list }, "--target"), target_name) {
@@ -985,7 +988,8 @@ public machine test_vm_cli_validation_and_orchestration_help()
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1060,7 +1064,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                         false -> blocks? |filesystem|::Filesystem::remove(typed_path)
                     };
                 }
-            }
+            };
         }
 
         machine remove_leaf(
@@ -1078,7 +1082,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                     blocks? remove_checked_path(arena_slice(@joined), is_directory);
                     |page_arena|::arena_close(move joined);
                 }
-            }
+            };
         }
     }
 
@@ -1099,7 +1103,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
         crashes? Trap
         crashes? Abort {
         let reserve: u64 = |page_arena|::checked_add_u64(base.length, |page_arena|::checked_add_u64(leaf.length, 16u64));
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |host_io|::path_join_into(move arena, base, leaf) {
@@ -1109,7 +1113,8 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_single_binary_unpack(
@@ -1120,7 +1125,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_two_paths_test(root_slice, "single.bin") {
+        let outcome: bool8 = match join_two_paths_test(root_slice, "single.bin") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as file_path_arena } -> {
                 let file_path_slice: @[u8] = arena_slice(@file_path_arena);
@@ -1165,7 +1170,8 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                 |page_arena|::arena_close(move file_path_arena);
                 unpack_stream_matched
             }
-        }
+        };
+        outcome
 
         machine push_slice_outcome(
             state: |page_arena|::ArenaGrowOutcome,
@@ -1189,7 +1195,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_two_paths_test(root_slice, "nested_out") {
+        let outcome: bool8 = match join_two_paths_test(root_slice, "nested_out") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
                 let directory_slice: @[u8] = arena_slice(@directory_arena);
@@ -1214,7 +1220,8 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                 |page_arena|::arena_close(move directory_arena);
                 contents_ok
             }
-        }
+        };
+        outcome
 
         machine check_disk_file_equals(
             directory_slice: @[u8],
@@ -1226,7 +1233,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
             reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition join_two_paths_test(directory_slice, relative_path) {
+            let outcome: bool8 = match join_two_paths_test(directory_slice, relative_path) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
                     let read_output: |host_io|::FileReadOutcome = blocks? |host_io|::read_file_exact(arena_slice(@path_arena));
@@ -1240,7 +1247,8 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1252,7 +1260,7 @@ public machine test_vm_unpack_fetch_stream_on_disk()
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_two_paths_test(root_slice, "empty_dir_out") {
+        let outcome: bool8 = match join_two_paths_test(root_slice, "empty_dir_out") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as directory_arena } -> {
                 let directory_slice: @[u8] = arena_slice(@directory_arena);
@@ -1286,7 +1294,8 @@ public machine test_vm_unpack_fetch_stream_on_disk()
                 |page_arena|::arena_close(move directory_arena);
                 is_directory_ok
             }
-        }
+        };
+        outcome
     }
 }
 

@@ -10,8 +10,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine require_true(
 
 public machine test_fact_dag_intern_dedup_trail_rewind_and_refusals()
     satisfies FactDagTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|dag|::FactNode; 8] = zero_value::<[|dag|::FactNode; 8]>();
     mutable probe_slots: [|probe|::DirectProbeSlotU64U32; 16] = zero_value::<[|probe|::DirectProbeSlotU64U32; 16]>();
     mutable active_marks: [u32; 8] = zero_value::<[u32; 8]>();

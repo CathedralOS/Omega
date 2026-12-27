@@ -24,7 +24,8 @@ const NEON_MOV_16B_BASE: u32 = 1319115776u32; // 0x4ea0_1c00
 machine fail_at(
     position: u64
 ) -> |io|::AppendBytesResult
-    ensures result.next_len == position {
+    ensures result.next_len == position
+{
     |io|::AppendBytesResult { ok: false, next_len: position }
 }
 
@@ -34,8 +35,9 @@ machine append_word(
     word: u32
 ) -> |io|::AppendBytesResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    match output.length >= 4u64 && position <= output.length - 4u64 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match output.length >= 4u64 && position <= output.length - 4u64 {
         true -> {
             let encoded_bytes: [u8; 4] = |cb|::u32_to_le_bytes(word);
             output[position] = encoded_bytes[0u64];
@@ -45,7 +47,8 @@ machine append_word(
             |io|::AppendBytesResult { ok: true, next_len: position + 4u64 }
         },
         false -> fail_at(position)
-    }
+    };
+    outcome
 }
 
 machine append_words(
@@ -57,17 +60,19 @@ machine append_words(
 ) -> |io|::AppendBytesResult
     requires position <= output.length && word_index <= word_count && word_count <= words.length
     ensures result.next_len <= output.length
-    terminates by word_count - word_index {
-    transition word_index < word_count {
+    terminates by word_count - word_index
+{
+    let outcome: |io|::AppendBytesResult = match word_index < word_count {
         false -> |io|::AppendBytesResult { ok: true, next_len: position },
         true -> {
             let step: |io|::AppendBytesResult = append_word(output, position, words[word_index]);
-            transition step.ok {
+            match step.ok {
                 false -> step,
                 true -> append_words(output, step.next_len, words, word_index + 1u64, word_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- Parallel vector-register move resolver (`emit_parallel_vec_moves`) ----
@@ -80,15 +85,17 @@ machine register_used_by_other_slot(
     slot_index: u64
 ) -> bool8
     requires count <= current.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> false,
         true ->
             match slot_index != excluded_slot && current[slot_index] == target_register {
                 true -> true,
                 false -> register_used_by_other_slot(current, count, excluded_slot, target_register, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_ready_move_slot(
@@ -99,8 +106,9 @@ machine find_ready_move_slot(
 ) -> u64
     requires count <= current.length && count <= destinations.length && slot_index <= count
     ensures result <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: u64 = match slot_index < count {
         false -> count,
         true -> {
             let needs_move: bool8 = current[slot_index] != destinations[slot_index];
@@ -110,7 +118,8 @@ machine find_ready_move_slot(
                 false -> find_ready_move_slot(current, destinations, count, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unsettled_slot(
@@ -121,15 +130,17 @@ machine find_unsettled_slot(
 ) -> u64
     requires count <= current.length && count <= destinations.length && slot_index <= count
     ensures result <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: u64 = match slot_index < count {
         false -> count,
         true ->
             match current[slot_index] != destinations[slot_index] {
                 true -> slot_index,
                 false -> find_unsettled_slot(current, destinations, count, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine register_in_current(
@@ -139,15 +150,17 @@ machine register_in_current(
     slot_index: u64
 ) -> bool8
     requires count <= current.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> false,
         true ->
             match current[slot_index] == candidate_register {
                 true -> true,
                 false -> register_in_current(current, count, candidate_register, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_free_scratch_register(
@@ -157,15 +170,17 @@ machine find_free_scratch_register(
 ) -> u8
     requires count <= current.length && candidate <= 32u8
     ensures result <= 32u8
-    terminates by 32u8 - candidate {
-    transition candidate < 32u8 {
+    terminates by 32u8 - candidate
+{
+    let outcome: u8 = match candidate < 32u8 {
         false -> 32u8,
         true ->
             match !register_in_current(current, count, candidate, 0u64) {
                 true -> candidate,
                 false -> find_free_scratch_register(current, count, candidate + 1u8)
             }
-    }
+    };
+    outcome
 }
 
 machine replace_register_in_current(
@@ -176,8 +191,9 @@ machine replace_register_in_current(
     slot_index: u64
 )
     requires count <= current.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    match slot_index < count {
         false -> {},
         true -> {
             match current[slot_index] == old_register {
@@ -188,7 +204,7 @@ machine replace_register_in_current(
             };
             replace_register_in_current(current, count, old_register, new_register, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine append_parallel_vec_moves_loop(
@@ -202,13 +218,14 @@ machine append_parallel_vec_moves_loop(
 ) -> |io|::AppendBytesResult
     requires position <= output.length && count <= current.length && count <= destinations.length && scratch_low <= 32u8
     ensures result.next_len <= output.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let ready_slot: u64 = find_ready_move_slot(@current[..], destinations, count, 0u64);
-    transition ready_slot < count {
+    let outcome: |io|::AppendBytesResult = match ready_slot < count {
         true -> {
             let target_register: u8 = destinations[ready_slot];
             let source_register: u8 = current[ready_slot];
-            transition remaining_steps > 0u64 && target_register < 32u8 && source_register < 32u8 {
+            match remaining_steps > 0u64 && target_register < 32u8 && source_register < 32u8 {
                 false -> fail_at(position),
                 true -> {
                     let step: |io|::AppendBytesResult = append_word(
@@ -216,7 +233,7 @@ machine append_parallel_vec_moves_loop(
                         position,
                         |pn|::word_neon_rrr(NEON_MOV_16B_BASE, target_register, source_register, source_register)
                     );
-                    transition step.ok {
+                    match step.ok {
                         false -> step,
                         true -> {
                             current[ready_slot] = target_register;
@@ -228,12 +245,12 @@ machine append_parallel_vec_moves_loop(
         },
         false -> {
             let cycle_slot: u64 = find_unsettled_slot(@current[..], destinations, count, 0u64);
-            transition cycle_slot < count {
+            match cycle_slot < count {
                 false -> |io|::AppendBytesResult { ok: true, next_len: position },
                 true -> {
                     let free_register: u8 = find_free_scratch_register(@current[..], count, scratch_low);
                     let displaced_register: u8 = current[cycle_slot];
-                    transition remaining_steps > 0u64 && free_register < 32u8 && displaced_register < 32u8 {
+                    match remaining_steps > 0u64 && free_register < 32u8 && displaced_register < 32u8 {
                         false -> fail_at(position),
                         true -> {
                             let step: |io|::AppendBytesResult = append_word(
@@ -241,7 +258,7 @@ machine append_parallel_vec_moves_loop(
                                 position,
                                 |pn|::word_neon_rrr(NEON_MOV_16B_BASE, free_register, displaced_register, displaced_register)
                             );
-                            transition step.ok {
+                            match step.ok {
                                 false -> step,
                                 true -> {
                                     replace_register_in_current(current, count, displaced_register, free_register, 0u64);
@@ -253,7 +270,8 @@ machine append_parallel_vec_moves_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- Exact alias-safe 2-input pair narrow (`encode_pair_narrow_reg`) ----
@@ -266,11 +284,12 @@ public machine encode_pair_narrow_reg_exact(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
-            transition {
+            match {
                 destination_vec != right_vec -> {
                     let words: [u32; 2] = [
                         |pn|::word_neon_rr(low_base_word, destination_vec, left_vec),
@@ -320,7 +339,8 @@ public machine encode_pair_narrow_reg_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- 1-table raw TBL & 2-table TBL with parallel register move staging ----
@@ -331,8 +351,9 @@ public machine encode_table_lookup_raw_u8x16_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let scratch_vec: u8 = match 31u8 != table_vec && 31u8 != indices_vec {
@@ -350,7 +371,8 @@ public machine encode_table_lookup_raw_u8x16_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_table_lookup_2_u8x16_reg(
@@ -360,12 +382,13 @@ public machine encode_table_lookup_2_u8x16_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition first_table_vec < 32u8 && second_table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match first_table_vec < 32u8 && second_table_vec < 32u8 && indices_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let next_table_vec: u8 = (first_table_vec + 1u8) & 31u8;
-            transition second_table_vec == next_table_vec {
+            match second_table_vec == next_table_vec {
                 true -> append_word(output, 0u64, |pn|::word_neon_rrr(1308631040u32, destination_vec, first_table_vec, indices_vec)),
                 false -> {
                     mutable current: [u8; 3] = [first_table_vec, second_table_vec, indices_vec];
@@ -384,14 +407,15 @@ public machine encode_table_lookup_2_u8x16_reg(
                         8u64
                     );
                     let final_indices: u8 = current[2u64];
-                    transition staged.ok && final_indices < 32u8 {
+                    match staged.ok && final_indices < 32u8 {
                         false -> staged,
                         true -> append_word(output, staged.next_len, |pn|::word_neon_rrr(1308631040u32, destination_vec, 29u8, final_indices))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- FP16 <-> FP32 conversion, widening multiply-high/madd, udot, clmul, concat ----
@@ -402,8 +426,9 @@ public machine encode_convert_f16_f32_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let convert_base: u32 = match widen_to_f32 {
@@ -418,7 +443,8 @@ public machine encode_convert_f16_f32_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Both control paths widen the original eight lanes. Write an overlapping
@@ -429,8 +455,9 @@ public machine encode_convert_f16x8_f32x8_reg(
     high_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_vec < 32u8 && low_vec < 32u8 && high_vec < 32u8 && low_vec != high_vec {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_vec < 32u8 && low_vec < 32u8 && high_vec < 32u8 && low_vec != high_vec {
         false -> fail_at(0u64),
         true -> {
             let widen_low: u32 = |pn|::word_neon_rr(237074432u32, low_vec, source_vec); // 0x0e21_7800 fcvtl
@@ -456,7 +483,8 @@ public machine encode_convert_f16x8_f32x8_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 9u64)
         }
-    }
+    };
+    outcome
 }
 
 public data WideningMulKind [copy] {
@@ -486,13 +514,14 @@ public machine encode_mul_high_or_madd_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let first_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, 255u8);
             let second_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, first_scratch);
-            transition first_scratch < 32u8 && second_scratch < 32u8 {
+            match first_scratch < 32u8 && second_scratch < 32u8 {
                 false -> fail_at(0u64),
                 true -> {
                     let low_op: u32 = match kind {
@@ -516,7 +545,8 @@ public machine encode_mul_high_or_madd_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_mul_add_bytes_u8_i8_sat_reg(
@@ -525,8 +555,9 @@ public machine encode_mul_add_bytes_u8_i8_sat_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let first_scratch: u8 = pick_scratch_28_to_31(left_vec, right_vec, 255u8);
@@ -542,7 +573,7 @@ public machine encode_mul_add_bytes_u8_i8_sat_reg(
                     }
                 }
             };
-            transition first_scratch < 32u8 && second_scratch < 32u8 && third_scratch < 32u8 {
+            match first_scratch < 32u8 && second_scratch < 32u8 && third_scratch < 32u8 {
                 false -> fail_at(0u64),
                 true -> {
                     let words: [u32; 9] = [
@@ -560,7 +591,8 @@ public machine encode_mul_add_bytes_u8_i8_sat_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_clmul_scratch_loop(
@@ -573,8 +605,9 @@ machine pick_clmul_scratch_loop(
 ) -> u8
     requires base_offset < 8u8 && step <= 8u8
     ensures result <= 32u8
-    terminates by 8u8 - step {
-    transition step < 8u8 {
+    terminates by 8u8 - step
+{
+    let outcome: u8 = match step < 8u8 {
         false -> 32u8,
         true -> {
             let candidate: u8 = 16u8 + ((base_offset + step) & 7u8);
@@ -583,7 +616,8 @@ machine pick_clmul_scratch_loop(
                 false -> pick_clmul_scratch_loop(base_offset, step + 1u8, forbidden_0, forbidden_1, forbidden_2, forbidden_3)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_clmul_scratch_register(
@@ -593,7 +627,8 @@ machine pick_clmul_scratch_register(
     forbidden_2: u8,
     forbidden_3: u8
 ) -> u8
-    ensures result <= 32u8 {
+    ensures result <= 32u8
+{
     pick_clmul_scratch_loop(preferred_seed & 7u8, 0u8, forbidden_0, forbidden_1, forbidden_2, forbidden_3)
 }
 
@@ -605,8 +640,9 @@ public machine encode_clmul_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && xor_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && xor_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let forbidden_xor: u8 = match with_xor {
@@ -614,14 +650,14 @@ public machine encode_clmul_reg(
                 false -> 255u8
             };
             let low_product_vec: u8 = pick_clmul_scratch_register(left_vec, left_vec, right_vec, destination_vec, forbidden_xor);
-            transition low_product_vec < 32u8 {
+            match low_product_vec < 32u8 {
                 false -> fail_at(0u64),
                 true -> {
                     let high_product_vec: u8 = match with_xor && destination_vec == xor_vec {
                         true -> pick_clmul_scratch_register(low_product_vec + 1u8, left_vec, right_vec, xor_vec, low_product_vec),
                         false -> destination_vec
                     };
-                    transition high_product_vec < 32u8 {
+                    match high_product_vec < 32u8 {
                         false -> fail_at(0u64),
                         true -> {
                             let final_word: u32 = match with_xor {
@@ -640,7 +676,8 @@ public machine encode_clmul_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_scratch_from(
@@ -651,15 +688,17 @@ machine pick_scratch_from(
 ) -> u8
     requires candidate <= 32u8
     ensures result <= 32u8
-    terminates by 32u8 - candidate {
-    transition candidate < 32u8 {
+    terminates by 32u8 - candidate
+{
+    let outcome: u8 = match candidate < 32u8 {
         false -> 32u8,
         true ->
             match candidate != excluded_0 && candidate != excluded_1 && candidate != excluded_2 {
                 true -> candidate,
                 false -> pick_scratch_from(candidate + 1u8, excluded_0, excluded_1, excluded_2)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedUsdotAddU8I8x16ToI32x4Reg` (`mixed_dot_words` with 3 free scratches in `v26..=v31`).
@@ -670,20 +709,21 @@ public machine encode_packed_usdot_add_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && accumulator_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && accumulator_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let low_part: u8 = pick_scratch_from(26u8, left_vec, right_vec, accumulator_vec);
-            transition low_part < 32u8 {
+            match low_part < 32u8 {
                 false -> fail_at(0u64),
                 true -> {
                     let high_part: u8 = pick_scratch_from(low_part + 1u8, left_vec, right_vec, accumulator_vec);
-                    transition high_part < 32u8 {
+                    match high_part < 32u8 {
                         false -> fail_at(0u64),
                         true -> {
                             let signed_scratch: u8 = pick_scratch_from(high_part + 1u8, left_vec, right_vec, accumulator_vec);
-                            transition signed_scratch < 32u8 {
+                            match signed_scratch < 32u8 {
                                 false -> fail_at(0u64),
                                 true -> {
                                     let words: [u32; 10] = [
@@ -706,7 +746,8 @@ public machine encode_packed_usdot_add_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedUdotU8x16ToU32x4Reg`: `movi.4s vd, #0; udot.4s vd, vl, vr`.
@@ -716,8 +757,9 @@ public machine encode_packed_udot_u8x16_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let words: [u32; 2] = [
@@ -726,7 +768,8 @@ public machine encode_packed_udot_u8x16_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedWidenDupU8x4ToI16x8Reg`: `zip1.8b vd, vs, vs; ushll.8h vd, vd, #0`.
@@ -735,8 +778,9 @@ public machine encode_packed_widen_dup_u8x4_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let words: [u32; 2] = [
@@ -745,7 +789,8 @@ public machine encode_packed_widen_dup_u8x4_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---- All 7 difference & pairwise-accumulate ops (`PackedDifferenceReg`) ----
@@ -770,8 +815,9 @@ machine encode_accumulate_pairs_reg(
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
     requires left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8
-    ensures result.next_len <= output.length {
-    transition destination_vec == right_vec {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match destination_vec == right_vec {
         true -> append_word(output, 0u64, |pn|::word_neon_rr(accumulate_base, destination_vec, left_vec)),
         false -> {
             let words: [u32; 2] = [
@@ -780,7 +826,8 @@ machine encode_accumulate_pairs_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_packed_difference_reg(
@@ -790,8 +837,9 @@ public machine encode_packed_difference_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true ->
             match kind {
@@ -806,7 +854,8 @@ public machine encode_packed_difference_reg(
                 NeonDifferenceKind::AccumulatePairsI16x8 ->
                     encode_accumulate_pairs_reg(0x4e606800u32, 0x4e602800u32, 0x4ea08400u32, left_vec, right_vec, destination_vec, output)
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_concat_u8x8_reg(
@@ -815,8 +864,9 @@ public machine encode_concat_u8x8_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition low_vec < 32u8 && high_vec < 32u8 && destination_vec < 32u8 && destination_vec != low_vec && destination_vec != high_vec {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match low_vec < 32u8 && high_vec < 32u8 && destination_vec < 32u8 && destination_vec != low_vec && destination_vec != high_vec {
         false -> fail_at(0u64),
         true -> {
             let words: [u32; 2] = [
@@ -825,7 +875,8 @@ public machine encode_concat_u8x8_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---- All 14 integer horizontal reductions (`PackedReduceIntReg`) ----
@@ -853,8 +904,9 @@ public machine encode_packed_reduce_int_reg(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_vec < 32u8 && destination_gpr <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_vec < 32u8 && destination_gpr <= 30u8 {
         false -> fail_at(0u64),
         true -> {
             let reduce_base: u32 = match kind {
@@ -895,7 +947,8 @@ public machine encode_packed_reduce_int_reg(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---- All 31 unary NEON register ops (abs, sqrt, neg, converts, shifts, widens, narrows) ----
@@ -941,8 +994,9 @@ public machine encode_packed_unary_neon_reg(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let mov_word: u32 = |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, source_vec, source_vec);
@@ -1137,7 +1191,8 @@ public machine encode_packed_unary_neon_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- 3/4-channel `ld3`/`ld4` deinterleave & `st3`/`st4` interleave ----
@@ -1148,8 +1203,9 @@ machine channels_are_consecutive(
     slot_index: u64
 ) -> bool8
     requires count >= 1u64 && count <= 4u64 && count <= channels.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> true,
         true -> {
             let expected: u8 = (((channels[0u64] as u32) + (slot_index as u32)) & 31u32) as u8;
@@ -1158,7 +1214,8 @@ machine channels_are_consecutive(
                 true -> channels_are_consecutive(channels, count, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine deinterleave_outputs_valid(
@@ -1167,8 +1224,9 @@ machine deinterleave_outputs_valid(
     slot_index: u64
 ) -> bool8
     requires count <= channels.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> true,
         true -> {
             let register: u8 = channels[slot_index];
@@ -1178,7 +1236,8 @@ machine deinterleave_outputs_valid(
                 true -> deinterleave_outputs_valid(channels, count, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_scratch_moves_to_outputs(
@@ -1190,13 +1249,14 @@ machine append_scratch_moves_to_outputs(
 ) -> |io|::AppendBytesResult
     requires position <= output.length && count <= 4u64 && count <= channels.length && slot_index <= count
     ensures result.next_len <= output.length
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: |io|::AppendBytesResult = match slot_index < count {
         false -> |io|::AppendBytesResult { ok: true, next_len: position },
         true -> {
             let destination_vec: u8 = channels[slot_index];
             let scratch_vec: u8 = 28u8 + (slot_index as u8);
-            transition destination_vec < 32u8 {
+            match destination_vec < 32u8 {
                 false -> fail_at(position),
                 true -> {
                     let step: |io|::AppendBytesResult = append_word(
@@ -1204,14 +1264,15 @@ machine append_scratch_moves_to_outputs(
                         position,
                         |pn|::word_neon_rrr(NEON_MOV_16B_BASE, destination_vec, scratch_vec, scratch_vec)
                     );
-                    transition step.ok {
+                    match step.ok {
                         false -> step,
                         true -> append_scratch_moves_to_outputs(output, step.next_len, channels, count, slot_index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedDeinterleave{3,4}U8x16MemToRegs` (`ld3`/`ld4`).
@@ -1221,30 +1282,36 @@ public machine encode_deinterleave_mem_to_regs(
     channels: @[u8],
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let channel_count: u64 = match is_four_channel {
         true -> 4u64,
         false -> 3u64
     };
-    transition base_gpr <= 30u8 && channels.length == channel_count && deinterleave_outputs_valid(channels, channel_count, 0u64) {
+    let outcome: |io|::AppendBytesResult = match base_gpr <= 30u8 && channels.length == channel_count && deinterleave_outputs_valid(
+            channels,
+            channel_count,
+            0u64
+        ) {
         false -> fail_at(0u64),
         true -> {
             let ld_op: u32 = match is_four_channel {
                 true -> 1279262720u32, // 0x4c40_0000 ld4.16b
                 false -> 1279279104u32 // 0x4c40_4000 ld3.16b
             };
-            transition channels_are_consecutive(channels, channel_count, 0u64) {
+            match channels_are_consecutive(channels, channel_count, 0u64) {
                 true -> append_word(output, 0u64, ld_op | ((base_gpr as u32) << 5u32) | (channels[0u64] as u32)),
                 false -> {
                     let load_step: |io|::AppendBytesResult = append_word(output, 0u64, ld_op | ((base_gpr as u32) << 5u32) | 28u32);
-                    transition load_step.ok {
+                    match load_step.ok {
                         false -> load_step,
                         true -> append_scratch_moves_to_outputs(output, load_step.next_len, channels, channel_count, 0u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data InterleaveMemKind [copy] {
@@ -1259,15 +1326,17 @@ machine registers_all_below_32(
     slot_index: u64
 ) -> bool8
     requires count <= channels.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: bool8 = match slot_index < count {
         false -> true,
         true ->
             match channels[slot_index] < 32u8 {
                 false -> false,
                 true -> registers_all_below_32(channels, count, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedInterleave{3U8x16,4U8x16,4U8x8}RegsToMem` (`st3`/`st4`).
@@ -1277,12 +1346,13 @@ public machine encode_interleave_regs_to_mem(
     channels: @[u8],
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let channel_count: u64 = match kind {
         InterleaveMemKind::ThreeU8x16 -> 3u64,
         _ -> 4u64
     };
-    transition base_gpr <= 30u8 && channels.length == channel_count && registers_all_below_32(channels, channel_count, 0u64) {
+    let outcome: |io|::AppendBytesResult = match base_gpr <= 30u8 && channels.length == channel_count && registers_all_below_32(channels, channel_count, 0u64) {
         false -> fail_at(0u64),
         true -> {
             let st_op: u32 = match kind {
@@ -1290,7 +1360,7 @@ public machine encode_interleave_regs_to_mem(
                 InterleaveMemKind::FourU8x16 -> 1275068416u32, // 0x4c00_0000 st4.16b
                 InterleaveMemKind::FourU8x8 -> 201326592u32 // 0x0c00_0000 st4.8b
             };
-            transition channels_are_consecutive(channels, channel_count, 0u64) {
+            match channels_are_consecutive(channels, channel_count, 0u64) {
                 true -> append_word(output, 0u64, st_op | ((base_gpr as u32) << 5u32) | (channels[0u64] as u32)),
                 false -> {
                     let fourth: u8 = match channel_count == 4u64 {
@@ -1308,14 +1378,15 @@ public machine encode_interleave_regs_to_mem(
                         27u8,
                         12u64
                     );
-                    transition staged.ok {
+                    match staged.ok {
                         false -> staged,
                         true -> append_word(output, staged.next_len, st_op | ((base_gpr as u32) << 5u32) | 28u32)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `selected_instructions::instructions::aarch64_scalar_float_immediate_encoding`
@@ -1326,18 +1397,19 @@ public machine encode_materialize_scalar_float_immediate(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
-            transition bits == 0u64 {
+            match bits == 0u64 {
                 true -> append_word(output, 0u64, 788587520u32 | (destination_vec as u32)), // 0x2f00_e400 movi d(d), #0
                 false -> {
-                    transition is_binary64 {
+                    match is_binary64 {
                         true -> {
                             let low_clear: bool8 = (bits & 281474976710655u64) == 0u64; // 0x0000_ffff_ffff_ffff
                             let exponent: u64 = (bits >> 52u64) & 2047u64;
-                            transition low_clear && exponent >= 1020u64 && exponent <= 1027u64 {
+                            match low_clear && exponent >= 1020u64 && exponent <= 1027u64 {
                                 false -> fail_at(0u64),
                                 true -> {
                                     let sign_bit: u32 = ((bits >> 63u64) & 1u64) as u32;
@@ -1356,7 +1428,7 @@ public machine encode_materialize_scalar_float_immediate(
                         false -> {
                             let upper_and_low_clear: bool8 = (bits >> 32u64) == 0u64 && (bits & 524287u64) == 0u64; // 0x0007_ffff
                             let exponent: u64 = (bits >> 23u64) & 255u64;
-                            transition upper_and_low_clear && exponent >= 124u64 && exponent <= 131u64 {
+                            match upper_and_low_clear && exponent >= 124u64 && exponent <= 131u64 {
                                 false -> fail_at(0u64),
                                 true -> {
                                     let sign_bit: u32 = ((bits >> 31u64) & 1u64) as u32;
@@ -1376,7 +1448,8 @@ public machine encode_materialize_scalar_float_immediate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `selected_form_encoding/packed_neon/register_ops.rs` (`PackedFromGpr64Pair`):
@@ -1387,8 +1460,9 @@ public machine encode_packed_from_gpr64_pair(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition low_gpr <= 30u8 && high_gpr <= 30u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match low_gpr <= 30u8 && high_gpr <= 30u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let words: [u32; 2] = [
@@ -1397,7 +1471,8 @@ public machine encode_packed_from_gpr64_pair(
             ];
             append_words(output, 0u64, @words[..], 0u64, 2u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `selected_form_encoding/packed_neon/register_ops.rs` (`CountOnesU64` / `CountOnesU32`):
@@ -1408,8 +1483,9 @@ public machine encode_count_ones_neon(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition source_gpr <= 30u8 && destination_gpr <= 30u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match source_gpr <= 30u8 && destination_gpr <= 30u8 {
         false -> fail_at(0u64),
         true -> {
             let fmov_base: u32 = match is_64 {
@@ -1424,7 +1500,8 @@ public machine encode_count_ones_neon(
             ];
             append_words(output, 0u64, @words[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // ---- Register-form `PackedAlignRightBytesU8x16Reg` (`ext`) ----
@@ -1438,14 +1515,16 @@ public machine encode_packed_align_right_bytes_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
-    transition count < 16u8 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |io|::AppendBytesResult = match count < 16u8 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let word: u32 = 0x6e000000u32 | ((left_vec as u32) << 16u32) | ((count as u32) << 11u32) | ((right_vec as u32) << 5u32) | (destination_vec as u32);
             append_word(output, 0u64, word)
         }
-    }
+    };
+    outcome
 }
 
 // ---- Binary NEON register-form dispatcher (`NeonBinaryRegOp`, all 83 ops) ----
@@ -1647,9 +1726,10 @@ public machine encode_packed_binary_neon_reg(
     destination_vec: u8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let base_word: u32 = neon_binary_reg_base_op(operation);
-    transition base_word != 0u32 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
+    let outcome: |io|::AppendBytesResult = match base_word != 0u32 && left_vec < 32u8 && right_vec < 32u8 && destination_vec < 32u8 {
         false -> fail_at(0u64),
         true -> {
             let swapped: bool8 = neon_binary_reg_swaps_operands(operation);
@@ -1663,5 +1743,6 @@ public machine encode_packed_binary_neon_reg(
             };
             append_word(output, 0u64, |pn|::word_neon_rrr(base_word, destination_vec, vn, vm))
         }
-    }
+    };
+    outcome
 }

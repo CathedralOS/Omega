@@ -18,13 +18,18 @@ machine clear_remaining<const Actors: u64>(
 )
     requires Actors >= 1 && actor_index <= Actors
     terminates by Actors - actor_index -> |nat|::Nat::Descending {
-    match actor_index < Actors {
-        true -> {
-            intents.items[actor_index] = |control_state|::Command { direction: -1, attack: false };
-            clear_remaining::<Actors>(intents, actor_index + 1)
-        },
+    transition actor_index < Actors {
+        true -> clear_remaining_advance(intents, actor_index),
         false -> {}
     }
+
+    machine clear_remaining_advance(intents: @mutable |control_state|::IntentSet<Actors>, actor_index: u64)
+    requires Actors >= 1 && actor_index <= Actors
+    terminates by Actors - actor_index -> |nat|::Nat::Descending
+        requires actor_index < Actors {
+            intents.items[actor_index] = |control_state|::Command { direction: -1, attack: false };
+            clear_remaining::<Actors>(intents, actor_index + 1)
+        }
 }
 
 public machine route_autonomy(

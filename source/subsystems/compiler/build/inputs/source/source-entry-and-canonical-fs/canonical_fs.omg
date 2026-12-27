@@ -83,7 +83,7 @@ public machine require_canonical_mode(
     expected: u32
 ) -> u8 {
     let masked: u32 = raw_mode & 4095u32;
-    match masked == expected {
+    transition masked == expected {
         true -> CFS_OK,
         _ -> CFS_ERR_NONCANONICAL_MODE
     }
@@ -94,21 +94,22 @@ public machine canonical_file_executable(
     is_unix: bool8,
     raw_mode: u32
 ) -> CanonicalExecutableResult {
-    transition !is_unix {
+    let outcome: CanonicalExecutableResult = match !is_unix {
         true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
         false -> {
             let masked: u32 = raw_mode & 4095u32;
-            transition masked == CANONICAL_FILE_MODE {
+            match masked == CANONICAL_FILE_MODE {
                 true -> CanonicalExecutableResult { status: CFS_OK, executable: false },
                 false -> {
-                    transition masked == CANONICAL_EXECUTABLE_FILE_MODE {
+                    match masked == CANONICAL_EXECUTABLE_FILE_MODE {
                         true -> CanonicalExecutableResult { status: CFS_OK, executable: true },
                         false -> CanonicalExecutableResult { status: CFS_ERR_NONCANONICAL_MODE, executable: false }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `canonical_fs::canonical_symlink_target` byte-budget accounting.
@@ -117,14 +118,14 @@ public machine account_symlink_target_bytes(
     target_length: u64,
     ceiling: u64
 ) -> SymlinkAccountingResult {
-    transition aggregate_content_bytes <= ceiling {
+    let outcome: SymlinkAccountingResult = match aggregate_content_bytes <= ceiling {
         false -> SymlinkAccountingResult {
                 status: CFS_ERR_CONTENT_LIMIT,
                 next_aggregate: aggregate_content_bytes
             },
         true -> {
             let remaining: u64 = ceiling - aggregate_content_bytes;
-            transition target_length <= remaining {
+            match target_length <= remaining {
                 true -> SymlinkAccountingResult {
                         status: CFS_OK,
                         next_aggregate: aggregate_content_bytes + target_length
@@ -135,7 +136,8 @@ public machine account_symlink_target_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `canonical_fs::check_metadata_row_ceiling`.
@@ -143,7 +145,7 @@ public machine check_metadata_row_ceiling(
     rows: u64,
     stack: u64
 ) -> u8 {
-    transition rows < CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
+    let outcome: u8 = match rows < CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT {
         false -> CFS_ERR_METADATA_ROW_LIMIT,
         true -> {
             let remaining: u64 = CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT - 1u64 - rows;
@@ -152,7 +154,8 @@ public machine check_metadata_row_ceiling(
                 _ -> CFS_ERR_METADATA_ROW_LIMIT
             }
         }
-    }
+    };
+    outcome
 }
 
 // Computes 1-based `(line, column)` at `byte_offset` in `pool[text_offset..text_offset + text_len]`.
@@ -162,21 +165,22 @@ public machine compute_line_column(
     text_len: u64,
     byte_offset: u64
 ) -> LineColumn {
-    transition text_offset <= pool.length {
+    let outcome: LineColumn = match text_offset <= pool.length {
         false -> LineColumn { line: 1u32, column: 1u32 },
         true -> {
-            transition text_len <= pool.length - text_offset {
+            match text_len <= pool.length - text_offset {
                 false -> LineColumn { line: 1u32, column: 1u32 },
                 true -> {
                     let text: @[u8] = @pool[text_offset..text_offset + text_len];
-                    transition byte_offset < text.length {
+                    match byte_offset < text.length {
                         true -> line_col_loop(text, byte_offset, 0u64, 1u32, 1u32),
                         false -> line_col_loop(text, text.length, 0u64, 1u32, 1u32)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine line_col_loop(
@@ -188,12 +192,13 @@ machine line_col_loop(
 ) -> LineColumn
     requires limit <= text.length
     requires index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: LineColumn = match index < limit {
         false -> LineColumn { line: line, column: column },
         true -> {
             let byte: u8 = text[index];
-            transition byte == 10u8 {
+            match byte == 10u8 {
                 true -> {
                     let next_line: u32 = match line < 4294967295u32 {
                         true -> line + 1u32,
@@ -210,7 +215,8 @@ machine line_col_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `diagnostic_locations::attribute_diagnostics`.
@@ -223,7 +229,8 @@ public machine attribute_diagnostics(
     has_package_inputs: bool8
 )
     requires diag_count <= diagnostics.length
-    requires file_count <= files.length {
+    requires file_count <= files.length
+{
     attribute_loop(pool, diagnostics, diag_count, 0u64, files, file_count, has_package_inputs)
 }
 
@@ -236,16 +243,18 @@ machine find_source_file(
     requires file_count <= files.length
     requires index <= file_count
     ensures result <= file_count
-    terminates by file_count - index {
-    transition index == file_count {
+    terminates by file_count - index
+{
+    let outcome: u64 = match index == file_count {
         true -> file_count,
         false -> {
-            transition files[index].source_id == source_id {
+            match files[index].source_id == source_id {
                 true -> index,
                 false -> find_source_file(files, file_count, index + 1u64, source_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine attribute_loop(
@@ -260,16 +269,17 @@ machine attribute_loop(
     requires diag_count <= diagnostics.length
     requires file_count <= files.length
     requires index <= diag_count
-    terminates by diag_count - index {
-    transition index == diag_count {
+    terminates by diag_count - index
+{
+    match index == diag_count {
         true -> {},
         false -> {
             let depth: DiagnosticRecord = diagnostics[index];
-            transition depth.has_resolved_location || !depth.has_source_span || depth.is_default_span {
+            match depth.has_resolved_location || !depth.has_source_span || depth.is_default_span {
                 true -> attribute_loop(pool, diagnostics, diag_count, index + 1u64, files, file_count, has_package_inputs),
                 false -> {
                     let f_idx: u64 = find_source_file(files, file_count, 0u64, depth.source_id);
-                    transition f_idx < file_count && f_idx < files.length {
+                    match f_idx < file_count && f_idx < files.length {
                         false -> attribute_loop(pool, diagnostics, diag_count, index + 1u64, files, file_count, has_package_inputs),
                         true -> {
                             let field_value: AdmittedSourceFile = files[f_idx];
@@ -297,7 +307,7 @@ machine attribute_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `source_loading::load_source_files`: preserves input order & distinct scopes,
@@ -307,8 +317,9 @@ public machine load_frontier_batch(
     req_count: u64,
     out_loaded: @mutable [LoadedFrontierEntry]
 ) -> LoadFrontierOutcome
-    requires req_count <= requests.length {
-    transition req_count > out_loaded.length {
+    requires req_count <= requests.length
+{
+    let outcome: LoadFrontierOutcome = match req_count > out_loaded.length {
         true -> LoadFrontierOutcome {
                 status: LOAD_ERR_CAPACITY,
                 loaded_count: 0u64,
@@ -325,7 +336,8 @@ public machine load_frontier_batch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_frontier_loop(
@@ -336,8 +348,9 @@ machine validate_frontier_loop(
 ) -> LoadFrontierOutcome
     requires req_count <= requests.length
     requires index <= req_count
-    terminates by req_count - index {
-    transition index == req_count {
+    terminates by req_count - index
+{
+    let outcome: LoadFrontierOutcome = match index == req_count {
         true -> LoadFrontierOutcome {
                 status: LOAD_OK,
                 loaded_count: req_count,
@@ -347,7 +360,7 @@ machine validate_frontier_loop(
         false -> {
             let range_value: FrontierRequest = requests[index];
             let valid_scope: bool8 = range_value.scope == SCOPE_PRODUCT || range_value.scope == SCOPE_BUILD;
-            transition !range_value.readable || !valid_scope {
+            match !range_value.readable || !valid_scope {
                 true -> LoadFrontierOutcome {
                         status: LOAD_ERR_UNREADABLE,
                         loaded_count: 0u64,
@@ -356,7 +369,7 @@ machine validate_frontier_loop(
                     },
                 false -> {
                     let max_rem: u64 = 18446744073709551615u64 - total_bytes;
-                    transition range_value.byte_len > max_rem {
+                    match range_value.byte_len > max_rem {
                         true -> LoadFrontierOutcome {
                                 status: LOAD_ERR_CAPACITY,
                                 loaded_count: 0u64,
@@ -368,7 +381,8 @@ machine validate_frontier_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_frontier_loop(
@@ -380,8 +394,9 @@ machine write_frontier_loop(
     requires req_count <= requests.length
     requires req_count <= out_loaded.length
     requires index <= req_count
-    terminates by req_count - index {
-    transition index == req_count {
+    terminates by req_count - index
+{
+    match index == req_count {
         true -> {},
         false -> {
             let range_value: FrontierRequest = requests[index];
@@ -392,5 +407,5 @@ machine write_frontier_loop(
             };
             write_frontier_loop(requests, req_count, index + 1u64, out_loaded)
         }
-    }
+    };
 }

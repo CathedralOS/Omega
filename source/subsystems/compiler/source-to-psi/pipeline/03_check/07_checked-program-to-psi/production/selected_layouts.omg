@@ -29,7 +29,8 @@ public machine schema(
         index: u64
     ) -> u32
         requires index <= entries.length
-        terminates by entries.length - index {
+        terminates by entries.length - index
+    {
         transition {
             index == entries.length -> 0,
             entries[index].application.record_type != ty -> find(entries, ty, index + 1),
@@ -54,20 +55,20 @@ public machine declare(
     let retired: u64 = input.layouts.retired_count;
     let fragments: u64 = input.layouts.fragment_count;
     let names: u64 = input.name_len;
-    transition {
+    let outcome: |storage|::Declaration = match {
         schema_id == 0 || schema_id > slot || schema_id > input.structural_types.length || plans.count > plans.entries.length ->
             |storage|::Declaration::Unsupported,
         slot >= input.structural_types.length || app >= input.layouts.records.length -> |storage|::Declaration::Full,
         _ -> {
             mutable spec: |canon|::PublishedStructuralTypeSpec = input.structural_types[schema_id - 1];
             let count: u64 = spec.field_count;
-            transition {
+            match {
                 spec.id != schema_id || spec.shape_tag != |wire|::TAG_RECORD_PACKED || spec.first_field > first || count > first - spec.first_field ->
                     |storage|::Declaration::Unsupported,
                 first > input.structural_fields.length || count > input.structural_fields.length - first -> |storage|::Declaration::Full,
                 _ -> {
                     let result: |storage|::Declaration = collect(resolved, plans, ty, schema_id - 1, @mutable spec, input, 0, targets);
-                    transition result {
+                    match result {
                         |storage|::Declaration::Ready { id } -> {
                             copy_fields(@mutable input.structural_fields[..], spec.first_field, first, count, 0);
                             spec.id = slot + 1;
@@ -93,7 +94,8 @@ public machine declare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_fields(
@@ -104,17 +106,18 @@ machine copy_fields(
     index: u64
 )
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     let from: u64 = source +| index;
     let to: u64 = first +| index;
-    transition index < count && from < fields.length && to < fields.length {
+    match index < count && from < fields.length && to < fields.length {
         false -> {},
         true -> {
             fields[to] = fields[from];
             fields[to].id = to +| 1;
             copy_fields(fields, source, first, count, index + 1)
         }
-    }
+    };
 }
 
 machine collect(
@@ -128,9 +131,10 @@ machine collect(
     first: u64
 ) -> |storage|::Declaration
     requires index <= plans.count
-    terminates by plans.count - index {
+    terminates by plans.count - index
+{
     let slot: u64 = input.layouts.count;
-    transition {
+    let outcome: |storage|::Declaration = match {
         index == plans.count && first == input.layouts.target_count -> |storage|::Declaration::Unsupported,
         index == plans.count -> |storage|::Declaration::Ready { id: input.structural_type_count +| 1 },
         index >= plans.entries.length || slot >= input.layouts.records.length -> |storage|::Declaration::Full,
@@ -165,13 +169,13 @@ machine collect(
                 false -> 0
             };
             let target: |storage|::Name = |storage|::push_interned(resolved, plan.target.name, "", input);
-            transition {
+            match {
                 header == FULL || target.full -> |storage|::Declaration::Full,
                 header != OK || target.len == 0 || plan.field_count != spec.field_count -> |storage|::Declaration::Unsupported,
                 !room(@input.layouts, plan) -> |storage|::Declaration::Full,
                 _ -> {
                     let status: u8 = append(plans, plan, target, spec.first_field, first, input);
-                    transition {
+                    match {
                         status == FULL -> |storage|::Declaration::Full,
                         status != OK -> |storage|::Declaration::Unsupported,
                         _ -> collect(resolved, plans, ty, schema_slot, spec, input, index + 1, first)
@@ -179,7 +183,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine room(
@@ -217,7 +222,7 @@ machine append(
         first_retired: retired,
         retired_count: plan.retired_count
     };
-    transition {
+    let outcome: u8 = match {
         plan.first_field > plans.field_count || plan.field_count > plans.field_count - plan.first_field -> INVALID,
         plan.first_retired > plans.retired_count || plan.retired_count > plans.retired_count - plan.first_retired -> INVALID,
         at >= input.layouts.targets.length || first_target > at || input.name_len > input.name_pool.length -> INVALID,
@@ -230,7 +235,8 @@ machine append(
             input.layouts.retired_count = retired +| plan.retired_count;
             result
         }
-    }
+    };
+    outcome
 }
 
 machine copy_retired(
@@ -240,17 +246,19 @@ machine copy_retired(
     index: u64
 ) -> bool8
     requires index <= plan.retired_count
-    terminates by plan.retired_count - index {
+    terminates by plan.retired_count - index
+{
     let source: u64 = plan.first_retired +| index;
     let dest: u64 = out.retired_count +| index;
-    transition {
+    let outcome: bool8 = match {
         index == plan.retired_count -> true,
         source >= plans.retired.length || dest >= out.retired.length -> false,
         _ -> {
             out.retired[dest] = plans.retired[source];
             copy_retired(plans, plan, out, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine write_fields(
@@ -261,12 +269,13 @@ machine write_fields(
     position: u64
 ) -> u8
     requires position <= plan.field_count
-    terminates by plan.field_count - position {
+    terminates by plan.field_count - position
+{
     let index: u64 = plan.first_field +| position;
     let schema: u64 = schema_start +| position;
     let dest: u64 = input.layouts.field_count +| position;
     let record: u64 = input.structural_field_count +| position;
-    transition {
+    let outcome: u8 = match {
         position == plan.field_count -> OK,
         index >= plans.declaration_order.length || schema >= input.structural_fields.length || record >= input.structural_fields.length || dest >= input.layouts.storage.length ->
             INVALID,
@@ -274,7 +283,7 @@ machine write_fields(
             let ordinal: u64 = plans.declaration_order[index];
             let source: u64 = plan.first_field +| ordinal;
             let arg: u64 = input.layouts.field_count +| ordinal;
-            transition {
+            match {
                 ordinal >= plan.field_count || source >= plans.fields.length || arg >= input.layouts.schema_fields.length -> INVALID,
                 _ -> {
                     let field: |plans|::Field = plans.fields[source];
@@ -291,13 +300,13 @@ machine write_fields(
                     };
                     let start: u64 = field.first_placement;
                     let count: u64 = field.placement_count;
-                    transition {
+                    match {
                         (field.declaration_position as u64) != position || count == 0 || start >= plans.placement_count || count > plans.placement_count - start ->
                             INVALID,
                         start >= plans.placements.length || count > plans.placements.length - start -> INVALID,
                         _ -> {
                             let status: u8 = write_storage(@plans.placements[start..start + count], record + 1, dest, @mutable input.layouts);
-                            transition status == OK {
+                            match status == OK {
                                 true -> write_fields(plans, plan, schema_start, input, position + 1),
                                 false -> status
                             }
@@ -306,7 +315,8 @@ machine write_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_storage(
@@ -316,11 +326,11 @@ machine write_storage(
     out: @mutable |layouts|::Layouts
 ) -> u8 {
     let start: u64 = out.fragment_count;
-    transition {
+    let outcome: u8 = match {
         placements.length == 0 || dest >= out.storage.length -> INVALID,
         _ -> {
             let placement: |plans|::Placement = placements[0];
-            transition placement {
+            match placement {
                 |plans|::Placement::Direct { byte_offset } -> {
                     out.storage[dest] = |writer|::RequiredStorage {
                         field: field,
@@ -334,7 +344,7 @@ machine write_storage(
                     }
                 },
                 _ -> {
-                    transition {
+                    match {
                         start > out.fragments.length || placements.length > out.fragments.length - start -> FULL,
                         !fragments(placements, @mutable out.fragments[start..start + placements.length], 0) -> INVALID,
                         _ -> {
@@ -352,7 +362,8 @@ machine write_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fragments(
@@ -361,13 +372,14 @@ machine fragments(
     index: u64
 ) -> bool8
     requires index <= placements.length
-    terminates by placements.length - index {
-    transition {
+    terminates by placements.length - index
+{
+    let outcome: bool8 = match {
         index == placements.length -> true,
         index >= output.length -> false,
         _ -> {
             let placement: |plans|::Placement = placements[index];
-            transition placement {
+            match placement {
                 |plans|::Placement::Bits { container, container_width, destination_lsb, source_lsb, width } -> {
                     output[index] = |wire|::BitFragmentRec {
                         container_byte_offset: container,
@@ -381,7 +393,8 @@ machine fragments(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Shift only descriptors. Each descriptor still owns its original
@@ -392,8 +405,9 @@ machine insert(
     row: |writer|::RecordRealization,
     index: u64
 ) -> bool8
-    terminates by index {
-    transition {
+    terminates by index
+{
+    let outcome: bool8 = match {
         index >= rows.length -> false,
         index == 0 -> {
             rows[0] = row;
@@ -401,7 +415,7 @@ machine insert(
         },
         _ -> {
             let before: |writer|::RecordRealization = rows[index - 1];
-            transition compare(names, before, row, 0) {
+            match compare(names, before, row, 0) {
                 0 -> false,
                 1 -> {
                     rows[index] = row;
@@ -413,7 +427,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare(
@@ -422,7 +437,8 @@ machine compare(
     second: |writer|::RecordRealization,
     index: u64
 ) -> u8
-    terminates by first.target_len -| index {
+    terminates by first.target_len -| index
+{
     let left: u64 = first.target_start +| index;
     let right: u64 = second.target_start +| index;
     transition {

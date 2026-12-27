@@ -140,14 +140,15 @@ public data ManifestInspection {
 machine manifest_needs_larger_ids(
     outcome: @ManifestInspection
 ) -> bool8 {
-    match outcome {
+    let selected_outcome: bool8 = match outcome {
         ManifestInspection::Failed { reason } ->
             match reason {
                 |module_inspection|::ModuleInspection::RecordRefusal { reason as inner } -> inner in |inspection_records|::InspectionRecords::ResourceLimit,
                 _ -> false
             },
         _ -> false
-    }
+    };
+    selected_outcome
 }
 
 machine inspect_artifact_manifest_small(
@@ -194,14 +195,14 @@ public machine inspect_artifact_manifest(
     limits: |closed_module|::PsiLoadLimits,
     workspace: @mutable VerificationState
 ) -> ManifestInspection {
-    transition {
+    let outcome: ManifestInspection = match {
         artifact_bytes.length <= 1048576u64 -> {
             let small: ManifestInspection = inspect_artifact_manifest_small(artifact_bytes, limits, workspace);
-            transition manifest_needs_larger_ids(@small) {
+            match manifest_needs_larger_ids(@small) {
                 false -> small,
                 true -> {
                     let medium: ManifestInspection = inspect_artifact_manifest_medium(artifact_bytes, limits, workspace);
-                    transition manifest_needs_larger_ids(@medium) {
+                    match manifest_needs_larger_ids(@medium) {
                         false -> medium,
                         true -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
                     }
@@ -210,13 +211,14 @@ public machine inspect_artifact_manifest(
         },
         artifact_bytes.length <= 4194304u64 -> {
             let medium: ManifestInspection = inspect_artifact_manifest_medium(artifact_bytes, limits, workspace);
-            transition manifest_needs_larger_ids(@medium) {
+            match manifest_needs_larger_ids(@medium) {
                 false -> medium,
                 true -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
             }
         },
         _ -> inspect_artifact_manifest_large(artifact_bytes, limits, workspace)
-    }
+    };
+    outcome
 }
 
 public machine inspect_artifact_manifest_with_slots(
@@ -236,7 +238,7 @@ public machine inspect_artifact_manifest_with_slots(
         @mutable workspace.inspection.tables,
         goals
     );
-    match inspection {
+    let outcome: ManifestInspection = match inspection {
         |module_inspection|::ModuleInspection::Module { summary } -> {
             mutable manifest: |wire_loading|::TerminalArtifactManifest;
             match |module_inspection|::derive_manifest(artifact_bytes, @summary, @mutable workspace.digest, @mutable manifest) {
@@ -248,20 +250,22 @@ public machine inspect_artifact_manifest_with_slots(
             }
         },
         _ -> ManifestInspection::Failed { reason: inspection }
-    }
+    };
+    outcome
 }
 
 machine verify_needs_larger_ids(
     outcome: @|refusals|::ArtifactVerifyOutcome
 ) -> bool8 {
-    match outcome {
+    let selected_outcome: bool8 = match outcome {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ResourceLimitExceeded { status } -> status == 1u8,
                 _ -> false
             },
         _ -> false
-    }
+    };
+    selected_outcome
 }
 
 machine verify_psiart_v4_module_small(
@@ -311,14 +315,14 @@ public machine verify_psiart_v4_module(
     policy: @PsiVerifyPolicy,
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
-    transition {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match {
         artifact_bytes.length <= 1048576u64 -> {
             let small: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_small(artifact_bytes, policy, workspace);
-            transition verify_needs_larger_ids(@small) {
+            match verify_needs_larger_ids(@small) {
                 false -> small,
                 true -> {
                     let medium: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_medium(artifact_bytes, policy, workspace);
-                    transition verify_needs_larger_ids(@medium) {
+                    match verify_needs_larger_ids(@medium) {
                         false -> medium,
                         true -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
                     }
@@ -327,13 +331,14 @@ public machine verify_psiart_v4_module(
         },
         artifact_bytes.length <= 4194304u64 -> {
             let medium: |refusals|::ArtifactVerifyOutcome = verify_psiart_v4_module_medium(artifact_bytes, policy, workspace);
-            transition verify_needs_larger_ids(@medium) {
+            match verify_needs_larger_ids(@medium) {
                 false -> medium,
                 true -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
             }
         },
         _ -> verify_psiart_v4_module_large(artifact_bytes, policy, workspace)
-    }
+    };
+    outcome
 }
 
 public machine verify_psiart_v4_module_with_slots(
@@ -474,7 +479,7 @@ machine verify_psiart_v4_module_inner(
     workspace: @mutable VerificationState
 ) -> |refusals|::ArtifactVerifyOutcome {
     let decoded: |artifact_envelope|::EnvelopeDecodeResult = |artifact_envelope|::envelope_decode_within(artifact_bytes, policy.limits);
-    transition decoded.status != |artifact_envelope|::ENV_OK {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match decoded.status != |artifact_envelope|::ENV_OK {
         true ->
             match |artifact_envelope|::envelope_is_resource_refusal(decoded.status) {
                 true -> |refusals|::ArtifactVerifyOutcome::Refused {
@@ -485,18 +490,18 @@ machine verify_psiart_v4_module_inner(
                     }
             },
         false -> {
-            transition decoded.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER {
+            match decoded.slices.marker != |artifact_envelope|::PUBLISHED_ARTIFACT_FORMAT_MARKER {
                 true ->
                     |refusals|::ArtifactVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::UnsupportedArtifactFormat { marker: decoded.slices.marker }
                     },
                 false -> {
-                    transition !decoded.slices.has_publication {
+                    match !decoded.slices.has_publication {
                         true -> |refusals|::ArtifactVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::PublicationSectionRequired
                             },
                         false -> {
-                            transition decoded.slices.has_debug {
+                            match decoded.slices.has_debug {
                                 true -> {
                                     let debug_outcome: |refusals|::AspectVerifyOutcome = |debug_map_verify|::verify_artifact_debug_slice(
                                         artifact_bytes,
@@ -545,20 +550,22 @@ machine verify_psiart_v4_module_inner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_catalog_needs_larger_tier(
     outcome: @|refusals|::ArtifactVerifyOutcome
 ) -> bool8 {
-    match outcome {
+    let selected_outcome: bool8 = match outcome {
         |refusals|::ArtifactVerifyOutcome::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::CatalogDecodeFailed { status,.. } -> status == |module_inspection|::COLLECTION_TOO_LONG_STATUS,
                 _ -> false
             },
         _ -> false
-    }
+    };
+    selected_outcome
 }
 
 machine verify_decoded_module_in(
@@ -604,7 +611,7 @@ machine verify_decoded_module_in(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
-    match |module_inspection|::read_indexed_with_contracts(
+    let outcome: |refusals|::ArtifactVerifyOutcome = match |module_inspection|::read_indexed_with_contracts(
             artifact_bytes,
             policy.limits,
             ids,
@@ -681,7 +688,8 @@ machine verify_decoded_module_in(
             },
         |module_inspection|::ModuleInspection::UnsupportedDebugSection ->
             |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::UnsupportedDebugSection }
-    }
+    };
+    outcome
 }
 
 machine verify_decoded_module_small(
@@ -981,7 +989,7 @@ machine verify_decoded_module(
     format_marker: u16,
     envelope_account: |closed_module|::LoadAccount
 ) -> |refusals|::ArtifactVerifyOutcome {
-    transition {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match {
         artifact_bytes.length <= 1048576u64 -> {
             let small: |refusals|::ArtifactVerifyOutcome = verify_decoded_module_small(
                 artifact_bytes,
@@ -1012,7 +1020,7 @@ machine verify_decoded_module(
                 format_marker,
                 envelope_account
             );
-            transition verify_catalog_needs_larger_tier(@small) {
+            match verify_catalog_needs_larger_tier(@small) {
                 false -> small,
                 true -> {
                     let medium: |refusals|::ArtifactVerifyOutcome = verify_decoded_module_medium(
@@ -1044,7 +1052,7 @@ machine verify_decoded_module(
                         format_marker,
                         envelope_account
                     );
-                    transition verify_catalog_needs_larger_tier(@medium) {
+                    match verify_catalog_needs_larger_tier(@medium) {
                         false -> medium,
                         true ->
                             verify_decoded_module_large(
@@ -1110,7 +1118,7 @@ machine verify_decoded_module(
                 format_marker,
                 envelope_account
             );
-            transition verify_catalog_needs_larger_tier(@medium) {
+            match verify_catalog_needs_larger_tier(@medium) {
                 false -> medium,
                 true ->
                     verify_decoded_module_large(
@@ -1174,7 +1182,8 @@ machine verify_decoded_module(
                 format_marker,
                 envelope_account
             )
-    }
+    };
+    outcome
 }
 
 machine verify_module_custody_and_admission(
@@ -1220,7 +1229,7 @@ machine verify_module_custody_and_admission(
     summary: @|module_inspection|::ModuleSummary
 ) -> |refusals|::ArtifactVerifyOutcome {
     let vocabulary_marker: u16 = summary.identity.vocabulary_marker;
-    transition !|program_identity|::vocabulary_marker_is_current(vocabulary_marker) {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match !|program_identity|::vocabulary_marker_is_current(vocabulary_marker) {
         true -> |refusals|::ArtifactVerifyOutcome::Refused {
                 reason: |refusals|::VerifyRefusal::VocabularyMarkerUnsupported { marker: vocabulary_marker }
             },
@@ -1235,7 +1244,7 @@ machine verify_module_custody_and_admission(
                         ManifestRequirement::Exact { expected } -> |wire_loading|::artifact_manifest_eq(@manifest, @expected)
                     }
             };
-            transition !custody_ok {
+            match !custody_ok {
                 true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::ManifestCustodyMismatch },
                 false -> {
                     let closed_meta: |closed_module|::ClosedTerminalModuleMeta = |closed_module|::closed_received(
@@ -1247,14 +1256,14 @@ machine verify_module_custody_and_admission(
                         true
                     );
                     let portable_status: u8 = |closed_module|::require_portable_scope(@closed_meta);
-                    transition portable_status != |closed_module|::CLOSED_OK {
+                    match portable_status != |closed_module|::CLOSED_OK {
                         true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::PortableScopeRequired },
                         false -> {
                             let admission: |closed_module|::ClosedTransitionResult = match policy.admission_mode {
                                 |refusals|::VerifyAdmissionMode::Host -> |closed_module|::closed_host_admit(closed_meta, policy.prep_work_units),
                                 |refusals|::VerifyAdmissionMode::Contained -> |closed_module|::closed_contained_admit(closed_meta, policy.prep_work_units)
                             };
-                            transition admission.status != |closed_module|::CLOSED_OK {
+                            match admission.status != |closed_module|::CLOSED_OK {
                                 true ->
                                     |refusals|::ArtifactVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::AdmissionTransitionFailed { status: admission.status }
@@ -1309,7 +1318,8 @@ machine verify_module_custody_and_admission(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_entry_and_bodies(
@@ -1381,7 +1391,7 @@ machine verify_entry_and_bodies(
             }
         }
     };
-    transition !summary.sections.has_publication || summary.counts.machine_count == 0 || !valid_entry {
+    let outcome: |refusals|::ArtifactVerifyOutcome = match !summary.sections.has_publication || summary.counts.machine_count == 0 || !valid_entry {
         true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
         false -> {
             let audit: BodyAudit = match policy.bodies {
@@ -1435,7 +1445,7 @@ machine verify_entry_and_bodies(
             match audit {
                 BodyAudit::Refused { reason } -> |refusals|::ArtifactVerifyOutcome::Refused { reason: reason },
                 BodyAudit::Checked { machine_count, block_count, operation_count } -> {
-                    transition machine_count == 0u64 {
+                    match machine_count == 0u64 {
                         true -> |refusals|::ArtifactVerifyOutcome::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
                         false ->
                             |refusals|::ArtifactVerifyOutcome::Verified {
@@ -1461,7 +1471,8 @@ machine verify_entry_and_bodies(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data BodyAudit [copy] {
@@ -1509,7 +1520,7 @@ machine verify_scalar_program_bodies(
     workspace: @mutable VerificationState,
     module_summary: @|module_inspection|::ModuleSummary
 ) -> BodyAudit {
-    transition has_machines {
+    let outcome: BodyAudit = match has_machines {
         true ->
             verify_scalar_program_bodies_in_slice(
                 artifact_bytes,
@@ -1555,7 +1566,7 @@ machine verify_scalar_program_bodies(
                 true -> count_catalog_blocks(catalog_machines, module_summary.counts.machine_count, 0u64, 0u64),
                 false -> |scalar_body|::MAX_BLOCKS
             };
-            transition {
+            match {
                 module_summary.counts.machine_count <= 64u64 && total_blocks <= 256u64 -> {
                     let tiny: BodyAudit = verify_scalar_program_bodies_tiny(
                         artifact_bytes,
@@ -1578,7 +1589,7 @@ machine verify_scalar_program_bodies(
                         workspace,
                         module_summary
                     );
-                    transition body_audit_needs_larger_tier(@tiny, workspace.inspection.summary.count) {
+                    match body_audit_needs_larger_tier(@tiny, workspace.inspection.summary.count) {
                         false -> tiny,
                         true -> {
                             let small: BodyAudit = verify_scalar_program_bodies_small(
@@ -1602,7 +1613,7 @@ machine verify_scalar_program_bodies(
                                 workspace,
                                 module_summary
                             );
-                            transition body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
+                            match body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
                                 false -> small,
                                 true ->
                                     verify_scalar_program_bodies_large(
@@ -1652,7 +1663,7 @@ machine verify_scalar_program_bodies(
                         workspace,
                         module_summary
                     );
-                    transition body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
+                    match body_audit_needs_larger_tier(@small, workspace.inspection.summary.count) {
                         false -> small,
                         true ->
                             verify_scalar_program_bodies_large(
@@ -1702,7 +1713,8 @@ machine verify_scalar_program_bodies(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_catalog_blocks(
@@ -1724,7 +1736,7 @@ machine body_audit_needs_larger_tier(
     audit: @BodyAudit,
     bound_machine_count: u64
 ) -> bool8 {
-    match audit {
+    let outcome: bool8 = match audit {
         BodyAudit::Refused { reason } ->
             match reason {
                 |refusals|::VerifyRefusal::ResourceLimitExceeded { status } -> status == 1u8,
@@ -1734,7 +1746,8 @@ machine body_audit_needs_larger_tier(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine verify_scalar_program_bodies_tiny(
@@ -2037,7 +2050,7 @@ machine verify_scalar_program_bodies_in_slice(
     // A named host entry can carry local storage into native emission.
     // Generic and contained policies still require scalar closure.
     let native_admission: bool8 = selected.length != 0 && policy.admission_mode in |refusals|::VerifyAdmissionMode::Host;
-    match |scalar_inspection|::inspect_bodies(
+    let outcome: BodyAudit = match |scalar_inspection|::inspect_bodies(
             artifact_bytes,
             module_summary,
             selected,
@@ -2097,7 +2110,8 @@ machine verify_scalar_program_bodies_in_slice(
         |scalar_inspection|::InspectionStatus::MissingEntry { fingerprint as _ } ->
             BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MissingOrInvalidEntryRoot },
         |scalar_inspection|::InspectionStatus::UnsupportedShape -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported }
-    }
+    };
+    outcome
 }
 
 // For a named host target, inspect_program has already matched each
@@ -2108,7 +2122,7 @@ machine operation_is_admitted(
     native_admission: bool8
 ) -> bool8 {
     let kind: u8 = operation.kind;
-    transition {
+    let outcome: bool8 = match {
         operation.obligation != 0 -> native_admission && |scalar_body|::native_checked_integer(kind),
         |scalar_body|::cpu_pause(operation) -> native_admission,
         |scalar_body|::direct_call(kind) || |scalar_body|::local_record_operation(kind) -> true,
@@ -2125,7 +2139,8 @@ machine operation_is_admitted(
                 |scalar_body|::ScalarLeafOperands::IntegerShift -> true,
                 |scalar_body|::ScalarLeafOperands::Unsupported -> false
             }
-    }
+    };
+    outcome
 }
 
 // The catalog requires strictly increasing IDs. Closure selection preserves
@@ -2160,23 +2175,23 @@ machine audit_machine_operations(
     requires operation_offset <= operation_count
     terminates by operation_count - operation_offset
 {
-    transition operation_offset == operation_count {
+    let outcome: |refusals|::AspectVerifyOutcome = match operation_offset == operation_count {
         true -> |refusals|::AspectVerifyOutcome::Admitted,
         false -> {
-            transition first_operation > operations.length || operation_offset >= operations.length - first_operation {
+            match first_operation > operations.length || operation_offset >= operations.length - first_operation {
                 true ->
                     |refusals|::AspectVerifyOutcome::Refused {
                         reason: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: 255u8 }
                     },
                 false -> {
                     let operation: |scalar_body|::ScalarOperation = operations[first_operation + operation_offset];
-                    transition !operation_is_admitted(@operation, native_admission) {
+                    match !operation_is_admitted(@operation, native_admission) {
                         true ->
                             |refusals|::AspectVerifyOutcome::Refused {
                                 reason: |refusals|::VerifyRefusal::MachineOperationIllegal { machine_id: machine_id, operation_kind: operation.kind }
                             },
                         false -> {
-                            transition |scalar_body|::direct_call(operation.kind) && |scope|::machine_index(graph, graph_rows, operation.callee) == graph.count {
+                            match |scalar_body|::direct_call(operation.kind) && |scope|::machine_index(graph, graph_rows, operation.callee) == graph.count {
                                 true ->
                                     |refusals|::AspectVerifyOutcome::Refused {
                                         reason: |refusals|::VerifyRefusal::DirectCallTargetMissing { machine_id: machine_id, callee_id: operation.callee }
@@ -2198,7 +2213,8 @@ machine audit_machine_operations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate the retained span and block IDs before using the wire reader's
@@ -2211,14 +2227,15 @@ machine audit_machine_cfg(
 ) -> u32 {
     let first: u64 = body.first_block;
     let count: u64 = body.block_count;
-    transition {
+    let outcome: u32 = match {
         count == 0 || blocks.count > block_rows.length || first > blocks.count || count > blocks.count - first -> |control_graph|::ERR_MISSING_ENTRY,
         !ordered(@block_rows[first..first + count], 0) -> |control_graph|::ERR_DUPLICATE_BLOCK,
         |scalar_body|::block_index(block_rows, body, body.entry_block, count) >= |scalar_body|::MAX_BLOCKS -> |control_graph|::ERR_MISSING_ENTRY,
         |scalar_body|::classify_blocks(blocks, block_rows, body).valid -> |control_graph|::ERR_OK,
         !known_targets(blocks, block_rows, body, @block_rows[first..first + count], 0) -> |control_graph|::ERR_UNKNOWN_TARGET,
         _ -> |control_graph|::ERR_UNREACHABLE_BLOCK
-    }
+    };
+    outcome
 
     machine ordered(
         rows: @[|scalar_body|::ScalarBlock],
@@ -2246,7 +2263,7 @@ machine audit_machine_cfg(
         requires index <= rows.length
         terminates by rows.length - index
     {
-        transition index < rows.length {
+        let outcome: bool8 = match index < rows.length {
             false -> true,
             true -> {
                 let row: |scalar_body|::ScalarBlock = rows[index];
@@ -2267,12 +2284,13 @@ machine audit_machine_cfg(
                     |scalar_body|::ScalarExit::Crash { .. } -> true,
                     |scalar_body|::ScalarExit::ExternalCompletion { .. } -> true
                 };
-                transition valid {
+                match valid {
                     true -> known_targets(blocks, block_rows, body, rows, index + 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine known_case_targets(
@@ -2284,12 +2302,13 @@ machine audit_machine_cfg(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             first_arm >= blocks.cases.count || first_arm >= blocks.cases.arms.length -> false,
             |scalar_body|::block_index(block_rows, body, blocks.cases.arms[first_arm].target, body.block_count) >= |scalar_body|::MAX_BLOCKS -> false,
             _ -> known_case_targets(blocks, block_rows, body, first_arm + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -2308,11 +2327,11 @@ machine audit_all_machines(
     machine_row: @mutable |scalar_inspection|::LoadedMachine,
     native_admission: bool8
 ) -> BodyAudit {
-    transition program.count > machines.length || program.count > graph_rows.length {
+    let outcome: BodyAudit = match program.count > machines.length || program.count > graph_rows.length {
         true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::ScalarClosureUnsupported },
         false -> {
             let count: u64 = program.count;
-            transition graph.count != count || !ordered_machine_rows(graph_rows, @machines[..count], 0u64) {
+            match graph.count != count || !ordered_machine_rows(graph_rows, @machines[..count], 0u64) {
                 true -> BodyAudit::Refused { reason: |refusals|::VerifyRefusal::MachineProvenanceInvalid },
                 false ->
                     audit_machine_step(
@@ -2336,7 +2355,8 @@ machine audit_all_machines(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine audit_machine_step(
         program: @|scalar_inspection|::ScalarProgram,
@@ -2360,7 +2380,7 @@ machine audit_all_machines(
         requires machine_index <= machine_count
         terminates by machine_count - machine_index
     {
-        transition machine_index == machine_count {
+        let outcome: BodyAudit = match machine_index == machine_count {
             true -> BodyAudit::Checked {
                     machine_count: machine_count,
                     block_count: total_blocks,
@@ -2382,7 +2402,7 @@ machine audit_all_machines(
                     true -> audit_machine_cfg(@program.blocks, block_rows, @machine_row.body),
                     false -> |control_graph|::ERR_MISSING_ENTRY
                 };
-                transition cfg_status != |control_graph|::ERR_OK {
+                match cfg_status != |control_graph|::ERR_OK {
                     true -> BodyAudit::Refused {
                             reason: |refusals|::VerifyRefusal::ControlGraphInvalid { code: cfg_status, machine_id: machine_row.id }
                         },
@@ -2402,7 +2422,7 @@ machine audit_all_machines(
                             |refusals|::AspectVerifyOutcome::Admitted -> {
                                 let row_ops: u64 = machine_row.body.operation_count;
                                 let row_blocks: u64 = machine_row.body.block_count;
-                                transition row_blocks > 18446744073709551615u64 - total_blocks || row_ops > 18446744073709551615u64 - total_operations {
+                                match row_blocks > 18446744073709551615u64 - total_blocks || row_ops > 18446744073709551615u64 - total_operations {
                                     true -> BodyAudit::Refused {
                                             reason: |refusals|::VerifyRefusal::ResourceLimitExceeded { status: 255u8 }
                                         },
@@ -2432,7 +2452,8 @@ machine audit_all_machines(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

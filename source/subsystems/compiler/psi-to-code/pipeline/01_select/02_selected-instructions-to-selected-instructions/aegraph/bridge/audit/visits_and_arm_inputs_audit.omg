@@ -185,7 +185,7 @@ machine append_arm_slot(
     loc: ArmArgumentLocation
 ) -> u8 {
     let index: u64 = $count;
-    match index < entries.length {
+    let outcome: u8 = match index < entries.length {
         false -> VISIT_STATUS_CAPACITY,
         true -> {
             entries[index] = ArmSlotEntry {
@@ -197,7 +197,8 @@ machine append_arm_slot(
             $count = index + 1u64;
             VISIT_STATUS_OK
         }
-    }
+    };
+    outcome
 }
 
 machine classify_arm_location(
@@ -210,7 +211,7 @@ machine classify_arm_location(
     let valid_kind: bool8 = loc.location_kind == ARM_LOC_REGISTER || loc.location_kind == ARM_LOC_INDIRECT_REG;
     let number: u32 = loc.register_number;
     let valid_x: bool8 = number <= 7u32 || (number >= 9u32 && number <= 15u32);
-    match true {
+    transition true {
         _ if loc.location_kind == ARM_LOC_STACK -> VISIT_STATUS_OK,
         _ if !valid_kind -> VISIT_STATUS_UNKNOWN_ARM_REG,
         _ if loc.bank_kind == ARM_BANK_X && valid_x -> append_arm_slot(integers, integer_count, loc),
@@ -228,8 +229,9 @@ machine classify_arm_locations_loop(
     vector_count: @mutable u64
 ) -> u8
     requires offset <= locs.length
-    terminates by locs.length - offset {
-    match offset < locs.length {
+    terminates by locs.length - offset
+{
+    let outcome: u8 = match offset < locs.length {
         false -> VISIT_STATUS_OK,
         true -> {
             let status: u8 = classify_arm_location(locs[offset], integers, integer_count, vectors, vector_count);
@@ -238,7 +240,8 @@ machine classify_arm_locations_loop(
                 false -> classify_arm_locations_loop(locs, offset + 1u64, integers, integer_count, vectors, vector_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slots_strictly_ascending_loop(
@@ -248,8 +251,9 @@ machine slots_strictly_ascending_loop(
 ) -> bool8
     requires cursor <= count
     requires count <= entries.length
-    terminates by count - cursor {
-    match cursor < count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor < count {
         true -> {
             let next_idx: u64 = cursor + 1u64;
             match next_idx < count {
@@ -262,7 +266,8 @@ machine slots_strictly_ascending_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_scalar_source_reg(
@@ -284,7 +289,7 @@ machine check_scalar_source_reg(
         _ -> SCALAR_ORIGIN_SCRATCH
     };
     let count: u64 = $scalar_count;
-    match true {
+    let outcome: u8 = match true {
         _ if register.scalar_tag != entry.source_scalar_tag -> VISIT_STATUS_WRONG_ARM_SCALAR_TYPE,
         _ if !is_known_origin -> VISIT_STATUS_UNKNOWN_SCALAR_ORIGIN,
         _ if !final_snapshot && classified != SCALAR_ORIGIN_MATCHING -> VISIT_STATUS_WRONG_ARM_SCALAR_IDENTITY,
@@ -300,7 +305,8 @@ machine check_scalar_source_reg(
             VISIT_STATUS_OK
         },
         _ -> VISIT_STATUS_CAPACITY
-    }
+    };
+    outcome
 }
 
 machine check_scalar_source(
@@ -314,7 +320,7 @@ machine check_scalar_source(
     scalar_registers_count: @mutable u64
 ) -> u8 {
     let reg_index: u64 = input.register_id as u64;
-    match true {
+    transition true {
         _ if !entry.has_scalar_source -> VISIT_STATUS_OK,
         _ if reg_index < registers.length ->
             check_scalar_source_reg(entry, input, final_snapshot, registers[reg_index], call_position, scalars, scalar_count, scalar_registers_count),
@@ -335,7 +341,7 @@ machine verify_one_arm_integer_input(
     scalar_registers_count: @mutable u64
 ) -> u8 {
     let current: u64 = $input_cursor;
-    match current < inputs.length && current < 18446744073709551615u64 {
+    let outcome: u8 = match current < inputs.length && current < 18446744073709551615u64 {
         false -> VISIT_STATUS_MISSING_INTEGER_INPUT,
         true -> {
             $input_cursor = current + 1u64;
@@ -371,7 +377,8 @@ machine verify_one_arm_integer_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_arm_integer_inputs_loop(
@@ -390,8 +397,9 @@ machine verify_arm_integer_inputs_loop(
 ) -> u8
     requires int_index <= int_count
     requires int_count <= integers.length
-    terminates by int_count - int_index {
-    match int_index < int_count {
+    terminates by int_count - int_index
+{
+    let outcome: u8 = match int_index < int_count {
         false -> VISIT_STATUS_OK,
         true -> {
             let status: u8 = verify_one_arm_integer_input(
@@ -425,7 +433,8 @@ machine verify_arm_integer_inputs_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_one_arm_vector_input(
@@ -441,7 +450,7 @@ machine verify_one_arm_vector_input(
     scalar_registers_count: @mutable u64
 ) -> u8 {
     let current: u64 = $input_cursor;
-    match current < inputs.length && current < 18446744073709551615u64 {
+    let outcome: u8 = match current < inputs.length && current < 18446744073709551615u64 {
         false -> VISIT_STATUS_MISSING_VECTOR_INPUT,
         true -> {
             $input_cursor = current + 1u64;
@@ -477,7 +486,8 @@ machine verify_one_arm_vector_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_arm_vector_inputs_loop(
@@ -496,8 +506,9 @@ machine verify_arm_vector_inputs_loop(
 ) -> u8
     requires vec_index <= vec_count
     requires vec_count <= vectors.length
-    terminates by vec_count - vec_index {
-    match vec_index < vec_count {
+    terminates by vec_count - vec_index
+{
+    let outcome: u8 = match vec_index < vec_count {
         false -> VISIT_STATUS_OK,
         true -> {
             let status: u8 = verify_one_arm_vector_input(
@@ -531,7 +542,8 @@ machine verify_arm_vector_inputs_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arm_summary(
@@ -580,7 +592,7 @@ machine check_arm64_trailing_private_views(
         true -> inputs_slice.length - cur_rem,
         false -> 0u64
     };
-    match true {
+    let outcome: ArmInputsSummary = match true {
         _ if remaining == 0u64 -> arm_summary(VISIT_STATUS_OK, checked_integers, checked_vectors, private_views, scalar_registers_count),
         _ if remaining == 1u64 && cur_rem < inputs_slice.length -> {
             let tail: VisitInputView = inputs_slice[cur_rem];
@@ -594,7 +606,8 @@ machine check_arm64_trailing_private_views(
             }
         },
         _ -> arm_summary(VISIT_STATUS_UNEXPECTED_ARM_INPUT, checked_integers, checked_vectors, private_views, scalar_registers_count)
-    }
+    };
+    outcome
 }
 
 machine verify_arm64_classified_inputs(
@@ -610,7 +623,8 @@ machine verify_arm64_classified_inputs(
     scalar_count: @mutable u64
 ) -> ArmInputsSummary
     requires int_count <= integers.length
-    requires vec_count <= vectors.length {
+    requires vec_count <= vectors.length
+{
     mutable input_cursor: u64 = 0u64;
     mutable checked_integers: u64 = 0u64;
     mutable checked_vectors: u64 = 0u64;
@@ -629,7 +643,7 @@ machine verify_arm64_classified_inputs(
         @mutable checked_integers,
         @mutable scalar_registers_count
     );
-    match int_status != VISIT_STATUS_OK {
+    let outcome: ArmInputsSummary = match int_status != VISIT_STATUS_OK {
         true -> arm_summary(int_status, checked_integers, 0u64, 0u64, scalar_registers_count),
         false -> {
             let vec_status: u8 = verify_arm_vector_inputs_loop(
@@ -651,7 +665,8 @@ machine verify_arm64_classified_inputs(
                 false -> check_arm64_trailing_private_views(inputs_slice, input_cursor, checked_integers, checked_vectors, scalar_registers_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `visits.rs::ArmInputs::check`.
@@ -672,7 +687,8 @@ public machine check_arm64_direct_inputs_slice(
     scalars: @mutable [VisitScalarInput],
     scalar_count: @mutable u64
 ) -> ArmInputsSummary {
-    match locs_start <= locs.length && locs_len <= locs.length - locs_start && inputs_start <= call_inputs.length && inputs_len <= call_inputs.length - inputs_start {
+    let outcome: ArmInputsSummary = match locs_start <= locs.length && locs_len <= locs.length - locs_start && inputs_start <= call_inputs.length
+            && inputs_len <= call_inputs.length - inputs_start {
         false -> arm_summary(VISIT_STATUS_CAPACITY, 0u64, 0u64, 0u64, 0u64),
         true -> {
             let loc_slice: @[ArmArgumentLocation] = @locs[locs_start..locs_start + locs_len];
@@ -705,7 +721,8 @@ public machine check_arm64_direct_inputs_slice(
                 _ -> arm_summary(VISIT_STATUS_CAPACITY, 0u64, 0u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -718,15 +735,17 @@ machine find_contract_by_instruction_loop(
     instruction_id: u32
 ) -> u64
     requires cursor <= contracts.length
-    terminates by contracts.length - cursor {
-    match cursor < contracts.length {
+    terminates by contracts.length - cursor
+{
+    let outcome: u64 = match cursor < contracts.length {
         true ->
             match contracts[cursor].instruction_id == instruction_id {
                 true -> cursor,
                 false -> find_contract_by_instruction_loop(contracts, cursor + 1u64, instruction_id)
             },
         false -> contracts.length
-    }
+    };
+    outcome
 }
 
 machine check_unique_contracts_inner_loop(
@@ -736,15 +755,17 @@ machine check_unique_contracts_inner_loop(
 ) -> bool8
     requires second_index <= contracts.length
     requires first_index < contracts.length
-    terminates by contracts.length - second_index {
-    match second_index < contracts.length {
+    terminates by contracts.length - second_index
+{
+    let outcome: bool8 = match second_index < contracts.length {
         true ->
             match contracts[first_index].instruction_id == contracts[second_index].instruction_id {
                 true -> false,
                 false -> check_unique_contracts_inner_loop(contracts, first_index, second_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_unique_contracts_loop(
@@ -752,15 +773,17 @@ machine check_unique_contracts_loop(
     first_index: u64
 ) -> bool8
     requires first_index <= contracts.length
-    terminates by contracts.length - first_index {
-    match first_index < contracts.length {
+    terminates by contracts.length - first_index
+{
+    let outcome: bool8 = match first_index < contracts.length {
         true ->
             match check_unique_contracts_inner_loop(contracts, first_index, first_index + 1u64) {
                 true -> check_unique_contracts_loop(contracts, first_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine match_calls_to_contracts_loop(
@@ -769,8 +792,9 @@ machine match_calls_to_contracts_loop(
     contracts: @[VisitContract]
 ) -> u8
     requires call_index <= calls.length
-    terminates by calls.length - call_index {
-    match call_index < calls.length {
+    terminates by calls.length - call_index
+{
+    let outcome: u8 = match call_index < calls.length {
         true -> {
             let call: VisitCall = calls[call_index];
             let contract_index: u64 = find_contract_by_instruction_loop(contracts, 0u64, call.instruction_id);
@@ -786,7 +810,8 @@ machine match_calls_to_contracts_loop(
             }
         },
         false -> VISIT_STATUS_OK
-    }
+    };
+    outcome
 }
 
 public machine seal_visit(
@@ -795,7 +820,7 @@ public machine seal_visit(
     expected_call_count: u64,
     expected_contract_count: u64
 ) -> u8 {
-    match calls.length != expected_call_count {
+    let outcome: u8 = match calls.length != expected_call_count {
         true -> VISIT_STATUS_WRONG_CALL_COUNT,
         false ->
             match contracts.length != expected_contract_count {
@@ -810,7 +835,8 @@ public machine seal_visit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine u32_prefix_contains_loop(
@@ -821,15 +847,17 @@ machine u32_prefix_contains_loop(
 ) -> bool8
     requires cursor <= count
     requires count <= values.length
-    terminates by count - cursor {
-    match cursor < count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor < count {
         true ->
             match values[cursor] == target {
                 true -> true,
                 false -> u32_prefix_contains_loop(values, cursor + 1u64, count, target)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine record_call_block(
@@ -839,7 +867,7 @@ machine record_call_block(
     seen_blocks: @mutable [u32],
     seen_block_count: @mutable u64
 ) -> u8 {
-    match $has_current_block {
+    let outcome: u8 = match $has_current_block {
         true ->
             match block_id != $current_block {
                 true -> VISIT_STATUS_INCONSISTENT_BLOCK,
@@ -863,7 +891,8 @@ machine record_call_block(
                 _ -> VISIT_STATUS_CAPACITY
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_matched_visit_call(
@@ -880,7 +909,7 @@ machine check_matched_visit_call(
     let kind: u8 = site.site_kind;
     let kind_allowed: bool8 = is_term || kind == SITE_KIND_BARRIER || kind == SITE_KIND_SIDE_EFFECT || is_bypass_kind || (final_snapshot && kind == SITE_KIND_FINAL_INLINE);
     let ops_mismatch: bool8 = call.op_count != site.op_count || (call.op_count > 0u8 && call.op0 != site.op0);
-    match true {
+    transition true {
         _ if call.is_terminator != is_term -> VISIT_STATUS_WRONG_TERMINATOR,
         _ if !kind_allowed -> VISIT_STATUS_INVALID_CALL_SITE_KIND,
         _ if ops_mismatch -> VISIT_STATUS_WRONG_CALL_OPERATIONS,
@@ -907,7 +936,7 @@ machine check_visit_arm_contract(
     scalar_count: @mutable u64
 ) -> u8 {
     let c_idx: u64 = find_contract_by_instruction_loop(contracts, 0u64, call.instruction_id);
-    match c_idx < contracts.length && contracts[c_idx].target_kind == TARGET_KIND_MACHINE {
+    let outcome: u8 = match c_idx < contracts.length && contracts[c_idx].target_kind == TARGET_KIND_MACHINE {
         false -> VISIT_STATUS_OK,
         true -> {
             let contract: VisitContract = contracts[c_idx];
@@ -945,7 +974,8 @@ machine check_visit_arm_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_visit_call_operand_row(
@@ -969,7 +999,7 @@ machine check_visit_call_operand_row(
     scalar_count: @mutable u64
 ) -> u8 {
     let opcode_mismatch: bool8 = call.opcode_tag != row.opcode_tag || call.target_kind != row.target_kind || call.target_id != row.target_id;
-    match true {
+    transition true {
         _ if call.references_hash != row.references_hash -> VISIT_STATUS_WRONG_CALL_REFERENCES,
         _ if opcode_mismatch -> VISIT_STATUS_WRONG_CALL_OPCODE,
         _ if call.reads_hash != row.reads_hash -> VISIT_STATUS_WRONG_CALL_INPUTS,
@@ -1022,7 +1052,7 @@ machine check_visit_operand_row(
     scalar_count: @mutable u64
 ) -> u8 {
     let op_cur: u64 = $operand_cursor;
-    match op_cur < operand_rows.length && op_cur < 18446744073709551615u64 {
+    let outcome: u8 = match op_cur < operand_rows.length && op_cur < 18446744073709551615u64 {
         false -> VISIT_STATUS_MISSING_OPERAND_ROW,
         true -> {
             $operand_cursor = op_cur + 1u64;
@@ -1056,7 +1086,8 @@ machine check_visit_operand_row(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_one_visit_site(
@@ -1094,7 +1125,7 @@ machine bind_one_visit_site(
     let kind: u8 = site.site_kind;
     let is_term: bool8 = kind == SITE_KIND_TERMINATOR;
     let is_bypass_kind: bool8 = kind == SITE_KIND_BYPASS_U || kind == SITE_KIND_BYPASS_N;
-    match !(is_term || is_bypass == is_bypass_kind) {
+    let outcome: u8 = match !(is_term || is_bypass == is_bypass_kind) {
         true -> VISIT_STATUS_INCONSISTENT_BYPASS,
         false -> {
             let bypass_reason_ok: bool8 = match is_bypass && !is_term {
@@ -1184,7 +1215,8 @@ machine bind_one_visit_site(
                 _ -> VISIT_STATUS_CAPACITY
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_visit_sites_loop(
@@ -1220,8 +1252,9 @@ machine bind_visit_sites_loop(
     seen_block_count: @mutable u64
 ) -> u8
     requires site_index <= sites.length
-    terminates by sites.length - site_index {
-    match site_index < sites.length {
+    terminates by sites.length - site_index
+{
+    let outcome: u8 = match site_index < sites.length {
         false -> VISIT_STATUS_OK,
         true -> {
             let status: u8 = bind_one_visit_site(
@@ -1293,7 +1326,8 @@ machine bind_visit_sites_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `visits.rs::Visits::bind`.

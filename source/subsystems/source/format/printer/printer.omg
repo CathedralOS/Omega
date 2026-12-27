@@ -50,7 +50,7 @@ machine push_frame(
     frame: PrintFrame
 ) {
     let stack_pointer: u64 = $frame_stack_pointer;
-    transition !out_buffer.overflow && stack_pointer < frames.length {
+    match !out_buffer.overflow && stack_pointer < frames.length {
         true -> {
             frames[stack_pointer] = frame;
             $frame_stack_pointer = stack_pointer + 1;
@@ -58,7 +58,7 @@ machine push_frame(
         _ -> {
             out_buffer.overflow = true;
         }
-    }
+    };
 }
 
 // --- Comment & token emitters -----------------------------------------------
@@ -155,7 +155,7 @@ machine start_transition_expression(
     out_buffer: @mutable |printer_emit|::OutBuf
 ) -> u64 {
     let left_brace_plus_one: u64 = |scan_mod|::find_top_level(tokens, delim_match, |printer_emit|::inc_idx(start), end, |stream|::FK_LBRACE);
-    transition left_brace_plus_one == 0 {
+    let outcome: u64 = match left_brace_plus_one == 0 {
         true -> {
             |printer_emit|::format_inline_tokens(
                 source_bytes,
@@ -240,7 +240,8 @@ machine start_transition_expression(
             };
             |printer_emit|::inc_idx(rbrace)
         }
-    }
+    };
+    outcome
 }
 
 machine start_multiline_list(
@@ -484,7 +485,7 @@ machine start_machine_declaration(
         true -> |scan_mod|::tok_kind(tokens, block_open_plus_one - 1),
         _ -> |stream|::FK_NONE
     };
-    match {
+    let outcome: u64 = match {
         block_open_plus_one > 0 && block_open_kind == |stream|::FK_SEMI -> {
             let token_index: u64 = block_open_plus_one - 1;
             |printer_emit|::emit_header_delimiter(source_bytes, tokens, comments, rules, token_index, indent, false, output_bytes, out_buffer);
@@ -552,7 +553,8 @@ machine start_machine_declaration(
             |printer_emit|::push_newline(output_bytes, out_buffer);
             header_end
         }
-    }
+    };
+    outcome
 }
 
 machine start_declaration_block_item(
@@ -575,7 +577,7 @@ machine start_declaration_block_item(
 ) -> u64 {
     |printer_emit|::start_line(output_bytes, out_buffer, indent);
     let left_brace_plus_one: u64 = |scan_mod|::find_decl_body_or_semi(tokens, delim_match, start, end);
-    transition left_brace_plus_one == 0 {
+    let outcome: u64 = match left_brace_plus_one == 0 {
         true -> start_statement(source_bytes, tokens, delim_match, start, end, indent, frames, frame_stack_pointer, out_buffer),
         _ -> {
             let lbrace: u64 = left_brace_plus_one - 1;
@@ -683,7 +685,8 @@ machine start_declaration_block_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine start_statement(
@@ -736,7 +739,7 @@ machine start_statement(
             ),
         _ -> {}
     };
-    match statement_end.semi > 0 {
+    transition statement_end.semi > 0 {
         true -> statement_end.semi,
         _ -> statement_end.stmt_end
     }
@@ -771,7 +774,7 @@ machine start_bracket_list(
         _ -> {}
     };
     let is_arr: bool8 = items.len >= 2 || (items.len == 1 && |printer_emit|::first_item_has_comma(scratch, items.base));
-    transition !is_arr {
+    match !is_arr {
         true -> {
             $scratch_top = saved_top;
             |printer_emit|::format_inline_tokens(
@@ -853,7 +856,7 @@ machine start_bracket_list(
                     )
             };
         }
-    }
+    };
 }
 
 machine start_record_or_block_brace(
@@ -877,7 +880,7 @@ machine start_record_or_block_brace(
     let lb_next: u64 = |printer_emit|::inc_idx(lbrace);
     let rb_next: u64 = |printer_emit|::inc_idx(rbrace);
     let has_semi: bool8 = |scan_mod|::find_top_level(tokens, delim_match, lb_next, rbrace, |stream|::FK_SEMI) > 0;
-    transition has_semi {
+    match has_semi {
         true ->
             start_inline_brace_block(
                 source_bytes,
@@ -903,7 +906,7 @@ machine start_record_or_block_brace(
                 _ -> {}
             };
             let has_comments: bool8 = |scan_mod|::range_has_internal_comments(tokens, lbrace, rb_next);
-            transition items.len == 0 && !has_comments {
+            match items.len == 0 && !has_comments {
                 true -> {
                     $scratch_top = saved_top;
                     |printer_emit|::emit_token_text(source_bytes, tokens, comments, lbrace, output_bytes, out_buffer);
@@ -957,7 +960,7 @@ machine start_record_or_block_brace(
                 }
             }
         }
-    }
+    };
 }
 
 machine start_parenthesized_expression(
@@ -1267,11 +1270,12 @@ public machine print(
         out_buffer: @mutable |printer_emit|::OutBuf,
         fuel: u64
     )
-        terminates by fuel {
+        terminates by fuel
+    {
         let stack_pointer: u64 = $frame_stack_pointer;
-        transition stack_pointer > 0 && stack_pointer <= frames.length && !out_buffer.overflow {
+        match stack_pointer > 0 && stack_pointer <= frames.length && !out_buffer.overflow {
             true -> {
-                transition fuel > 0 {
+                match fuel > 0 {
                     true -> {
                         dispatch_frame(
                             source_bytes,
@@ -1312,7 +1316,7 @@ public machine print(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine dispatch_frame(
@@ -1331,7 +1335,8 @@ public machine print(
         output_bytes: @mutable [u8],
         out_buffer: @mutable |printer_emit|::OutBuf
     )
-        requires frame_index < frames.length {
+        requires frame_index < frames.length
+    {
         let frame: PrintFrame = frames[frame_index];
         $frame_stack_pointer = frame_index;
         transition {
@@ -1515,7 +1520,7 @@ public machine print(
         let indent: u64 = frame.indent;
         let first_item: bool8 = (frame.flags & 1u8) != 0;
         let prev_was_machine: bool8 = (frame.flags & 2u8) != 0;
-        transition {
+        match {
             item_position >= block_end -> {},
             _ -> {
                 let machine_keyword_plus_one: u64 = |scan_mod|::detect_machine_decl(source_bytes, tokens, item_position, block_end);
@@ -1681,7 +1686,7 @@ public machine print(
                 };
                 patch_frame_slot_a(frames, cont_sp, safe_next);
             }
-        }
+        };
     }
 
     machine patch_frame_slot_a(
@@ -1689,7 +1694,7 @@ public machine print(
         token_index: u64,
         slot_value: u64
     ) {
-        transition token_index < frames.length {
+        match token_index < frames.length {
             true -> {
                 let saved_frame: PrintFrame = frames[token_index];
                 frames[token_index] = PrintFrame {
@@ -1706,7 +1711,7 @@ public machine print(
                 };
             },
             _ -> {}
-        }
+        };
     }
 
     machine patch_frame_slot_b(
@@ -1714,7 +1719,7 @@ public machine print(
         token_index: u64,
         slot_value: u64
     ) {
-        transition token_index < frames.length {
+        match token_index < frames.length {
             true -> {
                 let saved_frame: PrintFrame = frames[token_index];
                 frames[token_index] = PrintFrame {
@@ -1731,7 +1736,7 @@ public machine print(
                 };
             },
             _ -> {}
-        }
+        };
     }
 
     machine step_expression_range(
@@ -1755,7 +1760,7 @@ public machine print(
         let range_end: u64 = frame.c;
         let previous_token_plus_one: u64 = frame.d;
         let indent: u64 = frame.indent;
-        transition cursor_index >= range_end {
+        match cursor_index >= range_end {
             true -> {},
             _ -> {
                 let token_kind: u8 = |scan_mod|::tok_kind(tokens, cursor_index);
@@ -2079,7 +2084,7 @@ public machine print(
                     }
                 };
             }
-        }
+        };
     }
 
     machine patch_frame_slots_b_and_d(
@@ -2088,7 +2093,7 @@ public machine print(
         value_b: u64,
         value_d: u64
     ) {
-        transition token_index < frames.length {
+        match token_index < frames.length {
             true -> {
                 let saved_frame: PrintFrame = frames[token_index];
                 frames[token_index] = PrintFrame {
@@ -2105,7 +2110,7 @@ public machine print(
                 };
             },
             _ -> {}
-        }
+        };
     }
 
     machine step_transition_after_scrutinee(
@@ -2205,7 +2210,7 @@ public machine print(
         let arm_count: u64 = frame.c;
         let arm_index: u64 = frame.d;
         let indent: u64 = frame.indent;
-        transition arm_index < arm_count && base <= scratch.length && arm_index < scratch.length - base {
+        match arm_index < arm_count && base <= scratch.length && arm_index < scratch.length - base {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + arm_index];
                 let arm_start: u64 = current_item.start as u64;
@@ -2346,7 +2351,7 @@ public machine print(
             _ -> {
                 $scratch_top = saved_top;
             }
-        }
+        };
     }
 
     machine step_list_epilogue(
@@ -2404,7 +2409,7 @@ public machine print(
         let item_index: u64 = frame.e;
         let outer_ind: u64 = frame.f;
         let item_ind: u64 = frame.indent;
-        transition item_index < item_count && base <= scratch.length && item_index < scratch.length - base {
+        match item_index < item_count && base <= scratch.length && item_index < scratch.length - base {
             true -> {
                 let current_item: |scan_mod|::ListItem = scratch[base + item_index];
                 let span_start: u64 = current_item.start as u64;
@@ -2493,7 +2498,7 @@ public machine print(
                 |printer_emit|::emit_token_text(source_bytes, tokens, comments, close_token_index, output_bytes, out_buffer);
                 $scratch_top = saved_top;
             }
-        }
+        };
     }
 
     machine step_close_brace(

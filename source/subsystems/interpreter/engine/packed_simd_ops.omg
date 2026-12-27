@@ -236,7 +236,7 @@ machine validate_plain_packed_array(
     spec: PackedElemSpec
 ) -> bool8 {
     let arr_lu: |st|::IndexLookupResult = |idx|::find_structural_row_loop(stypes, type_id, 0u64);
-    transition spec.valid && type_id != 0u64 && arr_lu.found && arr_lu.index < stypes.length {
+    let outcome: bool8 = match spec.valid && type_id != 0u64 && arr_lu.found && arr_lu.index < stypes.length {
         false -> false,
         true -> {
             let arr_row: |structural|::StructuralRow = stypes[arr_lu.index];
@@ -247,7 +247,7 @@ machine validate_plain_packed_array(
                 true -> |idx|::find_structural_row_loop(stypes, shape.element, 0u64),
                 false -> |st|::IndexLookupResult { found: false, index: 0u64 }
             };
-            transition arr_ok && leaf_lu.found && leaf_lu.index < stypes.length {
+            match arr_ok && leaf_lu.found && leaf_lu.index < stypes.length {
                 false -> false,
                 true -> {
                     let leaf_row: |structural|::StructuralRow = stypes[leaf_lu.index];
@@ -266,7 +266,8 @@ machine validate_plain_packed_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_packed_result(
@@ -305,10 +306,11 @@ machine publish_packed_binding(
         cap: lane_count,
         path: |st|::empty_path()
     };
-    match |st|::frame_set_place(vm, pres_id, binding) {
+    let outcome: |eng|::OpOutcome = match |st|::frame_set_place(vm, pres_id, binding) {
         true -> |eng|::cont_op(),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 220u8 })
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -324,17 +326,18 @@ machine read_int_lanes_loop(
     count: u64
 ) -> bool8
     requires cursor <= count && count <= dst.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor >= count {
         true -> true,
         false -> {
-            transition binding.offset <= MASK_U64 - cursor {
+            match binding.offset <= MASK_U64 - cursor {
                 false -> false,
                 true -> {
                     let elem_path: |st|::PathKey = |st|::path_append(binding.path, |st|::SEG_KIND_INDEX, binding.offset + cursor);
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, binding.root_id, elem_path);
                     let ok: bool8 = cell.found && cell.val.tag == |vals|::VAL_INT && cell.val.sign == spec.sign && cell.val.width_bits == spec.width_bits;
-                    transition ok {
+                    match ok {
                         false -> false,
                         true -> {
                             dst[cursor] = cell.val.lo;
@@ -344,7 +347,8 @@ machine read_int_lanes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u64_tail_loop(
@@ -353,14 +357,15 @@ machine zero_u64_tail_loop(
     count: u64
 )
     requires cursor <= count && count <= dst.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    match cursor >= count {
         true -> {},
         false -> {
             dst[cursor] = 0u64;
             zero_u64_tail_loop(dst, cursor + 1u64, count)
         }
-    }
+    };
 }
 
 machine read_int_lanes(
@@ -383,11 +388,11 @@ machine read_int_lanes(
         true -> binding.len <= spec.lanes,
         false -> binding.len == spec.lanes
     };
-    transition type_ok && len_ok {
+    let outcome: bool8 = match type_ok && len_ok {
         false -> false,
         true -> {
             let count: u64 = binding.len;
-            transition read_int_lanes_loop(vm, binding, spec, dst, 0u64, count) {
+            match read_int_lanes_loop(vm, binding, spec, dst, 0u64, count) {
                 false -> false,
                 true -> {
                     zero_u64_tail_loop(dst, count, spec.lanes);
@@ -395,7 +400,8 @@ machine read_int_lanes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_float_lanes_loop(
@@ -407,16 +413,17 @@ machine read_float_lanes_loop(
     count: u64
 ) -> bool8
     requires cursor <= count && count <= dst.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor >= count {
         true -> true,
         false -> {
-            transition binding.offset <= MASK_U64 - cursor {
+            match binding.offset <= MASK_U64 - cursor {
                 false -> false,
                 true -> {
                     let elem_path: |st|::PathKey = |st|::path_append(binding.path, |st|::SEG_KIND_INDEX, binding.offset + cursor);
                     let cell: |st|::ScalarLookupResult = |st|::cell_get(vm, binding.root_id, elem_path);
-                    transition cell.found && cell.val.tag == expected_val_tag {
+                    match cell.found && cell.val.tag == expected_val_tag {
                         false -> false,
                         true -> {
                             dst[cursor] = cell.val.lo;
@@ -426,7 +433,8 @@ machine read_float_lanes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_float_lanes(
@@ -463,8 +471,9 @@ machine write_int_lanes_loop(
     count: u64
 ) -> bool8
     requires cursor <= count && count <= src.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor >= count {
         true -> true,
         false -> {
             let raw_lo: u64 = src[cursor];
@@ -479,7 +488,8 @@ machine write_int_lanes_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_float_lanes_loop(
@@ -491,8 +501,9 @@ machine write_float_lanes_loop(
     count: u64
 ) -> bool8
     requires cursor <= count && count <= src.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    let outcome: bool8 = match cursor >= count {
         true -> true,
         false -> {
             let scalar: |vals|::ScalarVal = match is_f32 {
@@ -505,7 +516,8 @@ machine write_float_lanes_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine commit_int_lanes(
@@ -516,10 +528,18 @@ machine commit_int_lanes(
 ) -> |eng|::OpOutcome {
     let dst_root: u64 = |st|::fresh_root_id(vm);
     let out_ty: |places|::ScalarTypeWire = spec_to_scalar_type(out_spec);
-    transition dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_int_lanes_loop(vm, dst_root, out_ty, out_buf, 0u64, out_spec.lanes) {
+    let outcome: |eng|::OpOutcome = match dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_int_lanes_loop(
+            vm,
+            dst_root,
+            out_ty,
+            out_buf,
+            0u64,
+            out_spec.lanes
+        ) {
         true -> publish_packed_binding(vm, site.place, site.structural_type, dst_root, out_spec.lanes),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 221u8 })
-    }
+    };
+    outcome
 }
 
 machine commit_float_lanes(
@@ -530,10 +550,18 @@ machine commit_float_lanes(
 ) -> |eng|::OpOutcome {
     let dst_root: u64 = |st|::fresh_root_id(vm);
     let is_f32: bool8 = out_spec.sign == |places|::FLOAT_BINARY32;
-    transition dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_float_lanes_loop(vm, dst_root, is_f32, out_buf, 0u64, out_spec.lanes) {
+    let outcome: |eng|::OpOutcome = match dst_root != 0u64 && out_spec.lanes <= out_buf.length && write_float_lanes_loop(
+            vm,
+            dst_root,
+            is_f32,
+            out_buf,
+            0u64,
+            out_spec.lanes
+        ) {
         true -> publish_packed_binding(vm, site.place, site.structural_type, dst_root, out_spec.lanes),
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 222u8 })
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -544,7 +572,7 @@ machine sext8(
     bits: u64
 ) -> u64 {
     let low: u64 = bits & MASK_U8;
-    match (low & 0x80u64) != 0u64 {
+    transition (low & 0x80u64) != 0u64 {
         true -> low | 0xffffffffffffff00u64,
         false -> low
     }
@@ -554,7 +582,7 @@ machine sext16(
     bits: u64
 ) -> u64 {
     let low: u64 = bits & MASK_U16;
-    match (low & 0x8000u64) != 0u64 {
+    transition (low & 0x8000u64) != 0u64 {
         true -> low | 0xffffffffffff0000u64,
         false -> low
     }
@@ -564,7 +592,7 @@ machine sext32(
     bits: u64
 ) -> u64 {
     let low: u64 = bits & MASK_U32;
-    match (low & 0x80000000u64) != 0u64 {
+    transition (low & 0x80000000u64) != 0u64 {
         true -> low | 0xffffffff00000000u64,
         false -> low
     }
@@ -588,7 +616,7 @@ machine sar64(
     bits: u64,
     shift: u64
 ) -> u64 {
-    match shift == 0u64 {
+    let outcome: u64 = match shift == 0u64 {
         true -> bits,
         false ->
             match shift >= 64u64 {
@@ -605,7 +633,8 @@ machine sar64(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine sat_add_u8(
@@ -613,7 +642,7 @@ machine sat_add_u8(
     right: u64
 ) -> u64 {
     let sum: u64 = (left & MASK_U8) + (right & MASK_U8);
-    match sum > 255u64 {
+    transition sum > 255u64 {
         true -> 255u64,
         false -> sum
     }
@@ -625,7 +654,7 @@ machine sat_sub_u8(
 ) -> u64 {
     let left_masked: u64 = left & MASK_U8;
     let right_masked: u64 = right & MASK_U8;
-    match left_masked > right_masked {
+    transition left_masked > right_masked {
         true -> left_masked - right_masked,
         false -> 0u64
     }
@@ -636,11 +665,12 @@ machine clamp_signed(
     min_bits: u64,
     max_bits: u64
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         slt64(bits, min_bits) -> min_bits,
         sgt64(bits, max_bits) -> max_bits,
         _ -> bits
-    }
+    };
+    outcome
 }
 
 machine sat_add_i8(
@@ -676,7 +706,7 @@ machine sat_add_u16(
     right: u64
 ) -> u64 {
     let sum: u64 = (left & MASK_U16) + (right & MASK_U16);
-    match sum > MASK_U16 {
+    transition sum > MASK_U16 {
         true -> MASK_U16,
         false -> sum
     }
@@ -688,7 +718,7 @@ machine sat_sub_u16(
 ) -> u64 {
     let left_masked: u64 = left & MASK_U16;
     let right_masked: u64 = right & MASK_U16;
-    match left_masked > right_masked {
+    transition left_masked > right_masked {
         true -> left_masked - right_masked,
         false -> 0u64
     }
@@ -732,10 +762,11 @@ machine abs_diff_i16_bits(
     right: u64
 ) -> u64 {
     let diff: u64 = |vals|::wsub64(sext16(left), sext16(right));
-    match (diff >> 63u64) != 0u64 {
+    let outcome: u64 = match (diff >> 63u64) != 0u64 {
         true -> |vals|::wsub64(0u64, diff) & MASK_U16,
         false -> diff & MASK_U16
-    }
+    };
+    outcome
 }
 
 machine shift_lanes_i16_bits(
@@ -743,7 +774,7 @@ machine shift_lanes_i16_bits(
     right: u64
 ) -> u64 {
     let sh_byte: u64 = right & MASK_U8;
-    match (sh_byte & 0x80u64) == 0u64 {
+    let outcome: u64 = match (sh_byte & 0x80u64) == 0u64 {
         true ->
             match sh_byte >= 16u64 {
                 true -> 0u64,
@@ -757,7 +788,8 @@ machine shift_lanes_i16_bits(
             };
             sar64(sext16(left), eff) & MASK_U16
         }
-    }
+    };
+    outcome
 }
 
 machine shift_lanes_u16_bits(
@@ -765,7 +797,7 @@ machine shift_lanes_u16_bits(
     right: u64
 ) -> u64 {
     let sh_byte: u64 = right & MASK_U8;
-    match (sh_byte & 0x80u64) == 0u64 {
+    let outcome: u64 = match (sh_byte & 0x80u64) == 0u64 {
         true ->
             match sh_byte >= 16u64 {
                 true -> 0u64,
@@ -778,7 +810,8 @@ machine shift_lanes_u16_bits(
                 false -> |vals|::wshr64(left & MASK_U16, rsh as u8) & MASK_U16
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clmul64_loop(
@@ -789,8 +822,9 @@ machine clmul64_loop(
     acc_hi: u64
 ) -> |vals|::U128Pair
     requires bit_index <= 64u64
-    terminates by 64u64 - bit_index {
-    transition bit_index >= 64u64 {
+    terminates by 64u64 - bit_index
+{
+    let outcome: |vals|::U128Pair = match bit_index >= 64u64 {
         true -> |vals|::U128Pair { lo: acc_lo, hi: acc_hi },
         false -> {
             let active: bool8 = ((right >> bit_index) & 1u64) != 0u64;
@@ -804,7 +838,8 @@ machine clmul64_loop(
             };
             clmul64_loop(left, right, bit_index + 1u64, acc_lo ^ term_lo, acc_hi ^ term_hi)
         }
-    }
+    };
+    outcome
 }
 
 machine load_u64_le_from_bytes(
@@ -815,14 +850,16 @@ machine load_u64_le_from_bytes(
     acc: u64
 ) -> u64
     requires byte_offset <= width && width <= 8u64 && base <= lanes.length && width <= lanes.length - base
-    terminates by width - byte_offset {
-    transition byte_offset >= width {
+    terminates by width - byte_offset
+{
+    let outcome: u64 = match byte_offset >= width {
         true -> acc,
         false -> {
             let shifted: u64 = (lanes[base + byte_offset] & MASK_U8) << (byte_offset * 8u64);
             load_u64_le_from_bytes(lanes, base, width, byte_offset + 1u64, acc | shifted)
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -841,7 +878,7 @@ machine binary64_less_with_signed_zero(
 ) -> bool8 {
     let left_neg: bool8 = (left_bits & SIGN_BIT_F64) != 0u64;
     let right_neg: bool8 = (right_bits & SIGN_BIT_F64) != 0u64;
-    match left_neg {
+    let outcome: bool8 = match left_neg {
         true ->
             match right_neg {
                 false -> true,
@@ -852,31 +889,34 @@ machine binary64_less_with_signed_zero(
                 true -> false,
                 false -> left_bits < right_bits
             }
-    }
+    };
+    outcome
 }
 
 machine ieee_min_num_f64_bits(
     left_bits: u64,
     right_bits: u64
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         binary64_is_nan(left_bits) -> right_bits,
         binary64_is_nan(right_bits) -> left_bits,
         binary64_less_with_signed_zero(left_bits, right_bits) -> left_bits,
         _ -> right_bits
-    }
+    };
+    outcome
 }
 
 machine ieee_max_num_f64_bits(
     left_bits: u64,
     right_bits: u64
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         binary64_is_nan(left_bits) -> right_bits,
         binary64_is_nan(right_bits) -> left_bits,
         binary64_less_with_signed_zero(right_bits, left_bits) -> left_bits,
         _ -> right_bits
-    }
+    };
+    outcome
 }
 
 machine make_numeric_realization(
@@ -920,7 +960,7 @@ machine eval_float_binary_bits(
         make_numeric_realization(operation, format, 0u8),
         @args[..]
     );
-    match is_f32 {
+    transition is_f32 {
         true -> res.scalar.f32_bits as u64,
         false -> res.scalar.f64_bits
     }
@@ -943,7 +983,7 @@ machine eval_float_sqrt_bits(
         make_numeric_realization(|num_imp|::OP_SQUARE_ROOT, format, 0u8),
         @args[..]
     );
-    match is_f32 {
+    transition is_f32 {
         true -> res.scalar.f32_bits as u64,
         false -> res.scalar.f64_bits
     }
@@ -977,7 +1017,7 @@ machine eval_float_fma_bits(
         make_numeric_realization(|num_imp|::OP_FUSED_MULTIPLY_ADD, format, 0u8),
         @args[..]
     );
-    match is_f32 {
+    transition is_f32 {
         true -> res.scalar.f32_bits as u64,
         false -> res.scalar.f64_bits
     }
@@ -1001,14 +1041,15 @@ machine eval_float_cmp_mask(
         true -> |num_imp|::scalar_f32((right_bits & MASK_U32) as u32),
         false -> |num_imp|::scalar_f64(right_bits)
     };
-    match |num_imp|::compare_floats(left_s, right_s, format, cmp_tag) {
+    let outcome: u64 = match |num_imp|::compare_floats(left_s, right_s, format, cmp_tag) {
         false -> 0u64,
         true ->
             match is_f32 {
                 true -> MASK_U32,
                 false -> MASK_U64
             }
-    }
+    };
+    outcome
 }
 
 machine eval_i32_to_f32_bits(
@@ -1034,7 +1075,7 @@ machine eval_f32_to_i32_sat_bits(
         |num_imp|::TO_INT_SATURATING
     );
     let signed_val: i64 = res.scalar.int_signed;
-    match {
+    transition {
         signed_val >= 0i64 && signed_val <= 2147483647i64 -> signed_val as u64,
         signed_val >= -2147483648i64 && signed_val < 0i64 -> ((signed_val + 4294967296i64) as u64) & MASK_U32,
         _ -> 0u64
@@ -1048,7 +1089,7 @@ machine eval_f32_to_i32_sat_bits(
 machine int_bin_specs(
     selector: u8
 ) -> PackedBinarySpecs {
-    match selector {
+    let outcome: PackedBinarySpecs = match selector {
         0u8 -> bin_same(i16_spec(8u64)),
         1u8 -> bin_same(i16_spec(8u64)),
         2u8 -> bin_same(i16_spec(8u64)),
@@ -1264,7 +1305,8 @@ machine int_bin_specs(
                 right: invalid_spec(),
                 out: invalid_spec()
             }
-    }
+    };
+    outcome
 }
 
 machine eval_int_bin_elementwise(
@@ -1272,7 +1314,7 @@ machine eval_int_bin_elementwise(
     left: u64,
     right: u64
 ) -> u64 {
-    match selector {
+    let outcome: u64 = match selector {
         // u8 (masked)
         3u8 -> |vals|::wadd64(left, right) & MASK_U8,
         10u8 -> (left ^ right) & MASK_U8,
@@ -1600,7 +1642,8 @@ machine eval_int_bin_elementwise(
         198u8 -> left | right,
         199u8 -> left ^ right,
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine fill_int_bin_elementwise_loop(
@@ -1612,14 +1655,15 @@ machine fill_int_bin_elementwise_loop(
     count: u64
 )
     requires cursor <= count && count <= left.length && count <= right.length && count <= out.length
-    terminates by count - cursor {
-    transition cursor >= count {
+    terminates by count - cursor
+{
+    match cursor >= count {
         true -> {},
         false -> {
             out[cursor] = eval_int_bin_elementwise(selector, left[cursor], right[cursor]);
             fill_int_bin_elementwise_loop(selector, left, right, out, cursor + 1u64, count)
         }
-    }
+    };
 }
 
 machine fill_unpack_interleave_loop(
@@ -1642,8 +1686,9 @@ machine fill_unpack_interleave_loop(
         && half_len <= 32u64
         && group_len > 0u64
         && group_len <= 16u64
-    terminates by lane_count - cursor {
-    transition cursor >= lane_count {
+    terminates by lane_count - cursor
+{
+    match cursor >= lane_count {
         true -> {},
         false -> {
             let lane_base: u64 = |vals|::wmul64(cursor / half_len, half_len);
@@ -1669,7 +1714,7 @@ machine fill_unpack_interleave_loop(
             out[cursor] = raw & mask;
             fill_unpack_interleave_loop(left, right, out, lane_count, half_len, group_len, high_half, mask, cursor + 1u64)
         }
-    }
+    };
 }
 
 machine fill_int_bin_special(
@@ -1681,8 +1726,9 @@ machine fill_int_bin_special(
     imm_byte: u8,
     out_lanes: u64
 ) -> bool8
-    requires left.length >= 64u64 && right.length >= 64u64 && out.length >= 64u64 && imm_bytes.length >= 8u64 {
-    match selector {
+    requires left.length >= 64u64 && right.length >= 64u64 && out.length >= 64u64 && imm_bytes.length >= 8u64
+{
+    let outcome: bool8 = match selector {
         2u8 -> fill_shuffle_i16x8(left, right, imm_bytes, out, 0u64),
         9u8 -> fill_udot_u8x16(left, right, out, 0u64),
         11u8 -> fill_clmul_u64x2(left, right, out),
@@ -1831,7 +1877,7 @@ machine fill_int_bin_special(
         },
         160u8 -> fill_concat(left, right, out, 4u64, 8u64, MASK_U32, 0u64),
         _ -> {
-            transition out_lanes <= left.length && out_lanes <= right.length && out_lanes <= out.length {
+            match out_lanes <= left.length && out_lanes <= right.length && out_lanes <= out.length {
                 false -> false,
                 true -> {
                     fill_int_bin_elementwise_loop(selector, left, right, out, 0u64, out_lanes);
@@ -1839,7 +1885,8 @@ machine fill_int_bin_special(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fill_shuffle_i16x8(
         left: @[u64],
@@ -1849,12 +1896,13 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 8u64 && left.length >= 8u64 && right.length >= 8u64 && imm.length >= 8u64 && out.length >= 8u64
-        terminates by 8u64 - idx {
-        transition idx >= 8u64 {
+        terminates by 8u64 - idx
+    {
+        let outcome: bool8 = match idx >= 8u64 {
             true -> true,
             false -> {
                 let sel: u64 = imm[idx] as u64;
-                transition sel < 16u64 {
+                match sel < 16u64 {
                     false -> false,
                     true -> {
                         out[idx] = match sel < 8u64 {
@@ -1865,7 +1913,8 @@ machine fill_int_bin_special(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_shuffle_bytes_16(
@@ -1875,8 +1924,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 let ctrl: u64 = right[idx] & MASK_U8;
@@ -1886,7 +1936,8 @@ machine fill_int_bin_special(
                 };
                 fill_shuffle_bytes_16(left, right, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_shuffle_bytes_32(
@@ -1896,8 +1947,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 32u64 && left.length >= 32u64 && right.length >= 32u64 && out.length >= 32u64
-        terminates by 32u64 - idx {
-        transition idx >= 32u64 {
+        terminates by 32u64 - idx
+    {
+        let outcome: bool8 = match idx >= 32u64 {
             true -> true,
             false -> {
                 let ctrl: u64 = right[idx] % 256u64;
@@ -1911,7 +1963,8 @@ machine fill_int_bin_special(
                 };
                 fill_shuffle_bytes_32(left, right, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_align_right_16(
@@ -1922,8 +1975,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && shift < 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 let src: u64 = idx + shift;
@@ -1933,7 +1987,8 @@ machine fill_int_bin_special(
                 } & MASK_U8;
                 fill_align_right_16(left, right, shift, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_align_right_32(
@@ -1944,8 +1999,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 32u64 && shift < 16u64 && left.length >= 32u64 && right.length >= 32u64 && out.length >= 32u64
-        terminates by 32u64 - idx {
-        transition idx >= 32u64 {
+        terminates by 32u64 - idx
+    {
+        let outcome: bool8 = match idx >= 32u64 {
             true -> true,
             false -> {
                 let base: u64 = match idx < 16u64 {
@@ -1959,7 +2015,8 @@ machine fill_int_bin_special(
                 } & MASK_U8;
                 fill_align_right_32(left, right, shift, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_permute_2x128(
@@ -1970,8 +2027,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 let nibble: u8 = match idx < 8u64 {
@@ -1994,7 +2052,8 @@ machine fill_int_bin_special(
                 };
                 fill_permute_2x128(left, right, imm, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_permute_var_i32x8(
@@ -2004,14 +2063,16 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 8u64 && left.length >= 8u64 && right.length >= 8u64 && out.length >= 8u64
-        terminates by 8u64 - idx {
-        transition idx >= 8u64 {
+        terminates by 8u64 - idx
+    {
+        let outcome: bool8 = match idx >= 8u64 {
             true -> true,
             false -> {
                 out[idx] = left[right[idx] % 8u64] & MASK_U32;
                 fill_permute_var_i32x8(left, right, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_clmul_u64x2(
@@ -2019,7 +2080,7 @@ machine fill_int_bin_special(
         right: @[u64],
         out: @mutable [u64]
     ) -> bool8 {
-        transition left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64 {
+        let outcome: bool8 = match left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64 {
             false -> false,
             true -> {
                 let p0: |vals|::U128Pair = clmul64_loop(
@@ -2041,7 +2102,8 @@ machine fill_int_bin_special(
                 write_u128_le(lo, hi, out, 0u64);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine write_u128_le(
@@ -2051,8 +2113,9 @@ machine fill_int_bin_special(
         idx: u64
     )
         requires idx <= 16u64 && out.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        match idx >= 16u64 {
             true -> {},
             false -> {
                 out[idx] = match idx < 8u64 {
@@ -2061,7 +2124,7 @@ machine fill_int_bin_special(
                 };
                 write_u128_le(lo, hi, out, idx + 1u64)
             }
-        }
+        };
     }
 
     machine fill_udot_u8x16(
@@ -2071,8 +2134,9 @@ machine fill_int_bin_special(
         group: u64
     ) -> bool8
         requires group <= 4u64 && left.length >= 16u64 && right.length >= 16u64 && out.length >= 4u64
-        terminates by 4u64 - group {
-        transition group >= 4u64 {
+        terminates by 4u64 - group
+    {
+        let outcome: bool8 = match group >= 4u64 {
             true -> true,
             false -> {
                 let base: u64 = group + group + group + group;
@@ -2083,7 +2147,8 @@ machine fill_int_bin_special(
                 out[group] = |vals|::wadd64(|vals|::wadd64(t0, t1), |vals|::wadd64(t2, t3)) & MASK_U32;
                 fill_udot_u8x16(left, right, out, group + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_mul_add_words(
@@ -2094,13 +2159,14 @@ machine fill_int_bin_special(
         pair: u64
     ) -> bool8
         requires pair <= out_count && out_count <= 8u64 && out.length >= out_count
-        terminates by out_count - pair {
-        transition pair >= out_count {
+        terminates by out_count - pair
+    {
+        let outcome: bool8 = match pair >= out_count {
             true -> true,
             false -> {
                 let base: u64 = pair + pair;
                 let next: u64 = base + 1u64;
-                transition base < left.length && next < left.length && base < right.length && next < right.length {
+                match base < left.length && next < left.length && base < right.length && next < right.length {
                     false -> false,
                     true -> {
                         let p0: u64 = |vals|::wmul64(sext16(left[base]), sext16(right[base]));
@@ -2110,7 +2176,8 @@ machine fill_int_bin_special(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_mul_add_bytes(
@@ -2121,13 +2188,14 @@ machine fill_int_bin_special(
         pair: u64
     ) -> bool8
         requires pair <= out_count && out_count <= 16u64 && out.length >= out_count
-        terminates by out_count - pair {
-        transition pair >= out_count {
+        terminates by out_count - pair
+    {
+        let outcome: bool8 = match pair >= out_count {
             true -> true,
             false -> {
                 let base: u64 = pair + pair;
                 let next: u64 = base + 1u64;
-                transition base < left.length && next < left.length && base < right.length && next < right.length {
+                match base < left.length && next < left.length && base < right.length && next < right.length {
                     false -> false,
                     true -> {
                         let p0: u64 = |vals|::wmul64(left[base] & MASK_U8, sext8(right[base]));
@@ -2137,7 +2205,8 @@ machine fill_int_bin_special(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_widen_add_u8(
@@ -2148,14 +2217,16 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 8u64 && offset <= 8u64 && left.length >= offset + 8u64 && right.length >= offset + 8u64 && out.length >= 8u64
-        terminates by 8u64 - idx {
-        transition idx >= 8u64 {
+        terminates by 8u64 - idx
+    {
+        let outcome: bool8 = match idx >= 8u64 {
             true -> true,
             false -> {
                 out[idx] = ((left[idx + offset] & MASK_U8) + (right[idx + offset] & MASK_U8)) & MASK_U16;
                 fill_widen_add_u8(left, right, offset, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_pack_i32_to_i16(
@@ -2171,8 +2242,9 @@ machine fill_int_bin_special(
             && left.length >= in_count
             && right.length >= in_count
             && out.length >= in_count + in_count
-        terminates by in_count + in_count - idx {
-        transition idx >= in_count + in_count {
+        terminates by in_count + in_count - idx
+    {
+        let outcome: bool8 = match idx >= in_count + in_count {
             true -> true,
             false -> {
                 let half: u64 = match in_count == 4u64 {
@@ -2196,7 +2268,8 @@ machine fill_int_bin_special(
                 out[idx] = clamp_signed(sext32(raw), 0xffffffffffff8000u64, 32767u64) & MASK_U16;
                 fill_pack_i32_to_i16(left, right, out, in_count, in_lanes, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_narrow_i16_to_u8(
@@ -2212,8 +2285,9 @@ machine fill_int_bin_special(
             && left.length >= in_count
             && right.length >= in_count
             && out.length >= in_count + in_count
-        terminates by in_count + in_count - idx {
-        transition idx >= in_count + in_count {
+        terminates by in_count + in_count - idx
+    {
+        let outcome: bool8 = match idx >= in_count + in_count {
             true -> true,
             false -> {
                 let half: u64 = match in_count == 8u64 {
@@ -2237,7 +2311,8 @@ machine fill_int_bin_special(
                 out[idx] = clamp_signed(sext16(raw), 0u64, 255u64) & MASK_U8;
                 fill_narrow_i16_to_u8(left, right, out, in_count, in_lanes, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_concat(
@@ -2250,18 +2325,19 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= total && total <= out.length && in_count <= left.length
-        terminates by total - idx {
-        transition idx >= total {
+        terminates by total - idx
+    {
+        let outcome: bool8 = match idx >= total {
             true -> true,
             false -> {
-                transition idx < in_count {
+                match idx < in_count {
                     true -> {
                         out[idx] = left[idx] & mask;
                         fill_concat(left, right, out, in_count, total, mask, idx + 1u64)
                     },
                     false -> {
                         let right_idx: u64 = idx - in_count;
-                        transition right_idx < right.length {
+                        match right_idx < right.length {
                             false -> false,
                             true -> {
                                 out[idx] = right[right_idx] & mask;
@@ -2271,7 +2347,8 @@ machine fill_int_bin_special(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_broadcast_pair_i16x4(
@@ -2281,8 +2358,9 @@ machine fill_int_bin_special(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && left.length >= 4u64 && right.length >= 4u64 && out.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 out[idx] = match idx < 8u64 {
@@ -2291,7 +2369,8 @@ machine fill_int_bin_special(
                 } & MASK_U16;
                 fill_broadcast_pair_i16x4(left, right, out, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2302,12 +2381,13 @@ machine read_shuffle_i16x8_imm(
     idx: u64
 ) -> bool8
     requires idx <= 8u64 && dst.length >= 8u64
-    terminates by 8u64 - idx {
-    transition idx >= 8u64 {
+    terminates by 8u64 - idx
+{
+    let outcome: bool8 = match idx >= 8u64 {
         true -> true,
         false -> {
             let byte_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-            transition byte_res.status == |codec|::CODEC_OK && byte_res.value < 16u8 {
+            match byte_res.status == |codec|::CODEC_OK && byte_res.value < 16u8 {
                 false -> false,
                 true -> {
                     dst[idx] = byte_res.value;
@@ -2315,7 +2395,8 @@ machine read_shuffle_i16x8_imm(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ImmRead [copy] {
@@ -2344,16 +2425,17 @@ machine exec_packed_int_binary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
         true -> {
             let specs: PackedBinarySpecs = int_bin_specs(sel_res.value);
-            transition specs.ok {
+            match specs.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
                 true -> exec_int_bin_imm(reader, semantic, stypes, vm, site, sel_res.value, specs)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_int_bin_imm(
@@ -2366,7 +2448,7 @@ machine exec_int_bin_imm(
     specs: PackedBinarySpecs
 ) -> |eng|::OpOutcome {
     mutable imm_bytes: [u8; 8];
-    transition selector == 2u8 {
+    let outcome: |eng|::OpOutcome = match selector == 2u8 {
         true ->
             match read_shuffle_i16x8_imm(imm_reader, imm_semantic, @mutable imm_bytes[..], 0u64) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
@@ -2381,12 +2463,13 @@ machine exec_int_bin_imm(
                         false -> ImmRead { ok: true, value: 0u8 }
                     }
             };
-            transition imm_res.ok {
+            match imm_res.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
                 true -> exec_int_bin_body(imm_reader, imm_semantic, imm_stypes, imm_vm, imm_site, selector, specs, @imm_bytes[..], imm_res.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_int_bin_body(
@@ -2408,7 +2491,7 @@ machine exec_int_bin_body(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition left_arg.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match left_arg.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 223u8 }),
         true -> {
             let right_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -2419,7 +2502,7 @@ machine exec_int_bin_body(
                 |tags|::ACCESS_SHARED_BORROW,
                 false
             );
-            transition right_arg.status == |codec|::CODEC_OK && imm_bytes.length >= 8u64 && validate_packed_result(
+            match right_arg.status == |codec|::CODEC_OK && imm_bytes.length >= 8u64 && validate_packed_result(
                     body_semantic,
                     body_stypes,
                     body_vm,
@@ -2433,22 +2516,15 @@ machine exec_int_bin_body(
                     mutable out_buf: [u64; 64];
                     let inputs_ok: bool8 = read_int_lanes(body_semantic, body_stypes, body_vm, left_arg.binding, specs.left, @mutable left_buf[..], false)
                         && read_int_lanes(body_semantic, body_stypes, body_vm, right_arg.binding, specs.right, @mutable right_buf[..], false);
-                    transition inputs_ok && fill_int_bin_special(
-                            selector,
-                            @left_buf[..],
-                            @right_buf[..],
-                            @mutable out_buf[..],
-                            imm_bytes,
-                            imm_byte,
-                            specs.out.lanes
-                        ) {
+                    match inputs_ok && fill_int_bin_special(selector, @left_buf[..], @right_buf[..], @mutable out_buf[..], imm_bytes, imm_byte, specs.out.lanes) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 224u8 }),
                         true -> commit_int_lanes(body_vm, body_site, specs.out, @out_buf[..])
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2458,7 +2534,7 @@ machine exec_int_bin_body(
 machine int_un_specs(
     selector: u8
 ) -> PackedUnarySpecs {
-    match selector {
+    let outcome: PackedUnarySpecs = match selector {
         0u8 -> un_specs(i16_spec(8u64), i16_spec(8u64), false),
         1u8 -> un_specs(u8_spec(8u64), i16_spec(8u64), false),
         2u8 -> un_specs(i16_spec(8u64), u8_spec(8u64), false),
@@ -2553,7 +2629,8 @@ machine int_un_specs(
                 out: invalid_spec(),
                 allow_short: false
             }
-    }
+    };
+    outcome
 }
 
 data IntUnImm [copy] {
@@ -2565,7 +2642,7 @@ data IntUnImm [copy] {
 machine int_un_imm_limit(
     selector: u8
 ) -> IntUnImm {
-    match selector {
+    transition selector {
         0u8 -> IntUnImm::Exclusive { limit: 16u8 },
         7u8 -> IntUnImm::Exclusive { limit: 32u8 },
         15u8 -> IntUnImm::Exclusive { limit: 32u8 },
@@ -2598,9 +2675,10 @@ machine fill_int_un(
     out: @mutable [u64],
     out_lanes: u64
 ) -> bool8
-    requires input.length >= 64u64 && out.length >= 64u64 && out_lanes <= 64u64 {
+    requires input.length >= 64u64 && out.length >= 64u64 && out_lanes <= 64u64
+{
     let shift: u64 = imm as u64;
-    match selector {
+    let outcome: bool8 = match selector {
         10u8 -> fill_deinterleave(input, out, 3u64, 16u64, 48u64, 0u64),
         11u8 -> fill_interleave(input, out, 3u64, 16u64, 48u64, 0u64),
         12u8 -> fill_deinterleave(input, out, 4u64, 16u64, 64u64, 0u64),
@@ -2656,7 +2734,8 @@ machine fill_int_un(
                 true -> fill_int_un_simple_loop(selector, input, shift, out, 0u64, out_lanes),
                 false -> false
             }
-    }
+    };
+    outcome
 
     machine fill_int_un_simple_loop(
         sel: u8,
@@ -2667,8 +2746,9 @@ machine fill_int_un(
         count: u64
     ) -> bool8
         requires idx <= count && count <= 64u64 && count <= dst.length && sh < 64u64
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: bool8 = match idx >= count {
             true -> true,
             false -> {
                 let offset: u64 = match sel {
@@ -2678,7 +2758,7 @@ machine fill_int_un(
                     81u8 -> 4u64,
                     _ -> 0u64
                 };
-                transition offset <= src.length && idx < src.length - offset {
+                match offset <= src.length && idx < src.length - offset {
                     false -> false,
                     true -> {
                         dst[idx] = eval_int_un_lane(sel, src[idx + offset], sh);
@@ -2686,7 +2766,8 @@ machine fill_int_un(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine eval_int_un_lane(
@@ -2694,8 +2775,9 @@ machine fill_int_un(
         raw: u64,
         sh: u64
     ) -> u64
-        requires sh < 64u64 {
-        match sel {
+        requires sh < 64u64
+    {
+        let outcome: u64 = match sel {
             0u8 -> sar64(sext16(raw), sh) & MASK_U16,
             1u8 -> raw & MASK_U8,
             2u8 -> clamp_signed(sext16(raw), 0u64, 255u64) & MASK_U8,
@@ -2787,14 +2869,15 @@ machine fill_int_un(
             84u8 -> raw & MASK_U8,
             86u8 -> (raw & MASK_U16) >> sh,
             _ -> 0u64
-        }
+        };
+        outcome
     }
 
     machine fill_widen_dup_u8x4(
         src: @[u64],
         dst: @mutable [u64]
     ) -> bool8 {
-        transition src.length >= 4u64 && dst.length >= 8u64 {
+        let outcome: bool8 = match src.length >= 4u64 && dst.length >= 8u64 {
             false -> false,
             true -> {
                 dst[0u64] = src[0u64] & MASK_U8;
@@ -2807,7 +2890,8 @@ machine fill_int_un(
                 dst[7u64] = src[3u64] & MASK_U8;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine fill_widen_in_lanes_u8x32(
@@ -2817,8 +2901,9 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && offset <= 8u64 && src.length >= 32u64 && dst.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 let src_idx: u64 = match idx < 8u64 {
@@ -2828,7 +2913,8 @@ machine fill_int_un(
                 dst[idx] = src[src_idx] & MASK_U8;
                 fill_widen_in_lanes_u8x32(src, dst, offset, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_deinterleave(
@@ -2840,12 +2926,13 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= total && channels > 0u64 && samples > 0u64 && src.length >= total && dst.length >= total
-        terminates by total - idx {
-        transition idx >= total {
+        terminates by total - idx
+    {
+        let outcome: bool8 = match idx >= total {
             true -> true,
             false -> {
                 let s_idx: u64 = |vals|::wadd64(|vals|::wmul64(idx % samples, channels), idx / samples);
-                transition s_idx < src.length {
+                match s_idx < src.length {
                     false -> false,
                     true -> {
                         dst[idx] = src[s_idx] & MASK_U8;
@@ -2853,7 +2940,8 @@ machine fill_int_un(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_interleave(
@@ -2865,12 +2953,13 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= total && channels > 0u64 && samples > 0u64 && src.length >= total && dst.length >= total
-        terminates by total - idx {
-        transition idx >= total {
+        terminates by total - idx
+    {
+        let outcome: bool8 = match idx >= total {
             true -> true,
             false -> {
                 let s_idx: u64 = |vals|::wadd64(|vals|::wmul64(idx % channels, samples), idx / channels);
-                transition s_idx < src.length {
+                match s_idx < src.length {
                     false -> false,
                     true -> {
                         dst[idx] = src[s_idx] & MASK_U8;
@@ -2878,7 +2967,8 @@ machine fill_int_un(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_movemask(
@@ -2887,13 +2977,14 @@ machine fill_int_un(
         count: u64,
         sign_bit: u64
     ) -> bool8 {
-        transition count <= src.length && count <= 32u64 && dst.length >= 1u64 {
+        let outcome: bool8 = match count <= src.length && count <= 32u64 && dst.length >= 1u64 {
             false -> false,
             true -> {
                 dst[0u64] = movemask_loop(src, count, sign_bit, 0u64, 0u64);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine movemask_loop(
@@ -2904,8 +2995,9 @@ machine fill_int_un(
         acc: u64
     ) -> u64
         requires idx <= count && count <= src.length && count <= 32u64
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx >= count {
             true -> acc,
             false -> {
                 let next_acc: u64 = match (src[idx] & sign_bit) != 0u64 {
@@ -2914,7 +3006,8 @@ machine fill_int_un(
                 };
                 movemask_loop(src, count, sign_bit, idx + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_shift_left_bytes(
@@ -2924,8 +3017,9 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && sh < 16u64 && src.length >= 16u64 && dst.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 dst[idx] = match idx >= sh {
@@ -2934,7 +3028,8 @@ machine fill_int_un(
                 };
                 fill_shift_left_bytes(src, dst, sh, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_shift_right_bytes(
@@ -2944,8 +3039,9 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= 16u64 && sh < 16u64 && src.length >= 16u64 && dst.length >= 16u64
-        terminates by 16u64 - idx {
-        transition idx >= 16u64 {
+        terminates by 16u64 - idx
+    {
+        let outcome: bool8 = match idx >= 16u64 {
             true -> true,
             false -> {
                 dst[idx] = match idx + sh < 16u64 {
@@ -2954,7 +3050,8 @@ machine fill_int_un(
                 };
                 fill_shift_right_bytes(src, dst, sh, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_shuffle_u32x4(
@@ -2964,15 +3061,17 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= 4u64 && src.length >= 4u64 && dst.length >= 4u64
-        terminates by 4u64 - idx {
-        transition idx >= 4u64 {
+        terminates by 4u64 - idx
+    {
+        let outcome: bool8 = match idx >= 4u64 {
             true -> true,
             false -> {
                 let pick: u64 = ((control >>((idx * 2u64) as u8)) % 4u8) as u64;
                 dst[idx] = src[pick] & MASK_U32;
                 fill_shuffle_u32x4(src, dst, control, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     // mode: 0=add, 1=min_u, 2=max_u, 3=min_i16, 4=max_i16, 5=min_i32, 6=max_i32
@@ -2983,7 +3082,7 @@ machine fill_int_un(
         mode: u8,
         mask: u64
     ) -> bool8 {
-        transition count > 0u64 && count <= src.length && dst.length >= 1u64 {
+        let outcome: bool8 = match count > 0u64 && count <= src.length && dst.length >= 1u64 {
             false -> false,
             true -> {
                 let init_acc: u64 = match mode == 0u8 {
@@ -2993,7 +3092,8 @@ machine fill_int_un(
                 dst[0u64] = reduce_loop(src, count, mode, mask, 0u64, init_acc) & mask;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine reduce_loop(
@@ -3005,8 +3105,9 @@ machine fill_int_un(
         acc: u64
     ) -> u64
         requires idx <= count && count <= src.length
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx >= count {
             true -> acc,
             false -> {
                 let lane: u64 = src[idx] & mask;
@@ -3045,7 +3146,8 @@ machine fill_int_un(
                 };
                 reduce_loop(src, count, mode, mask, idx + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_load_le(
@@ -3056,12 +3158,13 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= lane_count && width <= 8u64 && lane_count <= dst.length && lane_count *% width <= src.length
-        terminates by lane_count - idx {
-        transition idx >= lane_count {
+        terminates by lane_count - idx
+    {
+        let outcome: bool8 = match idx >= lane_count {
             true -> true,
             false -> {
                 let base: u64 = |vals|::wmul64(idx, width);
-                transition base <= src.length && width <= src.length - base {
+                match base <= src.length && width <= src.length - base {
                     false -> false,
                     true -> {
                         dst[idx] = load_u64_le_from_bytes(src, base, width, 0u64, 0u64);
@@ -3069,7 +3172,8 @@ machine fill_int_un(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fill_store_le(
@@ -3080,13 +3184,14 @@ machine fill_int_un(
         idx: u64
     ) -> bool8
         requires idx <= byte_count && width > 0u64 && width <= 8u64 && byte_count <= dst.length && byte_count / width <= src.length
-        terminates by byte_count - idx {
-        transition idx >= byte_count {
+        terminates by byte_count - idx
+    {
+        let outcome: bool8 = match idx >= byte_count {
             true -> true,
             false -> {
                 let lane_idx: u64 = idx / width;
                 let byte_off: u64 = idx % width;
-                transition lane_idx < src.length {
+                match lane_idx < src.length {
                     false -> false,
                     true -> {
                         dst[idx] = (src[lane_idx] >>(byte_off * 8u64)) & MASK_U8;
@@ -3094,7 +3199,8 @@ machine fill_int_un(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3106,11 +3212,11 @@ machine exec_packed_int_unary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
         true -> {
             let specs: PackedUnarySpecs = int_un_specs(sel_res.value);
-            transition specs.ok {
+            match specs.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
                 true -> {
                     let imm_limit: IntUnImm = int_un_imm_limit(sel_res.value);
@@ -3119,14 +3225,15 @@ machine exec_packed_int_unary(
                         IntUnImm::Unbounded -> read_checked_imm(reader, semantic, 0u8),
                         IntUnImm::Exclusive { limit } -> read_checked_imm(reader, semantic, limit)
                     };
-                    transition imm_res.ok {
+                    match imm_res.ok {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
                         true -> run_int_un(reader, semantic, stypes, vm, site, sel_res.value, specs, imm_res.value)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_int_un(
@@ -3147,12 +3254,12 @@ machine run_int_un(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
+    let outcome: |eng|::OpOutcome = match src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 225u8 }),
         true -> {
             mutable in_buf: [u64; 64];
             mutable out_buf: [u64; 64];
-            transition specs.out.lanes <= out_buf.length && read_int_lanes(
+            match specs.out.lanes <= out_buf.length && read_int_lanes(
                     run_semantic,
                     run_stypes,
                     run_vm,
@@ -3165,7 +3272,8 @@ machine run_int_un(
                 true -> commit_int_lanes(run_vm, run_site, specs.out, @out_buf[..])
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -3175,7 +3283,7 @@ machine run_int_un(
 machine int_tern_specs(
     selector: u8
 ) -> PackedTernarySpecs {
-    match selector {
+    let outcome: PackedTernarySpecs = match selector {
         0u8 -> tern_specs(u8_spec(16u64), u8_spec(16u64), u8_spec(16u64), u8_spec(16u64)),
         1u8 -> tern_specs(i16_spec(8u64), i16_spec(8u64), i16_spec(8u64), i16_spec(8u64)),
         2u8 -> tern_specs(i16_spec(8u64), i16_spec(8u64), i16_spec(8u64), i16_spec(8u64)),
@@ -3193,7 +3301,8 @@ machine int_tern_specs(
                 third: invalid_spec(),
                 out: invalid_spec()
             }
-    }
+    };
+    outcome
 }
 
 machine fill_dot_add_loop(
@@ -3207,15 +3316,16 @@ machine fill_dot_add_loop(
     group: u64
 ) -> bool8
     requires group <= groups && groups <= 16u64 && third.length >= groups && out.length >= groups
-    terminates by groups - group {
-    transition group >= groups {
+    terminates by groups - group
+{
+    let outcome: bool8 = match group >= groups {
         true -> true,
         false -> {
             let base: u64 = group + group + group + group;
             let idx1: u64 = base + 1u64;
             let idx2: u64 = base + 2u64;
             let idx3: u64 = base + 3u64;
-            transition base < first.length && idx1 < first.length && idx2 < first.length && idx3 < first.length && base < second.length && idx1 < second.length
+            match base < first.length && idx1 < first.length && idx2 < first.length && idx3 < first.length && base < second.length && idx1 < second.length
                     && idx2 < second.length && idx3 < second.length {
                 false -> false,
                 true -> {
@@ -3230,7 +3340,8 @@ machine fill_dot_add_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine dot_prod_lane(
         first_byte: u64,
@@ -3258,16 +3369,17 @@ machine exec_packed_int_ternary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
         true -> {
             let specs: PackedTernarySpecs = int_tern_specs(sel_res.value);
-            transition specs.ok {
+            match specs.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
                 true -> exec_int_tern_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_int_tern_body(
@@ -3287,7 +3399,7 @@ machine exec_int_tern_body(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition first_arg.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match first_arg.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
         true -> {
             let second_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -3298,7 +3410,7 @@ machine exec_int_tern_body(
                 |tags|::ACCESS_SHARED_BORROW,
                 false
             );
-            transition second_arg.status == |codec|::CODEC_OK {
+            match second_arg.status == |codec|::CODEC_OK {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
                 true -> {
                     let third_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -3309,7 +3421,7 @@ machine exec_int_tern_body(
                         |tags|::ACCESS_SHARED_BORROW,
                         false
                     );
-                    transition third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+                    match third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 227u8 }),
                         true ->
                             run_int_tern(
@@ -3327,7 +3439,8 @@ machine exec_int_tern_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_int_tern(
@@ -3368,8 +3481,9 @@ machine fill_int_tern(
     third_lanes: @[u64],
     out: @mutable [u64]
 ) -> bool8
-    requires first_lanes.length >= 64u64 && second_lanes.length >= 64u64 && third_lanes.length >= 64u64 && out.length >= 64u64 {
-    match sel {
+    requires first_lanes.length >= 64u64 && second_lanes.length >= 64u64 && third_lanes.length >= 64u64 && out.length >= 64u64
+{
+    transition sel {
         0u8 -> fill_tbl2(first_lanes, second_lanes, third_lanes, out, 0u64),
         1u8 -> fill_madd_i16(first_lanes, second_lanes, third_lanes, out, false, 0u64),
         2u8 -> fill_madd_i16(first_lanes, second_lanes, third_lanes, out, true, 0u64),
@@ -3392,8 +3506,9 @@ machine fill_tbl2(
     idx: u64
 ) -> bool8
     requires idx <= 16u64 && first_lanes.length >= 16u64 && second_lanes.length >= 16u64 && third_lanes.length >= 16u64 && out.length >= 16u64
-    terminates by 16u64 - idx {
-    transition idx >= 16u64 {
+    terminates by 16u64 - idx
+{
+    let outcome: bool8 = match idx >= 16u64 {
         true -> true,
         false -> {
             let pick: u64 = third_lanes[idx] & MASK_U8;
@@ -3404,7 +3519,8 @@ machine fill_tbl2(
             };
             fill_tbl2(first_lanes, second_lanes, third_lanes, out, idx + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_madd_i16(
@@ -3416,8 +3532,9 @@ machine fill_madd_i16(
     idx: u64
 ) -> bool8
     requires idx <= 8u64 && first_lanes.length >= 8u64 && second_lanes.length >= 8u64 && third_lanes.length >= 8u64 && out.length >= 8u64
-    terminates by 8u64 - idx {
-    transition idx >= 8u64 {
+    terminates by 8u64 - idx
+{
+    let outcome: bool8 = match idx >= 8u64 {
         true -> true,
         false -> {
             let prod: u64 = |vals|::wmul64(sext16(first_lanes[idx]), sext16(second_lanes[idx])) & MASK_U16;
@@ -3427,7 +3544,8 @@ machine fill_madd_i16(
             };
             fill_madd_i16(first_lanes, second_lanes, third_lanes, out, is_sub, idx + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_wmadd_u8(
@@ -3438,15 +3556,17 @@ machine fill_wmadd_u8(
     idx: u64
 ) -> bool8
     requires idx <= 8u64 && first_lanes.length >= 8u64 && second_lanes.length >= 8u64 && third_lanes.length >= 8u64 && out.length >= 8u64
-    terminates by 8u64 - idx {
-    transition idx >= 8u64 {
+    terminates by 8u64 - idx
+{
+    let outcome: bool8 = match idx >= 8u64 {
         true -> true,
         false -> {
             let prod: u64 = (first_lanes[idx] & MASK_U8) * (second_lanes[idx] & MASK_U8);
             out[idx] = |vals|::wadd64(third_lanes[idx] & MASK_U16, prod) & MASK_U16;
             fill_wmadd_u8(first_lanes, second_lanes, third_lanes, out, idx + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -3456,7 +3576,7 @@ machine fill_wmadd_u8(
 machine flt_bin_specs(
     selector: u8
 ) -> PackedBinarySpecs {
-    match selector {
+    let outcome: PackedBinarySpecs = match selector {
         0u8 -> bin_same(f32_spec(4u64)),
         1u8 -> bin_same(f32_spec(4u64)),
         2u8 -> bin_same(f32_spec(4u64)),
@@ -3492,7 +3612,8 @@ machine flt_bin_specs(
                 right: invalid_spec(),
                 out: invalid_spec()
             }
-    }
+    };
+    outcome
 }
 
 machine exec_packed_float_binary(
@@ -3503,16 +3624,17 @@ machine exec_packed_float_binary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
         true -> {
             let specs: PackedBinarySpecs = flt_bin_specs(sel_res.value);
-            transition specs.ok {
+            match specs.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
                 true -> exec_flt_bin_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_flt_bin_body(
@@ -3532,7 +3654,7 @@ machine exec_flt_bin_body(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition left_arg.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match left_arg.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
         true -> {
             let right_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -3543,7 +3665,7 @@ machine exec_flt_bin_body(
                 |tags|::ACCESS_SHARED_BORROW,
                 false
             );
-            transition right_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+            match right_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 229u8 }),
                 true -> {
                     mutable left_buf: [u64; 16];
@@ -3551,7 +3673,7 @@ machine exec_flt_bin_body(
                     mutable out_buf: [u64; 16];
                     let inputs_ok: bool8 = read_float_lanes(body_semantic, body_stypes, body_vm, left_arg.binding, specs.left, @mutable left_buf[..])
                         && read_float_lanes(body_semantic, body_stypes, body_vm, right_arg.binding, specs.right, @mutable right_buf[..]);
-                    transition inputs_ok && fill_flt_bin(selector, @left_buf[..], @right_buf[..], @mutable out_buf[..], specs.out.lanes) {
+                    match inputs_ok && fill_flt_bin(selector, @left_buf[..], @right_buf[..], @mutable out_buf[..], specs.out.lanes) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 230u8 }),
                         true ->
                             match specs.out.tag == |places|::SCALAR_INTEGER {
@@ -3562,7 +3684,8 @@ machine exec_flt_bin_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_flt_bin(
@@ -3572,8 +3695,9 @@ machine fill_flt_bin(
     out: @mutable [u64],
     count: u64
 ) -> bool8
-    requires left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64 {
-    match sel == 27u8 {
+    requires left.length >= 16u64 && right.length >= 16u64 && out.length >= 16u64
+{
+    let outcome: bool8 = match sel == 27u8 {
         true -> fill_concat_f32x4(left, right, out, 0u64),
         false ->
             match count <= left.length && count <= right.length && count <= out.length {
@@ -3583,7 +3707,8 @@ machine fill_flt_bin(
                     true
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine fill_concat_f32x4(
@@ -3593,8 +3718,9 @@ machine fill_concat_f32x4(
     idx: u64
 ) -> bool8
     requires idx <= 8u64 && left.length >= 4u64 && right.length >= 4u64 && out.length >= 8u64
-    terminates by 8u64 - idx {
-    transition idx >= 8u64 {
+    terminates by 8u64 - idx
+{
+    let outcome: bool8 = match idx >= 8u64 {
         true -> true,
         false -> {
             out[idx] = match idx < 4u64 {
@@ -3603,7 +3729,8 @@ machine fill_concat_f32x4(
             } & MASK_U32;
             fill_concat_f32x4(left, right, out, idx + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_flt_bin_loop(
@@ -3615,14 +3742,15 @@ machine fill_flt_bin_loop(
     count: u64
 )
     requires idx <= count && count <= left.length && count <= right.length && count <= out.length
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    match idx >= count {
         true -> {},
         false -> {
             out[idx] = eval_flt_bin_lane(sel, left[idx], right[idx]);
             fill_flt_bin_loop(sel, left, right, out, idx + 1u64, count)
         }
-    }
+    };
 }
 
 machine eval_flt_bin_lane(
@@ -3630,7 +3758,7 @@ machine eval_flt_bin_lane(
     left_bits: u64,
     right_bits: u64
 ) -> u64 {
-    match sel {
+    let outcome: u64 = match sel {
         0u8 -> eval_float_binary_bits(true, |num_imp|::OP_ADD, left_bits, right_bits),
         1u8 -> eval_float_binary_bits(true, |num_imp|::OP_SUBTRACT, left_bits, right_bits),
         2u8 -> eval_float_binary_bits(true, |num_imp|::OP_MULTIPLY, left_bits, right_bits),
@@ -3660,7 +3788,8 @@ machine eval_flt_bin_lane(
         29u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS, left_bits, right_bits),
         30u8 -> eval_float_cmp_mask(true, |num_imp|::CMP_LESS_OR_EQUAL, left_bits, right_bits),
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -3672,7 +3801,7 @@ machine eval_flt_bin_lane(
 machine flt_un_specs(
     selector: u8
 ) -> PackedUnarySpecs {
-    match selector {
+    let outcome: PackedUnarySpecs = match selector {
         0u8 -> un_specs(f32_spec(1u64), f32_spec(8u64), false),
         1u8 -> un_specs(f32_spec(8u64), f32_spec(1u64), false),
         2u8 -> un_specs(f32_spec(4u64), f32_spec(4u64), false),
@@ -3703,7 +3832,8 @@ machine flt_un_specs(
                 out: invalid_spec(),
                 allow_short: false
             }
-    }
+    };
+    outcome
 }
 
 machine exec_packed_float_unary(
@@ -3714,18 +3844,19 @@ machine exec_packed_float_unary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 211u8 }),
         true -> {
             let selector: u8 = sel_res.value;
             let is_legacy: bool8 = selector == 12u8 || selector == 13u8 || selector == 21u8 || selector == 22u8 || selector == 23u8 || selector == 24u8;
-            transition is_legacy {
+            match is_legacy {
                 true ->
                     |scalar_ops|::exec_packed_float_unary_legacy(reader, semantic, stypes, vm, selector, site.place != 0u64, site.place, site.structural_type),
                 false -> exec_packed_float_unary_strict(reader, semantic, stypes, vm, site, selector)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_packed_float_unary_strict(
@@ -3737,19 +3868,20 @@ machine exec_packed_float_unary_strict(
     selector: u8
 ) -> |eng|::OpOutcome {
     let specs: PackedUnarySpecs = flt_un_specs(selector);
-    transition specs.ok {
+    let outcome: |eng|::OpOutcome = match specs.ok {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
         true -> {
             let ctrl_res: ImmRead = match selector == 7u8 {
                 true -> read_checked_imm(reader, semantic, 0u8),
                 false -> ImmRead { ok: true, value: 0u8 }
             };
-            transition ctrl_res.ok {
+            match ctrl_res.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
                 true -> run_flt_un_strict(reader, semantic, stypes, vm, site, selector, specs, ctrl_res.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_flt_un_strict(
@@ -3770,7 +3902,7 @@ machine run_flt_un_strict(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
+    let outcome: |eng|::OpOutcome = match src_arg.status == |codec|::CODEC_OK && validate_packed_result(run_semantic, run_stypes, run_vm, run_site, specs.out) {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 231u8 }),
         true -> {
             mutable in_buf: [u64; 16];
@@ -3779,7 +3911,7 @@ machine run_flt_un_strict(
                 true -> read_int_lanes(run_semantic, run_stypes, run_vm, src_arg.binding, specs.input, @mutable in_buf[..], false),
                 false -> read_float_lanes(run_semantic, run_stypes, run_vm, src_arg.binding, specs.input, @mutable in_buf[..])
             };
-            transition read_ok && fill_flt_un(run_selector, @in_buf[..], control, @mutable out_buf[..]) {
+            match read_ok && fill_flt_un(run_selector, @in_buf[..], control, @mutable out_buf[..]) {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 232u8 }),
                 true ->
                     match specs.out.tag == |places|::SCALAR_INTEGER {
@@ -3788,7 +3920,8 @@ machine run_flt_un_strict(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_flt_un(
@@ -3797,8 +3930,9 @@ machine fill_flt_un(
     ctrl: u8,
     out: @mutable [u64]
 ) -> bool8
-    requires src.length >= 16u64 && out.length >= 16u64 {
-    match sel {
+    requires src.length >= 16u64 && out.length >= 16u64
+{
+    let outcome: bool8 = match sel {
         0u8 -> {
             fill_splat_f32x8(src[0u64], out, 0u64);
             true
@@ -3904,7 +4038,8 @@ machine fill_flt_un(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine fill_splat_f32x8(
@@ -3913,14 +4048,15 @@ machine fill_splat_f32x8(
     idx: u64
 )
     requires idx <= 8u64 && out.length >= 8u64
-    terminates by 8u64 - idx {
-    transition idx >= 8u64 {
+    terminates by 8u64 - idx
+{
+    match idx >= 8u64 {
         true -> {},
         false -> {
             out[idx] = val_bits & MASK_U32;
             fill_splat_f32x8(val_bits, out, idx + 1u64)
         }
-    }
+    };
 }
 
 machine fill_shuffle_f32x4(
@@ -3930,15 +4066,16 @@ machine fill_shuffle_f32x4(
     idx: u64
 )
     requires idx <= 4u64 && src.length >= 4u64 && dst_out.length >= 4u64
-    terminates by 4u64 - idx {
-    transition idx >= 4u64 {
+    terminates by 4u64 - idx
+{
+    match idx >= 4u64 {
         true -> {},
         false -> {
             let pick: u64 = ((ctrl >>((idx * 2u64) as u8)) % 4u8) as u64;
             dst_out[idx] = src[pick] & MASK_U32;
             fill_shuffle_f32x4(src, dst_out, ctrl, idx + 1u64)
         }
-    }
+    };
 }
 
 machine fill_copy_f32_half(
@@ -3948,14 +4085,15 @@ machine fill_copy_f32_half(
     idx: u64
 )
     requires idx <= 4u64 && offset <= 4u64 && src.length >= offset + 4u64 && out.length >= 4u64
-    terminates by 4u64 - idx {
-    transition idx >= 4u64 {
+    terminates by 4u64 - idx
+{
+    match idx >= 4u64 {
         true -> {},
         false -> {
             out[idx] = src[offset + idx] & MASK_U32;
             fill_copy_f32_half(src, out, offset, idx + 1u64)
         }
-    }
+    };
 }
 
 machine fill_load_le_flt(
@@ -3966,12 +4104,13 @@ machine fill_load_le_flt(
     idx: u64
 )
     requires idx <= lanes && width <= 8u64 && lanes <= out.length && lanes *% width <= src.length
-    terminates by lanes - idx {
-    transition idx >= lanes {
+    terminates by lanes - idx
+{
+    match idx >= lanes {
         true -> {},
         false -> {
             let base: u64 = |vals|::wmul64(idx, width);
-            transition base <= src.length && width <= src.length - base {
+            match base <= src.length && width <= src.length - base {
                 false -> {},
                 true -> {
                     out[idx] = load_u64_le_from_bytes(src, base, width, 0u64, 0u64);
@@ -3979,7 +4118,7 @@ machine fill_load_le_flt(
                 }
             }
         }
-    }
+    };
 }
 
 machine fill_store_le_flt(
@@ -3989,13 +4128,14 @@ machine fill_store_le_flt(
     idx: u64
 )
     requires idx <= 16u64 && width > 0u64 && width <= 8u64 && out.length >= 16u64 && 16u64 / width <= src.length
-    terminates by 16u64 - idx {
-    transition idx >= 16u64 {
+    terminates by 16u64 - idx
+{
+    match idx >= 16u64 {
         true -> {},
         false -> {
             let lane_idx: u64 = idx / width;
             let byte_off: u64 = idx % width;
-            transition lane_idx < src.length {
+            match lane_idx < src.length {
                 false -> {},
                 true -> {
                     out[idx] = (src[lane_idx] >>(byte_off * 8u64)) & MASK_U8;
@@ -4003,7 +4143,7 @@ machine fill_store_le_flt(
                 }
             }
         }
-    }
+    };
 }
 
 machine fill_flt_un_map(
@@ -4014,8 +4154,9 @@ machine fill_flt_un_map(
     count: u64
 )
     requires idx <= count && count <= src.length && count <= out.length
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    match idx >= count {
         true -> {},
         false -> {
             let lane_bits: u64 = src[idx];
@@ -4035,7 +4176,7 @@ machine fill_flt_un_map(
             };
             fill_flt_un_map(sel, src, out, idx + 1u64, count)
         }
-    }
+    };
 }
 
 // ============================================================================
@@ -4047,7 +4188,7 @@ machine fill_flt_un_map(
 machine flt_tern_specs(
     selector: u8
 ) -> PackedTernarySpecs {
-    match selector {
+    let outcome: PackedTernarySpecs = match selector {
         0u8 -> tern_specs(f32_spec(4u64), f32_spec(4u64), f32_spec(4u64), f32_spec(4u64)),
         3u8 -> tern_specs(f32_spec(8u64), f32_spec(8u64), f32_spec(8u64), f32_spec(8u64)),
         5u8 -> tern_specs(f64_spec(2u64), f64_spec(2u64), f64_spec(2u64), f64_spec(2u64)),
@@ -4061,7 +4202,8 @@ machine flt_tern_specs(
                 third: invalid_spec(),
                 out: invalid_spec()
             }
-    }
+    };
+    outcome
 }
 
 machine exec_packed_float_ternary(
@@ -4072,16 +4214,17 @@ machine exec_packed_float_ternary(
     site: @|operations|::Operation
 ) -> |eng|::OpOutcome {
     let sel_res: |wire|::ReadU8Result = |wire|::read_u8(reader, semantic);
-    transition sel_res.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match sel_res.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
         true -> {
             let specs: PackedTernarySpecs = flt_tern_specs(sel_res.value);
-            transition specs.ok {
+            match specs.ok {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
                 true -> exec_flt_tern_body(reader, semantic, stypes, vm, site, sel_res.value, specs)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine exec_flt_tern_body(
@@ -4101,7 +4244,7 @@ machine exec_flt_tern_body(
         |tags|::ACCESS_SHARED_BORROW,
         false
     );
-    transition first_arg.status == |codec|::CODEC_OK {
+    let outcome: |eng|::OpOutcome = match first_arg.status == |codec|::CODEC_OK {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
         true -> {
             let second_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -4112,7 +4255,7 @@ machine exec_flt_tern_body(
                 |tags|::ACCESS_SHARED_BORROW,
                 false
             );
-            transition second_arg.status == |codec|::CODEC_OK {
+            match second_arg.status == |codec|::CODEC_OK {
                 false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
                 true -> {
                     let third_arg: |paths|::StructArgRead = |paths|::eval_structural_argument_with_access(
@@ -4123,7 +4266,7 @@ machine exec_flt_tern_body(
                         |tags|::ACCESS_SHARED_BORROW,
                         false
                     );
-                    transition third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
+                    match third_arg.status == |codec|::CODEC_OK && validate_packed_result(body_semantic, body_stypes, body_vm, body_site, specs.out) {
                         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 233u8 }),
                         true ->
                             run_flt_tern(
@@ -4141,7 +4284,8 @@ machine exec_flt_tern_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_flt_tern(
@@ -4165,13 +4309,14 @@ machine run_flt_tern(
     };
     let inputs_ok: bool8 = first_ok && read_float_lanes(run_semantic, run_stypes, run_vm, second_binding, specs.second, @mutable second_buf[..])
         && read_float_lanes(run_semantic, run_stypes, run_vm, third_binding, specs.third, @mutable third_buf[..]);
-    transition inputs_ok && specs.out.lanes <= out_buf.length {
+    let outcome: |eng|::OpOutcome = match inputs_ok && specs.out.lanes <= out_buf.length {
         false -> |eng|::yield_op(|eng|::RunEvent::Malformed { code: 234u8 }),
         true -> {
             fill_flt_tern_loop(selector, @first_buf[..], @second_buf[..], @third_buf[..], @mutable out_buf[..], 0u64, specs.out.lanes);
             commit_float_lanes(run_vm, run_site, specs.out, @out_buf[..])
         }
-    }
+    };
+    outcome
 }
 
 machine fill_flt_tern_loop(
@@ -4184,8 +4329,9 @@ machine fill_flt_tern_loop(
     count: u64
 )
     requires idx <= count && count <= first_lanes.length && count <= second_lanes.length && count <= third_lanes.length && count <= out.length
-    terminates by count - idx {
-    transition idx >= count {
+    terminates by count - idx
+{
+    match idx >= count {
         true -> {},
         false -> {
             let first_val: u64 = first_lanes[idx];
@@ -4202,5 +4348,5 @@ machine fill_flt_tern_loop(
             };
             fill_flt_tern_loop(sel, first_lanes, second_lanes, third_lanes, out, idx + 1u64, count)
         }
-    }
+    };
 }

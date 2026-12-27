@@ -29,21 +29,42 @@ machine nested_loop(out: @mutable [u64], len: u64, flag: bool8, rem: u64) -> Out
     requires len <= out.length
     ensures result.reach.count <= out.length
     terminates by rem {
-    match rem == 0u64 {
+    transition rem == 0u64 {
         true -> nested_err(),
         _ ->
-            match flag {
+            nested_loop_advance(out, len, flag, rem)
+    }
+
+    machine nested_loop_advance(out: @mutable [u64], len: u64, flag: bool8, rem: u64) -> Outer
+    requires len <= out.length
+    ensures result.reach.count <= out.length
+    terminates by rem
+        requires rem > 0u64 { transition flag {
                 false -> nested_err(),
                 _ ->
-                    match len == 0u64 {
+                    nested_loop_step_2(out, len, flag, rem)
+            }
+
+        machine nested_loop_step_2(out: @mutable [u64], len: u64, flag: bool8, rem: u64) -> Outer
+    requires len <= out.length
+    ensures result.reach.count <= out.length
+    terminates by rem
+        requires rem > 0u64
+            requires flag { transition len == 0u64 {
                         true -> nested_loop(out, len, flag, rem - 1u64),
-                        _ -> {
+                        _ -> nested_loop_step_3(out, len, flag, rem)
+                    }
+
+            machine nested_loop_step_3(out: @mutable [u64], len: u64, flag: bool8, rem: u64) -> Outer
+    requires len <= out.length
+    ensures result.reach.count <= out.length
+    terminates by rem
+        requires rem > 0u64
+            requires flag
+                requires len > 0u64 {
                             let r: Inner = finish_inner(@mutable out[0u64..len]);
                             Outer { reach: r, ok: true }
-                        }
-                    }
-            }
-    }
+                        } } }
 }
 
 machine count_into(items: @[u64], buf: @mutable [u64]) -> u64
@@ -66,7 +87,7 @@ public machine main() -> u8 {
     let o: Outer = nested_loop(@mutable out[..], 3u64, true, 2u64);
     let src: [u64; 2] = [10u64, 20u64];
     let idx: Index = build_index(@src[..]);
-    match o.ok && o.reach.count == 3u64 && idx.entry_count == 2u64 {
+    transition o.ok && o.reach.count == 3u64 && idx.entry_count == 2u64 {
         true -> 42u8,
         _ -> 1u8
     }

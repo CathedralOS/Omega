@@ -71,7 +71,7 @@ public machine compute_aligned_stride(
     byte_size: u64,
     alignment: u64
 ) -> u64 {
-    match alignment == 0u64 || alignment > 65536u64 || byte_size > 1073741824u64 {
+    transition alignment == 0u64 || alignment > 65536u64 || byte_size > 1073741824u64 {
         true -> 0u64,
         false -> ((byte_size + (alignment - 1u64)) / alignment) * alignment
     }
@@ -85,8 +85,9 @@ machine validate_array_offsets_loop(
 ) -> bool8
     requires index <= args.length
     requires stride <= 1073741824u64
-    terminates by args.length - index {
-    match index >= args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index >= args.length {
         true -> true,
         false -> {
             let arg: StructuralArrayElementSpec = args[index];
@@ -101,7 +102,8 @@ machine validate_array_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_array_offsets_loop(
@@ -116,8 +118,9 @@ machine plan_array_offsets_loop(
     requires args.length <= out_offsets.length
     requires base <= 1073741824u64
     requires stride <= 1073741824u64
-    terminates by args.length - index {
-    match index >= args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index >= args.length {
         true -> true,
         false -> {
             let arg: StructuralArrayElementSpec = args[index];
@@ -135,7 +138,8 @@ machine plan_array_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_structural_array_elements(
@@ -159,8 +163,8 @@ public machine plan_structural_array_elements(
         live_length: 0u64
     };
     let count: u64 = elem_args.length;
-    match has_scalar_result || !shape_matches || count > out_offsets.length || element_alignment == 0u64 || element_alignment > 65536u64 || element_byte_size > 1073741824u64
-            || elements_offset > 1073741824u64 {
+    let outcome: StructuralArrayPlan = match has_scalar_result || !shape_matches || count > out_offsets.length || element_alignment == 0u64 || element_alignment > 65536u64
+            || element_byte_size > 1073741824u64 || elements_offset > 1073741824u64 {
         true -> invalid,
         false -> {
             let stride: u64 = compute_aligned_stride(element_byte_size, element_alignment);
@@ -207,7 +211,8 @@ public machine plan_structural_array_elements(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_zeroed_home(
@@ -224,8 +229,9 @@ machine tag_chunk_count(
     tag_bytes: u64
 ) -> u64
     requires tag_bytes >= 1u64 && tag_bytes <= 8u64
-    ensures result <= 3u64 {
-    match {
+    ensures result <= 3u64
+{
+    transition {
         tag_bytes == 1u64 || tag_bytes == 2u64 || tag_bytes == 4u64 || tag_bytes == 8u64 -> 1u64,
         tag_bytes == 7u64 -> 3u64,
         _ -> 2u64
@@ -240,9 +246,10 @@ machine validate_zeroed_stores_loop(
 ) -> ZeroedStorePlan
     requires index <= leaves.length
     requires accumulator <= capacity
-    terminates by leaves.length - index {
+    terminates by leaves.length - index
+{
     let invalid: ZeroedStorePlan = ZeroedStorePlan { valid: false, store_count: 0u64 };
-    match index >= leaves.length {
+    let outcome: ZeroedStorePlan = match index >= leaves.length {
         true -> ZeroedStorePlan { valid: true, store_count: accumulator },
         false -> {
             let leaf: ZeroedLeafSpec = leaves[index];
@@ -294,7 +301,8 @@ machine validate_zeroed_stores_loop(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_byte_array_rev_loop(
@@ -307,8 +315,9 @@ machine emit_byte_array_rev_loop(
     requires remaining <= 65536u64
     requires out_len <= out_stores.length
     ensures result <= out_stores.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> out_len,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -321,7 +330,8 @@ machine emit_byte_array_rev_loop(
             };
             emit_byte_array_rev_loop(base_offset, index, out_stores, next_len)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_tag_chunks_loop(
@@ -336,8 +346,9 @@ machine emit_tag_chunks_loop(
     requires tag_bytes <= 8u64
     requires out_len <= out_stores.length
     ensures result <= out_stores.length
-    terminates by tag_bytes - cursor {
-    match cursor >= tag_bytes {
+    terminates by tag_bytes - cursor
+{
+    let outcome: u64 = match cursor >= tag_bytes {
         true -> out_len,
         false -> {
             let remaining: u64 = tag_bytes - cursor;
@@ -362,7 +373,8 @@ machine emit_tag_chunks_loop(
             };
             emit_tag_chunks_loop(base_offset, cursor + width, tag_bytes, out_stores, next_len)
         }
-    }
+    };
+    outcome
 }
 
 machine plan_zeroed_stores_loop(
@@ -373,9 +385,10 @@ machine plan_zeroed_stores_loop(
 ) -> ZeroedStorePlan
     requires index <= leaves.length
     requires out_len <= out_stores.length
-    terminates by leaves.length - index {
+    terminates by leaves.length - index
+{
     let invalid: ZeroedStorePlan = ZeroedStorePlan { valid: false, store_count: 0u64 };
-    match index >= leaves.length {
+    let outcome: ZeroedStorePlan = match index >= leaves.length {
         true -> ZeroedStorePlan { valid: true, store_count: out_len },
         false -> {
             let leaf: ZeroedLeafSpec = leaves[index];
@@ -458,7 +471,8 @@ machine plan_zeroed_stores_loop(
                 _ -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_zeroed_stores(
@@ -466,7 +480,7 @@ public machine plan_zeroed_stores(
     out_stores: @mutable [ZeroedStoreOp]
 ) -> ZeroedStorePlan {
     let preflight: ZeroedStorePlan = validate_zeroed_stores_loop(leaves, 0u64, out_stores.length, 0u64);
-    match preflight.valid {
+    transition preflight.valid {
         false -> ZeroedStorePlan { valid: false, store_count: 0u64 },
         true -> plan_zeroed_stores_loop(leaves, 0u64, out_stores, 0u64)
     }

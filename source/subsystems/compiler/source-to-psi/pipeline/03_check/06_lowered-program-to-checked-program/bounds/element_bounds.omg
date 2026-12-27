@@ -26,7 +26,7 @@ machine array_element_interval_at(
 ) -> |cverdict|::Interval {
     let slot: u64 = (arr_val as u64) -| 1u64;
     let blk_slot: u64 = (block_idx as u64) -| 1u64;
-    transition arr_val == 0u32 || slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length {
+    let outcome: |cverdict|::Interval = match arr_val == 0u32 || slot >= program.insts.length || block_idx == 0u32 || blk_slot >= program.blocks.length {
         true -> |cverdict|::Interval { .. },
         false -> {
             let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -41,7 +41,8 @@ machine array_element_interval_at(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine read_array_init_elem(
         program: @|lpir|::LoweredProgram,
@@ -50,7 +51,7 @@ machine array_element_interval_at(
         verdict: @|cverdict|::CheckedProgramVerdict
     ) -> |cverdict|::Interval {
         let arg_pos: u64 = (arr_inst.arg_a as u64) +| elem_idx;
-        transition elem_idx < (arr_inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
+        let outcome: |cverdict|::Interval = match elem_idx < (arr_inst.arg_b as u64) && arg_pos < (program.arg_count as u64) && arg_pos < program.args.length {
             false -> |cverdict|::Interval { .. },
             true -> {
                 let elem_val: u32 = |lpir|::args_at(program, arg_pos);
@@ -60,7 +61,8 @@ machine array_element_interval_at(
                     false -> |cverdict|::Interval { .. }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine base_local_of(
@@ -68,7 +70,7 @@ machine array_element_interval_at(
         val_id: u32
     ) -> u32 {
         let s: u64 = (val_id as u64) -| 1u64;
-        transition val_id == 0u32 || s >= program.insts.length {
+        let outcome: u32 = match val_id == 0u32 || s >= program.insts.length {
             true -> 0u32,
             false -> {
                 let row: |lpir|::LoweredInst = |lpir|::insts_at(program, s);
@@ -79,7 +81,8 @@ machine array_element_interval_at(
                     _ -> 0u32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_local_elem(
@@ -91,8 +94,9 @@ machine array_element_interval_at(
         verdict: @|cverdict|::CheckedProgramVerdict,
         fuel: u64
     ) -> |cverdict|::Interval
-        terminates by fuel {
-        transition fuel == 0u64 || cursor <= start || cursor > program.insts.length {
+        terminates by fuel
+    {
+        let outcome: |cverdict|::Interval = match fuel == 0u64 || cursor <= start || cursor > program.insts.length {
             true -> |cverdict|::Interval { .. },
             false -> {
                 let inst: |lpir|::LoweredInst = |lpir|::insts_at(program, cursor - 1u64);
@@ -130,7 +134,8 @@ machine array_element_interval_at(
                     _ -> scan_local_elem(program, start, cursor - 1u64, local_id, elem_idx, verdict, fuel - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -159,8 +164,9 @@ machine establishes_domain_element_bounds(
         limit: u64
     ) -> bool8
         requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
-        terminates by limit - index {
-        transition index >= limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
             true -> true,
             false -> {
                 let row: |lpir|::DomainElementBound = |lpir|::domain_element_bounds_at(program, index);
@@ -175,7 +181,8 @@ machine establishes_domain_element_bounds(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -196,25 +203,26 @@ machine apply_domain_element_bounds(
         true -> program.domain_element_bound_count,
         false -> |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
     };
-    transition limit == 0u64 || idx_val == 0u32 || idx_slot >= |cverdict|::MAX_CHECKED_VALUES {
+    let outcome: |cverdict|::Interval = match limit == 0u64 || idx_val == 0u32 || idx_slot >= |cverdict|::MAX_CHECKED_VALUES {
         true -> seed,
         false -> {
             let idx_iv: |cverdict|::Interval = |cverdict|::value_range_at(verdict, idx_slot);
             let min_val: i128 = idx_iv.minimum;
-            transition idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 {
+            match idx_iv.known && min_val == idx_iv.maximum && min_val >= 0i128 && min_val <= 18446744073709551615i128 {
                 false -> seed,
                 true -> {
                     let elem_idx: u64 = min_val as u64;
                     let dom_sym: u32 = domain_of_array_val(program, facts, block_idx, inst_id, arr_val, 8u64);
                     let bounds: |lpir|::DomainBounds = |lpir|::domain_bounds(program, dom_sym as u64);
-                    transition bounds.complete {
+                    match bounds.complete {
                         false -> seed,
                         true -> refine(program, dom_sym, elem_idx, 0u64, limit, seed)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine domain_of_array_val(
         program: @|lpir|::LoweredProgram,
@@ -224,9 +232,10 @@ machine apply_domain_element_bounds(
         val_id: u32,
         fuel: u64
     ) -> u32
-        terminates by fuel {
+        terminates by fuel
+    {
         let slot: u64 = (val_id as u64) -| 1u64;
-        transition fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
+        let outcome: u32 = match fuel == 0u64 || val_id == 0u32 || slot >= program.insts.length {
             true -> 0u32,
             false -> {
                 let row: |lpir|::LoweredInst = |lpir|::insts_at(program, slot);
@@ -254,7 +263,8 @@ machine apply_domain_element_bounds(
                     _ -> 0u32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine refine(
@@ -266,8 +276,9 @@ machine apply_domain_element_bounds(
         acc: |cverdict|::Interval
     ) -> |cverdict|::Interval
         requires index <= limit && limit <= |lpir|::MAX_DOMAIN_ELEMENT_BOUNDS
-        terminates by limit - index {
-        transition index >= limit {
+        terminates by limit - index
+    {
+        let outcome: |cverdict|::Interval = match index >= limit {
             true -> acc,
             false -> {
                 let row: |lpir|::DomainElementBound = |lpir|::domain_element_bounds_at(program, index);
@@ -303,6 +314,7 @@ machine apply_domain_element_bounds(
                 };
                 refine(program, dom_sym, elem_idx, index + 1u64, limit, next_acc)
             }
-        }
+        };
+        outcome
     }
 }

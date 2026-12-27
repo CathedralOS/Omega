@@ -21,10 +21,11 @@ machine choose(
     value: f64 in Marked,
     pattern: f64 in Marked
 ) -> u64 {
-    transition {
+    let selected: u64 = match {
         value == pattern -> 7,
         _ -> 11
-    }
+    };
+    selected
 }
 
 machine main()

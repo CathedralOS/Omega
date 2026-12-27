@@ -81,28 +81,31 @@ machine index_in_bounds(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
-    match start <= limit {
+    ensures result <= limit
+{
+    let outcome: u64 = match start <= limit {
         true ->
             match offset < limit - start {
                 true -> start + offset,
                 _ -> limit
             },
         _ -> limit
-    }
+    };
+    outcome
 }
 
 public machine is_typed_scalar_single_def(
     registers: @[ShiftRegisterInfo],
     reg_index: u64
 ) -> bool8 {
-    match reg_index < registers.length {
+    let outcome: bool8 = match reg_index < registers.length {
         false -> false,
         true -> {
             let info: ShiftRegisterInfo = registers[reg_index];
             info.is_integer && info.reg_class == 0u16 && info.definition_count == 1u32
         }
-    }
+    };
+    outcome
 }
 
 machine any_row_writes_reg_loop(
@@ -111,8 +114,9 @@ machine any_row_writes_reg_loop(
     row_index: u64
 ) -> bool8
     requires row_index <= rows.length
-    terminates by rows.length - row_index {
-    transition row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: bool8 = match row_index < rows.length {
         true -> {
             let row: ShiftRegionRow = rows[row_index];
             match row.write_count >= 1u8 && row.write0 == target_reg {
@@ -121,7 +125,8 @@ machine any_row_writes_reg_loop(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine find_last_single_writer_loop(
@@ -132,8 +137,9 @@ machine find_last_single_writer_loop(
 ) -> u64
     requires limit <= rows.length && remaining <= limit
     ensures result <= limit
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
             let row: ShiftRegionRow = rows[index];
@@ -143,7 +149,8 @@ machine find_last_single_writer_loop(
             }
         },
         _ -> limit
-    }
+    };
+    outcome
 }
 
 machine resolve_external_walk_loop(
@@ -153,13 +160,14 @@ machine resolve_external_walk_loop(
     prefix_limit: u64
 ) -> ExternalSourceResult
     requires prefix_limit <= rows.length
-    terminates by prefix_limit {
+    terminates by prefix_limit
+{
     let none_res: ExternalSourceResult = ExternalSourceResult { found: false, source_reg: 0u64 };
-    match !is_typed_scalar_single_def(registers, source_reg) {
+    let outcome: ExternalSourceResult = match !is_typed_scalar_single_def(registers, source_reg) {
         true -> none_res,
         _ -> {
             let writer_pos: u64 = find_last_single_writer_loop(rows, prefix_limit, source_reg, prefix_limit);
-            transition writer_pos < prefix_limit {
+            match writer_pos < prefix_limit {
                 false ->
                     match source_reg < registers.length && !registers[source_reg].has_literal && !any_row_writes_reg_loop(rows, source_reg, 0u64) {
                         true -> ExternalSourceResult { found: true, source_reg: source_reg },
@@ -174,7 +182,8 @@ machine resolve_external_walk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shifts.rs::external` 1:1.
@@ -184,7 +193,7 @@ public machine shift_resolve_external_source(
     position: u64
 ) -> ExternalSourceResult {
     let none_res: ExternalSourceResult = ExternalSourceResult { found: false, source_reg: 0u64 };
-    match position < rows.length {
+    let outcome: ExternalSourceResult = match position < rows.length {
         false -> none_res,
         true -> {
             let shift_row: ShiftRegionRow = rows[position];
@@ -193,7 +202,8 @@ public machine shift_resolve_external_source(
                 true -> resolve_external_walk_loop(registers, rows, shift_row.read0, position)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `shifts.rs::masked_source` 1:1.
@@ -202,7 +212,7 @@ public machine shift_resolve_masked_source(
     rows: @[ShiftRegionRow]
 ) -> MaskedSourceResult {
     let none_res: MaskedSourceResult = MaskedSourceResult { found: false, source_reg: 0u64, mask_width: 0u32 };
-    match rows.length == 2u64 {
+    let outcome: MaskedSourceResult = match rows.length == 2u64 {
         false -> none_res,
         true -> {
             let mask_row: ShiftRegionRow = rows[0u64];
@@ -235,7 +245,8 @@ public machine shift_resolve_masked_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data InputClassScan [copy] {
@@ -256,8 +267,9 @@ machine scan_class_inputs_loop(
     state: InputClassScan
 ) -> InputClassScan
     requires offset <= alen
-    terminates by alen - offset {
-    transition offset < alen && state.ok {
+    terminates by alen - offset
+{
+    let outcome: InputClassScan = match offset < alen && state.ok {
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
             match position < actions.length {
@@ -341,7 +353,8 @@ machine scan_class_inputs_loop(
             }
         },
         _ -> state
-    }
+    };
+    outcome
 }
 
 machine find_input_class_loop(
@@ -354,8 +367,9 @@ machine find_input_class_loop(
     state: InputClassScan
 ) -> InputClassScan
     requires class_count <= classes.length && class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count && state.ok {
+    terminates by class_count - class_index
+{
+    let outcome: InputClassScan = match class_index < class_count && state.ok {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
             let next_state: InputClassScan = scan_class_inputs_loop(
@@ -371,7 +385,8 @@ machine find_input_class_loop(
             find_input_class_loop(class_count, classes, actions, leaves, source_reg, class_index + 1u64, next_state)
         },
         _ -> state
-    }
+    };
+    outcome
 }
 
 machine clear_shift_reachable_loop(
@@ -380,14 +395,15 @@ machine clear_shift_reachable_loop(
     index: u64
 )
     requires count <= reachable.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             reachable[index] = false;
             clear_shift_reachable_loop(reachable, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine seed_shift_roots_loop(
@@ -397,8 +413,9 @@ machine seed_shift_roots_loop(
     root_index: u64
 ) -> bool8
     requires root_index <= roots.length
-    terminates by roots.length - root_index {
-    match root_index < roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: bool8 = match root_index < roots.length {
         false -> true,
         true -> {
             let sp: u64 = $stack_len;
@@ -411,7 +428,8 @@ machine seed_shift_roots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_class_children_loop(
@@ -423,8 +441,9 @@ machine push_class_children_loop(
     offset: u64
 ) -> bool8
     requires offset <= alen
-    terminates by alen - offset {
-    match offset < alen {
+    terminates by alen - offset
+{
+    let outcome: bool8 = match offset < alen {
         false -> true,
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
@@ -472,7 +491,8 @@ machine push_class_children_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_reachable_dfs_loop(
@@ -485,9 +505,10 @@ machine mark_reachable_dfs_loop(
     steps_left: u64
 ) -> bool8
     requires class_count <= classes.length && class_count <= reachable.length
-    terminates by steps_left {
+    terminates by steps_left
+{
     let cur_len: u64 = $stack_len;
-    match cur_len == 0u64 {
+    let outcome: bool8 = match cur_len == 0u64 {
         true -> true,
         false ->
             match steps_left == 0u64 || cur_len > stack.length {
@@ -515,7 +536,8 @@ machine mark_reachable_dfs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data ClassPairCount [copy] {
@@ -538,8 +560,9 @@ machine scan_class_pair_loop(
     accumulator: ClassPairCount
 ) -> ClassPairCount
     requires offset <= alen
-    terminates by alen - offset {
-    transition offset < alen {
+    terminates by alen - offset
+{
+    let outcome: ClassPairCount = match offset < alen {
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
             let next_acc: ClassPairCount = match position < actions.length {
@@ -585,7 +608,8 @@ machine scan_class_pair_loop(
             scan_class_pair_loop(actions, astart, alen, child_class, shift_u64, factor_u64, shift_bytes, product_bytes, offset + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine verify_pair_classes_loop(
@@ -604,8 +628,9 @@ machine verify_pair_classes_loop(
     found_pair: bool8
 ) -> u8
     requires class_count <= classes.length && class_count <= reachable.length && class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: u8 = match class_index < class_count {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
             let counts: ClassPairCount = scan_class_pair_loop(
@@ -674,7 +699,8 @@ machine verify_pair_classes_loop(
                         _ -> SHIFT_VERDICT_SKIP
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_shift_pair_core(
@@ -689,7 +715,7 @@ machine verify_shift_pair_core(
     reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
-    match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || shift_amount < 1u32 || shift_amount > 30u32
+    let outcome: u8 = match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || shift_amount < 1u32 || shift_amount > 30u32
             || roots.length > stack.length {
         true -> SHIFT_VERDICT_SKIP,
         _ -> {
@@ -735,7 +761,8 @@ machine verify_shift_pair_core(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `shifts.rs::check` (`input_class` + `pair`).
@@ -752,7 +779,7 @@ public machine shift_check_pair(
     reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
-    match class_count == 0u64 || class_count > classes.length || class_count > reachable.length {
+    let outcome: u8 = match class_count == 0u64 || class_count > classes.length || class_count > reachable.length {
         true -> SHIFT_VERDICT_SKIP,
         _ -> {
             let scan: InputClassScan = find_input_class_loop(
@@ -769,7 +796,8 @@ public machine shift_check_pair(
                 true -> verify_shift_pair_core(class_count, classes, actions, roots, scan.class_index, shift_amount, false, 0u64, reachable, stack)
             }
         }
-    }
+    };
+    outcome
 }
 
 data MaskActionFind [copy] {
@@ -787,8 +815,9 @@ machine find_mask_in_class_loop(
     accumulator: MaskActionFind
 ) -> MaskActionFind
     requires offset <= alen
-    terminates by alen - offset {
-    transition offset < alen {
+    terminates by alen - offset
+{
+    let outcome: MaskActionFind = match offset < alen {
         true -> {
             let position: u64 = index_in_bounds(astart, offset, actions.length);
             let next_acc: MaskActionFind = match position < actions.length && actions[position].action_kind == SHIFT_ACTION_AND_MASK {
@@ -815,7 +844,8 @@ machine find_mask_in_class_loop(
             find_mask_in_class_loop(actions, astart, alen, class_index, offset + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine find_mask_action_loop(
@@ -826,15 +856,17 @@ machine find_mask_action_loop(
     accumulator: MaskActionFind
 ) -> MaskActionFind
     requires class_count <= classes.length && class_index <= class_count
-    terminates by class_count - class_index {
-    transition class_index < class_count {
+    terminates by class_count - class_index
+{
+    let outcome: MaskActionFind = match class_index < class_count {
         true -> {
             let span: ShiftGraphClassSpan = classes[class_index];
             let next_acc: MaskActionFind = find_mask_in_class_loop(actions, span.actions_start as u64, span.actions_len as u64, class_index, 0u64, accumulator);
             find_mask_action_loop(class_count, classes, actions, class_index + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `shifts.rs::masked_pair` (`#15760`).
@@ -850,7 +882,7 @@ public machine shift_check_masked_pair(
     reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
-    match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || leaves.length != 1u64 {
+    let outcome: u8 = match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || leaves.length != 1u64 {
         true -> SHIFT_VERDICT_SKIP,
         _ -> {
             let scan: InputClassScan = find_input_class_loop(
@@ -916,7 +948,8 @@ public machine shift_check_masked_pair(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------- Cross-block dominating call literal resolution (`bindings.rs::call_literal`, `#15766`) ----------
@@ -928,17 +961,19 @@ machine find_block_containing_row_loop(
     blk_index: u64
 ) -> u64
     requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && blk_index <= block_count
-    ensures result <= block_count {
-    transition blk_index == 0u64 && block_count > 0u64 {
+    ensures result <= block_count
+{
+    let outcome: u64 = match blk_index == 0u64 && block_count > 0u64 {
         true -> {
             let hit: u64 = bsearch(block_count, block_starts, row_pos, 0u64, block_count);
-            transition hit < block_count {
+            match hit < block_count {
                 true -> hit,
                 false -> scan(block_count, block_starts, row_pos, 0u64)
             }
         },
         false -> scan(block_count, block_starts, row_pos, blk_index)
-    }
+    };
+    outcome
 
     machine bsearch(
         block_count: u64,
@@ -950,20 +985,21 @@ machine find_block_containing_row_loop(
         requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64
         requires lo <= block_count && span <= block_count - lo
         ensures result <= block_count
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> block_count,
             false -> {
                 let last: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= last && half < block_count - lo {
+                match half <= last && half < block_count - lo {
                     false -> block_count,
                     true -> {
                         let mid: u64 = lo + half;
-                        transition mid + 1u64 < block_starts.length {
+                        match mid + 1u64 < block_starts.length {
                             false -> block_count,
                             true -> {
-                                transition {
+                                match {
                                     row_pos < block_starts[mid] -> bsearch(block_count, block_starts, row_pos, lo, half),
                                     row_pos < block_starts[mid + 1u64] -> mid,
                                     _ -> bsearch(block_count, block_starts, row_pos, mid + 1u64, last - half)
@@ -973,7 +1009,8 @@ machine find_block_containing_row_loop(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -984,15 +1021,17 @@ machine find_block_containing_row_loop(
     ) -> u64
         requires block_starts.length > 0u64 && block_count <= block_starts.length - 1u64 && cursor <= block_count
         ensures result <= block_count
-        terminates by block_count - cursor {
-        transition cursor < block_count {
+        terminates by block_count - cursor
+    {
+        let outcome: u64 = match cursor < block_count {
             true ->
                 match row_pos >= block_starts[cursor] && row_pos < block_starts[cursor + 1u64] {
                     true -> cursor,
                     _ -> scan(block_count, block_starts, row_pos, cursor + 1u64)
                 },
             _ -> block_count
-        }
+        };
+        outcome
     }
 }
 
@@ -1014,9 +1053,10 @@ machine call_literal_walk_loop(
     requires block_count <=
     blocks.length && block_starts.length > 0u64 && block_count <= block_starts.length - 1u64
     requires block_count <= seen.length && block_count <= dfs_stack.length
-    terminates by steps_left {
+    terminates by steps_left
+{
     let none_res: CallLiteralResult = CallLiteralResult { found: false, literal_value: 0u64, crossed_block: false };
-    transition steps_left > 0u64 {
+    let outcome: CallLiteralResult = match steps_left > 0u64 {
         true ->
             match cur_reg < registers.length {
                 false -> none_res,
@@ -1089,7 +1129,8 @@ machine call_literal_walk_loop(
                 }
             },
         _ -> none_res
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `aegraph/byte_site_replay/bindings.rs::call_literal` (`#15766`).
@@ -1108,8 +1149,8 @@ public machine call_resolve_dominating_literal(
     dfs_stack: @mutable [u64]
 ) -> CallLiteralResult {
     let none_res: CallLiteralResult = CallLiteralResult { found: false, literal_value: 0u64, crossed_block: false };
-    match block_count == 0u64 || block_count > blocks.length || block_starts.length == 0u64 || block_count > block_starts.length - 1u64 || block_count > seen.length
-            || block_count > dfs_stack.length || block_count > dfs_stack.length / 2u64 {
+    let outcome: CallLiteralResult = match block_count == 0u64 || block_count > blocks.length || block_starts.length == 0u64 || block_count > block_starts.length - 1u64
+            || block_count > seen.length || block_count > dfs_stack.length || block_count > dfs_stack.length / 2u64 {
         true -> none_res,
         _ -> {
             let call_blk: u64 = find_block_containing_row_loop(block_count, block_starts, call_row, 0u64);
@@ -1133,5 +1174,6 @@ public machine call_resolve_dominating_literal(
                     )
             }
         }
-    }
+    };
+    outcome
 }

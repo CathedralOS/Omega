@@ -55,8 +55,9 @@ machine scan_settlements_loop(
     state: SettlementScan
 ) -> SettlementScan
     requires index <= settlements.length
-    terminates by settlements.length - index {
-    match state.match_count >= 2u64 || index >= settlements.length {
+    terminates by settlements.length - index
+{
+    let outcome: SettlementScan = match state.match_count >= 2u64 || index >= settlements.length {
         true -> state,
         false -> {
             let row: BoundarySettlementSummary = settlements[index];
@@ -76,7 +77,8 @@ machine scan_settlements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_local_stack_extent(
@@ -88,7 +90,7 @@ public machine derive_local_stack_extent(
     function_byte_count: u64,
     settlements: @[BoundarySettlementSummary]
 ) -> LocalStackExtent {
-    match has_unit_stack && has_scalar_stack {
+    let outcome: LocalStackExtent = match has_unit_stack && has_scalar_stack {
         true -> LocalStackExtent { kind: EXTENT_CONFLICTING, peak_bytes: 0u64 },
         false ->
             match has_unit_stack {
@@ -115,7 +117,8 @@ public machine derive_local_stack_extent(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Returns true when `machine_ids` is sorted in non-decreasing order so
@@ -123,7 +126,7 @@ public machine derive_local_stack_extent(
 public machine settlement_machines_sorted(
     machine_ids: @[u64]
 ) -> bool8 {
-    match machine_ids.length <= 1u64 {
+    transition machine_ids.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machine_ids, 1u64)
     }
@@ -133,15 +136,17 @@ public machine settlement_machines_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= machine_ids.length
-        terminates by machine_ids.length - index {
-        transition index < machine_ids.length {
+        terminates by machine_ids.length - index
+    {
+        let outcome: bool8 = match index < machine_ids.length {
             false -> true,
             true ->
                 match machine_ids[index - 1u64] <= machine_ids[index] {
                     false -> false,
                     true -> scan_sorted(machine_ids, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -159,8 +164,9 @@ public machine is_unique_stackless_exit_soa(
 ) -> bool8
     requires machine_ids.length == is_hosted_exit.length
     requires machine_ids.length == code_offsets.length
-    requires machine_ids.length == byte_counts.length {
-    match machine_ids.length == 0u64 {
+    requires machine_ids.length == byte_counts.length
+{
+    let outcome: bool8 = match machine_ids.length == 0u64 {
         true -> false,
         false ->
             match is_sorted {
@@ -195,7 +201,8 @@ public machine is_unique_stackless_exit_soa(
                     scan.match_count == 1u64 && scan.stackless_ok
                 }
             }
-    }
+    };
+    outcome
 
     machine lower_bound(
         machine_ids: @[u64],
@@ -205,8 +212,9 @@ public machine is_unique_stackless_exit_soa(
     ) -> u64
         requires lo <= machine_ids.length && byte_length <= machine_ids.length - lo
         ensures result <= machine_ids.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -221,7 +229,8 @@ public machine is_unique_stackless_exit_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -238,8 +247,9 @@ public machine is_unique_stackless_exit_soa(
         requires machine_ids.length == code_offsets.length
         requires machine_ids.length == byte_counts.length
         requires index <= machine_ids.length
-        terminates by machine_ids.length - index {
-        transition state.match_count >= 2u64 || index >= machine_ids.length {
+        terminates by machine_ids.length - index
+    {
+        let outcome: SettlementScan = match state.match_count >= 2u64 || index >= machine_ids.length {
             true -> state,
             false ->
                 match machine_ids[index] != target_machine {
@@ -260,7 +270,8 @@ public machine is_unique_stackless_exit_soa(
                         )
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -273,7 +284,7 @@ public machine promote_hosted_instruction_extent(
     is_aarch64: bool8,
     has_cpu_feature_probe: bool8
 ) -> LocalStackExtent {
-    match extent.kind == EXTENT_FINITE && is_aarch64 && has_cpu_feature_probe {
+    transition extent.kind == EXTENT_FINITE && is_aarch64 && has_cpu_feature_probe {
         true -> LocalStackExtent {
                 kind: EXTENT_HOSTED_INSTRUCTION,
                 peak_bytes: extent.peak_bytes
@@ -298,15 +309,17 @@ machine calls_sorted_range_loop(
     requires index >= 1u64
     requires index <= end
     requires end <= calls.length
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false ->
             match call_le(calls[index - 1u64], calls[index]) {
                 false -> false,
                 true -> calls_sorted_range_loop(calls, end, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine foreign_sorted_range_loop(
@@ -317,15 +330,17 @@ machine foreign_sorted_range_loop(
     requires index >= 1u64
     requires index <= end
     requires end <= foreign_calls.length
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         false ->
             match foreign_calls[index - 1u64].owner_id <= foreign_calls[index].owner_id {
                 false -> false,
                 true -> foreign_sorted_range_loop(foreign_calls, end, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine functions_canonical_loop(
@@ -335,8 +350,9 @@ machine functions_canonical_loop(
     index: u64
 ) -> bool8
     requires index <= functions.length
-    terminates by functions.length - index {
-    match index >= functions.length {
+    terminates by functions.length - index
+{
+    let outcome: bool8 = match index >= functions.length {
         true -> true,
         false -> {
             let current: StackFunctionRow = functions[index];
@@ -382,7 +398,8 @@ machine functions_canonical_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_canonical_stack_program(

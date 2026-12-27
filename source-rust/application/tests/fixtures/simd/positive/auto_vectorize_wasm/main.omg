@@ -51,14 +51,19 @@ machine multiply_add(
         terminates?
     {
         transition index < end {
-            true -> {
+            true -> visit_advance(source, bias, output, factor, index, end),
+            false -> done()
+        }
+
+        machine visit_advance(source: @[i32; 24], bias: @[i32; 24], output: @mutable [i32; 24], factor: i32, index: u64, end: u64)
+        requires end <= 24u64
+        terminates?
+            requires index < end {
                 output[index] = (source[index] *% factor) +% bias[index];
                 transition {
                     _ -> visit(source, bias, output, factor, index + 1u64, end)
                 }
-            },
-            false -> done()
-        }
+            }
     }
     machine done() {
     }
@@ -108,14 +113,18 @@ machine add_halfwords(
     terminates?
 {
     transition index < 19u64 {
-        true -> {
+        true -> add_halfwords_advance(source, output, increment, index),
+        false -> done()
+    }
+
+    machine add_halfwords_advance(source: @[i16; 20], output: @mutable [i16; 20], increment: i16, index: u64)
+    terminates?
+        requires index < 19u64 {
             output[index] = source[index] +% increment;
             transition {
                 _ -> add_halfwords(source, output, increment, index + 1u64)
             }
-        },
-        false -> done()
-    }
+        }
     machine done() {
     }
 }
@@ -151,14 +160,18 @@ machine truncate_signed(
     terminates?
 {
     transition index < 11u64 {
-        true -> {
+        true -> truncate_signed_advance(rows, index),
+        false -> done()
+    }
+
+    machine truncate_signed_advance(rows: @mutable Rows, index: u64)
+    terminates?
+        requires index < 11u64 {
             rows.output[index] = |convert|::narrow_i32_to_i16_wrapping(rows.source[index]) as i32;
             transition {
                 _ -> truncate_signed(rows, index + 1u64)
             }
-        },
-        false -> done()
-    }
+        }
     machine done() {
     }
 }
@@ -192,15 +205,19 @@ machine store_shifted(
     terminates?
 {
     transition index < 11u64 {
-        true -> {
+        true -> store_shifted_advance(source, output, shift, index),
+        false -> done()
+    }
+
+    machine store_shifted_advance(source: @[i32; 12], output: @mutable [i16; 12], shift: u32, index: u64)
+    terminates?
+        requires index < 11u64 {
             let word: i32 = source[index] <<% (shift & 31u32);
             output[index] = |convert|::narrow_i32_to_i16_wrapping(word);
             transition {
                 _ -> store_shifted(source, output, shift, index + 1u64)
             }
-        },
-        false -> done()
-    }
+        }
     machine done() {
     }
 }
@@ -259,15 +276,20 @@ machine store_offset_wrapping(
     terminates?
 {
     transition index < 11u64 {
-        true -> {
+        true -> store_offset_wrapping_advance(source, output, offset, shift, index),
+        false -> done()
+    }
+
+    machine store_offset_wrapping_advance(source: @[i32; 24], output: @mutable [i16; 12], offset: u64, shift: u32, index: u64)
+    requires offset <= 12u64
+    terminates?
+        requires index < 11u64 {
             let word: i32 = source[index + offset] <<% (shift & 31u32);
             output[index] = |convert|::narrow_i32_to_i16_wrapping(word);
             transition {
                 _ -> store_offset_wrapping(source, output, offset, shift, index + 1u64)
             }
-        },
-        false -> done()
-    }
+        }
     machine done() {
     }
 }
@@ -285,15 +307,20 @@ machine store_offset_saturating(
     terminates?
 {
     transition index < 11u64 {
-        true -> {
+        true -> store_offset_saturating_advance(source, output, offset, shift, index),
+        false -> done()
+    }
+
+    machine store_offset_saturating_advance(source: @[i32; 24], output: @mutable [i16; 12], offset: u64, shift: u32, index: u64)
+    requires offset <= 12u64
+    terminates?
+        requires index < 11u64 {
             let word: i32 = source[index + offset] <<% (shift & 31u32);
             output[index] = |convert|::narrow_i32_to_i16_saturating(word);
             transition {
                 _ -> store_offset_saturating(source, output, offset, shift, index + 1u64)
             }
-        },
-        false -> done()
-    }
+        }
     machine done() {
     }
 }

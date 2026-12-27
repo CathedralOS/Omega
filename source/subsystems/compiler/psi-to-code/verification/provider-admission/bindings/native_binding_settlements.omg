@@ -33,7 +33,8 @@ machine strictly_increasing(
     index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
+    terminates by ids.length - index
+{
     transition {
         index >= ids.length -> true,
         index > 0 && ids[index - 1] >= ids[index] -> false,
@@ -48,18 +49,20 @@ machine contains(
     high: u64
 ) -> bool8
     requires low <= high && high <= ids.length
-    terminates by high - low {
-    transition low < high {
+    terminates by high - low
+{
+    let outcome: bool8 = match low < high {
         false -> false,
         true -> {
             let mid: u64 = low + (high - low) / 2;
-            transition {
+            match {
                 ids[mid] == value -> true,
                 ids[mid] < value -> contains (ids, value, mid + 1, high),
                 _ -> contains (ids, value, low, mid)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve only requested ABIs. Duplicate applications for an unrelated
@@ -85,14 +88,16 @@ machine index_calling(
     entry_index: u64
 ) -> bool8
     requires entry_index <= apps.length && apps.length == lookup.length
-    terminates by apps.length - entry_index {
-    transition entry_index < apps.length {
+    terminates by apps.length - entry_index
+{
+    let outcome: bool8 = match entry_index < apps.length {
         true -> {
             lookup[entry_index] = |index|::plain(apps[entry_index].application.entry.abi_id, entry_index);
             index_calling(apps, lookup, entry_index + 1)
         },
         false -> |index|::prepare(lookup)
-    }
+    };
+    outcome
 }
 
 public machine settle(
@@ -110,7 +115,7 @@ public machine settle(
     out: @mutable [Settlement]
 ) -> Result {
     let unique: u8 = |bd|::check_unique_boundaries(rows, boundary_scratch);
-    transition {
+    let outcome: Result = match {
         rows.length == 0 -> Result::Settled { count: 0 },
         unique == |bd|::BOUNDARY_UNIQUE_DUPLICATE -> Result::DuplicateBoundary,
         unique != |bd|::BOUNDARY_UNIQUE_OK || applications.length > calling_scratch.length -> Result::InsufficientStorage,
@@ -134,7 +139,8 @@ public machine settle(
                 0
             )
         }
-    }
+    };
+    outcome
 }
 
 machine walk(
@@ -154,12 +160,13 @@ machine walk(
     count: u64
 ) -> Result
     requires cursor <= rows.length && count <= out.length
-    terminates by rows.length - cursor {
-    transition cursor < rows.length {
+    terminates by rows.length - cursor
+{
+    let outcome: Result = match cursor < rows.length {
         false -> Result::Settled { count: count },
         true -> {
             let row: |bd|::RetainedNativeBinding = rows[cursor];
-            transition {
+            match {
                 row.boundary_id == 0 || row.requirement_id == 0 || |bd|::validate_binding_contract(row.contract_check) != |bd|::ADMIT_OK ->
                     Result::InvalidContract,
                 contains (selected, row.requirement_id, 0, selected.length) || contains (builtins, row.boundary_id, 0, builtins.length) ->
@@ -169,11 +176,11 @@ machine walk(
                 count >= out.length -> Result::InsufficientStorage,
                 _ -> {
                     let slot: u64 = find_unique(lookup, distinct, row.abi_id, applications.length);
-                    transition slot < applications.length {
+                    match slot < applications.length {
                         false -> Result::MissingOrAmbiguousCalling,
                         true -> {
                             let result: |physical|::Outcome = |physical|::realize(row, profile, applications[slot], retained, parameters, placements);
-                            transition result {
+                            match result {
                                 |physical|::Outcome::Admitted { value } -> {
                                     out[count] = Settlement { boundary_id: row.boundary_id, realization: value };
                                     walk(
@@ -205,5 +212,6 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }

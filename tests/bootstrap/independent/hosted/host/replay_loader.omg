@@ -93,7 +93,7 @@ public machine write_relative_to_dir(
     crashes? Trap
     crashes? Abort {
     let joined_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    match |source_lib|::join_path(base_dir, relative_path, move joined_init) {
+    let outcome: bool8 = match |source_lib|::join_path(base_dir, relative_path, move joined_init) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
@@ -103,7 +103,8 @@ public machine write_relative_to_dir(
             |buffer_lib|::buffer_close(move full_path);
             wrote
         }
-    }
+    };
+    outcome
 
     machine write_joined_path(
         full_path: @|buffer_lib|::ByteBuffer,
@@ -151,7 +152,7 @@ public machine load_replay_bundle(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? read_relative_to_root(replay_dir, "result.json") {
+    let outcome: ReplayBundle = match blocks? read_relative_to_root(replay_dir, "result.json") {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             invalid_replay_bundle("missing or unreadable replay result.json")
@@ -182,7 +183,8 @@ public machine load_replay_bundle(
                             )
                     }
             }
-    }
+    };
+    outcome
 
     machine verify_plan_reference(
         replay_dir: @[u8],
@@ -197,7 +199,7 @@ public machine load_replay_bundle(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? read_relative_to_root(replay_dir, "reference.tsv") {
+        let outcome: ReplayBundle = match blocks? read_relative_to_root(replay_dir, "reference.tsv") {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |buffer_lib|::buffer_close(move plan_buffer);
@@ -227,7 +229,8 @@ public machine load_replay_bundle(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine load_optional_groups_and_reach(
@@ -243,7 +246,7 @@ public machine load_replay_bundle(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match require_test_groups {
+        let outcome: ReplayBundle = match require_test_groups {
             false ->
                 blocks? load_optional_reach(
                     replay_dir,
@@ -298,7 +301,8 @@ public machine load_replay_bundle(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_optional_reach(
@@ -315,7 +319,7 @@ public machine load_replay_bundle(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match require_reach {
+        let outcome: ReplayBundle = match require_reach {
             false ->
                 verify_bundle_sha256s(
                     move json_buffer,
@@ -373,7 +377,8 @@ public machine load_replay_bundle(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine optional_check_json_sha256(
@@ -407,7 +412,7 @@ public machine load_replay_bundle(
         let plan_ok: bool8 = check_json_sha256(@json_buffer, "plan_sha256", @plan_buffer);
         let groups_ok: bool8 = optional_check_json_sha256(require_test_groups, @json_buffer, "test_group_requests_sha256", @groups_buffer);
         let reach_ok: bool8 = optional_check_json_sha256(require_reach, @json_buffer, "dependency_reach_sha256", @reach_buffer);
-        match pkt_ok && plan_ok && groups_ok && reach_ok {
+        let outcome: ReplayBundle = match pkt_ok && plan_ok && groups_ok && reach_ok {
             false -> {
                 |buffer_lib|::buffer_close(move reach_buffer);
                 |buffer_lib|::buffer_close(move groups_buffer);
@@ -426,7 +431,8 @@ public machine load_replay_bundle(
                     frozen_reach: move reach_buffer,
                     error_message: |helpers|::open_buffer_from_slice("")
                 }
-        }
+        };
+        outcome
     }
 
     machine check_json_sha256(
@@ -441,7 +447,7 @@ public machine load_replay_bundle(
         let target_storage: @[u8] = |pages|::as_slice::<u8>(@target_buffer.run);
         let json_len: u64 = json_buffer.length;
         let target_len: u64 = target_buffer.length;
-        transition json_len <= json_storage.length && target_len <= target_storage.length {
+        let selected_outcome: bool8 = match json_len <= json_storage.length && target_len <= target_storage.length {
             false -> false,
             true -> {
                 let outcome: |packet_projection|::VerificationBufferOutcome = |packet_projection|::extract_json_string_field(
@@ -462,7 +468,8 @@ public machine load_replay_bundle(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
 
         machine match_sha256_hex(
             target_slice: @[u8],
@@ -499,13 +506,14 @@ public machine load_replay_bundle(
         reaches none {
         let storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
         let pkt_len: u64 = packet_buffer.length;
-        transition pkt_len <= storage.length {
+        let outcome: bool8 = match pkt_len <= storage.length {
             false -> false,
             true -> {
                 let view: |verify_lib|::PacketView = |verify_lib|::parse_packet_view(@storage[0..pkt_len]);
                 view.valid
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -518,7 +526,7 @@ public machine pack_sources_manifest(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? read_relative_to_root(repo_root, manifest_relative_path) {
+    let outcome: |source_lib|::ReadFileOutcome = match blocks? read_relative_to_root(repo_root, manifest_relative_path) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
         |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
             let manifest_dir: @[u8] = match |buffer_lib|::bytes_rfind(manifest_relative_path, "/") {
@@ -533,7 +541,8 @@ public machine pack_sources_manifest(
             |buffer_lib|::buffer_close(move manifest_buffer);
             move packed
         }
-    }
+    };
+    outcome
 
     machine pack_from_manifest_buffer(
         repo_root: @[u8],
@@ -564,7 +573,7 @@ public machine pack_sources_manifest(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition manifest_dir.length == 0u64 {
+        let selected_outcome: |source_lib|::ReadFileOutcome = match manifest_dir.length == 0u64 {
             true -> blocks? read_relative_to_root(repo_root, member_rel),
             false -> {
                 let joined_init: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
@@ -577,7 +586,8 @@ public machine pack_sources_manifest(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine read_relative_to_buffer(
@@ -591,10 +601,11 @@ public machine pack_sources_manifest(
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@rel_buffer.run);
         let rel_len: u64 = rel_buffer.length;
-        transition rel_len <= storage.length {
+        let outcome: |source_lib|::ReadFileOutcome = match rel_len <= storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
             true -> blocks? read_relative_to_root(repo_root, @storage[0..rel_len])
-        }
+        };
+        outcome
     }
 
     machine find_last_space_index(
@@ -607,11 +618,18 @@ public machine pack_sources_manifest(
         transition cursor == 0u64 {
             true -> 0u64,
             false ->
-                match is_space(line[cursor - 1u64]) {
+                find_last_space_index_advance(line, cursor)
+        }
+
+        machine find_last_space_index_advance(line: @[u8], cursor: u64) -> u64
+        requires cursor <= line.length
+        reaches none
+        terminates by cursor
+            requires cursor > 0u64 { let selected_branch: bool8 = is_space(line[cursor - 1u64]);
+            transition selected_branch {
                     true -> cursor,
                     false -> find_last_space_index(line, cursor - 1u64)
-                }
-        }
+                } }
     }
 
     machine is_closure_header_line(
@@ -654,61 +672,70 @@ public machine pack_sources_manifest(
         crashes? Abort {
         transition cursor == manifest_slice.length {
             true -> |source_lib|::ReadFileOutcome::Ok { buffer: move accumulated },
-            false -> {
-                let line_end: u64 = find_line_end(manifest_slice, cursor);
-                transition cursor <= line_end && line_end <= manifest_slice.length {
-                    false -> |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated },
+            false -> blocks? append_manifest_lines_step(repo_root, manifest_dir, manifest_slice, cursor, move accumulated)
+        }
+    }
+
+    machine append_manifest_lines_step(
+        repo_root: @[u8],
+        manifest_dir: @[u8],
+        manifest_slice: @[u8],
+        cursor: u64,
+        accumulated: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        requires cursor < manifest_slice.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let line_end: u64 = find_line_end(manifest_slice, cursor);
+        let next_cursor: u64 = match line_end < manifest_slice.length {
+            true -> line_end + 1u64,
+            false -> line_end
+        };
+        let updated: |source_lib|::ReadFileOutcome = match cursor <= line_end && line_end <= manifest_slice.length {
+            false -> |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated },
+            true -> {
+                let line_slice: @[u8] = @manifest_slice[cursor..line_end];
+                let trimmed_end: u64 = trim_right(line_slice, line_slice.length);
+                let trimmed_start: u64 = match trimmed_end <= line_slice.length {
+                    true -> trim_left(@line_slice[0..trimmed_end], 0u64),
+                    false -> 0u64
+                };
+
+                match trimmed_start < trimmed_end && trimmed_end <= line_slice.length && trimmed_start < line_slice.length {
+                    false -> |source_lib|::ReadFileOutcome::Ok { buffer: move accumulated },
                     true -> {
-                        let line_slice: @[u8] = @manifest_slice[cursor..line_end];
-                        let trimmed_end: u64 = trim_right(line_slice, line_slice.length);
-                        let trimmed_start: u64 = match trimmed_end <= line_slice.length {
-                            true -> trim_left(@line_slice[0..trimmed_end], 0u64),
-                            false -> 0u64
-                        };
-                        let next_cursor: u64 = match line_end < manifest_slice.length {
-                            true -> line_end + 1u64,
-                            false -> line_end
-                        };
-                        match trimmed_start < trimmed_end && trimmed_end <= line_slice.length && trimmed_start < line_slice.length {
-                            false -> blocks? append_manifest_lines(repo_root, manifest_dir, manifest_slice, next_cursor, move accumulated),
-                            true -> {
-                                let trimmed: @[u8] = @line_slice[trimmed_start..trimmed_end];
-                                match trimmed[0] == 35u8 || is_closure_header_line(trimmed) {
-                                    true -> blocks? append_manifest_lines(repo_root, manifest_dir, manifest_slice, next_cursor, move accumulated),
+                        let trimmed: @[u8] = @line_slice[trimmed_start..trimmed_end];
+                        match trimmed[0] == 35u8 || is_closure_header_line(trimmed) {
+                            true -> |source_lib|::ReadFileOutcome::Ok { buffer: move accumulated },
+                            false -> {
+                                let is_member: bool8 = trimmed.length >= 7u64 && |buffer_lib|::bytes_equal(@trimmed[0..7], "member ");
+                                let member_start: u64 = match is_member {
+                                    true -> find_last_space_index(trimmed, trimmed.length),
+                                    false -> 0u64
+                                };
+                                match is_member && (member_start == 0u64 || member_start >= trimmed.length) {
+                                    true -> |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated },
                                     false -> {
-                                        let is_member: bool8 = trimmed.length >= 7u64 && |buffer_lib|::bytes_equal(@trimmed[0..7], "member ");
-                                        let member_start: u64 = match is_member {
-                                            true -> find_last_space_index(trimmed, trimmed.length),
-                                            false -> 0u64
+                                        let rel_slice: @[u8] = match is_member {
+                                            true -> @trimmed[member_start..trimmed.length],
+                                            false -> trimmed
                                         };
-                                        match is_member && (member_start == 0u64 || member_start >= trimmed.length) {
-                                            true -> |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated },
-                                            false -> {
-                                                let rel_slice: @[u8] = match is_member {
-                                                    true -> @trimmed[member_start..trimmed.length],
-                                                    false -> trimmed
-                                                };
-                                                match blocks? read_manifest_member(repo_root, manifest_dir, rel_slice) {
-                                                    |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
-                                                        |buffer_lib|::buffer_close(move kept);
-                                                        |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated }
-                                                    },
-                                                    |source_lib|::ReadFileOutcome::Ok { buffer as piece_buffer } -> {
-                                                        let grown_outcome: |buffer_lib|::BufferGrowOutcome = push_piece_buffer(move accumulated, @piece_buffer);
-                                                        |buffer_lib|::buffer_close(move piece_buffer);
-                                                        match move grown_outcome {
-                                                            |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
-                                                                |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
-                                                            |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_acc } ->
-                                                                blocks? append_manifest_lines(
-                                                                    repo_root,
-                                                                    manifest_dir,
-                                                                    manifest_slice,
-                                                                    next_cursor,
-                                                                    move next_acc
-                                                                )
-                                                        }
-                                                    }
+                                        match blocks? read_manifest_member(repo_root, manifest_dir, rel_slice) {
+                                            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
+                                                |buffer_lib|::buffer_close(move kept);
+                                                |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated }
+                                            },
+                                            |source_lib|::ReadFileOutcome::Ok { buffer as piece_buffer } -> {
+                                                let grown_outcome: |buffer_lib|::BufferGrowOutcome = push_piece_buffer(move accumulated, @piece_buffer);
+                                                |buffer_lib|::buffer_close(move piece_buffer);
+                                                match move grown_outcome {
+                                                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
+                                                        |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+                                                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_acc } ->
+                                                        |source_lib|::ReadFileOutcome::Ok { buffer: move next_acc }
                                                 }
                                             }
                                         }
@@ -719,6 +746,29 @@ public machine pack_sources_manifest(
                     }
                 }
             }
+        };
+        transition updated {
+            |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
+            |source_lib|::ReadFileOutcome::Ok { buffer as next } ->
+                blocks? append_manifest_lines_resume(repo_root, manifest_dir, manifest_slice, next_cursor, move next)
+        }
+    }
+
+    machine append_manifest_lines_resume(
+        repo_root: @[u8],
+        manifest_dir: @[u8],
+        manifest_slice: @[u8],
+        cursor: u64,
+        accumulated: |buffer_lib|::ByteBuffer
+    ) -> |source_lib|::ReadFileOutcome
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        transition cursor <= manifest_slice.length {
+            true -> blocks? append_manifest_lines(repo_root, manifest_dir, manifest_slice, cursor, move accumulated),
+            false -> |source_lib|::ReadFileOutcome::Failed { buffer: move accumulated }
         }
     }
 
@@ -732,11 +782,17 @@ public machine pack_sources_manifest(
         transition cursor == bytes.length {
             true -> cursor,
             false ->
-                match bytes[cursor] == 10u8 {
+                find_line_end_advance(bytes, cursor)
+        }
+
+        machine find_line_end_advance(bytes: @[u8], cursor: u64) -> u64
+        requires cursor <= bytes.length
+        reaches none
+        terminates by bytes.length - cursor
+            requires cursor != bytes.length { transition bytes[cursor] == 10u8 {
                     true -> cursor,
                     false -> find_line_end(bytes, cursor + 1u64)
-                }
-        }
+                } }
     }
 
     machine is_space(
@@ -756,11 +812,18 @@ public machine pack_sources_manifest(
         transition end_cursor == 0u64 {
             true -> 0u64,
             false ->
-                match is_space(line[end_cursor - 1u64]) {
+                trim_right_advance(line, end_cursor)
+        }
+
+        machine trim_right_advance(line: @[u8], end_cursor: u64) -> u64
+        requires end_cursor <= line.length
+        reaches none
+        terminates by end_cursor
+            requires end_cursor > 0u64 { let selected_branch: bool8 = is_space(line[end_cursor - 1u64]);
+            transition selected_branch {
                     true -> trim_right(line, end_cursor - 1u64),
                     false -> end_cursor
-                }
-        }
+                } }
     }
 
     machine trim_left(
@@ -773,11 +836,18 @@ public machine pack_sources_manifest(
         transition start_cursor == line.length {
             true -> start_cursor,
             false ->
-                match is_space(line[start_cursor]) {
+                trim_left_advance(line, start_cursor)
+        }
+
+        machine trim_left_advance(line: @[u8], start_cursor: u64) -> u64
+        requires start_cursor <= line.length
+        reaches none
+        terminates by line.length - start_cursor
+            requires start_cursor != line.length { let selected_branch: bool8 = is_space(line[start_cursor]);
+            transition selected_branch {
                     true -> trim_left(line, start_cursor + 1u64),
                     false -> start_cursor
-                }
-        }
+                } }
     }
 }
 
@@ -813,10 +883,11 @@ public machine sha256_hex_slice_buffer(
     mutable hex_digits: [u8; 64];
     |sha256_stream|::sha256_hex_slice(input_bytes, @mutable hex_digits);
     let initial: |buffer_lib|::ByteBuffer = |helpers|::open_buffer_from_slice("");
-    match |buffer_lib|::buffer_push_slice(move initial, @hex_digits[..]) {
+    let outcome: |source_lib|::ReadFileOutcome = match |buffer_lib|::buffer_push_slice(move initial, @hex_digits[..]) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as done } -> |source_lib|::ReadFileOutcome::Ok { buffer: move done }
-    }
+    };
+    outcome
 }
 
 public machine sha256_hex_buffer(
@@ -827,10 +898,11 @@ public machine sha256_hex_buffer(
     crashes? Abort {
     let storage: @[u8] = |pages|::as_slice::<u8>(@input_buffer.run);
     let input_length: u64 = input_buffer.length;
-    transition input_length <= storage.length {
+    let outcome: |source_lib|::ReadFileOutcome = match input_length <= storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         true -> sha256_hex_slice_buffer(@storage[0..input_length])
-    }
+    };
+    outcome
 }
 
 public machine extract_json_string_buffer(
@@ -842,7 +914,7 @@ public machine extract_json_string_buffer(
     crashes? Abort {
     let storage: @[u8] = |pages|::as_slice::<u8>(@json_buffer.run);
     let json_length: u64 = json_buffer.length;
-    transition json_length <= storage.length {
+    let selected_outcome: |source_lib|::ReadFileOutcome = match json_length <= storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         true -> {
             let outcome: |packet_projection|::VerificationBufferOutcome = |packet_projection|::extract_json_string_field(@storage[0..json_length], field_name);
@@ -858,7 +930,8 @@ public machine extract_json_string_buffer(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine extract_json_u64_buffer(
@@ -888,7 +961,7 @@ public machine load_packet_roots_for_bundle(
     crashes? Abort {
     let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet_buffer.run);
     let pkt_len: u64 = packet_buffer.length;
-    transition pkt_len <= pkt_storage.length {
+    let outcome: |source_lib|::ReadFileOutcome = match pkt_len <= pkt_storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         true ->
             match blocks? extract_json_string_buffer(json_buffer, "revision") {
@@ -899,7 +972,7 @@ public machine load_packet_roots_for_bundle(
                 |source_lib|::ReadFileOutcome::Ok { buffer as revision_buffer } -> {
                     let rev_storage: @[u8] = |pages|::as_slice::<u8>(@revision_buffer.run);
                     let rev_len: u64 = revision_buffer.length;
-                    transition rev_len <= rev_storage.length {
+                    match rev_len <= rev_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move revision_buffer);
                             |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") }
@@ -916,7 +989,8 @@ public machine load_packet_roots_for_bundle(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine load_packet_roots_nul(
@@ -930,7 +1004,7 @@ public machine load_packet_roots_nul(
     crashes? Trap
     crashes? Abort {
     let layout: |packet_projection|::WirePacketLayout = |packet_projection|::parse_wire_packet(packet_bytes);
-    transition layout.valid && layout.arena_offset <= packet_bytes.length && layout.arena_length <= packet_bytes.length - layout.arena_offset {
+    let outcome: |source_lib|::ReadFileOutcome = match layout.valid && layout.arena_offset <= packet_bytes.length && layout.arena_length <= packet_bytes.length - layout.arena_offset {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         true -> {
             let graph_res: |hosted_graph|::HostedGraphBuildOutcome = blocks? |verify_lib|::load_historical_construct_graph(repo_root, revision);
@@ -962,7 +1036,8 @@ public machine load_packet_roots_nul(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_roots_nul(
         packet_bytes: @[u8],
@@ -980,42 +1055,103 @@ public machine load_packet_roots_nul(
         terminates by layout.package_count - pkg_index {
         transition pkg_index == layout.package_count {
             true -> |source_lib|::ReadFileOutcome::Ok { buffer: move out_roots },
-            false -> {
+            false -> collect_roots_nul_advance(packet_bytes, layout, graph, pkg_index, move out_roots)
+        }
+
+        machine collect_roots_nul_advance(packet_bytes: @[u8], layout: |packet_projection|::WirePacketLayout, graph: @|hosted_graph|::HostedGraph, pkg_index: u64, out_roots: |buffer_lib|::ByteBuffer) -> |source_lib|::ReadFileOutcome
+        requires layout.arena_offset <= packet_bytes.length
+        requires layout.arena_length <= packet_bytes.length - layout.arena_offset
+        requires pkg_index <= layout.package_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by layout.package_count - pkg_index
+            requires pkg_index != layout.package_count {
                 let row_offset: u64 = layout.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
                 let end_field_off: u64 = row_offset +| 4u64;
                 transition packet_bytes.length >= 12u64 && row_offset <= packet_bytes.length - 12u64 && end_field_off <= packet_bytes.length - 4u64 {
                     false -> |source_lib|::ReadFileOutcome::Failed { buffer: move out_roots },
-                    true -> {
+                    true -> collect_roots_nul_step_2(packet_bytes, layout, graph, pkg_index, move out_roots, end_field_off, row_offset)
+                }
+
+                machine collect_roots_nul_step_2(packet_bytes: @[u8], layout: |packet_projection|::WirePacketLayout, graph: @|hosted_graph|::HostedGraph, pkg_index: u64, out_roots: |buffer_lib|::ByteBuffer, end_field_off: u64, row_offset: u64) -> |source_lib|::ReadFileOutcome
+        requires layout.arena_offset <= packet_bytes.length
+        requires layout.arena_length <= packet_bytes.length - layout.arena_offset
+        requires pkg_index <= layout.package_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by layout.package_count - pkg_index
+            requires pkg_index != layout.package_count
+                    requires packet_bytes.length >= 12u64 && row_offset <= packet_bytes.length - 12u64 && end_field_off <= packet_bytes.length - 4u64 {
                         let name_start_rel: u64 = |buffer_lib|::read_u32_le(packet_bytes, row_offset) as u64;
                         let name_end_rel: u64 = |buffer_lib|::read_u32_le(packet_bytes, end_field_off) as u64;
                         let abs_start: u64 = layout.arena_offset +| name_start_rel;
                         let abs_end: u64 = layout.arena_offset +| name_end_rel;
                         transition abs_start <= abs_end && abs_end <= packet_bytes.length {
                             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move out_roots },
-                            true -> {
+                            true -> collect_roots_nul_step_3(packet_bytes, layout, graph, pkg_index, move out_roots, end_field_off, row_offset, abs_end, abs_start)
+                        }
+
+                        machine collect_roots_nul_step_3(packet_bytes: @[u8], layout: |packet_projection|::WirePacketLayout, graph: @|hosted_graph|::HostedGraph, pkg_index: u64, out_roots: |buffer_lib|::ByteBuffer, end_field_off: u64, row_offset: u64, abs_end: u64, abs_start: u64) -> |source_lib|::ReadFileOutcome
+        requires layout.arena_offset <= packet_bytes.length
+        requires layout.arena_length <= packet_bytes.length - layout.arena_offset
+        requires pkg_index <= layout.package_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by layout.package_count - pkg_index
+            requires pkg_index != layout.package_count
+                    requires packet_bytes.length >= 12u64 && row_offset <= packet_bytes.length - 12u64 && end_field_off <= packet_bytes.length - 4u64
+                            requires abs_start <= abs_end && abs_end <= packet_bytes.length {
                                 let pkg_name: @[u8] = @packet_bytes[abs_start..abs_end];
                                 let graph_index: i64 = |hosted_graph|::hosted_graph_find_package(graph, pkg_name);
                                 transition graph_index < 0i64 {
                                     true -> |source_lib|::ReadFileOutcome::Failed { buffer: move out_roots },
                                     false ->
-                                        match |hosted_graph|::hosted_graph_copy_package_root(graph, graph_index as u64, move out_roots) {
+                                        collect_roots_nul_step_4(packet_bytes, layout, graph, pkg_index, move out_roots, end_field_off, row_offset, abs_end, abs_start, graph_index)
+                                }
+
+                                machine collect_roots_nul_step_4(packet_bytes: @[u8], layout: |packet_projection|::WirePacketLayout, graph: @|hosted_graph|::HostedGraph, pkg_index: u64, out_roots: |buffer_lib|::ByteBuffer, end_field_off: u64, row_offset: u64, abs_end: u64, abs_start: u64, graph_index: i64) -> |source_lib|::ReadFileOutcome
+        requires layout.arena_offset <= packet_bytes.length
+        requires layout.arena_length <= packet_bytes.length - layout.arena_offset
+        requires pkg_index <= layout.package_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by layout.package_count - pkg_index
+            requires pkg_index != layout.package_count
+                    requires packet_bytes.length >= 12u64 && row_offset <= packet_bytes.length - 12u64 && end_field_off <= packet_bytes.length - 4u64
+                            requires abs_start <= abs_end && abs_end <= packet_bytes.length
+                                    requires graph_index >= 0i64 { let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_copy_package_root(graph, graph_index as u64, move out_roots);
+                                    transition selected_branch {
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                 |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_root } ->
-                                                match |buffer_lib|::buffer_push_byte(move with_root, 0u8) {
+                                                collect_roots_nul_step_5(packet_bytes, layout, graph, pkg_index, end_field_off, row_offset, abs_end, abs_start, graph_index, move with_root)
+                                        }
+
+                                    machine collect_roots_nul_step_5(packet_bytes: @[u8], layout: |packet_projection|::WirePacketLayout, graph: @|hosted_graph|::HostedGraph, pkg_index: u64, end_field_off: u64, row_offset: u64, abs_end: u64, abs_start: u64, graph_index: i64, with_root: |buffer_lib|::ByteBuffer) -> |source_lib|::ReadFileOutcome
+        requires layout.arena_offset <= packet_bytes.length
+        requires layout.arena_length <= packet_bytes.length - layout.arena_offset
+        requires pkg_index <= layout.package_count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by layout.package_count - pkg_index
+            requires pkg_index != layout.package_count
+                    requires packet_bytes.length >= 12u64 && row_offset <= packet_bytes.length - 12u64 && end_field_off <= packet_bytes.length - 4u64
+                            requires abs_start <= abs_end && abs_end <= packet_bytes.length
+                                    requires graph_index >= 0i64 { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_byte(move with_root, 0u8);
+                                    transition selected_branch {
                                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                         |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_nul } ->
                                                         collect_roots_nul(packet_bytes, layout, graph, pkg_index + 1u64, move with_nul)
-                                                }
-                                        }
-                                }
+                                                } } }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1031,7 +1167,7 @@ public machine build_observer_epsilon_driver(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
+    let outcome: |source_lib|::ReadFileOutcome = match blocks? pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
         |source_lib|::ReadFileOutcome::Ok { buffer as compiler_buffer } ->
             match blocks? read_relative_to_root(repo_root, "bootstrap/omega/construct_omega.epsilon") {
@@ -1051,7 +1187,8 @@ public machine build_observer_epsilon_driver(
                         include_join_epsilon
                     )
             }
-    }
+    };
+    outcome
 
     machine append_stage_and_extras(
         repo_root: @[u8],
@@ -1067,7 +1204,7 @@ public machine build_observer_epsilon_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? read_relative_to_root(repo_root, "tests/bootstrap/independent/hosted/hosted_build_stage.epsilon") {
+        let outcome: |source_lib|::ReadFileOutcome = match blocks? read_relative_to_root(repo_root, "tests/bootstrap/independent/hosted/hosted_build_stage.epsilon") {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |buffer_lib|::buffer_close(move entry_buffer);
@@ -1085,7 +1222,8 @@ public machine build_observer_epsilon_driver(
                     include_requests_epsilon,
                     include_join_epsilon
                 )
-        }
+        };
+        outcome
     }
 
     machine step_with_optional_requests(
@@ -1103,7 +1241,7 @@ public machine build_observer_epsilon_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition include_requests_epsilon {
+        let outcome: |source_lib|::ReadFileOutcome = match include_requests_epsilon {
             false ->
                 blocks? step_with_optional_join(
                     repo_root,
@@ -1136,7 +1274,8 @@ public machine build_observer_epsilon_driver(
                             include_join_epsilon
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine step_with_optional_join(
@@ -1154,7 +1293,7 @@ public machine build_observer_epsilon_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition include_join_epsilon {
+        let outcome: |source_lib|::ReadFileOutcome = match include_join_epsilon {
             false ->
                 finish_splice(
                     move compiler_buffer,
@@ -1186,7 +1325,8 @@ public machine build_observer_epsilon_driver(
                             hook_replacement
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_splice(
@@ -1215,7 +1355,7 @@ public machine build_observer_epsilon_driver(
         |buffer_lib|::buffer_close(move stage_buffer);
         |buffer_lib|::buffer_close(move entry_buffer);
         |buffer_lib|::buffer_close(move compiler_buffer);
-        match move spliced_res {
+        transition move spliced_res {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver } -> |source_lib|::ReadFileOutcome::Ok { buffer: move driver }
         }
@@ -1243,7 +1383,7 @@ public machine build_observer_epsilon_driver(
         let stage_length: u64 = stage_buffer.length;
         let requests_length: u64 = requests_buffer.length;
         let join_length: u64 = join_buffer.length;
-        transition compiler_length <= compiler_slice.length && entry_length <= entry_slice.length && stage_length <= stage_slice.length && requests_length <= requests_slice.length
+        let outcome: |buffer_lib|::BufferGrowOutcome = match compiler_length <= compiler_slice.length && entry_length <= entry_slice.length && stage_length <= stage_slice.length && requests_length <= requests_slice.length
                 && join_length <= join_slice.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
             true ->
@@ -1256,7 +1396,8 @@ public machine build_observer_epsilon_driver(
                     @requests_slice[0..requests_length],
                     @join_slice[0..join_length]
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1278,7 +1419,7 @@ public machine build_deployment_observer_driver(
     let roots_storage: @[u8] = |pages|::as_slice::<u8>(@roots_buffer.run);
     let dep_len: u64 = deployment_buffer.length;
     let roots_len: u64 = roots_buffer.length;
-    transition dep_len <= dep_storage.length && roots_len <= roots_storage.length {
+    let outcome: |source_lib|::ReadFileOutcome = match dep_len <= dep_storage.length && roots_len <= roots_storage.length {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
         true ->
             match blocks? pack_sources_manifest(repo_root, "bootstrap/omega/compiler/omega_compiler.epsilon.sources") {
@@ -1304,7 +1445,8 @@ public machine build_deployment_observer_driver(
                             )
                     }
             }
-    }
+    };
+    outcome
 
     machine append_stage_and_extras_dep(
         repo_root: @[u8],
@@ -1322,7 +1464,7 @@ public machine build_deployment_observer_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match blocks? read_relative_to_root(repo_root, "tests/bootstrap/independent/hosted/hosted_build_stage.epsilon") {
+        let outcome: |source_lib|::ReadFileOutcome = match blocks? read_relative_to_root(repo_root, "tests/bootstrap/independent/hosted/hosted_build_stage.epsilon") {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |buffer_lib|::buffer_close(move entry_buffer);
@@ -1342,7 +1484,8 @@ public machine build_deployment_observer_driver(
                     include_requests_epsilon,
                     include_join_epsilon
                 )
-        }
+        };
+        outcome
     }
 
     machine step_req_dep(
@@ -1362,7 +1505,7 @@ public machine build_deployment_observer_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition include_requests_epsilon {
+        let outcome: |source_lib|::ReadFileOutcome = match include_requests_epsilon {
             false ->
                 blocks? step_join_dep(
                     repo_root,
@@ -1399,7 +1542,8 @@ public machine build_deployment_observer_driver(
                             include_join_epsilon
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine step_join_dep(
@@ -1419,7 +1563,7 @@ public machine build_deployment_observer_driver(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition include_join_epsilon {
+        let outcome: |source_lib|::ReadFileOutcome = match include_join_epsilon {
             false ->
                 finish_splice_dep(
                     move compiler_buffer,
@@ -1455,7 +1599,8 @@ public machine build_deployment_observer_driver(
                             hook_replacement
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine finish_splice_dep(
@@ -1488,7 +1633,7 @@ public machine build_deployment_observer_driver(
         |buffer_lib|::buffer_close(move stage_buffer);
         |buffer_lib|::buffer_close(move entry_buffer);
         |buffer_lib|::buffer_close(move compiler_buffer);
-        match move spliced_res {
+        transition move spliced_res {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as driver } -> |source_lib|::ReadFileOutcome::Ok { buffer: move driver }
         }
@@ -1518,7 +1663,7 @@ public machine build_deployment_observer_driver(
         let stage_length: u64 = stage_buffer.length;
         let requests_length: u64 = requests_buffer.length;
         let join_length: u64 = join_buffer.length;
-        transition compiler_length <= compiler_slice.length && entry_length <= entry_slice.length && stage_length <= stage_slice.length && requests_length <= requests_slice.length
+        let outcome: |buffer_lib|::BufferGrowOutcome = match compiler_length <= compiler_slice.length && entry_length <= entry_slice.length && stage_length <= stage_slice.length && requests_length <= requests_slice.length
                 && join_length <= join_slice.length {
             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: |helpers|::open_buffer_from_slice("") },
             true ->
@@ -1533,7 +1678,8 @@ public machine build_deployment_observer_driver(
                     @requests_slice[0..requests_length],
                     @join_slice[0..join_length]
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1553,7 +1699,7 @@ public machine invoke_framed_evaluator(
     let driver_slice: @[u8] = |pages|::as_slice::<u8>(@driver_buffer.run);
     let closure_length: u64 = closure_buffer.length;
     let driver_length: u64 = driver_buffer.length;
-    transition closure_length <= closure_slice.length && driver_length <= driver_slice.length {
+    let outcome: |process_lib|::ProcessRunResult = match closure_length <= closure_slice.length && driver_length <= driver_slice.length {
         false ->
             |process_lib|::ProcessRunResult {
                 ok: false,
@@ -1586,7 +1732,8 @@ public machine invoke_framed_evaluator(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine run_buffer_stdin(
         runner_path: @[u8],
@@ -1600,7 +1747,7 @@ public machine invoke_framed_evaluator(
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@frame_buffer.run);
         let frame_length: u64 = frame_buffer.length;
-        transition frame_length <= storage.length {
+        let outcome: |process_lib|::ProcessRunResult = match frame_length <= storage.length {
             false ->
                 |process_lib|::ProcessRunResult {
                     ok: false,
@@ -1616,6 +1763,7 @@ public machine invoke_framed_evaluator(
                 let empty_env: [@[u8]; 0] = [];
                 blocks? |process_lib|::execute_process(runner_path, @empty_args[..], "", @empty_env[..], @storage[0..frame_length], timeout_seconds)
             }
-        }
+        };
+        outcome
     }
 }

@@ -207,3 +207,46 @@ use source_parser as parsing;
 
 #[path = "../../../../../../../../tests/support/frontend_operations.rs"]
 mod frontend_fixture;
+
+// Include build roots, bootstrap inputs and negative fixtures. Some fixtures
+// deliberately fail to lex or parse. A dispatch error in one of those files
+// would mask the diagnostic the fixture was written to exercise.
+#[test]
+fn tracked_programs_use_local_matches_and_terminal_transitions() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|directory| directory.join("rust-toolchain.toml").is_file())
+        .expect("parser tests need the Omega repository root");
+    let tracked = std::process::Command::new("git")
+        .args(["ls-files", "-z", "--", "*.omg"])
+        .current_dir(root)
+        .output()
+        .expect("enumerate tracked Omega sources");
+    assert!(tracked.status.success() && !tracked.stdout.is_empty());
+    let mut scratch = tokens::TokenScratch::default();
+    let mut failures = Vec::new();
+    let source_id = source_text::SourceId::default();
+    for path in std::str::from_utf8(&tracked.stdout)
+        .unwrap()
+        .split_terminator('\0')
+    {
+        let source = fs::read_to_string(root.join(path))
+            .unwrap_or_else(|error| panic!("failed to read {path}: {error}"));
+        let Ok(tokens) = lexing::lex_unit_reusing(&source, &mut scratch) else {
+            continue;
+        };
+        let mut syntax = syntax_trees::SyntaxTrees::new(source_id);
+        if let Err(error) = parsing::parse_into(&mut syntax, source_id, &tokens)
+            && (error.message.starts_with("[transition-")
+                || error.message.starts_with("[terminal-match]")
+                || error.message.starts_with("[nonterminal-transition]"))
+        {
+            failures.push(format!(
+                "{path}:{} {}",
+                error.source_span.span.start, error.message
+            ));
+        }
+        tokens.recycle(&mut scratch);
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}

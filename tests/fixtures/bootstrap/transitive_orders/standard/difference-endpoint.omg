@@ -10,8 +10,9 @@ machine length(values: @[u64]) -> u64 {
 
 public machine main() -> u8 {
     mutable values: [u64; 2] = [1u64, 2u64];
-    transition suffix_length(@values[..], 2u64) == 1u64 {
+    let outcome: u8 = match suffix_length(@values[..], 2u64) == 1u64 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

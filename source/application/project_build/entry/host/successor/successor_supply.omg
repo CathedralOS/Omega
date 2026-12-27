@@ -62,12 +62,14 @@ machine compare(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> true,
         !matches_registration(rows[index], pool, host, host_bufs, work, library, bytes, inventory, index) -> false,
         _ -> compare(rows, pool, host, host_bufs, work, library, bytes, inventory, index + 1)
-    }
+    };
+    outcome
 }
 
 machine matches_registration(
@@ -88,7 +90,7 @@ machine matches_registration(
     let host_issued: @[|registrations|::Registration] = |requests|::issued_slice(host_bufs);
     let host_deps: @[|requests|::Dependency] = |requests|::dependencies_slice(host_bufs);
     let host_text: @[u8] = |requests|::text_slice(host_bufs);
-    transition {
+    let outcome: bool8 = match {
         index >= markers_view.length || index >= prepared_view.length || index >= bindings_view.length || index >= host_deps.length -> false,
         work.used > names_view.length || host.used > host_text.length -> false,
         _ -> {
@@ -107,7 +109,7 @@ machine matches_registration(
                     !prepared && slot == index && dependency.request_ordinal == index && dependency.purpose in |registrations|::Purpose::Product,
                 _ -> false
             };
-            transition {
+            match {
                 !exact || prepared_view[index].ordinal != index || !(issued.source in |requests|::Source::Bundled) -> false,
                 !joined.supply_library || !joined.retain_input || joined.prepared_index != index || prepared_view[index].purpose != |staged|::PURPOSE_PRODUCT ->
                     false,
@@ -126,11 +128,11 @@ machine matches_registration(
                         true -> |views|::field_span_eq(joined.name, declared) && |views|::view_bytes_equal(names, declared, binding),
                         false -> |views|::field_span_eq(joined.name, issued.alias) && |views|::view_bytes_equal(text, issued.alias, binding)
                     };
-                    transition {
+                    match {
                         !same_alias || !|views|::view_bytes_equal(text, issued.locator, locator) || !|views|::view_bytes_equal(names, declared, locator) ->
                             false,
                         _ -> {
-                            transition |children|::installed(work, index) {
+                            match |children|::installed(work, index) {
                                 |children|::Member::Unavailable -> false,
                                 |children|::Member::Snapshot { .. } -> false,
                                 |children|::Member::Installed { directory, package_key,.. } ->
@@ -145,5 +147,6 @@ machine matches_registration(
                 }
             }
         }
-    }
+    };
+    outcome
 }

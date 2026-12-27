@@ -21,8 +21,9 @@ public machine select_file(
 ) -> u64
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: u64 = match {
         length == 0 || length > path.length -> 0,
         !(blocks? metadata(@path[..length]) in PathKind::Directory) -> length,
         _ -> {
@@ -35,7 +36,7 @@ public machine select_file(
                     false -> "/build.omg"
                 }
             );
-            transition {
+            match {
                 !build.ok || build.next_pos > path.length -> 0,
                 blocks? metadata(@path[..build.next_pos]) in PathKind::File -> build.next_pos,
                 _ -> {
@@ -54,7 +55,8 @@ public machine select_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PathKind [copy] {
@@ -68,11 +70,13 @@ machine metadata(
 ) -> PathKind
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(path) {
+    terminates?
+{
+    let outcome: PathKind = match |bytes|::no_nul(path) {
         false -> PathKind::Other,
         true -> blocks? query(path)
-    }
+    };
+    outcome
 
     machine query(
         path: @[u8]
@@ -80,8 +84,9 @@ machine metadata(
         requires |bytes|::no_nul(path)
         reaches |auth|::FilesystemMetadataQuery
         blocks?
-        terminates? {
-        transition blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
+        terminates?
+    {
+        let outcome: PathKind = match blocks? |fs|::Filesystem::metadata_path(path as + |paths|::Path) {
             |fs|::MetadataResult::Ok { meta } ->
                 match {
                     |fs|::metadata_is_dir(@meta) -> PathKind::Directory,
@@ -89,7 +94,8 @@ machine metadata(
                     _ -> PathKind::Other
                 },
             _ -> PathKind::Other
-        }
+        };
+        outcome
     }
 }
 
@@ -102,14 +108,16 @@ machine list_in(
     page: @|declarations|::Page,
     names: @mutable [|discovery|::Name]
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput {
-    transition |profiles|::inspect(|profiles|::Command::List, path, source, page, names) {
+    reaches |process|::StandardError + |process|::StandardOutput
+{
+    let outcome: bool8 = match |profiles|::inspect(|profiles|::Command::List, path, source, page, names) {
         |profiles|::Catalog::Refused -> false,
         |profiles|::Catalog::Ready { count } -> {
             |out|::Console::write_line("default");
             emit(source, @names[..], 0, count)
         }
-    }
+    };
+    outcome
 }
 
 machine list_small(
@@ -117,7 +125,8 @@ machine list_small(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput {
+    reaches |process|::StandardError + |process|::StandardOutput
+{
     mutable names: [|discovery|::Name; LIST_NAMES_SMALL];
     list_in(path, source, page, @mutable names[..])
 }
@@ -127,7 +136,8 @@ machine list_medium(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput {
+    reaches |process|::StandardError + |process|::StandardOutput
+{
     mutable names: [|discovery|::Name; LIST_NAMES_MEDIUM];
     list_in(path, source, page, @mutable names[..])
 }
@@ -137,12 +147,13 @@ machine list_large(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory {
+    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory
+{
     let needed: u64 = match page.roots.count > |declarations|::NAME_CAPACITY {
         true -> page.roots.count,
         false -> |declarations|::NAME_CAPACITY
     };
-    transition |dyn|::allocate_zeroed::<|discovery|::Name>(needed) {
+    let outcome: bool8 = match |dyn|::allocate_zeroed::<|discovery|::Name>(needed) {
         |dyn|::CreateOutcome::Failed -> false,
         |dyn|::CreateOutcome::Ok { buffer } -> {
             mutable names: |dyn|::DynamicBuffer<|discovery|::Name> = move buffer;
@@ -150,7 +161,8 @@ machine list_large(
             |dyn|::release::<|discovery|::Name>(move names);
             ok
         }
-    }
+    };
+    outcome
 }
 
 public machine list(
@@ -158,7 +170,8 @@ public machine list(
     source: @[u8],
     page: @|declarations|::Page
 ) -> bool8
-    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory {
+    reaches |process|::StandardError + |process|::StandardOutput + |vm|::OsPageMemory
+{
     let count: u64 = page.roots.count;
     transition {
         count <= LIST_NAMES_SMALL -> list_small(path, source, page),
@@ -175,13 +188,14 @@ machine emit(
 ) -> bool8
     reaches |process|::StandardOutput
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         index >= names.length -> false,
         _ -> {
             let name: |discovery|::Span = names[index].suffix;
-            transition name.start <= name.end && name.end <= source.length {
+            match name.start <= name.end && name.end <= source.length {
                 false -> false,
                 true -> {
                     |out|::Console::write_line(@source[name.start..name.end]);
@@ -189,5 +203,6 @@ machine emit(
                 }
             }
         }
-    }
+    };
+    outcome
 }

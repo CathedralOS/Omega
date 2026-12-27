@@ -32,14 +32,15 @@ machine indexed_record_fields() -> u8 {
     let snapshot: SourceRange = sources.paths[0];
     sources.paths[0] = SourceRange { start: 6 as +Trapping, length: 18 as +Trapping };
     sources.paths[511] = snapshot;
-    transition selected.rows[0].copy == 42 && snapshot.length == 17 && sources.paths[511].start == 5 &&
+    let outcome: u8 = match selected.rows[0].copy == 42 && snapshot.length == 17 && sources.paths[511].start == 5 &&
         path_length(@sources, 0 as +Trapping) == 18 &&
         path_length(@sources, 1 as +Trapping) == 42 &&
         sources.paths[1].start == 31 && sources.unit_packages[0] == 73 &&
         last_count == 512 && last_byte == 42 && past_byte == 0 && past_unit == 0 &&
         fits && !extra_byte && !has_room(@sources, @unit, @path) {
         true -> pass(), _ -> miss()
-    }
+    };
+    outcome
     machine pass() -> u8 { 42 }
     machine miss() -> u8 { 7 }
 }

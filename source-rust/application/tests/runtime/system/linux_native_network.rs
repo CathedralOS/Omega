@@ -81,13 +81,14 @@ reaches |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth
     reaches |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let srv_ep: |net|::EndpointAddress = srv.local;
         let cli_res: |net|::DatagramSocketOutcome = blocks? |net|::NetworkService::bind_datagram(|net|::ipv4_endpoint(127, 0, 0, 1, 0));
-        transition cli_res {
+        let outcome: bool8 = match cli_res {
             |net|::DatagramSocketOutcome::Ok { socket } -> blocks? exchange(srv, socket, srv_ep),
             |net|::DatagramSocketOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_datagram(srv);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine exchange(srv: |net|::DatagramSocket, cli: |net|::DatagramSocket, srv_ep: |net|::EndpointAddress) -> bool8
@@ -127,27 +128,29 @@ reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact + |net_aut
     reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let ep: |net|::EndpointAddress = lis.local;
         let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(ep);
-        transition cres {
+        let outcome: bool8 = match cres {
             |net|::FlowOutcome::Ok { flow } -> blocks? accept_and_echo(lis, flow),
             |net|::FlowOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_listener(lis);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine accept_and_echo(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow) -> bool8
     blocks?
     reaches |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let ares: |net|::FlowOutcome = blocks? |net|::NetworkService::accept_flow(@lis);
-        transition ares {
+        let outcome: bool8 = match ares {
             |net|::FlowOutcome::Ok { flow } -> blocks? run_echo(lis, cli, flow),
             |net|::FlowOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_flow(cli);
                 _ = blocks? |net|::NetworkService::close_listener(lis);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine run_echo(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow, srv: |net|::ConnectedFlow) -> bool8
@@ -188,13 +191,14 @@ reaches |net_auth|::NetworkServe + |net_auth|::NetworkInitiateContact {
         let ep: |net|::EndpointAddress = lis.local;
         _ = blocks? |net|::NetworkService::close_listener(lis);
         let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(ep);
-        match cres {
+        let outcome: bool8 = match cres {
             |net|::FlowOutcome::Error { kind } -> kind in |net|::NetworkErrorKind::Refused,
             |net|::FlowOutcome::Ok { flow } -> {
                 _ = blocks? |net|::NetworkService::close_flow(flow);
                 false
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -211,7 +215,7 @@ reaches |proc_auth|::StandardOutput
     let ok_udp: bool8 = blocks? test_udp_loopback();
     let ok_tcp: bool8 = blocks? test_tcp_loopback();
     let ok_neg: bool8 = blocks? test_negative_refused();
-    transition ok_res && ok_udp && ok_tcp && ok_neg {
+    match ok_res && ok_udp && ok_tcp && ok_neg {
         true -> {
             |console|::Console::write_line("linux-net ok");
             |proc_exit|::ProcessExit::exit_process(0);
@@ -220,7 +224,7 @@ reaches |proc_auth|::StandardOutput
             |console|::Console::write_line("linux-net FAIL");
             |proc_exit|::ProcessExit::exit_process(1);
         }
-    }
+    };
 }
 "#;
 
@@ -392,10 +396,10 @@ reaches |proc_exit|::ProcessExit
     + |net_auth|::NetworkReceive
 crashes? Trap
 crashes? Abort {
-    transition |pages|::allocate_zeroed::<Scratch>(1u64) {
+    match |pages|::allocate_zeroed::<Scratch>(1u64) {
         |pages|::ZeroedAllocation::Ready { storage } -> blocks? with_storage(move storage),
         |pages|::ZeroedAllocation::Failed -> |proc_exit|::ProcessExit::exit_process(1)
-    }
+    };
 
     machine with_storage(storage: |pages|::PageBuffer<Scratch>)
     blocks?
@@ -459,27 +463,29 @@ crashes? Abort {
         + |net_auth|::NetworkSend
         + |net_auth|::NetworkReceive {
         let cres: |net|::FlowOutcome = blocks? |net|::NetworkService::connect_flow(lis.local);
-        transition cres {
+        let outcome: bool8 = match cres {
             |net|::FlowOutcome::Ok { flow } -> blocks? accept_and_recv(lis, flow, scratch),
             |net|::FlowOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_listener(lis);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine accept_and_recv(lis: |net|::ListenerSocket, cli: |net|::ConnectedFlow, scratch: @mutable Scratch) -> bool8
     blocks?
     reaches |net_auth|::NetworkServe + |net_auth|::NetworkSend + |net_auth|::NetworkReceive {
         let ares: |net|::FlowOutcome = blocks? |net|::NetworkService::accept_flow(@lis);
-        transition ares {
+        let outcome: bool8 = match ares {
             |net|::FlowOutcome::Ok { flow } -> blocks? recv_into_run(lis, cli, flow, scratch),
             |net|::FlowOutcome::Error { .. } -> {
                 _ = blocks? |net|::NetworkService::close_flow(cli);
                 _ = blocks? |net|::NetworkService::close_listener(lis);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine recv_into_run(

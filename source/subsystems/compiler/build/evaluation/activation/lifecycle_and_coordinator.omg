@@ -67,7 +67,7 @@ public machine advance_activation_state(
     has_awaiting_preparation: bool8,
     has_awaiting_query: bool8
 ) -> ActivationStepTransition {
-    match current_state != ACTIVATION_STATE_RUNNING {
+    let outcome: ActivationStepTransition = match current_state != ACTIVATION_STATE_RUNNING {
         true -> ActivationStepTransition {
                 next_state: ACTIVATION_STATE_REFUSED,
                 step_kind: BUILD_STEP_REFUSED
@@ -118,7 +118,8 @@ public machine advance_activation_state(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_query_dependency_ordinals_loop(
@@ -129,8 +130,9 @@ machine validate_query_dependency_ordinals_loop(
 ) -> bool8
     requires dependency_count <= dependencies.length
     requires dependency_index <= dependency_count
-    terminates by dependency_count - dependency_index {
-    match dependency_index == dependency_count {
+    terminates by dependency_count - dependency_index
+{
+    let outcome: bool8 = match dependency_index == dependency_count {
         true -> true,
         false -> {
             let selection: QueryDependencySelection = dependencies[dependency_index];
@@ -139,7 +141,8 @@ machine validate_query_dependency_ordinals_loop(
                 false -> validate_query_dependency_ordinals_loop(dependencies, dependency_count, dependency_index + 1u64, product_dependency_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_query_dependency_ordinals(
@@ -147,7 +150,8 @@ public machine validate_query_dependency_ordinals(
     dependency_count: u64,
     product_dependency_count: u64
 ) -> bool8
-    requires dependency_count <= dependencies.length {
+    requires dependency_count <= dependencies.length
+{
     validate_query_dependency_ordinals_loop(dependencies, dependency_count, 0u64, product_dependency_count)
 }
 
@@ -161,7 +165,7 @@ public machine validate_completed_build_destination(
     has_described_product: bool8,
     returned_matches_described: bool8
 ) -> u8 {
-    match has_successor_directories && !(has_destination && destination_is_successor) {
+    let outcome: u8 = match has_successor_directories && !(has_destination && destination_is_successor) {
         true -> COMPLETION_DIRECTORIES_REQUIRE_SUCCESSOR,
         false ->
             match has_successor_directory && !(has_destination && destination_is_successor) {
@@ -188,7 +192,8 @@ public machine validate_completed_build_destination(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_validation_request_purpose(
@@ -196,14 +201,15 @@ public machine resolve_validation_request_purpose(
     resolved_subject_purpose: u8,
     prepares_build: bool8
 ) -> ResolvedValidationPurpose {
-    match resolved_subject_purpose != request_purpose {
+    let outcome: ResolvedValidationPurpose = match resolved_subject_purpose != request_purpose {
         true -> ResolvedValidationPurpose { valid: false, effective_purpose: 0u8 },
         false ->
             match prepares_build {
                 true -> ResolvedValidationPurpose { valid: true, effective_purpose: DEPENDENCY_PURPOSE_BUILD },
                 false -> ResolvedValidationPurpose { valid: true, effective_purpose: resolved_subject_purpose }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_product_activation_inputs(
@@ -211,7 +217,7 @@ public machine classify_product_activation_inputs(
     declaration_is_workspace: bool8,
     has_preacquired_inputs: bool8
 ) -> u8 {
-    match has_declaration && declaration_is_workspace {
+    let outcome: u8 = match has_declaration && declaration_is_workspace {
         true -> PRODUCT_ACTIVATION_WORKSPACE_HAS_NO_PRODUCT,
         false ->
             match has_preacquired_inputs {
@@ -222,14 +228,15 @@ public machine classify_product_activation_inputs(
                         false -> PRODUCT_ACTIVATION_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine upgrade_dependency_subject_validation(
     check_scope: u8,
     current_subject_validation: u8
 ) -> u8 {
-    match check_scope == DEPENDENCY_CHECK_FULL_PACKAGE && current_subject_validation == SUBJECT_VALIDATION_ENTRY_ONLY {
+    transition check_scope == DEPENDENCY_CHECK_FULL_PACKAGE && current_subject_validation == SUBJECT_VALIDATION_ENTRY_ONLY {
         true -> SUBJECT_VALIDATION_NEEDS_OWNER_CHECK,
         false -> current_subject_validation
     }

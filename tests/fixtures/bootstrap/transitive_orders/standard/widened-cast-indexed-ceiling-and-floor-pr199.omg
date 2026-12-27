@@ -22,7 +22,7 @@ machine clamp_read(arr: @mutable [u32; 1]) -> u32 {
 }
 
 machine floor_read(arr: @mutable [u32; 1]) -> u32 {
-    match (arr[0u64] as u64) >= 4u64 {
+    transition (arr[0u64] as u64) >= 4u64 {
         true -> take_ge(arr[0u64]),
         _ -> 0u32
     }

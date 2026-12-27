@@ -31,8 +31,9 @@ machine declaration_metadata_closure_loop(
     requires stack_length <= described_stack.length
     requires seen_count <= seen_metadata.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps {
-    transition stack_length > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: u8 = match stack_length > 0u64 && remaining_steps > 0u64 {
         false -> |demanded|::DEMAND_OK,
         true -> {
             let popped_stack: u64 = stack_length - 1u64;
@@ -134,7 +135,8 @@ machine declaration_metadata_closure_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_symbol_slice_to_stack_loop(
@@ -150,8 +152,9 @@ machine push_symbol_slice_to_stack_loop(
     requires offset <= range_length
     requires stack_length <= stack.length
     ensures result <= stack.length
-    terminates by range_length - offset {
-    transition offset < range_length {
+    terminates by range_length - offset
+{
+    let outcome: u64 = match offset < range_length {
         false -> stack_length,
         true ->
             match stack_length < stack.length {
@@ -161,7 +164,8 @@ machine push_symbol_slice_to_stack_loop(
                     push_symbol_slice_to_stack_loop(symbols, range_start, range_length, offset + 1u64, stack, stack_length + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine visible_params_match_loop(
@@ -175,8 +179,9 @@ machine visible_params_match_loop(
     reaches none
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires offset <= visible_length
-    terminates by visible_length - offset {
-    transition offset < visible_length {
+    terminates by visible_length - offset
+{
+    let outcome: bool8 = match offset < visible_length {
         false -> false,
         true -> {
             let occurrence: |demanded|::ParameterOccurrence = visible_params[visible_start + offset];
@@ -185,7 +190,8 @@ machine visible_params_match_loop(
                 false -> visible_params_match_loop(visible_params, visible_start, visible_length, offset + 1u64, ordinal, param_symbol)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_binding_sig_params_loop(
@@ -230,8 +236,9 @@ machine scan_binding_sig_params_loop(
     requires param_offset <= params_length
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset {
-    transition param_offset < params_length {
+    terminates by params_length - param_offset
+{
+    match param_offset < params_length {
         false -> {},
         true -> {
             let param: |demanded|::ParameterRecord = params[params_start + param_offset];
@@ -309,7 +316,7 @@ machine scan_binding_sig_params_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_binding_fallback_sigs_loop(
@@ -357,8 +364,9 @@ machine scan_binding_fallback_sigs_loop(
     requires sig_offset <= sigs_length
     requires visible_start <= visible_params.length && visible_length <= visible_params.length - visible_start
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by sigs_length - sig_offset {
-    transition sig_offset < sigs_length {
+    terminates by sigs_length - sig_offset
+{
+    match sig_offset < sigs_length {
         false -> {},
         true -> {
             let signature: |demanded|::TraitSignatureRecord = trait_sigs[sigs_start + sig_offset];
@@ -452,7 +460,7 @@ machine scan_binding_fallback_sigs_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_bindings_loop(
@@ -497,8 +505,9 @@ machine scan_bindings_loop(
     reaches none
     requires binding_index <= bindings.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by bindings.length - binding_index {
-    transition binding_index < bindings.length {
+    terminates by bindings.length - binding_index
+{
+    match binding_index < bindings.length {
         false -> {},
         true -> {
             let binding: |demanded|::BoundaryEntryBinding = bindings[binding_index];
@@ -712,7 +721,7 @@ machine scan_bindings_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_subject_roots_loop(
@@ -723,8 +732,9 @@ machine scan_subject_roots_loop(
 ) -> u8
     reaches none
     requires entry_index <= symbol_metas.length
-    terminates by symbol_metas.length - entry_index {
-    transition entry_index < symbol_metas.length {
+    terminates by symbol_metas.length - entry_index
+{
+    let outcome: u8 = match entry_index < symbol_metas.length {
         false -> |demanded|::DEMAND_OK,
         true -> {
             let meta: |demanded|::SymbolMeta = symbol_metas[entry_index];
@@ -741,5 +751,6 @@ machine scan_subject_roots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }

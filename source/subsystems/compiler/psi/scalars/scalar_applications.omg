@@ -81,11 +81,11 @@ public machine insert_scalar_application(
     cur_len: u64,
     decl: ScalarApplication
 ) -> InsertAppResult {
-    transition decl.kind == APP_MISSING {
+    let outcome: InsertAppResult = match decl.kind == APP_MISSING {
         true -> InsertAppResult { err: ERR_APP_SENTINEL, app_id: 0u64, new_len: cur_len },
         false -> {
             let capacity: u64 = decls.length;
-            transition cur_len < capacity {
+            match cur_len < capacity {
                 true -> {
                     decls[cur_len] = decl;
                     let next_len: u64 = cur_len + 1u64;
@@ -94,7 +94,8 @@ public machine insert_scalar_application(
                 false -> InsertAppResult { err: ERR_APP_CAPACITY, app_id: 0u64, new_len: cur_len }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_scalar_application(
@@ -102,9 +103,11 @@ public machine lookup_scalar_application(
     cur_len: u64,
     app_id: u64
 ) -> LookupAppResult
-    requires cur_len <= decls.length {
-    transition app_id == 0u64 || app_id > cur_len {
+    requires cur_len <= decls.length
+{
+    let outcome: LookupAppResult = match app_id == 0u64 || app_id > cur_len {
         true -> LookupAppResult { found: false, app: missing_application() },
         false -> LookupAppResult { found: true, app: decls[app_id - 1u64] }
-    }
+    };
+    outcome
 }

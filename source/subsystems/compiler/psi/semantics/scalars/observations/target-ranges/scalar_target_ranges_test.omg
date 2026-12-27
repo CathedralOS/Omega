@@ -16,7 +16,8 @@ public trait PsiSemanticsScalarTargetRangesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -27,7 +28,8 @@ machine assert_true(
 
 public machine test_storage_trace_and_cycle_rejection()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Location 3 copies from 1 and 2; location 1 writes term 42, location 2 writes terms 17 and 42.
     let writes: [|st|::StorageWriteRow; 5] = [
         |st|::StorageWriteRow {
@@ -97,7 +99,8 @@ public machine test_storage_trace_and_cycle_rejection()
 
 public machine test_guard_extraction_canonicalization_and_indicators()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Block 0 (entry) -> true:1, false:2; Block 1 -> true:2, false:3.
     // Targets list: [1, 2, 2, 3]. Block 2 has 2 incoming edges (excluded); 1 and 3 have 1 incoming edge.
     let blocks: [|gd|::ConditionalBlockRow; 2] = [
@@ -144,7 +147,8 @@ public machine test_guard_extraction_canonicalization_and_indicators()
 
 public machine test_call_substitution_and_interval_range_requirements()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let subs: [|cl|::SubstitutionRow; 1] = [|cl|::SubstitutionRow { formal_id: 1u64, replacement: |cl|::ScalarTermRow { kind: |cl|::TERM_APP, id_or_val: 99u64 } }];
     let prop_eq: |cl|::AtomicProp = |cl|::AtomicProp {
         kind: |cl|::PROP_EQUAL,
@@ -185,7 +189,8 @@ public machine test_call_substitution_and_interval_range_requirements()
 
 public machine test_flat_scalar_and_resident_captures()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted input takes the O(N) fast path.
     mutable sorted_rows: [|fc|::FlatCaptureRow; 3] = [
         |fc|::FlatCaptureRow {
@@ -246,7 +251,8 @@ public machine test_flat_scalar_and_resident_captures()
 
 public machine test_table_integrity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|ft|::PlaceSubstEntry; 3];
     rows[0] = |ft|::PlaceSubstEntry { source_id: 30u64, target_id: 300u64 };
     rows[1] = |ft|::PlaceSubstEntry { source_id: 10u64, target_id: 100u64 };
@@ -286,7 +292,8 @@ public machine test_table_integrity()
 
 public machine test_substitution_and_claim_rows()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sort substitutions once (26 raw appends with duplicates -> 24 finalized).
     mutable substs: [|ft|::PlaceSubstEntry; 26];
     let raw_len: u64 = append_substs_desc(@mutable substs[..], 0u64, 0u64, 24u64);
@@ -338,8 +345,9 @@ public machine test_substitution_and_claim_rows()
     ) -> u64
         requires step <= total && total <= 24u64
         terminates by total - step
-        crashes? Trap {
-        transition step < total {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step < total {
             false -> length,
             true -> {
                 let source: u64 = total - step;
@@ -347,7 +355,8 @@ public machine test_substitution_and_claim_rows()
                 assert_true(outcome.ok && outcome.next_len == step + 1u64);
                 append_substs_desc(entries, outcome.next_len, step + 1u64, total)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine register_claims(
@@ -359,15 +368,17 @@ public machine test_substitution_and_claim_rows()
     ) -> u64
         requires step <= total && total <= 40u64 && parity <= 1u64
         terminates by total - step
-        crashes? Trap {
-        transition step < total {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step < total {
             false -> length,
             true -> {
                 let outcome: |ft|::FrontierRegisterResult = |ft|::frontier_register_claim(claims, length, step * 2u64 + parity);
                 assert_true(outcome.ok && outcome.next_len == parity * total + step + 1u64);
                 register_claims(claims, parity, outcome.next_len, step + 1u64, total)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine consume_remaining_claims(
@@ -378,21 +389,23 @@ public machine test_substitution_and_claim_rows()
     )
         requires step <= total && total <= 80u64
         terminates by total - step
-        crashes? Trap {
-        transition step < total {
+        crashes? Trap
+    {
+        match step < total {
             false -> {},
             true -> {
                 let fresh: bool8 = |ft|::frontier_consume_claim(claims, length, step);
                 assert_true(fresh == (step != 10u64));
                 consume_remaining_claims(claims, length, step + 1u64, total)
             }
-        }
+        };
     }
 }
 
 public machine test_storage_index_promotion_and_capacity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. StorageWriteTable promotion (80 entries, non-power-of-two 160 slots).
     mutable w_entries: [|st|::StorageWriteBucket; 80];
     mutable w_slots: [u64; 160];
@@ -531,8 +544,9 @@ public machine test_storage_index_promotion_and_capacity()
     ) -> |st|::StorageWriteUpdateResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap {
-        transition step == limit {
+        crashes? Trap
+    {
+        let selected_outcome: |st|::StorageWriteUpdateResult = match step == limit {
             true -> |st|::StorageWriteUpdateResult { ok: true, entry_count: count },
             false -> {
                 let outcome: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
@@ -545,7 +559,8 @@ public machine test_storage_index_promotion_and_capacity()
                 assert_true(outcome.ok && outcome.entry_count == step + 1u64);
                 fill_writes(entries, outcome.entry_count, slots, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine fill_visited(
@@ -557,8 +572,9 @@ public machine test_storage_index_promotion_and_capacity()
     ) -> |st|::VisitedReadInsertResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
-        crashes? Trap {
-        transition step == limit {
+        crashes? Trap
+    {
+        let selected_outcome: |st|::VisitedReadInsertResult = match step == limit {
             true -> |st|::VisitedReadInsertResult { ok: true, inserted: true, entry_count: count },
             false -> {
                 let outcome: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(
@@ -574,13 +590,15 @@ public machine test_storage_index_promotion_and_capacity()
                 assert_true(outcome.ok && outcome.inserted && outcome.entry_count == step + 1u64);
                 fill_visited(entries, outcome.entry_count, slots, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 }
 
 public machine test_storage_trace_heapsort_compaction_and_capacity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 160 reverse-ordered writes (two interleaved waves of 80 distinct terms: 1080..1001, then 1080..1001)
     // into an exact-capacity 80-slot output buffer exercises mid-stream heapsort compaction + dedup at capacity.
     mutable writes: [|st|::StorageWriteRow; 161] = zero_value::<[|st|::StorageWriteRow; 161]>();
@@ -622,8 +640,9 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
         index: u64
     )
         requires buffer.length >= 160u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 let term: u64 = 1080u64 - index;
@@ -639,7 +658,7 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
                 };
                 fill_reverse_waves(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_sorted_terms(
@@ -648,20 +667,22 @@ public machine test_storage_trace_heapsort_compaction_and_capacity()
     )
         requires terms.length >= 80u64 && index <= 80u64
         terminates by 80u64 - index
-        crashes? Trap {
-        transition index < 80u64 {
+        crashes? Trap
+    {
+        match index < 80u64 {
             false -> {},
             true -> {
                 assert_true(terms[index] == 1001u64 + index);
                 verify_sorted_terms(terms, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_canonicalize_capture_table_heapsort_48_reverse()
     satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|fc|::FlatCaptureRow; 48];
     fill_rev_rows(@mutable rows[..], 0u64);
 
@@ -678,8 +699,9 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
         index: u64
     )
         requires buffer.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        match index < 48u64 {
             false -> {},
             true -> {
                 let rev: u64 = 47u64 - index;
@@ -690,7 +712,7 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
                 };
                 fill_rev_rows(buffer, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_asc_rows(
@@ -699,8 +721,9 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
     )
         requires buffer.length >= 48u64 && entry_index <= 48u64
         terminates by 48u64 - entry_index
-        crashes? Trap {
-        transition entry_index < 48u64 {
+        crashes? Trap
+    {
+        match entry_index < 48u64 {
             false -> {},
             true -> {
                 let position: |fc|::CapturePosition = |fc|::CapturePosition {
@@ -711,6 +734,6 @@ public machine test_canonicalize_capture_table_heapsort_48_reverse()
                 assert_true(hit.found && hit.index == entry_index && hit.payload_id == 100u64 + entry_index);
                 verify_asc_rows(buffer, entry_index + 1u64)
             }
-        }
+        };
     }
 }

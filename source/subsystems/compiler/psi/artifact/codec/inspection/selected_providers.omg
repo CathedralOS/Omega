@@ -81,11 +81,12 @@ machine install_active_with_choices(
     requires counts.service_schema_count <= tables.service_schemas.length
     requires counts.provider_candidate_count <= tables.provider_candidates.length
     requires counts.machine_count <= machines.length
-    requires counts.service_count <= tables.services.length {
+    requires counts.service_count <= tables.services.length
+{
     mutable surface: Surface;
     let candidates: u64 = counts.provider_candidate_count;
     let choices: u64 = counts.provider_selection_count;
-    transition {
+    let outcome: bool8 = match {
         candidates > surface.methods.length || bodies.length > synchronous.length -> false,
         _ -> {
             clear(bodies, 0);
@@ -106,7 +107,8 @@ machine install_active_with_choices(
                 0
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine install_with_externals(
@@ -123,7 +125,7 @@ public machine install_with_externals(
     let candidates: u64 = counts.provider_candidate_count;
     let choices: u64 = counts.provider_selection_count;
     let schemas: u64 = counts.service_schema_count;
-    transition {
+    let outcome: bool8 = match {
         target.length == 0 || bodies.length == 0 || bodies.length != counts.boundary_machine_count || bodies.length > boundary_machines.length -> false,
         choices > tables.provider_selections.length || schemas > tables.service_schemas.length -> false,
         candidates > tables.provider_candidates.length -> false,
@@ -131,7 +133,7 @@ public machine install_with_externals(
         counts.provider_export_count != 0 || counts.external_provider_count != 0 || counts.provider_instance_requirements_count != 0 -> false,
         !checked_bodies(@tables.provider_candidates[..candidates], @machines[..counts.machine_count], 0) -> false,
         _ -> {
-            transition bodies.length <= SMALL_SYNCHRONOUS_CHOICES {
+            match bodies.length <= SMALL_SYNCHRONOUS_CHOICES {
                 true -> {
                     mutable synchronous: [SynchronousChoice; SMALL_SYNCHRONOUS_CHOICES];
                     install_active_with_choices(
@@ -150,7 +152,8 @@ public machine install_with_externals(
                 false -> install_active_large_choices(bytes, target, names, counts, tables, boundary_machines, machines, external_boundaries, bodies)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_active_large_choices(
@@ -169,7 +172,8 @@ machine install_active_large_choices(
         && counts.service_schema_count <= tables.service_schemas.length
         && counts.provider_selection_count <= tables.provider_selections.length
         && counts.provider_candidate_count <= tables.provider_candidates.length
-        && counts.machine_count <= machines.length {
+        && counts.machine_count <= machines.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = bodies.length;
     mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
@@ -181,14 +185,15 @@ machine clear(
     index: u64
 )
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition index < bodies.length {
+    terminates by bodies.length - index
+{
+    match index < bodies.length {
         true -> {
             bodies[index] = |scope|::ProviderBody { .. };
             clear(bodies, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 // Match candidates() even for declarations not selected on this target.
@@ -198,19 +203,21 @@ machine checked_bodies(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: |providers|::ProviderCandidateRow = rows[index];
             let slot: u64 = |catalog|::retained_machine_index(machines, row.candidate);
-            transition {
+            match {
                 slot >= machines.length || row.candidate_identity == 0 -> false,
                 !machines[slot].contract.has_declaration || machines[slot].contract.declaration_callable != row.candidate_identity -> false,
                 _ -> checked_bodies(rows, machines, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // An Alpha operation comes from a checked declaration. Even a matching
@@ -221,7 +228,7 @@ machine stream_contract(
     row: |calling|::BoundaryMachineRow
 ) -> bool8 {
     let read: bool8 = row.execution.tag == |execution|::ALPHA_CONSOLE_READ_BYTE;
-    transition {
+    let outcome: bool8 = match {
         !row.has_declaration || row.has_attachment || row.has_owning_service || row.has_numeric_intrinsic -> false,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.requirement_kind != |calling|::BOUNDARY_REQUIREMENT_MACHINE -> false,
         row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.unconditional_termination || row.declaration_suspends -> false,
@@ -239,7 +246,8 @@ machine stream_contract(
             !row.declaration_blocks && row.parameter_count == 1 && row.scalar_parameter_count == 1 && row.result_tag == |tags|::CALL_RESULT_UNIT
                 && count.status == |errors|::CODEC_OK && count.value == 1 && integer(bytes, @mutable cursor_position, |types|::INT_WIRE_UNSIGNED, 8)
         }
-    }
+    };
+    outcome
 
     machine integer(
         bytes: @[u8],
@@ -256,9 +264,10 @@ machine numeric_type_matches_wire(
     intrinsic_type: @[u8],
     wire_type: |types|::ScalarTypeWire
 ) -> bool8
-    requires intrinsic_type.length == 10u64 {
+    requires intrinsic_type.length == 10u64
+{
     let tag: u8 = intrinsic_type[0u64];
-    match {
+    let outcome: bool8 = match {
         tag == 1u8 -> wire_type.tag == |types|::SCALAR_IEEE_FLOAT && wire_type.sub_tag == |types|::FLOAT_BINARY32,
         tag == 2u8 -> wire_type.tag == |types|::SCALAR_IEEE_FLOAT && wire_type.sub_tag == |types|::FLOAT_BINARY64,
         tag == 0u8 -> {
@@ -273,7 +282,8 @@ machine numeric_type_matches_wire(
             upper_zero && width > 0u64 && width <= 64u64 && wire_type.tag == |types|::SCALAR_INTEGER && wire_type.sub_tag == expected_sign && (wire_type.width_bits as u64) == width
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine conversion_float_sub_op(
@@ -281,14 +291,15 @@ machine conversion_float_sub_op(
     src: @[u8],
     dst: @[u8]
 ) -> u8
-    requires src.length == 10u64 && dst.length == 10u64 {
+    requires src.length == 10u64 && dst.length == 10u64
+{
     let src_tag: u8 = src[0u64];
     let dst_tag: u8 = dst[0u64];
     let src_i32: bool8 = src_tag == 0u8 && src[1u64] == 1u8 && src[2u64] == 32u8 && src[3u64] == 0u8;
     let src_i64: bool8 = src_tag == 0u8 && src[1u64] == 1u8 && src[2u64] == 64u8 && src[3u64] == 0u8;
     let dst_i32: bool8 = dst_tag == 0u8 && dst[1u64] == 1u8 && dst[2u64] == 32u8 && dst[3u64] == 0u8;
     let dst_i64: bool8 = dst_tag == 0u8 && dst[1u64] == 1u8 && dst[2u64] == 64u8 && dst[3u64] == 0u8;
-    match {
+    transition {
         domain == 0u8 && src_i32 && dst_tag == 1u8 -> 20u8,
         domain == 0u8 && src_i32 && dst_tag == 2u8 -> 21u8,
         domain == 0u8 && src_i64 && dst_tag == 1u8 -> 22u8,
@@ -308,7 +319,7 @@ machine numeric_primitive(
     row: |calling|::BoundaryMachineRow
 ) -> |scalar|::ExternalCall {
     let start: u64 = row.numeric_intrinsic_start;
-    transition {
+    let outcome: |scalar|::ExternalCall = match {
         !row.has_declaration || !row.has_numeric_intrinsic || row.has_attachment || row.has_owning_service -> |scalar|::ExternalCall::None,
         row.role != |calling|::BOUNDARY_ROLE_CALLABLE || row.completion != |calling|::BOUNDARY_COMPLETION_NORMAL_RETURN || row.declaration_suspends || row.declaration_blocks ->
             |scalar|::ExternalCall::None,
@@ -319,7 +330,7 @@ machine numeric_primitive(
             let kind: u8 = intrinsic[0u64];
             let first: u8 = intrinsic[1u64];
             let second: u8 = intrinsic[2u64];
-            transition {
+            match {
                 kind == 1u8 && first <= 9u8 && second <= 1u8 && !row.has_crash_routes && row.parameter_count == 2u64 && row.scalar_parameter_count == 2u64 && row.result_tag == |tags|::CALL_RESULT_SCALAR -> {
                     let expected_fmt: u8 = match second == 0u8 {
                         true -> |types|::FLOAT_BINARY32,
@@ -347,7 +358,7 @@ machine numeric_primitive(
                 },
                 kind == 4u8 -> {
                     let sub_op: u8 = conversion_float_sub_op(first, @intrinsic[4u64..14u64], @intrinsic[14u64..24u64]);
-                    transition sub_op == 255u8 {
+                    match sub_op == 255u8 {
                         true -> |scalar|::ExternalCall::NumericFloat { sub_op: 255u8 },
                         false -> {
                             mutable p_pos: |encoding|::WireReader = |encoding|::WireReader { offset: row.scalar_parameters_start };
@@ -374,7 +385,8 @@ machine numeric_primitive(
                 _ -> |scalar|::ExternalCall::None
             }
         }
-    }
+    };
+    outcome
 }
 
 // Preserve the semantic operation even when the native target has no
@@ -384,7 +396,8 @@ machine float_builtin(
     row: |calling|::BoundaryMachineRow,
     encoded: @[u8]
 ) -> |scalar|::ExternalCall
-    requires encoded.length == 24 {
+    requires encoded.length == 24
+{
     let semantic: u8 = |catalogue|::semantic_row(encoded[0], encoded[1]);
     let signature: |catalogue|::Operation = |catalogue|::fixed(semantic);
     let precision: u8 = match encoded[0] == 3 {
@@ -395,7 +408,7 @@ machine float_builtin(
         true -> |types|::FLOAT_BINARY32,
         false -> |types|::FLOAT_BINARY64
     };
-    transition {
+    let outcome: |scalar|::ExternalCall = match {
         precision > 1 || signature.result == 0 || row.has_crash_routes || row.parameter_count != (signature.operands as u64) || row.scalar_parameter_count != row.parameter_count ->
             |scalar|::ExternalCall::None,
         signature.result == |catalogue|::CLASS -> |scalar|::ExternalCall::NumericFloat { sub_op: 255 },
@@ -411,7 +424,7 @@ machine float_builtin(
                 |catalogue|::BOOLEAN -> |types|::boolean_width(ty.value) > 0,
                 _ -> false
             };
-            transition {
+            match {
                 count.status != |errors|::CODEC_OK || count.value != (signature.operands as u64) || !operands(bytes, @mutable parameters, format, count.value) ->
                     |scalar|::ExternalCall::None,
                 tag.status != |errors|::CODEC_OK || tag.value != |tags|::CALL_RESULT_SCALAR || ty.status != |errors|::CODEC_OK || !result_ok ->
@@ -419,7 +432,8 @@ machine float_builtin(
                 _ -> |scalar|::ExternalCall::FloatBuiltin { semantic: semantic, format: format }
             }
         }
-    }
+    };
+    outcome
 
     machine operands(
         bytes: @[u8],
@@ -427,17 +441,19 @@ machine float_builtin(
         format: u8,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let param: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(position, bytes);
-                transition param.status == |errors|::CODEC_OK && param.value.tag == |types|::SCALAR_IEEE_FLOAT && param.value.sub_tag == format {
+                match param.status == |errors|::CODEC_OK && param.value.tag == |types|::SCALAR_IEEE_FLOAT && param.value.sub_tag == format {
                     false -> false,
                     true -> operands(bytes, position, format, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -450,8 +466,9 @@ machine bind_external_boundaries(
     entry_index: u64
 )
     requires entry_index <= bodies.length && bodies.length == boundaries.length
-    terminates by bodies.length - entry_index {
-    transition entry_index < bodies.length {
+    terminates by bodies.length - entry_index
+{
+    match entry_index < bodies.length {
         false -> {},
         true -> {
             // The sealed stream branch owns its full target and import check.
@@ -500,7 +517,7 @@ machine bind_external_boundaries(
             };
             bind_external_boundaries(bytes, alpha, boundaries, external_boundaries, bodies, entry_index + 1)
         }
-    }
+    };
 
     machine find_external(
         ids: @[u64],
@@ -508,7 +525,8 @@ machine bind_external_boundaries(
         at: u64
     ) -> u64
         requires at <= ids.length
-        terminates by ids.length - at {
+        terminates by ids.length - at
+    {
         transition {
             at == ids.length -> ids.length,
             ids[at] == wanted -> at,
@@ -533,10 +551,11 @@ machine choices_for_target(
     index: u64
 ) -> bool8
     requires index <= choices.length
-    terminates by choices.length - index {
-    transition index == choices.length {
+    terminates by choices.length - index
+{
+    let outcome: bool8 = match index == choices.length {
         true -> {
-            transition counts.boundary_machine_count == bodies.length && counts.boundary_machine_count <= boundary_machines.length && counts.provider_candidate_count <= tables.provider_candidates.length {
+            match counts.boundary_machine_count == bodies.length && counts.boundary_machine_count <= boundary_machines.length && counts.provider_candidate_count <= tables.provider_candidates.length {
                 false -> false,
                 true -> {
                     let alpha: bool8 = |views|::view_bytes_equal(target, |views|::FieldSpan { offset: 0, length: target.length }, "alpha_bootstrap");
@@ -549,7 +568,7 @@ machine choices_for_target(
             let choice: |providers|::ProviderSelectionRow = choices[index];
             let label: |views|::FieldSpan = |views|::FieldSpan { offset: choice.target_start, length: choice.target_length };
             let selected: bool8 = |views|::view_bytes_equal(bytes, label, target);
-            transition {
+            match {
                 !selected && !surface.needs_agreement ->
                     choices_for_target(
                         bytes,
@@ -570,7 +589,7 @@ machine choices_for_target(
                 counts.service_schema_count > tables.service_schemas.length -> false,
                 _ -> {
                     let at: u64 = schema_slot(@tables.service_schemas[..counts.service_schema_count], choice, 0);
-                    transition at < counts.service_schema_count && at < tables.service_schemas.length {
+                    match at < counts.service_schema_count && at < tables.service_schemas.length {
                         false -> false,
                         true -> {
                             let row: |providers|::ServiceSchemaRow = tables.service_schemas[at];
@@ -578,7 +597,7 @@ machine choices_for_target(
                             surface.package_offset = 0;
                             surface.package_key = |logical|::NO_PACKAGE;
                             surface.has_method = false;
-                            transition {
+                            match {
                                 decoded.status != 0 || decoded.offset != row.end || decoded.header.identity_count as u64 > surface.names.length -> false,
                                 surface.needs_agreement && !review_service(bytes, names, tables, boundary_machines, counts.service_count, choice, decoded, surface, synchronous, bodies.length) ->
                                     false,
@@ -606,7 +625,8 @@ machine choices_for_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The requested target installed every body. Synchronous calls additionally
@@ -618,14 +638,16 @@ machine covered(
     index: u64
 ) -> bool8
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition {
+    terminates by bodies.length - index
+{
+    let outcome: bool8 = match {
         index == bodies.length -> true,
         index >= selected.length || (bodies[index].callee == 0 && !bodies[index].is_process_exit && bodies[index].external in |scalar|::ExternalCall::None) ->
             false,
         selected[index].required && (bodies[index].callee == 0 || !selected[index].covered || !candidates(rows, bodies[index], selected[index], 0)) -> false,
         _ -> covered(bodies, selected, rows, index + 1)
-    }
+    };
+    outcome
 
     machine candidates(
         rows: @[|providers|::ProviderCandidateRow],
@@ -634,7 +656,8 @@ machine covered(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             rows[index].boundary == body.boundary && rows[index].provider_identity == selected.provider && rows[index].provider_declaration == selected.declaration && rows[index].candidate != body.callee ->
@@ -650,7 +673,8 @@ machine schema_slot(
     index: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> index,
         rows[index].declaration == choice.schema_declaration && rows[index].application == choice.schema_application -> index,
@@ -669,14 +693,15 @@ machine same_name(
 ) -> bool8 {
     let index: u64 = id as u64;
     let slot: u64 = (key as u64) -| 1;
-    transition id != 0 && index < names.length && key != 0 && slot < local.length {
+    let outcome: bool8 = match id != 0 && index < names.length && key != 0 && slot < local.length {
         false -> false,
         true -> {
             let name: |prefix|::IdentitySlot = names[index];
             let text: |wire|::ByteSpan = local[slot];
             name.start < name.end && name.end - name.start == text.len && |wire|::spans_equal_loop(bytes, name.start, text.start, text.len)
         }
-    }
+    };
+    outcome
 }
 
 machine methods(
@@ -694,8 +719,9 @@ machine methods(
     cursor: u64,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         left == 0 -> cursor == schema_row.offset,
         counts.provider_candidate_count > tables.provider_candidates.length -> false,
         _ -> {
@@ -722,7 +748,7 @@ machine methods(
                         0
                     )
             };
-            transition {
+            match {
                 count > surface.methods.length -> false,
                 _ -> {
                     let selected: |logical|::MethodSelectionResult = |logical|::select_method_realization(
@@ -740,7 +766,7 @@ machine methods(
                     );
                     surface.has_method = true;
                     surface.package_key = selected.chosen_package;
-                    transition selected.status == |logical|::SEL_OK_CHECKED {
+                    match selected.status == |logical|::SEL_OK_CHECKED {
                         true ->
                             methods(
                                 bytes,
@@ -762,7 +788,8 @@ machine methods(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -783,15 +810,16 @@ machine collect(
     count: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     let used: u64 = schema_row.header.identity_count as u64;
     let failed: u64 = surface.methods.length +| 1;
-    transition {
+    let outcome: u64 = match {
         index == rows.length -> count,
         used > surface.names.length || count >= surface.methods.length -> failed,
         _ -> {
             let row: |providers|::ProviderCandidateRow = rows[index];
-            transition {
+            match {
                 row.provider_identity != choice.provider_identity || row.provider_declaration != choice.provider_declaration || row.receiving_application != choice.schema_application || !same_name(bytes, names, row.source_requirement_identity, @surface.names[..used], key) ->
                     collect(
                         bytes,
@@ -814,7 +842,7 @@ machine collect(
                 _ -> {
                     let slot: u64 = |scope|::boundary_index(@boundary_machines[..counts.boundary_machine_count], row.boundary, 0);
                     let body: u64 = |catalog|::retained_machine_index(@machines[..counts.machine_count], row.candidate);
-                    transition {
+                    match {
                         slot >= counts.boundary_machine_count || slot >= boundary_machines.length || slot >= bodies.length || slot >= synchronous.length || slot >= 4294967295u64 ->
                             failed,
                         body >= counts.machine_count || body >= machines.length -> failed,
@@ -874,7 +902,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only equality with the first package matters. A second distinct digest
@@ -885,7 +914,7 @@ machine package_identity(
     surface: @mutable Surface
 ) -> u32 {
     let at: u64 = row.source_candidate_package_offset;
-    transition {
+    let outcome: u32 = match {
         !row.has_source_candidate_package -> |logical|::NO_PACKAGE,
         surface.package_offset == 0 -> {
             surface.package_offset = at;
@@ -893,7 +922,8 @@ machine package_identity(
         },
         |wire|::spans_equal_loop(bytes, surface.package_offset, at, 32) -> 1u32,
         _ -> 2u32
-    }
+    };
+    outcome
 }
 
 machine install_body(
@@ -904,7 +934,7 @@ machine install_body(
     body: |contracts|::MachineContractSummary,
     result: @mutable |scope|::ProviderBody
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         |execution|::is_alpha_stream(boundary.execution) -> false,
         !local_body(bytes, qualifications, row, boundary, body) || boundary.has_crash_routes != (body.crash_route_count != 0) -> false,
         _ -> {
@@ -912,7 +942,7 @@ machine install_body(
                 true -> unconditional_mask(bytes, boundary.crash_routes_start),
                 false -> 0
             };
-            transition {
+            match {
                 boundary.has_crash_routes && (mask == 0 || mask == 255 || body.crash_route_count != |scalar|::crash_cause_count(mask as u64) || mask != unconditional_mask(bytes, body.crash_routes_start)) ->
                     false,
                 _ -> {
@@ -927,7 +957,8 @@ machine install_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An unconditional route has no formal operands. Guarded routes need
@@ -954,10 +985,11 @@ machine unconditional_mask(
         mutable empty: |locals|::Locals;
         mutable predicates: |routes|::RoutePredicates;
         let mask: u8 = |routes|::read(bytes, @mutable cursor_position, @empty, @mutable predicates);
-        match |routes|::unconditional(predicates) {
+        let outcome: u8 = match |routes|::unconditional(predicates) {
             true -> mask,
             false -> 255
-        }
+        };
+        outcome
     }
 }
 
@@ -1009,7 +1041,7 @@ machine same_reach(
     body: |contracts|::MachineContractSummary
 ) -> bool8 {
     let count: u64 = boundary.fixed_reach_count;
-    transition {
+    let outcome: bool8 = match {
         boundary.synchronous_count != body.published_synchronous_entry_count || boundary.synchronous_count > bytes.length / 8 -> false,
         boundary.synchronous_count != 0 && !|wire|::spans_equal_loop(bytes, boundary.synchronous_start, body.published_synchronous_entries_start, 4 +| (boundary.synchronous_count *| 8)) ->
             false,
@@ -1025,7 +1057,8 @@ machine same_reach(
                 size
             )
         }
-    }
+    };
+    outcome
 }
 
 // A fused call transfers the argument directly to the selected machine.
@@ -1044,7 +1077,7 @@ machine scalar_domains_match(
         true -> 0,
         false -> boundary.predicates.requires_start
     };
-    transition {
+    let outcome: bool8 = match {
         count != body.scalar_parameter_count || start > end || end > bytes.length -> false,
         count == 0 -> start == 0,
         boundary.crash_routes_start > bytes.length || body.parameter_order_start > bytes.length -> false,
@@ -1074,7 +1107,8 @@ machine scalar_domains_match(
                 count
             )
         }
-    }
+    };
+    outcome
 
     machine match_parameters(
         qualifications: @|prelude|::QualificationRows,
@@ -1088,13 +1122,14 @@ machine scalar_domains_match(
         count: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: bool8 = match {
             index == count -> declared.offset == carriers.length && provided.offset == values.length && required.offset == domains.length,
             _ -> {
                 let parameter: |types|::ReadScalarTypeResult = |types|::decode_scalar_type_wire(declared, carriers);
                 let formal: |contracts|::ScalarDeclaration = |contracts|::decode_value_declaration(provided, values);
-                transition {
+                match {
                     parameter.status != 0 || formal.status != 0 -> false,
                     parameter.value.tag != formal.scalar_type.tag || parameter.value.sub_tag != formal.scalar_type.sub_tag || parameter.value.width_bits != formal.scalar_type.width_bits || parameter.value.contract_id != formal.scalar_type.contract_id ->
                         false,
@@ -1102,7 +1137,8 @@ machine scalar_domains_match(
                     _ -> match_parameters(qualifications, carriers, declared, values, provided, domains, required, index + 1, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches_requirement(
@@ -1132,7 +1168,7 @@ machine scalar_contract(
 ) -> bool8 {
     let required: |contracts|::ScalarPredicates = boundary.predicates;
     let actual: |contracts|::ScalarPredicates = body.predicates;
-    transition {
+    let outcome: bool8 = match {
         !boundary.has_contract_clauses -> body.requires_count == 0,
         body.source_checked_requires_count != 0 || body.erased_scalar_formal_count != 0 || body.erased_proof_formal_count != 0 || body.outcome_specific_ensures_count != 0 ->
             false,
@@ -1156,7 +1192,8 @@ machine scalar_contract(
                 body.ensures_count
             )
         }
-    }
+    };
+    outcome
 }
 
 // Only the implementation has proof IDs. Compare each canonical statement
@@ -1169,8 +1206,9 @@ machine guarantees(
     provided_end: u64,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         left == 0 -> expected.offset == expected_end && provided.offset == provided_end,
         expected.offset >= expected_end || provided.offset >= provided_end || provided_end > bytes.length || expected_end > bytes.length -> false,
         |encoding|::read_id(provided, @bytes[..provided_end]).status != 0 -> false,
@@ -1178,7 +1216,7 @@ machine guarantees(
             let at: u64 = provided.offset;
             let status: u8 = |tables|::read(provided, @bytes[..provided_end], |tables|::Mode::Framed).status;
             let size: u64 = provided.offset -| at;
-            transition {
+            match {
                 status != 0 || size == 0 || size > expected_end -| expected.offset || !|wire|::spans_equal_loop(bytes, expected.offset, at, size) -> false,
                 _ -> {
                     expected.offset = expected.offset +| size;
@@ -1186,7 +1224,8 @@ machine guarantees(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine belongs(
@@ -1199,7 +1238,7 @@ machine belongs(
     local: @[|wire|::ByteSpan]
 ) -> bool8 {
     let receivers: u64 = schema_row.header.value.receiver_count as u64;
-    transition {
+    let outcome: bool8 = match {
         receivers == 0 || !boundary.has_owning_service -> true,
         _ ->
             matches_receiver(
@@ -1210,7 +1249,8 @@ machine belongs(
                 schema_row.header.offset,
                 receivers
             )
-    }
+    };
+    outcome
 }
 
 machine matches_receiver(
@@ -1221,18 +1261,20 @@ machine matches_receiver(
     cursor: u64,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition left == 0 || id == 0 {
+    terminates by left
+{
+    let outcome: bool8 = match left == 0 || id == 0 {
         true -> false,
         false -> {
             let item: |receiver|::Decoded = |receiver|::decode(bytes, cursor);
-            transition {
+            match {
                 item.code != |wire|::OK -> false,
                 same_name(bytes, names, id, local, item.value.application) || same_name(bytes, names, id, local, item.value.trait_name) -> true,
                 _ -> matches_receiver(bytes, names, id, local, item.offset, left - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match local_provider_choice in the Rust synchronization scan. Every
@@ -1249,8 +1291,9 @@ machine synchronous_entries(
     boundary_index: u64
 ) -> bool8
     requires boundary_index <= boundaries.length
-    terminates by boundaries.length - boundary_index {
-    transition {
+    terminates by boundaries.length - boundary_index
+{
+    let outcome: bool8 = match {
         boundary_index == boundaries.length -> true,
         boundary_index >= synchronous.length -> false,
         boundaries[boundary_index].synchronous_count == 0 ->
@@ -1260,13 +1303,14 @@ machine synchronous_entries(
             synchronous[boundary_index].required = true;
             mutable reader: |encoding|::WireReader = |encoding|::WireReader { offset: boundaries[boundary_index].synchronous_start };
             let count: |encoding|::ReadU32Result = |encoding|::read_u32(@mutable reader, bytes);
-            transition {
+            match {
                 count.status != 0 || count.value as u64 != boundaries[boundary_index].synchronous_count -> false,
                 !services(bytes, tables, service_count, @mutable reader, boundaries, synchronous, count.value) -> false,
                 _ -> synchronous_entries(bytes, tables, service_count, boundaries, surface, synchronous, boundary_index + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine services(
         bytes: @[u8],
@@ -1277,17 +1321,19 @@ machine synchronous_entries(
         choices: @mutable [SynchronousChoice],
         remaining: u32
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let id: |encoding|::ReadU64Result = |encoding|::read_id(reader, bytes);
-                transition {
+                match {
                     id.status != 0 || |scope|::service_identity(tables, id.value, service_count) == 0 || !leaves(boundaries, choices, id.value, 0) -> false,
                     _ -> services(bytes, tables, service_count, reader, boundaries, choices, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine leaves(
@@ -1297,8 +1343,9 @@ machine synchronous_entries(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match {
             row_index == rows.length -> true,
             !rows[row_index].has_owning_service || rows[row_index].owning_service != service -> leaves(rows, choices, service, row_index + 1),
             row_index >= choices.length || rows[row_index].synchronous_count != 0 -> false,
@@ -1306,7 +1353,8 @@ machine synchronous_entries(
                 choices[row_index].required = true;
                 leaves(rows, choices, service, row_index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1315,7 +1363,8 @@ machine has_synchronous_entries(
     index: u64
 ) -> bool8
     requires index <= boundaries.length
-    terminates by boundaries.length - index {
+    terminates by boundaries.length - index
+{
     transition {
         index == boundaries.length -> false,
         boundaries[index].synchronous_count != 0 -> true,
@@ -1330,16 +1379,16 @@ public machine verify_synchronous_entries(
     service_count: u64,
     boundary_count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         service_count > tables.services.length || boundary_count > boundary_machines.length -> false,
         service_count == 0 || boundary_count == 0 -> true,
         _ -> {
             let boundaries: @[|calling|::BoundaryMachineRow] = @boundary_machines[..boundary_count];
-            transition !has_synchronous_entries(boundaries, 0) {
+            match !has_synchronous_entries(boundaries, 0) {
                 true -> true,
                 false -> {
                     mutable surface: Surface;
-                    transition boundary_count <= SMALL_SYNCHRONOUS_CHOICES {
+                    match boundary_count <= SMALL_SYNCHRONOUS_CHOICES {
                         true -> {
                             mutable synchronous: [SynchronousChoice; SMALL_SYNCHRONOUS_CHOICES];
                             synchronous_entries(bytes, tables, service_count, boundaries, @mutable surface, @mutable synchronous[..], 0)
@@ -1349,7 +1398,8 @@ public machine verify_synchronous_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_synchronous_entries_large(
@@ -1360,7 +1410,8 @@ machine verify_synchronous_entries_large(
     surface: @mutable Surface,
     boundary_count: u64
 ) -> bool8
-    requires service_count <= tables.services.length {
+    requires service_count <= tables.services.length
+{
     mutable cold_frame_guard: [u64; 513];
     cold_frame_guard[0] = boundary_count;
     mutable synchronous: [SynchronousChoice; |catalog|::MAX_MACHINES];
@@ -1372,7 +1423,7 @@ machine agree(
     choice: |providers|::ProviderSelectionRow,
     covered: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         choice.provider_identity == 0 || choice.provider_declaration == 0 -> false,
         slot.provider != 0 && (slot.provider != choice.provider_identity || slot.declaration != choice.provider_declaration) -> false,
         _ -> {
@@ -1381,7 +1432,8 @@ machine agree(
             slot.covered = slot.covered || covered;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Only the requested target installs a body. All selections covering a
@@ -1398,8 +1450,9 @@ machine review_service(
     synchronous: @mutable [SynchronousChoice],
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > synchronous.length || count > boundary_machines.length || decoded.header.identity_count as u64 > surface.names.length -> false,
         !synchronous[count - 1].required -> review_service(bytes, names, tables, boundary_machines, services, choice, decoded, surface, synchronous, count - 1),
@@ -1414,11 +1467,12 @@ machine review_service(
                 decoded.header.offset,
                 decoded.header.value.receiver_count as u64
             );
-            transition {
+            match {
                 !row.has_owning_service || service == 0 -> false,
                 covers && !agree(@mutable synchronous[count - 1], choice, true) -> false,
                 _ -> review_service(bytes, names, tables, boundary_machines, services, choice, decoded, surface, synchronous, count - 1)
             }
         }
-    }
+    };
+    outcome
 }

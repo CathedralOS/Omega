@@ -24,7 +24,7 @@ machine sat_add_u64(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match right <= max_u64 - left {
+    transition right <= max_u64 - left {
         true -> left + right,
         false -> max_u64
     }
@@ -34,7 +34,7 @@ machine sat_sub_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left - right,
         false -> 0u64
     }
@@ -131,5 +131,5 @@ public machine record_build_execution(
         _ -> {
             count.provider_default_executions = sat_add_u64(count.provider_default_executions, 1u64);
         }
-    }
+    };
 }

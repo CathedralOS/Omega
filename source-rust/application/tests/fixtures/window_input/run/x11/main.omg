@@ -74,14 +74,14 @@ public machine main()
     blocks?
     terminates? {
     mutable window: |api|::Window;
-    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+    match |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             send_test(@window);
             // Waiting twice must leave the first queued message intact.
             let ready: bool8 = blocks? |api|::WindowHost::wait(@window) && blocks? |api|::WindowHost::wait(@window);
             let correct: bool8 = ready && drain(@mutable window, 0, 256);
             |api|::WindowHost::close(@mutable window);
-            transition correct && window.backend == 0 {
+            match correct && window.backend == 0 {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -91,7 +91,7 @@ public machine main()
         false -> {
             |process|::ProcessExit::exit_process(77);
         }
-    }
+    };
 }
 
 machine drain(
@@ -132,7 +132,7 @@ machine checked(
     event: @|api|::Event
 ) -> u32 {
     let buttons: |input|::PointerButtons = event.input.motion_buttons;
-    transition {
+    let outcome: u32 = match {
         event.kind == |input|::FOCUS && event.input.focused -> 32,
         event.input.timestamp_ms != 0xFFFF_FFFE -> 0,
         event.kind == |input|::KEY && event.input.physical == 4 && event.input.pressed -> 1,
@@ -142,7 +142,7 @@ machine checked(
         event.kind == |input|::MOTION && event.input.horizontal == 12.0 && !buttons.left && !buttons.right && !buttons.side_two -> 64,
         event.kind == |input|::BUTTON && event.input.button == 1 && event.input.pressed && event.input.click_count == 0 -> 8,
         event.kind == |input|::SCROLL && event.input.vertical == 1.0 -> {
-            transition event.input.scroll_position {
+            match event.input.scroll_position {
                 |input|::ScrollPosition::Client { x, y } ->
                     match x == -12.0 && y == 17.0 {
                         true -> 16,
@@ -152,5 +152,6 @@ machine checked(
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 }

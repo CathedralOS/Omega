@@ -25,10 +25,11 @@ machine at_contextual(
     index: u64,
     word: @[u8]
 ) -> bool8 {
-    transition |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
+    let outcome: bool8 = match |tokens|::code_at(kinds, index) == |tokens|::KIND_IDENTIFIER {
         false -> false,
         true -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, index)), word)
-    }
+    };
+    outcome
 }
 
 public machine assembly_prefix(
@@ -48,19 +49,21 @@ public machine starts_machine_declaration(
     index: u64
 ) -> bool8
     requires index <= kinds.length
-    terminates by kinds.length - index {
-    transition index < kinds.length {
+    terminates by kinds.length - index
+{
+    let outcome: bool8 = match index < kinds.length {
         false -> false,
         true -> {
             let kind: u8 = kinds[index];
-            transition {
+            match {
                 kind == MACHINE || assembly_prefix(source, stream, kinds, index) -> true,
                 kind == PUBLIC || |tokens|::compact_is_trivia(kind) || at_contextual(source, stream, kinds, index, "boundary") ->
                     starts_machine_declaration(source, stream, kinds, index + 1u64),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_retired_entry_signature_tail(
@@ -70,7 +73,7 @@ machine is_retired_entry_signature_tail(
     index: u64
 ) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, index);
-    transition {
+    let outcome: bool8 = match {
         kind == |delimiters|::LEFT_BRACE || kind == ARROW -> true,
         kind == |tokens|::KIND_IDENTIFIER -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, index));
@@ -82,7 +85,8 @@ machine is_retired_entry_signature_tail(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // An entry call with nested arguments is an ordinary statement unless
@@ -94,14 +98,15 @@ machine starts_retired_entry_member(
     after_name: u64
 ) -> bool8 {
     let kind: u8 = |tokens|::code_at(kinds, after_name);
-    transition {
+    let outcome: bool8 = match {
         |tokens|::compact_is_identifier_for_parser(kind) -> true,
         kind == |delimiters|::LEFT_PAREN -> {
             let close: u64 = |delimiters|::closing_parenthesis(kinds, after_name);
             is_retired_entry_signature_tail(source, stream, kinds, |tokens|::following(kinds, close))
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine classify_machine_body_member_start(
@@ -110,11 +115,12 @@ public machine classify_machine_body_member_start(
     start: u64,
     end: u64
 ) -> u8
-    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    requires stream.finished && start <= end && end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
     let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, end);
     let first: u64 = |tokens|::stream_next_semantic(stream, start, end);
     let kind: u8 = |tokens|::code_at(kinds, first);
-    transition {
+    let outcome: u8 = match {
         kind == |delimiters|::RIGHT_BRACE -> BODY_MEMBER_END_OF_BODY,
         kind == MACHINE -> BODY_MEMBER_NESTED_MACHINE,
         kind == PUBLIC ->
@@ -126,7 +132,8 @@ public machine classify_machine_body_member_start(
             BODY_MEMBER_REFUSE_RETIRED_STATE,
         kind == |tokens|::KIND_IDENTIFIER -> contextual_member(source, stream, kinds, first, |text|::spelling(source, |tokens|::stream_span(stream, first))),
         _ -> BODY_MEMBER_STATEMENT
-    }
+    };
+    outcome
 
     // Keep ordinary statement heads on the single-spelling path. Only
     // contextual words need to inspect the following token.
@@ -137,7 +144,7 @@ public machine classify_machine_body_member_start(
         first: u64,
         word: @[u8]
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             |keywords|::lexeme_equals(word, "entry") && starts_retired_entry_member(source, stream, kinds, |tokens|::following(kinds, first)) ->
                 BODY_MEMBER_REFUSE_RETIRED_ENTRY,
             |keywords|::lexeme_equals(word, "asm") && |tokens|::code_at(kinds, |tokens|::following(kinds, first)) == MACHINE -> BODY_MEMBER_NESTED_MACHINE,
@@ -151,6 +158,7 @@ public machine classify_machine_body_member_start(
                 }
             },
             _ -> BODY_MEMBER_STATEMENT
-        }
+        };
+        outcome
     }
 }

@@ -33,8 +33,14 @@ public machine start(
 public machine release(
     args: Arguments
 )
-    reaches |vm|::OsPageMemory {
-    let { index as _, verbose as _, build_directories, product_directories } = move args;
+    reaches |vm|::OsPageMemory
+{
+    let {
+        index as _,
+        verbose as _,
+        build_directories,
+        product_directories
+    } = move args;
     |directories|::release(move build_directories);
     |directories|::release(move product_directories);
 }
@@ -43,13 +49,14 @@ public machine next_value(
     args: @mutable Arguments,
     output: @mutable [u8]
 ) -> |argv|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let index: u64 = args.index;
     let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, output);
-    transition next {
+    let outcome: |argv|::ArgumentRead = match next {
         |argv|::ArgumentRead::End -> |argv|::ArgumentRead::End,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition index < 18446744073709551615u64 && length <= output.length {
+            match index < 18446744073709551615u64 && length <= output.length {
                 false -> |argv|::ArgumentRead::Error,
                 true -> {
                     args.index = index + 1;
@@ -58,7 +65,8 @@ public machine next_value(
             }
         },
         _ -> |argv|::ArgumentRead::Error
-    }
+    };
+    outcome
 }
 
 public data ValueKind [copy] {
@@ -82,15 +90,16 @@ public machine option_value(
     kind: ValueKind,
     present: bool8
 ) -> OptionValue
-    reaches |process|::ProcessArguments {
-    transition present {
+    reaches |process|::ProcessArguments
+{
+    let outcome: OptionValue = match present {
         true -> OptionValue::Refused { issue: |request|::OptionIssue::DuplicateFlag },
         false -> {
             let index: u64 = args.index;
-            transition next_value(args, scratch) {
+            match next_value(args, scratch) {
                 |argv|::ArgumentRead::End -> OptionValue::Refused { issue: |request|::OptionIssue::MissingValue },
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition {
+                    match {
                         length > scratch.length -> OptionValue::ReadError,
                         !|policies|::take_value_admissible(@scratch[..length]) -> OptionValue::Refused { issue: |request|::OptionIssue::InvalidValue },
                         kind in ValueKind::Path -> OptionValue::Ready { value: index },
@@ -99,7 +108,7 @@ public machine option_value(
                         kind in ValueKind::Text -> OptionValue::Ready { value: index },
                         _ -> {
                             let parsed: |policies|::OptionalU64 = |policies|::parse_u64_decimal(@scratch[..length]);
-                            transition parsed.found {
+                            match parsed.found {
                                 false -> OptionValue::InvalidNumber,
                                 true -> OptionValue::Ready { value: parsed.value }
                             }
@@ -109,7 +118,8 @@ public machine option_value(
                 _ -> OptionValue::ReadError
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine next_argument(
@@ -118,17 +128,18 @@ public machine next_argument(
     literal: bool8
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let index: u64 = args.index;
     let next: |argv|::ArgumentRead = |argv|::ProcessArgumentReader::read_argument(index, output);
-    transition next {
+    let outcome: |argv|::ArgumentRead = match next {
         |argv|::ArgumentRead::End -> |argv|::ArgumentRead::End,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition index < 18446744073709551615u64 && length <= output.length {
+            match index < 18446744073709551615u64 && length <= output.length {
                 false -> |argv|::ArgumentRead::Error,
                 true -> {
                     args.index = index + 1;
-                    transition !literal && |tokens|::bytes_equal(@output[0..length], "--verbose") {
+                    match !literal && |tokens|::bytes_equal(@output[0..length], "--verbose") {
                         true -> {
                             args.verbose = true;
                             next_argument(args, output, false)
@@ -139,18 +150,20 @@ public machine next_argument(
             }
         },
         _ -> |argv|::ArgumentRead::Error
-    }
+    };
+    outcome
 }
 
 public machine take_option_value(
     args: @mutable Arguments,
     destination: @mutable [u8]
 ) -> |argv|::ArgumentRead
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     let raw: |argv|::ArgumentRead = next_value(args, destination);
-    transition raw {
+    let outcome: |argv|::ArgumentRead = match raw {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= destination.length {
+            match length <= destination.length {
                 false -> |argv|::ArgumentRead::Error,
                 true ->
                     match |policies|::take_value_admissible(@destination[0..length]) {
@@ -161,7 +174,8 @@ public machine take_option_value(
         },
         |argv|::ArgumentRead::End -> |argv|::ArgumentRead::End,
         _ -> |argv|::ArgumentRead::Error
-    }
+    };
+    outcome
 }
 
 // Retain the spelling before the next option overwrites the shared buffer.
@@ -171,17 +185,19 @@ public machine take_test_selector(
     kind: |filters|::Kind,
     request: @mutable |filters|::Request
 ) -> |filters|::Result
-    reaches |process|::ProcessArguments {
-    transition next_value(args, scratch) {
+    reaches |process|::ProcessArguments
+{
+    let outcome: |filters|::Result = match next_value(args, scratch) {
         |argv|::ArgumentRead::End -> |filters|::Result::InvalidName,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 true -> |filters|::push(request, kind, @scratch[..length]),
                 false -> |filters|::Result::Capacity
             }
         },
         _ -> |filters|::Result::Capacity
-    }
+    };
+    outcome
 }
 
 // Some parsers keep a root path in output and scan options in scratch.
@@ -191,13 +207,14 @@ public machine unknown_option(
     token: @[u8],
     output: @mutable [u8]
 ) -> |request|::Invocation {
-    transition token.length <= output.length {
+    let outcome: |request|::Invocation = match token.length <= output.length {
         false -> |request|::Invocation::ReadError,
         true -> {
             copy_bytes_loop(token, output, 0);
             |request|::Invocation::UnknownOption { command: command, length: token.length }
         }
-    }
+    };
+    outcome
 }
 
 public machine copy_bytes_loop(
@@ -206,14 +223,15 @@ public machine copy_bytes_loop(
     index: u64
 )
     requires source.length <= destination.length, index <= source.length
-    terminates by source.length - index {
-    transition index >= source.length {
+    terminates by source.length - index
+{
+    match index >= source.length {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_bytes_loop(source, destination, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_guest_arguments_loop(
@@ -221,11 +239,12 @@ machine validate_guest_arguments_loop(
     scratch: @mutable [u8]
 ) -> bool8
     reaches |process|::ProcessArguments
-    terminates? {
-    transition next_value(args, scratch) {
+    terminates?
+{
+    let outcome: bool8 = match next_value(args, scratch) {
         |argv|::ArgumentRead::End -> true,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> false,
                 true ->
                     match |policies|::guest_argument_valid(@scratch[0u64..length]) {
@@ -235,7 +254,8 @@ machine validate_guest_arguments_loop(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public data SectionRead [copy] {
@@ -248,12 +268,14 @@ public machine take_guest_arguments(
     scratch: @mutable [u8]
 ) -> SectionRead
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let first: u64 = args.index;
-    match validate_guest_arguments_loop(args, scratch) {
+    let outcome: SectionRead = match validate_guest_arguments_loop(args, scratch) {
         true -> SectionRead::Complete { guest_first: first },
         false -> SectionRead::Failed { command: |request|::Invocation::ReadError }
-    }
+    };
+    outcome
 }
 
 public machine take_section(
@@ -263,11 +285,12 @@ public machine take_section(
     run: bool8
 ) -> SectionRead
     reaches |process|::ProcessArguments
-    terminates? {
-    transition next_value(args, scratch) {
+    terminates?
+{
+    let outcome: SectionRead = match next_value(args, scratch) {
         |argv|::ArgumentRead::End -> SectionRead::Complete { guest_first: args.index },
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> SectionRead::Failed { command: |request|::Invocation::ReadError },
                 true -> {
                     let step: |section|::Step = |section|::take(
@@ -277,7 +300,7 @@ public machine take_section(
                         @mutable retained.spans[..],
                         @mutable retained.bytes[..]
                     );
-                    transition step {
+                    match step {
                         |section|::Step::Retained -> take_section(args, scratch, retained, run),
                         |section|::Step::Guest -> take_guest_arguments(args, scratch),
                         |section|::Step::Refused { issue } -> SectionRead::Failed {
@@ -288,5 +311,6 @@ public machine take_section(
             }
         },
         _ -> SectionRead::Failed { command: |request|::Invocation::ReadError }
-    }
+    };
+    outcome
 }

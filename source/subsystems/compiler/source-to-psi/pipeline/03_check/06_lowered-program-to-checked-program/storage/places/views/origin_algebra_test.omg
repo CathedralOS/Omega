@@ -15,8 +15,9 @@ machine assert_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +27,8 @@ machine assert_true(
 
 public machine test_compositional_four_layer_project_join_and_call_transfer()
     satisfies OriginAlgebraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Base owned roots: local 1 (version 10) and local 2 (version 20).
     let root_left_atoms: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 1u64, root_version: 10u64, step_start: 0u64, step_len: 0u64, permission: |oa|::PERM_OWNED }];
     let root_right_atoms: [|oa|::OriginAtom; 1] = [|oa|::OriginAtom { root_place: 2u64, root_version: 20u64, step_start: 0u64, step_len: 0u64, permission: |oa|::PERM_OWNED }];
@@ -139,7 +141,8 @@ public machine test_compositional_four_layer_project_join_and_call_transfer()
 
 public machine test_origin_algebra_negative_refusals_and_conflicts()
     satisfies OriginAlgebraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let parent_steps: [|oa|::OriginStep; 2] = [
         |oa|::OriginStep { kind: |oa|::STEP_FIELD, selector: 1u64, extent: 0u64 },
         |oa|::OriginStep { kind: |oa|::STEP_SUBSLICE, selector: 2u64, extent: 4u64 }

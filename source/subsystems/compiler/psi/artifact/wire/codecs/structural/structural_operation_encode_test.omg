@@ -23,7 +23,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -35,7 +36,8 @@ machine require_true(
 machine require_ok(
     status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(status == |codec|::CODEC_OK);
 }
 
@@ -46,7 +48,8 @@ machine require_delta_and_tag(
     expected_len: u64,
     expected_tag: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match start < buffer.length && end >= start {
         true -> {
             require_true(end - start == expected_len);
@@ -55,7 +58,7 @@ machine require_delta_and_tag(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine fill_bytes(
@@ -64,14 +67,15 @@ machine fill_bytes(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> done(),
         true -> {
             buffer[index] = value;
             fill_bytes(buffer, value, index + 1u64)
         }
-    }
+    };
 
     machine done() {
     }
@@ -83,15 +87,17 @@ machine all_bytes_equal(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         false -> true,
         true ->
             match buffer[index] == value {
                 false -> false,
                 true -> all_bytes_equal(buffer, value, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u32_scalar_type(
@@ -131,7 +137,8 @@ machine write_machine_and_entry_block_header(
     block_id: u64,
     operation_count: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // TerminalMachine fields 1..11
     require_ok(|wire|::write_id(writer, buffer, machine_id));
     require_ok(|wire|::write_u8(writer, buffer, |catalog|::ASSEMBLY_TARGET_ANY));
@@ -160,7 +167,8 @@ machine write_op_prefix_unit(
     buffer: @mutable [u8],
     op_id: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
         buffer,
         writer.offset,
@@ -184,7 +192,8 @@ machine write_op_prefix_scalar(
     value_id: u64,
     scalar_type: |places|::ScalarTypeWire
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
         buffer,
         writer.offset,
@@ -212,7 +221,8 @@ machine write_op_prefix_structural(
     structural_type: u64,
     multiplicity: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let current: |bw|::WireCursor = |bw|::encode_operation_prefix(
         buffer,
         writer.offset,
@@ -256,7 +266,8 @@ machine write_op_prefix_structural_tagged(
     structural_type: u64,
     multiplicity: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercises `block_wire::encode_structural_operation_result` (which emits tag 2 + payload).
     require_ok(|wire|::write_id(writer, buffer, op_id));
     require_ok(|wire|::write_bool(writer, buffer, false)); // static_reach_binding
@@ -287,7 +298,8 @@ machine write_op_suffix_none(
     writer: @mutable |wire|::WireWriter,
     buffer: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|wire|::write_bool(writer, buffer, false)); // suspension_crossing = None
 }
 
@@ -296,7 +308,8 @@ machine write_block_return_unit_and_sentinel(
     buffer: @mutable [u8],
     edge_id: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     mutable head: |tw|::TerminatorHead = |tw|::empty_terminator_head();
     head.tag = |tw|::TAG_RETURN_UNIT;
     head.primary_id = edge_id;
@@ -317,7 +330,8 @@ machine verify_decoded_machine_body(
     expected_block_id: u64,
     expected_op_count: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buffer, 0u64);
     require_true(decoded.status == |codec|::CODEC_OK);
     require_true(decoded.next == expected_end);
@@ -340,7 +354,8 @@ machine verify_decoded_machine_body(
 
 public machine test_boundary_and_structural_call_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 2048];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -447,7 +462,8 @@ public machine test_boundary_and_structural_call_ops_roundtrip()
 
 public machine test_safety_trapping_float_bit_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 3072];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -531,8 +547,9 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     )
         requires opcode >= 22u64, opcode <= 33u64
         terminates by 33u64 - opcode
-        crashes? Trap {
-        transition opcode <= 32u64 {
+        crashes? Trap
+    {
+        match opcode <= 32u64 {
             false -> done(),
             true -> {
                 let op_id: u64 = opcode - 20u64;
@@ -541,7 +558,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
                 write_op_suffix_none(writer, buffer);
                 encode_safety_range(writer, buffer, opcode + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -554,8 +571,9 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     )
         requires cmp <= 6u64
         terminates by 6u64 - cmp
-        crashes? Trap {
-        transition cmp <= 5u64 {
+        crashes? Trap
+    {
+        match cmp <= 5u64 {
             false -> done(),
             true -> {
                 let op_id: u64 = 15u64 + cmp;
@@ -564,7 +582,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
                 write_op_suffix_none(writer, buffer);
                 encode_float_cmp_range(writer, buffer, cmp + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -577,8 +595,9 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     )
         requires prim >= 1u64, prim <= 9u64
         terminates by 9u64 - prim
-        crashes? Trap {
-        transition prim <= 8u64 {
+        crashes? Trap
+    {
+        match prim <= 8u64 {
             false -> done(),
             true -> {
                 let op_id: u64 = 22u64 + prim;
@@ -587,7 +606,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
                 write_op_suffix_none(writer, buffer);
                 encode_trapping_range(writer, buffer, prim + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -600,8 +619,9 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
     )
         requires bit_op <= 4u64
         terminates by 4u64 - bit_op
-        crashes? Trap {
-        transition bit_op <= 3u64 {
+        crashes? Trap
+    {
+        match bit_op <= 3u64 {
             false -> done(),
             true -> {
                 let op_id: u64 = 31u64 + bit_op;
@@ -610,7 +630,7 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
                 write_op_suffix_none(writer, buffer);
                 encode_bit_op_range(writer, buffer, bit_op + 1u64)
             }
-        }
+        };
 
         machine done() {
         }
@@ -625,7 +645,8 @@ public machine test_safety_trapping_float_bit_ops_roundtrip()
 
 public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_writing()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Rust PSIART for [5u64, 42u64] uses operation 64 followed by Ids(1, 2).
     let expected: [u8; 21] = [64, 2, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0, 0, 0];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -666,7 +687,8 @@ public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_
         index: u64
     ) -> bool8
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition {
             left_slice.length != bytes.length -> false,
             index >= left_slice.length -> true,
@@ -678,7 +700,8 @@ public machine test_array_establishment_keeps_order_and_rejects_zero_ids_before_
 
 public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 4096];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
 
@@ -954,7 +977,8 @@ public machine test_structural_aggregate_field_ref_view_ops_roundtrip()
 
 public machine test_shared_byte_field_store_keeps_the_parent_path_and_source_place()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable path: |places|::StructuralPathList;
@@ -991,7 +1015,8 @@ public machine test_shared_byte_field_store_keeps_the_parent_path_and_source_pla
 
 public machine test_collection_lengths_retain_the_structural_argument()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 640];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     mutable result: |places|::ScalarTypeWire = u32_scalar_type();
@@ -1086,7 +1111,8 @@ public machine test_collection_lengths_retain_the_structural_argument()
 
 public machine test_encoder_refusals_zero_partial_writes()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 128];
     fill_bytes(@mutable buffer[..], 165u8, 0u64);
 
@@ -1359,7 +1385,8 @@ machine assert_decode_fails(
     buffer: @[u8],
     expected_status: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let decoded: |catalog|::MachineBodyPrefixResult = |catalog|::decode_machine_body_prefix(buffer, 0u64);
     require_true(decoded.status == expected_status);
     require_true(decoded.next == 0u64);
@@ -1373,14 +1400,15 @@ machine assert_all_truncations_fail(
 )
     requires limit <= buffer.length
     terminates by limit
-    crashes? Trap {
-    transition limit == 0u64 {
+    crashes? Trap
+{
+    match limit == 0u64 {
         true -> done(),
         false -> {
             assert_decode_fails(@buffer[..limit - 1u64], |codec|::CODEC_ERR_UNEXPECTED_END);
             assert_all_truncations_fail(buffer, limit - 1u64)
         }
-    }
+    };
 
     machine done() {
     }
@@ -1392,7 +1420,8 @@ machine patch_byte_at(
     delta: u64,
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match base < buffer.length && delta < buffer.length - base {
         true -> {
             buffer[base + delta] = value;
@@ -1400,12 +1429,13 @@ machine patch_byte_at(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_decoder_refusals_malformed_machine_bodies()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 512];
     mutable empty_ids: [u64; 1];
     mutable empty_args: [|operands|::StructuralArgument; 1];
@@ -1635,11 +1665,13 @@ machine write_constructor(
         layout: |enc|::ConstructorLayout
     ) -> |enc|::ConstructorLayout
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: |enc|::ConstructorLayout = match index < rows.length {
             true -> measure(rows, index + 1, |enc|::include_constructor_field(layout, @rows[index])),
             false -> layout
-        }
+        };
+        outcome
     }
 
     machine write_rows(
@@ -1650,23 +1682,26 @@ machine write_constructor(
         index: u64
     ) -> u8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u8 = match index < rows.length {
             false -> |codec|::CODEC_OK,
             true -> {
                 let status: u8 = |enc|::encode_constructor_field(cursor, out, operation, @rows[index]);
-                transition status == |codec|::CODEC_OK {
+                match status == |codec|::CODEC_OK {
                     true -> write_rows(cursor, out, operation, rows, index + 1),
                     false -> status
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_constructor_checks_the_last_row_and_full_extent_before_writing()
     satisfies StructuralOperationEncodeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|enc|::RecordFieldInitializerWire; 17];
     fill(@mutable rows[..], 0);
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1686,8 +1721,9 @@ public machine test_constructor_checks_the_last_row_and_full_extent_before_writi
         at: u64
     )
         requires at <= items.length
-        terminates by items.length - at {
-        transition at < items.length {
+        terminates by items.length - at
+    {
+        match at < items.length {
             false -> {},
             true -> {
                 items[at] = |enc|::RecordFieldInitializerWire {
@@ -1697,6 +1733,6 @@ public machine test_constructor_checks_the_last_row_and_full_extent_before_writi
                 };
                 fill(items, at + 1)
             }
-        }
+        };
     }
 }

@@ -15,7 +15,7 @@ public data WriteResult [copy] {
 public machine binary_operator_len(
     operation: u8
 ) -> u64 {
-    match operation {
+    transition operation {
         0u8 -> 1u64,
         2u8 -> 1u64,
         3u8 -> 1u64,
@@ -44,7 +44,7 @@ public machine write_binary_operator(
     position: u64
 ) -> WriteResult {
     let byte_length: u64 = binary_operator_len(operation);
-    match byte_length {
+    let outcome: WriteResult = match byte_length {
         1u64 ->
             match position >= out.length {
                 true -> WriteResult { ok: false, written: 0u64 },
@@ -92,7 +92,8 @@ public machine write_binary_operator(
                 }
             },
         _ -> WriteResult { ok: false, written: 0u64 }
-    }
+    };
+    outcome
 }
 
 const UNARY_OPERATOR_BYTE_UNKNOWN: u8 = 0u8;
@@ -101,7 +102,7 @@ const UNARY_OPERATOR_BYTE_UNKNOWN: u8 = 0u8;
 public machine unary_operator_byte(
     operation: u8
 ) -> u8 {
-    match operation == 0u8 {
+    let outcome: u8 = match operation == 0u8 {
         true -> 126u8,
         false ->
             match operation == 1u8 {
@@ -112,14 +113,15 @@ public machine unary_operator_byte(
                         false -> UNARY_OPERATOR_BYTE_UNKNOWN
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Match list framing: 0 = "()", 1 = bare single item (no parens), 2 = "(a, b, ...)".
 public machine match_list_framing_mode(
     item_count: u64
 ) -> u8 {
-    match item_count {
+    transition item_count {
         0u64 -> 0u8,
         1u64 -> 1u8,
         _ -> 2u8
@@ -160,13 +162,31 @@ machine copy_slice_bytes(
     requires dst_start <= destination.length
     requires byte_length <= destination.length - dst_start
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index == byte_length {
+    terminates by byte_length - index
+{
+    transition index == byte_length {
         true -> {},
-        false -> {
-            destination[dst_start + index] = source[src_start + index];
-            copy_slice_bytes(source, src_start, byte_length, index + 1u64, destination, dst_start)
-        }
+        false -> copy_slice_bytes_advance(source, src_start, byte_length, index, destination, dst_start)
+    }
+
+    machine copy_slice_bytes_advance(
+        source: @[u8],
+        src_start: u64,
+        byte_length: u64,
+        index: u64,
+        destination: @mutable [u8],
+        dst_start: u64
+    )
+        requires src_start <= source.length
+        requires byte_length <= source.length - src_start
+        requires dst_start <= destination.length
+        requires byte_length <= destination.length - dst_start
+        requires index <= byte_length
+        terminates by byte_length - index
+        requires index != byte_length
+    {
+        destination[dst_start + index] = source[src_start + index];
+        copy_slice_bytes(source, src_start, byte_length, index + 1u64, destination, dst_start)
     }
 }
 
@@ -181,41 +201,168 @@ machine write_joined_path_step(
     requires starts.length == lens.length
     requires index <= starts.length
     requires out_pos <= out.length
-    terminates by starts.length - index {
-    match index == starts.length {
+    terminates by starts.length - index
+{
+    transition index == starts.length {
         true -> WriteResult { ok: true, written: out_pos },
-        false -> {
-            let state: u64 = starts[index];
-            let left_bound: u64 = lens[index];
-            match state > buffer.length || left_bound > buffer.length - state {
-                true -> WriteResult { ok: false, written: 0u64 },
-                false ->
-                    match index > 0u64 {
-                        true ->
-                            match out.length < 2u64 || out_pos > out.length - 2u64 {
-                                true -> WriteResult { ok: false, written: 0u64 },
-                                false -> {
-                                    out[out_pos] = 58u8;
-                                    out[out_pos + 1u64] = 58u8;
-                                    let after_sep: u64 = out_pos + 2u64;
-                                    match left_bound > out.length - after_sep || after_sep > 4294967295u64 || left_bound > 4294967295u64 {
-                                        true -> WriteResult { ok: false, written: 0u64 },
-                                        false -> {
-                                            copy_slice_bytes(buffer, state, left_bound, 0u64, out, after_sep);
-                                            write_joined_path_step(buffer, starts, lens, index + 1u64, out, after_sep + left_bound)
-                                        }
-                                    }
-                                }
-                            },
-                        false ->
-                            match left_bound > out.length - out_pos || out_pos > 4294967295u64 || left_bound > 4294967295u64 {
-                                true -> WriteResult { ok: false, written: 0u64 },
-                                false -> {
-                                    copy_slice_bytes(buffer, state, left_bound, 0u64, out, out_pos);
-                                    write_joined_path_step(buffer, starts, lens, index + 1u64, out, out_pos + left_bound)
-                                }
-                            }
+        false -> write_joined_path_step_advance(buffer, starts, lens, index, out, out_pos)
+    }
+
+    machine write_joined_path_step_advance(
+        buffer: @[u8],
+        starts: @[u64],
+        lens: @[u64],
+        index: u64,
+        out: @mutable [u8],
+        out_pos: u64
+    ) -> WriteResult
+        requires starts.length == lens.length
+        requires index <= starts.length
+        requires out_pos <= out.length
+        terminates by starts.length - index
+        requires index != starts.length
+    {
+        let state: u64 = starts[index];
+        let left_bound: u64 = lens[index];
+        transition state > buffer.length || left_bound > buffer.length - state {
+            true -> WriteResult { ok: false, written: 0u64 },
+            false -> write_joined_path_step_2(buffer, starts, lens, index, out, out_pos, left_bound, state)
+        }
+
+        machine write_joined_path_step_2(
+            buffer: @[u8],
+            starts: @[u64],
+            lens: @[u64],
+            index: u64,
+            out: @mutable [u8],
+            out_pos: u64,
+            left_bound: u64,
+            state: u64
+        ) -> WriteResult
+            requires starts.length == lens.length
+            requires index <= starts.length
+            requires out_pos <= out.length
+            terminates by starts.length - index
+            requires index != starts.length
+        {
+            transition index > 0u64 {
+                true -> write_joined_path_step_3(buffer, starts, lens, index, out, out_pos, left_bound, state),
+                false -> write_joined_path_step_4(buffer, starts, lens, index, out, out_pos, left_bound, state)
+            }
+
+            machine write_joined_path_step_3(
+                buffer: @[u8],
+                starts: @[u64],
+                lens: @[u64],
+                index: u64,
+                out: @mutable [u8],
+                out_pos: u64,
+                left_bound: u64,
+                state: u64
+            ) -> WriteResult
+                requires starts.length == lens.length
+                requires index <= starts.length
+                requires out_pos <= out.length
+                terminates by starts.length - index
+                requires index != starts.length
+                requires index > 0u64
+            {
+                transition out.length < 2u64 || out_pos > out.length - 2u64 {
+                    true -> WriteResult { ok: false, written: 0u64 },
+                    false -> write_joined_path_step_5(buffer, starts, lens, index, out, out_pos, left_bound, state)
+                }
+
+                machine write_joined_path_step_5(
+                    buffer: @[u8],
+                    starts: @[u64],
+                    lens: @[u64],
+                    index: u64,
+                    out: @mutable [u8],
+                    out_pos: u64,
+                    left_bound: u64,
+                    state: u64
+                ) -> WriteResult
+                    requires starts.length == lens.length
+                    requires index <= starts.length
+                    requires out_pos <= out.length
+                    terminates by starts.length - index
+                    requires index != starts.length
+                    requires index > 0u64
+                {
+                    out[out_pos] = 58u8;
+                    out[out_pos + 1u64] = 58u8;
+                    let after_sep: u64 = out_pos + 2u64;
+                    transition left_bound > out.length - after_sep || after_sep > 4294967295u64 || left_bound > 4294967295u64 {
+                        true -> WriteResult { ok: false, written: 0u64 },
+                        false -> write_joined_path_step_6(buffer, starts, lens, index, out, out_pos, left_bound, state, after_sep)
                     }
+
+                    machine write_joined_path_step_6(
+                        buffer: @[u8],
+                        starts: @[u64],
+                        lens: @[u64],
+                        index: u64,
+                        out: @mutable [u8],
+                        out_pos: u64,
+                        left_bound: u64,
+                        state: u64,
+                        after_sep: u64
+                    ) -> WriteResult
+                        requires starts.length == lens.length
+                        requires index <= starts.length
+                        requires out_pos <= out.length
+                        terminates by starts.length - index
+                        requires index != starts.length
+                        requires index > 0u64
+                    {
+                        copy_slice_bytes(buffer, state, left_bound, 0u64, out, after_sep);
+                        write_joined_path_step(buffer, starts, lens, index + 1u64, out, after_sep + left_bound)
+                    }
+                }
+            }
+
+            machine write_joined_path_step_4(
+                buffer: @[u8],
+                starts: @[u64],
+                lens: @[u64],
+                index: u64,
+                out: @mutable [u8],
+                out_pos: u64,
+                left_bound: u64,
+                state: u64
+            ) -> WriteResult
+                requires starts.length == lens.length
+                requires index <= starts.length
+                requires out_pos <= out.length
+                terminates by starts.length - index
+                requires index != starts.length
+                requires index <= 0u64
+            {
+                transition left_bound > out.length - out_pos || out_pos > 4294967295u64 || left_bound > 4294967295u64 {
+                    true -> WriteResult { ok: false, written: 0u64 },
+                    false -> write_joined_path_step_5(buffer, starts, lens, index, out, out_pos, left_bound, state)
+                }
+
+                machine write_joined_path_step_5(
+                    buffer: @[u8],
+                    starts: @[u64],
+                    lens: @[u64],
+                    index: u64,
+                    out: @mutable [u8],
+                    out_pos: u64,
+                    left_bound: u64,
+                    state: u64
+                ) -> WriteResult
+                    requires starts.length == lens.length
+                    requires index <= starts.length
+                    requires out_pos <= out.length
+                    terminates by starts.length - index
+                    requires index != starts.length
+                    requires index <= 0u64
+                {
+                    copy_slice_bytes(buffer, state, left_bound, 0u64, out, out_pos);
+                    write_joined_path_step(buffer, starts, lens, index + 1u64, out, out_pos + left_bound)
+                }
             }
         }
     }
@@ -227,7 +374,7 @@ public machine write_joined_path(
     lens: @[u64],
     out: @mutable [u8]
 ) -> WriteResult {
-    match starts.length != lens.length {
+    transition starts.length != lens.length {
         true -> WriteResult { ok: false, written: 0u64 },
         false -> write_joined_path_step(buffer, starts, lens, 0u64, out, 0u64)
     }

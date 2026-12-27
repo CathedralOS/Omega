@@ -26,7 +26,7 @@ machine entry_claim_lt(
     left: EntryClaimSpec,
     right: EntryClaimSpec
 ) -> bool8 {
-    match left.claim_id != right.claim_id {
+    transition left.claim_id != right.claim_id {
         true -> left.claim_id < right.claim_id,
         _ -> left.place_id < right.place_id
     }
@@ -36,7 +36,7 @@ machine receipt_lt(
     left: ReceiptSpec,
     right: ReceiptSpec
 ) -> bool8 {
-    match left.claim_id != right.claim_id {
+    transition left.claim_id != right.claim_id {
         true -> left.claim_id < right.claim_id,
         _ -> left.argument_index < right.argument_index
     }
@@ -47,8 +47,9 @@ machine claims_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    transition index < claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index < claims.length {
         true -> {
             let ok: bool8 = match index == 0u64 {
                 true -> true,
@@ -60,7 +61,8 @@ machine claims_strictly_sorted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine receipts_strictly_sorted(
@@ -68,8 +70,9 @@ machine receipts_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= receipts.length
-    terminates by receipts.length - index {
-    transition index < receipts.length {
+    terminates by receipts.length - index
+{
+    let outcome: bool8 = match index < receipts.length {
         true -> {
             let ok: bool8 = match index == 0u64 {
                 true -> true,
@@ -81,7 +84,8 @@ machine receipts_strictly_sorted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine claims_equal_entry_claims(
@@ -90,8 +94,9 @@ machine claims_equal_entry_claims(
     index: u64
 ) -> bool8
     requires sources.length == entry_claims.length && index <= sources.length
-    terminates by sources.length - index {
-    transition index < sources.length {
+    terminates by sources.length - index
+{
+    let outcome: bool8 = match index < sources.length {
         true -> {
             let state: EntryClaimSpec = sources[index];
             let entry: EntryClaimSpec = entry_claims[index];
@@ -101,7 +106,8 @@ machine claims_equal_entry_claims(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_boundary_args_loop(
@@ -110,8 +116,9 @@ machine check_boundary_args_loop(
     index: u64
 ) -> bool8
     requires caller_args.length == boundary_params.length && index <= caller_args.length
-    terminates by caller_args.length - index {
-    transition index < caller_args.length {
+    terminates by caller_args.length - index
+{
+    let outcome: bool8 = match index < caller_args.length {
         true -> {
             let left: BoundaryArgSpec = caller_args[index];
             let pointer: BoundaryArgSpec = boundary_params[index];
@@ -124,7 +131,8 @@ machine check_boundary_args_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine receipts_contain(
@@ -134,8 +142,9 @@ machine receipts_contain(
     index: u64
 ) -> bool8
     requires index <= receipts.length
-    terminates by receipts.length - index {
-    transition index < receipts.length {
+    terminates by receipts.length - index
+{
+    let outcome: bool8 = match index < receipts.length {
         true -> {
             let range_value: ReceiptSpec = receipts[index];
             match range_value.argument_index == arg_idx && range_value.claim_id == claim_id {
@@ -144,7 +153,8 @@ machine receipts_contain(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 data ExpectedMatch [copy] {
@@ -161,8 +171,9 @@ machine match_sources_for_arg(
     matched: u64
 ) -> ExpectedMatch
     requires s_idx <= sources.length
-    terminates by sources.length - s_idx {
-    transition s_idx < sources.length {
+    terminates by sources.length - s_idx
+{
+    let outcome: ExpectedMatch = match s_idx < sources.length {
         true -> {
             let state: EntryClaimSpec = sources[s_idx];
             match state.place_id == place_id {
@@ -176,7 +187,8 @@ machine match_sources_for_arg(
             }
         },
         _ -> ExpectedMatch { ok: true, count: matched }
-    }
+    };
+    outcome
 }
 
 machine match_all_boundary_args(
@@ -187,8 +199,9 @@ machine match_all_boundary_args(
     total: u64
 ) -> ExpectedMatch
     requires a_idx <= caller_args.length
-    terminates by caller_args.length - a_idx {
-    transition a_idx < caller_args.length {
+    terminates by caller_args.length - a_idx
+{
+    let outcome: ExpectedMatch = match a_idx < caller_args.length {
         true -> {
             match a_idx <= 4294967295u64 {
                 true -> {
@@ -202,7 +215,8 @@ machine match_all_boundary_args(
             }
         },
         _ -> ExpectedMatch { ok: true, count: total }
-    }
+    };
+    outcome
 }
 
 // Mirrors boundary_settlements.rs::claim_completion_only_boundary_is_exact
@@ -219,7 +233,7 @@ public machine claim_completion_only_boundary_is_exact(
 ) -> bool8 {
     let header_ok: bool8 = !has_scalar_args && result_is_unit && !has_ceilings && caller_args.length > 0u64 && caller_args.length == boundary_params.length
         && receipts.length > 0u64 && sources.length == entry_claims.length && claims_strictly_sorted(sources, 0u64) && receipts_strictly_sorted(receipts, 0u64);
-    match header_ok {
+    let outcome: bool8 = match header_ok {
         true -> {
             let args_ok: bool8 = check_boundary_args_loop(caller_args, boundary_params, 0u64);
             let claims_ok: bool8 = claims_equal_entry_claims(sources, entry_claims, 0u64);
@@ -232,7 +246,8 @@ public machine claim_completion_only_boundary_is_exact(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -273,8 +288,9 @@ machine count_matching_admitted(
     accumulator: u64
 ) -> u64
     requires index <= rows.length && accumulator <= index
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         true -> {
             let row: AdmittedCallbackRow = rows[index];
             let next_acc: u64 = match row.terminal_operation == operation && row.placement_index == placement_index {
@@ -284,7 +300,8 @@ machine count_matching_admitted(
             count_matching_admitted(rows, operation, placement_index, index + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine count_matching_calls(
@@ -295,8 +312,9 @@ machine count_matching_calls(
     accumulator: u64
 ) -> u64
     requires index <= calls.length && accumulator <= index
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: u64 = match index < calls.length {
         true -> {
             let count: RegistrarCallSite = calls[index];
             let next_acc: u64 = match count.machine_id == machine_id && count.operation_id == operation {
@@ -306,7 +324,8 @@ machine count_matching_calls(
             count_matching_calls(calls, machine_id, operation, index + 1u64, next_acc)
         },
         _ -> accumulator
-    }
+    };
+    outcome
 }
 
 machine callback_row_application_is_exact(
@@ -326,8 +345,9 @@ machine validate_callbacks_loop(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u32 = match index < rows.length {
         true -> {
             let row: AdmittedCallbackRow = rows[index];
             match count_matching_admitted(rows, row.terminal_operation, row.placement_index, 0u64, 0u64) != 1u64 {
@@ -346,7 +366,8 @@ machine validate_callbacks_loop(
             }
         },
         false -> CB_OK
-    }
+    };
+    outcome
 }
 
 // Mirrors native_callbacks.rs::bind_native_callback_arguments validation

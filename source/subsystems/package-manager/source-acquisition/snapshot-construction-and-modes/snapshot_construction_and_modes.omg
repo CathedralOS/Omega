@@ -54,12 +54,13 @@ public machine verify_snapshot_directory_mode(
     is_unix: bool8,
     unix_mode: u64
 ) -> bool8 {
-    transition (is_unix) {
+    let outcome: bool8 = match (is_unix) {
         false -> true,
         true -> {
             (unix_mode & MODE_MASK_7777) == CANONICAL_DIR_MODE
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_snapshot_file_mode(
@@ -67,13 +68,14 @@ public machine verify_snapshot_file_mode(
     unix_mode: u64,
     windows_readonly: bool8
 ) -> bool8 {
-    transition (is_unix) {
+    let outcome: bool8 = match (is_unix) {
         false -> windows_readonly,
         true -> {
             let masked: u64 = unix_mode & MODE_MASK_7777;
             masked == CANONICAL_FILE_RO_MODE || masked == CANONICAL_FILE_EXEC_MODE
         }
-    }
+    };
+    outcome
 }
 
 public const MAX_DIR_COMPONENTS_SLICE: u64 = 6148914691236517200u64;
@@ -86,8 +88,9 @@ machine resolve_dir_components_slice_loop(
     requires open_outcomes.length <= MAX_DIR_COMPONENTS_SLICE
     requires index <= open_outcomes.length
     requires syscalls <= 1u64 + index * 3u64
-    terminates by open_outcomes.length - index {
-    transition (index >= open_outcomes.length) {
+    terminates by open_outcomes.length - index
+{
+    let selected_outcome: ParentResolvePlan = match (index >= open_outcomes.length) {
         true -> ParentResolvePlan {
                 err: OPEN_OK,
                 borrowed_root_directly: false,
@@ -95,10 +98,10 @@ machine resolve_dir_components_slice_loop(
             },
         false -> {
             let outcome: u64 = open_outcomes[index];
-            transition (outcome == OPEN_OK) {
+            match (outcome == OPEN_OK) {
                 true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 1u64),
                 false -> {
-                    transition (outcome == OPEN_NOT_FOUND) {
+                    match (outcome == OPEN_NOT_FOUND) {
                         true -> resolve_dir_components_slice_loop(open_outcomes, index + 1u64, syscalls + 3u64),
                         false -> ParentResolvePlan {
                                 err: OPEN_NOT_CONCRETE_DIR,
@@ -109,21 +112,22 @@ machine resolve_dir_components_slice_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine resolve_snapshot_parent_plan_slice(
     open_outcomes: @[u64]
 ) -> ParentResolvePlan {
     // Empty parent_path borrows root directly with 0 dup/open syscalls
-    transition (open_outcomes.length == 0u64) {
+    let outcome: ParentResolvePlan = match (open_outcomes.length == 0u64) {
         true -> ParentResolvePlan {
                 err: OPEN_OK,
                 borrowed_root_directly: true,
                 dir_syscalls: 0u64
             },
         false -> {
-            transition (open_outcomes.length > MAX_DIR_COMPONENTS_SLICE) {
+            match (open_outcomes.length > MAX_DIR_COMPONENTS_SLICE) {
                 true -> ParentResolvePlan {
                         err: OPEN_NOT_CONCRETE_DIR,
                         borrowed_root_directly: false,
@@ -132,7 +136,8 @@ public machine resolve_snapshot_parent_plan_slice(
                 false -> resolve_dir_components_slice_loop(open_outcomes, 0u64, 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_tree_entries_slice_loop(
@@ -141,8 +146,9 @@ machine verify_tree_entries_slice_loop(
     index: u64
 ) -> TreeVerifyResult
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: TreeVerifyResult = match (index >= entries.length) {
         true -> TreeVerifyResult {
                 err: VERIFY_OK,
                 duplicate_dir_fstats: 0u64,
@@ -150,9 +156,9 @@ machine verify_tree_entries_slice_loop(
             },
         false -> {
             let entry: SnapshotTreeEntry = entries[index];
-            transition (entry.kind == ENTRY_DIR) {
+            match (entry.kind == ENTRY_DIR) {
                 true -> {
-                    transition (!entry.identity_matches) {
+                    match (!entry.identity_matches) {
                         true -> TreeVerifyResult {
                                 err: VERIFY_CHANGED,
                                 duplicate_dir_fstats: 0u64,
@@ -160,7 +166,7 @@ machine verify_tree_entries_slice_loop(
                             },
                         false -> {
                             // Reuses `opened` metadata directly (0 duplicate dir fstats!)
-                            transition (!verify_snapshot_directory_mode(is_unix, entry.unix_mode)) {
+                            match (!verify_snapshot_directory_mode(is_unix, entry.unix_mode)) {
                                 true -> TreeVerifyResult {
                                         err: VERIFY_BAD_DIR_MODE,
                                         duplicate_dir_fstats: 0u64,
@@ -172,16 +178,16 @@ machine verify_tree_entries_slice_loop(
                     }
                 },
                 false -> {
-                    transition (entry.kind == ENTRY_FILE) {
+                    match (entry.kind == ENTRY_FILE) {
                         true -> {
-                            transition (!entry.identity_matches) {
+                            match (!entry.identity_matches) {
                                 true -> TreeVerifyResult {
                                         err: VERIFY_CHANGED,
                                         duplicate_dir_fstats: 0u64,
                                         checked_entries: index
                                     },
                                 false -> {
-                                    transition (!verify_snapshot_file_mode(is_unix, entry.unix_mode, entry.windows_readonly)) {
+                                    match (!verify_snapshot_file_mode(is_unix, entry.unix_mode, entry.windows_readonly)) {
                                         true -> TreeVerifyResult {
                                                 err: VERIFY_BAD_FILE_MODE,
                                                 duplicate_dir_fstats: 0u64,
@@ -193,7 +199,7 @@ machine verify_tree_entries_slice_loop(
                             }
                         },
                         false -> {
-                            transition (entry.kind == ENTRY_SYMLINK) {
+                            match (entry.kind == ENTRY_SYMLINK) {
                                 true -> verify_tree_entries_slice_loop(is_unix, entries, index + 1u64),
                                 false -> TreeVerifyResult {
                                         err: VERIFY_UNSUPPORTED_ENTRY,
@@ -206,7 +212,8 @@ machine verify_tree_entries_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_open_snapshot_tree_modes_plan_slice(
@@ -214,12 +221,13 @@ public machine verify_open_snapshot_tree_modes_plan_slice(
     root_mode: u64,
     entries: @[SnapshotTreeEntry]
 ) -> TreeVerifyResult {
-    transition (!verify_snapshot_directory_mode(is_unix, root_mode)) {
+    let outcome: TreeVerifyResult = match (!verify_snapshot_directory_mode(is_unix, root_mode)) {
         true -> TreeVerifyResult {
                 err: VERIFY_BAD_DIR_MODE,
                 duplicate_dir_fstats: 0u64,
                 checked_entries: 0u64
             },
         false -> verify_tree_entries_slice_loop(is_unix, entries, 0u64)
-    }
+    };
+    outcome
 }

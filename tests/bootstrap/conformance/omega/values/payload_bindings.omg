@@ -13,9 +13,10 @@ machine selected(value: Selection, fallback: u8) -> u8 {
 
 machine main() -> u8 {
     let value: Selection = Selection::Machine { handle: 42, slot: 7 };
-    transition selected(value, 1) == 42 && selected(Selection::Missing, 9) == 9 {
+    let outcome: u8 = match selected(value, 1) == 42 && selected(Selection::Missing, 9) == 9 {
         true -> yes(), _ -> no()
-    }
+    };
+    outcome
     machine yes() -> u8 { 42 }
     machine no() -> u8 { 1 }
 }

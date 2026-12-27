@@ -23,7 +23,8 @@ public data TaskSlot {
 
 public machine empty_slot(
 ) -> TaskSlot
-    reaches none {
+    reaches none
+{
     mutable flag: CancelFlag;
     flag.requested.store(0u32, Publish);
     TaskSlot { reply: |reply|::ReplySlot { anchor: 0u8 }, cancel: move flag }
@@ -47,7 +48,8 @@ public data TaskChannel<'slot> {
 public machine open_channel<'slot>(
     slot: @'slot mutable TaskSlot
 ) -> TaskChannel<'slot>
-    reaches none {
+    reaches none
+{
     let halves: |reply|::ReplyPair<'slot, TaskControl> = |reply|::new_reply_pair::<TaskControl>(@mutable slot.reply);
     TaskChannel {
         yield_point: YieldPoint { request: move halves.request, cancel: @slot.cancel },
@@ -61,14 +63,16 @@ public machine yield_now<'slot>(
     point: YieldPoint<'slot>
 ) -> TaskControl
     reaches none
-    suspends? {
+    suspends?
+{
     suspends? |activation|::park::<TaskControl>(move point.request)
 }
 
 public machine is_cancelled<'slot>(
     point: @YieldPoint<'slot>
 ) -> bool8
-    reaches none {
+    reaches none
+{
     point.cancel.requested.load(Receive) != 0u32
 }
 
@@ -77,18 +81,21 @@ public machine is_cancelled<'slot>(
 public machine request_cancel<'slot>(
     permit: @ResumePermit<'slot>
 )
-    reaches none {
+    reaches none
+{
     permit.cancel.requested.store(1u32, Publish);
 }
 
 public machine pending_control<'slot>(
     permit: @ResumePermit<'slot>
 ) -> TaskControl
-    reaches none {
-    match permit.cancel.requested.load(Receive) == 0u32 {
+    reaches none
+{
+    let outcome: TaskControl = match permit.cancel.requested.load(Receive) == 0u32 {
         true -> TaskControl::Continue,
         false -> TaskControl::Cancel
-    }
+    };
+    outcome
 }
 
 public data TaskStart<'storage, Arguments, ReadyOwner> {
@@ -99,7 +106,8 @@ public data TaskStart<'storage, Arguments, ReadyOwner> {
 machine trap_task_runtime(
 ) -> |never|::Never
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     crash Trap;
 }
 
@@ -114,7 +122,8 @@ machine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<A
 ) -> T
     blocks?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let ready: |activation|::ReadyActivation<'back, Arguments, T, Target, |task|::ActivationStorage::Fixed> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(
             move job,
             stack
@@ -122,10 +131,11 @@ machine run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<A
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> trap_task_runtime()
     };
-    match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
+    let outcome: T = match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> move value,
         |activation|::ActivationStep::Parked { owner } -> trap_task_runtime()
-    }
+    };
+    outcome
 }
 
 machine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
@@ -134,8 +144,9 @@ machine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWork
 ) -> FixedRunAttempt<T, Arguments>
     blocks?
     crashes? Trap
-    crashes? Abort {
-    match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(move job, stack) {
+    crashes? Abort
+{
+    let outcome: FixedRunAttempt<T, Arguments> = match |activation|::prepare::<Arguments, T, Target, |task|::ActivationStorage::Fixed>(move job, stack) {
         |activation|::ActivationPreparation::Ready { owner } -> {
             match blocks? |activation|::step_fixed_progress::<Arguments, T, Target>(move owner) {
                 |activation|::ActivationStep::Returned { value, retained } -> FixedRunAttempt::<T,
@@ -144,7 +155,8 @@ machine try_run_fixed_worker<'back, T, Arguments, const Target: |task|::TaskWork
         },
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> FixedRunAttempt::<T,
         Arguments>::Rejected { unconsumed: move arguments }
-    }
+    };
+    outcome
 }
 
 // Default `TaskRuntimeAuthorityIssuer` that requires non-zero `runtime` and
@@ -155,7 +167,8 @@ public CheckedTaskRuntimeAuthorityIssuer satisfies |task|::TaskRuntimeAuthorityI
         context: u64
     ) -> |task|::TaskRuntimeAuthority in |task|::TaskRuntimeAuthority::Authorized
         reaches none
-        crashes? Trap runtime == 0u64 || context == 0u64 {
+        crashes? Trap runtime == 0u64 || context == 0u64
+    {
         let authority: |task|::TaskRuntimeAuthority = match runtime != 0u64 && context != 0u64 {
             true -> |task|::TaskRuntimeAuthority { runtime: runtime, context: context },
             false -> trap_task_runtime()
@@ -169,13 +182,15 @@ machine try_run_fixed_tiered<T, Arguments, const Target: |task|::TaskWorker<Argu
 ) -> FixedRunAttempt<T, Arguments>
     blocks?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable stack: [u8; 4096];
-    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
+    let outcome: FixedRunAttempt<T, Arguments> = match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
         FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,
         Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_medium::<T,
         Arguments, Target>(move unconsumed)
-    }
+    };
+    outcome
 }
 
 machine try_run_fixed_medium<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
@@ -183,13 +198,15 @@ machine try_run_fixed_medium<T, Arguments, const Target: |task|::TaskWorker<Argu
 ) -> FixedRunAttempt<T, Arguments>
     blocks?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable stack: [u8; 16384];
-    match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
+    let outcome: FixedRunAttempt<T, Arguments> = match blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..]) {
         FixedRunAttempt::Completed { value } -> FixedRunAttempt::<T,
         Arguments>::Completed { value: move value }, FixedRunAttempt::Rejected { unconsumed } -> blocks? try_run_fixed_large::<T,
         Arguments, Target>(move unconsumed)
-    }
+    };
+    outcome
 }
 
 machine try_run_fixed_large<T, Arguments, const Target: |task|::TaskWorker<Arguments, T>>(
@@ -197,7 +214,8 @@ machine try_run_fixed_large<T, Arguments, const Target: |task|::TaskWorker<Argum
 ) -> FixedRunAttempt<T, Arguments>
     blocks?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable stack: [u8; 65536];
     blocks? try_run_fixed_worker::<T, Arguments, Target>(move job, @mutable stack[..])
 }
@@ -218,7 +236,8 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         reaches none
         blocks?
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let provider: u64 = authority.runtime;
         let activation_id: u64 = authority.context;
         let task: |task|::Task<T> = match Plan {
@@ -248,10 +267,11 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
         reaches none
         blocks?
         crashes? Trap
-        crashes? Abort {
+        crashes? Abort
+    {
         let provider: u64 = authority.runtime;
         let activation_id: u64 = authority.context;
-        match Plan {
+        let selected_outcome: |task|::StartOutcome<T, Arguments> = match Plan {
             |task|::ActivationStorage::Fixed -> {
                 let attempt: FixedRunAttempt<T, Arguments> = blocks? try_run_fixed_tiered::<T, Arguments, Target>(move job);
                 match move attempt {
@@ -269,7 +289,8 @@ public FixedTaskRuntime satisfies |task|::TaskRuntime {
                 arguments: move job,
                 reason: |task|::StartRejection { code: -2i32 }
             }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -278,7 +299,8 @@ public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
     machine request_cancel<T>(
         task: @|task|::Task<T> in |task|::Task::Live<T>
     )
-        reaches none {
+        reaches none
+    {
         let _activation: u64 = task.activation;
     }
 
@@ -287,10 +309,11 @@ public FixedTaskLifecycle satisfies |task|::TaskLifecycle {
     ) -> |task|::TaskOutcome<T>
         reaches none
         suspends?
-        blocks? {
+        blocks?
+    {
         let raw: |task|::Task<T> = move task as - Live<T>;
         let |task|::Task { provider, activation, outcome } = move raw;
-        match move outcome {
+        transition move outcome {
             |option|::Optional::Some { value } -> move value,
             |option|::Optional::None -> |task|::TaskOutcome::Failed {
                     receipt: |task|::TaskFailureReceipt { provider: provider, code: -1i32 }

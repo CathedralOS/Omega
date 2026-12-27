@@ -43,17 +43,19 @@ machine trim_end_slice_loop(
 ) -> u64
     requires end <= buffer.length
     ensures result <= end
-    terminates by end {
-    transition (end == 0u64) {
+    terminates by end
+{
+    let outcome: u64 = match (end == 0u64) {
         true -> end,
         false -> {
             let index: u64 = end - 1u64;
-            transition (is_ascii_ws(buffer[index])) {
+            match (is_ascii_ws(buffer[index])) {
                 true -> trim_end_slice_loop(buffer, index),
                 false -> end
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trim_start_slice_loop(
@@ -64,16 +66,18 @@ machine trim_start_slice_loop(
     requires end <= buffer.length
     requires position <= end
     ensures result <= end
-    terminates by end - position {
-    transition (position >= end) {
+    terminates by end - position
+{
+    let outcome: u64 = match (position >= end) {
         true -> position,
         false -> {
-            transition (is_ascii_ws(buffer[position])) {
+            match (is_ascii_ws(buffer[position])) {
                 true -> trim_start_slice_loop(buffer, position + 1u64, end),
                 false -> position
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine trim_rev_parse_in_place_slice(
@@ -88,15 +92,16 @@ public machine select_rev_parse_target(
     has_expected_commit: bool8,
     fetched_remote: bool8
 ) -> u64 {
-    transition (has_expected_commit) {
+    let outcome: u64 = match (has_expected_commit) {
         true -> TARGET_EXPECTED_COMMIT,
         false -> {
-            transition (fetched_remote) {
+            match (fetched_remote) {
                 true -> TARGET_FETCH_HEAD,
                 false -> TARGET_REQUESTED_REV
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_alg(
@@ -126,31 +131,31 @@ public machine validate_pending_git_source_custody(
     byte_count: u64,
     max_bytes: u64
 ) -> PendingCustodyCheck {
-    transition (!is_valid_alg(commit_alg)) {
+    let outcome: PendingCustodyCheck = match (!is_valid_alg(commit_alg)) {
         true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 1u64 },
         false -> {
-            transition (!is_valid_alg(tree_alg)) {
+            match (!is_valid_alg(tree_alg)) {
                 true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 2u64 },
                 false -> {
-                    transition (mat_equals_tree) {
+                    match (mat_equals_tree) {
                         true -> {
                             let proj_ok: bool8 = !has_workspace_projection || projection_matches_mat;
                             let consistent: bool8 = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && root_matches
                                 && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
-                            transition (consistent) {
+                            match (consistent) {
                                 true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 2u64 },
                                 false -> PendingCustodyCheck { err: CUSTODY_BOUNDARY_INVALID, oid_scans: 2u64 }
                             }
                         },
                         false -> {
-                            transition (!is_valid_alg(mat_alg)) {
+                            match (!is_valid_alg(mat_alg)) {
                                 true -> PendingCustodyCheck { err: CUSTODY_INVALID_OID, oid_scans: 3u64 },
                                 false -> {
                                     // When there is no workspace projection, materialized_tree MUST equal tree
                                     let proj_ok: bool8 = has_workspace_projection && projection_matches_mat;
                                     let consistent: bool8 = limits_match && expected_object_format == commit_alg && tree_alg == commit_alg && mat_alg == commit_alg
                                         && root_matches && file_count <= max_entries && byte_count <= max_bytes && proj_ok;
-                                    transition (consistent) {
+                                    match (consistent) {
                                         true -> PendingCustodyCheck { err: CUSTODY_OK, oid_scans: 3u64 },
                                         false -> PendingCustodyCheck { err: CUSTODY_BOUNDARY_INVALID, oid_scans: 3u64 }
                                     }
@@ -161,7 +166,8 @@ public machine validate_pending_git_source_custody(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine acquisition_pin_matches_request(
@@ -173,11 +179,12 @@ public machine acquisition_pin_matches_request(
     rev_matches: bool8
 ) -> PinMatchResult {
     // Reject unknown transport profiles and transport mismatches before string/lineage comparisons.
-    transition (!is_valid_transport(pin_transport) || !is_valid_transport(req_transport) || pin_transport != req_transport) {
+    let outcome: PinMatchResult = match (!is_valid_transport(pin_transport) || !is_valid_transport(req_transport) || pin_transport != req_transport) {
         true -> PinMatchResult { matched: false, string_compares: 0u64 },
         false -> {
             let all_ok: bool8 = locator_matches && lineage_matches && identity_matches && rev_matches;
             PinMatchResult { matched: all_ok, string_compares: 4u64 }
         }
-    }
+    };
+    outcome
 }

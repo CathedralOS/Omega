@@ -146,13 +146,14 @@ machine stage_dma_read(
 ) -> bool8
     terminates?
     reaches DeviceLoanProvider {
-    transition DeviceLoanProvider::reserve(4096) {
+    let outcome: bool8 = match DeviceLoanProvider::reserve(4096) {
         DeviceReservation::Reserved { storage as range } -> {
             transfer(dma_harness, move range);
             true
         },
         DeviceReservation::Rejected -> false
-    }
+    };
+    outcome
 
     machine transfer(
         dma_harness: @DmaHarness,
@@ -178,7 +179,8 @@ machine stage_dma_read(
         pending: DeviceLoan
     )
         terminates? {
-        transition DeviceLoanProvider::complete(pending) {
+        let selected_branch: DeviceCompletionAttempt = DeviceLoanProvider::complete(pending);
+        transition selected_branch {
             DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }
@@ -211,13 +213,14 @@ machine stage_dma_write(
 ) -> bool8
     terminates?
     reaches DeviceLoanProvider {
-    transition DeviceLoanProvider::reserve(4096) {
+    let outcome: bool8 = match DeviceLoanProvider::reserve(4096) {
         DeviceReservation::Reserved { storage as range } -> {
             transfer(dma_harness, move range);
             true
         },
         DeviceReservation::Rejected -> false
-    }
+    };
+    outcome
 
     machine transfer(
         dma_harness: @DmaHarness,
@@ -243,7 +246,8 @@ machine stage_dma_write(
         pending: DeviceLoan
     )
         terminates? {
-        transition DeviceLoanProvider::complete(pending) {
+        let selected_branch: DeviceCompletionAttempt = DeviceLoanProvider::complete(pending);
+        transition selected_branch {
             DeviceCompletionAttempt::Completed { completion } -> acquire(dma_harness, completion),
             DeviceCompletionAttempt::Pending { loan } -> retry(dma_harness, loan)
         }

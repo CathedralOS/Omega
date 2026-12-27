@@ -38,10 +38,10 @@ machine entry()
     let third: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(3, @mutable bytes[..]);
     let third_ok: bool8 = reported_length(third, 5) && bytes[0] == 104u8 && bytes[4] == 111u8;
     let past: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(4, @mutable bytes[..]);
-    transition first_ok && reported_length(empty, 0) && needs_length(short, 5) && third_ok && ended(past) {
+    match first_ok && reported_length(empty, 0) && needs_length(short, 5) && third_ok && ended(past) {
         true -> success(),
         false -> failure()
-    }
+    };
     machine success() {
     }
     machine failure()

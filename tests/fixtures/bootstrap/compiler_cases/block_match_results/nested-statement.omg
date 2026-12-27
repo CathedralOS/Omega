@@ -1,4 +1,4 @@
 machine pick(ok:bool8)->u8 {
         mutable value:u8;
-        match ok {true->{match ok {true->{value=42;},_->{}}; value},_->0}
+        let outcome: u8 = match ok {true->{match ok {true->{value=42;},_->{}}; value},_->0}; outcome
     } machine main()->u8 {pick(true)}

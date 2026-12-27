@@ -33,13 +33,14 @@ requires slot < 2u64
         Slot { view: @mutable left[0..2] },
         Slot { view: @mutable right[0..2] }
     ];
-    transition elem < slots[slot].view.length {
+    let outcome: u64 = match elem < slots[slot].view.length {
         true -> {
             set_value(@mutable slots[slot].view[elem], 7u64);
             slots[slot].view[elem]
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 "#;
     let verdict = judge_entry(positive);
@@ -67,13 +68,14 @@ requires slot < 2u64
         Slot { view: @mutable right[0..2] }
     ];
     left[0] = 5u64;
-    transition elem < slots[slot].view.length {
+    let outcome: u64 = match elem < slots[slot].view.length {
         true -> {
             set_value(@mutable slots[slot].view[elem], 7u64);
             slots[slot].view[elem]
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 "#;
     let verdict = judge_entry(negative);
@@ -217,17 +219,18 @@ fn reborrowing_nested_field_windows_preserves_the_caller_index() {
     let source = r#"
 data Row { bytes: [u8; 8]; length: u64; }
 machine trim(row: @Row) -> @[u8] {
-    transition row.length <= 8 {
+    let outcome: @[u8] = match row.length <= 8 {
         true -> {
             let path: @[u8] = @row.bytes[0..row.length];
             let offset: u64 = count(path);
-            transition offset > 0 {
+            match offset > 0 {
                 true -> (@path[0..offset - 1]),
                 false -> ""
             }
         },
         false -> ""
-    }
+    };
+    outcome
 }
 machine count(path: @[u8]) -> u64
     ensures result <= path.length

@@ -8,7 +8,7 @@ machine bad(id: u32) -> u32 {
         },
         false -> false
     };
-    match hit {
+    transition hit {
         true -> k - 1u32,
         false -> 0u32
     }

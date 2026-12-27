@@ -33,17 +33,18 @@ public data PageCreateOutcome {
 
 public machine page_create(
 ) -> PageCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PageCreateOutcome = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> PageCreateOutcome::Failed,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed } -> {
-            transition |rside|::resolved_syntax_side_table_create() {
+            match |rside|::resolved_syntax_side_table_create() {
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
                     |syntax|::parsed_text_release(move parsed);
                     PageCreateOutcome::Failed
                 },
                 |rside|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as symbols } -> {
-                    transition |projection|::local_surface_create() {
+                    match |projection|::local_surface_create() {
                         |projection|::LocalSurfaceCreateOutcome::Failed -> {
                             |rside|::resolved_syntax_side_table_release(move symbols);
                             |syntax|::parsed_text_release(move parsed);
@@ -62,13 +63,15 @@ public machine page_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine page_release(
     page: Page
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         bundled_file as _,
         source_id as _,
@@ -118,13 +121,14 @@ public machine storage_import(
         found: u64
     ) -> u64
         requires index <= roots.import_count && roots.import_count <= roots.imports.length
-        terminates by roots.import_count - index {
-        transition {
+        terminates by roots.import_count - index
+    {
+        let outcome: u64 = match {
             index == roots.import_count -> found,
             _ -> {
                 let item: |imports|::UseItem = |parser|::root_imports_get(roots, index);
                 let alias: @[u8] = |calling|::text(source, item.alias);
-                transition {
+                match {
                     alias.length == 0 || !|calling|::qualified(source, roots, parent.reference, alias, "HostedProgramEntry") ->
                         find(source, roots, parent, generation, index + 1, found),
                     found != roots.import_count || item.alias.source_gen != generation || item.components.start.generation != generation -> roots.import_count,
@@ -132,7 +136,8 @@ public machine storage_import(
                     _ -> find(source, roots, parent, generation, index + 1, index)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -147,9 +152,10 @@ public machine project_parent(
     page: @mutable Page
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     clear(page);
-    transition {
+    let outcome: bool8 = match {
         !|keywords|::lexeme_equals(core_path, "entry/entry_shapes.omg") -> false,
         generation == 0 || parent.reference.generation != generation -> false,
         !(|syntax|::parse_page(source, source_id, generation, @mutable page.parsed) in |syntax|::ParseResult::Complete) -> false,
@@ -167,7 +173,7 @@ public machine project_parent(
             );
             |spelled_integers|::install(source, @page.parsed.roots.tables, @mutable page.symbols);
             let symbol: u32 = index_declarations(source, @page.parsed.roots, @mutable page.symbols, 0, 0);
-            transition {
+            match {
                 symbol == 0 || !|resolve|::is_ok(@page.symbols) -> false,
                 !|projection|::project_boundary(source, symbol, generation, @page.parsed.roots, @mutable page.symbols, @mutable page.surface) || page.surface.import_count != 0 || !matches_arrival(source, arrival, @page.parsed.roots, @page.surface) -> {
                     clear(page);
@@ -183,7 +189,8 @@ public machine project_parent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The target owns the qualified requirement. Its owner must refer to
@@ -195,11 +202,11 @@ machine matches_arrival(
     surface: @|projection|::LocalSurface
 ) -> bool8 {
     let reqs: @[|projection|::Requirement] = |projection|::requirements_slice(surface);
-    transition {
+    let outcome: bool8 = match {
         surface.requirement_count != 1 || reqs.length == 0 -> false,
         _ -> {
             let index: u64 = reqs[0].signature_index;
-            transition {
+            match {
                 index >= roots.signatures.used as u64 || index >= roots.signatures.items.length -> false,
                 _ -> {
                     let signature: |machines|::Machine = |machines|::mach_items_get(@roots.signatures, index);
@@ -213,18 +220,20 @@ machine matches_arrival(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine exact(
         arrival: @[u8],
         owner: @[u8],
         method: @[u8]
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             owner.length >= arrival.length || arrival.length - owner.length <= 2 -> false,
             !|keywords|::lexeme_equals(@arrival[..owner.length], owner) -> false,
             _ -> |keywords|::lexeme_equals(@arrival[owner.length..owner.length + 2], "::") && |keywords|::lexeme_equals(@arrival[owner.length + 2..], method)
-        }
+        };
+        outcome
     }
 }
 
@@ -236,8 +245,9 @@ machine index_declarations(
     selected: u32
 ) -> u32
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: u32 = match {
         index == roots.count -> selected,
         index >= roots.items.length || index > 4294967295 -> 0,
         _ -> {
@@ -263,10 +273,11 @@ machine index_declarations(
                 },
                 _ -> selected
             };
-            transition |resolve|::is_ok(symbols) {
+            match |resolve|::is_ok(symbols) {
                 true -> index_declarations(source, roots, symbols, index + 1, next),
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }

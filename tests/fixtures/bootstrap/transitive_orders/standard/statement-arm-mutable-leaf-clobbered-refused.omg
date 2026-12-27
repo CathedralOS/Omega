@@ -4,13 +4,14 @@ machine bad(bytes: @[u8], end: u64) -> u8
     requires end <= bytes.length
 {
     mutable idx: u64 = 0;
-    match is_ok(128u8) && idx < end {
+    let outcome: u8 = match is_ok(128u8) && idx < end {
         true -> {
             idx = 999;
             bytes[idx]
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable buf: [u8; 2];

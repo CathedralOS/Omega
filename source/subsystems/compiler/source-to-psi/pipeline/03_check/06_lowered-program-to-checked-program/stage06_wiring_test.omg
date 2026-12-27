@@ -56,33 +56,38 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |lpir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |lpir|::lowered_program_create() {
+    crashes? Trap
+{
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |cverdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |cverdict|::verdict_create() {
+    crashes? Trap
+{
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_waiting_n(
     capacity: u64
 ) -> |s6_waiting|::Waiting
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |s6_waiting|::waiting_create() {
+    crashes? Trap
+{
+    let outcome: |s6_waiting|::Waiting = match |s6_waiting|::waiting_create() {
         |s6_waiting|::WaitingCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -91,13 +96,15 @@ machine s06_test_make_waiting_n(
             _ = |s6_waiting|::waiting_prepare(@mutable w, capacity);
             move w
         }
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_waiting(
 ) -> |s6_waiting|::Waiting
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     s06_test_make_waiting_n(32u64)
 }
 
@@ -105,8 +112,9 @@ machine s06_test_make_call_graph(
     total: u64
 ) -> |s6_call_progress|::CallGraph
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |s6_call_progress|::call_graph_create() {
+    crashes? Trap
+{
+    let outcome: |s6_call_progress|::CallGraph = match |s6_call_progress|::call_graph_create() {
         |s6_call_progress|::CallGraphCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -115,7 +123,8 @@ machine s06_test_make_call_graph(
             _ = |s6_call_progress|::call_graph_prepare(@mutable g, total, total, total *| 2u64, total);
             move g
         }
-    }
+    };
+    outcome
 }
 
 public data Trap {}
@@ -136,8 +145,9 @@ machine require_ok(
     cond: bool8
 )
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    match cond {
+    reaches |vm|::OsPageMemory
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -148,7 +158,8 @@ machine require_ok(
 public machine test_stage06_subsystems()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 1. calls
     require_ok(|s6_calls|::arrival_block_exists_in_dense_table(3u64, 2u64));
     require_ok(!|s6_calls|::arrival_block_exists_in_dense_table(3u64, 4u64));
@@ -220,7 +231,8 @@ public machine test_stage06_subsystems()
 public machine test_stage06_calls_and_effects_check()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 1. calls: generic_storage, machine_inputs, nominal_calls
     let types_ok: [|s6_calls_gen|::StructuralTypeRow; 1] = [|s6_calls_gen|::StructuralTypeRow { identity_hash: 10u64, declaration_identity_hash: 10u64, type_id: 1u32, requires_count: 0u32, shape: |s6_calls_gen|::SHAPE_CONCRETE, multiplicity: 0u8, owns_linear_claim: false, no_code_affine_cleanup: false, descriptor_cleanup: false, has_nominal_cleanup: false, has_quotient_carrier: false, has_scalar_restriction: false }];
     let no_sources: [|s6_calls_gen|::GenericStorageSource; 0] = [];
@@ -350,7 +362,8 @@ public machine test_stage06_calls_and_effects_check()
 public machine test_bitsets_deadlocks_and_waiting()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let bm: |s6_bitmask|::InlineBitmaskSet = |s6_bitmask|::bitmask_empty();
     let no_spill: [u64; 0] = [];
     require_ok(|s6_bitmask|::bitmask_is_empty(@bm, @no_spill[..]));
@@ -386,7 +399,8 @@ public machine test_bitsets_deadlocks_and_waiting()
 public machine test_checker_proof_and_refusal_results()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // control_flow + joins
     require_ok(|s6_cf_entry|::joins_dom_dominates(1u64, 10u64, 2u64, 8u64));
     require_ok(!|s6_cf_entry|::joins_dom_dominates(1u64, 4u64, 5u64, 9u64));
@@ -469,7 +483,8 @@ public machine test_checker_proof_and_refusal_results()
 public machine test_stage06_csr_beyond_64()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // 1. Deadlock CSR check over 70 locks (> 64): acyclic passes, closing cycle 69 -> 65 rejects.
     mutable offsets: [u64; 71];
     mutable targets: [u64; 3];
@@ -567,7 +582,8 @@ public machine test_stage06_csr_beyond_64()
 public machine test_byte_writes_and_sum_vacancy_rules()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // AsciiOnly: 65 preserved, 255 opens window; ValidUtf8 requires sibling AsciiOnly & closed window.
     require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(2u64, 65u64, false, false) == 0u8);
     require_ok(|s6_storage|::storage_classify_pointwise_byte_element_write(2u64, 255u64, false, false) == 1u8);
@@ -586,7 +602,8 @@ public machine test_byte_writes_and_sum_vacancy_rules()
 public machine test_exclusive_call_preserves_only_separate_inputs()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -621,7 +638,8 @@ public machine test_exclusive_call_preserves_only_separate_inputs()
 public machine test_boundary_termination_requires_caller_coverage()
     satisfies Stage06WiringTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     |lpir|::init_lowered_program(@mutable program);
     |fixture_types|::seed(@mutable program.types);
@@ -653,7 +671,8 @@ public machine test_boundary_termination_requires_caller_coverage()
 public machine test_waiting_guarantees_dynamic_512_dag()
     satisfies Stage06DynamicWaveTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(512u64);
     mutable waits: |s6_waiting|::Waiting = s06_test_make_waiting_n(512u64);
@@ -673,8 +692,9 @@ public machine test_waiting_guarantees_dynamic_512_dag()
     )
         reaches |vm|::OsPageMemory
         requires slot <= total && total <= 512u64
-        terminates by total - slot {
-        transition slot < total {
+        terminates by total - slot
+    {
+        match slot < total {
             false -> {},
             true -> {
                 _ = |lpir|::set_machines_at(
@@ -697,7 +717,7 @@ public machine test_waiting_guarantees_dynamic_512_dag()
                 };
                 seed_512_chain(program, graph, waits, slot + 1u64, total)
             }
-        }
+        };
     }
 
     machine run_512_case(
@@ -707,7 +727,8 @@ public machine test_waiting_guarantees_dynamic_512_dag()
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     )
         reaches |vm|::OsPageMemory
-        crashes? Trap {
+        crashes? Trap
+    {
         let total: u64 = 512u64;
         program.machine_count = total as u32;
         program.block_count = total as u32;
@@ -732,7 +753,8 @@ public machine test_waiting_guarantees_dynamic_512_dag()
 public machine test_waiting_guarantees_dynamic_512_with_scc()
     satisfies Stage06DynamicWaveTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |lpir|::LoweredProgram = s06_test_make_program();
     mutable graph: |s6_call_progress|::CallGraph = s06_test_make_call_graph(512u64);
     mutable waits: |s6_waiting|::Waiting = s06_test_make_waiting_n(512u64);
@@ -761,8 +783,9 @@ public machine test_waiting_guarantees_dynamic_512_with_scc()
     )
         reaches |vm|::OsPageMemory
         requires slot <= total && total <= 512u64
-        terminates by total - slot {
-        transition slot < total {
+        terminates by total - slot
+    {
+        match slot < total {
             false -> {},
             true -> {
                 _ = |lpir|::set_machines_at(
@@ -785,6 +808,6 @@ public machine test_waiting_guarantees_dynamic_512_with_scc()
                 };
                 seed_scc_chain(program, graph, waits, slot + 1u64, total)
             }
-        }
+        };
     }
 }

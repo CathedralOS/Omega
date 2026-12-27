@@ -57,7 +57,7 @@ public machine lower_float_branch_predicate(
     arch: u64,
     float_cmp: u64
 ) -> FloatBranchPred {
-    match arch == ARCH_AARCH64 {
+    let outcome: FloatBranchPred = match arch == ARCH_AARCH64 {
         true ->
             match float_cmp == FLOAT_CMP_EQ {
                 true -> FloatBranchPred { ok: true, predicate: BPRED_EQUAL, flip_invert: false },
@@ -96,7 +96,8 @@ public machine lower_float_branch_predicate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data BranchSelection [copy] {
@@ -120,7 +121,7 @@ public machine select_conditional_branch(
         true -> orig_true,
         false -> orig_false
     };
-    match predicate == BPRED_EQUAL {
+    let outcome: BranchSelection = match predicate == BPRED_EQUAL {
         true ->
             match !inverted {
                 true -> BranchSelection {
@@ -182,7 +183,8 @@ public machine select_conditional_branch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_privilege_exit(
@@ -212,7 +214,7 @@ public machine plan_when_nonzero_blocks(
     current_block: u64,
     next_block: u64
 ) -> OpControlRegion {
-    match next_block <= 4294967293u64 {
+    transition next_block <= 4294967293u64 {
         false -> OpControlRegion {
                 ok: false,
                 entry_block: 0u64,
@@ -237,7 +239,7 @@ public machine plan_while_nonzero_blocks(
     current_block: u64,
     next_block: u64
 ) -> OpControlRegion {
-    match next_block <= 4294967292u64 {
+    transition next_block <= 4294967292u64 {
         false -> OpControlRegion {
                 ok: false,
                 entry_block: 0u64,
@@ -273,7 +275,7 @@ public machine classify_process_exit_route(
     is_normalized_foreign: bool8,
     is_hosted_builtin: bool8
 ) -> u64 {
-    match !is_process_exit || arg_count != 1u64 || !arg_is_i32_signed || structural_arg_count != 0u64 {
+    let outcome: u64 = match !is_process_exit || arg_count != 1u64 || !arg_is_i32_signed || structural_arg_count != 0u64 {
         true -> EXIT_ROUTE_INVALID,
         false ->
             match has_checked_call {
@@ -292,7 +294,8 @@ public machine classify_process_exit_route(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data NoNormalResultPlan [copy] {
@@ -308,7 +311,7 @@ public machine plan_no_normal_result_operands(
     location_count: u64,
     all_defs_valid: bool8
 ) -> NoNormalResultPlan {
-    match !has_result_placement {
+    let outcome: NoNormalResultPlan = match !has_result_placement {
         true -> NoNormalResultPlan { ok: true, adds_local_slot: false, extra_operands: 0u64 },
         false ->
             match is_indirect_result {
@@ -327,7 +330,8 @@ public machine plan_no_normal_result_operands(
                         false -> NoNormalResultPlan { ok: false, adds_local_slot: false, extra_operands: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -360,7 +364,7 @@ public machine insert_first_value_definition(
     value_id: u64,
     virtual_register_id: u32
 ) -> bool8 {
-    transition value_id < table.length {
+    let outcome: bool8 = match value_id < table.length {
         false -> false,
         true -> {
             let existing: ValueDefinitionSlot = table[value_id];
@@ -372,7 +376,8 @@ public machine insert_first_value_definition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ValueDefinitionTable::get` O(1) direct lookup by `ValueId`.
@@ -398,8 +403,9 @@ public machine has_any_pinned_use_operand(
         operand_index: u64
     ) -> bool8
         requires operand_index <= operands.length
-        terminates by operands.length - operand_index {
-        transition operand_index < operands.length {
+        terminates by operands.length - operand_index
+    {
+        let outcome: bool8 = match operand_index < operands.length {
             false -> false,
             true -> {
                 let summary: OperandConstraintSummary = operands[operand_index];
@@ -408,7 +414,8 @@ public machine has_any_pinned_use_operand(
                     false -> scan_pinned(operands, operand_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -416,7 +423,7 @@ public machine has_any_pinned_use_operand(
 public machine classify_pinned_operand_action(
     register_origin_kind: u64
 ) -> u64 {
-    match register_origin_kind == REGISTER_ORIGIN_INSTRUCTION_SCRATCH {
+    let outcome: u64 = match register_origin_kind == REGISTER_ORIGIN_INSTRUCTION_SCRATCH {
         true -> PINNED_OPERAND_ACTION_KEEP,
         false ->
             match register_origin_kind == REGISTER_ORIGIN_SOURCE_VALUE {
@@ -427,5 +434,6 @@ public machine classify_pinned_operand_action(
                         false -> PINNED_OPERAND_ACTION_REJECT
                     }
             }
-    }
+    };
+    outcome
 }

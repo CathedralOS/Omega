@@ -62,3 +62,9 @@ impl ParseError {
         diagnostic.with_refusal_kind(self.kind)
     }
 }
+
+impl ParseError {
+    pub(crate) fn dispatch_issue(issue: syntax_trees::dispatch::Violation) -> Self {
+        Self::at_source_span(issue.to_string(), issue.span)
+    }
+}

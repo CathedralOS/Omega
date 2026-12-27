@@ -8,7 +8,8 @@ public const SCOPE_PRODUCT: u8 = 1u8;
 public machine import_requires_build_binding(
     qualifiers: @[|imports|::FileQualifier]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     has_code_role(qualifiers, 0u64)
 
     machine has_code_role(
@@ -17,15 +18,17 @@ public machine import_requires_build_binding(
     ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index {
-        match qualifier_index == qualifiers.length {
+        terminates by qualifiers.length - qualifier_index
+    {
+        let outcome: bool8 = match qualifier_index == qualifiers.length {
             true -> false,
             false ->
                 match qualifiers[qualifier_index].role in |imports|::FileQualifierRole::Code {
                     true -> true,
                     false -> has_code_role(qualifiers, qualifier_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -35,8 +38,9 @@ public machine import_used_in_scope(
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool8
-    reaches none {
-    match scope == SCOPE_PRODUCT {
+    reaches none
+{
+    transition scope == SCOPE_PRODUCT {
         true -> qualifiers.length > 0u64,
         false -> |imports|::used_in_build(has_target_root, qualifiers)
     }
@@ -48,8 +52,9 @@ public machine import_used_in_declaration_query(
     qualifiers: @[|imports|::FileQualifier],
     scope: u8
 ) -> bool8
-    reaches none {
-    match scope == SCOPE_PRODUCT {
+    reaches none
+{
+    transition scope == SCOPE_PRODUCT {
         true -> any_outside_machine_body(qualifiers, 0u64),
         false -> import_used_in_scope(has_target_root, qualifiers, scope)
     }
@@ -60,14 +65,16 @@ public machine import_used_in_declaration_query(
     ) -> bool8
         reaches none
         requires qualifier_index <= qualifiers.length
-        terminates by qualifiers.length - qualifier_index {
-        match qualifier_index == qualifiers.length {
+        terminates by qualifiers.length - qualifier_index
+    {
+        let outcome: bool8 = match qualifier_index == qualifiers.length {
             true -> false,
             false ->
                 match !qualifiers[qualifier_index].in_machine_body {
                     true -> true,
                     false -> any_outside_machine_body(qualifiers, qualifier_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

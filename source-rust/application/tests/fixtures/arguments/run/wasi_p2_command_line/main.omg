@@ -46,12 +46,12 @@ machine entry()
     let long_ok: bool8 = ok(long, 5000) && item[4096] == 97 && item[4999] == 88;
     let last: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(3, @mutable item[0..1]);
     let past: |args|::ArgumentRead = |args|::ProcessArgumentReader::read_argument(4, @mutable item[0..0]);
-    transition joined && n == 3 && wide[3] == 123 && zero == 0 && ok(empty, 0) && short(too_short, 5000) && long_ok && ok(last, 1) && item[0] == 122
+    match joined && n == 3 && wide[3] == 123 && zero == 0 && ok(empty, 0) && short(too_short, 5000) && long_ok && ok(last, 1) && item[0] == 122
             && ended(past) {
         true -> {
         },
         false -> {
             crash Trap;
         }
-    }
+    };
 }

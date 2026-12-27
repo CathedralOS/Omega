@@ -55,9 +55,10 @@ public machine project(
     binding: |vocabulary|::Binding,
     receiver: @mutable Receiver
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     clear(receiver);
-    transition binding {
+    let outcome: bool8 = match binding {
         |vocabulary|::Binding::Bound { generation, provider, plan_index,.. } ->
             match {
                 generation != expected || !|calling|::valid_for(provider, generation) -> false,
@@ -66,7 +67,8 @@ public machine project(
                 _ -> project_provider(source, source_id, generation, path, roots, provider, receiver)
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine project_provider(
@@ -78,7 +80,8 @@ machine project_provider(
     provider: |calling|::Policy,
     receiver: @mutable Receiver
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition provider {
         |calling|::Policy::Named { conformance_index, plan_index,.. } ->
             project_named(source, source_id, generation, path, roots, conformance_index, plan_index, receiver),
@@ -91,13 +94,14 @@ machine one_input(
     declaration: |machines|::Machine
 ) -> bool8 {
     let slot: u64 = declaration.parameters.start.arena_index as u64;
-    transition declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
+    let outcome: bool8 = match declaration.parameters.count == 1 && slot > 0 && slot <= roots.parameters.used as u64 && slot <= roots.parameters.items.length {
         true -> {
             let arg: |machines|::StateParameterNode = |machines|::param_items_get(@roots.parameters, slot - 1);
             !arg.is_mutable && !arg.is_const && !arg.is_erased
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine project_named(
@@ -110,8 +114,9 @@ machine project_named(
     plan: u64,
     receiver: @mutable Receiver
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match {
         index >= roots.count || index >= roots.items.length || plan >= roots.conformances.used as u64 || plan >= roots.conformances.items.length -> false,
         _ -> {
             let row: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -126,13 +131,13 @@ machine project_named(
             };
             let name: @[u8] = |calling|::text(source, alias);
             let prefix: u64 = module_end(path, path.length);
-            transition ordinary && name.length > 0 && alias.source_span.source_id == source_id && alias.source_gen == generation && prefix > 0
-                    && prefix < path.length {
+            match ordinary && name.length > 0 && alias.source_span.source_id == source_id && alias.source_gen == generation && prefix > 0 && prefix < path.length {
                 true -> encode(@path[..prefix], name, receiver),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine module_end(
@@ -140,7 +145,8 @@ public machine module_end(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end < 2 -> 0,
         path[end - 1] == 58 && path[end - 2] == 58 -> end,
@@ -209,26 +215,27 @@ public data StorageOutcome {
 // Each writer doubles its backing capacity on overflow and needs a nonempty first run.
 public machine create_storage(
 ) -> StorageOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u8>(1) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StorageOutcome = match |dyn|::allocate::<u8>(1) {
         |dyn|::CreateOutcome::Failed -> {
             StorageOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as proof } -> {
-            transition |dyn|::allocate::<u8>(1) {
+            match |dyn|::allocate::<u8>(1) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u8>(move proof);
                     StorageOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as argument } -> {
-                    transition |dyn|::allocate::<u8>(1) {
+                    match |dyn|::allocate::<u8>(1) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u8>(move argument);
                             |dyn|::release::<u8>(move proof);
                             StorageOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as applied } -> {
-                            transition |dyn|::allocate::<u8>(1) {
+                            match |dyn|::allocate::<u8>(1) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u8>(move applied);
                                     |dyn|::release::<u8>(move argument);
@@ -251,13 +258,15 @@ public machine create_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_storage(
     storage: EncodingStorage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { proof, argument, applied, scratch } = move storage;
     |dyn|::release::<u8>(move scratch);
     |dyn|::release::<u8>(move applied);
@@ -271,8 +280,9 @@ machine encode(
     alias: @[u8],
     receiver: @mutable Receiver
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition create_storage() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match create_storage() {
         StorageOutcome::Failed -> false,
         StorageOutcome::Ready { storage as owned } -> {
             mutable storage: EncodingStorage = move owned;
@@ -281,7 +291,8 @@ machine encode(
             release_storage(move storage);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine copy_receiver(
@@ -289,10 +300,9 @@ machine copy_receiver(
     result: Encoded,
     receiver: @mutable Receiver
 ) -> bool8 {
-    transition result.ok && storage.proof.length <= receiver.proof_declaration.bytes.length && storage.argument.length <= receiver.argument.bytes.length
-            && storage.applied.length <= receiver.application.bytes.length {
-        false -> false,
-        true -> {
+    let outcome: bool8 = match result.ok && storage.
+    proof.length <= receiver.proof_declaration.bytes.length && storage.argument.length <= receiver.argument.bytes.length && storage.applied.length <= receiver.application.bytes.length {
+        false -> false, true -> {
             start(@mutable receiver.proof_declaration, |dyn|::as_slice::<u8>(@storage.proof));
             start(@mutable receiver.argument, |dyn|::as_slice::<u8>(@storage.argument));
             start(@mutable receiver.application, |dyn|::as_slice::<u8>(@storage.applied));
@@ -300,6 +310,8 @@ machine copy_receiver(
             receiver.proof_declaration.writer.ok && receiver.argument.writer.ok && receiver.application.writer.ok
         }
     }
+    ;
+    outcome
 }
 
 public data Encoded [copy] {
@@ -329,12 +341,13 @@ machine write_part(
     width: u64
 ) -> bool8
     reaches |vm|::OsPageMemory
-    terminates by 18446744073709551615u64 - width {
-    transition |dyn|::resize_zeroed_in_place::<u8>(output, width) {
+    terminates by 18446744073709551615u64 - width
+{
+    let outcome: bool8 = match |dyn|::resize_zeroed_in_place::<u8>(output, width) {
         false -> false,
         true -> {
             let writer: |enc|::Writer = render(|dyn|::as_mut_slice::<u8>(output), part, first, second, third);
-            transition {
+            match {
                 writer.ok && writer.length <= output.length -> {
                     |dyn|::truncate::<u8>(output, writer.length);
                     true
@@ -343,7 +356,8 @@ machine write_part(
                 _ -> write_part(output, part, first, second, third, width + width)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine render(
@@ -413,7 +427,8 @@ public machine encode_growing(
     alias: @[u8],
     storage: @mutable EncodingStorage
 ) -> Encoded
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     encode_parts(prefix, alias, @mutable storage.proof, @mutable storage.argument, @mutable storage.applied, @mutable storage.scratch)
 }
 
@@ -425,7 +440,8 @@ machine encode_parts(
     applied: @mutable |dyn|::DynamicBuffer<u8>,
     scratch: @mutable |dyn|::DynamicBuffer<u8>
 ) -> Encoded
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable arg: Text;
     nominal(@mutable arg, "BoundarySignature");
     mutable param: Text;
@@ -443,7 +459,7 @@ machine encode_parts(
     nominal(@mutable calling, "Calling");
     let failed: Encoded = Encoded { .. };
     |dyn|::clear::<u8>(applied);
-    transition {
+    let outcome: Encoded = match {
         !arg.writer.ok || !param.writer.ok || !owner.writer.ok || !requirement.writer.ok || !policy.writer.ok || !calling.writer.ok -> failed,
         !|dyn|::extend_bytes_in_place(applied, prefix) || !|dyn|::extend_bytes_in_place(applied, alias) || !|dyn|::extend_bytes_in_place(applied, "::plan") ->
             failed,
@@ -453,7 +469,7 @@ machine encode_parts(
         !write_part(proof, Part::Proof, |dyn|::as_slice::<u8>(applied), |dyn|::as_slice::<u8>(argument), "", proof.run.count) -> failed,
         _ -> {
             let callable_length: u64 = argument.length;
-            transition {
+            match {
                 !write_part(applied, Part::StaticCallable, |dyn|::as_slice::<u8>(scratch), text(@requirement), "", applied.run.count) -> failed,
                 !write_part(scratch, Part::Record, text(@policy), text(@requirement), |dyn|::as_slice::<u8>(applied), scratch.run.count) -> failed,
                 !write_part(argument, Part::Argument, text(@policy), |dyn|::as_slice::<u8>(scratch), "", argument.run.count) -> failed,
@@ -461,5 +477,6 @@ machine encode_parts(
                 _ -> Encoded { ok: true, callable_length: callable_length }
             }
         }
-    }
+    };
+    outcome
 }

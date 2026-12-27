@@ -6,7 +6,7 @@ machine twice(n: Count) -> u64 requires n <= 1000 {
     n + m
 }
 machine main() crashes? Trap {
-    transition twice(4) == 8 { true -> done(), false -> failed() }
+    match twice(4) == 8 { true -> done(), false -> failed() };
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

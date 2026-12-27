@@ -50,8 +50,9 @@ machine closed_conformance_authorizes_step(
 ) -> bool8
     requires index <= byte_length
     requires byte_length <= confs.length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false -> {
             let count: ConformanceRow = confs[index];
@@ -60,12 +61,13 @@ machine closed_conformance_authorizes_step(
 
             machine.callable_identity && count.realization_machine_id == machine.machine_id;
 
-            transition hit {
+            match hit {
                 true -> true,
                 false -> closed_conformance_authorizes_step(confs, index + 1u64, byte_length, machine, issuer_id, req_identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_candidate_authorizes_step(
@@ -78,8 +80,9 @@ machine provider_candidate_authorizes_step(
 ) -> bool8
     requires index <= byte_length
     requires byte_length <= cands.length
-    terminates by byte_length - index {
-    transition index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false -> {
             let count: ProviderCandidateRow = cands[index];
@@ -88,12 +91,13 @@ machine provider_candidate_authorizes_step(
             let same_direct: bool8 = count.has_boundary_decl && count.boundary_state_id == issuer_id && (count.source_requirement_identity == req_identity
                 || count.boundary_callable_identity == req_identity);
             let same_spec: bool8 = count.has_boundary_decl && count.has_boundary_spec && count.boundary_spec_template_callable == req_identity;
-            transition same_machine && (same_src || same_direct || same_spec) {
+            match same_machine && (same_src || same_direct || same_spec) {
                 true -> true,
                 false -> provider_candidate_authorizes_step(cands, index + 1u64, byte_length, machine_id, issuer_id, req_identity)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `issuer_route_authorizes(module, machine, declaration, route)`.
@@ -106,11 +110,12 @@ public machine issuer_route_authorizes(
     candidate_count: u64
 ) -> bool8
     requires conformance_count <= conformances.length
-    requires candidate_count <= candidates.length {
-    transition !declaration.has_declaration || declaration.callable_identity == 0u32 || route.issuer_declaration_id == 0u32 || route.target_identity == 0u32 {
+    requires candidate_count <= candidates.length
+{
+    let outcome: bool8 = match !declaration.has_declaration || declaration.callable_identity == 0u32 || route.issuer_declaration_id == 0u32 || route.target_identity == 0u32 {
         true -> false,
         _ -> {
-            transition route.kind {
+            match route.kind {
                 0u8 -> {
                     let direct: bool8 = route.issuer_declaration_id == declaration.semantic_declaration_id && route.target_identity == declaration.callable_evidence_identity;
                     let via_template: bool8 = declaration.has_specialization && route.target_identity == declaration.template_callable_identity
@@ -139,7 +144,8 @@ public machine issuer_route_authorizes(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_route_authorizes_step(
@@ -156,16 +162,18 @@ machine any_route_authorizes_step(
     requires routes_len <= routes.length
     requires confs_len <= confs.length
     requires cands_len <= cands.length
-    terminates by routes_len - index {
-    transition index == routes_len {
+    terminates by routes_len - index
+{
+    let outcome: bool8 = match index == routes_len {
         true -> false,
         false -> {
-            transition issuer_route_authorizes(machine, routes[index], confs, confs_len, cands, cands_len) {
+            match issuer_route_authorizes(machine, routes[index], confs, confs_len, cands, cands_len) {
                 true -> true,
                 false -> any_route_authorizes_step(machine, routes, index + 1u64, routes_len, confs, confs_len, cands, cands_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `excludes_machine(module, machine, routes)`.
@@ -180,11 +188,16 @@ public machine excludes_machine(
 ) -> bool8
     requires routes_len <= routes.length
     requires confs_len <= confs.length
-    requires cands_len <= cands.length {
-    transition !machine.has_declaration {
-        true -> false,
-        false -> {
+    requires cands_len <= cands.length
+{
+    let outcome: bool8 = match !
+
+    machine.has_declaration {
+        true -> false, false -> {
             !any_route_authorizes_step(machine, routes, 0u64, routes_len, confs, confs_len, cands, cands_len)
         }
     }
+
+    ;
+    outcome
 }

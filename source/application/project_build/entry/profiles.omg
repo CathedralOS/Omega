@@ -53,7 +53,7 @@ public machine record(
     catalog: @mutable Catalog
 ) -> bool8 {
     let prefix: @[u8] = "build_profile_";
-    transition {
+    let outcome: bool8 = match {
         start > end || end > source.length -> false,
         |text|::bytes_eq(@source[start..end], "build") -> {
             catalog.duplicate_build = catalog.authored;
@@ -81,7 +81,8 @@ public machine record(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine already_listed(
@@ -91,17 +92,19 @@ machine already_listed(
     value: @[u8]
 ) -> bool8
     requires remaining <= names.length
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> false,
         false -> {
             let prior: Span = names[remaining - 1].suffix;
-            transition prior.start <= prior.end && prior.end <= source.length && |text|::bytes_eq(@source[prior.start..prior.end], value) {
+            match prior.start <= prior.end && prior.end <= source.length && |text|::bytes_eq(@source[prior.start..prior.end], value) {
                 true -> true,
                 false -> already_listed(source, names, remaining - 1, value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_default(
@@ -117,7 +120,7 @@ public machine matches_entry(
     requested: @[u8]
 ) -> bool8 {
     let prefix: @[u8] = "build_profile_";
-    transition {
+    let outcome: bool8 = match {
         is_default(requested) ->
             match |text|::bytes_eq(name, "build") {
                 true -> true,
@@ -125,7 +128,8 @@ public machine matches_entry(
             },
         prefix.length >= name.length -> false,
         _ -> |text|::bytes_eq(@name[..prefix.length], prefix) && |text|::bytes_eq(@name[prefix.length..], requested)
-    }
+    };
+    outcome
 }
 
 // Pass exactly the live names returned by finish. A default request keeps
@@ -136,11 +140,12 @@ public machine select(
     requested: @[u8],
     entries: @mutable |planner|::EntryDeclarations
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         is_default(requested) -> true,
         entries.free_build_machine_count != 1 || entries.malformed -> false,
         _ -> find(source, names, requested, entries, 0)
-    }
+    };
+    outcome
 
     machine find(
         source: @[u8],
@@ -150,12 +155,13 @@ public machine select(
         index: u64
     ) -> bool8
         requires index <= names.length
-        terminates by names.length - index {
-        transition index < names.length {
+        terminates by names.length - index
+    {
+        let outcome: bool8 = match index < names.length {
             false -> false,
             true -> {
                 let span: Span = names[index].declaration;
-                transition {
+                match {
                     span.start >= span.end || span.end > source.length -> false,
                     matches_entry(@source[span.start..span.end], requested) -> {
                         entries.authored_entry = |build_source|::build_source_authored(names[index].source_id, span.start, span.end);
@@ -164,6 +170,7 @@ public machine select(
                     _ -> find(source, names, requested, entries, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

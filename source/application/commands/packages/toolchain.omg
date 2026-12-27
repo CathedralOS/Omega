@@ -39,14 +39,15 @@ machine scan(
     index: u64
 ) -> Location
     requires index <= input.length
-    terminates by input.length - index {
-    transition index == input.length {
+    terminates by input.length - index
+{
+    let outcome: Location = match index == input.length {
         true -> Location::Missing,
         false -> {
             let byte: u8 = input[index];
             let matched: u64 = cursor.matched;
             let used: u64 = cursor.used;
-            transition {
+            match {
                 !cursor.skip && matched == key.length && byte == 0 -> Location::Root { length: used },
                 byte == 0 -> {
                     $cursor = Cursor { .. };
@@ -72,7 +73,8 @@ machine scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_override(
@@ -83,17 +85,18 @@ machine read_override(
 ) -> Location
     reaches |auth|::FilesystemContentRead
     blocks?
-    terminates? {
+    terminates?
+{
     let limit: u64 = buffer.length;
-    transition blocks? |fs|::Filesystem::read(file, buffer, limit) {
+    let outcome: Location = match blocks? |fs|::Filesystem::read(file, buffer, limit) {
         |fs|::IoResult::Ok { count } -> {
-            transition {
+            match {
                 count > buffer.length -> Location::Invalid,
                 count == 0 && (cursor.skip || cursor.matched != 0) -> Location::Invalid,
                 count == 0 -> Location::Missing,
                 _ -> {
                     let result: Location = scan(@buffer[..count], "OMEGA_LIBRARY_ROOT=", path, cursor, 0);
-                    transition result {
+                    match result {
                         Location::Missing -> blocks? read_override(file, buffer, path, cursor),
                         _ -> result
                     }
@@ -101,7 +104,8 @@ machine read_override(
             }
         },
         _ -> Location::Invalid
-    }
+    };
+    outcome
 }
 
 machine explicit_root(
@@ -111,8 +115,9 @@ machine explicit_root(
     requires |bytes|::no_nul(source)
     reaches |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    match blocks? |fs|::Filesystem::open(source as + |paths|::Path) {
+    terminates?
+{
+    let outcome: Location = match blocks? |fs|::Filesystem::open(source as + |paths|::Path) {
         |fs|::OpenResult::Ok { file } -> {
             mutable buffer: [u8; 1024];
             mutable cursor: Cursor;
@@ -121,7 +126,8 @@ machine explicit_root(
             result
         },
         _ -> Location::Invalid
-    }
+    };
+    outcome
 }
 
 machine is_separator(
@@ -141,23 +147,26 @@ machine is_absolute_path(
     path: @[u8],
     windows: bool8
 ) -> bool8 {
-    transition windows {
+    let outcome: bool8 = match windows {
         false -> path.length > 0 && path[0] == 47,
         true ->
             (path.length >= 3 && is_ascii_alpha(path[0]) && path[1] == 58 && (path[2] == 92 || path[2] == 47)) || (path.length >= 2 && path[0] == 92
                 && path[1] == 92)
-    }
+    };
+    outcome
 }
 
 machine extended_drive_prefix_length(
     path: @[u8]
 ) -> u64
-    ensures result <= path.length {
-    transition path.length >= 7 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92 && is_ascii_alpha(path[4]) && path[5] == 58
+    ensures result <= path.length
+{
+    let outcome: u64 = match path.length >= 7 && path[0] == 92 && path[1] == 92 && path[2] == 63 && path[3] == 92 && is_ascii_alpha(path[4]) && path[5] == 58
             && path[6] == 92 {
         true -> 4,
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine parent(
@@ -166,12 +175,14 @@ machine parent(
     windows: bool8
 ) -> u64
     requires end <= path.length
-    terminates by end {
-    transition {
+    terminates by end
+{
+    let outcome: u64 = match {
         end == 0 -> 0,
         is_separator(path[end - 1], windows) -> end - 1,
         _ -> parent(path, end - 1, windows)
-    }
+    };
+    outcome
 }
 
 machine join(
@@ -181,7 +192,7 @@ machine join(
 ) -> u64 {
     let first: |wire|::WriteResult = |wire|::write_bytes(path, 0, base);
     let last: |wire|::WriteResult = |wire|::write_bytes(path, first.next_pos, suffix);
-    match first.ok && last.ok {
+    transition first.ok && last.ok {
         true -> last.next_pos,
         false -> 0
     }
@@ -198,8 +209,9 @@ machine probe(
 ) -> Probe
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    match blocks? |capture|::source_entry_metadata(path) {
+    terminates?
+{
+    let outcome: Probe = match blocks? |capture|::source_entry_metadata(path) {
         |fs|::MetadataResult::Ok { meta } ->
             match |fs|::metadata_is_dir(@meta) {
                 true -> Probe::Directory,
@@ -210,7 +222,8 @@ machine probe(
                 |fs|::ErrorKind::NotFound -> Probe::Missing,
                 _ -> Probe::Other
             }
-    }
+    };
+    outcome
 }
 
 machine inspect(
@@ -219,7 +232,8 @@ machine inspect(
 ) -> Probe
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4096];
     let end: u64 = join(base, suffix, @mutable path[..]);
     transition end > 0 && end < path.length {
@@ -235,7 +249,8 @@ machine development(
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     let core_suffix: @[u8] = match windows {
         true -> "\\source\\library\\core",
         false -> "/source/library/core"
@@ -245,17 +260,18 @@ machine development(
         false -> "/source/library"
     };
     let core: Probe = blocks? inspect(directory, core_suffix);
-    transition {
+    let outcome: Location = match {
         core in Probe::Directory -> Location::Root { length: join(directory, library_suffix, path) },
         directory.length == 0 -> Location::Missing,
         _ -> {
             let next: u64 = parent(directory, directory.length, windows);
-            transition next < directory.length {
+            match next < directory.length {
                 true -> blocks? development(@directory[..next], windows, path),
                 false -> Location::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine installed_from_executable(
@@ -266,16 +282,17 @@ machine installed_from_executable(
 ) -> Location
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
-    transition !is_absolute_path(executable, windows) {
+    terminates?
+{
+    let outcome: Location = match !is_absolute_path(executable, windows) {
         true -> Location::Invalid,
         false -> {
             let bin: u64 = parent(executable, executable.length, windows);
-            transition bin > 0 && bin < executable.length {
+            match bin > 0 && bin < executable.length {
                 false -> Location::Invalid,
                 true -> {
                     let root: u64 = parent(@executable[..bin], bin, windows);
-                    transition root < bin {
+                    match root < bin {
                         false -> Location::Invalid,
                         true -> {
                             let base: @[u8] = @executable[..root];
@@ -296,7 +313,7 @@ machine installed_from_executable(
                                 has_development: allow_development,
                                 ..
                             };
-                            transition |policy|::select_root(candidates) {
+                            match |policy|::select_root(candidates) {
                                 |policy|::RootSelection::Installed -> Location::Root { length: join(base, library_suffix, path) },
                                 |policy|::RootSelection::Development -> blocks? development(@executable[..bin], windows, path),
                                 _ -> Location::Invalid
@@ -306,7 +323,8 @@ machine installed_from_executable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine installed(
@@ -317,17 +335,19 @@ machine installed(
     requires |bytes|::no_nul(link)
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    terminates? {
+    terminates?
+{
     mutable executable: [u8; 4096];
-    transition blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
+    let outcome: Location = match blocks? |fs|::Filesystem::read_link(link as + |paths|::Path, @mutable executable[..], 4096) {
         |fs|::IoResult::Ok { count } -> {
-            transition count == 0 || count >= executable.length {
+            match count == 0 || count >= executable.length {
                 true -> Location::Invalid,
                 false -> blocks? installed_from_executable(@executable[..count], allow_development, false, path)
             }
         },
         _ -> Location::Invalid
-    }
+    };
+    outcome
 }
 
 machine has_core(
@@ -336,18 +356,20 @@ machine has_core(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index == entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index == entries.length {
         true -> false,
         false -> {
             let row: |member|::Entry = entries[index];
-            transition {
+            match {
                 row.directory && row.start < row.end && row.end <= payload.length && |views|::view_bytes_equal(payload, |views|::FieldSpan { offset: row.start, length: row.end - row.start }, "core") ->
                     true,
                 _ -> has_core(payload, entries, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_captured(
@@ -361,8 +383,9 @@ machine verify_captured(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
-    transition !is_absolute_path(root, windows) {
+    terminates?
+{
+    let outcome: |snapshot|::Snapshot = match !is_absolute_path(root, windows) {
         true -> |snapshot|::Snapshot::RelativeRoot,
         false -> {
             let prefix: u64 = match windows {
@@ -374,10 +397,10 @@ machine verify_captured(
                 true -> blocks? |capture|::capture_library_filtered(normalized, allowed_top_names, payload, scratch, audit_buffers),
                 false -> blocks? |capture|::capture_library(normalized, payload, scratch, audit_buffers)
             };
-            transition result {
+            match result {
                 |capture|::FrozenLibrary::Captured { count, used, identity } -> {
                     let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@audit_buffers.records);
-                    transition {
+                    match {
                         used > payload.length || count > records_view.length -> |snapshot|::Snapshot::Unavailable,
                         !has_core(@|db|::as_slice::<u8>(@$payload)[..used], @records_view[..count], 0) -> |snapshot|::Snapshot::MissingCore,
                         expected.length != 0 && !|views|::view_bytes_equal(@identity[..], |views|::FieldSpan { offset: 0, length: 32 }, expected) ->
@@ -388,7 +411,8 @@ machine verify_captured(
                 _ -> |snapshot|::Snapshot::Unavailable
             }
         }
-    }
+    };
+    outcome
 }
 
 // expected is the compiler's pinned digest in release mode. Development
@@ -401,11 +425,12 @@ public machine capture_linux(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4096];
     let environment: @[u8] = "/proc/self/environ";
     let executable: @[u8] = "/proc/self/exe";
-    transition {
+    let outcome: |snapshot|::Snapshot = match {
         expected.length != 0 && expected.length != 32 -> |snapshot|::Snapshot::InvalidDigest,
         _ -> {
             let configured: Location = blocks? explicit_root(environment, @mutable path[..]);
@@ -413,9 +438,9 @@ public machine capture_linux(
                 Location::Missing -> blocks? installed(executable, expected.length == 0, @mutable path[..]),
                 _ -> configured
             };
-            transition selected {
+            match selected {
                 Location::Root { length } -> {
-                    transition length >= path.length {
+                    match length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
                         false -> blocks? verify_captured(@path[..length], false, expected, "", payload, scratch, audit_buffers)
                     }
@@ -423,7 +448,8 @@ public machine capture_linux(
                 _ -> |snapshot|::Snapshot::Unavailable
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_environment(
@@ -436,9 +462,10 @@ machine capture_environment(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     mutable path: [u8; 4096];
-    transition {
+    let outcome: |snapshot|::Snapshot = match {
         expected.length != 0 && expected.length != 32 -> |snapshot|::Snapshot::InvalidDigest,
         _ -> {
             let configured: Location = match |argv|::ProcessEnvironmentReader::read_variable("OMEGA_LIBRARY_ROOT", @mutable path[..]) {
@@ -460,9 +487,9 @@ machine capture_environment(
                 },
                 _ -> configured
             };
-            transition selected {
+            match selected {
                 Location::Root { length } -> {
-                    transition length >= path.length {
+                    match length >= path.length {
                         true -> |snapshot|::Snapshot::Unavailable,
                         false -> blocks? verify_captured(@path[..length], windows, expected, allowed_top_names, payload, scratch, audit_buffers)
                     }
@@ -470,7 +497,8 @@ machine capture_environment(
                 _ -> |snapshot|::Snapshot::Unavailable
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine capture_windows(
@@ -481,7 +509,8 @@ public machine capture_windows(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     blocks? capture_environment(true, expected, "", payload, scratch, audit_buffers)
 }
 
@@ -493,7 +522,8 @@ public machine capture_darwin(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     blocks? capture_environment(false, expected, "", payload, scratch, audit_buffers)
 }
 
@@ -506,8 +536,9 @@ public machine capture_host_filtered(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
-    transition {
+    terminates?
+{
+    let outcome: |snapshot|::Snapshot = match {
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> {
             mutable path: [u8; 4096];
             let configured: Location = blocks? explicit_root("/proc/self/environ", @mutable path[..]);
@@ -515,7 +546,7 @@ public machine capture_host_filtered(
                 Location::Missing -> blocks? installed("/proc/self/exe", true, @mutable path[..]),
                 _ -> configured
             };
-            transition selected {
+            match selected {
                 Location::Root { length } ->
                     match length < path.length {
                         true -> blocks? verify_captured(@path[..length], false, "", allowed_top_names, payload, scratch, audit_buffers),
@@ -529,7 +560,8 @@ public machine capture_host_filtered(
         profile == |targets|::PROFILE_MACOS_X64 || profile == |targets|::PROFILE_MACOS_ARM64 ->
             blocks? capture_environment(false, "", allowed_top_names, payload, scratch, audit_buffers),
         _ -> |snapshot|::Snapshot::Unavailable
-    }
+    };
+    outcome
 }
 
 public machine capture_host(
@@ -541,7 +573,8 @@ public machine capture_host(
 ) -> |snapshot|::Snapshot
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     transition {
         profile == |targets|::PROFILE_LINUX_X64 || profile == |targets|::PROFILE_LINUX_ARM64 -> blocks? capture_linux(expected, payload, scratch, audit_buffers),
         profile == |targets|::PROFILE_WINDOWS_X64 || profile == |targets|::PROFILE_WINDOWS_ARM64 ->

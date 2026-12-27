@@ -126,10 +126,10 @@ machine main()
     crashes? Trap {
     let left: Packet = Packet::Bounded { payload: 24u64 };
     let right: Packet = Packet::Empty {};
-    transition SelectedEval::eval(left) == 40u64 && SelectedEval::eval(right) == 0u64 {
+    match SelectedEval::eval(left) == 40u64 && SelectedEval::eval(right) == 0u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

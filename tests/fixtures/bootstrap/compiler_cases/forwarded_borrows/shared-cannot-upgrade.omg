@@ -4,4 +4,4 @@ data Arena { handle:u16; }
         machine read(held:@Arena)->u16 { set(held) }
         machine run(arena:@mutable Arena)->u16 { read(arena) }
         machine main()->u8 { mutable arena:Arena; arena.handle=41;
-            match run(@mutable arena)==42u16 { true -> 42, _ -> 7 } }
+            let outcome: u8 = match run(@mutable arena)==42u16 { true -> 42, _ -> 7 }; outcome }

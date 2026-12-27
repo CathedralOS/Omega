@@ -23,7 +23,7 @@ public machine is_map1_avx2_opcode(
     prefix_pp: u8,
     opcode: u8
 ) -> bool8 {
-    transition !vector_256 {
+    let outcome: bool8 = match !vector_256 {
         true -> false,
         false ->
             match prefix_pp {
@@ -35,7 +35,8 @@ public machine is_map1_avx2_opcode(
                 3u8 -> opcode == 0x70u8,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Positive whitelist of map-2 (`0F 38`) opcodes that strictly require AVX2.
@@ -46,7 +47,7 @@ public machine is_map2_avx2_opcode(
     has_modrm: bool8,
     modrm: u8
 ) -> bool8 {
-    transition prefix_pp != 1u8 {
+    let outcome: bool8 = match prefix_pp != 1u8 {
         true -> false,
         false -> {
             let always_avx2: bool8 = opcode == 0x16u8 || opcode == 0x36u8 || (opcode >= 0x45u8 && opcode <= 0x47u8) || (opcode >= 0x58u8 && opcode <= 0x5au8)
@@ -56,7 +57,8 @@ public machine is_map2_avx2_opcode(
                 || (opcode >= 0x28u8 && opcode <= 0x2bu8) || (opcode >= 0x30u8 && opcode <= 0x35u8) || (opcode >= 0x37u8 && opcode <= 0x40u8));
             always_avx2 || reg_bcast || vec256_avx2
         }
-    }
+    };
+    outcome
 }
 
 // Positive whitelist of map-3 (`0F 3A`) opcodes that strictly require AVX2.
@@ -78,7 +80,7 @@ public machine classify_vex_vector_prefix(
     bytes: @[u8]
 ) -> VexFeaturePair {
     let none_pair: VexFeaturePair = VexFeaturePair { is_avx: false, is_avx2: false };
-    transition bytes.length == 0u64 {
+    let outcome: VexFeaturePair = match bytes.length == 0u64 {
         true -> none_pair,
         false -> {
             let lead: u8 = bytes[0u64];
@@ -106,18 +108,20 @@ public machine classify_vex_vector_prefix(
                 _ -> none_pair
             }
         }
-    }
+    };
+    outcome
 
     machine classify_vex3(
         buf: @[u8]
     ) -> VexFeaturePair
-        requires buf.length >= 4u64 {
+        requires buf.length >= 4u64
+    {
         let map_select: u8 = buf[1u64] & 0x1fu8;
         let byte2: u8 = buf[2u64];
         let vector_256: bool8 = (byte2 & 0x04u8) != 0u8;
         let prefix_pp: u8 = byte2 & 0x03u8;
         let opcode: u8 = buf[3u64];
-        match map_select {
+        let outcome: VexFeaturePair = match map_select {
             1u8 -> VexFeaturePair {
                     is_avx: true,
                     is_avx2: is_map1_avx2_opcode(vector_256, prefix_pp, opcode)
@@ -148,7 +152,8 @@ public machine classify_vex_vector_prefix(
                         }
                 },
             _ -> VexFeaturePair { is_avx: false, is_avx2: false }
-        }
+        };
+        outcome
     }
 }
 
@@ -168,10 +173,10 @@ public machine propagate_guaranteed_feature(
 ) -> bool8 {
     let sizes_ok: bool8 = block_count <= succ_starts.length && block_count <= succ_lens.length && block_count <= local.length && block_count <= reachable.length
         && block_count <= avail_in.length && block_count <= avail_out.length && block_count <= must_hit.length && block_count <= guaranteed.length;
-    transition !sizes_ok {
+    let outcome: bool8 = match !sizes_ok {
         true -> false,
         false -> {
-            transition block_count == 0u64 {
+            match block_count == 0u64 {
                 true -> true,
                 false -> {
                     init_flags(block_count, local, reachable, avail_in, avail_out, must_hit, guaranteed, 0u64);
@@ -185,7 +190,8 @@ public machine propagate_guaranteed_feature(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_flags(
         cnt: u64,
@@ -204,8 +210,9 @@ public machine propagate_guaranteed_feature(
             && cnt <= m_hit.length
             && cnt <= guar.length
             && idx <= cnt
-        terminates by cnt - idx {
-        transition idx >= cnt {
+        terminates by cnt - idx
+    {
+        match idx >= cnt {
             true -> {},
             false -> {
                 reach[idx] = false;
@@ -215,7 +222,7 @@ public machine propagate_guaranteed_feature(
                 guar[idx] = false;
                 init_flags(cnt, loc, reach, a_in, a_out, m_hit, guar, idx + 1u64)
             }
-        }
+        };
     }
 
     machine mark_succs_reach(
@@ -230,8 +237,9 @@ public machine propagate_guaranteed_feature(
         chg: bool8
     ) -> bool8
         requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length && blk < cnt && cur <= end && end <= sc.length
-        terminates by end - cur {
-        transition cur >= end {
+        terminates by end - cur
+    {
+        let outcome: bool8 = match cur >= end {
             true -> chg,
             false -> {
                 let tgt: u64 = sc[cur];
@@ -248,7 +256,8 @@ public machine propagate_guaranteed_feature(
                 };
                 mark_succs_reach(cnt, ss, sl, sc, reach, blk, cur + 1u64, end, chg || did)
             }
-        }
+        };
+        outcome
     }
 
     machine reach_pass(
@@ -261,8 +270,9 @@ public machine propagate_guaranteed_feature(
         chg: bool8
     ) -> bool8
         requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length && blk <= cnt
-        terminates by cnt - blk {
-        transition blk >= cnt {
+        terminates by cnt - blk
+    {
+        let outcome: bool8 = match blk >= cnt {
             true -> chg,
             false -> {
                 let s_start: u64 = ss[blk];
@@ -273,7 +283,8 @@ public machine propagate_guaranteed_feature(
                 };
                 reach_pass(cnt, ss, sl, sc, reach, blk + 1u64, step_chg)
             }
-        }
+        };
+        outcome
     }
 
     machine run_reach(
@@ -285,15 +296,16 @@ public machine propagate_guaranteed_feature(
         left: u64
     )
         requires cnt <= ss.length && cnt <= sl.length && cnt <= reach.length
-        terminates by left {
-        transition left == 0u64 {
+        terminates by left
+    {
+        match left == 0u64 {
             true -> {},
             false ->
                 match reach_pass(cnt, ss, sl, sc, reach, 0u64, false) {
                     false -> {},
                     true -> run_reach(cnt, ss, sl, sc, reach, left - 1u64)
                 }
-        }
+        };
     }
 
     machine init_avail(
@@ -305,8 +317,9 @@ public machine propagate_guaranteed_feature(
         idx: u64
     )
         requires cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length && idx <= cnt
-        terminates by cnt - idx {
-        transition idx >= cnt {
+        terminates by cnt - idx
+    {
+        match idx >= cnt {
             true -> {},
             false -> {
                 let in_val: bool8 = idx > 0u64 && reach[idx];
@@ -314,7 +327,7 @@ public machine propagate_guaranteed_feature(
                 a_out[idx] = in_val || loc[idx];
                 init_avail(cnt, loc, reach, a_in, a_out, idx + 1u64)
             }
-        }
+        };
     }
 
     machine push_avail_succs(
@@ -329,8 +342,9 @@ public machine propagate_guaranteed_feature(
         chg: bool8
     ) -> bool8
         requires cnt <= loc.length && cnt <= a_in.length && cnt <= a_out.length && cur <= end && end <= sc.length
-        terminates by end - cur {
-        transition cur >= end {
+        terminates by end - cur
+    {
+        let outcome: bool8 = match cur >= end {
             true -> chg,
             false -> {
                 let tgt: u64 = sc[cur];
@@ -346,7 +360,8 @@ public machine propagate_guaranteed_feature(
                 };
                 push_avail_succs(cnt, sc, src_out, loc, a_in, a_out, cur + 1u64, end, chg || did)
             }
-        }
+        };
+        outcome
     }
 
     machine avail_pass(
@@ -362,8 +377,9 @@ public machine propagate_guaranteed_feature(
         chg: bool8
     ) -> bool8
         requires cnt <= ss.length && cnt <= sl.length && cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length && blk <= cnt
-        terminates by cnt - blk {
-        transition blk >= cnt {
+        terminates by cnt - blk
+    {
+        let outcome: bool8 = match blk >= cnt {
             true -> chg,
             false -> {
                 let s_start: u64 = ss[blk];
@@ -374,7 +390,8 @@ public machine propagate_guaranteed_feature(
                 };
                 avail_pass(cnt, ss, sl, sc, loc, reach, a_in, a_out, blk + 1u64, step_chg)
             }
-        }
+        };
+        outcome
     }
 
     machine run_avail(
@@ -389,15 +406,16 @@ public machine propagate_guaranteed_feature(
         left: u64
     )
         requires cnt <= ss.length && cnt <= sl.length && cnt <= loc.length && cnt <= reach.length && cnt <= a_in.length && cnt <= a_out.length
-        terminates by left {
-        transition left == 0u64 {
+        terminates by left
+    {
+        match left == 0u64 {
             true -> {},
             false ->
                 match avail_pass(cnt, ss, sl, sc, loc, reach, a_in, a_out, 0u64, false) {
                     false -> {},
                     true -> run_avail(cnt, ss, sl, sc, loc, reach, a_in, a_out, left - 1u64)
                 }
-        }
+        };
     }
 
     machine all_succs_hit(
@@ -408,8 +426,9 @@ public machine propagate_guaranteed_feature(
         end: u64
     ) -> bool8
         requires cnt <= m_hit.length && cur <= end && end <= sc.length
-        terminates by end - cur {
-        transition cur >= end {
+        terminates by end - cur
+    {
+        let outcome: bool8 = match cur >= end {
             true -> true,
             false -> {
                 let tgt: u64 = sc[cur];
@@ -418,7 +437,8 @@ public machine propagate_guaranteed_feature(
                     true -> all_succs_hit(cnt, sc, m_hit, cur + 1u64, end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine must_hit_pass(
@@ -431,8 +451,9 @@ public machine propagate_guaranteed_feature(
         chg: bool8
     ) -> bool8
         requires cnt <= ss.length && cnt <= sl.length && cnt <= m_hit.length && blk <= cnt
-        terminates by cnt - blk {
-        transition blk >= cnt {
+        terminates by cnt - blk
+    {
+        let outcome: bool8 = match blk >= cnt {
             true -> chg,
             false -> {
                 let s_start: u64 = ss[blk];
@@ -451,7 +472,8 @@ public machine propagate_guaranteed_feature(
                 };
                 must_hit_pass(cnt, ss, sl, sc, m_hit, blk + 1u64, chg || did)
             }
-        }
+        };
+        outcome
     }
 
     machine run_must_hit(
@@ -463,15 +485,16 @@ public machine propagate_guaranteed_feature(
         left: u64
     )
         requires cnt <= ss.length && cnt <= sl.length && cnt <= m_hit.length
-        terminates by left {
-        transition left == 0u64 {
+        terminates by left
+    {
+        match left == 0u64 {
             true -> {},
             false ->
                 match must_hit_pass(cnt, ss, sl, sc, m_hit, 0u64, false) {
                     false -> {},
                     true -> run_must_hit(cnt, ss, sl, sc, m_hit, left - 1u64)
                 }
-        }
+        };
     }
 
     machine combine_guaranteed(
@@ -483,14 +506,15 @@ public machine propagate_guaranteed_feature(
         idx: u64
     )
         requires cnt <= loc.length && cnt <= a_out.length && cnt <= m_hit.length && cnt <= guar.length && idx <= cnt
-        terminates by cnt - idx {
-        transition idx >= cnt {
+        terminates by cnt - idx
+    {
+        match idx >= cnt {
             true -> {},
             false -> {
                 guar[idx] = loc[idx] || a_out[idx] || m_hit[idx];
                 combine_guaranteed(cnt, loc, a_out, m_hit, guar, idx + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -508,7 +532,8 @@ public machine push_vex_prefix(
     vvvv: u8
 ) -> u64
     requires pos <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let inv_r: u8 = ((reg_high_bit ^ 1u8) & 1u8) <<% 7u8;
     let inv_v: u8 = ((vvvv ^ 0x0fu8) & 0x0fu8) <<% 3u8;
     let l_bit: u8 = match vector_256 {
@@ -516,7 +541,7 @@ public machine push_vex_prefix(
         false -> 0u8
     };
     let pp_bits: u8 = prefix_pp & 0x03u8;
-    match map_select == 1u8 && !rex_w && index_high_bit == 0u8 && rm_high_bit == 0u8 {
+    let outcome: u64 = match map_select == 1u8 && !rex_w && index_high_bit == 0u8 && rm_high_bit == 0u8 {
         true ->
             match out.length >= 2u64 && pos <= out.length - 2u64 {
                 false -> out.length,
@@ -542,7 +567,8 @@ public machine push_vex_prefix(
                     pos + 3u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 data Legacy660fRR [copy] {
@@ -566,11 +592,11 @@ machine parse_legacy_66_0f_rr(
         rm: 0u8,
         next_cursor: cursor
     };
-    transition cursor >= bytes.length || bytes[cursor] != 0x66u8 {
+    let outcome: Legacy660fRR = match cursor >= bytes.length || bytes[cursor] != 0x66u8 {
         true -> invalid,
         false -> {
             let after_66: u64 = cursor + 1u64;
-            transition after_66 >= bytes.length {
+            match after_66 >= bytes.length {
                 true -> invalid,
                 false -> {
                     let has_rex: bool8 = (bytes[after_66] & 0xf0u8) == 0x40u8;
@@ -582,12 +608,12 @@ machine parse_legacy_66_0f_rr(
                         true -> after_66 + 1u64,
                         false -> after_66
                     };
-                    transition bytes.length < 3u64 || op_prefix > bytes.length - 3u64 || bytes[op_prefix] != 0x0fu8 {
+                    match bytes.length < 3u64 || op_prefix > bytes.length - 3u64 || bytes[op_prefix] != 0x0fu8 {
                         true -> invalid,
                         false -> {
                             let opcode: u8 = bytes[op_prefix + 1u64];
                             let modrm: u8 = bytes[op_prefix + 2u64];
-                            transition (modrm >> 6u8) != 3u8 {
+                            match (modrm >> 6u8) != 3u8 {
                                 true -> invalid,
                                 false -> {
                                     let reg: u8 = ((modrm >> 3u8) & 7u8) | (((rex >> 2u8) & 1u8) <<% 3u8);
@@ -607,7 +633,8 @@ machine parse_legacy_66_0f_rr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `vex_promote.rs::modrm_operand_len`.
@@ -615,17 +642,17 @@ public machine modrm_operand_len(
     bytes: @[u8],
     modrm_index: u64
 ) -> u64 {
-    transition modrm_index >= bytes.length {
+    let outcome: u64 = match modrm_index >= bytes.length {
         true -> 0u64,
         false -> {
             let modrm: u8 = bytes[modrm_index];
             let mode: u8 = modrm >> 6u8;
             let rm_low: u8 = modrm & 7u8;
-            transition mode == 3u8 {
+            match mode == 3u8 {
                 true -> 1u64,
                 false -> {
                     let has_sib: bool8 = rm_low == 4u8;
-                    transition has_sib && (bytes.length < 2u64 || modrm_index > bytes.length - 2u64) {
+                    match has_sib && (bytes.length < 2u64 || modrm_index > bytes.length - 2u64) {
                         true -> 0u64,
                         false -> {
                             let base_low: u8 = match has_sib {
@@ -656,7 +683,8 @@ public machine modrm_operand_len(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `vex_promote.rs::try_promote_legacy_broadcast_gpr` writing into a
@@ -666,9 +694,10 @@ public machine try_promote_legacy_broadcast_gpr_into(
     allow_avx2: bool8,
     out: @mutable [u8]
 ) -> u64
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let first: Legacy660fRR = parse_legacy_66_0f_rr(bytes, 0u64);
-    transition !first.valid || first.opcode != 0x6eu8 || (first.rex & 0x08u8) == 0u8 || first.next_cursor >= bytes.length {
+    let outcome: u64 = match !first.valid || first.opcode != 0x6eu8 || (first.rex & 0x08u8) == 0u8 || first.next_cursor >= bytes.length {
         true -> 0u64,
         false -> {
             let dst_xmm: u8 = first.reg;
@@ -686,7 +715,7 @@ public machine try_promote_legacy_broadcast_gpr_into(
                 false -> after_b
             };
             let last: Legacy660fRR = parse_legacy_66_0f_rr(bytes, after_w);
-            transition !last.valid || (last.rex & 0x08u8) != 0u8 || last.reg != dst_xmm || last.rm != dst_xmm {
+            match !last.valid || (last.rex & 0x08u8) != 0u8 || last.reg != dst_xmm || last.rm != dst_xmm {
                 true -> 0u64,
                 false -> {
                     let lane_bytes: u8 = match last.opcode {
@@ -708,14 +737,15 @@ public machine try_promote_legacy_broadcast_gpr_into(
                             },
                         _ -> LANE_BYTES_NONE
                     };
-                    transition lane_bytes == LANE_BYTES_NONE {
+                    match lane_bytes == LANE_BYTES_NONE {
                         true -> 0u64,
                         false -> emit_broadcast(allow_avx2, dst_xmm, src_gpr, lane_bytes, out)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_broadcast(
         avx2: bool8,
@@ -724,16 +754,17 @@ public machine try_promote_legacy_broadcast_gpr_into(
         lane_bytes: u8,
         buf: @mutable [u8]
     ) -> u64
-        ensures result <= buf.length {
+        ensures result <= buf.length
+    {
         let dst_hi: u8 = (dst_xmm >> 3u8) & 1u8;
         let src_hi: u8 = (src_gpr >> 3u8) & 1u8;
         let dst_lo: u8 = dst_xmm & 7u8;
         let src_lo: u8 = src_gpr & 7u8;
         let self_modrm: u8 = 0xc0u8 | (dst_lo <<% 3u8) | dst_lo;
-        transition avx2 {
+        let outcome: u64 = match avx2 {
             true -> {
                 let p0: u64 = push_vex_prefix(buf, 0u64, 1u8, 1u8, false, lane_bytes == 8u8, dst_hi, 0u8, src_hi, 0u8);
-                transition buf.length < 2u64 || p0 > buf.length - 2u64 {
+                match buf.length < 2u64 || p0 > buf.length - 2u64 {
                     true -> 0u64,
                     false -> {
                         buf[p0] = 0x6eu8;
@@ -746,7 +777,7 @@ public machine try_promote_legacy_broadcast_gpr_into(
                             _ -> BCAST_OP_NONE
                         };
                         let p1: u64 = push_vex_prefix(buf, p0 + 2u64, 2u8, 1u8, false, false, dst_hi, 0u8, dst_hi, 0u8);
-                        transition bcast_op == BCAST_OP_NONE || buf.length < 2u64 || p1 > buf.length - 2u64 {
+                        match bcast_op == BCAST_OP_NONE || buf.length < 2u64 || p1 > buf.length - 2u64 {
                             true -> 0u64,
                             false -> {
                                 buf[p1] = bcast_op;
@@ -758,7 +789,8 @@ public machine try_promote_legacy_broadcast_gpr_into(
                 }
             },
             false -> emit_avx1_broadcast(buf, dst_xmm, dst_hi, dst_lo, src_hi, src_lo, self_modrm, lane_bytes)
-        }
+        };
+        outcome
     }
 
     machine push_op2(
@@ -770,16 +802,18 @@ public machine try_promote_legacy_broadcast_gpr_into(
         modrm: u8
     ) -> u64
         requires pos <= buf.length
-        ensures result <= buf.length {
+        ensures result <= buf.length
+    {
         let next_pos: u64 = push_vex_prefix(buf, pos, 1u8, 1u8, false, false, dst_hi, 0u8, dst_hi, vvvv);
-        transition buf.length < 2u64 || next_pos > buf.length - 2u64 {
+        let outcome: u64 = match buf.length < 2u64 || next_pos > buf.length - 2u64 {
             true -> 0u64,
             false -> {
                 buf[next_pos] = op;
                 buf[next_pos + 1u64] = modrm;
                 next_pos + 2u64
             }
-        }
+        };
+        outcome
     }
 
     machine finish_avx1_tail(
@@ -791,8 +825,9 @@ public machine try_promote_legacy_broadcast_gpr_into(
         lane_bytes: u8
     ) -> u64
         requires p2 > 0u64 && p2 <= buf.length
-        ensures result <= buf.length {
-        transition lane_bytes == 8u8 {
+        ensures result <= buf.length
+    {
+        let outcome: u64 = match lane_bytes == 8u8 {
             true -> push_op2(buf, p2, dst_hi, dst_xmm, 0x6cu8, self_modrm),
             false -> {
                 let q: u64 = push_op2(buf, p2, dst_hi, 0u8, 0x70u8, self_modrm);
@@ -804,7 +839,8 @@ public machine try_promote_legacy_broadcast_gpr_into(
                     false -> 0u64
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_avx1_broadcast(
@@ -817,9 +853,10 @@ public machine try_promote_legacy_broadcast_gpr_into(
         self_modrm: u8,
         lane_bytes: u8
     ) -> u64
-        ensures result <= buf.length {
+        ensures result <= buf.length
+    {
         let p0: u64 = push_vex_prefix(buf, 0u64, 1u8, 1u8, false, true, dst_hi, 0u8, src_hi, 0u8);
-        transition buf.length < 2u64 || p0 > buf.length - 2u64 {
+        let outcome: u64 = match buf.length < 2u64 || p0 > buf.length - 2u64 {
             true -> 0u64,
             false -> {
                 buf[p0] = 0x6eu8;
@@ -828,21 +865,22 @@ public machine try_promote_legacy_broadcast_gpr_into(
                     true -> push_op2(buf, p0 + 2u64, dst_hi, dst_xmm, 0x60u8, self_modrm),
                     false -> p0 + 2u64
                 };
-                transition p1 == 0u64 {
+                match p1 == 0u64 {
                     true -> 0u64,
                     false -> {
                         let p2: u64 = match lane_bytes <= 2u8 {
                             true -> push_op2(buf, p1, dst_hi, dst_xmm, 0x61u8, self_modrm),
                             false -> p1
                         };
-                        transition p2 == 0u64 {
+                        match p2 == 0u64 {
                             true -> 0u64,
                             false -> finish_avx1_tail(buf, p2, dst_xmm, dst_hi, self_modrm, lane_bytes)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -879,7 +917,7 @@ machine classify_single_legacy_sse(
         vex_w: false,
         expected_imm_len: 0u64
     };
-    match {
+    let outcome: SingleSseSpec = match {
         map_select == 1u8 && prefix_pp == 0u8 && (opcode == 0x10u8 || opcode == 0x11u8) && !rex_w ->
             SingleSseSpec { valid: true, vvvv: 0u8, vex_w: false, expected_imm_len: 0u64 },
         map_select == 1u8 && (prefix_pp == 2u8 || prefix_pp == 3u8) && (opcode == 0x10u8 || opcode == 0x11u8) && !rex_w && mode != 3u8 ->
@@ -944,7 +982,8 @@ machine classify_single_legacy_sse(
                 expected_imm_len: 0u64
             },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 machine is_sse2_binary_int_opcode(
@@ -961,11 +1000,11 @@ public machine try_promote_single_legacy_sse(
 ) -> |vex|::PromotedVexBytes {
     mutable empty_buf: [u8; 16];
     let fail_res: |vex|::PromotedVexBytes = |vex|::PromotedVexBytes { promoted: false, length: 0u64, bytes: empty_buf };
-    transition bytes.length < 3u64 {
+    let outcome: |vex|::PromotedVexBytes = match bytes.length < 3u64 {
         true -> fail_res,
         false -> {
             let first: u8 = bytes[0u64];
-            transition first == 0xc4u8 || first == 0xc5u8 || first == 0x62u8 {
+            match first == 0xc4u8 || first == 0xc5u8 || first == 0x62u8 {
                 true -> fail_res,
                 false -> {
                     let prefix_pp: u8 = match first {
@@ -987,14 +1026,15 @@ public machine try_promote_single_legacy_sse(
                         true -> after_pp + 1u64,
                         false -> after_pp
                     };
-                    transition bytes.length < 2u64 || after_rex > bytes.length - 2u64 || bytes[after_rex] != 0x0fu8 {
+                    match bytes.length < 2u64 || after_rex > bytes.length - 2u64 || bytes[after_rex] != 0x0fu8 {
                         true -> fail_res,
                         false -> promote_after_0f(bytes, prefix_pp, rex, after_rex + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine promote_after_0f(
         buf: @[u8],
@@ -1002,7 +1042,8 @@ public machine try_promote_single_legacy_sse(
         rex: u8,
         op_pos: u64
     ) -> |vex|::PromotedVexBytes
-        requires op_pos < buf.length {
+        requires op_pos < buf.length
+    {
         mutable out_buf: [u8; 16];
         let fail_res: |vex|::PromotedVexBytes = |vex|::PromotedVexBytes { promoted: false, length: 0u64, bytes: out_buf };
         let is_map2: bool8 = buf[op_pos] == 0x38u8;
@@ -1014,13 +1055,13 @@ public machine try_promote_single_legacy_sse(
             true -> op_pos + 1u64,
             false -> op_pos
         };
-        transition actual_op_pos >= buf.length {
+        let outcome: |vex|::PromotedVexBytes = match actual_op_pos >= buf.length {
             true -> fail_res,
             false -> {
                 let opcode: u8 = buf[actual_op_pos];
                 let modrm_idx: u64 = actual_op_pos + 1u64;
                 let op_len: u64 = modrm_operand_len(buf, modrm_idx);
-                transition op_len == 0u64 || modrm_idx >= buf.length || op_len > buf.length - modrm_idx {
+                match op_len == 0u64 || modrm_idx >= buf.length || op_len > buf.length - modrm_idx {
                     true -> fail_res,
                     false -> {
                         let modrm: u8 = buf[modrm_idx];
@@ -1028,7 +1069,7 @@ public machine try_promote_single_legacy_sse(
                         let reg_low: u8 = (modrm >> 3u8) & 7u8;
                         let rm_low: u8 = modrm & 7u8;
                         // Refuse RIP-relative operands because changing length breaks displacement.
-                        transition mode == 0u8 && rm_low == 5u8 {
+                        match mode == 0u8 && rm_low == 5u8 {
                             true -> fail_res,
                             false -> {
                                 let reg_hi: u8 = (rex >> 2u8) & 1u8;
@@ -1047,7 +1088,7 @@ public machine try_promote_single_legacy_sse(
                                     rm_low | (rm_hi <<% 3u8)
                                 );
                                 let tail_len: u64 = (buf.length - modrm_idx) - op_len;
-                                transition !spec.valid || tail_len != spec.expected_imm_len {
+                                match !spec.valid || tail_len != spec.expected_imm_len {
                                     true -> fail_res,
                                     false -> {
                                         let p_end: u64 = push_vex_prefix(
@@ -1063,7 +1104,7 @@ public machine try_promote_single_legacy_sse(
                                             spec.vvvv
                                         );
                                         let rem: u64 = buf.length - modrm_idx;
-                                        transition p_end >= 16u64 || rem > 15u64 - p_end {
+                                        match p_end >= 16u64 || rem > 15u64 - p_end {
                                             true -> fail_res,
                                             false -> {
                                                 out_buf[p_end] = opcode;
@@ -1078,7 +1119,8 @@ public machine try_promote_single_legacy_sse(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_tail(
@@ -1091,14 +1133,16 @@ public machine try_promote_single_legacy_sse(
     ) -> u64
         requires idx <= count && dst_pos <= dst.length && count <= dst.length - dst_pos && src_pos <= src.length && count <= src.length - src_pos
         ensures result <= dst.length
-        terminates by count - idx {
-        transition idx >= count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx >= count {
             true -> dst_pos + count,
             false -> {
                 dst[dst_pos + idx] = src[src_pos + idx];
                 copy_tail(dst, dst_pos, src, src_pos, count, idx + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1108,14 +1152,15 @@ public machine promote_legacy_sse_row(
     allow_avx2: bool8
 ) -> |vex|::PromotedVexBytes {
     let bcast: |vex|::PromotedVexBytes = try_promote_legacy_broadcast_gpr(bytes, allow_avx2);
-    transition bcast.promoted {
+    let outcome: |vex|::PromotedVexBytes = match bcast.promoted {
         true -> bcast,
         false -> {
             let shift: |vex|::PromotedVexBytes = |vex|::try_promote_copied_shift(bytes);
-            transition shift.promoted {
+            match shift.promoted {
                 true -> shift,
                 false -> try_promote_single_legacy_sse(bytes)
             }
         }
-    }
+    };
+    outcome
 }

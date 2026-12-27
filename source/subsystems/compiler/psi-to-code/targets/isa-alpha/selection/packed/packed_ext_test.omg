@@ -19,8 +19,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -47,7 +48,8 @@ machine run_and_check(
     code: @[u8],
     length: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let stdin: [u8; 1] = [0u8];
     match length <= code.length {
         true -> {
@@ -55,12 +57,13 @@ machine run_and_check(
             require_true(ran.halted && ran.exit_code == 0u64);
         },
         false -> require_true(false)
-    }
+    };
 }
 
 public machine test_alpha_packed_integer_ext_on_vm()
     satisfies AlphaPackedExtTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable t: |tape|::Tape;
     mutable code: [u8; 32768];
     t.writing = true;
@@ -196,7 +199,8 @@ public machine test_alpha_packed_integer_ext_on_vm()
 
 public machine test_alpha_packed_shuffles_widen_and_float_ext_on_vm()
     satisfies AlphaPackedExtTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable t: |tape|::Tape;
     mutable code: [u8; 32768];
     t.writing = true;

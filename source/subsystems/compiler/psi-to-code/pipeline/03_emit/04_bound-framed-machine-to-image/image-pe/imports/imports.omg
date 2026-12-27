@@ -34,16 +34,18 @@ public machine pe_import_name_valid(
         byte_index: u64
     ) -> bool8
         requires byte_index <= name.length
-        terminates by name.length - byte_index {
-        transition byte_index < name.length {
+        terminates by name.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < name.length {
             true -> {
-                transition name[byte_index] == 0u8 {
+                match name[byte_index] == 0u8 {
                     true -> false,
                     false -> no_nul(name, byte_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -54,7 +56,7 @@ public machine pe_import_lookup_word(
     rdata_rva: u32,
     hint_name_offset: u32
 ) -> u64 {
-    match is_ordinal {
+    transition is_ordinal {
         true -> IMAGE_ORDINAL_FLAG64 | (ordinal as u64),
         false -> (rdata_rva as u64) + (hint_name_offset as u64)
     }
@@ -77,7 +79,8 @@ machine pe_import_layout_empty(
 machine pe_import_mul20(
     count: u64
 ) -> u64
-    requires count <= 1000001u64 {
+    requires count <= 1000001u64
+{
     let count4: u64 = count + count + count + count;
     let count16: u64 = count4 + count4 + count4 + count4;
     count16 + count4
@@ -89,45 +92,48 @@ machine pe_sum_import_table_bytes(
     accumulator: u64
 ) -> |sec|::OptU64
     requires library_index <= counts.length
-    terminates by counts.length - library_index {
-    transition library_index < counts.length {
+    terminates by counts.length - library_index
+{
+    let outcome: |sec|::OptU64 = match library_index < counts.length {
         false -> |sec|::OptU64 { some: true, value: accumulator },
         true -> {
             let member_count: u64 = counts[library_index];
-            transition member_count == 0u64 || member_count > 100000000u64 {
+            match member_count == 0u64 || member_count > 100000000u64 {
                 true -> |sec|::OptU64 { some: false, value: 0u64 },
                 false -> {
                     let slots: u64 = member_count + 1u64;
                     let s2: u64 = slots + slots;
                     let s4: u64 = s2 + s2;
                     let bytes: u64 = s4 + s4;
-                    transition bytes > 18446744073709551615u64 - accumulator {
+                    match bytes > 18446744073709551615u64 - accumulator {
                         true -> |sec|::OptU64 { some: false, value: 0u64 },
                         false -> pe_sum_import_table_bytes(counts, library_index + 1u64, accumulator + bytes)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_pe_import_regions_nonempty(
     member_counts: @[u64],
     rdata_rva: u32
 ) -> PeImportLayoutSummary
-    requires member_counts.length <= 1000000u64 {
+    requires member_counts.length <= 1000000u64
+{
     let desc_size: u64 = pe_import_mul20(member_counts.length + 1u64);
     let ilt_off: |sec|::OptU64 = |sec|::align_to_u64(desc_size, 8u64);
-    transition ilt_off.some {
+    let outcome: PeImportLayoutSummary = match ilt_off.some {
         false -> pe_import_layout_empty(false),
         true -> {
             let table_bytes: |sec|::OptU64 = pe_sum_import_table_bytes(member_counts, 0u64, 0u64);
-            transition !table_bytes.some || table_bytes.value > 18446744073709551615u64 - ilt_off.value {
+            match !table_bytes.some || table_bytes.value > 18446744073709551615u64 - ilt_off.value {
                 true -> pe_import_layout_empty(false),
                 false -> {
                     let iat_off: u64 = ilt_off.value + table_bytes.value;
                     let rva64: u64 = rdata_rva as u64;
-                    transition iat_off > 4294967295u64 - rva64 {
+                    match iat_off > 4294967295u64 - rva64 {
                         true -> pe_import_layout_empty(false),
                         false ->
                             PeImportLayoutSummary {
@@ -143,7 +149,8 @@ machine plan_pe_import_regions_nonempty(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `build_import_table` descriptor, ILT, and IAT region sizing (with 8-byte
@@ -152,15 +159,16 @@ public machine plan_pe_import_regions(
     member_counts: @[u64],
     rdata_rva: u32
 ) -> PeImportLayoutSummary {
-    transition member_counts.length == 0u64 {
+    let outcome: PeImportLayoutSummary = match member_counts.length == 0u64 {
         true -> pe_import_layout_empty(true),
         false -> {
-            transition member_counts.length > 1000000u64 {
+            match member_counts.length > 1000000u64 {
                 true -> pe_import_layout_empty(false),
                 false -> plan_pe_import_regions_nonempty(member_counts, rdata_rva)
             }
         }
-    }
+    };
+    outcome
 }
 
 public const NO_NEXT_IMPORT: u64 = 18446744073709551615u64;
@@ -197,15 +205,17 @@ machine span_bytes_eq_loop(
     index: u64
 ) -> bool8
     requires a_off <= pool.length && byte_length <= pool.length - a_off && b_off <= pool.length && byte_length <= pool.length - b_off && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match pool[a_off + index] == pool[b_off + index] {
                 true -> span_bytes_eq_loop(pool, a_off, b_off, byte_length, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine span_eq(
@@ -213,7 +223,8 @@ machine span_eq(
     left: PeImportNameSpan,
     right: PeImportNameSpan
 ) -> bool8 {
-    match left.length != right.length || left.offset > pool.length || left.length > pool.length - left.offset || right.offset > pool.length || right.length > pool.length - right.offset {
+    transition left.length != right.length || left.offset > pool.length || left.length > pool.length - left.offset || right.offset > pool.length
+            || right.length > pool.length - right.offset {
         true -> false,
         false -> span_bytes_eq_loop(pool, left.offset, right.offset, left.length, 0u64)
     }
@@ -228,15 +239,17 @@ machine find_library_group_loop(
 ) -> u64
     requires group_count <= groups.length && index <= group_count
     ensures result <= group_count
-    terminates by group_count - index {
-    transition index < group_count {
+    terminates by group_count - index
+{
+    let outcome: u64 = match index < group_count {
         false -> group_count,
         true ->
             match span_eq(pool, groups[index].name, target) {
                 true -> index,
                 false -> find_library_group_loop(pool, groups, group_count, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine init_next_links(
@@ -245,14 +258,15 @@ machine init_next_links(
     index: u64
 )
     requires count <= next_in_library.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             next_in_library[index] = NO_NEXT_IMPORT;
             init_next_links(next_in_library, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine span_no_nul_loop(
@@ -262,22 +276,24 @@ machine span_no_nul_loop(
     index: u64
 ) -> bool8
     requires offset <= pool.length && byte_length <= pool.length - offset && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match pool[offset + index] == 0u8 {
                 true -> false,
                 false -> span_no_nul_loop(pool, offset, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine span_name_valid(
     pool: @[u8],
     span: PeImportNameSpan
 ) -> bool8 {
-    match span.length == 0u64 || span.offset > pool.length || span.length > pool.length - span.offset {
+    transition span.length == 0u64 || span.offset > pool.length || span.length > pool.length - span.offset {
         true -> false,
         false -> span_no_nul_loop(pool, span.offset, span.length, 0u64)
     }
@@ -292,8 +308,9 @@ machine group_imports_loop(
     group_count: u64
 ) -> |sec|::OptU64
     requires import_libraries.length <= next_in_library.length && index <= import_libraries.length && group_count <= groups.length
-    terminates by import_libraries.length - index {
-    transition index < import_libraries.length {
+    terminates by import_libraries.length - index
+{
+    let outcome: |sec|::OptU64 = match index < import_libraries.length {
         false -> |sec|::OptU64 { some: true, value: group_count },
         true -> {
             let lib: PeImportNameSpan = import_libraries[index];
@@ -338,7 +355,8 @@ machine group_imports_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assign_ilt_offsets_loop(
@@ -348,8 +366,9 @@ machine assign_ilt_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires group_count <= groups.length && index <= group_count
-    terminates by group_count - index {
-    transition index < group_count {
+    terminates by group_count - index
+{
+    let outcome: |sec|::OptU64 = match index < group_count {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
             let members: u64 = groups[index].member_count;
@@ -367,7 +386,8 @@ machine assign_ilt_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assign_dll_name_offsets_loop(
@@ -377,8 +397,9 @@ machine assign_dll_name_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires group_count <= groups.length && index <= group_count
-    terminates by group_count - index {
-    transition index < group_count {
+    terminates by group_count - index
+{
+    let outcome: |sec|::OptU64 = match index < group_count {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
             let name_len: u64 = groups[index].name.length;
@@ -390,7 +411,8 @@ machine assign_dll_name_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pe_group_plan_empty(
@@ -412,23 +434,24 @@ machine plan_pe_grouped_regions(
     lib_count: u64
 ) -> PeGroupPlanResult
     requires lib_count <= groups.length
-    requires lib_count <= 1000000u64 {
+    requires lib_count <= 1000000u64
+{
     let desc_size: u64 = (lib_count + 1u64) * 20u64;
     let ilt_off: |sec|::OptU64 = |sec|::align_to_u64(desc_size, 8u64);
-    transition !ilt_off.some {
+    let outcome: PeGroupPlanResult = match !ilt_off.some {
         true -> pe_group_plan_empty(false),
         false -> {
             let iat_off: |sec|::OptU64 = assign_ilt_offsets_loop(groups, lib_count, 0u64, ilt_off.value);
-            transition !iat_off.some || iat_off.value < ilt_off.value {
+            match !iat_off.some || iat_off.value < ilt_off.value {
                 true -> pe_group_plan_empty(false),
                 false -> {
                     let iat_size: u64 = iat_off.value - ilt_off.value;
-                    transition iat_size > 18446744073709551615u64 - iat_off.value {
+                    match iat_size > 18446744073709551615u64 - iat_off.value {
                         true -> pe_group_plan_empty(false),
                         false -> {
                             let names_start: u64 = iat_off.value + iat_size;
                             let names_end: |sec|::OptU64 = assign_dll_name_offsets_loop(groups, lib_count, 0u64, names_start);
-                            transition !names_end.some {
+                            match !names_end.some {
                                 true -> pe_group_plan_empty(false),
                                 false ->
                                     PeGroupPlanResult {
@@ -446,7 +469,8 @@ machine plan_pe_grouped_regions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `imports.rs::build_import_table`: groups imports by DLL with an O(1)
@@ -457,7 +481,7 @@ public machine group_pe_imports_by_library(
     groups: @mutable [PeLibraryGroup],
     next_in_library: @mutable [u64]
 ) -> PeGroupPlanResult {
-    match import_libraries.length == 0u64 {
+    let outcome: PeGroupPlanResult = match import_libraries.length == 0u64 {
         true -> pe_group_plan_empty(true),
         false -> {
             match import_libraries.length <= next_in_library.length {
@@ -472,7 +496,8 @@ public machine group_pe_imports_by_library(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const IMPORT_TABLE_OK: u8 = 0u8;
@@ -519,7 +544,7 @@ machine validate_pe_import_spec_names(
     pool: @[u8],
     spec: PeImportSpec
 ) -> u8 {
-    match !span_name_valid(pool, spec.library) {
+    let outcome: u8 = match !span_name_valid(pool, spec.library) {
         true -> PE_IMPORT_PLAN_ERR_LIBRARY_NAME,
         false -> {
             let needs_export_name: bool8 = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_COMPONENT;
@@ -532,7 +557,8 @@ machine validate_pe_import_spec_names(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `imports.rs::install_import_thunks` locator, target, subsystem, and
@@ -546,7 +572,7 @@ public machine validate_pe_import_plan(
     pool: @[u8],
     spec: PeImportSpec
 ) -> u8 {
-    match !is_coff_pe_target {
+    let outcome: u8 = match !is_coff_pe_target {
         true -> PE_IMPORT_PLAN_ERR_TARGET,
         false -> {
             match locator_kind == PE_LOCATOR_NONE {
@@ -571,7 +597,8 @@ public machine validate_pe_import_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_u8_range(
@@ -580,14 +607,15 @@ machine zero_u8_range(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u8;
             zero_u8_range(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine zero_u64_range(
@@ -596,14 +624,15 @@ machine zero_u64_range(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u64;
             zero_u64_range(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_pool_span(
@@ -615,8 +644,9 @@ machine copy_pool_span(
     index: u64
 ) -> bool8
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             match src_off > pool.length || byte_length > pool.length - src_off || dst_off > destination.length || byte_length > destination.length - dst_off {
@@ -627,7 +657,8 @@ machine copy_pool_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group_import_specs_loop(
@@ -639,8 +670,9 @@ machine group_import_specs_loop(
     group_count: u64
 ) -> |sec|::OptU64
     requires imports.length <= next_in_library.length && index <= imports.length && group_count <= groups.length
-    terminates by imports.length - index {
-    transition index < imports.length {
+    terminates by imports.length - index
+{
+    let outcome: |sec|::OptU64 = match index < imports.length {
         false -> |sec|::OptU64 { some: true, value: group_count },
         true -> {
             let spec: PeImportSpec = imports[index];
@@ -689,7 +721,8 @@ machine group_import_specs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assign_hint_name_offsets_loop(
@@ -699,8 +732,9 @@ machine assign_hint_name_offsets_loop(
     cursor: u64
 ) -> |sec|::OptU64
     requires imports.length == hint_name_offsets.length && index <= imports.length
-    terminates by imports.length - index {
-    transition index < imports.length {
+    terminates by imports.length - index
+{
+    let outcome: |sec|::OptU64 = match index < imports.length {
         false -> |sec|::OptU64 { some: true, value: cursor },
         true -> {
             let spec: PeImportSpec = imports[index];
@@ -726,7 +760,8 @@ machine assign_hint_name_offsets_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_library_chain_loop(
@@ -743,8 +778,9 @@ machine emit_library_chain_loop(
     remaining: u64
 ) -> u8
     requires next_in_library.length == imports.length && hint_name_offsets.length == imports.length && out_iat_table_offsets.length == imports.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u8 = match remaining == 0u64 {
         true ->
             match cur_import == NO_NEXT_IMPORT {
                 true -> IMPORT_TABLE_OK,
@@ -795,7 +831,8 @@ machine emit_library_chain_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_library_descriptors_loop(
@@ -816,8 +853,9 @@ machine emit_library_descriptors_loop(
         && next_in_library.length == imports.length
         && hint_name_offsets.length == imports.length
         && out_iat_table_offsets.length == imports.length
-    terminates by lib_count - lib_idx {
-    transition lib_idx < lib_count {
+    terminates by lib_count - lib_idx
+{
+    let outcome: u8 = match lib_idx < lib_count {
         false -> IMPORT_TABLE_OK,
         true -> {
             let grp: PeLibraryGroup = groups[lib_idx];
@@ -878,7 +916,8 @@ machine emit_library_descriptors_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_hint_names_loop(
@@ -889,8 +928,9 @@ machine emit_hint_names_loop(
     index: u64
 ) -> u8
     requires hint_name_offsets.length == imports.length && index <= imports.length
-    terminates by imports.length - index {
-    transition index < imports.length {
+    terminates by imports.length - index
+{
+    let outcome: u8 = match index < imports.length {
         false -> IMPORT_TABLE_OK,
         true -> {
             let spec: PeImportSpec = imports[index];
@@ -912,7 +952,8 @@ machine emit_hint_names_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `imports.rs::build_import_table`: emits deterministic `.rdata`
@@ -950,9 +991,10 @@ machine write_pe_import_table_bytes(
     requires scratch_next_in_library.length == imports.length
     requires scratch_hint_name_offsets.length == imports.length
     requires out_iat_table_offsets.length == imports.length
-    requires total_len <= out_buf.length {
+    requires total_len <= out_buf.length
+{
     let rva64: u64 = rdata_rva as u64;
-    transition total_len > 4294967295u64 - rva64 || plan.iat_region_offset > 4294967295u64 - rva64 {
+    let outcome: PeImportTableResult = match total_len > 4294967295u64 - rva64 || plan.iat_region_offset > 4294967295u64 - rva64 {
         true -> pe_import_table_fail(IMPORT_TABLE_ERR_RVA_OVERFLOW),
         false -> {
             zero_u8_range(out_buf, total_len, 0u64);
@@ -970,11 +1012,11 @@ machine write_pe_import_table_bytes(
                 out_buf,
                 0u64
             );
-            transition desc_st != IMPORT_TABLE_OK {
+            match desc_st != IMPORT_TABLE_OK {
                 true -> pe_import_table_fail(desc_st),
                 false -> {
                     let hint_st: u8 = emit_hint_names_loop(pool, imports, scratch_hint_name_offsets, out_buf, 0u64);
-                    transition hint_st != IMPORT_TABLE_OK {
+                    match hint_st != IMPORT_TABLE_OK {
                         true -> pe_import_table_fail(hint_st),
                         false ->
                             PeImportTableResult {
@@ -990,7 +1032,8 @@ machine write_pe_import_table_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_pe_import_table_body(
@@ -1008,20 +1051,21 @@ machine emit_pe_import_table_body(
     requires lib_count <= 1000000u64
     requires scratch_next_in_library.length == imports.length
     requires scratch_hint_name_offsets.length == imports.length
-    requires out_iat_table_offsets.length == imports.length {
+    requires out_iat_table_offsets.length == imports.length
+{
     let plan: PeGroupPlanResult = plan_pe_grouped_regions(scratch_groups, lib_count);
-    transition !plan.ok {
+    let outcome: PeImportTableResult = match !plan.ok {
         true -> pe_import_table_fail(IMPORT_TABLE_ERR_LAYOUT),
         false -> {
             let hints_start: |sec|::OptU64 = |sec|::align_to_u64(plan.dll_names_end, 2u64);
-            transition !hints_start.some {
+            match !hints_start.some {
                 true -> pe_import_table_fail(IMPORT_TABLE_ERR_LAYOUT),
                 false -> {
                     let total_opt: |sec|::OptU64 = assign_hint_name_offsets_loop(imports, scratch_hint_name_offsets, 0u64, hints_start.value);
-                    transition !total_opt.some {
+                    match !total_opt.some {
                         true -> pe_import_table_fail(IMPORT_TABLE_ERR_LAYOUT),
                         false -> {
-                            transition total_opt.value > out_buf.length {
+                            match total_opt.value > out_buf.length {
                                 true -> pe_import_table_fail(IMPORT_TABLE_ERR_BUFFER_TOO_SMALL),
                                 false ->
                                     write_pe_import_table_bytes(
@@ -1043,7 +1087,8 @@ machine emit_pe_import_table_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_pe_import_table(
@@ -1056,22 +1101,22 @@ public machine emit_pe_import_table(
     out_iat_table_offsets: @mutable [u64],
     out_buf: @mutable [u8]
 ) -> PeImportTableResult {
-    transition imports.length == 0u64 {
+    let outcome: PeImportTableResult = match imports.length == 0u64 {
         true -> pe_import_table_fail(IMPORT_TABLE_OK),
         false -> {
-            transition scratch_next_in_library.length != imports.length || scratch_hint_name_offsets.length != imports.length || out_iat_table_offsets.length != imports.length {
+            match scratch_next_in_library.length != imports.length || scratch_hint_name_offsets.length != imports.length || out_iat_table_offsets.length != imports.length {
                 true -> pe_import_table_fail(IMPORT_TABLE_ERR_SCRATCH_CAPACITY),
                 false -> {
                     init_next_links(scratch_next_in_library, imports.length, 0u64);
                     let grouped: |sec|::OptU64 = group_import_specs_loop(pool, imports, scratch_groups, scratch_next_in_library, 0u64, 0u64);
-                    transition !grouped.some {
+                    match !grouped.some {
                         true ->
                             match grouped.value == 1u64 {
                                 true -> pe_import_table_fail(IMPORT_TABLE_ERR_INVALID_NAME),
                                 false -> pe_import_table_fail(IMPORT_TABLE_ERR_GROUP_CAPACITY)
                             },
                         false -> {
-                            transition grouped.value > scratch_groups.length || grouped.value > 1000000u64 {
+                            match grouped.value > scratch_groups.length || grouped.value > 1000000u64 {
                                 true -> pe_import_table_fail(IMPORT_TABLE_ERR_GROUP_CAPACITY),
                                 false ->
                                     emit_pe_import_table_body(
@@ -1091,7 +1136,8 @@ public machine emit_pe_import_table(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PeImportThunkRecord [copy] {
@@ -1102,15 +1148,17 @@ public data PeImportThunkRecord [copy] {
 machine pe_isa_to_arch(
     isa: u8
 ) -> u8
-    reaches none {
-    match isa == |hdr|::PE_ISA_X86_64 {
+    reaches none
+{
+    let outcome: u8 = match isa == |hdr|::PE_ISA_X86_64 {
         true -> |tp|::ARCH_X86_64,
         false ->
             match isa == |hdr|::PE_ISA_AARCH64 {
                 true -> |tp|::ARCH_AARCH64,
                 false -> 255u8
             }
-    }
+    };
+    outcome
 }
 
 // Patches each installed PE import thunk in `.text` to branch through its
@@ -1123,16 +1171,18 @@ public machine patch_pe_import_thunks(
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let arch: u8 = pe_isa_to_arch(isa);
-    match arch == 255u8 {
+    let outcome: u8 = match arch == 255u8 {
         true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
         false ->
             match thunks.length != iat_table_offsets.length {
                 true -> |thk|::THUNK_ERR_BOUNDS,
                 false -> patch_loop(arch, text_address, import_directory_rva, thunks, iat_table_offsets, text, 0u64)
             }
-    }
+    };
+    outcome
 
     machine patch_loop(
         arch: u8,
@@ -1145,8 +1195,9 @@ public machine patch_pe_import_thunks(
     ) -> u8
         requires thunks.length == iat_table_offsets.length && index <= thunks.length
         reaches none
-        terminates by thunks.length - index {
-        transition index < thunks.length {
+        terminates by thunks.length - index
+    {
+        let outcome: u8 = match index < thunks.length {
             false -> |thk|::THUNK_OK,
             true -> {
                 let thunk: PeImportThunkRecord = thunks[index];
@@ -1165,7 +1216,8 @@ public machine patch_pe_import_thunks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,9 +1230,10 @@ public machine validate_pe_import_thunk_footprints(
     expected_footprint_hash: u64,
     regions: @[|thk|::ThunkRegionRecord]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let arch: u8 = pe_isa_to_arch(isa);
-    match arch == 255u8 {
+    transition arch == 255u8 {
         true -> |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
         false -> validate_loop(arch, text, thunks, expected_footprint_hash, regions, 0u64)
     }
@@ -1195,8 +1248,9 @@ public machine validate_pe_import_thunk_footprints(
     ) -> u8
         requires index <= thunks.length
         reaches none
-        terminates by thunks.length - index {
-        transition index < thunks.length {
+        terminates by thunks.length - index
+    {
+        let outcome: u8 = match index < thunks.length {
             false -> |thk|::THUNK_OK,
             true -> {
                 let thunk: PeImportThunkRecord = thunks[index];
@@ -1206,7 +1260,8 @@ public machine validate_pe_import_thunk_footprints(
                     false -> validate_loop(arch, text, thunks, expected_footprint_hash, regions, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1225,9 +1280,10 @@ public machine install_pe_import_thunks(
     out_thunks: @mutable [PeImportThunkRecord],
     text: @mutable [u8]
 ) -> PeInstallThunksResult
-    reaches none {
+    reaches none
+{
     let arch: u8 = pe_isa_to_arch(isa);
-    match arch == 255u8 {
+    let outcome: PeInstallThunksResult = match arch == 255u8 {
         true -> PeInstallThunksResult {
                 status: |thk|::THUNK_ERR_UNSUPPORTED_ARCH,
                 new_text_length: 0u64
@@ -1256,7 +1312,8 @@ public machine install_pe_import_thunks(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine zero_pad_text(
         buffer: @mutable [u8],
@@ -1265,14 +1322,15 @@ public machine install_pe_import_thunks(
     )
         requires cursor <= end_offset && end_offset <= buffer.length
         reaches none
-        terminates by end_offset - cursor {
-        transition cursor < end_offset {
+        terminates by end_offset - cursor
+    {
+        match cursor < end_offset {
             false -> {},
             true -> {
                 buffer[cursor] = 0u8;
                 zero_pad_text(buffer, cursor + 1u64, end_offset)
             }
-        }
+        };
     }
 
     machine install_loop(
@@ -1286,8 +1344,9 @@ public machine install_pe_import_thunks(
     ) -> PeInstallThunksResult
         requires import_count <= out_thunks.length && import_count <= 4294967295u64 && index <= import_count && cursor <= buffer.length
         reaches none
-        terminates by import_count - index {
-        transition index < import_count {
+        terminates by import_count - index
+    {
+        let outcome: PeInstallThunksResult = match index < import_count {
             false -> PeInstallThunksResult { status: |thk|::THUNK_OK, new_text_length: cursor },
             true ->
                 match width > buffer.length - cursor {
@@ -1332,7 +1391,8 @@ public machine install_pe_import_thunks(
                         install_loop(arch, width, import_count, out_thunks, buffer, index + 1u64, cursor + width)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1345,7 +1405,8 @@ public machine patch_pe_iat_calls(
     iat_table_offsets: @[u64],
     text: @mutable [u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let base: u64 = |hdr|::IMAGE_BASE + (import_directory_rva as u64);
     patch_calls_loop(pe_isa_to_arch(isa), text_address, base, call_sites, iat_table_offsets, text, 0)
 
@@ -1360,12 +1421,13 @@ public machine patch_pe_iat_calls(
     ) -> u8
         requires index <= sites.length
         reaches none
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u8 = match index < sites.length {
             false -> |thk|::THUNK_OK,
             true -> {
                 let site: |thk|::SlotCallSite = sites[index];
-                transition {
+                match {
                     (site.import_index as u64) >= offsets.length -> |thk|::THUNK_ERR_BOUNDS,
                     offsets[(site.import_index as u64)] > 18446744073709551615u64 - directory -> |thk|::THUNK_ERR_RANGE,
                     _ -> {
@@ -1378,7 +1440,8 @@ public machine patch_pe_iat_calls(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1389,7 +1452,8 @@ machine write_u32_le_at(
 )
     requires text.length >= 4u64
     requires offset <= text.length - 4u64
-    reaches none {
+    reaches none
+{
     let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
     text[offset] = bytes[0];
     text[offset + 1u64] = bytes[1];
@@ -1402,10 +1466,11 @@ machine patch_one_x64_rel32(
     thunks: @[PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let text_off: u64 = site.text_offset as u64;
     let import_idx: u64 = site.import_index as u64;
-    match import_idx >= thunks.length || text.length < 5u64 || text_off > text.length - 5u64 {
+    let outcome: u8 = match import_idx >= thunks.length || text.length < 5u64 || text_off > text.length - 5u64 {
         true -> |thk|::THUNK_ERR_BOUNDS,
         false -> {
             match text[text_off] != 0xe8u8 {
@@ -1439,7 +1504,8 @@ machine patch_one_x64_rel32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_x64_rel32_loop(
@@ -1450,8 +1516,9 @@ machine patch_x64_rel32_loop(
 ) -> u8
     requires index <= call_sites.length
     reaches none
-    terminates by call_sites.length - index {
-    transition index < call_sites.length {
+    terminates by call_sites.length - index
+{
+    let outcome: u8 = match index < call_sites.length {
         false -> |thk|::THUNK_OK,
         true -> {
             let st: u8 = patch_one_x64_rel32(call_sites[index], thunks, text);
@@ -1460,7 +1527,8 @@ machine patch_x64_rel32_loop(
                 false -> patch_x64_rel32_loop(call_sites, thunks, text, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_one_a64_bl_word(
@@ -1470,8 +1538,9 @@ machine patch_one_a64_bl_word(
 ) -> u8
     requires text.length >= 4u64
     requires text_off <= text.length - 4u64
-    reaches none {
-    match target_offset >= text_off {
+    reaches none
+{
+    let outcome: u8 = match target_offset >= text_off {
         true -> {
             let word_delta: u64 = (target_offset - text_off) / 4u64;
             match word_delta > 33554431u64 {
@@ -1495,7 +1564,8 @@ machine patch_one_a64_bl_word(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_one_a64_bl(
@@ -1503,10 +1573,11 @@ machine patch_one_a64_bl(
     thunks: @[PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let text_off: u64 = site.text_offset as u64;
     let import_idx: u64 = site.import_index as u64;
-    match import_idx >= thunks.length || text.length < 4u64 || text_off > text.length - 4u64 || text_off % 4u64 != 0u64 {
+    let outcome: u8 = match import_idx >= thunks.length || text.length < 4u64 || text_off > text.length - 4u64 || text_off % 4u64 != 0u64 {
         true -> |thk|::THUNK_ERR_BOUNDS,
         false -> {
             let target_offset: u64 = thunks[import_idx].text_offset;
@@ -1521,7 +1592,8 @@ machine patch_one_a64_bl(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine patch_a64_bl_loop(
@@ -1532,8 +1604,9 @@ machine patch_a64_bl_loop(
 ) -> u8
     requires index <= call_sites.length
     reaches none
-    terminates by call_sites.length - index {
-    transition index < call_sites.length {
+    terminates by call_sites.length - index
+{
+    let outcome: u8 = match index < call_sites.length {
         false -> |thk|::THUNK_OK,
         true -> {
             let st: u8 = patch_one_a64_bl(call_sites[index], thunks, text);
@@ -1542,7 +1615,8 @@ machine patch_a64_bl_loop(
                 false -> patch_a64_bl_loop(call_sites, thunks, text, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Patches relative call sites (`E8 <rel32>` on x86-64, `BL <imm26>` on AArch64)
@@ -1553,8 +1627,9 @@ public machine patch_pe_thunk_calls(
     thunks: @[PeImportThunkRecord],
     text: @mutable [u8]
 ) -> u8
-    reaches none {
-    match call_sites.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match call_sites.length == 0u64 {
         true -> |thk|::THUNK_OK,
         false -> {
             match isa == |hdr|::PE_ISA_X86_64 {
@@ -1567,5 +1642,6 @@ public machine patch_pe_thunk_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }

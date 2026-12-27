@@ -55,7 +55,7 @@ public machine split_zeroed_extent(
 {
     let { base, length, region as whole_region } = move whole;
     let rest_length: u64 = length - requested;
-    match requested == length {
+    let outcome: ZeroedExtentParts = match requested == length {
         true -> {
             let parts: |region|::VacantRegionParts<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, requested, base, rest_length> = |region|::split_vacant::<|region|::ActiveVirtual, |region|::ReadWrite, |region|::ZeroFilled, base, length, requested, base, rest_length>(move whole_region);
             let { left, right } = move parts;
@@ -84,7 +84,8 @@ public machine split_zeroed_extent(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine merge_extents(
@@ -267,7 +268,7 @@ machine lemma_add_pos_lt(
     reaches none
 {
     let sum: u64 = left + delta;
-    match sum <= right {
+    transition sum <= right {
         true -> {},
         false -> {}
     }
@@ -399,7 +400,7 @@ public machine split<T>(
     let right_bytes: u64 = total_bytes - left_bytes;
     let split_parts: |each|::EachAtParts<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, cut, count> = |each|::split_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, count, cut>(move live);
     let { left as left_live, right as right_unshifted } = move split_parts;
-    transition cut < count {
+    let outcome: RunParts<T> = match cut < count {
         false -> {
             |each|::retire_empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, cut, count>(move right_unshifted);
             let empty_right: |each|::EachAt<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64, 0u64> in |each|::EachAt::Custody = |each|::empty_at::<|region|::ActiveVirtual, |resident|::Resident<|region|::ActiveVirtual, |region|::ReadWrite, T, base> in |resident|::Resident::Live<|resident|::Movable>, base, stride, 0u64>();
@@ -443,7 +444,8 @@ public machine split<T>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine adopt_zeroed_page<T>(
@@ -454,7 +456,7 @@ public machine adopt_zeroed_page<T>(
     ensures result.run.base == storage.base, result.run.count == count, embed(result.run.count) * embed(size_of::<T>()) + embed(result.tail_slack.length) == embed(storage.length)
     reaches none
 {
-    transition count == 0u64 {
+    let outcome: PageRun<T> = match count == 0u64 {
         true -> {
             let empty_run: Run<T> = empty_at_address::<T>(storage.base);
             let tail_extent: Extent = forget_zeroed(move storage);
@@ -468,7 +470,8 @@ public machine adopt_zeroed_page<T>(
             let tail_extent: Extent = forget_zeroed(move rest);
             PageRun { run: move live_run, tail_slack: move tail_extent }
         }
-    }
+    };
+    outcome
 }
 
 public machine retire_plain_page<T>(
@@ -478,7 +481,7 @@ public machine retire_plain_page<T>(
     reaches none
 {
     let { run, tail_slack } = move page_run;
-    transition run.count == 0u64 {
+    let outcome: Extent = match run.count == 0u64 {
         true -> {
             retire_empty::<T>(move run);
             move tail_slack
@@ -487,7 +490,8 @@ public machine retire_plain_page<T>(
             let vacated_prefix: Extent = retire_plain::<T>(move run);
             merge_extents(move vacated_prefix, move tail_slack)
         }
-    }
+    };
+    outcome
 }
 
 public machine as_page_mut_slice<'backing, T>(
@@ -720,7 +724,7 @@ public machine align_up_16(
 {
     let aligned_block_count: u64 = (bytes + 15u64) / 16u64;
     let aligned_byte_count: u64 = aligned_block_count * 16u64;
-    match aligned_byte_count >= bytes {
+    transition aligned_byte_count >= bytes {
         true -> aligned_byte_count,
         false -> 1073741840u64
     }
@@ -734,7 +738,7 @@ public machine lemma_align16_divides(
     ensures embed(base) % embed(align) == 0
     reaches none
 {
-    match {
+    transition {
         align == 1u64 -> {},
         align == 2u64 -> {},
         align == 4u64 -> {},
@@ -1113,14 +1117,13 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
     let b_hi: u64 = h_lo + h_hi;
     let total_bytes: u64 = b_lo + b_hi;
     let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
-    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
-        |vm|::VirtualMemoryResult::Failed { code as _ } -> PageHetero8Outcome::<A,
-        B, C, D, E, F, G, H>::Failed, |vm|::VirtualMemoryResult::Ok { mapping } -> {
-            transition mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 || bc >= b_lo - l_lo || h_lo >= total_bytes - b_lo
-                    || bg >= total_bytes - b_lo - h_lo {
+    let outcome: PageHetero8Outcome<A, B, C, D, E, F, G, H> = match |vm|::VirtualMemoryHost::try_allocate(rounded) {
+        |vm|::VirtualMemoryResult::Failed { code as _ } -> PageHetero8Outcome::Failed,
+        |vm|::VirtualMemoryResult::Ok { mapping } -> {
+            match mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 || bc >= b_lo - l_lo || h_lo >= total_bytes - b_lo || bg >= total_bytes - b_lo - h_lo {
                 true -> {
                     |vm|::deallocate_zeroed(move mapping);
-                    PageHetero8Outcome::<A, B, C, D, E, F, G, H>::Failed
+                    PageHetero8Outcome::Failed
                 },
                 false -> {
                     let { base, length, region as backing_region, ticket } = move mapping;
@@ -1146,7 +1149,7 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
                         ch
                     );
                     let tail_slack: Extent = forget_zeroed(move rest);
-                    PageHetero8Outcome::<A, B, C, D, E, F, G, H>::Ok {
+                    PageHetero8Outcome::Ok {
                         slab: PageHetero8::<A, B, C, D, E, F, G, H> {
                             ticket: move ticket,
                             tail_slack: move tail_slack,
@@ -1156,7 +1159,8 @@ public machine alloc_hetero8<A, B, C, D, E, F, G, H>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_hetero8<A, B, C, D, E, F, G, H>(
@@ -1437,10 +1441,10 @@ public machine alloc_zeroed_slab(
     reaches |vm|::OsPageMemory
 {
     let rounded: u64 = |vm|::page_round_up_4k(total_bytes);
-    transition |vm|::VirtualMemoryHost::try_allocate(rounded) {
+    let outcome: ZeroedSlabOutcome = match |vm|::VirtualMemoryHost::try_allocate(rounded) {
         |vm|::VirtualMemoryResult::Failed { code as _ } -> ZeroedSlabOutcome::Failed,
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
-            transition mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 {
+            match mapping.length < total_bytes || (mapping.base as u64) % 16u64 != 0u64 {
                 true -> {
                     |vm|::deallocate_zeroed(move mapping);
                     ZeroedSlabOutcome::Failed
@@ -1461,7 +1465,8 @@ public machine alloc_zeroed_slab(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine release_zeroed_slab(

@@ -703,10 +703,10 @@ const PACKED_128_OP_TABLE: [[u16; 6]; |ppm|::MAPPED_OPERATION_COUNT] = [
 public machine classify_packed_route(
     op_id: u64
 ) -> PackedDispatchRoute {
-    transition op_id >= |ppm|::MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
+    let outcome: PackedDispatchRoute = match op_id >= |ppm|::MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
         true -> PackedDispatchRoute::RouteInvalid,
         false -> {
-            transition |ppm|::is_f32x8_op_id(op_id) {
+            match |ppm|::is_f32x8_op_id(op_id) {
                 true -> PackedDispatchRoute::RouteF32x8,
                 false -> {
                     let row: [u16; 6] = PACKED_128_OP_TABLE[op_id];
@@ -717,7 +717,8 @@ public machine classify_packed_route(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `crypto_lane_record` (packed_integer.rs lines 181-219).
@@ -745,7 +746,7 @@ machine push_vreg(
 ) -> |pf8|::PackedVregResult {
     let index: u64 = st.vreg_len;
     let inst_len: u64 = st.inst_len;
-    transition index >= vregs.length || st.next_vreg == 4294967295u32 || inst_len > 4294967295u64 {
+    let outcome: |pf8|::PackedVregResult = match index >= vregs.length || st.next_vreg == 4294967295u32 || inst_len > 4294967295u64 {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let id: u32 = st.next_vreg;
@@ -764,7 +765,8 @@ machine push_vreg(
             st.vreg_len = index + 1u64;
             |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -773,14 +775,15 @@ machine push_inst(
     inst: Packed128Inst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst2(
@@ -820,7 +823,8 @@ machine push_inst_ops(
     op_count: u8,
     ops: @[u32]
 ) -> u8
-    requires ops.length >= 5u64 {
+    requires ops.length >= 5u64
+{
     push_inst(
         st,
         insts,
@@ -848,7 +852,7 @@ machine push_fp(
     byte_count: u32
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
             fps[index] = |fsl|::EmittedFootprint {
@@ -861,7 +865,8 @@ machine push_fp(
             st.fp_len = index + 1u64;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_slot(
@@ -873,7 +878,7 @@ machine push_slot(
     alignment: u32
 ) -> |pf8|::PackedVregResult {
     let index: u64 = st.slot_len;
-    transition index >= slots.length || index > 4294967295u64 {
+    let outcome: |pf8|::PackedVregResult = match index >= slots.length || index > 4294967295u64 {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             slots[index] = |fsl|::EmittedLocalSlot {
@@ -885,7 +890,8 @@ machine push_slot(
             st.slot_len = index + 1u64;
             |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: index as u32 }
         }
-    }
+    };
+    outcome
 }
 
 machine push_ptr(
@@ -895,14 +901,15 @@ machine push_ptr(
     vreg: u32
 ) -> u8 {
     let index: u64 = st.ptr_len;
-    transition index >= ptrs.length {
+    let outcome: u8 = match index >= ptrs.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
             ptrs[index] = |fsl|::EmittedPointer { place: place, vreg: vreg };
             st.ptr_len = index + 1u64;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_vec(
@@ -913,14 +920,15 @@ machine push_vec(
     byte_size: u32
 ) -> u8 {
     let index: u64 = st.vec_len;
-    transition index >= vecs.length {
+    let outcome: u8 = match index >= vecs.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
             vecs[index] = PackedVectorEntry { place: place, vreg: vreg, byte_size: byte_size };
             st.vec_len = index + 1u64;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_frag(
@@ -932,7 +940,7 @@ machine push_frag(
     vreg: u32
 ) -> u8 {
     let index: u64 = st.frag_len;
-    transition index >= frags.length {
+    let outcome: u8 = match index >= frags.length {
         true -> |pf8|::PF_ERR_CAPACITY,
         false -> {
             frags[index] = PackedTransportFragment {
@@ -944,7 +952,8 @@ machine push_frag(
             st.frag_len = index + 1u64;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine has_pointer_loop(
@@ -955,16 +964,18 @@ machine has_pointer_loop(
 ) -> bool8
     requires count <= ptrs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> false,
         false -> {
-            transition ptrs[index].place == place {
+            match ptrs[index].place == place {
                 true -> true,
                 false -> has_pointer_loop(ptrs, count, place, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_packed_vector_loop(
@@ -975,17 +986,19 @@ machine find_packed_vector_loop(
 ) -> VregLookup
     requires count <= vecs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: VregLookup = match index == count {
         true -> VregLookup { found: false, vreg: 0u32, byte_size: 0u32 },
         false -> {
             let entry: PackedVectorEntry = vecs[index];
-            transition entry.place == place {
+            match entry.place == place {
                 true -> VregLookup { found: true, vreg: entry.vreg, byte_size: entry.byte_size },
                 false -> find_packed_vector_loop(vecs, count, place, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_crypto_round_loop(
@@ -994,17 +1007,19 @@ machine find_crypto_round_loop(
     index: u64
 ) -> CryptoRoundLookup
     requires index <= rounds.length
-    terminates by rounds.length - index {
-    transition index == rounds.length {
+    terminates by rounds.length - index
+{
+    let outcome: CryptoRoundLookup = match index == rounds.length {
         true -> CryptoRoundLookup { found: false, round: CryptoRoundKind::AesEncrypt },
         false -> {
             let range_value: CryptoRoundEntry = rounds[index];
-            transition range_value.machine_id == machine_id {
+            match range_value.machine_id == machine_id {
                 true -> CryptoRoundLookup { found: true, round: range_value.round },
                 false -> find_crypto_round_loop(rounds, machine_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_crypto_arg(
@@ -1014,22 +1029,22 @@ machine emit_crypto_arg(
     fps: @mutable [|fsl|::EmittedFootprint],
     arg: CryptoCallArg
 ) -> |pf8|::PackedVregResult {
-    transition !arg.has_pointer {
+    let outcome: |pf8|::PackedVregResult = match !arg.has_pointer {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, vreg: 0u32 },
         false -> {
-            transition arg.projected_byte_offset == 0u32 {
+            match arg.projected_byte_offset == 0u32 {
                 true -> {
                     let s_fp: u8 = push_fp(st, fps, |fsl|::FP_READ_PLACE, arg.place, 0u32, 16u32);
                     |pf8|::PackedVregResult { status: s_fp, vreg: arg.pointer_vreg }
                 },
                 false -> {
                     let adj: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 64u16);
-                    transition adj.status != |pf8|::PF_OK {
+                    match adj.status != |pf8|::PF_OK {
                         true -> adj,
                         false -> {
                             let off_key: u32 = st.aux.address_offset;
                             let s_off: u8 = push_inst2(st, insts, SK_ADDRESS_OFFSET, off_key, arg.projected_byte_offset, 0u8, arg.pointer_vreg, adj.vreg);
-                            transition s_off != |pf8|::PF_OK {
+                            match s_off != |pf8|::PF_OK {
                                 true -> |pf8|::PackedVregResult { status: s_off, vreg: 0u32 },
                                 false -> {
                                     let s_fp: u8 = push_fp(st, fps, |fsl|::FP_READ_PLACE, arg.place, arg.projected_byte_offset, 16u32);
@@ -1041,7 +1056,8 @@ machine emit_crypto_arg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine crypto_arg_eligible(
@@ -1050,7 +1066,8 @@ machine crypto_arg_eligible(
     ptrs: @[|fsl|::EmittedPointer],
     ptr_count: u64
 ) -> bool8
-    requires ptr_count <= ptrs.length {
+    requires ptr_count <= ptrs.length
+{
     arg.is_structural && arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.indices_empty && crypto_lane_record(arg.lane_type, lane_bits) && has_pointer_loop(
         ptrs,
         ptr_count,
@@ -1070,11 +1087,11 @@ public machine emit_checked_crypto_round(
     crypto_rounds: @[CryptoRoundEntry],
     call: CryptoCallSpec
 ) -> CryptoEmitResult {
-    transition !call.has_machine {
+    let outcome: CryptoEmitResult = match !call.has_machine {
         true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
         false -> {
             let lk: CryptoRoundLookup = find_crypto_round_loop(crypto_rounds, call.machine_id, 0u64);
-            transition !lk.found {
+            match !lk.found {
                 true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
                 false -> {
                     let is_aes: bool8 = match lk.round {
@@ -1100,7 +1117,7 @@ public machine emit_checked_crypto_round(
                         && !call.has_claim_transfers && !call.has_requirement_obligations && !call.has_crash_continuations && !call.has_access_bindings
                         && crypto_lane_record(call.result_lane_type, lane_bits);
                     let ptr_count: u64 = st.ptr_len;
-                    transition !call_ok || ptr_count > ptrs.length {
+                    match !call_ok || ptr_count > ptrs.length {
                         true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
                         false -> {
                             let args_ok: bool8 = crypto_arg_eligible(call.arg0, lane_bits, ptrs, ptr_count) && crypto_arg_eligible(
@@ -1109,7 +1126,7 @@ public machine emit_checked_crypto_round(
                                 ptrs,
                                 ptr_count
                             ) && (input_count < 3u8 || crypto_arg_eligible(call.arg2, lane_bits, ptrs, ptr_count));
-                            transition !args_ok {
+                            match !args_ok {
                                 true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
                                 false -> {
                                     let kind: u16 = match lk.round {
@@ -1130,7 +1147,7 @@ public machine emit_checked_crypto_round(
                                         CryptoRoundKind::Sha256Message1 -> st.aux.sha256_message1,
                                         CryptoRoundKind::Sha256Message2 -> st.aux.sha256_message2
                                     };
-                                    transition key == 0u32 {
+                                    match key == 0u32 {
                                         true -> CryptoEmitResult { status: |pf8|::PF_ERR_INVALID, matched: false },
                                         false -> emit_crypto_body(st, vregs, insts, fps, slots, ptrs, call, input_count, kind, key)
                                     }
@@ -1141,7 +1158,8 @@ public machine emit_checked_crypto_round(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_crypto_body(
@@ -1156,7 +1174,8 @@ machine emit_crypto_body(
     kind: u16,
     key: u32
 ) -> CryptoEmitResult
-    requires input_count == 2u8 || input_count == 3u8 {
+    requires input_count == 2u8 || input_count == 3u8
+{
     mutable ops: [u32; 5];
     ops[0u64] = 0u32;
     ops[1u64] = 0u32;
@@ -1164,12 +1183,12 @@ machine emit_crypto_body(
     ops[3u64] = 0u32;
     ops[4u64] = 0u32;
     let first_arg: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg0);
-    transition first_arg.status != |pf8|::PF_OK {
+    let outcome: CryptoEmitResult = match first_arg.status != |pf8|::PF_OK {
         true -> CryptoEmitResult { status: first_arg.status, matched: false },
         false -> {
             ops[0u64] = first_arg.vreg;
             let second_arg: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, call.arg1);
-            transition second_arg.status != |pf8|::PF_OK {
+            match second_arg.status != |pf8|::PF_OK {
                 true -> CryptoEmitResult { status: second_arg.status, matched: false },
                 false -> {
                     ops[1u64] = second_arg.vreg;
@@ -1177,7 +1196,7 @@ machine emit_crypto_body(
                         false -> |pf8|::PF_OK,
                         true -> emit_crypto_arg_into(st, vregs, insts, fps, call.arg2, @mutable ops[..], 2u64)
                     };
-                    transition s2 != |pf8|::PF_OK {
+                    match s2 != |pf8|::PF_OK {
                         true -> CryptoEmitResult { status: s2, matched: false },
                         false -> {
                             let slot_res: |pf8|::PackedVregResult = push_slot(
@@ -1188,25 +1207,25 @@ machine emit_crypto_body(
                                 16u32,
                                 call.result_lane_type.alignment
                             );
-                            transition slot_res.status != |pf8|::PF_OK {
+                            match slot_res.status != |pf8|::PF_OK {
                                 true -> CryptoEmitResult { status: slot_res.status, matched: false },
                                 false -> {
                                     let dst_res: |pf8|::PackedVregResult = push_vreg(st, vregs, 0u16, 64u16);
-                                    transition dst_res.status != |pf8|::PF_OK {
+                                    match dst_res.status != |pf8|::PF_OK {
                                         true -> CryptoEmitResult { status: dst_res.status, matched: false },
                                         false -> {
                                             let fa_key: u32 = st.aux.frame_address;
                                             let s_fa: u8 = push_inst2(st, insts, SK_FRAME_ADDRESS, fa_key, slot_res.vreg, 0u8, dst_res.vreg, 0u32);
-                                            transition s_fa != |pf8|::PF_OK {
+                                            match s_fa != |pf8|::PF_OK {
                                                 true -> CryptoEmitResult { status: s_fa, matched: false },
                                                 false -> {
                                                     ops[input_count as u64] = dst_res.vreg;
                                                     let s_wfp: u8 = push_fp(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, call.result_place, 0u32, 16u32);
-                                                    transition s_wfp != |pf8|::PF_OK {
+                                                    match s_wfp != |pf8|::PF_OK {
                                                         true -> CryptoEmitResult { status: s_wfp, matched: false },
                                                         false -> {
                                                             let s_op: u8 = push_inst_ops(st, insts, kind, key, 0u8, input_count + 1u8, @ops[..]);
-                                                            transition s_op != |pf8|::PF_OK {
+                                                            match s_op != |pf8|::PF_OK {
                                                                 true -> CryptoEmitResult { status: s_op, matched: false },
                                                                 false -> {
                                                                     let s_pt: u8 = push_ptr(st, ptrs, call.result_place, dst_res.vreg);
@@ -1226,7 +1245,8 @@ machine emit_crypto_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_crypto_arg_into(
@@ -1238,15 +1258,17 @@ machine emit_crypto_arg_into(
     ops: @mutable [u32],
     slot_idx: u64
 ) -> u8
-    requires slot_idx < ops.length {
+    requires slot_idx < ops.length
+{
     let register: |pf8|::PackedVregResult = emit_crypto_arg(st, vregs, insts, fps, arg);
-    transition register.status != |pf8|::PF_OK {
+    let outcome: u8 = match register.status != |pf8|::PF_OK {
         true -> register.status,
         false -> {
             ops[slot_idx] = register.vreg;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1265,16 +1287,16 @@ machine resolve_one_128_input(
 ) -> u8 {
     let valid: bool8 = arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.place != result_place && arg.type_ok && arg.byte_size == expected_bytes;
     let vec_count: u64 = st.vec_len;
-    transition !valid || vec_count > vecs.length {
+    let outcome: u8 = match !valid || vec_count > vecs.length {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
             let vlk: VregLookup = match arg.path_empty {
                 true -> find_packed_vector_loop(vecs, vec_count, arg.place, 0u64),
                 false -> VregLookup { found: false, vreg: 0u32, byte_size: 0u32 }
             };
-            transition vlk.found {
+            match vlk.found {
                 true -> {
-                    transition vlk.byte_size != expected_bytes {
+                    match vlk.byte_size != expected_bytes {
                         true -> |pf8|::PF_ERR_INVALID,
                         false -> {
                             out_in.is_vector = true;
@@ -1288,10 +1310,10 @@ machine resolve_one_128_input(
                     }
                 },
                 false -> {
-                    transition !arg.has_pointer {
+                    match !arg.has_pointer {
                         true -> |pf8|::PF_ERR_INVALID,
                         false -> {
-                            transition arg.projected_byte_offset == 0u32 {
+                            match arg.projected_byte_offset == 0u32 {
                                 true -> {
                                     out_in.is_vector = false;
                                     out_in.vreg = 0u32;
@@ -1303,7 +1325,7 @@ machine resolve_one_128_input(
                                 },
                                 false -> {
                                     let addr: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 64u16);
-                                    transition addr.status != |pf8|::PF_OK {
+                                    match addr.status != |pf8|::PF_OK {
                                         true -> addr.status,
                                         false -> {
                                             let off_key: u32 = st.aux.address_offset;
@@ -1317,7 +1339,7 @@ machine resolve_one_128_input(
                                                 arg.pointer_vreg,
                                                 addr.vreg
                                             );
-                                            transition s_off != |pf8|::PF_OK {
+                                            match s_off != |pf8|::PF_OK {
                                                 true -> s_off,
                                                 false -> {
                                                     out_in.is_vector = false;
@@ -1338,7 +1360,8 @@ machine resolve_one_128_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine input_is_loadable(
@@ -1351,7 +1374,7 @@ machine can_load_input(
     aux: Packed128AuxKeys,
     inp: Resolved128Input
 ) -> bool8 {
-    match inp.is_vector {
+    let outcome: bool8 = match inp.is_vector {
         true -> true,
         false ->
             match inp.bytes == 16u32 {
@@ -1362,7 +1385,8 @@ machine can_load_input(
                         false -> inp.bytes == 4u32 && aux.packed_load_32_zext != 0u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine load_one_128_vec_input(
@@ -1372,7 +1396,7 @@ machine load_one_128_vec_input(
     fps: @mutable [|fsl|::EmittedFootprint],
     inp: Resolved128Input
 ) -> |pf8|::PackedVregResult {
-    transition inp.is_vector {
+    let outcome: |pf8|::PackedVregResult = match inp.is_vector {
         true -> |pf8|::PackedVregResult { status: |pf8|::PF_OK, vreg: inp.vreg },
         false -> {
             let load_kind: u16 = match inp.bytes == 16u32 {
@@ -1391,19 +1415,19 @@ machine load_one_128_vec_input(
                         false -> st.aux.packed_load_32_zext
                     }
             };
-            transition load_key == 0u32 || (inp.bytes != 16u32 && inp.bytes != 8u32 && inp.bytes != 4u32) {
+            match load_key == 0u32 || (inp.bytes != 16u32 && inp.bytes != 8u32 && inp.bytes != 4u32) {
                 true -> |pf8|::PackedVregResult { status: |pf8|::PF_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let vr: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 128u16);
-                    transition vr.status != |pf8|::PF_OK {
+                    match vr.status != |pf8|::PF_OK {
                         true -> vr,
                         false -> {
                             let s_fp: u8 = push_fp(st, fps, |fsl|::FP_READ_PLACE, inp.place, inp.offset, inp.bytes);
-                            transition s_fp != |pf8|::PF_OK {
+                            match s_fp != |pf8|::PF_OK {
                                 true -> |pf8|::PackedVregResult { status: s_fp, vreg: 0u32 },
                                 false -> {
                                     let s_ld: u8 = push_inst2(st, insts, load_kind, load_key, 0u32, 0u8, inp.pointer, vr.vreg);
-                                    transition s_ld != |pf8|::PF_OK {
+                                    match s_ld != |pf8|::PF_OK {
                                         true -> |pf8|::PackedVregResult { status: s_ld, vreg: 0u32 },
                                         false -> vr
                                     }
@@ -1414,7 +1438,8 @@ machine load_one_128_vec_input(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine load_vec_inputs_loop(
@@ -1430,12 +1455,13 @@ machine load_vec_inputs_loop(
     requires count <= 3u64 && count <= inputs.length
     requires vec_ops.length >= 5u64
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
         true -> |pf8|::PF_OK,
         false -> {
             let register: |pf8|::PackedVregResult = load_one_128_vec_input(st, vregs, insts, fps, inputs[index]);
-            transition register.status != |pf8|::PF_OK {
+            match register.status != |pf8|::PF_OK {
                 true -> register.status,
                 false -> {
                     vec_ops[index] = register.vreg;
@@ -1443,7 +1469,8 @@ machine load_vec_inputs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Path A: Register / Vector-resident / GPR-return lowering (packed_integer.rs lines 2225-2433).
@@ -1466,7 +1493,8 @@ machine emit_128_register_path(
     local_vector_only: bool8,
     store_key: u32
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
+{
     mutable vec_ops: [u32; 5];
     vec_ops[0u64] = 0u32;
     vec_ops[1u64] = 0u32;
@@ -1474,26 +1502,26 @@ machine emit_128_register_path(
     vec_ops[3u64] = 0u32;
     vec_ops[4u64] = 0u32;
     let s_ld: u8 = load_vec_inputs_loop(st, vregs, insts, fps, inputs, input_count, @mutable vec_ops[..], 0u64);
-    transition s_ld != |pf8|::PF_OK {
+    let outcome: u8 = match s_ld != |pf8|::PF_OK {
         true -> s_ld,
         false -> {
-            transition is_reduce_int {
+            match is_reduce_int {
                 true -> {
                     // Path A1: PackedReduceIntReg -> GPR u64 output.
                     let gpr_out: |pf8|::PackedVregResult = push_vreg(st, vregs, input_count as u16, 64u16);
-                    transition gpr_out.status != |pf8|::PF_OK {
+                    match gpr_out.status != |pf8|::PF_OK {
                         true -> gpr_out.status,
                         false -> {
                             vec_ops[input_count] = gpr_out.vreg;
                             let s_op: u8 = push_inst_ops(st, insts, reg_kind, reg_key, row.imm_u8, (input_count + 1u64) as u8, @vec_ops[..]);
-                            transition s_op != |pf8|::PF_OK {
+                            match s_op != |pf8|::PF_OK {
                                 true -> s_op,
                                 false -> {
-                                    transition returns_in_gprs {
+                                    match returns_in_gprs {
                                         true -> push_frag(st, frags, row.result_place, 0u32, 4u32, gpr_out.vreg),
                                         false -> {
                                             let gpr_store_key: u32 = st.aux.gpr_store;
-                                            transition gpr_store_key == 0u32 {
+                                            match gpr_store_key == 0u32 {
                                                 true -> |pf8|::PF_ERR_INVALID,
                                                 false -> {
                                                     let slot_res: |pf8|::PackedVregResult = push_slot(
@@ -1504,11 +1532,11 @@ machine emit_128_register_path(
                                                         4u32,
                                                         row.result_alignment
                                                     );
-                                                    transition slot_res.status != |pf8|::PF_OK {
+                                                    match slot_res.status != |pf8|::PF_OK {
                                                         true -> slot_res.status,
                                                         false -> {
                                                             let dst_res: |pf8|::PackedVregResult = push_vreg(st, vregs, 0u16, 64u16);
-                                                            transition dst_res.status != |pf8|::PF_OK {
+                                                            match dst_res.status != |pf8|::PF_OK {
                                                                 true -> dst_res.status,
                                                                 false -> {
                                                                     let fa_key: u32 = st.aux.frame_address;
@@ -1522,7 +1550,7 @@ machine emit_128_register_path(
                                                                         dst_res.vreg,
                                                                         0u32
                                                                     );
-                                                                    transition s_fa != |pf8|::PF_OK {
+                                                                    match s_fa != |pf8|::PF_OK {
                                                                         true -> s_fa,
                                                                         false -> {
                                                                             let s_fp: u8 = push_fp(
@@ -1533,7 +1561,7 @@ machine emit_128_register_path(
                                                                                 0u32,
                                                                                 4u32
                                                                             );
-                                                                            transition s_fp != |pf8|::PF_OK {
+                                                                            match s_fp != |pf8|::PF_OK {
                                                                                 true -> s_fp,
                                                                                 false -> {
                                                                                     let s_st: u8 = push_inst2(
@@ -1546,7 +1574,7 @@ machine emit_128_register_path(
                                                                                         dst_res.vreg,
                                                                                         gpr_out.vreg
                                                                                     );
-                                                                                    transition s_st != |pf8|::PF_OK {
+                                                                                    match s_st != |pf8|::PF_OK {
                                                                                         true -> s_st,
                                                                                         false -> push_ptr(st, ptrs, row.result_place, dst_res.vreg)
                                                                                     }
@@ -1569,18 +1597,18 @@ machine emit_128_register_path(
                 },
                 false -> {
                     let vout: |pf8|::PackedVregResult = push_vreg(st, vregs, input_count as u16, 128u16);
-                    transition vout.status != |pf8|::PF_OK {
+                    match vout.status != |pf8|::PF_OK {
                         true -> vout.status,
                         false -> {
                             vec_ops[input_count] = vout.vreg;
                             let s_op: u8 = push_inst_ops(st, insts, reg_kind, reg_key, row.imm_u8, (input_count + 1u64) as u8, @vec_ops[..]);
-                            transition s_op != |pf8|::PF_OK {
+                            match s_op != |pf8|::PF_OK {
                                 true -> s_op,
                                 false -> {
-                                    transition returns_in_gprs {
+                                    match returns_in_gprs {
                                         true -> emit_128_return_in_gprs(st, vregs, insts, frags, row.result_place, row.result_byte_size, vout.vreg),
                                         false -> {
-                                            transition local_vector_only {
+                                            match local_vector_only {
                                                 true -> push_vec(st, vecs, row.result_place, vout.vreg, row.result_byte_size),
                                                 false -> emit_128_register_store(st, vregs, insts, fps, slots, ptrs, row, vout.vreg, store_key)
                                             }
@@ -1593,7 +1621,8 @@ machine emit_128_register_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Path A2: `returns_in_gprs` extraction (packed_integer.rs lines 2324-2398).
@@ -1607,33 +1636,33 @@ machine emit_128_return_in_gprs(
     vout: u32
 ) -> u8 {
     let to_gpr_lo: u32 = st.aux.packed_to_gpr64;
-    transition to_gpr_lo == 0u32 {
+    let outcome: u8 = match to_gpr_lo == 0u32 {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
             let lo: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 64u16);
-            transition lo.status != |pf8|::PF_OK {
+            match lo.status != |pf8|::PF_OK {
                 true -> lo.status,
                 false -> {
                     let s_lo: u8 = push_inst2(st, insts, SK_PACKED_TO_GPR64, to_gpr_lo, 0u32, 0u8, vout, lo.vreg);
-                    transition s_lo != |pf8|::PF_OK {
+                    match s_lo != |pf8|::PF_OK {
                         true -> s_lo,
                         false -> {
-                            transition result_byte_size == 16u32 {
+                            match result_byte_size == 16u32 {
                                 true -> {
                                     let to_gpr_hi: u32 = st.aux.packed_high_to_gpr64;
-                                    transition to_gpr_hi == 0u32 {
+                                    match to_gpr_hi == 0u32 {
                                         true -> |pf8|::PF_ERR_INVALID,
                                         false -> {
                                             let hi: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 64u16);
-                                            transition hi.status != |pf8|::PF_OK {
+                                            match hi.status != |pf8|::PF_OK {
                                                 true -> hi.status,
                                                 false -> {
                                                     let s_hi: u8 = push_inst2(st, insts, SK_PACKED_HIGH_TO_GPR64, to_gpr_hi, 0u32, 0u8, vout, hi.vreg);
-                                                    transition s_hi != |pf8|::PF_OK {
+                                                    match s_hi != |pf8|::PF_OK {
                                                         true -> s_hi,
                                                         false -> {
                                                             let sf0: u8 = push_frag(st, frags, result_place, 0u32, 8u32, lo.vreg);
-                                                            transition sf0 != |pf8|::PF_OK {
+                                                            match sf0 != |pf8|::PF_OK {
                                                                 true -> sf0,
                                                                 false -> push_frag(st, frags, result_place, 8u32, 8u32, hi.vreg)
                                                             }
@@ -1645,18 +1674,18 @@ machine emit_128_return_in_gprs(
                                     }
                                 },
                                 false -> {
-                                    transition result_byte_size == 8u32 {
+                                    match result_byte_size == 8u32 {
                                         true -> push_frag(st, frags, result_place, 0u32, 8u32, lo.vreg),
                                         false -> {
-                                            transition result_byte_size == 4u32 {
+                                            match result_byte_size == 4u32 {
                                                 true -> {
                                                     let lo32: |pf8|::PackedVregResult = push_vreg(st, vregs, 1u16, 64u16);
-                                                    transition lo32.status != |pf8|::PF_OK {
+                                                    match lo32.status != |pf8|::PF_OK {
                                                         true -> lo32.status,
                                                         false -> {
                                                             let copy_key: u32 = st.aux.copy_i64;
                                                             let s_z: u8 = push_inst2(st, insts, SK_ZERO_EXTEND_U32, copy_key, 0u32, 0u8, lo.vreg, lo32.vreg);
-                                                            transition s_z != |pf8|::PF_OK {
+                                                            match s_z != |pf8|::PF_OK {
                                                                 true -> s_z,
                                                                 false -> push_frag(st, frags, result_place, 0u32, 4u32, lo32.vreg)
                                                             }
@@ -1674,7 +1703,8 @@ machine emit_128_return_in_gprs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Path A4: materialized register-path store (packed_integer.rs lines 2406-2431).
@@ -1697,28 +1727,28 @@ machine emit_128_register_store(
                 false -> SK_PACKED_STORE_32
             }
     };
-    transition store_key == 0u32 || (row.result_byte_size != 16u32 && row.result_byte_size != 8u32 && row.result_byte_size != 4u32) {
+    let outcome: u8 = match store_key == 0u32 || (row.result_byte_size != 16u32 && row.result_byte_size != 8u32 && row.result_byte_size != 4u32) {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
             let slot_res: |pf8|::PackedVregResult = push_slot(st, slots, row.operation, row.result_place, row.result_byte_size, row.result_alignment);
-            transition slot_res.status != |pf8|::PF_OK {
+            match slot_res.status != |pf8|::PF_OK {
                 true -> slot_res.status,
                 false -> {
                     let dst_res: |pf8|::PackedVregResult = push_vreg(st, vregs, 0u16, 64u16);
-                    transition dst_res.status != |pf8|::PF_OK {
+                    match dst_res.status != |pf8|::PF_OK {
                         true -> dst_res.status,
                         false -> {
                             let fa_key: u32 = st.aux.frame_address;
                             let s_fa: u8 = push_inst2(st, insts, SK_FRAME_ADDRESS, fa_key, slot_res.vreg, 0u8, dst_res.vreg, 0u32);
-                            transition s_fa != |pf8|::PF_OK {
+                            match s_fa != |pf8|::PF_OK {
                                 true -> s_fa,
                                 false -> {
                                     let s_fp: u8 = push_fp(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, row.result_place, 0u32, row.result_byte_size);
-                                    transition s_fp != |pf8|::PF_OK {
+                                    match s_fp != |pf8|::PF_OK {
                                         true -> s_fp,
                                         false -> {
                                             let s_st: u8 = push_inst2(st, insts, store_kind, store_key, 0u32, 0u8, dst_res.vreg, vout);
-                                            transition s_st != |pf8|::PF_OK {
+                                            match s_st != |pf8|::PF_OK {
                                                 true -> s_st,
                                                 false -> push_ptr(st, ptrs, row.result_place, dst_res.vreg)
                                             }
@@ -1731,7 +1761,8 @@ machine emit_128_register_store(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mem_read_fps_loop(
@@ -1743,18 +1774,20 @@ machine emit_mem_read_fps_loop(
 ) -> u8
     requires count <= 3u64 && count <= inputs.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u8 = match index == count {
         true -> |pf8|::PF_OK,
         false -> {
             let inp: Resolved128Input = inputs[index];
             let s_fp: u8 = push_fp(st, fps, |fsl|::FP_READ_PLACE, inp.place, inp.offset, inp.bytes);
-            transition s_fp != |pf8|::PF_OK {
+            match s_fp != |pf8|::PF_OK {
                 true -> s_fp,
                 false -> emit_mem_read_fps_loop(st, fps, inputs, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Path B: memory-to-memory fallback (packed_integer.rs lines 2434-2531).
@@ -1772,7 +1805,8 @@ machine emit_128_memory_fallback(
     mem_key: u32,
     needs_scratch: bool8
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
+{
     mutable ops: [u32; 5];
     ops[0u64] = inputs[0u64].pointer;
     ops[1u64] = match input_count >= 2u64 {
@@ -1786,16 +1820,16 @@ machine emit_128_memory_fallback(
     ops[3u64] = 0u32;
     ops[4u64] = 0u32;
     let slot_res: |pf8|::PackedVregResult = push_slot(st, slots, row.operation, row.result_place, row.result_byte_size, row.result_alignment);
-    transition slot_res.status != |pf8|::PF_OK {
+    let outcome: u8 = match slot_res.status != |pf8|::PF_OK {
         true -> slot_res.status,
         false -> {
             let dst_res: |pf8|::PackedVregResult = push_vreg(st, vregs, 0u16, 64u16);
-            transition dst_res.status != |pf8|::PF_OK {
+            match dst_res.status != |pf8|::PF_OK {
                 true -> dst_res.status,
                 false -> {
                     let fa_key: u32 = st.aux.frame_address;
                     let s_fa: u8 = push_inst2(st, insts, SK_FRAME_ADDRESS, fa_key, slot_res.vreg, 0u8, dst_res.vreg, 0u32);
-                    transition s_fa != |pf8|::PF_OK {
+                    match s_fa != |pf8|::PF_OK {
                         true -> s_fa,
                         false -> {
                             ops[input_count] = dst_res.vreg;
@@ -1807,19 +1841,19 @@ machine emit_128_memory_fallback(
                                 false -> |pf8|::PF_OK,
                                 true -> push_mem_scratch_into(st, vregs, @mutable ops[..], input_count + 1u64)
                             };
-                            transition s_scr != |pf8|::PF_OK {
+                            match s_scr != |pf8|::PF_OK {
                                 true -> s_scr,
                                 false -> {
                                     let s_rfp: u8 = emit_mem_read_fps_loop(st, fps, inputs, input_count, 0u64);
-                                    transition s_rfp != |pf8|::PF_OK {
+                                    match s_rfp != |pf8|::PF_OK {
                                         true -> s_rfp,
                                         false -> {
                                             let s_wfp: u8 = push_fp(st, fps, |fsl|::FP_WRITE_PLACE_STRUCTURAL, row.result_place, 0u32, row.result_byte_size);
-                                            transition s_wfp != |pf8|::PF_OK {
+                                            match s_wfp != |pf8|::PF_OK {
                                                 true -> s_wfp,
                                                 false -> {
                                                     let s_op: u8 = push_inst_ops(st, insts, kind, mem_key, row.imm_u8, op_count as u8, @ops[..]);
-                                                    transition s_op != |pf8|::PF_OK {
+                                                    match s_op != |pf8|::PF_OK {
                                                         true -> s_op,
                                                         false -> push_ptr(st, ptrs, row.result_place, dst_res.vreg)
                                                     }
@@ -1834,7 +1868,8 @@ machine emit_128_memory_fallback(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_mem_scratch_into(
@@ -1844,15 +1879,17 @@ machine push_mem_scratch_into(
     slot_idx: u64
 ) -> u8
     requires slot_idx < ops.length
-    requires slot_idx <= 4u64 {
+    requires slot_idx <= 4u64
+{
     let scr: |pf8|::PackedVregResult = push_vreg(st, vregs, slot_idx as u16, 64u16);
-    transition scr.status != |pf8|::PF_OK {
+    let outcome: u8 = match scr.status != |pf8|::PF_OK {
         true -> scr.status,
         false -> {
             ops[slot_idx] = scr.vreg;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 // Entry point mirroring `packed_integer::emit` for all 219 128-bit packed ops.
@@ -1869,7 +1906,7 @@ public machine emit_packed_integer(
     reg_keys: @[u32],
     row: Packed128RowSpec
 ) -> u8 {
-    transition row.op_id >= |ppm|::MAPPED_OPERATION_COUNT || !row.result_type_ok {
+    let outcome: u8 = match row.op_id >= |ppm|::MAPPED_OPERATION_COUNT || !row.result_type_ok {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
             let entry: [u16; 6] = PACKED_128_OP_TABLE[row.op_id];
@@ -1879,7 +1916,7 @@ public machine emit_packed_integer(
             let b1: u32 = entry[3u64] as u32;
             let b2: u32 = entry[4u64] as u32;
             let flags: u16 = entry[5u64];
-            transition base_kind == |ppm|::SK_NONE || b0 == 0u32 {
+            match base_kind == |ppm|::SK_NONE || b0 == 0u32 {
                 true -> |pf8|::PF_ERR_INVALID,
                 false -> {
                     let is_shuffle_general: bool8 = row.op_id == |ppm|::OP_SHUFFLE_I16X8 && !|ppm|::is_shuffle_fast_pattern(row.shuffle_lanes);
@@ -1891,11 +1928,11 @@ public machine emit_packed_integer(
                         true -> MK_PACKED_SHUFFLE_GENERAL_I16X8 as u64,
                         false -> base_mkey_slot as u64
                     };
-                    transition mkey_slot >= mem_keys.length {
+                    match mkey_slot >= mem_keys.length {
                         true -> |pf8|::PF_ERR_INVALID,
                         false -> {
                             let mem_key: u32 = mem_keys[mkey_slot];
-                            transition mem_key == 0u32 {
+                            match mem_key == 0u32 {
                                 true -> |pf8|::PF_ERR_INVALID,
                                 false -> {
                                     let input_count: u64 = match b2 != 0u32 {
@@ -1938,7 +1975,7 @@ public machine emit_packed_integer(
                                     };
                                     mutable in0: Resolved128Input = inputs[0u64];
                                     let s0: u8 = resolve_one_128_input(st, vregs, insts, vecs, row.result_place, b0, row.arg0, @mutable in0);
-                                    transition s0 != |pf8|::PF_OK {
+                                    match s0 != |pf8|::PF_OK {
                                         true -> s0,
                                         false -> {
                                             inputs[0u64] = in0;
@@ -1946,7 +1983,7 @@ public machine emit_packed_integer(
                                                 true -> |pf8|::PF_OK,
                                                 false -> resolve_into_128(st, vregs, insts, vecs, row.result_place, b1, arg1_spec, @mutable inputs[..], 1u64)
                                             };
-                                            transition s1 != |pf8|::PF_OK {
+                                            match s1 != |pf8|::PF_OK {
                                                 true -> s1,
                                                 false -> {
                                                     let s2: u8 = match input_count < 3u64 {
@@ -1954,7 +1991,7 @@ public machine emit_packed_integer(
                                                         false ->
                                                             resolve_into_128(st, vregs, insts, vecs, row.result_place, b2, row.arg2, @mutable inputs[..], 2u64)
                                                     };
-                                                    transition s2 != |pf8|::PF_OK {
+                                                    match s2 != |pf8|::PF_OK {
                                                         true -> s2,
                                                         false ->
                                                             emit_packed_integer_dispatch(
@@ -1987,7 +2024,8 @@ public machine emit_packed_integer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_into_128(
@@ -2001,16 +2039,18 @@ machine resolve_into_128(
     inputs: @mutable [Resolved128Input],
     index: u64
 ) -> u8
-    requires index < inputs.length {
+    requires index < inputs.length
+{
     mutable item: Resolved128Input = inputs[index];
     let state: u8 = resolve_one_128_input(st, vregs, insts, vecs, result_place, expected_bytes, arg, @mutable item);
-    transition state != |pf8|::PF_OK {
+    let outcome: u8 = match state != |pf8|::PF_OK {
         true -> state,
         false -> {
             inputs[index] = item;
             |pf8|::PF_OK
         }
-    }
+    };
+    outcome
 }
 
 machine emit_packed_integer_dispatch(
@@ -2031,7 +2071,8 @@ machine emit_packed_integer_dispatch(
     flags: u16,
     is_shuffle_general: bool8
 ) -> u8
-    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
+    requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length
+{
     let any_vector_input: bool8 = inputs[0u64].is_vector || (input_count >= 2u64 && inputs[1u64].is_vector) || (input_count >= 3u64 && inputs[2u64].is_vector);
     let all_loadable: bool8 = input_is_loadable(inputs[0u64]) && (input_count < 2u64 || input_is_loadable(inputs[1u64])) && (input_count < 3u64
         || input_is_loadable(inputs[2u64]));
@@ -2059,7 +2100,7 @@ machine emit_packed_integer_dispatch(
     };
     let force_reg: bool8 = (flags & FLAG_FORCE_REG_PATH) != 0u16;
     let take_reg_path: bool8 = reg_supported && (returns_in_gprs || local_vector_only || ((any_vector_input || force_reg) && can_load_all && store_key != 0u32));
-    transition take_reg_path {
+    let outcome: u8 = match take_reg_path {
         true ->
             emit_128_register_path(
                 st,
@@ -2082,7 +2123,7 @@ machine emit_packed_integer_dispatch(
             ),
         false -> {
             let forbid_mem: bool8 = (flags & FLAG_FORBID_MEM_FALLBACK) != 0u16;
-            transition any_vector_input || forbid_mem {
+            match any_vector_input || forbid_mem {
                 true -> |pf8|::PF_ERR_INVALID,
                 false -> {
                     let needs_scratch: bool8 = is_shuffle_general || (flags & FLAG_NEEDS_MEM_SCRATCH) != 0u16;
@@ -2090,5 +2131,6 @@ machine emit_packed_integer_dispatch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

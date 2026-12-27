@@ -22,14 +22,22 @@ machine collect_bad(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
     requires eff.write_count <= idx
     terminates by c.operand_count - idx
 {
-    match idx < c.operand_count {
+    transition idx < c.operand_count {
         false -> 0u8,
-        true -> {
+        true -> collect_bad_advance(c, eff, idx)
+    }
+
+    machine collect_bad_advance(c: @Constr, eff: @mutable Eff, idx: u64) -> u8
+    requires c.operand_count <= 8u64
+    requires idx <= c.operand_count
+    requires eff.read_count <= idx
+    requires eff.write_count <= idx
+    terminates by c.operand_count - idx
+        requires idx < c.operand_count {
             let rc: u64 = eff.read_count;
             eff.read_count = rc + 2u64;
             collect_bad(c, eff, idx + 1u64)
         }
-    }
 }
 
 public machine main() -> u8 {

@@ -78,14 +78,14 @@ machine sim_get2(
     offset: u64,
     overflow: @mutable bool8
 ) -> u32 {
-    transition base <= 268435455u64 && offset <= 268435455u64 {
+    let outcome: u32 = match base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
             $overflow = true;
             0u32
         },
         true -> {
             let byte_off: u64 = (base + offset) * 4;
-            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+            match byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
                 false -> {
                     $overflow = true;
                     0u32
@@ -100,7 +100,8 @@ machine sim_get2(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sim_get3(
@@ -110,14 +111,14 @@ machine sim_get3(
     extra: u64,
     overflow: @mutable bool8
 ) -> u32 {
-    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+    let outcome: u32 = match base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
             $overflow = true;
             0u32
         },
         true -> {
             let byte_off: u64 = ((base + offset) + extra) * 4;
-            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+            match byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
                 false -> {
                     $overflow = true;
                     0u32
@@ -132,7 +133,8 @@ machine sim_get3(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sim_set2(
@@ -142,13 +144,13 @@ machine sim_set2(
     word_value: u32,
     overflow: @mutable bool8
 ) {
-    transition base <= 268435455u64 && offset <= 268435455u64 {
+    match base <= 268435455u64 && offset <= 268435455u64 {
         false -> {
             $overflow = true;
         },
         true -> {
             let byte_off: u64 = (base + offset) * 4;
-            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+            match byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
                 false -> {
                     $overflow = true;
                 },
@@ -161,7 +163,7 @@ machine sim_set2(
                 }
             }
         }
-    }
+    };
 }
 
 machine sim_set3(
@@ -172,13 +174,13 @@ machine sim_set3(
     word_value: u32,
     overflow: @mutable bool8
 ) {
-    transition base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
+    match base <= 134217727u64 && offset <= 134217727u64 && extra <= 134217727u64 {
         false -> {
             $overflow = true;
         },
         true -> {
             let byte_off: u64 = ((base + offset) + extra) * 4;
-            transition byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
+            match byte_off <= 2147483644u64 && byte_off < buffer.length && byte_off + 1 < buffer.length && byte_off + 2 < buffer.length && byte_off + 3 < buffer.length {
                 false -> {
                     $overflow = true;
                 },
@@ -191,7 +193,7 @@ machine sim_set3(
                 }
             }
         }
-    }
+    };
 }
 
 machine sim_safe_u32_le(
@@ -199,13 +201,14 @@ machine sim_safe_u32_le(
     offset: u64,
     read_ok: @mutable bool8
 ) -> u32 {
-    transition buffer.length >= 4 && offset <= buffer.length - 4 {
+    let outcome: u32 = match buffer.length >= 4 && offset <= buffer.length - 4 {
         true -> |wire_mod|::read_u32_le(buffer, offset),
         false -> {
             $read_ok = false;
             0u32
         }
-    }
+    };
+    outcome
 }
 
 public machine simulate_request_work(
@@ -217,7 +220,7 @@ public machine simulate_request_work(
     crashes? Trap
     crashes? Abort {
     let layout_init: SimLayout = make_sim_layout();
-    transition |stack_mod|::allocate_byte_arena(layout_init.total_bytes) {
+    let outcome: bool8 = match |stack_mod|::allocate_byte_arena(layout_init.total_bytes) {
         |stack_mod|::ByteArenaOutcome::Failed -> false,
         |stack_mod|::ByteArenaOutcome::Ok { arena } -> {
             mutable sim_arena: |stack_mod|::ByteArena = move arena;
@@ -227,7 +230,8 @@ public machine simulate_request_work(
             |stack_mod|::release_byte_arena(move sim_arena);
             ok
         }
-    }
+    };
+    outcome
 
     machine run_sim(
         catalog: @|encoding|::TheoryCatalog,
@@ -236,13 +240,13 @@ public machine simulate_request_work(
         sim: @mutable SimLayout,
         out_work: @mutable u64
     ) -> bool8 {
-        transition request.length >= 24 {
+        let outcome: bool8 = match request.length >= 24 {
             false -> false,
             true -> {
                 let theory_length: u64 = |wire_mod|::read_u32_le(request, 8) as u64;
                 let prop_len: u64 = |wire_mod|::read_u32_le(request, 12) as u64;
                 let cert_len: u64 = |wire_mod|::read_u32_le(request, 16) as u64;
-                transition theory_length <= 16777216 && prop_len <= 16777216 && cert_len <= 134217728 && prop_len >= 16 && cert_len >= 12 && (24 + theory_length) <= request.length
+                match theory_length <= 16777216 && prop_len <= 16777216 && cert_len <= 134217728 && prop_len >= 16 && cert_len >= 12 && (24 + theory_length) <= request.length
                         && prop_len <= request.length - (24 + theory_length) && cert_len <= request.length - (24 + theory_length + prop_len) {
                     false -> false,
                     true -> {
@@ -256,7 +260,7 @@ public machine simulate_request_work(
                             false -> false
                         };
                         let prop_cursor_now: u64 = prop_cursor;
-                        transition ok_own && !sim.overflow && prop_cursor_now == (prop_off + prop_len) - 8 && request.length >= 8 && prop_cursor_now <= request.length - 8
+                        match ok_own && !sim.overflow && prop_cursor_now == (prop_off + prop_len) - 8 && request.length >= 8 && prop_cursor_now <= request.length - 8
                                 && prop_cursor_now <= 268435456 {
                             false -> false,
                             true -> {
@@ -269,7 +273,7 @@ public machine simulate_request_work(
                                     false -> false
                                 };
                                 let cert_cursor_now: u64 = cert_cursor;
-                                transition ok_wit && read_ok && !sim.overflow && cert_cursor_now <= (cert_off + cert_len) - 4 && request.length >= 4
+                                match ok_wit && read_ok && !sim.overflow && cert_cursor_now <= (cert_off + cert_len) - 4 && request.length >= 4
                                         && cert_cursor_now <= request.length - 4 && cert_cursor_now <= 268435456 {
                                     false -> false,
                                     true -> {
@@ -279,7 +283,7 @@ public machine simulate_request_work(
                                             true -> parse_proofs(request, cert_off + cert_len, proof_total, 0, @mutable cert_cursor, simulator_buffer, sim),
                                             false -> false
                                         };
-                                        transition ok_proofs && read_ok && !sim.overflow && cert_cursor == cert_off + cert_len && sim.proof_count >= 1 {
+                                        match ok_proofs && read_ok && !sim.overflow && cert_cursor == cert_off + cert_len && sim.proof_count >= 1 {
                                             false -> false,
                                             true -> compute_total_work(catalog, simulator_buffer, sim, owner_left, owner_right, out_work)
                                         }
@@ -290,7 +294,8 @@ public machine simulate_request_work(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_terms(
@@ -306,35 +311,63 @@ public machine simulate_request_work(
         terminates by count - index {
         transition index < count {
             false -> true,
-            true -> {
+            true -> parse_terms_advance(req, sec_end, count, index, cursor, simulator_buffer, sim)
+        }
+
+        machine parse_terms_advance(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count {
                 let position: u64 = $cursor;
                 transition sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
                     false -> false,
-                    true -> {
+                    true -> parse_terms_step_2(req, sec_end, count, index, cursor, simulator_buffer, sim, position)
+                }
+
+                machine parse_terms_step_2(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
                         let word_count: u64 = |wire_mod|::read_u32_le(req, position) as u64;
                         let after: u64 = position + 4;
                         transition word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
                                 && sim.term_count < SIM_MAX_TERMS && sim.term_words_used <= SIM_MAX_TERM_WORDS && word_count <= SIM_MAX_TERM_WORDS - sim.term_words_used {
                             false -> false,
-                            true -> {
+                            true -> parse_terms_step_3(req, sec_end, count, index, cursor, simulator_buffer, sim, position, after, word_count)
+                        }
+
+                        machine parse_terms_step_3(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64, after: u64, word_count: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4
+                            requires word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.term_count < SIM_MAX_TERMS && sim.term_words_used <= SIM_MAX_TERM_WORDS && word_count <= SIM_MAX_TERM_WORDS - sim.term_words_used {
                                 let base: u64 = sim.term_words_used;
                                 sim_set2(simulator_buffer, sim.off_term_off, sim.term_count, base as u32, @mutable sim.overflow);
                                 copy_words(req, after, simulator_buffer, sim.off_term_words, base, word_count, 0, @mutable sim.overflow);
                                 transition sim.overflow {
                                     true -> false,
-                                    false -> {
+                                    false -> parse_terms_step_4(req, sec_end, count, index, cursor, simulator_buffer, sim, position, after, word_count, base)
+                                }
+
+                                machine parse_terms_step_4(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64, after: u64, word_count: u64, base: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4
+                            requires word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.term_count < SIM_MAX_TERMS && sim.term_words_used <= SIM_MAX_TERM_WORDS && word_count <= SIM_MAX_TERM_WORDS - sim.term_words_used
+                                    requires !(sim.overflow) {
                                         sim.term_count = sim.term_count + 1;
                                         sim.term_words_used = base + word_count;
                                         $cursor = after + (word_count * 4);
                                         parse_terms(req, sec_end, count, index + 1, cursor, simulator_buffer, sim)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine parse_proofs(
@@ -350,35 +383,63 @@ public machine simulate_request_work(
         terminates by count - index {
         transition index < count {
             false -> true,
-            true -> {
+            true -> parse_proofs_advance(req, sec_end, count, index, cursor, simulator_buffer, sim)
+        }
+
+        machine parse_proofs_advance(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count {
                 let position: u64 = $cursor;
                 transition sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
                     false -> false,
-                    true -> {
+                    true -> parse_proofs_step_2(req, sec_end, count, index, cursor, simulator_buffer, sim, position)
+                }
+
+                machine parse_proofs_step_2(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4 {
                         let word_count: u64 = |wire_mod|::read_u32_le(req, position) as u64;
                         let after: u64 = position + 4;
                         transition word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
                                 && sim.proof_count < SIM_MAX_PROOFS && sim.proof_words_used <= SIM_MAX_PROOF_WORDS && word_count <= SIM_MAX_PROOF_WORDS - sim.proof_words_used {
                             false -> false,
-                            true -> {
+                            true -> parse_proofs_step_3(req, sec_end, count, index, cursor, simulator_buffer, sim, position, after, word_count)
+                        }
+
+                        machine parse_proofs_step_3(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64, after: u64, word_count: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4
+                            requires word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.proof_count < SIM_MAX_PROOFS && sim.proof_words_used <= SIM_MAX_PROOF_WORDS && word_count <= SIM_MAX_PROOF_WORDS - sim.proof_words_used {
                                 let base: u64 = sim.proof_words_used;
                                 sim_set2(simulator_buffer, sim.off_proof_off, sim.proof_count, base as u32, @mutable sim.overflow);
                                 copy_words(req, after, simulator_buffer, sim.off_proof_words, base, word_count, 0, @mutable sim.overflow);
                                 transition sim.overflow {
                                     true -> false,
-                                    false -> {
+                                    false -> parse_proofs_step_4(req, sec_end, count, index, cursor, simulator_buffer, sim, position, after, word_count, base)
+                                }
+
+                                machine parse_proofs_step_4(req: @[u8], sec_end: u64, count: u64, index: u64, cursor: @mutable u64, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, position: u64, after: u64, word_count: u64, base: u64) -> bool8
+        requires index <= count
+        terminates by count - index
+            requires index < count
+                    requires sec_end <= req.length && sec_end >= 4 && position <= sec_end - 4
+                            requires word_count >= 3 && word_count <= 64 && after <= 268435456 && after <= req.length && sec_end >= after && sec_end - after >= word_count * 4
+                                && sim.proof_count < SIM_MAX_PROOFS && sim.proof_words_used <= SIM_MAX_PROOF_WORDS && word_count <= SIM_MAX_PROOF_WORDS - sim.proof_words_used
+                                    requires !(sim.overflow) {
                                         sim.proof_count = sim.proof_count + 1;
                                         sim.proof_words_used = base + word_count;
                                         $cursor = after + (word_count * 4);
                                         parse_proofs(req, sec_end, count, index + 1, cursor, simulator_buffer, sim)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine copy_words(
@@ -395,7 +456,13 @@ public machine simulate_request_work(
         terminates by count - index {
         transition index < count {
             false -> {},
-            true -> {
+            true -> copy_words_advance(req, src_byte, simulator_buffer, dest_base, dest_off, count, index, overflow)
+        }
+
+        machine copy_words_advance(req: @[u8], src_byte: u64, simulator_buffer: @mutable [u8], dest_base: u64, dest_off: u64, count: u64, index: u64, overflow: @mutable bool8)
+        requires index <= count && count <= 64 && src_byte <= 268435456
+        terminates by count - index
+            requires index < count {
                 mutable word_ok: bool8 = true;
                 let word_entry: u32 = sim_safe_u32_le(req, src_byte + (index * 4), @mutable word_ok);
                 match word_ok {
@@ -406,7 +473,6 @@ public machine simulate_request_work(
                 };
                 copy_words(req, src_byte, simulator_buffer, dest_base, dest_off, count, index + 1, overflow)
             }
-        }
     }
 
     machine gmemo_contains(
@@ -432,20 +498,30 @@ public machine simulate_request_work(
             terminates by SIM_GMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_GMEMO_CAP {
                 false -> false,
-                true -> {
+                true -> probe_advance(simulator_buffer, sim, left, right, slot, mask, steps)
+            }
+
+            machine probe_advance(simulator_buffer: @[u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, mask: u64, steps: u64) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP {
                     let hi: u32 = sim_get2(simulator_buffer, sim.off_gmemo_hi, slot, @mutable sim.overflow);
                     transition hi == 0u32 || sim.overflow {
                         true -> false,
-                        false -> {
+                        false -> probe_step_2(simulator_buffer, sim, left, right, slot, mask, steps, hi)
+                    }
+
+                    machine probe_step_2(simulator_buffer: @[u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, mask: u64, steps: u64, hi: u32) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP {
                             let lo: u32 = sim_get2(simulator_buffer, sim.off_gmemo_lo, slot, @mutable sim.overflow);
                             transition !sim.overflow && hi == left && lo == right {
                                 true -> true,
                                 false -> probe(simulator_buffer, sim, left, right, (slot +% 1) & mask, mask, steps + 1)
                             }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -471,33 +547,63 @@ public machine simulate_request_work(
             requires steps <= SIM_GMEMO_CAP
             terminates by SIM_GMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_GMEMO_CAP {
-                false -> {
+                false -> probe_put_finish(sim, steps),
+                true -> probe_put_advance(simulator_buffer, sim, left, right, slot, mask, steps)
+            }
+
+            machine probe_put_finish(sim: @mutable SimLayout, steps: u64) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !(!sim.overflow && steps < SIM_GMEMO_CAP) {
                     sim.overflow = true;
                     false
-                },
-                true -> {
+                }
+
+            machine probe_put_advance(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, mask: u64, steps: u64) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP {
                     let hi: u32 = sim_get2(simulator_buffer, sim.off_gmemo_hi, slot, @mutable sim.overflow);
                     transition sim.overflow {
                         true -> false,
-                        false -> {
+                        false -> probe_put_step_2(simulator_buffer, sim, left, right, slot, mask, steps, hi)
+                    }
+
+                    machine probe_put_step_2(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, mask: u64, steps: u64, hi: u32) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP
+                        requires !(sim.overflow) {
                             transition hi == 0u32 {
-                                true -> {
+                                true -> probe_put_step_3(simulator_buffer, sim, left, right, slot, steps, hi),
+                                false -> probe_put_step_4(simulator_buffer, sim, left, right, slot, mask, steps, hi)
+                            }
+
+                            machine probe_put_step_3(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, steps: u64, hi: u32) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP
+                        requires !(sim.overflow)
+                                requires hi == 0u32 {
                                     sim_set2(simulator_buffer, sim.off_gmemo_hi, slot, left, @mutable sim.overflow);
                                     sim_set2(simulator_buffer, sim.off_gmemo_lo, slot, right, @mutable sim.overflow);
                                     !sim.overflow
-                                },
-                                false -> {
+                                }
+
+                            machine probe_put_step_4(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, left: u32, right: u32, slot: u64, mask: u64, steps: u64, hi: u32) -> bool8
+            requires steps <= SIM_GMEMO_CAP
+            terminates by SIM_GMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_GMEMO_CAP
+                        requires !(sim.overflow)
+                                requires hi > 0u32 {
                                     let lo: u32 = sim_get2(simulator_buffer, sim.off_gmemo_lo, slot, @mutable sim.overflow);
                                     transition !sim.overflow && hi == left && lo == right {
                                         true -> true,
                                         false -> probe_put(simulator_buffer, sim, left, right, (slot +% 1) & mask, mask, steps + 1)
                                     }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -524,11 +630,23 @@ public machine simulate_request_work(
             terminates by SIM_SMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_SMEMO_CAP {
                 false -> false,
-                true -> {
+                true -> probe_advance(simulator_buffer, sim, row_idx, right, slot, mask, steps)
+            }
+
+            machine probe_advance(simulator_buffer: @[u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, mask: u64, steps: u64) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP {
                     let slot_gen: u32 = sim_get2(simulator_buffer, sim.off_smemo_gen, slot, @mutable sim.overflow);
                     transition sim.overflow || slot_gen != sim.smemo_gen {
                         true -> false,
-                        false -> {
+                        false -> probe_step_2(simulator_buffer, sim, row_idx, right, slot, mask, steps)
+                    }
+
+                    machine probe_step_2(simulator_buffer: @[u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, mask: u64, steps: u64) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP {
                             let hi: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_hi, slot, @mutable sim.overflow);
                             let lo: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_lo, slot, @mutable sim.overflow);
                             transition !sim.overflow && hi == row_idx && lo == right {
@@ -536,9 +654,7 @@ public machine simulate_request_work(
                                 false -> probe(simulator_buffer, sim, row_idx, right, (slot +% 1) & mask, mask, steps + 1)
                             }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -564,23 +680,56 @@ public machine simulate_request_work(
             requires steps <= SIM_SMEMO_CAP
             terminates by SIM_SMEMO_CAP - steps {
             transition !sim.overflow && steps < SIM_SMEMO_CAP {
-                false -> {
+                false -> probe_put_finish(sim, steps),
+                true -> probe_put_advance(simulator_buffer, sim, row_idx, right, slot, mask, steps)
+            }
+
+            machine probe_put_finish(sim: @mutable SimLayout, steps: u64) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !(!sim.overflow && steps < SIM_SMEMO_CAP) {
                     sim.overflow = true;
                     false
-                },
-                true -> {
+                }
+
+            machine probe_put_advance(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, mask: u64, steps: u64) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP {
                     let slot_gen: u32 = sim_get2(simulator_buffer, sim.off_smemo_gen, slot, @mutable sim.overflow);
                     transition sim.overflow {
                         true -> false,
-                        false -> {
+                        false -> probe_put_step_2(simulator_buffer, sim, row_idx, right, slot, mask, steps, slot_gen)
+                    }
+
+                    machine probe_put_step_2(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, mask: u64, steps: u64, slot_gen: u32) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP
+                        requires !(sim.overflow) {
                             transition slot_gen != sim.smemo_gen {
-                                true -> {
+                                true -> probe_put_step_3(simulator_buffer, sim, row_idx, right, slot, steps, slot_gen),
+                                false -> probe_put_step_4(simulator_buffer, sim, row_idx, right, slot, mask, steps, slot_gen)
+                            }
+
+                            machine probe_put_step_3(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, steps: u64, slot_gen: u32) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP
+                        requires !(sim.overflow)
+                                requires slot_gen != sim.smemo_gen {
                                     sim_set2(simulator_buffer, sim.off_smemo_gen, slot, sim.smemo_gen, @mutable sim.overflow);
                                     sim_set2(simulator_buffer, sim.off_smemo_key_hi, slot, row_idx, @mutable sim.overflow);
                                     sim_set2(simulator_buffer, sim.off_smemo_key_lo, slot, right, @mutable sim.overflow);
                                     !sim.overflow
-                                },
-                                false -> {
+                                }
+
+                            machine probe_put_step_4(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, row_idx: u32, right: u32, slot: u64, mask: u64, steps: u64, slot_gen: u32) -> bool8
+            requires steps <= SIM_SMEMO_CAP
+            terminates by SIM_SMEMO_CAP - steps
+                requires !sim.overflow && steps < SIM_SMEMO_CAP
+                        requires !(sim.overflow)
+                                requires slot_gen == sim.smemo_gen {
                                     let hi: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_hi, slot, @mutable sim.overflow);
                                     let lo: u32 = sim_get2(simulator_buffer, sim.off_smemo_key_lo, slot, @mutable sim.overflow);
                                     transition !sim.overflow && hi == row_idx && lo == right {
@@ -588,11 +737,8 @@ public machine simulate_request_work(
                                         false -> probe_put(simulator_buffer, sim, row_idx, right, (slot +% 1) & mask, mask, steps + 1)
                                     }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -637,27 +783,79 @@ public machine simulate_request_work(
             terminates by step_budget {
             transition !sim.overflow && step_budget > 0 {
                 false -> false,
-                true -> {
+                true -> gcmp_step_advance(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget)
+            }
+
+            machine gcmp_step_advance(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0 {
                     transition $used <= 1073741824 {
-                        false -> {
+                        false -> gcmp_step_2(sim, used, step_budget),
+                        true -> gcmp_step_3(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget)
+                    }
+
+                    machine gcmp_step_2(sim: @mutable SimLayout, used: @mutable u64, step_budget: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used > 1073741824 {
                             sim.overflow = true;
                             false
-                        },
-                        true -> {
+                        }
+
+                    machine gcmp_step_3(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824 {
                             $used = $used + 1;
                             transition $visiting {
-                                true -> {
+                                true -> gcmp_step_4(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget),
+                                false -> gcmp_step_5(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget)
+                            }
+
+                            machine gcmp_step_4(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting {
                                     let left_ref: u32 = $current_left;
                                     let right_ref: u32 = $current_right;
                                     transition left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count {
                                         false -> false,
-                                        true -> {
+                                        true -> gcmp_step_6(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref)
+                                    }
+
+                                    machine gcmp_step_6(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count {
                                             let descend: bool8 = left_ref != right_ref && !gmemo_contains(simulator_buffer, sim, left_ref, right_ref);
-                                            match !sim.overflow && descend {
+                                            transition !sim.overflow && descend {
                                                 false ->
-                                                    match sim.overflow {
+                                                    gcmp_step_9(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend),
+                                                true -> gcmp_step_10(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend)
+                                            }
+
+                                            machine gcmp_step_9(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !(!sim.overflow && descend) { transition sim.overflow {
                                                         true -> false,
-                                                        false -> {
+                                                        false -> gcmp_step_11(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend)
+                                                    }
+
+                                                machine gcmp_step_11(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !(!sim.overflow && descend)
+                                                    requires !(sim.overflow) {
                                                             $visiting = false;
                                                             gcmp_step(
                                                                 simulator_buffer,
@@ -670,9 +868,15 @@ public machine simulate_request_work(
                                                                 visiting,
                                                                 step_budget - 1
                                                             )
-                                                        }
-                                                    },
-                                                true -> {
+                                                        } }
+
+                                            machine gcmp_step_10(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend {
                                                     let left_off: u64 = sim_get2(
                                                         simulator_buffer,
                                                         sim.off_term_off,
@@ -687,14 +891,47 @@ public machine simulate_request_work(
                                                     ) as u64;
                                                     let arity: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 2, @mutable sim.overflow) as u64;
                                                     let depth_now: u64 = $depth;
-                                                    match !sim.overflow && arity > 0 {
-                                                        true -> {
+                                                    transition !sim.overflow && arity > 0 {
+                                                        true -> gcmp_step_11(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend, depth_now, arity, right_off, left_off),
+                                                        false ->
+                                                            gcmp_step_12(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend, arity)
+                                                    }
+
+                                                    machine gcmp_step_11(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8, depth_now: u64, arity: u64, right_off: u64, left_off: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend
+                                                        requires !sim.overflow && arity > 0 {
                                                             transition depth_now < 2048 {
-                                                                false -> {
+                                                                false -> gcmp_step_13(sim, used, visiting, step_budget, right_ref, left_ref, descend, depth_now, arity),
+                                                                true -> gcmp_step_14(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend, depth_now, arity, right_off, left_off)
+                                                            }
+
+                                                            machine gcmp_step_13(sim: @mutable SimLayout, used: @mutable u64, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8, depth_now: u64, arity: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend
+                                                        requires !sim.overflow && arity > 0
+                                                                requires depth_now >= 2048 {
                                                                     sim.overflow = true;
                                                                     false
-                                                                },
-                                                                true -> {
+                                                                }
+
+                                                            machine gcmp_step_14(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8, depth_now: u64, arity: u64, right_off: u64, left_off: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend
+                                                        requires !sim.overflow && arity > 0
+                                                                requires depth_now < 2048 {
                                                                     let frame: u64 = depth_now * 4;
                                                                     sim_set2(simulator_buffer, stack_base, frame, left_ref, @mutable sim.overflow);
                                                                     sim_set3(simulator_buffer, stack_base, frame, 1, right_ref, @mutable sim.overflow);
@@ -727,12 +964,30 @@ public machine simulate_request_work(
                                                                         step_budget - 1
                                                                     )
                                                                 }
-                                                            }
-                                                        },
-                                                        false ->
-                                                            match !sim.overflow && gmemo_insert(simulator_buffer, sim, left_ref, right_ref) {
+                                                        }
+
+                                                    machine gcmp_step_12(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8, arity: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend
+                                                        requires !(!sim.overflow && arity > 0) { let selected_branch: bool8 = !sim.overflow && gmemo_insert(simulator_buffer, sim, left_ref, right_ref);
+                                                        transition selected_branch {
                                                                 false -> false,
-                                                                true -> {
+                                                                true -> gcmp_step_15(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, right_ref, left_ref, descend, arity, selected_branch)
+                                                            }
+
+                                                        machine gcmp_step_15(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, right_ref: u32, left_ref: u32, descend: bool8, arity: u64, selected_branch: bool8) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires $visiting
+                                        requires left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                requires !sim.overflow && descend
+                                                        requires !(!sim.overflow && arity > 0)
+                                                            requires selected_branch {
                                                                     $visiting = false;
                                                                     gcmp_step(
                                                                         simulator_buffer,
@@ -745,25 +1000,51 @@ public machine simulate_request_work(
                                                                         visiting,
                                                                         step_budget - 1
                                                                     )
-                                                                }
-                                                            }
-                                                    }
+                                                                } }
                                                 }
-                                            }
                                         }
-                                    }
-                                },
-                                false -> {
+                                }
+
+                            machine gcmp_step_5(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting) {
                                     let depth_now: u64 = $depth;
                                     transition depth_now == 0 {
                                         true -> true,
-                                        false -> {
+                                        false -> gcmp_step_6(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, depth_now)
+                                    }
+
+                                    machine gcmp_step_6(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0 {
                                             transition depth_now <= 2048 {
-                                                false -> {
+                                                false -> gcmp_step_7(sim, used, visiting, step_budget, depth_now),
+                                                true -> gcmp_step_8(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, depth_now)
+                                            }
+
+                                            machine gcmp_step_7(sim: @mutable SimLayout, used: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now > 2048 {
                                                     sim.overflow = true;
                                                     false
-                                                },
-                                                true -> {
+                                                }
+
+                                            machine gcmp_step_8(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048 {
                                                     let frame: u64 = (depth_now - 1) * 4;
                                                     let left_ref: u32 = sim_get2(simulator_buffer, stack_base, frame, @mutable sim.overflow);
                                                     let right_ref: u32 = sim_get3(simulator_buffer, stack_base, frame, 1, @mutable sim.overflow);
@@ -773,8 +1054,32 @@ public machine simulate_request_work(
                                                             && (right_ref as u64) <= sim.term_count {
                                                         false -> false,
                                                         true ->
-                                                            match next_idx < arity {
-                                                                true -> {
+                                                            gcmp_step_9(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, left_ref, frame)
+                                                    }
+
+                                                    machine gcmp_step_9(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, left_ref: u32, frame: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32
+                                                            && (right_ref as u64) <= sim.term_count { transition next_idx < arity {
+                                                                true -> gcmp_step_11(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, left_ref, frame),
+                                                                false -> gcmp_step_12(simulator_buffer, sim, stack_base, used, depth, current_left, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, left_ref)
+                                                            }
+
+                                                            machine gcmp_step_11(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, left_ref: u32, frame: u64) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32
+                                                            && (right_ref as u64) <= sim.term_count
+                                                                requires next_idx < arity {
                                                                     sim_set3(
                                                                         simulator_buffer,
                                                                         stack_base,
@@ -821,10 +1126,21 @@ public machine simulate_request_work(
                                                                         visiting,
                                                                         step_budget - 1
                                                                     )
-                                                                },
-                                                                false -> {
+                                                                }
+
+                                                            machine gcmp_step_12(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, stack_base: u64, used: @mutable u64, depth: @mutable u64, current_left: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, left_ref: u32) -> bool8
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $used <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && left_ref >= 1u32 && (left_ref as u64) <= sim.term_count && right_ref >= 1u32
+                                                            && (right_ref as u64) <= sim.term_count
+                                                                requires next_idx >= arity {
                                                                     $depth = depth_now - 1;
-                                                                    match gmemo_insert(simulator_buffer, sim, left_ref, right_ref) {
+                                                                    let selected_branch: bool8 = gmemo_insert(simulator_buffer, sim, left_ref, right_ref);
+                                                                    transition selected_branch {
                                                                         false -> false,
                                                                         true ->
                                                                             gcmp_step(
@@ -839,19 +1155,12 @@ public machine simulate_request_work(
                                                                                 step_budget - 1
                                                                             )
                                                                     }
-                                                                }
-                                                            }
-                                                    }
+                                                                } }
                                                 }
-                                            }
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -864,13 +1173,13 @@ public machine simulate_request_work(
         ordinal: u64,
         out_charge: @mutable u64
     ) -> bool8 {
-        transition left >= 1u32 && (left as u64) <= sim.term_count && right >= 1u32 && (right as u64) <= sim.term_count && ordinal >= 1 && ordinal <= 16777216 {
+        let outcome: bool8 = match left >= 1u32 && (left as u64) <= sim.term_count && right >= 1u32 && (right as u64) <= sim.term_count && ordinal >= 1 && ordinal <= 16777216 {
             false -> false,
             true -> {
                 let left_off: u64 = sim_get2(simulator_buffer, sim.off_term_off, (left - 1u32) as u64, @mutable sim.overflow) as u64;
                 let fn_sym: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 1, @mutable sim.overflow) as u64;
                 let call_argc: u64 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 2, @mutable sim.overflow) as u64;
-                transition !sim.overflow && fn_sym >= 1 && (fn_sym - 1) < catalog.fn_count && (fn_sym - 1) < |encoding|::MAX_FUNCS && left_off <= 16777216 {
+                match !sim.overflow && fn_sym >= 1 && (fn_sym - 1) < catalog.fn_count && (fn_sym - 1) < |encoding|::MAX_FUNCS && left_off <= 16777216 {
                     false -> false,
                     true -> {
                         let function_index: u64 = fn_sym - 1;
@@ -878,14 +1187,14 @@ public machine simulate_request_work(
                         let selected: u64 = catalog.fn_selected[function_index] as u64;
                         let clause_start: u64 = catalog.fn_clause_start[function_index] as u64;
                         let fn_clauses: u64 = catalog.fn_clause_count[function_index] as u64;
-                        transition ordinal <= fn_clauses && clause_start <= |encoding|::MAX_CLAUSES && (ordinal - 1) < |encoding|::MAX_CLAUSES - clause_start {
+                        match ordinal <= fn_clauses && clause_start <= |encoding|::MAX_CLAUSES && (ordinal - 1) < |encoding|::MAX_CLAUSES - clause_start {
                             false -> {
                                 sim.overflow = true;
                                 false
                             },
                             true -> {
                                 let clause_idx: u64 = clause_start + (ordinal - 1);
-                                transition clause_idx < catalog.clause_count && clause_idx < |encoding|::MAX_CLAUSES && sim.smemo_gen < 0xFFFFFFFFu32 {
+                                match clause_idx < catalog.clause_count && clause_idx < |encoding|::MAX_CLAUSES && sim.smemo_gen < 0xFFFFFFFFu32 {
                                     false -> {
                                         sim.overflow = true;
                                         false
@@ -896,7 +1205,7 @@ public machine simulate_request_work(
                                         let body: u32 = catalog.clause_body[clause_idx];
                                         mutable env: [u32; 64];
                                         let ok_env: bool8 = build_env(simulator_buffer, sim, left_off, call_argc, mode, selected, @mutable env);
-                                        transition ok_env && !sim.overflow && tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
+                                        match ok_env && !sim.overflow && tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start {
                                             false -> {
                                                 sim.overflow = true;
                                                 false
@@ -933,7 +1242,8 @@ public machine simulate_request_work(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine build_env(
             simulator_buffer: @[u8],
@@ -945,18 +1255,18 @@ public machine simulate_request_work(
             env: @mutable [u32; 64]
         ) -> bool8
             requires left_off <= 16777216 {
-            transition call_argc <= 64 {
+            let outcome: bool8 = match call_argc <= 64 {
                 false -> false,
                 true -> {
                     copy_call_args(simulator_buffer, sim.off_term_words, left_off + 3, call_argc, mode, selected, 0, env, @mutable sim.overflow);
                     match !sim.overflow && mode != 0u32 {
                         false -> !sim.overflow,
                         true -> {
-                            transition selected < call_argc {
+                            match selected < call_argc {
                                 false -> false,
                                 true -> {
                                     let matched_ref: u32 = sim_get3(simulator_buffer, sim.off_term_words, left_off, 3 + selected, @mutable sim.overflow);
-                                    transition !sim.overflow && matched_ref >= 1u32 && (matched_ref as u64) <= sim.term_count {
+                                    match !sim.overflow && matched_ref >= 1u32 && (matched_ref as u64) <= sim.term_count {
                                         false -> false,
                                         true -> {
                                             let matched_off: u64 = sim_get2(
@@ -965,11 +1275,11 @@ public machine simulate_request_work(
                                                 (matched_ref - 1u32) as u64,
                                                 @mutable sim.overflow
                                             ) as u64;
-                                            transition !sim.overflow && matched_off <= 16777216 {
+                                            match !sim.overflow && matched_off <= 16777216 {
                                                 false -> false,
                                                 true -> {
                                                     let marity: u64 = sim_get3(simulator_buffer, sim.off_term_words, matched_off, 2, @mutable sim.overflow) as u64;
-                                                    transition !sim.overflow && marity <= 64 - call_argc {
+                                                    match !sim.overflow && marity <= 64 - call_argc {
                                                         false -> false,
                                                         true -> {
                                                             copy_matched_children(
@@ -994,7 +1304,8 @@ public machine simulate_request_work(
                         }
                     }
                 }
-            }
+            };
+            outcome
 
             machine copy_call_args(
                 simulator_buffer: @[u8],
@@ -1011,7 +1322,13 @@ public machine simulate_request_work(
                 terminates by 64 - index {
                 transition index < argc && index < 64 {
                     false -> {},
-                    true -> {
+                    true -> copy_call_args_advance(simulator_buffer, base, word_off, argc, mode, selected, index, env, overflow)
+                }
+
+                machine copy_call_args_advance(simulator_buffer: @[u8], base: u64, word_off: u64, argc: u64, mode: u32, selected: u64, index: u64, env: @mutable [u32; 64], overflow: @mutable bool8)
+                requires index <= 64 && argc <= 64
+                terminates by 64 - index
+                    requires index < argc && index < 64 {
                         match mode == 0u32 || index != selected {
                             true -> {
                                 env[index] = sim_get3(simulator_buffer, base, word_off, index, overflow);
@@ -1020,7 +1337,6 @@ public machine simulate_request_work(
                         };
                         copy_call_args(simulator_buffer, base, word_off, argc, mode, selected, index + 1, env, overflow)
                     }
-                }
             }
 
             machine copy_matched_children(
@@ -1037,11 +1353,16 @@ public machine simulate_request_work(
                 terminates by arity - index {
                 transition index < arity {
                     false -> {},
-                    true -> {
+                    true -> copy_matched_children_advance(simulator_buffer, base, word_off, env_base, arity, index, env, overflow)
+                }
+
+                machine copy_matched_children_advance(simulator_buffer: @[u8], base: u64, word_off: u64, env_base: u64, arity: u64, index: u64, env: @mutable [u32; 64], overflow: @mutable bool8)
+                requires env_base <= 64 && arity <= 64 - env_base && index <= arity
+                terminates by arity - index
+                    requires index < arity {
                         env[env_base + index] = sim_get3(simulator_buffer, base, word_off, index, overflow);
                         copy_matched_children(simulator_buffer, base, word_off, env_base, arity, index + 1, env, overflow)
                     }
-                }
             }
         }
 
@@ -1063,20 +1384,59 @@ public machine simulate_request_work(
             terminates by step_budget {
             transition !sim.overflow && step_budget > 0 {
                 false -> false,
-                true -> {
+                true -> unfold_step_advance(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget)
+            }
+
+            machine unfold_step_advance(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0 {
                     transition $charge <= 1073741824 {
-                        false -> {
+                        false -> unfold_step_2(sim, tmpl_start, tmpl_count, charge, step_budget),
+                        true -> unfold_step_3(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget)
+                    }
+
+                    machine unfold_step_2(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, step_budget: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge > 1073741824 {
                             sim.overflow = true;
                             false
-                        },
-                        true -> {
+                        }
+
+                    machine unfold_step_3(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824 {
                             $charge = $charge + 1;
                             transition $visiting {
-                                true -> {
+                                true -> unfold_step_4(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget),
+                                false -> unfold_step_5(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget)
+                            }
+
+                            machine unfold_step_4(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting {
                                     let row_idx: u32 = $current_row;
                                     let right_ref: u32 = $current_right;
-                                    match smemo_contains(simulator_buffer, sim, row_idx, right_ref) {
-                                        true -> {
+                                    let selected_branch: bool8 = smemo_contains(simulator_buffer, sim, row_idx, right_ref);
+                                    transition selected_branch {
+                                        true -> unfold_step_9(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch),
+                                        false -> unfold_step_10(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx)
+                                    }
+
+                                    machine unfold_step_9(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires selected_branch {
                                             $visiting = false;
                                             unfold_step(
                                                 catalog,
@@ -1092,32 +1452,112 @@ public machine simulate_request_work(
                                                 visiting,
                                                 step_budget - 1
                                             )
-                                        },
-                                        false -> {
+                                        }
+
+                                    machine unfold_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch) {
                                             transition !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count {
-                                                false -> {
+                                                false -> unfold_step_11(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, selected_branch, row_idx),
+                                                true -> unfold_step_12(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx)
+                                            }
+
+                                            machine unfold_step_11(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !(!sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count) {
                                                     sim.overflow = true;
                                                     false
-                                                },
-                                                true -> {
+                                                }
+
+                                            machine unfold_step_12(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count {
                                                     let template_index: u64 = tmpl_start + ((row_idx - 1u32) as u64);
                                                     transition template_index < catalog.tmpl_count && template_index < |encoding|::MAX_TEMPLATES {
-                                                        false -> {
+                                                        false -> unfold_step_13(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, selected_branch, row_idx),
+                                                        true -> unfold_step_14(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, template_index)
+                                                    }
+
+                                                    machine unfold_step_13(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count {
                                                             sim.overflow = true;
                                                             false
-                                                        },
-                                                        true -> {
+                                                        }
+
+                                                    machine unfold_step_14(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, template_index: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count {
                                                             let t_tag: u32 = catalog.tmpl_tag[template_index];
                                                             let t_sym: u32 = catalog.tmpl_sym[template_index];
-                                                            match t_tag == 0u32 {
-                                                                true -> {
+                                                            transition t_tag == 0u32 {
+                                                                true -> unfold_step_15(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_sym, t_tag),
+                                                                false -> unfold_step_16(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, template_index, t_tag)
+                                                            }
+
+                                                            machine unfold_step_15(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_sym: u32, t_tag: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32 {
                                                                     let slot: u64 = t_sym as u64;
                                                                     transition slot < 64 && sim.off_stack <= 536870911u64 - 32768 {
-                                                                        false -> {
+                                                                        false -> unfold_step_17(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, selected_branch, row_idx, t_tag, slot),
+                                                                        true -> unfold_step_18(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_tag, slot)
+                                                                    }
+
+                                                                    machine unfold_step_17(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32, t_tag: u32, slot: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32
+                                                                        requires !(slot < 64 && sim.off_stack <= 536870911u64 - 32768) {
                                                                             sim.overflow = true;
                                                                             false
-                                                                        },
-                                                                        true -> {
+                                                                        }
+
+                                                                    machine unfold_step_18(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_tag: u32, slot: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32
+                                                                        requires slot < 64 && sim.off_stack <= 536870911u64 - 32768 {
                                                                             let bound: u32 = env[slot];
                                                                             let gcmp_stack_base: u64 = sim.off_stack + 32768;
                                                                             mutable gcmp_used: u64 = 0;
@@ -1130,15 +1570,55 @@ public machine simulate_request_work(
                                                                                 @mutable gcmp_used
                                                                             );
                                                                             transition ok_gcmp && gcmp_used <= 1073741824 && $charge <= 1073741824 {
-                                                                                false -> {
+                                                                                false -> unfold_step_19(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, selected_branch, row_idx, t_tag, slot, ok_gcmp, gcmp_used),
+                                                                                true -> unfold_step_20(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_tag, slot, ok_gcmp, gcmp_used)
+                                                                            }
+
+                                                                            machine unfold_step_19(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32, t_tag: u32, slot: u64, ok_gcmp: bool8, gcmp_used: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32
+                                                                        requires slot < 64 && sim.off_stack <= 536870911u64 - 32768
+                                                                                requires !(ok_gcmp && gcmp_used <= 1073741824 && $charge <= 1073741824) {
                                                                                     sim.overflow = true;
                                                                                     false
-                                                                                },
-                                                                                true -> {
+                                                                                }
+
+                                                                            machine unfold_step_20(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_tag: u32, slot: u64, ok_gcmp: bool8, gcmp_used: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32
+                                                                        requires slot < 64 && sim.off_stack <= 536870911u64 - 32768
+                                                                                requires ok_gcmp && gcmp_used <= 1073741824 && $charge <= 1073741824 {
                                                                                     $charge = $charge + gcmp_used;
-                                                                                    match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                                    let selected_branch_next: bool8 = smemo_insert(simulator_buffer, sim, row_idx, right_ref);
+                                                                                    transition selected_branch_next {
                                                                                         false -> false,
-                                                                                        true -> {
+                                                                                        true -> unfold_step_22(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, row_idx, t_tag, slot, ok_gcmp, gcmp_used, selected_branch_next)
+                                                                                    }
+
+                                                                                    machine unfold_step_22(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32, t_tag: u32, slot: u64, ok_gcmp: bool8, gcmp_used: u64, selected_branch_next: bool8) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag == 0u32
+                                                                        requires slot < 64 && sim.off_stack <= 536870911u64 - 32768
+                                                                                requires ok_gcmp && gcmp_used <= 1073741824 && $charge <= 1073741824
+                                                                                        requires selected_branch_next {
                                                                                             $visiting = false;
                                                                                             unfold_step(
                                                                                                 catalog,
@@ -1155,25 +1635,68 @@ public machine simulate_request_work(
                                                                                                 step_budget - 1
                                                                                             )
                                                                                         }
-                                                                                    }
                                                                                 }
-                                                                            }
                                                                         }
-                                                                    }
-                                                                },
-                                                                false -> {
+                                                                }
+
+                                                            machine unfold_step_16(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, template_index: u64, t_tag: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32 {
                                                                     let c_count: u64 = catalog.tmpl_child_count[template_index] as u64;
                                                                     let c_start: u64 = catalog.tmpl_child_start[template_index] as u64;
                                                                     let depth_now: u64 = $depth;
-                                                                    match c_count > 0 {
-                                                                        true -> {
+                                                                    transition c_count > 0 {
+                                                                        true -> unfold_step_17(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_tag, depth_now, c_start, c_count),
+                                                                        false ->
+                                                                            unfold_step_18(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_tag, c_count)
+                                                                    }
+
+                                                                    machine unfold_step_17(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_tag: u32, depth_now: u64, c_start: u64, c_count: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32
+                                                                        requires c_count > 0 {
                                                                             transition right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
                                                                                     && depth_now < 2048 && c_start < |encoding|::MAX_TEMPLATE_CHILDREN {
-                                                                                false -> {
+                                                                                false -> unfold_step_19(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, selected_branch, row_idx, t_tag, c_count),
+                                                                                true -> unfold_step_20(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, right_ref, row_idx, t_tag, depth_now, c_start, c_count)
+                                                                            }
+
+                                                                            machine unfold_step_19(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32, t_tag: u32, c_count: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32
+                                                                        requires c_count > 0 {
                                                                                     sim.overflow = true;
                                                                                     false
-                                                                                },
-                                                                                true -> {
+                                                                                }
+
+                                                                            machine unfold_step_20(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_tag: u32, depth_now: u64, c_start: u64, c_count: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32
+                                                                        requires c_count > 0 {
                                                                                     let right_off: u64 = sim_get2(
                                                                                         simulator_buffer,
                                                                                         sim.off_term_off,
@@ -1236,12 +1759,34 @@ public machine simulate_request_work(
                                                                                         step_budget - 1
                                                                                     )
                                                                                 }
-                                                                            }
-                                                                        },
-                                                                        false ->
-                                                                            match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                        }
+
+                                                                    machine unfold_step_18(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, right_ref: u32, row_idx: u32, t_tag: u32, c_count: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32
+                                                                        requires c_count <= 0 { let selected_branch_next: bool8 = smemo_insert(simulator_buffer, sim, row_idx, right_ref);
+                                                                        transition selected_branch_next {
                                                                                 false -> false,
-                                                                                true -> {
+                                                                                true -> unfold_step_21(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, selected_branch, row_idx, t_tag, c_count, selected_branch_next)
+                                                                            }
+
+                                                                        machine unfold_step_21(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, selected_branch: bool8, row_idx: u32, t_tag: u32, c_count: u64, selected_branch_next: bool8) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires $visiting
+                                        requires !(selected_branch)
+                                                requires !sim.overflow && row_idx >= 1u32 && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires t_tag > 0u32
+                                                                        requires c_count <= 0
+                                                                            requires selected_branch_next {
                                                                                     $visiting = false;
                                                                                     unfold_step(
                                                                                         catalog,
@@ -1257,29 +1802,57 @@ public machine simulate_request_work(
                                                                                         visiting,
                                                                                         step_budget - 1
                                                                                     )
-                                                                                }
-                                                                            }
-                                                                    }
+                                                                                } }
                                                                 }
-                                                            }
                                                         }
-                                                    }
                                                 }
-                                            }
                                         }
-                                    }
-                                },
-                                false -> {
+                                }
+
+                            machine unfold_step_5(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting) {
                                     let depth_now: u64 = $depth;
                                     transition depth_now == 0 {
                                         true -> true,
-                                        false -> {
+                                        false -> unfold_step_6(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now)
+                                    }
+
+                                    machine unfold_step_6(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0 {
                                             transition depth_now <= 2048 {
-                                                false -> {
+                                                false -> unfold_step_7(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, depth_now),
+                                                true -> unfold_step_8(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now)
+                                            }
+
+                                            machine unfold_step_7(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now > 2048 {
                                                     sim.overflow = true;
                                                     false
-                                                },
-                                                true -> {
+                                                }
+
+                                            machine unfold_step_8(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048 {
                                                     let frame: u64 = (depth_now - 1) * 4;
                                                     let row_idx: u32 = sim_get2(simulator_buffer, sim.off_stack, frame, @mutable sim.overflow);
                                                     let right_ref: u32 = sim_get3(simulator_buffer, sim.off_stack, frame, 1, @mutable sim.overflow);
@@ -1287,13 +1860,50 @@ public machine simulate_request_work(
                                                     let arity: u64 = sim_get3(simulator_buffer, sim.off_stack, frame, 3, @mutable sim.overflow) as u64;
                                                     transition !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
                                                             && ((row_idx - 1u32) as u64) < tmpl_count {
-                                                        false -> {
+                                                        false -> unfold_step_9(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, depth_now, right_ref, row_idx),
+                                                        true ->
+                                                            unfold_step_10(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, frame)
+                                                    }
+
+                                                    machine unfold_step_9(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64, right_ref: u32, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !(!sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count) {
                                                             sim.overflow = true;
                                                             false
-                                                        },
-                                                        true ->
-                                                            match next_idx < arity {
-                                                                true -> {
+                                                        }
+
+                                                    machine unfold_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, frame: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count { transition next_idx < arity {
+                                                                true -> unfold_step_11(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, frame),
+                                                                false -> unfold_step_12(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx)
+                                                            }
+
+                                                            machine unfold_step_11(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, frame: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity {
                                                                     sim_set3(
                                                                         simulator_buffer,
                                                                         sim.off_stack,
@@ -1304,25 +1914,106 @@ public machine simulate_request_work(
                                                                     );
                                                                     let template_index: u64 = tmpl_start + ((row_idx - 1u32) as u64);
                                                                     transition template_index < catalog.tmpl_count && template_index < |encoding|::MAX_TEMPLATES {
-                                                                        false -> {
+                                                                        false -> unfold_step_13(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx),
+                                                                        true -> unfold_step_14(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, template_index)
+                                                                    }
+
+                                                                    machine unfold_step_13(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity {
                                                                             sim.overflow = true;
                                                                             false
-                                                                        },
-                                                                        true -> {
+                                                                        }
+
+                                                                    machine unfold_step_14(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, template_index: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity {
                                                                             let c_start: u64 = catalog.tmpl_child_start[template_index] as u64;
                                                                             transition c_start < 32768 && next_idx < 32768 - c_start {
-                                                                                false -> {
+                                                                                false -> unfold_step_15(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, c_start),
+                                                                                true -> unfold_step_16(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, c_start)
+                                                                            }
+
+                                                                            machine unfold_step_15(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, c_start: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity
+                                                                                requires !(c_start < 32768 && next_idx < 32768 - c_start) {
                                                                                     sim.overflow = true;
                                                                                     false
-                                                                                },
-                                                                                true -> {
+                                                                                }
+
+                                                                            machine unfold_step_16(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, c_start: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity
+                                                                                requires c_start < 32768 && next_idx < 32768 - c_start {
                                                                                     let child_slot_index: u64 = c_start + next_idx;
                                                                                     transition child_slot_index < 32768 {
-                                                                                        false -> {
+                                                                                        false -> unfold_step_17(sim, tmpl_start, tmpl_count, charge, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, c_start, child_slot_index),
+                                                                                        true -> unfold_step_18(catalog, simulator_buffer, sim, tmpl_start, tmpl_count, env, charge, depth, current_row, current_right, visiting, step_budget, depth_now, arity, next_idx, right_ref, row_idx, c_start, child_slot_index)
+                                                                                    }
+
+                                                                                    machine unfold_step_17(sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, charge: @mutable u64, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, c_start: u64, child_slot_index: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity
+                                                                                requires c_start < 32768 && next_idx < 32768 - c_start
+                                                                                        requires child_slot_index >= 32768 {
                                                                                             sim.overflow = true;
                                                                                             false
-                                                                                        },
-                                                                                        true -> {
+                                                                                        }
+
+                                                                                    machine unfold_step_18(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32, c_start: u64, child_slot_index: u64) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx < arity
+                                                                                requires c_start < 32768 && next_idx < 32768 - c_start
+                                                                                        requires child_slot_index < 32768 {
                                                                                             let right_off: u64 = sim_get2(
                                                                                                 simulator_buffer,
                                                                                                 sim.off_term_off,
@@ -1353,15 +2044,24 @@ public machine simulate_request_work(
                                                                                                 step_budget - 1
                                                                                             )
                                                                                         }
-                                                                                    }
                                                                                 }
-                                                                            }
                                                                         }
-                                                                    }
-                                                                },
-                                                                false -> {
+                                                                }
+
+                                                            machine unfold_step_12(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, tmpl_start: u64, tmpl_count: u64, env: @[u32; 64], charge: @mutable u64, depth: @mutable u64, current_row: @mutable u32, current_right: @mutable u32, visiting: @mutable bool8, step_budget: u64, depth_now: u64, arity: u64, next_idx: u64, right_ref: u32, row_idx: u32) -> bool8
+            requires tmpl_start <= |encoding|::MAX_TEMPLATES && tmpl_count <= |encoding|::MAX_TEMPLATES - tmpl_start
+            terminates by step_budget
+                requires !sim.overflow && step_budget > 0
+                        requires $charge <= 1073741824
+                                requires !($visiting)
+                                        requires depth_now != 0
+                                                requires depth_now <= 2048
+                                                        requires !sim.overflow && row_idx >= 1u32 && right_ref >= 1u32 && (right_ref as u64) <= sim.term_count
+                                                            && ((row_idx - 1u32) as u64) < tmpl_count
+                                                                requires next_idx >= arity {
                                                                     $depth = depth_now - 1;
-                                                                    match smemo_insert(simulator_buffer, sim, row_idx, right_ref) {
+                                                                    let selected_branch: bool8 = smemo_insert(simulator_buffer, sim, row_idx, right_ref);
+                                                                    transition selected_branch {
                                                                         false -> false,
                                                                         true ->
                                                                             unfold_step(
@@ -1379,19 +2079,12 @@ public machine simulate_request_work(
                                                                                 step_budget - 1
                                                                             )
                                                                     }
-                                                                }
-                                                            }
-                                                    }
+                                                                } }
                                                 }
-                                            }
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -1403,7 +2096,7 @@ public machine simulate_request_work(
         owner_right: u32,
         out_work: @mutable u64
     ) -> bool8 {
-        transition sim.proof_count >= 1 && sim.proof_count <= 16777216 {
+        let outcome: bool8 = match sim.proof_count >= 1 && sim.proof_count <= 16777216 {
             false -> false,
             true -> {
                 let total_proofs: u64 = sim.proof_count;
@@ -1426,7 +2119,7 @@ public machine simulate_request_work(
                 let current_work: u64 = work;
                 let current_g1: u64 = gcmp_left;
                 let current_g2: u64 = gcmp_right;
-                transition ok_g2 && !sim.overflow && current_work <= 1073741824 && current_g1 <= 1073741824 && current_g2 <= 1073741824 {
+                match ok_g2 && !sim.overflow && current_work <= 1073741824 && current_g1 <= 1073741824 && current_g2 <= 1073741824 {
                     false -> false,
                     true -> {
                         $out_work = (current_work + current_g1) + current_g2;
@@ -1434,7 +2127,8 @@ public machine simulate_request_work(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine sum_proofs(
             catalog: @|encoding|::TheoryCatalog,
@@ -1448,13 +2142,32 @@ public machine simulate_request_work(
             terminates by total_proofs - proof_index {
             transition !sim.overflow && proof_index < total_proofs {
                 false -> !sim.overflow,
-                true -> {
+                true -> sum_proofs_advance(catalog, simulator_buffer, sim, proof_index, total_proofs, work)
+            }
+
+            machine sum_proofs_advance(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs {
                     transition $work <= 1073741824 {
-                        false -> {
+                        false -> sum_proofs_step_2(sim, proof_index, total_proofs, work),
+                        true -> sum_proofs_step_3(catalog, simulator_buffer, sim, proof_index, total_proofs, work)
+                    }
+
+                    machine sum_proofs_step_2(sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work > 1073741824 {
                             sim.overflow = true;
                             false
-                        },
-                        true -> {
+                        }
+
+                    machine sum_proofs_step_3(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824 {
                             $work = $work + 1;
                             let proof_off: u64 = sim_get2(simulator_buffer, sim.off_proof_off, proof_index, @mutable sim.overflow) as u64;
                             let rule: u32 = sim_get2(simulator_buffer, sim.off_proof_words, proof_off, @mutable sim.overflow);
@@ -1464,25 +2177,69 @@ public machine simulate_request_work(
                             transition sim.overflow {
                                 true -> false,
                                 false ->
-                                    match rule {
-                                        1u32 -> {
+                                    sum_proofs_step_4(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term, rule, proof_off)
+                            }
+
+                            machine sum_proofs_step_4(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32, rule: u32, proof_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) { transition rule {
+                                        1u32 -> sum_proofs_step_5(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term),
+                                        2u32 -> sum_proofs_step_6(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term, proof_off),
+                                        3u32 -> sum_proofs_step_7(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term, proof_off),
+                                        4u32 -> sum_proofs_step_8(catalog, simulator_buffer, sim, proof_index, total_proofs, work, right_term, left_term, proof_off),
+                                        5u32 -> sum_proofs_step_9(catalog, simulator_buffer, sim, proof_index, total_proofs, work, right_term, left_term, proof_off),
+                                        _ -> false
+                                    }
+
+                                machine sum_proofs_step_5(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) {
                                             mutable gcmp_used: u64 = 0;
                                             let ok_g: bool8 = sim_gcmp(simulator_buffer, sim, left_term, right_term, gcmp_stack_base, @mutable gcmp_used);
                                             let current_work: u64 = $work;
                                             let current_gcmp: u64 = gcmp_used;
                                             transition ok_g && current_gcmp <= 1073741824 && current_work <= 1073741824 {
                                                 false -> false,
-                                                true -> {
+                                                true -> sum_proofs_step_10(catalog, simulator_buffer, sim, proof_index, total_proofs, work, current_gcmp, current_work, ok_g)
+                                            }
+
+                                            machine sum_proofs_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, current_gcmp: u64, current_work: u64, ok_g: bool8) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires ok_g && current_gcmp <= 1073741824 && current_work <= 1073741824 {
                                                     $work = current_work + current_gcmp;
                                                     sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
                                                 }
-                                            }
-                                        },
-                                        2u32 -> {
+                                        }
+
+                                machine sum_proofs_step_6(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32, proof_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) {
                                             let premise1_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow);
                                             transition !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs {
                                                 false -> false,
-                                                true -> {
+                                                true -> sum_proofs_step_10(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term, premise1_raw)
+                                            }
+
+                                            machine sum_proofs_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32, premise1_raw: u32) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs {
                                                     let premise1_index: u64 = (premise1_raw - 1u32) as u64;
                                                     let premise1_offset: u64 = sim_get2(
                                                         simulator_buffer,
@@ -1519,21 +2276,45 @@ public machine simulate_request_work(
                                                     let current_g2: u64 = gcmp_2;
                                                     transition ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
                                                         false -> false,
-                                                        true -> {
+                                                        true -> sum_proofs_step_11(catalog, simulator_buffer, sim, proof_index, total_proofs, work, premise1_raw, current_g2, current_g1, current_work, ok_g2)
+                                                    }
+
+                                                    machine sum_proofs_step_11(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, premise1_raw: u32, current_g2: u64, current_g1: u64, current_work: u64, ok_g2: bool8) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs
+                                                        requires ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
                                                             $work = (current_work + current_g1) + current_g2;
                                                             sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
                                                         }
-                                                    }
                                                 }
-                                            }
-                                        },
-                                        3u32 -> {
+                                        }
+
+                                machine sum_proofs_step_7(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32, proof_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) {
                                             let premise1_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow);
                                             let premise2_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 4, @mutable sim.overflow);
                                             transition !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs
                                                     && premise2_raw >= 1u32 && ((premise2_raw - 1u32) as u64) < total_proofs {
                                                 false -> false,
-                                                true -> {
+                                                true -> sum_proofs_step_10(catalog, simulator_buffer, sim, proof_index, total_proofs, work, gcmp_stack_base, right_term, left_term, premise2_raw, premise1_raw)
+                                            }
+
+                                            machine sum_proofs_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, gcmp_stack_base: u64, right_term: u32, left_term: u32, premise2_raw: u32, premise1_raw: u32) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs
+                                                    && premise2_raw >= 1u32 && ((premise2_raw - 1u32) as u64) < total_proofs {
                                                     let premise1_index: u64 = (premise1_raw - 1u32) as u64;
                                                     let premise2_index: u64 = (premise2_raw - 1u32) as u64;
                                                     let premise1_offset: u64 = sim_get2(
@@ -1598,20 +2379,46 @@ public machine simulate_request_work(
                                                     transition ok_g3 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_g3 <= 1073741824
                                                             && current_work <= 1073741824 {
                                                         false -> false,
-                                                        true -> {
+                                                        true -> sum_proofs_step_11(catalog, simulator_buffer, sim, proof_index, total_proofs, work, premise2_raw, premise1_raw, current_g3, current_g2, current_g1, current_work, ok_g3)
+                                                    }
+
+                                                    machine sum_proofs_step_11(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, premise2_raw: u32, premise1_raw: u32, current_g3: u64, current_g2: u64, current_g1: u64, current_work: u64, ok_g3: bool8) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && premise1_raw >= 1u32 && ((premise1_raw - 1u32) as u64) < total_proofs
+                                                    && premise2_raw >= 1u32 && ((premise2_raw - 1u32) as u64) < total_proofs
+                                                        requires ok_g3 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_g3 <= 1073741824
+                                                            && current_work <= 1073741824 {
                                                             $work = ((current_work + current_g1) + current_g2) + current_g3;
                                                             sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
                                                         }
-                                                    }
                                                 }
-                                            }
-                                        },
-                                        4u32 -> {
+                                        }
+
+                                machine sum_proofs_step_8(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, right_term: u32, left_term: u32, proof_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) {
                                             let premise_count: u64 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow) as u64;
                                             transition !sim.overflow && left_term >= 1u32 && (left_term as u64) <= sim.term_count && right_term >= 1u32
                                                     && (right_term as u64) <= sim.term_count && proof_off <= 16777216 {
                                                 false -> false,
-                                                true -> {
+                                                true -> sum_proofs_step_10(catalog, simulator_buffer, sim, proof_index, total_proofs, work, right_term, left_term, proof_off, premise_count)
+                                            }
+
+                                            machine sum_proofs_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, right_term: u32, left_term: u32, proof_off: u64, premise_count: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && left_term >= 1u32 && (left_term as u64) <= sim.term_count && right_term >= 1u32
+                                                    && (right_term as u64) <= sim.term_count && proof_off <= 16777216 {
                                                     let left_off: u64 = sim_get2(
                                                         simulator_buffer,
                                                         sim.off_term_off,
@@ -1629,7 +2436,19 @@ public machine simulate_request_work(
                                                     transition !sim.overflow && left_off <= 16777216 && right_off <= 16777216 && premise_count <= left_arity
                                                             && premise_count <= right_arity {
                                                         false -> false,
-                                                        true -> {
+                                                        true -> sum_proofs_step_11(catalog, simulator_buffer, sim, proof_index, total_proofs, work, right_term, left_term, proof_off, premise_count, right_arity, left_arity, right_off, left_off)
+                                                    }
+
+                                                    machine sum_proofs_step_11(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, right_term: u32, left_term: u32, proof_off: u64, premise_count: u64, right_arity: u64, left_arity: u64, right_off: u64, left_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires !sim.overflow && left_term >= 1u32 && (left_term as u64) <= sim.term_count && right_term >= 1u32
+                                                    && (right_term as u64) <= sim.term_count && proof_off <= 16777216
+                                                        requires !sim.overflow && left_off <= 16777216 && right_off <= 16777216 && premise_count <= left_arity
+                                                            && premise_count <= right_arity {
                                                             let ok_cong: bool8 = sum_cong_premises(
                                                                 simulator_buffer,
                                                                 sim,
@@ -1646,11 +2465,15 @@ public machine simulate_request_work(
                                                                 true -> sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
                                                             }
                                                         }
-                                                    }
                                                 }
-                                            }
-                                        },
-                                        5u32 -> {
+                                        }
+
+                                machine sum_proofs_step_9(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, right_term: u32, left_term: u32, proof_off: u64) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow) {
                                             let ordinal: u64 = sim_get3(simulator_buffer, sim.off_proof_words, proof_off, 3, @mutable sim.overflow) as u64;
                                             mutable unfold_used: u64 = 0;
                                             let ok_unfold: bool8 = match sim.overflow {
@@ -1661,19 +2484,22 @@ public machine simulate_request_work(
                                             let current_unfold: u64 = unfold_used;
                                             transition ok_unfold && current_unfold <= 1073741824 && current_work <= 1073741824 {
                                                 false -> false,
-                                                true -> {
+                                                true -> sum_proofs_step_10(catalog, simulator_buffer, sim, proof_index, total_proofs, work, current_unfold, current_work, ok_unfold)
+                                            }
+
+                                            machine sum_proofs_step_10(catalog: @|encoding|::TheoryCatalog, simulator_buffer: @mutable [u8], sim: @mutable SimLayout, proof_index: u64, total_proofs: u64, work: @mutable u64, current_unfold: u64, current_work: u64, ok_unfold: bool8) -> bool8
+            requires proof_index <= total_proofs
+            terminates by total_proofs - proof_index
+                requires !sim.overflow && proof_index < total_proofs
+                        requires $work <= 1073741824
+                                requires !(sim.overflow)
+                                                requires ok_unfold && current_unfold <= 1073741824 && current_work <= 1073741824 {
                                                     $work = current_work + current_unfold;
                                                     sum_proofs(catalog, simulator_buffer, sim, proof_index + 1, total_proofs, work)
                                                 }
-                                            }
-                                        },
-                                        _ -> false
-                                    }
-                            }
+                                        } }
                         }
-                    }
                 }
-            }
 
             machine sum_cong_premises(
                 simulator_buffer: @mutable [u8],
@@ -1690,11 +2516,24 @@ public machine simulate_request_work(
                 terminates by premise_count - index {
                 transition !sim.overflow && index < premise_count {
                     false -> !sim.overflow,
-                    true -> {
+                    true -> sum_cong_premises_advance(simulator_buffer, sim, prem_base, lc_base, rc_base, total_proofs, premise_count, index, work)
+                }
+
+                machine sum_cong_premises_advance(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, prem_base: u64, lc_base: u64, rc_base: u64, total_proofs: u64, premise_count: u64, index: u64, work: @mutable u64) -> bool8
+                requires index <= premise_count
+                terminates by premise_count - index
+                    requires !sim.overflow && index < premise_count {
                         let premise_raw: u32 = sim_get3(simulator_buffer, sim.off_proof_words, prem_base, index, @mutable sim.overflow);
                         transition !sim.overflow && premise_raw >= 1u32 && ((premise_raw - 1u32) as u64) < total_proofs {
                             false -> false,
-                            true -> {
+                            true -> sum_cong_premises_step_2(simulator_buffer, sim, prem_base, lc_base, rc_base, total_proofs, premise_count, index, work, premise_raw)
+                        }
+
+                        machine sum_cong_premises_step_2(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, prem_base: u64, lc_base: u64, rc_base: u64, total_proofs: u64, premise_count: u64, index: u64, work: @mutable u64, premise_raw: u32) -> bool8
+                requires index <= premise_count
+                terminates by premise_count - index
+                    requires !sim.overflow && index < premise_count
+                            requires !sim.overflow && premise_raw >= 1u32 && ((premise_raw - 1u32) as u64) < total_proofs {
                                 let premise_index: u64 = (premise_raw - 1u32) as u64;
                                 let premise_offset: u64 = sim_get2(simulator_buffer, sim.off_proof_off, premise_index, @mutable sim.overflow) as u64;
                                 let premise_left: u32 = sim_get3(simulator_buffer, sim.off_proof_words, premise_offset, 1, @mutable sim.overflow);
@@ -1717,15 +2556,20 @@ public machine simulate_request_work(
                                 let current_g2: u64 = gcmp_2;
                                 transition ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
                                     false -> false,
-                                    true -> {
+                                    true -> sum_cong_premises_step_3(simulator_buffer, sim, prem_base, lc_base, rc_base, total_proofs, premise_count, index, work, premise_raw, current_g2, current_g1, current_work, ok_g2)
+                                }
+
+                                machine sum_cong_premises_step_3(simulator_buffer: @mutable [u8], sim: @mutable SimLayout, prem_base: u64, lc_base: u64, rc_base: u64, total_proofs: u64, premise_count: u64, index: u64, work: @mutable u64, premise_raw: u32, current_g2: u64, current_g1: u64, current_work: u64, ok_g2: bool8) -> bool8
+                requires index <= premise_count
+                terminates by premise_count - index
+                    requires !sim.overflow && index < premise_count
+                            requires !sim.overflow && premise_raw >= 1u32 && ((premise_raw - 1u32) as u64) < total_proofs
+                                    requires ok_g2 && current_g1 <= 1073741824 && current_g2 <= 1073741824 && current_work <= 1073741824 {
                                         $work = ((current_work + 1) + current_g1) + current_g2;
                                         sum_cong_premises(simulator_buffer, sim, prem_base, lc_base, rc_base, total_proofs, premise_count, index + 1, work)
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
         }
     }
@@ -1748,12 +2592,12 @@ machine run_worksim_group(
     mutable catalog: |encoding|::TheoryCatalog = |encoding|::TheoryCatalog { .. };
     |identity|::populate_complete_theory(@mutable catalog);
 
-    transition !catalog.overflow {
+    match !catalog.overflow {
         false -> {
             crash Trap;
         },
         true -> {
-            transition |stack_mod|::allocate_byte_arena(131072u64) {
+            match |stack_mod|::allocate_byte_arena(131072u64) {
                 |stack_mod|::ByteArenaOutcome::Failed -> {
                     crash Trap;
                 },
@@ -1767,7 +2611,7 @@ machine run_worksim_group(
                         false -> false
                     };
                     |stack_mod|::release_byte_arena(move definitions_arena);
-                    transition ok_group {
+                    match ok_group {
                         true -> {},
                         false -> {
                             crash Trap;
@@ -1776,7 +2620,7 @@ machine run_worksim_group(
                 }
             }
         }
-    }
+    };
 
     machine check_group_with_req(
         group_idx: u64,
@@ -1788,10 +2632,10 @@ machine run_worksim_group(
         crashes? Trap
         crashes? Abort {
         let layout_init: |stepper|::StepperLayout = |stepper|::compute_stepper_layout(32768u64, 131072u64, 65536u64, 65536u64, 524288u64, 65536u64);
-        transition layout_init.total_bytes_needed <= 268435456 {
+        let outcome: bool8 = match layout_init.total_bytes_needed <= 268435456 {
             false -> false,
             true -> {
-                transition |stack_mod|::allocate_secondary_byte_arena(layout_init.total_bytes_needed) {
+                match |stack_mod|::allocate_secondary_byte_arena(layout_init.total_bytes_needed) {
                     |stack_mod|::SecondaryByteArenaOutcome::Failed -> false,
                     |stack_mod|::SecondaryByteArenaOutcome::Ok { arena } -> {
                         mutable secondary_arena: |stack_mod|::SecondaryByteArena = move arena;
@@ -1802,7 +2646,8 @@ machine run_worksim_group(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine with_req_arena(
             group_idx: u64,
@@ -1815,7 +2660,7 @@ machine run_worksim_group(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |stack_mod|::allocate_tertiary_byte_arena(2097152u64) {
+            let outcome: bool8 = match |stack_mod|::allocate_tertiary_byte_arena(2097152u64) {
                 |stack_mod|::TertiaryByteArenaOutcome::Failed -> false,
                 |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } -> {
                     mutable tertiary_arena: |stack_mod|::TertiaryByteArena = move arena;
@@ -1824,7 +2669,8 @@ machine run_worksim_group(
                     |stack_mod|::release_tertiary_byte_arena(move tertiary_arena);
                     ok
                 }
-            }
+            };
+            outcome
         }
 
         machine verify_single_group(

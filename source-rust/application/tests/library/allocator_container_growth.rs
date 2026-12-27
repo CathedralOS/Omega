@@ -89,14 +89,14 @@ crashes? Trap
         |container|::push_slot_allocated::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(one);
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(16, full.storage.align);
-    transition |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(full, attempt, 4) {
+    match |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(full, attempt, 4) {
         |container|::AllocatedReplacement::Grown { container as grown, replaced } ->
             finish_grown(grown, replaced),
         |container|::AllocatedReplacement::RejectedClaim { container as kept, rejected_claim, reason } ->
             finish_rejected_claim(kept, rejected_claim),
         |container|::AllocatedReplacement::Unchanged { container as kept, reason } ->
             finish_unchanged(kept)
-    }
+    };
 
     machine finish_grown(
         grown: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>,
@@ -315,12 +315,13 @@ requires
     let initial: |backing|::VacantStorage = |bump|::allocate(@mutable strategy, 8, 24);
     let opened: |container|::BumpContainer = |container|::open_bump(move initial, 2);
     let full: |container|::BumpContainer = |container|::push_slot_bump(|container|::push_slot_bump(move opened));
-    transition |container|::try_grow_with_bump(move full, @mutable strategy, requested_capacity) {
+    let outcome: TryBumpResult = match |container|::try_grow_with_bump(move full, @mutable strategy, requested_capacity) {
         |container|::BumpGrowOutcome::Grown { container as grown, retired_storage } ->
             finish_grown(move grown, move retired_storage, move strategy),
         |container|::BumpGrowOutcome::Exhausted { container as kept } ->
             finish_exhausted(move kept, move strategy)
-    }
+    };
+    outcome
 
     machine finish_grown(
         grown: |container|::BumpContainer,
@@ -455,14 +456,14 @@ requires c.length <= 4
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>::try_allocate(16, c.storage.align);
-    transition |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(c, attempt, 4) {
+    match |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>(c, attempt, 4) {
         |container|::AllocatedReplacement::Grown { container as grown, replaced } ->
             release_pair_explicit(grown, replaced),
         |container|::AllocatedReplacement::RejectedClaim { container as kept, rejected_claim, reason } ->
             release_pair_explicit(kept, rejected_claim),
         |container|::AllocatedReplacement::Unchanged { container as kept, reason } ->
             release_one_explicit(kept)
-    }
+    };
 
     machine release_pair_explicit(
         v: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ExplicitRelease>,
@@ -495,14 +496,14 @@ requires c.length <= 4
 {
     let attempt: |alloc|::AllocationOutcome<|alloc|::Allocation<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>> =
         |alloc|::Allocator::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>::try_allocate(16, c.storage.align);
-    transition |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>(c, attempt, 4) {
+    match |container|::apply_growth_outcome::<RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>(c, attempt, 4) {
         |container|::AllocatedReplacement::Grown { container as grown, replaced } ->
             release_pair_implicit(grown, replaced),
         |container|::AllocatedReplacement::RejectedClaim { container as kept, rejected_claim, reason } ->
             release_pair_implicit(kept, rejected_claim),
         |container|::AllocatedReplacement::Unchanged { container as kept, reason } ->
             release_one_implicit(kept)
-    }
+    };
 
     machine release_pair_implicit(
         v: |container|::AllocatedContainer<'a, RamBacking, |alloc|::ReadWrite, |alloc|::ImplicitReclaim>,

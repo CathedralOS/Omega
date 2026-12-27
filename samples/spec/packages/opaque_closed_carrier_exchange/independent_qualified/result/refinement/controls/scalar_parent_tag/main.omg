@@ -12,10 +12,10 @@ machine consume(
 machine main()
     crashes? Trap {
     let value: u64 in Tag::Child = 3u64 as + Tag::Child;
-    transition consume(value) == 3u64 {
+    match consume(value) == 3u64 {
         true -> done(),
         _ -> wrong()
-    }
+    };
 
     machine done() {
     }

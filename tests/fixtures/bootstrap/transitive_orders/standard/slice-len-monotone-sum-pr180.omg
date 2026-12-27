@@ -4,17 +4,22 @@ machine cmp_loop(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool8
     terminates by text.length - idx
 {
     transition idx < text.length {
-        true -> match pool[start + idx] == text[idx] {
-            true -> cmp_loop(pool, start, text, idx + 1u64),
-            _ -> false
-        },
+        true -> cmp_loop_advance(pool, start, text, idx),
         _ -> true
     }
+
+    machine cmp_loop_advance(pool: @[u8], start: u64, text: @[u8], idx: u64) -> bool8
+    requires start <= pool.length && text.length <= pool.length - start && idx <= text.length
+    terminates by text.length - idx
+        requires idx < text.length { transition pool[start + idx] == text[idx] {
+            true -> cmp_loop(pool, start, text, idx + 1u64),
+            _ -> false
+        } }
 }
 machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool8
     requires start <= pool.length && len <= pool.length - start
 {
-    match text.length == len {
+    transition text.length == len {
         true -> cmp_loop(pool, start, text, 0u64),
         _ -> false
     }
@@ -22,8 +27,9 @@ machine check_eq(pool: @[u8], start: u64, len: u64, text: @[u8]) -> bool8
 public machine main() -> u8 {
     let pool: @[u8] = "hello_world";
     let text: @[u8] = "world";
-    match check_eq(pool, 6u64, 5u64, text) {
+    let outcome: u8 = match check_eq(pool, 6u64, 5u64, text) {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

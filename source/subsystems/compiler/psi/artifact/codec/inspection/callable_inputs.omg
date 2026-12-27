@@ -20,8 +20,9 @@ public machine selected_target(
     index: u64
 ) -> u64
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match {
         index >= ops.length -> 0,
         value == 0 -> 0,
         ops[index].result.id != value -> selected_target(ops, descriptors, value, contract, index + 1),
@@ -29,14 +30,15 @@ public machine selected_target(
         _ -> {
             let id: u64 = ops[index].callee;
             let slot: u64 = id -| 1;
-            transition {
+            match {
                 id == 0 || slot >= descriptors.length -> 0,
                 descriptors[slot].descriptor_id != id || descriptors[slot].contract_id != ops[index].result.scalar_type.contract_id || (contract != 0 && descriptors[slot].contract_id != contract) ->
                     0,
                 _ -> descriptors[slot].machine_id
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use dense graph indices for reachability, retaining the original
@@ -52,12 +54,13 @@ public machine resolve(
     descriptors: @[|callables|::MachineDescriptorRow],
     formals: @mutable [Formal]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         graph.count != summary.count || graph.count > graph_rows.length || graph.count > machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph_rows, graph.count) -> true,
         graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals),
         _ -> resolve_active(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals)
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed entry point: uses caller-supplied site scratch when
@@ -77,21 +80,22 @@ public machine resolve_with_scratch(
     selected: @mutable [u64],
     unresolved: @mutable [bool8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         graph.count != summary.count || graph.count > graph_rows.length || graph.count > machines.length || graph.count > formals.length -> false,
         !has_inputs(graph, graph_rows, graph.count) -> true,
         graph.count > |reach|::MAX_MASK_MACHINES -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals),
         _ -> {
             let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
             let total_sites: u64 = count_machine_call_sites(ops, 0u64, 0u64);
-            transition {
+            match {
                 root >= graph.count -> false,
                 total_sites <= site_rows.length && total_sites <= selected.length && total_sites <= unresolved.length ->
                     resolve_with_site_scratch(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root, site_rows, selected, unresolved),
                 _ -> resolve_unbounded(graph, graph_rows, summary, machines, params, ops, arguments, descriptors, formals)
             }
         }
-    }
+    };
+    outcome
 }
 
 const REACHABLE_BIT: u64 = 9223372036854775808u64;
@@ -112,12 +116,12 @@ machine resolve_unbounded(
     formals: @mutable [Formal]
 ) -> bool8 {
     let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
-    transition root >= graph.count || root >= formals.length || !init_formals(graph, graph_rows, machines, params, ops, formals, 0) {
+    let outcome: bool8 = match root >= graph.count || root >= formals.length || !init_formals(graph, graph_rows, machines, params, ops, formals, 0) {
         true -> false,
         false -> {
             formals[root].contract = formals[root].contract | REACHABLE_BIT;
             let fuel: u64 = graph.count *| 2u64 +| 2u64;
-            transition fixpoint(graph, graph_rows, machines, ops, arguments, descriptors, formals, fuel) {
+            match fixpoint(graph, graph_rows, machines, ops, arguments, descriptors, formals, fuel) {
                 false -> {
                     clear_reach_bits(formals, graph.count);
                     false
@@ -125,7 +129,8 @@ machine resolve_unbounded(
                 true -> finalize_formals(graph, graph_rows, formals, graph.count)
             }
         }
-    }
+    };
+    outcome
 
     machine init_formals(
         graph: @|scope|::ScalarGraph,
@@ -137,8 +142,9 @@ machine resolve_unbounded(
         index: u64
     ) -> bool8
         requires index <= graph.count
-        terminates by graph.count - index {
-        transition {
+        terminates by graph.count - index
+    {
+        let outcome: bool8 = match {
             index == graph.count -> true,
             index >= graph_rows.length || index >= machines.length || index >= formals.length -> false,
             _ -> {
@@ -147,7 +153,7 @@ machine resolve_unbounded(
                 let slot: u64 = row.first_parameter +| (position -| 1);
                 let start: u64 = row.first_operation;
                 let end: u64 = start +| row.body.operation_count;
-                transition {
+                match {
                     start > end || end > ops.length -> false,
                     position != 0 && (row.body.tail_count != 0 || position > row.body.parameter_count || slot >= params.length) -> false,
                     position != 0 && (params[slot].scalar_type.contract_id & REACHABLE_BIT) != 0 -> false,
@@ -164,7 +170,8 @@ machine resolve_unbounded(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark_reachable(
@@ -172,7 +179,7 @@ machine resolve_unbounded(
         idx: u64,
         changed: @mutable bool8
     ) -> bool8 {
-        transition idx >= formals.length {
+        let outcome: bool8 = match idx >= formals.length {
             true -> false,
             false -> {
                 match (formals[idx].contract & REACHABLE_BIT) == 0 {
@@ -184,7 +191,8 @@ machine resolve_unbounded(
                 };
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine assign_target(
@@ -193,11 +201,11 @@ machine resolve_unbounded(
         target_plus_one: u64,
         changed: @mutable bool8
     ) -> bool8 {
-        transition callee >= formals.length || target_plus_one == 0 {
+        let outcome: bool8 = match callee >= formals.length || target_plus_one == 0 {
             true -> false,
             false -> {
                 let cur: u64 = formals[callee].target;
-                transition {
+                match {
                     cur == 0 -> {
                         formals[callee].target = target_plus_one;
                         $changed = true;
@@ -207,7 +215,8 @@ machine resolve_unbounded(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_ops(
@@ -224,8 +233,9 @@ machine resolve_unbounded(
         index: u64
     ) -> bool8
         requires index <= ops.length
-        terminates by ops.length - index {
-        transition {
+        terminates by ops.length - index
+    {
+        let outcome: bool8 = match {
             index == ops.length -> true,
             (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
                 step_ops(graph, graph_rows, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1),
@@ -248,12 +258,12 @@ machine resolve_unbounded(
                         },
                     false -> {
                         let callee: u64 = |scope|::machine_index(graph, graph_rows, op.callee);
-                        transition callee >= graph.count || callee >= graph_rows.length || !mark_reachable(formals, callee, changed) {
+                        match callee >= graph.count || callee >= graph_rows.length || !mark_reachable(formals, callee, changed) {
                             true -> false,
                             false -> {
                                 let position: u64 = graph_rows[callee].decl.invoked_parameter;
                                 let slot: u64 = op.argument_start +| (position -| 1);
-                                transition {
+                                match {
                                     position == 0 -> true,
                                     position > op.argument_count || slot >= arguments.length -> false,
                                     caller_value != 0 && arguments[slot] == caller_value -> {
@@ -272,12 +282,13 @@ machine resolve_unbounded(
                         }
                     }
                 };
-                transition ok {
+                match ok {
                     false -> false,
                     true -> step_ops(graph, graph_rows, ops, arguments, descriptors, caller, caller_value, caller_contract, formals, changed, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_machines(
@@ -292,8 +303,9 @@ machine resolve_unbounded(
         index: u64
     ) -> bool8
         requires index <= graph.count
-        terminates by graph.count - index {
-        transition {
+        terminates by graph.count - index
+    {
+        let outcome: bool8 = match {
             index == graph.count -> true,
             index >= machines.length || index >= formals.length -> false,
             (formals[index].contract & REACHABLE_BIT) == 0 ->
@@ -304,7 +316,7 @@ machine resolve_unbounded(
                 let end: u64 = start +| row.body.operation_count;
                 let cv: u64 = formals[index].value;
                 let cc: u64 = formals[index].contract & CONTRACT_MASK;
-                transition start > end || end > ops.length || !step_ops(
+                match start > end || end > ops.length || !step_ops(
                         graph,
                         graph_rows,
                         @ops[start..end],
@@ -321,7 +333,8 @@ machine resolve_unbounded(
                     false -> sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, changed, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fixpoint(
@@ -334,36 +347,39 @@ machine resolve_unbounded(
         formals: @mutable [Formal],
         fuel: u64
     ) -> bool8
-        terminates by fuel {
-        transition fuel == 0 {
+        terminates by fuel
+    {
+        let outcome: bool8 = match fuel == 0 {
             true -> false,
             false -> {
                 mutable changed: bool8 = false;
-                transition !sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, @mutable changed, 0) {
+                match !sweep_machines(graph, graph_rows, machines, ops, arguments, descriptors, formals, @mutable changed, 0) {
                     true -> false,
                     false -> {
-                        transition changed {
+                        match changed {
                             false -> true,
                             true -> fixpoint(graph, graph_rows, machines, ops, arguments, descriptors, formals, fuel - 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_reach_bits(
         formals: @mutable [Formal],
         remaining: u64
     )
-        terminates by remaining {
-        transition remaining == 0 || remaining > formals.length {
+        terminates by remaining
+    {
+        match remaining == 0 || remaining > formals.length {
             true -> {},
             false -> {
                 formals[remaining - 1].contract = formals[remaining - 1].contract & CONTRACT_MASK;
                 clear_reach_bits(formals, remaining - 1)
             }
-        }
+        };
     }
 
     machine finalize_formals(
@@ -372,18 +388,19 @@ machine resolve_unbounded(
         formals: @mutable [Formal],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             remaining > formals.length || remaining > graph_rows.length -> false,
             _ -> {
                 let slot: u64 = remaining - 1;
                 formals[slot].contract = formals[slot].contract & CONTRACT_MASK;
-                transition formals[slot].value == 0 {
+                match formals[slot].value == 0 {
                     true -> finalize_formals(graph, graph_rows, formals, slot),
                     false -> {
                         let t_plus: u64 = formals[slot].target;
-                        transition t_plus == 0 || t_plus > graph.count || t_plus > graph_rows.length {
+                        match t_plus == 0 || t_plus > graph.count || t_plus > graph_rows.length {
                             true -> false,
                             false -> {
                                 formals[slot].target = graph_rows[t_plus - 1].decl.
@@ -396,7 +413,8 @@ machine resolve_unbounded(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -408,8 +426,9 @@ machine count_machine_call_sites(
     total: u64
 ) -> u64
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition index == ops.length {
+    terminates by ops.length - index
+{
+    let outcome: u64 = match index == ops.length {
         true -> total,
         false -> {
             let add: u64 = match (ops[index].external in |scalar|::ExternalCall::None) && (|scalar|::direct_call(ops[index].kind) || ops[index].kind == |scalar|::CALL_MACHINE) {
@@ -418,7 +437,8 @@ machine count_machine_call_sites(
             };
             count_machine_call_sites(ops, index + 1u64, total +| add)
         }
-    }
+    };
+    outcome
 }
 
 machine count_call_sites(
@@ -430,17 +450,18 @@ machine count_call_sites(
     total: u64
 ) -> u64
     requires index <= graph.count
-    terminates by graph.count - index {
-    transition index == graph.count {
+    terminates by graph.count - index
+{
+    let outcome: u64 = match index == graph.count {
         true -> total,
         false -> {
-            transition index >= machines.length {
+            match index >= machines.length {
                 true -> |scalar|::MAX_CALL_SITES + 1u64,
                 false -> {
                     let row: |program|::MachineSummary = machines[index];
                     let start: u64 = row.first_operation;
                     let end: u64 = start +| row.body.operation_count;
-                    transition start > end || end > ops.length {
+                    match start > end || end > ops.length {
                         true -> |scalar|::MAX_CALL_SITES + 1u64,
                         false -> {
                             let next_total: u64 = count_machine_call_sites(@ops[start..end], 0u64, total);
@@ -450,7 +471,8 @@ machine count_call_sites(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_sites_small(
@@ -532,11 +554,12 @@ machine resolve_with_site_scratch(
     unresolved: @mutable [bool8]
 ) -> bool8 {
     mutable site_count: u64 = 0u64;
-    transition {
+    let outcome: bool8 = match {
         !gather(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, site_rows, @mutable site_count, 0) -> false,
         site_count > site_rows.length -> false,
         _ -> solve_with_scratch(graph, graph_rows, @site_rows[..site_count], root, formals, selected, unresolved)
-    }
+    };
+    outcome
 }
 
 machine resolve_active(
@@ -551,11 +574,11 @@ machine resolve_active(
     formals: @mutable [Formal]
 ) -> bool8 {
     let root: u64 = |scope|::machine_index(graph, graph_rows, summary.contract.entry);
-    transition root >= graph.count {
+    let outcome: bool8 = match root >= graph.count {
         true -> false,
         false -> {
             let estimated: u64 = count_call_sites(graph, graph_rows, machines, ops, 0u64, 0u64);
-            transition estimated == 0u64 {
+            match estimated == 0u64 {
                 true -> {
                     mutable empty_sites: [|reach|::CallSiteDesc; 0] = [];
                     mutable empty_selected: [u64; 0] = [];
@@ -576,14 +599,15 @@ machine resolve_active(
                     )
                 },
                 false -> {
-                    transition estimated <= SMALL_CALL_SITE_SCRATCH {
+                    match estimated <= SMALL_CALL_SITE_SCRATCH {
                         true -> resolve_sites_small(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root),
                         false -> resolve_sites_large(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, root)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_inputs(
@@ -591,7 +615,8 @@ machine has_inputs(
     graph_rows: @[|scope|::GraphMachine],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 || remaining > graph_rows.length -> false,
         graph_rows[remaining - 1].decl.invoked_parameter != 0 -> true,
@@ -613,8 +638,9 @@ machine gather(
     index: u64
 ) -> bool8
     requires index <= graph.count
-    terminates by graph.count - index {
-    transition {
+    terminates by graph.count - index
+{
+    let outcome: bool8 = match {
         index == graph.count -> true,
         index >= graph_rows.length || index >= machines.length || index >= formals.length -> false,
         _ -> {
@@ -623,7 +649,7 @@ machine gather(
             let slot: u64 = row.first_parameter +| (position -| 1);
             let start: u64 = row.first_operation;
             let end: u64 = start +| row.body.operation_count;
-            transition {
+            match {
                 // Folded successors have a separate parameter namespace when
                 // the machine itself takes an invoked callable parameter.
                 (position != 0 && row.body.tail_count != 0) || start > end || end > ops.length -> false,
@@ -638,14 +664,15 @@ machine gather(
                         false -> Formal { .. }
                     };
                     formals[index] = input;
-                    transition collect(graph, graph_rows, @ops[start..end], arguments, descriptors, index, input, site_rows, site_count, 0) {
+                    match collect(graph, graph_rows, @ops[start..end], arguments, descriptors, index, input, site_rows, site_count, 0) {
                         false -> false,
                         true -> gather(graph, graph_rows, machines, params, ops, arguments, descriptors, formals, site_rows, site_count, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -661,8 +688,9 @@ machine collect(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match {
         index == ops.length -> true,
         (!(ops[index].external in |scalar|::ExternalCall::None)) || (!|scalar|::direct_call(ops[index].kind) && ops[index].kind != |scalar|::CALL_MACHINE) ->
             collect(graph, graph_rows, ops, arguments, descriptors, caller, input, site_rows, site_count, index + 1),
@@ -683,7 +711,7 @@ machine collect(
                     target < graph.count
                 }
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true -> {
                     site_rows[$site_count] = site;
@@ -692,7 +720,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine named(
@@ -708,12 +737,12 @@ machine named(
     let callee: u64 = |scope|::machine_index(graph, graph_rows, operation.callee);
     site.target_kind = |reach|::TARGET_DIRECT;
     site.direct_callee = callee;
-    transition {
+    let outcome: bool8 = match {
         callee >= graph.count || callee >= graph_rows.length -> false,
         _ -> {
             let position: u64 = graph_rows[callee].decl.invoked_parameter;
             let slot: u64 = operation.argument_start +| (position -| 1);
-            transition {
+            match {
                 position == 0 -> true,
                 position > operation.argument_count || slot >= arguments.length -> false,
                 input.value != 0 && arguments[slot] == input.value -> {
@@ -728,7 +757,8 @@ machine named(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine solve_with_scratch(
@@ -767,14 +797,15 @@ machine bind(
     ceilings: @[bool8],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > formals.length || remaining > descriptors.length || remaining > inputs.length || remaining > ceilings.length -> false,
         _ -> {
             let slot: u64 = remaining - 1;
             let target: u64 = unique(descriptors[slot], graph.count);
-            transition {
+            match {
                 formals[slot].value == 0 -> bind(graph, graph_rows, formals, descriptors, inputs, ceilings, slot),
                 ceilings[slot] || inputs[slot] != 0 || target >= graph.count || target >= graph_rows.length -> false,
                 _ -> {
@@ -786,17 +817,20 @@ machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unique(
     mask: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         remaining == 0 -> |reach|::MAX_MASK_MACHINES,
         mask == |reach|::bit_u64(remaining - 1) -> remaining - 1,
         _ -> unique(mask, remaining - 1)
-    }
+    };
+    outcome
 }

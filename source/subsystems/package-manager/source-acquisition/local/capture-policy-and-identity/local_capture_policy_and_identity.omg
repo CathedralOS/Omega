@@ -55,12 +55,13 @@ public machine zero64(
 machine ascii_lower(
     byte: u8
 ) -> u8 {
-    transition (byte >= 65u8 && byte <= 90u8) {
+    let outcome: u8 = match (byte >= 65u8 && byte <= 90u8) {
         true -> {
             byte + 32u8
         },
         false -> byte
-    }
+    };
+    outcome
 }
 
 machine name_matches(
@@ -69,7 +70,8 @@ machine name_matches(
     fold_ascii: bool8,
     at: u64
 ) -> bool8
-    requires at <= name.length {
+    requires at <= name.length
+{
     transition {
         name.length != expected.length -> false,
         !fold_ascii -> |slice_ops|::bytes_equal(@name[at..], @expected[at..]),
@@ -82,15 +84,17 @@ machine name_matches(
         cursor: u64
     ) -> bool8
         requires source.length == target.length && cursor <= source.length
-        terminates by source.length - cursor {
-        transition cursor < source.length {
+        terminates by source.length - cursor
+    {
+        let outcome: bool8 = match cursor < source.length {
             false -> true,
             true ->
                 match ascii_lower(source[cursor]) == target [cursor] {
                     true -> fold_loop(source, target, cursor + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -125,23 +129,24 @@ machine canonical_path_slice_loop(
 ) -> CanonicalPathSliceResult
     requires position <= source.length
     requires out_pos <= destination.length
-    terminates by source.length - position {
-    transition (position >= source.length) {
+    terminates by source.length - position
+{
+    let outcome: CanonicalPathSliceResult = match (position >= source.length) {
         true -> CanonicalPathSliceResult { ok: true, len: out_pos, component_heap_allocs: 0u64 },
         false -> {
             let byte: u8 = source[position];
             // Normalize both '/' (47) and '\' (92), collapsing redundant and leading/trailing separators.
             let is_sep: bool8 = byte == 47u8 || byte == 92u8;
-            transition (is_sep) {
+            match (is_sep) {
                 true -> canonical_path_slice_loop(source, position + 1u64, destination, out_pos, out_pos > 0u64, write_output),
                 false -> {
-                    transition (pending_sep) {
+                    match (pending_sep) {
                         true -> {
-                            transition (out_pos < destination.length) {
+                            match (out_pos < destination.length) {
                                 false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                 true -> {
                                     let next_out: u64 = out_pos + 1u64;
-                                    transition (next_out < destination.length) {
+                                    match (next_out < destination.length) {
                                         false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                         true -> {
                                             match write_output {
@@ -158,7 +163,7 @@ machine canonical_path_slice_loop(
                             }
                         },
                         false -> {
-                            transition (out_pos < destination.length) {
+                            match (out_pos < destination.length) {
                                 false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
                                 true -> {
                                     match write_output {
@@ -175,7 +180,8 @@ machine canonical_path_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine canonical_relative_path_into(
@@ -183,7 +189,7 @@ public machine canonical_relative_path_into(
     destination: @mutable [u8]
 ) -> CanonicalPathSliceResult {
     let check: CanonicalPathSliceResult = canonical_path_slice_loop(source, 0u64, destination, 0u64, false, false);
-    match check.ok {
+    transition check.ok {
         false -> CanonicalPathSliceResult { ok: false, len: 0u64, component_heap_allocs: 0u64 },
         true -> canonical_path_slice_loop(source, 0u64, destination, 0u64, false, true)
     }
@@ -194,7 +200,7 @@ public machine canonical_relative_path_bytes(
     length: u64
 ) -> CanonicalPathResult {
     mutable destination: [u8; 64] = zero64();
-    transition (length > 64u64) {
+    let selected_outcome: CanonicalPathResult = match (length > 64u64) {
         true -> CanonicalPathResult {
                 ok: false,
                 bytes: destination,
@@ -210,7 +216,8 @@ public machine canonical_relative_path_bytes(
                 component_heap_allocs: outcome.component_heap_allocs
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine entries_is_sorted_slice_loop(
@@ -218,22 +225,24 @@ machine entries_is_sorted_slice_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index < entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match (index < entries.length) {
         false -> true,
         true -> {
             let next_idx: u64 = index + 1u64;
-            transition (next_idx < entries.length) {
+            match (next_idx < entries.length) {
                 false -> true,
                 true -> {
-                    transition (entries[index].path_key <= entries[next_idx].path_key) {
+                    match (entries[index].path_key <= entries[next_idx].path_key) {
                         true -> entries_is_sorted_slice_loop(entries, next_idx),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mix_commitment(
@@ -257,8 +266,9 @@ machine fold_frozen_entries_slice_loop(
 ) -> FrozenPackageSummary
     requires index <= entries.length
     requires file_count <= index
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    let outcome: FrozenPackageSummary = match (index >= entries.length) {
         true ->
             FrozenPackageSummary {
                 err: ID_OK,
@@ -272,15 +282,15 @@ machine fold_frozen_entries_slice_loop(
         false -> {
             let entry: FrozenEntry = entries[index];
             let c1: u64 = mix_commitment(commitment, entry.path_key);
-            transition (entry.node_kind == NODE_DIRECTORY) {
+            match (entry.node_kind == NODE_DIRECTORY) {
                 true -> {
                     let c2: u64 = mix_commitment(c1, CANONICAL_DIRECTORY_MODE);
                     fold_frozen_entries_slice_loop(entries, index + 1u64, max_bytes, file_count, byte_count, has_symlink, c2, already_sorted)
                 },
                 false -> {
-                    transition (entry.node_kind == NODE_FILE) {
+                    match (entry.node_kind == NODE_FILE) {
                         true -> {
-                            transition (entry.byte_len > max_bytes || byte_count > max_bytes - entry.byte_len) {
+                            match (entry.byte_len > max_bytes || byte_count > max_bytes - entry.byte_len) {
                                 true ->
                                     FrozenPackageSummary {
                                         err: ID_TOO_MANY_BYTES,
@@ -308,7 +318,7 @@ machine fold_frozen_entries_slice_loop(
                             }
                         },
                         false -> {
-                            transition (entry.node_kind == NODE_SYMLINK) {
+                            match (entry.node_kind == NODE_SYMLINK) {
                                 true -> {
                                     let c2: u64 = mix_commitment(c1, NODE_SYMLINK);
                                     fold_frozen_entries_slice_loop(entries, index + 1u64, max_bytes, file_count + 1u64, byte_count, true, c2, already_sorted)
@@ -329,7 +339,8 @@ machine fold_frozen_entries_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transition_bool_u64(
@@ -362,16 +373,18 @@ machine symlink_has_nul_loop(
     position: u64
 ) -> bool8
     requires position <= target.length
-    terminates by target.length - position {
-    transition position >= target.length {
+    terminates by target.length - position
+{
+    let outcome: bool8 = match position >= target.length {
         true -> false,
         false -> {
-            transition target [position] == 0u8 {
+            match target [position] == 0u8 {
                 true -> true,
                 false -> symlink_has_nul_loop(target, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine symlink_is_sep(
@@ -402,17 +415,18 @@ machine validate_symlink_walk_loop(
 ) -> u64
     requires position <= target.length
     requires comp_start <= position
-    terminates by target.length - position {
-    transition position >= target.length {
+    terminates by target.length - position
+{
+    let outcome: u64 = match position >= target.length {
         true -> {
             let comp_len: u64 = position - comp_start;
-            transition comp_len == 0u64 {
+            match comp_len == 0u64 {
                 true -> SYMLINK_OK,
                 false -> {
                     let comp: @[u8] = @target [comp_start..position];
                     let is_dot: bool8 = comp_len == 1u64 && comp[0u64] == 46u8;
                     let is_parent: bool8 = comp_len == 2u64 && comp[0u64] == 46u8 && comp[1u64] == 46u8;
-                    transition {
+                    match {
                         is_dot -> SYMLINK_OK,
                         is_parent && depth == 0u64 -> SYMLINK_ERR_ESCAPE_ROOT,
                         is_parent -> SYMLINK_OK,
@@ -423,17 +437,17 @@ machine validate_symlink_walk_loop(
             }
         },
         false -> {
-            transition symlink_is_sep(target [position]) {
+            match symlink_is_sep(target [position]) {
                 false -> validate_symlink_walk_loop(target, position + 1u64, comp_start, depth, fold_ascii),
                 true -> {
                     let comp_len: u64 = position - comp_start;
-                    transition comp_len == 0u64 {
+                    match comp_len == 0u64 {
                         true -> validate_symlink_walk_loop(target, position + 1u64, position + 1u64, depth, fold_ascii),
                         false -> {
                             let comp: @[u8] = @target [comp_start..position];
                             let is_dot: bool8 = comp_len == 1u64 && comp[0u64] == 46u8;
                             let is_parent: bool8 = comp_len == 2u64 && comp[0u64] == 46u8 && comp[1u64] == 46u8;
-                            transition {
+                            match {
                                 is_dot -> validate_symlink_walk_loop(target, position + 1u64, position + 1u64, depth, fold_ascii),
                                 is_parent && depth == 0u64 -> SYMLINK_ERR_ESCAPE_ROOT,
                                 is_parent -> validate_symlink_walk_loop(target, position + 1u64, position + 1u64, depth - 1u64, fold_ascii),
@@ -445,7 +459,8 @@ machine validate_symlink_walk_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_in_root_symlink_from_dir_slice(
@@ -455,9 +470,10 @@ public machine validate_in_root_symlink_from_dir_slice(
 ) -> u64 {
     let has_drive_prefix: bool8 = target.length >= 2u64 && ((target [0u64] >= 65u8 && target [0u64] <= 90u8) || (target [0u64] >= 97u8 && target [0u64] <= 122u8))
         && target [1u64] == 58u8;
-    transition {
+    let outcome: u64 = match {
         target.length == 0u64 || symlink_has_nul_loop(target, 0u64) -> SYMLINK_ERR_EMPTY_OR_NUL,
         symlink_is_sep(target [0u64]) || has_drive_prefix -> SYMLINK_ERR_ESCAPE_ROOT,
         _ -> validate_symlink_walk_loop(target, 0u64, 0u64, link_parent_depth, fold_ascii)
-    }
+    };
+    outcome
 }

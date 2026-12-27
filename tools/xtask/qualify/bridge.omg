@@ -187,7 +187,7 @@ public machine suite_roster_group(
 ) -> @[u8]
     requires suite_index < BRIDGE_SUITE_COUNT
     reaches none {
-    transition suite_index {
+    let outcome: @[u8] = match suite_index {
         0u64 ->
             match test_index < 3u64 {
                 true -> "PsiSemanticsProofBearingScalarTests::run",
@@ -199,7 +199,8 @@ public machine suite_roster_group(
                 false -> "ObjVerifyTests::run"
             },
         _ -> bridge_suite_at(suite_index).primary_group
-    }
+    };
+    outcome
 }
 
 public machine suite_roster_test(
@@ -581,7 +582,7 @@ public machine count_non_empty_lines(
         requires offset <= bytes.length
         terminates by bytes.length - offset
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: u64 = match offset >= bytes.length {
             true -> count,
             false -> {
                 let line_end: u64 = |byte_text|::find_byte(bytes, 10u8, offset);
@@ -597,7 +598,8 @@ public machine count_non_empty_lines(
                 };
                 step_lines(bytes, next_offset, next_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -613,7 +615,7 @@ public machine compare_roster_report(
     crashes? Abort {
     let expected_count: u64 = suite_roster_count(suite_index);
     let bit_bytes: u64 = |page_arena|::checked_add_u64(expected_count, 8u64);
-    transition |page_arena|::open_arena(bit_bytes) {
+    let outcome: bool8 = match |page_arena|::open_arena(bit_bytes) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as planned_arena } ->
             match |page_arena|::open_arena(bit_bytes) {
@@ -637,7 +639,8 @@ public machine compare_roster_report(
                     complete
                 }
             }
-    }
+    };
+    outcome
 
     machine check_flags_and_scan(
         suite_index: u64,
@@ -650,7 +653,7 @@ public machine compare_roster_report(
         requires suite_index < BRIDGE_SUITE_COUNT
         terminates?
         reaches none {
-        transition fill_zero_flags(planned_flags, 0u64, expected_count) {
+        let outcome: bool8 = match fill_zero_flags(planned_flags, 0u64, expected_count) {
             false -> false,
             true ->
                 match fill_zero_flags(passed_flags, 0u64, expected_count) {
@@ -665,7 +668,8 @@ public machine compare_roster_report(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine fill_zero_flags(
@@ -676,7 +680,7 @@ public machine compare_roster_report(
         requires position <= count
         terminates by count - position
         reaches none {
-        transition position >= count {
+        let outcome: bool8 = match position >= count {
             true -> true,
             false -> {
                 let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable arena.run);
@@ -688,7 +692,8 @@ public machine compare_roster_report(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_flags_set(
@@ -699,7 +704,7 @@ public machine compare_roster_report(
         requires position <= count
         terminates by count - position
         reaches none {
-        transition position >= count {
+        let outcome: bool8 = match position >= count {
             true -> true,
             false -> {
                 let slice: @[u8] = |pages|::as_slice::<u8>(@arena.run);
@@ -708,7 +713,8 @@ public machine compare_roster_report(
                     true -> all_flags_set(arena, position + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_roster_slot(
@@ -721,7 +727,7 @@ public machine compare_roster_report(
         requires suite_index < BRIDGE_SUITE_COUNT, slot_index <= expected_count
         terminates by expected_count - slot_index
         reaches none {
-        transition slot_index >= expected_count {
+        let outcome: u64 = match slot_index >= expected_count {
             true -> expected_count,
             false ->
                 match |byte_text|::bytes_equal(suite_roster_group(suite_index, slot_index), group_slice) && |byte_text|::bytes_equal(
@@ -731,7 +737,8 @@ public machine compare_roster_report(
                     true -> slot_index,
                     false -> find_roster_slot(suite_index, expected_count, group_slice, test_slice, slot_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_report_lines(
@@ -748,7 +755,7 @@ public machine compare_roster_report(
         requires suite_index < BRIDGE_SUITE_COUNT, offset <= report.length
         terminates by report.length - offset
         reaches none {
-        transition offset >= report.length {
+        let outcome: bool8 = match offset >= report.length {
             true -> saw_target && target_matched,
             false -> {
                 let newline_pos: u64 = |byte_text|::find_byte(report, 10u8, offset);
@@ -821,7 +828,8 @@ public machine compare_roster_report(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_roster_line(
@@ -835,7 +843,7 @@ public machine compare_roster_report(
         requires suite_index < BRIDGE_SUITE_COUNT
         reaches none {
         let group_sep: u64 = |byte_text|::find_subslice(rest, "` in group `", 0u64);
-        transition group_sep >= rest.length || group_sep == 0u64 || rest.length - group_sep < 12u64 {
+        let outcome: bool8 = match group_sep >= rest.length || group_sep == 0u64 || rest.length - group_sep < 12u64 {
             true -> false,
             false -> {
                 let test_slice: @[u8] = @rest[0..group_sep];
@@ -844,7 +852,8 @@ public machine compare_roster_report(
                 let target_sep: u64 = |byte_text|::find_subslice(rest_group, "` (target `", 0u64);
                 record_roster_group(suite_index, expected_count, test_slice, rest_group, target_sep, host_name, is_plan, flags)
             }
-        }
+        };
+        outcome
     }
 
     machine record_roster_group(
@@ -859,13 +868,13 @@ public machine compare_roster_report(
     ) -> bool8
         requires suite_index < BRIDGE_SUITE_COUNT
         reaches none {
-        transition target_sep >= rest_group.length {
+        let outcome: bool8 = match target_sep >= rest_group.length {
             true -> false,
             false -> {
-                transition rest_group.length < 11u64 {
+                match rest_group.length < 11u64 {
                     true -> false,
                     false -> {
-                        transition target_sep > rest_group.length - 11u64 {
+                        match target_sep > rest_group.length - 11u64 {
                             true -> false,
                             false -> {
                                 let group_slice: @[u8] = @rest_group[0..target_sep];
@@ -878,7 +887,8 @@ public machine compare_roster_report(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_roster_tail(
@@ -894,13 +904,13 @@ public machine compare_roster_report(
     ) -> bool8
         requires suite_index < BRIDGE_SUITE_COUNT
         reaches none {
-        transition close_pos >= tail.length {
+        let outcome: bool8 = match close_pos >= tail.length {
             true -> false,
             false -> {
-                transition tail.length < 4u64 {
+                match tail.length < 4u64 {
                     true -> false,
                     false -> {
-                        transition close_pos > tail.length - 4u64 {
+                        match close_pos > tail.length - 4u64 {
                             true -> false,
                             false -> {
                                 let line_host: @[u8] = @tail[0..close_pos];
@@ -938,7 +948,8 @@ public machine compare_roster_report(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -980,7 +991,7 @@ public machine run_bridge_suites(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |process_authority|::StandardError + |process_authority|::StandardOutput + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition suite_index >= BRIDGE_SUITE_COUNT {
+        let outcome: i32 = match suite_index >= BRIDGE_SUITE_COUNT {
             true -> {
                 |console|::Console::write_line("qualify bridge: all 15 Omega suites + arithmetic passed");
                 0i32
@@ -992,7 +1003,8 @@ public machine run_bridge_suites(
                     false -> 1i32
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_omega_suite(
@@ -1011,7 +1023,7 @@ public machine run_bridge_suites(
         crashes? Abort {
         let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
         let path_reserve: u64 = |page_arena|::checked_add_u64(output_directory.length, |page_arena|::checked_add_u64(suite.label.length, 32u64));
-        transition |page_arena|::open_arena(path_reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(path_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as report_base_arena } ->
                 match |arithmetic|::push_arena_slice_checked(|host_io|::path_join_into(move report_base_arena, output_directory, suite.label), ".txt") {
@@ -1057,7 +1069,8 @@ public machine run_bridge_suites(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine spawn_omega_suite(
@@ -1077,7 +1090,7 @@ public machine run_bridge_suites(
         crashes? Trap
         crashes? Abort {
         let suite: OmegaCompareSuite = bridge_suite_at(suite_index);
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as args } ->
                 match |page_arena|::text_list_open() {
@@ -1162,7 +1175,8 @@ public machine run_bridge_suites(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_suite_passed_receipt(
@@ -1178,7 +1192,7 @@ public machine run_bridge_suites(
         crashes? Trap
         crashes? Abort {
         let filename_reserve: u64 = |page_arena|::checked_add_u64(label.length, 16u64);
-        transition |page_arena|::open_arena(filename_reserve) {
+        let outcome: bool8 = match |page_arena|::open_arena(filename_reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as name_arena } ->
                 match |arithmetic|::push_arena_slice_checked(|page_arena|::arena_push_slice(move name_arena, label), "-passed.json") {
@@ -1219,7 +1233,8 @@ public machine run_bridge_suites(
                         wrote
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_roster_tests_json(
             outcome: |page_arena|::ArenaGrowOutcome,
@@ -1232,7 +1247,7 @@ public machine run_bridge_suites(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition slot_index >= expected_count {
+            let selected_outcome: |page_arena|::ArenaGrowOutcome = match slot_index >= expected_count {
                 true -> move outcome,
                 false -> {
                     let test_name: @[u8] = suite_roster_test(suite_index, slot_index);
@@ -1242,7 +1257,8 @@ public machine run_bridge_suites(
                     };
                     push_roster_tests_json(push_json_string_part(move with_comma, test_name), suite_index, slot_index + 1u64, expected_count)
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine push_json_string_part(
@@ -1268,7 +1284,7 @@ public machine run_bridge_suites(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition !filter_group {
+        let selected_outcome: |page_arena|::TextListOutcome = match !filter_group {
             true -> move outcome,
             false -> {
                 let with_primary: |page_arena|::TextListOutcome = |arithmetic|::push_list_step(
@@ -1280,6 +1296,7 @@ public machine run_bridge_suites(
                     false -> move with_primary
                 }
             }
-        }
+        };
+        selected_outcome
     }
 }

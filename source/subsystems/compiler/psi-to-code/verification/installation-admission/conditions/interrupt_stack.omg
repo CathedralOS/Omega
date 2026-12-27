@@ -64,7 +64,7 @@ public machine requirement_own_bytes(
 ) -> |tp|::OptU64 {
     let bridge: u64 = req.bridge_bytes as u64;
     let bias: u64 = req.call_stack_bias as u64;
-    match req.body_bytes <= 18446744073709551615u64 - bridge {
+    let outcome: |tp|::OptU64 = match req.body_bytes <= 18446744073709551615u64 - bridge {
         true -> {
             let sum1: u64 = req.body_bytes + bridge;
             match sum1 <= 18446744073709551615u64 - bias {
@@ -73,14 +73,15 @@ public machine requirement_own_bytes(
             }
         },
         _ -> |tp|::OptU64 { some: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine requirement_required_bytes(
     req: @InstalledInterruptStackRequirement
 ) -> |tp|::OptU64 {
     let own: |tp|::OptU64 = requirement_own_bytes(req);
-    match own.some {
+    let outcome: |tp|::OptU64 = match own.some {
         true ->
             match req.has_arrival {
                 true -> {
@@ -93,5 +94,6 @@ public machine requirement_required_bytes(
                 _ -> own
             },
         _ -> own
-    }
+    };
+    outcome
 }

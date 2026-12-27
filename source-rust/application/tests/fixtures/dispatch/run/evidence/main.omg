@@ -21,9 +21,10 @@ machine verify(operations: @Measure<Pair<u8>>, item: @Pair<u8>) -> bool8 {
 machine main() crashes? Trap {
     let pair: Pair<u8> = Pair { label: 37, payload: 5 };
     let operations: Measure<Pair<u8>> = Measure { read: Labels::<u8>::read, rank: Ranks::rank };
-    transition verify(@operations, @pair)
+    let valid: bool8 = verify(@operations, @pair)
         && inspect::<Pair<u8>, Labels<u8>>(@pair) == 37
-        && inspect::<Pair<u8>, Fixed>(@pair) == 91 {
+        && inspect::<Pair<u8>, Fixed>(@pair) == 91;
+    transition valid {
         true -> done(),
         false -> wrong()
     }

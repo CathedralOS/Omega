@@ -50,7 +50,7 @@ public machine with_buffers<const Test: TestFunction>()
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -80,7 +80,7 @@ public machine with_buffers<const Test: TestFunction>()
                             }
                     }
             }
-    }
+    };
 }
 
 machine with_work_buffer<const Test: TestFunction>(
@@ -92,7 +92,7 @@ machine with_work_buffer<const Test: TestFunction>(
     reaches |os_vm|::OsPageMemory
     crashes? Trap
 {
-    transition |children|::workspace_create() {
+    match |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> {
             |scope|::release_buffers(move scope_buffers);
             |planner|::release_dynamic_plan_buffers(move plan_buffers);
@@ -153,7 +153,7 @@ machine with_work_buffer<const Test: TestFunction>(
                         }
                     }
             }
-    }
+    };
 }
 
 machine require_ok(
@@ -961,7 +961,7 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
         @mutable product[..]
     );
     require_ok(buffers.stack.depth == 0 && buffers.work.pending == 1 && !buffers.work.checked);
-    transition returned {
+    match returned {
         |scope|::Return::Joined { result, length } -> {
             require_ok(length == 6);
             require_ok(|children|::retain(1, marker_at(@buffers.host_bufs, 1), result, 0, @product[..], @mutable buffers.work) in |children|::Result::Retained);
@@ -970,7 +970,7 @@ public machine test_nested_aliases_are_checked_before_restoring_parent_siblings(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_nested_return_refuses_an_unmatched_child_without_resuming_the_parent(

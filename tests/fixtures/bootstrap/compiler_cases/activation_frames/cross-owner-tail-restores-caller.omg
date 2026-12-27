@@ -4,5 +4,5 @@ data Cell { value:u8; }
         machine main()->u8 terminates? {
             mutable cell:Cell; cell.value=42;
             let seen:u8=first(7);
-            match seen==7 {true->cell.value, _->0}
+            transition seen==7 {true->cell.value, _->0}
         }

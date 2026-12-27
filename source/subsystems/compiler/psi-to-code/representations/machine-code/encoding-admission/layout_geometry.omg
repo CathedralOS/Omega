@@ -39,14 +39,15 @@ public data BlockOffsetEntry [copy] {
 public machine branch_size(
     arch: u8
 ) -> |cb|::OptU64 {
-    match arch == |tp|::ARCH_X86_64 {
+    let outcome: |cb|::OptU64 = match arch == |tp|::ARCH_X86_64 {
         true -> |cb|::OptU64 { some: true, value: 6u64 },
         false ->
             match arch == |tp|::ARCH_AARCH64 {
                 true -> |cb|::OptU64 { some: true, value: 4u64 },
                 false -> |cb|::OptU64 { some: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine declared_size_matches(
@@ -56,7 +57,7 @@ public machine declared_size_matches(
     max_bytes: u32,
     actual: u64
 ) -> bool8 {
-    match is_exact {
+    transition is_exact {
         true -> actual == (min_or_exact as u64),
         false -> actual >= (min_or_exact as u64) && (!has_max || actual <= (max_bytes as u64))
     }
@@ -66,7 +67,7 @@ public machine byte_displacement(
     target: u64,
     base: u64
 ) -> OptI64 {
-    match target >= base {
+    let outcome: OptI64 = match target >= base {
         true -> {
             let diff: u64 = target -base;
             match diff <= 9223372036854775807u64 {
@@ -85,7 +86,8 @@ public machine byte_displacement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine aarch64_cond_branch_in_range(
@@ -108,7 +110,8 @@ public machine resolve_trampolines_and_elide_into(
     blocks: @[TrampolineBlock]
 ) -> bool8 {
     let block_count: u64 = blocks.length;
-    transition block_count > out_exits.length || block_count > next_indices.length || block_count > exit_block_indices.length || block_count > path_scratch.length {
+    let outcome: bool8 = match block_count > out_exits.length || block_count > next_indices.length || block_count > exit_block_indices.length
+            || block_count > path_scratch.length {
         true -> false,
         false -> {
             let has_forward: bool8 = init_states(out_exits, next_indices, exit_block_indices, blocks, 0u64, block_count, false);
@@ -119,7 +122,8 @@ public machine resolve_trampolines_and_elide_into(
             elide_backward(out_exits, @exit_block_indices[..], blocks, block_count);
             true
         }
-    }
+    };
+    outcome
 
     machine init_states(
         exits: @mutable [TrampolineExit],
@@ -132,8 +136,9 @@ public machine resolve_trampolines_and_elide_into(
     ) -> bool8
         requires block_count <= exits.length && block_count <= next_indices.length && block_count <= exit_block_indices.length && block_count ==
         blocks.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        let outcome: bool8 = match block_index < block_count {
             true -> {
                 let block: TrampolineBlock = blocks[block_index];
                 let is_trampoline: bool8 = block.zero_body && block.has_deferred_jump && block.jump_target_idx < block_count && block.jump_target_idx != block_index;
@@ -162,7 +167,8 @@ public machine resolve_trampolines_and_elide_into(
                 init_states(exits, next_indices, exit_block_indices, blocks, block_index + 1u64, block_count, has_forward || is_trampoline)
             },
             false -> has_forward
-        }
+        };
+        outcome
     }
 
     machine walk_chain(
@@ -181,8 +187,9 @@ public machine resolve_trampolines_and_elide_into(
             && current_index < block_count
             && path_length <= path_scratch.length
         ensures result.path_len <= path_scratch.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: TrampolineWalkRes = match remaining_steps > 0u64 {
             true -> {
                 let current_exit: TrampolineExit = exits[current_index];
                 match current_exit.state == STATE_FORWARD {
@@ -253,7 +260,8 @@ public machine resolve_trampolines_and_elide_into(
                     exit_block_idx: TRAMP_NONE,
                     path_len: path_length
                 }
-        }
+        };
+        outcome
     }
 
     machine apply_path(
@@ -266,8 +274,9 @@ public machine resolve_trampolines_and_elide_into(
         resolved_block_index: u64
     )
         requires path_length <= path_scratch.length && path_index <= path_length
-        terminates by path_length - path_index {
-        transition path_index < path_length {
+        terminates by path_length - path_index
+    {
+        match path_index < path_length {
             true -> {
                 let node_index: u64 = path_scratch[path_index];
                 match node_index < exits.length && node_index < exit_block_indices.length {
@@ -280,7 +289,7 @@ public machine resolve_trampolines_and_elide_into(
                 apply_path(exits, exit_block_indices, path_scratch, path_index + 1u64, path_length, resolved_exit, resolved_block_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine resolve_all(
@@ -296,8 +305,9 @@ public machine resolve_trampolines_and_elide_into(
             && block_count <= exit_block_indices.length
             && block_count <= path_scratch.length
             && start_index <= block_count
-        terminates by block_count - start_index {
-        transition start_index < block_count {
+        terminates by block_count - start_index
+    {
+        match start_index < block_count {
             true -> {
                 match exits[start_index].state == STATE_FORWARD {
                     true -> {
@@ -318,7 +328,7 @@ public machine resolve_trampolines_and_elide_into(
                 resolve_all(exits, next_indices, exit_block_indices, path_scratch, start_index + 1u64, block_count)
             },
             false -> {}
-        }
+        };
     }
 
     machine elide_backward(
@@ -328,7 +338,8 @@ public machine resolve_trampolines_and_elide_into(
         block_count: u64
     )
         requires block_count <= exits.length && block_count <= exit_block_indices.length && block_count ==
-        blocks.length {
+        blocks.length
+    {
         step(exits, exit_block_indices, blocks, block_count, block_count)
 
         machine step(
@@ -344,8 +355,9 @@ public machine resolve_trampolines_and_elide_into(
             requires remaining_blocks <=
             blocks.length && at_end_limit <=
             blocks.length
-            terminates by remaining_blocks {
-            transition remaining_blocks > 0u64 {
+            terminates by remaining_blocks
+        {
+            match remaining_blocks > 0u64 {
                 true -> {
                     let block_index: u64 = remaining_blocks - 1u64;
                     let block: TrampolineBlock = blocks[block_index];
@@ -373,7 +385,7 @@ public machine resolve_trampolines_and_elide_into(
                     step(exits, exit_block_indices, blocks, next_limit, remaining_blocks - 1u64)
                 },
                 false -> {}
-            }
+            };
         }
     }
 }
@@ -389,7 +401,7 @@ public machine insert_block_offset_into(
     block_id: u32,
     offset: u64
 ) -> BlockOffsetInsertOutcome {
-    transition entry_count >= entries.length {
+    let outcome: BlockOffsetInsertOutcome = match entry_count >= entries.length {
         true -> BlockOffsetInsertOutcome { inserted: false, count: entry_count },
         false ->
             match entry_count == 0u64 || entries[entry_count - 1u64].block_id < block_id {
@@ -409,7 +421,8 @@ public machine insert_block_offset_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_insert_slot(
         entries: @[BlockOffsetEntry],
@@ -419,8 +432,9 @@ public machine insert_block_offset_into(
     ) -> u64
         requires high_index <= entries.length && low_index <= high_index
         ensures result <= high_index
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: u64 = match low_index < high_index {
             false -> low_index,
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -435,7 +449,8 @@ public machine insert_block_offset_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -444,14 +459,15 @@ public machine insert_block_offset_into(
         position: u64
     )
         requires slot_index <= position && position < entries.length
-        terminates by position - slot_index {
-        transition position > slot_index {
+        terminates by position - slot_index
+    {
+        match position > slot_index {
             true -> {
                 entries[position] = entries[position - 1u64];
                 shift_right(entries, slot_index, position - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -460,7 +476,7 @@ public machine lookup_block_offset_slice(
     entry_count: u64,
     block_id: u32
 ) -> |cb|::OptU64 {
-    transition entry_count > entries.length {
+    let outcome: |cb|::OptU64 = match entry_count > entries.length {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> {
             let direct_index: u64 = block_id as u64;
@@ -469,7 +485,8 @@ public machine lookup_block_offset_slice(
                 false -> binary_search(entries, 0u64, entry_count, block_id)
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search(
         entries: @[BlockOffsetEntry],
@@ -478,8 +495,9 @@ public machine lookup_block_offset_slice(
         block_id: u32
     ) -> |cb|::OptU64
         requires high_index <= entries.length && low_index <= high_index
-        terminates by high_index - low_index {
-        transition low_index < high_index {
+        terminates by high_index - low_index
+    {
+        let outcome: |cb|::OptU64 = match low_index < high_index {
             false -> |cb|::OptU64 { some: false, value: 0u64 },
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -500,7 +518,8 @@ public machine lookup_block_offset_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -533,8 +552,9 @@ machine probe_widened_overflow_contains(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step {
-    transition (probe_step < overflow_slots.length) {
+    terminates by overflow_slots.length - probe_step
+{
+    let outcome: bool8 = match (probe_step < overflow_slots.length) {
         false -> false,
         true -> {
             let slot_count: u64 = overflow_slots.length;
@@ -553,7 +573,8 @@ machine probe_widened_overflow_contains(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_widened_overflow_insert(
@@ -566,8 +587,9 @@ machine probe_widened_overflow_insert(
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
     requires probe_step <= overflow_slots.length
-    terminates by overflow_slots.length - probe_step {
-    transition (probe_step < overflow_slots.length) {
+    terminates by overflow_slots.length - probe_step
+{
+    let outcome: bool8 = match (probe_step < overflow_slots.length) {
         false -> false,
         true -> {
             let slot_count: u64 = overflow_slots.length;
@@ -589,7 +611,8 @@ machine probe_widened_overflow_insert(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine widened_branch_insert(
@@ -597,7 +620,7 @@ public machine widened_branch_insert(
     overflow_slots: @mutable [u32],
     instruction_id: u32
 ) -> bool8 {
-    match instruction_id < 256u32 {
+    let outcome: bool8 = match instruction_id < 256u32 {
         true -> {
             let raw: u64 = instruction_id as u64;
             let word_index: u64 = raw >> 6u64;
@@ -613,7 +636,8 @@ public machine widened_branch_insert(
                     probe_widened_overflow_insert(overflow_slots, instruction_id, start_slot, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine widened_branch_contains(
@@ -621,7 +645,7 @@ public machine widened_branch_contains(
     overflow_slots: @[u32],
     instruction_id: u32
 ) -> bool8 {
-    match instruction_id < 256u32 {
+    let outcome: bool8 = match instruction_id < 256u32 {
         true -> {
             let raw: u64 = instruction_id as u64;
             let word_index: u64 = raw >> 6u64;
@@ -636,5 +660,6 @@ public machine widened_branch_contains(
                     probe_widened_overflow_contains(overflow_slots, instruction_id, start_slot, 0u64)
                 }
             }
-    }
+    };
+    outcome
 }

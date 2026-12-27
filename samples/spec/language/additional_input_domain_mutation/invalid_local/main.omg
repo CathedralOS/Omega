@@ -25,10 +25,10 @@ machine observed_exit(
 
 machine main()
     crashes? Trap {
-    transition observed_exit() == 0 {
+    match observed_exit() == 0 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

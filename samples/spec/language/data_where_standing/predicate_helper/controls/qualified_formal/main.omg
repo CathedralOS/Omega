@@ -42,10 +42,10 @@ public machine main()
     crashes? Trap {
     let counter: Counter = produce(60);
     let low: Counter = produce(-2147483648);
-    transition counter.before == 17 && counter.after == 53 && low.before == 17 && low.after == 53 && compute(@counter) == 130 && compute(@low) == -2147483578 {
+    match counter.before == 17 && counter.after == 53 && low.before == 17 && low.after == 53 && compute(@counter) == 130 && compute(@low) == -2147483578 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

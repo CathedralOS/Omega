@@ -24,10 +24,10 @@ public machine main()
     terminates? {
     mutable owner: |api|::Window;
     mutable reader: |api|::Window;
-    transition |api|::WindowHost::open(@mutable owner, 64, 48) {
+    match |api|::WindowHost::open(@mutable owner, 64, 48) {
         false -> |process|::ProcessExit::exit_process(77),
         true -> {
-            transition |api|::WindowHost::open(@mutable reader, 64, 48) {
+            match |api|::WindowHost::open(@mutable reader, 64, 48) {
                 false -> {
                     |api|::WindowHost::close(@mutable owner);
                     crash Trap;
@@ -36,7 +36,7 @@ public machine main()
                     let ok: bool8 = round_trip(@mutable owner, @mutable reader);
                     |api|::WindowHost::close(@mutable reader);
                     |api|::WindowHost::close(@mutable owner);
-                    transition ok {
+                    match ok {
                         true -> {},
                         false -> {
                             crash Trap;
@@ -45,7 +45,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 }
 
 // Never replace the user's CLIPBOARD. Both windows use a private selection.
@@ -82,16 +82,17 @@ machine transfer(
     mutable event: |api|::Event;
     let requested: bool8 = |selection|::request(reader, atoms);
     _ = Test::sync(reader.display, 0);
-    transition requested && take(owner, @mutable event, |api|::SELECTION_REQUEST, 128) && |selection|::respond(owner, atoms, @event, text) == accepted {
+    let outcome: i64 = match requested && take(owner, @mutable event, |api|::SELECTION_REQUEST, 128) && |selection|::respond(owner, atoms, @event, text) == accepted {
         true -> {
             _ = Test::sync(owner.display, 0);
-            transition take(reader, @mutable event, |api|::SELECTION_NOTIFY, 128) {
+            match take(reader, @mutable event, |api|::SELECTION_NOTIFY, 128) {
                 true -> |selection|::read(reader, atoms, @event, output),
                 false -> 0
             }
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine take(
@@ -101,8 +102,9 @@ machine take(
     remaining: u32
 ) -> bool8
     terminates? {
+    let condition_met: bool8 = |api|::WindowHost::poll(window, event) && event.kind == kind;
     transition {
-        |api|::WindowHost::poll(window, event) && event.kind == kind -> true,
+        condition_met -> true,
         remaining > 0 -> take(window, event, kind, remaining - 1),
         _ -> false
     }

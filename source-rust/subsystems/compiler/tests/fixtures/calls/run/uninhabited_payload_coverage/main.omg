@@ -6,13 +6,13 @@ public data Outcome<T, E> {
 }
 
 public machine take_value(outcome: Outcome<u32, |never|::Never>) -> u32 {
-    match outcome {
+    transition outcome {
         Outcome::Ok { value } -> value
     }
 }
 
 public machine read_value(outcome: @Outcome<u32, |never|::Never>) -> u32 {
-    match outcome {
+    transition outcome {
         Outcome::Ok { value } -> value
     }
 }

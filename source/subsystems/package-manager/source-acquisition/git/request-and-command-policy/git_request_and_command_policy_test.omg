@@ -8,7 +8,8 @@ public trait GitRequestAndCommandPolicyTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_single_pass_git_revision_validation()
     satisfies GitRequestAndCommandPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty revision -> REV_EMPTY
     let empty: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice("", 64u64);
     assert_true(empty.err == |gp|::REV_EMPTY);
@@ -60,7 +62,8 @@ public machine test_single_pass_git_revision_validation()
 
 public machine test_transport_policy_zero_alloc_config()
     satisfies GitRequestAndCommandPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let https_pol: |gp|::SealedTransportPolicy = |gp|::sealed_transport_policy(|gp|::TRANSPORT_HTTPS, false);
     assert_true(https_pol.allow_https == |gp|::ALLOW_ALWAYS);
     assert_true(https_pol.allow_ssh == |gp|::ALLOW_ALWAYS);
@@ -84,7 +87,8 @@ public machine test_transport_policy_zero_alloc_config()
 
 public machine test_command_and_cache_reconciliation_precedence()
     satisfies GitRequestAndCommandPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Cleanup failure outranks budget expiry
     assert_true(|gp|::reconcile_git_command_result(|gp|::OUTCOME_CLEANUP_FAILED, |gp|::OUTCOME_BUDGET_EXPIRED) == |gp|::OUTCOME_CLEANUP_FAILED);
     // Budget expiry outranks ordinary command failure and success
@@ -105,8 +109,9 @@ machine fill_long_revision_96_loop(
     index: u64
 )
     requires buffer.length == 96u64 && index <= 96u64
-    terminates by 96u64 - index {
-    transition (index >= 96u64) {
+    terminates by 96u64 - index
+{
+    match (index >= 96u64) {
         true -> {},
         false -> {
             // "aaaaaaa/aaaaaaa/.../aaaaaaa" (96 bytes, valid ref segments)
@@ -116,12 +121,13 @@ machine fill_long_revision_96_loop(
             };
             fill_long_revision_96_loop(buffer, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_git_revision_96()
     satisfies GitRequestAndCommandPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rev: [u8; 96];
     fill_long_revision_96_loop(@mutable rev[..], 0u64);
     let ok: |gp|::RevisionCheckResult = |gp|::validate_git_revision_slice(@rev[..], 128u64);
@@ -152,7 +158,8 @@ public machine test_unbounded_slice_git_revision_96()
 
 public machine test_hardened_git_policy_gate()
     satisfies GitRequestAndCommandPolicyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let clean: |gp|::HardenedGitPolicySnapshot = |gp|::HardenedGitPolicySnapshot {
         http_follow_redirects: false,
         hooks_path_non_empty: false,

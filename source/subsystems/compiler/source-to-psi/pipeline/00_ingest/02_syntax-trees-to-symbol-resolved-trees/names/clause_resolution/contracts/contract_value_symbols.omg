@@ -54,14 +54,15 @@ public machine type_reference_needs_value_resolution(
     type_ref_kind: u8,
     has_valid_supplied_operand_owner: bool8
 ) -> bool8 {
-    match type_ref_kind == TYPE_REF_UNIT || type_ref_kind == TYPE_REF_CALLABLE {
+    let outcome: bool8 = match type_ref_kind == TYPE_REF_UNIT || type_ref_kind == TYPE_REF_CALLABLE {
         true -> false,
         false ->
             match type_ref_kind == TYPE_REF_NAMED {
                 true -> has_valid_supplied_operand_owner,
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 // Fast-path skip when a callable has no bounds, generic params, value params,
@@ -89,7 +90,7 @@ public machine should_resolve_contract_result_data(
 public machine classify_contract_expr_action(
     expr_kind: u8
 ) -> u8 {
-    match {
+    transition {
         expr_kind == EXPR_LITERAL_OR_BLOCK -> ACTION_DONE,
         expr_kind == EXPR_ATOMIC_BORROW_UNARY -> ACTION_ONE_CHILD,
         expr_kind == EXPR_BINARY_INDEXED_RANGE -> ACTION_TWO_CHILDREN,
@@ -113,7 +114,7 @@ public machine classify_unresolved_contract_call(
     receiver_valid: bool8,
     receiver_is_name_path: bool8
 ) -> u8 {
-    match target_symbol_valid {
+    let outcome: u8 = match target_symbol_valid {
         true -> UNRESOLVED_CLEAR,
         false ->
             match !receiver_valid {
@@ -124,7 +125,8 @@ public machine classify_unresolved_contract_call(
                         false -> UNRESOLVED_EMPTY_OTHER
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Single-segment `result` in a contract binds to the owner state's reserved

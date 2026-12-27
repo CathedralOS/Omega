@@ -217,7 +217,7 @@ fn long_bound_operands_rewrite_on_a_small_stack() {
         ("prefix", format!("{}payload", "~".repeat(8000))),
     ] {
         let source = format!(
-            "machine inspect() {{ match packet {{ Packet {{ payload }} -> {operand}, _ -> 0 }} }}"
+            "machine inspect() {{ match packet {{ Packet {{ payload }} -> {operand}, _ -> 0 }}; }}"
         );
         parse_on_small_stack(label, source).expect("long pattern binding");
     }

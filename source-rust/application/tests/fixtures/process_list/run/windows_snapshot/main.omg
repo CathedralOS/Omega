@@ -22,9 +22,9 @@ public machine main()
         _ -> false
     };
     let full: |listing|::ProcessListResult = |listing|::ProcessListHost::read(@mutable rows[..], @mutable names[..]);
-    transition full {
+    match full {
         |listing|::ProcessListResult::Complete { count, bytes } -> {
-            transition current != 0 && current == |tool_help|::get_current_process_id() && prefix && empty_prefix(small) && empty_prefix(short)
+            match current != 0 && current == |tool_help|::get_current_process_id() && prefix && empty_prefix(small) && empty_prefix(short)
                     && count > 0 && count <= 4096 && bytes <= 262144 && |listing|::ProcessWindowHost::mark_visible(@mutable rows[0..count], 65536)
                     && valid(@rows[0..count], @names[0..bytes], current, 0, 0, false) {
                 true -> {},
@@ -36,7 +36,7 @@ public machine main()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine empty_prefix(
@@ -60,18 +60,24 @@ machine valid(
     terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
 {
     transition index < rows.length {
-        true -> {
+        true -> valid_advance(rows, names, current, index, previous, found),
+        false -> found && previous == names.length
+    }
+
+    machine valid_advance(rows: @[|listing|::ProcessEntry], names: @[u8], current: u32, index: u64, previous: u64, found: bool8) -> bool8
+    reaches |process|::ProcessArguments
+    terminates by (index, rows.length) -> |nat|::Nat::BoundedDistance
+        requires index < rows.length {
             let entry: |listing|::ProcessEntry = rows[index];
             let name: @[u8] = |listing|::name(entry, names);
             let own: bool8 = entry.process_id == current;
-            transition entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
-                    && (!own || (!found && own_name(name))) {
+            let selected_branch: bool8 = entry.name_start == previous && entry.name_end <= names.length && entry.name_end >= previous && name.length == entry.name_end - previous
+                    && (!own || (!found && own_name(name)));
+            transition selected_branch {
                 true -> valid(rows, names, current, index + 1, entry.name_end, found || own),
                 false -> false
             }
-        },
-        false -> found && previous == names.length
-    }
+        }
 }
 
 // The test runner can give this binary a non-ASCII filename. Check the
@@ -82,9 +88,9 @@ machine own_name(
     reaches |process|::ProcessArguments
 {
     mutable path: [u8; 4096];
-    transition |arguments|::ProcessArgumentReader::read_argument(0, @mutable path[..]) {
+    let outcome: bool8 = match |arguments|::ProcessArgumentReader::read_argument(0, @mutable path[..]) {
         |arguments|::ArgumentRead::Ok { length } -> {
-            transition name.length > 0 && name.length <= length && length <= 4096 {
+            match name.length > 0 && name.length <= length && length <= 4096 {
                 true -> {
                     let start: u64 = length - name.length;
                     (start == 0 || path[start - 1] == 92 || path[start - 1] == 47) && equal(@path[start..length], name, 0)
@@ -93,7 +99,8 @@ machine own_name(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine equal(
         actual: @[u8],
@@ -103,14 +110,18 @@ machine own_name(
         terminates by (index, expected.length) -> |nat|::Nat::BoundedDistance
     {
         transition index < actual.length && index < expected.length {
-            true -> {
+            true -> equal_advance(actual, expected, index),
+            false -> actual.length == expected.length
+        }
+
+        machine equal_advance(actual: @[u8], expected: @[u8], index: u64) -> bool8
+        terminates by (index, expected.length) -> |nat|::Nat::BoundedDistance
+            requires index < actual.length && index < expected.length {
                 transition actual[index] == expected[index] {
                     true -> equal(actual, expected, index + 1),
                     false -> false
                 }
-            },
-            false -> actual.length == expected.length
-        }
+            }
     }
 }
 
@@ -122,10 +133,10 @@ public machine check_names()
     let reversed: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 5, name_end: 3, .. };
     let beyond: |listing|::ProcessEntry = |listing|::ProcessEntry { name_start: 0, name_end: 9, .. };
     let view: @[u8] = |listing|::name(middle, names);
-    transition view.length == 2 && view[0] == 206 && view[1] == 169 && |listing|::name(reversed, names).length == 0 && |listing|::name(beyond, names).length == 0 {
+    match view.length == 2 && view[0] == 206 && view[1] == 169 && |listing|::name(reversed, names).length == 0 && |listing|::name(beyond, names).length == 0 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

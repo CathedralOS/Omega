@@ -9,8 +9,9 @@ public trait ComplexityMeasurementsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -27,15 +28,17 @@ machine matches_at_loop(
     requires start <= haystack.length
     requires needle.length <= haystack.length - start
     requires offset <= needle.length
-    terminates by needle.length - offset {
-    match offset < needle.length {
+    terminates by needle.length - offset
+{
+    let outcome: bool8 = match offset < needle.length {
         false -> true,
         true ->
             match haystack[start + offset] == needle[offset] {
                 false -> false,
                 true -> matches_at_loop(haystack, needle, start, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_loop(
@@ -44,8 +47,9 @@ machine contains_loop(
     index: u64
 ) -> bool8
     requires index <= haystack.length
-    terminates by haystack.length - index {
-    match needle.length == 0u64 {
+    terminates by haystack.length - index
+{
+    let outcome: bool8 = match needle.length == 0u64 {
         true -> true,
         false ->
             match index < haystack.length && needle.length <= haystack.length - index {
@@ -56,7 +60,8 @@ machine contains_loop(
                         false -> contains_loop(haystack, needle, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine contains(
@@ -70,7 +75,7 @@ machine err_is(
     actual: |meas|::MeasurementErrorKind,
     expected: |meas|::MeasurementErrorKind
 ) -> bool8 {
-    match actual {
+    let outcome: bool8 = match actual {
         |meas|::MeasurementErrorKind::LegacyPairHeader ->
             match expected {
                 |meas|::MeasurementErrorKind::LegacyPairHeader -> true,
@@ -147,7 +152,8 @@ machine err_is(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine sample_identity(
@@ -183,7 +189,8 @@ machine sample_identity(
 
 public machine test_sibling_and_control_remain_visible()
     satisfies ComplexityMeasurementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
     let identity: |meas|::MeasurementIdentity = sample_identity();
 
@@ -267,7 +274,8 @@ public machine test_sibling_and_control_remain_visible()
 
 public machine test_rejects_legacy_header_identity_mismatches_and_verifies_binaries()
     satisfies ComplexityMeasurementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
     let identity: |meas|::MeasurementIdentity = sample_identity();
 
@@ -449,14 +457,15 @@ machine fill_byte_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_byte_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine copy_slice_loop(
@@ -466,14 +475,15 @@ machine copy_slice_loop(
 )
     requires destination.length == source.length
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     match index < source.length {
         false -> {},
         true -> {
             destination[index] = source[index];
             copy_slice_loop(destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_first_byte_loop(
@@ -483,15 +493,17 @@ machine find_first_byte_loop(
 ) -> u64
     requires index <= buffer.length
     ensures result <= buffer.length
-    terminates by buffer.length - index {
-    match index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: u64 = match index < buffer.length {
         false -> buffer.length,
         true ->
             match buffer[index] == target {
                 true -> index,
                 false -> find_first_byte_loop(buffer, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine all_byte_loop(
@@ -500,20 +512,23 @@ machine all_byte_loop(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    match index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         false -> true,
         true ->
             match buffer[index] == expected {
                 false -> false,
                 true -> all_byte_loop(buffer, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_transactional_output_c1_control_rejection_and_percent_overflow()
     satisfies ComplexityMeasurementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let id_pool: [u8; 400] = "linux_x86_6411111111111111111111111111111111111111111111111111111111111111110.1.0-devunrecordedentryapp::main[m1]2222222222222222222222222222222222222222222222222222222222222222333333333333333333333333333333333333333333333333333333333333333344444444444444444444444444444444444444444444444444444444444444445555555555555555555555555555555555555555555555555555555555555555linux_arm64helperapp::other[m2]";
     let identity: |meas|::MeasurementIdentity = sample_identity();
     mutable seen: [|sum|::TextSpan; 8];

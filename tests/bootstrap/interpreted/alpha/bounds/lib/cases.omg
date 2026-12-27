@@ -33,13 +33,14 @@ machine append_byte(
     value: u8
 ) -> u64
     reaches none {
-    transition offset < buf.length {
+    let outcome: u64 = match offset < buf.length {
         false -> offset,
         true -> {
             buf[offset] = value;
             offset + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine append_bytes(
@@ -61,11 +62,17 @@ machine append_bytes(
         terminates by source.length - index {
         transition index == source.length {
             true -> offset,
-            false -> {
+            false -> walk_advance(buf, offset, source, index)
+        }
+
+        machine walk_advance(buf: @mutable [u8], offset: u64, source: @[u8], index: u64) -> u64
+        requires index <= source.length
+        reaches none
+        terminates by source.length - index
+            requires index != source.length {
                 let next_offset: u64 = append_byte(buf, offset, source[index]);
                 walk(buf, next_offset, source, index + 1u64)
             }
-        }
     }
 }
 
@@ -75,13 +82,14 @@ machine append_word_le(
     word: u64
 ) -> u64
     reaches none {
-    transition buf.length >= 8u64 && offset <= buf.length - 8u64 {
+    let outcome: u64 = match buf.length >= 8u64 && offset <= buf.length - 8u64 {
         false -> offset,
         true -> {
             |byte_obs|::store_u64_le(buf, offset, word);
             offset +% 8u64
         }
-    }
+    };
+    outcome
 }
 
 machine append_imm(
@@ -142,7 +150,14 @@ machine append_put(
         terminates by data.length - index {
         transition index == data.length {
             true -> offset,
-            false -> {
+            false -> walk_advance(buf, offset, address, data, index)
+        }
+
+        machine walk_advance(buf: @mutable [u8], offset: u64, address: u64, data: @[u8], index: u64) -> u64
+        requires index <= data.length
+        reaches none
+        terminates by data.length - index
+            requires index != data.length {
                 let offset1: u64 = append_imm(buf, offset, 200u8, address +% index);
                 let offset2: u64 = append_imm(buf, offset1, 201u8, data [index] as u64);
                 let offset3: u64 = append_byte(buf, offset2, 0x09u8);
@@ -150,7 +165,6 @@ machine append_put(
                 let offset5: u64 = append_byte(buf, offset4, 0xC9u8);
                 walk(buf, offset5, address, data, index + 1u64)
             }
-        }
     }
 }
 
@@ -178,7 +192,7 @@ machine opcode_instruction_bytes(
 ) -> u64
     requires opcode <= 20u64
     reaches none {
-    match opcode {
+    let outcome: u64 = match opcode {
         0u64 -> {
             out_ins[0] = 0x00u8;
             out_ins[1] = 0xFFu8;
@@ -233,7 +247,8 @@ machine opcode_instruction_bytes(
             out_ins[2] = 0x01u8;
             3u64
         }
-    }
+    };
+    outcome
 }
 
 machine opcode_success_on_exact(
@@ -304,13 +319,13 @@ public machine build_base_case(
 ) -> bool8
     reaches none {
     setup_base_header(case_buf);
-    transition index < 42u64 {
+    let outcome: bool8 = match index < 42u64 {
         true -> build_opcode_boundary_case(index / 2u64, (index % 2u64) == 1u64, case_buf),
         false -> {
-            transition index < 45u64 {
+            match index < 45u64 {
                 true -> build_fetch_case(index - 42u64, case_buf),
                 false -> {
-                    transition index == 45u64 {
+                    match index == 45u64 {
                         true -> {
                             set_name(case_buf, "unknown-final-byte");
                             let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
@@ -327,7 +342,8 @@ public machine build_base_case(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine build_opcode_boundary_case(
         opcode: u64,
@@ -335,12 +351,12 @@ public machine build_base_case(
         case_buf: @mutable BoundsCaseBuf
     ) -> bool8
         reaches none {
-        transition opcode <= 20u64 {
+        let outcome: bool8 = match opcode <= 20u64 {
             false -> false,
             true -> {
                 mutable ins: [u8; 16];
                 let ins_len: u64 = opcode_instruction_bytes(opcode, @mutable ins);
-                transition ins_len > 0u64 && ins_len <= 16u64 {
+                match ins_len > 0u64 && ins_len <= 16u64 {
                     false -> false,
                     true -> {
                         let p1: u64 = append_prefix(@mutable case_buf.tape[..], 0u64);
@@ -386,7 +402,8 @@ public machine build_base_case(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_fetch_case(
@@ -423,7 +440,7 @@ public machine build_base_case(
     ) -> bool8
         requires index >= 46u64
         reaches none {
-        transition index < 50u64 {
+        let outcome: bool8 = match index < 50u64 {
             true -> {
                 let opcode: u64 = 13u64 + (index - 46u64);
                 set_name_with_hex2(case_buf, "untaken-", opcode, "");
@@ -448,12 +465,13 @@ public machine build_base_case(
                 true
             },
             false -> {
-                transition index < 64u64 {
+                match index < 64u64 {
                     true -> build_data_trap_case(index - 50u64, case_buf),
                     false -> build_base_case_tier_three(index, case_buf)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_data_trap_case(
@@ -531,7 +549,7 @@ public machine build_base_case(
         case_buf: @mutable BoundsCaseBuf
     ) -> bool8
         reaches none {
-        match index {
+        let outcome: bool8 = match index {
             64u64 -> build_data_exact(1u64, 9u8, 8u8, 0x41u64, "data-1-exact", case_buf),
             65u64 -> build_data_exact(8u64, 11u8, 10u8, 0x8877665544332241u64, "data-8-exact", case_buf),
             66u64 -> {
@@ -621,7 +639,8 @@ public machine build_base_case(
                 true
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine build_data_exact(
@@ -695,12 +714,18 @@ public machine build_base_case(
         terminates by 8u64 - offset {
         transition offset == 8u64 {
             true -> start_offset,
-            false -> {
+            false -> append_read_loop_advance(buf, start_offset, base_addr, offset)
+        }
+
+        machine append_read_loop_advance(buf: @mutable [u8], start_offset: u64, base_addr: u64, offset: u64) -> u64
+        requires offset <= 8u64
+        reaches none
+        terminates by 8u64 - offset
+            requires offset != 8u64 {
                 let imm_end: u64 = append_imm(buf, start_offset, 1u8, base_addr +% offset);
                 let tail_end: u64 = append_bytes(buf, imm_end, "\x08\x03\x01\x12\x03");
                 append_read_loop(buf, tail_end, base_addr, offset + 1u64)
             }
-        }
     }
 }
 
@@ -711,7 +736,7 @@ public machine build_stack_case(
     reaches none {
     setup_base_header(case_buf);
     let loc: u64 = STACK_ORIGIN + 4096u64;
-    match index {
+    let outcome: bool8 = match index {
         0u64 -> build_call_stack(false, "call-stack-exact", case_buf, loc),
         1u64 -> build_call_stack(true, "call-stack-adjacent", case_buf, loc),
         2u64 -> build_ret_stack(false, "ret-stack-exact", case_buf),
@@ -736,7 +761,8 @@ public machine build_stack_case(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 
     machine build_call_stack(
         adjacent: bool8,

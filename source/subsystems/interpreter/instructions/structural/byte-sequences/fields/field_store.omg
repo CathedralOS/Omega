@@ -38,31 +38,32 @@ public machine readable_byte_field_capacity(
     capacity: u64
 ) -> ReadableFieldResult {
     let bounded_readable: bool8 = carrier_access == ACCESS_NONE || carrier_access == ACCESS_OWNED || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
-    transition (carrier_kind == CARRIER_BOUNDED_OWNED) {
+    let outcome: ReadableFieldResult = match (carrier_kind == CARRIER_BOUNDED_OWNED) {
         true -> {
-            transition (bounded_readable) {
+            match (bounded_readable) {
                 true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
                 false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
             }
         },
         false -> {
-            transition (carrier_kind == CARRIER_BORROWED_VIEW) {
+            match (carrier_kind == CARRIER_BORROWED_VIEW) {
                 true -> {
                     let readable: bool8 = carrier_access == ACCESS_NONE || carrier_access == ACCESS_SHARED || carrier_access == ACCESS_MUTABLE;
-                    transition (readable) {
+                    match (readable) {
                         true -> ReadableFieldResult { ok: true, has_capacity: false, capacity: 0u64 },
                         false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
                     }
                 },
                 false -> {
-                    transition (carrier_kind == CARRIER_BOUNDED_VIEW && bounded_readable) {
+                    match (carrier_kind == CARRIER_BOUNDED_VIEW && bounded_readable) {
                         true -> ReadableFieldResult { ok: true, has_capacity: true, capacity: capacity },
                         false -> ReadableFieldResult { ok: false, has_capacity: false, capacity: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `execute_structural_byte_sequence_field_store` validation.
@@ -79,13 +80,13 @@ machine access_covers(
 ) -> bool8 {
     let valid_source: bool8 = source_access >= ACCESS_OWNED && source_access <= ACCESS_WRITE_ONLY;
     let valid_req: bool8 = requested >= ACCESS_OWNED && requested <= ACCESS_WRITE_ONLY;
-    transition (!valid_source || !valid_req) {
+    let outcome: bool8 = match (!valid_source || !valid_req) {
         true -> false,
         false -> {
-            transition (source_access == requested) {
+            match (source_access == requested) {
                 true -> true,
                 false -> {
-                    transition (source_access == ACCESS_OWNED) {
+                    match (source_access == ACCESS_OWNED) {
                         true -> true,
                         false -> {
                             source_access == ACCESS_MUTABLE && (requested == ACCESS_SHARED || requested == ACCESS_WRITE_ONLY)
@@ -94,7 +95,8 @@ machine access_covers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resolve_byte_field_carrier` access/referent/element-view guards.
@@ -106,19 +108,19 @@ public machine byte_field_access_policy(
     length_metadata: bool8,
     path_has_referent: bool8
 ) -> bool8 {
-    transition (root_access < ACCESS_OWNED || root_access > ACCESS_WRITE_ONLY) {
+    let outcome: bool8 = match (root_access < ACCESS_OWNED || root_access > ACCESS_WRITE_ONLY) {
         true -> false,
         false -> {
-            transition (length_metadata && root_access == ACCESS_WRITE_ONLY && path_has_referent) {
+            match (length_metadata && root_access == ACCESS_WRITE_ONLY && path_has_referent) {
                 true -> false,
                 false -> {
-                    transition (is_element_view_root) {
+                    match (is_element_view_root) {
                         true -> {
                             !(parameter_root && requires_mutation && root_access != ACCESS_MUTABLE)
                         },
                         false -> {
                             let want_write_only: bool8 = requires_mutation || (length_metadata && root_access == ACCESS_WRITE_ONLY);
-                            transition (want_write_only) {
+                            match (want_write_only) {
                                 true -> access_covers(root_access, ACCESS_WRITE_ONLY),
                                 false -> access_covers(root_access, ACCESS_SHARED)
                             }
@@ -127,5 +129,6 @@ public machine byte_field_access_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }

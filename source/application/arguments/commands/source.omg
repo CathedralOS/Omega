@@ -15,10 +15,11 @@ machine finish_parse(
     request: |request|::Invocation
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     mutable extra: [u8; 9];
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, @mutable extra[..], literal);
-    match next {
+    transition next {
         |argv|::ArgumentRead::End -> request,
         _ -> |request|::Invocation::ParseUsage
     }
@@ -30,16 +31,17 @@ machine parse_file(
     literal: bool8
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, literal);
-    transition first {
+    let outcome: |request|::Invocation = match first {
         |argv|::ArgumentRead::End -> |request|::Invocation::ParseUsage,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0..length];
-                    transition {
+                    match {
                         literal -> finish_parse(args, true, |request|::Invocation::ParseSource { length: length }),
                         |tokens|::bytes_equal(token, "--") -> parse_file(args, output, true),
                         |tokens|::bytes_equal(token, "--help") -> finish_parse(args, false, |request|::Invocation::ParseHelp),
@@ -50,7 +52,8 @@ machine parse_file(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine parse_format(
@@ -60,8 +63,9 @@ machine parse_format(
     options: @mutable |format|::Options
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
-    transition |cursor|::next_argument(args, output, options.literal) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, options.literal) {
         |argv|::ArgumentRead::End ->
             match options.selection {
                 |format|::Selection::Missing -> |request|::Invocation::FormatUsage,
@@ -74,14 +78,15 @@ machine parse_format(
                     }
             },
         |argv|::ArgumentRead::Ok { length } -> {
-            transition {
+            match {
                 length > output.length -> |request|::Invocation::ReadError,
                 !|format|::take(options, @output[..length]) -> |request|::Invocation::FormatUsage,
                 _ -> parse_format(args, output, start_index, options)
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine source_command(
@@ -89,16 +94,17 @@ public machine source_command(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition action {
+    let outcome: |request|::Invocation = match action {
         |argv|::ArgumentRead::End -> |request|::Invocation::MissingSource,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let command: |tokens|::SourceSubcommand = |tokens|::classify_source_subcommand(true, @output[0..length]);
-                    transition command {
+                    match command {
                         |tokens|::SourceSubcommand::Parse -> parse_file(args, output, false),
                         |tokens|::SourceSubcommand::Format -> {
                             let start_index: u64 = args.index;
@@ -116,5 +122,6 @@ public machine source_command(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }

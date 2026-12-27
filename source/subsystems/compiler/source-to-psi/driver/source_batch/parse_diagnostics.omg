@@ -20,8 +20,9 @@ public machine parse(
     message: @mutable [u8]
 ) -> Result
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |syntax|::parse_text(source, page) {
+    crashes? Trap
+{
+    let outcome: Result = match |syntax|::parse_text(source, page) {
         |syntax|::ParseResult::Complete -> Result::Complete,
         |syntax|::ParseResult::TokenCapacity -> Result::TokenCapacity,
         |syntax|::ParseResult::Incomplete -> Result::Incomplete,
@@ -37,5 +38,6 @@ public machine parse(
                 end: error.end,
                 written: |expected|::error_message(source, error, message)
             }
-    }
+    };
+    outcome
 }

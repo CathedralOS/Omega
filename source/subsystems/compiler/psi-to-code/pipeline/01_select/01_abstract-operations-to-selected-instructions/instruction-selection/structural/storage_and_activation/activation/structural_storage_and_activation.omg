@@ -63,8 +63,8 @@ public machine plan_establish_activation_claim(
         alignment: 0u64,
         descriptor_len_offset: 0u64
     };
-    match case_count != 2u64 || established_pos != 0u64 || rejected_pos != 1u64 || est_field_count != 1u64 || rej_field_count != 0u64 || !committed_is_u64
-            || layout_bytes > 4294967288u64 || bound > 4294967295u64 || descriptor_offset > 4294967287u64 {
+    let outcome: ActivationEstablishPlan = match case_count != 2u64 || established_pos != 0u64 || rejected_pos != 1u64 || est_field_count != 1u64
+            || rej_field_count != 0u64 || !committed_is_u64 || layout_bytes > 4294967288u64 || bound > 4294967295u64 || descriptor_offset > 4294967287u64 {
         true -> invalid,
         false -> {
             let backing_offset: u64 = ((layout_bytes + 7u64) / 8u64) * 8u64;
@@ -86,7 +86,8 @@ public machine plan_establish_activation_claim(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_activation_division(
@@ -96,7 +97,8 @@ public machine plan_activation_division(
     case_count: u64,
     case0_field_count: u64
 ) -> ActivationDivisionPlan {
-    match tag_byte_size != 4u64 || !has_ordinal_tags || case_count != 2u64 || case0_field_count == 0u64 || case0_field_count > 4294967295u64 {
+    let outcome: ActivationDivisionPlan = match tag_byte_size != 4u64 || !has_ordinal_tags || case_count != 2u64 || case0_field_count == 0u64
+            || case0_field_count > 4294967295u64 {
         true -> ActivationDivisionPlan { valid: false, fields_populated: 0u64, stores_emitted: 0u64 },
         false -> {
             let fields: u64 = match is_split {
@@ -109,7 +111,8 @@ public machine plan_activation_division(
                 stores_emitted: fields * 2u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_op_loop(
@@ -120,15 +123,17 @@ machine contains_op_loop(
 ) -> bool8
     requires op_len <= existing_ops.length
     requires index <= op_len
-    terminates by op_len - index {
-    match index >= op_len {
+    terminates by op_len - index
+{
+    let outcome: bool8 = match index >= op_len {
         true -> false,
         false ->
             match existing_ops[index] == target_op {
                 true -> true,
                 false -> contains_op_loop(existing_ops, op_len, index + 1u64, target_op)
             }
-    }
+    };
+    outcome
 }
 
 public machine reserve_boundary_scratch(
@@ -137,7 +142,7 @@ public machine reserve_boundary_scratch(
     op_id: u64,
     byte_size: u64
 ) -> u64 {
-    match byte_size == 0u64 || op_len >= existing_ops.length {
+    let outcome: u64 = match byte_size == 0u64 || op_len >= existing_ops.length {
         true -> 0u64,
         false ->
             match contains_op_loop(existing_ops, op_len, 0u64, op_id) {
@@ -147,13 +152,14 @@ public machine reserve_boundary_scratch(
                     op_len + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_fixed_array_presentation(
     descriptor_byte_size: u64
 ) -> FixedArrayPresentation {
-    match descriptor_byte_size == 16u64 {
+    let outcome: FixedArrayPresentation = match descriptor_byte_size == 16u64 {
         true -> FixedArrayPresentation {
                 kind: PRESENT_WORDS,
                 needs_local_slot: false,
@@ -172,13 +178,14 @@ public machine plan_fixed_array_presentation(
                         slot_byte_size: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine plan_byte_field_presentation(
     field_offset: u64
 ) -> ByteFieldPresentation {
-    match field_offset > 4294967287u64 {
+    transition field_offset > 4294967287u64 {
         true -> ByteFieldPresentation { valid: false, length_offset: 0u64, data_offset: 0u64 },
         false -> ByteFieldPresentation {
                 valid: true,
@@ -192,7 +199,7 @@ public machine plan_native_code_layout_establish(
     input_valid: bool8,
     has_scalar_result: bool8
 ) -> NativeCodeLayoutPlan {
-    match input_valid && !has_scalar_result {
+    transition input_valid && !has_scalar_result {
         true -> NativeCodeLayoutPlan {
                 valid: true,
                 slot_bytes: 24u64,
@@ -212,12 +219,13 @@ public machine plan_structural_local_establish(
     is_deferred: bool8,
     is_overwritten_before_read: bool8
 ) -> u64 {
-    match is_deferred {
+    let outcome: u64 = match is_deferred {
         true -> LOCAL_INIT_DEFERRED,
         false ->
             match is_overwritten_before_read {
                 true -> LOCAL_INIT_COVERED,
                 false -> LOCAL_INIT_FULL
             }
-    }
+    };
+    outcome
 }

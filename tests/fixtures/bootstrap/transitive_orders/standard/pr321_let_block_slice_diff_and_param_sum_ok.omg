@@ -17,7 +17,7 @@ machine sum_suffix(
     after: @[u8]
 ) -> u64
     requires after.length <= 1073741824u64 {
-    match outer.length < after.length && before.length == after.length - outer.length - 1u64 {
+    let outcome: u64 = match outer.length < after.length && before.length == after.length - outer.length - 1u64 {
         false -> 0u64,
         true -> {
             let tag: u64 = outer.length;
@@ -27,7 +27,8 @@ machine sum_suffix(
                 _ -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pad_up(
@@ -37,7 +38,7 @@ machine pad_up(
     requires alignment >= 1u64 && alignment <= 65536u64 && value <= 2147483648u64
     ensures result >= value && result <= value + alignment {
     let rem: u64 = value % alignment;
-    match rem == 0u64 {
+    transition rem == 0u64 {
         true -> value,
         false -> value + (alignment - rem)
     }
@@ -59,7 +60,7 @@ public machine main(
     let after: [u8; 6] = [1u8, 2u8, 9u8, 3u8, 4u8, 5u8];
     let s: u64 = sum_suffix(@outer[..], @before[..], @after[..]);
     let total: u64 = use_pad(35u64, 16u64);
-    match s == 5u64 && total == 112u64 {
+    transition s == 5u64 && total == 112u64 {
         true -> 42u8,
         _ -> 1u8
     }

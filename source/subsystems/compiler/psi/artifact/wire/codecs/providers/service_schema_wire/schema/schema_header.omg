@@ -26,7 +26,7 @@ public machine decode(
 ) -> Decoded {
     let declaration: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
     let application: |wire|::ReadU32 = |wire|::read_u32_le(input, declaration.offset);
-    match declaration.code == |wire|::OK && application.code == |wire|::OK {
+    let outcome: Decoded = match declaration.code == |wire|::OK && application.code == |wire|::OK {
         true -> {
             let parsed: Decoded = decode_surface(input, application.offset, declaration.value, application.value, identities);
             match parsed.code == |wire|::OK {
@@ -35,7 +35,8 @@ public machine decode(
             }
         },
         false -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. }
-    }
+    };
+    outcome
 }
 
 // A normalized surface owns its own identity table. Only the enclosing
@@ -48,16 +49,16 @@ public machine decode_surface(
     identities: @mutable [|wire|::ByteSpan]
 ) -> Decoded {
     let name: |wire|::ReadU32 = |wire|::read_u32_le(input, offset);
-    transition {
+    let outcome: Decoded = match {
         name.code != |wire|::OK -> Decoded { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
         _ -> {
             let table: |wire|::DecodeIdentityTableSummary = |wire|::decode_identity_table_stream(input, name.offset, identities);
-            transition table.code != |wire|::OK {
+            match table.code != |wire|::OK {
                 true -> Decoded { code: table.code, offset: offset, .. },
                 false -> {
                     let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, table.offset);
                     let receivers: |wire|::ReadU32 = |wire|::read_u32_le(input, package.offset);
-                    transition {
+                    match {
                         package.code != |wire|::OK -> Decoded { code: package.code, offset: offset, .. },
                         receivers.code != |wire|::OK -> Decoded { code: receivers.code, offset: offset, .. },
                         _ ->
@@ -78,7 +79,8 @@ public machine decode_surface(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The receiver count and package are included in the fixed cost before
@@ -90,13 +92,14 @@ machine check_identities(
     remaining: u64
 ) -> u32
     requires index <= identities.length
-    terminates by identities.length - index {
-    transition index < identities.length {
+    terminates by identities.length - index
+{
+    let outcome: u32 = match index < identities.length {
         false -> |wire|::OK,
         true -> {
             let start: u64 = identities[index].start;
             let size: u64 = identities[index].len;
-            transition {
+            match {
                 size > |wire|::MAX_SERVICE_IDENTITY_BYTES -> |wire|::ERR_STRING_TOO_LONG,
                 start > text.length || size > text.length - start || start > 18446744073709551615u64 - size -> |wire|::ERR_UNEXPECTED_END,
                 !|observation|::valid_utf8(@text[start..start + size]) -> |wire|::ERR_INVALID_UTF8,
@@ -105,7 +108,8 @@ machine check_identities(
                 _ -> check_identities(text, identities, index + 1, remaining - 4 - size)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_identities(
@@ -116,15 +120,17 @@ machine write_identities(
     index: u64
 ) -> |wire|::WireCursor
     requires index <= identities.length
-    terminates by identities.length - index {
-    transition index < identities.length {
+    terminates by identities.length - index
+{
+    let outcome: |wire|::WireCursor = match index < identities.length {
         false -> |wire|::WireCursor { code: |wire|::OK, offset: offset },
         true -> {
             let start: u64 = identities[index].start;
             let size: u64 = identities[index].len;
-            transition start <= text.length && size <= text.length - start && start <= 18446744073709551615u64 - size {
-                false -> |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
-                true -> {
+            match {
+                start > text.length || size > text.length - start || start > 18446744073709551615u64 - size ->
+                    |wire|::WireCursor { code: |wire|::ERR_UNEXPECTED_END, offset: offset },
+                _ -> {
                     let next: |wire|::WireCursor = |wire|::write_wire_bytes(output, offset, @text[start..start + size]);
                     match next.code == |wire|::OK {
                         false -> next,
@@ -133,7 +139,8 @@ machine write_identities(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode(
@@ -172,14 +179,14 @@ machine write(
         header.has_trait_package -> 45,
         _ -> 13
     };
-    transition {
+    let outcome: |wire|::WireCursor = match {
         identities.length > 4294967295 -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, offset: offset },
         header.has_trait_package && !|wire|::package_has_identity(@header.trait_package) ->
             |wire|::WireCursor { code: |wire|::ERR_ZERO_IDENTITY, offset: offset },
         offset > output.length || fixed > output.length - offset -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
         _ -> {
             let code: u32 = check_identities(text, identities, 0, output.length - offset - fixed);
-            transition code != |wire|::OK {
+            match code != |wire|::OK {
                 true -> |wire|::WireCursor { code: code, offset: offset },
                 false -> {
                     let first: u64 = match include_keys {
@@ -211,5 +218,6 @@ machine write(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -29,7 +29,8 @@ public data InternResult [copy] {
 public machine index_is_absent(
     index: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     index == INDEX_ABSENT
 }
 
@@ -38,8 +39,9 @@ public machine table_init_portable_slice(
     entry_starts: @mutable [u64],
     entry_lens: @mutable [u64]
 ) -> u8
-    reaches none {
-    transition entry_starts.length > 0u64 && entry_lens.length > 0u64 {
+    reaches none
+{
+    let outcome: u8 = match entry_starts.length > 0u64 && entry_lens.length > 0u64 {
         false -> INTERN_ERR_CAPACITY,
         true -> {
             header.text_len = 0u64;
@@ -51,7 +53,8 @@ public machine table_init_portable_slice(
             entry_lens[0u64] = 0u64;
             INTERN_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine table_init_for_invocation_slice(
@@ -60,16 +63,18 @@ public machine table_init_for_invocation_slice(
     entry_lens: @mutable [u64],
     scope_id: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let status: u8 = table_init_portable_slice(header, entry_starts, entry_lens);
-    transition status == INTERN_OK {
+    let outcome: u8 = match status == INTERN_OK {
         false -> status,
         true -> {
             header.has_invocation = true;
             header.invocation_scope = scope_id;
             INTERN_OK
         }
-    }
+    };
+    outcome
 }
 
 machine two_slices_eq_step(
@@ -86,16 +91,18 @@ machine two_slices_eq_step(
     requires right_start <= right.length
     requires byte_length <= right.length - right_start
     reaches none
-    terminates by byte_length - byte_index {
-    transition byte_index == byte_length {
+    terminates by byte_length - byte_index
+{
+    let outcome: bool8 = match byte_index == byte_length {
         true -> true,
         false -> {
-            transition left[left_start + byte_index] != right[right_start + byte_index] {
+            match left[left_start + byte_index] != right[right_start + byte_index] {
                 true -> false,
                 false -> two_slices_eq_step(left, left_start, right, right_start, byte_index + 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine table_entry_eq_slice_raw(
@@ -111,23 +118,25 @@ machine table_entry_eq_slice_raw(
     requires slot < entry_lens.length
     requires text_len <= text_bytes.length
     requires needle_len <= needle.length
-    reaches none {
+    reaches none
+{
     let start: u64 = entry_starts[slot];
     let entry_len: u64 = entry_lens[slot];
-    transition entry_len != needle_len {
+    let outcome: bool8 = match entry_len != needle_len {
         true -> false,
         false -> {
-            transition start <= text_len {
+            match start <= text_len {
                 false -> false,
                 true -> {
-                    transition entry_len <= text_len - start && start <= text_bytes.length && entry_len <= text_bytes.length - start {
+                    match entry_len <= text_len - start && start <= text_bytes.length && entry_len <= text_bytes.length - start {
                         false -> false,
                         true -> two_slices_eq_step(text_bytes, start, needle, 0u64, 0u64, entry_len)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_of_slice_step(
@@ -147,16 +156,18 @@ machine index_of_slice_step(
     requires text_len <= text_bytes.length
     requires needle_len <= needle.length
     reaches none
-    terminates by byte_length - entry_index {
-    transition entry_index == byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: u32 = match entry_index == byte_length {
         true -> INDEX_NOT_FOUND,
         false -> {
-            transition table_entry_eq_slice_raw(text_bytes, text_len, entry_starts, entry_lens, entry_index, needle, needle_len) {
+            match table_entry_eq_slice_raw(text_bytes, text_len, entry_starts, entry_lens, entry_index, needle, needle_len) {
                 true -> entry_index as u32,
                 false -> index_of_slice_step(text_bytes, text_len, entry_starts, entry_lens, entry_index + 1u64, byte_length, needle, needle_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine table_index_of_slice(
@@ -168,7 +179,8 @@ public machine table_index_of_slice(
     needle_len: u64
 ) -> u32
     requires needle_len <= needle.length
-    reaches none {
+    reaches none
+{
     let entries_len: u64 = header.entries_len;
     transition entries_len <= entry_starts.length && entries_len <= entry_lens.length && entries_len <= 4294967295u64 && header.text_len <= text_bytes.length {
         false -> INDEX_NOT_FOUND,
@@ -185,16 +197,18 @@ machine contains_local_step(
     requires local_index <= byte_length
     requires byte_length <= locals.length
     reaches none
-    terminates by byte_length - local_index {
-    transition local_index == byte_length {
+    terminates by byte_length - local_index
+{
+    let outcome: bool8 = match local_index == byte_length {
         true -> false,
         false -> {
-            transition locals[local_index] == target {
+            match locals[local_index] == target {
                 true -> true,
                 false -> contains_local_step(locals, local_index + 1u64, byte_length, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine table_is_invocation_local_slice(
@@ -205,7 +219,8 @@ public machine table_is_invocation_local_slice(
     invocation_local: @[u32],
     id: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let loc_len: u64 = header.invocation_local_len;
     transition loc_len <= invocation_local.length && header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.text_len <= text_bytes.length {
         false -> false,
@@ -225,14 +240,15 @@ machine copy_bytes_in_step(
     requires byte_length <= destination.length - dst_start
     requires byte_length <= source.length
     reaches none
-    terminates by byte_length - byte_index {
-    transition byte_index == byte_length {
+    terminates by byte_length - byte_index
+{
+    match byte_index == byte_length {
         true -> {},
         false -> {
             destination[dst_start + byte_index] = source[byte_index];
             copy_bytes_in_step(destination, dst_start, source, byte_index + 1u64, byte_length)
         }
-    }
+    };
 }
 
 public machine table_intern_slice(
@@ -245,9 +261,10 @@ public machine table_intern_slice(
     text_len: u64
 ) -> InternResult
     requires text_len <= text.length
-    reaches none {
-    transition header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64 && header.invocation_local_len <= invocation_local_cap
-            && header.text_len <= text_bytes.length {
+    reaches none
+{
+    let outcome: InternResult = match header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64
+            && header.invocation_local_len <= invocation_local_cap && header.text_len <= text_bytes.length {
         false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
         true -> {
             let hdr_val: IdentityTableHeader = IdentityTableHeader {
@@ -258,15 +275,15 @@ public machine table_intern_slice(
                 invocation_local_len: header.invocation_local_len
             };
             let existing: u32 = table_index_of_slice(hdr_val, @text_bytes[..], @entry_starts[..], @entry_lens[..], text, text_len);
-            transition existing != INDEX_NOT_FOUND {
+            match existing != INDEX_NOT_FOUND {
                 true -> InternResult { status: INTERN_OK, index: existing },
                 false -> {
                     let slot: u64 = header.entries_len;
                     let cur_pos: u64 = header.text_len;
-                    transition slot < entry_starts.length && slot < entry_lens.length && slot < 4294967295u64 && cur_pos <= text_bytes.length {
+                    match slot < entry_starts.length && slot < entry_lens.length && slot < 4294967295u64 && cur_pos <= text_bytes.length {
                         false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                         true -> {
-                            transition text_len <= text_bytes.length - cur_pos {
+                            match text_len <= text_bytes.length - cur_pos {
                                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                                 true -> {
                                     copy_bytes_in_step(text_bytes, cur_pos, text, 0u64, text_len);
@@ -282,7 +299,8 @@ public machine table_intern_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine table_intern_invocation_local_slice(
@@ -295,11 +313,12 @@ public machine table_intern_invocation_local_slice(
     coord_len: u64
 ) -> InternResult
     requires coord_len <= coord.length
-    reaches none {
-    transition !header.has_invocation {
+    reaches none
+{
+    let selected_outcome: InternResult = match !header.has_invocation {
         true -> InternResult { status: INTERN_ERR_NOT_INVOCATION, index: 0u32 },
         false -> {
-            transition header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64
+            match header.entries_len <= entry_starts.length && header.entries_len <= entry_lens.length && header.entries_len <= 4294967295u64
                     && header.invocation_local_len <= invocation_local.length && header.text_len <= text_bytes.length {
                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                 true -> {
@@ -311,23 +330,16 @@ public machine table_intern_invocation_local_slice(
                         invocation_local_len: header.invocation_local_len
                     };
                     let existing: u32 = table_index_of_slice(hdr_val, @text_bytes[..], @entry_starts[..], @entry_lens[..], coord, coord_len);
-                    transition existing != INDEX_NOT_FOUND {
+                    match existing != INDEX_NOT_FOUND {
                         true -> {
-                            transition table_is_invocation_local_slice(
-                                    hdr_val,
-                                    @text_bytes[..],
-                                    @entry_starts[..],
-                                    @entry_lens[..],
-                                    @invocation_local[..],
-                                    existing
-                                ) {
+                            match table_is_invocation_local_slice(hdr_val, @text_bytes[..], @entry_starts[..], @entry_lens[..], @invocation_local[..], existing) {
                                 true -> InternResult { status: INTERN_OK, index: existing },
                                 false -> InternResult { status: INTERN_ERR_COLLIDES_PORTABLE, index: 0u32 }
                             }
                         },
                         false -> {
                             let loc_len: u64 = header.invocation_local_len;
-                            transition loc_len < invocation_local.length {
+                            match loc_len < invocation_local.length {
                                 false -> InternResult { status: INTERN_ERR_CAPACITY, index: 0u32 },
                                 true -> {
                                     let outcome: InternResult = table_intern_slice(
@@ -339,7 +351,7 @@ public machine table_intern_invocation_local_slice(
                                         coord,
                                         coord_len
                                     );
-                                    transition outcome.status != INTERN_OK {
+                                    match outcome.status != INTERN_OK {
                                         true -> outcome,
                                         false -> {
                                             invocation_local[loc_len] = outcome.index;
@@ -354,7 +366,8 @@ public machine table_intern_invocation_local_slice(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Compares text at a_idx in slice-backed table a with b_idx in slice-backed table b.
@@ -372,31 +385,32 @@ public machine table_texts_equal_slice(
     b_idx: u32,
     require_nonempty: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let a_len: u64 = a_hdr.entries_len;
     let b_len: u64 = b_hdr.entries_len;
     let a_text_len: u64 = a_hdr.text_len;
     let b_text_len: u64 = b_hdr.text_len;
-    transition a_len <= a_starts.length && a_len <= a_lens.length && b_len <= b_starts.length && b_len <= b_lens.length && a_text_len <= a_text.length
+    let outcome: bool8 = match a_len <= a_starts.length && a_len <= a_lens.length && b_len <= b_starts.length && b_len <= b_lens.length && a_text_len <= a_text.length
             && b_text_len <= b_text.length {
         false -> false,
         true -> {
             let ai: u64 = a_idx as u64;
             let bi: u64 = b_idx as u64;
-            transition ai < a_len && bi < b_len {
+            match ai < a_len && bi < b_len {
                 false -> false,
                 true -> {
                     let left_start: u64 = a_starts[ai];
                     let left_len: u64 = a_lens[ai];
                     let right_start: u64 = b_starts[bi];
                     let right_len: u64 = b_lens[bi];
-                    transition left_len != right_len || (require_nonempty && left_len == 0u64) {
+                    match left_len != right_len || (require_nonempty && left_len == 0u64) {
                         true -> false,
                         false -> {
-                            transition left_start <= a_text_len && right_start <= b_text_len && left_start <= a_text.length && right_start <= b_text.length {
+                            match left_start <= a_text_len && right_start <= b_text_len && left_start <= a_text.length && right_start <= b_text.length {
                                 false -> false,
                                 true -> {
-                                    transition left_len <= a_text_len - left_start && left_len <= b_text_len - right_start && left_len <= a_text.length - left_start
+                                    match left_len <= a_text_len - left_start && left_len <= b_text_len - right_start && left_len <= a_text.length - left_start
                                             && left_len <= b_text.length - right_start {
                                         false -> false,
                                         true -> two_slices_eq_step(a_text, left_start, b_text, right_start, 0u64, left_len)
@@ -408,7 +422,8 @@ public machine table_texts_equal_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine table_same_invocation_declaration_slice(
@@ -425,7 +440,8 @@ public machine table_same_invocation_declaration_slice(
     b_locals: @[u32],
     b_idx: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     table_is_invocation_local_slice(a_hdr, a_text, a_starts, a_lens, a_locals, a_idx) && table_is_invocation_local_slice(
         b_hdr,
         b_text,

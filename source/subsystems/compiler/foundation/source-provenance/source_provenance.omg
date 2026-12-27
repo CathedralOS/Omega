@@ -87,7 +87,7 @@ public machine package_key_cmp(
 public machine canonical_component_valid(
     component: @[u8]
 ) -> bool8 {
-    match component.length == 0u64 {
+    let outcome: bool8 = match component.length == 0u64 {
         true -> false,
         false ->
             match component.length == 1u64 && component[0u64] == 46u8 {
@@ -98,15 +98,17 @@ public machine canonical_component_valid(
                         false -> no_separators(component, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine no_separators(
         component_bytes: @[u8],
         byte_index: u64
     ) -> bool8
         requires byte_index <= component_bytes.length
-        terminates by component_bytes.length - byte_index {
-        transition byte_index < component_bytes.length {
+        terminates by component_bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < component_bytes.length {
             true -> {
                 let byte_val: u8 = component_bytes[byte_index];
                 match byte_val == 47u8 || byte_val == 92u8 {
@@ -115,7 +117,8 @@ public machine canonical_component_valid(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -159,29 +162,32 @@ public machine validate_consumed_unit(
             },
         _ -> UNIT_ERR_UNKNOWN_KIND
     };
-    match coords_status != UNIT_OK {
+    let outcome: u8 = match coords_status != UNIT_OK {
         true -> coords_status,
         false ->
             match comp_lens.length == 0u64 {
                 true -> UNIT_ERR_NONCANONICAL_PATH,
                 false -> check_nonempty(comp_lens, 0u64)
             }
-    }
+    };
+    outcome
 
     machine check_nonempty(
         lens: @[u64],
         component_index: u64
     ) -> u8
         requires component_index <= lens.length
-        terminates by lens.length - component_index {
-        transition component_index < lens.length {
+        terminates by lens.length - component_index
+    {
+        let outcome: u8 = match component_index < lens.length {
             true ->
                 match lens[component_index] == 0u64 {
                     true -> UNIT_ERR_NONCANONICAL_PATH,
                     false -> check_nonempty(lens, component_index + 1u64)
                 },
             false -> UNIT_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -191,7 +197,7 @@ machine write_field(
     source: @[u8]
 ) -> |cb|::WriteResult {
     let second_value: |cb|::WriteResult = |cb|::write_u64(out, position, source.length);
-    match second_value.ok {
+    transition second_value.ok {
         true -> |cb|::write_bytes(out, second_value.next_pos, source),
         false -> second_value
     }
@@ -212,9 +218,10 @@ public machine append_canonical_consumed_unit(
     content_digest: [u8; 32]
 ) -> ConsumedUnitEncodeResult
     requires start_pos <= out.length
-    requires comp_starts.length == comp_lens.length {
+    requires comp_starts.length == comp_lens.length
+{
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
-    match valid != UNIT_OK {
+    let outcome: ConsumedUnitEncodeResult = match valid != UNIT_OK {
         true -> ConsumedUnitEncodeResult { status: valid, written: 0u64 },
         false -> {
             let first_value: |cb|::WriteResult = |cb|::write_byte(out, start_pos, kind);
@@ -265,7 +272,8 @@ public machine append_canonical_consumed_unit(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_opt_pkg(
         out: @mutable [u8],
@@ -273,7 +281,7 @@ public machine append_canonical_consumed_unit(
         has_pkg: bool8,
         pkg: PackageKeyIdentity
     ) -> |cb|::WriteResult {
-        match has_pkg {
+        let outcome: |cb|::WriteResult = match has_pkg {
             true -> {
                 let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
                 match second_value.ok {
@@ -282,7 +290,8 @@ public machine append_canonical_consumed_unit(
                 }
             },
             false -> |cb|::write_byte(out, position, 0u8)
-        }
+        };
+        outcome
     }
 
     machine write_opt_ns(
@@ -291,7 +300,7 @@ public machine append_canonical_consumed_unit(
         has_ns: bool8,
         ns: @[u8]
     ) -> |cb|::WriteResult {
-        match has_ns {
+        let outcome: |cb|::WriteResult = match has_ns {
             true -> {
                 let second_value: |cb|::WriteResult = |cb|::write_byte(out, position, 1u8);
                 match second_value.ok {
@@ -300,7 +309,8 @@ public machine append_canonical_consumed_unit(
                 }
             },
             false -> |cb|::write_byte(out, position, 0u8)
-        }
+        };
+        outcome
     }
 
     machine write_comps(
@@ -312,8 +322,9 @@ public machine append_canonical_consumed_unit(
         component_index: u64
     ) -> |cb|::WriteResult
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index {
-        transition component_index < starts.length {
+        terminates by starts.length - component_index
+    {
+        let outcome: |cb|::WriteResult = match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
@@ -330,7 +341,8 @@ public machine append_canonical_consumed_unit(
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 }
 
@@ -342,7 +354,7 @@ public machine canonical_consumed_unit_len(
     namespace_len: u64,
     comp_lens: @[u64]
 ) -> u64 {
-    match comp_lens.length == 0u64 || (has_namespace && namespace_len > 1048576u64) {
+    let outcome: u64 = match comp_lens.length == 0u64 || (has_namespace && namespace_len > 1048576u64) {
         true -> 0u64,
         false -> {
             let pkg_bytes: u64 = match has_package {
@@ -357,7 +369,8 @@ public machine canonical_consumed_unit_len(
             let base_len: u64 = 59u64 + pkg_bytes + ns_bytes;
             sum_comp_lens(comp_lens, 0u64, base_len)
         }
-    }
+    };
+    outcome
 
     machine sum_comp_lens(
         lens: @[u64],
@@ -365,8 +378,9 @@ public machine canonical_consumed_unit_len(
         accumulator: u64
     ) -> u64
         requires component_index <= lens.length && accumulator <= 4194304u64
-        terminates by lens.length - component_index {
-        transition component_index < lens.length {
+        terminates by lens.length - component_index
+    {
+        let outcome: u64 = match component_index < lens.length {
             true -> {
                 let comp_len: u64 = lens[component_index];
                 match comp_len > 0u64 && comp_len <= 1048576u64 && accumulator + 8u64 + comp_len <= 4194304u64 {
@@ -375,7 +389,8 @@ public machine canonical_consumed_unit_len(
                 }
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -396,9 +411,10 @@ public machine hash_canonical_consumed_unit(
     byte_count: u64,
     content_digest: [u8; 32]
 ) -> u8
-    requires comp_starts.length == comp_lens.length {
+    requires comp_starts.length == comp_lens.length
+{
     let valid: u8 = validate_consumed_unit(kind, has_package, has_namespace, namespace.length, comp_lens);
-    match valid != UNIT_OK {
+    let outcome: u8 = match valid != UNIT_OK {
         true -> valid,
         false -> {
             let total_len: u64 = canonical_consumed_unit_len(has_package, has_namespace, namespace.length, comp_lens);
@@ -417,7 +433,8 @@ public machine hash_canonical_consumed_unit(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine hash_opt_pkg(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -430,7 +447,7 @@ public machine hash_canonical_consumed_unit(
                 |dde|::dde_bytes(enc, @pkg.digest[..]);
             },
             false -> |dde|::dde_byte(enc, 0u8)
-        }
+        };
     }
 
     machine hash_opt_ns(
@@ -444,7 +461,7 @@ public machine hash_canonical_consumed_unit(
                 |dde|::dde_bytes(enc, ns);
             },
             false -> |dde|::dde_byte(enc, 0u8)
-        }
+        };
     }
 
     machine comps_in_bounds(
@@ -454,8 +471,9 @@ public machine hash_canonical_consumed_unit(
         component_index: u64
     ) -> bool8
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index {
-        transition component_index < starts.length {
+        terminates by starts.length - component_index
+    {
+        let outcome: bool8 = match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
@@ -465,7 +483,8 @@ public machine hash_canonical_consumed_unit(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine stream_comps(
@@ -476,8 +495,9 @@ public machine hash_canonical_consumed_unit(
         component_index: u64
     )
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index {
-        transition component_index < starts.length {
+        terminates by starts.length - component_index
+    {
+        match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
@@ -491,7 +511,7 @@ public machine hash_canonical_consumed_unit(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -517,8 +537,9 @@ public machine toolchain_owned_identity_digest(
     comp_lens: @[u64],
     source: @[u8]
 ) -> DigestResult
-    requires comp_starts.length == comp_lens.length {
-    match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
+    requires comp_starts.length == comp_lens.length
+{
+    let outcome: DigestResult = match !canonical_component_valid(namespace) || comp_lens.length == 0u64 {
         true -> DigestResult { ok: false, digest: zero_digest() },
         false -> {
             let comps_bytes: u64 = validate_and_sum_comps(path_pool, comp_starts, comp_lens, 0u64, 0u64);
@@ -547,7 +568,8 @@ public machine toolchain_owned_identity_digest(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Returns 0 on invalid component, otherwise exact sum of (8 + comp_len) bytes.
     machine validate_and_sum_comps(
@@ -558,8 +580,9 @@ public machine toolchain_owned_identity_digest(
         accumulator: u64
     ) -> u64
         requires component_index <= starts.length && starts.length == lens.length && accumulator <= 1048576u64
-        terminates by starts.length - component_index {
-        transition component_index < starts.length {
+        terminates by starts.length - component_index
+    {
+        let outcome: u64 = match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
@@ -575,7 +598,8 @@ public machine toolchain_owned_identity_digest(
                 }
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 
     machine hash_comps(
@@ -586,8 +610,9 @@ public machine toolchain_owned_identity_digest(
         component_index: u64
     )
         requires component_index <= starts.length && starts.length == lens.length
-        terminates by starts.length - component_index {
-        transition component_index < starts.length {
+        terminates by starts.length - component_index
+    {
+        match component_index < starts.length {
             true -> {
                 let comp_start: u64 = starts[component_index];
                 let comp_len: u64 = lens[component_index];
@@ -601,7 +626,7 @@ public machine toolchain_owned_identity_digest(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 

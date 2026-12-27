@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -23,7 +24,8 @@ machine require_true(
 
 public machine test_record_and_case_pattern_resolution_and_head_checks()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `check_defined_record`: unique record, duplicate symbol refusal, sum detection.
     let members: [|dp|::DeclaredField; 4] = [
         |dp|::DeclaredField {
@@ -142,7 +144,8 @@ public machine test_record_and_case_pattern_resolution_and_head_checks()
 
 public machine test_equality_operands_match_dedup_and_proposition_validation()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Equality operands: bare payload variant rejected; constructed StructLiteral & unit variant allowed.
     let syms: [|eqp|::VariantPayloadRow; 4] = [
         |eqp|::VariantPayloadRow { symbol_kind: |eqp|::EQ_SYM_OTHER, payload_count: 0u32 },
@@ -305,7 +308,8 @@ public machine test_equality_operands_match_dedup_and_proposition_validation()
 
 public machine test_indexed_record_and_parent_sum_variant_fast_paths()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let members: [|dp|::DeclaredField; 5] = [
         |dp|::DeclaredField {
             symbol: 10u32,
@@ -380,7 +384,8 @@ public machine test_indexed_record_and_parent_sum_variant_fast_paths()
 
 public machine test_domain_membership_and_match_dispatch_fast_paths()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|eqp|::classify_domain_membership_lowering(false, 0u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
     require_true(|eqp|::classify_domain_membership_lowering(false, 2u64) == |eqp|::MEMBERSHIP_LOWER_DIRECT_ATOMIC);
     require_true(|eqp|::classify_domain_membership_lowering(true, 0u64) == |eqp|::MEMBERSHIP_LOWER_EXPAND_ALIAS);
@@ -400,7 +405,8 @@ public machine test_domain_membership_and_match_dispatch_fast_paths()
 
 public machine test_generic_data_instance_indexed_lookup()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted by (base_symbol, definition_index):
     // base 10: defs 3 (arg 101), 7 (arg 102), 9 (arg 102 duplicate - must return 7)
     // base 20: defs 1 (arg 201), 5 (arg 202)
@@ -460,7 +466,8 @@ public machine test_generic_data_instance_indexed_lookup()
 
 public machine test_shared_read_and_pattern_heads()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let nodes: [|ss|::SubjectTypeNode; 4] = [
         |ss|::SubjectTypeNode {
             node_kind: |ss|::TYPE_KIND_NAMED_PRIMITIVE,
@@ -499,7 +506,8 @@ public machine test_shared_read_and_pattern_heads()
 
 public machine test_default_domain_clause_pruning()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Default-domain clause refutation:
     // ((self in case 10) && (type 1 == type 2)) || ((self in case 20) && (type 2 == type 2))
     // For case 10: (T && F) || (F && T) -> False (1u8) => case 10 is excluded!
@@ -600,7 +608,8 @@ public machine test_default_domain_clause_pruning()
 
 public machine test_shared_read_scalar_and_index_element_types()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0: SharedRef -> 1 (Constrained -> 2: NamedOrdinaryData)
     // 3: ExclusiveRef -> 2 (NamedOrdinaryData)
     // 4: Constrained -> 5 (NamedPrimitive)
@@ -657,7 +666,8 @@ public machine test_shared_read_scalar_and_index_element_types()
 
 public machine test_unique_coverage_compaction()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|ss|::CoverageBindingRow; 5] = [
         |ss|::CoverageBindingRow {
             symbol_key: 10u64,
@@ -699,7 +709,8 @@ public machine test_unique_coverage_compaction()
 
 public machine test_indexed_data_positions()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_slot: |ss|::DataPositionSlot = |ss|::DataPositionSlot { present: false, data_index: 0u32 };
     let slots: [|ss|::DataPositionSlot; 4] = [
         empty_slot,
@@ -717,7 +728,8 @@ public machine test_indexed_data_positions()
 
 public machine test_empty_subject_inputs()
     satisfies Stage03PatternsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_types: [|ss|::SubjectTypeNode; 0] = [];
     require_true(!|ss|::classify_shared_read_type(@no_types[..], 0u32, true));
 }

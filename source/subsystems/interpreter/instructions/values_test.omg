@@ -10,7 +10,8 @@ public trait ValueTests {
 machine require_ok(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine require_ok(
 
 public machine test_exact_left_shift_checks_the_result()
     satisfies ValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
     let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 64, 1, 0);
@@ -50,7 +52,8 @@ public machine test_exact_left_shift_checks_the_result()
 
 public machine test_wrapping_shifts_reduce_the_entire_count()
     satisfies ValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
     let one: |vals|::ScalarVal = |vals|::normalize_int(unsigned, 7, 1, 0);
@@ -69,7 +72,8 @@ public machine test_wrapping_shifts_reduce_the_entire_count()
 
 public machine test_worker_linux_status_and_darwin_open_policy()
     satisfies ValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // native_worker Linux kernel status translation: valid errno translates to -errno; out-of-range errno refuses.
     let ok_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 2i32);
     let bad_st: |nw_fs|::KernelStatusResult = |nw_fs|::translate_linux_kernel_status(-1i64, true, 5000i32);
@@ -86,8 +90,9 @@ machine verify_128bit_ctz_clz_loop(
 )
     requires bit <= 128u64
     terminates by 128u64 - bit
-    crashes? Trap {
-    transition bit < 128u64 {
+    crashes? Trap
+{
+    match bit < 128u64 {
         false -> {},
         true -> {
             let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
@@ -112,12 +117,13 @@ machine verify_128bit_ctz_clz_loop(
             require_ok(r_clz.status == |vals|::ARITH_OK && r_clz.val.lo == 127u64 - bit);
             verify_128bit_ctz_clz_loop(bit + 1u64)
         }
-    }
+    };
 }
 
 public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
     satisfies ValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let res_ty: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
         tag: |places|::SCALAR_INTEGER,
@@ -204,7 +210,8 @@ public machine test_int_bit_op_128bit_and_narrow_ctz_clz()
 
 public machine test_wide_and_unbounded_integers_fail_closed_unavailable()
     satisfies ValueTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned: u8 = |places|::INT_WIRE_UNSIGNED;
     let signed: u8 = |places|::INT_WIRE_SIGNED;
     let unbounded_s: u8 = |places|::INT_WIRE_UNBOUNDED_SIGNED;

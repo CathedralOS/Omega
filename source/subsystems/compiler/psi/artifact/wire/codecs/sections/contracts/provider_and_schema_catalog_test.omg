@@ -42,7 +42,8 @@ machine require_true(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
+    crashes? Trap
+{
     match condition {
         true -> {},
         false -> {
@@ -56,7 +57,8 @@ machine put_u8(
     target: @mutable [u8],
     value: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_u8(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -65,7 +67,8 @@ machine put_bool(
     target: @mutable [u8],
     value: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_bool(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -74,7 +77,8 @@ machine put_u16(
     target: @mutable [u8],
     value: u16
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_u16(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -83,7 +87,8 @@ machine put_u32(
     target: @mutable [u8],
     value: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_u32(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -92,7 +97,8 @@ machine put_u64(
     target: @mutable [u8],
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_u64(writer, target, value) == |codec|::CODEC_OK);
 }
 
@@ -101,7 +107,8 @@ machine put_id(
     target: @mutable [u8],
     identity: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_id(writer, target, identity) == |codec|::CODEC_OK);
 }
 
@@ -110,7 +117,8 @@ machine put_string(
     target: @mutable [u8],
     text: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_string(writer, target, text) == |codec|::CODEC_OK);
 }
 
@@ -119,7 +127,8 @@ machine put_bytes_prefixed(
     target: @mutable [u8],
     payload: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_len(writer, target, payload.length) == |codec|::CODEC_OK);
     require_true(|wire|::write_bytes(writer, target, payload) == |codec|::CODEC_OK);
 }
@@ -129,7 +138,8 @@ machine put_raw_bytes(
     target: @mutable [u8],
     payload: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|wire|::write_bytes(writer, target, payload) == |codec|::CODEC_OK);
 }
 
@@ -140,14 +150,15 @@ machine put_repeated_byte(
     remaining_bytes: u64
 )
     terminates by remaining_bytes
-    crashes? Trap {
-    transition remaining_bytes == 0u64 {
+    crashes? Trap
+{
+    match remaining_bytes == 0u64 {
         true -> {},
         false -> {
             put_u8(writer, target, value);
             put_repeated_byte(writer, target, value, remaining_bytes - 1u64)
         }
-    }
+    };
 }
 
 machine fill_range_byte(
@@ -158,14 +169,15 @@ machine fill_range_byte(
 )
     requires start_offset <= target.length
     requires remaining_bytes <= target.length - start_offset
-    terminates by remaining_bytes {
-    transition remaining_bytes > 0u64 && start_offset < target.length && remaining_bytes <= target.length - start_offset {
+    terminates by remaining_bytes
+{
+    match remaining_bytes > 0u64 && start_offset < target.length && remaining_bytes <= target.length - start_offset {
         true -> {
             target [start_offset] = value;
             fill_range_byte(target, start_offset + 1u64, value, remaining_bytes - 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine put_optional_package(
@@ -174,7 +186,8 @@ machine put_optional_package(
     present: bool8,
     fill_byte: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_bool(writer, target, present);
     match present {
         false -> {},
@@ -188,7 +201,8 @@ machine put_strict_carry(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_u8(writer, target, |schema_wire|::TAG_CARRY_SUSPENSION_FORBIDDEN);
     put_u8(writer, target, |schema_wire|::TAG_CARRY_CPU_ORIGIN);
     put_u8(writer, target, |schema_wire|::TAG_CARRY_HOST_THREAD_ORIGIN);
@@ -201,7 +215,8 @@ machine write_sample_service_schema_row(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_u32(writer, target, 10u32); // declaration
     put_u32(writer, target, 11u32); // application
     put_u32(writer, target, 1u32); // trait_name
@@ -329,7 +344,8 @@ machine write_sample_opaque_row(
     carrier_id: u64,
     copy_disposition: u8
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, opaque_id);
     put_id(writer, target, carrier_id);
     put_u32(writer, target, 5u32);
@@ -355,7 +371,8 @@ machine write_sample_machine_declaration(
     machine_identity: u32,
     with_extensions: bool8
 ) -> MachineDeclOffsets
-    crashes? Trap {
+    crashes? Trap
+{
     put_u32(writer, target, machine_identity);
     put_u32(writer, target, 11u32); // state
     put_u32(writer, target, 12u32); // semantic_declaration
@@ -376,7 +393,7 @@ machine write_sample_machine_declaration(
     put_bool(writer, target, false); // may_suspend
     put_bool(writer, target, false); // may_block
     let extensions_offset: u64 = writer.offset;
-    match with_extensions {
+    let outcome: MachineDeclOffsets = match with_extensions {
         false -> {
             put_u8(writer, target, 0u8); // extensions
             MachineDeclOffsets {
@@ -404,7 +421,8 @@ machine write_sample_machine_declaration(
                 crypto_round_offset: crypto_round_offset
             }
         }
-    }
+    };
+    outcome
 }
 
 // Writes a canonical 24-byte `NumericIntrinsic::Conversion { F32 -> u32, Exact }`
@@ -413,7 +431,8 @@ machine write_sample_numeric_intrinsic(
     writer: @mutable |wire|::WireWriter,
     target: @mutable [u8]
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     put_u8(writer, target, 4u8); // Conversion
     let domain_offset: u64 = writer.offset;
     put_u8(writer, target, 0u8); // Exact
@@ -436,7 +455,8 @@ machine write_sample_provider_candidate_row(
     boundary_id: u64,
     candidate_id: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     put_id(writer, target, boundary_id);
     put_u32(writer, target, 2u32); // requirement_identity
     put_u32(writer, target, 3u32); // source_requirement_identity
@@ -495,7 +515,8 @@ machine write_sample_provider_candidate_row(
 
 public machine test_program_entry_contract_rust_fixture_and_refusals()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Exact 68-byte section captured from Rust `--emit-psi` (1 row including list count).
@@ -571,7 +592,8 @@ public machine test_program_entry_contract_rust_fixture_and_refusals()
 
 public machine test_service_schema_catalog_positive_and_negative()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -678,7 +700,8 @@ public machine test_service_schema_catalog_positive_and_negative()
 
 public machine test_provider_selections_and_exports()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Two valid ProviderSelection rows.
@@ -807,7 +830,8 @@ public machine test_provider_selections_and_exports()
 
 public machine test_opaque_representations_and_unoptimized_behavior()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable opaque_writer: |wire|::WireWriter = |wire|::writer_new();
@@ -924,7 +948,8 @@ public machine test_opaque_representations_and_unoptimized_behavior()
 
 public machine test_external_providers_positive_and_negative()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
@@ -1034,7 +1059,8 @@ public machine test_external_providers_positive_and_negative()
 
 public machine test_provider_candidates_and_instance_requirements()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // Provider candidates: 2 rows with equal boundary/identities and increasing candidate IDs.
@@ -1164,7 +1190,8 @@ public machine test_provider_candidates_and_instance_requirements()
 
 public machine test_combined_provider_and_schema_catalogs_sequence()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     // All 9 sections empty (9 * 4 = 36 zero bytes) with zero-length slices.
@@ -1332,7 +1359,8 @@ machine write_entry(
     bytes: @mutable [u8],
     target: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     put_string(writer, bytes, target);
     put_id(writer, bytes, 7);
     put_u32(writer, bytes, 10);
@@ -1343,7 +1371,8 @@ machine write_entry(
 
 public machine test_entry_contract_references()
     satisfies ProviderAndSchemaCatalogTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable storage: ProviderAndSchemaCatalogTestBuffers;
     let buffers: @mutable ProviderAndSchemaCatalogTestBuffers = @mutable storage;
     mutable writer: |wire|::WireWriter = |wire|::writer_new();

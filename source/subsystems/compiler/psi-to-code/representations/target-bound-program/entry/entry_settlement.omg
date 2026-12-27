@@ -113,10 +113,11 @@ machine find_method_iter(
     first_idx: u64
 ) -> MethodSelectOutcome
     requires entry_index <= methods.length
-    terminates by methods.length - entry_index {
-    transition (entry_index >= methods.length) {
+    terminates by methods.length - entry_index
+{
+    let outcome: MethodSelectOutcome = match (entry_index >= methods.length) {
         true -> {
-            transition (count == 1u64) {
+            match (count == 1u64) {
                 true -> MethodSelectOutcome { status: SETTLE_OK, index: first_idx },
                 false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
             }
@@ -124,17 +125,18 @@ machine find_method_iter(
         false -> {
             let mask: ServiceMethodRecord = methods[entry_index];
             let hit: bool8 = mask.owner_id == owner_id && mask.name_id == name_id;
-            transition (!hit) {
+            match (!hit) {
                 true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, count, first_idx),
                 false -> {
-                    transition (count == 0u64) {
+                    match (count == 0u64) {
                         true -> find_method_iter(methods, owner_id, name_id, entry_index + 1u64, 1u64, entry_index),
                         false -> MethodSelectOutcome { status: SETTLE_ERR_CALLING_PLAN_DRIFT, index: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_entry_method(
@@ -152,8 +154,9 @@ machine count_machine_id_iter(
     accumulator: u64
 ) -> u64
     requires index <= machine_ids.length && accumulator <= index
-    terminates by machine_ids.length - index {
-    transition (index >= machine_ids.length) {
+    terminates by machine_ids.length - index
+{
+    let outcome: u64 = match (index >= machine_ids.length) {
         true -> accumulator,
         false -> {
             let hit: u64 = match (machine_ids[index] == target) {
@@ -162,7 +165,8 @@ machine count_machine_id_iter(
             };
             count_machine_id_iter(machine_ids, target, index + 1u64, accumulator + hit)
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_validated_settlement(
@@ -187,7 +191,7 @@ public machine validate_native_program_entry_settlement(
     module_machine_ids: @[u32],
     slot_owner_profile: u32
 ) -> ValidateSettlementOutcome {
-    transition (inp.slot_owner_target != inp.expected_target || inp.slot_schema > SCHEMA_UEFI_PHYSICAL_IMAGE) {
+    let outcome: ValidateSettlementOutcome = match (inp.slot_owner_target != inp.expected_target || inp.slot_schema > SCHEMA_UEFI_PHYSICAL_IMAGE) {
         true -> ValidateSettlementOutcome {
                 status: SETTLE_ERR_TARGET_DRIFT,
                 validated: empty_validated_settlement()
@@ -195,31 +199,31 @@ public machine validate_native_program_entry_settlement(
         false -> {
             let plans_ok: bool8 = (inp.declares_two_surfaces && inp.has_paired_calling_plans && inp.paired_calling_plans_valid) || (!inp.declares_two_surfaces
                 && !inp.has_paired_calling_plans);
-            transition (!plans_ok) {
+            match (!plans_ok) {
                 true -> ValidateSettlementOutcome {
                         status: SETTLE_ERR_CALLING_PLAN_DRIFT,
                         validated: empty_validated_settlement()
                     },
                 false -> {
-                    transition (|pi|::compare(@inp.checked_source_sig_digest, @inp.source_sig_digest) != 0) {
+                    match (|pi|::compare(@inp.checked_source_sig_digest, @inp.source_sig_digest) != 0) {
                         true -> ValidateSettlementOutcome {
                                 status: SETTLE_ERR_SIGNATURE_SUBSTITUTION,
                                 validated: empty_validated_settlement()
                             },
                         false -> {
-                            transition (inp.checked_decl_name_id != inp.source_decl_name_id) {
+                            match (inp.checked_decl_name_id != inp.source_decl_name_id) {
                                 true -> ValidateSettlementOutcome {
                                         status: SETTLE_ERR_MACHINE_SUBSTITUTION,
                                         validated: empty_validated_settlement()
                                     },
                                 false -> {
-                                    transition (inp.artifact_view_psi != inp.checked_terminal_psi || inp.artifact_manifest_semantic != inp.checked_terminal_psi) {
+                                    match (inp.artifact_view_psi != inp.checked_terminal_psi || inp.artifact_manifest_semantic != inp.checked_terminal_psi) {
                                         true -> ValidateSettlementOutcome {
                                                 status: SETTLE_ERR_PSI_SUBSTITUTION,
                                                 validated: empty_validated_settlement()
                                             },
                                         false -> {
-                                            transition (inp.has_physical_adapter && !inp.physical_adapter_belongs) {
+                                            match (inp.has_physical_adapter && !inp.physical_adapter_belongs) {
                                                 true ->
                                                     ValidateSettlementOutcome {
                                                         status: SETTLE_ERR_PHYSICAL_ENTRY_SUBSTITUTION,
@@ -227,21 +231,21 @@ public machine validate_native_program_entry_settlement(
                                                     },
                                                 false -> {
                                                     let count: u64 = count_machine_id_iter(module_machine_ids, inp.checked_terminal_entry, 0u64, 0u64);
-                                                    transition (count != 1u64) {
+                                                    match (count != 1u64) {
                                                         true ->
                                                             ValidateSettlementOutcome {
                                                                 status: SETTLE_ERR_ENTRY_MULTIPLICITY,
                                                                 validated: empty_validated_settlement()
                                                             },
                                                         false -> {
-                                                            transition (!inp.entry_decl_matches) {
+                                                            match (!inp.entry_decl_matches) {
                                                                 true ->
                                                                     ValidateSettlementOutcome {
                                                                         status: SETTLE_ERR_MACHINE_SUBSTITUTION,
                                                                         validated: empty_validated_settlement()
                                                                     },
                                                                 false -> {
-                                                                    transition (!inp.erased_inputs_ok) {
+                                                                    match (!inp.erased_inputs_ok) {
                                                                         true ->
                                                                             ValidateSettlementOutcome {
                                                                                 status: SETTLE_ERR_UNSUPPLIED_ERASED_INPUTS,
@@ -280,7 +284,8 @@ public machine validate_native_program_entry_settlement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_physical_entry(
@@ -289,16 +294,16 @@ public machine admit_physical_entry(
     admission_terminal_psi: u64,
     admission_entry_machine: u32
 ) -> AdmittedPhysicalEntryOutcome {
-    transition (settled.slot_owner_profile != uefi_profile_id || settled.checked_terminal_psi != admission_terminal_psi) {
+    let outcome: AdmittedPhysicalEntryOutcome = match (settled.slot_owner_profile != uefi_profile_id || settled.checked_terminal_psi != admission_terminal_psi) {
         true -> AdmittedPhysicalEntryOutcome {
                 status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
                 adapter_machine: 0u32,
                 semantic_entry: 0u32
             },
         false -> {
-            transition (settled.has_physical_adapter) {
+            match (settled.has_physical_adapter) {
                 true -> {
-                    transition (settled.physical_adapter_psi != admission_terminal_psi || settled.physical_adapter_machine != admission_entry_machine) {
+                    match (settled.physical_adapter_psi != admission_terminal_psi || settled.physical_adapter_machine != admission_entry_machine) {
                         true -> AdmittedPhysicalEntryOutcome {
                                 status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
                                 adapter_machine: 0u32,
@@ -313,14 +318,14 @@ public machine admit_physical_entry(
                     }
                 },
                 false -> {
-                    transition (settled.slot_schema == SCHEMA_UEFI_PHYSICAL_IMAGE) {
+                    match (settled.slot_schema == SCHEMA_UEFI_PHYSICAL_IMAGE) {
                         false -> AdmittedPhysicalEntryOutcome {
                                 status: SETTLE_ERR_NO_PHYSICAL_ADAPTER,
                                 adapter_machine: 0u32,
                                 semantic_entry: 0u32
                             },
                         true -> {
-                            transition (!settled.has_direct_physical_ordinals || settled.checked_terminal_entry != admission_entry_machine) {
+                            match (!settled.has_direct_physical_ordinals || settled.checked_terminal_entry != admission_entry_machine) {
                                 true -> AdmittedPhysicalEntryOutcome {
                                         status: SETTLE_ERR_UEFI_CONTRACT_CHANGED,
                                         adapter_machine: 0u32,
@@ -338,7 +343,8 @@ public machine admit_physical_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `entry_settlement/calling_plans.rs:77-115`: validates semantic source

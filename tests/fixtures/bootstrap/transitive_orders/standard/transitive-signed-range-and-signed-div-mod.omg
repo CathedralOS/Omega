@@ -35,15 +35,16 @@ machine entry_trans_signed(lo: i64, hi: i64) -> u64
 }
 
 machine coeff_divisible_by(coeff: i64, divisor: i64) -> bool8 {
-    transition divisor == 0i64 {
+    let outcome: bool8 = match divisor == 0i64 {
         true -> false,
         false -> {
-            transition divisor == -1i64 {
+            match divisor == -1i64 {
                 true -> true,
                 false -> (coeff % divisor) == 0i64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signed_div_rem_checks(a: i64, b: i64, c: i32, d: i32) -> i64 {

@@ -14,7 +14,8 @@ public data ComponentValidatorTestBufs {
 public data ComponentValidatorTestFn = machine(bufs: @mutable ComponentValidatorTestBufs) crashes? Trap;
 
 public machine with_component_validator_bufs<const Test: ComponentValidatorTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ComponentValidatorTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +31,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -75,8 +77,9 @@ machine append_byte(
     cursor: u64,
     byte_value: u8
 ) -> u64
-    crashes? Trap {
-    match cursor < out_bytes.length {
+    crashes? Trap
+{
+    let outcome: u64 = match cursor < out_bytes.length {
         true -> {
             out_bytes[cursor] = byte_value;
             cursor + 1u64
@@ -84,7 +87,8 @@ machine append_byte(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine append_slice_loop(
@@ -95,8 +99,9 @@ machine append_slice_loop(
 ) -> u64
     requires source_index <= source_bytes.length
     terminates by source_bytes.length - source_index
-    crashes? Trap {
-    transition source_index >= source_bytes.length {
+    crashes? Trap
+{
+    let outcome: u64 = match source_index >= source_bytes.length {
         true -> out_cursor,
         _ ->
             match out_cursor < out_bytes.length {
@@ -108,7 +113,8 @@ machine append_slice_loop(
                     crash Trap;
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_section(
@@ -118,8 +124,9 @@ machine append_section(
     payload: @[u8],
     payload_len: u64
 ) -> u64
-    crashes? Trap {
-    match payload_len <= payload.length {
+    crashes? Trap
+{
+    let outcome: u64 = match payload_len <= payload.length {
         true ->
             match payload_len <= 0xFFFFFFFFu64 {
                 true -> {
@@ -135,13 +142,15 @@ machine append_section(
         _ -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine encode_minimal_core_module(
     out_bytes: @mutable [u8]
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let header_res: |leb|::EncodeResult = |mc|::encode_wasm_header(out_bytes, 0u64);
     require_true(header_res.status == |leb|::CODEC_OK);
     header_res.next_cursor
@@ -150,7 +159,8 @@ machine encode_minimal_core_module(
 machine encode_component_with_minimal_core_module(
     bufs: @mutable ComponentValidatorTestBufs
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
     let header_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
     require_true(header_res.status == |leb|::CODEC_OK);
@@ -168,7 +178,8 @@ public machine test_preamble_and_section_framing(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Short header (< 8 bytes) fails closed.
     let short_bytes: [u8; 4] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8];
     require_true(|cv|::validate_component_header(@short_bytes[..], 4u64) == |cv|::COMP_VAL_ERR_SHORT_HEADER);
@@ -237,7 +248,8 @@ public machine test_kebab_name_and_extern_name_validation(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.component_bytes.length == 4096u64);
 
     // Valid Component Model kebab names.
@@ -288,7 +300,8 @@ public machine test_zero_ambient_imports_and_exact_contract(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirror the Rust unit test: ComponentType func(code: u32) -> none,
     // ComponentImport "log" of func type 0, plus embedded minimal CoreModule.
     let core_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
@@ -362,7 +375,8 @@ public machine test_core_types_core_instances_and_aliases(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_end: u64 = encode_component_with_minimal_core_module(bufs);
 
     // Section 3 (CoreType): 2 entries:
@@ -487,7 +501,8 @@ public machine test_component_types_and_nested_instance_types(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_end: u64 = encode_component_with_minimal_core_module(bufs);
 
     // Build Section 7 (ComponentType) exercising all Component Model type forms:
@@ -652,7 +667,8 @@ public machine test_canon_start_nested_component_and_exports(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base_end: u64 = encode_component_with_minimal_core_module(bufs);
 
     // Instantiate core module 0 -> core_instance 0.
@@ -830,7 +846,8 @@ public machine test_helper_core_module_detection(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Minimal empty core module is NOT a helper module.
     let min_len: u64 = encode_minimal_core_module(@mutable bufs.core_module_bytes[..]);
     require_true(!|cv|::is_component_helper_core_module(@bufs.core_module_bytes[..], min_len));
@@ -913,8 +930,9 @@ machine append_nested_prefix_loop(
 ) -> u64
     requires remaining <= 64u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> cursor,
         false -> {
             let c1: u64 = append_byte(out_bytes, cursor, outer_tag);
@@ -922,7 +940,8 @@ machine append_nested_prefix_loop(
             let c3: u64 = append_byte(out_bytes, c2, decl_tag);
             append_nested_prefix_loop(out_bytes, c3, outer_tag, decl_tag, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine build_70_imports_loop(
@@ -935,8 +954,9 @@ machine build_70_imports_loop(
 ) -> u64
     requires count <= name_spans.length && count <= 80u64 && index <= count
     terminates by count - index
-    crashes? Trap {
-    transition index >= count {
+    crashes? Trap
+{
+    let outcome: u64 = match index >= count {
         true -> imp_cursor,
         false -> {
             let c0: u8 = (0x61u64 + (index / 26u64)) as u8;
@@ -956,14 +976,16 @@ machine build_70_imports_loop(
             let p6: u64 = append_byte(import_payload, p5, 0x00u8);
             build_70_imports_loop(import_payload, p6, names_pool, name_spans, index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_unbounded_type_nesting_and_exact_imports_into(
     bufs: @mutable ComponentValidatorTestBufs
 )
     satisfies WasmComponentValidatorTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Component with 24-deep nested core module type AND 24-deep nested component instance type (> legacy 16 depth cap).
     let hdr_res: |leb|::EncodeResult = |cm|::encode_component_header(@mutable bufs.component_bytes[..], 0u64);
     require_true(hdr_res.status == |leb|::CODEC_OK);

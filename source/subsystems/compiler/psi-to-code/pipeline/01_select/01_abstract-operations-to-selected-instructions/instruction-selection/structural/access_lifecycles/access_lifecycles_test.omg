@@ -13,15 +13,17 @@ public trait AccessLifecyclesTests {
 public data AccessLifecyclesTestFn = machine() crashes? Trap;
 
 public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -31,7 +33,8 @@ machine assert_true(
 
 public machine test_placement_outcome_decision_cases()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Ready: base=24 (24 & 15 == 8), available=64 >= 32, modulus=16 (pow2), residue=8, supply_compatible=true.
     let ok: |al|::PlacementDecision = |al|::decide_placement_outcome(24u64, 64u64, 32u64, 16u64, 8u64, true);
     assert_true(ok.ready == 1u64 && ok.outcome_tag == |al|::OUTCOME_TAG_READY);
@@ -55,7 +58,8 @@ public machine test_placement_outcome_decision_cases()
 
 public machine test_result_layout_derivation_and_refusals()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable view_spec: |al|::ViewLayoutSpec = mk_lc_view_layout();
     view_spec.rejected_reason_offset = 32u32;
     let r_view: |al|::ResultLayoutResult = |al|::derive_result_layout(view_spec);
@@ -82,7 +86,8 @@ public machine test_result_layout_derivation_and_refusals()
 
 public machine test_resource_profile_geometry_validation()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_prof: |al|::ProfileLayoutSpec = |al|::ProfileLayoutSpec {
         profile_bytes: 4096u32,
         regions_valid: true,
@@ -156,7 +161,8 @@ public machine test_resource_profile_geometry_validation()
 
 public machine test_resource_profile_validation_invariants()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ext_rules: [|rp|::TransferRule; 2] = [
         |rp|::TransferRule {
             width_bits: 32u64,
@@ -250,7 +256,8 @@ public machine test_resource_profile_validation_invariants()
 
 public machine test_resource_profile_compatibility_and_alignment()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two adjacent equivalent regions with permuted external rules and permuted reach IDs.
     let ext_rules: [|rp|::TransferRule; 4] = [
         |rp|::TransferRule {
@@ -410,7 +417,8 @@ public machine test_resource_profile_compatibility_and_alignment()
 
 public machine test_scalar_image_codec_placement_and_aggregate_chunks()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let at_single: [|it|::LayoutPlacementSpec; 1] = [|it|::LayoutPlacementSpec { kind: |it|::PLACEMENT_AT, byte_offset: 12u64, container: 0u64, container_width: 0u64, destination_lsb: 0u64, source_lsb: 0u64, bit_width: 0u64 }];
     let c_at: |it|::ScalarImageCodecResult = |it|::validate_scalar_image_codec_placement(4u32, @at_single[..]);
     assert_true(c_at.ok && c_at.codec_kind == |it|::CODEC_BYTES && c_at.byte_offset == 12u32 && c_at.byte_width == 4u32);
@@ -610,7 +618,8 @@ machine mk_lc_view_layout(
 
 public machine test_lifecycle_emit_view_lowering()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable insts: [|lce|::LifecycleInst; 128];
     mutable ptrs: [|lce|::LifecyclePtrEntry; 8];
 
@@ -675,7 +684,8 @@ public machine test_lifecycle_emit_view_lowering()
 
 public machine test_layout_arithmetic_and_comparison_emission()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ok_off: |al|::OptU32 = |al|::checked_offset_u32(16u32, 8u64);
     assert_true(ok_off.ok && ok_off.value == 24u32);
     let bad_off: |al|::OptU32 = |al|::checked_offset_u32(4294967295u32, 1u64);
@@ -711,14 +721,15 @@ machine fill_reach_services(
 )
     requires service_count <= 1024u64 && service_count <= reach_services.length && service_index <= service_count
     terminates by service_count - service_index
-    reaches none {
+    reaches none
+{
     match service_index == service_count {
         true -> {},
         false -> {
             reach_services[service_index] = service_index + 100u64;
             fill_reach_services(reach_services, service_index + 1u64, service_count)
         }
-    }
+    };
 }
 
 machine fill_adjacent_regions(
@@ -729,7 +740,8 @@ machine fill_adjacent_regions(
 )
     requires region_count <= 1024u64 && region_count <= regions.length && region_index <= region_count
     terminates by region_count - region_index
-    reaches none {
+    reaches none
+{
     match region_index == region_count {
         true -> {},
         false -> {
@@ -751,12 +763,13 @@ machine fill_adjacent_regions(
             };
             fill_adjacent_regions(regions, region_index + 1u64, region_count, reach_count)
         }
-    }
+    };
 }
 
 public machine test_resource_profile_exceeds_32_regions_and_reach_services()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 adjacent 16-byte regions (total 640 bytes, > legacy 32 regions),
     // each referencing all 40 nonzero reach services (> legacy 32 reach services).
     let ext_rules: [|rp|::TransferRule; 1] = [|rp|::TransferRule { width_bits: 64u64, alignment: 8u64, op_bits: 0u16, op_non_boolean: false }];
@@ -804,7 +817,8 @@ public machine test_resource_profile_exceeds_32_regions_and_reach_services()
 
 public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
     satisfies AccessLifecyclesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable placements: [|it|::LayoutPlacementSpec; 48];
     mutable sorted_offsets: [u32; 48];
     mutable chunks_out: [|it|::ImageChunk; 48];
@@ -896,7 +910,8 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
         kind: u8,
         byte_offset: u64
     ) -> |it|::LayoutPlacementSpec
-        reaches none {
+        reaches none
+    {
         |it|::LayoutPlacementSpec {
             kind: kind,
             byte_offset: byte_offset,
@@ -914,7 +929,8 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
     )
         requires index <= out.length && out.length == 48u64
         terminates by out.length - index
-        reaches none {
+        reaches none
+    {
         match index == 48u64 {
             true -> {},
             false -> {
@@ -922,7 +938,7 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
                 out[index] = make_placement(|it|::PLACEMENT_AT, 100u64 + perm * 12u64);
                 fill_unsorted_placements(out, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_sorted_placements(
@@ -931,14 +947,15 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
     )
         requires index <= out.length && out.length == 48u64
         terminates by out.length - index
-        reaches none {
+        reaches none
+    {
         match index == 48u64 {
             true -> {},
             false -> {
                 out[index] = make_placement(|it|::PLACEMENT_AT, 100u64 + index * 12u64);
                 fill_sorted_placements(out, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_48_chunks(
@@ -947,7 +964,8 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
     )
         requires index <= chunks.length && chunks.length == 48u64
         terminates by chunks.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index == 48u64 {
             true -> {},
             false -> {
@@ -958,6 +976,6 @@ public machine test_plan_aggregate_chunks_heapsort_unsorted_and_fail_closed()
                 assert_true(chunks[index].byte_count == 4u32);
                 verify_48_chunks(chunks, index + 1u64)
             }
-        }
+        };
     }
 }

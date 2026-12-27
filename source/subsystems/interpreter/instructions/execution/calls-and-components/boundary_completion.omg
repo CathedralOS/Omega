@@ -57,20 +57,21 @@ public machine select_boundary_effect_dispatch(
     is_layout_snapshot: bool8,
     uses_wasm_guest_memory: bool8
 ) -> u8 {
-    match is_layout_snapshot {
+    let outcome: u8 = match is_layout_snapshot {
         true -> EFFECT_DISPATCH_LAYOUT_SNAPSHOT,
         false ->
             match uses_wasm_guest_memory {
                 true -> EFFECT_DISPATCH_WASM_GUEST_MEMORY,
                 false -> EFFECT_DISPATCH_HOST_BUFFERS
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_boundary_effect_completion(
     completion_input: BoundaryCompletionInput
 ) -> u8 {
-    match completion_input.returned_kind > RETURNED_EFFECT_CAPTURED_REFERENCE {
+    let outcome: u8 = match completion_input.returned_kind > RETURNED_EFFECT_CAPTURED_REFERENCE {
         true -> COMPLETION_ACTION_MALFORMED,
         false ->
             match completion_input.returned_kind == RETURNED_EFFECT_CRASH {
@@ -93,14 +94,15 @@ public machine classify_boundary_effect_completion(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_component_invoke_flow(
     invoke_status: u8,
     has_suspension_crossing: bool8
 ) -> u8 {
-    match invoke_status == COMPONENT_INVOKE_COMPLETED {
+    let outcome: u8 = match invoke_status == COMPONENT_INVOKE_COMPLETED {
         true -> COMPONENT_FLOW_CONTINUE,
         false ->
             match invoke_status == COMPONENT_INVOKE_SPONSOR_EXHAUSTED || invoke_status == COMPONENT_INVOKE_HOST_PENDING {
@@ -115,7 +117,8 @@ public machine classify_component_invoke_flow(
                         false -> COMPONENT_FLOW_REJECT
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine should_retire_boundary_root_argument(

@@ -36,7 +36,7 @@ public data EntryContractDigest [copy] {
 public machine entry_pkg_manifest_identity(
     pkg: u8
 ) -> @[u8] {
-    match pkg {
+    transition pkg {
         1u8 -> "omega::language::system::targets::uefi_x86_64::entry",
         2u8 -> "omega::language::system::targets::macos_arm64::entry",
         3u8 -> "omega::language::system::targets::macos_x86_64::entry",
@@ -60,7 +60,7 @@ public machine entry_pkg_manifest_identity(
 public machine entry_pkg_relative_source(
     pkg: u8
 ) -> @[u8] {
-    match pkg {
+    transition pkg {
         1u8 -> "entry/platforms/uefi/x86_64/entry.omg",
         2u8 -> "entry/platforms/darwin/arm64/entry.omg",
         3u8 -> "entry/platforms/darwin/x86_64/entry.omg",
@@ -89,7 +89,7 @@ public const CONTRACT_SOURCE_COUNT: u64 = ENTRY_PKG_COUNT + 8;
 public machine contract_source(
     index: u64
 ) -> @[u8] {
-    transition index < ENTRY_PKG_COUNT {
+    let outcome: @[u8] = match index < ENTRY_PKG_COUNT {
         true -> entry_pkg_relative_source((index + 1) as u8),
         _ ->
             match index - ENTRY_PKG_COUNT {
@@ -103,13 +103,14 @@ public machine contract_source(
                 7 -> "firmware/platforms/uefi/x86_64/handoff.omg",
                 _ -> ""
             }
-    }
+    };
+    outcome
 }
 
 public machine entry_pkg_contract_name(
     pkg: u8
 ) -> @[u8] {
-    match pkg {
+    transition pkg {
         1u8 -> "UEFI",
         2u8 -> "macOS ARM64",
         3u8 -> "macOS x86-64",
@@ -137,13 +138,14 @@ public machine entry_contract_digest_for_source(
 ) -> EntryContractDigest {
     let manifest: @[u8] = entry_pkg_manifest_identity(pkg);
     let rel: @[u8] = entry_pkg_relative_source(pkg);
-    transition manifest.length == 0u64 {
+    let outcome: EntryContractDigest = match manifest.length == 0u64 {
         true -> EntryContractDigest { valid: false, package: pkg, bytes: |af|::digest32_zero() },
         _ -> {
             let dig: [u8; 32] = |prov|::entry_contract_digest(enc, manifest, rel, source_bytes);
             EntryContractDigest { valid: true, package: pkg, bytes: dig }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_entry_contract_digest(

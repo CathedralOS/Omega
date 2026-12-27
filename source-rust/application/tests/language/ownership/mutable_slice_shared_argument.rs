@@ -22,7 +22,7 @@ fn a_stored_mutable_byte_slice_writes_to_the_original_array() {
 machine main() crashes? Trap {
     mutable cells: [u8; 4] = [13u8, 37u8, 23u8, 19u8];
     replace(@mutable cells);
-    match cells[0u64] == 13u8 && cells[1u64] == 37u8
+    transition cells[0u64] == 13u8 && cells[1u64] == 37u8
         && cells[2u64] == 91u8 && cells[3u64] == 19u8 {
         true -> {}, false -> { crash Trap; },
     }

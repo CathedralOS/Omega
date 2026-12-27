@@ -136,7 +136,7 @@ public machine validate_callable_catalog_and_envelopes(
     scratch_bounds: @mutable [BoundaryDeclSpec]
 ) -> u32 {
     let c_err: u32 = check_contracts(contracts, 0u64);
-    match c_err != ERR_OK {
+    let outcome: u32 = match c_err != ERR_OK {
         true -> c_err,
         false -> {
             let m_err: u32 = check_machine_envs(machine_envelopes, 0u64);
@@ -173,15 +173,17 @@ public machine validate_callable_catalog_and_envelopes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_contracts(
         cs: @[CatalogContractSpec],
         index: u64
     ) -> u32
         requires index <= cs.length
-        terminates by cs.length - index {
-        match index >= cs.length {
+        terminates by cs.length - index
+    {
+        let outcome: u32 = match index >= cs.length {
             true -> ERR_OK,
             false -> {
                 let count: CatalogContractSpec = cs[index];
@@ -190,7 +192,8 @@ public machine validate_callable_catalog_and_envelopes(
                     false -> check_contracts(cs, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_machine_envs(
@@ -198,8 +201,9 @@ public machine validate_callable_catalog_and_envelopes(
         index: u64
     ) -> u32
         requires index <= ms.length
-        terminates by ms.length - index {
-        match index >= ms.length {
+        terminates by ms.length - index
+    {
+        let outcome: u32 = match index >= ms.length {
             true -> ERR_OK,
             false -> {
                 let machine_entry: MachineEnvelopeSpec = ms[index];
@@ -208,7 +212,8 @@ public machine validate_callable_catalog_and_envelopes(
                     false -> check_machine_envs(ms, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine boundaries_strictly_increasing(
@@ -217,15 +222,17 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> bool8
         requires index >= 1u64
         requires index <= bs.length
-        terminates by bs.length - index {
-        match index >= bs.length {
+        terminates by bs.length - index
+    {
+        let outcome: bool8 = match index >= bs.length {
             true -> true,
             false ->
                 match bs[index - 1u64].id >= bs[index].id {
                     true -> false,
                     false -> boundaries_strictly_increasing(bs, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_bounds(
@@ -235,14 +242,15 @@ public machine validate_callable_catalog_and_envelopes(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         match index >= source.length {
             true -> {},
             false -> {
                 destination[index] = source[index];
                 copy_bounds(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     // Stable bottom-up mergesort preserving original relative order for last-wins dedup:
@@ -252,8 +260,9 @@ public machine validate_callable_catalog_and_envelopes(
         buffer: @mutable [BoundaryDeclSpec],
         byte_length: u64
     )
-        requires byte_length <= buffer.length {
-        transition byte_length <= 1u64 {
+        requires byte_length <= buffer.length
+    {
+        match byte_length <= 1u64 {
             true -> {},
             false ->
                 match is_bounds_nondecreasing(@buffer[..], byte_length, 1u64) {
@@ -267,7 +276,7 @@ public machine validate_callable_catalog_and_envelopes(
                             false -> width_loop_in_place(buffer, byte_length, 1u64)
                         }
                 }
-        }
+        };
 
         machine is_bounds_nondecreasing(
             array: @[BoundaryDeclSpec],
@@ -275,15 +284,17 @@ public machine validate_callable_catalog_and_envelopes(
             index: u64
         ) -> bool8
             requires count <= array.length && index >= 1u64 && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match array[index].id < array[index - 1u64].id {
                         true -> false,
                         false -> is_bounds_nondecreasing(array, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine copy_slice(
@@ -293,14 +304,15 @@ public machine validate_callable_catalog_and_envelopes(
             end: u64
         )
             requires index <= end && end <= destination.length && end <= source.length
-            terminates by end - index {
-            transition index < end {
+            terminates by end - index
+        {
+            match index < end {
                 false -> {},
                 true -> {
                     destination[index] = source[index];
                     copy_slice(destination, source, index + 1u64, end)
                 }
-            }
+            };
         }
 
         machine merge_runs_scratch(
@@ -315,8 +327,9 @@ public machine validate_callable_catalog_and_envelopes(
         )
             requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= source.length
             requires out_idx <= hi && hi <= destination.length
-            terminates by remaining {
-            transition remaining > 0u64 && out_idx < hi {
+            terminates by remaining
+        {
+            match remaining > 0u64 && out_idx < hi {
                 false -> {},
                 true ->
                     match left_idx < mid {
@@ -351,7 +364,7 @@ public machine validate_callable_catalog_and_envelopes(
                                 }
                             }
                     }
-            }
+            };
         }
 
         machine merge_pass_scratch(
@@ -362,9 +375,10 @@ public machine validate_callable_catalog_and_envelopes(
             lo: u64
         )
             requires count <= array.length && count <= scratch.length && lo <= count && width >= 1u64
-            terminates by count - lo {
+            terminates by count - lo
+        {
             let remaining: u64 = count - lo;
-            transition remaining > width {
+            match remaining > width {
                 false -> {},
                 true -> {
                     let right_rem: u64 = remaining - width;
@@ -401,7 +415,7 @@ public machine validate_callable_catalog_and_envelopes(
                             }
                     }
                 }
-            }
+            };
         }
 
         machine width_loop_scratch(
@@ -411,8 +425,9 @@ public machine validate_callable_catalog_and_envelopes(
             width: u64
         )
             requires count <= array.length && count <= scratch.length && width >= 1u64 && width <= count
-            terminates by count - width {
-            transition width < count {
+            terminates by count - width
+        {
+            match width < count {
                 false -> {},
                 true -> {
                     merge_pass_scratch(array, scratch, count, width, 0u64);
@@ -425,7 +440,7 @@ public machine validate_callable_catalog_and_envelopes(
                         false -> {}
                     }
                 }
-            }
+            };
         }
 
         machine reverse_range(
@@ -434,9 +449,10 @@ public machine validate_callable_catalog_and_envelopes(
             hi: u64
         )
             requires lo <= hi && hi <= array.length
-            terminates by hi - lo {
+            terminates by hi - lo
+        {
             let span: u64 = hi - lo;
-            transition span >= 2u64 {
+            match span >= 2u64 {
                 false -> {},
                 true -> {
                     let last: u64 = hi - 1u64;
@@ -451,7 +467,7 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                     }
                 }
-            }
+            };
         }
 
         machine rotate_ranges(
@@ -460,7 +476,8 @@ public machine validate_callable_catalog_and_envelopes(
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= array.length {
+            requires lo <= mid && mid <= hi && hi <= array.length
+        {
             match lo < mid && mid < hi {
                 true -> {
                     reverse_range(array, lo, mid);
@@ -468,7 +485,7 @@ public machine validate_callable_catalog_and_envelopes(
                     reverse_range(array, lo, hi)
                 },
                 false -> {}
-            }
+            };
         }
 
         machine bound_lower(
@@ -480,12 +497,13 @@ public machine validate_callable_catalog_and_envelopes(
         ) -> u64
             requires upper_bound <= array.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
-            terminates by remaining_span {
-            transition remaining_span == 0u64 {
+            terminates by remaining_span
+        {
+            let outcome: u64 = match remaining_span == 0u64 {
                 true -> low_index,
                 false -> {
                     let half_span: u64 = remaining_span / 2u64;
-                    transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    match half_span < remaining_span && half_span < upper_bound - low_index {
                         false -> low_index,
                         true -> {
                             let mid: u64 = low_index + half_span;
@@ -493,7 +511,7 @@ public machine validate_callable_catalog_and_envelopes(
                                 true -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                         true -> bound_lower(array, next_low, upper_bound, next_span, key_id),
                                         false -> low_index
                                     }
@@ -503,7 +521,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine bound_upper(
@@ -515,12 +534,13 @@ public machine validate_callable_catalog_and_envelopes(
         ) -> u64
             requires upper_bound <= array.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
             ensures result >= low_index && result <= upper_bound
-            terminates by remaining_span {
-            transition remaining_span == 0u64 {
+            terminates by remaining_span
+        {
+            let outcome: u64 = match remaining_span == 0u64 {
                 true -> low_index,
                 false -> {
                     let half_span: u64 = remaining_span / 2u64;
-                    transition half_span < remaining_span && half_span < upper_bound - low_index {
+                    match half_span < remaining_span && half_span < upper_bound - low_index {
                         false -> low_index,
                         true -> {
                             let mid: u64 = low_index + half_span;
@@ -529,7 +549,7 @@ public machine validate_callable_catalog_and_envelopes(
                                 false -> {
                                     let next_low: u64 = mid + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                         true -> bound_upper(array, next_low, upper_bound, next_span, key_id),
                                         false -> low_index
                                     }
@@ -538,7 +558,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine merge_in_place_step(
@@ -550,8 +571,9 @@ public machine validate_callable_catalog_and_envelopes(
             fuel: u64
         )
             requires sp <= lo_stk.length && lo_stk.length == mid_stk.length && lo_stk.length == hi_stk.length
-            terminates by fuel {
-            transition fuel > 0u64 && sp > 0u64 {
+            terminates by fuel
+        {
+            match fuel > 0u64 && sp > 0u64 {
                 false -> {},
                 true -> {
                     let top: u64 = sp - 1u64;
@@ -642,7 +664,7 @@ public machine validate_callable_catalog_and_envelopes(
                             }
                     }
                 }
-            }
+            };
         }
 
         machine merge_in_place(
@@ -651,7 +673,8 @@ public machine validate_callable_catalog_and_envelopes(
             mid: u64,
             hi: u64
         )
-            requires lo <= mid && mid <= hi && hi <= array.length {
+            requires lo <= mid && mid <= hi && hi <= array.length
+        {
             mutable lo_stk: [u64; 128];
             mutable mid_stk: [u64; 128];
             mutable hi_stk: [u64; 128];
@@ -668,9 +691,10 @@ public machine validate_callable_catalog_and_envelopes(
             lo: u64
         )
             requires count <= array.length && lo <= count && width >= 1u64
-            terminates by count - lo {
+            terminates by count - lo
+        {
             let remaining: u64 = count - lo;
-            transition remaining > width {
+            match remaining > width {
                 false -> {},
                 true -> {
                     let right_rem: u64 = remaining - width;
@@ -694,7 +718,7 @@ public machine validate_callable_catalog_and_envelopes(
                             }
                     }
                 }
-            }
+            };
         }
 
         machine width_loop_in_place(
@@ -703,8 +727,9 @@ public machine validate_callable_catalog_and_envelopes(
             width: u64
         )
             requires count <= array.length && width >= 1u64 && width <= count
-            terminates by count - width {
-            transition width < count {
+            terminates by count - width
+        {
+            match width < count {
                 false -> {},
                 true -> {
                     merge_pass_in_place(array, count, width, 0u64);
@@ -717,7 +742,7 @@ public machine validate_callable_catalog_and_envelopes(
                         false -> {}
                     }
                 }
-            }
+            };
         }
     }
 
@@ -732,8 +757,9 @@ public machine validate_callable_catalog_and_envelopes(
         requires read_idx <= byte_length
         requires write_idx <= read_idx
         ensures result <= byte_length
-        terminates by byte_length - read_idx {
-        match read_idx >= byte_length {
+        terminates by byte_length - read_idx
+    {
+        let outcome: u64 = match read_idx >= byte_length {
             true -> write_idx,
             false -> {
                 let current: BoundaryDeclSpec = buffer[read_idx];
@@ -748,7 +774,8 @@ public machine validate_callable_catalog_and_envelopes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_boundary_slot(
@@ -757,8 +784,9 @@ public machine validate_callable_catalog_and_envelopes(
         needle: u64
     ) -> u64
         requires byte_length <= bs.length
-        ensures result <= byte_length {
-        match byte_length == 0u64 {
+        ensures result <= byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> 0u64,
             false -> {
                 let first: u64 = bs[0u64].id;
@@ -786,7 +814,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine bsearch(
             bs: @[BoundaryDeclSpec],
@@ -798,8 +827,9 @@ public machine validate_callable_catalog_and_envelopes(
             requires byte_length <= bs.length
             requires lo <= hi
             ensures result <= byte_length
-            terminates by hi - lo {
-            match lo >= hi {
+            terminates by hi - lo
+        {
+            let outcome: u64 = match lo >= hi {
                 true -> byte_length,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -818,7 +848,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -834,8 +865,9 @@ public machine validate_callable_catalog_and_envelopes(
         requires inv_end <= inv_pool.length
         requires sync_idx <= sync_end
         requires sync_end <= sync_pool.length
-        terminates by inv_end - inv_idx {
-        match inv_idx >= inv_end {
+        terminates by inv_end - inv_idx
+    {
+        let outcome: bool8 = match inv_idx >= inv_end {
             true -> sync_idx == sync_end,
             false -> {
                 let entry: InvocationEntry = inv_pool[inv_idx];
@@ -852,7 +884,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_boundary_envs(
@@ -865,8 +898,9 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> u32
         requires bs_len <= bs.length
         requires index <= envs.length
-        terminates by envs.length - index {
-        match index >= envs.length {
+        terminates by envs.length - index
+    {
+        let outcome: u32 = match index >= envs.length {
             true -> ERR_OK,
             false -> {
                 let row: BoundaryEnvelopeSpec = envs[index];
@@ -910,7 +944,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_checked_boundaries_covered(
@@ -921,8 +956,9 @@ public machine validate_callable_catalog_and_envelopes(
     ) -> u32
         requires bs_len <= bs.length
         requires index <= bs_len
-        terminates by bs_len - index {
-        match index >= bs_len {
+        terminates by bs_len - index
+    {
+        let outcome: u32 = match index >= bs_len {
             true -> ERR_OK,
             false -> {
                 let right: BoundaryDeclSpec = bs[index];
@@ -939,7 +975,8 @@ public machine validate_callable_catalog_and_envelopes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -950,7 +987,7 @@ public machine validate_body_decl_contract_disjointness(
     decl_contract_ids: @[u64],
     scratch_sorted_body: @mutable [u64]
 ) -> u32 {
-    match any_selected(body_has_selected_app, 0u64) {
+    let outcome: u32 = match any_selected(body_has_selected_app, 0u64) {
         true -> ERR_BODY_SELECTED_APP,
         false ->
             match decl_contract_ids.length == 0u64 || body_contract_ids.length == 0u64 {
@@ -974,22 +1011,25 @@ public machine validate_body_decl_contract_disjointness(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine any_selected(
         flags: @[bool8],
         index: u64
     ) -> bool8
         requires index <= flags.length
-        terminates by flags.length - index {
-        match index >= flags.length {
+        terminates by flags.length - index
+    {
+        let outcome: bool8 = match index >= flags.length {
             true -> false,
             false ->
                 match flags[index] {
                     true -> true,
                     false -> any_selected(flags, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine ids_nondecreasing(
@@ -998,15 +1038,17 @@ public machine validate_body_decl_contract_disjointness(
     ) -> bool8
         requires index >= 1u64
         requires index <= ids.length
-        terminates by ids.length - index {
-        match index >= ids.length {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match index >= ids.length {
             true -> true,
             false ->
                 match ids[index - 1u64] > ids[index] {
                     true -> false,
                     false -> ids_nondecreasing(ids, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_u64s(
@@ -1016,28 +1058,30 @@ public machine validate_body_decl_contract_disjointness(
     )
         requires source.length <= destination.length
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         match index >= source.length {
             true -> {},
             false -> {
                 destination[index] = source[index];
                 copy_u64s(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine sort_u64s(
         buffer: @mutable [u64],
         byte_length: u64
     )
-        requires byte_length <= buffer.length {
-        transition byte_length > 1u64 {
+        requires byte_length <= buffer.length
+    {
+        match byte_length > 1u64 {
             false -> {},
             true -> {
                 heapify_u64(buffer, byte_length, byte_length / 2u64);
                 extract_u64(buffer, byte_length)
             }
-        }
+        };
 
         machine sift_down_u64(
             array: @mutable [u64],
@@ -1045,9 +1089,10 @@ public machine validate_body_decl_contract_disjointness(
             root: u64
         )
             requires heap_len <= array.length && root < heap_len
-            terminates by heap_len - root {
+            terminates by heap_len - root
+        {
             let tail_count: u64 = heap_len - root;
-            transition tail_count > root + 1u64 {
+            match tail_count > root + 1u64 {
                 true -> {
                     let rem_after_left: u64 = tail_count - (root + 1u64);
                     let left: u64 = heap_len - rem_after_left;
@@ -1072,7 +1117,7 @@ public machine validate_body_decl_contract_disjointness(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine heapify_u64(
@@ -1081,15 +1126,16 @@ public machine validate_body_decl_contract_disjointness(
             remaining: u64
         )
             requires count <= array.length && remaining <= count
-            terminates by remaining {
-            transition remaining > 0u64 {
+            terminates by remaining
+        {
+            match remaining > 0u64 {
                 false -> {},
                 true -> {
                     let root: u64 = remaining - 1u64;
                     sift_down_u64(array, count, root);
                     heapify_u64(array, count, root)
                 }
-            }
+            };
         }
 
         machine extract_u64(
@@ -1097,8 +1143,9 @@ public machine validate_body_decl_contract_disjointness(
             heap_len: u64
         )
             requires heap_len <= array.length
-            terminates by heap_len {
-            transition heap_len > 1u64 {
+            terminates by heap_len
+        {
+            match heap_len > 1u64 {
                 false -> {},
                 true -> {
                     let last: u64 = heap_len - 1u64;
@@ -1108,7 +1155,7 @@ public machine validate_body_decl_contract_disjointness(
                     sift_down_u64(array, last, 0u64);
                     extract_u64(array, last)
                 }
-            }
+            };
         }
     }
 
@@ -1117,7 +1164,8 @@ public machine validate_body_decl_contract_disjointness(
         byte_length: u64,
         needle: u64
     ) -> bool8
-        requires byte_length <= sorted.length {
+        requires byte_length <= sorted.length
+    {
         bsearch(sorted, byte_length, needle, 0u64, byte_length)
 
         machine bsearch(
@@ -1129,8 +1177,9 @@ public machine validate_body_decl_contract_disjointness(
         ) -> bool8
             requires byte_length <= sorted.length
             requires lo <= hi
-            terminates by hi - lo {
-            match lo >= hi {
+            terminates by hi - lo
+        {
+            let outcome: bool8 = match lo >= hi {
                 true -> false,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -1149,7 +1198,8 @@ public machine validate_body_decl_contract_disjointness(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1161,15 +1211,17 @@ public machine validate_body_decl_contract_disjointness(
     ) -> u32
         requires body_len <= sorted_body.length
         requires index <= decls.length
-        terminates by decls.length - index {
-        match index >= decls.length {
+        terminates by decls.length - index
+    {
+        let outcome: u32 = match index >= decls.length {
             true -> ERR_OK,
             false ->
                 match contains_u64(sorted_body, body_len, decls[index]) {
                     true -> ERR_BODY_CONTRACT_ALIAS,
                     false -> check_no_alias(sorted_body, body_len, decls, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,7 +1230,7 @@ public machine validate_effect_ceilings_and_decl_contract(
     eff: EffectCeilingSpec,
     decl: DeclContractSpec
 ) -> u32 {
-    match (eff.has_declared_reach && eff.declared_reach_hash != eff.published_reach_hash) || (eff.has_declared_sync && eff.declared_sync_hash != eff.published_sync_hash)
+    let outcome: u32 = match (eff.has_declared_reach && eff.declared_reach_hash != eff.published_reach_hash) || (eff.has_declared_sync && eff.declared_sync_hash != eff.published_sync_hash)
             || !eff.crash_routes_match || (eff.has_fixed_suspend && eff.fixed_suspend != eff.published_may_suspend) || (eff.has_fixed_block && eff.fixed_block != eff.published_may_block) {
         true -> ERR_EFFECT_CEILING_MISMATCH,
         false ->
@@ -1208,7 +1260,8 @@ public machine validate_effect_ceilings_and_decl_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `validate_contract_formals` entry-claim formal lookup (binary search on sorted place_id) & non-unrestricted multiplicity check.
@@ -1222,7 +1275,8 @@ public machine validate_entry_claim_formals(
         params: @[StructuralParamSpec],
         needle: u64
     ) -> u64
-        ensures result <= params.length {
+        ensures result <= params.length
+    {
         bsearch(params, needle, 0u64, params.length)
 
         machine bsearch(
@@ -1233,8 +1287,9 @@ public machine validate_entry_claim_formals(
         ) -> u64
             requires lo <= hi
             ensures result <= params.length
-            terminates by hi - lo {
-            match lo >= hi {
+            terminates by hi - lo
+        {
+            let outcome: u64 = match lo >= hi {
                 true -> params.length,
                 false -> {
                     let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -1253,7 +1308,8 @@ public machine validate_entry_claim_formals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1263,8 +1319,9 @@ public machine validate_entry_claim_formals(
         index: u64
     ) -> u32
         requires index <= claims.length
-        terminates by claims.length - index {
-        match index >= claims.length {
+        terminates by claims.length - index
+    {
+        let outcome: u32 = match index >= claims.length {
             true -> ERR_OK,
             false -> {
                 let slot: u64 = find_param(params, claims[index]);
@@ -1277,6 +1334,7 @@ public machine validate_entry_claim_formals(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

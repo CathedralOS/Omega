@@ -96,7 +96,8 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left, right)
 }
 
@@ -104,10 +105,11 @@ machine token_end(
     source_length: u64,
     token: |lex|::CodeToken
 ) -> u64
-    reaches none {
+    reaches none
+{
     let start: u64 = token.start;
     let length: u64 = token.len;
-    match start <= source_length && length <= source_length - start {
+    transition start <= source_length && length <= source_length - start {
         true -> start + length,
         false -> source_length
     }
@@ -118,23 +120,26 @@ machine token_text_matches(
     token: |lex|::CodeToken,
     expected: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let start: u64 = token.start;
     let length: u64 = token.len;
-    transition start <= source.length && length <= source.length - start {
+    let outcome: bool8 = match start <= source.length && length <= source.length - start {
         false -> false,
         true -> {
             let end: u64 = start + length;
             bytes_equal(@source[start..end], expected)
         }
-    }
+    };
+    outcome
 }
 
 machine token_single_byte(
     source: @[u8],
     token: |lex|::CodeToken
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition token.len == 1u64 && token.start < source.length {
         true -> source[token.start],
         false -> 0u8
@@ -147,7 +152,8 @@ machine is_stack_demand_clause_start(
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
-    reaches none {
+    reaches none
+{
     token_index + 1 < tokens.length && token_index + 2 < tokens.length && token_text_matches(source, tokens[token_index], @CLAUSE_STACK[..]) && tokens[token_index + 1].kind == |lex|::TOK_NUMBER
         && token_text_matches(source, tokens[token_index + 2], @CLAUSE_BYTES[..])
 }
@@ -158,27 +164,28 @@ machine clause_word_is_an_operand(
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
-    reaches none {
+    reaches none
+{
     let next_index: u64 = token_index + 1u64;
-    transition next_index < tokens.length {
+    let outcome: bool8 = match next_index < tokens.length {
         false -> false,
         true -> {
             let next_token: |lex|::CodeToken = tokens[next_index];
-            transition next_token.kind == |lex|::TOK_QUESTION {
+            match next_token.kind == |lex|::TOK_QUESTION {
                 true -> false,
                 false -> {
-                    transition next_token.kind == |lex|::TOK_LBRACKET {
+                    match next_token.kind == |lex|::TOK_LBRACKET {
                         true -> true,
                         false -> {
                             let is_as_or_in: bool8 = next_token.kind == |lex|::TOK_IDENT && (token_text_matches(source, next_token, @KW_AS[..])
                                 || token_text_matches(source, next_token, @KW_IN[..]));
-                            transition is_as_or_in {
+                            match is_as_or_in {
                                 true -> true,
                                 false -> {
                                     let first_byte: u8 = token_single_byte(source, next_token);
                                     let is_single_op: bool8 = first_byte == 46u8 || first_byte == 44u8 || first_byte == 43u8 || first_byte == 45u8
                                         || first_byte == 42u8 || first_byte == 47u8 || first_byte == 37u8 || first_byte == 62u8;
-                                    transition is_single_op {
+                                    match is_single_op {
                                         true -> true,
                                         false -> {
                                             let second_index: u64 = next_index + 1u64;
@@ -190,7 +197,7 @@ machine clause_word_is_an_operand(
                                                 true -> token_single_byte(source, tokens[second_index]),
                                                 false -> 0u8
                                             };
-                                            transition first_byte == 60u8 {
+                                            match first_byte == 60u8 {
                                                 true -> !(tokens[token_index].kind == |lex|::TOK_REACHES && second_byte == 61u8),
                                                 false ->
                                                     (first_byte == 61u8 && second_byte == 61u8) || (first_byte == 33u8 && second_byte == 61u8)
@@ -205,7 +212,8 @@ machine clause_word_is_an_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_header_clause_start(
@@ -214,19 +222,20 @@ machine is_header_clause_start(
     token_index: u64
 ) -> bool8
     requires token_index < tokens.length
-    reaches none {
+    reaches none
+{
     let token: |lex|::CodeToken = tokens[token_index];
     let kind: u16 = token.kind;
     let is_always_clause: bool8 = kind == |lex|::TOK_REQUIRES || kind == |lex|::TOK_ENSURES || kind == |lex|::TOK_CLOBBERS;
-    transition is_always_clause {
+    let outcome: bool8 = match is_always_clause {
         true -> true,
         _ -> {
             let is_contextual_clause: bool8 = kind == |lex|::TOK_REACHES || kind == |lex|::TOK_INVOKES || kind == |lex|::TOK_TERMINATES || kind == |lex|::TOK_CRASHES
                 || kind == |lex|::TOK_BLOCKS || kind == |lex|::TOK_SUSPENDS;
-            transition is_contextual_clause {
+            match is_contextual_clause {
                 true -> !clause_word_is_an_operand(source, tokens, token_index),
                 _ -> {
-                    transition kind != |lex|::TOK_IDENT {
+                    match kind != |lex|::TOK_IDENT {
                         true -> false,
                         _ -> {
                             token_text_matches(source, token, @CLAUSE_SATISFIES[..]) || token_text_matches(source, token, @CLAUSE_SAME_STACK[..])
@@ -238,7 +247,8 @@ machine is_header_clause_start(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Single-pass line/column lookup scanning only `source[0..min(byte_offset, source.length)]`
@@ -247,7 +257,8 @@ public machine line_col_at_offset(
     source: @[u8],
     byte_offset: u64
 ) -> LineColumn
-    reaches none {
+    reaches none
+{
     let clamped_offset: u64 = match byte_offset <= source.length {
         true -> byte_offset,
         false -> source.length
@@ -263,11 +274,12 @@ public machine line_col_at_offset(
     ) -> LineColumn
         requires byte_index <= limit && limit <= source.length && line_start <= byte_index && newline_count <= byte_index
         reaches none
-        terminates by limit - byte_index {
-        transition byte_index < limit {
+        terminates by limit - byte_index
+    {
+        let outcome: LineColumn = match byte_index < limit {
             true -> {
                 let next_index: u64 = byte_index + 1u64;
-                transition source[byte_index] == 10u8 {
+                match source[byte_index] == 10u8 {
                     true -> scan(source, limit, next_index, newline_count + 1u64, next_index),
                     _ -> scan(source, limit, next_index, newline_count, line_start)
                 }
@@ -278,14 +290,16 @@ public machine line_col_at_offset(
                 let column_number: u64 = saturating_inc(col_offset);
                 LineColumn { line: line_number, column: column_number }
             }
-        }
+        };
+        outcome
     }
 
     machine saturating_inc(
         value: u64
     ) -> u64
-        reaches none {
-        match value < 18446744073709551615u64 {
+        reaches none
+    {
+        transition value < 18446744073709551615u64 {
             true -> value + 1u64,
             false -> 18446744073709551615u64
         }
@@ -298,8 +312,9 @@ public machine compute_line_starts_slice(
     source: @[u8],
     out_starts: @mutable [u64]
 ) -> LineStartsResult
-    reaches none {
-    transition out_starts.length == 0u64 {
+    reaches none
+{
+    let outcome: LineStartsResult = match out_starts.length == 0u64 {
         true -> LineStartsResult { line_count: 0u64, overflowed: true },
         _ -> {
             out_starts[0u64] = 0u64;
@@ -307,7 +322,8 @@ public machine compute_line_starts_slice(
             scan_newlines(source, out_starts, @mutable result, 0u64);
             result
         }
-    }
+    };
+    outcome
 
     machine scan_newlines(
         source: @[u8],
@@ -317,14 +333,15 @@ public machine compute_line_starts_slice(
     )
         requires byte_index <= source.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        match byte_index < source.length {
             true -> {
                 let next_index: u64 = byte_index + 1u64;
-                transition source[byte_index] == 10u8 {
+                match source[byte_index] == 10u8 {
                     true -> {
                         let line_slot: u64 = scan_state.line_count;
-                        transition line_slot < out_starts.length {
+                        match line_slot < out_starts.length {
                             true -> {
                                 out_starts[line_slot] = next_index;
                                 scan_state.line_count = line_slot + 1u64;
@@ -340,7 +357,7 @@ public machine compute_line_starts_slice(
                 }
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -351,7 +368,8 @@ public machine line_col_from_starts_slice(
     source_length: u64,
     byte_offset: u64
 ) -> LineColumn
-    reaches none {
+    reaches none
+{
     let clamped_offset: u64 = match byte_offset <= source_length {
         true -> byte_offset,
         false -> source_length
@@ -360,7 +378,7 @@ public machine line_col_from_starts_slice(
         true -> line_count,
         false -> starts.length
     };
-    transition count == 0u64 {
+    let outcome: LineColumn = match count == 0u64 {
         true -> LineColumn { line: 1u64, column: 1u64 },
         _ -> {
             let line_number: u64 = match starts[0u64] > clamped_offset {
@@ -373,7 +391,7 @@ public machine line_col_from_starts_slice(
                     }
                 }
             };
-            transition line_number == 0u64 || line_number > count {
+            match line_number == 0u64 || line_number > count {
                 true -> LineColumn { line: 1u64, column: 1u64 },
                 _ -> {
                     let line_start: u64 = starts[line_number - 1u64];
@@ -389,7 +407,8 @@ public machine line_col_from_starts_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_upper_bound(
         starts: @[u64],
@@ -400,8 +419,9 @@ public machine line_col_from_starts_slice(
         requires low_index <= starts.length && remaining_span <= starts.length - low_index
         ensures result <= starts.length
         reaches none
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -409,7 +429,7 @@ public machine line_col_from_starts_slice(
                 match half_span <= remaining_minus_one && half_span < starts.length - low_index {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
-                        transition starts[middle_index] <= target_offset {
+                        match starts[middle_index] <= target_offset {
                             true -> find_upper_bound(starts, target_offset, middle_index + 1u64, remaining_minus_one - half_span),
                             _ -> find_upper_bound(starts, target_offset, low_index, half_span)
                         }
@@ -417,7 +437,8 @@ public machine line_col_from_starts_slice(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -427,18 +448,19 @@ machine find_token_lower_bound(
     target_start: u64
 ) -> u64
     ensures result <= tokens.length
-    reaches none {
-    transition tokens.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match tokens.length == 0u64 {
         true -> 0u64,
         _ -> {
-            transition tokens[0u64].start >= target_start {
+            match tokens[0u64].start >= target_start {
                 true -> 0u64,
                 _ -> {
                     let last_index: u64 = tokens.length - 1u64;
-                    transition last_index == 0u64 || tokens[last_index].start < target_start {
+                    match last_index == 0u64 || tokens[last_index].start < target_start {
                         true -> tokens.length,
                         _ -> {
-                            transition last_index == 1u64 {
+                            match last_index == 1u64 {
                                 true -> 1u64,
                                 _ -> search(tokens, target_start, 1u64, last_index - 1u64)
                             }
@@ -447,7 +469,8 @@ machine find_token_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         tokens: @[|lex|::CodeToken],
@@ -458,8 +481,9 @@ machine find_token_lower_bound(
         requires low_index <= tokens.length && remaining_span <= tokens.length - low_index
         ensures result <= tokens.length
         reaches none
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -467,7 +491,7 @@ machine find_token_lower_bound(
                 match half_span <= remaining_minus_one && half_span < tokens.length - low_index {
                     true -> {
                         let middle_index: u64 = low_index + half_span;
-                        transition tokens[middle_index].start < target_start {
+                        match tokens[middle_index].start < target_start {
                             true -> search(tokens, target_start, middle_index + 1u64, remaining_minus_one - half_span),
                             _ -> search(tokens, target_start, low_index, half_span)
                         }
@@ -475,7 +499,8 @@ machine find_token_lower_bound(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -485,7 +510,8 @@ public machine expand_inline_prefix_deletion(
     raw: ByteSpan
 ) -> ByteSpan
     ensures result.start <= result.end && result.end <= source.length
-    reaches none {
+    reaches none
+{
     let clamped_end: u64 = match raw.end <= source.length {
         true -> raw.end,
         false -> source.length
@@ -504,17 +530,19 @@ public machine expand_inline_prefix_deletion(
         requires byte_index <= source.length
         ensures result >= byte_index && result <= source.length
         reaches none
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        let outcome: u64 = match byte_index < source.length {
             true -> {
                 let byte_value: u8 = source[byte_index];
-                transition byte_value == 32u8 || byte_value == 9u8 {
+                match byte_value == 32u8 || byte_value == 9u8 {
                     true -> skip_horizontal_spaces(source, byte_index + 1u64),
                     _ -> byte_index
                 }
             },
             _ -> byte_index
-        }
+        };
+        outcome
     }
 }
 
@@ -523,8 +551,9 @@ machine clamp_to_length(
     limit: u64
 ) -> u64
     ensures result <= limit
-    reaches none {
-    match offset <= limit {
+    reaches none
+{
+    transition offset <= limit {
         true -> offset,
         false -> limit
     }
@@ -537,14 +566,15 @@ machine scan_left_line_bytes(
     requires byte_index <= source.length
     ensures result.offset <= byte_index
     reaches none
-    terminates by byte_index {
-    transition byte_index > 0u64 {
+    terminates by byte_index
+{
+    let outcome: LineScanResult = match byte_index > 0u64 {
         true -> {
             let previous_byte: u8 = source[byte_index - 1u64];
-            transition previous_byte == 10u8 {
+            match previous_byte == 10u8 {
                 true -> LineScanResult { offset: byte_index, only_whitespace: true },
                 _ -> {
-                    transition previous_byte == 32u8 || previous_byte == 9u8 || previous_byte == 13u8 {
+                    match previous_byte == 32u8 || previous_byte == 9u8 || previous_byte == 13u8 {
                         true -> scan_left_line_bytes(source, byte_index - 1u64),
                         _ -> LineScanResult { offset: byte_index, only_whitespace: false }
                     }
@@ -552,7 +582,8 @@ machine scan_left_line_bytes(
             }
         },
         _ -> LineScanResult { offset: 0u64, only_whitespace: true }
-    }
+    };
+    outcome
 }
 
 machine scan_right_line_bytes(
@@ -562,14 +593,15 @@ machine scan_right_line_bytes(
     requires byte_index <= source.length
     ensures result.offset >= byte_index && result.offset <= source.length
     reaches none
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
+    terminates by source.length - byte_index
+{
+    let outcome: LineScanResult = match byte_index < source.length {
         true -> {
             let current_byte: u8 = source[byte_index];
-            transition current_byte == 10u8 {
+            match current_byte == 10u8 {
                 true -> LineScanResult { offset: byte_index + 1u64, only_whitespace: true },
                 _ -> {
-                    transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
+                    match current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
                         true -> scan_right_line_bytes(source, byte_index + 1u64),
                         _ -> LineScanResult { offset: byte_index, only_whitespace: false }
                     }
@@ -577,7 +609,8 @@ machine scan_right_line_bytes(
             }
         },
         _ -> LineScanResult { offset: byte_index, only_whitespace: true }
-    }
+    };
+    outcome
 }
 
 machine strip_spaces_left_bounded(
@@ -588,17 +621,19 @@ machine strip_spaces_left_bounded(
     requires lower_bound <= byte_index && byte_index <= source.length
     ensures result >= lower_bound && result <= byte_index
     reaches none
-    terminates by byte_index - lower_bound {
-    transition byte_index > lower_bound {
+    terminates by byte_index - lower_bound
+{
+    let outcome: u64 = match byte_index > lower_bound {
         true -> {
             let previous_byte: u8 = source[byte_index - 1u64];
-            transition previous_byte == 32u8 || previous_byte == 9u8 {
+            match previous_byte == 32u8 || previous_byte == 9u8 {
                 true -> strip_spaces_left_bounded(source, byte_index - 1u64, lower_bound),
                 _ -> byte_index
             }
         },
         _ -> byte_index
-    }
+    };
+    outcome
 }
 
 machine strip_spaces_right_bounded(
@@ -609,17 +644,19 @@ machine strip_spaces_right_bounded(
     requires byte_index <= upper_bound && upper_bound <= source.length
     ensures result >= byte_index && result <= upper_bound
     reaches none
-    terminates by upper_bound - byte_index {
-    transition byte_index < upper_bound {
+    terminates by upper_bound - byte_index
+{
+    let outcome: u64 = match byte_index < upper_bound {
         true -> {
             let current_byte: u8 = source[byte_index];
-            transition current_byte == 32u8 || current_byte == 9u8 {
+            match current_byte == 32u8 || current_byte == 9u8 {
                 true -> strip_spaces_right_bounded(source, byte_index + 1u64, upper_bound),
                 _ -> byte_index
             }
         },
         _ -> byte_index
-    }
+    };
+    outcome
 }
 
 machine range_contains_newline(
@@ -629,16 +666,18 @@ machine range_contains_newline(
 ) -> bool8
     requires start_offset <= end_offset && end_offset <= source.length
     reaches none
-    terminates by end_offset - start_offset {
-    transition start_offset < end_offset {
+    terminates by end_offset - start_offset
+{
+    let outcome: bool8 = match start_offset < end_offset {
         true -> {
-            transition source[start_offset] == 10u8 {
+            match source[start_offset] == 10u8 {
                 true -> true,
                 _ -> range_contains_newline(source, start_offset + 1u64, end_offset)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine range_is_horizontal_whitespace(
@@ -648,17 +687,19 @@ machine range_is_horizontal_whitespace(
 ) -> bool8
     requires start_offset <= end_offset && end_offset <= source.length
     reaches none
-    terminates by end_offset - start_offset {
-    transition start_offset < end_offset {
+    terminates by end_offset - start_offset
+{
+    let outcome: bool8 = match start_offset < end_offset {
         true -> {
             let current_byte: u8 = source[start_offset];
-            transition current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
+            match current_byte == 32u8 || current_byte == 9u8 || current_byte == 13u8 {
                 true -> range_is_horizontal_whitespace(source, start_offset + 1u64, end_offset),
                 _ -> false
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `expand_clause_deletion_span` from `plan.rs`.
@@ -667,15 +708,16 @@ public machine expand_clause_deletion_span(
     raw: ByteSpan
 ) -> ByteSpan
     ensures result.start <= result.end && result.end <= source.length
-    reaches none {
+    reaches none
+{
     let end_clamped: u64 = clamp_to_length(raw.end, source.length);
     let start_clamped: u64 = clamp_to_length(raw.start, end_clamped);
     let left_scan: LineScanResult = scan_left_line_bytes(source, start_clamped);
     let right_scan: LineScanResult = scan_right_line_bytes(source, end_clamped);
-    transition left_scan.only_whitespace && right_scan.only_whitespace {
+    let outcome: ByteSpan = match left_scan.only_whitespace && right_scan.only_whitespace {
         true -> ByteSpan { start: left_scan.offset, end: right_scan.offset },
         _ -> {
-            transition !left_scan.only_whitespace {
+            match !left_scan.only_whitespace {
                 true -> ByteSpan {
                         start: strip_spaces_left_bounded(source, start_clamped, 0u64),
                         end: end_clamped
@@ -686,7 +728,8 @@ public machine expand_clause_deletion_span(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `expand_clause_deletion_groups` from `plan.rs`.
@@ -694,7 +737,8 @@ machine expand_clause_deletion_groups(
     source: @[u8],
     edits: @mutable [PlannedEditRow]
 )
-    reaches none {
+    reaches none
+{
     expand_from(source, edits, 0);
 
     machine expand_from(
@@ -704,15 +748,16 @@ machine expand_clause_deletion_groups(
     )
         requires group_start <= edits.length
         reaches none
-        terminates by edits.length - group_start {
-        transition group_start == edits.length {
+        terminates by edits.length - group_start
+    {
+        match group_start == edits.length {
             true -> {},
             false -> {
                 let group_end: u64 = find_group_end(source, @edits[..], group_start + 1);
                 expand_same_line_group(source, edits, group_start, group_end);
                 expand_from(source, edits, group_end)
             }
-        }
+        };
     }
 
     machine find_group_end(
@@ -723,18 +768,20 @@ machine expand_clause_deletion_groups(
         requires cursor > 0u64 && cursor <= edits.length
         ensures result >= cursor && result <= edits.length
         reaches none
-        terminates by edits.length - cursor {
-        transition cursor < edits.length {
+        terminates by edits.length - cursor
+    {
+        let outcome: u64 = match cursor < edits.length {
             true -> {
                 let previous_end: u64 = clamp_to_length(edits[cursor - 1u64].span.end, source.length);
                 let next_start: u64 = clamp_to_length(edits[cursor].span.start, source.length);
-                transition previous_end <= next_start && !range_contains_newline(source, previous_end, next_start) {
+                match previous_end <= next_start && !range_contains_newline(source, previous_end, next_start) {
                     true -> find_group_end(source, edits, cursor + 1u64),
                     _ -> cursor
                 }
             },
             _ -> cursor
-        }
+        };
+        outcome
     }
 
     machine group_only_whitespace_between(
@@ -745,19 +792,21 @@ machine expand_clause_deletion_groups(
     ) -> bool8
         requires current_index < group_end && group_end <= edits.length
         reaches none
-        terminates by group_end - current_index {
+        terminates by group_end - current_index
+    {
         let next_index: u64 = current_index + 1u64;
-        transition next_index < group_end {
+        let outcome: bool8 = match next_index < group_end {
             true -> {
                 let previous_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
                 let next_start: u64 = clamp_to_length(edits[next_index].span.start, source.length);
-                transition previous_end <= next_start && range_is_horizontal_whitespace(source, previous_end, next_start) {
+                match previous_end <= next_start && range_is_horizontal_whitespace(source, previous_end, next_start) {
                     true -> group_only_whitespace_between(source, edits, next_index, group_end),
                     _ -> false
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine assign_whole_line_group(
@@ -770,7 +819,8 @@ machine expand_clause_deletion_groups(
     )
         requires current_index < group_end && group_end <= edits.length
         reaches none
-        terminates by group_end - current_index {
+        terminates by group_end - current_index
+    {
         let next_index: u64 = current_index + 1u64;
         let is_last: bool8 = next_index == group_end;
         let end_offset: u64 = match is_last {
@@ -796,14 +846,15 @@ machine expand_clause_deletion_groups(
     )
         requires group_start <= current_index && current_index <= group_end && group_end <= edits.length && previous_expanded_end <= source.length
         reaches none
-        terminates by group_end - current_index {
-        transition current_index < group_end {
+        terminates by group_end - current_index
+    {
+        match current_index < group_end {
             true -> {
                 let raw_start: u64 = clamp_to_length(edits[current_index].span.start, source.length);
                 let raw_end: u64 = clamp_to_length(edits[current_index].span.end, source.length);
                 let acts_as_line_start: bool8 = (current_index == group_start && only_whitespace_before) || (line_leading_cleared && previous_expanded_end == raw_start);
                 let next_index: u64 = current_index + 1u64;
-                transition !acts_as_line_start {
+                match !acts_as_line_start {
                     true -> {
                         let lower_bound: u64 = match previous_expanded_end <= raw_start {
                             true -> previous_expanded_end,
@@ -829,7 +880,7 @@ machine expand_clause_deletion_groups(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine expand_same_line_group(
@@ -839,7 +890,8 @@ machine expand_clause_deletion_groups(
         group_end: u64
     )
         requires group_start < group_end && group_end <= edits.length
-        reaches none {
+        reaches none
+    {
         let first_start: u64 = clamp_to_length(edits[group_start].span.start, source.length);
         let last_end: u64 = clamp_to_length(edits[group_end - 1u64].span.end, source.length);
         let left_scan: LineScanResult = scan_left_line_bytes(source, first_start);
@@ -867,9 +919,10 @@ machine find_machine_header_start(
     machine_span: ByteSpan
 ) -> u64
     ensures result <= tokens.length
-    reaches none {
+    reaches none
+{
     let anchor_index: u64 = find_token_lower_bound(tokens, machine_span.start);
-    transition anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_MACHINE {
+    let outcome: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_MACHINE {
         true -> anchor_index,
         _ -> {
             let search_from: u64 = match anchor_index >= 8u64 {
@@ -877,7 +930,7 @@ machine find_machine_header_start(
                 false -> 0u64
             };
             let backward_hit: u64 = search_backward(tokens, search_from, anchor_index);
-            transition backward_hit < tokens.length {
+            match backward_hit < tokens.length {
                 true -> backward_hit,
                 _ -> {
                     let forward_limit: u64 = match tokens.length - anchor_index > 4u64 {
@@ -888,7 +941,8 @@ machine find_machine_header_start(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine search_backward(
         tokens: @[|lex|::CodeToken],
@@ -898,17 +952,19 @@ machine find_machine_header_start(
         requires lower_limit <= cursor_index && cursor_index <= tokens.length
         ensures result <= tokens.length
         reaches none
-        terminates by cursor_index - lower_limit {
-        transition cursor_index > lower_limit {
+        terminates by cursor_index - lower_limit
+    {
+        let outcome: u64 = match cursor_index > lower_limit {
             true -> {
                 let previous_index: u64 = cursor_index - 1u64;
-                transition tokens[previous_index].kind == |lex|::TOK_MACHINE {
+                match tokens[previous_index].kind == |lex|::TOK_MACHINE {
                     true -> previous_index,
                     _ -> search_backward(tokens, lower_limit, previous_index)
                 }
             },
             _ -> tokens.length
-        }
+        };
+        outcome
     }
 
     machine search_forward(
@@ -919,16 +975,18 @@ machine find_machine_header_start(
         requires token_index <= upper_limit && upper_limit <= tokens.length
         ensures result <= tokens.length
         reaches none
-        terminates by upper_limit - token_index {
-        transition token_index < upper_limit {
+        terminates by upper_limit - token_index
+    {
+        let outcome: u64 = match token_index < upper_limit {
             true -> {
-                transition tokens[token_index].kind == |lex|::TOK_MACHINE {
+                match tokens[token_index].kind == |lex|::TOK_MACHINE {
                     true -> token_index,
                     _ -> search_forward(tokens, token_index + 1u64, upper_limit)
                 }
             },
             _ -> tokens.length
-        }
+        };
+        outcome
     }
 }
 
@@ -942,12 +1000,13 @@ machine find_machine_header_end(
     requires token_index <= tokens.length
     ensures result <= tokens.length
     reaches none
-    terminates by tokens.length - token_index {
-    transition token_index < tokens.length {
+    terminates by tokens.length - token_index
+{
+    let outcome: u64 = match token_index < tokens.length {
         true -> {
             let kind: u16 = tokens[token_index].kind;
             let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
-            transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI) {
+            match at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI) {
                 true -> token_index,
                 _ -> {
                     let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
@@ -979,7 +1038,8 @@ machine find_machine_header_end(
             }
         },
         _ -> tokens.length
-    }
+    };
+    outcome
 }
 
 machine scan_header_clause_end(
@@ -993,13 +1053,14 @@ machine scan_header_clause_end(
     requires token_index <= tokens.length
     ensures result <= tokens.length
     reaches none
-    terminates by tokens.length - token_index {
-    transition token_index < tokens.length {
+    terminates by tokens.length - token_index
+{
+    let outcome: u64 = match token_index < tokens.length {
         true -> {
             let token: |lex|::CodeToken = tokens[token_index];
             let kind: u16 = token.kind;
             let at_top_level: bool8 = parenthesis_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
-            transition at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, tokens, token_index)) {
+            match at_top_level && (kind == |lex|::TOK_LBRACE || kind == |lex|::TOK_SEMI || is_header_clause_start(source, tokens, token_index)) {
                 true -> token_index,
                 _ -> {
                     let next_paren: u64 = match kind == |lex|::TOK_LPAREN && parenthesis_depth < tokens.length {
@@ -1031,7 +1092,8 @@ machine scan_header_clause_end(
             }
         },
         _ -> tokens.length
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `resolve_terminates_opt_out`.
@@ -1040,16 +1102,17 @@ public machine resolve_terminates_opt_out(
     tokens: @[|lex|::CodeToken],
     machine_span: ByteSpan
 ) -> SpanResolveResult
-    reaches none {
+    reaches none
+{
     let header_start: u64 = find_machine_header_start(tokens, machine_span);
-    transition header_start == tokens.length {
+    let outcome: SpanResolveResult = match header_start == tokens.length {
         true -> SpanResolveResult {
                 status: PLAN_ERR_HEADER_NOT_FOUND,
                 span: ByteSpan { start: 0u64, end: 0u64 }
             },
         _ -> {
             let header_end: u64 = find_machine_header_end(tokens, header_start, 0u64, 0u64, 0u64);
-            transition header_start <= header_end {
+            match header_start <= header_end {
                 false -> SpanResolveResult {
                         status: PLAN_ERR_HEADER_NOT_FOUND,
                         span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1057,7 +1120,8 @@ public machine resolve_terminates_opt_out(
                 true -> scan_terminates(source_length, tokens, header_start, header_end, 0u64, 0u64, false, ByteSpan { start: 0u64, end: 0u64 })
             }
         }
-    }
+    };
+    outcome
 
     machine scan_terminates(
         source_length: u64,
@@ -1071,8 +1135,9 @@ public machine resolve_terminates_opt_out(
     ) -> SpanResolveResult
         requires token_index <= header_end && header_end <= tokens.length
         reaches none
-        terminates by header_end - token_index {
-        transition token_index < header_end {
+        terminates by header_end - token_index
+    {
+        let outcome: SpanResolveResult = match token_index < header_end {
             true -> {
                 let token: |lex|::CodeToken = tokens[token_index];
                 let kind: u16 = token.kind;
@@ -1095,9 +1160,9 @@ public machine resolve_terminates_opt_out(
                 let next_index: u64 = token_index + 1u64;
                 let is_terminates_opt: bool8 = next_paren == 0u64 && next_bracket == 0u64 && kind == |lex|::TOK_TERMINATES && next_index < header_end
                     && tokens[next_index].kind == |lex|::TOK_QUESTION;
-                transition is_terminates_opt {
+                match is_terminates_opt {
                     true -> {
-                        transition found_any {
+                        match found_any {
                             true -> SpanResolveResult { status: PLAN_ERR_TERMINATES_AMBIGUOUS, span: found_span },
                             _ -> {
                                 let matched: ByteSpan = ByteSpan {
@@ -1120,7 +1185,8 @@ public machine resolve_terminates_opt_out(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1131,16 +1197,17 @@ public machine resolve_keyword_question(
     keyword_span: ByteSpan,
     expected_kind: u16
 ) -> SpanResolveResult
-    reaches none {
+    reaches none
+{
     let keyword_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
-    transition keyword_index < tokens.length && tokens[keyword_index].start == keyword_span.start && tokens[keyword_index].kind == expected_kind {
+    let outcome: SpanResolveResult = match keyword_index < tokens.length && tokens[keyword_index].start == keyword_span.start && tokens[keyword_index].kind == expected_kind {
         false -> SpanResolveResult {
                 status: PLAN_ERR_KEYWORD_NOT_FOUND,
                 span: ByteSpan { start: 0u64, end: 0u64 }
             },
         true -> {
             let question_index: u64 = keyword_index + 1u64;
-            transition question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
+            match question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
                 false -> SpanResolveResult {
                         status: PLAN_ERR_GUARANTEED_CLAUSE,
                         span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1155,7 +1222,8 @@ public machine resolve_keyword_question(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `resolve_crashes_opt_out` using O(log T) binary search.
@@ -1164,16 +1232,17 @@ public machine resolve_crashes_opt_out(
     tokens: @[|lex|::CodeToken],
     keyword_span: ByteSpan
 ) -> SpanResolveResult
-    reaches none {
+    reaches none
+{
     let crashes_index: u64 = find_token_lower_bound(tokens, keyword_span.start);
-    transition crashes_index < tokens.length && tokens[crashes_index].start == keyword_span.start && tokens[crashes_index].kind == |lex|::TOK_CRASHES {
+    let outcome: SpanResolveResult = match crashes_index < tokens.length && tokens[crashes_index].start == keyword_span.start && tokens[crashes_index].kind == |lex|::TOK_CRASHES {
         false -> SpanResolveResult {
                 status: PLAN_ERR_KEYWORD_NOT_FOUND,
                 span: ByteSpan { start: 0u64, end: 0u64 }
             },
         true -> {
             let question_index: u64 = crashes_index + 1u64;
-            transition question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
+            match question_index < tokens.length && tokens[question_index].kind == |lex|::TOK_QUESTION {
                 false -> SpanResolveResult {
                         status: PLAN_ERR_GUARANTEED_CLAUSE,
                         span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1181,7 +1250,7 @@ public machine resolve_crashes_opt_out(
                 true -> {
                     let payload_start: u64 = question_index + 1u64;
                     let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
-                    transition clause_end <= payload_start {
+                    match clause_end <= payload_start {
                         true -> SpanResolveResult {
                                 status: PLAN_ERR_MALFORMED_CLAUSE,
                                 span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1198,7 +1267,8 @@ public machine resolve_crashes_opt_out(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `resolve_invokes_clause`.
@@ -1207,7 +1277,8 @@ public machine resolve_invokes_clause(
     tokens: @[|lex|::CodeToken],
     clause_span: ByteSpan
 ) -> SpanResolveResult
-    reaches none {
+    reaches none
+{
     let anchor_index: u64 = find_token_lower_bound(tokens, clause_span.start);
     let invokes_index: u64 = match anchor_index < tokens.length && tokens[anchor_index].kind == |lex|::TOK_INVOKES {
         true -> anchor_index,
@@ -1217,7 +1288,7 @@ public machine resolve_invokes_clause(
                 false -> tokens.length
             }
     };
-    transition invokes_index == tokens.length {
+    let outcome: SpanResolveResult = match invokes_index == tokens.length {
         true -> SpanResolveResult {
                 status: PLAN_ERR_KEYWORD_NOT_FOUND,
                 span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1225,7 +1296,7 @@ public machine resolve_invokes_clause(
         _ -> {
             let payload_start: u64 = invokes_index + 1u64;
             let clause_end: u64 = scan_header_clause_end(source, tokens, payload_start, 0u64, 0u64, 0u64);
-            transition clause_end <= payload_start {
+            match clause_end <= payload_start {
                 true -> SpanResolveResult {
                         status: PLAN_ERR_MALFORMED_CLAUSE,
                         span: ByteSpan { start: 0u64, end: 0u64 }
@@ -1240,7 +1311,8 @@ public machine resolve_invokes_clause(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_planned_edit_slice(
@@ -1248,9 +1320,10 @@ machine insert_planned_edit_slice(
     edit_count: @mutable u64,
     edit: PlannedEditRow
 ) -> u8
-    reaches none {
+    reaches none
+{
     let count: u64 = $edit_count;
-    transition count > out_edits.length {
+    let outcome: u8 = match count > out_edits.length {
         true -> PLAN_ERR_CAPACITY_EXCEEDED,
         _ -> {
             let slot_index: u64 = find_edit_slot(@out_edits[0u64..count], edit.span, 0u64, count);
@@ -1258,10 +1331,10 @@ machine insert_planned_edit_slice(
                 true -> out_edits[slot_index].span.start == edit.span.start && out_edits[slot_index].span.end == edit.span.end,
                 false -> false
             };
-            transition is_duplicate {
+            match is_duplicate {
                 true -> PLAN_OK,
                 _ -> {
-                    transition count >= out_edits.length {
+                    match count >= out_edits.length {
                         true -> PLAN_ERR_CAPACITY_EXCEEDED,
                         _ -> {
                             shift_edits_right(out_edits, slot_index, count);
@@ -1273,7 +1346,8 @@ machine insert_planned_edit_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_edit_slot(
         edits: @[PlannedEditRow],
@@ -1284,8 +1358,9 @@ machine insert_planned_edit_slice(
         requires low_index <= edits.length && remaining_span <= edits.length - low_index
         ensures result <= edits.length
         reaches none
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let remaining_minus_one: u64 = remaining_span - 1u64;
@@ -1295,7 +1370,7 @@ machine insert_planned_edit_slice(
                         let middle_index: u64 = low_index + half_span;
                         let current: ByteSpan = edits[middle_index].span;
                         let is_less: bool8 = current.start < target.start || (current.start == target.start && current.end < target.end);
-                        transition is_less {
+                        match is_less {
                             true -> find_edit_slot(edits, target, middle_index + 1u64, remaining_minus_one - half_span),
                             _ -> find_edit_slot(edits, target, low_index, half_span)
                         }
@@ -1303,7 +1378,8 @@ machine insert_planned_edit_slice(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_edits_right(
@@ -1313,14 +1389,15 @@ machine insert_planned_edit_slice(
     )
         requires insert_index <= move_index && move_index < edits.length
         reaches none
-        terminates by move_index - insert_index {
-        transition move_index > insert_index {
+        terminates by move_index - insert_index
+    {
+        match move_index > insert_index {
             true -> {
                 edits[move_index] = edits[move_index - 1u64];
                 shift_edits_right(edits, insert_index, move_index - 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1333,7 +1410,8 @@ machine resolve_and_insert_call_markers_slice(
     out_edits: @mutable [PlannedEditRow],
     edit_count: @mutable u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let anchor: u64 = find_token_lower_bound(tokens, candidate.anchor.start);
     // The first marker chooses the scan direction before any filtering.
     // Only a callee anchor can take markers preceding the supplied span.
@@ -1351,7 +1429,8 @@ machine resolve_and_insert_call_markers_slice(
     machine is_call_marker(
         kind: u16
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         kind == |lex|::TOK_SUSPENDS || kind == |lex|::TOK_BLOCKS
     }
 
@@ -1360,7 +1439,8 @@ machine resolve_and_insert_call_markers_slice(
         marker: |lex|::CodeToken,
         following: |lex|::CodeToken
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         following.kind == |lex|::TOK_QUESTION && following.start == token_end(source_length, marker)
     }
 
@@ -1372,8 +1452,9 @@ machine resolve_and_insert_call_markers_slice(
         requires cursor <= tokens.length
         ensures result <= cursor
         reaches none
-        terminates by cursor {
-        transition cursor == 0u64 {
+        terminates by cursor
+    {
+        let outcome: u64 = match cursor == 0u64 {
             true -> cursor,
             false -> {
                 let previous: u64 = cursor - 1u64;
@@ -1386,7 +1467,8 @@ machine resolve_and_insert_call_markers_slice(
                     false -> cursor
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine insert_prefix(
@@ -1403,8 +1485,9 @@ machine resolve_and_insert_call_markers_slice(
     ) -> u8
         requires cursor <= tokens.length && limit <= tokens.length
         reaches none
-        terminates by tokens.length - cursor {
-        transition cursor < limit && is_call_marker(tokens[cursor].kind) {
+        terminates by tokens.length - cursor
+    {
+        let outcome: u8 = match cursor < limit && is_call_marker(tokens[cursor].kind) {
             false ->
                 match matched {
                     true -> PLAN_OK,
@@ -1442,12 +1525,13 @@ machine resolve_and_insert_call_markers_slice(
                         )
                     }
                 };
-                transition status == PLAN_OK {
+                match status == PLAN_OK {
                     false -> status,
                     true -> insert_prefix(source, tokens, line_starts, line_count, candidate, out_edits, edit_count, last + 1u64, limit, matched || selected)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1460,17 +1544,18 @@ public machine plan_file_edits_slices(
     line_starts_scratch: @mutable [u64],
     out_edits: @mutable [PlannedEditRow]
 ) -> PlannedEditsSliceResult
-    reaches none {
+    reaches none
+{
     mutable edit_count: u64 = 0u64;
-    transition candidates.length == 0u64 {
+    let outcome: PlannedEditsSliceResult = match candidates.length == 0u64 {
         true -> PlannedEditsSliceResult { status: PLAN_OK, edit_count: 0u64 },
         _ -> {
             // Fast path: single non-call-marker candidate avoids building line starts.
-            transition candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER {
+            match candidates.length == 1u64 && candidates[0u64].target_kind != TARGET_CALL_MARKER {
                 true -> {
                     let single: RewriteCandidateRow = candidates[0u64];
                     let resolved: SpanResolveResult = resolve_clause_target(source, tokens, single);
-                    transition resolved.status != PLAN_OK {
+                    match resolved.status != PLAN_OK {
                         true -> PlannedEditsSliceResult { status: resolved.status, edit_count: 0u64 },
                         _ -> {
                             let deletion: ByteSpan = expand_clause_deletion_span(source, resolved.span);
@@ -1495,7 +1580,7 @@ public machine plan_file_edits_slices(
                 },
                 _ -> {
                     let starts_res: LineStartsResult = compute_line_starts_slice(source, line_starts_scratch);
-                    transition starts_res.overflowed {
+                    match starts_res.overflowed {
                         true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                         _ -> {
                             let clause_status: u8 = process_clause_candidates(
@@ -1508,14 +1593,14 @@ public machine plan_file_edits_slices(
                                 @mutable edit_count,
                                 0u64
                             );
-                            transition clause_status != PLAN_OK {
+                            match clause_status != PLAN_OK {
                                 true -> PlannedEditsSliceResult { status: clause_status, edit_count: 0u64 },
                                 _ -> {
-                                    transition edit_count > out_edits.length {
+                                    match edit_count > out_edits.length {
                                         true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                         _ -> {
                                             let raw_overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
-                                            transition raw_overlap_status != PLAN_OK {
+                                            match raw_overlap_status != PLAN_OK {
                                                 true -> PlannedEditsSliceResult { status: raw_overlap_status, edit_count: 0u64 },
                                                 _ -> {
                                                     expand_clause_deletion_groups(source, @mutable out_edits[0u64..edit_count]);
@@ -1529,10 +1614,10 @@ public machine plan_file_edits_slices(
                                                         @mutable edit_count,
                                                         0u64
                                                     );
-                                                    transition marker_status != PLAN_OK {
+                                                    match marker_status != PLAN_OK {
                                                         true -> PlannedEditsSliceResult { status: marker_status, edit_count: 0u64 },
                                                         _ -> {
-                                                            transition edit_count > out_edits.length {
+                                                            match edit_count > out_edits.length {
                                                                 true -> PlannedEditsSliceResult { status: PLAN_ERR_CAPACITY_EXCEEDED, edit_count: 0u64 },
                                                                 _ -> {
                                                                     let overlap_status: u8 = check_non_overlapping(@out_edits[0u64..edit_count], 0u64);
@@ -1556,7 +1641,8 @@ public machine plan_file_edits_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine process_clause_candidates(
         source: @[u8],
@@ -1570,15 +1656,16 @@ public machine plan_file_edits_slices(
     ) -> u8
         requires candidate_index <= candidates.length
         reaches none
-        terminates by candidates.length - candidate_index {
-        transition candidate_index < candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u8 = match candidate_index < candidates.length {
             true -> {
                 let candidate: RewriteCandidateRow = candidates[candidate_index];
-                transition candidate.target_kind == TARGET_CALL_MARKER {
+                match candidate.target_kind == TARGET_CALL_MARKER {
                     true -> process_clause_candidates(source, tokens, line_starts, line_count, candidates, out_edits, edit_count, candidate_index + 1u64),
                     _ -> {
                         let resolved: SpanResolveResult = resolve_clause_target(source, tokens, candidate);
-                        transition resolved.status != PLAN_OK {
+                        match resolved.status != PLAN_OK {
                             true -> resolved.status,
                             _ -> {
                                 let location: LineColumn = line_col_from_starts_slice(line_starts, line_count, source.length, resolved.span.start);
@@ -1592,7 +1679,7 @@ public machine plan_file_edits_slices(
                                         column: location.column
                                     }
                                 );
-                                transition insert_status != PLAN_OK {
+                                match insert_status != PLAN_OK {
                                     true -> insert_status,
                                     _ ->
                                         process_clause_candidates(
@@ -1612,7 +1699,8 @@ public machine plan_file_edits_slices(
                 }
             },
             _ -> PLAN_OK
-        }
+        };
+        outcome
     }
 
     machine process_call_marker_candidates(
@@ -1627,14 +1715,15 @@ public machine plan_file_edits_slices(
     ) -> u8
         requires candidate_index <= candidates.length
         reaches none
-        terminates by candidates.length - candidate_index {
-        transition candidate_index < candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u8 = match candidate_index < candidates.length {
             true -> {
                 let candidate: RewriteCandidateRow = candidates[candidate_index];
-                transition candidate.target_kind == TARGET_CALL_MARKER {
+                match candidate.target_kind == TARGET_CALL_MARKER {
                     true -> {
                         let status: u8 = resolve_and_insert_call_markers_slice(source, tokens, line_starts, line_count, candidate, out_edits, edit_count);
-                        transition status != PLAN_OK {
+                        match status != PLAN_OK {
                             true -> status,
                             _ ->
                                 process_call_marker_candidates(
@@ -1653,7 +1742,8 @@ public machine plan_file_edits_slices(
                 }
             },
             _ -> PLAN_OK
-        }
+        };
+        outcome
     }
 
     machine resolve_clause_target(
@@ -1661,20 +1751,21 @@ public machine plan_file_edits_slices(
         tokens: @[|lex|::CodeToken],
         candidate: RewriteCandidateRow
     ) -> SpanResolveResult
-        reaches none {
-        transition candidate.target_kind == TARGET_MACHINE_TERMINATES {
+        reaches none
+    {
+        let outcome: SpanResolveResult = match candidate.target_kind == TARGET_MACHINE_TERMINATES {
             true -> resolve_terminates_opt_out(source.length, tokens, candidate.anchor),
             _ -> {
-                transition candidate.target_kind == TARGET_MACHINE_SUSPENDS {
+                match candidate.target_kind == TARGET_MACHINE_SUSPENDS {
                     true -> resolve_keyword_question(source.length, tokens, candidate.anchor, |lex|::TOK_SUSPENDS),
                     _ -> {
-                        transition candidate.target_kind == TARGET_MACHINE_BLOCKS {
+                        match candidate.target_kind == TARGET_MACHINE_BLOCKS {
                             true -> resolve_keyword_question(source.length, tokens, candidate.anchor, |lex|::TOK_BLOCKS),
                             _ -> {
-                                transition candidate.target_kind == TARGET_MACHINE_CRASHES {
+                                match candidate.target_kind == TARGET_MACHINE_CRASHES {
                                     true -> resolve_crashes_opt_out(source, tokens, candidate.anchor),
                                     _ -> {
-                                        transition candidate.target_kind == TARGET_MACHINE_INVOKES {
+                                        match candidate.target_kind == TARGET_MACHINE_INVOKES {
                                             true -> resolve_invokes_clause(source, tokens, candidate.anchor),
                                             _ -> SpanResolveResult {
                                                     status: PLAN_ERR_UNKNOWN_TARGET,
@@ -1688,7 +1779,8 @@ public machine plan_file_edits_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_non_overlapping(
@@ -1697,13 +1789,14 @@ public machine plan_file_edits_slices(
     ) -> u8
         requires edit_index <= edits.length
         reaches none
-        terminates by edits.length - edit_index {
-        transition edit_index < edits.length {
+        terminates by edits.length - edit_index
+    {
+        let outcome: u8 = match edit_index < edits.length {
             true -> {
                 let next_index: u64 = edit_index + 1u64;
-                transition next_index < edits.length {
+                match next_index < edits.length {
                     true -> {
-                        transition edits[edit_index].span.end > edits[next_index].span.start {
+                        match edits[edit_index].span.end > edits[next_index].span.start {
                             true -> PLAN_ERR_CONFLICTING_EDITS,
                             _ -> check_non_overlapping(edits, next_index)
                         }
@@ -1712,7 +1805,8 @@ public machine plan_file_edits_slices(
                 }
             },
             _ -> PLAN_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -1725,25 +1819,28 @@ public machine apply_deletion_edits_slice(
     edits: @[PlannedEditRow],
     output_buffer: @mutable [u8]
 ) -> ApplyEditsResult
-    reaches none {
+    reaches none
+{
     let preflight: ApplyEditsResult = preflight_from(source, edits, output_buffer.length, 0u64, 0u64, 0u64);
-    transition preflight.status != PLAN_OK {
+    let outcome: ApplyEditsResult = match preflight.status != PLAN_OK {
         true -> ApplyEditsResult { status: preflight.status, written_length: 0u64 },
         _ -> {
             let applied: ApplyEditsResult = apply_from(source, edits, output_buffer, 0u64, 0u64, 0u64);
-            transition applied.status != PLAN_OK {
+            match applied.status != PLAN_OK {
                 true -> ApplyEditsResult { status: applied.status, written_length: 0u64 },
                 _ -> applied
             }
         }
-    }
+    };
+    outcome
 
     machine is_utf8_char_boundary(
         source: @[u8],
         offset: u64
     ) -> bool8
         requires offset <= source.length
-        reaches none {
+        reaches none
+    {
         offset == source.length || (source[offset] & 192u8) != 128u8
     }
 
@@ -1757,18 +1854,19 @@ public machine apply_deletion_edits_slice(
     ) -> ApplyEditsResult
         requires edit_index <= edits.length && source_cursor <= source.length && output_cursor <= output_capacity
         reaches none
-        terminates by edits.length - edit_index {
-        transition edit_index < edits.length {
+        terminates by edits.length - edit_index
+    {
+        let outcome: ApplyEditsResult = match edit_index < edits.length {
             true -> {
                 let span: ByteSpan = edits[edit_index].span;
-                transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
+                match span.end <= source.length && span.start <= span.end && span.start >= source_cursor {
                     false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
                     true -> {
-                        transition is_utf8_char_boundary(source, span.start) && is_utf8_char_boundary(source, span.end) {
+                        match is_utf8_char_boundary(source, span.start) && is_utf8_char_boundary(source, span.end) {
                             false -> ApplyEditsResult { status: PLAN_ERR_OUT_OF_BOUNDS, written_length: 0u64 },
                             true -> {
                                 let kept_len: u64 = span.start - source_cursor;
-                                transition kept_len <= output_capacity - output_cursor {
+                                match kept_len <= output_capacity - output_cursor {
                                     false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
                                     true -> preflight_from(source, edits, output_capacity, edit_index + 1u64, span.end, output_cursor + kept_len)
                                 }
@@ -1779,12 +1877,13 @@ public machine apply_deletion_edits_slice(
             },
             _ -> {
                 let tail_len: u64 = source.length - source_cursor;
-                transition tail_len <= output_capacity - output_cursor {
+                match tail_len <= output_capacity - output_cursor {
                     false -> ApplyEditsResult { status: PLAN_ERR_CAPACITY_EXCEEDED, written_length: 0u64 },
                     true -> ApplyEditsResult { status: PLAN_OK, written_length: output_cursor + tail_len }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_range(
@@ -1795,9 +1894,10 @@ public machine apply_deletion_edits_slice(
         output_index: u64
     ) -> ApplyEditsResult
         requires source_index <= source_end && source_end <= source.length && output_index <= output_buffer.length
-        reaches none {
+        reaches none
+    {
         let written: |cb|::WriteResult = |cb|::write_bytes(output_buffer, output_index, @source[source_index..source_end]);
-        match written.ok {
+        transition written.ok {
             true -> ApplyEditsResult { status: PLAN_OK, written_length: written.next_pos },
             _ -> ApplyEditsResult {
                     status: PLAN_ERR_CAPACITY_EXCEEDED,
@@ -1816,11 +1916,12 @@ public machine apply_deletion_edits_slice(
     ) -> ApplyEditsResult
         requires edit_index <= edits.length && source_cursor <= source.length && output_cursor <= output_buffer.length
         reaches none
-        terminates by edits.length - edit_index {
-        transition edit_index < edits.length {
+        terminates by edits.length - edit_index
+    {
+        let outcome: ApplyEditsResult = match edit_index < edits.length {
             true -> {
                 let span: ByteSpan = edits[edit_index].span;
-                transition span.end <= source.length && span.start <= span.end && span.start >= source_cursor && is_utf8_char_boundary(source, span.start)
+                match span.end <= source.length && span.start <= span.end && span.start >= source_cursor && is_utf8_char_boundary(source, span.start)
                         && is_utf8_char_boundary(source, span.end) {
                     false -> ApplyEditsResult {
                             status: PLAN_ERR_OUT_OF_BOUNDS,
@@ -1828,11 +1929,11 @@ public machine apply_deletion_edits_slice(
                         },
                     true -> {
                         let copy_result: ApplyEditsResult = copy_range(source, output_buffer, source_cursor, span.start, output_cursor);
-                        transition copy_result.status != PLAN_OK {
+                        match copy_result.status != PLAN_OK {
                             true -> copy_result,
                             _ -> {
                                 let next_output: u64 = copy_result.written_length;
-                                transition next_output <= output_buffer.length {
+                                match next_output <= output_buffer.length {
                                     false -> ApplyEditsResult {
                                             status: PLAN_ERR_CAPACITY_EXCEEDED,
                                             written_length: next_output
@@ -1845,6 +1946,7 @@ public machine apply_deletion_edits_slice(
                 }
             },
             _ -> copy_range(source, output_buffer, source_cursor, source.length, output_cursor)
-        }
+        };
+        outcome
     }
 }

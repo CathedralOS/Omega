@@ -8,15 +8,17 @@ public trait SlpTests {
 public data SlpTestFn = machine() crashes? Trap;
 
 public machine run_slp_test<const Test: SlpTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -87,7 +89,8 @@ machine mk_costs(
 
 public machine test_slp_packs_clean_four_lane_interval()
     satisfies SlpTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 lanes of: tmp_i = Load32(base, 0+4*i) + Load32(base, 32+4*i); Store(base, 64+4*i, tmp_i)
     let rows: [|slp|::SlpRow; 16] = [
         mk_row(1u32, |slp|::SLP_KIND_LOAD32, 0u32, 4u8, 2u8, 1u32, 10u32, 0u32),
@@ -148,7 +151,8 @@ public machine test_slp_packs_clean_four_lane_interval()
 
 public machine test_slp_rejects_overlap_obligation_and_multi_def_base()
     satisfies SlpTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows_clean: [|slp|::SlpRow; 12] = [
         mk_row(1u32, |slp|::SLP_KIND_LOAD32, 0u32, 4u8, 2u8, 1u32, 10u32, 0u32),
         mk_row(2u32, |slp|::SLP_KIND_LOAD32, 4u32, 4u8, 2u8, 1u32, 11u32, 0u32),

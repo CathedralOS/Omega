@@ -11,16 +11,18 @@ machine path_has_referent_loop(
 ) -> bool8
     requires byte_length <= segs.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (segs[index].kind == |sp|::SP_SEG_REFERENT) {
+            match (segs[index].kind == |sp|::SP_SEG_REFERENT) {
                 true -> true,
                 false -> path_has_referent_loop(segs, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine primitive_store_preserves_custody(
@@ -29,7 +31,8 @@ public machine primitive_store_preserves_custody(
     segs: @[|sp|::PathSegment],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= segs.length {
+    requires byte_length <= segs.length
+{
     path_has_referent_loop(segs, byte_length, 0u64) || (!has_claims && (multiplicity == 0u64 || (multiplicity == 1u64 && byte_length > 0u64)))
 }
 
@@ -45,10 +48,10 @@ public machine byte_carrier_geometry_matches(
     field: ByteCarrierSpec,
     declared: ByteCarrierSpec
 ) -> bool8 {
-    transition (field.kind != declared.kind) {
+    let outcome: bool8 = match (field.kind != declared.kind) {
         true -> false,
         false -> {
-            transition (field.kind) {
+            match (field.kind) {
                 1u64 -> {
                     field.capacity == declared.capacity
                 },
@@ -61,7 +64,8 @@ public machine byte_carrier_geometry_matches(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Access: 0 = Owned, 1 = SharedBorrow, 2 = MutableBorrow, 3 = WriteOnlyBorrow
@@ -96,7 +100,8 @@ public machine relative_path(
     selected: @[|sp|::PathSegment],
     stored: @[|sp|::PathSegment]
 ) -> RelativePath
-    reaches none {
+    reaches none
+{
     transition {
         selected.length > stored.length -> RelativePath::Missing,
         _ -> match_prefix(selected, stored, 0u64)
@@ -109,8 +114,9 @@ public machine relative_path(
     ) -> RelativePath
         requires position <= selected.length, selected.length <= stored.length
         reaches none
-        terminates by selected.length - position {
-        transition position < selected.length {
+        terminates by selected.length - position
+    {
+        let outcome: RelativePath = match position < selected.length {
             false -> RelativePath::Matched {
                     span: |sp|::PathSpan { start: position, len: stored.length - position }
                 },
@@ -119,12 +125,13 @@ public machine relative_path(
                 let resident: |sp|::PathSegment = stored[position];
                 let exact: bool8 = selector.kind == resident.kind && selector.a == resident.a && selector.b == resident.b;
                 let indexed: bool8 = selector.kind == |sp|::SP_SEG_RUNTIME_INDEX && resident.kind == |sp|::SP_SEG_FIXED_INDEX;
-                transition exact || indexed {
+                match exact || indexed {
                     true -> match_prefix(selected, stored, position + 1u64),
                     false -> RelativePath::Missing
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -135,7 +142,8 @@ public machine stored_descriptor_expansion_count(
     extents: @[u64],
     maximum: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition {
         maximum == 0u64 -> 0u64,
         _ -> count_places(path, extents, maximum, 0u64, 1u64)
@@ -150,21 +158,23 @@ public machine stored_descriptor_expansion_count(
     ) -> u64
         requires position <= path.length
         reaches none
-        terminates by path.length - position {
-        transition {
+        terminates by path.length - position
+    {
+        let outcome: u64 = match {
             position == path.length && extents.length == 0u64 -> count,
             position == path.length -> 0u64,
             path[position].kind != |sp|::SP_SEG_RUNTIME_INDEX -> count_places(path, extents, maximum, position + 1u64, count),
             extents.length == 0u64 -> 0u64,
             _ -> {
                 let extent: u64 = extents[0u64];
-                transition {
+                match {
                     extent == 0u64 -> 0u64,
                     count > maximum / extent -> 0u64,
                     _ -> count_places(path, @extents[1u64..], maximum, position + 1u64, count *% extent)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -176,7 +186,8 @@ public machine stored_descriptor_paths(
     maximum: u64,
     output: @mutable [|sp|::PathSegment]
 ) -> u64
-    reaches none {
+    reaches none
+{
     let count: u64 = stored_descriptor_expansion_count(path, extents, maximum);
     transition {
         count == 0u64 || path.length == 0u64 -> count,
@@ -194,18 +205,20 @@ public machine stored_descriptor_paths(
     ) -> u64
         requires ordinal <= count, start <= output.length
         reaches none
-        terminates by count - ordinal {
-        transition {
+        terminates by count - ordinal
+    {
+        let outcome: u64 = match {
             ordinal == count -> count,
             path.length > output.length - start -> 0u64,
             _ -> {
                 let end: u64 = start + path.length;
-                transition write_path(path, extents, @mutable output[start..end], path.length, ordinal) {
+                match write_path(path, extents, @mutable output[start..end], path.length, ordinal) {
                     true -> write_paths(path, extents, output, end, ordinal + 1u64, count),
                     false -> 0u64
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_path(
@@ -217,13 +230,14 @@ public machine stored_descriptor_paths(
     ) -> bool8
         requires remaining <= path.length, remaining <= output.length
         reaches none
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> ordinal == 0u64,
             false -> {
                 let position: u64 = remaining - 1u64;
                 let segment: |sp|::PathSegment = path[position];
-                transition {
+                match {
                     segment.kind != |sp|::SP_SEG_RUNTIME_INDEX -> {
                         output[position] = segment;
                         write_path(path, extents, output, position, ordinal)
@@ -232,7 +246,7 @@ public machine stored_descriptor_paths(
                     _ -> {
                         let last: u64 = extents.length - 1u64;
                         let extent: u64 = extents[last];
-                        transition extent == 0u64 {
+                        match extent == 0u64 {
                             true -> false,
                             false -> {
                                 output[position] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: ordinal % extent, b: 0u64 };
@@ -242,7 +256,8 @@ public machine stored_descriptor_paths(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -267,7 +282,8 @@ public data ContractFieldLookup [copy] {
 
 machine empty_contract_field(
 ) -> ContractFieldDeclaration
-    reaches none {
+    reaches none
+{
     ContractFieldDeclaration {
         field_id: 0u64,
         is_erased_relevance: false,
@@ -286,8 +302,9 @@ machine find_contract_field_loop(
 ) -> ContractFieldLookup
     requires field_index <= fields.length
     reaches none
-    terminates by fields.length - field_index {
-    match field_index == fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: ContractFieldLookup = match field_index == fields.length {
         true -> ContractFieldLookup { found: false, field: empty_contract_field() },
         false -> {
             let candidate: ContractFieldDeclaration = fields[field_index];
@@ -297,7 +314,8 @@ machine find_contract_field_loop(
                 false -> find_contract_field_loop(fields, target_field_id, allow_erased, field_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolves a field declaration for contract/predicate inspection, including erased fields.
@@ -306,11 +324,13 @@ public machine observed_contract_field_declaration(
     fields: @[ContractFieldDeclaration],
     target_field_id: u64
 ) -> ContractFieldLookup
-    reaches none {
-    match container_is_record_or_case && target_field_id != 0u64 {
+    reaches none
+{
+    let outcome: ContractFieldLookup = match container_is_record_or_case && target_field_id != 0u64 {
         false -> ContractFieldLookup { found: false, field: empty_contract_field() },
         true -> find_contract_field_loop(fields, target_field_id, true, 0u64)
-    }
+    };
+    outcome
 }
 
 // Resolves a represented (non-erased) field declaration by ID (`live_field_by_id`).
@@ -319,9 +339,11 @@ public machine observed_live_field_declaration(
     fields: @[ContractFieldDeclaration],
     target_field_id: u64
 ) -> ContractFieldLookup
-    reaches none {
-    match container_is_record_or_case && target_field_id != 0u64 {
+    reaches none
+{
+    let outcome: ContractFieldLookup = match container_is_record_or_case && target_field_id != 0u64 {
         false -> ContractFieldLookup { found: false, field: empty_contract_field() },
         true -> find_contract_field_loop(fields, target_field_id, false, 0u64)
-    }
+    };
+    outcome
 }

@@ -39,12 +39,12 @@ machine clause_word_is_an_operand(
 ) -> bool8 {
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let code: u8 = |input|::cursor_code(stream, after);
-    transition {
+    let outcome: bool8 = match {
         code == |tokens|::KEYWORD_BASE + |keywords|::KW_AS -> true,
         code == |tokens|::KIND_IDENTIFIER -> |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64))), "in"),
         code < |tokens|::PUNCT_BASE -> false,
         _ -> {
-            transition code - |tokens|::PUNCT_BASE {
+            match code - |tokens|::PUNCT_BASE {
                 |punct|::PUNCT_LESS_EQUAL -> word != |effects|::CLAUSE_WORD_REACHES,
                 |punct|::PUNCT_DOT -> true,
                 |punct|::PUNCT_LEFT_BRACKET -> true,
@@ -64,7 +64,8 @@ machine clause_word_is_an_operand(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine row_span(
@@ -103,7 +104,7 @@ machine domain_boundary(
 ) -> bool8 {
     let first: u64 = (cursor.pos as u64);
     let end: u64 = (cursor.end as u64);
-    transition {
+    let outcome: bool8 = match {
         first >= end -> true,
         !stream.finished || end > stream.token_len || stream.token_len > |tokens|::COMPACT_MAX_TOKENS || end > |tokens|::stream_kinds_len(stream) -> false,
         _ -> {
@@ -111,7 +112,8 @@ machine domain_boundary(
             let named: bool8 = !after_separator && |items|::named_implementation_prefix(source, stream, first, end);
             |rules|::domain_requires_terminator(|tokens|::stream_kinds_range(stream, first, end), word, after_separator, named)
         }
-    }
+    };
+    outcome
 }
 
 // contracts/clauses.rs ends both the machine clauses and their fact
@@ -132,7 +134,7 @@ machine boundary_at(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: bool8 = match {
         owner in FactOwner::Refinement -> cursor.pos < cursor.end && clause_boundary(source, stream, cursor, true),
         cursor.pos >= cursor.end -> true,
         owner in FactOwner::Domain -> domain_boundary(source, stream, cursor, false),
@@ -157,7 +159,8 @@ machine boundary_at(
             };
             item_keyword(code) || clause_boundary(source, stream, cursor, false) || (assembly && assembly_clause(source, stream, cursor))
         }
-    }
+    };
+    outcome
 }
 
 public machine clause_boundary(
@@ -167,14 +170,14 @@ public machine clause_boundary(
     refinement: bool8
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: bool8 = match {
         code == |input|::PUNCT_SEMICOLON -> true,
         refinement && code == |input|::PUNCT_RIGHT_BRACE -> true,
         !refinement && code == |input|::PUNCT_LEFT_BRACE -> true,
         !|tokens|::compact_is_identifier_for_parser(code) -> false,
         _ -> {
             let word: u32 = |effects|::classify_machine_clause_word(|text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64))));
-            transition {
+            match {
                 word == |effects|::CLAUSE_WORD_REQUIRES || word == |effects|::CLAUSE_WORD_ENSURES -> true,
                 word == |effects|::CLAUSE_WORD_SATISFIES -> !refinement,
                 refinement && word == |effects|::CLAUSE_WORD_STACK -> false,
@@ -191,7 +194,8 @@ public machine clause_boundary(
                 _ -> !clause_word_is_an_operand(source, stream, cursor, word)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine starts_requirement(
@@ -214,7 +218,8 @@ public machine parse_domain_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let capacity: u64 = page.facts.length;
     transition cursor.pos >= cursor.end {
         true -> Result::MissingTerminator,
@@ -232,7 +237,8 @@ public machine parse_default_domain_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let capacity: u64 = page.facts.length;
     transition cursor.pos >= cursor.end {
         true -> Result::MissingTerminator,
@@ -250,12 +256,14 @@ public machine parse_capability_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let capacity: u64 = page.facts.length;
-    transition boundary_at(FactOwner::Capability, source, stream, cursor) {
+    let outcome: Result = match boundary_at(FactOwner::Capability, source, stream, cursor) {
         true -> Result::Parsed { rest: cursor },
         false -> parse_fact_list(FactOwner::Capability, source, stream, cursor, generation, page, table, stack, capacity)
-    }
+    };
+    outcome
 }
 
 public machine parse_machine_facts(
@@ -270,7 +278,8 @@ public machine parse_machine_facts(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let cursor: |input|::ParserCursor = label.rest;
     let owner: FactOwner = FactOwner::Machine {
         assembly: assembly,
@@ -279,7 +288,7 @@ public machine parse_machine_facts(
     let capacity: u64 = page.facts.length;
     let required: bool8 = (kind in |syntax|::ClauseKind::Requires) || (kind in |syntax|::ClauseKind::Ensures);
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: Result = match {
         !required && !(kind in |syntax|::ClauseKind::Crashes) -> Result::Parsed { rest: cursor },
         (kind in |syntax|::ClauseKind::Requires) && |ids|::ident_is_source_backed(label.binding) -> Result::NamedRequires,
         required && cursor.pos >= cursor.end -> Result::MissingTerminator,
@@ -289,7 +298,8 @@ public machine parse_machine_facts(
         (kind in |syntax|::ClauseKind::Ensures) && !starts_outcome_case_group(stream, cursor) ->
             parse_plain_ensures_facts(owner, source, stream, cursor, generation, page, table, stack, capacity),
         _ -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
-    }
+    };
+    outcome
 }
 
 machine parse_plain_ensures_facts(
@@ -303,11 +313,13 @@ machine parse_plain_ensures_facts(
     stack: @mutable |refs|::Stack,
     capacity: u64
 ) -> Result
-    crashes? Trap {
-    transition find_ambiguous_outcome_arrow(source, stream, cursor) {
+    crashes? Trap
+{
+    let outcome: Result = match find_ambiguous_outcome_arrow(source, stream, cursor) {
         AmbiguousArrow::Found { site } -> Result::ExpectedSeparator { site: site },
         AmbiguousArrow::None -> parse_fact_list(owner, source, stream, cursor, generation, page, table, stack, capacity)
-    }
+    };
+    outcome
 }
 
 machine is_separator(
@@ -335,7 +347,7 @@ machine starts_following_item(
     let item: u32 = |items|::classify_top_level_item_word(code, word);
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let tail: u8 = |input|::cursor_code(stream, next);
-    transition {
+    let outcome: bool8 = match {
         item_keyword(code) || item == |items|::ITEM_WORD_CAPABILITY || item == |items|::ITEM_WORD_LET || item == |items|::ITEM_WORD_PUBLIC -> true,
         stream.finished && cursor.pos <= cursor.end && cursor.end <= stream.token_len && cursor.end <= |tokens|::stream_kinds_len(stream) && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS && |items|::named_implementation_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64)) ->
             true,
@@ -356,7 +368,8 @@ machine starts_following_item(
         item == |items|::ITEM_WORD_PACKAGE || item == |items|::ITEM_WORD_RETIRED_MODULE || item == |items|::ITEM_WORD_CONST || item == |items|::ITEM_WORD_TRAIT || item == |items|::ITEM_WORD_MEASURE ->
             |tokens|::compact_is_identifier_for_parser(tail),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine parse_fact_list(
@@ -371,10 +384,11 @@ machine parse_fact_list(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let index: u32 = page.fact_count;
     let parsed: Result = parse_fact(owner, source, stream, cursor, generation, page, table, stack);
-    transition parsed {
+    let outcome: Result = match parsed {
         Result::Parsed { rest } -> {
             let end: u32 = page.fact_count;
             let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, cursor, rest);
@@ -382,7 +396,7 @@ machine parse_fact_list(
                 source_id: span.source_id as u32,
                 span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
             };
-            transition {
+            match {
                 remaining == 0 || end <= index || !record_spans(page, location, index as u64, end as u64) -> Result::Incomplete,
                 boundary_at(owner, source, stream, rest) -> parsed,
                 is_separator(stream, rest) -> {
@@ -400,7 +414,7 @@ machine parse_fact_list(
                         FactOwner::Domain -> domain_boundary(source, stream, next, true),
                         _ -> boundary_at(owner, source, stream, next)
                     };
-                    transition {
+                    match {
                         successor -> parsed,
                         ends -> Result::Parsed { rest: next },
                         _ -> parse_fact_list(owner, source, stream, next, generation, page, table, stack, remaining - 1)
@@ -413,13 +427,14 @@ machine parse_fact_list(
             }
         },
         _ -> parsed
-    }
+    };
+    outcome
 }
 
 machine owner_allows_outcome_group(
     owner: FactOwner
 ) -> bool8 {
-    match owner {
+    transition owner {
         FactOwner::Machine { allows_outcome_group as allowed,.. } -> allowed,
         _ -> false
     }
@@ -444,16 +459,17 @@ machine scan_outcome_case_head(
     limit: u32
 ) -> OutcomePathScan {
     let first_code: u8 = |input|::cursor_code(stream, start);
-    transition start.pos < limit && |tokens|::compact_is_identifier_for_parser(first_code) {
+    let outcome: OutcomePathScan = match start.pos < limit && |tokens|::compact_is_identifier_for_parser(first_code) {
         false -> OutcomePathScan { has_member: false, rest: start },
         true -> {
             let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, start);
-            transition after_first.pos > start.pos && after_first.pos <= limit {
+            match after_first.pos > start.pos && after_first.pos <= limit {
                 false -> OutcomePathScan { has_member: false, rest: start },
                 true -> scan_outcome_case_members(stream, after_first, limit, false)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_outcome_case_members(
         stream: @|tokens|::CompactTokenStream,
@@ -462,25 +478,27 @@ machine scan_outcome_case_head(
         has_member: bool8
     ) -> OutcomePathScan
         requires current.pos <= limit
-        terminates by limit - current.pos {
-        transition {
+        terminates by limit - current.pos
+    {
+        let outcome: OutcomePathScan = match {
             current.pos == limit -> OutcomePathScan { has_member: has_member, rest: current },
             !|input|::at_path_member(stream, current) -> OutcomePathScan { has_member: has_member, rest: current },
             _ -> {
                 let member: |input|::ParserCursor = |input|::cursor_advance(stream, current);
                 let member_code: u8 = |input|::cursor_code(stream, member);
-                transition member.pos > current.pos && member.pos < limit && |tokens|::compact_is_identifier_for_parser(member_code) {
+                match member.pos > current.pos && member.pos < limit && |tokens|::compact_is_identifier_for_parser(member_code) {
                     false -> OutcomePathScan { has_member: false, rest: current },
                     true -> {
                         let next: |input|::ParserCursor = |input|::cursor_advance(stream, member);
-                        transition next.pos > current.pos && next.pos <= limit {
+                        match next.pos > current.pos && next.pos <= limit {
                             false -> OutcomePathScan { has_member: false, rest: current },
                             true -> scan_outcome_case_members(stream, next, limit, true)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -506,7 +524,7 @@ machine is_ensures_scan_stop_word(
     word: @[u8]
 ) -> bool8 {
     let classified: u32 = |effects|::classify_machine_clause_word(word);
-    match classified {
+    transition classified {
         |effects|::CLAUSE_WORD_REQUIRES -> true,
         |effects|::CLAUSE_WORD_ENSURES -> true,
         |effects|::CLAUSE_WORD_CRASHES -> true,
@@ -548,17 +566,18 @@ machine find_ambiguous_outcome_arrow(
         brace_depth: u64
     ) -> AmbiguousArrow
         requires current.pos <= end
-        terminates by end - current.pos {
-        transition current.pos >= end {
+        terminates by end - current.pos
+    {
+        let outcome: AmbiguousArrow = match current.pos >= end {
             true -> AmbiguousArrow::None,
             false -> {
                 let code: u8 = |input|::cursor_code(stream, current);
                 let at_top_level: bool8 = paren_depth == 0u64 && bracket_depth == 0u64 && brace_depth == 0u64;
-                transition {
+                match {
                     code == |input|::PUNCT_SEMICOLON -> AmbiguousArrow::None,
                     code == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW && at_top_level -> {
                         let after_arrow: |input|::ParserCursor = |input|::cursor_advance(stream, current);
-                        transition |input|::cursor_code(stream, after_arrow) == |input|::PUNCT_LEFT_BRACE {
+                        match |input|::cursor_code(stream, after_arrow) == |input|::PUNCT_LEFT_BRACE {
                             true -> AmbiguousArrow::Found { site: current },
                             false -> AmbiguousArrow::None
                         }
@@ -582,14 +601,15 @@ machine find_ambiguous_outcome_arrow(
                             _ -> brace_depth
                         };
                         let next: |input|::ParserCursor = |input|::cursor_advance(stream, current);
-                        transition next.pos > current.pos && next.pos <= end {
+                        match next.pos > current.pos && next.pos <= end {
                             false -> AmbiguousArrow::None,
                             true -> scan_ambiguous_outcome_arrow(source, stream, next, end, next_paren, next_bracket, next_brace)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -605,12 +625,14 @@ machine parse_outcome_group(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     page.fact_count = head_index;
-    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Expected { site: cursor, code: |input|::PUNCT_LEFT_BRACE },
         true -> parse_outcome_group_rows(owner, source, stream, |input|::cursor_advance(stream, cursor), generation, page, table, stack, false, remaining)
-    }
+    };
+    outcome
 }
 
 machine parse_outcome_group_rows(
@@ -626,11 +648,12 @@ machine parse_outcome_group_rows(
     remaining: u64
 ) -> Result
     terminates by remaining
-    crashes? Trap {
+    crashes? Trap
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: Result = match {
         code == |input|::PUNCT_RIGHT_BRACE -> {
-            transition has_rows {
+            match has_rows {
                 true -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
                 false -> Result::MissingTerminator
             }
@@ -641,7 +664,7 @@ machine parse_outcome_group_rows(
             let row_start: |input|::ParserCursor = label.rest;
             let row_index: u32 = page.fact_count;
             let parsed: Result = parse_fact(owner, source, stream, row_start, generation, page, table, stack);
-            transition parsed {
+            match parsed {
                 Result::Parsed { rest } -> {
                     let row_end: u32 = page.fact_count;
                     let span: |input|::SourceSpan = |input|::cursor_source_span_until(stream, row_start, rest);
@@ -650,7 +673,7 @@ machine parse_outcome_group_rows(
                         span: |spans|::SyntaxSpan { start: span.start as u32, end: span.end as u32 }
                     };
                     let after_code: u8 = |input|::cursor_code(stream, rest);
-                    transition {
+                    match {
                         row_end <= row_index -> Result::Incomplete,
                         row_end - row_index != 1u32 -> Result::ExpectedSeparator { site: row_start },
                         !record_spans(page, location, row_index as u64, row_end as u64) -> Result::Incomplete,
@@ -674,7 +697,8 @@ machine parse_outcome_group_rows(
                 _ -> parsed
             }
         }
-    }
+    };
+    outcome
 }
 
 // expressions/proof_facts.rs. An authored logical operator owns its
@@ -705,7 +729,7 @@ machine may_have_top_level_logical_operator(
         false -> stream_len
     };
     let kinds_view: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, limit);
-    match cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
+    transition cursor.pos < limit && (cursor.pos as u64) <= kinds_view.length {
         true -> scan(kinds_view, (cursor.pos as u64), 0u64),
         false -> false
     }
@@ -716,13 +740,14 @@ machine may_have_top_level_logical_operator(
         group_depth: u64
     ) -> bool8
         requires index <= kinds.length, group_depth <= index
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index < kinds.length {
             false -> false,
             true -> {
                 let code: u8 = kinds[index];
                 let next: u64 = index + 1u64;
-                transition {
+                match {
                     code == FACT_LEFT_PAREN || code == FACT_LEFT_BRACKET -> scan(kinds, next, group_depth + 1u64),
                     code == FACT_RIGHT_PAREN || code == FACT_RIGHT_BRACKET ->
                         match group_depth > 0u64 {
@@ -735,7 +760,8 @@ machine may_have_top_level_logical_operator(
                     _ -> scan(kinds, next, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -748,7 +774,7 @@ machine subject(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> |expr_state|::ExpressionResult {
-    transition !may_have_top_level_logical_operator(stream, cursor) {
+    let outcome: |expr_state|::ExpressionResult = match !may_have_top_level_logical_operator(stream, cursor) {
         true ->
             |refs|::parse_expression_handle_with_stack(
                 source,
@@ -774,7 +800,7 @@ machine subject(
                 |expr_state|::ExpressionResult::Parsed { handle,.. } -> authored_logical(@table.expressions, handle.arena_index as u64),
                 _ -> false
             };
-            transition logical {
+            match logical {
                 true -> trial,
                 false -> {
                     |trees|::rewind_operand(table, before);
@@ -790,24 +816,26 @@ machine subject(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine authored_logical(
     table: @|values|::ExpressionTable,
     index: u64
 ) -> bool8 {
-    transition index > 0 && index <= table.nodes.length && index <= table.spans.length {
+    let outcome: bool8 = match index > 0 && index <= table.nodes.length && index <= table.spans.length {
         false -> false,
         true -> {
             let span: |spans|::SyntaxSpan = |values|::expr_spans_get(table, index - 1).span;
-            transition |values|::expr_nodes_get(table, index - 1) {
+            match |values|::expr_nodes_get(table, index - 1) {
                 |values|::ExpressionNode::Binary { expression } ->
                     span.start < span.end && ((expression.operator in |values|::BinaryOperator::And) || (expression.operator in |values|::BinaryOperator::Or)),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 data Shape [copy] {
@@ -829,25 +857,26 @@ machine classify(
     alternatives: bool8,
     remaining: u64
 ) -> Shape
-    terminates by remaining {
+    terminates by remaining
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: Shape = match {
         remaining == 0 -> Shape::Range,
         member && code == |input|::PUNCT_PIPE -> Shape::Expected { code: |tokens|::KIND_IDENTIFIER, site: cursor },
         !member && !|tokens|::compact_is_identifier_for_parser(code) && code != |input|::PUNCT_PIPE -> Shape::Range,
         _ -> {
-            transition |input|::take_optional_file_qualifier(stream, cursor, generation) {
+            match |input|::take_optional_file_qualifier(stream, cursor, generation) {
                 |input|::FileQualifierResult::Expected { site, code as expected } -> Shape::Expected { site: site, code: expected },
                 |input|::FileQualifierResult::Taken { rest as name,.. } -> {
-                    transition |input|::take_identifier(stream, name, generation) {
+                    match |input|::take_identifier(stream, name, generation) {
                         |input|::IdentifierResult::Refused { .. } -> Shape::Expected { site: name, code: |tokens|::KIND_IDENTIFIER },
                         |input|::IdentifierResult::Taken { rest,.. } -> {
-                            transition suffix(stream, rest) {
+                            match suffix(stream, rest) {
                                 Suffix::Member { at } -> classify(owner, source, stream, at, generation, true, alternatives, remaining - 1),
                                 Suffix::Connector { at, pipe } -> classify(owner, source, stream, at, generation, false, alternatives || pipe, remaining - 1),
                                 Suffix::Unclosed -> Shape::Domains { alternatives: alternatives },
                                 Suffix::End { at } -> {
-                                    transition is_separator(stream, at) || boundary_at(owner, source, stream, at) {
+                                    match is_separator(stream, at) || boundary_at(owner, source, stream, at) {
                                         true -> Shape::Domains { alternatives: alternatives },
                                         false -> Shape::Range
                                     }
@@ -858,7 +887,8 @@ machine classify(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Suffix [copy] {
@@ -876,20 +906,21 @@ machine suffix(
         true -> |input|::cursor_advance(stream, rest),
         false -> rest
     };
-    transition |input|::at_path_member(stream, rest) {
+    let outcome: Suffix = match |input|::at_path_member(stream, rest) {
         true -> Suffix::Member { at: arguments },
         false -> {
-            transition |input|::cursor_code(stream, arguments) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
+            match |input|::cursor_code(stream, arguments) == |tokens|::PUNCT_BASE + |punct|::PUNCT_LESS {
                 false -> connector(stream, arguments),
                 true -> {
-                    transition |input|::after_static_argument_list_with_brace_mode(stream, arguments, false) {
+                    match |input|::after_static_argument_list_with_brace_mode(stream, arguments, false) {
                         |input|::StaticArgumentEnd::Unclosed -> Suffix::Unclosed,
                         |input|::StaticArgumentEnd::Closed { rest as next,.. } -> connector(stream, next)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine connector(
@@ -897,13 +928,14 @@ machine connector(
     next: |input|::ParserCursor
 ) -> Suffix {
     let delimiter: u8 = |input|::cursor_code(stream, next);
-    transition delimiter == |input|::PUNCT_PIPE || delimiter == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
+    let outcome: Suffix = match delimiter == |input|::PUNCT_PIPE || delimiter == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
         true -> Suffix::Connector {
                 at: |input|::cursor_advance(stream, next),
                 pipe: delimiter == |input|::PUNCT_PIPE
             },
         false -> Suffix::End { at: next }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -912,14 +944,15 @@ machine append(
     rest: |input|::ParserCursor
 ) -> Result {
     let slot: u32 = page.fact_count;
-    transition (slot as u64) < page.facts.length && slot < 4294967295u32 {
+    let outcome: Result = match (slot as u64) < page.facts.length && slot < 4294967295u32 {
         false -> Result::Incomplete,
         true -> {
             |syntax|::clause_facts_set(page, slot as u64, fact);
             page.fact_count = slot + 1u32;
             Result::Parsed { rest: rest }
         }
-    }
+    };
+    outcome
 }
 
 machine domains(
@@ -933,13 +966,14 @@ machine domains(
     stack: @mutable |refs|::Stack,
     remaining: u64
 ) -> Result
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: Result = match remaining == 0 {
         true -> Result::Incomplete,
         false -> {
-            transition |refs|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
+            match |refs|::parse_proof_membership_with_stack(source, stream, separator, value, alternatives, table, stack) {
                 |refs|::ProofMember::Expression { result } -> {
-                    transition result {
+                    match result {
                         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
                         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
                         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
@@ -948,14 +982,15 @@ machine domains(
                 },
                 |refs|::ProofMember::Conjunct { test, rest } -> {
                     let added: Result = append(page, |syntax|::ProofFact::Membership { test: test }, rest);
-                    transition (added in Result::Parsed) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
+                    match (added in Result::Parsed) && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_AMPERSAND {
                         true -> domains(source, stream, rest, value, false, page, table, stack, remaining - 1),
                         false -> added
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both comparisons refer to the same subject. Neither comparison
@@ -970,7 +1005,7 @@ machine range_fact(
     stack: @mutable |refs|::Stack
 ) -> Result {
     mutable bounds: |values|::TableRangeExpression;
-    transition |ranking|::parse_bounds(source, stream, first, value.generation, table, stack, @mutable bounds) {
+    let outcome: Result = match |ranking|::parse_bounds(source, stream, first, value.generation, table, stack, @mutable bounds) {
         |ranking|::Result::Incomplete -> Result::Incomplete,
         |ranking|::Result::MissingSeparator { site } -> Result::MissingSeparator { site: site },
         |ranking|::Result::Expected { code, site } -> Result::Expected { code: code, site: site },
@@ -983,12 +1018,13 @@ machine range_fact(
             let lower: |spans|::PageHandle = binary(@mutable table.expressions, value, |values|::BinaryOperator::GreaterOrEqual, bounds.start);
             let upper: |spans|::PageHandle = binary(@mutable table.expressions, value, operation, bounds.end);
             let root: |spans|::PageHandle = binary(@mutable table.expressions, lower, |values|::BinaryOperator::And, upper);
-            transition root.arena_index == 0 {
+            match root.arena_index == 0 {
                 true -> Result::Incomplete,
                 false -> append(page, |syntax|::ProofFact::Expression { value: root }, rest)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary(
@@ -998,10 +1034,11 @@ machine binary(
     right: |spans|::PageHandle
 ) -> |spans|::PageHandle {
     let infix: |operators|::Infix = |operators|::Infix { operator: operator, policy: |arithmetic|::ARITH_EXACT, .. };
-    transition left.arena_index == 0 || right.arena_index == 0 {
+    let outcome: |spans|::PageHandle = match left.arena_index == 0 || right.arena_index == 0 {
         true -> |spans|::PageHandle { .. },
         false -> |values|::insert(table, left.generation, |spans|::SyntaxSourceSpan { .. }, |operators|::binary_node(left, infix, right))
-    }
+    };
+    outcome
 }
 
 // contracts/facts.rs::parse_fact_list. One trailing identifier calls
@@ -1015,10 +1052,10 @@ machine expression_fact(
     page: @mutable |syntax|::ClausePage,
     table: @mutable |values|::ExpressionTable
 ) -> Result {
-    transition !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) || boundary_at(owner, source, stream, rest) {
+    let outcome: Result = match !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, rest)) || boundary_at(owner, source, stream, rest) {
         true -> append(page, |syntax|::ProofFact::Expression { value: handle }, rest),
         false -> {
-            transition |input|::take_identifier(stream, rest, handle.generation) {
+            match |input|::take_identifier(stream, rest, handle.generation) {
                 |input|::IdentifierResult::Refused { .. } -> Result::Incomplete,
                 |input|::IdentifierResult::Taken { member, rest as next } -> {
                     let call: |values|::TableCallExpression = |values|::TableCallExpression {
@@ -1028,14 +1065,15 @@ machine expression_fact(
                         ..
                     };
                     let value: |spans|::PageHandle = |values|::insert_call(table, handle.generation, |spans|::SyntaxSourceSpan { .. }, call);
-                    transition value.arena_index == 0 {
+                    match value.arena_index == 0 {
                         true -> Result::Incomplete,
                         false -> append(page, |syntax|::ProofFact::Expression { value: value }, next)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_fact(
@@ -1049,17 +1087,17 @@ machine parse_fact(
     stack: @mutable |refs|::Stack
 ) -> Result {
     let capacity: u64 = page.facts.length;
-    transition subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {
+    let outcome: Result = match subject((owner in FactOwner::DefaultDomain) || (owner in FactOwner::Domain), source, stream, cursor, generation, table, stack) {
         |expr_state|::ExpressionResult::Refused { error, site } -> Result::Expression { error: error, site: site },
         |expr_state|::ExpressionResult::Expected { code, site } -> Result::Expected { code: code, site: site },
         |expr_state|::ExpressionResult::Incomplete -> Result::Incomplete,
         |expr_state|::ExpressionResult::Parsed { handle, rest } -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
-            transition |keywords|::lexeme_equals(word, "in") {
+            match |keywords|::lexeme_equals(word, "in") {
                 false -> expression_fact(owner, source, stream, rest, handle, page, @mutable table.expressions),
                 true -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition classify(owner, source, stream, start, generation, false, false, |tokens|::COMPACT_MAX_TOKENS) {
+                    match classify(owner, source, stream, start, generation, false, false, |tokens|::COMPACT_MAX_TOKENS) {
                         Shape::Expected { code, site } -> Result::Expected { code: code, site: site },
                         Shape::Range -> range_fact(source, stream, start, handle, page, table, stack),
                         Shape::Domains { alternatives } -> domains(source, stream, rest, handle, alternatives, page, table, stack, capacity)
@@ -1067,7 +1105,8 @@ machine parse_fact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_spans(
@@ -1076,13 +1115,15 @@ machine record_spans(
     index: u64,
     end: u64
 ) -> bool8
-    terminates by 18446744073709551615u64 - index {
-    transition {
+    terminates by 18446744073709551615u64 - index
+{
+    let outcome: bool8 = match {
         index == end -> true,
         index > end || index >= page.fact_spans.length -> false,
         _ -> {
             |syntax|::clause_fact_spans_set(page, index, span);
             record_spans(page, span, index + 1, end)
         }
-    }
+    };
+    outcome
 }

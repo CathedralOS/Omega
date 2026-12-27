@@ -58,7 +58,7 @@ public machine emit_packed_float_word_mask(
     src_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) -> false,
         word_count == 0u64 || bit_op > |pi|::ALPHA_PACKED_BIT_XOR -> false,
         _ -> {
@@ -84,7 +84,8 @@ public machine emit_packed_float_word_mask(
             |tape|::resolve(table, out, done_wm);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Exact tree-order horizontal sum for `f32x8`:
@@ -96,7 +97,7 @@ public machine emit_packed_float_hsum_f32x8(
     src_ptr_reg: u8,
     dst_ptr_reg: u8
 ) -> bool8 {
-    transition !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) {
+    let outcome: bool8 = match !|pk|::is_alloc_reg(src_ptr_reg) || !|pk|::is_alloc_reg(dst_ptr_reg) {
         true -> false,
         false -> {
             |tape|::pair(table, out, |tape|::MOV, 128u8, src_ptr_reg);
@@ -114,7 +115,8 @@ public machine emit_packed_float_hsum_f32x8(
             |pk|::emit_store_le_lane(table, out, dst_ptr_reg, 6u8, 4u8);
             ok_pairs && ok_l && ok_r && ok_top
         }
-    }
+    };
+    outcome
 
     machine sum_pairs(
         table: @mutable |tape|::Tape,
@@ -122,8 +124,9 @@ public machine emit_packed_float_hsum_f32x8(
         pair_idx: u64
     ) -> bool8
         requires pair_idx <= 4u64
-        terminates by 4u64 - pair_idx {
-        transition pair_idx < 4u64 {
+        terminates by 4u64 - pair_idx
+    {
+        let outcome: bool8 = match pair_idx < 4u64 {
             false -> true,
             true -> {
                 |tape|::pair(table, out, |tape|::MOV, 10u8, 128u8);
@@ -146,7 +149,8 @@ public machine emit_packed_float_hsum_f32x8(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

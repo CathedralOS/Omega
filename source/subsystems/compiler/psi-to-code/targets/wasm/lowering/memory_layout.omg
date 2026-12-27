@@ -86,20 +86,23 @@ public data SumLayoutResult [copy] {
 
 public machine wasm32_layout_config(
 ) -> WasmTargetLayoutConfig
-    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64 {
+    ensures result.pointer_size == 4u64 && result.pointer_align == 4u64
+{
     WasmTargetLayoutConfig { pointer_size: 4u64, pointer_align: 4u64, is_memory64: false }
 }
 
 public machine wasm64_layout_config(
 ) -> WasmTargetLayoutConfig
-    ensures result.pointer_size == 8u64 && result.pointer_align == 8u64 {
+    ensures result.pointer_size == 8u64 && result.pointer_align == 8u64
+{
     WasmTargetLayoutConfig { pointer_size: 8u64, pointer_align: 8u64, is_memory64: true }
 }
 
 public machine fat_descriptor_size_align(
     config: WasmTargetLayoutConfig
 ) -> SizeAlign
-    requires config.pointer_size <= 8u64 {
+    requires config.pointer_size <= 8u64
+{
     SizeAlign {
         byte_size: config.pointer_size * 2u64,
         byte_align: config.pointer_align
@@ -111,7 +114,7 @@ public machine scalar_size_align(
     scalar_kind: u8,
     bit_width: u32
 ) -> SizeAlign {
-    match scalar_kind == SCALAR_KIND_BOOL {
+    let outcome: SizeAlign = match scalar_kind == SCALAR_KIND_BOOL {
         true -> SizeAlign { byte_size: 1u64, byte_align: 1u64 },
         false ->
             match scalar_kind == SCALAR_KIND_ADDRESS {
@@ -157,7 +160,8 @@ public machine scalar_size_align(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine byte_sequence_size_align(
@@ -167,8 +171,9 @@ public machine byte_sequence_size_align(
 ) -> SizeAlign
     requires config.pointer_size >= 4u64 && config.pointer_size <= 8u64
     requires config.pointer_align >= 4u64 && config.pointer_align <= 8u64
-    requires capacity <= 16777216u64 {
-    match carrier_kind == CARRIER_BOUNDED_OWNED {
+    requires capacity <= 16777216u64
+{
+    let outcome: SizeAlign = match carrier_kind == CARRIER_BOUNDED_OWNED {
         true -> {
             let total: u64 = config.pointer_size + capacity;
             SizeAlign {
@@ -181,7 +186,8 @@ public machine byte_sequence_size_align(
                 true -> fat_descriptor_size_align(config),
                 false -> SizeAlign { byte_size: 0u64, byte_align: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 public machine fixed_array_layout(
@@ -191,7 +197,8 @@ public machine fixed_array_layout(
 ) -> FixedArrayLayout
     requires element_size <= 16777216u64
     requires element_align <= MAX_LAYOUT_ALIGN
-    requires element_count <= 65536u64 {
+    requires element_count <= 65536u64
+{
     let eff_align: u64 = match element_align == 0u64 {
         true -> 1u64,
         false -> element_align
@@ -211,7 +218,7 @@ public machine layout_fields_seq(
     out_entries: @mutable [WasmFieldLayoutEntry],
     out_start: u64
 ) -> SeqFieldsResult {
-    match (start_offset > MAX_LAYOUT_BYTES) || (out_start > out_entries.length) || (fields.length >(out_entries.length - out_start)) {
+    transition (start_offset > MAX_LAYOUT_BYTES) || (out_start > out_entries.length) || (fields.length >(out_entries.length - out_start)) {
         true -> SeqFieldsResult {
                 ok: false,
                 field_count: 0u64,
@@ -234,8 +241,9 @@ public machine layout_fields_seq(
         requires field_index <= specs.length
         requires cursor <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
-        terminates by specs.length - field_index {
-        transition field_index >= specs.length {
+        terminates by specs.length - field_index
+    {
+        let outcome: SeqFieldsResult = match field_index >= specs.length {
             true -> SeqFieldsResult {
                     ok: true,
                     field_count: specs.length,
@@ -295,7 +303,8 @@ public machine layout_fields_seq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -306,7 +315,7 @@ public machine compute_record_layout(
     authored_align: u64,
     out_entries: @mutable [WasmFieldLayoutEntry]
 ) -> RecordLayoutResult {
-    match is_authored {
+    let outcome: RecordLayoutResult = match is_authored {
         false -> {
             let seq_res: SeqFieldsResult = layout_fields_seq(0u64, fields, out_entries, 0u64);
             match (!seq_res.ok) || (seq_res.end_offset > MAX_LAYOUT_BYTES) || (seq_res.max_align == 0u64) || (seq_res.max_align > MAX_LAYOUT_ALIGN) {
@@ -341,7 +350,8 @@ public machine compute_record_layout(
                     authored_step(fields, out_entries, 0u64, authored_size, init_align)
                 }
             }
-    }
+    };
+    outcome
 
     machine authored_step(
         specs: @[FieldSpec],
@@ -354,8 +364,9 @@ public machine compute_record_layout(
         requires field_index <= specs.length
         requires max_end <= MAX_LAYOUT_BYTES
         requires max_align >= 1u64 && max_align <= MAX_LAYOUT_ALIGN
-        terminates by specs.length - field_index {
-        transition field_index >= specs.length {
+        terminates by specs.length - field_index
+    {
+        let outcome: RecordLayoutResult = match field_index >= specs.length {
             true -> RecordLayoutResult {
                     ok: true,
                     byte_size: |mav|::align_up_u64(max_end, max_align),
@@ -395,7 +406,8 @@ public machine compute_record_layout(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -416,7 +428,8 @@ public machine compute_conventional_sum_layout(
     case_fields_out: @mutable [WasmFieldLayoutEntry]
 ) -> SumLayoutResult {
     let shared_res: SeqFieldsResult = layout_fields_seq(4u64, shared_fields, shared_out, 0u64);
-    match (!shared_res.ok) || (shared_res.end_offset > MAX_LAYOUT_BYTES) || (shared_res.max_align > MAX_LAYOUT_ALIGN) || (case_fields.length > case_fields_out.length) {
+    let outcome: SumLayoutResult = match (!shared_res.ok) || (shared_res.end_offset > MAX_LAYOUT_BYTES) || (shared_res.max_align > MAX_LAYOUT_ALIGN)
+            || (case_fields.length > case_fields_out.length) {
         true -> SumLayoutResult {
                 ok: false,
                 byte_size: 0u64,
@@ -479,7 +492,8 @@ public machine compute_conventional_sum_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine layout_cases(
         ranges: @[SumCaseRange],
@@ -492,8 +506,9 @@ public machine compute_conventional_sum_layout(
         requires all_fields.length <= out.length
         requires case_index <= ranges.length
         requires max_payload_align >= 1u64 && max_payload_align <= MAX_LAYOUT_ALIGN
-        terminates by ranges.length - case_index {
-        transition case_index >= ranges.length {
+        terminates by ranges.length - case_index
+    {
+        let outcome: CasesPassResult = match case_index >= ranges.length {
             true -> CasesPassResult {
                     ok: true,
                     max_case_size: max_case_end,
@@ -530,7 +545,8 @@ public machine compute_conventional_sum_layout(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_case_offsets(
@@ -542,8 +558,9 @@ public machine compute_conventional_sum_layout(
         requires count <= out.length
         requires field_index <= count
         requires delta <= MAX_LAYOUT_BYTES
-        terminates by count - field_index {
-        transition field_index >= count {
+        terminates by count - field_index
+    {
+        match field_index >= count {
             true -> {},
             false -> {
                 let entry: WasmFieldLayoutEntry = out[field_index];
@@ -560,6 +577,6 @@ public machine compute_conventional_sum_layout(
                 };
                 shift_case_offsets(out, count, delta, field_index + 1u64)
             }
-        }
+        };
     }
 }

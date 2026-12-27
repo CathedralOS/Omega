@@ -15,22 +15,27 @@ machine chase_origin(nodes: @[Node], idx: u32) -> u32
 {
     let cur: u64 = idx as u64;
     let node: Node = nodes[idx as u64];
-    match !node.has_origin {
+    transition !node.has_origin {
         true -> idx,
-        false -> {
+        false -> chase_origin_advance(nodes, idx, node, cur)
+    }
+
+    machine chase_origin_advance(nodes: @[Node], idx: u32, node: Node, cur: u64) -> u32
+    requires (idx as u64) < nodes.length
+    terminates by idx as u64
+        requires node.has_origin {
             let orig: u64 = node.origin as u64;
             transition orig < nodes.length && orig < cur {
                 true -> chase_origin(nodes, node.origin),
                 false -> idx
             }
         }
-    }
 }
 
 machine shift_and_index_projected(actions: @[ActionRow], places: @[u64], index: u64) -> u64
     requires index < actions.length
 {
-    transition {
+    let outcome: u64 = match {
         actions[index].place >= places.length -> 0u64,
         actions[index].place >= 64u64 -> 0u64,
         _ -> {
@@ -42,7 +47,8 @@ machine shift_and_index_projected(actions: @[ActionRow], places: @[u64], index: 
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 reaches none {
@@ -58,7 +64,7 @@ machine main() -> u8 reaches none {
     let places: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let root_id: u32 = chase_origin(@nodes[..], 2u32);
     let r: u64 = shift_and_index_projected(@actions[..], @places[..], 0u64);
-    match root_id == 0u32 && r == 48u64 {
+    transition root_id == 0u32 && r == 48u64 {
         true -> 42u8,
         false -> 1u8
     }

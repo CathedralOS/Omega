@@ -7,7 +7,7 @@ machine bad(ids: @[u32], id: u32) -> u32 {
         },
         false -> true
     };
-    match hit {
+    transition hit {
         true -> id - 1u32,
         false -> 0u32
     }

@@ -46,7 +46,7 @@ machine read_edge_arg(
     byte_length: u64,
     position: u64
 ) -> ReceivedResult {
-    match true {
+    transition true {
         _ if position >= byte_length -> ReceivedResult { found: false, value_id: 0u32 },
         _ if start > edge_args.length -> ReceivedResult { found: false, value_id: 0u32 },
         _ if position >= edge_args.length - start -> ReceivedResult { found: false, value_id: 0u32 },
@@ -62,8 +62,9 @@ machine formal_contains_step(
 ) -> bool8
     requires formal_index <= byte_length
     requires byte_length <= formals.length
-    terminates by byte_length - formal_index {
-    match true {
+    terminates by byte_length - formal_index
+{
+    transition true {
         _ if formal_index == byte_length -> false,
         _ if formals[formal_index] == value_id -> true,
         _ -> formal_contains_step(formals, formal_index + 1u64, byte_length, value_id)
@@ -81,8 +82,9 @@ machine find_in_slice_step(
     requires value_index <= end
     requires end <= values.length
     ensures result >= start && result <= end
-    terminates by end - value_index {
-    match true {
+    terminates by end - value_index
+{
+    transition true {
         _ if value_index == end -> end,
         _ if values[value_index] == value_id -> value_index,
         _ -> find_in_slice_step(values, start, value_index + 1u64, end, value_id)
@@ -94,7 +96,7 @@ machine find_param_in_block(
     block_params: @[u32],
     value_id: u32
 ) -> ParamLocation {
-    match true {
+    let outcome: ParamLocation = match true {
         _ if block.params_start > block_params.length -> ParamLocation { found: false, block_id: 0u32, position: 0u64 },
         _ if block.params_len > block_params.length - block.params_start -> ParamLocation { found: false, block_id: 0u32, position: 0u64 },
         _ -> {
@@ -109,7 +111,8 @@ machine find_param_in_block(
                 false -> ParamLocation { found: false, block_id: 0u32, position: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_param_step(
@@ -122,17 +125,19 @@ machine find_block_param_step(
     requires block_index <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates by blocks_len - block_index {
-    transition block_index == blocks_len {
+    terminates by blocks_len - block_index
+{
+    let outcome: ParamLocation = match block_index == blocks_len {
         true -> ParamLocation { found: false, block_id: 0u32, position: 0u64 },
         false -> {
             let loc: ParamLocation = find_param_in_block(blocks[block_index], block_params, value_id);
-            transition loc.found {
+            match loc.found {
                 true -> loc,
                 false -> find_block_param_step(blocks, block_index + 1u64, blocks_len, block_params, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data TraceFrame [copy] {
@@ -167,7 +172,8 @@ const MAX_EXT_TRACE_DIM: u64 = 268435455u64;
 
 machine trace_step_abort(
 ) -> TraceStep
-    ensures result.next_stack_len == 0u64 && result.next_done_len == 0u64 {
+    ensures result.next_stack_len == 0u64 && result.next_done_len == 0u64
+{
     TraceStep {
         finished: true,
         result: ReceivedResult { found: false, value_id: 0u32 },
@@ -186,7 +192,8 @@ machine trace_step_continue(
     next_child_found: bool8,
     next_child_val: u32
 ) -> TraceStep
-    ensures result.next_stack_len == next_stack_len && result.next_done_len == next_done_len {
+    ensures result.next_stack_len == next_stack_len && result.next_done_len == next_done_len
+{
     TraceStep {
         finished: false,
         result: ReceivedResult { found: false, value_id: 0u32 },
@@ -205,8 +212,9 @@ machine find_trace_done_step(
     val_id: u32
 ) -> u64
     requires done_index <= byte_length && byte_length <= done.length
-    terminates by byte_length - done_index {
-    match true {
+    terminates by byte_length - done_index
+{
+    transition true {
         _ if done_index == byte_length -> byte_length,
         _ if done[done_index].val_id == val_id -> done_index,
         _ -> find_trace_done_step(done, done_index + 1u64, byte_length, val_id)
@@ -220,8 +228,9 @@ machine trace_stack_contains_step(
     val_id: u32
 ) -> bool8
     requires frame_index <= stack_len && stack_len <= frames.length
-    terminates by stack_len - frame_index {
-    match true {
+    terminates by stack_len - frame_index
+{
+    transition true {
         _ if frame_index == stack_len -> false,
         _ if frames[frame_index].param_val_id == val_id -> true,
         _ -> trace_stack_contains_step(frames, frame_index + 1u64, stack_len, val_id)
@@ -238,14 +247,16 @@ machine trace_step_finish_top(
 ) -> TraceStep
     requires done_len <= done.length
     ensures result.next_stack_len <= top_index
-    ensures result.next_done_len <= done.length {
-    transition done_len < done.length {
+    ensures result.next_done_len <= done.length
+{
+    let outcome: TraceStep = match done_len < done.length {
         false -> trace_step_abort(),
         true -> {
             done[done_len] = TraceDoneEntry { val_id: param_val_id, found: found, origin_val: origin_val };
             trace_step_continue(top_index, done_len + 1u64, 1u64, found, origin_val)
         }
-    }
+    };
+    outcome
 }
 
 machine trace_step_resolve_value(
@@ -267,8 +278,9 @@ machine trace_step_resolve_value(
     requires stack_len <= frames.length
     requires done_len <= done.length
     ensures result.next_stack_len <= frames.length
-    ensures result.next_done_len <= done.length {
-    transition formal_contains_step(formals, 0u64, formals_len, value_id) {
+    ensures result.next_done_len <= done.length
+{
+    let outcome: TraceStep = match formal_contains_step(formals, 0u64, formals_len, value_id) {
         true -> trace_step_continue(stack_len, done_len, 1u64, true, value_id),
         false -> {
             let done_pos: u64 = find_trace_done_step(@done[..], 0u64, done_len, value_id);
@@ -282,7 +294,7 @@ machine trace_step_resolve_value(
                 _ if trace_stack_contains_step(@frames[..], 0u64, stack_len, value_id) -> trace_step_continue(stack_len, done_len, 1u64, false, 0u32),
                 _ -> {
                     let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_len, block_params, value_id);
-                    transition loc.found {
+                    match loc.found {
                         false -> trace_step_continue(stack_len, done_len, 1u64, false, 0u32),
                         true -> {
                             frames[stack_len] = TraceFrame {
@@ -302,7 +314,8 @@ machine trace_step_resolve_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trace_step_return_phase(
@@ -319,9 +332,10 @@ machine trace_step_return_phase(
     requires top_index == stack_len - 1u64
     requires done_len <= done.length
     ensures result.next_stack_len <= frames.length
-    ensures result.next_done_len <= done.length {
+    ensures result.next_done_len <= done.length
+{
     let origin_matches: bool8 = child_found && (!top.has_origin || top.origin_val == child_val);
-    transition origin_matches {
+    let outcome: TraceStep = match origin_matches {
         false -> trace_step_finish_top(top.param_val_id, false, 0u32, top_index, done, done_len),
         true -> {
             frames[top_index] = TraceFrame {
@@ -337,7 +351,8 @@ machine trace_step_return_phase(
             };
             trace_step_continue(stack_len, done_len, 0u64, false, 0u32)
         }
-    }
+    };
+    outcome
 }
 
 machine trace_step_pending_second(
@@ -360,7 +375,8 @@ machine trace_step_pending_second(
     requires top_index == stack_len - 1u64
     requires done_len <= done.length
     ensures result.next_stack_len <= frames.length
-    ensures result.next_done_len <= done.length {
+    ensures result.next_done_len <= done.length
+{
     frames[top_index] = TraceFrame {
         param_val_id: top.param_val_id,
         target_block_id: top.target_block_id,
@@ -400,7 +416,8 @@ machine trace_step_matching_edge(
     requires done_len <= done.length
     requires top.next_source < blocks_len
     ensures result.next_stack_len <= frames.length
-    ensures result.next_done_len <= done.length {
+    ensures result.next_done_len <= done.length
+{
     let first_start: u64 = match match_first {
         true -> source_block.args1_start,
         false -> source_block.args2_start
@@ -415,7 +432,7 @@ machine trace_step_matching_edge(
         true -> read_edge_arg(edge_args, source_block.args2_start, source_block.args2_len, top.position),
         false -> ReceivedResult { found: true, value_id: 0u32 }
     };
-    match true {
+    let outcome: TraceStep = match true {
         _ if !arg_first.found -> trace_step_finish_top(top.param_val_id, false, 0u32, top_index, done, done_len),
         _ if both_branches && !arg_second.found -> trace_step_finish_top(top.param_val_id, false, 0u32, top_index, done, done_len),
         _ -> {
@@ -432,7 +449,8 @@ machine trace_step_matching_edge(
             };
             trace_step_resolve_value(formals, formals_len, blocks, blocks_len, block_params, frames, stack_len, done, done_len, top.budget, arg_first.value_id)
         }
-    }
+    };
+    outcome
 }
 
 machine trace_step_scan_source(
@@ -456,8 +474,9 @@ machine trace_step_scan_source(
     requires top_index == stack_len - 1u64
     requires done_len <= done.length
     ensures result.next_stack_len <= frames.length
-    ensures result.next_done_len <= done.length {
-    transition top.next_source >= blocks_len {
+    ensures result.next_done_len <= done.length
+{
+    let outcome: TraceStep = match top.next_source >= blocks_len {
         true -> trace_step_finish_top(top.param_val_id, top.has_origin, top.origin_val, top_index, done, done_len),
         false -> {
             let source_block: ExtBlockRow = blocks[top.next_source];
@@ -500,7 +519,8 @@ machine trace_step_scan_source(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trace_received_dfs(
@@ -524,8 +544,9 @@ machine trace_received_dfs(
     blocks.length
     requires stack_len <= frames.length
     requires done_len <= done.length
-    terminates by steps_remaining {
-    match true {
+    terminates by steps_remaining
+{
+    let outcome: ReceivedResult = match true {
         _ if stack_len == 0u64 -> ReceivedResult { found: child_found, value_id: child_val },
         _ if steps_remaining == 0u64 -> ReceivedResult { found: false, value_id: 0u32 },
         _ -> {
@@ -538,7 +559,7 @@ machine trace_received_dfs(
                 _ ->
                     trace_step_scan_source(top, top_index, formals, formals_len, blocks, blocks_len, block_params, edge_args, frames, stack_len, done, done_len)
             };
-            transition step.finished {
+            match step.finished {
                 true -> step.result,
                 false ->
                     trace_received_dfs(
@@ -559,7 +580,8 @@ machine trace_received_dfs(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded memoized DFS tracing `value_id` back to a unique formal parameter using
@@ -578,18 +600,19 @@ public machine received_value_with_scratch(
 ) -> ReceivedResult
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length {
+    blocks.length
+{
     let max_params: u64 = match block_params.length <= done.length {
         true -> block_params.length,
         false -> done.length
     };
-    match true {
+    let outcome: ReceivedResult = match true {
         _ if formal_contains_step(formals, 0u64, formals_len, value_id) -> ReceivedResult { found: true, value_id: value_id },
         _ if blocks_len == 0u64 || blocks_len > MAX_EXT_TRACE_DIM -> ReceivedResult { found: false, value_id: 0u32 },
         _ if frames.length == 0u64 || max_params == 0u64 || max_params > MAX_EXT_TRACE_DIM -> ReceivedResult { found: false, value_id: 0u32 },
         _ -> {
             let loc: ParamLocation = find_block_param_step(blocks, 0u64, blocks_len, block_params, value_id);
-            transition loc.found {
+            match loc.found {
                 false -> ReceivedResult { found: false, value_id: 0u32 },
                 true -> {
                     frames[0u64] = TraceFrame {
@@ -623,7 +646,8 @@ public machine received_value_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine args_match_formals_step_with_scratch(
@@ -644,8 +668,9 @@ machine args_match_formals_step_with_scratch(
     blocks.length
     requires args_start <= edge_args.length
     requires formals_len <= edge_args.length - args_start
-    terminates by formals_len - formal_index {
-    transition formal_index == formals_len {
+    terminates by formals_len - formal_index
+{
+    let outcome: bool8 = match formal_index == formals_len {
         true -> true,
         false -> {
             let received: ReceivedResult = received_value_with_scratch(
@@ -659,7 +684,7 @@ machine args_match_formals_step_with_scratch(
                 frames,
                 done
             );
-            transition received.found && received.value_id == formals[formal_index] {
+            match received.found && received.value_id == formals[formal_index] {
                 false -> false,
                 true ->
                     args_match_formals_step_with_scratch(
@@ -676,7 +701,8 @@ machine args_match_formals_step_with_scratch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_block_with_scratch(
@@ -693,8 +719,9 @@ machine validate_single_block_with_scratch(
 ) -> u8
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length {
-    match true {
+    blocks.length
+{
+    let outcome: u8 = match true {
         _ if block.term_kind == TERM_RETURN -> EXT_FAULT_RETURNS,
         _ if block.term_kind == TERM_UNFOLLOWED -> EXT_FAULT_UNFOLLOWED,
         _ if block.term_kind != TERM_EXTERNAL_COMPLETION -> EXT_OK,
@@ -720,7 +747,8 @@ machine validate_single_block_with_scratch(
                 false -> EXT_FAULT_CHANGED_ARGS
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_step_with_scratch(
@@ -739,8 +767,9 @@ machine validate_blocks_step_with_scratch(
     requires block_index <= blocks_len
     requires blocks_len <=
     blocks.length
-    terminates by blocks_len - block_index {
-    transition block_index == blocks_len {
+    terminates by blocks_len - block_index
+{
+    let outcome: u8 = match block_index == blocks_len {
         true -> EXT_OK,
         false -> {
             let status: u8 = validate_single_block_with_scratch(
@@ -755,7 +784,7 @@ machine validate_blocks_step_with_scratch(
                 frames,
                 done
             );
-            transition status == EXT_OK {
+            match status == EXT_OK {
                 false -> status,
                 true ->
                     validate_blocks_step_with_scratch(
@@ -772,7 +801,8 @@ machine validate_blocks_step_with_scratch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded mirror of `validate_machine` in `external_completions.rs`, reusing
@@ -792,8 +822,9 @@ public machine validate_external_completion_machine_with_scratch(
 ) -> u8
     requires formals_len <= formals.length
     requires blocks_len <=
-    blocks.length {
-    match true {
+    blocks.length
+{
+    transition true {
         _ if !has_ext_requirement -> EXT_OK,
         _ if has_struct_params -> EXT_FAULT_UNFOLLOWED,
         _ -> validate_blocks_step_with_scratch(expected_kind, formals, formals_len, blocks, 0u64, blocks_len, block_params, edge_args, frames, done)

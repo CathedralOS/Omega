@@ -15,7 +15,8 @@ public machine ordinary(
     sites: @[|requests|::Site],
     requested: |requests|::Site
 ) -> u64
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = publication.count;
     let bindings: u64 = publication.roots.count;
     let providers: u64 = publication.providers.count;
@@ -41,11 +42,13 @@ machine ordinary_with_pairs_in(
     pair_count: u64,
     paired: @mutable [bool8]
 ) -> u64
-    requires count <= publication.calls.length && sites.length <= paired.length {
-    transition mark_pairs(publication, sites, @mutable paired[..sites.length], 0, pair_count) {
+    requires count <= publication.calls.length && sites.length <= paired.length
+{
+    let outcome: u64 = match mark_pairs(publication, sites, @mutable paired[..sites.length], 0, pair_count) {
         false -> 0,
         true -> scan(@publication.calls[..count], sites, @paired[..sites.length], requested, 0, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine ordinary_with_pairs_small(
@@ -55,7 +58,8 @@ machine ordinary_with_pairs_small(
     count: u64,
     pair_count: u64
 ) -> u64
-    requires count <= publication.calls.length && sites.length <= PAIRED_SMALL {
+    requires count <= publication.calls.length && sites.length <= PAIRED_SMALL
+{
     mutable paired: [bool8; PAIRED_SMALL];
     ordinary_with_pairs_in(publication, sites, requested, count, pair_count, @mutable paired[..])
 }
@@ -67,7 +71,8 @@ machine ordinary_with_pairs_medium(
     count: u64,
     pair_count: u64
 ) -> u64
-    requires count <= publication.calls.length && sites.length <= PAIRED_MEDIUM {
+    requires count <= publication.calls.length && sites.length <= PAIRED_MEDIUM
+{
     mutable paired: [bool8; PAIRED_MEDIUM];
     ordinary_with_pairs_in(publication, sites, requested, count, pair_count, @mutable paired[..])
 }
@@ -80,8 +85,9 @@ machine ordinary_with_pairs_large(
     pair_count: u64
 ) -> u64
     requires count <= publication.calls.length
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<bool8>(sites.length) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: u64 = match |db|::allocate_zeroed::<bool8>(sites.length) {
         |db|::CreateOutcome::<bool8>::Failed -> 0,
         |db|::CreateOutcome::<bool8>::Ok { buffer as owned_paired } -> {
             mutable paired: |db|::DynamicBuffer<bool8> = move owned_paired;
@@ -90,7 +96,8 @@ machine ordinary_with_pairs_large(
             |db|::release::<bool8>(move paired);
             found
         }
-    }
+    };
+    outcome
 }
 
 machine ordinary_with_pairs(
@@ -101,7 +108,8 @@ machine ordinary_with_pairs(
     pair_count: u64
 ) -> u64
     requires count <= publication.calls.length
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     transition {
         sites.length <= PAIRED_SMALL -> ordinary_with_pairs_small(publication, sites, requested, count, pair_count),
         sites.length <= PAIRED_MEDIUM -> ordinary_with_pairs_medium(publication, sites, requested, count, pair_count),
@@ -117,14 +125,15 @@ machine scan_unpaired(
     found: u64
 ) -> u64
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition {
+    terminates by sites.length - index
+{
+    let outcome: u64 = match {
         index == sites.length && index == rows.length -> found,
         index >= sites.length || index >= rows.length -> 0,
         _ -> {
             let site: |requests|::Site = sites[index];
             let row: |source|::Call = rows[index];
-            transition {
+            match {
                 site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> 0,
                 index > 0 && sites[index - 1].machine_id > site.machine_id -> 0,
                 index > 0 && sites[index - 1].machine_id == site.machine_id && sites[index - 1].operation_id >= site.operation_id -> 0,
@@ -134,7 +143,8 @@ machine scan_unpaired(
                 _ -> scan_unpaired(rows, sites, requested, index + 1, found)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_pairs(
@@ -145,35 +155,37 @@ machine mark_pairs(
     count: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     let roots_count: u64 = publication.roots.count;
     let provider: u64 = index -| roots_count;
     let registration: u64 = provider -| publication.providers.count;
-    transition {
+    let outcome: bool8 = match {
         index == count -> true,
         index < roots_count && index < publication.roots.rows.length -> {
             let row: |roots|::Binding = publication.roots.rows[index];
-            transition mark(sites, paired, row.prepare, row.bind) {
+            match mark(sites, paired, row.prepare, row.bind) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }
         },
         index >= roots_count && provider < publication.providers.count && provider < publication.providers.rows.length -> {
             let row: |providers|::Binding = publication.providers.rows[provider];
-            transition mark(sites, paired, row.prepare, row.select) {
+            match mark(sites, paired, row.prepare, row.select) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }
         },
         index >= roots_count && provider >= publication.providers.count && registration < publication.groups.count && registration < publication.groups.rows.length -> {
             let row: |groups|::Binding = publication.groups.rows[registration];
-            transition mark(sites, paired, row.prepare, row.registration) {
+            match mark(sites, paired, row.prepare, row.registration) {
                 false -> false,
                 true -> mark_pairs(publication, sites, paired, index + 1, count)
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine mark(
@@ -182,12 +194,12 @@ machine mark(
     first: |roots|::Site,
     last: |roots|::Site
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         first.machine_id != last.machine_id || first.operation_id >= last.operation_id || first.boundary_id == last.boundary_id -> false,
         _ -> {
             let left: u64 = find(sites, first, 0, sites.length);
             let right: u64 = find(sites, last, 0, sites.length);
-            transition {
+            match {
                 left >= right || left >= paired.length || right >= paired.length || paired[left] || paired[right] -> false,
                 _ -> {
                     paired[left] = true;
@@ -196,7 +208,8 @@ machine mark(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find(
@@ -206,12 +219,13 @@ machine find(
     end: u64
 ) -> u64
     requires first <= end && end <= sites.length
-    terminates by end - first {
-    transition first == end {
+    terminates by end - first
+{
+    let outcome: u64 = match first == end {
         true -> sites.length,
         false -> {
             let middle: u64 = first + (end - first) / 2;
-            transition {
+            match {
                 middle < first || middle >= end -> sites.length,
                 end - (middle + 1) >= end - first || middle - first >= end - first -> sites.length,
                 sites[middle].machine_id < wanted.machine_id || (sites[middle].machine_id == wanted.machine_id && sites[middle].operation_id < wanted.operation_id) ->
@@ -221,7 +235,8 @@ machine find(
                 _ -> middle
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan(
@@ -234,13 +249,14 @@ machine scan(
     found: u64
 ) -> u64
     requires index <= sites.length
-    terminates by sites.length - index {
-    transition {
+    terminates by sites.length - index
+{
+    let outcome: u64 = match {
         index == sites.length && cursor == rows.length -> found,
         index >= sites.length || index >= paired.length -> 0,
         _ -> {
             let site: |requests|::Site = sites[index];
-            transition {
+            match {
                 site.machine_id == 0 || site.operation_id == 0 || site.boundary_id == 0 -> 0,
                 index > 0 && sites[index - 1].machine_id > site.machine_id -> 0,
                 index > 0 && sites[index - 1].machine_id == site.machine_id && sites[index - 1].operation_id >= site.operation_id -> 0,
@@ -248,7 +264,7 @@ machine scan(
                 cursor >= rows.length -> 0,
                 _ -> {
                     let row: |source|::Call = rows[cursor];
-                    transition {
+                    match {
                         row.machine_id != site.machine_id || row.operation_id != site.operation_id || row.boundary_id != site.boundary_id -> 0,
                         requested.machine_id == site.machine_id && requested.operation_id == site.operation_id && requested.boundary_id == site.boundary_id ->
                             scan(rows, sites, paired, requested, index + 1, cursor + 1, cursor + 1),
@@ -257,5 +273,6 @@ machine scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

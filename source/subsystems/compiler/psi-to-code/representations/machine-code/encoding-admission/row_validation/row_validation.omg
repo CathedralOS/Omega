@@ -66,7 +66,7 @@ public machine validate_size(
     knowledge: SizeKnowledge,
     actual_bytes: u64
 ) -> u64 {
-    match actual_bytes > 65535u64 {
+    let outcome: u64 = match actual_bytes > 65535u64 {
         true -> ERR_SIZE_DECLARATION_MISMATCH,
         false ->
             match knowledge.kind == SIZE_EXACT_BYTES {
@@ -88,21 +88,23 @@ public machine validate_size(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine admits_address_operation(
     inst: |ii|::SelectedInstructionKindDesc,
     addr: |memory|::PhysicalAddressOperation
 ) -> bool8 {
-    match |memory|::resolve(inst) {
+    let outcome: bool8 = match |memory|::resolve(inst) {
         |memory|::Resolution::Invalid -> false,
         |memory|::Resolution::Valid { address } ->
             address.kind != |memory|::AddressKind::Absent && address.kind == addr.kind && address.base_operand == addr.base_operand && address.index_operand == addr.index_operand
                 && address.byte_offset == addr.byte_offset && address.byte_size == addr.byte_size && address.scale == addr.scale && address.mem_on_left == addr.mem_on_left
                 && |ii|::same_frame_slot(address.slot, addr.slot) && address.form.bytes == addr.form.bytes && address.form.write == addr.form.write
                 && |program|::digest32_eq(@address.contract, @addr.contract)
-    }
+    };
+    outcome
 }
 
 machine find_operand_view_loop(
@@ -111,22 +113,24 @@ machine find_operand_view_loop(
     index: u64
 ) -> u64
     requires index <= slots.length
-    terminates by slots.length - index {
-    match index >= slots.length {
+    terminates by slots.length - index
+{
+    let outcome: u64 = match index >= slots.length {
         true -> slots.length,
         false ->
             match slots[index].operand_id == operand_id {
                 true -> index,
                 false -> find_operand_view_loop(slots, operand_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_operand_view(
     slots: @[MachineOperandSlot],
     operand_id: u64
 ) -> u64 {
-    match operand_id < slots.length && slots[operand_id].operand_id == operand_id {
+    transition operand_id < slots.length && slots[operand_id].operand_id == operand_id {
         true -> operand_id,
         false -> find_operand_view_loop(slots, operand_id, 0u64)
     }
@@ -139,8 +143,9 @@ machine external_operands_match_loop(
     index: u64
 ) -> bool8
     requires index <= operands.length && operands.length == actual_views.length
-    terminates by operands.length - index {
-    match index >= operands.length {
+    terminates by operands.length - index
+{
+    let outcome: bool8 = match index >= operands.length {
         true -> true,
         false -> {
             let slot_idx: u64 = find_operand_view(slots, operands[index]);
@@ -153,7 +158,8 @@ machine external_operands_match_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine external_operands_match(
@@ -161,7 +167,7 @@ public machine external_operands_match(
     operands: @[u64],
     actual_views: @[u64]
 ) -> bool8 {
-    match operands.length == actual_views.length {
+    transition operands.length == actual_views.length {
         false -> false,
         true -> external_operands_match_loop(slots, operands, actual_views, 0u64)
     }
@@ -173,15 +179,17 @@ machine views_equal_loop(
     index: u64
 ) -> bool8
     requires index <= left_slice.length && left_slice.length == bytes.length
-    terminates by left_slice.length - index {
-    match index >= left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index >= left_slice.length {
         true -> true,
         false ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> views_equal_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_decoded_parts(
@@ -199,7 +207,7 @@ public machine admit_decoded_parts(
     retained_summary: DecodedFootprintSummary
 ) -> u64 {
     let ops_ok: bool8 = external_operands_match(slots, effect_read_ops, decoded_reads) && external_operands_match(slots, effect_write_ops, decoded_writes);
-    match ops_ok {
+    let outcome: u64 = match ops_ok {
         false -> ERR_OPERAND_FOOTPRINT_MISMATCH,
         true ->
             match decoded_summary.encoded_effects_hash != machine_effects_hash {
@@ -227,7 +235,8 @@ public machine admit_decoded_parts(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 const MAX_U64: u64 = 0xffffffffffffffffu64;
@@ -252,8 +261,9 @@ machine counts_of_loop(
     accumulator: RowStateCounts
 ) -> RowStateCounts
     requires index <= states.length
-    terminates by states.length - index {
-    match index >= states.length {
+    terminates by states.length - index
+{
+    let outcome: RowStateCounts = match index >= states.length {
         true -> accumulator,
         false ->
             match states[index] {
@@ -365,7 +375,8 @@ machine counts_of_loop(
                         ordinary_image_address_fixups: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine counts_of(
@@ -392,7 +403,7 @@ public machine validate_encoded_integrity(
 ) -> u64 {
     let ok: bool8 = roots.checked_encoding_matches && roots.encoding_machine == roots.context_plan && roots.encoding_frame_matches && roots.frame_post_alloc == roots.context_plan
         && roots.frame_env == roots.context_env && roots.frame_phys == roots.context_phys && roots.frame_target == roots.context_target;
-    match ok {
+    transition ok {
         true -> STATUS_OK,
         false -> ERR_ARTIFACT_MISMATCH
     }

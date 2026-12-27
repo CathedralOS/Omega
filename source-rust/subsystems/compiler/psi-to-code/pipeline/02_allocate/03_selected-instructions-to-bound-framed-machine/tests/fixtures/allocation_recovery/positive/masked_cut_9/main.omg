@@ -49,7 +49,8 @@ machine find<'input>(bytes: @'input [u8], pattern: @[PatternByte], start: u64)
     terminates by (cursor, bytes.length) -> Nat::BoundedDistance {
         let window: @[u8] = @bytes[cursor..cursor + pattern.length];
         let found: Found<'input> = Found { position: cursor, bytes: window };
-        transition matches(window, pattern) {
+        let selected_branch: bool8 = matches(window, pattern);
+        transition selected_branch {
             true -> |option|::Optional::Some { value: found },
             false -> next(bytes, pattern, cursor + 1)
         }

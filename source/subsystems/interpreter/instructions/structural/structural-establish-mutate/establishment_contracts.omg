@@ -53,15 +53,17 @@ machine all_projected_start_with_referent(
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index == row_count {
         true -> true,
         false ->
             match rows[row_index].starts_with_referent {
                 false -> false,
                 true -> all_projected_start_with_referent(rows, row_index + 1u64, row_count)
             }
-    }
+    };
+    outcome
 }
 
 machine all_projected_are_element_memberships(
@@ -72,15 +74,17 @@ machine all_projected_are_element_memberships(
     requires row_count <= rows.length
     requires row_index <= row_count
     reaches none
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index == row_count {
         true -> true,
         false ->
             match rows[row_index].is_element_membership {
                 false -> false,
                 true -> all_projected_are_element_memberships(rows, row_index + 1u64, row_count)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `terminal_semantics::validate_vacant_structural_local_declaration`.
@@ -92,8 +96,9 @@ public machine validate_vacant_structural_local_contract(
     projected_rows: @[ProjectedQualificationSummary],
     projected_count: u64
 ) -> u8
-    reaches none {
-    match shape_kind > SHAPE_TARGET_SUM || projected_count > projected_rows.length {
+    reaches none
+{
+    let outcome: u8 = match shape_kind > SHAPE_TARGET_SUM || projected_count > projected_rows.length {
         true -> VACANT_LOCAL_INVALID_QUALIFICATIONS,
         false ->
             match claim_count != 0u64 || qualification_establishment_count != 0u64 {
@@ -119,7 +124,8 @@ public machine validate_vacant_structural_local_contract(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data RosterPhaseOutcome [copy] {
@@ -140,8 +146,9 @@ machine match_common_fields_loop(
     requires initializer_count <= initializer_field_ids.length
     requires initializer_index <= initializer_count
     reaches none
-    terminates by common_count - common_index {
-    match common_index == common_count {
+    terminates by common_count - common_index
+{
+    let outcome: RosterPhaseOutcome = match common_index == common_count {
         true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
         false -> {
             let field_spec: CaseFieldSpec = common_fields[common_index];
@@ -179,7 +186,8 @@ machine match_common_fields_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_case_payload_fields_loop(
@@ -195,8 +203,9 @@ machine match_case_payload_fields_loop(
     requires initializer_count <= initializer_field_ids.length
     requires initializer_index <= initializer_count
     reaches none
-    terminates by payload_count - payload_index {
-    match payload_index == payload_count {
+    terminates by payload_count - payload_index
+{
+    let outcome: RosterPhaseOutcome = match payload_index == payload_count {
         true -> RosterPhaseOutcome { status: ROSTER_OK, next_initializer_index: initializer_index },
         false -> {
             let field_spec: CaseFieldSpec = payload_fields[payload_index];
@@ -242,7 +251,8 @@ machine match_case_payload_fields_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors zero-allocation chained roster matching in `establish_structural_case`.
@@ -254,8 +264,9 @@ public machine validate_case_constructor_roster(
     initializer_field_ids: @[u64],
     initializer_count: u64
 ) -> u8
-    reaches none {
-    match common_count > common_fields.length || payload_count > payload_fields.length || initializer_count > initializer_field_ids.length {
+    reaches none
+{
+    let outcome: u8 = match common_count > common_fields.length || payload_count > payload_fields.length || initializer_count > initializer_field_ids.length {
         true -> ROSTER_LENGTH_MISMATCH,
         false -> {
             let common_outcome: RosterPhaseOutcome = match_common_fields_loop(common_fields, 0u64, common_count, initializer_field_ids, 0u64, initializer_count);
@@ -281,7 +292,8 @@ public machine validate_case_constructor_roster(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_strictly_increasing_loop(
@@ -294,8 +306,9 @@ machine verify_strictly_increasing_loop(
     requires key_count <= keys.length
     requires key_index <= key_count
     reaches none
-    terminates by key_count - key_index {
-    match key_index == key_count {
+    terminates by key_count - key_index
+{
+    let outcome: bool8 = match key_index == key_count {
         true -> true,
         false -> {
             let current_key: u64 = keys[key_index];
@@ -304,7 +317,8 @@ machine verify_strictly_increasing_loop(
                 false -> verify_strictly_increasing_loop(keys, key_index + 1u64, key_count, true, current_key)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_strictly_increasing_u64(
@@ -314,7 +328,8 @@ machine verify_strictly_increasing_u64(
 ) -> bool8
     requires key_count <= keys.length
     requires key_index <= key_count
-    reaches none {
+    reaches none
+{
     verify_strictly_increasing_loop(keys, key_index, key_count, false, 0u64)
 }
 
@@ -330,8 +345,9 @@ machine verify_lockstep_triple_paths(
     requires entry_count <= value_path_keys.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_count {
         true -> true,
         false -> {
             let expected: u64 = scalar_path_keys[entry_index];
@@ -340,7 +356,8 @@ machine verify_lockstep_triple_paths(
                 false -> verify_lockstep_triple_paths(leaf_path_keys, scalar_path_keys, value_path_keys, entry_index + 1u64, entry_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `stage_host_referent` Resident payload contract validation.
@@ -356,9 +373,10 @@ public machine validate_resident_host_referent_contract(
     value_path_keys: @[u64],
     value_count: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let access_ok: bool8 = (access == ACCESS_SHARED_BORROW) || (access == ACCESS_MUTABLE_BORROW);
-    match nested_reference_count != 0u64 || (!access_ok) || requires_erased_establishment || requires_atomic_storage {
+    let outcome: u8 = match nested_reference_count != 0u64 || (!access_ok) || requires_erased_establishment || requires_atomic_storage {
         true -> RESIDENT_INVALID_HEADER,
         false ->
             match leaf_count > leaf_path_keys.length || scalar_count > scalar_path_keys.length || value_count > value_path_keys.length {
@@ -377,7 +395,8 @@ public machine validate_resident_host_referent_contract(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_lockstep_pair_paths(
@@ -390,15 +409,17 @@ machine verify_lockstep_pair_paths(
     requires entry_count <= right_keys.length
     requires entry_index <= entry_count
     reaches none
-    terminates by entry_count - entry_index {
-    match entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    let outcome: bool8 = match entry_index == entry_count {
         true -> true,
         false ->
             match left_keys[entry_index] != right_keys[entry_index] {
                 true -> false,
                 false -> verify_lockstep_pair_paths(left_keys, right_keys, entry_index + 1u64, entry_count)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors exact sorted reference-path set equality in `stage_host_referent`.
@@ -408,13 +429,15 @@ public machine validate_sorted_reference_path_set(
     offered_path_keys: @[u64],
     offered_count: u64
 ) -> bool8
-    reaches none {
-    match declared_count != offered_count || declared_count > declared_path_keys.length || offered_count > offered_path_keys.length {
+    reaches none
+{
+    let outcome: bool8 = match declared_count != offered_count || declared_count > declared_path_keys.length || offered_count > offered_path_keys.length {
         true -> false,
         false ->
             verify_strictly_increasing_u64(declared_path_keys, 0u64, declared_count) && verify_strictly_increasing_u64(offered_path_keys, 0u64, offered_count)
                 && verify_lockstep_pair_paths(declared_path_keys, offered_path_keys, 0u64, declared_count)
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -444,7 +467,8 @@ machine span_in_bounds(
     segs_len: u64,
     span: ReferentPathSpan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     span.start <= segs_len && span.len <= segs_len - span.start
 }
 
@@ -456,15 +480,17 @@ machine all_spans_in_bounds(
 ) -> bool8
     requires count <= spans.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match span_in_bounds(segs_len, spans[index]) {
                 false -> false,
                 true -> all_spans_in_bounds(segs_len, spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine compare_two_ref_spans_loop(
@@ -481,8 +507,9 @@ machine compare_two_ref_spans_loop(
     requires b_start <= b_segs.length && b_len <= b_segs.length - b_start
     requires min_len <= a_len && min_len <= b_len && offset <= min_len
     reaches none
-    terminates by min_len - offset {
-    transition offset < min_len {
+    terminates by min_len - offset
+{
+    let outcome: i8 = match offset < min_len {
         false ->
             match a_len < b_len {
                 true -> REF_CMP_LESS,
@@ -512,7 +539,8 @@ machine compare_two_ref_spans_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_ref_spans(
@@ -521,12 +549,13 @@ machine compare_ref_spans(
     b_segs: @[ReferentPathSegment],
     right: ReferentPathSpan
 ) -> i8
-    reaches none {
+    reaches none
+{
     let a_start: u64 = left.start;
     let a_len: u64 = left.len;
     let b_start: u64 = right.start;
     let b_len: u64 = right.len;
-    transition a_start <= a_segs.length && a_len <= a_segs.length - a_start && b_start <= b_segs.length && b_len <= b_segs.length - b_start {
+    let outcome: i8 = match a_start <= a_segs.length && a_len <= a_segs.length - a_start && b_start <= b_segs.length && b_len <= b_segs.length - b_start {
         false -> REF_CMP_LESS,
         true -> {
             let min_len: u64 = match a_len < b_len {
@@ -535,7 +564,8 @@ machine compare_ref_spans(
             };
             compare_two_ref_spans_loop(a_segs, a_start, a_len, b_segs, b_start, b_len, 0u64, min_len)
         }
-    }
+    };
+    outcome
 }
 
 machine lockstep_ref_spans_equal(
@@ -548,15 +578,17 @@ machine lockstep_ref_spans_equal(
 ) -> bool8
     requires count <= a_spans.length && count <= b_spans.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match compare_ref_spans(a_segs, a_spans[index], b_segs, b_spans[index]) == REF_CMP_EQUAL {
                 false -> false,
                 true -> lockstep_ref_spans_equal(a_segs, a_spans, b_segs, b_spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ref_spans_strictly_increasing(
@@ -567,15 +599,17 @@ machine ref_spans_strictly_increasing(
 ) -> bool8
     requires count <= spans.length && count >= 1u64 && index <= count - 1u64
     reaches none
-    terminates by count - 1u64 - index {
-    transition index < count - 1u64 {
+    terminates by count - 1u64 - index
+{
+    let outcome: bool8 = match index < count - 1u64 {
         false -> true,
         true ->
             match compare_ref_spans(segs, spans[index], segs, spans[index + 1u64]) == REF_CMP_LESS {
                 false -> false,
                 true -> ref_spans_strictly_increasing(segs, spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ref_spans_are_strictly_increasing(
@@ -584,8 +618,9 @@ machine ref_spans_are_strictly_increasing(
     count: u64
 ) -> bool8
     requires count <= spans.length
-    reaches none {
-    match count <= 1u64 {
+    reaches none
+{
+    transition count <= 1u64 {
         true -> true,
         false -> ref_spans_strictly_increasing(segs, spans, count, 0u64)
     }
@@ -599,15 +634,17 @@ machine ref_spans_is_sorted(
 ) -> bool8
     requires count <= spans.length && count >= 1u64 && index <= count - 1u64
     reaches none
-    terminates by count - 1u64 - index {
-    transition index < count - 1u64 {
+    terminates by count - 1u64 - index
+{
+    let outcome: bool8 = match index < count - 1u64 {
         false -> true,
         true ->
             match compare_ref_spans(segs, spans[index], segs, spans[index + 1u64]) == REF_CMP_GREATER {
                 true -> false,
                 false -> ref_spans_is_sorted(segs, spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ref_spans_sift_down(
@@ -618,9 +655,10 @@ machine ref_spans_sift_down(
 )
     requires heap_len <= spans.length && root < heap_len && heap_len <= 9223372036854775807u64
     reaches none
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let left: u64 = root * 2u64 + 1u64;
-    transition left < heap_len {
+    match left < heap_len {
         false -> {},
         true -> {
             let best1: u64 = match compare_ref_spans(segs, spans[left], segs, spans[root]) == REF_CMP_GREATER {
@@ -636,7 +674,7 @@ machine ref_spans_sift_down(
                         false -> best1
                     }
             };
-            transition best != root && best < heap_len && heap_len - best < heap_len - root {
+            match best != root && best < heap_len && heap_len - best < heap_len - root {
                 false -> {},
                 true -> {
                     let temporary: ReferentPathSpan = spans[root];
@@ -646,7 +684,7 @@ machine ref_spans_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine sort_ref_spans_in_place(
@@ -654,11 +692,12 @@ machine sort_ref_spans_in_place(
     spans: @mutable [ReferentPathSpan],
     count: u64
 )
-    reaches none {
-    transition count <= spans.length && count > 1u64 && count <= 9223372036854775807u64 {
+    reaches none
+{
+    match count <= spans.length && count > 1u64 && count <= 9223372036854775807u64 {
         false -> {},
         true -> {
-            transition ref_spans_is_sorted(segs, @spans[..], count, 0u64) {
+            match ref_spans_is_sorted(segs, @spans[..], count, 0u64) {
                 true -> {},
                 false -> {
                     build_heap(segs, spans, count, count / 2u64);
@@ -666,7 +705,7 @@ machine sort_ref_spans_in_place(
                 }
             }
         }
-    }
+    };
 
     machine build_heap(
         segs: @[ReferentPathSegment],
@@ -676,15 +715,16 @@ machine sort_ref_spans_in_place(
     )
         requires heap_len <= spans.length && heap_len <= 9223372036854775807u64 && remaining <= heap_len
         reaches none
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let root: u64 = remaining - 1u64;
                 ref_spans_sift_down(segs, spans, heap_len, root);
                 build_heap(segs, spans, heap_len, root)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -694,8 +734,9 @@ machine sort_ref_spans_in_place(
     )
         requires end_idx <= spans.length && end_idx <= 9223372036854775807u64
         reaches none
-        terminates by end_idx {
-        transition end_idx <= 1u64 {
+        terminates by end_idx
+    {
+        match end_idx <= 1u64 {
             true -> {},
             false -> {
                 let last: u64 = end_idx - 1u64;
@@ -705,7 +746,7 @@ machine sort_ref_spans_in_place(
                 ref_spans_sift_down(segs, spans, last, 0u64);
                 drain_heap(segs, spans, last)
             }
-        }
+        };
     }
 }
 
@@ -719,15 +760,17 @@ machine small_contains_ref_span(
 ) -> bool8
     requires count <= hay_spans.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match compare_ref_spans(hay_segs, hay_spans[index], needle_segs, needle) == REF_CMP_EQUAL {
                 true -> true,
                 false -> small_contains_ref_span(hay_segs, hay_spans, count, index + 1u64, needle_segs, needle)
             }
-    }
+    };
+    outcome
 }
 
 machine small_all_contained(
@@ -740,15 +783,17 @@ machine small_all_contained(
 ) -> bool8
     requires count <= a_spans.length && count <= b_spans.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match small_contains_ref_span(b_segs, b_spans, count, 0u64, a_segs, a_spans[index]) {
                 false -> false,
                 true -> small_all_contained(a_segs, a_spans, b_segs, b_spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine small_has_duplicates(
@@ -759,15 +804,17 @@ machine small_has_duplicates(
 ) -> bool8
     requires count <= spans.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match small_contains_ref_span(segs, spans, count, index + 1u64, segs, spans[index]) {
                 true -> true,
                 false -> small_has_duplicates(segs, spans, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of `#21099` `stage_host_referent` reference-path set verification:
@@ -782,8 +829,9 @@ public machine validate_referent_reference_paths_csr(
     offered_spans: @mutable [ReferentPathSpan],
     offered_count: u64
 ) -> ReferentPathMatchResult
-    reaches none {
-    transition declared_count != offered_count || declared_count > declared_spans.length || offered_count > offered_spans.length {
+    reaches none
+{
+    let outcome: ReferentPathMatchResult = match declared_count != offered_count || declared_count > declared_spans.length || offered_count > offered_spans.length {
         true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
         false -> {
             let bounds_ok: bool8 = all_spans_in_bounds(declared_segments.length, @declared_spans[..], declared_count, 0u64) && all_spans_in_bounds(
@@ -792,7 +840,7 @@ public machine validate_referent_reference_paths_csr(
                 offered_count,
                 0u64
             );
-            transition !bounds_ok {
+            match !bounds_ok {
                 true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
                 false -> {
                     let lockstep_equal: bool8 = lockstep_ref_spans_equal(
@@ -803,12 +851,12 @@ public machine validate_referent_reference_paths_csr(
                         declared_count,
                         0u64
                     );
-                    transition lockstep_equal && ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count) {
+                    match lockstep_equal && ref_spans_are_strictly_increasing(declared_segments, @declared_spans[..], declared_count) {
                         true -> ReferentPathMatchResult { matched: true, used_lockstep_fast_path: true },
                         false -> {
-                            transition declared_count <= 8u64 {
+                            match declared_count <= 8u64 {
                                 true -> {
-                                    transition lockstep_equal {
+                                    match lockstep_equal {
                                         true -> {
                                             let unique_ok: bool8 = !small_has_duplicates(declared_segments, @declared_spans[..], declared_count, 0u64);
                                             ReferentPathMatchResult { matched: unique_ok, used_lockstep_fast_path: unique_ok }
@@ -828,7 +876,7 @@ public machine validate_referent_reference_paths_csr(
                                     }
                                 },
                                 false -> {
-                                    transition declared_count > 9223372036854775807u64 {
+                                    match declared_count > 9223372036854775807u64 {
                                         true -> ReferentPathMatchResult { matched: false, used_lockstep_fast_path: false },
                                         false -> {
                                             sort_ref_spans_in_place(declared_segments, declared_spans, declared_count);
@@ -852,5 +900,6 @@ public machine validate_referent_reference_paths_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }

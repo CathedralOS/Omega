@@ -32,7 +32,7 @@ machine receive(
     end: bool8
 ) -> ReadOutcome {
     line[0] = 37;
-    match end {
+    transition end {
         true -> ReadOutcome::End { count: 5 },
         false -> ReadOutcome::Complete { count: 5 }
     }

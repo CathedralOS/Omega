@@ -5,7 +5,13 @@ machine bad(sp: u64, rem: u64) -> u64
 {
     transition rem == 0u64 {
         true -> 0u64,
-        false -> {
+        false -> bad_advance(sp, rem)
+    }
+
+    machine bad_advance(sp: u64, rem: u64) -> u64
+    requires sp <= 1048576u64 && rem <= 1048576u64
+    terminates by 2u64 * rem + sp
+        requires rem > 0u64 {
             let next_rem: u64 = rem - 1u64;
             let next_sp: u64 = match sp <= 1048574u64 { true -> sp + 2u64, false -> sp };
             transition 3u64 * next_rem + next_sp < 3u64 * rem + sp {
@@ -13,5 +19,4 @@ machine bad(sp: u64, rem: u64) -> u64
                 false -> 0u64
             }
         }
-    }
 }

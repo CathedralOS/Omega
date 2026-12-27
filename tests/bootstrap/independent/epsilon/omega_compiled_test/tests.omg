@@ -30,11 +30,16 @@ machine fill_zeros(
     reaches none {
     transition byte_index >= target.length {
         true -> {},
-        false -> {
+        false -> fill_zeros_advance(target, byte_index)
+    }
+
+    machine fill_zeros_advance(target: @mutable [u8], byte_index: u64)
+    terminates?
+    reaches none
+        requires byte_index < target.length {
             target [byte_index] = 0u8;
             fill_zeros(target, byte_index + 1u64)
         }
-    }
 }
 
 public machine test_check_refusal_frames()

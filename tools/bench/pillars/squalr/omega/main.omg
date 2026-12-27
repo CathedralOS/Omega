@@ -149,14 +149,19 @@ machine bench_byte_array(
         requires index <= 65536
         terminates? {
         transition index < 65536 {
-            true -> {
+            true -> fill_bg_advance(buffer, index),
+            false -> {}
+        }
+
+        machine fill_bg_advance(buffer: @mutable [u8; 65536], index: u64)
+        requires index <= 65536
+        terminates?
+            requires index < 65536 {
                 buffer[index] = ((index * 31 + 17) & 127) as u8;
                 transition {
                     _ -> fill_bg(buffer, index + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine plant_hits(
@@ -167,7 +172,14 @@ machine bench_byte_array(
         requires key <= 16
         terminates? {
         transition key < 16 {
-            true -> {
+            true -> plant_hits_advance(buffer, key, masked),
+            false -> {}
+        }
+
+        machine plant_hits_advance(buffer: @mutable [u8; 65536], key: u64, masked: bool8)
+        requires key <= 16
+        terminates?
+            requires key < 16 {
                 let offset: u64 = key * 4096 + 128;
                 buffer[offset] = 222u8;
                 buffer[offset + 1] = 173u8;
@@ -186,9 +198,7 @@ machine bench_byte_array(
                 transition {
                     _ -> plant_hits(buffer, key + 1, masked)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_passes(
@@ -205,13 +215,7 @@ machine bench_byte_array(
     ) -> BenchResult
         terminates? {
         transition position < passes {
-            true -> {
-                mutable scan: |bm|::ScalarByteArrayByteScan = |bm|::scalar_byte_array_byte_scan_new(filter, plan, has_mask, pattern, mask);
-                let accumulator: BenchResult = drain(@mutable scan, buffer, matches, ck);
-                transition {
-                    _ -> run_passes(position + 1, passes, filter, plan, has_mask, pattern, mask, buffer, accumulator.matches, accumulator.checksum)
-                }
-            },
+            true -> run_passes_advance(position, passes, filter, plan, has_mask, pattern, mask, buffer, matches, ck),
             false -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -219,6 +223,16 @@ machine bench_byte_array(
                     total_bytes: 0
                 }
         }
+
+        machine run_passes_advance(position: u64, passes: u64, filter: @|reg_filter|::SnapshotRegionFilter, plan: @|scan_plan|::SnapshotFilterElementScanPlan, has_mask: bool8, pattern: @[u8], mask: @[u8], buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        terminates?
+            requires position < passes {
+                mutable scan: |bm|::ScalarByteArrayByteScan = |bm|::scalar_byte_array_byte_scan_new(filter, plan, has_mask, pattern, mask);
+                let accumulator: BenchResult = drain(@mutable scan, buffer, matches, ck);
+                transition {
+                    _ -> run_passes(position + 1, passes, filter, plan, has_mask, pattern, mask, buffer, accumulator.matches, accumulator.checksum)
+                }
+            }
     }
 
     machine drain(
@@ -241,14 +255,7 @@ machine bench_byte_array(
     ) -> BenchResult
         terminates? {
         transition emitted {
-            |rle|::EmittedRegion::Region { region } -> {
-                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
-                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
-                let next_ck: u64 = mix_hit(ck, addr, size);
-                transition {
-                    _ -> drain(scan, buffer, wrap_add(matches, 1), next_ck)
-                }
-            },
+            |rle|::EmittedRegion::Region { region } -> on_emit_finish(scan, buffer, matches, ck),
             |rle|::EmittedRegion::Empty -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -256,6 +263,14 @@ machine bench_byte_array(
                     total_bytes: 0
                 }
         }
+
+        machine on_emit_finish(scan: @mutable |bm|::ScalarByteArrayByteScan, buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        terminates? {
+                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
+                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
+                let next_ck: u64 = mix_hit(ck, addr, size);
+                drain(scan, buffer, wrap_add(matches, 1), next_ck)
+            }
     }
 }
 
@@ -303,7 +318,14 @@ machine bench_element_u32(
         requires index <= 65536
         terminates? {
         transition index < 65536 {
-            true -> {
+            true -> fill_bg_advance(buffer, index),
+            false -> {}
+        }
+
+        machine fill_bg_advance(buffer: @mutable [u8; 262144], index: u64)
+        requires index <= 65536
+        terminates?
+            requires index < 65536 {
                 let value: u64 = ((index * 2654435761) & 2147483647);
                 let offset: u64 = index * 4;
                 buffer[offset] = (value & 255) as u8;
@@ -313,9 +335,7 @@ machine bench_element_u32(
                 transition {
                     _ -> fill_bg(buffer, index + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine plant_hits(
@@ -325,7 +345,14 @@ machine bench_element_u32(
         requires key <= 256
         terminates? {
         transition key < 256 {
-            true -> {
+            true -> plant_hits_advance(buffer, key),
+            false -> {}
+        }
+
+        machine plant_hits_advance(buffer: @mutable [u8; 262144], key: u64)
+        requires key <= 256
+        terminates?
+            requires key < 256 {
                 let value: u64 = 3405691582;
                 let offset: u64 = (key * 256 + 13) * 4;
                 buffer[offset] = (value & 255) as u8;
@@ -335,9 +362,7 @@ machine bench_element_u32(
                 transition {
                     _ -> plant_hits(buffer, key + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_scalar(
@@ -352,13 +377,7 @@ machine bench_element_u32(
         crashes? Abort
         terminates? {
         transition position < passes {
-            true -> {
-                mutable scan: |iter_scan|::ScalarIterativeScan = |iter_scan|::scalar_iterative_scan_new(filter, plan);
-                let accumulator: BenchResult = drain_scalar(@mutable scan, buffer, matches, ck);
-                transition {
-                    _ -> run_scalar(position + 1, passes, filter, plan, buffer, accumulator.matches, accumulator.checksum)
-                }
-            },
+            true -> run_scalar_advance(position, passes, filter, plan, buffer, matches, ck),
             false -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -366,6 +385,17 @@ machine bench_element_u32(
                     total_bytes: 0
                 }
         }
+
+        machine run_scalar_advance(position: u64, passes: u64, filter: @|reg_filter|::SnapshotRegionFilter, plan: @|scan_plan|::SnapshotFilterElementScanPlan, buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        crashes? Abort
+        terminates?
+            requires position < passes {
+                mutable scan: |iter_scan|::ScalarIterativeScan = |iter_scan|::scalar_iterative_scan_new(filter, plan);
+                let accumulator: BenchResult = drain_scalar(@mutable scan, buffer, matches, ck);
+                transition {
+                    _ -> run_scalar(position + 1, passes, filter, plan, buffer, accumulator.matches, accumulator.checksum)
+                }
+            }
     }
 
     machine drain_scalar(
@@ -388,13 +418,7 @@ machine bench_element_u32(
     ) -> BenchResult
         terminates? {
         transition emitted {
-            |rle|::EmittedRegion::Region { region } -> {
-                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
-                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
-                transition {
-                    _ -> drain_scalar(scan, buffer, wrap_add(matches, 1), mix_hit(ck, addr, size))
-                }
-            },
+            |rle|::EmittedRegion::Region { region } -> on_scalar_finish(scan, buffer, matches, ck),
             |rle|::EmittedRegion::Empty -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -402,6 +426,13 @@ machine bench_element_u32(
                     total_bytes: 0
                 }
         }
+
+        machine on_scalar_finish(scan: @mutable |iter_scan|::ScalarIterativeScan, buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        terminates? {
+                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
+                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
+                drain_scalar(scan, buffer, wrap_add(matches, 1), mix_hit(ck, addr, size))
+            }
     }
 
     machine run_vector(
@@ -416,7 +447,19 @@ machine bench_element_u32(
         crashes? Abort
         terminates? {
         transition position < passes {
-            true -> {
+            true -> run_vector_advance(position, passes, filter, plan, buffer, matches, ck),
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
+        }
+
+        machine run_vector_advance(position: u64, passes: u64, filter: @|reg_filter|::SnapshotRegionFilter, plan: @|scan_plan|::SnapshotFilterElementScanPlan, buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        crashes? Abort
+        terminates?
+            requires position < passes {
                 mutable scan: |vec_scan|::VectorElementScan = |vec_scan|::scanner_vector_aligned_new(
                     filter,
                     plan,
@@ -426,14 +469,7 @@ machine bench_element_u32(
                 transition {
                     _ -> run_vector(position + 1, passes, filter, plan, buffer, accumulator.matches, accumulator.checksum)
                 }
-            },
-            false -> BenchResult {
-                    matches: matches,
-                    checksum: ck,
-                    elapsed_ns: 0,
-                    total_bytes: 0
-                }
-        }
+            }
     }
 
     machine drain_vector(
@@ -456,13 +492,7 @@ machine bench_element_u32(
     ) -> BenchResult
         terminates? {
         transition emitted {
-            |rle|::EmittedRegion::Region { region } -> {
-                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
-                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
-                transition {
-                    _ -> drain_vector(scan, buffer, wrap_add(matches, 1), mix_hit(ck, addr, size))
-                }
-            },
+            |rle|::EmittedRegion::Region { region } -> on_vector_finish(scan, buffer, matches, ck),
             |rle|::EmittedRegion::Empty -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -470,6 +500,13 @@ machine bench_element_u32(
                     total_bytes: 0
                 }
         }
+
+        machine on_vector_finish(scan: @mutable |vec_scan|::VectorElementScan, buffer: @[u8], matches: u64, ck: u64) -> BenchResult
+        terminates? {
+                let addr: u64 = |reg_filter|::snapshot_region_filter_get_base_address(@region);
+                let size: u64 = |reg_filter|::snapshot_region_filter_get_region_size(@region);
+                drain_vector(scan, buffer, wrap_add(matches, 1), mix_hit(ck, addr, size))
+            }
     }
 }
 
@@ -545,14 +582,19 @@ machine bench_pointer_binary(
         requires index <= 128
         terminates? {
         transition index < 128 {
-            true -> {
+            true -> fill_targets_advance(table, index),
+            false -> {}
+        }
+
+        machine fill_targets_advance(table: @mutable [u64; 128], index: u64)
+        requires index <= 128
+        terminates?
+            requires index < 128 {
                 table[index] = 536870912 + index * 65536;
                 transition {
                     _ -> fill_targets(table, index + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine fill_mem(
@@ -562,14 +604,19 @@ machine bench_pointer_binary(
         requires index <= 8192
         terminates? {
         transition index < 8192 {
-            true -> {
+            true -> fill_mem_advance(mask, index),
+            false -> {}
+        }
+
+        machine fill_mem_advance(mask: @mutable [u8; 65536], index: u64)
+        requires index <= 8192
+        terminates?
+            requires index < 8192 {
                 write_u64_le(mask, index * 8, 4096 + index * 8);
                 transition {
                     _ -> fill_mem(mask, index + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine plant_ptrs(
@@ -579,7 +626,14 @@ machine bench_pointer_binary(
         requires key <= 16
         terminates? {
         transition key < 16 {
-            true -> {
+            true -> plant_ptrs_advance(mask, key),
+            false -> {}
+        }
+
+        machine plant_ptrs_advance(mask: @mutable [u8; 65536], key: u64)
+        requires key <= 16
+        terminates?
+            requires key < 16 {
                 let index: u64 = key * 512 + 7;
                 let r_idx: u64 = (key * 7) % 128;
                 let target: u64 = 536870912 + r_idx * 65536;
@@ -588,9 +642,7 @@ machine bench_pointer_binary(
                 transition {
                     _ -> plant_ptrs(mask, key + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_passes<'r, 'c>(
@@ -605,7 +657,18 @@ machine bench_pointer_binary(
     ) -> BenchResult
         terminates? {
         transition position < passes {
-            true -> {
+            true -> run_passes_advance(position, passes, range_set, mem, collector, level, matches, ck),
+            false -> BenchResult {
+                    matches: matches,
+                    checksum: ck,
+                    elapsed_ns: 0,
+                    total_bytes: 0
+                }
+        }
+
+        machine run_passes_advance(position: u64, passes: u64, range_set: @|tranges|::PointerScanTargetRangeSet<'r>, mem: @[u8], collector: @|pkernel|::PointerScanCandidateCollectingVisitor, level: @mutable |plevel|::PointerScanCollectedLevel<'c>, matches: u64, ck: u64) -> BenchResult
+        terminates?
+            requires position < passes {
                 |plevel|::pointer_scan_collected_level_clear(level);
                 let start: |putils|::ScanStartOffset = |putils|::find_scan_start_offset(BASE_ADDR, mem, |ptr_size|::PointerScanPointerSize::Pointer64);
                 |pscan|::scan_region_scalar_with_predicate(
@@ -623,14 +686,7 @@ machine bench_pointer_binary(
                 transition {
                     _ -> run_passes(position + 1, passes, range_set, mem, collector, level, accumulator.matches, accumulator.checksum)
                 }
-            },
-            false -> BenchResult {
-                    matches: matches,
-                    checksum: ck,
-                    elapsed_ns: 0,
-                    total_bytes: 0
-                }
-        }
+            }
     }
 
     machine fold_heap<'c>(
@@ -642,12 +698,7 @@ machine bench_pointer_binary(
     ) -> BenchResult
         terminates? {
         transition index < count {
-            true -> {
-                let third: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, index);
-                transition {
-                    _ -> fold_heap(level, wrap_add(index, 1), count, wrap_add(matches, 1), mix_hit(ck, third.pointer_address, third.pointer_value))
-                }
-            },
+            true -> fold_heap_advance(level, index, count, matches, ck),
             false -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -655,6 +706,13 @@ machine bench_pointer_binary(
                     total_bytes: 0
                 }
         }
+
+        machine fold_heap_advance(level: @|plevel|::PointerScanCollectedLevel<'c>, index: u64, count: u64, matches: u64, ck: u64) -> BenchResult
+        terminates?
+            requires index < count {
+                let third: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, index);
+                fold_heap(level, wrap_add(index, 1), count, wrap_add(matches, 1), mix_hit(ck, third.pointer_address, third.pointer_value))
+            }
     }
 }
 
@@ -713,14 +771,19 @@ machine bench_pointer_linear(
         requires index <= 8192
         terminates? {
         transition index < 8192 {
-            true -> {
+            true -> fill_mem_advance(mask, index),
+            false -> {}
+        }
+
+        machine fill_mem_advance(mask: @mutable [u8; 65536], index: u64)
+        requires index <= 8192
+        terminates?
+            requires index < 8192 {
                 write_u64_le(mask, index * 8, 4096 + index * 8);
                 transition {
                     _ -> fill_mem(mask, index + 1)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_passes<'r, 'c>(
@@ -736,13 +799,7 @@ machine bench_pointer_linear(
     ) -> BenchResult
         terminates? {
         transition position < passes {
-            true -> {
-                let acc1: BenchResult = scan_one(range_set, mem_hit, collector, level, matches, ck);
-                let acc2: BenchResult = scan_one(range_set, mem_miss, collector, level, acc1.matches, acc1.checksum);
-                transition {
-                    _ -> run_passes(position + 1, passes, range_set, mem_hit, mem_miss, collector, level, acc2.matches, acc2.checksum)
-                }
-            },
+            true -> run_passes_advance(position, passes, range_set, mem_hit, mem_miss, collector, level, matches, ck),
             false -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -750,6 +807,16 @@ machine bench_pointer_linear(
                     total_bytes: 0
                 }
         }
+
+        machine run_passes_advance(position: u64, passes: u64, range_set: @|tranges|::PointerScanTargetRangeSet<'r>, mem_hit: @[u8], mem_miss: @[u8], collector: @|pkernel|::PointerScanCandidateCollectingVisitor, level: @mutable |plevel|::PointerScanCollectedLevel<'c>, matches: u64, ck: u64) -> BenchResult
+        terminates?
+            requires position < passes {
+                let acc1: BenchResult = scan_one(range_set, mem_hit, collector, level, matches, ck);
+                let acc2: BenchResult = scan_one(range_set, mem_miss, collector, level, acc1.matches, acc1.checksum);
+                transition {
+                    _ -> run_passes(position + 1, passes, range_set, mem_hit, mem_miss, collector, level, acc2.matches, acc2.checksum)
+                }
+            }
     }
 
     machine scan_one<'r, 'c>(
@@ -786,12 +853,7 @@ machine bench_pointer_linear(
     ) -> BenchResult
         terminates? {
         transition index < count {
-            true -> {
-                let third: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, index);
-                transition {
-                    _ -> fold_heap(level, wrap_add(index, 1), count, wrap_add(matches, 1), mix_hit(ck, third.pointer_address, third.pointer_value))
-                }
-            },
+            true -> fold_heap_advance(level, index, count, matches, ck),
             false -> BenchResult {
                     matches: matches,
                     checksum: ck,
@@ -799,6 +861,13 @@ machine bench_pointer_linear(
                     total_bytes: 0
                 }
         }
+
+        machine fold_heap_advance(level: @|plevel|::PointerScanCollectedLevel<'c>, index: u64, count: u64, matches: u64, ck: u64) -> BenchResult
+        terminates?
+            requires index < count {
+                let third: |pcand|::PointerScanCollectedCandidate = |plevel|::pointer_scan_collected_level_get_heap_candidate(level, index);
+                fold_heap(level, wrap_add(index, 1), count, wrap_add(matches, 1), mix_hit(ck, third.pointer_address, third.pointer_value))
+            }
     }
 }
 

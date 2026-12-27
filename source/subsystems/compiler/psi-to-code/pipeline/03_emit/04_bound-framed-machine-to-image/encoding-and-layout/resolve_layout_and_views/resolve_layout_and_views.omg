@@ -109,7 +109,7 @@ public machine route_bound_form(
     form_kind: u64,
     sealed_by_binder: bool8
 ) -> SealedRouteResult {
-    match sealed_by_binder {
+    let outcome: SealedRouteResult = match sealed_by_binder {
         false -> SealedRouteResult { accepted: false, output_kind: ENCODED_NONE },
         true ->
             match form_kind {
@@ -122,7 +122,8 @@ public machine route_bound_form(
                 6u64 -> SealedRouteResult { accepted: true, output_kind: ENCODED_ENTRY },
                 _ -> SealedRouteResult { accepted: false, output_kind: ENCODED_NONE }
             }
-    }
+    };
+    outcome
 }
 
 // Stage 12 (`publish` / `publish_function_body`) only admits stage-11 sealed encoded records.
@@ -130,7 +131,7 @@ public machine route_encoded_form(
     encoded_kind: u64,
     sealed_by_encoder: bool8
 ) -> SealedRouteResult {
-    match sealed_by_encoder {
+    let outcome: SealedRouteResult = match sealed_by_encoder {
         false -> SealedRouteResult { accepted: false, output_kind: PUBLISHED_NONE },
         true ->
             match encoded_kind {
@@ -138,7 +139,8 @@ public machine route_encoded_form(
                 11u64 -> SealedRouteResult { accepted: true, output_kind: PUBLISHED_ENTRY_OBJECT },
                 _ -> SealedRouteResult { accepted: false, output_kind: PUBLISHED_NONE }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `LayoutError::unimplemented_optimization`.
@@ -146,7 +148,7 @@ public machine route_encoded_form(
 public machine unimplemented_optimization(
     error: LayoutErrorRecord
 ) -> u64 {
-    match error.kind {
+    transition error.kind {
         5u64 -> error.optimization_id,
         _ -> 0u64
     }
@@ -165,8 +167,9 @@ machine sum_row_counts_loop(
 ) -> CheckedRowSum
     requires index <= count
     requires count <= per_function_rows.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: CheckedRowSum = match index < count {
         false -> CheckedRowSum { overflow: false, total: accumulator },
         true -> {
             let row_count: u64 = per_function_rows[index];
@@ -176,7 +179,8 @@ machine sum_row_counts_loop(
                 false -> sum_row_counts_loop(per_function_rows, index + 1u64, count, accumulator + row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `resolve_layout::compute` header + pre-row exhaustion validation.
@@ -184,7 +188,7 @@ public machine validate_compute_header(
     header: BaselineHeaderInput,
     per_function_rows: @[u64]
 ) -> u64 {
-    match header.pre_layout_machine != header.input_machine {
+    let outcome: u64 = match header.pre_layout_machine != header.input_machine {
         true -> LAYOUT_ERR_BASELINE_ROOT_MISMATCH,
         false ->
             match header.target_arch > ARCH_AARCH64 || header.target_arch != header.physical_arch {
@@ -205,7 +209,8 @@ public machine validate_compute_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `resolve_layout::publish_function_body` control flow and counter update.
@@ -213,7 +218,7 @@ public machine evaluate_publish_function_body(
     req: BodyPublishRequest
 ) -> BodyPublishOutcome {
     let no_layout_err: LayoutErrorRecord = LayoutErrorRecord { kind: LAYOUT_ERR_NONE, optimization_id: 0u64 };
-    match req.baseline_ok {
+    let outcome: BodyPublishOutcome = match req.baseline_ok {
         false ->
             BodyPublishOutcome {
                 stage: BODY_STAGE_LAYOUT,
@@ -318,7 +323,8 @@ public machine evaluate_publish_function_body(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Exact x86_64 Linux argument view stub bytes (`linux_argument_views::X86_64`, 128 bytes).
@@ -351,7 +357,7 @@ public machine linux_arg_views_aarch64_stub(
 public machine verify_x86_64_branch_targets(
     stub: @[u8]
 ) -> bool8 {
-    match stub.length < LINUX_ARG_VIEWS_X86_64_BYTES {
+    let outcome: bool8 = match stub.length < LINUX_ARG_VIEWS_X86_64_BYTES {
         true -> false,
         false -> {
             let jz_ready: bool8 = 14u64 + (stub[13u64] as u64) == 123u64;
@@ -364,7 +370,8 @@ public machine verify_x86_64_branch_targets(
             let ud2_at_bad: bool8 = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
             jz_ready && jnz_bad && jae_bad && je_length && jmp_byte && jnz_word && jmp_ready && ud2_at_bad
         }
-    }
+    };
+    outcome
 }
 
 // Verify AArch64 relative branch offsets land on exact label indices:
@@ -372,7 +379,7 @@ public machine verify_x86_64_branch_targets(
 public machine verify_aarch64_branch_targets(
     stub: @[u32]
 ) -> bool8 {
-    match stub.length < LINUX_ARG_VIEWS_AARCH64_WORDS {
+    let outcome: bool8 = match stub.length < LINUX_ARG_VIEWS_AARCH64_WORDS {
         true -> false,
         false -> {
             let cbz_ready: bool8 = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
@@ -385,7 +392,8 @@ public machine verify_aarch64_branch_targets(
             let brk_at_bad: bool8 = stub[29u64] == 0xd4200000u32;
             cbz_ready && cbnz_bad && bcs_bad && cbz_length && b_byte && bne_word && b_ready && brk_at_bad
         }
-    }
+    };
+    outcome
 }
 
 machine scan_cstr_len_loop(
@@ -397,15 +405,17 @@ machine scan_cstr_len_loop(
     requires start <= position
     requires position <= buf_len
     requires buf_len <= buffer.length
-    terminates by buf_len - position {
-    match position < buf_len {
+    terminates by buf_len - position
+{
+    let outcome: u64 = match position < buf_len {
         false -> 0xffffffffffffffffu64,
         true ->
             match buffer[position] {
                 0u8 -> position - start,
                 _ -> scan_cstr_len_loop(buffer, start, position + 1u64, buf_len)
             }
-    }
+    };
+    outcome
 }
 
 machine populate_descriptors_loop(
@@ -420,8 +430,9 @@ machine populate_descriptors_loop(
     requires index <= count
     requires count <= ptrs.length
     requires count <= descriptors.length
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let start: u64 = ptrs[index];
@@ -439,7 +450,8 @@ machine populate_descriptors_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ArgViewPlanHeader [copy] {
@@ -459,7 +471,7 @@ public machine simulate_linux_argument_views_into(
     argv_ptrs: @[u64],
     descriptors: @mutable [ArgDescriptor]
 ) -> ArgViewPlanHeader {
-    match argc {
+    let outcome: ArgViewPlanHeader = match argc {
         0u64 -> ArgViewPlanHeader {
                 status: ARG_VIEW_OK,
                 allocated_bytes: 0u64,
@@ -534,5 +546,6 @@ public machine simulate_linux_argument_views_into(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

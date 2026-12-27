@@ -27,7 +27,7 @@ public machine copy_element(
     let first: u64 = input.path_seg_count;
     let seals: u64 = input.evidence_seal_count;
     let used: u64 = input.evidence_payload_len;
-    transition {
+    let outcome: u64 = match {
         first >= input.path_segs.length || !seal_access(input, machine_id, obligation, index, length, selector, extent, 1, guarded_length) -> 0,
         _ -> {
             input.path_segs[first] = |publish|::PublishedPathSeg {
@@ -48,7 +48,8 @@ public machine copy_element(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine prove_element(
@@ -107,7 +108,7 @@ public machine encode_goal(
     payload: @mutable |integer|::Payload,
     index: |scalar|::RuntimeIndex
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         index.value == 0 || index.measurement == 0 || index.measurement == index.value || index.extent != 0 -> false,
         !|scalar|::same_type(index.carrier, |scalar|::unsigned_type(64)) -> false,
         _ -> {
@@ -116,7 +117,8 @@ public machine encode_goal(
             relation(payload, true, index.value, 0, index.measurement, 0);
             payload.cursor.ok
         }
-    }
+    };
+    outcome
 }
 
 machine seal_access(
@@ -132,7 +134,7 @@ machine seal_access(
 ) -> bool8 {
     let upper: |integer|::Witness = |integer|::checked_endpoint(selector, true, 0, 18446744073709551615i128);
     let lower: |integer|::Witness = |integer|::checked_endpoint(extent, false, 0, 18446744073709551615i128);
-    transition {
+    let outcome: bool8 = match {
         machine_id == 0 || obligation == 0 || index == 0 || length == 0 || index == length -> false,
         input.evidence_seal_count >= |publish|::CANONICAL_MAX_EVIDENCE_SEALS -> false,
         width != 1 && width != 4 && width != 8 -> false,
@@ -150,12 +152,13 @@ machine seal_access(
                 false -> encode(@mutable payload, input.evidence_seal_count + 1, upper, lower.endpoint, width)
             };
             let used: u64 = payload.cursor.next_pos;
-            transition payload.cursor.ok && used <= payload.bytes.length {
+            match payload.cursor.ok && used <= payload.bytes.length {
                 true -> |publish|::canonical_push_evidence_seal(input, machine_id, obligation, @payload.bytes[..used]),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // The taken edge supplies the strict comparison as a single context

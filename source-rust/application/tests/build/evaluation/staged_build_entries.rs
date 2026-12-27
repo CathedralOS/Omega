@@ -85,10 +85,10 @@ fn a_returned_build_requires_the_filename_even_when_the_namespace_exists() {
     let helper = "public machine enabled() -> bool8 { true }";
     let stage = r#"use helpers/board.omg;
 machine build(plan: @mutable BuildPlan) {
-    transition |board|::enabled() {
+    match |board|::enabled() {
         true -> ready(plan),
         false -> missing(plan)
-    }
+    };
     machine ready(plan: @mutable BuildPlan) {
         plan.product = BuildProduct::Package { name: "board" };
     }
@@ -358,7 +358,7 @@ machine build(plan: @mutable BuildPlan) {
                 "main.omg",
                 r#"use {kit}/value.omg;
 public machine main() crashes? Trap {
-    transition |value|::current() > 0i32 { true -> done(), _ -> fail() }
+    match |value|::current() > 0i32 { true -> done(), _ -> fail() };
     machine done() {}
     machine fail() crashes Trap { crash Trap; }
 }"#,
@@ -508,7 +508,7 @@ fn the_returned_product_is_the_last_value_in_the_plan() {
     declare(plan, name);
 }
 machine choose_name(flag: bool8) -> @[u8] {
-    match flag { true -> "final_package", _ -> "invalid-name" }
+    transition flag { true -> "final_package", _ -> "invalid-name" }
 }
 machine declare<'s>(plan: @mutable BuildPlan<'s>, name: @'s [u8]) {
     plan.product = BuildProduct::Package { name: name };
@@ -677,7 +677,7 @@ machine build(plan: @mutable BuildPlan) crashes? Trap {
     let registration: DependencyRegistration = Build::dependency(plan, dependency);
     let witness: u64 = 7u64;
     let other: u64 = 5u64;
-    transition selected(@witness, @other) { true -> done(), false -> bad() }
+    match selected(@witness, @other) { true -> done(), false -> bad() };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
@@ -965,10 +965,10 @@ machine build(plan: @mutable BuildPlan) {{
                 "firmware/main.omg",
                 r#"use {board}/board.omg as board;
 machine main() crashes? Trap {
-    transition |board|::pin_offset() {
+    match |board|::pin_offset() {
         23u64 -> ok(),
         _ -> fail()
-    }
+    };
     machine ok() {}
     machine fail() crashes Trap { crash Trap; }
 }"#,
@@ -1073,12 +1073,13 @@ use {system}/helper.omg as other;
 RejectArrival satisfies |firmware|::UefiPhysicalEntry {
     machine enter(image_handle: |firmware|::EfiImageHandle, system_table: @|firmware|::EfiSystemTable) -> |firmware|::EfiStatus
     reaches |boot|::UefiBootServices invokes |firmware|::UefiStorageEntry {
-        match |integrity|::validate_system_table(system_table, 0x00020000u32)
+        let outcome: |firmware|::EfiStatus = match |integrity|::validate_system_table(system_table, 0x00020000u32)
             && system_table.boot_services != 0u64
             && system_table.console_out != 0u64 {
             true -> |firmware|::EfiStatus { code: |other|::marker() },
             false -> |firmware|::EfiStatus { code: 0x8000000000000002 },
-        }
+        };
+        outcome
     }
 }
 machine semantic_entry(image: |firmware|::UefiRootRegion, storage: |firmware|::UefiRootRegion)

@@ -44,7 +44,7 @@ public machine riscv64_executable_file_name(
 public machine riscv64_entry_instruction_valid(
     text: @[u8]
 ) -> bool8 {
-    match text.length < 4u64 {
+    transition text.length < 4u64 {
         true -> false,
         false -> (text[0u64] & 3u8) == 3u8 && (text[0u64] & 31u8) != 31u8
     }
@@ -105,7 +105,7 @@ public machine admit_riscv64_executable(
     elf_bytes: @[u8]
 ) -> Riscv64AdmissionResult {
     let runtime_ok: bool8 = !has_runtime_provisions || (component_product_count == 0u64 && runtime_matches_image);
-    match !is_linux_riscv64_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) || !runtime_ok {
+    let outcome: Riscv64AdmissionResult = match !is_linux_riscv64_profile || !|pi|::bytes32_eq(provider_psi_identity, artifact_psi_identity) || !runtime_ok {
         true -> Riscv64AdmissionResult {
                 status: RISCV64_ERR_ADMISSION,
                 identity: zero_digest(),
@@ -125,7 +125,8 @@ public machine admit_riscv64_executable(
                         byte_count: elf_bytes.length
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Riscv64Executable::validate`: verifies ELF64 summary matches
@@ -136,7 +137,7 @@ public machine validate_riscv64_executable(
     input: Riscv64ValidationInput,
     elf_bytes: @[u8]
 ) -> u8 {
-    match !input.verified_ok || input.verified_arch != |tp|::ARCH_RISCV64 || input.verified_machine != ELF_MACHINE_RISCV || input.verified_entry_point != input.expected_text_address {
+    let outcome: u8 = match !input.verified_ok || input.verified_arch != |tp|::ARCH_RISCV64 || input.verified_machine != ELF_MACHINE_RISCV || input.verified_entry_point != input.expected_text_address {
         true -> RISCV64_ERR_INVALID_IMAGE,
         false -> {
             let recomputed: [u8; 32] = riscv64_executable_identity(
@@ -151,20 +152,22 @@ public machine validate_riscv64_executable(
                 false -> RISCV64_ERR_IDENTITY_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hex_nibble(
     nibble: u8
 ) -> u8 {
-    match nibble < 10u8 {
+    let outcome: u8 = match nibble < 10u8 {
         true -> 48u8 + nibble,
         false ->
             match nibble < 16u8 {
                 true -> 87u8 + nibble,
                 false -> 48u8
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Display for Riscv64ExecutableIdentity`: writes 64 lowercase hex bytes.
@@ -172,13 +175,14 @@ public machine format_riscv64_identity_hex(
     identity: [u8; 32],
     out: @mutable [u8]
 ) -> |pi|::EncodeResult {
-    match out.length < 64u64 {
+    let outcome: |pi|::EncodeResult = match out.length < 64u64 {
         true -> |pi|::EncodeResult { ok: false, len: 0u64 },
         false -> {
             encode_loop(identity, out, 0u64);
             |pi|::EncodeResult { ok: true, len: 64u64 }
         }
-    }
+    };
+    outcome
 
     machine encode_loop(
         id: [u8; 32],
@@ -187,8 +191,9 @@ public machine format_riscv64_identity_hex(
     )
         requires index <= 32u64
         requires destination.length >= 64u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 let byte: u8 = id[index];
                 let hi: u8 = (byte >> 4u8) & 15u8;
@@ -199,6 +204,6 @@ public machine format_riscv64_identity_hex(
                 encode_loop(id, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

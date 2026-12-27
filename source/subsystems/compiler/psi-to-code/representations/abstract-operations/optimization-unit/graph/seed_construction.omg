@@ -57,15 +57,17 @@ machine check_strictly_ascending_u64(
     error_code: u8
 ) -> SeedOrderCheck
     requires values.length > 1u64 && pair_index <= values.length - 1u64
-    terminates by values.length - 1u64 - pair_index {
-    transition pair_index < values.length - 1u64 {
+    terminates by values.length - 1u64 - pair_index
+{
+    let outcome: SeedOrderCheck = match pair_index < values.length - 1u64 {
         true ->
             match values[pair_index] >= values[pair_index + 1u64] {
                 true -> SeedOrderCheck { status: error_code, offending_id: values[pair_index + 1u64] },
                 false -> check_strictly_ascending_u64(values, pair_index + 1u64, error_code)
             },
         false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Verifies strictly ascending `MachineId` order across functions in an
@@ -73,7 +75,7 @@ machine check_strictly_ascending_u64(
 public machine validate_unit_machine_order(
     machine_ids: @[u64]
 ) -> SeedOrderCheck {
-    match machine_ids.length > 1u64 {
+    transition machine_ids.length > 1u64 {
         true -> check_strictly_ascending_u64(machine_ids, 0u64, SEED_ERR_UNORDERED_MACHINE),
         false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
     }
@@ -87,8 +89,9 @@ machine check_block_order(
     blocks.length > 1u64 && block_index <=
     blocks.length - 1u64
     terminates by
-    blocks.length - 1u64 - block_index {
-    transition block_index < blocks.length - 1u64 {
+    blocks.length - 1u64 - block_index
+{
+    let outcome: SeedOrderCheck = match block_index < blocks.length - 1u64 {
         true ->
             match blocks[block_index].block_id >= blocks[block_index + 1u64].block_id {
                 true -> SeedOrderCheck {
@@ -98,7 +101,8 @@ machine check_block_order(
                 false -> check_block_order(blocks, block_index + 1u64)
             },
         false -> SeedOrderCheck { status: SEED_OK, offending_id: 0u64 }
-    }
+    };
+    outcome
 }
 
 const PREFIX_ORDER_STRICTLY_ASCENDING: u8 = 0u8;
@@ -112,8 +116,9 @@ machine classify_u64_prefix_order(
     has_duplicate: bool8
 ) -> u8
     requires count <= values.length && count > 1u64 && scan_index <= count - 1u64
-    terminates by count - 1u64 - scan_index {
-    transition scan_index < count - 1u64 {
+    terminates by count - 1u64 - scan_index
+{
+    let outcome: u8 = match scan_index < count - 1u64 {
         true -> {
             let left_value: u64 = values[scan_index];
             let right_value: u64 = values[scan_index + 1u64];
@@ -127,7 +132,8 @@ machine classify_u64_prefix_order(
                 true -> PREFIX_ORDER_SORTED_WITH_DUPLICATES,
                 false -> PREFIX_ORDER_STRICTLY_ASCENDING
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64_prefix(
@@ -136,9 +142,10 @@ machine sift_down_u64_prefix(
     heap_count: u64
 )
     requires heap_count <= values.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
@@ -153,7 +160,7 @@ machine sift_down_u64_prefix(
                 },
                 false -> left_child
             };
-            transition best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
+            match best_child > root_index && heap_count - best_child < heap_count - root_index && values[root_index] < values[best_child] {
                 false -> {},
                 true -> {
                     let saved_root: u64 = values[root_index];
@@ -163,7 +170,7 @@ machine sift_down_u64_prefix(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_prefix_heap(
@@ -172,7 +179,8 @@ machine build_u64_prefix_heap(
     value_count: u64
 )
     requires value_count <= values.length && remaining_roots <= value_count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -180,7 +188,7 @@ machine build_u64_prefix_heap(
             sift_down_u64_prefix(values, root_index, value_count);
             build_u64_prefix_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u64_prefix_heap(
@@ -188,7 +196,8 @@ machine drain_u64_prefix_heap(
     heap_count: u64
 )
     requires heap_count <= values.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -199,21 +208,22 @@ machine drain_u64_prefix_heap(
             sift_down_u64_prefix(values, 0u64, last_index);
             drain_u64_prefix_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_prefix_heapsort(
     values: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= values.length {
+    requires value_count <= values.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_prefix_heap(values, value_count / 2u64, value_count);
             drain_u64_prefix_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine dedup_sorted_u64_prefix(
@@ -224,8 +234,9 @@ machine dedup_sorted_u64_prefix(
 ) -> u64
     requires count <= values.length && count >= 1u64 && write_index >= 1u64 && write_index <= read_index && read_index <= count
     ensures result <= count
-    terminates by count - read_index {
-    transition read_index < count {
+    terminates by count - read_index
+{
+    let outcome: u64 = match read_index < count {
         true -> {
             let current_value: u64 = values[read_index];
             match current_value == values[write_index - 1u64] {
@@ -242,7 +253,8 @@ machine dedup_sorted_u64_prefix(
             }
         },
         false -> write_index
-    }
+    };
+    outcome
 }
 
 // Single-pass guarded sort + dedup over a `u64` prefix, mirroring
@@ -252,8 +264,9 @@ public machine sort_and_dedup_u64_prefix(
     count: u64
 ) -> u64
     requires count <= values.length
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             let order_kind: u8 = classify_u64_prefix_order(@values[..], 0u64, count, false);
@@ -270,7 +283,8 @@ public machine sort_and_dedup_u64_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data AppendOutcome [copy] {
@@ -286,8 +300,9 @@ machine append_u64_slice(
 ) -> AppendOutcome
     requires source_index <= source.length && written_count <= target.length
     ensures result.next_count <= target.length
-    terminates by source.length - source_index {
-    transition source_index < source.length {
+    terminates by source.length - source_index
+{
+    let outcome: AppendOutcome = match source_index < source.length {
         true ->
             match written_count < target.length {
                 true -> {
@@ -300,7 +315,8 @@ machine append_u64_slice(
                     }
             },
         false -> AppendOutcome { status: SEED_OK, next_count: written_count }
-    }
+    };
+    outcome
 }
 
 machine append_entry_claim_inputs(
@@ -312,8 +328,9 @@ machine append_entry_claim_inputs(
 ) -> AppendOutcome
     requires claim_index <= claims.length && claims.length <= target_claims.length && place_count <= target_places.length
     ensures result.next_count <= target_places.length
-    terminates by claims.length - claim_index {
-    transition claim_index < claims.length {
+    terminates by claims.length - claim_index
+{
+    let outcome: AppendOutcome = match claim_index < claims.length {
         true ->
             match place_count < target_places.length {
                 true -> {
@@ -325,7 +342,8 @@ machine append_entry_claim_inputs(
                 false -> AppendOutcome { status: SEED_ERR_CAPACITY_EXCEEDED, next_count: place_count }
             },
         false -> AppendOutcome { status: SEED_OK, next_count: place_count }
-    }
+    };
+    outcome
 }
 
 data OperationScanOutcome [copy] {
@@ -343,8 +361,9 @@ machine append_operation_places_and_facts(
 ) -> OperationScanOutcome
     requires operation_index <= operations.length && place_count <= target_places.length && fact_count <= operation_index
     ensures result.place_count <= target_places.length
-    terminates by operations.length - operation_index {
-    transition operation_index < operations.length {
+    terminates by operations.length - operation_index
+{
+    let outcome: OperationScanOutcome = match operation_index < operations.length {
         true -> {
             let entry: SeedOperationPlace = operations[operation_index];
             match entry.has_obligation {
@@ -387,7 +406,8 @@ machine append_operation_places_and_facts(
                 place_count: place_count,
                 fact_count: fact_count
             }
-    }
+    };
+    outcome
 }
 
 data EffectChainOutcome [copy] {
@@ -407,8 +427,9 @@ machine chain_block_effect_links(
     requires local_index <= operation_count && operation_count <= MAX_U32_INDEX
     requires node_count <= links.length && effect_token <= links.length
     ensures result.next_node_count <= links.length && result.next_effect_token <= links.length
-    terminates by operation_count - local_index {
-    transition local_index < operation_count {
+    terminates by operation_count - local_index
+{
+    let outcome: EffectChainOutcome = match local_index < operation_count {
         true ->
             match node_count < links.length && effect_token < links.length {
                 true -> {
@@ -431,7 +452,8 @@ machine chain_block_effect_links(
                 next_node_count: node_count,
                 next_effect_token: effect_token
             }
-    }
+    };
+    outcome
 }
 
 machine chain_all_blocks(
@@ -445,8 +467,9 @@ machine chain_all_blocks(
     blocks.length && node_count <= links.length && effect_token <= links.length
     ensures result.next_node_count <= links.length && result.next_effect_token <= links.length
     terminates by
-    blocks.length - block_index {
-    transition block_index < blocks.length {
+    blocks.length - block_index
+{
+    let outcome: EffectChainOutcome = match block_index < blocks.length {
         true -> {
             let block: SeedBlockInput = blocks[block_index];
             match block.parameter_count > MAX_U32_INDEX {
@@ -492,14 +515,16 @@ machine chain_all_blocks(
                 next_node_count: node_count,
                 next_effect_token: effect_token
             }
-    }
+    };
+    outcome
 }
 
 machine seed_error(
     status: u8,
     offending_id: u64
 ) -> SeedFunctionSummary
-    ensures result.declared_place_count == 0u64 && result.entry_claim_count == 0u64 && result.node_count == 0u64 {
+    ensures result.declared_place_count == 0u64 && result.entry_claim_count == 0u64 && result.node_count == 0u64
+{
     SeedFunctionSummary {
         status: status,
         offending_id: offending_id,
@@ -529,8 +554,9 @@ public machine reconstruct_function_seed_with_scratch(
 ) -> SeedFunctionSummary
     ensures result.declared_place_count <= declared_places_out.length
     ensures result.entry_claim_count <= entry_claims_out.length
-    ensures result.node_count <= effect_links_out.length {
-    match blocks.length == 0u64 {
+    ensures result.node_count <= effect_links_out.length
+{
+    let outcome: SeedFunctionSummary = match blocks.length == 0u64 {
         true -> seed_error(SEED_ERR_MISSING_BLOCKS, machine_id),
         false -> {
             let order: SeedOrderCheck = match blocks.length > 1u64 {
@@ -635,5 +661,6 @@ public machine reconstruct_function_seed_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 }

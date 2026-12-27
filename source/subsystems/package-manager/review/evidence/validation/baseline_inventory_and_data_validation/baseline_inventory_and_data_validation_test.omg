@@ -10,8 +10,9 @@ public trait BaselineInventoryAndDataValidationTests {
 machine require_ok(
     ok: bool8
 )
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine require_ok(
 
 public machine test_unbound_params_and_omitted_callback_ordinals()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: [u8; 6] = "abcaab";
     // Ascending unique: "a", "b", "c" -> OK (takes O(N) fast path).
     let asc: [|bidv|::NameSpan; 3] = [
@@ -63,7 +65,8 @@ public machine test_unbound_params_and_omitted_callback_ordinals()
 
 public machine test_data_coordinates_and_provider_plan_lookup()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Strictly ascending names & identities -> NO_DUP_INDEX (O(N) fast path).
     let ok_coords: [|bidv|::DataCoordinate; 3] = [
         |bidv|::DataCoordinate { name_key: 1u64, has_identity: true, identity: 10u64 },
@@ -115,14 +118,15 @@ machine fill_u32_ordinals_loop(
     index: u64
 )
     requires in_buf.length <= 1024u64 && index <= in_buf.length
-    terminates by in_buf.length - index {
-    transition (index >= in_buf.length) {
+    terminates by in_buf.length - index
+{
+    match (index >= in_buf.length) {
         true -> {},
         false -> {
             in_buf[index] = (index * 3u64 + 1u64) as u32;
             fill_u32_ordinals_loop(in_buf, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_names_loop(
@@ -131,8 +135,9 @@ machine fill_reverse_names_loop(
     index: u64
 )
     requires index <= 48u64 && pool.length >= 192u64 && spans.length >= 48u64
-    terminates by 48 - index {
-    transition (index >= 48u64) {
+    terminates by 48 - index
+{
+    match (index >= 48u64) {
         true -> {},
         false -> {
             let value: u64 = 47u64 - index;
@@ -144,7 +149,7 @@ machine fill_reverse_names_loop(
             spans[index] = |bidv|::NameSpan { offset: byte_offset, length: 3u64 };
             fill_reverse_names_loop(pool, spans, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_reverse_coords_loop(
@@ -152,8 +157,9 @@ machine fill_reverse_coords_loop(
     index: u64
 )
     requires index <= 48u64 && coords.length >= 48u64
-    terminates by 48 - index {
-    transition (index >= 48u64) {
+    terminates by 48 - index
+{
+    match (index >= 48u64) {
         true -> {},
         false -> {
             coords[index] = |bidv|::DataCoordinate {
@@ -163,12 +169,13 @@ machine fill_reverse_coords_loop(
             };
             fill_reverse_coords_loop(coords, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_ordinals_and_nlogn_duplicate_validators_48()
     satisfies BaselineInventoryAndDataValidationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 48 callback ordinals (> legacy 16-slot stack cap)
     mutable binders: [u32; 48];
     fill_u32_ordinals_loop(@mutable binders[..], 0u64);

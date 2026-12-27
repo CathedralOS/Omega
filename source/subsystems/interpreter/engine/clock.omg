@@ -22,7 +22,7 @@ machine timespec(
 ) -> |st|::ClockRead {
     let index: u64 = |structural|::structural_type_position(types, id);
     let invalid: |st|::ClockRead = |st|::ClockRead { .. };
-    transition {
+    let outcome: |st|::ClockRead = match {
         index >= types.length -> invalid,
         _ -> {
             let row: |structural|::StructuralRow = types[index];
@@ -30,18 +30,26 @@ machine timespec(
             let end: u64 = row.payload_end;
             mutable first: |fields|::FieldDeclaration;
             mutable second: |fields|::FieldDeclaration;
-            transition {
+            match {
                 row.header.shape.shape_tag != |stype|::TAG_RECORD_PACKED || start == 0 || end > bytes.length || row.field_count != 2 -> invalid,
                 row.header.shape.declares_requires || row.header.owns_linear_claim -> invalid,
                 |fields|::decode_field(@bytes[..end], start, @mutable first) != |fields|::OK || !word(@first) -> invalid,
                 |fields|::decode_field(@bytes[..end], first.end, @mutable second) != |fields|::OK || !word(@second) -> invalid,
                 first.header.identity == second.header.identity || first.header.field_id == second.header.field_id -> invalid,
-                _ -> |st|::ClockRead { active: true, seconds_field: first.header.identity as u64, nanos_field: second.header.identity as u64, .. }
+                _ -> |st|::ClockRead {
+                        active: true,
+                        seconds_field: first.header.identity as u64,
+                        nanos_field: second.header.identity as u64,
+                        ..
+                    }
             }
         }
-    }
+    };
+    outcome
 
-    machine word(field: @|fields|::FieldDeclaration) -> bool8 {
+    machine word(
+        field: @|fields|::FieldDeclaration
+    ) -> bool8 {
         field.header.relevance == |fields|::TAG_RELEVANCE_RELEVANT && match field.field_type {
             |fields|::FieldType::Scalar { value } ->
                 value.tag == |places|::SCALAR_INTEGER && value.sub_tag == |places|::INT_WIRE_SIGNED && value.width_bits == 64,
@@ -61,7 +69,7 @@ machine read(
     let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
     let loans: @[|st|::PlaceBinding] = |st|::opt_as_slice::<|st|::PlaceBinding>(@vm.tmp_places);
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    transition {
+    let outcome: |eng|::OpOutcome = match {
         scalars != 1 || structural != 1 || args.length == 0 || loans.length == 0 || vm.pending_clock.active -> refused,
         args[0].tag != |vals|::VAL_INT || args[0].width_bits != 32 || args[0].hi != 0 -> refused,
         args[0].sign != |places|::INT_WIRE_UNSIGNED && args[0].sign != |places|::INT_WIRE_SIGNED -> refused,
@@ -72,7 +80,7 @@ machine read(
             request.wall = args[0].lo == 0;
             request.root = loans[0].root_id;
             request.path = loans[0].path;
-            transition {
+            match {
                 !request.active || !publish_success(vm, result) -> refused,
                 _ -> {
                     vm.pending_clock = request;
@@ -80,7 +88,8 @@ machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine supply(
@@ -88,11 +97,12 @@ public machine supply(
     seconds: u64,
     nanos: u32
 ) -> bool8
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let request: |st|::ClockRead = vm.pending_clock;
     let sec: |st|::PathKey = |st|::path_append(request.path, |st|::SEG_KIND_FIELD, request.seconds_field);
     let sub: |st|::PathKey = |st|::path_append(request.path, |st|::SEG_KIND_FIELD, request.nanos_field);
-    transition {
+    let outcome: bool8 = match {
         !request.active || !vm.waiting.process_stream || seconds > 9223372036854775807 || nanos >= 1000000000 -> false,
         !|st|::path_is_valid(@sec) || !|st|::path_is_valid(@sub) -> false,
         !|st|::cell_set_ref(vm, request.root, @sec, |vals|::i64_val(seconds, false)) -> false,
@@ -101,7 +111,8 @@ public machine supply(
             vm.pending_clock.active = false;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Only a finite timer is admitted. The host observes no descriptor.
@@ -113,26 +124,29 @@ machine poll(
 ) -> |eng|::OpOutcome {
     let args: @[|vals|::ScalarVal] = |st|::opt_as_slice::<|vals|::ScalarVal>(@vm.tmp_scalars);
     let refused: |eng|::OpOutcome = |eng|::yield_op(|eng|::RunEvent::SynchronizationRefused);
-    transition {
+    let outcome: |eng|::OpOutcome = match {
         scalars != 3 || structural != 0 || args.length < 3 -> refused,
         !null_word(args[0], 64) || (!null_word(args[1], 32) && !null_word(args[1], 64)) -> refused,
         args[2].tag != |vals|::VAL_INT || args[2].sign != |places|::INT_WIRE_SIGNED || args[2].width_bits != 32 -> refused,
         args[2].hi != 0 -> refused,
         _ -> {
             let delay: u64 = args[2].lo;
-            transition {
+            match {
                 delay > 2147483647 || (vm.contained && delay > vm.remaining_wait_ms) -> refused,
                 !publish_success(vm, result) -> refused,
                 _ -> {
                     match vm.contained {
-                        true -> { vm.remaining_wait_ms = vm.remaining_wait_ms -| delay; },
+                        true -> {
+                            vm.remaining_wait_ms = vm.remaining_wait_ms -| delay;
+                        },
                         false -> {}
                     };
                     |eng|::yield_op(|eng|::RunEvent::WaitTimer { milliseconds: delay as u32 })
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine null_word(
         value: |vals|::ScalarVal,
@@ -147,9 +161,10 @@ machine publish_success(
     result: |contracts|::ScalarDeclaration
 ) -> bool8 {
     let ty: |places|::ScalarTypeWire = result.scalar_type;
-    transition {
+    let outcome: bool8 = match {
         result.identity == 0 -> true,
         ty.tag != |places|::SCALAR_INTEGER || ty.sub_tag != |places|::INT_WIRE_SIGNED || (ty.width_bits != 32 && ty.width_bits != 64) -> false,
         _ -> |st|::frame_set_scalar(vm, result.identity, |vals|::with_qualifications(|vals|::int_val_from_type(ty, 0, 0), result.qualifications))
-    }
+    };
+    outcome
 }

@@ -7,5 +7,5 @@ data Cell {index:u32;}
         }
         machine main()->u8 {
             mutable cell:Cell;
-            match relay(@mutable cell,1,2)==42 && cell.index==9 {true->42,_->7}
+            let outcome: u8 = match relay(@mutable cell,1,2)==42 && cell.index==9 {true->42,_->7}; outcome
         }

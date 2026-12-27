@@ -102,14 +102,15 @@ machine zero_u8_slice(
     requires byte_length <= buffer.length
     requires index <= byte_length
     reaches none
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index == byte_length {
         true -> {},
         false -> {
             buffer[index] = 0u8;
             zero_u8_slice(buffer, index + 1u64, byte_length)
         }
-    }
+    };
 }
 
 // Unbounded scratch-backed counterpart to `carrier_requires_predicate_check`.
@@ -123,8 +124,9 @@ public machine carrier_requires_predicate_check_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> bool8
-    reaches none {
-    match root >= nodes.length {
+    reaches none
+{
+    let outcome: bool8 = match root >= nodes.length {
         true -> false,
         false ->
             match nodes.length <= stack.length && nodes.length <= visited.length {
@@ -136,7 +138,8 @@ public machine carrier_requires_predicate_check_with_scratch(
                     walk(nodes, field_refs, stack, visited, 1u64, nodes.length)
                 }
             }
-    }
+    };
+    outcome
 
     machine push_unvisited_fields(
         nodes_len: u64,
@@ -154,8 +157,9 @@ public machine carrier_requires_predicate_check_with_scratch(
         requires end <= refs.length
         ensures result <= stack.length
         reaches none
-        terminates by end - current {
-        match current == end {
+        terminates by end - current
+    {
+        let outcome: u64 = match current == end {
             true -> sp,
             false -> {
                 let child: u64 = refs[current];
@@ -172,7 +176,8 @@ public machine carrier_requires_predicate_check_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -187,8 +192,9 @@ public machine carrier_requires_predicate_check_with_scratch(
         requires nodes.length <= visited.length
         requires sp <= stack.length
         reaches none
-        terminates by budget {
-        match sp == 0u64 {
+        terminates by budget
+    {
+        let outcome: bool8 = match sp == 0u64 {
             true -> false,
             false ->
                 match budget == 0u64 {
@@ -250,7 +256,8 @@ public machine carrier_requires_predicate_check_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -262,15 +269,17 @@ machine find_sub_row(
     requires index <= subs.length
     ensures result <= subs.length
     reaches none
-    terminates by subs.length - index {
-    match index == subs.length {
+    terminates by subs.length - index
+{
+    let outcome: u64 = match index == subs.length {
         true -> index,
         false ->
             match subs[index].param_symbol == sym {
                 true -> index,
                 false -> find_sub_row(subs, sym, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `resolve_const_carrier`.
@@ -284,7 +293,8 @@ public machine resolve_const_carrier_with_scratch(
     visited: @mutable [u8]
 ) -> CarrierResolution
     requires nodes.length < 18446744073709551615u64
-    reaches none {
+    reaches none
+{
     walk(nodes, field_refs, subs, carrier, allow_aggregate, false, true, nodes.length + 1u64, stack, visited)
 
     machine walk(
@@ -300,8 +310,9 @@ public machine resolve_const_carrier_with_scratch(
         visited: @mutable [u8]
     ) -> CarrierResolution
         reaches none
-        terminates by rem_hops {
-        match rem_hops == 0u64 || current >= nodes.length {
+        terminates by rem_hops
+    {
+        let outcome: CarrierResolution = match rem_hops == 0u64 || current >= nodes.length {
             true -> CarrierResolution { supported: false, requires_checked_eval: false },
             false -> {
                 let count: CarrierNode = nodes[current];
@@ -386,7 +397,8 @@ public machine resolve_const_carrier_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -397,15 +409,17 @@ machine contains_u64(
 ) -> bool8
     requires index <= items.length
     reaches none
-    terminates by items.length - index {
-    match index == items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index == items.length {
         true -> false,
         false ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u64(items, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `pending_argument` admission rules.
@@ -414,8 +428,9 @@ public machine admit_pending_argument(
     carrier_res: CarrierResolution,
     known_args: @[u64]
 ) -> bool8
-    reaches none {
-    match !info.type_ref_valid || !carrier_res.supported {
+    reaches none
+{
+    let outcome: bool8 = match !info.type_ref_valid || !carrier_res.supported {
         true -> false,
         false -> {
             let needs_eval: bool8 = info.is_unevaluated || (carrier_res.requires_checked_eval && info.is_const_expr_literal && !info.has_materialization_source
@@ -425,7 +440,8 @@ public machine admit_pending_argument(
                 false -> !info.is_pending_range_endpoint && !info.has_existing_recipe && !contains_u64(known_args, info.argument_id, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `infer_array_extent_carrier`.
@@ -441,8 +457,9 @@ public machine infer_array_extent_carrier_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [u8]
 ) -> ExtentCarrierResult
-    reaches none {
-    match has_explicit_carrier {
+    reaches none
+{
+    let outcome: ExtentCarrierResult = match has_explicit_carrier {
         true -> ExtentCarrierResult {
                 status: EXTENT_OK_EXPLICIT,
                 carrier_symbol: explicit_symbol,
@@ -462,7 +479,8 @@ public machine infer_array_extent_carrier_with_scratch(
                     walk(exprs, stack, visited, 1u64, exprs.length, false, INVALID_SYMBOL, 0u32)
                 }
             }
-    }
+    };
+    outcome
 
     machine walk(
         exprs: @[ExtentExprNode],
@@ -478,8 +496,9 @@ public machine infer_array_extent_carrier_with_scratch(
         requires exprs.length <= visited.length
         requires sp <= stack.length
         reaches none
-        terminates by budget {
-        match sp == 0u64 {
+        terminates by budget
+    {
+        let outcome: ExtentCarrierResult = match sp == 0u64 {
             true ->
                 match has_carrier {
                     true -> ExtentCarrierResult {
@@ -608,7 +627,8 @@ public machine infer_array_extent_carrier_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -619,15 +639,17 @@ machine holders_strictly_sorted(
 ) -> bool8
     requires count <= array.length && index >= 1u64 && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match array[index - 1u64] < array[index] {
                 false -> false,
                 true -> holders_strictly_sorted(array, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine holders_sift_down(
@@ -637,9 +659,10 @@ machine holders_sift_down(
 )
     requires heap_size <= holders.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -654,7 +677,7 @@ machine holders_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && holders[root_index] < holders[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && holders[root_index] < holders[largest_child] {
                 true -> {
                     let saved_holder: u32 = holders[root_index];
                     holders[root_index] = holders[largest_child];
@@ -664,7 +687,7 @@ machine holders_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine holders_build_heap(
@@ -674,15 +697,16 @@ machine holders_build_heap(
 )
     requires holder_count <= holders.length && next_root <= holder_count
     reaches none
-    terminates by next_root {
-    transition next_root > 0u64 {
+    terminates by next_root
+{
+    match next_root > 0u64 {
         false -> {},
         true -> {
             let root_index: u64 = next_root - 1u64;
             holders_sift_down(holders, root_index, holder_count);
             holders_build_heap(holders, holder_count, root_index)
         }
-    }
+    };
 }
 
 machine holders_drain_heap(
@@ -691,8 +715,9 @@ machine holders_drain_heap(
 )
     requires heap_size <= holders.length
     reaches none
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         false -> {},
         true -> {
             let last_index: u64 = heap_size - 1u64;
@@ -702,7 +727,7 @@ machine holders_drain_heap(
             holders_sift_down(holders, 0u64, last_index);
             holders_drain_heap(holders, last_index)
         }
-    }
+    };
 }
 
 machine holders_dedup_sorted(
@@ -714,8 +739,9 @@ machine holders_dedup_sorted(
     requires count <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= count
     ensures result <= count
     reaches none
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         false -> write_idx,
         true -> {
             let current: u32 = array[read_idx];
@@ -727,7 +753,8 @@ machine holders_dedup_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_holders_u32(
@@ -736,8 +763,9 @@ machine compact_holders_u32(
 ) -> u64
     requires count <= array.length
     ensures result <= count && result <= array.length
-    reaches none {
-    transition count <= 1u64 {
+    reaches none
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match holders_strictly_sorted(@array[..], 1u64, count) {
@@ -748,7 +776,8 @@ machine compact_holders_u32(
                     holders_dedup_sorted(array, 1u64, 1u64, count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_holder_u32(
@@ -758,8 +787,9 @@ machine push_holder_u32(
 ) -> u64
     requires byte_length <= buffer.length
     ensures result <= buffer.length
-    reaches none {
-    match byte_length > 0u64 && buffer[byte_length - 1u64] == value {
+    reaches none
+{
+    let outcome: u64 = match byte_length > 0u64 && buffer[byte_length - 1u64] == value {
         true -> byte_length,
         false ->
             match byte_length < buffer.length {
@@ -778,7 +808,8 @@ machine push_holder_u32(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of the single-pass owner & sorted-holder collection in `Arguments::demanded`.
@@ -786,7 +817,8 @@ public machine collect_job_holders_and_owner(
     owners: @[OwnerDeclRow],
     out_holders: @mutable [u32]
 ) -> OwnerCollectResult
-    reaches none {
+    reaches none
+{
     walk(owners, out_holders, 0u64, 0u64, false, INVALID_SYMBOL)
 
     machine walk(
@@ -800,8 +832,9 @@ public machine collect_job_holders_and_owner(
         requires index <= rows.length
         requires h_len <= out_holders.length
         reaches none
-        terminates by rows.length - index {
-        match index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: OwnerCollectResult = match index == rows.length {
             true -> {
                 let final_h: u64 = compact_holders_u32(out_holders, h_len);
                 OwnerCollectResult {
@@ -823,7 +856,8 @@ public machine collect_job_holders_and_owner(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -833,6 +867,7 @@ public machine should_defer_array_extent(
     uses_target_layout: bool8,
     dispatch_independent: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     is_array_extent && (uses_target_layout || !dispatch_independent)
 }

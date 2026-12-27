@@ -23,7 +23,8 @@ public trait ReviewEvidenceMembershipAndAcceptanceTests {
 public data TestFn = machine(bufs: @mutable Bufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Bufs;
     Test(@mutable bufs);
 }
@@ -31,7 +32,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -44,7 +46,8 @@ public machine test_fields_ordinals_owners_and_budgets(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Length-framed fields: "14:signature-type3:abc"
     let framed: @[u8] = "14:signature-type3:abc";
     let f1: |ma|::FieldSlice = |ma|::parse_next_field(framed, 0);
@@ -103,7 +106,8 @@ public machine test_permission_acceptance_comparison(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 1, 5, 5) == |ma|::ACCEPT_OK);
     require_true(|ma|::check_acceptance_subject(11, 1, 1, 5, 5) == |ma|::ACCEPT_ERR_OBSOLETE_SCHEMA);
     require_true(|ma|::check_acceptance_subject(|ma|::PACKAGE_POLICY_ROW_VERSION, 1, 2, 5, 5) == |ma|::ACCEPT_ERR_SUBJECT_MISMATCH);
@@ -161,7 +165,8 @@ public machine test_flat_declaration_uniqueness_and_membership(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Positive 1: strictly ascending requirements take O(N) fast path.
@@ -224,7 +229,8 @@ public machine test_wired_membership_and_acceptance_entrypoints(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reqs: [u64; 3] = [10u64, 20u64, 30u64];
     require_true(|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 20u64));
     require_true(!|ep|::membership_contains_requirement_id(@reqs[..], 3u64, 25u64));
@@ -238,14 +244,15 @@ machine init_rev_u64_loop(
     index: u64
 )
     requires out.length == 256u64 && index <= 256u64
-    terminates by 256u64 - index {
-    transition index < 256u64 {
+    terminates by 256u64 - index
+{
+    match index < 256u64 {
         false -> {},
         true -> {
             out[index] = (255u64 - index) * 3u64 + 7u64;
             init_rev_u64_loop(out, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_perm_rows_unsorted_loop(
@@ -254,8 +261,9 @@ machine init_perm_rows_unsorted_loop(
     index: u64
 )
     requires accepted.length == 128u64 && candidate.length == 128u64 && index <= 128u64
-    terminates by 128u64 - index {
-    transition index < 128u64 {
+    terminates by 128u64 - index
+{
+    match index < 128u64 {
         false -> {},
         true -> {
             let rev: u64 = 127u64 - index;
@@ -272,14 +280,15 @@ machine init_perm_rows_unsorted_loop(
             };
             init_perm_rows_unsorted_loop(accepted, candidate, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_heapsort_256_requirements_and_128_unsorted_perm_rows(
     bufs: @mutable Bufs
 )
     satisfies ReviewEvidenceMembershipAndAcceptanceTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 256 reverse-ordered requirement IDs: heapsort uniqueness, sorted table, and O(N + M log N) verification.
     mutable rev_ids: [u64; 256];
     mutable scratch: [u64; 256];

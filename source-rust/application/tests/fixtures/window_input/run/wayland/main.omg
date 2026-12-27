@@ -46,7 +46,7 @@ boundary trait CursorWire {
 machine check_cursor()
     crashes? Trap {
     mutable pair: [i32; 2];
-    transition CursorWire::socketpair(1, 1, 0, @mutable pair) == 0 {
+    match CursorWire::socketpair(1, 1, 0, @mutable pair) == 0 {
         false -> {
             crash Trap;
         },
@@ -54,14 +54,14 @@ machine check_cursor()
             let passed: bool8 = exchange(pair[0], pair[1]);
             _ = CursorWire::close(pair[0]);
             _ = CursorWire::close(pair[1]);
-            transition passed {
+            match passed {
                 true -> {},
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
 
     machine exchange(
         client: i32,
@@ -108,7 +108,7 @@ public machine main()
     terminates? {
     check_cursor();
     mutable window: |api|::Window;
-    transition |api|::WindowHost::open(@mutable window, 128, 96) {
+    match |api|::WindowHost::open(@mutable window, 128, 96) {
         true -> {
             mutable pixels: [u32; 12288];
             pixels[0] = 0x118844;
@@ -119,7 +119,7 @@ public machine main()
             let ready: bool8 = resized && blocks? receive_layout(@mutable window, 100);
             let correct: bool8 = ready && blocks? input_test(@mutable window) && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
-            transition correct && window.backend == 0 {
+            match correct && window.backend == 0 {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -129,7 +129,7 @@ public machine main()
         false -> {
             |process|::ProcessExit::exit_process(77);
         }
-    }
+    };
 }
 
 // Both slots are busy on entry. A resized pair must accept frames
@@ -155,15 +155,25 @@ machine reuse(
     terminates? {
     mutable event: |api|::Event;
     _ = |api|::WindowHost::poll(window, @mutable event);
-    transition {
-        event.kind == |api|::DISCONNECTED -> false,
-        |api|::WindowHost::present(window, pixels) -> true,
-        remaining == 0 -> false,
-        _ -> {
+    let chosen_arm: u32 = match {
+        event.kind == |api|::DISCONNECTED -> 0u32,
+        |api|::WindowHost::present(window, pixels) -> 1u32,
+        remaining == 0 -> 2u32,
+        _ -> 3u32,
+    };
+    transition chosen_arm {
+        0u32 -> false,
+        1u32 -> true,
+        2u32 -> false,
+        _ -> blocks? reuse_advance(window, pixels, remaining)
+    }
+
+    machine reuse_advance(window: @mutable |api|::Window, pixels: @[u32], remaining: u32) -> bool8
+    blocks?
+    terminates? {
             _ = blocks? Pause::sleep_test(20000);
             blocks? reuse(window, pixels, remaining - 1)
         }
-    }
 }
 
 // Exercise protocol decoding with the keymap supplied by the compositor.
@@ -272,9 +282,15 @@ machine receive_layout(
         event.kind == |api|::DISCONNECTED -> false,
         window.key_state != 0 && window.display_size.width > 0 && window.display_size.height > 0 -> true,
         remaining == 0 -> false,
-        _ -> {
+        _ -> blocks? receive_layout_advance(window, remaining)
+    }
+
+    machine receive_layout_advance(window: @mutable |api|::Window, remaining: u32) -> bool8
+    blocks?
+    terminates?
+        requires !(window.key_state != 0 && window.display_size.width > 0 && window.display_size.height > 0)
+        requires remaining != 0 {
             _ = blocks? Pause::sleep_test(20000);
             blocks? receive_layout(window, remaining - 1)
         }
-    }
 }

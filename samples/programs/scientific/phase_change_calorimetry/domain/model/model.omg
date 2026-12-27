@@ -168,10 +168,11 @@ machine change(
 ) -> f64
     terminates? {
     let value: f64 = rate * duration;
-    transition value < 0.01 {
+    let outcome: f64 = match value < 0.01 {
         true -> series(speed, duration, value, 1, 1.0, 1.0),
         _ -> (speed / rate * (1.0 - decay(value)))
-    }
+    };
+    outcome
 
     machine series(
         speed: f64,
@@ -360,7 +361,8 @@ public machine evolve(
         terminates? {
         let middle: f64 = (low + high) * 0.5;
         let distance: f64 = change(speed, rate, middle);
-        transition magnitude(distance) < magnitude(endpoint - energy) {
+        let selected_branch: bool8 = magnitude(distance) < magnitude(endpoint - energy);
+        transition selected_branch {
             true -> locate(problem, energy, duration, elapsed, events, speed, rate, endpoint, middle, high, iteration + 1),
             _ -> locate(problem, energy, duration, elapsed, events, speed, rate, endpoint, low, middle, iteration + 1)
         }

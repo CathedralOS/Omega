@@ -33,7 +33,8 @@ machine require_ok(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -86,7 +87,7 @@ machine verify_decode_exact(
     bytes: @[u8],
     encoded_len: u64
 ) -> bool8 {
-    transition encoded_len <= bytes.length {
+    let outcome: bool8 = match encoded_len <= bytes.length {
         false -> false,
         true -> {
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
@@ -116,7 +117,8 @@ machine verify_decode_exact(
             );
             status == |decl_err|::CODEC_OK && reader.offset == encoded_len
         }
-    }
+    };
+    outcome
 }
 
 machine round_trip_ok(
@@ -125,8 +127,8 @@ machine round_trip_ok(
     sop: |canon|::PublishedStructOp,
     expected_len: u64
 ) -> bool8 {
-    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-            && expected_len >= 1u64 && expected_len <= artifact.length {
+    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && expected_len >= 1u64 && expected_len <= artifact.length {
         false -> false,
         true -> {
             let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
@@ -140,7 +142,8 @@ machine round_trip_ok(
                 expected_len
             )
         }
-    }
+    };
+    outcome
 }
 
 machine rejects_without_writing(
@@ -148,8 +151,8 @@ machine rejects_without_writing(
     artifact: @mutable [u8],
     sop: |canon|::PublishedStructOp
 ) -> bool8 {
-    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
-            && artifact.length >= 2u64 {
+    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS && artifact.length >= 2u64 {
         false -> false,
         true -> {
             artifact[0] = 0xAAu8;
@@ -159,14 +162,16 @@ machine rejects_without_writing(
             let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
         }
-    }
+    };
+    outcome
 }
 
 public machine test_concat_descriptor_and_fxstate_round_trip(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PackedAndDescriptorEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_args_fixture(@mutable buffers.input);
 
     // 95 EstablishByteSequenceConcatenation: Whole+Whole, Field+Whole, Whole+Field, Field+Field.
@@ -357,7 +362,8 @@ public machine test_packed_simd_ops_round_trip(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PackedAndDescriptorEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_args_fixture(@mutable buffers.input);
 
     // 142 PackedIntegerBinary: plain(0), ShuffleI16x8(2), AlignRightBytesU8x16(67), AlignRightBytesU8x32(148), Permute2x128(149), max(208).
@@ -673,7 +679,8 @@ public machine test_slice_a2_negative_twins_and_opaque_write_frames(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies PackedAndDescriptorEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_args_fixture(@mutable buffers.input);
 
     // 95 negative twins: bad operand tag nibble, wrong count_b, zero capacity.

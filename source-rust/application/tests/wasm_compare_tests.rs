@@ -391,7 +391,7 @@ machine check_floats() crashes? Trap {
 }
 
 machine sum_choice(c: Choice) -> i32 {
-    match c {
+    transition c {
         Choice::Left { v } -> v,
         Choice::Right { a, b } -> a +% b
     }
@@ -665,20 +665,20 @@ blocks? crashes? Trap terminates?
     |con|::Console::write(@arg_buf[0..arg_len]);
     |errcon|::ErrorConsole::write("err-ok");
 
-    transition blocks? |fs|::Filesystem::open("seed.txt" as + |paths|::Path) {
+    match blocks? |fs|::Filesystem::open("seed.txt" as + |paths|::Path) {
         |fs|::OpenResult::Ok { file } -> blocks? read_and_copy(file),
         |fs|::OpenResult::Error { .. } -> fail()
-    }
+    };
 
     machine read_and_copy(in_file: |fs|::File)
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     blocks? crashes? Trap terminates?
     {
         mutable file_buf: [u8; 6];
-        transition blocks? |fs|::Filesystem::read(in_file, @mutable file_buf[..], 6u64) {
+        match blocks? |fs|::Filesystem::read(in_file, @mutable file_buf[..], 6u64) {
             |fs|::IoResult::Ok { count } -> blocks? write_out(in_file, @file_buf[..], count),
             |fs|::IoResult::Error { .. } -> fail()
-        }
+        };
     }
 
     machine write_out(in_file: |fs|::File, data: @[u8], read_n: u64)
@@ -687,10 +687,10 @@ blocks? crashes? Trap terminates?
     {
         expect(read_n == 6u64);
         let _c1: |fs|::UnitResult = blocks? |fs|::Filesystem::close(in_file);
-        transition blocks? |fs|::Filesystem::create("out.txt" as + |paths|::Path) {
+        match blocks? |fs|::Filesystem::create("out.txt" as + |paths|::Path) {
             |fs|::OpenResult::Ok { file } -> blocks? finish_write(file, data),
             |fs|::OpenResult::Error { .. } -> fail()
-        }
+        };
     }
 
     machine finish_write(out_file: |fs|::File, data: @[u8])
@@ -837,7 +837,7 @@ machine exercise_bump(
 )
 reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
 {
-    transition raw.length >= 4096u64 {
+    match raw.length >= 4096u64 {
         false -> {
             |vm|::deallocate_zeroed(move raw);
             fail();
@@ -856,14 +856,14 @@ reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap
             let part: |bump_mem|::VacantStorage = |bump|::allocate(@mutable b, 128u64, avail);
             finish_bump(move b, move part, move ticket);
         }
-    }
+    };
 }
 
 public machine entry() reaches |vm|::OsPageMemory, |proc_auth|::StandardOutput crashes? Trap {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> exercise_bump(move mapping),
         |vm|::VirtualMemoryResult::Failed { .. } -> fail()
-    }
+    };
 }
 "#;
     assert_omega_run_agrees_with_wasmtime(
@@ -1203,7 +1203,7 @@ machine worker<'slot>(w: Work<'slot>) -> u32 reaches none suspends? crashes? Tra
     mutable pkt: Packet = Packet { a: 17u32, b: 25u32 };
     let dec: |generator|::Decision =
         suspends? |activation|::park_mutable::<Packet, |generator|::Decision>(move w.req, @mutable pkt);
-    match dec { |generator|::Decision::Stop -> pkt.a +% pkt.b, |generator|::Decision::Continue -> 0u32 }
+    transition dec { |generator|::Decision::Stop -> pkt.a +% pkt.b, |generator|::Decision::Continue -> 0u32 }
 }
 
 data Ready<'back, 'slot> =
@@ -1231,7 +1231,7 @@ machine split_worker<'slot>(w: SplitWork<'slot>) -> u32 reaches none suspends? c
         |generator|::Decision::Continue -> 1u32,
         |generator|::Decision::Stop -> 0u32
     };
-    match d2 {
+    transition d2 {
         |generator|::Decision::Stop -> (pkt.a +% pkt.b +% bonus +% base_bonus) *% keep,
         |generator|::Decision::Continue -> 0u32
     }
@@ -1269,10 +1269,11 @@ machine drive<'back, 'slot>(
         };
     let resumed: Ready<'back, 'slot> =
         |activation|::resume_lease::<Work<'slot>, u32, |reply|::MutableLease, Packet, |generator|::Decision, worker, |task|::ActivationStorage::Fixed>(move lease, |generator|::Decision::Stop);
-    match blocks? |activation|::step_fixed::<Work<'slot>, u32, worker>(move resumed) {
+    let outcome: u32 = match blocks? |activation|::step_fixed::<Work<'slot>, u32, worker>(move resumed) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { owner } -> fail()
-    }
+    };
+    outcome
 }
 
 machine drive_split<'back, 'exec, 'slot>(
@@ -1350,11 +1351,12 @@ machine drive_split<'back, 'exec, 'slot>(
             |activation|::ResumeAttempt::Ready { owner } -> move owner,
             |activation|::ResumeAttempt::Mismatch { owner, permit, value } -> fail()
         };
-    match blocks? |activation|::step_split::<SplitWork<'slot>, u32, split_worker>(move r4, exec) {
+    let outcome: u32 = match blocks? |activation|::step_split::<SplitWork<'slot>, u32, split_worker>(move r4, exec) {
         |activation|::SplitActivationStep::Returned { value, retained } -> value,
         |activation|::SplitActivationStep::Parked { owner } -> fail(),
         |activation|::SplitActivationStep::Rejected { owner } -> fail()
-    }
+    };
+    outcome
 }
 
 machine write_claim_byte(slice: @mutable [u8]) reaches none crashes? Trap {
@@ -1414,7 +1416,7 @@ blocks? crashes? Trap crashes? Abort terminates? {
             |activation|::ActivationClaim::release(move mut_claim);
         },
         |activation|::ActivationClaimAttempt::Rejected -> fail()
-    }
+    };
 }
 
 public machine entry_act_main() blocks? crashes? Trap crashes? Abort terminates? {
@@ -1731,20 +1733,20 @@ blocks? crashes? Trap
 {
     |con|::Console::write("p2-out");
     |errcon|::ErrorConsole::write("p2-err");
-    transition blocks? |fs|::Filesystem::open("in.txt" as + |paths|::Path) {
+    match blocks? |fs|::Filesystem::open("in.txt" as + |paths|::Path) {
         |fs|::OpenResult::Ok { file } -> blocks? read_p2(file),
         _ -> fail()
-    }
+    };
 
     machine read_p2(f: |fs|::File)
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     blocks? crashes? Trap
     {
         mutable buf: [u8; 2];
-        transition blocks? |fs|::Filesystem::read(f, @mutable buf[..], 2u64) {
+        match blocks? |fs|::Filesystem::read(f, @mutable buf[..], 2u64) {
             |fs|::IoResult::Ok { count } -> blocks? write_p2(f, @buf[..], count),
             _ -> fail()
-        }
+        };
     }
 
     machine write_p2(f: |fs|::File, data: @[u8], n: u64)
@@ -1753,10 +1755,10 @@ blocks? crashes? Trap
     {
         expect(n == 2u64);
         let _c1: |fs|::UnitResult = blocks? |fs|::Filesystem::close(f);
-        transition blocks? |fs|::Filesystem::create("out.txt" as + |paths|::Path) {
+        match blocks? |fs|::Filesystem::create("out.txt" as + |paths|::Path) {
             |fs|::OpenResult::Ok { file } -> blocks? finish_p2(file, data),
             _ -> fail()
-        }
+        };
     }
 
     machine finish_p2(w: |fs|::File, data: @[u8])
@@ -1765,10 +1767,10 @@ blocks? crashes? Trap
     {
         let _w1: |fs|::IoResult = blocks? |fs|::Filesystem::write(w, data);
         let _c2: |fs|::UnitResult = blocks? |fs|::Filesystem::close(w);
-        transition blocks? |fs|::Filesystem::append("out.txt" as + |paths|::Path) {
+        match blocks? |fs|::Filesystem::append("out.txt" as + |paths|::Path) {
             |fs|::OpenResult::Ok { file } -> blocks? append_bang(file),
             _ -> fail()
-        }
+        };
     }
 
     machine append_bang(a: |fs|::File)
@@ -1917,13 +1919,13 @@ use {system}/console/console.omg as con;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 
 public machine entry() reaches |proc_auth|::StandardOutput, |vm|::OsPageMemory crashes? Trap crashes? Abort {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
             |vm|::deallocate_zeroed(move mapping);
             |con|::Console::write("w64");
         },
         |vm|::VirtualMemoryResult::Failed { .. } -> { crash Trap; }
-    }
+    };
 }
 "#;
     assert_omega_run_agrees_with_wasmtime(

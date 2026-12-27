@@ -89,7 +89,7 @@ public machine load_account_open(
     limits: PsiLoadLimits,
     input_bytes: u64
 ) -> LoadOpenResult {
-    match limits.has_max_input_bytes && input_bytes > limits.max_input_bytes {
+    transition limits.has_max_input_bytes && input_bytes > limits.max_input_bytes {
         true ->
             LoadOpenResult {
                 status: LOAD_ERR_INPUT_TOO_LARGE,
@@ -111,13 +111,14 @@ public machine load_account_charge(
     account: @mutable LoadAccount,
     units: u64
 ) -> u8 {
-    match account.limit >= account.used && units <= account.limit - account.used {
+    let outcome: u8 = match account.limit >= account.used && units <= account.limit - account.used {
         true -> {
             account.used = account.used + units;
             LOAD_OK
         },
         false -> LOAD_ERR_WORK_EXHAUSTED
-    }
+    };
+    outcome
 }
 
 public machine digest32_eq(
@@ -132,15 +133,17 @@ public machine digest32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -163,14 +166,15 @@ public machine invocation_scope_eq(
     left: InvocationCodeScope,
     right: InvocationCodeScope
 ) -> bool8 {
-    match left.has_scope == right.has_scope {
+    let outcome: bool8 = match left.has_scope == right.has_scope {
         true ->
             match left.has_scope {
                 true -> valid_scope(left) && left.owner_token == right.owner_token,
                 false -> true
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine execution_identity_eq(
@@ -261,7 +265,7 @@ public machine closed_same_program(
     a_bytes: @[u8],
     b_bytes: @[u8]
 ) -> bool8 {
-    match psi_identity_eq(@left.identity, @right.identity) && left.semantic_len == right.semantic_len {
+    let outcome: bool8 = match psi_identity_eq(@left.identity, @right.identity) && left.semantic_len == right.semantic_len {
         true ->
             match left.semantic_start <= a_bytes.length && left.semantic_len <= a_bytes.length - left.semantic_start && right.semantic_start <= b_bytes.length
                     && right.semantic_len <= b_bytes.length - right.semantic_start {
@@ -274,7 +278,8 @@ public machine closed_same_program(
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 
     machine bytes_eq_range(
         first_value: @[u8],
@@ -282,8 +287,9 @@ public machine closed_same_program(
         index: u64
     ) -> bool8
         requires first_value.length == second_value.length && index <= first_value.length
-        terminates by first_value.length - index {
-        transition {
+        terminates by first_value.length - index
+    {
+        let outcome: bool8 = match {
             first_value.length >= 32u64 && index <= first_value.length - 32u64 ->
                 match |byte_obs|::load_u64_le(first_value, index) == |byte_obs|::load_u64_le(second_value, index) && |byte_obs|::load_u64_le(
                         first_value,
@@ -301,7 +307,7 @@ public machine closed_same_program(
                     false -> false
                 },
             _ -> {
-                transition index < first_value.length {
+                match index < first_value.length {
                     true ->
                         match first_value[index] == second_value[index] {
                             true -> bytes_eq_range(first_value, second_value, index + 1u64),
@@ -310,7 +316,8 @@ public machine closed_same_program(
                     false -> true
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -318,22 +325,24 @@ public machine closed_host_admit(
     module_entry: ClosedTerminalModuleMeta,
     prep_units: u64
 ) -> ClosedTransitionResult {
-    transition {
+    let outcome: ClosedTransitionResult = match {
         !valid_scope(module_entry.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: module_entry },
         !closed_requires_host_trust(@module_entry) -> ClosedTransitionResult { status: CLOSED_OK, module: module_entry },
         _ -> admit_prepared(module_entry, prep_units, false)
-    }
+    };
+    outcome
 }
 
 public machine closed_contained_admit(
     module_entry: ClosedTerminalModuleMeta,
     prep_units: u64
 ) -> ClosedTransitionResult {
-    transition {
+    let outcome: ClosedTransitionResult = match {
         !valid_scope(module_entry.invocation) -> ClosedTransitionResult { status: CLOSED_ERR_REQUIRES_INVOCATION, module: module_entry },
         module_entry.contained -> ClosedTransitionResult { status: CLOSED_OK, module: module_entry },
         _ -> admit_prepared(module_entry, prep_units, true)
-    }
+    };
+    outcome
 }
 
 machine admit_prepared(
@@ -341,7 +350,7 @@ machine admit_prepared(
     prep_units: u64,
     contained: bool8
 ) -> ClosedTransitionResult {
-    match module_entry.has_load_account {
+    let outcome: ClosedTransitionResult = match module_entry.has_load_account {
         true -> {
             mutable acct: LoadAccount = module_entry.load_account;
             let st: u8 = load_account_charge(@mutable acct, prep_units);
@@ -377,25 +386,28 @@ machine admit_prepared(
                     prep_ok: module_entry.prep_ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine require_portable_scope(
     module_entry: @ClosedTerminalModuleMeta
 ) -> u8 {
-    match closed_is_portable(module_entry) {
+    let outcome: u8 = match closed_is_portable(module_entry) {
         true -> CLOSED_OK,
         false -> CLOSED_ERR_NOT_PORTABLE
-    }
+    };
+    outcome
 }
 
 public machine require_invocation_scope(
     module_entry: @ClosedTerminalModuleMeta
 ) -> u8 {
-    match module_entry.invocation.has_scope && valid_scope(module_entry.invocation) {
+    let outcome: u8 = match module_entry.invocation.has_scope && valid_scope(module_entry.invocation) {
         true -> CLOSED_OK,
         false -> CLOSED_ERR_REQUIRES_INVOCATION
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -464,15 +476,17 @@ machine direct_machines_sorted(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index >= machines.length {
+    terminates by machines.length - index
+{
+    let outcome: bool8 = match index >= machines.length {
         true -> true,
         false ->
             match index > 0u64 && machines[index - 1u64].machine_id >= machines[index].machine_id {
                 true -> false,
                 false -> direct_machines_sorted(machines, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine plan_key_lt(
@@ -487,15 +501,17 @@ machine plans_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition index >= plans.length {
+    terminates by plans.length - index
+{
+    let outcome: bool8 = match index >= plans.length {
         true -> true,
         false ->
             match index > 0u64 && !plan_key_lt(plans[index - 1u64], plans[index]) {
                 true -> false,
                 false -> plans_strictly_sorted(plans, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_direct_machine(
@@ -505,18 +521,19 @@ machine bsearch_direct_machine(
     span: u64
 ) -> u64
     requires lo <= machines.length && span <= machines.length - lo
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> machines.length,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < machines.length - lo {
+            match half <= span_m1 && half < machines.length - lo {
                 false -> machines.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let mid_id: u64 = machines[mid].machine_id;
-                    transition {
+                    match {
                         mid_id == target_id -> mid,
                         mid_id < target_id -> bsearch_direct_machine(machines, target_id, mid + 1u64, span_m1 - half),
                         _ -> bsearch_direct_machine(machines, target_id, lo, half)
@@ -524,7 +541,8 @@ machine bsearch_direct_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_plan_key(
@@ -535,18 +553,19 @@ machine bsearch_plan_key(
     span: u64
 ) -> u64
     requires lo <= plans.length && span <= plans.length - lo
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> plans.length,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < plans.length - lo {
+            match half <= span_m1 && half < plans.length - lo {
                 false -> plans.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let position: SuspensionPlanRow = plans[mid];
-                    transition {
+                    match {
                         position.operation_id == op_id && position.crossing_id == crossing_id -> mid,
                         position.operation_id < op_id || (position.operation_id == op_id && position.crossing_id < crossing_id) ->
                             bsearch_plan_key(plans, op_id, crossing_id, mid + 1u64, span_m1 - half),
@@ -555,7 +574,8 @@ machine bsearch_plan_key(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_prefix(
@@ -564,14 +584,15 @@ machine clear_bool_prefix(
     byte_length: u64
 )
     requires index <= byte_length && byte_length <= buffer.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bool_prefix(buffer, index + 1u64, byte_length)
         }
-    }
+    };
 }
 
 machine all_bool_prefix_true(
@@ -580,15 +601,17 @@ machine all_bool_prefix_true(
     byte_length: u64
 ) -> bool8
     requires index <= byte_length && byte_length <= buffer.length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match buffer[index] {
                 false -> false,
                 true -> all_bool_prefix_true(buffer, index + 1u64, byte_length)
             }
-    }
+    };
+    outcome
 }
 
 public data DirectGraphProviderCandidateRow [copy] {
@@ -602,15 +625,17 @@ machine direct_descriptor_machines_valid(
     index: u64
 ) -> bool8
     requires index <= descriptor_machines.length
-    terminates by descriptor_machines.length - index {
-    transition index >= descriptor_machines.length {
+    terminates by descriptor_machines.length - index
+{
+    let outcome: bool8 = match index >= descriptor_machines.length {
         true -> true,
         false ->
             match bsearch_direct_machine(machines, descriptor_machines[index], 0u64, machines.length) < machines.length {
                 false -> false,
                 true -> direct_descriptor_machines_valid(machines, descriptor_machines, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine direct_boundary_exists(
@@ -619,15 +644,17 @@ machine direct_boundary_exists(
     index: u64
 ) -> bool8
     requires index <= boundary_ids.length
-    terminates by boundary_ids.length - index {
-    transition index >= boundary_ids.length {
+    terminates by boundary_ids.length - index
+{
+    let outcome: bool8 = match index >= boundary_ids.length {
         true -> false,
         false ->
             match boundary_ids[index] == target_id {
                 true -> true,
                 false -> direct_boundary_exists(boundary_ids, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine direct_provider_candidates_valid(
@@ -638,8 +665,9 @@ machine direct_provider_candidates_valid(
     index: u64
 ) -> bool8
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index >= candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index >= candidates.length {
         true -> true,
         false -> {
             let candidate: DirectGraphProviderCandidateRow = candidates[index];
@@ -650,7 +678,8 @@ machine direct_provider_candidates_valid(
                 true -> direct_provider_candidates_valid(machines, boundary_ids, candidates, waits_empty, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization/transfers.rs::direct` (`#18944`, `#19068`):
@@ -710,14 +739,15 @@ public machine direct_suspension_graph_admits_waits_with_tables(
         0u64
     ) && direct_provider_candidates_valid(machines, boundary_ids, candidates, waits.length == 0u64, 0u64) && (!frontier_required || plans.length == 0u64
         || frontier_checks_ok);
-    transition !tables_ok {
+    let outcome: bool8 = match !tables_ok {
         true -> false,
         false -> {
             clear_bool_prefix(covered, 0u64, plans.length);
             let done: DirectWalkState = walk_machines(machines, ops, plans, sites, waits, covered, 0u64, 0u64);
             done.ok && done.next_wait_idx == waits.length && all_bool_prefix_true(@covered[..], 0u64, plans.length)
         }
-    }
+    };
+    outcome
 
     machine walk_ops(
         machines: @[DirectGraphMachineRow],
@@ -735,13 +765,14 @@ public machine direct_suspension_graph_admits_waits_with_tables(
         requires plans.length == sites.length && plans.length <= covered.length
         requires wait_idx <= waits.length
         ensures result.next_wait_idx <= waits.length
-        terminates by op_end - op_pos {
-        transition op_pos >= op_end {
+        terminates by op_end - op_pos
+    {
+        let outcome: DirectWalkState = match op_pos >= op_end {
             true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
             false -> {
                 let operation: DirectGraphOpRow = ops[op_pos];
                 let fail: DirectWalkState = DirectWalkState { ok: false, next_wait_idx: wait_idx };
-                transition operation.row_kind == SYNC_OP_BOUNDARY_CALL {
+                match operation.row_kind == SYNC_OP_BOUNDARY_CALL {
                     true -> {
                         let matched_wait: bool8 = waits.length > 0u64 && wait_idx < waits.length && waits[wait_idx].machine_id == machine_row.machine_id
                             && waits[wait_idx].operation_id == operation.operation_id && waits[wait_idx].boundary_id == operation.direct_or_boundary_id;
@@ -841,7 +872,8 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine cover_crossing(
@@ -854,9 +886,10 @@ public machine direct_suspension_graph_admits_waits_with_tables(
         sites: @[SuspensionPlanRow],
         covered: @mutable [bool8]
     ) -> bool8
-        requires plans.length == sites.length && plans.length <= covered.length {
+        requires plans.length == sites.length && plans.length <= covered.length
+    {
         let index: u64 = bsearch_plan_key(plans, op_id, crossing_id, 0u64, plans.length);
-        match index >= plans.length {
+        let outcome: bool8 = match index >= plans.length {
             true -> false,
             false -> {
                 let position: SuspensionPlanRow = plans[index];
@@ -871,7 +904,8 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_machines(
@@ -888,13 +922,14 @@ public machine direct_suspension_graph_admits_waits_with_tables(
         requires plans.length == sites.length && plans.length <= covered.length
         requires wait_idx <= waits.length
         ensures result.next_wait_idx <= waits.length
-        terminates by machines.length - m_idx {
-        transition m_idx >= machines.length {
+        terminates by machines.length - m_idx
+    {
+        let outcome: DirectWalkState = match m_idx >= machines.length {
             true -> DirectWalkState { ok: true, next_wait_idx: wait_idx },
             false -> {
                 let machine_entry: DirectGraphMachineRow = machines[m_idx];
                 let bad_flags: bool8 = machine_entry.declared_must_suspend || machine_entry.declared_must_block || machine_entry.has_external_completion;
-                transition !bad_flags && machine_entry.op_start <= ops.length && machine_entry.op_len <= ops.length - machine_entry.op_start {
+                match !bad_flags && machine_entry.op_start <= ops.length && machine_entry.op_len <= ops.length - machine_entry.op_start {
                     false -> DirectWalkState { ok: false, next_wait_idx: wait_idx },
                     true -> {
                         let st: DirectWalkState = walk_ops(
@@ -916,7 +951,8 @@ public machine direct_suspension_graph_admits_waits_with_tables(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -932,16 +968,17 @@ public machine review_build_waits_for_module(
     direct_graph_ok: bool8,
     non_121_obligations_clear: bool8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         closed_requires_host_trust(module_entry) -> CLOSED_ERR_PREP_FAILED,
         !module_entry.invocation.has_scope || !valid_scope(module_entry.invocation) -> CLOSED_ERR_REQUIRES_INVOCATION,
         _ -> {
-            transition !has_entry || wait_count == 0u64 || !entry_may_suspend || !direct_graph_ok || !non_121_obligations_clear {
+            match !has_entry || wait_count == 0u64 || !entry_may_suspend || !direct_graph_ok || !non_121_obligations_clear {
                 true -> CLOSED_ERR_PREP_FAILED,
                 false -> CLOSED_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::review_policy_bodies` and
@@ -972,15 +1009,17 @@ machine policy_machines_sorted(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index >= machines.length {
+    terminates by machines.length - index
+{
+    let outcome: bool8 = match index >= machines.length {
         true -> true,
         false ->
             match index > 0u64 && machines[index - 1u64].machine_id >= machines[index].machine_id {
                 true -> false,
                 false -> policy_machines_sorted(machines, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_policy_machine(
@@ -990,18 +1029,19 @@ machine bsearch_policy_machine(
     span: u64
 ) -> u64
     requires lo <= machines.length && span <= machines.length - lo
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> machines.length,
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < machines.length - lo {
+            match half <= span_m1 && half < machines.length - lo {
                 false -> machines.length,
                 true -> {
                     let mid: u64 = lo + half;
                     let mid_id: u64 = machines[mid].machine_id;
-                    transition {
+                    match {
                         mid_id == target_id -> mid,
                         mid_id < target_id -> bsearch_policy_machine(machines, target_id, mid + 1u64, span_m1 - half),
                         _ -> bsearch_policy_machine(machines, target_id, lo, half)
@@ -1009,7 +1049,8 @@ machine bsearch_policy_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data PolicyScanStep [copy] {
@@ -1024,7 +1065,7 @@ public machine review_policy_bodies_into(
     seen: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> bool8 {
-    transition !policy_machines_sorted(machines, 0u64) || seen.length < machines.length || worklist.length < machines.length {
+    let outcome: bool8 = match !policy_machines_sorted(machines, 0u64) || seen.length < machines.length || worklist.length < machines.length {
         true -> false,
         false -> {
             clear_bool_prefix(seen, 0u64, machines.length);
@@ -1034,7 +1075,8 @@ public machine review_policy_bodies_into(
                 false -> drain(machines, ops, seen, worklist, 0u64, seeded.tail, machines.length)
             }
         }
-    }
+    };
+    outcome
 
     machine enqueue_id(
         machines: @[PolicyMachineRow],
@@ -1044,9 +1086,10 @@ public machine review_policy_bodies_into(
         tail: u64
     ) -> PolicyScanStep
         requires seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
-        ensures result.tail >= tail && result.tail <= worklist.length {
+        ensures result.tail >= tail && result.tail <= worklist.length
+    {
         let index: u64 = bsearch_policy_machine(machines, target_id, 0u64, machines.length);
-        match index >= machines.length {
+        let outcome: PolicyScanStep = match index >= machines.length {
             true -> PolicyScanStep { ok: false, tail: tail },
             false ->
                 match seen[index] {
@@ -1061,7 +1104,8 @@ public machine review_policy_bodies_into(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_roots(
@@ -1074,8 +1118,9 @@ public machine review_policy_bodies_into(
     ) -> PolicyScanStep
         requires position <= roots.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
         ensures result.tail <= worklist.length
-        terminates by roots.length - position {
-        transition position >= roots.length {
+        terminates by roots.length - position
+    {
+        let outcome: PolicyScanStep = match position >= roots.length {
             true -> PolicyScanStep { ok: true, tail: tail },
             false -> {
                 let st: PolicyScanStep = enqueue_id(machines, roots[position], seen, worklist, tail);
@@ -1084,7 +1129,8 @@ public machine review_policy_bodies_into(
                     false -> seed_roots(machines, roots, seen, worklist, position + 1u64, st.tail)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_ops(
@@ -1098,8 +1144,9 @@ public machine review_policy_bodies_into(
     ) -> PolicyScanStep
         requires op_pos <= op_end && op_end <= ops.length && seen.length >= machines.length && worklist.length >= machines.length && tail <= worklist.length
         ensures result.tail <= worklist.length
-        terminates by op_end - op_pos {
-        transition op_pos >= op_end {
+        terminates by op_end - op_pos
+    {
+        let outcome: PolicyScanStep = match op_pos >= op_end {
             true -> PolicyScanStep { ok: true, tail: tail },
             false -> {
                 let operation: PolicyOpRow = ops[op_pos];
@@ -1118,7 +1165,8 @@ public machine review_policy_bodies_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain(
@@ -1131,11 +1179,12 @@ public machine review_policy_bodies_into(
         budget: u64
     ) -> bool8
         requires head <= tail && tail <= worklist.length && seen.length >= machines.length && worklist.length >= machines.length
-        terminates by budget {
-        transition head >= tail {
+        terminates by budget
+    {
+        let outcome: bool8 = match head >= tail {
             true -> true,
             false -> {
-                transition budget == 0u64 {
+                match budget == 0u64 {
                     true -> false,
                     false -> {
                         let m_idx: u64 = worklist[head];
@@ -1169,7 +1218,8 @@ public machine review_policy_bodies_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1189,14 +1239,16 @@ public machine admits_published_policy(
         position: u64
     ) -> bool8
         requires position <= ids.length
-        terminates by ids.length - position {
-        transition position >= ids.length {
+        terminates by ids.length - position
+    {
+        let outcome: bool8 = match position >= ids.length {
             true -> false,
             false ->
                 match ids[position] == target {
                     true -> true,
                     false -> contains_u64(ids, target, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -103,7 +103,7 @@ data LocalCheckOutcome [copy] {
 machine inc_u64(
     first_value: u64
 ) -> u64 {
-    match first_value < 18446744073709551615u64 {
+    transition first_value < 18446744073709551615u64 {
         true -> first_value + 1u64,
         false -> first_value
     }
@@ -129,8 +129,9 @@ machine can_reuse(
     memo: ProofMemo,
     scope: u32
 ) -> bool8
-    reaches none {
-    match memo {
+    reaches none
+{
+    transition memo {
         ProofMemo::Fresh -> false,
         ProofMemo::Global -> true,
         ProofMemo::Local { scope as saved } -> scope != 0u32 && saved == scope
@@ -149,7 +150,8 @@ public machine roster_record(
     prop_id: u32
 ) -> RosterRecordResult
     requires count <= roster.length
-    ensures result.count <= roster.length {
+    ensures result.count <= roster.length
+{
     scan_checked(roster, count, index, prop_id, 0u64)
 
     machine scan_checked(
@@ -162,8 +164,9 @@ public machine roster_record(
         requires count <= roster.length
         requires entry_index <= count
         ensures result.count <= roster.length
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        let outcome: RosterRecordResult = match entry_index < count {
             true ->
                 match roster[entry_index].index == index && roster[entry_index].proposition == prop_id {
                     true -> RosterRecordResult { ok: true, count: count },
@@ -177,7 +180,8 @@ public machine roster_record(
                     },
                     false -> RosterRecordResult { ok: false, count: count }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,8 +199,9 @@ machine prop_eq_push_children(
     requires byte_length <= prop_children.length - astart && byte_length <= prop_children.length - bstart
     requires index <= byte_length
     ensures result.sp <= pairs.length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: PropStackPush = match index < byte_length {
         true ->
             match sp < pairs.length {
                 true -> {
@@ -209,7 +214,8 @@ machine prop_eq_push_children(
                 false -> PropStackPush { ok: false, sp: sp }
             },
         false -> PropStackPush { ok: true, sp: sp }
-    }
+    };
+    outcome
 }
 
 machine prop_eq_expand_pair(
@@ -220,8 +226,9 @@ machine prop_eq_expand_pair(
     top: u64
 ) -> PropStackPush
     requires top <= pairs.length
-    ensures result.sp <= pairs.length {
-    match {
+    ensures result.sp <= pairs.length
+{
+    let outcome: PropStackPush = match {
         first.kind != second.kind -> PropStackPush { ok: false, sp: top },
         first.kind == PROP_KIND_TRUTH -> PropStackPush { ok: true, sp: top },
         first.kind == PROP_KIND_ATOM -> PropStackPush { ok: first.atom_id == second.atom_id, sp: top },
@@ -246,7 +253,8 @@ machine prop_eq_expand_pair(
                 true -> prop_eq_push_children(prop_children, pairs, top, astart, bstart, alen, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prop_eq_step(
@@ -257,8 +265,9 @@ machine prop_eq_step(
     remaining_steps: u64
 ) -> bool8
     requires sp <= pairs.length
-    terminates by remaining_steps {
-    transition sp > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match sp > 0u64 && remaining_steps > 0u64 {
         true -> {
             let top: u64 = sp - 1u64;
             let a_id: u32 = pairs[top].left;
@@ -281,7 +290,8 @@ machine prop_eq_step(
             }
         },
         false -> (sp == 0u64)
-    }
+    };
+    outcome
 }
 
 // Compare two canonical propositions using a caller-owned pair stack.
@@ -293,13 +303,14 @@ public machine prop_eq(
     pairs: @mutable [PropositionPair],
     max_steps: u64
 ) -> bool8 {
-    match pairs.length == 0u64 {
+    let outcome: bool8 = match pairs.length == 0u64 {
         true -> false,
         false -> {
             pairs[0u64] = PropositionPair { left: left_id, right: right_id };
             prop_eq_step(props, prop_children, pairs, 1u64, max_steps)
         }
-    }
+    };
+    outcome
 }
 
 machine check_conjuncts_loop(
@@ -317,8 +328,9 @@ machine check_conjuncts_loop(
     requires estart <= prop_children.length && cstart <= proof_children.length
     requires byte_length <= prop_children.length - estart && byte_length <= proof_children.length - cstart
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u8 = match index < byte_length {
         true -> {
             let child_node: u64 = proof_children[cstart + index] as u64;
             match child_node >= steps.length {
@@ -335,7 +347,8 @@ machine check_conjuncts_loop(
             }
         },
         false -> TRAV_OK
-    }
+    };
+    outcome
 }
 
 machine check_branches_loop(
@@ -353,8 +366,9 @@ machine check_branches_loop(
     requires bstart <= proof_children.length
     requires byte_length <= proof_children.length - bstart
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u8 = match index < byte_length {
         true -> {
             let bnode: u64 = proof_children[bstart + index] as u64;
             match bnode >= steps.length {
@@ -381,7 +395,8 @@ machine check_branches_loop(
             }
         },
         false -> TRAV_OK
-    }
+    };
+    outcome
 }
 
 machine local_outcome(
@@ -390,7 +405,8 @@ machine local_outcome(
     amb_count: u64,
     ax_count: u64
 ) -> LocalCheckOutcome
-    ensures result.ambient_count == amb_count && result.axiom_count == ax_count {
+    ensures result.ambient_count == amb_count && result.axiom_count == ax_count
+{
     LocalCheckOutcome {
         status: status,
         rules_mask: rules_mask,
@@ -415,10 +431,11 @@ machine check_rule_assumption(
 ) -> LocalCheckOutcome
     requires amb_count <= ambient_roster.length
     requires local_count <= local.length
-    ensures result.ambient_count <= ambient_roster.length && result.axiom_count == ax_count {
+    ensures result.ambient_count <= ambient_roster.length && result.axiom_count == ax_count
+{
     let next_mask: u64 = rules_mask | RULE_BIT_ASSUMPTION;
     let index: u64 = step.primary as u64;
-    match index < ambient.length {
+    let outcome: LocalCheckOutcome = match index < ambient.length {
         true -> {
             let expected: u32 = ambient[index];
             match prop_eq(props, prop_children, expected, step.conclusion, pairs, prop_max_steps) {
@@ -446,7 +463,8 @@ machine check_rule_assumption(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_semantic_axiom(
@@ -462,10 +480,11 @@ machine check_rule_semantic_axiom(
     prop_max_steps: u64
 ) -> LocalCheckOutcome
     requires ax_count <= axiom_roster.length
-    ensures result.ambient_count == amb_count && result.axiom_count <= axiom_roster.length {
+    ensures result.ambient_count == amb_count && result.axiom_count <= axiom_roster.length
+{
     let next_mask: u64 = rules_mask | RULE_BIT_SEMANTIC_AXIOM;
     let index: u64 = step.primary as u64;
-    match index < semantic_axioms.length {
+    let outcome: LocalCheckOutcome = match index < semantic_axioms.length {
         false -> local_outcome(TRAV_ERR_UNKNOWN_SEMANTIC_AXIOM, next_mask, amb_count, ax_count),
         true -> {
             let expected: u32 = semantic_axioms[index];
@@ -481,7 +500,8 @@ machine check_rule_semantic_axiom(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_conjunction_intro(
@@ -494,7 +514,7 @@ machine check_rule_conjunction_intro(
     prop_max_steps: u64
 ) -> u8 {
     let cid: u64 = step.conclusion as u64;
-    match cid >= props.length || props[cid].kind != PROP_KIND_CONJUNCTION {
+    let outcome: u8 = match cid >= props.length || props[cid].kind != PROP_KIND_CONJUNCTION {
         true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
         false -> {
             let concl: PropRecord = props[cid];
@@ -511,7 +531,8 @@ machine check_rule_conjunction_intro(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_indexed_child_prop(
@@ -527,7 +548,7 @@ machine check_rule_indexed_child_prop(
 ) -> u8 {
     let byte_length: u64 = container.right_or_len as u64;
     let start: u64 = container.left_or_start as u64;
-    match index >= byte_length || start > prop_children.length {
+    let outcome: u8 = match index >= byte_length || start > prop_children.length {
         true -> unknown_err,
         false -> {
             let tail: @[u32] = prop_children[start..prop_children.length];
@@ -540,7 +561,8 @@ machine check_rule_indexed_child_prop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_conjunction_elim(
@@ -552,7 +574,7 @@ machine check_rule_conjunction_elim(
     prop_max_steps: u64
 ) -> u8 {
     let conj_node: u64 = step.primary as u64;
-    match conj_node >= steps.length {
+    let outcome: u8 = match conj_node >= steps.length {
         true -> TRAV_ERR_INVALID_NODE,
         false -> {
             let p_id: u64 = steps[conj_node].conclusion as u64;
@@ -572,7 +594,8 @@ machine check_rule_conjunction_elim(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_disjunction_intro(
@@ -585,7 +608,7 @@ machine check_rule_disjunction_intro(
 ) -> u8 {
     let c_id: u64 = step.conclusion as u64;
     let d_node: u64 = step.primary as u64;
-    match c_id >= props.length || d_node >= steps.length || props[c_id].kind != PROP_KIND_DISJUNCTION {
+    transition c_id >= props.length || d_node >= steps.length || props[c_id].kind != PROP_KIND_DISJUNCTION {
         true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
         false ->
             check_rule_indexed_child_prop(
@@ -612,7 +635,7 @@ machine check_rule_disjunction_elim(
     prop_max_steps: u64
 ) -> u8 {
     let d_node: u64 = step.primary as u64;
-    match d_node >= steps.length {
+    let outcome: u8 = match d_node >= steps.length {
         true -> TRAV_ERR_INVALID_NODE,
         false -> {
             let p_id: u64 = steps[d_node].conclusion as u64;
@@ -634,7 +657,8 @@ machine check_rule_disjunction_elim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_rule_implication_intro(
@@ -647,14 +671,15 @@ machine check_rule_implication_intro(
 ) -> u8 {
     let c_id: u64 = step.conclusion as u64;
     let body_node: u64 = step.primary as u64;
-    match c_id >= props.length || body_node >= steps.length || props[c_id].kind != PROP_KIND_IMPLICATION {
+    let outcome: u8 = match c_id >= props.length || body_node >= steps.length || props[c_id].kind != PROP_KIND_IMPLICATION {
         true -> TRAV_ERR_RULE_CONCLUSION_MISMATCH,
         false ->
             match prop_eq(props, prop_children, steps[body_node].conclusion, props[c_id].right_or_len, pairs, prop_max_steps) {
                 true -> TRAV_OK,
                 false -> TRAV_ERR_IMPLICATION_CONCLUSION_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 machine check_rule_implication_elim(
@@ -667,7 +692,7 @@ machine check_rule_implication_elim(
 ) -> u8 {
     let imp_node: u64 = step.primary as u64;
     let prem_node: u64 = step.secondary as u64;
-    match imp_node >= steps.length || prem_node >= steps.length {
+    let outcome: u8 = match imp_node >= steps.length || prem_node >= steps.length {
         true -> TRAV_ERR_INVALID_NODE,
         false -> {
             let imp_id: u64 = steps[imp_node].conclusion as u64;
@@ -686,7 +711,8 @@ machine check_rule_implication_elim(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_step_locally(
@@ -710,9 +736,10 @@ machine check_step_locally(
     requires amb_count <= ambient_roster.length
     requires ax_count <= axiom_roster.length
     requires local_count <= local.length
-    ensures result.ambient_count <= ambient_roster.length && result.axiom_count <= axiom_roster.length {
+    ensures result.ambient_count <= ambient_roster.length && result.axiom_count <= axiom_roster.length
+{
     let nid: u64 = node_id as u64;
-    match nid >= steps.length {
+    let outcome: LocalCheckOutcome = match nid >= steps.length {
         true -> local_outcome(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count),
         false -> {
             let step: ProofStep = steps[nid];
@@ -779,7 +806,8 @@ machine check_step_locally(
                 _ -> local_outcome(TRAV_ERR_INVALID_NODE, rules_mask, amb_count, ax_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_memo(
@@ -789,14 +817,15 @@ machine zero_memo(
 )
     requires count <= memo.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             memo[index] = ProofMemo::Fresh;
             zero_memo(memo, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 data ProofDagState [copy] {
@@ -843,10 +872,11 @@ machine step_dag_enter_rule(
     state: ProofDagState
 ) -> ProofDagState
     requires pending.length >= 4u64 && top <= pending.length - 4u64
-    requires state.uses_local_depth < 18446744073709551615u64 {
+    requires state.uses_local_depth < 18446744073709551615u64
+{
     mutable next: ProofDagState = state;
     next.uses_local_depth = state.uses_local_depth + 1u64;
-    match {
+    let outcome: ProofDagState = match {
         step.rule_kind == PROOF_RULE_ASSUMPTION || step.rule_kind == PROOF_RULE_SEMANTIC_AXIOM -> {
             next.sp = top + 1u64;
             next
@@ -927,7 +957,8 @@ machine step_dag_enter_rule(
             next
         },
         _ -> dag_state_fail(state, TRAV_ERR_INVALID_NODE)
-    }
+    };
+    outcome
 }
 
 machine step_dag_enter(
@@ -944,9 +975,10 @@ machine step_dag_enter(
     requires steps.length <= memo.length
     requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
     requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
-    requires top < pending.length {
+    requires top < pending.length
+{
     let nid: u64 = act.a as u64;
-    match nid >= steps.length {
+    let outcome: ProofDagState = match nid >= steps.length {
         true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
         false -> {
             let cur_scope: u32 = scope_stack[state.scope_depth - 1u64];
@@ -969,7 +1001,8 @@ machine step_dag_enter(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_post(
@@ -996,9 +1029,10 @@ machine step_dag_post(
     requires state.ax_count <= axiom_roster.length
     requires state.local_count <= local_assumptions.length
     requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
-    requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length {
+    requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
+{
     let nid: u64 = act.a as u64;
-    match nid >= steps.length || state.uses_local_depth <= 1u64 {
+    let outcome: ProofDagState = match nid >= steps.length || state.uses_local_depth <= 1u64 {
         true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
         false -> {
             let out: LocalCheckOutcome = check_step_locally(
@@ -1043,7 +1077,8 @@ machine step_dag_post(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_children(
@@ -1054,7 +1089,7 @@ machine step_dag_children(
     state: ProofDagState
 ) -> ProofDagState {
     mutable next: ProofDagState = state;
-    match act.b > 0u32 {
+    let outcome: ProofDagState = match act.b > 0u32 {
         false -> {
             next.sp = top;
             next
@@ -1085,7 +1120,8 @@ machine step_dag_children(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_cases(
@@ -1096,9 +1132,10 @@ machine step_dag_cases(
     act: PendingAction,
     state: ProofDagState
 ) -> ProofDagState
-    requires top < pending.length {
+    requires top < pending.length
+{
     let d_node: u64 = act.a as u64;
-    match d_node >= steps.length {
+    let outcome: ProofDagState = match d_node >= steps.length {
         true -> dag_state_fail(state, TRAV_ERR_INVALID_NODE),
         false -> {
             let p_id: u64 = steps[d_node].conclusion as u64;
@@ -1123,7 +1160,8 @@ machine step_dag_cases(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_branches(
@@ -1135,7 +1173,7 @@ machine step_dag_branches(
     state: ProofDagState
 ) -> ProofDagState {
     mutable next: ProofDagState = state;
-    match act.c > 0u32 {
+    let outcome: ProofDagState = match act.c > 0u32 {
         false -> {
             next.sp = top;
             next
@@ -1175,7 +1213,8 @@ machine step_dag_branches(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_push_assumption(
@@ -1185,7 +1224,7 @@ machine step_dag_push_assumption(
     act: PendingAction,
     state: ProofDagState
 ) -> ProofDagState {
-    match state.local_count >= local_assumptions.length || state.scope_depth >= scope_stack.length || state.next_scope == 4294967295u32 {
+    let outcome: ProofDagState = match state.local_count >= local_assumptions.length || state.scope_depth >= scope_stack.length || state.next_scope == 4294967295u32 {
         true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
         false -> {
             local_assumptions[state.local_count] = act.a;
@@ -1197,14 +1236,15 @@ machine step_dag_push_assumption(
             next.sp = top;
             next
         }
-    }
+    };
+    outcome
 }
 
 machine step_dag_pop_assumption(
     top: u64,
     state: ProofDagState
 ) -> ProofDagState {
-    match state.local_count == 0u64 || state.scope_depth <= 1u64 {
+    let outcome: ProofDagState = match state.local_count == 0u64 || state.scope_depth <= 1u64 {
         true -> dag_state_fail(state, TRAV_ERR_STACK_OVERFLOW),
         false -> {
             mutable next: ProofDagState = state;
@@ -1213,7 +1253,8 @@ machine step_dag_pop_assumption(
             next.sp = top;
             next
         }
-    }
+    };
+    outcome
 }
 
 machine verify_proof_dag_run(
@@ -1244,8 +1285,9 @@ machine verify_proof_dag_run(
     requires state.scope_depth >= 1u64 && state.scope_depth <= scope_stack.length
     requires state.uses_local_depth >= 1u64 && state.uses_local_depth <= uses_local_stack.length
     requires state.sp <= pending.length
-    terminates by remaining_steps {
-    transition state.sp > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: TraversalAcceptance = match state.sp > 0u64 && remaining_steps > 0u64 {
         true -> {
             let top: u64 = state.sp - 1u64;
             let act: PendingAction = pending[top];
@@ -1323,7 +1365,8 @@ machine verify_proof_dag_run(
                     traversal_from_state(dag_state_fail(state, final_status))
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Scoped postorder DAG verifier mirroring `traversal.rs::check_node` 1:1 over
@@ -1364,7 +1407,7 @@ public machine verify_proof_dag(
         visited_nodes: 0u64,
         memo_hits: 0u64
     };
-    match memo.length < steps.length || scope_stack.length == 0u64 || uses_local_stack.length == 0u64 || pending.length == 0u64 {
+    let outcome: TraversalAcceptance = match memo.length < steps.length || scope_stack.length == 0u64 || uses_local_stack.length == 0u64 || pending.length == 0u64 {
         true -> traversal_from_state(dag_state_fail(initial, TRAV_ERR_STACK_OVERFLOW)),
         false -> {
             scope_stack[0u64] = 0u32;
@@ -1393,5 +1436,6 @@ public machine verify_proof_dag(
                 prop_max_steps
             )
         }
-    }
+    };
+    outcome
 }

@@ -100,7 +100,7 @@ public machine classify_success_path(
     let is_word_read: bool8 = operation == FILESYSTEM_OPERATION_READ_FILE || operation == FILESYSTEM_OPERATION_READ_ALL || operation == FILESYSTEM_OPERATION_MEMORY_READ;
     let is_unit_operation: bool8 = operation == FILESYSTEM_OPERATION_WRITE_ALL || operation == FILESYSTEM_OPERATION_CREATE_DIRECTORY || operation == FILESYSTEM_OPERATION_CLOSE_FILE
         || operation == FILESYSTEM_OPERATION_MEMORY_WRITE;
-    match is_word_read && ok_field_count == 1u64 && first_field_is_word {
+    let outcome: u8 = match is_word_read && ok_field_count == 1u64 && first_field_is_word {
         true -> SUCCESS_PATH_WORD_FIELD,
         false ->
             match operation == FILESYSTEM_OPERATION_OPEN_FILE && ok_field_count == 1u64 && first_field_is_valid_file_handle {
@@ -111,7 +111,8 @@ public machine classify_success_path(
                         false -> 255u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine record_error_case(
@@ -120,7 +121,7 @@ machine record_error_case(
 ) -> FileErrorCases {
     let tag: u8 = candidate.name_tag;
     let id: u64 = candidate.case_identity;
-    match tag == ERROR_CASE_NAME_NOT_FOUND && (cases.present_mask & 1u16) == 0u16 {
+    let outcome: FileErrorCases = match tag == ERROR_CASE_NAME_NOT_FOUND && (cases.present_mask & 1u16) == 0u16 {
         true ->
             FileErrorCases {
                 not_found_case: id,
@@ -289,7 +290,8 @@ machine record_error_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_error_kind_cases(
@@ -300,14 +302,16 @@ machine scan_error_kind_cases(
 ) -> FileErrorCases
     requires candidate_count <= candidates.length
     requires candidate_index <= candidate_count
-    terminates by candidate_count - candidate_index {
-    match candidate_index < candidate_count {
+    terminates by candidate_count - candidate_index
+{
+    let outcome: FileErrorCases = match candidate_index < candidate_count {
         true -> {
             let next_cases: FileErrorCases = record_error_case(accumulated, candidates[candidate_index]);
             scan_error_kind_cases(candidates, candidate_count, candidate_index + 1u64, next_cases)
         },
         false -> accumulated
-    }
+    };
+    outcome
 }
 
 public machine admit_file_result(
@@ -319,10 +323,11 @@ public machine admit_file_result(
     error_candidates: @[ErrorKindCaseCandidate],
     error_candidate_count: u64
 ) -> FileResultAdmission
-    requires error_candidate_count <= error_candidates.length {
+    requires error_candidate_count <= error_candidates.length
+{
     let path_kind: u8 = classify_success_path(operation, ok_field_count, first_field_is_word, first_field_is_valid_file_handle);
     let needs_operand: bool8 = operation_requires_file_operand(operation);
-    match path_kind == 255u8 {
+    let outcome: FileResultAdmission = match path_kind == 255u8 {
         true ->
             FileResultAdmission {
                 status: FILE_RESULT_ADMIT_WRONG_SUCCESS_PAYLOAD,
@@ -359,14 +364,15 @@ public machine admit_file_result(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine select_file_error_case(
     cases: FileErrorCases,
     error_tag: u8
 ) -> u64 {
-    match error_tag == BUILD_FILE_ERROR_BAD_DESCRIPTOR {
+    let outcome: u64 = match error_tag == BUILD_FILE_ERROR_BAD_DESCRIPTOR {
         true -> cases.bad_descriptor_case,
         false ->
             match error_tag == BUILD_FILE_ERROR_NOT_FOUND {
@@ -401,5 +407,6 @@ public machine select_file_error_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

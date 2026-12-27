@@ -66,7 +66,7 @@ public machine row_create(
 ) -> RowCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<Selector>(capacity) {
+    let outcome: RowCreateOutcome = match |dyn|::allocate_zeroed::<Selector>(capacity) {
         |dyn|::CreateOutcome::Failed -> RowCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as selectors } ->
             RowCreateOutcome::Ok {
@@ -79,7 +79,8 @@ public machine row_create(
                     guard: zero_value::<|guards|::Test>()
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine row_release(
@@ -121,11 +122,11 @@ machine boolean_pattern(
     table: @|exprs|::ExpressionTable,
     pattern_expr: |rel|::PageHandle
 ) -> u8 {
-    transition pattern_expr.arena_index == 0u32 {
+    let outcome: u8 = match pattern_expr.arena_index == 0u32 {
         true -> 0u8,
         false -> {
             let expr_slot: u64 = (pattern_expr.arena_index - 1u32) as u64;
-            transition expr_slot < table.nodes.length {
+            match expr_slot < table.nodes.length {
                 false -> 0u8,
                 true -> {
                     let pattern_node: |exprs|::ExpressionNode = |exprs|::expr_nodes_get(table, expr_slot);
@@ -161,7 +162,8 @@ machine boolean_pattern(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A missing comparison must never turn an equality into a binding.
@@ -174,25 +176,26 @@ machine valid_fields(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining > 0 {
+    let outcome: bool8 = match remaining > 0 {
         false -> true,
         true -> {
             let at: u64 = match fields.start.arena_index > 0 {
                 true -> ((fields.start.arena_index - 1) as u64) + ((remaining - 1) as u64),
                 false -> table.match_fields.length
             };
-            transition fields.start.generation == generation && at < table.match_field_count as u64 && at < table.match_fields.length {
+            match fields.start.generation == generation && at < table.match_field_count as u64 && at < table.match_fields.length {
                 false -> false,
                 true -> {
                     let entry: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, at);
-                    transition tested || !(entry.action in |exprs|::MatchFieldAction::Equal) {
+                    match tested || !(entry.action in |exprs|::MatchFieldAction::Equal) {
                         true -> valid_fields(table, fields, generation, remaining - 1, tested),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine head_symbol(
@@ -200,7 +203,7 @@ public machine head_symbol(
     head: |rel|::PageHandle
 ) -> u32 {
     let id: u64 = head.arena_index as u64;
-    match id > 0 && id <= resolved.expr_syms.length {
+    transition id > 0 && id <= resolved.expr_syms.length {
         true -> |symbols|::expr_syms_get(resolved, id - 1),
         false -> 0
     }
@@ -216,14 +219,15 @@ public machine subject_at(
     let generation: u32 = subjects.start.generation;
     let at: u64 = slot(subjects.start, offset);
     let subject: |rel|::PageHandle = |trees|::subject_at(tables, dispatch.terminal, at);
-    transition {
+    let outcome: |rel|::PageHandle = match {
         first == 0 || offset >= subjects.count || offset > 4294967295u32 - first -> |rel|::PageHandle { .. },
         !valid(@tables.expressions, subject, generation) -> |rel|::PageHandle { .. },
         dispatch.terminal -> subject,
         at < tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, at).purpose in |exprs|::SubjectCapturePurpose::Match) ->
             subject,
         _ -> |rel|::PageHandle { .. }
-    }
+    };
+    outcome
 }
 
 // Transition subjects are expression handles. A destructure also has a
@@ -233,7 +237,7 @@ machine captures_subject(
     pattern: u64,
     subject: |rel|::PageHandle
 ) -> bool8 {
-    transition pattern < tables.statements.dispatches.patterns.length {
+    let outcome: bool8 = match pattern < tables.statements.dispatches.patterns.length {
         false -> false,
         true -> {
             let capture: |rel|::PageHandle = |flow|::disp_patterns_get(@tables.statements.dispatches, pattern).capture;
@@ -242,7 +246,8 @@ machine captures_subject(
             index > 0 && index <= tables.expressions.subjects.length && (|exprs|::expr_subjects_get(@tables.expressions, index - 1).purpose in |exprs|::SubjectCapturePurpose::Transition)
                 && saved.arena_index == subject.arena_index
         }
-    }
+    };
+    outcome
 }
 
 machine append_in(
@@ -323,7 +328,7 @@ machine slot(
     start: |rel|::PageHandle,
     offset: u32
 ) -> u64 {
-    match start.arena_index > 0 {
+    transition start.arena_index > 0 {
         true -> ((start.arena_index - 1) as u64) + (offset as u64),
         false -> |exprs|::MATCH_ARM_CAPACITY
     }
@@ -345,7 +350,7 @@ machine components_in(
     let generation: u32 = dispatch.subjects.start.generation;
     let id: u64 = slot(patterns.start, offset);
     let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, dispatch.terminal, id);
-    transition {
+    match {
         offset >= patterns.count || state.refusal != 0 -> {},
         patterns.start.arena_index == 0 || !entry.found -> {
             state.refusal = |ir|::LOWER_REFUSAL_INVALID_HANDLE;
@@ -389,7 +394,7 @@ machine components_in(
             };
             components_in(tables, resolved, typed, dispatch, patterns, offset + 1, selectors, state)
         }
-    }
+    };
 }
 
 machine established_in(
@@ -403,7 +408,7 @@ machine established_in(
 {
     let symbol: u32 = head_symbol(resolved, condition);
     let id: u64 = condition.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 || remaining > selectors.length || symbol == 0 || symbol as u64 > resolved.symbol_kind.length -> false,
         |symbols|::symbol_kind_get(resolved, (symbol - 1) as u64) != |symbols|::KIND_PARAMETER || id == 0 || id > table.nodes.length -> false,
         !(|exprs|::expr_nodes_get(table, id - 1) in |exprs|::ExpressionNode::Name) -> false,
@@ -417,12 +422,13 @@ machine established_in(
                 },
                 _ -> false
             };
-            transition known {
+            match known {
                 true -> true,
                 false -> established_in(table, resolved, condition, selectors, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Select the arm from its owning page without copying expressions or
@@ -443,10 +449,10 @@ machine arm_at(
     let at: u64 = slot(dispatch.arms.start, offset);
     let generation: u32 = dispatch.arms.start.generation;
     let invalid: Arm = Arm { .. };
-    transition {
+    let outcome: Arm = match {
         offset >= dispatch.arms.count -> invalid,
         !dispatch.terminal -> {
-            transition at < tables.expressions.arm_count as u64 && at < tables.expressions.arms.length {
+            match at < tables.expressions.arm_count as u64 && at < tables.expressions.arms.length {
                 false -> invalid,
                 true -> {
                     let arm: |exprs|::TableMatchArm = |exprs|::expr_arms_get(@tables.expressions, at);
@@ -467,7 +473,7 @@ machine arm_at(
                 |flow|::TransitionGuardNode::Always -> |rel|::PageHandle { .. },
                 |flow|::TransitionGuardNode::When { condition } -> condition
             };
-            transition {
+            match {
                 (arm.guard in |flow|::TransitionGuardNode::When) && guard.arena_index == 0 -> invalid,
                 arm.target.generation != generation || id == 0 || id > tables.statements.target_count as u64 || id > tables.statements.targets.length -> invalid,
                 _ -> {
@@ -483,7 +489,8 @@ machine arm_at(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 // Coverage may revisit an arm after the machine contracts have been read.
@@ -494,7 +501,7 @@ public machine patternless_guard(
     offset: u32
 ) -> |rel|::PageHandle {
     let arm: Arm = arm_at(tables, dispatch, offset);
-    match arm.valid && arm.patterns.count == 0 {
+    transition arm.valid && arm.patterns.count == 0 {
         true -> arm.guard,
         false -> |rel|::PageHandle { .. }
     }
@@ -593,7 +600,7 @@ machine first_boolean_in(
     selectors: @[Selector],
     count: u64
 ) -> u8 {
-    transition count > 0 && selectors.length > 0 {
+    let outcome: u8 = match count > 0 && selectors.length > 0 {
         false -> 0,
         true -> {
             let selector: Selector = selectors[0];
@@ -602,7 +609,8 @@ machine first_boolean_in(
                 _ -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boolean_decision_in(
@@ -612,11 +620,11 @@ public machine boolean_decision_in(
     count: u64
 ) -> bool8 {
     let tag: u8 = first_boolean_in(selectors, count);
-    transition dispatch.subjects.count == 1 && dispatch.arms.count == 2 && count == 1 && tag != 0 {
+    let outcome: bool8 = match dispatch.subjects.count == 1 && dispatch.arms.count == 2 && count == 1 && tag != 0 {
         false -> false,
         true -> {
             let other: Arm = arm_at(tables, dispatch, 1);
-            transition {
+            match {
                 !other.valid || (other.guard.arena_index != 0 && !true_guard(tables, dispatch, other.guard)) -> false,
                 other.patterns.count == 0 -> true,
                 other.patterns.count != 1 -> false,
@@ -633,7 +641,8 @@ public machine boolean_decision_in(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine boolean_decision(
@@ -702,14 +711,14 @@ machine clear_matrix_headers(
     requires used.length == assignment.length && index <= used.length
     terminates by used.length - index
 {
-    transition index < used.length {
+    match index < used.length {
         false -> {},
         true -> {
             used[index] = false;
             assignment[index] = 0u32;
             clear_matrix_headers(used, assignment, index + 1u64)
         }
-    }
+    };
 }
 
 machine check_coverage_small(
@@ -738,12 +747,12 @@ machine check_coverage_large(
     reaches |vm|::OsPageMemory
     terminates by enter as u64
 {
-    transition enter > 1u8 {
+    let outcome: u8 = match enter > 1u8 {
         true -> check_coverage_large(tables, resolved, typed, dispatch, budget, enter - 1u8),
         false -> {
             let subj_hint: u64 = (dispatch.subjects.count as u64) +| 64u64;
             let arm_hint: u64 = (dispatch.arms.count as u64) +| 256u64;
-            transition |coverage|::matrix_create(subj_hint, arm_hint) {
+            match |coverage|::matrix_create(subj_hint, arm_hint) {
                 |coverage|::MatrixCreateOutcome::Failed -> |ir|::LOWER_REFUSAL_CAPACITY,
                 |coverage|::MatrixCreateOutcome::Ok { matrix as created_matrix } -> {
                     mutable matrix: |coverage|::Matrix = move created_matrix;
@@ -774,7 +783,8 @@ machine check_coverage_large(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine closed_subject_in(
@@ -784,7 +794,7 @@ machine closed_subject_in(
     selectors: @[Selector],
     count: u64
 ) -> u8 {
-    transition dispatch.terminal && dispatch.subjects.count == 1 && count == 1 && first_boolean_in(selectors, count) != 0 {
+    let outcome: u8 = match dispatch.terminal && dispatch.subjects.count == 1 && count == 1 && first_boolean_in(selectors, count) != 0 {
         false -> 0,
         true -> {
             let arm: Arm = arm_at(tables, dispatch, offset);
@@ -793,7 +803,8 @@ machine closed_subject_in(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_small(
@@ -808,7 +819,7 @@ machine collect_small(
 ) -> u8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: u8 = match remaining == 0 {
         true -> |coverage|::complete_small(matrix, typed, resolved.symbol_count as u64, budget),
         false -> {
             read_small(tables, resolved, typed, dispatch, remaining - 1, row);
@@ -829,14 +840,15 @@ machine collect_small(
                 row.state.finite && row.state.count > 0 -> bind_small(tables, resolved, typed, dispatch, @row.selectors[..], row.state.count, matrix),
                 _ -> |ir|::LOWER_REFUSAL_NONE
             };
-            transition {
+            match {
                 refusal != 0 -> refusal,
                 literal != 0 && literal == first_boolean_in(@row.selectors[..], row.state.count) -> |ir|::LOWER_REFUSAL_NONE,
                 literal == 0 && row.state.count == 0 -> |ir|::LOWER_REFUSAL_NONE,
                 _ -> collect_small(tables, resolved, typed, dispatch, remaining - 1, row, matrix, budget)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_large(
@@ -852,7 +864,7 @@ machine collect_large(
 ) -> u8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: u8 = match remaining == 0 {
         true -> |coverage|::complete(matrix, typed, resolved.symbol_count as u64, budget),
         false -> {
             read_into(tables, resolved, typed, dispatch, remaining - 1, selectors, state);
@@ -872,14 +884,15 @@ machine collect_large(
                 state.finite && state.count > 0 -> bind_large(tables, resolved, typed, dispatch, @selectors[..], state.count, matrix),
                 _ -> |ir|::LOWER_REFUSAL_NONE
             };
-            transition {
+            match {
                 refusal != 0 -> refusal,
                 literal != 0 && literal == first_boolean_in(@selectors[..], state.count) -> |ir|::LOWER_REFUSAL_NONE,
                 literal == 0 && state.count == 0 -> |ir|::LOWER_REFUSAL_NONE,
                 _ -> collect_large(tables, resolved, typed, dispatch, remaining - 1, selectors, state, matrix, budget)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_guard_small(
@@ -893,7 +906,7 @@ machine bind_guard_small(
     requires axis <= |coverage|::SMALL_SUBJECTS
     terminates by |coverage|::SMALL_SUBJECTS - axis
 {
-    transition {
+    let outcome: u8 = match {
         axis >= |coverage|::SMALL_SUBJECTS -> |coverage|::RESULT_MATRIX_FULL,
         axis < matrix.meta.axes && !|guards|::same(table, resolved, typed, test, matrix.guards[axis]) ->
             bind_guard_small(table, resolved, typed, test, matrix, axis + 1),
@@ -906,7 +919,8 @@ machine bind_guard_small(
             };
             refusal
         }
-    }
+    };
+    outcome
 }
 
 machine bind_guard_large(
@@ -920,10 +934,10 @@ machine bind_guard_large(
     requires axis <= matrix.axes
     terminates by matrix.axes - axis
 {
-    transition axis < matrix.axes {
+    let outcome: u8 = match axis < matrix.axes {
         true -> {
             let guard_slice: @[|guards|::Test] = |dyn|::as_slice::<|guards|::Test>(@matrix.guards);
-            transition axis <= 4294967294u64 && axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
+            match axis <= 4294967294u64 && axis < guard_slice.length && |guards|::same(table, resolved, typed, test, guard_slice[axis]) {
                 true -> {
                     let refusal: u8 = |coverage|::constrain(matrix, axis as u32, 0, test.expected);
                     match refusal == 0 {
@@ -936,11 +950,11 @@ machine bind_guard_large(
             }
         },
         false -> {
-            transition axis >= 4294967295u64 || !|coverage|::matrix_ensure_subjects(matrix, axis + 1u64) {
+            match axis >= 4294967295u64 || !|coverage|::matrix_ensure_subjects(matrix, axis + 1u64) {
                 true -> |ir|::LOWER_REFUSAL_CAPACITY,
                 false -> {
                     let guard_slice: @mutable [|guards|::Test] = |dyn|::as_mut_slice::<|guards|::Test>(@mutable matrix.guards);
-                    transition axis < guard_slice.length {
+                    match axis < guard_slice.length {
                         false -> |ir|::LOWER_REFUSAL_CAPACITY,
                         true -> {
                             guard_slice[axis] = test;
@@ -955,7 +969,8 @@ machine bind_guard_large(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_small(
@@ -969,7 +984,7 @@ machine bind_small(
 ) -> u8
     terminates by remaining
 {
-    transition {
+    let outcome: u8 = match {
         remaining == 0 -> {
             |coverage|::end_row_small(matrix);
             |ir|::LOWER_REFUSAL_NONE
@@ -990,12 +1005,13 @@ machine bind_small(
                 },
                 _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
             };
-            transition refusal == 0 {
+            match refusal == 0 {
                 true -> bind_small(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
                 false -> refusal
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_large(
@@ -1009,7 +1025,7 @@ machine bind_large(
 ) -> u8
     terminates by remaining
 {
-    transition {
+    let outcome: u8 = match {
         remaining == 0 -> {
             |coverage|::end_row(matrix);
             |ir|::LOWER_REFUSAL_NONE
@@ -1030,12 +1046,13 @@ machine bind_large(
                 },
                 _ -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION
             };
-            transition refusal == 0 {
+            match refusal == 0 {
                 true -> bind_large(tables, resolved, typed, dispatch, selectors, remaining - 1, matrix),
                 false -> refusal
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_fields_small(
@@ -1053,7 +1070,7 @@ machine bind_fields_small(
 {
     let test: |fields|::Test = |fields|::read(tables, resolved, typed, subject, condition, dispatch.arms.count);
     let axis: u64 = |coverage|::field_axis(@matrix.terms[..], matrix.meta.count, component, test.field, dispatch.subjects.count as u64);
-    transition {
+    let outcome: u8 = match {
         remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
         axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
         _ -> {
@@ -1065,12 +1082,13 @@ machine bind_fields_small(
                 ..
             };
             let status: u8 = |coverage|::bind_small(matrix, term, test.owner);
-            transition {
+            match {
                 status != 0 || test.rest.arena_index == 0 -> status,
                 _ -> bind_fields_small(tables, resolved, typed, dispatch, matrix, subject, component, test.rest, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_fields_large(
@@ -1095,7 +1113,7 @@ machine bind_fields_large(
         test.field,
         dispatch.subjects.count as u64
     );
-    transition {
+    let outcome: u8 = match {
         remaining == 0 || test.field == 0 || test.expected == 0 -> |ir|::LOWER_REFUSAL_INVALID_TRANSITION,
         axis >= 4294967295 -> |ir|::LOWER_REFUSAL_CAPACITY,
         _ -> {
@@ -1107,10 +1125,11 @@ machine bind_fields_large(
                 ..
             };
             let status: u8 = |coverage|::bind(matrix, term, test.owner);
-            transition {
+            match {
                 status != 0 || test.rest.arena_index == 0 -> status,
                 _ -> bind_fields_large(tables, resolved, typed, dispatch, matrix, subject, component, test.rest, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }

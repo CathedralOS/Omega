@@ -1,6 +1,6 @@
 machine choose(flag: bool8) -> u64
     ensures result == 16384u64 || result == 4096u64 {
-    match flag { true -> 16384u64, false -> 4096u64 }
+    transition flag { true -> 16384u64, false -> 4096u64 }
 }
 machine consume(size: u64) -> u8
     requires size == 8192u64 || size == 4096u64 { 42u8 }

@@ -9,8 +9,8 @@ machine suffix(offset: u64) -> bool8 {
     }
 }
 public machine main() crashes? Trap {
-    transition suffix(1) && !suffix(4) {
+    match suffix(1) && !suffix(4) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }

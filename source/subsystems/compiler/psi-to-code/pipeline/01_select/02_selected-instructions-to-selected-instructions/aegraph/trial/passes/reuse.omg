@@ -54,16 +54,18 @@ machine u64_is_sorted_loop(
     index: u64
 ) -> bool8
     requires byte_length <= items.length && index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length < 2u64 || index >= byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length < 2u64 || index >= byte_length - 1u64 {
         true -> true,
         _ -> {
-            transition items[index] <= items[index + 1u64] {
+            match items[index] <= items[index + 1u64] {
                 true -> u64_is_sorted_loop(items, byte_length, index + 1u64),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_sift_down(
@@ -72,9 +74,10 @@ machine u64_sift_down(
     root: u64
 )
     requires byte_length <= items.length && root < byte_length
-    terminates by byte_length - root {
+    terminates by byte_length - root
+{
     let tail_count: u64 = byte_length - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -89,7 +92,7 @@ machine u64_sift_down(
                 },
                 _ -> left
             };
-            transition best_child > root && byte_length - best_child < byte_length - root && items[root] < items[best_child] {
+            match best_child > root && byte_length - best_child < byte_length - root && items[root] < items[best_child] {
                 true -> {
                     let temporary: u64 = items[root];
                     items[root] = items[best_child];
@@ -99,7 +102,7 @@ machine u64_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine u64_heapify_loop(
@@ -108,15 +111,16 @@ machine u64_heapify_loop(
     remaining: u64
 )
     requires byte_length <= items.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         _ -> {
             let index: u64 = remaining - 1u64;
             u64_sift_down(items, byte_length, index);
             u64_heapify_loop(items, byte_length, index)
         }
-    }
+    };
 }
 
 machine u64_drain_heap_loop(
@@ -124,8 +128,9 @@ machine u64_drain_heap_loop(
     end: u64
 )
     requires end <= items.length
-    terminates by end {
-    transition end <= 1u64 {
+    terminates by end
+{
+    match end <= 1u64 {
         true -> {},
         _ -> {
             let last: u64 = end - 1u64;
@@ -135,13 +140,14 @@ machine u64_drain_heap_loop(
             u64_sift_down(items, last, 0u64);
             u64_drain_heap_loop(items, last)
         }
-    }
+    };
 }
 
 machine safe_half(
     count: u64
 ) -> u64
-    ensures result <= count {
+    ensures result <= count
+{
     let handle: u64 = count / 2u64;
     transition handle <= count {
         true -> handle,
@@ -153,11 +159,12 @@ public machine reuse_sort_u64_heapsort(
     items: @mutable [u64],
     byte_length: u64
 )
-    requires byte_length <= items.length {
-    transition byte_length <= 1u64 {
+    requires byte_length <= items.length
+{
+    match byte_length <= 1u64 {
         true -> {},
         _ -> {
-            transition u64_is_sorted_loop(items, byte_length, 0u64) {
+            match u64_is_sorted_loop(items, byte_length, 0u64) {
                 true -> {},
                 _ -> {
                     u64_heapify_loop(items, byte_length, safe_half(byte_length));
@@ -165,7 +172,7 @@ public machine reuse_sort_u64_heapsort(
                 }
             }
         }
-    }
+    };
 }
 
 machine contains_sorted_u64_loop(
@@ -175,20 +182,21 @@ machine contains_sorted_u64_loop(
     needle: u64
 ) -> bool8
     requires low_index <= items.length && remaining_span <= items.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= items.length - low_index {
+            match half_span < remaining_span && half_span <= items.length - low_index {
                 false -> false,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     let value: u64 = items[middle_index];
-                    transition value == needle {
+                    match value == needle {
                         true -> true,
                         _ -> {
-                            transition value < needle {
+                            match value < needle {
                                 true -> contains_sorted_u64_loop(items, middle_index + 1u64, (remaining_span - half_span) - 1u64, needle),
                                 _ -> contains_sorted_u64_loop(items, low_index, half_span, needle)
                             }
@@ -197,7 +205,8 @@ machine contains_sorted_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reuse_contains_sorted_u64(
@@ -205,7 +214,8 @@ public machine reuse_contains_sorted_u64(
     byte_length: u64,
     needle: u64
 ) -> bool8
-    requires byte_length <= items.length {
+    requires byte_length <= items.length
+{
     contains_sorted_u64_loop(items, 0u64, byte_length, needle)
 }
 
@@ -215,16 +225,18 @@ machine snapshots_is_sorted_loop(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition byte_length < 2u64 || index >= byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match byte_length < 2u64 || index >= byte_length - 1u64 {
         true -> true,
         _ -> {
-            transition rows[index].key.machine <= rows[index + 1u64].key.machine {
+            match rows[index].key.machine <= rows[index + 1u64].key.machine {
                 true -> snapshots_is_sorted_loop(rows, byte_length, index + 1u64),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine snapshots_sift_down(
@@ -233,9 +245,10 @@ machine snapshots_sift_down(
     root: u64
 )
     requires byte_length <= rows.length && root < byte_length
-    terminates by byte_length - root {
+    terminates by byte_length - root
+{
     let tail_count: u64 = byte_length - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -250,7 +263,7 @@ machine snapshots_sift_down(
                 },
                 _ -> left
             };
-            transition best_child > root && byte_length - best_child < byte_length - root && rows[root].key.machine < rows[best_child].key.machine {
+            match best_child > root && byte_length - best_child < byte_length - root && rows[root].key.machine < rows[best_child].key.machine {
                 true -> {
                     let temporary: ReuseSnapshot = rows[root];
                     rows[root] = rows[best_child];
@@ -260,7 +273,7 @@ machine snapshots_sift_down(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine snapshots_heapify_loop(
@@ -269,15 +282,16 @@ machine snapshots_heapify_loop(
     remaining: u64
 )
     requires byte_length <= rows.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         _ -> {
             let index: u64 = remaining - 1u64;
             snapshots_sift_down(rows, byte_length, index);
             snapshots_heapify_loop(rows, byte_length, index)
         }
-    }
+    };
 }
 
 machine snapshots_drain_heap_loop(
@@ -285,8 +299,9 @@ machine snapshots_drain_heap_loop(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
-    transition end <= 1u64 {
+    terminates by end
+{
+    match end <= 1u64 {
         true -> {},
         _ -> {
             let last: u64 = end - 1u64;
@@ -296,18 +311,19 @@ machine snapshots_drain_heap_loop(
             snapshots_sift_down(rows, last, 0u64);
             snapshots_drain_heap_loop(rows, last)
         }
-    }
+    };
 }
 
 public machine reuse_sort_snapshots_heapsort(
     rows: @mutable [ReuseSnapshot],
     byte_length: u64
 )
-    requires byte_length <= rows.length {
-    transition byte_length <= 1u64 {
+    requires byte_length <= rows.length
+{
+    match byte_length <= 1u64 {
         true -> {},
         _ -> {
-            transition snapshots_is_sorted_loop(rows, byte_length, 0u64) {
+            match snapshots_is_sorted_loop(rows, byte_length, 0u64) {
                 true -> {},
                 _ -> {
                     snapshots_heapify_loop(rows, byte_length, safe_half(byte_length));
@@ -315,7 +331,7 @@ public machine reuse_sort_snapshots_heapsort(
                 }
             }
         }
-    }
+    };
 }
 
 machine compact_non_excluded_loop(
@@ -328,13 +344,14 @@ machine compact_non_excluded_loop(
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded.length && write_idx <= read_idx && read_idx <= row_count
     ensures result <= row_count
-    terminates by row_count - read_idx {
-    transition read_idx >= row_count {
+    terminates by row_count - read_idx
+{
+    let outcome: u64 = match read_idx >= row_count {
         true -> write_idx,
         _ -> {
             let row: ReuseSnapshot = rows[read_idx];
             let is_excluded: bool8 = reuse_contains_sorted_u64(excluded, excluded_len, row.key.machine);
-            transition is_excluded {
+            match is_excluded {
                 true -> compact_non_excluded_loop(rows, row_count, excluded, excluded_len, read_idx + 1u64, write_idx),
                 _ -> {
                     rows[write_idx] = row;
@@ -342,7 +359,8 @@ machine compact_non_excluded_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reuse_prepare_into(
@@ -352,7 +370,8 @@ public machine reuse_prepare_into(
     excluded_len: u64
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded_machines.length
-    ensures result <= row_count {
+    ensures result <= row_count
+{
     reuse_sort_u64_heapsort(excluded_machines, excluded_len);
     let kept: u64 = retain_if_excluded(rows, row_count, excluded_machines, excluded_len);
     reuse_sort_snapshots_heapsort(rows, kept);
@@ -366,7 +385,8 @@ machine retain_if_excluded(
     excluded_len: u64
 ) -> u64
     requires row_count <= rows.length && excluded_len <= excluded.length
-    ensures result <= row_count {
+    ensures result <= row_count
+{
     transition excluded_len == 0u64 {
         true -> row_count,
         _ -> compact_non_excluded_loop(rows, row_count, excluded, excluded_len, 0u64, 0u64)
@@ -382,23 +402,25 @@ machine partition_point_loop(
 ) -> u64
     requires row_count <= rows.length && low_index <= row_count && remaining_span <= row_count - low_index
     ensures result <= row_count
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         _ -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= row_count - low_index {
+            match half_span < remaining_span && half_span <= row_count - low_index {
                 false -> low_index,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition rows[middle_index].key.machine < machine_id {
+                    match rows[middle_index].key.machine < machine_id {
                         true -> partition_point_loop(rows, row_count, middle_index + 1u64, (remaining_span - half_span) - 1u64, machine_id),
                         _ -> partition_point_loop(rows, row_count, low_index, half_span, machine_id)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reuse_partition_point(
@@ -407,7 +429,8 @@ public machine reuse_partition_point(
     machine_id: u64
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= row_count {
+    ensures result <= row_count
+{
     partition_point_loop(rows, row_count, 0u64, row_count, machine_id)
 }
 
@@ -418,15 +441,16 @@ machine lookup_scan_machine_loop(
     query: ReuseSnapshotKey
 ) -> ReuseLookupResult
     requires row_count <= rows.length && entry_index <= row_count
-    terminates by row_count - entry_index {
-    transition entry_index >= row_count {
+    terminates by row_count - entry_index
+{
+    let outcome: ReuseLookupResult = match entry_index >= row_count {
         true -> ReuseLookupResult { index: 0u64, output_sig: 0u64, hit: false, changed: false },
         _ -> {
             let row: ReuseSnapshot = rows[entry_index];
-            transition row.key.machine != query.machine {
+            match row.key.machine != query.machine {
                 true -> ReuseLookupResult { index: 0u64, output_sig: 0u64, hit: false, changed: false },
                 _ -> {
-                    transition reuse_snapshot_key_eq(row.key, query) {
+                    match reuse_snapshot_key_eq(row.key, query) {
                         true -> ReuseLookupResult {
                                 index: entry_index,
                                 output_sig: row.output_sig,
@@ -438,7 +462,8 @@ machine lookup_scan_machine_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bump_counter(
@@ -456,11 +481,12 @@ public machine reuse_lookup(
     query: ReuseSnapshotKey,
     counters: @mutable ReuseCounters
 ) -> ReuseLookupResult
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     counters.eligible = row_count;
     let start: u64 = reuse_partition_point(rows, row_count, query.machine);
     let outcome: ReuseLookupResult = lookup_scan_machine_loop(rows, row_count, start, query);
-    transition outcome.hit {
+    let selected_outcome: ReuseLookupResult = match outcome.hit {
         true -> {
             counters.reused = bump_counter(counters.reused);
             outcome
@@ -469,7 +495,8 @@ public machine reuse_lookup(
             counters.recomputed = bump_counter(counters.recomputed);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine reuse_capture_into(
@@ -481,15 +508,17 @@ public machine reuse_capture_into(
     changed: bool8
 ) -> u64
     requires row_count <= rows.length
-    ensures result <= rows.length {
+    ensures result <= rows.length
+{
     let effective_cap: u64 = min_u64(capacity_cap, REUSE_MAX_SNAPSHOTS);
-    transition row_count < effective_cap && row_count < rows.length {
+    let outcome: u64 = match row_count < effective_cap && row_count < rows.length {
         true -> {
             rows[row_count] = ReuseSnapshot { key: key, output_sig: output_sig, changed: changed };
             row_count + 1u64
         },
         _ -> row_count
-    }
+    };
+    outcome
 }
 
 machine min_u64(

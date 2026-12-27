@@ -71,39 +71,44 @@ machine cmp_u64(
     left: u64,
     right: u64
 ) -> i8
-    reaches none {
-    match left < right {
+    reaches none
+{
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false ->
             match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u8(
     first_byte: u8,
     byte: u8
 ) -> i8
-    reaches none {
-    match first_byte < byte {
+    reaches none
+{
+    let outcome: i8 = match first_byte < byte {
         true -> -1i8,
         false ->
             match first_byte > byte {
                 true -> 1i8,
                 false -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 public machine claim_projection_cmp(
     left: ContentClaimProjection,
     right: ContentClaimProjection
 ) -> i8
-    reaches none {
+    reaches none
+{
     let c1: i8 = cmp_u64(left.claim, right.claim);
-    match c1 != 0i8 {
+    let outcome: i8 = match c1 != 0i8 {
         true -> c1,
         false -> {
             let c2: i8 = cmp_u64(left.projection, right.projection);
@@ -118,16 +123,18 @@ public machine claim_projection_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine address_transport_cmp(
     left: ContentBackingAddressTransport,
     right: ContentBackingAddressTransport
 ) -> i8
-    reaches none {
+    reaches none
+{
     let c1: i8 = cmp_u64(left.in_claim, right.in_claim);
-    match c1 != 0i8 {
+    let outcome: i8 = match c1 != 0i8 {
         true -> c1,
         false -> {
             let c2: i8 = cmp_u64(left.in_place_root, right.in_place_root);
@@ -142,15 +149,17 @@ public machine address_transport_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine canonicalize_conservation(
     count: ContentConservationPair
 ) -> ContentConservationPair
-    reaches none {
+    reaches none
+{
     let swap: bool8 = count.left_proj > count.right_proj || (count.left_proj == count.right_proj && count.left_root > count.right_root);
-    match swap {
+    transition swap {
         true ->
             ContentConservationPair {
                 algebra: count.algebra,
@@ -170,15 +179,17 @@ machine lookup_place_map_loop(
 ) -> u64
     requires index <= mapping.length
     reaches none
-    terminates by mapping.length - index {
-    match index >= mapping.length {
+    terminates by mapping.length - index
+{
+    let outcome: u64 = match index >= mapping.length {
         true -> root,
         false ->
             match mapping[index].old_root == root {
                 true -> mapping[index].new_root,
                 false -> lookup_place_map_loop(mapping, root, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine map_projections_loop(
@@ -188,7 +199,8 @@ machine map_projections_loop(
 )
     requires index <= projs.length
     reaches none
-    terminates by projs.length - index {
+    terminates by projs.length - index
+{
     match index >= projs.length {
         true -> {},
         false -> {
@@ -196,7 +208,7 @@ machine map_projections_loop(
             projs[index].place_root = lookup_place_map_loop(mapping, old_root, 0u64);
             map_projections_loop(projs, mapping, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_projs(
@@ -206,9 +218,10 @@ machine sift_down_projs(
 )
     requires heap_len <= projs.length && root < heap_len
     reaches none
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -233,7 +246,7 @@ machine sift_down_projs(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_projs(
@@ -243,7 +256,8 @@ machine heapify_projs(
 )
     requires byte_length <= projs.length && remaining <= byte_length
     reaches none
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -251,7 +265,7 @@ machine heapify_projs(
             sift_down_projs(projs, root, byte_length);
             heapify_projs(projs, byte_length, root)
         }
-    }
+    };
 }
 
 machine drain_heap_projs(
@@ -260,7 +274,8 @@ machine drain_heap_projs(
 )
     requires heap_len <= projs.length
     reaches none
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -271,13 +286,14 @@ machine drain_heap_projs(
             sift_down_projs(projs, 0u64, last);
             drain_heap_projs(projs, last)
         }
-    }
+    };
 }
 
 machine heapsort_projs(
     projs: @mutable [ContentClaimProjection]
 )
-    reaches none {
+    reaches none
+{
     let byte_length: u64 = projs.length;
     match byte_length <= 1u64 {
         true -> {},
@@ -285,7 +301,7 @@ machine heapsort_projs(
             heapify_projs(projs, byte_length, byte_length / 2u64);
             drain_heap_projs(projs, byte_length)
         }
-    }
+    };
 }
 
 machine map_addrs_loop(
@@ -295,7 +311,8 @@ machine map_addrs_loop(
 )
     requires index <= addrs.length
     reaches none
-    terminates by addrs.length - index {
+    terminates by addrs.length - index
+{
     match index >= addrs.length {
         true -> {},
         false -> {
@@ -305,7 +322,7 @@ machine map_addrs_loop(
             addrs[index].out_place_root = lookup_place_map_loop(mapping, out_r, 0u64);
             map_addrs_loop(addrs, mapping, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_addrs(
@@ -315,9 +332,10 @@ machine sift_down_addrs(
 )
     requires heap_len <= addrs.length && root < heap_len
     reaches none
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -342,7 +360,7 @@ machine sift_down_addrs(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_addrs(
@@ -352,7 +370,8 @@ machine heapify_addrs(
 )
     requires byte_length <= addrs.length && remaining <= byte_length
     reaches none
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -360,7 +379,7 @@ machine heapify_addrs(
             sift_down_addrs(addrs, root, byte_length);
             heapify_addrs(addrs, byte_length, root)
         }
-    }
+    };
 }
 
 machine drain_heap_addrs(
@@ -369,7 +388,8 @@ machine drain_heap_addrs(
 )
     requires heap_len <= addrs.length
     reaches none
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -380,13 +400,14 @@ machine drain_heap_addrs(
             sift_down_addrs(addrs, 0u64, last);
             drain_heap_addrs(addrs, last)
         }
-    }
+    };
 }
 
 machine heapsort_addrs(
     addrs: @mutable [ContentBackingAddressTransport]
 )
-    reaches none {
+    reaches none
+{
     let byte_length: u64 = addrs.length;
     match byte_length <= 1u64 {
         true -> {},
@@ -394,7 +415,7 @@ machine heapsort_addrs(
             heapify_addrs(addrs, byte_length, byte_length / 2u64);
             drain_heap_addrs(addrs, byte_length)
         }
-    }
+    };
 }
 
 machine projs_is_sorted(
@@ -403,15 +424,17 @@ machine projs_is_sorted(
 ) -> bool8
     requires index <= projs.length
     reaches none
-    terminates by projs.length - index {
-    match index == 0u64 || index >= projs.length {
+    terminates by projs.length - index
+{
+    let outcome: bool8 = match index == 0u64 || index >= projs.length {
         true -> true,
         false ->
             match claim_projection_cmp(projs[index - 1u64], projs[index]) > 0i8 {
                 true -> false,
                 false -> projs_is_sorted(projs, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine addrs_is_sorted(
@@ -420,15 +443,17 @@ machine addrs_is_sorted(
 ) -> bool8
     requires index <= addrs.length
     reaches none
-    terminates by addrs.length - index {
-    match index == 0u64 || index >= addrs.length {
+    terminates by addrs.length - index
+{
+    let outcome: bool8 = match index == 0u64 || index >= addrs.length {
         true -> true,
         false ->
             match address_transport_cmp(addrs[index - 1u64], addrs[index]) > 0i8 {
                 true -> false,
                 false -> addrs_is_sorted(addrs, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Remap every active row in place. A change of roots can reverse the
@@ -441,7 +466,8 @@ public machine content_derivation_map_places(
     addresses: @mutable [ContentBackingAddressTransport],
     mapping: @[PlaceRemap]
 )
-    reaches none {
+    reaches none
+{
     let old_l: u64 = conservation.left_root;
     let old_r: u64 = conservation.right_root;
     conservation.left_root = lookup_place_map_loop(mapping, old_l, 0u64);
@@ -481,7 +507,8 @@ public machine crash_contract_covers_routes(
     count: OperationCrashContractHeader,
     required_mask: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let covered: u32 = count.published_routes_mask | count.crash_continuations_mask;
     (required_mask & covered) == required_mask
 }
@@ -506,9 +533,10 @@ public machine recursive_call_site_cmp(
     left: ProofRecursiveCallSite,
     right: ProofRecursiveCallSite
 ) -> i8
-    reaches none {
+    reaches none
+{
     let c1: i8 = cmp_u8(left.kind, right.kind);
-    match c1 != 0i8 {
+    let outcome: i8 = match c1 != 0i8 {
         true -> c1,
         false -> {
             let c2: i8 = cmp_u64(left.state_identity as u64, right.state_identity as u64);
@@ -528,15 +556,17 @@ public machine recursive_call_site_cmp(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recursive_edge_is_strictly_decreasing(
     ranking_relation: u8,
     edge: ProofRecursiveEdgeHeader
 ) -> bool8
-    reaches none {
-    match ranking_relation {
+    reaches none
+{
+    transition ranking_relation {
         0u8 -> edge.strict_member_depth > 0u32,
         1u8 -> edge.strict_member_depth > 0u32,
         _ -> false
@@ -591,7 +621,8 @@ public machine theorem_application_arity_matches(
     contract: TheoremContractHeader,
     app: TheoremApplicationHeader
 ) -> bool8
-    reaches none {
+    reaches none
+{
     app.arg_count == contract.parameter_count && app.data_arg_count == contract.data_subject_count && app.requirement_count == contract.requires_count
         && app.instantiation_count == contract.proof_parameter_count
 }

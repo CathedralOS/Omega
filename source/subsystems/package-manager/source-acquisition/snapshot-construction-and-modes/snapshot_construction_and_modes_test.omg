@@ -8,7 +8,8 @@ public trait SnapshotConstructionAndModesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_snapshot_directory_open_first_and_root_borrow()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let outcomes_existing: [u64; 2] = [|scm|::OPEN_OK, |scm|::OPEN_OK];
 
     // Root-level file/symlink borrows root directly with 0 syscalls
@@ -48,7 +50,8 @@ public machine test_snapshot_directory_open_first_and_root_borrow()
 
 public machine test_canonical_snapshot_directory_and_file_modes()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|scm|::snapshot_file_target_mode(false) == |scm|::CANONICAL_FILE_RO_MODE);
     assert_true(|scm|::snapshot_file_target_mode(true) == |scm|::CANONICAL_FILE_EXEC_MODE);
 
@@ -68,7 +71,8 @@ public machine test_canonical_snapshot_directory_and_file_modes()
 
 public machine test_snapshot_tree_verification_metadata_reuse_and_drift()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|scm|::SnapshotTreeEntry; 3] = [
         |scm|::SnapshotTreeEntry {
             kind: |scm|::ENTRY_DIR,
@@ -123,14 +127,15 @@ machine fill_outcomes_ok_loop(
     requires index <=
     outcomes.length
     terminates by
-    outcomes.length - index {
-    transition (index >= outcomes.length) {
+    outcomes.length - index
+{
+    match (index >= outcomes.length) {
         true -> {},
         false -> {
             outcomes[index] = |scm|::OPEN_OK;
             fill_outcomes_ok_loop(outcomes, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_valid_tree_entries_loop(
@@ -138,8 +143,9 @@ machine fill_valid_tree_entries_loop(
     index: u64
 )
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    match (index >= entries.length) {
         true -> {},
         false -> {
             let remaining: u64 = index % 3u64;
@@ -169,12 +175,13 @@ machine fill_valid_tree_entries_loop(
             entries[index] = entry;
             fill_valid_tree_entries_loop(entries, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_parent_plan_and_tree_modes_48()
     satisfies SnapshotConstructionAndModesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 32 nested directory components (> legacy 4-component cap): 1 clone + 30 OPEN_OK + 2 OPEN_NOT_FOUND (2 * 3) = 37 syscalls
     mutable outcomes: [u64; 32];
     fill_outcomes_ok_loop(@mutable outcomes[..], 0u64);

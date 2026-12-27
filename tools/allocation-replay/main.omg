@@ -62,24 +62,37 @@ machine number(
         requires depth <= 10u64
         terminates by 10u64 - depth {
         transition index >= line.length || depth >= 10u64 {
-            true -> {
+            true -> digits_finish(cursor, depth),
+            false -> digits_advance(line, cursor, index, value, depth)
+        }
+
+        machine digits_finish(cursor: @mutable Cursor, depth: u64) -> u64
+        requires depth <= 10u64
+        terminates by 10u64 - depth {
                 cursor.failed = true;
                 cursor.separator = 0u8;
                 0u64
-            },
-            false -> {
+            }
+
+        machine digits_advance(line: @[u8], cursor: @mutable Cursor, index: u64, value: u64, depth: u64) -> u64
+        requires depth <= 10u64
+        terminates by 10u64 - depth {
                 let byte: u8 = line[index];
                 transition byte >= 48u8 && byte <= 57u8 {
                     true -> digits(line, cursor, index + 1u64, value *% 10u64 +% ((byte - 48u8) as u64), depth + 1u64),
-                    false -> {
+                    false -> digits_step_2(cursor, index, value, depth, byte)
+                }
+
+                machine digits_step_2(cursor: @mutable Cursor, index: u64, value: u64, depth: u64, byte: u8) -> u64
+        requires depth <= 10u64
+        terminates by 10u64 - depth
+                    requires !(byte >= 48u8 && byte <= 57u8) {
                         cursor.position = index + 1u64;
                         cursor.separator = byte;
                         cursor.failed = cursor.failed || depth == 0u64;
                         value
                     }
-                }
             }
-        }
     }
 }
 
@@ -95,11 +108,16 @@ machine lookup(
     transition index < ids.length {
         false -> 64u64,
         true ->
-            match ids[index] == value {
+            lookup_advance(ids, value, index)
+    }
+
+    machine lookup_advance(ids: @[u64], value: u64, index: u64) -> u64
+    requires index <= ids.length
+    terminates by ids.length - index
+        requires index < ids.length { transition ids[index] == value {
                 true -> index,
                 false -> lookup(ids, value, index + 1u64)
-            }
-    }
+            } }
 }
 
 // Parse a `.`-separated bitmask into `u64`. When `ids` is empty (while parsing
@@ -115,41 +133,67 @@ machine mask(
     terminates by remaining {
     let index: u64 = cursor.position;
     transition index < line.length && remaining > 0u64 {
-        false -> {
+        false -> mask_finish(line, cursor, remaining, index),
+        true -> mask_advance(line, cursor, ids, bits, remaining, index)
+    }
+
+    machine mask_finish(line: @[u8], cursor: @mutable Cursor, remaining: u64, index: u64) -> u64
+    terminates by remaining
+        requires !(index < line.length && remaining > 0u64) {
             cursor.failed = true;
             0u64
-        },
-        true -> {
+        }
+
+    machine mask_advance(line: @[u8], cursor: @mutable Cursor, ids: @[u64], bits: u64, remaining: u64, index: u64) -> u64
+    terminates by remaining
+        requires index < line.length && remaining > 0u64 {
             let byte: u8 = line[index];
             transition bits == 0u64 && (byte == 58u8 || byte == 32u8 || byte == 44u8) {
-                true -> {
+                true -> mask_step_2(line, cursor, remaining, index, byte),
+                false -> mask_step_3(line, cursor, ids, bits, remaining, index)
+            }
+
+            machine mask_step_2(line: @[u8], cursor: @mutable Cursor, remaining: u64, index: u64, byte: u8) -> u64
+    terminates by remaining
+        requires index < line.length && remaining > 0u64 {
                     cursor.position = index + 1u64;
                     cursor.separator = byte;
                     0u64
-                },
-                false -> {
+                }
+
+            machine mask_step_3(line: @[u8], cursor: @mutable Cursor, ids: @[u64], bits: u64, remaining: u64, index: u64) -> u64
+    terminates by remaining
+        requires index < line.length && remaining > 0u64 {
                     let value: u64 = number(line, cursor);
                     let view: u64 = match ids.length == 0u64 {
                         true -> value,
                         false -> lookup(ids, value, 0u64)
                     };
                     transition view < 64u64 {
-                        false -> {
+                        false -> mask_step_4(line, cursor, remaining, index, view),
+                        true -> mask_step_5(line, cursor, ids, bits, remaining, index, view)
+                    }
+
+                    machine mask_step_4(line: @[u8], cursor: @mutable Cursor, remaining: u64, index: u64, view: u64) -> u64
+    terminates by remaining
+        requires index < line.length && remaining > 0u64
+                        requires view >= 64u64 {
                             cursor.failed = true;
                             0u64
-                        },
-                        true -> {
+                        }
+
+                    machine mask_step_5(line: @[u8], cursor: @mutable Cursor, ids: @[u64], bits: u64, remaining: u64, index: u64, view: u64) -> u64
+    terminates by remaining
+        requires index < line.length && remaining > 0u64
+                        requires view < 64u64 {
                             let next: u64 = bits | (1u64 << view);
                             transition cursor.separator == 46u8 {
                                 true -> mask(line, cursor, ids, next, remaining - 1u64),
                                 false -> next
                             }
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine parse_views(
@@ -163,7 +207,13 @@ machine parse_views(
     terminates by 64u64 - index {
     transition index < ids.length && index < views.length && index < 64u64 {
         false -> 0u64,
-        true -> {
+        true -> parse_views_advance(line, cursor, ids, views, index)
+    }
+
+    machine parse_views_advance(line: @[u8], cursor: @mutable Cursor, ids: @mutable [u64], views: @mutable [|exact|::ViewSpec], index: u64) -> u64
+    requires index <= 64u64
+    terminates by 64u64 - index
+        requires index < ids.length && index < views.length && index < 64u64 {
             let id: u64 = number(line, cursor);
             let valid_id: bool8 = cursor.separator == 58u8 && lookup(@ids[0u64..index], id, 0u64) == 64u64;
             let read: u64 = mask(line, cursor, @ids[0u64..0u64], 0u64, 64u64);
@@ -176,14 +226,19 @@ machine parse_views(
             transition valid_id && valid_read && valid_write && !cursor.failed {
                 false -> 0u64,
                 true ->
-                    match cursor.separator {
+                    parse_views_step_2(line, cursor, ids, views, index, valid_write, valid_read, valid_id)
+            }
+
+            machine parse_views_step_2(line: @[u8], cursor: @mutable Cursor, ids: @mutable [u64], views: @mutable [|exact|::ViewSpec], index: u64, valid_write: bool8, valid_read: bool8, valid_id: bool8) -> u64
+    requires index <= 64u64
+    terminates by 64u64 - index
+        requires index < ids.length && index < views.length && index < 64u64
+                requires valid_id && valid_read && valid_write && !cursor.failed { transition cursor.separator {
                         32u8 -> parse_views(line, cursor, ids, views, index + 1u64),
                         44u8 -> index + 1u64,
                         _ -> 0u64
-                    }
-            }
+                    } }
         }
-    }
 }
 
 machine parse_domains(
@@ -197,7 +252,13 @@ machine parse_domains(
     terminates by masks.length - index {
     transition index < masks.length {
         false -> 0u64,
-        true -> {
+        true -> parse_domains_advance(line, cursor, ids, masks, index)
+    }
+
+    machine parse_domains_advance(line: @[u8], cursor: @mutable Cursor, ids: @[u64], masks: @mutable [u64], index: u64) -> u64
+    requires index <= masks.length
+    terminates by masks.length - index
+        requires index < masks.length {
             masks[index] = mask(line, cursor, ids, 0u64, 64u64);
             transition cursor.separator {
                 32u8 -> parse_domains(line, cursor, ids, masks, index + 1u64),
@@ -205,7 +266,6 @@ machine parse_domains(
                 _ -> 0u64
             }
         }
-    }
 }
 
 machine parse_edges(
@@ -218,17 +278,41 @@ machine parse_edges(
     terminates by edges.length - index {
     let position: u64 = cursor.position;
     transition index == 0u64 && position < line.length && line[position] == 44u8 {
-        true -> {
+        true -> parse_edges_finish(line, cursor, edges, index, position),
+        false -> parse_edges_advance(line, cursor, edges, index, position)
+    }
+
+    machine parse_edges_finish(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+        requires index == 0u64 && position < line.length && line[position] == 44u8 {
             cursor.position = position + 1u64;
             0u64
-        },
-        false -> {
+        }
+
+    machine parse_edges_advance(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+        requires !(index == 0u64 && position < line.length && line[position] == 44u8) {
             transition index < edges.length {
-                false -> {
+                false -> parse_edges_step_2(line, cursor, edges, index, position),
+                true -> parse_edges_step_3(line, cursor, edges, index, position)
+            }
+
+            machine parse_edges_step_2(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
+                requires index >= edges.length {
                     cursor.failed = true;
                     0u64
-                },
-                true -> {
+                }
+
+            machine parse_edges_step_3(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
+                requires index < edges.length {
                     let left: u64 = number(line, cursor);
                     cursor.failed = cursor.failed || cursor.separator != 46u8;
                     let right: u64 = number(line, cursor);
@@ -236,15 +320,19 @@ machine parse_edges(
                     transition cursor.separator {
                         32u8 -> parse_edges(line, cursor, edges, index + 1u64),
                         44u8 -> index + 1u64,
-                        _ -> {
+                        _ -> parse_edges_step_4(line, cursor, edges, index, position)
+                    }
+
+                    machine parse_edges_step_4(line: @[u8], cursor: @mutable Cursor, edges: @mutable [|exact|::SolverEdge], index: u64, position: u64) -> u64
+    requires index <= edges.length
+    terminates by edges.length - index
+        requires !(index == 0u64 && position < line.length && line[position] == 44u8)
+                requires index < edges.length {
                             cursor.failed = true;
                             0u64
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine parse_homes(
@@ -258,7 +346,13 @@ machine parse_homes(
     terminates by homes.length - index {
     transition index < homes.length {
         false -> !cursor.failed && cursor.position == line.length && cursor.separator == 10u8,
-        true -> {
+        true -> parse_homes_advance(line, cursor, ids, homes, index)
+    }
+
+    machine parse_homes_advance(line: @[u8], cursor: @mutable Cursor, ids: @[u64], homes: @mutable [u64], index: u64) -> bool8
+    requires index <= homes.length
+    terminates by homes.length - index
+        requires index < homes.length {
             let id: u64 = number(line, cursor);
             homes[index] = lookup(ids, id, 0u64);
             transition cursor.separator == 46u8 || index + 1u64 == homes.length {
@@ -266,7 +360,6 @@ machine parse_homes(
                 true -> parse_homes(line, cursor, ids, homes, index + 1u64)
             }
         }
-    }
 }
 
 machine decimal(
@@ -305,7 +398,14 @@ machine report(
     reaches |process_authority|::StandardOutput {
     transition index < homes.length {
         false -> |console|::Console::write_byte(10i32),
-        true -> {
+        true -> report_advance(ids, homes, index)
+    }
+
+    machine report_advance(ids: @[u64], homes: @[u64], index: u64)
+    requires index <= homes.length
+    terminates by homes.length - index
+    reaches |process_authority|::StandardOutput
+        requires index < homes.length {
             let view: u64 = homes[index];
             match view < ids.length {
                 true -> {
@@ -323,7 +423,6 @@ machine report(
             };
             report(ids, homes, index + 1u64)
         }
-    }
 }
 
 // Count callee-saved register units used across `homes`; returns `u64::MAX`
@@ -338,14 +437,19 @@ machine saved_units(
     terminates by homes.length - index {
     transition index < homes.length {
         false -> |exact|::popcount_u64(saved),
-        true -> {
+        true -> saved_units_advance(views, homes, index, saved)
+    }
+
+    machine saved_units_advance(views: @[|exact|::ViewSpec], homes: @[u64], index: u64, saved: u64) -> u64
+    requires index <= homes.length
+    terminates by homes.length - index
+        requires index < homes.length {
             let view: u64 = homes[index];
             transition view < views.length {
                 false -> 18446744073709551615u64,
                 true -> saved_units(views, homes, index + 1u64, saved | views[view].saved_mask)
             }
         }
-    }
 }
 
 // Count copy edges whose endpoints received different homes; returns `u64::MAX`
@@ -360,19 +464,30 @@ machine broken_copies(
     terminates by copies.length - index {
     transition index < copies.length {
         false -> broken,
-        true -> {
+        true -> broken_copies_advance(copies, homes, index, broken)
+    }
+
+    machine broken_copies_advance(copies: @[|exact|::SolverEdge], homes: @[u64], index: u64, broken: u64) -> u64
+    requires index <= copies.length && broken <= index
+    terminates by copies.length - index
+        requires index < copies.length {
             let left: u64 = copies[index].left_domain;
             let right: u64 = copies[index].right_domain;
             transition left < homes.length && right < homes.length {
                 false -> 18446744073709551615u64,
                 true ->
-                    match homes[left] == homes[right] {
+                    broken_copies_step_2(copies, homes, index, broken, right, left)
+            }
+
+            machine broken_copies_step_2(copies: @[|exact|::SolverEdge], homes: @[u64], index: u64, broken: u64, right: u64, left: u64) -> u64
+    requires index <= copies.length && broken <= index
+    terminates by copies.length - index
+        requires index < copies.length
+                requires left < homes.length && right < homes.length { transition homes[left] == homes[right] {
                         true -> broken_copies(copies, homes, index + 1u64, broken),
                         false -> broken_copies(copies, homes, index + 1u64, broken + 1u64)
-                    }
-            }
+                    } }
         }
-    }
 }
 
 machine replay(
@@ -383,10 +498,10 @@ machine replay(
     reaches |process_authority|::StandardOutput + |vm|::OsPageMemory {
     mutable cursor: Cursor;
     let views: u64 = parse_views(@data_row.line[0u64..length], @mutable cursor, @mutable data_row.ids[..], @mutable data_row.views[..], 0u64);
-    transition views > 0u64 && views <= 64u64 {
+    let outcome: bool8 = match views > 0u64 && views <= 64u64 {
         false -> {
             // No views or domains in a function with no register assignments.
-            transition length == 6u64 && data_row.line[0] == 44u8 && data_row.line[1] == 44u8 && data_row.line[2] == 44u8 && data_row.line[3] == 44u8
+            match length == 6u64 && data_row.line[0] == 44u8 && data_row.line[1] == 44u8 && data_row.line[2] == 44u8 && data_row.line[3] == 44u8
                     && data_row.line[4] == 44u8 && data_row.line[5] == 10u8 {
                 true -> {
                     |console|::Console::write_line("0,0,");
@@ -400,7 +515,7 @@ machine replay(
             let edges: u64 = parse_edges(@data_row.line[0u64..length], @mutable cursor, @mutable data_row.conflicts[..], 0u64);
             let early: u64 = parse_edges(@data_row.line[0u64..length], @mutable cursor, @mutable data_row.early[..], 0u64);
             let copies: u64 = parse_edges(@data_row.line[0u64..length], @mutable cursor, @mutable data_row.copies[..], 0u64);
-            transition count > 0u64 && count <= 1024u64 && edges <= 4096u64 && early <= 4096u64 && copies <= 1024u64 && parse_homes(
+            match count > 0u64 && count <= 1024u64 && edges <= 4096u64 && early <= 4096u64 && copies <= 1024u64 && parse_homes(
                     @data_row.line[0u64..length],
                     @mutable cursor,
                     @data_row.ids[0u64..views],
@@ -430,7 +545,8 @@ machine replay(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entry_start()
@@ -451,17 +567,28 @@ machine read_rows(
     reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |vm|::OsPageMemory {
     let result: |console|::LineReadResult = blocks? |console|::Console::read_line(@mutable data_row.line[..]);
     transition result {
-        |console|::LineReadResult::LineComplete { count } -> {
-            transition remaining > 0u64 && count <= 131072u64 && replay(data_row, count) {
+        |console|::LineReadResult::LineComplete { count } -> blocks? read_rows_advance(data_row, remaining, count),
+        |console|::LineReadResult::EndOfInput { count } ->
+            blocks? read_rows_finish(count),
+        _ -> 2i32
+    }
+
+    machine read_rows_advance(data_row: @mutable Capture, remaining: u64, count: u64) -> i32
+    terminates?
+    blocks?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |vm|::OsPageMemory {
+            let selected_branch: bool8 = remaining > 0u64 && count <= 131072u64 && replay(data_row, count);
+            transition selected_branch {
                 true -> blocks? read_rows(data_row, remaining - 1u64),
                 false -> 1i32
             }
-        },
-        |console|::LineReadResult::EndOfInput { count } ->
-            match count == 0u64 {
+        }
+
+    machine read_rows_finish(count: u64) -> i32
+    terminates?
+    blocks?
+    reaches |process_authority|::StandardInput + |process_authority|::StandardOutput + |vm|::OsPageMemory { transition count == 0u64 {
                 true -> 0i32,
                 false -> 2i32
-            },
-        _ -> 2i32
-    }
+            } }
 }

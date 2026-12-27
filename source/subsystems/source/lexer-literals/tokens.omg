@@ -147,7 +147,8 @@ const KEYWORD_KINDS: [u8; 64] = [
 machine keyword_slot(
     word: u64
 ) -> u64
-    ensures result < 64 {
+    ensures result < 64
+{
     ((word *% 1696327696313630155u64) >> 58u64) % 64u64
 }
 
@@ -156,7 +157,7 @@ public machine short_word_kind(
     word: u64
 ) -> u16 {
     let slot: u64 = keyword_slot(word);
-    match KEYWORD_WORDS[slot] == word {
+    transition KEYWORD_WORDS[slot] == word {
         true -> KEYWORD_KINDS[slot] as u16,
         false -> TOK_IDENT
     }
@@ -167,21 +168,24 @@ public machine classify_keyword(
     start: u64,
     byte_length: u64
 ) -> u16
-    requires byte_length >= 2, byte_length <= 10, start < 1000000000, start + 2 <= source.length, start + byte_length <= source.length {
-    transition byte_length <= 8 {
+    requires byte_length >= 2, byte_length <= 10, start < 1000000000, start + 2 <= source.length, start + byte_length <= source.length
+{
+    let outcome: u16 = match byte_length <= 8 {
         true -> short_word_kind(|words|::load_short(source, start, byte_length)),
         false -> long_word_kind(@source[start..start + byte_length])
-    }
+    };
+    outcome
 }
 
 // The three keywords longer than one word.
 machine long_word_kind(
     spelling: @[u8]
 ) -> u16
-    requires spelling.length >= 9, spelling.length <= 10 {
+    requires spelling.length >= 9, spelling.length <= 10
+{
     let head: u64 = |byte_obs|::load_u64_le(spelling, 0);
     let ninth: u8 = spelling[8];
-    transition spelling.length == 10 {
+    let outcome: u16 = match spelling.length == 10 {
         true -> {
             let tenth: u8 = spelling[9];
             match {
@@ -195,5 +199,6 @@ machine long_word_kind(
                 true -> TOK_SATISFIES,
                 false -> TOK_IDENT
             }
-    }
+    };
+    outcome
 }

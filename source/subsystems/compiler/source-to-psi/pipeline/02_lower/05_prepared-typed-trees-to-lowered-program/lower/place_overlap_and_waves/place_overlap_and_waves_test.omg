@@ -11,7 +11,8 @@ machine assert_equal_u32(
     actual: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -24,7 +25,8 @@ machine assert_equal_bool(
     actual: bool8,
     expected: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition actual == expected {
         true -> {},
         false -> {
@@ -36,7 +38,8 @@ machine assert_equal_bool(
 // 1. Place overlap fast-rejects distinct roots and distinguishes sibling fields vs dynamic indices.
 public machine test_place_overlap_uses_descriptor_paths()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let places: [|place_overlap|::ExactPlaceNode; 11] = [
         |place_overlap|::ExactPlaceNode::Root { identifier: 0u32 },
         |place_overlap|::ExactPlaceNode::Root { identifier: 10u32 },
@@ -128,7 +131,8 @@ public machine test_place_overlap_uses_descriptor_paths()
 
 public machine test_deep_place_paths_and_dispatch_invalidation()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable places: [|place_overlap|::ExactPlaceNode; 82];
     places[0] = |place_overlap|::ExactPlaceNode::Root { identifier: 10u32 };
     fill(@mutable places[..], 0u64);
@@ -159,20 +163,22 @@ public machine test_deep_place_paths_and_dispatch_invalidation()
         parent: u64
     )
         requires places.length == 82u64 && parent <= 80u64
-        terminates by 80u64 - parent {
-        transition parent < 80u64 {
+        terminates by 80u64 - parent
+    {
+        match parent < 80u64 {
             false -> {},
             true -> {
                 places[parent + 1u64] = |place_overlap|::ExactPlaceNode::Projection { parent: parent as u32, segment: |path|::seg_field(1u64) };
                 fill(places, parent + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_specialization_wave_partition_and_boundary_gate()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 0u32), |specialization_waves|::BOUNDARY_GATE_SKIP_EMPTY);
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(1u32, 0u32), |specialization_waves|::BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED);
     assert_equal_u32(|specialization_waves|::classify_boundary_publish_gate(0u32, 2u32), |specialization_waves|::BOUNDARY_GATE_PUBLISH);
@@ -207,7 +213,8 @@ public machine test_specialization_wave_partition_and_boundary_gate()
 // 4. Polymorphic instance merging joins effects and rejects template commitment mismatches.
 public machine test_polymorphic_effect_merging()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable instances: [|specialization_waves|::PolymorphicInstanceEffects; 2];
     instances[0u64] = |specialization_waves|::PolymorphicInstanceEffects {
         template_commitment_hash: 999u64,
@@ -251,7 +258,8 @@ public machine test_polymorphic_effect_merging()
 // 5. TemplateCommitments uses O(1) monotonic-tail fast path and falls back to sorted insert on out-of-order keys.
 public machine test_template_commitments_monotonic_tail_and_empty_staged_gate()
     satisfies Stage05PlaceOverlapAndWavesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(0u64), false);
     assert_equal_bool(|specialization_waves|::should_run_specialization_fixpoint(2u64), true);
 

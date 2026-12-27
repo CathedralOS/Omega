@@ -243,9 +243,14 @@ public machine read_input(
         crashes? Trap
         terminates? {
         transition position >= 0 && position < 15 && (position >= 10 || value >= 0) {
-            true -> blocks? select(reader, chromatogram, position, |float_operations|::F64::from_i32(value)),
+            true -> blocks? validate_finish(reader, chromatogram, position, value),
             _ -> false
         }
+
+        machine validate_finish(reader: @mutable InputReader, chromatogram: @mutable |model|::Chromatogram, position: i32 in |numeric_policy|::Wrapping, value: i32) -> bool8
+        blocks?
+        crashes? Trap
+        terminates? { blocks? select(reader, chromatogram, position, |float_operations|::F64::from_i32(value)) }
     }
 
     machine select(

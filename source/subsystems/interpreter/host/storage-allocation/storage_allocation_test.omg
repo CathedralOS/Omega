@@ -16,7 +16,8 @@ public trait StorageAllocationTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -26,14 +27,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_allocation_ledger_and_host_disjointness()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable allocs: [|al|::AllocationEntry; 16];
     mutable hosts: [u64; 16];
     let s0: |al|::LedgerState = |al|::ledger_new();
@@ -83,7 +86,8 @@ public machine test_allocation_ledger_and_host_disjointness()
 
 public machine test_borrowed_storage_geometry_expansion_and_cases()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Expand 2x3 fixed array at base offset 16 (outer stride 24, inner stride 8).
     mutable path: [|bg|::PathSegment; 3] = [
         |bg|::PathSegment { kind: |bg|::SEG_FIELD, value: 1u64 },
@@ -143,7 +147,8 @@ public machine test_borrowed_storage_geometry_expansion_and_cases()
 
 public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. In-place interval coalescing merges overlapping & adjacent spans while keeping gaps distinct.
     mutable intervals: [|bsv|::ByteRangeInterval; 5] = [
         |bsv|::ByteRangeInterval { start_offset: 0u64, end_offset: 4u64 },
@@ -271,7 +276,8 @@ public machine test_borrowed_storage_coalescing_coverage_and_vm_policy()
 
 public machine test_allocation_admission_calloc_free_and_memset()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let sym_calloc: [u8; 6] = "calloc";
     let sym_free: [u8; 4] = "free";
     let sym_memset: [u8; 6] = "memset";
@@ -545,7 +551,8 @@ public machine test_allocation_admission_calloc_free_and_memset()
 
 public machine test_clock_admission_platform_selection_and_validation()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Linux syscalls
     let linux_x64_gettime: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_X64, 228u64);
     let linux_arm64_gettime: |ca|::ClockSelectionResult = |ca|::select_clock_syscall(|ca|::TARGET_LINUX_ARM64, 113u64);
@@ -719,7 +726,8 @@ public machine test_clock_admission_platform_selection_and_validation()
 
 public machine test_borrowed_storage_compact_array_pointer_plan_path_search_and_stage()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. CompactScalarArray detection.
     let compact_in: |bsv|::CompactScalarArrayInput = |bsv|::CompactScalarArrayInput {
         discriminator_count: 0u64,
@@ -904,7 +912,8 @@ public machine test_borrowed_storage_compact_array_pointer_plan_path_search_and_
 
 public machine test_virtual_memory_selection_signature_and_ledger_wired_dispatch()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u8; 0] = [];
     let kernel32: [u8; 12] = [
         107u8, 101u8, 114u8, 110u8, 101u8, 108u8, 51u8, 50u8, 46u8, 100u8, 108u8, 108u8
@@ -1203,7 +1212,8 @@ public machine test_virtual_memory_selection_signature_and_ledger_wired_dispatch
 
 public machine test_wired_all_storage_allocation_entrypoints()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|sa_ep|::sa_validate_allocation_word_envelope(true, 8u64, 8u64, true) == |aa|::ALLOC_ADMIT_OK);
     require_true(|sa_ep|::sa_validate_allocation_word_envelope(true, 4u64, 8u64, true) == |aa|::ALLOC_ADMIT_ERR_WORD_ENVELOPE);
     let ledger: |al|::LedgerState = |sa_ep|::sa_ledger_new();
@@ -1234,8 +1244,9 @@ machine init_deep_geom_loop(
     index: u64
 )
     requires index <= path.length && path.length == dims.length && dims.length == indices.length
-    terminates by path.length - index {
-    transition (index >= path.length) {
+    terminates by path.length - index
+{
+    match (index >= path.length) {
         true -> {},
         false -> {
             path[index] = |bg|::PathSegment { kind: |bg|::SEG_FIXED_INDEX, value: 0u64 };
@@ -1255,12 +1266,13 @@ machine init_deep_geom_loop(
             indices[index] = 99u64;
             init_deep_geom_loop(path, dims, indices, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_expand_coordinates_exceeds_16_dims()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable path: [|bg|::PathSegment; 20];
     mutable dims: [|bg|::StorageRepetition; 20];
     mutable dirty_indices: [u64; 20];
@@ -1309,7 +1321,8 @@ public machine test_expand_coordinates_exceeds_16_dims()
 
 public machine test_flat_coord_spans_csr_sort_and_contains()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool_segs: [|bsv|::PathSegment; 32];
     mutable pool_spans: [|bsv|::PathSliceRef; 8];
     mutable pool_state: |bsv|::FlatCoordSpansState = |sa_ep|::sa_flat_coord_spans_new();
@@ -1382,7 +1395,8 @@ public machine test_flat_coord_spans_csr_sort_and_contains()
 
 public machine test_hardened_ledger_overlap_geometry_intervals_plan_and_vm()
     satisfies StorageAllocationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Allocation ledger: refuse overlap between heap allocations, Wasm pages, and host addresses.
     mutable allocs: [|al|::AllocationEntry; 8];
     mutable hosts: [u64; 8];

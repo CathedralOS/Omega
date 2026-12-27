@@ -27,7 +27,8 @@ public machine empty(
 public machine release(
     table: Table
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { state, slots, paths } = move table;
     |st|::opt_release::<u8>(move paths);
     close_all(|st|::opt_as_slice::<|fd|::GuestDescriptorSlot>(@slots), state.active_length);
@@ -38,8 +39,9 @@ machine close_all(
     slots: @[|fd|::GuestDescriptorSlot],
     count: u64
 )
-    terminates by count {
-    transition {
+    terminates by count
+{
+    match {
         count == 0 || count > slots.length -> {},
         _ -> {
             let slot: |fd|::GuestDescriptorSlot = slots[count - 1];
@@ -51,7 +53,7 @@ machine close_all(
             };
             close_all(slots, count - 1)
         }
-    }
+    };
 }
 
 public machine issued(
@@ -60,7 +62,7 @@ public machine issued(
 ) -> |fd|::GuestDescriptorSlot {
     let slots: @[|fd|::GuestDescriptorSlot] = |st|::opt_as_slice::<|fd|::GuestDescriptorSlot>(@table.slots);
     let count: u64 = table.state.active_length;
-    match count <= slots.length {
+    transition count <= slots.length {
         false -> |fd|::GuestDescriptorSlot { native_descriptor: -1, .. },
         true -> |fd|::lookup_guest_descriptor(slots, count, guest as i64)
     }
@@ -78,12 +80,12 @@ public machine close(
     guest: i32
 ) -> i64 {
     let native: i32 = lookup(table, guest);
-    transition @mutable table.slots.inner {
+    let outcome: i64 = match @mutable table.slots.inner {
         |st|::OptionalBufferInner::Empty -> (-9),
         |st|::OptionalBufferInner::Live { buffer } -> {
             let slots: @mutable [|fd|::GuestDescriptorSlot] = |db|::as_mut_slice::<|fd|::GuestDescriptorSlot>(@mutable buffer);
             let state: |fd|::GuestDescriptorTableState = table.state;
-            transition {
+            match {
                 native < 0 || state.active_length > slots.length || state.first_free_slot > state.active_length -> (-9),
                 _ -> {
                     let status: i32 = |live|::DirectoryHost::close(native);
@@ -97,7 +99,8 @@ public machine close(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // PATH_MAX bytes per descriptor slot, grown on demand. Reopening a
@@ -109,10 +112,10 @@ machine remember(
     path: @[u8],
     writable: bool8
 ) -> bool8 {
-    transition @mutable paths.inner {
+    let outcome: bool8 = match @mutable paths.inner {
         |st|::OptionalBufferInner::Empty -> false,
         |st|::OptionalBufferInner::Live { buffer } -> {
-            transition index <= 2147483645 && path.length < 4096 {
+            match index <= 2147483645 && path.length < 4096 {
                 false -> false,
                 true -> {
                     slot.path_start = index * 4096;
@@ -122,7 +125,8 @@ machine remember(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine open(
@@ -133,15 +137,16 @@ public machine open(
     mode: u32
 ) -> i64
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks? {
+    blocks?
+{
     let state: |fd|::GuestDescriptorTableState = table.state;
-    transition {
+    let outcome: i64 = match {
         state.active_length > 2147483645 || state.first_free_slot > state.active_length -> (-24),
         path.length >= 4096 || !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable table.paths, (state.active_length + 1) * 4096) -> (-24),
         !|st|::opt_ensure_len_zeroed_in_place::<|fd|::GuestDescriptorSlot>(@mutable table.slots, state.active_length + 1) -> (-24),
         _ -> {
             let opened: |roots|::Opened = blocks? |roots|::open(location, path, flags, mode);
-            transition opened.fd < 0 {
+            match opened.fd < 0 {
                 true -> opened.fd as i64,
                 false -> {
                     let guest: i64 = retain(table, path, opened);
@@ -155,7 +160,8 @@ public machine open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain(
@@ -164,15 +170,15 @@ machine retain(
     opened: |roots|::Opened
 ) -> i64 {
     let state: |fd|::GuestDescriptorTableState = table.state;
-    transition @mutable table.slots.inner {
+    let outcome: i64 = match @mutable table.slots.inner {
         |st|::OptionalBufferInner::Empty -> (-24),
         |st|::OptionalBufferInner::Live { buffer } -> {
             let slots: @mutable [|fd|::GuestDescriptorSlot] = |db|::as_mut_slice::<|fd|::GuestDescriptorSlot>(@mutable buffer);
-            transition {
+            match {
                 state.active_length >= slots.length || state.first_free_slot > state.active_length -> (-24),
                 _ -> {
                     let acquired: |fd|::GuestDescriptorAcquireResult = |fd|::acquire_guest_descriptor(slots, state, opened.fd as i64);
-                    transition {
+                    match {
                         !acquired.succeeded || acquired.slot >= slots.length -> (-24),
                         !remember(@mutable table.paths, @mutable slots[acquired.slot], acquired.slot, path, opened.writable_mount) -> {
                             slots[acquired.slot] = |fd|::GuestDescriptorSlot { native_descriptor: -1, .. };
@@ -186,5 +192,6 @@ machine retain(
                 }
             }
         }
-    }
+    };
+    outcome
 }

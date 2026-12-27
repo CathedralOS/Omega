@@ -11,7 +11,8 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> {},
         _ -> {
@@ -59,7 +60,8 @@ machine record_decl(
 
 public machine test_structural_type_positions()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let largest: u64 = 18446744073709551615;
     mutable types: [|f|::StructuralTypeDecl; 4];
     let visiting: [u64; 1] = [7];
@@ -109,8 +111,9 @@ machine populate_chain_step(
     requires step <= 24u64
     requires 64u64 <= types.length
     requires 128u64 <= fields.length
-    terminates by 24u64 - step {
-    transition step == 24u64 {
+    terminates by 24u64 - step
+{
+    let outcome: bool8 = match step == 24u64 {
         true -> true,
         false -> {
             let next_id: u64 = match step == 23u64 {
@@ -125,13 +128,15 @@ machine populate_chain_step(
             fields[70u64 + step] = struct_field(step + 1u64, 0u32, 100u64 + step);
             populate_chain_step(types, fields, step + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `queries.rs::contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap`.
 public machine contains_walks_cycles_and_deep_chain_test()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|f|::StructuralTypeDecl; 64];
     mutable cases: [|f|::StructuralCaseDecl; 8];
     mutable fields: [|f|::StructuralFieldDecl; 128];
@@ -219,7 +224,8 @@ public machine contains_walks_cycles_and_deep_chain_test()
 
 public machine field_case_lookup_and_initializer_test()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|f|::StructuralTypeDecl; 4];
     types[0u64] = empty_decl(1u64, |f|::SHAPE_PRIMITIVE_SCALAR);
     types[1u64] = empty_decl(2u64, |f|::SHAPE_PRIMITIVE_SCALAR);
@@ -339,7 +345,8 @@ public machine field_case_lookup_and_initializer_test()
 // plus `fields.rs` carrier & leaf-declaration predicates.
 public machine atomic_outcomes_and_field_carriers_test()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable fields: [|f|::StructuralFieldDecl; 2];
     fields[0u64] = |f|::StructuralFieldDecl {
         id: 1u64,
@@ -438,14 +445,15 @@ machine fill_plain_fields_step(
 )
     requires index <= count
     requires count <= fields.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             fields[index] = struct_field(index + 1u64, 0u32, child_id);
             fill_plain_fields_step(fields, index + 1u64, count, child_id)
         }
-    }
+    };
 }
 
 machine fill_chain_records_step(
@@ -458,8 +466,9 @@ machine fill_chain_records_step(
     requires count < 128u64
     requires count + 1u64 <= types.length
     requires count <= fields.length
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    match index == count {
         true -> {},
         false -> {
             let cur_id: u64 = index + 1u64;
@@ -468,12 +477,13 @@ machine fill_chain_records_step(
             types[index] = record_decl(cur_id, index, 1u64);
             fill_chain_records_step(types, fields, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine initializer_shape_and_wide_graph_test()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. structural_initializer_target shape/case parity twins.
     mutable init_fields: [|f|::StructuralFieldDecl; 2];
     init_fields[0u64] = |f|::StructuralFieldDecl {
@@ -630,7 +640,8 @@ public machine initializer_shape_and_wide_graph_test()
 
 public machine test_wired_structural_queries_entrypoints()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let cn: |f|::ByteSequenceCarrier = |f|::carrier_none();
     let cb: |f|::ByteSequenceCarrier = |f|::carrier_borrowed_view(1u8);
     require_true(cn.kind != cb.kind);
@@ -647,19 +658,21 @@ machine poison_bools_sq(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             destination[index] = value;
             poison_bools_sq(destination, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_containment_scratch_and_cycles()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_cases: [|f|::StructuralCaseDecl; 0] = [];
 
     // 1. 120-node chain: plain leaf returns false on all 3 modes.
@@ -818,7 +831,8 @@ public machine test_containment_scratch_and_cycles()
 
 public machine test_mixed_case_containment_and_invalid_ranges()
     satisfies PsiTypesStructuralQueriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable types: [|f|::StructuralTypeDecl; 3];
     mutable cases: [|f|::StructuralCaseDecl; 1];
     mutable fields: [|f|::StructuralFieldDecl; 2];

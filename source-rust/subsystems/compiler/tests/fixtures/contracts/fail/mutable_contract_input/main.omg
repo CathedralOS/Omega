@@ -45,14 +45,14 @@ ensures embed(result) == embed(position) + 1
 }
 
 machine main() crashes? Trap {
-    transition counter(3, 2) == 5
+    match counter(3, 2) == 5
         && through_helper(3, 2) == 5
         && forward(3, 2) == 5
         && token_step(3, Token { marker: 7 }) == 4
     {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

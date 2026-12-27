@@ -43,7 +43,7 @@ public machine validate_asm_block_adjacent_and_exit(
     next_label: u32,
     next_parent: u32
 ) -> u8 {
-    match has_adjacent {
+    let outcome: u8 = match has_adjacent {
         true ->
             match block_exit == ASM_EXIT_FALLTHROUGH || block_exit == ASM_EXIT_ZERO_FLAG {
                 false -> ASM_CFG_ERR_TRANSITION_AFTER_TERMINATOR,
@@ -61,7 +61,8 @@ public machine validate_asm_block_adjacent_and_exit(
                 true -> ASM_CFG_ERR_INCOMPLETE_MACHINE_TERMINATOR,
                 false -> ASM_CFG_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_asm_flags_and_scratch_policy(
@@ -70,14 +71,15 @@ public machine validate_asm_flags_and_scratch_policy(
     uses_scratch: bool8,
     flags_restores: bool8
 ) -> u8 {
-    match target_is_aarch64 && flags_observes {
+    let outcome: u8 = match target_is_aarch64 && flags_observes {
         true -> ASM_CFG_ERR_AARCH64_FLAGS_OBSERVE,
         false ->
             match uses_scratch && flags_restores {
                 true -> ASM_CFG_ERR_SCRATCH_WITH_POPFQ,
                 false -> ASM_CFG_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_asm_body_ensures_exit(
@@ -85,7 +87,7 @@ public machine validate_asm_body_ensures_exit(
     last_block_exit: u8,
     last_has_no_local_post_state: bool8
 ) -> u8 {
-    match has_body_ensures && (last_block_exit != ASM_EXIT_FALLTHROUGH || last_has_no_local_post_state) {
+    transition has_body_ensures && (last_block_exit != ASM_EXIT_FALLTHROUGH || last_has_no_local_post_state) {
         true -> ASM_CFG_ERR_BODY_ENSURES_EXIT,
         false -> ASM_CFG_OK
     }
@@ -99,8 +101,9 @@ machine has_duplicate_prior_label(
     parent_index: u32
 ) -> bool8
     requires prior_idx <= limit
-    terminates by limit - prior_idx {
-    match prior_idx < limit && prior_idx < blocks.length {
+    terminates by limit - prior_idx
+{
+    let outcome: bool8 = match prior_idx < limit && prior_idx < blocks.length {
         false -> false,
         true -> {
             let prior: AsmBlockSummary = blocks[prior_idx];
@@ -110,7 +113,8 @@ machine has_duplicate_prior_label(
                 false -> has_duplicate_prior_label(blocks, prior_idx + 1u64, limit, label_id, parent_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_declared_label(
@@ -121,15 +125,17 @@ machine has_declared_label(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> false,
         true ->
             match blocks[index].label_id == target_label_id {
                 true -> true,
                 false -> has_declared_label(blocks, index + 1u64, target_label_id)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_loop(
@@ -139,8 +145,9 @@ machine validate_blocks_loop(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: u8 = match index < blocks.length {
         false -> ASM_CFG_OK,
         true -> {
             let block: AsmBlockSummary = blocks[index];
@@ -159,7 +166,8 @@ machine validate_blocks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_asm_block_labels_and_jumps(
@@ -180,7 +188,8 @@ const ASM_PAIR_FULL: u8 = 2u8;
 machine asm_hash_label(
     label_id: u32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let mixed: u64 = (label_id as u64) * 2654435761u64;
     mixed ^ (mixed >> 16u64)
 }
@@ -189,7 +198,8 @@ machine asm_hash_label_parent(
     label_id: u32,
     parent_index: u32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let mixed: u64 = ((label_id as u64) * 2654435761u64) ^ ((parent_index as u64) * 2246822519u64);
     mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
 }
@@ -200,14 +210,15 @@ machine asm_clear_u64_slots(
 )
     requires index <= slots.length
     reaches none
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         true -> {
             slots[index] = 0u64;
             asm_clear_u64_slots(slots, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine asm_next_slot(
@@ -216,8 +227,9 @@ machine asm_next_slot(
 ) -> u64
     requires capacity > 0u64 && slot_idx < capacity
     ensures result < capacity
-    reaches none {
-    match slot_idx + 1u64 < capacity {
+    reaches none
+{
+    transition slot_idx + 1u64 < capacity {
         true -> slot_idx + 1u64,
         false -> 0u64
     }
@@ -235,8 +247,9 @@ machine asm_insert_label_probe(
     blocks.length && label_slots.length > 0u64
     requires slot_idx < label_slots.length && probes <= label_slots.length
     reaches none
-    terminates by label_slots.length - probes {
-    transition probes == label_slots.length {
+    terminates by label_slots.length - probes
+{
+    let outcome: bool8 = match probes == label_slots.length {
         true -> false,
         false -> {
             let entry: u64 = label_slots[slot_idx];
@@ -254,7 +267,8 @@ machine asm_insert_label_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine asm_populate_label_index(
@@ -266,8 +280,9 @@ machine asm_populate_label_index(
     blocks.length
     reaches none
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         true -> {
             let label_id: u32 = blocks[index].label_id;
@@ -277,7 +292,8 @@ machine asm_populate_label_index(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine asm_contains_label_probe(
@@ -289,8 +305,9 @@ machine asm_contains_label_probe(
 ) -> bool8
     requires label_slots.length > 0u64 && slot_idx < label_slots.length && probes <= label_slots.length
     reaches none
-    terminates by label_slots.length - probes {
-    transition probes == label_slots.length {
+    terminates by label_slots.length - probes
+{
+    let outcome: bool8 = match probes == label_slots.length {
         true -> false,
         false -> {
             let entry: u64 = label_slots[slot_idx];
@@ -305,7 +322,8 @@ machine asm_contains_label_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine asm_insert_unique_pair_probe(
@@ -321,8 +339,9 @@ machine asm_insert_unique_pair_probe(
     blocks.length && pair_slots.length > 0u64
     requires slot_idx < pair_slots.length && probes <= pair_slots.length
     reaches none
-    terminates by pair_slots.length - probes {
-    transition probes == pair_slots.length {
+    terminates by pair_slots.length - probes
+{
+    let outcome: u8 = match probes == pair_slots.length {
         true -> ASM_PAIR_FULL,
         false -> {
             let entry: u64 = pair_slots[slot_idx];
@@ -349,7 +368,8 @@ machine asm_insert_unique_pair_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_blocks_indexed_loop(
@@ -362,8 +382,9 @@ machine validate_blocks_indexed_loop(
     blocks.length
     reaches none
     terminates by
-    blocks.length - index {
-    transition index < blocks.length {
+    blocks.length - index
+{
+    let outcome: AsmBlockValidationIndexedResult = match index < blocks.length {
         false -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
         true -> {
             let block: AsmBlockSummary = blocks[index];
@@ -398,7 +419,8 @@ machine validate_blocks_indexed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(B) open-addressed block label uniqueness and jump-target validator supporting
@@ -410,8 +432,9 @@ public machine validate_asm_block_labels_and_jumps_indexed(
     label_slots: @mutable [u64],
     pair_slots: @mutable [u64]
 ) -> AsmBlockValidationIndexedResult
-    reaches none {
-    match blocks.length == 0u64 {
+    reaches none
+{
+    let outcome: AsmBlockValidationIndexedResult = match blocks.length == 0u64 {
         true -> AsmBlockValidationIndexedResult { served: true, status: ASM_CFG_OK },
         false ->
             match label_slots.length == 0u64 || pair_slots.length == 0u64 {
@@ -425,5 +448,6 @@ public machine validate_asm_block_labels_and_jumps_indexed(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

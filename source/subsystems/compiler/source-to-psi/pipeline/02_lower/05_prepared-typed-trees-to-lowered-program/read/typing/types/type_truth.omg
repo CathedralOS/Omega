@@ -55,7 +55,7 @@ public machine compare_closed_scalars(
     left: ScalarTypeDesc,
     right: ScalarTypeDesc
 ) -> u8 {
-    match left.id == right.id && left.is_parametric_width == right.is_parametric_width {
+    let outcome: u8 = match left.id == right.id && left.is_parametric_width == right.is_parametric_width {
         true -> TRUTH_KNOWN_TRUE,
         false -> {
             let same_int_family: bool8 = left.is_integer && right.is_integer && left.is_unsigned == right.is_unsigned && left.carrier_id == right.carrier_id;
@@ -64,27 +64,29 @@ public machine compare_closed_scalars(
                 false -> TRUTH_KNOWN_FALSE
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine truth_not(
     value: u8
 ) -> u8 {
-    match value == TRUTH_KNOWN_TRUE {
+    let outcome: u8 = match value == TRUTH_KNOWN_TRUE {
         true -> TRUTH_KNOWN_FALSE,
         false ->
             match value == TRUTH_KNOWN_FALSE {
                 true -> TRUTH_KNOWN_TRUE,
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 public machine truth_compare_bool(
     value: u8,
     flag: bool8
 ) -> u8 {
-    match value == TRUTH_KNOWN_TRUE {
+    let outcome: u8 = match value == TRUTH_KNOWN_TRUE {
         true ->
             match flag {
                 true -> TRUTH_KNOWN_TRUE,
@@ -99,14 +101,15 @@ public machine truth_compare_bool(
                     },
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 public machine truth_and(
     left: u8,
     right: u8
 ) -> u8 {
-    match left == TRUTH_NONE || right == TRUTH_NONE {
+    let outcome: u8 = match left == TRUTH_NONE || right == TRUTH_NONE {
         true -> TRUTH_NONE,
         false ->
             match left == TRUTH_KNOWN_FALSE || right == TRUTH_KNOWN_FALSE {
@@ -117,14 +120,15 @@ public machine truth_and(
                         false -> TRUTH_OPEN
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine truth_or(
     left: u8,
     right: u8
 ) -> u8 {
-    match left == TRUTH_NONE || right == TRUTH_NONE {
+    let outcome: u8 = match left == TRUTH_NONE || right == TRUTH_NONE {
         true -> TRUTH_NONE,
         false ->
             match left == TRUTH_KNOWN_TRUE || right == TRUTH_KNOWN_TRUE {
@@ -135,7 +139,8 @@ public machine truth_or(
                         false -> TRUTH_OPEN
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Reverse scan of `static_truths` so the innermost binding wins, with O(1)
@@ -146,8 +151,9 @@ machine lookup_static_truth_rev_loop(
     symbol_id: u64
 ) -> u8
     requires position <= bindings.length
-    terminates by position {
-    match position == 0u64 {
+    terminates by position
+{
+    let outcome: u8 = match position == 0u64 {
         true -> TRUTH_NONE,
         false -> {
             let right: StaticTruthBinding = bindings[position - 1u64];
@@ -160,7 +166,8 @@ machine lookup_static_truth_rev_loop(
                 false -> lookup_static_truth_rev_loop(bindings, position - 1u64, symbol_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_static_truth(
@@ -168,8 +175,9 @@ public machine lookup_static_truth(
     count: u64,
     symbol_id: u64
 ) -> u8
-    requires count <= bindings.length {
-    match count == 0u64 {
+    requires count <= bindings.length
+{
+    transition count == 0u64 {
         true -> TRUTH_NONE,
         false -> lookup_static_truth_rev_loop(bindings, count, symbol_id)
     }
@@ -181,7 +189,8 @@ machine read_tt_node(
     index: u64
 ) -> TypeTruthNode
     requires node_count <= nodes.length
-    requires index < node_count {
+    requires index < node_count
+{
     nodes[index]
 }
 
@@ -193,8 +202,9 @@ machine combine_eq_truth(
     left_t: u8,
     right_t: u8
 ) -> u8
-    requires node_count <= nodes.length {
-    match left_t == TRUTH_KNOWN_TRUE {
+    requires node_count <= nodes.length
+{
+    let outcome: u8 = match left_t == TRUTH_KNOWN_TRUE {
         true ->
             match right_t != TRUTH_NONE {
                 true -> truth_compare_bool(right_t, true),
@@ -281,7 +291,8 @@ machine combine_eq_truth(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Bottom-up topological evaluation over a DAG of `TypeTruthNode`s where
@@ -301,8 +312,9 @@ machine eval_one_tt_node(
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
     requires node_count <= results.length
-    requires position < node_count {
-    match node.kind == TT_EXPR_BOOL {
+    requires position < node_count
+{
+    let outcome: u8 = match node.kind == TT_EXPR_BOOL {
         true ->
             match reading == READING_STATED {
                 true ->
@@ -348,7 +360,8 @@ machine eval_one_tt_node(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_type_truth_loop(
@@ -364,15 +377,17 @@ machine eval_type_truth_loop(
     requires binding_count <= bindings.length
     requires node_count <= results.length
     requires position <= node_count
-    terminates by node_count - position {
-    match position >= node_count {
+    terminates by node_count - position
+{
+    let outcome: u64 = match position >= node_count {
         true -> node_count,
         false -> {
             let value: u8 = eval_one_tt_node(nodes[position], nodes, node_count, position, reading, bindings, binding_count, @results[..]);
             results[position] = value;
             eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, position + 1u64, results)
         }
-    }
+    };
+    outcome
 }
 
 public machine eval_type_truth_dag(
@@ -385,7 +400,8 @@ public machine eval_type_truth_dag(
 )
     requires node_count <= nodes.length
     requires binding_count <= bindings.length
-    requires node_count <= results.length {
+    requires node_count <= results.length
+{
     let _done: u64 = eval_type_truth_loop(nodes, node_count, reading, bindings, binding_count, 0u64, results);
 }
 
@@ -403,8 +419,9 @@ machine eval_guarded_false_loop(
     requires node_count <= clause_truths.length
     requires node_count <= out_guarded.length
     requires position <= node_count
-    terminates by node_count - position {
-    match position >= node_count {
+    terminates by node_count - position
+{
+    let outcome: u64 = match position >= node_count {
         true -> node_count,
         false -> {
             let node: TypeTruthNode = nodes[position];
@@ -422,7 +439,8 @@ machine eval_guarded_false_loop(
             };
             eval_guarded_false_loop(nodes, clause_truths, node_count, position + 1u64, out_guarded)
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_guarded_false_dag(
@@ -433,6 +451,7 @@ public machine compute_guarded_false_dag(
 )
     requires node_count <= nodes.length
     requires node_count <= clause_truths.length
-    requires node_count <= out_guarded.length {
+    requires node_count <= out_guarded.length
+{
     let _done: u64 = eval_guarded_false_loop(nodes, clause_truths, node_count, 0u64, out_guarded);
 }

@@ -12,7 +12,7 @@ machine outgoing_slots(
     count: u64,
     registers: u64
 ) -> u64 {
-    match registers < count && count <= |bound_ir|::MAX_PARAMETERS {
+    transition registers < count && count <= |bound_ir|::MAX_PARAMETERS {
         true -> ((count - registers + 1) >> 1) << 1,
         false -> 0
     }
@@ -25,7 +25,7 @@ machine append_x86_push_pop_reg(
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    transition text_len > |text|::REL32_SPAN || register >= 16u8 {
+    let outcome: u64 = match text_len > |text|::REL32_SPAN || register >= 16u8 {
         true -> |text|::INVALID_OFFSET,
         false -> {
             let base_opc: u8 = match is_pop {
@@ -43,7 +43,8 @@ machine append_x86_push_pop_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine x86_push_call_args_loop(
@@ -57,8 +58,9 @@ machine x86_push_call_args_loop(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires arg_index <= arg_count && arg_count <= |bound_ir|::MAX_PARAMETERS && stack_slots <= arg_count
-    terminates by arg_count - arg_index {
-    transition arg_index >= arg_count || text_len > |text|::REL32_SPAN {
+    terminates by arg_count - arg_index
+{
+    let outcome: u64 = match arg_index >= arg_count || text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             // Push the stack suffix in reverse, then use the stack as a
@@ -88,7 +90,8 @@ machine x86_push_call_args_loop(
             };
             x86_push_call_args_loop(text_store, arguments, spill_slot_count, arg_index + 1u64, arg_count, stack_slots, next_len, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine x86_pop_call_args_loop(
@@ -99,8 +102,9 @@ machine x86_pop_call_args_loop(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires remaining <= 8
-    terminates by remaining {
-    transition remaining == 0u64 || text_len > |text|::REL32_SPAN {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 || text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
             let arg_index: u64 = remaining - 1u64;
@@ -108,7 +112,8 @@ machine x86_pop_call_args_loop(
             let next_len: u64 = append_x86_push_pop_reg(text_store, dst_preg, true, text_len, workspace);
             x86_pop_call_args_loop(text_store, layout, arg_index, next_len, workspace)
         }
-    }
+    };
+    outcome
 }
 
 // Stage all register arguments below the outgoing stack area before
@@ -125,8 +130,9 @@ machine arm64_store_call_args_loop(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS && prefix <= total && total <= 640
-    terminates by arguments.length - index {
-    transition index >= arguments.length || position > |text|::REL32_SPAN {
+    terminates by arguments.length - index
+{
+    let outcome: u64 = match index >= arguments.length || position > |text|::REL32_SPAN {
         true -> position,
         false -> {
             let arg: |bound_ir|::CallArgument = arguments[index];
@@ -151,7 +157,8 @@ machine arm64_store_call_args_loop(
             };
             arm64_store_call_args_loop(text_store, arguments, spill_slot_count, prefix, total, index + 1, next, workspace)
         }
-    }
+    };
+    outcome
 }
 
 machine arm64_load_call_args_loop(
@@ -161,12 +168,13 @@ machine arm64_load_call_args_loop(
     position: u64
 ) -> u64
     requires index <= arguments.length && arguments.length <= |bound_ir|::MAX_PARAMETERS
-    terminates by arguments.length - index {
-    transition index >= arguments.length || position > |text|::REL32_SPAN {
+    terminates by arguments.length - index
+{
+    let outcome: u64 = match index >= arguments.length || position > |text|::REL32_SPAN {
         true -> position,
         false -> {
             let register_id: u8 = arguments[index].target.register;
-            transition {
+            match {
                 register_id == |bound_ir|::PHYS_REG_NONE -> position,
                 register_id > 15 || register_id == 8 -> |text|::INVALID_OFFSET,
                 _ -> {
@@ -175,7 +183,8 @@ machine arm64_load_call_args_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The local result area starts above the caller's shadow space. Argument
@@ -210,7 +219,7 @@ machine prepare_result_address(
     let shadow: u64 = layout.shadow_bytes as u64;
     let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(layout, arch, true);
     let stack: u64 = outgoing_slots(inst.call_arg_count as u64, bank.register_count);
-    transition {
+    let outcome: u64 = match {
         position > |text|::REL32_SPAN || inst.opcode != |machine_forms|::OP_CALL_DIRECT || inst.high_result.present -> |text|::INVALID_OFFSET,
         slots > 510 || inst.result_storage_bytes == 0 || (inst.result_storage_bytes as u64) + shadow > slots * 8 -> |text|::INVALID_OFFSET,
         arch == |bound_ir|::BOUND_ARCH_X86_64 && hidden < 16 && shadow <= 32 && stack <= |bound_ir|::MAX_PARAMETERS -> {
@@ -223,7 +232,8 @@ machine prepare_result_address(
         arch == |bound_ir|::BOUND_ARCH_AARCH64 && hidden < 31 && shadow == 0 && inst.outgoing_bytes <= 512 ->
             frame_address(text, arch, hidden, inst.outgoing_bytes as u64, position, ws),
         _ -> |text|::INVALID_OFFSET
-    }
+    };
+    outcome
 }
 
 machine emit_call_arg_marshaling(
@@ -238,11 +248,11 @@ machine emit_call_arg_marshaling(
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
     let arg_count: u64 = arguments.length;
-    transition arg_count == 0u64 {
+    let outcome: u64 = match arg_count == 0u64 {
         true -> text_len,
         false -> {
             let bank: u64 = layout.register_count;
-            transition bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |machine_forms|::OP_CALL_DIRECT
+            match bank == 0 || bank > 8 || arg_count > |bound_ir|::MAX_PARAMETERS || (arg_count > bank && opcode != |machine_forms|::OP_CALL_DIRECT
                     && opcode != |machine_forms|::OP_CALL_EXTERNAL) || layout.shadow_bytes > 32 || text_len > |text|::REL32_SPAN {
                 true -> |text|::INVALID_OFFSET,
                 false ->
@@ -253,7 +263,7 @@ machine emit_call_arg_marshaling(
                                 false -> arg_count
                             };
                             let slots: u64 = outgoing_slots(arg_count, registers);
-                            transition registers > 8 || slots > |bound_ir|::MAX_PARAMETERS - registers {
+                            match registers > 8 || slots > |bound_ir|::MAX_PARAMETERS - registers {
                                 true -> |text|::INVALID_OFFSET,
                                 false -> {
                                     let after_push: u64 = x86_push_call_args_loop(
@@ -291,7 +301,8 @@ machine emit_call_arg_marshaling(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Transfer a direct integer result between the ABI bank (RAX/RDX or
@@ -319,7 +330,7 @@ machine transfer_result_pair(
         true -> scratch.right,
         false -> high.preg
     };
-    transition {
+    let outcome: u64 = match {
         !x86 && arch != |bound_ir|::BOUND_ARCH_AARCH64 -> |text|::INVALID_OFFSET,
         spilled != (high.spill_slot != |bound_ir|::SPILL_SLOT_NONE) || (high.spill_slot as u64) > slots -> |text|::INVALID_OFFSET,
         returning -> {
@@ -337,7 +348,8 @@ machine transfer_result_pair(
                 false -> end
             }
         }
-    }
+    };
+    outcome
 
     machine parallel(
         text: @mutable [u8],
@@ -350,7 +362,7 @@ machine transfer_result_pair(
         offset: u64,
         ws: @mutable |pipeline|::EmitScratch
     ) -> u64 {
-        transition {
+        let outcome: u64 = match {
             first_value != byte -> {
                 let first: u64 = move_word(text, x86, first_byte, first_value, offset, ws);
                 move_word(text, x86, byte, second_value, first, ws)
@@ -364,7 +376,8 @@ machine transfer_result_pair(
                 let first: u64 = move_word(text, x86, byte, second_value, saved, ws);
                 move_word(text, x86, scratch, first_value, first, ws)
             }
-        }
+        };
+        outcome
     }
 
     machine move_word(

@@ -45,7 +45,8 @@ public machine trailing_zeros_u64(
     value: u64
 ) -> u64
     requires value != 0u64
-    ensures result < 64u64 {
+    ensures result < 64u64
+{
     |integer|::trailing_zeros_u64(value) % 64u64
 }
 
@@ -54,16 +55,18 @@ public machine bit_range(
     low_bit_offset: u64,
     end_bit_offset: u64
 ) -> u64
-    requires low_bit_offset <= end_bit_offset, end_bit_offset <= 64u64 {
+    requires low_bit_offset <= end_bit_offset, end_bit_offset <= 64u64
+{
     let bit_length: u64 = end_bit_offset - low_bit_offset;
-    match {
+    let outcome: u64 = match {
         bit_length == 0u64 -> 0u64,
         bit_length >= 64u64 -> 18446744073709551615u64,
         _ -> {
             let right_shift: u64 = 64u64 - bit_length;
             (18446744073709551615u64 >>% right_shift) <<% low_bit_offset
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `clear_range_in_chunk`: clears token-start bits inside `[clear_from..clear_to)`
@@ -76,7 +79,8 @@ public machine clear_range_in_chunk(
     starts_mask: u64,
     pending_end: u64
 ) -> ClearRangeResult
-    requires chunk_start <= chunk_end, chunk_end - chunk_start <= 64u64 {
+    requires chunk_start <= chunk_end, chunk_end - chunk_start <= 64u64
+{
     let clipped_start: u64 = match clear_from >= chunk_start {
         true -> clear_from,
         false -> chunk_start
@@ -109,8 +113,9 @@ public machine pop_next_token_byte_offset(
 ) -> OffsetPopResult
     requires next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
     ensures result.next_chunk_index <= masks.length
-    terminates by masks.length - next_chunk_index {
-    transition {
+    terminates by masks.length - next_chunk_index
+{
+    let outcome: OffsetPopResult = match {
         current_mask != 0u64 && next_chunk_index > 0u64 -> {
             let chunk_start: u64 = (next_chunk_index - 1u64) * 64u64;
             OffsetPopResult {
@@ -122,13 +127,15 @@ public machine pop_next_token_byte_offset(
         },
         next_chunk_index < masks.length -> pop_next_token_byte_offset(masks, next_chunk_index + 1u64, masks[next_chunk_index]),
         _ -> OffsetPopResult { next_chunk_index: next_chunk_index, .. }
-    }
+    };
+    outcome
 }
 
 machine cursor_at(
     start: OffsetPopResult
 ) -> BitmaskCursorState
-    ensures result.next_chunk_index == start.next_chunk_index {
+    ensures result.next_chunk_index == start.next_chunk_index
+{
     BitmaskCursorState {
         next_chunk_index: start.next_chunk_index,
         current_mask: start.current_mask,
@@ -141,7 +148,8 @@ public machine init_bitmask_cursor(
     masks: @[u64]
 ) -> BitmaskCursorState
     requires masks.length <= 288230376151711743u64
-    ensures result.next_chunk_index <= masks.length {
+    ensures result.next_chunk_index <= masks.length
+{
     cursor_at(pop_next_token_byte_offset(masks, 0u64, 0u64))
 }
 
@@ -154,13 +162,14 @@ public machine next_token_span(
 ) -> TokenSpanStep
     requires cursor.next_chunk_index <= masks.length, masks.length <= 288230376151711743u64
     ensures result.cursor.next_chunk_index <= masks.length
-    ensures !result.has_token || (result.start_offset < result.end_offset && result.end_offset <= source_length) {
+    ensures !result.has_token || (result.start_offset < result.end_offset && result.end_offset <= source_length)
+{
     let start: u64 = cursor.next_token_byte_offset;
-    transition cursor.has_next_token && start < source_length {
+    let outcome: TokenSpanStep = match cursor.has_next_token && start < source_length {
         false -> TokenSpanStep { .. },
         true -> {
             let next: OffsetPopResult = pop_next_token_byte_offset(masks, cursor.next_chunk_index, cursor.current_mask);
-            transition {
+            match {
                 next.found && start < next.byte_offset && next.byte_offset < source_length ->
                     TokenSpanStep {
                         has_token: true,
@@ -177,14 +186,16 @@ public machine next_token_span(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine weighted_source_bytes(
     byte_length: u64
 ) -> u64
-    ensures result >= 1u64 {
-    match byte_length > 0u64 {
+    ensures result >= 1u64
+{
+    transition byte_length > 0u64 {
         true -> byte_length,
         false -> 1u64
     }
@@ -196,15 +207,17 @@ machine sum_weighted_bytes_loop(
     accumulated: u64
 ) -> u64
     requires source_index <= source_lengths.length
-    terminates by source_lengths.length - source_index {
-    transition source_index < source_lengths.length {
+    terminates by source_lengths.length - source_index
+{
+    let outcome: u64 = match source_index < source_lengths.length {
         false -> accumulated,
         true -> {
             let weight: u64 = weighted_source_bytes(source_lengths[source_index]);
             let next_sum: u64 = accumulated +| weight;
             sum_weighted_bytes_loop(source_lengths, source_index + 1u64, next_sum)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_worker_batch_loop(
@@ -217,13 +230,14 @@ machine scan_worker_batch_loop(
 ) -> BatchScanResult
     requires first_source_index <= end_source_index, end_source_index <= max_end_source_index, max_end_source_index <= source_lengths.length
     ensures result.end_source_index >= first_source_index, result.end_source_index <= max_end_source_index
-    terminates by max_end_source_index - end_source_index {
+    terminates by max_end_source_index - end_source_index
+{
     let batch: BatchScanResult = BatchScanResult {
         end_source_index: end_source_index,
         batch_byte_count: batch_byte_count
     };
     let has_source: bool8 = end_source_index > first_source_index;
-    transition {
+    let outcome: BatchScanResult = match {
         end_source_index == max_end_source_index || (has_source && batch_byte_count >= target_byte_count) -> batch,
         _ -> {
             let combined_bytes: u64 = batch_byte_count +| weighted_source_bytes(source_lengths[end_source_index]);
@@ -236,7 +250,8 @@ machine scan_worker_batch_loop(
                     scan_worker_batch_loop(source_lengths, first_source_index, end_source_index + 1, max_end_source_index, target_byte_count, combined_bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_workers_loop(
@@ -249,8 +264,9 @@ machine partition_workers_loop(
 ) -> u64
     requires workers > 0u64, workers <= source_lengths.length, workers <= output_ranges.length, worker_index <= workers, first_source_index <= source_lengths.length
     ensures result <= output_ranges.length
-    terminates by workers - worker_index {
-    transition worker_index < workers {
+    terminates by workers - worker_index
+{
+    let outcome: u64 = match worker_index < workers {
         false -> worker_index,
         true -> {
             let remaining_workers: u64 = workers - worker_index;
@@ -288,7 +304,8 @@ machine partition_workers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_balanced_ranges`: partitions `0..source_lengths.length` into up to
@@ -298,9 +315,10 @@ public machine compute_byte_balanced_ranges(
     worker_count: u64,
     output_ranges: @mutable [SourceRange]
 ) -> u64
-    ensures result <= output_ranges.length {
+    ensures result <= output_ranges.length
+{
     let source_count: u64 = source_lengths.length;
-    match source_count == 0u64 || output_ranges.length == 0u64 {
+    let outcome: u64 = match source_count == 0u64 || output_ranges.length == 0u64 {
         true -> 0u64,
         false -> {
             let clamped_min: u64 = match worker_count > 1u64 {
@@ -326,5 +344,6 @@ public machine compute_byte_balanced_ranges(
                 }
             }
         }
-    }
+    };
+    outcome
 }

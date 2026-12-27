@@ -45,16 +45,18 @@ public machine any_memory_access_needs_resolution(
         role_index: u64
     ) -> bool8
         requires role_index <= items.length
-        terminates by items.length - role_index {
-        transition (role_index < items.length) {
+        terminates by items.length - role_index
+    {
+        let outcome: bool8 = match (role_index < items.length) {
             false -> false,
             true -> {
-                transition (memory_role_needs_resolution(items[role_index])) {
+                match (memory_role_needs_resolution(items[role_index])) {
                     true -> true,
                     false -> scan_roles(items, role_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -93,15 +95,16 @@ machine clear_rows(
     count: u64
 )
     requires count <= offsets.length && count <= seen.length
-    terminates by count {
-    transition count == 0u64 {
+    terminates by count
+{
+    match count == 0u64 {
         true -> {},
         false -> {
             offsets[count - 1u64] = 0u64;
             seen[count - 1u64] = false;
             clear_rows(offsets, seen, count - 1u64)
         }
-    }
+    };
 }
 
 machine count_edges(
@@ -112,8 +115,9 @@ machine count_edges(
     index: u64
 ) -> bool8
     requires index <= deps.length && node_count < offsets.length
-    terminates by deps.length - index {
-    transition index < deps.length {
+    terminates by deps.length - index
+{
+    let outcome: bool8 = match index < deps.length {
         false -> true,
         true -> {
             let dep: OriginDependency = deps[index];
@@ -121,11 +125,11 @@ machine count_edges(
                 true -> dep.child_node,
                 false -> dep.parent_node
             };
-            transition dep.parent_node < node_count && dep.child_node < node_count && from_node < node_count {
+            match dep.parent_node < node_count && dep.child_node < node_count && from_node < node_count {
                 false -> false,
                 true -> {
                     let degree: u64 = offsets[from_node];
-                    transition degree < deps.length {
+                    match degree < deps.length {
                         false -> false,
                         true -> {
                             match reverse || !dep.is_scalar_width_edge {
@@ -140,7 +144,8 @@ machine count_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine row_ends(
@@ -151,15 +156,16 @@ machine row_ends(
     limit: u64
 ) -> bool8
     requires index <= node_count && node_count < offsets.length && total <= limit
-    terminates by node_count - index {
-    transition index < node_count {
+    terminates by node_count - index
+{
+    let outcome: bool8 = match index < node_count {
         false -> {
             offsets[node_count] = total;
             true
         },
         true -> {
             let degree: u64 = offsets[index];
-            transition degree <= limit - total {
+            match degree <= limit - total {
                 false -> false,
                 true -> {
                     let end: u64 = total + degree;
@@ -168,7 +174,8 @@ machine row_ends(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Filling from the end turns row ends into starts. The resulting neighbor
@@ -181,8 +188,9 @@ machine fill_neighbors(
     index: u64
 ) -> bool8
     requires index <= deps.length
-    terminates by deps.length - index {
-    transition index < deps.length {
+    terminates by deps.length - index
+{
+    let outcome: bool8 = match index < deps.length {
         false -> true,
         true -> {
             let dep: OriginDependency = deps[index];
@@ -190,14 +198,14 @@ machine fill_neighbors(
                 true -> dep.child_node,
                 false -> dep.parent_node
             };
-            transition !reverse && dep.is_scalar_width_edge {
+            match !reverse && dep.is_scalar_width_edge {
                 true -> fill_neighbors(deps, reverse, offsets, neighbors, index + 1u64),
                 false -> {
-                    transition from_node < offsets.length {
+                    match from_node < offsets.length {
                         false -> false,
                         true -> {
                             let end: u64 = offsets[from_node];
-                            transition end > 0u64 && end <= neighbors.length {
+                            match end > 0u64 && end <= neighbors.length {
                                 false -> false,
                                 true -> {
                                     offsets[from_node] = end - 1u64;
@@ -213,7 +221,8 @@ machine fill_neighbors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_visits(
@@ -227,15 +236,16 @@ machine seed_visits(
 ) -> u64
     requires count <= index && index <= nodes.length && nodes.length < offsets.length
     requires nodes.length <= seen.length && nodes.length <= visits.length
-    terminates by nodes.length - index {
-    transition index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index < nodes.length {
         false -> count,
         true -> {
             let seed: bool8 = match reverse {
                 true -> nodes[index].is_origin,
                 false -> index == 0u64
             };
-            transition seed {
+            match seed {
                 true -> {
                     seen[index] = true;
                     visits[count] = OriginVisit { node: index, previous: count, next_edge: offsets[index] };
@@ -244,7 +254,8 @@ machine seed_visits(
                 false -> seed_visits(nodes, reverse, offsets, seen, visits, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk(
@@ -258,26 +269,27 @@ machine walk(
     remaining: u64
 ) -> u64
     requires node_count < offsets.length && node_count <= seen.length && node_count <= visits.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         active == 0u64 -> count,
         active > count || count > node_count || remaining == 0u64 -> 0u64,
         _ -> {
             let frame: OriginVisit = visits[active - 1u64];
-            transition frame.node < node_count {
+            match frame.node < node_count {
                 false -> 0u64,
                 true -> {
-                    transition {
+                    match {
                         frame.next_edge == offsets[frame.node + 1u64] ->
                             walk(node_count, offsets, neighbors, seen, visits, frame.previous, count, remaining - 1u64),
                         frame.next_edge >= neighbors.length -> 0u64,
                         _ -> {
                             let child: u64 = neighbors[frame.next_edge];
                             visits[active - 1u64].next_edge = frame.next_edge + 1u64;
-                            transition child < node_count {
+                            match child < node_count {
                                 false -> 0u64,
                                 true -> {
-                                    transition {
+                                    match {
                                         seen[child] -> walk(node_count, offsets, neighbors, seen, visits, active, count, remaining - 1u64),
                                         count >= node_count -> 0u64,
                                         _ -> {
@@ -293,7 +305,8 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine trace_origins(
@@ -306,22 +319,19 @@ machine trace_origins(
     visits: @mutable [OriginVisit]
 ) -> u64
     requires nodes.length < offsets.length && nodes.length <= seen.length && nodes.length <= visits.length
-    requires deps.length <= neighbors.length && deps.length <= 18446744073709551615u64 - nodes.length {
+    requires deps.length <= neighbors.length && deps.length <= 18446744073709551615u64 - nodes.length
+{
     clear_rows(offsets, seen, nodes.length);
-    transition count_edges(deps, reverse, nodes.length, offsets, 0u64) && row_ends(offsets, nodes.length, 0u64, 0u64, deps.length) && fill_neighbors(
-            deps,
-            reverse,
-            offsets,
-            neighbors,
-            0u64
-        ) {
+    let outcome: u64 = match count_edges(deps, reverse, nodes.length, offsets, 0u64) && row_ends(offsets, nodes.length, 0u64, 0u64, deps.length)
+            && fill_neighbors(deps, reverse, offsets, neighbors, 0u64) {
         false -> 0u64,
         true -> {
             let seeds: u64 = seed_visits(nodes, reverse, offsets, seen, visits, 0u64, 0u64);
             // At most one pop per node and one advance per dependency.
             walk(nodes.length, offsets, neighbors, seen, visits, seeds, seeds, nodes.length + deps.length)
         }
-    }
+    };
+    outcome
 }
 
 // The complete inventory is validated before following the scalar path.
@@ -335,27 +345,27 @@ public machine resolve_scalar_storage_origins(
     visits: @mutable [OriginVisit],
     origins: @mutable [ScalarStorageOrigin]
 ) -> ScalarOriginResolution {
-    transition {
+    let outcome: ScalarOriginResolution = match {
         nodes.length == 0u64 && dependencies.length == 0u64 -> ScalarOriginResolution::Unresolved,
         nodes.length == 0u64 || dependencies.length > 18446744073709551615u64 - nodes.length -> ScalarOriginResolution::InvalidInventory,
         nodes.length >= offsets.length || dependencies.length > neighbors.length || nodes.length > seen.length || nodes.length > visits.length ->
             ScalarOriginResolution::CapacityError,
         _ -> {
             let reached: u64 = trace_origins(nodes, dependencies, true, offsets, neighbors, seen, visits);
-            transition reached == nodes.length {
+            match reached == nodes.length {
                 false -> ScalarOriginResolution::InvalidInventory,
                 true -> {
                     let visited: u64 = trace_origins(nodes, dependencies, false, offsets, neighbors, seen, visits);
-                    transition visited > 0u64 && visited <= visits.length {
+                    match visited > 0u64 && visited <= visits.length {
                         false -> ScalarOriginResolution::InvalidInventory,
                         true -> {
                             let result: ScalarOriginResolution = measure_origins(nodes, visits, visited, 0u64, 0u64);
                             match result {
                                 ScalarOriginResolution::Resolved { count } -> {
-                                    transition count <= origins.length {
+                                    match count <= origins.length {
                                         false -> ScalarOriginResolution::CapacityError,
                                         true -> {
-                                            transition publish_origins(nodes, visits, visited, origins, 0u64, 0u64, count) {
+                                            match publish_origins(nodes, visits, visited, origins, 0u64, 0u64, count) {
                                                 true -> result,
                                                 false -> ScalarOriginResolution::InvalidInventory
                                             }
@@ -369,7 +379,8 @@ public machine resolve_scalar_storage_origins(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_origins(
@@ -380,8 +391,9 @@ machine measure_origins(
     total: u64
 ) -> ScalarOriginResolution
     requires index <= count && count <= visits.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: ScalarOriginResolution = match index < count {
         false -> {
             match total == 0u64 {
                 true -> ScalarOriginResolution::Unresolved,
@@ -390,7 +402,7 @@ machine measure_origins(
         },
         true -> {
             let node: u64 = visits[index].node;
-            transition node < nodes.length {
+            match node < nodes.length {
                 false -> ScalarOriginResolution::InvalidInventory,
                 true -> {
                     let facts: OriginNodeFacts = nodes[node];
@@ -404,7 +416,7 @@ machine measure_origins(
                         false -> 0u64
                     };
                     let produced: u64 = widths + sources;
-                    transition {
+                    match {
                         facts.has_unknown_storage -> ScalarOriginResolution::Unresolved,
                         facts.scalar_width_bytes > 8u32 -> ScalarOriginResolution::InvalidInventory,
                         total > 18446744073709551615u64 - produced -> ScalarOriginResolution::CapacityError,
@@ -413,7 +425,8 @@ machine measure_origins(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_origins(
@@ -426,12 +439,13 @@ machine publish_origins(
     needed: u64
 ) -> bool8
     requires index <= count && count <= visits.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> written == needed,
         true -> {
             let node: u64 = visits[index].node;
-            transition node < nodes.length {
+            match node < nodes.length {
                 false -> false,
                 true -> {
                     let facts: OriginNodeFacts = nodes[node];
@@ -453,5 +467,6 @@ machine publish_origins(
                 }
             }
         }
-    }
+    };
+    outcome
 }

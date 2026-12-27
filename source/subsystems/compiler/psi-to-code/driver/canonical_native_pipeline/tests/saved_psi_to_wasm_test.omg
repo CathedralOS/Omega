@@ -52,7 +52,7 @@ machine require_true(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -116,14 +116,15 @@ machine bytes_equal(
         requires first.length == second.length && byte_index <= first.length
         terminates by first.length - byte_index
     {
-        transition byte_index >= first.length {
+        let outcome: bool8 = match byte_index >= first.length {
             true -> true,
             false ->
                 match first[byte_index] == second[byte_index] {
                     false -> false,
                     true -> compare_step(first, second, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -145,14 +146,15 @@ machine contains_subsequence(
         requires start_offset <= source.length && pattern.length <= source.length - start_offset && pattern_index <= pattern.length
         terminates by pattern.length - pattern_index
     {
-        transition pattern_index >= pattern.length {
+        let outcome: bool8 = match pattern_index >= pattern.length {
             true -> true,
             false ->
                 match source[start_offset + pattern_index] == pattern[pattern_index] {
                     false -> false,
                     true -> matches_at(source, pattern, start_offset, pattern_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_offset(
@@ -163,7 +165,7 @@ machine contains_subsequence(
         requires start_offset <= source.length
         terminates by source.length - start_offset
     {
-        transition pattern.length > source.length - start_offset {
+        let outcome: bool8 = match pattern.length > source.length - start_offset {
             true -> false,
             false ->
                 match matches_at(source, pattern, start_offset, 0u64) {
@@ -174,7 +176,8 @@ machine contains_subsequence(
                             false -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -583,7 +586,7 @@ machine build_multi_block_diamond_psiart_v4(
         requires index <= 17
         terminates by 17 - index
     {
-        transition index < 17 {
+        match index < 17 {
             false -> {},
             true -> {
                 let word: bool8 = index % 2 == 0;
@@ -605,7 +608,7 @@ machine build_multi_block_diamond_psiart_v4(
                 };
                 join_arguments(input, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -812,7 +815,7 @@ machine build_parameterized_entry_psiart_v4(
         requires index <= count && count <= 17
         terminates by count - index
     {
-        transition index < count {
+        match index < count {
             false -> {},
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {
@@ -821,7 +824,7 @@ machine build_parameterized_entry_psiart_v4(
                 };
                 parameters(input, ty, count, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1110,7 +1113,7 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
         requires index <= 68
         terminates by 68 - index
     {
-        transition index < 68 {
+        match index < 68 {
             false -> {},
             true -> {
                 input.ops[index] = |scalar_body|::ScalarOperation {
@@ -1140,7 +1143,7 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
                 };
                 fill(input, word, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1707,7 +1710,7 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
         requires index <= 9
         terminates by 9 - index
     {
-        transition index < 9 {
+        match index < 9 {
             false -> {},
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {
@@ -1717,7 +1720,7 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
                 input.args[index] = 2;
                 extend_signature(input, ty, index + 1)
             }
-        }
+        };
     }
 
     machine add_terms(
@@ -1728,7 +1731,7 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
         requires index <= ops.length && ops.length == 120
         terminates by ops.length - index
     {
-        transition index < ops.length {
+        match index < ops.length {
             false -> {},
             true -> {
                 ops[index] = |scalar_body|::ScalarOperation {
@@ -1744,6 +1747,6 @@ public machine test_wasm_call_uses_the_admitted_operand_and_value_ranges(
                 };
                 add_terms(ops, ty, index + 1)
             }
-        }
+        };
     }
 }

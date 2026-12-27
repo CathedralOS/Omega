@@ -18,14 +18,15 @@ public machine classify_scratch_slot_type(
     slot_index: u32,
     zero_flag_slot: u32
 ) -> u8 {
-    match slot_index == 15u32 || slot_index == 16u32 || slot_index == 19u32 || slot_index == 20u32 {
+    let outcome: u8 = match slot_index == 15u32 || slot_index == 16u32 || slot_index == 19u32 || slot_index == 20u32 {
         true -> SCRATCH_TYPE_U64,
         false ->
             match slot_index == zero_flag_slot {
                 true -> SCRATCH_TYPE_BOOL,
                 false -> SCRATCH_TYPE_U32
             }
-    }
+    };
+    outcome
 }
 
 public machine should_materialize_hardware_flags(
@@ -35,7 +36,7 @@ public machine should_materialize_hardware_flags(
     has_body_requires: bool8,
     any_block_needs_flags: bool8
 ) -> bool8 {
-    match !has_snapshots || restores_flags {
+    transition !has_snapshots || restores_flags {
         true -> false,
         false -> has_arithmetic_updates || has_body_requires || any_block_needs_flags
     }

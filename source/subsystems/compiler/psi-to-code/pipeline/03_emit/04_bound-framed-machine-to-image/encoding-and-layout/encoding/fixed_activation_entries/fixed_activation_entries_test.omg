@@ -10,15 +10,17 @@ public trait FixedActivationEntriesTests {
 public data FixedActivationEntriesTestFn = machine() crashes? Trap;
 
 public machine run_fixed_activation_entries_test<const Test: FixedActivationEntriesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +30,8 @@ machine assert_true(
 
 public machine test_x86_64_and_aarch64_fixed_activation_encoders()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. x86-64 SysV & Win64 phase guards, forward patch, and volatile Win64 copy.
     mutable xbuf: |fae|::CodeBuf = |fae|::empty_code_buf();
     |fae|::emit_x86_expect_phase(@mutable xbuf, false, 0x10u32, |control|::PHASE_READY);
@@ -82,7 +85,8 @@ public machine test_x86_64_and_aarch64_fixed_activation_encoders()
 
 public machine test_split_switch_prepare_and_lease_lifecycle()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Split-switch frame layout across SysV x86-64, Win64, and AArch64.
     let sysv: |fae|::SplitSwitchPlan = |fae|::plan_split_switch_frame(|fae|::ARCH_X86_64_SYSV, 20u64);
     assert_true(sysv.ok && sysv.frame_bytes == 32u64 && sysv.saved_sp_offset == 24u64 && sysv.word_copies == 2u64 && sysv.byte_copies == 4u64);
@@ -150,7 +154,8 @@ public machine test_split_switch_prepare_and_lease_lifecycle()
 
 public machine test_aarch64_fixed_activation_binary_encoders()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_arm64());
     mutable out: [u8; 256];
 
@@ -218,7 +223,8 @@ public machine test_aarch64_fixed_activation_binary_encoders()
 
 public machine test_aarch64_step_park_and_split_switch_encoders()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_arm64());
     mutable out: [u8; 512];
 
@@ -280,7 +286,8 @@ public machine test_aarch64_step_park_and_split_switch_encoders()
 
 public machine test_x86_64_fixed_activation_binary_encoders()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable out: [u8; 512];
 
     // 1. slice_x86_pointer_word: disp0, disp8, disp32, SIB 0x24 for RSP/R12, and negative twins.
@@ -390,7 +397,8 @@ public machine test_x86_64_fixed_activation_binary_encoders()
 
 public machine test_x86_64_win64_prepare_and_split_step_encoders()
     satisfies FixedActivationEntriesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Use the planned offsets for each target ABI.
     let sysv_layout: |control|::FixedControlLayout = |control|::fixed_control_layout_for_target(|tp|::target_linux_x64());
     assert_true(sysv_layout.worker_context == 64u32 && sysv_layout.phase == 168u32 && sysv_layout.execution_stack_top == 200u32);

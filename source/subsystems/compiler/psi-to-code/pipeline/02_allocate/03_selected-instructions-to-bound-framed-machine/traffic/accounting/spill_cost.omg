@@ -75,7 +75,8 @@ public machine indirect_transfer(
     next: TrafficInstructionRow
 ) -> IndirectTransferOutcome {
     let rejected: IndirectTransferOutcome = IndirectTransferOutcome { matched: false, writes: false, bytes: 0u64 };
-    match address.first_def_vreg == NO_VREG || next.first_use_vreg == NO_VREG || address.first_def_vreg != next.first_use_vreg || next.byte_offset != 0u32 {
+    let outcome: IndirectTransferOutcome = match address.first_def_vreg == NO_VREG || next.first_use_vreg == NO_VREG || address.first_def_vreg != next.first_use_vreg
+            || next.byte_offset != 0u32 {
         true -> rejected,
         false ->
             match next.kind == INST_LOAD64 {
@@ -106,7 +107,8 @@ public machine indirect_transfer(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `spill_cost::candidate_bytes` over one block stream (instructions + terminator).
@@ -114,7 +116,8 @@ public machine candidate_spill_bytes(
     rows: @[TrafficInstructionRow],
     row_count: u64
 ) -> CandidateSpillBytesResult
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     walk_rows(rows, row_count, 0u64, 0u64)
 
     machine walk_rows(
@@ -124,8 +127,9 @@ public machine candidate_spill_bytes(
         total: u64
     ) -> CandidateSpillBytesResult
         requires row_count <= rows.length && index <= row_count
-        terminates by row_count - index {
-        transition index < row_count {
+        terminates by row_count - index
+    {
+        let outcome: CandidateSpillBytesResult = match index < row_count {
             false -> CandidateSpillBytesResult { valid: true, total_bytes: total },
             true -> {
                 let inst: TrafficInstructionRow = rows[index];
@@ -152,6 +156,7 @@ public machine candidate_spill_bytes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

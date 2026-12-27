@@ -58,19 +58,21 @@ machine equals(
         index: u64
     ) -> bool8
         requires index <= retained.length
-        terminates by retained.length - index {
-        transition {
+        terminates by retained.length - index
+    {
+        let outcome: bool8 = match {
             index == retained.length -> true,
             !matches(read(semantic, vm, view, index), retained[index]) -> false,
             _ -> compare(semantic, vm, view, retained, index + 1)
-        }
+        };
+        outcome
     }
 
     machine matches(
         byte: Byte,
         expected: u8
     ) -> bool8 {
-        match byte {
+        transition byte {
             Byte::Invalid -> false,
             Byte::Read { value } -> value == expected
         }
@@ -84,13 +86,14 @@ machine retain(
     output: @mutable [u8],
     start: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start > output.length || view.len > output.length - start -> false,
         _ -> {
             let end: u64 = start + view.len;
             snapshot(semantic, vm, view, @mutable output[start..end]) && |bytes|::valid_utf8(@output[start..end])
         }
-    }
+    };
+    outcome
 }
 
 machine snapshot(
@@ -109,11 +112,12 @@ machine snapshot(
         index: u64
     ) -> bool8
         requires index <= output.length
-        terminates by output.length - index {
-        transition index == output.length {
+        terminates by output.length - index
+    {
+        let outcome: bool8 = match index == output.length {
             true -> true,
             false -> {
-                transition read(semantic, vm, view, index) {
+                match read(semantic, vm, view, index) {
                     Byte::Invalid -> false,
                     Byte::Read { value } -> {
                         output[index] = value;
@@ -121,6 +125,7 @@ machine snapshot(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -93,7 +93,8 @@ public machine admit_executable_artifact(
     footprint_bytes: u64,
     placement_fingerprint: u64
 ) -> AdmitExecutableResult
-    reaches none {
+    reaches none
+{
     transition {
         qualification_id == 0u64 || placement_fingerprint == 0u64 ->
             AdmitExecutableResult {
@@ -133,7 +134,8 @@ public machine admit_executable_artifact(
 public machine invalidate_artifact_on_mutation(
     artifact: AdmittedExecutableQualification
 ) -> AdmittedExecutableQualification
-    reaches none {
+    reaches none
+{
     AdmittedExecutableQualification {
         qualification_id: artifact.qualification_id,
         content_digest: artifact.content_digest,
@@ -149,7 +151,8 @@ public machine new_writable_code_placement(
     placement_fingerprint: u64,
     capacity_bytes: u64
 ) -> CodePlacementTransition
-    reaches none {
+    reaches none
+{
     transition {
         placement_fingerprint == 0u64 -> CodePlacementTransition {
                 status: INSTALL_ERR_ZERO_IDENTITY,
@@ -181,7 +184,8 @@ public machine materialize_code_placement(
     artifact: AdmittedExecutableQualification,
     materialized_bytes_digest: u64
 ) -> CodePlacementTransition
-    reaches none {
+    reaches none
+{
     transition {
         placement.phase != PLACEMENT_PHASE_WRITABLE -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
         artifact.mutated || artifact.qualification_id == 0u64 -> CodePlacementTransition { status: INSTALL_ERR_MUTATED_ARTIFACT, placement: placement },
@@ -216,8 +220,9 @@ public machine materialize_code_placement(
 public machine freeze_code_placement(
     placement: CodePlacement
 ) -> CodePlacementTransition
-    reaches none {
-    match placement.phase != PLACEMENT_PHASE_MATERIALIZED {
+    reaches none
+{
+    transition placement.phase != PLACEMENT_PHASE_MATERIALIZED {
         true -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
         false ->
             CodePlacementTransition {
@@ -241,7 +246,8 @@ public machine validate_code_placement_final_bytes(
     expected_final_bytes_digest: u64,
     footprint_bytes: u64
 ) -> CodePlacementTransition
-    reaches none {
+    reaches none
+{
     transition {
         placement.phase != PLACEMENT_PHASE_FROZEN -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
         expected_final_bytes_digest == 0u64 || expected_final_bytes_digest != placement.materialized_bytes_digest ->
@@ -275,8 +281,9 @@ public machine install_code_placement(
     placement: CodePlacement,
     report: InstallationProviderReport
 ) -> CodePlacementTransition
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: CodePlacementTransition = match {
         placement.phase != PLACEMENT_PHASE_VALIDATED -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
         report.wx_mode != WX_MODE_HARDWARE_ENFORCED && report.wx_mode != WX_MODE_CONVENTION_ONLY ->
             CodePlacementTransition { status: INSTALL_ERR_WX_UNSUPPORTED, placement: placement },
@@ -311,14 +318,16 @@ public machine install_code_placement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retire_code_placement(
     placement: CodePlacement,
     facts: RetirementCompletionFacts
 ) -> CodePlacementTransition
-    reaches none {
+    reaches none
+{
     transition {
         placement.phase != PLACEMENT_PHASE_INSTALLED -> CodePlacementTransition { status: INSTALL_ERR_INVALID_PHASE, placement: placement },
         !(facts.quiescent && facts.execute_removed && facts.write_restored && facts.provider_completed) ->

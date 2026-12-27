@@ -16,5 +16,5 @@ machine main() -> u8 {
         multiply(lo, -1i64) == hi &&
         multiply(lo, 2i64) == lo &&
         multiply(-7i64, 6i64) == -42i64;
-    match sums && products { true -> 42u8, false -> 1u8 }
+    transition sums && products { true -> 42u8, false -> 1u8 }
 }

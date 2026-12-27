@@ -25,10 +25,10 @@ machine main()
     crashes? Trap {
     mutable chosen: Slot = Slot::Absent {};
     let observed: u64 = read_payload(chosen, set_to_absent(@mutable chosen));
-    transition observe_replacement(observed, chosen) == 7 {
+    match observe_replacement(observed, chosen) == 7 {
         true -> done(),
         false -> wrong()
-    }
+    };
 
     machine done() {
     }
@@ -44,7 +44,7 @@ machine observe_replacement(
     observed: u64,
     after: Slot
 ) -> u64 {
-    match after in Slot::Absent {
+    transition after in Slot::Absent {
         true -> observed,
         false -> 99
     }

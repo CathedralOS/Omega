@@ -10,7 +10,8 @@ public trait ContentIntervalsAndQuotientsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_interval_partition_conservation()
     satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Single interval [0, 10) split into [0, 4), [4, 4) (empty), [4, 10) => conserved!
     mutable ins: [|ip|::HalfOpenInterval; 1];
     ins[0u64] = |ip|::HalfOpenInterval { start: 0u64, end: 10u64 };
@@ -55,7 +57,8 @@ public machine test_interval_partition_conservation()
 
 public machine test_quotient_representations_and_carriers()
     satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let good_rep: |qor|::QuotientRepCheck = |qor|::QuotientRepCheck {
         quotient_id: 10u64,
         carrier_id: 20u64,
@@ -99,14 +102,15 @@ machine fill_partition_32(
 )
     requires outs.length == 32u64
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index == 32u64 {
+    terminates by 32u64 - index
+{
+    match index == 32u64 {
         true -> {},
         false -> {
             outs[index] = |ip|::HalfOpenInterval { start: index * 10u64, end: (index + 1u64) * 10u64 };
             fill_partition_32(outs, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_bounds_orders(
@@ -119,8 +123,9 @@ machine fill_bounds_orders(
 )
     requires step <= limit && limit <= 100u64
     terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
+    crashes? Trap
+{
+    match step == limit {
         true -> {},
         false -> {
             let lower: u64 = step + 1u64;
@@ -129,12 +134,13 @@ machine fill_bounds_orders(
             assert_true(!|bounds|::record(hdr, entries, slots, mutuals, lower, upper));
             fill_bounds_orders(hdr, entries, slots, mutuals, step + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_partition_conservation_across_many_intervals()
     satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 32-interval partition conservation (past legacy 16-interval cap)
     let ins: [|ip|::HalfOpenInterval; 2] = [
         |ip|::HalfOpenInterval { start: 0u64, end: 160u64 },
@@ -151,7 +157,8 @@ public machine test_partition_conservation_across_many_intervals()
 
 public machine test_promote_and_track_mutual_orders()
     satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-entry BoundsOrderHeader + non-power-of-two prime 191 buckets (past legacy 64/128 cap)
     mutable hdr: |bounds|::BoundsOrderHeader = |bounds|::BoundsOrderHeader { .. };
     mutable entries: [|bounds|::TermOrderPair; 90];
@@ -187,7 +194,8 @@ public machine test_promote_and_track_mutual_orders()
 
 public machine test_mutual_order_needs_room_before_insertion()
     satisfies ContentIntervalsAndQuotientsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable hdr: |bounds|::BoundsOrderHeader = |bounds|::BoundsOrderHeader { .. };
     mutable entries: [|bounds|::TermOrderPair; 18];
     mutable slots: [u32; 17];

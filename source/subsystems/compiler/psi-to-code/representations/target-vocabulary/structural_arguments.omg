@@ -49,8 +49,9 @@ public machine loan_derivation(
     slot_start: u64,
     slot_count: u64
 ) -> StructuralArgumentDerivation
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         slot_count != 0u64 -> StructuralArgumentDerivation::IndirectLoan { slot_start: slot_start, slot_count: slot_count },
         path_empty -> StructuralArgumentDerivation::WholeBorrow,
         _ -> StructuralArgumentDerivation::InlineLoan

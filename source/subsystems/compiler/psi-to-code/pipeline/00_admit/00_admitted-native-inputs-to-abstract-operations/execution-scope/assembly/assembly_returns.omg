@@ -74,8 +74,9 @@ machine scan_exit_kind(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: ExitScan = match index < blocks.length {
         false -> ExitScan { found: found, disagree: false, tag: tag },
         _ ->
             match blocks[index].exit_kind == wanted_exit_kind {
@@ -90,7 +91,8 @@ machine scan_exit_kind(
                     },
                 _ -> scan_exit_kind(blocks, wanted_exit_kind, index + 1u64, found, tag)
             }
-    }
+    };
+    outcome
 }
 
 public machine bind_scalar_assembly_return(
@@ -106,7 +108,7 @@ public machine bind_scalar_assembly_return(
     arrived_scratch: @mutable [|av|::IncomingBinding]
 ) -> ScalarReturnBindResult {
     let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_SCALAR_RETURN, 0u64, false, 0u32);
-    match !scan.found {
+    let outcome: ScalarReturnBindResult = match !scan.found {
         true -> ScalarReturnBindResult {
                 status: ASM_BIND_NONE,
                 result_view: 0u32,
@@ -180,7 +182,8 @@ public machine bind_scalar_assembly_return(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_hw_exit_blocks(
@@ -191,8 +194,9 @@ machine check_hw_exit_blocks(
     requires index <=
     blocks.length
     terminates by
-    blocks.length - index {
-    match index < blocks.length {
+    blocks.length - index
+{
+    let outcome: bool8 = match index < blocks.length {
         false -> true,
         _ -> {
             let block: |av|::AsmBlockDesc = blocks[index];
@@ -205,7 +209,8 @@ machine check_hw_exit_blocks(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_idt_params(
@@ -217,8 +222,9 @@ machine check_idt_params(
     saw_ack: bool8
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> !require_frame || saw_frame,
         _ -> {
             let parameter: HwStructParamDesc = params[index];
@@ -232,7 +238,8 @@ machine check_idt_params(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_linear_opaque(
@@ -240,15 +247,17 @@ machine all_linear_opaque(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> true,
         _ ->
             match params[index].is_owned_linear_opaque {
                 true -> all_linear_opaque(params, index + 1u64),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public data HardwareEntryBindResult [copy] {
@@ -263,7 +272,7 @@ public machine bind_hardware_entry(
     blocks: @[|av|::AsmBlockDesc]
 ) -> HardwareEntryBindResult {
     let scan: ExitScan = scan_exit_kind(blocks, |av|::ASM_EXIT_HARDWARE_ENTRY, 0u64, false, 0u32);
-    match !scan.found {
+    let outcome: HardwareEntryBindResult = match !scan.found {
         true -> HardwareEntryBindResult { status: ASM_BIND_NONE, entry: HW_ENTRY_NONE },
         _ ->
             match scan.disagree {
@@ -320,5 +329,6 @@ public machine bind_hardware_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

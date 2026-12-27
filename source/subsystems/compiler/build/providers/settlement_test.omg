@@ -12,8 +12,9 @@ public trait ProviderSettlementTests {
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -126,7 +127,8 @@ machine admit_fixture(
 
 public machine test_settlement_requires_the_selected_plan_and_its_authority()
     satisfies ProviderSettlementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid: ProviderFixture = fixture();
     let result: |providers|::ProviderPhaseResult = admit_fixture(@valid);
     require_true(result.status == |providers|::PROVIDER_OK && result.admitted_plan_count == 2 && result.settled_roster_count == 1);
@@ -149,7 +151,8 @@ public machine test_settlement_requires_the_selected_plan_and_its_authority()
 
 public machine test_recovery_cannot_substitute_another_plan_or_service()
     satisfies ProviderSettlementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable roster_collision_req: ProviderFixture = fixture();
     roster_collision_req.recovered_settled_ids[0] = 1u64;
     let roster_collision_res: |providers|::ProviderPhaseResult = admit_fixture(@roster_collision_req);
@@ -193,8 +196,9 @@ machine fill_roster(
     requires resolved_service_ids.length == 12u64
     requires upper_bound_service_ids.length == 16u64
     requires entry_cursor <= 16u64
-    terminates by 16u64 - entry_cursor {
-    transition entry_cursor < 16u64 {
+    terminates by 16u64 - entry_cursor
+{
+    match entry_cursor < 16u64 {
         false -> {},
         true -> {
             upper_bound_service_ids[entry_cursor] = 100u64 + entry_cursor;
@@ -234,12 +238,13 @@ machine fill_roster(
             };
             fill_roster(schema_methods, plan_rows, selected_plans, recovered_settled_ids, resolved_service_ids, upper_bound_service_ids, entry_cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine test_recovery_requires_the_complete_roster()
     satisfies ProviderSettlementTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prov_req: ProviderFixture = fixture();
     prov_req.plan_header.row_count = 12u64;
     mutable schema_methods: [|provider_selections|::SchemaMethodSummary; 12];

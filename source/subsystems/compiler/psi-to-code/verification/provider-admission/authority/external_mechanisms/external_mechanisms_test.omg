@@ -10,7 +10,8 @@ public data ExternalMechanismsTestFn = machine() crashes? Trap reaches none;
 
 public machine run_external_mechanisms_test<const Test: ExternalMechanismsTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -38,7 +42,8 @@ machine require_true(
 public machine test_conservative_syscall_and_normalized_foreign()
     satisfies ExternalMechanismsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let nf_ok: |em|::ForeignMechanismResult = |em|::normalized_foreign_terminal_mechanism(700, 1, 1, 888);
     require_true(nf_ok.status == |em|::EM_OK);
     require_true(nf_ok.locator_digest == 700 && nf_ok.contract_commitment == 888);
@@ -142,7 +147,8 @@ public machine test_conservative_syscall_and_normalized_foreign()
 public machine test_posix_checked_calls_and_classification()
     satisfies ExternalMechanismsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable pairs: [|em|::PosixCallPair; 16];
     pairs[0] = |em|::PosixCallPair {
         machine_id: 1,
@@ -285,8 +291,9 @@ machine fill_unbounded_posix_pairs(
     index: u64
 )
     requires index <= 24 && pairs.length >= 24
-    terminates by 24 - index {
-    transition index < 24 {
+    terminates by 24 - index
+{
+    match index < 24 {
         true -> {
             pairs[index] = |em|::PosixCallPair {
                 machine_id: 1u64 + index,
@@ -300,7 +307,7 @@ machine fill_unbounded_posix_pairs(
             fill_unbounded_posix_pairs(pairs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_posix_leaves(
@@ -308,8 +315,9 @@ machine fill_unbounded_posix_leaves(
     index: u64
 )
     requires index <= 16 && leaves.length >= 16
-    terminates by 16 - index {
-    transition index < 16 {
+    terminates by 16 - index
+{
+    match index < 16 {
         true -> {
             leaves[index] = |em|::PosixLeaf {
                 boundary: 10u64 + index,
@@ -324,7 +332,7 @@ machine fill_unbounded_posix_leaves(
             fill_unbounded_posix_leaves(leaves, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_csr_params(
@@ -335,8 +343,9 @@ machine fill_unbounded_csr_params(
     index: u64
 )
     requires index <= 10 && orders.length >= 20 && scalars.length >= 10 && structurals.length >= 10 && accesses.length >= 10
-    terminates by 10 - index {
-    transition index < 10 {
+    terminates by 10 - index
+{
+    match index < 10 {
         true -> {
             orders[index] = |em|::LANE_SCALAR;
             orders[10u64 + index] = |em|::LANE_STRUCTURAL;
@@ -353,7 +362,7 @@ machine fill_unbounded_csr_params(
             fill_unbounded_csr_params(orders, scalars, structurals, accesses, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_types_and_decls(
@@ -362,8 +371,9 @@ machine fill_unbounded_types_and_decls(
     index: u64
 )
     requires index <= 12 && types.length >= 12 && decls.length >= 12
-    terminates by 12 - index {
-    transition index < 12 {
+    terminates by 12 - index
+{
+    match index < 12 {
         true -> {
             types[index] = |em|::StructuralTypeDecl { id: 30u64 + index, identity: 900u64 + index };
             decls[index] = |em|::FlatBoundaryDecl {
@@ -380,7 +390,7 @@ machine fill_unbounded_types_and_decls(
             fill_unbounded_types_and_decls(types, decls, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_unbounded_flat_calls(
@@ -388,8 +398,9 @@ machine fill_unbounded_flat_calls(
     index: u64
 )
     requires index <= 20 && calls.length >= 20
-    terminates by 20 - index {
-    transition index < 20 {
+    terminates by 20 - index
+{
+    match index < 20 {
         true -> {
             let bid: u64 = match index == 19u64 {
                 true -> 111u64,
@@ -404,13 +415,14 @@ machine fill_unbounded_flat_calls(
             fill_unbounded_flat_calls(calls, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_unbounded_external_mechanisms_and_posix()
     satisfies ExternalMechanismsTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. POSIX checked mechanism with 24 pairs (> MAX_CALLS = 16) and 16 leaves (> MAX_LEAVES = 8).
     mutable pairs: [|em|::PosixCallPair; 24];
     fill_unbounded_posix_pairs(@mutable pairs[..], 0u64);

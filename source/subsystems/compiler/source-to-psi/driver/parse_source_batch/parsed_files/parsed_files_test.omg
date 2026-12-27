@@ -10,8 +10,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -21,7 +22,8 @@ machine require_true(
 
 public machine test_source_import_qualifier_scope_classification()
     satisfies CompilerDriverParsedFilesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let desc_in_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Description, in_machine_body: true,.. }];
     let code_outside_body: [|imports|::FileQualifier; 1] = [|imports|::FileQualifier { role: |imports|::FileQualifierRole::Code,.. }];
 

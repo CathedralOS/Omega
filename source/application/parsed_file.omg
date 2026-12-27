@@ -26,9 +26,10 @@ public machine inspect(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let result: |input|::Result = blocks? |input|::read(path);
-    transition result {
+    let accepted: bool8 = match result {
         |input|::Result::Failed { kind } -> {
             read_error(query, path, kind);
             (false)
@@ -51,7 +52,8 @@ public machine inspect(
             |input|::release(move buffer);
             (success)
         }
-    }
+    };
+    accepted
 }
 
 machine read_error(
@@ -59,7 +61,8 @@ machine read_error(
     path: @[u8],
     kind: |fs|::ErrorKind
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match query {
         Query::BuildProfiles -> |err|::ErrorConsole::write("error: cannot read "),
         Query::StandardInput -> |err|::ErrorConsole::write("failed to read stdin"),
@@ -79,30 +82,48 @@ machine parse_in_workspace(
     parsed: @mutable |syntax|::ParsedText
 ) -> bool8
     reaches |process|::StandardError + |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reason: [u8; 1024];
-    transition |parse_diagnostics|::parse(bytes, parsed, @mutable reason[..]) {
+    let result: |parse_diagnostics|::Result = |parse_diagnostics|::parse(bytes, parsed, @mutable reason[..]);
+    transition result {
         |parse_diagnostics|::Result::Complete -> true,
-        |parse_diagnostics|::Result::Rejected { start, end, written } -> {
-            transition written <= reason.length {
-                true -> report(query, path, bytes, start, end, @reason[..written]),
-                false -> allocation_failed()
-            }
-        },
-        |parse_diagnostics|::Result::TokenCapacity -> {
-            |err|::ErrorConsole::write_line("omega: source exceeds hosted token storage");
-            (false)
-        },
-        |parse_diagnostics|::Result::Incomplete -> {
-            |err|::ErrorConsole::write_line("omega: source declaration parsing is incomplete");
-            (false)
+        |parse_diagnostics|::Result::Rejected { start, end, written } -> rejected(query, path, bytes, start, end, @reason[..], written),
+        |parse_diagnostics|::Result::TokenCapacity -> failure("omega: source exceeds hosted token storage"),
+        |parse_diagnostics|::Result::Incomplete -> failure("omega: source declaration parsing is incomplete")
+    }
+
+    machine rejected(
+        query: Query,
+        path: @[u8],
+        bytes: @[u8],
+        start: u64,
+        end: u64,
+        reason: @[u8],
+        written: u64
+    ) -> bool8
+        reaches |process|::StandardError
+    {
+        transition written <= reason.length {
+            true -> report(query, path, bytes, start, end, @reason[..written]),
+            false -> allocation_failed()
         }
+    }
+
+    machine failure(
+        message: @[u8]
+    ) -> bool8
+        reaches |process|::StandardError
+    {
+        |err|::ErrorConsole::write_line(message);
+        false
     }
 }
 
 machine allocation_failed(
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     |err|::ErrorConsole::write_line("omega: cannot allocate parser workspace");
     false
 }
@@ -114,8 +135,9 @@ machine parse_valid_source(
 ) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    transition |syntax|::parsed_text_create() {
+    crashes? Abort
+{
+    let accepted: bool8 = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> allocation_failed(),
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as owned } -> {
             mutable parsed: |syntax|::ParsedText = move owned;
@@ -123,7 +145,8 @@ machine parse_valid_source(
             |syntax|::parsed_text_release(move parsed);
             (success)
         }
-    }
+    };
+    accepted
 }
 
 machine parse_valid_source_in(
@@ -134,15 +157,14 @@ machine parse_valid_source_in(
 ) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    match parse_in_workspace(query, path, bytes, parsed) {
-        false -> false,
-        true ->
-            match query {
-                Query::Syntax -> true,
-                Query::StandardInput -> true,
-                Query::BuildProfiles -> |profiles|::list(path, bytes, parsed)
-            }
+    crashes? Abort
+{
+    let valid: bool8 = parse_in_workspace(query, path, bytes, parsed);
+    transition (valid, query) {
+        (false, _) -> false,
+        (true, Query::Syntax) -> true,
+        (true, Query::StandardInput) -> true,
+        (true, Query::BuildProfiles) -> |profiles|::list(path, bytes, parsed)
     }
 }
 
@@ -153,8 +175,10 @@ machine parse_bytes(
 ) -> bool8
     reaches |process|::StandardOutput + |process|::StandardError + |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
-    transition valid_encoding(query, path, bytes) {
+    crashes? Abort
+{
+    let valid: bool8 = valid_encoding(query, path, bytes);
+    transition valid {
         true -> parse_valid_source(query, path, bytes),
         false -> false
     }
@@ -165,9 +189,10 @@ machine valid_encoding(
     path: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 1152];
-    transition |src|::validate_source_encoding(bytes) {
+    let valid: bool8 = match |src|::validate_source_encoding(bytes) {
         |src|::SourceEncoding::Invalid { diagnostic } -> {
             match query {
                 Query::BuildProfiles -> {
@@ -185,7 +210,8 @@ machine valid_encoding(
             (false)
         },
         |src|::SourceEncoding::Valid -> true
-    }
+    };
+    valid
 }
 
 machine report(
@@ -196,7 +222,8 @@ machine report(
     end: u64,
     reason: @[u8]
 ) -> bool8
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable message: [u8; 1152];
     match query {
         Query::BuildProfiles -> {

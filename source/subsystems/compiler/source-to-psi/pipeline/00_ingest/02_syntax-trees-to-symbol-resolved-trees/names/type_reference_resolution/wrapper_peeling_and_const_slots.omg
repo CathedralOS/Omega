@@ -36,7 +36,7 @@ public machine is_peelable_plain_wrapper(
     node: SyntaxTypeNode
 ) -> bool8 {
     let has_metadata: bool8 = node.has_alias_app || node.has_const_norm || node.has_generic_origin || node.has_pending_const_args;
-    match has_metadata {
+    transition has_metadata {
         true -> false,
         false -> node.kind == SYNTAX_TYPE_REF || node.kind == SYNTAX_TYPE_CONSTRAINED || node.kind == SYNTAX_TYPE_FIXED_ARRAY || node.kind == SYNTAX_TYPE_SLICE
     }
@@ -49,8 +49,9 @@ machine peel_wrappers_loop(
     written: u32,
     remaining: u64
 ) -> PeelSummary
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: PeelSummary = match remaining == 0u64 {
         true -> PeelSummary { peeled_count: written, inner_node: current },
         false -> {
             let index: u64 = current as u64;
@@ -69,7 +70,8 @@ machine peel_wrappers_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine peel_plain_type_wrappers(
@@ -101,7 +103,7 @@ public machine classify_const_arg_origin_exposure(
     owned_by_const_init: bool8,
     current_exposure: u8
 ) -> u8 {
-    match is_derived {
+    let outcome: u8 = match is_derived {
         true -> CONST_EXPOSURE_NONE,
         false ->
             match owned_by_const_init {
@@ -112,21 +114,23 @@ public machine classify_const_arg_origin_exposure(
                         false -> current_exposure
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_const_arg_operator_exposure(
     owned_by_const_init: bool8,
     current_exposure: u8
 ) -> u8 {
-    match owned_by_const_init {
+    let outcome: u8 = match owned_by_const_init {
         true -> CONST_EXPOSURE_PRIVATE,
         false ->
             match current_exposure == CONST_EXPOSURE_NONE {
                 true -> CONST_EXPOSURE_PRIVATE,
                 false -> current_exposure
             }
-    }
+    };
+    outcome
 }
 
 machine match_pending_for_origin(
@@ -138,8 +142,9 @@ machine match_pending_for_origin(
     written: u32
 ) -> u32
     requires sel_idx <= pending_origins.length
-    terminates by pending_origins.length - sel_idx {
-    match sel_idx < pending_origins.length {
+    terminates by pending_origins.length - sel_idx
+{
+    let outcome: u32 = match sel_idx < pending_origins.length {
         false -> written,
         true ->
             match pending_origins[sel_idx] == target_origin {
@@ -156,7 +161,8 @@ machine match_pending_for_origin(
                     match_pending_for_origin(pending_origins, sel_idx + 1u64, target_origin, ordinal, out_matches, next_written)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine match_origins_for_arg(
@@ -173,8 +179,9 @@ machine match_origins_for_arg(
     requires origin_start <= 4294967295u64 && origin_count <= 4294967295u64
     requires origin_offset <= origin_count
     requires selection_start <= pending_origins.length
-    terminates by origin_count - origin_offset {
-    match origin_offset < origin_count {
+    terminates by origin_count - origin_offset
+{
+    let outcome: u32 = match origin_offset < origin_count {
         false -> written,
         true -> {
             let norm_idx: u64 = origin_start + origin_offset;
@@ -194,7 +201,8 @@ machine match_origins_for_arg(
                 next_written
             )
         }
-    }
+    };
+    outcome
 }
 
 machine retain_slots_arg_loop(
@@ -210,8 +218,9 @@ machine retain_slots_arg_loop(
     requires arg_origin_starts.length == arg_origin_counts.length
     requires arg_idx <= arg_origin_starts.length
     requires selection_start <= pending_origins.length
-    terminates by arg_origin_starts.length - arg_idx {
-    match arg_idx < arg_origin_starts.length {
+    terminates by arg_origin_starts.length - arg_idx
+{
+    let outcome: u32 = match arg_idx < arg_origin_starts.length {
         false -> written,
         true -> {
             let count: u64 = arg_origin_counts[arg_idx] as u64;
@@ -241,7 +250,8 @@ machine retain_slots_arg_loop(
                 next_written
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine retain_const_argument_slot_matches(
@@ -252,8 +262,9 @@ public machine retain_const_argument_slot_matches(
     selection_start: u64,
     out_matches: @mutable [ConstSlotMatch]
 ) -> u32
-    requires arg_origin_starts.length == arg_origin_counts.length {
-    match selection_start >= pending_origins.length {
+    requires arg_origin_starts.length == arg_origin_counts.length
+{
+    transition selection_start >= pending_origins.length {
         true -> 0u32,
         false -> retain_slots_arg_loop(arg_origin_starts, arg_origin_counts, norm_origins, pending_origins, selection_start, 0u64, out_matches, 0u32)
     }

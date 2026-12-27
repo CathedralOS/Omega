@@ -56,14 +56,15 @@ machine clear_u64_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
+    terminates by slots.length - index
+{
     match index < slots.length {
         false -> {},
         true -> {
             slots[index] = 0u64;
             clear_u64_slots(slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine edge_obligation_slot_start(
@@ -71,7 +72,8 @@ machine edge_obligation_slot_start(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64
-    ensures result < slot_count {
+    ensures result < slot_count
+{
     let mixed: u64 = obligation *% 0x9E37_79B9_7F4A_7C15u64;
     let folded: u64 = mixed ^ (mixed >> 29u64) ^ (mixed >> 17u64);
     folded % slot_count
@@ -82,8 +84,9 @@ machine edge_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_count > 0u64 && slot_index < slot_count
-    ensures result < slot_count {
-    match slot_index + 1u64 < slot_count {
+    ensures result < slot_count
+{
+    transition slot_index + 1u64 < slot_count {
         true -> slot_index + 1u64,
         false -> 0u64
     }
@@ -99,8 +102,9 @@ machine edge_probe_insert_obligation(
     steps_remaining: u64
 ) -> u8
     requires disposition_len <= dispositions.length && entry_index < disposition_len && slots.length > 0u64 && slot_index < slots.length
-    terminates by steps_remaining {
-    match steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: u8 = match steps_remaining == 0u64 {
         true -> DUP_STATUS_CAPACITY_EXCEEDED,
         false -> {
             let encoded: u64 = slots[slot_index];
@@ -127,7 +131,8 @@ machine edge_probe_insert_obligation(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine edge_push_disposition_slice(
@@ -136,14 +141,16 @@ public machine edge_push_disposition_slice(
     obligation: u64,
     fate: Fate
 ) -> PushSliceOutcome
-    ensures result.next_len <= dispositions.length || !result.ok {
-    match disposition_len < dispositions.length {
+    ensures result.next_len <= dispositions.length || !result.ok
+{
+    let outcome: PushSliceOutcome = match disposition_len < dispositions.length {
         true -> {
             dispositions[disposition_len] = Disposition { obligation: obligation, fate: fate };
             PushSliceOutcome { ok: true, next_len: disposition_len + 1u64 }
         },
         false -> PushSliceOutcome { ok: false, next_len: disposition_len }
-    }
+    };
+    outcome
 }
 
 public machine edge_contains_obligation_slice(
@@ -151,7 +158,7 @@ public machine edge_contains_obligation_slice(
     disposition_len: u64,
     obligation: u64
 ) -> bool8 {
-    match disposition_len <= dispositions.length {
+    transition disposition_len <= dispositions.length {
         false -> false,
         true -> scan(dispositions, 0u64, disposition_len, obligation)
     }
@@ -163,16 +170,18 @@ public machine edge_contains_obligation_slice(
         obligation: u64
     ) -> bool8
         requires index <= limit && limit <= dispositions.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             true -> {
-                transition dispositions[index].obligation == obligation {
+                match dispositions[index].obligation == obligation {
                     true -> true,
                     _ -> scan(dispositions, index + 1u64, limit, obligation)
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -183,7 +192,7 @@ public machine edge_has_duplicate_obligation_indexed(
     disposition_len: u64,
     slots: @mutable [u64]
 ) -> u8 {
-    match disposition_len <= dispositions.length {
+    let outcome: u8 = match disposition_len <= dispositions.length {
         false -> DUP_STATUS_CAPACITY_EXCEEDED,
         true ->
             match disposition_len == 0u64 {
@@ -197,7 +206,8 @@ public machine edge_has_duplicate_obligation_indexed(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_loop(
         dispositions: @[Disposition],
@@ -206,8 +216,9 @@ public machine edge_has_duplicate_obligation_indexed(
         index: u64
     ) -> u8
         requires limit <= dispositions.length && slots.length >= limit && slots.length > 0u64 && index <= limit
-        terminates by limit - index {
-        match index < limit {
+        terminates by limit - index
+    {
+        let outcome: u8 = match index < limit {
             false -> DUP_STATUS_UNIQUE,
             true -> {
                 let ob: u64 = dispositions[index].obligation;
@@ -218,7 +229,8 @@ public machine edge_has_duplicate_obligation_indexed(
                     true -> check_loop(dispositions, limit, slots, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -229,7 +241,7 @@ public machine edge_dispositions_match_destination_slice(
     dispositions: @[Disposition],
     disposition_len: u64
 ) -> bool8 {
-    match disposition_len <= dispositions.length {
+    transition disposition_len <= dispositions.length {
         false -> false,
         true -> check(dispositions, 0u64, disposition_len, destination.kind == DEST_NO_NORMAL)
     }
@@ -241,8 +253,9 @@ public machine edge_dispositions_match_destination_slice(
         is_no_normal: bool8
     ) -> bool8
         requires index <= limit && limit <= dispositions.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             true -> {
                 let fk: u8 = dispositions[index].fate.kind;
                 let ok: bool8 = match fk == FATE_ABANDONED {
@@ -253,13 +266,14 @@ public machine edge_dispositions_match_destination_slice(
                             false -> true
                         }
                 };
-                transition ok {
+                match ok {
                     true -> check(dispositions, index + 1u64, limit, is_no_normal),
                     _ -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -268,14 +282,16 @@ public machine invocation_push_actual_slice(
     actual_len: u64,
     actual: Actual
 ) -> PushSliceOutcome
-    ensures result.next_len <= actuals.length || !result.ok {
-    match actual_len < actuals.length {
+    ensures result.next_len <= actuals.length || !result.ok
+{
+    let outcome: PushSliceOutcome = match actual_len < actuals.length {
         true -> {
             actuals[actual_len] = actual;
             PushSliceOutcome { ok: true, next_len: actual_len + 1u64 }
         },
         false -> PushSliceOutcome { ok: false, next_len: actual_len }
-    }
+    };
+    outcome
 }
 
 public machine invocation_push_requirement_slice(
@@ -283,12 +299,14 @@ public machine invocation_push_requirement_slice(
     requirement_len: u64,
     obligation: u64
 ) -> PushSliceOutcome
-    ensures result.next_len <= requirements.length || !result.ok {
-    match requirement_len < requirements.length {
+    ensures result.next_len <= requirements.length || !result.ok
+{
+    let outcome: PushSliceOutcome = match requirement_len < requirements.length {
         true -> {
             requirements[requirement_len] = obligation;
             PushSliceOutcome { ok: true, next_len: requirement_len + 1u64 }
         },
         false -> PushSliceOutcome { ok: false, next_len: requirement_len }
-    }
+    };
+    outcome
 }

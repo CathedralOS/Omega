@@ -7,7 +7,7 @@ public machine packed_128_operation_spec(
     operation: |pif_core|::Packed128OpKind,
     shuffle_is_fast: bool8
 ) -> |pif_core|::PackedOpLoweringSpec {
-    match operation {
+    let outcome: |pif_core|::PackedOpLoweringSpec = match operation {
         // 8-bit integer binary/unary/ternary
         |pif_core|::Packed128OpKind::WrappingAddU8x16 -> binary_integer(1u32),
         |pif_core|::Packed128OpKind::WrappingSubU8x16 -> binary_integer(2u32),
@@ -321,7 +321,8 @@ public machine packed_128_operation_spec(
         |pif_core|::Packed128OpKind::FmaF32x4 -> ternary_float(440u32, |pif_core|::PackedFeatureRequirement::X86Fma3OrNeon, false),
         |pif_core|::Packed128OpKind::FmaF64x2 -> ternary_float(441u32, |pif_core|::PackedFeatureRequirement::X86Fma3OrNeon, false),
         |pif_core|::Packed128OpKind::BitSelectF32x4 -> ternary_float(442u32, |pif_core|::PackedFeatureRequirement::BaselineVector, true)
-    }
+    };
+    outcome
 }
 
 // Each constructor describes one operand layout and register policy. Keep the

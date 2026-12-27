@@ -162,13 +162,24 @@ public machine diagnostic_attribute_stage_batch(
         index: u64
     )
         requires index <= diagnostics.length
-        terminates by diagnostics.length - index {
+        terminates by diagnostics.length - index
+    {
         transition index < diagnostics.length {
-            true -> {
-                diagnostics[index] = diagnostic_attribute_stage(diagnostics[index], stage);
-                attribute_loop(diagnostics, stage, index + 1u64)
-            },
+            true -> attribute_loop_advance(diagnostics, stage, index),
             false -> {}
+        }
+
+        machine attribute_loop_advance(
+            diagnostics: @mutable [Diagnostic],
+            stage: u8,
+            index: u64
+        )
+            requires index <= diagnostics.length
+            terminates by diagnostics.length - index
+            requires index < diagnostics.length
+        {
+            diagnostics[index] = diagnostic_attribute_stage(diagnostics[index], stage);
+            attribute_loop(diagnostics, stage, index + 1u64)
         }
     }
 }

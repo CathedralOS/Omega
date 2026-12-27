@@ -56,7 +56,7 @@ public machine classify_grant_root(
     has_scope_captured: bool8,
     scope_captured_id: u64
 ) -> RestrictedGrantRow {
-    transition row.root_identity == BUILD_SOURCE_ROOT_ID {
+    let outcome: RestrictedGrantRow = match row.root_identity == BUILD_SOURCE_ROOT_ID {
         true ->
             RestrictedGrantRow {
                 root_kind: GRANT_ROOT_SOURCE_INVENTORY,
@@ -66,7 +66,7 @@ public machine classify_grant_root(
                 captured_inventory_id: scope_captured_id
             },
         _ -> {
-            transition row.root_identity == BUILD_OUTPUT_ROOT_ID {
+            match row.root_identity == BUILD_OUTPUT_ROOT_ID {
                 true ->
                     RestrictedGrantRow {
                         root_kind: GRANT_ROOT_STAGED_OUTPUT,
@@ -85,7 +85,8 @@ public machine classify_grant_root(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine map_grants(
@@ -99,14 +100,16 @@ machine map_grants(
     requires src_len <= source.length
     requires src_len <= out.length
     requires index <= src_len
-    terminates by src_len - index {
-    transition index == src_len {
+    terminates by src_len - index
+{
+    let outcome: u8 = match index == src_len {
         true -> REQ_OK,
         _ -> {
             out[index] = classify_grant_root(source[index], has_scope_captured, scope_captured_id);
             map_grants(source, src_len, has_scope_captured, scope_captured_id, out, index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BuildMachineFilesystemScope::restricted_build_requests`.
@@ -129,12 +132,13 @@ public machine project_restricted_build_request(
     out_writes: @mutable [RestrictedGrantRow]
 ) -> RestrictedRequestOutcome
     requires read_len <= read_roots.length
-    requires write_len <= write_roots.length {
+    requires write_len <= write_roots.length
+{
     mutable outcome: RestrictedRequestOutcome;
     outcome.profile_id = profile_id;
     outcome.artifact_only = artifact_only;
     outcome.has_eval_sponsor = has_eval_sponsor;
-    transition execution_mode != |es|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
+    let selected_outcome: RestrictedRequestOutcome = match execution_mode != |es|::MODE_GRANTED || is_private_snapshot || fs_access_kind == FS_ACCESS_VIRTUAL {
         true -> {
             outcome.status = REQ_OK;
             outcome.has_request = false;
@@ -142,7 +146,7 @@ public machine project_restricted_build_request(
             outcome
         },
         _ -> {
-            transition fs_access_kind == FS_ACCESS_REAL_UNSCOPED {
+            match fs_access_kind == FS_ACCESS_REAL_UNSCOPED {
                 true -> {
                     outcome.status = REQ_OK;
                     outcome.has_request = true;
@@ -154,7 +158,7 @@ public machine project_restricted_build_request(
                 },
                 _ -> {
                     let known_scoped: bool8 = fs_access_kind == FS_ACCESS_REAL_SCOPED || fs_access_kind == FS_ACCESS_REAL_SCOPED_SPONSORED || fs_access_kind == FS_ACCESS_CAPTURED_SCOPED;
-                    transition !known_scoped {
+                    match !known_scoped {
                         true -> {
                             outcome.status = REQ_ERR_INVALID_ACCESS;
                             outcome.has_request = false;
@@ -167,7 +171,7 @@ public machine project_restricted_build_request(
                                 true -> read_len < out_reads.length,
                                 _ -> read_len <= out_reads.length
                             };
-                            transition !total_reads_ok || write_len > out_writes.length {
+                            match !total_reads_ok || write_len > out_writes.length {
                                 true -> {
                                     outcome.status = REQ_ERR_CAPACITY;
                                     outcome
@@ -187,7 +191,7 @@ public machine project_restricted_build_request(
                                                 _ -> false
                                             }
                                     };
-                                    transition needs_extra_read && read_len < out_reads.length {
+                                    match needs_extra_read && read_len < out_reads.length {
                                         true -> {
                                             out_reads[read_len] = RestrictedGrantRow {
                                                 root_kind: GRANT_ROOT_SOURCE_INVENTORY,
@@ -211,5 +215,6 @@ public machine project_restricted_build_request(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

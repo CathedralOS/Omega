@@ -8,7 +8,8 @@ public trait PlainAffineLivenessTransferredTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -18,14 +19,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_transferred_input_second_move()
     satisfies PlainAffineLivenessTransferredTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 3 blocks: 0 dominates 1 and 2; 1 and 2 are disjoint siblings.
     let dom3: [bool8; 9] = [true, true, true, false, true, false, false, false, true];
     let def_param: |palt|::PlaceDefInfo = |palt|::PlaceDefInfo {
@@ -143,7 +146,8 @@ public machine test_transferred_input_second_move()
 
 public machine test_live_entries_and_borrowed_address_liveness()
     satisfies PlainAffineLivenessTransferredTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG with loop:
     // B0: defs {bit 0}, uses {}, succ -> {1}
     // B1 (loop header): defs {bit 1}, uses {bit 0}, succ -> {2, 3}
@@ -207,7 +211,8 @@ public machine test_live_entries_and_borrowed_address_liveness()
 
 public machine test_worklist_live_entries_and_binary_last_use()
     satisfies PlainAffineLivenessTransferredTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Same loop CFG as above:
     //   0 -> [1]
     //   1 -> [2, 3]
@@ -311,7 +316,8 @@ public machine test_worklist_live_entries_and_binary_last_use()
 
 public machine test_move_buckets_intrusive_chain_and_fail_closed()
     satisfies PlainAffineLivenessTransferredTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let move_slots: [u32; 6] = [4u32, 1u32, 4u32, 1u32, 4u32, 3u32];
     mutable heads: [u32; 6] = zero_value::<[u32; 6]>();
     mutable tails: [u32; 6] = zero_value::<[u32; 6]>();
@@ -387,7 +393,8 @@ data LargeLivenessScratch {
 
 public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
     satisfies PlainAffineLivenessTransferredTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable scratch: LargeLivenessScratch;
     fill_300_blocks(@mutable scratch.transfers[..], @mutable scratch.succs[..], 0u64);
 
@@ -419,8 +426,9 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
         index: u64
     )
         requires transfers.length == 300u64 && succs.length == 300u64 && index <= 300u64
-        terminates by 300u64 - index {
-        transition index < 300u64 {
+        terminates by 300u64 - index
+    {
+        match index < 300u64 {
             false -> {},
             true -> {
                 let has_next: bool8 = index + 1u64 < 300u64;
@@ -442,6 +450,6 @@ public machine test_unbounded_300_blocks_dominates_and_live_entries_fixpoint()
                 };
                 fill_300_blocks(transfers, succs, index + 1u64)
             }
-        }
+        };
     }
 }

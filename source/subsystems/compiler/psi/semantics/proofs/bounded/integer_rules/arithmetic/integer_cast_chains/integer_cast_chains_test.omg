@@ -9,8 +9,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -20,7 +21,8 @@ machine require_true(
 
 public machine test_cast_chain_intervals_and_cycles()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let i16_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: true,
@@ -92,7 +94,8 @@ public machine test_cast_chain_intervals_and_cycles()
 
 public machine test_param_width_and_cast_bound_conversion()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u32_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,
@@ -263,7 +266,8 @@ public machine test_param_width_and_cast_bound_conversion()
 
 public machine test_math_normalization_matching()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,
@@ -348,8 +352,9 @@ machine fill_cast_chain_24(
 )
     requires steps.length == 24u64
     requires index <= 24u64
-    terminates by 24u64 - index {
-    transition index == 24u64 {
+    terminates by 24u64 - index
+{
+    match index == 24u64 {
         true -> {},
         false -> {
             let even: bool8 = (index & 1u64) == 0u64;
@@ -371,12 +376,13 @@ machine fill_cast_chain_24(
             };
             fill_cast_chain_24(steps, u8_c, i16_c, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_cast_chain_order_and_interior_cycle()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: false,
@@ -411,7 +417,8 @@ public machine test_cast_chain_order_and_interior_cycle()
 
 public machine test_fixed_width_cast_chains()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // i32 -> exact_cast u8 ([0, 255]) -> widen i16 ([-32768, 32767]) => intersection [0, 255].
     let c_i32: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
@@ -483,7 +490,8 @@ public machine test_fixed_width_cast_chains()
 
 public machine test_native_width_cast_chain()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c_i64: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: true,
@@ -533,8 +541,9 @@ public machine test_native_width_cast_chain()
         index: u64
     )
         requires steps.length == 70u64 && index <= 70u64
-        terminates by 70u64 - index {
-        transition index < 70u64 {
+        terminates by 70u64 - index
+    {
+        match index < 70u64 {
             false -> {},
             true -> {
                 // Step 0: exact_cast i64 -> u32 ([0, 2^32-1]);
@@ -588,13 +597,14 @@ public machine test_native_width_cast_chain()
                 steps[index] = step;
                 fill_cast_steps(steps, c_i64, c_u32, c_i16, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_cast_bound_origins_follow_checked_steps()
     satisfies IntegerCastChainsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let i32_c: |icc|::CastCarrier = |icc|::CastCarrier {
         kind: |icc|::CARRIER_FIXED,
         is_signed: true,

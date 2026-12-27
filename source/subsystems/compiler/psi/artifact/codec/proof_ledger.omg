@@ -23,7 +23,7 @@ public machine verify(
     semantic: @[u8],
     account: @mutable |closed|::LoadAccount
 ) -> Status {
-    transition {
+    let outcome: Status = match {
         artifact.length < 112 || prefix > artifact.length - 112 -> Status::Invalid,
         !|slice|::bytes_equal(@artifact[prefix..prefix + 8], "PSIALN\0\0") -> Status::Invalid,
         |bytes|::load_u32_le(artifact, prefix + 8) != 2u32 -> Status::Invalid,
@@ -36,7 +36,7 @@ public machine verify(
             |digest|::dde_raw(@mutable encoder, @artifact[..end]);
             let commitment: [u8; 32] = |digest|::dde_finish(@encoder);
             let count: u64 = |bytes|::load_u32_le(artifact, prefix + 12) as u64;
-            transition {
+            match {
                 !|slice|::bytes_equal(@commitment[..], @artifact[end..]) -> Status::Invalid,
                 prefix + HEADER > end -> Status::Invalid,
                 _ -> {
@@ -54,7 +54,8 @@ public machine verify(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_tables(
@@ -65,7 +66,7 @@ machine read_tables(
     account: @mutable |closed|::LoadAccount
 ) -> Status {
     let table_bytes: u64 = count *% ROW;
-    transition {
+    let outcome: Status = match {
         padding > payload.length || count > 4294967295 -> Status::Invalid,
         table_bytes > payload.length - padding -> Status::Invalid,
         !zeroes(@payload[..padding]) -> Status::Invalid,
@@ -75,18 +76,18 @@ machine read_tables(
             let total: u64 = check_machines(machines, 1, 0);
             let graphs: @[u8] = @payload[end..];
             let abi_end: u64 = graph_length(graphs, count);
-            transition {
+            match {
                 total == BAD_COUNT || abi_end == 0 || abi_end > graphs.length -> Status::Invalid,
                 _ -> {
                     let body: @[u8] = @graphs[abi_end..];
                     let body_end: u64 = graph_length(body, count);
-                    transition body_end > 0 && body_end < body.length {
+                    match body_end > 0 && body_end < body.length {
                         false -> Status::Invalid,
                         true -> {
                             mutable work: |loading|::LoadAccount = |loading|::LoadAccount { limit: account.limit, used: account.used };
                             let receipt: |evidence|::Receipt = |evidence|::read_candidates(@body[body_end..], module, machines, @mutable work);
                             account.used = work.used;
-                            transition receipt {
+                            match receipt {
                                 |evidence|::Receipt::ResourceLimit -> Status::ResourceLimit,
                                 |evidence|::Receipt::Intact { seal_count } if seal_count == total -> Status::Valid,
                                 _ -> Status::Invalid
@@ -96,7 +97,8 @@ machine read_tables(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zeroes(
@@ -119,7 +121,7 @@ machine check_machines(
 ) -> u64
     terminates by rows.length
 {
-    transition {
+    let outcome: u64 = match {
         rows.length == 0 -> first,
         rows.length < ROW -> BAD_COUNT,
         |bytes|::load_u64_le(rows, 0) != machine_id -> BAD_COUNT,
@@ -127,12 +129,13 @@ machine check_machines(
         !zeroes(@rows[80..ROW]) -> BAD_COUNT,
         _ -> {
             let size: u64 = |bytes|::load_u32_le(rows, 12) as u64;
-            transition first >= BAD_COUNT || size >= BAD_COUNT - first {
+            match first >= BAD_COUNT || size >= BAD_COUNT - first {
                 true -> BAD_COUNT,
                 false -> check_machines(@rows[ROW..], machine_id +% 1, first +% size)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each reverse graph starts with count + 1 cumulative offsets, then
@@ -142,18 +145,19 @@ machine graph_length(
     count: u64
 ) -> u64 {
     let directory: u64 = (count +% 1) *% 4;
-    transition {
+    let outcome: u64 = match {
         count > 4294967295 || graph.length < 4 || directory > graph.length -> 0,
         |bytes|::load_u32_le(graph, 0) != 0u32 -> 0,
         directory < 4 -> 0,
         _ -> {
             let total: u64 = check_offsets(@graph[4..directory], @graph[directory..], count, 0);
-            transition total == BAD_COUNT {
+            match total == BAD_COUNT {
                 true -> 0,
                 false -> directory +% total *% 4
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_offsets(
@@ -164,19 +168,20 @@ machine check_offsets(
 ) -> u64
     terminates by offsets.length
 {
-    transition {
+    let outcome: u64 = match {
         offsets.length == 0 -> first,
         offsets.length < 4 -> BAD_COUNT,
         _ -> {
             let end: u64 = |bytes|::load_u32_le(offsets, 0) as u64;
             let size: u64 = (end -% first) *% 4;
-            transition {
+            match {
                 end < first || size > callers.length -> BAD_COUNT,
                 !check_callers(@callers[..size], count, 0) -> BAD_COUNT,
                 _ -> check_offsets(@offsets[4..], @callers[size..], count, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_callers(
@@ -186,15 +191,16 @@ machine check_callers(
 ) -> bool8
     terminates by slots.length
 {
-    transition {
+    let outcome: bool8 = match {
         slots.length == 0 -> true,
         slots.length < 4 -> false,
         _ -> {
             let caller: u64 = |bytes|::load_u32_le(slots, 0) as u64;
-            transition caller < minimum || caller >= count {
+            match caller < minimum || caller >= count {
                 true -> false,
                 false -> check_callers(@slots[4..], count, caller +% 1)
             }
         }
-    }
+    };
+    outcome
 }

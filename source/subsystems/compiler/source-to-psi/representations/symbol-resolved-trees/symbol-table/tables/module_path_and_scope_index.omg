@@ -51,14 +51,16 @@ public machine symbol_handles_equal(
     left_symbol: SymbolHandle,
     right_symbol: SymbolHandle
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left_symbol.arena_index == right_symbol.arena_index && left_symbol.generation == right_symbol.generation
 }
 
 public machine hash_symbol_handle(
     symbol_handle: SymbolHandle
 ) -> u64
-    reaches none {
+    reaches none
+{
     let packed: u64 = (symbol_handle.arena_index as u64) | ((symbol_handle.generation as u64) << 32u64);
     let mixed: u64 = packed *% 11400714819323198485u64;
     mixed ^ (mixed >> 32u64)
@@ -70,21 +72,23 @@ machine clear_path_buckets_loop(
 )
     requires bucket_index <= buckets.length
     reaches none
-    terminates by buckets.length - bucket_index {
+    terminates by buckets.length - bucket_index
+{
     match bucket_index < buckets.length {
         true -> {
             buckets[bucket_index] = EMPTY_PATH_BUCKET;
             clear_path_buckets_loop(buckets, bucket_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine module_path_index_clear(
     buckets: @mutable [u32]
 ) -> u64
     ensures result == 0u64
-    reaches none {
+    reaches none
+{
     clear_path_buckets_loop(buckets, 0u64);
     0u64
 }
@@ -100,8 +104,9 @@ machine module_path_lookup_probe_loop(
 ) -> ModulePathLookup
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
     reaches none
-    terminates by remaining_probes {
-    match remaining_probes > 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: ModulePathLookup = match remaining_probes > 0u64 {
         true -> {
             let bucket_entry: u32 = buckets[bucket_index];
             match bucket_entry == EMPTY_PATH_BUCKET {
@@ -142,7 +147,8 @@ machine module_path_lookup_probe_loop(
                 found: false,
                 path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
             }
-    }
+    };
+    outcome
 }
 
 public machine module_path_index_lookup(
@@ -152,9 +158,10 @@ public machine module_path_index_lookup(
     target_symbol: SymbolHandle
 ) -> ModulePathLookup
     requires entry_count <= entries.length
-    reaches none {
+    reaches none
+{
     let bucket_capacity: u64 = buckets.length;
-    match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    let outcome: ModulePathLookup = match entry_count == 0u64 || bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
         true -> ModulePathLookup {
                 found: false,
                 path_span: PathSpan { byte_start: 0u32, byte_length: 0u32 }
@@ -164,7 +171,8 @@ public machine module_path_index_lookup(
             let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
             module_path_lookup_probe_loop(entries, entry_count, buckets, bucket_mask, target_symbol, start_bucket_index, bucket_capacity)
         }
-    }
+    };
+    outcome
 }
 
 machine module_path_insert_probe_loop(
@@ -180,8 +188,9 @@ machine module_path_insert_probe_loop(
     requires entry_count <= entries.length && buckets.length > 0u64 && bucket_mask == buckets.length - 1u64 && bucket_index < buckets.length
     ensures result.entry_count <= entries.length
     reaches none
-    terminates by remaining_probes {
-    match remaining_probes > 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: ModulePathInsertOutcome = match remaining_probes > 0u64 {
         true -> {
             let bucket_entry: u32 = buckets[bucket_index];
             match bucket_entry == EMPTY_PATH_BUCKET {
@@ -246,7 +255,8 @@ machine module_path_insert_probe_loop(
                 replaced_existing: false,
                 entry_count: entry_count
             }
-    }
+    };
+    outcome
 }
 
 public machine module_path_index_insert(
@@ -258,9 +268,10 @@ public machine module_path_index_insert(
 ) -> ModulePathInsertOutcome
     requires entry_count <= entries.length
     ensures result.entry_count <= entries.length
-    reaches none {
+    reaches none
+{
     let bucket_capacity: u64 = buckets.length;
-    match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
+    let outcome: ModulePathInsertOutcome = match bucket_capacity == 0u64 || (bucket_capacity & (bucket_capacity - 1u64)) != 0u64 {
         true -> ModulePathInsertOutcome {
                 inserted: false,
                 replaced_existing: false,
@@ -271,7 +282,8 @@ public machine module_path_index_insert(
             let start_bucket_index: u64 = hash_symbol_handle(target_symbol) & bucket_mask;
             module_path_insert_probe_loop(entries, entry_count, buckets, bucket_mask, target_symbol, path_span, start_bucket_index, bucket_capacity)
         }
-    }
+    };
+    outcome
 }
 
 // Encode root-vs-module walk order for `ModuleScopeIndex`: root children occupy
@@ -281,8 +293,9 @@ public machine module_scope_order_key(
     position: u32
 ) -> u32
     requires position <= MAX_ORDINAL_POSITION
-    reaches none {
-    match is_module_symbol {
+    reaches none
+{
+    transition is_module_symbol {
         true -> MODULE_ORDER_FLAG | position,
         _ -> position
     }
@@ -295,9 +308,10 @@ machine sift_down_ordered_candidates(
 )
     requires heap_size <= candidates.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -312,7 +326,7 @@ machine sift_down_ordered_candidates(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && candidates[root_index].order_key < candidates[largest_child].order_key {
+            match heap_size - largest_child < heap_size - root_index && candidates[root_index].order_key < candidates[largest_child].order_key {
                 false -> {},
                 true -> {
                     let saved_root: OrderedScopeCandidate = candidates[root_index];
@@ -322,7 +336,7 @@ machine sift_down_ordered_candidates(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_ordered_candidates_heap(
@@ -332,7 +346,8 @@ machine build_ordered_candidates_heap(
 )
     requires candidate_count <= candidates.length && remaining_roots <= candidate_count
     reaches none
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -340,7 +355,7 @@ machine build_ordered_candidates_heap(
             sift_down_ordered_candidates(candidates, root_index, candidate_count);
             build_ordered_candidates_heap(candidates, root_index, candidate_count)
         }
-    }
+    };
 }
 
 machine drain_ordered_candidates_heap(
@@ -349,7 +364,8 @@ machine drain_ordered_candidates_heap(
 )
     requires heap_size <= candidates.length
     reaches none
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -360,7 +376,7 @@ machine drain_ordered_candidates_heap(
             sift_down_ordered_candidates(candidates, 0u64, last_index);
             drain_ordered_candidates_heap(candidates, last_index)
         }
-    }
+    };
 }
 
 // Sort gathered `ModuleScopeIndex` candidates by `order_key` so root children
@@ -370,14 +386,15 @@ public machine sort_module_scope_candidates(
     candidate_count: u64
 )
     requires candidate_count <= candidates.length
-    reaches none {
+    reaches none
+{
     match candidate_count <= 1u64 {
         true -> {},
         false -> {
             build_ordered_candidates_heap(candidates, candidate_count / 2u64, candidate_count);
             drain_ordered_candidates_heap(candidates, candidate_count)
         }
-    }
+    };
 }
 
 machine scan_last_double_colon_loop(
@@ -386,8 +403,9 @@ machine scan_last_double_colon_loop(
 ) -> DomainLeafLookup
     requires scan_index <= name_bytes.length
     reaches none
-    terminates by scan_index {
-    match scan_index >= 2u64 {
+    terminates by scan_index
+{
+    let outcome: DomainLeafLookup = match scan_index >= 2u64 {
         true -> {
             let first_colon_index: u64 = scan_index - 2u64;
             let second_colon_index: u64 = scan_index - 1u64;
@@ -405,7 +423,8 @@ machine scan_last_double_colon_loop(
                 leaf_start: 0u64,
                 leaf_length: name_bytes.length
             }
-    }
+    };
+    outcome
 }
 
 // Extract the leaf segment after the final `"::"` separator in a qualified
@@ -413,6 +432,7 @@ machine scan_last_double_colon_loop(
 public machine extract_qualified_domain_leaf(
     name_bytes: @[u8]
 ) -> DomainLeafLookup
-    reaches none {
+    reaches none
+{
     scan_last_double_colon_loop(name_bytes, name_bytes.length)
 }

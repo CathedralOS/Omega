@@ -21,9 +21,9 @@ fn qualified_conformance_calls_keep_the_selected_member() {
         machine main() crashes? Trap {
             let second: bool8 = true;
             let value: u8 = |engine|::Vector::second(3u8);
-            transition second && value == 7u8 && |engine|::Vector::first(4u8) == 4u8 {
+            match second && value == 7u8 && |engine|::Vector::first(4u8) == 4u8 {
                 true -> done(), false -> bad()
-            }
+            };
             machine done() {}
             machine bad() crashes Trap { crash Trap; }
         }
@@ -36,8 +36,8 @@ fn qualified_conformance_calls_keep_the_selected_member() {
          machine main()",
     );
     let conflicting = conflicting.replace(
-        "transition second &&",
-        "transition Vector::second(true) == 0u8 && second &&",
+        "match second &&",
+        "match Vector::second(true) == 0u8 && second &&",
     );
     program::assert_files_silent_return(&[("main.omg", &conflicting), ("provider.omg", provider)]);
     let default_provider = provider
@@ -397,10 +397,10 @@ machine take_zero(b: Box<Choice<0u32>>) -> u32 reaches none {
 
 machine main() crashes? Trap {
     let boxed: Box<Choice<8u32>> = wrap::<Choice<3u32>>(9u32);
-    transition take_zero(boxed) == 9u32 {
+    match take_zero(boxed) == 9u32 {
         true -> done(),
         false -> wrong(),
-    }
+    };
     machine done() {}
     machine wrong() crashes? Trap { crash Trap; }
 }

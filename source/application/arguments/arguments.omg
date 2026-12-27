@@ -29,12 +29,14 @@ machine parse_version(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
-    match |cursor|::next_argument(args, output, false) {
+    terminates?
+{
+    let outcome: |request|::Invocation = match |cursor|::next_argument(args, output, false) {
         |argv|::ArgumentRead::End -> |request|::Invocation::Version,
         |argv|::ArgumentRead::Ok { length as _ } -> |request|::Invocation::VersionUsage,
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine parse(
@@ -45,16 +47,17 @@ public machine parse(
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemMetadataQuery + |vm|::OsPageMemory
     blocks?
-    terminates? {
+    terminates?
+{
     let first: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition first {
+    let outcome: |request|::Invocation = match first {
         |argv|::ArgumentRead::End -> |request|::Invocation::BuildUsage { reason: |compile|::BuildRefusal::MissingRoot },
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "build") -> blocks? |build_args|::parse_build(false, args, output, names, inputs),
                         // Package commands retain build inputs and source revisions in the
                         // command's existing Inventory buffers.
@@ -75,5 +78,6 @@ public machine parse(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }

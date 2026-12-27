@@ -15,7 +15,7 @@ machine verify(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine inspect(

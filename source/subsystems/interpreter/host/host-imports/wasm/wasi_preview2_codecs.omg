@@ -40,7 +40,8 @@ machine write_little_endian_u32_window(
     value: u32
 )
     requires window.length == 4u64
-    reaches none {
+    reaches none
+{
     window[0u64] = (value & 255u32) as u8;
     window[1u64] = ((value >> 8u32) & 255u32) as u8;
     window[2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -52,7 +53,8 @@ machine write_little_endian_u64_window(
     value: u64
 )
     requires window.length == 8u64
-    reaches none {
+    reaches none
+{
     window[0u64] = (value & 255u64) as u8;
     window[1u64] = ((value >> 8u64) & 255u64) as u8;
     window[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -67,13 +69,14 @@ machine saturating_seconds_plus_signed_nanos(
     seconds: u64,
     nanoseconds: i32
 ) -> u64
-    reaches none {
+    reaches none
+{
     let clamped_nanos: u64 = match nanoseconds < 0i32 {
         true -> 0u64,
         false -> nanoseconds as u64
     };
     let max_seconds_without_overflow: u64 = U64_MAXIMUM / NANOSECONDS_PER_SECOND;
-    match seconds > max_seconds_without_overflow {
+    let outcome: u64 = match seconds > max_seconds_without_overflow {
         true -> U64_MAXIMUM,
         false -> {
             let scaled_seconds: u64 = seconds * NANOSECONDS_PER_SECOND;
@@ -82,15 +85,17 @@ machine saturating_seconds_plus_signed_nanos(
                 false -> scaled_seconds + clamped_nanos
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasi_p2.rs::wasi_to_p2_err`.
 public machine translate_wasi_errno_to_preview2(
     wasi_errno: i32
 ) -> u32
-    reaches none {
-    match {
+    reaches none
+{
+    transition {
         wasi_errno == WASI_EACCES || wasi_errno == WASI_EPERM || wasi_errno == WASI_ENOTCAPABLE -> 0u32,
         wasi_errno == WASI_EAGAIN -> 1u32,
         wasi_errno == WASI_EEXIST -> 2u32,
@@ -107,8 +112,9 @@ public machine translate_wasi_errno_to_preview2(
 public machine translate_wasi_filetype_to_preview2(
     wasi_filetype: u8
 ) -> u32
-    reaches none {
-    match wasi_filetype == WASI_P1_FILETYPE_DIRECTORY {
+    reaches none
+{
+    let outcome: u32 = match wasi_filetype == WASI_P1_FILETYPE_DIRECTORY {
         true -> WASI_P2_DESCRIPTOR_DIRECTORY,
         false ->
             match wasi_filetype == WASI_P1_FILETYPE_SYMBOLIC_LINK {
@@ -119,7 +125,8 @@ public machine translate_wasi_filetype_to_preview2(
                         false -> WASI_P2_DESCRIPTOR_UNKNOWN
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasi_p2.rs::write_p2_stat`: encodes 14 little-endian u64 words (112 bytes).
@@ -133,7 +140,8 @@ public machine encode_preview2_stat(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 112u64
-    reaches none {
+    reaches none
+{
     let preview2_filetype: u64 = translate_wasi_filetype_to_preview2(wasi_filetype) as u64;
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], preview2_filetype);
@@ -161,7 +169,8 @@ public machine translate_preview2_set_times(
     modify_seconds: u64,
     modify_nanos: i32
 ) -> Preview2TimesTranslation
-    reaches none {
+    reaches none
+{
     let access_flags: u16 = match access_tag == 1i32 {
         true -> 2u16,
         false ->
@@ -192,7 +201,8 @@ public machine encode_preview2_unit_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none {
+    reaches none
+{
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -202,7 +212,7 @@ public machine encode_preview2_unit_result(
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
             write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
         }
-    }
+    };
 }
 
 // Mirrors `wasi_p2.rs::WallNow`: encodes 16-byte CABI `datetime { seconds, nanoseconds }`.
@@ -211,7 +221,8 @@ public machine encode_preview2_wall_clock(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], wall_nanoseconds / NANOSECONDS_PER_SECOND);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], wall_nanoseconds % NANOSECONDS_PER_SECOND);
 }
@@ -225,7 +236,8 @@ public machine encode_preview2_directory_entry_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 20u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
     match has_entry {
         false -> {
@@ -240,7 +252,7 @@ public machine encode_preview2_directory_entry_result(
             write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], name_pointer);
             write_little_endian_u32_window(@mutable output_buffer[16u64..20u64], name_length);
         }
-    }
+    };
 }
 
 // ---------------------------------------------------------------------------
@@ -307,22 +319,24 @@ machine p2_bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index {
-    match index < left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index < left.length {
         true ->
             match left[index] == right[index] {
                 true -> p2_bytes_equal_loop(left, right, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine p2_bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> p2_bytes_equal_loop(left, right, 0u64),
         false -> false
     }
@@ -331,7 +345,7 @@ machine p2_bytes_equal(
 machine select_p2_filesystem_types_op(
     name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(name, "[resource-drop]descriptor") -> WASI_P2_OP_FS_DROP_DESCRIPTOR,
         p2_bytes_equal(name, "[resource-drop]directory-entry-stream") -> WASI_P2_OP_FS_DROP_DIR_STREAM,
         p2_bytes_equal(name, "[method]descriptor.open-at") -> WASI_P2_OP_FS_OPEN_AT,
@@ -353,49 +367,54 @@ machine select_p2_filesystem_types_op(
         p2_bytes_equal(name, "[method]descriptor.read-directory") -> WASI_P2_OP_FS_READ_DIRECTORY,
         p2_bytes_equal(name, "[method]directory-entry-stream.read-directory-entry") -> WASI_P2_OP_FS_READ_DIRECTORY_ENTRY,
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 machine select_p2_cabi_mem_op(
     symbol_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(symbol_name, "read_u32") -> WASI_P2_OP_CABI_READ_U32,
         p2_bytes_equal(symbol_name, "copy_bytes") -> WASI_P2_OP_CABI_COPY_BYTES,
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 machine select_p2_io_streams_op(
     symbol_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(symbol_name, "[method]output-stream.blocking-write-and-flush") -> WASI_P2_OP_STREAM_BLOCKING_WRITE_AND_FLUSH,
         p2_bytes_equal(symbol_name, "[method]input-stream.blocking-read") -> WASI_P2_OP_STREAM_BLOCKING_READ,
         p2_bytes_equal(symbol_name, "[resource-drop]output-stream") -> WASI_P2_OP_STREAM_DROP_OUTPUT,
         p2_bytes_equal(symbol_name, "[resource-drop]input-stream") -> WASI_P2_OP_STREAM_DROP_INPUT,
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 machine select_p2_monotonic_clock_op(
     symbol_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(symbol_name, "now") -> WASI_P2_OP_MONOTONIC_NOW,
         p2_bytes_equal(symbol_name, "subscribe-duration") -> WASI_P2_OP_MONOTONIC_SUBSCRIBE_DURATION,
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 machine select_p2_io_poll_op(
     symbol_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(symbol_name, "[method]pollable.block") -> WASI_P2_OP_POLLABLE_BLOCK,
         p2_bytes_equal(symbol_name, "[resource-drop]pollable") -> WASI_P2_OP_POLLABLE_DROP,
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Mirrors `WasiP2Op::from_module_name` across all 37 Preview 2 + CABI memory operations.
@@ -403,7 +422,7 @@ public machine select_wasi_preview2_operation(
     module_name: @[u8],
     symbol_name: @[u8]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         p2_bytes_equal(module_name, "__omega_cabi_mem") -> select_p2_cabi_mem_op(symbol_name),
         p2_bytes_equal(module_name, "wasi:cli/stdout@0.2.0") && p2_bytes_equal(symbol_name, "get-stdout") -> WASI_P2_OP_CLI_GET_STDOUT,
         p2_bytes_equal(module_name, "wasi:cli/stderr@0.2.0") && p2_bytes_equal(symbol_name, "get-stderr") -> WASI_P2_OP_CLI_GET_STDERR,
@@ -417,14 +436,15 @@ public machine select_wasi_preview2_operation(
         p2_bytes_equal(module_name, "wasi:filesystem/preopens@0.2.0") && p2_bytes_equal(symbol_name, "get-directories") -> WASI_P2_OP_FS_GET_DIRECTORIES,
         p2_bytes_equal(module_name, "wasi:filesystem/types@0.2.0") -> select_p2_filesystem_types_op(symbol_name),
         _ -> WASI_P2_OP_NONE
-    }
+    };
+    outcome
 }
 
 // Mirrors `CliGetStdin`/`CliGetStdout`/`CliGetStderr` canonical handle numbers.
 public machine cli_stream_handle_for_preview2_op(
     operation: u8
 ) -> Preview2CliHandleResult {
-    match operation == WASI_P2_OP_CLI_GET_STDIN {
+    let outcome: Preview2CliHandleResult = match operation == WASI_P2_OP_CLI_GET_STDIN {
         true -> Preview2CliHandleResult { ok: true, handle: 0u32 },
         false ->
             match operation == WASI_P2_OP_CLI_GET_STDOUT {
@@ -435,7 +455,8 @@ public machine cli_stream_handle_for_preview2_op(
                         false -> Preview2CliHandleResult { ok: false, handle: 0u32 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CliGetArguments` and `FsGetDirectories` 8-byte `(ptr, count)` return area.
@@ -445,7 +466,8 @@ public machine encode_preview2_list_pair_u32(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], list_ptr);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], count);
 }
@@ -456,7 +478,8 @@ public machine encode_preview2_preopen_entry(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 3u32);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], dot_ptr);
     write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 1u32);
@@ -469,7 +492,8 @@ public machine encode_preview2_stream_write_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], 0u32);
     match is_error {
         false -> {
@@ -480,7 +504,7 @@ public machine encode_preview2_stream_write_result(
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
             write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], error_handle);
         }
-    }
+    };
 }
 
 // Mirrors `StreamBlockingRead` 12-byte return area (`ok: [0, ptr, len]`, `closed: [1, 1, 0]`, `failed: [1, 0, err_h]`).
@@ -492,7 +516,8 @@ public machine encode_preview2_stream_read_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none {
+    reaches none
+{
     match outcome_kind == WASI_P2_STREAM_READ_OK {
         true -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -512,7 +537,7 @@ public machine encode_preview2_stream_read_result(
                     write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], error_handle);
                 }
             }
-    }
+    };
 }
 
 // Mirrors `FsOpenAt` and `FsReadDirectory` 8-byte `result<handle, error-code>` return area.
@@ -523,7 +548,8 @@ public machine encode_preview2_fs_handle_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none {
+    reaches none
+{
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -533,7 +559,7 @@ public machine encode_preview2_fs_handle_result(
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
             write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
         }
-    }
+    };
 }
 
 // Mirrors `FsRead` 16-byte `result<(list<u8>, bool), error-code>` return area.
@@ -546,7 +572,8 @@ public machine encode_preview2_fs_read_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none {
+    reaches none
+{
     match is_error {
         false -> {
             let eof_flag: u32 = match bytes_read == 0u32 && requested_len > 0u64 {
@@ -564,7 +591,7 @@ public machine encode_preview2_fs_read_result(
             write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
             write_little_endian_u32_window(@mutable output_buffer[12u64..16u64], 0u32);
         }
-    }
+    };
 }
 
 // Mirrors `FsWrite` 16-byte `result<filesize, error-code>` return area (64-bit aligned slots).
@@ -575,7 +602,8 @@ public machine encode_preview2_fs_write_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none {
+    reaches none
+{
     match is_error {
         false -> {
             write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 0u64);
@@ -585,7 +613,7 @@ public machine encode_preview2_fs_write_result(
             write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 1u64);
             write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], translate_wasi_errno_to_preview2(wasi_errno) as u64);
         }
-    }
+    };
 }
 
 // Mirrors `FsStat` / `FsStatAt` error encoding (64-bit discriminant + 64-bit p2 error).
@@ -594,7 +622,8 @@ public machine encode_preview2_fs_stat_error(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 16u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u64_window(@mutable output_buffer[0u64..8u64], 1u64);
     write_little_endian_u64_window(@mutable output_buffer[8u64..16u64], translate_wasi_errno_to_preview2(wasi_errno) as u64);
 }
@@ -608,7 +637,8 @@ public machine encode_preview2_readlink_result(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 12u64
-    reaches none {
+    reaches none
+{
     match is_error {
         false -> {
             write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 0u32);
@@ -620,7 +650,7 @@ public machine encode_preview2_readlink_result(
             write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
             write_little_endian_u32_window(@mutable output_buffer[8u64..12u64], 0u32);
         }
-    }
+    };
 }
 
 // Mirrors `FsReadDirectoryEntry` error return area (`[1, p2_err]`).
@@ -629,7 +659,8 @@ public machine encode_preview2_directory_entry_error(
     output_buffer: @mutable [u8]
 )
     requires output_buffer.length == 8u64
-    reaches none {
+    reaches none
+{
     write_little_endian_u32_window(@mutable output_buffer[0u64..4u64], 1u32);
     write_little_endian_u32_window(@mutable output_buffer[4u64..8u64], translate_wasi_errno_to_preview2(wasi_errno));
 }
@@ -638,7 +669,8 @@ public machine encode_preview2_directory_entry_error(
 public machine decode_preview2_open_descriptor_flags(
     descriptor_flags: i32
 ) -> Preview2DescriptorAccess
-    reaches none {
+    reaches none
+{
     Preview2DescriptorAccess {
         read: (descriptor_flags & 1i32) != 0i32,
         write: (descriptor_flags & 2i32) != 0i32
@@ -649,6 +681,7 @@ public machine decode_preview2_open_descriptor_flags(
 public machine decode_preview2_stat_follow_symlinks(
     path_flags: i32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (path_flags & 1i32) != 0i32
 }

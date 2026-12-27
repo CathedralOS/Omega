@@ -11,9 +11,13 @@ public machine copy_items<Item [copy]>(
         destination > output.length || count > output.length - destination -> false,
         count == 0 -> true,
         first >= input.length || destination >= output.length -> false,
-        _ -> {
+        _ -> copy_items_advance(input, output, first, destination, count)
+    }
+
+    machine copy_items_advance(input: @[Item], output: @mutable [Item], first: u64, destination: u64, count: u64) -> bool8
+    terminates by count
+        requires count != 0 {
             output[destination] = input[first];
             copy_items::<Item>(input, output, first + 1, destination + 1, count - 1)
         }
-    }
 }

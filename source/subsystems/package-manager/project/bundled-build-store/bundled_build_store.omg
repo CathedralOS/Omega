@@ -40,7 +40,7 @@ public machine compute_bundled_store_key(
     entries: @[|bs|::CapturedTreeEntry],
     capture_bytes: @[u8]
 ) -> StoreKeyResult {
-    transition {
+    let outcome: StoreKeyResult = match {
         !|bs|::is_eligible_bundled_child(context.child) -> StoreKeyResult { .. },
         context.purpose != |bs|::PURPOSE_PRODUCT && context.purpose != |bs|::PURPOSE_BUILD -> StoreKeyResult { .. },
         _ -> {
@@ -56,7 +56,7 @@ public machine compute_bundled_store_key(
             feed_hex(enc, @context.content_digest);
             |dde|::dde_bytes(enc, content_identity);
             |dde|::dde_bytes(enc, live_root);
-            transition feed_targets(enc, target_bytes, targets, scratch) {
+            match feed_targets(enc, target_bytes, targets, scratch) {
                 false -> StoreKeyResult { .. },
                 true -> {
                     |dde|::dde_u64(enc, context.purpose as u64);
@@ -70,14 +70,15 @@ public machine compute_bundled_store_key(
                     |dde|::dde_bool(enc, !backing.has_delegated_fs);
                     |dde|::dde_bool(enc, !backing.has_network);
                     |dde|::dde_bool(enc, !backing.has_frozen);
-                    transition |bs|::hash_capture(enc, entries, capture_bytes) == |bs|::STORE_OK {
+                    match |bs|::hash_capture(enc, entries, capture_bytes) == |bs|::STORE_OK {
                         false -> StoreKeyResult { .. },
                         true -> StoreKeyResult { ok: true, key: |dde|::dde_finish(enc) }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine feed_hex(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -95,16 +96,17 @@ machine feed_targets(
     targets: @[|views|::FieldSpan],
     scratch: @mutable [|views|::FieldSpan]
 ) -> bool8 {
-    transition sorted(pool, targets, 0) {
+    let outcome: bool8 = match sorted(pool, targets, 0) {
         true -> emit(enc, pool, targets, 0),
         false -> {
             let result: |bs|::StoreCountResult = canonicalize_targets_into(pool, targets, scratch);
-            transition result.ok {
+            match result.ok {
                 false -> false,
                 true -> emit(enc, pool, @scratch[..result.len], 0)
             }
         }
-    }
+    };
+    outcome
 
     machine sorted(
         pool: @[u8],
@@ -112,12 +114,14 @@ machine feed_targets(
         index: u64
     ) -> bool8
         requires index <= names.length
-        terminates by names.length - index {
-        transition {
+        terminates by names.length - index
+    {
+        let outcome: bool8 = match {
             index == names.length -> true,
             index > 0 && target_order(pool, names[index - 1], names[index]) != -1i8 -> false,
             _ -> sorted(pool, names, index + 1)
-        }
+        };
+        outcome
     }
 
     machine emit(
@@ -127,16 +131,17 @@ machine feed_targets(
         index: u64
     ) -> bool8
         requires index <= names.length
-        terminates by names.length - index {
+        terminates by names.length - index
+    {
         match index == 0 {
             true -> |dde|::dde_u64(enc, names.length),
             false -> {}
         };
-        transition index < names.length {
+        let outcome: bool8 = match index < names.length {
             false -> true,
             true -> {
                 let name: |views|::FieldSpan = names[index];
-                transition name.offset <= pool.length && name.length > 0 && name.length <= pool.length - name.offset {
+                match name.offset <= pool.length && name.length > 0 && name.length <= pool.length - name.offset {
                     false -> false,
                     true -> {
                         |dde|::dde_bytes(enc, @pool[name.offset..name.offset + name.length]);
@@ -144,7 +149,8 @@ machine feed_targets(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -154,7 +160,7 @@ machine target_order(
     left: |views|::FieldSpan,
     right: |views|::FieldSpan
 ) -> i8 {
-    transition left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
+    let outcome: i8 = match left.offset <= pool.length && left.length <= pool.length - left.offset && right.offset <= pool.length && right.length <= pool.length - right.offset {
         false -> 2i8,
         true -> {
             let left_bytes: @[u8] = @pool[left.offset..left.offset + left.length];
@@ -165,7 +171,8 @@ machine target_order(
             };
             compare(left_bytes, right_bytes, min_length, 0u64)
         }
-    }
+    };
+    outcome
 
     machine compare(
         left_slice: @[u8],
@@ -174,8 +181,9 @@ machine target_order(
         byte_index: u64
     ) -> i8
         requires limit <= left_slice.length && limit <= bytes.length && byte_index <= limit
-        terminates by limit - byte_index {
-        transition {
+        terminates by limit - byte_index
+    {
+        let outcome: i8 = match {
             limit >= 8u64 && byte_index <= limit - 8u64 && |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) ->
                 compare(left_slice, bytes, limit, byte_index + 8u64),
             byte_index < limit ->
@@ -196,7 +204,8 @@ machine target_order(
                             false -> 0i8
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -205,7 +214,8 @@ public machine canonicalize_targets_into(
     targets: @[|views|::FieldSpan],
     out: @mutable [|views|::FieldSpan]
 ) -> |bs|::StoreCountResult
-    ensures result.len <= out.length {
+    ensures result.len <= out.length
+{
     collect(pool, targets, out, 0, 0)
 
     machine collect(
@@ -217,16 +227,17 @@ public machine canonicalize_targets_into(
     ) -> |bs|::StoreCountResult
         requires index <= targets.length && byte_length <= out.length
         ensures result.len <= out.length
-        terminates by targets.length - index {
-        transition index < targets.length {
+        terminates by targets.length - index
+    {
+        let outcome: |bs|::StoreCountResult = match index < targets.length {
             false -> |bs|::StoreCountResult { ok: true, len: byte_length },
             true -> {
                 let name: |views|::FieldSpan = targets[index];
-                transition name.length == 0 || !|views|::field_span_within(name, pool.length) {
+                match name.length == 0 || !|views|::field_span_within(name, pool.length) {
                     true -> |bs|::StoreCountResult { ok: false, len: byte_length },
                     false -> {
                         let inner_index: u64 = lower_bound(pool, @out[..byte_length], name, 0u64, byte_length);
-                        transition {
+                        match {
                             inner_index < byte_length && target_order(pool, out[inner_index], name) == 0i8 ->
                                 collect(pool, targets, out, index + 1, byte_length),
                             byte_length == out.length || inner_index > byte_length -> |bs|::StoreCountResult { ok: false, len: byte_length },
@@ -239,7 +250,8 @@ public machine canonicalize_targets_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -251,12 +263,13 @@ public machine canonicalize_targets_into(
     ) -> u64
         requires lower_index <= names.length && remaining_span <= names.length - lower_index
         ensures result <= names.length
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> lower_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < names.length - lower_index {
+                match half_span < remaining_span && half_span < names.length - lower_index {
                     false -> lower_index,
                     true -> {
                         let midpoint: u64 = lower_index + half_span;
@@ -264,7 +277,7 @@ public machine canonicalize_targets_into(
                             true -> {
                                 let next_lower: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_lower <= names.length && next_span <= names.length - next_lower && next_span < remaining_span {
+                                match next_lower <= names.length && next_span <= names.length - next_lower && next_span < remaining_span {
                                     true -> lower_bound(pool, names, name, next_lower, next_span),
                                     false -> lower_index
                                 }
@@ -274,7 +287,8 @@ public machine canonicalize_targets_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift(
@@ -283,13 +297,14 @@ public machine canonicalize_targets_into(
         index: u64
     )
         requires first <= index && index < out.length
-        terminates by index - first {
-        transition index > first {
+        terminates by index - first
+    {
+        match index > first {
             true -> {
                 out[index] = out[index - 1];
                 shift(out, first, index - 1)
             },
             false -> {}
-        }
+        };
     }
 }

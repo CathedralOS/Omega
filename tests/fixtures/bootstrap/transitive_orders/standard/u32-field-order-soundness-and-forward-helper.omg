@@ -25,28 +25,34 @@ machine scan_block(span: Span, off: u32) -> u32
     terminates?
 {
     transition off < span.count {
-        true -> {
-            let _: u32 = off;
-            scan_block(span, off + 1u32)
-        },
+        true -> scan_block_advance(move span, off),
         _ -> off
     }
+
+    machine scan_block_advance(span: Span, off: u32) -> u32
+    requires off <= span.count
+    terminates?
+        requires off < span.count {
+            let _: u32 = off;
+            scan_block(span, off + 1u32)
+        }
 }
 
 machine span_rem(span: Span, off: u32) -> u32 {
-    match off <= span.count {
+    let outcome: u32 = match off <= span.count {
         true -> {
             let rem: u32 = span.count - off;
             rem
         },
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 machine need_le16(x: u64) -> u64 requires x <= 16 { x }
 
 machine guarded_mut_and_fwd_helper(ws: @mutable Ws) -> u64 {
-    match ws.a < 64u64 && ws.c <= 16u64 {
+    transition ws.a < 64u64 && ws.c <= 16u64 {
         true -> inner(ws),
         _ -> 0u64
     }
@@ -73,7 +79,7 @@ machine main() -> u8 terminates? {
     ws.a = 1u64;
     ws.c = 12u64;
     let r4: u64 = guarded_mut_and_fwd_helper(@mutable ws);
-    match r1 == 5u32 && r2 == 5u32 && r3 == 3u32 && r4 == 12u64 && ws.a == 10u64 {
+    transition r1 == 5u32 && r2 == 5u32 && r3 == 3u32 && r4 == 12u64 && ws.a == 10u64 {
         true -> 42u8,
         _ -> 1u8
     }

@@ -47,11 +47,11 @@ machine lookup(
         requires first <= limit && limit <= rows.length
         terminates by limit - first
     {
-        transition first == limit {
+        let outcome: |records|::StructuralRow = match first == limit {
             true -> |records|::StructuralRow { .. },
             false -> {
                 let middle: u64 = first + (limit - first) / 2;
-                transition {
+                match {
                     middle < first || middle >= limit -> |records|::StructuralRow { .. },
                     limit - (middle + 1) >= limit - first || middle - first >= limit - first -> |records|::StructuralRow { .. },
                     rows[middle].header.type_id < target_id -> lookup_sorted(rows, target_id, middle + 1, limit),
@@ -59,21 +59,23 @@ machine lookup(
                     _ -> rows[middle]
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 machine child(
     field: |records|::NamedField
 ) -> u64 {
-    match field {
+    let outcome: u64 = match field {
         |records|::NamedField::Found { value } ->
             match value.field_type {
                 |fields|::FieldType::Structural { type_id } -> type_id,
                 _ -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 data Settings [copy] {
@@ -91,7 +93,7 @@ machine settings(
 ) -> Settings {
     let reference: |records|::StructuralRow = lookup(rows, result, rows.length);
     let group: u64 = reference.target_type;
-    transition {
+    let outcome: Settings = match {
         reference.header.shape.shape_tag != |types|::TAG_REFERENCE || reference.target_access != |tags|::ACCESS_MUTABLE_BORROW -> Settings::Invalid,
         lookup(rows, group, rows.length).field_count != 2 -> Settings::Invalid,
         _ -> {
@@ -102,7 +104,7 @@ machine settings(
             };
             let inputs: |records|::NamedField = |records|::find_field(semantic, names, rows, group, "inputs");
             let nested: u64 = child(inputs);
-            transition inputs {
+            match inputs {
                 |records|::NamedField::Found { value } ->
                     match {
                         value.header.identity == 0 || end == 0 || end >= value.end || nested == 0 || lookup(rows, nested, rows.length).field_count != 1 ->
@@ -121,7 +123,8 @@ machine settings(
                 _ -> Settings::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // Releasing the loan retires the carrier. The settings cells live until
@@ -134,7 +137,7 @@ machine capture(
     vm: @|storage|::InterpreterState
 ) -> bool8 {
     let count: u64 = host.group_count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         !host.active || count > host.groups.length -> false,
         _ ->
@@ -142,7 +145,8 @@ machine capture(
                 Settings::Fields { disabled, private_filesystem } -> read(@mutable host.groups[..count], vm, disabled, private_filesystem, 0),
                 _ -> false
             }
-    }
+    };
+    outcome
 
     machine read(
         groups: @mutable [|tickets|::Group],
@@ -154,13 +158,13 @@ machine capture(
         requires index <= groups.length
         terminates by groups.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == groups.length -> true,
             _ -> {
                 let root: u64 = groups[index].settings_root;
                 let offset: |tests|::Setting = |tests|::read(vm, root, disabled);
                 let private_input: |tests|::Setting = |tests|::read(vm, root, private_filesystem);
-                transition {
+                match {
                     root == 0 || (offset in |tests|::Setting::Invalid) || (private_input in |tests|::Setting::Invalid) -> false,
                     _ -> {
                         groups[index].disabled = offset in |tests|::Setting::Set;
@@ -169,7 +173,8 @@ machine capture(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -191,13 +196,13 @@ machine result_reference(
 ) -> u64 {
     let first: |boundaries|::BoundaryLookup = |boundaries|::find_boundary_row(declarations, prepare);
     let last: |boundaries|::BoundaryLookup = |boundaries|::find_boundary_row(declarations, registration);
-    transition {
+    let outcome: u64 = match {
         !first.found || !last.found || first.index >= declarations.length || last.index >= declarations.length -> 0,
         _ -> {
             let start: |calling|::BoundaryMachineRow = declarations[first.index];
             let end: |calling|::BoundaryMachineRow = declarations[last.index];
             let limit: u64 = end.end;
-            transition {
+            match {
                 !callable(start) || !callable(end) || start.owning_service != end.owning_service -> 0,
                 start.structural_parameter_count != 1 || start.result_tag != |tags|::CALL_RESULT_SCALAR -> 0,
                 end.scalar_parameter_count != 1 || end.result_tag != |tags|::CALL_RESULT_STRUCTURAL -> 0,
@@ -209,7 +214,7 @@ machine result_reference(
                     let tag: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                     let ty: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
                     let mult: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-                    transition {
+                    match {
                         tag.status != |codec|::CODEC_OK || tag.value != end.result_tag || ty.status != |codec|::CODEC_OK -> 0,
                         mult.status != |codec|::CODEC_OK || mult.value != lookup(rows, ty.value, rows.length).header.multiplicity -> 0,
                         _ -> ty.value
@@ -217,7 +222,8 @@ machine result_reference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Install all groups in source publication order. A failed batch cannot
@@ -242,7 +248,7 @@ public machine install(
     let count: u64 = publication.groups.count;
     let prior: u64 = host.count;
     let layout: |tickets|::GroupLayout = host.group_layout;
-    transition {
+    let outcome: bool8 = match {
         !host.active || host.issued != 0 || host.group_sites != 0 || publication.refused -> false,
         entry == 0 || publication.entry_id != entry || !|closed|::digest32_eq(@publication.fingerprint, @host.owner.fingerprint) -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @summary.identity.program_fingerprint) -> false,
@@ -256,7 +262,8 @@ public machine install(
             host.group_layout = layout;
             false
         }
-    }
+    };
+    outcome
 }
 
 machine site(
@@ -284,19 +291,20 @@ machine install_rows(
     reaches |os_vm|::OsPageMemory
     terminates by bindings.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == bindings.length -> true,
         _ -> {
             let row: |groups|::Binding = bindings[index];
             let requirement: u32 = row.request.subject.name;
-            transition {
+            match {
                 requirement == 0 || requirement > name_count || row.request.provider.name > name_count -> false,
                 row.prepare.operation_id >= row.registration.operation_id -> false,
                 !install_pair(host, buffers, site(row.prepare), site(row.registration), index, semantic, names, rows, declarations) -> false,
                 _ -> install_rows(host, buffers, bindings, name_count, semantic, names, rows, declarations, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_pair(
@@ -315,9 +323,9 @@ machine install_pair(
     let settings_reference: u64 = result_reference(semantic, rows, declarations, prepare.boundary_id, registration.boundary_id);
     let tests: |records|::NamedField = |records|::find_field(semantic, names, rows, host.original.record_type, "tests");
     let ty: u64 = child(tests);
-    transition tests {
+    let outcome: bool8 = match tests {
         |records|::NamedField::Found { value } -> {
-            transition {
+            match {
                 settings_reference == 0 || ty == 0 || !|types|::is_ordinary_record_storage_tag(lookup(rows, ty, rows.length).header.shape.shape_tag) -> false,
                 settings(semantic, names, rows, settings_reference) in Settings::Invalid -> false,
                 _ ->
@@ -336,7 +344,8 @@ machine install_pair(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine arguments(
@@ -346,13 +355,13 @@ public machine arguments(
     let call: |requests|::Pending = vm.waiting.call;
     let invalid: |tickets|::Arguments = |tickets|::Arguments::Invalid;
     let layout: |tickets|::GroupLayout = host.group_layout;
-    transition {
+    let outcome: |tickets|::Arguments = match {
         !host.active || host.group_sites == 0 || !call.available || call.serial == 0 || call.serial != vm.waiting.serial -> invalid,
         call.aggregate || call.receiver_root != host.original.root || call.receiver_root > vm.next_root_id -> invalid,
         !call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_SCALAR && call.result_scalar != 0 && call.scalar_count == 0 && call.structural_count == 1 && call.result_place == 0 && call.result_type == 0 -> {
             let place: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
             let facet: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, layout.tests_field as u64);
-            transition {
+            match {
                 place.kind != |storage|::PLACE_HOME || place.access != |tags|::ACCESS_SHARED_BORROW || place.root_id != call.receiver_root -> invalid,
                 place.type_id != layout.tests_type || !|storage|::path_equal(place.path, facet) -> invalid,
                 !|storage|::unique_record_field(vm, host.original.record_type, layout.tests_field, layout.tests_type) -> invalid,
@@ -365,7 +374,7 @@ public machine arguments(
         },
         call.scoped_reference && call.result_tag == |tags|::CALL_RESULT_STRUCTURAL && call.result_scalar == 0 && call.scalar_count == 1 && call.structural_count == 0 && call.result_place != 0 && call.result_type == layout.settings_reference -> {
             let value: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
-            transition {
+            match {
                 !|binding|::unsigned(value) -> invalid,
                 _ ->
                     |tickets|::Arguments::RegisterGroup {
@@ -376,7 +385,8 @@ public machine arguments(
             }
         },
         _ -> invalid
-    }
+    };
+    outcome
 }
 
 public machine dispatch(
@@ -411,11 +421,12 @@ public machine respond(
     reaches |os_vm|::OsPageMemory
 {
     let call: |requests|::Pending = vm.waiting.call;
-    transition dispatch(host, buffers, invocation, vm) {
+    let outcome: |requests|::Response = match dispatch(host, buffers, invocation, vm) {
         |tickets|::Result::Ticket { value } -> |requests|::Response::Unsigned { serial: call.serial, value: value },
         |tickets|::Result::Group { registration as _ } -> |requests|::Response::ScopedReference { serial: call.serial, result_type: call.result_type },
         _ -> |bindings|::refuse()
-    }
+    };
+    outcome
 }
 
 // A helper can configure a group in a different machine from the
@@ -460,7 +471,7 @@ machine configure(
     let call: |requests|::Pending = vm.waiting.call;
     let loan: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 0).binding;
     let reference: |records|::StructuralRow = lookup(rows, host.group_layout.settings_reference, rows.length);
-    transition {
+    let outcome: bool8 = match {
         !host.active || invocation == 0 || host.owner.invocation != invocation || host.original.root != call.receiver_root -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @vm.waiting.summary.identity.program_fingerprint) -> false,
         !call.available || call.serial == 0 || call.serial != vm.waiting.serial || call.aggregate || call.scoped_reference -> false,
@@ -482,7 +493,8 @@ machine configure(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine retain_engine(
@@ -513,7 +525,7 @@ machine retain_fixture(
 {
     let selector: |values|::ScalarVal = |storage|::tmp_scalar_at(vm, 0).val;
     let payload: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 2).binding;
-    transition {
+    let outcome: bool8 = match {
         !|binding|::unsigned(selector) || (selector.lo != |streams|::STDIN && selector.lo != |streams|::STDOUT && selector.lo != |streams|::STDERR) -> false,
         !|request_text|::equals(semantic, vm, |storage|::tmp_place_at(vm, 1).binding, "") -> false,
         payload.len == 0u64 ->
@@ -539,7 +551,8 @@ machine retain_fixture(
                     ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine retain_tag(
@@ -551,7 +564,7 @@ machine retain_tag(
     let text: |storage|::PlaceBinding = |storage|::tmp_place_at(vm, 1).binding;
     let at: u64 = tags.count;
     let start: u64 = tags.used;
-    transition {
+    let outcome: bool8 = match {
         text.len == 0 || at > tags.rows.length || start > tags.bytes.length -> false,
         // A duplicate needs neither a new slot nor temporary space in the pool.
         contains_tag(@tags.rows[..at], @tags.bytes[..start], registration, semantic, vm, text, 0) -> true,
@@ -564,7 +577,8 @@ machine retain_tag(
             tags.used = start + text.len;
             true
         }
-    }
+    };
+    outcome
 
     machine contains_tag(
         rows: @[|tickets|::GroupTag],
@@ -578,16 +592,17 @@ machine retain_tag(
         requires index <= rows.length
         terminates by rows.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == rows.length -> false,
             _ -> {
                 let row: |tickets|::GroupTag = rows[index];
                 let candidate: bool8 = row.registration == registration && row.length == text.len && row.start <= bytes.length && row.length <= bytes.length - row.start;
-                transition {
+                match {
                     candidate && |request_text|::equals(semantic, vm, text, @bytes[row.start..row.start + row.length]) -> true,
                     _ -> contains_tag(rows, bytes, registration, semantic, vm, text, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

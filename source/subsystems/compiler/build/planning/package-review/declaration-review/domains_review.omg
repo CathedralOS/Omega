@@ -86,7 +86,7 @@ machine route_less(
     left: EstablishmentRouteRow,
     right: EstablishmentRouteRow
 ) -> bool8 {
-    match left.kind < right.kind {
+    let outcome: bool8 = match left.kind < right.kind {
         true -> true,
         false ->
             match left.kind > right.kind {
@@ -101,7 +101,8 @@ machine route_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine route_eq(
@@ -115,14 +116,15 @@ machine heapsort_routes(
     rows: @mutable [EstablishmentRouteRow],
     count: u64
 )
-    requires count <= rows.length {
-    transition count <= 1u64 {
+    requires count <= rows.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(rows, count, count / 2u64);
             extract_max_heap(rows, count);
         }
-    }
+    };
 
     machine sift_down_route(
         heap_rows: @mutable [EstablishmentRouteRow],
@@ -130,9 +132,10 @@ machine heapsort_routes(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -147,7 +150,7 @@ machine heapsort_routes(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && route_less(heap_rows[root_index], heap_rows[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && route_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
                         let saved: EstablishmentRouteRow = heap_rows[root_index];
@@ -157,7 +160,7 @@ machine heapsort_routes(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -166,15 +169,16 @@ machine heapsort_routes(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_route(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -182,8 +186,9 @@ machine heapsort_routes(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -193,7 +198,7 @@ machine heapsort_routes(
                 sift_down_route(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
-        }
+        };
     }
 }
 
@@ -204,8 +209,9 @@ machine dedup_routes(
     write_len: u64
 ) -> u64
     requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         true -> {
             let current: EstablishmentRouteRow = rows[read_idx];
             match write_len == 0u64 {
@@ -226,7 +232,8 @@ machine dedup_routes(
             }
         },
         false -> write_len
-    }
+    };
+    outcome
 }
 
 // Mirrors `domains.rs::review_establishment_routes`.
@@ -234,7 +241,7 @@ public machine review_establishment_routes(
     raw: @[EstablishmentRouteRow],
     out: @mutable [EstablishmentRouteRow]
 ) -> ReviewRoutesOutcome {
-    match raw.length > out.length {
+    let outcome: ReviewRoutesOutcome = match raw.length > out.length {
         true -> ReviewRoutesOutcome { status: DOMAIN_ERR_CAPACITY, count: 0u64 },
         false ->
             match check_route_kinds(raw, 0u64) {
@@ -246,15 +253,17 @@ public machine review_establishment_routes(
                     ReviewRoutesOutcome { status: DOMAIN_OK, count: unique }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_route_kinds(
         source: @[EstablishmentRouteRow],
         index: u64
     ) -> bool8
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: bool8 = match index < source.length {
             true -> {
                 let key: u8 = source[index].kind;
                 let valid_kind: bool8 = key == ROUTE_CHECKED_REQUIREMENT || key == ROUTE_BOUNDARY_REQUIREMENT || key == ROUTE_EXACT_MACHINE;
@@ -264,7 +273,8 @@ public machine review_establishment_routes(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine copy_routes(
@@ -273,14 +283,15 @@ public machine review_establishment_routes(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_routes(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -302,7 +313,7 @@ public machine validate_domain_issuance_and_access(
     issuance_kind: u8,
     has_operation_rules: bool8
 ) -> DomainIssuanceAccessVerdict {
-    match !has_policy {
+    let outcome: DomainIssuanceAccessVerdict = match !has_policy {
         true -> DomainIssuanceAccessVerdict {
                 status: DOMAIN_OK,
                 has_restricted_issuance: false,
@@ -338,7 +349,8 @@ public machine validate_domain_issuance_and_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data GovernedFieldRow [copy] {
@@ -362,8 +374,9 @@ machine governed_fields_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= fields.length
-    terminates by fields.length - index {
-    match index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: bool8 = match index < fields.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -374,7 +387,8 @@ machine governed_fields_strictly_sorted(
                         true -> governed_fields_strictly_sorted(fields, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine search_governed_field(
@@ -384,8 +398,9 @@ machine search_governed_field(
     span: u64
 ) -> u64
     requires lo <= fields.length && span <= fields.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -411,14 +426,15 @@ machine search_governed_field(
             }
         },
         false -> fields.length
-    }
+    };
+    outcome
 }
 
 machine search_governed_field_fast(
     fields: @[GovernedFieldRow],
     handle: u32
 ) -> u64 {
-    match fields.length == 0u64 {
+    let outcome: u64 = match fields.length == 0u64 {
         true -> fields.length,
         false -> {
             let first: u32 = fields[0u64].handle;
@@ -451,7 +467,8 @@ machine search_governed_field_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domains.rs::domain_access_plan::{field_identity, region_of}`.
@@ -460,7 +477,7 @@ public machine resolve_domain_access_region(
     governed_fields: @[GovernedFieldRow],
     handle: u32
 ) -> AccessRegionResolution {
-    match !governed_fields_strictly_sorted(governed_fields, 0u64) {
+    let outcome: AccessRegionResolution = match !governed_fields_strictly_sorted(governed_fields, 0u64) {
         true -> AccessRegionResolution {
                 status: DOMAIN_ERR_INVALID_INPUT,
                 is_subject: false,
@@ -512,7 +529,8 @@ public machine resolve_domain_access_region(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domains.rs::public_domains` pre-checks and `reviewed_byte_predicate`.
@@ -521,20 +539,21 @@ public machine validate_public_domain_roles(
     operator_count: u64,
     has_arithmetic_policy: bool8
 ) -> u8 {
-    match has_cleanup_selection || operator_count != 0u64 {
+    let outcome: u8 = match has_cleanup_selection || operator_count != 0u64 {
         true -> DOMAIN_ERR_ROLE_CONTRACT_UNAVAILABLE,
         false ->
             match has_arithmetic_policy {
                 true -> DOMAIN_ERR_SEMANTIC_ROLES_UNAVAILABLE,
                 false -> DOMAIN_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_byte_sequence_predicate(
     source_predicate: u8
 ) -> u8 {
-    match source_predicate {
+    transition source_predicate {
         1u8 -> BYTE_PRED_VALID_UTF8,
         2u8 -> BYTE_PRED_NO_NUL,
         3u8 -> BYTE_PRED_ASCII_ONLY,
@@ -570,7 +589,7 @@ public machine validate_public_domain_shape_retention(
     let invalid_shape: bool8 = !is_public || type_param_count != 0u32 || index_arg_count != 0u32 || has_alias || has_cleanup_selection || has_access_policy
         || !target_type_valid || target_type_is_constrained || (predicate_presence != DOMAIN_PRED_ABSENT && predicate_presence != DOMAIN_PRED_PRESENT)
         || (predicate_presence == DOMAIN_PRED_ABSENT && predicate_fact_count != 0u64);
-    match invalid_shape {
+    let outcome: PublicDomainShapeVerdict = match invalid_shape {
         true -> PublicDomainShapeVerdict {
                 status: DOMAIN_ERR_UNSUPPORTED_PUBLIC_SHAPE,
                 predicate_presence: DOMAIN_PRED_ABSENT,
@@ -589,7 +608,8 @@ public machine validate_public_domain_shape_retention(
                         classification: classification
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -622,8 +642,9 @@ machine find_decl_row(
     span: u64
 ) -> u64
     requires lo <= decls.length && span <= decls.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             match half < span {
@@ -649,14 +670,15 @@ machine find_decl_row(
             }
         },
         false -> decls.length
-    }
+    };
+    outcome
 }
 
 machine find_decl_row_fast(
     decls: @[DomainDeclGraphRow],
     symbol_id: u32
 ) -> u64 {
-    match decls.length == 0u64 {
+    let outcome: u64 = match decls.length == 0u64 {
         true -> decls.length,
         false -> {
             let first: u32 = decls[0u64].symbol_id;
@@ -689,7 +711,8 @@ machine find_decl_row_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine edge_eq(
@@ -703,14 +726,15 @@ machine edge_less(
     left: DomainInstanceEdge,
     right: DomainInstanceEdge
 ) -> bool8 {
-    match left.symbol_id < right.symbol_id {
+    let outcome: bool8 = match left.symbol_id < right.symbol_id {
         true -> true,
         false ->
             match left.symbol_id > right.symbol_id {
                 true -> false,
                 false -> left.semantic_id < right.semantic_id
             }
-    }
+    };
+    outcome
 }
 
 machine contains_edge(
@@ -720,15 +744,17 @@ machine contains_edge(
     index: u64
 ) -> bool8
     requires index <= seen_len && seen_len <= seen.length
-    terminates by seen_len - index {
-    transition index < seen_len {
+    terminates by seen_len - index
+{
+    let outcome: bool8 = match index < seen_len {
         true ->
             match edge_eq(seen[index], item) {
                 true -> true,
                 false -> contains_edge(seen, seen_len, item, index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 data PushChildrenResult [copy] {
@@ -746,8 +772,9 @@ machine push_children(
 ) -> PushChildrenResult
     requires start <= edges.length && byte_length <= edges.length - start && offset <= byte_length && pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by byte_length - offset {
-    transition offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: PushChildrenResult = match offset < byte_length {
         true ->
             match pending_len < pending.length {
                 true -> {
@@ -757,21 +784,23 @@ machine push_children(
                 false -> PushChildrenResult { status: DOMAIN_ERR_CAPACITY, pending_len: pending_len }
             },
         false -> PushChildrenResult { status: DOMAIN_OK, pending_len: pending_len }
-    }
+    };
+    outcome
 }
 
 machine heapsort_edges(
     rows: @mutable [DomainInstanceEdge],
     count: u64
 )
-    requires count <= rows.length {
-    transition count <= 1u64 {
+    requires count <= rows.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(rows, count, count / 2u64);
             extract_max_heap(rows, count);
         }
-    }
+    };
 
     machine sift_down_edge(
         heap_rows: @mutable [DomainInstanceEdge],
@@ -779,9 +808,10 @@ machine heapsort_edges(
         root_index: u64
     )
         requires heap_size <= heap_rows.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -796,7 +826,7 @@ machine heapsort_edges(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && edge_less(heap_rows[root_index], heap_rows[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && edge_less(heap_rows[root_index], heap_rows[largest_child]) {
                     false -> {},
                     true -> {
                         let saved: DomainInstanceEdge = heap_rows[root_index];
@@ -806,7 +836,7 @@ machine heapsort_edges(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -815,15 +845,16 @@ machine heapsort_edges(
         remaining: u64
     )
         requires heap_size <= heap_rows.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_edge(heap_rows, heap_size, start_index);
                 build_max_heap(heap_rows, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -831,8 +862,9 @@ machine heapsort_edges(
         heap_size: u64
     )
         requires heap_size <= heap_rows.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -842,7 +874,7 @@ machine heapsort_edges(
                 sift_down_edge(heap_rows, last_index, 0u64);
                 extract_max_heap(heap_rows, last_index)
             }
-        }
+        };
     }
 }
 
@@ -853,8 +885,9 @@ machine dedup_edges(
     write_len: u64
 ) -> u64
     requires count <= rows.length && read_idx <= count && write_len <= read_idx
-    terminates by count - read_idx {
-    transition read_idx < count {
+    terminates by count - read_idx
+{
+    let outcome: u64 = match read_idx < count {
         true -> {
             let current: DomainInstanceEdge = rows[read_idx];
             match write_len == 0u64 {
@@ -875,7 +908,8 @@ machine dedup_edges(
             }
         },
         false -> write_len
-    }
+    };
+    outcome
 }
 
 machine decls_strictly_sorted(
@@ -883,8 +917,9 @@ machine decls_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index < decls.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -895,7 +930,8 @@ machine decls_strictly_sorted(
                         true -> decls_strictly_sorted(decls, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_non_alias_atoms(
@@ -908,8 +944,9 @@ machine collect_non_alias_atoms(
 ) -> u64
     requires included_len <= included.length && index <= included_len && write_len <= atoms.length
     ensures result <= atoms.length
-    terminates by included_len - index {
-    transition index < included_len {
+    terminates by included_len - index
+{
+    let outcome: u64 = match index < included_len {
         false -> write_len,
         true -> {
             let item: DomainInstanceEdge = included[index];
@@ -922,7 +959,8 @@ machine collect_non_alias_atoms(
                 false -> collect_non_alias_atoms(ds, included, included_len, index + 1u64, atoms, write_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domains.rs::domain_requirements`: expands transparent aliases and
@@ -942,7 +980,7 @@ public machine expand_domain_requirements(
         true -> DOMAIN_REQ_ALIAS,
         false -> DOMAIN_REQ_INHERITED
     };
-    match !decls_strictly_sorted(decls, 0u64) {
+    let outcome: ExpandRequirementsOutcome = match !decls_strictly_sorted(decls, 0u64) {
         true -> ExpandRequirementsOutcome {
                 status: DOMAIN_ERR_INVALID_INPUT,
                 kind: req_kind,
@@ -960,7 +998,8 @@ public machine expand_domain_requirements(
                     drain(req_kind, decls, edges, pending_buf, initial_pending.length, included_buf, 0u64, atoms_out, 0u64, step_budget)
                 }
             }
-    }
+    };
+    outcome
 
     machine seed_pending(
         source: @[DomainInstanceEdge],
@@ -968,14 +1007,15 @@ public machine expand_domain_requirements(
         index: u64
     )
         requires index <= source.length && source.length <= destination.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 seed_pending(source, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain(
@@ -991,8 +1031,9 @@ public machine expand_domain_requirements(
         budget: u64
     ) -> ExpandRequirementsOutcome
         requires pending_len <= pending.length && included_len <= included.length && atom_len <= atoms.length
-        terminates by budget {
-        transition pending_len > 0u64 && budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: ExpandRequirementsOutcome = match pending_len > 0u64 && budget > 0u64 {
             true -> {
                 let next_pending: u64 = pending_len - 1u64;
                 let item: DomainInstanceEdge = pending[next_pending];
@@ -1121,7 +1162,8 @@ public machine expand_domain_requirements(
                         ExpandRequirementsOutcome { status: DOMAIN_OK, kind: kind, atom_count: unique }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1136,7 +1178,7 @@ public machine item_requires_public_interface_visibility(
     is_type_alias: bool8,
     is_public_conformance_member: bool8
 ) -> bool8 {
-    match item_is_public {
+    transition item_is_public {
         true -> false,
         false -> (is_data_or_trait || is_public_conformance_member) && !is_type_alias
     }
@@ -1152,8 +1194,9 @@ machine bytes_has_package_prefix_loop(
 ) -> bool8
     requires prefix.length <= path.length
     requires cursor <= prefix.length
-    terminates by prefix.length - cursor {
-    transition {
+    terminates by prefix.length - cursor
+{
+    let outcome: bool8 = match {
         prefix.length >= 8u64 && cursor <= prefix.length - 8u64 ->
             match |byte_obs|::load_u64_le(path, cursor) == |byte_obs|::load_u64_le(prefix, cursor) {
                 true -> bytes_has_package_prefix_loop(path, prefix, cursor + 8u64),
@@ -1167,7 +1210,8 @@ machine bytes_has_package_prefix_loop(
         cursor == prefix.length -> true,
         path[cursor] != prefix[cursor] -> false,
         _ -> bytes_has_package_prefix_loop(path, prefix, cursor + 1u64)
-    }
+    };
+    outcome
 }
 
 machine find_double_colon_offset_loop(
@@ -1176,9 +1220,10 @@ machine find_double_colon_offset_loop(
 ) -> u64
     requires path.length >= 2u64
     requires cursor <= path.length - 1u64
-    terminates by path.length - cursor {
+    terminates by path.length - cursor
+{
     let limit: u64 = path.length - 1u64;
-    match cursor < limit {
+    let outcome: u64 = match cursor < limit {
         false -> 0u64,
         true -> {
             let next_cursor: u64 = cursor + 1u64;
@@ -1187,14 +1232,15 @@ machine find_double_colon_offset_loop(
                 false -> find_double_colon_offset_loop(path, next_cursor)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine strip_package_digest_prefix_offset(
     path: @[u8]
 ) -> u64 {
     let prefix: @[u8] = "package:";
-    match path.length < 2u64 {
+    let outcome: u64 = match path.length < 2u64 {
         true -> 0u64,
         false ->
             match prefix.length > path.length - 2u64 {
@@ -1205,7 +1251,8 @@ public machine strip_package_digest_prefix_offset(
                         true -> find_double_colon_offset_loop(path, prefix.length)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24143` & `#24158` domain-qualified provider slot matching:
@@ -1220,15 +1267,17 @@ machine sorted_u64_slices_equal_loop(
     requires count <= left_domains.length
     requires count <= right_domains.length
     requires domain_index <= count
-    terminates by count - domain_index {
-    match domain_index == count {
+    terminates by count - domain_index
+{
+    let outcome: bool8 = match domain_index == count {
         true -> true,
         false ->
             match left_domains[domain_index] == right_domains[domain_index] {
                 false -> false,
                 true -> sorted_u64_slices_equal_loop(left_domains, right_domains, count, domain_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine provider_slot_domain_sets_match(
@@ -1240,6 +1289,7 @@ public machine provider_slot_domain_sets_match(
     count_b: u64
 ) -> bool8
     requires count_a <= sorted_domains_a.length
-    requires count_b <= sorted_domains_b.length {
+    requires count_b <= sorted_domains_b.length
+{
     carrier_id_a == carrier_id_b && count_a == count_b && sorted_u64_slices_equal_loop(sorted_domains_a, sorted_domains_b, count_a, 0u64)
 }

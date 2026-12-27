@@ -11,7 +11,8 @@ public trait InvocationTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine set_block_term_kind(
     slot: u64,
     kind: u8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
     b.terminator_kind = kind;
     _ = |ir|::set_blocks_at(program, slot, b);
@@ -36,7 +38,8 @@ machine set_block_target_true(
     slot: u64,
     target: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
     b.term_target_true = target;
     _ = |ir|::set_blocks_at(program, slot, b);
@@ -47,7 +50,8 @@ machine set_block_target_false(
     slot: u64,
     target: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
     b.term_target_false = target;
     _ = |ir|::set_blocks_at(program, slot, b);
@@ -58,7 +62,8 @@ machine set_block_inst_count(
     slot: u64,
     count: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
     b.inst_count = count;
     _ = |ir|::set_blocks_at(program, slot, b);
@@ -69,7 +74,8 @@ machine set_block_inst_start(
     slot: u64,
     start: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable b: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
     b.inst_start = start;
     _ = |ir|::set_blocks_at(program, slot, b);
@@ -80,7 +86,8 @@ machine set_inst_arg_a(
     slot: u64,
     arg_a: u32
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable row: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     row.arg_a = arg_a;
     _ = |ir|::set_insts_at(program, slot, row);
@@ -91,7 +98,8 @@ machine set_inst_op(
     slot: u64,
     op: u8
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable row: |ir|::LoweredInst = |ir|::insts_at(program, slot);
     row.op = op;
     _ = |ir|::set_insts_at(program, slot, row);
@@ -100,8 +108,9 @@ machine set_inst_op(
 public machine run()
     satisfies InvocationTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |ir|::lowered_program_create() {
+    crashes? Trap
+{
+    match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -178,5 +187,5 @@ public machine run()
             check(!|invocation|::required(@program, 2, 5));
             |ir|::lowered_program_release(move program);
         }
-    }
+    };
 }

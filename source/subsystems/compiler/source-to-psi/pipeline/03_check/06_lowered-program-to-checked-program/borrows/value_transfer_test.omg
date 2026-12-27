@@ -20,12 +20,13 @@ machine make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine make_verdict(
@@ -33,12 +34,13 @@ machine make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |cverdict|::verdict_create() {
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine require_ok(
@@ -667,7 +669,7 @@ machine build_partial_affine_container_program(
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 13, ticket_type);
     _ = |lowered_types|::set_sym_type_at(@mutable program.types, 14, |lowered_types|::TYPE_U64);
 
-    transition probe_mode == 6u8 {
+    match probe_mode == 6u8 {
         true -> {
             // Negative twin 6: DualAffineContainer has 2 affine fields; moving only field 0
             // and attempting OP_STORE_LOCAL overwrite while field 1 is still live must fail.
@@ -887,7 +889,7 @@ machine build_partial_affine_container_program(
                 |fixture|::row(703u32, |lowered_types|::TYPE_UNIT, |fixture|::parameters(4u32, 1u32), |fixture|::block_range(2u32, drop_container_block, 1u32))
             );
         }
-    }
+    };
 }
 
 public machine test_copy_field_read_and_reinit_after_all_affine_fields_moved_twins()

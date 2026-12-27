@@ -9,7 +9,7 @@ machine page_end(plan: PageEnds, page_index: u64, split_ends: @[u64]) -> u64
     requires page_index < plan.page_count
     requires plan.files_per_page > 0u64 || page_index < split_ends.length
 {
-    match plan.files_per_page == 0u64 {
+    transition plan.files_per_page == 0u64 {
         true -> split_ends[page_index],
         false -> plan.count
     }

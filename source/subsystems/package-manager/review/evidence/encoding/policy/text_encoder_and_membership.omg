@@ -86,7 +86,7 @@ public machine policy_text_writer_slice_push_scope(
     scopes: @mutable [TextScope],
     permits_scalar: bool8
 ) -> bool8 {
-    transition writer.error != 0u8 || writer.depth >= scopes.length {
+    let outcome: bool8 = match writer.error != 0u8 || writer.depth >= scopes.length {
         true -> false,
         false -> {
             let slot: u64 = writer.depth;
@@ -94,19 +94,21 @@ public machine policy_text_writer_slice_push_scope(
             writer.depth = slot + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine policy_text_writer_slice_pop_scope(
     writer: @mutable PolicyTextWriterSlice
 ) -> bool8 {
-    transition writer.depth == 0u64 {
+    let outcome: bool8 = match writer.depth == 0u64 {
         true -> false,
         false -> {
             writer.depth = writer.depth - 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `encoder/text.rs::label`: non-empty, <= 64 bytes, starts with lowercase ASCII,
@@ -114,8 +116,9 @@ public machine policy_text_writer_slice_pop_scope(
 public machine label_is_valid(
     value: @[u8]
 ) -> bool8
-    reaches none {
-    match value.length == 0u64 || value.length > 64u64 {
+    reaches none
+{
+    let outcome: bool8 = match value.length == 0u64 || value.length > 64u64 {
         true -> false,
         false -> {
             let b0: u8 = value[0];
@@ -124,15 +127,17 @@ public machine label_is_valid(
                 true -> check_rest(value, 1u64)
             }
         }
-    }
+    };
+    outcome
 
     machine check_rest(
         slice: @[u8],
         index: u64
     ) -> bool8
         requires index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: bool8 = match index < slice.length {
             false -> true,
             true -> {
                 let byte: u8 = slice[index];
@@ -142,7 +147,8 @@ public machine label_is_valid(
                     true -> check_rest(slice, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -150,8 +156,9 @@ machine slices_equal(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
-    match left_slice.length != bytes.length {
+    reaches none
+{
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> cmp(left_slice, bytes, 0u64)
     }
@@ -162,15 +169,17 @@ machine slices_equal(
         index: u64
     ) -> bool8
         requires first_value.length == second_value.length && index <= first_value.length
-        terminates by first_value.length - index {
-        transition index < first_value.length {
+        terminates by first_value.length - index
+    {
+        let outcome: bool8 = match index < first_value.length {
             false -> true,
             true ->
                 match first_value[index] != second_value[index] {
                     true -> false,
                     false -> cmp(first_value, second_value, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -178,13 +187,14 @@ machine writer_fail(
     writer: @mutable PolicyTextWriterSlice,
     code: u8
 )
-    reaches none {
+    reaches none
+{
     match writer.error == TW_OK {
         true -> {
             writer.error = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine writer_append(
@@ -193,7 +203,8 @@ machine writer_append(
     expected: @[u8],
     chunk: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match writer.error != TW_OK {
         true -> {},
         false ->
@@ -232,7 +243,7 @@ machine writer_append(
                     }
                 }
             }
-    }
+    };
 
     machine cmp_range(
         exp: @[u8],
@@ -241,15 +252,17 @@ machine writer_append(
         index: u64
     ) -> bool8
         requires index <= count.length && base <= exp.length && count.length <= exp.length - base
-        terminates by count.length - index {
-        transition index < count.length {
+        terminates by count.length - index
+    {
+        let outcome: bool8 = match index < count.length {
             false -> true,
             true ->
                 match exp[base + index] != count[index] {
                     true -> false,
                     false -> cmp_range(exp, base, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_range(
@@ -259,14 +272,15 @@ machine writer_append(
         index: u64
     )
         requires index <= count.length && base <= destination.length && count.length <= destination.length - base
-        terminates by count.length - index {
-        transition index < count.length {
+        terminates by count.length - index
+    {
+        match index < count.length {
             false -> {},
             true -> {
                 destination[base + index] = count[index];
                 copy_range(destination, base, count, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -276,7 +290,8 @@ machine writer_indent(
     out: @mutable [u8],
     expected: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match writer.depth <= 9223372036854775807u64 {
         false -> {
             writer_fail(writer, TW_ERR_MARKUP_DEPTH);
@@ -285,7 +300,7 @@ machine writer_indent(
             let spaces: u64 = writer.depth * 2u64;
             emit_spaces(writer, out, expected, spaces)
         }
-    }
+    };
 
     machine emit_spaces(
         writer: @mutable PolicyTextWriterSlice,
@@ -293,8 +308,9 @@ machine writer_indent(
         expected: @[u8],
         remaining: u64
     )
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let count: u64 = match remaining > 32u64 {
@@ -304,7 +320,7 @@ machine writer_indent(
                 writer_append(writer, out, expected, @TW_SPACES_32[0..count]);
                 emit_spaces(writer, out, expected, remaining - count)
             }
-        }
+        };
     }
 }
 
@@ -315,12 +331,13 @@ machine writer_open(
     expected: @[u8],
     permits_scalar: bool8
 )
-    reaches none {
+    reaches none
+{
     writer_append(writer, out, expected, @TW_OPEN_BRACE[..]);
     match policy_text_writer_slice_push_scope(writer, scopes, permits_scalar) {
         true -> {},
         false -> writer_fail(writer, TW_ERR_MARKUP_DEPTH)
-    }
+    };
 }
 
 machine writer_scalar(
@@ -329,7 +346,8 @@ machine writer_scalar(
     out: @mutable [u8],
     expected: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match writer.depth == 0u64 || writer.depth > scopes.length {
         true -> {
             writer_fail(writer, TW_ERR_SCALAR_NO_FIELD);
@@ -347,7 +365,7 @@ machine writer_scalar(
                 }
             }
         }
-    }
+    };
 }
 
 machine writer_append_u64(
@@ -357,7 +375,8 @@ machine writer_append_u64(
     value: u64,
     with_newline: bool8
 )
-    reaches none {
+    reaches none
+{
     mutable buffer: [u8; 21];
     buffer[20] = 10u8;
     let end: u64 = match with_newline {
@@ -380,8 +399,9 @@ machine writer_append_u64(
     ) -> u64
         requires position <= 20u64
         ensures result <= position
-        terminates by position {
-        transition value > 0u64 && position > 0u64 {
+        terminates by position
+    {
+        let outcome: u64 = match value > 0u64 && position > 0u64 {
             false -> position,
             true -> {
                 let depth: u8 = (value % 10u64) as u8;
@@ -389,7 +409,8 @@ machine writer_append_u64(
                 bytes[param_count] = 48u8 + depth;
                 fill_digits(bytes, value / 10u64, param_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -400,7 +421,8 @@ public machine text_writer_init(
     out: @mutable [u8],
     expected: @[u8]
 ) -> PolicyTextWriterSlice
-    reaches none {
+    reaches none
+{
     mutable writer: PolicyTextWriterSlice;
     writer.mode = mode;
     writer.position = 0u64;
@@ -426,7 +448,8 @@ public machine text_writer_scope(
     scope_kind: u8,
     name: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match !label_is_valid(name) {
         true -> {
             writer_fail(writer, TW_ERR_INVALID_LABEL);
@@ -445,7 +468,7 @@ public machine text_writer_scope(
             writer_append(writer, out, expected, name);
             writer_open(writer, scopes, out, expected, false);
         }
-    }
+    };
 }
 
 public machine text_writer_end(
@@ -453,7 +476,8 @@ public machine text_writer_end(
     out: @mutable [u8],
     expected: @[u8]
 )
-    reaches none {
+    reaches none
+{
     match policy_text_writer_slice_pop_scope(writer) {
         false -> {
             writer_fail(writer, TW_ERR_SCOPE_UNDERFLOW);
@@ -462,7 +486,7 @@ public machine text_writer_end(
             writer_indent(writer, out, expected);
             writer_append(writer, out, expected, @TW_CLOSE_BRACE[..]);
         }
-    }
+    };
 }
 
 public machine text_writer_boolean(
@@ -472,7 +496,8 @@ public machine text_writer_boolean(
     expected: @[u8],
     value: bool8
 )
-    reaches none {
+    reaches none
+{
     writer_scalar(writer, scopes, out, expected);
     match value {
         true -> {
@@ -481,7 +506,7 @@ public machine text_writer_boolean(
         false -> {
             writer_append(writer, out, expected, @TW_BOOL_FALSE[..]);
         }
-    }
+    };
 }
 
 public machine text_writer_number_u64(
@@ -492,7 +517,8 @@ public machine text_writer_number_u64(
     kind: @[u8],
     value: u64
 )
-    reaches none {
+    reaches none
+{
     writer_scalar(writer, scopes, out, expected);
     writer_append(writer, out, expected, kind);
     writer_append(writer, out, expected, @TW_SPACE_1[..]);
@@ -507,7 +533,8 @@ public machine text_writer_tag(
     name: @[u8],
     value: u8
 )
-    reaches none {
+    reaches none
+{
     match !label_is_valid(name) {
         true -> {
             writer_fail(writer, TW_ERR_INVALID_LABEL);
@@ -528,7 +555,8 @@ public machine text_writer_sequence(
     expected: @[u8],
     count: u64
 )
-    reaches none {
+    reaches none
+{
     writer_scalar(writer, scopes, out, expected);
     writer_append(writer, out, expected, @TW_SEQ_KW[..]);
     writer_append_u64(writer, out, expected, count, false);
@@ -541,7 +569,8 @@ public machine text_writer_item(
     out: @mutable [u8],
     expected: @[u8]
 )
-    reaches none {
+    reaches none
+{
     writer_indent(writer, out, expected);
     writer_append(writer, out, expected, @TW_ITEM_KW[..]);
     writer_open(writer, scopes, out, expected, true);
@@ -554,7 +583,8 @@ public machine text_writer_option(
     expected: @[u8],
     present: bool8
 )
-    reaches none {
+    reaches none
+{
     writer_scalar(writer, scopes, out, expected);
     match present {
         true -> {
@@ -564,7 +594,7 @@ public machine text_writer_option(
         false -> {
             writer_append(writer, out, expected, @TW_OPT_NONE[..]);
         }
-    }
+    };
 }
 
 // Mirrors `encoder/text.rs::Writer::bytes`: formats 32-byte `fixed` as `digest <64-hex>\n`,
@@ -577,7 +607,8 @@ public machine text_writer_bytes(
     kind: @[u8],
     value: @[u8]
 )
-    reaches none {
+    reaches none
+{
     writer_scalar(writer, scopes, out, expected);
     match value.length == 32u64 && slices_equal(kind, @TW_FIXED_KW[..]) {
         true -> {
@@ -593,7 +624,7 @@ public machine text_writer_bytes(
             emit_quoted(writer, out, expected, value, 0u64, 0u64);
             writer_append(writer, out, expected, @TW_QUOTE_CLOSE[..]);
         }
-    }
+    };
 
     machine fill_digest(
         source: @[u8],
@@ -601,8 +632,9 @@ public machine text_writer_bytes(
         index: u64
     )
         requires source.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             false -> {},
             true -> {
                 let byte: u8 = source[index];
@@ -617,7 +649,7 @@ public machine text_writer_bytes(
                 };
                 fill_digest(source, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine needs_escape(
@@ -635,8 +667,9 @@ public machine text_writer_bytes(
         index: u64
     )
         requires run_start <= index && index <= value.length
-        terminates by value.length - index {
-        transition index < value.length {
+        terminates by value.length - index
+    {
+        match index < value.length {
             false ->
                 match run_start < value.length {
                     true -> {
@@ -685,7 +718,7 @@ public machine text_writer_bytes(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -693,15 +726,17 @@ public machine text_writer_finish(
     writer: PolicyTextWriterSlice,
     expected: @[u8]
 ) -> u8
-    reaches none {
-    match writer.error != TW_OK {
+    reaches none
+{
+    let outcome: u8 = match writer.error != TW_OK {
         true -> writer.error,
         false ->
             match writer.depth != 0u64 || (writer.mode == TW_MODE_VERIFY && writer.position != expected.length) {
                 true -> TW_ERR_TRAILING_STRUCTURE,
                 false -> TW_OK
             }
-    }
+    };
+    outcome
 }
 
 // --- Framed identity reader and package membership verification (`membership/membership.rs`) ---
@@ -741,7 +776,8 @@ public data ExcerptWindow [copy] {
 public machine membership_limits_bounded(
     limits: MembershipLimits
 ) -> MembershipLimits
-    reaches none {
+    reaches none
+{
     let ob: u64 = match limits.maximum_owned_bytes > MAX_MEMBERSHIP_OWNED_BYTES {
         true -> MAX_MEMBERSHIP_OWNED_BYTES,
         false -> limits.maximum_owned_bytes
@@ -766,9 +802,10 @@ public machine fields_next(
     input: @[u8],
     position: u64
 ) -> FieldSliceResult
-    reaches none {
+    reaches none
+{
     let fail: FieldSliceResult = FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: position };
-    match position >= input.length {
+    transition position >= input.length {
         true -> fail,
         false -> parse_len(input, position, position, 0u64)
     }
@@ -780,8 +817,9 @@ public machine fields_next(
         accumulator: u64
     ) -> FieldSliceResult
         requires start <= index && index <= slice.length
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: FieldSliceResult = match index < slice.length {
             false -> FieldSliceResult { ok: false, start: 0u64, end: 0u64, next_pos: start },
             true -> {
                 let byte: u8 = slice[index];
@@ -820,7 +858,8 @@ public machine fields_next(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -828,8 +867,9 @@ public machine fields_next(
 public machine parse_ordinal(
     value: @[u8]
 ) -> bool8
-    reaches none {
-    match value.length == 0u64 || (value.length > 1u64 && value[0] == 48u8) {
+    reaches none
+{
+    transition value.length == 0u64 || (value.length > 1u64 && value[0] == 48u8) {
         true -> false,
         false -> scan(value, 0u64, 0u64)
     }
@@ -840,8 +880,9 @@ public machine parse_ordinal(
         accumulator: u64
     ) -> bool8
         requires index <= slice.length && accumulator <= 4294967295u64
-        terminates by slice.length - index {
-        transition index < slice.length {
+        terminates by slice.length - index
+    {
+        let outcome: bool8 = match index < slice.length {
             false -> true,
             true -> {
                 let byte: u8 = slice[index];
@@ -857,7 +898,8 @@ public machine parse_ordinal(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -868,8 +910,9 @@ machine has_prefix(
     slice: @[u8],
     pref: @[u8]
 ) -> bool8
-    reaches none {
-    match slice.length < pref.length {
+    reaches none
+{
+    transition slice.length < pref.length {
         true -> false,
         false -> slices_equal(@slice[0..pref.length], pref)
     }
@@ -880,34 +923,38 @@ machine has_prefix(
 public machine parse_owner_label(
     label: @[u8]
 ) -> OwnerLabelResult
-    reaches none {
+    reaches none
+{
     mutable zero_digest: [u8; 32];
     let invalid: OwnerLabelResult = OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: zero_digest };
     let is_pkg: bool8 = label.length == 72u64 && has_prefix(label, @LIT_PACKAGE_PREFIX[..]);
     let is_tc: bool8 = label.length == 81u64 && has_prefix(label, @LIT_TOOLCHAIN_SOURCE_PREFIX[..]);
-    match is_pkg {
+    let outcome: OwnerLabelResult = match is_pkg {
         true -> decode_hex(@label[8..72], LABEL_OWNER_PACKAGE),
         false ->
             match is_tc {
                 true -> decode_hex(@label[17..81], LABEL_OWNER_TOOLCHAIN_SOURCE),
                 false -> invalid
             }
-    }
+    };
+    outcome
 
     machine decode_hex(
         hex: @[u8],
         kind: u8
     ) -> OwnerLabelResult
-        requires hex.length == 64u64 {
+        requires hex.length == 64u64
+    {
         mutable out: [u8; 32];
         let status: u8 = fill(hex, @mutable out, kind, 0u64, false);
-        match status == 1u8 {
+        let outcome: OwnerLabelResult = match status == 1u8 {
             true -> OwnerLabelResult { kind: kind, digest: out },
             false -> {
                 mutable third_value: [u8; 32];
                 OwnerLabelResult { kind: LABEL_OWNER_INVALID, digest: third_value }
             }
-        }
+        };
+        outcome
 
         // Returns 1 if valid (and non-zero for LABEL_OWNER_PACKAGE), 0 otherwise.
         machine fill(
@@ -918,8 +965,9 @@ public machine parse_owner_label(
             any_nonzero: bool8
         ) -> u8
             requires handle.length == 64u64 && index <= 32u64
-            terminates by 32u64 - index {
-            transition index < 32u64 {
+            terminates by 32u64 - index
+        {
+            let outcome: u8 = match index < 32u64 {
                 false ->
                     match key == LABEL_OWNER_PACKAGE && !any_nonzero {
                         true -> 0u8,
@@ -937,7 +985,8 @@ public machine parse_owner_label(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -967,7 +1016,8 @@ machine digest_in_list(
     digest: @[u8; 32],
     allowed: @[[u8; 32]]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(digest, allowed, 0u64)
 
     machine scan(
@@ -976,15 +1026,17 @@ machine digest_in_list(
         index: u64
     ) -> bool8
         requires index <= list.length
-        terminates by list.length - index {
-        transition index < list.length {
+        terminates by list.length - index
+    {
+        let outcome: bool8 = match index < list.length {
             false -> false,
             true ->
                 match eq32(depth, @list[index], 0u64) {
                     true -> true,
                     false -> scan(depth, list, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine eq32(
@@ -993,15 +1045,17 @@ machine digest_in_list(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match left_slice[index] != bytes[index] {
                     true -> false,
                     false -> eq32(left_slice, bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1023,8 +1077,9 @@ machine membership_charge_node(
     st: @mutable MembershipState,
     depth: u64
 ) -> u8
-    reaches none {
-    match st.identity_nodes >= st.limits.maximum_identity_nodes {
+    reaches none
+{
+    let outcome: u8 = match st.identity_nodes >= st.limits.maximum_identity_nodes {
         true -> MEM_ERR_IDENTITY_NODE_LIMIT,
         false ->
             match depth >= st.limits.maximum_depth {
@@ -1034,7 +1089,8 @@ machine membership_charge_node(
                     MEM_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine membership_check_owner_label(
@@ -1043,9 +1099,10 @@ machine membership_check_owner_label(
     label: @[u8],
     depth: u64
 ) -> u8
-    reaches none {
+    reaches none
+{
     let parsed: OwnerLabelResult = parse_owner_label(label);
-    match parsed.kind == LABEL_OWNER_TOOLCHAIN_SOURCE {
+    let outcome: u8 = match parsed.kind == LABEL_OWNER_TOOLCHAIN_SOURCE {
         true -> MEM_OK,
         false ->
             match parsed.kind != LABEL_OWNER_PACKAGE {
@@ -1062,7 +1119,8 @@ machine membership_check_owner_label(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_callable_header(
@@ -1072,8 +1130,9 @@ machine check_callable_header(
 ) -> u8
     requires index <= 4u64 && position <= slice.length
     terminates by 4u64 - index
-    reaches none {
-    transition index < 4u64 {
+    reaches none
+{
+    let outcome: u8 = match index < 4u64 {
         false -> check_callable_clauses(slice, position),
         true -> {
             let field: FieldSliceResult = fields_next(slice, position);
@@ -1082,7 +1141,8 @@ machine check_callable_header(
                 false -> check_callable_header(slice, field.next_pos, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reads `(parameter)* (result type | no result)` to the end of `source`.
@@ -1092,8 +1152,9 @@ machine check_callable_clauses(
 ) -> u8
     requires position <= source.length
     terminates by source.length - position
-    reaches none {
-    match position >= source.length {
+    reaches none
+{
+    let outcome: u8 = match position >= source.length {
         true -> MEM_ERR_MALFORMED_IDENTITY,
         false -> {
             let clause_field: FieldSliceResult = fields_next(source, position);
@@ -1102,7 +1163,7 @@ machine check_callable_clauses(
                 true -> MEM_ERR_MALFORMED_IDENTITY,
                 false -> {
                     let clause_kind: u8 = classify_clause(@source[clause_field.start..clause_field.end]);
-                    transition {
+                    match {
                         clause_kind == CLAUSE_PARAMETER && source.length - clause_field.next_pos < source.length - position ->
                             check_callable_clauses(source, clause_field.next_pos),
                         clause_kind == CLAUSE_RESULT && clause_field.next_pos == source.length -> MEM_OK,
@@ -1111,18 +1172,20 @@ machine check_callable_clauses(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine classify_clause(
         clause: @[u8]
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let tag_field: FieldSliceResult = fields_next(clause, 0u64);
-        match !tag_field.ok || tag_field.end > clause.length || tag_field.start > tag_field.end {
+        let outcome: u8 = match !tag_field.ok || tag_field.end > clause.length || tag_field.start > tag_field.end {
             true -> CLAUSE_MALFORMED,
             false -> {
                 let tag: @[u8] = @clause[tag_field.start..tag_field.end];
-                transition {
+                match {
                     slices_equal(tag, @LIT_PARAMETER[..]) -> classify_parameter(clause, tag_field.next_pos),
                     slices_equal(tag, @LIT_RESULT_TYPE[..]) -> {
                         let result_type: FieldSliceResult = fields_next(clause, tag_field.next_pos);
@@ -1135,16 +1198,18 @@ machine check_callable_clauses(
                     _ -> CLAUSE_MALFORMED
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify_parameter(
         clause: @[u8],
         position: u64
     ) -> u8
-        reaches none {
+        reaches none
+    {
         let first_field: FieldSliceResult = fields_next(clause, position);
-        match first_field.ok {
+        let outcome: u8 = match first_field.ok {
             false -> CLAUSE_MALFORMED,
             true -> {
                 let second_field: FieldSliceResult = fields_next(clause, first_field.next_pos);
@@ -1153,7 +1218,8 @@ machine check_callable_clauses(
                     false -> CLAUSE_PARAMETER
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,7 +1244,8 @@ machine read_final_field_pair(
     ensures result.first_end <= source.length
     ensures result.second_start <= result.second_end
     ensures result.second_end <= source.length
-    reaches none {
+    reaches none
+{
     let malformed: FieldPair = FieldPair {
         ok: false,
         first_start: 0u64,
@@ -1187,7 +1254,7 @@ machine read_final_field_pair(
         second_end: 0u64
     };
     let first: FieldSliceResult = fields_next(source, position);
-    match !first.ok || first.end > source.length || first.start > first.end {
+    let outcome: FieldPair = match !first.ok || first.end > source.length || first.start > first.end {
         true -> malformed,
         false -> {
             let second: FieldSliceResult = fields_next(source, first.next_pos);
@@ -1202,7 +1269,8 @@ machine read_final_field_pair(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The stack height after one frame is expanded, or the refusal that stops the walk.
@@ -1215,7 +1283,8 @@ machine refused_frame(
     status: u8
 ) -> FrameExpansion
     ensures result.stack_count == 0u64
-    reaches none {
+    reaches none
+{
     FrameExpansion { status: status, stack_count: 0u64 }
 }
 
@@ -1223,7 +1292,8 @@ machine finished_frame(
     top_index: u64
 ) -> FrameExpansion
     ensures result.stack_count == top_index
-    reaches none {
+    reaches none
+{
     FrameExpansion { status: MEM_OK, stack_count: top_index }
 }
 
@@ -1238,7 +1308,8 @@ machine child_frame(
     requires parent.start <= parent.end
     requires field_start <= field_end
     requires field_end <= parent.end - parent.start
-    reaches none {
+    reaches none
+{
     WorkFrame {
         kind: kind,
         start: parent.start + field_start,
@@ -1255,7 +1326,8 @@ machine continued_frame(
     position: u64,
     depth: u64
 ) -> WorkFrame
-    reaches none {
+    reaches none
+{
     WorkFrame {
         kind: kind,
         start: parent.start,
@@ -1272,7 +1344,8 @@ machine replace_frame(
 ) -> FrameExpansion
     requires top_index < stack.length
     ensures result.stack_count <= stack.length
-    reaches none {
+    reaches none
+{
     stack[top_index] = replacement;
     FrameExpansion { status: MEM_OK, stack_count: top_index + 1u64 }
 }
@@ -1286,16 +1359,18 @@ machine replace_and_push_frame(
 ) -> FrameExpansion
     requires top_index < stack.length
     ensures result.stack_count <= stack.length
-    reaches none {
+    reaches none
+{
     let push_index: u64 = top_index + 1u64;
-    match push_index >= stack.length {
+    let outcome: FrameExpansion = match push_index >= stack.length {
         true -> refused_frame(MEM_ERR_NESTING_LIMIT),
         false -> {
             stack[top_index] = replacement;
             stack[push_index] = pushed;
             FrameExpansion { status: MEM_OK, stack_count: push_index + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Expands a framed name: a plain spelling, or a tagged identity whose owner
@@ -1313,16 +1388,18 @@ machine expand_name_frame(
     requires source.length == frame.end - frame.start
     requires frame.depth <= MAX_MEMBERSHIP_DEPTH
     ensures result.stack_count <= stack.length
-    reaches none {
+    reaches none
+{
     let entered: u8 = membership_charge_node(st, frame.depth);
-    match entered != MEM_OK {
+    let outcome: FrameExpansion = match entered != MEM_OK {
         true -> refused_frame(entered),
         false ->
             match source.length == 0u64 || source[0] < 48u8 || source[0] > 57u8 {
                 true -> finished_frame(top_index),
                 false -> expand_tagged_name(st, allowed, source, stack, top_index, frame)
             }
-    }
+    };
+    outcome
 
     machine expand_tagged_name(
         st: @mutable MembershipState,
@@ -1337,13 +1414,14 @@ machine expand_name_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let tag_field: FieldSliceResult = fields_next(source, 0u64);
-        match !tag_field.ok || tag_field.end > source.length || tag_field.start > tag_field.end {
+        let outcome: FrameExpansion = match !tag_field.ok || tag_field.end > source.length || tag_field.start > tag_field.end {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false -> {
                 let tag: @[u8] = @source[tag_field.start..tag_field.end];
-                transition {
+                match {
                     slices_equal(tag, @LIT_CONF_CALLER_BINDER[..]) -> expand_caller_binder(st, allowed, source, tag_field.next_pos, stack, top_index, frame),
                     slices_equal(tag, @LIT_CB_STATIC_PARAM[..]) -> expand_static_parameter(source, tag_field.next_pos, stack, top_index, frame),
                     slices_equal(tag, @LIT_BOUNDARY_OP_POLICY[..]) -> expand_boundary_policy(source, tag_field.next_pos, stack, top_index, frame),
@@ -1357,7 +1435,8 @@ machine expand_name_frame(
                     _ -> refused_frame(MEM_ERR_MALFORMED_IDENTITY)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // <owner label> <name>
@@ -1375,10 +1454,11 @@ machine expand_name_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let next_depth: u64 = frame.depth + 1u64;
         let fields: FieldPair = read_final_field_pair(source, position);
-        match fields.ok {
+        let outcome: FrameExpansion = match fields.ok {
             false -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             true -> {
                 let owner_status: u8 = membership_check_owner_label(st, allowed, @source[fields.first_start..fields.first_end], next_depth);
@@ -1387,7 +1467,8 @@ machine expand_name_frame(
                     false -> replace_frame(stack, top_index, child_frame(FRAME_NAME, frame, fields.second_start, fields.second_end, next_depth))
                 }
             }
-        }
+        };
+        outcome
     }
 
     // <name> <ordinal>
@@ -1403,12 +1484,14 @@ machine expand_name_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let fields: FieldPair = read_final_field_pair(source, position);
-        match fields.ok && parse_ordinal(@source[fields.second_start..fields.second_end]) {
+        let outcome: FrameExpansion = match fields.ok && parse_ordinal(@source[fields.second_start..fields.second_end]) {
             false -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             true -> replace_frame(stack, top_index, child_frame(FRAME_NAME, frame, fields.first_start, fields.first_end, frame.depth + 1u64))
-        }
+        };
+        outcome
     }
 
     // <name> <operation> <policy>
@@ -1424,9 +1507,10 @@ machine expand_name_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let name_field: FieldSliceResult = fields_next(source, position);
-        match !name_field.ok || name_field.end > source.length || name_field.start > name_field.end {
+        let outcome: FrameExpansion = match !name_field.ok || name_field.end > source.length || name_field.start > name_field.end {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false -> {
                 let operation_field: FieldSliceResult = fields_next(source, name_field.next_pos);
@@ -1441,7 +1525,8 @@ machine expand_name_frame(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1458,9 +1543,10 @@ machine expand_topology_frame(
     requires source.length == frame.end - frame.start
     requires frame.depth <= MAX_MEMBERSHIP_DEPTH
     ensures result.stack_count <= stack.length
-    reaches none {
+    reaches none
+{
     let entered: u8 = membership_charge_node(st, frame.depth);
-    transition {
+    let outcome: FrameExpansion = match {
         entered != MEM_OK -> refused_frame(entered),
         is_leaf_topology(source) -> finished_frame(top_index),
         has_prefix(source, @LIT_BINDER_PREFIX[..]) && source.length >= 7u64 ->
@@ -1469,12 +1555,14 @@ machine expand_topology_frame(
                 false -> refused_frame(MEM_ERR_MALFORMED_IDENTITY)
             },
         _ -> expand_composite(source, stack, top_index, frame)
-    }
+    };
+    outcome
 
     machine is_leaf_topology(
         source: @[u8]
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         slices_equal(source, @LIT_NAMED[..]) || slices_equal(source, @LIT_UNIT[..]) || slices_equal(source, @LIT_DYNAMIC_TRAIT[..]) || slices_equal(
             source,
             @LIT_CONST_EXPR[..]
@@ -1492,13 +1580,14 @@ machine expand_topology_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let tag_field: FieldSliceResult = fields_next(source, 0u64);
-        match !tag_field.ok || tag_field.end > source.length || tag_field.start > tag_field.end || tag_field.next_pos > source.length {
+        let outcome: FrameExpansion = match !tag_field.ok || tag_field.end > source.length || tag_field.start > tag_field.end || tag_field.next_pos > source.length {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false -> {
                 let tag: @[u8] = @source[tag_field.start..tag_field.end];
-                transition {
+                match {
                     slices_equal(tag, @LIT_REFERENCE[..]) -> expand_reference(source, tag_field.next_pos, stack, top_index, frame),
                     slices_equal(tag, @LIT_ARRAY[..]) || slices_equal(tag, @LIT_SLICE[..]) ->
                         expand_element(source, tag_field.next_pos, stack, top_index, frame),
@@ -1508,7 +1597,8 @@ machine expand_topology_frame(
                     _ -> refused_frame(MEM_ERR_MALFORMED_IDENTITY)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Visits the first topology, then the second.
@@ -1524,10 +1614,11 @@ machine expand_topology_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let next_depth: u64 = frame.depth + 1u64;
         let fields: FieldPair = read_final_field_pair(source, position);
-        match fields.ok {
+        let outcome: FrameExpansion = match fields.ok {
             false -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             true ->
                 replace_and_push_frame(
@@ -1536,7 +1627,8 @@ machine expand_topology_frame(
                     child_frame(FRAME_TOPO, frame, fields.second_start, fields.second_end, next_depth),
                     child_frame(FRAME_TOPO, frame, fields.first_start, fields.first_end, next_depth)
                 )
-        }
+        };
+        outcome
     }
 
     machine expand_element(
@@ -1551,12 +1643,14 @@ machine expand_topology_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let element: FieldSliceResult = fields_next(source, position);
-        match !element.ok || element.end > source.length || element.start > element.end || element.next_pos != source.length {
+        let outcome: FrameExpansion = match !element.ok || element.end > source.length || element.start > element.end || element.next_pos != source.length {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false -> replace_frame(stack, top_index, child_frame(FRAME_TOPO, frame, element.start, element.end, frame.depth + 1u64))
-        }
+        };
+        outcome
     }
 
     // Visits the constrained topology, then its constraint list.
@@ -1572,10 +1666,11 @@ machine expand_topology_frame(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let next_depth: u64 = frame.depth + 1u64;
         let base: FieldSliceResult = fields_next(source, position);
-        match !base.ok || base.end > source.length || base.start > base.end || base.next_pos > source.length {
+        let outcome: FrameExpansion = match !base.ok || base.end > source.length || base.start > base.end || base.next_pos > source.length {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false ->
                 replace_and_push_frame(
@@ -1584,7 +1679,8 @@ machine expand_topology_frame(
                     continued_frame(FRAME_CONSTRAINT_LIST, frame, base.next_pos, next_depth),
                     child_frame(FRAME_TOPO, frame, base.start, base.end, next_depth)
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -1600,8 +1696,9 @@ machine expand_list_frame(
     requires frame.start <= frame.end
     requires source.length == frame.end - frame.start
     ensures result.stack_count <= stack.length
-    reaches none {
-    match frame.pos >= source.length {
+    reaches none
+{
+    let outcome: FrameExpansion = match frame.pos >= source.length {
         true -> finished_frame(top_index),
         false -> {
             let item: FieldSliceResult = fields_next(source, frame.pos);
@@ -1616,7 +1713,8 @@ machine expand_list_frame(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Expands a domain constraint: `<domain label> <subject topology> <argument topologies>`.
@@ -1633,9 +1731,10 @@ machine expand_constraint_frame(
     requires source.length == frame.end - frame.start
     requires frame.depth <= MAX_MEMBERSHIP_DEPTH
     ensures result.stack_count <= stack.length
-    reaches none {
+    reaches none
+{
     let entered: u8 = membership_charge_node(st, frame.depth);
-    match entered != MEM_OK {
+    let outcome: FrameExpansion = match entered != MEM_OK {
         true -> refused_frame(entered),
         false -> {
             let label_field: FieldSliceResult = fields_next(source, 0u64);
@@ -1644,7 +1743,8 @@ machine expand_constraint_frame(
                 false -> expand_labeled_constraint(st, allowed, source, label_field, stack, top_index, frame)
             }
         }
-    }
+    };
+    outcome
 
     machine expand_labeled_constraint(
         st: @mutable MembershipState,
@@ -1662,10 +1762,11 @@ machine expand_constraint_frame(
         requires label_field.start <= label_field.end
         requires label_field.end <= source.length
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let label: @[u8] = @source[label_field.start..label_field.end];
         let tag_field: FieldSliceResult = fields_next(label, 0u64);
-        match !tag_field.ok || tag_field.end > label.length || tag_field.start > tag_field.end {
+        let outcome: FrameExpansion = match !tag_field.ok || tag_field.end > label.length || tag_field.start > tag_field.end {
             true -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             false -> {
                 let tag: @[u8] = @label[tag_field.start..tag_field.end];
@@ -1677,7 +1778,7 @@ machine expand_constraint_frame(
                         let label_start: u64 = frame.start + label_field.start;
                         let arguments: WorkFrame = continued_frame(FRAME_TOPO_LIST, frame, subject.next_pos, next_depth);
                         let subject_frame: WorkFrame = child_frame(FRAME_TOPO, frame, subject.start, subject.end, next_depth);
-                        transition {
+                        match {
                             slices_equal(tag, @LIT_DECLARED_DOMAIN[..]) ->
                                 expand_declared_domain(st, allowed, label, tag_field.next_pos, label_start, stack, top_index, arguments, subject_frame),
                             slices_equal(tag, @LIT_COMPILER_DOMAIN[..]) && is_compiler_domain(label, tag_field.next_pos) ->
@@ -1687,7 +1788,8 @@ machine expand_constraint_frame(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Two nonempty fields that finish the label.
@@ -1695,15 +1797,17 @@ machine expand_constraint_frame(
         label: @[u8],
         position: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let first_field: FieldSliceResult = fields_next(label, position);
-        match !first_field.ok || first_field.start == first_field.end {
+        let outcome: bool8 = match !first_field.ok || first_field.start == first_field.end {
             true -> false,
             false -> {
                 let second_field: FieldSliceResult = fields_next(label, first_field.next_pos);
                 second_field.ok && second_field.start != second_field.end && second_field.next_pos == label.length
             }
-        }
+        };
+        outcome
     }
 
     // <owner label> <name>. Visits the name, the subject, then the arguments.
@@ -1720,18 +1824,20 @@ machine expand_constraint_frame(
     ) -> FrameExpansion
         requires top_index < stack.length
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let fields: FieldPair = read_final_field_pair(label, position);
-        match fields.ok {
+        let outcome: FrameExpansion = match fields.ok {
             false -> refused_frame(MEM_ERR_MALFORMED_IDENTITY),
             true -> {
                 let owner_status: u8 = membership_check_owner_label(st, allowed, @label[fields.first_start..fields.first_end], arguments.depth);
-                transition {
+                match {
                     owner_status != MEM_OK -> refused_frame(owner_status),
                     _ -> push_domain_frames(label_start, fields, stack, top_index, arguments, subject)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_domain_frames(
@@ -1744,13 +1850,14 @@ machine expand_constraint_frame(
     ) -> FrameExpansion
         requires top_index < stack.length
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         let subject_index: u64 = top_index + 1u64;
-        match subject_index >= stack.length {
+        let outcome: FrameExpansion = match subject_index >= stack.length {
             true -> refused_frame(MEM_ERR_NESTING_LIMIT),
             false -> {
                 let name_index: u64 = subject_index + 1u64;
-                transition {
+                match {
                     name_index >= stack.length -> refused_frame(MEM_ERR_NESTING_LIMIT),
                     label_start > MAX_IDENTITY_BYTES || fields.second_start > MAX_IDENTITY_BYTES || fields.second_end > MAX_IDENTITY_BYTES ->
                         refused_frame(MEM_ERR_MALFORMED_IDENTITY),
@@ -1768,7 +1875,8 @@ machine expand_constraint_frame(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1781,8 +1889,9 @@ machine run_membership_worklist_with_scratch(
     initial_kind: u8,
     stack: @mutable [WorkFrame]
 ) -> u8
-    reaches none {
-    match stack.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match stack.length == 0u64 {
         true -> MEM_ERR_NESTING_LIMIT,
         false -> {
             stack[0] = WorkFrame {
@@ -1798,7 +1907,8 @@ machine run_membership_worklist_with_scratch(
             };
             step(st, allowed, input, stack, 1u64, max_steps)
         }
-    }
+    };
+    outcome
 
     machine step(
         st: @mutable MembershipState,
@@ -1809,8 +1919,9 @@ machine run_membership_worklist_with_scratch(
         fuel: u64
     ) -> u8
         requires stack_count <= stack.length
-        terminates by fuel {
-        transition stack_count > 0u64 && fuel > 0u64 {
+        terminates by fuel
+    {
+        let outcome: u8 = match stack_count > 0u64 && fuel > 0u64 {
             false ->
                 match stack_count == 0u64 {
                     true -> MEM_OK,
@@ -1830,7 +1941,8 @@ machine run_membership_worklist_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_frame(
@@ -1846,7 +1958,8 @@ machine run_membership_worklist_with_scratch(
         requires source.length == frame.end - frame.start
         requires frame.depth <= MAX_MEMBERSHIP_DEPTH
         ensures result.stack_count <= stack.length
-        reaches none {
+        reaches none
+    {
         transition {
             frame.kind == FRAME_NAME -> expand_name_frame(st, allowed, source, stack, top_index, frame),
             frame.kind == FRAME_TOPO -> expand_topology_frame(st, source, stack, top_index, frame),
@@ -1865,8 +1978,9 @@ public machine validate_framed_name_with_scratch(
     name: @[u8],
     stack: @mutable [WorkFrame]
 ) -> u8
-    reaches none {
-    match name.length > MAX_IDENTITY_BYTES {
+    reaches none
+{
+    transition name.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist_with_scratch(st, allowed, name, FRAME_NAME, stack)
     }
@@ -1879,8 +1993,9 @@ public machine validate_topology_with_scratch(
     topology: @[u8],
     stack: @mutable [WorkFrame]
 ) -> u8
-    reaches none {
-    match topology.length > MAX_IDENTITY_BYTES {
+    reaches none
+{
+    transition topology.length > MAX_IDENTITY_BYTES {
         true -> MEM_ERR_INVALID_POLICY,
         false -> run_membership_worklist_with_scratch(st, allowed, topology, FRAME_TOPO, stack)
     }
@@ -1893,7 +2008,8 @@ public machine compute_malformed_excerpt_window(
     has_stopped: bool8,
     stopped: u64
 ) -> ExcerptWindow
-    reaches none {
+    reaches none
+{
     let clamped_stop: u64 = match has_stopped {
         true ->
             match stopped > identity_len {

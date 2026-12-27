@@ -8,7 +8,8 @@ public SocketPoll satisfies |poll|::Readiness {
         socket: @mutable |net|::SocketHandle,
         enabled: bool8
     ) -> bool8
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         mutable mode: u32 = match enabled {
             true -> 1,
             false -> 0
@@ -27,8 +28,9 @@ public SocketPoll satisfies |poll|::Readiness {
         write: bool8
     ) -> bool8
         requires index < slots.length
-        reaches none {
-        transition socket.handle != 0 && socket.handle <= 2147483648 && (read || write) {
+        reaches none
+    {
+        let outcome: bool8 = match socket.handle != 0 && socket.handle <= 2147483648 && (read || write) {
             true -> {
                 let input: u64 = match read {
                     true -> 1,
@@ -59,7 +61,8 @@ public SocketPoll satisfies |poll|::Readiness {
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine wait(
@@ -67,7 +70,8 @@ public SocketPoll satisfies |poll|::Readiness {
         timeout_ms: u32
     ) -> |net|::TransferOutcome
         blocks?
-        reaches |authority|::Network {
+        reaches |authority|::Network
+    {
         blocks? |poll|::wait_for_activity(slots, timeout_ms)
     }
 
@@ -76,7 +80,8 @@ public SocketPoll satisfies |poll|::Readiness {
         index: u64
     ) -> |poll|::Events
         requires index < slots.length
-        reaches none {
+        reaches none
+    {
         let row: u64 = index / 2;
         let column: u64 = index % 2;
         let flags: u64 = match row < slots.length && column < 2 {
@@ -100,8 +105,9 @@ public machine poll_result(
     status: i64,
     capacity: u64
 ) -> |net|::TransferOutcome {
-    transition status >= 0 && (status as u64) <= capacity {
+    let outcome: |net|::TransferOutcome = match status >= 0 && (status as u64) <= capacity {
         true -> |net|::TransferOutcome::Ok { count: status as u64 },
         false -> |net|::TransferOutcome::Error { kind: |adapter|::errno_from_i64(status) }
-    }
+    };
+    outcome
 }

@@ -38,7 +38,7 @@ machine float_format_valid(
 public machine float_is_nan(
     value: IeeeFloatVal
 ) -> bool8 {
-    match value.format == FLOAT_FMT_BINARY32 {
+    let outcome: bool8 = match value.format == FLOAT_FMT_BINARY32 {
         true -> {
             let right: u64 = value.bits & 4294967295u64;
             let exp: u64 = (right / 8388608u64) & 255u64;
@@ -54,14 +54,15 @@ public machine float_is_nan(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Map non-NaN IEEE-754 float bits to a monotonically ordered u64 key (normalizing -0.0 to +0.0).
 machine float_order_key(
     value: IeeeFloatVal
 ) -> u64 {
-    match value.format == FLOAT_FMT_BINARY32 {
+    let outcome: u64 = match value.format == FLOAT_FMT_BINARY32 {
         true -> {
             let right: u64 = value.bits & 4294967295u64;
             let norm: u64 = match right == 2147483648u64 {
@@ -85,7 +86,8 @@ machine float_order_key(
                 false -> norm + 9223372036854775808u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine float_range_ordered(
@@ -99,7 +101,7 @@ public machine float_range_contains(
     range_value: ScalarFloatRange,
     value: IeeeFloatVal
 ) -> bool8 {
-    match !float_format_valid(range_value.minimum.format) || range_value.minimum.format != range_value.maximum.format || value.format != range_value.minimum.format
+    let outcome: bool8 = match !float_format_valid(range_value.minimum.format) || range_value.minimum.format != range_value.maximum.format || value.format != range_value.minimum.format
             || float_is_nan(value) || float_is_nan(range_value.minimum) || float_is_nan(range_value.maximum) {
         true -> false,
         false -> {
@@ -108,7 +110,8 @@ public machine float_range_contains(
             let hi: u64 = float_order_key(range_value.maximum);
             cand >= lo && (cand < hi || (range_value.maximum_inclusive && cand == hi))
         }
-    }
+    };
+    outcome
 }
 
 public data ScalarIntegerRange [copy] {
@@ -124,14 +127,15 @@ public data ScalarIntegerRange [copy] {
 public machine int_range_ordered(
     range_value: ScalarIntegerRange
 ) -> bool8 {
-    match range_value.int_kind == INT_KIND_SIGNED {
+    let outcome: bool8 = match range_value.int_kind == INT_KIND_SIGNED {
         true -> range_value.min_signed <= range_value.max_signed,
         false ->
             match range_value.int_kind == INT_KIND_UNSIGNED {
                 true -> range_value.min_unsigned <= range_value.max_unsigned,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine int_range_contains_signed(

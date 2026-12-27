@@ -70,8 +70,9 @@ machine index_rows(
     epoch: u32
 )
     requires a_defs.length == REGISTERS && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             let inst: @|ir|::SelectedInstructionEntry = @rows[index];
@@ -124,7 +125,7 @@ machine index_rows(
             };
             index_rows(state, a_defs, rows, first, index + 1, track_defs, epoch)
         }
-    }
+    };
 }
 
 machine operand(
@@ -132,8 +133,9 @@ machine operand(
     a_defs: @[Definition],
     register: u64
 ) -> Operand
-    requires a_defs.length == REGISTERS {
-    match !(state.query in Query::Redundant) && register < REGISTERS && a_defs[register].epoch == state.epoch && a_defs[register].literal {
+    requires a_defs.length == REGISTERS
+{
+    transition !(state.query in Query::Redundant) && register < REGISTERS && a_defs[register].epoch == state.epoch && a_defs[register].literal {
         true -> Operand { literal: true, value: a_defs[register].bits },
         false -> Operand { literal: false, value: register }
     }
@@ -146,7 +148,8 @@ machine comparison(
     block: u64,
     position: u64
 ) -> Condition
-    requires a_defs.length == REGISTERS {
+    requires a_defs.length == REGISTERS
+{
     let right: Operand = match inst.opcode {
         |ir|::SEL_OP_CMP_RR -> operand(state, a_defs, (inst.source_right_vreg as u64)),
         |ir|::SEL_OP_CMP_RI -> Operand { literal: true, value: inst.immediate_value },
@@ -181,7 +184,8 @@ machine can_answer(
     a_defs: @[Definition],
     rows: @[|ir|::SelectedInstructionEntry]
 ) -> bool8
-    requires a_defs.length == REGISTERS {
+    requires a_defs.length == REGISTERS
+{
     let count: u64 = state.compare_count;
     transition {
         count > LISTED -> true,
@@ -197,23 +201,25 @@ machine can_answer(
         index: u64
     ) -> bool8
         requires a_defs.length == REGISTERS && index <= count && count <= LISTED
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let position: u64 = state.compares[index];
-                transition position < rows.length {
+                match position < rows.length {
                     false -> true,
                     true -> {
                         let fact: Condition = comparison(state, a_defs, @rows[position], 0, 0);
-                        transition fact.left.literal && fact.right.literal {
+                        match fact.left.literal && fact.right.literal {
                             true -> true,
                             false -> any_constant(state, a_defs, rows, count, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine any_pair(
@@ -224,23 +230,25 @@ machine can_answer(
         index: u64
     ) -> bool8
         requires a_defs.length == REGISTERS && index <= count && count <= LISTED
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true -> {
                 let position: u64 = state.compares[index];
-                transition position < rows.length {
+                match position < rows.length {
                     false -> true,
                     true -> {
                         let fact: Condition = comparison(state, a_defs, @rows[position], 0, 0);
-                        transition matches_earlier(state, a_defs, rows, @fact, index, 0) {
+                        match matches_earlier(state, a_defs, rows, @fact, index, 0) {
                             true -> true,
                             false -> any_pair(state, a_defs, rows, count, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine matches_earlier(
@@ -252,23 +260,25 @@ machine can_answer(
         index: u64
     ) -> bool8
         requires a_defs.length == REGISTERS && index <= limit && limit <= LISTED
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             false -> false,
             true -> {
                 let position: u64 = state.compares[index];
-                transition position < rows.length {
+                match position < rows.length {
                     false -> true,
                     true -> {
                         let earlier: Condition = comparison(state, a_defs, @rows[position], 0, 0);
-                        transition agree(fact, @earlier, state.query) {
+                        match agree(fact, @earlier, state.query) {
                             true -> true,
                             false -> matches_earlier(state, a_defs, rows, fact, limit, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -277,7 +287,7 @@ machine agree(
     second: @Condition,
     query: Query
 ) -> bool8 {
-    match {
+    transition {
         !first.known || !second.known -> false,
         query in Query::Reaching -> first.block == second.block && first.position == second.position,
         _ ->
@@ -305,8 +315,9 @@ machine transfer(
     publish: bool8
 )
     requires a_defs.length == REGISTERS && index <= rows.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             let inst: @|ir|::SelectedInstructionEntry = @rows[index];
@@ -334,7 +345,7 @@ machine transfer(
             };
             transfer(state, a_defs, rows, index + 1, block, facts, publish)
         }
-    }
+    };
 }
 
 machine ends_comparison(
@@ -354,9 +365,10 @@ machine offer(
     count: u64,
     facts: @Condition
 ) -> bool8
-    requires a_reached.length == BLOCKS && a_input.length == BLOCKS && a_queue.length == 2 * BLOCKS {
+    requires a_reached.length == BLOCKS && a_input.length == BLOCKS && a_queue.length == 2 * BLOCKS
+{
     let tail: u64 = state.tail;
-    transition {
+    let outcome: bool8 = match {
         target >= count || target >= BLOCKS -> false,
         a_reached[target] && (!a_input[target].known || agree(@a_input[target], facts, state.query)) -> true,
         tail >= 2 * BLOCKS -> false,
@@ -374,7 +386,8 @@ machine offer(
             state.tail = tail + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine solve(
@@ -410,13 +423,14 @@ machine solve(
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by 2 * BLOCKS - head {
-    transition {
+    terminates by 2 * BLOCKS - head
+{
+    let outcome: bool8 = match {
         head == state.tail -> true,
         head >= 2 * BLOCKS -> false,
         _ -> {
             let local: u64 = a_queue[head] as u64;
-            transition {
+            match {
                 local >= spans.length || local >= BLOCKS || start + local >= BLOCKS -> false,
                 _ -> {
                     let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
@@ -424,13 +438,13 @@ machine solve(
                     let byte_length: u64 = block.instructions_len;
                     let slot: u64 = spans[local].successor_start as u64;
                     let arms: u32 = spans[local].successor_count;
-                    transition {
+                    match {
                         first > |ir|::MAX_SELECTED_INSTRUCTIONS || byte_length > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
                         slot > targets.length || (arms as u64) > targets.length - slot || arms > 2 -> false,
                         _ -> {
                             mutable output: Condition = a_input[local];
                             transfer(state, a_defs, @mutable si_instructions[first..first + byte_length], 0, local, @mutable output, false);
-                            transition {
+                            match {
                                 arms >= 1 && slot < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot] as u64, spans.length, @output) ->
                                     false,
                                 arms == 2 && slot + 1 < targets.length && !offer(state, a_reached, a_input, a_queue, targets[slot + 1] as u64, spans.length, @output) ->
@@ -461,7 +475,8 @@ machine solve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit_blocks(
@@ -495,8 +510,9 @@ machine visit_blocks(
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    terminates by count - local {
-    transition {
+    terminates by count - local
+{
+    let outcome: bool8 = match {
         local == count -> true,
         local >= BLOCKS || start + local >= BLOCKS -> false,
         publish && !a_reached[local] ->
@@ -522,7 +538,7 @@ machine visit_blocks(
             let block: @|ir|::SelectedBlockEntry = @si_blocks[start + local];
             let first: u64 = block.instructions_start;
             let byte_length: u64 = block.instructions_len;
-            transition {
+            match {
                 first > |ir|::MAX_SELECTED_INSTRUCTIONS || byte_length > |ir|::MAX_SELECTED_INSTRUCTIONS - first -> false,
                 _ -> {
                     match publish {
@@ -557,7 +573,8 @@ machine visit_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_incoming(
@@ -565,14 +582,16 @@ machine clear_incoming(
     index: u64
 ) -> bool8
     requires index <= incoming.length && incoming.length <= BLOCKS
-    terminates by incoming.length - index {
-    transition index < incoming.length {
+    terminates by incoming.length - index
+{
+    let outcome: bool8 = match index < incoming.length {
         false -> true,
         true -> {
             incoming[index].known = false;
             clear_incoming(incoming, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine save_incoming(
@@ -582,8 +601,9 @@ machine save_incoming(
     index: u64
 ) -> bool8
     requires a_reached.length == BLOCKS && a_input.length == BLOCKS && index <= incoming.length && incoming.length <= BLOCKS
-    terminates by incoming.length - index {
-    transition index < incoming.length {
+    terminates by incoming.length - index
+{
+    let outcome: bool8 = match index < incoming.length {
         false -> true,
         true -> {
             let fact: @Condition = @a_input[index];
@@ -599,7 +619,8 @@ machine save_incoming(
             };
             save_incoming(a_reached, a_input, incoming, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 machine begin(
@@ -631,7 +652,8 @@ machine begin(
     requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+{
     state.epoch = previous + 1u32;
     visit_blocks(
         program,
@@ -687,14 +709,15 @@ public machine analyze(
     requires si_terminators.length == |ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |ir|::MAX_SELECTED_INSTRUCTIONS
+{
     state.query = query;
     state.tail = 0;
     state.parameters = parameters;
     state.compare_count = 0;
     state.any_match = false;
     let epoch: u32 = state.epoch;
-    transition {
+    let outcome: bool8 = match {
         epoch == 4294967295u32 -> false,
         (query in Query::Reaching) && incoming.length != spans.length -> false,
         !begin(program, si_functions, si_blocks, si_instructions, si_terminators, si_trapping, si_arg_vregs, si_arg_param_bits, start, spans.length, state, a_defs, a_reached, a_input, epoch) ->
@@ -726,5 +749,6 @@ public machine analyze(
                 0,
                 true
             )
-    }
+    };
+    outcome
 }

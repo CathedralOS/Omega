@@ -15,13 +15,14 @@ machine run(executable: @[u8], arguments: @[@[u8]]) -> u32
     let outcome: |cp|::SpawnOutcome = blocks? |cp|::ConsoleProcessService::spawn_limited(
         executable, arguments, "", @environment[..], streams, 3
     );
-    transition outcome {
+    let selected_outcome: u32 = match outcome {
         |cp|::SpawnOutcome::Ok { child } -> match blocks? finish(child) {
             true -> 0,
             false -> 1
         },
         |cp|::SpawnOutcome::Error { .. } -> 2
-    }
+    };
+    selected_outcome
 
     machine finish(child: |cp|::SpawnedChild) -> bool8
         blocks?
@@ -31,13 +32,14 @@ machine run(executable: @[u8], arguments: @[@[u8]]) -> u32
         _ = |cp|::ConsoleProcessService::close_reader(child.stdout);
         _ = |cp|::ConsoleProcessService::close_reader(child.stderr);
         let waited: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::wait(child.process);
-        match waited {
+        let outcome: bool8 = match waited {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Exited { code } -> code == 0,
                 _ -> false
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -46,11 +48,11 @@ public machine main()
     reaches |process_exit|::ProcessExit + |authority|::ProgramLaunch
     terminates? {
     let arguments: [@[u8]; 2] = ["-c", "test `ulimit -t` = 3"];
-    transition blocks? run("/bin/sh", @arguments[..]) {
+    match blocks? run("/bin/sh", @arguments[..]) {
         0 -> |process_exit|::ProcessExit::exit_process(0),
         2 -> |process_exit|::ProcessExit::exit_process(2),
         _ -> |process_exit|::ProcessExit::exit_process(1)
-    }
+    };
 }
 
 public machine windows_main()
@@ -58,9 +60,9 @@ public machine windows_main()
     reaches |process_exit|::ProcessExit + |authority|::ProgramLaunch
     terminates? {
     let arguments: [@[u8]; 2] = ["/c", "exit 0"];
-    transition blocks? run("cmd.exe", @arguments[..]) {
+    match blocks? run("cmd.exe", @arguments[..]) {
         0 -> |process_exit|::ProcessExit::exit_process(0),
         2 -> |process_exit|::ProcessExit::exit_process(2),
         _ -> |process_exit|::ProcessExit::exit_process(1)
-    }
+    };
 }

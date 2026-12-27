@@ -60,7 +60,7 @@ machine is_task_segment(
         requires remaining <= seg.length && index == seg.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> upper_count >= 2,
             true -> {
                 let byte: u8 = seg[index];
@@ -75,7 +75,8 @@ machine is_task_segment(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -98,14 +99,15 @@ machine is_valid_task_candidate(
             |byte_helpers|::FindOutcome::NotFound -> candidate.length
         };
         let seg: @[u8] = @candidate[scan_position..dash];
-        transition is_task_segment(seg) {
+        let outcome: bool8 = match is_task_segment(seg) {
             false -> false,
             true ->
                 match dash < candidate.length {
                     true -> check_segments(candidate, dash + 1, seg_count +| 1),
                     false -> (seg_count +| 1) >= 2
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -136,7 +138,7 @@ machine extract_task_ids_to_map(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition byte_index < text.length {
+        let outcome: |dyn|::StringMap = match byte_index < text.length {
             false -> move out_map,
             true -> {
                 let prev_invalid: bool8 = match byte_index > 0 {
@@ -160,7 +162,8 @@ machine extract_task_ids_to_map(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine consume_task_chars(
@@ -171,14 +174,15 @@ machine extract_task_ids_to_map(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match is_upper_or_digit(text[scan_position]) || text[scan_position] == 45 {
                     true -> consume_task_chars(text, scan_position + 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 
     machine record_candidate(
@@ -200,14 +204,15 @@ machine extract_task_ids_to_map(
                     |dyn|::MapLookupOutcome::NotFound -> false
                 }
         };
-        transition should_skip {
+        let outcome: |dyn|::StringMap = match should_skip {
             true -> move out_map,
             false ->
                 match has_prefix {
                     false -> |dyn|::string_map_set_keep(move out_map, candidate, 1),
                     true -> insert_pair_key(move out_map, prefix_path, candidate)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -219,7 +224,7 @@ machine insert_pair_key(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(path.length +| task.length +| 2) {
+    let outcome: |dyn|::StringMap = match |byte_helpers|::buffer_allocate(path.length +| task.length +| 2) {
         |byte_helpers|::BufferCreateOutcome::Failed -> move out_map,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as pair_storage } -> {
             let pair0: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move pair_storage, path);
@@ -229,7 +234,8 @@ machine insert_pair_key(
             |byte_helpers|::buffer_release(move pair2);
             move next_map
         }
-    }
+    };
+    outcome
 }
 
 public machine board_task_ids(
@@ -251,14 +257,15 @@ public machine board_task_ids(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition board_index < boards.count {
+        let outcome: |dyn|::StringMap = match board_index < boards.count {
             false -> move ids,
             true -> {
                 let text: @[u8] = |dyn|::string_list_item(boards, board_index);
                 let next_ids: |dyn|::StringMap = scan_board_lines(text, 0, move ids);
                 scan_boards(boards, board_index + 1, move next_ids)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_board_lines(
@@ -270,7 +277,7 @@ public machine board_task_ids(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringMap = match offset < text.length {
             false -> move ids,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -286,7 +293,8 @@ public machine board_task_ids(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_board_line(
@@ -297,7 +305,7 @@ public machine board_task_ids(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::find_subslice_from(rest, ".**", 0) {
+        let outcome: |dyn|::StringMap = match |byte_helpers|::find_subslice_from(rest, ".**", 0) {
             |byte_helpers|::FindOutcome::NotFound -> move ids,
             |byte_helpers|::FindOutcome::Found { index as dot_end } -> {
                 let id: @[u8] = @rest[0..dot_end];
@@ -337,7 +345,8 @@ public machine board_task_ids(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_id_chars(
@@ -348,14 +357,15 @@ public machine board_task_ids(
         requires remaining <= id.length && index == id.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match is_upper_or_digit(id[index]) || id[index] == 45 {
                     true -> all_id_chars(id, index + 1, remaining - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -377,7 +387,7 @@ public machine citing_documents(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: CitingDocsOutcome = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Failed -> alloc_fail("out of memory"),
         |dyn|::StringListOutcome::Ok { list as abs_paths } ->
             match |dyn|::string_list_new() {
@@ -387,7 +397,8 @@ public machine citing_documents(
                 },
                 |dyn|::StringListOutcome::Ok { list as walk_errs } -> blocks? collect_all_citing(repo_root, move abs_paths, move walk_errs)
             }
-    }
+    };
+    outcome
 
     machine alloc_fail(
         message_buffer: @[u8]
@@ -395,13 +406,14 @@ public machine citing_documents(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(message_buffer.length +| 32) {
+        let outcome: CitingDocsOutcome = match |byte_helpers|::buffer_allocate(message_buffer.length +| 32) {
             |byte_helpers|::BufferCreateOutcome::Failed -> crash_mem(),
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let final_storage: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, message_buffer);
                 CitingDocsOutcome::Failed { error_message: move final_storage }
             }
-        }
+        };
+        outcome
     }
 
     machine crash_mem(
@@ -419,7 +431,7 @@ public machine citing_documents(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(repo_root.length +| rel.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move paths,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
                 match |dyn|::path_join_posix(move output_storage, repo_root, rel) {
@@ -436,7 +448,8 @@ public machine citing_documents(
                         move next_paths
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_dir_md(
@@ -450,7 +463,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
+        let outcome: |dyn|::CollectFilesOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| rel_dir.length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> |dyn|::CollectFilesOutcome::Failed { files: move paths, errors: move error_list },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
                 match |dyn|::path_join_posix(move output_storage, repo_root, rel_dir) {
@@ -471,7 +484,8 @@ public machine citing_documents(
                         move call_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_all_citing(
@@ -486,7 +500,7 @@ public machine citing_documents(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         let part_one: |dyn|::StringList = push_rel_file(repo_root, "AGENTS.md", move abs_paths);
         let part_two: |dyn|::StringList = push_rel_file(repo_root, compiler_guide(), move part_one);
-        transition blocks? collect_dir_md(repo_root, ".agents/skills", move part_two, move walk_errs) {
+        let outcome: CitingDocsOutcome = match blocks? collect_dir_md(repo_root, ".agents/skills", move part_two, move walk_errs) {
             |dyn|::CollectFilesOutcome::Failed { files as f_p, errors as f_e } -> {
                 |dyn|::string_list_release(move f_p);
                 |dyn|::string_list_release(move f_e);
@@ -524,7 +538,8 @@ public machine citing_documents(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_facts_readmes(
@@ -536,7 +551,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(repo_root.length +| facts_root().length +| 4) {
+        let outcome: CitingDocsOutcome = match |byte_helpers|::buffer_allocate(repo_root.length +| facts_root().length +| 4) {
             |byte_helpers|::BufferCreateOutcome::Failed -> {
                 |dyn|::string_list_release(move paths);
                 alloc_fail("out of memory")
@@ -564,7 +579,8 @@ public machine citing_documents(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine list_subdirs_two_levels(
@@ -576,7 +592,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: FactsGatherOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> FactsGatherOutcome::Failed { paths: move paths },
             |dyn|::StringListOutcome::Ok { list as level1_dirs } -> {
                 let level1_outcome: FactsGatherOutcome = blocks? collect_child_dirs(facts_dir, move level1_dirs);
@@ -592,7 +608,8 @@ public machine citing_documents(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_level1(
@@ -605,7 +622,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < dirs1.count {
+        let outcome: FactsGatherOutcome = match entry_slot_index < dirs1.count {
             false -> FactsGatherOutcome::Ok { paths: move paths },
             true -> {
                 let entry_path: @[u8] = |dyn|::string_list_item(dirs1, entry_slot_index);
@@ -626,7 +643,8 @@ public machine citing_documents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_child_readmes(
@@ -639,14 +657,15 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < dirs2.count {
+        let outcome: |dyn|::StringList = match entry_slot_index < dirs2.count {
             false -> move paths,
             true -> {
                 let child_dir: @[u8] = |dyn|::string_list_item(dirs2, entry_slot_index);
                 let next_p: |dyn|::StringList = blocks? maybe_push_readme(child_dir, move paths);
                 blocks? push_child_readmes(dirs2, entry_slot_index + 1, move next_p)
             }
-        }
+        };
+        outcome
     }
 
     machine maybe_push_readme(
@@ -657,7 +676,7 @@ public machine citing_documents(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(dir_path.length +| 16) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(dir_path.length +| 16) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move paths,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } ->
                 match |dyn|::path_join_posix(move output_storage, dir_path, "README.md") {
@@ -676,7 +695,8 @@ public machine citing_documents(
                         move next_p
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_child_dirs(
@@ -688,7 +708,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(parent_dir) {
+        let outcome: FactsGatherOutcome = match |byte_obs|::no_nul(parent_dir) {
             false -> FactsGatherOutcome::Failed { paths: move out_dirs },
             true ->
                 match blocks? |dyn|::open_dir_checked(parent_dir) {
@@ -700,7 +720,8 @@ public machine citing_documents(
                         move call_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_subdirs(
@@ -713,7 +734,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition blocks? |fs_api|::Filesystem::read_dir_next(cursor) {
+        let outcome: FactsGatherOutcome = match blocks? |fs_api|::Filesystem::read_dir_next(cursor) {
             |fs_api|::DirEntryResult::Error { kind as _ } -> FactsGatherOutcome::Failed { paths: move out_dirs },
             |fs_api|::DirEntryResult::End -> FactsGatherOutcome::Ok { paths: move out_dirs },
             |fs_api|::DirEntryResult::Ok { entry } -> {
@@ -751,7 +772,8 @@ public machine citing_documents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_all_documents(
@@ -763,7 +785,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |dyn|::string_list_new() {
+        let outcome: CitingDocsOutcome = match |dyn|::string_list_new() {
             |dyn|::StringListOutcome::Failed -> alloc_fail("out of memory"),
             |dyn|::StringListOutcome::Ok { list as rels } ->
                 match |dyn|::string_list_new() {
@@ -773,7 +795,8 @@ public machine citing_documents(
                     },
                     |dyn|::StringListOutcome::Ok { list as docs } -> blocks? read_doc_step(repo_root, abs_paths, 0, move rels, move docs)
                 }
-        }
+        };
+        outcome
     }
 
     machine read_doc_step(
@@ -788,7 +811,7 @@ public machine citing_documents(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition entry_slot_index < abs_paths.count {
+        let outcome: CitingDocsOutcome = match entry_slot_index < abs_paths.count {
             false -> CitingDocsOutcome::Ok { rel_paths: move rels, contents: move docs },
             true -> {
                 let abs_path: @[u8] = |dyn|::string_list_item(abs_paths, entry_slot_index);
@@ -843,7 +866,8 @@ public machine citing_documents(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -870,7 +894,7 @@ public machine dangling_task_ids(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition doc_index < rel_paths.count && doc_index < contents.count {
+        let outcome: |dyn|::StringMap = match doc_index < rel_paths.count && doc_index < contents.count {
             false -> move out_map,
             true -> {
                 let rel_text_view: @[u8] = |pages|::as_slice::<u8>(@rel_paths.text.run);
@@ -882,7 +906,8 @@ public machine dangling_task_ids(
                 let next_map: |dyn|::StringMap = extract_task_ids_to_map(text, rel, true, known, true, move out_map);
                 scan_docs(rel_paths, contents, doc_index + 1, known, move next_map)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -905,7 +930,7 @@ public machine read_dangling_baseline(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringMap = match offset < text.length {
             false -> move out_map,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -921,7 +946,8 @@ public machine read_dangling_baseline(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_baseline_pair(
@@ -951,14 +977,15 @@ public machine read_dangling_baseline(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
                     true -> scan_position,
                     false -> find_ws(text, scan_position + 1)
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_ws(
@@ -969,14 +996,15 @@ public machine read_dangling_baseline(
         ensures result >= scan_position && result <= text.length
         reaches none
         terminates by text.length - scan_position {
-        transition scan_position < text.length {
+        let outcome: u64 = match scan_position < text.length {
             false -> scan_position,
             true ->
                 match |byte_helpers|::is_ascii_whitespace(text[scan_position]) {
                     true -> skip_ws(text, scan_position + 1),
                     false -> scan_position
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -989,7 +1017,7 @@ public machine dangling_task_violations(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_sorted_indices(dangling) {
+    let outcome: |dyn|::StringList = match |dyn|::string_map_sorted_indices(dangling) {
         |dyn|::SortedIndicesOutcome::Failed { indices as d_dropped } -> {
             |dyn|::u64_list_release(move d_dropped);
             move violations
@@ -1009,7 +1037,8 @@ public machine dangling_task_violations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_dangling(
         dangling: @|dyn|::StringMap,
@@ -1022,7 +1051,7 @@ public machine dangling_task_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |dyn|::StringList = match scan_position < sorted.count {
             false -> move violations,
             true -> {
                 let map_entry_index: u64 = |dyn|::u64_list_get(sorted, scan_position);
@@ -1047,7 +1076,8 @@ public machine dangling_task_violations(
                 };
                 check_dangling(dangling, baseline, sorted, scan_position + 1, move next_v)
             }
-        }
+        };
+        outcome
     }
 
     machine emit_dangling_violation(
@@ -1058,7 +1088,7 @@ public machine dangling_task_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(path.length +| task.length +| 256) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(path.length +| task.length +| 256) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, path);
@@ -1075,7 +1105,8 @@ public machine dangling_task_violations(
                 |byte_helpers|::buffer_release(move message_step_three);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 
     machine check_resolved(
@@ -1091,7 +1122,7 @@ public machine dangling_task_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition scan_position < sorted.count {
+        let outcome: |dyn|::StringList = match scan_position < sorted.count {
             false ->
                 match resolved_count > 0 {
                     false -> move violations,
@@ -1115,7 +1146,8 @@ public machine dangling_task_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_resolved_violation(
@@ -1138,7 +1170,7 @@ public machine dangling_task_violations(
             true -> @pair_key[task_start..pair_key.length],
             false -> @pair_key[0..0]
         };
-        transition |byte_helpers|::buffer_allocate(first_path.length +| first_task.length +| 160) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(first_path.length +| first_task.length +| 160) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = |dyn|::append_bytes_keep(move output_storage, dangling_baseline());
@@ -1159,7 +1191,8 @@ public machine dangling_task_violations(
                 |byte_helpers|::buffer_release(move message_step_seven);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1167,7 +1200,7 @@ machine is_tasks_item_line(
     line: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_helpers|::starts_with(line, "## ") {
+    let outcome: bool8 = match |byte_helpers|::starts_with(line, "## ") {
         true -> line.length > 3 && !|byte_helpers|::is_ascii_whitespace(line[3]),
         false ->
             match |byte_helpers|::starts_with(line, "<a id=\"") && |byte_helpers|::ends_with(line, "\"></a>") && line.length >= 14 {
@@ -1204,7 +1237,8 @@ machine is_tasks_item_line(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_lower_digit_dash(
         slice: @[u8],
@@ -1214,7 +1248,7 @@ machine is_tasks_item_line(
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true -> {
                 let current_byte: u8 = slice[index];
@@ -1223,7 +1257,8 @@ machine is_tasks_item_line(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_upper_digit_dash(
@@ -1234,14 +1269,15 @@ machine is_tasks_item_line(
         requires remaining <= slice.length && index == slice.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: bool8 = match remaining > 0 {
             false -> true,
             true ->
                 match is_upper_or_digit(slice[index]) || slice[index] == 45 {
                     true -> all_upper_digit_dash(slice, index + 1, remaining - 1),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1269,7 +1305,7 @@ public machine tasks_board_violations(
         crashes? Abort
         terminates?
         reaches |vm_api|::OsPageMemory {
-        transition offset < text.length {
+        let outcome: |dyn|::StringList = match offset < text.length {
             false -> move violations,
             true -> {
                 let split: |dyn|::LineSplit = |dyn|::next_line_split(text, offset);
@@ -1321,7 +1357,8 @@ public machine tasks_board_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine trim_leading_ws_span(
@@ -1340,14 +1377,15 @@ public machine tasks_board_violations(
             ensures result >= scan_position && result <= line.length
             reaches none
             terminates by line.length - scan_position {
-            transition scan_position < line.length {
+            let outcome: u64 = match scan_position < line.length {
                 false -> scan_position,
                 true ->
                     match |byte_helpers|::is_ascii_whitespace(line[scan_position]) {
                         true -> skip(line, scan_position + 1),
                         false -> scan_position
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1371,7 +1409,7 @@ public machine tasks_board_violations(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(tasks_board().length +| detail.length +| 32) {
+        let outcome: |dyn|::StringList = match |byte_helpers|::buffer_allocate(tasks_board().length +| detail.length +| 32) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move violations,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as output_storage } -> {
                 let message_step_zero: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move output_storage, tasks_board()) {
@@ -1389,6 +1427,7 @@ public machine tasks_board_violations(
                 |byte_helpers|::buffer_release(move message_step_four);
                 move next_v
             }
-        }
+        };
+        outcome
     }
 }

@@ -138,7 +138,7 @@ public data RuntimePublicationCustodyInput [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -148,7 +148,8 @@ machine read_u16_le(
     bytes: @[u8],
     offset: u64
 ) -> u16
-    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
+    requires bytes.length >= 2u64 && offset <= bytes.length - 2u64
+{
     let low_byte: u16 = bytes[offset] as u16;
     let high_byte: u16 = bytes[offset + 1u64] as u16;
     low_byte | (high_byte * 256u16)
@@ -158,7 +159,8 @@ machine read_u32_le(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     let byte_zero: u32 = bytes[offset] as u32;
     let byte_one: u32 = bytes[offset + 1u64] as u32;
     let byte_two: u32 = bytes[offset + 2u64] as u32;
@@ -169,7 +171,8 @@ machine read_u32_le(
 machine is_power_of_two_u32(
     alignment: u32
 ) -> bool8
-    ensures !result || alignment >= 1u32 {
+    ensures !result || alignment >= 1u32
+{
     alignment != 0u32 && (alignment & (alignment - 1u32)) == 0u32
 }
 
@@ -196,12 +199,13 @@ machine verify_section_alignment_and_bounds(
     section_offset: u64,
     section_size: u64
 ) -> DomainCheckResult {
-    transition {
+    let outcome: DomainCheckResult = match {
         !is_power_of_two_u32(section_alignment) || section_alignment < min_alignment -> domain_fail(CONTAINER_ERR_INVALID_ALIGNMENT, section_alignment),
         (section_offset & ((section_alignment as u64) - 1u64)) != 0u64 -> domain_fail(CONTAINER_ERR_MISALIGNED_SECTION, section_alignment),
         section_size == 0u64 -> domain_fail(CONTAINER_ERR_EMPTY_SECTION, 0u32),
         true -> domain_ok(CONTAINER_OK)
-    }
+    };
+    outcome
 }
 
 machine verify_elf64_container(
@@ -211,7 +215,7 @@ machine verify_elf64_container(
     section_offset: u64,
     section_size: u64
 ) -> DomainCheckResult {
-    transition header_bytes.length < 64u64 {
+    let outcome: DomainCheckResult = match header_bytes.length < 64u64 {
         true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             let magic_ok: bool8 = header_bytes[0u64] == 127u8 && header_bytes[1u64] == 69u8 && header_bytes[2u64] == 76u8 && header_bytes[3u64] == 70u8;
@@ -226,7 +230,7 @@ machine verify_elf64_container(
             };
             // ET_REL=1, ET_EXEC=2, ET_DYN=3; e_ehsize == 64.
             let fields_ok: bool8 = (elf_type == 1u16 || elf_type == 2u16 || elf_type == 3u16) && elf_header_size == 64u16;
-            transition {
+            match {
                 !magic_ok -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, 1u32),
                 !class_endian_ok -> domain_fail(CONTAINER_ERR_INVALID_CLASS_OR_ENDIAN, header_bytes[4u64] as u32),
                 elf_machine != expected_machine -> domain_fail(CONTAINER_ERR_MACHINE_ARCH_MISMATCH, elf_machine as u32),
@@ -234,7 +238,8 @@ machine verify_elf64_container(
                 true -> verify_section_alignment_and_bounds(section_alignment, 1u32, section_offset, section_size)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_pe32_plus_header_fields(
@@ -245,7 +250,8 @@ machine verify_pe32_plus_header_fields(
     section_offset: u64,
     section_size: u64
 ) -> DomainCheckResult
-    requires pe_header.length >= 26u64 {
+    requires pe_header.length >= 26u64
+{
     // "PE\0\0" signature.
     let pe_sig_ok: bool8 = pe_header[0u64] == 80u8 && pe_header[1u64] == 69u8 && pe_header[2u64] == 0u8 && pe_header[3u64] == 0u8;
     let coff_machine: u16 = read_u16_le(pe_header, 4u64);
@@ -275,13 +281,13 @@ machine verify_pe32_plus_container(
     section_offset: u64,
     section_size: u64
 ) -> DomainCheckResult {
-    transition header_bytes.length < 64u64 {
+    let outcome: DomainCheckResult = match header_bytes.length < 64u64 {
         true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             // DOS MZ magic: 0x4D, 0x5A.
             let dos_ok: bool8 = header_bytes[0u64] == 77u8 && header_bytes[1u64] == 90u8;
             let pe_offset: u64 = read_u32_le(header_bytes, 60u64) as u64;
-            transition {
+            match {
                 !dos_ok -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, 2u32),
                 header_bytes.length < 90u64 || pe_offset < 64u64 || pe_offset > header_bytes.length - 26u64 ->
                     domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, clamp_u64_to_u32(pe_offset)),
@@ -296,7 +302,8 @@ machine verify_pe32_plus_container(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_macho64_container(
@@ -306,7 +313,7 @@ machine verify_macho64_container(
     section_offset: u64,
     section_size: u64
 ) -> DomainCheckResult {
-    transition header_bytes.length < 32u64 {
+    let outcome: DomainCheckResult = match header_bytes.length < 32u64 {
         true -> domain_fail(CONTAINER_ERR_HEADER_TRUNCATED, header_bytes.length as u32),
         false -> {
             // MH_MAGIC_64 = 0xFEEDFACF (4277009103).
@@ -325,14 +332,15 @@ machine verify_macho64_container(
                 true -> 16384u32,
                 false -> 4096u32
             };
-            transition {
+            match {
                 magic_word != 4277009103u32 -> domain_fail(CONTAINER_ERR_INVALID_MAGIC, magic_word),
                 cpu_type != expected_cpu -> domain_fail(CONTAINER_ERR_MACHINE_ARCH_MISMATCH, cpu_type),
                 !fields_ok -> domain_fail(CONTAINER_ERR_INVALID_HEADER_FIELDS, file_type),
                 true -> verify_section_alignment_and_bounds(section_alignment, min_page_alignment, section_offset, section_size)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed verification of real emitted ELF64, PE32+, and Mach-O 64-bit
@@ -386,7 +394,7 @@ machine verify_published_object_metadata_and_abis(
         input.fault_origins_match
     );
     let target_join_status: u8 = |published_objects|::check_retained_target_join(input.target_join);
-    transition {
+    let outcome: DomainCheckResult = match {
         originals_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_ORIGINALS, originals_status as u32),
         !|published_objects|::retained_inputs_belong_to_layout(input.retained_inputs_match) -> domain_fail(PUB_OBJ_ERR_LAYOUT_MISMATCH, 1u32),
         phys_origins_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_PHYSICAL_ORIGINS, phys_origins_status as u32),
@@ -394,13 +402,14 @@ machine verify_published_object_metadata_and_abis(
         true -> {
             let abi_status: u8 = |published_objects|::verify_function_abis(emitted_abis, lowered_abis);
             let replay_status: u8 = |published_objects|::verify_physical_originals_gates(input.physical_replay);
-            transition {
+            match {
                 abi_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_FUNCTION_ABI, abi_status as u32),
                 replay_status != |published_objects|::AUDIT_OK -> domain_fail(PUB_OBJ_ERR_PHYSICAL_REPLAY, replay_status as u32),
                 true -> domain_ok(PUB_OBJ_OK)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_published_object_backing_geometry(
@@ -415,11 +424,11 @@ machine verify_published_object_backing_geometry(
         input.resident_schema,
         input.resident_commitment
     );
-    transition resident_status != |backing_geometry|::BG_OK {
+    let outcome: DomainCheckResult = match resident_status != |backing_geometry|::BG_OK {
         true -> domain_fail(PUB_OBJ_ERR_RESIDENT_BACKING, resident_status as u32),
         false -> {
             let ram_status: u8 = |backing_geometry|::verify_ram_backing_geometry(input.ram_geometry, local_slots);
-            transition ram_status != |backing_geometry|::BG_OK {
+            match ram_status != |backing_geometry|::BG_OK {
                 true -> domain_fail(PUB_OBJ_ERR_RAM_GEOMETRY, ram_status as u32),
                 false -> {
                     let closure_status: u8 = |backing_geometry|::verify_incoming_origin_closure(
@@ -428,14 +437,15 @@ machine verify_published_object_backing_geometry(
                         input.origin_start_id,
                         origin_edges
                     );
-                    transition closure_status != |backing_geometry|::BG_OK {
+                    match closure_status != |backing_geometry|::BG_OK {
                         true -> domain_fail(PUB_OBJ_ERR_ORIGIN_CLOSURE, closure_status as u32),
                         false -> domain_ok(PUB_OBJ_OK)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed published-object custody audit composing `published_object_verification`.
@@ -456,13 +466,14 @@ public machine verify_published_object_custody(
     requires upstream_count <= upstream_tokens.length
     requires downstream_count <= downstream_tokens.length
     requires upstream_count <= retained_flags.length
-    requires upstream_count <= upstream_invalid.length {
+    requires upstream_count <= upstream_invalid.length
+{
     let metadata_verdict: DomainCheckResult = verify_published_object_metadata_and_abis(input, emitted_abis, lowered_abis);
-    transition !metadata_verdict.passed {
+    let outcome: DomainCheckResult = match !metadata_verdict.passed {
         true -> metadata_verdict,
         false -> {
             let geometry_verdict: DomainCheckResult = verify_published_object_backing_geometry(input, resident_plans, local_slots, origin_edges);
-            transition !geometry_verdict.passed {
+            match !geometry_verdict.passed {
                 true -> geometry_verdict,
                 false -> {
                     let report: |fact_transport|::FactTransportAuditReport = |fact_transport|::audit_exact_token_records(
@@ -474,7 +485,7 @@ public machine verify_published_object_custody(
                         upstream_invalid,
                         input.strict_fact_transport
                     );
-                    transition {
+                    match {
                         !|fact_transport|::report_denominators_conserved(@report) -> domain_fail(PUB_OBJ_ERR_FACT_TRANSPORT_CONSERVATION, 1u32),
                         !|fact_transport|::report_is_clean(@report, input.strict_fact_transport) ->
                             domain_fail(PUB_OBJ_ERR_FACT_TRANSPORT_UNCLEAN, clamp_u64_to_u32(|fact_transport|::report_total_violations(@report))),
@@ -483,7 +494,8 @@ public machine verify_published_object_custody(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_isa_effects_and_syscall(
@@ -496,7 +508,7 @@ machine verify_isa_effects_and_syscall(
         true -> |float_policy|::verify_rejects_corrupted_and_substituted_streams(architecture).passed,
         false -> true
     };
-    transition {
+    let outcome: DomainCheckResult = match {
         !mutation_ok -> domain_fail(ISA_ERR_FLOAT_POLICY_MUTATION, architecture as u32),
         !|system_call|::validate_machine_effect_catalog_slice(effect_declarations) -> domain_fail(ISA_ERR_EFFECT_CATALOG_INVALID, 1u32),
         !input.check_linux_syscall -> domain_ok(ISA_OK),
@@ -508,12 +520,13 @@ machine verify_isa_effects_and_syscall(
                 input.syscall_number,
                 input.syscall_stream
             );
-            transition !syscall_encoding.ok {
+            match !syscall_encoding.ok {
                 true -> domain_fail(ISA_ERR_SYSCALL_INVALID, input.target_profile as u32),
                 false -> domain_ok(ISA_OK)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed ISA conformance verification composing `psi_to_native_isa_conformance`.
@@ -523,7 +536,7 @@ public machine verify_isa_conformance_descriptors(
     effect_declarations: @[|system_call|::MachineEffectDeclaration]
 ) -> DomainCheckResult {
     let architecture: u8 = |isa_conformance|::target_architecture(input.target_profile);
-    transition architecture == 0u8 {
+    let outcome: DomainCheckResult = match architecture == 0u8 {
         true -> domain_fail(ISA_ERR_UNKNOWN_PROFILE, input.target_profile as u32),
         false -> {
             let narrow_footprint: |narrow_load|::NarrowLoadFootprint = |narrow_load|::validate_narrow_load(
@@ -534,7 +547,7 @@ public machine verify_isa_conformance_descriptors(
                 input.narrow_load_displacement,
                 input.narrow_load_stream
             );
-            transition !narrow_footprint.ok {
+            match !narrow_footprint.ok {
                 true -> domain_fail(ISA_ERR_NARROW_LOAD_INVALID, architecture as u32),
                 false -> {
                     let float_exact: |isa_conformance|::ConformanceVerdict = |float_policy|::verify_exact_stream(
@@ -543,14 +556,15 @@ public machine verify_isa_conformance_descriptors(
                         input.float_roster,
                         input.float_stream
                     );
-                    transition !float_exact.passed {
+                    match !float_exact.passed {
                         true -> domain_fail(ISA_ERR_FLOAT_POLICY_STREAM, float_exact.failure_code),
                         false -> verify_isa_effects_and_syscall(input, architecture, syscall_accesses, effect_declarations)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_runtime_publication_provisions(
@@ -571,12 +585,12 @@ machine verify_runtime_publication_provisions(
         input.expected_target_hash,
         input.has_installation
     );
-    transition {
+    let outcome: DomainCheckResult = match {
         native_prov_status != |runtime_provisions|::PROV_OK -> domain_fail(RUNTIME_PUB_ERR_NATIVE_PROVIDERS, native_prov_status as u32),
         scalar_status != |runtime_provisions|::PROV_OK -> domain_fail(RUNTIME_PUB_ERR_SCALAR_CAPTURE, scalar_status as u32),
         true -> {
             let host_prov_status: u8 = |runtime_provisions|::admit_host_provision_entry_sorted(@input.runtime_input, sorted_boundary_ids, host_provision);
-            transition host_prov_status != |runtime_provisions|::PROV_OK {
+            match host_prov_status != |runtime_provisions|::PROV_OK {
                 true -> domain_fail(RUNTIME_PUB_ERR_HOST_PROVISION, host_prov_status as u32),
                 false -> {
                     let host_req_ok: bool8 = match input.check_host_requirement {
@@ -591,14 +605,15 @@ machine verify_runtime_publication_provisions(
                                 input.host_binding_hash
                             )
                     };
-                    transition !host_req_ok {
+                    match !host_req_ok {
                         true -> domain_fail(RUNTIME_PUB_ERR_HOST_REQUIREMENT, clamp_u64_to_u32(input.host_boundary_id)),
                         false -> domain_ok(RUNTIME_PUB_OK)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed runtime publication custody audit composing `runtime_publication`.
@@ -616,14 +631,15 @@ public machine verify_runtime_publication_custody(
     sorted_host_requirements: @[|runtime_provisions|::HostRequirementRow]
 ) -> DomainCheckResult
     requires components.length <= visit_states.length
-    requires dfs_stack_indices.length == dfs_stack_returns.length {
+    requires dfs_stack_indices.length == dfs_stack_returns.length
+{
     let reload_ok: bool8 = |runtime_pub|::validate_spilled_reload(
         input.expected_manifest,
         input.expected_semantic,
         input.actual_manifest,
         input.actual_semantic
     );
-    transition !reload_ok {
+    let outcome: DomainCheckResult = match !reload_ok {
         true -> domain_fail(RUNTIME_PUB_ERR_SPILLED_RELOAD, 1u32),
         false -> {
             let roster_status: u8 = |runtime_pub|::validate_component_roster(
@@ -636,10 +652,11 @@ public machine verify_runtime_publication_custody(
                 dfs_stack_returns,
                 children_scratch
             );
-            transition roster_status != |runtime_pub|::ROSTER_OK {
+            match roster_status != |runtime_pub|::ROSTER_OK {
                 true -> domain_fail(RUNTIME_PUB_ERR_COMPONENT_ROSTER, roster_status as u32),
                 false -> verify_runtime_publication_provisions(input, sorted_boundary_ids, host_provision, sorted_host_requirements)
             }
         }
-    }
+    };
+    outcome
 }

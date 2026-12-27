@@ -197,7 +197,8 @@ data Tier6bBuffersOutcome {
 machine release_tier6b_buffers(
     buffers: Tier6bBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         prior_rows,
         current_rows,
@@ -227,7 +228,8 @@ machine release_tier6b_prefix5(
     prior_text: |dyn|::DynamicBuffer<u8>,
     next_text: |dyn|::DynamicBuffer<u8>
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<Tier6bMachineRow>(move prior_rows);
     |dyn|::release::<Tier6bMachineRow>(move current_rows);
     |dyn|::release::<u8>(move actions);
@@ -244,8 +246,9 @@ machine create_tier6b_buffers_tail(
     patch_cap: u64,
     slot_cap: u64
 ) -> Tier6bBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Tier6bBuffersOutcome = match |dyn|::allocate::<Tier6bSavedCallPatch>(patch_cap) {
         |dyn|::CreateOutcome::Failed -> {
             release_tier6b_prefix5(move prior_rows, move current_rows, move actions, move prior_text, move next_text);
             Tier6bBuffersOutcome::Failed
@@ -291,7 +294,8 @@ machine create_tier6b_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine create_tier6b_buffers(
@@ -300,8 +304,9 @@ machine create_tier6b_buffers(
     patch_cap: u64,
     slot_cap: u64
 ) -> Tier6bBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate::<Tier6bMachineRow>(row_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Tier6bBuffersOutcome = match |dyn|::allocate::<Tier6bMachineRow>(row_cap) {
         |dyn|::CreateOutcome::Failed -> Tier6bBuffersOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as prior_rows } ->
             match |dyn|::allocate::<Tier6bMachineRow>(row_cap) {
@@ -347,7 +352,8 @@ machine create_tier6b_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data GrowBuffersOutcome {
@@ -361,11 +367,13 @@ machine maybe_grow_next_buffers(
     need_patches: u64,
     need_slots: u64
 ) -> Tier6bBuffers
-    reaches |vm|::OsPageMemory {
-    match ensure_tier6b_next_sizes(move buffers, need_text, need_patches, need_slots) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Tier6bBuffers = match ensure_tier6b_next_sizes(move buffers, need_text, need_patches, need_slots) {
         GrowBuffersOutcome::Ok { buffers as grown } -> move grown,
         GrowBuffersOutcome::Failed { buffers as kept } -> move kept
-    }
+    };
+    outcome
 }
 
 data Tier6bRunOutcome {
@@ -442,7 +450,8 @@ machine full_recompile_buffers(
     mcount: u64,
     buffers: Tier6bBuffers
 ) -> Tier6bPlanOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         prior_rows,
         current_rows,
@@ -499,18 +508,19 @@ machine tier6b_verify_and_plan_with_buffers(
     ws: @mutable Tier6bWorkspace,
     buffers: Tier6bBuffers
 ) -> Tier6bPlanOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let mcount: u64 = summaries.length;
-    transition mcount != content_digests.length || mcount != caller_dirty.length {
+    let outcome: Tier6bPlanOutcome = match mcount != content_digests.length || mcount != caller_dirty.length {
         true -> full_recompile_buffers(TIER6B_ERR_CAPACITY, mcount, move buffers),
         false ->
             match ensure_tier6b_prior_sizes(move buffers, mcount, 0u64, 0u64, 0u64, 0u64) {
                 GrowBuffersOutcome::Failed { buffers as kept } -> full_recompile_buffers(TIER6B_ERR_CAPACITY, mcount, move kept),
                 GrowBuffersOutcome::Ok { buffers as ready } -> {
-                    transition prior_bytes.length == 0u64 {
+                    match prior_bytes.length == 0u64 {
                         true -> full_recompile_buffers(TIER6B_ERR_EMPTY_PRIOR, mcount, move ready),
                         false -> {
-                            transition prior_bytes.length < TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
+                            match prior_bytes.length < TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
                                 true -> full_recompile_buffers(TIER6B_ERR_TRUNCATED, mcount, move ready),
                                 false ->
                                     verify_prior_header_and_plan(
@@ -529,7 +539,8 @@ machine tier6b_verify_and_plan_with_buffers(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine verify_prior_header_and_plan(
         prior_bytes: @[u8],
@@ -545,7 +556,8 @@ machine tier6b_verify_and_plan_with_buffers(
         requires prior_bytes.length >= TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES
             && summaries.length == content_digests.length
             && summaries.length == caller_dirty.length
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let mcount: u64 = summaries.length;
         let ver: u16 = get_u16_le(prior_bytes, 8u64);
         let prof: u16 = get_u16_le(prior_bytes, 10u64);
@@ -556,11 +568,11 @@ machine tier6b_verify_and_plan_with_buffers(
         let p_patches: u64 = get_u64_le(prior_bytes, 88u64);
         let p_slots: u64 = get_u64_le(prior_bytes, 96u64);
         let header_err: u8 = check_prior_header_fields(prior_bytes, ver, prof, target_profile, @p_comp, @compiler_identity, @p_sel, @selections_digest);
-        transition header_err != TIER6B_OK {
+        let outcome: Tier6bPlanOutcome = match header_err != TIER6B_OK {
             true -> full_recompile_buffers(header_err, mcount, move ready),
             false -> {
                 let expected_len: u64 = tier6b_encoded_length(p_mcount, p_text, p_patches, p_slots);
-                transition prior_bytes.length != expected_len {
+                match prior_bytes.length != expected_len {
                     true ->
                         full_recompile_buffers(
                             match prior_bytes.length < expected_len {
@@ -574,7 +586,7 @@ machine tier6b_verify_and_plan_with_buffers(
                         let trailer_off: u64 = expected_len - TIER6B_TRAILER_BYTES;
                         let got_digest: [u8; 32] = copy_bytes32(prior_bytes, trailer_off);
                         let want_digest: [u8; 32] = |de|::dde_content(@mutable ws.digest_enc, @TIER6B_DIGEST_DOMAIN[..], @prior_bytes[..trailer_off]);
-                        transition !bytes32_eq(@got_digest, @want_digest) {
+                        match !bytes32_eq(@got_digest, @want_digest) {
                             true -> full_recompile_buffers(TIER6B_ERR_DIGEST_MISMATCH, mcount, move ready),
                             false ->
                                 match ensure_tier6b_prior_sizes(move ready, mcount, p_mcount, p_text, p_patches, p_slots) {
@@ -597,7 +609,8 @@ machine tier6b_verify_and_plan_with_buffers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_prior_header_fields(
@@ -610,7 +623,8 @@ machine tier6b_verify_and_plan_with_buffers(
         p_sel: @[u8; 32],
         selections_digest: @[u8; 32]
     ) -> u8
-        requires prior_bytes.length >= TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
+        requires prior_bytes.length >= TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES
+    {
         let basic_err: u8 = match !verify_magic(prior_bytes) {
             true -> TIER6B_ERR_BAD_MAGIC,
             false ->
@@ -623,7 +637,7 @@ machine tier6b_verify_and_plan_with_buffers(
                         }
                 }
         };
-        match basic_err != TIER6B_OK {
+        let outcome: u8 = match basic_err != TIER6B_OK {
             true -> basic_err,
             false ->
                 match !all_zero(prior_bytes, 104u64, 24u64, 0u64) {
@@ -638,7 +652,8 @@ machine tier6b_verify_and_plan_with_buffers(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine decode_prior_sections_and_classify(
@@ -654,7 +669,8 @@ machine tier6b_verify_and_plan_with_buffers(
         grown: Tier6bBuffers
     ) -> Tier6bPlanOutcome
         requires trailer_off <= prior_bytes.length && summaries.length == content_digests.length && summaries.length == caller_dirty.length
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let mcount: u64 = summaries.length;
         let dir_off: u64 = TIER6B_HEADER_BYTES;
         let max_rows_fit: u64 = (18446744073709551615u64 - dir_off) / TIER6B_ROW_BYTES;
@@ -676,7 +692,7 @@ machine tier6b_verify_and_plan_with_buffers(
             true -> patch_off + p_patches * TIER6B_PATCH_BYTES,
             false -> 0u64
         };
-        transition dir_off > text_off || text_off > patch_off || patch_off > slot_off || slot_off > trailer_off || trailer_off > prior_bytes.length
+        let outcome: Tier6bPlanOutcome = match dir_off > text_off || text_off > patch_off || patch_off > slot_off || slot_off > trailer_off || trailer_off > prior_bytes.length
                 || text_off > prior_bytes.length || p_text > prior_bytes.length - text_off || p_text != patch_off - text_off {
             true -> full_recompile_buffers(TIER6B_ERR_BAD_BOUNDS, mcount, move grown),
             false -> {
@@ -784,7 +800,8 @@ machine tier6b_verify_and_plan_with_buffers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_and_check_rows(
@@ -801,11 +818,12 @@ machine tier6b_verify_and_plan_with_buffers(
         have_prev: bool8
     ) -> bool8
         requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
-                transition limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES {
+                match limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES {
                     true -> false,
                     false -> {
                         let mid: u64 = get_u64_le(source, offset);
@@ -827,7 +845,7 @@ machine tier6b_verify_and_plan_with_buffers(
                         let bounds_ok: bool8 = (!have_prev || mid > prev_id) && rsv0 == 0u32 && rsv1 == 0u64 && l_kind <= 3u32 && t_off <= max_text
                             && t_len <= max_text - t_off && (p_start as u64) <= max_patches && (p_len as u64) <= max_patches - (p_start as u64)
                             && (s_start as u64) <= max_slots && (s_len as u64) <= max_slots - (s_start as u64);
-                        transition !bounds_ok {
+                        match !bounds_ok {
                             true -> false,
                             false -> {
                                 destination[index] = Tier6bMachineRow {
@@ -864,7 +882,8 @@ machine tier6b_verify_and_plan_with_buffers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_patches(
@@ -876,8 +895,9 @@ machine tier6b_verify_and_plan_with_buffers(
         index: u64
     )
         requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
-        terminates by count - index {
-        transition index >= count || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
+        terminates by count - index
+    {
+        match index >= count || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
             true -> {},
             false -> {
                 destination[index] = Tier6bSavedCallPatch {
@@ -888,7 +908,7 @@ machine tier6b_verify_and_plan_with_buffers(
                 };
                 decode_patches(source, offset + TIER6B_PATCH_BYTES, limit, count, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine decode_slots(
@@ -900,8 +920,9 @@ machine tier6b_verify_and_plan_with_buffers(
         index: u64
     )
         requires index <= count && count <= destination.length && offset <= limit && limit <= source.length
-        terminates by count - index {
-        transition index >= count || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
+        terminates by count - index
+    {
+        match index >= count || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
             true -> {},
             false -> {
                 destination[index] = Tier6bSavedSlotCall {
@@ -910,7 +931,7 @@ machine tier6b_verify_and_plan_with_buffers(
                 };
                 decode_slots(source, offset + TIER6B_SLOT_BYTES, limit, count, destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine classify_machines(
@@ -930,8 +951,9 @@ machine tier6b_verify_and_plan_with_buffers(
             && prior_count <= prior_rows.length
             && reused <= index
         ensures result <= cur_summaries.length
-        terminates by cur_summaries.length - index {
-        transition index >= cur_summaries.length {
+        terminates by cur_summaries.length - index
+    {
+        let outcome: u64 = match index >= cur_summaries.length {
             true -> reused,
             false -> {
                 let sum: @|sec6|::MachineSummary = @cur_summaries[index];
@@ -951,7 +973,8 @@ machine tier6b_verify_and_plan_with_buffers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -960,12 +983,12 @@ machine set_tier6b_row_at(
     index: u64,
     row: Tier6bMachineRow
 ) {
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = row;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_read_u8(
@@ -985,12 +1008,12 @@ machine dyn_write_u8(
     value: u8
 ) {
     let rows: @mutable [u8] = |dyn|::as_mut_slice::<u8>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_read_row(
@@ -1021,12 +1044,12 @@ machine dyn_write_patch(
     value: Tier6bSavedCallPatch
 ) {
     let rows: @mutable [Tier6bSavedCallPatch] = |dyn|::as_mut_slice::<Tier6bSavedCallPatch>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_read_slot(
@@ -1046,12 +1069,12 @@ machine dyn_write_slot(
     value: Tier6bSavedSlotCall
 ) {
     let rows: @mutable [Tier6bSavedSlotCall] = |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_copy_bytes(
@@ -1063,14 +1086,15 @@ machine dyn_copy_bytes(
     index: u64
 )
     requires index <= count
-    terminates by count - index {
-    transition index >= count || src_off > 18446744073709551615u64 - index || dst_off > 18446744073709551615u64 - index {
+    terminates by count - index
+{
+    match index >= count || src_off > 18446744073709551615u64 - index || dst_off > 18446744073709551615u64 - index {
         true -> {},
         false -> {
             dyn_write_u8(destination, dst_off + index, dyn_read_u8(source, src_off + index));
             dyn_copy_bytes(source, src_off, count, destination, dst_off, index + 1u64)
         }
-    }
+    };
 }
 
 machine dyn_copy_reused_patches(
@@ -1085,16 +1109,17 @@ machine dyn_copy_reused_patches(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            transition src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
+            match src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
                 true -> false,
                 false -> {
                     let saved: Tier6bSavedCallPatch = dyn_read_patch(src_saved, src_start + index);
                     let rel_u64: u64 = saved.rel_offset as u64;
-                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_offsets.length || dst_start + index >= dst_calls.length {
+                    match base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_offsets.length || dst_start + index >= dst_calls.length {
                         true -> false,
                         false -> {
                             dst_offsets[dst_start + index] = (base_text + rel_u64) as u32;
@@ -1110,7 +1135,8 @@ machine dyn_copy_reused_patches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dyn_copy_reused_slots(
@@ -1124,16 +1150,17 @@ machine dyn_copy_reused_slots(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
-            transition src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
+            match src_start > 18446744073709551615u64 - index || dst_start > 18446744073709551615u64 - index {
                 true -> false,
                 false -> {
                     let saved: Tier6bSavedSlotCall = dyn_read_slot(src_slots, src_start + index);
                     let rel_u64: u64 = saved.rel_offset as u64;
-                    transition base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_slots.length {
+                    match base_text > 4294967295u64 || rel_u64 > 4294967295u64 - base_text || dst_start + index >= dst_slots.length {
                         true -> false,
                         false -> {
                             dst_slots[dst_start + index] = |thk|::SlotCallSite {
@@ -1147,7 +1174,8 @@ machine dyn_copy_reused_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dyn_find_prior_row(
@@ -1157,15 +1185,17 @@ machine dyn_find_prior_row(
     index: u64
 ) -> u64
     requires index <= prior_count
-    terminates by prior_count - index {
-    transition index >= prior_count {
+    terminates by prior_count - index
+{
+    let outcome: u64 = match index >= prior_count {
         true -> prior_count,
         false ->
             match dyn_read_row(prior_rows, index).machine_id == machine_id {
                 true -> index,
                 false -> dyn_find_prior_row(prior_rows, prior_count, machine_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine dyn_classify_machines(
@@ -1180,8 +1210,9 @@ machine dyn_classify_machines(
 ) -> u64
     requires index <= cur_summaries.length && cur_summaries.length == cur_digests.length && cur_summaries.length == dirty.length && reused <= index
     ensures result <= cur_summaries.length
-    terminates by cur_summaries.length - index {
-    transition index >= cur_summaries.length {
+    terminates by cur_summaries.length - index
+{
+    let outcome: u64 = match index >= cur_summaries.length {
         true -> reused,
         false -> {
             let sum: @|sec6|::MachineSummary = @cur_summaries[index];
@@ -1202,7 +1233,8 @@ machine dyn_classify_machines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dyn_write_summary(
@@ -1211,12 +1243,12 @@ machine dyn_write_summary(
     value: |sec6|::MachineSummary
 ) {
     let rows: @mutable [|sec6|::MachineSummary] = |dyn|::as_mut_slice::<|sec6|::MachineSummary>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_write_digest32(
@@ -1225,12 +1257,12 @@ machine dyn_write_digest32(
     value: [u8; 32]
 ) {
     let rows: @mutable [[u8; 32]] = |dyn|::as_mut_slice::<[u8; 32]>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_write_bool8(
@@ -1239,12 +1271,12 @@ machine dyn_write_bool8(
     value: bool8
 ) {
     let rows: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(buffer);
-    transition index < rows.length {
+    match index < rows.length {
         true -> {
             rows[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine dyn_read_summary(
@@ -1274,44 +1306,52 @@ machine ensure_len_rows(
     byte_buffer: |dyn|::DynamicBuffer<Tier6bMachineRow>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bMachineRow>
-    reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bMachineRow>(@byte_buffer) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |dyn|::GrowOutcome<Tier6bMachineRow> = match needed <= |dyn|::len::<Tier6bMachineRow>(@byte_buffer) {
         true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
         false -> |dyn|::resize_zeroed::<Tier6bMachineRow>(move byte_buffer, needed)
-    }
+    };
+    outcome
 }
 
 machine ensure_len_bytes(
     byte_buffer: |dyn|::DynamicBuffer<u8>,
     needed: u64
 ) -> |dyn|::GrowOutcome<u8>
-    reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<u8>(@byte_buffer) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |dyn|::GrowOutcome<u8> = match needed <= |dyn|::len::<u8>(@byte_buffer) {
         true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
         false -> |dyn|::resize_zeroed::<u8>(move byte_buffer, needed)
-    }
+    };
+    outcome
 }
 
 machine ensure_len_patches(
     byte_buffer: |dyn|::DynamicBuffer<Tier6bSavedCallPatch>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bSavedCallPatch>
-    reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bSavedCallPatch>(@byte_buffer) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |dyn|::GrowOutcome<Tier6bSavedCallPatch> = match needed <= |dyn|::len::<Tier6bSavedCallPatch>(@byte_buffer) {
         true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
         false -> |dyn|::resize_zeroed::<Tier6bSavedCallPatch>(move byte_buffer, needed)
-    }
+    };
+    outcome
 }
 
 machine ensure_len_slots(
     byte_buffer: |dyn|::DynamicBuffer<Tier6bSavedSlotCall>,
     needed: u64
 ) -> |dyn|::GrowOutcome<Tier6bSavedSlotCall>
-    reaches |vm|::OsPageMemory {
-    transition needed <= |dyn|::len::<Tier6bSavedSlotCall>(@byte_buffer) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |dyn|::GrowOutcome<Tier6bSavedSlotCall> = match needed <= |dyn|::len::<Tier6bSavedSlotCall>(@byte_buffer) {
         true -> |dyn|::GrowOutcome::Ok { buffer: move byte_buffer },
         false -> |dyn|::resize_zeroed::<Tier6bSavedSlotCall>(move byte_buffer, needed)
-    }
+    };
+    outcome
 }
 
 machine ensure_tier6b_prior_sizes_tail(
@@ -1320,7 +1360,8 @@ machine ensure_tier6b_prior_sizes_tail(
     p_patches: u64,
     p_slots: u64
 ) -> GrowBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         prior_rows,
         current_rows,
@@ -1332,7 +1373,7 @@ machine ensure_tier6b_prior_sizes_tail(
         prior_slots,
         next_slots
     } = move buffers;
-    match ensure_len_bytes(move prior_text, p_text) {
+    let outcome: GrowBuffersOutcome = match ensure_len_bytes(move prior_text, p_text) {
         |dyn|::GrowOutcome::Failed { buffer as b3 } ->
             GrowBuffersOutcome::Failed {
                 buffers: Tier6bBuffers {
@@ -1395,7 +1436,8 @@ machine ensure_tier6b_prior_sizes_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine ensure_tier6b_prior_sizes(
@@ -1406,7 +1448,8 @@ machine ensure_tier6b_prior_sizes(
     p_patches: u64,
     p_slots: u64
 ) -> GrowBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         prior_rows,
         current_rows,
@@ -1418,7 +1461,7 @@ machine ensure_tier6b_prior_sizes(
         prior_slots,
         next_slots
     } = move buffers;
-    match ensure_len_rows(move prior_rows, p_mcount) {
+    let outcome: GrowBuffersOutcome = match ensure_len_rows(move prior_rows, p_mcount) {
         |dyn|::GrowOutcome::Failed { buffer as b0 } ->
             GrowBuffersOutcome::Failed {
                 buffers: Tier6bBuffers {
@@ -1484,7 +1527,8 @@ machine ensure_tier6b_prior_sizes(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine ensure_tier6b_next_sizes(
@@ -1493,7 +1537,8 @@ machine ensure_tier6b_next_sizes(
     need_patches: u64,
     need_slots: u64
 ) -> GrowBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         prior_rows,
         current_rows,
@@ -1505,7 +1550,7 @@ machine ensure_tier6b_next_sizes(
         prior_slots,
         next_slots
     } = move buffers;
-    match ensure_len_bytes(move next_text, need_text) {
+    let outcome: GrowBuffersOutcome = match ensure_len_bytes(move next_text, need_text) {
         |dyn|::GrowOutcome::Failed { buffer as b0 } ->
             GrowBuffersOutcome::Failed {
                 buffers: Tier6bBuffers {
@@ -1568,7 +1613,8 @@ machine ensure_tier6b_next_sizes(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bytes32_eq(
@@ -1583,15 +1629,17 @@ machine bytes32_eq(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index >= 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index >= 32u64 {
             true -> true,
             false ->
                 match left_slice[index] != bytes[index] {
                     true -> false,
                     false -> compare_idx(left_slice, bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1608,14 +1656,15 @@ machine copy_bytes_slice(
         && count <= source.length - src_off
         && dst_off <= destination.length
         && count <= destination.length - dst_off
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             destination[dst_off + index] = source[src_off + index];
             copy_bytes_slice(source, src_off, count, destination, dst_off, index + 1u64)
         }
-    }
+    };
 }
 
 machine zero_bytes_slice(
@@ -1625,14 +1674,15 @@ machine zero_bytes_slice(
     index: u64
 )
     requires index <= count && offset <= destination.length && count <= destination.length - offset
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             destination[offset + index] = 0u8;
             zero_bytes_slice(destination, offset, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine put_u16_le(
@@ -1640,7 +1690,8 @@ machine put_u16_le(
     offset: u64,
     value: u16
 )
-    requires destination.length >= 2u64 && offset <= destination.length - 2u64 {
+    requires destination.length >= 2u64 && offset <= destination.length - 2u64
+{
     destination[offset] = (value & 255u16) as u8;
     destination[offset + 1u64] = ((value >> 8u16) & 255u16) as u8;
 }
@@ -1650,7 +1701,8 @@ machine put_u32_le(
     offset: u64,
     value: u32
 )
-    requires destination.length >= 4u64 && offset <= destination.length - 4u64 {
+    requires destination.length >= 4u64 && offset <= destination.length - 4u64
+{
     destination[offset] = (value & 255u32) as u8;
     destination[offset + 1u64] = ((value >> 8u32) & 255u32) as u8;
     destination[offset + 2u64] = ((value >> 16u32) & 255u32) as u8;
@@ -1662,7 +1714,8 @@ machine put_u64_le(
     offset: u64,
     value: u64
 )
-    requires destination.length >= 8u64 && offset <= destination.length - 8u64 {
+    requires destination.length >= 8u64 && offset <= destination.length - 8u64
+{
     destination[offset] = (value & 255u64) as u8;
     destination[offset + 1u64] = ((value >> 8u64) & 255u64) as u8;
     destination[offset + 2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -1677,7 +1730,8 @@ machine get_u16_le(
     source: @[u8],
     offset: u64
 ) -> u16
-    requires source.length >= 2u64 && offset <= source.length - 2u64 {
+    requires source.length >= 2u64 && offset <= source.length - 2u64
+{
     |cb|::u16_from_le_bytes(source[offset], source[offset + 1u64])
 }
 
@@ -1685,7 +1739,8 @@ machine get_u32_le(
     source: @[u8],
     offset: u64
 ) -> u32
-    requires source.length >= 4u64 && offset <= source.length - 4u64 {
+    requires source.length >= 4u64 && offset <= source.length - 4u64
+{
     |cb|::u32_from_le_bytes(source[offset], source[offset + 1u64], source[offset + 2u64], source[offset + 3u64])
 }
 
@@ -1693,7 +1748,8 @@ machine get_u64_le(
     source: @[u8],
     offset: u64
 ) -> u64
-    requires source.length >= 8u64 && offset <= source.length - 8u64 {
+    requires source.length >= 8u64 && offset <= source.length - 8u64
+{
     |cb|::u64_from_le_bytes(
         source[offset],
         source[offset + 1u64],
@@ -1710,7 +1766,8 @@ machine copy_bytes32(
     source: @[u8],
     offset: u64
 ) -> [u8; 32]
-    requires source.length >= 32u64 && offset <= source.length - 32u64 {
+    requires source.length >= 32u64 && offset <= source.length - 32u64
+{
     mutable out: [u8; 32];
     copy_bytes_slice(source, offset, 32u64, @mutable out[..], 0u64, 0u64);
     out
@@ -1723,15 +1780,17 @@ machine all_zero(
     index: u64
 ) -> bool8
     requires index <= count && offset <= source.length && count <= source.length - offset
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match source[offset + index] != 0u8 {
                 true -> false,
                 false -> all_zero(source, offset, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine tier6b_compute_selections_digest(
@@ -1769,8 +1828,9 @@ public machine tier6b_compute_selections_digest(
         index: u64
     )
         requires index <= limit && limit <= table.entries.length
-        terminates by limit - index {
-        transition index >= limit {
+        terminates by limit - index
+    {
+        match index >= limit {
             true -> {},
             false -> {
                 let entry: @|publication|::ExternalImportEntry = @table.entries[index];
@@ -1785,7 +1845,7 @@ public machine tier6b_compute_selections_digest(
                 |de|::dde_u32(depth, entry.syscall_number);
                 hash_imports(depth, table, limit, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1819,7 +1879,8 @@ public machine tier6b_encode_snapshot(
     let pcount: u64 = patches.length;
     let scount: u64 = slots.length;
     let total_len: u64 = tier6b_encoded_length(mcount, tlen, pcount, scount);
-    transition total_len > out.length || mcount > 65536u64 || tlen > 1073741824u64 || pcount > 1048576u64 || scount > 1048576u64 || out.length < TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
+    let outcome: Tier6bEncodeResult = match total_len > out.length || mcount > 65536u64 || tlen > 1073741824u64 || pcount > 1048576u64 || scount > 1048576u64
+            || out.length < TIER6B_HEADER_BYTES + TIER6B_TRAILER_BYTES {
         true -> Tier6bEncodeResult { status: TIER6B_ERR_CAPACITY, written_bytes: 0u64 },
         false -> {
             zero_bytes_slice(out, 0u64, TIER6B_HEADER_BYTES, 0u64);
@@ -1837,8 +1898,7 @@ public machine tier6b_encode_snapshot(
             let patch_off: u64 = text_off + tlen;
             let slot_off: u64 = patch_off + pcount * TIER6B_PATCH_BYTES;
             let trailer_off: u64 = slot_off + scount * TIER6B_SLOT_BYTES;
-            transition dir_off > text_off || text_off > patch_off || patch_off > slot_off || slot_off > trailer_off || trailer_off > out.length
-                    || out.length - trailer_off < TIER6B_TRAILER_BYTES {
+            match dir_off > text_off || text_off > patch_off || patch_off > slot_off || slot_off > trailer_off || trailer_off > out.length || out.length - trailer_off < TIER6B_TRAILER_BYTES {
                 true -> Tier6bEncodeResult { status: TIER6B_ERR_CAPACITY, written_bytes: 0u64 },
                 false -> {
                     write_rows(rows, out, dir_off, text_off, 0u64);
@@ -1854,7 +1914,8 @@ public machine tier6b_encode_snapshot(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_rows(
         source: @[Tier6bMachineRow],
@@ -1864,8 +1925,9 @@ public machine tier6b_encode_snapshot(
         index: u64
     )
         requires index <= source.length && offset <= limit && limit <= destination.length
-        terminates by source.length - index {
-        transition index >= source.length || limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES || destination.length < TIER6B_ROW_BYTES
+        terminates by source.length - index
+    {
+        match index >= source.length || limit < TIER6B_ROW_BYTES || offset > limit - TIER6B_ROW_BYTES || destination.length < TIER6B_ROW_BYTES
                 || offset > destination.length - TIER6B_ROW_BYTES {
             true -> {},
             false -> {
@@ -1887,7 +1949,7 @@ public machine tier6b_encode_snapshot(
                 put_u64_le(destination, offset + 112u64, row.frame_bytes);
                 write_rows(source, destination, offset + TIER6B_ROW_BYTES, limit, index + 1u64)
             }
-        }
+        };
     }
 
     machine write_patches(
@@ -1898,8 +1960,9 @@ public machine tier6b_encode_snapshot(
         index: u64
     )
         requires index <= source.length && offset <= limit && limit <= destination.length
-        terminates by source.length - index {
-        transition index >= source.length || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
+        terminates by source.length - index
+    {
+        match index >= source.length || limit < TIER6B_PATCH_BYTES || offset > limit - TIER6B_PATCH_BYTES {
             true -> {},
             false -> {
                 let patch: @Tier6bSavedCallPatch = @source[index];
@@ -1909,7 +1972,7 @@ public machine tier6b_encode_snapshot(
                 put_u32_le(destination, offset + 16u64, patch.caller_live_bytes);
                 write_patches(source, destination, offset + TIER6B_PATCH_BYTES, limit, index + 1u64)
             }
-        }
+        };
     }
 
     machine write_slots(
@@ -1920,8 +1983,9 @@ public machine tier6b_encode_snapshot(
         index: u64
     )
         requires index <= source.length && offset <= limit && limit <= destination.length
-        terminates by source.length - index {
-        transition index >= source.length || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
+        terminates by source.length - index
+    {
+        match index >= source.length || limit < TIER6B_SLOT_BYTES || offset > limit - TIER6B_SLOT_BYTES {
             true -> {},
             false -> {
                 let slot: @Tier6bSavedSlotCall = @source[index];
@@ -1929,7 +1993,7 @@ public machine tier6b_encode_snapshot(
                 put_u32_le(destination, offset + 4u64, slot.import_index);
                 write_slots(source, destination, offset + TIER6B_SLOT_BYTES, limit, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1939,14 +2003,15 @@ machine mark_all_recompile(
     index: u64
 )
     requires index <= count && count <= actions.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             actions[index] = TIER6B_ACTION_RECOMPILE;
             mark_all_recompile(actions, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine full_recompile_summary(
@@ -1975,7 +2040,8 @@ machine full_recompile_summary(
 machine verify_magic(
     source: @[u8]
 ) -> bool8
-    requires source.length >= 8u64 {
+    requires source.length >= 8u64
+{
     check_byte(source, 0u64)
 
     machine check_byte(
@@ -1983,15 +2049,17 @@ machine verify_magic(
         index: u64
     ) -> bool8
         requires bytes.length >= 8u64 && index <= 8u64
-        terminates by 8u64 - index {
-        transition index >= 8u64 {
+        terminates by 8u64 - index
+    {
+        let outcome: bool8 = match index >= 8u64 {
             true -> true,
             false ->
                 match bytes[index] != TIER6B_MAGIC[index] {
                     true -> false,
                     false -> check_byte(bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2003,15 +2071,17 @@ machine find_prior_row(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= count && count <= rows.length
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> count,
         false ->
             match rows[lo].machine_id == machine_id {
                 true -> lo,
                 false -> find_prior_row(rows, count, machine_id, lo + 1u64, hi)
             }
-    }
+    };
+    outcome
 }
 
 // Verifies an `OMGNTV01` snapshot against the current target, compiler identity,
@@ -2028,9 +2098,10 @@ public machine tier6b_verify_and_plan(
     caller_dirty: @[bool8],
     ws: @mutable Tier6bWorkspace
 ) -> Tier6bPlanSummary
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let mcount: u64 = summaries.length;
-    match create_tier6b_buffers(mcount, 0u64, 0u64, 0u64) {
+    let selected_outcome: Tier6bPlanSummary = match create_tier6b_buffers(mcount, 0u64, 0u64, 0u64) {
         Tier6bBuffersOutcome::Failed -> empty_plan_summary(TIER6B_ERR_CAPACITY, mcount),
         Tier6bBuffersOutcome::Ok { buffers } -> {
             let outcome: Tier6bPlanOutcome = tier6b_verify_and_plan_with_buffers(
@@ -2048,7 +2119,8 @@ public machine tier6b_verify_and_plan(
             release_tier6b_buffers(move done);
             plan
         }
-    }
+    };
+    selected_outcome
 }
 
 machine failed_tier6b(
@@ -2092,12 +2164,13 @@ machine record_new_patches(
         && count <= calls.length - start
         && start <= dst_saved.length
         && count <= dst_saved.length - start
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let abs_off: u64 = abs_offsets[start + index] as u64;
-            transition abs_off < base_text || abs_off - base_text > 4294967295u64 {
+            match abs_off < base_text || abs_off - base_text > 4294967295u64 {
                 true -> false,
                 false -> {
                     let call: @|physical|::PhysicalStackCall = @calls[start + index];
@@ -2111,7 +2184,8 @@ machine record_new_patches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine record_new_slots(
@@ -2123,13 +2197,14 @@ machine record_new_slots(
     index: u64
 ) -> bool8
     requires index <= count && start <= slots.length && count <= slots.length - start && start <= dst_saved.length && count <= dst_saved.length - start
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let slot: @|thk|::SlotCallSite = @slots[start + index];
             let abs_off: u64 = slot.text_offset as u64;
-            transition abs_off < base_text || abs_off - base_text > 4294967295u64 {
+            match abs_off < base_text || abs_off - base_text > 4294967295u64 {
                 true -> false,
                 false -> {
                     dst_saved[start + index] = Tier6bSavedSlotCall {
@@ -2140,7 +2215,8 @@ machine record_new_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Runs the complete Tier 6B incremental native pipeline over `input`, skipping
@@ -2170,7 +2246,8 @@ data Tier6bEmitBuffers [linear] {
 machine release_tier6b_emit_buffers(
     bufs: Tier6bEmitBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<|physical|::PhysicalStackFunction>(move bufs.fns);
     |dyn|::release::<|thk|::SlotCallSite>(move bufs.sc);
     |dyn|::release::<|physical|::PhysicalStackCall>(move bufs.calls);
@@ -2201,18 +2278,19 @@ machine alloc_tier6b_emit_buffers(
     fn_count: u64,
     op_count: u64
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let max_u64: u64 = 18446744073709551615u64;
     let fn_cap: u64 = match fn_count == 0u64 {
         true -> 1u64,
         false -> fn_count
     };
-    transition op_count >(max_u64 - 64u64) || op_count > max_u64 / 128u64 || fn_cap > max_u64 / 1024u64 {
+    let outcome: Tier6bEmitAllocOutcome = match op_count >(max_u64 - 64u64) || op_count > max_u64 / 128u64 || fn_cap > max_u64 / 1024u64 {
         true -> Tier6bEmitAllocOutcome::Failed,
         false -> {
             let op_bytes: u64 = op_count * 128u64;
             let fn_bytes: u64 = fn_cap * 1024u64;
-            transition op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - 4096u64 {
+            match op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - 4096u64 {
                 true -> Tier6bEmitAllocOutcome::Failed,
                 false -> {
                     let raw_cp: u64 = op_count + 64u64;
@@ -2229,7 +2307,8 @@ machine alloc_tier6b_emit_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_tier6b_emit_buffers_sized(
@@ -2237,8 +2316,9 @@ machine alloc_tier6b_emit_buffers_sized(
     cp_cap: u64,
     txt_cap: u64
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Tier6bEmitAllocOutcome = match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> Tier6bEmitAllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as fns } ->
             match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(cp_cap) {
@@ -2276,7 +2356,8 @@ machine alloc_tier6b_emit_buffers_sized(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_tier6b_emit_buffers_tail_s1(
@@ -2291,10 +2372,11 @@ machine alloc_tier6b_emit_buffers_tail_s1(
     function_offsets: |dyn|::DynamicBuffer<u32>,
     call_patch_offsets: |dyn|::DynamicBuffer<u32>
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u64>(blk_cap) {
+    let outcome: Tier6bEmitAllocOutcome = match |dyn|::allocate_zeroed::<u64>(blk_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move call_patch_offsets);
             |dyn|::release(move function_offsets);
@@ -2379,7 +2461,8 @@ machine alloc_tier6b_emit_buffers_tail_s1(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_tier6b_emit_prefix14(
@@ -2398,7 +2481,8 @@ machine release_tier6b_emit_prefix14(
     patch_text_offsets: |dyn|::DynamicBuffer<u64>,
     patch_target_blocks: |dyn|::DynamicBuffer<u64>
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release(move patch_target_blocks);
     |dyn|::release(move patch_text_offsets);
     |dyn|::release(move block_offsets);
@@ -2434,13 +2518,14 @@ machine alloc_tier6b_emit_buffers_tail_s3(
     patch_cond_codes: |dyn|::DynamicBuffer<u8>,
     flags_dead_after: |dyn|::DynamicBuffer<u8>
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let sig_cap: u64 = |stage04_emit|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
     let cnt_cap: u64 = match |dyn|::len::<u8>(@text_bytes) > 18446744073709551615u64 - 65536u64 {
         true -> 0u64,
         false -> |dyn|::len::<u8>(@text_bytes) + 65536u64
     };
-    match cnt_cap == 0u64 {
+    let outcome: Tier6bEmitAllocOutcome = match cnt_cap == 0u64 {
         true -> {
             |dyn|::release(move flags_dead_after);
             |dyn|::release(move patch_cond_codes);
@@ -2538,7 +2623,8 @@ machine alloc_tier6b_emit_buffers_tail_s3(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_tier6b_emit_buffers_tail_s2(
@@ -2557,10 +2643,11 @@ machine alloc_tier6b_emit_buffers_tail_s2(
     patch_text_offsets: |dyn|::DynamicBuffer<u64>,
     patch_target_blocks: |dyn|::DynamicBuffer<u64>
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let blk_cap: u64 = |stage04_emit|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |stage04_emit|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u8>(br_cap) {
+    let outcome: Tier6bEmitAllocOutcome = match |dyn|::allocate_zeroed::<u8>(br_cap) {
         |dyn|::CreateOutcome::Failed -> {
             release_tier6b_emit_prefix14(
                 move fns,
@@ -2647,7 +2734,8 @@ machine alloc_tier6b_emit_buffers_tail_s2(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_tier6b_emit_buffers_tail(
@@ -2660,8 +2748,9 @@ machine alloc_tier6b_emit_buffers_tail(
     nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
     st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
 ) -> Tier6bEmitAllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(fn_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Tier6bEmitAllocOutcome = match |dyn|::allocate_zeroed::<u64>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move st);
             |dyn|::release(move nodes);
@@ -2737,7 +2826,8 @@ machine alloc_tier6b_emit_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine tier6b_run_incremental(
@@ -2762,7 +2852,8 @@ public machine tier6b_run_incremental(
     image_output: @mutable [u8],
     snapshot_output: @mutable [u8]
 ) -> Tier6bRunResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let fn_count: u64 = input.function_count;
     let sel_digest: [u8; 32] = tier6b_compute_selections_digest(
         @mutable ws.digest_enc,
@@ -2771,7 +2862,7 @@ public machine tier6b_run_incremental(
         input.entry_machine_id,
         @input.external_imports
     );
-    match create_tier6b_buffers(fn_count, 4096u64, 128u64, 64u64) {
+    let selected_outcome: Tier6bRunResult = match create_tier6b_buffers(fn_count, 4096u64, 128u64, 64u64) {
         Tier6bBuffersOutcome::Failed ->
             failed_tier6b(
                 empty_plan_summary(TIER6B_ERR_CAPACITY, fn_count),
@@ -2795,7 +2886,7 @@ public machine tier6b_run_incremental(
                 move init_bufs
             );
             let { plan, buffers as bufs } = move outcome;
-            transition {
+            match {
                 |target_profile_mod|::profile_is_wasm(selected_profile) || selected_profile == |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP -> {
                     release_tier6b_buffers(move bufs);
                     failed_tier6b(
@@ -2833,7 +2924,7 @@ public machine tier6b_run_incremental(
                         ad_ops,
                         @mutable native_ws.abstract_batch
                     );
-                    transition valid_status != |abstract_ir|::ADMIT_OK {
+                    match valid_status != |abstract_ir|::ADMIT_OK {
                         true -> {
                             release_tier6b_buffers(move bufs);
                             failed_tier6b(
@@ -2902,7 +2993,8 @@ public machine tier6b_run_incremental(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine run_with_bt_si_bf(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -2929,8 +3021,9 @@ public machine tier6b_run_incremental(
         snap_out: @mutable [u8],
         fn_count: u64
     ) -> Tier6bRunOutcome
-        reaches |vm|::OsPageMemory {
-        match |driver|::bt_alloc() {
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: Tier6bRunOutcome = match |driver|::bt_alloc() {
             |driver|::BatchProgramBuffersOutcome::Failed ->
                 Tier6bRunOutcome {
                     result: failed_tier6b(
@@ -2975,7 +3068,8 @@ public machine tier6b_run_incremental(
                 |driver|::bt_release(move bt_b);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_with_si_bf(
@@ -3004,8 +3098,9 @@ public machine tier6b_run_incremental(
         snap_out: @mutable [u8],
         fn_count: u64
     ) -> Tier6bRunOutcome
-        reaches |vm|::OsPageMemory {
-        match |driver|::alloc_selecteddynbufs() {
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: Tier6bRunOutcome = match |driver|::alloc_selecteddynbufs() {
             |driver|::SelectedDynAlloc::Failed ->
                 Tier6bRunOutcome {
                     result: failed_tier6b(
@@ -3051,7 +3146,8 @@ public machine tier6b_run_incremental(
                 |driver|::release_selecteddynbufs(move si_b);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_with_bf(
@@ -3081,8 +3177,9 @@ public machine tier6b_run_incremental(
         snap_out: @mutable [u8],
         fn_count: u64
     ) -> Tier6bRunOutcome
-        reaches |vm|::OsPageMemory {
-        match |driver|::alloc_bounddynbufs() {
+        reaches |vm|::OsPageMemory
+    {
+        let selected_outcome: Tier6bRunOutcome = match |driver|::alloc_bounddynbufs() {
             |driver|::BoundDynAlloc::Failed ->
                 Tier6bRunOutcome {
                     result: failed_tier6b(
@@ -3210,7 +3307,8 @@ public machine tier6b_run_incremental(
                 |driver|::release_bounddynbufs(move bf_b);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine process_all_machines(
@@ -3304,9 +3402,10 @@ public machine tier6b_run_incremental(
             && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
             && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
         reaches |vm|::OsPageMemory
-        terminates by total_fns - fn_idx {
+        terminates by total_fns - fn_idx
+    {
         mutable buffers: Tier6bBuffers = move buffers_in;
-        transition fn_idx >= total_fns {
+        let outcome: Tier6bRunOutcome = match fn_idx >= total_fns {
             true -> {
                 let snap: Tier6bEncodeResult = match total_fns <= |dyn|::len::<Tier6bMachineRow>(@buffers.current_rows) && text_len <= |dyn|::len::<u8>(@buffers.next_text)
                         && patch_count <= |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) && slot_count <= |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots) {
@@ -3353,7 +3452,7 @@ public machine tier6b_run_incremental(
                     emit_container_scratch,
                     img_out
                 );
-                transition !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK {
+                match !emitted.admitted || emitted.status != |stage04_emit|::EMIT_OK {
                     true ->
                         Tier6bRunOutcome {
                             result: failed_tier6b(
@@ -3389,7 +3488,7 @@ public machine tier6b_run_incremental(
                             image_byte_length: emitted.image_byte_length,
                             ..
                         };
-                        transition !|driver|::verify_native_executable(native_res, @emit_text_bytes[..], @img_out[..]) {
+                        match !|driver|::verify_native_executable(native_res, @emit_text_bytes[..], @img_out[..]) {
                             true ->
                                 Tier6bRunOutcome {
                                     result: failed_tier6b(
@@ -3412,7 +3511,7 @@ public machine tier6b_run_incremental(
                 }
             },
             false -> {
-                transition fn_idx >= |dyn|::len::<u8>(@buffers.actions) || fn_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.current_rows) {
+                match fn_idx >= |dyn|::len::<u8>(@buffers.actions) || fn_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.current_rows) {
                     true ->
                         Tier6bRunOutcome {
                             result: failed_tier6b(
@@ -3428,7 +3527,7 @@ public machine tier6b_run_incremental(
                         },
                     false -> {
                         let action: u8 = |dyn|::as_slice::<u8>(@buffers.actions)[fn_idx];
-                        transition action == TIER6B_ACTION_REUSE {
+                        match action == TIER6B_ACTION_REUSE {
                             true -> {
                                 let step: Tier6bStepOutcome = step_reuse_machine(
                                     src_input.entry_machine_id,
@@ -3453,7 +3552,7 @@ public machine tier6b_run_incremental(
                                     frame_bytes,
                                     selected_count
                                 );
-                                transition !step.ok {
+                                match !step.ok {
                                     true -> Tier6bRunOutcome { result: step.failure, buffers: move step.buffers },
                                     false ->
                                         process_all_machines(
@@ -3599,7 +3698,7 @@ public machine tier6b_run_incremental(
                                     frame_bytes,
                                     selected_count
                                 );
-                                transition !step.ok {
+                                match !step.ok {
                                     true -> Tier6bRunOutcome { result: step.failure, buffers: move step.buffers },
                                     false ->
                                         process_all_machines(
@@ -3681,7 +3780,8 @@ public machine tier6b_run_incremental(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_reuse_machine(
@@ -3707,9 +3807,10 @@ public machine tier6b_run_incremental(
         frame_bytes: u64,
         selected_count: u64
     ) -> Tier6bStepOutcome
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable buffers: Tier6bBuffers = move buffers_in;
-        transition summary.prior_machine_count > |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
+        let outcome: Tier6bStepOutcome = match summary.prior_machine_count > |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
             true ->
                 tier6b_step_fail(
                     failed_tier6b(summary, profile, entry_machine_id, total_fns, |driver|::STAGE_EMIT, |stage04_emit|::EMIT_REFUSAL_INVALID_SPAN, fn_idx),
@@ -3723,7 +3824,7 @@ public machine tier6b_run_incremental(
                     0u64,
                     summary.prior_machine_count
                 );
-                transition hit_idx >= summary.prior_machine_count || hit_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
+                match hit_idx >= summary.prior_machine_count || hit_idx >= |dyn|::len::<Tier6bMachineRow>(@buffers.prior_rows) {
                     true ->
                         tier6b_step_fail(
                             failed_tier6b(
@@ -3750,7 +3851,7 @@ public machine tier6b_run_incremental(
                             true -> maybe_grow_next_buffers(move buffers, text_len + rlen, patch_count + rp_len, slot_count + rs_len),
                             false -> move buffers
                         };
-                        transition prow.text_offset > |dyn|::len::<u8>(@buffers.prior_text) || rlen > |dyn|::len::<u8>(@buffers.prior_text) - prow.text_offset
+                        match prow.text_offset > |dyn|::len::<u8>(@buffers.prior_text) || rlen > |dyn|::len::<u8>(@buffers.prior_text) - prow.text_offset
                                 || text_len > emit_text_bytes.length || rlen > emit_text_bytes.length - text_len || text_len > |dyn|::len::<u8>(@buffers.next_text)
                                 || rlen > |dyn|::len::<u8>(@buffers.next_text) - text_len || text_len > 4294967295u64 || fn_idx >= emit_functions.length
                                 || fn_idx >= emit_function_offsets.length || rp_start > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.prior_patches)
@@ -3806,7 +3907,7 @@ public machine tier6b_run_incremental(
                                     slot_count,
                                     0u64
                                 );
-                                transition !ok_p || !ok_s {
+                                match !ok_p || !ok_s {
                                     true ->
                                         tier6b_step_fail(
                                             failed_tier6b(
@@ -3862,7 +3963,8 @@ public machine tier6b_run_incremental(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_recompiled_machine(
@@ -3891,7 +3993,8 @@ public machine tier6b_run_incremental(
         selected_count: u64
     ) -> Tier6bStepOutcome
         requires one_emit.text_byte_length >= text_len
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         mutable buffers: Tier6bBuffers = move buffers_in;
         let new_text_len: u64 = one_emit.text_byte_length;
         let fn_bytes: u64 = new_text_len - text_len;
@@ -3902,7 +4005,7 @@ public machine tier6b_run_incremental(
             true -> maybe_grow_next_buffers(move buffers, new_text_len, new_patches, new_slots),
             false -> move buffers
         };
-        transition new_patches < patch_count || new_slots < slot_count || new_text_len > emit_text_bytes.length || text_len > |dyn|::len::<u8>(@buffers.next_text)
+        let outcome: Tier6bStepOutcome = match new_patches < patch_count || new_slots < slot_count || new_text_len > emit_text_bytes.length || text_len > |dyn|::len::<u8>(@buffers.next_text)
                 || fn_bytes > |dyn|::len::<u8>(@buffers.next_text) - text_len || new_patches > emit_call_patch_offsets.length || new_patches > emit_calls.length
                 || new_patches > |dyn|::len::<Tier6bSavedCallPatch>(@buffers.next_patches) || new_slots > emit_slot_calls.length || new_slots > |dyn|::len::<Tier6bSavedSlotCall>(@buffers.next_slots)
                 || fn_idx >= emit_functions.length || patch_count > 4294967295u64 || slot_count > 4294967295u64 || (new_patches - patch_count) > 4294967295u64
@@ -3933,7 +4036,7 @@ public machine tier6b_run_incremental(
                     |dyn|::as_mut_slice::<Tier6bSavedSlotCall>(@mutable buffers.next_slots),
                     0u64
                 );
-                transition !ok_rp || !ok_rs {
+                match !ok_rp || !ok_rs {
                     true ->
                         tier6b_step_fail(
                             failed_tier6b(
@@ -3986,7 +4089,8 @@ public machine tier6b_run_incremental(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_recompile_machine(
@@ -4071,8 +4175,9 @@ public machine tier6b_run_incremental(
             && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
             && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
             && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        reaches |vm|::OsPageMemory {
-        match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: Tier6bStepOutcome = match |dyn|::allocate_zeroed::<|selected_ir|::ParameterCarrier>(bt_types.length) {
             |dyn|::CreateOutcome::Failed ->
                 tier6b_step_fail(
                     failed_tier6b(
@@ -4159,7 +4264,8 @@ public machine tier6b_run_incremental(
                 |dyn|::release::<|selected_ir|::ParameterCarrier>(move storage);
                 result
             }
-        }
+        };
+        outcome
     }
 
     machine step_recompile_machine_with_carriers(
@@ -4245,7 +4351,8 @@ public machine tier6b_run_incremental(
             && bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
             && bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
             && bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         nws.emit_workspace.state.call_patch_count = patch_count;
         nws.emit_workspace.state.slot_call_count = slot_count;
         let front: |front_half|::FrontHalfPipelineResult = |front_half|::run_batch_with_workspace(
@@ -4281,7 +4388,7 @@ public machine tier6b_run_incremental(
             si_arg_param_bits,
             @mutable nws.front_half
         );
-        transition !front.admitted {
+        let outcome: Tier6bStepOutcome = match !front.admitted {
             true ->
                 tier6b_step_fail(
                     failed_tier6b(summary, profile, src_input.entry_machine_id, total_fns, front.failed_stage, front.status_code, front.refusal_site),
@@ -4310,7 +4417,7 @@ public machine tier6b_run_incremental(
                     bf_arg_rows,
                     @mutable nws.allocation
                 );
-                transition alloc_status != |bound_ir|::ALLOC_OK || !nws.bound_program.admitted {
+                match alloc_status != |bound_ir|::ALLOC_OK || !nws.bound_program.admitted {
                     true ->
                         tier6b_step_fail(
                             failed_tier6b(
@@ -4359,7 +4466,7 @@ public machine tier6b_run_incremental(
                             text_len,
                             encoded_count
                         );
-                        transition !one_emit.admitted || one_emit.status != |stage04_emit|::EMIT_OK || one_emit.text_byte_length < text_len {
+                        match !one_emit.admitted || one_emit.status != |stage04_emit|::EMIT_OK || one_emit.text_byte_length < text_len {
                             true ->
                                 tier6b_step_fail(
                                     failed_tier6b(
@@ -4403,7 +4510,8 @@ public machine tier6b_run_incremental(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4430,7 +4538,7 @@ public machine tier6b_summarize_admitted_input(
     caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>
 ) -> bool8 {
     let fn_count: u64 = input.function_count;
-    transition fn_count == 0u64 || fn_count > ad_fns.length || fn_count > |dyn|::len::<|sec6|::MachineSummary>(summaries) || fn_count > |dyn|::len::<[u8; 32]>(content_digests)
+    let outcome: bool8 = match fn_count == 0u64 || fn_count > ad_fns.length || fn_count > |dyn|::len::<|sec6|::MachineSummary>(summaries) || fn_count > |dyn|::len::<[u8; 32]>(content_digests)
             || fn_count > |dyn|::len::<bool8>(caller_dirty) || input.block_count > ad_blks.length || input.operation_count > ad_ops.length {
         true -> false,
         false ->
@@ -4451,7 +4559,8 @@ public machine tier6b_summarize_admitted_input(
                 fn_count,
                 0u64
             )
-    }
+    };
+    outcome
 
     machine hash_scalar_span(
         depth: @mutable |de|::DomainDigestEncoder,
@@ -4461,14 +4570,15 @@ public machine tier6b_summarize_admitted_input(
         index: u64
     )
         requires index <= count
-        terminates by count - index {
-        transition index >= count || start >= types.length || index >= types.length - start {
+        terminates by count - index
+    {
+        match index >= count || start >= types.length || index >= types.length - start {
             true -> {},
             false -> {
                 |de|::dde_byte(depth, types[start + index]);
                 hash_scalar_span(depth, types, start, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine hash_arg_span(
@@ -4480,14 +4590,15 @@ public machine tier6b_summarize_admitted_input(
         index: u64
     )
         requires index <= count
-        terminates by count - index {
-        transition index >= count || start >= ad_args.length || index >= ad_args.length - start {
+        terminates by count - index
+    {
+        match index >= count || start >= ad_args.length || index >= ad_args.length - start {
             true -> {},
             false -> {
                 |de|::dde_u32(depth, ad_args[start + index]);
                 hash_arg_span(depth, pool, ad_args, start, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine hash_ops(
@@ -4506,11 +4617,12 @@ public machine tier6b_summarize_admitted_input(
         index: u64
     ) -> bool8
         requires index <= op_len
-        terminates by op_len - index {
-        transition index >= op_len {
+        terminates by op_len - index
+    {
+        let outcome: bool8 = match index >= op_len {
             true -> true,
             false -> {
-                transition op_start >= ad_ops.length || index >= ad_ops.length - op_start {
+                match op_start >= ad_ops.length || index >= ad_ops.length - op_start {
                     true -> false,
                     false -> {
                         let op_idx: u64 = op_start + index;
@@ -4550,7 +4662,8 @@ public machine tier6b_summarize_admitted_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_blocks(
@@ -4569,11 +4682,12 @@ public machine tier6b_summarize_admitted_input(
         index: u64
     ) -> bool8
         requires index <= blk_len
-        terminates by blk_len - index {
-        transition index >= blk_len {
+        terminates by blk_len - index
+    {
+        let outcome: bool8 = match index >= blk_len {
             true -> true,
             false -> {
-                transition blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
+                match blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
                     true -> false,
                     false -> {
                         let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + index];
@@ -4587,7 +4701,7 @@ public machine tier6b_summarize_admitted_input(
                         |de|::dde_u64(depth, block.false_target_block);
                         |de|::dde_u32(depth, block.operations_len);
                         hash_arg_span(depth, @inp.arguments, ad_args, block.returned_fields.start as u64, block.returned_fields.count as u64, 0u64);
-                        transition !hash_ops(
+                        match !hash_ops(
                                 depth,
                                 inp,
                                 ad_types,
@@ -4623,7 +4737,8 @@ public machine tier6b_summarize_admitted_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine summarize_loop(
@@ -4644,8 +4759,9 @@ public machine tier6b_summarize_admitted_input(
         index: u64
     ) -> bool8
         requires index <= count && count <= ad_fns.length
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
                 let func: @|abstract_ir|::AdmittedFunctionInput = @ad_fns[index];
@@ -4674,7 +4790,7 @@ public machine tier6b_summarize_admitted_input(
                 );
                 |de|::dde_init(depth, @TIER6B_MACHINE_BODY_DOMAIN[..]);
                 |de|::dde_u64(depth, abi_h);
-                transition !hash_blocks(
+                match !hash_blocks(
                         depth,
                         inp,
                         ad_types,
@@ -4714,7 +4830,8 @@ public machine tier6b_summarize_admitted_input(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4739,7 +4856,8 @@ public machine tier6b_mark_direct_callers_dirty(
     caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>,
     ws: @mutable Tier6bWorkspace
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let mcount: u64 = |dyn|::len::<|sec6|::MachineSummary>(summaries);
     match mcount == |dyn|::len::<[u8; 32]>(content_digests) && mcount == |dyn|::len::<bool8>(caller_dirty) && mcount > 0u64 {
         false -> {},
@@ -4787,7 +4905,7 @@ public machine tier6b_mark_direct_callers_dirty(
                     }
                 }
             }
-    }
+    };
 
     machine mark_dirty_with_verified_prior(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
@@ -4809,7 +4927,8 @@ public machine tier6b_mark_direct_callers_dirty(
         content_digests: @|dyn|::DynamicBuffer<[u8; 32]>,
         caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         match create_tier6b_buffers(mcount, 0u64, 0u64, 0u64) {
             Tier6bBuffersOutcome::Failed -> {},
             Tier6bBuffersOutcome::Ok { buffers } ->
@@ -4837,7 +4956,7 @@ public machine tier6b_mark_direct_callers_dirty(
                             move grown
                         )
                 }
-        }
+        };
     }
 
     machine mark_dirty_with_grown_buffers(
@@ -4858,7 +4977,8 @@ public machine tier6b_mark_direct_callers_dirty(
         caller_dirty: @mutable |dyn|::DynamicBuffer<bool8>,
         grown: Tier6bBuffers
     )
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let {
             prior_rows,
             current_rows,
@@ -4960,7 +5080,7 @@ public machine tier6b_mark_direct_callers_dirty(
                         )
                 }
             }
-        }
+        };
     }
 
     machine decode_rows_for_mark(
@@ -4971,11 +5091,12 @@ public machine tier6b_mark_direct_callers_dirty(
         index: u64
     ) -> bool8
         requires index <= count && count <= destination.length && offset <= source.length
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index >= count {
             true -> true,
             false -> {
-                transition source.length - offset < TIER6B_ROW_BYTES || offset > 18446744073709551615u64 - TIER6B_ROW_BYTES {
+                match source.length - offset < TIER6B_ROW_BYTES || offset > 18446744073709551615u64 - TIER6B_ROW_BYTES {
                     true -> false,
                     false -> {
                         destination[index] = Tier6bMachineRow {
@@ -4998,7 +5119,8 @@ public machine tier6b_mark_direct_callers_dirty(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dyn_classify_for_mark(
@@ -5012,8 +5134,9 @@ public machine tier6b_mark_direct_callers_dirty(
         reused: u64
     ) -> u64
         requires index <= count && reused <= index
-        terminates by count - index {
-        transition index >= count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index >= count {
             true -> reused,
             false -> {
                 let sum: |sec6|::MachineSummary = dyn_read_summary(sums, index);
@@ -5031,7 +5154,8 @@ public machine tier6b_mark_direct_callers_dirty(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine callee_changed(
@@ -5041,15 +5165,17 @@ public machine tier6b_mark_direct_callers_dirty(
         index: u64
     ) -> bool8
         requires index <= sums.length
-        terminates by sums.length - index {
-        transition index >= |dyn|::len::<|sec6|::MachineSummary>(sums) || index >= |dyn|::len::<u8>(actions) {
+        terminates by sums.length - index
+    {
+        let outcome: bool8 = match index >= |dyn|::len::<|sec6|::MachineSummary>(sums) || index >= |dyn|::len::<u8>(actions) {
             true -> true,
             false ->
                 match dyn_read_summary(sums, index).decl_id == target_id {
                     true -> dyn_read_u8(actions, index) != TIER6B_ACTION_REUSE,
                     false -> callee_changed(actions, sums, target_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_block_ops(
@@ -5069,8 +5195,9 @@ public machine tier6b_mark_direct_callers_dirty(
         index: u64
     ) -> bool8
         requires index <= op_len
-        terminates by op_len - index {
-        transition index >= op_len || op_start >= ad_ops.length || index >= ad_ops.length - op_start {
+        terminates by op_len - index
+    {
+        let outcome: bool8 = match index >= op_len || op_start >= ad_ops.length || index >= ad_ops.length - op_start {
             true -> false,
             false -> {
                 let operation: @|abstract_ir|::AdmittedOpInput = @ad_ops[op_start + index];
@@ -5101,7 +5228,8 @@ public machine tier6b_mark_direct_callers_dirty(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_fn_blocks(
@@ -5121,8 +5249,9 @@ public machine tier6b_mark_direct_callers_dirty(
         index: u64
     ) -> bool8
         requires index <= blk_len
-        terminates by blk_len - index {
-        transition index >= blk_len || blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
+        terminates by blk_len - index
+    {
+        let outcome: bool8 = match index >= blk_len || blk_start >= ad_blks.length || index >= ad_blks.length - blk_start {
             true -> false,
             false -> {
                 let block: @|abstract_ir|::AdmittedBlockInput = @ad_blks[blk_start + index];
@@ -5162,7 +5291,8 @@ public machine tier6b_mark_direct_callers_dirty(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine mark_callers_loop(
@@ -5182,8 +5312,9 @@ public machine tier6b_mark_direct_callers_dirty(
         index: u64
     )
         requires index <= count
-        terminates by count - index {
-        transition index >= count || index >= ad_fns.length || index >= |dyn|::len::<bool8>(dirty) || index >= |dyn|::len::<u8>(actions) {
+        terminates by count - index
+    {
+        match index >= count || index >= ad_fns.length || index >= |dyn|::len::<bool8>(dirty) || index >= |dyn|::len::<u8>(actions) {
             true -> {},
             false -> {
                 match dyn_read_u8(actions, index) == TIER6B_ACTION_REUSE && scan_fn_blocks(
@@ -5224,6 +5355,6 @@ public machine tier6b_mark_direct_callers_dirty(
                     index + 1u64
                 )
             }
-        }
+        };
     }
 }

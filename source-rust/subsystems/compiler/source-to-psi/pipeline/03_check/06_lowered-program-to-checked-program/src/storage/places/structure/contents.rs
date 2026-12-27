@@ -2011,7 +2011,7 @@ mod tests {
             ensures result == 1u64 {
                 let current: Range = make_range(x);
                 let _hi: u64 = bump_range(@mutable current);
-                match current.lo <= current.hi {
+                transition current.lo <= current.hi {
                     true -> 1u64,
                     false -> 0u64
                 }

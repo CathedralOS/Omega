@@ -30,9 +30,10 @@ public machine enforce_behavior_exclusions(
     evidence_complete: bool8,
     merged_out: @mutable [|exclusions|::PublishedBehaviorExclusionSpan]
 ) -> ExclusionEnforcement
-    requires existing_count <= existing.length {
+    requires existing_count <= existing.length
+{
     let merged: |exclusions|::PublishBatchResult = |exclusions|::merge_behavior_exclusions_union(pool, existing, existing_count, incoming, merged_out);
-    transition !merged.ok || merged.count > merged_out.length {
+    let outcome: ExclusionEnforcement = match !merged.ok || merged.count > merged_out.length {
         true ->
             ExclusionEnforcement {
                 status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
@@ -56,7 +57,8 @@ public machine enforce_behavior_exclusions(
                 source_site_id: verdict.source_site_id
             }
         }
-    }
+    };
+    outcome
 }
 
 // Convert live executed `Build::exclude_service::<Service>` spans recorded in
@@ -72,7 +74,7 @@ public machine enforce_executed_service_exclusions(
 ) -> |exclusions|::BehaviorExclusionCheckResult {
     let recorded: @[|paths|::PathSpan] = |tickets|::service_exclusion_paths_slice(buffers);
     let pool_len: u64 = host.service_bytes;
-    transition {
+    let outcome: |exclusions|::BehaviorExclusionCheckResult = match {
         !host.returned || host.active ->
             |exclusions|::BehaviorExclusionCheckResult {
                 status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
@@ -96,7 +98,7 @@ public machine enforce_executed_service_exclusions(
             },
         _ -> {
             let pool: @[u8] = @host.service_paths[..pool_len];
-            transition build_service_exclusions(pool, recorded, scratch, 0u64) {
+            match build_service_exclusions(pool, recorded, scratch, 0u64) {
                 false ->
                     |exclusions|::BehaviorExclusionCheckResult {
                         status: |exclusions|::EXCLUSION_OUTCOME_INVALID_EXCLUSION,
@@ -107,7 +109,8 @@ public machine enforce_executed_service_exclusions(
                 true -> |exclusions|::evaluate_behavior_exclusions(pool, @scratch[..recorded.length], evidence, evidence_complete)
             }
         }
-    }
+    };
+    outcome
 
     machine build_service_exclusions(
         pool: @[u8],
@@ -116,8 +119,9 @@ public machine enforce_executed_service_exclusions(
         index: u64
     ) -> bool8
         requires recorded.length <= output.length && index <= recorded.length
-        terminates by recorded.length - index {
-        transition index == recorded.length {
+        terminates by recorded.length - index
+    {
+        let outcome: bool8 = match index == recorded.length {
             true -> true,
             false -> {
                 let span: |paths|::PathSpan = recorded[index];
@@ -141,7 +145,8 @@ public machine enforce_executed_service_exclusions(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -158,7 +163,8 @@ public machine enforce_root_audit_services(
     out_ids: @mutable [u64]
 ) -> |review_policy|::AuditMergeResult
     requires existing_count <= existing_ids.length
-    ensures result.count <= out_ids.length {
+    ensures result.count <= out_ids.length
+{
     let recorded: @[|paths|::PathSpan] = |tickets|::service_audit_paths_slice(buffers);
     transition {
         !is_root_activation && (host.service_audits != 0u64 || recorded.length != 0u64 || incoming.length != 0u64) ->
@@ -185,6 +191,7 @@ public machine classify_audit_delta(
     in_baseline: bool8,
     baseline_widened: bool8
 ) -> u8
-    requires critical_count <= critical_ids.length {
+    requires critical_count <= critical_ids.length
+{
     |review_policy|::classify_critical_service_delta(service_id, critical_ids, critical_count, has_baseline, in_baseline, baseline_widened)
 }

@@ -149,7 +149,7 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
     {
         let _host: @mutable |firmware|::UefiRootHost = host;
         let { base, length } = request;
-        transition length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
                 let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
@@ -164,7 +164,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
                 }
             },
             false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -432,7 +433,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
        
     {
         // Return an overlapping mapping when handle == 2 to test adapter rejection.
-        match image_handle.raw == 2 {
+        transition image_handle.raw == 2 {
             true -> |firmware|::EfiImageMapping {
                 status: |boot|::EFI_SUCCESS,
                 image_base: 0x100000,
@@ -468,7 +469,7 @@ public MockFirmwareBootstrap satisfies |firmware|::UefiFirmwareBootstrap {
         reaches |boot|::UefiBootServices
        
     {
-        match base == 0x200000 && pages == |uefi_app|::UEFI_INITIAL_STORAGE_PAGES {
+        transition base == 0x200000 && pages == |uefi_app|::UEFI_INITIAL_STORAGE_PAGES {
             true -> |boot|::EFI_SUCCESS,
             false -> |boot|::EFI_INVALID_PARAMETER,
         }
@@ -508,7 +509,7 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
     {
         let _host: @mutable |firmware|::UefiRootHost = host;
         let { base, length } = request;
-        transition length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
                 let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
@@ -523,7 +524,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
                 }
             },
             false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -559,7 +561,7 @@ public ReturningApp satisfies |firmware|::UefiApplicationEntry {
 }
 
 machine is_valid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool8 {
-    match result {
+    transition result {
         |uefi_app|::ValidatedUefiApplicationGrants::Valid {
             image_base,
             usable_image_length,
@@ -574,7 +576,7 @@ machine is_valid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool8 {
 }
 
 machine is_invalid(result: |uefi_app|::ValidatedUefiApplicationGrants) -> bool8 {
-    match result {
+    transition result {
         |uefi_app|::ValidatedUefiApplicationGrants::Valid {
             image_base,
             usable_image_length,
@@ -1006,27 +1008,29 @@ public BadAdapter satisfies |firmware|::UefiPhysicalEntry {
         crashes? Trap crashes? Abort
     {
         mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
-        transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+        let outcome: |firmware|::EfiStatus = match |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
             @mutable host,
             |firmware|::UefiRootRequest { base: 0x100000, length: 0x10000u64 }
         ) {
             |backing|::BackingOutcome::Acquired { mapping } -> acquire_second(move mapping),
             |backing|::BackingOutcome::AcquiredZeroed { mapping } -> acquire_second(forget_zeroed_root(move mapping)),
             |backing|::BackingOutcome::Failed { reason as _ } -> (|firmware|::EfiStatus { code: 0u64 }),
-        }
+        };
+        outcome
 
         machine acquire_second(image_grant: |firmware|::UefiRootRegion) -> |firmware|::EfiStatus
             crashes? Trap crashes? Abort
         {
             mutable host: |firmware|::UefiRootHost = |firmware|::UefiRootHost {};
-            transition |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
+            let outcome: |firmware|::EfiStatus = match |backing|::BackingAcquisition::<|firmware|::UefiRootRole, |region|::ActiveVirtual, |firmware|::UefiRootHost, |firmware|::UefiRootRequest, |firmware|::UefiRootTicket, u64>::acquire(
                 @mutable host,
                 |firmware|::UefiRootRequest { base: 0x200000, length: 0x10000u64 }
             ) {
                 |backing|::BackingOutcome::Acquired { mapping } -> call_app(move image_grant, move mapping),
                 |backing|::BackingOutcome::AcquiredZeroed { mapping } -> call_app(move image_grant, forget_zeroed_root(move mapping)),
                 |backing|::BackingOutcome::Failed { reason as _ } -> discard_and_return(move image_grant),
-            }
+            };
+            outcome
         }
 
         machine discard_and_return(image_grant: |firmware|::UefiRootRegion) -> |firmware|::EfiStatus {
@@ -1195,7 +1199,7 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
     {
         let _host: @mutable |firmware|::UefiRootHost = host;
         let { base, length } = request;
-        transition length <= 1048576u64 && base <= 18446744073708503039 {
+        let outcome: |backing|::BackingOutcome<|region|::ActiveVirtual, |firmware|::UefiRootTicket, u64> = match length <= 1048576u64 && base <= 18446744073708503039 {
             true -> {
                 let raw: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> = |region|::Region {};
                 let granted: |region|::Region<|region|::ActiveVirtual, |region|::ReadWrite, |region|::UnknownFill, base, length> in |region|::Region::Backed & |region|::Region::Vacant =
@@ -1210,7 +1214,8 @@ public CheckedRoots satisfies |backing|::BackingAcquisition<|firmware|::UefiRoot
                 }
             },
             false -> |backing|::BackingOutcome::Failed { reason: 1u64 }
-        }
+        };
+        outcome
     }
 }
 

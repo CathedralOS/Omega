@@ -8,7 +8,7 @@ machine pad_to_align(header: u64, align: u64) -> u64
     requires align > 0
 {
     let rem: u64 = header % align;
-    match rem == 0 {
+    transition rem == 0 {
         true -> 0u64,
         _ -> align - rem
     }
@@ -18,7 +18,7 @@ machine bounded_lookup(base: u16, limit: u16, code: u64) -> u64
     requires code >= 1
 {
     let cnt: u64 = limit as u64;
-    match code <= cnt {
+    transition code <= cnt {
         true -> (base as u64) + (code - 1),
         _ -> 0u64
     }
@@ -27,7 +27,7 @@ machine bounded_lookup(base: u16, limit: u16, code: u64) -> u64
 machine span_first(src: @[u8], span: Span) -> u8
     terminates?
 {
-    match span.start <= span.end && span.end <= src.length {
+    transition span.start <= span.end && span.end <= src.length {
         true -> read_span(src, span.start, span.end),
         _ -> 0u8
     }
@@ -35,7 +35,7 @@ machine span_first(src: @[u8], span: Span) -> u8
     machine read_span(s: @[u8], i: u64, end: u64) -> u8
         requires i <= end && end <= s.length
     {
-        match i < end {
+        transition i < end {
             true -> s[i],
             _ -> 0u8
         }
@@ -67,7 +67,7 @@ machine main() -> u8 terminates? {
     let ch: u8 = span_first(@buf[0..4], sp);
     let c1: u64 = clamped_len(@buf[0..4], 10u64);
     let c2: u64 = clamped_len(@buf[0..4], 2u64);
-    match p == 6u64 && idx == 14u64 && ch == 66u8 && c1 == 4u64 && c2 == 2u64 {
+    transition p == 6u64 && idx == 14u64 && ch == 66u8 && c1 == 4u64 && c2 == 2u64 {
         true -> 42,
         _ -> 1
     }

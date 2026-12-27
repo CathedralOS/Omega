@@ -167,28 +167,45 @@ machine check_from(
 {
     transition (pos as u64) < decls.length {
         false -> SigCheckRes { failed_decl: 0, err: |lvl|::ERR_OK },
-        true -> {
+        true -> check_from_advance(la, ta, sa, rs, ws, ts, inf, decls, pos, rem, budget)
+    }
+
+    machine check_from_advance(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, rem: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
+    requires pos <= 64
+    terminates by rem
+        requires (pos as u64) < decls.length {
             transition pos < 64 && rem > 0 {
-                true -> {
+                true -> check_from_step_2(la, ta, sa, rs, ws, ts, inf, decls, pos, rem, budget),
+                _ -> SigCheckRes { failed_decl: pos, err: |lvl|::ERR_ARENA_OVERFLOW }
+            }
+
+            machine check_from_step_2(la: @mutable |lvl|::LevelArena, ta: @mutable |tm|::TermArena, sa: @mutable |tm|::SignatureArena, rs: @mutable |sub|::RemapScratch, ws: @mutable |whnf|::WhnfScratch, ts: @mutable |typ|::TypingScratch, inf: @mutable |typ|::InferredTypes, decls: @[|tm|::Declaration], pos: u32, rem: u32, budget: @mutable |lvl|::Budget) -> SigCheckRes
+    requires pos <= 64
+    terminates by rem
+        requires (pos as u64) < decls.length
+                requires pos < 64 && rem > 0 {
                     let sr: |ind|::IndCheckRes = step_decl(la, ta, sa, rs, ws, ts, inf, decls, pos, budget);
                     let sre: u8 = sr.err;
                     let src: u32 = sr.consumed;
                     transition sre == |lvl|::ERR_OK && src > 0 && src <= 64 && pos + src <= 64 {
                         true -> check_from(la, ta, sa, rs, ws, ts, inf, decls, pos + src, rem - 1, budget),
                         _ ->
-                            SigCheckRes {
+                            check_from_step_3(decls, pos, rem, sr)
+                    }
+
+                    machine check_from_step_3(decls: @[|tm|::Declaration], pos: u32, rem: u32, sr: |ind|::IndCheckRes) -> SigCheckRes
+    requires pos <= 64
+    terminates by rem
+        requires (pos as u64) < decls.length
+                requires pos < 64 && rem > 0 { SigCheckRes {
                                 failed_decl: sr.failed_decl,
                                 err: match sr.err == |lvl|::ERR_OK {
                                     true -> |lvl|::ERR_ARENA_OVERFLOW,
                                     _ -> sr.err
                                 }
-                            }
-                    }
-                },
-                _ -> SigCheckRes { failed_decl: pos, err: |lvl|::ERR_ARENA_OVERFLOW }
-            }
+                            } }
+                }
         }
-    }
     machine step_decl(
         la: @mutable |lvl|::LevelArena,
         ta: @mutable |tm|::TermArena,
@@ -357,38 +374,104 @@ public machine collect_term_decl_refs(
     {
         transition sp > 0 {
             false -> mask,
-            true -> {
+            true -> walk_advance(ta, st, seen, sp, mask, rem_unseen)
+        }
+
+        machine walk_advance(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0 {
                 let nsp: u32 = sp - 1;
                 let h: u32 = st[nsp];
                 transition h == 0 {
                     true -> walk(ta, st, seen, nsp, mask, rem_unseen),
-                    false -> {
+                    false -> walk_step_2(ta, st, seen, sp, mask, rem_unseen, h, nsp)
+                }
+
+                machine walk_step_2(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0 {
                         transition h < |tm|::MAX_TERMS {
                             false -> 18446744073709551615u64,
-                            true -> {
+                            true -> walk_step_3(ta, st, seen, sp, mask, rem_unseen, h, nsp)
+                        }
+
+                        machine walk_step_3(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0 {
                                 let word_i: u32 = h >> 6;
                                 let bit_m: u64 = 1u64 << ((h & 63) as u64);
                                 transition word_i < 256 {
                                     false -> 18446744073709551615u64,
-                                    true -> {
+                                    true -> walk_step_4(ta, st, seen, sp, mask, rem_unseen, h, nsp, bit_m, word_i)
+                                }
+
+                                machine walk_step_4(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0
+                                    requires word_i < 256 {
                                         transition (seen[word_i] & bit_m) == 0u64 {
                                             false -> walk(ta, st, seen, nsp, mask, rem_unseen),
-                                            true -> {
+                                            true -> walk_step_5(ta, st, seen, sp, mask, rem_unseen, h, nsp, bit_m, word_i)
+                                        }
+
+                                        machine walk_step_5(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0
+                                    requires word_i < 256
+                                            requires (seen[word_i] & bit_m) == 0u64 {
                                                 transition rem_unseen > 0 {
                                                     false -> 18446744073709551615u64,
-                                                    true -> {
+                                                    true -> walk_step_6(ta, st, seen, sp, mask, rem_unseen, h, nsp, bit_m, word_i)
+                                                }
+
+                                                machine walk_step_6(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0
+                                    requires word_i < 256
+                                            requires (seen[word_i] & bit_m) == 0u64
+                                                    requires rem_unseen > 0 {
                                                         seen[word_i] = seen[word_i] | bit_m;
                                                         let t: u8 = ta.tag[h];
                                                         transition t == |tm|::T_CONST {
-                                                            true -> {
+                                                            true -> walk_step_7(ta, st, seen, sp, mask, rem_unseen, h, nsp, bit_m, word_i),
+                                                            false -> walk_step_8(ta, st, seen, sp, mask, rem_unseen, h, nsp, bit_m, word_i, t)
+                                                        }
+
+                                                        machine walk_step_7(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0
+                                    requires word_i < 256
+                                            requires (seen[word_i] & bit_m) == 0u64
+                                                    requires rem_unseen > 0 {
                                                                 let d: u32 = ta.c0[h];
                                                                 let next_mask: u64 = match d < 64 {
                                                                     true -> mask | ((1 as u64) << (d as u64)),
                                                                     false -> mask
                                                                 };
                                                                 walk(ta, st, seen, nsp, next_mask, rem_unseen - 1)
-                                                            },
-                                                            false -> {
+                                                            }
+
+                                                        machine walk_step_8(ta: @|tm|::TermArena, st: @mutable [u32; 256], seen: @mutable [u64; 256], sp: u32, mask: u64, rem_unseen: u32, h: u32, nsp: u32, bit_m: u64, word_i: u32, t: u8) -> u64
+        requires sp <= 256, rem_unseen <= |tm|::MAX_TERMS
+        terminates by 257 * rem_unseen + sp
+            requires sp > 0
+                    requires h != 0
+                                    requires word_i < 256
+                                            requires (seen[word_i] & bit_m) == 0u64
+                                                    requires rem_unseen > 0 {
                                                                 let nsp2: u32 = push_ch(ta, st, nsp, h, 0, |tm|::term_subterm_count(t));
                                                                 let next_rem: u32 = rem_unseen - 1;
                                                                 transition nsp2 <= 256 && 257 * next_rem + nsp2 < 257 * rem_unseen + sp {
@@ -396,19 +479,12 @@ public machine collect_term_decl_refs(
                                                                     false -> 18446744073709551615u64
                                                                 }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
     machine push_ch(
         ta: @|tm|::TermArena,
@@ -424,13 +500,19 @@ public machine collect_term_decl_refs(
     {
         transition i < n && i < 4 {
             false -> sp,
-            true -> {
+            true -> push_ch_finish(ta, st, sp, h, i, n)
+        }
+
+        machine push_ch_finish(ta: @|tm|::TermArena, st: @mutable [u32; 256], sp: u32, h: u32, i: u32, n: u32) -> u32
+        requires sp <= 256, i <= 4
+        ensures result <= 257
+        terminates by 4 - i
+            requires i < n && i < 4 {
                 transition sp < 256 {
                     true -> p_one(ta, st, sp, h, i, n),
                     _ -> 257
                 }
             }
-        }
     }
     machine p_one(
         ta: @|tm|::TermArena,
@@ -469,15 +551,19 @@ public machine closure_over_mask(
     {
         let todo: u64 = pending & (~visited);
         transition todo != 0 && rem > 0 {
-            true -> {
+            true -> walk_finish(ta, sa, visited, assumptions, rem, todo),
+            _ -> assumptions
+        }
+
+        machine walk_finish(ta: @|tm|::TermArena, sa: @|tm|::SignatureArena, visited: u64, assumptions: u64, rem: u32, todo: u64) -> u64
+        terminates by rem
+            requires todo != 0 && rem > 0 {
                 let idx: u32 = find_next(todo, 0);
                 transition idx < 64 {
                     true -> pick_bit(ta, sa, todo, visited, assumptions, idx, rem - 1),
                     _ -> assumptions
                 }
-            },
-            _ -> assumptions
-        }
+            }
     }
     machine find_next(
         todo: u64,

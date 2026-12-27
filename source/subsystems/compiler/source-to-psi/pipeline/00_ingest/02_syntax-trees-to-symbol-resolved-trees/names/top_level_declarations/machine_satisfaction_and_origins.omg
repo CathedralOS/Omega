@@ -60,7 +60,7 @@ public machine classify_machine_satisfaction_target(
     names_operator: bool8,
     trait_has_matching_state: bool8
 ) -> MachineSatisfactionClassification {
-    match has_requirement_segment {
+    let selected_outcome: MachineSatisfactionClassification = match has_requirement_segment {
         false -> MachineSatisfactionClassification {
                 outcome: SATISFACTION_OUTCOME_REFUSE_UNRESOLVED,
                 selected_symbol: MACHINE_ABSENT,
@@ -117,7 +117,8 @@ public machine classify_machine_satisfaction_target(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine span_key_less(
@@ -126,14 +127,15 @@ machine span_key_less(
     span_start: u32,
     span_end: u32
 ) -> bool8 {
-    match row.source_id != source_id {
+    let outcome: bool8 = match row.source_id != source_id {
         true -> row.source_id < source_id,
         false ->
             match row.span_start != span_start {
                 true -> row.span_start < span_start,
                 false -> row.span_end < span_end
             }
-    }
+    };
+    outcome
 }
 
 machine span_key_equal(
@@ -154,7 +156,7 @@ public machine lookup_unique_generic_data_template(
     span_end: u32
 ) -> TemplateOriginLookupResult {
     let first_index: u64 = lower_bound(templates, source_id, span_start, span_end, 0u64, templates.length);
-    transition first_index >= templates.length {
+    let outcome: TemplateOriginLookupResult = match first_index >= templates.length {
         true -> TemplateOriginLookupResult {
                 status: TEMPLATE_LOOKUP_MISSING,
                 template_symbol: MACHINE_ABSENT
@@ -185,7 +187,8 @@ public machine lookup_unique_generic_data_template(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         templates: @[MachineTemplateSpanRow],
@@ -196,16 +199,17 @@ public machine lookup_unique_generic_data_template(
         remaining_span: u64
     ) -> u64
         requires low_index <= templates.length && remaining_span <= templates.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let remaining_after_mid: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= templates.length - low_index {
+                match half_span <= remaining_after_mid && half_span <= templates.length - low_index {
                     true -> {
                         let middle: u64 = low_index + half_span;
-                        transition middle < templates.length {
+                        match middle < templates.length {
                             true ->
                                 match span_key_less(templates[middle], source_id, span_start, span_end) {
                                     true -> lower_bound(templates, source_id, span_start, span_end, middle + 1u64, remaining_after_mid - half_span),
@@ -217,7 +221,8 @@ public machine lookup_unique_generic_data_template(
                     false -> low_index
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -278,7 +283,7 @@ public machine bind_generic_data_origin_in_place(
     span_end: u32,
     attached_data_symbol: u32
 ) -> InPlaceOriginBinding {
-    match is_source_backed {
+    let outcome: InPlaceOriginBinding = match is_source_backed {
         false -> InPlaceOriginBinding {
                 updated: false,
                 emit_defect: false,
@@ -302,5 +307,6 @@ public machine bind_generic_data_origin_in_place(
                     }
             }
         }
-    }
+    };
+    outcome
 }

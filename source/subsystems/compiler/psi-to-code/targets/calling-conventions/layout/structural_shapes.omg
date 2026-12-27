@@ -47,7 +47,8 @@ public data LeafClassificationResult [copy] {
 public machine policy_is_aapcs64(
     policy: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     policy == |voc|::POLICY_AAPCS64 || policy == |voc|::POLICY_DARWIN_AAPCS64
 }
 
@@ -55,7 +56,8 @@ public machine leaf_classifier_new(
     referent: |voc|::ValueShape,
     policy: u8
 ) -> LeafClassifierState
-    reaches none {
+    reaches none
+{
     LeafClassifierState {
         referent_byte_size: referent.byte_size,
         referent_alignment: referent.alignment,
@@ -73,8 +75,9 @@ machine merge_eightbyte_state(
     existing_state: u8,
     leaf_is_float: bool8
 ) -> u8
-    reaches none {
-    match existing_state == EIGHTBYTE_UNSET {
+    reaches none
+{
+    let outcome: u8 = match existing_state == EIGHTBYTE_UNSET {
         true ->
             match leaf_is_float {
                 true -> EIGHTBYTE_SSE,
@@ -85,7 +88,8 @@ machine merge_eightbyte_state(
                 true -> EIGHTBYTE_SSE,
                 false -> EIGHTBYTE_INTEGER
             }
-    }
+    };
+    outcome
 }
 
 public machine leaf_classifier_push(
@@ -94,28 +98,28 @@ public machine leaf_classifier_push(
     byte_size: u32,
     is_float: bool8
 ) -> LeafClassifierState
-    reaches none {
-    let mut_hfa_possible: bool8 = match
-    state.hfa_possible {
-        false -> false, true -> match
-        state.hfa_count == 0u8 {
-            true -> is_float && offset == 0u32 && (byte_size == 4u32 || byte_size == 8u32), false -> state.hfa_count < 4u8 && is_float && byte_size == state.hfa_member_size
-                && (state.hfa_member_size == 4u32 || state.hfa_member_size == 8u32) && offset == (state.hfa_count as u32) * state.hfa_member_size
-        }
-    }
-    ;
-    let next_hfa_member_size: u32 = match mut_hfa_possible &&
-    state.hfa_count == 0u8 {
-        true -> byte_size, false -> state.hfa_member_size
-    }
-    ;
-    let next_hfa_count: u8 = match mut_hfa_possible &&
-    state.hfa_count < 4u8 {
-        true -> state.hfa_count + 1u8, false -> state.hfa_count
-    }
-    ;
+    reaches none
+{
+    let mut_hfa_possible: bool8 = match state.hfa_possible {
+        false -> false,
+        true ->
+            match state.hfa_count == 0u8 {
+                true -> is_float && offset == 0u32 && (byte_size == 4u32 || byte_size == 8u32),
+                false ->
+                    state.hfa_count < 4u8 && is_float && byte_size == state.hfa_member_size && (state.hfa_member_size == 4u32 || state.hfa_member_size == 8u32)
+                        && offset == (state.hfa_count as u32) * state.hfa_member_size
+            }
+    };
+    let next_hfa_member_size: u32 = match mut_hfa_possible && state.hfa_count == 0u8 {
+        true -> byte_size,
+        false -> state.hfa_member_size
+    };
+    let next_hfa_count: u8 = match mut_hfa_possible && state.hfa_count < 4u8 {
+        true -> state.hfa_count + 1u8,
+        false -> state.hfa_count
+    };
 
-    match state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.referent_byte_size <= 16u32 && state.sysv_error == SYSV_ERR_NONE {
+    let outcome: LeafClassifierState = match state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.referent_byte_size <= 16u32 && state.sysv_error == SYSV_ERR_NONE {
         false ->
             LeafClassifierState {
                 referent_byte_size: state.referent_byte_size,
@@ -183,7 +187,8 @@ public machine leaf_classifier_push(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // O(1) mirror of `LeafClassifier::push_integer_byte_run` for `BoundedOwned` byte runs.
@@ -192,8 +197,9 @@ public machine leaf_classifier_push_byte_run(
     start_offset: u32,
     byte_size: u32
 ) -> LeafClassifierState
-    reaches none {
-    match byte_size == 0u32 {
+    reaches none
+{
+    let outcome: LeafClassifierState = match byte_size == 0u32 {
         true -> state,
         false ->
             match state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.referent_byte_size <= 16u32 && state.sysv_error == SYSV_ERR_NONE {
@@ -265,15 +271,17 @@ public machine leaf_classifier_push_byte_run(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine finish_sysv_aggregate_shape(
     state: LeafClassifierState,
     int_shape: |voc|::ValueShape
 ) -> LeafClassificationResult
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: LeafClassificationResult = match {
         state.sysv_error != SYSV_ERR_NONE -> LeafClassificationResult { ok: false, error_code: state.sysv_error, shape: int_shape },
         state.first_eightbyte_state == EIGHTBYTE_UNSET -> LeafClassificationResult { ok: false, error_code: SYSV_ERR_NO_LEAVES, shape: int_shape },
         state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_UNSET ->
@@ -313,13 +321,15 @@ machine finish_sysv_aggregate_shape(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine leaf_classifier_finish(
     state: LeafClassifierState
 ) -> LeafClassificationResult
-    reaches none {
+    reaches none
+{
     let int_shape: |voc|::ValueShape = |voc|::ValueShape {
         class_kind: |voc|::VAL_CLASS_INTEGER,
         aux_a: 0u8,
@@ -333,7 +343,7 @@ public machine leaf_classifier_finish(
         && state.referent_byte_size <= 16u32) || (state.policy == |voc|::POLICY_RISCV_LP64D && state.hfa_count == 2u8));
     let single_float_hfa: bool8 = valid_hfa_shape && (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 || state.policy == |voc|::POLICY_RISCV_LP64D)
         && state.hfa_count == 1u8;
-    match {
+    transition {
         state.policy == |voc|::POLICY_MICROSOFT_X64 -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
         emit_hfa ->
             LeafClassificationResult {
@@ -382,7 +392,8 @@ public machine classify_scalar_leaves(
     referent: |voc|::ValueShape,
     policy: u8
 ) -> LeafClassificationResult
-    reaches none {
+    reaches none
+{
     let initial: LeafClassifierState = leaf_classifier_new(referent, policy);
     let final_state: LeafClassifierState = feed_leaves(leaves, 0u64, initial);
     leaf_classifier_finish(final_state)
@@ -394,14 +405,16 @@ public machine classify_scalar_leaves(
     ) -> LeafClassifierState
         requires leaf_index <= items.length
         reaches none
-        terminates by items.length - leaf_index {
-        transition leaf_index < items.length {
+        terminates by items.length - leaf_index
+    {
+        let outcome: LeafClassifierState = match leaf_index < items.length {
             false -> accumulator,
             true -> {
                 let leaf: ScalarLeaf = items[leaf_index];
                 let next: LeafClassifierState = leaf_classifier_push(accumulator, leaf.byte_offset, leaf.byte_size, leaf.is_float);
                 feed_leaves(items, leaf_index + 1u64, next)
             }
-        }
+        };
+        outcome
     }
 }

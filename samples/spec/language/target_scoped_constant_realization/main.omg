@@ -60,10 +60,10 @@ machine expected(
 
 machine main()
     crashes? Trap {
-    transition size_of::<Main>() == expected() {
+    match size_of::<Main>() == expected() {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

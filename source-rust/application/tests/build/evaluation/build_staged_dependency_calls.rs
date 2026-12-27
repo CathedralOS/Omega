@@ -54,7 +54,7 @@ requires value == 7
 {{ }}
 machine choose_amount(flag: bool8) -> i32
 ensures result >= 7 && result <= 9
-{{ match flag {{ true -> 9, _ -> 7 }} }}
+{{ transition flag {{ true -> 9, _ -> 7 }} }}
 machine needs_range(value: i32) requires value >= 7 && value <= 9 {{ }}
 machine initial_amount(builder: @mutable BuildPlan) -> i32 {{
     builder.tests.disabled = !builder.tests.disabled;
@@ -354,7 +354,8 @@ machine build(builder: @mutable BuildPlan) suspends? {{
     let registered: DependencyRegistration = Build::dependency(builder, request);
     let expected: i32 = 7;
     suspends? Build::prepare_dependency(builder, registered);
-    transition {call} == expected {{ true -> bind(builder), _ -> wrong(builder) }}
+    let actual: i32 = {call};
+    transition actual == expected {{ true -> bind(builder), _ -> wrong(builder) }}
     machine announce(builder: @mutable BuildPlan) {{ set_role(builder); }}
     machine set_role(builder: @mutable BuildPlan) {{ builder.product = BuildProduct::Application {{ name: "staged" }}; }}
     machine bind(builder: @mutable BuildPlan) {{ Build::bind(builder, {target}::ProgramEntry, |app|::main); }}
@@ -490,7 +491,7 @@ machine build(builder: @mutable BuildPlan) suspends? {{
     Build::bind(builder, {target}::ProgramEntry, |app|::main);
 }}
 machine choose_amount(flag: bool8) -> i32 ensures result >= 7 && result <= 9 {{
-    match flag {{ true -> 9, _ -> 7 }}
+    transition flag {{ true -> 9, _ -> 7 }}
 }}
 {helpers}
 "#
@@ -718,7 +719,9 @@ machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool
 }
 "#.replace("HOST", target.target_name());
     let call = "suspends? ready(builder, registered)";
-    let direct = build.replace("SUBJECT", &format!("transition {call}"));
+    let direct = build
+        .replace("SUBJECT", &format!("match {call}"))
+        .replace("    }\n    machine finish", "    };\n    machine finish");
     let bound = build.replace(
         "SUBJECT",
         &format!("let ready_now: bool8 = {call};\n    transition ready_now"),
@@ -727,7 +730,7 @@ machine ready(builder: @mutable BuildPlan, item: DependencyRegistration) -> bool
     let pair = build
         .replace(
             "SUBJECT",
-            &format!(r"transition ({call}, |counts|::value())"),
+            &format!("let ready_now: bool8 = {call};\n    let count: i32 = |counts|::value();\n    transition (ready_now, count)"),
         )
         .replace("true ->", "(_, 7) ->")
         .replace("_ ->", "(_, _) ->");
@@ -930,10 +933,10 @@ machine build(builder: @mutable BuildPlan) suspends? {
     require_small(measured);
     Build::bind(builder, HOST::ProgramEntry, |app|::main);
 }
-machine pick(flag: bool8) -> i32 ensures result >= 7 && result <= 9 { match flag { true -> 7, _ -> 9 } }
+machine pick(flag: bool8) -> i32 ensures result >= 7 && result <= 9 { transition flag { true -> 7, _ -> 9 } }
 machine increment(value: i32) -> i32 requires value <= 9 ensures result == value + 1 { value + 1 }
 machine require_step(start: i32, after: i32) requires start <= 9 && after == start + 1 {}
-machine reading(flag: bool8) -> f64 ensures result >= 0.0 && result <= 0.5 { match flag { true -> 0.25, _ -> 0.5 } }
+machine reading(flag: bool8) -> f64 ensures result >= 0.0 && result <= 0.5 { transition flag { true -> 0.25, _ -> 0.5 } }
 machine require_small(x: f64) requires x >= 0.0 && x <= 0.5 {}
 "#.replace("HOST", target.target_name());
     for command in ["run", "build"] {
@@ -1436,10 +1439,10 @@ fn preparation_makes_a_product_dependency_ready_only_for_its_product() {
                 "main.omg",
                 r#"use {kit}/main.omg as kit;
 machine main() crashes? Trap {
-    transition |kit|::value() == 7 {
+    match |kit|::value() == 7 {
         true -> pass(),
         _ -> wrong()
-    }
+    };
 }
 machine pass() {}
 machine wrong() crashes? Trap { crash Trap; }

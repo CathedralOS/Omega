@@ -52,8 +52,9 @@ machine peel_constrained(
     current_node: u32,
     remaining_steps: u32
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 || (current_node as u64) >= type_nodes.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0u32 || (current_node as u64) >= type_nodes.length {
         true -> REBORROW_ABSENT,
         false -> {
             let node: ArgumentTypeNode = type_nodes[current_node as u64];
@@ -62,7 +63,8 @@ machine peel_constrained(
                 false -> current_node
             }
         }
-    }
+    };
+    outcome
 }
 
 machine peel_array_or_slice_to_primitive(
@@ -70,13 +72,14 @@ machine peel_array_or_slice_to_primitive(
     current_node: u32,
     remaining_steps: u32
 ) -> bool8
-    terminates by remaining_steps {
-    transition remaining_steps == 0u32 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match remaining_steps == 0u32 {
         true -> false,
         false -> {
             let peeled: u32 = peel_constrained(type_nodes, current_node, 16u32);
             let peeled_slot: u64 = peeled as u64;
-            transition peeled_slot >= type_nodes.length {
+            match peeled_slot >= type_nodes.length {
                 true -> false,
                 false -> {
                     let node: ArgumentTypeNode = type_nodes[peeled_slot];
@@ -88,7 +91,8 @@ machine peel_array_or_slice_to_primitive(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A primitive scalar or a reference to a scalar/nested-buffer of scalars cannot
@@ -99,7 +103,7 @@ public machine is_scalar_or_scalar_buffer_argument(
 ) -> bool8 {
     let peeled: u32 = peel_constrained(type_nodes, root_type_node, 16u32);
     let peeled_slot: u64 = peeled as u64;
-    transition peeled_slot >= type_nodes.length {
+    let outcome: bool8 = match peeled_slot >= type_nodes.length {
         true -> false,
         false -> {
             let node: ArgumentTypeNode = type_nodes[peeled_slot];
@@ -109,7 +113,8 @@ public machine is_scalar_or_scalar_buffer_argument(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Determine the unique live package opening reborrowed across all non-scalar
@@ -125,8 +130,9 @@ public machine select_reborrowed_opening(
         selected_opening: u32
     ) -> u32
         requires argument_index <= arguments.length
-        terminates by arguments.length - argument_index {
-        transition argument_index >= arguments.length {
+        terminates by arguments.length - argument_index
+    {
+        let outcome: u32 = match argument_index >= arguments.length {
             true -> selected_opening,
             false -> {
                 let row: CallArgumentReborrowRow = arguments[argument_index];
@@ -142,6 +148,7 @@ public machine select_reborrowed_opening(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

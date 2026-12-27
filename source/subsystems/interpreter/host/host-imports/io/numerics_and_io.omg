@@ -70,8 +70,9 @@ machine unwrap_native_word_envelope_loop(
     expected_alignment: u16,
     contains_record: bool8
 ) -> NativeWordEnvelopeResult
-    terminates by remaining_steps {
-    match remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: NativeWordEnvelopeResult = match remaining_steps == 0u64 {
         true -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_CYCLIC, .. },
         false ->
             match current_shape_index < shapes.length {
@@ -117,7 +118,8 @@ machine unwrap_native_word_envelope_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_word_envelope(
@@ -125,13 +127,14 @@ public machine validate_native_word_envelope(
     fields: @[BoundaryFieldNode],
     root_shape_index: u64
 ) -> NativeWordEnvelopeResult {
-    match root_shape_index < shapes.length {
+    let outcome: NativeWordEnvelopeResult = match root_shape_index < shapes.length {
         false -> NativeWordEnvelopeResult { status: ENVELOPE_STATUS_MISSING_TYPE, .. },
         true -> {
             let initial: BoundaryShapeNode = shapes[root_shape_index];
             unwrap_native_word_envelope_loop(shapes, fields, root_shape_index, shapes.length, initial.byte_size, initial.alignment, false)
         }
-    }
+    };
+    outcome
 }
 
 // Closed scalar byte extent calculation (mirrors `scalar_codec.rs`).
@@ -150,7 +153,7 @@ public data ScalarExtentResult [copy] {
 public machine closed_scalar_storage_extent(
     descriptor: ScalarDescriptor
 ) -> ScalarExtentResult {
-    match descriptor.scalar_kind == SCALAR_KIND_BOOLEAN {
+    let outcome: ScalarExtentResult = match descriptor.scalar_kind == SCALAR_KIND_BOOLEAN {
         true -> ScalarExtentResult { is_valid: true, byte_extent: 1u64 },
         false ->
             match descriptor.scalar_kind == SCALAR_KIND_F32 {
@@ -169,13 +172,14 @@ public machine closed_scalar_storage_extent(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine boundary_scalar_byte_extent(
     descriptor: ScalarDescriptor
 ) -> ScalarExtentResult {
-    match descriptor.scalar_kind == SCALAR_KIND_INTEGER && descriptor.is_address {
+    let outcome: ScalarExtentResult = match descriptor.scalar_kind == SCALAR_KIND_INTEGER && descriptor.is_address {
         true ->
             match descriptor.bit_width == 32u16 {
                 true -> ScalarExtentResult { is_valid: true, byte_extent: 4u64 },
@@ -186,7 +190,8 @@ public machine boundary_scalar_byte_extent(
                     }
             },
         false -> closed_scalar_storage_extent(descriptor)
-    }
+    };
+    outcome
 }
 
 // Bounded NUL-terminated C string length over sorted allocation cells (mirrors `c_string_length.rs`).
@@ -212,8 +217,9 @@ machine measure_terminated_c_string_loop(
     requires cell_count <= sorted_cells.length
     requires cell_index <= cell_count
     requires scanned_offset <= cell_index
-    terminates by cell_count - cell_index {
-    match cell_index < cell_count {
+    terminates by cell_count - cell_index
+{
+    let outcome: CStringLengthResult = match cell_index < cell_count {
         false -> CStringLengthResult { status: CSTR_STATUS_MISSING_NUL, length: 0u64 },
         true -> {
             let cell: SortedByteCell = sorted_cells[cell_index];
@@ -237,7 +243,8 @@ machine measure_terminated_c_string_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine measure_terminated_c_string_length(
@@ -245,7 +252,8 @@ public machine measure_terminated_c_string_length(
     cell_count: u64,
     start_element_index: u64
 ) -> CStringLengthResult
-    requires cell_count <= sorted_cells.length {
+    requires cell_count <= sorted_cells.length
+{
     measure_terminated_c_string_loop(sorted_cells, cell_count, 0u64, start_element_index, 0u64)
 }
 
@@ -262,8 +270,9 @@ public machine set_descriptor_translation_mode(
     descriptor: i64,
     new_mode: i64
 ) -> i64
-    requires modes.length == 3u64 {
-    match descriptor < 0i64 || descriptor > 2i64 || !is_valid_descriptor_mode(new_mode) {
+    requires modes.length == 3u64
+{
+    let outcome: i64 = match descriptor < 0i64 || descriptor > 2i64 || !is_valid_descriptor_mode(new_mode) {
         true -> -1i64,
         false -> {
             let slot_index: u64 = descriptor as u64;
@@ -274,7 +283,8 @@ public machine set_descriptor_translation_mode(
                 false -> previous_mode
             }
         }
-    }
+    };
+    outcome
 }
 
 // Buffered stdout/stderr allowance check (mirrors `buffered_output.rs`).
@@ -289,7 +299,7 @@ public machine check_buffered_stream_write(
     stderr_limit_bytes: u64,
     combined_limit_bytes: u64
 ) -> u8 {
-    match descriptor != 1i64 && descriptor != 2i64 {
+    let outcome: u8 = match descriptor != 1i64 && descriptor != 2i64 {
         true -> STREAM_WRITE_INVALID_DESCRIPTOR,
         false ->
             match has_limits {
@@ -327,5 +337,6 @@ public machine check_buffered_stream_write(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

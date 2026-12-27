@@ -99,7 +99,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> U64Result {
-    match right <= MAX_U64 - left {
+    transition right <= MAX_U64 - left {
         true -> U64Result { ok: true, value: left + right },
         false -> U64Result { ok: false, value: 0u64 }
     }
@@ -109,7 +109,7 @@ public machine align_pow2(
     bytes: u64,
     alignment: u64
 ) -> U64Result {
-    match alignment == 0u64 {
+    let outcome: U64Result = match alignment == 0u64 {
         true -> U64Result { ok: false, value: 0u64 },
         false -> {
             let mask: u64 = alignment - 1u64;
@@ -122,7 +122,8 @@ public machine align_pow2(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_physical_entry_partitions(
@@ -131,7 +132,7 @@ public machine derive_physical_entry_partitions(
     stack_demand: u64,
     minimum_stack_bytes: u64
 ) -> PartitionsResult {
-    match alignment == 0u64 {
+    let outcome: PartitionsResult = match alignment == 0u64 {
         true -> PartitionsResult {
                 status: ERR_INVALID_ALIGNMENT,
                 partitions: empty_partitions()
@@ -185,7 +186,8 @@ public machine derive_physical_entry_partitions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_physical_entry_partitions(
@@ -193,7 +195,7 @@ public machine compute_physical_entry_partitions(
     input: PhysicalStackDemandInput
 ) -> PartitionsResult {
     let s1: U64Result = checked_add_u64(input.ceiling_bytes, input.bridge_frame_bytes);
-    match !s1.ok {
+    let outcome: PartitionsResult = match !s1.ok {
         true -> PartitionsResult { status: ERR_OVERFLOW, partitions: empty_partitions() },
         false -> {
             let s2: U64Result = checked_add_u64(s1.value, input.call_stack_bias);
@@ -221,7 +223,8 @@ public machine compute_physical_entry_partitions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_aligned_offset(
@@ -229,7 +232,7 @@ machine is_aligned_offset(
     offset: u64,
     alignment: u64
 ) -> bool8 {
-    match alignment == 0u64 {
+    let outcome: bool8 = match alignment == 0u64 {
         true -> false,
         false -> {
             let mask: u64 = alignment - 1u64;
@@ -244,7 +247,8 @@ machine is_aligned_offset(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_bss_alignment(
@@ -307,7 +311,7 @@ public machine resolve_fixup_rel32(
     };
     let field_end: U64Result = checked_add_u64(fixup_field, 4u64);
     let shim_addr: U64Result = checked_add_u64(text_address, shim_offset);
-    match !dest_res.ok || !field_end.ok || !shim_addr.ok {
+    let outcome: Rel32Result = match !dest_res.ok || !field_end.ok || !shim_addr.ok {
         true -> Rel32Result { status: ERR_OVERFLOW, rel32_bits: 0u32 },
         false -> {
             let origin_res: U64Result = checked_add_u64(shim_addr.value, field_end.value);
@@ -341,7 +345,8 @@ public machine resolve_fixup_rel32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scope_less(
@@ -365,9 +370,10 @@ machine binary_search_scope_loop(
     span: u64
 ) -> SearchResult
     requires lo <= scopes.length && span <= scopes.length - lo
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < scopes.length - lo {
+    let outcome: SearchResult = match half < span && half < scopes.length - lo {
         false -> SearchResult { found: false, index: 0u64 },
         true -> {
             let mid: u64 = lo + half;
@@ -394,7 +400,8 @@ machine binary_search_scope_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_cpu_entries_loop(
@@ -404,8 +411,9 @@ machine verify_cpu_entries_loop(
     state: CpuScanState
 ) -> CpuScanState
     requires index <= entries.length
-    terminates by entries.length - index {
-    match state.status != STATUS_OK || index >= entries.length {
+    terminates by entries.length - index
+{
+    let outcome: CpuScanState = match state.status != STATUS_OK || index >= entries.length {
         true -> state,
         false -> {
             let entry: InstalledInterruptEntry = entries[index];
@@ -441,11 +449,10 @@ machine verify_cpu_entries_loop(
                                                     let bit: u64 = 1u64 << found.index;
                                                     let already: bool8 = (state.observed_mask & bit) != 0u64;
                                                     let next_mask: u64 = state.observed_mask | bit;
-                                                    let next_rem: u64 = match !already &&
-                                                    state.remaining > 0u64 {
-                                                        true -> state.remaining - 1u64, false -> state.remaining
-                                                    }
-                                                    ;
+                                                    let next_rem: u64 = match !already && state.remaining > 0u64 {
+                                                        true -> state.remaining - 1u64,
+                                                        false -> state.remaining
+                                                    };
                                                     verify_cpu_entries_loop(
                                                         scopes,
                                                         entries,
@@ -464,7 +471,8 @@ machine verify_cpu_entries_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scopes_strictly_sorted(
@@ -472,8 +480,9 @@ machine scopes_strictly_sorted(
     index: u64
 ) -> bool8
     requires index <= scopes.length
-    terminates by scopes.length - index {
-    match index < scopes.length {
+    terminates by scopes.length - index
+{
+    let outcome: bool8 = match index < scopes.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -484,7 +493,8 @@ machine scopes_strictly_sorted(
                         true -> scopes_strictly_sorted(scopes, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_installed_cpu_requirements(
@@ -492,7 +502,7 @@ public machine verify_installed_cpu_requirements(
     scopes: @[ScopePair],
     entries: @[InstalledInterruptEntry]
 ) -> CpuRequirementResult {
-    match scopes.length == 0u64 {
+    let outcome: CpuRequirementResult = match scopes.length == 0u64 {
         true -> CpuRequirementResult { status: STATUS_OK, requirement: CPU_NONE },
         false ->
             match !is_x86_64 {
@@ -529,5 +539,6 @@ public machine verify_installed_cpu_requirements(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

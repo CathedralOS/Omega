@@ -206,9 +206,9 @@ public machine const_materialize_cost(
     arch: u8,
     count: u64
 ) -> u32 {
-    transition arch {
+    let outcome: u32 = match arch {
         0u8 -> {
-            transition count == 0u64 {
+            match count == 0u64 {
                 true -> 1u32,
                 _ -> {
                     let inv: u64 = count ^ 18446744073709551615u64;
@@ -229,13 +229,14 @@ public machine const_materialize_cost(
         1u8 -> {
             // Fits in u32 OR sign-extended i32 (top 33 bits all 1 => c >= 0xFFFF_FFFF_8000_0000)
             let fits_32: bool8 = count <= 4294967295u64 || count >= 18446744071562067968u64;
-            transition fits_32 {
+            match fits_32 {
                 true -> 1u32,
                 _ -> 2u32
             }
         },
         _ -> 1u32
-    }
+    };
+    outcome
 }
 
 public machine node_cost(
@@ -244,7 +245,7 @@ public machine node_cost(
     const_val: u64
 ) -> OpCost {
     let lookup_table: IsaCostTable = model.table;
-    transition op_tag {
+    let outcome: OpCost = match op_tag {
         0u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
         1u8 -> OpCost { latency: 0u32, recip_throughput_q4: 0u16 },
         2u8 -> {
@@ -266,7 +267,7 @@ public machine node_cost(
         14u8 -> lookup_table.vec_int_fma,
         15u8 -> lookup_table.vec_narrow,
         16u8 -> {
-            transition model.arch == ARCH_AARCH64 {
+            match model.arch == ARCH_AARCH64 {
                 true ->
                     OpCost {
                         latency: sat_add_u32(lookup_table.vec_narrow.latency, lookup_table.vec_narrow.latency),
@@ -281,43 +282,47 @@ public machine node_cost(
         20u8 -> lookup_table.mul,
         21u8 -> lookup_table.shift_bitwise,
         _ -> lookup_table.alu
-    }
+    };
+    outcome
 }
 
 machine mul2_u16_capped(
     value: u32
 ) -> u16 {
-    transition value >= 32767u32 {
+    let outcome: u16 = match value >= 32767u32 {
         true -> 65535u16,
         _ -> {
             let first_value: u16 = value as u16;
             first_value + first_value
         }
-    }
+    };
+    outcome
 }
 
 public machine sat_add_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    transition left > 4294967295u32 - right {
+    let outcome: u32 = match left > 4294967295u32 - right {
         true -> 4294967295u32,
         _ -> {
             left + right
         }
-    }
+    };
+    outcome
 }
 
 public machine sat_add_u16(
     left: u16,
     right: u16
 ) -> u16 {
-    transition left > 65535u16 - right {
+    let outcome: u16 = match left > 65535u16 - right {
         true -> 65535u16,
         _ -> {
             left + right
         }
-    }
+    };
+    outcome
 }
 
 public machine node_reg_class(
@@ -383,11 +388,11 @@ public machine sethi_ullman_regs3(
     let first_value: u16 = max_u16(r0_in, 1u16);
     let second_value: u16 = max_u16(r1_in, 1u16);
     let r2: u16 = max_u16(r2_in, 1u16);
-    transition arity {
+    let outcome: u16 = match arity {
         0u8 -> 1u16,
         1u8 -> first_value,
         2u8 -> {
-            transition first_value == second_value {
+            match first_value == second_value {
                 true -> sat_add_u16(first_value, 1u16),
                 _ -> max_u16(first_value, second_value)
             }
@@ -405,5 +410,6 @@ public machine sethi_ullman_regs3(
             let p2: u16 = sat_add_u16(d2, 2u16);
             max_u16(max_u16(first_param, second_param), p2)
         }
-    }
+    };
+    outcome
 }

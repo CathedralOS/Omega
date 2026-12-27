@@ -76,7 +76,8 @@ data Stage04DynamicBuffers [linear] {
 machine release_stage04_buffers(
     bufs: Stage04DynamicBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<|physical|::PhysicalStackFunction>(move bufs.fns);
     |dyn|::release::<|thk|::SlotCallSite>(move bufs.sc);
     |dyn|::release::<|physical|::PhysicalStackCall>(move bufs.calls);
@@ -107,18 +108,19 @@ machine alloc_stage04_buffers(
     fn_count: u64,
     inst_count: u64
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let max_u64: u64 = 18446744073709551615u64;
     let fn_cap: u64 = match fn_count == 0u64 {
         true -> 1u64,
         false -> fn_count
     };
-    transition inst_count >(max_u64 - 64u64) || inst_count > max_u64 / 128u64 || fn_cap > max_u64 / 1024u64 {
+    let outcome: Stage04AllocOutcome = match inst_count >(max_u64 - 64u64) || inst_count > max_u64 / 128u64 || fn_cap > max_u64 / 1024u64 {
         true -> Stage04AllocOutcome::Failed,
         false -> {
             let op_bytes: u64 = inst_count * 128u64;
             let fn_bytes: u64 = fn_cap * 1024u64;
-            transition op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - 4096u64 {
+            match op_bytes > max_u64 - fn_bytes || op_bytes + fn_bytes > max_u64 - 4096u64 {
                 true -> Stage04AllocOutcome::Failed,
                 false -> {
                     let raw_cp: u64 = inst_count + 64u64;
@@ -135,7 +137,8 @@ machine alloc_stage04_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_sized(
@@ -143,8 +146,9 @@ machine alloc_stage04_buffers_sized(
     cp_cap: u64,
     txt_cap: u64
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Stage04AllocOutcome = match |dyn|::allocate_zeroed::<|physical|::PhysicalStackFunction>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> Stage04AllocOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as fns } ->
             match |dyn|::allocate_zeroed::<|thk|::SlotCallSite>(cp_cap) {
@@ -182,7 +186,8 @@ machine alloc_stage04_buffers_sized(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_tail_s1(
@@ -197,10 +202,11 @@ machine alloc_stage04_buffers_tail_s1(
     function_offsets: |dyn|::DynamicBuffer<u32>,
     call_patch_offsets: |dyn|::DynamicBuffer<u32>
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let blk_cap: u64 = |emit_pipe|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |emit_pipe|::DEFAULT_BRANCH_PATCH_CAPACITY;
-    match |dyn|::allocate_zeroed::<u64>(blk_cap) {
+    let outcome: Stage04AllocOutcome = match |dyn|::allocate_zeroed::<u64>(blk_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move call_patch_offsets);
             |dyn|::release(move function_offsets);
@@ -285,7 +291,8 @@ machine alloc_stage04_buffers_tail_s1(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_tail_s2(
@@ -304,7 +311,8 @@ machine alloc_stage04_buffers_tail_s2(
     patch_text_offsets: |dyn|::DynamicBuffer<u64>,
     patch_target_blocks: |dyn|::DynamicBuffer<u64>
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let blk_cap: u64 = |emit_pipe|::DEFAULT_BLOCK_SCRATCH_CAPACITY;
     let br_cap: u64 = |emit_pipe|::DEFAULT_BRANCH_PATCH_CAPACITY;
     let sig_cap: u64 = |emit_pipe|::DEFAULT_SIGNATURE_SCRATCH_CAPACITY;
@@ -312,7 +320,7 @@ machine alloc_stage04_buffers_tail_s2(
         true -> 0u64,
         false -> |dyn|::len::<u8>(@text_bytes) + 65536u64
     };
-    match cnt_cap == 0u64 {
+    let outcome: Stage04AllocOutcome = match cnt_cap == 0u64 {
         true -> {
             |dyn|::release(move patch_target_blocks);
             |dyn|::release(move patch_text_offsets);
@@ -351,7 +359,8 @@ machine alloc_stage04_buffers_tail_s2(
                 move patch_text_offsets,
                 move patch_target_blocks
             )
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_tail_s3(
@@ -374,8 +383,9 @@ machine alloc_stage04_buffers_tail_s3(
     patch_text_offsets: |dyn|::DynamicBuffer<u64>,
     patch_target_blocks: |dyn|::DynamicBuffer<u64>
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(br_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Stage04AllocOutcome = match |dyn|::allocate_zeroed::<u8>(br_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move patch_target_blocks);
             |dyn|::release(move patch_text_offsets);
@@ -458,7 +468,8 @@ machine alloc_stage04_buffers_tail_s3(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_tail_s4(
@@ -482,8 +493,9 @@ machine alloc_stage04_buffers_tail_s4(
     patch_cond_codes: |dyn|::DynamicBuffer<u8>,
     flags_dead_after_cache: |dyn|::DynamicBuffer<u8>
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(sig_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Stage04AllocOutcome = match |dyn|::allocate_zeroed::<u8>(sig_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move flags_dead_after_cache);
             |dyn|::release(move patch_cond_codes);
@@ -552,7 +564,8 @@ machine alloc_stage04_buffers_tail_s4(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_stage04_buffers_tail(
@@ -565,8 +578,9 @@ machine alloc_stage04_buffers_tail(
     nodes: |dyn|::DynamicBuffer<|demand|::VisitNode>,
     st: |dyn|::DynamicBuffer<|demand|::DfsFrame>
 ) -> Stage04AllocOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(fn_cap) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Stage04AllocOutcome = match |dyn|::allocate_zeroed::<u64>(fn_cap) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move st);
             |dyn|::release(move nodes);
@@ -642,7 +656,8 @@ machine alloc_stage04_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine stage04_emit_and_verify_native_image(
@@ -665,8 +680,9 @@ public machine stage04_emit_and_verify_native_image(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
-    match alloc_stage04_buffers(bound.function_count, bound.instruction_count) {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
+    let outcome: Stage04VerifiedImage = match alloc_stage04_buffers(bound.function_count, bound.instruction_count) {
         Stage04AllocOutcome::Failed ->
             Stage04VerifiedImage {
                 status: STAGE04_VERIFY_ERR_EMIT_FAILED,
@@ -757,7 +773,8 @@ public machine stage04_emit_and_verify_native_image(
             release_stage04_buffers(move bufs);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine stage04_emit_verify_and_publish_executable(
@@ -799,7 +816,8 @@ public machine stage04_emit_verify_and_publish_executable(
     requires bf_instructions.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
     requires bf_terminators.length == |bound_ir|::MAX_BOUND_BLOCKS
     requires bf_trapping.length == |bound_ir|::MAX_BOUND_TRAPPING
-    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS {
+    requires bf_arg_rows.length == |bound_ir|::MAX_BOUND_INSTRUCTIONS
+{
     let checked: Stage04VerifiedImage = stage04_emit_and_verify_native_image(
         bound,
         bf_functions,
@@ -814,7 +832,7 @@ public machine stage04_emit_verify_and_publish_executable(
         image_output
     );
     let emitted: |emit_pipe|::EmittedNativeImage = checked.emitted;
-    transition {
+    let outcome: Stage04VerifiedPublication = match {
         checked.status == STAGE04_VERIFY_ERR_EMIT_FAILED || emitted.image_byte_length > image_output.length ->
             refused(emitted, STAGE04_PUBLISH_ERR_EMIT_FAILED, checked.sub_status),
         checked.status != STAGE04_VERIFY_OK -> refused(emitted, STAGE04_PUBLISH_ERR_BINARY_VERIFY_FAILED, checked.sub_status),
@@ -837,7 +855,7 @@ public machine stage04_emit_verify_and_publish_executable(
                         false -> |na_replay|::NAR_OK
                     }
             };
-            transition linkage != |na_replay|::NAR_OK {
+            match linkage != |na_replay|::NAR_OK {
                 true -> refused(emitted, STAGE04_PUBLISH_ERR_ADMISSION_FAILED, linkage),
                 false -> {
                     let replay: u64 = |na_replay|::validate_retained_native_artifact_replay(
@@ -855,7 +873,7 @@ public machine stage04_emit_verify_and_publish_executable(
                         fma_flags,
                         scope_machine_ids
                     );
-                    transition replay != |na_replay|::NAR_OK {
+                    match replay != |na_replay|::NAR_OK {
                         true -> refused(emitted, STAGE04_PUBLISH_ERR_REPLAY_FAILED, replay),
                         false -> {
                             let receipt: |na_frp|::ExecutablePublicationReceipt = |na_frp|::prepare_and_issue_executable_receipt(
@@ -882,7 +900,8 @@ public machine stage04_emit_verify_and_publish_executable(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine refused(
         image: |emit_pipe|::EmittedNativeImage,

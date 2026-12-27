@@ -84,15 +84,17 @@ machine find_binder_loop(
 ) -> u64
     requires index <= count && count <= binders.length
     ensures result <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false ->
             match binders[index] == target {
                 true -> index,
                 false -> find_binder_loop(binders, count, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine build_math_scope_range_loop(
@@ -110,8 +112,9 @@ machine build_math_scope_range_loop(
     requires binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
     ensures result.binder_count <= math_binders.length
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: GenericScopeResult = match current >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
                 scope_count: scope_count,
@@ -172,7 +175,8 @@ machine build_math_scope_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_nonmath_scope_range_loop(
@@ -186,8 +190,9 @@ machine build_nonmath_scope_range_loop(
     requires current <= end && end <= params.length
     requires scope_count <= out_scope.length
     ensures result.scope_count <= out_scope.length
-    terminates by end - current {
-    match current >= end {
+    terminates by end - current
+{
+    let outcome: GenericScopeResult = match current >= end {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_OK,
                 scope_count: scope_count,
@@ -211,7 +216,8 @@ machine build_nonmath_scope_range_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::generic_scope with empty-params fast path before in_named_law
@@ -231,10 +237,11 @@ public machine build_generic_scope(
 ) -> GenericScopeResult
     requires initial_binder_count <= math_binders.length
     ensures result.scope_count <= out_scope.length
-    ensures result.binder_count <= math_binders.length {
+    ensures result.binder_count <= math_binders.length
+{
     let own_bad: bool8 = own_start > params.length || own_len > params.length - own_start;
     let enc_bad: bool8 = has_enclosing && (enc_start > params.length || enc_len > params.length - enc_start);
-    match own_bad || enc_bad {
+    let outcome: GenericScopeResult = match own_bad || enc_bad {
         true -> GenericScopeResult {
                 status: |sh|::STATUS_FOREIGN,
                 scope_count: 0u64,
@@ -341,7 +348,8 @@ public machine build_generic_scope(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Program::private_input_contracts without allocating a throwaway
@@ -361,8 +369,9 @@ machine select_private_loop(
     requires helper_count <= out_helpers.length
     ensures result.private_count <= out_private.length
     ensures result.helper_count <= out_helpers.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: PrivateContractsResult = match index >= rows.length {
         true ->
             match any_invalid_target {
                 true -> PrivateContractsResult {
@@ -477,7 +486,8 @@ machine select_private_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_private_input_contracts(
@@ -487,7 +497,8 @@ public machine select_private_input_contracts(
     out_helpers: @mutable [u64]
 ) -> PrivateContractsResult
     ensures result.private_count <= out_private.length
-    ensures result.helper_count <= out_helpers.length {
+    ensures result.helper_count <= out_helpers.length
+{
     select_private_loop(rows, 0u64, is_witness_scope, out_private, 0u64, out_helpers, 0u64, false)
 }
 
@@ -503,8 +514,9 @@ machine select_outcomes_loop(
     requires index <= rows.length
     requires count <= out_outcomes.length
     ensures result.outcome_count <= out_outcomes.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: OutcomesResult = match index >= rows.length {
         true -> OutcomesResult { status: |sh|::STATUS_OK, outcome_count: count },
         false -> {
             let row: MachineComponentRow = rows[index];
@@ -529,7 +541,8 @@ machine select_outcomes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_local_outcome_bodies(
@@ -537,6 +550,7 @@ public machine select_local_outcome_bodies(
     is_witness_scope: bool8,
     out_outcomes: @mutable [u64]
 ) -> OutcomesResult
-    ensures result.outcome_count <= out_outcomes.length {
+    ensures result.outcome_count <= out_outcomes.length
+{
     select_outcomes_loop(rows, 0u64, is_witness_scope, out_outcomes, 0u64)
 }

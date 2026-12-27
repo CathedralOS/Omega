@@ -59,15 +59,17 @@ machine is_strictly_ascending_fields(
 ) -> bool8
     requires row_count <= rows.length
     requires row_index >= 1u64 && row_index <= row_count
-    terminates by row_count - row_index {
-    match row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index < row_count {
         false -> true,
         true ->
             match rows[row_index - 1u64].field_id < rows[row_index].field_id {
                 true -> is_strictly_ascending_fields(rows, row_count, row_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_field_row(
@@ -77,9 +79,10 @@ machine sift_down_field_row(
 )
     requires heap_count <= rows.length
     requires root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_count - rem_after_left;
@@ -104,7 +107,7 @@ machine sift_down_field_row(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_field_rows(
@@ -114,7 +117,8 @@ machine heapify_field_rows(
 )
     requires row_count <= rows.length
     requires next_cursor <= row_count
-    terminates by next_cursor {
+    terminates by next_cursor
+{
     match next_cursor == 0u64 {
         true -> {},
         false -> {
@@ -122,7 +126,7 @@ machine heapify_field_rows(
             sift_down_field_row(rows, row_count, root_index);
             heapify_field_rows(rows, row_count, root_index)
         }
-    }
+    };
 }
 
 machine extract_field_rows(
@@ -130,7 +134,8 @@ machine extract_field_rows(
     heap_count: u64
 )
     requires heap_count <= rows.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -141,15 +146,16 @@ machine extract_field_rows(
             sift_down_field_row(rows, last_index, 0u64);
             extract_field_rows(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_unique_fields_heapsort(
     rows: @mutable [DecodedFieldRow],
     row_count: u64
 ) -> bool8
-    requires row_count <= rows.length {
-    match row_count <= 1u64 {
+    requires row_count <= rows.length
+{
+    let outcome: bool8 = match row_count <= 1u64 {
         true -> true,
         false ->
             match is_strictly_ascending_fields(@rows[..], row_count, 1u64) {
@@ -160,7 +166,8 @@ machine sort_unique_fields_heapsort(
                     is_strictly_ascending_fields(@rows[..], row_count, 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine lookup(
@@ -170,8 +177,9 @@ machine lookup(
     end: u64
 ) -> u64
     requires start <= end && end <= rows.length
-    terminates by end - start {
-    transition {
+    terminates by end - start
+{
+    let outcome: u64 = match {
         start == end -> rows.length,
         _ -> {
             let mid: u64 = start + (end - start) / 2;
@@ -182,7 +190,8 @@ machine lookup(
                 _ -> mid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_operand(
@@ -190,7 +199,7 @@ machine resolve_operand(
     operation: DecodedOperand
 ) -> ResolvedVal {
     let missing: ResolvedVal = ResolvedVal { ok: false, value: unsigned(0) };
-    transition {
+    let outcome: ResolvedVal = match {
         operation.kind == OPERAND_LITERAL -> ResolvedVal { ok: true, value: operation.literal_value },
         operation.kind != OPERAND_DIRECT_FIELD || !operation.is_current_root_one -> missing,
         _ -> {
@@ -200,7 +209,8 @@ machine resolve_operand(
                 false -> missing
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate(
@@ -210,7 +220,7 @@ machine evaluate(
     let left: ResolvedVal = resolve_operand(rows, requirement.lhs);
     let right: ResolvedVal = resolve_operand(rows, requirement.rhs);
     let operation: u8 = requirement.cmp_op;
-    transition {
+    let outcome: u8 = match {
         !left.ok || !right.ok || operation > CMP_GE -> DECODED_UNSUPPORTED,
         _ -> {
             let lhs: DecodedInteger = left.value;
@@ -230,7 +240,8 @@ machine evaluate(
                 false -> DECODED_VIOLATED
             }
         }
-    }
+    };
+    outcome
 }
 
 // As in Psi's decoded_record.rs, field rows are working storage. If a
@@ -239,11 +250,12 @@ public machine check_decoded_record_requirements(
     requirements: @[DecodedRequirementRow],
     rows: @mutable [DecodedFieldRow]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         requirements.length == 0 -> DECODED_OK,
         !sort_unique_fields_heapsort(rows, rows.length) -> DECODED_UNSUPPORTED,
         _ -> check_all(requirements, @rows[..], 0)
-    }
+    };
+    outcome
 
     machine check_all(
         requirements: @[DecodedRequirementRow],
@@ -251,8 +263,9 @@ public machine check_decoded_record_requirements(
         index: u64
     ) -> u8
         requires index <= requirements.length
-        terminates by requirements.length - index {
-        transition {
+        terminates by requirements.length - index
+    {
+        let outcome: u8 = match {
             index == requirements.length -> DECODED_OK,
             _ -> {
                 let status: u8 = evaluate(fields, requirements[index]);
@@ -261,6 +274,7 @@ public machine check_decoded_record_requirements(
                     false -> status
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -45,8 +45,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -62,13 +63,15 @@ data Entry [linear] {
 
 machine create_entry(
 ) -> Entry
-    crashes? Trap {
-    transition |typing|::create_batch() {
+    crashes? Trap
+{
+    let outcome: Entry = match |typing|::create_batch() {
         |typing|::BatchAllocation::Failed -> {
             crash Trap;
         },
         |typing|::BatchAllocation::Ready { storage } -> Entry { page: move storage, .. }
-    }
+    };
+    outcome
 }
 
 machine release_entry(
@@ -82,7 +85,8 @@ machine change_generation(
     entry: @mutable Entry,
     generation: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: @mutable [|typing|::TypedRange] = |dyn|::as_mut_slice::<|typing|::TypedRange>(@mutable entry.page.ranges);
     check(rows.length > 0);
     rows[0].generation = generation;
@@ -99,7 +103,8 @@ machine prepare_in_block(
 )
     requires 24 <= product_start && product_start <= pool.length
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // The Build has two additional toolchain pages. The Product entry
     // resolves its logical filename in the package's own storage.
     let bytes: @[u8] = match build {
@@ -189,7 +194,7 @@ machine prepare_in_block(
             |preparation|::release_batch(move facts);
         },
         false -> resolve_and_type(entry, bytes, selection, packed_view, @mutable bindings[..0], output, workspace)
-    }
+    };
 }
 
 machine prepare(
@@ -201,8 +206,9 @@ machine prepare(
 )
     requires 24 <= product_start && product_start <= pool.length
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition |packed|::block_create() {
+    crashes? Trap
+{
+    match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -221,7 +227,7 @@ machine prepare(
                 }
             }
         }
-    }
+    };
 }
 
 machine resolve_and_type<'a>(
@@ -234,7 +240,8 @@ machine resolve_and_type<'a>(
     workspace: @mutable |frontend|::Stage06Workspace
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let imports: [|scopes|::SourceImportBinding; 0] = [];
     check(|resolution|::resolve_imported_with_entry(
         entry,
@@ -267,7 +274,8 @@ machine install(
     owner: |tickets|::Owner
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tickets|::begin(@mutable session.host.roots, act_bufs, owner, |tickets|::Receiver { root: 9, record_type: 1 });
     let layout: |tickets|::GroupLayout = |tickets|::GroupLayout { tests_field: 3, tests_type: 2, settings_reference: 5 };
     check(|tickets|::install_group(
@@ -296,10 +304,11 @@ machine execute(
 )
     reaches |os_vm|::OsPageMemory
     crashes? Trap
-    requires site < 2 {
+    requires site < 2
+{
     let owner: |tickets|::Owner = session.host.roots.owner;
     let pairs: @[|tickets|::Pair] = |tickets|::pairs_slice(act_bufs);
-    transition site < pairs.length {
+    match site < pairs.length {
         false -> {
             crash Trap;
         },
@@ -324,7 +333,7 @@ machine execute(
                 }
             ) in |tickets|::Result::Group);
         }
-    }
+    };
 }
 
 machine run(
@@ -337,7 +346,8 @@ machine run(
     product_ws: @|frontend|::Stage06Workspace,
     rows: @mutable [|policy|::AdmittedTestGroupRow]
 ) -> |policy|::DeclarationAdmission
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let page: |typing|::TypedPage = |typing|::page_at(@product.page, 0);
     |admission|::admit(
         session,
@@ -364,7 +374,8 @@ machine prepare_test_product(
     binding: @|resolution|::ResolvedPage,
     pages: @|typing|::TypedBatch
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let none: [|adapter_requests|::Request; 0] = [];
     prepare_selected(pool, file, workspace, binding, pages, @none[..])
 }
@@ -378,14 +389,15 @@ machine prepare_selected_in_block(
     requests: @[|adapter_requests|::Request],
     empty_block: @|packed|::Block
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |fixture|::revoke(workspace);
     let additional: |packed|::View = |packed|::view(empty_block);
     let bindings: [|resolution|::ResolvedPage; 0] = [];
     let start: u64 = file.source.start;
     let byte_length: u64 = file.source.len;
     let end: u64 = start +| byte_length;
-    transition {
+    let outcome: bool8 = match {
         start > pool.length -> false,
         byte_length > pool.length - start -> false,
         end < start -> false,
@@ -395,7 +407,7 @@ machine prepare_selected_in_block(
         _ -> {
             let source_slice: @[u8] = @pool[start..end];
             let first_page: |typing|::TypedPage = |typing|::page_at(pages, 0);
-            transition |preparation|::create_batch() {
+            match |preparation|::create_batch() {
                 |preparation|::BatchAllocation::Failed -> false,
                 |preparation|::BatchAllocation::Ready { storage } -> {
                     mutable facts: |preparation|::PreparedBatch = move storage;
@@ -414,7 +426,8 @@ machine prepare_selected_in_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare_selected(
@@ -425,8 +438,9 @@ machine prepare_selected(
     pages: @|typing|::TypedBatch,
     requests: @[|adapter_requests|::Request]
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    transition |packed|::block_create() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> false,
         |packed|::BlockCreateOutcome::Ok { block as owned_block } -> {
             mutable empty_block: |packed|::Block = move owned_block;
@@ -434,7 +448,8 @@ machine prepare_selected(
             |packed|::block_release(move empty_block);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine machine_symbol(
@@ -458,7 +473,8 @@ machine publish(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     bytes: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     // Probe the same checked publisher as the runner with mismatched
     // symbols as well as the real ones. The roster never emits bad pairs.
     mutable rows: [|policy|::AdmittedTestGroupRow; 2];
@@ -500,7 +516,8 @@ machine check_selection_with_scratch(
 )
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 32768];
     mutable metadata: |inspection|::EntryMetadataBuffer;
     mutable tables: |catalog|::ModuleCatalogTables;
@@ -613,8 +630,9 @@ machine check_selection(
 )
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |syntax|::parsed_text_create() {
+    crashes? Trap
+{
+    match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -638,7 +656,7 @@ machine check_selection(
             );
             |syntax|::parsed_text_release(move parsed_scratch);
         }
-    }
+    };
 }
 
 machine check_entries(
@@ -653,7 +671,8 @@ machine check_entries(
 )
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
     let left: u32 = machine_symbol(@$product_ws, "left");
     let right: u32 = machine_symbol(@$product_ws, "right");
@@ -833,14 +852,15 @@ machine run_registrations_in_workspace(
     requires pool.length > 170
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable build: Entry = create_entry();
     prepare(pool, true, 170, @mutable build, build_ws);
     let name: u32 = |symbols|::lookup_name_id(@build_ws.resolved.names, "build");
     let issuer: u32 = |symbols|::find_child_by_name_and_kind(@build_ws.resolved, |symbols|::ROOT_SYMBOL, name, |symbols|::KIND_MACHINE);
     check(issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS);
     check(build_ws.typed.selection_count == 2 && build_ws.resolved.build_plan != 0);
-    transition |installed|::allocate_session_buffers() {
+    match |installed|::allocate_session_buffers() {
         |installed|::SessionBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -870,16 +890,17 @@ machine run_registrations_in_workspace(
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_registrations_use_checked_product_requirements_in_execution_order()
     satisfies RegistrationTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "/p/build.omg/p/suite.omguse suite.omg; machine build(b: @mutable BuildPlan) { _ = b.tests.group::<|suite|::Tests::alpha>(); _ = b.tests.group::<|suite|::Tests::beta>(); }public trait Tests { machine alpha() requires 1u32 == 1u32 ensures !false reaches none terminates? blocks? suspends?; machine beta() terminates? crashes? Trap; } machine left() satisfies Tests::alpha requires true ensures true reaches none blocks? suspends? {} machine right() satisfies Tests::beta terminates? crashes? Trap { crash Trap; } machine test_helper() {} public trait Other { machine alpha(value: u32); } machine unrelated(value: u32) satisfies Other::alpha {}";
-    transition |frontend|::stage06_workspace_create() {
+    match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -888,7 +909,7 @@ public machine test_registrations_use_checked_product_requirements_in_execution_
             run_registrations_in_workspace(pool, @mutable build_ws);
             |frontend|::stage06_workspace_release(move build_ws);
         }
-    }
+    };
 }
 
 machine exercise_product_in_workspace(
@@ -904,7 +925,8 @@ machine exercise_product_in_workspace(
     requires pool.length > 170
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable product: Entry = create_entry();
     prepare(pool, false, 170, @mutable product, product_ws);
     mutable session: |installed|::Session;
@@ -1002,8 +1024,9 @@ machine exercise_product(
     requires pool.length > 170
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |frontend|::stage06_workspace_create() {
+    crashes? Trap
+{
+    match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1012,7 +1035,7 @@ machine exercise_product(
             exercise_product_in_workspace(pool, build, build_ws, @mutable product_ws, issuer, fingerprint, companion, session_buffers);
             |frontend|::stage06_workspace_release(move product_ws);
         }
-    }
+    };
 }
 
 machine run_adapter_pairs_in_workspace(
@@ -1022,7 +1045,8 @@ machine run_adapter_pairs_in_workspace(
     requires pool.length > 24
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable product: Entry = create_entry();
     prepare(pool, false, 24, @mutable product, product_ws);
     check(prepare_test_product(pool, @product.file, product_ws, @product.binding, @product.page));
@@ -1061,9 +1085,10 @@ public machine test_selected_adapter_pairs_survive_repreparation()
     satisfies RegistrationTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let pool: @[u8] = "/p/build.omg/p/suite.omgpublic data Buf { word: u64; } public trait Checks { machine live(x: @mutable Buf) crashes? Trap; } public data Fn = machine(x: @mutable Buf) crashes? Trap; public machine with_buf<const Test: Fn>() crashes? Trap { mutable x: Buf; x.word = 17; Test(@mutable x); } public machine first(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 42; } public machine second(x: @mutable Buf) satisfies Checks::live crashes? Trap { x.word = 73; } public trait Direct { machine check(); } public machine direct() satisfies Direct::check {} public machine main() {}";
-    transition |frontend|::stage06_workspace_create() {
+    match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1072,7 +1097,7 @@ public machine test_selected_adapter_pairs_survive_repreparation()
             run_adapter_pairs_in_workspace(pool, @mutable product_ws);
             |frontend|::stage06_workspace_release(move product_ws);
         }
-    }
+    };
 }
 
 // Selecting only Direct::check must not demand a specialization for
@@ -1082,7 +1107,8 @@ machine check_direct_selection(
     product: @Entry,
     product_ws: @|frontend|::Stage06Workspace
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let table: @|symbols|::ResolvedSyntaxSideTable = @product_ws.resolved;
     let owner: u32 = |symbols|::find_child_by_name_and_kind(
         table,

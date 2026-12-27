@@ -180,8 +180,9 @@ machine scan_foreign_calls_for_transport(
     index: u64
 ) -> bool8
     requires index <= calls.length
-    terminates by calls.length - index {
-    match index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match index < calls.length {
         false -> false,
         true -> {
             let count: ForeignCallReturnRow = calls[index];
@@ -197,7 +198,8 @@ machine scan_foreign_calls_for_transport(
                 false -> scan_foreign_calls_for_transport(origin_kind, origin_inst_id, origin_source_value, origin_home_id, calls, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_foreign_call_return_transport(
@@ -218,7 +220,7 @@ public machine spill_width_for_scalar_type(
     scalar_kind: u8,
     integer_bits: u16
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         scalar_kind == SCALAR_KIND_CALLABLE || scalar_kind == SCALAR_KIND_BOOLEAN || scalar_kind == SCALAR_KIND_FLOAT32 || scalar_kind == SCALAR_KIND_FLOAT64 ->
             WIDTH_WORD,
         scalar_kind == SCALAR_KIND_SIGNED_INT || scalar_kind == SCALAR_KIND_UNSIGNED_INT ->
@@ -230,7 +232,8 @@ public machine spill_width_for_scalar_type(
                 _ -> WIDTH_INVALID
             },
         _ -> WIDTH_INVALID
-    }
+    };
+    outcome
 }
 
 machine vu_err(
@@ -249,7 +252,7 @@ machine vu_err(
 public machine admit_victim_lineage_and_width(
     inp: VictimAdmissionInput
 ) -> VictimAdmissionOutcome {
-    match inp.is_foreign_return_transport {
+    let outcome: VictimAdmissionOutcome = match inp.is_foreign_return_transport {
         true -> vu_err(VU_ERR_UNSUPPORTED_VALUE),
         false -> {
             let width: u8 = spill_width_for_scalar_type(inp.scalar_kind, inp.integer_bits);
@@ -381,7 +384,8 @@ public machine admit_victim_lineage_and_width(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -411,7 +415,7 @@ public machine verify_pure_self_copy_chain(
     step0: SelfCopyStepRow,
     step1: SelfCopyStepRow
 ) -> SelfCopyChainOutcome {
-    match !step_is_valid_self_copy(step0, argument_reg, false, 0u64) {
+    let outcome: SelfCopyChainOutcome = match !step_is_valid_self_copy(step0, argument_reg, false, 0u64) {
         true -> SelfCopyChainOutcome {
                 ok: false,
                 elided_count: 0u8,
@@ -442,7 +446,8 @@ public machine verify_pure_self_copy_chain(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -467,8 +472,9 @@ machine find_last_def_before(
 ) -> u64
     requires upper <= insts.length
     ensures result == 18446744073709551615u64 || result < upper
-    terminates by upper {
-    match upper == 0u64 {
+    terminates by upper
+{
+    let outcome: u64 = match upper == 0u64 {
         true -> 18446744073709551615u64,
         false -> {
             let position: u64 = upper - 1u64;
@@ -479,7 +485,8 @@ machine find_last_def_before(
                 false -> find_last_def_before(insts, position, register)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_preserve_spill_slot(
@@ -490,15 +497,17 @@ machine all_preserve_spill_slot(
 ) -> bool8
     requires end <= insts.length
     requires index <= end
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> true,
         true ->
             match preserves_spill_slot(insts[index], spill_slot_id) {
                 false -> false,
                 true -> all_preserve_spill_slot(insts, index + 1u64, end, spill_slot_id)
             }
-    }
+    };
+    outcome
 }
 
 data StoreSearchHit [copy] {
@@ -515,8 +524,9 @@ machine find_preceding_spill_store(
 ) -> StoreSearchHit
     requires remaining <= insts.length
     ensures !result.found || result.store_pos < remaining
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: StoreSearchHit = match remaining == 0u64 {
         true -> StoreSearchHit { found: false, store_pos: 0u64, stored_reg: 0u32 },
         false -> {
             let position: u64 = remaining - 1u64;
@@ -534,7 +544,8 @@ machine find_preceding_spill_store(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unwrap_local_spill_step(
@@ -543,9 +554,10 @@ machine unwrap_local_spill_step(
     register: u32
 ) -> u32
     requires upper <= insts.length
-    terminates by upper {
+    terminates by upper
+{
     let load_pos: u64 = find_last_def_before(insts, upper, register);
-    match load_pos == 18446744073709551615u64 {
+    let outcome: u32 = match load_pos == 18446744073709551615u64 {
         true -> register,
         false -> {
             let load: SpillUnwrapInstRow = insts[load_pos];
@@ -596,7 +608,8 @@ machine unwrap_local_spill_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unwrap_local_spill_reload(
@@ -614,7 +627,7 @@ public machine case_payload_sign_extension(
     scalar_kind: u8,
     integer_bits: u16
 ) -> u8 {
-    match scalar_kind == SCALAR_KIND_SIGNED_INT {
+    let outcome: u8 = match scalar_kind == SCALAR_KIND_SIGNED_INT {
         false -> SIGN_EXT_NONE,
         true ->
             match {
@@ -623,7 +636,8 @@ public machine case_payload_sign_extension(
                 integer_bits == 32u16 -> SIGN_EXT_I32,
                 _ -> SIGN_EXT_NONE
             }
-    }
+    };
+    outcome
 }
 
 public machine case_payload_load_width(
@@ -649,7 +663,7 @@ public machine case_payload_load_width(
     };
     let matches_load: bool8 = (expected == 1u32 && load_inst_kind == INST_LOAD8) || (expected == 2u32 && load_inst_kind == INST_LOAD16) || (expected == 4u32
         && load_inst_kind == INST_LOAD32) || (expected == 8u32 && load_inst_kind == INST_LOAD64);
-    match matches_load {
+    transition matches_load {
         true -> CasePayloadLoadOutcome {
                 valid: true,
                 expected_bytes: expected,

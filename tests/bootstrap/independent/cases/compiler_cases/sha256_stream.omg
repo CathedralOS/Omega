@@ -112,7 +112,14 @@ machine compress_block(
         requires word_index <= 16u64
         terminates by 16u64 - word_index {
         transition word_index < 16u64 {
-            true -> {
+            true -> load_words_advance(state, word_index),
+            false -> {}
+        }
+
+        machine load_words_advance(state: @mutable Sha256Stream, word_index: u64)
+        requires word_index <= 16u64
+        terminates by 16u64 - word_index
+            requires word_index < 16u64 {
                 let offset0: u64 = word_index * 4u64;
                 let offset1: u64 = offset0 +| 1u64;
                 let offset2: u64 = offset0 +| 2u64;
@@ -122,9 +129,7 @@ machine compress_block(
                 transition {
                     _ -> load_words(state, word_index + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine extend_words(
@@ -134,7 +139,14 @@ machine compress_block(
         requires word_index >= 16u64 && word_index <= 64u64
         terminates by 64u64 - word_index {
         transition word_index < 64u64 {
-            true -> {
+            true -> extend_words_advance(state, word_index),
+            false -> {}
+        }
+
+        machine extend_words_advance(state: @mutable Sha256Stream, word_index: u64)
+        requires word_index >= 16u64 && word_index <= 64u64
+        terminates by 64u64 - word_index
+            requires word_index < 64u64 {
                 let slot_m16: u64 = word_index - 16u64;
                 let slot_m15: u64 = word_index - 15u64;
                 let slot_m7: u64 = word_index - 7u64;
@@ -147,9 +159,7 @@ machine compress_block(
                 transition {
                     _ -> extend_words(state, word_index + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine run_rounds(
@@ -167,7 +177,14 @@ machine compress_block(
         requires round_index <= 64u64
         terminates by 64u64 - round_index {
         transition round_index < 64u64 {
-            true -> {
+            true -> run_rounds_advance(state, round_index, state_a, state_b, state_c, state_d, state_e, state_f, state_g, state_h),
+            false -> run_rounds_finish(state, round_index, state_a, state_b, state_c, state_d, state_e, state_f, state_g, state_h)
+        }
+
+        machine run_rounds_advance(state: @mutable Sha256Stream, round_index: u64, state_a: u32 in |numeric_policy|::Wrapping, state_b: u32 in |numeric_policy|::Wrapping, state_c: u32 in |numeric_policy|::Wrapping, state_d: u32 in |numeric_policy|::Wrapping, state_e: u32 in |numeric_policy|::Wrapping, state_f: u32 in |numeric_policy|::Wrapping, state_g: u32 in |numeric_policy|::Wrapping, state_h: u32 in |numeric_policy|::Wrapping)
+        requires round_index <= 64u64
+        terminates by 64u64 - round_index
+            requires round_index < 64u64 {
                 let sigma_one: u32 in |numeric_policy|::Wrapping = ((state_e >> 6) | (state_e << 26)) ^ ((state_e >> 11) | (state_e << 21)) ^ ((state_e >> 25) | (state_e << 7));
                 let choose: u32 in |numeric_policy|::Wrapping = state_g ^ (state_e & (state_f ^ state_g));
                 let round_constant: u32 in |numeric_policy|::Wrapping = sha256_round_k(round_index);
@@ -178,8 +195,12 @@ machine compress_block(
                 transition {
                     _ -> run_rounds(state, round_index + 1u64, temp_one + temp_two, state_a, state_b, state_c, state_d + temp_one, state_e, state_f, state_g)
                 }
-            },
-            false -> {
+            }
+
+        machine run_rounds_finish(state: @mutable Sha256Stream, round_index: u64, state_a: u32 in |numeric_policy|::Wrapping, state_b: u32 in |numeric_policy|::Wrapping, state_c: u32 in |numeric_policy|::Wrapping, state_d: u32 in |numeric_policy|::Wrapping, state_e: u32 in |numeric_policy|::Wrapping, state_f: u32 in |numeric_policy|::Wrapping, state_g: u32 in |numeric_policy|::Wrapping, state_h: u32 in |numeric_policy|::Wrapping)
+        requires round_index <= 64u64
+        terminates by 64u64 - round_index
+            requires round_index >= 64u64 {
                 state.hash_state[0] = state.hash_state[0] + state_a;
                 state.hash_state[1] = state.hash_state[1] + state_b;
                 state.hash_state[2] = state.hash_state[2] + state_c;
@@ -189,7 +210,6 @@ machine compress_block(
                 state.hash_state[6] = state.hash_state[6] + state_g;
                 state.hash_state[7] = state.hash_state[7] + state_h;
             }
-        }
     }
 }
 
@@ -223,14 +243,19 @@ machine zero_block_range(
     requires cursor <= limit && limit <= 64u64
     terminates by limit - cursor {
     transition cursor < limit {
-        true -> {
+        true -> zero_block_range_advance(state, cursor, limit),
+        false -> {}
+    }
+
+    machine zero_block_range_advance(state: @mutable Sha256Stream, cursor: u64, limit: u64)
+    requires cursor <= limit && limit <= 64u64
+    terminates by limit - cursor
+        requires cursor < limit {
             state.block[cursor] = 0u8;
             transition {
                 _ -> zero_block_range(state, cursor + 1u64, limit)
             }
-        },
-        false -> {}
-    }
+        }
 }
 
 machine stage_direct_block(
@@ -242,20 +267,31 @@ machine stage_direct_block(
     requires slot_index <= 64u64 && bytes.length >= 64u64 && base_offset <= bytes.length - 64u64
     terminates by 64u64 - slot_index {
     transition slot_index < 64u64 {
-        true -> {
+        true -> stage_direct_block_advance(state, bytes, base_offset, slot_index),
+        false -> {}
+    }
+
+    machine stage_direct_block_advance(state: @mutable Sha256Stream, bytes: @[u8], base_offset: u64, slot_index: u64)
+    requires slot_index <= 64u64 && bytes.length >= 64u64 && base_offset <= bytes.length - 64u64
+    terminates by 64u64 - slot_index
+        requires slot_index < 64u64 {
             let source_index: u64 = base_offset +| slot_index;
             transition source_index < bytes.length {
-                true -> {
+                true -> stage_direct_block_step_2(state, bytes, base_offset, slot_index, source_index),
+                false -> {}
+            }
+
+            machine stage_direct_block_step_2(state: @mutable Sha256Stream, bytes: @[u8], base_offset: u64, slot_index: u64, source_index: u64)
+    requires slot_index <= 64u64 && bytes.length >= 64u64 && base_offset <= bytes.length - 64u64
+    terminates by 64u64 - slot_index
+        requires slot_index < 64u64
+                requires source_index < bytes.length {
                     state.block[slot_index] = bytes[source_index];
                     transition {
                         _ -> stage_direct_block(state, bytes, base_offset, slot_index + 1u64)
                     }
-                },
-                false -> {}
-            }
-        },
-        false -> {}
-    }
+                }
+        }
 }
 
 public machine sha256_update(
@@ -272,55 +308,95 @@ public machine sha256_update(
         requires offset <= bytes.length
         terminates by bytes.length - offset {
         transition offset < bytes.length {
-            true -> {
+            true -> feed_advance(state, bytes, offset),
+            false -> {}
+        }
+
+        machine feed_advance(state: @mutable Sha256Stream, bytes: @[u8], offset: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length {
                 transition state.block_length == 0u64 && bytes.length - offset >= 64u64 {
-                    true -> {
-                        let base_limit: u64 = bytes.length - 64u64;
-                        transition bytes.length >= 64u64 && offset <= base_limit {
-                            true -> {
-                                stage_direct_block(state, bytes, offset, 0u64);
-                                compress_block(state);
-                                state.total_bytes = state.total_bytes + 64u64;
-                                transition {
-                                    _ -> feed(state, bytes, offset + 64u64)
-                                }
-                            },
-                            false -> {}
-                        }
-                    },
-                    false -> {
+                    true -> feed_step_2(state, bytes, offset),
+                    false -> feed_step_3(state, bytes, offset)
+                }
+
+                machine feed_step_2(state: @mutable Sha256Stream, bytes: @[u8], offset: u64)
+                    requires offset < bytes.length
+                    requires state.block_length == 0u64 && bytes.length - offset >= 64u64
+                    terminates by bytes.length - offset {
+                    stage_direct_block(state, bytes, offset, 0u64);
+                    compress_block(state);
+                    state.total_bytes = state.total_bytes + 64u64;
+                    transition {
+                        _ -> feed(state, bytes, offset + 64u64)
+                    }
+                }
+
+                machine feed_step_3(state: @mutable Sha256Stream, bytes: @[u8], offset: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length
+                    requires !(state.block_length == 0u64 && bytes.length - offset >= 64u64) {
                         let slot: u64 = state.block_length;
                         transition slot < 64u64 {
-                            true -> {
+                            true -> feed_step_4(state, bytes, offset, slot),
+                            false -> feed_step_5(state, bytes, offset, slot)
+                        }
+
+                        machine feed_step_4(state: @mutable Sha256Stream, bytes: @[u8], offset: u64, slot: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length
+                    requires !(state.block_length == 0u64 && bytes.length - offset >= 64u64)
+                            requires slot < 64u64 {
                                 state.block[slot] = bytes[offset];
                                 state.total_bytes = state.total_bytes + 1u64;
                                 let next_length: u64 = slot + 1u64;
                                 transition next_length == 64u64 {
-                                    true -> {
+                                    true -> feed_step_6(state, bytes, offset, slot, next_length),
+                                    false -> feed_step_7(state, bytes, offset, slot, next_length)
+                                }
+
+                                machine feed_step_6(state: @mutable Sha256Stream, bytes: @[u8], offset: u64, slot: u64, next_length: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length
+                    requires !(state.block_length == 0u64 && bytes.length - offset >= 64u64)
+                            requires slot < 64u64
+                                    requires next_length == 64u64 {
                                         state.block_length = 0u64;
                                         compress_block(state);
                                         transition {
                                             _ -> feed(state, bytes, offset + 1u64)
                                         }
-                                    },
-                                    false -> {
+                                    }
+
+                                machine feed_step_7(state: @mutable Sha256Stream, bytes: @[u8], offset: u64, slot: u64, next_length: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length
+                    requires !(state.block_length == 0u64 && bytes.length - offset >= 64u64)
+                            requires slot < 64u64
+                                    requires next_length != 64u64 {
                                         state.block_length = next_length;
                                         transition {
                                             _ -> feed(state, bytes, offset + 1u64)
                                         }
                                     }
-                                }
-                            },
-                            false -> {
+                            }
+
+                        machine feed_step_5(state: @mutable Sha256Stream, bytes: @[u8], offset: u64, slot: u64)
+        requires offset <= bytes.length
+        terminates by bytes.length - offset
+            requires offset < bytes.length
+                    requires !(state.block_length == 0u64 && bytes.length - offset >= 64u64)
+                            requires slot >= 64u64 {
                                 // Defensive reset if called with an uninitialized struct.
                                 state.block_length = 0u64;
                             }
-                        }
                     }
-                }
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -331,7 +407,14 @@ machine serialize_digest_words(
     requires word_index <= 8u64
     terminates by 8u64 - word_index {
     transition word_index < 8u64 {
-        true -> {
+        true -> serialize_digest_words_advance(state, word_index),
+        false -> {}
+    }
+
+    machine serialize_digest_words_advance(state: @mutable Sha256Stream, word_index: u64)
+    requires word_index <= 8u64
+    terminates by 8u64 - word_index
+        requires word_index < 8u64 {
             let word_value: u32 in |numeric_policy|::Wrapping = state.hash_state[word_index];
             let base_out: u64 = word_index * 4u64;
             let out_one: u64 = base_out +| 1u64;
@@ -344,9 +427,7 @@ machine serialize_digest_words(
             transition {
                 _ -> serialize_digest_words(state, word_index + 1u64)
             }
-        },
-        false -> {}
-    }
+        }
 }
 
 public machine sha256_finish(
@@ -354,7 +435,7 @@ public machine sha256_finish(
 ) {
     let bit_length: u64 in |numeric_policy|::Wrapping = state.total_bytes * 8u64;
     let initial_length: u64 = state.block_length;
-    transition initial_length < 64u64 {
+    match initial_length < 64u64 {
         true -> {
             state.block[initial_length] = 0x80u8;
             let after_marker: u64 = initial_length + 1u64;
@@ -375,14 +456,14 @@ public machine sha256_finish(
             // Unreachable invariant breach; clear output bytes rather than returning stale state.
             zero_digest(state, 0u64);
         }
-    }
+    };
 
     machine pad_tail(
         state: @mutable Sha256Stream,
         after_marker: u64
     )
         requires after_marker <= 64u64 {
-        transition after_marker <= 56u64 {
+        match after_marker <= 56u64 {
             true -> {
                 zero_block_range(state, after_marker, 56u64);
             },
@@ -391,7 +472,7 @@ public machine sha256_finish(
                 compress_block(state);
                 zero_block_range(state, 0u64, 56u64);
             }
-        }
+        };
     }
 
     machine zero_digest(
@@ -401,14 +482,19 @@ public machine sha256_finish(
         requires digest_index <= 32u64
         terminates by 32u64 - digest_index {
         transition digest_index < 32u64 {
-            true -> {
+            true -> zero_digest_advance(state, digest_index),
+            false -> {}
+        }
+
+        machine zero_digest_advance(state: @mutable Sha256Stream, digest_index: u64)
+        requires digest_index <= 32u64
+        terminates by 32u64 - digest_index
+            requires digest_index < 32u64 {
                 state.out32[digest_index] = 0u8;
                 transition {
                     _ -> zero_digest(state, digest_index + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -429,14 +515,19 @@ public machine sha256_digest_slice(
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
-            true -> {
+            true -> copy_out_advance(state, out32, byte_index),
+            false -> {}
+        }
+
+        machine copy_out_advance(state: @Sha256Stream, out32: @mutable [u8; 32], byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+            requires byte_index < 32u64 {
                 out32[byte_index] = state.out32[byte_index];
                 transition {
                     _ -> copy_out(state, out32, byte_index + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -465,7 +556,14 @@ public machine digest_to_lower_hex(
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
-            true -> {
+            true -> encode_loop_advance(digest, out_hex, byte_index),
+            false -> {}
+        }
+
+        machine encode_loop_advance(digest: @[u8; 32], out_hex: @mutable [u8; 64], byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+            requires byte_index < 32u64 {
                 let byte_value: u8 = digest[byte_index];
                 let high_slot: u64 = byte_index * 2u64;
                 let low_slot: u64 = high_slot +| 1u64;
@@ -474,9 +572,7 @@ public machine digest_to_lower_hex(
                 transition {
                     _ -> encode_loop(digest, out_hex, byte_index + 1u64)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -516,7 +612,14 @@ public machine is_lower_hex_64(
         requires text.length == 64u64 && offset <= 64u64
         terminates by 64u64 - offset {
         transition offset < 64u64 {
-            true -> {
+            true -> scan_advance(text, offset),
+            false -> true
+        }
+
+        machine scan_advance(text: @[u8], offset: u64) -> bool8
+        requires text.length == 64u64 && offset <= 64u64
+        terminates by 64u64 - offset
+            requires offset < 64u64 {
                 let byte_value: u8 = text[offset];
                 let is_digit: bool8 = byte_value >= 48u8 && byte_value <= 57u8;
                 let is_hex_lower: bool8 = byte_value >= 97u8 && byte_value <= 102u8;
@@ -524,9 +627,7 @@ public machine is_lower_hex_64(
                     true -> scan(text, offset + 1u64),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }
 
@@ -544,13 +645,18 @@ public machine digests_equal(
         requires offset <= 32u64
         terminates by 32u64 - offset {
         transition offset < 32u64 {
-            true -> {
+            true -> scan_advance(left, right, offset),
+            false -> true
+        }
+
+        machine scan_advance(left: @[u8; 32], right: @[u8; 32], offset: u64) -> bool8
+        requires offset <= 32u64
+        terminates by 32u64 - offset
+            requires offset < 32u64 {
                 transition left[offset] == right[offset] {
                     true -> scan(left, right, offset + 1u64),
                     false -> false
                 }
-            },
-            false -> true
-        }
+            }
     }
 }

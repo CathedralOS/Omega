@@ -67,7 +67,7 @@ public machine emit_wide_bitwise_binary(
 ) -> bool8 {
     let left_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, left);
     let right_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, right);
-    match !left_def.found || !right_def.found {
+    let outcome: bool8 = match !left_def.found || !right_def.found {
         true -> {
             |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
             false
@@ -112,7 +112,8 @@ public machine emit_wide_bitwise_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_wide_bitwise_not(
@@ -125,7 +126,7 @@ public machine emit_wide_bitwise_not(
     result_spec: |wl_core|::WideResultSpec
 ) -> bool8 {
     let operand_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, operand);
-    match !operand_def.found {
+    let outcome: bool8 = match !operand_def.found {
         true -> {
             |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
             false
@@ -155,7 +156,8 @@ public machine emit_wide_bitwise_not(
             |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, result_spec.bit_width, result_spec.signed);
             state.ok
         }
-    }
+    };
+    outcome
 }
 
 machine emit_negate_in_place(
@@ -233,7 +235,7 @@ machine emit_multiply_u64_wide(
 machine is_pair_extension_signed(
     extension: |wl_core|::WidePairExtension
 ) -> bool8 {
-    match extension {
+    transition extension {
         |wl_core|::WidePairExtension::Signed -> true,
         |wl_core|::WidePairExtension::Unsigned -> false,
         |wl_core|::WidePairExtension::None -> false
@@ -243,7 +245,7 @@ machine is_pair_extension_signed(
 machine is_pair_extension_unsigned(
     extension: |wl_core|::WidePairExtension
 ) -> bool8 {
-    match extension {
+    transition extension {
         |wl_core|::WidePairExtension::Unsigned -> true,
         |wl_core|::WidePairExtension::Signed -> false,
         |wl_core|::WidePairExtension::None -> false
@@ -265,7 +267,7 @@ public machine emit_wide_div_rem(
     let dividend_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, left);
     let divisor_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, right);
     let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
-    match !dividend_def.found || !divisor_def.found || limb_count == 0u64 || result_spec.bit_width == 0u64 {
+    let outcome: bool8 = match !dividend_def.found || !divisor_def.found || limb_count == 0u64 || result_spec.bit_width == 0u64 {
         true -> {
             |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
             false
@@ -733,7 +735,8 @@ public machine emit_wide_div_rem(
             |wl_core|::push_wide_def(state, wide_defs, result_spec.value_id, dst_slot, bit_width, result_spec.signed);
             state.ok
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -750,7 +753,8 @@ machine emit_barrett_fold(
     divisor: u64
 ) -> u64
     requires radix > 0u64
-    requires divisor > 0u64 {
+    requires divisor > 0u64
+{
     let low_mask: u64 = |wl_core|::emit_const_u64(state, insts, registers, radix - 1u64);
     let low_part: u64 = |wl_core|::emit_binary_i64(state, insts, registers, |wl_core|::WideInstKind::BitwiseAndI64, value_reg, low_mask);
     let shift_reg: u64 = |wl_core|::emit_const_u64(state, insts, registers, shift_bits);
@@ -767,7 +771,7 @@ public machine emit_u64_mod_width(
     input: u64,
     divisor: u64
 ) -> u64 {
-    match divisor < 65u64 || divisor > 4096u64 {
+    let outcome: u64 = match divisor < 65u64 || divisor > 4096u64 {
         true -> {
             |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
             0u64
@@ -839,5 +843,6 @@ public machine emit_u64_mod_width(
                     |wl_core|::emit_binary_i64(state, insts, registers, |wl_core|::WideInstKind::WrappingSubtractI64, approx_remainder, correction_subtrahend)
                 }
             }
-    }
+    };
+    outcome
 }

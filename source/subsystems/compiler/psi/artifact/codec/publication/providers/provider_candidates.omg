@@ -60,7 +60,7 @@ public machine write(
     ceiling: @[u64]
 ) -> bool8 {
     let present: bool8 = |publication|::digest_is_nonzero(package);
-    transition {
+    let outcome: bool8 = match {
         keys.requirement == 0 || keys.source_requirement == 0 || keys.application == 0 -> false,
         keys.provider == 0 || keys.declaration == 0 || keys.callable == 0 || keys.source_candidate == 0 -> false,
         |wire|::write_id(writer, output, row.boundary) != |codec|::CODEC_OK -> false,
@@ -81,7 +81,8 @@ public machine write(
         !positions(writer, output, parameters.length, 0) -> false,
         |calling|::write_domain_req_list(writer, output, domains) != |codec|::CODEC_OK -> false,
         _ -> |wire|::write_ids(writer, output, ceiling) == |codec|::CODEC_OK
-    }
+    };
+    outcome
 }
 
 machine positions(
@@ -91,12 +92,14 @@ machine positions(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         index > 4294967295u64 -> false,
         |wire|::write_u32(writer, output, index as u32) != |codec|::CODEC_OK -> false,
         |wire|::write_u32(writer, output, index as u32) != |codec|::CODEC_OK -> false,
         _ -> positions(writer, output, count, index + 1)
-    }
+    };
+    outcome
 }

@@ -8,5 +8,5 @@ machine check_scan(acc: Scan) -> u64
 
 public machine main() -> u8 {
     let v: u64 = check_scan(Scan { count: 3u64, tag: 1u32 });
-    match v == 3u64 { true -> 42u8, false -> 1u8 }
+    transition v == 3u64 { true -> 42u8, false -> 1u8 }
 }

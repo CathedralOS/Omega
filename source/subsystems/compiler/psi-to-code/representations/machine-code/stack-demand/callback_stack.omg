@@ -60,19 +60,20 @@ machine sift(
     count: u64
 )
     requires count <= keys.length && root < count
-    terminates by count - root {
-    transition {
+    terminates by count - root
+{
+    match {
         root >= count / 2 || root > 9223372036854775806u64 -> {},
         _ -> {
             let left: u64 = root * 2 + 1;
             let right: u64 = left + 1;
-            transition left < count && root < left {
+            match left < count && root < left {
                 true -> {
                     let child: u64 = match right < count && less(keys[left], keys[right]) {
                         true -> right,
                         false -> left
                     };
-                    transition child > root && child < count && less(keys[root], keys[child]) {
+                    match child > root && child < count && less(keys[root], keys[child]) {
                         true -> {
                             let temporary: Key = keys[root];
                             keys[root] = keys[child];
@@ -85,7 +86,7 @@ machine sift(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine heapify(
@@ -94,14 +95,15 @@ machine heapify(
     cursor: u64
 )
     requires cursor <= count && count <= keys.length
-    terminates by cursor {
-    transition cursor > 0 {
+    terminates by cursor
+{
+    match cursor > 0 {
         true -> {
             sift(keys, cursor - 1, count);
             heapify(keys, count, cursor - 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract(
@@ -109,8 +111,9 @@ machine extract(
     count: u64
 )
     requires count <= keys.length
-    terminates by count {
-    transition count > 1 {
+    terminates by count
+{
+    match count > 1 {
         true -> {
             let last: u64 = count - 1;
             let temporary: Key = keys[0];
@@ -120,14 +123,15 @@ machine extract(
             extract(keys, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort(
     keys: @mutable [Key],
     count: u64
 )
-    requires count <= keys.length {
+    requires count <= keys.length
+{
     heapify(keys, count, count / 2);
     extract(keys, count);
 }
@@ -143,7 +147,8 @@ machine ordered(
     index: u64
 ) -> bool8
     requires index <= bodies.length && index > 0
-    terminates by bodies.length - index {
+    terminates by bodies.length - index
+{
     transition {
         index == bodies.length -> true,
         index > 1 && bodies[index].identity < bodies[index - 1].identity -> false,
@@ -157,14 +162,15 @@ machine index_roster(
     entry_index: u64
 )
     requires entry_index <= bodies.length && bodies.length <= index.length
-    terminates by bodies.length - entry_index {
-    transition entry_index < bodies.length {
+    terminates by bodies.length - entry_index
+{
+    match entry_index < bodies.length {
         true -> {
             index[entry_index] = Key { identity: bodies[entry_index].identity, row: entry_index };
             index_roster(bodies, index, entry_index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine find(
@@ -176,8 +182,9 @@ machine find(
     hi: u64
 ) -> u64
     requires lo <= hi && hi <= bodies.length && (mode != INDEXED || bodies.length <= index.length)
-    terminates by hi - lo {
-    transition {
+    terminates by hi - lo
+{
+    let outcome: u64 = match {
         lo == hi -> {
             match {
                 lo >= bodies.length -> 0,
@@ -197,7 +204,7 @@ machine find(
             },
         _ -> {
             let mid: u64 = lo + (hi - lo) / 2;
-            transition {
+            match {
                 mid < lo || mid >= hi -> 0,
                 _ -> {
                     let key: u64 = match mode == INDEXED {
@@ -211,7 +218,8 @@ machine find(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare(
@@ -221,19 +229,21 @@ machine prepare(
     steps: u64
 ) -> u64
     requires index <= bodies.length && bodies.length <= visits.length
-    terminates by bodies.length - index {
-    transition {
+    terminates by bodies.length - index
+{
+    let outcome: u64 = match {
         index == bodies.length -> steps,
         _ -> {
             visits[index] = Visit { state: UNSEEN, .. };
             let span: Span = bodies[index].callbacks;
             let next: u64 = steps +% (span.end -| span.start);
-            transition {
+            match {
                 next < steps -> 0,
                 _ -> prepare(bodies, visits, index + 1, next)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_children(
@@ -247,15 +257,17 @@ machine collect_children(
 ) -> bool8
     requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length)
     requires entry_index <= ids.length && ids.length <= children.length
-    terminates by ids.length - entry_index {
-    transition {
+    terminates by ids.length - entry_index
+{
+    let outcome: bool8 = match {
         entry_index == ids.length -> sorted,
         _ -> {
             let row: u64 = find(bodies, index, mode, ids[entry_index], 1, bodies.length);
             children[entry_index] = Key { identity: ids[entry_index], row: row };
             collect_children(bodies, index, mode, ids, children, entry_index + 1, sorted && (entry_index == 0 || ids[entry_index - 1] <= ids[entry_index]))
         }
-    }
+    };
+    outcome
 }
 
 // Project only this caller's direct children. Stack analysis performs its
@@ -268,13 +280,14 @@ machine project(
     used: u64
 ) -> u64
     requires index <= keys.length && used <= index
-    terminates by keys.length - index {
-    transition {
+    terminates by keys.length - index
+{
+    let outcome: u64 = match {
         index == keys.length -> used,
         index > 0 && keys[index - 1].identity == keys[index].identity -> project(keys, visits, rows, index + 1, used),
         _ -> {
             let child: u64 = keys[index].row;
-            transition {
+            match {
                 child == 0 || child >= visits.length || visits[child].state != FINISHED || used >= rows.length -> 18446744073709551615u64,
                 _ -> {
                     rows[used] = visits[child].completed;
@@ -282,7 +295,8 @@ machine project(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure(
@@ -304,12 +318,13 @@ machine measure(
     body: Body,
     is_root: bool8
 ) -> Result
-    requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length) {
+    requires bodies.length > 0 && (mode != INDEXED || bodies.length <= index.length)
+{
     let field_value: Span = body.functions;
     let third: Span = body.calls;
     let first_value: Span = body.foreign_calls;
     let element: Span = body.callbacks;
-    transition {
+    let outcome: Result = match {
         field_value.start > field_value.end || field_value.end > functions.length || third.start > third.end || third.end > calls.length || first_value.start > first_value.end || first_value.end > foreign_calls.length || element.start > element.end || element.end > callbacks.length ->
             Result::InvalidSpan,
         element.end - element.start > children.length -> Result::Capacity,
@@ -321,7 +336,7 @@ machine measure(
                 false -> sort(children, ids.length)
             };
             let count: u64 = project(@children[..ids.length], visits, rows, 0, 0);
-            transition {
+            match {
                 count > rows.length -> Result::Capacity,
                 _ -> {
                     let entry: |demand|::StackEntry = match is_root {
@@ -342,7 +357,7 @@ machine measure(
                         peak_path,
                         contributors
                     );
-                    transition {
+                    match {
                         peak.status != |demand|::ERR_OK -> Result::BodyError { value: peak },
                         is_root -> Result::Measured { value: peak },
                         _ -> {
@@ -356,7 +371,8 @@ machine measure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Finishing each body before reading its caller's next edge preserves the
@@ -382,24 +398,25 @@ machine walk(
 ) -> Result
     requires bodies.length > 0 && bodies.length <= visits.length
     requires mode != INDEXED || bodies.length <= index.length
-    terminates by steps {
-    transition {
+    terminates by steps
+{
+    let outcome: Result = match {
         steps == 0 || depth >= bodies.length -> Result::Capacity,
         _ -> {
             let node: u64 = visits[depth].frame_body;
             let cursor: u64 = visits[depth].frame_next;
-            transition {
+            match {
                 node >= bodies.length -> Result::InvalidSpan,
                 _ -> {
                     let body: Body = bodies[node];
                     let edges: Span = body.callbacks;
-                    transition {
+                    match {
                         cursor < edges.start || cursor > edges.end || edges.end > callbacks.length -> Result::InvalidSpan,
                         cursor < edges.end && cursor < callbacks.length -> {
                             let id: u64 = callbacks[cursor];
                             let child: u64 = find(bodies, index, mode, id, 1, bodies.length);
                             visits[depth].frame_next = cursor + 1;
-                            transition {
+                            match {
                                 child == 0 || child >= bodies.length -> Result::MissingBody { identity: id },
                                 visits[child].state == VISITING -> Result::Cycle { machine_id: bodies[child].primary },
                                 visits[child].state == FINISHED ->
@@ -471,7 +488,7 @@ machine walk(
                             );
                             match result {
                                 Result::Measured { value } -> {
-                                    transition {
+                                    match {
                                         depth == 0 -> result,
                                         _ -> {
                                             visits[node].completed = |ps|::PrivateDemandEntry {
@@ -512,7 +529,8 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // One visit per body. Only an unsorted large roster needs an index.
@@ -534,7 +552,7 @@ public machine derive(
     peak_path: @mutable [u64],
     contributors: @mutable [u64]
 ) -> Result {
-    transition {
+    let outcome: Result = match {
         bodies.length == 0 -> Result::InvalidSpan,
         bodies.length > visits.length -> Result::Capacity,
         _ -> {
@@ -544,7 +562,7 @@ public machine derive(
                 _ -> INDEXED
             };
             let steps: u64 = prepare(bodies, visits, 0, bodies.length);
-            transition {
+            match {
                 steps == 0 || (mode == INDEXED && bodies.length > index.length) -> Result::Capacity,
                 _ -> {
                     match mode == INDEXED && bodies.length <= index.length {
@@ -579,5 +597,6 @@ public machine derive(
                 }
             }
         }
-    }
+    };
+    outcome
 }

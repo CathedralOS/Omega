@@ -10,10 +10,11 @@ requires start <= end, end <= src.length terminates? {
 machine scan_exp(src: @[u8], start: u64, idx: u64) -> u8
 requires start <= idx, idx < src.length terminates? {
     let c: u8 = src[idx];
-    transition {
+    let outcome: u8 = match {
         (c == 101 || c == 69) && is_plain(src, idx) && idx + 1 < src.length && (src[idx + 1] == 43 || src[idx + 1] == 45) -> take_end(src, start, idx + 2),
         _ -> 1
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 terminates? {

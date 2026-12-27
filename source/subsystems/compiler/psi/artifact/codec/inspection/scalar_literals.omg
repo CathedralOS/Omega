@@ -32,12 +32,13 @@ public machine build(
         true -> operation_count * 2 + 1,
         false -> capacity
     };
-    transition {
+    let outcome: Index = match {
         starts.length != counts.length || slots == 0 || slots > 4294967295 -> Index { .. },
         !clear(storage, slots) -> Index { .. },
         !index_blocks(semantic, starts, counts, 0, storage, slots) -> Index { .. },
         _ -> Index { slots: slots }
-    }
+    };
+    outcome
 }
 
 machine clear(
@@ -45,18 +46,20 @@ machine clear(
     remaining: u64
 ) -> bool8
     requires remaining <= 4294967295
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let slot: u64 = remaining - 1;
             let written: |bytes|::WriteResult = |bytes|::write_u32(storage, slot * 4, 0);
-            transition written.ok {
+            match written.ok {
                 false -> false,
                 true -> clear(storage, slot)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_blocks(
@@ -68,17 +71,19 @@ machine index_blocks(
     slots: u64
 ) -> bool8
     requires block <= starts.length, counts.length == starts.length, slots > 0, slots <= 4294967295
-    terminates by starts.length - block {
-    transition block == starts.length {
+    terminates by starts.length - block
+{
+    let outcome: bool8 = match block == starts.length {
         true -> true,
         false -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: starts[block] };
-            transition index_operations(@mutable reader, semantic, counts[block], storage, slots) {
+            match index_operations(@mutable reader, semantic, counts[block], storage, slots) {
                 false -> false,
                 true -> index_blocks(semantic, starts, counts, block + 1, storage, slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_operations(
@@ -89,20 +94,22 @@ machine index_operations(
     slots: u64
 ) -> bool8
     requires slots > 0, slots <= 4294967295
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let start: u64 = reader.offset;
             let operation: |rows|::Operation = |rows|::read_operation(reader, semantic);
             let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
-            transition {
+            match {
                 operation.identity == 0 || start >= 4294967295 -> false,
                 literal.sign_tag == 2 && literal.high == 0 && !insert(storage, slots, operation.scalar.identity % slots, (start + 1) as u32, slots) -> false,
                 _ -> index_operations(reader, semantic, remaining - 1, storage, slots)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine next_slot(
@@ -110,8 +117,9 @@ machine next_slot(
     slots: u64
 ) -> u64
     requires slot < slots
-    ensures result < slots {
-    match slot + 1 == slots {
+    ensures result < slots
+{
+    transition slot + 1 == slots {
         true -> 0,
         false -> slot + 1
     }
@@ -125,12 +133,14 @@ machine insert(
     remaining: u64
 ) -> bool8
     requires slot < slots, slots <= 4294967295
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> false,
         |bytes|::u32_at(@storage[..], slot * 4).value == 0 -> |bytes|::write_u32(storage, slot * 4, position).ok,
         _ -> insert(storage, slots, next_slot(slot, slots), position, remaining - 1)
-    }
+    };
+    outcome
 }
 
 public machine lookup(
@@ -153,14 +163,15 @@ public machine lookup(
         remaining: u64
     ) -> Literal
         requires slot < slots, slots <= 4294967295
-        terminates by remaining {
+        terminates by remaining
+    {
         let position: u64 = |bytes|::u32_at(storage, slot * 4).value as u64;
-        transition remaining == 0 || position == 0 {
+        let outcome: Literal = match remaining == 0 || position == 0 {
             true -> Literal { .. },
             false -> {
                 mutable reader: |wire|::WireReader = |wire|::WireReader { offset: position - 1 };
                 let operation: |rows|::Operation = |rows|::read_operation(@mutable reader, semantic);
-                transition operation.scalar.identity == identity {
+                match operation.scalar.identity == identity {
                     true -> {
                         let literal: |integer_values|::IntegerValue = |rows|::scalar_literal(operation, semantic);
                         match literal.sign_tag == 2 && literal.high == 0 {
@@ -171,6 +182,7 @@ public machine lookup(
                     false -> probe(semantic, storage, slots, identity, next_slot(slot, slots), remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }

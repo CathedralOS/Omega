@@ -48,28 +48,32 @@ public WindowsX64ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<WindowsX64ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<WindowsX64ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         WindowsX64ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         windows_x64_write_stderr_bytes(buffer)
     }
 }
@@ -78,28 +82,32 @@ public WindowsArm64ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<WindowsArm64ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<WindowsArm64ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         WindowsArm64ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         windows_arm64_write_stderr_bytes(buffer)
     }
 }
@@ -108,28 +116,32 @@ public LinuxX86ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<LinuxX86ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<LinuxX86ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         LinuxX86ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         linux_x86_error_write_stderr_bytes(buffer)
     }
 }
@@ -138,28 +150,32 @@ public LinuxArm64ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<LinuxArm64ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<LinuxArm64ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         LinuxArm64ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         linux_arm64_error_write_stderr_bytes(buffer)
     }
 }
@@ -168,28 +184,32 @@ public DarwinArm64ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<DarwinArm64ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<DarwinArm64ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         DarwinArm64ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         darwin_arm64_error_write_stderr_bytes(buffer)
     }
 }
@@ -198,28 +218,32 @@ public DarwinX86ErrorConsole satisfies ErrorConsole {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<DarwinX86ErrorBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         error_write_bytes::<DarwinX86ErrorBytes>(text, false);
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         DarwinX86ErrorBytes::write_byte(byte);
     }
 
     machine write_stderr_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         darwin_x86_error_write_stderr_bytes(buffer)
     }
 }
@@ -228,7 +252,8 @@ WindowsX64ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         mutable cell: i32 = byte;
         let _mode: i32 = |stderr_io|::WindowsX64ErrorIo::set_error_mode(2, 32768);
         let _written: i32 = |stderr_io|::WindowsX64ErrorIo::write(2, @mutable cell, 1);
@@ -239,7 +264,8 @@ WindowsArm64ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         mutable cell: i32 = byte;
         let _mode: i32 = |stderr_io|::WindowsArm64ErrorIo::set_error_mode(2, 32768);
         let _written: i32 = |stderr_io|::WindowsArm64ErrorIo::write(2, @mutable cell, 1);
@@ -253,7 +279,8 @@ LinuxX86ErrorRaw satisfies PosixErrorRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 2 && count <= 4
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         |stderr_io|::LinuxX86ErrorIo::write(descriptor, buffer, count)
     }
 }
@@ -262,7 +289,8 @@ LinuxX86ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         posix_error_write_byte::<LinuxX86ErrorRaw>(byte);
     }
 }
@@ -274,7 +302,8 @@ LinuxArm64ErrorRaw satisfies PosixErrorRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 2 && count <= 4
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         |stderr_io|::LinuxArm64ErrorIo::write(descriptor, buffer, count)
     }
 }
@@ -283,7 +312,8 @@ LinuxArm64ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         posix_error_write_byte::<LinuxArm64ErrorRaw>(byte);
     }
 }
@@ -295,7 +325,8 @@ DarwinArm64ErrorRaw satisfies PosixErrorRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 2 && count <= 4
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         |stderr_io|::DarwinArm64ErrorIo::write(descriptor, buffer, count)
     }
 }
@@ -304,7 +335,8 @@ DarwinArm64ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         posix_error_write_byte::<DarwinArm64ErrorRaw>(byte);
     }
 }
@@ -316,7 +348,8 @@ DarwinX86ErrorRaw satisfies PosixErrorRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 2 && count <= 4
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         |stderr_io|::DarwinX86ErrorIo::write(descriptor, buffer, count)
     }
 }
@@ -325,7 +358,8 @@ DarwinX86ErrorBytes satisfies ErrorByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         posix_error_write_byte::<DarwinX86ErrorRaw>(byte);
     }
 }
@@ -333,7 +367,8 @@ DarwinX86ErrorBytes satisfies ErrorByteOperations {
 machine posix_error_write_byte<const Raw: PosixErrorRawOperations>(
     byte: i32
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     mutable cell: i32 = byte;
     let _written: i64 = Raw::write(2, @mutable cell, 1);
 }
@@ -343,7 +378,8 @@ machine error_write_bytes<const Bytes: ErrorByteOperations>(
     newline: bool8
 )
     terminates by bytes -> Slice::Length
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     transition bytes.length > 0 {
         true -> emit(bytes[0], bytes[1..], newline),
         false -> finish(newline)
@@ -354,7 +390,8 @@ machine error_write_bytes<const Bytes: ErrorByteOperations>(
         bytes: @[u8],
         newline: bool8
     )
-        terminates by bytes -> Slice::Length {
+        terminates by bytes -> Slice::Length
+    {
         mutable output: u8 = byte;
         Bytes::write_byte(output as i32);
         transition bytes.length > 0 {
@@ -383,10 +420,19 @@ machine error_write_bytes<const Bytes: ErrorByteOperations>(
     }
 }
 
+machine posix_chunk_error(
+    count: i64
+) -> ErrorChunkWrite
+    reaches none
+{
+    ErrorChunkWrite { ok: false, count: 0, kind: posix_error_kind(count) }
+}
+
 machine posix_error_kind(
     code: i64
 ) -> |filesystem|::ErrorKind
-    reaches none {
+    reaches none
+{
     transition code {
         -4 -> |filesystem|::ErrorKind::Interrupted,
         -9 -> |filesystem|::ErrorKind::BadDescriptor,
@@ -406,7 +452,8 @@ data ErrorChunkWrite {
 machine linux_x86_error_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -421,7 +468,8 @@ machine linux_x86_error_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let chunk: ErrorChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -434,7 +482,8 @@ machine linux_x86_error_write_stderr_bytes(
         chunk: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -448,7 +497,8 @@ machine linux_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -462,7 +512,8 @@ machine linux_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -477,7 +528,8 @@ machine linux_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -490,7 +542,8 @@ machine linux_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -506,13 +559,14 @@ machine linux_x86_error_write_stderr_bytes(
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let count: i64 = |stderr_io|::LinuxX86ErrorIo::write_slice(2, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ErrorChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ErrorChunkWrite { ok: false, count: 0, kind: posix_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -520,7 +574,8 @@ machine linux_x86_error_write_stderr_bytes(
 machine linux_arm64_error_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -535,7 +590,8 @@ machine linux_arm64_error_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let chunk: ErrorChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -548,7 +604,8 @@ machine linux_arm64_error_write_stderr_bytes(
         chunk: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -562,7 +619,8 @@ machine linux_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -576,7 +634,8 @@ machine linux_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -591,7 +650,8 @@ machine linux_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -604,7 +664,8 @@ machine linux_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -620,13 +681,14 @@ machine linux_arm64_error_write_stderr_bytes(
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let count: i64 = |stderr_io|::LinuxArm64ErrorIo::write_slice(2, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ErrorChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ErrorChunkWrite { ok: false, count: 0, kind: posix_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -634,7 +696,8 @@ machine linux_arm64_error_write_stderr_bytes(
 machine darwin_arm64_error_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -649,7 +712,8 @@ machine darwin_arm64_error_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let chunk: ErrorChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -662,7 +726,8 @@ machine darwin_arm64_error_write_stderr_bytes(
         chunk: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -676,7 +741,8 @@ machine darwin_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -690,7 +756,8 @@ machine darwin_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -705,7 +772,8 @@ machine darwin_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -718,7 +786,8 @@ machine darwin_arm64_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -734,13 +803,14 @@ machine darwin_arm64_error_write_stderr_bytes(
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let count: i64 = |stderr_io|::DarwinArm64ErrorIo::write_slice(2, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ErrorChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ErrorChunkWrite { ok: false, count: 0, kind: posix_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -748,7 +818,8 @@ machine darwin_arm64_error_write_stderr_bytes(
 machine darwin_x86_error_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -763,7 +834,8 @@ machine darwin_x86_error_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let chunk: ErrorChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -776,7 +848,8 @@ machine darwin_x86_error_write_stderr_bytes(
         chunk: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -790,7 +863,8 @@ machine darwin_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -804,7 +878,8 @@ machine darwin_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -819,7 +894,8 @@ machine darwin_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -832,7 +908,8 @@ machine darwin_x86_error_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -848,13 +925,14 @@ machine darwin_x86_error_write_stderr_bytes(
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let count: i64 = |stderr_io|::DarwinX86ErrorIo::write_slice(2, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ErrorChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ErrorChunkWrite { ok: false, count: 0, kind: posix_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -862,7 +940,8 @@ machine darwin_x86_error_write_stderr_bytes(
 machine windows_x64_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -874,7 +953,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> |filesystem|::IoResult
         requires total > 0, total == buffer.length
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let handle: i64 = |stderr_io|::WindowsX64ErrorIo::get_std_handle(-12i32);
         transition handle != 0 && handle != -1 {
             true -> write_loop(handle, buffer, 0, total, total),
@@ -891,7 +971,8 @@ machine windows_x64_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         reaches |process|::StandardError
-        terminates by remaining {
+        terminates by remaining
+    {
         let step: ErrorChunkWrite = write_chunk_once(handle, buffer, position, remaining, total);
         let total_count: u64 = step.count;
         transition step.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -904,7 +985,8 @@ machine windows_x64_write_stderr_bytes(
         step: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition step.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: step.kind })
@@ -919,7 +1001,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(handle, buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -934,7 +1017,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(handle, buffer, position, remaining, total),
@@ -950,7 +1034,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147483647 {
             true -> send_chunk(handle, buffer, position, room, total),
             false -> send_cap(handle, buffer, position, total)
@@ -964,7 +1049,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147483647 <= total - position {
             true -> send_chunk(handle, buffer, position, 2147483647, total),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -979,7 +1065,8 @@ machine windows_x64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147483647, chunk_len <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         mutable transferred: u32 = 0;
         let ok: i32 = |stderr_io|::WindowsX64ErrorTransferIo::write_file(handle, @buffer[position..position + chunk_len], @mutable transferred, 0u64);
         transition ok != 0 {
@@ -991,7 +1078,8 @@ machine windows_x64_write_stderr_bytes(
     machine advance(
         total_count: u64
     ) -> ErrorChunkWrite
-        reaches none {
+        reaches none
+    {
         transition total_count == 0 {
             true -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
             false -> (ErrorChunkWrite { ok: true, count: total_count, kind: |filesystem|::ErrorKind::Other })
@@ -1000,7 +1088,8 @@ machine windows_x64_write_stderr_bytes(
 
     machine write_error(
     ) -> ErrorChunkWrite
-        reaches none {
+        reaches none
+    {
         let code: u32 = |stderr_io|::WindowsX64ErrorIo::get_last_error();
         ErrorChunkWrite {
             ok: false,
@@ -1013,7 +1102,8 @@ machine windows_x64_write_stderr_bytes(
 machine windows_arm64_write_stderr_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1025,7 +1115,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> |filesystem|::IoResult
         requires total > 0, total == buffer.length
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let handle: i64 = |stderr_io|::WindowsArm64ErrorIo::get_std_handle(-12i32);
         transition handle != 0 && handle != -1 {
             true -> write_loop(handle, buffer, 0, total, total),
@@ -1042,7 +1133,8 @@ machine windows_arm64_write_stderr_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         reaches |process|::StandardError
-        terminates by remaining {
+        terminates by remaining
+    {
         let step: ErrorChunkWrite = write_chunk_once(handle, buffer, position, remaining, total);
         let total_count: u64 = step.count;
         transition step.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -1055,7 +1147,8 @@ machine windows_arm64_write_stderr_bytes(
         step: ErrorChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition step.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: step.kind })
@@ -1070,7 +1163,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(handle, buffer, position, remaining, total),
             false -> (ErrorChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -1085,7 +1179,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(handle, buffer, position, remaining, total),
@@ -1101,7 +1196,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition room <= 2147483647 {
             true -> send_chunk(handle, buffer, position, room, total),
             false -> send_cap(handle, buffer, position, total)
@@ -1115,7 +1211,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         transition 2147483647 <= total - position {
             true -> send_chunk(handle, buffer, position, 2147483647, total),
             false -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -1130,7 +1227,8 @@ machine windows_arm64_write_stderr_bytes(
         total: u64
     ) -> ErrorChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147483647, chunk_len <= total - position
-        reaches |process|::StandardError {
+        reaches |process|::StandardError
+    {
         mutable transferred: u32 = 0;
         let ok: i32 = |stderr_io|::WindowsArm64ErrorIo::write_file(handle, @buffer[position..position + chunk_len], @mutable transferred, 0u64);
         transition ok != 0 {
@@ -1142,7 +1240,8 @@ machine windows_arm64_write_stderr_bytes(
     machine advance(
         total_count: u64
     ) -> ErrorChunkWrite
-        reaches none {
+        reaches none
+    {
         transition total_count == 0 {
             true -> (ErrorChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
             false -> (ErrorChunkWrite { ok: true, count: total_count, kind: |filesystem|::ErrorKind::Other })
@@ -1151,7 +1250,8 @@ machine windows_arm64_write_stderr_bytes(
 
     machine write_error(
     ) -> ErrorChunkWrite
-        reaches none {
+        reaches none
+    {
         let code: u32 = |stderr_io|::WindowsArm64ErrorIo::get_last_error();
         ErrorChunkWrite {
             ok: false,

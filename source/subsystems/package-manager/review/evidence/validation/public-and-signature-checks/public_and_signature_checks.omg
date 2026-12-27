@@ -54,40 +54,11 @@ public machine matches_normalized_lifetime_partition(
     entry_count: u64
 ) -> bool8
     requires entry_count <= lifetime_arguments.length
-    requires entry_count <= partition.length {
+    requires entry_count <= partition.length
+{
     mutable first_seen: [u32; 32] = [
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32,
-        0u32
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32,
+        0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32
     ];
     verify_entries(lifetime_arguments, partition, entry_count, @mutable first_seen[..], 0u64, 0u64)
 
@@ -103,26 +74,27 @@ public machine matches_normalized_lifetime_partition(
         requires entry_count <= partition.length
         requires entry_index <= entry_count
         requires next_fresh <= entry_index
-        terminates by entry_count - entry_index {
-        transition entry_index < entry_count {
+        terminates by entry_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < entry_count {
             false -> {
                 true
             },
             true -> {
                 let argument_ordinal: u32 = lifetime_arguments[entry_index];
                 let class_index: u64 = partition[entry_index] as u64;
-                transition class_index == next_fresh {
+                match class_index == next_fresh {
                     true -> {
                         let duplicate_found: bool8 = match next_fresh <= first_seen.length {
                             true -> slice_contains_u32(@first_seen[..], next_fresh, argument_ordinal, 0u64),
                             false -> slice_contains_u32(lifetime_arguments, entry_index, argument_ordinal, 0u64)
                         };
-                        transition duplicate_found {
+                        match duplicate_found {
                             true -> {
                                 false
                             },
                             false -> {
-                                transition next_fresh < first_seen.length {
+                                match next_fresh < first_seen.length {
                                     true -> {
                                         first_seen[next_fresh] = argument_ordinal;
                                         verify_entries(lifetime_arguments, partition, entry_count, first_seen, entry_index + 1u64, next_fresh + 1u64)
@@ -135,14 +107,14 @@ public machine matches_normalized_lifetime_partition(
                         }
                     },
                     false -> {
-                        transition class_index < next_fresh {
+                        match class_index < next_fresh {
                             false -> {
                                 false
                             },
                             true -> {
-                                transition class_index < first_seen.length {
+                                match class_index < first_seen.length {
                                     true -> {
-                                        transition first_seen[class_index] == argument_ordinal {
+                                        match first_seen[class_index] == argument_ordinal {
                                             false -> {
                                                 false
                                             },
@@ -153,12 +125,12 @@ public machine matches_normalized_lifetime_partition(
                                     },
                                     false -> {
                                         let first_position: u64 = find_first_class(partition, entry_index, partition[entry_index], 0u64);
-                                        transition first_position < entry_index {
+                                        match first_position < entry_index {
                                             false -> {
                                                 false
                                             },
                                             true -> {
-                                                transition lifetime_arguments[first_position] == argument_ordinal {
+                                                match lifetime_arguments[first_position] == argument_ordinal {
                                                     false -> {
                                                         false
                                                     },
@@ -175,7 +147,8 @@ public machine matches_normalized_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine slice_contains_u32(
@@ -186,13 +159,14 @@ public machine matches_normalized_lifetime_partition(
     ) -> bool8
         requires limit <= values.length
         requires probe_index <= limit
-        terminates by limit - probe_index {
-        transition probe_index < limit {
+        terminates by limit - probe_index
+    {
+        let outcome: bool8 = match probe_index < limit {
             false -> {
                 false
             },
             true -> {
-                transition values[probe_index] == target {
+                match values[probe_index] == target {
                     true -> {
                         true
                     },
@@ -201,7 +175,8 @@ public machine matches_normalized_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_first_class(
@@ -213,13 +188,14 @@ public machine matches_normalized_lifetime_partition(
         requires limit <= partition.length
         requires probe_index <= limit
         ensures result <= limit
-        terminates by limit - probe_index {
-        transition probe_index < limit {
+        terminates by limit - probe_index
+    {
+        let outcome: u64 = match probe_index < limit {
             false -> {
                 limit
             },
             true -> {
-                transition partition[probe_index] == target_class {
+                match partition[probe_index] == target_class {
                     true -> {
                         probe_index
                     },
@@ -228,7 +204,8 @@ public machine matches_normalized_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -239,8 +216,9 @@ public machine find_earliest_duplicate_coordinate(
     entries: @[MemberCoordinateEntry],
     entry_count: u64
 ) -> u64
-    requires entry_count <= entries.length {
-    transition entry_count <= 1u64 {
+    requires entry_count <= entries.length
+{
+    let outcome: u64 = match entry_count <= 1u64 {
         true -> {
             NO_DUPLICATE_FOUND
         },
@@ -249,7 +227,8 @@ public machine find_earliest_duplicate_coordinate(
             let initial_identity: u64 = entries[0u64].identity;
             scan_entries(entries, entry_count, 1u64, true, true, initial_has_identity, initial_identity)
         }
-    }
+    };
+    outcome
 
     machine scan_entries(
         entries: @[MemberCoordinateEntry],
@@ -263,8 +242,9 @@ public machine find_earliest_duplicate_coordinate(
         requires entry_count <= entries.length
         requires entry_index >= 1u64
         requires entry_index <= entry_count
-        terminates by entry_count - entry_index {
-        transition entry_index < entry_count {
+        terminates by entry_count - entry_index
+    {
+        let outcome: u64 = match entry_index < entry_count {
             false -> {
                 NO_DUPLICATE_FOUND
             },
@@ -280,7 +260,7 @@ public machine find_earliest_duplicate_coordinate(
                             false -> prefix_has_name(entries, entry_index, current.name_hash, 0u64)
                         }
                 };
-                transition name_duplicated {
+                match name_duplicated {
                     true -> {
                         entry_index
                     },
@@ -301,7 +281,7 @@ public machine find_earliest_duplicate_coordinate(
                                         }
                                 }
                         };
-                        transition identity_duplicated {
+                        match identity_duplicated {
                             true -> {
                                 entry_index
                             },
@@ -325,7 +305,8 @@ public machine find_earliest_duplicate_coordinate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_has_name(
@@ -336,13 +317,14 @@ public machine find_earliest_duplicate_coordinate(
     ) -> bool8
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index {
-        transition probe_index < prefix_count {
+        terminates by prefix_count - probe_index
+    {
+        let outcome: bool8 = match probe_index < prefix_count {
             false -> {
                 false
             },
             true -> {
-                transition entries[probe_index].name_hash == target_name_hash {
+                match entries[probe_index].name_hash == target_name_hash {
                     true -> {
                         true
                     },
@@ -351,7 +333,8 @@ public machine find_earliest_duplicate_coordinate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_has_identity(
@@ -362,14 +345,15 @@ public machine find_earliest_duplicate_coordinate(
     ) -> bool8
         requires prefix_count <= entries.length
         requires probe_index <= prefix_count
-        terminates by prefix_count - probe_index {
-        transition probe_index < prefix_count {
+        terminates by prefix_count - probe_index
+    {
+        let outcome: bool8 = match probe_index < prefix_count {
             false -> {
                 false
             },
             true -> {
                 let candidate: MemberCoordinateEntry = entries[probe_index];
-                transition candidate.has_identity && candidate.identity == target_identity {
+                match candidate.has_identity && candidate.identity == target_identity {
                     true -> {
                         true
                     },
@@ -378,7 +362,8 @@ public machine find_earliest_duplicate_coordinate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -390,28 +375,29 @@ public machine validate_public_trait_requirement_rules(
     structural_positions: @[u32],
     position_count: u64
 ) -> u8
-    requires position_count <= structural_positions.length {
-    transition input.admitted_same_stack_bytes != 0u64 && (!input.is_boundary_trait || input.has_default_realization) {
+    requires position_count <= structural_positions.length
+{
+    let outcome: u8 = match input.admitted_same_stack_bytes != 0u64 && (!input.is_boundary_trait || input.has_default_realization) {
         true -> {
             TRAIT_REQ_ERR_STACK_NON_BOUNDARY
         },
         false -> {
-            transition input.service_reach_is_installation_bound && !input.has_service_reach {
+            match input.service_reach_is_installation_bound && !input.has_service_reach {
                 true -> {
                     TRAIT_REQ_ERR_INSTALLATION_BOUND_NO_REACH
                 },
                 false -> {
-                    transition positions_strictly_ascending_in_bounds(structural_positions, position_count, input.source_parameter_count, 0u64) {
+                    match positions_strictly_ascending_in_bounds(structural_positions, position_count, input.source_parameter_count, 0u64) {
                         false -> {
                             TRAIT_REQ_ERR_STRUCTURAL_POSITION_OOB
                         },
                         true -> {
-                            transition input.has_projected_borrow && !input.has_return_type {
+                            match input.has_projected_borrow && !input.has_return_type {
                                 true -> {
                                     TRAIT_REQ_ERR_BORROW_REQUIRES_RETURN
                                 },
                                 false -> {
-                                    transition input.has_root_borrow && input.has_empty_projected_result {
+                                    match input.has_root_borrow && input.has_empty_projected_result {
                                         true -> {
                                             TRAIT_REQ_ERR_ROOT_AND_EMPTY_PROJECTED_COLLISION
                                         },
@@ -426,7 +412,8 @@ public machine validate_public_trait_requirement_rules(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine positions_strictly_ascending_in_bounds(
         positions: @[u32],
@@ -436,8 +423,9 @@ public machine validate_public_trait_requirement_rules(
     ) -> bool8
         requires position_count <= positions.length
         requires entry_index <= position_count
-        terminates by position_count - entry_index {
-        transition entry_index < position_count {
+        terminates by position_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < position_count {
             false -> {
                 true
             },
@@ -448,7 +436,7 @@ public machine validate_public_trait_requirement_rules(
                     false -> true,
                     true -> positions[entry_index - 1u64] < current_position
                 };
-                transition in_bounds && ascending {
+                match in_bounds && ascending {
                     false -> {
                         false
                     },
@@ -457,7 +445,8 @@ public machine validate_public_trait_requirement_rules(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -465,7 +454,7 @@ public machine validate_public_trait_requirement_rules(
 public machine validate_public_domain_alias_constraints(
     input: PublicDomainAliasInput
 ) -> u8 {
-    transition input.constituent_count == 0u64 {
+    let outcome: u8 = match input.constituent_count == 0u64 {
         true -> {
             DOMAIN_ALIAS_ERR_EMPTY_CONSTITUENTS
         },
@@ -477,5 +466,6 @@ public machine validate_public_domain_alias_constraints(
                 false -> DOMAIN_ALIAS_OK
             }
         }
-    }
+    };
+    outcome
 }

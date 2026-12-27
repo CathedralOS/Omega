@@ -63,7 +63,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -900,7 +900,7 @@ machine record_argument(
         requires index <= count && count <= 16
         terminates by count - index
     {
-        transition index < count {
+        match index < count {
             false -> {},
             true -> {
                 let name: [u8; 3] = [0x66, (48 + index / 10) as u8, (48 + index % 10) as u8];
@@ -913,7 +913,7 @@ machine record_argument(
                 input.record_field_inits[index].field_id = 7 + index;
                 additional_fields(input, count, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1044,7 +1044,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
         terminates by count
     {
         let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
-        transition count == 0 {
+        match count == 0 {
             true -> {
                 input.ops[0] = |scalar_body|::ScalarOperation {
                     id: 1,
@@ -1084,7 +1084,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
                 };
                 add_parameters(input, index)
             }
-        }
+        };
     }
 
     machine fill(
@@ -1095,7 +1095,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
         requires group < 17 && offset <= 4
         terminates by 4 - offset
     {
-        transition offset < 4 {
+        match offset < 4 {
             false -> {},
             true -> {
                 let slot: u64 = group * 4 + offset;
@@ -1112,7 +1112,7 @@ public machine test_native_direct_calls_across_eighteen_machines(
                 };
                 fill(input, group, offset + 1)
             }
-        }
+        };
     }
 }
 
@@ -1139,7 +1139,7 @@ machine direct_call_chain(
         terminates by remaining
         crashes? Trap
     {
-        transition {
+        match {
             remaining == 0 -> {},
             remaining > input.machines.length || remaining > input.blocks.rows.length || remaining > input.ops.length -> {
                 crash Trap;
@@ -1197,7 +1197,7 @@ machine direct_call_chain(
                 };
                 add_machines(input, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -1271,7 +1271,7 @@ machine check_chain_image(
                 }
             }
         }
-    }
+    };
 
     machine check_chain(
         bufs: @PsiartMultifuncTestBufs,
@@ -1281,13 +1281,13 @@ machine check_chain_image(
         terminates by remaining
         crashes? Trap
     {
-        transition remaining == 0 {
+        match remaining == 0 {
             true -> {},
             false -> {
                 check_call(bufs, image, remaining - 1, remaining);
                 check_chain(bufs, image, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -1302,7 +1302,7 @@ machine find_nth_call_patch(
     requires limit <= bytes.length && cursor <= limit && seen <= cursor
     terminates by limit - cursor
 {
-    transition cursor < limit && limit - cursor >= 5u64 && cursor <= 18446744073709551610u64 {
+    let outcome: u64 = match cursor < limit && limit - cursor >= 5u64 && cursor <= 18446744073709551610u64 {
         false -> limit,
         true ->
             match bytes[cursor] == 0xe8u8 {
@@ -1313,7 +1313,8 @@ machine find_nth_call_patch(
                     },
                 false -> find_nth_call_patch(bytes, limit, target_ordinal, cursor + 1u64, seen)
             }
-    }
+    };
+    outcome
 }
 
 machine check_call(
@@ -1343,14 +1344,15 @@ machine text_has_pair(
     requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
     terminates by byte_length - index
 {
-    transition index + 1u64 < byte_length {
+    let outcome: bool8 = match index + 1u64 < byte_length {
         false -> false,
         true ->
             match bytes[index] == b0 && bytes[index + 1u64] == b1 {
                 true -> true,
                 false -> text_has_pair(bytes, byte_length, b0, b1, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine text_has_u32(
@@ -1362,7 +1364,7 @@ machine text_has_u32(
     requires byte_length <= 4096u64 && byte_length <= bytes.length && index <= byte_length
     terminates by byte_length - index
 {
-    transition index + 3u64 < byte_length {
+    let outcome: bool8 = match index + 3u64 < byte_length {
         false -> false,
         true -> {
             let b0: u8 = (word & 255u32) as u8;
@@ -1374,7 +1376,8 @@ machine text_has_u32(
                 false -> text_has_u32(bytes, byte_length, word, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
@@ -1943,7 +1946,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
         requires index <= 64
         terminates by 64 - index
     {
-        transition index < 64 {
+        match index < 64 {
             true -> {
                 input.params[index] = |canonical_publish|::PublishedParameter {
                     value: |scalar_body|::ScalarValue { id: index + 1, scalar_type: word },
@@ -1953,7 +1956,7 @@ public machine test_psiart_v4_register_and_stack_call_args_five_stage_native(
                 wide_parameters(input, word, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine check_wide(
@@ -4472,14 +4475,14 @@ public machine test_repeated_integer_definitions_share_only_a_block_and_type(
         requires index <= ops.length
         terminates by ops.length - index
     {
-        transition index < ops.length {
+        match index < ops.length {
             true -> {
                 let value: |scalar_body|::ScalarValue = |scalar_body|::ScalarValue { id: index + 1, scalar_type: |scalar_body|::unsigned_type(8) };
                 ops[index] = |scalar_body|::integer_constant(index + 1, value, index % 2, 0);
                 seed(ops, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -4576,13 +4579,13 @@ public machine test_dense_value_capacity_and_invalid_references(
         requires index <= rows.length && rows.length <= |abstract_ir|::MAX_ABSTRACT_VREGS
         terminates by rows.length - index
     {
-        transition index < rows.length {
+        match index < rows.length {
             true -> {
                 rows[index].id = 3146 + index * 256;
                 seed(rows, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 

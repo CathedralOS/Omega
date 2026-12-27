@@ -78,18 +78,6 @@ impl StatementTable {
         self.dispatches.get(handle)
     }
 
-    pub fn dispatch_arm_mut(
-        &mut self,
-        dispatch: Handle<TableDispatch>,
-        index: usize,
-    ) -> &mut DispatchArm {
-        let arms = &mut self.dispatches.get_mut(dispatch).arms;
-        if std::sync::Arc::get_mut(arms).is_none() {
-            *arms = std::sync::Arc::from(arms.to_vec());
-        }
-        &mut std::sync::Arc::get_mut(arms).expect("uniquely owned dispatch arms")[index]
-    }
-
     pub fn has_dispatches(&self) -> bool {
         !self.dispatches.is_empty()
     }
@@ -336,19 +324,6 @@ impl StatementTable {
         self.transition_targets.get(handle)
     }
 
-    pub fn set_transition_target_expression(
-        &mut self,
-        handle: TransitionTargetHandle,
-        expression: ExpressionHandle,
-    ) {
-        match self.transition_targets.get_mut(handle) {
-            TransitionTargetNode::Value(value) | TransitionTargetNode::Named(value) => {
-                *value = expression
-            }
-            TransitionTargetNode::Terminal => unreachable!("terminal targets have no expression"),
-        }
-    }
-
     pub fn statement_count(&self) -> usize {
         self.statements.len()
     }
@@ -576,32 +551,6 @@ pub struct DispatchPattern {
     pub capture: Handle<crate::expression::MatchSubjectCapture>,
 }
 
-impl crate::SyntaxTreeTables {
-    /// A dispatch owns its subject slots. All binding arms in a column share
-    /// one capture, but value and wildcard patterns carry invalid handles.
-    pub fn set_dispatch_subject(
-        &mut self,
-        dispatch: Handle<TableDispatch>,
-        offset: u32,
-        subject: ExpressionHandle,
-    ) {
-        let row = self.statements.dispatch(dispatch);
-        let slot = row.subjects.handle_at(offset);
-        let capture = row
-            .arms
-            .iter()
-            .filter_map(|arm| arm.patterns.get(offset as usize))
-            .map(|pattern| pattern.capture)
-            .find(|capture| capture.is_valid());
-        self.statements.set_expression_handle(slot, subject);
-        // Keep the shared `MatchSubjectCapture` in lockstep with the dispatch slot
-        // so destructuring binders read the rewritten subject expression.
-        if let Some(capture) = capture {
-            self.expressions.set_transition_subject(capture, subject);
-        }
-    }
-}
-
 impl TableDispatch {
     /// Visit each source expression of the dispatch once at its authored position.
     pub fn visit_operands(
@@ -662,12 +611,6 @@ impl DispatchPattern {
 }
 
 impl DispatchArm {
-    pub fn patterns_mut(&mut self) -> &mut [DispatchPattern] {
-        if std::sync::Arc::get_mut(&mut self.patterns).is_none() {
-            self.patterns = std::sync::Arc::from(self.patterns.to_vec());
-        }
-        std::sync::Arc::get_mut(&mut self.patterns).expect("uniquely owned dispatch patterns")
-    }
     /// Only a single exact result-case pattern can carry proof selectors.
     pub fn proof_selectors(&self) -> HandleSpan<TableOutcomeProofSelector> {
         match self.patterns.as_ref() {

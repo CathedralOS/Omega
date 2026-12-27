@@ -1,12 +1,13 @@
 
 machine bad(mutable out: @mutable [u8], short: @mutable [u8]) -> u8 terminates? {
-    match out.length >= 16u64 {
+    let selected: u8 = match out.length >= 16u64 {
         true -> {
             out = short;
             out[8u64]
         },
         _ -> 0u8
-    }
+    };
+    selected
 }
 machine main() -> u8 terminates? {
     mutable a: [u8; 16];

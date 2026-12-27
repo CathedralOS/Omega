@@ -51,7 +51,8 @@ machine find_lifetime_parameter_ordinal(
 ) -> u64
     requires position <= parameters.length
     ensures result <= parameters.length
-    terminates by parameters.length - position {
+    terminates by parameters.length - position
+{
     transition {
         position == parameters.length -> parameters.length,
         parameters[position] == tag -> position,
@@ -63,7 +64,7 @@ machine retained_identity(
     retained: @[LifetimeIdentityRow],
     slot: u64
 ) -> LifetimeIdentityRow {
-    match slot < retained.length {
+    transition slot < retained.length {
         true -> retained[slot],
         false -> LifetimeIdentityRow { .. }
     }
@@ -75,15 +76,16 @@ machine copy_retained_prefix(
     remaining: u64
 )
     requires remaining <= regions.length
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    match remaining > 0 {
         true -> {
             let slot: u64 = remaining - 1;
             regions[slot] = retained_identity(retained, slot);
             copy_retained_prefix(retained, regions, slot)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirror TypeReferenceTable::bind_operand_lifetimes_from. Start the output
@@ -96,7 +98,8 @@ public machine bind_invocation_lifetime_slots(
     regions: @mutable [LifetimeIdentityRow]
 ) -> LifetimeBindResult
     requires parameters.length <= LIFETIME_ORDINAL_COUNT
-    requires tags.length <= regions.length {
+    requires tags.length <= regions.length
+{
     transition {
         signature_symbol == SIG_ABSENT || parameters.length == 0 -> LifetimeBindResult { .. },
         _ -> bind_slots(signature_symbol, parameters, tags, retained, regions, 0, false)
@@ -114,8 +117,9 @@ public machine bind_invocation_lifetime_slots(
         requires parameters.length <= LIFETIME_ORDINAL_COUNT
         requires tags.length <= regions.length
         requires slot <= tags.length
-        terminates by tags.length - slot {
-        transition slot == tags.length {
+        terminates by tags.length - slot
+    {
+        let outcome: LifetimeBindResult = match slot == tags.length {
             true ->
                 LifetimeBindResult {
                     changed: changed,
@@ -149,7 +153,8 @@ public machine bind_invocation_lifetime_slots(
                 };
                 bind_slots(signature_symbol, parameters, tags, retained, regions, slot + 1, changed || binds)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -190,7 +195,8 @@ public machine collect_enclosing_lexical_chain(
     start_machine_index: u32,
     parents: @mutable [u32]
 ) -> u64
-    ensures result <= parents.length {
+    ensures result <= parents.length
+{
     let start: u64 = start_machine_index as u64;
     let count: u64 = count_parents(machines, start, parents.length, 0);
     write_parents(machines, start, parents, count);
@@ -205,7 +211,8 @@ public machine collect_enclosing_lexical_chain(
         requires depth <= capacity
         requires depth <= machines.length
         ensures result <= capacity
-        terminates by machines.length - depth {
+        terminates by machines.length - depth
+    {
         transition {
             current >= machines.length || depth == machines.length -> 0,
             !machines[current].has_lexical_parent -> depth,
@@ -221,12 +228,13 @@ public machine collect_enclosing_lexical_chain(
         remaining: u64
     )
         requires remaining <= parents.length
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        match {
             remaining == 0 || current >= machines.length -> {},
             _ -> {
                 let parent: u64 = machines[current].lexical_parent_index as u64;
-                transition parent < machines.length {
+                match parent < machines.length {
                     true -> {
                         parents[remaining - 1] = machines[parent].machine_symbol;
                         write_parents(machines, parent, parents, remaining - 1)
@@ -234,7 +242,7 @@ public machine collect_enclosing_lexical_chain(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -243,15 +251,15 @@ public machine validate_machine_parameter_contract(
     contract_kind: u32,
     nominal_path_len: u64
 ) -> u32 {
-    transition contract_kind == MP_CONTRACT_INFERRED {
+    let outcome: u32 = match contract_kind == MP_CONTRACT_INFERRED {
         true -> CONTRACT_CHECK_ERR_INFERRED_UNRESOLVED,
         false -> {
-            transition contract_kind == MP_CONTRACT_AUTHORED_NOMINAL {
+            match contract_kind == MP_CONTRACT_AUTHORED_NOMINAL {
                 true -> CONTRACT_CHECK_ERR_AUTHORED_UNRESOLVED,
                 false -> {
-                    transition contract_kind == MP_CONTRACT_NOMINAL {
+                    match contract_kind == MP_CONTRACT_NOMINAL {
                         true -> {
-                            transition nominal_path_len >= 2u64 {
+                            match nominal_path_len >= 2u64 {
                                 true -> CONTRACT_CHECK_OK,
                                 false -> CONTRACT_CHECK_ERR_MISSING_TRAIT_PATH
                             }
@@ -261,7 +269,8 @@ public machine validate_machine_parameter_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_relation_family_result(
@@ -318,7 +327,8 @@ public machine plan_application_arguments(
     bound_counts: @[u32],
     authored_count: u64
 ) -> StaticArgumentLayout
-    requires parameter_counts.length == bound_counts.length {
+    requires parameter_counts.length == bound_counts.length
+{
     count_arguments(parameter_counts, bound_counts, authored_count, 0, 0, 0)
 
     machine count_arguments(
@@ -331,10 +341,11 @@ public machine plan_application_arguments(
     ) -> StaticArgumentLayout
         requires parameter_counts.length == bound_counts.length
         requires ancestor <= parameter_counts.length
-        terminates by parameter_counts.length - ancestor {
-        transition {
+        terminates by parameter_counts.length - ancestor
+    {
+        let outcome: StaticArgumentLayout = match {
             ancestor == parameter_counts.length -> {
-                transition authored_count <= MAX_ARGUMENT_COUNT - captured_count {
+                match authored_count <= MAX_ARGUMENT_COUNT - captured_count {
                     true ->
                         StaticArgumentLayout {
                             valid: true,
@@ -348,13 +359,14 @@ public machine plan_application_arguments(
             _ -> {
                 let parameters: u64 = parameter_counts[ancestor] as u64;
                 let additional: u64 = parameters + (bound_counts[ancestor] as u64);
-                transition parameters <= MAX_ARGUMENT_COUNT - parameter_count && additional <= MAX_ARGUMENT_COUNT - captured_count {
+                match parameters <= MAX_ARGUMENT_COUNT - parameter_count && additional <= MAX_ARGUMENT_COUNT - captured_count {
                     true ->
                         count_arguments(parameter_counts, bound_counts, authored_count, ancestor + 1, parameter_count + parameters, captured_count + additional),
                     false -> StaticArgumentLayout { .. }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -378,7 +390,8 @@ machine contains_lifetime_ordinal(
     target: u32,
     entry_index: u64
 ) -> bool8
-    terminates by ordinals.length -| entry_index {
+    terminates by ordinals.length -| entry_index
+{
     transition {
         entry_index >= ordinals.length -> false,
         ordinals[entry_index] == target -> true,
@@ -395,17 +408,19 @@ public machine check_pinned_lifetime_sets(
     pinned_lifetimes: @[u32],
     all_lifetimes: @[u32]
 ) -> u8 {
-    match pinned_lifetimes.length > 0u64 && has_distinct_lifetime(all_lifetimes, pinned_lifetimes[0u64], 0u64) {
+    let outcome: u8 = match pinned_lifetimes.length > 0u64 && has_distinct_lifetime(all_lifetimes, pinned_lifetimes[0u64], 0u64) {
         true -> LIFETIME_MATCH_PINNED_MISMATCH,
         false -> LIFETIME_MATCH_OK
-    }
+    };
+    outcome
 
     machine has_distinct_lifetime(
         candidates: @[u32],
         expected_ordinal: u32,
         candidate_index: u64
     ) -> bool8
-        terminates by candidates.length -| candidate_index {
+        terminates by candidates.length -| candidate_index
+    {
         transition {
             candidate_index >= candidates.length -> false,
             candidates[candidate_index] != expected_ordinal -> true,
@@ -421,21 +436,28 @@ public machine check_explicit_lifetime_subset(
     explicit_lifetimes: @[u32],
     carried_lifetimes: @[u32]
 ) -> u8 {
-    match explicit_lifetimes.length > 0u64 && carried_lifetimes.length > 0u64 && has_unrelated_carried(explicit_lifetimes, carried_lifetimes, 0u64) {
+    let outcome: u8 = match explicit_lifetimes.length > 0u64 && carried_lifetimes.length > 0u64 && has_unrelated_carried(
+            explicit_lifetimes,
+            carried_lifetimes,
+            0u64
+        ) {
         true -> LIFETIME_MATCH_EXPLICIT_LOCAL_MISMATCH,
         false -> LIFETIME_MATCH_OK
-    }
+    };
+    outcome
 
     machine has_unrelated_carried(
         explicit_list: @[u32],
         carried_list: @[u32],
         carried_index: u64
     ) -> bool8
-        terminates by carried_list.length -| carried_index {
-        transition {
+        terminates by carried_list.length -| carried_index
+    {
+        let outcome: bool8 = match {
             carried_index >= carried_list.length -> false,
             carried_list[carried_index] != NO_LIFETIME_ORDINAL && !contains_lifetime_ordinal(explicit_list, carried_list[carried_index], 0u64) -> true,
             _ -> has_unrelated_carried(explicit_list, carried_list, carried_index + 1u64)
-        }
+        };
+        outcome
     }
 }

@@ -32,12 +32,13 @@ public machine read<'a>(
     parsed: @mutable |syntax|::ParsedText
 ) -> bool8 {
     let index: u64 = page -| 1;
-    transition {
+    let outcome: bool8 = match {
         page == 0 || page >= pages.count || pages.count > pages.files.length -> false,
         index >= pages.bindings.length || index >= |packed|::length(pages.additional) -> false,
         !same_file(pages.files[page], |packed|::source_file(pages.additional, index), page, pages.pool.length) -> false,
         _ -> read_checked(pages.additional, pages.typed_pages, pages.prepared_pages, @pages.bindings[index], pages.files[page], index, parsed)
-    }
+    };
+    outcome
 }
 
 machine read_checked<'a>(
@@ -54,7 +55,7 @@ machine read_checked<'a>(
     let page: u64 = file.source_id.index;
     let facts: |preparation|::PreparedPage = |preparation|::page_at(prepared_pages, index +| 1);
     let types: |typing|::TypedPage = |typing|::page_at(typed_pages, index +| 1);
-    transition {
+    let outcome: bool8 = match {
         binding.source_id != page || generation == 0 || binding.headers_only || binding.member_owner != 0 || binding.declarations_only -> false,
         scope <= |symbols|::ROOT_SYMBOL || scope as u64 > |symbols|::MAX_SYMBOLS -> false,
         !|packed|::read(additional, index, parsed) -> false,
@@ -66,7 +67,8 @@ machine read_checked<'a>(
         _ ->
             !types.headers_only && types.member_owner == 0 && types.source_id == page && types.generation == generation && types.module_scope == scope
                 && facts.valid && facts.source_id == page && facts.generation == generation && facts.module_scope == scope
-    }
+    };
+    outcome
 }
 
 // Both descriptors point into the same pool. Equal text from a different

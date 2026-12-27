@@ -12,13 +12,14 @@ machine policy_clobbers(policy: u8, out: @mutable [u64]) -> u64
     requires out.length >= 4u64 && (policy != POLICY_ALPHA || out.length >= ALPHA_REGS)
     ensures result <= out.length
 {
-    transition policy == POLICY_ALPHA {
+    let outcome: u64 = match policy == POLICY_ALPHA {
         true -> {
             write_alpha(out);
             ALPHA_REGS
         },
         false -> 4u64
-    }
+    };
+    outcome
 }
 
 machine forward_clobbers(policy: u8, out: @mutable [u64]) -> u64

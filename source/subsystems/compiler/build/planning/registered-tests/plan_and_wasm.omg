@@ -100,7 +100,7 @@ public machine clamp_cohort_worker_count(
         true -> bucket_length,
         false -> capped_by_sixteen
     };
-    match capped_by_bucket == 0u64 {
+    transition capped_by_bucket == 0u64 {
         true -> 1u64,
         false -> capped_by_bucket
     }
@@ -129,7 +129,7 @@ public machine plan_test_engines(
     let mode_valid: bool8 = execution_mode == EXECUTION_MODE_INTERPRET || execution_mode == EXECUTION_MODE_AVAILABLE || execution_mode == EXECUTION_MODE_COMPARE;
     let target_valid: bool8 = supported_test_profile(target_profile);
     let host_valid: bool8 = !has_supported_host || (host_profile != TARGET_PROFILE_LINUX_RISCV64 && supported_test_profile(host_profile));
-    match psi_policy_valid && native_policy_valid && mode_valid && target_valid && host_valid {
+    let outcome: PlannedEnginesResult = match psi_policy_valid && native_policy_valid && mode_valid && target_valid && host_valid {
         false ->
             PlannedEnginesResult {
                 psi_scheduled: false,
@@ -192,7 +192,8 @@ public machine plan_test_engines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_matches_at_loop(
@@ -205,8 +206,9 @@ machine slice_matches_at_loop(
     requires haystack_length <= haystack.length
     requires haystack_index <= haystack_length
     requires needle_index <= needle.length
-    terminates by needle.length - needle_index {
-    match needle_index < needle.length {
+    terminates by needle.length - needle_index
+{
+    let outcome: bool8 = match needle_index < needle.length {
         false -> true,
         true ->
             match haystack_index < haystack_length {
@@ -217,7 +219,8 @@ machine slice_matches_at_loop(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine rfind_subslice_loop(
@@ -229,15 +232,17 @@ machine rfind_subslice_loop(
     requires haystack_length <= haystack.length
     requires candidate_offset <= haystack_length
     ensures result <= haystack_length
-    terminates by candidate_offset {
-    match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
+    terminates by candidate_offset
+{
+    let outcome: u64 = match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
         true -> candidate_offset,
         false ->
             match candidate_offset == 0u64 {
                 true -> haystack_length,
                 false -> rfind_subslice_loop(haystack, haystack_length, needle, candidate_offset - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_subslice_from_loop(
@@ -250,15 +255,17 @@ machine contains_subslice_from_loop(
     requires haystack_length <= haystack.length
     requires max_offset <= haystack_length
     requires candidate_offset <= max_offset
-    terminates by max_offset - candidate_offset {
-    match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
+    terminates by max_offset - candidate_offset
+{
+    let outcome: bool8 = match slice_matches_at_loop(haystack, candidate_offset, haystack_length, needle, 0u64) {
         true -> true,
         false ->
             match candidate_offset < max_offset {
                 true -> contains_subslice_from_loop(haystack, haystack_length, needle, candidate_offset + 1u64, max_offset),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_wasmtime_trap_stderr(
@@ -266,11 +273,12 @@ public machine classify_wasmtime_trap_stderr(
     stderr_length: u64,
     exited_ok: bool8
 ) -> WasmtimeTrapClassification
-    requires stderr_length <= stderr_bytes.length {
+    requires stderr_length <= stderr_bytes.length
+{
     let error_prefix: [u8; 21] = "Error: failed to run ";
     let caused_by_marker: [u8; 11] = "\nCaused by:";
     let trap_marker: [u8; 10] = "wasm trap:";
-    match exited_ok || stderr_length < 21u64 {
+    let outcome: WasmtimeTrapClassification = match exited_ok || stderr_length < 21u64 {
         true -> WasmtimeTrapClassification { status: WASMTIME_STDERR_NONE, truncate_offset: stderr_length },
         false -> {
             let start_offset: u64 = rfind_subslice_loop(stderr_bytes, stderr_length, @error_prefix[..], stderr_length - 21u64);
@@ -290,5 +298,6 @@ public machine classify_wasmtime_trap_stderr(
                     }
             }
         }
-    }
+    };
+    outcome
 }

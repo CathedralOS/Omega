@@ -1,5 +1,5 @@
 machine select(enabled: bool8, left: bool8) -> u8 {
-    transition enabled {
+    let outcome: u8 = match enabled {
         true -> {
             let result: u8 = match left {
                 true -> {
@@ -14,12 +14,14 @@ machine select(enabled: bool8, left: bool8) -> u8 {
             result
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
-    match select(true, false) == 21u8 {
+    let outcome: u8 = match select(true, false) == 21u8 {
         true -> select(true, true),
         _ -> 0u8
-    }
+    };
+    outcome
 }

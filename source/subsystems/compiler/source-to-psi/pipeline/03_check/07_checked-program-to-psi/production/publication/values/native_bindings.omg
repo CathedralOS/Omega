@@ -26,7 +26,7 @@ public machine collect_published_native_bindings(
     mutable count: u64 = 0;
     let nb_s: @[|lowered_ir|::NativeBinding] = |lowered_ir|::native_bindings_slice(program);
     let nb_bytes_s: @[u8] = |lowered_ir|::native_binding_bytes_slice(program);
-    transition {
+    let outcome: bool8 = match {
         program.native_binding_count > nb_s.length || length > nb_bytes_s.length || length > bytes.length -> false,
         !collect(@nb_s[..program.native_binding_count], typed, applications, output_rows, @mutable count, length, 0) -> false,
         count == 0 -> true,
@@ -37,7 +37,8 @@ public machine collect_published_native_bindings(
             $output_count = count;
             true
         }
-    }
+    };
+    outcome
 
     machine copy_names(
         source: @[u8],
@@ -47,13 +48,13 @@ public machine collect_published_native_bindings(
         requires index <= source.length && source.length <= destination.length
         terminates by source.length - index
     {
-        transition index < source.length {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_names(source, destination, index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine collect(
@@ -68,17 +69,17 @@ public machine collect_published_native_bindings(
         requires index <= applications.length
         terminates by applications.length - index
     {
-        transition index == applications.length {
+        let outcome: bool8 = match index == applications.length {
             true -> true,
             false -> {
                 let application_id: u64 = applications[index] as u64;
                 let slot: u64 = application_id -| 1u64;
-                transition {
+                match {
                     application_id == 0 || application_id > typed.boundary_count || slot >= typed.boundary_applications.length -> false,
                     _ -> {
                         let application: |typed_table|::BoundaryApplication = |typed_table|::boundary_application_at(typed, slot);
                         let position: u64 = find_member(rows, application.symbol, 0);
-                        transition {
+                        match {
                             position < rows.length && ($count >= output.length || !publish_binding(rows[position], length, typed, application.signature, index + 1, @mutable output[$count])) ->
                                 false,
                             _ -> {
@@ -94,7 +95,8 @@ public machine collect_published_native_bindings(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_member(
@@ -125,7 +127,7 @@ machine publish_binding(
         true -> 0u64,
         false -> parameter_kinds(typed, signature, @mutable kinds)
     };
-    transition {
+    let outcome: bool8 = match {
         binding.binding_kind != |lowered_ir|::NATIVE_BINDING_DLL_IMPORT && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_SYSCALL && binding.binding_kind != |lowered_ir|::NATIVE_BINDING_INTRINSIC ->
             false,
         count > kinds.length || (binding.object_start as u64) + (binding.object_len as u64) > length || (binding.symbol_start as u64) + (binding.symbol_len as u64) > length || (binding.version_start as u64) + (binding.version_len as u64) > length ->
@@ -160,7 +162,8 @@ machine publish_binding(
                 |build_bindings|::Provider::Native { locator } -> !(locator in |build_bindings|::Locator::Invalid)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine span(
@@ -181,7 +184,7 @@ machine parameter_kinds(
     let count: u64 = |typed_table|::type_data_b(@typed.pool, signature) as u64;
     let available: u64 = typed.pool.args_count as u64;
     let end: u64 = start +| count;
-    transition {
+    let outcome: u64 = match {
         |typed_table|::type_kind(@typed.pool, signature) != |typed_table|::TY_KIND_MACHINE -> 9u64,
         end < start || end > typed.pool.args.length || end > available || available > typed.pool.args.length || end - start != count || end - start > kinds.length ->
             9u64,
@@ -189,7 +192,8 @@ machine parameter_kinds(
             let pool_args_s: @[u32] = |typed_table|::pool_args_slice(@typed.pool);
             fill(@typed.pool, @pool_args_s[start..end], kinds, 0)
         }
-    }
+    };
+    outcome
 
     machine fill(
         pool: @|typed_table|::TypePool,
@@ -200,7 +204,7 @@ machine parameter_kinds(
         requires index <= parameters.length && parameters.length <= kinds.length
         terminates by parameters.length - index
     {
-        transition index == parameters.length {
+        let outcome: u64 = match index == parameters.length {
             true -> index,
             false -> {
                 let parameter: u32 = parameters[index];
@@ -209,7 +213,7 @@ machine parameter_kinds(
                     true -> |typed_table|::type_kind(pool, |typed_table|::type_data_a(pool, parameter)),
                     false -> kind
                 };
-                transition referent < |typed_table|::TY_KIND_UNIT || referent > |typed_table|::TY_KIND_ATOMIC {
+                match referent < |typed_table|::TY_KIND_UNIT || referent > |typed_table|::TY_KIND_ATOMIC {
                     true -> 9u64,
                     false -> {
                         kinds[index] = match {
@@ -221,6 +225,7 @@ machine parameter_kinds(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

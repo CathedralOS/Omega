@@ -15,8 +15,9 @@ public machine report(
     requires operand <=
     selectors.length
     terminates by
-    selectors.length - operand {
-    transition operand < selectors.length {
+    selectors.length - operand
+{
+    match operand < selectors.length {
         false -> {},
         true -> {
             let selector: |selection|::Selector = selectors[operand];
@@ -26,7 +27,7 @@ public machine report(
             };
             report(text, selectors, groups, tags, operand + 1)
         }
-    }
+    };
 }
 
 machine unknown(
@@ -35,7 +36,8 @@ machine unknown(
     groups: @[|selection|::Group],
     tags: @[|selection|::Text]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     let span: |selection|::Text = match selector {
         |selection|::Selector::GroupName { value } -> value,
         |selection|::Selector::Tag { value } -> value,
@@ -65,14 +67,15 @@ machine unknown(
             available(text, groups, tags, names, |selection|::Text { .. }, count);
             |err|::ErrorConsole::write_line("");
         }
-    }
+    };
 }
 
 machine quoted(
     text: @[u8],
     span: |selection|::Text
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match span.start < span.end && span.end <= text.length {
         true -> {
             |err|::ErrorConsole::write("`");
@@ -80,7 +83,7 @@ machine quoted(
             |err|::ErrorConsole::write("`");
         },
         false -> {}
-    }
+    };
 }
 
 // Stream the next distinct spelling without sorting or copying live rows.
@@ -93,13 +96,14 @@ machine available(
     remaining: u64
 )
     reaches |process|::StandardError
-    terminates by remaining {
+    terminates by remaining
+{
     let count: u64 = match names {
         true -> groups.length,
         false -> tags.length
     };
     let next: |selection|::Text = least_after(text, groups, tags, names, previous, |selection|::Text { .. }, count);
-    transition remaining > 0 && next.end > next.start {
+    match remaining > 0 && next.end > next.start {
         false -> {},
         true -> {
             match previous.end != 0 {
@@ -109,7 +113,7 @@ machine available(
             quoted(text, next);
             available(text, groups, tags, names, next, remaining - 1)
         }
-    }
+    };
 }
 
 machine least_after(
@@ -121,8 +125,9 @@ machine least_after(
     best: |selection|::Text,
     end: u64
 ) -> |selection|::Text
-    terminates by end {
-    transition end == 0 {
+    terminates by end
+{
+    let outcome: |selection|::Text = match end == 0 {
         true -> best,
         false -> {
             let item: |selection|::Text = match {
@@ -137,7 +142,8 @@ machine least_after(
             };
             least_after(text, groups, tags, names, previous, candidate, end - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine before(
@@ -156,7 +162,8 @@ machine before(
         index: u64
     ) -> bool8
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition {
             index >= bytes.length -> false,
             index == left_slice.length -> true,

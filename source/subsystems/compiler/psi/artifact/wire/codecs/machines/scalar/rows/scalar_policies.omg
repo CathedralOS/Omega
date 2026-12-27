@@ -20,7 +20,7 @@ public machine resolve(
     owner: u64,
     bindings: @mutable Bindings
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         rows.set_count > rows.sets.length || rows.domain_count > rows.domains.length || rows.coercions_start > rows.coercions_end || rows.coercions_end > bytes.length ->
             false,
         !policies(bytes, identities, rows, rows.domain_count) || !valid_fields(rows, rows.field_count) -> false,
@@ -28,7 +28,8 @@ public machine resolve(
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: rows.coercions_start };
             changes(@bytes[..rows.coercions_end], @mutable reader, owner, bindings, rows.coercions_end - rows.coercions_start)
         }
-    }
+    };
+    outcome
 }
 
 machine policies(
@@ -37,19 +38,20 @@ machine policies(
     rows: @|catalog|::QualificationRows,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         left == 0 -> true,
         left > rows.domains.length -> false,
         _ -> {
             let row: |catalog|::IntegerDomain = rows.domains[left - 1];
             let index: u64 = row.identity as u64;
-            transition {
+            match {
                 index == 0 || index >= ids.length || row.id == 0 -> false,
                 row.issuer_declaration != 0 -> {
                     let declaration: u64 = row.issuer_declaration as u64;
                     let callable: u64 = row.issuer_callable as u64;
-                    transition rows.has_issuance && row.subject != 0 && row.predicate_start < row.predicate_end && row.predicate_end <= bytes.length
+                    match rows.has_issuance && row.subject != 0 && row.predicate_start < row.predicate_end && row.predicate_end <= bytes.length
                             && declaration < ids.length && ids[declaration].start < ids[declaration].end && ids[declaration].end <= bytes.length
                             && callable != 0 && callable < ids.length && ids[callable].start < ids[callable].end && ids[callable].end <= bytes.length {
                         true -> policies(bytes, ids, rows, left - 1),
@@ -60,7 +62,7 @@ machine policies(
                 _ -> {
                     let id: |names|::IdentitySlot = ids[index];
                     let span: |views|::FieldSpan = |views|::FieldSpan { offset: id.start, length: id.end -| id.start };
-                    transition |views|::view_bytes_equal(bytes, span, "builtin:policy:Wrapping") || |views|::view_bytes_equal(
+                    match |views|::view_bytes_equal(bytes, span, "builtin:policy:Wrapping") || |views|::view_bytes_equal(
                             bytes,
                             span,
                             "builtin:policy:Saturating"
@@ -71,7 +73,8 @@ machine policies(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admits(
@@ -100,13 +103,15 @@ public machine admitted_domain(
         ty: |places|::ScalarTypeWire,
         left: u64
     ) -> u64
-        terminates by left {
-        transition {
+        terminates by left
+    {
+        let outcome: u64 = match {
             left == 0 || left > rows.sets.length -> 0,
             rows.sets[left - 1].id != set -> matches(rows, set, ty, left - 1),
             carrier(rows, rows.sets[left - 1].domain, ty, rows.domain_count) -> rows.sets[left - 1].domain,
             _ -> 0
-        }
+        };
+        outcome
     }
 
     machine carrier(
@@ -115,15 +120,17 @@ public machine admitted_domain(
         ty: |places|::ScalarTypeWire,
         left: u64
     ) -> bool8
-        terminates by left {
-        transition {
+        terminates by left
+    {
+        let outcome: bool8 = match {
             left == 0 || left > rows.domains.length -> false,
             rows.domains[left - 1].id != domain -> carrier(rows, domain, ty, left - 1),
             _ -> {
                 let required: |places|::ScalarTypeWire = rows.domains[left - 1].carrier;
                 required.tag == ty.tag && required.sub_tag == ty.sub_tag && required.width_bits == ty.width_bits
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -134,13 +141,14 @@ machine changes(
     bindings: @mutable Bindings,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         reader.offset == bytes.length -> true,
         left == 0 -> false,
         _ -> {
             let row: |catalog|::Coercion = |catalog|::read_coercion(reader, bytes);
-            transition {
+            match {
                 row.status != 0 -> false,
                 row.owner > owner -> true,
                 row.owner < owner -> changes(bytes, reader, owner, bindings, left - 1),
@@ -152,7 +160,8 @@ machine changes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine complete(
@@ -164,7 +173,8 @@ public machine complete(
         bindings: @Bindings,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         transition {
             left == 0 -> true,
             left > bindings.changes.length || bindings.changes[left - 1].owner != 0 -> false,
@@ -200,12 +210,13 @@ public machine transfer(
         after: u64,
         left: u64
     ) -> bool8
-        terminates by left {
-        transition {
+        terminates by left
+    {
+        let outcome: bool8 = match {
             left == 0 || left > changes.length -> false,
             _ -> {
                 let row: |catalog|::Coercion = changes[left - 1];
-                transition {
+                match {
                     row.edge != edge || (row.ordinal as u64) != ordinal -> consume(changes, edge, ordinal, source, destination, after, left - 1),
                     row.source != source || row.destination != destination || row.owner == 0 -> false,
                     _ -> {
@@ -216,7 +227,8 @@ public machine transfer(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -224,14 +236,16 @@ machine valid_fields(
     rows: @|catalog|::QualificationRows,
     left: u64
 ) -> bool8
-    terminates by left {
-    transition {
+    terminates by left
+{
+    let outcome: bool8 = match {
         left == 0 -> true,
         left > rows.fields.length -> false,
         !admits(rows, rows.fields[left - 1].set, rows.fields[left - 1].carrier) -> false,
         issued(rows, rows.fields[left - 1].set).id != 0 -> false,
         _ -> valid_fields(rows, left - 1)
-    }
+    };
+    outcome
 }
 
 // Only singleton sets enter this profile. The carrier is checked at
@@ -240,7 +254,7 @@ public machine issued(
     rows: @|catalog|::QualificationRows,
     set_id: u64
 ) -> |catalog|::IntegerDomain {
-    match rows.has_issuance && set_id != 0 {
+    transition rows.has_issuance && set_id != 0 {
         true -> member(rows, set_id, rows.set_count),
         false -> |catalog|::IntegerDomain { .. }
     }
@@ -250,7 +264,8 @@ public machine issued(
         set_id: u64,
         remaining: u64
     ) -> |catalog|::IntegerDomain
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > rows.sets.length -> |catalog|::IntegerDomain { .. },
             rows.sets[remaining - 1].id == set_id -> issued_domain(rows, rows.sets[remaining - 1].domain, rows.domain_count),
@@ -263,7 +278,8 @@ public machine issued(
         domain: u64,
         remaining: u64
     ) -> |catalog|::IntegerDomain
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || remaining > rows.domains.length -> |catalog|::IntegerDomain { .. },
             rows.domains[remaining - 1].id != domain -> issued_domain(rows, domain, remaining - 1),

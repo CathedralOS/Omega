@@ -40,10 +40,11 @@ machine same_count(
 ) -> bool8 {
     let a: u32 = |bounds|::measured_collection(program, left);
     let b: u32 = |bounds|::measured_collection(program, right);
-    transition {
+    let outcome: bool8 = match {
         a != 0 || b != 0 -> a != 0 && b != 0 && same_collection_length(program, history, a, b),
         _ -> |projection|::same_path(program, history, left, right, 0, program.insts.length)
-    }
+    };
+    outcome
 }
 
 machine count(
@@ -62,16 +63,17 @@ machine contains_condition(
     requires slot <= conditions.length
     terminates by conditions.length - slot
 {
-    transition slot == conditions.length {
+    let outcome: bool8 = match slot == conditions.length {
         true -> false,
         false -> {
             let prior: Condition = conditions[slot];
-            transition prior.operation == candidate.operation && prior.positive == candidate.positive && prior.left == candidate.left && prior.right == candidate.right {
+            match prior.operation == candidate.operation && prior.positive == candidate.positive && prior.left == candidate.left && prior.right == candidate.right {
                 true -> true,
                 false -> contains_condition(conditions, candidate, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Shared subexpressions may occur in both polarities. Expand each distinct
@@ -85,7 +87,7 @@ machine enqueue_child(
     reaches |vm|::OsPageMemory
 {
     let index: u64 = |bounds|::unique_immutable_init(program, value) as u64;
-    transition index == 0u64 || index > program.inst_count as u64 || index > program.insts.length {
+    let outcome: bool8 = match index == 0u64 || index > program.inst_count as u64 || index > program.insts.length {
         true -> false,
         false -> {
             let instruction: |ir|::LoweredInst = |ir|::insts_at(program, index - 1u64);
@@ -97,7 +99,8 @@ machine enqueue_child(
             };
             contains_condition(|dyn|::as_slice::<Condition>(conditions), candidate, 0u64) || |dyn|::push_in_place::<Condition>(conditions, candidate)
         }
-    }
+    };
+    outcome
 }
 
 machine collect_branches(
@@ -111,7 +114,7 @@ machine collect_branches(
     reaches |vm|::OsPageMemory
     terminates by branches.length - slot
 {
-    transition slot == branches.length || (slot >= positive.limit && slot >= negative.limit) {
+    let outcome: bool8 = match slot == branches.length || (slot >= positive.limit && slot >= negative.limit) {
         true -> true,
         false -> {
             let yes: bool8 = |bounds|::has_block(positive, slot);
@@ -123,12 +126,13 @@ machine collect_branches(
                 right: branch.right_value,
                 positive: yes
             };
-            transition yes == no || |dyn|::push_in_place::<Condition>(conditions, condition) {
+            match yes == no || |dyn|::push_in_place::<Condition>(conditions, condition) {
                 true -> collect_branches(branches, positive, negative, conditions, slot + 1u64),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_conditions(
@@ -141,7 +145,7 @@ machine expand_conditions(
     terminates by remaining
 {
     let items: @[Condition] = |dyn|::as_slice::<Condition>(conditions);
-    transition {
+    let outcome: bool8 = match {
         cursor == items.length -> true,
         remaining == 0u64 || cursor > items.length -> false,
         _ -> {
@@ -149,14 +153,15 @@ machine expand_conditions(
             let positive: bool8 = condition.positive;
             let invert: bool8 = condition.operation == |ir|::OP_LOG_NOT;
             let split: bool8 = (positive && condition.operation == |ir|::OP_LOG_AND) || (!positive && condition.operation == |ir|::OP_LOG_OR);
-            transition {
+            match {
                 invert && !enqueue_child(program, conditions, condition.left, !positive) -> false,
                 split && !enqueue_child(program, conditions, condition.left, positive) -> false,
                 split && !enqueue_child(program, conditions, condition.right, positive) -> false,
                 _ -> expand_conditions(program, conditions, cursor + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_or_param_subject(
@@ -166,11 +171,11 @@ machine field_or_param_subject(
 ) -> |ir|::GuardSubject {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let slot: u64 = (unwrapped as u64) -| 1u64;
-    transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+    let outcome: |ir|::GuardSubject = match unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
         true -> |ir|::GuardSubject { .. },
         false -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition {
+            match {
                 inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && inst.type_id == |types|::TYPE_U64 && inst.arg_b < 4294967295u32 -> {
                     let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
                     let ref_rec: u32 = match direct_rec != 0u32 {
@@ -215,7 +220,8 @@ machine field_or_param_subject(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_guard_subject(
@@ -234,16 +240,17 @@ machine peel_collection_borrow(
 {
     let unwrapped: u32 = |bounds|::unique_immutable_init(program, value);
     let slot: u64 = (unwrapped as u64) -| 1u64;
-    transition depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+    let outcome: u32 = match depth == 0u64 || unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
         true -> unwrapped,
         false -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && inst.arg_a < unwrapped {
+            match (inst.op == |ir|::OP_BORROW || inst.op == |ir|::OP_DEREF) && inst.arg_a > 0u32 && inst.arg_a < unwrapped {
                 true -> peel_collection_borrow(program, inst.arg_a, depth - 1u64),
                 false -> unwrapped
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collection_length_subject(
@@ -252,17 +259,17 @@ machine collection_length_subject(
     collection_val: u32,
     collection_local: u32
 ) -> |ir|::GuardSubject {
-    transition collection_local != 0u32 {
+    let outcome: |ir|::GuardSubject = match collection_local != 0u32 {
         true -> |ir|::GuardSubject { local: collection_local, field: 0u32, is_length: true },
         false -> {
             let unwrapped: u32 = peel_collection_borrow(program, collection_val, 4u64);
             let slot: u64 = (unwrapped as u64) -| 1u64;
-            transition unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+            match unwrapped == 0u32 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
                 true -> |ir|::GuardSubject { .. },
                 false -> {
                     let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
                     let field_off: u32 = inst.arg_b;
-                    transition inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && field_off < 4294967295u32 {
+                    match inst.op == |ir|::OP_FIELD_READ && inst.imm_u64 == 0u64 && field_off < 4294967295u32 {
                         false -> |ir|::GuardSubject { .. },
                         true -> {
                             let direct_rec: u32 = |records|::stable_record(program, facts, inst.arg_a);
@@ -298,7 +305,8 @@ machine collection_length_subject(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine guard_edge_upper(
@@ -306,7 +314,7 @@ machine guard_edge_upper(
     machine_idx: u32,
     lhs: |ir|::GuardSubject
 ) -> |ir|::GuardSubject {
-    transition guard.machine_id != machine_idx || guard.carrier != |types|::TYPE_U64 {
+    let outcome: |ir|::GuardSubject = match guard.machine_id != machine_idx || guard.carrier != |types|::TYPE_U64 {
         true -> |ir|::GuardSubject { .. },
         false ->
             match guard.predicate {
@@ -333,7 +341,8 @@ machine guard_edge_upper(
                     },
                 _ -> |ir|::GuardSubject { .. }
             }
-    }
+    };
+    outcome
 }
 
 // Branches refer to SSA values, while entry guards name stable parameter
@@ -363,11 +372,12 @@ machine contains_subject(
     requires slot <= values.length
     terminates by values.length - slot
 {
-    transition {
+    let outcome: bool8 = match {
         slot == values.length -> false,
         same_guard_subject(values[slot].subject, candidate) -> true,
         _ -> contains_subject(values, candidate, slot + 1u64)
-    }
+    };
+    outcome
 }
 
 machine extend_guards(
@@ -397,7 +407,7 @@ machine extend_guards(
         reaches |vm|::OsPageMemory
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             slot == 0u64 -> true,
             remaining == 0u64 || slot > program.guard_count || slot > program.guards.length -> false,
             _ -> {
@@ -406,7 +416,7 @@ machine extend_guards(
                     true -> |ir|::next_guard_for_machine(program, slot),
                     false -> slot - 1u64
                 };
-                transition upper.local == 0u32 || contains_subject(|dyn|::as_slice::<Endpoint>(pending), upper, 0u64) || |dyn|::push_in_place::<Endpoint>(
+                match upper.local == 0u32 || contains_subject(|dyn|::as_slice::<Endpoint>(pending), upper, 0u64) || |dyn|::push_in_place::<Endpoint>(
                         pending,
                         Endpoint { subject: upper, .. }
                     ) {
@@ -414,7 +424,8 @@ machine extend_guards(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -427,12 +438,12 @@ machine guard_subject_le(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         machine_idx == 0u32 || lhs.local == 0u32 || rhs.local == 0u32 -> false,
         same_guard_subject(lhs, rhs) -> true,
         program.guard_count == 0u64 -> false,
         _ -> {
-            transition |dyn|::allocate::<Endpoint>(0u64) {
+            match |dyn|::allocate::<Endpoint>(0u64) {
                 |dyn|::CreateOutcome::Failed -> false,
                 |dyn|::CreateOutcome::Ok { buffer } -> {
                     mutable pending: |dyn|::DynamicBuffer<Endpoint> = move buffer;
@@ -442,7 +453,8 @@ machine guard_subject_le(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine prove(
         program: @|ir|::LoweredProgram,
@@ -453,10 +465,11 @@ machine guard_subject_le(
     ) -> bool8
         reaches |vm|::OsPageMemory
     {
-        transition |dyn|::push_in_place::<Endpoint>(pending, Endpoint { subject: lhs,.. }) {
+        let outcome: bool8 = match |dyn|::push_in_place::<Endpoint>(pending, Endpoint { subject: lhs,.. }) {
             true -> search(program, machine_idx, rhs, pending, 0u64, program.guard_count +| 1u64),
             false -> false
-        }
+        };
+        outcome
     }
 
     machine search(
@@ -471,17 +484,18 @@ machine guard_subject_le(
         terminates by remaining
     {
         let values: @[Endpoint] = |dyn|::as_slice::<Endpoint>(pending);
-        transition remaining == 0u64 || cursor >= values.length {
+        let outcome: bool8 = match remaining == 0u64 || cursor >= values.length {
             true -> false,
             false -> {
                 let subject: |ir|::GuardSubject = values[cursor].subject;
-                transition {
+                match {
                     same_guard_subject(subject, rhs) -> true,
                     !extend_guards(program, machine_idx, subject, pending) -> false,
                     _ -> search(program, machine_idx, rhs, pending, cursor + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -491,10 +505,11 @@ machine matches_count(
     node: Endpoint,
     value: u32
 ) -> bool8 {
-    match node.value != 0u32 {
+    let outcome: bool8 = match node.value != 0u32 {
         true -> same_count(program, history, node.value, value),
         false -> same_guard_subject(node.subject, endpoint(program, value).subject)
-    }
+    };
+    outcome
 }
 
 machine contains_value(
@@ -507,11 +522,12 @@ machine contains_value(
     requires slot <= values.length
     terminates by values.length - slot
 {
-    transition {
+    let outcome: bool8 = match {
         slot == values.length -> false,
         values[slot].value == candidate || (values[slot].value != 0u32 && same_count(program, history, candidate, values[slot].value)) -> true,
         _ -> contains_value(program, history, values, candidate, slot + 1u64)
-    }
+    };
+    outcome
 }
 
 machine extend(
@@ -526,7 +542,7 @@ machine extend(
     reaches |vm|::OsPageMemory
     terminates by conditions.length - slot
 {
-    transition slot == conditions.length {
+    let outcome: bool8 = match slot == conditions.length {
         true -> true,
         false -> {
             let condition: Condition = conditions[slot];
@@ -539,7 +555,7 @@ machine extend(
                 !order.less && (order.greater || order.equal) && matches_count(program, history, value, right) -> left,
                 _ -> 0u32
             };
-            transition next == 0u32 || contains_value(program, history, |dyn|::as_slice::<Endpoint>(pending), next, 0u64) || |dyn|::push_in_place::<Endpoint>(
+            match next == 0u32 || contains_value(program, history, |dyn|::as_slice::<Endpoint>(pending), next, 0u64) || |dyn|::push_in_place::<Endpoint>(
                     pending,
                     endpoint(program, next)
                 ) {
@@ -547,7 +563,8 @@ machine extend(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -565,7 +582,7 @@ machine visit(
     terminates by remaining
 {
     let values: @[Endpoint] = |dyn|::as_slice::<Endpoint>(pending);
-    transition remaining == 0u64 || cursor >= values.length {
+    let outcome: bool8 = match remaining == 0u64 || cursor >= values.length {
         true -> false,
         false -> {
             let value: Endpoint = values[cursor];
@@ -574,14 +591,15 @@ machine visit(
                 high_is_collection -> same_collection_length(program, history, |bounds|::measured_collection(program, value.value), high.value),
                 _ -> same_count(program, history, value.value, high.value)
             };
-            transition {
+            match {
                 matched -> true,
                 value.subject.local != 0u32 && !extend_guards(program, machine_idx, value.subject, pending) -> false,
                 !extend(program, history, value, conditions, pending, 0u64) -> false,
                 _ -> visit(program, history, machine_idx, high, high_is_collection, conditions, pending, cursor + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Borrow both worklists for the whole search. Allocation and release stay
@@ -611,7 +629,7 @@ machine prove_order(
         false -> endpoint(program, high)
     };
     let limit: u64 = branches.length +| (instructions * 2u64);
-    transition {
+    let outcome: bool8 = match {
         !collect_branches(branches, positive, negative, conditions, 0u64) -> false,
         !expand_conditions(program, conditions, 0u64, limit) -> false,
         !|dyn|::push_in_place::<Endpoint>(pending, endpoint(program, low)) -> false,
@@ -628,7 +646,8 @@ machine prove_order(
                 // Each branch enqueues an instruction, each guard at most one subject.
                 instructions +| program.guard_count
             )
-    }
+    };
+    outcome
 }
 
 machine at_most(
@@ -644,13 +663,13 @@ machine at_most(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition low == 0u32 || high == 0u32 || low > program.inst_count || high > program.inst_count {
+    let outcome: bool8 = match low == 0u32 || high == 0u32 || low > program.inst_count || high > program.inst_count {
         true -> false,
         false -> {
-            transition |dyn|::allocate::<Condition>(0u64) {
+            match |dyn|::allocate::<Condition>(0u64) {
                 |dyn|::CreateOutcome::Failed -> false,
                 |dyn|::CreateOutcome::Ok { buffer as created } -> {
-                    transition |dyn|::allocate::<Endpoint>(0u64) {
+                    match |dyn|::allocate::<Endpoint>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<Condition>(move created);
                             false
@@ -679,5 +698,6 @@ machine at_most(
                 }
             }
         }
-    }
+    };
+    outcome
 }

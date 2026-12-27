@@ -140,7 +140,7 @@ public machine run_foundation_environment_checks(
             crashes? Trap
             crashes? Abort {
             let needed: u64 = |page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(relative_path.length, 8u64));
-            transition |page_arena|::open_arena(needed) {
+            let outcome: bool8 = match |page_arena|::open_arena(needed) {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as join_arena } ->
                     match |host_io|::path_join_into(move join_arena, base_dir, relative_path) {
@@ -156,7 +156,8 @@ public machine run_foundation_environment_checks(
                             exists_file
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -165,7 +166,7 @@ public machine run_foundation_environment_checks(
         reaches |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: bool8 = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as initial_list } ->
                 match fill_dummy_entries(move initial_list, 0u64, 62u64) {
@@ -186,7 +187,8 @@ public machine run_foundation_environment_checks(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine fill_dummy_entries(
             list: |page_arena|::TextList,
@@ -198,14 +200,15 @@ public machine run_foundation_environment_checks(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition index >= target_count {
+            let outcome: |page_arena|::TextListOutcome = match index >= target_count {
                 true -> |page_arena|::TextListOutcome::Ready { list: move list },
                 false ->
                     match |page_arena|::text_list_push(move list, "OMEGA_DUMMY_VAR=1") {
                         |page_arena|::TextListOutcome::Failed { list as kept } -> |page_arena|::TextListOutcome::Failed { list: move kept },
                         |page_arena|::TextListOutcome::Ready { list as next_list } -> fill_dummy_entries(move next_list, index + 1u64, target_count)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -298,7 +301,7 @@ machine verify_large_hex_slice(
         78u8,
         79u8
     ];
-    transition |page_arena|::open_arena(64u64) {
+    let outcome: bool8 = match |page_arena|::open_arena(64u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as hex_arena } ->
             match |page_arena|::arena_push_hex_slice(move hex_arena, @sample_bytes[..]) {
@@ -316,7 +319,8 @@ machine verify_large_hex_slice(
                     length_ok && tail_ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_page_arena_and_text_list(
@@ -324,7 +328,7 @@ machine verify_page_arena_and_text_list(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |page_arena|::open_arena(4096u64) {
+    let outcome: bool8 = match |page_arena|::open_arena(4096u64) {
         |page_arena|::ArenaOpenOutcome::Failed -> false,
         |page_arena|::ArenaOpenOutcome::Ready { arena as slab } -> {
             let grow1: |page_arena|::ArenaGrowOutcome = |page_arena|::arena_push_slice(move slab, "hello ");
@@ -378,7 +382,8 @@ machine verify_page_arena_and_text_list(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_json_roundtrip(
@@ -388,7 +393,7 @@ machine verify_json_roundtrip(
     crashes? Trap
     crashes? Abort {
     let sample_json: @[u8] = "{\"schema\":\"v2\",\"count\":42,\"ratio\":3.25,\"items\":[\"a\\nb\",true,null]}";
-    transition |json_codec|::json_parse(sample_json) {
+    let outcome: bool8 = match |json_codec|::json_parse(sample_json) {
         |json_codec|::JsonParseOutcome::Error { offset as _error_offset } -> false,
         |json_codec|::JsonParseOutcome::Ok { document } -> {
             let root: u64 = document.root_node;
@@ -421,7 +426,8 @@ machine verify_json_roundtrip(
             |json_codec|::json_document_close(move document);
             json_matched
         }
-    }
+    };
+    outcome
 }
 
 machine verify_byte_text(
@@ -539,13 +545,14 @@ machine verify_json_escape_regressions(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |json_codec|::json_parse(json_input) {
+        let outcome: bool8 = match |json_codec|::json_parse(json_input) {
             |json_codec|::JsonParseOutcome::Error { offset as _offset } -> true,
             |json_codec|::JsonParseOutcome::Ok { document } -> {
                 |json_codec|::json_document_close(move document);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine accept_json_string(
@@ -556,14 +563,15 @@ machine verify_json_escape_regressions(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |json_codec|::json_parse(json_input) {
+        let outcome: bool8 = match |json_codec|::json_parse(json_input) {
             |json_codec|::JsonParseOutcome::Error { offset as _offset } -> false,
             |json_codec|::JsonParseOutcome::Ok { document } -> {
                 let matched: bool8 = |json_codec|::json_node_equals(@document, document.root_node, expected_bytes);
                 |json_codec|::json_document_close(move document);
                 matched
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -611,7 +619,7 @@ machine verify_uname_classify_regressions(
         right_target: |repository|::HostTarget
     ) -> bool8
         reaches none {
-        transition left_target {
+        let outcome: bool8 = match left_target {
             |repository|::HostTarget::WindowsX86_64 ->
                 match right_target {
                     |repository|::HostTarget::WindowsX86_64 -> true,
@@ -666,7 +674,8 @@ machine verify_uname_classify_regressions(
                     |repository|::HostTarget::LinuxArm64 -> false,
                     |repository|::HostTarget::MacOsArm64 -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -705,7 +714,7 @@ machine verify_process_wait_error_regressions(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as stdout_arena } ->
                 match |page_arena|::open_arena(4096u64) {
@@ -748,7 +757,8 @@ machine verify_process_wait_error_regressions(
                         is_failed && !exited_flag
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_wait_error_other_not_exited(
@@ -756,7 +766,7 @@ machine verify_process_wait_error_regressions(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: bool8 = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as stdout_arena } ->
                 match |page_arena|::open_arena(4096u64) {
@@ -782,7 +792,8 @@ machine verify_process_wait_error_regressions(
                         !exited_flag && !succeeded_flag
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -818,7 +829,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                     false -> blocks? |filesystem|::Filesystem::remove(typed_path)
                 };
             }
-        }
+        };
     }
 
     machine remove_child_entry(
@@ -838,7 +849,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 blocks? remove_checked_entry(@full[0..used], is_directory);
                 |page_arena|::arena_close(move joined_arena);
             }
-        }
+        };
     }
 
     machine cleanup_checkout_leaves(
@@ -864,7 +875,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        transition blocks? |repository|::find_repo_root_from_cwd() {
+        let outcome: bool8 = match blocks? |repository|::find_repo_root_from_cwd() {
             |repository|::RepoRootOutcome::Found { root_path } -> {
                 |page_arena|::arena_close(move root_path);
                 true
@@ -875,7 +886,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 let current_has_xtask: bool8 = blocks? |host_io|::path_is_file("tools/xtask/build.omg");
                 !(current_has_build && current_has_cargo && current_has_xtask)
             }
-        }
+        };
+        outcome
     }
 
     machine run_relative_sandbox_checks(
@@ -915,7 +927,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(|page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(child.length, 8u64))) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(|page_arena|::checked_add_u64(base_dir.length, |page_arena|::checked_add_u64(child.length, 8u64))) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as out_arena } ->
                 match |host_io|::path_join_into(move out_arena, base_dir, child) {
@@ -925,7 +937,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine create_checkout_tree(
@@ -970,7 +983,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(base_dir, relative_path) {
+        let outcome: bool8 = match join_child_arena(base_dir, relative_path) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } -> {
                 let full: @[u8] = |pages|::as_slice::<u8>(@path_arena.run);
@@ -979,7 +992,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move path_arena);
                 wrote_file
             }
-        }
+        };
+        outcome
     }
 
     machine check_root_found_equals(
@@ -991,14 +1005,15 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        transition blocks? |repository|::find_repo_root_in_directory(start_dir) {
+        let outcome: bool8 = match blocks? |repository|::find_repo_root_in_directory(start_dir) {
             |repository|::RepoRootOutcome::NotFound -> false,
             |repository|::RepoRootOutcome::Found { root_path } -> {
                 let matched: bool8 = |page_arena|::arena_bytes_equal(@root_path, expected_root);
                 |page_arena|::arena_close(move root_path);
                 matched
             }
-        }
+        };
+        outcome
     }
 
     machine check_root_not_found(
@@ -1009,13 +1024,14 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        transition blocks? |repository|::find_repo_root_in_directory(start_dir) {
+        let outcome: bool8 = match blocks? |repository|::find_repo_root_in_directory(start_dir) {
             |repository|::RepoRootOutcome::NotFound -> true,
             |repository|::RepoRootOutcome::Found { root_path } -> {
                 |page_arena|::arena_close(move root_path);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine run_fixture_tree(
@@ -1026,7 +1042,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |filesystem_authority|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(temp_dir, "omega_foundation_repo_test") {
+        let outcome: bool8 = match join_child_arena(temp_dir, "omega_foundation_repo_test") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as root_arena } -> {
                 let root_full: @[u8] = |pages|::as_slice::<u8>(@root_arena.run);
@@ -1038,7 +1054,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move root_arena);
                 passed
             }
-        }
+        };
+        outcome
 
         machine cleanup_fixture_tree(
             sandbox_root: @[u8]
@@ -1081,7 +1098,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                         blocks? cleanup_checkout_leaves(@full[0..used]);
                         |page_arena|::arena_close(move worker_arena);
                     }
-                }
+                };
             }
 
             machine cleanup_primary_root(
@@ -1110,7 +1127,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                             blocks? cleanup_checkout_leaves(@full[0..used]);
                             |page_arena|::arena_close(move child_arena);
                         }
-                    }
+                    };
                 }
             }
         }
@@ -1170,7 +1187,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
             false -> false,
             true -> blocks? check_directory_marker_rejected(sandbox_root)
         };
-        match directory_marker_ok {
+        transition directory_marker_ok {
             false -> false,
             true -> blocks? check_same_fs_identity_metadata(sandbox_root)
         }
@@ -1184,7 +1201,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(sandbox_root, "dir_marker") {
+        let outcome: bool8 = match join_child_arena(sandbox_root, "dir_marker") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as marker_arena } -> {
                 let marker_full: @[u8] = |pages|::as_slice::<u8>(@marker_arena.run);
@@ -1225,7 +1242,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move marker_arena);
                 rejected
             }
-        }
+        };
+        outcome
     }
 
     machine check_same_fs_identity_metadata(
@@ -1260,7 +1278,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                     }
                 }
         };
-        transition made_beta {
+        let outcome: bool8 = match made_beta {
             false -> false,
             true ->
                 match join_child_arena(sandbox_root, "identity_alpha") {
@@ -1291,7 +1309,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                         same_and_distinct
                     }
                 }
-        }
+        };
+        outcome
 
         machine compare_distinct_beta(
             base_root: @[u8],
@@ -1301,7 +1320,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
             reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            transition join_child_arena(base_root, "identity_beta") {
+            let outcome: bool8 = match join_child_arena(base_root, "identity_beta") {
                 |page_arena|::ArenaOpenOutcome::Failed -> false,
                 |page_arena|::ArenaOpenOutcome::Ready { arena as beta_arena } -> {
                     let beta_full: @[u8] = |pages|::as_slice::<u8>(@beta_arena.run);
@@ -1323,7 +1342,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                     |page_arena|::arena_close(move beta_arena);
                     distinct
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1335,7 +1355,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(sandbox_root, "primary") {
+        let outcome: bool8 = match join_child_arena(sandbox_root, "primary") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as primary_arena } -> {
                 let primary_full: @[u8] = |pages|::as_slice::<u8>(@primary_arena.run);
@@ -1353,7 +1373,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move primary_arena);
                 barrier_ok
             }
-        }
+        };
+        outcome
     }
 
     machine check_nested_worktree(
@@ -1364,7 +1385,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(primary_root, ".agents/worktree/worker-1") {
+        let outcome: bool8 = match join_child_arena(primary_root, ".agents/worktree/worker-1") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as worker_arena } -> {
                 let worker_full: @[u8] = |pages|::as_slice::<u8>(@worker_arena.run);
@@ -1388,7 +1409,8 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move worker_arena);
                 sub_ok
             }
-        }
+        };
+        outcome
     }
 
     machine check_incomplete_git_barrier(
@@ -1399,7 +1421,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
         reaches |virtual_memory|::OsPageMemory + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition join_child_arena(primary_root, ".agents/worktree/incomplete") {
+        let outcome: bool8 = match join_child_arena(primary_root, ".agents/worktree/incomplete") {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as incomplete_arena } -> {
                 let incomplete_full: @[u8] = |pages|::as_slice::<u8>(@incomplete_arena.run);
@@ -1436,6 +1458,7 @@ machine verify_repo_root_ancestors_and_git_barrier(
                 |page_arena|::arena_close(move incomplete_arena);
                 blocked_ok
             }
-        }
+        };
+        outcome
     }
 }

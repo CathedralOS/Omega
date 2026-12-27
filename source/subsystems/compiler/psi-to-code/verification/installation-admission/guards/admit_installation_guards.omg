@@ -70,31 +70,34 @@ public data PlannedGuardsOutcome [copy] {
 public machine is_power_of_two_u32(
     value: u32
 ) -> bool8 {
-    transition (value == 0u32) {
+    let outcome: bool8 = match (value == 0u32) {
         true -> false,
         false -> {
             (value & (value - 1u32)) == 0u32
         }
-    }
+    };
+    outcome
 }
 
 public machine own_stack_bytes_ok(
     req: InstalledStackRequirement
 ) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
-    transition (req.body_bytes > max_u64 - req.bridge_bytes) {
+    let outcome: bool8 = match (req.body_bytes > max_u64 - req.bridge_bytes) {
         true -> false,
         false -> {
             let sum1: u64 = req.body_bytes + req.bridge_bytes;
             sum1 <= max_u64 - req.call_stack_bias
         }
-    }
+    };
+    outcome
 }
 
 public machine own_stack_bytes(
     req: InstalledStackRequirement
 ) -> u64
-    requires req.body_bytes <= 18446744073709551615u64 - req.bridge_bytes && req.body_bytes + req.bridge_bytes <= 18446744073709551615u64 - req.call_stack_bias {
+    requires req.body_bytes <= 18446744073709551615u64 - req.bridge_bytes && req.body_bytes + req.bridge_bytes <= 18446744073709551615u64 - req.call_stack_bias
+{
     req.body_bytes + req.bridge_bytes + req.call_stack_bias
 }
 
@@ -141,14 +144,15 @@ machine heapsort_placement_entries(
     entries: @mutable [PlacementKey],
     count: u64
 )
-    requires count <= entries.length {
-    transition count <= 1u64 {
+    requires count <= entries.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(entries, count, count / 2u64);
             extract_max_heap(entries, count);
         }
-    }
+    };
 
     machine sift_down_entry(
         heap_entries: @mutable [PlacementKey],
@@ -156,9 +160,10 @@ machine heapsort_placement_entries(
         root_index: u64
     )
         requires heap_size <= heap_entries.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -186,7 +191,7 @@ machine heapsort_placement_entries(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -195,15 +200,16 @@ machine heapsort_placement_entries(
         remaining: u64
     )
         requires heap_size <= heap_entries.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_entry(heap_entries, heap_size, start_index);
                 build_max_heap(heap_entries, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -211,8 +217,9 @@ machine heapsort_placement_entries(
         heap_size: u64
     )
         requires heap_size <= heap_entries.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -222,7 +229,7 @@ machine heapsort_placement_entries(
                 sift_down_entry(heap_entries, last_index, 0u64);
                 extract_max_heap(heap_entries, last_index)
             }
-        }
+        };
     }
 }
 
@@ -230,14 +237,15 @@ machine heapsort_stack_requirements(
     requirements: @mutable [InstalledStackRequirement],
     count: u64
 )
-    requires count <= requirements.length {
-    transition count <= 1u64 {
+    requires count <= requirements.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap(requirements, count, count / 2u64);
             extract_max_heap(requirements, count);
         }
-    }
+    };
 
     machine sift_down_requirement(
         heap_reqs: @mutable [InstalledStackRequirement],
@@ -245,9 +253,10 @@ machine heapsort_stack_requirements(
         root_index: u64
     )
         requires heap_size <= heap_reqs.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -275,7 +284,7 @@ machine heapsort_stack_requirements(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -284,15 +293,16 @@ machine heapsort_stack_requirements(
         remaining: u64
     )
         requires heap_size <= heap_reqs.length && remaining <= heap_size
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let start_index: u64 = remaining - 1u64;
                 sift_down_requirement(heap_reqs, heap_size, start_index);
                 build_max_heap(heap_reqs, heap_size, start_index)
             }
-        }
+        };
     }
 
     machine extract_max_heap(
@@ -300,8 +310,9 @@ machine heapsort_stack_requirements(
         heap_size: u64
     )
         requires heap_size <= heap_reqs.length
-        terminates by heap_size {
-        transition heap_size <= 1u64 {
+        terminates by heap_size
+    {
+        match heap_size <= 1u64 {
             true -> {},
             false -> {
                 let last_index: u64 = heap_size - 1u64;
@@ -311,7 +322,7 @@ machine heapsort_stack_requirements(
                 sift_down_requirement(heap_reqs, last_index, 0u64);
                 extract_max_heap(heap_reqs, last_index)
             }
-        }
+        };
     }
 }
 
@@ -321,16 +332,18 @@ machine has_dup_entries_iter(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (placement_key_eq(buffer[index - 1u64], buffer[index])) {
+            match (placement_key_eq(buffer[index - 1u64], buffer[index])) {
                 true -> true,
                 false -> has_dup_entries_iter(buffer, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_reqs_iter(
@@ -339,16 +352,18 @@ machine has_dup_reqs_iter(
     index: u64
 ) -> bool8
     requires byte_length <= buffer.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match (index >= byte_length) {
         true -> false,
         false -> {
-            transition (placement_key_eq(req_placement_key(buffer[index - 1u64]), req_placement_key(buffer[index]))) {
+            match (placement_key_eq(req_placement_key(buffer[index - 1u64]), req_placement_key(buffer[index]))) {
                 true -> true,
                 false -> has_dup_reqs_iter(buffer, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_entry_bsearch(
@@ -358,17 +373,18 @@ machine contains_entry_bsearch(
     hi: u64
 ) -> bool8
     requires lo <= hi && hi <= entries.length
-    terminates by hi - lo {
-    transition (lo < hi) {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match (lo < hi) {
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
             match mid >= lo && mid < hi && hi - (mid + 1u64) < hi - lo && mid - lo < hi - lo {
                 true -> {
                     let mid_key: PlacementKey = entries[mid];
-                    transition (placement_key_eq(mid_key, target)) {
+                    match (placement_key_eq(mid_key, target)) {
                         true -> true,
                         false -> {
-                            transition (placement_key_lt(mid_key, target)) {
+                            match (placement_key_lt(mid_key, target)) {
                                 true -> contains_entry_bsearch(entries, target, mid + 1u64, hi),
                                 false -> contains_entry_bsearch(entries, target, lo, mid)
                             }
@@ -379,7 +395,8 @@ machine contains_entry_bsearch(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine check_each_req_iter(
@@ -391,31 +408,34 @@ machine check_each_req_iter(
     index: u64
 ) -> u32
     requires entries_len <= entries.length && reqs_len <= reqs.length && index <= reqs_len
-    terminates by reqs_len - index {
-    transition (index >= reqs_len) {
+    terminates by reqs_len - index
+{
+    let outcome: u32 = match (index >= reqs_len) {
         true -> GUARD_OK,
         false -> {
             let range_value: InstalledStackRequirement = reqs[index];
             let geom_ok: bool8 = range_value.psi == program.psi && range_value.target == program.target && own_stack_bytes_ok(range_value) && is_power_of_two_u32(range_value.alignment);
-            transition (!geom_ok) {
+            match (!geom_ok) {
                 true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                 false -> {
                     let found: bool8 = contains_entry_bsearch(entries, req_placement_key(range_value), 0u64, entries_len);
-                    transition (!found) {
+                    match (!found) {
                         true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                         false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_sort_entries(
     buffer: @mutable [PlacementKey],
     byte_length: u64
 )
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     heapsort_placement_entries(buffer, byte_length);
 }
 
@@ -423,7 +443,8 @@ machine maybe_sort_reqs(
     buffer: @mutable [InstalledStackRequirement],
     byte_length: u64
 )
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     heapsort_stack_requirements(buffer, byte_length);
 }
 
@@ -431,7 +452,8 @@ machine has_dup_entries(
     buffer: @[PlacementKey],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     transition (byte_length <= 1u64) {
         true -> false,
         false -> has_dup_entries_iter(buffer, byte_length, 1u64)
@@ -442,7 +464,8 @@ machine has_dup_reqs(
     buffer: @[InstalledStackRequirement],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     transition (byte_length <= 1u64) {
         true -> false,
         false -> has_dup_reqs_iter(buffer, byte_length, 1u64)
@@ -456,20 +479,22 @@ public machine validate_stack_requirements(
     requirements: @mutable [InstalledStackRequirement],
     requirements_len: u64
 ) -> u32
-    requires entries_len <= entries.length && requirements_len <= requirements.length {
+    requires entries_len <= entries.length && requirements_len <= requirements.length
+{
     maybe_sort_entries(entries, entries_len);
     maybe_sort_reqs(requirements, requirements_len);
     let dup_e: bool8 = has_dup_entries(entries, entries_len);
-    transition (dup_e) {
+    let outcome: u32 = match (dup_e) {
         true -> GUARD_ERR_DUPLICATE_ENTRY_OR_REQ,
         false -> {
             let dup_r: bool8 = has_dup_reqs(requirements, requirements_len);
-            transition (dup_r) {
+            match (dup_r) {
                 true -> GUARD_ERR_DUPLICATE_ENTRY_OR_REQ,
                 false -> check_each_req_iter(program, entries, entries_len, requirements, requirements_len, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine active_ops_canonical_iter(
@@ -477,16 +502,18 @@ machine active_ops_canonical_iter(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= ops.length
-    terminates by ops.length - index {
-    transition (index >= ops.length) {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match (index >= ops.length) {
         true -> true,
         false -> {
-            transition (!op_key_lt(ops[index - 1u64], ops[index])) {
+            match (!op_key_lt(ops[index - 1u64], ops[index])) {
                 true -> false,
                 false -> active_ops_canonical_iter(ops, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine active_ops_canonical(
@@ -505,12 +532,13 @@ machine contains_op_bsearch(
     remaining_span: u64
 ) -> bool8
     requires low_index <= ops.length && remaining_span <= ops.length - low_index
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span > 0u64 {
         false -> false,
         true -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < ops.length - low_index {
+            match half_span < remaining_span && half_span < ops.length - low_index {
                 false -> false,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
@@ -522,7 +550,7 @@ machine contains_op_bsearch(
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
                                     let next_span: u64 = remaining_span - half_span - 1u64;
-                                    transition next_low <= ops.length && next_span <= ops.length - next_low && next_span < remaining_span {
+                                    match next_low <= ops.length && next_span <= ops.length - next_low && next_span < remaining_span {
                                         true -> contains_op_bsearch(ops, target, next_low, next_span),
                                         false -> false
                                     }
@@ -533,7 +561,8 @@ machine contains_op_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_surviving_placements_iter(
@@ -546,8 +575,9 @@ machine check_surviving_placements_iter(
     r_idx: u64
 ) -> bool8
     requires entries_len <= entries.length && reqs_len <= reqs.length && e_idx <= entries_len && r_idx <= reqs_len
-    terminates by entries_len - e_idx {
-    transition (e_idx >= entries_len) {
+    terminates by entries_len - e_idx
+{
+    let outcome: bool8 = match (e_idx >= entries_len) {
         true -> {
             r_idx == reqs_len
         },
@@ -558,14 +588,14 @@ machine check_surviving_placements_iter(
                 operation_id: entry.operation_id
             };
             let is_active: bool8 = contains_op_bsearch(active_ops, operation, 0u64, active_ops.length);
-            transition (!is_active) {
+            match (!is_active) {
                 true -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx),
                 false -> {
-                    transition (r_idx >= reqs_len) {
+                    match (r_idx >= reqs_len) {
                         true -> false,
                         false -> {
                             let same: bool8 = placement_key_eq(entry, req_placement_key(reqs[r_idx]));
-                            transition (!same) {
+                            match (!same) {
                                 true -> false,
                                 false -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx + 1u64)
                             }
@@ -574,7 +604,8 @@ machine check_surviving_placements_iter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_planned_guards(
@@ -588,8 +619,9 @@ public machine admit_planned_guards(
     requirements_len: u64,
     active_operations: @[OperationKey]
 ) -> PlannedGuardsOutcome
-    requires entries_len <= entries.length && requirements_len <= requirements.length {
-    transition (cohort_psi != program.psi || callbacks_psi != program.psi) {
+    requires entries_len <= entries.length && requirements_len <= requirements.length
+{
+    let outcome: PlannedGuardsOutcome = match (cohort_psi != program.psi || callbacks_psi != program.psi) {
         true -> PlannedGuardsOutcome {
                 status: GUARD_ERR_FOREIGN_PROGRAM,
                 program: program,
@@ -598,7 +630,7 @@ public machine admit_planned_guards(
             },
         false -> {
             let exec_bad: bool8 = entry_execution.present && (entry_execution.psi != program.psi || entry_execution.target != program.target || entry_execution.machine_id != program.machine_id);
-            transition (exec_bad) {
+            match (exec_bad) {
                 true ->
                     PlannedGuardsOutcome {
                         status: GUARD_ERR_EXECUTION_DIFFERS,
@@ -607,7 +639,7 @@ public machine admit_planned_guards(
                         requirements_len: 0u64
                     },
                 false -> {
-                    transition (entry_execution.present && !entry_execution.is_current_in_cohort) {
+                    match (entry_execution.present && !entry_execution.is_current_in_cohort) {
                         true ->
                             PlannedGuardsOutcome {
                                 status: GUARD_ERR_EXECUTION_NOT_CURRENT,
@@ -617,7 +649,7 @@ public machine admit_planned_guards(
                             },
                         false -> {
                             let val_st: u32 = validate_stack_requirements(program, entries, entries_len, requirements, requirements_len);
-                            transition (val_st != GUARD_OK) {
+                            match (val_st != GUARD_OK) {
                                 true -> PlannedGuardsOutcome {
                                         status: val_st,
                                         program: program,
@@ -626,7 +658,7 @@ public machine admit_planned_guards(
                                     },
                                 false -> {
                                     let canon: bool8 = active_ops_canonical(active_operations);
-                                    transition (!canon) {
+                                    match (!canon) {
                                         true ->
                                             PlannedGuardsOutcome {
                                                 status: GUARD_ERR_ACTIVE_OPS_NOT_CANONICAL,
@@ -644,7 +676,7 @@ public machine admit_planned_guards(
                                                 0u64,
                                                 0u64
                                             );
-                                            transition (!eq_surviving) {
+                                            match (!eq_surviving) {
                                                 true ->
                                                     PlannedGuardsOutcome {
                                                         status: GUARD_ERR_SURVIVING_PLACEMENTS_DIFFER,
@@ -669,7 +701,8 @@ public machine admit_planned_guards(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data BoundGuardAdmissionOutcome [copy] {
@@ -694,7 +727,7 @@ public machine admit_bound_interrupt_helper_and_stack_requirement(
     target_profile: u8
 ) -> BoundGuardAdmissionOutcome {
     let helper_status: u8 = |bound_inst|::require_helper(helpers, machine_id, operation_id, helper_kind);
-    match helper_status != |bound_inst|::REQUIRE_OK {
+    let outcome: BoundGuardAdmissionOutcome = match helper_status != |bound_inst|::REQUIRE_OK {
         true ->
             BoundGuardAdmissionOutcome {
                 status: GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
@@ -755,5 +788,6 @@ public machine admit_bound_interrupt_helper_and_stack_requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -5,10 +5,11 @@ machine combine(a: u8, b: u8, c: u8) -> u8 {
 }
 
 machine route(flag: bool8) -> u8 {
-    transition flag {
+    let outcome: u8 = match flag {
         true -> combine(1, match flag { true -> value(42), _ -> value(7) }, 3),
         _ -> 4
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

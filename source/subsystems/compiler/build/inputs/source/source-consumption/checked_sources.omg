@@ -93,10 +93,11 @@ public machine custody_require_owner(
     custody: CheckedSourceCustody,
     program_owner_token: [u8; 32]
 ) -> u8 {
-    match |views|::view_bytes_equal(@custody.owner_token[..], |views|::FieldSpan { offset: 0, length: 32 }, @program_owner_token[..]) {
+    let outcome: u8 = match |views|::view_bytes_equal(@custody.owner_token[..], |views|::FieldSpan { offset: 0, length: 32 }, @program_owner_token[..]) {
         true -> CUSTODY_OK,
         false -> CUSTODY_ERR_WRONG_OWNER
-    }
+    };
+    outcome
 }
 
 // Mirrors `CheckedSourceCustody::accepted_semantic_binding`.
@@ -114,14 +115,15 @@ public machine custody_find_semantic_binding(
         matched_binding_id: u64
     ) -> SemanticBindingLookup
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition index == bindings.length {
+        terminates by bindings.length - index
+    {
+        let outcome: SemanticBindingLookup = match index == bindings.length {
             true -> SemanticBindingLookup { found: matched, binding_id: matched_binding_id },
             false -> {
                 let row: SemanticBindingRow = bindings[index];
-                transition row.role == role {
+                match row.role == role {
                     true -> {
-                        transition matched {
+                        match matched {
                             true -> SemanticBindingLookup { found: false, binding_id: 0u64 },
                             false -> walk(bindings, role, index + 1u64, true, row.binding_id)
                         }
@@ -129,7 +131,8 @@ public machine custody_find_semantic_binding(
                     false -> walk(bindings, role, index + 1u64, matched, matched_binding_id)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +142,7 @@ public machine custody_build_handoff(
     has_selected_target: bool8,
     selected_target: u64
 ) -> HandoffBuildResult {
-    transition !custody.has_package_subject {
+    let outcome: HandoffBuildResult = match !custody.has_package_subject {
         true ->
             HandoffBuildResult {
                 status: CUSTODY_ERR_NO_PACKAGE_SUBJECT,
@@ -152,7 +155,7 @@ public machine custody_build_handoff(
                 consumption_commitment_digest: 0u64
             },
         false -> {
-            transition !has_selected_target {
+            match !has_selected_target {
                 true ->
                     HandoffBuildResult {
                         status: CUSTODY_ERR_NO_SELECTED_TARGET,
@@ -165,7 +168,7 @@ public machine custody_build_handoff(
                         consumption_commitment_digest: 0u64
                     },
                 false -> {
-                    transition !custody.has_package_purpose || custody.package_purpose > 1u8 {
+                    match !custody.has_package_purpose || custody.package_purpose > 1u8 {
                         true ->
                             HandoffBuildResult {
                                 status: CUSTODY_ERR_NO_CHECKED_PURPOSE,
@@ -192,5 +195,6 @@ public machine custody_build_handoff(
                 }
             }
         }
-    }
+    };
+    outcome
 }

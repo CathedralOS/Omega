@@ -519,7 +519,8 @@ StandardReadFirst<'frame> satisfies |conversion|::TryFrom<|representation|::Repr
             first: source.frame.first,
             last: source.frame.last
         };
-        transition FirstValidity::valid(frame) {
+        let valid: bool8 = FirstValidity::valid(frame);
+        transition valid {
             true -> decode_first_valid(frame, source.resources),
             false -> decode_first_invalid(frame)
         }
@@ -566,7 +567,8 @@ StandardReadSecond<'frame> satisfies |conversion|::TryFrom<|representation|::Rep
             first: source.frame.first,
             last: source.frame.last
         };
-        transition SecondValidity::valid(frame) {
+        let valid: bool8 = SecondValidity::valid(frame);
+        transition valid {
             true -> decode_second_valid(frame, source.resources),
             false -> decode_second_invalid(frame)
         }
@@ -593,10 +595,11 @@ machine standard_encoded_matches<Frame, const Decode: |conversion|::TryFrom<Fram
     first: u8,
     last: u8
 ) -> bool8 {
-    transition encoded {
+    let outcome: bool8 = match encoded {
         |conversion|::Result::Err { error as error } -> false,
         |conversion|::Result::Ok { value as frame } -> standard_pair_matches(Decode::try_from(frame), first, last)
-    }
+    };
+    outcome
 }
 
 machine standard_decoded_matches(

@@ -92,8 +92,9 @@ machine lookup_existing_loop(
     retained_occurrence: u32
 ) -> ExistingLookupResult
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: ExistingLookupResult = match index < entries.length {
         false ->
             match has_retained {
                 true -> ExistingLookupResult {
@@ -133,7 +134,8 @@ machine lookup_existing_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_existing_statement_occurrence(
@@ -150,15 +152,17 @@ machine contains_u32_loop(
     target: u32
 ) -> bool8
     requires index <= limit
-    terminates by limit - index {
-    match index < limit && index < items.length {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit && index < items.length {
         false -> false,
         true ->
             match items[index] == target {
                 true -> true,
                 false -> contains_u32_loop(items, index + 1u64, limit, target)
             }
-    }
+    };
+    outcome
 }
 
 public machine append_unique_occurrence(
@@ -167,7 +171,7 @@ public machine append_unique_occurrence(
     occurrence: u32
 ) -> u32 {
     let limit: u64 = byte_length as u64;
-    match contains_u32_loop(@buffer[..], 0u64, limit, occurrence) {
+    let outcome: u32 = match contains_u32_loop(@buffer[..], 0u64, limit, occurrence) {
         true -> byte_length,
         false ->
             match limit < buffer.length && byte_length < 4294967295u32 {
@@ -177,5 +181,6 @@ public machine append_unique_occurrence(
                 },
                 false -> byte_length
             }
-    }
+    };
+    outcome
 }

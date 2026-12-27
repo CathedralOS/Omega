@@ -21,10 +21,10 @@ public machine check()
     satisfies WideTests::run
     crashes? Trap
 {
-    transition sum_words(4294967295u32, 1u32, 7u32) == 4294967303 && sum_words(4u32, 5u32, 2u32) == 11 {
+    match sum_words(4294967295u32, 1u32, 7u32) == 4294967303 && sum_words(4u32, 5u32, 2u32) == 11 {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {
     }
     machine wrong()

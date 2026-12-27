@@ -66,12 +66,13 @@ public machine round_i32_to_f64(
 public machine classify_f32(
     value: f32
 ) -> NumericClass {
-    transition {
+    let outcome: NumericClass = match {
         |float_operations|::F32::is_nan(value) -> (NumericClass::NaN),
         |float_operations|::F32::is_infinite(value) -> infinity(value),
         value == 0.0f32 -> zero(value),
         _ -> (NumericClass::Finite)
-    }
+    };
+    outcome
 
     machine infinity(
         value: f32
@@ -85,10 +86,11 @@ public machine classify_f32(
     machine zero(
         value: f32
     ) -> NumericClass {
-        transition |float_order|::F32::TotalOrder(value, 0.0f32) {
+        let outcome: NumericClass = match |float_order|::F32::TotalOrder(value, 0.0f32) {
             true -> (NumericClass::NegativeZero),
             _ -> (NumericClass::PositiveZero)
-        }
+        };
+        outcome
     }
 }
 
@@ -107,14 +109,15 @@ public machine compare_symmetric_any_f32(
     tolerance: SymmetricAnyTolerance32
 ) -> AccuracyComparison {
     // Validate first: even equal values must not hide a malformed policy.
-    transition {
+    let outcome: AccuracyComparison = match {
         !|float_operations|::F32::is_finite(tolerance.absolute) || !|float_operations|::F32::is_finite(tolerance.relative) || tolerance.absolute < 0.0f32 || tolerance.relative < 0.0f32 ->
             (AccuracyComparison::InvalidTolerance),
         |float_operations|::F32::is_nan(left) || |float_operations|::F32::is_nan(right) -> (AccuracyComparison::Different),
         left == right -> (AccuracyComparison::Close),
         !|float_operations|::F32::is_finite(left) || !|float_operations|::F32::is_finite(right) -> (AccuracyComparison::Different),
         _ -> finite(left, right, tolerance)
-    }
+    };
+    outcome
 
     machine finite(
         left: f32,
@@ -122,10 +125,11 @@ public machine compare_symmetric_any_f32(
         tolerance: SymmetricAnyTolerance32
     ) -> AccuracyComparison {
         let difference: f32 = magnitude_f32(left - right);
-        transition |float_operations|::F32::is_finite(difference) && difference <= tolerance.absolute {
+        let outcome: AccuracyComparison = match |float_operations|::F32::is_finite(difference) && difference <= tolerance.absolute {
             true -> (AccuracyComparison::Close),
             _ -> relative(left, right, tolerance)
-        }
+        };
+        outcome
     }
 
     machine relative(
@@ -147,12 +151,13 @@ public machine compare_symmetric_any_f32(
 public machine classify_f64(
     value: f64
 ) -> NumericClass {
-    transition {
+    let outcome: NumericClass = match {
         |float_operations|::F64::is_nan(value) -> (NumericClass::NaN),
         |float_operations|::F64::is_infinite(value) -> infinity(value),
         value == 0.0f64 -> zero(value),
         _ -> (NumericClass::Finite)
-    }
+    };
+    outcome
 
     machine infinity(
         value: f64
@@ -166,10 +171,11 @@ public machine classify_f64(
     machine zero(
         value: f64
     ) -> NumericClass {
-        transition |float_order|::F64::TotalOrder(value, 0.0f64) {
+        let outcome: NumericClass = match |float_order|::F64::TotalOrder(value, 0.0f64) {
             true -> (NumericClass::NegativeZero),
             _ -> (NumericClass::PositiveZero)
-        }
+        };
+        outcome
     }
 }
 
@@ -188,14 +194,15 @@ public machine compare_symmetric_any_f64(
     tolerance: SymmetricAnyTolerance64
 ) -> AccuracyComparison {
     // Validate first: even equal values must not hide a malformed policy.
-    transition {
+    let outcome: AccuracyComparison = match {
         !|float_operations|::F64::is_finite(tolerance.absolute) || !|float_operations|::F64::is_finite(tolerance.relative) || tolerance.absolute < 0.0f64 || tolerance.relative < 0.0f64 ->
             (AccuracyComparison::InvalidTolerance),
         |float_operations|::F64::is_nan(left) || |float_operations|::F64::is_nan(right) -> (AccuracyComparison::Different),
         left == right -> (AccuracyComparison::Close),
         !|float_operations|::F64::is_finite(left) || !|float_operations|::F64::is_finite(right) -> (AccuracyComparison::Different),
         _ -> finite(left, right, tolerance)
-    }
+    };
+    outcome
 
     machine finite(
         left: f64,
@@ -203,10 +210,11 @@ public machine compare_symmetric_any_f64(
         tolerance: SymmetricAnyTolerance64
     ) -> AccuracyComparison {
         let difference: f64 = magnitude_f64(left - right);
-        transition |float_operations|::F64::is_finite(difference) && difference <= tolerance.absolute {
+        let outcome: AccuracyComparison = match |float_operations|::F64::is_finite(difference) && difference <= tolerance.absolute {
             true -> (AccuracyComparison::Close),
             _ -> relative(left, right, tolerance)
-        }
+        };
+        outcome
     }
 
     machine relative(
@@ -235,12 +243,13 @@ public machine compare_reference_additive_f32(
     reference: f32,
     tolerance: ReferenceAdditiveTolerance32
 ) -> AccuracyComparison {
-    transition {
+    let outcome: AccuracyComparison = match {
         !|float_operations|::F32::is_finite(tolerance.atol) || !|float_operations|::F32::is_finite(tolerance.rtol) || tolerance.atol < 0.0f32 || tolerance.rtol < 0.0f32 ->
             (AccuracyComparison::InvalidTolerance),
         !|float_operations|::F32::is_finite(actual) || !|float_operations|::F32::is_finite(reference) -> (AccuracyComparison::Different),
         _ -> finite(actual, reference, tolerance)
-    }
+    };
+    outcome
 
     machine finite(
         actual: f32,
@@ -248,10 +257,11 @@ public machine compare_reference_additive_f32(
         tolerance: ReferenceAdditiveTolerance32
     ) -> AccuracyComparison {
         let difference: f32 = magnitude_f32(actual - reference);
-        transition |float_operations|::F32::is_finite(difference) {
+        let outcome: AccuracyComparison = match |float_operations|::F32::is_finite(difference) {
             true -> direct(difference, reference, tolerance),
             _ -> halved(actual, reference, tolerance)
-        }
+        };
+        outcome
     }
 
     machine direct(
@@ -295,12 +305,13 @@ public machine compare_reference_additive_f64(
     reference: f64,
     tolerance: ReferenceAdditiveTolerance64
 ) -> AccuracyComparison {
-    transition {
+    let outcome: AccuracyComparison = match {
         !|float_operations|::F64::is_finite(tolerance.atol) || !|float_operations|::F64::is_finite(tolerance.rtol) || tolerance.atol < 0.0f64 || tolerance.rtol < 0.0f64 ->
             (AccuracyComparison::InvalidTolerance),
         !|float_operations|::F64::is_finite(actual) || !|float_operations|::F64::is_finite(reference) -> (AccuracyComparison::Different),
         _ -> finite(actual, reference, tolerance)
-    }
+    };
+    outcome
 
     machine finite(
         actual: f64,
@@ -308,10 +319,11 @@ public machine compare_reference_additive_f64(
         tolerance: ReferenceAdditiveTolerance64
     ) -> AccuracyComparison {
         let difference: f64 = magnitude_f64(actual - reference);
-        transition |float_operations|::F64::is_finite(difference) {
+        let outcome: AccuracyComparison = match |float_operations|::F64::is_finite(difference) {
             true -> direct(difference, reference, tolerance),
             _ -> halved(actual, reference, tolerance)
-        }
+        };
+        outcome
     }
 
     machine direct(

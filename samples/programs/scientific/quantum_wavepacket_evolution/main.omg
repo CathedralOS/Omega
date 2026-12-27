@@ -31,12 +31,12 @@ machine main(
     main.problem.steps = iterations as - |numeric_policy|::Saturating;
     main.problem.spacing = spacing.value;
     main.problem.timestep = timestep.value;
-    transition count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells)
+    match count.valid && count.integer && spacing.valid && timestep.valid && steps.valid && steps.integer && count.value == |float_operations|::F64::from_i32(main.problem.cells)
             && steps.value == |float_operations|::F64::from_i32(main.problem.steps) && main.problem.cells >= 8 && main.problem.cells <= 32 && main.problem.steps >= 0
             && main.problem.steps <= 256 && spacing.value > 0.0 && timestep.value > 0.0 {
         true -> blocks? read(main, 0),
         false -> invalid(main)
-    }
+    };
 
     machine read(
         main: @mutable Main,
@@ -92,8 +92,12 @@ machine main(
         terminates? {
         transition row >= 0 && row < main.problem.cells && row < 32 {
             true -> coefficient(main, row, norm),
-            false -> normalize(main, 0, 1.0 / |float_operations|::F64::square_root(norm))
+            false -> conditioning_finish(main, row, norm)
         }
+
+        machine conditioning_finish(main: @mutable Main, row: i32, norm: f64)
+        terminates?
+            requires !(row >= 0 && row < main.problem.cells && row < 32) { normalize(main, 0, 1.0 / |float_operations|::F64::square_root(norm)) }
     }
 
     machine coefficient(
@@ -264,9 +268,7 @@ machine probability_norm(
     ) -> f64
         requires row >= 0 && row < 32
         terminates? {
-        transition {
-            _ -> rows(problem, row + 1, sum + |complex|::squared(problem.amplitude[row]))
-        }
+        rows(problem, row + 1, sum + |complex|::squared(problem.amplitude[row]))
     }
 }
 

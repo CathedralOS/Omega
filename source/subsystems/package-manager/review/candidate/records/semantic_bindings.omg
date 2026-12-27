@@ -55,28 +55,30 @@ machine cmp_u32(
     left: u32,
     right: u32
 ) -> i8 {
-    match left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         _ ->
             match left > right {
                 true -> 1i8,
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u8(
     first_byte: u8,
     byte: u8
 ) -> i8 {
-    match first_byte < byte {
+    let outcome: i8 = match first_byte < byte {
         true -> -1i8,
         _ ->
             match first_byte > byte {
                 true -> 1i8,
                 _ -> 0i8
             }
-    }
+    };
+    outcome
 }
 
 machine consumer_key_cmp(
@@ -86,7 +88,7 @@ machine consumer_key_cmp(
     b_purpose: u8
 ) -> i8 {
     let c0: i8 = cmp_u32(a_consumer, b_consumer);
-    match c0 != 0i8 {
+    transition c0 != 0i8 {
         true -> c0,
         _ -> cmp_u8(a_purpose, b_purpose)
     }
@@ -106,15 +108,17 @@ machine roster_contains(
         index: u64
     ) -> bool8
         requires index <= roster.length
-        terminates by roster.length - index {
-        transition index < roster.length {
+        terminates by roster.length - index
+    {
+        let outcome: bool8 = match index < roster.length {
             true ->
                 match roster[index].package_id == package_id && roster[index].purpose == purpose {
                     true -> true,
                     _ -> scan(roster, package_id, purpose, index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -134,15 +138,17 @@ machine group_has_role(
         index: u64
     ) -> bool8
         requires limit <= BINDING_ROLE_COUNT && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             true ->
                 match group.bindings[index].role == role {
                     true -> true,
                     _ -> scan(group, role, limit, index + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -153,8 +159,9 @@ machine bsearch_consumer_group(
     purpose: u8
 ) -> SearchSlot
     requires count <= groups.length
-    ensures result.slot <= count {
-    match count == 0u64 {
+    ensures result.slot <= count
+{
+    let outcome: SearchSlot = match count == 0u64 {
         true -> SearchSlot { found: false, slot: 0u64 },
         _ -> {
             let last_slot: u64 = count - 1u64;
@@ -174,7 +181,8 @@ machine bsearch_consumer_group(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         groups: @[ConsumerBindingGroup],
@@ -186,8 +194,9 @@ machine bsearch_consumer_group(
     ) -> u64
         requires count <= groups.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 let remaining: u64 = span - half;
@@ -203,7 +212,8 @@ machine bsearch_consumer_group(
                 }
             },
             _ -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -213,7 +223,8 @@ machine insert_consumer_group_slice(
     slot: u64,
     group: ConsumerBindingGroup
 )
-    requires count < groups.length && slot <= count {
+    requires count < groups.length && slot <= count
+{
     shift_up(groups, slot, count);
     groups[slot] = group;
 
@@ -223,14 +234,15 @@ machine insert_consumer_group_slice(
         key: u64
     )
         requires slot <= key && key < groups.length
-        terminates by key - slot {
-        transition key > slot {
+        terminates by key - slot
+    {
+        match key > slot {
             true -> {
                 groups[key] = groups[key - 1u64];
                 shift_up(groups, slot, key - 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -248,7 +260,7 @@ public machine semantic_bindings_by_consumer_into(
     inputs: @[ConsumerScopedSemanticBindingReviewInput],
     out_groups: @mutable [ConsumerBindingGroup]
 ) -> SemanticBindingsSliceResult {
-    match custody_count > custody_entries.length {
+    let outcome: SemanticBindingsSliceResult = match custody_count > custody_entries.length {
         true -> SemanticBindingsSliceResult {
                 status: BIND_ERR_CAPACITY,
                 consumer: 0u32,
@@ -277,7 +289,8 @@ public machine semantic_bindings_by_consumer_into(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 
     machine process_loop(
         custody_entries: @[|rs|::SourceCustodyEntry],
@@ -292,8 +305,9 @@ public machine semantic_bindings_by_consumer_into(
         index: u64
     ) -> SemanticBindingsSliceResult
         requires custody_count <= custody_entries.length && group_count <= out_groups.length && index <= inputs.length
-        terminates by inputs.length - index {
-        transition index < inputs.length {
+        terminates by inputs.length - index
+    {
+        let outcome: SemanticBindingsSliceResult = match index < inputs.length {
             true -> {
                 let inp: ConsumerScopedSemanticBindingReviewInput = inputs[index];
                 let consumer: u32 = inp.consumer;
@@ -424,7 +438,8 @@ public machine semantic_bindings_by_consumer_into(
                     role: 0u8,
                     group_count: group_count
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -461,11 +476,12 @@ public machine candidate_semantic_binding_inputs_slice(
         written: u64
     ) -> CandidateInputsResult
         requires review_limit <= reviews.length && r_idx <= review_limit && written <= out.length
-        terminates by review_limit - r_idx {
-        transition r_idx < review_limit {
+        terminates by review_limit - r_idx
+    {
+        let outcome: CandidateInputsResult = match r_idx < review_limit {
             true -> {
                 let rev: |rs|::CompilerIssuedPackageReview = reviews[r_idx];
-                transition rev.candidate_start > candidates.length || rev.candidate_count > candidates.length - rev.candidate_start {
+                match rev.candidate_start > candidates.length || rev.candidate_count > candidates.length - rev.candidate_start {
                     true -> CandidateInputsResult {
                             status: BIND_ERR_CAPACITY,
                             consumer: rev.package_id,
@@ -490,7 +506,8 @@ public machine candidate_semantic_binding_inputs_slice(
                 }
             },
             _ -> CandidateInputsResult { status: BIND_OK, consumer: 0u32, role: 0u8, count: written }
-        }
+        };
+        outcome
     }
 
     machine candidate_loop(
@@ -504,8 +521,9 @@ public machine candidate_semantic_binding_inputs_slice(
     ) -> CandidateInputsResult
         requires cand_limit <= candidates.length && c_idx <= cand_limit && written <= out.length
         ensures result.count <= out.length
-        terminates by cand_limit - c_idx {
-        transition c_idx < cand_limit {
+        terminates by cand_limit - c_idx
+    {
+        let outcome: CandidateInputsResult = match c_idx < cand_limit {
             true -> {
                 let cand: |rs|::SemanticBindingReviewCandidate = candidates[c_idx];
                 let role: u8 = cand.binding.role;
@@ -560,6 +578,7 @@ public machine candidate_semantic_binding_inputs_slice(
                 }
             },
             _ -> CandidateInputsResult { status: BIND_OK, consumer: 0u32, role: 0u8, count: written }
-        }
+        };
+        outcome
     }
 }

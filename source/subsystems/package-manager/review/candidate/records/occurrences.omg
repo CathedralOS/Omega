@@ -59,7 +59,7 @@ public machine reserve_retained_policy_bytes(
     current_bytes: u64,
     additional_bytes: u64
 ) -> ReservePolicyBytesResult {
-    match current_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES || additional_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES - current_bytes {
+    transition current_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES || additional_bytes > MAXIMUM_RETAINED_POLICY_CANONICAL_BYTES - current_bytes {
         true -> ReservePolicyBytesResult { ok: false, total_bytes: current_bytes },
         false -> ReservePolicyBytesResult { ok: true, total_bytes: current_bytes + additional_bytes }
     }
@@ -71,7 +71,7 @@ public machine validate_dependency_build_handoff(
     consumer_checked_target: u64,
     record: DependencyHandoffRecord
 ) -> HandoffCheckVerdict {
-    match !record.present {
+    let outcome: HandoffCheckVerdict = match !record.present {
         true -> HandoffCheckVerdict::MissingBuildHandoff,
         false ->
             match !record.in_closure {
@@ -98,7 +98,8 @@ public machine validate_dependency_build_handoff(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_root_product_review_loop(
@@ -108,8 +109,9 @@ machine find_root_product_review_loop(
     root_package_id: u32
 ) -> u64
     requires review_count <= reviews.length && review_index <= review_count
-    terminates by review_count - review_index {
-    transition review_index >= review_count {
+    terminates by review_count - review_index
+{
+    let outcome: u64 = match review_index >= review_count {
         true -> review_count,
         false -> {
             let entry: RetainedReviewSummary = reviews[review_index];
@@ -118,7 +120,8 @@ machine find_root_product_review_loop(
                 false -> find_root_product_review_loop(reviews, review_index + 1u64, review_count, root_package_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine needs_service_audit_update_loop(
@@ -128,15 +131,17 @@ machine needs_service_audit_update_loop(
     root_audit_digest: u64
 ) -> bool8
     requires review_count <= reviews.length && review_index <= review_count
-    terminates by review_count - review_index {
-    transition review_index >= review_count {
+    terminates by review_count - review_index
+{
+    let outcome: bool8 = match review_index >= review_count {
         true -> false,
         false ->
             match reviews[review_index].service_audit_digest != root_audit_digest {
                 true -> true,
                 false -> needs_service_audit_update_loop(reviews, review_index + 1u64, review_count, root_audit_digest)
             }
-    }
+    };
+    outcome
 }
 
 machine check_service_audit_budget_loop(
@@ -147,8 +152,9 @@ machine check_service_audit_budget_loop(
     accumulated_bytes: u64
 ) -> ReservePolicyBytesResult
     requires review_count <= reviews.length && review_index <= review_count
-    terminates by review_count - review_index {
-    transition review_index >= review_count {
+    terminates by review_count - review_index
+{
+    let outcome: ReservePolicyBytesResult = match review_index >= review_count {
         true -> ReservePolicyBytesResult { ok: true, total_bytes: accumulated_bytes },
         false -> {
             let entry: RetainedReviewSummary = reviews[review_index];
@@ -162,7 +168,8 @@ machine check_service_audit_budget_loop(
                 false -> check_service_audit_budget_loop(reviews, review_index + 1u64, review_count, root_audit_digest, reserved.total_bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_service_audit_updates_loop(
@@ -174,8 +181,9 @@ machine apply_service_audit_updates_loop(
 ) -> u64
     requires review_count <= reviews.length && review_index <= review_count
     requires updated_count <= review_index
-    terminates by review_count - review_index {
-    transition review_index >= review_count {
+    terminates by review_count - review_index
+{
+    let outcome: u64 = match review_index >= review_count {
         true -> updated_count,
         false -> {
             let entry: RetainedReviewSummary = reviews[review_index];
@@ -188,7 +196,8 @@ machine apply_service_audit_updates_loop(
                 false -> apply_service_audit_updates_loop(reviews, review_index + 1u64, review_count, root_audit_digest, updated_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine propagate_root_service_audits(
@@ -197,9 +206,10 @@ public machine propagate_root_service_audits(
     root_package_id: u32,
     retained_policy_canonical_total: u64
 ) -> ServiceAuditPropagationOutcome
-    requires review_count <= reviews.length {
+    requires review_count <= reviews.length
+{
     let root_review_index: u64 = find_root_product_review_loop(reviews, 0u64, review_count, root_package_id);
-    match root_review_index >= review_count {
+    let outcome: ServiceAuditPropagationOutcome = match root_review_index >= review_count {
         true ->
             ServiceAuditPropagationOutcome {
                 verdict: ServiceAuditPropagationVerdict::IdentityMismatch,
@@ -236,7 +246,8 @@ public machine propagate_root_service_audits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -335,13 +346,14 @@ machine retained_review_bsearch_loop(
     requires byte_length <= entries.length && lo <= byte_length && span <= byte_length - lo
     ensures result.slot <= byte_length
     ensures !result.found || result.slot < byte_length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: ReviewSlotLookup = match span == 0u64 {
         true -> ReviewSlotLookup { found: false, slot: lo },
         false -> {
             let span_m1: u64 = span - 1u64;
             let half: u64 = span / 2u64;
-            transition half <= span_m1 && half < byte_length - lo {
+            match half <= span_m1 && half < byte_length - lo {
                 false -> ReviewSlotLookup { found: false, slot: lo },
                 true -> {
                     let mid: u64 = lo + half;
@@ -357,7 +369,8 @@ machine retained_review_bsearch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retained_reviews_lookup_slot(
@@ -367,8 +380,9 @@ machine retained_reviews_lookup_slot(
 ) -> ReviewSlotLookup
     requires byte_length <= entries.length
     ensures result.slot <= byte_length
-    ensures !result.found || result.slot < byte_length {
-    transition byte_length == 0u64 {
+    ensures !result.found || result.slot < byte_length
+{
+    let outcome: ReviewSlotLookup = match byte_length == 0u64 {
         true -> ReviewSlotLookup { found: false, slot: 0u64 },
         false -> {
             let last_idx: u64 = byte_length - 1u64;
@@ -379,7 +393,7 @@ machine retained_reviews_lookup_slot(
                     match last_key == key_digest {
                         true -> ReviewSlotLookup { found: true, slot: last_idx },
                         false -> {
-                            transition last_idx == 0u64 {
+                            match last_idx == 0u64 {
                                 true -> ReviewSlotLookup { found: false, slot: 0u64 },
                                 false -> {
                                     let first_key: u64 = entries[0u64].key_digest;
@@ -389,7 +403,7 @@ machine retained_reviews_lookup_slot(
                                             match first_key == key_digest {
                                                 true -> ReviewSlotLookup { found: true, slot: 0u64 },
                                                 false -> {
-                                                    transition last_idx == 1u64 {
+                                                    match last_idx == 1u64 {
                                                         true -> ReviewSlotLookup { found: false, slot: 1u64 },
                                                         false -> retained_review_bsearch_loop(entries, byte_length, key_digest, 1u64, last_idx - 1u64)
                                                     }
@@ -402,7 +416,8 @@ machine retained_reviews_lookup_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retained_reviews_get(
@@ -410,9 +425,10 @@ public machine retained_reviews_get(
     byte_length: u64,
     key_digest: u64
 ) -> RetainedReviewLookup
-    requires byte_length <= entries.length {
+    requires byte_length <= entries.length
+{
     let lk: ReviewSlotLookup = retained_reviews_lookup_slot(entries, byte_length, key_digest);
-    match lk.found {
+    transition lk.found {
         true -> RetainedReviewLookup { found: true, value: entries[lk.slot].record_id },
         false -> RetainedReviewLookup { found: false, value: 0u64 }
     }
@@ -424,14 +440,15 @@ machine shift_retained_reviews_right_loop(
     slot: u64
 )
     requires slot <= destination && destination < entries.length
-    terminates by destination - slot {
-    transition destination > slot {
+    terminates by destination - slot
+{
+    match destination > slot {
         false -> {},
         true -> {
             entries[destination] = entries[destination - 1u64];
             shift_retained_reviews_right_loop(entries, destination - 1u64, slot)
         }
-    }
+    };
 }
 
 public machine retained_reviews_upsert(
@@ -441,15 +458,16 @@ public machine retained_reviews_upsert(
     record_id: u64
 ) -> RetainedReviewUpsert
     requires byte_length <= entries.length
-    ensures result.len <= entries.length {
+    ensures result.len <= entries.length
+{
     let lk: ReviewSlotLookup = retained_reviews_lookup_slot(@entries[..], byte_length, key_digest);
-    match lk.found {
+    let outcome: RetainedReviewUpsert = match lk.found {
         true -> {
             entries[lk.slot].record_id = record_id;
             RetainedReviewUpsert { ok: true, len: byte_length }
         },
         false -> {
-            transition byte_length < entries.length {
+            match byte_length < entries.length {
                 false -> RetainedReviewUpsert { ok: false, len: byte_length },
                 true -> {
                     shift_retained_reviews_right_loop(entries, byte_length, lk.slot);
@@ -458,5 +476,6 @@ public machine retained_reviews_upsert(
                 }
             }
         }
-    }
+    };
+    outcome
 }

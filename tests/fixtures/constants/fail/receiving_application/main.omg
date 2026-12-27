@@ -18,8 +18,8 @@ machine fail() crashes? Trap { crash Trap; }
 machine main() crashes? Trap {
     mutable item: Indexed<Sizes::SIZE>;
     item.value = 9;
-    transition keep(item).value == 9 && before_local(item).value == 9 {
+    match keep(item).value == 9 && before_local(item).value == 9 {
         true -> complete(),
         _ -> fail()
-    }
+    };
 }

@@ -9,10 +9,12 @@ machine selection(
     kind: u64,
     name: |wire|::WireSpan
 ) {
-    transition kind == |wire|::SEL_ROOT || kind == |wire|::SEL_NAMED {
+    match kind == |wire|::SEL_ROOT || kind == |wire|::SEL_NAMED {
         true -> |f|::optional(enc, pool, kind == |wire|::SEL_NAMED, name),
-        false -> { enc.failed = true; }
-    }
+        false -> {
+            enc.failed = true;
+        }
+    };
 }
 
 public machine navigation(
@@ -21,10 +23,12 @@ public machine navigation(
     kind: u64,
     member: |wire|::WireSpan
 ) {
-    transition kind == |wire|::NAV_ROOT || kind == |wire|::NAV_MEMBER {
+    match kind == |wire|::NAV_ROOT || kind == |wire|::NAV_MEMBER {
         true -> |f|::optional(enc, pool, kind == |wire|::NAV_MEMBER, member),
-        false -> { enc.failed = true; }
-    }
+        false -> {
+            enc.failed = true;
+        }
+    };
 }
 
 public machine root(
@@ -54,14 +58,18 @@ public machine root(
             |f|::byte(enc, 3u8);
             |f|::field(enc, pool, row.field_a);
         },
-        _ -> { enc.failed = true; }
+        _ -> {
+            enc.failed = true;
+        }
     };
     match {
         row.role == |wire|::ROLE_PACKAGE -> |f|::byte(enc, 0u8),
         row.role == |wire|::ROLE_APPLICATION -> |f|::byte(enc, 1u8),
         row.role == |wire|::ROLE_WORKSPACE -> |f|::byte(enc, 2u8),
         row.role == |wire|::ROLE_SHARED_LIBRARY -> |f|::byte(enc, 3u8),
-        _ -> { enc.failed = true; }
+        _ -> {
+            enc.failed = true;
+        }
     };
     |f|::identity(enc, pool, @row.selected);
 }
@@ -75,17 +83,19 @@ public machine request(
         row.kind == |wire|::DEP_REQ_PATH -> |f|::byte(enc, 0u8),
         row.kind == |wire|::DEP_REQ_GIT -> |f|::byte(enc, 1u8),
         row.kind == |wire|::DEP_REQ_BUNDLED -> |f|::byte(enc, 2u8),
-        _ -> { enc.failed = true; }
+        _ -> {
+            enc.failed = true;
+        }
     };
     |f|::optional(enc, pool, row.has_alias, row.alias);
     |f|::field(enc, pool, row.field_a);
-    transition row.kind == |wire|::DEP_REQ_GIT {
+    match row.kind == |wire|::DEP_REQ_GIT {
         true -> {
             |f|::field(enc, pool, row.field_b);
             selection(enc, pool, row.selection_kind, row.selection_name);
         },
         false -> {}
-    }
+    };
 }
 
 machine services_loop(
@@ -96,8 +106,9 @@ machine services_loop(
     index: u64
 )
     requires index <= services.length
-    terminates by services.length - index {
-    transition index < services.length && !enc.failed {
+    terminates by services.length - index
+{
+    match index < services.length && !enc.failed {
         false -> {},
         true -> {
             // One logical path, with a framed non-UTF-8 marker before its name.
@@ -111,7 +122,7 @@ machine services_loop(
             |f|::field(enc, pool, services[index]);
             services_loop(enc, pool, services, admitted, index + 1u64)
         }
-    }
+    };
 }
 
 public machine reach(
@@ -122,22 +133,26 @@ public machine reach(
     total: u64,
     deferred: u64
 ) {
-    transition offset > services.length || total > services.length - offset || deferred > total {
-        true -> { enc.failed = true; },
+    match offset > services.length || total > services.length - offset || deferred > total {
+        true -> {
+            enc.failed = true;
+        },
         false -> {
             |f|::count(enc, total);
             services_loop(enc, pool, @services[offset..offset + total], total - deferred, 0u64);
         }
-    }
+    };
 }
 
 public machine purpose(
     enc: @mutable |f|::Encoder,
     value: u64
 ) {
-    transition {
+    match {
         value == |wire|::PURPOSE_PRODUCT -> |f|::byte(enc, 0u8),
         value == |wire|::PURPOSE_BUILD -> |f|::byte(enc, 1u8),
-        _ -> { enc.failed = true; }
-    }
+        _ -> {
+            enc.failed = true;
+        }
+    };
 }

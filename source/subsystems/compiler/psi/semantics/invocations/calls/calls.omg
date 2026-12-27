@@ -96,14 +96,15 @@ machine clear(
     index: u64
 )
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    transition index < pairs.length {
+    terminates by pairs.length - index
+{
+    match index < pairs.length {
         true -> {
             pairs[index].occupied = false;
             clear(pairs, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine push(
@@ -126,8 +127,9 @@ machine push(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0u64 || index >= pairs.length -> false,
             !pairs[index].occupied -> {
                 pairs[index] = PairSlot {
@@ -147,7 +149,8 @@ machine push(
                 };
                 probe(pairs, head, actual, expected, next, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -160,18 +163,19 @@ public machine folded_nominal_types_match(
     to: u64,
     pairs: @mutable [PairSlot]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         from == to -> true,
         edges.length == 0u64 -> false,
         _ -> {
             mutable head: u64 = pairs.length;
             clear(pairs, 0u64);
-            transition push(pairs, @mutable head, from, to) {
+            match push(pairs, @mutable head, from, to) {
                 true -> visit(machine_id, edges, pairs, head, pairs.length),
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 
     machine visit(
         machine_id: u64,
@@ -180,19 +184,21 @@ public machine folded_nominal_types_match(
         head: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             head >= pairs.length || remaining == 0u64 -> false,
             _ -> {
                 let pair: PairSlot = pairs[head];
                 mutable next: u64 = pair.next;
-                transition {
+                match {
                     pair.actual == pair.expected -> true,
                     !expand(machine_id, edges, pair, pairs, @mutable next, 0u64) -> false,
                     _ -> visit(machine_id, edges, pairs, next, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand(
@@ -204,17 +210,19 @@ public machine folded_nominal_types_match(
         index: u64
     ) -> bool8
         requires index <= edges.length
-        terminates by edges.length - index {
-        transition index < edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match index < edges.length {
             false -> true,
             _ -> {
                 let edge: FoldedNominalEdge = edges[index];
-                transition {
+                match {
                     edge.caller == machine_id && edge.validated && edge.actual == pair.actual && !push(pairs, head, edge.expected, pair.expected) -> false,
                     _ -> expand(machine_id, edges, pair, pairs, head, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -224,7 +232,7 @@ public machine element_view_access_admits(
     expected_access: u32,
     formal_access: u32
 ) -> bool8 {
-    match actual_access == expected_access {
+    let outcome: bool8 = match actual_access == expected_access {
         true -> true,
         _ ->
             match formal_access == ACCESS_MUTABLE {
@@ -237,14 +245,16 @@ public machine element_view_access_admits(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_type(
     types: @[CallTypeDesc],
     id: u64
 ) -> u64
-    ensures result <= types.length {
+    ensures result <= types.length
+{
     scan(types, id, 0u64)
 
     machine scan(
@@ -254,15 +264,17 @@ machine find_type(
     ) -> u64
         requires index <= types.length
         ensures result <= types.length
-        terminates by types.length - index {
-        transition index < types.length {
+        terminates by types.length - index
+    {
+        let outcome: u64 = match index < types.length {
             true ->
                 match types[index].id == id {
                     true -> index,
                     _ -> scan(types, id, index + 1u64)
                 },
             _ -> types.length
-        }
+        };
+        outcome
     }
 }
 
@@ -270,7 +282,8 @@ machine find_binding(
     bindings: @[ParamBinding],
     callee_param_id: u64
 ) -> u64
-    ensures result <= bindings.length {
+    ensures result <= bindings.length
+{
     scan(bindings, callee_param_id, 0u64)
 
     machine scan(
@@ -280,15 +293,17 @@ machine find_binding(
     ) -> u64
         requires index <= bindings.length
         ensures result <= bindings.length
-        terminates by bindings.length - index {
-        transition index < bindings.length {
+        terminates by bindings.length - index
+    {
+        let outcome: u64 = match index < bindings.length {
             true ->
                 match bindings[index].callee_param_id == callee_param_id {
                     true -> index,
                     _ -> scan(bindings, callee_param_id, index + 1u64)
                 },
             _ -> bindings.length
-        }
+        };
+        outcome
     }
 }
 
@@ -314,10 +329,11 @@ public machine dependent_argument_matches(
 ) -> bool8 {
     mutable head: u64 = pairs.length;
     clear(pairs, 0u64);
-    transition push(pairs, @mutable head, actual_root, expected_root) {
+    let outcome: bool8 = match push(pairs, @mutable head, actual_root, expected_root) {
         true -> visit(types, fields, cases, context, bindings, pairs, head, pairs.length),
         _ -> false
-    }
+    };
+    outcome
 
     machine visit(
         types: @[CallTypeDesc],
@@ -329,8 +345,9 @@ public machine dependent_argument_matches(
         head: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             head == pairs.length -> true,
             head > pairs.length || remaining == 0u64 -> false,
             _ -> {
@@ -338,13 +355,14 @@ public machine dependent_argument_matches(
                 mutable next: u64 = pair.next;
                 let left: u64 = find_type(types, pair.actual);
                 let right: u64 = find_type(types, pair.expected);
-                transition {
+                match {
                     left >= types.length || right >= types.length -> false,
                     !compare(types[left], types[right], fields, cases, context, bindings, pairs, @mutable next) -> false,
                     _ -> visit(types, fields, cases, context, bindings, pairs, next, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -361,7 +379,7 @@ machine compare(
     // Identity still requires substituting array extents nested anywhere
     // inside the type, including restriction, quotient and inline carriers.
     let identical: bool8 = left.id == entry.id;
-    transition {
+    let outcome: bool8 = match {
         identical && entry.abstract_opaque -> true,
         identical && entry.has_quotient && !push(pairs, head, entry.quotient_carrier, entry.quotient_carrier) -> false,
         identical && entry.has_restriction && !push(pairs, head, entry.restriction_carrier, entry.restriction_carrier) -> false,
@@ -373,7 +391,8 @@ machine compare(
             element_view_access_admits(left.access, entry.access, context.formal_access) && push(pairs, head, left.child_type, entry.child_type),
         !identical && !aggregate_matches(left, entry, cases) -> false,
         _ -> push_fields(fields, left.fields_start, entry.fields_start, entry.fields_len, pairs, head, 0u64)
-    }
+    };
+    outcome
 }
 
 machine metadata_matches(
@@ -393,17 +412,17 @@ machine extent_matches(
     context: CallContext,
     bindings: @[ParamBinding]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         entry.extent_kind != EXTENT_PARAMETER ->
             left.extent_kind == entry.extent_kind && left.extent_owner == entry.extent_owner && left.extent_value_or_len == entry.extent_value_or_len,
         entry.extent_owner != context.callee_id -> false,
         _ -> {
             let index: u64 = find_binding(bindings, entry.extent_value_or_len);
-            transition index < bindings.length {
+            match index < bindings.length {
                 false -> false,
                 _ -> {
                     let right: ParamBinding = bindings[index];
-                    transition {
+                    match {
                         left.extent_kind == EXTENT_LITERAL -> right.has_literal_const && right.literal_const == left.extent_value_or_len,
                         left.extent_kind == EXTENT_PARAMETER ->
                             (left.extent_owner == context.caller_id && left.extent_value_or_len == right.actual_value_id) || (context.has_const_args
@@ -413,7 +432,8 @@ machine extent_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine aggregate_matches(
@@ -438,20 +458,22 @@ machine cases_match(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match {
         left > cases.length || right > cases.length -> false,
         byte_length > cases.length - left || byte_length > cases.length - right -> false,
         offset == byte_length -> true,
         _ -> {
             let first: CallCaseDesc = cases[left + offset];
             let entry: CallCaseDesc = cases[right + offset];
-            transition {
+            match {
                 first.identity != entry.identity || first.decl_identity != entry.decl_identity || first.fields_len != entry.fields_len -> false,
                 _ -> cases_match(cases, left, right, byte_length, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_fields(
@@ -464,15 +486,16 @@ machine push_fields(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    transition {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match {
         left > fields.length || right > fields.length -> false,
         byte_length > fields.length - left || byte_length > fields.length - right -> false,
         offset == byte_length -> true,
         _ -> {
             let first: CallFieldDesc = fields[left + offset];
             let entry: CallFieldDesc = fields[right + offset];
-            transition {
+            match {
                 first.identity != entry.identity || first.decl_identity != entry.decl_identity || first.relevance != entry.relevance || first.storage != entry.storage ->
                     false,
                 first.is_structural != entry.is_structural || first.has_inline_carrier != entry.has_inline_carrier -> false,
@@ -482,5 +505,6 @@ machine push_fields(
                 _ -> push_fields(fields, left, right, byte_length, pairs, head, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }

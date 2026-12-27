@@ -25,14 +25,15 @@ public const CONFORMANCE_MEMBER_BARE_SATISFIES_REFUSED: u32 = 4u32;
 public machine classify_trait_body_word(
     word: @[u8]
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         |keywords|::lexeme_equals(word, "machine") -> TRAIT_MEMBER_MACHINE,
         |keywords|::lexeme_equals(word, "requires") -> TRAIT_MEMBER_REQUIRES,
         |keywords|::lexeme_equals(word, "invariant") -> TRAIT_MEMBER_RETIRED_INVARIANT,
         |keywords|::lexeme_equals(word, "default") -> TRAIT_MEMBER_RETIRED_DEFAULT,
         |keywords|::lexeme_equals(word, "operator") -> TRAIT_MEMBER_RETIRED_OPERATOR,
         _ -> TRAIT_MEMBER_OTHER
-    }
+    };
+    outcome
 }
 
 // Check that a single-qualifier refinement requirement matches its base trait name without allocating.
@@ -53,16 +54,16 @@ public machine validate_trait_method_clauses(
     reaches_is_installation_bound: bool8
 ) -> u32 {
     let is_bodyless_boundary: bool8 = is_boundary_trait && !has_default_body;
-    transition admitted_same_stack_bytes != 0u64 && !is_bodyless_boundary {
+    let outcome: u32 = match admitted_same_stack_bytes != 0u64 && !is_bodyless_boundary {
         true -> TRAIT_METHOD_STACK_REQUIRES_BODYLESS_BOUNDARY,
         false -> {
-            transition native_callback_count != 0u32 && !is_bodyless_boundary {
+            match native_callback_count != 0u32 && !is_bodyless_boundary {
                 true -> TRAIT_METHOD_CALLBACK_REQUIRES_BODYLESS_BOUNDARY,
                 false -> {
-                    transition is_boundary_trait && !has_reaches_clause {
+                    match is_boundary_trait && !has_reaches_clause {
                         true -> TRAIT_METHOD_BOUNDARY_MISSING_REACHES,
                         false -> {
-                            transition reaches_is_installation_bound && !is_bodyless_boundary {
+                            match reaches_is_installation_bound && !is_bodyless_boundary {
                                 true -> TRAIT_METHOD_BOUND_REACHES_REQUIRES_BODYLESS_BOUNDARY,
                                 false -> TRAIT_METHOD_OK
                             }
@@ -71,7 +72,8 @@ public machine validate_trait_method_clauses(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate inline conformance member restrictions and whether its synthetic `entry` state should be renamed.
@@ -81,16 +83,16 @@ public machine validate_conformance_inline_machine(
     has_attached_data: bool8,
     has_bare_satisfies_clause: bool8
 ) -> u32 {
-    transition reaches_is_installation_bound {
+    let outcome: u32 = match reaches_is_installation_bound {
         true -> CONFORMANCE_MEMBER_BOUND_REACHES_REFUSED,
         false -> {
-            transition has_operator_spelling {
+            match has_operator_spelling {
                 true -> CONFORMANCE_MEMBER_OPERATOR_TOKEN_REFUSED,
                 false -> {
-                    transition has_attached_data {
+                    match has_attached_data {
                         true -> CONFORMANCE_MEMBER_ATTACHED_DATA_REFUSED,
                         false -> {
-                            transition has_bare_satisfies_clause {
+                            match has_bare_satisfies_clause {
                                 true -> CONFORMANCE_MEMBER_BARE_SATISFIES_REFUSED,
                                 false -> CONFORMANCE_MEMBER_OK
                             }
@@ -99,7 +101,8 @@ public machine validate_conformance_inline_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decide whether a conformance machine's first state should be renamed from generated `entry`
@@ -108,11 +111,12 @@ public machine should_rename_synthetic_entry_state(
     state_name_bytes: @[u8],
     is_source_backed: bool8
 ) -> bool8 {
-    transition is_source_backed || state_name_bytes.length != 5u64 {
+    let outcome: bool8 = match is_source_backed || state_name_bytes.length != 5u64 {
         true -> false,
         false -> {
             state_name_bytes[0u64] == 101u8 && state_name_bytes[1u64] == 110u8 && state_name_bytes[2u64] == 116u8 && state_name_bytes[3u64] == 114u8
                 && state_name_bytes[4u64] == 121u8
         }
-    }
+    };
+    outcome
 }

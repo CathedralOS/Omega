@@ -15,7 +15,8 @@ public trait LocalCapturePolicyAndIdentityTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -28,7 +29,8 @@ machine assert_identity(
     state: @|tree|::TreeIdentity,
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let digest: [u8; 32] = |tree|::finish(state);
     mutable hex: [u8; 64];
     let result: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
@@ -50,7 +52,8 @@ machine add_src(
 // successive versions of the same tree. Reuse the state to test reset.
 public machine test_source_tree_v4_rust_vectors()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable state: |tree|::TreeIdentity;
     |tree|::begin(@mutable state, 0u64);
     assert_identity(@state, "dce6c0545e501f27fc07d1bbd277e9849e23bd7ad928494397f2dfee7530df0e");
@@ -75,7 +78,8 @@ public machine test_source_tree_v4_rust_vectors()
 // Rust CLI vector for one file spanning the 1024-byte BLAKE3 chunk boundary.
 public machine test_source_tree_v4_multichunk_file()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable state: |tree|::TreeIdentity;
     mutable blob: [u8; 1025];
     fill_pattern(@mutable blob[..], 0u64);
@@ -101,14 +105,15 @@ machine fill_pattern(
     index: u64
 )
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    match index < bytes.length {
         true -> {
             bytes[index] = (index % 251u64) as u8;
             fill_pattern(bytes, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // The source digest must be independent of the way reads split the file.
@@ -116,7 +121,8 @@ machine fill_pattern(
 // byte of an exact group must still be available to finalize the root.
 public machine test_source_tree_v4_bulk_and_split_reads()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable blob: [u8; 25542];
     fill_pattern(@mutable blob[..], 0u64);
     compare_reads(@blob[..9157]);
@@ -127,7 +133,8 @@ public machine test_source_tree_v4_bulk_and_split_reads()
     machine compare_reads(
         bytes: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable tree: |tree|::TreeIdentity;
         |tree|::begin(@mutable tree, 1u64);
         |tree|::add_file(@mutable tree, "blob", false, bytes);
@@ -145,14 +152,15 @@ public machine test_source_tree_v4_bulk_and_split_reads()
         start: u64
     )
         requires start <= bytes.length
-        terminates by bytes.length - start {
-        transition bytes.length - start > 3333u64 {
+        terminates by bytes.length - start
+    {
+        match bytes.length - start > 3333u64 {
             true -> {
                 |tree|::file_chunk(tree, @bytes[start..start + 3333u64]);
                 feed_pieces(tree, bytes, start + 3333u64)
             },
             false -> |tree|::file_chunk(tree, @bytes[start..])
-        }
+        };
     }
 }
 
@@ -160,7 +168,8 @@ public machine test_source_tree_v4_bulk_and_split_reads()
 // encoder. A split at byte 17 also tests a partially buffered first block.
 public machine test_package_digest_vectors()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 16384];
     fill_pattern(@mutable bytes[..], 0u64);
     verify(@bytes[..0], "af1349b9f5f9a1a6a0404dea36dcc9499bcb25c9adc112b7cc9a93cae41f3262");
@@ -181,7 +190,8 @@ public machine test_package_digest_vectors()
         bytes: @[u8],
         expected: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let digest: [u8; 32] = |blake3|::hash_slice(bytes);
         mutable hex: [u8; 64];
         let encoded: |dde|::HexEncodeResult = |dde|::hex_encode(@digest[..], @mutable hex[..]);
@@ -204,7 +214,8 @@ public machine test_package_digest_vectors()
 // 8, 13, 17 files), and fail-closed bounds checks.
 public machine test_blake3_hash_batch_and_tree_staging()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 20000];
     fill_pattern(@mutable pool[..], 0u64);
     let lengths_all: [u64; 17] = [
@@ -247,7 +258,8 @@ public machine test_blake3_hash_batch_and_tree_staging()
         count: u64
     )
         requires count <= starts.length && count <= lengths.length && count <= 17u64
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable digests: [[u8; 32]; 17];
         assert_true(|ep|::capture_policy_hash_file_batch(pool, @starts[..count], @lengths[..count], @mutable digests[..count]));
         check_each(pool, starts, lengths, @digests[..count], 0u64);
@@ -262,14 +274,15 @@ public machine test_blake3_hash_batch_and_tree_staging()
     )
         requires index <= digests.length && digests.length <= starts.length && digests.length <= lengths.length
         terminates by digests.length - index
-        crashes? Trap {
-        transition index < digests.length {
+        crashes? Trap
+    {
+        match index < digests.length {
             false -> {},
             true -> {
                 let s: u64 = starts[index];
                 let l: u64 = lengths[index];
                 let end_pos: u64 = s +| l;
-                transition s <= end_pos && end_pos <= pool.length && end_pos - s == l {
+                match s <= end_pos && end_pos <= pool.length && end_pos - s == l {
                     false -> {
                         crash Trap;
                     },
@@ -280,7 +293,7 @@ public machine test_blake3_hash_batch_and_tree_staging()
                     }
                 }
             }
-        }
+        };
     }
 
     machine feed_small_files(
@@ -290,8 +303,9 @@ public machine test_blake3_hash_batch_and_tree_staging()
         index: u64
     )
         requires index <= 24u64 && pool.length >= 20000u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let len: u64 = 300u64 + (index * 53u64);
@@ -309,7 +323,7 @@ public machine test_blake3_hash_batch_and_tree_staging()
                 |dde|::dde_raw(direct, body);
                 feed_small_files(pool, staged, direct, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -325,7 +339,8 @@ machine empty_frozen_entry(
 
 public machine test_excluded_from_capture_and_root_control_file()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 0, ".git"));
     assert_true(|lc|::excluded_from_capture(|lc|::POLICY_LOCAL_PACKAGE, 3, ".git"));
     assert_true(!|lc|::excluded_from_capture(|lc|::POLICY_EXACT_MATERIALIZED, 0, ".git"));
@@ -341,7 +356,8 @@ public machine test_excluded_from_capture_and_root_control_file()
 
 public machine test_canonical_relative_path_bytes_single_alloc()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source: [u8; 64] = |lc|::zero64();
     // "src\\sub//a.omg/" (15 bytes) -> "src/sub/a.omg" (13 bytes)
     source[0u64] = 115u8;
@@ -376,7 +392,8 @@ public machine test_canonical_relative_path_bytes_single_alloc()
 
 public machine test_frozen_package_identity_and_fast_paths()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable entries: [|lc|::FrozenEntry; 4] = [
         empty_frozen_entry(),
         empty_frozen_entry(),
@@ -440,7 +457,8 @@ public machine test_frozen_package_identity_and_fast_paths()
 
 public machine test_wired_capture_policy_and_identity_entrypoints()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|ep|::capture_policy_is_root_control_file("omega.lock"));
     assert_true(!|ep|::capture_policy_is_root_control_file("src/main.omg"));
 
@@ -472,8 +490,9 @@ machine fill_frozen_entries_loop(
 )
     requires entries.length <= 1024u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition (index >= entries.length) {
+    terminates by entries.length - index
+{
+    match (index >= entries.length) {
         true -> {},
         false -> {
             let is_dir: bool8 = index % 4u64 == 0u64;
@@ -493,12 +512,13 @@ machine fill_frozen_entries_loop(
             };
             fill_frozen_entries_loop(entries, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_canonical_path_and_frozen_summary_48()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 84-byte path with backslashes, duplicate slashes, and leading/trailing slashes (> legacy 64-byte cap)
     let raw: [u8; 84] = "//packages\\subsystems//package-manager\\source-acquisition//local\\capture/policy.omg/";
     let expected: [u8; 79] = "packages/subsystems/package-manager/source-acquisition/local/capture/policy.omg";
@@ -566,14 +586,15 @@ machine fill_sentinel_loop(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_sentinel_loop(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine all_sentinel_loop(
@@ -582,20 +603,23 @@ machine all_sentinel_loop(
     index: u64
 ) -> bool8
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    let outcome: bool8 = match index < buffer.length {
         false -> true,
         true ->
             match buffer[index] == expected {
                 false -> false,
                 true -> all_sentinel_loop(buffer, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_in_root_symlink_target_validation()
     satisfies LocalCapturePolicyAndIdentityTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../src/lib.omg", false) == |lc|::SYMLINK_OK);
     assert_true(|lc|::validate_in_root_symlink_from_dir_slice(1u64, "../../escape.omg", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);
     assert_true(|lc|::validate_in_root_symlink_from_dir_slice(0u64, "/etc/passwd", false) == |lc|::SYMLINK_ERR_ESCAPE_ROOT);

@@ -107,16 +107,18 @@ machine has_unresolved_site(
     site_index: u64
 ) -> bool8
     requires site_index <= unresolved_flags.length
-    terminates by unresolved_flags.length - site_index {
-    transition site_index < unresolved_flags.length {
+    terminates by unresolved_flags.length - site_index
+{
+    let outcome: bool8 = match site_index < unresolved_flags.length {
         false -> false,
         true -> {
-            transition unresolved_flags[site_index] {
+            match unresolved_flags[site_index] {
                 true -> true,
                 false -> has_unresolved_site(unresolved_flags, site_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 1–2: Callable envelope validation/refinement and unbounded reachability
@@ -165,11 +167,11 @@ public machine verify_envelope_and_reach(
         envelope_selected_inv_paths,
         envelope_selected_premise_paths
     );
-    transition envelope_status != |callable_envelopes|::ENV_OK {
+    let outcome: |refusals|::Verification = match envelope_status != |callable_envelopes|::ENV_OK {
         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_INVALID, envelope_status as u64),
         false -> {
             let published_match: bool8 = |callable_envelopes|::published_services_match(envelope_selected_invocations, envelope_selected_services);
-            transition !published_match {
+            match !published_match {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_PUBLISHED_SERVICES_MISMATCH, 1u64),
                 false -> {
                     let refine_status: u32 = |callable_envelopes|::callable_envelope_refines(
@@ -186,7 +188,7 @@ public machine verify_envelope_and_reach(
                         envelope_selected_premises,
                         envelope_selected_premise_paths
                     );
-                    transition refine_status != |callable_envelopes|::ENV_OK {
+                    match refine_status != |callable_envelopes|::ENV_OK {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_ENVELOPE_REFINEMENT, refine_status as u64),
                         false -> {
                             let reach_res: |callable_reachable|::ReachSolveResult = |callable_reachable|::solve_reachable_callables_into(
@@ -200,12 +202,12 @@ public machine verify_envelope_and_reach(
                                 formal_active_scratch,
                                 formal_ceiling_scratch
                             );
-                            transition !reach_res.ok || reachable_sites.length > reachable_unresolved_flags.length {
+                            match !reach_res.ok || reachable_sites.length > reachable_unresolved_flags.length {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 1u64),
                                 false -> {
                                     let any_unresolved: bool8 = has_unresolved_site(@reachable_unresolved_flags[..reachable_sites.length], 0u64);
                                     let expected_reached: bool8 = (reach_res.summary.reached_mask & config.reachable_expected_mask) == config.reachable_expected_mask;
-                                    transition any_unresolved || !expected_reached {
+                                    match any_unresolved || !expected_reached {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REACH_UNRESOLVED, reach_res.summary.reached_mask),
                                         false -> |refusals|::Verification::Admitted
                                     }
@@ -216,7 +218,8 @@ public machine verify_envelope_and_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 3–5: Callable refinement substitutions & evidence roster, callable
@@ -254,7 +257,7 @@ public machine verify_refinement_solver_and_terminal(
     solver_contract_cases: @[|callable_solver|::ContractCaseRow],
     solver_contract_path: @[|callable_solver|::PathSeg]
 ) -> |refusals|::Verification {
-    transition config.solver_root_def_index >= solver_defs.length {
+    let outcome: |refusals|::Verification = match config.solver_root_def_index >= solver_defs.length {
         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_CAPACITY_EXCEEDED, 2u64),
         false -> {
             let subst_result: |callable_refinement|::SubstBuildResult = |callable_refinement|::build_refinement_substitutions(
@@ -275,7 +278,7 @@ public machine verify_refinement_solver_and_terminal(
                 refinement_value_pairs_scratch,
                 refinement_place_pairs_scratch
             );
-            transition subst_result.status != |callable_refinement|::ERR_OK {
+            match subst_result.status != |callable_refinement|::ERR_OK {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_REFINEMENT_SUBSTITUTION, subst_result.status),
                 false -> {
                     let roster_status: u64 = |callable_refinement|::validate_contract_evidence_roster(
@@ -290,7 +293,7 @@ public machine verify_refinement_solver_and_terminal(
                         refinement_all_lanes,
                         refinement_actual_lanes_scratch
                     );
-                    transition roster_status != |callable_refinement|::ERR_OK {
+                    match roster_status != |callable_refinement|::ERR_OK {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_EVIDENCE_ROSTER, roster_status),
                         false -> {
                             let solve_result: |callable_solver|::SolveResult = |callable_solver|::resolve_callable_value(
@@ -301,7 +304,7 @@ public machine verify_refinement_solver_and_terminal(
                                 solver_slots_scratch,
                                 solver_lookup_scratch
                             );
-                            transition solve_result.status != |callable_solver|::SOLVE_OK {
+                            match solve_result.status != |callable_solver|::SOLVE_OK {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_SOLVER_MISMATCH, solve_result.status as u64),
                                 false -> {
                                     let contract_lookup: |callable_solver|::ContractLookup = |callable_solver|::callable_storage_contract(
@@ -313,7 +316,7 @@ public machine verify_refinement_solver_and_terminal(
                                         0u64,
                                         solver_contract_path.length
                                     );
-                                    transition !contract_lookup.found || contract_lookup.contract != config.solver_expected_contract {
+                                    match !contract_lookup.found || contract_lookup.contract != config.solver_expected_contract {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_STORAGE_CONTRACT_MISSING, contract_lookup.contract),
                                         false -> {
                                             let row_status: u64 = |terminal_projection|::validate_reached_invocation_row(
@@ -325,7 +328,7 @@ public machine verify_refinement_solver_and_terminal(
                                                 config.terminal_ceiling_envelope_nonempty
                                             );
                                             let invocation_shape: |terminal_projection|::InvocationShape = |terminal_projection|::classify_operation_invocation(config.terminal_invocation_op_kind);
-                                            transition row_status != |terminal_projection|::REACH_ROW_OK || invocation_shape.target_kind == |terminal_projection|::INV_TARGET_NONE {
+                                            match row_status != |terminal_projection|::REACH_ROW_OK || invocation_shape.target_kind == |terminal_projection|::INV_TARGET_NONE {
                                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_TERMINAL_PROJECTION, row_status),
                                                 false -> {
                                                     let cleanup_ok: bool8 = |terminal_projection|::verify_retained_cleanup_call(
@@ -335,7 +338,7 @@ public machine verify_refinement_solver_and_terminal(
                                                         config.terminal_cleanup_struct_args_match,
                                                         config.terminal_cleanup_owned_type_matches
                                                     );
-                                                    transition !cleanup_ok {
+                                                    match !cleanup_ok {
                                                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLABLE_CLEANUP_MISMATCH, 1u64),
                                                         false -> |refusals|::Verification::Admitted
                                                     }
@@ -350,7 +353,8 @@ public machine verify_refinement_solver_and_terminal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 6–7: Caller nominal/telescope/domain-routing matching and stored-view
@@ -371,11 +375,11 @@ public machine verify_caller_and_layout(
         config.caller_declared_nominal,
         config.caller_revision_digest
     );
-    transition !nominal_ok {
+    let outcome: |refusals|::Verification = match !nominal_ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_NOMINAL_MISMATCH, 1u64),
         false -> {
             let caller_status: u64 = |caller_matching|::caller_matches_machine(config.caller_machine_input, caller_static_args, caller_telescope);
-            transition caller_status != |caller_matching|::MATCH_TRUE {
+            match caller_status != |caller_matching|::MATCH_TRUE {
                 true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_MATCH_FAILED, caller_status),
                 false -> {
                     let unauthorized: |caller_matching|::LookupU64 = |caller_matching|::find_unauthorized_routed_domain(
@@ -387,7 +391,7 @@ public machine verify_caller_and_layout(
                         caller_delivered_closure_scratch,
                         config.caller_closure_fuel
                     );
-                    transition unauthorized.found {
+                    match unauthorized.found {
                         true -> |refusals|::refused(|refusals|::REFUSAL_CALLER_UNAUTHORIZED_DOMAIN, unauthorized.value),
                         false -> {
                             let presentation_ok: bool8 = |call_layout_target|::allows_stored_view_field_presentation(
@@ -398,7 +402,7 @@ public machine verify_caller_and_layout(
                                 config.layout_expected_is_shared_byte_view,
                                 config.layout_field_carrier
                             );
-                            transition !presentation_ok {
+                            match !presentation_ok {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_CALL_VIEW_PRESENTATION_DENIED, config.layout_field_carrier),
                                 false -> {
                                     let snapshot_status: u64 = |call_layout_target|::validate_layout_target_snapshot(
@@ -409,7 +413,7 @@ public machine verify_caller_and_layout(
                                         config.layout_result_is_copyable_packed_4_fields,
                                         config.layout_all_fields_relevant_and_typed
                                     );
-                                    transition snapshot_status != |call_layout_target|::SNAPSHOT_OK {
+                                    match snapshot_status != |call_layout_target|::SNAPSHOT_OK {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_CALL_LAYOUT_TARGET_INVALID, snapshot_status),
                                         false -> |refusals|::Verification::Admitted
                                     }
@@ -420,7 +424,8 @@ public machine verify_caller_and_layout(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Stages 8–10: Boundary access permissions (using `inline_data_with_scratch`),
@@ -444,7 +449,7 @@ public machine verify_boundary_gates(
         config.boundary_arg_shape_kind,
         config.boundary_has_shared_mutation
     );
-    transition !classified.ok {
+    let outcome: |refusals|::Verification = match !classified.ok {
         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_ACCESS_DENIED, config.boundary_formal_access),
         false -> {
             let inline_pure: bool8 = |boundary_access|::inline_data_with_scratch(
@@ -452,7 +457,7 @@ public machine verify_boundary_gates(
                 config.boundary_inline_root,
                 boundary_inline_scheduled_scratch
             );
-            transition !inline_pure {
+            match !inline_pure {
                 true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_INLINE_DATA_IMPURE, config.boundary_inline_root),
                 false -> {
                     let witness_root_ok: bool8 = |boundary_access|::witness_supplies_root_check(
@@ -466,7 +471,7 @@ public machine verify_boundary_gates(
                         boundary_witness_ops,
                         config.boundary_witness_other_terminator_uses_root
                     );
-                    transition !witness_root_ok {
+                    match !witness_root_ok {
                         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_WITNESS_ROOT_MISSING, config.boundary_witness_root),
                         false -> {
                             let write_effect: u8 = |boundary_invocations|::classify_boundary_write_effect(
@@ -490,7 +495,7 @@ public machine verify_boundary_gates(
                                 config.invocation_has_checked_provider,
                                 config.invocation_closed_provider && invocation_completion_args.length > 0u64
                             );
-                            transition write_effect == |boundary_invocations|::EFFECT_OPAQUE {
+                            match write_effect == |boundary_invocations|::EFFECT_OPAQUE {
                                 true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_WRITE_EFFECT_DENIED, write_effect as u64),
                                 false -> {
                                     let preserves_storage: bool8 = |boundary_invocations|::boundary_completion_preserves_storage(
@@ -503,11 +508,11 @@ public machine verify_boundary_gates(
                                         config.invocation_ref_outputs_empty,
                                         invocation_completion_args
                                     );
-                                    transition !preserves_storage {
+                                    match !preserves_storage {
                                         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_STORAGE_NOT_PRESERVED, 1u64),
                                         false -> {
                                             let provider_choice: |boundary_invocations|::UniqueChoiceResult = |boundary_invocations|::select_unique_provider_choice(invocation_provider_choices);
-                                            transition !provider_choice.ok {
+                                            match !provider_choice.ok {
                                                 true ->
                                                     |refusals|::refused(
                                                         |refusals|::REFUSAL_BOUNDARY_PROVIDER_CHOICE_AMBIGUOUS,
@@ -521,7 +526,7 @@ public machine verify_boundary_gates(
                                                         result_ref_outputs,
                                                         result_deps
                                                     );
-                                                    transition outputs_status != |boundary_results|::ERR_OK {
+                                                    match outputs_status != |boundary_results|::ERR_OK {
                                                         true -> |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_RESULT_OUTPUTS_INVALID, outputs_status),
                                                         false -> {
                                                             let frontier_status: u64 = |boundary_results|::validate_result_lifetime_frontier(
@@ -533,7 +538,7 @@ public machine verify_boundary_gates(
                                                                 result_param_accesses,
                                                                 result_deps
                                                             );
-                                                            transition frontier_status != |boundary_results|::ERR_OK {
+                                                            match frontier_status != |boundary_results|::ERR_OK {
                                                                 true ->
                                                                     |refusals|::refused(|refusals|::REFUSAL_BOUNDARY_RESULT_FRONTIER_INVALID, frontier_status),
                                                                 false -> {
@@ -544,7 +549,7 @@ public machine verify_boundary_gates(
                                                                         result_provider_origins,
                                                                         config.result_output_access
                                                                     );
-                                                                    transition origin_status != |boundary_results|::ERR_OK {
+                                                                    match origin_status != |boundary_results|::ERR_OK {
                                                                         true ->
                                                                             |refusals|::refused(
                                                                                 |refusals|::REFUSAL_BOUNDARY_PROVIDER_ORIGIN_INVALID,
@@ -567,5 +572,6 @@ public machine verify_boundary_gates(
                 }
             }
         }
-    }
+    };
+    outcome
 }

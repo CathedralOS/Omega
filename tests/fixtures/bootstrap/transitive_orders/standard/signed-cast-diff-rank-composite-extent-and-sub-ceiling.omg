@@ -1,12 +1,12 @@
 machine u32_from_i32_bits(v: i32) -> u32 {
-    match v >= 0i32 {
+    transition v >= 0i32 {
         true -> v as u32,
         _ -> ((v + 2147483647i32 + 1i32) as u32) + 2147483648u32
     }
 }
 
 machine i32_from_u32_bits(raw: u32) -> i32 {
-    match raw < 2147483648u32 {
+    transition raw < 2147483648u32 {
         true -> raw as i32,
         _ -> ((raw - 2147483648u32) as i32) - 2147483647i32 - 1i32
     }
@@ -23,7 +23,7 @@ machine narrow_signed_casts(a: i16, b: i8, c: i32) -> u64 {
 machine next_step(idx: u64, end: u64) -> u64
     requires idx <= end
 {
-    match end - idx >= 2u64 {
+    transition end - idx >= 2u64 {
         true -> idx + 2u64,
         _ -> end
     }
@@ -34,20 +34,31 @@ machine scan_param_diff(idx: u64, end: u64, acc: u64) -> u64
     terminates by end - idx
 {
     transition idx < end {
-        true -> {
+        true -> scan_param_diff_advance(idx, end, acc),
+        _ -> acc
+    }
+
+    machine scan_param_diff_advance(idx: u64, end: u64, acc: u64) -> u64
+    requires idx <= end && acc <= 100u64
+    terminates by end - idx
+        requires idx < end {
             let nxt: u64 = next_step(idx, end);
             transition nxt <= end && acc < 100u64 {
-                true -> {
+                true -> scan_param_diff_step_2(idx, end, acc, nxt),
+                _ -> acc
+            }
+
+            machine scan_param_diff_step_2(idx: u64, end: u64, acc: u64, nxt: u64) -> u64
+    requires idx <= end && acc <= 100u64
+    terminates by end - idx
+        requires idx < end
+                requires nxt <= end && acc < 100u64 {
                     transition end - nxt < end - idx {
                         true -> scan_param_diff(nxt, end, acc + 1u64),
                         _ -> acc
                     }
-                },
-                _ -> acc
-            }
-        },
-        _ -> acc
-    }
+                }
+        }
 }
 
 machine scan_const_diff(idx: u64, acc: u64) -> u64
@@ -55,20 +66,31 @@ machine scan_const_diff(idx: u64, acc: u64) -> u64
     terminates by 10u64 - idx
 {
     transition idx < 10u64 {
-        true -> {
+        true -> scan_const_diff_advance(idx, acc),
+        _ -> acc
+    }
+
+    machine scan_const_diff_advance(idx: u64, acc: u64) -> u64
+    requires idx <= 10u64 && acc <= 100u64
+    terminates by 10u64 - idx
+        requires idx < 10u64 {
             let nxt: u64 = next_step(idx, 10u64);
             transition nxt <= 10u64 && acc < 100u64 {
-                true -> {
+                true -> scan_const_diff_step_2(idx, acc, nxt),
+                _ -> acc
+            }
+
+            machine scan_const_diff_step_2(idx: u64, acc: u64, nxt: u64) -> u64
+    requires idx <= 10u64 && acc <= 100u64
+    terminates by 10u64 - idx
+        requires idx < 10u64
+                requires nxt <= 10u64 && acc < 100u64 {
                     transition 10u64 - nxt < 10u64 - idx {
                         true -> scan_const_diff(nxt, acc + 1u64),
                         _ -> acc
                     }
-                },
-                _ -> acc
-            }
-        },
-        _ -> acc
-    }
+                }
+        }
 }
 
 machine scan_slice_diff(s: @[u8], idx: u64, acc: u64) -> u64
@@ -76,20 +98,31 @@ machine scan_slice_diff(s: @[u8], idx: u64, acc: u64) -> u64
     terminates by s.length - idx
 {
     transition idx < s.length {
-        true -> {
+        true -> scan_slice_diff_advance(s, idx, acc),
+        _ -> acc
+    }
+
+    machine scan_slice_diff_advance(s: @[u8], idx: u64, acc: u64) -> u64
+    requires idx <= s.length && acc <= 100u64
+    terminates by s.length - idx
+        requires idx < s.length {
             let nxt: u64 = next_step(idx, s.length);
             transition nxt <= s.length && acc < 100u64 {
-                true -> {
+                true -> scan_slice_diff_step_2(s, idx, acc, nxt),
+                _ -> acc
+            }
+
+            machine scan_slice_diff_step_2(s: @[u8], idx: u64, acc: u64, nxt: u64) -> u64
+    requires idx <= s.length && acc <= 100u64
+    terminates by s.length - idx
+        requires idx < s.length
+                requires nxt <= s.length && acc < 100u64 {
                     transition s.length - nxt < s.length - idx {
                         true -> scan_slice_diff(s, nxt, acc + 1u64),
                         _ -> acc
                     }
-                },
-                _ -> acc
-            }
-        },
-        _ -> acc
-    }
+                }
+        }
 }
 
 machine copy_range(src: @[u8], sb: u64, cnt: u64, dst: @mutable [u8], db: u64, i: u64)
@@ -99,23 +132,31 @@ machine copy_range(src: @[u8], sb: u64, cnt: u64, dst: @mutable [u8], db: u64, i
     terminates by cnt - i
 {
     transition i < cnt {
-        true -> {
-            dst[db + i] = src[sb + i];
-            copy_range(src, sb, cnt, dst, db, i + 1u64)
-        },
+        true -> copy_range_advance(src, sb, cnt, dst, db, i),
         _ -> {}
     }
+
+    machine copy_range_advance(src: @[u8], sb: u64, cnt: u64, dst: @mutable [u8], db: u64, i: u64)
+    requires i <= cnt
+    requires sb <= src.length && cnt <= src.length - sb
+    requires db <= dst.length && cnt <= dst.length - db
+    terminates by cnt - i
+        requires i < cnt {
+            dst[db + i] = src[sb + i];
+            copy_range(src, sb, cnt, dst, db, i + 1u64)
+        }
 }
 
 machine write_subrange(src: @[u8], start: u64, end: u64, dst: @mutable [u8], wo: u64) -> u64 {
-    match start <= end && end <= src.length && wo <= dst.length && (end - start) <= dst.length - wo {
+    let outcome: u64 = match start <= end && end <= src.length && wo <= dst.length && (end - start) <= dst.length - wo {
         true -> {
             let count: u64 = end - start;
             copy_range(src, start, count, dst, wo, 0u64);
             wo + count
         },
         _ -> wo
-    }
+    };
+    outcome
 }
 
 machine sub_ceiling_check(start_len: u64, span_count: u64, wide_x: u64, wide_y: u64) -> u64 {

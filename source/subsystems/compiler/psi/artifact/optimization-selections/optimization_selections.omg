@@ -64,7 +64,7 @@ public machine psi_opt_is_valid_tag(
 public machine psi_opt_bit(
     tag: u8
 ) -> u16 {
-    match tag >= 1u8 && tag <= 9u8 {
+    transition tag >= 1u8 && tag <= 9u8 {
         true -> 1u16 << (tag as u16),
         false -> 0u16
     }
@@ -121,8 +121,9 @@ machine psi_opt_sel_from_mask(
         output_index: u64
     )
         requires tag >= 1u8 && tag <= 10u8 && output_index <= PSI_OPT_COUNT
-        terminates by 10u8 - tag {
-        transition tag <= 9u8 {
+        terminates by 10u8 - tag
+    {
+        match tag <= 9u8 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 && output_index < PSI_OPT_COUNT {
                     true -> {
@@ -133,7 +134,7 @@ machine psi_opt_sel_from_mask(
                     false -> fill(sel, mask, tag + 1u8, output_index)
                 },
             false -> {}
-        }
+        };
     }
 }
 
@@ -148,15 +149,17 @@ machine lowest_tag_in_mask(
         tag: u8
     ) -> u8
         requires tag >= 1u8 && tag <= 10u8
-        terminates by 10u8 - tag {
-        transition tag <= 9u8 {
+        terminates by 10u8 - tag
+    {
+        let outcome: u8 = match tag <= 9u8 {
             true ->
                 match (mask & psi_opt_bit(tag)) != 0u16 {
                     true -> tag,
                     false -> scan(mask, tag + 1u8)
                 },
             false -> 0u8
-        }
+        };
+        outcome
     }
 }
 
@@ -174,8 +177,9 @@ public machine psi_opt_sel_new(
         duplicates: u16
     ) -> PsiOptBuildResult
         requires tag_index <= tags.length
-        terminates by tags.length - tag_index {
-        transition tag_index < tags.length {
+        terminates by tags.length - tag_index
+    {
+        let outcome: PsiOptBuildResult = match tag_index < tags.length {
             true -> {
                 let tag: u8 = tags[tag_index];
                 match !psi_opt_is_valid_tag(tag) {
@@ -207,7 +211,8 @@ public machine psi_opt_sel_new(
                             selections: psi_opt_sel_from_mask(mask)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -255,14 +260,15 @@ public machine psi_opt_sel_encode(
         tag_count: u64
     )
         requires tag_index <= tag_count && tag_count <= PSI_OPT_COUNT
-        terminates by tag_count - tag_index {
-        transition tag_index < tag_count {
+        terminates by tag_count - tag_index
+    {
+        match tag_index < tag_count {
             true -> {
                 out.bytes[PSI_OPT_HEADER_LEN + tag_index] = sel.selected[tag_index];
                 copy_tags(out, sel, tag_index + 1u64, tag_count)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -271,7 +277,7 @@ public machine psi_opt_sel_encode(
 public machine psi_opt_sel_decode(
     encoded: @[u8]
 ) -> PsiOptDecodeResult {
-    match encoded.length < PSI_OPT_HEADER_LEN {
+    let outcome: PsiOptDecodeResult = match encoded.length < PSI_OPT_HEADER_LEN {
         true -> PsiOptDecodeResult {
                 status: PSI_OPT_DEC_TRUNCATED,
                 detail_u32: 0u32,
@@ -328,7 +334,8 @@ public machine psi_opt_sel_decode(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_tags(
         encoded: @[u8],
@@ -338,11 +345,12 @@ public machine psi_opt_sel_decode(
         previous_tag: u8
     ) -> PsiOptDecodeResult
         requires encoded.length >= PSI_OPT_HEADER_LEN && tag_count == encoded.length - PSI_OPT_HEADER_LEN && tag_index <= tag_count
-        terminates by tag_count - tag_index {
-        transition tag_index < tag_count {
+        terminates by tag_count - tag_index
+    {
+        let outcome: PsiOptDecodeResult = match tag_index < tag_count {
             true -> {
                 let tag: u8 = encoded[PSI_OPT_HEADER_LEN + tag_index];
-                transition {
+                match {
                     !psi_opt_is_valid_tag(tag) ->
                         PsiOptDecodeResult {
                             status: PSI_OPT_DEC_UNKNOWN_TAG,
@@ -386,7 +394,8 @@ public machine psi_opt_sel_decode(
                     detail_u8: 0u8,
                     selections: PsiOptimizationSelections { mask: sel.mask, len: sel.len, selected: sel.selected }
                 }
-        }
+        };
+        outcome
     }
 }
 

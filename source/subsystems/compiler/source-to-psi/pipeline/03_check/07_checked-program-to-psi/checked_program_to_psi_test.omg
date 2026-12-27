@@ -35,7 +35,7 @@ machine s07_make_types(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |facts|::lowered_types_create() {
+    let outcome: |facts|::LoweredTypes = match |facts|::lowered_types_create() {
         |facts|::LoweredTypesCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -46,7 +46,8 @@ machine s07_make_types(
             _ = |facts|::ensure_type_args_capacity(@mutable t.pool, 64u64);
             move t
         }
-    }
+    };
+    outcome
 }
 
 machine s07_make_publication(
@@ -54,7 +55,7 @@ machine s07_make_publication(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |declarations|::publication_create() {
+    let outcome: |declarations|::Publication = match |declarations|::publication_create() {
         |declarations|::PublicationCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -63,7 +64,8 @@ machine s07_make_publication(
             _ = |declarations|::ensure_publication_symbol_capacity(@mutable pub_t, 64u64);
             move pub_t
         }
-    }
+    };
+    outcome
 }
 
 machine s07_set_pub_kind(
@@ -77,7 +79,7 @@ machine s07_set_pub_kind(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pub_parent(
@@ -91,7 +93,7 @@ machine s07_set_pub_parent(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pub_param_count(
@@ -105,7 +107,7 @@ machine s07_set_pub_param_count(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pub_decl_index(
@@ -119,7 +121,7 @@ machine s07_set_pub_decl_index(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pool_kind(
@@ -133,7 +135,7 @@ machine s07_set_pool_kind(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pool_a(
@@ -147,7 +149,7 @@ machine s07_set_pool_a(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pool_b(
@@ -161,7 +163,7 @@ machine s07_set_pool_b(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pool_c(
@@ -175,7 +177,7 @@ machine s07_set_pool_c(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine s07_set_pool_arg(
@@ -189,7 +191,7 @@ machine s07_set_pool_arg(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 public trait CheckedProgramToPsiTests {
@@ -281,7 +283,7 @@ machine prepare_called_providers(
     crashes? Trap
     terminates by 513 - index
 {
-    transition index == 513 {
+    match index == 513 {
         true -> {},
         false -> {
             let group: u64 = index / 57;
@@ -328,7 +330,7 @@ machine prepare_called_providers(
             };
             prepare_called_providers(program, input, applications, index + 1)
         }
-    }
+    };
 }
 
 public machine test_publish_513_called_providers()
@@ -336,7 +338,7 @@ public machine test_publish_513_called_providers()
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lowered|::lowered_program_create() {
+    match |lowered|::lowered_program_create() {
         |lowered|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -389,7 +391,7 @@ public machine test_publish_513_called_providers()
             require_ok(input.boundary_machines[512].selected_provider.boundary == 513 && input.boundary_machines[512].selected_provider.candidate == 513);
             |lowered|::lowered_program_release(move program);
         }
-    }
+    };
 }
 
 // bubble_sort calls Console::write_line(text: @[u8]). The type ID alone
@@ -437,7 +439,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lowered|::lowered_program_create() {
+    match |lowered|::lowered_program_create() {
         |lowered|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
@@ -527,7 +529,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
             |facts|::lowered_types_release(move typed);
             |lowered|::lowered_program_release(move program);
         }
-    }
+    };
 
     machine select_uncalled(
         program: @mutable |lowered|::LoweredProgram,
@@ -540,7 +542,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
         crashes? Trap
         terminates by 512 - index
     {
-        transition index == 512 {
+        match index == 512 {
             true -> {},
             false -> {
                 let member: u32 = (6 + index * 2) as u32;
@@ -580,7 +582,7 @@ public machine test_console_provider_needs_the_declared_slice_spelling()
                 |lowered|::record_boundary_provider_selection(program, member, (index + 2) as u32);
                 select_uncalled(program, resolved, typed, index + 1)
             }
-        }
+        };
     }
 
     // A native provider has a service declaration even when this program
@@ -1591,7 +1593,7 @@ public machine test_service_audit_and_exclusion_requests_twins()
             |roots|::companion_names_release(move names);
             |facts|::lowered_types_release(move typed);
         }
-    }
+    };
 }
 
 public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
@@ -1637,7 +1639,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
             require_ok(!|roots|::consume(11u64, @mutable pending));
             |roots|::pending_release(move pending);
         }
-    }
+    };
 
     machine seed_names(
         pool: @mutable |roots|::CompanionNames,
@@ -1649,7 +1651,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
         crashes? Trap
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 mutable label: [u8; 5];
@@ -1662,7 +1664,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
                 require_ok(id == (index + 1u64) as u32);
                 seed_names(pool, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine cycle_pending(
@@ -1675,7 +1677,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
         crashes? Trap
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let slot: u64 = index * 4u64;
@@ -1684,7 +1686,7 @@ public machine test_companion_names_and_pending_scale_past_legacy_caps_twins()
                 require_ok(|roots|::consume(slot + 1u64, pending));
                 cycle_pending(pending, index + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -1763,7 +1765,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
             |roots|::companion_names_release(move names);
             require_ok(ok513 && ok_dup && ok_m1 && ok_m2 && ok_lu);
         }
-    }
+    };
 
     machine batch(
         pending: @mutable |roots|::Pending,
@@ -1776,7 +1778,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         terminates by limit - index
         crashes? Trap
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 match prepare {
@@ -1791,7 +1793,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
                 };
                 batch(pending, index + 1u64, limit, prepare)
             }
-        }
+        };
     }
 
     machine cycle_pending(
@@ -1804,7 +1806,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         terminates by limit - index
         crashes? Trap
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 let slot: u64 = index *| 4u64 +| 10u64;
@@ -1815,7 +1817,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
                 require_ok(pending.count == 0u64 && pending.entries.length == 0u64);
                 cycle_pending(pending, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine seed_long_names(
@@ -1827,7 +1829,7 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
         reaches |vm|::OsPageMemory
         terminates by limit - index
     {
-        transition index < limit {
+        match index < limit {
             false -> {},
             true -> {
                 mutable buf: [u8; 130];
@@ -1838,6 +1840,6 @@ public machine test_pending_compaction_and_companion_name_scale_twins()
                 _ = |roots|::intern_name(names, @buf[..]);
                 seed_long_names(names, index + 1u64, limit)
             }
-        }
+        };
     }
 }

@@ -14,5 +14,5 @@ machine main() crashes? Trap {
         && widen_bit(1u1) == 1u64 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }

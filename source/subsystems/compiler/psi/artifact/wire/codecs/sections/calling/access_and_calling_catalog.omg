@@ -397,7 +397,7 @@ public machine decode_access_and_calling_catalogs(
     calling_policy_requests: @mutable [CallingPolicyRequestRow]
 ) -> AccessAndCallingCatalogsResult {
     let view_plans_result: SectionCatalogResult = decode_access_view_plans_catalog(bytes, offset, access_view_plans);
-    match view_plans_result.status != |codec|::CODEC_OK {
+    let outcome: AccessAndCallingCatalogsResult = match view_plans_result.status != |codec|::CODEC_OK {
         true -> failed_combined_catalogs(view_plans_result.status, offset),
         false -> {
             let lifecycle_result: SectionCatalogResult = decode_access_lifecycle_plans_catalog(bytes, view_plans_result.next, access_lifecycle_plans);
@@ -470,7 +470,8 @@ public machine decode_access_and_calling_catalogs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine failed_combined_catalogs(
@@ -498,7 +499,7 @@ public machine read_access_view_plan_row(
 ) -> u8 {
     let row_start: u64 = reader.offset;
     let carrier: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match carrier.status != |codec|::CODEC_OK {
+    let outcome: u8 = match carrier.status != |codec|::CODEC_OK {
         true -> carrier.status,
         false -> {
             let schema: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -546,7 +547,8 @@ public machine read_access_view_plan_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_validated_placement(
@@ -554,7 +556,7 @@ public machine decode_validated_placement(
     bytes: @[u8]
 ) -> PlacementSummary {
     let fingerprint: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-    match fingerprint.status != |codec|::CODEC_OK {
+    let outcome: PlacementSummary = match fingerprint.status != |codec|::CODEC_OK {
         true -> PlacementSummary {
                 status: fingerprint.status,
                 layout_entry_count: 0u64,
@@ -694,7 +696,8 @@ public machine decode_validated_placement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_access_lifecycle_storage_and_tail(
@@ -708,7 +711,7 @@ public machine read_access_lifecycle_storage_and_tail(
     execution_tag: u8
 ) -> u8 {
     let schema: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match schema.status != |codec|::CODEC_OK {
+    let outcome: u8 = match schema.status != |codec|::CODEC_OK {
         true -> schema.status,
         false -> {
             let image_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
@@ -777,7 +780,8 @@ public machine read_access_lifecycle_storage_and_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_boundary_machine_row(
@@ -789,7 +793,7 @@ public machine read_boundary_machine_row(
 ) -> u8 {
     let row_start: u64 = reader.offset;
     let boundary_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         boundary_id.status != |codec|::CODEC_OK -> boundary_id.status,
         has_previous_id && boundary_id.value <= previous_boundary_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
         _ -> {
@@ -837,7 +841,7 @@ public machine read_boundary_machine_row(
                                 true -> |wire|::read_u8(reader, bytes),
                                 false -> |wire|::ReadU8Result { status: requirement_kind.status, value: 0u8 }
                             };
-                            transition {
+                            match {
                                 completion.status != |codec|::CODEC_OK -> completion.status,
                                 role.value > BOUNDARY_ROLE_CONTRACT_EVIDENCE -> |codec|::CODEC_ERR_INVALID_TAG,
                                 requirement_kind.value > BOUNDARY_REQUIREMENT_OPERATOR -> |codec|::CODEC_ERR_INVALID_TAG,
@@ -884,7 +888,8 @@ public machine read_boundary_machine_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_boundary_machine_signature_and_contracts(
@@ -894,7 +899,7 @@ machine read_boundary_machine_signature_and_contracts(
 ) -> u8 {
     row.parameter_order_start = reader.offset;
     let parameter_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match parameter_count.status != |codec|::CODEC_OK {
+    let outcome: u8 = match parameter_count.status != |codec|::CODEC_OK {
         true -> parameter_count.status,
         false -> {
             let parameter_order_status: u8 = |ac_bm|::skip_parameter_kinds(reader, bytes, parameter_count.value);
@@ -918,7 +923,7 @@ machine read_boundary_machine_signature_and_contracts(
                                         false -> {
                                             row.structural_parameters_start = reader.offset;
                                             let structural: |wire|::ReadU64Result = |contracts|::decode_structural_parameters_list(reader, bytes, 1, true);
-                                            transition structural.status == |codec|::CODEC_OK {
+                                            match structural.status == |codec|::CODEC_OK {
                                                 false -> structural.status,
                                                 true -> {
                                                     row.parameter_count = parameter_count.value;
@@ -936,7 +941,8 @@ machine read_boundary_machine_signature_and_contracts(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine result(
         reader: @mutable |wire|::WireReader,
@@ -949,7 +955,7 @@ machine read_boundary_machine_signature_and_contracts(
             true -> |ac_bm|::skip_reference_regions(reader, bytes),
             false -> tag.status
         };
-        transition regions == |codec|::CODEC_OK {
+        let outcome: u8 = match regions == |codec|::CODEC_OK {
             false -> regions,
             true -> {
                 row.result_lifetime_count = 0;
@@ -962,7 +968,7 @@ machine read_boundary_machine_signature_and_contracts(
                             false -> |codec|::CODEC_OK
                         }
                 };
-                transition status == |codec|::CODEC_OK {
+                match status == |codec|::CODEC_OK {
                     false -> status,
                     true -> {
                         row.result_tag = tag.value;
@@ -971,7 +977,8 @@ machine read_boundary_machine_signature_and_contracts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -984,7 +991,7 @@ public machine read_calling_abi_row(
 ) -> u8 {
     let row_start: u64 = reader.offset;
     let signature_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         signature_id.status != |codec|::CODEC_OK -> signature_id.status,
         has_previous_id && signature_id.value <= previous_signature_id -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
         _ -> {
@@ -1037,7 +1044,8 @@ public machine read_calling_abi_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_calling_abi_owner_and_storage(
@@ -1046,7 +1054,7 @@ machine read_calling_abi_owner_and_storage(
     row: @mutable CallingAbiSignatureRow
 ) -> u8 {
     let owner_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    match owner_ok.status != |codec|::CODEC_OK {
+    let outcome: u8 = match owner_ok.status != |codec|::CODEC_OK {
         true -> owner_ok.status,
         false -> {
             let owner_tag: |wire|::ReadU8Result = match owner_ok.value {
@@ -1067,7 +1075,7 @@ machine read_calling_abi_owner_and_storage(
                 true -> owner_tag.status,
                 false -> {
                     let storage_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-                    transition {
+                    match {
                         storage_ok.status != |codec|::CODEC_OK -> storage_ok.status,
                         !storage_ok.value -> {
                             let refusal_status: u8 = |wire|::read_string_span(reader, bytes).status;
@@ -1130,7 +1138,8 @@ machine read_calling_abi_owner_and_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The parameter and its optional backing both name structural storage.
@@ -1149,7 +1158,7 @@ public machine read_calling_policy_request_row(
 ) -> u8 {
     let row_start: u64 = reader.offset;
     let declaration_ok: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    match declaration_ok.status != |codec|::CODEC_OK {
+    let outcome: u8 = match declaration_ok.status != |codec|::CODEC_OK {
         true -> declaration_ok.status,
         false -> {
             let declaration_identity: |wire|::ReadU32Result = match declaration_ok.value {
@@ -1203,7 +1212,8 @@ public machine read_calling_policy_request_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep refusal alternatives legible for inspection. Execution requires

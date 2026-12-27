@@ -34,10 +34,10 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    transition probe() == 150 {
+    match probe() == 150 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

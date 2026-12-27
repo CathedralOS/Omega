@@ -64,11 +64,13 @@ machine before(
     right: @[u8],
     index: u64
 ) -> bool8
-    requires index <= left.length {
-    transition index <= right.length {
+    requires index <= left.length
+{
+    let outcome: bool8 = match index <= right.length {
         false -> false,
         true -> cmp_bytes(@left[index..], @right[index..]) < 0i8
-    }
+    };
+    outcome
 }
 
 machine observe(
@@ -76,7 +78,7 @@ machine observe(
     bytes: @[u8],
     state: @mutable |tree|::TreeIdentity
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         entry.start >= entry.end || entry.end > bytes.length || entry.body > entry.limit || entry.limit > bytes.length -> false,
         entry.directory && (entry.executable || entry.body != entry.limit) -> false,
         entry.directory -> {
@@ -87,7 +89,8 @@ machine observe(
             |tree|::add_file(state, @bytes[entry.start..entry.end], entry.executable, @bytes[entry.body..entry.limit]);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine inventory(
@@ -99,13 +102,14 @@ machine inventory(
     used: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index == entries.length {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match index == entries.length {
         true -> catalog_index,
         false -> {
             let row: Entry = entries[index];
             let prior: Entry = entries[index -| 1];
-            transition {
+            match {
                 row.start >= row.end || row.end > bytes.length || row.limit < row.body -> entries.length,
                 prior.start >= prior.end || prior.end > bytes.length -> entries.length,
                 index > 0 && !before(@bytes[prior.start..prior.end], @bytes[row.start..row.end], 0) -> entries.length,
@@ -121,7 +125,8 @@ machine inventory(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine first_component(
@@ -129,7 +134,8 @@ machine first_component(
     at: u64
 ) -> u64
     requires at <= path.length
-    ensures result >= at && result <= path.length {
+    ensures result >= at && result <= path.length
+{
     |slice_ops|::find_byte(path, 47u8, at)
 }
 
@@ -139,25 +145,27 @@ machine fits(
     index: u64
 ) -> bool8
     requires index <= path.length
-    terminates by path.length - index {
-    transition {
+    terminates by path.length - index
+{
+    let outcome: bool8 = match {
         depth == 0 -> false,
         index == path.length -> true,
         _ -> {
             let slash: u64 = |slice_ops|::find_byte(path, 47u8, index);
-            transition slash < path.length {
+            match slash < path.length {
                 true -> fits(path, depth - 1, slash + 1),
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select(
     path: @[u8],
     directory: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         directory.length >= path.length || path[directory.length] != 47 -> false,
         !equal(@path[..directory.length], directory) -> false,
         _ -> {
@@ -165,7 +173,8 @@ machine select(
             let end: u64 = first_component(path, start);
             end > start && end <= path.length && !|policy|::excluded_from_capture(|policy|::POLICY_LOCAL_PACKAGE, 0, @path[start..end])
         }
-    }
+    };
+    outcome
 }
 
 data DirSearchResult [copy] {
@@ -182,24 +191,25 @@ machine lower_bound_directory(
 ) -> DirSearchResult
     requires first <= entries.length && count <= entries.length - first
     ensures result.index <= entries.length
-    terminates by count {
-    transition count == 0u64 {
+    terminates by count
+{
+    let outcome: DirSearchResult = match count == 0u64 {
         true -> DirSearchResult { invalid: false, index: first },
         false -> {
             let half: u64 = count / 2u64;
-            transition half < count && half < entries.length - first {
+            match half < count && half < entries.length - first {
                 false -> DirSearchResult { invalid: true, index: 0u64 },
                 true -> {
                     let mid: u64 = first + half;
                     let row: Entry = entries[mid];
-                    transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                    match row.start >= row.end || row.end > bytes.length || row.body > row.limit {
                         true -> DirSearchResult { invalid: true, index: 0u64 },
                         false ->
                             match cmp_bytes(@bytes[row.start..row.end], directory) < 0i8 {
                                 true -> {
                                     let next_first: u64 = mid + 1u64;
                                     let next_count: u64 = count - half - 1u64;
-                                    transition next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
+                                    match next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
                                         true -> lower_bound_directory(bytes, entries, directory, next_first, next_count),
                                         false -> DirSearchResult { invalid: true, index: 0u64 }
                                     }
@@ -210,18 +220,20 @@ machine lower_bound_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine past_directory_range(
     path: @[u8],
     directory: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         path.length <= directory.length -> true,
         !equal(@path[..directory.length], directory) -> true,
         _ -> path[directory.length] > 47u8
-    }
+    };
+    outcome
 }
 
 machine collect_sorted_member(
@@ -233,18 +245,19 @@ machine collect_sorted_member(
     output: @mutable [Entry]
 ) -> Result {
     let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
-    transition {
+    let outcome: Result = match {
         hit.invalid -> Result::InvalidLibrary,
         hit.index >= entries.length -> Result::MissingDirectory,
         _ -> {
             let root_row: Entry = entries[hit.index];
-            transition {
+            match {
                 root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> Result::InvalidLibrary,
                 !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> Result::MissingDirectory,
                 _ -> scan_children(package_key, bytes, entries, directory, limits, output, hit.index + 1u64, hit.index, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_children(
         package_key: @[u8; 32],
@@ -259,23 +272,24 @@ machine collect_sorted_member(
         used: u64
     ) -> Result
         requires index <= entries.length && count <= output.length
-        terminates by entries.length - index {
-        transition index == entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: Result = match index == entries.length {
             true -> finish(package_key, bytes, @output[..count], root, used),
             false -> {
                 mutable row: Entry = entries[index];
-                transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                match row.start >= row.end || row.end > bytes.length || row.body > row.limit {
                     true -> Result::InvalidLibrary,
                     false -> {
                         let path: @[u8] = @bytes[row.start..row.end];
-                        transition {
+                        match {
                             past_directory_range(path, directory) -> finish(package_key, bytes, @output[..count], root, used),
                             !select(path, directory) -> scan_children(package_key, bytes, entries, directory, limits, output, index + 1u64, root, count, used),
                             count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used ->
                                 Result::Capacity,
                             _ -> {
                                 row.start = row.start +| directory.length +| 1u64;
-                                transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                                match row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
                                     false -> Result::Capacity,
                                     true -> {
                                         output[count] = row;
@@ -298,7 +312,8 @@ machine collect_sorted_member(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -311,7 +326,7 @@ machine finish(
 ) -> Result {
     mutable member: |tree|::TreeIdentity;
     |tree|::begin(@mutable member, entries.length);
-    transition feed(bytes, entries, @mutable member, 0) {
+    let outcome: Result = match feed(bytes, entries, @mutable member, 0) {
         false -> Result::InvalidLibrary,
         true -> {
             let identity: [u8; 32] = |tree|::finish(@member);
@@ -329,7 +344,8 @@ machine finish(
                 entry: entry_path(bytes, entries, Root::Relative)
             }
         }
-    }
+    };
+    outcome
 
     machine feed(
         bytes: @[u8],
@@ -338,12 +354,14 @@ machine finish(
         index: u64
     ) -> bool8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match {
             index == entries.length -> true,
             !observe(entries[index], bytes, state) -> false,
             _ -> feed(bytes, entries, state, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -361,10 +379,11 @@ public machine file(
     entries: @[Entry],
     path: @[u8]
 ) -> FileLookup {
-    transition |paths|::valid_source_relative_path(path) {
+    let outcome: FileLookup = match |paths|::valid_source_relative_path(path) {
         false -> FileLookup::Invalid,
         true -> search(bytes, entries, "", path, 0, entries.length)
-    }
+    };
+    outcome
 }
 
 // An acquired directory survives reuse of the member scratch by a sibling.
@@ -376,23 +395,24 @@ public machine file_in(
     directory: u64,
     path: @[u8]
 ) -> FileLookup {
-    transition {
+    let outcome: FileLookup = match {
         directory >= entries.length || !|paths|::valid_source_relative_path(path) -> FileLookup::Invalid,
         _ -> {
             let row: Entry = entries[directory];
-            transition {
+            match {
                 !row.directory || row.start >= row.end || row.end > bytes.length -> FileLookup::Invalid,
                 row.body != row.limit || row.limit > bytes.length || row.executable -> FileLookup::Invalid,
                 _ -> {
                     let root: @[u8] = @bytes[row.start..row.end];
-                    transition {
+                    match {
                         !|paths|::valid_source_relative_path(root) -> FileLookup::Invalid,
                         _ -> search(bytes, entries, root, path, directory + 1, entries.length - directory - 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // An acquired member has already removed the directory prefix. After
@@ -408,7 +428,7 @@ machine entry_path(
     entries: @[Entry],
     root: Root
 ) -> EntryPath {
-    transition lookup(bytes, entries, root, "build.omg") {
+    let outcome: EntryPath = match lookup(bytes, entries, root, "build.omg") {
         FileLookup::Found { file } -> EntryPath::Build { file: file },
         FileLookup::Invalid -> EntryPath::Missing,
         FileLookup::Missing ->
@@ -416,7 +436,8 @@ machine entry_path(
                 FileLookup::Found { file } -> EntryPath::Main { file: file },
                 _ -> EntryPath::Missing
             }
-    }
+    };
+    outcome
 
     machine lookup(
         bytes: @[u8],
@@ -424,7 +445,7 @@ machine entry_path(
         root: Root,
         path: @[u8]
     ) -> FileLookup {
-        match root {
+        transition root {
             Root::Relative -> file(bytes, entries, path),
             Root::Inventory { directory } -> file_in(bytes, entries, directory, path)
         }
@@ -453,10 +474,10 @@ machine compare(
     path: @[u8]
 ) -> Order {
     let length: u64 = root.length;
-    transition length == 0u64 {
+    let outcome: Order = match length == 0u64 {
         true -> {
             let ord: i8 = cmp_bytes(candidate, path);
-            transition {
+            match {
                 ord < 0i8 -> Order::Earlier,
                 ord > 0i8 -> Order::Later,
                 _ -> Order::Same
@@ -468,7 +489,7 @@ machine compare(
                 false -> length
             };
             let prefix_ord: i8 = cmp_bytes(@candidate[..prefix_len], @root[..prefix_len]);
-            transition {
+            match {
                 prefix_ord < 0i8 -> Order::Earlier,
                 prefix_ord > 0i8 -> Order::Later,
                 candidate.length <= length -> Order::Earlier,
@@ -476,7 +497,7 @@ machine compare(
                 candidate[length] > 47u8 -> Order::Later,
                 _ -> {
                     let tail_ord: i8 = cmp_bytes(@candidate[length + 1u64..], path);
-                    transition {
+                    match {
                         tail_ord < 0i8 -> Order::Earlier,
                         tail_ord > 0i8 -> Order::Later,
                         _ -> Order::Same
@@ -484,7 +505,8 @@ machine compare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search(
@@ -495,23 +517,24 @@ machine search(
     first: u64,
     count: u64
 ) -> FileLookup
-    terminates by count {
+    terminates by count
+{
     let half: u64 = count / 2;
     let mid: u64 = first +| half;
-    transition {
+    let outcome: FileLookup = match {
         count == 0 -> FileLookup::Missing,
         half >= count || mid >= entries.length -> FileLookup::Invalid,
         _ -> {
             mutable row: Entry = entries[mid];
-            transition {
+            match {
                 row.start >= row.end || row.end > bytes.length || row.body > row.limit || row.limit > bytes.length -> FileLookup::Invalid,
                 _ -> {
                     let candidate: @[u8] = @bytes[row.start..row.end];
-                    transition compare(candidate, root, path) {
+                    match compare(candidate, root, path) {
                         Order::Earlier -> search(bytes, entries, root, path, mid +| 1, count - half - 1),
                         Order::Later -> search(bytes, entries, root, path, first, half),
                         Order::Same -> {
-                            transition {
+                            match {
                                 row.directory || (root.length != 0 && !select(candidate, root)) -> FileLookup::Missing,
                                 _ -> {
                                     row.start = row.end -| path.length;
@@ -523,7 +546,8 @@ machine search(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data DirRange [copy] {
@@ -541,11 +565,11 @@ public machine directory_entry_range(
     directory: @[u8]
 ) -> DirRange {
     let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
-    transition {
+    let outcome: DirRange = match {
         hit.invalid || hit.index >= entries.length -> DirRange { .. },
         _ -> {
             let root_row: Entry = entries[hit.index];
-            transition {
+            match {
                 root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> DirRange { .. },
                 !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> DirRange { .. },
                 _ -> {
@@ -560,7 +584,8 @@ public machine directory_entry_range(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine upper_bound_directory(
         bytes: @[u8],
@@ -571,17 +596,18 @@ public machine directory_entry_range(
     ) -> u64
         requires first <= entries.length && count <= entries.length - first
         ensures result >= first && result <= entries.length
-        terminates by count {
-        transition count == 0u64 {
+        terminates by count
+    {
+        let outcome: u64 = match count == 0u64 {
             true -> first,
             false -> {
                 let half: u64 = count / 2u64;
-                transition half < count && half < entries.length - first {
+                match half < count && half < entries.length - first {
                     false -> first,
                     true -> {
                         let mid: u64 = first + half;
                         let row: Entry = entries[mid];
-                        transition row.start >= row.end || row.end > bytes.length {
+                        match row.start >= row.end || row.end > bytes.length {
                             true -> upper_bound_directory(bytes, entries, directory, first, half),
                             false ->
                                 match past_directory_range(@bytes[row.start..row.end], directory) {
@@ -589,7 +615,7 @@ public machine directory_entry_range(
                                     false -> {
                                         let next_first: u64 = mid + 1u64;
                                         let next_count: u64 = count - half - 1u64;
-                                        transition next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
+                                        match next_first <= entries.length && next_count <= entries.length - next_first && next_count < count {
                                             true -> upper_bound_directory(bytes, entries, directory, next_first, next_count),
                                             false -> next_first
                                         }
@@ -599,7 +625,8 @@ public machine directory_entry_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -611,13 +638,14 @@ machine inventory_structure(
     used: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index == entries.length {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match index == entries.length {
         true -> catalog_index,
         false -> {
             let row: Entry = entries[index];
             let prior: Entry = entries[index -| 1];
-            transition {
+            match {
                 row.start >= row.end || row.end > bytes.length || row.limit < row.body || row.limit > bytes.length -> entries.length,
                 row.directory && (row.executable || row.body != row.limit) -> entries.length,
                 prior.start >= prior.end || prior.end > bytes.length -> entries.length,
@@ -633,7 +661,8 @@ machine inventory_structure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data VerifiedLibrary [copy] {
@@ -656,23 +685,24 @@ public machine index_captured_library(
         true -> inventory_structure(bytes, entries, 0, entries.length, 0),
         false -> entries.length
     };
-    transition slot >= entries.length {
+    let outcome: VerifiedLibrary = match slot >= entries.length {
         true -> VerifiedLibrary::InvalidLibrary,
         false -> {
             let row: Entry = entries[slot];
-            transition row.body <= row.limit && row.limit <= bytes.length {
+            match row.body <= row.limit && row.limit <= bytes.length {
                 false -> VerifiedLibrary::InvalidLibrary,
                 true -> {
                     let text: @[u8] = @bytes[row.body..row.limit];
                     let count: u64 = |catalog|::index_catalog(text, scratch);
-                    transition count == 0 || count > scratch.length {
+                    match count == 0 || count > scratch.length {
                         true -> VerifiedLibrary::InvalidCatalog,
                         false -> VerifiedLibrary::Verified { digest: $library, catalog_slot: slot, catalog_count: count }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify the entire bundled library inventory once and index `packages.tsv`
@@ -690,23 +720,24 @@ public machine verify_library(
         false -> entries.length
     };
     let observed: [u8; 32] = |tree|::finish(@state);
-    transition {
+    let outcome: VerifiedLibrary = match {
         slot >= entries.length || !equal(@observed[..], @library [..]) -> VerifiedLibrary::InvalidLibrary,
         _ -> {
             let row: Entry = entries[slot];
-            transition row.body <= row.limit && row.limit <= bytes.length {
+            match row.body <= row.limit && row.limit <= bytes.length {
                 false -> VerifiedLibrary::InvalidLibrary,
                 true -> {
                     let text: @[u8] = @bytes[row.body..row.limit];
                     let count: u64 = |catalog|::index_catalog(text, scratch);
-                    transition count == 0 || count > scratch.length {
+                    match count == 0 || count > scratch.length {
                         true -> VerifiedLibrary::InvalidCatalog,
                         false -> VerifiedLibrary::Verified { digest: observed, catalog_slot: slot, catalog_count: count }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data VerifiedMember [copy] {
@@ -725,17 +756,18 @@ machine collect_entries(
     output: @mutable [Entry]
 ) -> u64 {
     let hit: DirSearchResult = lower_bound_directory(bytes, entries, directory, 0u64, entries.length);
-    transition {
+    let outcome: u64 = match {
         hit.invalid || hit.index >= entries.length -> entries.length +| 1u64,
         _ -> {
             let root_row: Entry = entries[hit.index];
-            transition {
+            match {
                 root_row.start >= root_row.end || root_row.end > bytes.length || root_row.body > root_row.limit -> entries.length +| 1u64,
                 !root_row.directory || !equal(@bytes[root_row.start..root_row.end], directory) -> entries.length +| 1u64,
                 _ -> scan(bytes, entries, directory, limits, output, hit.index + 1u64, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         bytes: @[u8],
@@ -748,23 +780,24 @@ machine collect_entries(
         used: u64
     ) -> u64
         requires index <= entries.length && count <= output.length
-        terminates by entries.length - index {
-        transition index == entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u64 = match index == entries.length {
             true -> count,
             false -> {
                 mutable row: Entry = entries[index];
-                transition row.start >= row.end || row.end > bytes.length || row.body > row.limit {
+                match row.start >= row.end || row.end > bytes.length || row.body > row.limit {
                     true -> entries.length +| 1u64,
                     false -> {
                         let path: @[u8] = @bytes[row.start..row.end];
-                        transition {
+                        match {
                             past_directory_range(path, directory) -> count,
                             !select(path, directory) -> scan(bytes, entries, directory, limits, output, index + 1u64, count, used),
                             count >= output.length || count >= limits.entries || used > limits.bytes || row.limit - row.body > limits.bytes - used ->
                                 entries.length +| 1u64,
                             _ -> {
                                 row.start = row.start +| directory.length +| 1u64;
-                                transition row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
+                                match row.start < row.end && row.end <= bytes.length && fits(@bytes[row.start..row.end], limits.depth, 0) {
                                     false -> entries.length +| 1u64,
                                     true -> {
                                         output[count] = row;
@@ -776,7 +809,8 @@ machine collect_entries(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -787,7 +821,7 @@ public machine lookup_member_directory(
     catalog_index: @[|catalog|::Entry],
     name: @[u8]
 ) -> |views|::FieldSpan {
-    transition $verified {
+    let outcome: |views|::FieldSpan = match $verified {
         VerifiedLibrary::Verified { catalog_slot, catalog_count,.. } ->
             match catalog_slot < entries.length && catalog_count > 0 && catalog_count <= catalog_index.length {
                 false -> |views|::FieldSpan { .. },
@@ -800,7 +834,8 @@ public machine lookup_member_directory(
                 }
             },
         _ -> |views|::FieldSpan { .. }
-    }
+    };
+    outcome
 }
 
 public machine collect_retained_member(
@@ -813,11 +848,11 @@ public machine collect_retained_member(
     limits: Limits,
     output: @mutable [Entry]
 ) -> Result {
-    transition retained {
+    let outcome: Result = match retained {
         VerifiedMember::Missing -> Result::MissingPackage,
         VerifiedMember::Found { package_key, directory, count, byte_count, content, entry } -> {
             let span: |views|::FieldSpan = lookup_member_directory(verified, bytes, entries, catalog_index, name);
-            transition $verified {
+            match $verified {
                 VerifiedLibrary::Verified { catalog_slot,.. } ->
                     match catalog_slot < entries.length && entries[catalog_slot].body <= entries[catalog_slot].limit && entries[catalog_slot].limit <= bytes.length {
                         false -> Result::InvalidLibrary,
@@ -825,12 +860,12 @@ public machine collect_retained_member(
                             let text: @[u8] = @bytes[entries[catalog_slot].body..entries[catalog_slot].limit];
                             let first: u64 = span.offset;
                             let end: u64 = first +| span.length;
-                            transition first >= end || end > text.length || end - first != span.length {
+                            match first >= end || end > text.length || end - first != span.length {
                                 true -> Result::MissingPackage,
                                 false -> {
                                     let dir_name: @[u8] = @text[first..end];
                                     let collected: u64 = collect_entries(bytes, entries, dir_name, limits, output);
-                                    transition collected == count && collected <= output.length {
+                                    match collected == count && collected <= output.length {
                                         false -> Result::InvalidLibrary,
                                         true ->
                                             Result::Acquired {
@@ -849,7 +884,8 @@ public machine collect_retained_member(
                 _ -> Result::InvalidLibrary
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine acquire_verified(
@@ -861,22 +897,22 @@ public machine acquire_verified(
     limits: Limits,
     output: @mutable [Entry]
 ) -> Result {
-    transition $verified {
+    let outcome: Result = match $verified {
         VerifiedLibrary::InvalidLibrary -> Result::InvalidLibrary,
         VerifiedLibrary::InvalidCatalog -> Result::InvalidCatalog,
         VerifiedLibrary::Verified { digest as observed, catalog_slot, catalog_count } -> {
-            transition catalog_slot >= entries.length || catalog_count == 0 || catalog_count > catalog_index.length {
+            match catalog_slot >= entries.length || catalog_count == 0 || catalog_count > catalog_index.length {
                 true -> Result::InvalidCatalog,
                 false -> {
                     let row: Entry = entries[catalog_slot];
-                    transition row.body <= row.limit && row.limit <= bytes.length {
+                    match row.body <= row.limit && row.limit <= bytes.length {
                         false -> Result::InvalidLibrary,
                         true -> {
                             let text: @[u8] = @bytes[row.body..row.limit];
                             let span: |views|::FieldSpan = |catalog|::directory_for(text, @catalog_index[..catalog_count], name);
                             let first: u64 = span.offset;
                             let end: u64 = first +| span.length;
-                            transition {
+                            match {
                                 first >= end || end > text.length || end - first != span.length -> Result::MissingPackage,
                                 _ -> {
                                     // PackageKey::new uses the name from the verified catalog
@@ -893,7 +929,8 @@ public machine acquire_verified(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine acquire(

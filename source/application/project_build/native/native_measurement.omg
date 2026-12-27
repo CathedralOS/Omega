@@ -49,12 +49,13 @@ public machine capture(
     vm: @|storage|::InterpreterState,
     work: @mutable Workspace
 ) -> Record
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let budget: u64 = execution.dependencies.work_budget;
     let used: u64 = vm.work.usage.total_units;
     let program: |loading|::TerminalPsiIdentity = execution.dependencies.program;
     let count: u64 = execution.dependencies.native.count;
-    transition {
+    let outcome: Record = match {
         queue.slot != row.slot || queue.formations == 0 || queue.checked != queue.formations || queue.committed > queue.checked -> Record::Invalid,
         !|closed|::digest32_eq(@row.package_key, @queue.key) || !|closed|::digest32_eq(@row.content, @queue.content) -> Record::Invalid,
         queue.owner.invocation == 0 || queue.owner.invocation != execution.dependencies.last_activation -> Record::Invalid,
@@ -65,15 +66,15 @@ public machine capture(
         vm.work.usage.schedule.marker != 1 || !isolated(@execution.dependencies, session_bufs) -> Record::Pending,
         vm.stdout_bytes_written != 0 || vm.stderr_bytes_written != 0 || vm.out_len != 0 -> Record::Pending,
         _ -> {
-            transition seed {
+            match seed {
                 |consumed|::Seed::Invalid -> Record::Invalid,
                 |consumed|::Seed::Pending -> Record::Pending,
                 |consumed|::Seed::Captured { key, digest,.. } -> {
-                    transition {
+                    match {
                         !|closed|::digest32_eq(@key, @queue.key) -> Record::Invalid,
                         queue.committed != queue.checked -> Record::Pending,
                         _ -> {
-                            transition |observation|::compute(snapshot, members, row, profile, @mutable work.inventory) {
+                            match |observation|::compute(snapshot, members, row, profile, @mutable work.inventory) {
                                 |observation|::Result::Invalid -> Record::Invalid,
                                 |observation|::Result::Unsupported -> Record::Pending,
                                 |observation|::Result::Observed { digest as identity } ->
@@ -91,5 +92,6 @@ public machine capture(
                 }
             }
         }
-    }
+    };
+    outcome
 }

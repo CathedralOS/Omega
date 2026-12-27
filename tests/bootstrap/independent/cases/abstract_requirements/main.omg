@@ -27,21 +27,21 @@ machine build_streams_packet(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as s_buf } -> {
             let edited_res: |buf|::BufferGrowOutcome = match replace_before.length > 0u64 {
                 true -> |src|::push_single_replace(streams_src, replace_before, replace_after, move s_buf),
                 false -> |buf|::buffer_push_slice(move s_buf, streams_src)
             };
-            transition edited_res {
+            match edited_res {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_store } -> {
                     |buf|::buffer_close(move kept_store);
                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
                 },
                 |buf|::BufferGrowOutcome::Ok { buffer as edited_streams } -> {
                     let s_raw: @[u8] = |pages|::as_slice::<u8>(@edited_streams.run);
-                    transition edited_streams.length <= s_raw.length {
+                    match edited_streams.length <= s_raw.length {
                         false -> {
                             |buf|::buffer_close(move edited_streams);
                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -68,7 +68,8 @@ machine build_streams_packet(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_variant(
         encoder: |wire|::PacketEncoder,
@@ -84,7 +85,7 @@ machine build_streams_packet(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition subject_mode {
+        let outcome: |run|::StoreAndEncoderOutcome = match subject_mode {
             true ->
                 match |wire|::encoder_add_package(move encoder, "core", 1u32) {
                     |wire|::AddRowOutcome::Failed { encoder as kept_encoder } ->
@@ -139,7 +140,8 @@ machine build_streams_packet(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize(
@@ -152,22 +154,23 @@ machine build_streams_packet(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |wire|::encoder_encode(move encoder, 0u32, "main") {
+        let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_encode(move encoder, 0u32, "main") {
             |wire|::EncodeOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
             |wire|::EncodeOutcome::Ok { encoder as ready } -> {
                 let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
-                transition ready.packet.length <= pkt_raw.length {
+                match ready.packet.length <= pkt_raw.length {
                     false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                     true -> {
                         let pkt: @[u8] = @pkt_raw[0..ready.packet.length];
-                        transition is_exit {
+                        match is_exit {
                             true -> apply_add(|run|::case_store_add_exit(move store, case_name, pkt, expected_code), move ready),
                             false -> apply_add(|run|::case_store_add_refuse_status(move store, case_name, pkt, expected_code), move ready)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine apply_add(
             add_res: |run|::StoreAddOutcome,
@@ -191,7 +194,7 @@ machine populate(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition build_streams_packet(move encoder, streams_src, auth_src, false, false, "", "", move store, "bundled-streams", true, 42i32) {
+    let outcome: |run|::StoreAndEncoderOutcome = match build_streams_packet(move encoder, streams_src, auth_src, false, false, "", "", move store, "bundled-streams", true, 42i32) {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store as s1, encoder as e1 } ->
@@ -269,7 +272,8 @@ machine populate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()

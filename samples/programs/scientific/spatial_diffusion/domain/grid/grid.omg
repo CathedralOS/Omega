@@ -181,10 +181,10 @@ public machine assemble(
     grid: @mutable Grid
 )
     terminates? {
-    transition valid(grid) {
+    match valid(grid) {
         true -> start(grid),
         false -> invalid(grid)
-    }
+    };
 
     machine invalid(
         grid: @mutable Grid

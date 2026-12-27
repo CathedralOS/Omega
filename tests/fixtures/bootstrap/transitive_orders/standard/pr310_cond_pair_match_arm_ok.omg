@@ -10,10 +10,11 @@ machine pick_pair(count: u64, src_idx: u64, dst_idx: u64, inserted: bool8) -> u6
     requires count <= CAP && src_idx <= count && dst_idx <= src_idx + 1u64
         && (inserted || dst_idx <= src_idx)
     ensures result <= 17u64 {
-    match inserted {
+    let outcome: u64 = match inserted {
         true -> dst_idx,
         false -> need_at_most_16(dst_idx) + 1u64
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

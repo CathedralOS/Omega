@@ -47,7 +47,7 @@ machine require_ok(
     ensures condition
     crashes? Trap
 {
-    match condition {
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -64,7 +64,7 @@ machine text_has_u32(
     requires byte_length <= 131072u64 && byte_length <= bytes.length && index <= byte_length
     terminates by byte_length - index
 {
-    transition index + 3u64 < byte_length {
+    let outcome: bool8 = match index + 3u64 < byte_length {
         false -> false,
         true -> {
             let b0: u8 = (word & 255u32) as u8;
@@ -76,7 +76,8 @@ machine text_has_u32(
                 false -> text_has_u32(bytes, byte_length, word, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_trapping(

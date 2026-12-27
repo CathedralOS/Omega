@@ -31,7 +31,8 @@ public trait RegisterModelTests {
 public data RegModelTestFn = machine(bufs: @mutable RegModelTestBufs) crashes? Trap;
 
 public machine with_reg_model_bufs<const Test: RegModelTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: RegModelTestBufs;
     Test(@mutable bufs);
 }
@@ -40,8 +41,9 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -53,7 +55,8 @@ public machine test_vocabulary_and_physical_model_validation(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // sort_dedup_u16 + binary search.
     mutable raw: [u16; 6] = [5u16, 2u16, 5u16, 1u16, 2u16, 9u16];
     let count: u64 = |rv|::sort_dedup_u16(@mutable raw[..], 6u64);
@@ -250,7 +253,8 @@ public machine test_reservation_profiles(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let model_names: @[u8] = "alpha_resbeta_res";
     let unit_pool: [u16; 3] = [2u16, 0u16, 2u16];
     let model_res: [|rm|::RegisterReservationOverlay; 2] = [
@@ -326,7 +330,8 @@ public machine test_constraint_catalog_validation(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let views: [|rv|::RegisterView; 2] = [
         |rv|::RegisterView {
             id: 0u16,
@@ -547,7 +552,8 @@ public machine test_preservation_storage_catalog(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: @[u8] = "testr0";
     let unit_pool: [u16; 2] = [0u16, 1u16];
     let views: [|rv|::RegisterView; 1] = [|rv|::RegisterView { id: 0u16, name: |rv|::slice_range(4u64, 2u64), class_id: 0u16, units: |rv|::slice_range(0u64, 2u64), write_units: |rv|::slice_range(0u64, 2u64), bits: 64u16, write_semantics: |rv|::WRITE_SEM_EXACT_VIEW, allocatable: true }];
@@ -623,7 +629,8 @@ public machine test_derived_rows_canonical_mismatch(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.scratch.length == 4096u64);
     let key_a: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 10u32);
     let key_b: |cc|::RegisterConstraintKey = |cc|::constraint_key(|cc|::CONSTRAINT_FAMILY_INSTRUCTION, 20u32);
@@ -733,7 +740,8 @@ public machine test_derived_rows_syscall_and_float_builders(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.scratch.length == 4096u64);
     // Views: 0="r0"(u0), 1="r1"(u1), 2="r2"(u2), 3="r3"(u3), 4="r4"(u4), 5="r5"(u5),
     //        6="rv"(u6), 7="ip"(u7), 8="f0"(u8).
@@ -896,7 +904,7 @@ public machine test_derived_rows_syscall_and_float_builders(
     let base_clob_start: u64 = cur1.unit_count;
     let base_op_start: u64 = cur1.operand_count;
     let base_row_start: u64 = cur1.row_count;
-    transition base_clob_start <= 30u64 && base_op_start <= 31u64 && base_row_start <= 14u64 {
+    match base_clob_start <= 30u64 && base_op_start <= 31u64 && base_row_start <= 14u64 {
         true -> {
             out_units[base_clob_start] = 6u16;
             out_units[base_clob_start + 1u64] = 8u16;
@@ -957,14 +965,15 @@ public machine test_derived_rows_syscall_and_float_builders(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_register_model_fail_closed(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: @[u8] = "r0.lor0.hir0e0gprtestres0";
     let units: [|rv|::RegisterUnit; 2] = [
         |rv|::RegisterUnit {
@@ -1305,7 +1314,8 @@ public machine test_wired_all_register_model_entrypoints(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. constraint_catalog.omg
     let k1: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 2u32);
     let k2: |cc|::RegisterConstraintKey = |cc|::constraint_key(1u8, 3u32);
@@ -1423,8 +1433,9 @@ machine fill_unsorted_u16_dups(
     index: u64
 )
     requires buffer.length == 80u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         true -> {
             let value: u16 = ((39u64 - index) * 3u64 + 10u64) as u16;
             buffer[index * 2u64] = value;
@@ -1432,7 +1443,7 @@ machine fill_unsorted_u16_dups(
             fill_unsorted_u16_dups(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_nondec_u16_dups(
@@ -1440,8 +1451,9 @@ machine fill_nondec_u16_dups(
     index: u64
 )
     requires buffer.length == 64u64 && index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    match index < 32u64 {
         true -> {
             let value: u16 = (index + 5u64) as u16;
             buffer[index * 2u64] = value;
@@ -1449,7 +1461,7 @@ machine fill_nondec_u16_dups(
             fill_nondec_u16_dups(buffer, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_u16_arith_seq(
@@ -1460,24 +1472,27 @@ machine verify_u16_arith_seq(
     index: u64
 ) -> bool8
     requires count <= buffer.length && count <= 100u64 && base <= 1000u16 && step <= 10u16 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let expected: u16 = base + (index as u16) * step;
-            transition buffer[index] == expected {
+            match buffer[index] == expected {
                 true -> verify_u16_arith_seq(buffer, count, base, step, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine test_vocabulary_heapsort_dedup_and_overlap_fast_paths(
     bufs: @mutable RegModelTestBufs
 )
     satisfies RegisterModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(bufs.scratch.length > 0u64);
 
     // 1. 80 descending duplicated u16 values (40 unique) -> exercises heapsort (> 24 cutoff) + dedup.

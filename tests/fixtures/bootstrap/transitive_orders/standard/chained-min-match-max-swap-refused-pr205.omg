@@ -20,7 +20,7 @@ machine ins(hashes: @mutable [u64], entries: @mutable [u64], state: @mutable St)
         true -> cap_pair,
         false -> MAX_ENT
     };
-    match state.entry_count > entry_cap {
+    transition state.entry_count > entry_cap {
         true -> 0u64,
         false -> find_cap(@hashes[..], @entries[..], state.entry_count)
     }

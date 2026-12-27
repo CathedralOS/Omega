@@ -251,7 +251,7 @@ public machine new_ra_state(
 public machine ra_status_is_ok(
     status: RaStatus
 ) -> bool8 {
-    match status {
+    transition status {
         RaStatus::Ok -> true,
         _ -> false
     }
@@ -260,14 +260,15 @@ public machine ra_status_is_ok(
 machine alloc_reg(
     st: @mutable RaState
 ) -> RaRegResult {
-    match st.next_reg_id == 4294967295u32 {
+    let outcome: RaRegResult = match st.next_reg_id == 4294967295u32 {
         true -> RaRegResult { status: RaStatus::Custody, reg: 0u32 },
         false -> {
             let id: u32 = st.next_reg_id;
             st.next_reg_id = id + 1u32;
             RaRegResult { status: RaStatus::Ok, reg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -275,14 +276,15 @@ machine push_inst(
     insts: @mutable [RaInst],
     inst: RaInst
 ) -> RaStatus {
-    match st.inst_len >= insts.length {
+    let outcome: RaStatus = match st.inst_len >= insts.length {
         true -> RaStatus::CapacityExceeded,
         false -> {
             insts[st.inst_len] = inst;
             st.inst_len = st.inst_len + 1u64;
             RaStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_footprint(
@@ -294,7 +296,7 @@ machine push_footprint(
     byte_size: u32,
     role: RaMemoryRole
 ) -> RaStatus {
-    match st.footprint_len >= footprints.length {
+    let outcome: RaStatus = match st.footprint_len >= footprints.length {
         true -> RaStatus::CapacityExceeded,
         false -> {
             footprints[st.footprint_len] = RaFootprint {
@@ -307,7 +309,8 @@ machine push_footprint(
             st.footprint_len = st.footprint_len + 1u64;
             RaStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_pointer(
@@ -316,14 +319,15 @@ machine push_pointer(
     place: u32,
     pointer_reg: u32
 ) -> RaStatus {
-    match st.pointer_len >= pointers.length {
+    let outcome: RaStatus = match st.pointer_len >= pointers.length {
         true -> RaStatus::CapacityExceeded,
         false -> {
             pointers[st.pointer_len] = RaPlacePointer { place: place, pointer_reg: pointer_reg };
             st.pointer_len = st.pointer_len + 1u64;
             RaStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_fragment(
@@ -331,14 +335,15 @@ machine push_fragment(
     fragments: @mutable [RaTransportFragment],
     frag: RaTransportFragment
 ) -> RaStatus {
-    match st.fragment_len >= fragments.length {
+    let outcome: RaStatus = match st.fragment_len >= fragments.length {
         true -> RaStatus::CapacityExceeded,
         false -> {
             fragments[st.fragment_len] = frag;
             st.fragment_len = st.fragment_len + 1u64;
             RaStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine admits_disp(
@@ -346,7 +351,7 @@ machine admits_disp(
     offset: u32,
     width: u32
 ) -> bool8 {
-    match offset == 0u32 {
+    let outcome: bool8 = match offset == 0u32 {
         true -> true,
         false ->
             match arch == ARCH_X86_64 {
@@ -361,7 +366,8 @@ machine admits_disp(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 data DispPointer [copy] {
@@ -379,7 +385,7 @@ machine displaced_ptr(
     width: u32
 ) -> DispPointer {
     let arch: u32 = st.arch;
-    match admits_disp(arch, offset, width) {
+    let outcome: DispPointer = match admits_disp(arch, offset, width) {
         true -> DispPointer { status: RaStatus::Ok, base_reg: pointer, disp: offset },
         false -> {
             let keys: RaConstraintKeys = st.keys;
@@ -410,7 +416,8 @@ machine displaced_ptr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -425,15 +432,17 @@ machine has_place_pointer_loop(
 ) -> bool8
     requires byte_length <= pointers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false ->
             match pointers[index].place == place {
                 true -> true,
                 false -> has_place_pointer_loop(pointers, byte_length, index + 1u64, place)
             }
-    }
+    };
+    outcome
 }
 
 data ScratchWriteCount [copy] {
@@ -452,8 +461,9 @@ machine collect_place_fragment_ranges_loop(
     requires frag_len <= fragments.length
     requires index <= frag_len
     requires out_len <= out.length
-    terminates by frag_len - index {
-    match index >= frag_len {
+    terminates by frag_len - index
+{
+    let outcome: ScratchWriteCount = match index >= frag_len {
         true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let field_value: RaTransportFragment = fragments[index];
@@ -472,21 +482,23 @@ machine collect_place_fragment_ranges_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine range_before(
     left: |rr|::ByteRange,
     right: |rr|::ByteRange
 ) -> bool8 {
-    match left.start < right.start {
+    let outcome: bool8 = match left.start < right.start {
         true -> true,
         false ->
             match left.start == right.start {
                 true -> left.end < right.end,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine ranges_is_sorted_loop(
@@ -496,15 +508,17 @@ machine ranges_is_sorted_loop(
 ) -> bool8
     requires byte_length <= buffer.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> true,
         false ->
             match index > 0u64 && range_before(buffer[index], buffer[index - 1u64]) {
                 true -> false,
                 false -> ranges_is_sorted_loop(buffer, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ranges_sift_down(
@@ -513,9 +527,10 @@ machine ranges_sift_down(
     heap_len: u64
 )
     requires heap_len <= buffer.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -529,7 +544,7 @@ machine ranges_sift_down(
                 },
                 false -> left
             };
-            transition best > root && heap_len - best < heap_len - root && range_before(buffer[root], buffer[best]) {
+            match best > root && heap_len - best < heap_len - root && range_before(buffer[root], buffer[best]) {
                 true -> {
                     let temporary: |rr|::ByteRange = buffer[root];
                     buffer[root] = buffer[best];
@@ -540,7 +555,7 @@ machine ranges_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine ranges_heapify_loop(
@@ -549,15 +564,16 @@ machine ranges_heapify_loop(
     byte_length: u64
 )
     requires byte_length <= buffer.length && index <= byte_length
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             ranges_sift_down(buffer, parent, byte_length);
             ranges_heapify_loop(buffer, parent, byte_length)
         },
         false -> {}
-    }
+    };
 }
 
 machine ranges_extract_loop(
@@ -565,8 +581,9 @@ machine ranges_extract_loop(
     end: u64
 )
     requires end <= buffer.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: |rr|::ByteRange = buffer[0u64];
@@ -576,7 +593,7 @@ machine ranges_extract_loop(
             ranges_extract_loop(buffer, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_ranges_loop(
@@ -585,15 +602,17 @@ machine sort_ranges_loop(
     _idx: u64
 ) -> bool8
     requires byte_length <= buffer.length
-    requires _idx <= byte_length {
-    match byte_length > 1u64 && !ranges_is_sorted_loop(buffer, byte_length, 1u64) {
+    requires _idx <= byte_length
+{
+    let outcome: bool8 = match byte_length > 1u64 && !ranges_is_sorted_loop(buffer, byte_length, 1u64) {
         true -> {
             ranges_heapify_loop(buffer, byte_length / 2u64, byte_length);
             ranges_extract_loop(buffer, byte_length);
             true
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_ranges_loop(
@@ -605,8 +624,9 @@ machine check_contiguous_ranges_loop(
 ) -> bool8
     requires byte_length <= ranges.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> cursor == target_end,
         false -> {
             let range_value: |rr|::ByteRange = ranges[index];
@@ -615,7 +635,8 @@ machine check_contiguous_ranges_loop(
                 true -> check_contiguous_ranges_loop(ranges, byte_length, index + 1u64, range_value.end, target_end)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine structural_operand_writes_whole_shape_into(
@@ -629,8 +650,9 @@ public machine structural_operand_writes_whole_shape_into(
     frag_scratch: @mutable [|rr|::ByteRange]
 ) -> bool8
     requires pointer_len <= pointers.length
-    requires fragment_len <= fragments.length {
-    match field_byte_size == 0u32 {
+    requires fragment_len <= fragments.length
+{
+    let selected_outcome: bool8 = match field_byte_size == 0u32 {
         true -> false,
         false ->
             match has_place_pointer_loop(pointers, pointer_len, 0u64, src_place) {
@@ -650,7 +672,8 @@ public machine structural_operand_writes_whole_shape_into(
                         }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // ============================================================================
@@ -666,15 +689,17 @@ machine advance_merged_cursor_loop(
     requires merged_len <= merged.length
     requires cursor <= merged_len
     ensures result <= merged_len
-    terminates by merged_len - cursor {
-    match cursor >= merged_len {
+    terminates by merged_len - cursor
+{
+    let outcome: u64 = match cursor >= merged_len {
         true -> cursor,
         false ->
             match merged[cursor].end <= offset {
                 true -> advance_merged_cursor_loop(merged, merged_len, cursor + 1u64, offset),
                 false -> cursor
             }
-    }
+    };
+    outcome
 }
 
 machine collect_uncovered_chunks_loop(
@@ -691,8 +716,9 @@ machine collect_uncovered_chunks_loop(
     requires merged_len <= merged.length
     requires cursor <= merged_len
     requires out_len <= out.length
-    terminates by byte_size - offset {
-    match offset >= byte_size {
+    terminates by byte_size - offset
+{
+    let outcome: ScratchWriteCount = match offset >= byte_size {
         true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let remaining: u64 = byte_size - offset;
@@ -726,7 +752,8 @@ machine collect_uncovered_chunks_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_zero_run_loop(
@@ -739,8 +766,9 @@ machine split_zero_run_loop(
     requires cursor <= run_end
     requires run_end <= MAX_U32_U64
     requires out_len <= out.length
-    terminates by run_end - cursor {
-    match cursor >= run_end {
+    terminates by run_end - cursor
+{
+    let outcome: ScratchWriteCount = match cursor >= run_end {
         true -> ScratchWriteCount { len: out_len, overflowed: 0u64 },
         false -> {
             let remaining: u64 = run_end - cursor;
@@ -772,7 +800,8 @@ machine split_zero_run_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_uncovered_runs_loop(
@@ -790,8 +819,9 @@ machine coalesce_uncovered_runs_loop(
     requires run_start <= run_end
     requires run_end <= MAX_U32_U64
     requires out_len <= out.length
-    terminates by raw_len - index {
-    match index >= raw_len {
+    terminates by raw_len - index
+{
+    let outcome: ScratchWriteCount = match index >= raw_len {
         true -> split_zero_run_loop(run_end, run_start, max_width, out, out_len),
         false -> {
             let count: RaZeroChunk = raw[index];
@@ -818,7 +848,8 @@ machine coalesce_uncovered_runs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ZeroChunkNeeds [copy] {
@@ -837,8 +868,9 @@ machine scan_ra_zero_needs_loop(
 ) -> ZeroChunkNeeds
     requires byte_length <= chunks.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: ZeroChunkNeeds = match index >= byte_length {
         true -> ZeroChunkNeeds { needs_256: n256, needs_128: n128, needs_gpr: ngpr },
         false -> {
             let word: u8 = chunks[index].width;
@@ -851,7 +883,8 @@ machine scan_ra_zero_needs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_materialize_i64_reg(
@@ -861,7 +894,7 @@ machine emit_materialize_i64_reg(
     imm_u64: u64
 ) -> RaRegResult {
     let ar: RaRegResult = alloc_reg(st);
-    match ra_status_is_ok(ar.status) {
+    let outcome: RaRegResult = match ra_status_is_ok(ar.status) {
         false -> ar,
         true -> {
             let ps: RaStatus = push_inst(
@@ -885,7 +918,8 @@ machine emit_materialize_i64_reg(
             );
             RaRegResult { status: ps, reg: ar.reg }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_optional_zero_reg(
@@ -897,7 +931,7 @@ machine materialize_optional_zero_reg(
     constraint_key: u32,
     width_bytes: u8
 ) -> RaRegResult {
-    match needed {
+    let outcome: RaRegResult = match needed {
         false -> RaRegResult { status: RaStatus::Ok, reg: 0u32 },
         true -> {
             let ar: RaRegResult = alloc_reg(st);
@@ -927,7 +961,8 @@ machine materialize_optional_zero_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_one_ra_zero_chunk(
@@ -943,7 +978,7 @@ machine emit_one_ra_zero_chunk(
     reggpr: u32
 ) -> RaStatus {
     let pr: DispPointer = displaced_ptr(st, insts, operation, pointer, c.offset, c.width as u32);
-    match ra_status_is_ok(pr.status) {
+    let outcome: RaStatus = match ra_status_is_ok(pr.status) {
         false -> pr.status,
         true -> {
             let fs: RaStatus = push_footprint(st, footprints, operation, place, c.offset, c.width as u32, RaMemoryRole::WritePlace);
@@ -988,7 +1023,8 @@ machine emit_one_ra_zero_chunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_ra_zero_chunks_loop(
@@ -1007,8 +1043,9 @@ machine emit_ra_zero_chunks_loop(
 ) -> RaStatus
     requires len <= chunks.length
     requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    terminates by len - idx
+{
+    let outcome: RaStatus = match idx >= len {
         true -> RaStatus::Ok,
         false -> {
             let es: RaStatus = emit_one_ra_zero_chunk(st, insts, footprints, operation, place, pointer, chunks[idx], reg256, reg128, reggpr);
@@ -1017,7 +1054,8 @@ machine emit_ra_zero_chunks_loop(
                 true -> emit_ra_zero_chunks_loop(st, insts, footprints, operation, place, pointer, chunks, len, idx + 1u64, reg256, reg128, reggpr)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_bulk_zero_bytes(
@@ -1030,7 +1068,7 @@ machine emit_bulk_zero_bytes(
     byte_size: u32
 ) -> RaStatus {
     let keys: RaConstraintKeys = st.keys;
-    match !keys.has_zero_bytes {
+    let outcome: RaStatus = match !keys.has_zero_bytes {
         true -> RaStatus::Custody,
         false -> {
             let cnt_r: RaRegResult = emit_materialize_i64_reg(st, insts, operation, byte_size as u64);
@@ -1070,7 +1108,8 @@ machine emit_bulk_zero_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_byte_ranges_loop(
@@ -1082,14 +1121,16 @@ machine copy_byte_ranges_loop(
     requires len <= src.length
     requires len <= dst.length
     requires idx <= len
-    terminates by len - idx {
-    match idx >= len {
+    terminates by len - idx
+{
+    let outcome: bool8 = match idx >= len {
         true -> true,
         false -> {
             dst[idx] = src[idx];
             copy_byte_ranges_loop(src, len, idx + 1u64, dst)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_coalesced_zero_chunks(
@@ -1102,7 +1143,8 @@ machine emit_coalesced_zero_chunks(
     coal_chunks: @[RaZeroChunk],
     coal_len: u64
 ) -> RaStatus
-    requires coal_len <= coal_chunks.length {
+    requires coal_len <= coal_chunks.length
+{
     let keys: RaConstraintKeys = st.keys;
     let needs: ZeroChunkNeeds = scan_ra_zero_needs_loop(coal_chunks, coal_len, 0u64, false, false, false);
     let r256: RaRegResult = materialize_optional_zero_reg(
@@ -1114,7 +1156,7 @@ machine emit_coalesced_zero_chunks(
         keys.packed_materialize_zero_256,
         32u8
     );
-    match ra_status_is_ok(r256.status) {
+    let outcome: RaStatus = match ra_status_is_ok(r256.status) {
         false -> r256.status,
         true -> {
             let r128: RaRegResult = materialize_optional_zero_reg(
@@ -1159,7 +1201,8 @@ machine emit_coalesced_zero_chunks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_uncovered_from_merged(
@@ -1175,7 +1218,8 @@ machine emit_uncovered_from_merged(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
-    requires merged_len <= merged.length {
+    requires merged_len <= merged.length
+{
     let keys: RaConstraintKeys = st.keys;
     let max_w: u64 = match {
         keys.allow_vector128_copy && keys.has_packed_materialize_zero_256 && keys.has_packed_store_256 -> 32u64,
@@ -1191,7 +1235,7 @@ machine emit_uncovered_from_merged(
         false -> INLINE_SCALAR_MAX_STORES
     };
     let raw_res: ScratchWriteCount = collect_uncovered_chunks_loop(byte_size as u64, 0u64, merged, merged_len, 0u64, raw_chunks_scratch, 0u64);
-    match {
+    let outcome: RaStatus = match {
         raw_res.overflowed != 0u64 || raw_res.len > raw_chunks_scratch.length ->
             emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
         raw_res.len == 0u64 -> RaStatus::Ok,
@@ -1209,7 +1253,8 @@ machine emit_uncovered_from_merged(
                 false -> emit_coalesced_zero_chunks(st, insts, footprints, operation, destination, pointer, @coal_chunks_scratch[..], coal_res.len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_zero_uncovered_storage_into(
@@ -1227,12 +1272,13 @@ public machine emit_zero_uncovered_storage_into(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
-    requires covered_len <= covered_ranges.length {
+    requires covered_len <= covered_ranges.length
+{
     let single_full: bool8 = match covered_len == 1u64 {
         true -> covered_ranges[0u64].start == 0u64 && covered_ranges[0u64].end >= (byte_size as u64),
         false -> false
     };
-    match {
+    let outcome: RaStatus = match {
         byte_size == 0u32 || single_full -> RaStatus::Ok,
         covered_len > sorted_cov_scratch.length || covered_len > merged_scratch.length ->
             emit_bulk_zero_bytes(st, insts, footprints, operation, destination, pointer, byte_size),
@@ -1266,7 +1312,8 @@ public machine emit_zero_uncovered_storage_into(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_initialize_storage_with_covered_into(
@@ -1285,8 +1332,9 @@ public machine emit_initialize_storage_with_covered_into(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaRegResult
-    requires covered_len <= covered_ranges.length {
-    match st.slot_len >= slots.length || st.slot_len > MAX_U32_U64 {
+    requires covered_len <= covered_ranges.length
+{
+    let outcome: RaRegResult = match st.slot_len >= slots.length || st.slot_len > MAX_U32_U64 {
         true -> RaRegResult { status: RaStatus::CapacityExceeded, reg: 0u32 },
         false -> {
             let slot_size: u32 = match byte_size == 0u32 {
@@ -1349,7 +1397,8 @@ public machine emit_initialize_storage_with_covered_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1366,8 +1415,9 @@ machine check_fields_fragment_eligible_loop(
     requires count <= fields.length
     requires index <= count
     requires record_bytes <= 16u64
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let field: RaFieldSpec = fields[index];
@@ -1394,7 +1444,8 @@ machine check_fields_fragment_eligible_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_bucket_entries_loop(
@@ -1407,8 +1458,9 @@ machine count_bucket_entries_loop(
     requires count <= fields.length
     requires index <= count
     requires accumulator <= index
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> accumulator,
         false -> {
             let field: RaFieldSpec = fields[index];
@@ -1421,20 +1473,22 @@ machine count_bucket_entries_loop(
                 _ -> count_bucket_entries_loop(fields, count, index + 1u64, bucket_idx, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine low_mask_for_width(
     width_bytes: u32
 ) -> u64 {
-    match width_bytes == 1u32 {
+    let outcome: u64 = match width_bytes == 1u32 {
         true -> 255u64,
         false ->
             match width_bytes == 2u32 {
                 true -> 65535u64,
                 false -> 4294967295u64
             }
-    }
+    };
+    outcome
 }
 
 machine emit_field_as_gpr_reg(
@@ -1443,7 +1497,7 @@ machine emit_field_as_gpr_reg(
     operation: u32,
     f: RaFieldSpec
 ) -> RaRegResult {
-    match f.scalar_is_gpr_class {
+    let outcome: RaRegResult = match f.scalar_is_gpr_class {
         true -> RaRegResult { status: RaStatus::Ok, reg: f.scalar_reg },
         false -> {
             let bits_r: RaRegResult = alloc_reg(st);
@@ -1477,7 +1531,8 @@ machine emit_field_as_gpr_reg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_binary_i64_with_imm(
@@ -1490,7 +1545,7 @@ machine emit_binary_i64_with_imm(
     constraint_key: u32
 ) -> RaRegResult {
     let imm_r: RaRegResult = emit_materialize_i64_reg(st, insts, operation, imm_u64);
-    match ra_status_is_ok(imm_r.status) {
+    let outcome: RaRegResult = match ra_status_is_ok(imm_r.status) {
         false -> imm_r,
         true -> {
             let out_r: RaRegResult = alloc_reg(st);
@@ -1520,7 +1575,8 @@ machine emit_binary_i64_with_imm(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pack_one_bucket_field(
@@ -1533,7 +1589,7 @@ machine pack_one_bucket_field(
 ) -> RaRegResult {
     let keys: RaConstraintKeys = st.keys;
     let gpr_r: RaRegResult = emit_field_as_gpr_reg(st, insts, operation, f);
-    match ra_status_is_ok(gpr_r.status) {
+    let outcome: RaRegResult = match ra_status_is_ok(gpr_r.status) {
         false -> gpr_r,
         true -> {
             let masked_r: RaRegResult = match f.field_byte_size == 8u32 {
@@ -1592,7 +1648,8 @@ machine pack_one_bucket_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_bucket_pack_loop(
@@ -1608,8 +1665,9 @@ machine emit_bucket_pack_loop(
 ) -> RaRegResult
     requires count <= fields.length
     requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - idx
+{
+    let outcome: RaRegResult = match idx >= count {
         true ->
             match has_acc {
                 true -> RaRegResult { status: RaStatus::Ok, reg: acc_reg },
@@ -1632,7 +1690,8 @@ machine emit_bucket_pack_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_one_record_bucket(
@@ -1645,7 +1704,8 @@ machine emit_one_record_bucket(
     bucket_idx: u32
 ) -> RaStatus
     requires field_count <= fields.length
-    requires bucket_idx <= 1u32 {
+    requires bucket_idx <= 1u32
+{
     let frag_off: u32 = bucket_idx * 8u32;
     let frag_size: u32 = match bucket_idx == 0u32 {
         true ->
@@ -1692,7 +1752,7 @@ machine emit_one_record_bucket(
         },
         false -> emit_bucket_pack_loop(st, insts, spec.operation, fields, field_count, 0u64, bucket_idx, false, 0u32)
     };
-    match ra_status_is_ok(frag_r.status) {
+    let outcome: RaStatus = match ra_status_is_ok(frag_r.status) {
         false -> frag_r.status,
         true ->
             push_fragment(
@@ -1706,7 +1766,8 @@ machine emit_one_record_bucket(
                     is_gpr_class: true
                 }
             )
-    }
+    };
+    outcome
 }
 
 public machine try_establish_record_in_fragments(
@@ -1717,7 +1778,8 @@ public machine try_establish_record_in_fragments(
     fields: @[RaFieldSpec],
     field_count: u64
 ) -> RaBoolResult
-    requires field_count <= fields.length {
+    requires field_count <= fields.length
+{
     let eligible: bool8 = |rr|::can_establish_record_in_fragments(
         spec.byte_size as u64,
         spec.has_claims,
@@ -1727,7 +1789,7 @@ public machine try_establish_record_in_fragments(
         spec.is_fragment_eligible,
         field_count
     );
-    match !eligible || (spec.byte_size as u64) > 16u64 {
+    let outcome: RaBoolResult = match !eligible || (spec.byte_size as u64) > 16u64 {
         true -> RaBoolResult { status: RaStatus::Ok, handled: false },
         false -> {
             let keys: RaConstraintKeys = st.keys;
@@ -1754,7 +1816,8 @@ public machine try_establish_record_in_fragments(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1772,7 +1835,7 @@ machine emit_write_plain_scalar_field(
 ) -> RaStatus {
     let odd_codec: bool8 = f.codec_byte_size == 3u32 || f.codec_byte_size == 5u32 || f.codec_byte_size == 6u32 || f.codec_byte_size == 7u32;
     let keys: RaConstraintKeys = st.keys;
-    match {
+    let outcome: RaStatus = match {
         f.has_codec && f.codec_byte_size != f.field_byte_size -> RaStatus::Invalid,
         f.has_codec && (!f.codec_is_canonical || odd_codec) -> {
             let fs: RaStatus = push_footprint(st, footprints, operation, destination, f.byte_offset, f.field_byte_size, RaMemoryRole::WritePlace);
@@ -1833,7 +1896,8 @@ machine emit_write_plain_scalar_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_write_scalar_field(
@@ -1846,7 +1910,7 @@ machine emit_write_scalar_field(
     f: RaFieldSpec
 ) -> RaStatus {
     let keys: RaConstraintKeys = st.keys;
-    match {
+    let outcome: RaStatus = match {
         !f.scalar_matches_expected -> RaStatus::Invalid,
         f.scalar_is_wide -> {
             let fs: RaStatus = push_footprint(st, footprints, operation, destination, f.byte_offset, f.field_byte_size, RaMemoryRole::WritePlace);
@@ -1902,7 +1966,8 @@ machine emit_write_scalar_field(
             }
         },
         _ -> emit_write_plain_scalar_field(st, insts, footprints, operation, destination, pointer, f)
-    }
+    };
+    outcome
 }
 
 machine emit_write_one_field(
@@ -1914,7 +1979,7 @@ machine emit_write_one_field(
     pointer: u32,
     f: RaFieldSpec
 ) -> RaStatus {
-    match f.kind {
+    let outcome: RaStatus = match f.kind {
         RaFieldValueKind::Uninitialized -> RaStatus::Ok,
         RaFieldValueKind::Structural -> {
             let f1: RaStatus = push_footprint(st, footprints, operation, f.src_place, 0u32, f.field_byte_size, RaMemoryRole::ReadPlace);
@@ -1947,7 +2012,8 @@ machine emit_write_one_field(
             }
         },
         RaFieldValueKind::Scalar -> emit_write_scalar_field(st, insts, footprints, operation, destination, pointer, f)
-    }
+    };
+    outcome
 }
 
 machine write_fields_loop(
@@ -1963,8 +2029,9 @@ machine write_fields_loop(
 ) -> RaStatus
     requires count <= fields.length
     requires idx <= count
-    terminates by count - idx {
-    match idx >= count {
+    terminates by count - idx
+{
+    let outcome: RaStatus = match idx >= count {
         true -> RaStatus::Ok,
         false -> {
             let step_s: RaStatus = emit_write_one_field(st, insts, footprints, operation, destination, pointer, fields[idx]);
@@ -1973,7 +2040,8 @@ machine write_fields_loop(
                 true -> write_fields_loop(st, insts, footprints, operation, destination, pointer, fields, count, idx + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_write_fields(
@@ -1986,7 +2054,8 @@ public machine emit_write_fields(
     fields: @[RaFieldSpec],
     field_count: u64
 ) -> RaStatus
-    requires field_count <= fields.length {
+    requires field_count <= fields.length
+{
     write_fields_loop(st, insts, footprints, operation, destination, pointer, fields, field_count, 0u64)
 }
 
@@ -2005,8 +2074,9 @@ machine find_unique_pointer_loop(
 ) -> UniquePointerLookup
     requires byte_length <= pointers.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: UniquePointerLookup = match index >= byte_length {
         true -> UniquePointerLookup { found_unique: matches == 1u64, pointer_reg: ptr_reg },
         false -> {
             let place_id: RaPlacePointer = pointers[index];
@@ -2019,7 +2089,8 @@ machine find_unique_pointer_loop(
                 false -> find_unique_pointer_loop(pointers, byte_length, index + 1u64, place, matches, ptr_reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 data SourceFragScan [copy] {
@@ -2037,8 +2108,9 @@ machine scan_source_fragments_loop(
 ) -> SourceFragScan
     requires byte_length <= fragments.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: SourceFragScan = match index >= byte_length {
         true -> SourceFragScan { has_any: has_any, has_non_gpr: has_non_gpr },
         false -> {
             let field_value: RaTransportFragment = fragments[index];
@@ -2047,7 +2119,8 @@ machine scan_source_fragments_loop(
                 true -> scan_source_fragments_loop(fragments, byte_length, index + 1u64, src_place, true, has_non_gpr || !field_value.is_gpr_class)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clone_source_fragments_loop(
@@ -2060,8 +2133,9 @@ machine clone_source_fragments_loop(
 ) -> RaStatus
     requires existing_len <= fragments.length
     requires index <= existing_len
-    terminates by existing_len - index {
-    match index >= existing_len {
+    terminates by existing_len - index
+{
+    let outcome: RaStatus = match index >= existing_len {
         true -> RaStatus::Ok,
         false -> {
             let field_value: RaTransportFragment = fragments[index];
@@ -2086,7 +2160,8 @@ machine clone_source_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_record_covered_loop(
@@ -2108,8 +2183,9 @@ machine collect_record_covered_loop(
     requires index <= count
     requires out_len <= out.length
     ensures result <= out.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> out_len,
         false -> {
             let field: RaFieldSpec = fields[index];
@@ -2183,7 +2259,8 @@ machine collect_record_covered_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_pooled_byte_literal_establish(
@@ -2199,7 +2276,8 @@ machine emit_pooled_byte_literal_establish(
     literal_alignment: u64
 ) -> RaStatus {
     let keys: RaConstraintKeys = st.keys;
-    match !|rr|::can_pool_byte_literal(literal_place_matches, literal_bytes_len, byte_size as u64, literal_alignment, alignment as u64) || !keys.has_byte_literal_image_address {
+    let outcome: RaStatus = match !|rr|::can_pool_byte_literal(literal_place_matches, literal_bytes_len, byte_size as u64, literal_alignment, alignment as u64)
+            || !keys.has_byte_literal_image_address {
         true -> RaStatus::Custody,
         false -> {
             let ptr_r: RaRegResult = alloc_reg(st);
@@ -2232,7 +2310,8 @@ machine emit_pooled_byte_literal_establish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine try_alias_wrapper_record(
@@ -2243,8 +2322,9 @@ machine try_alias_wrapper_record(
     fields: @[RaFieldSpec],
     field_count: u64
 ) -> RaBoolResult
-    requires field_count <= fields.length {
-    match field_count == 1u64 {
+    requires field_count <= fields.length
+{
+    let outcome: RaBoolResult = match field_count == 1u64 {
         false -> RaBoolResult { status: RaStatus::Ok, handled: false },
         true -> {
             let f0: RaFieldSpec = fields[0u64];
@@ -2288,7 +2368,8 @@ machine try_alias_wrapper_record(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_direct_indirect_return_record(
@@ -2307,7 +2388,8 @@ machine emit_direct_indirect_return_record(
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
     requires field_count <= fields.length
-    requires cov_len <= cov_scratch.length {
+    requires cov_len <= cov_scratch.length
+{
     let ret_ptr: u32 = st.result_pointer;
     let inst_before: u64 = st.inst_len;
     let zs: RaStatus = emit_zero_uncovered_storage_into(
@@ -2325,7 +2407,7 @@ machine emit_direct_indirect_return_record(
         raw_chunks_scratch,
         coal_chunks_scratch
     );
-    match ra_status_is_ok(zs) {
+    let outcome: RaStatus = match ra_status_is_ok(zs) {
         false -> zs,
         true -> {
             let ws: RaStatus = emit_write_fields(st, insts, footprints, spec.operation, spec.return_dest_place, ret_ptr, fields, field_count);
@@ -2342,7 +2424,8 @@ machine emit_direct_indirect_return_record(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_local_home_record(
@@ -2362,7 +2445,8 @@ machine emit_local_home_record(
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
     requires field_count <= fields.length
-    requires cov_len <= cov_scratch.length {
+    requires cov_len <= cov_scratch.length
+{
     let ptr_r: RaRegResult = emit_initialize_storage_with_covered_into(
         st,
         insts,
@@ -2379,7 +2463,7 @@ machine emit_local_home_record(
         raw_chunks_scratch,
         coal_chunks_scratch
     );
-    match {
+    let outcome: RaStatus = match {
         !ra_status_is_ok(ptr_r.status) -> ptr_r.status,
         spec.byte_size == 0u32 -> push_pointer(st, pointers, spec.result_place, ptr_r.reg),
         _ -> {
@@ -2389,7 +2473,8 @@ machine emit_local_home_record(
                 true -> push_pointer(st, pointers, spec.result_place, ptr_r.reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_record_in_storage(
@@ -2409,10 +2494,11 @@ machine emit_record_in_storage(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
-    requires field_count <= fields.length {
+    requires field_count <= fields.length
+{
     let plen2: u64 = st.pointer_len;
     let flen2: u64 = st.fragment_len;
-    match plen2 > pointers.length || flen2 > fragments.length {
+    let outcome: RaStatus = match plen2 > pointers.length || flen2 > fragments.length {
         true -> RaStatus::Custody,
         false -> {
             let cov_len: u64 = collect_record_covered_loop(
@@ -2464,7 +2550,8 @@ machine emit_record_in_storage(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_record_establish_into(
@@ -2484,9 +2571,10 @@ public machine emit_record_establish_into(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
-    requires field_count <= fields.length {
+    requires field_count <= fields.length
+{
     // 1. Pooled byte literal fast path.
-    match spec.has_byte_literal {
+    let outcome: RaStatus = match spec.has_byte_literal {
         true ->
             emit_pooled_byte_literal_establish(
                 st,
@@ -2534,7 +2622,8 @@ public machine emit_record_establish_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -2561,8 +2650,9 @@ machine collect_array_covered_loop(
     requires index <= count
     requires out_len <= out.length
     ensures result <= out.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> out_len,
         false -> {
             let entry: StructuralArrayElementSpec = elements[index];
@@ -2694,7 +2784,8 @@ machine collect_array_covered_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_array_elements_loop(
@@ -2711,8 +2802,9 @@ machine emit_array_elements_loop(
 ) -> RaStatus
     requires count <= elements.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: RaStatus = match index >= count {
         true -> RaStatus::Ok,
         false -> {
             let entry: StructuralArrayElementSpec = elements[index];
@@ -2751,7 +2843,8 @@ machine emit_array_elements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_array_live_length_store(
@@ -2764,7 +2857,7 @@ machine emit_array_live_length_store(
     live_length: u64
 ) -> RaStatus {
     let val_r: RaRegResult = emit_materialize_i64_reg(st, insts, operation, live_length);
-    match ra_status_is_ok(val_r.status) {
+    let outcome: RaStatus = match ra_status_is_ok(val_r.status) {
         false -> val_r.status,
         true -> {
             let fs: RaStatus = push_footprint(st, footprints, operation, result_place, 0u32, 8u32, RaMemoryRole::WritePlace);
@@ -2792,7 +2885,8 @@ machine emit_array_live_length_store(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_structural_array_establish_into(
@@ -2812,8 +2906,9 @@ public machine emit_structural_array_establish_into(
     raw_chunks_scratch: @mutable [RaZeroChunk],
     coal_chunks_scratch: @mutable [RaZeroChunk]
 ) -> RaStatus
-    requires elem_count <= elements.length {
-    match spec.has_byte_literal {
+    requires elem_count <= elements.length
+{
+    let outcome: RaStatus = match spec.has_byte_literal {
         true ->
             emit_pooled_byte_literal_establish(
                 st,
@@ -2903,5 +2998,6 @@ public machine emit_structural_array_establish_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }

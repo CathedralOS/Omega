@@ -1116,7 +1116,10 @@ impl<'a> Lowering<'a> {
                     access: declared,
                 } = self.record_type(record)?.shape
                 else {
-                    return Err(self.internal("a persistent loan has no reference descriptor type"));
+                    let mut error =
+                        self.internal("a persistent loan has no reference descriptor type");
+                    error.source_span = expression.source.span();
+                    return Err(error);
                 };
                 if declared != borrowed_access(*access) {
                     return Err(self.internal("a reference formation changed its source access"));

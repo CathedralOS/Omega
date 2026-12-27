@@ -47,12 +47,17 @@ reaches none {
     requires a.length == b.length && rem <= a.length
     terminates by rem {
         transition rem > 0 {
-            true -> match a[rem - 1] == b[rem - 1] {
-                true -> walk(a, b, rem - 1),
-                false -> false
-            },
+            true -> walk_advance(a, b, rem),
             false -> true
         }
+
+        machine walk_advance(a: @[u8], b: @[u8], rem: u64) -> bool8
+    requires a.length == b.length && rem <= a.length
+    terminates by rem
+            requires rem > 0 { transition a[rem - 1] == b[rem - 1] {
+                true -> walk(a, b, rem - 1),
+                false -> false
+            } }
     }
 }
 
@@ -238,13 +243,14 @@ reaches |launch_auth|::ProgramLaunch {
     blocks?
     reaches none {
         let res: |cp|::WaitOutcome = blocks? |cp|::ConsoleProcessService::terminate(proc_h);
-        match res {
+        let outcome: bool8 = match res {
             |cp|::WaitOutcome::Ok { status } -> match status {
                 |cp|::ExitStatus::Signaled { signal } -> signal == 9,
                 _ -> false
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -285,7 +291,7 @@ reaches |launch_auth|::ProgramLaunch {
 machine test_empty_launch(executable: @[u8], expect_missing: bool8) -> bool8
 blocks?
 reaches |launch_auth|::ProgramLaunch {
-    transition blocks? |cp|::ConsoleProcessService::spawn_empty(executable, "", |cp|::stdio_inherit()) {
+    let outcome: bool8 = match blocks? |cp|::ConsoleProcessService::spawn_empty(executable, "", |cp|::stdio_inherit()) {
         |cp|::SpawnOutcome::Error { kind } -> expect_missing && kind in |cp|::ProcessErrorKind::NotFound,
         |cp|::SpawnOutcome::Ok { child } -> {
             _ = |cp|::ConsoleProcessService::close_writer(child.stdin);
@@ -299,7 +305,8 @@ reaches |launch_auth|::ProgramLaunch {
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -312,7 +319,7 @@ terminates? {
     let ok4: bool8 = blocks? test_negatives();
     let launched: bool8 = blocks? test_empty_launch("/bin/true", false);
     let missing: bool8 = blocks? test_empty_launch("/no/such/binary/cathedral", true);
-    transition ok1 && ok2 && ok3 && ok4 && launched && missing {
+    match ok1 && ok2 && ok3 && ok4 && launched && missing {
         true -> {
             |console|::Console::write_line("linux-console-process ok");
             |proc_exit|::ProcessExit::exit_process(0);
@@ -321,7 +328,7 @@ terminates? {
             |console|::Console::write_line("linux-console-process FAIL");
             |proc_exit|::ProcessExit::exit_process(1);
         }
-    }
+    };
 }
 "#;
 

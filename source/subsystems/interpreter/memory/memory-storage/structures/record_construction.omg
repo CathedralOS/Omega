@@ -97,10 +97,10 @@ public machine admit_constructor_byte_field(
     let is_shared_view: bool8 = |bso|::carrier_is_shared_readable_view(spec.carrier_kind, spec.carrier_access);
     let is_bounded_owned: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_OWNED;
     let is_borrowed_carrier: bool8 = spec.carrier_kind == |bso|::BSO_CARRIER_BORROWED_VIEW || spec.carrier_kind == |bso|::BSO_CARRIER_BOUNDED_VIEW;
-    match base_ok {
+    let outcome: u32 = match base_ok {
         false -> RC_ERR_MALFORMED,
         true -> {
-            transition {
+            match {
                 is_shared_view ->
                     match spec.child_is_shared_readable_view && spec.literal_quals_hold && spec.field_byte_predicates_hold && spec.operand_staged_ok {
                         true -> RC_OK,
@@ -124,7 +124,8 @@ public machine admit_constructor_byte_field(
                 _ -> RC_ERR_MALFORMED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Owned Value Move Staging (`owned_value.rs`)
@@ -135,17 +136,18 @@ public machine admit_stage_owned_value_move(
 ) -> StageOperandOutcome {
     let type_ok: bool8 = spec.child_type_matches || (spec.has_operation && spec.result_type_matches && spec.moved_owner_carries);
     let transfers: bool8 = spec.has_claims || spec.frontier_hits_source;
-    transition {
+    let outcome: StageOperandOutcome = match {
         spec.source_access != |bsb|::BSB_ACCESS_OWNED -> StageOperandOutcome { status: RC_ERR_CLAIM_TRANSFER_MISMATCH, .. },
         !type_ok -> StageOperandOutcome { status: RC_ERR_MALFORMED, transfers_custody: false },
         spec.has_live_loan -> StageOperandOutcome { status: RC_ERR_CONTENT_TRANSFORMATION_MISMATCH, .. },
         _ -> {
-            transition (spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || transfers) {
+            match (spec.multiplicity == |bsb|::BSB_MULT_UNRESTRICTED || transfers) {
                 true -> StageOperandOutcome { status: RC_OK, transfers_custody: transfers },
                 false -> StageOperandOutcome { status: RC_ERR_AFFINE_FRONTIER_MISMATCH, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Structural Array & Record Establishment (`structural_array.rs`, `record.rs`)
@@ -162,7 +164,7 @@ public machine admit_establish_immutable_elements(
 ) -> u32 {
     let ok: bool8 = result_quals_empty && result_claims_empty && result_establishments_empty && !result_in_use && !elem_owns_linear_claim && elem_no_code_affine_cleanup
         && elem_descriptor_cleanup;
-    match ok {
+    transition ok {
         true -> RC_OK,
         false -> RC_ERR_MALFORMED
     }
@@ -193,7 +195,7 @@ public machine admit_establish_record_header(
     supplied_fields: u64,
     non_erased_declared_fields: u64
 ) -> u32 {
-    match !result_already_live && shape_is_record && supplied_fields == non_erased_declared_fields {
+    transition !result_already_live && shape_is_record && supplied_fields == non_erased_declared_fields {
         true -> RC_OK,
         false -> RC_ERR_MALFORMED
     }
@@ -208,7 +210,7 @@ public machine admit_record_scalar_field(
     scalar_belongs_to_type: bool8
 ) -> u32 {
     let type_ok: bool8 = exact_scalar_match || callable_widens || repacked_admitted;
-    match field_id_matches && !field_is_erased && type_ok && scalar_belongs_to_type {
+    transition field_id_matches && !field_is_erased && type_ok && scalar_belongs_to_type {
         true -> RC_OK,
         false -> RC_ERR_MALFORMED
     }
@@ -230,7 +232,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> PackedSliceOutcome {
-    match left <= |bsb|::BSB_U64_MAX - right {
+    transition left <= |bsb|::BSB_U64_MAX - right {
         true -> PackedSliceOutcome { status: RC_OK, start: left + right, count: 0u64 },
         false -> PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 }
     }
@@ -244,7 +246,7 @@ public machine slice_packed_scalar_step(
     array_length: u64
 ) -> PackedSliceOutcome {
     let fail: PackedSliceOutcome = PackedSliceOutcome { status: RC_ERR_MALFORMED, start: 0u64, count: 0u64 };
-    match array_length > 0u64 && index < array_length && cur_len % array_length == 0u64 {
+    let outcome: PackedSliceOutcome = match array_length > 0u64 && index < array_length && cur_len % array_length == 0u64 {
         false -> fail,
         true -> {
             let count: u64 = cur_len / array_length;
@@ -265,7 +267,8 @@ public machine slice_packed_scalar_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relocated_atom_at(
@@ -274,8 +277,9 @@ machine relocated_atom_at(
     src_len: u32,
     position: u32
 ) -> |sstor|::SegAtom
-    requires src_len <= 3u32 && position <= 2u32 {
-    match position < dest.len {
+    requires src_len <= 3u32 && position <= 2u32
+{
+    transition position < dest.len {
         true -> |sstor|::seg_atom_at(dest, position),
         false -> |sstor|::seg_atom_at(home, src_len + (position - dest.len))
     }
@@ -288,8 +292,8 @@ public machine relocate_storage_home(
     home: |sstor|::RefHome
 ) -> RelocateHomeOutcome {
     let fail: RelocateHomeOutcome = RelocateHomeOutcome { ok: false, home: home };
-    match home.opaque_identity == source.opaque_identity && |sstor|::seg_chain_starts_with(home.seg, source.seg) && source.seg.len <= home.seg.len
-            && home.seg.len <= 3u32 && source.seg.len <= 3u32 && dest.seg.len <= 3u32 {
+    let outcome: RelocateHomeOutcome = match home.opaque_identity == source.opaque_identity && |sstor|::seg_chain_starts_with(home.seg, source.seg)
+            && source.seg.len <= home.seg.len && home.seg.len <= 3u32 && source.seg.len <= 3u32 && dest.seg.len <= 3u32 {
         false -> fail,
         true -> {
             let suffix_len: u32 = home.seg.len - source.seg.len;
@@ -310,14 +314,15 @@ public machine relocate_storage_home(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `storage.rs::stage_resident_part` custody and agreement invariants.
 public machine admit_stage_resident_part(
     spec: StageResidentPartSpec
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         !spec.owner_writes_empty -> RC_ERR_UNSUPPORTED_VARIANT,
         !spec.transfers_custody && !spec.all_references_shared -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
         !spec.all_required_refs_present -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH,
@@ -326,10 +331,11 @@ public machine admit_stage_resident_part(
         spec.has_activation_host_atoms && !spec.transfers_custody -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
         !spec.transfers_custody && !spec.all_byte_descriptors_immutable -> RC_ERR_CLAIM_TRANSFER_MISMATCH,
         _ -> {
-            transition (spec.decoded_cases_agree) {
+            match (spec.decoded_cases_agree) {
                 true -> RC_OK,
                 false -> RC_ERR_CONTENT_TRANSFORMATION_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }

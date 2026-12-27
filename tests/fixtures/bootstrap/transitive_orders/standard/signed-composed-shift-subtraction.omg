@@ -4,7 +4,7 @@ requires frac_bits >= 1, frac_bits <= 52, exp >= -2048, exp <= 2048 terminates? 
     let bias: i64 = (match bias_u <= 1023 { true -> bias_u, _ -> 1023 }) as i64;
     let min_exp: i64 = 1 - bias;
     let prec: i64 = (frac_bits + 1) as i64;
-    match subnormal {
+    transition subnormal {
         true -> (frac_bits as i64) - min_exp,
         _ -> prec - 1 - exp
     }

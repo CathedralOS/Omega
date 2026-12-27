@@ -664,10 +664,10 @@ machine build(plan: @mutable BuildPlan) blocks? {
         }
     }
     machine finish(plan: @mutable BuildPlan, count: u64, byte: u8, imported_count: u64, imported_byte: u8) {
-        transition count == 1u64 && |policy|::valid(byte) && imported_count == 1u64 && imported_byte == 112u8 {
+        match count == 1u64 && |policy|::valid(byte) && imported_count == 1u64 && imported_byte == 112u8 {
             true -> ok(plan),
             false -> fail(plan)
-        }
+        };
     }
     machine ok(plan: @mutable BuildPlan) { plan.product = BuildProduct::Package { name: "generated_board" }; }
     machine fail(plan: @mutable BuildPlan) { plan.product = BuildProduct::InterpretedBuild { entry: "wrong-settings.omg" }; }
@@ -855,10 +855,10 @@ machine read_fresh_scratch(plan: @mutable BuildPlan) blocks? crashes? Trap termi
     transition read { |files|::IoResult::Ok { count } -> check_fresh_byte(plan, count, bytes[0]), _ -> failed() }
 }
 machine check_fresh_byte(plan: @mutable BuildPlan, count: u64, byte: u8) crashes? Trap {
-    transition count == 1u64 && byte == 70u8 {
+    match count == 1u64 && byte == 70u8 {
         true -> { plan.product = BuildProduct::Package { name: "checked_directories" }; },
         false -> failed()
-    }
+    };
 }
 machine failed() crashes? Trap { crash Trap; }"#)).unwrap();
     let check = || {
@@ -973,7 +973,7 @@ machine check_denied(plan: @mutable BuildPlan, kind: |files|::ErrorKind) blocks?
 }
 machine try_writable(plan: @mutable BuildPlan) blocks? crashes? Trap terminates? {
     let result: |files|::UnitResult = blocks? |files|::Filesystem::write_all("/team/result" as + |paths|::Path, "W");
-    transition result { |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "forwarded" }; }, _ -> failed() }
+    match result { |files|::UnitResult::Ok -> { plan.product = BuildProduct::Package { name: "forwarded" }; }, _ -> failed() };
 }
 machine failed() crashes? Trap { crash Trap; }
 "#).unwrap();

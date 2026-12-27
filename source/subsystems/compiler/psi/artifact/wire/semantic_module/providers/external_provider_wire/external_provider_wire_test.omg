@@ -8,8 +8,9 @@ public trait ExternalProviderWireTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_external_bindings_and_retired_tags()
     satisfies ExternalProviderWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // Syscall (tag 2, 9 bytes) and CompilerIntrinsic (tag 3, 1 byte).
@@ -55,7 +57,8 @@ public machine test_external_bindings_and_retired_tags()
 
 public machine test_requirement_schema_and_fail_fast_external_numeric()
     satisfies ExternalProviderWireTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 32];
 
     let slice: |epw|::ExternalRequirementSchema = |epw|::ExternalRequirementSchema { identity: 3u32, method: 5u32, owner: 8u32 };

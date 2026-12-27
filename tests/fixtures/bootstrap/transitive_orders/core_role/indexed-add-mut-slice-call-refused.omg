@@ -3,13 +3,14 @@ machine span_width(pos: u64, end: u64, sink: @mutable [u64]) -> u64
     requires pos <= end
 {
     let w: u64 = end - pos;
-    transition sink.length > 0u64 {
+    let outcome: u64 = match sink.length > 0u64 {
         true -> { sink[0u64] = w; w },
         false -> w
-    }
+    };
+    outcome
 }
 machine bad(offsets: @mutable [u64], k: u64, sink: @mutable [u64]) -> u64 {
-    match {
+    transition {
         offsets.length == 0u64 -> 0u64,
         k >= offsets.length - 1u64 -> 0u64,
         offsets[k] > offsets[k + 1u64] -> 0u64,

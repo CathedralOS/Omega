@@ -19,14 +19,15 @@ machine entry_less(
     left: |sl|::SurvivingEntry,
     right: |sl|::SurvivingEntry
 ) -> bool8 {
-    match left.pos != right.pos {
+    let outcome: bool8 = match left.pos != right.pos {
         true -> left.pos < right.pos,
         false ->
             match left.loc != right.loc {
                 true -> left.loc < right.loc,
                 false -> left.birth_idx < right.birth_idx
             }
-    }
+    };
+    outcome
 }
 
 machine entry_eq(
@@ -41,7 +42,7 @@ machine key_less(
     position: u64,
     loc: u64
 ) -> bool8 {
-    match entry.pos != position {
+    transition entry.pos != position {
         true -> entry.pos < position,
         false -> entry.loc < loc
     }
@@ -54,9 +55,10 @@ machine sift_down_entries(
     root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -81,7 +83,7 @@ machine sift_down_entries(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_entries_heap(
@@ -90,15 +92,16 @@ machine build_entries_heap(
     remaining: u64
 )
     requires byte_length <= entries.length && remaining <= byte_length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_entries(entries, byte_length, node_index);
             build_entries_heap(entries, byte_length, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_entries_heap(
@@ -106,8 +109,9 @@ machine extract_entries_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_entry: |sl|::SurvivingEntry = entries[0u64];
@@ -117,21 +121,22 @@ machine extract_entries_heap(
             extract_entries_heap(entries, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_entries_heapsort(
     entries: @mutable [|sl|::SurvivingEntry],
     byte_length: u64
 )
-    requires byte_length <= entries.length {
+    requires byte_length <= entries.length
+{
     match byte_length <= 1u64 {
         true -> {},
         false -> {
             build_entries_heap(entries, byte_length, byte_length / 2u64);
             extract_entries_heap(entries, byte_length)
         }
-    }
+    };
 }
 
 machine dedup_entries_loop(
@@ -142,8 +147,9 @@ machine dedup_entries_loop(
 ) -> u64
     requires byte_length <= entries.length && read_idx <= byte_length && write_idx <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    match read_idx >= byte_length || write_idx >= byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx >= byte_length || write_idx >= byte_length {
         true -> write_idx,
         false -> {
             let current: |sl|::SurvivingEntry = entries[read_idx];
@@ -159,7 +165,8 @@ machine dedup_entries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine finalize_surviving_entries(
@@ -167,14 +174,16 @@ public machine finalize_surviving_entries(
     byte_length: u64
 ) -> u64
     requires byte_length <= entries.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             sort_entries_heapsort(entries, byte_length);
             dedup_entries_loop(entries, byte_length, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) lower bound (`partition_point(|e| (e.pos, e.loc) < (pos, loc))`).
@@ -186,8 +195,9 @@ machine partition_point_loop(
     span: u64
 ) -> u64
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -203,7 +213,8 @@ machine partition_point_loop(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_range_end(
@@ -213,15 +224,17 @@ machine scan_range_end(
     index: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index == entries.length {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match index == entries.length {
         true -> index,
         false ->
             match entries[index].pos == position && entries[index].loc == loc {
                 true -> scan_range_end(entries, position, loc, index + 1u64),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SurvivingBirthIndex::births_at` range lookup 1:1.
@@ -231,13 +244,14 @@ public machine surviving_range_for(
     loc: u64
 ) -> BirthRange {
     let start: u64 = partition_point_loop(entries, position, loc, 0u64, entries.length);
-    match start <= entries.length {
+    let outcome: BirthRange = match start <= entries.length {
         true -> {
             let end: u64 = scan_range_end(entries, position, loc, start);
             BirthRange { start: start, end: end }
         },
         false -> BirthRange { start: entries.length, end: entries.length }
-    }
+    };
+    outcome
 }
 
 public machine has_surviving_birth_at(
@@ -258,8 +272,9 @@ machine transported_loop(
     index: u64
 ) -> bool8
     requires index <= derivations.length
-    terminates by derivations.length - index {
-    match index == derivations.length {
+    terminates by derivations.length - index
+{
+    let outcome: bool8 = match index == derivations.length {
         true -> false,
         false -> {
             let depth: DerivationEdge = derivations[index];
@@ -268,7 +283,8 @@ machine transported_loop(
                 false -> transported_loop(entries, at_pos, slot_loc, derivations, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_transported_from_existing(

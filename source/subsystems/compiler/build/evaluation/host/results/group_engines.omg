@@ -21,7 +21,7 @@ public machine configure(
 ) -> bool8 {
     let code: u8 = |catalog|::product_target_from_code(target);
     let choice: |settings|::DecodedEngineConfig = |settings|::decode_test_engine_config(target, code != |catalog|::TARGET_NONE, engine, policy);
-    transition {
+    let outcome: bool8 = match {
         choice.status != |settings|::ENGINE_CONFIG_OK || target >= output.targets.length -> false,
         choice.is_native -> {
             output.targets[target].native = choice.policy;
@@ -31,7 +31,8 @@ public machine configure(
             output.targets[target].psi = choice.policy;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine for_profile(
@@ -39,7 +40,7 @@ public machine for_profile(
     profile: u8
 ) -> Policies {
     let target: u64 = |catalog|::product_target_from_canonical_name(|catalog|::profile_target_name(profile)) as u64;
-    match target < input.targets.length {
+    transition target < input.targets.length {
         true -> input.targets[target],
         false -> Policies {
                 psi: |settings|::ENGINE_POLICY_DISABLED,

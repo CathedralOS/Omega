@@ -54,7 +54,7 @@ machine main() crashes? Trap {
     mutable state: Accumulator = Accumulator { sum: 0u64, label: 7u64 };
     let answer: u64 = sum_prefix(@buffer[..], 0u64, 4u64, @mutable state);
     // 10 + 20 + 30 + 40 + 7 = 107
-    match answer == 107u64 {
+    transition answer == 107u64 {
         true -> {},
         false -> { crash Trap; },
     }

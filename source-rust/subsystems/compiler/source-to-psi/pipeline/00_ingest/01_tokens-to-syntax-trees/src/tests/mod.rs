@@ -176,6 +176,8 @@ pub(crate) mod body_sequences;
 pub(crate) mod constructors;
 #[path = "declarations/definitions_and_contracts.rs"]
 pub(crate) mod definitions_and_contracts;
+#[path = "control_flow/dispatch_audit.rs"]
+pub(crate) mod dispatch_audit;
 #[path = "control_flow/domains_and_transitions.rs"]
 pub(crate) mod domains_and_transitions;
 #[path = "expressions/expression_stack.rs"]

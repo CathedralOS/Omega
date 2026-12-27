@@ -2,7 +2,7 @@ data Handle [copy] { idx: u64; }
 machine walk(current: Handle, next: Handle) -> u8
     terminates by current.idx
 {
-    match next.idx >= current.idx {
+    transition next.idx >= current.idx {
         true -> 42u8,
         false -> walk(next, next)
     }

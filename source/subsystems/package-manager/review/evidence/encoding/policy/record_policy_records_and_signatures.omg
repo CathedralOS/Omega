@@ -102,10 +102,11 @@ public data ServiceParameterFormatResult [copy] {
 public machine calling_plan_lifetime_scope(
     plan: CallingPlanLifetimeHeader
 ) -> CallingLifetimeScopeResult
-    reaches none {
+    reaches none
+{
     let outer_wide: u64 = (plan.boundary_lifetime_parameter_count as u64) + (plan.application_lifetime_parameter_count as u64);
     let total_wide: u64 = outer_wide + (plan.requirement_lifetime_parameter_count as u64);
-    match total_wide > 4294967295u64 {
+    transition total_wide > 4294967295u64 {
         true -> CallingLifetimeScopeResult {
                 status: RECORD_ERR_LIFETIME_SCOPE_OVERFLOW,
                 outer_lifetime_count: 0u32,
@@ -124,17 +125,19 @@ public machine calling_plan_lifetime_scope(
 public machine is_power_of_two_u32(
     value: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     value > 0u32 && (value & (value - 1u32)) == 0u32
 }
 
 public machine validate_representation_target_summary(
     summary: RepresentationTargetSummary
 ) -> u8
-    reaches none {
+    reaches none
+{
     let valid_pointer: bool8 = (summary.pointer_byte_size == 4u32 || summary.pointer_byte_size == 8u32) && summary.pointer_alignment == summary.pointer_byte_size;
     let valid_max_align: bool8 = is_power_of_two_u32(summary.max_scalar_alignment) && summary.max_scalar_alignment >= summary.pointer_alignment;
-    match valid_pointer && valid_max_align {
+    transition valid_pointer && valid_max_align {
         true -> RECORD_VALID_OK,
         false -> RECORD_ERR_INVALID_TARGET_ALIGNMENT
     }
@@ -143,14 +146,15 @@ public machine validate_representation_target_summary(
 public machine validate_boundary_value_shape(
     shape: BoundaryValueShapeRecord
 ) -> u8
-    reaches none {
+    reaches none
+{
     let align_ok: bool8 = is_power_of_two_u32(shape.alignment as u32);
     let class_ok: bool8 = match shape.value_class {
         5u8 -> shape.hfa_member_count >= 1u8 && shape.hfa_member_count <= 4u8,
         6u8 -> shape.sysv_first_class <= SYSV_EIGHTBYTE_SSE && shape.sysv_second_class <= SYSV_EIGHTBYTE_SSE,
         _ -> shape.value_class <= VALUE_CLASS_SYSTEM_V_AGGREGATE
     };
-    match align_ok && class_ok {
+    transition align_ok && class_ok {
         true -> RECORD_VALID_OK,
         false -> RECORD_ERR_INVALID_TARGET_ALIGNMENT
     }
@@ -166,14 +170,16 @@ machine append_slice(
     write_offset: u64,
     source_bytes: @[u8]
 ) -> ServiceParameterFormatResult
-    reaches none {
-    match write_offset <= output_buffer.length && source_bytes.length <= output_buffer.length - write_offset {
+    reaches none
+{
+    let outcome: ServiceParameterFormatResult = match write_offset <= output_buffer.length && source_bytes.length <= output_buffer.length - write_offset {
         false -> ServiceParameterFormatResult { ok: false, written_length: write_offset },
         true -> {
             copy_loop(output_buffer, write_offset, source_bytes, 0u64);
             ServiceParameterFormatResult { ok: true, written_length: write_offset + source_bytes.length }
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         inner_output: @mutable [u8],
@@ -183,14 +189,15 @@ machine append_slice(
     )
         requires base_offset <= inner_output.length && inner_source.length <= inner_output.length - base_offset && byte_index <= inner_source.length
         terminates by inner_source.length - byte_index
-        reaches none {
+        reaches none
+    {
         match byte_index == inner_source.length {
             true -> {},
             false -> {
                 inner_output[base_offset + byte_index] = inner_source[byte_index];
                 copy_loop(inner_output, base_offset, inner_source, byte_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -199,16 +206,18 @@ machine append_decimal_u64(
     write_offset: u64,
     value: u64
 ) -> ServiceParameterFormatResult
-    reaches none {
+    reaches none
+{
     mutable digits: [u8; 20];
     let digit_count: u64 = extract_digits(value, @mutable digits, 0u64);
-    match digit_count <= 20u64 && write_offset <= output_buffer.length && digit_count <= output_buffer.length - write_offset {
+    let outcome: ServiceParameterFormatResult = match digit_count <= 20u64 && write_offset <= output_buffer.length && digit_count <= output_buffer.length - write_offset {
         false -> ServiceParameterFormatResult { ok: false, written_length: write_offset },
         true -> {
             write_reversed(output_buffer, write_offset, @digits, digit_count, 0u64);
             ServiceParameterFormatResult { ok: true, written_length: write_offset + digit_count }
         }
-    }
+    };
+    outcome
 
     machine extract_digits(
         remaining_value: u64,
@@ -217,8 +226,9 @@ machine append_decimal_u64(
     ) -> u64
         requires count <= 20u64
         terminates by 20u64 - count
-        reaches none {
-        match count == 20u64 {
+        reaches none
+    {
+        let outcome: u64 = match count == 20u64 {
             true -> count,
             false -> {
                 let remainder_digit: u8 = ((remaining_value % 10u64) as u8) + 48u8;
@@ -229,7 +239,8 @@ machine append_decimal_u64(
                     false -> extract_digits(quotient, digit_buffer, count + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_reversed(
@@ -241,14 +252,15 @@ machine append_decimal_u64(
     )
         requires total_digits <= 20u64 && base_offset <= inner_output.length && total_digits <= inner_output.length - base_offset && step_index <= total_digits
         terminates by total_digits - step_index
-        reaches none {
+        reaches none
+    {
         match step_index == total_digits {
             true -> {},
             false -> {
                 inner_output[base_offset + step_index] = digit_buffer[total_digits - 1u64 - step_index];
                 write_reversed(inner_output, base_offset, digit_buffer, total_digits, step_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -256,9 +268,10 @@ public machine format_service_parameter_identity(
     ordinal: u64,
     output_buffer: @mutable [u8]
 ) -> ServiceParameterFormatResult
-    reaches none {
+    reaches none
+{
     let step_one: ServiceParameterFormatResult = append_slice(output_buffer, 0u64, "signature-type(named(name(service-parameter:");
-    match !step_one.ok {
+    let outcome: ServiceParameterFormatResult = match !step_one.ok {
         true -> step_one,
         false -> {
             let step_two: ServiceParameterFormatResult = append_decimal_u64(output_buffer, step_one.written_length, ordinal);
@@ -267,17 +280,19 @@ public machine format_service_parameter_identity(
                 false -> append_slice(output_buffer, step_two.written_length, ")),named)")
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine matches_service_parameter_identity(
     candidate_bytes: @[u8],
     ordinal: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     mutable expected_buffer: [u8; 96];
     let formatted: ServiceParameterFormatResult = format_service_parameter_identity(ordinal, @mutable expected_buffer[0u64..96u64]);
-    match formatted.ok && formatted.written_length == candidate_bytes.length && formatted.written_length <= 96u64 {
+    transition formatted.ok && formatted.written_length == candidate_bytes.length && formatted.written_length <= 96u64 {
         false -> false,
         true -> bytes_equal(candidate_bytes, @expected_buffer[0u64..formatted.written_length], 0u64)
     }
@@ -289,15 +304,17 @@ public machine matches_service_parameter_identity(
     ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index
-        reaches none {
-        match byte_index == left.length {
+        reaches none
+    {
+        let outcome: bool8 = match byte_index == left.length {
             true -> true,
             false ->
                 match left[byte_index] == right[byte_index] {
                     false -> false,
                     true -> bytes_equal(left, right, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -309,18 +326,20 @@ public machine validate_terminal_service_method_telescope(
     parameter_identities_match: bool8,
     result_identity_matches: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let counts_match: bool8 = method_header.schema_lifetime_parameter_count == service_lifetime_count && method_header.application_lifetime_parameter_count == 0u32
         && method_header.schema_argument_count == service_static_param_count && !(service_static_param_count > 0u64 && method_header.calling_plan_count > 0u64)
         && parameter_identities_match && result_identity_matches;
-    match !counts_match || schema_lifetime_arguments.length != (service_lifetime_count as u64) {
+    let outcome: u8 = match !counts_match || schema_lifetime_arguments.length != (service_lifetime_count as u64) {
         true -> RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH,
         false ->
             match is_identity_lifetime_sequence(schema_lifetime_arguments, 0u64) {
                 true -> RECORD_VALID_OK,
                 false -> RECORD_ERR_TERMINAL_TELESCOPE_MISMATCH
             }
-    }
+    };
+    outcome
 
     machine is_identity_lifetime_sequence(
         lifetimes: @[u32],
@@ -328,15 +347,17 @@ public machine validate_terminal_service_method_telescope(
     ) -> bool8
         requires position_index <= lifetimes.length
         terminates by lifetimes.length - position_index
-        reaches none {
-        match position_index == lifetimes.length {
+        reaches none
+    {
+        let outcome: bool8 = match position_index == lifetimes.length {
             true -> true,
             false ->
                 match (lifetimes[position_index] as u64) == position_index {
                     false -> false,
                     true -> is_identity_lifetime_sequence(lifetimes, position_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -346,8 +367,9 @@ machine saturating_add_u64(
     left_value: u64,
     right_value: u64
 ) -> u64
-    reaches none {
-    match right_value <= 18446744073709551615u64 - left_value {
+    reaches none
+{
+    transition right_value <= 18446744073709551615u64 - left_value {
         true -> left_value + right_value,
         false -> 18446744073709551615u64
     }
@@ -356,7 +378,8 @@ machine saturating_add_u64(
 public machine baseline_total_policy_entries(
     counts: BaselineSummaryCounts
 ) -> u64
-    reaches none {
+    reaches none
+{
     let total_one: u64 = saturating_add_u64(counts.public_declaration_count, counts.callable_count);
     let total_two: u64 = saturating_add_u64(total_one, counts.provider_plan_count);
     let total_three: u64 = saturating_add_u64(total_two, counts.provider_family_count);
@@ -368,6 +391,7 @@ public machine baseline_total_policy_entries(
 public machine nominal_identity_is_resolved(
     identity: |enc|::NominalIdentityRecord
 ) -> bool8
-    reaches none {
+    reaches none
+{
     (identity.owner_kind == |enc|::NOMINAL_OWNER_PACKAGE || identity.owner_kind == |enc|::NOMINAL_OWNER_TOOLCHAIN_SOURCE) && identity.path_length > 0u64
 }

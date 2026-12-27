@@ -107,8 +107,9 @@ public machine find_protocol_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length {
-    match machine_id > 0u64 && machine_id - 1u64 < count {
+    requires count <= rows.length
+{
+    let outcome: u64 = match machine_id > 0u64 && machine_id - 1u64 < count {
         true -> {
             let direct_index: u64 = machine_id - 1u64;
             let row: FunctionProtocolMeta = rows[direct_index];
@@ -118,7 +119,8 @@ public machine find_protocol_by_machine(
             }
         },
         false -> find_protocol_linear(rows, count, 0u64, machine_id)
-    }
+    };
+    outcome
 }
 
 machine find_protocol_linear(
@@ -129,8 +131,9 @@ machine find_protocol_linear(
 ) -> u64
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: u64 = match row_index < count {
         true -> {
             let row: FunctionProtocolMeta = rows[row_index];
             match row.machine_id == machine_id {
@@ -139,7 +142,8 @@ machine find_protocol_linear(
             }
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 public machine find_layout_by_machine(
@@ -147,8 +151,9 @@ public machine find_layout_by_machine(
     count: u64,
     machine_id: u64
 ) -> u64
-    requires count <= rows.length {
-    match machine_id > 0u64 && machine_id - 1u64 < count {
+    requires count <= rows.length
+{
+    let outcome: u64 = match machine_id > 0u64 && machine_id - 1u64 < count {
         true -> {
             let direct_index: u64 = machine_id - 1u64;
             let row: FunctionLayoutMeta = rows[direct_index];
@@ -158,7 +163,8 @@ public machine find_layout_by_machine(
             }
         },
         false -> find_layout_linear(rows, count, 0u64, machine_id)
-    }
+    };
+    outcome
 }
 
 machine find_layout_linear(
@@ -169,8 +175,9 @@ machine find_layout_linear(
 ) -> u64
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: u64 = match row_index < count {
         true -> {
             let row: FunctionLayoutMeta = rows[row_index];
             match row.machine_id == machine_id {
@@ -179,7 +186,8 @@ machine find_layout_linear(
             }
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine slice_contains_u64(
@@ -192,21 +200,23 @@ machine slice_contains_u64(
     requires offset <= count
     requires start <= data.length
     requires count <= data.length - start
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset < count {
         true ->
-            match data [start + offset] == needle {
+            match data[start + offset] == needle {
                 true -> true,
                 false -> slice_contains_u64(data, start, count, offset + 1u64, needle)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine def_zero_extends_32(
     def: SelectedAsmDef
 ) -> bool8 {
-    match def.literal_is_signed {
+    transition def.literal_is_signed {
         true -> def.literal_signed >= 0i64 && def.literal_signed <= 4294967295i64,
         false -> def.literal_unsigned <= 4294967295u64
     }
@@ -216,7 +226,7 @@ machine def_matches_version_literal(
     def: SelectedAsmDef,
     ver: AssemblyRegVersion
 ) -> bool8 {
-    match ver.mat_kind == MAT_INT_IMMEDIATE {
+    let outcome: bool8 = match ver.mat_kind == MAT_INT_IMMEDIATE {
         false -> false,
         true ->
             match def.literal_is_signed == ver.mat_is_signed {
@@ -227,7 +237,8 @@ machine def_matches_version_literal(
                         false -> def.literal_unsigned == ver.mat_unsigned
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine establishes(
@@ -236,7 +247,7 @@ machine establishes(
     prov_ops: @[u64],
     prov_vals: @[u64]
 ) -> bool8 {
-    match def_matches_version_literal(def, ver) {
+    let outcome: bool8 = match def_matches_version_literal(def, ver) {
         false -> false,
         true -> {
             let op_ok: bool8 = match def.prov_op_start <= prov_ops.length {
@@ -257,7 +268,8 @@ machine establishes(
             };
             op_ok && val_ok
         }
-    }
+    };
+    outcome
 }
 
 machine all_versions_same_view(
@@ -268,8 +280,9 @@ machine all_versions_same_view(
 ) -> bool8
     requires count <= versions.length
     requires version_index <= count
-    terminates by count - version_index {
-    match version_index < count {
+    terminates by count - version_index
+{
+    let outcome: bool8 = match version_index < count {
         true -> {
             let ver: AssemblyRegVersion = versions[version_index];
             match ver.view_id == expected_view {
@@ -278,7 +291,8 @@ machine all_versions_same_view(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine versions_same_chunk(
@@ -300,8 +314,9 @@ machine advance_version_chunk(
     requires count <= versions.length
     requires cursor <= count
     ensures result <= count
-    terminates by count - cursor {
-    match cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         true -> {
             let current: AssemblyRegVersion = versions[cursor];
             match versions_same_chunk(head, current) {
@@ -310,7 +325,8 @@ machine advance_version_chunk(
             }
         },
         false -> cursor
-    }
+    };
+    outcome
 }
 
 // Scans forward monotonically in `selected_defs` for `target_inst_id`.
@@ -324,8 +340,9 @@ machine find_ordered_selected_def(
     requires count <= selected_defs.length
     requires cursor <= count
     ensures result <= count
-    terminates by count - cursor {
-    match cursor < count {
+    terminates by count - cursor
+{
+    let outcome: u64 = match cursor < count {
         true -> {
             let def: SelectedAsmDef = selected_defs[cursor];
             match def.instruction_id == target_inst_id {
@@ -334,7 +351,8 @@ machine find_ordered_selected_def(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine validate_writes_loop(
@@ -359,8 +377,9 @@ machine validate_writes_loop(
     requires selected_cursor <= selected_count
     requires version_count <= versions.length
     requires expected_cursor <= version_count
-    terminates by write_count - write_index {
-    match write_index < write_count {
+    terminates by write_count - write_index
+{
+    let outcome: u64 = match write_index < write_count {
         false ->
             match expected_cursor < version_count || !holds_result {
                 true -> ASM_ERR_VERSION_SEQUENCE_MISMATCH,
@@ -420,7 +439,8 @@ machine validate_writes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_assembly_return(
@@ -439,8 +459,9 @@ public machine validate_assembly_return(
     requires protocol_count <= protocols.length
     requires phys_count <= phys_insts.length
     requires selected_count <= selected_defs.length
-    requires version_count <= versions.length {
-    match spec.has_assembly_return && spec.has_hardware_entry {
+    requires version_count <= versions.length
+{
+    let outcome: u64 = match spec.has_assembly_return && spec.has_hardware_entry {
         true -> ASM_ERR_COMBINED_CONTRACTS,
         false ->
             match spec.has_assembly_return {
@@ -506,7 +527,8 @@ public machine validate_assembly_return(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_hardware_entry_insts(
@@ -517,8 +539,9 @@ machine scan_hardware_entry_insts(
 ) -> u64
     requires count <= phys_insts.length
     requires inst_index <= count
-    terminates by count - inst_index {
-    match inst_index < count {
+    terminates by count - inst_index
+{
+    let outcome: u64 = match inst_index < count {
         false ->
             match saw_stop {
                 true -> ASM_OK,
@@ -538,7 +561,8 @@ machine scan_hardware_entry_insts(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hardware_entry(
@@ -553,8 +577,9 @@ public machine validate_hardware_entry(
 ) -> u64
     requires layout_count <= layouts.length
     requires protocol_count <= protocols.length
-    requires phys_count <= phys_insts.length {
-    match target_arch == ARCH_X86_64 {
+    requires phys_count <= phys_insts.length
+{
+    let outcome: u64 = match target_arch == ARCH_X86_64 {
         false -> ASM_ERR_HW_ARCH_NOT_X86,
         true -> {
             let lay_index: u64 = find_layout_by_machine(layouts, layout_count, machine_id);
@@ -584,5 +609,6 @@ public machine validate_hardware_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }

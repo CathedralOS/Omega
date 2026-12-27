@@ -10,7 +10,8 @@ public data ProviderCallValidationTestFn = machine() crashes? Trap reaches none;
 
 public machine run_provider_call_validation_test<const Test: ProviderCallValidationTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -18,19 +19,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -63,7 +67,8 @@ machine make_scalar_result(
     val_id: u64,
     ty_id: u64
 ) -> |ir|::CsrResultDescriptor
-    reaches none {
+    reaches none
+{
     mutable range_value: |ir|::CsrResultDescriptor;
     range_value.kind = |ir|::RES_SCALAR;
     range_value.value_id = val_id;
@@ -78,7 +83,8 @@ machine make_struct_result(
     pq_start: u64,
     pq_len: u64
 ) -> |ir|::CsrResultDescriptor
-    reaches none {
+    reaches none
+{
     mutable range_value: |ir|::CsrResultDescriptor;
     range_value.kind = |ir|::RES_STRUCTURAL;
     range_value.type_id = ty_id;
@@ -91,7 +97,8 @@ machine make_struct_result(
 
 machine make_valid_call_fixture(
 ) -> TestCallFixture
-    reaches none {
+    reaches none
+{
     mutable fx: TestCallFixture;
 
     // Projected qualification pool: [10, 20, 30]
@@ -247,9 +254,10 @@ machine make_valid_call_fixture(
 machine run_call_fixture(
     fx: @TestCallFixture
 ) -> TestCallOutput
-    reaches none {
+    reaches none
+{
     mutable out: TestCallOutput;
-    transition fx.installed_count <= 4 && fx.boundary_count <= 4 && fx.machine_count <= 4 && fx.domain_count <= 4 && fx.op_count <= 4 {
+    let outcome: TestCallOutput = match fx.installed_count <= 4 && fx.boundary_count <= 4 && fx.machine_count <= 4 && fx.domain_count <= 4 && fx.op_count <= 4 {
         false -> {
             out.summary.status = |ir|::VALIDATION_ERR_CALL_MISMATCH;
             out
@@ -283,13 +291,15 @@ machine run_call_fixture(
             );
             out
         }
-    }
+    };
+    outcome
 }
 
 public machine test_validation_happy_and_external()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Empty installed fast path
     mutable empty_fx: TestCallFixture;
     let r_empty: TestCallOutput = run_call_fixture(@empty_fx);
@@ -335,7 +345,8 @@ public machine test_validation_happy_and_external()
 public machine test_validation_boundary_and_claims()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Scalar result validation + empty claims fast path
     mutable scalar_fx: TestCallFixture = make_valid_call_fixture();
     scalar_fx.boundaries[0].result = make_scalar_result(0, 11);
@@ -428,14 +439,15 @@ machine fill_csr_proj_quals(
     count: u64
 )
     requires index <= count && count <= 100 && count <= pool.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             pool[index] = 100u64 + index * 10u64;
             fill_csr_proj_quals(pool, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_domains_sorted(
@@ -444,8 +456,9 @@ machine fill_csr_domains_sorted(
     count: u64
 )
     requires index <= count && count <= 100 && count <= domains.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             domains[index] = |ir|::DomainDecl {
                 domain_id: 500u64 + index,
@@ -458,7 +471,7 @@ machine fill_csr_domains_sorted(
             fill_csr_domains_sorted(domains, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_param_quals_12(
@@ -466,8 +479,9 @@ machine fill_csr_param_quals_12(
     index: u64
 )
     requires index <= 12u64 && pqs.length >= 14u64
-    terminates by 12u64 - index {
-    transition index < 12u64 {
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
         true -> {
             // Insert domains 519..508 in reverse order for param 5, path 42 (> old 4 params & > old 8 projections).
             pqs[index] = |ir|::CsrParamQual {
@@ -478,7 +492,7 @@ machine fill_csr_param_quals_12(
             fill_csr_param_quals_12(pqs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_content_projs_12(
@@ -486,8 +500,9 @@ machine fill_csr_content_projs_12(
     index: u64
 )
     requires index <= 12u64 && projs.length >= 12u64
-    terminates by 12u64 - index {
-    transition index < 12u64 {
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
         true -> {
             // Domains 508..519 correspond to domain indices 8..19 -> projection_id 9..20 (sorted ascending).
             let dom_idx: u64 = 8u64 + index;
@@ -498,7 +513,7 @@ machine fill_csr_content_projs_12(
             fill_csr_content_projs_12(projs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_claims_and_receipts_12(
@@ -507,8 +522,9 @@ machine fill_csr_claims_and_receipts_12(
     index: u64
 )
     requires index <= 12u64 && claims.length >= 12u64 && receipts.length >= 12u64
-    terminates by 12u64 - index {
-    transition index < 12u64 {
+    terminates by 12u64 - index
+{
+    match index < 12u64 {
         true -> {
             // Claim 0 uses param 5, path 42 (has 12 content projections); claims 1..11 use params 0..5 with unique paths (no content projections).
             let param: u64 = match index == 0u64 {
@@ -536,7 +552,7 @@ machine fill_csr_claims_and_receipts_12(
             fill_csr_claims_and_receipts_12(claims, receipts, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_tables_sorted(
@@ -546,8 +562,9 @@ machine fill_csr_tables_sorted(
     index: u64
 )
     requires index <= 20u64 && inst.length >= 20u64 && bdecl.length >= 20u64 && mach.length >= 21u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         true -> {
             let bid: u64 = 101u64 + index;
             let cid: u64 = 201u64 + index;
@@ -652,7 +669,7 @@ machine fill_csr_tables_sorted(
             fill_csr_tables_sorted(inst, bdecl, mach, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_csr_ops_40(
@@ -660,8 +677,9 @@ machine fill_csr_ops_40(
     index: u64
 )
     requires index <= 40u64 && ops.length >= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         true -> {
             let slot: u64 = index % 20u64;
             let bid: u64 = 101u64 + slot;
@@ -726,7 +744,7 @@ machine fill_csr_ops_40(
             fill_csr_ops_40(ops, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine rev_inst_loop(
@@ -736,14 +754,15 @@ machine rev_inst_loop(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[count - 1u64 - index];
             rev_inst_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine rev_csr_bdecl_loop(
@@ -753,14 +772,15 @@ machine rev_csr_bdecl_loop(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[count - 1u64 - index];
             rev_csr_bdecl_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine rev_csr_mach_loop(
@@ -770,14 +790,15 @@ machine rev_csr_mach_loop(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[count - 1u64 - index];
             rev_csr_mach_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 machine rev_domains_loop(
@@ -787,20 +808,22 @@ machine rev_domains_loop(
     count: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             destination[index] = source[count - 1u64 - index];
             rev_domains_loop(source, destination, index + 1u64, count)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_csr_unbounded_call_validation()
     satisfies ProviderCallValidationTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // Build flat-CSR pools breaking EVERY old ceiling:
     // 20 boundaries/installed, 21 machines, 20 domains, 40 ops, 6 structural params,
     // 6..7 projected quals, 12 entry claims & 12 receipts per op, 12 content projections.

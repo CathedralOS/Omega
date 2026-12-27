@@ -45,10 +45,10 @@ machine main(
     )
         terminates?
         blocks? {
-        transition |numeric_conversion|::narrow_u8_to_i8_wrapping(main.byte as - |numeric_policy|::Wrapping) < 0 {
+        match |numeric_conversion|::narrow_u8_to_i8_wrapping(main.byte as - |numeric_policy|::Wrapping) < 0 {
             true -> blocks? multibyte(main),
             _ -> blocks? unreachable(main)
-        }
+        };
     }
 
     // 10xxxxxx is a continuation byte; otherwise it is a sequence lead.

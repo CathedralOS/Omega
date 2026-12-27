@@ -58,15 +58,16 @@ machine allocate_page_buffer(
     crashes? Trap
     crashes? Abort {
     let rounded: u64 = |vm|::page_round_up_4k(byte_count);
-    transition rounded == 0u64 || rounded < byte_count {
+    let outcome: BufferAllocResult = match rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |pages|::allocate_zeroed::<u8>(rounded) {
+            match |pages|::allocate_zeroed::<u8>(rounded) {
                 |pages|::ZeroedAllocation::Ready { storage } -> BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -78,12 +79,18 @@ machine copy_bytes(
     reaches none
     terminates by source.length - offset {
     transition offset < source.length {
-        true -> {
-            destination[offset] = source[offset];
-            copy_bytes(destination, source, offset + 1u64)
-        },
+        true -> copy_bytes_advance(destination, source, offset),
         false -> {}
     }
+
+    machine copy_bytes_advance(destination: @mutable [u8], source: @[u8], offset: u64)
+    requires source.length <= destination.length && offset <= source.length
+    reaches none
+    terminates by source.length - offset
+        requires offset < source.length {
+            destination[offset] = source[offset];
+            copy_bytes(destination, source, offset + 1u64)
+        }
 }
 
 machine transfer_page_prefix(
@@ -93,13 +100,14 @@ machine transfer_page_prefix(
 ) -> bool8
     reaches none {
     let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
-    transition used_len <= source_slice.length && used_len <= destination_slice.length {
+    let outcome: bool8 = match used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine grow_page_buffer(
@@ -111,13 +119,13 @@ machine grow_page_buffer(
     crashes? Trap
     crashes? Abort {
     mutable old_buf: PageBuffer = move old_owned;
-    transition new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
+    let outcome: BufferAllocResult = match new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
         false -> {
             release_page_buffer(move old_buf);
             BufferAllocResult::Failed
         },
         true -> {
-            transition allocate_page_buffer(new_cap) {
+            match allocate_page_buffer(new_cap) {
                 BufferAllocResult::Failed -> {
                     release_page_buffer(move old_buf);
                     BufferAllocResult::Failed
@@ -126,7 +134,7 @@ machine grow_page_buffer(
                     mutable new_buf: PageBuffer = move fresh;
                     let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
-                    transition copied {
+                    match copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
                         false -> {
                             release_page_buffer(move new_buf);
@@ -136,7 +144,8 @@ machine grow_page_buffer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_file_chunk(
@@ -147,7 +156,7 @@ machine read_file_chunk(
     blocks?
     reaches |fs_auth|::FilesystemContentRead {
     let slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buf.storage);
-    transition offset <= slice.length {
+    let outcome: |fs|::IoResult = match offset <= slice.length {
         false -> |fs|::IoResult::Error { kind: |fs|::ErrorKind::InvalidInput },
         true -> {
             let space: u64 = slice.length - offset;
@@ -157,7 +166,8 @@ machine read_file_chunk(
             };
             blocks? |fs|::Filesystem::read(file, @mutable slice[offset..slice.length], chunk)
         }
-    }
+    };
+    outcome
 }
 
 machine read_entire_file(
@@ -168,10 +178,11 @@ machine read_entire_file(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: ReadBytesOutcome = match |byte_obs|::no_nul(path) {
         false -> ReadBytesOutcome::Failed,
         true -> blocks? open_and_read(path)
-    }
+    };
+    outcome
 
     machine open_and_read(
         path: @[u8]
@@ -182,10 +193,11 @@ machine read_entire_file(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let outcome: ReadBytesOutcome = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> ReadBytesOutcome::Failed,
             |fs|::OpenResult::Ok { file } -> blocks? read_and_close(file)
-        }
+        };
+        outcome
     }
 
     machine read_and_close(
@@ -196,7 +208,7 @@ machine read_entire_file(
         reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition allocate_page_buffer(INITIAL_BUF_CAP) {
+        let selected_outcome: ReadBytesOutcome = match allocate_page_buffer(INITIAL_BUF_CAP) {
             BufferAllocResult::Failed -> {
                 _ = blocks? |fs|::Filesystem::close(file);
                 ReadBytesOutcome::Failed
@@ -206,7 +218,8 @@ machine read_entire_file(
                 _ = blocks? |fs|::Filesystem::close(file);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine read_loop(
@@ -222,47 +235,134 @@ machine read_entire_file(
         mutable buffer: PageBuffer = move owned;
         let cap: u64 = buffer.storage.count;
         transition offset > cap {
-            true -> {
+            true -> blocks? read_loop_finish(offset, cap, move buffer),
+            false -> blocks? read_loop_advance(file, offset, cap, move buffer)
+        }
+
+        machine read_loop_finish(offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset > cap {
                 release_page_buffer(move buffer);
                 ReadBytesOutcome::Failed
-            },
-            false -> {
+            }
+
+        machine read_loop_advance(file: |fs|::File, offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap {
+            mutable buffer: PageBuffer = move initial_buffer;
+
                 transition offset == cap {
-                    true -> {
+                    true -> blocks? read_loop_step_2(file, offset, cap, move buffer),
+                    false -> blocks? read_loop_step_3(file, offset, cap, move buffer)
+                }
+
+                machine read_loop_step_2(file: |fs|::File, offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset == cap {
                         let next_cap: u64 = cap *| 2u64;
-                        match grow_page_buffer(move buffer, offset, next_cap) {
+                        let selected_branch: BufferAllocResult = grow_page_buffer(move buffer, offset, next_cap);
+                        transition selected_branch {
                             BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
                             BufferAllocResult::Ready { buffer as grown } -> blocks? read_loop(file, move grown, offset)
                         }
-                    },
-                    false -> {
+                    }
+
+                machine read_loop_step_3(file: |fs|::File, offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
+                    mutable buffer: PageBuffer = move initial_buffer;
+
                         let res: |fs|::IoResult = blocks? read_file_chunk(file, @mutable buffer, offset);
-                        match res {
+                        transition res {
                             |fs|::IoResult::Error { kind } ->
-                                match kind {
+                                blocks? read_loop_step_4(file, offset, cap, kind, move buffer),
+                            |fs|::IoResult::Ok { count } ->
+                                blocks? read_loop_step_5(file, offset, cap, count, move buffer)
+                        }
+
+                        machine read_loop_step_4(file: |fs|::File, offset: u64, cap: u64, kind: |fs|::ErrorKind, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition kind {
                                     |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, move buffer, offset),
-                                    _ -> {
+                                    _ -> blocks? read_loop_step_6(offset, cap, move buffer)
+                                }
+
+                    machine read_loop_step_6(offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
                                         release_page_buffer(move buffer);
                                         ReadBytesOutcome::Failed
-                                    }
-                                },
-                            |fs|::IoResult::Ok { count } ->
-                                match count == 0u64 {
+                                    } }
+
+                        machine read_loop_step_5(file: |fs|::File, offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition count == 0u64 {
                                     true -> ReadBytesOutcome::Loaded { buffer: move buffer, length: offset },
                                     false ->
-                                        match count <= cap - offset {
+                                        blocks? read_loop_step_6(file, offset, cap, count, move buffer)
+                                }
+
+                    machine read_loop_step_6(file: |fs|::File, offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64 { transition count <= cap - offset {
                                             true -> blocks? read_loop(file, move buffer, offset + count),
-                                            false -> {
+                                            false -> blocks? read_loop_step_7(offset, cap, count, move buffer)
+                                        }
+
+                        machine read_loop_step_7(offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64
+                            requires count > cap - offset {
                                                 release_page_buffer(move buffer);
                                                 ReadBytesOutcome::Failed
-                                            }
-                                        }
-                                }
-                        }
+                                            } } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -273,10 +373,11 @@ machine write_entire_file(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> blocks? do_write(path, data)
-    }
+    };
+    outcome
 
     machine do_write(
         path: @[u8],
@@ -286,10 +387,11 @@ machine write_entire_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::write_all(path as + |paths|::Path, data) {
             |fs|::UnitResult::Ok -> true,
             |fs|::UnitResult::Error { .. } -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -314,11 +416,17 @@ machine slice_eq(
         transition index == left.length {
             true -> true,
             false ->
-                match left[index] == right[index] {
+                walk_advance(left, right, index)
+        }
+
+        machine walk_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires left.length == right.length, index <= left.length
+        reaches none
+        terminates by left.length - index
+            requires index != left.length { transition left[index] == right[index] {
                     true -> walk(left, right, index + 1u64),
                     false -> false
-                }
-        }
+                } }
     }
 }
 
@@ -327,13 +435,14 @@ machine copy_path_4096(
     destination: @mutable [u8]
 ) -> u64
     reaches none {
-    transition source.length > 0u64 && source.length <= destination.length {
+    let outcome: u64 = match source.length > 0u64 && source.length <= destination.length {
         false -> 0u64,
         true -> {
             copy_bytes(destination, source, 0u64);
             source.length
         }
-    }
+    };
+    outcome
 }
 
 machine parse_cli(
@@ -352,16 +461,24 @@ machine parse_cli(
         terminates?
         reaches |proc_auth|::ProcessArguments {
         mutable arg_buf: [u8; 4096];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]) {
+        let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable arg_buf[..]);
+        transition selected_branch {
             |args_svc|::ArgumentRead::End -> finish_validate(slots),
-            |args_svc|::ArgumentRead::Ok { length } -> {
+            |args_svc|::ArgumentRead::Ok { length } -> walk_finish(slots, index, length, arg_buf),
+            _ -> false
+        }
+
+        machine walk_finish(slots: @mutable [CliConfig], index: u64, length: u64, initial_arg_buf: [u8; 4096]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments {
+            mutable arg_buf: [u8; 4096] = initial_arg_buf;
+
                 transition length > 0u64 && length <= 4096u64 {
                     false -> false,
                     true -> handle_arg(slots, index, @arg_buf[0..length])
                 }
-            },
-            _ -> false
-        }
+            }
     }
 
     machine handle_arg(
@@ -372,17 +489,31 @@ machine parse_cli(
         requires slots.length >= 1u64
         terminates?
         reaches |proc_auth|::ProcessArguments {
-        match slice_eq(arg, "--normalize-macho") {
-            true -> {
+        let selected_branch: bool8 = slice_eq(arg, "--normalize-macho");
+        transition selected_branch {
+            true -> handle_arg_finish(slots, index, selected_branch),
+            false ->
+                handle_arg_finish_2(slots, index, arg, selected_branch)
+        }
+
+        machine handle_arg_finish(slots: @mutable [CliConfig], index: u64, selected_branch: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires selected_branch {
                 slots[0].normalize_macho = true;
                 walk(slots, index +% 1u64)
-            },
-            false ->
-                match slice_eq(arg, "--format") {
+            }
+
+        machine handle_arg_finish_2(slots: @mutable [CliConfig], index: u64, arg: @[u8], selected_branch: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires !(selected_branch) { let selected_branch_next: bool8 = slice_eq(arg, "--format");
+            transition selected_branch_next {
                     true -> read_format(slots, index +% 1u64),
                     false -> accept_positional(slots, index, arg)
-                }
-        }
+                } }
     }
 
     machine read_format(
@@ -393,41 +524,99 @@ machine parse_cli(
         terminates?
         reaches |proc_auth|::ProcessArguments {
         mutable val_buf: [u8; 64];
-        match |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]) {
-            |args_svc|::ArgumentRead::Ok { length } -> {
+        let selected_branch: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(index, @mutable val_buf[..]);
+        transition selected_branch {
+            |args_svc|::ArgumentRead::Ok { length } -> read_format_finish(slots, index, length, val_buf),
+            _ -> false
+        }
+
+        machine read_format_finish(slots: @mutable [CliConfig], index: u64, length: u64, initial_val_buf: [u8; 64]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments {
+            mutable val_buf: [u8; 64] = initial_val_buf;
+
                 transition length <= 64u64 {
                     false -> false,
-                    true -> {
+                    true -> read_format_step_2(slots, index, length, val_buf)
+                }
+
+                machine read_format_step_2(slots: @mutable [CliConfig], index: u64, length: u64, initial_val_buf: [u8; 64]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64 {
+                    mutable val_buf: [u8; 64] = initial_val_buf;
+
                         let format_name: @[u8] = @val_buf[0..length];
-                        match slice_eq(format_name, "pe") {
-                            true -> {
+                        let selected_branch: bool8 = slice_eq(format_name, "pe");
+                        transition selected_branch {
+                            true -> read_format_step_3(slots, index, length, selected_branch),
+                            false ->
+                                read_format_step_4(slots, index, length, selected_branch, format_name)
+                        }
+
+                        machine read_format_step_3(slots: @mutable [CliConfig], index: u64, length: u64, selected_branch: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64
+                            requires selected_branch {
                                 slots[0].has_format = true;
                                 slots[0].format_kind = 0u8;
                                 walk(slots, index +% 1u64)
-                            },
-                            false ->
-                                match slice_eq(format_name, "macho") {
-                                    true -> {
+                            }
+
+                        machine read_format_step_4(slots: @mutable [CliConfig], index: u64, length: u64, selected_branch: bool8, format_name: @[u8]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64
+                            requires !(selected_branch) { let selected_branch_next: bool8 = slice_eq(format_name, "macho");
+                            transition selected_branch_next {
+                                    true -> read_format_step_5(slots, index, length, selected_branch, selected_branch_next),
+                                    false ->
+                                        read_format_step_6(slots, index, length, selected_branch, format_name, selected_branch_next)
+                                }
+
+                            machine read_format_step_5(slots: @mutable [CliConfig], index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64
+                            requires !(selected_branch)
+                                requires selected_branch_next {
                                         slots[0].has_format = true;
                                         slots[0].format_kind = 1u8;
                                         walk(slots, index +% 1u64)
-                                    },
-                                    false ->
-                                        match slice_eq(format_name, "elf") {
-                                            true -> {
+                                    }
+
+                            machine read_format_step_6(slots: @mutable [CliConfig], index: u64, length: u64, selected_branch: bool8, format_name: @[u8], selected_branch_next: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64
+                            requires !(selected_branch)
+                                requires !(selected_branch_next) { let selected_branch_next_next: bool8 = slice_eq(format_name, "elf");
+                                transition selected_branch_next_next {
+                                            true -> read_format_step_7(slots, index, length, selected_branch, selected_branch_next, selected_branch_next_next),
+                                            false -> false
+                                        }
+
+                                machine read_format_step_7(slots: @mutable [CliConfig], index: u64, length: u64, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+                    requires length <= 64u64
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires selected_branch_next_next {
                                                 slots[0].has_format = true;
                                                 slots[0].format_kind = 2u8;
                                                 walk(slots, index +% 1u64)
-                                            },
-                                            false -> false
-                                        }
-                                }
-                        }
+                                            } } }
                     }
-                }
-            },
-            _ -> false
-        }
+            }
     }
 
     machine accept_positional(
@@ -440,33 +629,69 @@ machine parse_cli(
         reaches |proc_auth|::ProcessArguments {
         transition arg.length > 0u64 && arg[0] != 45u8 {
             false -> false,
-            true -> {
+            true -> accept_positional_finish(slots, index, arg)
+        }
+
+        machine accept_positional_finish(slots: @mutable [CliConfig], index: u64, arg: @[u8]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg.length > 0u64 && arg[0] != 45u8 {
                 transition slots[0].normalize_macho {
-                    true -> {
+                    true -> accept_positional_step_2(slots, index, arg),
+                    false -> accept_positional_step_3(slots, index, arg)
+                }
+
+                machine accept_positional_step_2(slots: @mutable [CliConfig], index: u64, arg: @[u8]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg.length > 0u64 && arg[0] != 45u8
+                    requires slots[0].normalize_macho {
                         let slot: u64 = slots[0].norm_count;
                         transition slot < 4u64 {
                             false -> false,
-                            true -> {
+                            true -> accept_positional_step_4(slots, index, arg, slot)
+                        }
+
+                        machine accept_positional_step_4(slots: @mutable [CliConfig], index: u64, arg: @[u8], slot: u64) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg.length > 0u64 && arg[0] != 45u8
+                    requires slots[0].normalize_macho
+                            requires slot < 4u64 {
                                 let copied: u64 = copy_path_4096(arg, @mutable slots[0].norm_paths[slot][..]);
                                 slots[0].norm_lens[slot] = copied;
                                 slots[0].norm_count = slot + 1u64;
                                 walk(slots, index +% 1u64)
                             }
-                        }
-                    },
-                    false -> {
+                    }
+
+                machine accept_positional_step_3(slots: @mutable [CliConfig], index: u64, arg: @[u8]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg.length > 0u64 && arg[0] != 45u8
+                    requires !(slots[0].normalize_macho) {
                         transition slots[0].container_len == 0u64 {
                             false -> false,
-                            true -> {
+                            true -> accept_positional_step_4(slots, index, arg)
+                        }
+
+                        machine accept_positional_step_4(slots: @mutable [CliConfig], index: u64, arg: @[u8]) -> bool8
+        requires slots.length >= 1u64
+        terminates?
+        reaches |proc_auth|::ProcessArguments
+            requires arg.length > 0u64 && arg[0] != 45u8
+                    requires !(slots[0].normalize_macho)
+                            requires slots[0].container_len == 0u64 {
                                 let copied: u64 = copy_path_4096(arg, @mutable slots[0].container_path[..]);
                                 slots[0].container_len = copied;
                                 walk(slots, index +% 1u64)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine finish_validate(
@@ -474,7 +699,7 @@ machine parse_cli(
     ) -> bool8
         requires slots.length >= 1u64
         reaches none {
-        match slots[0].normalize_macho {
+        transition slots[0].normalize_macho {
             true -> slots[0].norm_count >= 1u64,
             false -> slots[0].container_len > 0u64 && slots[0].has_format
         }
@@ -489,7 +714,7 @@ machine normalize_file(
     reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match blocks? read_entire_file(path) {
+    let outcome: bool8 = match blocks? read_entire_file(path) {
         ReadBytesOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("container: failed to read Mach-O file for normalization");
             false
@@ -504,7 +729,8 @@ machine normalize_file(
             release_page_buffer(move buf);
             write_ok
         }
-    }
+    };
+    outcome
 
     machine run_norm(
         buf: @mutable PageBuffer,
@@ -547,17 +773,26 @@ machine run_normalize_all(
     crashes? Abort {
     transition index < cfg.norm_count && index < 4u64 {
         false -> 0,
-        true -> {
+        true -> blocks? run_normalize_all_advance(cfg, index)
+    }
+
+    machine run_normalize_all_advance(cfg: @CliConfig, index: u64) -> i32
+    blocks?
+    terminates?
+    reaches |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+    crashes? Trap
+    crashes? Abort
+        requires index < cfg.norm_count && index < 4u64 {
             let len: u64 = match cfg.norm_lens[index] <= 4096u64 {
                 true -> cfg.norm_lens[index],
                 false -> 4096u64
             };
-            match blocks? normalize_file(@cfg.norm_paths[index][0..len]) {
+            let selected_branch: bool8 = blocks? normalize_file(@cfg.norm_paths[index][0..len]);
+            transition selected_branch {
                 false -> 1,
                 true -> blocks? run_normalize_all(cfg, index + 1u64)
             }
         }
-    }
 }
 
 machine execute_validate(
@@ -572,7 +807,7 @@ machine execute_validate(
         true -> cfg.container_len,
         false -> 4096u64
     };
-    match blocks? read_entire_file(@cfg.container_path[0..c_len]) {
+    let outcome: i32 = match blocks? read_entire_file(@cfg.container_path[0..c_len]) {
         ReadBytesOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("container: failed to read container file");
             1
@@ -594,7 +829,8 @@ machine execute_validate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_parsed(
@@ -605,7 +841,7 @@ machine run_parsed(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    match cfg.normalize_macho {
+    transition cfg.normalize_macho {
         true -> blocks? run_normalize_all(cfg, 0u64),
         false -> blocks? execute_validate(cfg)
     }
@@ -646,13 +882,14 @@ machine run_with_cfg(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    match parse_into_storage(storage) {
+    let outcome: i32 = match parse_into_storage(storage) {
         false -> {
             |stderr|::ErrorConsole::write_line("usage: container CONTAINER --format {pe,macho,elf}");
             2
         },
         true -> blocks? dispatch_from_storage(storage)
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -669,5 +906,5 @@ public machine main()
             |pages|::release_plain::<CliConfig>(move cfg_storage);
             |proc_exit|::ProcessExit::exit_process(exit_code);
         }
-    }
+    };
 }

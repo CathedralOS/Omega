@@ -25,7 +25,7 @@ public machine cmp_source_site_key(
     left: SourceSiteKey,
     right: SourceSiteKey
 ) -> i8 {
-    match left.caller_machine < right.caller_machine {
+    let outcome: i8 = match left.caller_machine < right.caller_machine {
         true -> -1i8,
         _ ->
             match left.caller_machine > right.caller_machine {
@@ -56,7 +56,8 @@ public machine cmp_source_site_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Single lower-bound binary search + O(1) neighbor check for uniqueness;
@@ -69,7 +70,7 @@ public machine lookup_unique_source_site(
         true -> true,
         _ -> sites_non_decreasing(sorted_sites, 1u64)
     };
-    match is_sorted {
+    let outcome: SiteLookupResult = match is_sorted {
         false -> lookup_linear(sorted_sites, target, 0u64, false, 0u64),
         true -> {
             let start: u64 = lower_bound(sorted_sites, target, 0u64, sorted_sites.length);
@@ -92,22 +93,25 @@ public machine lookup_unique_source_site(
                 _ -> SiteLookupResult { status: SITE_ABSENT, index: 0 }
             }
         }
-    }
+    };
+    outcome
 
     machine sites_non_decreasing(
         ss: @[SourceSiteKey],
         index: u64
     ) -> bool8
         requires 1u64 <= index && index <= ss.length
-        terminates by ss.length - index {
-        transition index < ss.length {
+        terminates by ss.length - index
+    {
+        let outcome: bool8 = match index < ss.length {
             false -> true,
             true ->
                 match cmp_source_site_key(ss[index - 1u64], ss[index]) > 0i8 {
                     true -> false,
                     _ -> sites_non_decreasing(ss, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine lookup_linear(
@@ -118,8 +122,9 @@ public machine lookup_unique_source_site(
         first_idx: u64
     ) -> SiteLookupResult
         requires entry_index <= ss.length
-        terminates by ss.length - entry_index {
-        transition entry_index < ss.length {
+        terminates by ss.length - entry_index
+    {
+        let outcome: SiteLookupResult = match entry_index < ss.length {
             false ->
                 match seen {
                     true -> SiteLookupResult { status: SITE_OK, index: first_idx },
@@ -134,7 +139,8 @@ public machine lookup_unique_source_site(
                         },
                     _ -> lookup_linear(ss, key, entry_index + 1u64, seen, first_idx)
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -145,11 +151,12 @@ public machine lookup_unique_source_site(
     ) -> u64
         requires low_index <= ss.length
         requires remaining_span <= ss.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < ss.length - low_index {
+                match half_span < remaining_span && half_span < ss.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -157,7 +164,7 @@ public machine lookup_unique_source_site(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= ss.length && next_span <= ss.length - next_low && next_span < remaining_span {
+                                match next_low <= ss.length && next_span <= ss.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(ss, key, next_low, next_span),
                                     false -> low_index
                                 }
@@ -168,6 +175,7 @@ public machine lookup_unique_source_site(
                 }
             },
             _ -> low_index
-        }
+        };
+        outcome
     }
 }

@@ -62,7 +62,7 @@ public machine classify_operation_touch(
         true -> op_has_invocation[input.operation_id],
         false -> false
     };
-    match !judged && !releases {
+    let outcome: OperationTouchDecision = match !judged && !releases {
         true -> OperationTouchDecision {
                 emit_touch: false,
                 judged: false,
@@ -87,7 +87,8 @@ public machine classify_operation_touch(
                 relies_on_leaf: input.is_read_leaf && input.has_read_premises
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CleanupActionTouchInput [copy] {
@@ -98,7 +99,7 @@ public data CleanupActionTouchInput [copy] {
 public machine classify_cleanup_action_touch(
     input: CleanupActionTouchInput
 ) -> OperationTouchDecision {
-    match !input.is_invoke_owned && !input.has_mutable_omission_constructions {
+    let outcome: OperationTouchDecision = match !input.is_invoke_owned && !input.has_mutable_omission_constructions {
         true -> OperationTouchDecision {
                 emit_touch: false,
                 judged: false,
@@ -117,7 +118,8 @@ public machine classify_cleanup_action_touch(
                 },
                 relies_on_leaf: false
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -147,8 +149,9 @@ machine path_starts_with_step(
     requires full_start <= segments.length
     requires prefix_len <= segments.length - full_start
     requires offset <= prefix_len
-    terminates by prefix_len - offset {
-    match offset < prefix_len {
+    terminates by prefix_len - offset
+{
+    let outcome: bool8 = match offset < prefix_len {
         false -> true,
         true -> {
             let ps: |cln|::PathSeg = segments[prefix_start + offset];
@@ -158,7 +161,8 @@ machine path_starts_with_step(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine place_covers_destination(
@@ -166,7 +170,7 @@ machine place_covers_destination(
     destination: |cln|::BackingPlace,
     segments: @[|cln|::PathSeg]
 ) -> bool8 {
-    match lender_place.root == destination.root && lender_place.path_len <= destination.path_len {
+    let outcome: bool8 = match lender_place.root == destination.root && lender_place.path_len <= destination.path_len {
         false -> false,
         true ->
             match lender_place.path_start <= segments.length && destination.path_start <= segments.length {
@@ -177,7 +181,8 @@ machine place_covers_destination(
                         true -> path_starts_with_step(segments, lender_place.path_start, lender_place.path_len, destination.path_start, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Returns true iff at least one call lender covers `destination` and EVERY
@@ -192,8 +197,9 @@ machine all_covering_lenders_write_only_step(
 ) -> bool8
     requires lender_count <= lenders.length
     requires index <= lender_count
-    terminates by lender_count - index {
-    match index < lender_count {
+    terminates by lender_count - index
+{
+    let outcome: bool8 = match index < lender_count {
         false -> saw_covering,
         true -> {
             let left_bound: CallLenderArg = lenders[index];
@@ -206,7 +212,8 @@ machine all_covering_lenders_write_only_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_write_log_effect(
@@ -216,8 +223,9 @@ public machine classify_write_log_effect(
     lender_count: u64,
     segments: @[|cln|::PathSeg]
 ) -> u64
-    requires lender_count <= lenders.length {
-    match entry.mutation_kind == MUT_RETAINED_MUTABLE_LOAN {
+    requires lender_count <= lenders.length
+{
+    let outcome: u64 = match entry.mutation_kind == MUT_RETAINED_MUTABLE_LOAN {
         true -> EFFECT_NONE,
         false ->
             match entry.mutation_kind == MUT_SHARED_ATOMIC {
@@ -236,5 +244,6 @@ public machine classify_write_log_effect(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

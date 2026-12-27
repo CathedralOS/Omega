@@ -102,8 +102,9 @@ public data ClosureBuffersOutcome {
 
 public machine allocate_closure_buffers(
 ) -> ClosureBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |ceilings|::allocate_table_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ClosureBuffersOutcome = match |ceilings|::allocate_table_buffers() {
         |ceilings|::TableBuffersOutcome::Failed -> ClosureBuffersOutcome::Failed,
         |ceilings|::TableBuffersOutcome::Ok { buffers as ceilings_buf } ->
             match |db|::allocate::<|graph|::PackageKeyDigest>(0u64) {
@@ -122,7 +123,8 @@ public machine allocate_closure_buffers(
                             allocate_closure_buffers_tail(move ceilings_buf, move packages, move locations)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_closure_buffers_tail(
@@ -130,8 +132,9 @@ machine allocate_closure_buffers_tail(
     packages: |db|::DynamicBuffer<|graph|::PackageKeyDigest>,
     locations: |db|::DynamicBuffer<Location>
 ) -> ClosureBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<u8>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ClosureBuffersOutcome = match |db|::allocate::<u8>(0u64) {
         |db|::CreateOutcome::<u8>::Failed -> {
             |db|::release::<Location>(move locations);
             |db|::release::<|graph|::PackageKeyDigest>(move packages);
@@ -183,13 +186,15 @@ machine allocate_closure_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_closure_buffers(
     buffers: ClosureBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         ceilings as ceilings_buf,
         packages,
@@ -260,7 +265,8 @@ public machine ensure_package_capacity(
     buffers: @mutable ClosureBuffers,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |db|::ensure_len_zeroed_in_place::<|graph|::PackageKeyDigest>(@mutable buffers.packages, needed) && |db|::ensure_len_zeroed_in_place::<Location>(
         @mutable buffers.locations,
         needed
@@ -271,7 +277,8 @@ public machine ensure_edge_capacity(
     buffers: @mutable ClosureBuffers,
     needed: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |db|::ensure_len_zeroed_in_place::<|graph|::PackageDependencyEdge>(@mutable buffers.edges, needed)
 }
 
@@ -279,7 +286,8 @@ public machine append_alias_bytes(
     buffers: @mutable ClosureBuffers,
     text: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |db|::extend_bytes_in_place(@mutable buffers.aliases, text)
 }
 
@@ -460,7 +468,8 @@ machine retain_requests_scoped(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             !(rows[index].source in |requests|::Source::Path) && !(rows[index].source in |requests|::Source::Bundled) || (!reflected && rows[index].service_count != 0) || (rows[index].deferred_count != 0 && !allow_deferred) ->
@@ -491,7 +500,7 @@ public machine record_admission_required(
 public machine admission_reason_message(
     reason: u8
 ) -> @[u8] {
-    match {
+    transition {
         reason == ADMISSION_PENDING_PROVIDERS -> "Build inputs still require package and provider admission (duplicate pending root providers)",
         reason == ADMISSION_CHILD_COMMITTED -> "Build inputs still require package and provider admission (child Build committed root bindings)",
         reason == ADMISSION_PROVIDER_INVALID -> "Build inputs still require package and provider admission (unaccounted provider selection)",
@@ -526,24 +535,25 @@ public machine location(
     owner: u64
 ) -> Location {
     let locs: @[Location] = |db|::as_slice::<Location>(@buffers.locations);
-    transition {
+    let outcome: Location = match {
         !readable(result, buffers) || owner == 0 || owner > result.count || owner > locs.length -> Location { .. },
         _ -> {
             let row: Location = locs[owner - 1];
             let span: |views|::FieldSpan = row.text;
-            transition span.offset > result.extent || span.length > result.extent - span.offset {
+            match span.offset > result.extent || span.length > result.extent - span.offset {
                 true -> Location { .. },
                 false -> row
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_root(
     prior: Root,
     incoming: Root
 ) -> bool8 {
-    match prior {
+    let outcome: bool8 = match prior {
         Root::Path -> incoming in Root::Path,
         Root::Snapshot { first, end } ->
             match incoming {
@@ -555,7 +565,8 @@ machine same_root(
                 Root::Bundled { directory as next } -> directory == next,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine identity(
@@ -577,21 +588,22 @@ machine insert(
     root: Root,
     path: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = result.count;
     let start: u64 = result.extent;
-    transition {
+    let outcome: bool8 = match {
         count > buffers.packages.length || count > buffers.locations.length || start > buffers.paths.length -> false,
         !ensure_package_capacity(buffers, count +| 1u64) -> false,
         _ -> {
             let pkgs_mut: @mutable [|graph|::PackageKeyDigest] = |db|::as_mut_slice::<|graph|::PackageKeyDigest>(@mutable buffers.packages);
             let locs_mut: @mutable [Location] = |db|::as_mut_slice::<Location>(@mutable buffers.locations);
-            transition count >= pkgs_mut.length || count >= locs_mut.length {
+            match count >= pkgs_mut.length || count >= locs_mut.length {
                 true -> false,
                 false -> {
                     let limit: u64 = |planner|::insert_sorted_digest(pkgs_mut, count, key);
                     let index: u64 = |graph|::binary_search_package(@pkgs_mut[..limit], @key);
-                    transition {
+                    match {
                         index >= limit -> false,
                         limit == count -> {
                             let paths_view: @[u8] = |db|::as_slice::<u8>(@buffers.paths);
@@ -603,7 +615,7 @@ machine insert(
                         },
                         _ -> {
                             |db|::truncate::<u8>(@mutable buffers.paths, start);
-                            transition !|db|::extend_bytes_in_place(@mutable buffers.paths, path) || index > count {
+                            match !|db|::extend_bytes_in_place(@mutable buffers.paths, path) || index > count {
                                 true -> false,
                                 false -> {
                                     shift(locs_mut, index, count);
@@ -621,7 +633,8 @@ machine insert(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift(
         spans: @mutable [Location],
@@ -629,14 +642,15 @@ machine insert(
         end: u64
     )
         requires first <= end && end < spans.length
-        terminates by end - first {
-        transition first < end {
+        terminates by end - first
+    {
+        match first < end {
             true -> {
                 spans[end] = spans[end - 1];
                 shift(spans, first, end - 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -656,13 +670,15 @@ machine find_edge(
     index: u64
 ) -> u64
     requires index <= edges.length && alias.offset <= pool.length && alias.length <= pool.length - alias.offset
-    terminates by edges.length - index {
-    transition {
+    terminates by edges.length - index
+{
+    let outcome: u64 = match {
         index == edges.length -> 0,
         |graph|::digest_cmp(@edges[index].requester, issuer) == 0i8 && edges[index].alias_len == alias.length && |views|::view_bytes_equal(aliases, |views|::FieldSpan { offset: edges[index].alias_offset, length: edges[index].alias_len }, @pool[alias.offset..alias.offset + alias.length]) ->
             index + 1,
         _ -> find_edge(edges, aliases, issuer, pool, alias, index + 1)
-    }
+    };
+    outcome
 }
 
 data ExistingEdge [copy] {
@@ -680,14 +696,15 @@ machine lookup_existing_edge(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> ExistingEdge
-    requires alias.offset <= pool.length && alias.length <= pool.length - alias.offset {
+    requires alias.offset <= pool.length && alias.length <= pool.length - alias.offset
+{
     let edges_view: @[|graph|::PackageDependencyEdge] = |db|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges);
     let aliases_view: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
     let found: u64 = match count <= edges_view.length && start <= aliases_view.length {
         true -> find_edge(@edges_view[..count], @aliases_view[..start], @issuer, pool, alias, 0),
         false -> 0u64
     };
-    transition found > 0 && found <= count && found <= edges_view.length {
+    let outcome: ExistingEdge = match found > 0 && found <= count && found <= edges_view.length {
         true -> {
             let existing: |graph|::PackageDependencyEdge = edges_view[found - 1];
             match |graph|::digest_cmp(@existing.target, @target) == 0i8 && existing.purpose == |graph|::PURPOSE_PRODUCT {
@@ -696,7 +713,8 @@ machine lookup_existing_edge(
             }
         },
         false -> ExistingEdge::Missing
-    }
+    };
+    outcome
 }
 
 machine connect_installed_bundled(
@@ -711,14 +729,16 @@ machine connect_installed_bundled(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> Connect
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = declared.offset;
     let size: u64 = declared.length;
-    transition {
+    let outcome: Connect = match {
         size == 0 || start >= names.length || size > names.length - start -> Connect::Invalid,
         !|views|::view_bytes_equal(@package_key[..], |views|::FieldSpan { offset: 0, length: 32 }, @target.bytes[..]) -> Connect::Invalid,
         _ -> connect(result, buffers, owner, target, Root::Bundled { directory: directory }, @names[start..start + size], pool, alias)
-    }
+    };
+    outcome
 }
 
 machine connect(
@@ -731,12 +751,13 @@ machine connect(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> Connect
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = result.used;
     let count: u64 = result.length;
     let offset: u64 = alias.offset;
     let size: u64 = alias.length;
-    transition {
+    let outcome: Connect = match {
         size == 0 || offset > pool.length || size > pool.length - offset -> Connect::Invalid,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: target.bytes }) -> Connect::Invalid,
         count > buffers.edges.length || start > buffers.aliases.length -> Connect::Capacity,
@@ -745,21 +766,18 @@ machine connect(
             // Diamond dependencies revisit the same `(requester, alias)` edge.
             // Reuse the recorded edge and alias span when the target matches;
             // fail closed if one alias maps to two different package keys.
-            transition lookup_existing_edge(buffers, count, start, issuer, target, pool, alias) {
+            match lookup_existing_edge(buffers, count, start, issuer, target, pool, alias) {
                 ExistingEdge::Matched { alias_offset } -> Connect::Connected { alias_offset: alias_offset },
                 ExistingEdge::Conflict -> Connect::Invalid,
                 ExistingEdge::Missing -> {
                     |db|::truncate::<u8>(@mutable buffers.aliases, start);
-                    transition !ensure_edge_capacity(buffers, count +| 1u64) || !|db|::extend_bytes_in_place(
-                            @mutable buffers.aliases,
-                            @pool[offset..offset + size]
-                        ) {
+                    match !ensure_edge_capacity(buffers, count +| 1u64) || !|db|::extend_bytes_in_place(@mutable buffers.aliases, @pool[offset..offset + size]) {
                         true -> Connect::Capacity,
                         false -> {
                             let next_pos: u64 = buffers.aliases.length;
                             let edges_mut: @mutable [|graph|::PackageDependencyEdge] = |db|::as_mut_slice::<|graph|::PackageDependencyEdge>(@mutable buffers.edges);
                             let aliases_after: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
-                            transition count >= edges_mut.length || next_pos > aliases_after.length {
+                            match count >= edges_mut.length || next_pos > aliases_after.length {
                                 true -> Connect::Capacity,
                                 false -> {
                                     let edge: |graph|::PackageDependencyEdge = |graph|::PackageDependencyEdge {
@@ -779,7 +797,8 @@ machine connect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Snapshot [copy] {
@@ -794,7 +813,7 @@ public machine snapshot(
     count: u64,
     member: |children|::Member
 ) -> Snapshot {
-    match member {
+    let outcome: Snapshot = match member {
         |children|::Member::Snapshot { first, end, root, limit, package_key } ->
             match {
                 first >= end || end > count || root >= limit || limit > byte_count -> Snapshot::Invalid,
@@ -808,7 +827,8 @@ public machine snapshot(
                     }
             },
         _ -> Snapshot::Unavailable
-    }
+    };
+    outcome
 }
 
 // A requester owns the next set of edges. Copy its location while the
@@ -820,8 +840,9 @@ machine requester(
     issuer_bytes: @[u8],
     name: @[u8]
 ) -> Status
-    reaches |vm|::OsPageMemory {
-    transition issuer {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Status = match issuer {
         Issuer::Request { count, member } ->
             match snapshot(issuer_bytes.length, count, member) {
                 Snapshot::Invalid -> Status::Invalid,
@@ -851,7 +872,8 @@ machine requester(
                         issuer_bytes
                     )
             }
-    }
+    };
+    outcome
 
     machine remember(
         result: @mutable Closure,
@@ -860,15 +882,17 @@ machine requester(
         root: Root,
         text: @[u8]
     ) -> Status
-        reaches |vm|::OsPageMemory {
-        transition insert(result, buffers, key, root, text) {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: Status = match insert(result, buffers, key, root, text) {
             false -> Status::Capacity,
             true -> {
                 // Children return first, so the last issuer is the root.
                 result.root = key;
                 Status::Pending
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -885,8 +909,9 @@ machine bind(
     pool: @[u8],
     alias: |views|::FieldSpan
 ) -> Connect
-    reaches |vm|::OsPageMemory {
-    transition selected {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Connect = match selected {
         |planner|::DependencyIdentity::Provisional -> Connect::Unavailable,
         |planner|::DependencyIdentity::Acquired { digest } -> {
             let target: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: digest };
@@ -931,7 +956,7 @@ machine bind(
                         |children|::Captured::Path { member, directory,.. } -> {
                             let start: u64 = directory.offset;
                             let size: u64 = directory.length;
-                            transition {
+                            match {
                                 !(member in |children|::Member::Unavailable) || start >= names.length || size == 0 || size > names.length - start || |paths|::root_prefix_length(@names[start..start + size]) == 0 ->
                                     Connect::Invalid,
                                 _ -> connect(result, buffers, owner, target, Root::Path, @names[start..start + size], pool, alias)
@@ -940,7 +965,8 @@ machine bind(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain(
@@ -954,7 +980,8 @@ public machine retain(
     work: @|children|::Workspace,
     batch: |ceilings|::Batch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = work.pending;
     let prior: Status = result.status;
     let work_keys: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
@@ -995,12 +1022,13 @@ public machine retain(
     ) -> Status
         requires index <= rows.length
         reaches |vm|::OsPageMemory
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         let keys_view: @[|planner|::DependencyIdentity] = |children|::keys_slice(work);
         let sources_view: @[|children|::Captured] = |children|::sources_slice(work);
         let prepared_view: @[|staged|::PreparedEntry] = |children|::prepared_slice(work);
         let bindings_view: @[|staged|::SuccessorBinding] = |children|::bindings_slice(work);
-        transition {
+        let outcome: Status = match {
             index == rows.length -> Status::Pending,
             index >= keys_view.length || index >= sources_view.length || index >= prepared_view.length || index >= bindings_view.length -> Status::Invalid,
             _ -> {
@@ -1035,19 +1063,20 @@ public machine retain(
                             binding.name
                         )
                 };
-                transition written {
+                match written {
                     Connect::Unavailable -> Status::Unavailable,
                     Connect::Invalid -> Status::Invalid,
                     Connect::Capacity -> Status::Capacity,
                     Connect::Connected { alias_offset } -> {
-                        transition !|ceilings|::bind(@mutable result.ceilings, @mutable buffers.ceilings, batch, rows[index], alias_offset) {
+                        match !|ceilings|::bind(@mutable result.ceilings, @mutable buffers.ceilings, batch, rows[index], alias_offset) {
                             true -> Status::Invalid,
                             false -> edges(result, buffers, issuer, issuer_bytes, owner, issued, names, work, rows, batch, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1069,7 +1098,7 @@ machine validate_closure_in(
     let pkgs_view: @[|graph|::PackageKeyDigest] = |db|::as_slice::<|graph|::PackageKeyDigest>(@buffers.packages);
     let edges_view: @[|graph|::PackageDependencyEdge] = |db|::as_slice::<|graph|::PackageDependencyEdge>(@buffers.edges);
     let aliases_view: @[u8] = |db|::as_slice::<u8>(@buffers.aliases);
-    transition result.count > pkgs_view.length || result.length > edges_view.length || result.used > aliases_view.length {
+    let outcome: Status = match result.count > pkgs_view.length || result.length > edges_view.length || result.used > aliases_view.length {
         true -> Status::Invalid,
         false -> {
             let code: u8 = |graph|::validate_canonical_closure(
@@ -1090,7 +1119,8 @@ machine validate_closure_in(
                 _ -> Status::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_closure_small(
@@ -1136,8 +1166,9 @@ machine allocate_closure_validate_buffers(
     package_count: u64,
     edge_count: u64
 ) -> ClosureValidateBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u64>(package_count +| 1u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ClosureValidateBuffersOutcome = match |db|::allocate_zeroed::<u64>(package_count +| 1u64) {
         |db|::CreateOutcome::<u64>::Failed -> ClosureValidateBuffersOutcome::Failed,
         |db|::CreateOutcome::<u64>::Ok { buffer as offsets } ->
             match |db|::allocate_zeroed::<u64>(edge_count) {
@@ -1147,7 +1178,8 @@ machine allocate_closure_validate_buffers(
                 },
                 |db|::CreateOutcome::<u64>::Ok { buffer as targets } -> allocate_closure_validate_tail(package_count, move offsets, move targets)
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_closure_validate_tail(
@@ -1155,8 +1187,9 @@ machine allocate_closure_validate_tail(
     offsets: |db|::DynamicBuffer<u64>,
     targets: |db|::DynamicBuffer<u64>
 ) -> ClosureValidateBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u64>(package_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ClosureValidateBuffersOutcome = match |db|::allocate_zeroed::<u64>(package_count) {
         |db|::CreateOutcome::<u64>::Failed -> {
             |db|::release::<u64>(move targets);
             |db|::release::<u64>(move offsets);
@@ -1191,7 +1224,8 @@ machine allocate_closure_validate_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_closure_large(
@@ -1199,8 +1233,9 @@ machine validate_closure_large(
     buffers: @ClosureBuffers,
     role: u8
 ) -> Status
-    reaches |vm|::OsPageMemory {
-    transition allocate_closure_validate_buffers(result.count, result.length) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Status = match allocate_closure_validate_buffers(result.count, result.length) {
         ClosureValidateBuffersOutcome::Failed -> Status::Capacity,
         ClosureValidateBuffersOutcome::Ok { buffers as val_bufs } -> {
             let {
@@ -1232,7 +1267,8 @@ machine validate_closure_large(
             |db|::release::<u64>(move offsets);
             status
         }
-    }
+    };
+    outcome
 }
 
 public machine validate(
@@ -1240,7 +1276,8 @@ public machine validate(
     buffers: @ClosureBuffers,
     role: u8
 ) -> Status
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let prior: Status = result.status;
     let state: Status = match {
         !(prior in Status::Pending) -> prior,
@@ -1270,7 +1307,8 @@ public machine finish_application(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     finish(result, buffers, issuer, issuer_bytes, host, host_bufs, activation_buffers, work, plan, plan_buffers, true)
 }
 
@@ -1289,7 +1327,8 @@ public machine finish_test_package(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let needs_capture: bool8 = result.child_providers != 0 || result.child_natives != 0 || result.enabled_unsafe_atoms != 0;
     let status: Status = match {
         host.roots.provider_count != 0 || host.roots.native_count != 0 || host.roots.unsafe_enables != 0 -> Status::Invalid,
@@ -1311,17 +1350,19 @@ public machine finish_test_package(
         index: u64
     ) -> bool8
         requires index <= owners.length
-        terminates by owners.length - index {
-        transition index == owners.length {
+        terminates by owners.length - index
+    {
+        let outcome: bool8 = match index == owners.length {
             true -> true,
             false -> {
                 let key: |graph|::PackageKeyDigest = |graph|::PackageKeyDigest { bytes: owners[index].digest };
-                transition {
+                match {
                     |graph|::digest_eq(root, @key) || |graph|::binary_search_package(packages, @key) >= packages.length -> false,
                     _ -> child_owners(packages, root, owners, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1338,7 +1379,8 @@ public machine finish_checked_package(
     plan: @mutable |planner|::ValidatedBuildPlan,
     plan_buffers: @|planner|::DynamicPlanBuffers
 ) -> Status
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let status: Status = match |paths|::canonical_host_root(directory) {
         true -> finish(result, buffers, Issuer::Local, directory, host, host_bufs, activation_buffers, work, plan, plan_buffers, false),
         false -> Status::Invalid
@@ -1360,7 +1402,8 @@ machine finish(
     plan_buffers: @|planner|::DynamicPlanBuffers,
     application: bool8
 ) -> Status
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let kind: u8 = match application {
         true -> |planner|::PRODUCT_KIND_APPLICATION,
         false -> |planner|::PRODUCT_KIND_PACKAGE
@@ -1373,7 +1416,7 @@ machine finish(
     let size: u64 = plan.product_name.length;
     let used: u64 = plan.normalized_pool_len;
     let plan_text: @[u8] = |planner|::plan_text_slice(plan_buffers);
-    transition {
+    let outcome: Status = match {
         plan.status != |planner|::PLAN_OK || plan.product_kind != kind || plan.dependency_count != work.pending -> Status::Invalid,
         used > plan_text.length || start > used || size > used - start -> Status::Invalid,
         _ -> {
@@ -1400,5 +1443,6 @@ machine finish(
             };
             status
         }
-    }
+    };
+    outcome
 }

@@ -15,8 +15,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +27,8 @@ machine require_true(
 
 public machine test_affine_transform_admission_and_effect_dispatch()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let cg_install: [u8; 73] = [
         47u8, 83u8, 121u8, 115u8, 116u8, 101u8, 109u8, 47u8, 76u8, 105u8, 98u8, 114u8, 97u8, 114u8, 121u8, 47u8, 70u8, 114u8, 97u8, 109u8, 101u8, 119u8, 111u8,
         114u8, 107u8, 115u8, 47u8, 67u8, 111u8, 114u8, 101u8, 71u8, 114u8, 97u8, 112u8, 104u8, 105u8, 99u8, 115u8, 46u8, 102u8, 114u8, 97u8, 109u8, 101u8,
@@ -134,7 +136,8 @@ public machine test_affine_transform_admission_and_effect_dispatch()
 
 public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lib_msvcrt: [u8; 10] = [
         109u8, 115u8, 118u8, 99u8, 114u8, 116u8, 46u8, 100u8, 108u8, 108u8
     ];
@@ -280,7 +283,8 @@ public machine test_c_integer_word_locators_evaluation_and_envelope_dispatch()
 
 public machine test_integer_division_lldiv_admission_and_semantics()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lib_win_crt: [u8; 33] = [
         97u8, 112u8, 105u8, 45u8, 109u8, 115u8, 45u8, 119u8, 105u8, 110u8, 45u8, 99u8, 114u8, 116u8, 45u8, 117u8, 116u8, 105u8, 108u8, 105u8, 116u8, 121u8,
         45u8, 108u8, 49u8, 45u8, 49u8, 45u8, 48u8, 46u8, 100u8, 108u8, 108u8
@@ -349,8 +353,9 @@ machine check_boolean_bytes(
 )
     requires next <= 256u16
     terminates by 256u16 - next
-    crashes? Trap {
-    transition next < 256u16 {
+    crashes? Trap
+{
+    match next < 256u16 {
         false -> {},
         true -> {
             let original: [u8; 1] = [next as u8];
@@ -365,12 +370,13 @@ machine check_boolean_bytes(
             require_true(assigned.ok && assigned.byte_extent == 1u64 && output[0] == expected && original[0] == next as u8);
             check_boolean_bytes(spec, next + 1u16)
         }
-    }
+    };
 }
 
 public machine test_boolean_codec_reads_value_bits_and_writes_truth()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bit: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
         kind: |scnw|::CODEC_SCALAR_BOOL,
         is_closed: true,
@@ -427,7 +433,8 @@ public machine test_boolean_codec_reads_value_bits_and_writes_truth()
 
 public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let symbolic_i: |scnw|::ScalarCarrierSpec = |scnw|::ScalarCarrierSpec {
         kind: |scnw|::CODEC_SCALAR_INT,
         is_closed: false,
@@ -625,7 +632,8 @@ public machine test_scalar_codec_128bit_encode_decode_and_address_refusal()
 
 public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejection()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|scnw|::NativeWordFieldDecl; 7] = [
         // Record 1: 1 erased field + 1 structural field(10) -> type 2.
         |scnw|::NativeWordFieldDecl {
@@ -774,7 +782,8 @@ public machine test_native_word_scalar_payload_path_unwrapping_and_cycle_rejecti
 
 public machine test_c_string_length_admission_original_storage_and_effect_dispatch()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
     let strlen_sym: [u8; 6] = [115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
     let u_strlen: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 108u8, 101u8, 110u8];
@@ -982,7 +991,8 @@ public machine test_c_string_length_admission_original_storage_and_effect_dispat
 
 public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let libc: [u8; 9] = [108u8, 105u8, 98u8, 99u8, 46u8, 115u8, 111u8, 46u8, 54u8];
     let strtol_sym: [u8; 6] = [115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
     let u_strtol: [u8; 7] = [95u8, 115u8, 116u8, 114u8, 116u8, 111u8, 108u8];
@@ -1112,7 +1122,8 @@ public machine test_integer_parsing_strtol_locator_admission_and_effect_dispatch
 
 public machine test_scalar_record_c_word_class_storage_and_full_admission()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let signed64: |srec|::WordScalarSpec = |srec|::WordScalarSpec {
         kind: |srec|::SCALAR_KIND_INTEGER,
         has_known_width: true,
@@ -1352,7 +1363,8 @@ public machine test_scalar_record_c_word_class_storage_and_full_admission()
 
 public machine test_wired_all_numerics_entrypoints()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let aff: |affine|::AffineTransformImport = |num_ep|::num_empty_affine_import();
     require_true(aff.structural_type_id == 0u64);
     let abs_out: |cword|::CIntegerWordEvalOutcome = |num_ep|::num_evaluate_c_integer_word(|cword|::C_INT_FUNC_ABS, -9i64);
@@ -1389,8 +1401,9 @@ machine build_deep_payload_chain(
     chain_depth: u64
 )
     requires chain_depth == 80u64 && decls.length >= 80u64 && fields.length >= 80u64 && dirty_marks.length >= 80u64 && chain_cursor <= chain_depth
-    terminates by chain_depth - chain_cursor {
-    transition chain_cursor < chain_depth {
+    terminates by chain_depth - chain_cursor
+{
+    match chain_cursor < chain_depth {
         false -> {},
         true -> {
             let type_id: u64 = 1000u64 + chain_cursor;
@@ -1423,12 +1436,13 @@ machine build_deep_payload_chain(
             dirty_marks[chain_cursor] = 1u8;
             build_deep_payload_chain(decls, fields, dirty_marks, chain_cursor + 1u64, chain_depth)
         }
-    }
+    };
 }
 
 public machine test_resolve_scalar_payload_path_deep_chain()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable decls: [|scnw|::NativeWordTypeDecl; 80];
     mutable fields: [|scnw|::NativeWordFieldDecl; 80];
     mutable visited_marks: [u8; 80];
@@ -1490,7 +1504,8 @@ machine fill_rev_cstr_cells_loop(
     index: u64
 )
     requires index <= count && count <= 64u64 && segs.length >= 128u64 && count <= cells.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
@@ -1510,12 +1525,13 @@ machine fill_rev_cstr_cells_loop(
             };
             fill_rev_cstr_cells_loop(segs, cells, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_c_string_length_reverse_ordered_64_cells_heapsort()
     satisfies InterpreterHostNumericsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 64 cells stored in reverse element-index order (63..0), with NUL at index 63 -> length 63.
     mutable segs: [|cstr|::PathSegment; 128];
     mutable cells: [|cstr|::OriginalScalarCell; 64];

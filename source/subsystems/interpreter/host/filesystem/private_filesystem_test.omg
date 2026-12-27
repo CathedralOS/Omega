@@ -15,8 +15,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,8 +29,9 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8
-    reaches none {
-    match left.length != right.length {
+    reaches none
+{
+    transition left.length != right.length {
         true -> false,
         false -> scan(left, right, 0u64)
     }
@@ -41,15 +43,17 @@ machine bytes_equal(
     ) -> bool8
         requires left.length == right.length && index <= left.length
         reaches none
-        terminates by left.length - index {
-        transition index < left.length {
+        terminates by left.length - index
+    {
+        let outcome: bool8 = match index < left.length {
             false -> true,
             true ->
                 match left[index] == right[index] {
                     true -> scan(left, right, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -57,7 +61,8 @@ machine expect_fd(
     value: i64
 ) -> i32
     reaches none
-    crashes? Trap {
+    crashes? Trap
+{
     transition value >= 0i64 && value <= 2147483647i64 {
         true -> value as i32,
         false -> {
@@ -70,42 +75,47 @@ machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> u32
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    let outcome: u32 = match offset <= buffer.length {
         false -> 0u32,
         true -> {
             let window: @[u8] = @buffer[offset..];
-            transition window.length >= 4u64 {
+            match window.length >= 4u64 {
                 false -> 0u32,
                 true -> (window[0u64] as u32) | ((window[1u64] as u32) *% 256u32) | ((window[2u64] as u32) *% 65536u32) | ((window[3u64] as u32) *% 16777216u32)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_u64_le(
     buffer: @[u8],
     offset: u64
 ) -> u64
-    reaches none {
-    transition offset <= buffer.length {
+    reaches none
+{
+    let outcome: u64 = match offset <= buffer.length {
         false -> 0u64,
         true -> {
             let window: @[u8] = @buffer[offset..];
-            transition window.length >= 8u64 {
+            match window.length >= 8u64 {
                 false -> 0u64,
                 true ->
                     (window[0u64] as u64) | ((window[1u64] as u64) *% 256u64) | ((window[2u64] as u64) *% 65536u64) | ((window[3u64] as u64) *% 16777216u64) | ((window[4u64] as u64) *% 4294967296u64) | ((window[5u64] as u64) *% 1099511627776u64) | ((window[6u64] as u64) *% 281474976710656u64) | ((window[7u64] as u64) *% 72057594037927936u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_io_empty_start_and_dup_append()
     satisfies PrivateFilesystemTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+    crashes? Trap
+{
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -145,14 +155,15 @@ public machine test_io_empty_start_and_dup_append()
             require_true(|pfs|::stored_byte_count(@fs) == 0u64);
             |pfs|::release(move fs);
         }
-    }
+    };
 }
 
 public machine test_directories_stat_abis_and_dirents()
     satisfies PrivateFilesystemTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+    crashes? Trap
+{
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -196,14 +207,15 @@ public machine test_directories_stat_abis_and_dirents()
             require_true(read_u64_le(@stat_buf[..], 96u64) == 5u64);
             |pfs|::release(move fs);
         }
-    }
+    };
 }
 
 public machine test_symlinks_realpath_rename_permissions_and_flock()
     satisfies PrivateFilesystemTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+    crashes? Trap
+{
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -239,14 +251,15 @@ public machine test_symlinks_realpath_rename_permissions_and_flock()
             require_true(|pfs|::close(@mutable fs, f2 as i32) == 0i64);
             |pfs|::release(move fs);
         }
-    }
+    };
 }
 
 public machine test_fixture_seeding_and_absent_vs_empty_capture()
     satisfies PrivateFilesystemTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |pfs|::create(|pfs|::ABI_LINUX_X64) {
+    crashes? Trap
+{
+    match |pfs|::create(|pfs|::ABI_LINUX_X64) {
         |pfs|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -285,5 +298,5 @@ public machine test_fixture_seeding_and_absent_vs_empty_capture()
             require_true(denied.status == |pfs|::FIXTURE_READ_ERROR && denied.errno == |pfs|::EACCES);
             |pfs|::release(move fs);
         }
-    }
+    };
 }

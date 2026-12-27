@@ -41,7 +41,7 @@ public machine scalar_leaf_requires_evaluation(
     builtin_atom: u32,
     expression_kind: u32
 ) -> bool8 {
-    match builtin_atom {
+    transition builtin_atom {
         0u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
         1u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL,
         2u32 -> expression_kind != LEAF_EXPRESSION_INT_OR_BOOL && expression_kind != LEAF_EXPRESSION_FLOAT_OR_NAN,
@@ -56,17 +56,18 @@ machine find_declared_field_index(
     remaining_span: u64
 ) -> u64
     requires low_index <= sorted_declared_hashes.length && remaining_span <= sorted_declared_hashes.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> sorted_declared_hashes.length,
         false -> {
             let remaining_after_mid: u64 = remaining_span - 1u64;
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span <= remaining_after_mid && half_span <= sorted_declared_hashes.length - low_index {
+            match half_span <= remaining_after_mid && half_span <= sorted_declared_hashes.length - low_index {
                 false -> sorted_declared_hashes.length,
                 true -> {
                     let middle: u64 = low_index + half_span;
-                    transition middle >= sorted_declared_hashes.length {
+                    match middle >= sorted_declared_hashes.length {
                         true -> sorted_declared_hashes.length,
                         false -> {
                             let current: u64 = sorted_declared_hashes[middle];
@@ -83,7 +84,8 @@ machine find_declared_field_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_counts(
@@ -93,14 +95,15 @@ machine clear_counts(
 )
     requires limit <= counts.length
     requires slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             counts[slot_index] = 0u32;
             clear_counts(counts, slot_index + 1u64, limit)
         }
-    }
+    };
 }
 
 machine count_hash_occurrences(
@@ -110,8 +113,9 @@ machine count_hash_occurrences(
     matched_count: u32
 ) -> u32
     requires scan_index <= hashes.length
-    terminates by hashes.length - scan_index {
-    transition scan_index >= hashes.length {
+    terminates by hashes.length - scan_index
+{
+    let outcome: u32 = match scan_index >= hashes.length {
         true -> matched_count,
         false ->
             match hashes[scan_index] == target_hash {
@@ -122,7 +126,8 @@ machine count_hash_occurrences(
                         false -> 2u32
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Validate a struct literal's authored field roster against sorted declared field
@@ -132,7 +137,7 @@ public machine validate_struct_literal_field_roster(
     authored_field_hashes: @[u64],
     declared_hit_counts: @mutable [u32]
 ) -> u32 {
-    transition authored_field_hashes.length != sorted_declared_hashes.length || declared_hit_counts.length < sorted_declared_hashes.length {
+    let outcome: u32 = match authored_field_hashes.length != sorted_declared_hashes.length || declared_hit_counts.length < sorted_declared_hashes.length {
         true -> ROSTER_STATUS_LENGTH_MISMATCH,
         false -> {
             clear_counts(declared_hit_counts, 0u64, sorted_declared_hashes.length);
@@ -142,7 +147,8 @@ public machine validate_struct_literal_field_roster(
                 false -> verify_authored_fields(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine tally_declared_hits(
         sorted_declared_hashes: @[u64],
@@ -152,8 +158,9 @@ public machine validate_struct_literal_field_roster(
         all_unique_present: bool8
     ) -> bool8
         requires authored_index <= authored_field_hashes.length
-        terminates by authored_field_hashes.length - authored_index {
-        transition authored_index >= authored_field_hashes.length {
+        terminates by authored_field_hashes.length - authored_index
+    {
+        let outcome: bool8 = match authored_index >= authored_field_hashes.length {
             true -> all_unique_present,
             false -> {
                 let target_hash: u64 = authored_field_hashes[authored_index];
@@ -171,7 +178,8 @@ public machine validate_struct_literal_field_roster(
                 };
                 tally_declared_hits(sorted_declared_hashes, authored_field_hashes, declared_hit_counts, authored_index + 1u64, all_unique_present && step_ok)
             }
-        }
+        };
+        outcome
     }
 
     machine verify_authored_fields(
@@ -181,8 +189,9 @@ public machine validate_struct_literal_field_roster(
         authored_index: u64
     ) -> u32
         requires authored_index <= authored_field_hashes.length
-        terminates by authored_field_hashes.length - authored_index {
-        transition authored_index >= authored_field_hashes.length {
+        terminates by authored_field_hashes.length - authored_index
+    {
+        let outcome: u32 = match authored_index >= authored_field_hashes.length {
             true -> ROSTER_STATUS_OK,
             false -> {
                 let target_hash: u64 = authored_field_hashes[authored_index];
@@ -200,7 +209,8 @@ public machine validate_struct_literal_field_roster(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -210,7 +220,7 @@ public machine validate_normalized_argument_custody(
 ) -> u32 {
     let materialized_invalid: bool8 = input.materialized_valid && ((input.authored_valid == false) || (input.materialized_present_in_syntax == false)
         || (input.materialized_span_matches == false));
-    match materialized_invalid {
+    let outcome: u32 = match materialized_invalid {
         true -> NORMALIZATION_CUSTODY_MATERIALIZED_LOST,
         false -> {
             let requires_authored_expression: bool8 = input.authored_valid || ((input.has_selections == false) && input.canonical_result_is_structured);
@@ -220,7 +230,8 @@ public machine validate_normalized_argument_custody(
                 false -> NORMALIZATION_CUSTODY_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match a rewritten const argument payload against its retained canonical result
@@ -233,7 +244,7 @@ public machine normalized_argument_matches_canonical_result(
     atom_encoding_matches_canonical: bool8,
     atom_carrier_matches_decoded: bool8
 ) -> bool8 {
-    match argument_is_named {
+    let outcome: bool8 = match argument_is_named {
         false -> false,
         true ->
             match decoded_kind {
@@ -241,5 +252,6 @@ public machine normalized_argument_matches_canonical_result(
                 1u32 -> atom_parsed && atom_encoding_matches_canonical && atom_carrier_matches_decoded,
                 _ -> false
             }
-    }
+    };
+    outcome
 }

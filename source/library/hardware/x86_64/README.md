@@ -20,8 +20,8 @@ Safe, 1-to-1 per-architecture SIMD wrappers over Omega's checked Layer 0 x86-64 
 
 ## CPU-feature contracts
 
-Every optional extension wrapper declares its exact `requires |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers discharge that obligation via:
+Every optional extension wrapper declares its exact `requires |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` precondition per [CPU-feature obligations](../../../../wiki/spec/language/assembly.md#cpu-feature-obligations). Callers can meet that obligation in three ways.
 
-- A runtime `transition |x86_64|::cpu_supports(|x86_64|::Feature::<Extension>)` branch,
-- Forwarding `requires |x86_64|::cpu_supports(...)` in the caller's own contract, or
-- Setting `CpuFeaturePolicy::Guaranteed` on the target row in `build.omg`.
+- Check support at runtime. For Avx2, bind `let available: bool8 = |x86_64|::cpu_supports(|x86_64|::Feature::Avx2);` and call the wrapper in the `true` arm of `transition available`.
+- Forward `requires |x86_64|::cpu_supports(...)` in the caller's own contract.
+- Set `CpuFeaturePolicy::Guaranteed` on the target row in `build.omg`.

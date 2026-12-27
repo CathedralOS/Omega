@@ -32,7 +32,7 @@ machine main() -> u8 terminates? {
     let invalid: |signature|::SigCheckRes = |signature|::extend_signature(
         @mutable levels, @mutable terms, @mutable signature, @mutable remap, @mutable scratch,
         @mutable context, @mutable inferred, @declarations[4..7], @mutable steps);
-    match count == 20 && valid.err == |levels|::ERR_OK && trans == 0u64 &&
+    transition count == 20 && valid.err == |levels|::ERR_OK && trans == 0u64 &&
         (lift & 256u64) != 0u64 && (lift & 32u64) == 0u64 && invalid.err != |levels|::ERR_OK {
         true -> 42, _ -> 7
     }

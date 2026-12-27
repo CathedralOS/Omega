@@ -15,15 +15,17 @@ public trait HostedUnitEntryTests {
 }
 
 public machine run_hosted_unit_entry_test<const Test: HostedUnitEntryTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -36,7 +38,8 @@ machine put_u16_le(
     offset: u64,
     value: u16
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match offset <= 0xffffffffffffffffu64 - 2u64 {
         true -> {},
         false -> {
@@ -58,7 +61,8 @@ machine put_u32_le(
     offset: u64,
     value: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match offset <= 0xffffffffffffffffu64 - 4u64 {
         true -> {},
         false -> {
@@ -82,7 +86,8 @@ machine put_u64_le(
     offset: u64,
     value: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let lo: u32 = (value & 0xffffffffu64) as u32;
     let hi: u32 = ((value >> 32u64) & 0xffffffffu64) as u32;
     put_u32_le(buffer, offset, lo);
@@ -97,7 +102,8 @@ machine put_u64_le(
 
 public machine test_surface_stack_and_region_checks()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let s1: |hp|::U64Result = |hp|::unit_entry_surface(|tp|::PROFILE_MACOS_ARM64);
     assert_true(s1.ok && s1.value == |hp|::SURFACE_DARWIN_UNIT);
 
@@ -157,7 +163,8 @@ public machine test_surface_stack_and_region_checks()
 
 public machine test_pe_elf_macho_and_x86_owned_entry_checks()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. PE32+ x64 minimal valid image.
     mutable pe: [u8; 256];
     pe[0] = 77u8;
@@ -287,7 +294,8 @@ public machine test_pe_elf_macho_and_x86_owned_entry_checks()
 
 public machine test_fail_closed_targets_and_binary_header_bounds()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsupported or unknown target rejected by call_overhead and compute_owned_stack_bytes.
     assert_true(!|hue|::call_overhead(|tp|::PROFILE_NONE).ok);
     assert_true(!|hue|::call_overhead(99u8).ok);
@@ -369,7 +377,8 @@ machine measured_stack(
 
 public machine test_loader_entry_matching_all_targets()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Linux x86-64: start = 32, entry = 16 -> rel32 = 16 - (32 + 5) = -21 = 0xFFFFFFEB
     // tail: 11-byte LINUX_X64_EXIT_ZERO (xor edi, edi; mov eax, 231; syscall; ud2)
     let linux_x64_bytes: [u8; 16] = [
@@ -533,7 +542,8 @@ public machine test_loader_entry_matching_all_targets()
 
 public machine test_owned_stack_partitions_and_x64_validation()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Check call overhead and 16-byte stack sizing across targets
     let linux_stack: |hue|::U64Result = |hue|::compute_owned_stack_bytes(40u64, |tp|::PROFILE_LINUX_X64);
     assert_true(linux_stack.ok && linux_stack.value == 48u64);
@@ -580,7 +590,8 @@ public machine test_owned_stack_partitions_and_x64_validation()
 
 public machine test_owned_windows_entry_binds_image_body_and_demand()
     satisfies HostedUnitEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pe: [u8; 264];
     pe[0] = 77u8;
     pe[1] = 90u8;

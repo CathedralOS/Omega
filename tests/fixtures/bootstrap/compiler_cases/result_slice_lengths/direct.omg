@@ -12,5 +12,5 @@ machine main() -> u8 {
     mutable left: [u8; 2];
     mutable right: [u8; 3];
     let counts: Counts = measure(@mutable left[..], @right[..]);
-    match counts.first == 2u64 && counts.second == 3u64 { true -> 42u8, _ -> 1u8 }
+    transition counts.first == 2u64 && counts.second == 3u64 { true -> 42u8, _ -> 1u8 }
 }

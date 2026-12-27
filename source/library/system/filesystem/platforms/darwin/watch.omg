@@ -11,62 +11,66 @@ public Notifications satisfies |watch|::DirectoryChanges {
         path: @[u8] in |paths|::Path
     ) -> |watch|::ArmResult
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
         mutable bytes: [u8; 4096];
         let encoded: bool8 = |raw|::posix_terminated_path(path as - |paths|::Path, @mutable bytes[..]);
         bytes[4095] = 0;
         let native_path: [u8; 4096] in |darwin_watch_io|::Terminated = bytes as + |darwin_watch_io|::Terminated;
-        transition encoded && path.length != 0 {
+        let fd: i32 = match encoded && path.length != 0 {
+            true -> blocks? |darwin_watch_io|::Events::open(@native_path, 17858560),
+            false -> -1
+        };
+        let queue: i32 = match fd >= 0 {
+            true -> blocks? |darwin_watch_io|::Events::queue(),
+            false -> -1
+        };
+        let registered: bool8 = match queue >= 0 && fd >= 0 {
             true -> {
-                let fd: i32 = blocks? |darwin_watch_io|::Events::open(@native_path, 17858560);
-                match fd >= 0 {
-                    true -> {
-                        let queue: i32 = blocks? |darwin_watch_io|::Events::queue();
-                        match queue >= 0 {
-                            true -> {
-                                // EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | WRITE | RENAME | REVOKE.
-                                let change: |darwin_watch_io|::Event = |darwin_watch_io|::Event {
-                                    ident: fd as u64,
-                                    filter: -4,
-                                    flags: 33, // EV_ADD | EV_CLEAR
-                                    notes: 99,
-                                    data_word: 0,
-                                    user_data: 0
-                                };
-                                let sealed: i32 = blocks? |darwin_watch_io|::Events::cloexec(queue, 536897025);
-                                let status: i32 = match sealed == 0 {
-                                    true -> blocks? |darwin_watch_io|::Events::add(queue, @change, 1, 0, 0, 0),
-                                    false -> -1
-                                };
-                                match status == 0 {
-                                    true ->
-                                        |watch|::ArmResult::Ok {
-                                            watch: |watch|::Watch {
-                                                subscription: |watch|::Subscription {
-                                                    request: 0,
-                                                    handle: 0,
-                                                    notification: queue,
-                                                    directory: fd,
-                                                    signalled: false
-                                                } as + |watch|::Subscription::Open
-                                            }
-                                        },
-                                    false -> {
-                                        _ = |raw|::PosixFilesystemHost::close(queue);
-                                        _ = |raw|::PosixFilesystemHost::close(fd);
-                                        |watch|::ArmResult::Error
-                                    }
-                                }
-                            },
-                            false -> {
-                                _ = |raw|::PosixFilesystemHost::close(fd);
-                                |watch|::ArmResult::Error
-                            }
-                        }
-                    },
-                    false -> |watch|::ArmResult::Error
+                // EVFILT_VNODE, EV_ADD | EV_CLEAR, NOTE_DELETE | WRITE | RENAME | REVOKE.
+                let change: |darwin_watch_io|::Event = |darwin_watch_io|::Event {
+                    ident: fd as u64,
+                    filter: -4,
+                    flags: 33, // EV_ADD | EV_CLEAR
+                    notes: 99,
+                    data_word: 0,
+                    user_data: 0
+                };
+                let sealed: i32 = blocks? |darwin_watch_io|::Events::cloexec(queue, 536897025);
+                let status: i32 = match sealed == 0 {
+                    true -> blocks? |darwin_watch_io|::Events::add(queue, @change, 1, 0, 0, 0),
+                    false -> -1
+                };
+                match status == 0 {
+                    true -> true,
+                    false -> {
+                        _ = |raw|::PosixFilesystemHost::close(queue);
+                        false
+                    }
                 }
             },
+            false -> false
+        };
+        let armed: bool8 = match fd >= 0 && !registered {
+            true -> {
+                _ = |raw|::PosixFilesystemHost::close(fd);
+                false
+            },
+            false -> registered
+        };
+        transition armed {
+            true ->
+                |watch|::ArmResult::Ok {
+                    watch: |watch|::Watch {
+                        subscription: |watch|::Subscription {
+                            request: 0,
+                            handle: 0,
+                            notification: queue,
+                            directory: fd,
+                            signalled: false
+                        } as + |watch|::Subscription::Open
+                    }
+                },
             false -> |watch|::ArmResult::Error
         }
     }
@@ -76,8 +80,9 @@ public Notifications satisfies |watch|::DirectoryChanges {
         timeout_ms: u32
     ) -> |watch|::Change
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        transition {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        let change: |watch|::Change = match {
             watch.subscription.signalled -> |watch|::Change::Rescan,
             timeout_ms <= 2147483647 -> {
                 mutable duration: |darwin_watch_io|::Timeout = |darwin_watch_io|::Timeout {
@@ -100,7 +105,8 @@ public Notifications satisfies |watch|::DirectoryChanges {
                 }
             },
             _ -> |watch|::Change::Error
-        }
+        };
+        change
     }
 
     machine advance(
@@ -108,21 +114,24 @@ public Notifications satisfies |watch|::DirectoryChanges {
         buffer: @mutable [u8]
     ) -> |watch|::Batch
         blocks?
-        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery {
-        transition watch.subscription.signalled && buffer.length >= 272 {
+        reaches |authority|::DirectoryEnumeration + |authority|::FilesystemMetadataQuery
+    {
+        let outcome: |watch|::Batch = match watch.subscription.signalled && buffer.length >= 272 {
             true -> {
                 watch.subscription.signalled = false;
                 |watch|::Batch::Rescan
             },
             false -> |watch|::Batch::Error
-        }
+        };
+        outcome
     }
 
     machine close(
         watch: |watch|::Watch
     ) -> bool8
         blocks?
-        reaches none {
+        reaches none
+    {
         let queue: i32 = watch.subscription.notification;
         let directory: i32 = watch.subscription.directory;
         let |watch|::Watch { subscription } = move watch;

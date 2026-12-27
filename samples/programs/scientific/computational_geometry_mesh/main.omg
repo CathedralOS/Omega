@@ -248,10 +248,10 @@ machine main()
         |geometry|::point(3, 4),
         |geometry|::point(7, 0)
     ];
-    transition predicates() && edge_cases() && survey(@points[..]) {
+    match predicates() && edge_cases() && survey(@points[..]) {
         true -> report(),
         false -> failed()
-    }
+    };
 
     machine report() {
         |console|::Console::write_line("");

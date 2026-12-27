@@ -71,7 +71,7 @@ public machine scalar_bin_selected_policy(
     left: u8,
     right: u8
 ) -> u8 {
-    match scalar_bin_is_valid(operation) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
+    let outcome: u8 = match scalar_bin_is_valid(operation) && |arith|::arith_is_valid(left) && |arith|::arith_is_valid(right) {
         false -> |arith|::ARITH_NONE,
         true ->
             match scalar_bin_is_shift(operation) || right == |arith|::ARITH_EXACT || right == left {
@@ -82,7 +82,8 @@ public machine scalar_bin_selected_policy(
                         false -> |arith|::ARITH_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine operand_is_valid(
@@ -121,7 +122,7 @@ public machine core_int_op_select(
     left: CoreIntegerOperand,
     right: CoreIntegerOperand
 ) -> OptCoreIntegerOperatorSignature {
-    match scalar_bin_is_valid(operation) && operand_is_valid(left) && operand_is_valid(right) {
+    let outcome: OptCoreIntegerOperatorSignature = match scalar_bin_is_valid(operation) && operand_is_valid(left) && operand_is_valid(right) {
         false -> empty_opt_sig(),
         true ->
             match left.policy == |arith|::ARITH_EXACT && right.policy == |arith|::ARITH_EXACT {
@@ -140,7 +141,8 @@ public machine core_int_op_select(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine core_int_op_is_valid(
@@ -156,7 +158,7 @@ public machine core_int_op_is_valid(
 public machine core_int_op_result(
     sig: CoreIntegerOperatorSignature
 ) -> CoreIntegerResult {
-    match core_int_op_is_valid(sig) {
+    let outcome: CoreIntegerResult = match core_int_op_is_valid(sig) {
         false -> CoreIntegerResult { kind: CORE_INT_RESULT_NONE, operand: empty_operand() },
         true ->
             match scalar_bin_is_comparison(sig.operation) {
@@ -170,5 +172,6 @@ public machine core_int_op_result(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -66,8 +66,9 @@ machine steps_strictly_ascending(
     prev_axiom: u64
 ) -> bool8
     requires index <= steps.length
-    terminates by steps.length - index {
-    match index == steps.length {
+    terminates by steps.length - index
+{
+    let outcome: bool8 = match index == steps.length {
         true -> true,
         false -> {
             let current: u64 = steps[index].definition_axiom;
@@ -76,7 +77,8 @@ machine steps_strictly_ascending(
                 false -> steps_strictly_ascending(steps, index + 1u64, current)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seen_lower_bound(
@@ -85,8 +87,9 @@ machine seen_lower_bound(
     target: u64
 ) -> u64
     requires count <= seen.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let first: u64 = seen[0u64];
@@ -110,7 +113,8 @@ machine seen_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         seen: @[u64],
@@ -121,8 +125,9 @@ machine seen_lower_bound(
     ) -> u64
         requires limit <= seen.length && lo <= limit && span <= limit - lo
         ensures result <= limit
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = span / 2u64;
@@ -142,7 +147,8 @@ machine seen_lower_bound(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -152,14 +158,15 @@ machine seen_shift_right(
     current: u64
 )
     requires slot <= current && current < seen.length
-    terminates by current - slot {
-    transition current > slot {
+    terminates by current - slot
+{
+    match current > slot {
         true -> {
             seen[current] = seen[current - 1u64];
             seen_shift_right(seen, slot, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine check_shift_steps(
@@ -175,8 +182,9 @@ machine check_shift_steps(
     total_right: u64
 ) -> ShiftChainResult
     requires step_index <= steps.length && seen_len <= seen.length
-    terminates by steps.length - step_index {
-    match step_index == steps.length {
+    terminates by steps.length - step_index
+{
+    let outcome: ShiftChainResult = match step_index == steps.length {
         true ->
             match current_id == target_id {
                 true -> ShiftChainResult {
@@ -332,7 +340,8 @@ machine check_shift_steps(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_shift_step(
@@ -350,8 +359,9 @@ machine finish_shift_step(
     total_right: u64
 ) -> ShiftChainResult
     requires step_index < steps.length && seen_len <= seen.length
-    terminates by steps.length - step_index {
-    match count_val < 0i64 {
+    terminates by steps.length - step_index
+{
+    let outcome: ShiftChainResult = match count_val < 0i64 {
         true -> ShiftChainResult {
                 ok: false,
                 err_code: 11u8,
@@ -418,7 +428,8 @@ machine finish_shift_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_shift_chain(
@@ -429,7 +440,7 @@ public machine check_shift_chain(
     steps: @[ShiftStepWitness],
     seen: @mutable [u64]
 ) -> ShiftChainResult {
-    match !is_fixed_native_bits(value_bits) {
+    let outcome: ShiftChainResult = match !is_fixed_native_bits(value_bits) {
         true -> ShiftChainResult {
                 ok: false,
                 err_code: 1u8,
@@ -473,5 +484,6 @@ public machine check_shift_chain(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

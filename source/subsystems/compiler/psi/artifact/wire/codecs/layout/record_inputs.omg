@@ -150,7 +150,7 @@ public machine projected_width(
         true -> input.array_extent,
         false -> input.count
     };
-    match input.element.fixed_extent == 0 {
+    transition input.element.fixed_extent == 0 {
         true -> width,
         false -> width *| input.element.fixed_extent
     }
@@ -197,7 +197,7 @@ public machine may_replace_at(
         let count: u64 = projected_width($input);
         let start: u64 = input.projection.position;
         let width: u64 = input.projection.owner_width;
-        match {
+        transition {
             position == 0 || position > width || start == 0 || start > width -> false,
             count == 0 || count > width - (start - 1) -> false,
             _ -> position < start || position -| start >= count
@@ -212,9 +212,10 @@ public machine may_replace_at(
         position: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         let at: u64 = (inputs.first as u64) +| (count -| 1);
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> false,
             at >= records.count || at >= record_rows.length -> true,
             // Only a well-formed argument can establish disjointness.
@@ -223,7 +224,8 @@ public machine may_replace_at(
             writable(record_rows[at].access) && (record_rows[at].via != 0 || record_rows[at].reference) -> true,
             writable(record_rows[at].access) && record_rows[at].place == place && !disjoint(@record_rows[at], position) -> true,
             _ -> touches(records, record_rows, inputs, place, position, count - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -240,7 +242,7 @@ public machine record_use(
     place: u64,
     access: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         place == 0 || place > |sets|::CAPACITY || |sets|::contains (uses.exclusive, place) -> false,
         writable(access) && |sets|::contains (uses.seen, place) -> false,
         access == |tags|::ACCESS_OWNED && |sets|::contains (uses.shared, place) -> false,
@@ -260,7 +262,8 @@ public machine record_use(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Check that a new structural argument does not alias any previously accepted
@@ -285,14 +288,15 @@ public machine argument_disjoint(
         let right_pos: u64 = right.projection.position;
         let left_width: u64 = projected_width(left);
         let right_width: u64 = projected_width(right);
-        transition left_pos == 0 || right_pos == 0 || left_width == 0 || right_width == 0 {
+        let outcome: bool8 = match left_pos == 0 || right_pos == 0 || left_width == 0 || right_width == 0 {
             true -> false,
             false -> {
                 let left_start: u64 = left_pos - 1;
                 let right_start: u64 = right_pos - 1;
                 (left_start +| left_width) <= right_start || (right_start +| right_width) <= left_start
             }
-        }
+        };
+        outcome
     }
 
     machine scan_prior(
@@ -302,21 +306,23 @@ public machine argument_disjoint(
         remaining: u64,
         value: Input
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = first +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             slot >= table.count || slot >= record_rows.length -> false,
             _ -> {
                 let prior: Input = record_rows[slot];
                 let same_place: bool8 = prior.place == value.place;
                 let both_shared: bool8 = prior.access == |tags|::ACCESS_SHARED_BORROW && value.access == |tags|::ACCESS_SHARED_BORROW;
-                transition same_place && !both_shared && !ranges_disjoint(prior, value) {
+                match same_place && !both_shared && !ranges_disjoint(prior, value) {
                     true -> false,
                     false -> scan_prior(table, record_rows, first, remaining - 1, value)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -332,7 +338,7 @@ public machine append(
     let loans: u16 = span.loans;
     let count: u16 = span.count;
     let fields: u64 = (span.fields as u64) +| value.count;
-    transition {
+    let outcome: bool8 = match {
         slot > 65535 || slot >= record_rows.length || fields > 2048 || count >= 64 || loans > count -> false,
         span.count != 0 && (span.first as u64) + (span.count as u64) != slot -> false,
         _ -> {
@@ -355,7 +361,8 @@ public machine append(
             table.count = slot + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine valid_reference(
@@ -371,7 +378,7 @@ machine same_storage(
 ) -> bool8 {
     let field: |places|::ScalarTypeWire = actual.primitive;
     let expected: |places|::ScalarTypeWire = formal.primitive;
-    transition {
+    let outcome: bool8 = match {
         actual.element_fields != formal.element_fields -> false,
         actual.element_fields != 0 && (actual.array_extent != 0 || actual.reference || actual.element.index != 0 || actual.count == 0 || actual.count % actual.element_fields != 0 || !borrowed(actual.access) || actual.storage == 0 || actual.storage != formal.storage) ->
             false,
@@ -406,7 +413,8 @@ machine same_storage(
             actual.projection.position <= actual.projection.owner_width && actual.access == |tags|::ACCESS_MUTABLE_BORROW && actual.count == 1
                 && actual.array_extent == 0 && field.tag != 0 && field.tag == expected.tag && field.sub_tag == expected.sub_tag && field.width_bits == expected.width_bits
                 && field.contract_id == expected.contract_id
-    }
+    };
+    outcome
 }
 
 public machine matches(
@@ -430,14 +438,16 @@ public machine matches(
         right: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             left >= table.count || right >= table.count || left >= record_rows.length || right >= record_rows.length -> false,
             record_rows[left].array_extent != record_rows[right].array_extent || !same_storage(record_rows[left], record_rows[right]) || record_rows[left].access != record_rows[right].access || record_rows[left].count != record_rows[right].count ->
                 false,
             _ -> check(table, record_rows, left + 1, right + 1, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -450,14 +460,15 @@ public machine forward_origins(
     arguments: Span,
     callee: Origins
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         result.place == 0 || !|sets|::contains (origins.sources, result.place) -> true,
         !result.reference || result.place <= (caller.count as u64) || |sets|::empty(callee.declared) -> false,
         _ -> {
             origins.sources = |sets|::set(origins.sources, result.place, false);
             substitute(origins, table, record_rows, caller.count as u64, arguments.first as u64, callee.declared, arguments.count as u64)
         }
-    }
+    };
+    outcome
 
     machine substitute(
         origins: @mutable Origins,
@@ -468,18 +479,19 @@ public machine forward_origins(
         remaining: |sets|::PlaceSet,
         count: u64
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             |sets|::empty(remaining) -> true,
             count == 0 -> false,
             !|sets|::contains (remaining, count) -> substitute(origins, table, record_rows, parameters, start, remaining, count - 1),
             _ -> {
                 let slot: u64 = start +| (count - 1);
-                transition {
+                match {
                     slot >= table.count || slot >= record_rows.length -> false,
                     _ -> {
                         let actual: Input = record_rows[slot];
-                        transition {
+                        match {
                             actual.place == 0 || actual.place > parameters || !borrowed(actual.access) -> false,
                             _ -> {
                                 origins.sources = |sets|::set(origins.sources, actual.place, true);
@@ -489,7 +501,8 @@ public machine forward_origins(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -510,14 +523,15 @@ public machine link_loans(
     callee: Span,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining >(actual.count as u64) || remaining >(callee.count as u64) -> false,
         _ -> {
             let slot: u64 = (actual.first as u64) + remaining - 1;
             let target: u64 = (callee.first as u64) + remaining;
-            transition {
+            match {
                 slot >= links.length || slot >= record_rows.length || target > table.count || target > record_rows.length -> false,
                 _ -> {
                     let arg: Input = record_rows[slot];
@@ -535,7 +549,8 @@ public machine link_loans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Propagate only along the checked argument positions. Every additional
@@ -546,15 +561,17 @@ public machine resolve_loans(
     record_rows: @mutable [Input],
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let count: u64 = table.count;
     mutable changed: bool8 = false;
-    transition {
+    let outcome: bool8 = match {
         !propagate(links, record_rows, @mutable changed, count) -> false,
         !changed -> true,
         remaining == 0 -> false,
         _ -> resolve_loans(links, table, record_rows, remaining - 1)
-    }
+    };
+    outcome
 
     machine propagate(
         links: @[Loan],
@@ -562,8 +579,9 @@ public machine resolve_loans(
         changed: @mutable bool8,
         count: u64
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 -> true,
             count > links.length || count > record_rows.length -> false,
             _ -> {
@@ -571,7 +589,7 @@ public machine resolve_loans(
                 let link: Loan = links[slot];
                 let formal: u64 = link.formal;
                 let source: u64 = link.forwarded;
-                transition {
+                match {
                     formal > record_rows.length || source > record_rows.length -> false,
                     _ -> {
                         // A runtime element selection needs an address at
@@ -600,7 +618,8 @@ public machine resolve_loans(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -615,11 +634,12 @@ public machine source_place(
     destination: bool8,
     left: u64
 ) -> u64
-    terminates by left {
+    terminates by left
+{
     let ordinal: u64 = (parameters.count as u64) -| left;
     let formal: u64 = (parameters.first as u64) +| ordinal;
     let actual: u64 = (arguments.first as u64) +| ordinal;
-    transition {
+    let outcome: u64 = match {
         parameters.count != arguments.count -> 0,
         parameters.count == 0 && !destination -> place,
         left == 0 || formal >= records.length || actual >= records.length -> 0,
@@ -633,7 +653,7 @@ public machine source_place(
                 && input.array_extent == 0 && input.multiplicity == |tags|::MULTIPLICITY_UNRESTRICTED && input.multiplicity == output.multiplicity
                 && input.element.qualifications == output.element.qualifications;
             let readable_view: bool8 = owned || input.access == |tags|::ACCESS_SHARED_BORROW || input.access == |tags|::ACCESS_MUTABLE_BORROW;
-            transition {
+            match {
                 // Both views pass a pointer and length. Their wrapper
                 // storage can differ, but the element type must agree.
                 input.view_element != output.view_element -> 0,
@@ -649,5 +669,6 @@ public machine source_place(
                 _ -> output.place
             }
         }
-    }
+    };
+    outcome
 }

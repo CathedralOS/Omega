@@ -9,5 +9,5 @@ machine main() -> u8 {
         true -> add_u(clobber(@mutable p), sub_u(p.argc, 4u32)),
         _ -> 0u32
     };
-    match r == 0u32 { true -> 42, _ -> 1 }
+    transition r == 0u32 { true -> 42, _ -> 1 }
 }

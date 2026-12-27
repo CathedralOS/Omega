@@ -69,10 +69,10 @@ machine main(
                         }
                 }
         };
-        transition levels <= |float_operations|::F64::from_i32(depth as - |numeric_policy|::Wrapping) {
+        match levels <= |float_operations|::F64::from_i32(depth as - |numeric_policy|::Wrapping) {
             true -> blocks? configure(application, length, threshold, levels, depth),
             _ -> invalid(application)
-        }
+        };
     }
 
     machine configure(

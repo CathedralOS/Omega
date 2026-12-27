@@ -107,7 +107,7 @@ public machine plan_placed_scalar_execution_slice(
     arguments: ScalarArguments
 ) -> PlacedScalarExecutionPlan {
     let kind: u8 = boundary.accessor_kind;
-    transition {
+    let outcome: PlacedScalarExecutionPlan = match {
         !boundary.preflight_ok || kind > |placed|::ACCESSOR_SWAP -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         kind == |placed|::ACCESSOR_WRITE && (!boundary.declaration_result_is_unit || !boundary.operation_result_is_unit) ->
             scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
@@ -116,12 +116,12 @@ public machine plan_placed_scalar_execution_slice(
         reference.storage_kind != |placed|::ACCESS_STORAGE_RAM -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         _ -> {
             let field_index: u64 = |placed|::find_ram_field_by_slot_slice(ram_fields, ram_fields.length, 0u64, slot.access_slot);
-            transition {
+            match {
                 field_index >= ram_fields.length -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                 ram_fields[field_index].codec_is_structural -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
                 _ -> {
                     let field: |placed|::AccessRamFieldRow = ram_fields[field_index];
-                    transition select_scalar(reference, slot, field, projection) {
+                    match select_scalar(reference, slot, field, projection) {
                         |option|::Optional::None -> scalar_plan_error(|placed|::PLACED_ERR_ACCESS_REFERENCE),
                         |option|::Optional::Some { value } ->
                             plan_ram_transfer(
@@ -138,7 +138,8 @@ public machine plan_placed_scalar_execution_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_scalar(
@@ -147,9 +148,9 @@ machine select_scalar(
     field: |placed|::AccessRamFieldRow,
     projection: |option|::Optional<ScalarProjection>
 ) -> |option|::Optional<ScalarProjection> {
-    transition projection {
+    let outcome: |option|::Optional<ScalarProjection> = match projection {
         |option|::Optional::None -> {
-            transition reference.projection_length == 0u64 {
+            match reference.projection_length == 0u64 {
                 true ->
                     |option|::Optional::Some {
                         value: ScalarProjection {
@@ -162,12 +163,13 @@ machine select_scalar(
             }
         },
         |option|::Optional::Some { value } -> {
-            transition reference.projection_length > 0u64 && slot.has_field_region && value.logical_scalar == value.stored_scalar {
+            match reference.projection_length > 0u64 && slot.has_field_region && value.logical_scalar == value.stored_scalar {
                 true -> |option|::Optional::Some { value: value },
                 false -> |option|::Optional::None
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_ram_transfer(
@@ -188,7 +190,7 @@ machine plan_ram_transfer(
         false -> SCALAR_ROUTE_RAM_DIRECT_FIELD
     };
     mutable plan: PlacedScalarExecutionPlan = scalar_plan(kind, route);
-    transition {
+    let outcome: PlacedScalarExecutionPlan = match {
         authorization != |placed|::PLACED_ERR_OK -> scalar_plan_error(authorization),
         selected.byte_offset > |placed|::PLACED_U64_MAX - width -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
         selected.byte_offset + width > reference.source_byte_length -> scalar_plan_error(|placed|::PLACED_ERR_MALFORMED),
@@ -208,7 +210,8 @@ machine plan_ram_transfer(
             plan.source_field = field.source_field;
             plan
         }
-    }
+    };
+    outcome
 }
 
 // Validate the read before replacing a cell. A failed swap leaves every bit intact.
@@ -218,7 +221,7 @@ public machine apply_placed_scalar_on_cell(
     read_value_satisfies_field: bool8,
     incoming_value: u128
 ) -> PlacedScalarCellOutcome {
-    transition !plan.ok || (plan.performs_read && !read_value_satisfies_field) {
+    let outcome: PlacedScalarCellOutcome = match !plan.ok || (plan.performs_read && !read_value_satisfies_field) {
         true ->
             PlacedScalarCellOutcome {
                 ok: false,
@@ -244,5 +247,6 @@ public machine apply_placed_scalar_on_cell(
                     false -> current_cell_value
                 }
             }
-    }
+    };
+    outcome
 }

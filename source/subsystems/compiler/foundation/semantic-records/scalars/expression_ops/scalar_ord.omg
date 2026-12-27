@@ -23,7 +23,7 @@ public machine scalar_term_cmp_into(
     overflowed: @mutable bool8
 ) -> u8 {
     $overflowed = false;
-    match steps.length == 0u64 {
+    let outcome: u8 = match steps.length == 0u64 {
         true -> {
             $overflowed = true;
             |eops|::EXPR_CMP_ERROR
@@ -52,7 +52,8 @@ public machine scalar_term_cmp_into(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 
     machine loop_cmp(
         left_nodes: @[|scalar_terms|::FullScalarNode],
@@ -71,8 +72,9 @@ public machine scalar_term_cmp_into(
         remaining_steps: u64
     ) -> u8
         requires stack_len <= steps.length
-        terminates by remaining_steps {
-        match {
+        terminates by remaining_steps
+    {
+        let outcome: u8 = match {
             $overflowed -> |eops|::EXPR_CMP_ERROR,
             stack_len == 0u64 -> |eops|::EXPR_CMP_EQ,
             remaining_steps == 0u64 -> |eops|::EXPR_CMP_ERROR,
@@ -129,7 +131,8 @@ public machine scalar_term_cmp_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_pair(
@@ -150,11 +153,12 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
         let left_kind: u8 = left_nodes[left_idx].kind;
         let right_kind: u8 = right_nodes[right_idx].kind;
         let rank_ord: u8 = |eops|::cmp_u64(|eops|::scalar_term_rank(left_kind) as u64, |eops|::scalar_term_rank(right_kind) as u64);
-        match rank_ord != |eops|::EXPR_CMP_EQ {
+        transition rank_ord != |eops|::EXPR_CMP_EQ {
             true -> rank_ord,
             false ->
                 dispatch_same_kind(
@@ -198,8 +202,9 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
-        match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
+        let outcome: u8 = match |scalar_terms|::full_scalar_is_leaf_kind(kind) {
             true -> {
                 let leaf_ord: u8 = cmp_leaf_nodes(
                     left_nodes,
@@ -340,7 +345,8 @@ public machine scalar_term_cmp_into(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine cmp_leaf_nodes(
@@ -354,8 +360,9 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
-        match kind {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        let outcome: u8 = match kind {
             1u8 -> {
                 let id_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
                 match id_ord != |eops|::EXPR_CMP_EQ {
@@ -443,7 +450,8 @@ public machine scalar_term_cmp_into(
             },
             42u8 -> cmp_wide_literal(left_nodes, left_limbs, left_idx, right_nodes, right_limbs, right_idx),
             _ -> |eops|::EXPR_CMP_EQ
-        }
+        };
+        outcome
     }
 
     machine cmp_versioned_path(
@@ -454,9 +462,10 @@ public machine scalar_term_cmp_into(
         right_path_segments: @[|scalar_terms|::CanonicalPathSegment],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
         let ver_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].field_version as u64, right_nodes[right_idx].field_version as u64);
-        match ver_ord != |eops|::EXPR_CMP_EQ {
+        let outcome: u8 = match ver_ord != |eops|::EXPR_CMP_EQ {
             true -> ver_ord,
             false -> {
                 let root_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
@@ -473,7 +482,8 @@ public machine scalar_term_cmp_into(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine cmp_wide_literal(
@@ -484,9 +494,10 @@ public machine scalar_term_cmp_into(
         right_limbs: @[u64],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
         let ty_ord: u8 = |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
-        match ty_ord != |eops|::EXPR_CMP_EQ {
+        let outcome: u8 = match ty_ord != |eops|::EXPR_CMP_EQ {
             true -> ty_ord,
             false ->
                 |integer_types|::compare_signed_magnitudes(
@@ -495,7 +506,8 @@ public machine scalar_term_cmp_into(
                     right_nodes[right_idx].wide_is_negative,
                     |scalar_terms|::wide_magnitude_slice(right_limbs, right_nodes[right_idx].child_start, right_nodes[right_idx].child_len)
                 )
-        }
+        };
+        outcome
     }
 
     machine cmp_unary_head(
@@ -505,8 +517,9 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
-        match kind {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        transition kind {
             10u8 -> |eops|::EXPR_CMP_EQ,
             16u8 -> |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type),
             17u8 -> cmp_pair_int_types(left_nodes, left_idx, right_nodes, right_idx),
@@ -523,15 +536,17 @@ public machine scalar_term_cmp_into(
         right_idx: u64,
         kind: u8
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
-        match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
+        let outcome: u8 = match kind == |scalar_terms|::SCALAR_KIND_BOOLEAN_EQUAL {
             true -> |eops|::EXPR_CMP_EQ,
             false ->
                 match |scalar_terms|::full_scalar_is_shift_kind(kind) {
                     true -> cmp_pair_int_types(left_nodes, left_idx, right_nodes, right_idx),
                     false -> |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type)
                 }
-        }
+        };
+        outcome
     }
 
     machine cmp_pair_int_types(
@@ -540,9 +555,10 @@ public machine scalar_term_cmp_into(
         right_nodes: @[|scalar_terms|::FullScalarNode],
         right_idx: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length
+    {
         let first_ord: u8 = |eops|::cmp_integer_type(left_nodes[left_idx].primary_int_type, right_nodes[right_idx].primary_int_type);
-        match first_ord != |eops|::EXPR_CMP_EQ {
+        transition first_ord != |eops|::EXPR_CMP_EQ {
             true -> first_ord,
             false -> |eops|::cmp_integer_type(left_nodes[left_idx].secondary_int_type, right_nodes[right_idx].secondary_int_type)
         }
@@ -567,9 +583,10 @@ public machine scalar_term_cmp_into(
         stack_len: u64,
         next_steps: u64
     ) -> u8
-        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length {
+        requires left_idx < left_nodes.length && right_idx < right_nodes.length && stack_len < steps.length
+    {
         let head_ord: u8 = |eops|::cmp_u64(left_nodes[left_idx].identifier, right_nodes[right_idx].identifier);
-        match head_ord != |eops|::EXPR_CMP_EQ {
+        let outcome: u8 = match head_ord != |eops|::EXPR_CMP_EQ {
             true -> head_ord,
             false -> {
                 let ty_ord: u8 = |eops|::cmp_scalar_type(left_nodes[left_idx].scalar_type, right_nodes[right_idx].scalar_type);
@@ -624,7 +641,8 @@ public machine scalar_term_cmp_into(
                     next_steps
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine push_arg_pairs_rev(
@@ -639,8 +657,9 @@ public machine scalar_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
@@ -664,7 +683,8 @@ public machine scalar_term_cmp_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_proj_pairs_rev(
@@ -679,8 +699,9 @@ public machine scalar_term_cmp_into(
     ) -> u64
         requires left_start <= 65535u64 && right_start <= 65535u64 && remaining <= 65535u64 && stack_len <= steps.length
         ensures result <= steps.length
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 {
             true -> stack_len,
             false -> {
                 let offset: u64 = remaining - 1u64;
@@ -712,7 +733,8 @@ public machine scalar_term_cmp_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

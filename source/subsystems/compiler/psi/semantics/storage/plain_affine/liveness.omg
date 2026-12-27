@@ -5,7 +5,7 @@
 public machine bit_u64(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         false -> 0u64
     }
@@ -19,14 +19,15 @@ public machine borrowed_address_is_live(
     query_pos: u32
 ) -> u32 {
     // Returns 0 = out-of-range (None), 1 = dead (Some(false)), 2 = live (Some(true)).
-    match query_pos > block_end {
+    let outcome: u32 = match query_pos > block_end {
         true -> 0u32,
         false ->
             match has_last_use && query_pos <= last_use_pos {
                 true -> 2u32,
                 false -> 1u32
             }
-    }
+    };
+    outcome
 }
 
 /// Backward block-transfer fixed point over successor spans.
@@ -42,7 +43,7 @@ public machine compute_live_entries_csr(
     succ_targets: @[u64],
     live_out: @mutable [u64]
 ) -> bool8 {
-    match block_count > uses_masks.length || block_count > def_masks.length || block_count > live_out.length || block_count >= succ_offsets.length {
+    let outcome: bool8 = match block_count > uses_masks.length || block_count > def_masks.length || block_count > live_out.length || block_count >= succ_offsets.length {
         true -> false,
         false ->
             match !validate_csr(block_count, succ_offsets, succ_targets, 0u64) {
@@ -52,7 +53,8 @@ public machine compute_live_entries_csr(
                     rounds_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine validate_span(
         block_count: u64,
@@ -61,15 +63,17 @@ public machine compute_live_entries_csr(
         end_pos: u64
     ) -> bool8
         requires cursor <= end_pos && end_pos <= succ_targets.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: bool8 = match cursor < end_pos {
             false -> true,
             true ->
                 match succ_targets[cursor] < block_count {
                     false -> false,
                     true -> validate_span(block_count, succ_targets, cursor + 1u64, end_pos)
                 }
-        }
+        };
+        outcome
     }
 
     machine validate_csr(
@@ -79,8 +83,9 @@ public machine compute_live_entries_csr(
         right: u64
     ) -> bool8
         requires block_count < succ_offsets.length && right <= block_count
-        terminates by block_count - right {
-        transition right < block_count {
+        terminates by block_count - right
+    {
+        let outcome: bool8 = match right < block_count {
             false -> true,
             true -> {
                 let start: u64 = succ_offsets[right];
@@ -94,7 +99,8 @@ public machine compute_live_entries_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine zero_live_csr(
@@ -103,14 +109,15 @@ public machine compute_live_entries_csr(
         index: u64
     )
         requires block_count <= live_out.length && index <= block_count
-        terminates by block_count - index {
-        transition index < block_count {
+        terminates by block_count - index
+    {
+        match index < block_count {
             true -> {
                 live_out[index] = 0u64;
                 zero_live_csr(block_count, live_out, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine union_succs_csr(
@@ -122,8 +129,9 @@ public machine compute_live_entries_csr(
         accumulator: u64
     ) -> u64
         requires block_count <= live_out.length && cursor <= end_pos && end_pos <= succ_targets.length
-        terminates by end_pos - cursor {
-        transition cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> accumulator,
             true -> {
                 let target: u64 = succ_targets[cursor];
@@ -133,7 +141,8 @@ public machine compute_live_entries_csr(
                 };
                 union_succs_csr(block_count, succ_targets, live_out, cursor + 1u64, end_pos, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine sweep_reverse_csr(
@@ -151,8 +160,9 @@ public machine compute_live_entries_csr(
             && block_count < succ_offsets.length
             && block_count <= live_out.length
             && remaining <= block_count
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> changed,
             false -> {
                 let right: u64 = remaining - 1u64;
@@ -167,7 +177,8 @@ public machine compute_live_entries_csr(
                 live_out[right] = before;
                 sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, right, changed || did_change)
             }
-        }
+        };
+        outcome
     }
 
     machine rounds_csr(
@@ -180,8 +191,9 @@ public machine compute_live_entries_csr(
         remaining_rounds: u64
     ) -> bool8
         requires block_count <= uses_masks.length && block_count <= def_masks.length && block_count < succ_offsets.length && block_count <= live_out.length
-        terminates by remaining_rounds {
-        transition remaining_rounds == 0u64 {
+        terminates by remaining_rounds
+    {
+        let outcome: bool8 = match remaining_rounds == 0u64 {
             true -> false,
             false -> {
                 let changed: bool8 = sweep_reverse_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, block_count, false);
@@ -190,6 +202,7 @@ public machine compute_live_entries_csr(
                     true -> rounds_csr(block_count, uses_masks, def_masks, succ_offsets, succ_targets, live_out, remaining_rounds - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

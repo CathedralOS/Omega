@@ -21,7 +21,7 @@ public machine indexed_memory(
     desc: |ii|::SelectedInstructionKindDesc
 ) -> IndexedMemory {
     let target: u16 = desc.tag;
-    transition {
+    let outcome: IndexedMemory = match {
         target == |ii|::SIK_LOAD8_INDEXED -> natural(1),
         target == |ii|::SIK_LOAD16_INDEXED -> natural(2),
         target == |ii|::SIK_LOAD32_INDEXED -> natural(4),
@@ -36,7 +36,8 @@ public machine indexed_memory(
                 signed: desc.signed
             },
         _ -> IndexedMemory { present: false, .. }
-    }
+    };
+    outcome
 
     machine natural(
         width: u8

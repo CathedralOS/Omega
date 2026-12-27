@@ -5,13 +5,14 @@ data Span [copy] {
 }
 machine bad(src: @[u8]) -> u8 {
     mutable sp: Span = Span { start: 0, end: 1 };
-    match sp.end < src.length {
+    let outcome: u8 = match sp.end < src.length {
         true -> {
             sp.end = 999;
             src[sp.end]
         },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable buf: [u8; 2];

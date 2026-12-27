@@ -122,7 +122,8 @@ public machine read(
         requires bytes < 2048
         blocks?
         terminates? {
-        transition !active || append_token(raw, accumulator, scale, negative, digits) {
+        let selected_branch: bool8 = !active || append_token(raw, accumulator, scale, negative, digits);
+        transition selected_branch {
             true -> blocks? next(raw, bytes + 1, 0.0, 1.0, false, false, false, 0, 0),
             false -> bad()
         }
@@ -210,12 +211,13 @@ public machine decode(
     let query_count: f64 = raw.values[1];
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(observation_count);
     let queries: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(query_count);
-    transition raw.count >= 5 && count >= 2 && count <= 8 && queries >= 1 && queries <= 8 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == observation_count
+    let outcome: bool8 = match raw.count >= 5 && count >= 2 && count <= 8 && queries >= 1 && queries <= 8 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == observation_count
             && |float_operations|::F64::from_u64(queries as - |numeric_policy|::Saturating) == query_count && raw.count == 5 + (count as - |numeric_policy|::Saturating) * 3 + (queries as - |numeric_policy|::Saturating) * 2
             && raw.values[2] > 0.0 && raw.values[3] > 0.0 && raw.values[4] >= 0.0 {
         true -> start(raw, problem, count as - |numeric_policy|::Saturating, queries as - |numeric_policy|::Saturating),
         false -> bad()
-    }
+    };
+    outcome
 
     machine start(
         raw: @Raw,

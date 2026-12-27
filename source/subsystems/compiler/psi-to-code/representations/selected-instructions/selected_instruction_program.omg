@@ -305,14 +305,15 @@ public machine record_trapping(
     record: TrappingInteger
 ) -> u16 {
     let index: u64 = program.trapping_count;
-    transition index < 65535u64 && index < trapping_records.length {
+    let outcome: u16 = match index < 65535u64 && index < trapping_records.length {
         false -> 0u16,
         true -> {
             trapping_records[index] = record;
             program.trapping_count = index + 1u64;
             (index + 1u64) as u16
         }
-    }
+    };
+    outcome
 }
 
 public machine trapping_of(
@@ -347,14 +348,15 @@ public machine selected_program_has_opcode(
         requires instruction_index <= limit && limit <= instructions.length
         terminates by limit - instruction_index
     {
-        transition instruction_index < limit {
+        let outcome: bool8 = match instruction_index < limit {
             true ->
                 match instructions[instruction_index].opcode == target_opcode {
                     true -> true,
                     false -> scan_instructions(instructions, target_opcode, instruction_index + 1u64, limit)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -379,7 +381,7 @@ public machine selected_program_count_opcode(
         requires instruction_index <= limit && limit <= instructions.length && accumulated <= instruction_index
         terminates by limit - instruction_index
     {
-        transition instruction_index < limit {
+        let outcome: u64 = match instruction_index < limit {
             true -> {
                 let next_count: u64 = match instructions[instruction_index].opcode == target_opcode {
                     true -> accumulated + 1u64,
@@ -388,6 +390,7 @@ public machine selected_program_count_opcode(
                 count_instructions(instructions, target_opcode, instruction_index + 1u64, limit, next_count)
             },
             false -> accumulated
-        }
+        };
+        outcome
     }
 }

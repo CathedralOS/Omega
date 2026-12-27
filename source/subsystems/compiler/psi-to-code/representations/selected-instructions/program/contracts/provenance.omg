@@ -29,15 +29,17 @@ machine contains_inlined_obligation(
     obligation_id: u32
 ) -> bool8
     requires index <= count && count <= buffer.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match buffer[index].machine_id == machine_id && buffer[index].obligation_id == obligation_id {
                 true -> true,
                 false -> contains_inlined_obligation(buffer, index + 1u64, count, machine_id, obligation_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine prov_site_eq(
@@ -54,15 +56,17 @@ machine contains_u32(
     needle: u32
 ) -> bool8
     requires index <= count && count <= buffer.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true ->
             match buffer[index] == needle {
                 true -> true,
                 false -> contains_u32(buffer, index + 1u64, count, needle)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_prior_site(
@@ -72,15 +76,17 @@ machine has_duplicate_prior_site(
     target: PsiProvenanceSite
 ) -> bool8
     requires inner_index <= limit && limit <= work.length
-    terminates by limit - inner_index {
-    transition inner_index < limit {
+    terminates by limit - inner_index
+{
+    let outcome: bool8 = match inner_index < limit {
         true ->
             match prov_site_eq(work[inner_index].site, target) {
                 true -> true,
                 false -> has_duplicate_prior_site(work, inner_index + 1u64, limit, target)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine prov_site_lt(
@@ -96,15 +102,17 @@ machine is_work_strictly_ascending(
     work_count: u64
 ) -> bool8
     requires work_count <= work.length && work_index >= 1u64 && work_index <= work_count
-    terminates by work_count - work_index {
-    transition work_index < work_count {
+    terminates by work_count - work_index
+{
+    let outcome: bool8 = match work_index < work_count {
         true ->
             match prov_site_lt(work[work_index - 1u64].site, work[work_index].site) {
                 true -> is_work_strictly_ascending(work, work_index + 1u64, work_count),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public data AttachInlinedResult [copy] {
@@ -121,8 +129,9 @@ public machine prov_push_inlined_obligation_slice(
     machine_id: u64,
     obligation_id: u32
 ) -> AttachInlinedResult
-    ensures result.count <= target_inlined.length {
-    match count <= target_inlined.length {
+    ensures result.count <= target_inlined.length
+{
+    let outcome: AttachInlinedResult = match count <= target_inlined.length {
         false -> AttachInlinedResult { ok: false, count: 0u64 },
         true ->
             match contains_inlined_obligation(@target_inlined[..], 0u64, count, machine_id, obligation_id) {
@@ -136,7 +145,8 @@ public machine prov_push_inlined_obligation_slice(
                         false -> AttachInlinedResult { ok: false, count: count }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed counterpart to `prov_attach_inlined` without the 64-entry cap:
@@ -149,8 +159,9 @@ public machine prov_attach_inlined_slices(
     callee_nested: @[InlinedObligation],
     callee_machine_id: u64
 ) -> AttachInlinedResult
-    ensures result.count <= target_inlined.length {
-    match target_count <= target_inlined.length {
+    ensures result.count <= target_inlined.length
+{
+    let outcome: AttachInlinedResult = match target_count <= target_inlined.length {
         false -> AttachInlinedResult { ok: false, count: 0u64 },
         true -> {
             let after_own: AttachInlinedResult = append_own_loop(target_inlined, target_count, callee_obligations, 0u64, callee_machine_id);
@@ -159,7 +170,8 @@ public machine prov_attach_inlined_slices(
                 true -> append_nested_loop(target_inlined, after_own.count, callee_nested, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine append_own_loop(
         target_inlined: @mutable [InlinedObligation],
@@ -170,8 +182,9 @@ public machine prov_attach_inlined_slices(
     ) -> AttachInlinedResult
         requires count <= target_inlined.length && index <= callee_obligations.length
         ensures result.count <= target_inlined.length
-        terminates by callee_obligations.length - index {
-        transition index < callee_obligations.length {
+        terminates by callee_obligations.length - index
+    {
+        let outcome: AttachInlinedResult = match index < callee_obligations.length {
             false -> AttachInlinedResult { ok: true, count: count },
             true -> {
                 let next: AttachInlinedResult = prov_push_inlined_obligation_slice(target_inlined, count, callee_machine_id, callee_obligations[index]);
@@ -180,7 +193,8 @@ public machine prov_attach_inlined_slices(
                     true -> append_own_loop(target_inlined, next.count, callee_obligations, index + 1u64, callee_machine_id)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_nested_loop(
@@ -191,8 +205,9 @@ public machine prov_attach_inlined_slices(
     ) -> AttachInlinedResult
         requires count <= target_inlined.length && index <= callee_nested.length
         ensures result.count <= target_inlined.length
-        terminates by callee_nested.length - index {
-        transition index < callee_nested.length {
+        terminates by callee_nested.length - index
+    {
+        let outcome: AttachInlinedResult = match index < callee_nested.length {
             false -> AttachInlinedResult { ok: true, count: count },
             true -> {
                 let entry: InlinedObligation = callee_nested[index];
@@ -202,7 +217,8 @@ public machine prov_attach_inlined_slices(
                     true -> append_nested_loop(target_inlined, next.count, callee_nested, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -212,15 +228,17 @@ machine is_u32_nondecreasing(
     count: u64
 ) -> bool8
     requires count <= buffer.length && index >= 1u64 && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match buffer[index - 1u64] <= buffer[index] {
                 true -> is_u32_nondecreasing(buffer, index + 1u64, count),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_u32(
@@ -230,8 +248,9 @@ machine bsearch_u32(
     needle: u32
 ) -> bool8
     requires lo <= buffer.length && span <= buffer.length - lo
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -252,7 +271,8 @@ machine bsearch_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_u32(
@@ -261,8 +281,9 @@ machine has_u32(
     sorted: bool8,
     needle: u32
 ) -> bool8
-    requires count <= buffer.length {
-    match sorted {
+    requires count <= buffer.length
+{
+    transition sorted {
         true -> bsearch_u32(buffer, 0u64, count, needle),
         false -> contains_u32(buffer, 0u64, count, needle)
     }
@@ -281,21 +302,22 @@ machine check_work_entries_slices(
     unique_by_order: bool8
 ) -> bool8
     requires oc <= operations.length && ec <= edges.length && work_index <= wc && wc <= work.length
-    terminates by wc - work_index {
-    transition work_index < wc {
+    terminates by wc - work_index
+{
+    let outcome: bool8 = match work_index < wc {
         true -> {
             let state: WorkSettlement = work[work_index];
             match state.units == 0u64 {
                 true -> false,
                 false -> {
-                    let claimed: bool8 = match
-                    state.site.kind == SITE_KIND_OPERATION {
-                        true -> has_u32(operations, oc, ops_sorted, state.site.id), false -> match
-                        state.site.kind == SITE_KIND_EDGE {
-                            true -> has_u32(edges, ec, edges_sorted, state.site.id), false -> false
-                        }
-                    }
-                    ;
+                    let claimed: bool8 = match state.site.kind == SITE_KIND_OPERATION {
+                        true -> has_u32(operations, oc, ops_sorted, state.site.id),
+                        false ->
+                            match state.site.kind == SITE_KIND_EDGE {
+                                true -> has_u32(edges, ec, edges_sorted, state.site.id),
+                                false -> false
+                            }
+                    };
                     match claimed {
                         true ->
                             match unique_by_order {
@@ -313,7 +335,8 @@ machine check_work_entries_slices(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed provenance work-custody validator lifting the 64-entry
@@ -327,8 +350,9 @@ public machine prov_work_settles_only_claimed_sites_slices(
     work: @[WorkSettlement],
     work_count: u64
 ) -> bool8
-    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length {
-    match work_count == 0u64 {
+    requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length
+{
+    let outcome: bool8 = match work_count == 0u64 {
         true -> true,
         false -> {
             let ops_sorted: bool8 = match op_count <= 1u64 {
@@ -345,5 +369,6 @@ public machine prov_work_settles_only_claimed_sites_slices(
             };
             check_work_entries_slices(operations, op_count, ops_sorted, edges, edge_count, edges_sorted, work, 0u64, work_count, unique_by_order)
         }
-    }
+    };
+    outcome
 }

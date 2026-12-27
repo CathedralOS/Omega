@@ -11,7 +11,7 @@ requires i < view.length
 { view[i] = 0u8; }
 machine guarded(view: @mutable [u8], i: u64) -> u8
 requires i < view.length {
-    match view[i] == 47u8 {
+    transition view[i] == 47u8 {
         true -> take(view, i),
         false -> 0u8,
     }
@@ -21,7 +21,7 @@ machine main() crashes? Trap {
     match guarded(@mutable data[..], 1u64) == 47u8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }
 "#;
 
@@ -55,7 +55,7 @@ requires view[i] == 47u32
 machine guarded(left: @[u32]) -> u32
 requires 1u64 < left.length {
     let tail: @[u32] = @left[1u64..];
-    match 0u64 < tail.length && tail[0u64] == 47u32 {
+    transition 0u64 < tail.length && tail[0u64] == 47u32 {
         true -> take(tail, 0u64), false -> 0u32,
     }
 }
@@ -64,7 +64,7 @@ machine main() crashes? Trap {
     let b: [u32; 2] = [47u32, 0u32];
     match guarded(@a[..]) == 47u32 && guarded(@b[..]) == 0u32 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     program::assert_silent_return(source);
 
@@ -88,7 +88,7 @@ ensures result == 0u8
 { text[text.length - 1u64] }
 machine guarded_prefix(buf: @mutable [u8; 4], len: u64) -> u8
 requires len > 0u64 && len <= 4u64 {
-    match buf[len - 1u64] == 0u8 {
+    transition buf[len - 1u64] == 0u8 {
         true -> send_prefix(buf, len),
         false -> 1u8,
     }
@@ -101,7 +101,7 @@ machine main() crashes? Trap {
         true -> send_slice(@buf[..]),
         false -> 1u8,
     };
-    match fixed == 0u8 && runtime == 0u8 && slice == 0u8 {
+    transition fixed == 0u8 && runtime == 0u8 && slice == 0u8 {
         true -> {},
         false -> { crash Trap; },
     }

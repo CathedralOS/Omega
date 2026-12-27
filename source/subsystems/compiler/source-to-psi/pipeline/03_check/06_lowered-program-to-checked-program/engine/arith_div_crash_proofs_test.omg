@@ -17,12 +17,13 @@ machine make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine make_verdict(
@@ -30,12 +31,13 @@ machine make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |cverdict|::verdict_create() {
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine require_ok(

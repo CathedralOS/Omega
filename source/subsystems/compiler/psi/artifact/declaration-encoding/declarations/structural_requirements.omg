@@ -25,7 +25,7 @@ public machine encode_u64_field_bounds(
     bounds: @[U64FieldBound]
 ) -> u8 {
     mutable cursor: |w|::WireWriter = |w|::WireWriter { offset: writer.offset, role: writer.role };
-    transition bounds.length == 0 {
+    let outcome: u8 = match bounds.length == 0 {
         true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         false -> {
             let count: u8 = |w|::write_len(@mutable cursor, bytes, bounds.length);
@@ -41,7 +41,8 @@ public machine encode_u64_field_bounds(
             };
             status
         }
-    }
+    };
+    outcome
 
     machine write_bounds(
         writer: @mutable |w|::WireWriter,
@@ -50,8 +51,9 @@ public machine encode_u64_field_bounds(
         index: u64
     ) -> u8
         requires index <= bounds.length
-        terminates by bounds.length - index {
-        transition {
+        terminates by bounds.length - index
+    {
+        let outcome: u8 = match {
             index == bounds.length -> |err|::CODEC_OK,
             // LessOrEqual has two independent scalar tables. Reverse the
             // operands for a lower bound, as in Rust source lowering.
@@ -73,12 +75,13 @@ public machine encode_u64_field_bounds(
                         }
                     }
                 };
-                transition status == |err|::CODEC_OK {
+                match status == |err|::CODEC_OK {
                     true -> write_bounds(writer, bytes, bounds, index + 1),
                     false -> status
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine unsigned_word(
@@ -102,12 +105,13 @@ public machine encode_u64_field_bounds(
         bytes: @mutable [u8],
         limit: u64
     ) -> u8 {
-        transition {
+        let outcome: u8 = match {
             |w|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |w|::write_u8(writer, bytes, |leaf|::LITERAL) != |err|::CODEC_OK ->
                 |err|::CODEC_ERR_UNEXPECTED_END,
             unsigned_word(writer, bytes) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             _ -> |integers|::write_value(writer, bytes, |integers|::IntegerValue { sign_tag: |places|::INT_WIRE_UNSIGNED, low: limit, high: 0 })
-        }
+        };
+        outcome
     }
 
     machine current_field(
@@ -117,14 +121,15 @@ public machine encode_u64_field_bounds(
     ) -> u8 {
         mutable path: [|sf|::CanonicalStructuralSegment; 1];
         path[0] = |sf|::CanonicalStructuralSegment { tag: |sf|::SEG_FIELD, value: field };
-        transition {
+        let outcome: u8 = match {
             field == 0 -> |err|::CODEC_ERR_ZERO_IDENTITY,
             |w|::write_len(writer, bytes, 1) != |err|::CODEC_OK || |w|::write_u8(writer, bytes, |leaf|::CURRENT_FIELD) != |err|::CODEC_OK ->
                 |err|::CODEC_ERR_UNEXPECTED_END,
             |w|::write_id(writer, bytes, 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             |sf|::encode_canonical_structural_path(writer, bytes, @path[..], 1) != |err|::CODEC_OK -> |err|::CODEC_ERR_UNEXPECTED_END,
             _ -> unsigned_word(writer, bytes)
-        }
+        };
+        outcome
     }
 }
 
@@ -145,7 +150,7 @@ public machine decode_structural_requirements(
         true -> |err|::CODEC_ERR_MALFORMED_STRUCTURAL,
         false -> count.status
     };
-    match status == |err|::CODEC_OK {
+    transition status == |err|::CODEC_OK {
         true -> ReadRequirements {
                 status: status,
                 start: start,

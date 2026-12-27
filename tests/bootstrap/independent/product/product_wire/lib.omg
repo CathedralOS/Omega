@@ -16,7 +16,7 @@ public machine push_declaration_slice(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::bytes_find_from(source_bytes, signature, 0u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_find_from(source_bytes, signature, 0u64) {
         |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::FindOutcome::Found { offset as start_offset } ->
             match start_offset <= source_bytes.length {
@@ -33,7 +33,8 @@ public machine push_declaration_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine push_declarations_joined(
@@ -62,17 +63,35 @@ public machine push_declarations_joined(
         transition index < signatures.length {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
             true ->
-                match index > 0u64 {
+                append_loop_finish(source_bytes, signatures, separator, index, move output)
+        }
+
+        machine append_loop_finish(source_bytes: @[u8], signatures: @[@[u8]], separator: @[u8], index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= signatures.length
+        terminates by signatures.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < signatures.length { transition index > 0u64 {
                     true ->
-                        match |byte_buffer|::buffer_push_slice(move output, separator) {
+                        append_loop_step_2(source_bytes, signatures, separator, index, move output),
+                    false -> append_one_then_continue(source_bytes, signatures, separator, index, move output)
+                }
+
+            machine append_loop_step_2(source_bytes: @[u8], signatures: @[@[u8]], separator: @[u8], index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= signatures.length
+        terminates by signatures.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < signatures.length
+                requires index > 0u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, separator);
+                transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_sep } ->
                                 append_one_then_continue(source_bytes, signatures, separator, index, move after_sep)
-                        },
-                    false -> append_one_then_continue(source_bytes, signatures, separator, index, move output)
-                }
-        }
+                        } } }
     }
 
     machine append_one_then_continue(
@@ -87,7 +106,8 @@ public machine push_declarations_joined(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_declaration_slice(source_bytes, signatures[index], move output) {
+        let selected_branch: |byte_buffer|::BufferGrowOutcome = push_declaration_slice(source_bytes, signatures[index], move output);
+        transition selected_branch {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_decl } -> append_loop(source_bytes, signatures, separator, index + 1u64, move after_decl)
         }
@@ -103,7 +123,7 @@ public machine push_wire_caller_source(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as word_init } ->
             match blocks? |source_lib|::read_repo_file(repo_root, "tests/bootstrap/conformance/omega/wire_word.omg", move word_init) {
@@ -126,7 +146,8 @@ public machine push_wire_caller_source(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine combine_prefix_and_word_cases(
         word_cases: @[u8],
@@ -135,11 +156,12 @@ public machine push_wire_caller_source(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_slice(move output, "use {wire}/codec.omg;\n") {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move output, "use {wire}/codec.omg;\n") {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_use } ->
                 |byte_buffer|::buffer_replace_all(word_cases, "u32_from_le_bytes(", "|codec|::u32_from_le_bytes(", move after_use)
-        }
+        };
+        outcome
     }
 }
 
@@ -152,7 +174,7 @@ public machine build_byte_writer_packet(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as codec_init } ->
             match blocks? |source_lib|::read_repo_file(repo_root, "source/foundation/wire/codec_bytes.omg", move codec_init) {
@@ -189,7 +211,8 @@ public machine build_byte_writer_packet(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine load_cases_and_encode(
         repo_root: @[u8],
@@ -201,7 +224,7 @@ public machine build_byte_writer_packet(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition writer_outcome {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match writer_outcome {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -227,7 +250,8 @@ public machine build_byte_writer_packet(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine encode_two_units(
@@ -255,7 +279,7 @@ machine encode_single_pkg_two_units(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |wire|::encoder_open() {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |wire|::encoder_open() {
         |wire|::EncoderOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
             match |wire|::encoder_add_package(move init_encoder, "app", 0u32) {
@@ -280,7 +304,8 @@ machine encode_single_pkg_two_units(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine finish_encoder(
@@ -290,7 +315,7 @@ public machine finish_encoder(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition encode_outcome {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match encode_outcome {
         |wire|::EncodeOutcome::Failed { encoder as failed } -> {
             |wire|::encoder_close(move failed);
             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -309,7 +334,8 @@ public machine finish_encoder(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_signed_mask_packet(
@@ -321,7 +347,7 @@ public machine build_signed_mask_packet(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |wire|::encoder_open() {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |wire|::encoder_open() {
         |wire|::EncoderOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
             match |wire|::encoder_add_package(move init_encoder, "app", 0u32) {
@@ -365,7 +391,8 @@ public machine build_signed_mask_packet(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine add_fixture_unit(
         repo_root: @[u8],
@@ -378,7 +405,7 @@ public machine build_signed_mask_packet(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let selected_outcome: |wire|::AddRowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |wire|::AddRowOutcome::Failed { encoder: move encoder },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as file_init } ->
                 match blocks? |source_lib|::read_repo_file(repo_root, repo_rel, move file_init) {
@@ -401,7 +428,8 @@ public machine build_signed_mask_packet(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 }
 
@@ -414,7 +442,7 @@ public machine build_core_low_bytes_packet(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as core_init } ->
             match blocks? |source_lib|::read_repo_file(repo_root, "source/library/core/numeric/numeric_conversion.omg", move core_init) {
@@ -455,7 +483,8 @@ public machine build_core_low_bytes_packet(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine append_low_bytes_fixture(
         repo_root: @[u8],
@@ -467,7 +496,7 @@ public machine build_core_low_bytes_packet(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition decls_outcome {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match decls_outcome {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output }
@@ -491,7 +520,8 @@ public machine build_core_low_bytes_packet(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine encode_single_buffer(
@@ -502,7 +532,7 @@ public machine build_core_low_bytes_packet(
         crashes? Trap
         crashes? Abort {
         let raw: @[u8] = |pages|::as_slice::<u8>(@source_buffer.run);
-        transition source_buffer.length <= raw.length {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match source_buffer.length <= raw.length {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             true ->
                 match |wire|::encoder_open() {
@@ -510,7 +540,8 @@ public machine build_core_low_bytes_packet(
                     |wire|::EncoderOpenOutcome::Ok { encoder as init_encoder } ->
                         finish_encoder(|wire|::encode_single_application(move init_encoder, @raw[0..source_buffer.length], 0u32), move output)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -527,10 +558,11 @@ public machine build_v2_ownership_base_wire(
     // Entries: (0, 0), (1, 1), (2, 1)
     // Builds: (0, "machine build(builder: @mutable BuildPlan) {}", "build.omg"),
     //         (1, default_build_bytes, "defaults/build.omg")
-    transition |byte_buffer|::buffer_open(default_build_bytes.length +| 256u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(default_build_bytes.length +| 256u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as arena_init } -> build_with_arena(move arena_init, default_build_bytes, move output)
-    }
+    };
+    outcome
 
     machine build_with_arena(
         arena_init: |byte_buffer|::ByteBuffer,
@@ -541,7 +573,7 @@ public machine build_v2_ownership_base_wire(
         crashes? Trap
         crashes? Abort {
         let def_build_path: @[u8] = "defaults/build.omg";
-        transition |byte_buffer|::buffer_push_slice(
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(
                 move arena_init,
                 "appcorelibrarymainmachine main() -> u8 {42}main.omgmachine build(builder: @mutable BuildPlan) {}build.omg"
             ) {
@@ -593,7 +625,8 @@ public machine build_v2_ownership_base_wire(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_v2_header_and_arena(
@@ -665,11 +698,20 @@ public machine build_v2_ownership_base_wire(
         transition word_index < words.length {
             false -> |byte_buffer|::buffer_push_slice(move output, arena_slice),
             true ->
-                match |byte_buffer|::buffer_push_u32_le(move output, words[word_index]) {
+                append_words_and_arena_advance(move output, words, arena_slice, word_index)
+        }
+
+        machine append_words_and_arena_advance(output: |byte_buffer|::ByteBuffer, words: @[u32], arena_slice: @[u8], word_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires word_index <= words.length
+        terminates by words.length - word_index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires word_index < words.length { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_u32_le(move output, words[word_index]);
+            transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } ->
                         append_words_and_arena(move next_output, words, arena_slice, word_index + 1u64)
-                }
-        }
+                } }
     }
 }

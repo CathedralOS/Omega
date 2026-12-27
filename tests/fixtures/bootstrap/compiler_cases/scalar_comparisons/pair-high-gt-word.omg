@@ -1,5 +1,5 @@
 machine main() -> u8 {
-    transition first() > second() { true -> 42, _ -> 0 }
+    let outcome: u8 = match first() > second() { true -> 42, _ -> 0 }; outcome
 }
 
 machine first() -> u64 { 9223372036854775808 }

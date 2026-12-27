@@ -10,14 +10,15 @@ machine clear_seen(
     index: u64
 )
     requires index <= seen.length
-    terminates by seen.length - index {
-    transition index < seen.length {
+    terminates by seen.length - index
+{
+    match index < seen.length {
         true -> {
             seen[index] = 0;
             clear_seen(seen, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 // Source declaration paths stay qualified in the semantic section. A
@@ -27,7 +28,8 @@ machine display_start(
     end: u64
 ) -> u64
     requires end <= path.length
-    terminates by end {
+    terminates by end
+{
     transition {
         end < 2 -> 0,
         path[end - 1] == 58 && path[end - 2] == 58 -> end,
@@ -41,15 +43,16 @@ machine collect_edges(
     index: u64
 )
     requires index <= rows.length, rows.length <= edges.length
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    match index < rows.length {
         false -> {},
         true -> {
             let row: |candidates|::Candidate = rows[index].selection;
             edges[index] = |provenance|::ProviderCandidateEdge { boundary: row.boundary, candidate: row.candidate };
             collect_edges(rows, edges, index + 1)
         }
-    }
+    };
 }
 
 machine publish_provenance(
@@ -60,12 +63,13 @@ machine publish_provenance(
     metadata: @mutable |pub_entry|::PublishedEntryMetadata,
     prov_bfs: @mutable |provenance|::ProvBfsScratch
 ) -> bool8
-    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES {
-    transition {
+    requires input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
+{
+    let outcome: bool8 = match {
         input.candidate_count != rows.length || rows.length > providers.length -> false,
         graph.count > graph.edges.length || !populate_provenance(input, metadata, 0) -> false,
         _ -> {
-            transition input.entry {
+            match input.entry {
                 |prefix|::CallableEntry::Machine { id } -> {
                     collect_edges(rows, providers, 0);
                     mutable span: |source_text|::SourceSpan;
@@ -85,7 +89,8 @@ machine publish_provenance(
                 |prefix|::CallableEntry::Boundary { id as _ } -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine populate_provenance(
@@ -94,18 +99,19 @@ machine populate_provenance(
     machine_index: u64
 ) -> bool8
     requires machine_index <= input.machine_count, input.machine_count <= |canon|::CANONICAL_MAX_MACHINES
-    terminates by input.machine_count - machine_index {
-    transition machine_index == input.machine_count {
+    terminates by input.machine_count - machine_index
+{
+    let outcome: bool8 = match machine_index == input.machine_count {
         true -> true,
         false -> {
             let spec: |canon|::PublishedMachineSpec = input.machines[machine_index];
-            transition spec.name_start <= |canon|::CANONICAL_MAX_NAMES && spec.name_len <= |canon|::CANONICAL_MAX_NAMES - spec.name_start {
+            match spec.name_start <= |canon|::CANONICAL_MAX_NAMES && spec.name_len <= |canon|::CANONICAL_MAX_NAMES - spec.name_start {
                 true -> {
                     let name: @[u8] = @input.name_pool[spec.name_start..spec.name_start + spec.name_len];
                     mutable empty_span: |source_text|::SourceSpan;
                     let first: u64 = display_start(name, name.length);
                     let added: bool8 = first < name.length && |provenance|::prov_name(@mutable metadata.provenance, spec.id, @name[first..], false, empty_span);
-                    transition added {
+                    match added {
                         true -> populate_provenance(input, metadata, machine_index + 1u64),
                         false -> false
                     }
@@ -113,5 +119,6 @@ machine populate_provenance(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }

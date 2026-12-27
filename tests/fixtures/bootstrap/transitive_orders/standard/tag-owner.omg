@@ -29,10 +29,11 @@ machine exercise(pool: @mutable Pool) -> u8 {
     let live: bool8 = active(pool);
     let other: bool8 = pool.first.state in State::Idle;
     pool.second.state = State::Idle;
-    match idle && live && other && !active(pool) {
+    let outcome: u8 = match idle && live && other && !active(pool) {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

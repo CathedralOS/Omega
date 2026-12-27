@@ -91,7 +91,7 @@ public data EncodedFunctionAlternatives [copy] {
 public machine layout_row_machine_callee(
     row: EncodedLayoutRow
 ) -> |lay|::OptIndex {
-    match row.op_kind == OP_CALL && row.has_callee {
+    transition row.op_kind == OP_CALL && row.has_callee {
         true -> |lay|::OptIndex { found: true, index: row.callee_or_boundary },
         _ -> |lay|::OptIndex { found: false, index: 0u64 }
     }
@@ -111,7 +111,7 @@ public machine layout_function_block(
     block_id: u32
 ) -> |lay|::OptIndex {
     let probe: u64 = block_id as u64;
-    match probe < blocks.length && blocks[probe].id == block_id {
+    transition probe < blocks.length && blocks[probe].id == block_id {
         true -> |lay|::OptIndex { found: true, index: probe },
         _ -> walk(blocks, block_id, 0u64)
     }
@@ -124,14 +124,16 @@ public machine layout_function_block(
         requires entry_index <=
         blocks.length
         terminates by
-        blocks.length - entry_index {
-        transition entry_index < blocks.length {
+        blocks.length - entry_index
+    {
+        let outcome: |lay|::OptIndex = match entry_index < blocks.length {
             true ->
                 match blocks[entry_index].id == block_id {
                     true -> |lay|::OptIndex { found: true, index: entry_index },
                     _ -> walk(blocks, block_id, entry_index + 1u64)
                 },
             _ -> |lay|::OptIndex { found: false, index: 0u64 }
-        }
+        };
+        outcome
     }
 }

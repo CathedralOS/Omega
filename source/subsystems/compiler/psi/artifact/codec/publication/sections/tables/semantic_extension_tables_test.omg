@@ -36,14 +36,15 @@ machine bytes_equal(
     requires index <= byte_len
     terminates by byte_len - index
 {
-    transition index >= byte_len {
+    let outcome: bool8 = match index >= byte_len {
         true -> true,
         false ->
             match left[left_start + index] == right[right_start + index] {
                 true -> bytes_equal(left, left_start, right, right_start, byte_len, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine make_digest(
@@ -61,13 +62,13 @@ machine make_digest(
         requires dst.length == 32u64 && index <= 32u64
         terminates by 32u64 - index
     {
-        transition index >= 32u64 {
+        match index >= 32u64 {
             true -> {},
             false -> {
                 dst[index] = seed +% (index as u8);
                 fill(dst, seed, index + 1u64)
             }
-        }
+        };
     }
 }
 

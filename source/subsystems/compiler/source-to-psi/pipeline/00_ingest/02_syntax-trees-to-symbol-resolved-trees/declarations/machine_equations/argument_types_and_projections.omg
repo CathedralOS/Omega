@@ -37,8 +37,9 @@ machine push_children_to_worklist(
     worklist: @mutable [u32],
     top: u64
 ) -> u64
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> top,
         false ->
             match cursor < extra_children.length && top < worklist.length {
@@ -48,7 +49,8 @@ machine push_children_to_worklist(
                     push_children_to_worklist(extra_children, cursor + 1u64, remaining - 1u64, worklist, top + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine is_type_closed_step(
@@ -58,8 +60,9 @@ machine is_type_closed_step(
     top: u64,
     budget: u64
 ) -> bool8
-    terminates by budget {
-    match top == 0u64 {
+    terminates by budget
+{
+    let outcome: bool8 = match top == 0u64 {
         true -> true,
         false ->
             match budget == 0u64 {
@@ -135,7 +138,8 @@ machine is_type_closed_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_type_closed_iterative(
@@ -144,7 +148,7 @@ public machine is_type_closed_iterative(
     root: u32,
     worklist: @mutable [u32]
 ) -> bool8 {
-    match worklist.length == 0u64 {
+    let outcome: bool8 = match worklist.length == 0u64 {
         true -> false,
         false -> {
             let budget: u64 = match nodes.length <= 1048576u64 && extra_children.length <= 1048576u64 {
@@ -154,7 +158,8 @@ public machine is_type_closed_iterative(
             worklist[0u64] = root;
             is_type_closed_step(nodes, extra_children, worklist, 1u64, budget)
         }
-    }
+    };
+    outcome
 }
 
 public data NominalOwnerOutcome [copy] {
@@ -167,8 +172,9 @@ machine peel_nominal_owner_step(
     current: u32,
     remaining: u64
 ) -> NominalOwnerOutcome
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: NominalOwnerOutcome = match remaining == 0u64 {
         true -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 },
         false -> {
             let index: u64 = current as u64;
@@ -189,7 +195,8 @@ machine peel_nominal_owner_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_closed_nominal_owner(
@@ -199,14 +206,15 @@ public machine resolve_closed_nominal_owner(
     worklist: @mutable [u32]
 ) -> NominalOwnerOutcome {
     let nominal: NominalOwnerOutcome = peel_nominal_owner_step(nodes, root, nodes.length);
-    match nominal.found {
+    let outcome: NominalOwnerOutcome = match nominal.found {
         false -> nominal,
         true ->
             match is_type_closed_iterative(nodes, extra_children, root, worklist) {
                 true -> nominal,
                 false -> NominalOwnerOutcome { found: false, owner_symbol: 0u32 }
             }
-    }
+    };
+    outcome
 }
 
 public const PROJ_ROUTE_NONE: u8 = 0u8;
@@ -220,7 +228,7 @@ public machine classify_member_projection_route(
     receiver_resolved_field: bool8,
     receiver_is_generic_application: bool8
 ) -> u8 {
-    match has_direct_member_declared_type {
+    let outcome: u8 = match has_direct_member_declared_type {
         true -> PROJ_ROUTE_DIRECT_MEMBER_SYMBOL,
         false ->
             match has_case_variant || !receiver_resolved_field {
@@ -231,5 +239,6 @@ public machine classify_member_projection_route(
                         false -> PROJ_ROUTE_NAMED_FIELD
                     }
             }
-    }
+    };
+    outcome
 }

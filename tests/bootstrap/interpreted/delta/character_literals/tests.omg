@@ -37,7 +37,7 @@ public machine test_character_programs()
             let expected_raw: @[u8] = |pages|::as_slice::<u8>(@expected_bytes.run);
             let lengths_ok: bool8 = quoted_program.length <= quoted_raw.length && decimal_program.length <= decimal_raw.length && expected_bytes.length == |char_lib|::EXPECTED_CHAR_BYTES_LEN
                 && expected_bytes.length <= expected_raw.length;
-            transition lengths_ok {
+            match lengths_ok {
                 false -> {
                     |byte_buffer|::buffer_close(move quoted_program);
                     |byte_buffer|::buffer_close(move decimal_program);
@@ -64,7 +64,7 @@ public machine test_character_programs()
                 }
             }
         }
-    }
+    };
 }
 
 public machine test_invalid_characters()
@@ -83,14 +83,21 @@ public machine test_invalid_characters()
         crashes? Abort {
         transition index < |char_lib|::INVALID_CHARACTER_CASE_COUNT {
             false -> {},
-            true -> {
+            true -> check_invalid_loop_advance(index)
+        }
+
+        machine check_invalid_loop_advance(index: u64)
+        requires index <= |char_lib|::INVALID_CHARACTER_CASE_COUNT
+        terminates by |char_lib|::INVALID_CHARACTER_CASE_COUNT - index
+        crashes? Trap
+        crashes? Abort {
                 match |char_lib|::invalid_character_case(index) {
                     |char_lib|::InvalidCharacterOutcome::Failed -> {
                         crash Trap;
                     },
                     |char_lib|::InvalidCharacterOutcome::Ok { source, code, offset } -> {
                         let source_raw: @[u8] = |pages|::as_slice::<u8>(@source.run);
-                        transition source.length <= source_raw.length && offset < source.length {
+                        match source.length <= source_raw.length && offset < source.length {
                             false -> {
                                 |byte_buffer|::buffer_close(move source);
                                 crash Trap;
@@ -112,6 +119,5 @@ public machine test_invalid_characters()
                 };
                 check_invalid_loop(index + 1u64)
             }
-        }
     }
 }

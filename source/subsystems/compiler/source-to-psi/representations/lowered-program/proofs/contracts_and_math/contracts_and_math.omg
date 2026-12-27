@@ -86,8 +86,9 @@ public machine classify_formal_scalar(
     has_borrow: bool8,
     borrowed_width: u64
 ) -> FormalShape
-    reaches none {
-    match erased {
+    reaches none
+{
+    let outcome: FormalShape = match erased {
         true -> {
             let width: u64 = match has_borrow {
                 true -> borrowed_width,
@@ -107,7 +108,8 @@ public machine classify_formal_scalar(
                 true -> FormalShape { kind: FORMAL_RUNTIME, erased_width: 0u64 },
                 false -> FormalShape { kind: FORMAL_NONE, erased_width: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 // Runtime IDs precede the optional result and all erased observations.
@@ -118,8 +120,9 @@ public machine assign_formal_value_columns(
     value_result: bool8,
     out: @mutable [u64]
 ) -> bool8
-    reaches none {
-    match shapes.length == out.length {
+    reaches none
+{
+    transition shapes.length == out.length {
         false -> false,
         true -> number_runtime(shapes, out, value_result, 0u64, 0u64, shapes.length)
     }
@@ -136,10 +139,11 @@ public machine assign_formal_value_columns(
         requires index <= formals.length
         requires first_erased <= formals.length
         reaches none
-        terminates by formals.length - index {
-        transition index == formals.length {
+        terminates by formals.length - index
+    {
+        let outcome: bool8 = match index == formals.length {
             true -> {
-                transition {
+                match {
                     !has_result -> number_erased(formals, columns, first_erased, assigned),
                     assigned == MAX_VALUE_ID -> false,
                     _ -> number_erased(formals, columns, first_erased, assigned + 1u64)
@@ -147,7 +151,7 @@ public machine assign_formal_value_columns(
             },
             false -> {
                 let shape: FormalShape = formals[index];
-                transition {
+                match {
                     shape.kind == FORMAL_RUNTIME && assigned < MAX_VALUE_ID -> {
                         columns[index] = assigned + 1u64;
                         number_runtime(formals, columns, has_result, index + 1u64, assigned + 1u64, first_erased)
@@ -166,7 +170,8 @@ public machine assign_formal_value_columns(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine number_erased(
@@ -178,12 +183,13 @@ public machine assign_formal_value_columns(
         requires formals.length == columns.length
         requires index <= formals.length
         reaches none
-        terminates by formals.length - index {
-        transition index == formals.length {
+        terminates by formals.length - index
+    {
+        let outcome: bool8 = match index == formals.length {
             true -> true,
             false -> {
                 let shape: FormalShape = formals[index];
-                transition {
+                match {
                     shape.kind != FORMAL_ERASED -> number_erased(formals, columns, index + 1u64, assigned),
                     shape.erased_width == 0u64 || assigned == MAX_VALUE_ID -> false,
                     shape.erased_width > MAX_VALUE_ID - assigned -> false,
@@ -193,7 +199,8 @@ public machine assign_formal_value_columns(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -205,8 +212,9 @@ public machine validate_boundary_formal_lanes(
     borrowed: @[BorrowedFormal],
     structural: @[StructuralFormal]
 ) -> bool8
-    reaches none {
-    match erased_empty {
+    reaches none
+{
+    transition erased_empty {
         false -> false,
         true -> step(rows, borrowed, structural, 0u64, 0u64, 0u64)
     }
@@ -219,15 +227,17 @@ public machine validate_boundary_formal_lanes(
         requires cursor <= bs.length
         ensures result <= bs.length
         reaches none
-        terminates by bs.length - cursor {
-        match cursor < bs.length {
+        terminates by bs.length - cursor
+    {
+        let outcome: u64 = match cursor < bs.length {
             false -> cursor,
             true ->
                 match bs[cursor].position < position {
                     true -> advance_borrowed(bs, cursor + 1u64, position),
                     false -> cursor
                 }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -242,8 +252,9 @@ public machine validate_boundary_formal_lanes(
         requires b_cur <= bs.length
         requires lane <= ss.length
         reaches none
-        terminates by rs.length - cursor_position {
-        match cursor_position < rs.length {
+        terminates by rs.length - cursor_position
+    {
+        let outcome: bool8 = match cursor_position < rs.length {
             false -> lane == ss.length,
             true -> {
                 let nb: u64 = advance_borrowed(bs, b_cur, cursor_position);
@@ -274,7 +285,8 @@ public machine validate_boundary_formal_lanes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -287,7 +299,8 @@ public machine select_unique_static_record_instance(
     signature: u32,
     arg_hash: u64
 ) -> RecordInstanceSelection
-    reaches none {
+    reaches none
+{
     scan(rows, declaring_trait, requirement, signature, arg_hash, 0u64, false, 0u64)
 
     machine scan(
@@ -302,8 +315,9 @@ public machine select_unique_static_record_instance(
     ) -> RecordInstanceSelection
         requires index <= rs.length
         reaches none
-        terminates by rs.length - index {
-        match index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: RecordInstanceSelection = match index < rs.length {
             false ->
                 match found_one {
                     true -> RecordInstanceSelection { found: true, machine_id: found_machine },
@@ -321,7 +335,8 @@ public machine select_unique_static_record_instance(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,7 +353,8 @@ public machine classify_operand_law(
     nodes: @[TermNode],
     statement: u64
 ) -> OperandLawResult
-    reaches none {
+    reaches none
+{
     let none_law: OperandLawResult = OperandLawResult {
         kind: LAW_NONE,
         operation: 0u32,
@@ -353,8 +369,9 @@ public machine classify_operand_law(
         index: u64,
         var_index: u64
     ) -> bool8
-        reaches none {
-        match index < ns.length {
+        reaches none
+    {
+        transition index < ns.length {
             false -> false,
             true -> ns[index].kind == TERM_VAR && ns[index].a == var_index
         }
@@ -364,9 +381,10 @@ public machine classify_operand_law(
         ns: @[TermNode],
         index: u64
     ) -> AppliedPair
-        reaches none {
+        reaches none
+    {
         let fail: AppliedPair = AppliedPair { ok: false, op: 0u32, first: 0u64, second: 0u64 };
-        match index < ns.length && ns[index].kind == TERM_APPLY {
+        let outcome: AppliedPair = match index < ns.length && ns[index].kind == TERM_APPLY {
             false -> fail,
             true -> {
                 let fn1: u64 = ns[index].a;
@@ -388,7 +406,8 @@ public machine classify_operand_law(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine over_formals(
@@ -398,7 +417,8 @@ public machine classify_operand_law(
         f1: u64,
         f2: u64
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let ap: AppliedPair = match_applied(ns, index);
         ap.ok && ap.op == operation && is_var(ns, ap.first, f1) && is_var(ns, ap.second, f2)
     }
@@ -410,10 +430,11 @@ public machine classify_operand_law(
         product_first: bool8,
         none_res: OperandLawResult
     ) -> OperandLawResult
-        reaches none {
+        reaches none
+    {
         let position: AppliedPair = match_applied(ns, product);
         let state: AppliedPair = match_applied(ns, sum);
-        match position.ok && state.ok && position.op != state.op {
+        let outcome: OperandLawResult = match position.ok && state.ok && position.op != state.op {
             false -> none_res,
             true ->
                 match is_var(ns, position.first, 2u64) && over_formals(ns, position.second, state.op, 1u64, 0u64) && over_formals(
@@ -449,7 +470,8 @@ public machine classify_operand_law(
                             false -> none_res
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine classify_body(
@@ -461,8 +483,9 @@ public machine classify_operand_law(
         d2: u64,
         none_res: OperandLawResult
     ) -> OperandLawResult
-        reaches none {
-        match count >= 2u64 && count <= 3u64 && body < ns.length && ns[body].kind == TERM_ID {
+        reaches none
+    {
+        let outcome: OperandLawResult = match count >= 2u64 && count <= 3u64 && body < ns.length && ns[body].kind == TERM_ID {
             false -> none_res,
             true -> {
                 let ty: u64 = ns[body].a;
@@ -554,7 +577,8 @@ public machine classify_operand_law(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine peel_pi(
@@ -568,8 +592,9 @@ public machine classify_operand_law(
     ) -> OperandLawResult
         requires count <= 3u64
         reaches none
-        terminates by 3u64 - count {
-        match current >= ns.length {
+        terminates by 3u64 - count
+    {
+        let outcome: OperandLawResult = match current >= ns.length {
             true -> none_res,
             false ->
                 match ns[current].kind == TERM_PI {
@@ -591,6 +616,7 @@ public machine classify_operand_law(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

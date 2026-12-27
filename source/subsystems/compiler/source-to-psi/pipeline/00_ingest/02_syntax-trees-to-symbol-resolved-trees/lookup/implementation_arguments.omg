@@ -17,19 +17,19 @@ public machine head(
 ) -> |symbols|::ImplementationHead {
     let index: u64 = name.path.start.arena_index as u64;
     let empty: |symbols|::ImplementationHead = |symbols|::ImplementationHead { .. };
-    transition {
+    let outcome: |symbols|::ImplementationHead = match {
         name.path.count != 1 || index == 0 || index > tables.type_references.used || index > tables.type_references.names.length -> empty,
         name.path.start.generation == 0 || name.path.start.generation != tables.text.sources[0].generation -> empty,
         _ -> {
             let leaf: |ids|::Identifier = |types|::tref_names_get(@tables.type_references, index - 1);
             let id: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, leaf, true, resolved);
-            transition {
+            match {
                 id == 0 -> empty,
                 name.qualifier.kind == |ids|::IDENT_KIND_MISSING -> |symbols|::ImplementationHead { name: id, source_id: leaf.source_span.source_id as u64, .. },
                 name.qualifier.source_span.source_id != leaf.source_span.source_id -> empty,
                 _ -> {
                     let qualifier: u32 = |lookup|::identifier_name(source, @tables.type_references.generated_names, name.qualifier, true, resolved);
-                    transition qualifier != 0 {
+                    match qualifier != 0 {
                         true -> |symbols|::ImplementationHead {
                                 name: id,
                                 qualifier: qualifier,
@@ -41,7 +41,8 @@ public machine head(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Retain only a single named type argument in the declaration's own
@@ -54,13 +55,13 @@ machine subject_name(
 ) -> u32 {
     let at: u64 = arguments.start.arena_index as u64;
     let generation: u32 = tables.text.sources[0].generation;
-    transition {
+    let outcome: u32 = match {
         arguments.count != 1 || arguments.start.generation != generation || generation == 0 -> 0,
         at == 0 || at > tables.type_references.argument_count || at > tables.type_references.arguments.length -> 0,
         _ -> {
             let reference: |spans|::PageHandle = |types|::tref_arguments_get(@tables.type_references, at - 1);
             let id: u64 = reference.arena_index as u64;
-            transition {
+            match {
                 reference.generation != generation || id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length -> 0,
                 _ ->
                     match |types|::tref_nodes_get(@tables.type_references, id - 1) {
@@ -75,7 +76,8 @@ machine subject_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Recover formal roles on the declaration page before the application
@@ -88,7 +90,7 @@ machine accepts_subject(
     name: u32
 ) -> bool8 {
     let id: u64 = symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_kind_get(resolved, id - 1) == |symbols|::KIND_CONFORMANCE -> true,
         |symbols|::symbol_kind_get(resolved, id - 1) != |symbols|::KIND_GENERIC_PARAM -> false,
@@ -96,13 +98,13 @@ machine accepts_subject(
             let owner: u32 = |symbols|::symbol_parent_get(resolved, id - 1);
             let position: u32 = |symbols|::type_parameter_position(resolved, owner, name);
             let slot: u64 = (owner as u64) -| 1;
-            transition {
+            match {
                 owner == 0 || slot >= resolved.type_parameters.length || position == 0 -> false,
                 _ -> {
                     let parameters: |spans|::PageHandleSpan = |symbols|::type_parameters_get(resolved, slot);
                     let first: u64 = parameters.start.arena_index as u64;
                     let subject: u64 = (first -| 1) + ((position - 1) as u64);
-                    transition {
+                    match {
                         first == 0 || parameters.start.generation != tables.text.sources[0].generation -> false,
                         |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_TYPE_ALIAS && (parameters.count != 2 || position != 1 || |symbols|::symbol_decl_index_get(resolved, id - 1) as u64 != first) ->
                             false,
@@ -112,7 +114,8 @@ machine accepts_subject(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine index(
@@ -124,7 +127,7 @@ public machine index(
 ) {
     let id: u64 = symbol as u64;
     let at: u64 = reference.arena_index as u64;
-    transition {
+    match {
         id == 0 || id > resolved.implementation_heads.length -> {},
         reference.generation != tables.text.sources[0].generation || at == 0 || at > tables.type_references.count || at > tables.type_references.nodes.length -> {},
         _ -> {
@@ -146,7 +149,7 @@ public machine index(
             |symbols|::mark_cold(resolved, |symbols|::COLD_IMPLEMENTATION_HEADS, id - 1);
             |symbols|::implementation_heads_set(resolved, id - 1, row);
         }
-    }
+    };
 }
 
 public machine resolve(
@@ -155,17 +158,18 @@ public machine resolve(
     name: |symbols|::ImplementationHead,
     namespace: u32
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         name.name == 0 -> 0,
         name.qualifier == 0 -> |symbols|::lookup_lexical(resolved, scope, name.name, namespace),
         _ -> {
             let file: |symbols|::FileAlias = |lookup|::imported_scope(resolved, name.source_id, name.qualifier, 0);
-            transition file.scope == 0 {
+            match file.scope == 0 {
                 true -> 0,
                 false -> |lookup|::visible_symbol(resolved, file, name.name, namespace)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine trait_symbol(
@@ -173,16 +177,17 @@ public machine trait_symbol(
     declaration: u32
 ) -> u32 {
     let id: u64 = declaration as u64;
-    transition {
+    let outcome: u32 = match {
         id == 0 || id > resolved.implementation_heads.length -> 0,
         _ -> {
             let target: u32 = resolve(resolved, declaration, |symbols|::implementation_heads_get(resolved, id - 1), |symbols|::NS_TYPE);
-            transition target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
+            match target != 0 && (target as u64) <= |symbols|::MAX_SYMBOLS && |symbols|::symbol_kind_get(resolved, (target -1) as u64) == |symbols|::KIND_TRAIT {
                 true -> target,
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }
 
 // An ordinary type parameter, including a same-spelled type, never opens
@@ -198,7 +203,7 @@ public machine argument(
 ) -> bool8 {
     let owner: u64 = target as u64;
     let index: u64 = reference.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_DATA && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TRAIT && |symbols|::symbol_kind_get(resolved, owner - 1) != |symbols|::KIND_TYPE_ALIAS ->
             false,
@@ -212,14 +217,14 @@ public machine argument(
                 |types|::TypeReferenceNode::Generic { base_name,.. } -> base_name,
                 _ -> |types|::StaticName { .. }
             };
-            transition {
+            match {
                 required == 0 || name.path.count == 0 -> false,
                 // Trait applications use the general static argument resolver.
                 (node in |types|::TypeReferenceNode::Generic) && |symbols|::symbol_kind_get(resolved, owner - 1) == |symbols|::KIND_TRAIT -> false,
                 _ -> {
                     let actual: |symbols|::ImplementationHead = head(source, tables, name, resolved);
                     let selected: u32 = resolve(resolved, scope, actual, |symbols|::NS_CONFORMANCE);
-                    transition {
+                    match {
                         selected == 0 && (node in |types|::TypeReferenceNode::Named) && actual.qualifier == 0 && forwarded(resolved, scope, actual) -> false,
                         selected != 0 && trait_symbol(resolved, selected) == required -> {
                             retain_trait(resolved, binder, required);
@@ -236,7 +241,8 @@ public machine argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_trait(
@@ -253,7 +259,7 @@ machine retain_trait(
             |symbols|::implementation_heads_set(resolved, id - 1, row_w_251);
         },
         false -> {}
-    }
+    };
 }
 
 // An enclosing const binder already names a supplied value. Its ordinary
@@ -272,8 +278,9 @@ machine argument_span(
     first: |spans|::PageHandle
 ) -> |spans|::SyntaxSpan {
     let slot: u64 = (first.arena_index as u64) -| 1;
-    transition {
+    let outcome: |spans|::SyntaxSpan = match {
         first.arena_index == 0 || slot >= tables.type_references.names.length -> |spans|::SyntaxSpan { .. },
         _ -> |types|::tref_names_get(@tables.type_references, slot).source_span.span
-    }
+    };
+    outcome
 }

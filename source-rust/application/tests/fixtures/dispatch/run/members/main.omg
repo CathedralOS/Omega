@@ -6,7 +6,8 @@ Second satisfies Read {
     machine read() -> u64 reaches none { 23 }
 }
 machine main() crashes? Trap {
-    transition First::read() == 17 && Second::read() == 23 {
+    let valid: bool8 = First::read() == 17 && Second::read() == 23;
+    transition valid {
         true -> done(),
         false -> wrong()
     }

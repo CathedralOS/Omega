@@ -33,15 +33,17 @@ machine digests_equal_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= DIGEST_BYTE_COUNT
-    terminates by DIGEST_BYTE_COUNT - byte_index {
-    transition byte_index < DIGEST_BYTE_COUNT {
+    terminates by DIGEST_BYTE_COUNT - byte_index
+{
+    let outcome: bool8 = match byte_index < DIGEST_BYTE_COUNT {
         false -> true,
         true ->
             match left_digest[byte_index] == right_digest[byte_index] {
                 true -> digests_equal_loop(left_digest, right_digest, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine validate_pending_proposal(
@@ -52,14 +54,14 @@ machine validate_pending_proposal(
     proposal: @[u8]
 ) -> ReviewState {
     let recovered: |proposal_codec|::RecoveredProposal = |proposal_codec|::recover(proposal);
-    transition !recovered.ok {
+    let outcome: ReviewState = match !recovered.ok {
         true -> ReviewState::InvalidProposal { error: recovered.error },
         false -> {
             let expected_kind: u8 = match is_update {
                 true -> |proposal_codec|::COMMAND_UPDATE,
                 false -> |proposal_codec|::COMMAND_INSTALL
             };
-            transition recovered.command_kind != expected_kind {
+            match recovered.command_kind != expected_kind {
                 true -> ReviewState::ProposalOtherCommand,
                 false -> {
                     let current_build_hash: |blake3|::Hash = |blake3|::hash(declaration);
@@ -71,13 +73,13 @@ machine validate_pending_proposal(
                             recovered.has_before_lock && digests_equal_loop(@recovered.before_lock, @current_lock_hash.bytes, 0u64)
                         }
                     };
-                    transition !build_matches || !lock_matches {
+                    match !build_matches || !lock_matches {
                         true -> ReviewState::ProposalChangedProjectFiles,
                         false -> {
-                            transition recovered.has_refresh_selection && recovered.refresh_count > 0u64 {
+                            match recovered.has_refresh_selection && recovered.refresh_count > 0u64 {
                                 false -> ReviewState::ProposalReady,
                                 true -> {
-                                    transition !has_lock {
+                                    match !has_lock {
                                         true -> ReviewState::ProposalMissingAcceptedGraph,
                                         false ->
                                             match |accepted_graph|::verify_resume_refresh_keys(
@@ -97,7 +99,8 @@ machine validate_pending_proposal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inspect(
@@ -110,7 +113,7 @@ public machine inspect(
     has_proposal: bool8,
     proposal: @[u8]
 ) -> ReviewState {
-    transition {
+    let outcome: ReviewState = match {
         !has_build && has_lock -> ReviewState::MissingBuildForLock,
         !has_build -> ReviewState::MissingBuild,
         !|selection|::is_valid_utf8(declaration) -> ReviewState::InvalidBuildText,
@@ -121,7 +124,8 @@ public machine inspect(
         !has_proposal -> ReviewState::NoPendingReview,
         !|selection|::is_valid_utf8(proposal) -> ReviewState::InvalidProposalText,
         _ -> validate_pending_proposal(is_update, declaration, has_lock, lock, proposal)
-    }
+    };
+    outcome
 }
 
 machine valid_lock(

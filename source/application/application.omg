@@ -34,7 +34,7 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine inspect_usage_message(
     reason: |args|::InspectUsageReason
 ) -> @[u8] {
-    match reason {
+    transition reason {
         |args|::InspectUsageReason::DuplicateArtifact -> "duplicate --artifact",
         |args|::InspectUsageReason::DuplicateMaxBytes -> "duplicate --max-psi-input-bytes",
         |args|::InspectUsageReason::DuplicateHelp -> "duplicate --help",
@@ -57,7 +57,7 @@ machine inspect_usage_message(
 machine run_usage_message(
     reason: |args|::RunUsageReason
 ) -> @[u8] {
-    match reason {
+    transition reason {
         |args|::RunUsageReason::DuplicateHelp -> "duplicate --help",
         |args|::RunUsageReason::DuplicateTests -> "duplicate --tests",
         |args|::RunUsageReason::TestsRequireSource -> "--tests requires Omega source",
@@ -88,7 +88,7 @@ machine run_usage_message(
 machine packages_usage_message(
     reason: |args|::PackagesUsageReason
 ) -> @[u8] {
-    match reason {
+    let outcome: @[u8] = match reason {
         |args|::PackagesUsageReason::DuplicateFlag -> "duplicate option",
         |args|::PackagesUsageReason::MissingValue -> "missing option value",
         |args|::PackagesUsageReason::UnexpectedPositional -> "unexpected extra argument",
@@ -116,7 +116,8 @@ machine packages_usage_message(
         |args|::PackagesUsageReason::InvalidGrantService -> "--allow requires Network or ProgramLaunch",
         |args|::PackagesUsageReason::InvalidGrantCombination -> "invalid Build grant option combination",
         |args|::PackagesUsageReason::InvalidDirectoryMapping -> "directory mapping must be <host::/guest>"
-    }
+    };
+    outcome
 }
 
 // The capture inventory stays live through the entire compiler invocation.
@@ -132,8 +133,9 @@ public machine run()
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates? {
-    transition |vm_pages|::allocate_zeroed::<CommandWorkspace>(1u64) {
+    terminates?
+{
+    match |vm_pages|::allocate_zeroed::<CommandWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(1);
@@ -143,7 +145,7 @@ public machine run()
             blocks? dispatch(|vm_pages|::as_mut_slice::<CommandWorkspace>(@mutable storage));
             |vm_pages|::release_plain::<CommandWorkspace>(move storage);
         }
-    }
+    };
 }
 
 machine dispatch(
@@ -153,13 +155,12 @@ machine dispatch(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     match slots.length > 0 {
         true -> {
             let host: u8 = |hosted|::HostTarget::profile();
-            mutable arguments: |cursor|::Arguments = |cursor|::start(
-                host == |host_profiles|::PROFILE_WINDOWS_X64 || host == |host_profiles|::PROFILE_WINDOWS_ARM64
-            );
+            mutable arguments: |cursor|::Arguments = |cursor|::start(host == |host_profiles|::PROFILE_WINDOWS_X64 || host == |host_profiles|::PROFILE_WINDOWS_ARM64);
             blocks? execute(@mutable slots[0], @mutable arguments);
             |cursor|::release(move arguments);
         },
@@ -178,7 +179,8 @@ machine execute(
     blocks?
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     let command: |args|::Invocation = blocks? |parser|::parse(arguments, @mutable work.argument[..], @mutable work.names, @mutable work.inputs);
     match command {
         |args|::Invocation::Help -> {
@@ -368,7 +370,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::InspectArtifact { length, has_max_bytes, max_bytes, profile_kind, profile_arg_index } -> {
-            transition length <= work.argument.length {
+            match length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
@@ -395,7 +397,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::RunSource { length, options, tests } -> {
-            transition length <= work.argument.length {
+            match length <= work.argument.length {
                 false -> |process_exit|::ProcessExit::exit_process(1),
                 true -> {
                     mutable runtime: |run_cmd|::ProductRun = |run_cmd|::take_product(options, @mutable arguments.product_directories);
@@ -405,14 +407,21 @@ machine execute(
             }
         },
         |args|::Invocation::RunArtifact { length, has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, options } -> {
-            transition length <= work.argument.length {
+            match length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
                 },
                 true -> {
                     mutable runtime: |run_cmd|::ProductRun = |run_cmd|::take_product(options, @mutable arguments.product_directories);
-                    blocks? |run_cmd|::run_artifact(@work.argument[0..length], has_max_bytes, max_bytes, has_trusted_artifact, trusted_arg_index, @mutable runtime);
+                    blocks? |run_cmd|::run_artifact(
+                        @work.argument[0..length],
+                        has_max_bytes,
+                        max_bytes,
+                        has_trusted_artifact,
+                        trusted_arg_index,
+                        @mutable runtime
+                    );
                     |run_cmd|::release_product(move runtime);
                 }
             }
@@ -474,7 +483,7 @@ machine execute(
             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
         },
         |args|::Invocation::PackagesAuditProject { has_project, project_length, details, offline, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
-            transition !has_project || project_length <= work.argument.length {
+            match !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
@@ -485,7 +494,7 @@ machine execute(
                         false -> "."
                     };
                     let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
-                    transition targets.ok && targets.count <= targets.profiles.length {
+                    match targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             |usage|::packages_audit(true);
                             |process_exit|::ProcessExit::exit_process(|cmd_policies|::USAGE_ERROR_EXIT);
@@ -507,7 +516,7 @@ machine execute(
             }
         },
         |args|::Invocation::PackagesAuditSource { is_git, locator_length, has_rev, rev_offset, rev_length } -> {
-            transition locator_length <= work.argument.length && (!has_rev || (rev_offset <= work.inputs.arguments.bytes.length && rev_length <= work.inputs.arguments.bytes.length - rev_offset)) {
+            match locator_length <= work.argument.length && (!has_rev || (rev_offset <= work.inputs.arguments.bytes.length && rev_length <= work.inputs.arguments.bytes.length - rev_offset)) {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
@@ -522,7 +531,7 @@ machine execute(
             }
         },
         |args|::Invocation::PackagesCommandRun { selection, resume, discard_review, has_project, project_length, allow_network, allow_program_launch, build_dir_mapping_count, build_input_count } -> {
-            transition !has_project || project_length <= work.argument.length {
+            match !has_project || project_length <= work.argument.length {
                 false -> {
                     |err|::ErrorConsole::write_line("omega: could not read a complete command-line argument");
                     |process_exit|::ProcessExit::exit_process(1);
@@ -533,7 +542,7 @@ machine execute(
                         false -> "."
                     };
                     let targets: |sets|::ExplicitTargetSetResult = |packages_cmd|::resolve_targets(@work.names);
-                    transition targets.ok && targets.count <= targets.profiles.length {
+                    match targets.ok && targets.count <= targets.profiles.length {
                         false -> {
                             match selection.update {
                                 true -> |usage|::packages_update(true),
@@ -581,7 +590,8 @@ machine build_usage_error(
     reason: |compile|::BuildRefusal,
     argument: @[u8]
 )
-    reaches |process|::StandardError {
+    reaches |process|::StandardError
+{
     match reason {
         |compile|::BuildRefusal::Duplicate { length } -> {
             |err|::ErrorConsole::write("duplicate ");

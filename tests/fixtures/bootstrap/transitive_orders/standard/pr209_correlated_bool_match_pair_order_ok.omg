@@ -16,5 +16,5 @@ machine update_span(extent: u64, aligned: u64, pad_start: u64, pad_end: u64) -> 
 }
 public machine main() -> u8 {
     let w: u64 = update_span(10u64, 52u64, 4u64, 8u64);
-    match w == 42u64 { true -> 42u8, false -> 1u8 }
+    transition w == 42u64 { true -> 42u8, false -> 1u8 }
 }

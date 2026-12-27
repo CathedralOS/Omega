@@ -31,7 +31,7 @@ machine bytes_eq_slice(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         true -> cmp(left, right, 0),
         _ -> false
     }
@@ -42,24 +42,60 @@ machine bytes_eq_slice(
         byte_index: u64
     ) -> bool8
         requires left.length == right.length && byte_index <= left.length
-        terminates by left.length - byte_index {
+        terminates by left.length - byte_index
+    {
         transition {
-            left.length - byte_index >= 8u64 ->
-                match |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index) {
-                    true -> cmp(left, right, byte_index + 8u64),
-                    _ -> false
-                },
-            left.length - byte_index >= 4u64 ->
-                match |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index) {
-                    true -> cmp(left, right, byte_index + 4u64),
-                    _ -> false
-                },
-            byte_index < left.length ->
-                match left[byte_index] == right[byte_index] {
-                    true -> cmp(left, right, byte_index + 1u64),
-                    _ -> false
-                },
+            left.length - byte_index >= 8u64 -> cmp_advance(left, right, byte_index),
+            left.length - byte_index >= 4u64 -> cmp_advance_2(left, right, byte_index),
+            byte_index < left.length -> cmp_advance_3(left, right, byte_index),
             _ -> true
+        }
+
+        machine cmp_advance(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length && byte_index <= left.length
+            terminates by left.length - byte_index
+            requires left.length - byte_index >= 8u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u64_le(left, byte_index) == |byte_obs|::load_u64_le(right, byte_index);
+            transition selected_branch {
+                true -> cmp(left, right, byte_index + 8u64),
+                _ -> false
+            }
+        }
+
+        machine cmp_advance_2(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length && byte_index <= left.length
+            terminates by left.length - byte_index
+            requires left.length - byte_index >= 4u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u32_le(left, byte_index) == |byte_obs|::load_u32_le(right, byte_index);
+            transition selected_branch {
+                true -> cmp(left, right, byte_index + 4u64),
+                _ -> false
+            }
+        }
+
+        machine cmp_advance_3(
+            left: @[u8],
+            right: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires left.length == right.length && byte_index <= left.length
+            terminates by left.length - byte_index
+            requires byte_index < left.length
+        {
+            transition left[byte_index] == right[byte_index] {
+                true -> cmp(left, right, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -69,13 +105,14 @@ machine copy_bytes(
     output: @mutable [u8],
     write_offset: u64
 ) -> TextWriteResult {
-    match write_offset <= output.length && source_bytes.length <= output.length - write_offset {
+    let outcome: TextWriteResult = match write_offset <= output.length && source_bytes.length <= output.length - write_offset {
         true -> {
             loop_copy(source_bytes, 0u64, @mutable output[write_offset..write_offset + source_bytes.length]);
             TextWriteResult { ok: true, next_pos: write_offset + source_bytes.length }
         },
         _ -> TextWriteResult { ok: false, next_pos: write_offset }
-    }
+    };
+    outcome
 
     machine loop_copy(
         source_bytes: @[u8],
@@ -83,21 +120,52 @@ machine copy_bytes(
         output: @mutable [u8]
     )
         requires output.length == source_bytes.length && byte_index <= source_bytes.length
-        terminates by source_bytes.length - byte_index {
+        terminates by source_bytes.length - byte_index
+    {
         transition {
-            source_bytes.length - byte_index >= 8u64 -> {
-                |byte_obs|::store_u64_le(output, byte_index, |byte_obs|::load_u64_le(source_bytes, byte_index));
-                loop_copy(source_bytes, byte_index + 8u64, output)
-            },
-            source_bytes.length - byte_index >= 4u64 -> {
-                |byte_obs|::store_u32_le(output, byte_index, |byte_obs|::load_u32_le(source_bytes, byte_index));
-                loop_copy(source_bytes, byte_index + 4u64, output)
-            },
-            byte_index < source_bytes.length -> {
-                output[byte_index] = source_bytes[byte_index];
-                loop_copy(source_bytes, byte_index + 1u64, output)
-            },
+            source_bytes.length - byte_index >= 8u64 -> loop_copy_advance(source_bytes, byte_index, output),
+            source_bytes.length - byte_index >= 4u64 -> loop_copy_advance_2(source_bytes, byte_index, output),
+            byte_index < source_bytes.length -> loop_copy_advance_3(source_bytes, byte_index, output),
             _ -> {}
+        }
+
+        machine loop_copy_advance(
+            source_bytes: @[u8],
+            byte_index: u64,
+            output: @mutable [u8]
+        )
+            requires output.length == source_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires source_bytes.length - byte_index >= 8u64
+        {
+            |byte_obs|::store_u64_le(output, byte_index, |byte_obs|::load_u64_le(source_bytes, byte_index));
+            loop_copy(source_bytes, byte_index + 8u64, output)
+        }
+
+        machine loop_copy_advance_2(
+            source_bytes: @[u8],
+            byte_index: u64,
+            output: @mutable [u8]
+        )
+            requires output.length == source_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires source_bytes.length - byte_index >= 4u64
+        {
+            |byte_obs|::store_u32_le(output, byte_index, |byte_obs|::load_u32_le(source_bytes, byte_index));
+            loop_copy(source_bytes, byte_index + 4u64, output)
+        }
+
+        machine loop_copy_advance_3(
+            source_bytes: @[u8],
+            byte_index: u64,
+            output: @mutable [u8]
+        )
+            requires output.length == source_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires byte_index < source_bytes.length
+        {
+            output[byte_index] = source_bytes[byte_index];
+            loop_copy(source_bytes, byte_index + 1u64, output)
         }
     }
 }
@@ -105,7 +173,7 @@ machine copy_bytes(
 public machine coverage_form_from_resource(
     resource: @[u8]
 ) -> u8 {
-    match resource.length {
+    let outcome: u8 = match resource.length {
         19u64 -> {
             let label: [u8; 19] = "coverage_call_forms";
             match bytes_eq_slice(resource, @label[..]) {
@@ -130,13 +198,15 @@ public machine coverage_form_from_resource(
             }
         },
         _ -> COV_NONE
-    }
+    };
+    outcome
 
     machine match_len_24(
         resource: @[u8]
     ) -> u8
-        requires resource.length == 24u64 {
-        match resource[9u64] {
+        requires resource.length == 24u64
+    {
+        let outcome: u8 = match resource[9u64] {
             109u8 -> {
                 let label: [u8; 24] = "coverage_machine_headers";
                 match bytes_eq_slice(resource, @label[..]) {
@@ -152,14 +222,16 @@ public machine coverage_form_from_resource(
                 }
             },
             _ -> COV_NONE
-        }
+        };
+        outcome
     }
 
     machine match_len_25(
         resource: @[u8]
     ) -> u8
-        requires resource.length == 25u64 {
-        match resource[9u64] {
+        requires resource.length == 25u64
+    {
+        let outcome: u8 = match resource[9u64] {
             101u8 ->
                 match resource[10u64] {
                     110u8 -> {
@@ -200,7 +272,8 @@ public machine coverage_form_from_resource(
                 }
             },
             _ -> COV_NONE
-        }
+        };
+        outcome
     }
 }
 
@@ -209,7 +282,7 @@ public machine coverage_form_write_resource(
     output: @mutable [u8],
     write_offset: u64
 ) -> TextWriteResult {
-    match form {
+    let outcome: TextWriteResult = match form {
         1u8 -> {
             let label: [u8; 24] = "coverage_machine_headers";
             copy_bytes(@label[..], output, write_offset)
@@ -251,14 +324,15 @@ public machine coverage_form_write_resource(
             copy_bytes(@label[..], output, write_offset)
         },
         _ -> TextWriteResult { ok: false, next_pos: write_offset }
-    }
+    };
+    outcome
 }
 
 // Specified scalar-resource code (`wiki/spec/build/compiler_request.md`).
 public machine coverage_form_code(
     form: u8
 ) -> u16 {
-    match form {
+    transition form {
         1u8 -> 17u16,
         2u8 -> 18u16,
         3u8 -> 19u16,
@@ -276,7 +350,7 @@ public machine coverage_form_code(
 public machine coverage_form_limit(
     form: u8
 ) -> u64 {
-    match form {
+    transition form {
         9u8 -> 100000u64,
         10u8 -> 64u64,
         _ -> 0u64
@@ -320,7 +394,7 @@ public machine provision_exceeded(
 public machine provision_validate_retained(
     position: ExceededProvision
 ) -> bool8 {
-    match position.form >= 1u8 && position.form <= 10u8 {
+    let outcome: bool8 = match position.form >= 1u8 && position.form <= 10u8 {
         true ->
             match position.form == COV_PROOF_INDEX_EXPANSION_TERMS {
                 true -> position.limit > 0 && (position.requested > position.limit || position.requested == 18446744073709551615u64),
@@ -333,5 +407,6 @@ public machine provision_validate_retained(
                 }
             },
         _ -> false
-    }
+    };
+    outcome
 }

@@ -21,7 +21,8 @@ public trait Stage02TablesTests {
 public data Stage02TablesTestFn = machine(bufs: @mutable Stage02TablesBufs) crashes? Trap;
 
 public machine with_stage02_tables_bufs<const Test: Stage02TablesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Stage02TablesBufs;
     Test(@mutable bufs);
 }
@@ -29,7 +30,8 @@ public machine with_stage02_tables_bufs<const Test: Stage02TablesTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -39,7 +41,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -48,7 +51,8 @@ public machine test_handle_map_tail_fast_path_and_compaction(
     bufs: @mutable Stage02TablesBufs
 )
     satisfies Stage02TablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let init_state: |hm|::HandleMapSliceState = |hm|::HandleMapSliceState { len: 0u64, using_open_slots: false };
     let k1: |hm|::HandleKey = |hm|::HandleKey { arena_index: 1u32, generation: 1u32 };
     let k2: |hm|::HandleKey = |hm|::HandleKey { arena_index: 2u32, generation: 1u32 };
@@ -96,8 +100,9 @@ machine insert_reverse_handles_step(
 ) -> |hm|::HandleMapSliceState
     requires remaining <= 40u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: |hm|::HandleMapSliceState = match remaining == 0u64 {
         true -> state,
         false -> {
             let item_index: u64 = remaining - 1u64;
@@ -106,7 +111,8 @@ machine insert_reverse_handles_step(
             require_true(outcome.ok && !outcome.replaced);
             insert_reverse_handles_step(rows, outcome.state, slots, item_index)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_handles_step(
@@ -119,8 +125,9 @@ machine verify_handles_step(
     requires limit <= 40u64
     requires item_index <= limit
     terminates by limit - item_index
-    crashes? Trap {
-    transition item_index == limit {
+    crashes? Trap
+{
+    match item_index == limit {
         true -> {},
         false -> {
             let key_gen1: |hm|::HandleKey = |hm|::HandleKey { arena_index: item_index as u32, generation: 1u32 };
@@ -131,14 +138,15 @@ machine verify_handles_step(
             require_true(!miss.found);
             verify_handles_step(rows, state, slots, item_index + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_handle_map_open_table_promotion(
     bufs: @mutable Stage02TablesBufs
 )
     satisfies Stage02TablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let init_state: |hm|::HandleMapSliceState = |hm|::HandleMapSliceState { len: 0u64, using_open_slots: false };
     let filled: |hm|::HandleMapSliceState = insert_reverse_handles_step(@mutable bufs.rows[..], init_state, @mutable bufs.slots[..], 32u64);
     require_true(filled.len == 32u64);
@@ -164,7 +172,8 @@ public machine test_spelled_integers_parsing_and_dedup(
     bufs: @mutable Stage02TablesBufs
 )
     satisfies Stage02TablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Non-u/i identifier ("foo") -> ignored.
     bufs.name_buf[0u64] = 102u8;
     bufs.name_buf[1u64] = 111u8;
@@ -213,7 +222,8 @@ public machine test_wired_stage02_tables_entrypoints(
     bufs: @mutable Stage02TablesBufs
 )
     satisfies Stage02TablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let k1: |hm|::HandleKey = |hm|::HandleKey { arena_index: 1u32, generation: 2u32 };
     let k2: |hm|::HandleKey = |hm|::HandleKey { arena_index: 1u32, generation: 3u32 };
     require_true(|ep|::tables_hkey_eq(k1, k1));
@@ -228,14 +238,15 @@ machine dirty_slots_loop(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         true -> {
             slots[index] = 9999u64 + ((index % 19u64) * 11u64);
             dirty_slots_loop(slots, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_reverse_slice_handles_loop(
@@ -246,8 +257,9 @@ machine insert_reverse_slice_handles_loop(
 ) -> |hm|::HandleMapSliceState
     requires remaining <= 160u64
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: |hm|::HandleMapSliceState = match remaining == 0u64 {
         true -> state,
         false -> {
             let item_index: u64 = remaining - 1u64;
@@ -256,7 +268,8 @@ machine insert_reverse_slice_handles_loop(
             require_true(outcome.ok && !outcome.replaced);
             insert_reverse_slice_handles_loop(rows, outcome.state, slots, item_index)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_slice_handles_loop(
@@ -268,8 +281,9 @@ machine verify_slice_handles_loop(
 )
     requires limit <= 160u64 && index <= limit
     terminates by limit - index
-    crashes? Trap {
-    transition index == limit {
+    crashes? Trap
+{
+    match index == limit {
         true -> {},
         false -> {
             let k_hit: |hm|::HandleKey = |hm|::HandleKey { arena_index: index as u32, generation: 1u32 };
@@ -280,7 +294,7 @@ machine verify_slice_handles_loop(
             require_true(!miss.found);
             verify_slice_handles_loop(rows, state, slots, index + 1u64, limit)
         }
-    }
+    };
 }
 
 machine build_duplicate_batch_200_loop(
@@ -288,8 +302,9 @@ machine build_duplicate_batch_200_loop(
     index: u64
 )
     requires rows.length == 200u64 && index <= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    match index < 200u64 {
         true -> {
             let key_id: u64 = match index < 100u64 {
                 true -> 99u64 - index,
@@ -306,7 +321,7 @@ machine build_duplicate_batch_200_loop(
             build_duplicate_batch_200_loop(rows, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_batch_100_loop(
@@ -317,8 +332,9 @@ machine verify_batch_100_loop(
 )
     requires index <= 100u64
     terminates by 100u64 - index
-    crashes? Trap {
-    transition index == 100u64 {
+    crashes? Trap
+{
+    match index == 100u64 {
         true -> {},
         false -> {
             let key: |hm|::HandleKey = |hm|::HandleKey { arena_index: index as u32, generation: 3u32 };
@@ -326,7 +342,7 @@ machine verify_batch_100_loop(
             require_true(outcome.found && outcome.value == 5000u64 + index);
             verify_batch_100_loop(rows, state, slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine insert_spelled_reverse_loop(
@@ -337,8 +353,9 @@ machine insert_spelled_reverse_loop(
     requires byte_length <= carriers.length && remaining <= 64u64
     ensures result <= carriers.length
     terminates by remaining
-    crashes? Trap {
-    transition remaining == 0u64 {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match remaining == 0u64 {
         true -> byte_length,
         false -> {
             let index: u64 = remaining - 1u64;
@@ -356,7 +373,8 @@ machine insert_spelled_reverse_loop(
             require_true(outcome.ok && outcome.inserted);
             insert_spelled_reverse_loop(carriers, outcome.new_len, index)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine verify_spelled_sorted_64_loop(
@@ -364,8 +382,9 @@ machine verify_spelled_sorted_64_loop(
     index: u64
 ) -> bool8
     requires carriers.length == 64u64 && index <= 64u64
-    terminates by 64u64 - index {
-    transition index == 64u64 {
+    terminates by 64u64 - index
+{
+    let outcome: bool8 = match index == 64u64 {
         true -> true,
         false -> {
             let expected_sign: u8 = match index < 32u64 {
@@ -381,14 +400,16 @@ machine verify_spelled_sorted_64_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_handle_map_and_spelled_integers_unbounded_slices(
     bufs: @mutable Stage02TablesBufs
 )
     satisfies Stage02TablesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _bufs_used: u64 = bufs.name_buf.length;
 
     // 1. HandleMap unbounded slices: 160 entries (> legacy HM_MAX_ROWS = 64) on dirty prime (197)

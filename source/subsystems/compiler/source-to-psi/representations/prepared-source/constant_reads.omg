@@ -71,14 +71,15 @@ machine zero_visited_prefix(
     expr_index: u64
 )
     requires count <= visited.length && expr_index <= count
-    terminates by count - expr_index {
-    transition expr_index < count {
+    terminates by count - expr_index
+{
+    match expr_index < count {
         false -> {},
         true -> {
             visited[expr_index] = 0u8;
             zero_visited_prefix(visited, count, expr_index + 1u64)
         }
-    }
+    };
 }
 
 // Iterative O(V + E) mark-on-push DFS check matching `is_pure_literal_initializer`
@@ -90,7 +91,7 @@ public machine is_pure_literal_initializer_with_scratch(
     stack_scratch: @mutable [u64],
     visited_scratch: @mutable [u8]
 ) -> bool8 {
-    match root < exprs.length && stack_scratch.length > 0u64 && visited_scratch.length >= exprs.length {
+    let outcome: bool8 = match root < exprs.length && stack_scratch.length > 0u64 && visited_scratch.length >= exprs.length {
         false -> false,
         true -> {
             zero_visited_prefix(visited_scratch, exprs.length, 0u64);
@@ -98,7 +99,8 @@ public machine is_pure_literal_initializer_with_scratch(
             stack_scratch[0u64] = root;
             walk(exprs, children, stack_scratch, visited_scratch, 1u64, exprs.length)
         }
-    }
+    };
+    outcome
 
     machine push_children(
         expr_count: u64,
@@ -114,8 +116,9 @@ public machine is_pure_literal_initializer_with_scratch(
         requires child_start <= children.length && child_len <= children.length - child_start && child_offset <= child_len
         requires stack_depth <= stack.length
         ensures result.next_depth <= stack.length
-        terminates by child_len - child_offset {
-        transition child_offset < child_len {
+        terminates by child_len - child_offset
+    {
+        let outcome: PushChildrenResult = match child_offset < child_len {
             false -> PushChildrenResult { ok: true, next_depth: stack_depth },
             true -> {
                 let child_id: u64 = children[child_start + child_offset];
@@ -136,7 +139,8 @@ public machine is_pure_literal_initializer_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -148,8 +152,9 @@ public machine is_pure_literal_initializer_with_scratch(
         remaining_nodes: u64
     ) -> bool8
         requires exprs.length <= visited.length && stack_depth <= stack.length
-        terminates by remaining_nodes {
-        transition stack_depth > 0u64 {
+        terminates by remaining_nodes
+    {
+        let outcome: bool8 = match stack_depth > 0u64 {
             false -> true,
             true ->
                 match remaining_nodes == 0u64 {
@@ -204,7 +209,8 @@ public machine is_pure_literal_initializer_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -215,7 +221,7 @@ public machine should_omit_constant_read_with_scratch(
     stack_scratch: @mutable [u64],
     visited_scratch: @mutable [u8]
 ) -> bool8 {
-    match !is_immutable_toolchain_build_file(desc.source_file) {
+    let outcome: bool8 = match !is_immutable_toolchain_build_file(desc.source_file) {
         true -> false,
         _ ->
             match !desc.has_evaluated_value || desc.pending_target_observation || desc.has_evaluation_entry || desc.has_evaluation_expression
@@ -223,5 +229,6 @@ public machine should_omit_constant_read_with_scratch(
                 true -> false,
                 _ -> is_pure_literal_initializer_with_scratch(exprs, children, desc.initializer_expr, stack_scratch, visited_scratch)
             }
-    }
+    };
+    outcome
 }

@@ -22,7 +22,8 @@ public trait FileSetAndPoolTests {
 public data FileSetAndPoolTestFn = machine(bufs: @mutable FileSetAndPoolTestBufs) crashes? Trap;
 
 public machine with_file_set_and_pool_bufs<const Test: FileSetAndPoolTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FileSetAndPoolTestBufs;
     Test(@mutable bufs);
 }
@@ -31,8 +32,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -45,7 +47,7 @@ machine bytes_equal(
     span: |pool|::PoolByteSpan,
     expected: @[u8]
 ) -> bool8 {
-    match span.len == expected.length && span.start <= backing.length && span.len <= backing.length - span.start {
+    transition span.len == expected.length && span.start <= backing.length && span.len <= backing.length - span.start {
         true -> cmp_loop(backing, span.start, expected, 0u64),
         _ -> false
     }
@@ -57,15 +59,17 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires start <= backing.length && expected.length <= backing.length - start && byte_index <= expected.length
-        terminates by expected.length - byte_index {
-        transition byte_index < expected.length {
+        terminates by expected.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < expected.length {
             true ->
                 match backing[start + byte_index] == expected[byte_index] {
                     true -> cmp_loop(backing, start, expected, byte_index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -73,7 +77,8 @@ public machine test_file_set_inline_and_spill_operations(
     bufs: @mutable FileSetAndPoolTestBufs
 )
     satisfies FileSetAndPoolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify spill sizing helper: 0 words needed for <=255, grows cleanly beyond 256.
     require_true(|fs|::file_set_words_needed(0u64) == 0u64);
     require_true(|fs|::file_set_words_needed(255u64) == 0u64);
@@ -156,7 +161,8 @@ public machine test_project_pool_sliding_window_and_retain_declarations(
     bufs: @mutable FileSetAndPoolTestBufs
 )
     satisfies FileSetAndPoolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Partition 512 B backing into: 128 B meta | 256 B retained | 128 B sliding stream window.
     let layout: |pool|::PoolPartitionLayout = |pool|::pool_layout_new(128u64, 256u64, 128u64);
     require_true(layout.total_bytes == 512u64);

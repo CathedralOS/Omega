@@ -8,7 +8,7 @@ public machine sort_and_dedup_entry_range_provenance(
     rows: @mutable [|ft_core|::EntryContractRangeProvenance],
     count: u64
 ) -> u64 {
-    match count <= 1u64 || count > rows.length {
+    let outcome: u64 = match count <= 1u64 || count > rows.length {
         true ->
             match count <= rows.length {
                 true -> count,
@@ -19,7 +19,8 @@ public machine sort_and_dedup_entry_range_provenance(
             drain_heap(rows, count);
             dedup_loop(rows, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         array: @mutable [|ft_core|::EntryContractRangeProvenance],
@@ -27,9 +28,10 @@ public machine sort_and_dedup_entry_range_provenance(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -54,7 +56,7 @@ public machine sort_and_dedup_entry_range_provenance(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -63,14 +65,15 @@ public machine sort_and_dedup_entry_range_provenance(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -78,8 +81,9 @@ public machine sort_and_dedup_entry_range_provenance(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft_core|::EntryContractRangeProvenance = array[0u64];
@@ -89,7 +93,7 @@ public machine sort_and_dedup_entry_range_provenance(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_loop(
@@ -99,8 +103,9 @@ public machine sort_and_dedup_entry_range_provenance(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= array.length
-        terminates by total - read_index {
-        transition read_index < total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index < total {
             true ->
                 match |ft_core|::compare_entry_range_provenance(array[read_index], array[write_index - 1u64]) != 0i8 {
                     true -> {
@@ -110,7 +115,8 @@ public machine sort_and_dedup_entry_range_provenance(
                     false -> dedup_loop(array, total, read_index + 1u64, write_index)
                 },
             false -> write_index
-        }
+        };
+        outcome
     }
 }
 
@@ -118,7 +124,7 @@ public machine sort_and_dedup_entry_order_provenance(
     rows: @mutable [|ft_core|::EntryContractOrderProvenance],
     count: u64
 ) -> u64 {
-    match count <= 1u64 || count > rows.length {
+    let outcome: u64 = match count <= 1u64 || count > rows.length {
         true ->
             match count <= rows.length {
                 true -> count,
@@ -129,7 +135,8 @@ public machine sort_and_dedup_entry_order_provenance(
             drain_heap(rows, count);
             dedup_loop(rows, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         array: @mutable [|ft_core|::EntryContractOrderProvenance],
@@ -137,9 +144,10 @@ public machine sort_and_dedup_entry_order_provenance(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -164,7 +172,7 @@ public machine sort_and_dedup_entry_order_provenance(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -173,14 +181,15 @@ public machine sort_and_dedup_entry_order_provenance(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -188,8 +197,9 @@ public machine sort_and_dedup_entry_order_provenance(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft_core|::EntryContractOrderProvenance = array[0u64];
@@ -199,7 +209,7 @@ public machine sort_and_dedup_entry_order_provenance(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_loop(
@@ -209,8 +219,9 @@ public machine sort_and_dedup_entry_order_provenance(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= array.length
-        terminates by total - read_index {
-        transition read_index < total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index < total {
             true ->
                 match |ft_core|::compare_entry_order_provenance(array[read_index], array[write_index - 1u64]) != 0i8 {
                     true -> {
@@ -220,7 +231,8 @@ public machine sort_and_dedup_entry_order_provenance(
                     false -> dedup_loop(array, total, read_index + 1u64, write_index)
                 },
             false -> write_index
-        }
+        };
+        outcome
     }
 }
 
@@ -228,7 +240,7 @@ public machine sort_and_dedup_sealed_site_facts(
     facts: @mutable [|ft_core|::SealedSiteFact],
     count: u64
 ) -> u64 {
-    match count <= 1u64 || count > facts.length {
+    let outcome: u64 = match count <= 1u64 || count > facts.length {
         true ->
             match count <= facts.length {
                 true -> count,
@@ -239,7 +251,8 @@ public machine sort_and_dedup_sealed_site_facts(
             drain_heap(facts, count);
             dedup_loop(facts, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         array: @mutable [|ft_core|::SealedSiteFact],
@@ -247,9 +260,10 @@ public machine sort_and_dedup_sealed_site_facts(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -274,7 +288,7 @@ public machine sort_and_dedup_sealed_site_facts(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -283,14 +297,15 @@ public machine sort_and_dedup_sealed_site_facts(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -298,8 +313,9 @@ public machine sort_and_dedup_sealed_site_facts(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft_core|::SealedSiteFact = array[0u64];
@@ -309,7 +325,7 @@ public machine sort_and_dedup_sealed_site_facts(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_loop(
@@ -319,8 +335,9 @@ public machine sort_and_dedup_sealed_site_facts(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= array.length
-        terminates by total - read_index {
-        transition read_index < total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index < total {
             true ->
                 match |ft_core|::compare_sealed_site_fact(array[read_index], array[write_index - 1u64]) != 0i8 {
                     true -> {
@@ -330,7 +347,8 @@ public machine sort_and_dedup_sealed_site_facts(
                     false -> dedup_loop(array, total, read_index + 1u64, write_index)
                 },
             false -> write_index
-        }
+        };
+        outcome
     }
 }
 
@@ -344,7 +362,7 @@ public machine sort_sealed_index_orders(
             drain_heap(orders, count);
         },
         false -> {}
-    }
+    };
 
     machine sift_down(
         array: @mutable [|vr|::SealedIndexOrder],
@@ -352,9 +370,10 @@ public machine sort_sealed_index_orders(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -379,7 +398,7 @@ public machine sort_sealed_index_orders(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -388,14 +407,15 @@ public machine sort_sealed_index_orders(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -403,8 +423,9 @@ public machine sort_sealed_index_orders(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |vr|::SealedIndexOrder = array[0u64];
@@ -414,7 +435,7 @@ public machine sort_sealed_index_orders(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -422,7 +443,7 @@ public machine sort_and_dedup_subjects(
     subjects: @mutable [|ft|::FactSubjectIdentity],
     count: u64
 ) -> u64 {
-    match count <= 1u64 || count > subjects.length {
+    let outcome: u64 = match count <= 1u64 || count > subjects.length {
         true ->
             match count <= subjects.length {
                 true -> count,
@@ -433,7 +454,8 @@ public machine sort_and_dedup_subjects(
             drain_heap(subjects, count);
             dedup_loop(subjects, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         array: @mutable [|ft|::FactSubjectIdentity],
@@ -441,9 +463,10 @@ public machine sort_and_dedup_subjects(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -468,7 +491,7 @@ public machine sort_and_dedup_subjects(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -477,14 +500,15 @@ public machine sort_and_dedup_subjects(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -492,8 +516,9 @@ public machine sort_and_dedup_subjects(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft|::FactSubjectIdentity = array[0u64];
@@ -503,7 +528,7 @@ public machine sort_and_dedup_subjects(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_loop(
@@ -513,8 +538,9 @@ public machine sort_and_dedup_subjects(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= array.length
-        terminates by total - read_index {
-        transition read_index < total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index < total {
             true ->
                 match |ft_core|::compare_subject(array[read_index], array[write_index - 1u64]) != 0i8 {
                     true -> {
@@ -524,7 +550,8 @@ public machine sort_and_dedup_subjects(
                     false -> dedup_loop(array, total, read_index + 1u64, write_index)
                 },
             false -> write_index
-        }
+        };
+        outcome
     }
 }
 
@@ -532,7 +559,7 @@ public machine sort_and_dedup_retained_proofs(
     proofs: @mutable [|ft_core|::RetainedProofIdentity],
     count: u64
 ) -> u64 {
-    match count <= 1u64 || count > proofs.length {
+    let outcome: u64 = match count <= 1u64 || count > proofs.length {
         true ->
             match count <= proofs.length {
                 true -> count,
@@ -543,7 +570,8 @@ public machine sort_and_dedup_retained_proofs(
             drain_heap(proofs, count);
             dedup_loop(proofs, count, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 
     machine sift_down(
         array: @mutable [|ft_core|::RetainedProofIdentity],
@@ -551,9 +579,10 @@ public machine sort_and_dedup_retained_proofs(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -578,7 +607,7 @@ public machine sort_and_dedup_retained_proofs(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -587,14 +616,15 @@ public machine sort_and_dedup_retained_proofs(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -602,8 +632,9 @@ public machine sort_and_dedup_retained_proofs(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft_core|::RetainedProofIdentity = array[0u64];
@@ -613,7 +644,7 @@ public machine sort_and_dedup_retained_proofs(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine dedup_loop(
@@ -623,8 +654,9 @@ public machine sort_and_dedup_retained_proofs(
         write_index: u64
     ) -> u64
         requires write_index > 0u64 && write_index <= read_index && read_index <= total && total <= array.length
-        terminates by total - read_index {
-        transition read_index < total {
+        terminates by total - read_index
+    {
+        let outcome: u64 = match read_index < total {
             true ->
                 match |ft_core|::compare_retained_proof(array[read_index], array[write_index - 1u64]) != 0i8 {
                     true -> {
@@ -634,7 +666,8 @@ public machine sort_and_dedup_retained_proofs(
                     false -> dedup_loop(array, total, read_index + 1u64, write_index)
                 },
             false -> write_index
-        }
+        };
+        outcome
     }
 }
 
@@ -648,7 +681,7 @@ machine sort_pending_batches(
             drain_heap(batches, count);
         },
         false -> {}
-    }
+    };
 
     machine sift_down(
         array: @mutable [|ft_core|::PendingCarrierBatch],
@@ -656,9 +689,10 @@ machine sort_pending_batches(
         heap_len: u64
     )
         requires root < heap_len && heap_len <= array.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             false -> {},
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -683,7 +717,7 @@ machine sort_pending_batches(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -692,14 +726,15 @@ machine sort_pending_batches(
         next_pos: u64
     )
         requires heap_len <= array.length && next_pos <= heap_len
-        terminates by next_pos {
-        transition next_pos > 0u64 {
+        terminates by next_pos
+    {
+        match next_pos > 0u64 {
             true -> {
                 sift_down(array, next_pos - 1u64, heap_len);
                 build_heap(array, heap_len, next_pos - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine drain_heap(
@@ -707,8 +742,9 @@ machine sort_pending_batches(
         heap_len: u64
     )
         requires heap_len <= array.length
-        terminates by heap_len {
-        transition heap_len > 1u64 {
+        terminates by heap_len
+    {
+        match heap_len > 1u64 {
             true -> {
                 let last: u64 = heap_len - 1u64;
                 let temporary: |ft_core|::PendingCarrierBatch = array[0u64];
@@ -718,7 +754,7 @@ machine sort_pending_batches(
                 drain_heap(array, last)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -736,8 +772,9 @@ public machine find_sorted_subject(
         span: u64
     ) -> u64
         requires low_index <= array.length && span <= array.length - low_index
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -758,7 +795,8 @@ public machine find_sorted_subject(
                 }
             },
             false -> array.length
-        }
+        };
+        outcome
     }
 }
 
@@ -778,7 +816,7 @@ public machine merge_carrier_origin_batches(
     scratch_subjects: @mutable [|ft|::FactSubjectIdentity],
     scratch_proofs: @mutable [|ft_core|::RetainedProofIdentity]
 ) -> |ft_core|::CarrierMergeResult {
-    match batch_count > pending_batches.length {
+    let outcome: |ft_core|::CarrierMergeResult = match batch_count > pending_batches.length {
         true -> |ft_core|::CarrierMergeResult {
                 ok: false,
                 entry_count: 0u64,
@@ -822,7 +860,8 @@ public machine merge_carrier_origin_batches(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine find_group_end(
         batches: @[|ft_core|::PendingCarrierBatch],
@@ -833,8 +872,13 @@ public machine merge_carrier_origin_batches(
     ) -> u64
         requires cursor <= total && total <= batches.length
         ensures result >= cursor && result <= total
-        terminates by total - cursor {
-        transition cursor < total && batches[cursor].machine_id == group_machine && |ft_core|::physical_carrier_eq(batches[cursor].carrier, group_carrier) {
+        terminates by total - cursor
+    {
+        let selected_branch: bool8 = cursor < total && batches[cursor].machine_id == group_machine && |ft_core|::physical_carrier_eq(
+            batches[cursor].carrier,
+            group_carrier
+        );
+        transition selected_branch {
             true -> find_group_end(batches, total, cursor + 1u64, group_machine, group_carrier),
             false -> cursor
         }
@@ -850,8 +894,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires src_start <= src_pos && src_pos <= src_end && src_end <= source.length
-        terminates by src_end - src_pos {
-        transition src_pos < src_end && $ok_flag {
+        terminates by src_end - src_pos
+    {
+        match src_pos < src_end && $ok_flag {
             true ->
                 match $dst_count < destination.length {
                     true -> {
@@ -864,7 +909,7 @@ public machine merge_carrier_origin_batches(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     machine collect_group_subjects(
@@ -877,8 +922,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires group_cursor <= group_end && group_end <= batches.length
-        terminates by group_end - group_cursor {
-        transition group_cursor < group_end && $ok_flag {
+        terminates by group_end - group_cursor
+    {
+        match group_cursor < group_end && $ok_flag {
             true -> {
                 let batch: |ft_core|::PendingCarrierBatch = batches[group_cursor];
                 let span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
@@ -894,7 +940,7 @@ public machine merge_carrier_origin_batches(
                 collect_group_subjects(batches, group_cursor + 1u64, group_end, raw_subjs, scratch_subjs, merged_count, ok_flag)
             },
             false -> {}
-        }
+        };
     }
 
     machine remap_batch_proofs(
@@ -910,8 +956,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires proof_start <= proof_pos && proof_pos <= proof_end && proof_end <= raw_prfs.length
-        terminates by proof_end - proof_pos {
-        transition proof_pos < proof_end && $ok_flag {
+        terminates by proof_end - proof_pos
+    {
+        match proof_pos < proof_end && $ok_flag {
             true -> {
                 let original_proof: |ft_core|::RetainedProofIdentity = raw_prfs[proof_pos];
                 let remapped_index: u32 = match original_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID {
@@ -971,7 +1018,7 @@ public machine merge_carrier_origin_batches(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine collect_group_proofs(
@@ -986,8 +1033,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires group_cursor <= group_end && group_end <= batches.length
-        terminates by group_end - group_cursor {
-        transition group_cursor < group_end && $ok_flag {
+        terminates by group_end - group_cursor
+    {
+        match group_cursor < group_end && $ok_flag {
             true -> {
                 let batch: |ft_core|::PendingCarrierBatch = batches[group_cursor];
                 let p_span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
@@ -1015,7 +1063,7 @@ public machine merge_carrier_origin_batches(
                 collect_group_proofs(batches, group_cursor + 1u64, group_end, raw_subjs, raw_prfs, merged_subjs, scratch_prfs, merged_proof_count, ok_flag)
             },
             false -> {}
-        }
+        };
     }
 
     machine append_subjects_to_arena(
@@ -1027,8 +1075,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires src_pos <= src_len && src_len <= source.length
-        terminates by src_len - src_pos {
-        transition src_pos < src_len && $ok_flag {
+        terminates by src_len - src_pos
+    {
+        match src_pos < src_len && $ok_flag {
             true ->
                 match $dst_count < destination.length {
                     true -> {
@@ -1041,7 +1090,7 @@ public machine merge_carrier_origin_batches(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     machine append_proofs_to_arena(
@@ -1053,8 +1102,9 @@ public machine merge_carrier_origin_batches(
         ok_flag: @mutable bool8
     )
         requires src_pos <= src_len && src_len <= source.length
-        terminates by src_len - src_pos {
-        transition src_pos < src_len && $ok_flag {
+        terminates by src_len - src_pos
+    {
+        match src_pos < src_len && $ok_flag {
             true ->
                 match $dst_count < destination.length {
                     true -> {
@@ -1067,7 +1117,7 @@ public machine merge_carrier_origin_batches(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     machine process_one_group(
@@ -1086,7 +1136,8 @@ public machine merge_carrier_origin_batches(
         subject_cnt: @mutable u64,
         proof_cnt: @mutable u64
     )
-        requires group_start < group_end && group_end <= batches.length {
+        requires group_start < group_end && group_end <= batches.length
+    {
         let group_machine: u64 = batches[group_start].machine_id;
         let group_carrier: |ft_core|::PhysicalCarrier = batches[group_start].carrier;
         mutable merged_subj_count: u64 = 0u64;
@@ -1135,7 +1186,7 @@ public machine merge_carrier_origin_batches(
             false -> {
                 $ok_flag = false;
             }
-        }
+        };
     }
 
     machine group_loop(
@@ -1155,8 +1206,9 @@ public machine merge_carrier_origin_batches(
         proof_cnt: @mutable u64
     )
         requires cursor <= total && total <= batches.length
-        terminates by total - cursor {
-        transition cursor < total && $ok_flag {
+        terminates by total - cursor
+    {
+        match cursor < total && $ok_flag {
             true -> {
                 let next_end: u64 = find_group_end(batches, total, cursor + 1u64, batches[cursor].machine_id, batches[cursor].carrier);
                 process_one_group(
@@ -1193,7 +1245,7 @@ public machine merge_carrier_origin_batches(
                 )
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1208,7 +1260,7 @@ public machine entry_range_provenance_span(
 ) -> |ft_core|::TableIndexSpan {
     let start: u64 = lower_bound(rows, machine_id, value_id, 0u64, rows.length);
     let end: u64 = upper_bound(rows, machine_id, value_id, start, rows.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1222,8 +1274,9 @@ public machine entry_range_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1241,7 +1294,8 @@ public machine entry_range_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1253,8 +1307,9 @@ public machine entry_range_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1271,7 +1326,8 @@ public machine entry_range_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1281,7 +1337,7 @@ public machine machine_entry_range_provenance_span(
 ) -> |ft_core|::TableIndexSpan {
     let start: u64 = lower_bound(rows, machine_id, 0u64, rows.length);
     let end: u64 = upper_bound(rows, machine_id, start, rows.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1294,8 +1350,9 @@ public machine machine_entry_range_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1311,7 +1368,8 @@ public machine machine_entry_range_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1322,8 +1380,9 @@ public machine machine_entry_range_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1339,7 +1398,8 @@ public machine machine_entry_range_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1359,7 +1419,7 @@ public machine entry_order_provenance_span(
     };
     let start: u64 = lower_bound(rows, machine_id, canonical_left, canonical_right, 0u64, rows.length);
     let end: u64 = upper_bound(rows, machine_id, canonical_left, canonical_right, start, rows.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1374,8 +1434,9 @@ public machine entry_order_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1394,7 +1455,8 @@ public machine entry_order_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1407,8 +1469,9 @@ public machine entry_order_provenance_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1425,7 +1488,8 @@ public machine entry_order_provenance_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1435,7 +1499,7 @@ public machine sealed_site_facts_span(
 ) -> |ft_core|::TableIndexSpan {
     let start: u64 = lower_bound(facts, machine_id, 0u64, facts.length);
     let end: u64 = upper_bound(facts, machine_id, start, facts.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1448,8 +1512,9 @@ public machine sealed_site_facts_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1465,7 +1530,8 @@ public machine sealed_site_facts_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1476,8 +1542,9 @@ public machine sealed_site_facts_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1493,7 +1560,8 @@ public machine sealed_site_facts_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1503,7 +1571,7 @@ public machine sealed_index_orders_span(
 ) -> |ft_core|::TableIndexSpan {
     let start: u64 = lower_bound(orders, machine_id, 0u64, orders.length);
     let end: u64 = upper_bound(orders, machine_id, start, orders.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1516,8 +1584,9 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1533,7 +1602,8 @@ public machine sealed_index_orders_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1544,8 +1614,9 @@ public machine sealed_index_orders_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1561,7 +1632,8 @@ public machine sealed_index_orders_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1580,8 +1652,9 @@ public machine find_carrier_entry(
         span: u64
     ) -> |ft_core|::CarrierEntryLookup
         requires low <= array.length && span <= array.length - low
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: |ft_core|::CarrierEntryLookup = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1607,7 +1680,8 @@ public machine find_carrier_entry(
                 }
             },
             false -> |ft_core|::CarrierEntryLookup { found: false, entry_index: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1617,7 +1691,7 @@ public machine machine_carrier_entries_span(
 ) -> |ft_core|::TableIndexSpan {
     let start: u64 = lower_bound(entries, machine_id, 0u64, entries.length);
     let end: u64 = upper_bound(entries, machine_id, start, entries.length - start);
-    match start <= end {
+    transition start <= end {
         true -> |ft_core|::TableIndexSpan { start: start, count: end - start },
         false -> |ft_core|::TableIndexSpan { start: start, count: 0u64 }
     }
@@ -1630,8 +1704,9 @@ public machine machine_carrier_entries_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1647,7 +1722,8 @@ public machine machine_carrier_entries_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 
     machine upper_bound(
@@ -1658,8 +1734,9 @@ public machine machine_carrier_entries_span(
     ) -> u64
         requires low <= array.length && span <= array.length - low
         ensures result <= array.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
@@ -1675,7 +1752,8 @@ public machine machine_carrier_entries_span(
                 }
             },
             false -> low
-        }
+        };
+        outcome
     }
 }
 
@@ -1693,7 +1771,7 @@ public machine verify_table_canonical_identities(
     carrier_proofs: @[|ft_core|::RetainedProofIdentity]
 ) -> |ft_core|::FactTransportIntegrityError {
     let range_err: |ft_core|::FactTransportIntegrityError = check_ranges(encoder, entry_ranges, 0u64);
-    match range_err.kind != |ft_core|::INTEGRITY_OK {
+    let outcome: |ft_core|::FactTransportIntegrityError = match range_err.kind != |ft_core|::INTEGRITY_OK {
         true -> range_err,
         false -> {
             let order_err: |ft_core|::FactTransportIntegrityError = check_orders(encoder, entry_orders, 0u64);
@@ -1708,7 +1786,8 @@ public machine verify_table_canonical_identities(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_ranges(
         enc: @mutable |dde|::DomainDigestEncoder,
@@ -1716,8 +1795,9 @@ public machine verify_table_canonical_identities(
         row_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match row_index < rows.length {
             true -> {
                 let row: |ft_core|::EntryContractRangeProvenance = rows[row_index];
                 match |ft_core|::entry_range_provenance_has_canonical_identity(enc, row) {
@@ -1734,7 +1814,8 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_orders(
@@ -1743,8 +1824,9 @@ public machine verify_table_canonical_identities(
         row_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match row_index < rows.length {
             true -> {
                 let row: |ft_core|::EntryContractOrderProvenance = rows[row_index];
                 match |ft_core|::entry_order_provenance_has_canonical_identity(enc, row) {
@@ -1761,7 +1843,8 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_sites(
@@ -1769,8 +1852,9 @@ public machine verify_table_canonical_identities(
         site_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires site_index <= facts.length
-        terminates by facts.length - site_index {
-        transition site_index < facts.length {
+        terminates by facts.length - site_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match site_index < facts.length {
             true -> {
                 let site_fact: |ft_core|::SealedSiteFact = facts[site_index];
                 let invalid: bool8 = |ft_core|::digest_is_zero(@site_fact.accepted_fact[..]) || site_fact.owner.kind > |ft_core|::SEALED_OWNER_TERMINATOR
@@ -1790,7 +1874,8 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_carrier_subjects(
@@ -1800,8 +1885,9 @@ public machine verify_table_canonical_identities(
         end: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires position <= end && end <= all_subjects.length
-        terminates by end - position {
-        transition position < end {
+        terminates by end - position
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match position < end {
             true -> {
                 let subj: |ft|::FactSubjectIdentity = all_subjects[position];
                 match !|ft|::subject_is_valid_coordinate(subj) || |ft|::subject_is_multi(subj) {
@@ -1810,21 +1896,23 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine proof_disposition_is_valid(
         disposition: |ft|::BoundaryDisposition,
         expected_carrier_id: u32
     ) -> bool8 {
-        match disposition.kind {
+        let outcome: bool8 = match disposition.kind {
             0u8 -> true,
             1u8 -> |ft|::subject_is_valid_coordinate(disposition.new_subject) && !|ft|::subject_is_multi(disposition.new_subject),
             2u8 -> disposition.site != |ft|::UNASSIGNED_SITE_ID,
             3u8 -> disposition.site != |ft|::UNASSIGNED_SITE_ID,
             4u8 -> disposition.physical_carrier == expected_carrier_id,
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine check_carrier_proofs(
@@ -1836,8 +1924,9 @@ public machine verify_table_canonical_identities(
         end: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires position <= end && end <= all_proofs.length
-        terminates by end - position {
-        transition position < end {
+        terminates by end - position
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match position < end {
             true -> {
                 let proof: |ft_core|::RetainedProofIdentity = all_proofs[position];
                 let valid_subject_index: bool8 = proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID || (proof.subject_index as u64) < subject_count;
@@ -1856,7 +1945,8 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_one_carrier(
@@ -1865,7 +1955,7 @@ public machine verify_table_canonical_identities(
         all_proofs: @[|ft_core|::RetainedProofIdentity]
     ) -> |ft_core|::FactTransportIntegrityError {
         let expected_carrier_id: u32 = |ft_core|::physical_carrier_encoded_id(entry.carrier);
-        match expected_carrier_id == |ft|::UNASSIGNED_CARRIER_ID {
+        let outcome: |ft_core|::FactTransportIntegrityError = match expected_carrier_id == |ft|::UNASSIGNED_CARRIER_ID {
             true ->
                 |ft_core|::integrity_err(
                     |ft_core|::INTEGRITY_ERR_INVALID_PHYSICAL_CARRIER_HANDLE,
@@ -1936,7 +2026,8 @@ public machine verify_table_canonical_identities(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_carriers(
@@ -1946,8 +2037,9 @@ public machine verify_table_canonical_identities(
         entry_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match entry_index < entries.length {
             true -> {
                 let error: |ft_core|::FactTransportIntegrityError = check_one_carrier(entries[entry_index], all_subjects, all_proofs);
                 match error.kind != |ft_core|::INTEGRITY_OK {
@@ -1956,7 +2048,8 @@ public machine verify_table_canonical_identities(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 }
 
@@ -1972,7 +2065,7 @@ public machine verify_proved_ranges_transport_integrity(
     carrier_subjects: @[|ft|::FactSubjectIdentity],
     carrier_proofs: @[|ft_core|::RetainedProofIdentity]
 ) -> |ft_core|::FactTransportIntegrityError {
-    match proved_ranges.count > rows.length {
+    let outcome: |ft_core|::FactTransportIntegrityError = match proved_ranges.count > rows.length {
         true ->
             |ft_core|::integrity_err(
                 |ft_core|::INTEGRITY_ERR_CAPACITY_EXCEEDED,
@@ -2014,7 +2107,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_dup_machines(
         rows: @[|vr|::MachineRangesRow],
@@ -2022,8 +2116,9 @@ public machine verify_proved_ranges_transport_integrity(
         machine_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires limit <= rows.length && machine_index >= 1u64 && machine_index <= limit
-        terminates by limit - machine_index {
-        transition machine_index < limit {
+        terminates by limit - machine_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match machine_index < limit {
             true ->
                 match rows[machine_index - 1u64].machine_id == rows[machine_index].machine_id {
                     true ->
@@ -2050,7 +2145,8 @@ public machine verify_proved_ranges_transport_integrity(
                         }
                 },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_machine_params(
@@ -2060,8 +2156,9 @@ public machine verify_proved_ranges_transport_integrity(
         param_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires param_limit <= |vr|::VR_MAX_PARAMS && param_index <= param_limit
-        terminates by param_limit - param_index {
-        transition param_index < param_limit {
+        terminates by param_limit - param_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match param_index < param_limit {
             true -> {
                 let entry: |vr|::ParamRangeEntry = m_ranges.params[param_index];
                 let is_dup: bool8 = match param_index > 0u64 {
@@ -2110,7 +2207,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_machines(
@@ -2119,8 +2217,9 @@ public machine verify_proved_ranges_transport_integrity(
         machine_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires limit <= rows.length && machine_index <= limit
-        terminates by limit - machine_index {
-        transition machine_index < limit {
+        terminates by limit - machine_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match machine_index < limit {
             true -> {
                 let row: |vr|::MachineRangesRow = rows[machine_index];
                 match row.ranges.param_count > |vr|::VR_MAX_PARAMS {
@@ -2155,7 +2254,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 
     machine check_sealed_index_orders(
@@ -2163,8 +2263,9 @@ public machine verify_proved_ranges_transport_integrity(
         order_index: u64
     ) -> |ft_core|::FactTransportIntegrityError
         requires order_index <= orders.length
-        terminates by orders.length - order_index {
-        transition order_index < orders.length {
+        terminates by orders.length - order_index
+    {
+        let outcome: |ft_core|::FactTransportIntegrityError = match order_index < orders.length {
             true -> {
                 let order: |vr|::SealedIndexOrder = orders[order_index];
                 match |ft_core|::digest_is_zero(@order.accepted_fact[..]) || order.index_value_id == order.length_value_id {
@@ -2181,7 +2282,8 @@ public machine verify_proved_ranges_transport_integrity(
                 }
             },
             false -> |ft_core|::integrity_ok()
-        }
+        };
+        outcome
     }
 }
 

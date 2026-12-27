@@ -14,8 +14,9 @@ machine validate_specializations_loop(
 ) -> u8
     reaches none
     requires receipt_index <= specializations.length
-    terminates by specializations.length - receipt_index {
-    transition receipt_index < specializations.length {
+    terminates by specializations.length - receipt_index
+{
+    let outcome: u8 = match receipt_index < specializations.length {
         false -> |demanded|::DEMAND_OK,
         true -> {
             let receipt: |demanded|::SpecializationReceiptRecord = specializations[receipt_index];
@@ -47,7 +48,8 @@ machine validate_specializations_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine generic_methods_has_template_loop(
@@ -57,15 +59,17 @@ machine generic_methods_has_template_loop(
 ) -> bool8
     reaches none
     requires entry_index <= generic_methods.length
-    terminates by generic_methods.length - entry_index {
-    transition entry_index < generic_methods.length {
+    terminates by generic_methods.length - entry_index
+{
+    let outcome: bool8 = match entry_index < generic_methods.length {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(generic_methods[entry_index].target_symbol, template_symbol) {
                 true -> true,
                 false -> generic_methods_has_template_loop(generic_methods, template_symbol, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine generic_methods_has_pair_loop(
@@ -76,8 +80,9 @@ machine generic_methods_has_pair_loop(
 ) -> bool8
     reaches none
     requires entry_index <= generic_methods.length
-    terminates by generic_methods.length - entry_index {
-    transition entry_index < generic_methods.length {
+    terminates by generic_methods.length - entry_index
+{
+    let outcome: bool8 = match entry_index < generic_methods.length {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(generic_methods[entry_index].key_symbol, requirement_template) && |reflection|::symbol_key_equal(
@@ -87,7 +92,8 @@ machine generic_methods_has_pair_loop(
                 true -> true,
                 false -> generic_methods_has_pair_loop(generic_methods, requirement_template, template_symbol, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine push_matching_pairs_loop(
@@ -100,8 +106,9 @@ machine push_matching_pairs_loop(
 )
     reaches none
     requires pair_count <= pairs.length && entry_index <= pair_count
-    terminates by pair_count - entry_index {
-    transition entry_index < pair_count {
+    terminates by pair_count - entry_index
+{
+    match entry_index < pair_count {
         false -> {},
         true -> {
             match |reflection|::symbol_key_equal(pairs[entry_index].key_symbol, trigger_symbol) {
@@ -112,7 +119,7 @@ machine push_matching_pairs_loop(
             };
             push_matching_pairs_loop(pairs, pair_count, trigger_symbol, entry_index + 1u64, pending_roots, pending_count)
         }
-    }
+    };
 }
 
 machine find_dependency_row_loop(
@@ -123,15 +130,17 @@ machine find_dependency_row_loop(
     reaches none
     requires row_index <= dependency_rows.length
     ensures result <= dependency_rows.length
-    terminates by dependency_rows.length - row_index {
-    transition row_index < dependency_rows.length {
+    terminates by dependency_rows.length - row_index
+{
+    let outcome: u64 = match row_index < dependency_rows.length {
         false -> dependency_rows.length,
         true ->
             match |reflection|::symbol_key_equal(dependency_rows[row_index].declaration_symbol, target_symbol) {
                 true -> row_index,
                 false -> find_dependency_row_loop(dependency_rows, target_symbol, row_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine symbol_slice_contains_loop(
@@ -144,15 +153,17 @@ machine symbol_slice_contains_loop(
     reaches none
     requires range_start <= symbols.length && range_length <= symbols.length - range_start
     requires offset <= range_length
-    terminates by range_length - offset {
-    transition offset < range_length {
+    terminates by range_length - offset
+{
+    let outcome: bool8 = match offset < range_length {
         false -> false,
         true ->
             match |reflection|::symbol_key_equal(symbols[range_start + offset], target_symbol) {
                 true -> true,
                 false -> symbol_slice_contains_loop(symbols, range_start, range_length, offset + 1u64, target_symbol)
             }
-    }
+    };
+    outcome
 }
 
 machine push_non_described_edges_loop(
@@ -169,8 +180,9 @@ machine push_non_described_edges_loop(
     requires edges_start <= dependency_edge_pool.length && edges_length <= dependency_edge_pool.length - edges_start
     requires only_described_start <= dependency_edge_pool.length && only_described_length <= dependency_edge_pool.length - only_described_start
     requires edge_offset <= edges_length
-    terminates by edges_length - edge_offset {
-    transition edge_offset < edges_length {
+    terminates by edges_length - edge_offset
+{
+    match edge_offset < edges_length {
         false -> {},
         true -> {
             let edge_symbol: |reflection|::SymbolKey = dependency_edge_pool[edges_start + edge_offset];
@@ -204,7 +216,7 @@ machine push_non_described_edges_loop(
                 pending_count
             )
         }
-    }
+    };
 }
 
 machine transitive_reachability_loop(
@@ -273,8 +285,9 @@ machine transitive_reachability_loop(
     reaches none
     requires specialized_count <= specialized_calls.length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by remaining_steps {
-    transition $pending_count > 0u64 && remaining_steps > 0u64 {
+    terminates by remaining_steps
+{
+    match $pending_count > 0u64 && remaining_steps > 0u64 {
         false -> {},
         true -> {
             let popped_index: u64 = $pending_count - 1u64;
@@ -509,7 +522,7 @@ machine transitive_reachability_loop(
                 remaining_steps - 1u64
             )
         }
-    }
+    };
 }
 
 machine collect_demanded_handles_loop(
@@ -524,8 +537,9 @@ machine collect_demanded_handles_loop(
     requires candidate_position <= candidate_count
     requires output_count <= output_handles.length
     ensures result.demanded_count <= output_handles.length
-    terminates by candidate_count - candidate_position {
-    transition candidate_position < candidate_count {
+    terminates by candidate_count - candidate_position
+{
+    let outcome: |demanded|::DemandOutcome = match candidate_position < candidate_count {
         false -> |demanded|::DemandOutcome { status: |demanded|::DEMAND_OK, demanded_count: output_count },
         true ->
             match candidates[candidate_position].demanded {
@@ -542,5 +556,6 @@ machine collect_demanded_handles_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

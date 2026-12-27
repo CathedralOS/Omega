@@ -19,7 +19,8 @@ public trait StructuralCopyObserveTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -72,7 +73,8 @@ machine window(
 
 public machine test_byte_carrier_record_decode()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u64; 8] = [0, 0, 2, 1, 3, 2, 9, 0];
     mutable fields: [|br|::ByteRecordLeaf; 3] = [
         field(11, 0, 2, 65535),
@@ -111,7 +113,8 @@ public machine test_byte_carrier_record_decode()
 
 public machine test_implicit_zero_checks_declarations()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u64; 0] = [];
     mutable fields: [|br|::ByteRecordLeaf; 2] = [field(1, 0, 4, 100), field(2, 4, 4, 200)];
     mutable reqs: [|dr|::DecodedRequirementRow; 1] = [|dr|::DecodedRequirementRow { cmp_op: |dr|::CMP_LT, lhs: operand(1), rhs: operand(2) }];
@@ -134,7 +137,8 @@ public machine test_implicit_zero_checks_declarations()
 
 public machine test_wide_fields_atomic_reads_and_padding()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let high: u128 = (1u128 <<% 127u64) | 4660u128;
     mutable bytes: [u64; 35];
     bytes[0] = 256;
@@ -207,7 +211,8 @@ machine copy_types(
 
 public machine test_leaf_copy_and_range_referents()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|lc|::validate_leaf_copy_header(false, |lc|::MULT_UNRESTRICTED, false, false, false) == |lc|::COPY_OK);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, false, false, false) == |lc|::COPY_AFFINE_CASE_FORBIDDEN);
     assert_true(|lc|::validate_leaf_copy_header(true, |lc|::MULT_AFFINE, true, false, false) == |lc|::COPY_OK);
@@ -248,7 +253,8 @@ public machine test_leaf_copy_and_range_referents()
 
 public machine test_structural_observations_and_byte_seq_read()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Empty referent/backing tables route directly to scalar field storage.
     assert_true(|obs|::select_observation_route(false, false, false, false) == |obs|::ROUTE_SCALAR_FIELD);
     assert_true(|obs|::select_observation_route(false, false, true, false) == |obs|::ROUTE_BYTE_REGION);
@@ -279,7 +285,8 @@ machine runtime_place(
 
 public machine test_sparse_owners_select_nearest_live_ancestor()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|sp|::StructuralTypeRow; 3] = [
         |sp|::StructuralTypeRow {
             type_id: 10,
@@ -366,7 +373,8 @@ public machine test_sparse_owners_select_nearest_live_ancestor()
 
 public machine test_resolve_owner_beyond_eight_rows_and_steps()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable owners: [|obs|::OwnerStorageRow; 16];
     mutable steps: [|sp|::PathSegment; 16];
     populate(@mutable owners[..], @mutable steps[..], 0);
@@ -383,8 +391,9 @@ public machine test_resolve_owner_beyond_eight_rows_and_steps()
         index: u64
     )
         requires index <= owners.length && owners.length == steps.length && owners.length == 16
-        terminates by owners.length - index {
-        transition {
+        terminates by owners.length - index
+    {
+        match {
             index == owners.length -> {},
             _ -> {
                 steps[index] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: index, .. };
@@ -394,13 +403,14 @@ public machine test_resolve_owner_beyond_eight_rows_and_steps()
                 };
                 populate(owners, steps, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_byte_reads_validate_only_the_requested_window()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u64; 16];
     bytes[0u64] = 256u64;
     bytes[1u64] = 255u64;
@@ -418,7 +428,8 @@ public machine test_byte_reads_validate_only_the_requested_window()
 
 public machine test_byte_region_projection_and_anchor_agreement()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let non_region_anchor: |brp|::ByteRegionAnchor = |brp|::ByteRegionAnchor {
         has_byte_region: false,
         opaque_identity: 10u64,
@@ -531,7 +542,8 @@ public machine test_byte_region_projection_and_anchor_agreement()
 
 public machine test_structural_copy_layout_and_observation_bounds()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // byte_record: layout bounds fit positive + fail-closed overflow.
     assert_true(|br|::layout_fits_at(4u64, 8u64, 16u64));
     assert_true(!|br|::layout_fits_at(12u64, 8u64, 16u64));
@@ -580,8 +592,9 @@ machine populate_eight_fields_and_bytes(
     requires field_count == 8u64
     requires bytes.length >= 40u64
     requires fields.length >= 8u64
-    terminates by field_count - field_index {
-    transition field_index < field_count {
+    terminates by field_count - field_index
+{
+    match field_index < field_count {
         false -> {},
         true -> {
             let offset: u64 = field_index * 4u64;
@@ -600,7 +613,7 @@ machine populate_eight_fields_and_bytes(
             };
             populate_eight_fields_and_bytes(bytes, fields, field_index + 1u64, field_count)
         }
-    }
+    };
 }
 
 machine populate_sorted_referents(
@@ -608,8 +621,9 @@ machine populate_sorted_referents(
     index: u64
 )
     requires rows.length == 16 && index <= 16
-    terminates by 16 - index {
-    transition index == 16 {
+    terminates by 16 - index
+{
+    match index == 16 {
         true -> {},
         false -> {
             let access: u8 = match index == 15 {
@@ -619,12 +633,13 @@ machine populate_sorted_referents(
             rows[index] = resident(home(100 + index / 2, 0, index % 2), access);
             populate_sorted_referents(rows, index + 1)
         }
-    }
+    };
 }
 
 public machine test_structural_copy_observe_unbounded_slices()
     satisfies StructuralCopyObserveTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Byte record decoding: 40-byte buffer and 8 fields at start_index 8.
     mutable bytes_40: [u64; 40];
     mutable fields_8: [|br|::ByteRecordLeaf; 8];

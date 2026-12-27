@@ -1,17 +1,17 @@
 public data TextSpan { offset: u64; len: u64; }
 
 public machine boundary_byte(pool: @[u8], candidate: TextSpan, prefix: TextSpan) -> u8 {
-    transition candidate.offset <= pool.length && prefix.offset <= pool.length {
+    let outcome: u8 = match candidate.offset <= pool.length && prefix.offset <= pool.length {
         false -> 0u8,
         true -> {
             let c_avail: u64 = pool.length - candidate.offset;
-            transition candidate.len <= c_avail {
+            match candidate.len <= c_avail {
                 false -> 0u8,
                 true -> {
-                    transition candidate.len < prefix.len {
+                    match candidate.len < prefix.len {
                         true -> 0u8,
                         _ -> {
-                            transition candidate.len == prefix.len {
+                            match candidate.len == prefix.len {
                                 true -> 0u8,
                                 _ -> {
                                     let boundary: u64 = candidate.offset + prefix.len;
@@ -23,7 +23,8 @@ public machine boundary_byte(pool: @[u8], candidate: TextSpan, prefix: TextSpan)
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

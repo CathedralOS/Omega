@@ -1,6 +1,6 @@
 
 machine has_dup(arr: @[u64; 8], len: u64, target: u64) -> bool8 requires len <= 8u64 {
-    match len > 0u64 {
+    transition len > 0u64 {
         true -> arr[0u64] == target,
         false -> false
     }
@@ -9,7 +9,7 @@ machine has_dup(arr: @[u64; 8], len: u64, target: u64) -> bool8 requires len <= 
 machine push_three_safe(arr: @[u64; 8], st: @mutable [u64; 64], idx: u64, ap: u64, top: u64) -> u64
     requires ap <= 8u64 && top <= 64u64
 {
-    match idx >= 8u64 || has_dup(arr, ap, idx) || top + 3u64 > 64u64 {
+    let outcome: u64 = match idx >= 8u64 || has_dup(arr, ap, idx) || top + 3u64 > 64u64 {
         true -> 0u64,
         false -> {
             st[top] = 10u64;
@@ -20,16 +20,18 @@ machine push_three_safe(arr: @[u64; 8], st: @mutable [u64; 64], idx: u64, ap: u6
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_guard_safe(arr: @[u64; 8], a: u64, b: u64) -> u64
     requires b <= 8u64
 {
-    match a >= b || has_dup(arr, b, a) {
+    let outcome: u64 = match a >= b || has_dup(arr, b, a) {
         true -> 0u64,
         false -> arr[a]
-    }
+    };
+    outcome
 }
 
 machine drain_weighted(rem: u64, sp: u64, acc: u64) -> u64
@@ -38,18 +40,29 @@ machine drain_weighted(rem: u64, sp: u64, acc: u64) -> u64
 {
     transition sp > 0u64 {
         false -> acc,
-        true -> {
+        true -> drain_weighted_advance(rem, sp, acc)
+    }
+
+    machine drain_weighted_advance(rem: u64, sp: u64, acc: u64) -> u64
+    requires rem <= 16u64 && sp <= 32u64 && acc <= 1000u64
+    terminates by 33u64 * rem + sp
+        requires sp > 0u64 {
             let top: u64 = sp - 1u64;
             let next_acc: u64 = match acc < 1000u64 { true -> acc + 1u64, false -> acc };
             transition top == 0u64 && rem > 0u64 {
-                true -> {
-                    let next_sp: u64 = 2u64;
-                    drain_weighted(rem - 1u64, next_sp, next_acc)
-                },
+                true -> drain_weighted_step_2(rem, sp, acc, next_acc, top),
                 false -> drain_weighted(rem, top, next_acc)
             }
+
+            machine drain_weighted_step_2(rem: u64, sp: u64, acc: u64, next_acc: u64, top: u64) -> u64
+    requires rem <= 16u64 && sp <= 32u64 && acc <= 1000u64
+    terminates by 33u64 * rem + sp
+        requires sp > 0u64
+                requires top == 0u64 && rem > 0u64 {
+                    let next_sp: u64 = 2u64;
+                    drain_weighted(rem - 1u64, next_sp, next_acc)
+                }
         }
-    }
 }
 
 machine main() -> u8 {
@@ -58,7 +71,7 @@ machine main() -> u8 {
     let r1: u64 = push_three_safe(@arr, @mutable st, 1u64, 1u64, 10u64);
     let r2: u64 = pair_guard_safe(@arr, 1u64, 4u64);
     let r3: u64 = drain_weighted(2u64, 2u64, 0u64);
-    match r1 == 42u64 && r2 == 5u64 && r3 == 6u64 {
+    transition r1 == 42u64 && r2 == 5u64 && r3 == 6u64 {
         true -> 42,
         false -> 1
     }

@@ -74,22 +74,24 @@ public machine resolve_reader_slot(
     descriptors: @[DescriptorRow],
     desc_count: u64
 ) -> ReaderSlotOutcome
-    requires desc_count <= descriptors.length {
-    transition handle < 3u64 || handle > 2147483647u64 {
+    requires desc_count <= descriptors.length
+{
+    let outcome: ReaderSlotOutcome = match handle < 3u64 || handle > 2147483647u64 {
         true -> ReaderSlotOutcome { valid: false, slot: 0u64, fd: -1i32 },
         false -> {
             let slot: u64 = handle - 3u64;
-            transition slot < desc_count && slot < descriptors.length {
+            match slot < desc_count && slot < descriptors.length {
                 false -> ReaderSlotOutcome { valid: false, slot: 0u64, fd: -1i32 },
                 true -> {
-                    transition descriptors[slot].kind == DESC_READER {
+                    match descriptors[slot].kind == DESC_READER {
                         true -> ReaderSlotOutcome { valid: true, slot: slot, fd: handle as i32 },
                         false -> ReaderSlotOutcome { valid: false, slot: 0u64, fd: -1i32 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `descriptors::open` flag check (`flags == 0` -> read ok; write flags -> EACCES; other -> ENOTSUP 45).
@@ -97,46 +99,47 @@ public machine classify_open_flags(
     flags: i32,
     wants_write: bool8
 ) -> u8 {
-    transition wants_write || (flags & 3i32) != 0i32 {
+    let outcome: u8 = match wants_write || (flags & 3i32) != 0i32 {
         true -> OPEN_FLAGS_REFUSE_WRITE,
         false -> {
-            transition flags == 0i32 {
+            match flags == 0i32 {
                 true -> OPEN_FLAGS_READ_OK,
                 false -> OPEN_FLAGS_UNSUPPORTED
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `descriptors::open` snapshot error -> errno mapping.
 public machine map_snapshot_open_errno(
     snapshot_err: u8
 ) -> ErrnoMapping {
-    transition snapshot_err == SNAPSHOT_NOT_FOUND {
+    let outcome: ErrnoMapping = match snapshot_err == SNAPSHOT_NOT_FOUND {
         true -> ErrnoMapping { is_fatal: false, errno: 2i32, io_kind: IO_ERR_NOT_FOUND },
         false -> {
-            transition snapshot_err == SNAPSHOT_NOT_DIRECTORY {
+            match snapshot_err == SNAPSHOT_NOT_DIRECTORY {
                 true -> ErrnoMapping {
                         is_fatal: false,
                         errno: 20i32,
                         io_kind: IO_ERR_NOT_A_DIRECTORY
                     },
                 false -> {
-                    transition snapshot_err == SNAPSHOT_NOT_FILE {
+                    match snapshot_err == SNAPSHOT_NOT_FILE {
                         true -> ErrnoMapping {
                                 is_fatal: false,
                                 errno: 21i32,
                                 io_kind: IO_ERR_IS_A_DIRECTORY
                             },
                         false -> {
-                            transition snapshot_err == SNAPSHOT_SYMLINK_TRAVERSAL {
+                            match snapshot_err == SNAPSHOT_SYMLINK_TRAVERSAL {
                                 true -> ErrnoMapping {
                                         is_fatal: false,
                                         errno: 40i32,
                                         io_kind: IO_ERR_PERMISSION_DENIED
                                     },
                                 false -> {
-                                    transition snapshot_err == SNAPSHOT_INVALID_PATH {
+                                    match snapshot_err == SNAPSHOT_INVALID_PATH {
                                         true -> ErrnoMapping { is_fatal: false, errno: 22i32, io_kind: IO_ERR_INVALID_INPUT },
                                         false -> ErrnoMapping { is_fatal: true, errno: -1i32, io_kind: IO_ERR_FATAL }
                                     }
@@ -147,20 +150,21 @@ public machine map_snapshot_open_errno(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `readers::last_io_error` errno -> ErrorKind mapping.
 public machine map_last_errno_to_io_kind(
     errno: i32
 ) -> u8 {
-    transition errno == 2i32 {
+    let outcome: u8 = match errno == 2i32 {
         true -> IO_ERR_NOT_FOUND,
         false -> {
-            transition errno == 13i32 || errno == 40i32 {
+            match errno == 13i32 || errno == 40i32 {
                 true -> IO_ERR_PERMISSION_DENIED,
                 false -> {
-                    transition errno == 20i32 || errno == 22i32 {
+                    match errno == 20i32 || errno == 22i32 {
                         true -> IO_ERR_INVALID_INPUT,
                         false -> {
                             match errno == 21i32 {
@@ -172,7 +176,8 @@ public machine map_last_errno_to_io_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mapped::mapped_error` ErrorKind -> errno mapping.
@@ -181,19 +186,19 @@ public machine map_mapped_io_kind_to_errno(
     has_raw_os_error: bool8,
     raw_os_error: i32
 ) -> i32 {
-    transition io_kind == IO_ERR_NOT_FOUND {
+    let outcome: i32 = match io_kind == IO_ERR_NOT_FOUND {
         true -> 2i32,
         false -> {
-            transition io_kind == IO_ERR_PERMISSION_DENIED {
+            match io_kind == IO_ERR_PERMISSION_DENIED {
                 true -> 13i32,
                 false -> {
-                    transition io_kind == IO_ERR_NOT_A_DIRECTORY {
+                    match io_kind == IO_ERR_NOT_A_DIRECTORY {
                         true -> 20i32,
                         false -> {
-                            transition io_kind == IO_ERR_IS_A_DIRECTORY {
+                            match io_kind == IO_ERR_IS_A_DIRECTORY {
                                 true -> 21i32,
                                 false -> {
-                                    transition io_kind == IO_ERR_INVALID_INPUT {
+                                    match io_kind == IO_ERR_INVALID_INPUT {
                                         true -> 22i32,
                                         false -> {
                                             match has_raw_os_error {
@@ -209,7 +214,8 @@ public machine map_mapped_io_kind_to_errno(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mapped::mapped_file` permission and fallback error classification.
@@ -221,7 +227,7 @@ public machine check_mapped_access(
     has_raw_os_error: bool8,
     raw_os_error: i32
 ) -> MappedCheckOutcome {
-    transition mapping_found && (access_is_read || mapping_is_read_write) {
+    let outcome: MappedCheckOutcome = match mapping_found && (access_is_read || mapping_is_read_write) {
         true -> MappedCheckOutcome {
                 allowed: true,
                 refuse_access: false,
@@ -229,7 +235,7 @@ public machine check_mapped_access(
                 io_kind: IO_OK
             },
         false -> {
-            transition !mapping_found && lookup_error_kind != IO_OK && lookup_error_kind <= IO_ERR_OTHER && lookup_error_kind != IO_ERR_PERMISSION_DENIED {
+            match !mapping_found && lookup_error_kind != IO_OK && lookup_error_kind <= IO_ERR_OTHER && lookup_error_kind != IO_ERR_PERMISSION_DENIED {
                 true ->
                     MappedCheckOutcome {
                         allowed: false,
@@ -245,7 +251,8 @@ public machine check_mapped_access(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_active_output_writer(
@@ -257,17 +264,19 @@ machine has_active_output_writer(
 ) -> bool8
     requires desc_count <= descriptors.length
     requires index <= desc_count
-    terminates by desc_count - index {
-    transition index == desc_count {
+    terminates by desc_count - index
+{
+    let outcome: bool8 = match index == desc_count {
         true -> false,
         false -> {
             let row: DescriptorRow = descriptors[index];
-            transition row.kind == DESC_OUTPUT && |obl|::spans_equal(pool, row.name, target) {
+            match row.kind == DESC_OUTPUT && |obl|::spans_equal(pool, row.name, target) {
                 true -> true,
                 false -> has_active_output_writer(pool, descriptors, desc_count, index + 1u64, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_sealed_path(
@@ -279,16 +288,18 @@ machine is_sealed_path(
 ) -> bool8
     requires sealed_count <= sealed.length
     requires index <= sealed_count
-    terminates by sealed_count - index {
-    transition index == sealed_count {
+    terminates by sealed_count - index
+{
+    let outcome: bool8 = match index == sealed_count {
         true -> false,
         false -> {
-            transition |obl|::spans_equal(pool, sealed[index].name, target) {
+            match |obl|::spans_equal(pool, sealed[index].name, target) {
                 true -> true,
                 false -> is_sealed_path(pool, sealed, sealed_count, index + 1u64, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `readers::open_file` routing across delegated, mapped, sealed output, active writer, and source root.
@@ -305,20 +316,21 @@ public machine route_open_file_read(
     target: |obl|::TextSpan
 ) -> u8
     requires sealed_count <= sealed.length
-    requires desc_count <= descriptors.length {
-    transition has_delegated {
+    requires desc_count <= descriptors.length
+{
+    let outcome: u8 = match has_delegated {
         true -> OPEN_ROUTE_DELEGATED,
         false -> {
-            transition starts_with_slash {
+            match starts_with_slash {
                 true -> OPEN_ROUTE_MAPPED,
                 false -> {
-                    transition !is_canonical_relative {
+                    match !is_canonical_relative {
                         true -> OPEN_ROUTE_ERR_INVALID,
                         false -> {
-                            transition absent_from_source_snapshot && is_sealed_path(pool, sealed, sealed_count, 0u64, target) {
+                            match absent_from_source_snapshot && is_sealed_path(pool, sealed, sealed_count, 0u64, target) {
                                 true -> OPEN_ROUTE_OUTPUT_ROOT,
                                 false -> {
-                                    transition absent_from_source_snapshot && has_active_output_writer(pool, descriptors, desc_count, 0u64, target) {
+                                    match absent_from_source_snapshot && has_active_output_writer(pool, descriptors, desc_count, 0u64, target) {
                                         true -> OPEN_ROUTE_ERR_PERMISSION_DENIED,
                                         false -> OPEN_ROUTE_SOURCE_ROOT
                                     }
@@ -329,7 +341,8 @@ public machine route_open_file_read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `staging::private_destination`.
@@ -337,10 +350,10 @@ public machine check_private_destination(
     is_canonical_relative: bool8,
     source_snapshot_lookup: u8
 ) -> u8 {
-    transition !is_canonical_relative {
+    let outcome: u8 = match !is_canonical_relative {
         true -> IO_ERR_INVALID_INPUT,
         false -> {
-            transition source_snapshot_lookup == SNAPSHOT_NOT_FOUND {
+            match source_snapshot_lookup == SNAPSHOT_NOT_FOUND {
                 true -> IO_OK,
                 false -> {
                     match source_snapshot_lookup == SNAPSHOT_FOUND || source_snapshot_lookup == SNAPSHOT_SYMLINK_TRAVERSAL {
@@ -350,29 +363,31 @@ public machine check_private_destination(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `staging::staging_create_error`.
 public machine map_staging_create_error(
     sponsor_err: u8
 ) -> ErrnoMapping {
-    transition sponsor_err == SPONSOR_ERR_ALREADY_EXISTS {
+    let outcome: ErrnoMapping = match sponsor_err == SPONSOR_ERR_ALREADY_EXISTS {
         true -> ErrnoMapping {
                 is_fatal: false,
                 errno: 17i32,
                 io_kind: IO_ERR_ALREADY_EXISTS
             },
         false -> {
-            transition sponsor_err == SPONSOR_ERR_PARENT_MISSING {
+            match sponsor_err == SPONSOR_ERR_PARENT_MISSING {
                 true -> ErrnoMapping { is_fatal: false, errno: 2i32, io_kind: IO_ERR_NOT_FOUND },
                 false -> {
-                    transition sponsor_err == SPONSOR_ERR_PARENT_NOT_DIR {
+                    match sponsor_err == SPONSOR_ERR_PARENT_NOT_DIR {
                         true -> ErrnoMapping { is_fatal: false, errno: 20i32, io_kind: IO_ERR_INVALID_INPUT },
                         false -> ErrnoMapping { is_fatal: true, errno: -1i32, io_kind: IO_ERR_FATAL }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

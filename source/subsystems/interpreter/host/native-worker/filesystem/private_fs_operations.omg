@@ -82,15 +82,17 @@ machine free_list_contains_loop(
 ) -> bool8
     requires free_count <= free_stack.length
     requires index <= free_count
-    terminates by free_count - index {
-    match index < free_count {
+    terminates by free_count - index
+{
+    let outcome: bool8 = match index < free_count {
         false -> false,
         true ->
             match free_stack[index] == slot_index {
                 true -> true,
                 false -> free_list_contains_loop(free_stack, free_count, index + 1u64, slot_index)
             }
-    }
+    };
+    outcome
 }
 
 public machine allocate_slot_from_free_list(
@@ -98,7 +100,7 @@ public machine allocate_slot_from_free_list(
     free_stack: @[u64],
     maximum_slots: u64
 ) -> SlotAllocationResult {
-    match state.free_count > free_stack.length {
+    let outcome: SlotAllocationResult = match state.free_count > free_stack.length {
         true -> SlotAllocationResult { slot_index: SLOT_ALLOC_FAILED, state: state },
         false ->
             match state.free_count > 0u64 {
@@ -130,7 +132,8 @@ public machine allocate_slot_from_free_list(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine recycle_slot_to_free_list(
@@ -138,7 +141,7 @@ public machine recycle_slot_to_free_list(
     free_stack: @mutable [u64],
     freed_slot_index: u64
 ) -> SlotRecycleResult {
-    match state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
+    let outcome: SlotRecycleResult = match state.free_count < free_stack.length && freed_slot_index < state.allocated_slot_count {
         false -> SlotRecycleResult { ok: false, state: state },
         true ->
             match free_list_contains_loop(@free_stack[..], state.free_count, 0u64, freed_slot_index) {
@@ -154,7 +157,8 @@ public machine recycle_slot_to_free_list(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_file_resize(
@@ -162,7 +166,7 @@ public machine evaluate_file_resize(
     current_file_bytes: u64,
     requested_file_bytes: u64
 ) -> ResizeResult {
-    match current_file_bytes > total_stored_bytes {
+    let outcome: ResizeResult = match current_file_bytes > total_stored_bytes {
         true -> ResizeResult { errno: FS_EINVAL, next_stored_bytes: total_stored_bytes },
         false ->
             match requested_file_bytes > TMPFS_CAPACITY_BYTES {
@@ -178,7 +182,8 @@ public machine evaluate_file_resize(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_lseek_offset(
@@ -188,7 +193,7 @@ public machine compute_lseek_offset(
     whence: i64
 ) -> SeekResult {
     let valid_whence: bool8 = (whence == SEEK_SET) || (whence == SEEK_CUR) || (whence == SEEK_END);
-    match valid_whence {
+    let outcome: SeekResult = match valid_whence {
         false -> SeekResult { errno: FS_EINVAL, next_offset: current_offset },
         true -> {
             let base: i64 = match whence == SEEK_SET {
@@ -225,7 +230,8 @@ public machine compute_lseek_offset(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_flock_request(
@@ -235,7 +241,7 @@ public machine evaluate_flock_request(
 ) -> FlockDecision {
     let nonblocking: bool8 = (operation & LOCK_OP_NB) != 0i64;
     let base_op: i64 = operation & (0i64 - 1i64 - LOCK_OP_NB);
-    match base_op == LOCK_OP_UN {
+    let outcome: FlockDecision = match base_op == LOCK_OP_UN {
         true ->
             FlockDecision {
                 errno: FS_OK,
@@ -269,13 +275,14 @@ public machine evaluate_flock_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_utimens_entry(
     nanoseconds: i64
 ) -> u8 {
-    match nanoseconds == UTIME_OMIT {
+    let outcome: u8 = match nanoseconds == UTIME_OMIT {
         true -> UTIME_DECISION_OMIT,
         false ->
             match nanoseconds == UTIME_NOW {
@@ -286,7 +293,8 @@ public machine resolve_utimens_entry(
                         false -> UTIME_DECISION_INVALID
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine directory_ancestry_loop(
@@ -297,8 +305,9 @@ machine directory_ancestry_loop(
     remaining_steps: u64
 ) -> bool8
     requires node_count <= nodes.length
-    terminates by remaining_steps {
-    match current_ancestor_id == moving_node_id {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match current_ancestor_id == moving_node_id {
         true -> true,
         false ->
             match remaining_steps == 0u64 || current_ancestor_id >= node_count {
@@ -311,7 +320,8 @@ machine directory_ancestry_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine directory_is_ancestor_of(
@@ -320,7 +330,7 @@ public machine directory_is_ancestor_of(
     moving_node_id: u64,
     destination_parent_id: u64
 ) -> bool8 {
-    match node_count > nodes.length {
+    transition node_count > nodes.length {
         true -> true,
         false -> directory_ancestry_loop(nodes, node_count, moving_node_id, destination_parent_id, node_count)
     }
@@ -484,7 +494,7 @@ public machine validate_private_chown_ids(
 ) -> i64 {
     let keeps_uid: bool8 = uid == -1i64 || uid == 0i64 || uid == 4294967295i64;
     let keeps_gid: bool8 = gid == -1i64 || gid == 0i64 || gid == 4294967295i64;
-    match keeps_uid && keeps_gid {
+    transition keeps_uid && keeps_gid {
         true -> FS_OK,
         false -> FS_EPERM
     }
@@ -496,7 +506,7 @@ public machine validate_private_creatable_lookup(
     target_exists: bool8,
     parent_permissions: u32
 ) -> i64 {
-    match name_is_empty {
+    let outcome: i64 = match name_is_empty {
         true ->
             match target_exists {
                 true -> FS_EEXIST,
@@ -507,7 +517,8 @@ public machine validate_private_creatable_lookup(
                 true -> FS_EACCES,
                 false -> FS_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::release` lifetime rule.
@@ -527,15 +538,17 @@ machine find_free_private_guest_loop(
     requires active_length <= guests.length
     requires index <= active_length
     ensures result <= active_length
-    terminates by active_length - index {
-    match index >= active_length {
+    terminates by active_length - index
+{
+    let outcome: u64 = match index >= active_length {
         true -> active_length,
         false ->
             match guests[index].state == GUEST_STATE_FREE {
                 true -> index,
                 false -> find_free_private_guest_loop(guests, active_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::allocate_guest`.
@@ -545,9 +558,10 @@ public machine allocate_private_guest_fd(
     description_index: u64
 ) -> PrivateGuestAllocResult
     requires active_length <= guests.length
-    ensures result.next_active_length <= guests.length {
+    ensures result.next_active_length <= guests.length
+{
     let free_idx: u64 = find_free_private_guest_loop(@guests[..], active_length, 0u64);
-    match free_idx < active_length {
+    let outcome: PrivateGuestAllocResult = match free_idx < active_length {
         true -> {
             guests[free_idx] = PrivateGuestSlot {
                 state: GUEST_STATE_OPEN,
@@ -581,7 +595,8 @@ public machine allocate_private_guest_fd(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::models_standard`.
@@ -590,8 +605,9 @@ public machine private_models_standard(
     active_length: u64,
     guest_fd: i32
 ) -> bool8
-    requires active_length <= guests.length {
-    match guest_fd < 0i32 {
+    requires active_length <= guests.length
+{
+    let outcome: bool8 = match guest_fd < 0i32 {
         true -> false,
         false -> {
             let index: u64 = guest_fd as u64;
@@ -600,7 +616,8 @@ public machine private_models_standard(
                 false -> guests[index].state == GUEST_STATE_MODELED_STANDARD
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::description_of`.
@@ -609,8 +626,9 @@ public machine lookup_private_guest_description(
     active_length: u64,
     guest_fd: i32
 ) -> PrivateGuestLookupResult
-    requires active_length <= guests.length {
-    match guest_fd < 0i32 {
+    requires active_length <= guests.length
+{
+    let outcome: PrivateGuestLookupResult = match guest_fd < 0i32 {
         true -> PrivateGuestLookupResult { errno: FS_EBADF, description_index: 0u64 },
         false -> {
             let index: u64 = guest_fd as u64;
@@ -626,7 +644,8 @@ public machine lookup_private_guest_description(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::close_guest`.
@@ -635,8 +654,9 @@ public machine close_private_guest_fd(
     active_length: u64,
     guest_fd: i32
 ) -> PrivateGuestCloseResult
-    requires active_length <= guests.length {
-    match guest_fd < 0i32 {
+    requires active_length <= guests.length
+{
+    let outcome: PrivateGuestCloseResult = match guest_fd < 0i32 {
         true -> PrivateGuestCloseResult {
                 errno: FS_EBADF,
                 was_open_description: false,
@@ -681,7 +701,8 @@ public machine close_private_guest_fd(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::openat` ABI flag decoding & access validation.
@@ -699,7 +720,7 @@ public machine decode_private_openat_flags(
         false -> 131072i64
     };
     let access: i64 = flags & PRIVATE_O_ACCMODE;
-    match access == PRIVATE_O_ACCMODE {
+    let outcome: PrivateOpenatFlagsResult = match access == PRIVATE_O_ACCMODE {
         true ->
             PrivateOpenatFlagsResult {
                 errno: FS_EINVAL,
@@ -730,7 +751,8 @@ public machine decode_private_openat_flags(
                 created_permissions: apply_umask_permissions(mode)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::openat` existing-node kind and permission checks.
@@ -739,7 +761,7 @@ public machine validate_private_openat_existing_node(
     node_permissions: u32,
     open_flags: PrivateOpenatFlagsResult
 ) -> i64 {
-    match open_flags.exclusive {
+    let outcome: i64 = match open_flags.exclusive {
         true -> FS_EEXIST,
         false ->
             match node_kind == NODE_KIND_SYMLINK {
@@ -761,7 +783,8 @@ public machine validate_private_openat_existing_node(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::openat` creation branch guards.
@@ -770,7 +793,7 @@ public machine validate_private_openat_create(
     name_is_empty: bool8,
     parent_permissions: u32
 ) -> i64 {
-    match trailing_slash {
+    transition trailing_slash {
         true -> FS_EISDIR,
         false -> validate_private_creatable_lookup(name_is_empty, false, parent_permissions)
     }
@@ -785,7 +808,7 @@ public machine plan_private_transfer_in(
     buf_len: u64,
     is_positioned: bool8
 ) -> TransferInPlan {
-    match !readable {
+    let outcome: TransferInPlan = match !readable {
         true -> TransferInPlan {
                 errno: FS_EBADF,
                 start_offset: 0u64,
@@ -826,7 +849,8 @@ public machine plan_private_transfer_in(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::transfer_out` (append overrides positioned writes; resize checked via 64 MiB tmpfs limit).
@@ -840,7 +864,7 @@ public machine plan_private_transfer_out(
     input_len: u64,
     is_positioned: bool8
 ) -> TransferOutPlan {
-    match !writable {
+    let outcome: TransferOutPlan = match !writable {
         true ->
             TransferOutPlan {
                 errno: FS_EBADF,
@@ -938,7 +962,8 @@ public machine plan_private_transfer_out(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::ftruncate`.
@@ -949,7 +974,7 @@ public machine validate_private_ftruncate_request(
     file_len: u64,
     requested_length: i64
 ) -> ResizeResult {
-    match !writable || requested_length < 0i64 || !is_file {
+    transition !writable || requested_length < 0i64 || !is_file {
         true -> ResizeResult { errno: FS_EINVAL, next_stored_bytes: total_stored },
         false -> evaluate_file_resize(total_stored, file_len, requested_length as u64)
     }
@@ -966,7 +991,7 @@ public machine validate_private_unlinkat_request(
     flags: i64,
     parent_permissions: u32
 ) -> i64 {
-    match !target_exists {
+    let outcome: i64 = match !target_exists {
         true -> FS_ENOENT,
         false -> {
             let remove_dir: bool8 = (flags & PRIVATE_AT_REMOVEDIR) != 0i64;
@@ -995,7 +1020,8 @@ public machine validate_private_unlinkat_request(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::renameat`.
@@ -1014,7 +1040,7 @@ public machine validate_private_renameat_request(
     dest_is_dir: bool8,
     dest_dir_entry_count: u64
 ) -> RenameDecision {
-    match !source_exists {
+    let outcome: RenameDecision = match !source_exists {
         true -> RenameDecision { errno: FS_ENOENT, noop: false, replace_destination: false },
         false ->
             match source_name_empty || dest_name_empty {
@@ -1065,7 +1091,8 @@ public machine validate_private_renameat_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::linkat`.
@@ -1075,14 +1102,15 @@ public machine validate_private_linkat_request(
     dest_name_empty: bool8,
     dest_parent_perms: u32
 ) -> i64 {
-    match source_is_dir {
+    let outcome: i64 = match source_is_dir {
         true -> FS_EPERM,
         false ->
             match dest_exists {
                 true -> FS_EEXIST,
                 false -> validate_private_creatable_lookup(dest_name_empty, false, dest_parent_perms)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::symlinkat`.
@@ -1092,14 +1120,15 @@ public machine validate_private_symlinkat_request(
     dest_name_empty: bool8,
     dest_parent_perms: u32
 ) -> i64 {
-    match target_len == 0u64 {
+    let outcome: i64 = match target_len == 0u64 {
         true -> FS_ENOENT,
         false ->
             match dest_exists {
                 true -> FS_EEXIST,
                 false -> validate_private_creatable_lookup(dest_name_empty, false, dest_parent_perms)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::dispatch` `Readlinkat` validation & count clamping.
@@ -1108,7 +1137,7 @@ public machine plan_private_readlink(
     target_len: u64,
     out_buf_len: u64
 ) -> ReadlinkPlan {
-    match !is_symlink || out_buf_len == 0u64 {
+    let outcome: ReadlinkPlan = match !is_symlink || out_buf_len == 0u64 {
         true -> ReadlinkPlan { errno: FS_EINVAL, copy_count: 0u64 },
         false ->
             ReadlinkPlan {
@@ -1118,7 +1147,8 @@ public machine plan_private_readlink(
                     false -> out_buf_len
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PrivateLinuxFilesystem::dispatch` `Newfstatat` flag dispatch.
@@ -1126,14 +1156,15 @@ public machine classify_private_newfstatat_lookup(
     path_is_empty: bool8,
     flags: i64
 ) -> NewfstatatLookupMode {
-    match path_is_empty && (flags & PRIVATE_AT_EMPTY_PATH) != 0i64 {
+    let outcome: NewfstatatLookupMode = match path_is_empty && (flags & PRIVATE_AT_EMPTY_PATH) != 0i64 {
         true -> NewfstatatLookupMode::EmptyPathOnDirFd,
         false ->
             match (flags & PRIVATE_AT_SYMLINK_NOFOLLOW) == 0i64 {
                 true -> NewfstatatLookupMode::FollowPath,
                 false -> NewfstatatLookupMode::NoFollowPath
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `metadata.rs::stat` tmpfs size, link count, and 512-byte block accounting.
@@ -1144,7 +1175,7 @@ public machine compute_private_node_stat_metrics(
     dir_entry_count: u64,
     dir_subdir_count: u64
 ) -> PrivateStatMetrics {
-    match node_kind == NODE_KIND_DIRECTORY {
+    let outcome: PrivateStatMetrics = match node_kind == NODE_KIND_DIRECTORY {
         true -> {
             let safe_entries: u64 = match dir_entry_count <= 400000000000000000u64 {
                 true -> dir_entry_count,
@@ -1189,7 +1220,8 @@ public machine compute_private_node_stat_metrics(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine compare_bytes_loop(
@@ -1200,8 +1232,9 @@ machine compare_bytes_loop(
 ) -> i32
     requires min_len <= left_slice.length && min_len <= bytes.length
     requires index <= min_len
-    terminates by min_len - index {
-    match index >= min_len {
+    terminates by min_len - index
+{
+    let outcome: i32 = match index >= min_len {
         true ->
             match left_slice.length < bytes.length {
                 true -> -1i32,
@@ -1220,7 +1253,8 @@ machine compare_bytes_loop(
                         false -> compare_bytes_loop(left_slice, bytes, min_len, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Lexicographic byte slice comparator backing sorted directory entry lookup (`paths.rs::search_directory_entry`).

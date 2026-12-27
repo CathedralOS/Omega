@@ -62,7 +62,7 @@ public machine validate_primitive_local_result(
 public machine byte_sequence_length_offset(
     carrier: ByteSeqCarrierKind
 ) -> LengthOffsetResult {
-    match carrier {
+    transition carrier {
         ByteSeqCarrierKind::BorrowedView -> LengthOffsetResult { valid: true, offset: 8u64 },
         ByteSeqCarrierKind::BoundedOwned -> LengthOffsetResult { valid: true, offset: 0u64 },
         ByteSeqCarrierKind::BoundedView -> LengthOffsetResult { valid: false, offset: 0u64 }
@@ -73,7 +73,7 @@ public machine expected_field_read_access(
     family: ResultShapeFamily,
     reference_access: ResultAccessKind
 ) -> ResultAccessKind {
-    match family {
+    transition family {
         ResultShapeFamily::Reference -> reference_access,
         ResultShapeFamily::ElementView -> ResultAccessKind::SharedBorrow,
         ResultShapeFamily::Aggregate -> ResultAccessKind::Owned
@@ -99,7 +99,7 @@ public machine plan_case_payload_snapshot(
 ) -> CasePayloadPlan {
     let width_ok: bool8 = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
     let bounds_ok: bool8 = width_ok && field_offset <= byte_bound && byte_count <= byte_bound - field_offset && (field_offset % byte_count) == 0u64;
-    match bounds_ok {
+    let outcome: CasePayloadPlan = match bounds_ok {
         false -> CasePayloadPlan {
                 valid: false,
                 displacement: 0u64,
@@ -120,7 +120,8 @@ public machine plan_case_payload_snapshot(
                 needs_sign_extension: needs_sext
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_wide_case_payload(

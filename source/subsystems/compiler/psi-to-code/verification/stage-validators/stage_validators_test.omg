@@ -8,7 +8,8 @@ public trait StageValidatorsTests {
 public data StageValidatorsTestFn = machine() crashes? Trap;
 
 public machine run_stage_validators_test<const Test: StageValidatorsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -20,7 +21,8 @@ data PoolWrite [copy] {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -30,7 +32,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -44,14 +47,15 @@ machine copy_literal(
     requires destination <= pool.length
     requires source.length <= pool.length - destination
     requires index <= source.length
-    terminates by source.length - index {
-    transition index == source.length {
+    terminates by source.length - index
+{
+    match index == source.length {
         true -> {},
         false -> {
             pool[destination + index] = source[index];
             copy_literal(pool, destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 machine append_literal(
@@ -61,8 +65,9 @@ machine append_literal(
 ) -> PoolWrite
     requires pool_len <= pool.length
     ensures result.next_len <= pool.length
-    crashes? Trap {
-    transition text.length <= pool.length - pool_len {
+    crashes? Trap
+{
+    let outcome: PoolWrite = match text.length <= pool.length - pool_len {
         false -> {
             crash Trap;
         },
@@ -71,12 +76,14 @@ machine append_literal(
             let span: |sv|::NameSpan = |sv|::NameSpan { offset: pool_len, len: text.length };
             PoolWrite { span: span, next_len: pool_len + text.length }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_request_parsing_and_stages_not_produced()
     satisfies StageValidatorsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pool: [u8; 256];
     let p_target_op: PoolWrite = append_literal(@mutable pool[..], 0u64, "TargetOperationCorrespondence");
     let p_fixed: PoolWrite = append_literal(@mutable pool[..], p_target_op.next_len, "FixedFrameCorrespondence");
@@ -136,7 +143,8 @@ public machine test_request_parsing_and_stages_not_produced()
 
 public machine test_check_execution_components_wasm_and_error_precedence()
     satisfies StageValidatorsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let every_only: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 0u8, every: true };
     let named_fixed: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: false };
     let named_fixed_and_every: |sv|::StageValidatorRequest = |sv|::StageValidatorRequest { named_mask: 2u8, every: true };

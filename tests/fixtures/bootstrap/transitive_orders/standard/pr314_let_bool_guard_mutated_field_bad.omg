@@ -7,14 +7,15 @@ data Header [copy] {
 
 machine fuse(header: @mutable Header, extra: u64) -> bool8 {
     let work_fits: bool8 = header.work <= MAX_U64 - extra;
-    match work_fits {
+    let outcome: bool8 = match work_fits {
         true -> {
             header.work = header.work + 1u64;
             header.work = header.work + extra;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

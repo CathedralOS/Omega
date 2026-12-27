@@ -204,21 +204,24 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |slice_ops|::bytes_equal(left_slice, bytes)
 }
 
 public machine native_borrow_is_slice(
     borrow: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     borrow == NATIVE_BORROW_SHARED_SLICE_AT || borrow == NATIVE_BORROW_MUTABLE_SLICE_AT
 }
 
 public machine native_borrow_is_shared(
     borrow: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     borrow == NATIVE_BORROW_SHARED_AT || borrow == NATIVE_BORROW_SHARED_SLICE_AT
 }
 
@@ -227,7 +230,8 @@ public machine sealed_intrinsic_new(
     sub: u8,
     aux: u8
 ) -> SealedIntrinsic
-    reaches none {
+    reaches none
+{
     SealedIntrinsic { tag: tag, sub: sub, aux: aux }
 }
 
@@ -235,49 +239,56 @@ public machine sealed_intrinsic_eq(
     left: SealedIntrinsic,
     right: SealedIntrinsic
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.tag == right.tag && left.sub == right.sub && left.aux == right.aux
 }
 
 public machine core_each_is_borrow(
     operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     operation == CORE_EACH_BORROW_ONE || operation == CORE_EACH_BORROW_ONE_MUT || operation == CORE_EACH_SPARSE_BORROW_ONE || operation == CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine core_each_is_mutable_borrow(
     operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     operation == CORE_EACH_BORROW_ONE_MUT || operation == CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine core_each_is_merge(
     operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     operation == CORE_EACH_MERGE_QUANTITY || operation == CORE_EACH_MERGE || operation == CORE_EACH_SPARSE_MERGE
 }
 
 public machine core_each_is_unit_result(
     operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     operation == CORE_EACH_RETIRE_EMPTY_QUANTITY || operation == CORE_EACH_RETIRE_EMPTY || operation == CORE_EACH_SPARSE_RETIRE_EMPTY
 }
 
 public machine core_each_is_sparse(
     operation: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     operation >= CORE_EACH_SPARSE_EMPTY && operation <= CORE_EACH_SPARSE_BORROW_ONE_MUT
 }
 
 public machine sealed_intrinsic_specializes_bodyless_header(
     si: SealedIntrinsic
 ) -> bool8
-    reaches none {
+    reaches none
+{
     si.tag == SI_OWNED_ACTIVATION || si.tag == SI_STATIC_INTERRUPT || (si.tag == SI_COMPILER_PRIMITIVE && (si.sub == CP_CORE_RESIDENT || si.sub == CP_CORE_RESIDENT_PINNED_FIELD_MUT
         || si.sub == CP_CORE_EACH || si.sub == CP_COLLECTION))
 }
@@ -285,20 +296,23 @@ public machine sealed_intrinsic_specializes_bodyless_header(
 public machine alpha_is_target(
     target: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     bytes_eq(target, "alpha_bootstrap")
 }
 
 public machine wasm_is_target(
     target: @[u8]
 ) -> bool8
-    reaches none {
-    match target.length {
+    reaches none
+{
+    let outcome: bool8 = match target.length {
         11u64 -> bytes_eq(target, "wasm32_wasi") || bytes_eq(target, "wasm64_wasi"),
         14u64 -> bytes_eq(target, "wasm32_wasi_p2"),
         19u64 -> bytes_eq(target, "wasm32_freestanding") || bytes_eq(target, "wasm64_freestanding"),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Mirrors `SealedDeclaration::MemberOf(owner).matches(declaration)`:
@@ -307,15 +321,17 @@ public machine sealed_declaration_member_of(
     owner: @[u8],
     declaration: @[u8]
 ) -> bool8
-    reaches none {
-    match declaration.length >= 3u64 && declaration.length - 3u64 >= owner.length {
+    reaches none
+{
+    let outcome: bool8 = match declaration.length >= 3u64 && declaration.length - 3u64 >= owner.length {
         true ->
             match bytes_eq(@declaration[0u64..owner.length], owner) && declaration[owner.length] == 0x3au8 && declaration[owner.length + 1u64] == 0x3au8 {
                 true -> no_double_colon(declaration, owner.length + 2u64),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 
     machine no_double_colon(
         slice: @[u8],
@@ -323,7 +339,8 @@ public machine sealed_declaration_member_of(
     ) -> bool8
         requires byte_index <= slice.length
         reaches none
-        terminates by slice.length - byte_index {
+        terminates by slice.length - byte_index
+    {
         transition {
             byte_index >= slice.length -> true,
             byte_index + 1u64 < slice.length && slice[byte_index] == 0x3au8 && slice[byte_index + 1u64] == 0x3au8 -> false,
@@ -337,7 +354,8 @@ machine found_si(
     sub: u8,
     aux: u8
 ) -> SealedIntrinsicResult
-    reaches none {
+    reaches none
+{
     SealedIntrinsicResult {
         found: true,
         intrinsic: SealedIntrinsic { tag: tag, sub: sub, aux: aux }
@@ -346,7 +364,8 @@ machine found_si(
 
 machine none_si(
 ) -> SealedIntrinsicResult
-    reaches none {
+    reaches none
+{
     SealedIntrinsicResult {
         found: false,
         intrinsic: SealedIntrinsic { tag: 0u8, sub: 0u8, aux: 0u8 }
@@ -359,10 +378,11 @@ public machine sealed_intrinsic_classify_bundled(
     bundled_file: u8,
     declaration: @[u8]
 ) -> SealedIntrinsicResult
-    reaches none {
-    match bundled_file {
+    reaches none
+{
+    let outcome: SealedIntrinsicResult = match bundled_file {
         |files|::BF_CORE_ACCESS -> {
-            transition {
+            match {
                 bytes_eq(declaration, "view") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_mut") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
                 bytes_eq(declaration, "view_backing_from_profile") -> found_si(SI_PLACEMENT_LIFECYCLE, PLACEMENT_OP_VIEW, PLACEMENT_CONTENT_RESIDENT),
@@ -371,7 +391,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_ACTIVATION -> {
-            transition {
+            match {
                 bytes_eq(declaration, "Activation::try_claim") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_TRY_CLAIM, 0u8),
                 bytes_eq(declaration, "ActivationClaim::bytes") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_BYTES, 0u8),
                 bytes_eq(declaration, "ActivationClaim::release") -> found_si(SI_ACTIVATION_CLAIM, ACT_CLAIM_RELEASE, 0u8),
@@ -393,13 +413,13 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_ATOMIC -> {
-            transition {
+            match {
                 bytes_eq(declaration, "fence") -> found_si(SI_COMPILER_PRIMITIVE, CP_ATOMIC_FENCE, 0u8),
                 _ -> none_si()
             }
         },
         |files|::BF_CORE_BYTE_OBSERVATION -> {
-            transition {
+            match {
                 bytes_eq(declaration, "valid_utf8") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_VALID_UTF8),
                 bytes_eq(declaration, "no_nul") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_NO_NUL),
                 bytes_eq(declaration, "ascii_only") -> found_si(SI_COMPILER_PRIMITIVE, CP_BYTE_OBSERVATION, |bp|::PRED_ASCII_ONLY),
@@ -412,7 +432,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_EQUALITY -> {
-            transition {
+            match {
                 bytes_eq(declaration, "Equatable") -> found_si(SI_EQUALITY_PROTOCOL, 0u8, 0u8),
                 bytes_eq(declaration, "EqualImpliesIdentity") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
                 bytes_eq(declaration, "IdentityImpliesEqual") -> found_si(SI_EQUALITY_EVIDENCE, 0u8, 0u8),
@@ -420,13 +440,13 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_FLOAT_OPERATIONS -> {
-            transition {
+            match {
                 bytes_eq(declaration, "Float::meaning32") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
                 bytes_eq(declaration, "Float::meaning64") -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_PROJECTION, 0u8),
                 sealed_declaration_member_of("FloatSemantics", declaration) -> found_si(SI_COMPILER_PRIMITIVE, CP_FLOAT_SEMANTICS, 0u8),
                 _ -> {
                     let entry: |floats|::FloatOperationEntry = |floats|::float_declaration_lookup(declaration);
-                    transition entry.found && entry.index <= 255 {
+                    match entry.found && entry.index <= 255 {
                         true -> found_si(SI_FLOAT_OPERATION_REQUIREMENT, 0, entry.index as u8),
                         false -> none_si()
                     }
@@ -434,7 +454,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_INDEXING -> {
-            transition {
+            match {
                 bytes_eq(declaration, "read") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_READ),
                 bytes_eq(declaration, "borrow") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW),
                 bytes_eq(declaration, "borrow_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_COLLECTION, COLL_BORROW_MUT),
@@ -451,7 +471,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_INTEGER -> {
-            transition {
+            match {
                 bytes_eq(declaration, "trailing_zeros_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U64),
                 bytes_eq(declaration, "trailing_zeros_u32") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_TRAILING_ZEROS_U32),
                 bytes_eq(declaration, "leading_zeros_u64") -> found_si(SI_COMPILER_PRIMITIVE, CP_SCALAR_BIT, SCALAR_BIT_LEADING_ZEROS_U64),
@@ -464,7 +484,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_LAYOUT -> {
-            transition {
+            match {
                 bytes_eq(declaration, "LayoutTarget") -> found_si(SI_LAYOUT_TARGET_DATA, 0u8, 0u8),
                 bytes_eq(declaration, "LayoutStorage") -> found_si(SI_LAYOUT_STORAGE_DATA, 0u8, 0u8),
                 bytes_eq(declaration, "layout_target_facts") -> found_si(SI_LAYOUT_TARGET_FACTS, 0u8, 0u8),
@@ -479,7 +499,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_NAT -> {
-            transition {
+            match {
                 bytes_eq(declaration, "Nat::Descending") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
                 bytes_eq(declaration, "Nat::BoundedDistance") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
                 bytes_eq(declaration, "Nat::IncreasingTo") -> found_si(SI_COMPILER_PRIMITIVE, CP_NATURAL_RANKING, 0u8),
@@ -487,19 +507,19 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_PROCESS_EXIT -> {
-            transition {
+            match {
                 bytes_eq(declaration, "ProcessExit::exit_process") -> found_si(SI_HOSTED_REQUIREMENT, HOSTED_OP_PROCESS_EXIT, 0u8),
                 _ -> none_si()
             }
         },
         |files|::BF_CORE_PROCESS_EXIT_NATIVE -> {
-            transition {
+            match {
                 bytes_eq(declaration, "ProcessExitPrimitive") -> found_si(SI_HOSTED_PRIMITIVE, HOSTED_OP_PROCESS_EXIT, 0u8),
                 _ -> none_si()
             }
         },
         |files|::BF_CORE_PROGRAM_IMAGE -> {
-            transition {
+            match {
                 bytes_eq(declaration, "ProgramImage::retained_suffix_start") -> found_si(SI_FIXED_IMAGE_REQUIREMENT, FIXED_IMG_RETAINED_SUFFIX_START, 0u8),
                 bytes_eq(declaration, "ProgramImageNativeProvider::ProgramImage::retained_suffix_start") ->
                     found_si(SI_FIXED_IMAGE_REALIZATION, FIXED_IMG_RETAINED_SUFFIX_START, 0u8),
@@ -507,7 +527,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_PROVIDER -> {
-            transition {
+            match {
                 bytes_eq(declaration, "Provider") -> found_si(SI_OWNED_PROVIDER_DATA, 0u8, 0u8),
                 _ -> none_si()
             }
@@ -515,7 +535,7 @@ public machine sealed_intrinsic_classify_bundled(
         |files|::BF_CORE_RESIDENT -> classify_core_resident(declaration),
         |files|::BF_CORE_EACH -> classify_core_each(declaration),
         |files|::BF_CORE_STATIC_INTERRUPT -> {
-            transition {
+            match {
                 bytes_eq(declaration, "X86StaticInterruptScope::run") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
                 bytes_eq(declaration, "X86StaticInterruptScope::run_with_state") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_INSTALL, 0u8),
                 bytes_eq(declaration, "view_static_interrupt_context") -> found_si(SI_STATIC_INTERRUPT, |na|::STATIC_INT_CONTEXT, 0u8),
@@ -526,14 +546,14 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_TASK -> {
-            transition {
+            match {
                 bytes_eq(declaration, "TaskRuntime::start") -> found_si(SI_TASK_RUNTIME_START, 0u8, 0u8),
                 bytes_eq(declaration, "TaskRuntime::try_start") -> found_si(SI_TASK_RUNTIME_TRY_START, 0u8, 0u8),
                 _ -> none_si()
             }
         },
         |files|::BF_CORE_UEFI_HANDOFF_TERMINATION -> {
-            transition {
+            match {
                 bytes_eq(declaration, "UefiOsHandoffTermination::transfer") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_TRANSFER, 0u8),
                 bytes_eq(declaration, "UefiOsHandoffTermination::firmware_return") -> found_si(SI_UEFI_HANDOFF_TERMINATION, UEFI_HANDOFF_FIRMWARE_RETURN, 0u8),
                 _ -> none_si()
@@ -570,7 +590,7 @@ public machine sealed_intrinsic_classify_bundled(
             }
         },
         |files|::BF_CORE_WASM_PRIMITIVES -> {
-            transition {
+            match {
                 bytes_eq(declaration, "WasmMemory::grow_pages") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_MEMORY_GROW, 0u8),
                 bytes_eq(declaration, "WasmMemoryNativeProvider::WasmMemory::grow_pages") -> found_si(SI_WASM_REALIZATION, WASM_OP_MEMORY_GROW, 0u8),
                 bytes_eq(declaration, "WasmThreads::wait32") -> found_si(SI_WASM_REQUIREMENT, WASM_OP_ATOMIC_WAIT32, 0u8),
@@ -609,7 +629,7 @@ public machine sealed_intrinsic_classify_bundled(
                         false -> none_si()
                     },
                 18u64 -> {
-                    transition {
+                    match {
                         bytes_eq(declaration, "store_stream_u8x16") -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_STORE_STREAM_U8X16),
                         bytes_eq(declaration, "store_stream_f32x8") -> found_si(SI_COMPILER_PRIMITIVE, CP_CPU_HINT, CPU_HINT_STORE_STREAM_F32X8),
                         _ -> none_si()
@@ -624,23 +644,25 @@ public machine sealed_intrinsic_classify_bundled(
                 false -> none_si()
             },
         |files|::BF_CORE_ALPHA_PRIMITIVES -> {
-            transition {
+            match {
                 bytes_eq(declaration, "AlphaConsoleReadBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_READ_BYTE, 0u8),
                 bytes_eq(declaration, "AlphaConsoleWriteBytePrimitive") -> found_si(SI_ALPHA_PRIMITIVE, ALPHA_OP_CONSOLE_WRITE_BYTE, 0u8),
                 _ -> none_si()
             }
         },
         _ -> none_si()
-    }
+    };
+    outcome
 }
 
 machine classify_core_resident(
     declaration: @[u8]
 ) -> SealedIntrinsicResult
-    reaches none {
-    match declaration.length {
+    reaches none
+{
+    let outcome: SealedIntrinsicResult = match declaration.length {
         8u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "move_out") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_MOVE_OUT),
                 bytes_eq(declaration, "relocate") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RELOCATE),
                 _ -> none_si()
@@ -652,14 +674,14 @@ machine classify_core_resident(
                 false -> none_si()
             },
         11u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "move_out_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_MOVE_OUT),
                 bytes_eq(declaration, "relocate_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RELOCATE),
                 _ -> none_si()
             }
         },
         12u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "borrow_slice") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
                 bytes_eq(declaration, "adopt_zeroed") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ADOPT_ZEROED),
                 bytes_eq(declaration, "retire_plain") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_RETIRE_PLAIN),
@@ -667,14 +689,14 @@ machine classify_core_resident(
             }
         },
         13u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "initialize_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_INITIALIZE),
                 bytes_eq(declaration, "pinned_as_ref") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_PINNED_AS_REF),
                 _ -> none_si()
             }
         },
         15u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "borrow_resident") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SHARED),
                 bytes_eq(declaration, "borrow_slice_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE),
                 bytes_eq(declaration, "zero_initialize") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ZERO_INITIALIZE),
@@ -682,7 +704,7 @@ machine classify_core_resident(
             }
         },
         16u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "destroy_take_raw") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_DESTROY_TAKE),
                 bytes_eq(declaration, "pinned_field_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT_PINNED_FIELD_MUT, 0u8),
                 bytes_eq(declaration, "borrow_slice_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SLICE_MUT),
@@ -695,7 +717,7 @@ machine classify_core_resident(
                 false -> none_si()
             },
         18u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "borrow_resident_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_SHARED),
                 bytes_eq(declaration, "stack_backing_open") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_STACK_BACKING_OPEN),
                 bytes_eq(declaration, "zero_initialize_in") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_ZERO_INITIALIZE),
@@ -703,7 +725,7 @@ machine classify_core_resident(
             }
         },
         19u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "destroy_take_in_raw") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_DESTROY_TAKE),
                 bytes_eq(declaration, "borrow_resident_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_BORROW_MUT),
                 bytes_eq(declaration, "stack_backing_close") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_RESIDENT, CORE_RESIDENT_STACK_BACKING_CLOSE),
@@ -732,16 +754,18 @@ machine classify_core_resident(
                 false -> none_si()
             },
         _ -> none_si()
-    }
+    };
+    outcome
 }
 
 machine classify_core_each(
     declaration: @[u8]
 ) -> SealedIntrinsicResult
-    reaches none {
-    match declaration.length {
+    reaches none
+{
+    let outcome: SealedIntrinsicResult = match declaration.length {
         5u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY),
                 bytes_eq(declaration, "split") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPLIT),
                 bytes_eq(declaration, "merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_MERGE),
@@ -749,7 +773,7 @@ machine classify_core_each(
             }
         },
         8u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "from_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE),
                 bytes_eq(declaration, "into_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE),
                 bytes_eq(declaration, "empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY),
@@ -759,14 +783,14 @@ machine classify_core_each(
             }
         },
         10u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "shift_left") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_LEFT),
                 bytes_eq(declaration, "borrow_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE),
                 _ -> none_si()
             }
         },
         11u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "shift_right") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_RIGHT),
                 bytes_eq(declaration, "from_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE),
                 bytes_eq(declaration, "into_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE),
@@ -774,7 +798,7 @@ machine classify_core_each(
             }
         },
         12u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "retire_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY),
                 bytes_eq(declaration, "sparse_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_EMPTY),
                 bytes_eq(declaration, "sparse_merge") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_MERGE),
@@ -782,14 +806,14 @@ machine classify_core_each(
             }
         },
         13u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "shift_left_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SHIFT_LEFT),
                 bytes_eq(declaration, "borrow_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE),
                 _ -> none_si()
             }
         },
         14u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "empty_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_EMPTY_QUANTITY),
                 bytes_eq(declaration, "split_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPLIT_QUANTITY),
                 bytes_eq(declaration, "merge_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_MERGE_QUANTITY),
@@ -799,7 +823,7 @@ machine classify_core_each(
             }
         },
         15u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "retire_empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY),
                 bytes_eq(declaration, "sparse_from_one") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_ONE),
                 bytes_eq(declaration, "sparse_empty_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_EMPTY),
@@ -813,7 +837,7 @@ machine classify_core_each(
                 false -> none_si()
             },
         17u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "from_one_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_FROM_ONE_QUANTITY),
                 bytes_eq(declaration, "into_one_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_INTO_ONE_QUANTITY),
                 bytes_eq(declaration, "borrow_one_mut_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_BORROW_ONE_MUT),
@@ -829,14 +853,14 @@ machine classify_core_each(
                 false -> none_si()
             },
         19u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "sparse_retire_empty") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_RETIRE_EMPTY),
                 bytes_eq(declaration, "sparse_split_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_SPLIT_ONE),
                 _ -> none_si()
             }
         },
         20u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "sparse_from_range_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_FROM_RANGE),
                 bytes_eq(declaration, "sparse_into_range_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_INTO_RANGE),
                 bytes_eq(declaration, "sparse_borrow_one_at") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE),
@@ -844,7 +868,7 @@ machine classify_core_each(
             }
         },
         21u64 -> {
-            transition {
+            match {
                 bytes_eq(declaration, "retire_empty_quantity") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_RETIRE_EMPTY_QUANTITY),
                 bytes_eq(declaration, "sparse_borrow_one_mut") -> found_si(SI_COMPILER_PRIMITIVE, CP_CORE_EACH, CORE_EACH_SPARSE_BORROW_ONE_MUT),
                 _ -> none_si()
@@ -861,5 +885,6 @@ machine classify_core_each(
                 false -> none_si()
             },
         _ -> none_si()
-    }
+    };
+    outcome
 }

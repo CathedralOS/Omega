@@ -50,7 +50,7 @@ public machine arg_const_valid(
 public machine arg_valid(
     arg: BoundaryApplicationArg
 ) -> bool8 {
-    match arg.kind == ARG_KIND_TYPE {
+    transition arg.kind == ARG_KIND_TYPE {
         true -> true,
         false -> arg_const_valid(arg)
     }
@@ -63,18 +63,20 @@ machine exact_args_step(
 ) -> bool8
     requires argument_index <= length
     requires length <= args.length
-    terminates by length - argument_index {
-    transition argument_index == length {
+    terminates by length - argument_index
+{
+    let outcome: bool8 = match argument_index == length {
         true -> true,
         false -> {
             let argument: BoundaryApplicationArg = args[argument_index];
             let ordinal: u64 = argument.binder_ordinal as u64;
-            transition ordinal == argument_index && arg_valid(argument) {
+            match ordinal == argument_index && arg_valid(argument) {
                 false -> false,
                 true -> exact_args_step(args, argument_index + 1u64, length)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `BoundaryApplication::exact`: non-empty, valid arguments in exact contiguous 0..len binder order.
@@ -82,7 +84,8 @@ public machine boundary_application_exact_valid(
     args: @[BoundaryApplicationArg],
     length: u64
 ) -> bool8
-    requires length <= args.length {
+    requires length <= args.length
+{
     transition length == 0u64 {
         true -> false,
         false -> exact_args_step(args, 0u64, length)
@@ -104,22 +107,24 @@ machine machines_sorted_step(
 ) -> bool8
     requires machine_index <= length
     requires length <= machines.length
-    terminates by length - machine_index {
-    transition machine_index == length {
+    terminates by length - machine_index
+{
+    let outcome: bool8 = match machine_index == length {
         true -> true,
         false -> {
             let next_index: u64 = machine_index + 1u64;
-            transition next_index == length {
+            match next_index == length {
                 true -> true,
                 false -> {
-                    transition machines[machine_index] <= machines[next_index] {
+                    match machines[machine_index] <= machines[next_index] {
                         false -> false,
                         true -> machines_sorted_step(machines, next_index, length)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine demands_strictly_ordered_step(
@@ -129,29 +134,32 @@ machine demands_strictly_ordered_step(
 ) -> bool8
     requires demand_index <= length
     requires length <= demands.length
-    terminates by length - demand_index {
-    transition demand_index == length {
+    terminates by length - demand_index
+{
+    let outcome: bool8 = match demand_index == length {
         true -> true,
         false -> {
             let next_index: u64 = demand_index + 1u64;
-            transition next_index == length {
+            match next_index == length {
                 true -> true,
                 false -> {
-                    transition demands[demand_index].terminal_operation < demands[next_index].terminal_operation {
+                    match demands[demand_index].terminal_operation < demands[next_index].terminal_operation {
                         false -> false,
                         true -> demands_strictly_ordered_step(demands, next_index, length)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine demands_catalog_strictly_ordered(
     demands: @[BoundaryApplicationDemand],
     length: u64
 ) -> bool8
-    requires length <= demands.length {
+    requires length <= demands.length
+{
     demands_strictly_ordered_step(demands, 0u64, length)
 }
 
@@ -159,7 +167,8 @@ public machine machine_roster_sorted(
     machines: @[u64],
     length: u64
 ) -> bool8
-    requires length <= machines.length {
+    requires length <= machines.length
+{
     machines_sorted_step(machines, 0u64, length)
 }
 
@@ -170,14 +179,15 @@ public machine find_demand_by_operation(
     length: u64,
     op_id: u64
 ) -> u64
-    requires length <= demands.length {
-    transition length == 0u64 || !demands_catalog_strictly_ordered(demands, length) {
+    requires length <= demands.length
+{
+    let outcome: u64 = match length == 0u64 || !demands_catalog_strictly_ordered(demands, length) {
         true -> length,
         false -> {
             let min_op: u64 = demands[0u64].terminal_operation;
             let last_idx: u64 = length - 1u64;
             let max_op: u64 = demands[last_idx].terminal_operation;
-            transition op_id < min_op || op_id > max_op {
+            match op_id < min_op || op_id > max_op {
                 true -> length,
                 false ->
                     match op_id == min_op {
@@ -190,7 +200,7 @@ public machine find_demand_by_operation(
                                         true -> length,
                                         false -> {
                                             let probe: u64 = op_id - min_op;
-                                            transition probe < length && probe < demands.length {
+                                            match probe < length && probe < demands.length {
                                                 true ->
                                                     match demands[probe].terminal_operation == op_id {
                                                         true -> probe,
@@ -204,7 +214,8 @@ public machine find_demand_by_operation(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         rows: @[BoundaryApplicationDemand],
@@ -214,8 +225,9 @@ public machine find_demand_by_operation(
         span: u64
     ) -> u64
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> not_found,
             false -> {
                 let span_m1: u64 = span - 1u64;
@@ -236,7 +248,8 @@ public machine find_demand_by_operation(
                     false -> not_found
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -247,8 +260,9 @@ public machine machine_roster_contains(
     length: u64,
     owner: u64
 ) -> bool8
-    requires length <= machines.length {
-    match length == 0u64 || !machine_roster_sorted(machines, length) {
+    requires length <= machines.length
+{
+    let outcome: bool8 = match length == 0u64 || !machine_roster_sorted(machines, length) {
         true -> false,
         false -> {
             let first: u64 = machines[0u64];
@@ -270,7 +284,7 @@ public machine machine_roster_contains(
                                                 true -> false,
                                                 false -> {
                                                     let probe: u64 = owner - 1u64;
-                                                    transition probe < length {
+                                                    match probe < length {
                                                         true ->
                                                             match machines[probe] == owner {
                                                                 true -> true,
@@ -286,7 +300,8 @@ public machine machine_roster_contains(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch(
         rows: @[u64],
@@ -295,8 +310,9 @@ public machine machine_roster_contains(
         span: u64
     ) -> bool8
         requires lo <= rows.length && span <= rows.length - lo
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let span_m1: u64 = span - 1u64;
@@ -317,6 +333,7 @@ public machine machine_roster_contains(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

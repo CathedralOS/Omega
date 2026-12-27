@@ -29,7 +29,8 @@ machine require_ok(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -69,7 +70,7 @@ machine verify_decode_exact(
     bytes: @[u8],
     encoded_len: u64
 ) -> bool8 {
-    transition encoded_len <= bytes.length {
+    let outcome: bool8 = match encoded_len <= bytes.length {
         false -> false,
         true -> {
             mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: 0u64 };
@@ -99,7 +100,8 @@ machine verify_decode_exact(
             );
             status == |decl_err|::CODEC_OK && reader.offset == encoded_len
         }
-    }
+    };
+    outcome
 }
 
 machine round_trip_ok(
@@ -108,8 +110,8 @@ machine round_trip_ok(
     sop: |canon|::PublishedStructOp,
     expected_len: u64
 ) -> bool8 {
-    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && expected_len >= 1u64
-            && expected_len <= artifact.length {
+    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+            && expected_len >= 1u64 && expected_len <= artifact.length {
         false -> false,
         true -> {
             let valid: bool8 = |ext_enc|::is_extended_struct_op_tag(sop.op_tag) && |ext_enc|::validate_extended_struct_op(input, sop);
@@ -123,7 +125,8 @@ machine round_trip_ok(
                 expected_len
             )
         }
-    }
+    };
+    outcome
 }
 
 machine rejects_without_writing(
@@ -131,7 +134,8 @@ machine rejects_without_writing(
     artifact: @mutable [u8],
     sop: |canon|::PublishedStructOp
 ) -> bool8 {
-    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && artifact.length >= 2u64 {
+    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+            && artifact.length >= 2u64 {
         false -> false,
         true -> {
             artifact[0] = 0xAAu8;
@@ -141,14 +145,16 @@ machine rejects_without_writing(
             let enc_status: u8 = |ext_enc|::encode_struct_op_extended(input, artifact, @mutable writer, sop);
             !valid && enc_status != |decl_err|::CODEC_OK && writer.offset == 0u64 && artifact[0] == 0xAAu8 && artifact[1] == 0xBBu8
         }
-    }
+    };
+    outcome
 }
 
 public machine test_extended_scalar_and_hardware_ops_round_trip(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ExtendedOperationEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_input(@mutable buffers.input);
 
     // CpuSupports (159): x86-64 feature 1 and AArch64 feature 1.
@@ -245,7 +251,8 @@ public machine test_extended_atomic_and_byte_field_ops_round_trip(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ExtendedOperationEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_input(@mutable buffers.input);
 
     // AtomicAccess (93): Load, Store, RMW, Swap, CompareExchange, CompareExchangeOnce.
@@ -397,7 +404,8 @@ public machine test_extended_ops_fail_closed_without_partial_writes(
     buffers: @mutable |fixture|::PublishTestBufs
 )
     satisfies ExtendedOperationEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_input(@mutable buffers.input);
 
     // Invalid CPU feature tag (0) and unknown architecture (9).

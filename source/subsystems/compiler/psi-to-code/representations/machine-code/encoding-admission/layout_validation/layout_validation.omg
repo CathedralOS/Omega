@@ -38,7 +38,7 @@ public machine checked_delta(
     target: u64,
     base: u64
 ) -> DeltaResult {
-    match target >= base {
+    let outcome: DeltaResult = match target >= base {
         true -> {
             let mag: u64 = target -base;
             match mag <= I64_MAX_MAG {
@@ -57,7 +57,8 @@ public machine checked_delta(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_pos_loop(
@@ -66,22 +67,24 @@ machine find_block_pos_loop(
     index: u64
 ) -> u64
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index >= nodes.length {
         true -> NONE_POS,
         false ->
             match nodes[index].block_id == block_id {
                 true -> index,
                 false -> find_block_pos_loop(nodes, block_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_block_pos(
     nodes: @[BlockGraphNode],
     block_id: u64
 ) -> u64 {
-    match block_id < nodes.length && nodes[block_id].block_id == block_id {
+    transition block_id < nodes.length && nodes[block_id].block_id == block_id {
         true -> block_id,
         false -> find_block_pos_loop(nodes, block_id, 0u64)
     }
@@ -92,15 +95,17 @@ machine block_ids_strictly_increasing(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= nodes.length
-    terminates by nodes.length - index {
-    match index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: bool8 = match index < nodes.length {
         false -> true,
         true ->
             match nodes[index - 1u64].block_id < nodes[index].block_id {
                 false -> false,
                 true -> block_ids_strictly_increasing(nodes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_block_id_inner(
@@ -109,15 +114,17 @@ machine has_duplicate_block_id_inner(
     index: u64
 ) -> bool8
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: bool8 = match index >= nodes.length {
         true -> false,
         false ->
             match nodes[index].block_id == target_id {
                 true -> true,
                 false -> has_duplicate_block_id_inner(nodes, target_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_block_ids_slow(
@@ -125,28 +132,31 @@ machine has_duplicate_block_ids_slow(
     index: u64
 ) -> bool8
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: bool8 = match index >= nodes.length {
         true -> false,
         false ->
             match has_duplicate_block_id_inner(nodes, nodes[index].block_id, index + 1u64) {
                 true -> true,
                 false -> has_duplicate_block_ids_slow(nodes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_block_ids(
     nodes: @[BlockGraphNode]
 ) -> bool8 {
-    match nodes.length <= 1u64 {
+    let outcome: bool8 = match nodes.length <= 1u64 {
         true -> false,
         false ->
             match block_ids_strictly_increasing(nodes, 1u64) {
                 true -> false,
                 false -> has_duplicate_block_ids_slow(nodes, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine init_arrays_loop(
@@ -168,7 +178,8 @@ machine init_arrays_loop(
         && count <= chain_head.length
         && count <= chain_tail.length
         && count <= visited.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
@@ -181,7 +192,7 @@ machine init_arrays_loop(
             visited[index] = 0u8;
             init_arrays_loop(count, index + 1u64, following, preceding, in_degree, jump_target, chain_head, chain_tail, visited)
         }
-    }
+    };
 }
 
 machine clear_visited_loop(
@@ -190,21 +201,22 @@ machine clear_visited_loop(
     visited: @mutable [u8]
 )
     requires index <= count && count <= visited.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index >= count {
         true -> {},
         false -> {
             visited[index] = 0u8;
             clear_visited_loop(count, index + 1u64, visited)
         }
-    }
+    };
 }
 
 machine get_u64(
     array: @mutable [u64],
     index: u64
 ) -> u64 {
-    match index < array.length {
+    transition index < array.length {
         true -> array[index],
         false -> NONE_POS
     }
@@ -220,14 +232,14 @@ machine set_u64(
             array[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine get_u8(
     array: @mutable [u8],
     index: u64
 ) -> u8 {
-    match index < array.length {
+    transition index < array.length {
         true -> array[index],
         false -> 1u8
     }
@@ -243,7 +255,7 @@ machine set_u8(
             array[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine wire_fallthrough_loop(
@@ -254,8 +266,9 @@ machine wire_fallthrough_loop(
     preceding: @mutable [u64]
 ) -> bool8
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: bool8 = match index >= nodes.length {
         true -> true,
         false -> {
             let node: BlockGraphNode = nodes[index];
@@ -278,7 +291,8 @@ machine wire_fallthrough_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_policy(
@@ -306,8 +320,9 @@ machine count_edges_loop(
     jump_target: @mutable [u64]
 ) -> CountEdgesResult
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: CountEdgesResult = match index >= nodes.length {
         true -> CountEdgesResult { ok: true, has_jump: has_jump },
         false -> {
             let node: BlockGraphNode = nodes[index];
@@ -363,7 +378,8 @@ machine count_edges_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_initial_chain(
@@ -375,8 +391,9 @@ machine walk_initial_chain(
     chain_tail: @mutable [u64],
     visited: @mutable [u8]
 ) -> bool8
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: bool8 = match steps == 0u64 {
         true -> false,
         false -> {
             let next: u64 = get_u64(following, current);
@@ -396,7 +413,8 @@ machine walk_initial_chain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_chains_loop(
@@ -409,8 +427,9 @@ machine init_chains_loop(
     visited: @mutable [u8]
 ) -> bool8
     requires root <= count
-    terminates by count - root {
-    match root >= count {
+    terminates by count - root
+{
+    let outcome: bool8 = match root >= count {
         true -> true,
         false ->
             match get_u64(preceding, root) != NONE_POS {
@@ -423,7 +442,8 @@ machine init_chains_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine try_link_jump(
@@ -449,7 +469,7 @@ machine try_link_jump(
             set_u64(chain_tail, head, tail);
             set_u64(chain_head, tail, head);
         }
-    }
+    };
 }
 
 machine link_jumps_pass(
@@ -465,7 +485,8 @@ machine link_jumps_pass(
     chain_tail: @mutable [u64]
 )
     requires source <= count
-    terminates by count - source {
+    terminates by count - source
+{
     match source >= count {
         true -> {},
         false -> {
@@ -491,7 +512,7 @@ machine link_jumps_pass(
             };
             link_jumps_pass(count, entry_pos, pass_kind, source + 1u64, in_degree, jump_target, following, preceding, chain_head, chain_tail)
         }
-    }
+    };
 }
 
 data EmitChainResult [copy] {
@@ -508,8 +529,9 @@ machine emit_chain_loop(
     visited: @mutable [u8],
     out_order: @mutable [u64]
 ) -> EmitChainResult
-    terminates by steps {
-    match current == NONE_POS {
+    terminates by steps
+{
+    let outcome: EmitChainResult = match current == NONE_POS {
         true -> EmitChainResult { ok: true, written: written },
         false ->
             match steps == 0u64 {
@@ -525,7 +547,8 @@ machine emit_chain_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_other_roots_loop(
@@ -539,8 +562,9 @@ machine emit_other_roots_loop(
     out_order: @mutable [u64]
 ) -> EmitChainResult
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index >= nodes.length {
+    terminates by nodes.length - index
+{
+    let selected_outcome: EmitChainResult = match index >= nodes.length {
         true -> EmitChainResult { ok: true, written: written },
         false ->
             match index != entry_pos && get_u64(preceding, index) == NONE_POS {
@@ -553,7 +577,8 @@ machine emit_other_roots_loop(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_order_from_chains(
@@ -566,7 +591,7 @@ machine emit_order_from_chains(
     out_order: @mutable [u64]
 ) -> OrderResult {
     let first: EmitChainResult = emit_chain_loop(nodes, entry_pos, 0u64, count, following, visited, out_order);
-    match first.ok {
+    let outcome: OrderResult = match first.ok {
         false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
         true -> {
             let rest: EmitChainResult = emit_other_roots_loop(nodes, entry_pos, 0u64, first.written, following, preceding, visited, out_order);
@@ -575,7 +600,8 @@ machine emit_order_from_chains(
                 false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine derive_block_order(
@@ -592,8 +618,8 @@ public machine derive_block_order(
     out_order: @mutable [u64]
 ) -> OrderResult {
     let count: u64 = nodes.length;
-    match is_valid_policy(policy) && count <= following.length && count <= preceding.length && count <= in_degree.length && count <= jump_target.length
-            && count <= chain_head.length && count <= chain_tail.length && count <= visited.length && count <= out_order.length {
+    let outcome: OrderResult = match is_valid_policy(policy) && count <= following.length && count <= preceding.length && count <= in_degree.length
+            && count <= jump_target.length && count <= chain_head.length && count <= chain_tail.length && count <= visited.length && count <= out_order.length {
         false -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
         true ->
             match count == 1u64 {
@@ -714,5 +740,6 @@ public machine derive_block_order(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

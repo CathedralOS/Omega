@@ -227,14 +227,15 @@ public machine catalog_name(
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: @[u8] = match remaining > 0u64 {
             false -> "",
             true ->
                 match |byte_buffers|::slice_equal(source_package_dir_at(index), directory) {
                     true -> source_package_name_at(index),
                     false -> scan(directory, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -252,14 +253,15 @@ public machine owner_directory_for_name(
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: @[u8] = match remaining > 0u64 {
             false -> "",
             true ->
                 match |byte_buffers|::slice_equal(source_package_name_at(index), name) {
                     true -> source_package_dir_at(index),
                     false -> scan(name, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -279,13 +281,14 @@ public machine contains_pair(
         requires remaining <= SOURCE_PACKAGE_DIRS_COUNT && index == SOURCE_PACKAGE_DIRS_COUNT - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(source_package_dir_at(index), directory) && |byte_buffers|::slice_equal(source_package_name_at(index), name) {
                     true -> true,
                     false -> scan(directory, name, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -40,10 +40,11 @@ machine read_into_slice(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: ReadSliceOutcome = match |byte_obs|::no_nul(path) {
         false -> ReadSliceOutcome::Failed,
         true -> blocks? open_and_read(path, destination)
-    }
+    };
+    outcome
 
     machine open_and_read(
         path: @[u8],
@@ -53,14 +54,15 @@ machine read_into_slice(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let selected_outcome: ReadSliceOutcome = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> ReadSliceOutcome::Failed,
             |fs|::OpenResult::Ok { file } -> {
                 let outcome: ReadSliceOutcome = blocks? read_loop(file, destination, 0u64);
                 _ = blocks? |fs|::Filesystem::close(file);
                 outcome
             }
-        }
+        };
+        selected_outcome
     }
 
     machine read_loop(
@@ -73,27 +75,52 @@ machine read_into_slice(
         reaches |fs_auth|::FilesystemContentRead {
         transition offset >= destination.length {
             true -> ReadSliceOutcome::Failed,
-            false -> {
+            false -> blocks? read_loop_advance(file, destination, offset)
+        }
+
+        machine read_loop_advance(file: |fs|::File, destination: @mutable [u8], offset: u64) -> ReadSliceOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < destination.length {
                 let space: u64 = destination.length - offset;
                 let io_result: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination[offset..destination.length], space);
-                match io_result {
+                transition io_result {
                     |fs|::IoResult::Error { kind } ->
-                        match kind {
+                        blocks? read_loop_step_2(file, destination, offset, kind),
+                    |fs|::IoResult::Ok { count } ->
+                        blocks? read_loop_step_3(file, destination, offset, count)
+                }
+
+                machine read_loop_step_2(file: |fs|::File, destination: @mutable [u8], offset: u64, kind: |fs|::ErrorKind) -> ReadSliceOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < destination.length { transition kind {
                             |fs|::ErrorKind::Interrupted -> blocks? read_loop(file, destination, offset),
                             _ -> ReadSliceOutcome::Failed
-                        },
-                    |fs|::IoResult::Ok { count } ->
-                        match count == 0u64 {
+                        } }
+
+                machine read_loop_step_3(file: |fs|::File, destination: @mutable [u8], offset: u64, count: u64) -> ReadSliceOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < destination.length { transition count == 0u64 {
                             true -> ReadSliceOutcome::Loaded { length: offset },
                             false ->
-                                match count <= destination.length - offset {
+                                blocks? read_loop_step_4(file, destination, offset, count)
+                        }
+
+            machine read_loop_step_4(file: |fs|::File, destination: @mutable [u8], offset: u64, count: u64) -> ReadSliceOutcome
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead
+            requires offset < destination.length
+                requires count > 0u64 { transition count <= destination.length - offset {
                                     true -> blocks? read_loop(file, destination, offset + count),
                                     false -> ReadSliceOutcome::Failed
-                                }
-                        }
-                }
+                                } } }
             }
-        }
     }
 }
 
@@ -107,13 +134,19 @@ machine bytes_eq_loop(
     terminates by left.length - index {
     transition index >= left.length {
         true -> true,
-        false -> {
-            match left[index] == right[index] {
+        false -> bytes_eq_loop_advance(left, right, index)
+    }
+
+    machine bytes_eq_loop_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+    requires left.length == right.length, index <= left.length
+    reaches none
+    terminates by left.length - index
+        requires index < left.length {
+            transition left[index] == right[index] {
                 true -> bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
         }
-    }
 }
 
 machine bytes_eq(
@@ -138,17 +171,30 @@ machine copy_at_offset(
     terminates by source.length - index {
     transition index == source.length {
         true -> {},
-        false -> {
+        false -> copy_at_offset_advance(destination, destination_offset, source, index)
+    }
+
+    machine copy_at_offset_advance(destination: @mutable [u8], destination_offset: u64, source: @[u8], index: u64)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index
+        requires index != source.length {
             let write_offset: u64 = destination_offset +% index;
             transition write_offset < destination.length {
-                true -> {
-                    destination[write_offset] = source[index];
-                    copy_at_offset(destination, destination_offset, source, index + 1u64)
-                },
+                true -> copy_at_offset_step_2(destination, destination_offset, source, index, write_offset),
                 false -> {}
             }
+
+            machine copy_at_offset_step_2(destination: @mutable [u8], destination_offset: u64, source: @[u8], index: u64, write_offset: u64)
+    requires destination_offset <= destination.length, source.length <= destination.length - destination_offset, index <= source.length
+    reaches none
+    terminates by source.length - index
+        requires index != source.length
+                requires write_offset < destination.length {
+                    destination[write_offset] = source[index];
+                    copy_at_offset(destination, destination_offset, source, index + 1u64)
+                }
         }
-    }
 }
 
 machine write_joined_path(
@@ -157,12 +203,12 @@ machine write_joined_path(
     suffix: @[u8]
 ) -> u64
     reaches none {
-    transition root.length == 0u64 || root.length > 2000u64 || suffix.length > 2000u64 || destination.length < 4096u64 {
+    let outcome: u64 = match root.length == 0u64 || root.length > 2000u64 || suffix.length > 2000u64 || destination.length < 4096u64 {
         true -> 0u64,
         false -> {
             let need_sep: bool8 = root[root.length - 1u64] != 47u8 && root[root.length - 1u64] != 92u8;
             copy_at_offset(destination, 0u64, root, 0u64);
-            transition need_sep {
+            match need_sep {
                 true -> {
                     destination[root.length] = 47u8;
                     let after_sep: u64 = root.length + 1u64;
@@ -175,7 +221,8 @@ machine write_joined_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine file_exists(
@@ -184,10 +231,11 @@ machine file_exists(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> blocks? try_open(path)
-    }
+    };
+    outcome
 
     machine try_open(
         path: @[u8]
@@ -195,13 +243,14 @@ machine file_exists(
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> false,
             |fs|::OpenResult::Ok { file } -> {
                 _ = blocks? |fs|::Filesystem::close(file);
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -212,14 +261,15 @@ machine set_paths_from_root(
     reaches none {
     let s_len: u64 = write_joined_path(@mutable paths_out.source_path[..], root, "bootstrap/beta/beta_compiler.beta");
     let t_len: u64 = write_joined_path(@mutable paths_out.tape_path[..], root, "bootstrap/beta/beta_compiler_bytecode.tape");
-    transition s_len > 0u64 && t_len > 0u64 {
+    let outcome: bool8 = match s_len > 0u64 && t_len > 0u64 {
         false -> false,
         true -> {
             paths_out.source_len = s_len;
             paths_out.tape_len = t_len;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_paths(
@@ -236,7 +286,7 @@ machine resolve_paths(
         false -> false,
         true -> set_paths_from_root(paths_out, @root_buf[0..root_len])
     };
-    match parsed_cli {
+    transition parsed_cli {
         true -> true,
         false -> blocks? probe_candidates(paths_out, 0u64)
     }
@@ -246,17 +296,18 @@ machine resolve_paths(
         out: @mutable [u8]
     ) -> u64
         reaches |proc_auth|::ProcessArguments {
-        match |args_svc|::ProcessArgumentReader::read_argument(index, out) {
+        let outcome: u64 = match |args_svc|::ProcessArgumentReader::read_argument(index, out) {
             |args_svc|::ArgumentRead::Ok { length } -> length,
             _ -> out.length +% 1u64
-        }
+        };
+        outcome
     }
 
     machine candidate_root(
         index: u64
     ) -> @[u8]
         reaches none {
-        match index {
+        transition index {
             0u64 -> ".",
             1u64 -> "..",
             2u64 -> "../..",
@@ -275,23 +326,38 @@ machine resolve_paths(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         transition index >= 6u64 {
             true -> false,
-            false -> {
+            false -> blocks? probe_candidates_advance(paths_out, index)
+        }
+
+        machine probe_candidates_advance(paths_out: @mutable AuditPaths, index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 6u64 {
                 let root: @[u8] = candidate_root(index);
-                match set_paths_from_root(paths_out, root) {
+                let selected_branch: bool8 = set_paths_from_root(paths_out, root);
+                transition selected_branch {
                     false -> blocks? probe_candidates(paths_out, index + 1u64),
-                    true -> {
+                    true -> blocks? probe_candidates_step_2(paths_out, index, selected_branch)
+                }
+
+                machine probe_candidates_step_2(paths_out: @mutable AuditPaths, index: u64, selected_branch: bool8) -> bool8
+        blocks?
+        terminates?
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires index < 6u64
+                    requires selected_branch {
                         let s_len: u64 = match paths_out.source_len <= 4096u64 {
                             true -> paths_out.source_len,
                             false -> 4096u64
                         };
-                        match blocks? file_exists(@paths_out.source_path[0..s_len]) {
+                        let selected_branch_next: bool8 = blocks? file_exists(@paths_out.source_path[0..s_len]);
+                        transition selected_branch_next {
                             true -> true,
                             false -> blocks? probe_candidates(paths_out, index + 1u64)
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -299,7 +365,7 @@ machine describe_audit_outcome(
     outcome: |audit_core|::AuditOutcome
 ) -> @[u8]
     reaches none {
-    match outcome {
+    transition outcome {
         |audit_core|::AuditOutcome::Ok -> "",
         |audit_core|::AuditOutcome::SourceSizeMismatch -> "Beta root audit: source size changed",
         |audit_core|::AuditOutcome::SourceDigestMismatch -> "Beta root audit: source identity changed",
@@ -331,7 +397,7 @@ machine run_audit_in_slot(
         true -> audit_paths.tape_len,
         false -> 4096u64
     };
-    match blocks? read_into_slice(@audit_paths.source_path[0..s_len], @mutable slot.source_bytes[..]) {
+    let selected_outcome: i32 = match blocks? read_into_slice(@audit_paths.source_path[0..s_len], @mutable slot.source_bytes[..]) {
         ReadSliceOutcome::Failed -> {
             |stderr|::ErrorConsole::write_line("Beta root audit: failed to read beta_compiler.beta");
             1
@@ -369,7 +435,8 @@ machine run_audit_in_slot(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine dispatch_slot(

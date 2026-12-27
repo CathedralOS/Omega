@@ -8,7 +8,7 @@ public const WORDS_CASE_COUNT: u64 = 17;
 public machine words_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "all_13_fixed_word_emissions",
         1 -> "word_reversed_endian",
         2 -> "word_seven_bytes",
@@ -34,7 +34,7 @@ machine word_byte_at(
     word_idx: u64,
     slot: u64
 ) -> u64 {
-    match word_idx {
+    let outcome: u64 = match word_idx {
         0 -> 0,
         1 -> 255,
         2 ->
@@ -107,7 +107,8 @@ machine word_byte_at(
                 false -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine build_words_case(
@@ -178,7 +179,7 @@ public machine build_words_case(
     let count_coord: u64 = 24 + definitions_bytes + 8 + (257 * 16) + 12;
     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-    transition !rows.overflow && !request_state.overflow {
+    match !rows.overflow && !request_state.overflow {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
@@ -207,7 +208,7 @@ public machine build_words_case(
                     expected_state.overflow = true;
                 }
             }
-    }
+    };
 
     machine add_bytes_and_nil(
         rows: @mutable |literal_rows|::LiteralRows,
@@ -216,14 +217,24 @@ public machine build_words_case(
         requires byte_value <= 256
         terminates by 256 - byte_value {
         transition byte_value < 256 {
-            false -> {
+            false -> add_bytes_and_nil_finish(rows, byte_value),
+            true -> add_bytes_and_nil_advance(rows, byte_value)
+        }
+
+        machine add_bytes_and_nil_finish(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+            requires byte_value >= 256 {
                 _ = |literal_rows|::intern_term0(rows, 1u32, 278u32);
-            },
-            true -> {
+            }
+
+        machine add_bytes_and_nil_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+            requires byte_value < 256 {
                 _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
                 add_bytes_and_nil(rows, byte_value + 1)
             }
-        }
     }
 
     machine intern_byte_list(
@@ -242,20 +253,37 @@ public machine build_words_case(
             terminates by remaining {
             transition remaining > 0 {
                 false -> tail,
-                true -> {
+                true -> fold_rev_advance(rows, values, remaining, tail)
+            }
+
+            machine fold_rev_advance(rows: @mutable |literal_rows|::LiteralRows, values: @[u64], remaining: u64, tail: u32) -> u32
+            requires remaining <= values.length
+            terminates by remaining
+                requires remaining > 0 {
                     let raw_byte: u64 = values[remaining - 1];
                     transition raw_byte < 256 {
-                        false -> {
+                        false -> fold_rev_step_2(rows, values, remaining, raw_byte),
+                        true -> fold_rev_step_3(rows, values, remaining, tail, raw_byte)
+                    }
+
+                    machine fold_rev_step_2(rows: @mutable |literal_rows|::LiteralRows, values: @[u64], remaining: u64, raw_byte: u64) -> u32
+            requires remaining <= values.length
+            terminates by remaining
+                requires remaining > 0
+                        requires raw_byte >= 256 {
                             rows.overflow = true;
                             0u32
-                        },
-                        true -> {
+                        }
+
+                    machine fold_rev_step_3(rows: @mutable |literal_rows|::LiteralRows, values: @[u64], remaining: u64, tail: u32, raw_byte: u64) -> u32
+            requires remaining <= values.length
+            terminates by remaining
+                requires remaining > 0
+                        requires raw_byte < 256 {
                             let next_tail: u32 = |literal_rows|::intern_term2(rows, 1u32, 279u32, (raw_byte + 1) as u32, tail);
                             fold_rev(rows, values, remaining - 1, next_tail)
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -269,7 +297,13 @@ public machine build_words_case(
         terminates by 13 - word_idx {
         transition word_idx < 13 {
             false -> {},
-            true -> {
+            true -> build_word_vectors_advance(rows, word_idx, root_lefts, root_rights)
+        }
+
+        machine build_word_vectors_advance(rows: @mutable |literal_rows|::LiteralRows, word_idx: u64, root_lefts: @mutable [u32; 13], root_rights: @mutable [u32; 13])
+        requires word_idx <= 13
+        terminates by 13 - word_idx
+            requires word_idx < 13 {
                 mutable children: [u32; 8];
                 mutable byte_values: [u64; 8];
                 fill_word(rows, word_idx, 0, @mutable children, @mutable byte_values);
@@ -279,7 +313,6 @@ public machine build_words_case(
                 root_rights[word_idx] = intern_byte_list(rows, @byte_values[..]);
                 build_word_vectors(rows, word_idx + 1, root_lefts, root_rights)
             }
-        }
 
         machine fill_word(
             rows: @mutable |literal_rows|::LiteralRows,
@@ -292,20 +325,37 @@ public machine build_words_case(
             terminates by 8 - slot {
             transition slot < 8 {
                 false -> {},
-                true -> {
+                true -> fill_word_advance(rows, word_idx, slot, children, byte_values)
+            }
+
+            machine fill_word_advance(rows: @mutable |literal_rows|::LiteralRows, word_idx: u64, slot: u64, children: @mutable [u32; 8], byte_values: @mutable [u64; 8])
+            requires word_idx < 13 && slot <= 8
+            terminates by 8 - slot
+                requires slot < 8 {
                     let raw_byte: u64 = word_byte_at(word_idx, slot);
                     transition raw_byte < 256 {
-                        false -> {
+                        false -> fill_word_step_2(rows, word_idx, slot, raw_byte),
+                        true -> fill_word_step_3(rows, word_idx, slot, children, byte_values, raw_byte)
+                    }
+
+                    machine fill_word_step_2(rows: @mutable |literal_rows|::LiteralRows, word_idx: u64, slot: u64, raw_byte: u64)
+            requires word_idx < 13 && slot <= 8
+            terminates by 8 - slot
+                requires slot < 8
+                        requires raw_byte >= 256 {
                             rows.overflow = true;
-                        },
-                        true -> {
+                        }
+
+                    machine fill_word_step_3(rows: @mutable |literal_rows|::LiteralRows, word_idx: u64, slot: u64, children: @mutable [u32; 8], byte_values: @mutable [u64; 8], raw_byte: u64)
+            requires word_idx < 13 && slot <= 8
+            terminates by 8 - slot
+                requires slot < 8
+                        requires raw_byte < 256 {
                             byte_values[slot] = raw_byte;
                             children[slot] = (raw_byte + 1) as u32;
                             fill_word(rows, word_idx, slot + 1, children, byte_values)
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -334,13 +384,18 @@ public machine build_words_case(
             terminates by 8 - slot {
             transition slot < 8 {
                 false -> {},
-                true -> {
+                true -> build_slot_mutations_advance(rows, slot, mut_target)
+            }
+
+            machine build_slot_mutations_advance(rows: @mutable |literal_rows|::LiteralRows, slot: u64, mut_target: @mutable [u32; 13])
+            requires slot <= 8
+            terminates by 8 - slot
+                requires slot < 8 {
                     mutable values: [u64; 8] = [239, 205, 171, 137, 103, 69, 35, 1];
                     values[slot] = values[slot] ^ 1;
                     mut_target[5 + slot] = intern_byte_list(rows, @values[..]);
                     build_slot_mutations(rows, slot + 1, mut_target)
                 }
-            }
         }
     }
 
@@ -354,11 +409,16 @@ public machine build_words_case(
         terminates by 13 - word_idx {
         transition word_idx < 13 {
             false -> {},
-            true -> {
+            true -> append_word_proofs_advance(rows, word_idx, root_lefts, root_rights)
+        }
+
+        machine append_word_proofs_advance(rows: @mutable |literal_rows|::LiteralRows, word_idx: u64, root_lefts: @[u32], root_rights: @[u32])
+        requires word_idx <= 13 && root_lefts.length == 13 && root_rights.length == 13
+        terminates by 13 - word_idx
+            requires word_idx < 13 {
                 _ = |literal_rows|::append_proof1(rows, 5u32, root_lefts[word_idx], root_rights[word_idx], 1u32);
                 append_word_proofs(rows, word_idx + 1, root_lefts, root_rights)
             }
-        }
     }
 
     machine apply_proof_mutation(
@@ -369,7 +429,7 @@ public machine build_words_case(
         mut_target: @[u32]
     )
         requires root_lefts.length == 13 && root_rights.length == 13 && mut_target.length == 13 {
-        match index {
+        transition index {
             1 -> patch_proof4(rows, 3, root_lefts[3], mut_target[0], 1u32),
             2 -> patch_proof4(rows, 3, root_lefts[3], mut_target[1], 1u32),
             3 -> patch_proof4(rows, 3, root_lefts[3], mut_target[2], 1u32),
@@ -395,14 +455,14 @@ public machine build_words_case(
         right: u32,
         clause_id: u32
     ) {
-        transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+        match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
             false -> {
                 rows.overflow = true;
             },
             true -> {
                 let offset: u64 = rows.proof_offsets[proof_idx] as u64;
                 let length: u64 = rows.proof_lengths[proof_idx] as u64;
-                transition length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+                match length == 4 && offset <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
                     false -> {
                         rows.overflow = true;
                     },
@@ -414,7 +474,7 @@ public machine build_words_case(
                     }
                 }
             }
-        }
+        };
     }
 
     machine write_proposition_with_patched_257(
@@ -425,7 +485,7 @@ public machine build_words_case(
         buffer: @mutable [u8],
         state: @mutable |wire_mod|::ByteBufferState
     ) {
-        transition rows.term_count <= |literal_rows|::LIT_MAX_TERMS && rows.term_count > 257 {
+        match rows.term_count <= |literal_rows|::LIT_MAX_TERMS && rows.term_count > 257 {
             false -> {
                 state.overflow = true;
             },
@@ -436,7 +496,7 @@ public machine build_words_case(
                 |wire_mod|::push_u32_le(buffer, state, left_root);
                 |wire_mod|::push_u32_le(buffer, state, right_root);
             }
-        }
+        };
 
         machine emit_terms(
             rows: @|literal_rows|::LiteralRows,
@@ -449,7 +509,12 @@ public machine build_words_case(
             terminates by |literal_rows|::LIT_MAX_TERMS - term_idx {
             transition !state.overflow && term_idx < rows.term_count && term_idx < |literal_rows|::LIT_MAX_TERMS {
                 false -> {},
-                true -> {
+                true -> emit_terms_advance(rows, term_idx, bad_arity, buffer, state)
+            }
+
+            machine emit_terms_advance(rows: @|literal_rows|::LiteralRows, term_idx: u64, bad_arity: u32, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+            requires term_idx <= |literal_rows|::LIT_MAX_TERMS
+            terminates by |literal_rows|::LIT_MAX_TERMS - term_idx {
                     match term_idx == 257 {
                         true -> {
                             let rec_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
@@ -472,7 +537,6 @@ public machine build_words_case(
                     };
                     emit_terms(rows, term_idx + 1, bad_arity, buffer, state)
                 }
-            }
         }
 
         machine emit_ones(
@@ -483,11 +547,15 @@ public machine build_words_case(
             terminates by remaining {
             transition !state.overflow && remaining > 0 {
                 false -> {},
-                true -> {
+                true -> emit_ones_advance(remaining, buffer, state)
+            }
+
+            machine emit_ones_advance(remaining: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+            terminates by remaining
+                requires !state.overflow && remaining > 0 {
                     |wire_mod|::push_u32_le(buffer, state, 1u32);
                     emit_ones(remaining - 1, buffer, state)
                 }
-            }
         }
     }
 
@@ -496,12 +564,13 @@ public machine build_words_case(
         start: u64,
         state: @mutable |wire_mod|::ByteBufferState
     ) -> u64 {
-        transition end >= start {
+        let outcome: u64 = match end >= start {
             true -> end - start,
             false -> {
                 state.overflow = true;
                 0
             }
-        }
+        };
+        outcome
     }
 }

@@ -140,10 +140,11 @@ machine main(
         crashes? Trap
         terminates?
         requires index <= 3 {
-        transition |model|::near(application.previous_volume, application.stage.volume) && |model|::near(
+        let selected_branch: bool8 = |model|::near(application.previous_volume, application.stage.volume) && |model|::near(
                 application.previous_pressure,
                 application.stage.pressure
-            ) {
+            );
+        transition selected_branch {
             true -> history(application, index),
             _ -> discontinuity()
         }
@@ -266,10 +267,10 @@ machine main(
         |console|::Console::write(",");
         |report|::number(application.total);
         |console|::Console::write_line("");
-        transition |model|::near(application.total, application.expansion + application.compression) {
+        match |model|::near(application.total, application.expansion + application.compression) {
             true -> closure(application),
             _ -> bad_balance()
-        }
+        };
     }
 
     machine closure(
@@ -284,13 +285,13 @@ machine main(
     machine closed(
         application: @mutable Application
     ) {
-        transition |model|::near(application.previous_volume, application.first_volume) && |model|::near(
+        match |model|::near(application.previous_volume, application.first_volume) && |model|::near(
                 application.previous_pressure,
                 application.first_pressure
             ) {
             true -> complete(),
             _ -> bad_balance()
-        }
+        };
     }
 
     machine complete() {

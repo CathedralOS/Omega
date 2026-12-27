@@ -166,7 +166,7 @@ public machine execute_vm_scalar_step_and_edge(
         0u64
     );
     let looked_up_index: u64 = |vm_disp|::lookup_machine_index_slices(registered_state, @dense_machines[..], @overflow_machines[..], request.lookup_machine_id);
-    match looked_up_index == |vm_disp|::MISSING_INDEX {
+    let outcome: VmScalarDispatchOutcome = match looked_up_index == |vm_disp|::MISSING_INDEX {
         true ->
             VmScalarDispatchOutcome {
                 status: DISPATCH_ERR_MACHINE_UNREGISTERED,
@@ -294,7 +294,8 @@ public machine execute_vm_scalar_step_and_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_frames_bounded_loop(
@@ -304,8 +305,9 @@ machine push_frames_bounded_loop(
     remaining_pushes: u64
 ) -> |fstore|::FrameStoreState
     requires remaining_pushes <= 12u64
-    terminates by remaining_pushes {
-    match remaining_pushes == 0u64 {
+    terminates by remaining_pushes
+{
+    let outcome: |fstore|::FrameStoreState = match remaining_pushes == 0u64 {
         true -> state,
         false -> {
             let next_tag: u64 = match caller_tag < 18446744073709551615u64 {
@@ -315,7 +317,8 @@ machine push_frames_bounded_loop(
             let pushed: |fstore|::PushSliceResult = |fstore|::push_frame_slice(state, slots, caller_tag);
             push_frames_bounded_loop(pushed.state, slots, next_tag, remaining_pushes - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Validates call-frame push/pop capacity, cleanup deltas, transferred call sources,
@@ -323,7 +326,7 @@ machine push_frames_bounded_loop(
 public machine push_and_validate_call_frame(
     request: @CallFrameLifecycleRequest
 ) -> CallFrameLifecycleOutcome {
-    match request.push_count == 0u64 || request.push_count >= 8u64 {
+    let outcome: CallFrameLifecycleOutcome = match request.push_count == 0u64 || request.push_count >= 8u64 {
         true ->
             CallFrameLifecycleOutcome {
                 status: DISPATCH_ERR_FRAME_OVERFLOW_OR_EMPTY,
@@ -456,7 +459,8 @@ public machine push_and_validate_call_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates block arrival memberships, block cleanup settlement, terminator
@@ -485,7 +489,7 @@ public machine transition_block_and_terminate(
         request.carrier_access_valid,
         request.carrier_access
     );
-    match !arrival.ok || !source_ok {
+    let outcome: BlockAndTerminatorOutcome = match !arrival.ok || !source_ok {
         true ->
             BlockAndTerminatorOutcome {
                 status: DISPATCH_ERR_BLOCK_ARRIVAL_REJECTED,
@@ -574,7 +578,8 @@ public machine transition_block_and_terminate(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Dispatches direct call roles, boundary waits, boundary effect completions,
@@ -583,7 +588,7 @@ public machine dispatch_call_and_component_boundary(
     request: @CallAndComponentDispatchRequest
 ) -> CallAndComponentDispatchOutcome {
     let role_status: u64 = |calls_disp|::direct_call_role_matches(request.call_role, request.operation_result_role);
-    match role_status != |calls_disp|::ROLE_OK {
+    let outcome: CallAndComponentDispatchOutcome = match role_status != |calls_disp|::ROLE_OK {
         true ->
             CallAndComponentDispatchOutcome {
                 status: DISPATCH_ERR_CALL_ROLE_MISMATCH,
@@ -659,5 +664,6 @@ public machine dispatch_call_and_component_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }

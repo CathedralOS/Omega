@@ -8,31 +8,108 @@ machine merge_count(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u
     requires rem == (a.length - i) + (b.length - j)
     terminates by rem
 {
-    match i < a.length && j < b.length {
-        true -> match rem >= 2u64 && acc < 10000u64 {
+    transition i < a.length && j < b.length {
+        true -> merge_count_advance(a, b, i, j, acc, rem),
+        false -> merge_count_advance_2(a, b, i, j, acc, rem)
+    }
+
+    machine merge_count_advance(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires i < a.length && j < b.length { transition rem >= 2u64 && acc < 10000u64 {
             false -> acc,
-            true -> match a[i] < b[j] {
+            true -> merge_count_step_2(a, b, i, j, acc, rem)
+        }
+
+        machine merge_count_step_2(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires i < a.length && j < b.length
+            requires rem >= 2u64 && acc < 10000u64 { transition a[i] < b[j] {
                 true -> merge_count(a, b, i + 1u64, j, acc + 1u64, rem - 1u64),
-                false -> match a[i] > b[j] {
+                false -> merge_count_step_4(a, b, i, j, acc, rem)
+            }
+
+            machine merge_count_step_4(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires i < a.length && j < b.length
+            requires rem >= 2u64 && acc < 10000u64
+                requires a[i] >= b[j] { transition a[i] > b[j] {
                     true -> merge_count(a, b, i, j + 1u64, acc + 1u64, rem - 1u64),
                     false -> merge_count(a, b, i + 1u64, j + 1u64, acc + 1u64, rem - 2u64)
-                }
-            }
-        },
-        false -> match i < a.length {
-            true -> match rem >= 1u64 && acc < 10000u64 {
+                } } } }
+
+    machine merge_count_advance_2(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires !(i < a.length && j < b.length) { transition i < a.length {
+            true -> merge_count_step_2(a, b, i, j, acc, rem),
+            false -> merge_count_step_3(a, b, i, j, acc, rem)
+        }
+
+        machine merge_count_step_2(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires !(i < a.length && j < b.length)
+            requires i < a.length { transition rem >= 1u64 && acc < 10000u64 {
                 false -> acc,
                 true -> merge_count(a, b, i + 1u64, j, acc + 1u64, rem - 1u64)
-            },
-            false -> match j < b.length {
-                true -> match rem >= 1u64 && acc < 10000u64 {
-                    false -> acc,
-                    true -> merge_count(a, b, i, j + 1u64, acc + 1u64, rem - 1u64)
-                },
+            } }
+
+        machine merge_count_step_3(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires !(i < a.length && j < b.length)
+            requires i >= a.length { transition j < b.length {
+                true -> merge_count_step_4(a, b, i, j, acc, rem),
                 false -> acc
             }
-        }
-    }
+
+            machine merge_count_step_4(a: @[u8], b: @[u8], i: u64, j: u64, acc: u64, rem: u64) -> u64
+    requires a.length <= 1000u64
+    requires b.length <= 1000u64
+    requires i <= a.length
+    requires j <= b.length
+    requires acc <= 10000u64
+    requires rem == (a.length - i) + (b.length - j)
+    terminates by rem
+        requires !(i < a.length && j < b.length)
+            requires i >= a.length
+                requires j < b.length { transition rem >= 1u64 && acc < 10000u64 {
+                    false -> acc,
+                    true -> merge_count(a, b, i, j + 1u64, acc + 1u64, rem - 1u64)
+                } } } }
 }
 
 public machine main() -> u8 {

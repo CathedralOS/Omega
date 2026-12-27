@@ -26,10 +26,10 @@ machine main() crashes? Trap {
         Reader { state: @mutable file, read: read_file },
         Reader { state: @mutable socket, read: read_socket }
     ];
-    transition read_pair(@mutable readers[0], @mutable readers[1]) {
+    match read_pair(@mutable readers[0], @mutable readers[1]) {
         true -> done(),
         false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

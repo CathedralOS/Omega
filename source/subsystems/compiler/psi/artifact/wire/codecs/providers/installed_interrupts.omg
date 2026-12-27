@@ -48,7 +48,8 @@ machine ii_call_key_lt(
     b_m: u32,
     b_op: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     a_m < b_m || (a_m == b_m && a_op < b_op)
 }
 
@@ -61,18 +62,19 @@ machine ii_calls_lb_slice(
 ) -> u64
     requires lo <= calls.length && span <= calls.length - lo
     reaches none
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= calls.length - lo {
+            match half < span && half <= calls.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     let count: InterruptInstallCall = calls[mid];
-                    transition ii_call_key_lt(count.machine_id, count.operation_id, m_id, op_id) {
+                    match ii_call_key_lt(count.machine_id, count.operation_id, m_id, op_id) {
                         true -> {
                             let remaining: u64 = span - half;
-                            transition remaining > 0u64 && mid + 1u64 <= calls.length && remaining - 1u64 <= calls.length - (mid + 1u64) {
+                            match remaining > 0u64 && mid + 1u64 <= calls.length && remaining - 1u64 <= calls.length - (mid + 1u64) {
                                 true -> ii_calls_lb_slice(calls, mid + 1u64, remaining - 1u64, m_id, op_id),
                                 false -> lo
                             }
@@ -84,7 +86,8 @@ machine ii_calls_lb_slice(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 machine ii_calls_shift_slice(
@@ -95,15 +98,16 @@ machine ii_calls_shift_slice(
 )
     requires calls.length == calls_matched.length && position <= current && current < calls.length
     reaches none
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             calls[current] = calls[current - 1u64];
             calls_matched[current] = calls_matched[current - 1u64];
             ii_calls_shift_slice(calls, calls_matched, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine ii_load_calls_slice(
@@ -116,13 +120,14 @@ machine ii_load_calls_slice(
     requires calls.length == calls_matched.length && clen <= calls.length && index <= install_calls.length
     ensures result.len <= calls.length
     reaches none
-    terminates by install_calls.length - index {
-    transition index < install_calls.length {
+    terminates by install_calls.length - index
+{
+    let outcome: IiCountResult = match index < install_calls.length {
         true -> {
             let count: InterruptInstallCall = install_calls[index];
-            transition clen == 0u64 {
+            match clen == 0u64 {
                 true -> {
-                    transition calls.length > 0u64 {
+                    match calls.length > 0u64 {
                         true -> {
                             calls[0u64] = count;
                             calls_matched[0u64] = false;
@@ -132,10 +137,10 @@ machine ii_load_calls_slice(
                     }
                 },
                 false -> {
-                    transition clen < calls.length {
+                    match clen < calls.length {
                         true -> {
                             let last: InterruptInstallCall = calls[clen - 1u64];
-                            transition ii_call_key_lt(last.machine_id, last.operation_id, count.machine_id, count.operation_id) {
+                            match ii_call_key_lt(last.machine_id, last.operation_id, count.machine_id, count.operation_id) {
                                 true -> {
                                     calls[clen] = count;
                                     calls_matched[clen] = false;
@@ -143,9 +148,9 @@ machine ii_load_calls_slice(
                                 },
                                 false -> {
                                     let position: u64 = ii_calls_lb_slice(calls, 0u64, clen, count.machine_id, count.operation_id);
-                                    transition position < clen {
+                                    match position < clen {
                                         true -> {
-                                            transition calls[position].machine_id == count.machine_id && calls[position].operation_id == count.operation_id {
+                                            match calls[position].machine_id == count.machine_id && calls[position].operation_id == count.operation_id {
                                                 true -> {
                                                     calls[position].installer_boundary = count.installer_boundary;
                                                     ii_load_calls_slice(install_calls, calls, calls_matched, clen, index + 1u64)
@@ -159,7 +164,7 @@ machine ii_load_calls_slice(
                                             }
                                         },
                                         false -> {
-                                            transition position <= clen {
+                                            match position <= clen {
                                                 true -> {
                                                     ii_calls_shift_slice(calls, calls_matched, position, clen);
                                                     calls[position] = count;
@@ -175,9 +180,9 @@ machine ii_load_calls_slice(
                         },
                         false -> {
                             let cursor_position: u64 = ii_calls_lb_slice(calls, 0u64, clen, count.machine_id, count.operation_id);
-                            transition cursor_position < clen {
+                            match cursor_position < clen {
                                 true -> {
-                                    transition calls[cursor_position].machine_id == count.machine_id && calls[cursor_position].operation_id == count.operation_id {
+                                    match calls[cursor_position].machine_id == count.machine_id && calls[cursor_position].operation_id == count.operation_id {
                                         true -> {
                                             calls[cursor_position].installer_boundary = count.installer_boundary;
                                             ii_load_calls_slice(install_calls, calls, calls_matched, clen, index + 1u64)
@@ -193,7 +198,8 @@ machine ii_load_calls_slice(
             }
         },
         false -> IiCountResult { status: II_OK, len: clen }
-    }
+    };
+    outcome
 }
 
 machine ii_seed_existing_callbacks_slice(
@@ -204,17 +210,19 @@ machine ii_seed_existing_callbacks_slice(
 ) -> u8
     requires index <= existing_cb_ids.length
     reaches none
-    terminates by existing_cb_ids.length - index {
-    transition index < existing_cb_ids.length {
+    terminates by existing_cb_ids.length - index
+{
+    let outcome: u8 = match index < existing_cb_ids.length {
         true -> {
             let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(cb_hdr, callback_ids, existing_cb_ids[index]);
-            transition ins.status != |dp|::DIRECT_PROBE_OK {
+            match ins.status != |dp|::DIRECT_PROBE_OK {
                 true -> II_ERR_OVERFLOW,
                 false -> ii_seed_existing_callbacks_slice(existing_cb_ids, cb_hdr, callback_ids, index + 1u64)
             }
         },
         false -> II_OK
-    }
+    };
+    outcome
 }
 
 machine ii_check_reg_callbacks_slice(
@@ -230,15 +238,16 @@ machine ii_check_reg_callbacks_slice(
 ) -> u8
     requires index <= end && end <= callbacks.length
     reaches none
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: u8 = match index < end {
         true -> {
             let cb: InterruptCallbackSpec = callbacks[index];
-            transition cb.registrar_machine != reg_m || cb.registrar_operation != reg_op || !cb.entry_admitted || (has_prev && prev_app >= cb.application_index) {
+            match cb.registrar_machine != reg_m || cb.registrar_operation != reg_op || !cb.entry_admitted || (has_prev && prev_app >= cb.application_index) {
                 true -> II_ERR_BAD_CALLBACK,
                 false -> {
                     let ins: |dp|::DirectProbeInsertTag = |dp|::direct_probe_u32_tag_insert(cb_hdr, callback_ids, cb.application_index);
-                    transition {
+                    match {
                         ins.status != |dp|::DIRECT_PROBE_OK -> II_ERR_OVERFLOW,
                         ins.existed -> II_ERR_BAD_CALLBACK,
                         _ -> ii_check_reg_callbacks_slice(callbacks, cb_hdr, callback_ids, reg_m, reg_op, index + 1u64, end, true, cb.application_index)
@@ -247,7 +256,8 @@ machine ii_check_reg_callbacks_slice(
             }
         },
         false -> II_OK
-    }
+    };
+    outcome
 }
 
 machine ii_check_registrations_slice(
@@ -267,29 +277,30 @@ machine ii_check_registrations_slice(
     registers.length
     reaches none
     terminates by
-    registers.length - index {
-    transition index < registers.length {
+    registers.length - index
+{
+    let outcome: u8 = match index < registers.length {
         true -> {
             let register: InterruptRegistrationSpec = registers[index];
             let order_bad: bool8 = has_prev && !ii_call_key_lt(prev_m, prev_op, register.machine_id, register.operation_id);
-            transition order_bad {
+            match order_bad {
                 true -> II_ERR_CALL_MISMATCH,
                 false -> {
                     let position: u64 = ii_calls_lb_slice(calls, 0u64, clen, register.machine_id, register.operation_id);
-                    transition position < clen {
+                    match position < clen {
                         true -> {
                             let count: InterruptInstallCall = calls[position];
-                            transition count.machine_id != register.machine_id || count.operation_id != register.operation_id || count.installer_boundary != register.installer_boundary
+                            match count.machine_id != register.machine_id || count.operation_id != register.operation_id || count.installer_boundary != register.installer_boundary
                                     || calls_matched[position] {
                                 true -> II_ERR_CALL_MISMATCH,
                                 false -> {
                                     calls_matched[position] = true;
-                                    transition register.callbacks_len == 0u32 {
+                                    match register.callbacks_len == 0u32 {
                                         true -> II_ERR_EMPTY_CALLBACKS,
                                         false -> {
                                             let cb_start: u64 = register.callbacks_start as u64;
                                             let cb_end: u64 = cb_start + (register.callbacks_len as u64);
-                                            transition cb_start <= cb_end && cb_end <= callbacks.length {
+                                            match cb_start <= cb_end && cb_end <= callbacks.length {
                                                 true -> {
                                                     let st: u8 = ii_check_reg_callbacks_slice(
                                                         callbacks,
@@ -302,7 +313,7 @@ machine ii_check_registrations_slice(
                                                         false,
                                                         0u32
                                                     );
-                                                    transition st != II_OK {
+                                                    match st != II_OK {
                                                         true -> st,
                                                         false ->
                                                             ii_check_registrations_slice(
@@ -333,7 +344,8 @@ machine ii_check_registrations_slice(
             }
         },
         false -> II_OK
-    }
+    };
+    outcome
 }
 
 machine ii_all_calls_matched_slice(
@@ -343,16 +355,18 @@ machine ii_all_calls_matched_slice(
 ) -> u8
     requires count <= calls_matched.length && index <= count
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u8 = match index < count {
         true -> {
-            transition !calls_matched[index] {
+            match !calls_matched[index] {
                 true -> II_ERR_UNMATCHED_INSTALL_CALL,
                 false -> ii_all_calls_matched_slice(calls_matched, index + 1u64, count)
             }
         },
         false -> II_OK
-    }
+    };
+    outcome
 }
 
 public machine ii_validate_installed_interrupts_slice(
@@ -364,9 +378,10 @@ public machine ii_validate_installed_interrupts_slice(
     calls_matched: @mutable [bool8],
     callback_ids_buf: @mutable [|dp|::DirectProbeSlotU32Tag]
 ) -> u8
-    reaches none {
+    reaches none
+{
     // Zero-work fast path when a module has no static interrupt installations.
-    transition install_calls.length == 0u64 && registers.length == 0u64 {
+    let outcome: u8 = match install_calls.length == 0u64 && registers.length == 0u64 {
         true -> II_OK,
         false -> {
             let calls_cap: u64 = match calls_buf.length < calls_matched.length {
@@ -376,15 +391,15 @@ public machine ii_validate_installed_interrupts_slice(
             let c_buf: @mutable [InterruptInstallCall] = @mutable calls_buf[..calls_cap];
             let c_matched: @mutable [bool8] = @mutable calls_matched[..calls_cap];
             let st1: IiCountResult = ii_load_calls_slice(install_calls, c_buf, c_matched, 0u64, 0u64);
-            transition st1.status != II_OK {
+            match st1.status != II_OK {
                 true -> st1.status,
                 false -> {
                     mutable cb_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(callback_ids_buf, callback_ids_buf.length);
-                    transition cb_hdr.slot_count == 0u64 {
+                    match cb_hdr.slot_count == 0u64 {
                         true -> II_ERR_OVERFLOW,
                         false -> {
                             let st2: u8 = ii_seed_existing_callbacks_slice(existing_cb_ids, @mutable cb_hdr, callback_ids_buf, 0u64);
-                            transition st2 != II_OK {
+                            match st2 != II_OK {
                                 true -> st2,
                                 false -> {
                                     let st3: u8 = ii_check_registrations_slice(
@@ -400,7 +415,7 @@ public machine ii_validate_installed_interrupts_slice(
                                         0u32,
                                         0u32
                                     );
-                                    transition st3 != II_OK {
+                                    match st3 != II_OK {
                                         true -> st3,
                                         false -> ii_all_calls_matched_slice(c_matched, 0u64, st1.len)
                                     }
@@ -411,5 +426,6 @@ public machine ii_validate_installed_interrupts_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -80,16 +80,17 @@ public machine lookup_trait_slot_range(
         remaining_span: u64
     ) -> TraitSlotRangeResult
         requires low_index <= ranges.length && remaining_span <= ranges.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: TraitSlotRangeResult = match remaining_span == 0u64 {
             true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
             false -> {
                 let remaining_after_mid: u64 = remaining_span - 1u64;
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= ranges.length - low_index {
+                match half_span <= remaining_after_mid && half_span <= ranges.length - low_index {
                     true -> {
                         let middle: u64 = low_index + half_span;
-                        transition middle < ranges.length {
+                        match middle < ranges.length {
                             true -> {
                                 let row: TraitSlotRangeRow = ranges[middle];
                                 match row.trait_symbol == trait_symbol {
@@ -111,14 +112,15 @@ public machine lookup_trait_slot_range(
                     false -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine parameter_introduces_type(
     row: TypeParameterRoleRow
 ) -> bool8 {
-    match row.parameter_kind {
+    transition row.parameter_kind {
         0u32 -> true,
         1u32 -> true,
         4u32 -> row.value_is_universe_sort,
@@ -149,8 +151,9 @@ public machine resolve_type_role_symbol(
         top_level_fallback: u32
     ) -> u32
         requires remaining_count <= local_parameters.length
-        terminates by remaining_count {
-        transition remaining_count == 0u64 {
+        terminates by remaining_count
+    {
+        let outcome: u32 = match remaining_count == 0u64 {
             true -> top_level_fallback,
             false -> {
                 let parameter_index: u64 = remaining_count - 1u64;
@@ -160,7 +163,8 @@ public machine resolve_type_role_symbol(
                     false -> scan_reverse(local_parameters, target_name_hash, parameter_index, top_level_fallback)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -181,8 +185,9 @@ public machine resolve_value_in_type_role_symbol(
         top_level_fallback: u32
     ) -> u32
         requires parameter_index <= local_parameters.length
-        terminates by local_parameters.length - parameter_index {
-        transition parameter_index < local_parameters.length {
+        terminates by local_parameters.length - parameter_index
+    {
+        let outcome: u32 = match parameter_index < local_parameters.length {
             false -> top_level_fallback,
             true -> {
                 let row: TypeParameterRoleRow = local_parameters[parameter_index];
@@ -191,7 +196,8 @@ public machine resolve_value_in_type_role_symbol(
                     false -> scan_forward(local_parameters, target_name_hash, parameter_index + 1u64, top_level_fallback)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -201,14 +207,15 @@ public machine select_alias_definition_reference_mode(
     outer_reference_count: u32,
     provenance_reference_count: u32
 ) -> u32 {
-    match provenance_reference_count == 0u32 {
+    let outcome: u32 = match provenance_reference_count == 0u32 {
         true -> ALIAS_REFS_USE_OUTER,
         false ->
             match outer_reference_count == 0u32 {
                 true -> ALIAS_REFS_USE_PROVENANCE,
                 false -> ALIAS_REFS_MERGE_BOTH
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `assign_packed_trait_slot_arguments`: skip binary searching the slot
@@ -218,7 +225,7 @@ public machine lookup_trait_slot_range_for_arguments(
     trait_symbol: u32,
     argument_count: u64
 ) -> TraitSlotRangeResult {
-    match argument_count == 0u64 {
+    transition argument_count == 0u64 {
         true -> TraitSlotRangeResult { found: false, slot_start: 0u32, slot_count: 0u32 },
         false -> lookup_trait_slot_range(ranges, trait_symbol)
     }

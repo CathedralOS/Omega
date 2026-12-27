@@ -165,10 +165,10 @@ trait Tests { machine arithmetic() crashes? Trap; }
 machine test_decoy() crashes Trap { crash Trap; }
 machine test_parameterized(value: u64) -> u64 { value }
 machine count_bits() satisfies Tests::arithmetic crashes? Trap {
-    transition |helper|::count(8) == 3 {
+    match |helper|::count(8) == 3 {
         true -> passed(),
         _ -> failed()
-    }
+    };
     machine failed() crashes Trap { crash Trap; }
     machine passed() { }
 }"#;
@@ -1249,7 +1249,7 @@ reaches |vm|::OsPageMemory
 crashes? Trap
 crashes? Abort
 {
-    transition |vm|::VirtualMemoryHost::try_allocate(4096u64) {
+    match |vm|::VirtualMemoryHost::try_allocate(4096u64) {
         |vm|::VirtualMemoryResult::Ok { mapping } -> {
             |vm|::deallocate_zeroed(move mapping);
         },
@@ -1257,7 +1257,7 @@ crashes? Abort
             let _ignored: i32 = code;
             crash Trap;
         }
-    }
+    };
 }
 "#;
     let scratch = project::stage(

@@ -23,7 +23,7 @@ machine add_returned_views_case(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as in_init } ->
             match blocks? |src|::read_repo_file(root, "tests/bootstrap/independent/fixtures/prototype/input.omg", move in_init) {
@@ -53,7 +53,8 @@ machine add_returned_views_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_with_both(
         in_buf: @|buf|::ByteBuffer,
@@ -66,7 +67,7 @@ machine add_returned_views_case(
         crashes? Abort {
         let in_raw: @[u8] = |pages|::as_slice::<u8>(@in_buf.run);
         let bs_raw: @[u8] = |pages|::as_slice::<u8>(@bs_buf.run);
-        transition in_buf.length <= in_raw.length && bs_buf.length <= bs_raw.length {
+        let outcome: |run|::StoreAndEncoderOutcome = match in_buf.length <= in_raw.length && bs_buf.length <= bs_raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
                 match |buf|::buffer_open(4096u64) {
@@ -81,7 +82,8 @@ machine add_returned_views_case(
                                 assemble_and_add(@in_raw[0..in_buf.length], @bs_raw[0..bs_buf.length], move pt_init, move drv_init, move store, move encoder)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine encode_from_bufs(
@@ -114,14 +116,14 @@ machine add_returned_views_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_two(move pt_init, "public ", input_src) {
+        let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_push_two(move pt_init, "public ", input_src) {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |buf|::buffer_close(move kept_buffer);
                 |buf|::buffer_close(move drv_init);
                 |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
             },
             |buf|::BufferGrowOutcome::Ok { buffer as packet_type_buf } -> {
-                let driver_prefix: @[u8] = "use input.omg as input_packet; machine main()->u8{mutable input:|input_packet|::ConstructionInput;input.buffer_length=3;input.bytes[1]=42;match first(byte_slice(@input,1,3))==42 && first(byte_slice(@input,3,4))==0{true->42,_->7}}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}";
+                let driver_prefix: @[u8] = "use input.omg as input_packet; machine main()->u8{mutable input:|input_packet|::ConstructionInput;input.buffer_length=3;input.bytes[1]=42;let selected_output: u8 = match first(byte_slice(@input,1,3))==42 && first(byte_slice(@input,3,4))==0{true->42,_->7}; selected_output}machine first(s:@[u8])->u8{transition s.length>0{true->read(s),_->0}machine read(s:@[u8])->u8 requires s.length>0{s[0]}}";
                 match |buf|::buffer_push_two(move drv_init, driver_prefix, byte_slice_src) {
                     |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                         |buf|::buffer_close(move kept_buffer);
@@ -136,7 +138,8 @@ machine add_returned_views_case(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_pair(
@@ -148,7 +151,7 @@ machine add_returned_views_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |wire|::encoder_add_package(move encoder, "app", 0u32) {
+        let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_package(move encoder, "app", 0u32) {
             |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
             |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
                 match |wire|::encoder_add_unit(move e1, 0u32, driver, "views.omg") {
@@ -164,7 +167,7 @@ machine add_returned_views_case(
                                         |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                     |wire|::EncodeOutcome::Ok { encoder as ready } -> {
                                         let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
-                                        transition ready.packet.length <= pkt_raw.length {
+                                        match ready.packet.length <= pkt_raw.length {
                                             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                                             true ->
                                                 match |run|::case_store_add_exit(move store, "returned-byte-slice", @pkt_raw[0..ready.packet.length], 42i32) {
@@ -178,7 +181,8 @@ machine add_returned_views_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 

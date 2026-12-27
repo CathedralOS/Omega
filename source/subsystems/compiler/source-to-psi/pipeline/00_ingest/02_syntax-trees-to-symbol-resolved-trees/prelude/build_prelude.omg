@@ -11,7 +11,7 @@ use {symbol_table}/resolved_syntax_side_table.omg as rside;
 public machine install_build_prelude(
     resolved: @mutable |rside|::ResolvedSyntaxSideTable
 ) {
-    transition |rside|::is_ok(resolved) {
+    match |rside|::is_ok(resolved) {
         false -> {},
         true -> {
             resolved.has_file_selection = true;
@@ -25,7 +25,7 @@ public machine install_build_prelude(
             seed_prelude_helper_machines(resolved, @catalog);
             seed_prelude_namespaces(resolved, @catalog);
         }
-    }
+    };
 }
 
 machine seed_root_symbol(
@@ -36,11 +36,12 @@ machine seed_root_symbol(
 ) -> u32 {
     let name: u32 = name_text;
     let existing: u32 = |rside|::find_direct_child_in_namespace(resolved, |rside|::ROOT_SYMBOL, name, namespace_mask);
-    transition {
+    let outcome: u32 = match {
         name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
         existing != |rside|::SYMBOL_NONE -> existing,
         _ -> |rside|::insert_symbol_raw(resolved, kind, |rside|::ROOT_SYMBOL, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0)
-    }
+    };
+    outcome
 }
 
 machine seed_child_symbol(
@@ -49,18 +50,19 @@ machine seed_child_symbol(
     kind: u8,
     name_text: u32
 ) -> u32 {
-    transition parent == |rside|::SYMBOL_NONE || !|rside|::is_ok(resolved) {
+    let outcome: u32 = match parent == |rside|::SYMBOL_NONE || !|rside|::is_ok(resolved) {
         true -> |rside|::SYMBOL_NONE,
         false -> {
             let name: u32 = name_text;
             let existing: u32 = |rside|::find_child_by_name_and_kind(resolved, parent, name, kind);
-            transition {
+            match {
                 name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
                 existing != |rside|::SYMBOL_NONE -> existing,
                 _ -> |rside|::insert_symbol_raw(resolved, kind, parent, name, true, |rside|::NO_ROOT_DECLARATION, 0, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_prelude_data(
@@ -527,7 +529,7 @@ machine seed_namespace_module(
 ) -> u32 {
     let name: u32 = name_text;
     let existing: u32 = |rside|::find_child_by_name_and_kind(resolved, |rside|::ROOT_SYMBOL, name, |rside|::KIND_MODULE);
-    transition {
+    let outcome: u32 = match {
         name == 0 || !|rside|::is_ok(resolved) -> |rside|::SYMBOL_NONE,
         existing != |rside|::SYMBOL_NONE -> existing,
         _ -> {
@@ -552,7 +554,8 @@ machine seed_namespace_module(
             };
             module_sym
         }
-    }
+    };
+    outcome
 }
 
 machine seed_prelude_namespaces(
@@ -621,7 +624,8 @@ machine seed_target(
     constant_name: u32,
     variant_name: u32
 )
-    requires index < |rside|::BUILD_TARGET_COUNT {
+    requires index < |rside|::BUILD_TARGET_COUNT
+{
     let owner: u32 = resolved.build_target;
     let variant_symbol: u32 = seed_child_symbol(resolved, owner, |rside|::KIND_VARIANT, variant_name);
     let constant_symbol: u32 = seed_root_symbol(resolved, |rside|::KIND_CONSTANT, |rside|::NS_VALUE, constant_name);

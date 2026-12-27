@@ -160,30 +160,44 @@ public machine resolve_diagnostic_locations(
         diagnostic_index: u64
     )
         requires diagnostic_index <= diagnostics.length
-        terminates by diagnostics.length - diagnostic_index {
+        terminates by diagnostics.length - diagnostic_index
+    {
         transition diagnostic_index < diagnostics.length {
-            true -> {
-                let diagnostic: |diag|::Diagnostic = diagnostics[diagnostic_index];
-                let span: |st|::Span = diagnostic.source_span.span;
-                match diagnostic.has_source_span && !diagnostic.has_resolved_location && |st|::source_id_eq(diagnostic.source_span.source_id, source_id)
-                        && span.start <= span.end && span.end <= source.length {
-                    true -> {
-                        let position: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, span.start);
-                        match position.line <= 4294967295u64 && position.column <= 4294967295u64 {
-                            true -> {
-                                mutable resolved: |diag|::ResolvedLocation = location;
-                                resolved.line = position.line as u32;
-                                resolved.column = position.column as u32;
-                                diagnostics[diagnostic_index] = |diag|::diagnostic_with_resolved_location(diagnostic, resolved);
-                            },
-                            false -> {}
-                        };
-                    },
-                    false -> {}
-                };
-                resolve_next(diagnostics, source_id, source, location, cursor, diagnostic_index + 1u64)
-            },
+            true -> resolve_next_advance(diagnostics, source_id, source, location, cursor, diagnostic_index),
             false -> {}
+        }
+
+        machine resolve_next_advance(
+            diagnostics: @mutable [|diag|::Diagnostic],
+            source_id: |st|::SourceId,
+            source: @[u8],
+            location: |diag|::ResolvedLocation,
+            cursor: @mutable |st|::LineCursor,
+            diagnostic_index: u64
+        )
+            requires diagnostic_index <= diagnostics.length
+            terminates by diagnostics.length - diagnostic_index
+            requires diagnostic_index < diagnostics.length
+        {
+            let diagnostic: |diag|::Diagnostic = diagnostics[diagnostic_index];
+            let span: |st|::Span = diagnostic.source_span.span;
+            match diagnostic.has_source_span && !diagnostic.has_resolved_location && |st|::source_id_eq(diagnostic.source_span.source_id, source_id)
+                    && span.start <= span.end && span.end <= source.length {
+                true -> {
+                    let position: |st|::SourcePosition = |st|::line_cursor_advance_to(cursor, source, span.start);
+                    match position.line <= 4294967295u64 && position.column <= 4294967295u64 {
+                        true -> {
+                            mutable resolved: |diag|::ResolvedLocation = location;
+                            resolved.line = position.line as u32;
+                            resolved.column = position.column as u32;
+                            diagnostics[diagnostic_index] = |diag|::diagnostic_with_resolved_location(diagnostic, resolved);
+                        },
+                        false -> {}
+                    };
+                },
+                false -> {}
+            };
+            resolve_next(diagnostics, source_id, source, location, cursor, diagnostic_index + 1u64)
         }
     }
 }

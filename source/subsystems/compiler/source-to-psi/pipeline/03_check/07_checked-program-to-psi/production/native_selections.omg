@@ -34,7 +34,7 @@ public machine classify(
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let first: u64 = |types|::type_data_b(@typed.pool, ty) as u64;
     let count: u32 = |types|::type_data_c(@typed.pool, ty);
-    transition {
+    let outcome: Locator = match {
         !selected.found || selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> Locator::Invalid,
         owner == 0 || owner > resolved.symbol_kind.length || |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) != |symbols|::KIND_DATA -> Locator::Invalid,
         kind != |types|::TY_KIND_DATA && !|types|::valid_data_application(typed, ty) -> Locator::Invalid,
@@ -46,7 +46,7 @@ public machine classify(
             let left: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first));
             let middle: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first + 1));
             let right: |types|::FixedArrayLength = |types|::argument_extent(@typed.pool, |types|::pool_arg_at(@typed.pool, first + 2));
-            transition left {
+            match left {
                 |types|::FixedArrayLength::Literal { value as first_width } ->
                     match middle {
                         |types|::FixedArrayLength::Literal { value as second_width } ->
@@ -71,7 +71,8 @@ public machine classify(
                 _ -> Locator::Invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine declared_storage(
@@ -82,11 +83,12 @@ public machine declared_storage(
     locator: Locator
 ) -> u64 {
     let id: u64 = |storage|::boundary_parameter(input, boundary, map, ty, |tags|::ACCESS_OWNED);
-    transition {
+    let outcome: u64 = match {
         id == 0 || id > input.structural_types.length || locator in Locator::Invalid -> 0,
         locator in Locator::FunctionField && input.structural_types[id - 1].shape_tag != |wire|::TAG_RECORD_PACKED -> 0,
         !(locator in Locator::FunctionField) && input.structural_types[id - 1].shape_tag != |wire|::TAG_SUM -> 0,
         |storage|::admits_storage(input, id, |storage|::BoundaryStorage::NativeLocator) -> id,
         _ -> 0
-    }
+    };
+    outcome
 }

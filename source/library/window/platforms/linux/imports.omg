@@ -288,10 +288,11 @@ public machine resolve(
         init_image: resolve_init_image(handle),
         put_image: resolve_put_image(handle)
     };
-    transition valid(@entries) {
+    let outcome: Cache = match valid(@entries) {
         true -> Cache::Ready { symbols: entries },
         false -> Cache::Empty
-    }
+    };
+    outcome
 }
 
 machine valid(
@@ -388,16 +389,17 @@ public machine read_settings(
     property: u64,
     output: @mutable [u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         display == 0 || library == 0 || bridge == 0 || selection == 0 || property == 0 || property > 4294967295 || output.length < 12 -> 0,
         _ -> {
             let functions: PropertyCalls = property_calls(library, bridge);
-            transition available(@functions) {
+            match available(@functions) {
                 true -> query(display, selection, property as u32, output, @functions),
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 
     machine query(
         display: u64,
@@ -409,11 +411,11 @@ public machine read_settings(
         let owner: u64 = Calls::selection_owner(display, selection, functions);
         let connection: u64 = Calls::xcb_connection(display, functions);
         let units: u64 = output.length / 4;
-        transition connection != 0 && owner != 0 && owner <= 4294967295 && units > 0 && units <= 4294967295 {
+        let outcome: u64 = match connection != 0 && owner != 0 && owner <= 4294967295 && units > 0 && units <= 4294967295 {
             true -> {
                 let sequence: u32 = Calls::get_property(connection, 0, owner as u32, property, property, 0, units as u32, functions);
                 let reply: u64 = Calls::property_reply(connection, sequence, 0, functions);
-                transition reply != 0 {
+                match reply != 0 {
                     true -> {
                         let size: u64 = copy_reply(reply, property, output);
                         ResourceMemory::release(reply);
@@ -423,7 +425,8 @@ public machine read_settings(
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 
     machine copy_reply(
@@ -439,14 +442,15 @@ public machine read_settings(
         let kind: u32 = |bytes|::load_u32_le(@header[..], 8);
         let remaining: u32 = |bytes|::load_u32_le(@header[..], 12);
         let size: u64 = |bytes|::load_u32_le(@header[..], 16) as u64;
-        transition header[0] == 1 && header[1] == 8 && kind == property && remaining == 0 && size >= 12 && size <= output.length && size == units * 4
-                && reply <= 18446744073709551583 {
+        let outcome: u64 = match header[0] == 1 && header[1] == 8 && kind == property && remaining == 0 && size >= 12 && size <= output.length
+                && size == units * 4 && reply <= 18446744073709551583 {
             true -> {
                 _ = ResourceMemory::copy(@mutable output[0], reply + 32, size);
                 size
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -459,15 +463,15 @@ public machine read_default(
     output: @mutable [u8],
     symbols: @Symbols
 ) -> u64 {
-    transition program.length > 1 && option.length > 1 && output.length > 0 && program[program.length - 1] == 0 && option[option.length - 1] == 0 {
+    let outcome: u64 = match program.length > 1 && option.length > 1 && output.length > 0 && program[program.length - 1] == 0 && option[option.length - 1] == 0 {
         false -> 0,
         true -> {
             let source: u64 = Calls::get_default(display, @program[0], @option[0], symbols);
-            transition source != 0 {
+            match source != 0 {
                 false -> 0,
                 true -> {
                     let length: u64 = ResourceMemory::length(source, output.length);
-                    transition length < output.length {
+                    match length < output.length {
                         true -> {
                             _ = ResourceMemory::copy(@mutable output[0], source, length + 1);
                             length
@@ -477,7 +481,8 @@ public machine read_default(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public boundary trait Calls {
@@ -814,14 +819,14 @@ X64Calling satisfies |abi|::CallingPolicy {
     machine plan(
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
-        transition signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
+        let outcome: |abi|::BoundaryPlanResult = match signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
             true -> {
                 let ordinal: u64 = signature.parameter_count - 1;
                 mutable args: |abi|::BoundarySignature = signature;
                 args.parameter_count = ordinal;
                 args.native_parameter_count = ordinal;
                 let native_plan: |abi|::BoundaryPlanResult = |amd|::LinuxX86_64CCalling::plan(args);
-                transition native_plan {
+                match native_plan {
                     |abi|::BoundaryPlanResult::Accepted { plan } -> {
                         mutable adjusted: |abi|::BoundaryEntryPlan = plan;
                         adjusted.table_arguments = |abi|::TableArguments::DispatchOnly { parameter: signature.native_parameters[ordinal].identity };
@@ -833,7 +838,8 @@ X64Calling satisfies |abi|::CallingPolicy {
             false -> |abi|::BoundaryPlanResult::Rejected {
                     reason: |abi|::CallingPolicyRejection { reason: "missing symbol" as + |abi|::Utf8 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1266,7 +1272,8 @@ X64Calls satisfies Calls {
         name: u64,
         symbols: @Symbols
     ) -> u64
-        requires name == 0 {
+        requires name == 0
+    {
         X64Imports::open_display(name, @symbols.open_display)
     }
 
@@ -1395,7 +1402,8 @@ X64Calls satisfies Calls {
         only_existing: i32,
         symbols: @Symbols
     ) -> u64
-        requires name[31] == 0 {
+        requires name[31] == 0
+    {
         X64Imports::intern_atom(display, name, only_existing, @symbols.intern_atom)
     }
 
@@ -1406,7 +1414,8 @@ X64Calls satisfies Calls {
         count: i32,
         symbols: @Symbols
     ) -> i32
-        requires count == 1 {
+        requires count == 1
+    {
         X64Imports::set_protocol(display, window, protocol, count, @symbols.set_protocol)
     }
 
@@ -1421,7 +1430,8 @@ X64Calls satisfies Calls {
         count: i32,
         symbols: @Symbols
     ) -> i32
-        requires format == 8 && count >= 0 && count <= 4096 {
+        requires format == 8 && count >= 0 && count <= 4096
+    {
         X64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
     }
 
@@ -1469,7 +1479,8 @@ X64Calls satisfies Calls {
         event: @mutable |x11|::Event,
         symbols: @Symbols
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? X64Imports::peek_event(display, event, @symbols.peek_event)
     }
 
@@ -1540,14 +1551,14 @@ Arm64Calling satisfies |abi|::CallingPolicy {
     machine plan(
         signature: |abi|::BoundarySignature
     ) -> |abi|::BoundaryPlanResult {
-        transition signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
+        let outcome: |abi|::BoundaryPlanResult = match signature.parameter_count > 0 && signature.parameter_count <= 32 && signature.native_parameter_count == signature.parameter_count {
             true -> {
                 let ordinal: u64 = signature.parameter_count - 1;
                 mutable args: |abi|::BoundarySignature = signature;
                 args.parameter_count = ordinal;
                 args.native_parameter_count = ordinal;
                 let native_plan: |abi|::BoundaryPlanResult = |arm|::LinuxArm64CCalling::plan(args);
-                transition native_plan {
+                match native_plan {
                     |abi|::BoundaryPlanResult::Accepted { plan } -> {
                         mutable adjusted: |abi|::BoundaryEntryPlan = plan;
                         adjusted.table_arguments = |abi|::TableArguments::DispatchOnly { parameter: signature.native_parameters[ordinal].identity };
@@ -1559,7 +1570,8 @@ Arm64Calling satisfies |abi|::CallingPolicy {
             false -> |abi|::BoundaryPlanResult::Rejected {
                     reason: |abi|::CallingPolicyRejection { reason: "missing symbol" as + |abi|::Utf8 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1992,7 +2004,8 @@ Arm64Calls satisfies Calls {
         name: u64,
         symbols: @Symbols
     ) -> u64
-        requires name == 0 {
+        requires name == 0
+    {
         Arm64Imports::open_display(name, @symbols.open_display)
     }
 
@@ -2121,7 +2134,8 @@ Arm64Calls satisfies Calls {
         only_existing: i32,
         symbols: @Symbols
     ) -> u64
-        requires name[31] == 0 {
+        requires name[31] == 0
+    {
         Arm64Imports::intern_atom(display, name, only_existing, @symbols.intern_atom)
     }
 
@@ -2132,7 +2146,8 @@ Arm64Calls satisfies Calls {
         count: i32,
         symbols: @Symbols
     ) -> i32
-        requires count == 1 {
+        requires count == 1
+    {
         Arm64Imports::set_protocol(display, window, protocol, count, @symbols.set_protocol)
     }
 
@@ -2147,7 +2162,8 @@ Arm64Calls satisfies Calls {
         count: i32,
         symbols: @Symbols
     ) -> i32
-        requires format == 8 && count >= 0 && count <= 4096 {
+        requires format == 8 && count >= 0 && count <= 4096
+    {
         Arm64Imports::change_property(display, window, property, encoding, format, mode, value, count, @symbols.change_property)
     }
 
@@ -2195,7 +2211,8 @@ Arm64Calls satisfies Calls {
         event: @mutable |x11|::Event,
         symbols: @Symbols
     ) -> i32
-        blocks? {
+        blocks?
+    {
         blocks? Arm64Imports::peek_event(display, event, @symbols.peek_event)
     }
 

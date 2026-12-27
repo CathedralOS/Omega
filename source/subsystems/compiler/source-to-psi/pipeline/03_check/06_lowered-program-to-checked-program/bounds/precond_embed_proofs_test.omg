@@ -17,12 +17,13 @@ machine make_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |lpir|::lowered_program_create() {
+    let outcome: |lpir|::LoweredProgram = match |lpir|::lowered_program_create() {
         |lpir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |lpir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine make_verdict(
@@ -30,12 +31,13 @@ machine make_verdict(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition |cverdict|::verdict_create() {
+    let outcome: |cverdict|::CheckedProgramVerdict = match |cverdict|::verdict_create() {
         |cverdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |cverdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine require_ok(
@@ -637,7 +639,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
     |fixture_types|::seed(@mutable program.types);
     let empty_atom: |lpir|::EmbedAtom = |lpir|::EmbedAtom { .. };
 
-    transition test_signed_fail_closed {
+    match test_signed_fail_closed {
         true -> {
             // Machine 1 (spec 931): require_gt_zero(value: i64) requires 1 - value <= 0 (i.e. value > 0).
             let callee_signed_local: u32 = |lpir|::append_local(program, 1u32, |lowered_types|::TYPE_I64, true, false);
@@ -1003,7 +1005,7 @@ machine build_guarded_atom_and_signed_ne_zero_program(
                 |fixture|::row(932u32, page_container_type, |fixture|::parameters(2u32, 2u32), |fixture|::block_range(1u32, entry_block, 3u32))
             );
         }
-    }
+    };
 }
 
 public machine test_guarded_atom_zero_and_nonzero_embed_and_unsigned_ne_zero_twins()

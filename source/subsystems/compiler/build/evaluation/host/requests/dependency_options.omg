@@ -76,11 +76,12 @@ machine slices_eq_loop(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires byte_index <= left_slice.length
-    terminates by left_slice.length - byte_index {
-    match byte_index == left_slice.length {
+    terminates by left_slice.length - byte_index
+{
+    let outcome: bool8 = match byte_index == left_slice.length {
         true -> true,
         false -> {
-            transition {
+            match {
                 left_slice.length >= 8u64 && byte_index <= left_slice.length - 8u64 ->
                     match |byte_obs|::load_u64_le(left_slice, byte_index) == |byte_obs|::load_u64_le(bytes, byte_index) {
                         true -> slices_eq_loop(left_slice, bytes, byte_index + 8u64),
@@ -98,7 +99,8 @@ machine slices_eq_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine span_in_bounds(
@@ -113,7 +115,7 @@ machine span_eq(
     left: |wc|::PathSpan,
     right: |wc|::PathSpan
 ) -> bool8 {
-    match left.len == right.len {
+    let outcome: bool8 = match left.len == right.len {
         true -> {
             let a_off: u64 = left.offset;
             let a_len: u64 = left.len;
@@ -137,7 +139,8 @@ machine span_eq(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine find_service_slot_bsearch(
@@ -148,8 +151,9 @@ machine find_service_slot_bsearch(
 ) -> u64
     requires low_index <= high_index
     requires high_index <= services.length
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             let row: ServiceNode = services[middle_index];
@@ -173,7 +177,8 @@ machine find_service_slot_bsearch(
             }
         },
         false -> NO_PRIOR_SET
-    }
+    };
+    outcome
 }
 
 machine services_strictly_ascending(
@@ -182,8 +187,9 @@ machine services_strictly_ascending(
     index: u64
 ) -> bool8
     requires service_count <= services.length && index <= service_count
-    terminates by service_count - index {
-    match index >= service_count {
+    terminates by service_count - index
+{
+    let outcome: bool8 = match index >= service_count {
         true -> true,
         false ->
             match index == 0u64 {
@@ -194,7 +200,8 @@ machine services_strictly_ascending(
                         true -> services_strictly_ascending(services, service_count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine issued_services_strictly_ascending(
@@ -203,8 +210,9 @@ machine issued_services_strictly_ascending(
     index: u64
 ) -> bool8
     requires count <= issued.length && index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index == 0u64 {
@@ -215,7 +223,8 @@ machine issued_services_strictly_ascending(
                         true -> issued_services_strictly_ascending(issued, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_service_slot(
@@ -223,7 +232,7 @@ public machine lookup_service_slot(
     service_count: u64,
     identity_index: u32
 ) -> u64 {
-    match service_count <= services.length {
+    let outcome: u64 = match service_count <= services.length {
         true ->
             match !services_strictly_ascending(services, service_count, 0u64) {
                 true -> NO_PRIOR_SET,
@@ -264,7 +273,8 @@ public machine lookup_service_slot(
                     }
             },
         false -> NO_PRIOR_SET
-    }
+    };
+    outcome
 }
 
 machine find_issued_service_bsearch(
@@ -276,8 +286,9 @@ machine find_issued_service_bsearch(
     requires low_index <= high_index
     requires high_index <= issued.length
     ensures result <= high_index
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         true -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             let row: IssuedServiceRow = issued[middle_index];
@@ -301,7 +312,8 @@ machine find_issued_service_bsearch(
             }
         },
         false -> low_index
-    }
+    };
+    outcome
 }
 
 machine find_issued_service_tail_first(
@@ -310,8 +322,9 @@ machine find_issued_service_tail_first(
     identity_index: u32
 ) -> u64
     requires count <= issued.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let last_index: u64 = count - 1u64;
@@ -339,7 +352,8 @@ machine find_issued_service_tail_first(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_issued_service_fast(
@@ -348,8 +362,9 @@ machine find_issued_service_fast(
     identity_index: u32
 ) -> u64
     requires count <= issued.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u32 = issued[0u64].identity_index;
@@ -378,7 +393,8 @@ machine find_issued_service_fast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_issued_right(
@@ -387,14 +403,15 @@ machine shift_issued_right(
     current_index: u64
 )
     requires current_index < issued.length
-    terminates by current_index {
+    terminates by current_index
+{
     match current_index > insert_at {
         true -> {
             issued[current_index] = issued[current_index - 1u64];
             shift_issued_right(issued, insert_at, current_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine issue_reflected_service(
@@ -405,7 +422,7 @@ public machine issue_reflected_service(
 ) -> OptionIssueResult {
     let count: u64 = $issued_count;
     let marker_id: u64 = SERVICE_BASE + identity_index as u64;
-    match count > issued.length {
+    let outcome: OptionIssueResult = match count > issued.length {
         true -> OptionIssueResult {
                 status: OPT_ERR_CAPACITY,
                 opaque_identity: 0u64,
@@ -460,7 +477,8 @@ public machine issue_reflected_service(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_deferred_by_path_loop(
@@ -472,15 +490,17 @@ machine find_deferred_by_path_loop(
 ) -> u64
     requires count <= deferred.length
     requires deferred_index <= count
-    terminates by count - deferred_index {
-    match deferred_index < count {
+    terminates by count - deferred_index
+{
+    let outcome: u64 = match deferred_index < count {
         true ->
             match span_eq(pool, deferred[deferred_index].path, path) {
                 true -> deferred_index,
                 false -> find_deferred_by_path_loop(pool, deferred, count, path, deferred_index + 1u64)
             },
         false -> NO_PRIOR_SET
-    }
+    };
+    outcome
 }
 
 public machine issue_deferred_service(
@@ -490,7 +510,7 @@ public machine issue_deferred_service(
     path: |wc|::PathSpan,
     structural_type: u64
 ) -> OptionIssueResult {
-    match span_in_bounds(pool, path) {
+    let outcome: OptionIssueResult = match span_in_bounds(pool, path) {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_PATH,
                 opaque_identity: 0u64,
@@ -557,7 +577,8 @@ public machine issue_deferred_service(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_deferred_index(
@@ -566,7 +587,7 @@ public machine lookup_deferred_index(
     opaque_identity: u64,
     structural_type: u64
 ) -> u64 {
-    match opaque_identity >= DEFERRED_SERVICE_BASE {
+    let outcome: u64 = match opaque_identity >= DEFERRED_SERVICE_BASE {
         true ->
             match opaque_identity < SET_BASE {
                 true -> {
@@ -593,7 +614,8 @@ public machine lookup_deferred_index(
                 false -> NO_PRIOR_SET
             },
         false -> NO_PRIOR_SET
-    }
+    };
+    outcome
 }
 
 public machine lookup_set_index(
@@ -602,7 +624,7 @@ public machine lookup_set_index(
     opaque_identity: u64,
     structural_type: u64
 ) -> u64 {
-    match opaque_identity < SET_BASE {
+    let outcome: u64 = match opaque_identity < SET_BASE {
         true -> NO_PRIOR_SET,
         false -> {
             let index: u64 = opaque_identity - SET_BASE;
@@ -625,7 +647,8 @@ public machine lookup_set_index(
                 false -> NO_PRIOR_SET
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_option_node(
@@ -639,7 +662,7 @@ machine append_option_node(
     structural_type: u64
 ) -> OptionIssueResult {
     let count: u64 = $set_count;
-    match count >= SET_BASE {
+    let outcome: OptionIssueResult = match count >= SET_BASE {
         true -> OptionIssueResult {
                 status: OPT_ERR_CAPACITY,
                 opaque_identity: 0u64,
@@ -671,7 +694,8 @@ machine append_option_node(
                         structural_type: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 data PriorSetLookup [copy] {
@@ -685,7 +709,7 @@ machine resolve_prior_set(
     prior_identity: u64,
     prior_type: u64
 ) -> PriorSetLookup {
-    match prior_identity == 0u64 {
+    let outcome: PriorSetLookup = match prior_identity == 0u64 {
         true -> PriorSetLookup { ok: true, index: NO_PRIOR_SET },
         false -> {
             let entry_index: u64 = lookup_set_index(sets, set_count, prior_identity, prior_type);
@@ -694,7 +718,8 @@ machine resolve_prior_set(
                 false -> PriorSetLookup { ok: true, index: entry_index }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inherit_network_option(
@@ -715,7 +740,7 @@ public machine delegate_program_option(
     structural_type: u64
 ) -> OptionIssueResult {
     let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    match prior_res.ok {
+    let outcome: OptionIssueResult = match prior_res.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
@@ -725,7 +750,8 @@ public machine delegate_program_option(
             let empty: |wc|::PathSpan = |wc|::PathSpan { offset: 0u64, len: 0u64 };
             append_option_node(sets, set_count, prior_res.index, OPTION_PROGRAM, 0u64, program_path, empty, structural_type)
         }
-    }
+    };
+    outcome
 }
 
 public machine remap_directory_option(
@@ -738,7 +764,7 @@ public machine remap_directory_option(
     structural_type: u64
 ) -> OptionIssueResult {
     let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    match prior_res.ok {
+    transition prior_res.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
@@ -764,7 +790,7 @@ public machine extend_service_option(
     structural_type: u64
 ) -> OptionIssueResult {
     let prior_res: PriorSetLookup = resolve_prior_set(@sets[..], $set_count, prior_identity, prior_type);
-    match prior_res.ok {
+    let outcome: OptionIssueResult = match prior_res.ok {
         false -> OptionIssueResult {
                 status: OPT_ERR_INVALID_OPTION,
                 opaque_identity: 0u64,
@@ -851,7 +877,8 @@ public machine extend_service_option(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine program_in_list_loop(
@@ -863,15 +890,17 @@ machine program_in_list_loop(
 ) -> bool8
     requires count <= programs.length
     requires program_index <= count
-    terminates by count - program_index {
-    match program_index < count {
+    terminates by count - program_index
+{
+    let outcome: bool8 = match program_index < count {
         true ->
             match span_eq(pool, programs[program_index], needle) {
                 true -> true,
                 false -> program_in_list_loop(pool, programs, count, needle, program_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine remap_from_in_list_loop(
@@ -883,15 +912,17 @@ machine remap_from_in_list_loop(
 ) -> bool8
     requires count <= remaps.length
     requires remap_index <= count
-    terminates by count - remap_index {
-    match remap_index < count {
+    terminates by count - remap_index
+{
+    let outcome: bool8 = match remap_index < count {
         true ->
             match span_eq(pool, remaps[remap_index].from_span, needle) {
                 true -> true,
                 false -> remap_from_in_list_loop(pool, remaps, count, needle, remap_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine reverse_programs_loop(
@@ -900,7 +931,8 @@ machine reverse_programs_loop(
     right: u64
 )
     requires right < programs.length
-    terminates by right {
+    terminates by right
+{
     match left < right {
         true -> {
             let temporary: |wc|::PathSpan = programs[left];
@@ -909,7 +941,7 @@ machine reverse_programs_loop(
             reverse_programs_loop(programs, left + 1u64, right - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine reverse_remaps_loop(
@@ -918,7 +950,8 @@ machine reverse_remaps_loop(
     right: u64
 )
     requires right < remaps.length
-    terminates by right {
+    terminates by right
+{
     match left < right {
         true -> {
             let temporary: DirectoryRemapSpan = remaps[left];
@@ -927,7 +960,7 @@ machine reverse_remaps_loop(
             reverse_remaps_loop(remaps, left + 1u64, right - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine clear_visited_loop(
@@ -937,14 +970,15 @@ machine clear_visited_loop(
 )
     requires count <= visited.length
     requires slot_index <= count
-    terminates by count - slot_index {
+    terminates by count - slot_index
+{
     match slot_index < count {
         true -> {
             visited[slot_index] = 0u8;
             clear_visited_loop(visited, count, slot_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 data PushParentsOutcome [copy] {
@@ -970,8 +1004,9 @@ machine push_parents_loop(
     remaining: u64
 ) -> PushParentsOutcome
     requires pushed <= rem_unvisited
-    terminates by remaining {
-    match remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: PushParentsOutcome = match remaining > 0u64 {
         true ->
             match start < parent_slots.length {
                 true -> {
@@ -1021,7 +1056,8 @@ machine push_parents_loop(
                 false -> PushParentsOutcome { ok: false, pushed: pushed, sp: sp }
             },
         false -> PushParentsOutcome { ok: true, pushed: pushed, sp: sp }
-    }
+    };
+    outcome
 }
 
 machine service_closure_dfs_loop(
@@ -1037,8 +1073,9 @@ machine service_closure_dfs_loop(
 ) -> ServiceDfsOutcome
     requires rem_unvisited <= 1000000u64
     requires sp <= 1000000u64
-    terminates by 2u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 2u64 * rem_unvisited + sp
+{
+    let selected_outcome: ServiceDfsOutcome = match sp == 0u64 {
         true -> ServiceDfsOutcome { ok: true, count: out_count },
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -1083,7 +1120,8 @@ machine service_closure_dfs_loop(
                 false -> ServiceDfsOutcome { ok: false, count: out_count }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine walk_options_chain_loop(
@@ -1105,8 +1143,9 @@ machine walk_options_chain_loop(
 ) -> ResolvedOptionsSummary
     requires prog_count <= out_programs.length
     requires remap_count <= out_remaps.length
-    terminates by cur_idx {
-    match cur_idx < set_count && cur_idx < sets.length {
+    terminates by cur_idx
+{
+    let outcome: ResolvedOptionsSummary = match cur_idx < set_count && cur_idx < sets.length {
         false ->
             ResolvedOptionsSummary {
                 status: OPT_ERR_CAPACITY,
@@ -1489,7 +1528,8 @@ machine walk_options_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine program_in_chain_prefix_loop(
@@ -1500,8 +1540,9 @@ machine program_in_chain_prefix_loop(
     stop_idx: u64,
     needle: |wc|::PathSpan
 ) -> bool8
-    terminates by scan_idx {
-    match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+    terminates by scan_idx
+{
+    let outcome: bool8 = match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
         true -> false,
         false ->
             match scan_idx < set_count && scan_idx < sets.length {
@@ -1518,7 +1559,8 @@ machine program_in_chain_prefix_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine remap_from_in_chain_prefix_loop(
@@ -1529,8 +1571,9 @@ machine remap_from_in_chain_prefix_loop(
     stop_idx: u64,
     needle: |wc|::PathSpan
 ) -> bool8
-    terminates by scan_idx {
-    match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
+    terminates by scan_idx
+{
+    let outcome: bool8 = match scan_idx == stop_idx || scan_idx == NO_PRIOR_SET {
         true -> false,
         false ->
             match scan_idx < set_count && scan_idx < sets.length {
@@ -1547,7 +1590,8 @@ machine remap_from_in_chain_prefix_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine count_service_closure_dfs_loop(
@@ -1563,8 +1607,9 @@ machine count_service_closure_dfs_loop(
 ) -> ServiceDfsOutcome
     requires rem_unvisited <= 1000000u64
     requires sp <= 1000000u64
-    terminates by 2u64 * rem_unvisited + sp {
-    match sp == 0u64 {
+    terminates by 2u64 * rem_unvisited + sp
+{
+    let selected_outcome: ServiceDfsOutcome = match sp == 0u64 {
         true -> ServiceDfsOutcome { ok: true, count: out_count },
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -1608,7 +1653,8 @@ machine count_service_closure_dfs_loop(
                 false -> ServiceDfsOutcome { ok: false, count: out_count }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine validate_options_chain_loop(
@@ -1628,8 +1674,9 @@ machine validate_options_chain_loop(
     prog_count: u64,
     remap_count: u64
 ) -> u8
-    terminates by cur_idx {
-    match cur_idx < set_count && cur_idx < sets.length {
+    terminates by cur_idx
+{
+    let outcome: u8 = match cur_idx < set_count && cur_idx < sets.length {
         false -> OPT_ERR_CAPACITY,
         true -> {
             let row: IssuedOptionRow = sets[cur_idx];
@@ -1835,7 +1882,8 @@ machine validate_options_chain_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_registration_options(
@@ -1855,7 +1903,7 @@ public machine resolve_registration_options(
     out_remaps: @mutable [DirectoryRemapSpan]
 ) -> ResolvedOptionsSummary {
     let head_res: PriorSetLookup = resolve_prior_set(sets, set_count, marker_identity, marker_type);
-    match head_res.ok {
+    let outcome: ResolvedOptionsSummary = match head_res.ok {
         false ->
             ResolvedOptionsSummary {
                 status: OPT_ERR_INVALID_OPTION,
@@ -2030,7 +2078,8 @@ public machine resolve_registration_options(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Delegated `program_launch` grant validation & child directory remapping
@@ -2087,7 +2136,8 @@ machine path_matches_dir_prefix(
     let p_len: u64 = path.len;
     let pr_off: u64 = prefix.offset;
     let pr_len: u64 = prefix.len;
-    match pr_len == 0u64 || p_len < pr_len || p_off > pool.length || pr_len > pool.length - p_off || pr_off > pool.length || pr_len > pool.length - pr_off {
+    let outcome: bool8 = match pr_len == 0u64 || p_len < pr_len || p_off > pool.length || pr_len > pool.length - p_off || pr_off > pool.length
+            || pr_len > pool.length - pr_off {
         true -> false,
         false ->
             match slices_eq_loop(@pool[p_off..p_off + pr_len], @pool[pr_off..pr_off + pr_len], 0u64) {
@@ -2104,7 +2154,8 @@ machine path_matches_dir_prefix(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_parent_grant(
@@ -2114,15 +2165,17 @@ machine find_parent_grant(
     index: u64
 ) -> u64
     requires index <= parent_grants.length
-    terminates by parent_grants.length - index {
-    transition index < parent_grants.length {
+    terminates by parent_grants.length - index
+{
+    let outcome: u64 = match index < parent_grants.length {
         false -> NO_PRIOR_SET,
         true ->
             match span_eq(pool, parent_grants[index].logical_path, target) {
                 true -> index,
                 false -> find_parent_grant(pool, parent_grants, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_matching_remap(
@@ -2132,15 +2185,17 @@ machine find_matching_remap(
     index: u64
 ) -> u64
     requires index <= remaps.length
-    terminates by remaps.length - index {
-    transition index < remaps.length {
+    terminates by remaps.length - index
+{
+    let outcome: u64 = match index < remaps.length {
         false -> NO_PRIOR_SET,
         true ->
             match path_matches_dir_prefix(pool, path, remaps[index].from_span) {
                 true -> index,
                 false -> find_matching_remap(pool, remaps, path, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine remapped_path_eq(
@@ -2152,7 +2207,7 @@ machine remapped_path_eq(
     let r_from: u64 = right.remap_from.len;
     let l_to: u64 = left.remap_to.len;
     let r_to: u64 = right.remap_to.len;
-    match l_from == 0u64 && r_from == 0u64 {
+    let outcome: bool8 = match l_from == 0u64 && r_from == 0u64 {
         true -> span_eq(pool, left.source_path, right.source_path),
         false ->
             match l_from > 0u64 && r_from > 0u64 && l_to == r_to && span_eq(pool, left.remap_to, right.remap_to) && left.source_path.len >= l_from
@@ -2172,7 +2227,8 @@ machine remapped_path_eq(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine dup_remapped_grant(
@@ -2183,15 +2239,17 @@ machine dup_remapped_grant(
     index: u64
 ) -> bool8
     requires count <= out.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match remapped_path_eq(pool, @out[index], candidate) {
                 true -> true,
                 false -> dup_remapped_grant(pool, out, count, candidate, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_delegated_loop(
@@ -2204,8 +2262,9 @@ machine validate_delegated_loop(
     index: u64
 ) -> DelegatedProgramValidationResult
     requires index <= delegated_paths.length && delegated_paths.length == requested_timeout_ms.length
-    terminates by delegated_paths.length - index {
-    transition index < delegated_paths.length {
+    terminates by delegated_paths.length - index
+{
+    let outcome: DelegatedProgramValidationResult = match index < delegated_paths.length {
         false -> DelegatedProgramValidationResult {
                 status: DELEG_OK,
                 count: delegated_paths.length,
@@ -2301,7 +2360,8 @@ machine validate_delegated_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Validates delegated `program_launch` paths against the parent's grant table
@@ -2316,7 +2376,8 @@ public machine validate_and_remap_delegated_programs(
     remaps: @[DirectoryRemapSpan],
     out_child_grants: @mutable [RemappedProgramGrant]
 ) -> DelegatedProgramValidationResult
-    requires delegated_paths.length == requested_timeout_ms.length {
+    requires delegated_paths.length == requested_timeout_ms.length
+{
     validate_delegated_loop(pool, delegated_paths, requested_timeout_ms, parent_grants, remaps, out_child_grants, 0u64)
 }
 
@@ -2330,8 +2391,9 @@ public machine validate_filesystem_delegation_scope(
     within_parent_root: bool8,
     claims_real_host_view: bool8
 ) -> u8
-    reaches none {
-    match child_scope > FS_SCOPE_COPY_ON_WRITE {
+    reaches none
+{
+    let outcome: u8 = match child_scope > FS_SCOPE_COPY_ON_WRITE {
         true -> FS_DELEG_ERR_INVALID_SCOPE,
         false ->
             match !within_parent_root {
@@ -2346,5 +2408,6 @@ public machine validate_filesystem_delegation_scope(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

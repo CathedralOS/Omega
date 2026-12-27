@@ -39,7 +39,7 @@ public machine bind_applied_status(
             |types|::type_kind(@typed.pool, receiver) == |types|::TY_KIND_GENERIC_INSTANCE && |types|::type_data_a(@typed.pool, receiver) == subject
                 && slot < typed.sym_types.length && |types|::sym_types_get(typed, slot) == receiver
     };
-    transition {
+    let selected_outcome: u8 = match {
         subject <= |symbols|::ROOT_SYMBOL || subject > resolved.symbol_count || owner >= |symbols|::MAX_SYMBOLS -> MEMBER_BIND_ERR_OWNER,
         provider <= |symbols|::ROOT_SYMBOL || provider > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> MEMBER_BIND_ERR_OWNER,
         !|symbols|::symbol_is_boundary_trait_get(resolved, owner) || |symbols|::symbol_kind_get(resolved, owner) != |symbols|::KIND_TRAIT || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_CONFORMANCE ->
@@ -49,7 +49,7 @@ public machine bind_applied_status(
             let start: u64 = program.boundary_provider_selection_count;
             let first: u32 = |symbols|::first_child_symbol(resolved, subject);
             let outcome: u8 = requirements(resolved, typed, program, subject, receiver, provider, first, false, resolved.symbol_count);
-            transition outcome == MEMBER_BIND_OK {
+            match outcome == MEMBER_BIND_OK {
                 true -> MEMBER_BIND_OK,
                 false -> {
                     program.boundary_provider_selection_count = start;
@@ -57,7 +57,8 @@ public machine bind_applied_status(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine bind(
@@ -83,9 +84,10 @@ machine requirements(
     seen: bool8,
     remaining: u32
 ) -> u8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (member as u64) -| 1;
-    transition {
+    let outcome: u8 = match {
         member == 0 ->
             match seen {
                 true -> MEMBER_BIND_OK,
@@ -95,11 +97,11 @@ machine requirements(
             MEMBER_BIND_ERR_OWNER,
         _ -> {
             let required: bool8 = |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_STATE;
-            transition {
+            match {
                 required && (slot >= typed.boundary_owner.length || |types|::boundary_owner_get(typed, slot) != subject) -> MEMBER_BIND_ERR_BOUNDARY_OWNER,
                 required -> {
                     let bound: u8 = bind_member(resolved, typed, program, member, receiver, provider);
-                    transition bound == MEMBER_BIND_OK {
+                    match bound == MEMBER_BIND_OK {
                         false -> bound,
                         true ->
                             requirements(
@@ -118,7 +120,8 @@ machine requirements(
                 _ -> requirements(resolved, typed, program, subject, receiver, provider, |symbols|::next_sibling_symbol(resolved, member), seen, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_member(
@@ -132,14 +135,14 @@ machine bind_member(
     let signature: u32 = |types|::boundary_signature(typed, member);
     let machine_id: u32 = implementation(resolved, typed, program, member, receiver, provider, signature, 0, 0);
     let count: u64 = program.boundary_provider_selection_count;
-    transition {
+    let outcome: u8 = match {
         signature == |types|::TYPE_NONE -> MEMBER_BIND_ERR_SIGNATURE,
         machine_id == 0 -> MEMBER_BIND_ERR_IMPLEMENTATION,
         count > program.boundary_provider_selections.length -> MEMBER_BIND_ERR_RECORD,
         _ -> {
             let bps: @[|ir|::BoundaryProviderSelection] = |ir|::boundary_provider_selections_slice(program);
             let previous: u32 = selected(@bps[..count], member, receiver, 0);
-            transition previous == 0 {
+            match previous == 0 {
                 false ->
                     match previous == machine_id {
                         true -> MEMBER_BIND_OK,
@@ -154,7 +157,8 @@ machine bind_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine implementation(
@@ -169,14 +173,15 @@ machine implementation(
     found: u32
 ) -> u32
     requires index <= program.machines.length
-    terminates by program.machines.length - index {
-    transition {
+    terminates by program.machines.length - index
+{
+    let outcome: u32 = match {
         index == (program.machine_count as u64) -> found,
         index >= program.machines.length || index >= program.machine_meta.length || index >= 4294967295u64 -> 0,
         _ -> {
             let symbol: u32 = |ir|::machines_at(program, index).sym_id;
             let slot: u64 = (symbol as u64) -| 1;
-            transition {
+            match {
                 symbol == 0 || symbol > resolved.symbol_count || slot >= resolved.symbol_parent.length -> 0,
                 |ir|::machine_requirement_at(program, index) != member || |symbols|::symbol_parent_get(resolved, slot) != provider ->
                     implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, found),
@@ -185,7 +190,8 @@ machine implementation(
                 _ -> implementation(resolved, typed, program, member, receiver, provider, signature, index + 1, (index + 1) as u32)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine substitute_receiver_param(
@@ -196,7 +202,7 @@ machine substitute_receiver_param(
 ) -> u32 {
     let owner: u64 = |types|::type_data_a(pool, receiver) as u64;
     let param: u64 = param_symbol as u64;
-    transition {
+    let outcome: u32 = match {
         owner == 0u64 || owner > |symbols|::MAX_SYMBOLS || param == 0u64 || param > |symbols|::MAX_SYMBOLS -> |types|::TYPE_NONE,
         (|symbols|::symbol_parent_get(resolved, param - 1u64) as u64) != owner -> |types|::TYPE_NONE,
         |symbols|::parameter_role_get(resolved, param - 1u64) == |symbols|::PARAMETER_WITNESS -> |types|::TYPE_NONE,
@@ -206,7 +212,7 @@ machine substitute_receiver_param(
             let decl_slot: u64 = |symbols|::symbol_decl_index_get(resolved, param - 1u64) as u64;
             let base: u64 = |types|::type_data_b(pool, receiver) as u64;
             let count: u64 = |types|::type_data_c(pool, receiver) as u64;
-            transition first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (parameters.count as u64) {
+            match first > 0u64 && decl_slot >= first - 1u64 && decl_slot - (first - 1u64) < (parameters.count as u64) {
                 false -> |types|::TYPE_NONE,
                 true -> {
                     let offset: u64 = decl_slot - (first - 1u64);
@@ -215,14 +221,15 @@ machine substitute_receiver_param(
                         false -> offset
                     };
                     let arg_index: u64 = base +| position;
-                    transition position < count && arg_index < (pool.args_count as u64) && arg_index < pool.args.length {
+                    match position < count && arg_index < (pool.args_count as u64) && arg_index < pool.args.length {
                         true -> |types|::pool_args_get(pool, arg_index),
                         false -> |types|::TYPE_NONE
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_type_pair(
@@ -232,14 +239,15 @@ machine push_type_pair(
     declared_ty: u32,
     actual_ty: u32
 ) -> u64 {
-    transition top >= d_stack.length || top >= a_stack.length {
+    let outcome: u64 = match top >= d_stack.length || top >= a_stack.length {
         true -> d_stack.length +| 1u64,
         false -> {
             d_stack[top] = declared_ty;
             a_stack[top] = actual_ty;
             top + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine push_type_arg_pairs(
@@ -251,8 +259,9 @@ machine push_type_arg_pairs(
     actual_pos: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: u64 = match {
         remaining == 0u64 -> top,
         top >= d_stack.length || top >= a_stack.length -> d_stack.length +| 1u64,
         declared_pos >= pool.args.length || declared_pos >= (pool.args_count as u64) -> d_stack.length +| 1u64,
@@ -262,7 +271,8 @@ machine push_type_arg_pairs(
             a_stack[top] = |types|::pool_args_get(pool, actual_pos);
             push_type_arg_pairs(pool, d_stack, a_stack, top + 1u64, declared_pos +| 1u64, actual_pos +| 1u64, remaining - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 data TypeMatchAttempt [copy] {
@@ -279,7 +289,7 @@ machine matches_applied_type(
     actual: u32,
     steps: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         receiver == 0u32 -> declared == actual,
         declared == actual -> true,
         _ -> {
@@ -293,7 +303,8 @@ machine matches_applied_type(
                 TypeMatchAttempt::Overflow -> matches_applied_type_wide(resolved, pool, receiver, declared, actual, steps, 256u64, 16u64)
             }
         }
-    }
+    };
+    outcome
 
     machine matches_applied_type_wide(
         resolved: @|symbols|::ResolvedSyntaxSideTable,
@@ -306,8 +317,9 @@ machine matches_applied_type(
         attempts_left: u64
     ) -> bool8
         reaches |vm|::OsPageMemory
-        terminates by attempts_left {
-        transition |dyn|::allocate_zeroed::<u32>(cap) {
+        terminates by attempts_left
+    {
+        let outcome: bool8 = match |dyn|::allocate_zeroed::<u32>(cap) {
             |dyn|::CreateOutcome::Failed -> false,
             |dyn|::CreateOutcome::Ok { buffer as d_raw } ->
                 match |dyn|::allocate_zeroed::<u32>(cap) {
@@ -341,7 +353,8 @@ machine matches_applied_type(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine try_drain_slices(
@@ -354,14 +367,15 @@ machine matches_applied_type(
         d_mut: @mutable [u32],
         a_mut: @mutable [u32]
     ) -> TypeMatchAttempt {
-        transition d_mut.length > 0u64 && a_mut.length > 0u64 {
+        let outcome: TypeMatchAttempt = match d_mut.length > 0u64 && a_mut.length > 0u64 {
             false -> TypeMatchAttempt::Mismatched,
             true -> {
                 d_mut[0u64] = declared;
                 a_mut[0u64] = actual;
                 drain(resolved, pool, receiver, d_mut, a_mut, 1u64, steps)
             }
-        }
+        };
+        outcome
     }
 
     machine drain(
@@ -373,8 +387,9 @@ machine matches_applied_type(
         top: u64,
         remaining: u64
     ) -> TypeMatchAttempt
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: TypeMatchAttempt = match {
             top == 0u64 -> TypeMatchAttempt::Matched,
             top > d_stack.length || top > a_stack.length -> TypeMatchAttempt::Overflow,
             remaining == 0u64 -> TypeMatchAttempt::Mismatched,
@@ -382,27 +397,27 @@ machine matches_applied_type(
                 let d_ty: u32 = d_stack[top - 1u64];
                 let a_ty: u32 = a_stack[top - 1u64];
                 let popped: u64 = top - 1u64;
-                transition {
+                match {
                     d_ty == a_ty -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
                     d_ty == |types|::TYPE_NONE || a_ty == |types|::TYPE_NONE -> TypeMatchAttempt::Mismatched,
                     _ -> {
                         let d_kind: u8 = |types|::type_kind(pool, d_ty);
-                        transition d_kind == |types|::TY_KIND_GENERIC_PARAM {
+                        match d_kind == |types|::TY_KIND_GENERIC_PARAM {
                             true -> {
                                 let mapped: u32 = substitute_receiver_param(resolved, pool, receiver, |types|::type_data_a(pool, d_ty));
-                                transition mapped != |types|::TYPE_NONE && mapped == a_ty {
+                                match mapped != |types|::TYPE_NONE && mapped == a_ty {
                                     true -> drain(resolved, pool, receiver, d_stack, a_stack, popped, remaining - 1u64),
                                     false -> TypeMatchAttempt::Mismatched
                                 }
                             },
                             false -> {
                                 let a_kind: u8 = |types|::type_kind(pool, a_ty);
-                                transition d_kind != a_kind {
+                                match d_kind != a_kind {
                                     true -> TypeMatchAttempt::Mismatched,
                                     false -> {
-                                        transition {
+                                        match {
                                             d_kind == |types|::TY_KIND_REFERENCE -> {
-                                                transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
+                                                match |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
                                                     false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let next_top: u64 = push_type_pair(
@@ -427,7 +442,7 @@ machine matches_applied_type(
                                                 drain(resolved, pool, receiver, d_stack, a_stack, next_top, remaining - 1u64)
                                             },
                                             d_kind == |types|::TY_KIND_ARRAY -> {
-                                                transition |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
+                                                match |types|::type_data_b(pool, d_ty) == |types|::type_data_b(pool, a_ty) {
                                                     false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let next_top: u64 = push_type_pair(
@@ -443,7 +458,7 @@ machine matches_applied_type(
                                             },
                                             d_kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
                                                 let count: u64 = |types|::type_data_c(pool, d_ty) as u64;
-                                                transition |types|::type_data_a(pool, d_ty) == |types|::type_data_a(pool, a_ty) && count == (|types|::type_data_c(
+                                                match |types|::type_data_a(pool, d_ty) == |types|::type_data_a(pool, a_ty) && count == (|types|::type_data_c(
                                                         pool,
                                                         a_ty
                                                     ) as u64) {
@@ -464,7 +479,7 @@ machine matches_applied_type(
                                             },
                                             d_kind == |types|::TY_KIND_MACHINE -> {
                                                 let arity: u64 = |types|::type_data_b(pool, d_ty) as u64;
-                                                transition arity == (|types|::type_data_b(pool, a_ty) as u64) {
+                                                match arity == (|types|::type_data_b(pool, a_ty) as u64) {
                                                     false -> TypeMatchAttempt::Mismatched,
                                                     true -> {
                                                         let with_ret: u64 = push_type_pair(
@@ -496,7 +511,8 @@ machine matches_applied_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -507,7 +523,8 @@ machine selected(
     index: u64
 ) -> u32
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index == rows.length -> 0,
         rows[index].requirement_member == member && rows[index].receiver == receiver -> rows[index].provider_machine,

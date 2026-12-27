@@ -15,17 +15,18 @@ public machine find_idx_bad(
     other: u64
 ) -> u64
     ensures result <= count {
-    transition other <= count && count - other <= sparse.length && dense_count <= count {
+    let outcome: u64 = match other <= count && count - other <= sparse.length && dense_count <= count {
         false -> count,
         true -> {
             let suffix_count: u64 = count - other;
             let position: u64 = search_suffix(sparse, suffix_count);
-            transition position <= 18446744073709551615u64 - dense_count {
+            match position <= 18446744073709551615u64 - dense_count {
                 true -> dense_count + position,
                 false -> count
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

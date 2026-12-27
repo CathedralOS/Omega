@@ -18,12 +18,13 @@ machine stage_policy(
     workspace: @mutable |frontend|::CanonicalPsiartWorkspace
 ) -> bool8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let base: u64 = |publication|::target_input(workspace).machine_count;
     let address_bits: |targets|::OptU32 = |targets|::profile_address_bits(slot.owner);
     mutable selected: |selection|::EntryContractSelection;
     mutable suppliers: [u8; |selection|::CONTRACT_COUNT];
-    transition {
+    let outcome: bool8 = match {
         !address_bits.some || address_bits.value > 65535u32 -> {
             |publication|::record_diagnostic_step(workspace, 27u8);
             false
@@ -47,7 +48,7 @@ machine stage_policy(
         },
         _ -> {
             let policy: u32 = projection.helpers.policy.entry_id;
-            transition |publication|::append_policy(
+            match |publication|::append_policy(
                     slot.owner,
                     @projection.candidates,
                     @projection.surface,
@@ -63,7 +64,8 @@ machine stage_policy(
                     |publication|::seal_staged(address_bits.value as u16, base, policy, machine_id, workspace)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publish_staged(
@@ -75,9 +77,10 @@ public machine publish_staged(
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let failed: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    transition {
+    let outcome: |frontend|::ApplicationPublication = match {
         output.length == 0 -> {
             |publication|::record_diagnostic_step(workspace, 28u8);
             failed
@@ -92,5 +95,6 @@ public machine publish_staged(
                 entry_machine_id: entry_machine_id
             }
         }
-    }
+    };
+    outcome
 }

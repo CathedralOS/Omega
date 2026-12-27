@@ -36,14 +36,15 @@ public data BinaryRelation [copy] {
 public machine check_reflexive_equality(
     conclusion: BinaryRelation
 ) -> u8 {
-    match conclusion.kind != PROP_EQUAL && conclusion.kind != PROP_MATH_EQUAL && conclusion.kind != PROP_CONTENT_CONSERVATION {
+    let outcome: u8 = match conclusion.kind != PROP_EQUAL && conclusion.kind != PROP_MATH_EQUAL && conclusion.kind != PROP_CONTENT_CONSERVATION {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.left != conclusion.right {
                 true -> RULE_ERR_CONCLUSION_MISMATCH,
                 false -> RULE_CHECK_OK
             }
-    }
+    };
+    outcome
 }
 
 // Equality symmetry (`a == b |- b == a`).
@@ -51,14 +52,15 @@ public machine check_equality_symmetry(
     premise: BinaryRelation,
     conclusion: BinaryRelation
 ) -> u8 {
-    match premise.kind != PROP_EQUAL {
+    let outcome: u8 = match premise.kind != PROP_EQUAL {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.kind == PROP_EQUAL && conclusion.carrier_id == premise.carrier_id && conclusion.left == premise.right && conclusion.right == premise.left {
                 true -> RULE_CHECK_OK,
                 false -> RULE_ERR_CONCLUSION_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // Equality transitivity for scalar `Equal` and canonicalized `IntegerMathEqual`
@@ -68,7 +70,7 @@ public machine check_equality_transitivity(
     second: BinaryRelation,
     conclusion: BinaryRelation
 ) -> u8 {
-    match first.kind == PROP_EQUAL && second.kind == PROP_EQUAL {
+    let outcome: u8 = match first.kind == PROP_EQUAL && second.kind == PROP_EQUAL {
         true ->
             match first.right != second.left || first.carrier_id != second.carrier_id {
                 true -> RULE_ERR_MIDDLE_MISMATCH,
@@ -100,7 +102,8 @@ public machine check_equality_transitivity(
                     },
                 false -> RULE_ERR_PREMISE_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // Order weakening (`a == b` or `a < b` |- `a <= b`).
@@ -108,7 +111,7 @@ public machine check_order_weakening(
     relation: BinaryRelation,
     conclusion: BinaryRelation
 ) -> u8 {
-    match (relation.kind == PROP_EQUAL || relation.kind == PROP_LT) && relation.is_integer_carrier {
+    let outcome: u8 = match (relation.kind == PROP_EQUAL || relation.kind == PROP_LT) && relation.is_integer_carrier {
         true ->
             match conclusion.kind == PROP_LE && conclusion.carrier_id == relation.carrier_id && conclusion.left == relation.left && conclusion.right == relation.right {
                 true -> RULE_CHECK_OK,
@@ -123,7 +126,8 @@ public machine check_order_weakening(
                     },
                 false -> RULE_ERR_PREMISE_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // Non-strict `<=` transitivity (`a <= b`, `b <= c` |- `a <= c`).
@@ -132,7 +136,7 @@ public machine check_le_transitivity(
     second: BinaryRelation,
     conclusion: BinaryRelation
 ) -> u8 {
-    match first.kind == PROP_LE && second.kind == PROP_LE && first.carrier_id == second.carrier_id {
+    let outcome: u8 = match first.kind == PROP_LE && second.kind == PROP_LE && first.carrier_id == second.carrier_id {
         true ->
             match first.right != second.left {
                 true -> RULE_ERR_MIDDLE_MISMATCH,
@@ -155,7 +159,8 @@ public machine check_le_transitivity(
                     },
                 false -> RULE_ERR_PREMISE_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // Strict integer order transitivity (at least one premise strict; same carrier;
@@ -169,7 +174,7 @@ public machine check_strict_order_transitivity(
         && first.is_integer_carrier && first.carrier_id == second.carrier_id && first.carrier_id == conclusion.carrier_id;
     let math_ok: bool8 = (first.kind == PROP_MATH_LT || first.kind == PROP_MATH_LE) && (second.kind == PROP_MATH_LT || second.kind == PROP_MATH_LE)
         && conclusion.kind == PROP_MATH_LT;
-    match scalar_ok || math_ok {
+    let outcome: u8 = match scalar_ok || math_ok {
         true -> {
             let has_strict: bool8 = first.kind == PROP_LT || second.kind == PROP_LT || first.kind == PROP_MATH_LT || second.kind == PROP_MATH_LT;
             match !has_strict {
@@ -186,7 +191,8 @@ public machine check_strict_order_transitivity(
             }
         },
         false -> RULE_ERR_PREMISE_MISMATCH
-    }
+    };
+    outcome
 }
 
 // Endpoint substitution (`endpoint = 0` replaces left, `1` replaces right;
@@ -200,7 +206,7 @@ public machine check_endpoint_substitution(
     let scalar_match: bool8 = (relation.kind == PROP_LT || relation.kind == PROP_LE) && equality.kind == PROP_EQUAL && conclusion.kind == relation.kind
         && relation.carrier_id == equality.carrier_id && relation.carrier_id == conclusion.carrier_id;
     let math_match: bool8 = (relation.kind == PROP_MATH_LT || relation.kind == PROP_MATH_LE) && equality.kind == PROP_MATH_EQUAL && conclusion.kind == relation.kind;
-    match !scalar_match && !math_match {
+    let outcome: u8 = match !scalar_match && !math_match {
         true ->
             match (relation.kind == PROP_LT && conclusion.kind == PROP_LE) || (relation.kind == PROP_LE && conclusion.kind == PROP_LT) || (relation.kind == PROP_MATH_LT
                     && conclusion.kind == PROP_MATH_LE) || (relation.kind == PROP_MATH_LE && conclusion.kind == PROP_MATH_LT) {
@@ -230,7 +236,8 @@ public machine check_endpoint_substitution(
                     },
                 _ -> RULE_ERR_UNKNOWN_ENDPOINT
             }
-    }
+    };
+    outcome
 }
 
 // Order antisymmetry (`a <= b` and `b <= a` |- `a == b`; address carriers refused
@@ -240,7 +247,7 @@ public machine check_order_antisymmetry(
     backward: BinaryRelation,
     conclusion: BinaryRelation
 ) -> u8 {
-    match forward.kind == PROP_LE && backward.kind == PROP_LE {
+    let outcome: u8 = match forward.kind == PROP_LE && backward.kind == PROP_LE {
         true ->
             match !forward.is_integer_carrier || forward.is_address_carrier || forward.carrier_id != backward.carrier_id {
                 true -> RULE_ERR_PREMISE_MISMATCH,
@@ -268,7 +275,8 @@ public machine check_order_antisymmetry(
                     },
                 false -> RULE_ERR_PREMISE_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 // Integer addition / subtraction order (`r = a + d`, `0 < d` |- `a < r`;
@@ -284,14 +292,15 @@ public machine check_exact_add_order(
     positive_rhs_id: u32,
     conclusion: BinaryRelation
 ) -> u8 {
-    match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
+    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.kind == PROP_LT && conclusion.carrier_id == carrier_id && conclusion.left == left_id && conclusion.right == result_id {
                 true -> RULE_CHECK_OK,
                 false -> RULE_ERR_CONCLUSION_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 public machine check_exact_subtract_order(
@@ -305,12 +314,13 @@ public machine check_exact_subtract_order(
     positive_rhs_id: u32,
     conclusion: BinaryRelation
 ) -> u8 {
-    match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
+    let outcome: u8 = match !is_computational || !positive_is_zero_lt || positive_carrier_id != carrier_id || positive_rhs_id != right_id {
         true -> RULE_ERR_PREMISE_MISMATCH,
         false ->
             match conclusion.kind == PROP_LT && conclusion.carrier_id == carrier_id && conclusion.left == result_id && conclusion.right == left_id {
                 true -> RULE_CHECK_OK,
                 false -> RULE_ERR_CONCLUSION_MISMATCH
             }
-    }
+    };
+    outcome
 }

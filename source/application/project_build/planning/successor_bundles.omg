@@ -24,9 +24,9 @@ public machine select(
     slot: u64
 ) -> |libraries|::Selection {
     let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@workspace_buffers.audit.records);
-    transition workspace.library {
+    let outcome: |libraries|::Selection = match workspace.library {
         |toolchain|::Snapshot::Verified { count, used, identity as digest } -> {
-            transition {
+            match {
                 !workspace.opened || count > records_view.length || used > library_bytes.length -> |libraries|::Selection::Refused,
                 _ ->
                     |libraries|::resolve(
@@ -46,5 +46,6 @@ public machine select(
             }
         },
         _ -> |libraries|::Selection::Refused
-    }
+    };
+    outcome
 }

@@ -102,12 +102,13 @@ public machine split_path_push(
 machine transition_inc_depth(
     depth: u64
 ) -> u64 {
-    transition (depth < 64u64) {
+    let outcome: u64 = match (depth < 64u64) {
         true -> {
             depth + 1u64
         },
         false -> 64u64
-    }
+    };
+    outcome
 }
 
 public machine split_path_last(
@@ -183,21 +184,21 @@ public machine extent_split_at(
     ext: Extent,
     lower_length: u64
 ) -> SplitResult {
-    transition (lower_length == 0u64 || lower_length >= ext.length) {
+    let outcome: SplitResult = match (lower_length == 0u64 || lower_length >= ext.length) {
         true -> SplitResult {
                 status: EXT_ERR_EMPTY_OR_OVERFLOW,
                 lower: ext,
                 upper: empty_extent()
             },
         false -> {
-            transition (ext.lineage_path.depth >= 64u64) {
+            match (ext.lineage_path.depth >= 64u64) {
                 true -> SplitResult {
                         status: EXT_ERR_DEPTH_LIMIT,
                         lower: ext,
                         upper: empty_extent()
                     },
                 false -> {
-                    transition (ext.base > U64_MAX_VALUE - ext.length || ext.base > U64_MAX_VALUE - lower_length) {
+                    match (ext.base > U64_MAX_VALUE - ext.length || ext.base > U64_MAX_VALUE - lower_length) {
                         true -> SplitResult {
                                 status: EXT_ERR_EMPTY_OR_OVERFLOW,
                                 lower: ext,
@@ -236,7 +237,8 @@ public machine extent_split_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Extent::partition_owned`.
@@ -245,7 +247,7 @@ public machine extent_partition_owned(
     offset: u64,
     length: u64
 ) -> PartitionResult {
-    transition (length == 0u64 || offset > U64_MAX_VALUE - length || ext.base > U64_MAX_VALUE - ext.length) {
+    let outcome: PartitionResult = match (length == 0u64 || offset > U64_MAX_VALUE - length || ext.base > U64_MAX_VALUE - ext.length) {
         true ->
             PartitionResult {
                 status: EXT_ERR_EMPTY_OR_OVERFLOW,
@@ -257,7 +259,7 @@ public machine extent_partition_owned(
             },
         false -> {
             let end: u64 = offset + length;
-            transition (end > ext.length) {
+            match (end > ext.length) {
                 true ->
                     PartitionResult {
                         status: EXT_ERR_OUT_OF_RANGE,
@@ -268,7 +270,7 @@ public machine extent_partition_owned(
                         after: empty_extent()
                     },
                 false -> {
-                    transition (offset == 0u64 && end == ext.length) {
+                    match (offset == 0u64 && end == ext.length) {
                         true ->
                             PartitionResult {
                                 status: EXT_OK,
@@ -279,10 +281,10 @@ public machine extent_partition_owned(
                                 after: empty_extent()
                             },
                         false -> {
-                            transition (offset == 0u64) {
+                            match (offset == 0u64) {
                                 true -> {
                                     let sp: SplitResult = extent_split_at(ext, length);
-                                    transition (sp.status != EXT_OK) {
+                                    match (sp.status != EXT_OK) {
                                         true ->
                                             PartitionResult {
                                                 status: sp.status,
@@ -305,7 +307,7 @@ public machine extent_partition_owned(
                                 },
                                 false -> {
                                     let sp1: SplitResult = extent_split_at(ext, offset);
-                                    transition (sp1.status != EXT_OK) {
+                                    match (sp1.status != EXT_OK) {
                                         true ->
                                             PartitionResult {
                                                 status: sp1.status,
@@ -316,7 +318,7 @@ public machine extent_partition_owned(
                                                 after: empty_extent()
                                             },
                                         false -> {
-                                            transition (end == ext.length) {
+                                            match (end == ext.length) {
                                                 true ->
                                                     PartitionResult {
                                                         status: EXT_OK,
@@ -328,7 +330,7 @@ public machine extent_partition_owned(
                                                     },
                                                 false -> {
                                                     let sp2: SplitResult = extent_split_at(sp1.upper, length);
-                                                    transition (sp2.status != EXT_OK) {
+                                                    match (sp2.status != EXT_OK) {
                                                         true ->
                                                             PartitionResult {
                                                                 status: sp2.status,
@@ -359,7 +361,8 @@ public machine extent_partition_owned(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Extent::attenuate`.
@@ -367,7 +370,7 @@ public machine extent_attenuate(
     ext: Extent,
     new_rights_mask: u64
 ) -> ExtentResult {
-    transition (!rights_contains(ext.rights_mask, new_rights_mask)) {
+    let outcome: ExtentResult = match (!rights_contains(ext.rights_mask, new_rights_mask)) {
         true -> ExtentResult { status: EXT_ERR_RIGHTS, extent: ext },
         false ->
             ExtentResult {
@@ -385,18 +388,19 @@ public machine extent_attenuate(
                     sharing: ext.sharing
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine merge_ordered(
     lower: Extent,
     upper: Extent
 ) -> ExtentResult {
-    transition (lower.length == 0u64 || upper.length == 0u64 || lower.base > U64_MAX_VALUE - lower.length || upper.base > U64_MAX_VALUE - upper.length) {
+    let outcome: ExtentResult = match (lower.length == 0u64 || upper.length == 0u64 || lower.base > U64_MAX_VALUE - lower.length || upper.base > U64_MAX_VALUE - upper.length) {
         true -> ExtentResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, extent: empty_extent() },
         false -> {
             let lower_end: u64 = lower.base + lower.length;
-            transition (lower_end != upper.base || !split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
+            match (lower_end != upper.base || !split_path_are_ordered_siblings(lower.lineage_path, upper.lineage_path)) {
                 true -> ExtentResult { status: EXT_ERR_GEOMETRY, extent: empty_extent() },
                 false ->
                     ExtentResult {
@@ -416,7 +420,8 @@ machine merge_ordered(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Extent::merge`.
@@ -424,21 +429,21 @@ public machine extent_merge(
     first: Extent,
     second: Extent
 ) -> ExtentResult {
-    transition (first.address_space != second.address_space || first.rights_mask != second.rights_mask || first.provenance != second.provenance
+    let outcome: ExtentResult = match (first.address_space != second.address_space || first.rights_mask != second.rights_mask || first.provenance != second.provenance
             || first.era != second.era || first.sharing != second.sharing || first.sharing > SHARING_PEER_SHARED) {
         true -> ExtentResult { status: EXT_ERR_METADATA_MISMATCH, extent: empty_extent() },
         false -> {
-            transition (first.lineage_root != second.lineage_root || first.origin_id != second.origin_id) {
+            match (first.lineage_root != second.lineage_root || first.origin_id != second.origin_id) {
                 true -> ExtentResult { status: EXT_ERR_LINEAGE_MISMATCH, extent: empty_extent() },
                 false -> {
-                    transition (first.lineage_path.depth == 0u64 || second.lineage_path.depth == 0u64) {
+                    match (first.lineage_path.depth == 0u64 || second.lineage_path.depth == 0u64) {
                         true -> ExtentResult { status: EXT_ERR_ROOT_NO_SIBLING, extent: empty_extent() },
                         false -> {
-                            transition (first.lineage_path.depth != second.lineage_path.depth || (first.lineage_path.bits / 2u64) != (second.lineage_path.bits / 2u64)
+                            match (first.lineage_path.depth != second.lineage_path.depth || (first.lineage_path.bits / 2u64) != (second.lineage_path.bits / 2u64)
                                     || split_path_last(first.lineage_path) == split_path_last(second.lineage_path)) {
                                 true -> ExtentResult { status: EXT_ERR_NOT_SIBLINGS, extent: empty_extent() },
                                 false -> {
-                                    transition (first.base < second.base) {
+                                    match (first.base < second.base) {
                                         true -> merge_ordered(first, second),
                                         false -> merge_ordered(second, first)
                                     }
@@ -449,7 +454,8 @@ public machine extent_merge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Extent::loan` and `Extent::loan_mut`.
@@ -459,18 +465,18 @@ public machine extent_loan(
     length: u64,
     polarity: u8
 ) -> LoanResult {
-    transition {
+    let outcome: LoanResult = match {
         polarity != POLARITY_SHARED && polarity != POLARITY_EXCLUSIVE -> LoanResult { status: EXT_ERR_INVALID_POLARITY, loan: empty_loan() },
         ext.sharing != SHARING_EXCLUSIVE && ext.sharing != SHARING_PEER_SHARED -> LoanResult { status: EXT_ERR_METADATA_MISMATCH, loan: empty_loan() },
         polarity == POLARITY_EXCLUSIVE && ext.sharing == SHARING_PEER_SHARED -> LoanResult { status: EXT_ERR_PEER_EXCLUSIVE, loan: empty_loan() },
         offset > U64_MAX_VALUE - length -> LoanResult { status: EXT_ERR_EMPTY_OR_OVERFLOW, loan: empty_loan() },
         _ -> {
             let end: u64 = offset + length;
-            transition (end > ext.length || ext.base > U64_MAX_VALUE - offset) {
+            match (end > ext.length || ext.base > U64_MAX_VALUE - offset) {
                 true -> LoanResult { status: EXT_ERR_OUT_OF_RANGE, loan: empty_loan() },
                 false -> {
                     let loan_base: u64 = ext.base + offset;
-                    transition (length > U64_MAX_VALUE - loan_base) {
+                    match (length > U64_MAX_VALUE - loan_base) {
                         true -> LoanResult { status: EXT_ERR_OUT_OF_RANGE, loan: empty_loan() },
                         false ->
                             LoanResult {
@@ -491,5 +497,6 @@ public machine extent_loan(
                 }
             }
         }
-    }
+    };
+    outcome
 }

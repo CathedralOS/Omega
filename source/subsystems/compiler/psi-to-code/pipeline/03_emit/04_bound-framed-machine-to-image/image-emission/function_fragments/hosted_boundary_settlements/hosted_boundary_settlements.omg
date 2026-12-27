@@ -84,7 +84,7 @@ public data HostedExitProcessCheck [copy] {
 public machine validate_hosted_write_byte_settlement(
     check: HostedWriteByteCheck
 ) -> u32 {
-    match check.section_offset <= MAX_U64 - check.span_code_offset {
+    let outcome: u32 = match check.section_offset <= MAX_U64 - check.span_code_offset {
         false -> STATUS_OVERFLOW,
         _ -> {
             let expected_text_offset: u64 = check.section_offset + check.span_code_offset;
@@ -102,13 +102,14 @@ public machine validate_hosted_write_byte_settlement(
                 _ -> STATUS_WRITE_BYTE_CUSTODY_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_hosted_exit_process_settlement(
     check: HostedExitProcessCheck
 ) -> u32 {
-    match check.section_offset <= MAX_U64 - check.span_code_offset {
+    let outcome: u32 = match check.section_offset <= MAX_U64 - check.span_code_offset {
         false -> STATUS_OVERFLOW,
         _ -> {
             let expected_text_offset: u64 = check.section_offset + check.span_code_offset;
@@ -123,5 +124,6 @@ public machine validate_hosted_exit_process_settlement(
                 _ -> STATUS_EXIT_PROCESS_CUSTODY_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }

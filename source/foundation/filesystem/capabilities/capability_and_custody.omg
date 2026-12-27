@@ -116,7 +116,8 @@ machine scan_has_nul(
     byte_index: u64
 ) -> bool8
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
+    terminates by bytes.length - byte_index
+{
     transition {
         byte_index >= bytes.length -> false,
         bytes[byte_index] == 0u8 -> true,
@@ -155,7 +156,7 @@ machine finalize_path(
     leaf_start: u64,
     leaf_length: u64
 ) -> CapabilityPathPlan {
-    match has_leaf {
+    transition has_leaf {
         true ->
             CapabilityPathPlan {
                 status: PATH_VALID_RELATIVE,
@@ -191,73 +192,24 @@ machine walk_capability_path_loop(
     requires path_bytes.length < 18446744073709551615u64
     requires segment_start <= cursor
     requires parent_hops <= cursor
-    terminates by path_bytes.length - cursor {
+    terminates by path_bytes.length - cursor
+{
+    let boundary: bool8 = cursor >= path_bytes.length || path_bytes[cursor] == 47u8;
+    let segment: @[u8] = @path_bytes[segment_start..cursor];
+    let keep: bool8 = boundary && in_segment && !segment_is_dot(segment);
+    let escapes: bool8 = keep && segment_is_parent_dot_dot(segment);
+    let hops: u64 = match keep && has_leaf {
+        true -> parent_hops + 1u64,
+        false -> parent_hops
+    };
     transition {
-        cursor >= path_bytes.length ->
-            match in_segment {
-                false -> finalize_path(has_leaf, parent_hops, leaf_start, leaf_length),
-                true -> {
-                    let segment: @[u8] = @path_bytes[segment_start..cursor];
-                    let segment_length: u64 = cursor - segment_start;
-                    match segment_is_dot(segment) {
-                        true -> finalize_path(has_leaf, parent_hops, leaf_start, leaf_length),
-                        false ->
-                            match segment_is_parent_dot_dot(segment) {
-                                true -> fail_path(PATH_ERR_ESCAPES_ROOT),
-                                false ->
-                                    match has_leaf {
-                                        true -> finalize_path(true, parent_hops + 1u64, segment_start, segment_length),
-                                        false -> finalize_path(true, parent_hops, segment_start, segment_length)
-                                    }
-                            }
-                    }
-                }
-            },
-        path_bytes[cursor] == 47u8 ->
-            match in_segment {
-                false -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, has_leaf, parent_hops, leaf_start, leaf_length),
-                true -> {
-                    let segment: @[u8] = @path_bytes[segment_start..cursor];
-                    let segment_length: u64 = cursor - segment_start;
-                    match segment_is_dot(segment) {
-                        true -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, has_leaf, parent_hops, leaf_start, leaf_length),
-                        false ->
-                            match segment_is_parent_dot_dot(segment) {
-                                true -> fail_path(PATH_ERR_ESCAPES_ROOT),
-                                false ->
-                                    match has_leaf {
-                                        true ->
-                                            walk_capability_path_loop(
-                                                path_bytes,
-                                                cursor + 1u64,
-                                                false,
-                                                cursor + 1u64,
-                                                true,
-                                                parent_hops + 1u64,
-                                                segment_start,
-                                                segment_length
-                                            ),
-                                        false ->
-                                            walk_capability_path_loop(
-                                                path_bytes,
-                                                cursor + 1u64,
-                                                false,
-                                                cursor + 1u64,
-                                                true,
-                                                parent_hops,
-                                                segment_start,
-                                                segment_length
-                                            )
-                                    }
-                            }
-                    }
-                }
-            },
-        _ ->
-            match in_segment {
-                true -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, segment_start, has_leaf, parent_hops, leaf_start, leaf_length),
-                false -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, cursor, has_leaf, parent_hops, leaf_start, leaf_length)
-            }
+        escapes -> fail_path(PATH_ERR_ESCAPES_ROOT),
+        cursor >= path_bytes.length && keep -> finalize_path(true, hops, segment_start, cursor - segment_start),
+        cursor >= path_bytes.length -> finalize_path(has_leaf, parent_hops, leaf_start, leaf_length),
+        keep -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, true, hops, segment_start, cursor - segment_start),
+        boundary -> walk_capability_path_loop(path_bytes, cursor + 1u64, false, cursor + 1u64, has_leaf, parent_hops, leaf_start, leaf_length),
+        in_segment -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, segment_start, has_leaf, parent_hops, leaf_start, leaf_length),
+        _ -> walk_capability_path_loop(path_bytes, cursor + 1u64, true, cursor, has_leaf, parent_hops, leaf_start, leaf_length)
     }
 }
 
@@ -266,7 +218,7 @@ machine walk_capability_path_loop(
 public machine plan_capability_relative_path(
     path_bytes: @[u8]
 ) -> CapabilityPathPlan {
-    match path_bytes.length == 0u64 || path_bytes.length >= 18446744073709551615u64 {
+    let outcome: CapabilityPathPlan = match path_bytes.length == 0u64 || path_bytes.length >= 18446744073709551615u64 {
         true -> fail_path(PATH_ERR_EMPTY),
         false ->
             match scan_has_nul(path_bytes, 0u64) {
@@ -277,7 +229,8 @@ public machine plan_capability_relative_path(
                         false -> walk_capability_path_loop(path_bytes, 0u64, false, 0u64, false, 0u64, 0u64, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- OpenOptions Flag Construction (`capability/unix.rs::open_with`) ---
@@ -303,7 +256,7 @@ public machine plan_capability_open(
     is_dot_path: bool8,
     options: @OpenOptionsSpec
 ) -> OpenPlanResult {
-    match is_dot_path {
+    let outcome: OpenPlanResult = match is_dot_path {
         true ->
             match options.read && !options.write && !options.append && !options.create && !options.create_new && !options.truncate {
                 true -> OpenPlanResult {
@@ -371,7 +324,8 @@ public machine plan_capability_open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Canonicalize Containment & Symlink Depth (`capability/mod.rs::canonicalize`) ---
@@ -388,7 +342,7 @@ public machine canonicalize_init(
 public machine canonicalize_step_parent(
     state: @mutable CanonicalizeStepState
 ) -> bool8 {
-    match state.resolved_depth == 0u64 {
+    let outcome: bool8 = match state.resolved_depth == 0u64 {
         true -> {
             state.status = CANON_ERR_ESCAPES_ROOT;
             false
@@ -397,7 +351,8 @@ public machine canonicalize_step_parent(
             state.resolved_depth = state.resolved_depth - 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_step_normal(
@@ -405,7 +360,7 @@ public machine canonicalize_step_normal(
     is_symlink: bool8,
     target_is_absolute: bool8
 ) -> bool8 {
-    match is_symlink {
+    let outcome: bool8 = match is_symlink {
         false -> {
             match state.resolved_depth < 18446744073709551615u64 {
                 true -> {
@@ -433,7 +388,8 @@ public machine canonicalize_step_normal(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- FileType, Permissions, and Object Identity (`capability/{mod.rs,unix.rs}`, `filesystem.rs`) ---
@@ -442,7 +398,7 @@ public machine classify_posix_mode_type(
     mode: u32
 ) -> u8 {
     let mode_type: u32 = mode & POSIX_S_IFMT;
-    match mode_type {
+    transition mode_type {
         32768u32 -> FILE_TYPE_REGULAR,
         16384u32 -> FILE_TYPE_DIRECTORY,
         40960u32 -> FILE_TYPE_SYMLINK,
@@ -457,7 +413,7 @@ public machine classify_posix_mode_type(
 public machine classify_dirent_type(
     dirent_type: u8
 ) -> u8 {
-    match dirent_type {
+    transition dirent_type {
         8u8 -> FILE_TYPE_REGULAR,
         4u8 -> FILE_TYPE_DIRECTORY,
         10u8 -> FILE_TYPE_SYMLINK,
@@ -479,7 +435,7 @@ public machine permissions_with_readonly(
     posix_mode: u32,
     readonly: bool8
 ) -> u32 {
-    match readonly {
+    transition readonly {
         true -> posix_mode & (4294967295u32 ^ 146u32),
         false -> posix_mode | 146u32
     }
@@ -511,14 +467,15 @@ public machine classify_acl_null_error(
     error_is_not_found: bool8,
     path_exists: bool8
 ) -> u8 {
-    match error_is_not_found && path_exists {
+    let outcome: u8 = match error_is_not_found && path_exists {
         true -> ACL_RESULT_NO_ALLOW,
         false ->
             match error_is_not_found {
                 true -> ACL_RESULT_NOT_FOUND_ERROR,
                 false -> ACL_RESULT_IO_ERROR
             }
-    }
+    };
+    outcome
 }
 
 machine scan_acl_entry_tags_loop(
@@ -526,18 +483,40 @@ machine scan_acl_entry_tags_loop(
     entry_index: u64
 ) -> u8
     requires entry_index <= tags.length
-    terminates by tags.length - entry_index {
+    terminates by tags.length - entry_index
+{
     transition {
         entry_index >= tags.length -> ACL_RESULT_NO_ALLOW,
-        _ -> {
-            let tag: i32 = tags[entry_index];
-            match tag == ACL_EXTENDED_ALLOW {
-                true -> ACL_RESULT_HAS_ALLOW,
-                false ->
-                    match tag == ACL_EXTENDED_DENY {
-                        true -> scan_acl_entry_tags_loop(tags, entry_index + 1u64),
-                        false -> ACL_RESULT_INVALID_TAG
-                    }
+        _ -> scan_acl_entry_tags_loop_advance(tags, entry_index)
+    }
+
+    machine scan_acl_entry_tags_loop_advance(
+        tags: @[i32],
+        entry_index: u64
+    ) -> u8
+        requires entry_index <= tags.length
+        terminates by tags.length - entry_index
+        requires entry_index < tags.length
+    {
+        let tag: i32 = tags[entry_index];
+        transition tag == ACL_EXTENDED_ALLOW {
+            true -> ACL_RESULT_HAS_ALLOW,
+            false -> scan_acl_entry_tags_loop_step_2(tags, entry_index, tag)
+        }
+
+        machine scan_acl_entry_tags_loop_step_2(
+            tags: @[i32],
+            entry_index: u64,
+            tag: i32
+        ) -> u8
+            requires entry_index <= tags.length
+            terminates by tags.length - entry_index
+            requires entry_index < tags.length
+            requires tag != ACL_EXTENDED_ALLOW
+        {
+            transition tag == ACL_EXTENDED_DENY {
+                true -> scan_acl_entry_tags_loop(tags, entry_index + 1u64),
+                false -> ACL_RESULT_INVALID_TAG
             }
         }
     }

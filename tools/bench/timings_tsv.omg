@@ -148,10 +148,10 @@ machine process_line(
     )
         requires line.length > 0
         terminates? {
-        transition |text|::bytes_starts_with(line, "# omega-timings-tsv/1\t") {
+        match |text|::bytes_starts_with(line, "# omega-timings-tsv/1\t") {
             true -> mark_header(out),
             false -> check_counters(line, out)
-        }
+        };
     }
 
     machine mark_header(
@@ -167,10 +167,10 @@ machine process_line(
     )
         requires line.length > 0
         terminates? {
-        transition |text|::bytes_starts_with(line, "# omega-timings-counters/1\t") {
+        match |text|::bytes_starts_with(line, "# omega-timings-counters/1\t") {
             true -> parse_counters_line(line, @mutable out.counters),
             false -> check_human_lines(line, out)
-        }
+        };
     }
 
     machine check_human_lines(
@@ -179,10 +179,10 @@ machine process_line(
     )
         requires line.length > 0
         terminates? {
-        transition line.length >= 15 && |text|::bytes_starts_with(line, "Work counters: ") {
+        match line.length >= 15 && |text|::bytes_starts_with(line, "Work counters: ") {
             true -> parse_human_counters_line(@line[15..line.length], @mutable out.counters),
             false -> check_human_or_tsv_stage(line, out)
-        }
+        };
     }
 
     machine check_human_or_tsv_stage(
@@ -204,11 +204,11 @@ machine process_line(
         requires line.length > 0
         terminates? {
         let ms_pos: u64 = find_needle(line, " ms  ", 0);
-        transition line.length >= 5 && ms_pos <= line.length - 5 {
+        match line.length >= 5 && ms_pos <= line.length - 5 {
             false -> {},
             true -> {
                 let tail: @[u8] = @line[(ms_pos + 5)..line.length];
-                transition |text|::bytes_eq(tail, "total elapsed") {
+                match |text|::bytes_eq(tail, "total elapsed") {
                     true -> {
                         let parsed_total: |text|::ParsedU64 = parse_ms_us(@line[0..ms_pos]);
                         match parsed_total.ok {
@@ -226,7 +226,7 @@ machine process_line(
                         }
                 }
             }
-        }
+        };
     }
 }
 
@@ -241,11 +241,17 @@ machine find_needle(
     transition needle.length == 0 || haystack.length < needle.length || position > haystack.length - needle.length {
         true -> haystack.length,
         false ->
-            match |text|::bytes_starts_with(@haystack[position..haystack.length], needle) {
+            find_needle_advance(haystack, needle, position)
+    }
+
+    machine find_needle_advance(haystack: @[u8], needle: @[u8], position: u64) -> u64
+    requires position <= haystack.length
+    ensures result <= haystack.length
+    terminates? { let selected_branch: bool8 = |text|::bytes_starts_with(@haystack[position..haystack.length], needle);
+    transition selected_branch {
                 true -> position,
                 false -> find_needle(haystack, needle, position + 1)
-            }
-    }
+            } }
 }
 
 machine parse_ms_us(
@@ -254,7 +260,7 @@ machine parse_ms_us(
     terminates? {
     let start: u64 = skip_spaces(raw, 0);
     let dot: u64 = |text|::find_byte(raw, start, 46);
-    transition dot >= raw.length || dot == start || dot + 1 >= raw.length {
+    let outcome: |text|::ParsedU64 = match dot >= raw.length || dot == start || dot + 1 >= raw.length {
         true -> |text|::ParsedU64 { ok: false, value: 0 },
         false -> {
             let whole: |text|::ParsedU64 = |text|::parse_u64(@raw[start..dot]);
@@ -264,7 +270,8 @@ machine parse_ms_us(
                 false -> |text|::ParsedU64 { ok: false, value: 0 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_spaces(
         bytes: @[u8],
@@ -297,7 +304,13 @@ machine parse_human_counters_line(
         terminates? {
         transition position >= text.length {
             true -> {},
-            false -> {
+            false -> walk_space_fields_advance(text, position, counters)
+        }
+
+        machine walk_space_fields_advance(text: @[u8], position: u64, counters: @mutable WorkCounters)
+        requires position <= text.length
+        terminates?
+            requires position < text.length {
                 let space: u64 = |text|::find_byte(text, position, 32);
                 apply_counter_kv(@text[position..space], counters);
                 let next_pos: u64 = match space < text.length {
@@ -306,7 +319,6 @@ machine parse_human_counters_line(
                 };
                 walk_space_fields(text, next_pos, counters)
             }
-        }
     }
 }
 
@@ -327,7 +339,7 @@ machine parse_human_stage_row(
         false -> tail.length
     };
     let parsed_us: |text|::ParsedU64 = parse_ms_us(ms_text);
-    transition parsed_us.ok && slash < tail.length && tail.length >= 3 && slash <= tail.length - 3 && slash + 3 <= n_pos && tail.length >= 5 && n_pos <= tail.length - 5
+    match parsed_us.ok && slash < tail.length && tail.length >= 3 && slash <= tail.length - 3 && slash + 3 <= n_pos && tail.length >= 5 && n_pos <= tail.length - 5
             && n_pos + 5 <= n_end && n_end < tail.length {
         false -> {},
         true -> {
@@ -352,7 +364,7 @@ machine parse_human_stage_row(
                 }
             };
         }
-    }
+    };
 }
 
 machine parse_counters_line(
@@ -429,12 +441,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "kernel_verifications") {
+        match |text|::bytes_eq(key, "kernel_verifications") {
             true -> {
                 counters.kernel_verifications = value;
             },
             false -> c2(key, value, counters)
-        }
+        };
     }
 
     machine c2(
@@ -443,12 +455,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "join_prepares") {
+        match |text|::bytes_eq(key, "join_prepares") {
             true -> {
                 counters.join_prepares = value;
             },
             false -> c3(key, value, counters)
-        }
+        };
     }
 
     machine c3(
@@ -457,12 +469,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "join_plan_discards") {
+        match |text|::bytes_eq(key, "join_plan_discards") {
             true -> {
                 counters.join_plan_discards = value;
             },
             false -> c4(key, value, counters)
-        }
+        };
     }
 
     machine c4(
@@ -471,12 +483,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "result_summary_evals") {
+        match |text|::bytes_eq(key, "result_summary_evals") {
             true -> {
                 counters.result_summary_evals = value;
             },
             false -> c5(key, value, counters)
-        }
+        };
     }
 
     machine c5(
@@ -485,12 +497,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "compile_time_judgments") {
+        match |text|::bytes_eq(key, "compile_time_judgments") {
             true -> {
                 counters.compile_time_judgments = value;
             },
             false -> c6(key, value, counters)
-        }
+        };
     }
 
     machine c6(
@@ -499,12 +511,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "lowered_machines") {
+        match |text|::bytes_eq(key, "lowered_machines") {
             true -> {
                 counters.lowered_machines = value;
             },
             false -> c7(key, value, counters)
-        }
+        };
     }
 
     machine c7(
@@ -513,12 +525,12 @@ machine apply_counter_kv(
         counters: @mutable WorkCounters
     )
         terminates? {
-        transition |text|::bytes_eq(key, "total_elapsed_us") {
+        match |text|::bytes_eq(key, "total_elapsed_us") {
             true -> {
                 counters.total_elapsed_us = value;
             },
             false -> {}
-        }
+        };
     }
 }
 

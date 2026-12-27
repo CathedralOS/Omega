@@ -7,10 +7,11 @@ machine bounded(
     value: f64
 ) -> i32 {
     let copied: f64 = value;
-    transition value == value && value >= 0.0 {
+    let outcome: i32 = match value == value && value >= 0.0 {
         true -> finish(|float_operations|::I32::from_f64(copied)),
         false -> zero()
-    }
+    };
+    outcome
 
     machine finish(
         observed: i32

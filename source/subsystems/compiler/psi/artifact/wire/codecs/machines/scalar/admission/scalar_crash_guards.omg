@@ -59,24 +59,25 @@ public machine branch_fact_span(
     remaining: u64,
     wanted: |scalar|::BooleanGuard
 ) -> |scalar|::BooleanGuard
-    terminates by remaining {
+    terminates by remaining
+{
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
     let source: u64 = unique_predecessor_span(cases_table, block_rows, first_block, block_count, target);
-    transition {
+    let outcome: |scalar|::BooleanGuard = match {
         remaining == 0 || target == entry_block || source >= block_rows.length -> unknown,
         _ -> {
             let row: |scalar|::ScalarBlock = block_rows[source];
-            transition row.exit {
+            match row.exit {
                 |scalar|::ScalarExit::Jump { .. } ->
                     branch_fact_span(cases_table, block_rows, first_block, block_count, entry_block, operation_count, ops, row.id, remaining - 1, wanted),
                 |scalar|::ScalarExit::Conditional { condition, when_true, when_false } -> {
                     let branch: |scalar|::BooleanGuard = |scalar|::BooleanGuard { value: condition, expected: when_true.target == target };
-                    transition {
+                    match {
                         when_true.target == when_false.target -> unknown,
                         wanted.value == 0 -> branch,
                         _ -> {
                             let fact: |scalar|::BooleanGuard = normalize_guard(ops, operation_count, branch);
-                            transition fact.value == wanted.value && fact.expected == wanted.expected {
+                            match fact.value == wanted.value && fact.expected == wanted.expected {
                                 true -> branch,
                                 false ->
                                     branch_fact_span(
@@ -98,7 +99,8 @@ public machine branch_fact_span(
                 _ -> unknown
             }
         }
-    }
+    };
+    outcome
 }
 
 // Enumerate incoming blocks backwards. A structural proof needs a
@@ -120,13 +122,14 @@ public machine predecessor_span(
     target: u64,
     count: u64
 ) -> u64
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: u64 = match {
         count == 0 -> |scalar|::NO_BLOCK_SLOT,
         first_block >= block_rows.length || count > block_rows.length - first_block -> |scalar|::NO_BLOCK_SLOT,
         _ -> {
             let index: u64 = first_block +| (count - 1);
-            transition index >= block_rows.length {
+            match index >= block_rows.length {
                 true -> |scalar|::NO_BLOCK_SLOT,
                 false -> {
                     let row: |scalar|::ScalarBlock = block_rows[index];
@@ -136,14 +139,15 @@ public machine predecessor_span(
                         |scalar|::ScalarExit::Conditional { when_true, when_false,.. } -> when_true.target == target || when_false.target == target,
                         _ -> false
                     };
-                    transition {
+                    match {
                         incoming -> index,
                         _ -> predecessor_span(cases_table, block_rows, first_block, target, count - 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unique_predecessor(
@@ -163,11 +167,12 @@ public machine unique_predecessor_span(
     target: u64
 ) -> u64 {
     let last: u64 = predecessor_span(cases_table, block_rows, first_block, target, block_count);
-    transition {
+    let outcome: u64 = match {
         last >= block_rows.length || predecessor_span(cases_table, block_rows, first_block, target, last -| first_block) != |scalar|::NO_BLOCK_SLOT ->
             |scalar|::NO_BLOCK_SLOT,
         _ -> last
-    }
+    };
+    outcome
 }
 
 // A crash guard may compare a branch condition with false even when the
@@ -178,9 +183,10 @@ public machine normalize_guard(
     count: u64,
     fact: |scalar|::BooleanGuard
 ) -> |scalar|::BooleanGuard
-    terminates by count {
+    terminates by count
+{
     let index: u64 = producer(ops, count, fact.value);
-    transition {
+    let outcome: |scalar|::BooleanGuard = match {
         index >= count || index >= ops.length -> fact,
         ops[index].kind == |scalar|::BOOLEAN_NOT -> normalize_guard(ops, index, |scalar|::BooleanGuard { value: ops[index].left, expected: !fact.expected }),
         ops[index].kind != |scalar|::BOOLEAN_EQUAL -> fact,
@@ -188,7 +194,7 @@ public machine normalize_guard(
             let operation: |scalar|::ScalarOperation = ops[index];
             let right: u64 = producer(ops, index, operation.right);
             let left: u64 = producer(ops, index, operation.left);
-            transition {
+            match {
                 right < ops.length && ops[right].kind == |scalar|::BOOLEAN_CONSTANT ->
                     normalize_guard(ops, index, |scalar|::BooleanGuard { value: operation.left, expected: fact.expected == (ops[right].constant == 1) }),
                 left < ops.length && ops[left].kind == |scalar|::BOOLEAN_CONSTANT ->
@@ -196,7 +202,8 @@ public machine normalize_guard(
                 _ -> fact
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine producer(
@@ -204,7 +211,8 @@ public machine producer(
     count: u64,
     id: u64
 ) -> u64
-    terminates by count {
+    terminates by count
+{
     transition {
         id == 0 || count == 0 || count > ops.length -> ops.length,
         ops[count - 1].result.id == id -> count - 1,
@@ -237,7 +245,7 @@ public machine impossible_crash_guard_span(
 ) -> |scalar|::BooleanGuard {
     let unknown: |scalar|::BooleanGuard = |scalar|::BooleanGuard { .. };
     let first: u64 = first_block;
-    transition {
+    let outcome: |scalar|::BooleanGuard = match {
         block_count == 0 || first >= block_rows.length || block_count > block_rows.length - first -> unknown,
         block_rows[first].id != entry_block -> unknown,
         _ -> {
@@ -256,18 +264,18 @@ public machine impossible_crash_guard_span(
                 block_count,
                 |scalar|::BooleanGuard { .. }
             );
-            transition {
+            match {
                 fact.value == 0 || start > end || end > ops.length || end - start != count -> unknown,
                 _ -> {
                     let definitions: @[|scalar|::ScalarOperation] = @ops[start..end];
                     let test: u64 = producer(definitions, definitions.length, fact.value);
-                    transition {
+                    match {
                         test >= definitions.length || definitions[test].kind != |scalar|::INTEGER_EQUAL || !|scalar|::is_boolean(definitions[test].result.scalar_type) ->
                             unknown,
                         _ -> {
                             let left: u64 = producer(definitions, test, definitions[test].left);
                             let right: u64 = producer(definitions, test, definitions[test].right);
-                            transition {
+                            match {
                                 left >= definitions.length || right >= definitions.length -> unknown,
                                 definitions[left].kind != |scalar|::INTEGER_CONSTANT || definitions[right].kind != |scalar|::INTEGER_CONSTANT -> unknown,
                                 !|scalar|::same_type(definitions[left].result.scalar_type, |scalar|::unsigned_type(64)) || !|scalar|::same_type(definitions[right].result.scalar_type, |scalar|::unsigned_type(64)) ->
@@ -280,7 +288,8 @@ public machine impossible_crash_guard_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A route restricts which entries may reach this crash. Verify the
@@ -298,7 +307,7 @@ public machine route_permits(
         true -> body.routes.trap,
         false -> body.routes.abort
     };
-    transition {
+    let outcome: bool8 = match {
         !declared_crash(body.crash_mask, cause) -> false,
         route.subject in |conditions|::Term::Invalid -> true,
         _ -> {
@@ -309,7 +318,7 @@ public machine route_permits(
             };
             let fact: |scalar|::BooleanGuard = normalize_guard(ops, visible, edge);
             let index: u64 = producer(ops, visible, fact.value);
-            transition {
+            match {
                 fact.value == 0 || index >= ops.length -> false,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[index];
@@ -326,7 +335,8 @@ public machine route_permits(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine observes(
         runtime_indices: @|scalar|::RuntimeIndexPool,
@@ -336,11 +346,11 @@ public machine route_permits(
         value: u64,
         term: |conditions|::Term
     ) -> bool8 {
-        transition term {
+        let outcome: bool8 = match term {
             |conditions|::Term::Value { id } -> id == value,
             |conditions|::Term::Indexed { place, first, count, id, width } -> {
                 let index: u64 = producer(ops, end, value);
-                transition index < end && index < ops.length {
+                match index < end && index < ops.length {
                     false -> false,
                     true -> {
                         let read: |scalar|::ScalarOperation = ops[index];
@@ -351,7 +361,8 @@ public machine route_permits(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -375,15 +386,16 @@ public machine collect_parameter_facts(
     used: @mutable u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > blocks.length -> false,
         _ -> {
             let row: |scalar|::ScalarBlock = blocks[remaining - 1];
             let first: u64 = row.first_param;
             let count: u64 = row.param_count;
-            transition {
+            match {
                 first > parameters.length || count > parameters.length - first -> false,
                 count == 0 -> collect_parameter_facts(bytes, locals, blocks, parameters, facts, used, remaining - 1),
                 _ -> {
@@ -411,7 +423,8 @@ public machine collect_parameter_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parameter_bound(
@@ -423,13 +436,14 @@ machine parameter_bound(
         fact.left in |conditions|::Term::Constant -> fact.right,
         _ -> |conditions|::Term::Invalid
     };
-    match subject {
+    let outcome: bool8 = match subject {
         |conditions|::Term::Value { id } -> bound_parameter(formals, id, fact.ty),
         |conditions|::Term::Additive { left, right,.. } ->
             left in |conditions|::Operand::Value && right in |conditions|::Operand::Value && bound_parameter(formals, |conditions|::operand_id(left), fact.ty)
                 && bound_parameter(formals, |conditions|::operand_id(right), fact.ty),
         _ -> false
-    }
+    };
+    outcome
 
     machine bound_parameter(
         formals: @[|scalar|::ScalarValue],
@@ -461,16 +475,17 @@ machine shared_formula(
         false -> head.right
     };
     let roots: u64 = body.requirements.count +| body.requirements.additional;
-    transition input {
+    let outcome: u32 = match input {
         |conditions|::Term::ArrayElement { place, extent,.. } -> {
             let owner: u64 = |frames|::shared_array_source(locals, body, blocks, records, place, extent);
-            transition {
+            match {
                 owner == 0 || roots > entry_rows.length || body.requirements.nested != entry_rows.length - roots -> 0,
                 _ -> select(entry_rows, bytes, locals, reader, stack, head, remaining, place, owner, roots, 0)
             }
         },
         _ -> 0
-    }
+    };
+    outcome
 
     machine select(
         entry_rows: @[|conditions|::Comparison],
@@ -486,8 +501,9 @@ machine shared_formula(
         index: u64
     ) -> u32
         requires index <= roots
-        terminates by roots - index {
-        transition {
+        terminates by roots - index
+    {
+        let outcome: u32 = match {
             index == roots || index >= entry_rows.length -> 0,
             _ -> {
                 let matched: u32 = match entry_rows[index].left {
@@ -533,12 +549,13 @@ machine shared_formula(
                     },
                     _ -> 0u32
                 };
-                transition matched == 0 {
+                match matched == 0 {
                     true -> select(entry_rows, bytes, locals, reader, stack, head, remaining, place, owner, roots, index + 1),
                     false -> matched
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine tail(
@@ -553,11 +570,12 @@ machine shared_formula(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         let start: u64 = reader.offset;
         let live: u64 = stack.len;
         mutable operands: |proposition|::Operands;
-        transition {
+        let outcome: bool8 = match {
             index == rows.length -> stack.len == 1,
             start >= bytes.length || |proposition|::decode_proposition_row(reader, bytes, stack, @mutable operands) != |err|::CODEC_OK -> false,
             stack.len > live || stack.len >= capacity -> false,
@@ -583,12 +601,13 @@ machine shared_formula(
                         )
                     }
                 };
-                transition ok && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
+                match ok && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
                     true -> tail(rows, bytes, locals, reader, stack, place, owner, capacity, index + 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -623,14 +642,14 @@ machine read_header_facts(
     let owner: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
     let start: u64 = invariant_position(bytes, owner.value, target.id, 0, bytes.length);
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         !owner.ok || owner.value == 0 -> invalid,
         start == 0 -> interval,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start };
             let begin: |terms|::TermTableBeginResult = |terms|::term_table_begin(@mutable reader, bytes, 1);
             mutable stack: |terms|::TermTableStack = begin.stack;
-            transition {
+            match {
                 begin.status != |err|::CODEC_OK || stack.row_count == 0 -> invalid,
                 _ ->
                     narrow_rows(
@@ -650,7 +669,8 @@ machine read_header_facts(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only comparisons under a conjunction give unconditional bounds.
@@ -671,14 +691,15 @@ machine narrow_rows(
     remaining: u32,
     last_used: u32
 ) -> |ranges|::ScalarInterval
-    terminates by remaining {
+    terminates by remaining
+{
     let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
     let start: u64 = reader.offset;
     let initial_count: u64 = $used;
     let was_proved: bool8 = $proved;
     let live: u64 = stack.len;
     mutable operands: |proposition|::Operands;
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         remaining == 0 ->
             match |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK {
                 true -> interval,
@@ -753,12 +774,13 @@ machine narrow_rows(
                 true -> stack.current_row +| 1u32,
                 false -> last_used
             };
-            transition next.valid && next.lo <= next.hi && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
+            match next.valid && next.lo <= next.hi && |terms|::term_table_push_row(stack) == |err|::CODEC_OK {
                 true -> narrow_rows(formals, facts, used, bytes, locals, reader, stack, subject, next, requested, proved, remaining - 1, contribution),
                 false -> invalid
             }
         }
-    }
+    };
+    outcome
 }
 
 // The catalog groups arrivals by owner, then by header. Check each
@@ -770,18 +792,19 @@ public machine has_proved_invariant_header(
     owner: u64,
     target_header: u64
 ) -> bool8 {
-    transition owner == 0 || owner > spans.length {
+    let outcome: bool8 = match owner == 0 || owner > spans.length {
         true -> false,
         false -> {
             let span: |proof_crash|::InvariantSpan = spans[owner - 1];
             let s_start: u64 = span.start;
             let s_end: u64 = span.end;
-            transition s_start == 0 || s_start >= s_end || s_end > bytes.length {
+            match s_start == 0 || s_start >= s_end || s_end > bytes.length {
                 true -> false,
                 false -> invariant_position(@bytes[s_start..s_end], owner, target_header, 0, s_end - s_start) != 0
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invariant_position(
@@ -791,14 +814,15 @@ public machine invariant_position(
     offset: u64,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0 || offset >= slice.length {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0 || offset >= slice.length {
         true -> 0,
         false -> {
             mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
             let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, @mutable cursor_position);
             let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(slice, @mutable cursor_position);
-            transition {
+            match {
                 !machine_id.ok || machine_id.value != owner || !header.ok -> 0,
                 header.value == target_header -> cursor_position.offset,
                 _ -> {
@@ -808,14 +832,15 @@ public machine invariant_position(
                     let arr_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(slice, @mutable cursor_position);
                     let skip_bytes: u64 = (arr_count.value as u64) *| 16;
                     let next_off: u64 = cursor_position.offset +| skip_bytes;
-                    transition pred.status != |err|::CODEC_OK || !arr_count.ok || next_off <= offset || next_off > slice.length {
+                    match pred.status != |err|::CODEC_OK || !arr_count.ok || next_off <= offset || next_off > slice.length {
                         true -> 0,
                         false -> invariant_position(slice, owner, target_header, next_off, remaining - 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine proves_dispatch_arrival(
@@ -929,7 +954,7 @@ public machine proves_dispatch_arrival_with_intervals(
     ops: @[|scalar|::ScalarOperation],
     arguments: @[u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > spans.length || !body.ok || body.operation_count > ops.length -> false,
         body.has_guarded_call || !|crash_routes|::unconditional(body.routes) || body.has_trapping_integer -> false,
         body.first_block > block_rows.length || body.block_count > block_rows.length - body.first_block -> false,
@@ -946,7 +971,7 @@ public machine proves_dispatch_arrival_with_intervals(
             let acyclic: bool8 = body.tail_count == 0 && !body.cyclic;
             let checked: u64 = checked_sites(@table.runtime_indices, rt_rows, @ops[..body.operation_count], prior, acyclic, 0, 0, 0);
             mutable empty: |local_records|::Locals;
-            transition {
+            match {
                 s0 == 0 || s0 >= s1 || s1 > bytes.length -> false,
                 acyclic && body.last_call_obligation > prior +| checked -> false,
                 checked > body.operation_count *| 2 -> false,
@@ -976,7 +1001,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     )
             }
         }
-    }
+    };
+    outcome
 
     // Lowering publishes each normal guarantee at entry, then checks
     // each clause on every normal return before assigning arrival IDs.
@@ -987,8 +1013,9 @@ public machine proves_dispatch_arrival_with_intervals(
     ) -> u64
         requires remaining <=
         blocks.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0 {
             true -> count,
             false -> {
                 let block: |scalar|::ScalarBlock = blocks[remaining - 1];
@@ -1002,7 +1029,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 )
             }
-        }
+        };
+        outcome
     }
 
     // The table also stores a fixed field offset for a view, or the
@@ -1013,7 +1041,7 @@ public machine proves_dispatch_arrival_with_intervals(
         index: |scalar|::RuntimeIndex
     ) -> bool8 {
         mutable rest: |scalar|::RuntimeIndex = index;
-        transition {
+        let outcome: bool8 = match {
             kind == |structural|::OP_ESTABLISH_ELEMENT_VIEW || kind == |structural|::OP_ESTABLISH_MUTABLE_ELEMENT_VIEW -> {
                 // The member layout has already checked the field count
                 // of each record in this view against the stored stride.
@@ -1027,7 +1055,8 @@ public machine proves_dispatch_arrival_with_intervals(
                 index.measurement != 0 && (index.end != 0) == (kind == |structural|::OP_BYTE_SEQUENCE_EQUAL) && |scalar|::empty_runtime_index(@rest)
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     // Checked arithmetic and runtime-indexed bounds own one obligation per
@@ -1044,8 +1073,9 @@ public machine proves_dispatch_arrival_with_intervals(
         count: u64
     ) -> u64
         requires index <= ops.length
-        terminates by ops.length - index {
-        transition {
+        terminates by ops.length - index
+    {
+        let outcome: u64 = match {
             index == ops.length ->
                 match !acyclic || max_obl <= prior +| count {
                     true -> count,
@@ -1060,7 +1090,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     true -> op.store_obligation,
                     false -> op.obligation
                 };
-                transition {
+                match {
                     op.runtime_index_slot != 0 && runtime.value == 0 && !descriptor_only(op.kind, runtime) -> ops.length *| 2 +| 1,
                     runtime.value != 0 && rt_obl == 0 -> ops.length *| 2 +| 1,
                     (runtime.outer_value != 0) != (rt_outer_obl != 0) -> ops.length *| 2 +| 1,
@@ -1101,7 +1131,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine has_prior_obligation(
             runtime_indices: @|scalar|::RuntimeIndexPool,
@@ -1111,8 +1142,9 @@ public machine proves_dispatch_arrival_with_intervals(
             wanted: u64
         ) -> bool8
             requires remaining <= ops.length
-            terminates by remaining {
-            transition remaining == 0 {
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0 {
                 true -> false,
                 false -> {
                     let prev: |scalar|::ScalarOperation = ops[remaining - 1];
@@ -1124,12 +1156,13 @@ public machine proves_dispatch_arrival_with_intervals(
                         true -> |scalar|::get_runtime_index(runtime_indices, rt_rows, prev.runtime_index_slot).outer_obligation,
                         false -> 0
                     };
-                    transition prev.obligation == wanted || prev.store_obligation == wanted || prev_rt == wanted || prev_outer == wanted {
+                    match prev.obligation == wanted || prev.store_obligation == wanted || prev_rt == wanted || prev_outer == wanted {
                         true -> true,
                         false -> has_prior_obligation(runtime_indices, rt_rows, ops, remaining - 1, wanted)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1155,11 +1188,12 @@ public machine proves_dispatch_arrival_with_intervals(
         previous: u64,
         left: u64
     ) -> bool8
-        terminates by left {
+        terminates by left
+    {
         mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: offset };
         let machine_id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
         let header: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, @mutable cursor_position);
-        transition {
+        let outcome: bool8 = match {
             left == 0 || !machine_id.ok || machine_id.value != owner || !header.ok || header.value <= previous || header.value == body.entry_block -> false,
             !arrival(entry_rows, semantic, rt_rows, rr_rows, established, bytes, @mutable cursor_position, empty, locals, table, block_rows, block_params, record_rows, body, ops, arguments, prior, header.value) ->
                 false,
@@ -1187,7 +1221,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     header.value,
                     left - 1
                 )
-        }
+        };
+        outcome
     }
 
     machine arrival(
@@ -1212,7 +1247,7 @@ public machine proves_dispatch_arrival_with_intervals(
     ) -> bool8 {
         let source: u64 = unique_predecessor(table, block_rows, body, header);
         let slot: u64 = |scalar|::block_index(block_rows, body, header, body.block_count);
-        transition {
+        let outcome: bool8 = match {
             slot >= table.count || slot >= block_rows.length -> false,
             source >= block_rows.length || view_bound(bytes, cursor_position.offset) ->
                 bound_arrival(
@@ -1238,13 +1273,13 @@ public machine proves_dispatch_arrival_with_intervals(
             _ -> {
                 let row: |scalar|::ScalarBlock = block_rows[source];
                 let target: |scalar|::ScalarBlock = block_rows[slot];
-                transition row.exit {
+                match row.exit {
                     |scalar|::ScalarExit::Jump { successor } -> {
                         let arg_start: u64 = successor.argument_start;
                         let arg_count: u64 = successor.argument_count;
                         let param_start: u64 = target.first_param;
                         let param_count: u64 = target.param_count;
-                        transition {
+                        match {
                             successor.target != header || arg_count != param_count -> false,
                             arg_start > arguments.length || arg_count > arguments.length - arg_start -> false,
                             arg_start +| arg_count > body.argument_end -> false,
@@ -1332,13 +1367,13 @@ public machine proves_dispatch_arrival_with_intervals(
                     },
                     |scalar|::ScalarExit::StructuralCase { dispatch } -> {
                         let arm_slot: u64 = unique_case_arm_for_target(@table.cases, dispatch.first, dispatch.count, header, table.cases.arms.length);
-                        transition arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
+                        match arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
                             true -> false,
                             false -> {
                                 let arm: |cases|::Arm = table.cases.arms[arm_slot];
                                 let param_start: u64 = target.first_param;
                                 let param_count: u64 = target.param_count;
-                                transition {
+                                match {
                                     arm.count == 0 || arm.count != param_count -> false,
                                     param_start > block_params.length || param_count > block_params.length - param_start -> false,
                                     param_start +| param_count > table.param_count -> false,
@@ -1395,7 +1430,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         let arg_count: u64 = chosen.argument_count;
                         let param_start: u64 = target.first_param;
                         let param_count: u64 = target.param_count;
-                        transition {
+                        match {
                             !take_true && !take_false -> false,
                             arg_count != param_count -> false,
                             arg_start > arguments.length || arg_count > arguments.length - arg_start -> false,
@@ -1465,7 +1500,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine view_bound(
@@ -1508,12 +1544,13 @@ public machine proves_dispatch_arrival_with_intervals(
         slot: u64,
         header: u64
     ) -> bool8
-        requires slot < block_rows.length {
+        requires slot < block_rows.length
+    {
         let predicate_start: u64 = cursor_position.offset;
         mutable prop_r: |wire|::WireReader = |wire|::WireReader { offset: predicate_start };
         let pred: |proposition|::Statement = |prop_reader|::read(@mutable prop_r, bytes, |prop_reader|::Mode::Framed);
         cursor_position.offset = prop_r.offset;
-        transition {
+        let outcome: bool8 = match {
             pred.status != |err|::CODEC_OK || pred.end > bytes.length -> false,
             _ -> {
                 let bound: ArrivalBound = ArrivalBound { slot: slot, start: predicate_start, end: prop_r.offset };
@@ -1538,7 +1575,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     bound
                 )
             }
-        }
+        };
+        outcome
 
         machine check_edges(
             entry_rows: @[|conditions|::Comparison],
@@ -1597,13 +1635,14 @@ public machine proves_dispatch_arrival_with_intervals(
             acc: u64
         ) -> u64
             requires idx <= block_count
-            terminates by block_count - idx {
-            transition {
+            terminates by block_count - idx
+        {
+            let outcome: u64 = match {
                 idx == block_count -> acc,
                 first_block >= block_rows.length || idx >= block_rows.length - first_block -> 0u64,
                 _ -> {
                     let row: |scalar|::ScalarBlock = block_rows[first_block + idx];
-                    transition row.exit {
+                    match row.exit {
                         |scalar|::ScalarExit::Jump { successor } ->
                             count_incoming_edges(
                                 cases_table,
@@ -1641,7 +1680,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         _ -> count_incoming_edges(cases_table, block_rows, first_block, block_count, header, idx + 1, acc)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine proves_incoming_edge(
@@ -1663,7 +1703,7 @@ public machine proves_dispatch_arrival_with_intervals(
             successor: |scalar|::ScalarSuccessor,
             bound: ArrivalBound
         ) -> bool8 {
-            transition {
+            let outcome: bool8 = match {
                 successor.argument_start > arguments.length || successor.argument_count > arguments.length - successor.argument_start -> false,
                 successor.argument_start +| successor.argument_count > body.argument_end -> false,
                 _ -> {
@@ -1689,7 +1729,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         edge
                     ) && predicate.offset == bound.end
                 }
-            }
+            };
+            outcome
         }
 
         machine fresh_obligation(
@@ -1698,19 +1739,21 @@ public machine proves_dispatch_arrival_with_intervals(
             remaining: u64
         ) -> bool8
             requires remaining <= entries.length
-            terminates by remaining {
-            transition {
+            terminates by remaining
+        {
+            let outcome: bool8 = match {
                 remaining == 0 -> true,
                 remaining < 16 -> false,
                 _ -> {
                     mutable reader: |cursor|::Cursor = |cursor|::Cursor { offset: remaining - 8 };
                     let previous: |cursor|::ReadU64Result = |cursor|::cursor_u64(entries, @mutable reader);
-                    transition previous.ok && previous.value != obligation {
+                    match previous.ok && previous.value != obligation {
                         true -> fresh_obligation(entries, obligation, remaining - 16),
                         false -> false
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine verify_arrival_list(
@@ -1736,8 +1779,9 @@ public machine proves_dispatch_arrival_with_intervals(
             list_start: u64,
             remaining: u64
         ) -> bool8
-            terminates by remaining {
-            transition remaining == 0 {
+            terminates by remaining
+        {
+            let outcome: bool8 = match remaining == 0 {
                 true -> true,
                 false -> {
                     let current: u64 = cursor_position.offset;
@@ -1758,7 +1802,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         obl_res.value,
                         current - list_start
                     );
-                    transition !edge_res.ok || edge_id == 0 || edge_id <= prev_edge || !obl_ok || pred_slot >= block_rows.length {
+                    match !edge_res.ok || edge_id == 0 || edge_id <= prev_edge || !obl_ok || pred_slot >= block_rows.length {
                         true -> false,
                         false -> {
                             let pred: |scalar|::ScalarBlock = block_rows[pred_slot];
@@ -1829,7 +1873,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                     },
                                 _ -> false
                             };
-                            transition edge_ok {
+                            match edge_ok {
                                 false -> false,
                                 true ->
                                     verify_arrival_list(
@@ -1859,7 +1903,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1871,12 +1916,13 @@ public machine proves_dispatch_arrival_with_intervals(
         idx: u64
     ) -> u64
         requires idx <= param_count
-        terminates by param_count - idx {
-        transition idx == param_count {
+        terminates by param_count - idx
+    {
+        let outcome: u64 = match idx == param_count {
             true -> param_count,
             false -> {
                 let at: u64 = first_param +| idx;
-                transition at < block_params.length && block_params[at].id == wanted && |scalar|::same_type(
+                match at < block_params.length && block_params[at].id == wanted && |scalar|::same_type(
                         block_params[at].scalar_type,
                         |scalar|::unsigned_type(64u16)
                     ) {
@@ -1884,7 +1930,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> find_scalar_param_ord(block_params, first_param, param_count, wanted, idx + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_view_param_ord(
@@ -1895,17 +1942,19 @@ public machine proves_dispatch_arrival_with_intervals(
         idx: u64
     ) -> u64
         requires idx <= count
-        terminates by count - idx {
-        transition idx == count {
+        terminates by count - idx
+    {
+        let outcome: u64 = match idx == count {
             true -> count,
             false -> {
                 let at: u64 = (span.first as u64) +| idx;
-                transition at < record_rows.length && record_rows[at].place == wanted {
+                match at < record_rows.length && record_rows[at].place == wanted {
                     true -> idx,
                     false -> find_view_param_ord(record_rows, span, count, wanted, idx + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // The index and the view can both be renamed by the same jump.
@@ -1927,8 +1976,9 @@ public machine proves_dispatch_arrival_with_intervals(
         goal: |conditions|::Comparison,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= table.count || slot >= block_rows.length || block_rows[slot].id == body.entry_block -> false,
             table.records.count > record_rows.length -> false,
             _ -> {
@@ -1937,7 +1987,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     true -> unique_predecessor(table, block_rows, body, target.id),
                     false -> edge.source
                 };
-                transition {
+                match {
                     previous >= table.count || previous >= block_rows.length -> false,
                     target.first_param > block_params.length || target.param_count > block_params.length - target.first_param -> false,
                     _ -> {
@@ -1999,7 +2049,7 @@ public machine proves_dispatch_arrival_with_intervals(
                             },
                             _ -> false
                         };
-                        transition {
+                        match {
                             !case_edge && (successor.target == 0 || successor.target != target.id || successor.argument_count != target.param_count) -> false,
                             edge.edge != 0 && successor.edge != edge.edge -> false,
                             index in |conditions|::Term::Invalid || !descriptor(locals, place) -> false,
@@ -2037,7 +2087,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                     ty: required.ty,
                                     relation: required.relation
                                 };
-                                transition {
+                                match {
                                     view_guard(locals, table, record_rows, rt_rows, rr_rows, ops, row.first_op, end, branch, place, required) -> true,
                                     original == 0 || left in |conditions|::Term::Invalid -> false,
                                     view_header(bytes, locals, table, block_rows, block_params, record_rows, rt_rows, rr_rows, body, ops, previous, original, before) ->
@@ -2068,7 +2118,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Only the block that binds both names may supply a premise.
@@ -2089,12 +2140,12 @@ public machine proves_dispatch_arrival_with_intervals(
         place: u64,
         goal: |conditions|::Comparison
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             place == 0 || place > locals.slots.length || current >= blocks.length -> false,
             _ -> {
                 let owner: u64 = locals.slots[place - 1].block;
                 let slot: u64 = |scalar|::block_index(blocks, body, owner, body.block_count);
-                transition {
+                match {
                     owner == 0 || slot >= blocks.length || slot >= table.count -> false,
                     _ -> {
                         let row: |scalar|::ScalarBlock = blocks[slot];
@@ -2102,7 +2153,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         let length: u64 = row.param_count;
                         let views: |inputs|::Span = row.transfers.parameters;
                         let count: u64 = views.count as u64;
-                        transition {
+                        match {
                             first > parameters.length || length > parameters.length - first -> false,
                             find_view_param_ord(records, views, count, place, 0) >= count -> false,
                             !(match goal.left { |conditions|::Term::Constant { .. } -> true, |conditions|::Term::Value { id } -> declared(@parameters[first..first + length], id, goal.ty, 0), |conditions|::Term::Field { place as other, slot as field } -> field == 1 && find_view_param_ord(records, views, count, other, 0) < count && (slot == current || view_source(locals, table, records, rt_rows, rr_rows, ops, 0, ops.length, other, false) == other), _ -> false }) ->
@@ -2125,7 +2176,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine transferred_view(
@@ -2137,7 +2189,7 @@ public machine proves_dispatch_arrival_with_intervals(
         let count: u64 = parameters.count as u64;
         let ordinal: u64 = find_view_param_ord(records, parameters, count, place, 0);
         let position: u64 = (passed.first as u64) +| ordinal;
-        transition {
+        let outcome: u64 = match {
             parameters.count != passed.count || (parameters.first as u64) +| count > records.length || (passed.first as u64) +| count > records.length -> 0,
             ordinal == count -> place,
             position >= records.length -> 0,
@@ -2148,7 +2200,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine descriptor(
@@ -2173,8 +2226,9 @@ public machine proves_dispatch_arrival_with_intervals(
         place: u64,
         follow_copy: bool8
     ) -> u64
-        terminates by end {
-        transition {
+        terminates by end
+    {
+        let outcome: u64 = match {
             start > end || end > ops.length || !descriptor(locals, place) -> 0,
             start == end -> place,
             _ -> {
@@ -2193,12 +2247,13 @@ public machine proves_dispatch_arrival_with_intervals(
                     |range_evidence|::unchanged_in_place(table, record_rows, rt_rows, rr_rows, ops, end - 1, end, place, 1) -> place,
                     _ -> 0
                 };
-                transition source == 0 {
+                match source == 0 {
                     true -> 0,
                     false -> view_source(locals, table, record_rows, rt_rows, rr_rows, ops, start, end - 1, source, follow_copy)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine index_term(
@@ -2207,7 +2262,7 @@ public machine proves_dispatch_arrival_with_intervals(
         value: u64
     ) -> |conditions|::Term {
         let position: u64 = producer(ops, end, value);
-        match {
+        let outcome: |conditions|::Term = match {
             value == 0 -> |conditions|::Term::Invalid,
             position < end && position < ops.length && ops[position].kind == |scalar|::INTEGER_CONSTANT ->
                 match |scalar|::same_type(ops[position].result.scalar_type, |scalar|::unsigned_type(64)) && ops[position].constant_high == 0 {
@@ -2215,7 +2270,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> |conditions|::Term::Invalid
                 },
             _ -> |conditions|::Term::Value { id: value }
-        }
+        };
+        outcome
     }
 
     machine view_guard(
@@ -2232,7 +2288,7 @@ public machine proves_dispatch_arrival_with_intervals(
         goal: |conditions|::Comparison
     ) -> bool8 {
         let position: u64 = producer(ops, end, branch.value);
-        transition {
+        let outcome: bool8 = match {
             branch.value == 0 || position < start || position >= end || position >= ops.length -> false,
             _ -> {
                 let comparison: |scalar|::ScalarOperation = ops[position];
@@ -2251,7 +2307,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> comparison.right
                 };
                 let measurement: u64 = producer(ops, position, right);
-                transition {
+                match {
                     measurement < start || measurement >= position || measurement >= ops.length -> false,
                     !|conditions|::same(index_term(ops, position, left), goal.left) -> false,
                     _ -> {
@@ -2259,7 +2315,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         let source: u64 = view_source(locals, table, record_rows, rt_rows, rr_rows, ops, measurement, end, place, true);
                         let extent: bool8 = length.kind == |structural|::OP_BYTE_SEQUENCE_LENGTH || length.kind == |structural|::OP_ELEMENT_VIEW_LENGTH
                             || (length.kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD && length.constant == 1);
-                        transition {
+                        match {
                             !extent || source == 0 || source != length.left || length.runtime_index_slot != 0 || !|scalar|::same_type(length.result.scalar_type, goal.ty) ->
                                 false,
                             goal.relation == |proposition|::EQUAL -> equality && branch.expected,
@@ -2272,7 +2328,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // One branch can prove the lower half of a conjunctive range and a
@@ -2301,8 +2358,9 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> bool8
         requires index <= block_params.length
-        terminates by block_params.length - index {
-        transition {
+        terminates by block_params.length - index
+    {
+        let outcome: bool8 = match {
             index == 0 && edge.parameter != 0 && |guarantees|::predicate(bytes, empty, cursor_position, edge) -> true,
             index == 0 && joint_bounds(entry_rows, semantic, rt_rows, rr_rows, established, bytes, locals, record_rows, cursor_position, table, block_rows, block_params, body, ops, arguments, slot, ArrivalEdge { .. }) ->
                 true,
@@ -2310,7 +2368,7 @@ public machine proves_dispatch_arrival_with_intervals(
             _ -> {
                 let target: |scalar|::ScalarBlock = block_rows[slot];
                 let position: u64 = target.first_param +| index;
-                transition {
+                match {
                     index >= target.param_count || position >= table.param_count || position >= block_params.length -> false,
                     _ -> {
                         let formal: |scalar|::ScalarValue = block_params[position];
@@ -2343,7 +2401,7 @@ public machine proves_dispatch_arrival_with_intervals(
                             interval: interval,
                             ..
                         };
-                        transition {
+                        match {
                             formal.id != 0 && formal.scalar_type.tag == |places|::SCALAR_INTEGER && interval.valid && interval.lo <= interval.hi && (interval.lo > carrier.lo || interval.hi < carrier.hi) && |guarantees|::predicate(bytes, empty, cursor_position, witness) ->
                                 true,
                             _ ->
@@ -2372,7 +2430,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Simultaneous substitution can require several different parameters.
@@ -2403,7 +2462,7 @@ public machine proves_dispatch_arrival_with_intervals(
         // The reader checks every postfix child handle. Its original scratch
         // has one spare slot per live root after copying the cursor state.
         let rows: u32 = stack.row_count;
-        transition {
+        let outcome: bool8 = match {
             slot >= table.count || slot >= block_rows.length -> false,
             block_rows[slot].first_param > table.param_count || block_rows[slot].param_count > table.param_count - block_rows[slot].first_param || table.param_count > block_params.length ->
                 false,
@@ -2414,7 +2473,8 @@ public machine proves_dispatch_arrival_with_intervals(
                 cursor_position.offset = reader.offset;
                 true
             }
-        }
+        };
+        outcome
 
         machine prove_rows(
             entry_rows: @[|conditions|::Comparison],
@@ -2438,11 +2498,12 @@ public machine proves_dispatch_arrival_with_intervals(
             edge: ArrivalEdge,
             remaining: u32
         ) -> bool8
-            terminates by remaining {
+            terminates by remaining
+        {
             let start: u64 = reader.offset;
             let live: u64 = stack.len;
             mutable operands: |proposition|::Operands;
-            transition {
+            let outcome: bool8 = match {
                 remaining == 0 ->
                     |terms|::term_table_finish_single_root(stack) == |err|::CODEC_OK && proved_roots.length != 0 && proved_roots[0] == |conditions|::PROVED,
                 start >= bytes.length || slot >= block_rows.length -> false,
@@ -2482,7 +2543,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         _ -> |conditions|::UNKNOWN_PROOF
                     };
                     let position: u64 = stack.len;
-                    transition {
+                    match {
                         status == |conditions|::INVALID_PROOF || position >= proved_roots.length || |terms|::term_table_push_row(stack) != |err|::CODEC_OK ->
                             false,
                         _ -> {
@@ -2532,7 +2593,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         // A valid unproved alternative remains unknown, even in a premise.
@@ -2547,7 +2609,7 @@ public machine proves_dispatch_arrival_with_intervals(
         ) -> bool8 {
             let first: u64 = row.first_param;
             let count: u64 = row.param_count;
-            match operand {
+            let outcome: bool8 = match operand {
                 |conditions|::Term::Constant { bits } -> |range_evidence|::literal_range(bits, ty).valid,
                 |conditions|::Term::Value { id } ->
                     id != 0 && first <= parameters.length && count <= parameters.length - first && declared(@parameters[first..first + count], id, ty, 0),
@@ -2570,7 +2632,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     place != 0 && (place <= (entry_places as u64) || find_view_param_ord(records, span, length, place, 0) < length)
                 },
                 _ -> false
-            }
+            };
+            outcome
         }
 
         // Every integer between the two inclusive precision limits has
@@ -2605,7 +2668,7 @@ public machine proves_dispatch_arrival_with_intervals(
                 |formats|::IEEE_FORMAT_BINARY64 -> 9007199254740992i128,
                 _ -> 0i128
             };
-            transition {
+            let outcome: bool8 = match {
                 count.status != |err|::CODEC_OK || count.value != 1 || tag.status != |err|::CODEC_OK || tag.value != 1 -> false,
                 source.status != |err|::CODEC_OK || source.value == 0 || ty.status != |err|::CODEC_OK || !|scalar|::fixed_integer(carrier) -> false,
                 format.status != |err|::CODEC_OK || limit == 0 || reader.offset != statement.end || slot >= block_rows.length -> false,
@@ -2614,7 +2677,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     let start: u64 = target.first_param;
                     let length: u64 = target.param_count;
                     let full: |ranges|::ScalarInterval = |ranges|::full_range(carrier);
-                    transition {
+                    match {
                         start > block_params.length || length > block_params.length - start || !full.valid -> false,
                         !declared(@block_params[start..start + length], source.value, carrier, 0) -> false,
                         full.lo >= -limit && full.hi <= limit -> true,
@@ -2644,7 +2707,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine prove_comparison(
@@ -2673,7 +2737,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     },
                 _ -> 0
             };
-            transition {
+            let outcome: bool8 = match {
                 slot >= block_rows.length || !|scalar|::fixed_integer(goal.ty) || goal.ty.width > 64 -> false,
                 (goal.left in |conditions|::Term::ArrayElement || goal.right in |conditions|::Term::ArrayElement) && body.operation_count <= ops.length && scoped_operand(goal.left, goal.ty, block_rows[slot], block_params, record_rows, body.layout.parameters.span.count) && scoped_operand(goal.right, goal.ty, block_rows[slot], block_params, record_rows, body.layout.parameters.span.count) && |array_guarantees|::proves(record_rows, body, block_rows, @ops[..body.operation_count], slot, goal) ->
                     true,
@@ -2791,7 +2855,8 @@ public machine proves_dispatch_arrival_with_intervals(
                             )
                     }
                 }
-            }
+            };
+            outcome
         }
 
         // Substitute both sides on the same incoming edge. Distinct parameters
@@ -2816,7 +2881,7 @@ public machine proves_dispatch_arrival_with_intervals(
             edge: ArrivalEdge
         ) -> |ranges|::ScalarInterval {
             let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-            transition term {
+            let outcome: |ranges|::ScalarInterval = match term {
                 |conditions|::Term::Constant { bits } -> |range_evidence|::literal_range(bits, ty),
                 |conditions|::Term::Field { place, slot as field } -> {
                     let arrival: FieldArrival = field_arrival(
@@ -2843,7 +2908,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     // A join cuts off a unique predecessor search. On the
                     // source side of an edge, its invariant still applies to
                     // a field that has not changed since entering the join.
-                    transition {
+                    match {
                         arrival.place == 0 || arrival.slot >= block_rows.length -> arrival.interval,
                         _ -> {
                             let subject: |conditions|::Term = |conditions|::Term::Field { place: arrival.place, slot: arrival.field };
@@ -2858,13 +2923,13 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 },
                 |conditions|::Term::Value { id } -> {
-                    transition slot >= block_rows.length || id == 0 {
+                    match slot >= block_rows.length || id == 0 {
                         true -> invalid,
                         false -> {
                             let target: |scalar|::ScalarBlock = block_rows[slot];
                             let start: u64 = target.first_param;
                             let count: u64 = target.param_count;
-                            transition {
+                            match {
                                 start > block_params.length || count > block_params.length - start -> invalid,
                                 !declared(@block_params[start..start + count], id, ty, 0) -> invalid,
                                 _ ->
@@ -2894,7 +2959,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 },
                 _ -> invalid
-            }
+            };
+            outcome
         }
     }
 
@@ -2905,7 +2971,8 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> bool8
         requires index <= formals.length
-        terminates by formals.length - index {
+        terminates by formals.length - index
+    {
         transition {
             index == formals.length -> false,
             formals[index].id == value -> |scalar|::same_type(formals[index].scalar_type, carrier),
@@ -2926,22 +2993,24 @@ public machine proves_dispatch_arrival_with_intervals(
         interval: |ranges|::ScalarInterval,
         remaining: u64
     ) -> |ranges|::ScalarInterval
-        terminates by remaining {
+        terminates by remaining
+    {
         let slot: u64 = body.first_block +| (remaining -| 1);
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             remaining == 0 -> |range_evidence|::narrow(@body.requirements, |conditions|::Term::Value { id: value }, interval, body.requirements.count),
             slot >= blocks.length -> |ranges|::ScalarInterval { .. },
             _ -> {
                 let row: |scalar|::ScalarBlock = blocks[slot];
                 let first: u64 = row.first_param;
                 let count: u64 = row.param_count;
-                transition {
+                match {
                     first > parameters.length || count > parameters.length - first -> |ranges|::ScalarInterval { .. },
                     declared(@parameters[first..first + count], value, interval.ty, 0) -> predecessor_bounds(bytes, locals, row, parameters, value, interval),
                     _ -> parameter_bounds(bytes, locals, blocks, parameters, body, value, interval, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine predecessor_bounds(
@@ -2952,11 +3021,12 @@ public machine proves_dispatch_arrival_with_intervals(
         value: u64,
         interval: |ranges|::ScalarInterval
     ) -> |ranges|::ScalarInterval {
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             target.first_param > parameters.length || target.param_count > parameters.length - target.first_param -> |ranges|::ScalarInterval { .. },
             !declared(@parameters[target.first_param..target.first_param + target.param_count], value, interval.ty, 0) -> interval,
             _ -> header_bounds(bytes, locals, target, |conditions|::Term::Value { id: value }, interval)
-        }
+        };
+        outcome
     }
 
     machine header_bounds(
@@ -2991,7 +3061,8 @@ public machine proves_dispatch_arrival_with_intervals(
         wanted: |scalar|::BooleanGuard,
         remaining: u64
     ) -> |ranges|::ScalarInterval
-        terminates by remaining {
+        terminates by remaining
+    {
         let invalid: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
         let displacement: i128 = calculation.displacement;
         let definition: u64 = producer(ops, body.operation_count, value);
@@ -3004,7 +3075,7 @@ public machine proves_dispatch_arrival_with_intervals(
             true -> |ranges|::intersection(constraint, established[definition]),
             false -> constraint
         };
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             slot >= block_rows.length || slot >= table.count || value == 0 || !interval.valid || interval.lo > interval.hi -> invalid,
             displacement < -18446744073709551615i128 || displacement > 18446744073709551615i128 -> invalid,
             edge.edge == 0 && definition < body.operation_count && definition < ops.length && ops[definition].kind == |scalar|::INTEGER_CONSTANT ->
@@ -3030,7 +3101,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     true -> operation.right,
                     false -> operation.left
                 };
-                transition {
+                match {
                     operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> invalid,
                     calculation.factor.valid || literal >= definition || literal >= ops.length || ops[literal].kind != |scalar|::INTEGER_CONSTANT ->
                         displaced(
@@ -3062,7 +3133,7 @@ public machine proves_dispatch_arrival_with_intervals(
                             true,
                             |guarantees|::integer_value(ops[literal].constant, interval.ty.signed)
                         );
-                        transition {
+                        match {
                             !factor.valid || factor.lo != factor.hi || (!multiply && factor.lo == 0) -> invalid,
                             !multiply && factor.lo < 0 -> displaced(interval, calculation),
                             _ ->
@@ -3112,7 +3183,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     true -> right,
                     false -> producer(ops, definition, operation.left)
                 };
-                transition {
+                match {
                     operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> invalid,
                     (subtract && !right_literal) || constant >= definition || constant >= ops.length || ops[constant].kind != |scalar|::INTEGER_CONSTANT ->
                         displaced(
@@ -3156,7 +3227,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         };
                         mutable shifted: ArrivalArithmetic = calculation;
                         shifted.displacement = next;
-                        transition !literal.valid || literal.lo != literal.hi {
+                        match !literal.valid || literal.lo != literal.hi {
                             true -> invalid,
                             false ->
                                 incoming_interval(
@@ -3204,7 +3275,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> edge.source
                 };
                 let parent: u64 = target.parent;
-                transition {
+                match {
                     target.first_param > block_params.length || target.param_count > block_params.length - target.first_param -> invalid,
                     // At a join an SSA value from above the join still sees
                     // the guards at its dominator. A newly bound parameter
@@ -3241,7 +3312,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                 let arm: u64 = unique_case_arm_for_target(@table.cases, selected.first, selected.count, target.id, table.cases.arms.length);
                                 let formals: @[|scalar|::ScalarValue] = @block_params[target.first_param..target.first_param + target.param_count];
                                 let ordinal: u64 = parameter_position(formals, value, 0);
-                                transition {
+                                match {
                                     arm >= table.cases.count || arm >= table.cases.arms.length || table.cases.arms[arm].count != formals.length -> invalid,
                                     ordinal < formals.length -> displaced(payload_interval(@table.cases, arm, formals, ordinal, interval), calculation),
                                     // The arm binds only its payload. Other SSA values
@@ -3287,7 +3358,7 @@ public machine proves_dispatch_arrival_with_intervals(
                             @mutable facts
                         );
                         let actual: u64 = incoming_value(block_params, body, arguments, target, successor, value);
-                        transition {
+                        match {
                             successor.target == 0 || (edge.edge != 0 && successor.edge != edge.edge) -> invalid,
                             successor.target != target.id || successor.argument_count != target.param_count || actual == 0 -> invalid,
                             _ -> {
@@ -3358,7 +3429,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         // A case payload is a definition, not an ordinary jump argument.
         // Keep guards observed after the binding and intersect them with
@@ -3374,12 +3446,13 @@ public machine proves_dispatch_arrival_with_intervals(
                 true -> cases_table.arms[arm].first +| ordinal,
                 false -> cases_table.used
             };
-            match {
+            let outcome: |ranges|::ScalarInterval = match {
                 ordinal >= formals.length || !|scalar|::same_type(formals[ordinal].scalar_type, interval.ty) -> |ranges|::ScalarInterval { .. },
                 position >= cases_table.used || position >= cases_table.bounds.length -> |ranges|::ScalarInterval { .. },
                 !cases_table.bounds[position].valid -> interval,
                 _ -> |ranges|::intersection(interval, cases_table.bounds[position])
-            }
+            };
+            outcome
         }
 
         // A guard restricts either the forwarded value or the result of a
@@ -3404,12 +3477,12 @@ public machine proves_dispatch_arrival_with_intervals(
             interval: |ranges|::ScalarInterval
         ) -> |ranges|::ScalarInterval {
             let comparison: u64 = producer(ops, count, branch.value);
-            transition {
+            let outcome: |ranges|::ScalarInterval = match {
                 comparison >= count || comparison >= ops.length -> interval,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[comparison];
                     let relation: u8 = |range_evidence|::edge_relation(test.kind, branch.expected);
-                    transition {
+                    match {
                         // At the source of the edge, its own header can
                         // establish a closed bound. A failed equality at
                         // that endpoint gives the increment one unit of room.
@@ -3435,7 +3508,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                 peer,
                                 interval.ty
                             );
-                            transition {
+                            match {
                                 !other.valid || other.lo != other.hi -> interval,
                                 _ -> {
                                     let prior: |ranges|::ScalarInterval = predecessor_bounds(bytes, locals, predecessor, parameters, actual, interval);
@@ -3493,7 +3566,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
 
             machine on_operand(
                 record_rows: @[|inputs|::Input],
@@ -3544,7 +3618,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         )
                 };
                 let position: u64 = producer(ops, comparison, subject);
-                transition {
+                let outcome: |ranges|::ScalarInterval = match {
                     !bound.valid || bound.lo > bound.hi -> interval,
                     _ -> {
                         let goal: |ranges|::ScalarInterval = match relation == |proposition|::EQUAL {
@@ -3560,7 +3634,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                     }
                                 )
                         };
-                        transition {
+                        match {
                             subject == actual -> |ranges|::intersection(interval, goal),
                             position >= comparison || position >= ops.length -> interval,
                             (ops[position].kind == |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[position].kind == |structural|::OP_PRIMITIVE_SCALAR_READ_PROJECTED) && |range_evidence|::same_observation(table, block_rows, record_rows, rt_rows, rr_rows, body, ops, position, producer(ops, body.operation_count, actual)) ->
@@ -3569,7 +3643,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                 let operation: |scalar|::ScalarOperation = ops[position];
                                 let subtract: bool8 = operation.kind == |structural|::OP_EXACT_INTEGER_SUBTRACT;
                                 let right: bool8 = operation.right == actual;
-                                transition {
+                                match {
                                     !subtract && operation.kind != |structural|::OP_EXACT_INTEGER_ADD -> interval,
                                     operation.obligation == 0 || !|scalar|::same_type(operation.result.scalar_type, interval.ty) -> interval,
                                     !right && operation.left != actual -> interval,
@@ -3601,7 +3675,8 @@ public machine proves_dispatch_arrival_with_intervals(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -3625,7 +3700,7 @@ public machine proves_dispatch_arrival_with_intervals(
             let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
             let position: u64 = producer(ops, count, value);
             let full: |ranges|::ScalarInterval = |ranges|::full_range(ty);
-            transition {
+            let outcome: |ranges|::ScalarInterval = match {
                 value == 0 || !full.valid -> unknown,
                 position >= ops.length -> parameter_bounds(bytes, locals, block_rows, parameters, body, value, full, body.block_count),
                 position >= count || !|scalar|::same_type(ops[position].result.scalar_type, ty) -> unknown,
@@ -3642,7 +3717,7 @@ public machine proves_dispatch_arrival_with_intervals(
                     // Later writes cannot change the already loaded SSA value.
                     let read: |scalar|::ScalarOperation = ops[position];
                     let start: u64 = predecessor.first_op;
-                    transition {
+                    match {
                         read.kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || read.left == 0 || read.runtime_index_slot != 0 -> prior,
                         position < start || position - start >= predecessor.op_count -> prior,
                         !|range_evidence|::unchanged_in_place(table, record_rows, rt_rows, rr_rows, ops, start, position, read.left, read.constant) -> prior,
@@ -3656,7 +3731,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         // A binary expression can depend on two header parameters.
@@ -3714,10 +3790,11 @@ public machine proves_dispatch_arrival_with_intervals(
                 operation.right,
                 interval.ty
             );
-            transition {
+            let outcome: |ranges|::ScalarInterval = match {
                 !left.valid || !right.valid || left.lo > left.hi || right.lo > right.hi -> interval,
                 _ -> |ranges|::intersection(interval, |ranges|::structural(operation.kind, 0, left, right, interval.ty))
-            }
+            };
+            outcome
         }
 
         machine displaced(
@@ -3725,13 +3802,14 @@ public machine proves_dispatch_arrival_with_intervals(
             calculation: ArrivalArithmetic
         ) -> |ranges|::ScalarInterval {
             let value: |ranges|::ScalarInterval = shifted(interval, calculation.displacement);
-            transition {
+            let outcome: |ranges|::ScalarInterval = match {
                 !value.valid || !calculation.factor.valid -> value,
                 _ -> {
                     let scaled: |ranges|::ScalarInterval = |ranges|::structural(calculation.operation, 0, value, calculation.factor, interval.ty);
                     shifted(|ranges|::intersection(calculation.result, scaled), calculation.final_displacement)
                 }
-            }
+            };
+            outcome
 
             machine shifted(
                 value: |ranges|::ScalarInterval,
@@ -3755,7 +3833,8 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> u64
         requires index <= formals.length
-        terminates by formals.length - index {
+        terminates by formals.length - index
+    {
         transition {
             index == formals.length -> index,
             formals[index].id == value -> index,
@@ -3771,10 +3850,11 @@ public machine proves_dispatch_arrival_with_intervals(
         successor: |scalar|::ScalarSuccessor,
         value: u64
     ) -> u64
-        requires target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param {
+        requires target.first_param <= block_params.length && target.param_count <= block_params.length - target.first_param
+    {
         let ordinal: u64 = parameter_position(@block_params[target.first_param..target.first_param + target.param_count], value, 0);
         let position: u64 = successor.argument_start +| ordinal;
-        match {
+        transition {
             ordinal == target.param_count -> value,
             ordinal < successor.argument_count && position < body.argument_end && position < arguments.length -> arguments[position],
             _ -> 0
@@ -3802,8 +3882,9 @@ public machine proves_dispatch_arrival_with_intervals(
         goal: |conditions|::Comparison,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= block_rows.length || slot >= table.count || block_rows[slot].id == body.entry_block -> false,
             table.records.count > records.length -> false,
             _ -> {
@@ -3823,7 +3904,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         ),
                     false -> edge.source
                 };
-                transition {
+                match {
                     previous >= block_rows.length || previous >= table.count -> false,
                     target.first_param > block_params.length || target.param_count > block_params.length - target.first_param -> false,
                     _ -> {
@@ -3855,7 +3936,7 @@ public machine proves_dispatch_arrival_with_intervals(
                         let fields: bool8 = incoming.left in |conditions|::Term::Field || incoming.right in |conditions|::Term::Field;
                         let expression: bool8 = incoming.left in |conditions|::Term::Additive || incoming.right in |conditions|::Term::Additive;
                         let premise: |conditions|::Comparison = |range_evidence|::order_premise(ops, incoming);
-                        transition {
+                        match {
                             successor.target == 0 || successor.target != target.id || successor.argument_count != target.param_count -> false,
                             (edge.edge != 0 && successor.edge != edge.edge) || incoming.left in |conditions|::Term::Invalid || incoming.right in |conditions|::Term::Invalid ->
                                 false,
@@ -3897,7 +3978,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine transfer_operand(
             parameters: @[|scalar|::ScalarValue],
@@ -3910,8 +3992,9 @@ public machine proves_dispatch_arrival_with_intervals(
             edge: ArrivalEdge,
             operand: |conditions|::Term
         ) -> |conditions|::Term
-            requires target.first_param <= parameters.length && target.param_count <= parameters.length - target.first_param {
-            match operand {
+            requires target.first_param <= parameters.length && target.param_count <= parameters.length - target.first_param
+        {
+            let outcome: |conditions|::Term = match operand {
                 |conditions|::Term::Value { id } -> {
                     let actual: u64 = incoming_value(parameters, body, arguments, target, successor, id);
                     match actual != 0 {
@@ -3942,7 +4025,8 @@ public machine proves_dispatch_arrival_with_intervals(
                 },
                 |conditions|::Term::Constant { .. } -> operand,
                 _ -> |conditions|::Term::Invalid
-            }
+            };
+            outcome
         }
 
         machine preserved(
@@ -3955,7 +4039,7 @@ public machine proves_dispatch_arrival_with_intervals(
             operand: |conditions|::Term
         ) -> bool8 {
             let end: u64 = row.first_op +| row.op_count;
-            match operand {
+            let outcome: bool8 = match operand {
                 |conditions|::Term::Value { .. } -> true,
                 |conditions|::Term::Constant { .. } -> true,
                 |conditions|::Term::Field { place, slot } ->
@@ -3971,7 +4055,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         slot
                     ),
                 _ -> false
-            }
+            };
+            outcome
         }
 
         machine carried(
@@ -3981,7 +4066,7 @@ public machine proves_dispatch_arrival_with_intervals(
             row: |scalar|::ScalarBlock,
             incoming: |conditions|::Comparison
         ) -> bool8 {
-            transition row.id == body.entry_block {
+            let outcome: bool8 = match row.id == body.entry_block {
                 true -> |conditions|::proved(@body.requirements, incoming),
                 false -> {
                     mutable found: bool8;
@@ -3996,7 +4081,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     );
                     check.valid && found
                 }
-            }
+            };
+            outcome
         }
 
         machine observed(
@@ -4011,7 +4097,7 @@ public machine proves_dispatch_arrival_with_intervals(
         ) -> bool8 {
             let end: u64 = row.first_op +| row.op_count;
             let test: u64 = producer(ops, end, branch.value);
-            transition {
+            let outcome: bool8 = match {
                 branch.value == 0 || end > ops.length || test >= ops.length || test >= end || test < row.first_op -> false,
                 _ -> {
                     let operation: |scalar|::ScalarOperation = ops[test];
@@ -4031,7 +4117,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     };
                     |conditions|::entails_comparison(premise, goal)
                 }
-            }
+            };
+            outcome
         }
 
         machine observation(
@@ -4049,7 +4136,7 @@ public machine proves_dispatch_arrival_with_intervals(
         ) -> |conditions|::Term {
             let source: u64 = producer(ops, test, value);
             let other: u64 = producer(ops, ops.length, |conditions|::value_id(expected));
-            transition {
+            let outcome: |conditions|::Term = match {
                 value == 0 -> |conditions|::Term::Invalid,
                 value == |conditions|::value_id(expected) -> expected,
                 source < start || source >= test || source >= end || source >= ops.length || end > ops.length -> |conditions|::Term::Invalid,
@@ -4071,7 +4158,8 @@ public machine proves_dispatch_arrival_with_intervals(
                 expected in |conditions|::Term::Value && other < ops.length && ops[source].kind == |structural|::OP_EXACT_INTEGER_ADD && ops[other].kind == ops[source].kind && ops[source].obligation != 0 && ops[other].obligation != 0 && |scalar|::same_type(ops[other].result.scalar_type, ty) && same_word(ops, source, other, ops[source].left, ops[other].left, ty) && same_word(ops, source, other, ops[source].right, ops[other].right, ty) ->
                     expected,
                 _ -> |conditions|::Term::Invalid
-            }
+            };
+            outcome
         }
 
         machine same_word(
@@ -4117,7 +4205,7 @@ public machine proves_dispatch_arrival_with_intervals(
             goal: |conditions|::Comparison
         ) -> bool8 {
             let index: u64 = producer(ops, count, branch.value);
-            transition {
+            let outcome: bool8 = match {
                 branch.value == 0 || index >= count || index >= ops.length -> false,
                 _ -> {
                     let test: |scalar|::ScalarOperation = ops[index];
@@ -4137,7 +4225,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     };
                     |conditions|::entails_comparison(fact, goal)
                 }
-            }
+            };
+            outcome
         }
 
         // Values can dominate an intervening join. Only a header that
@@ -4151,15 +4240,16 @@ public machine proves_dispatch_arrival_with_intervals(
             goal: |conditions|::Comparison,
             remaining: u64
         ) -> bool8
-            terminates by remaining {
+            terminates by remaining
+        {
             let index: u64 = body.first_block +| (remaining -| 1);
-            transition {
+            let outcome: bool8 = match {
                 remaining == 0 || index >= blocks.length -> false,
                 _ -> {
                     let row: |scalar|::ScalarBlock = blocks[index];
                     let first: u64 = row.first_param;
                     let count: u64 = row.param_count;
-                    transition {
+                    match {
                         first > parameters.length || count > parameters.length - first -> false,
                         !declared(@parameters[first..first + count], |conditions|::value_id(goal.left), goal.ty, 0) ->
                             parameter_order(bytes, locals, blocks, parameters, body, goal, remaining - 1),
@@ -4179,7 +4269,8 @@ public machine proves_dispatch_arrival_with_intervals(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4190,17 +4281,18 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> |guarantees|::Witness
         requires index <= formals.length
-        terminates by formals.length - index {
-        transition {
+        terminates by formals.length - index
+    {
+        let outcome: |guarantees|::Witness = match {
             index == formals.length || index >= arm.count -> |guarantees|::Witness { .. },
             _ -> {
                 let bound_idx: u64 = arm.first +| index;
-                transition bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                match bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
                     false -> direct_arm_witness(cases_table, arm, formals, index + 1),
                     true -> {
                         let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
                         let formal: |scalar|::ScalarValue = formals[index];
-                        transition iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                        match iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
                             true -> |guarantees|::Witness {
                                     parameter: formal.id,
                                     carrier: formal.scalar_type,
@@ -4213,7 +4305,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_param_pos(
@@ -4222,7 +4315,8 @@ public machine proves_dispatch_arrival_with_intervals(
         pos: u64
     ) -> u64
         requires pos <= params.length
-        terminates by params.length - pos {
+        terminates by params.length - pos
+    {
         transition {
             pos == params.length -> params.length,
             params[pos].id == wanted -> pos,
@@ -4239,19 +4333,20 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> |guarantees|::Witness
         requires index <= formals.length
-        terminates by formals.length - index {
+        terminates by formals.length - index
+    {
         let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
-        transition index == formals.length || index >= actuals.length {
+        let outcome: |guarantees|::Witness = match index == formals.length || index >= actuals.length {
             true -> invalid,
             false -> {
                 let pos: u64 = find_param_pos(src_params, actuals[index], 0);
                 let bound_idx: u64 = arm.first +| pos;
-                transition pos < src_params.length && pos < arm.count && bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
+                match pos < src_params.length && pos < arm.count && bound_idx < cases_table.used && bound_idx < cases_table.bounds.length {
                     false -> case_payload_witness_arm(cases_table, arm, src_params, formals, actuals, index + 1),
                     true -> {
                         let iv: |ranges|::ScalarInterval = cases_table.bounds[bound_idx];
                         let formal: |scalar|::ScalarValue = formals[index];
-                        transition iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
+                        match iv.valid && |scalar|::same_type(iv.ty, formal.scalar_type) {
                             true -> |guarantees|::Witness {
                                     parameter: formal.id,
                                     carrier: formal.scalar_type,
@@ -4264,7 +4359,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine case_payload_witness(
@@ -4277,16 +4373,17 @@ public machine proves_dispatch_arrival_with_intervals(
         actuals: @[u64],
         index: u64
     ) -> |guarantees|::Witness
-        requires index <= formals.length {
+        requires index <= formals.length
+    {
         let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
-        transition {
+        let outcome: |guarantees|::Witness = match {
             index == formals.length || index >= actuals.length || source_slot >= block_rows.length -> invalid,
             _ -> {
                 let src_row: |scalar|::ScalarBlock = block_rows[source_slot];
                 let pred_slot: u64 = unique_predecessor(table, block_rows, body, src_row.id);
                 let src_param_start: u64 = src_row.first_param;
                 let src_param_count: u64 = src_row.param_count;
-                transition pred_slot >= block_rows.length || src_param_start > block_params.length || src_param_count > block_params.length - src_param_start {
+                match pred_slot >= block_rows.length || src_param_start > block_params.length || src_param_count > block_params.length - src_param_start {
                     true -> invalid,
                     false -> {
                         let pred_row: |scalar|::ScalarBlock = block_rows[pred_slot];
@@ -4299,7 +4396,7 @@ public machine proves_dispatch_arrival_with_intervals(
                                     src_row.id,
                                     table.cases.arms.length
                                 );
-                                transition arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
+                                match arm_slot >= table.cases.count || arm_slot >= table.cases.arms.length {
                                     true -> invalid,
                                     false ->
                                         case_payload_witness_arm(
@@ -4317,7 +4414,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A structural-only transfer can publish a true predicate without
@@ -4353,12 +4451,13 @@ public machine proves_dispatch_arrival_with_intervals(
         edge: u64,
         count: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 || first >= block_rows.length || remaining > block_rows.length - first -> count,
             _ -> {
                 let slot: u64 = first +| (remaining - 1);
-                transition slot >= block_rows.length {
+                match slot >= block_rows.length {
                     true -> count,
                     false -> {
                         let block_row: |scalar|::ScalarBlock = block_rows[slot];
@@ -4377,7 +4476,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine earlier(
@@ -4385,7 +4485,7 @@ public machine proves_dispatch_arrival_with_intervals(
         has_structural: bool8,
         edge: u64
     ) -> u64 {
-        match (successor.argument_count != 0 || has_structural) && successor.edge < edge {
+        transition (successor.argument_count != 0 || has_structural) && successor.edge < edge {
             true -> 1,
             false -> 0
         }
@@ -4402,17 +4502,19 @@ public machine proves_dispatch_arrival_with_intervals(
         index: u64
     ) -> |guarantees|::Witness
         requires index <= formals.length
-        terminates by formals.length - index {
-        transition {
+        terminates by formals.length - index
+    {
+        let outcome: |guarantees|::Witness = match {
             index == formals.length || index >= actuals.length -> |guarantees|::Witness { .. },
             _ -> {
                 let candidate: |guarantees|::Witness = binding(table, block_rows, body, ops, block, formals[index], actuals[index]);
-                transition candidate.parameter != 0 {
+                match candidate.parameter != 0 {
                     true -> candidate,
                     false -> binding_any(table, block_rows, body, ops, block, formals, actuals, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine binding(
@@ -4427,7 +4529,7 @@ public machine proves_dispatch_arrival_with_intervals(
         let source: u64 = producer(ops, ops.length, value);
         let actual: |conditions|::Term = |call_linking|::scalar_actual(ops, source, value);
         let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
-        transition {
+        let outcome: |guarantees|::Witness = match {
             value == 0 || (source < ops.length && !|scalar|::same_type(ops[source].result.scalar_type, formal.scalar_type)) -> invalid,
             actual in |conditions|::Term::Constant -> |guarantees|::Witness {
                     parameter: formal.id,
@@ -4440,12 +4542,7 @@ public machine proves_dispatch_arrival_with_intervals(
                 let branch: |scalar|::BooleanGuard = branch_fact(table, block_rows, body, ops, block, body.block_count, |scalar|::BooleanGuard { .. });
                 let fact: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, branch);
                 let claim: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, |scalar|::BooleanGuard { value: value, expected: true });
-                transition fact.value != 0 && claim.value != 0 && (fact.value == claim.value || repeated_literal(
-                        ops,
-                        body.operation_count,
-                        fact.value,
-                        claim.value
-                    )) {
+                match fact.value != 0 && claim.value != 0 && (fact.value == claim.value || repeated_literal(ops, body.operation_count, fact.value, claim.value)) {
                     true -> |guarantees|::Witness {
                             parameter: formal.id,
                             expected: fact.expected == claim.expected,
@@ -4454,7 +4551,8 @@ public machine proves_dispatch_arrival_with_intervals(
                     false -> invalid
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Rust can emit the selecting Boolean literal again on the fallback
@@ -4490,7 +4588,7 @@ machine incoming_transfer(
     wanted: |scalar|::BooleanGuard,
     facts: @mutable |range_evidence|::EdgeEvidence
 ) -> |scalar|::ScalarSuccessor {
-    match row.exit {
+    let outcome: |scalar|::ScalarSuccessor = match row.exit {
         |scalar|::ScalarExit::Jump { successor as jump } -> {
             facts.supplied = |range_evidence|::forwarded_guard(block_params, table.param_count, arguments, target, wanted, jump);
             jump
@@ -4517,7 +4615,8 @@ machine incoming_transfer(
             }
         },
         _ -> |scalar|::ScalarSuccessor { .. }
-    }
+    };
+    outcome
 }
 
 machine unique_case_arm_for_target(
@@ -4527,7 +4626,8 @@ machine unique_case_arm_for_target(
     target: u64,
     found: u64
 ) -> u64
-    terminates by remaining {
+    terminates by remaining
+{
     transition {
         remaining == 0 -> found,
         arm >= cases_table.count || arm >= cases_table.arms.length -> cases_table.arms.length,
@@ -4560,17 +4660,18 @@ machine guard_from_transfers(
         remaining: u64,
         found: bool8
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> found,
             body.first_block >= block_rows.length || remaining > block_rows.length - body.first_block -> false,
             _ -> {
                 let slot: u64 = body.first_block +| (remaining - 1);
-                transition slot >= block_rows.length {
+                match slot >= block_rows.length {
                     true -> false,
                     false -> {
                         let source: |scalar|::ScalarBlock = block_rows[slot];
-                        transition source.exit {
+                        match source.exit {
                             |scalar|::ScalarExit::Jump { successor } ->
                                 match successor.target == target {
                                     true -> false,
@@ -4581,7 +4682,7 @@ machine guard_from_transfers(
                                     true -> when_true,
                                     false -> when_false
                                 };
-                                transition {
+                                match {
                                     when_true.target != target && when_false.target != target ->
                                         incoming(table, block_rows, body, args, target, expected, remaining - 1, found),
                                     when_true.target == when_false.target || arm.target != target || arm.argument_count != 1 -> false,
@@ -4600,7 +4701,8 @@ machine guard_from_transfers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4617,7 +4719,8 @@ public machine valid_guards(
     arguments: @[u64],
     guards: |scalar|::CrashGuards
 ) -> bool8
-    requires block_slot < block_rows.length {
+    requires block_slot < block_rows.length
+{
     let row: |scalar|::ScalarBlock = block_rows[block_slot];
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: guards.offset };
     (guards.count == 1 && guard_from_transfers(table, block_rows, block_params, body, arguments, row, guards.first)) || all(
@@ -4648,25 +4751,27 @@ public machine valid_guards(
         remaining: u64
     ) -> bool8
         requires block_slot < block_rows.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let claim: |scalar|::BooleanGuard = |block_rows|::read_boolean_guard(bytes, cursor_position);
-                transition {
+                match {
                     claim.value == 0 || !|scalar|::is_boolean(|value_checks|::visible_type(block_rows, block_params, block_slot, params, body, ops, at, claim.value)) ->
                         false,
                     _ -> {
                         let wanted: |scalar|::BooleanGuard = normalize_guard(ops, body.operation_count, claim);
                         let fact: |scalar|::BooleanGuard = branch_fact(table, block_rows, body, ops, block_rows[block_slot].id, body.block_count, wanted);
-                        transition wanted.value != 0 && fact.value != 0 {
+                        match wanted.value != 0 && fact.value != 0 {
                             true -> all(bytes, cursor_position, table, block_rows, block_params, block_slot, params, body, ops, at, remaining - 1),
                             false -> false
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4679,7 +4784,7 @@ machine branch_bound_witness(
 ) -> |guarantees|::Witness {
     let invalid: |guarantees|::Witness = |guarantees|::Witness { .. };
     let cmp_slot: u64 = producer(ops, op_count, fact.value);
-    transition {
+    let outcome: |guarantees|::Witness = match {
         fact.value == 0 || cmp_slot >= op_count || cmp_slot >= ops.length -> invalid,
         _ -> {
             let cmp: |scalar|::ScalarOperation = ops[cmp_slot];
@@ -4692,7 +4797,7 @@ machine branch_bound_witness(
             let right_op: u64 = producer(ops, cmp_slot, cmp.right);
             let left_const: bool8 = left_op < ops.length && ops[left_op].kind == |scalar|::INTEGER_CONSTANT;
             let right_const: bool8 = right_op < ops.length && ops[right_op].kind == |scalar|::INTEGER_CONSTANT;
-            transition {
+            match {
                 rel == 0 || (left_const == right_const) -> invalid,
                 _ -> {
                     let var_id: u64 = match right_const {
@@ -4724,7 +4829,8 @@ machine branch_bound_witness(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine match_actual(
         formals: @[|scalar|::ScalarValue],
@@ -4737,8 +4843,9 @@ machine branch_bound_witness(
         index: u64
     ) -> |guarantees|::Witness
         requires index <= formals.length
-        terminates by formals.length - index {
-        transition {
+        terminates by formals.length - index
+    {
+        let outcome: |guarantees|::Witness = match {
             index == formals.length || index >= actuals.length -> |guarantees|::Witness { .. },
             actuals[index] == var_id && |scalar|::same_type(formals[index].scalar_type, ty) ->
                 |guarantees|::Witness {
@@ -4751,7 +4858,8 @@ machine branch_bound_witness(
                     ..
                 },
             _ -> match_actual(formals, actuals, var_id, rel, upper, const_bits, ty, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -4760,7 +4868,7 @@ machine constrain_actual(
     fact: |guarantees|::Witness,
     value: u64
 ) -> |ranges|::ScalarInterval {
-    match fact.bound_constant {
+    let outcome: |ranges|::ScalarInterval = match fact.bound_constant {
         |conditions|::Term::Constant { bits } -> {
             let literal: i128 = |guarantees|::integer_value(bits, interval.ty.signed);
             match {
@@ -4774,7 +4882,8 @@ machine constrain_actual(
             }
         },
         _ -> interval
-    }
+    };
+    outcome
 }
 
 // Resolve a field on a block argument through its exact incoming place.
@@ -4803,7 +4912,7 @@ public machine incoming_field_range(
     let read: FieldArrival = field_at_entry(table, record_rows, rt_rows, rr_rows, @empty[..], ops, start, end, read_place, read_field, ty, unknown);
     let place: u64 = read.place;
     let field: u64 = read.field;
-    transition {
+    let outcome: |ranges|::ScalarInterval = match {
         place == 0 || table.records.count > record_rows.length -> unknown,
         slot >= table.count || slot >= block_rows.length || body.first_block > block_rows.length || body.block_count > block_rows.length - body.first_block ->
             unknown,
@@ -4817,12 +4926,13 @@ public machine incoming_field_range(
             };
             // Skipping an unchanged suffix must preserve the receiver's
             // own declaration as well as facts from each incoming edge.
-            transition {
+            match {
                 origin >= table.count || origin >= block_rows.length -> incoming,
                 _ -> |range_evidence|::input_range(semantic, body, block_rows[origin], @record_rows[..table.records.count], place, field, ty, incoming)
             }
         }
-    }
+    };
+    outcome
 
     // A jump can carry other descriptors without changing a machine
     // input. Stop on a rebinding or a loan that could write the input.
@@ -4832,21 +4942,23 @@ public machine incoming_field_range(
         place: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let index: u64 = (span.first as u64) +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= rows.length -> false,
             _ -> {
                 let input: |inputs|::Input = rows[index];
-                transition {
+                match {
                     input.place == 0 || input.place == place || input.count != 2 || input.view_element == 0 -> false,
                     input.via != 0 || input.reference || input.projection.position != 0 || input.element.index != 0 || input.array_extent != 0 -> false,
                     input.access != |tags|::ACCESS_OWNED && input.access != |tags|::ACCESS_SHARED_BORROW -> false,
                     _ -> unrelated_views(rows, span, place, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine before_jumps(
@@ -4862,23 +4974,24 @@ public machine incoming_field_range(
         field: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 || slot >= blocks.length || slot >= table.count -> slot,
             blocks[slot].id == body.entry_block || table.records.count > records.length -> slot,
             blocks[slot].transfers.parameters.count != 0 && (place == 0 || place >(body.layout.parameters.span.count as u64)) -> slot,
             !unrelated_views(@records[..table.records.count], blocks[slot].transfers.parameters, place, blocks[slot].transfers.parameters.count as u64) -> slot,
             _ -> {
                 let source: u64 = unique_predecessor(table, blocks, body, blocks[slot].id);
-                transition {
+                match {
                     source >= table.count || source >= blocks.length -> slot,
                     _ -> {
                         let prior: |scalar|::ScalarBlock = blocks[source];
                         let start: u64 = prior.first_op;
                         let end: u64 = start +| prior.op_count;
-                        transition prior.exit {
+                        match prior.exit {
                             |scalar|::ScalarExit::Jump { successor } -> {
-                                transition {
+                                match {
                                     successor.target != blocks[slot].id || prior.transfers.taken.count != blocks[slot].transfers.parameters.count -> slot,
                                     table.records.count > records.length || !unrelated_views(@records[..table.records.count], prior.transfers.taken, place, prior.transfers.taken.count as u64) ->
                                         slot,
@@ -4892,7 +5005,8 @@ public machine incoming_field_range(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A block parameter receives a fresh record on each incoming edge.
@@ -4916,11 +5030,12 @@ public machine incoming_field_range(
     ) -> |ranges|::ScalarInterval
         requires slot <
         blocks.length
-        terminates by remaining {
+        terminates by remaining
+    {
         let target: u64 = blocks[slot].id;
         let source: u64 = predecessor(table, blocks, body, target, remaining);
         let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             source == |scalar|::NO_BLOCK_SLOT -> bounds,
             source >= blocks.length || source < body.first_block || source - body.first_block >= remaining -> unknown,
             _ -> {
@@ -4984,13 +5099,14 @@ public machine incoming_field_range(
                     true -> |ranges|::hull(bounds, incoming),
                     false -> incoming
                 };
-                transition primary == 0 || (paired && (secondary == 0 || primary == secondary)) || !first.valid || first.lo > first.hi || !second.valid
+                match primary == 0 || (paired && (secondary == 0 || primary == secondary)) || !first.valid || first.lo > first.hi || !second.valid
                         || second.lo > second.hi || !combined.valid {
                     true -> unknown,
                     false -> join(semantic, rt_rows, rr_rows, table, blocks, records, body, ops, slot, place, field, ty, source - body.first_block, combined)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine from_edge(
@@ -5059,15 +5175,17 @@ machine preserves_join_field(
     field: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let source: u64 = predecessor(table, blocks, body, target.id, remaining);
-    transition {
+    let outcome: bool8 = match {
         target.transfers.parameters.count != 0 || target.id == body.entry_block -> false,
         source == |scalar|::NO_BLOCK_SLOT -> remaining < body.block_count,
         source < body.first_block || source - body.first_block >= remaining -> false,
         !preserves_path(table, blocks, records, indices, results, body, ops, source, target.parent, place, field, body.block_count) -> false,
         _ -> preserves_join_field(table, blocks, records, indices, results, body, ops, target, place, field, source - body.first_block)
-    }
+    };
+    outcome
 
     machine preserves_path(
         table: @|scalar|::ScalarBlocks,
@@ -5083,13 +5201,14 @@ machine preserves_join_field(
         field: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || slot >= blocks.length || slot >= table.count || slot < body.first_block || slot - body.first_block >= body.block_count -> false,
             _ -> {
                 let row: |scalar|::ScalarBlock = blocks[slot];
                 let end: u64 = row.first_op +| row.op_count;
-                transition {
+                match {
                     !(row.exit in |scalar|::ScalarExit::Jump || row.exit in |scalar|::ScalarExit::Conditional) -> false,
                     row.first_op > end || end > ops.length || end > body.operation_count -> false,
                     !|range_evidence|::unchanged_in_place(table, records, indices, results, ops, row.first_op, end, place, field) -> false,
@@ -5112,7 +5231,8 @@ machine preserves_join_field(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5137,9 +5257,10 @@ machine field_arrival(
     current: |ranges|::ScalarInterval,
     remaining: u64
 ) -> FieldArrival
-    terminates by remaining {
+    terminates by remaining
+{
     let result: FieldArrival = FieldArrival { interval: current, .. };
-    transition {
+    let outcome: FieldArrival = match {
         remaining == 0 || slot >= table.count || slot >= block_rows.length || place == 0 -> result,
         table.records.count > record_rows.length -> result,
         block_rows[slot].id == body.entry_block -> {
@@ -5174,7 +5295,7 @@ machine field_arrival(
                     ),
                 false -> edge.source
             };
-            transition {
+            match {
                 source == |scalar|::NO_BLOCK_SLOT && edge.edge == 0 && target.parent != slot && target.parent < block_rows.length && preserves_join_field(table, block_rows, record_rows, rt_rows, rr_rows, body, ops, target, place, field, body.block_count) ->
                     field_arrival(
                         semantic,
@@ -5257,7 +5378,7 @@ machine field_arrival(
                         edge.edge != 0,
                         target.transfers.parameters.count as u64
                     );
-                    transition {
+                    match {
                         selected == 0 || (edge.edge != 0 && selected != edge.edge) || actual == 0 -> result,
                         start > end || end > body.operation_count || (row.op_count != 0 && (start > ops.length || row.op_count > ops.length - start)) -> result,
                         _ -> {
@@ -5295,7 +5416,7 @@ machine field_arrival(
                                 ty,
                                 combined
                             );
-                            transition prior.place == 0 {
+                            match prior.place == 0 {
                                 true -> prior,
                                 false ->
                                     field_arrival(
@@ -5337,7 +5458,8 @@ machine field_arrival(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine field_bound(
         table: @|scalar|::ScalarBlocks,
@@ -5355,7 +5477,7 @@ machine field_arrival(
         let unknown: |ranges|::ScalarInterval = |ranges|::ScalarInterval { .. };
         let fact: |scalar|::BooleanGuard = normalize_guard(ops, end, branch);
         let comparison: u64 = producer(ops, end, fact.value);
-        transition {
+        let outcome: |ranges|::ScalarInterval = match {
             comparison < start || comparison >= end || comparison >= ops.length -> unknown,
             _ -> {
                 let left: u64 = producer(ops, comparison, ops[comparison].left);
@@ -5364,7 +5486,7 @@ machine field_arrival(
                     true -> right,
                     false -> left
                 };
-                transition {
+                match {
                     position < start || position >= comparison || position >= ops.length -> unknown,
                     ops[position].kind != |structural|::OP_SCALAR_STRUCTURAL_FIELD || ops[position].left != place || ops[position].constant != field -> unknown,
                     !|scalar|::same_type(ops[position].result.scalar_type, ty) || !|range_evidence|::unchanged_in_place(table, record_rows, rt_rows, rr_rows, ops, position + 1, end, place, field) ->
@@ -5381,7 +5503,8 @@ machine field_arrival(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -5408,9 +5531,10 @@ machine field_at_entry(
     ty: |scalar|::ScalarType,
     current: |ranges|::ScalarInterval
 ) -> FieldArrival
-    terminates by end {
+    terminates by end
+{
     let stop: FieldArrival = FieldArrival { interval: current, .. };
-    transition {
+    let outcome: FieldArrival = match {
         // An empty block can follow the visible operation prefix.
         start == end -> FieldArrival { interval: current, place: place, field: field, .. },
         start > end || end > ops.length || place == 0 -> stop,
@@ -5419,7 +5543,7 @@ machine field_at_entry(
         _ -> {
             let write: |scalar|::ScalarOperation = ops[end - 1];
             let source: u64 = producer(ops, end - 1, write.right);
-            transition {
+            match {
                 write.kind == |structural|::OP_STRUCTURAL_LEAF_COPY && write.left == place && write.right != 0 && write.right != place && write.runtime_index_slot == 0 && field < write.constant && write.constant_high <= 18446744073709551615u64 - field ->
                     field_at_entry(
                         table,
@@ -5445,5 +5569,6 @@ machine field_at_entry(
                     }
             }
         }
-    }
+    };
+    outcome
 }

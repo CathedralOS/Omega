@@ -12,7 +12,7 @@ boundary trait Service {
 
 const ENTRY: &str = "\
 machine entry() crashes? Trap {
-    transition Service::go(3) == 4 { true -> done(), _ -> bad() }
+    match Service::go(3) == 4 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -145,9 +145,9 @@ public boundary trait Family {
 machine provide<Item>(first: Item, wanted: u32) -> u32 satisfies Family::choose { wanted }
 public Both satisfies Family { Family::choose = provide; }
 machine entry() crashes? Trap {
-    transition Family::choose(1u8, 17u32) == 17u32 && Family::choose(true, 43u32) == 43u32 {
+    match Family::choose(1u8, 17u32) == 17u32 && Family::choose(true, 43u32) == 43u32 {
         true -> done(), false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -208,9 +208,9 @@ public Both satisfies BufferAccess {
 }
 machine entry() crashes? Trap {
     let buffer: Buffer = Buffer { byte: 17u8 };
-    transition BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 {
+    match BufferAccess::index(@buffer, 0u32) == 17u8 && BufferAccess::index(@buffer, 0u64) == 43u8 {
         true -> done(), false -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }
@@ -652,7 +652,7 @@ machine storage_probe() {{
             let {{}} = raw;
         }},
         |backing|::BackingOutcome::Failed {{ reason as _ }} -> {{}}
-    }}
+    }};
 }}
 "#
     );
@@ -714,7 +714,7 @@ fn computed_build_provider_record_runs_in_psi_and_native_and_rejects_invalid_twi
     let target = host.target_name();
     let entry = "\
 machine entry() crashes? Trap {
-    transition Service::go(3) == 4 { true -> done(), _ -> bad() }
+    match Service::go(3) == 4 { true -> done(), _ -> bad() };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }
@@ -809,10 +809,10 @@ machine assemble_pair() -> PairService reaches none {
 }
 const Assembled: PairService = assemble_pair();
 machine entry() crashes? Trap {
-    transition PairService::left(3) == 4 && PairService::right(3) == 13 {
+    match PairService::left(3) == 4 && PairService::right(3) == 13 {
         true -> done(),
         _ -> bad(),
-    }
+    };
     machine done() {}
     machine bad() crashes? Trap { crash Trap; }
 }

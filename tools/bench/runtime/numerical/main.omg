@@ -124,7 +124,14 @@ machine run_numerical(
         requires iter < iters
         terminates? {
         transition key < INNER_STEPS {
-            true -> {
+            true -> inner_advance(iter, iters, key, first_value, second_value, vx, vy, acc_u),
+            false -> outer(iter + 1, iters, NumState { x: first_value, y: second_value, vx: vx, vy: vy, acc_u: acc_u })
+        }
+
+        machine inner_advance(iter: u64, iters: u64, key: u64, first_value: f64, second_value: f64, vx: f64, vy: f64, acc_u: u64) -> NumState
+        requires iter < iters
+        terminates?
+            requires key < INNER_STEPS {
                 // Symplectic velocity-Verlet-like step with bounded nonlinear coupling
                 // using exact dyadic constants so IEEE-754 results are deterministic.
                 let r2: f64 = first_value * first_value + second_value * second_value + 0.25;
@@ -137,9 +144,7 @@ machine run_numerical(
                 let u1: u64 = wrap_add(wrap_mul(acc_u, 6364136223846793005), key ^ iter ^ 1442695040888963407);
                 let u2: u64 = u1 ^ (u1 >> 29);
                 inner(iter, iters, key + 1, nx, ny, nvx, nvy, u2)
-            },
-            false -> outer(iter + 1, iters, NumState { x: first_value, y: second_value, vx: vx, vy: vy, acc_u: acc_u })
-        }
+            }
     }
 }
 
@@ -153,13 +158,13 @@ public machine main()
 
     let p_iters: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 1, 25000);
     let p_seed: |h|::ParsedU64 = |h|::parse_arg_u64(@args, 2, 1337);
-    transition p_iters.ok && p_seed.ok && p_iters.value > 0 {
+    match p_iters.ok && p_seed.ok && p_iters.value > 0 {
         true -> run_it(p_iters.value, p_seed.value),
         false -> {
             |console|::Console::write_line("usage: bench_runtime_numerical <iters> [seed]");
             |proc_exit|::ProcessExit::exit_process(2);
         }
-    }
+    };
 
     machine run_it(
         iters: u64,

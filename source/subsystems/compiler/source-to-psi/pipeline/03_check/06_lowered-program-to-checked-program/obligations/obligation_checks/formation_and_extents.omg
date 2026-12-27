@@ -86,7 +86,7 @@ public machine empty_formation_scope(
 public machine map_binding_error_to_refusal(
     err_kind: u64
 ) -> u64 {
-    match err_kind == ERR_OK {
+    let outcome: u64 = match err_kind == ERR_OK {
         true -> REFUSAL_NONE,
         false ->
             match err_kind == ERR_MALFORMED {
@@ -97,7 +97,8 @@ public machine map_binding_error_to_refusal(
                         false -> REFUSAL_UNSUPPORTED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Checks alignment observation legality on a contract structural read.
@@ -105,7 +106,7 @@ public machine check_alignment_access(
     root_access: u64,
     has_case_segment: bool8
 ) -> u64 {
-    match root_access > ACCESS_WRITE_ONLY_BORROW {
+    let outcome: u64 = match root_access > ACCESS_WRITE_ONLY_BORROW {
         true -> ERR_MALFORMED,
         false ->
             match root_access == ACCESS_WRITE_ONLY_BORROW {
@@ -116,7 +117,8 @@ public machine check_alignment_access(
                         false -> ERR_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Resolves Entry vs Current observation version for field/indexed/byte/case reads.
@@ -128,7 +130,7 @@ public machine resolve_observation_version(
     requested_entry: bool8
 ) -> u64 {
     let live: bool8 = root_access != ACCESS_OWNED || has_referent_segment;
-    match has_param_position && (!is_completion || !live || requested_entry) {
+    transition has_param_position && (!is_completion || !live || requested_entry) {
         true -> VERSION_ENTRY,
         false -> VERSION_CURRENT
     }
@@ -137,7 +139,7 @@ public machine resolve_observation_version(
 machine bit_for_goal(
     goal_id: u64
 ) -> u64 {
-    match goal_id < 64u64 {
+    transition goal_id < 64u64 {
         true -> 1u64 << goal_id,
         false -> 0u64
     }
@@ -159,8 +161,9 @@ machine push_premises_step(
     premises_buf: @mutable [u64]
 ) -> FormationScopeState
     requires index <= premise_ids.length
-    terminates by premise_ids.length - index {
-    match index < premise_ids.length && scope.premises_len < premises_buf.length {
+    terminates by premise_ids.length - index
+{
+    let outcome: FormationScopeState = match index < premise_ids.length && scope.premises_len < premises_buf.length {
         false -> scope,
         true -> {
             premises_buf[scope.premises_len] = premise_ids[index];
@@ -171,7 +174,8 @@ machine push_premises_step(
             };
             push_premises_step(next_scope, premise_ids, index + 1u64, premises_buf)
         }
-    }
+    };
+    outcome
 }
 
 // Records a proved goal tagged with the current premise depth so popping
@@ -182,7 +186,7 @@ public machine record_proved_goal(
     proved_log: @mutable [ProvedLogEntry]
 ) -> FormationScopeState {
     let mask_bit: u64 = bit_for_goal(goal_id);
-    match mask_bit == 0u64 || (scope.proved_goals_mask & mask_bit) != 0u64 {
+    let outcome: FormationScopeState = match mask_bit == 0u64 || (scope.proved_goals_mask & mask_bit) != 0u64 {
         true -> scope,
         false ->
             match scope.proved_log_len < proved_log.length {
@@ -196,7 +200,8 @@ public machine record_proved_goal(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine has_proved_goal(
@@ -213,8 +218,9 @@ machine pop_proved_log_step(
     mask: u64,
     proved_log: @[ProvedLogEntry]
 ) -> FormationScopeState
-    terminates by log_len {
-    match log_len > 0u64 && log_len - 1u64 < proved_log.length {
+    terminates by log_len
+{
+    let outcome: FormationScopeState = match log_len > 0u64 && log_len - 1u64 < proved_log.length {
         false -> FormationScopeState {
                 premises_len: new_premise_len,
                 proved_log_len: log_len,
@@ -234,7 +240,8 @@ machine pop_proved_log_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Pops `count` temporary premises and discards every goal proved under them.
@@ -258,8 +265,9 @@ machine count_scalar_tail_step(
     accumulator: u64
 ) -> u64
     requires index <= order_is_scalar.length && accumulator <= index
-    terminates by order_is_scalar.length - index {
-    match index < order_is_scalar.length {
+    terminates by order_is_scalar.length - index
+{
+    let outcome: u64 = match index < order_is_scalar.length {
         false -> accumulator,
         true -> {
             let next_acc: u64 = match order_is_scalar[index] {
@@ -268,7 +276,8 @@ machine count_scalar_tail_step(
             };
             count_scalar_tail_step(order_is_scalar, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Computes the starting index in `parameters` of proof-static scalar inputs.
@@ -277,7 +286,7 @@ public machine first_static_scalar(
     value_binders: u64,
     scalar_params_len: u64
 ) -> StaticScalarSuffix {
-    match value_binders > order_is_scalar.length {
+    let outcome: StaticScalarSuffix = match value_binders > order_is_scalar.length {
         true -> StaticScalarSuffix { valid: false, start_index: 0u64 },
         false -> {
             let authored: u64 = order_is_scalar.length - value_binders;
@@ -287,7 +296,8 @@ public machine first_static_scalar(
                 false -> StaticScalarSuffix { valid: true, start_index: scalar_params_len - static_scalars }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Dense stamped `ParameterExtentClassifier` (`minted.rs`) ---
@@ -298,15 +308,17 @@ machine find_type_node_step(
     index: u64
 ) -> u64
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    match index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match index < nodes.length {
         false -> nodes.length,
         true ->
             match nodes[index].type_id == type_id {
                 true -> index,
                 false -> find_type_node_step(nodes, type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_abstract_opaque_step(
@@ -315,15 +327,17 @@ machine is_abstract_opaque_step(
     index: u64
 ) -> bool8
     requires index <= referents.length
-    terminates by referents.length - index {
-    match index < referents.length {
+    terminates by referents.length - index
+{
+    let outcome: bool8 = match index < referents.length {
         false -> false,
         true ->
             match referents[index].type_id == type_id && referents[index].abstract_opaque {
                 true -> true,
                 false -> is_abstract_opaque_step(referents, type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data ClassifyDfsStep [copy] {
@@ -336,9 +350,10 @@ machine step_classify_dfs_node(
     pending: @mutable [u64],
     pop_len: u64
 ) -> ClassifyDfsStep
-    requires pop_len < pending.length {
+    requires pop_len < pending.length
+{
     let has_child: bool8 = (decl.shape_kind == SHAPE_FIXED_LITERAL || decl.shape_kind == SHAPE_REFERENCE) && decl.child_type_id > 0u64;
-    match {
+    let outcome: ClassifyDfsStep = match {
         decl.shape_kind == SHAPE_FIXED_PARAM || decl.shape_kind > SHAPE_REFERENCE -> ClassifyDfsStep { found_param: true, next_pending_len: pop_len },
         decl.has_quotient_carrier -> {
             pending[pop_len] = decl.quotient_carrier;
@@ -357,7 +372,8 @@ machine step_classify_dfs_node(
             ClassifyDfsStep { found_param: false, next_pending_len: pop_len + 1u64 }
         },
         _ -> ClassifyDfsStep { found_param: false, next_pending_len: pop_len }
-    }
+    };
+    outcome
 }
 
 machine classify_dfs_step(
@@ -370,8 +386,9 @@ machine classify_dfs_step(
     pending_len: u64,
     remaining_steps: u64
 ) -> bool8
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match {
         pending_len == 0u64 -> false,
         !(remaining_steps > 0u64 && pending_len - 1u64 < pending.length) -> true,
         _ -> {
@@ -417,7 +434,8 @@ machine classify_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Classifies `root_id`, reusing dense `outcomes` in O(1) on repeat queries.
@@ -436,7 +454,7 @@ public machine classify_parameter_extent(
         true -> outcomes[root_id - 1u64],
         false -> EXTENT_UNKNOWN
     };
-    match existing != EXTENT_UNKNOWN {
+    let outcome: ExtentClassifyResult = match existing != EXTENT_UNKNOWN {
         true -> ExtentClassifyResult {
                 has_parameter_extent: existing != EXTENT_CLEAN,
                 next_stamp: visited_header.epoch as u64,
@@ -470,7 +488,8 @@ public machine classify_parameter_extent(
                 reused_outcome: false
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of Stage 06 `obligations/formation/scope.rs::ProvedGoals` and
@@ -517,14 +536,16 @@ machine clear_oblig_slots_step(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    transition slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false -> {
             slots[slot_index] = OBLIG_SET_EMPTY_SLOT;
             clear_oblig_slots_step(slot_index + 1u64, slot_count, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine place_oblig_slot_step(
@@ -538,8 +559,9 @@ machine place_oblig_slot_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false ->
             match slots[slot_index] == OBLIG_SET_EMPTY_SLOT {
@@ -555,7 +577,8 @@ machine place_oblig_slot_step(
                     place_oblig_slot_step(probe_step + 1u64, next_slot, slot_count, entry_index, slots)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine rebuild_proved_goal_slots_step(
@@ -569,15 +592,17 @@ machine rebuild_proved_goal_slots_step(
     requires slot_count <= slots.length
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: u64 = match entry_index == entry_limit {
         true -> entry_limit,
         false -> {
             let start_slot: u64 = entries[entry_index].goal_hash % slot_count;
             _ = place_oblig_slot_step(0u64, start_slot, slot_count, entry_index, slots);
             rebuild_proved_goal_slots_step(entry_index + 1u64, entry_limit, slot_count, entries, slots)
         }
-    }
+    };
+    outcome
 }
 
 machine find_proved_goal_inline_step(
@@ -589,8 +614,9 @@ machine find_proved_goal_inline_step(
 ) -> ProvedGoalMatch
     requires entry_limit <= entries.length
     requires entry_index <= entry_limit
-    terminates by entry_limit - entry_index {
-    transition entry_index == entry_limit {
+    terminates by entry_limit - entry_index
+{
+    let outcome: ProvedGoalMatch = match entry_index == entry_limit {
         true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
         false -> {
             let entry: ProvedGoalEntry = entries[entry_index];
@@ -599,7 +625,8 @@ machine find_proved_goal_inline_step(
                 false -> find_proved_goal_inline_step(entry_index + 1u64, entry_limit, entries, goal_hash, goal_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_proved_goal_open_step(
@@ -617,8 +644,9 @@ machine find_proved_goal_open_step(
     requires slot_index < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: ProvedGoalMatch = match probe_step == slot_count {
         true -> ProvedGoalMatch { found: false, entry_index: 0u64, slot_position: 0u64 },
         false -> {
             let stored_entry_index: u64 = slots[slot_index];
@@ -647,7 +675,8 @@ machine find_proved_goal_open_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_proved_goal(
@@ -657,18 +686,18 @@ machine find_proved_goal(
     goal_hash: u64,
     goal_id: u64
 ) -> ProvedGoalMatch {
-    let entry_limit: u64 = match
-    state.entry_count <= entries.length {
-        true -> state.entry_count, false -> entries.length
-    }
-    ;
-    match state.using_open_slots && slots.length > 0u64 {
+    let entry_limit: u64 = match state.entry_count <= entries.length {
+        true -> state.entry_count,
+        false -> entries.length
+    };
+    let outcome: ProvedGoalMatch = match state.using_open_slots && slots.length > 0u64 {
         true -> {
             let start_slot: u64 = goal_hash % slots.length;
             find_proved_goal_open_step(0u64, start_slot, slots.length, entry_limit, entries, slots, goal_hash, goal_id)
         },
         false -> find_proved_goal_inline_step(0u64, entry_limit, entries, goal_hash, goal_id)
-    }
+    };
+    outcome
 }
 
 public machine proved_goals_contains(
@@ -677,13 +706,14 @@ public machine proved_goals_contains(
     slots: @[u64],
     goal_id: u64
 ) -> bool8 {
-    match state.entry_count == 0u64 {
+    let outcome: bool8 = match state.entry_count == 0u64 {
         true -> false,
         false -> {
             let goal_hash: u64 = hash_goal_id(goal_id);
             find_proved_goal(state, entries, slots, goal_hash, goal_id).found
         }
-    }
+    };
+    outcome
 }
 
 public machine proved_goals_insert(
@@ -697,7 +727,7 @@ public machine proved_goals_insert(
         entry_count: state.entry_count,
         using_open_slots: state.using_open_slots
     };
-    match find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id).found {
+    let outcome: bool8 = match find_proved_goal(snap, @entries[..], @slots[..], goal_hash, goal_id).found {
         true -> false,
         false -> {
             let entry_index: u64 = state.entry_count;
@@ -733,7 +763,8 @@ public machine proved_goals_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cyclic_distance_mod(
@@ -743,8 +774,9 @@ machine cyclic_distance_mod(
 ) -> u64
     requires slot_count > 0u64
     requires target_slot < slot_count
-    requires origin_slot < slot_count {
-    match target_slot >= origin_slot {
+    requires origin_slot < slot_count
+{
+    transition target_slot >= origin_slot {
         true -> target_slot - origin_slot,
         false -> slot_count - (origin_slot - target_slot)
     }
@@ -765,8 +797,9 @@ machine backward_shift_delete_step(
     requires scan_slot < slot_count
     requires probe_step <= slot_count
     requires entry_limit <= entries.length
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: u64 = match probe_step == slot_count {
         true -> {
             slots[empty_slot] = OBLIG_SET_EMPTY_SLOT;
             empty_slot
@@ -803,7 +836,8 @@ machine backward_shift_delete_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relocate_slot_entry_step(
@@ -818,8 +852,9 @@ machine relocate_slot_entry_step(
     requires slot_count <= slots.length
     requires slot_index < slot_count
     requires probe_step <= slot_count
-    terminates by slot_count - probe_step {
-    transition probe_step == slot_count {
+    terminates by slot_count - probe_step
+{
+    let outcome: bool8 = match probe_step == slot_count {
         true -> false,
         false -> {
             let stored: u64 = slots[slot_index];
@@ -841,7 +876,8 @@ machine relocate_slot_entry_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine proved_goals_remove(
@@ -850,7 +886,7 @@ public machine proved_goals_remove(
     slots: @mutable [u64],
     goal_id: u64
 ) -> bool8 {
-    match state.entry_count == 0u64 {
+    let outcome: bool8 = match state.entry_count == 0u64 {
         true -> false,
         false -> {
             let goal_hash: u64 = hash_goal_id(goal_id);
@@ -904,7 +940,8 @@ public machine proved_goals_remove(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine proved_goals_clear(

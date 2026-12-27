@@ -14,28 +14,43 @@ machine bsearch_step(low_index: u64, upper_bound: u64, remaining_span: u64) -> u
 {
     transition remaining_span == 0u64 {
         true -> low_index,
-        false -> {
+        false -> bsearch_step_advance(low_index, upper_bound, remaining_span)
+    }
+
+    machine bsearch_step_advance(low_index: u64, upper_bound: u64, remaining_span: u64) -> u64
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
+        requires remaining_span > 0u64 {
             let half_span: u64 = remaining_span / 2u64;
-            match half_span < remaining_span && half_span <= upper_bound - low_index {
+            transition half_span < remaining_span && half_span <= upper_bound - low_index {
                 false -> low_index,
-                true -> {
+                true -> bsearch_step_2(low_index, upper_bound, remaining_span, half_span)
+            }
+
+            machine bsearch_step_2(low_index: u64, upper_bound: u64, remaining_span: u64, half_span: u64) -> u64
+    requires low_index <= upper_bound
+    requires remaining_span <= upper_bound - low_index
+    ensures result >= low_index && result <= upper_bound
+    terminates by remaining_span
+        requires remaining_span > 0u64
+                requires half_span < remaining_span && half_span <= upper_bound - low_index {
                     let mid: u64 = low_index + half_span;
                     let next_low: u64 = mid + 1u64;
                     let next_span: u64 = (remaining_span - half_span) - 1u64;
-                    match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                    transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                         true -> bsearch_step(next_low, upper_bound, next_span),
                         false -> next_low
                     }
                 }
-            }
         }
-    }
 }
 
 public machine main() -> u8 {
     let a: u64 = add_within_limit(10u64, 5u64, 20u64);
     let b: u64 = bsearch_step(2u64, 10u64, 8u64);
-    match a == 15u64 && b == 10u64 {
+    transition a == 15u64 && b == 10u64 {
         true -> 42u8,
         false -> 1u8
     }

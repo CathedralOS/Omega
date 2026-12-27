@@ -56,15 +56,17 @@ machine find_supplier_slice(
     supplier_count: u64
 ) -> u64
     requires supplier_index <= supplier_count && supplier_count <= suppliers.length
-    terminates by supplier_count - supplier_index {
-    transition supplier_index < supplier_count {
+    terminates by supplier_count - supplier_index
+{
+    let outcome: u64 = match supplier_index < supplier_count {
         true ->
             match |ar|::bytes_eq(@suppliers[supplier_index].package_digest[..], package_digest) {
                 true -> supplier_index,
                 false -> find_supplier_slice(suppliers, package_digest, supplier_index + 1u64, supplier_count)
             },
         false -> supplier_count
-    }
+    };
+    outcome
 }
 
 machine find_use_slice(
@@ -75,15 +77,17 @@ machine find_use_slice(
     use_count: u64
 ) -> u64
     requires use_index <= use_count && use_count <= uses.length
-    terminates by use_count - use_index {
-    transition use_index < use_count {
+    terminates by use_count - use_index
+{
+    let outcome: u64 = match use_index < use_count {
         true ->
             match |ar|::bytes_eq(@uses[use_index].owner_package[..], owner_package) && |ar|::bytes_eq(@uses[use_index].declaration_hash[..], declaration_hash) {
                 true -> use_index,
                 false -> find_use_slice(uses, owner_package, declaration_hash, use_index + 1u64, use_count)
             },
         false -> use_count
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice port of `CarriedTypes::new` supplier registration.
@@ -95,8 +99,9 @@ public machine carried_add_supplier_slices(
     package_digest: [u8; 32],
     source_commitment: [u8; 32]
 ) -> CarriedAddSupplierOutcome
-    ensures result.status != CARRIED_OK || result.supplier_count <= suppliers.length {
-    match handoff_target != target_profile {
+    ensures result.status != CARRIED_OK || result.supplier_count <= suppliers.length
+{
+    let outcome: CarriedAddSupplierOutcome = match handoff_target != target_profile {
         true -> CarriedAddSupplierOutcome {
                 status: CARRIED_ERR_TARGET_MISMATCH,
                 supplier_count: supplier_count
@@ -123,7 +128,8 @@ public machine carried_add_supplier_slices(
                     },
                 false -> CarriedAddSupplierOutcome { status: CARRIED_ERR_CAPACITY, supplier_count: supplier_count }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice port of `CarriedTypes::retain`.
@@ -136,8 +142,9 @@ public machine carried_retain_slices(
     declaration_hash: [u8; 32],
     exposure: u8
 ) -> CarriedRetainOutcome
-    ensures result.status != CARRIED_OK || result.use_count <= uses.length {
-    match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
+    ensures result.status != CARRIED_OK || result.use_count <= uses.length
+{
+    let outcome: CarriedRetainOutcome = match exposure != EXPOSURE_PRIVATE_IMPLEMENTATION && exposure != EXPOSURE_PUBLIC_INTERFACE {
         true -> CarriedRetainOutcome { status: CARRIED_ERR_INVALID_EXPOSURE, use_count: use_count },
         false ->
             match supplier_count <= suppliers.length && use_count <= uses.length {
@@ -177,7 +184,8 @@ public machine carried_retain_slices(
                 },
                 false -> CarriedRetainOutcome { status: CARRIED_ERR_CAPACITY, use_count: use_count }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -195,14 +203,15 @@ public machine arena_visited_init_slice(
         slot_index: u64
     )
         requires slot_index <= slots.length
-        terminates by slots.length - slot_index {
-        transition slot_index < slots.length {
+        terminates by slots.length - slot_index
+    {
+        match slot_index < slots.length {
             true -> {
                 slots[slot_index] = 0u64;
                 zero_generations(slots, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -213,7 +222,7 @@ public machine arena_visited_insert_slice(
     generation: u32
 ) -> u8 {
     let slot_index: u64 = arena_index as u64;
-    match slot_index < generations.length {
+    let outcome: u8 = match slot_index < generations.length {
         true -> {
             let stamp: u64 = (generation as u64) + 1u64;
             match generations[slot_index] == stamp {
@@ -225,7 +234,8 @@ public machine arena_visited_insert_slice(
             }
         },
         false -> ARENA_VISITED_ERR_CAPACITY
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -270,7 +280,7 @@ public machine unique_declaration_by_key(
                 }
             }
     };
-    match start < rows.length {
+    let outcome: UniqueJoinResult = match start < rows.length {
         true ->
             match rows[start].key_id == key_id {
                 true -> {
@@ -286,7 +296,8 @@ public machine unique_declaration_by_key(
                 false -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
             },
         false -> UniqueJoinResult { found_unique: false, owner_symbol: 0u32 }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rs: @[ServiceDeclRow],
@@ -295,8 +306,9 @@ public machine unique_declaration_by_key(
         span: u64
     ) -> u64
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 match half < span {
@@ -317,7 +329,8 @@ public machine unique_declaration_by_key(
                 }
             },
             false -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -337,7 +350,7 @@ public machine reviewed_service_lookup(
     rows: @[ReviewedServiceRow],
     service_id: u32
 ) -> ReviewedServiceLookup {
-    match rows.length == 0u64 {
+    let outcome: ReviewedServiceLookup = match rows.length == 0u64 {
         true -> ReviewedServiceLookup { found: false, slot: 0u64 },
         false -> {
             let first_id: u32 = rows[0u64].service_id;
@@ -370,7 +383,8 @@ public machine reviewed_service_lookup(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         rs: @[ReviewedServiceRow],
@@ -379,8 +393,9 @@ public machine reviewed_service_lookup(
         span: u64
     ) -> ReviewedServiceLookup
         requires lo <= rs.length && span <= rs.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: ReviewedServiceLookup = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 match half < span {
@@ -406,7 +421,8 @@ public machine reviewed_service_lookup(
                 }
             },
             false -> ReviewedServiceLookup { found: false, slot: lo }
-        }
+        };
+        outcome
     }
 }
 
@@ -459,15 +475,17 @@ machine service_decls_are_sorted(
     index: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match decls.length > 1u64 && index < decls.length - 1u64 {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match decls.length > 1u64 && index < decls.length - 1u64 {
         false -> true,
         true ->
             match decls[index].exact_identity_key <= decls[index + 1u64].exact_identity_key {
                 false -> false,
                 true -> service_decls_are_sorted(decls, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine service_decl_lower_bound(
@@ -478,8 +496,9 @@ machine service_decl_lower_bound(
 ) -> u64
     requires lo <= decls.length && span <= decls.length - lo
     ensures result <= decls.length
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         false -> lo,
         true -> {
             let half: u64 = span / 2u64;
@@ -500,7 +519,8 @@ machine service_decl_lower_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_service_decl_by_key(
@@ -508,7 +528,7 @@ machine lookup_service_decl_by_key(
     key: u64
 ) -> ServiceDeclMatch {
     let position: u64 = service_decl_lower_bound(decls, key, 0u64, decls.length);
-    match position < decls.length && decls[position].exact_identity_key == key {
+    let outcome: ServiceDeclMatch = match position < decls.length && decls[position].exact_identity_key == key {
         false -> ServiceDeclMatch { kind: 0u8, decl_index: 0u64 },
         true -> {
             let has_dup: bool8 = match position + 1u64 < decls.length {
@@ -520,7 +540,8 @@ machine lookup_service_decl_by_key(
                 false -> ServiceDeclMatch { kind: 1u8, decl_index: position }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prior_matched_schema_has_app(
@@ -532,8 +553,9 @@ machine prior_matched_schema_has_app(
 ) -> bool8
     requires limit <= schemas.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true -> {
             let prior: ServiceSchemaSurfaceRow = schemas[index];
@@ -543,7 +565,8 @@ machine prior_matched_schema_has_app(
                 false -> prior_matched_schema_has_app(decls, schemas, limit, app_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_schemas_loop(
@@ -552,23 +575,25 @@ machine validate_schemas_loop(
     index: u64
 ) -> u8
     requires index <= schemas.length
-    terminates by schemas.length - index {
-    transition index < schemas.length {
+    terminates by schemas.length - index
+{
+    let outcome: u8 = match index < schemas.length {
         false -> SERVICE_JOIN_OK,
         true -> {
             let schema: ServiceSchemaSurfaceRow = schemas[index];
-            transition !schema.has_declaration_text {
+            match !schema.has_declaration_text {
                 true -> SERVICE_JOIN_ERR_MISSING_DECL_TEXT,
                 false -> {
                     let matched: ServiceDeclMatch = lookup_service_decl_by_key(decls, schema.declaration_key_id);
-                    transition matched.kind != 0u8 && prior_matched_schema_has_app(decls, schemas, index, schema.application_id, 0u64) {
+                    match matched.kind != 0u8 && prior_matched_schema_has_app(decls, schemas, index, schema.application_id, 0u64) {
                         true -> SERVICE_JOIN_ERR_DUPLICATE_SURFACE,
                         false -> validate_schemas_loop(decls, schemas, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MatchedSurfaceLookup [copy] {
@@ -585,8 +610,9 @@ machine find_matched_surface_loop(
     index: u64
 ) -> MatchedSurfaceLookup
     requires index <= schemas.length
-    terminates by schemas.length - index {
-    transition index < schemas.length {
+    terminates by schemas.length - index
+{
+    let outcome: MatchedSurfaceLookup = match index < schemas.length {
         false -> MatchedSurfaceLookup {
                 found: false,
                 root_application_matches: false,
@@ -607,7 +633,8 @@ machine find_matched_surface_loop(
                 false -> find_matched_surface_loop(decls, schemas, app_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_services_loop(
@@ -617,22 +644,23 @@ machine validate_services_loop(
     index: u64
 ) -> u8
     requires index <= services.length
-    terminates by services.length - index {
-    transition index < services.length {
+    terminates by services.length - index
+{
+    let outcome: u8 = match index < services.length {
         false -> SERVICE_JOIN_OK,
         true -> {
             let svc: ExportedServiceRow = services[index];
             let surface: MatchedSurfaceLookup = find_matched_surface_loop(decls, schemas, svc.identity_application_id, 0u64);
-            transition !surface.found {
+            match !surface.found {
                 true -> SERVICE_JOIN_ERR_MISSING_SCHEMA,
                 false -> {
-                    transition !svc.has_application_text {
+                    match !svc.has_application_text {
                         true -> SERVICE_JOIN_ERR_MISSING_APP_TEXT,
                         false -> {
-                            transition !surface.root_application_matches {
+                            match !surface.root_application_matches {
                                 true -> SERVICE_JOIN_ERR_RECEIVER_MISMATCH,
                                 false -> {
-                                    transition surface.decl_kind != 1u8 || surface.decl_index >= decls.length {
+                                    match surface.decl_kind != 1u8 || surface.decl_index >= decls.length {
                                         true -> SERVICE_JOIN_ERR_DUPLICATE_DECL,
                                         false -> validate_services_loop(decls, schemas, services, index + 1u64)
                                     }
@@ -643,7 +671,8 @@ machine validate_services_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_joined_services_loop(
@@ -655,8 +684,9 @@ machine write_joined_services_loop(
 )
     requires services.length <= out.length
     requires index <= services.length
-    terminates by services.length - index {
-    transition index < services.length {
+    terminates by services.length - index
+{
+    match index < services.length {
         false -> {},
         true -> {
             let svc: ExportedServiceRow = services[index];
@@ -674,7 +704,7 @@ machine write_joined_services_loop(
             };
             write_joined_services_loop(decls, schemas, services, index + 1u64, out)
         }
-    }
+    };
 }
 
 // Mirrors `services.rs::identities_from_declarations` (`#19982`):
@@ -686,21 +716,21 @@ public machine join_service_identities_from_declarations(
     services: @[ExportedServiceRow],
     out: @mutable [ReviewedServiceRow]
 ) -> ServiceIdentitiesJoinResult {
-    transition services.length == 0u64 {
+    let outcome: ServiceIdentitiesJoinResult = match services.length == 0u64 {
         true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_OK, count: 0u64 },
         false -> {
-            transition !service_decls_are_sorted(declarations, 0u64) {
+            match !service_decls_are_sorted(declarations, 0u64) {
                 true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_ERR_UNSORTED_DECLS, count: 0u64 },
                 false -> {
-                    transition services.length > out.length {
+                    match services.length > out.length {
                         true -> ServiceIdentitiesJoinResult { status: SERVICE_JOIN_ERR_CAPACITY, count: 0u64 },
                         false -> {
                             let schema_status: u8 = validate_schemas_loop(declarations, schemas, 0u64);
-                            transition schema_status != SERVICE_JOIN_OK {
+                            match schema_status != SERVICE_JOIN_OK {
                                 true -> ServiceIdentitiesJoinResult { status: schema_status, count: 0u64 },
                                 false -> {
                                     let svc_status: u8 = validate_services_loop(declarations, schemas, services, 0u64);
-                                    transition svc_status != SERVICE_JOIN_OK {
+                                    match svc_status != SERVICE_JOIN_OK {
                                         true -> ServiceIdentitiesJoinResult { status: svc_status, count: 0u64 },
                                         false -> {
                                             write_joined_services_loop(declarations, schemas, services, 0u64, out);
@@ -714,5 +744,6 @@ public machine join_service_identities_from_declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 }

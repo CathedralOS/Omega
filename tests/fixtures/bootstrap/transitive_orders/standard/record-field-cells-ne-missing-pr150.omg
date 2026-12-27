@@ -12,5 +12,5 @@ machine first_item(p: Span, items: @[u64]) -> u64 {
 
 public machine main() -> u8 {
     let a: [u64; 2] = [42u64, 1u64];
-    match first_item(Span { start: 0u64, end: 1u64 }, @a[0..2]) == 42u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match first_item(Span { start: 0u64, end: 1u64 }, @a[0..2]) == 42u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

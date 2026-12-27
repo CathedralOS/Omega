@@ -11,7 +11,8 @@ public data CallbackEntriesTestFn = machine() crashes? Trap reaches none;
 
 public machine run_callback_entries_test<const Test: CallbackEntriesTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -19,19 +20,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -39,7 +43,8 @@ machine require_true(
 public machine test_project_native_callback_arguments()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable apps: [|ce|::CallbackApplication; 2];
     mutable placements: [|ce|::CallbackPlacement; 2];
     mutable occs: [|ce|::CallbackOccurrence; 2];
@@ -107,8 +112,9 @@ machine init_formals_and_params_24(
     index: u64
 )
     requires 48u64 <= formals.length && 24u64 <= params.length && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         true -> {
             formals[index] = index;
             formals[24u64 + index] = 23u64 - index;
@@ -123,7 +129,7 @@ machine init_formals_and_params_24(
             init_formals_and_params_24(formals, params, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine init_tables(
@@ -142,8 +148,9 @@ machine init_tables(
         && 80u64 <= calling.length
         && 80u64 <= boundary_abis.length
         && index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    match index < 80u64 {
         true -> {
             let rev: u64 = 79u64 - index;
             let f_start: u64 = match rev == 0u64 {
@@ -213,13 +220,14 @@ machine init_tables(
             init_tables(machines, apps, placements, occs, calling, boundary_abis, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_admit_eighty_callbacks_in_body_order()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable formals: [u64; 48];
     mutable params: [|ce|::EntryParameterSpec; 24];
     init_formals_and_params_24(@mutable formals[..], @mutable params[..], 0u64);
@@ -329,7 +337,8 @@ machine review(
     expected: u8
 )
     crashes? Trap
-    requires capacity <= 24 {
+    requires capacity <= 24
+{
     mutable bodies: [|index|::Row; 2];
     mutable retained: [|index|::Row; 2];
     mutable bindings: [|index|::Row; 2];
@@ -369,7 +378,8 @@ machine review(
 public machine test_exact_callback_entry_and_calling_owner()
     satisfies CallbackEntriesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable machines: [|ce|::CanonicalBody; 80];
     mutable apps: [|ce|::CallbackApplication; 80];
     mutable placements: [|ce|::CallbackPlacement; 80];

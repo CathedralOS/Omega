@@ -79,7 +79,7 @@ machine alloc_scratch_vreg(
 ) -> u64 {
     let current: u64 = state.highest_vreg;
     let limit: u64 = MAX_TRACKED_VREGS - 4u64;
-    match current < limit {
+    let outcome: u64 = match current < limit {
         true -> {
             state.highest_vreg = current + 1u64;
             current
@@ -89,7 +89,8 @@ machine alloc_scratch_vreg(
             state.scratch_ring = (state.scratch_ring +% 1u8) & 3u8;
             limit + slot_offset
         }
-    }
+    };
+    outcome
 }
 
 machine advance_scratch_vreg(
@@ -112,14 +113,14 @@ machine advance_scratch_vreg(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match right <= 18446744073709551615u64 - left {
+    transition right <= 18446744073709551615u64 - left {
         true -> left + right,
         false -> 18446744073709551615u64
     }
@@ -128,7 +129,7 @@ machine saturating_add_u64(
 machine saturating_inc_u64(
     value: u64
 ) -> u64 {
-    match value < 18446744073709551615u64 {
+    transition value < 18446744073709551615u64 {
         true -> value + 1u64,
         false -> 18446744073709551615u64
     }
@@ -205,7 +206,7 @@ machine record_select_refusal(
 machine to_imm_fold_arch(
     target_arch: u8
 ) -> u8 {
-    match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+    transition target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
         true -> |imm_fold|::ARCH_AARCH64,
         false -> |imm_fold|::ARCH_X86_64
     }
@@ -238,11 +239,10 @@ machine init_block_state(
                 false -> MAX_TRACKED_VREGS
             }
     };
-    let prev_limit: u64 = match
-    state.highest_vreg <= MAX_TRACKED_VREGS {
-        true -> state.highest_vreg, false -> MAX_TRACKED_VREGS
-    }
-    ;
+    let prev_limit: u64 = match state.highest_vreg <= MAX_TRACKED_VREGS {
+        true -> state.highest_vreg,
+        false -> MAX_TRACKED_VREGS
+    };
     let clear_limit: u64 = match prev_limit > param_limit {
         true -> prev_limit,
         false -> param_limit
@@ -268,7 +268,7 @@ machine init_block_state(
             && limit <= MAX_TRACKED_VREGS
         terminates by limit - vreg_index
     {
-        transition vreg_index < limit {
+        match vreg_index < limit {
             true -> {
                 b_use_owner[vreg_index] = 0u32;
                 b_defined[vreg_index] = param_count > 0u64 && vreg_index <= param_count;
@@ -277,7 +277,7 @@ machine init_block_state(
                 clear_loop(target_state, param_count, vreg_index + 1u64, limit, b_use_owner, b_defined, b_count_block, b_use_counts)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -308,7 +308,7 @@ machine refresh_use_count(
             };
             b_count_block[vreg_id] = cur_blk;
         }
-    }
+    };
 }
 
 machine count_vreg_use(
@@ -332,7 +332,7 @@ machine count_vreg_use(
             b_use_counts[vreg_id] = count + 1u64;
         },
         false -> {}
-    }
+    };
 }
 
 machine note_vreg_defined(
@@ -348,7 +348,7 @@ machine note_vreg_defined(
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
-    transition vreg_id < MAX_TRACKED_VREGS {
+    let outcome: bool8 = match vreg_id < MAX_TRACKED_VREGS {
         false -> false,
         true -> {
             b_defined[vreg_id] = true;
@@ -361,7 +361,8 @@ machine note_vreg_defined(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine note_vreg_use(
@@ -378,7 +379,7 @@ machine note_vreg_use(
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
-    transition vreg_id < MAX_TRACKED_VREGS {
+    let outcome: bool8 = match vreg_id < MAX_TRACKED_VREGS {
         false -> false,
         true ->
             match b_defined[vreg_id] {
@@ -388,17 +389,19 @@ machine note_vreg_use(
                     true
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine immediate_fits_add_sub(
     target_arch: u8,
     constant: |imm_fold|::ConstantInteger
 ) -> bool8 {
-    match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+    let outcome: bool8 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
         true -> |imm_fold|::decode_u12(constant).ok,
         false -> !constant.is_negative && constant.magnitude <= X86_IMM32_MAX
-    }
+    };
+    outcome
 }
 
 // Scalar float operations use general registers. At internal call boundaries
@@ -406,7 +409,7 @@ machine immediate_fits_add_sub(
 machine float_payload(
     ty: u8
 ) -> u8 {
-    match ty {
+    transition ty {
         |abstract_ir|::SCALAR_TYPE_F32 -> |abstract_ir|::SCALAR_TYPE_U32,
         |abstract_ir|::SCALAR_TYPE_F64 -> |abstract_ir|::SCALAR_TYPE_U64,
         _ -> ty
@@ -466,7 +469,7 @@ machine select_trapping_integer(
     let ty: u8 = operation.result_scalar_type;
     let value: |arithmetic|::OptSaturatingCarrier = integer_carrier(ty);
     let operand: |arithmetic|::OptSaturatingCarrier = integer_carrier(form.operand_type);
-    transition {
+    let outcome: u32 = match {
         target_arch != |abstract_ir|::TARGET_ARCH_X86_64 && target_arch != |abstract_ir|::TARGET_ARCH_AARCH64 && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA ->
             record_select_refusal(
                 out_selected,
@@ -561,7 +564,8 @@ machine select_trapping_integer(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reject malformed payloads at the stage boundary, before assigning registers.
@@ -573,7 +577,7 @@ machine valid_integer_operands(
     let shift: |integer|::IntegerShiftPolicy = operation.shift;
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let conversion: |abstract_ir|::IntegerConversion = operation.conversion;
-    match kind != |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && kind != |abstract_ir|::ADMIT_OP_SHIFT && kind != |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST
+    let outcome: bool8 = match kind != |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && kind != |abstract_ir|::ADMIT_OP_SHIFT && kind != |abstract_ir|::ADMIT_OP_INTEGER_EXACT_CAST
             && kind != |abstract_ir|::ADMIT_OP_INTEGER_WIDEN && arith.obligation == 0u64 && arith.policy == 0u8 && arith.operator == 0u8 && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
             && shift.obligation == 0u64 && site.count_type == |abstract_ir|::SCALAR_TYPE_UNIT && !site.right && conversion.source_type == |abstract_ir|::SCALAR_TYPE_UNIT
             && conversion.obligation == 0u64 {
@@ -601,7 +605,8 @@ machine valid_integer_operands(
             };
             arithmetic_valid && |integer|::shift_policy_valid(shift) && site_valid && conversion_valid
         }
-    }
+    };
+    outcome
 }
 
 machine project_integer(
@@ -611,10 +616,10 @@ machine project_integer(
     fact_count: u64
 ) -> u32 {
     let count: u64 = fact_count;
-    transition count > fact_rows.length {
+    let outcome: u32 = match count > fact_rows.length {
         true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         false -> {
-            transition operation.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
+            match operation.operation_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
                 true -> {
                     let ty: u8 = operation.result_scalar_type;
                     let scalar: |geometry|::ClosedScalarEntry = |geometry|::ClosedScalarEntry {
@@ -654,7 +659,8 @@ machine project_integer(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate the count in its own source type before reducing it to
@@ -665,12 +671,13 @@ machine count_fits(
     magnitude: u64
 ) -> bool8 {
     let bits: u64 = |abstract_ir|::integer_bits(site.count_type) as u64;
-    match {
+    let outcome: bool8 = match {
         bits == 0 || bits > 64 -> false,
         !|abstract_ir|::signed_integer(site.count_type) -> !negative && (bits == 64 || magnitude < (1u64 <<% bits)),
         negative -> magnitude <= (1u64 <<% (bits - 1)),
         _ -> magnitude < (1u64 <<% (bits - 1))
-    }
+    };
+    outcome
 }
 
 // The machine shift masks a word count. Narrow wrapping shifts use
@@ -697,7 +704,7 @@ machine masked_count(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
     let temp: u64 = $next;
-    transition temp < MAX_TRACKED_VREGS && source < MAX_TRACKED_VREGS && width > 0 && width < 64 {
+    let outcome: u64 = match temp < MAX_TRACKED_VREGS && source < MAX_TRACKED_VREGS && width > 0 && width < 64 {
         false -> MAX_TRACKED_VREGS,
         true -> {
             let mask: u64 = width - 1;
@@ -737,7 +744,8 @@ machine masked_count(
                 false -> MAX_TRACKED_VREGS
             }
         }
-    }
+    };
+    outcome
 }
 
 // Wrapping counts use Euclidean remainder. A power-of-two width can
@@ -765,11 +773,11 @@ machine wrapping_count(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    transition {
+    let outcome: u64 = match {
         width == 0 || width >= 64 -> MAX_TRACKED_VREGS,
         width == 1 -> {
             let slot: u64 = $next;
-            transition slot < MAX_TRACKED_VREGS && append_zero_mov(
+            match slot < MAX_TRACKED_VREGS && append_zero_mov(
                     program,
                     si_functions,
                     si_blocks,
@@ -809,7 +817,7 @@ machine wrapping_count(
                 true -> 5,
                 false -> 2
             };
-            transition {
+            match {
                 value >= MAX_TRACKED_VREGS || base > MAX_TRACKED_VREGS || needed > MAX_TRACKED_VREGS - base -> MAX_TRACKED_VREGS,
                 _ -> {
                     let divisor: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
@@ -829,7 +837,7 @@ machine wrapping_count(
                         source_right_vreg: (base) as u16,
                         ..
                     };
-                    transition !|word|::append(
+                    match !|word|::append(
                             program,
                             si_functions,
                             si_blocks,
@@ -869,7 +877,8 @@ machine wrapping_count(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine adjust_negative(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
@@ -957,7 +966,7 @@ machine select_integer_shift(
         true -> true,
         false -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)
     };
-    transition {
+    let outcome: u32 = match {
         !left_ok || !right_ok ->
             record_select_refusal(
                 out_selected,
@@ -997,7 +1006,7 @@ machine select_integer_shift(
                         }
                     )
             };
-            transition !decoded.ok {
+            match !decoded.ok {
                 true ->
                     record_select_refusal(
                         out_selected,
@@ -1126,7 +1135,8 @@ machine select_integer_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_integer_arithmetic(
@@ -1178,7 +1188,7 @@ machine select_integer_arithmetic(
         }
     );
     let use_imm: bool8 = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
-    transition {
+    let outcome: u32 = match {
         !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
             record_select_refusal(
                 out_selected,
@@ -1310,7 +1320,8 @@ machine select_integer_arithmetic(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 data CalleeLookup [copy] {
@@ -1329,7 +1340,7 @@ machine lookup_callee(
     callee_functions: @[|abstract_ir|::AdmittedFunctionInput],
     machine_id: u64
 ) -> CalleeLookup {
-    match callee_functions.length > 0 {
+    let outcome: CalleeLookup = match callee_functions.length > 0 {
         true ->
             match machine_id > 0u64 && machine_id <= callee_functions.length && callee_functions[machine_id - 1u64].machine_id == machine_id {
                 true -> {
@@ -1359,7 +1370,8 @@ machine lookup_callee(
                 },
                 false -> scan_abstract(functions, function_count, machine_id, 0)
             }
-    }
+    };
+    outcome
 
     machine scan_input(
         rows: @[|abstract_ir|::AdmittedFunctionInput],
@@ -1421,7 +1433,7 @@ machine call_parameters(
     let row: CalleeLookup = lookup_callee(functions, function_count, callee_functions, machine_id);
     let start: u64 = row.param_span.start as u64;
     let count: u64 = row.param_span.count as u64;
-    transition !row.found || count != widths.length || !|lowering|::scalar_call_arity(count, 0u64, widths.length) {
+    let outcome: bool8 = match !row.found || count != widths.length || !|lowering|::scalar_call_arity(count, 0u64, widths.length) {
         true -> false,
         false ->
             match row.use_input_types {
@@ -1436,7 +1448,8 @@ machine call_parameters(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 
     machine fill(
         types: @[u8],
@@ -1446,7 +1459,7 @@ machine call_parameters(
         requires index <= types.length && types.length == widths.length
         terminates by types.length - index
     {
-        transition index < types.length {
+        let outcome: bool8 = match index < types.length {
             false -> true,
             true -> {
                 let scalar: u8 = types[index];
@@ -1455,12 +1468,13 @@ machine call_parameters(
                     false -> |abstract_ir|::integer_bits(float_payload(scalar))
                 };
                 widths[index] = bits;
-                transition !|lowering|::fits_scalar_input(bits) {
+                match !|lowering|::fits_scalar_input(bits) {
                     true -> false,
                     false -> fill(types, widths, index + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1487,7 +1501,7 @@ machine result_layout(
         true -> |abstract_ir|::scalar_type_span_valid(callee_types, callee_type_bytes, row.result_span),
         false -> |abstract_ir|::scalar_type_span_valid(scalar_types, scalar_type_bytes, row.result_span)
     };
-    transition row.found && row.result_structural_type != 0 && fields == rf_count && valid_span {
+    let outcome: |record|::Layout = match row.found && row.result_structural_type != 0 && fields == rf_count && valid_span {
         false -> missing,
         true -> {
             mutable plan: |record|::Layout = match row.use_input_types {
@@ -1514,7 +1528,8 @@ machine result_layout(
                 |publication|::AdmittedEntry::Declared { .. } -> missing
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_result(
@@ -1550,7 +1565,7 @@ machine call_result(
 {
     let count: u64 = operation.result_field_count as u64;
     let base: u64 = operation.result_value_id;
-    transition {
+    let outcome: bool8 = match {
         count <= 1 -> note_vreg_defined(state, base, b_use_owner, b_defined, b_count_block, b_use_counts),
         raw >= MAX_TRACKED_VREGS || plan.count != count -> false,
         plan.indirect ->
@@ -1579,7 +1594,8 @@ machine call_result(
             };
             define_fields(state, base, count, b_use_owner, b_defined, b_count_block, b_use_counts)
         }
-    }
+    };
+    outcome
 
     machine define_fields(
         state: @mutable BlockSelectionState,
@@ -1596,11 +1612,12 @@ machine call_result(
             && b_use_counts.length >= MAX_TRACKED_VREGS
         terminates by count
     {
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> true,
             !note_vreg_defined(state, base +| (count - 1), b_use_owner, b_defined, b_count_block, b_use_counts) -> false,
             _ -> define_fields(state, base, count - 1, b_use_owner, b_defined, b_count_block, b_use_counts)
-        }
+        };
+        outcome
     }
 }
 
@@ -1664,12 +1681,12 @@ machine packed_return(
         state.machine_id,
         count
     );
-    transition count > 1 && plan.count == count && |abstract_ir|::contains_argument_slice(arg_values, arg_count, span) && start <= arg_values.length
+    let outcome: ReturnWords = match count > 1 && plan.count == count && |abstract_ir|::contains_argument_slice(arg_values, arg_count, span) && start <= arg_values.length
             && count <= arg_values.length - start {
         false -> invalid,
         true -> {
             let fields: @[u32] = @arg_values[start..start + count];
-            transition {
+            match {
                 !use_fields(fields, state, 0, b_use_owner, b_defined, b_count_block, b_use_counts) -> invalid,
                 plan.indirect ->
                     match |indirect|::returned(
@@ -1706,7 +1723,7 @@ machine packed_return(
                         false,
                         state.highest_vreg
                     );
-                    transition {
+                    match {
                         !note_vreg_defined(state, low, b_use_owner, b_defined, b_count_block, b_use_counts) -> invalid,
                         plan.low_count == count -> ReturnWords { low: low, high: 0 },
                         _ -> {
@@ -1734,7 +1751,8 @@ machine packed_return(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine use_fields(
         fields: @[u32],
@@ -1752,11 +1770,12 @@ machine packed_return(
             && index <= fields.length
         terminates by fields.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == fields.length -> true,
             !note_vreg_use(state, fields[index] as u64, b_use_owner, b_defined, b_count_block, b_use_counts) -> false,
             _ -> use_fields(fields, state, index + 1, b_use_owner, b_defined, b_count_block, b_use_counts)
-        }
+        };
+        outcome
     }
 }
 
@@ -1796,7 +1815,7 @@ machine select_literal_address_op(
     let lit_start: u64 = span.start as u64;
     let lit_len: u64 = span.length as u64;
     let start: u64 = out_selected.literals.count;
-    transition {
+    let outcome: u32 = match {
         target_arch != |abstract_ir|::TARGET_ARCH_ALPHA || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64 || operation.local_storage_bytes != 0 ->
             record_select_refusal(
                 out_selected,
@@ -1824,7 +1843,7 @@ machine select_literal_address_op(
                 operation_index
             ),
         _ -> {
-            transition lit_start <= literals.bytes.length && lit_len <= literals.bytes.length - lit_start {
+            match lit_start <= literals.bytes.length && lit_len <= literals.bytes.length - lit_start {
                 false ->
                     record_select_refusal(
                         out_selected,
@@ -1880,7 +1899,8 @@ machine select_literal_address_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_frame_address_op(
@@ -1915,7 +1935,7 @@ machine select_frame_address_op(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let supported: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-    transition !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 {
+    let outcome: u32 = match !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 {
         true ->
             record_select_refusal(
                 out_selected,
@@ -1930,7 +1950,7 @@ machine select_frame_address_op(
                 operation_index
             ),
         false -> {
-            transition !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || !append_frame_address(
+            match !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) || !append_frame_address(
                     out_selected,
                     si_functions,
                     si_blocks,
@@ -1958,7 +1978,8 @@ machine select_frame_address_op(
                 false -> |selected_ir|::SELECT_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_field_memory_op(
@@ -1998,7 +2019,7 @@ machine select_field_memory_op(
         true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts),
         false -> true
     };
-    match base_ok && value_ok {
+    let outcome: u32 = match base_ok && value_ok {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2069,7 +2090,8 @@ machine select_field_memory_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_scalar_constant_op(
@@ -2122,7 +2144,7 @@ machine select_scalar_constant_op(
         si_arg_param_bits,
         @mov_inst
     );
-    match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+    let outcome: u32 = match emitted && note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
         true -> |selected_ir|::SELECT_OK,
         false ->
             record_select_refusal(
@@ -2137,7 +2159,8 @@ machine select_scalar_constant_op(
                 |selected_ir|::SELECT_REFUSAL_CAPACITY,
                 operation_index
             )
-    }
+    };
+    outcome
 }
 
 machine select_integer_conversion_op(
@@ -2181,7 +2204,7 @@ machine select_integer_conversion_op(
     };
     let is_copy: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_width == 64);
     let ext_width_ok: bool8 = is_copy || (ext_width > 0 && ext_width < 64);
-    match {
+    let outcome: u32 = match {
         !ext_width_ok ->
             record_select_refusal(
                 out_selected,
@@ -2245,7 +2268,8 @@ machine select_integer_conversion_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_min_max_op(
@@ -2281,7 +2305,7 @@ machine select_min_max_op(
 {
     let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
     let right_ok: bool8 = note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
-    match left_ok && right_ok {
+    let outcome: u32 = match left_ok && right_ok {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2366,7 +2390,8 @@ machine select_min_max_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 data BitwiseSelectionPlan [copy] {
@@ -2386,7 +2411,7 @@ machine plan_bitwise_and_op(
     immediate: u64,
     right_value_id: u64
 ) -> BitwiseSelectionPlan {
-    match has_immediate {
+    let outcome: BitwiseSelectionPlan = match has_immediate {
         false ->
             BitwiseSelectionPlan {
                 opcode: |selected_ir|::SEL_OP_AND_RR,
@@ -2442,7 +2467,8 @@ machine plan_bitwise_and_op(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plan_bitwise_or_xor_op(
@@ -2528,7 +2554,7 @@ machine select_bitwise_op(
         true -> true,
         false -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)
     };
-    match left_ok && right_ok {
+    let outcome: u32 = match left_ok && right_ok {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2602,7 +2628,8 @@ machine select_bitwise_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_byte_sequence_equal_op(
@@ -2643,7 +2670,7 @@ machine select_byte_sequence_equal_op(
     let valid_span: bool8 = span.count == 2u32 && |abstract_ir|::contains_argument_slice(arg_values, arg_count_pool, span) && start + 1u64 < arg_values.length
         && first <= si_arg_vregs.length && 2u64 <= si_arg_vregs.length - first && first <= si_arg_param_bits.length && 2u64 <= si_arg_param_bits.length - first
         && first + 1u64 < si_arg_vregs.length && first + 1u64 < si_arg_param_bits.length && first <= 65533u64;
-    transition valid_span {
+    let outcome: u32 = match valid_span {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2678,7 +2705,7 @@ machine select_byte_sequence_equal_op(
                 b_count_block,
                 b_use_counts
             ) && note_vreg_use(state, right_count, b_use_owner, b_defined, b_count_block, b_use_counts);
-            transition ok {
+            match ok {
                 false ->
                     record_select_refusal(
                         out_selected,
@@ -2737,7 +2764,8 @@ machine select_byte_sequence_equal_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_scan_byte_sequence_op(
@@ -2780,7 +2808,7 @@ machine select_scan_byte_sequence_op(
         b_count_block,
         b_use_counts
     ) && note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
-    transition valid_scan {
+    let outcome: u32 = match valid_scan {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2832,7 +2860,8 @@ machine select_scan_byte_sequence_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_scalar_float_op(
@@ -2873,7 +2902,7 @@ machine select_scalar_float_op(
         false -> left_ok,
         true -> note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts)
     };
-    transition operands_ok {
+    let outcome: u32 = match operands_ok {
         false ->
             record_select_refusal(
                 out_selected,
@@ -2925,7 +2954,8 @@ machine select_scalar_float_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_scalar_bit_op(
@@ -2969,7 +2999,7 @@ machine select_scalar_bit_op(
         b_count_block,
         b_use_counts
     );
-    transition valid_bit_op {
+    let outcome: u32 = match valid_bit_op {
         false ->
             record_select_refusal(
                 out_selected,
@@ -3027,7 +3057,8 @@ machine select_scalar_bit_op(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_compare_op(
@@ -3062,7 +3093,7 @@ machine select_compare_op(
 {
     let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
     let right_ok: bool8 = operation.has_immediate || note_vreg_use(state, operation.right_value_id, b_use_owner, b_defined, b_count_block, b_use_counts);
-    transition left_ok && right_ok {
+    let outcome: u32 = match left_ok && right_ok {
         false ->
             record_select_refusal(
                 out_selected,
@@ -3089,7 +3120,7 @@ machine select_compare_op(
                 si_arg_vregs,
                 si_arg_param_bits
             );
-            transition status != |selected_ir|::SELECT_OK {
+            match status != |selected_ir|::SELECT_OK {
                 true ->
                     record_select_refusal(
                         out_selected,
@@ -3104,7 +3135,7 @@ machine select_compare_op(
                         operation_index
                     ),
                 false -> {
-                    transition !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
+                    match !note_vreg_defined(state, operation.result_value_id, b_use_owner, b_defined, b_count_block, b_use_counts) {
                         true ->
                             record_select_refusal(
                                 out_selected,
@@ -3123,7 +3154,8 @@ machine select_compare_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_call_args_defined(
@@ -3143,7 +3175,7 @@ machine check_call_args_defined(
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
-    transition arg_index < arguments.length {
+    let outcome: bool8 = match arg_index < arguments.length {
         true ->
             match note_vreg_use(target_state, arguments[arg_index] as u64, b_use_owner, b_defined, b_count_block, b_use_counts) {
                 false -> false,
@@ -3153,7 +3185,8 @@ machine check_call_args_defined(
                 }
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine select_call_op(
@@ -3203,7 +3236,7 @@ machine select_call_op(
     let arg_count: u64 = span.count as u64;
     let start: u64 = span.start as u64;
     let first: u64 = out_selected.arguments.count;
-    transition {
+    let outcome: u32 = match {
         !|abstract_ir|::contains_argument_slice(arg_values, arg_count_pool, span) ->
             record_select_refusal(
                 out_selected,
@@ -3256,7 +3289,7 @@ machine select_call_op(
                 b_count_block,
                 b_use_counts
             );
-            transition args_ok {
+            match args_ok {
                 false ->
                     record_select_refusal(
                         out_selected,
@@ -3369,7 +3402,8 @@ machine select_call_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_single_operation_no_inline(
@@ -3433,7 +3467,7 @@ machine select_single_operation_no_inline(
             ),
         false -> |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP
     };
-    match {
+    let outcome: u32 = match {
         operation.result_value_id >= MAX_TRACKED_VREGS ->
             record_select_refusal(
                 out_selected,
@@ -3832,7 +3866,8 @@ machine select_single_operation_no_inline(
                 |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP,
                 operation_index
             )
-    }
+    };
+    outcome
 }
 
 machine resolve_frame_vreg(
@@ -3841,7 +3876,7 @@ machine resolve_frame_vreg(
     args: @|acyclic_inline|::ResolvedArgs,
     ret: @|acyclic_inline|::DirectReturnTarget
 ) -> u64 {
-    transition |acyclic_inline|::is_parameter(raw_id, args.count) {
+    let outcome: u64 = match |acyclic_inline|::is_parameter(raw_id, args.count) {
         true ->
             match {
                 raw_id == 1u64 -> args.a0,
@@ -3858,7 +3893,8 @@ machine resolve_frame_vreg(
                         false -> vreg_base +| raw_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_arg_at(
@@ -3884,7 +3920,7 @@ machine resolve_args_for_call(
     caller_args: @|acyclic_inline|::ResolvedArgs,
     caller_ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |acyclic_inline|::ResolvedArgs {
-    transition arg_count > |acyclic_inline|::MAX_SUBSTITUTED_ARGS {
+    let outcome: |acyclic_inline|::ResolvedArgs = match arg_count > |acyclic_inline|::MAX_SUBSTITUTED_ARGS {
         true -> |acyclic_inline|::empty_resolved_args(),
         false ->
             |acyclic_inline|::ResolvedArgs {
@@ -3894,7 +3930,8 @@ machine resolve_args_for_call(
                 a2: resolve_arg_at(arg_values, arg_start, arg_count, 2u64, caller_vreg_base, caller_args, caller_ret),
                 a3: resolve_arg_at(arg_values, arg_start, arg_count, 3u64, caller_vreg_base, caller_args, caller_ret)
             }
-    }
+    };
+    outcome
 }
 
 machine dest_aliases_raw_args(
@@ -3910,7 +3947,7 @@ machine dest_aliases_raw_args(
     requires arg_index <= arg_count
     terminates by arg_count - arg_index
 {
-    transition arg_index < arg_count {
+    let outcome: bool8 = match arg_index < arg_count {
         false -> false,
         true -> {
             let arg_vreg: u64 = resolve_arg_at(arg_values, arg_start, arg_count, arg_index, caller_vreg_base, caller_args, caller_ret);
@@ -3919,7 +3956,8 @@ machine dest_aliases_raw_args(
                 false -> dest_aliases_raw_args(dest_vreg, arg_values, arg_start, arg_count, arg_index + 1u64, caller_vreg_base, caller_args, caller_ret)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_direct_return_target(
@@ -3932,7 +3970,7 @@ machine build_direct_return_target(
     caller_args: @|acyclic_inline|::ResolvedArgs,
     caller_ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |acyclic_inline|::DirectReturnTarget {
-    transition !plan.can_direct_return {
+    let outcome: |acyclic_inline|::DirectReturnTarget = match !plan.can_direct_return {
         true -> |acyclic_inline|::no_direct_return(),
         false ->
             match plan.is_element_view_return {
@@ -3965,7 +4003,8 @@ machine build_direct_return_target(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine build_guard_return_target(
@@ -3978,7 +4017,7 @@ machine build_guard_return_target(
     caller_ret: @|acyclic_inline|::DirectReturnTarget
 ) -> |acyclic_inline|::DirectReturnTarget {
     let alias_0: bool8 = dest_aliases_raw_args(dest_0, arg_values, arg_start, plan.arg_count, 0u64, caller_vreg_base, caller_args, caller_ret);
-    transition !plan.can_direct_return || plan.is_unit_return || alias_0 {
+    let outcome: |acyclic_inline|::DirectReturnTarget = match !plan.can_direct_return || plan.is_unit_return || alias_0 {
         true -> |acyclic_inline|::no_direct_return(),
         false ->
             match plan.guard_ret_count == 1u8 {
@@ -4002,7 +4041,8 @@ machine build_guard_return_target(
                         false -> |acyclic_inline|::no_direct_return()
                     }
             }
-    }
+    };
+    outcome
 }
 
 data InlineExecFrame [copy] {
@@ -4197,7 +4237,7 @@ machine emit_copy_args_to_frame(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by arg_count - arg_index
 {
-    transition arg_index < arg_count {
+    let outcome: u32 = match arg_index < arg_count {
         false -> |selected_ir|::SELECT_OK,
         true ->
             match arg_start <= arg_values.length && arg_index < arg_values.length - arg_start {
@@ -4284,7 +4324,8 @@ machine emit_copy_args_to_frame(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_frame_return_copies(
@@ -4330,9 +4371,9 @@ machine emit_frame_return_copies(
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
-    transition frame.is_element_view_return {
+    let outcome: u32 = match frame.is_element_view_return {
         true -> {
-            transition frame.ret.mode == 2u8 {
+            match frame.ret.mode == 2u8 {
                 true -> |selected_ir|::SELECT_OK,
                 false -> {
                     let st0: u32 = emit_copy_vreg(
@@ -4452,7 +4493,8 @@ machine emit_frame_return_copies(
                         b_use_counts
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine emit_inlined_direct_call(
@@ -4559,7 +4601,7 @@ machine emit_inlined_direct_call(
                 b_use_counts
             )
     };
-    transition arg_copy_status != |selected_ir|::SELECT_OK {
+    let outcome: u32 = match arg_copy_status != |selected_ir|::SELECT_OK {
         true -> arg_copy_status,
         false -> {
             let f0: InlineExecFrame = exec_frame_from_plan(plan, root_base, dest_0, dest_1, sub_args, dir_ret);
@@ -4605,7 +4647,8 @@ machine emit_inlined_direct_call(
                 b_use_counts
             )
         }
-    }
+    };
+    outcome
 }
 
 machine remap_frame_op(
@@ -4699,7 +4742,7 @@ machine select_top_exec_frame(
     f2: InlineExecFrame,
     f3: InlineExecFrame
 ) -> InlineExecFrame {
-    match active_count >= 4u64 {
+    let outcome: InlineExecFrame = match active_count >= 4u64 {
         true -> f3,
         false ->
             match active_count == 3u64 {
@@ -4710,7 +4753,8 @@ machine select_top_exec_frame(
                         false -> f0
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_frames_loop(
@@ -4766,7 +4810,7 @@ machine emit_frames_loop(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by (steps, 2u64)
 {
-    transition steps == 0u64 {
+    let outcome: u32 = match steps == 0u64 {
         true -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         false ->
             match active_count == 0u64 {
@@ -4813,7 +4857,8 @@ machine emit_frames_loop(
                         b_use_counts
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine emit_frames_active_step(
@@ -4871,7 +4916,7 @@ machine emit_frames_active_step(
     terminates by (steps, 1u64)
 {
     let top: InlineExecFrame = select_top_exec_frame(active_count, f0, f1, f2, f3);
-    transition top.ops_cursor >= top.ops_end {
+    let outcome: u32 = match top.ops_cursor >= top.ops_end {
         true -> {
             let ret_status: u32 = emit_frame_return_copies(
                 record_rows,
@@ -4995,7 +5040,8 @@ machine emit_frames_active_step(
                         b_use_counts
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine emit_frames_op_step(
@@ -5071,7 +5117,7 @@ machine emit_frames_op_step(
         false -> f3
     };
     let raw_op: @|abstract_ir|::AbstractOperationEntry = @operations[top.ops_cursor];
-    transition raw_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+    let outcome: u32 = match raw_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
         true -> {
             let nested_mode: u8 = match |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_ACYCLIC_CALL_INLINING) {
                 true -> 2u8,
@@ -5093,7 +5139,7 @@ machine emit_frames_op_step(
                 @empty_origins[..],
                 raw_op
             );
-            transition !child_plan.eligible || active_count >= |acyclic_inline|::MAX_INLINE_NEST_DEPTH {
+            match !child_plan.eligible || active_count >= |acyclic_inline|::MAX_INLINE_NEST_DEPTH {
                 true -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 false -> {
                     let child_base: u64 = state.highest_vreg;
@@ -5297,7 +5343,8 @@ machine emit_frames_op_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_single_operation(
@@ -5349,7 +5396,7 @@ machine select_single_operation(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let caller_op: @|abstract_ir|::AbstractOperationEntry = @operations[operation_index];
-    transition caller_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
+    let outcome: u32 = match caller_op.operation_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE {
         false ->
             select_single_operation_no_inline(
                 record_rows,
@@ -5400,7 +5447,7 @@ machine select_single_operation(
                 @empty_origins[..],
                 caller_op
             );
-            transition plan.eligible && plan.ops_start <= operations.length && plan.ops_len <= operations.length - plan.ops_start {
+            match plan.eligible && plan.ops_start <= operations.length && plan.ops_len <= operations.length - plan.ops_start {
                 true ->
                     emit_inlined_direct_call(
                         record_rows,
@@ -5474,7 +5521,8 @@ machine select_single_operation(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 data ActiveBlockCursor [copy] {
@@ -5494,14 +5542,15 @@ machine find_guard_block_id_offset(
     blocks.length - blocks_start && probe <= blocks_len
     terminates by blocks_len - probe
 {
-    transition probe < blocks_len {
+    let outcome: u64 = match probe < blocks_len {
         false -> blocks_len,
         true ->
             match (blocks[blocks_start + probe].row.block_id as u64) == target_block_id {
                 true -> probe,
                 false -> find_guard_block_id_offset(blocks, blocks_start, blocks_len, target_block_id, probe + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine close_split_block(
@@ -5515,7 +5564,7 @@ machine close_split_block(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
 {
     let idx: u64 = out_selected.block_count;
-    transition idx < |selected_ir|::MAX_SELECTED_BLOCKS && active.inst_start <= out_selected.instruction_count {
+    let outcome: bool8 = match idx < |selected_ir|::MAX_SELECTED_BLOCKS && active.inst_start <= out_selected.instruction_count {
         false -> false,
         true -> {
             si_blocks[idx] = |selected_ir|::SelectedBlockEntry {
@@ -5529,7 +5578,8 @@ machine close_split_block(
             out_selected.block_count = idx + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_terminator(
@@ -5594,7 +5644,7 @@ machine emit_guard_terminator(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let kind: u8 = term.terminator_kind;
-    transition kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
+    let outcome: u32 = match kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE {
         true -> {
             let ret_id: u64 = term.value_id as u64;
             let direct_written: bool8 = (ret.mode >= 1u8 && ret_id == ret.ret_0 && ret.dest_0 == dest_vreg) || (ret.mode == 2u8 && ret_id == ret.ret_1
@@ -5740,7 +5790,8 @@ machine emit_guard_terminator(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_direct_call_at_depth(
@@ -5856,7 +5907,7 @@ machine emit_direct_call_at_depth(
                 b_use_counts
             )
     };
-    transition arg_status != |selected_ir|::SELECT_OK {
+    let outcome: u32 = match arg_status != |selected_ir|::SELECT_OK {
         true -> arg_status,
         false -> {
             let f_init: InlineExecFrame = exec_frame_from_plan(plan, root_base, dest_0, dest_1, sub_args, dir_ret);
@@ -5914,7 +5965,8 @@ machine emit_direct_call_at_depth(
                 b_use_counts
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_leaf_block_ops(
@@ -5972,7 +6024,7 @@ machine emit_guard_leaf_block_ops(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by end - cursor
 {
-    transition cursor < end {
+    let outcome: u32 = match cursor < end {
         false -> |selected_ir|::SELECT_OK,
         true -> {
             let raw_op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
@@ -5999,7 +6051,7 @@ machine emit_guard_leaf_block_ops(
                         @empty_origins[..],
                         raw_op
                     );
-                    transition dplan.eligible {
+                    match dplan.eligible {
                         false -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                         true ->
                             emit_direct_call_at_depth(
@@ -6126,7 +6178,8 @@ machine emit_guard_leaf_block_ops(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_leaf_blocks(
@@ -6189,7 +6242,7 @@ machine emit_guard_leaf_blocks(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by plan.blocks_len - offset
 {
-    transition offset < plan.blocks_len {
+    let outcome: u32 = match offset < plan.blocks_len {
         false -> |selected_ir|::SELECT_OK,
         true -> {
             match |acyclic_inline|::is_empty_guard_trampoline(blocks, terminators, plan.blocks_start, plan.blocks_len, offset) {
@@ -6254,7 +6307,7 @@ machine emit_guard_leaf_blocks(
                                 inst_start: out_selected.instruction_count
                             }
                     };
-                    transition ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                    match ops_s <= operations.length && ops_l <= operations.length - ops_s {
                         false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         true -> {
                             let op_st: u32 = emit_guard_leaf_block_ops(
@@ -6298,7 +6351,7 @@ machine emit_guard_leaf_blocks(
                                 b_count_block,
                                 b_use_counts
                             );
-                            transition op_st != |selected_ir|::SELECT_OK {
+                            match op_st != |selected_ir|::SELECT_OK {
                                 true -> op_st,
                                 false -> {
                                     let term_st: u32 = emit_guard_terminator(
@@ -6402,7 +6455,8 @@ machine emit_guard_leaf_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_outer_block_ops(
@@ -6460,7 +6514,7 @@ machine emit_guard_outer_block_ops(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by end - cursor
 {
-    transition cursor < end {
+    let outcome: u32 = match cursor < end {
         false -> |selected_ir|::SELECT_OK,
         true -> {
             let raw_op: @|abstract_ir|::AbstractOperationEntry = @operations[cursor];
@@ -6588,7 +6642,8 @@ machine emit_guard_outer_block_ops(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_outer_nested_call(
@@ -6664,7 +6719,7 @@ machine emit_guard_outer_nested_call(
         @empty_origins[..],
         raw_op
     );
-    transition dplan.eligible {
+    let outcome: u32 = match dplan.eligible {
         true ->
             emit_direct_call_at_depth(
                 record_rows,
@@ -6723,7 +6778,7 @@ machine emit_guard_outer_nested_call(
                 @empty_origins[..],
                 raw_op
             );
-            transition gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length && gplan.blocks_len <= blocks.length - gplan.blocks_start
+            match gplan.eligible && gplan.blocks_start <= blocks.length && gplan.blocks_start <= terminators.length && gplan.blocks_len <= blocks.length - gplan.blocks_start
                     && gplan.blocks_len <= terminators.length - gplan.blocks_start {
                 false -> |selected_ir|::SELECT_REFUSAL_INVALID_CALL_MARSHAL,
                 true -> {
@@ -6786,7 +6841,7 @@ machine emit_guard_outer_nested_call(
                                 b_use_counts
                             )
                     };
-                    transition arg_st != |selected_ir|::SELECT_OK {
+                    match arg_st != |selected_ir|::SELECT_OK {
                         true -> arg_st,
                         false -> {
                             let inner_base_blk: u64 = 200000u64 +| (out_selected.block_count *| 8u64);
@@ -6844,7 +6899,8 @@ machine emit_guard_outer_nested_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_outer_blocks(
@@ -6906,7 +6962,7 @@ machine emit_guard_outer_blocks(
         && b_use_counts.length >= MAX_TRACKED_VREGS
     terminates by plan.blocks_len - offset
 {
-    transition offset < plan.blocks_len {
+    let outcome: u32 = match offset < plan.blocks_len {
         false -> |selected_ir|::SELECT_OK,
         true -> {
             match |acyclic_inline|::is_empty_guard_trampoline(blocks, terminators, plan.blocks_start, plan.blocks_len, offset) {
@@ -6970,7 +7026,7 @@ machine emit_guard_outer_blocks(
                                 inst_start: out_selected.instruction_count
                             }
                     };
-                    transition ops_s <= operations.length && ops_l <= operations.length - ops_s {
+                    match ops_s <= operations.length && ops_l <= operations.length - ops_s {
                         false -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
                         true -> {
                             let op_st: u32 = emit_guard_outer_block_ops(
@@ -7014,7 +7070,7 @@ machine emit_guard_outer_blocks(
                                 b_count_block,
                                 b_use_counts
                             );
-                            transition op_st != |selected_ir|::SELECT_OK {
+                            match op_st != |selected_ir|::SELECT_OK {
                                 true -> op_st,
                                 false -> {
                                     let term_st: u32 = emit_guard_terminator(
@@ -7117,7 +7173,8 @@ machine emit_guard_outer_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_guard_branch_callee(
@@ -7232,7 +7289,7 @@ machine emit_guard_branch_callee(
                 b_use_counts
             )
     };
-    transition arg_st != |selected_ir|::SELECT_OK {
+    let outcome: u32 = match arg_st != |selected_ir|::SELECT_OK {
         true -> arg_st,
         false -> {
             let base_blk: u64 = 100000u64 +| (out_selected.block_count *| 8u64);
@@ -7285,7 +7342,8 @@ machine emit_guard_branch_callee(
             active.inst_start = out_selected.instruction_count;
             emit_st
         }
-    }
+    };
+    outcome
 }
 
 machine select_block_operations_loop(
@@ -7340,7 +7398,7 @@ machine select_block_operations_loop(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by operation_end - operation_cursor
 {
-    transition operation_cursor < operation_end {
+    let outcome: u32 = match operation_cursor < operation_end {
         true -> {
             let cur_op: @|abstract_ir|::AbstractOperationEntry = @operations[operation_cursor];
             let empty_origins: [|inline_prov|::InlinedOperationOrigin; 0] = [];
@@ -7483,13 +7541,14 @@ machine select_block_operations_loop(
             }
         },
         false -> |selected_ir|::SELECT_OK
-    }
+    };
+    outcome
 }
 
 machine map_to_shifted_alu_kind(
     opcode: u8
 ) -> u64 {
-    match opcode {
+    transition opcode {
         3u8 -> |shifted_alu|::INST_WRAPPING_ADD_I64,
         5u8 -> |shifted_alu|::INST_WRAPPING_SUB_I64,
         10u8 -> |shifted_alu|::INST_BITWISE_AND_I64,
@@ -7543,7 +7602,7 @@ machine apply_shifted_alu_fusion_to_block(
 {
     let has_aarch64_shifted: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
     // Fusion is optional. Larger blocks still use the selected instructions.
-    match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length || !has_erasable_shift(
+    let outcome: u64 = match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length || !has_erasable_shift(
             out_selected,
             si_functions,
             si_blocks,
@@ -7603,7 +7662,7 @@ machine apply_shifted_alu_fusion_to_block(
                 @mutable scratch.shift_deleted[..block_len],
                 @mutable scratch.shift_prefix[..block_len + 1u64]
             );
-            transition summary.fused_count > 0u64 && summary.new_len <= block_len && summary.new_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
+            match summary.fused_count > 0u64 && summary.new_len <= block_len && summary.new_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start
                     && summary.new_len <= 64u64 {
                 false -> block_len,
                 true -> {
@@ -7652,7 +7711,8 @@ machine apply_shifted_alu_fusion_to_block(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Fusion can only absorb an immediate shift with exactly one use. Blocks
     // without one skip the register tables, whose reset covers every ID up to
@@ -7681,12 +7741,12 @@ machine apply_shifted_alu_fusion_to_block(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - offset
     {
-        transition offset < limit {
+        let outcome: bool8 = match offset < limit {
             false -> false,
             true -> {
                 let opcode: u8 = si_instructions[start_pos + offset].opcode;
                 let result: u64 = (si_instructions[start_pos + offset].destination_vreg as u64);
-                transition (opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI)
+                match (opcode == |selected_ir|::SEL_OP_SHL_RI || opcode == |selected_ir|::SEL_OP_SHR_U_RI || opcode == |selected_ir|::SEL_OP_SHR_S_RI)
                         && result < counts.length && counts[result] == 1u64 {
                     true -> true,
                     false ->
@@ -7706,7 +7766,8 @@ machine apply_shifted_alu_fusion_to_block(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bump_vreg_limit(
@@ -7717,7 +7778,7 @@ machine apply_shifted_alu_fusion_to_block(
         requires current <= MAX_TRACKED_VREGS
         ensures result <= MAX_TRACKED_VREGS
     {
-        match has_vreg && vreg < MAX_TRACKED_VREGS && vreg + 1u64 > current {
+        transition has_vreg && vreg < MAX_TRACKED_VREGS && vreg + 1u64 > current {
             true -> vreg + 1u64,
             false -> current
         }
@@ -7762,7 +7823,7 @@ machine apply_shifted_alu_fusion_to_block(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - read_offset
     {
-        transition read_offset < limit {
+        match read_offset < limit {
             true ->
                 match source_scratch.shift_deleted[read_offset] {
                     true ->
@@ -7811,7 +7872,7 @@ machine apply_shifted_alu_fusion_to_block(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     machine fill_shift_rows(
@@ -7855,7 +7916,7 @@ machine apply_shifted_alu_fusion_to_block(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - offset
     {
-        transition offset < limit {
+        let outcome: u64 = match offset < limit {
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[start_pos + offset];
                 // Local fusion rows omit some readers, including multiply and call arguments.
@@ -7916,7 +7977,8 @@ machine apply_shifted_alu_fusion_to_block(
                 )
             },
             false -> vreg_limit
-        }
+        };
+        outcome
     }
 
     machine write_back_fused_rows(
@@ -7956,7 +8018,7 @@ machine apply_shifted_alu_fusion_to_block(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - offset
     {
-        transition offset < limit {
+        match offset < limit {
             true -> {
                 let row: |shifted_alu|::SelectedInstRow = source_scratch.shift_rows[offset];
                 match row.kind == |shifted_alu|::INST_SHIFTED_ALU_I64 {
@@ -8003,14 +8065,14 @@ machine apply_shifted_alu_fusion_to_block(
                 )
             },
             false -> {}
-        }
+        };
     }
 }
 
 machine map_mat_bool_to_fuse_node(
     aux_kind: u8
 ) -> u64 {
-    match aux_kind {
+    transition aux_kind {
         0u8 -> |branch_fuse|::OP_MAT_BOOL_EQ,
         1u8 -> |branch_fuse|::OP_MAT_BOOL_I64_LT,
         2u8 -> |branch_fuse|::OP_MAT_BOOL_U64_LT,
@@ -8023,7 +8085,7 @@ machine map_mat_bool_to_fuse_node(
 machine map_selected_opcode_to_fuse_node(
     inst: @|selected_ir|::SelectedInstructionEntry
 ) -> u64 {
-    match {
+    transition {
         inst.opcode == |selected_ir|::SEL_OP_COPY_I64 -> |branch_fuse|::OP_COPY_I64,
         inst.opcode == |selected_ir|::SEL_OP_CMP_ZERO -> |branch_fuse|::OP_COMPARE_I64_ZERO,
         inst.opcode == |selected_ir|::SEL_OP_CMP_RR -> |branch_fuse|::OP_COMPARE_I64,
@@ -8060,7 +8122,7 @@ machine fill_branch_nodes(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    transition offset < limit {
+    match offset < limit {
         true -> {
             let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[start_pos + offset];
             let node_kind: u64 = map_selected_opcode_to_fuse_node(inst);
@@ -8091,7 +8153,7 @@ machine fill_branch_nodes(
             )
         },
         false -> {}
-    }
+    };
 }
 
 machine write_unfused_cond_branch(
@@ -8223,7 +8285,7 @@ machine select_conditional_branch_terminator(
         && b_count_block.length >= MAX_TRACKED_VREGS
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
-    transition (term.value_id as u64) < MAX_TRACKED_VREGS && b_defined[(term.value_id as u64)] {
+    let outcome: TerminatorSelectOutcome = match (term.value_id as u64) < MAX_TRACKED_VREGS && b_defined[(term.value_id as u64)] {
         false ->
             TerminatorSelectOutcome {
                 status: record_select_refusal(
@@ -8252,7 +8314,7 @@ machine select_conditional_branch_terminator(
             si_blocks[block_index].branch_clone_plan = clone_plan;
             // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
             let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
-            transition allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_len < 63u64 && (term.value_id as u64) < MAX_TRACKED_VREGS
+            match allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA && block_len < 63u64 && (term.value_id as u64) < MAX_TRACKED_VREGS
                     && block_len > 0u64 {
                 false ->
                     write_unfused_cond_branch(
@@ -8306,7 +8368,7 @@ machine select_conditional_branch_terminator(
                         |branch_fuse|::NO_INDEX
                     );
                     let edits_compare: bool8 = fused.swapped_cmp || fused.bumped_imm;
-                    transition fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind) && fused.new_len <= block_len && (!edits_compare
+                    match fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind) && fused.new_len <= block_len && (!edits_compare
                             || fused.new_len > 0u64) {
                         true ->
                             commit_fused_cond_branch(
@@ -8343,7 +8405,8 @@ machine select_conditional_branch_terminator(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_block_terminator(
@@ -8383,7 +8446,7 @@ machine select_block_terminator(
         && b_use_counts.length >= MAX_TRACKED_VREGS
 {
     let term_kind: u8 = term.terminator_kind;
-    match {
+    let outcome: TerminatorSelectOutcome = match {
         term_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE ->
             match (term.value_id as u64) < MAX_TRACKED_VREGS && b_defined[(term.value_id as u64)] {
                 false ->
@@ -8465,7 +8528,8 @@ machine select_block_terminator(
                 ),
                 final_len: 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine probe_slp_adjacent_loads(
@@ -8521,14 +8585,15 @@ machine probe_slp_adjacent_loads(
         b_shift_eligible_pos,
         b_shift_last_write
     );
-    transition load_count >= 2u64 && load_count <= 16u64 {
+    let outcome: u64 = match load_count >= 2u64 && load_count <= 16u64 {
         false -> 0u64,
         true ->
             match |slp_vec|::matches_lane(@scratch.slp_nodes[0u64..load_count], 0u64, 1u64, 8u32) {
                 true -> 1u64,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 
     machine collect_loads(
         source_selected: @|selected_ir|::SelectedInstructionProgram,
@@ -8569,7 +8634,7 @@ machine probe_slp_adjacent_loads(
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         terminates by limit - offset
     {
-        transition offset < limit && found_count < 16u64 {
+        let outcome: u64 = match offset < limit && found_count < 16u64 {
             true -> {
                 match si_instructions[start_pos + offset].opcode == |selected_ir|::SEL_OP_LOAD_MEM {
                     true -> {
@@ -8628,7 +8693,8 @@ machine probe_slp_adjacent_loads(
                 }
             },
             false -> found_count
-        }
+        };
+        outcome
     }
 }
 
@@ -8659,7 +8725,7 @@ machine collect_use_owners(
     blocks.length && end <= terminators.length && end <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by end - index
 {
-    transition index < end {
+    match index < end {
         false -> {},
         true -> {
             let block: @|abstract_ir|::AbstractBlockEntry = @blocks[index];
@@ -8726,7 +8792,7 @@ machine collect_use_owners(
                 b_use_counts
             )
         }
-    }
+    };
 
     // Block parameters are definitions even on a loop backedge. An
     // outgoing argument must survive any fusion in the predecessor.
@@ -8748,7 +8814,7 @@ machine collect_use_owners(
             && offset <= edge_count
         terminates by edge_count - offset
     {
-        transition offset < edge_count && offset < binding_rows.length && edge_start < binding_rows.length - offset {
+        match offset < edge_count && offset < binding_rows.length && edge_start < binding_rows.length - offset {
             false -> {},
             true -> {
                 let pair: |abstract_ir|::ScalarBinding = binding_rows[edge_start + offset];
@@ -8756,7 +8822,7 @@ machine collect_use_owners(
                 _ = note_vreg_defined(state, pair.parameter as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
                 edge_uses(binding_rows, edge_start, edge_count, offset + 1, state, b_use_owner, b_defined, b_count_block, b_use_counts)
             }
-        }
+        };
     }
 
     machine visit(
@@ -8778,7 +8844,7 @@ machine collect_use_owners(
             && b_use_counts.length >= MAX_TRACKED_VREGS
         terminates by remaining
     {
-        transition remaining != 0 && index < operations.length {
+        match remaining != 0 && index < operations.length {
             false -> {},
             true -> {
                 let res_id: u64 = operations[index].result_value_id;
@@ -8823,7 +8889,7 @@ machine collect_use_owners(
                 visit(operations, arg_values, arg_count, state, owner, index + 1, remaining - 1, b_use_owner, b_defined, b_count_block, b_use_counts)
             },
             false -> {}
-        }
+        };
     }
 
     machine reserve_arguments(
@@ -8843,13 +8909,13 @@ machine collect_use_owners(
             && index <= values.length
         terminates by values.length - index
     {
-        transition index < values.length {
+        match index < values.length {
             true -> {
                 reserve(state, owner, values[index] as u64, b_use_owner, b_defined, b_count_block, b_use_counts);
                 reserve_arguments(state, owner, values, index + 1, b_use_owner, b_defined, b_count_block, b_use_counts)
             },
             false -> {}
-        }
+        };
     }
 
     machine reserve(
@@ -8889,7 +8955,7 @@ machine collect_use_owners(
                 };
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -8946,7 +9012,7 @@ machine finalize_selected_block(
         && b_edge_saved_slots.length >= MAX_TRACKED_VREGS
 {
     let inst_end: u64 = out_selected.instruction_count;
-    transition {
+    let outcome: u32 = match {
         inst_start > inst_end || inst_end > |selected_ir|::MAX_SELECTED_INSTRUCTIONS ->
             record_select_refusal(
                 out_selected,
@@ -8990,7 +9056,7 @@ machine finalize_selected_block(
                     ),
                 false -> raw_len
             };
-            transition after_shift_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
+            match after_shift_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start {
                 false ->
                     record_select_refusal(
                         out_selected,
@@ -9035,7 +9101,7 @@ machine finalize_selected_block(
                         b_use_counts
                     );
                     let final_len: u64 = term_outcome.final_len;
-                    transition {
+                    match {
                         term_outcome.status != |selected_ir|::SELECT_OK -> term_outcome.status,
                         final_len > |selected_ir|::MAX_SELECTED_INSTRUCTIONS - inst_start ->
                             record_select_refusal(
@@ -9124,7 +9190,8 @@ machine finalize_selected_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_single_block(
@@ -9197,7 +9264,7 @@ machine select_single_block(
     let dest: u64 = out_selected.block_count;
     let ops_start: u64 = block_entry.operations_start as u64;
     let ops_len: u64 = block_entry.operations_len as u64;
-    transition {
+    let outcome: u32 = match {
         dest >= |selected_ir|::MAX_SELECTED_BLOCKS ->
             record_select_refusal(
                 out_selected,
@@ -9359,7 +9426,7 @@ machine select_single_block(
                     };
                     let final_dest: u64 = out_selected.block_count;
                     let cur_inst_count: u64 = out_selected.instruction_count;
-                    transition final_dest < |selected_ir|::MAX_SELECTED_BLOCKS {
+                    match final_dest < |selected_ir|::MAX_SELECTED_BLOCKS {
                         false ->
                             record_select_refusal(
                                 out_selected,
@@ -9374,7 +9441,7 @@ machine select_single_block(
                                 block_cursor
                             ),
                         true -> {
-                            transition active_block.inst_start <= cur_inst_count {
+                            match active_block.inst_start <= cur_inst_count {
                                 false ->
                                     record_select_refusal(
                                         out_selected,
@@ -9427,7 +9494,8 @@ machine select_single_block(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_function_blocks_loop(
@@ -9499,7 +9567,7 @@ machine select_function_blocks_loop(
         && b_edge_last_read.length >= MAX_TRACKED_VREGS
         && b_edge_saved_slots.length >= MAX_TRACKED_VREGS
 {
-    transition block_cursor < block_end {
+    let outcome: u32 = match block_cursor < block_end {
         false -> |selected_ir|::SELECT_OK,
         true -> {
             let block_status: u32 = select_single_block(
@@ -9549,7 +9617,7 @@ machine select_function_blocks_loop(
                 b_edge_last_read,
                 b_edge_saved_slots
             );
-            transition block_status != |selected_ir|::SELECT_OK {
+            match block_status != |selected_ir|::SELECT_OK {
                 true -> block_status,
                 false ->
                     select_function_blocks_loop(
@@ -9601,7 +9669,8 @@ machine select_function_blocks_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_parameter_carriers(
@@ -9612,7 +9681,7 @@ machine select_parameter_carriers(
     requires index <= types.length
     terminates by types.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == types.length -> true,
         index >= carriers.length -> false,
         _ -> {
@@ -9622,12 +9691,13 @@ machine select_parameter_carriers(
                 false -> float_payload(ty)
             };
             carriers[index] = integer_description(payload);
-            transition carriers[index].bits == 0 {
+            match carriers[index].bits == 0 {
                 true -> false,
                 false -> select_parameter_carriers(types, carriers, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_functions_loop(
@@ -9705,7 +9775,7 @@ machine select_functions_loop(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     terminates by function_limit - function_cursor
 {
-    transition function_cursor < function_limit {
+    let outcome: u32 = match function_cursor < function_limit {
         true -> {
             let fn_entry: @|abstract_ir|::AbstractFunctionEntry = @functions[function_cursor];
             let blocks_start: u64 = fn_entry.row.blocks_start as u64;
@@ -9713,7 +9783,7 @@ machine select_functions_loop(
             let param_start: u64 = fn_entry.signature.scalar_params.start as u64;
             let count: u64 = fn_entry.signature.scalar_params.count as u64;
             let index: u64 = out_selected.function_count;
-            transition {
+            match {
                 index >= |selected_ir|::MAX_SELECTED_FUNCTIONS ->
                     record_select_refusal(
                         out_selected,
@@ -9806,11 +9876,10 @@ machine select_functions_loop(
                                     fields
                                 ).indirect {
                                 true -> {
-                                    let pointer: u64 = match
-                                    state.highest_vreg == 0 {
-                                        true -> 1, false -> state.highest_vreg
-                                    }
-                                    ;
+                                    let pointer: u64 = match state.highest_vreg == 0 {
+                                        true -> 1,
+                                        false -> state.highest_vreg
+                                    };
                                     state.result_pointer = pointer;
                                     _ = note_vreg_defined(state, pointer, b_use_owner, b_defined, b_count_block, b_use_counts);
                                 },
@@ -9863,7 +9932,7 @@ machine select_functions_loop(
                                 b_edge_last_read,
                                 b_edge_saved_slots
                             );
-                            transition {
+                            match {
                                 block_status != |selected_ir|::SELECT_OK -> block_status,
                                 out_selected.block_count < start ->
                                     record_select_refusal(
@@ -9891,7 +9960,7 @@ machine select_functions_loop(
                                         storage_id: fn_header.next_storage_id,
                                         ..
                                     };
-                                    transition select_parameter_carriers(
+                                    match select_parameter_carriers(
                                             @scalar_type_bytes[param_start..param_start + count],
                                             @mutable carriers[param_start..param_start + count],
                                             0
@@ -9971,7 +10040,8 @@ machine select_functions_loop(
             }
         },
         false -> |selected_ir|::SELECT_OK
-    }
+    };
+    outcome
 }
 
 public machine select_slices(
@@ -10041,7 +10111,7 @@ public machine select_slices(
         true -> scalar_types.count,
         false -> callee_types.count
     };
-    transition scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length || !|dyn|::resize_zeroed_in_place::<|record|::Field>(
+    let outcome: u32 = match scalar_types.count > scalar_type_bytes.length || callee_types.count > callee_type_bytes.length || !|dyn|::resize_zeroed_in_place::<|record|::Field>(
             record_storage,
             length
         ) {
@@ -10100,7 +10170,8 @@ public machine select_slices(
                 b_function_pages,
                 b_function_entries
             )
-    }
+    };
+    outcome
 }
 
 machine select_with_record_rows(
@@ -10164,7 +10235,7 @@ machine select_with_record_rows(
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
 {
-    match admitted {
+    let outcome: u32 = match admitted {
         false ->
             record_select_refusal(
                 out_selected,
@@ -10196,7 +10267,7 @@ machine select_with_record_rows(
                         target_arch as u64
                     ),
                 true -> {
-                    transition first < limit && limit <= function_count && function_count > 0u64 && function_count <= functions.length && block_count > 0u64
+                    match first < limit && limit <= function_count && function_count > 0u64 && function_count <= functions.length && block_count > 0u64
                             && block_count <= blocks.length && block_count <= terminators.length && block_count <= |abstract_ir|::MAX_ABSTRACT_BLOCKS {
                         false ->
                             record_select_refusal(
@@ -10302,7 +10373,8 @@ machine select_with_record_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select_slices_with_workspace(
@@ -10353,7 +10425,7 @@ machine select_slices_with_workspace(
     requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
     reaches |vm|::OsPageMemory
 {
-    match |storage|::alloc_select_buffers() {
+    let outcome: u32 = match |storage|::alloc_select_buffers() {
         |storage|::SelectBuffersOutcome::Failed -> |selected_ir|::SELECT_REFUSAL_CAPACITY,
         |storage|::SelectBuffersOutcome::Ok { buffers } -> {
             mutable scratch: |storage|::SelectBuffers = move buffers;
@@ -10413,7 +10485,8 @@ machine select_slices_with_workspace(
             |storage|::release_select_buffers(move scratch);
             status
         }
-    }
+    };
+    outcome
 }
 
 public machine select_batch_with_workspace(

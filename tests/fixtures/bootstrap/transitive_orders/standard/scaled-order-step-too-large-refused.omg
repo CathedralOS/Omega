@@ -1,7 +1,10 @@
 machine bad(words: @[u64], idx: u64, total: u64) -> u64 requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64 terminates by words.length - idx {
     transition idx < words.length {
-        true -> { let bits: u64 = words[idx]; match bits <= 65u64 { true -> bad(words, idx + 1u64, total + bits), _ -> total } },
+        true -> bad_advance(words, idx, total),
         _ -> total
     }
+
+    machine bad_advance(words: @[u64], idx: u64, total: u64) -> u64 requires idx <= words.length && words.length <= 16u64 && total <= idx * 64u64 terminates by words.length - idx
+        requires idx < words.length { let bits: u64 = words[idx]; transition bits <= 65u64 { true -> bad(words, idx + 1u64, total + bits), _ -> total } }
 }
-machine main() -> u8 { let w: [u64; 1] = [1u64]; transition bad(@w[..], 0u64, 0u64) == 1u64 { true -> 42, _ -> 1 } }
+machine main() -> u8 { let w: [u64; 1] = [1u64]; let outcome: u8 = match bad(@w[..], 0u64, 0u64) == 1u64 { true -> 42, _ -> 1 }; outcome }

@@ -53,17 +53,19 @@ machine all_own_binders(
 ) -> bool8
     requires param_symbols.length == args.length
     requires cursor <= param_symbols.length
-    terminates by param_symbols.length - cursor {
-    transition cursor == param_symbols.length {
+    terminates by param_symbols.length - cursor
+{
+    let outcome: bool8 = match cursor == param_symbols.length {
         true -> true,
         false -> {
             let left: DomainArgBinding = args[cursor];
-            transition left.is_named_type && left.named_symbol == param_symbols[cursor] {
+            match left.is_named_type && left.named_symbol == param_symbols[cursor] {
                 false -> false,
                 true -> all_own_binders(param_symbols, args, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domain_applications::apply` preflight before cloning `DomainDefinition`
@@ -73,10 +75,10 @@ public machine classify_domain_application_apply(
     param_symbols: @[u32],
     args: @[DomainArgBinding]
 ) -> u8 {
-    transition has_direct_index_telescope {
+    let outcome: u8 = match has_direct_index_telescope {
         false -> DOM_APPLY_ERR_NOT_DIRECT_TELESCOPE,
         true -> {
-            transition param_symbols.length == args.length {
+            match param_symbols.length == args.length {
                 false -> DOM_APPLY_ERR_INCOMPLETE_TELESCOPE,
                 true ->
                     match all_own_binders(param_symbols, args, 0u64) {
@@ -85,7 +87,8 @@ public machine classify_domain_application_apply(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_math_binders_loop(
@@ -93,18 +96,19 @@ machine validate_math_binders_loop(
     cursor: u64
 ) -> u8
     requires cursor <= specs.length
-    terminates by specs.length - cursor {
-    transition cursor == specs.length {
+    terminates by specs.length - cursor
+{
+    let outcome: u8 = match cursor == specs.length {
         true -> MATH_BIND_OK,
         false -> {
             let state: MathBinderArgSpec = specs[cursor];
-            transition !state.binder_is_type || !state.arg_is_type || state.has_evidence_projection {
+            match !state.binder_is_type || !state.arg_is_type || state.has_evidence_projection {
                 true -> MATH_BIND_ERR_NON_TYPE_BINDER,
                 false -> {
-                    transition state.named_symbol_valid {
+                    match state.named_symbol_valid {
                         false -> MATH_BIND_ERR_INVALID_NAMED_TYPE,
                         true -> {
-                            transition state.meets_bounds {
+                            match state.meets_bounds {
                                 false -> MATH_BIND_ERR_BOUNDS_FAILED,
                                 true -> validate_math_binders_loop(specs, cursor + 1u64)
                             }
@@ -113,7 +117,8 @@ machine validate_math_binders_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematical_definitions::select_parts` binder validation.
@@ -138,8 +143,9 @@ machine lookup_generated_math_loop(
 ) -> GeneratedMathDefLookup
     requires cache_len <= cache.length
     requires cursor <= cache_len
-    terminates by cache_len - cursor {
-    transition cursor == cache_len {
+    terminates by cache_len - cursor
+{
+    let outcome: GeneratedMathDefLookup = match cursor == cache_len {
         true -> GeneratedMathDefLookup {
                 found: false,
                 instance_symbol: 0u32,
@@ -149,7 +155,7 @@ machine lookup_generated_math_loop(
         false -> {
             let entry: GeneratedMathDefEntry = cache[cursor];
             let key_eq: bool8 = entry.template_symbol == template_symbol && entry.arg_count == arg_count && entry.arg0_symbol == arg0_symbol && entry.arg1_symbol == arg1_symbol;
-            transition key_eq {
+            match key_eq {
                 false -> lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, cursor + 1u64),
                 true -> {
                     // Consume any deferred formula once (`formula.take()`).
@@ -176,7 +182,8 @@ machine lookup_generated_math_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GeneratedDefinitions` cache hit + one-shot `formula.take()`.
@@ -188,7 +195,8 @@ public machine lookup_generated_math_def(
     arg1_symbol: u32,
     arg_count: u8
 ) -> GeneratedMathDefLookup
-    requires cache_len <= cache.length {
+    requires cache_len <= cache.length
+{
     lookup_generated_math_loop(cache, cache_len, template_symbol, arg0_symbol, arg1_symbol, arg_count, 0u64)
 }
 
@@ -201,12 +209,13 @@ machine defer_formula_loop(
 ) -> bool8
     requires cache_len <= cache.length
     requires cursor <= cache_len
-    terminates by cache_len - cursor {
-    transition cursor == cache_len {
+    terminates by cache_len - cursor
+{
+    let outcome: bool8 = match cursor == cache_len {
         true -> false,
         false -> {
             let entry: GeneratedMathDefEntry = cache[cursor];
-            transition entry.instance_symbol == instance_symbol {
+            match entry.instance_symbol == instance_symbol {
                 false -> defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, cursor + 1u64),
                 true -> {
                     cache[cursor] = GeneratedMathDefEntry {
@@ -222,7 +231,8 @@ machine defer_formula_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `GeneratedDefinitions::defer(instance, formula)`.
@@ -232,6 +242,7 @@ public machine defer_generated_math_formula(
     instance_symbol: u32,
     formula_expr: u32
 ) -> bool8
-    requires cache_len <= cache.length {
+    requires cache_len <= cache.length
+{
     defer_formula_loop(cache, cache_len, instance_symbol, formula_expr, 0u64)
 }

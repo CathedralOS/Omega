@@ -11,9 +11,9 @@ machine main() crashes? Trap {
     let alias_value: Alias<u32> = Alias::<u32> { value: 3u32 };
     let choice: Shapes::Choice<u32> = Shapes::Choice::<u32>::Value { value: alias_value.value };
     let result: u32 = match choice { Shapes::Choice::Value { value } -> value, Shapes::Choice::Empty -> 0u32 };
-    transition tagged(@tagged_value) && result == (Shapes::Pair::<u32> { value: 3u32 }).value {
+    match tagged(@tagged_value) && result == (Shapes::Pair::<u32> { value: 3u32 }).value {
         true -> done(), false -> wrong()
-    }
+    };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

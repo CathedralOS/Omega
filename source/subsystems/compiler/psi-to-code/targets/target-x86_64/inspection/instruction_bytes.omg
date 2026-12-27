@@ -138,7 +138,7 @@ machine mk_inst(
 machine u8_to_i32_signed(
     byte: u8
 ) -> i32 {
-    transition byte <= 127u8 {
+    let outcome: i32 = match byte <= 127u8 {
         true -> {
             byte as i32
         },
@@ -146,13 +146,14 @@ machine u8_to_i32_signed(
             let neg: u8 = 255u8 - byte;
             -((neg as i32) + 1i32)
         }
-    }
+    };
+    outcome
 }
 
 machine u32_to_i32_signed(
     raw: u32
 ) -> i32 {
-    transition raw <= 2147483647u32 {
+    let outcome: i32 = match raw <= 2147483647u32 {
         true -> {
             raw as i32
         },
@@ -161,7 +162,8 @@ machine u32_to_i32_signed(
             let neg64: i64 = -((neg as i64) + 1i64);
             neg64 as i32
         }
-    }
+    };
+    outcome
 }
 
 machine modrm_rm(
@@ -182,15 +184,16 @@ machine atomic_width_bits(
     operand_sized: bool8,
     wide: bool8
 ) -> u16 {
-    transition operand_sized {
+    let outcome: u16 = match operand_sized {
         true -> 16u16,
         false -> {
-            transition wide {
+            match wide {
                 true -> 64u16,
                 false -> 32u16
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_one(
@@ -204,12 +207,13 @@ public machine decode_one(
     machine decode_short_and_fixed(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let b0: u8 = bytes[0u64];
-        transition bytes.length >= 2u64 && b0 == 72u8 && bytes[1u64] == 153u8 {
+        let outcome: DecodedInst = match bytes.length >= 2u64 && b0 == 72u8 && bytes[1u64] == 153u8 {
             true -> mk_inst(INST_SIGN_EXTEND_DIVIDEND, 2u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
             false -> {
-                transition bytes.length >= 2u64 && (b0 == 116u8 || b0 == 117u8 || b0 == 235u8 || (b0 >= 113u8 && b0 <= 115u8)) {
+                match bytes.length >= 2u64 && (b0 == 116u8 || b0 == 117u8 || b0 == 235u8 || (b0 >= 113u8 && b0 <= 115u8)) {
                     true -> {
                         let depth: i32 = u8_to_i32_signed(bytes[1u64]);
                         let key: u8 = match b0 {
@@ -225,40 +229,44 @@ public machine decode_one(
                     false -> decode_rex_fixed(bytes)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_rex_fixed(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let b0: u8 = bytes[0u64];
-        transition bytes.length >= 6u64 && b0 == 72u8 && bytes[1u64] == 61u8 {
+        let outcome: DecodedInst = match bytes.length >= 6u64 && b0 == 72u8 && bytes[1u64] == 61u8 {
             true -> {
                 let raw: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
                 mk_inst(INST_CMP_RAX_IMM32, 6u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, u32_to_i32_signed(raw))
             },
             false -> {
-                transition bytes.length >= 4u64 && (b0 & 254u8) == 72u8 && bytes[1u64] == 193u8 && (bytes[2u64] & 248u8) == 232u8 {
+                match bytes.length >= 4u64 && (b0 & 254u8) == 72u8 && bytes[1u64] == 193u8 && (bytes[2u64] & 248u8) == 232u8 {
                     true -> mk_inst(INST_SHR_IMM, 4u64, 0u8, modrm_rm(bytes[2u64], b0), false, 0u8, bytes[3u64], 0u16, 0u64, 0i32),
                     false -> {
-                        transition bytes.length >= 4u64 && (b0 & 254u8) == 72u8 && bytes[1u64] == 131u8 && (bytes[2u64] & 248u8) == 248u8 {
+                        match bytes.length >= 4u64 && (b0 & 254u8) == 72u8 && bytes[1u64] == 131u8 && (bytes[2u64] & 248u8) == 248u8 {
                             true -> mk_inst(INST_CMP_IMM8, 4u64, modrm_rm(bytes[2u64], b0), 0u8, false, 0u8, 0u8, 0u16, 0u64, u8_to_i32_signed(bytes[3u64])),
                             false -> decode_0f_forms(bytes)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_0f_forms(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let rex: u8 = bytes[0u64];
-        transition bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 64u8 || bytes[2u64] == 66u8 || bytes[2u64] == 71u8
-                || bytes[2u64] == 76u8 || bytes[2u64] == 79u8) && (bytes[3u64] & 192u8) == 192u8 {
+        let outcome: DecodedInst = match bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 64u8 || bytes[2u64] == 66u8
+                || bytes[2u64] == 71u8 || bytes[2u64] == 76u8 || bytes[2u64] == 79u8) && (bytes[3u64] & 192u8) == 192u8 {
             true -> {
                 let key: u8 = match bytes[2u64] {
                     64u8 -> INST_CMOV_O,
@@ -270,13 +278,13 @@ public machine decode_one(
                 mk_inst(key, 4u64, modrm_rm(bytes[3u64], rex), modrm_reg(bytes[3u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32)
             },
             false -> {
-                transition bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && bytes[2u64] == 175u8 && (bytes[3u64] & 192u8) == 192u8 {
+                match bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && bytes[2u64] == 175u8 && (bytes[3u64] & 192u8) == 192u8 {
                     true -> mk_inst(INST_MULTIPLY, 4u64, modrm_rm(bytes[3u64], rex), modrm_reg(bytes[3u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     false -> {
-                        transition bytes.length >= 4u64 && (rex & 254u8) == 72u8 && bytes[1u64] == 193u8 && (bytes[2u64] & 248u8) == 248u8 && bytes[3u64] == 63u8 {
+                        match bytes.length >= 4u64 && (rex & 254u8) == 72u8 && bytes[1u64] == 193u8 && (bytes[2u64] & 248u8) == 248u8 && bytes[3u64] == 63u8 {
                             true -> mk_inst(INST_SAR_63, 4u64, 0u8, modrm_rm(bytes[2u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                             false -> {
-                                transition bytes.length >= 5u64 && (rex & 254u8) == 72u8 && bytes[1u64] == 15u8 && bytes[2u64] == 186u8 && (bytes[3u64] & 248u8) == 248u8
+                                match bytes.length >= 5u64 && (rex & 254u8) == 72u8 && bytes[1u64] == 15u8 && bytes[2u64] == 186u8 && (bytes[3u64] & 248u8) == 248u8
                                         && bytes[4u64] == 63u8 {
                                     true -> mk_inst(INST_BTC_63, 5u64, 0u8, modrm_rm(bytes[3u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                     false -> decode_set_and_ext(bytes)
@@ -286,20 +294,21 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_set_and_ext(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let rex: u8 = bytes[0u64];
-        transition bytes.length >= 4u64 && (rex & 254u8) == 64u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 146u8 || bytes[2u64] == 148u8 || bytes[2u64] == 150u8
-                || bytes[2u64] == 156u8 || bytes[2u64] == 158u8) && (bytes[3u64] & 248u8) == 192u8 {
+        let outcome: DecodedInst = match bytes.length >= 4u64 && (rex & 254u8) == 64u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 146u8 || bytes[2u64] == 148u8
+                || bytes[2u64] == 150u8 || bytes[2u64] == 156u8 || bytes[2u64] == 158u8) && (bytes[3u64] & 248u8) == 192u8 {
             true -> mk_inst(INST_SET_BOOLEAN, 4u64, 0u8, modrm_rm(bytes[3u64], rex), false, 0u8, bytes[2u64] & 15u8, 0u16, 0u64, 0i32),
             false -> {
-                transition bytes.length >= 4u64 && (rex & 250u8) == 64u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 182u8 || bytes[2u64] == 183u8)
-                        && (bytes[3u64] & 192u8) == 192u8 {
+                match bytes.length >= 4u64 && (rex & 250u8) == 64u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 182u8 || bytes[2u64] == 183u8) && (bytes[3u64] & 192u8) == 192u8 {
                     true -> {
                         let key: u8 = match bytes[2u64] == 182u8 {
                             true -> INST_ZEXT_U8,
@@ -308,7 +317,7 @@ public machine decode_one(
                         mk_inst(key, 4u64, modrm_rm(bytes[3u64], rex), modrm_reg(bytes[3u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32)
                     },
                     false -> {
-                        transition bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 190u8 || bytes[2u64] == 191u8)
+                        match bytes.length >= 4u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 15u8 && (bytes[2u64] == 190u8 || bytes[2u64] == 191u8)
                                 && (bytes[3u64] & 192u8) == 192u8 {
                             true -> {
                                 let kind: u8 = match bytes[2u64] == 190u8 {
@@ -318,11 +327,11 @@ public machine decode_one(
                                 mk_inst(kind, 4u64, modrm_rm(bytes[3u64], rex), modrm_reg(bytes[3u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32)
                             },
                             false -> {
-                                transition bytes.length >= 3u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 99u8 && (bytes[2u64] & 192u8) == 192u8 {
+                                match bytes.length >= 3u64 && (rex & 250u8) == 72u8 && bytes[1u64] == 99u8 && (bytes[2u64] & 192u8) == 192u8 {
                                     true ->
                                         mk_inst(INST_SEXT_I32, 3u64, modrm_rm(bytes[2u64], rex), modrm_reg(bytes[2u64], rex), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                     false -> {
-                                        transition bytes.length >= 3u64 && (rex & 250u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 192u8) == 192u8 {
+                                        match bytes.length >= 3u64 && (rex & 250u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 192u8) == 192u8 {
                                             true ->
                                                 mk_inst(
                                                     INST_ZEXT_U32,
@@ -345,37 +354,39 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_misc_and_atomic(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let b0: u8 = bytes[0u64];
-        transition bytes.length >= 6u64 && b0 == 255u8 && bytes[1u64] == 37u8 {
+        let outcome: DecodedInst = match bytes.length >= 6u64 && b0 == 255u8 && bytes[1u64] == 37u8 {
             true -> {
                 let raw: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
                 mk_inst(INST_JMP_INDIRECT_RIP, 6u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, u32_to_i32_signed(raw))
             },
             false -> {
-                transition bytes.length >= 4u64 && b0 == PRIVILEGED_STOP_B0 && bytes[1u64] == PRIVILEGED_STOP_B1 && bytes[2u64] == PRIVILEGED_STOP_B2
+                match bytes.length >= 4u64 && b0 == PRIVILEGED_STOP_B0 && bytes[1u64] == PRIVILEGED_STOP_B1 && bytes[2u64] == PRIVILEGED_STOP_B2
                         && bytes[3u64] == PRIVILEGED_STOP_B3 {
                     true -> mk_inst(INST_PRIVILEGED_STOP, 4u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     false -> {
-                        transition bytes.length >= 2u64 && b0 == 15u8 && bytes[1u64] == 11u8 {
+                        match bytes.length >= 2u64 && b0 == 15u8 && bytes[1u64] == 11u8 {
                             true -> mk_inst(INST_CRASH, 2u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                             false -> {
-                                transition b0 == 195u8 {
+                                match b0 == 195u8 {
                                     true -> mk_inst(INST_RETURN, 1u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                     false -> {
-                                        transition bytes.length >= 5u64 && b0 >= 184u8 && b0 <= 191u8 {
+                                        match bytes.length >= 5u64 && b0 >= 184u8 && b0 <= 191u8 {
                                             true -> {
                                                 let value: u32 = |cb|::u32_from_le_bytes(bytes[1u64], bytes[2u64], bytes[3u64], bytes[4u64]);
                                                 mk_inst(INST_MATERIALIZE, 5u64, 0u8, b0 & 7u8, false, 0u8, 0u8, 0u16, value as u64, 0i32)
                                             },
                                             false -> {
-                                                transition bytes.length >= 6u64 && b0 == 65u8 && bytes[1u64] >= 184u8 && bytes[1u64] <= 191u8 {
+                                                match bytes.length >= 6u64 && b0 == 65u8 && bytes[1u64] >= 184u8 && bytes[1u64] <= 191u8 {
                                                     true -> {
                                                         let entry_value: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
                                                         mk_inst(
@@ -393,7 +404,7 @@ public machine decode_one(
                                                     },
                                                     false -> {
                                                         let at: DecodedInst = decode_atomic(bytes);
-                                                        transition at.ok {
+                                                        match at.ok {
                                                             true -> at,
                                                             false -> decode_rex_w_body(bytes)
                                                         }
@@ -408,28 +419,30 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_rex_w_body(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let rex: u8 = bytes[0u64];
-        transition rex < 72u8 || rex > 79u8 || bytes.length < 2u64 {
+        let outcome: DecodedInst = match rex < 72u8 || rex > 79u8 || bytes.length < 2u64 {
             true -> malformed(),
             false -> {
                 let opcode: u8 = bytes[1u64];
                 let rex_r: u8 = (rex >> 2u8) & 1u8;
                 let rex_x: u8 = (rex >> 1u8) & 1u8;
                 let rex_b: u8 = rex & 1u8;
-                transition opcode == 141u8 && rex_x == 0u8 && rex_b == 0u8 && bytes.length >= 7u64 && (bytes[2u64] & 199u8) == 5u8 && bytes[3u64] == 0u8
+                match opcode == 141u8 && rex_x == 0u8 && rex_b == 0u8 && bytes.length >= 7u64 && (bytes[2u64] & 199u8) == 5u8 && bytes[3u64] == 0u8
                         && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 {
                     true -> mk_inst(INST_UNRESOLVED_RIP_ADDR, 7u64, 0u8, ((bytes[2u64] >> 3u8) & 7u8) | (rex_r << 3u8), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     false -> {
-                        transition opcode >= 184u8 && opcode <= 191u8 {
+                        match opcode >= 184u8 && opcode <= 191u8 {
                             true -> {
-                                transition bytes.length < 10u64 {
+                                match bytes.length < 10u64 {
                                     true -> malformed(),
                                     false -> {
                                         let lo: u32 = |cb|::u32_from_le_bytes(bytes[2u64], bytes[3u64], bytes[4u64], bytes[5u64]);
@@ -444,7 +457,8 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_rex_w_modrm(
@@ -454,8 +468,9 @@ public machine decode_one(
         rex_x: u8,
         rex_b: u8
     ) -> DecodedInst
-        requires rex_r <= 1u8 && rex_x <= 1u8 && rex_b <= 1u8 {
-        transition bytes.length < 3u64 {
+        requires rex_r <= 1u8 && rex_x <= 1u8 && rex_b <= 1u8
+    {
+        let outcome: DecodedInst = match bytes.length < 3u64 {
             true -> malformed(),
             false -> {
                 let modrm: u8 = bytes[2u64];
@@ -463,9 +478,9 @@ public machine decode_one(
                 let register: u8 = ((modrm >> 3u8) & 7u8) | (rex_r << 3u8);
                 let rm_low: u8 = modrm & 7u8;
                 let rm: u8 = rm_low | (rex_b << 3u8);
-                transition opcode == 129u8 {
+                match opcode == 129u8 {
                     true -> {
-                        transition mode != 3u8 || register != 7u8 || bytes.length < 7u64 {
+                        match mode != 3u8 || register != 7u8 || bytes.length < 7u64 {
                             true -> malformed(),
                             false -> {
                                 let imm: u32 = |cb|::u32_from_le_bytes(bytes[3u64], bytes[4u64], bytes[5u64], bytes[6u64]);
@@ -476,15 +491,15 @@ public machine decode_one(
                     false -> {
                         let is_alu: bool8 = opcode == 137u8 || opcode == 133u8 || opcode == 57u8 || opcode == 49u8 || opcode == 41u8 || opcode == 1u8
                             || opcode == 33u8 || opcode == 9u8 || opcode == 25u8 || opcode == 247u8 || opcode == 211u8;
-                        transition is_alu {
+                        match is_alu {
                             true -> {
-                                transition mode != 3u8 {
+                                match mode != 3u8 {
                                     true -> malformed(),
                                     false -> decode_alu3(opcode, modrm, register, rm, rex_x)
                                 }
                             },
                             false -> {
-                                transition opcode != 141u8 || mode == 3u8 {
+                                match opcode != 141u8 || mode == 3u8 {
                                     true -> malformed(),
                                     false -> decode_lea(bytes, mode, register, rm_low, rm, rex_x, rex_b)
                                 }
@@ -493,7 +508,8 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_alu3(
@@ -503,10 +519,10 @@ public machine decode_one(
         rm: u8,
         rex_x: u8
     ) -> DecodedInst {
-        transition opcode {
+        let outcome: DecodedInst = match opcode {
             137u8 -> mk_inst(INST_MOVE, 3u64, register, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
             133u8 -> {
-                transition register == rm {
+                match register == rm {
                     true -> mk_inst(INST_TEST, 3u64, register, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     false -> malformed()
                 }
@@ -519,19 +535,19 @@ public machine decode_one(
             25u8 -> mk_inst(INST_SBB, 3u64, register, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
             1u8 -> mk_inst(INST_ADD, 3u64, register, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
             247u8 -> {
-                transition register == 2u8 && rex_x == 0u8 {
+                match register == 2u8 && rex_x == 0u8 {
                     true -> mk_inst(INST_COMPLEMENT, 3u64, 0u8, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     false -> {
-                        transition register == 4u8 && rex_x == 0u8 {
+                        match register == 4u8 && rex_x == 0u8 {
                             true -> mk_inst(INST_UNSIGNED_MULTIPLY, 3u64, rm, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                             false -> {
-                                transition register == 6u8 && rex_x == 0u8 {
+                                match register == 6u8 && rex_x == 0u8 {
                                     true -> mk_inst(INST_UNSIGNED_DIVIDE, 3u64, rm, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                     false -> {
-                                        transition register == 7u8 && rex_x == 0u8 {
+                                        match register == 7u8 && rex_x == 0u8 {
                                             true -> mk_inst(INST_SIGNED_DIVIDE, 3u64, rm, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                             false -> {
-                                                transition ((modrm >> 3u8) & 7u8) == 3u8 {
+                                                match ((modrm >> 3u8) & 7u8) == 3u8 {
                                                     true -> mk_inst(INST_NEGATE, 3u64, 0u8, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                                                     false -> malformed()
                                                 }
@@ -545,7 +561,7 @@ public machine decode_one(
                 }
             },
             211u8 -> {
-                transition register {
+                match register {
                     4u8 -> mk_inst(INST_SHL_CL, 3u64, 0u8, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     5u8 -> mk_inst(INST_SHR_CL, 3u64, 0u8, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                     7u8 -> mk_inst(INST_SAR_CL, 3u64, 0u8, rm, false, 0u8, 0u8, 0u16, 0u64, 0i32),
@@ -553,7 +569,8 @@ public machine decode_one(
                 }
             },
             _ -> malformed()
-        }
+        };
+        outcome
     }
 
     machine decode_lea(
@@ -565,16 +582,17 @@ public machine decode_one(
         rex_x: u8,
         rex_b: u8
     ) -> DecodedInst
-        requires bytes.length >= 3u64 && rex_x <= 1u8 && rex_b <= 1u8 {
-        transition rm_low == 4u8 {
+        requires bytes.length >= 3u64 && rex_x <= 1u8 && rex_b <= 1u8
+    {
+        let outcome: DecodedInst = match rm_low == 4u8 {
             true -> {
-                transition bytes.length < 4u64 {
+                match bytes.length < 4u64 {
                     true -> malformed(),
                     false -> {
                         let sib: u8 = bytes[3u64];
                         let index_low: u8 = (sib >> 3u8) & 7u8;
                         let base_low: u8 = sib & 7u8;
-                        transition (sib >> 6u8) != 0u8 || (mode == 0u8 && base_low == 5u8) {
+                        match (sib >> 6u8) != 0u8 || (mode == 0u8 && base_low == 5u8) {
                             true -> malformed(),
                             false -> {
                                 let base: u8 = base_low | (rex_b << 3u8);
@@ -592,12 +610,13 @@ public machine decode_one(
                 }
             },
             false -> {
-                transition mode == 0u8 && rm_low == 5u8 {
+                match mode == 0u8 && rm_low == 5u8 {
                     true -> malformed(),
                     false -> decode_lea_disp(bytes, mode, 3u64, register, rm, false, 0u8)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_lea_disp(
@@ -609,17 +628,18 @@ public machine decode_one(
         has_idx: bool8,
         idx_r: u8
     ) -> DecodedInst
-        requires current <= 4u64 && current <= bytes.length {
-        transition mode {
+        requires current <= 4u64 && current <= bytes.length
+    {
+        let outcome: DecodedInst = match mode {
             0u8 -> mk_inst(INST_LEA, current, base, destination, has_idx, idx_r, 0u8, 0u16, 0u64, 0i32),
             1u8 -> {
-                transition bytes.length < current + 1u64 {
+                match bytes.length < current + 1u64 {
                     true -> malformed(),
                     false -> mk_inst(INST_LEA, current + 1u64, base, destination, has_idx, idx_r, 0u8, 0u16, 0u64, u8_to_i32_signed(bytes[current]))
                 }
             },
             2u8 -> {
-                transition bytes.length < current + 4u64 {
+                match bytes.length < current + 4u64 {
                     true -> malformed(),
                     false -> {
                         let raw: u32 = |cb|::u32_from_le_bytes(bytes[current], bytes[current + 1u64], bytes[current + 2u64], bytes[current + 3u64]);
@@ -628,13 +648,15 @@ public machine decode_one(
                 }
             },
             _ -> malformed()
-        }
+        };
+        outcome
     }
 
     machine decode_atomic(
         bytes: @[u8]
     ) -> DecodedInst
-        requires bytes.length >= 1u64 {
+        requires bytes.length >= 1u64
+    {
         let op_sized: bool8 = bytes[0u64] == 102u8;
         let c1: u64 = match op_sized {
             true -> 1u64,
@@ -647,7 +669,7 @@ public machine decode_one(
             },
             false -> c1
         };
-        transition c2 >= bytes.length {
+        let outcome: DecodedInst = match c2 >= bytes.length {
             true -> malformed(),
             false -> {
                 let has_rex: bool8 = bytes[c2] >= 64u8 && bytes[c2] <= 79u8;
@@ -661,12 +683,13 @@ public machine decode_one(
                     },
                     false -> c2
                 };
-                transition c3 >= bytes.length {
+                match c3 >= bytes.length {
                     true -> malformed(),
                     false -> decode_atomic_op(bytes, c3, op_sized, locked, rex)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_atomic_op(
@@ -676,17 +699,19 @@ public machine decode_one(
         locked: bool8,
         rex: u8
     ) -> DecodedInst
-        requires current <= 3u64 && current < bytes.length {
+        requires current <= 3u64 && current < bytes.length
+    {
         let opcode: u8 = bytes[current];
-        transition opcode == 15u8 {
+        let outcome: DecodedInst = match opcode == 15u8 {
             true -> decode_atomic_0f(bytes, current, op_sized, locked, rex),
             false -> {
-                transition current + 1u64 >= bytes.length {
+                match current + 1u64 >= bytes.length {
                     true -> malformed(),
                     false -> decode_atomic_primary(bytes, current, opcode, bytes[current + 1u64], op_sized, locked, rex)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_atomic_0f(
@@ -696,24 +721,25 @@ public machine decode_one(
         locked: bool8,
         rex: u8
     ) -> DecodedInst
-        requires current <= 3u64 && current < bytes.length {
-        transition current + 1u64 >= bytes.length {
+        requires current <= 3u64 && current < bytes.length
+    {
+        let outcome: DecodedInst = match current + 1u64 >= bytes.length {
             true -> malformed(),
             false -> {
                 let second: u8 = bytes[current + 1u64];
-                transition second == 174u8 {
+                match second == 174u8 {
                     true -> {
-                        transition current + 2u64 < bytes.length && bytes[current + 2u64] == 240u8 {
+                        match current + 2u64 < bytes.length && bytes[current + 2u64] == 240u8 {
                             true -> mk_inst(INST_MEMORY_FENCE, current + 3u64, 0u8, 0u8, false, 0u8, 0u8, 0u16, 0u64, 0i32),
                             false -> malformed()
                         }
                     },
                     false -> {
-                        transition current + 2u64 >= bytes.length {
+                        match current + 2u64 >= bytes.length {
                             true -> malformed(),
                             false -> {
                                 let modrm: u8 = bytes[current + 2u64];
-                                transition (modrm >> 6u8) != 2u8 {
+                                match (modrm >> 6u8) != 2u8 {
                                     true -> malformed(),
                                     false -> {
                                         let register: u8 = modrm_reg(modrm, rex);
@@ -727,32 +753,32 @@ public machine decode_one(
                                                 current + 3u64
                                             }
                                         };
-                                        transition (need_sib && (current + 3u64 >= bytes.length || bytes[current + 3u64] != 36u8)) || disp_pos + 4u64 > bytes.length {
+                                        match (need_sib && (current + 3u64 >= bytes.length || bytes[current + 3u64] != 36u8)) || disp_pos + 4u64 > bytes.length {
                                             true -> malformed(),
                                             false -> {
-                                                transition bytes[disp_pos] != 0u8 || bytes[disp_pos + 1u64] != 0u8 || bytes[disp_pos + 2u64] != 0u8
+                                                match bytes[disp_pos] != 0u8 || bytes[disp_pos + 1u64] != 0u8 || bytes[disp_pos + 2u64] != 0u8
                                                         || bytes[disp_pos + 3u64] != 0u8 {
                                                     true -> malformed(),
                                                     false -> {
                                                         let end_pos: u64 = disp_pos + 4u64;
                                                         let wbits: u16 = atomic_width_bits(op_sized, (rex & 8u8) != 0u8);
-                                                        transition second {
+                                                        match second {
                                                             182u8 -> {
-                                                                transition !locked {
+                                                                match !locked {
                                                                     true ->
                                                                         mk_inst(INST_ATOMIC_LOAD, end_pos, base, register, false, 0u8, 0u8, 8u16, 0u64, 0i32),
                                                                     false -> malformed()
                                                                 }
                                                             },
                                                             183u8 -> {
-                                                                transition !locked {
+                                                                match !locked {
                                                                     true ->
                                                                         mk_inst(INST_ATOMIC_LOAD, end_pos, base, register, false, 0u8, 0u8, 16u16, 0u64, 0i32),
                                                                     false -> malformed()
                                                                 }
                                                             },
                                                             176u8 -> {
-                                                                transition locked {
+                                                                match locked {
                                                                     true ->
                                                                         mk_inst(
                                                                             INST_ATOMIC_LOCKED_CMPXCHG,
@@ -770,7 +796,7 @@ public machine decode_one(
                                                                 }
                                                             },
                                                             177u8 -> {
-                                                                transition locked {
+                                                                match locked {
                                                                     true ->
                                                                         mk_inst(
                                                                             INST_ATOMIC_LOCKED_CMPXCHG,
@@ -788,7 +814,7 @@ public machine decode_one(
                                                                 }
                                                             },
                                                             192u8 -> {
-                                                                transition locked {
+                                                                match locked {
                                                                     true ->
                                                                         mk_inst(
                                                                             INST_ATOMIC_LOCKED_ADD,
@@ -806,7 +832,7 @@ public machine decode_one(
                                                                 }
                                                             },
                                                             193u8 -> {
-                                                                transition locked {
+                                                                match locked {
                                                                     true ->
                                                                         mk_inst(
                                                                             INST_ATOMIC_LOCKED_ADD,
@@ -836,7 +862,8 @@ public machine decode_one(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_atomic_primary(
@@ -848,11 +875,12 @@ public machine decode_one(
         locked: bool8,
         rex: u8
     ) -> DecodedInst
-        requires current <= 3u64 && current + 1u64 < bytes.length {
+        requires current <= 3u64 && current + 1u64 < bytes.length
+    {
         let is_bw: bool8 = opcode == 32u8 || opcode == 33u8 || opcode == 8u8 || opcode == 9u8 || opcode == 48u8 || opcode == 49u8;
-        transition is_bw && !locked && (modrm >> 6u8) == 3u8 {
+        let outcome: DecodedInst = match is_bw && !locked && (modrm >> 6u8) == 3u8 {
             true -> {
-                transition (rex & 8u8) != 0u8 && (opcode & 1u8) != 0u8 && !op_sized {
+                match (rex & 8u8) != 0u8 && (opcode & 1u8) != 0u8 && !op_sized {
                     true -> malformed(),
                     false -> {
                         let aop: u8 = match opcode & 254u8 {
@@ -875,7 +903,7 @@ public machine decode_one(
             },
             false -> {
                 let is_mem: bool8 = opcode == 139u8 || opcode == 136u8 || opcode == 137u8 || opcode == 134u8 || opcode == 135u8;
-                transition is_mem && (modrm >> 6u8) == 2u8 {
+                match is_mem && (modrm >> 6u8) == 2u8 {
                     true -> {
                         let register: u8 = modrm_reg(modrm, rex);
                         let base: u8 = modrm_rm(modrm, rex);
@@ -888,10 +916,10 @@ public machine decode_one(
                                 current + 2u64
                             }
                         };
-                        transition (need_sib && (current + 2u64 >= bytes.length || bytes[current + 2u64] != 36u8)) || disp_pos + 4u64 > bytes.length {
+                        match (need_sib && (current + 2u64 >= bytes.length || bytes[current + 2u64] != 36u8)) || disp_pos + 4u64 > bytes.length {
                             true -> malformed(),
                             false -> {
-                                transition bytes[disp_pos] != 0u8 || bytes[disp_pos + 1u64] != 0u8 || bytes[disp_pos + 2u64] != 0u8 || bytes[disp_pos + 3u64] != 0u8 {
+                                match bytes[disp_pos] != 0u8 || bytes[disp_pos + 1u64] != 0u8 || bytes[disp_pos + 2u64] != 0u8 || bytes[disp_pos + 3u64] != 0u8 {
                                     true -> malformed(),
                                     false -> {
                                         let end_pos: u64 = disp_pos + 4u64;
@@ -901,7 +929,7 @@ public machine decode_one(
                                             true -> 64u16,
                                             false -> 32u16
                                         };
-                                        transition opcode {
+                                        match opcode {
                                             139u8 -> mk_inst(INST_ATOMIC_LOAD, end_pos, base, register, false, 0u8, 0u8, lbits, 0u64, 0i32),
                                             136u8 -> mk_inst(INST_ATOMIC_STORE, end_pos, register, base, false, 0u8, 0u8, 8u16, 0u64, 0i32),
                                             137u8 -> mk_inst(INST_ATOMIC_STORE, end_pos, register, base, false, 0u8, 0u8, wbits, 0u64, 0i32),
@@ -914,13 +942,14 @@ public machine decode_one(
                         }
                     },
                     false -> {
-                        transition (opcode == 246u8 || opcode == 247u8) && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == 3u8 {
+                        match (opcode == 246u8 || opcode == 247u8) && (modrm >> 6u8) == 3u8 && ((modrm >> 3u8) & 7u8) == 3u8 {
                             true -> mk_inst(INST_NEGATE, current + 2u64, 0u8, modrm_rm(modrm, rex), false, 0u8, 0u8, 0u16, 0u64, 0i32),
                             false -> malformed()
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

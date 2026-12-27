@@ -295,7 +295,7 @@ public machine new_si_state(
 public machine si_status_is_ok(
     status: SiStatus
 ) -> bool8 {
-    match status {
+    transition status {
         SiStatus::Ok -> true,
         _ -> false
     }
@@ -304,27 +304,29 @@ public machine si_status_is_ok(
 machine alloc_reg(
     st: @mutable SiState
 ) -> SiRegResult {
-    match st.next_reg_id == 4294967295u32 {
+    let outcome: SiRegResult = match st.next_reg_id == 4294967295u32 {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
             let id: u32 = st.next_reg_id;
             st.next_reg_id = id + 1u32;
             SiRegResult { status: SiStatus::Ok, has_reg: true, reg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_block(
     st: @mutable SiState
 ) -> SiRegResult {
-    match st.next_block_id == 4294967295u32 {
+    let outcome: SiRegResult = match st.next_block_id == 4294967295u32 {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
             let id: u32 = st.next_block_id;
             st.next_block_id = id + 1u32;
             SiRegResult { status: SiStatus::Ok, has_reg: true, reg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -332,14 +334,15 @@ machine push_inst(
     insts: @mutable [SiInst],
     inst: SiInst
 ) -> SiStatus {
-    match st.inst_len >= insts.length {
+    let outcome: SiStatus = match st.inst_len >= insts.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
             insts[st.inst_len] = inst;
             st.inst_len = st.inst_len + 1u64;
             SiStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine seal_block(
@@ -350,7 +353,7 @@ machine seal_block(
     when_zero: u32,
     next_open: u32
 ) -> SiStatus {
-    match st.block_len >= blocks.length {
+    let outcome: SiStatus = match st.block_len >= blocks.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
             blocks[st.block_len] = SiBlock {
@@ -366,7 +369,8 @@ machine seal_block(
             st.open_block_start = st.inst_len;
             SiStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_footprint(
@@ -378,7 +382,7 @@ machine push_footprint(
     byte_size: u32,
     role: SiMemoryRole
 ) -> SiStatus {
-    match st.footprint_len >= footprints.length {
+    let outcome: SiStatus = match st.footprint_len >= footprints.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
             footprints[st.footprint_len] = SiFootprint {
@@ -391,7 +395,8 @@ machine push_footprint(
             st.footprint_len = st.footprint_len + 1u64;
             SiStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 machine push_pointer(
@@ -400,14 +405,15 @@ machine push_pointer(
     place: u32,
     pointer_reg: u32
 ) -> SiStatus {
-    match st.pointer_len >= pointers.length {
+    let outcome: SiStatus = match st.pointer_len >= pointers.length {
         true -> SiStatus::CapacityExceeded,
         false -> {
             pointers[st.pointer_len] = SiPlacePointer { place: place, pointer_reg: pointer_reg };
             st.pointer_len = st.pointer_len + 1u64;
             SiStatus::Ok
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -426,7 +432,8 @@ data GateScanState [copy] {
 machine bit_flag_u64(
     bit: u64
 ) -> u64
-    requires bit < 64u64 {
+    requires bit < 64u64
+{
     let m0: u64 = match (bit & 32u64) != 0u64 {
         true -> 4294967296u64,
         false -> 1u64
@@ -447,7 +454,7 @@ machine bit_flag_u64(
         true -> m3 * 4u64,
         false -> m3
     };
-    match (bit & 1u64) != 0u64 {
+    transition (bit & 1u64) != 0u64 {
         true -> m4 * 2u64,
         false -> m4
     }
@@ -472,7 +479,7 @@ machine scan_single_fragment_bit(
         has_envelope: false,
         min_container: 0u64
     };
-    match src_lsb > 63u64 || bit > 63u64 - src_lsb || dst_lsb > 63u64 || bit > 63u64 - dst_lsb || container >(MAX_U64 / 8u64) {
+    let outcome: GateScanState = match src_lsb > 63u64 || bit > 63u64 - src_lsb || dst_lsb > 63u64 || bit > 63u64 - dst_lsb || container >(MAX_U64 / 8u64) {
         true -> bad,
         false -> {
             let source_bit: u64 = src_lsb + bit;
@@ -508,7 +515,8 @@ machine scan_single_fragment_bit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_fragment_bits_loop(
@@ -525,8 +533,9 @@ machine scan_fragment_bits_loop(
 ) -> GateScanState
     requires width <= 64u64
     requires bit <= width
-    terminates by width - bit {
-    match bit >= width {
+    terminates by width - bit
+{
+    let outcome: GateScanState = match bit >= width {
         true ->
             GateScanState {
                 ok: true,
@@ -555,7 +564,8 @@ machine scan_fragment_bits_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_gate_fragments_loop(
@@ -570,7 +580,8 @@ machine scan_gate_fragments_loop(
     requires start <= end
     requires index >= start
     requires index <= end
-    terminates by end - index {
+    terminates by end - index
+{
     let bad: GateScanState = GateScanState {
         ok: false,
         covered: 0u64,
@@ -579,7 +590,7 @@ machine scan_gate_fragments_loop(
         has_envelope: false,
         min_container: 0u64
     };
-    match index >= end {
+    let outcome: GateScanState = match index >= end {
         true -> accumulator,
         false -> {
             let field_value: GateBitFragment = fragments[index];
@@ -617,7 +628,8 @@ machine scan_gate_fragments_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_interrupt_gate_address(
@@ -631,7 +643,7 @@ public machine prepare_interrupt_gate_address(
         gate_byte_offset: 0u32,
         envelope_offset: 0u32
     };
-    match frag_start > fragments.length || frag_len > fragments.length - frag_start {
+    let selected_outcome: GateAddressResult = match frag_start > fragments.length || frag_len > fragments.length - frag_start {
         true -> bad,
         false -> {
             let init: GateScanState = GateScanState {
@@ -664,7 +676,8 @@ public machine prepare_interrupt_gate_address(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // ============================================================================
@@ -678,7 +691,7 @@ machine emit_si_constant(
     value: u64
 ) -> SiRegResult {
     let register: SiRegResult = alloc_reg(st);
-    match si_status_is_ok(register.status) {
+    let outcome: SiRegResult = match si_status_is_ok(register.status) {
         false -> register,
         true -> {
             let keys: SiConstraintKeys = st.keys;
@@ -704,7 +717,8 @@ machine emit_si_constant(
             );
             SiRegResult { status: ps, has_reg: si_status_is_ok(ps), reg: register.reg }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_si_load64(
@@ -719,7 +733,7 @@ machine emit_si_load64(
     role: SiMemoryRole
 ) -> SiRegResult {
     let keys: SiConstraintKeys = st.keys;
-    match !keys.has_load64 || footprint_base > 4294967295u32 - offset {
+    let outcome: SiRegResult = match !keys.has_load64 || footprint_base > 4294967295u32 - offset {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false -> {
             let register: SiRegResult = alloc_reg(st);
@@ -756,7 +770,8 @@ machine emit_si_load64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_si_store64(
@@ -771,7 +786,7 @@ machine emit_si_store64(
     value_reg: u32
 ) -> SiStatus {
     let fs: SiStatus = push_footprint(st, footprints, operation, place, offset, 8u32, role);
-    match si_status_is_ok(fs) {
+    let outcome: SiStatus = match si_status_is_ok(fs) {
         false -> fs,
         true -> {
             let keys: SiConstraintKeys = st.keys;
@@ -796,7 +811,8 @@ machine emit_si_store64(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_require_nonzero_target(
@@ -828,7 +844,7 @@ machine emit_require_nonzero_target(
             provenance_op: operation
         }
     );
-    match si_status_is_ok(cz) {
+    let outcome: SiStatus = match si_status_is_ok(cz) {
         false -> cz,
         true -> {
             let cont: SiRegResult = alloc_block(st);
@@ -837,7 +853,8 @@ machine emit_require_nonzero_target(
                 true -> seal_block(st, blocks, SiTerminatorKind::ConditionalBranch, cont.reg, when_zero_block, cont.reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_require_equal(
@@ -870,7 +887,7 @@ machine emit_require_equal(
             provenance_op: operation
         }
     );
-    match si_status_is_ok(cs) {
+    let outcome: SiStatus = match si_status_is_ok(cs) {
         false -> cs,
         true -> {
             let pred_r: SiRegResult = alloc_reg(st);
@@ -904,7 +921,8 @@ machine emit_require_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_require_token_matches_root_field(
@@ -929,7 +947,7 @@ machine emit_require_token_matches_root_field(
         spec.token_offset,
         SiMemoryRole::ReadPlace
     );
-    match si_status_is_ok(token_val.status) {
+    let outcome: SiRegResult = match si_status_is_ok(token_val.status) {
         false -> token_val,
         true -> {
             let nz_status: SiStatus = match require_nonzero {
@@ -964,7 +982,8 @@ machine emit_require_token_matches_root_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_verify_active_root(
@@ -985,7 +1004,7 @@ machine emit_verify_active_root(
         spec.token_offset,
         SiMemoryRole::ReadPlace
     );
-    match si_status_is_ok(inst_r.status) {
+    let outcome: SiRegResult = match si_status_is_ok(inst_r.status) {
         false -> inst_r,
         true -> {
             let nz_s: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, inst_r.reg, st.trap_block_id);
@@ -1023,7 +1042,8 @@ machine emit_verify_active_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_clear_debt_and_arrival_frame(
@@ -1034,7 +1054,7 @@ machine emit_clear_debt_and_arrival_frame(
     inst_reg: u32
 ) -> SiStatus {
     let zr: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
-    match si_status_is_ok(zr.status) {
+    let outcome: SiStatus = match si_status_is_ok(zr.status) {
         false -> zr.status,
         true -> {
             let w1: SiStatus = emit_si_store64(
@@ -1064,7 +1084,8 @@ machine emit_clear_debt_and_arrival_frame(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_load_nonzero_backing_to_result(
@@ -1088,7 +1109,7 @@ machine emit_load_nonzero_backing_to_result(
         0u32,
         SiMemoryRole::ReadBacking
     );
-    match si_status_is_ok(loaded.status) {
+    let outcome: SiStatus = match si_status_is_ok(loaded.status) {
         false -> loaded.status,
         true -> {
             let nz: SiStatus = emit_require_nonzero_target(st, insts, blocks, spec.operation_id, loaded.reg, st.trap_block_id);
@@ -1097,7 +1118,8 @@ machine emit_load_nonzero_backing_to_result(
                 true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, 0u32, SiMemoryRole::WritePlace, loaded.reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_store_completion_permit_result(
@@ -1126,10 +1148,11 @@ machine emit_store_completion_permit_result(
             emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_INVOCATION, SiMemoryRole::WritePlace, inv_reg),
         false -> second_param
     };
-    match si_status_is_ok(p2) {
+    let outcome: SiStatus = match si_status_is_ok(p2) {
         true -> emit_si_store64(st, insts, footprints, spec.operation_id, spec.result_place, result_ptr_reg, PERMIT_DEBT, SiMemoryRole::WritePlace, debt_reg),
         false -> p2
-    }
+    };
+    outcome
 }
 
 machine emit_static_interrupt_ack_result(
@@ -1145,7 +1168,7 @@ machine emit_static_interrupt_ack_result(
     debt_reg: u32
 ) -> SiStatus {
     let prov_r: SiRegResult = emit_require_token_matches_root_field(st, insts, blocks, footprints, spec, inst_reg, ACK_PROVIDER, ROOT_PROVIDER, false);
-    match si_status_is_ok(prov_r.status) {
+    let outcome: SiStatus = match si_status_is_ok(prov_r.status) {
         false -> prov_r.status,
         true -> {
             let comp_r: SiRegResult = emit_require_token_matches_root_field(
@@ -1164,7 +1187,8 @@ machine emit_static_interrupt_ack_result(
                 true -> emit_static_interrupt_result_slot(st, insts, blocks, footprints, slots, pointers, spec, inst_reg, inv_reg, debt_reg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_static_interrupt_result_slot(
@@ -1192,7 +1216,7 @@ machine emit_static_interrupt_result_slot(
         _ -> false
     };
     let slot_idx: u64 = st.slot_len;
-    match !shape_ok || slot_idx >= slots.length || spec.result_bytes > MAX_U32_U64 || spec.result_alignment > MAX_U32_U64 {
+    let outcome: SiStatus = match !shape_ok || slot_idx >= slots.length || spec.result_bytes > MAX_U32_U64 || spec.result_alignment > MAX_U32_U64 {
         true -> SiStatus::Custody,
         false -> {
             slots[slot_idx] = SiLocalSlot {
@@ -1247,7 +1271,8 @@ machine emit_static_interrupt_result_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_static_interrupt(
@@ -1270,7 +1295,7 @@ public machine emit_static_interrupt(
         spec.result_bytes,
         spec.result_alignment
     );
-    match !plan.valid || !spec.installation_admitted {
+    let outcome: SiStatus = match !plan.valid || !spec.installation_admitted {
         true -> SiStatus::Custody,
         false -> {
             let inst_r: SiRegResult = emit_verify_active_root(st, insts, blocks, footprints, spec);
@@ -1335,7 +1360,8 @@ public machine emit_static_interrupt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1349,7 +1375,7 @@ public machine emit_installation_call(
     spec: InstallationCallSpec
 ) -> SiRegResult {
     let plan: |sifa|::InstallationCallPlan = |sifa|::plan_installation_call(spec.role);
-    match !spec.has_constraint_key || !spec.abi_validated || (plan.is_no_normal && !spec.valid_no_normal_shape) {
+    let outcome: SiRegResult = match !spec.has_constraint_key || !spec.abi_validated || (plan.is_no_normal && !spec.valid_no_normal_shape) {
         true -> SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 },
         false ->
             match plan.appends_boolean_output {
@@ -1418,7 +1444,8 @@ public machine emit_installation_call(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1433,8 +1460,9 @@ machine has_duplicate_boundary_slot_loop(
 ) -> bool8
     requires byte_length <= slots.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let slot: SiLocalSlot = slots[index];
@@ -1443,7 +1471,8 @@ machine has_duplicate_boundary_slot_loop(
                 false -> has_duplicate_boundary_slot_loop(slots, byte_length, index + 1u64, operation)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_admitted_entry_loop(
@@ -1456,8 +1485,9 @@ machine has_duplicate_admitted_entry_loop(
 ) -> bool8
     requires byte_length <= admitted.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let entry: AdmittedGuardEntry = admitted[index];
@@ -1466,7 +1496,8 @@ machine has_duplicate_admitted_entry_loop(
                 false -> has_duplicate_admitted_entry_loop(admitted, byte_length, index + 1u64, application, placement_index, gate_byte_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_gate_fragment_writes_loop(
@@ -1483,8 +1514,9 @@ machine emit_gate_fragment_writes_loop(
 ) -> SiStatus
     requires end <= fragments.length
     requires index <= end
-    terminates by end - index {
-    match index >= end {
+    terminates by end - index
+{
+    let outcome: SiStatus = match index >= end {
         true -> SiStatus::Ok,
         false -> {
             let field_value: GateBitFragment = fragments[index];
@@ -1540,7 +1572,8 @@ machine emit_gate_fragment_writes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data EntriesLoopResult [copy] {
@@ -1560,10 +1593,11 @@ machine emit_single_install_entry(
     admitted: @mutable [AdmittedGuardEntry],
     admitted_len: u64
 ) -> SiRegResult
-    requires admitted_len < admitted.length {
+    requires admitted_len < admitted.length
+{
     let custody_err: SiRegResult = SiRegResult { status: SiStatus::Custody, has_reg: false, reg: 0u32 };
-    match entry.req_psi != spec.installations_psi || !entry.has_table_placements || !entry.entry_plan_matches_expected || (entry.application == spec.anchor_application
-            && !entry.anchor_matches_if_anchor) || entry.frag_start > fragments.length || entry.frag_len > fragments.length - entry.frag_start {
+    let outcome: SiRegResult = match entry.req_psi != spec.installations_psi || !entry.has_table_placements || !entry.entry_plan_matches_expected
+            || (entry.application == spec.anchor_application && !entry.anchor_matches_if_anchor) || entry.frag_start > fragments.length || entry.frag_len > fragments.length - entry.frag_start {
         true -> custody_err,
         false -> {
             let ga: GateAddressResult = prepare_interrupt_gate_address(fragments, entry.frag_start, entry.frag_len, spec.table_byte_size);
@@ -1637,7 +1671,8 @@ machine emit_single_install_entry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_install_entries_loop(
@@ -1657,8 +1692,9 @@ machine emit_install_entries_loop(
     requires count <= entries.length
     requires index <= count
     requires admitted_len <= admitted.length
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: EntriesLoopResult = match index >= count {
         true -> EntriesLoopResult {
                 status: SiStatus::Ok,
                 admitted_count: admitted_len,
@@ -1708,7 +1744,8 @@ machine emit_install_entries_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_installation_control_home(
@@ -1718,7 +1755,7 @@ machine alloc_installation_control_home(
     spec: InstallPreludeSpec
 ) -> SiRegResult {
     let cur_slots: u64 = st.slot_len;
-    match cur_slots >= slots.length {
+    let outcome: SiRegResult = match cur_slots >= slots.length {
         true -> SiRegResult {
                 status: SiStatus::CapacityExceeded,
                 has_reg: false,
@@ -1770,7 +1807,8 @@ machine alloc_installation_control_home(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine finish_installation_prelude(
@@ -1786,7 +1824,8 @@ machine finish_installation_prelude(
     output_reg: u32,
     control_home_reg: u32
 ) -> InstallPreludeResult
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let bad: InstallPreludeResult = InstallPreludeResult {
         status: SiStatus::Custody,
         output_reg: 0u32,
@@ -1796,7 +1835,7 @@ machine finish_installation_prelude(
         admitted_count: 0u64
     };
     let ref_b: SiRegResult = alloc_block(st);
-    match !si_status_is_ok(ref_b.status) {
+    let outcome: InstallPreludeResult = match !si_status_is_ok(ref_b.status) {
         true -> bad,
         false -> {
             let element: EntriesLoopResult = emit_install_entries_loop(
@@ -1845,7 +1884,8 @@ machine finish_installation_prelude(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_interrupt_installation_prelude(
@@ -1860,7 +1900,8 @@ public machine emit_interrupt_installation_prelude(
     fragments: @[GateBitFragment],
     admitted_out: @mutable [AdmittedGuardEntry]
 ) -> InstallPreludeResult
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     let bad: InstallPreludeResult = InstallPreludeResult {
         status: SiStatus::Custody,
         output_reg: 0u32,
@@ -1870,8 +1911,8 @@ public machine emit_interrupt_installation_prelude(
         admitted_count: 0u64
     };
     let roster_ok: bool8 = spec.fatal_entry_count <= entry_count && (entry_count - spec.fatal_entry_count) == spec.ack_entry_count;
-    match !spec.arguments_match_scope || !spec.has_context_anchor || !roster_ok || spec.anchor_application != spec.ack_application || !spec.has_result
-            || !spec.result_is_boolean || spec.anchor_table_bytes != spec.table_byte_size {
+    let outcome: InstallPreludeResult = match !spec.arguments_match_scope || !spec.has_context_anchor || !roster_ok || spec.anchor_application != spec.ack_application
+            || !spec.has_result || !spec.result_is_boolean || spec.anchor_table_bytes != spec.table_byte_size {
         true -> bad,
         false -> {
             let out_r: SiRegResult = emit_si_constant(st, insts, spec.operation_id, 0u64);
@@ -1915,7 +1956,8 @@ public machine emit_interrupt_installation_prelude(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine store_local_const(
@@ -1929,10 +1971,11 @@ machine store_local_const(
     value: u64
 ) -> SiStatus {
     let vr: SiRegResult = emit_si_constant(st, insts, operation, value);
-    match si_status_is_ok(vr.status) {
+    let outcome: SiStatus = match si_status_is_ok(vr.status) {
         false -> vr.status,
         true -> emit_si_store64(st, insts, footprints, operation, anchor_place, home_reg, offset, SiMemoryRole::WriteLocal, vr.reg)
-    }
+    };
+    outcome
 }
 
 public machine emit_interrupt_installation_publish(
@@ -1943,7 +1986,7 @@ public machine emit_interrupt_installation_publish(
     spec: InstallPublishSpec
 ) -> SiStatus {
     let keys: SiConstraintKeys = st.keys;
-    match !keys.has_installed_interrupt_task_commit || !keys.has_installed_interrupt_table_publication {
+    let outcome: SiStatus = match !keys.has_installed_interrupt_task_commit || !keys.has_installed_interrupt_table_publication {
         true -> SiStatus::Custody,
         false -> {
             let s1: SiStatus = store_local_const(st, insts, footprints, spec.operation_id, spec.anchor_place, spec.control_home_reg, ROOT_STATE, 0u64);
@@ -2101,5 +2144,6 @@ public machine emit_interrupt_installation_publish(
                 }
             }
         }
-    }
+    };
+    outcome
 }

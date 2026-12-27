@@ -34,7 +34,7 @@ public data ParameterDomainTypeNode [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -66,8 +66,9 @@ public machine is_plain_qualified_identifier_path(
         segment_length: u32
     ) -> bool8
         requires byte_index <= path_bytes.length
-        terminates by path_bytes.length - byte_index {
-        transition byte_index >= path_bytes.length {
+        terminates by path_bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index >= path_bytes.length {
             true -> {
                 segment_length > 0u32
             },
@@ -80,7 +81,7 @@ public machine is_plain_qualified_identifier_path(
                             false -> false,
                             true -> {
                                 let next_index: u64 = byte_index + 1u64;
-                                transition next_index >= path_bytes.length {
+                                match next_index >= path_bytes.length {
                                     true -> false,
                                     false ->
                                         match path_bytes[next_index] == 58u8 {
@@ -92,7 +93,8 @@ public machine is_plain_qualified_identifier_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -101,7 +103,7 @@ public machine is_plain_qualified_identifier_path(
 public machine classify_invocation_target(
     input: InvocationClassificationInput
 ) -> u32 {
-    match input.is_service_reference {
+    let outcome: u32 = match input.is_service_reference {
         true ->
             match input.service_has_application {
                 true -> INVOCATION_TARGET_APPLIED_SERVICE,
@@ -124,7 +126,8 @@ public machine classify_invocation_target(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Peel Reference, Constrained, and LayoutStorage layers to collect all domain
@@ -145,14 +148,16 @@ public machine collect_parameter_domain_constraints(
         output_domain_symbols: @mutable [u32],
         output_count: u64
     ) -> u64
-        terminates by remaining {
-        transition remaining == 0u64 || offset >= constraint_domain_symbols.length || output_count >= output_domain_symbols.length {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining == 0u64 || offset >= constraint_domain_symbols.length || output_count >= output_domain_symbols.length {
             true -> output_count,
             false -> {
                 output_domain_symbols[output_count] = constraint_domain_symbols[offset];
                 append_constraints(constraint_domain_symbols, offset + 1u64, remaining - 1u64, output_domain_symbols, output_count + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine peel_parameter_type(
@@ -163,9 +168,10 @@ public machine collect_parameter_domain_constraints(
         output_count: u64,
         remaining_steps: u32
     ) -> u64
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         let slot: u64 = current_type_node as u64;
-        transition remaining_steps == 0u32 || slot >= type_nodes.length {
+        let outcome: u64 = match remaining_steps == 0u32 || slot >= type_nodes.length {
             true -> output_count,
             false -> {
                 let node: ParameterDomainTypeNode = type_nodes[slot];
@@ -208,6 +214,7 @@ public machine collect_parameter_domain_constraints(
                     _ -> output_count
                 }
             }
-        }
+        };
+        outcome
     }
 }

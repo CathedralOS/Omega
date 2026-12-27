@@ -43,7 +43,7 @@ public machine affinity_views_match(
     candidate: u16,
     partner: u16
 ) -> bool8 {
-    match candidate == partner {
+    let outcome: bool8 = match candidate == partner {
         true -> true,
         false -> {
             let c64: u64 = candidate as u64;
@@ -57,7 +57,8 @@ public machine affinity_views_match(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matching_cross_class_view_loop(
@@ -67,8 +68,9 @@ machine matching_cross_class_view_loop(
     view: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view {
-    transition view < 64u64 {
+    terminates by 64u64 - view
+{
+    let outcome: u16 = match view < 64u64 {
         false -> VIEW_NONE,
         true -> {
             let bit: u64 = 1u64 << view;
@@ -77,7 +79,8 @@ machine matching_cross_class_view_loop(
                 false -> matching_cross_class_view_loop(views, source, candidate_mask, view + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `placement/preference.rs::matching_cross_class_view` (`#16430`).
@@ -96,8 +99,9 @@ machine pool_has_affinity_match_loop(
     view: u64
 ) -> bool8
     requires view <= 64u64
-    terminates by 64u64 - view {
-    transition view < 64u64 {
+    terminates by 64u64 - view
+{
+    let outcome: bool8 = match view < 64u64 {
         false -> false,
         true -> {
             let bit: u64 = 1u64 <<% view;
@@ -106,7 +110,8 @@ machine pool_has_affinity_match_loop(
                 false -> pool_has_affinity_match_loop(pool, partner_view, views, view + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pool_has_affinity_match(
@@ -132,8 +137,9 @@ machine pick_best_view_loop(
     best_score: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view {
-    transition view < 64u64 {
+    terminates by 64u64 - view
+{
+    let outcome: u16 = match view < 64u64 {
         true -> {
             let bit: u64 = 1u64 << view;
             match (pool & bit) != 0u64 {
@@ -158,7 +164,8 @@ machine pick_best_view_loop(
             }
         },
         false -> best_view
-    }
+    };
+    outcome
 }
 
 public machine pick_best_view(
@@ -189,8 +196,9 @@ machine two_address_view_bonus_loop(
     requires edge_index <= edge_count
     requires bonus <= edge_index * 2u64
     requires edge_count <= 1073741823u64
-    terminates by edge_count - edge_index {
-    transition edge_index < edge_count {
+    terminates by edge_count - edge_index
+{
+    let outcome: u64 = match edge_index < edge_count {
         false -> bonus,
         true -> {
             let edge: TwoAddressPreferenceEdge = edges[edge_index];
@@ -213,7 +221,8 @@ machine two_address_view_bonus_loop(
             };
             two_address_view_bonus_loop(domain_index, candidate_view, homes, edges, edge_count, edge_index + 1u64, bonus + add)
         }
-    }
+    };
+    outcome
 }
 
 machine pick_preferred_view_with_two_address_loop(
@@ -229,8 +238,9 @@ machine pick_preferred_view_with_two_address_loop(
     requires edge_count <= edges.length
     requires edge_count <= 1073741823u64
     requires view <= 64u64
-    terminates by 64u64 - view {
-    transition view < 64u64 {
+    terminates by 64u64 - view
+{
+    let outcome: u16 = match view < 64u64 {
         false -> best_view,
         true -> {
             let bit: u64 = 1u64 << view;
@@ -256,7 +266,8 @@ machine pick_preferred_view_with_two_address_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `preferred_view_mask` selection using `PreparedTwoAddressPreferences`:
@@ -269,6 +280,7 @@ public machine preferred_view_for_two_address_domain(
     edge_count: u64
 ) -> u16
     requires edge_count <= edges.length
-    requires edge_count <= 1073741823u64 {
+    requires edge_count <= 1073741823u64
+{
     pick_preferred_view_with_two_address_loop(domain_index, candidate_mask, homes, edges, edge_count, 0u64, VIEW_NONE, 0u64)
 }

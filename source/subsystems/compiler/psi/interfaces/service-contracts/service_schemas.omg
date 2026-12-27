@@ -18,7 +18,8 @@ machine row_key_lt(
     left: ServiceSchemaRow,
     right: ServiceSchemaRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.declaration < right.declaration || (left.declaration == right.declaration && left.application < right.application)
 }
 
@@ -26,7 +27,8 @@ machine row_key_eq(
     left: ServiceSchemaRow,
     right: ServiceSchemaRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.declaration == right.declaration && left.application == right.application
 }
 
@@ -43,8 +45,9 @@ machine copy_rows_step(
     requires destination_offset <= destination.length
     requires length <= destination.length - destination_offset
     reaches none
-    terminates by length - row_index {
-    transition row_index == length {
+    terminates by length - row_index
+{
+    match row_index == length {
         true -> {},
         false -> {
             let destination_index: u64 = destination_offset + row_index;
@@ -53,7 +56,7 @@ machine copy_rows_step(
             destination[destination_index] = row;
             copy_rows_step(source, row_index + 1u64, length, destination, destination_offset, mark_existing)
         }
-    }
+    };
 }
 
 machine rows_sorted_step(
@@ -63,15 +66,17 @@ machine rows_sorted_step(
 ) -> bool8
     requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match row_key_lt(rows[index], rows[index - 1u64]) {
                 true -> false,
                 false -> rows_sorted_step(rows, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_rows(
@@ -81,9 +86,10 @@ machine sift_down_rows(
 )
     requires heap_len <= rows.length && root < heap_len
     reaches none
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -108,7 +114,7 @@ machine sift_down_rows(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine heapify_rows(
@@ -118,7 +124,8 @@ machine heapify_rows(
 )
     requires byte_length <= rows.length && remaining <= byte_length
     reaches none
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining == 0u64 {
         true -> {},
         false -> {
@@ -126,7 +133,7 @@ machine heapify_rows(
             sift_down_rows(rows, root, byte_length);
             heapify_rows(rows, byte_length, root)
         }
-    }
+    };
 }
 
 machine drain_heap_rows(
@@ -135,7 +142,8 @@ machine drain_heap_rows(
 )
     requires heap_len <= rows.length
     reaches none
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -146,7 +154,7 @@ machine drain_heap_rows(
             sift_down_rows(rows, 0u64, last);
             drain_heap_rows(rows, last)
         }
-    }
+    };
 }
 
 machine heapsort_rows(
@@ -154,14 +162,15 @@ machine heapsort_rows(
     byte_length: u64
 )
     requires byte_length <= rows.length
-    reaches none {
+    reaches none
+{
     match byte_length <= 1u64 || rows_sorted_step(@rows[..], byte_length, 1u64) {
         true -> {},
         false -> {
             heapify_rows(rows, byte_length, byte_length / 2u64);
             drain_heap_rows(rows, byte_length)
         }
-    }
+    };
 }
 
 machine scan_group_end(
@@ -174,16 +183,18 @@ machine scan_group_end(
     requires row_index <= total
     requires total <= rows.length
     reaches none
-    terminates by total - row_index {
-    transition row_index == total {
+    terminates by total - row_index
+{
+    let outcome: u64 = match row_index == total {
         true -> total,
         false -> {
-            transition row_key_eq(rows[start], rows[row_index]) {
+            match row_key_eq(rows[start], rows[row_index]) {
                 false -> row_index,
                 true -> scan_group_end(rows, start, row_index + 1u64, total)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_group_step(
@@ -198,16 +209,17 @@ machine validate_group_step(
     requires end <= rows.length
     requires existing_count <= 2u64
     reaches none
-    terminates by end - row_index {
-    transition existing_count > 1u64 {
+    terminates by end - row_index
+{
+    let outcome: bool8 = match existing_count > 1u64 {
         true -> false,
         false -> {
-            transition row_index == end {
+            match row_index == end {
                 true -> true,
                 false -> {
                     let head: ServiceSchemaRow = rows[start];
                     let current: ServiceSchemaRow = rows[row_index];
-                    transition current.surface_digest != head.surface_digest {
+                    match current.surface_digest != head.surface_digest {
                         true -> false,
                         false -> {
                             let next_existing: u64 = match current.is_existing {
@@ -220,7 +232,8 @@ machine validate_group_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_groups_step(
@@ -234,13 +247,14 @@ machine coalesce_groups_step(
     requires total <= sorted.length
     requires output_len <= output.length
     reaches none
-    terminates by total - start {
-    transition start == total {
+    terminates by total - start
+{
+    let outcome: JoinSchemasSliceResult = match start == total {
         true -> JoinSchemasSliceResult { ok: true, len: output_len },
         false -> {
             let head: ServiceSchemaRow = sorted[start];
             let end: u64 = scan_group_end(sorted, start, start + 1u64, total);
-            transition {
+            match {
                 head.declaration == ABSENT_ID || head.application == ABSENT_ID -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 !(end <= total && start < end && total - end < total - start) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
                 !validate_group_step(sorted, start, start, end, 0u64) -> JoinSchemasSliceResult { ok: false, len: 0u64 },
@@ -251,7 +265,8 @@ machine coalesce_groups_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Caller-owned slice variant of `join_service_schemas` with O(N) sorted fast path
@@ -266,12 +281,13 @@ public machine join_service_schemas_slice(
 ) -> JoinSchemasSliceResult
     requires existing_len <= existing.length
     requires incoming_len <= incoming.length
-    reaches none {
-    transition existing_len <= sorted_scratch.length && incoming_len <= sorted_scratch.length - existing_len {
+    reaches none
+{
+    let outcome: JoinSchemasSliceResult = match existing_len <= sorted_scratch.length && incoming_len <= sorted_scratch.length - existing_len {
         false -> JoinSchemasSliceResult { ok: false, len: 0u64 },
         true -> {
             let total: u64 = existing_len + incoming_len;
-            transition total == 0u64 {
+            match total == 0u64 {
                 true -> JoinSchemasSliceResult { ok: true, len: 0u64 },
                 false -> {
                     copy_rows_step(existing, 0u64, existing_len, sorted_scratch, 0u64, true);
@@ -281,5 +297,6 @@ public machine join_service_schemas_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

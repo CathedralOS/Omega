@@ -50,7 +50,7 @@ machine open_text(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(1024u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(1024u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         },
@@ -63,7 +63,8 @@ machine open_text(
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fail_with(
@@ -91,7 +92,7 @@ machine main()
     let verify_ok: bool8 = blocks? test_deployment_origins_and_drw2_parity();
     let git_ok: bool8 = blocks? test_temporary_git_revision_roundtrip();
     let reachable_ok: bool8 = blocks? test_hosted_capture_reachable_suppliers_and_edges();
-    transition literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && ocreq_ok && location_ok && repo_ok && verify_ok && git_ok
+    match literal_ok && adversarial_ok && observed_ok && scale_ok && space_ok && ocreq_ok && location_ok && repo_ok && verify_ok && git_ok
             && reachable_ok {
         true -> {
             |console|::Console::write_line("construct_tests_cli: all 11 suites passed");
@@ -101,7 +102,7 @@ machine main()
             |stderr_console|::ErrorConsole::write_line("construct_tests_cli: test failure");
             |process_exit|::ProcessExit::exit_process(1)
         }
-    }
+    };
 }
 
 machine build_minimal_v2_packet(
@@ -109,7 +110,7 @@ machine build_minimal_v2_packet(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |wire_v2|::encoder_open() {
+    let outcome: |buffer_lib|::ByteBuffer = match |wire_v2|::encoder_open() {
         |wire_v2|::EncoderOpenResult::Failed -> {
             crash Trap;
         },
@@ -153,7 +154,7 @@ machine build_minimal_v2_packet(
                                                             let out_init: |buffer_lib|::ByteBuffer = open_text("");
                                                             let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@done_enc.packet_buffer.run);
                                                             let pkt_len: u64 = done_enc.packet_buffer.length;
-                                                            transition pkt_len <= pkt_storage.length {
+                                                            match pkt_len <= pkt_storage.length {
                                                                 false -> {
                                                                     |wire_v2|::encoder_close(move done_enc);
                                                                     move out_init
@@ -177,7 +178,8 @@ machine build_minimal_v2_packet(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine test_literal_parser_and_malformed_packets(
@@ -187,7 +189,7 @@ machine test_literal_parser_and_malformed_packets(
     crashes? Trap
     crashes? Abort {
     let sample_construct: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n    ('system', 'source/library/system', 2),\n    ('product', 'source/application', 0),\n)\nCLI_DEPENDENCIES = {\n    'product': ('omega', 'system'),\n    ('product', 'build'): ('omega',),\n}\n";
-    transition |hosted_graph|::hosted_graph_from_construct_py(sample_construct) {
+    let outcome: bool8 = match |hosted_graph|::hosted_graph_from_construct_py(sample_construct) {
         |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("literal_parser failed on sample CLI_PACKAGES/CLI_DEPENDENCIES"),
         |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
             let pkg_count: u64 = |hosted_graph|::hosted_graph_package_count(@graph);
@@ -200,12 +202,13 @@ machine test_literal_parser_and_malformed_packets(
             |hosted_graph|::hosted_graph_close(move graph);
             let parsed_ok: bool8 = pkg_count == 3u64 && prod_edges == 2u64 && build_edges == 1u64 && role_omega == |wire_v2|::ROLE_CORE && role_system == |wire_v2|::ROLE_BUNDLED
                 && role_product == |wire_v2|::ROLE_APPLICATION && product_index == 2i64;
-            transition parsed_ok {
+            match parsed_ok {
                 false -> fail_with("literal_parser graph structure mismatch"),
                 true -> test_malformed_packet_variants()
             }
         }
-    }
+    };
+    outcome
 
     machine test_malformed_packet_variants(
     ) -> bool8
@@ -217,7 +220,7 @@ machine test_literal_parser_and_malformed_packets(
         let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@valid_packet.run);
         let pkt_cap: u64 = pkt_storage.length;
         let pkt_len: u64 = valid_packet.length;
-        transition pkt_len <= pkt_cap {
+        let outcome: bool8 = match pkt_len <= pkt_cap {
             false -> {
                 |buffer_lib|::buffer_close(move valid_packet);
                 fail_with("malformed test: corrupt baseline slice")
@@ -235,7 +238,8 @@ machine test_literal_parser_and_malformed_packets(
                     false -> fail_with("malformed packet mutation check failed")
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_mutated_headers(
@@ -277,7 +281,7 @@ machine test_literal_parser_and_malformed_packets(
         crashes? Trap
         crashes? Abort {
         mutable copy: |buffer_lib|::ByteBuffer = open_text("");
-        match |buffer_lib|::buffer_push_slice(move copy, baseline) {
+        let outcome: bool8 = match |buffer_lib|::buffer_push_slice(move copy, baseline) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 true
@@ -288,7 +292,7 @@ machine test_literal_parser_and_malformed_packets(
                 let storage: @[u8] = |pages|::as_slice::<u8>(@writable.run);
                 let storage_cap: u64 = storage.length;
                 let writable_length: u64 = writable.length;
-                transition wrote && writable_length <= storage_cap {
+                match wrote && writable_length <= storage_cap {
                     false -> {
                         |buffer_lib|::buffer_close(move writable);
                         true
@@ -300,7 +304,8 @@ machine test_literal_parser_and_malformed_packets(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -310,7 +315,7 @@ machine test_scale_ceiling_packet(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
     crashes? Trap
     crashes? Abort {
-    transition |wire_v2|::encoder_open() {
+    let outcome: bool8 = match |wire_v2|::encoder_open() {
         |wire_v2|::EncoderOpenResult::Failed -> fail_with("scale test: failed opening encoder"),
         |wire_v2|::EncoderOpenResult::Ok { encoder } -> {
             let after_pkgs: |wire_v2|::EncoderStepResult = add_many_packages(move encoder, 0u64, 2048u64);
@@ -349,7 +354,8 @@ machine test_scale_ceiling_packet(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine add_many_packages(
         encoder: |wire_v2|::DeploymentEncoder,
@@ -363,17 +369,26 @@ machine test_scale_ceiling_packet(
         terminates by limit - package_index {
         transition package_index == limit {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
+            false -> add_many_packages_advance(move encoder, package_index, limit)
+        }
+
+        machine add_many_packages_advance(encoder: |wire_v2|::DeploymentEncoder, package_index: u64, limit: u64) -> |wire_v2|::EncoderStepResult
+        requires package_index <= limit && limit <= |wire_v2|::MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - package_index
+            requires package_index != limit {
                 let role: u32 = match package_index == 0u64 {
                     true -> |wire_v2|::ROLE_CORE,
                     false -> |wire_v2|::ROLE_PRODUCT
                 };
-                match |wire_v2|::encoder_add_package(move encoder, "pkg", role) {
+                let selected_branch: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_package(move encoder, "pkg", role);
+                transition selected_branch {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
                     |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_packages(move next, package_index + 1u64, limit)
                 }
             }
-        }
     }
 
     machine add_many_edges(
@@ -388,14 +403,23 @@ machine test_scale_ceiling_packet(
         terminates by limit - edge_index {
         transition edge_index == limit {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
+            false -> add_many_edges_advance(move encoder, edge_index, limit)
+        }
+
+        machine add_many_edges_advance(encoder: |wire_v2|::DeploymentEncoder, edge_index: u64, limit: u64) -> |wire_v2|::EncoderStepResult
+        requires edge_index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - edge_index
+            requires edge_index != limit {
                 let requester: u32 = ((edge_index % 2047u64) + 1u64) as u32;
-                match |wire_v2|::encoder_add_edge(move encoder, requester, 0u32, "omega") {
+                let selected_branch: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_edge(move encoder, requester, 0u32, "omega");
+                transition selected_branch {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
                     |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_edges(move next, edge_index + 1u64, limit)
                 }
             }
-        }
     }
 
     machine add_many_units(
@@ -410,14 +434,23 @@ machine test_scale_ceiling_packet(
         terminates by limit - unit_index {
         transition unit_index == limit {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
-            false -> {
+            false -> add_many_units_advance(move encoder, unit_index, limit)
+        }
+
+        machine add_many_units_advance(encoder: |wire_v2|::DeploymentEncoder, unit_index: u64, limit: u64) -> |wire_v2|::EncoderStepResult
+        requires unit_index <= limit
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - unit_index
+            requires unit_index != limit {
                 let owner: u32 = (unit_index % 2048u64) as u32;
-                match |wire_v2|::encoder_add_unit(move encoder, owner, "machine entry_start() {}\n", "u.omg") {
+                let selected_branch: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_unit(move encoder, owner, "machine entry_start() {}\n", "u.omg");
+                transition selected_branch {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
                     |wire_v2|::EncoderStepResult::Ok { encoder as next } -> add_many_units(move next, unit_index + 1u64, limit)
                 }
             }
-        }
     }
 
     machine add_many_builds(
@@ -433,15 +466,33 @@ machine test_scale_ceiling_packet(
         transition package_index == limit {
             true -> |wire_v2|::EncoderStepResult::Ok { encoder: move encoder },
             false ->
-                match |wire_v2|::encoder_add_build_source(move encoder, package_index as u32, "build.omg", "machine build(plan: @mutable BuildPlan) {}\n") {
+                add_many_builds_advance(move encoder, package_index, limit)
+        }
+
+        machine add_many_builds_advance(encoder: |wire_v2|::DeploymentEncoder, package_index: u64, limit: u64) -> |wire_v2|::EncoderStepResult
+        requires package_index <= limit && limit <= |wire_v2|::MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - package_index
+            requires package_index != limit { let selected_branch: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_build_source(move encoder, package_index as u32, "build.omg", "machine build(plan: @mutable BuildPlan) {}\n");
+            transition selected_branch {
                     |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
                     |wire_v2|::EncoderStepResult::Ok { encoder as with_source } ->
-                        match |wire_v2|::encoder_add_build_entry(move with_source, package_index as u32, package_index as u32) {
+                        add_many_builds_step_2(package_index, limit, move with_source)
+                }
+
+            machine add_many_builds_step_2(package_index: u64, limit: u64, with_source: |wire_v2|::DeploymentEncoder) -> |wire_v2|::EncoderStepResult
+        requires package_index <= limit && limit <= |wire_v2|::MAX_WIRE_WORD
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by limit - package_index
+            requires package_index != limit { let selected_branch: |wire_v2|::EncoderStepResult = |wire_v2|::encoder_add_build_entry(move with_source, package_index as u32, package_index as u32);
+            transition selected_branch {
                             |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> |wire_v2|::EncoderStepResult::Failed { encoder: move bad },
                             |wire_v2|::EncoderStepResult::Ok { encoder as with_entry } -> add_many_builds(move with_entry, package_index + 1u64, limit)
-                        }
-                }
-        }
+                        } } }
     }
 
     machine finish_scale_check(
@@ -450,7 +501,7 @@ machine test_scale_ceiling_packet(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition |wire_v2|::encoder_set_entry(move encoder, 0u32, "entry_start") {
+        let outcome: bool8 = match |wire_v2|::encoder_set_entry(move encoder, 0u32, "entry_start") {
             |wire_v2|::EncoderStepResult::Failed { encoder as bad } -> {
                 |wire_v2|::encoder_close(move bad);
                 fail_with("scale test: failed setting entry")
@@ -464,7 +515,7 @@ machine test_scale_ceiling_packet(
                     |wire_v2|::EncoderStepResult::Ok { encoder as finished } -> {
                         let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@finished.packet_buffer.run);
                         let pkt_len: u64 = finished.packet_buffer.length;
-                        transition pkt_len <= pkt_storage.length {
+                        match pkt_len <= pkt_storage.length {
                             false -> {
                                 |wire_v2|::encoder_close(move finished);
                                 fail_with("scale test: packet buffer length out of bounds")
@@ -482,7 +533,8 @@ machine test_scale_ceiling_packet(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -494,7 +546,7 @@ machine test_repository_capture_and_verify(
     crashes? Trap
     crashes? Abort {
     let root_init: |buffer_lib|::ByteBuffer = open_text("");
-    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+    let outcome: bool8 = match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
         |source_lib|::RootOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             fail_with("repo test: cannot locate repo root")
@@ -502,7 +554,7 @@ machine test_repository_capture_and_verify(
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
             let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
             let root_len: u64 = root_buffer.length;
-            transition root_len <= root_storage.length {
+            match root_len <= root_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move root_buffer);
                     false
@@ -514,7 +566,8 @@ machine test_repository_capture_and_verify(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_repo_root(
         repo_root: @[u8]
@@ -524,7 +577,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
+        let outcome: bool8 = match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("repo test: failed loading hosted package graph"),
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph as active_graph } ->
                 match blocks? |git_ops|::hosted_imports_read(repo_root, "", false) {
@@ -535,7 +588,7 @@ machine test_repository_capture_and_verify(
                     |git_ops|::BytesOutcome::Ok { bytes as imports_buffer } -> {
                         let imp_storage: @[u8] = |pages|::as_slice::<u8>(@imports_buffer.run);
                         let imp_len: u64 = imports_buffer.length;
-                        transition imp_len <= imp_storage.length {
+                        match imp_len <= imp_storage.length {
                             false -> {
                                 |buffer_lib|::buffer_close(move imports_buffer);
                                 |hosted_graph|::hosted_graph_close(move active_graph);
@@ -550,7 +603,8 @@ machine test_repository_capture_and_verify(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine capture_and_verify_omega(
@@ -563,7 +617,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |capture_lib|::capture_deployment_packet(
+        let outcome: bool8 = match blocks? |capture_lib|::capture_deployment_packet(
                 repo_root,
                 "",
                 active_graph,
@@ -584,7 +638,7 @@ machine test_repository_capture_and_verify(
                 |buffer_lib|::buffer_close(move unused);
                 let pkt_storage: @[u8] = |pages|::as_slice::<u8>(@packet.run);
                 let pkt_len: u64 = packet.length;
-                transition pkt_len <= pkt_storage.length {
+                match pkt_len <= pkt_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move packet);
                         false
@@ -623,7 +677,8 @@ machine test_repository_capture_and_verify(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_omega_units_and_installed_core(
@@ -704,7 +759,7 @@ machine test_repository_capture_and_verify(
         reaches none {
         let entry_idx: u64 = view.entry_unit as u64;
         let row_offset: u64 = view.unit_offset +| (entry_idx *| |wire_v2|::UNIT_ROW_BYTES);
-        transition entry_idx < view.unit_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
+        let outcome: bool8 = match entry_idx < view.unit_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
             false -> false,
             true -> {
                 let owner: u32 = |buffer_lib|::read_u32_le(pkt_slice, row_offset);
@@ -714,7 +769,7 @@ machine test_repository_capture_and_verify(
                 let abs_path_end: u64 = view.arena_offset +| path_end;
                 let e_start: u64 = view.arena_offset +| (view.entry_start as u64);
                 let e_end: u64 = view.arena_offset +| (view.entry_end as u64);
-                transition owner == 0u32 && path_start < path_end && path_end <= view.arena_length && abs_path_start <= abs_path_end && abs_path_end <= pkt_slice.length
+                match owner == 0u32 && path_start < path_end && path_end <= view.arena_length && abs_path_start <= abs_path_end && abs_path_end <= pkt_slice.length
                         && (view.entry_start as u64) <= (view.entry_end as u64) && (view.entry_end as u64) <= view.arena_length && e_start <= e_end
                         && e_end <= pkt_slice.length {
                     false -> false,
@@ -725,7 +780,8 @@ machine test_repository_capture_and_verify(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine packet_contains_build_unit(
@@ -741,11 +797,26 @@ machine test_repository_capture_and_verify(
         terminates by build_count - build_index {
         transition build_index == build_count {
             true -> false,
-            false -> {
+            false -> packet_contains_build_unit_advance(pkt_slice, view, expected_supplier, target_path, build_index, build_count)
+        }
+
+        machine packet_contains_build_unit_advance(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_supplier: u32, target_path: @[u8], build_index: u64, build_count: u64) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count {
                 let row_offset: u64 = view.build_source_offset +| (build_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
                 transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                     false -> false,
-                    true -> {
+                    true -> packet_contains_build_unit_step_2(pkt_slice, view, expected_supplier, target_path, build_index, build_count, row_offset)
+                }
+
+                machine packet_contains_build_unit_step_2(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_supplier: u32, target_path: @[u8], build_index: u64, build_count: u64, row_offset: u64) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                         let supplier: u32 = |buffer_lib|::read_u32_le(pkt_slice, row_offset);
                         let path_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 12u64) as u64;
                         let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
@@ -754,15 +825,22 @@ machine test_repository_capture_and_verify(
                         transition path_start < path_end && path_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length {
                             false -> false,
                             true ->
-                                match supplier == expected_supplier && |buffer_lib|::bytes_equal(@pkt_slice[abs_start..abs_end], target_path) {
+                                packet_contains_build_unit_step_3(pkt_slice, view, expected_supplier, target_path, build_index, build_count, row_offset, abs_end, abs_start, path_end, path_start, supplier)
+                        }
+
+                        machine packet_contains_build_unit_step_3(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_supplier: u32, target_path: @[u8], build_index: u64, build_count: u64, row_offset: u64, abs_end: u64, abs_start: u64, path_end: u64, path_start: u64, supplier: u32) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64
+                            requires path_start < path_end && path_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length { let selected_branch: bool8 = supplier == expected_supplier && |buffer_lib|::bytes_equal(@pkt_slice[abs_start..abs_end], target_path);
+                            transition selected_branch {
                                     true -> true,
                                     false -> packet_contains_build_unit(pkt_slice, view, expected_supplier, target_path, build_index + 1u64, build_count)
-                                }
-                        }
+                                } }
                     }
-                }
             }
-        }
     }
 
     machine packet_contains_unit(
@@ -777,11 +855,26 @@ machine test_repository_capture_and_verify(
         terminates by unit_count - unit_index {
         transition unit_index == unit_count {
             true -> false,
-            false -> {
+            false -> packet_contains_unit_advance(pkt_slice, view, target_path, unit_index, unit_count)
+        }
+
+        machine packet_contains_unit_advance(pkt_slice: @[u8], view: |verify_lib|::PacketView, target_path: @[u8], unit_index: u64, unit_count: u64) -> bool8
+        requires unit_index <= unit_count
+        reaches none
+        terminates by unit_count - unit_index
+            requires unit_index != unit_count {
                 let row_offset: u64 = view.unit_offset +| (unit_index *| |wire_v2|::UNIT_ROW_BYTES);
                 transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                     false -> false,
-                    true -> {
+                    true -> packet_contains_unit_step_2(pkt_slice, view, target_path, unit_index, unit_count, row_offset)
+                }
+
+                machine packet_contains_unit_step_2(pkt_slice: @[u8], view: |verify_lib|::PacketView, target_path: @[u8], unit_index: u64, unit_count: u64, row_offset: u64) -> bool8
+        requires unit_index <= unit_count
+        reaches none
+        terminates by unit_count - unit_index
+            requires unit_index != unit_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                         let path_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 12u64) as u64;
                         let path_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 16u64) as u64;
                         let abs_start: u64 = view.arena_offset +| path_start;
@@ -789,15 +882,22 @@ machine test_repository_capture_and_verify(
                         transition path_start < path_end && path_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length {
                             false -> false,
                             true ->
-                                match |buffer_lib|::bytes_equal(@pkt_slice[abs_start..abs_end], target_path) {
+                                packet_contains_unit_step_3(pkt_slice, view, target_path, unit_index, unit_count, row_offset, abs_end, abs_start, path_end, path_start)
+                        }
+
+                        machine packet_contains_unit_step_3(pkt_slice: @[u8], view: |verify_lib|::PacketView, target_path: @[u8], unit_index: u64, unit_count: u64, row_offset: u64, abs_end: u64, abs_start: u64, path_end: u64, path_start: u64) -> bool8
+        requires unit_index <= unit_count
+        reaches none
+        terminates by unit_count - unit_index
+            requires unit_index != unit_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64
+                            requires path_start < path_end && path_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length { let selected_branch: bool8 = |buffer_lib|::bytes_equal(@pkt_slice[abs_start..abs_end], target_path);
+                            transition selected_branch {
                                     true -> true,
                                     false -> packet_contains_unit(pkt_slice, view, target_path, unit_index + 1u64, unit_count)
-                                }
-                        }
+                                } }
                     }
-                }
             }
-        }
     }
 
     machine check_installed_core_pins(
@@ -811,7 +911,7 @@ machine test_repository_capture_and_verify(
         crashes? Trap
         crashes? Abort {
         let path_init: |buffer_lib|::ByteBuffer = open_text("");
-        match |source_lib|::join_path(repo_root, "source/application/execution/alpha_entry/installed_core.omg", move path_init) {
+        let selected_outcome: bool8 = match |source_lib|::join_path(repo_root, "source/application/execution/alpha_entry/installed_core.omg", move path_init) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 fail_with("installed_core check: join_path failed")
@@ -835,7 +935,8 @@ machine test_repository_capture_and_verify(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine read_installed_core_file(
@@ -847,10 +948,11 @@ machine test_repository_capture_and_verify(
         crashes? Trap
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-        transition path_buffer.length <= storage.length {
+        let outcome: |source_lib|::ReadFileOutcome = match path_buffer.length <= storage.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
             true -> blocks? read_sized_file(@storage[0..path_buffer.length])
-        }
+        };
+        outcome
     }
 
     machine read_sized_file(
@@ -861,7 +963,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |byte_obs|::no_nul(file_path) {
+        let outcome: |source_lib|::ReadFileOutcome = match |byte_obs|::no_nul(file_path) {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: open_text("") },
             true ->
                 match blocks? |filesystem|::Filesystem::metadata_path(file_path as + |filesystem_paths|::Path) {
@@ -878,7 +980,8 @@ machine test_repository_capture_and_verify(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_pins_default_build(
@@ -888,7 +991,7 @@ machine test_repository_capture_and_verify(
     ) -> bool8
         reaches |process_auth|::StandardError {
         let storage: @[u8] = |pages|::as_slice::<u8>(@pins_buffer.run);
-        transition pins_buffer.length <= storage.length {
+        let outcome: bool8 = match pins_buffer.length <= storage.length {
             false -> fail_with("installed_core check: pins_buffer length exceeds storage"),
             true -> {
                 let pins_slice: @[u8] = @storage[0..pins_buffer.length];
@@ -903,7 +1006,8 @@ machine test_repository_capture_and_verify(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compare_pins_snapshot(
@@ -916,7 +1020,7 @@ machine test_repository_capture_and_verify(
         crashes? Trap
         crashes? Abort {
         let storage: @[u8] = |pages|::as_slice::<u8>(@pins_buffer.run);
-        transition pins_buffer.length <= storage.length {
+        let outcome: bool8 = match pins_buffer.length <= storage.length {
             false -> fail_with("installed_core check: pins_buffer length exceeds storage"),
             true -> {
                 let pins_slice: @[u8] = @storage[0..pins_buffer.length];
@@ -938,7 +1042,8 @@ machine test_repository_capture_and_verify(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_core_snapshot_identity(
@@ -950,7 +1055,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |inventory_lib|::collect_package_sources(repo_root, "", false, "source/library/core", "") {
+        let outcome: bool8 = match blocks? |inventory_lib|::collect_package_sources(repo_root, "", false, "source/library/core", "") {
             |git_ops|::CollectedSourcesOutcome::Failed -> false,
             |git_ops|::CollectedSourcesOutcome::Ok { paths_arena, contents_arena, source_rows } -> {
                 let initial_rows_capacity: u64 = (source_rows.length *| 2u64) +| 4096u64;
@@ -978,7 +1083,8 @@ machine test_repository_capture_and_verify(
                 |buffer_lib|::buffer_close(move source_rows);
                 hash_ok
             }
-        }
+        };
+        outcome
     }
 
     machine push_snapshot_row(
@@ -992,7 +1098,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_u64_le(move target, path_start) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_u64_le(move target, path_start) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as after_path_start } ->
                 match |buffer_lib|::buffer_push_u64_le(move after_path_start, path_end) {
@@ -1008,7 +1114,8 @@ machine test_repository_capture_and_verify(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine expand_snapshot_entries(
@@ -1024,13 +1131,32 @@ machine test_repository_capture_and_verify(
         terminates by source_rows.length - row_offset {
         transition source_rows.length >= 40u64 && row_offset <= source_rows.length - 40u64 {
             false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move entries },
-            true -> {
+            true -> expand_snapshot_entries_advance(paths_arena, source_rows, row_offset, move entries)
+        }
+
+        machine expand_snapshot_entries_advance(paths_arena: @|buffer_lib|::ByteBuffer, source_rows: @|buffer_lib|::ByteBuffer, row_offset: u64, entries: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
+        requires row_offset <= source_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_rows.length - row_offset
+            requires source_rows.length >= 40u64 && row_offset <= source_rows.length - 40u64 {
                 let next_offset: u64 = row_offset + 40u64;
                 let rows_storage: @[u8] = |pages|::as_slice::<u8>(@source_rows.run);
                 let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
                 transition source_rows.length <= rows_storage.length && paths_arena.length <= paths_storage.length && row_offset <= source_rows.length - 32u64 {
                     false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move entries },
-                    true -> {
+                    true -> expand_snapshot_entries_step_2(paths_arena, source_rows, row_offset, move entries, paths_storage, rows_storage, next_offset)
+                }
+
+                machine expand_snapshot_entries_step_2(paths_arena: @|buffer_lib|::ByteBuffer, source_rows: @|buffer_lib|::ByteBuffer, row_offset: u64, entries: |buffer_lib|::ByteBuffer, paths_storage: @[u8], rows_storage: @[u8], next_offset: u64) -> |buffer_lib|::BufferGrowOutcome
+        requires row_offset <= source_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_rows.length - row_offset
+            requires source_rows.length >= 40u64 && row_offset <= source_rows.length - 40u64
+                    requires source_rows.length <= rows_storage.length && paths_arena.length <= paths_storage.length && row_offset <= source_rows.length - 32u64 {
                         let rows_slice: @[u8] = @rows_storage[0..source_rows.length];
                         let paths_slice: @[u8] = @paths_storage[0..paths_arena.length];
                         let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
@@ -1040,21 +1166,41 @@ machine test_repository_capture_and_verify(
                         transition path_start < path_end && path_end <= paths_slice.length && data_start <= data_end {
                             false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move entries },
                             true ->
-                                match push_snapshot_row(move entries, path_start, path_end, 0u64, data_start, data_end) {
+                                expand_snapshot_entries_step_3(paths_arena, source_rows, row_offset, move entries, paths_storage, rows_storage, next_offset, data_end, data_start, path_end, path_start, paths_slice)
+                        }
+
+                        machine expand_snapshot_entries_step_3(paths_arena: @|buffer_lib|::ByteBuffer, source_rows: @|buffer_lib|::ByteBuffer, row_offset: u64, entries: |buffer_lib|::ByteBuffer, paths_storage: @[u8], rows_storage: @[u8], next_offset: u64, data_end: u64, data_start: u64, path_end: u64, path_start: u64, paths_slice: @[u8]) -> |buffer_lib|::BufferGrowOutcome
+        requires row_offset <= source_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_rows.length - row_offset
+            requires source_rows.length >= 40u64 && row_offset <= source_rows.length - 40u64
+                    requires source_rows.length <= rows_storage.length && paths_arena.length <= paths_storage.length && row_offset <= source_rows.length - 32u64
+                            requires path_start < path_end && path_end <= paths_slice.length && data_start <= data_end { let selected_branch: |buffer_lib|::BufferGrowOutcome = push_snapshot_row(move entries, path_start, path_end, 0u64, data_start, data_end);
+                            transition selected_branch {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as after_file } ->
-                                        match push_parent_directories(paths_slice, path_start, path_start, path_end, move after_file) {
+                                        expand_snapshot_entries_step_4(paths_arena, source_rows, row_offset, paths_storage, rows_storage, next_offset, data_end, data_start, path_end, path_start, paths_slice, move after_file)
+                                }
+
+                            machine expand_snapshot_entries_step_4(paths_arena: @|buffer_lib|::ByteBuffer, source_rows: @|buffer_lib|::ByteBuffer, row_offset: u64, paths_storage: @[u8], rows_storage: @[u8], next_offset: u64, data_end: u64, data_start: u64, path_end: u64, path_start: u64, paths_slice: @[u8], after_file: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
+        requires row_offset <= source_rows.length
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+        terminates by source_rows.length - row_offset
+            requires source_rows.length >= 40u64 && row_offset <= source_rows.length - 40u64
+                    requires source_rows.length <= rows_storage.length && paths_arena.length <= paths_storage.length && row_offset <= source_rows.length - 32u64
+                            requires path_start < path_end && path_end <= paths_slice.length && data_start <= data_end { let selected_branch: |buffer_lib|::BufferGrowOutcome = push_parent_directories(paths_slice, path_start, path_start, path_end, move after_file);
+                            transition selected_branch {
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as after_dirs } ->
                                                 expand_snapshot_entries(paths_arena, source_rows, next_offset, move after_dirs)
-                                        }
-                                }
-                        }
+                                        } } }
                     }
-                }
             }
-        }
 
         machine push_parent_directories(
             paths_slice: @[u8],
@@ -1071,16 +1217,34 @@ machine test_repository_capture_and_verify(
             transition scan_cursor == path_end {
                 true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move entries },
                 false ->
-                    match paths_slice[scan_cursor] == 47u8 && scan_cursor > path_start {
+                    push_parent_directories_advance(paths_slice, path_start, scan_cursor, path_end, move entries)
+            }
+
+            machine push_parent_directories_advance(paths_slice: @[u8], path_start: u64, scan_cursor: u64, path_end: u64, entries: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
+            requires path_start <= scan_cursor && scan_cursor <= path_end && path_end <= paths_slice.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by path_end - scan_cursor
+                requires scan_cursor != path_end { transition paths_slice[scan_cursor] == 47u8 && scan_cursor > path_start {
                         false -> push_parent_directories(paths_slice, path_start, scan_cursor + 1u64, path_end, move entries),
                         true ->
-                            match push_snapshot_row(move entries, path_start, scan_cursor, 1u64, 0u64, 0u64) {
+                            push_parent_directories_step_2(paths_slice, path_start, scan_cursor, path_end, move entries)
+                    }
+
+                machine push_parent_directories_step_2(paths_slice: @[u8], path_start: u64, scan_cursor: u64, path_end: u64, entries: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
+            requires path_start <= scan_cursor && scan_cursor <= path_end && path_end <= paths_slice.length
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by path_end - scan_cursor
+                requires scan_cursor != path_end
+                    requires paths_slice[scan_cursor] == 47u8 && scan_cursor > path_start { let selected_branch: |buffer_lib|::BufferGrowOutcome = push_snapshot_row(move entries, path_start, scan_cursor, 1u64, 0u64, 0u64);
+                    transition selected_branch {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as ready } ->
                                     push_parent_directories(paths_slice, path_start, scan_cursor + 1u64, path_end, move ready)
-                            }
-                    }
-            }
+                            } } }
         }
     }
 
@@ -1090,10 +1254,10 @@ machine test_repository_capture_and_verify(
     ) -> bool8
         reaches none {
         let total_bytes: u64 = entries.length;
-        transition (total_bytes % 40u64) == 0u64 {
+        let outcome: bool8 = match (total_bytes % 40u64) == 0u64 {
             false -> false,
             true -> {
-                transition total_bytes >= 80u64 {
+                match total_bytes >= 80u64 {
                     false -> true,
                     true -> {
                         sort_step(entries, paths_arena, total_bytes, 40u64);
@@ -1101,7 +1265,8 @@ machine test_repository_capture_and_verify(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine sort_step(
             entries: @mutable |buffer_lib|::ByteBuffer,
@@ -1114,11 +1279,17 @@ machine test_repository_capture_and_verify(
             terminates by total_bytes - candidate_offset {
             transition candidate_offset <= total_bytes - 40u64 {
                 false -> {},
-                true -> {
+                true -> sort_step_advance(entries, paths_arena, total_bytes, candidate_offset)
+            }
+
+            machine sort_step_advance(entries: @mutable |buffer_lib|::ByteBuffer, paths_arena: @|buffer_lib|::ByteBuffer, total_bytes: u64, candidate_offset: u64)
+            requires candidate_offset <= total_bytes && total_bytes >= 40u64
+            reaches none
+            terminates by total_bytes - candidate_offset
+                requires candidate_offset <= total_bytes - 40u64 {
                     sift_backward(entries, paths_arena, candidate_offset);
                     sort_step(entries, paths_arena, total_bytes, candidate_offset + 40u64)
                 }
-            }
         }
 
         machine sift_backward(
@@ -1130,18 +1301,29 @@ machine test_repository_capture_and_verify(
             terminates by current_offset {
             transition current_offset >= 40u64 {
                 false -> {},
-                true -> {
+                true -> sift_backward_advance(entries, paths_arena, current_offset)
+            }
+
+            machine sift_backward_advance(entries: @mutable |buffer_lib|::ByteBuffer, paths_arena: @|buffer_lib|::ByteBuffer, current_offset: u64)
+            reaches none
+            terminates by current_offset
+                requires current_offset >= 40u64 {
                     let previous_offset: u64 = current_offset - 40u64;
                     let row_comparison: i32 = compare_two_rows(entries, paths_arena, previous_offset, current_offset);
                     transition row_comparison > 0i32 {
                         false -> {},
-                        true -> {
+                        true -> sift_backward_step_2(entries, paths_arena, current_offset, row_comparison, previous_offset)
+                    }
+
+                    machine sift_backward_step_2(entries: @mutable |buffer_lib|::ByteBuffer, paths_arena: @|buffer_lib|::ByteBuffer, current_offset: u64, row_comparison: i32, previous_offset: u64)
+            reaches none
+            terminates by current_offset
+                requires current_offset >= 40u64
+                        requires row_comparison > 0i32 {
                             swap_row_bytes(entries, previous_offset, current_offset);
                             sift_backward(entries, paths_arena, previous_offset)
                         }
-                    }
                 }
-            }
         }
 
         machine compare_two_rows(
@@ -1153,7 +1335,7 @@ machine test_repository_capture_and_verify(
             reaches none {
             let rows_storage: @[u8] = |pages|::as_slice::<u8>(@entries.run);
             let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
-            transition entries.length <= rows_storage.length && paths_arena.length <= paths_storage.length && entries.length >= 40u64 && left_offset <= entries.length - 40u64
+            let outcome: i32 = match entries.length <= rows_storage.length && paths_arena.length <= paths_storage.length && entries.length >= 40u64 && left_offset <= entries.length - 40u64
                     && right_offset <= entries.length - 40u64 {
                 false -> 0i32,
                 true -> {
@@ -1163,11 +1345,11 @@ machine test_repository_capture_and_verify(
                     let left_end: u64 = |buffer_lib|::read_u64_le(rows_slice, left_offset + 8u64);
                     let right_start: u64 = |buffer_lib|::read_u64_le(rows_slice, right_offset);
                     let right_end: u64 = |buffer_lib|::read_u64_le(rows_slice, right_offset + 8u64);
-                    transition left_start <= left_end && left_end <= paths_slice.length && right_start <= right_end && right_end <= paths_slice.length {
+                    match left_start <= left_end && left_end <= paths_slice.length && right_start <= right_end && right_end <= paths_slice.length {
                         false -> 0i32,
                         true -> {
                             let path_comparison: i32 = |buffer_lib|::bytes_compare(@paths_slice[left_start..left_end], @paths_slice[right_start..right_end]);
-                            transition path_comparison != 0i32 {
+                            match path_comparison != 0i32 {
                                 true -> path_comparison,
                                 false -> {
                                     let left_kind: u64 = |buffer_lib|::read_u64_le(rows_slice, left_offset + 16u64);
@@ -1185,7 +1367,8 @@ machine test_repository_capture_and_verify(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine swap_row_bytes(
@@ -1209,20 +1392,33 @@ machine test_repository_capture_and_verify(
             terminates by 40u64 - byte_index {
             transition byte_index == 40u64 {
                 true -> {},
-                false -> {
+                false -> swap_40_bytes_advance(rows_storage, left_offset, right_offset, byte_index)
+            }
+
+            machine swap_40_bytes_advance(rows_storage: @mutable [u8], left_offset: u64, right_offset: u64, byte_index: u64)
+            requires byte_index <= 40u64
+            reaches none
+            terminates by 40u64 - byte_index
+                requires byte_index != 40u64 {
                     let left_slot: u64 = left_offset +| byte_index;
                     let right_slot: u64 = right_offset +| byte_index;
                     transition left_slot < rows_storage.length && right_slot < rows_storage.length {
                         false -> {},
-                        true -> {
+                        true -> swap_40_bytes_step_2(rows_storage, left_offset, right_offset, byte_index, right_slot, left_slot)
+                    }
+
+                    machine swap_40_bytes_step_2(rows_storage: @mutable [u8], left_offset: u64, right_offset: u64, byte_index: u64, right_slot: u64, left_slot: u64)
+            requires byte_index <= 40u64
+            reaches none
+            terminates by 40u64 - byte_index
+                requires byte_index != 40u64
+                        requires left_slot < rows_storage.length && right_slot < rows_storage.length {
                             let saved_byte: u8 = rows_storage[left_slot];
                             rows_storage[left_slot] = rows_storage[right_slot];
                             rows_storage[right_slot] = saved_byte;
                             swap_40_bytes(rows_storage, left_offset, right_offset, byte_index + 1u64)
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -1236,7 +1432,7 @@ machine test_repository_capture_and_verify(
         let entries_storage: @[u8] = |pages|::as_slice::<u8>(@entries.run);
         let paths_storage: @[u8] = |pages|::as_slice::<u8>(@paths_arena.run);
         let contents_storage: @[u8] = |pages|::as_slice::<u8>(@contents_arena.run);
-        transition entries.length <= entries_storage.length && paths_arena.length <= paths_storage.length && contents_arena.length <= contents_storage.length {
+        let outcome: bool8 = match entries.length <= entries_storage.length && paths_arena.length <= paths_storage.length && contents_arena.length <= contents_storage.length {
             false -> false,
             true -> {
                 mutable stream: |sha256_stream|::Sha256Stream = |sha256_stream|::sha256_stream_open();
@@ -1254,7 +1450,8 @@ machine test_repository_capture_and_verify(
                 copy_digest_bytes(out_digest, @stream.out32, 0u64);
                 streamed_ok
             }
-        }
+        };
+        outcome
 
         machine copy_digest_bytes(
             target: @mutable [u8; 32],
@@ -1266,11 +1463,17 @@ machine test_repository_capture_and_verify(
             terminates by 32u64 - slot_index {
             transition slot_index == 32u64 {
                 true -> {},
-                false -> {
+                false -> copy_digest_bytes_advance(target, source, slot_index)
+            }
+
+            machine copy_digest_bytes_advance(target: @mutable [u8; 32], source: @[u8; 32], slot_index: u64)
+            requires slot_index <= 32u64
+            reaches none
+            terminates by 32u64 - slot_index
+                requires slot_index != 32u64 {
                     target [slot_index] = source[slot_index];
                     copy_digest_bytes(target, source, slot_index + 1u64)
                 }
-            }
         }
 
         machine stream_rows(
@@ -1288,7 +1491,14 @@ machine test_repository_capture_and_verify(
             terminates by rows_slice.length - row_offset {
             transition rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64 {
                 false -> row_offset == rows_slice.length,
-                true -> {
+                true -> stream_rows_advance(rows_slice, paths_slice, contents_slice, row_offset, has_previous, previous_start, previous_end, stream)
+            }
+
+            machine stream_rows_advance(rows_slice: @[u8], paths_slice: @[u8], contents_slice: @[u8], row_offset: u64, has_previous: bool8, previous_start: u64, previous_end: u64, stream: @mutable |sha256_stream|::Sha256Stream) -> bool8
+            requires row_offset <= rows_slice.length
+            reaches none
+            terminates by rows_slice.length - row_offset
+                requires rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64 {
                     let next_offset: u64 = row_offset + 40u64;
                     let path_start: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset);
                     let path_end: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 8u64);
@@ -1297,7 +1507,15 @@ machine test_repository_capture_and_verify(
                     let data_end: u64 = |buffer_lib|::read_u64_le(rows_slice, row_offset + 32u64);
                     transition path_start < path_end && path_end <= paths_slice.length && data_start <= data_end && data_end <= contents_slice.length {
                         false -> false,
-                        true -> {
+                        true -> stream_rows_step_2(rows_slice, paths_slice, contents_slice, row_offset, has_previous, previous_start, previous_end, stream, data_end, data_start, is_directory, path_end, path_start, next_offset)
+                    }
+
+                    machine stream_rows_step_2(rows_slice: @[u8], paths_slice: @[u8], contents_slice: @[u8], row_offset: u64, has_previous: bool8, previous_start: u64, previous_end: u64, stream: @mutable |sha256_stream|::Sha256Stream, data_end: u64, data_start: u64, is_directory: u64, path_end: u64, path_start: u64, next_offset: u64) -> bool8
+            requires row_offset <= rows_slice.length
+            reaches none
+            terminates by rows_slice.length - row_offset
+                requires rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64
+                        requires path_start < path_end && path_end <= paths_slice.length && data_start <= data_end && data_end <= contents_slice.length {
                             let current_path: @[u8] = @paths_slice[path_start..path_end];
                             let duplicate_path: bool8 = has_previous && previous_start <= previous_end && previous_end <= paths_slice.length && |buffer_lib|::bytes_equal(
                                 @paths_slice[previous_start..previous_end],
@@ -1305,11 +1523,30 @@ machine test_repository_capture_and_verify(
                             );
                             transition duplicate_path {
                                 true -> stream_rows(rows_slice, paths_slice, contents_slice, next_offset, true, path_start, path_end, stream),
-                                false -> {
+                                false -> stream_rows_step_3(rows_slice, paths_slice, contents_slice, row_offset, stream, data_end, data_start, is_directory, path_end, path_start, next_offset, duplicate_path, current_path)
+                            }
+
+                            machine stream_rows_step_3(rows_slice: @[u8], paths_slice: @[u8], contents_slice: @[u8], row_offset: u64, stream: @mutable |sha256_stream|::Sha256Stream, data_end: u64, data_start: u64, is_directory: u64, path_end: u64, path_start: u64, next_offset: u64, duplicate_path: bool8, current_path: @[u8]) -> bool8
+            requires row_offset <= rows_slice.length
+            reaches none
+            terminates by rows_slice.length - row_offset
+                requires rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64
+                        requires path_start < path_end && path_end <= paths_slice.length && data_start <= data_end && data_end <= contents_slice.length
+                                requires !(duplicate_path) {
                                     let length_value: u64 = current_path.length;
                                     transition length_value <= 0xFFFFFFFFu64 {
                                         false -> false,
-                                        true -> {
+                                        true -> stream_rows_step_4(rows_slice, paths_slice, contents_slice, row_offset, stream, data_end, data_start, is_directory, path_end, path_start, next_offset, duplicate_path, current_path, length_value)
+                                    }
+
+                                    machine stream_rows_step_4(rows_slice: @[u8], paths_slice: @[u8], contents_slice: @[u8], row_offset: u64, stream: @mutable |sha256_stream|::Sha256Stream, data_end: u64, data_start: u64, is_directory: u64, path_end: u64, path_start: u64, next_offset: u64, duplicate_path: bool8, current_path: @[u8], length_value: u64) -> bool8
+            requires row_offset <= rows_slice.length
+            reaches none
+            terminates by rows_slice.length - row_offset
+                requires rows_slice.length >= 40u64 && row_offset <= rows_slice.length - 40u64
+                        requires path_start < path_end && path_end <= paths_slice.length && data_start <= data_end && data_end <= contents_slice.length
+                                requires !(duplicate_path)
+                                        requires length_value <= 0xFFFFFFFFu64 {
                                             let path_word: u32 = length_value as u32;
                                             let path_length_bytes: [u8; 4] = [
                                                 (path_word & 255u32) as u8,
@@ -1330,13 +1567,9 @@ machine test_repository_capture_and_verify(
                                             };
                                             stream_rows(rows_slice, paths_slice, contents_slice, next_offset, true, path_start, path_end, stream)
                                         }
-                                    }
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
     }
 
@@ -1346,7 +1579,7 @@ machine test_repository_capture_and_verify(
         out_digest: @mutable [u8; 32]
     ) -> bool8
         reaches none {
-        match |buffer_lib|::bytes_find_from(pins_slice, machine_header, 0u64) {
+        let outcome: bool8 = match |buffer_lib|::bytes_find_from(pins_slice, machine_header, 0u64) {
             |buffer_lib|::FindOutcome::Missing -> false,
             |buffer_lib|::FindOutcome::Found { offset as sig_start } ->
                 match sig_start <= pins_slice.length {
@@ -1369,7 +1602,8 @@ machine test_repository_capture_and_verify(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_hosted_path_edges(
@@ -1381,7 +1615,7 @@ machine test_repository_capture_and_verify(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_open(4096u64) {
+        let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as declared_product_init } ->
                 match |buffer_lib|::buffer_open(4096u64) {
@@ -1436,7 +1670,8 @@ machine test_repository_capture_and_verify(
                         packet_edges_exact
                     }
                 }
-        }
+        };
+        outcome
 
         machine fail_edge_sets(
             edge_sets: DeclaredEdgeSets
@@ -1460,7 +1695,7 @@ machine test_repository_capture_and_verify(
             crashes? Trap
             crashes? Abort {
             let DeclaredEdgeSets { ok, product_pairs, build_pairs } = move edge_sets;
-            match ok {
+            let outcome: DeclaredEdgeSets = match ok {
                 false -> DeclaredEdgeSets {
                         ok: false,
                         product_pairs: move product_pairs,
@@ -1499,7 +1734,8 @@ machine test_repository_capture_and_verify(
                                     }
                             }
                     }
-            }
+            };
+            outcome
 
             machine append_one_pair(
                 pairs_buffer: |buffer_lib|::ByteBuffer,
@@ -1509,14 +1745,15 @@ machine test_repository_capture_and_verify(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition contains_declared_pair(@pairs_buffer, owner_package, target_package) {
+                let outcome: |buffer_lib|::BufferGrowOutcome = match contains_declared_pair(@pairs_buffer, owner_package, target_package) {
                     true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move pairs_buffer },
                     false ->
                         match |buffer_lib|::buffer_push_u32_le(move pairs_buffer, owner_package) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as after_owner } -> |buffer_lib|::buffer_push_u32_le(move after_owner, target_package)
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -1543,7 +1780,14 @@ machine test_repository_capture_and_verify(
                 terminates by pairs_slice.length - pair_offset {
                 transition pairs_slice.length >= 8u64 && pair_offset <= pairs_slice.length - 8u64 {
                     false -> false,
-                    true -> {
+                    true -> search_pairs_advance(pairs_slice, owner_package, target_package, pair_offset)
+                }
+
+                machine search_pairs_advance(pairs_slice: @[u8], owner_package: u32, target_package: u32, pair_offset: u64) -> bool8
+                requires pair_offset <= pairs_slice.length
+                reaches none
+                terminates by pairs_slice.length - pair_offset
+                    requires pairs_slice.length >= 8u64 && pair_offset <= pairs_slice.length - 8u64 {
                         let next_offset: u64 = pair_offset + 8u64;
                         let stored_owner: u32 = |buffer_lib|::read_u32_le(pairs_slice, pair_offset);
                         let stored_target: u32 = |buffer_lib|::read_u32_le(pairs_slice, pair_offset + 4u64);
@@ -1552,7 +1796,6 @@ machine test_repository_capture_and_verify(
                             false -> search_pairs(pairs_slice, owner_package, target_package, next_offset)
                         }
                     }
-                }
             }
         }
 
@@ -1588,7 +1831,16 @@ machine test_repository_capture_and_verify(
                 terminates by edge_count - edge_index {
                 transition edge_index == edge_count {
                     true -> false,
-                    false -> {
+                    false -> search_graph_edge_advance(active_graph, is_build, owner_package, target_package, expected_alias, edge_index, edge_count)
+                }
+
+                machine search_graph_edge_advance(active_graph: @|hosted_graph|::HostedGraph, is_build: bool8, owner_package: u32, target_package: u32, expected_alias: @[u8], edge_index: u64, edge_count: u64) -> bool8
+                requires edge_index <= edge_count
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                terminates by edge_count - edge_index
+                    requires edge_index != edge_count {
                         mutable edge_owner: [u32; 1] = [0u32];
                         mutable edge_target: [u32; 1] = [0u32];
                         let matched: bool8 = match |hosted_graph|::hosted_graph_edge_info(
@@ -1611,12 +1863,11 @@ machine test_repository_capture_and_verify(
                                 ok
                             }
                         };
-                        match matched {
+                        transition matched {
                             true -> true,
                             false -> search_graph_edge(active_graph, is_build, owner_package, target_package, expected_alias, edge_index + 1u64, edge_count)
                         }
                     }
-                }
             }
         }
 
@@ -1634,7 +1885,16 @@ machine test_repository_capture_and_verify(
             terminates by edge_count - edge_index {
             transition edge_index == edge_count {
                 true -> true,
-                false -> {
+                false -> all_graph_edges_declared_advance(active_graph, is_build, edge_index, edge_count, declared_pairs)
+            }
+
+            machine all_graph_edges_declared_advance(active_graph: @|hosted_graph|::HostedGraph, is_build: bool8, edge_index: u64, edge_count: u64, declared_pairs: @|buffer_lib|::ByteBuffer) -> bool8
+            requires edge_index <= edge_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by edge_count - edge_index
+                requires edge_index != edge_count {
                     mutable edge_owner: [u32; 1] = [0u32];
                     mutable edge_target: [u32; 1] = [0u32];
                     let got_edge: bool8 = match |hosted_graph|::hosted_graph_edge_info(
@@ -1655,12 +1915,11 @@ machine test_repository_capture_and_verify(
                         }
                     };
                     let ok: bool8 = got_edge && contains_declared_pair(declared_pairs, edge_owner[0], edge_target[0]);
-                    match ok {
+                    transition ok {
                         false -> false,
                         true -> all_graph_edges_declared(active_graph, is_build, edge_index + 1u64, edge_count, declared_pairs)
                     }
                 }
-            }
         }
 
         machine resolve_packet_package_to_graph_id(
@@ -1673,7 +1932,7 @@ machine test_repository_capture_and_verify(
             crashes? Trap
             crashes? Abort {
             let package_row_offset: u64 = view.package_offset +| ((packet_package_id as u64) *| |wire_v2|::PACKAGE_ROW_BYTES);
-            transition (packet_package_id as u64) < view.package_count && package_row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64
+            let outcome: i64 = match (packet_package_id as u64) < view.package_count && package_row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64
                     && package_row_offset <= pkt_slice.length - 12u64 {
                 false -> -1i64,
                 true -> {
@@ -1681,12 +1940,13 @@ machine test_repository_capture_and_verify(
                     let name_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, package_row_offset + 4u64) as u64;
                     let abs_start: u64 = view.arena_offset +| name_start;
                     let abs_end: u64 = view.arena_offset +| name_end;
-                    transition name_start <= name_end && name_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length {
+                    match name_start <= name_end && name_end <= view.arena_length && abs_start <= abs_end && abs_end <= pkt_slice.length {
                         false -> -1i64,
                         true -> |hosted_graph|::hosted_graph_find_package(active_graph, @pkt_slice[abs_start..abs_end])
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine all_packet_edges_declared(
@@ -1704,11 +1964,30 @@ machine test_repository_capture_and_verify(
             terminates by edge_count - edge_index {
             transition edge_index == edge_count {
                 true -> true,
-                false -> {
+                false -> all_packet_edges_declared_advance(pkt_slice, view, active_graph, edge_index, edge_count, declared_pairs)
+            }
+
+            machine all_packet_edges_declared_advance(pkt_slice: @[u8], view: |verify_lib|::PacketView, active_graph: @|hosted_graph|::HostedGraph, edge_index: u64, edge_count: u64, declared_pairs: @|buffer_lib|::ByteBuffer) -> bool8
+            requires edge_index <= edge_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by edge_count - edge_index
+                requires edge_index != edge_count {
                     let row_offset: u64 = view.edge_offset +| (edge_index *| |wire_v2|::EDGE_ROW_BYTES);
                     transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 16u64 && row_offset <= pkt_slice.length - 16u64 {
                         false -> false,
-                        true -> {
+                        true -> all_packet_edges_declared_step_2(pkt_slice, view, active_graph, edge_index, edge_count, declared_pairs, row_offset)
+                    }
+
+                    machine all_packet_edges_declared_step_2(pkt_slice: @[u8], view: |verify_lib|::PacketView, active_graph: @|hosted_graph|::HostedGraph, edge_index: u64, edge_count: u64, declared_pairs: @|buffer_lib|::ByteBuffer, row_offset: u64) -> bool8
+            requires edge_index <= edge_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by edge_count - edge_index
+                requires edge_index != edge_count
+                        requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 16u64 && row_offset <= pkt_slice.length - 16u64 {
                             let packet_owner_package: u32 = |buffer_lib|::read_u32_le(pkt_slice, row_offset);
                             let packet_target_package: u32 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 4u64);
                             let owner_graph_index: i64 = resolve_packet_package_to_graph_id(pkt_slice, view, active_graph, packet_owner_package);
@@ -1721,9 +2000,7 @@ machine test_repository_capture_and_verify(
                                 true -> all_packet_edges_declared(pkt_slice, view, active_graph, edge_index + 1u64, edge_count, declared_pairs)
                             }
                         }
-                    }
                 }
-            }
         }
 
         machine find_installed_package_by_name(
@@ -1739,7 +2016,16 @@ machine test_repository_capture_and_verify(
             terminates by package_count - package_index {
             transition package_index == package_count {
                 true -> -1i64,
-                false -> {
+                false -> find_installed_package_by_name_advance(active_graph, target_name, package_index, package_count)
+            }
+
+            machine find_installed_package_by_name_advance(active_graph: @|hosted_graph|::HostedGraph, target_name: @[u8], package_index: u64, package_count: u64) -> i64
+            requires package_index <= package_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by package_count - package_index
+                requires package_index != package_count {
                     let role: u32 = |hosted_graph|::hosted_graph_package_role(active_graph, package_index);
                     let matched: bool8 = match role == |wire_v2|::ROLE_BUNDLED || role == |wire_v2|::ROLE_PRODUCT {
                         false -> false,
@@ -1760,12 +2046,11 @@ machine test_repository_capture_and_verify(
                                 }
                             }
                     };
-                    match matched && package_index <= 0x7FFFFFFFFFFFFFFFu64 {
+                    transition matched && package_index <= 0x7FFFFFFFFFFFFFFFu64 {
                         true -> package_index as i64,
                         false -> find_installed_package_by_name(active_graph, target_name, package_index + 1u64, package_count)
                     }
                 }
-            }
         }
 
         machine find_package_by_root(
@@ -1781,7 +2066,16 @@ machine test_repository_capture_and_verify(
             terminates by package_count - package_index {
             transition package_index == package_count {
                 true -> -1i64,
-                false -> {
+                false -> find_package_by_root_advance(active_graph, target_root, package_index, package_count)
+            }
+
+            machine find_package_by_root_advance(active_graph: @|hosted_graph|::HostedGraph, target_root: @[u8], package_index: u64, package_count: u64) -> i64
+            requires package_index <= package_count
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by package_count - package_index
+                requires package_index != package_count {
                     let matched: bool8 = match |hosted_graph|::hosted_graph_copy_package_root(active_graph, package_index, open_text("")) {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
@@ -1797,12 +2091,11 @@ machine test_repository_capture_and_verify(
                             eq
                         }
                     };
-                    match matched && package_index <= 0x7FFFFFFFFFFFFFFFu64 {
+                    transition matched && package_index <= 0x7FFFFFFFFFFFFFFFu64 {
                         true -> package_index as i64,
                         false -> find_package_by_root(active_graph, target_root, package_index + 1u64, package_count)
                     }
                 }
-            }
         }
 
         machine scan_all_build_units(
@@ -1820,11 +2113,28 @@ machine test_repository_capture_and_verify(
             terminates by build_count - build_index {
             transition !edge_sets.ok || build_index == build_count {
                 true -> move edge_sets,
-                false -> {
+                false -> scan_all_build_units_advance(pkt_slice, view, active_graph, build_index, build_count, move edge_sets)
+            }
+
+            machine scan_all_build_units_advance(pkt_slice: @[u8], view: |verify_lib|::PacketView, active_graph: @|hosted_graph|::HostedGraph, build_index: u64, build_count: u64, edge_sets: DeclaredEdgeSets) -> DeclaredEdgeSets
+            requires build_index <= build_count
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by build_count - build_index {
                     let row_offset: u64 = view.build_source_offset +| (build_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
                     transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                         false -> fail_edge_sets(move edge_sets),
-                        true -> {
+                        true -> scan_all_build_units_step_2(pkt_slice, view, active_graph, build_index, build_count, move edge_sets, row_offset)
+                    }
+
+                    machine scan_all_build_units_step_2(pkt_slice: @[u8], view: |verify_lib|::PacketView, active_graph: @|hosted_graph|::HostedGraph, build_index: u64, build_count: u64, edge_sets: DeclaredEdgeSets, row_offset: u64) -> DeclaredEdgeSets
+            requires build_index <= build_count
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by build_count - build_index
+                        requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                             let packet_owner_package: u32 = |buffer_lib|::read_u32_le(pkt_slice, row_offset);
                             let owner_graph_index: i64 = resolve_packet_package_to_graph_id(pkt_slice, view, active_graph, packet_owner_package);
                             let body_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 4u64) as u64;
@@ -1834,16 +2144,24 @@ machine test_repository_capture_and_verify(
                             transition owner_graph_index >= 0i64 && owner_graph_index <= 0xFFFFFFFFi64 && body_start <= body_end && body_end <= view.arena_length
                                     && abs_body_start <= abs_body_end && abs_body_end <= pkt_slice.length {
                                 false -> fail_edge_sets(move edge_sets),
-                                true -> {
+                                true -> scan_all_build_units_step_3(pkt_slice, view, active_graph, build_index, build_count, move edge_sets, row_offset, abs_body_end, abs_body_start, body_end, body_start, owner_graph_index)
+                            }
+
+                            machine scan_all_build_units_step_3(pkt_slice: @[u8], view: |verify_lib|::PacketView, active_graph: @|hosted_graph|::HostedGraph, build_index: u64, build_count: u64, edge_sets: DeclaredEdgeSets, row_offset: u64, abs_body_end: u64, abs_body_start: u64, body_end: u64, body_start: u64, owner_graph_index: i64) -> DeclaredEdgeSets
+            requires build_index <= build_count
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by build_count - build_index
+                        requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64
+                                requires owner_graph_index >= 0i64 && owner_graph_index <= 0xFFFFFFFFi64 && body_start <= body_end && body_end <= view.arena_length
+                                    && abs_body_start <= abs_body_end && abs_body_end <= pkt_slice.length {
                                     let source: @[u8] = @pkt_slice[abs_body_start..abs_body_end];
                                     let next_sets: DeclaredEdgeSets = scan_build_source_unit(active_graph, owner_graph_index as u32, source, move edge_sets);
                                     scan_all_build_units(pkt_slice, view, active_graph, build_index + 1u64, build_count, move next_sets)
                                 }
-                            }
                         }
-                    }
                 }
-            }
         }
 
         machine scan_build_source_unit(
@@ -1860,7 +2178,7 @@ machine test_repository_capture_and_verify(
                 |buffer_lib|::FindOutcome::Missing -> false
             };
             let after_bundled: DeclaredEdgeSets = scan_bundled_declarations(active_graph, owner_package, preparing, source, 0u64, move edge_sets);
-            match after_bundled.ok {
+            let outcome: DeclaredEdgeSets = match after_bundled.ok {
                 false -> move after_bundled,
                 true ->
                     match |hosted_graph|::hosted_graph_copy_package_root(active_graph, owner_package as u64, open_text("")) {
@@ -1887,7 +2205,8 @@ machine test_repository_capture_and_verify(
                             move after_paths
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine is_ascii_whitespace(
@@ -1916,11 +2235,19 @@ machine test_repository_capture_and_verify(
             transition cursor == source.length {
                 true -> cursor,
                 false ->
-                    match is_ascii_whitespace(source[cursor]) {
+                    skip_ws_advance(source, cursor)
+            }
+
+            machine skip_ws_advance(source: @[u8], cursor: u64) -> u64
+            requires cursor <= source.length
+            ensures result >= cursor && result <= source.length
+            reaches none
+            terminates by source.length - cursor
+                requires cursor != source.length { let selected_branch: bool8 = is_ascii_whitespace(source[cursor]);
+                transition selected_branch {
                         false -> cursor,
                         true -> skip_ws(source, cursor + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine skip_horiz_ws(
@@ -1934,11 +2261,18 @@ machine test_repository_capture_and_verify(
             transition cursor == source.length {
                 true -> cursor,
                 false ->
-                    match source[cursor] == 32u8 || source[cursor] == 9u8 {
+                    skip_horiz_ws_advance(source, cursor)
+            }
+
+            machine skip_horiz_ws_advance(source: @[u8], cursor: u64) -> u64
+            requires cursor <= source.length
+            ensures result >= cursor && result <= source.length
+            reaches none
+            terminates by source.length - cursor
+                requires cursor != source.length { transition source[cursor] == 32u8 || source[cursor] == 9u8 {
                         false -> cursor,
                         true -> skip_horiz_ws(source, cursor + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine skip_word(
@@ -1952,11 +2286,19 @@ machine test_repository_capture_and_verify(
             transition cursor == source.length {
                 true -> cursor,
                 false ->
-                    match is_ident_byte(source[cursor]) {
+                    skip_word_advance(source, cursor)
+            }
+
+            machine skip_word_advance(source: @[u8], cursor: u64) -> u64
+            requires cursor <= source.length
+            ensures result >= cursor && result <= source.length
+            reaches none
+            terminates by source.length - cursor
+                requires cursor != source.length { let selected_branch: bool8 = is_ident_byte(source[cursor]);
+                transition selected_branch {
                         false -> cursor,
                         true -> skip_word(source, cursor + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine advance_if_literal(
@@ -1968,7 +2310,7 @@ machine test_repository_capture_and_verify(
             ensures result.next_cursor >= cursor && result.next_cursor <= source.length
             reaches none {
             let remaining_bytes: u64 = source.length - cursor;
-            transition literal.length <= remaining_bytes {
+            let outcome: LiteralAdvance = match literal.length <= remaining_bytes {
                 false -> LiteralAdvance { matched: false, next_cursor: cursor },
                 true -> {
                     let next_cursor: u64 = cursor + literal.length;
@@ -1977,7 +2319,8 @@ machine test_repository_capture_and_verify(
                         false -> LiteralAdvance { matched: false, next_cursor: cursor }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_closing_quote(
@@ -1991,11 +2334,18 @@ machine test_repository_capture_and_verify(
             transition cursor == source.length {
                 true -> source.length,
                 false ->
-                    match source[cursor] == 34u8 {
+                    find_closing_quote_advance(source, cursor)
+            }
+
+            machine find_closing_quote_advance(source: @[u8], cursor: u64) -> u64
+            requires cursor <= source.length
+            ensures result >= cursor && result <= source.length
+            reaches none
+            terminates by source.length - cursor
+                requires cursor != source.length { transition source[cursor] == 34u8 {
                         true -> cursor,
                         false -> find_closing_quote(source, cursor + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine find_next_line_start(
@@ -2009,11 +2359,18 @@ machine test_repository_capture_and_verify(
             transition cursor == source.length {
                 true -> source.length,
                 false ->
-                    match source[cursor] == 10u8 {
+                    find_next_line_start_advance(source, cursor)
+            }
+
+            machine find_next_line_start_advance(source: @[u8], cursor: u64) -> u64
+            requires cursor <= source.length
+            ensures result >= cursor && result <= source.length
+            reaches none
+            terminates by source.length - cursor
+                requires cursor != source.length { transition source[cursor] == 10u8 {
                         true -> cursor + 1u64,
                         false -> find_next_line_start(source, cursor + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine scan_bundled_declarations(
@@ -2032,23 +2389,75 @@ machine test_repository_capture_and_verify(
             transition !edge_sets.ok {
                 true -> move edge_sets,
                 false ->
-                    match |buffer_lib|::bytes_find_from(source, "Source::Bundled", cursor) {
+                    scan_bundled_declarations_advance(active_graph, owner_package, preparing, source, cursor, move edge_sets)
+            }
+
+            machine scan_bundled_declarations_advance(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok { let selected_branch: |buffer_lib|::FindOutcome = |buffer_lib|::bytes_find_from(source, "Source::Bundled", cursor);
+                transition selected_branch {
                         |buffer_lib|::FindOutcome::Missing -> move edge_sets,
-                        |buffer_lib|::FindOutcome::Found { offset as found_at } -> {
+                        |buffer_lib|::FindOutcome::Found { offset as found_at } -> scan_bundled_declarations_step_2(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at)
+                    }
+
+                machine scan_bundled_declarations_step_2(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok {
                             transition cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64 {
                                 false -> move edge_sets,
-                                true -> {
+                                true -> scan_bundled_declarations_step_3(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at)
+                            }
+
+                            machine scan_bundled_declarations_step_3(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64 {
                                     let after_head: u64 = found_at + 15u64;
                                     let brace_cursor: u64 = skip_ws(source, after_head);
                                     let brace_advance: LiteralAdvance = advance_if_literal(source, brace_cursor, "{");
                                     transition brace_advance.matched {
                                         false -> scan_bundled_declarations(active_graph, owner_package, preparing, source, after_head, move edge_sets),
-                                        true -> {
+                                        true -> scan_bundled_declarations_step_4(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, after_head)
+                                    }
+
+                                    machine scan_bundled_declarations_step_4(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, after_head: u64) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched {
                                             let field_cursor: u64 = skip_ws(source, brace_advance.next_cursor);
                                             let field_advance: LiteralAdvance = advance_if_literal(source, field_cursor, "name:");
                                             transition field_advance.matched {
                                                 false -> scan_bundled_declarations(active_graph, owner_package, preparing, source, after_head, move edge_sets),
-                                                true -> {
+                                                true -> scan_bundled_declarations_step_5(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, after_head, field_advance)
+                                            }
+
+                                            machine scan_bundled_declarations_step_5(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, after_head: u64, field_advance: LiteralAdvance) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched {
                                                     let quote_cursor: u64 = skip_ws(source, field_advance.next_cursor);
                                                     let quote_advance: LiteralAdvance = advance_if_literal(source, quote_cursor, "\"");
                                                     transition quote_advance.matched {
@@ -2061,12 +2470,39 @@ machine test_repository_capture_and_verify(
                                                                 after_head,
                                                                 move edge_sets
                                                             ),
-                                                        true -> {
+                                                        true -> scan_bundled_declarations_step_6(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance)
+                                                    }
+
+                                                    machine scan_bundled_declarations_step_6(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched {
                                                             let value_start: u64 = quote_advance.next_cursor;
                                                             let value_end: u64 = find_closing_quote(source, value_start);
                                                             transition value_end < source.length {
                                                                 false -> fail_edge_sets(move edge_sets),
-                                                                true -> {
+                                                                true -> scan_bundled_declarations_step_7(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance, value_end, value_start)
+                                                            }
+
+                                                            machine scan_bundled_declarations_step_7(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance, value_end: u64, value_start: u64) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched
+                                                                requires value_end < source.length {
                                                                     let bundled_name: @[u8] = @source[value_start..value_end];
                                                                     let package_count: u64 = |hosted_graph|::hosted_graph_package_count(active_graph);
                                                                     let target_index: i64 = find_installed_package_by_name(
@@ -2080,11 +2516,40 @@ machine test_repository_capture_and_verify(
                                                                         false -> |wire_v2|::ROLE_PRODUCT
                                                                     };
                                                                     transition target_index >= 0i64 && target_index <= 0xFFFFFFFFi64 {
-                                                                        false -> {
+                                                                        false -> scan_bundled_declarations_step_8(source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance, value_end, target_index, bundled_name),
+                                                                        true -> scan_bundled_declarations_step_9(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance, value_end, expected_role, target_index, bundled_name)
+                                                                    }
+
+                                                                    machine scan_bundled_declarations_step_8(source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance, value_end: u64, target_index: i64, bundled_name: @[u8]) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched
+                                                                requires value_end < source.length
+                                                                        requires !(target_index >= 0i64 && target_index <= 0xFFFFFFFFi64) {
                                                                             |stderr_console|::ErrorConsole::write_line(bundled_name);
                                                                             fail_edge_sets(move edge_sets)
-                                                                        },
-                                                                        true -> {
+                                                                        }
+
+                                                                    machine scan_bundled_declarations_step_9(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance, value_end: u64, expected_role: u32, target_index: i64, bundled_name: @[u8]) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched
+                                                                requires value_end < source.length
+                                                                        requires target_index >= 0i64 && target_index <= 0xFFFFFFFFi64 {
                                                                             let target_package: u32 = target_index as u32;
                                                                             let actual_role: u32 = |hosted_graph|::hosted_graph_package_role(
                                                                                 active_graph,
@@ -2097,12 +2562,43 @@ machine test_repository_capture_and_verify(
                                                                                 target_package,
                                                                                 bundled_name
                                                                             );
-                                                                            match edge_present {
-                                                                                false -> {
+                                                                            transition edge_present {
+                                                                                false -> scan_bundled_declarations_step_10(source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance, value_end, target_index, bundled_name, edge_present),
+                                                                                true -> scan_bundled_declarations_step_11(active_graph, owner_package, preparing, source, cursor, move edge_sets, found_at, brace_advance, field_advance, quote_advance, value_end, target_index, edge_present, target_package)
+                                                                            }
+
+                                                                            machine scan_bundled_declarations_step_10(source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance, value_end: u64, target_index: i64, bundled_name: @[u8], edge_present: bool8) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched
+                                                                requires value_end < source.length
+                                                                        requires target_index >= 0i64 && target_index <= 0xFFFFFFFFi64
+                                                                                requires !(edge_present) {
                                                                                     |stderr_console|::ErrorConsole::write_line(bundled_name);
                                                                                     fail_edge_sets(move edge_sets)
-                                                                                },
-                                                                                true -> {
+                                                                                }
+
+                                                                            machine scan_bundled_declarations_step_11(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, preparing: bool8, source: @[u8], cursor: u64, edge_sets: DeclaredEdgeSets, found_at: u64, brace_advance: LiteralAdvance, field_advance: LiteralAdvance, quote_advance: LiteralAdvance, value_end: u64, target_index: i64, edge_present: bool8, target_package: u32) -> DeclaredEdgeSets
+            requires cursor <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - cursor
+                requires edge_sets.ok
+                                requires cursor <= found_at && found_at <= source.length && source.length >= 15u64 && found_at <= source.length - 15u64
+                                        requires brace_advance.matched
+                                                requires field_advance.matched
+                                                        requires quote_advance.matched
+                                                                requires value_end < source.length
+                                                                        requires target_index >= 0i64 && target_index <= 0xFFFFFFFFi64
+                                                                                requires edge_present {
                                                                                     let next_sets: DeclaredEdgeSets = append_declared_pair(
                                                                                         move edge_sets,
                                                                                         preparing,
@@ -2119,22 +2615,13 @@ machine test_repository_capture_and_verify(
                                                                                         move next_sets
                                                                                     )
                                                                                 }
-                                                                            }
                                                                         }
-                                                                    }
                                                                 }
-                                                            }
                                                         }
-                                                    }
                                                 }
-                                            }
                                         }
-                                    }
                                 }
-                            }
-                        }
-                    }
-            }
+                        } }
         }
 
         machine scan_path_registrations(
@@ -2153,7 +2640,15 @@ machine test_repository_capture_and_verify(
             terminates by source.length - line_start {
             transition !edge_sets.ok || line_start == source.length {
                 true -> move edge_sets,
-                false -> {
+                false -> scan_path_registrations_advance(active_graph, owner_package, owner_root, preparing, source, line_start, move edge_sets)
+            }
+
+            machine scan_path_registrations_advance(active_graph: @|hosted_graph|::HostedGraph, owner_package: u32, owner_root: @[u8], preparing: bool8, source: @[u8], line_start: u64, edge_sets: DeclaredEdgeSets) -> DeclaredEdgeSets
+            requires line_start <= source.length
+            reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
+            crashes? Trap
+            crashes? Abort
+            terminates by source.length - line_start {
                     let after_prefix: u64 = parse_registration_prefix(source, line_start);
                     let next_sets: DeclaredEdgeSets = match after_prefix <= line_start {
                         true -> move edge_sets,
@@ -2165,7 +2660,6 @@ machine test_repository_capture_and_verify(
                         true -> scan_path_registrations(active_graph, owner_package, owner_root, preparing, source, next_line, move next_sets)
                     }
                 }
-            }
 
             machine parse_registration_prefix(
                 source: @[u8],
@@ -2176,7 +2670,7 @@ machine test_repository_capture_and_verify(
                 reaches none {
                 let head: u64 = skip_horiz_ws(source, line_start);
                 let underscore_advance: LiteralAdvance = advance_if_literal(source, head, "_");
-                match underscore_advance.matched {
+                let outcome: u64 = match underscore_advance.matched {
                     true -> parse_assign_build_dep(source, underscore_advance.next_cursor, line_start),
                     false -> {
                         let let_advance: LiteralAdvance = advance_if_literal(source, head, "let");
@@ -2185,16 +2679,16 @@ machine test_repository_capture_and_verify(
                             true -> {
                                 let after_let: u64 = let_advance.next_cursor;
                                 let identifier_start: u64 = skip_ws(source, after_let);
-                                transition identifier_start > after_let {
+                                match identifier_start > after_let {
                                     false -> line_start,
                                     true -> {
                                         let identifier_end: u64 = skip_word(source, identifier_start);
-                                        transition identifier_end > identifier_start {
+                                        match identifier_end > identifier_start {
                                             false -> line_start,
                                             true -> {
                                                 let colon_cursor: u64 = skip_ws(source, identifier_end);
                                                 let colon_advance: LiteralAdvance = advance_if_literal(source, colon_cursor, ":");
-                                                transition colon_advance.matched {
+                                                match colon_advance.matched {
                                                     false -> line_start,
                                                     true -> {
                                                         let type_start: u64 = skip_ws(source, colon_advance.next_cursor);
@@ -2229,7 +2723,8 @@ machine test_repository_capture_and_verify(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine parse_assign_build_dep(
                     source: @[u8],
@@ -2241,7 +2736,7 @@ machine test_repository_capture_and_verify(
                     reaches none {
                     let equals_cursor: u64 = skip_ws(source, cursor);
                     let equals_advance: LiteralAdvance = advance_if_literal(source, equals_cursor, "=");
-                    transition equals_advance.matched {
+                    let outcome: u64 = match equals_advance.matched {
                         false -> fallback,
                         true -> {
                             let call_cursor: u64 = skip_ws(source, equals_advance.next_cursor);
@@ -2250,19 +2745,20 @@ machine test_repository_capture_and_verify(
                                 true -> build_dep_advance,
                                 false -> advance_if_literal(source, call_cursor, "|dependency|::add(")
                             };
-                            transition call_advance.matched {
+                            match call_advance.matched {
                                 false -> fallback,
                                 true -> {
                                     let builder_cursor: u64 = skip_ws(source, call_advance.next_cursor);
                                     let builder_advance: LiteralAdvance = advance_if_literal(source, builder_cursor, "builder,");
-                                    transition builder_advance.matched && builder_advance.next_cursor >= fallback {
+                                    match builder_advance.matched && builder_advance.next_cursor >= fallback {
                                         false -> fallback,
                                         true -> builder_advance.next_cursor
                                     }
                                 }
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -2281,32 +2777,32 @@ machine test_repository_capture_and_verify(
                 crashes? Abort {
                 let from_cursor: u64 = skip_ws(source, after_prefix);
                 let from_advance: LiteralAdvance = advance_if_literal(source, from_cursor, "|dependency|::from_source(");
-                transition from_advance.matched {
+                let outcome: DeclaredEdgeSets = match from_advance.matched {
                     false -> move edge_sets,
                     true -> {
                         let source_cursor: u64 = skip_ws(source, from_advance.next_cursor);
                         let source_advance: LiteralAdvance = advance_if_literal(source, source_cursor, "Source::Path");
-                        transition source_advance.matched {
+                        match source_advance.matched {
                             false -> move edge_sets,
                             true -> {
                                 let brace_cursor: u64 = skip_ws(source, source_advance.next_cursor);
                                 let brace_advance: LiteralAdvance = advance_if_literal(source, brace_cursor, "{");
-                                transition brace_advance.matched {
+                                match brace_advance.matched {
                                     false -> move edge_sets,
                                     true -> {
                                         let location_cursor: u64 = skip_ws(source, brace_advance.next_cursor);
                                         let location_advance: LiteralAdvance = advance_if_literal(source, location_cursor, "location:");
-                                        transition location_advance.matched {
+                                        match location_advance.matched {
                                             false -> move edge_sets,
                                             true -> {
                                                 let quote_cursor: u64 = skip_ws(source, location_advance.next_cursor);
                                                 let quote_advance: LiteralAdvance = advance_if_literal(source, quote_cursor, "\"");
-                                                transition quote_advance.matched {
+                                                match quote_advance.matched {
                                                     false -> move edge_sets,
                                                     true -> {
                                                         let value_start: u64 = quote_advance.next_cursor;
                                                         let value_end: u64 = find_closing_quote(source, value_start);
-                                                        transition value_end < source.length {
+                                                        match value_end < source.length {
                                                             false -> fail_edge_sets(move edge_sets),
                                                             true ->
                                                                 check_resolved_path_edge(
@@ -2327,7 +2823,8 @@ machine test_repository_capture_and_verify(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine check_resolved_path_edge(
@@ -2341,7 +2838,7 @@ machine test_repository_capture_and_verify(
                 reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
                 crashes? Trap
                 crashes? Abort {
-                match normalize_posix_joined(owner_root, location) {
+                let outcome: DeclaredEdgeSets = match normalize_posix_joined(owner_root, location) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |stderr_console|::ErrorConsole::write_line("path_edges: normalize failed");
@@ -2354,7 +2851,7 @@ machine test_repository_capture_and_verify(
                             false -> -1i64,
                             true -> find_package_by_root(active_graph, @target_root_storage[0..target_root_buffer.length], 0u64, pkg_count)
                         };
-                        transition target_idx >= 0i64 && target_idx <= 0xFFFFFFFFi64 {
+                        match target_idx >= 0i64 && target_idx <= 0xFFFFFFFFi64 {
                             false -> {
                                 |stderr_console|::ErrorConsole::write_line(owner_root);
                                 |stderr_console|::ErrorConsole::write_line(location);
@@ -2379,7 +2876,7 @@ machine test_repository_capture_and_verify(
                                             target_pkg,
                                             @name_storage[0..target_name_buffer.length]
                                         );
-                                        transition edge_ok {
+                                        match edge_ok {
                                             false -> {
                                                 |stderr_console|::ErrorConsole::write_line(owner_root);
                                                 |cli_io|::stderr_write_buffer_line(@target_name_buffer);
@@ -2396,7 +2893,8 @@ machine test_repository_capture_and_verify(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine normalize_posix_joined(
@@ -2406,14 +2904,15 @@ machine test_repository_capture_and_verify(
                 reaches |virtual_memory|::OsPageMemory
                 crashes? Trap
                 crashes? Abort {
-                transition rel_path.length > 0u64 && rel_path[0] == 47u8 {
+                let outcome: |buffer_lib|::BufferGrowOutcome = match rel_path.length > 0u64 && rel_path[0] == 47u8 {
                     true -> process_segments(rel_path, 0u64, open_text("")),
                     false ->
                         match process_segments(base_path, 0u64, open_text("")) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as base_done } -> process_segments(rel_path, 0u64, move base_done)
                         }
-                }
+                };
+                outcome
 
                 machine apply_segment(
                     segment: @[u8],
@@ -2422,7 +2921,7 @@ machine test_repository_capture_and_verify(
                     reaches |virtual_memory|::OsPageMemory
                     crashes? Trap
                     crashes? Abort {
-                    transition segment.length == 0u64 || |buffer_lib|::bytes_equal(segment, ".") {
+                    let outcome: |buffer_lib|::BufferGrowOutcome = match segment.length == 0u64 || |buffer_lib|::bytes_equal(segment, ".") {
                         true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output_buffer },
                         false ->
                             match |buffer_lib|::bytes_equal(segment, "..") {
@@ -2439,7 +2938,8 @@ machine test_repository_capture_and_verify(
                                             }
                                     }
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine process_segments(
@@ -2454,19 +2954,28 @@ machine test_repository_capture_and_verify(
                     terminates by path_slice.length - cursor {
                     transition cursor == path_slice.length {
                         true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move output_buffer },
-                        false -> {
+                        false -> process_segments_advance(path_slice, cursor, move output_buffer)
+                    }
+
+                    machine process_segments_advance(path_slice: @[u8], cursor: u64, output_buffer: |buffer_lib|::ByteBuffer) -> |buffer_lib|::BufferGrowOutcome
+                    requires cursor <= path_slice.length
+                    reaches |virtual_memory|::OsPageMemory
+                    crashes? Trap
+                    crashes? Abort
+                    terminates by path_slice.length - cursor
+                        requires cursor != path_slice.length {
                             let slash_offset: u64 = find_slash(path_slice, cursor);
                             let segment: @[u8] = @path_slice[cursor..slash_offset];
                             let next_cursor: u64 = match slash_offset < path_slice.length {
                                 true -> slash_offset + 1u64,
                                 false -> slash_offset
                             };
-                            match apply_segment(segment, move output_buffer) {
+                            let selected_branch: |buffer_lib|::BufferGrowOutcome = apply_segment(segment, move output_buffer);
+                            transition selected_branch {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as next_out } -> process_segments(path_slice, next_cursor, move next_out)
                             }
                         }
-                    }
                 }
 
                 machine find_slash(
@@ -2480,11 +2989,18 @@ machine test_repository_capture_and_verify(
                     transition cursor == bytes.length {
                         true -> bytes.length,
                         false ->
-                            match bytes[cursor] == 47u8 {
+                            find_slash_advance(bytes, cursor)
+                    }
+
+                    machine find_slash_advance(bytes: @[u8], cursor: u64) -> u64
+                    requires cursor <= bytes.length
+                    ensures result >= cursor && result <= bytes.length
+                    reaches none
+                    terminates by bytes.length - cursor
+                        requires cursor != bytes.length { transition bytes[cursor] == 47u8 {
                                 true -> cursor,
                                 false -> find_slash(bytes, cursor + 1u64)
-                            }
-                    }
+                            } }
                 }
 
                 machine pop_last_segment(
@@ -2493,14 +3009,15 @@ machine test_repository_capture_and_verify(
                     reaches none {
                     mutable writable_output: |buffer_lib|::ByteBuffer = move output_buffer;
                     let storage: @[u8] = |pages|::as_slice::<u8>(@writable_output.run);
-                    transition writable_output.length <= storage.length {
+                    let outcome: |buffer_lib|::BufferGrowOutcome = match writable_output.length <= storage.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move writable_output },
                         true -> {
                             let new_length: u64 = find_last_slash_trim(@storage[0..writable_output.length], writable_output.length);
                             writable_output.length = new_length;
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer: move writable_output }
                         }
-                    }
+                    };
+                    outcome
 
                     machine find_last_slash_trim(
                         slice_bytes: @[u8],
@@ -2511,14 +3028,20 @@ machine test_repository_capture_and_verify(
                         terminates by scan_cursor {
                         transition scan_cursor == 0u64 {
                             true -> 0u64,
-                            false -> {
+                            false -> find_last_slash_trim_advance(slice_bytes, scan_cursor)
+                        }
+
+                        machine find_last_slash_trim_advance(slice_bytes: @[u8], scan_cursor: u64) -> u64
+                        requires scan_cursor <= slice_bytes.length
+                        reaches none
+                        terminates by scan_cursor
+                            requires scan_cursor > 0u64 {
                                 let probe: u64 = scan_cursor - 1u64;
-                                match slice_bytes[probe] == 47u8 {
+                                transition slice_bytes[probe] == 47u8 {
                                     true -> probe,
                                     false -> find_last_slash_trim(slice_bytes, probe)
                                 }
                             }
-                        }
                     }
                 }
             }
@@ -2536,23 +3059,44 @@ machine test_repository_capture_and_verify(
         terminates by 32u64 - slot_index {
         transition slot_index == 32u64 {
             true -> true,
-            false -> {
+            false -> parse_u8_entries_advance(pins_slice, cursor, slot_index, out_digest)
+        }
+
+        machine parse_u8_entries_advance(pins_slice: @[u8], cursor: u64, slot_index: u64, out_digest: @mutable [u8; 32]) -> bool8
+        requires cursor <= pins_slice.length && slot_index <= 32u64
+        reaches none
+        terminates by 32u64 - slot_index
+            requires slot_index != 32u64 {
                 let first_digit: u64 = skip_to_digit(pins_slice, cursor);
                 transition first_digit < pins_slice.length {
                     false -> false,
-                    true -> {
+                    true -> parse_u8_entries_step_2(pins_slice, cursor, slot_index, out_digest, first_digit)
+                }
+
+                machine parse_u8_entries_step_2(pins_slice: @[u8], cursor: u64, slot_index: u64, out_digest: @mutable [u8; 32], first_digit: u64) -> bool8
+        requires cursor <= pins_slice.length && slot_index <= 32u64
+        reaches none
+        terminates by 32u64 - slot_index
+            requires slot_index != 32u64
+                    requires first_digit < pins_slice.length {
                         let parsed: ParsedU8Byte = parse_single_u8(pins_slice, first_digit, 0u64);
                         transition parsed.ok && parsed.next_cursor <= pins_slice.length {
                             false -> false,
-                            true -> {
+                            true -> parse_u8_entries_step_3(pins_slice, cursor, slot_index, out_digest, first_digit, parsed)
+                        }
+
+                        machine parse_u8_entries_step_3(pins_slice: @[u8], cursor: u64, slot_index: u64, out_digest: @mutable [u8; 32], first_digit: u64, parsed: ParsedU8Byte) -> bool8
+        requires cursor <= pins_slice.length && slot_index <= 32u64
+        reaches none
+        terminates by 32u64 - slot_index
+            requires slot_index != 32u64
+                    requires first_digit < pins_slice.length
+                            requires parsed.ok && parsed.next_cursor <= pins_slice.length {
                                 out_digest[slot_index] = parsed.byte_value;
                                 parse_u8_entries(pins_slice, parsed.next_cursor, slot_index + 1u64, out_digest)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine skip_to_digit(
@@ -2565,18 +3109,33 @@ machine test_repository_capture_and_verify(
         terminates by pins_slice.length - cursor {
         transition cursor == pins_slice.length {
             true -> cursor,
-            false -> {
+            false -> skip_to_digit_advance(pins_slice, cursor)
+        }
+
+        machine skip_to_digit_advance(pins_slice: @[u8], cursor: u64) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length {
                 let byte_value: u8 = pins_slice[cursor];
-                match byte_value >= 48u8 && byte_value <= 57u8 {
+                transition byte_value >= 48u8 && byte_value <= 57u8 {
                     true -> cursor,
                     false ->
-                        match byte_value == 93u8 {
+                        skip_to_digit_step_2(pins_slice, cursor, byte_value)
+                }
+
+                machine skip_to_digit_step_2(pins_slice: @[u8], cursor: u64, byte_value: u8) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length
+                    requires !(byte_value >= 48u8 && byte_value <= 57u8) { transition byte_value == 93u8 {
                             true -> pins_slice.length,
                             false -> skip_to_digit(pins_slice, cursor + 1u64)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine parse_single_u8(
@@ -2590,29 +3149,53 @@ machine test_repository_capture_and_verify(
         terminates by pins_slice.length - cursor {
         transition cursor == pins_slice.length {
             true -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
-            false -> {
+            false -> parse_single_u8_advance(pins_slice, cursor, accum_value)
+        }
+
+        machine parse_single_u8_advance(pins_slice: @[u8], cursor: u64, accum_value: u64) -> ParsedU8Byte
+        requires cursor <= pins_slice.length
+        ensures result.next_cursor >= cursor && result.next_cursor <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length {
                 let byte_value: u8 = pins_slice[cursor];
-                match byte_value >= 48u8 && byte_value <= 57u8 {
-                    true -> {
+                transition byte_value >= 48u8 && byte_value <= 57u8 {
+                    true -> parse_single_u8_step_2(pins_slice, cursor, accum_value, byte_value),
+                    false -> parse_single_u8_step_3(pins_slice, cursor, accum_value, byte_value)
+                }
+
+                machine parse_single_u8_step_2(pins_slice: @[u8], cursor: u64, accum_value: u64, byte_value: u8) -> ParsedU8Byte
+        requires cursor <= pins_slice.length
+        ensures result.next_cursor >= cursor && result.next_cursor <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length
+                    requires byte_value >= 48u8 && byte_value <= 57u8 {
                         let next_value: u64 = (accum_value *| 10u64) +| ((byte_value - 48u8) as u64);
                         transition next_value <= 255u64 {
                             false -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
                             true -> parse_single_u8(pins_slice, cursor + 1u64, next_value)
                         }
-                    },
-                    false -> {
-                        transition accum_value <= 255u64 {
+                    }
+
+                machine parse_single_u8_step_3(pins_slice: @[u8], cursor: u64, accum_value: u64, byte_value: u8) -> ParsedU8Byte
+        requires cursor <= pins_slice.length
+        ensures result.next_cursor >= cursor && result.next_cursor <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length
+                    requires !(byte_value >= 48u8 && byte_value <= 57u8) {
+                        let outcome: ParsedU8Byte = match accum_value <= 255u64 {
                             false -> ParsedU8Byte { ok: false, byte_value: 0u8, next_cursor: cursor },
                             true -> ParsedU8Byte {
                                     ok: true,
                                     byte_value: accum_value as u8,
                                     next_cursor: skip_past_suffix(pins_slice, cursor)
                                 }
-                        }
+                        };
+                        outcome
                     }
-                }
             }
-        }
     }
 
     machine skip_past_suffix(
@@ -2625,18 +3208,33 @@ machine test_repository_capture_and_verify(
         terminates by pins_slice.length - cursor {
         transition cursor == pins_slice.length {
             true -> cursor,
-            false -> {
+            false -> skip_past_suffix_advance(pins_slice, cursor)
+        }
+
+        machine skip_past_suffix_advance(pins_slice: @[u8], cursor: u64) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length {
                 let byte_value: u8 = pins_slice[cursor];
-                match byte_value == 44u8 {
+                transition byte_value == 44u8 {
                     true -> cursor + 1u64,
                     false ->
-                        match byte_value == 93u8 {
+                        skip_past_suffix_step_2(pins_slice, cursor, byte_value)
+                }
+
+                machine skip_past_suffix_step_2(pins_slice: @[u8], cursor: u64, byte_value: u8) -> u64
+        requires cursor <= pins_slice.length
+        ensures result >= cursor && result <= pins_slice.length
+        reaches none
+        terminates by pins_slice.length - cursor
+            requires cursor != pins_slice.length
+                    requires byte_value != 44u8 { transition byte_value == 93u8 {
                             true -> cursor,
                             false -> skip_past_suffix(pins_slice, cursor + 1u64)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine is_core_package(
@@ -2646,10 +3244,11 @@ machine test_repository_capture_and_verify(
     ) -> bool8
         reaches none {
         let row_offset: u64 = view.package_offset +| (pkg_index *| |wire_v2|::PACKAGE_ROW_BYTES);
-        transition pkg_index < view.package_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64 && row_offset <= pkt_slice.length - 12u64 {
+        let outcome: bool8 = match pkg_index < view.package_count && row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 12u64 && row_offset <= pkt_slice.length - 12u64 {
             false -> false,
             true -> |buffer_lib|::read_u32_le(pkt_slice, row_offset + 8u64) == |wire_v2|::ROLE_CORE
-        }
+        };
+        outcome
     }
 
     machine match_core_unit_digest(
@@ -2664,11 +3263,26 @@ machine test_repository_capture_and_verify(
         terminates by build_count - build_index {
         transition build_index == build_count {
             true -> false,
-            false -> {
+            false -> match_core_unit_digest_advance(pkt_slice, view, expected_digest, build_index, build_count)
+        }
+
+        machine match_core_unit_digest_advance(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_digest: @[u8; 32], build_index: u64, build_count: u64) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count {
                 let row_offset: u64 = view.build_source_offset +| (build_index *| |wire_v2|::BUILD_SOURCE_ROW_BYTES);
                 transition row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                     false -> false,
-                    true -> {
+                    true -> match_core_unit_digest_step_2(pkt_slice, view, expected_digest, build_index, build_count, row_offset)
+                }
+
+                machine match_core_unit_digest_step_2(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_digest: @[u8; 32], build_index: u64, build_count: u64, row_offset: u64) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64 {
                         let pkg_index: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset) as u64;
                         let body_start: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 4u64) as u64;
                         let body_end: u64 = |buffer_lib|::read_u32_le(pkt_slice, row_offset + 8u64) as u64;
@@ -2683,22 +3297,38 @@ machine test_repository_capture_and_verify(
                         transition valid_row {
                             false -> false,
                             true ->
-                                match is_core_package(pkt_slice, view, pkg_index) && |buffer_lib|::bytes_equal(
+                                match_core_unit_digest_step_3(pkt_slice, view, expected_digest, build_index, build_count, row_offset, valid_row, abs_body_end, abs_body_start, abs_path_end, abs_path_start, pkg_index)
+                        }
+
+                        machine match_core_unit_digest_step_3(pkt_slice: @[u8], view: |verify_lib|::PacketView, expected_digest: @[u8; 32], build_index: u64, build_count: u64, row_offset: u64, valid_row: bool8, abs_body_end: u64, abs_body_start: u64, abs_path_end: u64, abs_path_start: u64, pkg_index: u64) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64
+                            requires valid_row { let selected_branch: bool8 = is_core_package(pkt_slice, view, pkg_index) && |buffer_lib|::bytes_equal(
                                         @pkt_slice[abs_path_start..abs_path_end],
                                         "defaults/build.omg"
-                                    ) {
+                                    );
+                            transition selected_branch {
                                     false -> match_core_unit_digest(pkt_slice, view, expected_digest, build_index + 1u64, build_count),
-                                    true -> {
+                                    true -> match_core_unit_digest_step_4(pkt_slice, expected_digest, build_index, build_count, row_offset, valid_row, abs_body_end, abs_body_start, selected_branch)
+                                }
+
+                            machine match_core_unit_digest_step_4(pkt_slice: @[u8], expected_digest: @[u8; 32], build_index: u64, build_count: u64, row_offset: u64, valid_row: bool8, abs_body_end: u64, abs_body_start: u64, selected_branch: bool8) -> bool8
+        requires build_index <= build_count
+        reaches none
+        terminates by build_count - build_index
+            requires build_index != build_count
+                    requires row_offset <= 0xFFFFFFFFFFFFFF00u64 && pkt_slice.length >= 20u64 && row_offset <= pkt_slice.length - 20u64
+                            requires valid_row
+                                requires selected_branch {
                                         mutable actual_digest: [u8; 32];
                                         |sha256_stream|::sha256_digest_slice(@pkt_slice[abs_body_start..abs_body_end], @mutable actual_digest);
                                         |sha256_stream|::digests_equal(@actual_digest, expected_digest)
-                                    }
-                                }
-                        }
+                                    } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -2710,7 +3340,7 @@ machine test_temporary_git_revision_roundtrip(
     crashes? Trap
     crashes? Abort {
     let root_init: |buffer_lib|::ByteBuffer = open_text("");
-    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+    let outcome: bool8 = match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
         |source_lib|::RootOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             fail_with("git test: cannot resolve repo root")
@@ -2718,7 +3348,7 @@ machine test_temporary_git_revision_roundtrip(
         |source_lib|::RootOutcome::Ok { buffer as root_buffer } -> {
             let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
             let root_len: u64 = root_buffer.length;
-            transition root_len <= root_storage.length {
+            match root_len <= root_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move root_buffer);
                     fail_with("git test: invalid root slice")
@@ -2731,7 +3361,7 @@ machine test_temporary_git_revision_roundtrip(
                         |git_ops|::BytesOutcome::Ok { bytes as sha_buffer } -> {
                             let sha_storage: @[u8] = |pages|::as_slice::<u8>(@sha_buffer.run);
                             let sha_len: u64 = sha_buffer.length;
-                            transition sha_len <= sha_storage.length {
+                            match sha_len <= sha_storage.length {
                                 false -> {
                                     |buffer_lib|::buffer_close(move sha_buffer);
                                     fail_with("git test: HEAD did not resolve to lower-hex sha1")
@@ -2750,7 +3380,8 @@ machine test_temporary_git_revision_roundtrip(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine test_adversarial_literal_parser(
@@ -2763,10 +3394,11 @@ machine test_adversarial_literal_parser(
     let bad_unclosed: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n";
     let bad_string: @[u8] = "CLI_PACKAGES = (\n    ('omega, 'source/library/core', 1),\n)\nCLI_DEPENDENCIES = {}\n";
     let bad_dep_trailing: @[u8] = "CLI_PACKAGES = (\n    ('omega', 'source/library/core', 1),\n)\nCLI_DEPENDENCIES = {} extra\n";
-    transition expect_graph_rejected(bad_trailing) && expect_graph_rejected(bad_unclosed) && expect_graph_rejected(bad_string) && expect_graph_rejected(bad_dep_trailing) {
+    let outcome: bool8 = match expect_graph_rejected(bad_trailing) && expect_graph_rejected(bad_unclosed) && expect_graph_rejected(bad_string) && expect_graph_rejected(bad_dep_trailing) {
         true -> true,
         false -> fail_with("adversarial literal_parser failed to reject malformed construct.py")
-    }
+    };
+    outcome
 
     machine expect_graph_rejected(
         source: @[u8]
@@ -2775,13 +3407,14 @@ machine test_adversarial_literal_parser(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |hosted_graph|::hosted_graph_from_construct_py(source) {
+        let outcome: bool8 = match |hosted_graph|::hosted_graph_from_construct_py(source) {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> true,
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
                 |hosted_graph|::hosted_graph_close(move graph);
                 false
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2822,7 +3455,7 @@ machine test_observed_product_graph_validation(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |literal_parser|::parse_construct_graph_source(script_bytes) {
+        let outcome: bool8 = match |literal_parser|::parse_construct_graph_source(script_bytes) {
             |literal_parser|::ConstructGraphParseOutcome::Failed -> true,
             |literal_parser|::ConstructGraphParseOutcome::Historical { packages_tsv, dependencies_tsv } -> {
                 |buffer_lib|::buffer_close(move packages_tsv);
@@ -2833,7 +3466,8 @@ machine test_observed_product_graph_validation(
                 |buffer_lib|::buffer_close(move inputs_tsv);
                 false
             }
-        }
+        };
+        outcome
     }
 
     machine check_positive_and_negative_rows(
@@ -2914,13 +3548,14 @@ machine test_observed_product_graph_validation(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |hosted_graph|::hosted_graph_from_observed_product(rows, inputs_slice) {
+        let outcome: bool8 = match |hosted_graph|::hosted_graph_from_observed_product(rows, inputs_slice) {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> true,
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
                 |hosted_graph|::hosted_graph_close(move graph);
                 false
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2933,7 +3568,7 @@ machine test_space_runs_and_specialize(
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
     let packet_backing: @[u8] = |pages|::as_slice::<u8>(@pkt.run);
     let pkt_len: u64 = pkt.length;
-    transition pkt_len > 0u64 && pkt_len <= packet_backing.length {
+    let outcome: bool8 = match pkt_len > 0u64 && pkt_len <= packet_backing.length {
         false -> {
             |buffer_lib|::buffer_close(move pkt);
             fail_with("space_runs test: invalid baseline packet")
@@ -2957,7 +3592,8 @@ machine test_space_runs_and_specialize(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_specialize_variants(
     ) -> bool8
@@ -2966,7 +3602,7 @@ machine test_space_runs_and_specialize(
         crashes? Trap
         crashes? Abort {
         let embed_buffer: |buffer_lib|::ByteBuffer = open_text("");
-        match |space_runs|::embed_deployment_source("// lib\n", "machine main(){ self.construct_standalone(\"\"); }\n", "ABC", "app\x00", move embed_buffer) {
+        let outcome: bool8 = match |space_runs|::embed_deployment_source("// lib\n", "machine main(){ self.construct_standalone(\"\"); }\n", "ABC", "app\x00", move embed_buffer) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 fail_with("space_runs test: embed_deployment_source failed")
@@ -2974,7 +3610,7 @@ machine test_space_runs_and_specialize(
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as embedded } -> {
                 let embedded_backing: @[u8] = |pages|::as_slice::<u8>(@embedded.run);
                 let emb_len: u64 = embedded.length;
-                transition emb_len <= embedded_backing.length {
+                match emb_len <= embedded_backing.length {
                     false -> {
                         |buffer_lib|::buffer_close(move embedded);
                         fail_with("space_runs test: embedded buffer invalid")
@@ -3010,7 +3646,8 @@ machine test_space_runs_and_specialize(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_spec(
@@ -3027,7 +3664,7 @@ machine test_space_runs_and_specialize(
         crashes? Trap
         crashes? Abort {
         let out_init: |buffer_lib|::ByteBuffer = open_text("");
-        match |space_runs|::specialize_deployment_constructor(
+        let outcome: bool8 = match |space_runs|::specialize_deployment_constructor(
                 emb_slice,
                 plan_target,
                 has_plan,
@@ -3051,7 +3688,8 @@ machine test_space_runs_and_specialize(
                 |buffer_lib|::buffer_close(move result_buffer);
                 found
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3062,7 +3700,7 @@ machine test_alpha_ocreq_host(
     crashes? Trap
     crashes? Abort {
     let ocreq_init: |buffer_lib|::ByteBuffer = open_text("");
-    match |alpha_ocreq|::ocreq_frame_subject("hello-subject", 0u32, "alpha_bootstrap", move ocreq_init) {
+    let outcome: bool8 = match |alpha_ocreq|::ocreq_frame_subject("hello-subject", 0u32, "alpha_bootstrap", move ocreq_init) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             fail_with("alpha_ocreq test: framing failed")
@@ -3094,7 +3732,8 @@ machine test_alpha_ocreq_host(
                 false -> fail_with("alpha_ocreq test: framing or >8KiB sha256 failed")
             }
         }
-    }
+    };
+    outcome
 
     machine open_repeated_line(
         remaining: u64
@@ -3115,12 +3754,20 @@ machine test_alpha_ocreq_host(
             terminates by left {
             transition left > 0u64 {
                 true ->
-                    match |buffer_lib|::buffer_push_slice(move target, "// repeatable test line payload beyond eight kilobytes\n") {
-                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
-                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } -> append_loop(move next, left - 1u64)
-                    },
+                    append_loop_advance(move target, left),
                 false -> move target
             }
+
+            machine append_loop_advance(target: |buffer_lib|::ByteBuffer, left: u64) -> |buffer_lib|::ByteBuffer
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+            terminates by left
+                requires left > 0u64 { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move target, "// repeatable test line payload beyond eight kilobytes\n");
+                transition selected_branch {
+                        |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
+                        |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } -> append_loop(move next, left - 1u64)
+                    } }
         }
     }
 }
@@ -3134,7 +3781,7 @@ machine test_locate_reported_location_boundaries(
     let pkt: |buffer_lib|::ByteBuffer = build_minimal_v2_packet();
     let packet_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@pkt.run);
     let packet_length: u64 = pkt.length;
-    transition packet_length <= packet_backing_bytes.length && packet_length >= 40u64 {
+    let outcome: bool8 = match packet_length <= packet_backing_bytes.length && packet_length >= 40u64 {
         false -> {
             |buffer_lib|::buffer_close(move pkt);
             fail_with("location boundary test: corrupt packet")
@@ -3163,7 +3810,8 @@ machine test_locate_reported_location_boundaries(
                 false -> fail_with("location boundary test: mismatched start/EOF/out-of-range span resolution")
             }
         }
-    }
+    };
+    outcome
 }
 
 machine test_deployment_origins_and_drw2_parity(
@@ -3227,7 +3875,7 @@ machine test_deployment_origins_and_drw2_parity(
         }
     };
     |buffer_lib|::buffer_close(move pkt);
-    match drw2_ok && origins_rejected_bad_roots {
+    transition drw2_ok && origins_rejected_bad_roots {
         true -> true,
         false -> fail_with("deployment_origins / DRW2 parity test failed")
     }
@@ -3241,7 +3889,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
     crashes? Trap
     crashes? Abort {
     let root_init: |buffer_lib|::ByteBuffer = open_text("");
-    match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
+    let outcome: bool8 = match blocks? |cli_io|::resolve_repo_root_buffer("", move root_init) {
         |source_lib|::RootOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             fail_with("reachable suppliers test: cannot resolve repo root")
@@ -3256,7 +3904,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             |buffer_lib|::buffer_close(move root_buffer);
             ok
         }
-    }
+    };
+    outcome
 
     machine verify_graph_reachability(
         repo_root: @[u8]
@@ -3266,7 +3915,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardInput + |process_auth|::StandardOutput + |process_auth|::StandardError + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
+        let outcome: bool8 = match blocks? |verify_lib|::load_historical_construct_graph(repo_root, "") {
             |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("reachable suppliers test: failed loading hosted graph"),
             |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
                 let pkg_count: u64 = |hosted_graph|::hosted_graph_package_count(@graph);
@@ -3281,7 +3930,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     false -> fail_with("reachable suppliers or registering build edges check failed")
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_role_zero_builds(
@@ -3298,18 +3948,27 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         crashes? Abort {
         transition pkg_index == pkg_count {
             true -> true,
-            false -> {
+            false -> blocks? check_role_zero_builds_advance(repo_root, graph, pkg_index, pkg_count)
+        }
+
+        machine check_role_zero_builds_advance(repo_root: @[u8], graph: @|hosted_graph|::HostedGraph, pkg_index: u64, pkg_count: u64) -> bool8
+        requires pkg_index <= pkg_count
+        blocks?
+        terminates by pkg_count - pkg_index
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
+        crashes? Trap
+        crashes? Abort
+            requires pkg_index != pkg_count {
                 let role: u32 = |hosted_graph|::hosted_graph_package_role(graph, pkg_index);
                 let entry_ok: bool8 = match role == |wire_v2|::ROLE_APPLICATION {
                     false -> true,
                     true -> blocks? check_package_build_file(repo_root, graph, pkg_index)
                 };
-                match entry_ok {
+                transition entry_ok {
                     false -> false,
                     true -> blocks? check_role_zero_builds(repo_root, graph, pkg_index + 1u64, pkg_count)
                 }
             }
-        }
     }
 
     machine check_package_build_file(
@@ -3321,7 +3980,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        match |hosted_graph|::hosted_graph_copy_package_root(graph, pkg_index, open_text("")) {
+        let outcome: bool8 = match |hosted_graph|::hosted_graph_copy_package_root(graph, pkg_index, open_text("")) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -3335,7 +3994,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                 |buffer_lib|::buffer_close(move rel_root);
                 ok
             }
-        }
+        };
+        outcome
 
         machine check_with_rel_root(
             repo_root: @[u8],
@@ -3345,7 +4005,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            match |source_lib|::join_path(repo_root, rel_root, open_text("")) {
+            let outcome: bool8 = match |source_lib|::join_path(repo_root, rel_root, open_text("")) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     false
@@ -3359,7 +4019,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     |buffer_lib|::buffer_close(move pkg_dir);
                     ok
                 }
-            }
+            };
+            outcome
         }
 
         machine check_with_pkg_dir(
@@ -3369,7 +4030,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
             crashes? Trap
             crashes? Abort {
-            match |source_lib|::join_path(pkg_dir, "build.omg", open_text("")) {
+            let outcome: bool8 = match |source_lib|::join_path(pkg_dir, "build.omg", open_text("")) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     false
@@ -3383,7 +4044,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     |buffer_lib|::buffer_close(move build_path);
                     is_file
                 }
-            }
+            };
+            outcome
         }
 
         machine is_host_regular_file(
@@ -3391,7 +4053,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         ) -> bool8
             blocks?
             reaches |filesystem_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(path_slice) {
+            let outcome: bool8 = match |byte_obs|::no_nul(path_slice) {
                 false -> false,
                 true ->
                     match blocks? |filesystem|::Filesystem::metadata_path(path_slice as + |filesystem_paths|::Path) {
@@ -3402,7 +4064,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                             },
                         |filesystem|::MetadataResult::Error { .. } -> false
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -3419,15 +4082,44 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         crashes? Abort {
         transition edge_index == edge_count {
             true -> true,
-            false -> {
+            false -> check_all_edge_aliases_advance(graph, is_build, edge_index, edge_count)
+        }
+
+        machine check_all_edge_aliases_advance(graph: @|hosted_graph|::HostedGraph, is_build: bool8, edge_index: u64, edge_count: u64) -> bool8
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires edge_index != edge_count {
                 mutable owner_arr: [u32; 1] = [0u32];
                 mutable target_arr: [u32; 1] = [0u32];
-                match |hosted_graph|::hosted_graph_edge_info(graph, is_build, edge_index, @mutable owner_arr, @mutable target_arr, open_text("")) {
-                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                let selected_branch: |buffer_lib|::BufferGrowOutcome = |hosted_graph|::hosted_graph_edge_info(graph, is_build, edge_index, @mutable owner_arr, @mutable target_arr, open_text(""));
+                transition selected_branch {
+                    |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> check_all_edge_aliases_step_2(edge_index, edge_count, move kept),
+                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } -> check_all_edge_aliases_step_3(graph, is_build, edge_index, edge_count, move alias_buffer, target_arr)
+                }
+
+                machine check_all_edge_aliases_step_2(edge_index: u64, edge_count: u64, kept: |buffer_lib|::ByteBuffer) -> bool8
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires edge_index != edge_count {
                         |buffer_lib|::buffer_close(move kept);
                         false
-                    },
-                    |buffer_lib|::BufferGrowOutcome::Ok { buffer as alias_buffer } -> {
+                    }
+
+                machine check_all_edge_aliases_step_3(graph: @|hosted_graph|::HostedGraph, is_build: bool8, edge_index: u64, edge_count: u64, alias_buffer: |buffer_lib|::ByteBuffer, initial_target_arr: [u32; 1]) -> bool8
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires edge_index != edge_count {
+                    mutable target_arr: [u32; 1] = initial_target_arr;
+
                         let alias_matches: bool8 = match |hosted_graph|::hosted_graph_copy_package_name(graph, target_arr[0] as u64, open_text("")) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
@@ -3445,14 +4137,12 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                             }
                         };
                         |buffer_lib|::buffer_close(move alias_buffer);
-                        match alias_matches {
+                        transition alias_matches {
                             false -> false,
                             true -> check_all_edge_aliases(graph, is_build, edge_index + 1u64, edge_count)
                         }
                     }
-                }
             }
-        }
     }
 
     machine check_bfs_reachable(
@@ -3464,7 +4154,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buffer_lib|::buffer_open(pkg_count) {
+        let outcome: bool8 = match |buffer_lib|::buffer_open(pkg_count) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as visited_init } ->
                 match |buffer_lib|::buffer_open(pkg_count *| 8u64) {
@@ -3475,7 +4165,7 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as queue_init } -> {
                         mutable visited: |buffer_lib|::ByteBuffer = zero_fill_visited(move visited_init, pkg_count);
                         let seeded: bool8 = mark_root_visited(@mutable visited, pkg_count);
-                        transition seeded {
+                        match seeded {
                             false -> {
                                 |buffer_lib|::buffer_close(move visited);
                                 |buffer_lib|::buffer_close(move queue_init);
@@ -3509,7 +4199,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine mark_root_visited(
@@ -3519,13 +4210,14 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         requires pkg_count > 0u64
         reaches none {
         let visited_storage: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable visited.run);
-        transition pkg_count <= visited_storage.length && visited.length == pkg_count {
+        let outcome: bool8 = match pkg_count <= visited_storage.length && visited.length == pkg_count {
             false -> false,
             true -> {
                 visited_storage[0] = 1u8;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine zero_fill_visited(
@@ -3550,11 +4242,20 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
             transition index == limit {
                 true -> move target,
                 false ->
-                    match |buffer_lib|::buffer_push_byte(move target, 0u8) {
+                    fill_loop_advance(move target, index, limit)
+            }
+
+            machine fill_loop_advance(target: |buffer_lib|::ByteBuffer, index: u64, limit: u64) -> |buffer_lib|::ByteBuffer
+            requires index <= limit
+            terminates by limit - index
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                requires index != limit { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_byte(move target, 0u8);
+                transition selected_branch {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> move kept,
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as next } -> fill_loop(move next, index + 1u64, limit)
-                    }
-            }
+                    } }
         }
     }
 
@@ -3574,16 +4275,43 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         let queue_count: u64 = queue.length / 8u64;
         transition head_index < queue_count && head_index < 0x1FFFFFFFFFFFFFFFu64 {
             false -> move queue,
-            true -> {
+            true -> run_bfs_queue_advance(graph, pkg_count, prod_count, build_count, visited, move queue, head_index, queue_count)
+        }
+
+        machine run_bfs_queue_advance(graph: @|hosted_graph|::HostedGraph, pkg_count: u64, prod_count: u64, build_count: u64, visited: @mutable |buffer_lib|::ByteBuffer, queue: |buffer_lib|::ByteBuffer, head_index: u64, queue_count: u64) -> |buffer_lib|::ByteBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires head_index < queue_count && head_index < 0x1FFFFFFFFFFFFFFFu64 {
                 let queue_storage: @[u8] = |pages|::as_slice::<u8>(@queue.run);
                 let entry_byte_offset: u64 = head_index *| 8u64;
                 transition queue.length <= queue_storage.length {
                     false -> move queue,
-                    true -> {
+                    true -> run_bfs_queue_step_2(graph, pkg_count, prod_count, build_count, visited, move queue, head_index, queue_count, entry_byte_offset, queue_storage)
+                }
+
+                machine run_bfs_queue_step_2(graph: @|hosted_graph|::HostedGraph, pkg_count: u64, prod_count: u64, build_count: u64, visited: @mutable |buffer_lib|::ByteBuffer, queue: |buffer_lib|::ByteBuffer, head_index: u64, queue_count: u64, entry_byte_offset: u64, queue_storage: @[u8]) -> |buffer_lib|::ByteBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires head_index < queue_count && head_index < 0x1FFFFFFFFFFFFFFFu64
+                    requires queue.length <= queue_storage.length {
                         let queue_slice: @[u8] = @queue_storage[0..queue.length];
                         transition queue_slice.length >= 8u64 && entry_byte_offset <= queue_slice.length - 8u64 {
                             false -> move queue,
-                            true -> {
+                            true -> run_bfs_queue_step_3(graph, pkg_count, prod_count, build_count, visited, move queue, head_index, queue_count, entry_byte_offset, queue_storage, queue_slice)
+                        }
+
+                        machine run_bfs_queue_step_3(graph: @|hosted_graph|::HostedGraph, pkg_count: u64, prod_count: u64, build_count: u64, visited: @mutable |buffer_lib|::ByteBuffer, queue: |buffer_lib|::ByteBuffer, head_index: u64, queue_count: u64, entry_byte_offset: u64, queue_storage: @[u8], queue_slice: @[u8]) -> |buffer_lib|::ByteBuffer
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires head_index < queue_count && head_index < 0x1FFFFFFFFFFFFFFFu64
+                    requires queue.length <= queue_storage.length
+                            requires queue_slice.length >= 8u64 && entry_byte_offset <= queue_slice.length - 8u64 {
                                 let owner_pkg: u64 = |buffer_lib|::read_u64_le(queue_slice, entry_byte_offset);
                                 let queue_after_product: |buffer_lib|::ByteBuffer = enqueue_neighbors(
                                     graph,
@@ -3607,11 +4335,8 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                                 );
                                 run_bfs_queue(graph, pkg_count, prod_count, build_count, visited, move queue_after_build, head_index + 1u64)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine enqueue_neighbors(
@@ -3631,7 +4356,16 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         crashes? Abort {
         transition edge_index == edge_count {
             true -> move queue,
-            false -> {
+            false -> enqueue_neighbors_advance(graph, pkg_count, owner_pkg, is_build, edge_index, edge_count, visited, move queue)
+        }
+
+        machine enqueue_neighbors_advance(graph: @|hosted_graph|::HostedGraph, pkg_count: u64, owner_pkg: u64, is_build: bool8, edge_index: u64, edge_count: u64, visited: @mutable |buffer_lib|::ByteBuffer, queue: |buffer_lib|::ByteBuffer) -> |buffer_lib|::ByteBuffer
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires edge_index != edge_count {
                 mutable owner_arr: [u32; 1] = [0u32];
                 mutable target_arr: [u32; 1] = [0u32];
                 let got_edge: bool8 = match |hosted_graph|::hosted_graph_edge_info(
@@ -3670,7 +4404,6 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                 };
                 enqueue_neighbors(graph, pkg_count, owner_pkg, is_build, edge_index + 1u64, edge_count, visited, move next_queue)
             }
-        }
     }
 
     machine all_non_core_reached(
@@ -3684,16 +4417,22 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         reaches none {
         transition pkg_index == pkg_count {
             true -> true,
-            false -> {
+            false -> all_non_core_reached_advance(graph, visited, pkg_index, pkg_count)
+        }
+
+        machine all_non_core_reached_advance(graph: @|hosted_graph|::HostedGraph, visited: @|buffer_lib|::ByteBuffer, pkg_index: u64, pkg_count: u64) -> bool8
+        requires pkg_index <= pkg_count
+        terminates by pkg_count - pkg_index
+        reaches none
+            requires pkg_index != pkg_count {
                 let role: u32 = |hosted_graph|::hosted_graph_package_role(graph, pkg_index);
                 let visited_storage: @[u8] = |pages|::as_slice::<u8>(@visited.run);
                 let reached_or_core: bool8 = role == |wire_v2|::ROLE_CORE || (pkg_index < visited_storage.length && visited_storage[pkg_index] == 1u8);
-                match reached_or_core {
+                transition reached_or_core {
                     false -> false,
                     true -> all_non_core_reached(graph, visited, pkg_index + 1u64, pkg_count)
                 }
             }
-        }
     }
 
     machine check_registering_build_edges(
@@ -3725,10 +4464,11 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         crashes? Trap
         crashes? Abort {
         let owner_idx: i64 = |hosted_graph|::hosted_graph_find_package(graph, owner_name);
-        transition owner_idx >= 0i64 && owner_idx <= 0xFFFFFFFFi64 {
+        let outcome: bool8 = match owner_idx >= 0i64 && owner_idx <= 0xFFFFFFFFi64 {
             false -> false,
             true -> scan_product_edges(graph, owner_idx as u32, alias_name, 0u64, |hosted_graph|::hosted_graph_product_edge_count(graph))
-        }
+        };
+        outcome
     }
 
     machine scan_product_edges(
@@ -3745,7 +4485,16 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
         crashes? Abort {
         transition edge_index == edge_count {
             true -> false,
-            false -> {
+            false -> scan_product_edges_advance(graph, owner_id, alias_name, edge_index, edge_count)
+        }
+
+        machine scan_product_edges_advance(graph: @|hosted_graph|::HostedGraph, owner_id: u32, alias_name: @[u8], edge_index: u64, edge_count: u64) -> bool8
+        requires edge_index <= edge_count
+        terminates by edge_count - edge_index
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires edge_index != edge_count {
                 mutable owner_arr: [u32; 1] = [0u32];
                 mutable target_arr: [u32; 1] = [0u32];
                 let matched: bool8 = match |hosted_graph|::hosted_graph_edge_info(
@@ -3770,12 +4519,11 @@ machine test_hosted_capture_reachable_suppliers_and_edges(
                         ok
                     }
                 };
-                match matched {
+                transition matched {
                     true -> true,
                     false -> scan_product_edges(graph, owner_id, alias_name, edge_index + 1u64, edge_count)
                 }
             }
-        }
     }
 }
 
@@ -3792,7 +4540,7 @@ machine test_alpha_subject(
     crashes? Abort {
     let packages: @[u8] = "system\tsource/library/system\t2\nomega_language_core\tsource/library/core\t1\nomega\tsource/application\t0\n";
     let edges: @[u8] = "omega\tbuild\tsystem\nomega\tproduct\tsystem\n";
-    transition |hosted_graph|::hosted_graph_from_tsv(packages, edges) {
+    let selected_outcome: bool8 = match |hosted_graph|::hosted_graph_from_tsv(packages, edges) {
         |hosted_graph|::HostedGraphBuildOutcome::Failed -> fail_with("Alpha subject fixture graph failed"),
         |hosted_graph|::HostedGraphBuildOutcome::Ok { graph } -> {
             let outcome: |capture_lib|::CapturePacketOutcome = blocks? |capture_lib|::capture_selected(
@@ -3824,7 +4572,8 @@ machine test_alpha_subject(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine check_subject_edges(
@@ -3832,7 +4581,7 @@ machine check_subject_edges(
 ) -> bool8
     reaches none {
     // Edge count, two 22-byte rows, then root ordinal and root role.
-    transition subject.length >= 56u64 && |buffer_lib|::read_u32_le(subject, 0u64) == 2u32 {
+    let outcome: bool8 = match subject.length >= 56u64 && |buffer_lib|::read_u32_le(subject, 0u64) == 2u32 {
         false -> false,
         true -> {
             let tail: @[u8] = @subject[(subject.length - 56u64)..subject.length];
@@ -3843,5 +4592,6 @@ machine check_subject_edges(
                 && |buffer_lib|::read_u32_le(tail, 30u64) == 2u32 && |buffer_lib|::bytes_equal(@tail[12u64..22u64], "\x06\x00\x00\x00system")
                 && |buffer_lib|::bytes_equal(@tail[34u64..44u64], "\x06\x00\x00\x00system") && |buffer_lib|::read_u32_le(tail, 44u64) == supplier
         }
-    }
+    };
+    outcome
 }

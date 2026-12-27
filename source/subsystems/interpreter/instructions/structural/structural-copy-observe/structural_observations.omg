@@ -43,8 +43,9 @@ machine nearest_owner(
     nearest: OwnerMatch
 ) -> OwnerMatch
     requires index <= owners.length && nearest.handle <= index
-    terminates by owners.length - index {
-    transition {
+    terminates by owners.length - index
+{
+    let outcome: OwnerMatch = match {
         index == owners.length -> nearest,
         owners[index].place.opaque_identity != parent.opaque_identity -> nearest_owner(owners, steps, parent, index + 1, nearest),
         _ -> {
@@ -59,7 +60,8 @@ machine nearest_owner(
                 _ -> nearest_owner(owners, steps, parent, index + 1, nearest)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero reports malformed storage. Without a package owner the operation
@@ -75,7 +77,7 @@ public machine resolve_package_owner_member(
     cases: @[|sp|::StructuralCaseRow]
 ) -> u64 {
     let path: |sp|::PathSpan = parent.path;
-    transition {
+    let outcome: u64 = match {
         path.start > steps.length || path.len > steps.length - path.start -> 0,
         _ -> {
             let selected: @[|sp|::PathSegment] = @steps[path.start..path.start + path.len];
@@ -94,7 +96,8 @@ public machine resolve_package_owner_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the observation routing in `read_observed_field`, skipping
@@ -105,20 +108,21 @@ public machine select_observation_route(
     has_any_referents: bool8,
     has_any_arg_backings: bool8
 ) -> u64 {
-    transition (path_has_referent) {
+    let outcome: u64 = match (path_has_referent) {
         true -> ROUTE_REFERENT_PATH,
         false -> {
-            transition (has_aggregate_view) {
+            match (has_aggregate_view) {
                 true -> ROUTE_AGGREGATE_VIEW,
                 false -> {
-                    transition (has_any_referents || has_any_arg_backings) {
+                    match (has_any_referents || has_any_arg_backings) {
                         true -> ROUTE_BYTE_REGION,
                         false -> ROUTE_SCALAR_FIELD
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine execute_byte_sequence_read(
@@ -127,7 +131,7 @@ public machine execute_byte_sequence_read(
     byte_length: u64,
     result_bits: u64
 ) -> ByteSeqReadResult {
-    match result_bits {
+    transition result_bits {
         8u64 -> read_window(bytes, byte_index, byte_length, 1u64),
         32u64 -> read_window(bytes, byte_index, byte_length, 4u64),
         64u64 -> read_window(bytes, byte_index, byte_length, 8u64),
@@ -140,7 +144,8 @@ public machine execute_byte_sequence_read(
         length: u64,
         width: u64
     ) -> ByteSeqReadResult
-        requires width <= 8u64 {
+        requires width <= 8u64
+    {
         transition {
             length > bytes.length || start > length || width > length - start -> ByteSeqReadResult { status: OBS_MALFORMED, value: 0u64 },
             _ -> read_little_endian(@bytes[start..start + width], 0u64, 0u64)
@@ -153,8 +158,9 @@ public machine execute_byte_sequence_read(
         value: u64
     ) -> ByteSeqReadResult
         requires window.length <= 8u64, position <= window.length
-        terminates by window.length - position {
-        transition position < window.length {
+        terminates by window.length - position
+    {
+        let outcome: ByteSeqReadResult = match position < window.length {
             false -> ByteSeqReadResult { status: OBS_OK, value: value },
             true -> {
                 let byte: u64 = window[position];
@@ -163,6 +169,7 @@ public machine execute_byte_sequence_read(
                     false -> read_little_endian(window, position + 1u64, value | (byte << (position * 8u64)))
                 }
             }
-        }
+        };
+        outcome
     }
 }

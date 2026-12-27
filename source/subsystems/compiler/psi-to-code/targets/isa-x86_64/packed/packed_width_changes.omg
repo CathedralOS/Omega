@@ -22,17 +22,19 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index {
-    transition spec_index < spec_count {
+    terminates by spec_count - spec_index
+{
+    let outcome: |sfe|::AppendResult = match spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
             let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
-            transition step.ok {
+            match step.ok {
                 false -> step,
                 true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `width_changes::saturating_f32x4_to_i32x4_insns(dst_xmm)` (6 VEX instructions, #19154).
@@ -40,8 +42,9 @@ public machine encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 6] = [
@@ -60,7 +63,8 @@ public machine encode_saturating_f32x4_to_i32x4(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
         }
-    }
+    };
+    outcome
 }
 
 public data WidthChangeUnaryKind [copy] {
@@ -80,8 +84,9 @@ public machine encode_width_change_unary_reg(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_xmm < 16u8 && destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
@@ -115,10 +120,10 @@ public machine encode_width_change_unary_reg(
                         }
                     },
                 WidthChangeUnaryKind::RoundingShiftRightI32x4 -> {
-                    transition shift_count <= 31u8 {
+                    match shift_count <= 31u8 {
                         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                         true -> {
-                            transition shift_count == 0u8 {
+                            match shift_count == 0u8 {
                                 true ->
                                     |ps|::append_vex_spec(
                                         output,
@@ -189,7 +194,8 @@ public machine encode_width_change_unary_reg(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `width_changes::round_and_pack(left, right, dst, count)` for count in 18..=31.
@@ -200,8 +206,9 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && shift_count >= 18u8 && shift_count <= 31u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 && shift_count >= 18u8 && shift_count <= 31u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_xmm: u8 = match destination_xmm == 0u8 {
@@ -271,7 +278,8 @@ public machine encode_round_and_pack_i32x4_pair_to_i16x8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data UnaryRegSimdKind [copy] {
@@ -306,8 +314,9 @@ public machine encode_unary_reg_simd(
     immediate: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_xmm < 16u8 && destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match kind {
@@ -388,7 +397,8 @@ public machine encode_unary_reg_simd(
                         |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, source_xmm, source_xmm)
                     )
             }
-    }
+    };
+    outcome
 
     machine encode_bounded_shift(
         limit: u8,
@@ -399,8 +409,9 @@ public machine encode_unary_reg_simd(
         immediate: u8,
         output: @mutable [u8]
     ) -> |sfe|::AppendResult
-        ensures result.next_len <= output.length {
-        match immediate < limit {
+        ensures result.next_len <= output.length
+    {
+        let outcome: |sfe|::AppendResult = match immediate < limit {
             false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
             true ->
                 |ps|::append_vex_spec(
@@ -408,7 +419,8 @@ public machine encode_unary_reg_simd(
                     0u64,
                     |ps|::vex_reg_bin_imm(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, opcode, reg_extension, destination_xmm, source_xmm, immediate)
                 )
-        }
+        };
+        outcome
     }
 }
 
@@ -419,12 +431,14 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 107u8, destination_xmm, left_xmm, right_xmm))
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackedNarrowPairI16x8ToU8x16SaturatingReg` (`vpackuswb dst, left, right`).
@@ -434,12 +448,14 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_reg(
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_xmm < 16u8 && right_xmm < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             |ps|::append_vex_spec(output, 0u64, |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, false, 103u8, destination_xmm, left_xmm, right_xmm))
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -454,20 +470,22 @@ machine encode_packed_sse_shift_dword_reg(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires reg_extension < 8u8
-    ensures result.next_len <= output.length {
-    transition source_xmm < 16u8 && destination_xmm < 16u8 && shift_count < 32u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_xmm < 16u8 && destination_xmm < 16u8 && shift_count < 32u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let prefix: |sfe|::AppendResult = match source_xmm != destination_xmm {
                 true -> |ps|::append_legacy_sse_reg(output, 0u64, 0x66u8, false, 0x6fu8, destination_xmm, source_xmm, false, 0u8),
                 false -> |sfe|::AppendResult { ok: true, next_len: 0u64 }
             };
-            transition prefix.ok {
+            match prefix.ok {
                 false -> prefix,
                 true -> |ps|::append_legacy_sse_reg(output, prefix.next_len, 0x66u8, false, 0x72u8, reg_extension, destination_xmm, true, shift_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors legacy non-VEX `Kind::PackedShiftLeftU32x4Reg { count }` (`[movdqa dst, src]; pslld dst, count`).
@@ -477,7 +495,8 @@ public machine encode_packed_sse_shift_left_u32x4_reg(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     encode_packed_sse_shift_dword_reg(6u8, source_xmm, destination_xmm, shift_count, output)
 }
 
@@ -488,7 +507,8 @@ public machine encode_packed_sse_shift_right_arith_i32x4_reg(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     encode_packed_sse_shift_dword_reg(4u8, source_xmm, destination_xmm, shift_count, output)
 }
 
@@ -502,8 +522,9 @@ public machine encode_packed_widen_i16x4_to_i32x4_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 3] = [
@@ -513,7 +534,8 @@ public machine encode_packed_widen_i16x4_to_i32x4_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedWidenLowI16x8ToI32x4`: `vmovdqu xmm0, [src]; vpmovsxwd xmm0, xmm0; vmovdqu [dst], xmm0`.
@@ -522,8 +544,9 @@ public machine encode_packed_widen_low_i16x8_to_i32x4_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 3] = [
@@ -533,7 +556,8 @@ public machine encode_packed_widen_low_i16x8_to_i32x4_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedWidenHighI16x8ToI32x4`:
@@ -543,8 +567,9 @@ public machine encode_packed_widen_high_i16x8_to_i32x4_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -555,7 +580,8 @@ public machine encode_packed_widen_high_i16x8_to_i32x4_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedWidenDupU8x4ToI16x8`:
@@ -565,8 +591,9 @@ public machine encode_packed_widen_dup_u8x4_to_i16x8_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -577,7 +604,8 @@ public machine encode_packed_widen_dup_u8x4_to_i16x8_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedNarrowI32x4ToI16x4Saturating`:
@@ -587,8 +615,9 @@ public machine encode_packed_narrow_i32x4_to_i16x4_sat_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 3] = [
@@ -598,7 +627,8 @@ public machine encode_packed_narrow_i32x4_to_i16x4_sat_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 3u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedPackI32x4PairToI16x8Saturating`:
@@ -609,8 +639,9 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -621,7 +652,8 @@ public machine encode_packed_pack_i32x4_pair_to_i16x8_sat_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedNarrowPairI16x8ToU8x16Saturating`:
@@ -632,8 +664,9 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_mem(
     destination_pointer: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -644,7 +677,8 @@ public machine encode_packed_narrow_pair_i16x8_to_u8x16_sat_mem(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedRoundingShiftRightArithmeticI32x4 { count }` (count in 0..=31).
@@ -654,8 +688,9 @@ public machine encode_packed_rounding_shr_arith_i32x4_mem(
     shift_count: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_pointer < 16u8 && destination_pointer < 16u8 && shift_count <= 31u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_pointer < 16u8 && destination_pointer < 16u8 && shift_count <= 31u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true ->
             match shift_count == 0u8 {
@@ -679,5 +714,6 @@ public machine encode_packed_rounding_shr_arith_i32x4_mem(
                     append_vex_sequence(output, 0u64, @specs[..], 0u64, 6u64)
                 }
             }
-    }
+    };
+    outcome
 }

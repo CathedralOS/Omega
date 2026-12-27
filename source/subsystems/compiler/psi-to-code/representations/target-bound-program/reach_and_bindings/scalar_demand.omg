@@ -80,25 +80,28 @@ machine find_formal_requires_storage_loop(
     index: u64
 ) -> bool8
     requires index <= formals.length
-    terminates by formals.length - index {
-    match index < formals.length {
+    terminates by formals.length - index
+{
+    let outcome: bool8 = match index < formals.length {
         false -> true,
         true ->
             match formals[index].place_id == place_id {
                 true -> parameter_requires_inline_storage(formals[index]),
                 false -> find_formal_requires_storage_loop(formals, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine needs_argument_storage(
     arg: StructuralArgumentRow,
     formals: @[StructuralParameterRow]
 ) -> bool8 {
-    match !is_borrowed_access(arg.access) || arg.path_len > 0u64 {
+    let outcome: bool8 = match !is_borrowed_access(arg.access) || arg.path_len > 0u64 {
         true -> true,
         false -> find_formal_requires_storage_loop(formals, arg.place_id, 0u64)
-    }
+    };
+    outcome
 }
 
 machine paths_equal_loop(
@@ -111,15 +114,17 @@ machine paths_equal_loop(
     requires a_start <= 4096u64 && b_start <= 4096u64 && byte_length <= 4096u64
     requires a_start + byte_length <= segments.length && b_start + byte_length <= segments.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match segments[a_start + index] == segments[b_start + index] {
                 false -> false,
                 true -> paths_equal_loop(segments, a_start, b_start, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine matches_checked_borrow_arg_loop(
@@ -131,8 +136,9 @@ machine matches_checked_borrow_arg_loop(
     requires proj.path_start <= 4096u64 && proj.path_len <= 4096u64
     requires proj.path_start + proj.path_len <= segments.length
     requires index <= args.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         false -> false,
         true -> {
             let arg: StructuralArgumentRow = args[index];
@@ -151,7 +157,8 @@ machine matches_checked_borrow_arg_loop(
                 false -> matches_checked_borrow_arg_loop(proj, segments, args, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine call_argument_storage(
@@ -159,7 +166,7 @@ public machine call_argument_storage(
     segments: @[u8],
     args: @[StructuralArgumentRow]
 ) -> ProjectionUse {
-    match proj.has_field || proj.path_len == 0u64 || proj.path_start > 4096u64 || proj.path_len > 4096u64 {
+    let outcome: ProjectionUse = match proj.has_field || proj.path_len == 0u64 || proj.path_start > 4096u64 || proj.path_len > 4096u64 {
         true -> proj,
         false -> {
             let end_pos: u64 = proj.path_start + proj.path_len;
@@ -190,7 +197,8 @@ public machine call_argument_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_nondecreasing_loop(
@@ -198,21 +206,23 @@ machine u32_nondecreasing_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= items.length
-    terminates by items.length - index {
-    match index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         false -> true,
         true ->
             match items[index - 1u64] > items[index] {
                 true -> false,
                 false -> u32_nondecreasing_loop(items, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u32_is_nondecreasing(
     items: @[u32]
 ) -> bool8 {
-    match items.length <= 1u64 {
+    transition items.length <= 1u64 {
         true -> true,
         false -> u32_nondecreasing_loop(items, 1u64)
     }
@@ -226,8 +236,9 @@ machine contains_sorted_u32_loop(
     remaining: u64
 ) -> bool8
     requires lo <= hi && hi <= items.length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -246,17 +257,19 @@ machine contains_sorted_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine contains_sorted_u32(
     items: @[u32],
     target: u32
 ) -> bool8 {
-    match u32_is_nondecreasing(items) {
+    let outcome: bool8 = match u32_is_nondecreasing(items) {
         false -> false,
         true -> contains_sorted_u32_loop(items, target, 0u64, items.length, items.length)
-    }
+    };
+    outcome
 }
 
 machine shift_right_u32_loop(
@@ -265,14 +278,16 @@ machine shift_right_u32_loop(
     current: u64
 ) -> bool8
     requires position <= current && current < buffer.length
-    terminates by current - position {
-    match current > position {
+    terminates by current - position
+{
+    let outcome: bool8 = match current > position {
         false -> true,
         true -> {
             buffer[current] = buffer[current - 1u64];
             shift_right_u32_loop(buffer, position, current - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine find_insert_pos_u32_bsearch(
@@ -284,8 +299,9 @@ machine find_insert_pos_u32_bsearch(
 ) -> u64
     requires count <= buffer.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
@@ -306,7 +322,8 @@ machine find_insert_pos_u32_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_unique_sorted_u32(
@@ -315,9 +332,10 @@ public machine insert_unique_sorted_u32(
     value: u32
 ) -> DemandCountOutcome
     requires count <= buffer.length
-    ensures result.count <= buffer.length {
+    ensures result.count <= buffer.length
+{
     let position: u64 = find_insert_pos_u32_bsearch(@buffer[..], count, value, 0u64, count);
-    match position < count {
+    let outcome: DemandCountOutcome = match position < count {
         true ->
             match buffer[position] == value {
                 true -> DemandCountOutcome { status: DEMAND_OK, count: count },
@@ -339,7 +357,8 @@ public machine insert_unique_sorted_u32(
                     DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine contains_sorted_u64_loop(
@@ -351,8 +370,9 @@ machine contains_sorted_u64_loop(
     remaining: u64
 ) -> bool8
     requires byte_length <= items.length && lo <= hi && hi <= byte_length
-    terminates by remaining {
-    match remaining > 0u64 && lo < hi {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 && lo < hi {
         false -> false,
         true -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -371,7 +391,8 @@ machine contains_sorted_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_sift_down(
@@ -381,9 +402,10 @@ machine u32_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -398,7 +420,7 @@ machine u32_sift_down(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_value: u32 = values[root_index];
@@ -408,7 +430,7 @@ machine u32_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine u32_build_heap(
@@ -417,7 +439,8 @@ machine u32_build_heap(
     cursor: u64
 )
     requires value_count <= values.length && cursor <= value_count
-    terminates by cursor {
+    terminates by cursor
+{
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -425,7 +448,7 @@ machine u32_build_heap(
             u32_sift_down(values, value_count, parent_index);
             u32_build_heap(values, value_count, parent_index)
         }
-    }
+    };
 }
 
 machine u32_drain_heap(
@@ -433,7 +456,8 @@ machine u32_drain_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size > 1u64 {
         false -> {},
         true -> {
@@ -444,7 +468,7 @@ machine u32_drain_heap(
             u32_sift_down(values, last_index, 0u64);
             u32_drain_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine u32_compact_sorted(
@@ -455,8 +479,9 @@ machine u32_compact_sorted(
 ) -> u64
     requires byte_length <= buffer.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - read_index {
-    transition read_index < byte_length {
+    terminates by byte_length - read_index
+{
+    let outcome: u64 = match read_index < byte_length {
         false -> write_len,
         true -> {
             let current_val: u32 = buffer[read_index];
@@ -468,7 +493,8 @@ machine u32_compact_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_dedup_u32(
@@ -476,15 +502,17 @@ machine sort_dedup_u32(
     byte_length: u64
 ) -> u64
     requires byte_length <= buffer.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             u32_build_heap(buffer, byte_length, byte_length / 2u64);
             u32_drain_heap(buffer, byte_length);
             u32_compact_sorted(buffer, byte_length, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine append_u32_compacting(
@@ -493,8 +521,9 @@ machine append_u32_compacting(
     value: u32
 ) -> DemandCountOutcome
     requires count <= buffer.length
-    ensures result.count <= buffer.length {
-    match count < buffer.length {
+    ensures result.count <= buffer.length
+{
+    let outcome: DemandCountOutcome = match count < buffer.length {
         true -> {
             buffer[count] = value;
             DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
@@ -513,7 +542,8 @@ machine append_u32_compacting(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_sift_down(
@@ -523,9 +553,10 @@ machine u64_sift_down(
 )
     requires heap_size <= values.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -540,7 +571,7 @@ machine u64_sift_down(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_value: u64 = values[root_index];
@@ -550,7 +581,7 @@ machine u64_sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine u64_build_heap(
@@ -559,7 +590,8 @@ machine u64_build_heap(
     cursor: u64
 )
     requires value_count <= values.length && cursor <= value_count
-    terminates by cursor {
+    terminates by cursor
+{
     match cursor > 0u64 {
         false -> {},
         true -> {
@@ -567,7 +599,7 @@ machine u64_build_heap(
             u64_sift_down(values, value_count, parent_index);
             u64_build_heap(values, value_count, parent_index)
         }
-    }
+    };
 }
 
 machine u64_drain_heap(
@@ -575,7 +607,8 @@ machine u64_drain_heap(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size > 1u64 {
         false -> {},
         true -> {
@@ -586,7 +619,7 @@ machine u64_drain_heap(
             u64_sift_down(values, last_index, 0u64);
             u64_drain_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine u64_compact_sorted(
@@ -597,8 +630,9 @@ machine u64_compact_sorted(
 ) -> u64
     requires byte_length <= buffer.length && write_len >= 1u64 && write_len <= read_index && read_index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - read_index {
-    transition read_index < byte_length {
+    terminates by byte_length - read_index
+{
+    let outcome: u64 = match read_index < byte_length {
         false -> write_len,
         true -> {
             let current_val: u64 = buffer[read_index];
@@ -610,7 +644,8 @@ machine u64_compact_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_dedup_u64(
@@ -618,15 +653,17 @@ machine sort_dedup_u64(
     byte_length: u64
 ) -> u64
     requires byte_length <= buffer.length
-    ensures result <= byte_length {
-    match byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             u64_build_heap(buffer, byte_length, byte_length / 2u64);
             u64_drain_heap(buffer, byte_length);
             u64_compact_sorted(buffer, byte_length, 1u64, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine append_u64_compacting(
@@ -635,8 +672,9 @@ machine append_u64_compacting(
     value: u64
 ) -> DemandCountOutcome
     requires count <= buffer.length
-    ensures result.count <= buffer.length {
-    match count < buffer.length {
+    ensures result.count <= buffer.length
+{
+    let outcome: DemandCountOutcome = match count < buffer.length {
         true -> {
             buffer[count] = value;
             DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
@@ -655,7 +693,8 @@ machine append_u64_compacting(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_borrowed_slices_loop(
@@ -667,8 +706,9 @@ machine collect_borrowed_slices_loop(
 ) -> DemandCountOutcome
     requires index <= formals.length && count <= out_places.length
     ensures result.count <= out_places.length
-    terminates by formals.length - index {
-    match index < formals.length {
+    terminates by formals.length - index
+{
+    let outcome: DemandCountOutcome = match index < formals.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
             let field_value: StructuralParameterRow = formals[index];
@@ -684,7 +724,8 @@ machine collect_borrowed_slices_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_borrowed_slice_places(
@@ -693,13 +734,14 @@ public machine collect_borrowed_slice_places(
     out_places: @mutable [u32]
 ) -> DemandCountOutcome {
     let collected: DemandCountOutcome = collect_borrowed_slices_loop(machine_id, formals, 0u64, out_places, 0u64);
-    match collected.status == DEMAND_OK {
+    let outcome: DemandCountOutcome = match collected.status == DEMAND_OK {
         false -> collected,
         true -> DemandCountOutcome {
                 status: DEMAND_OK,
                 count: sort_dedup_u32(out_places, collected.count)
             }
-    }
+    };
+    outcome
 }
 
 machine shift_right_u64_loop(
@@ -708,14 +750,16 @@ machine shift_right_u64_loop(
     current: u64
 ) -> bool8
     requires position <= current && current < buffer.length
-    terminates by current - position {
-    match current > position {
+    terminates by current - position
+{
+    let outcome: bool8 = match current > position {
         false -> true,
         true -> {
             buffer[current] = buffer[current - 1u64];
             shift_right_u64_loop(buffer, position, current - 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine find_insert_pos_u64_bsearch(
@@ -727,8 +771,9 @@ machine find_insert_pos_u64_bsearch(
 ) -> u64
     requires count <= buffer.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
@@ -749,7 +794,8 @@ machine find_insert_pos_u64_bsearch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine insert_unique_sorted_u64(
@@ -758,9 +804,10 @@ public machine insert_unique_sorted_u64(
     value: u64
 ) -> DemandCountOutcome
     requires count <= buffer.length
-    ensures result.count <= buffer.length {
+    ensures result.count <= buffer.length
+{
     let position: u64 = find_insert_pos_u64_bsearch(@buffer[..], count, value, 0u64, count);
-    match position < count {
+    let outcome: DemandCountOutcome = match position < count {
         true ->
             match buffer[position] == value {
                 true -> DemandCountOutcome { status: DEMAND_OK, count: count },
@@ -782,7 +829,8 @@ public machine insert_unique_sorted_u64(
                     DemandCountOutcome { status: DEMAND_OK, count: count + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine scope_contains_machine(
@@ -790,7 +838,7 @@ machine scope_contains_machine(
     has_scope: bool8,
     machine_id: u32
 ) -> bool8 {
-    match has_scope {
+    transition has_scope {
         false -> true,
         true -> contains_sorted_u32(emitted_machines, machine_id)
     }
@@ -804,8 +852,9 @@ machine collect_extents_loop(
 ) -> DemandCountOutcome
     requires index <= extent_apps.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by extent_apps.length - index {
-    match index < extent_apps.length {
+    terminates by extent_apps.length - index
+{
+    let outcome: DemandCountOutcome = match index < extent_apps.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
             let ins: DemandCountOutcome = append_u64_compacting(out_apps, count, extent_apps[index]);
@@ -814,7 +863,8 @@ machine collect_extents_loop(
                 true -> collect_extents_loop(extent_apps, index + 1u64, out_apps, ins.count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_reads_loop(
@@ -827,8 +877,9 @@ machine collect_reads_loop(
 ) -> DemandCountOutcome
     requires index <= reads.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by reads.length - index {
-    match index < reads.length {
+    terminates by reads.length - index
+{
+    let outcome: DemandCountOutcome = match index < reads.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
             let row: ScalarReadRow = reads[index];
@@ -843,7 +894,8 @@ machine collect_reads_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_catalog_loop(
@@ -856,8 +908,9 @@ machine collect_catalog_loop(
 ) -> DemandCountOutcome
     requires index <= catalog_rows.length && count <= out_apps.length
     ensures result.count <= out_apps.length
-    terminates by catalog_rows.length - index {
-    match index < catalog_rows.length {
+    terminates by catalog_rows.length - index
+{
+    let outcome: DemandCountOutcome = match index < catalog_rows.length {
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
             let row: CatalogConditionRow = catalog_rows[index];
@@ -872,7 +925,8 @@ machine collect_catalog_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_scalar_application_demand(
@@ -883,7 +937,7 @@ public machine collect_scalar_application_demand(
     catalog_rows: @[CatalogConditionRow],
     out_apps: @mutable [u64]
 ) -> DemandCountOutcome {
-    match has_scope && !u32_is_nondecreasing(emitted_machines) {
+    let outcome: DemandCountOutcome = match has_scope && !u32_is_nondecreasing(emitted_machines) {
         true -> DemandCountOutcome { status: DEMAND_ERR_UNSORTED_SCOPE, count: 0u64 },
         false -> {
             let second_value: DemandCountOutcome = collect_extents_loop(extent_apps, 0u64, out_apps, 0u64);
@@ -904,5 +958,6 @@ public machine collect_scalar_application_demand(
                 }
             }
         }
-    }
+    };
+    outcome
 }

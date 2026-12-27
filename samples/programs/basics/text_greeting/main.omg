@@ -91,7 +91,8 @@ machine main(
     main.greeting.used = 11;
     |console|::Console::write_line(live(@main.greeting) as - Ascii);
 
-    transition (live(@main.greeting) as - Ascii) == "Hello, Ada!" {
+    let matches: bool8 = (live(@main.greeting) as - Ascii) == "Hello, Ada!";
+    transition matches {
         true -> blocks? ok(main),
         _ -> blocks? mismatch(main)
     }

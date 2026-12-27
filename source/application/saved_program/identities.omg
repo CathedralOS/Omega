@@ -19,7 +19,8 @@ public machine as_slice<'view>(
     index: @'view Index
 ) -> @'view [|prefix|::IdentitySlot]
     reaches none
-    ensures result.length == index.storage.count {
+    ensures result.length == index.storage.count
+{
     |vm_pages|::as_slice::<|prefix|::IdentitySlot>(@index.storage)
 }
 
@@ -27,7 +28,8 @@ public machine as_mut_slice<'view>(
     index: @'view mutable Index
 ) -> @'view mutable [|prefix|::IdentitySlot]
     reaches none
-    ensures result.length == index.storage.count {
+    ensures result.length == index.storage.count
+{
     |vm_pages|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable index.storage)
 }
 
@@ -36,7 +38,8 @@ public machine release(
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     |vm_pages|::release_plain::<|prefix|::IdentitySlot>(move index.storage);
 }
 
@@ -51,15 +54,16 @@ public machine allocate(
 ) -> Allocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let slots: u64 = match needed == 0u64 {
         true -> 1u64,
         false -> needed
     };
-    transition |vm_pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
+    let outcome: Allocation = match |vm_pages|::allocate_zeroed::<|prefix|::IdentitySlot>(slots) {
         |vm_pages|::ZeroedAllocation::Failed -> Allocation::Failed,
         |vm_pages|::ZeroedAllocation::Ready { storage } -> {
-            transition storage.count < needed {
+            match storage.count < needed {
                 true -> {
                     |vm_pages|::release_plain::<|prefix|::IdentitySlot>(move storage);
                     Allocation::Failed
@@ -67,5 +71,6 @@ public machine allocate(
                 false -> Allocation::Ready { index: Index { storage: move storage } }
             }
         }
-    }
+    };
+    outcome
 }

@@ -50,15 +50,17 @@ machine nodes_sorted_by_value_id_loop(
     index: u64
 ) -> bool8
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    transition index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: bool8 = match index < nodes.length {
         false -> true,
         true ->
             match index > 0u64 && nodes[index - 1u64].value_id > nodes[index].value_id {
                 true -> false,
                 false -> nodes_sorted_by_value_id_loop(nodes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_unique_origin_loop(
@@ -69,8 +71,9 @@ machine bsearch_unique_origin_loop(
 ) -> u64
     requires lo <= nodes.length && byte_length <= nodes.length - lo
     ensures result <= nodes.length
-    terminates by byte_length {
-    transition byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> nodes.length,
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -102,7 +105,8 @@ machine bsearch_unique_origin_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_origin(
@@ -110,8 +114,9 @@ machine find_origin(
     value_id: u64,
     nodes_sorted: bool8
 ) -> u64
-    ensures result <= nodes.length {
-    match nodes_sorted {
+    ensures result <= nodes.length
+{
+    transition nodes_sorted {
         true -> bsearch_unique_origin_loop(nodes, value_id, 0u64, nodes.length),
         false -> find_origin_scan(nodes, value_id, 0u64, nodes.length, 0u64)
     }
@@ -126,15 +131,16 @@ machine find_origin_scan(
 ) -> u64
     requires index <= nodes.length && found_idx <= nodes.length && match_count <= nodes.length
     ensures result <= nodes.length
-    terminates by nodes.length - index {
-    transition (index < nodes.length) {
+    terminates by nodes.length - index
+{
+    let outcome: u64 = match (index < nodes.length) {
         false ->
             match match_count == 1u64 {
                 true -> found_idx,
                 false -> nodes.length
             },
         true -> {
-            transition (nodes[index].value_id == value_id) {
+            match (nodes[index].value_id == value_id) {
                 true ->
                     match match_count >= 1u64 {
                         true -> nodes.length,
@@ -143,7 +149,8 @@ machine find_origin_scan(
                 false -> find_origin_scan(nodes, value_id, index + 1u64, found_idx, match_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine stack_contains_loop(
@@ -154,16 +161,18 @@ machine stack_contains_loop(
 ) -> bool8
     requires depth <= stack.length
     requires index <= depth
-    terminates by depth - index {
-    transition (index == depth) {
+    terminates by depth - index
+{
+    let outcome: bool8 = match (index == depth) {
         true -> false,
         false -> {
-            transition (stack[index].value_id == target) {
+            match (stack[index].value_id == target) {
                 true -> true,
                 false -> stack_contains_loop(stack, depth, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_completed_loop(
@@ -175,16 +184,18 @@ machine find_completed_loop(
     requires count <= completed.length
     requires index <= count
     ensures result <= completed.length
-    terminates by count - index {
-    transition (index == count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index == count) {
         true -> completed.length,
         false -> {
-            transition (completed[index].value_id == value_id) {
+            match (completed[index].value_id == value_id) {
                 true -> index,
                 false -> find_completed_loop(completed, count, value_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_completed(
@@ -195,14 +206,16 @@ machine append_completed(
     identity: u64
 ) -> u64
     requires completed_count <= completed.length
-    ensures result <= completed.length {
-    transition (completed_count == completed.length) {
+    ensures result <= completed.length
+{
+    let outcome: u64 = match (completed_count == completed.length) {
         true -> completed_count,
         false -> {
             completed[completed_count] = CompletedEntry { value_id: value_id, has_identity: found, identity: identity };
             completed_count + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine dfs_step(
@@ -222,15 +235,16 @@ machine dfs_step(
     requires completed_count <= completed.length
     requires ret_phase <= 1u64
     ensures result.completed_count <= completed.length
-    terminates by rem_fuel {
-    transition (depth == 0u64) {
+    terminates by rem_fuel
+{
+    let outcome: IdentityResult = match (depth == 0u64) {
         true -> IdentityResult {
                 found: ret_found,
                 identity: ret_identity,
                 completed_count: completed_count
             },
         false -> {
-            transition (rem_fuel == 0u64) {
+            match (rem_fuel == 0u64) {
                 true -> IdentityResult {
                         found: false,
                         identity: 0u64,
@@ -240,9 +254,9 @@ machine dfs_step(
                     let next_fuel: u64 = rem_fuel - 1u64;
                     let top_idx: u64 = depth - 1u64;
                     let frame: DfsFrame = stack[top_idx];
-                    transition (ret_phase == 1u64) {
+                    match (ret_phase == 1u64) {
                         true -> {
-                            transition (!ret_found || (frame.has_expected && frame.expected != ret_identity)) {
+                            match (!ret_found || (frame.has_expected && frame.expected != ret_identity)) {
                                 true -> {
                                     let next_done: u64 = append_completed(completed, completed_count, frame.value_id, false, 0u64);
                                     dfs_step(nodes, incoming, nodes_sorted, stack, top_idx, completed, next_done, 1u64, false, 0u64, next_fuel)
@@ -260,7 +274,7 @@ machine dfs_step(
                             }
                         },
                         false -> {
-                            transition (frame.next_edge >= frame.end_edge) {
+                            match (frame.next_edge >= frame.end_edge) {
                                 true -> {
                                     let next_done: u64 = append_completed(completed, completed_count, frame.value_id, frame.has_expected, frame.expected);
                                     dfs_step(
@@ -278,7 +292,7 @@ machine dfs_step(
                                     )
                                 },
                                 false -> {
-                                    transition (frame.next_edge >= incoming.length) {
+                                    match (frame.next_edge >= incoming.length) {
                                         true -> IdentityResult {
                                                 found: false,
                                                 identity: 0u64,
@@ -294,7 +308,7 @@ machine dfs_step(
                                                 expected: frame.expected
                                             };
                                             let done_idx: u64 = find_completed_loop(completed, completed_count, child_id, 0u64);
-                                            transition (done_idx < completed_count) {
+                                            match (done_idx < completed_count) {
                                                 true -> {
                                                     let entry: CompletedEntry = completed[done_idx];
                                                     dfs_step(
@@ -312,7 +326,7 @@ machine dfs_step(
                                                     )
                                                 },
                                                 false -> {
-                                                    transition (stack_contains_loop(stack, depth, child_id, 0u64)) {
+                                                    match (stack_contains_loop(stack, depth, child_id, 0u64)) {
                                                         true ->
                                                             dfs_step(
                                                                 nodes,
@@ -329,7 +343,7 @@ machine dfs_step(
                                                             ),
                                                         false -> {
                                                             let node_idx: u64 = find_origin(nodes, child_id, nodes_sorted);
-                                                            transition (node_idx == nodes.length) {
+                                                            match (node_idx == nodes.length) {
                                                                 true -> {
                                                                     let next_done: u64 = append_completed(completed, completed_count, child_id, false, 0u64);
                                                                     dfs_step(
@@ -348,7 +362,7 @@ machine dfs_step(
                                                                 },
                                                                 false -> {
                                                                     let node: ScalarOriginNode = nodes[node_idx];
-                                                                    transition (node.kind == ORIGIN_KNOWN) {
+                                                                    match (node.kind == ORIGIN_KNOWN) {
                                                                         true -> {
                                                                             let next_done: u64 = append_completed(
                                                                                 completed,
@@ -374,7 +388,7 @@ machine dfs_step(
                                                                         false -> {
                                                                             let n_start: u64 = node.incoming_start;
                                                                             let n_len: u64 = node.incoming_len;
-                                                                            transition (node.kind == ORIGIN_INCOMING && n_len > 0u64 && n_start < incoming.length
+                                                                            match (node.kind == ORIGIN_INCOMING && n_len > 0u64 && n_start < incoming.length
                                                                                     && n_len <= incoming.length - n_start && depth < stack.length) {
                                                                                 false -> {
                                                                                     let next_done: u64 = append_completed(
@@ -438,7 +452,8 @@ machine dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine unchanged_scalar_identity(
@@ -449,43 +464,44 @@ public machine unchanged_scalar_identity(
     completed: @mutable [CompletedEntry],
     fuel: u64
 ) -> IdentityResult
-    ensures result.completed_count <= completed.length {
-    transition (fuel == 0u64) {
+    ensures result.completed_count <= completed.length
+{
+    let outcome: IdentityResult = match (fuel == 0u64) {
         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
         false -> {
             let nodes_sorted: bool8 = nodes_sorted_by_value_id_loop(nodes, 0u64);
             let root_idx: u64 = find_origin(nodes, root_value, nodes_sorted);
-            transition (root_idx == nodes.length) {
+            match (root_idx == nodes.length) {
                 true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                 false -> {
                     let root: ScalarOriginNode = nodes[root_idx];
-                    transition (root.kind == ORIGIN_KNOWN) {
+                    match (root.kind == ORIGIN_KNOWN) {
                         true -> IdentityResult { found: true, identity: root.identity, completed_count: 0u64 },
                         false -> {
                             let r_start: u64 = root.incoming_start;
                             let r_len: u64 = root.incoming_len;
-                            transition (root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start < incoming.length && r_len <= incoming.length - r_start) {
+                            match (root.kind == ORIGIN_INCOMING && r_len > 0u64 && r_start < incoming.length && r_len <= incoming.length - r_start) {
                                 false -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                 true -> {
                                     let first_incoming: u64 = incoming[r_start];
-                                    transition (r_len == 1u64) {
+                                    match (r_len == 1u64) {
                                         true -> {
-                                            transition (first_incoming == root_value) {
+                                            match (first_incoming == root_value) {
                                                 true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                                 false -> {
                                                     let next_idx: u64 = find_origin(nodes, first_incoming, nodes_sorted);
-                                                    transition (next_idx == nodes.length) {
+                                                    match (next_idx == nodes.length) {
                                                         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                                         false -> {
                                                             let next_node: ScalarOriginNode = nodes[next_idx];
-                                                            transition (next_node.kind == ORIGIN_KNOWN) {
+                                                            match (next_node.kind == ORIGIN_KNOWN) {
                                                                 true -> IdentityResult {
                                                                         found: true,
                                                                         identity: next_node.identity,
                                                                         completed_count: 0u64
                                                                     },
                                                                 false -> {
-                                                                    transition (stack.length == 0u64) {
+                                                                    match (stack.length == 0u64) {
                                                                         true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                                                         false -> {
                                                                             stack[0u64] = DfsFrame {
@@ -518,7 +534,7 @@ public machine unchanged_scalar_identity(
                                             }
                                         },
                                         false -> {
-                                            transition (stack.length == 0u64) {
+                                            match (stack.length == 0u64) {
                                                 true -> IdentityResult { found: false, identity: 0u64, completed_count: 0u64 },
                                                 false -> {
                                                     stack[0u64] = DfsFrame {
@@ -540,5 +556,6 @@ public machine unchanged_scalar_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }

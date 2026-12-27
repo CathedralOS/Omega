@@ -43,8 +43,9 @@ machine write_hex_bytes_span(
     offset: u64
 )
     requires start <= bytes.length && byte_length <= bytes.length - start && offset <= byte_length
-    terminates by byte_length - offset {
-    transition offset == byte_length || !cursor.ok {
+    terminates by byte_length - offset
+{
+    match offset == byte_length || !cursor.ok {
         true -> {},
         false -> {
             match start <= bytes.length && offset < bytes.length - start {
@@ -57,7 +58,7 @@ machine write_hex_bytes_span(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_string_field_debug(
@@ -72,7 +73,7 @@ machine write_string_field_debug(
             cursor.ok = false;
         },
         true -> |fmt|::write_rust_debug_span(cursor, out, bytes, span.start, span.len)
-    }
+    };
 }
 
 machine write_string_list_debug(
@@ -91,7 +92,7 @@ machine write_string_list_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_entries(
         cursor: @mutable |fmt|::ReportCursor,
@@ -102,8 +103,9 @@ machine write_string_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -113,7 +115,7 @@ machine write_string_list_debug(
                 write_string_field_debug(cursor, destination, reader, bytes);
                 write_entries(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }
 
@@ -132,7 +134,7 @@ machine write_bytes_span_hex_field(
             |fmt|::write_slice(cursor, out, "0x");
             write_hex_bytes_span(cursor, out, bytes, span.start, span.len, 0u64);
         }
-    }
+    };
 }
 
 machine write_fixed_digest_hex(
@@ -151,7 +153,7 @@ machine write_fixed_digest_hex(
             |fmt|::write_slice(cursor, out, "0x");
             write_hex_bytes_span(cursor, out, bytes, start, 32u64, 0u64);
         }
-    }
+    };
 }
 
 machine write_u32_field(
@@ -175,7 +177,7 @@ machine write_u32_field(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_u64_field(
@@ -199,7 +201,7 @@ machine write_u64_field(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_u32_list_debug(
@@ -218,7 +220,7 @@ machine write_u32_list_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_entries(
         cursor: @mutable |fmt|::ReportCursor,
@@ -229,8 +231,9 @@ machine write_u32_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 let value_result: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -248,7 +251,7 @@ machine write_u32_list_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -276,7 +279,7 @@ machine write_operand_id(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_optional_obligation_debug(
@@ -292,7 +295,7 @@ machine write_optional_obligation_debug(
             |fmt|::write_u64(cursor, out, obligation_id);
             |fmt|::write_slice(cursor, out, "))");
         }
-    }
+    };
 }
 
 machine write_prefixed_id_list_debug(
@@ -312,7 +315,7 @@ machine write_prefixed_id_list_debug(
             write_ids_loop(cursor, out, reader, bytes, wrapper, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_ids_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -324,8 +327,9 @@ machine write_prefixed_id_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 let id_result: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -345,7 +349,7 @@ machine write_prefixed_id_list_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -365,7 +369,7 @@ machine write_nonempty_structural_path_debug(
             reader.offset = start_offset;
             |decl_w|::write_structural_path_debug(cursor, out, reader, bytes, |fmt|::PATH_MODE_OPERAND);
         }
-    }
+    };
 }
 
 machine write_canonical_segment_debug(
@@ -390,7 +394,7 @@ machine write_canonical_segment_debug(
             cursor.ok = false;
         }
     };
-    match seg_tag.value == 1u8 || seg_tag.value == 3u8 {
+    transition seg_tag.value == 1u8 || seg_tag.value == 3u8 {
         true -> |fmt|::write_slice(cursor, out, ")"),
         false -> {}
     }
@@ -412,7 +416,7 @@ machine write_canonical_structural_path_debug(
             write_segments(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_segments(
         cursor: @mutable |fmt|::ReportCursor,
@@ -423,8 +427,9 @@ machine write_canonical_structural_path_debug(
         total_segments: u64
     )
         requires segment_index <= total_segments
-        terminates by total_segments - segment_index {
-        transition segment_index == total_segments || !cursor.ok {
+        terminates by total_segments - segment_index
+    {
+        match segment_index == total_segments || !cursor.ok {
             true -> {},
             false -> {
                 match segment_index > 0u64 {
@@ -434,7 +439,7 @@ machine write_canonical_structural_path_debug(
                 write_canonical_segment_debug(cursor, destination, reader, bytes);
                 write_segments(cursor, destination, reader, bytes, segment_index + 1u64, total_segments)
             }
-        }
+        };
     }
 }
 
@@ -464,7 +469,7 @@ machine write_canonical_structural_field_debug(
             write_canonical_structural_path_debug(cursor, out, reader, bytes);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 // `StructuralArgument` wire order is `(place, access, path)`, whereas Rust
@@ -493,7 +498,7 @@ machine write_structural_argument_debug(
             |decl_w|::write_structural_access(cursor, out, access.value);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_structural_arguments_debug(
@@ -512,7 +517,7 @@ machine write_structural_arguments_debug(
             write_args_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_args_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -523,8 +528,9 @@ machine write_structural_arguments_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -534,7 +540,7 @@ machine write_structural_arguments_debug(
                 write_structural_argument_debug(cursor, destination, reader, bytes);
                 write_args_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }
 
@@ -554,7 +560,7 @@ machine write_claim_transfers_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_entries(
         cursor: @mutable |fmt|::ReportCursor,
@@ -565,8 +571,9 @@ machine write_claim_transfers_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -594,7 +601,7 @@ machine write_claim_transfers_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -611,7 +618,7 @@ machine write_ieee_float_format_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_ieee_float_value_debug(
@@ -654,7 +661,7 @@ machine write_ieee_float_value_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_ieee_comparison_kind_debug(
@@ -672,7 +679,7 @@ machine write_ieee_comparison_kind_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_byte_sequence_predicate_debug(
@@ -688,7 +695,7 @@ machine write_byte_sequence_predicate_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_cpu_feature_debug(
@@ -753,7 +760,7 @@ machine write_cpu_feature_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 // ---- Scalar terms (all 46 live tags) ---------------------------------------
@@ -781,7 +788,7 @@ machine write_table_handles_debug(
         false -> {
             cursor.ok = false;
         }
-    }
+    };
 
     machine emit_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -796,8 +803,9 @@ machine write_table_handles_debug(
         emit_handles: bool8
     )
         requires handle_index <= handle_count
-        terminates by handle_count - handle_index {
-        transition handle_index == handle_count || !cursor.ok {
+        terminates by handle_count - handle_index
+    {
+        match handle_index == handle_count || !cursor.ok {
             true -> {},
             false -> {
                 let handle: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -828,7 +836,7 @@ machine write_table_handles_debug(
                         }
                 }
             }
-        }
+        };
     }
 }
 
@@ -854,8 +862,9 @@ machine write_scalar_read_projections_debug(
         dynamic_count: u64
     ) -> u64
         requires segment_index <= total_segments
-        terminates by total_segments - segment_index {
-        transition segment_index == total_segments || !cursor.ok {
+        terminates by total_segments - segment_index
+    {
+        let outcome: u64 = match segment_index == total_segments || !cursor.ok {
             true -> dynamic_count,
             false -> {
                 match segment_index > 0u64 {
@@ -912,7 +921,8 @@ machine write_scalar_read_projections_debug(
                 };
                 read_segments(cursor, destination, reader, bytes, segment_index + 1u64, total_segments, next_dynamic)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -925,8 +935,9 @@ machine write_wide_integer_limbs_debug(
     limb_index: u64,
     last_limb: u64
 ) -> u64
-    terminates by remaining_limbs {
-    transition remaining_limbs == 0u64 || !cursor.ok {
+    terminates by remaining_limbs
+{
+    let outcome: u64 = match remaining_limbs == 0u64 || !cursor.ok {
         true -> last_limb,
         false -> {
             let word: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
@@ -946,7 +957,8 @@ machine write_wide_integer_limbs_debug(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_scalar_type_field(
@@ -970,7 +982,7 @@ machine write_scalar_type_field(
                 }
             }
         }
-    }
+    };
 }
 
 machine write_integer_type_field(
@@ -994,13 +1006,13 @@ machine write_integer_type_field(
                 }
             }
         }
-    }
+    };
 }
 
 machine scalar_term_binary_name(
     row_tag: u8
 ) -> @[u8] {
-    match row_tag {
+    transition row_tag {
         4u8 -> "WrappingIntegerAdd",
         5u8 -> "SaturatingIntegerAdd",
         6u8 -> "WrappingIntegerSubtract",
@@ -1273,7 +1285,7 @@ machine write_scalar_term_row(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_scalar_term_table_debug(
@@ -1314,7 +1326,7 @@ machine write_scalar_term_table_debug(
                 }
             }
         }
-    }
+    };
 
     machine write_rows(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1325,8 +1337,9 @@ machine write_scalar_term_table_debug(
         remaining_rows: u32,
         row_index: u32
     )
-        terminates by remaining_rows {
-        transition remaining_rows == 0u32 || !cursor.ok {
+        terminates by remaining_rows
+    {
+        match remaining_rows == 0u32 || !cursor.ok {
             true -> {},
             false -> {
                 match row_index > 0u32 {
@@ -1341,7 +1354,7 @@ machine write_scalar_term_table_debug(
                     true -> write_rows(cursor, destination, stack, reader, bytes, remaining_rows - 1u32, row_index +% 1u32)
                 }
             }
-        }
+        };
     }
 }
 
@@ -1361,7 +1374,7 @@ machine write_scalar_term_list_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_entries(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1372,8 +1385,9 @@ machine write_scalar_term_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -1383,7 +1397,7 @@ machine write_scalar_term_list_debug(
                 write_scalar_term_table_debug(cursor, destination, reader, bytes);
                 write_entries(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }
 
@@ -1414,7 +1428,7 @@ machine write_integer_math_term_table_debug(
                 }
             }
         }
-    }
+    };
 
     machine write_rows(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1425,8 +1439,9 @@ machine write_integer_math_term_table_debug(
         remaining_rows: u32,
         row_index: u32
     )
-        terminates by remaining_rows {
-        transition remaining_rows == 0u32 || !cursor.ok {
+        terminates by remaining_rows
+    {
+        match remaining_rows == 0u32 || !cursor.ok {
             true -> {},
             false -> {
                 match row_index > 0u32 {
@@ -1497,7 +1512,7 @@ machine write_integer_math_term_table_debug(
                     true -> write_rows(cursor, destination, stack, reader, bytes, remaining_rows - 1u32, row_index +% 1u32)
                 }
             }
-        }
+        };
     }
 }
 
@@ -1527,7 +1542,7 @@ machine write_content_algebra_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_content_place_debug(
@@ -1561,7 +1576,7 @@ machine write_content_place_debug(
             write_segments(cursor, out, reader, bytes, 0u64, seg_count.value);
             |fmt|::write_slice(cursor, out, "] }");
         }
-    }
+    };
 
     machine write_segments(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1572,8 +1587,9 @@ machine write_content_place_debug(
         total_segments: u64
     )
         requires segment_index <= total_segments
-        terminates by total_segments - segment_index {
-        transition segment_index == total_segments || !cursor.ok {
+        terminates by total_segments - segment_index
+    {
+        match segment_index == total_segments || !cursor.ok {
             true -> {},
             false -> {
                 match segment_index > 0u64 {
@@ -1605,7 +1621,7 @@ machine write_content_place_debug(
                 };
                 write_segments(cursor, destination, reader, bytes, segment_index + 1u64, total_segments)
             }
-        }
+        };
     }
 }
 
@@ -1650,7 +1666,7 @@ machine write_content_term_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 
     machine write_members(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1661,8 +1677,9 @@ machine write_content_term_debug(
         total_members: u64
     )
         requires member_index <= total_members
-        terminates by total_members - member_index {
-        transition member_index == total_members || !cursor.ok {
+        terminates by total_members - member_index
+    {
+        match member_index == total_members || !cursor.ok {
             true -> {},
             false -> {
                 match member_index > 0u64 {
@@ -1678,7 +1695,7 @@ machine write_content_term_debug(
                 };
                 write_members(cursor, destination, reader, bytes, member_index + 1u64, total_members)
             }
-        }
+        };
     }
 }
 
@@ -1713,7 +1730,7 @@ machine write_content_transformations_debug(
             write_derivations(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_lineage_steps(
         cursor: @mutable |fmt|::ReportCursor,
@@ -1731,7 +1748,7 @@ machine write_content_transformations_debug(
                 write_step_loop(cursor, destination, reader, bytes, 0u64, count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_step_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -1742,8 +1759,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -1758,7 +1776,7 @@ machine write_content_transformations_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_step_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -1778,7 +1796,7 @@ machine write_content_transformations_debug(
                 write_subject_loop(cursor, destination, reader, bytes, 0u64, count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_subject_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -1789,8 +1807,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -1805,7 +1824,7 @@ machine write_content_transformations_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_subject_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -1825,7 +1844,7 @@ machine write_content_transformations_debug(
                 write_place_loop(cursor, destination, reader, bytes, 0u64, count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_place_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -1836,8 +1855,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -1931,7 +1951,7 @@ machine write_content_transformations_debug(
                     };
                     write_place_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -1951,7 +1971,7 @@ machine write_content_transformations_debug(
                 write_req_loop(cursor, destination, reader, bytes, 0u64, count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_subst_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -1962,8 +1982,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -1977,7 +1998,7 @@ machine write_content_transformations_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_subst_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
 
         machine write_req_loop(
@@ -1989,8 +2010,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -2019,7 +2041,7 @@ machine write_content_transformations_debug(
                     };
                     write_req_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -2039,7 +2061,7 @@ machine write_content_transformations_debug(
                 write_addr_loop(cursor, destination, reader, bytes, 0u64, count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_addr_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -2050,8 +2072,9 @@ machine write_content_transformations_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -2067,7 +2090,7 @@ machine write_content_transformations_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_addr_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -2080,8 +2103,9 @@ machine write_content_transformations_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -2120,7 +2144,7 @@ machine write_content_transformations_debug(
                 };
                 write_derivations(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }
 
@@ -2269,7 +2293,7 @@ machine write_proof_term_row(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 
     machine write_construction_fields(
         cursor: @mutable |fmt|::ReportCursor,
@@ -2280,8 +2304,9 @@ machine write_proof_term_row(
         total_fields: u64
     )
         requires field_index <= total_fields
-        terminates by total_fields - field_index {
-        transition field_index == total_fields || !cursor.ok {
+        terminates by total_fields - field_index
+    {
+        match field_index == total_fields || !cursor.ok {
             true -> {},
             false -> {
                 match field_index > 0u64 {
@@ -2291,7 +2316,7 @@ machine write_proof_term_row(
                 write_string_field_debug(cursor, destination, reader, bytes);
                 write_construction_fields(cursor, destination, reader, bytes, field_index + 1u64, total_fields)
             }
-        }
+        };
     }
 
     machine write_math_args(
@@ -2304,8 +2329,9 @@ machine write_proof_term_row(
         total_args: u64
     )
         requires arg_index <= total_args
-        terminates by total_args - arg_index {
-        transition arg_index == total_args || !cursor.ok {
+        terminates by total_args - arg_index
+    {
+        match arg_index == total_args || !cursor.ok {
             true -> {},
             false -> {
                 match arg_index > 0u64 {
@@ -2342,7 +2368,7 @@ machine write_proof_term_row(
                 };
                 write_math_args(cursor, destination, reader, bytes, is_mixed, arg_index + 1u64, total_args)
             }
-        }
+        };
     }
 }
 
@@ -2384,7 +2410,7 @@ machine write_proof_term_table_debug(
                 }
             }
         }
-    }
+    };
 
     machine write_rows(
         cursor: @mutable |fmt|::ReportCursor,
@@ -2395,8 +2421,9 @@ machine write_proof_term_table_debug(
         remaining_rows: u32,
         row_index: u32
     )
-        terminates by remaining_rows {
-        transition remaining_rows == 0u32 || !cursor.ok {
+        terminates by remaining_rows
+    {
+        match remaining_rows == 0u32 || !cursor.ok {
             true -> {},
             false -> {
                 match row_index > 0u32 {
@@ -2411,7 +2438,7 @@ machine write_proof_term_table_debug(
                     true -> write_rows(cursor, destination, stack, reader, bytes, remaining_rows - 1u32, row_index +% 1u32)
                 }
             }
-        }
+        };
     }
 }
 
@@ -2431,7 +2458,7 @@ machine write_proof_term_list_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_entries(
         cursor: @mutable |fmt|::ReportCursor,
@@ -2442,8 +2469,9 @@ machine write_proof_term_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -2453,7 +2481,7 @@ machine write_proof_term_list_debug(
                 write_proof_term_table_debug(cursor, destination, reader, bytes);
                 write_entries(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }
 
@@ -2495,7 +2523,7 @@ machine write_float_projection_contract_debug(
             write_fixed_digest_hex(cursor, out, reader, bytes);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_float_application_contract_debug(
@@ -2571,7 +2599,7 @@ machine write_float_application_contract_debug(
             write_fixed_digest_hex(cursor, out, reader, bytes);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_float_meaning_value_debug(
@@ -2619,7 +2647,7 @@ machine write_float_meaning_value_debug(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 
     machine write_operands(
         cursor: @mutable |fmt|::ReportCursor,
@@ -2630,8 +2658,9 @@ machine write_float_meaning_value_debug(
         total_operands: u64
     )
         requires operand_index <= total_operands
-        terminates by total_operands - operand_index {
-        transition operand_index == total_operands || !cursor.ok {
+        terminates by total_operands - operand_index
+    {
+        match operand_index == total_operands || !cursor.ok {
             true -> {},
             false -> {
                 match operand_index > 0u64 {
@@ -2671,7 +2700,7 @@ machine write_float_meaning_value_debug(
                 };
                 write_operands(cursor, destination, reader, bytes, operand_index + 1u64, total_operands)
             }
-        }
+        };
     }
 }
 
@@ -2713,7 +2742,7 @@ machine write_declaration_identity_debug(
                 }
             }
         }
-    }
+    };
 
     machine write_values(
         cursor: @mutable |fmt|::ReportCursor,
@@ -2724,8 +2753,9 @@ machine write_declaration_identity_debug(
         total_values: u64
     )
         requires value_index <= total_values
-        terminates by total_values - value_index {
-        transition value_index == total_values || !cursor.ok {
+        terminates by total_values - value_index
+    {
+        match value_index == total_values || !cursor.ok {
             true -> {},
             false -> {
                 match value_index > 0u64 {
@@ -2794,7 +2824,7 @@ machine write_declaration_identity_debug(
                 |fmt|::write_slice(cursor, destination, " }");
                 write_values(cursor, destination, reader, bytes, value_index + 1u64, total_values)
             }
-        }
+        };
     }
 }
 
@@ -2998,7 +3028,7 @@ machine write_proposition_row(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_proposition_table_debug(
@@ -3039,7 +3069,7 @@ machine write_proposition_table_debug(
                 }
             }
         }
-    }
+    };
 
     machine write_rows(
         cursor: @mutable |fmt|::ReportCursor,
@@ -3050,8 +3080,9 @@ machine write_proposition_table_debug(
         remaining_rows: u32,
         row_index: u32
     )
-        terminates by remaining_rows {
-        transition remaining_rows == 0u32 || !cursor.ok {
+        terminates by remaining_rows
+    {
+        match remaining_rows == 0u32 || !cursor.ok {
             true -> {},
             false -> {
                 match row_index > 0u32 {
@@ -3066,7 +3097,7 @@ machine write_proposition_table_debug(
                     true -> write_rows(cursor, destination, stack, reader, bytes, remaining_rows - 1u32, row_index +% 1u32)
                 }
             }
-        }
+        };
     }
 }
 
@@ -3088,7 +3119,7 @@ machine write_crash_routes_debug(
             write_buckets(cursor, out, reader, bytes, 0u64, bucket_count.value, 0u8);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_guards(
         cursor: @mutable |fmt|::ReportCursor,
@@ -3099,8 +3130,9 @@ machine write_crash_routes_debug(
         total_guards: u64
     )
         requires guard_index <= total_guards
-        terminates by total_guards - guard_index {
-        transition guard_index == total_guards || !cursor.ok {
+        terminates by total_guards - guard_index
+    {
+        match guard_index == total_guards || !cursor.ok {
             true -> {},
             false -> {
                 match guard_index > 0u64 {
@@ -3124,7 +3156,7 @@ machine write_crash_routes_debug(
                 };
                 write_guards(cursor, destination, reader, bytes, guard_index + 1u64, total_guards)
             }
-        }
+        };
     }
 
     machine write_buckets(
@@ -3137,8 +3169,9 @@ machine write_crash_routes_debug(
         previous_cause: u8
     )
         requires bucket_index <= total_buckets
-        terminates by total_buckets - bucket_index {
-        transition bucket_index == total_buckets || !cursor.ok {
+        terminates by total_buckets - bucket_index
+    {
+        match bucket_index == total_buckets || !cursor.ok {
             true -> {},
             false -> {
                 let cause_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -3170,7 +3203,7 @@ machine write_crash_routes_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -3190,7 +3223,7 @@ machine write_selected_evidence_list_debug(
             write_entries(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_arg_substs(
         cursor: @mutable |fmt|::ReportCursor,
@@ -3208,7 +3241,7 @@ machine write_selected_evidence_list_debug(
                 write_subst_loop(cursor, destination, reader, bytes, 0u64, count.value, false, 0u32);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_subst_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -3221,8 +3254,9 @@ machine write_selected_evidence_list_debug(
             previous_pos: u32
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     let prop_arg: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -3248,7 +3282,7 @@ machine write_selected_evidence_list_debug(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -3275,7 +3309,7 @@ machine write_selected_evidence_list_debug(
                 write_req_loop(cursor, destination, reader, bytes, 0u64, req_count.value);
                 |fmt|::write_slice(cursor, destination, "] }");
             }
-        }
+        };
 
         machine write_req_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -3286,8 +3320,9 @@ machine write_selected_evidence_list_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -3301,7 +3336,7 @@ machine write_selected_evidence_list_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_req_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -3321,7 +3356,7 @@ machine write_selected_evidence_list_debug(
                 write_use_loop(cursor, destination, reader, bytes, 0u64, use_count.value);
                 |fmt|::write_slice(cursor, destination, "]");
             }
-        }
+        };
 
         machine write_use_loop(
             cursor: @mutable |fmt|::ReportCursor,
@@ -3332,8 +3367,9 @@ machine write_selected_evidence_list_debug(
             total_entries: u64
         )
             requires entry_index <= total_entries
-            terminates by total_entries - entry_index {
-            transition entry_index == total_entries || !cursor.ok {
+            terminates by total_entries - entry_index
+        {
+            match entry_index == total_entries || !cursor.ok {
                 true -> {},
                 false -> {
                     match entry_index > 0u64 {
@@ -3351,7 +3387,7 @@ machine write_selected_evidence_list_debug(
                     |fmt|::write_slice(cursor, destination, " }");
                     write_use_loop(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
                 }
-            }
+            };
         }
     }
 
@@ -3364,8 +3400,9 @@ machine write_selected_evidence_list_debug(
         total_entries: u64
     )
         requires entry_index <= total_entries
-        terminates by total_entries - entry_index {
-        transition entry_index == total_entries || !cursor.ok {
+        terminates by total_entries - entry_index
+    {
+        match entry_index == total_entries || !cursor.ok {
             true -> {},
             false -> {
                 match entry_index > 0u64 {
@@ -3423,6 +3460,6 @@ machine write_selected_evidence_list_debug(
                 |fmt|::write_slice(cursor, destination, " }");
                 write_entries(cursor, destination, reader, bytes, entry_index + 1u64, total_entries)
             }
-        }
+        };
     }
 }

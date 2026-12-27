@@ -9,8 +9,9 @@ machine reset(
     remaining: u64
 )
     requires remaining <= cells.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let slot: u64 = remaining - 1u64;
@@ -20,7 +21,7 @@ machine reset(
             cells[slot].links = |graph|::ValueRows { .. };
             reset(cells, slot)
         }
-    }
+    };
 }
 
 machine admit(
@@ -31,13 +32,14 @@ machine admit(
     doms: @[|knowledge|::DominanceInterval]
 ) -> bool8
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0u64 {
         false -> true,
         true -> {
             let row: |knowledge|::IndexedRow = rows[remaining - 1u64];
             let slot: u64 = row.prop as u64;
-            transition {
+            match {
                 slot >= cells.length || row.kind > |knowledge|::LOC_CLEANUP || (row.flags != 0u8 && row.flags != |knowledge|::ROW_AXIOM) -> false,
                 cells[slot].node.kind == |graph|::TERM -> false,
                 _ -> {
@@ -52,7 +54,8 @@ machine admit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain(
@@ -60,8 +63,9 @@ machine retain(
     remaining: u64
 )
     requires remaining <= cells.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let slot: u64 = remaining - 1u64;
@@ -70,7 +74,7 @@ machine retain(
             cells[slot].premise = row.premise && (row.reached || row.node.kind == |tables|::PROP_FALSEHOOD);
             retain(cells, slot)
         }
-    }
+    };
 }
 
 public machine verify(
@@ -85,7 +89,7 @@ public machine verify(
     let count: u64 = state.count as u64;
     let used: u64 = index.count as u64;
     let slot: u64 = goal as u64;
-    transition {
+    let outcome: bool8 = match {
         state.failed || index.failed || count > arena.length || used > rows.length || slot >= count || point.kind > |knowledge|::QUERY_CLEANUP_POINT -> false,
         _ -> {
             let cells: @mutable [|graph|::Cell] = @mutable arena[0u64..count];
@@ -104,5 +108,6 @@ public machine verify(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -15,13 +15,14 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: u64 = match offset <= 9223372036854775807u64 {
             true -> blocks? |darwin_mapping_io|::Views::map(0, length, 1, 2, descriptor, offset as i64),
             false -> 18446744073709551615u64
         };
-        match base == 18446744073709551615u64 {
+        transition base == 18446744073709551615u64 {
             true -> 0,
             false -> base
         }
@@ -33,13 +34,14 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> u64
         blocks?
-        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite {
+        reaches |vm|::OsPageMemory + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite
+    {
         let descriptor: i32 = |posix|::posix_filesystem_descriptor(file);
         let base: u64 = match offset <= 9223372036854775807u64 {
             true -> blocks? |darwin_mapping_io|::WritableViews::map_shared(0, length, 3, 1, descriptor, offset as i64),
             false -> 18446744073709551615u64
         };
-        match base == 18446744073709551615u64 {
+        transition base == 18446744073709551615u64 {
             true -> 0,
             false -> base
         }
@@ -51,9 +53,10 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires source.length > 0
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let input: u64 = address_of(@source[0]) as u64;
-        transition source.length <= 4294967295 {
+        let outcome: bool8 = match source.length <= 4294967295 {
             true -> {
                 let status: i32 = blocks? |darwin_mapping_io|::WritableViews::store(
                     |darwin_mapping_io|::Views::current_task(),
@@ -64,7 +67,8 @@ Provider satisfies |mapping|::NativeMapping {
                 status == 0
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine flush(
@@ -72,7 +76,8 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |authority|::FilesystemContentWrite {
+        reaches |authority|::FilesystemContentWrite
+    {
         let status: i32 = blocks? |darwin_mapping_io|::WritableViews::flush(base, length, 16);
         status == 0
     }
@@ -83,7 +88,8 @@ Provider satisfies |mapping|::NativeMapping {
     ) -> bool8
         requires destination.length > 0
         blocks?
-        reaches |authority|::FilesystemContentRead {
+        reaches |authority|::FilesystemContentRead
+    {
         mutable transferred: u64;
         let count: u64 = destination.length;
         let status: i32 = blocks? |darwin_mapping_io|::Views::read(
@@ -101,7 +107,8 @@ Provider satisfies |mapping|::NativeMapping {
         length: u64
     ) -> bool8
         blocks?
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let status: i32 = blocks? |darwin_mapping_io|::Views::unmap(base, length);
         status == 0
     }

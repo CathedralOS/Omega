@@ -27,12 +27,13 @@ machine compare_locations(
     right: LocationKey,
     segments: @[u64]
 ) -> LocationOrder {
-    transition {
+    let outcome: LocationOrder = match {
         left.start > segments.length || !valid_location(left, segments) || !valid_location(right, segments) -> LocationOrder::Invalid,
         left.root < right.root -> LocationOrder::Before,
         left.root > right.root -> LocationOrder::After,
         _ -> compare_paths(segments, left.start, left.end, right.start, right.end)
-    }
+    };
+    outcome
 
     machine compare_paths(
         segments: @[u64],
@@ -42,7 +43,8 @@ machine compare_locations(
         right_end: u64
     ) -> LocationOrder
         terminates by segments.length - left
-        requires left <= segments.length {
+        requires left <= segments.length
+    {
         transition {
             left >= left_end && right >= right_end -> LocationOrder::Same,
             left >= left_end -> LocationOrder::Ancestor,
@@ -75,18 +77,20 @@ machine preflight_sorted_locations(
     position: u64
 ) -> bool8
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position == rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position == rows.length {
         true -> true,
         false -> {
             let current: LocationKey = rows[position];
-            transition {
+            match {
                 !valid_location(current, segments) -> false,
                 position > 0u64 && out_of_order(rows[position - 1u64], current, segments) -> false,
                 _ -> preflight_sorted_locations(rows, segments, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine locations_strictly_before_and_valid(
@@ -95,18 +99,20 @@ machine locations_strictly_before_and_valid(
     position: u64
 ) -> bool8
     requires position <= rows.length
-    terminates by rows.length - position {
-    transition position == rows.length {
+    terminates by rows.length - position
+{
+    let outcome: bool8 = match position == rows.length {
         true -> true,
         false -> {
             let current: LocationKey = rows[position];
-            transition {
+            match {
                 !valid_location(current, segments) -> false,
                 position > 0u64 && compare_locations(rows[position - 1u64], current, segments) != LocationOrder::Before -> false,
                 _ -> locations_strictly_before_and_valid(rows, segments, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A sorted parent precedes all of its descendants. Keep only the parent
@@ -116,10 +122,11 @@ public machine compact_sorted_locations(
     rows: @mutable [LocationKey],
     segments: @[u64]
 ) -> LocationCoverage {
-    transition preflight_sorted_locations(@rows[..], segments, 0u64) {
+    let outcome: LocationCoverage = match preflight_sorted_locations(@rows[..], segments, 0u64) {
         false -> LocationCoverage::Invalid,
         true -> scan(rows, segments, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         rows: @mutable [LocationKey],
@@ -128,19 +135,20 @@ public machine compact_sorted_locations(
         kept: u64
     ) -> LocationCoverage
         requires kept <= position && position <= rows.length
-        terminates by rows.length - position {
-        transition position == rows.length {
+        terminates by rows.length - position
+    {
+        let outcome: LocationCoverage = match position == rows.length {
             true -> LocationCoverage::Ready { count: kept },
             false -> {
                 let current: LocationKey = rows[position];
-                transition {
+                match {
                     !valid_location(current, segments) -> LocationCoverage::Invalid,
                     kept == 0u64 -> scan(rows, segments, position + 1u64, 1u64),
                     // When a row was dropped, check the previous input as well as the last retained row.
                     kept < position && out_of_order(rows[position - 1u64], current, segments) -> LocationCoverage::Invalid,
                     _ -> {
                         let order: LocationOrder = compare_locations(rows[kept - 1u64], current, segments);
-                        transition {
+                        match {
                             order == LocationOrder::Same || order == LocationOrder::Ancestor -> scan(rows, segments, position + 1u64, kept),
                             order == LocationOrder::Before && kept < rows.length -> {
                                 rows[kept] = current;
@@ -151,7 +159,8 @@ public machine compact_sorted_locations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -163,10 +172,11 @@ public machine location_covered(
     target: LocationKey,
     include_descendants: bool8
 ) -> bool8 {
-    transition valid_location(target, segments) && locations_strictly_before_and_valid(rows, segments, 0u64) {
+    let outcome: bool8 = match valid_location(target, segments) && locations_strictly_before_and_valid(rows, segments, 0u64) {
         false -> false,
         true -> search(rows, segments, target, include_descendants, 0u64, rows.length)
-    }
+    };
+    outcome
 
     machine search(
         rows: @[LocationKey],
@@ -178,18 +188,19 @@ public machine location_covered(
     ) -> bool8
         requires start <= rows.length
         requires count <= rows.length - start
-        terminates by count {
-        transition count == 0u64 {
+        terminates by count
+    {
+        let outcome: bool8 = match count == 0u64 {
             true -> false,
             false -> {
                 let remaining: u64 = count - 1u64;
                 let half: u64 = count / 2u64;
-                transition half <= remaining && half < rows.length - start {
+                match half <= remaining && half < rows.length - start {
                     false -> false,
                     true -> {
                         let middle: u64 = start + half;
                         let order: LocationOrder = compare_locations(rows[middle], target, segments);
-                        transition {
+                        match {
                             order == LocationOrder::Same || order == LocationOrder::Ancestor -> true,
                             order == LocationOrder::Descendant -> include_descendants,
                             order == LocationOrder::Before -> search(rows, segments, target, include_descendants, middle + 1u64, remaining - half),
@@ -199,7 +210,8 @@ public machine location_covered(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

@@ -29,17 +29,20 @@ public data SurfaceCreateOutcome {
 
 public machine surface_create(
 ) -> SurfaceCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate_zeroed::<u8>(SURFACE_INITIAL_BYTES) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SurfaceCreateOutcome = match |dynamic_buffer|::allocate_zeroed::<u8>(SURFACE_INITIAL_BYTES) {
         |dynamic_buffer|::CreateOutcome::Failed -> SurfaceCreateOutcome::Failed,
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> SurfaceCreateOutcome::Ok { surface: Surface { bytes: move buffer, length: 0u64 } }
-    }
+    };
+    outcome
 }
 
 public machine surface_release(
     surface: Surface
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { bytes, length as _ } = move surface;
     |dynamic_buffer|::release::<u8>(move bytes);
 }
@@ -47,7 +50,8 @@ public machine surface_release(
 public machine surface_slice(
     surface: @Surface
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     let storage: @[u8] = |dynamic_buffer|::as_slice::<u8>(@surface.bytes);
     transition surface.length <= storage.length {
         true -> @storage[..surface.length],
@@ -62,7 +66,8 @@ public machine encode_into_surface(
     entries: @|methods|::Entries,
     surface: @mutable Surface
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     encode_growing(path, application, calling, entries, surface, 6u64)
 
     machine encode_growing(
@@ -74,12 +79,13 @@ public machine encode_into_surface(
         attempts: u64
     ) -> u64
         reaches |vm|::OsPageMemory
-        terminates by attempts {
-        transition attempts == 0u64 {
+        terminates by attempts
+    {
+        let outcome: u64 = match attempts == 0u64 {
             true -> 0u64,
             false -> {
                 let written: u64 = encode(path, application, calling, entries, |dynamic_buffer|::as_mut_slice::<u8>(@mutable surface.bytes));
-                transition written > 0u64 {
+                match written > 0u64 {
                     true -> {
                         surface.length = written;
                         written
@@ -90,14 +96,15 @@ public machine encode_into_surface(
                             true -> current_len + current_len,
                             false -> SURFACE_INITIAL_BYTES
                         };
-                        transition next_len > current_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable surface.bytes, next_len) {
+                        match next_len > current_len && |dynamic_buffer|::resize_zeroed_in_place::<u8>(@mutable surface.bytes, next_len) {
                             true -> encode_growing(path, application, calling, entries, surface, attempts - 1u64),
                             false -> 0u64
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -115,14 +122,16 @@ machine intern(
     value: @[u8]
 ) -> u32
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
-    transition value.length == 0 {
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
+    let outcome: u32 = match value.length == 0 {
         true -> 0,
         false -> {
             let id: |ids|::ProviderIdentityId = |ids|::provider_slices_intern(starts, lens, pool, cursors, value);
             id.raw
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -134,11 +143,12 @@ machine collect(
     params: @mutable [u32]
 ) -> Method
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     mutable item: Method = Method { .. };
     item.requirement = intern(starts, lens, pool, cursors, |text|::text(@row.requirement));
     let result: @[u8] = |text|::text(@row.result);
-    match row.parameter_count == params.length {
+    let outcome: Method = match row.parameter_count == params.length {
         true -> {
             let complete: bool8 = collect_parameters(starts, lens, pool, cursors, row, params, 0);
             item.result = intern(starts, lens, pool, cursors, result);
@@ -151,7 +161,8 @@ machine collect(
             item.ok = false;
             item
         }
-    }
+    };
+    outcome
 }
 
 machine collect_parameters(
@@ -165,19 +176,21 @@ machine collect_parameters(
 ) -> bool8
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length && index <= params.length
     ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    terminates by params.length - index {
-    transition {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match {
         index == params.length -> true,
         index >= row.parameters.length -> false,
         _ -> {
             let parameter: u32 = intern(starts, lens, pool, cursors, |text|::text(@row.parameters[index]));
             params[index] = parameter;
-            transition parameter == 0 {
+            match parameter == 0 {
                 true -> false,
                 false -> collect_parameters(starts, lens, pool, cursors, row, params, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parent(
@@ -188,7 +201,8 @@ machine parent(
     owner: @[u8]
 ) -> |receiver|::Receiver
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     mutable application: |text|::Text;
     |text|::application(@mutable application, owner, "");
     register(starts, lens, pool, cursors, |text|::text(@application), owner)
@@ -203,7 +217,8 @@ machine register(
     owner: @[u8]
 ) -> |receiver|::Receiver
     requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
-    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    ensures cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     let applied: u32 = intern(starts, lens, pool, cursors, application);
     let name: u32 = intern(starts, lens, pool, cursors, owner);
     |receiver|::Receiver { application: applied, trait_name: name, .. }
@@ -220,7 +235,8 @@ machine before(
     left: u32,
     right: u32
 ) -> bool8
-    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length {
+    requires cursors.count <= starts.length && cursors.count <= lens.length && cursors.pool_len <= pool.length
+{
     let first: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(starts, lens, cursors.count, cursors.pool_len, |ids|::ProviderIdentityId { raw: left });
     let second: |ids|::ProviderIdentitySpan = |ids|::provider_slices_span(
         starts,
@@ -229,11 +245,12 @@ machine before(
         cursors.pool_len,
         |ids|::ProviderIdentityId { raw: right }
     );
-    transition {
+    let outcome: bool8 = match {
         first.len == 0 || second.len == 0 || first.start > pool.length || first.len > pool.length - first.start -> false,
         second.start > pool.length || second.len > pool.length - second.start -> false,
         _ -> |service|::cmp_bytes(pool, first.start, first.len, second.start, second.len) == |service|::ORD_LESS
-    }
+    };
+    outcome
 }
 
 const SURFACE_IDS_SMALL: u64 = 32u64;
@@ -254,7 +271,8 @@ machine encode_with_scratch(
     id_pool: @mutable [u8]
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length && id_starts.length == id_lens.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable cursors: |ids|::ProviderIdentityCursors = |ids|::provider_cursors_init();
     let physical: Method = collect(id_starts, id_lens, id_pool, @mutable cursors, @entries.items[0], @mutable param_slots[..physical_param_count]);
     let semantic: Method = collect(id_starts, id_lens, id_pool, @mutable cursors, @entries.items[1], @mutable param_slots[physical_param_count..]);
@@ -263,7 +281,7 @@ machine encode_with_scratch(
     let second: |receiver|::Receiver = parent(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@entries.items[0].owner));
     let argument: u32 = intern(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.argument));
     let policy: |receiver|::Receiver = register(id_starts, id_lens, id_pool, @mutable cursors, |text|::text(@calling.application), "Calling");
-    transition {
+    let outcome: u64 = match {
         !physical.ok || !semantic.ok || argument == 0 || root.trait_name == 0 -> 0,
         root.application == 0 || policy.application == 0 || first.application == 0 || second.application == 0 -> 0,
         !before(@id_starts[..], @id_lens[..], @id_pool[..], cursors, policy.trait_name, first.trait_name) || !before(@id_starts[..], @id_lens[..], @id_pool[..], cursors, first.trait_name, second.trait_name) ->
@@ -275,7 +293,7 @@ machine encode_with_scratch(
             let args: [u32; 1] = [argument];
             let none: @[u32] = @args[..0];
             mutable cursor: |wire|::WireCursor = header;
-            transition {
+            match {
                 header.code != |wire|::OK -> 0,
                 !write_receiver(output, @mutable cursor, @root, none, @requirements[..]) -> 0,
                 !write_receiver(output, @mutable cursor, @policy, @args[..], none) -> 0,
@@ -283,7 +301,7 @@ machine encode_with_scratch(
                 !write_receiver(output, @mutable cursor, @second, none, @requirements[1..]) -> 0,
                 _ -> {
                     cursor = |wire|::write_u32_le(output, cursor.offset, entries.count as u32);
-                    transition {
+                    match {
                         cursor.code != |wire|::OK -> 0,
                         !write_method(output, @mutable cursor, @entries.items[0], physical, @param_slots[..physical_param_count]) -> 0,
                         !write_method(output, @mutable cursor, @entries.items[1], semantic, @param_slots[physical_param_count..]) -> 0,
@@ -292,7 +310,8 @@ machine encode_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_with_params_small(
@@ -305,7 +324,8 @@ machine encode_with_params_small(
     physical_param_count: u64
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable id_starts: [u64; SURFACE_IDS_SMALL];
     mutable id_lens: [u64; SURFACE_IDS_SMALL];
     mutable id_pool: [u8; SURFACE_POOL_SMALL];
@@ -333,17 +353,18 @@ machine encode_with_params_large(
     physical_param_count: u64
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length
-    reaches |vm|::OsPageMemory {
-    transition |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u64 = match |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
         |dynamic_buffer|::CreateOutcome::Failed -> 0u64,
         |dynamic_buffer|::CreateOutcome::Ok { buffer as starts_raw } -> {
-            transition |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
+            match |dynamic_buffer|::allocate_zeroed::<u64>(|ids|::MAX_PROVIDER_IDENTITIES) {
                 |dynamic_buffer|::CreateOutcome::Failed -> {
                     |dynamic_buffer|::release::<u64>(move starts_raw);
                     0u64
                 },
                 |dynamic_buffer|::CreateOutcome::Ok { buffer as lens_raw } -> {
-                    transition |dynamic_buffer|::allocate_zeroed::<u8>(|ids|::MAX_PROVIDER_POOL_BYTES) {
+                    match |dynamic_buffer|::allocate_zeroed::<u8>(|ids|::MAX_PROVIDER_POOL_BYTES) {
                         |dynamic_buffer|::CreateOutcome::Failed -> {
                             |dynamic_buffer|::release::<u64>(move lens_raw);
                             |dynamic_buffer|::release::<u64>(move starts_raw);
@@ -377,7 +398,8 @@ machine encode_with_params_large(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_with_params(
@@ -390,7 +412,8 @@ machine encode_with_params(
     physical_param_count: u64
 ) -> u64
     requires entries.count == 2 && physical_param_count <= param_slots.length
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let small: u64 = encode_with_params_small(path, application, calling, entries, output, param_slots, physical_param_count);
     transition small != 0u64 {
         true -> small,
@@ -408,7 +431,8 @@ machine encode_stack_params(
     p0_count: u64
 ) -> u64
     requires entries.count == 2 && total_params <= SURFACE_PARAMS_STACK && p0_count <= total_params
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable param_slots: [u32; SURFACE_PARAMS_STACK];
     encode_with_params(path, application, calling, entries, output, @mutable param_slots[..total_params], p0_count)
 }
@@ -420,16 +444,19 @@ public machine encode(
     entries: @|methods|::Entries,
     output: @mutable [u8]
 ) -> u64
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let p0_count: u64 = entries.items[0].parameter_count;
     let p1_count: u64 = entries.items[1].parameter_count;
-    transition entries.count == 2 && p0_count <= entries.items[0].parameters.length && p1_count <= entries.items[1].parameters.length && p0_count <= 0x7FFF_FFFF_FFFF_FFFFu64 - p1_count {
+    let outcome: u64 = match entries.count == 2 && p0_count <= entries.items[0].parameters.length && p1_count <= entries.items[1].parameters.length
+            && p0_count <= 0x7FFF_FFFF_FFFF_FFFFu64 - p1_count {
         false -> 0,
         true -> {
             let total_params: u64 = p0_count + p1_count;
             encode_stack_params(path, application, calling, entries, output, total_params, p0_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine write_header_with_spans(
@@ -442,10 +469,16 @@ public machine write_header_with_spans(
     spans: @mutable [|wire|::ByteSpan]
 ) -> |wire|::WireCursor {
     let header: |schema|::Header = |schema|::Header { trait_name: name, receiver_count: 4, .. };
-    transition cursors.count <= spans.length && cursors.pool_len <= pool.length && fill_spans(starts, lens, @mutable spans[..cursors.count], 0) {
+    let outcome: |wire|::WireCursor = match cursors.count <= spans.length && cursors.pool_len <= pool.length && fill_spans(
+            starts,
+            lens,
+            @mutable spans[..cursors.count],
+            0
+        ) {
         true -> |schema|::encode_surface(output, 0, @header, @pool[..cursors.pool_len], @spans[..cursors.count]),
         false -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, .. }
-    }
+    };
+    outcome
 
     machine fill_spans(
         starts: @[u64],
@@ -454,15 +487,17 @@ public machine write_header_with_spans(
         index: u64
     ) -> bool8
         requires index <= target.length
-        terminates by target.length - index {
-        transition {
+        terminates by target.length - index
+    {
+        let outcome: bool8 = match {
             index == target.length -> true,
             index >= starts.length || index >= lens.length -> false,
             _ -> {
                 target [index] = |wire|::ByteSpan { start: starts[index], len: lens[index] };
                 fill_spans(starts, lens, target, index + 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -474,7 +509,8 @@ machine write_header_stack(
     cursors: |ids|::ProviderIdentityCursors,
     name: u32
 ) -> |wire|::WireCursor
-    requires cursors.count <= SURFACE_SPANS_STACK {
+    requires cursors.count <= SURFACE_SPANS_STACK
+{
     mutable spans: [|wire|::ByteSpan; SURFACE_SPANS_STACK];
     write_header_with_spans(output, starts, lens, pool, cursors, name, @mutable spans[..cursors.count])
 }
@@ -487,17 +523,18 @@ machine write_header_heap(
     cursors: |ids|::ProviderIdentityCursors,
     name: u32
 ) -> |wire|::WireCursor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let span_count: u64 = cursors.count;
     let initial_cap: u64 = match span_count > 0u64 {
         true -> span_count,
         false -> 1u64
     };
-    transition |dynamic_buffer|::allocate::<|wire|::ByteSpan>(initial_cap) {
+    let outcome: |wire|::WireCursor = match |dynamic_buffer|::allocate::<|wire|::ByteSpan>(initial_cap) {
         |dynamic_buffer|::CreateOutcome::Failed -> |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, .. },
         |dynamic_buffer|::CreateOutcome::Ok { buffer } -> {
             mutable span_buf: |dynamic_buffer|::DynamicBuffer<|wire|::ByteSpan> = move buffer;
-            transition |dynamic_buffer|::resize_zeroed_in_place::<|wire|::ByteSpan>(@mutable span_buf, span_count) {
+            match |dynamic_buffer|::resize_zeroed_in_place::<|wire|::ByteSpan>(@mutable span_buf, span_count) {
                 false -> {
                     |dynamic_buffer|::release::<|wire|::ByteSpan>(move span_buf);
                     |wire|::WireCursor { code: |wire|::ERR_COLLECTION_TOO_LONG, .. }
@@ -517,7 +554,8 @@ machine write_header_heap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_header(
@@ -528,7 +566,8 @@ machine write_header(
     cursors: |ids|::ProviderIdentityCursors,
     name: u32
 ) -> |wire|::WireCursor
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     transition cursors.count <= SURFACE_SPANS_STACK {
         true -> write_header_stack(output, starts, lens, pool, cursors, name),
         false -> write_header_heap(output, starts, lens, pool, cursors, name)
@@ -555,7 +594,7 @@ machine write_method(
     params: @[u32]
 ) -> bool8 {
     let count: u64 = row.parameter_count;
-    transition count <= params.length && count <= 4294967295u64 {
+    let outcome: bool8 = match count <= params.length && count <= 4294967295u64 {
         false -> false,
         true -> {
             let header: |method|::Header = |method|::Header {
@@ -573,7 +612,7 @@ machine write_method(
                 |text|::text(@row.owner),
                 @params[..count]
             );
-            transition start.code == |wire|::OK {
+            match start.code == |wire|::OK {
                 false -> false,
                 true -> {
                     let next: |wire|::WireCursor = |body|::encode_closed_fields(
@@ -590,5 +629,6 @@ machine write_method(
                 }
             }
         }
-    }
+    };
+    outcome
 }

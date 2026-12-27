@@ -256,9 +256,13 @@ machine traceback(
     ) -> bool8
         terminates? {
         transition row > 0 && row <= query.length && column > 0 && column <= reference.length && offset > 0 && offset <= 64 {
-            true -> emit(query, reference, grid, path, row, column, offset - 1, choose(state, cell.direction), cell),
+            true -> advance_finish(query, reference, grid, path, row, column, offset, state, cell),
             _ -> false
         }
+
+        machine advance_finish(query: @[u8], reference: @[u8], grid: @Grid, path: @mutable Alignment, row: u64, column: u64, offset: u64, state: u8, cell: Cell) -> bool8
+        terminates?
+            requires row > 0 && row <= query.length && column > 0 && column <= reference.length && offset > 0 && offset <= 64 { emit(query, reference, grid, path, row, column, offset - 1, choose(state, cell.direction), cell) }
     }
 
     machine choose(

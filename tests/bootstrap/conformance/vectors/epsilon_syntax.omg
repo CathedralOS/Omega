@@ -21,7 +21,7 @@ public machine append_epsilon_input_view_cases_from_sources(
     crashes? Trap
     crashes? Abort {
     let exited: @[u8] = "\x00*\x00\x00\x00";
-    transition |case_table|::program_case_list_push(move list, "empty input", input_views_src, "", exited) {
+    let outcome: |case_table|::ProgramCaseListStepOutcome = match |case_table|::program_case_list_push(move list, "empty input", input_views_src, "", exited) {
         |case_table|::ProgramCaseListStepOutcome::Failed { list as kept } -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move kept },
         |case_table|::ProgramCaseListStepOutcome::Ok { list as step1 } ->
             match |case_table|::program_case_list_push(move step1, "view at EOF", input_views_src, "\xff", "\x00*\x00\x00\x00\xff\xff\n") {
@@ -56,7 +56,8 @@ public machine append_epsilon_input_view_cases_from_sources(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_write_input_view(
         list: |case_table|::ProgramCaseList,
@@ -65,7 +66,7 @@ public machine append_epsilon_input_view_cases_from_sources(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::bytes_find_from(write_source, "self.console", 0u64) {
+        let outcome: |case_table|::ProgramCaseListStepOutcome = match |byte_arena|::bytes_find_from(write_source, "self.console", 0u64) {
             |byte_arena|::FindOutcome::Missing -> |case_table|::ProgramCaseListStepOutcome::Failed { list: move list },
             |byte_arena|::FindOutcome::Found { offset } ->
                 match offset <= 0xFFFFFFFFu64 {
@@ -83,7 +84,8 @@ public machine append_epsilon_input_view_cases_from_sources(
                         |case_table|::program_case_list_push(move list, "write to input view", write_source, "Z", @rejection[..])
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -96,7 +98,7 @@ public machine append_epsilon_input_view_cases(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_arena|::buffer_open(4096u64) {
+    let selected_outcome: |case_table|::ProgramCaseListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> blocks? fail_prog_blocking(move list),
         |byte_arena|::BufferOpenOutcome::Ok { buffer as open_buffer_0 } ->
             match blocks? |epsilon_vec|::read_epsilon_fixture(repo_root, "input_views.epsilon", move open_buffer_0) {
@@ -178,7 +180,8 @@ public machine append_epsilon_input_view_cases(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine fail_prog_blocking(
         list: |case_table|::ProgramCaseList
@@ -200,7 +203,7 @@ public machine append_epsilon_input_view_observations(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition |epsilon_vec|::compute_sha256(closure, @mutable digest) {
+    let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::compute_sha256(closure, @mutable digest) {
         false -> blocks? fail_obs_blocking(move list),
         true ->
             match |case_table|::program_case_list_open() {
@@ -218,7 +221,8 @@ public machine append_epsilon_input_view_observations(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine fail_obs_blocking(
         list: |case_table|::ObservationList
@@ -242,7 +246,16 @@ public machine append_epsilon_input_view_observations(
         let total: u64 = |case_table|::program_case_list_count(program_cases);
         transition case_index >= total {
             true -> |case_table|::ObservationListStepOutcome::Ok { list: move list },
-            false -> {
+            false -> frame_cases_advance(move list, closure_digest, program_cases, case_index, total)
+        }
+
+        machine frame_cases_advance(list: |case_table|::ObservationList, closure_digest: @[u8], program_cases: @|case_table|::ProgramCaseList, case_index: u64, total: u64) -> |case_table|::ObservationListStepOutcome
+        requires closure_digest.length == 32u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires case_index < total {
                 let meta: |case_table|::ProgramCaseMeta = |case_table|::program_case_list_meta(program_cases, case_index);
                 let data_raw: @[u8] = |pages|::as_slice::<u8>(@program_cases.data_buffer.run);
                 let bounds_ok: bool8 = meta.ok && meta.label_start <= data_raw.length && meta.label_length <= data_raw.length - meta.label_start
@@ -251,7 +264,17 @@ public machine append_epsilon_input_view_observations(
                 transition bounds_ok {
                     false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
                     true ->
-                        match |epsilon_vec|::push_epsilon_observation_with_digest(
+                        frame_cases_step_2(move list, closure_digest, program_cases, case_index, total, bounds_ok, data_raw, meta)
+                }
+
+                machine frame_cases_step_2(list: |case_table|::ObservationList, closure_digest: @[u8], program_cases: @|case_table|::ProgramCaseList, case_index: u64, total: u64, bounds_ok: bool8, data_raw: @[u8], meta: |case_table|::ProgramCaseMeta) -> |case_table|::ObservationListStepOutcome
+        requires closure_digest.length == 32u64
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires case_index < total
+                    requires bounds_ok { let selected_branch: |case_table|::ObservationListStepOutcome = |epsilon_vec|::push_epsilon_observation_with_digest(
                                 move list,
                                 @data_raw[meta.label_start..meta.label_start + meta.label_length],
                                 closure_digest,
@@ -259,15 +282,14 @@ public machine append_epsilon_input_view_observations(
                                 @data_raw[meta.stdin_start..meta.stdin_start + meta.stdin_length],
                                 0u64,
                                 @data_raw[meta.expected_start..meta.expected_start + meta.expected_length]
-                            ) {
+                            );
+                    transition selected_branch {
                             |case_table|::ObservationListStepOutcome::Failed { list as kept } ->
                                 |case_table|::ObservationListStepOutcome::Failed { list: move kept },
                             |case_table|::ObservationListStepOutcome::Ok { list as next_list } ->
                                 frame_cases(move next_list, closure_digest, program_cases, case_index + 1u64)
-                        }
-                }
+                        } }
             }
-        }
     }
 }
 
@@ -281,7 +303,7 @@ public machine append_epsilon_literal_index_cases_from_template(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_arena|::buffer_open(4096u64) {
+    let selected_outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
         |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
         |byte_arena|::BufferOpenOutcome::Ok { buffer as escaped_init } ->
             match repeat_slice(move escaped_init, "A\\xff\\x00\\\"\\\\\\nZ", repetitions) {
@@ -332,7 +354,8 @@ public machine append_epsilon_literal_index_cases_from_template(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine repeat_slice(
         buffer: |byte_arena|::ByteBuffer,
@@ -346,11 +369,19 @@ public machine append_epsilon_literal_index_cases_from_template(
         transition count == 0u64 {
             true -> |byte_arena|::BufferGrowOutcome::Ok { buffer: move buffer },
             false ->
-                match |byte_arena|::buffer_push_slice(move buffer, chunk) {
+                repeat_slice_advance(move buffer, chunk, count)
+        }
+
+        machine repeat_slice_advance(buffer: |byte_arena|::ByteBuffer, chunk: @[u8], count: u64) -> |byte_arena|::BufferGrowOutcome
+        terminates by count
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires count > 0u64 { let selected_branch: |byte_arena|::BufferGrowOutcome = |byte_arena|::buffer_push_slice(move buffer, chunk);
+            transition selected_branch {
                     |byte_arena|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_arena|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as next_buffer } -> repeat_slice(move next_buffer, chunk, count - 1u64)
-                }
-        }
+                } }
     }
 
     machine build_cases(
@@ -366,7 +397,7 @@ public machine append_epsilon_literal_index_cases_from_template(
         crashes? Abort {
         let escaped_raw: @[u8] = |pages|::as_slice::<u8>(@escaped_buffer.run);
         let content_raw: @[u8] = |pages|::as_slice::<u8>(@content_buffer.run);
-        transition escaped_buffer.length <= escaped_raw.length && content_buffer.length <= content_raw.length && content_buffer.length >= 1u64 {
+        let outcome: |case_table|::ObservationListStepOutcome = match escaped_buffer.length <= escaped_raw.length && content_buffer.length <= content_raw.length && content_buffer.length >= 1u64 {
             false -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             true -> {
                 let escaped_slice: @[u8] = @escaped_raw[0..escaped_buffer.length];
@@ -399,7 +430,8 @@ public machine append_epsilon_literal_index_cases_from_template(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_flipped(
@@ -413,7 +445,7 @@ public machine append_epsilon_literal_index_cases_from_template(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(content_slice.length +| 64u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(content_slice.length +| 64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as stdin_init } ->
                 match |byte_arena|::buffer_push_slice(move stdin_init, content_slice) {
@@ -424,7 +456,7 @@ public machine append_epsilon_literal_index_cases_from_template(
                     |byte_arena|::BufferGrowOutcome::Ok { buffer as changed_buffer } -> {
                         mutable mutated: |byte_arena|::ByteBuffer = move changed_buffer;
                         let mutable_raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable mutated.run);
-                        transition flip_index < mutated.length && mutated.length <= mutable_raw.length {
+                        match flip_index < mutated.length && mutated.length <= mutable_raw.length {
                             false -> {
                                 |byte_arena|::buffer_close(move mutated);
                                 |case_table|::ObservationListStepOutcome::Failed { list: move list }
@@ -446,7 +478,8 @@ public machine append_epsilon_literal_index_cases_from_template(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_labeled_flip(
@@ -460,7 +493,7 @@ public machine append_epsilon_literal_index_cases_from_template(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(64u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as label_init } ->
                 match |byte_arena|::buffer_push_slice(move label_init, "decoded literal differs at ") {
@@ -491,7 +524,8 @@ public machine append_epsilon_literal_index_cases_from_template(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_decoded_cases(
@@ -508,7 +542,7 @@ public machine append_epsilon_literal_index_cases_from_template(
         crashes? Abort {
         let admitted: @[u8] = "\x00*\x00\x00\x00";
         let refused: @[u8] = "\x00\x03\x00\x00\x00";
-        transition |epsilon_vec|::push_epsilon_observation_with_digest(
+        let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::push_epsilon_observation_with_digest(
                 move list,
                 "decoded literal equals stdin",
                 closure_digest,
@@ -542,7 +576,8 @@ public machine append_epsilon_literal_index_cases_from_template(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -558,7 +593,7 @@ public machine append_epsilon_literal_index_cases(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition |epsilon_vec|::compute_sha256(closure, @mutable digest) {
+    let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::compute_sha256(closure, @mutable digest) {
         false -> blocks? fail_blocking(move list),
         true ->
             match |byte_arena|::buffer_open(4096u64) {
@@ -583,7 +618,8 @@ public machine append_epsilon_literal_index_cases(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine fail_blocking(
         list: |case_table|::ObservationList
@@ -606,7 +642,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition append_epsilon_literal_index_cases_from_template(move list, literal_index_template, closure_digest, 4u64) {
+    let outcome: |case_table|::ObservationListStepOutcome = match append_epsilon_literal_index_cases_from_template(move list, literal_index_template, closure_digest, 4u64) {
         |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
         |case_table|::ObservationListStepOutcome::Ok { list as after_literal } ->
             match append_retired_view_cases(move after_literal, closure_digest) {
@@ -639,7 +675,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_console_rejection(
         list: |case_table|::ObservationList,
@@ -656,7 +693,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as initial_buffer } ->
                 match |epsilon_vec|::push_epsilon_console(move initial_buffer, view, receiver) {
@@ -701,7 +738,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_retired_view_cases(
@@ -712,7 +750,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition push_console_rejection(
+        let outcome: |case_table|::ObservationListStepOutcome = match push_console_rejection(
                 move list,
                 "retired & in view type",
                 closure_digest,
@@ -736,7 +774,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                     "&",
                     false
                 )
-        }
+        };
+        outcome
     }
 
     machine push_replaced_rejection(
@@ -753,7 +792,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(original.length +| replacement.length +| 64u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as copy_init } ->
                 match |byte_arena|::buffer_replace_all(original, needle, replacement, move copy_init) {
@@ -785,7 +824,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_literal_escapes_cases(
@@ -797,7 +837,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |epsilon_vec|::push_epsilon_observation_with_digest(
+        let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::push_epsilon_observation_with_digest(
                 move list,
                 "longest operators and both literal escapes",
                 closure_digest,
@@ -818,7 +858,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                                 push_replaced_rejection(move step3, "bad string escape", closure_digest, literals_slice, "\"\\x41\"", "\"\\xG1\"", 5u8, "\\xG1")
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_infix_cases(
@@ -830,7 +871,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |epsilon_vec|::push_epsilon_observation_with_digest(
+        let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::push_epsilon_observation_with_digest(
                 move list,
                 "infix precedence and left associativity",
                 closure_digest,
@@ -859,7 +900,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_malformed_infix(
@@ -871,7 +913,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_arena|::bytes_find_from(malformed, "1 + )", 0u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::bytes_find_from(malformed, "1 + )", 0u64) {
             |byte_arena|::FindOutcome::Missing -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::FindOutcome::Found { offset as anchor_offset } ->
                 match anchor_offset <= malformed.length {
@@ -890,7 +932,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                                 )
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_quoted_selector_cases(
@@ -902,7 +945,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |epsilon_vec|::push_epsilon_observation_with_digest(
+        let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::push_epsilon_observation_with_digest(
                 move list,
                 "quoted selector slash",
                 closure_digest,
@@ -934,7 +977,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                             "\x00\x09\x00\x00\x00"
                         )
                 }
-        }
+        };
+        outcome
     }
 
     machine find_two_part_offset(
@@ -945,7 +989,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(first_part.length +| second_part.length +| 16u64) {
+        let selected_outcome: |byte_arena|::FindOutcome = match |byte_arena|::buffer_open(first_part.length +| second_part.length +| 16u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |byte_arena|::FindOutcome::Missing,
             |byte_arena|::BufferOpenOutcome::Ok { buffer as needle_init } ->
                 match |byte_arena|::buffer_push_two(move needle_init, first_part, second_part) {
@@ -961,7 +1005,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine push_dup_selector_case(
@@ -976,7 +1021,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as source_init } ->
                 match |byte_arena|::buffer_push_three(move source_init, console_prefix, "transition 0 { ", first_selector) {
@@ -1015,7 +1060,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_duplicate_selector_cases(
@@ -1026,7 +1072,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as console_init } ->
                 match |epsilon_vec|::push_epsilon_console(move console_init, "@[u8]", "@mutable self") {
@@ -1043,7 +1089,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         step
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_dup_entries(
             list: |case_table|::ObservationList,
@@ -1054,7 +1101,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition push_dup_selector_case(move list, "duplicate selectors b\"'/'\" and b'47'", closure_digest, console_slice, "'/'", "47") {
+            let outcome: |case_table|::ObservationListStepOutcome = match push_dup_selector_case(move list, "duplicate selectors b\"'/'\" and b'47'", closure_digest, console_slice, "'/'", "47") {
                 |case_table|::ObservationListStepOutcome::Failed { list as kept } -> |case_table|::ObservationListStepOutcome::Failed { list: move kept },
                 |case_table|::ObservationListStepOutcome::Ok { list as step1 } ->
                     match push_dup_selector_case(move step1, "duplicate selectors b'47' and b\"'\\\\x2f'\"", closure_digest, console_slice, "47", "'\\x2f'") {
@@ -1070,7 +1117,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                                 "'\\x01'"
                             )
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1083,7 +1131,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         crashes? Trap
         crashes? Abort {
         let arm_suffix: @[u8] = "let b: i32 = self.console.read_byte(); noop(b); let t: Tag = make_tag(b); let extra: i32 = eval(b); transition t { Tag::Zero -> self.console.exit_process(extra) Tag::One { v } -> self.console.exit_process(extra + v) } } data Tag { case One(value: i32); case Zero; } machine helper(x: i32) -> i32 { return x + 10; } machine noop(x: i32) { transition x { 0 -> {} _ -> {} } } machine make_tag(x: i32) -> Tag { transition x { 0 -> Tag::Zero _ -> Tag::One(x) } } machine eval(x: i32) -> i32 { transition x { 0 -> 7 1 -> -3 2 -> x + 40 3 -> helper(x) _ -> step(x) } machine step(y: i32) { return y * 2; } }";
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as console_init } ->
                 match |epsilon_vec|::push_epsilon_console(move console_init, "@[u8]", "@mutable self") {
@@ -1106,7 +1154,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine push_arm_entries(
             list: |case_table|::ObservationList,
@@ -1117,7 +1166,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |epsilon_vec|::push_epsilon_observation_with_digest(
+            let outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::push_epsilon_observation_with_digest(
                     move list,
                     "arm direct literal and empty",
                     closure_digest,
@@ -1176,7 +1225,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1192,7 +1242,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as source_init } ->
                 match |byte_arena|::buffer_push_three(move source_init, console_prefix, "self.console.exit_process(0); } ", decl) {
@@ -1224,7 +1274,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_arm_rejection_cases(
@@ -1235,7 +1286,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_arena|::buffer_open(4096u64) {
+        let outcome: |case_table|::ObservationListStepOutcome = match |byte_arena|::buffer_open(4096u64) {
             |byte_arena|::BufferOpenOutcome::Failed -> |case_table|::ObservationListStepOutcome::Failed { list: move list },
             |byte_arena|::BufferOpenOutcome::Ok { buffer as console_init } ->
                 match |epsilon_vec|::push_epsilon_console(move console_init, "@[u8]", "@mutable self") {
@@ -1251,7 +1302,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                         step
                     }
                 }
-        }
+        };
+        outcome
 
         machine push_arm_rejections(
             list: |case_table|::ObservationList,
@@ -1262,7 +1314,7 @@ public machine append_epsilon_syntax_controls_from_fixtures(
             reaches |virtual_memory|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition push_console_rejection(
+            let outcome: |case_table|::ObservationListStepOutcome = match push_console_rejection(
                     move list,
                     "legacy bare arm return",
                     closure_digest,
@@ -1337,7 +1389,8 @@ public machine append_epsilon_syntax_controls_from_fixtures(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1353,7 +1406,7 @@ public machine append_epsilon_syntax_controls(
     crashes? Trap
     crashes? Abort {
     mutable digest: [u8; 32];
-    transition |epsilon_vec|::compute_sha256(closure, @mutable digest) {
+    let selected_outcome: |case_table|::ObservationListStepOutcome = match |epsilon_vec|::compute_sha256(closure, @mutable digest) {
         false -> blocks? fail_blocking(move list),
         true ->
             match |byte_arena|::buffer_open(4096u64) {
@@ -1440,7 +1493,8 @@ public machine append_epsilon_syntax_controls(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 
     machine fail_blocking(
         list: |case_table|::ObservationList

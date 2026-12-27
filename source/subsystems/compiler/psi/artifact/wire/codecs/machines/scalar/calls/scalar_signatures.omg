@@ -27,8 +27,9 @@ machine equal_fields(
     second: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         count >= 8u64 && first <= bytes.length && 8u64 <= bytes.length - first && second <= bytes.length && 8u64 <= bytes.length - second ->
             match |byte_obs|::load_u64_le(bytes, first) != |byte_obs|::load_u64_le(bytes, second) {
@@ -37,7 +38,8 @@ machine equal_fields(
             },
         first >= bytes.length || second >= bytes.length || bytes[first] != bytes[second] -> false,
         _ -> equal_fields(bytes, first + 1, second + 1, count - 1)
-    }
+    };
+    outcome
 }
 
 machine scalar_parameters(
@@ -50,13 +52,14 @@ machine scalar_parameters(
     param_index: u64
 ) -> bool8
     requires param_index <= count
-    terminates by count - param_index {
-    transition {
+    terminates by count - param_index
+{
+    let outcome: bool8 = match {
         param_index == count -> true,
         param_index >= values.length -> false,
         _ -> {
             let value: |scalar|::ScalarValue = |row_fields|::value_decl(native_admission, qualifications, bytes, cursor_position);
-            transition {
+            match {
                 value.id == 0 || |value_checks|::parameter_type(values, param_index, value.id).tag != 0 -> false,
                 _ -> {
                     values[param_index] = value;
@@ -64,7 +67,8 @@ machine scalar_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Place declarations precede the contract in the body. The catalog
@@ -78,7 +82,7 @@ public machine record_parameters(
     out: @mutable |inputs|::Formals
 ) -> bool8 {
     mutable cursor_position: |cursor|::Cursor = |cursor|::Cursor { offset: start };
-    transition start == 0 {
+    let outcome: bool8 = match start == 0 {
         true -> true,
         false -> {
             let count: |cursor|::ReadU32Result = |cursor|::cursor_u32(bytes, @mutable cursor_position);
@@ -94,7 +98,8 @@ public machine record_parameters(
             out.end = cursor_position.offset;
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine read_formal_qualifications(
@@ -105,7 +110,7 @@ machine read_formal_qualifications(
 ) -> bool8 {
     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: cursor_position.offset };
     let dom_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 8u64);
-    transition dom_count.status == |decl_err|::CODEC_OK && skip_ids(@mutable reader, bytes, dom_count.value) {
+    let outcome: bool8 = match dom_count.status == |decl_err|::CODEC_OK && skip_ids(@mutable reader, bytes, dom_count.value) {
         false -> false,
         true -> {
             match dom_count.value != 0 {
@@ -120,7 +125,7 @@ machine read_formal_qualifications(
             };
             let projection_start: u64 = reader.offset;
             let proj_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(@mutable reader, bytes, 12u64);
-            transition proj_count.status == |decl_err|::CODEC_OK && skip_proj_rows(@mutable reader, bytes, proj_count.value) {
+            match proj_count.status == |decl_err|::CODEC_OK && skip_proj_rows(@mutable reader, bytes, proj_count.value) {
                 false -> false,
                 true -> {
                     cursor_position.offset = reader.offset;
@@ -138,22 +143,25 @@ machine read_formal_qualifications(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine skip_ids(
         reader: @mutable |decl_wire|::WireReader,
         bytes: @[u8],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false ->
                 match |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK {
                     true -> skip_ids(reader, bytes, remaining - 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine skip_segments(
@@ -161,12 +169,13 @@ machine read_formal_qualifications(
         bytes: @[u8],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let tag: |decl_wire|::ReadU8Result = |decl_wire|::read_u8(reader, bytes);
-                transition tag.status == |decl_err|::CODEC_OK {
+                match tag.status == |decl_err|::CODEC_OK {
                     false -> false,
                     true ->
                         match |places|::decode_path_segment_with_tag(reader, bytes, tag.value).status == |decl_err|::CODEC_OK {
@@ -175,7 +184,8 @@ machine read_formal_qualifications(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_proj_rows(
@@ -183,17 +193,19 @@ machine read_formal_qualifications(
         bytes: @[u8],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let seg_count: |decl_wire|::ReadU64Result = |decl_wire|::read_bounded_count(reader, bytes, 1u64);
-                transition seg_count.status == |decl_err|::CODEC_OK && skip_segments(reader, bytes, seg_count.value) && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK {
+                match seg_count.status == |decl_err|::CODEC_OK && skip_segments(reader, bytes, seg_count.value) && |decl_wire|::read_id(reader, bytes).status == |decl_err|::CODEC_OK {
                     true -> skip_proj_rows(reader, bytes, remaining - 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -205,8 +217,9 @@ public machine read_record_formals(
     span: @mutable |inputs|::Span,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
@@ -216,7 +229,7 @@ public machine read_record_formals(
             let access: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
             mutable projected: |inputs|::RequirementSpan;
             mutable direct: |inputs|::RequirementSpan;
-            transition {
+            match {
                 !place.ok || place.value == 0 || !position.ok || position.value != (span.count as u32) || !storage.ok || storage.value == 0 -> false,
                 !multiplicity.ok || (multiplicity.value != |tags|::MULTIPLICITY_UNRESTRICTED && multiplicity.value != |tags|::MULTIPLICITY_AFFINE && multiplicity.value != |tags|::MULTIPLICITY_LINEAR) ->
                     false,
@@ -233,14 +246,15 @@ public machine read_record_formals(
                         storage: storage.value,
                         ..
                     };
-                    transition |inputs|::append(table, record_rows, span, value) {
+                    match |inputs|::append(table, record_rows, span, value) {
                         true -> read_record_formals(bytes, cursor_position, table, record_rows, span, remaining - 1),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_declarations(
@@ -254,12 +268,12 @@ public machine record_declarations(
 ) -> bool8 {
     let first: u64 = formals.span.first as u64;
     let end: u64 = first + (formals.span.count as u64);
-    transition end <= record_rows.length && first <= end {
+    let outcome: bool8 = match end <= record_rows.length && first <= end {
         false -> false,
         true -> {
             let ok: bool8 = |local_records|::declarations(bytes, cursor_position, records, locals, @mutable record_rows[first..end]);
             let fields: u64 = locals.parameter_fields;
-            transition !ok || fields > 2048 {
+            match !ok || fields > 2048 {
                 true -> false,
                 false -> {
                     formals.span.fields = fields as u16;
@@ -267,7 +281,8 @@ public machine record_declarations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The structural parameter names the storage. A callable can name that
@@ -281,7 +296,7 @@ public machine record_signature_matches(
 ) -> bool8 {
     let storage: u64 = parameter.identity as u64;
     let index: u64 = declared as u64;
-    transition {
+    let outcome: bool8 = match {
         storage == 0 || storage >= identities.length || index == 0 || index >= identities.length -> false,
         index == storage -> parameter.access == |tags|::ACCESS_OWNED || |inputs|::borrowed(parameter.access),
         !|inputs|::borrowed(parameter.access) -> false,
@@ -321,7 +336,8 @@ public machine record_signature_matches(
             ) && parameter.region < 64 && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: digit, length: digits }, @ordinal[2 -| digits..])
                 && |views|::view_bytes_equal(bytes, |views|::FieldSpan { offset: reference.end -| close.length, length: close.length }, @close[..])
         }
-    }
+    };
+    outcome
 }
 
 // The declaration interleaves all parameter kinds. Psi values and places
@@ -337,14 +353,15 @@ machine parameter_order(
     seen: u64
 ) -> bool8
     requires index <= types.length
-    terminates by types.length - index {
-    transition index == types.length {
+    terminates by types.length - index
+{
+    let outcome: bool8 = match index == types.length {
         true -> seen == parameters.length,
         false -> {
             let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
             let declared: u32 = types[index];
             let scalar: u64 = index -| seen;
-            transition {
+            match {
                 !kind.ok -> false,
                 kind.value == |contract|::PARAM_KIND_SCALAR && scalar < types.length -> {
                     types[scalar] = declared;
@@ -355,7 +372,8 @@ machine parameter_order(
                 _ -> parameter_order(bytes, identities, cursor_position, types, parameters, index + 1, seen +| 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine signature_parameters(
@@ -375,12 +393,12 @@ machine signature_parameters(
     let records: u64 = parameter.span.count as u64;
     let first: u64 = parameter.span.first as u64;
     let end: u64 = first + records;
-    transition {
+    let outcome: bool8 = match {
         arity > types.length || records > arity || end > record_rows.length || first > end -> false,
         _ -> {
             let count: u64 = arity - records;
             body.parameter_count = count;
-            transition {
+            match {
                 count > values.length || !|row_fields|::count_is(bytes, cursor_position, count) || !scalar_parameters(native_admission, qualifications, bytes, cursor_position, values, count, 0) ->
                     false,
                 !|row_fields|::count_is(bytes, cursor_position, arity) || !parameter_order(bytes, identities, cursor_position, @mutable types[..arity], @record_rows[first..end], 0, 0) ->
@@ -393,7 +411,8 @@ machine signature_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The signature names the borrowed parameters that can supply the
@@ -408,7 +427,7 @@ public machine result_origins(
 ) -> bool8 {
     result.sources = locals.return_sources;
     result.declared = |sets|::PlaceSet { .. };
-    transition {
+    let outcome: bool8 = match {
         !reference -> |sets|::empty(result.sources) && |row_fields|::count_is(bytes, cursor_position, 0),
         |sets|::empty(result.sources) || !|row_fields|::count_is(bytes, cursor_position, 1) || !|row_fields|::count_is(bytes, cursor_position, 0) -> false,
         _ -> {
@@ -416,7 +435,8 @@ public machine result_origins(
             count.ok && count.value != 0 && (count.value as u64) <= locals.count && read_origins(bytes, cursor_position, locals, result, count.value as u64)
                 && (locals.forwards_result || |inputs|::complete(result))
         }
-    }
+    };
+    outcome
 
     machine read_origins(
         bytes: @[u8],
@@ -425,15 +445,16 @@ public machine result_origins(
         result: @mutable |inputs|::Origins,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let decoded: |origins|::DecodeRefOriginResult = |origins|::decode_reference_origin_header(bytes, cursor_position.offset);
                 let origin: |origins|::ReferenceOriginHeader = decoded.header;
                 let place: u64 = |local_records|::local_id(locals, origin.id);
                 cursor_position.offset = decoded.next_offset;
-                transition {
+                match {
                     decoded.status != |declaration|::CALLABLE_OK || origin.kind != |origins|::REF_ORIGIN_PARAMETER || origin.extent != |origins|::REF_EXTENT_PROJECTED ->
                         false,
                     origin.access != locals.returned_access || |sets|::contains (result.declared, place) || !|row_fields|::count_is(bytes, cursor_position, 0) ->
@@ -445,7 +466,8 @@ public machine result_origins(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -458,7 +480,7 @@ public machine supports_declaration(
     header: @|declaration|::CheckedMachineDeclaration
 ) -> bool8 {
     let spec: @|declaration|::CheckedMachineSpecialization = @header.specialization;
-    transition {
+    let outcome: bool8 = match {
         header.published_may_suspend -> false,
         !header.has_specialization -> true,
         _ ->
@@ -471,7 +493,8 @@ public machine supports_declaration(
                 identities,
                 spec.capture.template_identity
             ))
-    }
+    };
+    outcome
 }
 
 public machine signature(
@@ -495,7 +518,7 @@ public machine signature(
     body: @mutable |scalar|::ScalarBodyResult
 ) -> bool8 {
     let id: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
-    transition {
+    let outcome: bool8 = match {
         first >= end || id.value == 0 || !|row_fields|::byte_is(bytes, cursor_position, 1) -> false,
         _ -> {
             let start: u64 = cursor_position.offset;
@@ -503,14 +526,14 @@ public machine signature(
             let size: u64 = end - first;
             body.parameter_count = decl.declaration.parameter_count;
             cursor_position.offset = decl.next_offset;
-            transition {
+            match {
                 decl.status != |declaration|::CALLABLE_OK || decl.next_offset < start || decl.next_offset - start != size -> false,
                 !supports_declaration(bytes, identities, @decl.declaration) -> false,
                 !equal_fields(bytes, first, start, size) || !|row_fields|::byte_is(bytes, cursor_position, 0) -> false,
                 !signature_parameters(native_admission, qualifications, bytes, identities, cursor_position, types, values, table, record_rows, body) -> false,
                 _ -> {
                     let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-                    transition {
+                    match {
                         !kind.ok || (kind.value == |contract|::MACHINE_RESULT_STRUCTURAL) != (locals.result_place != 0) -> false,
                         kind.value == |contract|::MACHINE_RESULT_STRUCTURAL -> {
                             let place: |cursor|::ReadU64Result = |cursor|::cursor_u64(bytes, cursor_position);
@@ -609,5 +632,6 @@ public machine signature(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -49,12 +49,13 @@ machine allocate_bytes(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(capacity) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(capacity) {
         |bytes|::BufferCreateOutcome::Ok { buffer as created } -> created,
         |bytes|::BufferCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_list(
@@ -62,12 +63,13 @@ machine allocate_list(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |slist|::list_allocate() {
+    let outcome: |slist|::DynamicStringList = match |slist|::list_allocate() {
         |slist|::StringListCreateOutcome::Ok { list as created } -> created,
         |slist|::StringListCreateOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine push_arg(
@@ -77,13 +79,14 @@ machine push_arg(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |slist|::list_push(move list, text) {
+    let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, text) {
         |slist|::StringListAppendOutcome::Ok { list as updated } -> updated,
         |slist|::StringListAppendOutcome::Failed { list as kept } -> {
             |slist|::list_release(move kept);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine make_args(
@@ -105,13 +108,14 @@ machine make_args(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |slist|::DynamicStringList = match remaining > 0u64 {
             false -> list,
             true -> {
                 let updated: |slist|::DynamicStringList = push_arg(move list, items[index]);
                 push_slice(move updated, items, index + 1u64, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -131,13 +135,14 @@ machine join_rel(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::path_join_to_buffer(allocate_bytes(512u64), base, relative, is_win) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::path_join_to_buffer(allocate_bytes(512u64), base, relative, is_win) {
         |bytes|::BufferAppendOutcome::Ok { buffer as joined } -> joined,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine create_scratch_workspace(
@@ -166,13 +171,14 @@ machine create_scratch_workspace(
     let final_base_slice: @[u8] = view_bytes(@temp_base);
     let outcome: |fs_helpers|::CanonicalPathOutcome = blocks? |execution|::reserve_unique_directory(final_base_slice, allocate_bytes(512u64));
     |bytes|::buffer_release(move temp_base);
-    transition outcome {
+    let selected_outcome: |bytes|::DynamicBytes = match outcome {
         |fs_helpers|::CanonicalPathOutcome::Ok { buffer as created } -> created,
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             crash Trap;
         }
-    }
+    };
+    selected_outcome
 
     machine read_first_temp_env(
     ) -> |bytes|::DynamicBytes
@@ -194,11 +200,12 @@ machine create_scratch_workspace(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-            transition |fs_helpers|::read_env_to_buffer("TEMP", move reusable) {
+            let outcome: |bytes|::DynamicBytes = match |fs_helpers|::read_env_to_buffer("TEMP", move reusable) {
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as found } -> found,
                 |fs_helpers|::EnvReadOutcome::Missing { buffer as unused_temp } -> check_tmp(move unused_temp),
                 |fs_helpers|::EnvReadOutcome::Failed { buffer as unused_temp } -> check_tmp(move unused_temp)
-            }
+            };
+            outcome
         }
 
         machine check_tmp(
@@ -208,11 +215,12 @@ machine create_scratch_workspace(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-            transition |fs_helpers|::read_env_to_buffer("TMP", move reusable) {
+            let outcome: |bytes|::DynamicBytes = match |fs_helpers|::read_env_to_buffer("TMP", move reusable) {
                 |fs_helpers|::EnvReadOutcome::Ok { buffer as found } -> found,
                 |fs_helpers|::EnvReadOutcome::Missing { buffer as empty } -> empty,
                 |fs_helpers|::EnvReadOutcome::Failed { buffer as empty } -> empty
-            }
+            };
+            outcome
         }
     }
 }
@@ -231,7 +239,7 @@ machine remove_scratch_tree(
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove_dir_all(dir_path as + |fs_paths|::Path);
         }
-    }
+    };
 
     machine clear_readonly_tree(
         root_dir: @[u8]
@@ -256,7 +264,7 @@ machine remove_scratch_tree(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-            transition cursor >= queue.count {
+            let outcome: |slist|::DynamicStringList = match cursor >= queue.count {
                 true -> queue,
                 false -> {
                     let current_buf: |bytes|::DynamicBytes = copy_list_entry(@queue, cursor);
@@ -273,7 +281,8 @@ machine remove_scratch_tree(
                     |bytes|::buffer_release(move current_buf);
                     blocks? walk_dirs(move next_queue, cursor + 1u64, is_win)
                 }
-            }
+            };
+            outcome
         }
 
         machine copy_list_entry(
@@ -289,13 +298,14 @@ machine remove_scratch_tree(
             let item_span: |slist|::StringSpanRange = |slist|::list_span(list, index, full_text.length);
             let item_slice: @[u8] = @full_text[item_span.start..item_span.end];
             let allocated: |bytes|::DynamicBytes = allocate_bytes(|bytes|::max_u64(item_slice.length +| 1u64, 64u64));
-            transition |bytes|::buffer_append_bytes(move allocated, item_slice) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move allocated, item_slice) {
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready } -> ready,
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                     |bytes|::buffer_release(move failed);
                     crash Trap;
                 }
-            }
+            };
+            outcome
         }
 
         machine scan_dir_entries(
@@ -309,7 +319,7 @@ machine remove_scratch_tree(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |virtual_memory|::OsPageMemory {
-            transition blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+            let outcome: |slist|::DynamicStringList = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
                 |filesystem|::DirEntryResult::Error { kind as _ } -> queue,
                 |filesystem|::DirEntryResult::End -> queue,
                 |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -331,7 +341,8 @@ machine remove_scratch_tree(
                     };
                     blocks? scan_dir_entries(dir_slice, dir_handle, move next_queue, is_win)
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -341,10 +352,11 @@ machine open_dir_safe(
 ) -> |filesystem|::OpenDirResult
     blocks?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: |filesystem|::OpenDirResult = match |byte_obs|::no_nul(path) {
         false -> |filesystem|::OpenDirResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
         true -> blocks? |filesystem|::Filesystem::open_dir(path as + |fs_paths|::Path)
-    }
+    };
+    outcome
 }
 
 machine clear_readonly_file_safe(
@@ -353,12 +365,12 @@ machine clear_readonly_file_safe(
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery {
     let writable_perms: |filesystem|::Permissions = |filesystem|::Permissions::Readonly { value: false };
-    transition |byte_obs|::no_nul(path) {
+    match |byte_obs|::no_nul(path) {
         false -> {},
         true -> {
             _ = blocks? |filesystem|::Filesystem::set_permissions(path as + |fs_paths|::Path, writable_perms);
         }
-    }
+    };
 }
 
 machine remove_file_safe(
@@ -366,12 +378,12 @@ machine remove_file_safe(
 )
     blocks?
     reaches |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    match |byte_obs|::no_nul(path) {
         false -> {},
         true -> {
             _ = blocks? |filesystem|::Filesystem::remove(path as + |fs_paths|::Path);
         }
-    }
+    };
 }
 
 machine write_text_file(
@@ -383,7 +395,7 @@ machine write_text_file(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    match |byte_obs|::no_nul(path) {
         false -> assert_true(false),
         true -> {
             match blocks? |fs_helpers|::ensure_parent_directory(path) {
@@ -396,7 +408,7 @@ machine write_text_file(
                 |filesystem|::UnitResult::Error { kind as _ } -> assert_true(false)
             };
         }
-    }
+    };
 }
 
 machine path_exists(
@@ -404,10 +416,11 @@ machine path_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> blocks? |filesystem|::Filesystem::exists(path as + |fs_paths|::Path)
-    }
+    };
+    outcome
 }
 
 machine make_dir(
@@ -417,14 +430,14 @@ machine make_dir(
     terminates?
     crashes? Trap
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(path) {
+    match |byte_obs|::no_nul(path) {
         false -> assert_true(false),
         true ->
             match blocks? |filesystem|::Filesystem::create_dir_all(path as + |fs_paths|::Path) {
                 |filesystem|::UnitResult::Ok -> {},
                 |filesystem|::UnitResult::Error { kind as _ } -> assert_true(false)
             }
-    }
+    };
 }
 
 machine run_git_checked(
@@ -585,13 +598,14 @@ machine write_codex_transcript_json(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move buffer, text) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
             |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                 |bytes|::buffer_release(move failed);
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 
     machine append_user_messages(
@@ -603,7 +617,7 @@ machine write_codex_transcript_json(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
             false -> buffer,
             true -> {
                 let u_1: |bytes|::DynamicBytes = append_bytes(move buffer, "{\"timestamp\":\"");
@@ -614,7 +628,8 @@ machine write_codex_transcript_json(
                 );
                 append_user_messages(move u_3, timestamp_text, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -641,7 +656,7 @@ machine encode_claude_project_dir(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
             false -> buffer,
             true -> {
                 let current_byte: u8 = source[index];
@@ -659,7 +674,8 @@ machine encode_claude_project_dir(
                 };
                 encode_step(move next_buf, source, index + 1u64, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -670,13 +686,14 @@ machine append_json_string_part(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_append_bytes(move buffer, text) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move buffer, text) {
         |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |bytes|::buffer_release(move failed);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine append_json_escaped(
@@ -690,7 +707,7 @@ machine append_json_escaped(
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory
     terminates by remaining {
-    transition remaining > 0u64 {
+    let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
         false -> buffer,
         true -> {
             let current_byte: u8 = source[index];
@@ -700,7 +717,8 @@ machine append_json_escaped(
             };
             append_json_escaped(move after_byte, source, index + 1u64, remaining - 1u64)
         }
-    }
+    };
+    outcome
 
     machine append_byte_safe(
         buffer: |bytes|::DynamicBytes,
@@ -709,13 +727,14 @@ machine append_json_escaped(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_byte(move buffer, byte_value) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_byte(move buffer, byte_value) {
             |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> appended,
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> {
                 |bytes|::buffer_release(move failed);
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 }
 

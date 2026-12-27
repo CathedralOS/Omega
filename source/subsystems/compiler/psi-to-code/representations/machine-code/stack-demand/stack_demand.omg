@@ -43,8 +43,9 @@ public data StackEntry [copy] {
 public machine entry_machine(
     root: StackEntry
 ) -> u64
-    reaches none {
-    match root {
+    reaches none
+{
+    transition root {
         StackEntry::Primary { primary } -> primary,
         StackEntry::Cohort { primary, member } -> member
     }
@@ -53,8 +54,9 @@ public machine entry_machine(
 public machine is_primary(
     root: StackEntry
 ) -> bool8
-    reaches none {
-    match root {
+    reaches none
+{
+    transition root {
         StackEntry::Primary { primary } -> true,
         StackEntry::Cohort { primary, member } -> false
     }
@@ -118,21 +120,24 @@ data DfsOutcome [copy] {
 public machine stack_demand_requires_host_stack(
     depth: StackDemandResult
 ) -> bool8
-    reaches none {
+    reaches none
+{
     depth.has_hosted_instruction || depth.has_hosted_bindings || depth.has_compiler_imports
 }
 
 public machine stack_demand_has_finite_ceiling(
     depth: StackDemandResult
 ) -> bool8
-    reaches none {
+    reaches none
+{
     depth.status == ERR_OK && !stack_demand_requires_host_stack(depth)
 }
 
 public machine stack_demand_has_same_stack_supply(
     depth: StackDemandResult
 ) -> bool8
-    reaches none {
+    reaches none
+{
     depth.status == ERR_OK && !depth.has_compiler_imports && !depth.has_hosted_instruction
 }
 
@@ -146,8 +151,9 @@ public machine stack_demand_with_entry_cost(
     bytes: u64,
     alignment: u32
 ) -> EntryCostResult
-    reaches none {
-    transition depth.status == ERR_OK && bytes <= U64_MAX - depth.known_stack_bytes {
+    reaches none
+{
+    let outcome: EntryCostResult = match depth.status == ERR_OK && bytes <= U64_MAX - depth.known_stack_bytes {
         false -> EntryCostResult { ok: false, demand: depth },
         true -> {
             let next_align: u32 = match alignment > depth.stack_alignment {
@@ -173,7 +179,8 @@ public machine stack_demand_with_entry_cost(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine make_error(
@@ -184,7 +191,8 @@ machine make_error(
     target_id: u32,
     requested: StackEntry
 ) -> StackDemandResult
-    reaches none {
+    reaches none
+{
     StackDemandResult {
         status: status,
         error_machine: machine_id,
@@ -218,14 +226,15 @@ public machine derive_physical_stack_demand(
     peak_path_out: @mutable [u64],
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
-    reaches none {
+    reaches none
+{
     let expected: u64 = match requested {
         StackEntry::Primary { primary } -> primary,
         StackEntry::Cohort { primary, member } -> primary
     };
     let entry: u64 = entry_machine(requested);
     let count: u64 = functions.length;
-    transition {
+    let outcome: StackDemandResult = match {
         expected != program_entry -> make_error(ERR_DIFFERENT_ENTRY, program_entry, expected, 0u64, program_target, requested),
         count > 4294967295u64 || internal_calls.length > 4294967295u64 -> make_error(ERR_OVERFLOW, entry, 0u64, 0u64, program_target, requested),
         nodes.length < count || stack.length < count || peak_path_out.length < count || contributing_out.length < count ->
@@ -233,17 +242,17 @@ public machine derive_physical_stack_demand(
         !ordered_privates(private_demands, 0u64) -> make_error(ERR_INVALID_PRIVATE_IDENTITY, entry, 0u64, 0u64, program_target, requested),
         _ -> {
             let graph: GraphShape = inspect_graph(functions, internal_calls.length, foreign_calls.length, 0u64, 0u64);
-            transition graph.status != ERR_OK {
+            match graph.status != ERR_OK {
                 true -> make_error(graph.status, graph.machine_id, 0u64, 0u64, program_target, requested),
                 false -> {
                     let root: u64 = find_function_index(functions, entry);
-                    transition root < count {
+                    match root < count {
                         false -> make_error(ERR_ENTRY_MISSING, entry, 0u64, 0u64, program_target, requested),
                         true -> {
                             init_nodes(nodes, count, 0u64);
                             let root_fn: |ps|::PhysicalStackFunction = functions[root];
                             let root_is_hosted: bool8 = root_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
-                            transition root_fn.local.kind == |ps|::LOCAL_FINITE || root_is_hosted {
+                            match root_fn.local.kind == |ps|::LOCAL_FINITE || root_is_hosted {
                                 true ->
                                     run_composition(
                                         graph.edges,
@@ -263,7 +272,7 @@ public machine derive_physical_stack_demand(
                                         contributing_out
                                     ),
                                 false -> {
-                                    transition root_fn.local.kind == |ps|::LOCAL_UNACCOUNTED {
+                                    match root_fn.local.kind == |ps|::LOCAL_UNACCOUNTED {
                                         true -> make_error(ERR_UNACCOUNTED, entry, 0u64, 0u64, program_target, requested),
                                         false -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested)
                                     }
@@ -274,7 +283,8 @@ public machine derive_physical_stack_demand(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine inspect_graph(
         fns: @[|ps|::PhysicalStackFunction],
@@ -285,12 +295,13 @@ public machine derive_physical_stack_demand(
     ) -> GraphShape
         requires index <= fns.length
         reaches none
-        terminates by fns.length - index {
-        transition index < fns.length {
+        terminates by fns.length - index
+    {
+        let outcome: GraphShape = match index < fns.length {
             false -> GraphShape { status: ERR_OK, edges: edges, .. },
             true -> {
                 let row: |ps|::PhysicalStackFunction = fns[index];
-                transition {
+                match {
                     index > 0u64 && fns[index - 1u64].machine_id >= row.machine_id ->
                         GraphShape {
                             status: ERR_CONFLICTING_EVIDENCE,
@@ -307,7 +318,8 @@ public machine derive_physical_stack_demand(
                     _ -> inspect_graph(fns, calls, foreign_len, index + 1u64, edges + (row.call_count as u64))
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ordered_privates(
@@ -316,7 +328,8 @@ public machine derive_physical_stack_demand(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
+        terminates by rows.length - index
+    {
         transition {
             index == rows.length -> true,
             index > 0u64 && rows[index - 1u64].identity_id >= rows[index].identity_id -> false,
@@ -331,14 +344,15 @@ public machine derive_physical_stack_demand(
     )
         requires index <= limit, limit <= nodes.length
         reaches none
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             true -> {
                 nodes[index] = VisitNode { state: VISIT_UNVISITED, peak: 0u64, peak_callee: NO_CALLEE };
                 init_nodes(nodes, limit, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -346,7 +360,8 @@ machine find_function_index(
     functions: @[|ps|::PhysicalStackFunction],
     target: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     bsearch(functions, target, 0u64, functions.length)
 
     machine bsearch(
@@ -357,17 +372,18 @@ machine find_function_index(
     ) -> u64
         requires lo <= fns.length, span <= fns.length - lo
         reaches none
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> fns.length,
             false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < fns.length - lo {
+                match half <= span_m1 && half < fns.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
                         let id: u64 = fns[mid].machine_id;
-                        transition {
+                        match {
                             id == target -> mid,
                             id < target -> bsearch(fns, target, mid + 1u64, span_m1 - half),
                             _ -> bsearch(fns, target, lo, half)
@@ -376,7 +392,8 @@ machine find_function_index(
                     false -> fns.length
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -398,7 +415,8 @@ machine run_composition(
     contributing_out: @mutable [u64]
 ) -> StackDemandResult
     requires root < functions.length, functions.length <= 4294967295u64, internal_calls.length <= 4294967295u64, nodes.length >= functions.length, stack.length >= functions.length, peak_path_out.length >= functions.length, contributing_out.length >= functions.length
-    reaches none {
+    reaches none
+{
     nodes[root] = VisitNode { state: VISIT_ACTIVE, peak: 0u64, peak_callee: NO_CALLEE };
     stack[0] = DfsFrame {
         func_idx: root as u32,
@@ -424,10 +442,10 @@ machine run_composition(
         nodes,
         stack
     );
-    transition outcome.status != ERR_OK {
+    let selected_outcome: StackDemandResult = match outcome.status != ERR_OK {
         true -> make_error(outcome.status, outcome.error_machine, outcome.error_target, outcome.error_owner, program_target, requested),
         false -> {
-            transition outcome.target_mismatch {
+            match outcome.target_mismatch {
                 true -> make_error(ERR_CONFLICTING_EVIDENCE, entry_machine(requested), 0u64, 0u64, program_target, requested),
                 false -> {
                     let path_len: u64 = build_peak_path(root, functions, nodes, peak_path_out, 0u64);
@@ -450,7 +468,8 @@ machine run_composition(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine build_peak_path(
         curr: u64,
@@ -461,18 +480,20 @@ machine run_composition(
     ) -> u64
         requires byte_length <= fns.length, out.length >= fns.length, nodes.length >= fns.length
         reaches none
-        terminates by fns.length - byte_length {
-        transition byte_length < fns.length && curr < fns.length {
+        terminates by fns.length - byte_length
+    {
+        let outcome: u64 = match byte_length < fns.length && curr < fns.length {
             false -> byte_length,
             true -> {
                 out[byte_length] = fns[curr].machine_id;
                 let next_callee: u64 = nodes[curr].peak_callee as u64;
-                transition next_callee < fns.length {
+                match next_callee < fns.length {
                     false -> (byte_length + 1u64),
                     true -> build_peak_path(next_callee, fns, nodes, out, byte_length + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_contributing(
@@ -484,11 +505,12 @@ machine run_composition(
     ) -> u64
         requires index <= fns.length, written <= index, out.length >= fns.length, nodes.length >= fns.length
         reaches none
-        terminates by fns.length - index {
-        transition index < fns.length {
+        terminates by fns.length - index
+    {
+        let outcome: u64 = match index < fns.length {
             false -> written,
             true -> {
-                transition nodes[index].state != VISIT_UNVISITED {
+                match nodes[index].state != VISIT_UNVISITED {
                     true -> {
                         out[written] = fns[index].machine_id;
                         collect_contributing(fns, nodes, out, index + 1u64, written + 1u64)
@@ -496,7 +518,8 @@ machine run_composition(
                     false -> collect_contributing(fns, nodes, out, index + 1u64, written)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -521,8 +544,9 @@ machine dfs_step(
         && nodes.length >= functions.length
         && stack.length >= functions.length
     reaches none
-    terminates by 0u128 + (rem_unvisited as u128) + (rem_unvisited as u128) + (rem_edges as u128) + (depth as u128) {
-    transition depth == 0u64 {
+    terminates by 0u128 + (rem_unvisited as u128) + (rem_unvisited as u128) + (rem_edges as u128) + (depth as u128)
+{
+    let outcome: DfsOutcome = match depth == 0u64 {
         true ->
             DfsOutcome {
                 status: ERR_CYCLE,
@@ -538,7 +562,7 @@ machine dfs_step(
         false -> {
             let top_idx: u64 = depth - 1u64;
             let frame: DfsFrame = stack[top_idx];
-            transition (frame.func_idx as u64) < functions.length {
+            match (frame.func_idx as u64) < functions.length {
                 false ->
                     DfsOutcome {
                         status: ERR_ENTRY_MISSING,
@@ -553,13 +577,13 @@ machine dfs_step(
                     },
                 true -> {
                     let func: |ps|::PhysicalStackFunction = functions[frame.func_idx as u64];
-                    transition frame.next_call < func.call_count {
+                    match frame.next_call < func.call_count {
                         true -> {
                             // Inspect next internal call edge.
                             let next_call_u64: u64 = frame.next_call as u64;
                             let call_start_u64: u64 = func.call_start as u64;
                             let call_idx: u64 = call_start_u64 +| next_call_u64;
-                            transition call_start_u64 <= internal_calls.length && next_call_u64 < internal_calls.length - call_start_u64 && call_idx < internal_calls.length
+                            match call_start_u64 <= internal_calls.length && next_call_u64 < internal_calls.length - call_start_u64 && call_idx < internal_calls.length
                                     && frame.next_call < 4294967295u32 {
                                 false ->
                                     DfsOutcome {
@@ -576,7 +600,7 @@ machine dfs_step(
                                 true -> {
                                     let call: |ps|::PhysicalStackCall = internal_calls[call_idx];
                                     let callee: u64 = find_function_index(functions, call.target);
-                                    transition callee < functions.length {
+                                    match callee < functions.length {
                                         false ->
                                             DfsOutcome {
                                                 status: ERR_UNKNOWN_INTERNAL_TARGET,
@@ -591,7 +615,7 @@ machine dfs_step(
                                             },
                                         true -> {
                                             let callee_node: VisitNode = nodes[callee];
-                                            transition {
+                                            match {
                                                 callee_node.state == VISIT_ACTIVE ->
                                                     DfsOutcome {
                                                         status: ERR_CYCLE,
@@ -606,7 +630,7 @@ machine dfs_step(
                                                     },
                                                 callee_node.state == VISIT_DONE -> {
                                                     let live: u64 = call.caller_live_bytes as u64;
-                                                    transition live <= U64_MAX - callee_node.peak {
+                                                    match live <= U64_MAX - callee_node.peak {
                                                         false ->
                                                             DfsOutcome {
                                                                 status: ERR_OVERFLOW,
@@ -635,7 +659,7 @@ machine dfs_step(
                                                                 peak: next_peak,
                                                                 peak_callee: next_callee
                                                             };
-                                                            transition rem_edges > 0u64 {
+                                                            match rem_edges > 0u64 {
                                                                 false ->
                                                                     DfsOutcome {
                                                                         status: ERR_CYCLE,
@@ -674,7 +698,7 @@ machine dfs_step(
                                                     // Push unvisited callee onto DFS stack.
                                                     let callee_fn: |ps|::PhysicalStackFunction = functions[callee];
                                                     let callee_is_hosted: bool8 = callee_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
-                                                    transition {
+                                                    match {
                                                         callee_fn.local.kind == |ps|::LOCAL_UNACCOUNTED ->
                                                             DfsOutcome {
                                                                 status: ERR_UNACCOUNTED,
@@ -700,7 +724,7 @@ machine dfs_step(
                                                                 target_mismatch: target_mismatch
                                                             },
                                                         _ -> {
-                                                            transition depth < stack.length && rem_unvisited > 0u64 {
+                                                            match depth < stack.length && rem_unvisited > 0u64 {
                                                                 false ->
                                                                     DfsOutcome {
                                                                         status: ERR_BUFFER_TOO_SMALL,
@@ -766,7 +790,7 @@ machine dfs_step(
                                 private_demands,
                                 0u64
                             );
-                            transition fsum.status != ERR_OK {
+                            match fsum.status != ERR_OK {
                                 true ->
                                     DfsOutcome {
                                         status: fsum.status,
@@ -785,7 +809,7 @@ machine dfs_step(
                                         peak: fsum.peak,
                                         peak_callee: fsum.peak_callee
                                     };
-                                    transition top_idx == 0u64 {
+                                    match top_idx == 0u64 {
                                         true ->
                                             DfsOutcome {
                                                 status: ERR_OK,
@@ -824,7 +848,8 @@ machine dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_foreign_calls(
@@ -844,8 +869,9 @@ machine eval_foreign_calls(
 ) -> ForeignSummary
     requires index <= limit
     reaches none
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: ForeignSummary = match index < limit {
         false ->
             ForeignSummary {
                 status: ERR_OK,
@@ -861,7 +887,7 @@ machine eval_foreign_calls(
         true -> {
             let foreign_start_u64: u64 = func.foreign_start as u64;
             let fcall_idx: u64 = foreign_start_u64 +| index;
-            transition foreign_start_u64 <= foreign_calls.length && index < foreign_calls.length - foreign_start_u64 && fcall_idx < foreign_calls.length {
+            match foreign_start_u64 <= foreign_calls.length && index < foreign_calls.length - foreign_start_u64 && fcall_idx < foreign_calls.length {
                 false ->
                     ForeignSummary {
                         status: ERR_UNACCOUNTED,
@@ -877,9 +903,9 @@ machine eval_foreign_calls(
                 true -> {
                     let call: |ps|::PhysicalForeignStackCall = foreign_calls[fcall_idx];
                     let live: u64 = call.caller_live_bytes as u64;
-                    transition {
+                    match {
                         call.extent_kind == |ps|::FOREIGN_NONE || call.extent_kind == |ps|::FOREIGN_HOSTED || call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT -> {
-                            transition call.extent_kind == |ps|::FOREIGN_HOSTED && !call.has_hosted_receipt {
+                            match call.extent_kind == |ps|::FOREIGN_HOSTED && !call.has_hosted_receipt {
                                 true ->
                                     ForeignSummary {
                                         status: ERR_INVALID_PRIVATE_IDENTITY,
@@ -935,7 +961,7 @@ machine eval_foreign_calls(
                                 target_mismatch: target_mismatch
                             },
                         _ -> {
-                            transition call.extent_kind == |ps|::FOREIGN_FIXED_ACTIVATION && !call.has_extent_bytes {
+                            match call.extent_kind == |ps|::FOREIGN_FIXED_ACTIVATION && !call.has_extent_bytes {
                                 true ->
                                     ForeignSummary {
                                         status: ERR_UNACCOUNTED,
@@ -963,7 +989,7 @@ machine eval_foreign_calls(
                                         false,
                                         false
                                     );
-                                    transition cb.status != ERR_OK {
+                                    match cb.status != ERR_OK {
                                         true ->
                                             ForeignSummary {
                                                 status: cb.status,
@@ -977,7 +1003,7 @@ machine eval_foreign_calls(
                                                 target_mismatch: target_mismatch
                                             },
                                         false -> {
-                                            transition foreign_bytes <= U64_MAX - live {
+                                            match foreign_bytes <= U64_MAX - live {
                                                 false ->
                                                     ForeignSummary {
                                                         status: ERR_OVERFLOW,
@@ -992,7 +1018,7 @@ machine eval_foreign_calls(
                                                     },
                                                 true -> {
                                                     let partial: u64 = live + foreign_bytes;
-                                                    transition cb.peak_bytes <= U64_MAX - partial {
+                                                    match cb.peak_bytes <= U64_MAX - partial {
                                                         false ->
                                                             ForeignSummary {
                                                                 status: ERR_OVERFLOW,
@@ -1048,7 +1074,8 @@ machine eval_foreign_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_callbacks(
@@ -1066,8 +1093,9 @@ machine eval_callbacks(
 ) -> CallbackSummary
     requires index <= limit
     reaches none
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: CallbackSummary = match index < limit {
         false ->
             CallbackSummary {
                 status: ERR_OK,
@@ -1078,7 +1106,7 @@ machine eval_callbacks(
                 target_mismatch: target_mismatch
             },
         true -> {
-            transition call.callback_start <= callback_ids.length && index < callback_ids.length - call.callback_start {
+            match call.callback_start <= callback_ids.length && index < callback_ids.length - call.callback_start {
                 false ->
                     CallbackSummary {
                         status: ERR_INVALID_PRIVATE_IDENTITY,
@@ -1091,7 +1119,7 @@ machine eval_callbacks(
                 true -> {
                     let cb_id: u64 = callback_ids[call.callback_start + index];
                     let found_idx: u64 = find_private_demand(private_demands, cb_id, 0u64, private_demands.length);
-                    transition found_idx < private_demands.length {
+                    match found_idx < private_demands.length {
                         false ->
                             CallbackSummary {
                                 status: ERR_INVALID_PRIVATE_IDENTITY,
@@ -1129,7 +1157,8 @@ machine eval_callbacks(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_private_demand(
         demands: @[|ps|::PrivateDemandEntry],
@@ -1139,17 +1168,18 @@ machine eval_callbacks(
     ) -> u64
         requires lo <= demands.length, span <= demands.length - lo
         reaches none
-        terminates by span {
-        transition span == 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span == 0u64 {
             true -> demands.length,
             false -> {
                 let span_m1: u64 = span - 1u64;
                 let half: u64 = span / 2u64;
-                transition half <= span_m1 && half < demands.length - lo {
+                match half <= span_m1 && half < demands.length - lo {
                     true -> {
                         let mid: u64 = lo + half;
                         let id: u64 = demands[mid].identity_id;
-                        transition {
+                        match {
                             id == target -> mid,
                             id < target -> find_private_demand(demands, target, mid + 1u64, span_m1 - half),
                             _ -> find_private_demand(demands, target, lo, half)
@@ -1158,6 +1188,7 @@ machine eval_callbacks(
                     false -> demands.length
                 }
             }
-        }
+        };
+        outcome
     }
 }

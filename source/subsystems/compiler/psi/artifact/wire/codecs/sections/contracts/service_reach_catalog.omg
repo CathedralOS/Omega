@@ -111,7 +111,7 @@ public machine encode_structural_referent(
     foreign_descriptor: bool8,
     abstract_opaque: bool8
 ) -> u8 {
-    match referent_id == 0u64 {
+    let outcome: u8 = match referent_id == 0u64 {
         true -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         false -> {
             let s0: u8 = |wire|::write_u64(writer, buffer, referent_id);
@@ -128,7 +128,8 @@ public machine encode_structural_referent(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encode one `ServiceDeclaration` row (`id: u64`, `identity: u32`,
@@ -151,13 +152,14 @@ public machine encode_service(
         true -> |wire|::write_ids(writer, buffer, parents),
         false -> s1
     };
-    match s2 == |codec|::CODEC_OK {
+    let outcome: u8 = match s2 == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
             s2
         }
-    }
+    };
+    outcome
 }
 
 // Encode `RootServiceReach` with concrete service IDs and empty
@@ -188,13 +190,14 @@ public machine encode_root_service_reach_with_deps(
         true -> |wire|::write_len(writer, buffer, dependency_count),
         false -> s0
     };
-    match s1 == |codec|::CODEC_OK {
+    let outcome: u8 = match s1 == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
             s1
         }
-    }
+    };
+    outcome
 }
 
 // Encode one `InstallationReachDependency` row (`requirement_identity: u32`,
@@ -213,13 +216,14 @@ public machine encode_reach_dependency(
         true -> |wire|::write_ids(writer, buffer, upper_bound),
         false -> s0
     };
-    match s1 == |codec|::CODEC_OK {
+    let outcome: u8 = match s1 == |codec|::CODEC_OK {
         true -> |codec|::CODEC_OK,
         false -> {
             writer.offset = start_offset;
             s1
         }
-    }
+    };
+    outcome
 }
 
 // Decode `structural_referents: List<Referent>` starting at `offset` and
@@ -231,7 +235,7 @@ public machine decode_structural_referents(
 ) -> StructuralReferentCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: StructuralReferentCatalogResult = match {
         count.status != |codec|::CODEC_OK -> StructuralReferentCatalogResult { status: count.status, referent_count: 0u64, next: offset },
         count.value > out_referents.length ->
             StructuralReferentCatalogResult {
@@ -256,7 +260,8 @@ public machine decode_structural_referents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_referent_rows(
@@ -267,8 +272,9 @@ machine read_referent_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= out_referents.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let row_start: u64 = reader.offset;
@@ -306,15 +312,17 @@ machine read_referent_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_referents_order(
     referents: @mutable [StructuralReferentRow],
     row_count: u64
 ) -> u8
-    requires row_count <= referents.length {
-    match row_count <= 1u64 {
+    requires row_count <= referents.length
+{
+    transition row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_referents_order(referents, row_count - 1u64, 0u64)
     }
@@ -325,8 +333,9 @@ machine check_referents_order(
         row_index: u64
     ) -> u8
         requires limit < referents.length && row_index <= limit
-        terminates by limit - row_index {
-        match row_index == limit {
+        terminates by limit - row_index
+    {
+        let outcome: u8 = match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
                 let previous: StructuralReferentRow = referents[row_index];
@@ -336,7 +345,8 @@ machine check_referents_order(
                     true -> scan_referents_order(referents, limit, row_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -353,7 +363,7 @@ public machine decode_structural_qualification_changes(
 ) -> QualificationChangeCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: QualificationChangeCatalogResult = match {
         count.status != |codec|::CODEC_OK ->
             QualificationChangeCatalogResult {
                 status: count.status,
@@ -408,7 +418,8 @@ public machine decode_structural_qualification_changes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_qualification_change_rows(
@@ -422,8 +433,9 @@ machine read_qualification_change_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_changes.length
     requires establishment_used <= out_establishments.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: SubtableReadResult = match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: establishment_used },
         false -> {
             let row_start: u64 = reader.offset;
@@ -448,7 +460,7 @@ machine read_qualification_change_rows(
                                                 true -> SubtableReadResult { status: destination_read.status, used_count: 0u64 },
                                                 false -> {
                                                     let establishment_count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-                                                    transition {
+                                                    match {
                                                         establishment_count_read.status != |codec|::CODEC_OK ->
                                                             SubtableReadResult { status: establishment_count_read.status, used_count: 0u64 },
                                                         establishment_count_read.value > out_establishments.length - establishment_used ->
@@ -503,7 +515,8 @@ machine read_qualification_change_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_establishment_range(
@@ -514,8 +527,9 @@ machine read_establishment_range(
     establishment_end: u64
 ) -> u8
     requires establishment_index <= establishment_end && establishment_end <= out_establishments.length
-    terminates by establishment_end - establishment_index {
-    match establishment_index == establishment_end {
+    terminates by establishment_end - establishment_index
+{
+    let outcome: u8 = match establishment_index == establishment_end {
         true -> |codec|::CODEC_OK,
         false -> {
             let domain_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -523,7 +537,7 @@ machine read_establishment_range(
                 true -> domain_read.status,
                 false -> {
                     let route_read: |wire|::ReadU64Result = |wire|::read_u64(reader, bytes);
-                    transition {
+                    match {
                         route_read.status != |codec|::CODEC_OK -> route_read.status,
                         route_read.value > |wire|::U32_MAX_U64 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
                         _ -> {
@@ -537,7 +551,8 @@ machine read_establishment_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine qualification_change_key_before(
@@ -552,8 +567,9 @@ machine check_qualification_changes_order(
     changes: @mutable [StructuralQualificationChangeRow],
     row_count: u64
 ) -> u8
-    requires row_count <= changes.length {
-    match row_count <= 1u64 {
+    requires row_count <= changes.length
+{
+    transition row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_qualification_changes_order(changes, row_count - 1u64, 0u64)
     }
@@ -564,8 +580,9 @@ machine check_qualification_changes_order(
         row_index: u64
     ) -> u8
         requires limit < changes.length && row_index <= limit
-        terminates by limit - row_index {
-        match row_index == limit {
+        terminates by limit - row_index
+    {
+        let outcome: u8 = match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
                 let previous: StructuralQualificationChangeRow = changes[row_index];
@@ -575,7 +592,8 @@ machine check_qualification_changes_order(
                     true -> scan_qualification_changes_order(changes, limit, row_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -586,8 +604,9 @@ machine check_all_change_establishments_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= changes.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let row: StructuralQualificationChangeRow = changes[row_index];
@@ -602,7 +621,8 @@ machine check_all_change_establishments_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_establishments_range_order(
@@ -610,8 +630,9 @@ machine check_establishments_range_order(
     range_start: u64,
     range_count: u64
 ) -> u8
-    requires range_start <= establishments.length && range_count <= establishments.length - range_start {
-    match range_count <= 1u64 {
+    requires range_start <= establishments.length && range_count <= establishments.length - range_start
+{
+    let outcome: u8 = match range_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let last_index: u64 = range_start + (range_count - 1u64);
@@ -620,7 +641,8 @@ machine check_establishments_range_order(
                 false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
             }
         }
-    }
+    };
+    outcome
 
     machine scan_establishments_range(
         establishments: @mutable [QualificationEstablishmentRow],
@@ -628,8 +650,9 @@ machine check_establishments_range_order(
         entry_index: u64
     ) -> u8
         requires limit < establishments.length && entry_index <= limit
-        terminates by limit - entry_index {
-        match entry_index == limit {
+        terminates by limit - entry_index
+    {
+        let outcome: u8 = match entry_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
                 let previous: QualificationEstablishmentRow = establishments[entry_index];
@@ -639,7 +662,8 @@ machine check_establishments_range_order(
                     true -> scan_establishments_range(establishments, limit, entry_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -655,7 +679,7 @@ public machine decode_services(
 ) -> ServiceCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: ServiceCatalogResult = match {
         count.status != |codec|::CODEC_OK -> ServiceCatalogResult {
                 status: count.status,
                 service_count: 0u64,
@@ -709,7 +733,8 @@ public machine decode_services(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_service_rows(
@@ -723,8 +748,9 @@ machine read_service_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_services.length
     requires parent_used <= out_parents.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: SubtableReadResult = match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: parent_used },
         false -> {
             let row_start: u64 = reader.offset;
@@ -737,7 +763,7 @@ machine read_service_rows(
                         true -> SubtableReadResult { status: identity_read.status, used_count: 0u64 },
                         false -> {
                             let parent_count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                            transition {
+                            match {
                                 parent_count_read.status != |codec|::CODEC_OK -> SubtableReadResult { status: parent_count_read.status, used_count: 0u64 },
                                 parent_count_read.value > out_parents.length - parent_used ->
                                     SubtableReadResult {
@@ -768,15 +794,17 @@ machine read_service_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_services_order(
     services: @mutable [ServiceDeclarationRow],
     row_count: u64
 ) -> u8
-    requires row_count <= services.length {
-    match row_count <= 1u64 {
+    requires row_count <= services.length
+{
+    transition row_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> scan_services_order(services, row_count - 1u64, 0u64)
     }
@@ -787,8 +815,9 @@ machine check_services_order(
         row_index: u64
     ) -> u8
         requires limit < services.length && row_index <= limit
-        terminates by limit - row_index {
-        match row_index == limit {
+        terminates by limit - row_index
+    {
+        let outcome: u8 = match row_index == limit {
             true -> |codec|::CODEC_OK,
             false -> {
                 let previous: ServiceDeclarationRow = services[row_index];
@@ -798,7 +827,8 @@ machine check_services_order(
                     true -> scan_services_order(services, limit, row_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -809,8 +839,9 @@ machine check_all_service_parents_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= services.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let row: ServiceDeclarationRow = services[row_index];
@@ -825,7 +856,8 @@ machine check_all_service_parents_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decode `root_service_reach: RootServiceReach` starting at `offset`.
@@ -842,7 +874,7 @@ public machine decode_root_service_reach(
 ) -> RootServiceReachResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let concrete_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8u64);
-    transition {
+    let outcome: RootServiceReachResult = match {
         concrete_count.status != |codec|::CODEC_OK ->
             RootServiceReachResult {
                 status: concrete_count.status,
@@ -871,7 +903,7 @@ public machine decode_root_service_reach(
                     },
                 false -> {
                     let dependency_count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-                    transition {
+                    match {
                         dependency_count.status != |codec|::CODEC_OK ->
                             RootServiceReachResult {
                                 status: dependency_count.status,
@@ -952,7 +984,8 @@ public machine decode_root_service_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_reach_dependency_rows(
@@ -966,8 +999,9 @@ machine read_reach_dependency_rows(
 ) -> SubtableReadResult
     requires row_index <= row_count && row_count <= out_dependencies.length
     requires upper_bound_used <= out_upper_bounds.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: SubtableReadResult = match row_index == row_count {
         true -> SubtableReadResult { status: |codec|::CODEC_OK, used_count: upper_bound_used },
         false -> {
             let row_start: u64 = reader.offset;
@@ -976,7 +1010,7 @@ machine read_reach_dependency_rows(
                 true -> SubtableReadResult { status: requirement_read.status, used_count: 0u64 },
                 false -> {
                     let bound_count_read: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 8u64);
-                    transition {
+                    match {
                         bound_count_read.status != |codec|::CODEC_OK -> SubtableReadResult { status: bound_count_read.status, used_count: 0u64 },
                         bound_count_read.value > out_upper_bounds.length - upper_bound_used ->
                             SubtableReadResult {
@@ -1012,7 +1046,8 @@ machine read_reach_dependency_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_reach_bounds_order(
@@ -1022,8 +1057,9 @@ machine check_all_reach_bounds_order(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= dependencies.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let row: ReachDependencyRow = dependencies[row_index];
@@ -1038,7 +1074,8 @@ machine check_all_reach_bounds_order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decode the three consecutive sections immediately following
@@ -1057,7 +1094,7 @@ public machine decode_post_domain_service_reach(
     out_reach_upper_bounds: @mutable [u64]
 ) -> PostDomainServiceReachResult {
     let changes_result: QualificationChangeCatalogResult = decode_structural_qualification_changes(bytes, offset, out_changes, out_establishments);
-    match changes_result.status != |codec|::CODEC_OK {
+    let outcome: PostDomainServiceReachResult = match changes_result.status != |codec|::CODEC_OK {
         true -> post_domain_error(changes_result.status, offset),
         false -> {
             let services_result: ServiceCatalogResult = decode_services(bytes, changes_result.next, out_services, out_service_parents);
@@ -1089,7 +1126,8 @@ public machine decode_post_domain_service_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine post_domain_error(
         status: u8,
@@ -1117,8 +1155,9 @@ machine read_id_range(
     id_end: u64
 ) -> u8
     requires id_index <= id_end && id_end <= out_ids.length
-    terminates by id_end - id_index {
-    match id_index == id_end {
+    terminates by id_end - id_index
+{
+    let outcome: u8 = match id_index == id_end {
         true -> |codec|::CODEC_OK,
         false -> {
             let id_read: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -1130,7 +1169,8 @@ machine read_id_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_u64_range_increasing(
@@ -1138,8 +1178,9 @@ machine check_u64_range_increasing(
     range_start: u64,
     range_count: u64
 ) -> u8
-    requires range_start <= values.length && range_count <= values.length - range_start {
-    match range_count <= 1u64 {
+    requires range_start <= values.length && range_count <= values.length - range_start
+{
+    let outcome: u8 = match range_count <= 1u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let last_index: u64 = range_start + (range_count - 1u64);
@@ -1148,7 +1189,8 @@ machine check_u64_range_increasing(
                 false -> |codec|::CODEC_ERR_COLLECTION_TOO_LONG
             }
         }
-    }
+    };
+    outcome
 
     machine scan_u64_range(
         values: @mutable [u64],
@@ -1156,14 +1198,16 @@ machine check_u64_range_increasing(
         entry_index: u64
     ) -> u8
         requires limit < values.length && entry_index <= limit
-        terminates by limit - entry_index {
-        match entry_index == limit {
+        terminates by limit - entry_index
+    {
+        let outcome: u8 = match entry_index == limit {
             true -> |codec|::CODEC_OK,
             false ->
                 match values[entry_index] < values[entry_index + 1u64] {
                     false -> |codec|::CODEC_ERR_NON_CANONICAL_ORDER,
                     true -> scan_u64_range(values, limit, entry_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

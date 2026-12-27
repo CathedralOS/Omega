@@ -11,7 +11,8 @@ public trait BoundaryAccessPermissionsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine assert_true(
 
 public machine test_non_address_scalar_and_inline_data()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|bar|::non_address_scalar(0u64));
     assert_true(|bar|::non_address_scalar(1u64));
     assert_true(|bar|::non_address_scalar(2u64));
@@ -95,7 +97,8 @@ public machine test_non_address_scalar_and_inline_data()
 
 public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable declarations: [|bar|::InlineTypeDecl; 1000];
     declarations[999].type_id = 1000003;
     declarations[999].shape_kind = 2;
@@ -106,7 +109,8 @@ public machine test_missing_inline_identity_cannot_alias_catalog_slot_999()
 
 public machine test_repeated_inline_children_fit_at_capacity()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable declarations: [|bar|::InlineTypeDecl; 33];
     fill(@mutable declarations[..], 0);
     mutable scheduled: [u64; 33];
@@ -129,7 +133,8 @@ public machine test_repeated_inline_children_fit_at_capacity()
         index: u64
     )
         requires index <= declarations.length && declarations.length == 33u64
-        terminates by declarations.length - index {
+        terminates by declarations.length - index
+    {
         match index < declarations.length {
             true -> {
                 declarations[index].type_id = index + 1u64;
@@ -140,13 +145,14 @@ public machine test_repeated_inline_children_fit_at_capacity()
                 fill(declarations, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_closed_boundary_arg_access_and_witness_root()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // SharedBorrow of read-only borrowed byte sequence => Read (0) + is_borrowed_byte_view.
     let c1: |bar|::ClassifiedBoundaryAccess = |bar|::classify_closed_boundary_arg_access(2u64, 2u64, false);
     assert_true(c1.ok && c1.operation == 0u64 && c1.is_borrowed_byte_view);
@@ -196,7 +202,8 @@ public machine test_closed_boundary_arg_access_and_witness_root()
 
 public machine test_policy_requirement_matching_and_entry_routing()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pref: [|opc|::PathSeg; 1];
     pref[0u64] = |opc|::PathSeg { kind: 0u64, id: 10u64 };
 
@@ -252,7 +259,8 @@ public machine test_policy_requirement_matching_and_entry_routing()
 
 public machine test_repeated_seeds_cannot_hide_exposure()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seeds: [u64; 65];
     seeds[64] = 2;
     mutable edges: [|iet|::FlowEdge; 66];
@@ -279,7 +287,8 @@ public machine test_repeated_seeds_cannot_hide_exposure()
 
 public machine test_isolated_exposure_visit_table_and_private_helpers()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Flow graph: 1 -> 2 -> 4 (cycle 4 -> 2), disjoint node 3.
     mutable edges: [|iet|::FlowEdge; 3];
     edges[0u64] = |iet|::FlowEdge { from: 1u64, target: 2u64 };
@@ -340,7 +349,8 @@ public machine test_isolated_exposure_visit_table_and_private_helpers()
 // (direct shared byte view origin routing at provider calls).
 public machine test_inline_view_elements_and_provider_arg_origin_checks()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable decls: [|bar|::InlineTypeDecl; 3];
     // 1 = inline u64 scalar
     decls[0u64] = |bar|::InlineTypeDecl {
@@ -497,7 +507,8 @@ public machine test_inline_view_elements_and_provider_arg_origin_checks()
 
 public machine test_wired_all_boundary_access_permissions_entrypoints()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|entry|::boundary_access_non_address_scalar(1u64));
     assert_true(!|entry|::boundary_access_non_address_scalar(5u64));
 
@@ -517,8 +528,9 @@ machine insert_exposed_desc_loop(
 ) -> u64
     requires step <= total && total <= 64u64
     terminates by total - step
-    crashes? Trap {
-    transition step < total {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match step < total {
         false -> length,
         true -> {
             let pos_id: u64 = (total - step) * 3u64;
@@ -526,7 +538,8 @@ machine insert_exposed_desc_loop(
             assert_true(outcome.inserted && outcome.next_len == step + 1u64);
             insert_exposed_desc_loop(positions, outcome.next_len, step + 1u64, total)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine enter_subjects_desc_loop(
@@ -537,8 +550,9 @@ machine enter_subjects_desc_loop(
 ) -> u64
     requires step <= total && total <= 64u64
     terminates by total - step
-    crashes? Trap {
-    transition step < total {
+    crashes? Trap
+{
+    let selected_outcome: u64 = match step < total {
         false -> length,
         true -> {
             let sid: u64 = (total - step) * 2u64;
@@ -546,7 +560,8 @@ machine enter_subjects_desc_loop(
             assert_true(outcome.status == |iet|::VISIT_NEW && outcome.next_len == step + 1u64);
             enter_subjects_desc_loop(rows, outcome.next_len, step + 1u64, total)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine fill_chain_edges_79(
@@ -554,14 +569,15 @@ machine fill_chain_edges_79(
     index: u64
 )
     requires edges.length == 79u64 && index <= 79u64
-    terminates by 79u64 - index {
-    transition index < 79u64 {
+    terminates by 79u64 - index
+{
+    match index < 79u64 {
         false -> {},
         true -> {
             edges[index] = |iet|::FlowEdge { from: index + 1u64, target: index + 2u64 };
             fill_chain_edges_79(edges, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_helpers_40(
@@ -570,20 +586,22 @@ machine fill_helpers_40(
     index: u64
 )
     requires helpers.length == 40u64 && sep.length == 40u64 && index <= 40u64
-    terminates by 40u64 - index {
-    transition index < 40u64 {
+    terminates by 40u64 - index
+{
+    match index < 40u64 {
         false -> {},
         true -> {
             helpers[index] = index * 2u64;
             sep[index] = index * 4u64;
             fill_helpers_40(helpers, sep, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_isolated_exposure_and_visit_tables_past_32()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exposed slice scales past IE_MAX_NODES=32 (48 distinct sorted positions).
     mutable exposed48: [u64; 48];
     let exp_len: u64 = insert_exposed_desc_loop(@mutable exposed48[..], 0u64, 0u64, 48u64);
@@ -645,7 +663,8 @@ public machine test_unbounded_isolated_exposure_and_visit_tables_past_32()
 
 public machine test_core_resident_and_core_each_boundary_permissions()
     satisfies BoundaryAccessPermissionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Read-only compiler primitive admission (`boundary_access_rules.omg`).
     assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_ACCESS_VIEW, 0u8, false));
     assert_true(|entry|::boundary_access_is_read_only_compiler_primitive_boundary(|bar|::PRIM_EXEC_CORE_RESIDENT, 0u8, false));

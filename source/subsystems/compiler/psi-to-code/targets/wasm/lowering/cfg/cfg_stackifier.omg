@@ -45,12 +45,13 @@ public machine emit_parallel_edge_copies(
     ) -> ParallelCopyResult
         requires index <= pairs.length
         requires cursor <= output.length
-        terminates by pairs.length - index {
-        transition index == pairs.length {
+        terminates by pairs.length - index
+    {
+        let outcome: ParallelCopyResult = match index == pairs.length {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
                 let pair: CopyPair = pairs[index];
-                transition {
+                match {
                     pair.dst_local == pair.src_local -> emit_reads(pairs, index + 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
@@ -59,7 +60,8 @@ public machine emit_parallel_edge_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_writes(
@@ -70,12 +72,13 @@ public machine emit_parallel_edge_copies(
     ) -> ParallelCopyResult
         requires remaining <= pairs.length
         requires cursor <= output.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: ParallelCopyResult = match remaining == 0u64 {
             true -> ParallelCopyResult { ok: true, op_count: cursor },
             false -> {
                 let pair: CopyPair = pairs[remaining - 1u64];
-                transition {
+                match {
                     pair.dst_local == pair.src_local -> emit_writes(pairs, remaining - 1u64, output, cursor),
                     cursor >= output.length -> ParallelCopyResult { .. },
                     _ -> {
@@ -84,7 +87,8 @@ public machine emit_parallel_edge_copies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -100,7 +104,7 @@ public machine is_any_scc_irreducible(
     edges: @[CfgEdgePair],
     first_entry_scratch: @mutable [u64]
 ) -> bool8 {
-    match (node_count > reachable.length) || (node_count > scc_of.length) || (scc_count > scc_sizes.length) || (scc_count > first_entry_scratch.length) {
+    let outcome: bool8 = match (node_count > reachable.length) || (node_count > scc_of.length) || (scc_count > scc_sizes.length) || (scc_count > first_entry_scratch.length) {
         true -> true,
         _ ->
             match has_nontrivial_scc(scc_sizes, scc_count, 0u64) {
@@ -110,7 +114,8 @@ public machine is_any_scc_irreducible(
                     scan_edges(node_count, scc_count, reachable, scc_of, scc_sizes, edges, first_entry_scratch, 0u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine has_nontrivial_scc(
         sizes: @[u64],
@@ -119,15 +124,17 @@ public machine is_any_scc_irreducible(
     ) -> bool8
         requires count <= sizes.length
         requires scc_index <= count
-        terminates by count - scc_index {
-        transition scc_index >= count {
+        terminates by count - scc_index
+    {
+        let outcome: bool8 = match scc_index >= count {
             true -> false,
             _ ->
                 match sizes[scc_index] > 1u64 {
                     true -> true,
                     _ -> has_nontrivial_scc(sizes, count, scc_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine reset_entries(
@@ -137,14 +144,15 @@ public machine is_any_scc_irreducible(
     )
         requires count <= entries.length
         requires scc_index <= count
-        terminates by count - scc_index {
-        transition scc_index >= count {
+        terminates by count - scc_index
+    {
+        match scc_index >= count {
             true -> {},
             _ -> {
                 entries[scc_index] = NO_ENTRY_NODE;
                 reset_entries(entries, count, scc_index + 1u64)
             }
-        }
+        };
     }
 
     machine scan_edges(
@@ -162,8 +170,9 @@ public machine is_any_scc_irreducible(
         requires n_sccs <= sizes.length
         requires n_sccs <= first_entry.length
         requires edge_index <= edge_list.length
-        terminates by edge_list.length - edge_index {
-        transition edge_index >= edge_list.length {
+        terminates by edge_list.length - edge_index
+    {
+        let outcome: bool8 = match edge_index >= edge_list.length {
             true -> false,
             _ -> {
                 let edge: CfgEdgePair = edge_list[edge_index];
@@ -214,7 +223,8 @@ public machine is_any_scc_irreducible(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -232,7 +242,7 @@ public machine compute_natural_loop_max_pos(
     stack: @mutable [u64]
 ) -> u64 {
     let total_count: u64 = offsets.length -| 1;
-    transition {
+    let outcome: u64 = match {
         header > tail || tail >= total_count || stamp == 0 || header >= seen.length || tail >= seen.length || stack.length == 0 -> NO_ENTRY_NODE,
         header == tail -> header,
         _ -> {
@@ -241,7 +251,8 @@ public machine compute_natural_loop_max_pos(
             stack[0] = tail;
             walk(offsets, predecessors, header, stamp, seen, stack, 1, tail, total_count)
         }
-    }
+    };
+    outcome
 
     machine walk(
         starts: @[u64],
@@ -255,22 +266,23 @@ public machine compute_natural_loop_max_pos(
         remaining: u64
     ) -> u64
         requires count <= pending.length
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             count == 0 -> last,
             remaining == 0 -> NO_ENTRY_NODE,
             _ -> {
                 let node: u64 = pending[count - 1];
-                transition node >= starts.length || node +| 1 >= starts.length {
+                match node >= starts.length || node +| 1 >= starts.length {
                     true -> NO_ENTRY_NODE,
                     false -> {
                         let start: u64 = starts[node];
                         let end: u64 = starts[node +| 1];
-                        transition start > end || end > rows.length {
+                        match start > end || end > rows.length {
                             true -> NO_ENTRY_NODE,
                             false -> {
                                 let next: Frontier = push(rows, start, end, head, mark, visited, pending, count - 1, last);
-                                transition next.last == NO_ENTRY_NODE || next.count > pending.length {
+                                match next.last == NO_ENTRY_NODE || next.count > pending.length {
                                     true -> NO_ENTRY_NODE,
                                     false -> walk(starts, rows, head, mark, visited, pending, next.count, next.last, remaining - 1)
                                 }
@@ -279,7 +291,8 @@ public machine compute_natural_loop_max_pos(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push(
@@ -295,12 +308,13 @@ public machine compute_natural_loop_max_pos(
     ) -> Frontier
         requires end <= rows.length
         requires index <= end
-        terminates by end - index {
-        transition index == end {
+        terminates by end - index
+    {
+        let outcome: Frontier = match index == end {
             true -> Frontier { count: count, last: last },
             false -> {
                 let pred: u64 = rows[index];
-                transition {
+                match {
                     pred < head || pred >= visited.length -> Frontier { last: NO_ENTRY_NODE, .. },
                     visited[pred] == mark -> push(rows, index + 1u64, end, head, mark, visited, pending, count, last),
                     count >= pending.length -> Frontier { last: NO_ENTRY_NODE, .. },
@@ -315,7 +329,8 @@ public machine compute_natural_loop_max_pos(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -336,7 +351,7 @@ machine scope_open_comes_after(
     left_entry: ScopeOpenEntry,
     right_entry: ScopeOpenEntry
 ) -> bool8 {
-    match left_entry.open_pos != right_entry.open_pos {
+    let outcome: bool8 = match left_entry.open_pos != right_entry.open_pos {
         true -> left_entry.open_pos > right_entry.open_pos,
         false ->
             match left_entry.close_pos != right_entry.close_pos {
@@ -347,7 +362,8 @@ machine scope_open_comes_after(
                         false -> left_entry.label_id > right_entry.label_id
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scope_opens_is_sorted_loop(
@@ -356,15 +372,17 @@ machine scope_opens_is_sorted_loop(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index <= entry_count
-    terminates by entry_count - index {
-    transition index >= entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index >= entry_count {
         true -> true,
         false ->
             match index > 0u64 && scope_open_comes_after(entries[index - 1u64], entries[index]) {
                 true -> false,
                 false -> scope_opens_is_sorted_loop(entries, entry_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine scope_opens_sift_down(
@@ -373,9 +391,10 @@ machine scope_opens_sift_down(
     heap_len: u64
 )
     requires heap_len <= entries.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -400,7 +419,7 @@ machine scope_opens_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine scope_opens_heapify_loop(
@@ -409,15 +428,16 @@ machine scope_opens_heapify_loop(
     entry_count: u64
 )
     requires entry_count <= entries.length && index <= entry_count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             scope_opens_sift_down(entries, parent, entry_count);
             scope_opens_heapify_loop(entries, parent, entry_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine scope_opens_extract_loop(
@@ -425,8 +445,9 @@ machine scope_opens_extract_loop(
     end: u64
 )
     requires end <= entries.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: ScopeOpenEntry = entries[0u64];
@@ -436,21 +457,22 @@ machine scope_opens_extract_loop(
             scope_opens_extract_loop(entries, last)
         },
         false -> {}
-    }
+    };
 }
 
 public machine sort_scope_opens_flat(
     entries: @mutable [ScopeOpenEntry],
     entry_count: u64
 )
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     match entry_count > 1u64 && !scope_opens_is_sorted_loop(entries, entry_count, 1u64) {
         true -> {
             scope_opens_heapify_loop(entries, entry_count / 2u64, entry_count);
             scope_opens_extract_loop(entries, entry_count);
         },
         false -> {}
-    }
+    };
 }
 
 machine zero_rpo_pred_buf_loop(
@@ -459,14 +481,15 @@ machine zero_rpo_pred_buf_loop(
     slot_index: u64
 )
     requires limit <= buffer.length && slot_index <= limit
-    terminates by limit - slot_index {
-    transition slot_index >= limit {
+    terminates by limit - slot_index
+{
+    match slot_index >= limit {
         true -> {},
         false -> {
             buffer[slot_index] = 0u64;
             zero_rpo_pred_buf_loop(buffer, limit, slot_index + 1u64)
         }
-    }
+    };
 }
 
 machine count_rpo_preds_loop(
@@ -477,8 +500,9 @@ machine count_rpo_preds_loop(
     edge_index: u64
 )
     requires edge_count <= edge_list.length && node_count < pred_offsets.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    match edge_index >= edge_count {
         true -> {},
         false -> {
             let edge: CfgEdgePair = edge_list[edge_index];
@@ -496,7 +520,7 @@ machine count_rpo_preds_loop(
             };
             count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, edge_index + 1u64)
         }
-    }
+    };
 }
 
 machine prefix_sum_rpo_preds_loop(
@@ -507,8 +531,9 @@ machine prefix_sum_rpo_preds_loop(
     running_total: u64
 ) -> u64
     requires node_count < pred_offsets.length && node_count <= write_cursors.length && node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: u64 = match node_index >= node_count {
         true -> running_total,
         false -> {
             let next_slot: u64 = node_index + 1u64;
@@ -521,7 +546,8 @@ machine prefix_sum_rpo_preds_loop(
             pred_offsets[next_slot] = next_total;
             prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, next_slot, next_total)
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_rpo_preds_loop(
@@ -533,8 +559,9 @@ machine scatter_rpo_preds_loop(
     edge_index: u64
 )
     requires edge_count <= edge_list.length && node_count <= write_cursors.length && edge_index <= edge_count
-    terminates by edge_count - edge_index {
-    transition edge_index >= edge_count {
+    terminates by edge_count - edge_index
+{
+    match edge_index >= edge_count {
         true -> {},
         false -> {
             let edge: CfgEdgePair = edge_list[edge_index];
@@ -553,7 +580,7 @@ machine scatter_rpo_preds_loop(
             };
             scatter_rpo_preds_loop(node_count, edge_list, edge_count, write_cursors, pred_nodes, edge_index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors 2-pass flat CSR `RpoPredecessors` construction in `stackifier.rs::build_rpo_predecessors`.
@@ -565,7 +592,8 @@ public machine build_rpo_predecessors_csr(
     write_cursors: @mutable [u64],
     pred_nodes: @mutable [u64]
 ) -> u64
-    requires node_count < pred_offsets.length && node_count <= write_cursors.length && edge_count <= edge_list.length {
+    requires node_count < pred_offsets.length && node_count <= write_cursors.length && edge_count <= edge_list.length
+{
     zero_rpo_pred_buf_loop(pred_offsets, node_count + 1u64, 0u64);
     count_rpo_preds_loop(node_count, edge_list, edge_count, pred_offsets, 0u64);
     let total_preds: u64 = prefix_sum_rpo_preds_loop(node_count, pred_offsets, write_cursors, 0u64, 0u64);
@@ -588,15 +616,16 @@ machine init_dsu_identity_loop(
     requires node_count <= parent.length
     requires node_count <= loop_min_start.length
     requires position <= node_count
-    terminates by node_count - position {
-    transition position >= node_count {
+    terminates by node_count - position
+{
+    match position >= node_count {
         true -> {},
         false -> {
             parent[position] = position;
             loop_min_start[position] = NO_ENTRY_NODE;
             init_dsu_identity_loop(parent, loop_min_start, node_count, position + 1u64)
         }
-    }
+    };
 }
 
 machine scatter_loop_min_starts_loop(
@@ -609,8 +638,9 @@ machine scatter_loop_min_starts_loop(
     requires loop_count <= loops.length
     requires node_count <= loop_min_start.length
     requires loop_index <= loop_count
-    terminates by loop_count - loop_index {
-    transition loop_index >= loop_count {
+    terminates by loop_count - loop_index
+{
+    match loop_index >= loop_count {
         true -> {},
         false -> {
             let span: ScopeSpan = loops[loop_index];
@@ -622,7 +652,7 @@ machine scatter_loop_min_starts_loop(
             };
             scatter_loop_min_starts_loop(loops, loop_count, node_count, loop_min_start, loop_index + 1u64)
         }
-    }
+    };
 }
 
 machine find_leftmost_root_loop(
@@ -634,8 +664,9 @@ machine find_leftmost_root_loop(
     requires node_count <= parent.length
     requires node < node_count
     ensures result < node_count
-    terminates by fuel {
-    transition fuel == 0u64 {
+    terminates by fuel
+{
+    let outcome: u64 = match fuel == 0u64 {
         true -> node,
         false -> {
             let next_node: u64 = parent[node];
@@ -644,7 +675,8 @@ machine find_leftmost_root_loop(
                 false -> find_leftmost_root_loop(parent, node_count, next_node, fuel - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compress_leftmost_path_loop(
@@ -657,8 +689,9 @@ machine compress_leftmost_path_loop(
     requires node_count <= parent.length
     requires node < node_count
     requires root < node_count
-    terminates by fuel {
-    transition fuel == 0u64 {
+    terminates by fuel
+{
+    match fuel == 0u64 {
         true -> {},
         false -> {
             let next_node: u64 = parent[node];
@@ -670,7 +703,7 @@ machine compress_leftmost_path_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine find_leftmost_position_dsu(
@@ -680,7 +713,8 @@ machine find_leftmost_position_dsu(
 ) -> u64
     requires node_count <= parent.length
     requires node < node_count
-    ensures result < node_count {
+    ensures result < node_count
+{
     let root: u64 = find_leftmost_root_loop(@parent[..], node_count, node, node_count);
     compress_leftmost_path_loop(parent, node_count, node, root, node_count);
     root
@@ -695,8 +729,9 @@ machine merge_half_open_leftmost_loop(
     requires node_count <= parent.length
     requires target < node_count
     requires current < node_count
-    terminates by current {
-    transition current <= target {
+    terminates by current
+{
+    match current <= target {
         true -> {},
         false -> {
             parent[current] = target;
@@ -706,7 +741,7 @@ machine merge_half_open_leftmost_loop(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine sweep_forward_span_crossings_loop(
@@ -723,8 +758,9 @@ machine sweep_forward_span_crossings_loop(
     requires fwd_count <= fwd_spans.length
     requires close_pos <= node_count
     requires span_cursor <= fwd_count
-    terminates by node_count - close_pos {
-    transition close_pos >= node_count {
+    terminates by node_count - close_pos
+{
+    match close_pos >= node_count {
         true -> {},
         false -> {
             let loop_start: u64 = loop_min_start[close_pos];
@@ -775,7 +811,7 @@ machine sweep_forward_span_crossings_loop(
                 }
             }
         }
-    }
+    };
 }
 
 // Single-pass O(N * alpha(N)) monotone left-jump DSU resolving all loop/forward and
@@ -793,7 +829,8 @@ public machine resolve_forward_span_crossings_dsu(
     requires node_count <= loop_min_start_scratch.length
     requires node_count <= parent_scratch.length
     requires loop_count <= loops.length
-    requires fwd_count <= fwd_spans.length {
+    requires fwd_count <= fwd_spans.length
+{
     match node_count == 0u64 || fwd_count == 0u64 {
         true -> {},
         false -> {
@@ -801,5 +838,5 @@ public machine resolve_forward_span_crossings_dsu(
             scatter_loop_min_starts_loop(loops, loop_count, node_count, loop_min_start_scratch, 0u64);
             sweep_forward_span_crossings_loop(node_count, 0u64, 0u64, fwd_count, @loop_min_start_scratch[..], parent_scratch, fwd_spans);
         }
-    }
+    };
 }

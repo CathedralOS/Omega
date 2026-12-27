@@ -57,16 +57,18 @@ public machine is_strictly_ordered_u64(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true -> {
-                transition rows[index - 1u64] >= rows[index] {
+                match rows[index - 1u64] >= rows[index] {
                     true -> false,
                     false -> check(rows, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -75,10 +77,11 @@ public machine contains_sorted_u64(
     rows: @[u64],
     target: u64
 ) -> bool8 {
-    transition !is_strictly_ordered_u64(rows) {
+    let outcome: bool8 = match !is_strictly_ordered_u64(rows) {
         true -> false,
         false -> search(rows, 0u64, rows.length, target)
-    }
+    };
+    outcome
 
     machine search(
         rows: @[u64],
@@ -87,23 +90,24 @@ public machine contains_sorted_u64(
         target: u64
     ) -> bool8
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < rows.length - low_index {
+                match half_span < remaining_span && half_span < rows.length - low_index {
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let value: u64 = rows[mid];
-                        transition value == target {
+                        match value == target {
                             true -> true,
                             false -> {
-                                transition value < target {
+                                match value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
+                                        match next_low <= rows.length && next_span <= rows.length - next_low && next_span < remaining_span {
                                             true -> search(rows, next_low, next_span, target),
                                             false -> false
                                         }
@@ -116,7 +120,8 @@ public machine contains_sorted_u64(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -125,10 +130,11 @@ public machine is_sorted_subset_u64(
     sub: @[u64],
     sup: @[u64]
 ) -> bool8 {
-    transition !is_strictly_ordered_u64(sub) || !is_strictly_ordered_u64(sup) {
+    let outcome: bool8 = match !is_strictly_ordered_u64(sub) || !is_strictly_ordered_u64(sup) {
         true -> false,
         false -> scan(sub, sup, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         sub: @[u64],
@@ -137,17 +143,18 @@ public machine is_sorted_subset_u64(
         pi: u64
     ) -> bool8
         requires si <= sub.length && pi <= sup.length
-        terminates by sup.length - pi {
-        transition si < sub.length {
+        terminates by sup.length - pi
+    {
+        let outcome: bool8 = match si < sub.length {
             true -> {
-                transition pi < sup.length {
+                match pi < sup.length {
                     true -> {
                         let sv: u64 = sub[si];
                         let pv: u64 = sup[pi];
-                        transition pv < sv {
+                        match pv < sv {
                             true -> scan(sub, sup, si, pi + 1u64),
                             false -> {
-                                transition pv == sv {
+                                match pv == sv {
                                     true -> scan(sub, sup, si + 1u64, pi + 1u64),
                                     false -> false
                                 }
@@ -158,7 +165,8 @@ public machine is_sorted_subset_u64(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -168,10 +176,11 @@ public machine entry_roster_matches(
     main_entry: u64,
     entries: @[EntrySummarySpan]
 ) -> bool8 {
-    transition !is_strictly_ordered_u64(main_roots) {
+    let outcome: bool8 = match !is_strictly_ordered_u64(main_roots) {
         true -> false,
         false -> scan(main_roots, main_entry, entries, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         main_roots: @[u64],
@@ -181,16 +190,17 @@ public machine entry_roster_matches(
         ei: u64
     ) -> bool8
         requires ri <= main_roots.length && ei <= entries.length
-        terminates by main_roots.length - ri {
-        transition ri < main_roots.length {
+        terminates by main_roots.length - ri
+    {
+        let outcome: bool8 = match ri < main_roots.length {
             true -> {
                 let range_value: u64 = main_roots[ri];
-                transition range_value == main_entry {
+                match range_value == main_entry {
                     true -> scan(main_roots, main_entry, entries, ri + 1u64, ei),
                     false -> {
-                        transition ei < entries.length {
+                        match ei < entries.length {
                             true -> {
-                                transition entries[ei].entry == range_value {
+                                match entries[ei].entry == range_value {
                                     true -> scan(main_roots, main_entry, entries, ri + 1u64, ei + 1u64),
                                     false -> false
                                 }
@@ -203,7 +213,8 @@ public machine entry_roster_matches(
             false -> {
                 ei == entries.length
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -226,16 +237,18 @@ public machine find_entry_summary(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: bool8 = match index < entries.length {
             true -> {
-                transition entries[index - 1u64].entry < entries[index].entry {
+                match entries[index - 1u64].entry < entries[index].entry {
                     false -> false,
                     true -> entries_strictly_ordered(entries, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine search(
@@ -245,23 +258,24 @@ public machine find_entry_summary(
         target: u64
     ) -> u64
         requires low_index <= entries.length && remaining_span <= entries.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < entries.length - low_index {
+                match half_span < remaining_span && half_span < entries.length - low_index {
                     false -> entries.length,
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let value: u64 = entries[mid].entry;
-                        transition value == target {
+                        match value == target {
                             true -> mid,
                             false -> {
-                                transition value < target {
+                                match value < target {
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
+                                        match next_low <= entries.length && next_span <= entries.length - next_low && next_span < remaining_span {
                                             true -> search(entries, next_low, next_span, target),
                                             false -> entries.length
                                         }
@@ -274,7 +288,8 @@ public machine find_entry_summary(
                 }
             },
             false -> entries.length
-        }
+        };
+        outcome
     }
 }
 
@@ -288,7 +303,7 @@ public machine encoded_execution_facts_len(
     entry_count: u64,
     entry_bytes_total_len: u64
 ) -> u64 {
-    match main_bytes_len <= 1073741824u64 && entry_count <= 16777216u64 && entry_bytes_total_len <= 1073741824u64 {
+    transition main_bytes_len <= 1073741824u64 && entry_count <= 16777216u64 && entry_bytes_total_len <= 1073741824u64 {
         true -> EXECUTION_FACTS_FIXED_HEADER_BYTES + main_bytes_len + entry_count * EXECUTION_FACTS_ENTRY_HEADER_BYTES + entry_bytes_total_len,
         false -> 0u64
     }
@@ -307,24 +322,24 @@ public machine seal_execution_facts(
     entry_bytes_pool: @[u8]
 ) -> ExecutionFactsSealResult {
     mutable zero: [u8; 32];
-    transition roots.work_schedule_marker > 4294967295u64 {
+    let outcome: ExecutionFactsSealResult = match roots.work_schedule_marker > 4294967295u64 {
         true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW, identity: zero },
         false -> {
             let main_ordered: bool8 = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(
                 main_roots,
                 main_reached
             );
-            transition !main_ordered {
+            match !main_ordered {
                 true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_SUMMARY_UNORDERED, identity: zero },
                 false -> {
-                    transition !contains_sorted_u64(main_roots, roots.entry) {
+                    match !contains_sorted_u64(main_roots, roots.entry) {
                         true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_MAIN_OMITS_ENTRY, identity: zero },
                         false -> {
-                            transition !entry_roster_matches(main_roots, roots.entry, entries) {
+                            match !entry_roster_matches(main_roots, roots.entry, entries) {
                                 true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_ENTRY_ROSTER_MISMATCH, identity: zero },
                                 false -> {
                                     let entries_err: u8 = validate_entries(entries, entry_roots_pool, entry_reached_pool, entry_bytes_pool, 0u64);
-                                    transition entries_err != EXEC_FACTS_OK {
+                                    match entries_err != EXEC_FACTS_OK {
                                         true -> ExecutionFactsSealResult { error: entries_err, identity: zero },
                                         false -> {
                                             let dig: [u8; 32] = hash_facts(enc, roots, main_bytes, entries, entry_bytes_pool);
@@ -338,7 +353,8 @@ public machine seal_execution_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_entries(
         entries: @[EntrySummarySpan],
@@ -348,23 +364,24 @@ public machine seal_execution_facts(
         index: u64
     ) -> u8
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: u8 = match index < entries.length {
             true -> {
                 let current_entry: EntrySummarySpan = entries[index];
                 let bounds_ok: bool8 = current_entry.roots_start <= roots_pool.length && current_entry.roots_len <= roots_pool.length - current_entry.roots_start
                     && current_entry.reached_start <= reached_pool.length && current_entry.reached_len <= reached_pool.length - current_entry.reached_start
                     && current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start;
-                transition !bounds_ok {
+                match !bounds_ok {
                     true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                     false -> {
                         let rs: @[u64] = roots_pool[current_entry.roots_start..current_entry.roots_start + current_entry.roots_len];
                         let rc: @[u64] = reached_pool[current_entry.reached_start..current_entry.reached_start + current_entry.reached_len];
                         let ok_ord: bool8 = is_strictly_ordered_u64(rs) && is_strictly_ordered_u64(rc) && is_sorted_subset_u64(rs, rc);
-                        transition !ok_ord {
+                        match !ok_ord {
                             true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                             false -> {
-                                transition !contains_sorted_u64(rs, current_entry.entry) {
+                                match !contains_sorted_u64(rs, current_entry.entry) {
                                     true -> EXEC_FACTS_ERR_ENTRY_OMITS_SELF,
                                     false -> validate_entries(entries, roots_pool, reached_pool, bytes_pool, index + 1u64)
                                 }
@@ -374,7 +391,8 @@ public machine seal_execution_facts(
                 }
             },
             false -> EXEC_FACTS_OK
-        }
+        };
+        outcome
     }
 
     machine hash_facts(
@@ -384,7 +402,8 @@ public machine seal_execution_facts(
         entries: @[EntrySummarySpan],
         bytes_pool: @[u8]
     ) -> [u8; 32]
-        requires roots.work_schedule_marker <= 4294967295u64 {
+        requires roots.work_schedule_marker <= 4294967295u64
+    {
         let dom: [u8; 32] = NATIVE_EXECUTION_FACTS_DOMAIN;
         |de|::dde_init(enc, @dom[..]);
         |de|::dde_raw(enc, @roots.psi.program_fingerprint[..]);
@@ -411,11 +430,12 @@ public machine seal_execution_facts(
         index: u64
     )
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        match index < entries.length {
             true -> {
                 let current_entry: EntrySummarySpan = entries[index];
-                transition current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start {
+                match current_entry.bytes_start <= bytes_pool.length && current_entry.bytes_len <= bytes_pool.length - current_entry.bytes_start {
                     true -> {
                         |de|::dde_u64(enc, current_entry.entry);
                         |de|::dde_bytes(enc, bytes_pool[current_entry.bytes_start..current_entry.bytes_start + current_entry.bytes_len]);
@@ -425,7 +445,7 @@ public machine seal_execution_facts(
                 }
             },
             false -> done()
-        }
+        };
 
         machine done() {
         }

@@ -12,22 +12,33 @@ machine prepare(roots: @Roots) -> u8
     requires roots.count <= roots.items.length {
     mutable constants: [u8; 8];
     let count: u64 = collect(roots, 0, @mutable constants[..], 0);
-    match count == 1 { true -> constants[0], false -> 0u8 }
+    transition count == 1 { true -> constants[0], false -> 0u8 }
     machine collect(roots: @Roots, index: u64, constants: @mutable [u8], count: u64) -> u64
         requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
         terminates by roots.count - index {
         transition index < roots.count {
             false -> count,
-            true -> {
+            true -> collect_advance(roots, index, constants, count)
+        }
+
+        machine collect_advance(roots: @Roots, index: u64, constants: @mutable [u8], count: u64) -> u64
+        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
+        terminates by roots.count - index
+            requires index < roots.count {
                 let root: u8 = roots.items[index];
-                match root == 42 {
-                    true -> {
-                        constants[count] = root;
-                        collect(roots, index + 1, constants, count + 1)
-                    },
+                transition root == 42 {
+                    true -> collect_step_2(roots, index, constants, count, root),
                     false -> collect(roots, index + 1, constants, count)
                 }
+
+                machine collect_step_2(roots: @Roots, index: u64, constants: @mutable [u8], count: u64, root: u8) -> u64
+        requires count <= index && index <= roots.count && roots.count <= roots.items.length && roots.items.length == constants.length
+        terminates by roots.count - index
+            requires index < roots.count
+                    requires root == 42 {
+                        constants[count] = root;
+                        collect(roots, index + 1, constants, count + 1)
+                    }
             }
-        }
     }
 }

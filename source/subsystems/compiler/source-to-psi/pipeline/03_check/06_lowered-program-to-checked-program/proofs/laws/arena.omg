@@ -157,8 +157,9 @@ public machine arena_push_node(
     arena_length: u64,
     node: LawTermNode
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length < nodes.length {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length < nodes.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
             nodes[arena_length] = node;
@@ -168,7 +169,8 @@ public machine arena_push_node(
                 ok: true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arena_apply_arguments_step(
@@ -183,18 +185,20 @@ machine arena_apply_arguments_step(
     requires argument_count <= arguments.length
     requires argument_index <= argument_count
     ensures result.next_length <= nodes.length
-    terminates by argument_count - argument_index {
-    transition argument_index < argument_count {
+    terminates by argument_count - argument_index
+{
+    let outcome: TermWriteResult = match argument_index < argument_count {
         false -> TermWriteResult { handle: function_handle, next_length: arena_length, ok: true },
         true -> {
             let argument_handle: u64 = arguments[argument_index];
             let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_apply_node(function_handle, argument_handle));
-            transition pushed.ok {
+            match pushed.ok {
                 false -> pushed,
                 true -> arena_apply_arguments_step(nodes, pushed.next_length, pushed.handle, arguments, argument_count, argument_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_apply_arguments(
@@ -204,8 +208,9 @@ public machine arena_apply_arguments(
     arguments: @[u64],
     argument_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && argument_count <= arguments.length {
+    ensures result.next_length <= nodes.length
+{
+    transition arena_length <= nodes.length && argument_count <= arguments.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_apply_arguments_step(nodes, arena_length, function_handle, arguments, argument_count, 0u64)
     }
@@ -219,17 +224,19 @@ machine arena_apply_snd_step(
 ) -> TermWriteResult
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_projections {
-    transition remaining_projections == 0u64 {
+    terminates by remaining_projections
+{
+    let outcome: TermWriteResult = match remaining_projections == 0u64 {
         true -> TermWriteResult { handle: current_handle, next_length: arena_length, ok: true },
         false -> {
             let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_unary_node(TERM_SND, current_handle));
-            transition pushed.ok {
+            match pushed.ok {
                 false -> pushed,
                 true -> arena_apply_snd_step(nodes, pushed.next_length, pushed.handle, remaining_projections - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TermArena::tuple_component(tuple, index, count)` for right-associated Sigma pairs.
@@ -240,8 +247,9 @@ public machine arena_tuple_component(
     component_index: u64,
     component_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && component_index < component_count {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length <= nodes.length && component_index < component_count {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
             let shifted_pair: TermWriteResult = arena_apply_snd_step(nodes, arena_length, tuple_handle, component_index);
@@ -254,7 +262,8 @@ public machine arena_tuple_component(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arena_wrap_binders_reverse_step(
@@ -268,19 +277,21 @@ machine arena_wrap_binders_reverse_step(
     requires arena_length <= nodes.length
     requires remaining_domains <= domains.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_domains {
-    transition remaining_domains == 0u64 {
+    terminates by remaining_domains
+{
+    let outcome: TermWriteResult = match remaining_domains == 0u64 {
         true -> TermWriteResult { handle: current_body, next_length: arena_length, ok: true },
         false -> {
             let domain_index: u64 = remaining_domains - 1u64;
             let domain_handle: u64 = domains[domain_index];
             let pushed: TermWriteResult = arena_push_node(nodes, arena_length, make_binder_node(binder_kind, domain_handle, current_body));
-            transition pushed.ok {
+            match pushed.ok {
                 false -> pushed,
                 true -> arena_wrap_binders_reverse_step(nodes, pushed.next_length, binder_kind, pushed.handle, domains, domain_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_wrap_lambdas_reverse(
@@ -290,8 +301,9 @@ public machine arena_wrap_lambdas_reverse(
     domains: @[u64],
     domain_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && domain_count <= domains.length {
+    ensures result.next_length <= nodes.length
+{
+    transition arena_length <= nodes.length && domain_count <= domains.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_LAMBDA, body_handle, domains, domain_count)
     }
@@ -304,8 +316,9 @@ public machine arena_wrap_pis_reverse(
     domains: @[u64],
     domain_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && domain_count <= domains.length {
+    ensures result.next_length <= nodes.length
+{
+    transition arena_length <= nodes.length && domain_count <= domains.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> arena_wrap_binders_reverse_step(nodes, arena_length, TERM_PI, codomain_handle, domains, domain_count)
     }
@@ -318,15 +331,17 @@ public machine arena_build_sigma_tuple(
     items: @[u64],
     item_count: u64
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && item_count > 0u64 && item_count <= items.length {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length <= nodes.length && item_count > 0u64 && item_count <= items.length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
             let last_index: u64 = item_count - 1u64;
             let last_handle: u64 = items[last_index];
             arena_wrap_binders_reverse_step(nodes, arena_length, TERM_SIGMA, last_handle, items, last_index)
         }
-    }
+    };
+    outcome
 }
 
 machine reverse_u64_slice_step(
@@ -336,20 +351,22 @@ machine reverse_u64_slice_step(
 ) -> bool8
     requires right_index < values.length
     requires left_index <= right_index
-    terminates by right_index - left_index {
-    transition left_index < right_index {
+    terminates by right_index - left_index
+{
+    let outcome: bool8 = match left_index < right_index {
         false -> true,
         true -> {
             let left_value: u64 = values[left_index];
             let right_value: u64 = values[right_index];
             values[left_index] = right_value;
             values[right_index] = left_value;
-            transition left_index + 1u64 < right_index {
+            match left_index + 1u64 < right_index {
                 true -> reverse_u64_slice_step(values, left_index + 1u64, right_index - 1u64),
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arena_spine_step(
@@ -362,8 +379,9 @@ machine arena_spine_step(
 ) -> SpineResult
     requires arena_length <= nodes.length
     requires argument_count <= arguments_out.length
-    terminates by remaining_steps {
-    transition remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: SpineResult = match remaining_steps == 0u64 {
         true -> SpineResult {
                 head_handle: current_handle,
                 argument_count: argument_count,
@@ -378,7 +396,7 @@ machine arena_spine_step(
                     },
                 true -> {
                     let current_node: LawTermNode = nodes[current_handle];
-                    transition current_node.kind == TERM_APPLY {
+                    match current_node.kind == TERM_APPLY {
                         false -> SpineResult {
                                 head_handle: current_handle,
                                 argument_count: argument_count,
@@ -399,7 +417,8 @@ machine arena_spine_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_spine(
@@ -408,7 +427,7 @@ public machine arena_spine(
     term_handle: u64,
     arguments_out: @mutable [u64]
 ) -> SpineResult {
-    match arena_length <= nodes.length {
+    let outcome: SpineResult = match arena_length <= nodes.length {
         false -> SpineResult { head_handle: NO_TERM, argument_count: 0u64, ok: false },
         true -> {
             let unwound: SpineResult = arena_spine_step(nodes, arena_length, term_handle, arguments_out, 0u64, 128u64);
@@ -420,13 +439,14 @@ public machine arena_spine(
                 false -> unwound
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine node_child_arity(
     node_kind: u8
 ) -> u8 {
-    match node_kind == TERM_FST || node_kind == TERM_SND || node_kind == TERM_BOX || node_kind == TERM_SQUASH {
+    let outcome: u8 = match node_kind == TERM_FST || node_kind == TERM_SND || node_kind == TERM_BOX || node_kind == TERM_SQUASH {
         true -> 1u8,
         false ->
             match node_kind == TERM_APPLY || node_kind == TERM_LAMBDA || node_kind == TERM_PI || node_kind == TERM_SIGMA || node_kind == TERM_REFL
@@ -438,13 +458,14 @@ public machine node_child_arity(
                         false -> 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine node_binds_right_child(
     node_kind: u8
 ) -> bool8 {
-    match node_kind == TERM_LAMBDA || node_kind == TERM_PI {
+    transition node_kind == TERM_LAMBDA || node_kind == TERM_PI {
         true -> true,
         false -> node_kind == TERM_SIGMA
     }
@@ -456,7 +477,7 @@ machine leaf_nodes_equal_shifted(
     shift_delta: u64,
     local_binders: u64
 ) -> bool8 {
-    match left_node.kind != right_node.kind {
+    let outcome: bool8 = match left_node.kind != right_node.kind {
         true -> false,
         false ->
             match left_node.kind == TERM_VAR {
@@ -475,7 +496,8 @@ machine leaf_nodes_equal_shifted(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Compares `left_handle` structurally against `shift(right_handle, 0, shift_delta)`
@@ -490,8 +512,9 @@ machine arena_terms_equal_shifted_step(
 ) -> bool8
     requires arena_length <= nodes.length
     requires stack_length <= work_stack.length
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match {
         stack_length == 0u64 -> true,
         remaining_steps == 0u64 -> false,
         _ -> {
@@ -584,7 +607,8 @@ machine arena_terms_equal_shifted_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_terms_equal_shifted(
@@ -595,7 +619,7 @@ public machine arena_terms_equal_shifted(
     shift_delta: u64,
     work_stack: @mutable [EqWorkItem]
 ) -> bool8 {
-    match arena_length <= nodes.length && work_stack.length > 0u64 {
+    let outcome: bool8 = match arena_length <= nodes.length && work_stack.length > 0u64 {
         false -> false,
         true -> {
             work_stack[0u64] = EqWorkItem {
@@ -605,7 +629,8 @@ public machine arena_terms_equal_shifted(
             };
             arena_terms_equal_shifted_step(nodes, arena_length, shift_delta, work_stack, 1u64, 512u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_terms_equal(
@@ -625,14 +650,15 @@ machine rebuild_child_node(
     rebuilt_left: u64,
     rebuilt_right: u64
 ) -> LawTermNode {
-    match arity == 1u8 {
+    let outcome: LawTermNode = match arity == 1u8 {
         true -> make_unary_node(original_node.kind, rebuilt_left),
         false ->
             match arity == 2u8 {
                 true -> make_binder_node(original_node.kind, rebuilt_left, rebuilt_right),
                 false -> make_ternary_node(original_node.kind, rebuilt_aux, rebuilt_left, rebuilt_right)
             }
-    }
+    };
+    outcome
 }
 
 machine children_unchanged(
@@ -642,14 +668,15 @@ machine children_unchanged(
     rebuilt_left: u64,
     rebuilt_right: u64
 ) -> bool8 {
-    match arity == 1u8 {
+    let outcome: bool8 = match arity == 1u8 {
         true -> original_node.left == rebuilt_left,
         false ->
             match arity == 2u8 {
                 true -> original_node.left == rebuilt_left && original_node.right == rebuilt_right,
                 false -> original_node.aux == rebuilt_aux && original_node.left == rebuilt_left && original_node.right == rebuilt_right
             }
-    }
+    };
+    outcome
 }
 
 machine make_child_walk_frame(
@@ -681,7 +708,8 @@ machine walk_fail(
     arena_length: u64
 ) -> WalkStepDelta
     ensures result.next_length == arena_length
-    ensures result.next_stack_length == 0u64 {
+    ensures result.next_stack_length == 0u64
+{
     WalkStepDelta {
         next_length: arena_length,
         next_stack_length: 0u64,
@@ -695,7 +723,8 @@ machine walk_finish_push(
     top_index: u64
 ) -> WalkStepDelta
     ensures result.next_length == pushed.next_length
-    ensures result.next_stack_length <= top_index {
+    ensures result.next_stack_length <= top_index
+{
     transition pushed.ok {
         false -> walk_fail(pushed.next_length),
         true -> WalkStepDelta {
@@ -720,8 +749,9 @@ machine walk_finish_rebuild(
 ) -> WalkStepDelta
     requires arena_length <= nodes.length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= top_index {
-    transition children_unchanged(current_node, arity, new_aux, new_left, new_right) {
+    ensures result.next_stack_length <= top_index
+{
+    let outcome: WalkStepDelta = match children_unchanged(current_node, arity, new_aux, new_left, new_right) {
         true -> WalkStepDelta {
                 next_length: arena_length,
                 next_stack_length: top_index,
@@ -729,7 +759,8 @@ machine walk_finish_rebuild(
                 ok: true
             },
         false -> walk_finish_push(arena_push_node(nodes, arena_length, rebuild_child_node(current_node, arity, new_aux, new_left, new_right)), top_index)
-    }
+    };
+    outcome
 }
 
 machine walk_step_var_leaf(
@@ -749,8 +780,9 @@ machine walk_step_var_leaf(
     requires stack_length <= walk_stack.length
     requires top_index < stack_length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= walk_stack.length {
-    match frame.mode {
+    ensures result.next_stack_length <= walk_stack.length
+{
+    let outcome: WalkStepDelta = match frame.mode {
         0u8 ->
             match {
                 !(frame.cutoff <= MAX_SAFE_COUNT && frame.binder_depth <= MAX_SAFE_COUNT && current_node.left >= frame.cutoff + frame.binder_depth) ->
@@ -825,7 +857,8 @@ machine walk_step_var_leaf(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine walk_step_stage0(
@@ -848,12 +881,13 @@ machine walk_step_stage0(
     requires stack_length <= walk_stack.length
     requires top_index < stack_length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= walk_stack.length {
+    ensures result.next_stack_length <= walk_stack.length
+{
     let abstract_matched: bool8 = match frame.mode == WALK_MODE_ABSTRACT {
         true -> arena_terms_equal_shifted(nodes, arena_length, frame.term_handle, focus_handle, frame.binder_depth, eq_scratch),
         false -> false
     };
-    match {
+    let outcome: WalkStepDelta = match {
         abstract_matched -> walk_finish_push(arena_push_node(nodes, arena_length, make_variable_node(frame.binder_depth)), top_index),
         arity == 0u8 && current_node.kind != TERM_VAR ->
             WalkStepDelta {
@@ -888,7 +922,8 @@ machine walk_step_stage0(
                 ok: true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_stage1(
@@ -906,8 +941,9 @@ machine walk_step_stage1(
     requires stack_length <= walk_stack.length
     requires top_index < stack_length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= walk_stack.length {
-    match {
+    ensures result.next_stack_length <= walk_stack.length
+{
+    let outcome: WalkStepDelta = match {
         arity == 1u8 -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 1u8, 0u64, last_result, 0u64),
         !(stack_length < walk_stack.length && frame.binder_depth < MAX_SAFE_COUNT) -> walk_fail(arena_length),
         arity == 2u8 -> {
@@ -954,7 +990,8 @@ machine walk_step_stage1(
                 ok: true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_stage2(
@@ -972,8 +1009,9 @@ machine walk_step_stage2(
     requires stack_length <= walk_stack.length
     requires top_index < stack_length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= walk_stack.length {
-    match {
+    ensures result.next_stack_length <= walk_stack.length
+{
+    let outcome: WalkStepDelta = match {
         arity == 2u8 -> walk_finish_rebuild(nodes, arena_length, top_index, frame.term_handle, current_node, 2u8, 0u64, frame.rebuilt_left, last_result),
         stack_length >= walk_stack.length -> walk_fail(arena_length),
         _ -> {
@@ -996,7 +1034,8 @@ machine walk_step_stage2(
                 ok: true
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_step_dispatch(
@@ -1019,7 +1058,8 @@ machine walk_step_dispatch(
     requires stack_length <= walk_stack.length
     requires top_index < stack_length
     ensures result.next_length <= nodes.length
-    ensures result.next_stack_length <= walk_stack.length {
+    ensures result.next_stack_length <= walk_stack.length
+{
     transition frame.stage {
         0u8 ->
             walk_step_stage0(
@@ -1060,8 +1100,9 @@ machine term_walk_step(
     requires actual_count <= actuals.length
     requires stack_length <= walk_stack.length
     ensures result.next_length <= nodes.length
-    terminates by remaining_steps {
-    transition stack_length == 0u64 || remaining_steps == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: TermWriteResult = match stack_length == 0u64 || remaining_steps == 0u64 {
         true -> {
             let done_handle: u64 = match stack_length == 0u64 {
                 true -> last_result,
@@ -1076,7 +1117,7 @@ machine term_walk_step(
         false -> {
             let top_index: u64 = stack_length - 1u64;
             let frame: TermWalkFrame = walk_stack[top_index];
-            transition frame.term_handle < arena_length {
+            match frame.term_handle < arena_length {
                 false -> TermWriteResult { handle: NO_TERM, next_length: arena_length, ok: false },
                 true -> {
                     let current_node: LawTermNode = nodes[frame.term_handle];
@@ -1096,7 +1137,7 @@ machine term_walk_step(
                         arity,
                         last_result
                     );
-                    transition delta.ok {
+                    match delta.ok {
                         false -> TermWriteResult { handle: NO_TERM, next_length: delta.next_length, ok: false },
                         true ->
                             term_walk_step(
@@ -1115,7 +1156,8 @@ machine term_walk_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine arena_shift(
@@ -1127,8 +1169,9 @@ public machine arena_shift(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && term_handle < arena_length {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
             match shift_delta == 0u64 {
@@ -1153,7 +1196,8 @@ public machine arena_shift(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_instantiate(
@@ -1165,8 +1209,9 @@ public machine arena_instantiate(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && term_handle < arena_length {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length <= nodes.length && term_handle < arena_length {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true ->
             match actual_count == 0u64 {
@@ -1190,7 +1235,8 @@ public machine arena_instantiate(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine arena_abstract_term(
@@ -1201,8 +1247,9 @@ public machine arena_abstract_term(
     walk_stack: @mutable [TermWalkFrame],
     eq_scratch: @mutable [EqWorkItem]
 ) -> TermWriteResult
-    ensures result.next_length <= nodes.length {
-    match arena_length <= nodes.length && walk_stack.length > 0u64 {
+    ensures result.next_length <= nodes.length
+{
+    let outcome: TermWriteResult = match arena_length <= nodes.length && walk_stack.length > 0u64 {
         false -> TermWriteResult { handle: NO_TERM, next_length: nodes.length, ok: false },
         true -> {
             let empty_actuals: [u64; 1] = [0u64];
@@ -1219,5 +1266,6 @@ public machine arena_abstract_term(
             };
             term_walk_step(nodes, arena_length, @empty_actuals[..], 0u64, focus_handle, walk_stack, 1u64, eq_scratch, NO_TERM, 1024u64)
         }
-    }
+    };
+    outcome
 }

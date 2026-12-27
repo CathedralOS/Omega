@@ -46,5 +46,5 @@ public machine test_profile_and_framing()
                     }
                 }
             }
-    }
+    };
 }

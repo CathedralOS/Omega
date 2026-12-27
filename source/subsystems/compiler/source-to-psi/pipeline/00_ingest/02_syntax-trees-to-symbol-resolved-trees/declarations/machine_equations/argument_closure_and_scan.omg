@@ -87,7 +87,7 @@ public data PositionPlanResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -97,14 +97,15 @@ public machine join_closure(
     left: u32,
     right: u32
 ) -> u32 {
-    match left == CLOSURE_CONST_BINDER || right == CLOSURE_CONST_BINDER {
+    let outcome: u32 = match left == CLOSURE_CONST_BINDER || right == CLOSURE_CONST_BINDER {
         true -> CLOSURE_CONST_BINDER,
         false ->
             match left == CLOSURE_TYPE_BINDER || right == CLOSURE_TYPE_BINDER {
                 true -> CLOSURE_TYPE_BINDER,
                 false -> CLOSURE_CLOSED
             }
-    }
+    };
+    outcome
 }
 
 data ClosurePushResult [copy] {
@@ -116,7 +117,7 @@ machine symbol_binder_closure(
     symbols: @[SymbolEntry],
     sym_handle: u32
 ) -> u32 {
-    match sym_handle == ME_ABSENT {
+    let outcome: u32 = match sym_handle == ME_ABSENT {
         true -> CLOSURE_CLOSED,
         false -> {
             let index: u64 = sym_handle as u64;
@@ -132,7 +133,8 @@ machine symbol_binder_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_closure_item(
@@ -142,8 +144,9 @@ machine push_closure_item(
     handle: u32
 ) -> ClosurePushResult
     requires work_len <= worklist.length
-    ensures result.len <= worklist.length {
-    match handle == ME_ABSENT {
+    ensures result.len <= worklist.length
+{
+    let outcome: ClosurePushResult = match handle == ME_ABSENT {
         true -> ClosurePushResult { ok: true, len: work_len },
         false ->
             match work_len < worklist.length {
@@ -153,7 +156,8 @@ machine push_closure_item(
                 },
                 false -> ClosurePushResult { ok: false, len: work_len }
             }
-    }
+    };
+    outcome
 }
 
 machine push_span_items(
@@ -165,7 +169,8 @@ machine push_span_items(
     work_len: u64
 ) -> ClosurePushResult
     requires start <= 4294967295u64 && count <= 4294967295u64 && work_len <= worklist.length
-    ensures result.len <= worklist.length {
+    ensures result.len <= worklist.length
+{
     push_step(handles, start, count, 0u64, is_type_ref, worklist, work_len)
 
     machine push_step(
@@ -179,8 +184,9 @@ machine push_span_items(
     ) -> ClosurePushResult
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count && work_len <= worklist.length
         ensures result.len <= worklist.length
-        terminates by count - offset {
-        match offset == count {
+        terminates by count - offset
+    {
+        let outcome: ClosurePushResult = match offset == count {
             true -> ClosurePushResult { ok: true, len: work_len },
             false -> {
                 let position: u64 = start + offset;
@@ -195,7 +201,8 @@ machine push_span_items(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -214,7 +221,7 @@ public machine classify_selected_arguments(
     step_budget: u64
 ) -> u32 {
     let seeded: ClosurePushResult = push_span_items(arg_handles, root_arg_start as u64, root_arg_count as u64, false, worklist, 0u64);
-    match seeded.ok {
+    transition seeded.ok {
         false -> CLOSURE_CONST_BINDER,
         true -> drain(args, arg_handles, type_refs, type_arg_handles, symbols, worklist, seeded.len, CLOSURE_CLOSED, step_budget)
     }
@@ -231,8 +238,9 @@ public machine classify_selected_arguments(
         budget: u64
     ) -> u32
         requires work_len <= worklist.length
-        terminates by budget {
-        match accumulator == CLOSURE_CONST_BINDER {
+        terminates by budget
+    {
+        let outcome: u32 = match accumulator == CLOSURE_CONST_BINDER {
             true -> CLOSURE_CONST_BINDER,
             false ->
                 match work_len == 0u64 {
@@ -473,7 +481,8 @@ public machine classify_selected_arguments(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -494,7 +503,7 @@ public machine decide_call_completion(
     step_budget: u64
 ) -> u32 {
     let bad_arg: bool8 = has_unsolved_noncall_machine_arg(callee_params, root_arg_start as u64, root_arg_count as u64, 0u64, arg_handles, args, symbols);
-    match bad_arg {
+    let outcome: u32 = match bad_arg {
         true -> CALL_DECISION_ERR_NONCALL_ARG,
         false ->
             match !callee_declares_recovery {
@@ -526,7 +535,8 @@ public machine decide_call_completion(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine has_unsolved_noncall_machine_arg(
         callee_params: @[MachineParamSpec],
@@ -538,8 +548,9 @@ public machine decide_call_completion(
         symbols: @[SymbolEntry]
     ) -> bool8
         requires start <= 4294967295u64 && count <= 4294967295u64 && offset <= count
-        terminates by count - offset {
-        match offset == count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
             true -> false,
             false -> {
                 let position: u64 = start + offset;
@@ -562,7 +573,8 @@ public machine decide_call_completion(
                     false -> has_unsolved_noncall_machine_arg(callee_params, start, count, offset + 1u64, arg_handles, args, symbols)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -576,10 +588,11 @@ public machine is_standalone_noncall_machine_selection(
 ) -> bool8 {
     let si: u64 = selected_symbol as u64;
     let is_eq_machine: bool8 = selected_symbol != ME_ABSENT && si < symbols.length && symbols[si].kind == SYM_KIND_MACHINE && symbols[si].has_structural_equations;
-    match !is_eq_machine {
+    let outcome: bool8 = match !is_eq_machine {
         true -> false,
         false -> !contains_sorted_u64(sorted_call_callees, expr_key)
-    }
+    };
+    outcome
 
     machine contains_sorted_u64(
         sorted: @[u64],
@@ -595,8 +608,9 @@ public machine is_standalone_noncall_machine_selection(
         remaining_span: u64
     ) -> bool8
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -616,7 +630,8 @@ public machine is_standalone_noncall_machine_selection(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -628,7 +643,7 @@ public machine plan_equation_positions(
     evidence_count: u64,
     out_positions: @mutable [u32]
 ) -> PositionPlanResult {
-    match supplied_len < evidence_count {
+    let outcome: PositionPlanResult = match supplied_len < evidence_count {
         true ->
             PositionPlanResult {
                 status: PLAN_ERR_MISSING_EVIDENCE,
@@ -651,7 +666,8 @@ public machine plan_equation_positions(
                 false -> scan(all_params, prefix_count, 0u64, out_positions, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan(
         all_params: @[MachineParamSpec],
@@ -661,8 +677,9 @@ public machine plan_equation_positions(
         eq_count: u64
     ) -> PositionPlanResult
         requires index <= all_params.length && eq_count <= index
-        terminates by all_params.length - index {
-        match index == all_params.length {
+        terminates by all_params.length - index
+    {
+        let outcome: PositionPlanResult = match index == all_params.length {
             true ->
                 PositionPlanResult {
                     status: PLAN_OK,
@@ -710,7 +727,8 @@ public machine plan_equation_positions(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -731,8 +749,9 @@ machine validate_structural_step(
     saw_invalid_kind: bool8
 ) -> u8
     requires index <= equations.length
-    terminates by equations.length - index {
-    match index >= equations.length {
+    terminates by equations.length - index
+{
+    let outcome: u8 = match index >= equations.length {
         true ->
             match saw_invalid_kind {
                 true -> DECL_VALID_ERR_INVALID_KIND,
@@ -749,7 +768,8 @@ machine validate_structural_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -782,7 +802,7 @@ public machine classify_constructor_application_gate(
     declared_param_count: u64,
     supplied_arg_count: u64
 ) -> u8 {
-    match has_application_lifetimes {
+    let outcome: u8 = match has_application_lifetimes {
         true -> CTOR_ARITY_ERR_LIFETIMES,
         false ->
             match is_integer_family {
@@ -801,5 +821,6 @@ public machine classify_constructor_application_gate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

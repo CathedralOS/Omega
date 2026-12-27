@@ -56,7 +56,7 @@ public machine validate_descriptor_transfer_count(
     abi: u8,
     byte_count: u64
 ) -> bool8 {
-    match abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
+    transition abi == DESCRIPTOR_ABI_LINUX_KERNEL || abi == DESCRIPTOR_ABI_LINUX_LIBC {
         true -> byte_count <= LINUX_VFS_MAX_TRANSFER_BYTES,
         false -> abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM
     }
@@ -68,7 +68,7 @@ public machine resolve_descriptor_input_error_status(
     has_raw_errno: bool8,
     raw_errno: i64
 ) -> InputErrorStatusResult {
-    match abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM {
+    let outcome: InputErrorStatusResult = match abi == DESCRIPTOR_ABI_WINDOWS_CRT || abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM {
         true -> InputErrorStatusResult { is_admitted: true, status_code: -1i64 },
         false ->
             match abi == DESCRIPTOR_ABI_LINUX_KERNEL {
@@ -79,7 +79,8 @@ public machine resolve_descriptor_input_error_status(
                     },
                 false -> InputErrorStatusResult { is_admitted: false, status_code: 0i64 }
             }
-    }
+    };
+    outcome
 }
 
 machine argument_needs_windows_quotes_loop(
@@ -89,8 +90,9 @@ machine argument_needs_windows_quotes_loop(
 ) -> bool8
     requires byte_count <= argument.length
     requires byte_index <= byte_count
-    terminates by byte_count - byte_index {
-    match byte_index == byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: bool8 = match byte_index == byte_count {
         true -> false,
         false -> {
             let current: u8 = argument[byte_index];
@@ -99,7 +101,8 @@ machine argument_needs_windows_quotes_loop(
                 false -> argument_needs_windows_quotes_loop(argument, byte_index + 1u64, byte_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_repeated_byte_loop(
@@ -109,8 +112,9 @@ machine write_repeated_byte_loop(
     remaining_count: u64
 ) -> WindowsQuoteResult
     requires output_offset <= output.length
-    terminates by remaining_count {
-    match remaining_count == 0u64 {
+    terminates by remaining_count
+{
+    let outcome: WindowsQuoteResult = match remaining_count == 0u64 {
         true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
         false ->
             match output_offset < output.length {
@@ -123,7 +127,8 @@ machine write_repeated_byte_loop(
                     write_repeated_byte_loop(output, output_offset + 1u64, byte_value, remaining_count - 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_raw_argument_loop(
@@ -136,8 +141,9 @@ machine copy_raw_argument_loop(
     requires byte_count <= argument.length
     requires byte_index <= byte_count
     requires output_offset <= output.length
-    terminates by byte_count - byte_index {
-    match byte_index == byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: WindowsQuoteResult = match byte_index == byte_count {
         true -> WindowsQuoteResult { status: QUOTE_STATUS_OK, next_output_offset: output_offset },
         false ->
             match output_offset < output.length {
@@ -150,7 +156,8 @@ machine copy_raw_argument_loop(
                     copy_raw_argument_loop(argument, byte_index + 1u64, byte_count, output, output_offset + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine quote_windows_argument_loop(
@@ -164,8 +171,9 @@ machine quote_windows_argument_loop(
     requires byte_count <= argument.length
     requires byte_index <= byte_count
     requires output_offset <= output.length
-    terminates by byte_count - byte_index {
-    match byte_index == byte_count {
+    terminates by byte_count - byte_index
+{
+    let outcome: WindowsQuoteResult = match byte_index == byte_count {
         true ->
             match pending_backslashes >(18446744073709551615u64 - pending_backslashes) {
                 true -> WindowsQuoteResult {
@@ -246,7 +254,8 @@ machine quote_windows_argument_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine format_windows_argument_quoted(
@@ -254,7 +263,7 @@ public machine format_windows_argument_quoted(
     output: @mutable [u8],
     output_offset: u64
 ) -> WindowsQuoteResult {
-    match output_offset > output.length {
+    let outcome: WindowsQuoteResult = match output_offset > output.length {
         true -> WindowsQuoteResult {
                 status: QUOTE_STATUS_BUFFER_TOO_SMALL,
                 next_output_offset: output_offset
@@ -276,7 +285,8 @@ public machine format_windows_argument_quoted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_windows_copy_slice(
@@ -287,7 +297,7 @@ public machine compute_windows_copy_slice(
     max_units: i64
 ) -> WindowsCopySliceResult {
     let valid_unit: bool8 = (unit_bytes == 1u64) || (unit_bytes == 2u64);
-    match !valid_unit || max_units <= 0i64 || source_address < base_address {
+    let outcome: WindowsCopySliceResult = match !valid_unit || max_units <= 0i64 || source_address < base_address {
         true -> WindowsCopySliceResult { .. },
         false -> {
             let source_offset: u64 = source_address - base_address;
@@ -318,7 +328,8 @@ public machine compute_windows_copy_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_closed_cmdline_slot_loop(
@@ -328,22 +339,24 @@ machine find_closed_cmdline_slot_loop(
 ) -> u64
     requires slot_count <= slots.length
     requires slot_index <= slot_count
-    terminates by slot_count - slot_index {
-    match slot_index == slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: u64 = match slot_index == slot_count {
         true -> slot_count,
         false ->
             match !slots[slot_index].is_open {
                 true -> slot_index,
                 false -> find_closed_cmdline_slot_loop(slots, slot_index + 1u64, slot_count)
             }
-    }
+    };
+    outcome
 }
 
 public machine linux_cmdline_open_slot(
     slots: @mutable [ModeledCmdlineSlot],
     slot_count: u64
 ) -> CmdlineOpenResult {
-    match slot_count > slots.length || slot_count > MAXIMUM_LINUX_CMDLINE_OPEN_FILES {
+    let outcome: CmdlineOpenResult = match slot_count > slots.length || slot_count > MAXIMUM_LINUX_CMDLINE_OPEN_FILES {
         true -> CmdlineOpenResult { succeeded: false, file_descriptor: -1i64 },
         false -> {
             let found_index: u64 = find_closed_cmdline_slot_loop(slots, 0u64, slot_count);
@@ -358,7 +371,8 @@ public machine linux_cmdline_open_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine linux_cmdline_read_slice(
@@ -368,7 +382,7 @@ public machine linux_cmdline_read_slice(
     payload_length: u64,
     requested_bytes: u64
 ) -> CmdlineReadResult {
-    match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
+    let outcome: CmdlineReadResult = match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
         true -> CmdlineReadResult { is_valid: false, start_offset: 0u64, bytes_read: 0u64 },
         false -> {
             let slot_index: u64 = (file_descriptor - FIRST_LINUX_CMDLINE_FD) as u64;
@@ -399,7 +413,8 @@ public machine linux_cmdline_read_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Hosted C-library process-identity admission (`msvcrt.dll::_getpid` on Windows,
@@ -431,22 +446,24 @@ machine proc_bytes_eq_loop(
 ) -> bool8
     requires left.length == right.length
     requires index <= left.length
-    terminates by left.length - index {
-    match index >= left.length {
+    terminates by left.length - index
+{
+    let outcome: bool8 = match index >= left.length {
         true -> true,
         false ->
             match left[index] == right[index] {
                 true -> proc_bytes_eq_loop(left, right, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine proc_bytes_eq(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         false -> false,
         true -> proc_bytes_eq_loop(left, right, 0u64)
     }
@@ -469,7 +486,7 @@ public machine admit_hosted_process_identity_import(
         && proc_bytes_eq(library_or_install_name, "msvcrt.dll") && proc_bytes_eq(symbol_or_export, "_getpid");
     let macos_match: bool8 = (target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64) && locator_kind == HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL
         && proc_bytes_eq(library_or_install_name, "/usr/lib/libSystem.B.dylib") && proc_bytes_eq(symbol_or_export, "_getpid");
-    match !windows_match && !macos_match {
+    let outcome: u8 = match !windows_match && !macos_match {
         true -> HOSTED_PID_NOT_MATCHED,
         false ->
             match contained_execution {
@@ -487,7 +504,8 @@ public machine admit_hosted_process_identity_import(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public const HOST_PROC_TARGET_LINUX_X64: u8 = 5u8;
@@ -566,15 +584,17 @@ machine proc_bytes_contains_at_loop(
     requires start <= haystack.length
     requires needle.length <= haystack.length - start
     requires offset <= needle.length
-    terminates by needle.length - offset {
-    match offset >= needle.length {
+    terminates by needle.length - offset
+{
+    let outcome: bool8 = match offset >= needle.length {
         true -> true,
         false ->
             match haystack[start + offset] == needle[offset] {
                 true -> proc_bytes_contains_at_loop(haystack, needle, start, offset + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine proc_bytes_contains_loop(
@@ -586,29 +606,32 @@ machine proc_bytes_contains_loop(
     requires needle.length <= haystack.length
     requires max_start == haystack.length - needle.length
     requires start <= max_start
-    terminates by max_start - start {
-    match proc_bytes_contains_at_loop(haystack, needle, start, 0u64) {
+    terminates by max_start - start
+{
+    let outcome: bool8 = match proc_bytes_contains_at_loop(haystack, needle, start, 0u64) {
         true -> true,
         false ->
             match start < max_start {
                 true -> proc_bytes_contains_loop(haystack, needle, start + 1u64, max_start),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine proc_bytes_contains(
     haystack: @[u8],
     needle: @[u8]
 ) -> bool8 {
-    match needle.length == 0u64 {
+    let outcome: bool8 = match needle.length == 0u64 {
         true -> true,
         false ->
             match needle.length > haystack.length {
                 true -> false,
                 false -> proc_bytes_contains_loop(haystack, needle, 0u64, haystack.length - needle.length)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxProcessIdentityOperation::from_syscall` in `process.rs`.
@@ -616,7 +639,8 @@ public machine select_linux_process_identity_syscall(
     target_profile: u8,
     syscall_number: i64
 ) -> u8 {
-    match (target_profile == HOST_PROC_TARGET_LINUX_X64 && syscall_number == 39i64) || (target_profile == HOST_PROC_TARGET_LINUX_ARM64 && syscall_number == 172i64) {
+    let outcome: u8 = match (target_profile == HOST_PROC_TARGET_LINUX_X64 && syscall_number == 39i64) || (target_profile == HOST_PROC_TARGET_LINUX_ARM64
+            && syscall_number == 172i64) {
         true -> LINUX_PID_OP_GETPID,
         false ->
             match (target_profile == HOST_PROC_TARGET_LINUX_X64 && syscall_number == 121i64) || (target_profile == HOST_PROC_TARGET_LINUX_ARM64
@@ -624,7 +648,8 @@ public machine select_linux_process_identity_syscall(
                 true -> LINUX_PID_OP_GETPGID,
                 false -> LINUX_PID_OP_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxProcessIdentityImport::admit` in `process.rs`.
@@ -639,7 +664,7 @@ public machine admit_linux_process_identity_import(
     host_supplies_target: bool8
 ) -> ProcessAdmitResult {
     let op_entry: u8 = select_linux_process_identity_syscall(target_profile, syscall_number);
-    match op_entry == LINUX_PID_OP_NONE {
+    let outcome: ProcessAdmitResult = match op_entry == LINUX_PID_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_PID_OP_NONE,
@@ -666,7 +691,8 @@ public machine admit_linux_process_identity_import(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `WindowsCommandLineOperation::from_binding` in `process.rs`.
@@ -677,7 +703,7 @@ public machine select_windows_cmdline_operation(
     export_name: @[u8]
 ) -> u8 {
     let is_win: bool8 = target_profile == HOST_PROC_TARGET_WINDOWS_X64 || target_profile == HOST_PROC_TARGET_WINDOWS_ARM64;
-    match !is_win || locator_kind != HOST_PROC_LOCATOR_PE_BY_NAME || !proc_bytes_eq(library_name, "kernel32.dll") {
+    let outcome: u8 = match !is_win || locator_kind != HOST_PROC_LOCATOR_PE_BY_NAME || !proc_bytes_eq(library_name, "kernel32.dll") {
         true -> WIN_CMDLINE_OP_NONE,
         false ->
             match proc_bytes_eq(export_name, "GetCommandLineA") {
@@ -696,13 +722,14 @@ public machine select_windows_cmdline_operation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine windows_cmdline_base_address(
     is_wide: bool8
 ) -> u64 {
-    match is_wide {
+    transition is_wide {
         true -> WIN_CMDLINE_BASE_WIDE,
         false -> WIN_CMDLINE_BASE_NARROW
     }
@@ -711,7 +738,7 @@ public machine windows_cmdline_base_address(
 public machine windows_cmdline_unit_bytes(
     is_wide: bool8
 ) -> u64 {
-    match is_wide {
+    transition is_wide {
         true -> 2u64,
         false -> 1u64
     }
@@ -733,7 +760,7 @@ public machine admit_windows_cmdline_import(
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op_entry: u8 = select_windows_cmdline_operation(target_profile, locator_kind, library_name, export_name);
-    match op_entry == WIN_CMDLINE_OP_NONE {
+    let outcome: ProcessAdmitResult = match op_entry == WIN_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: WIN_CMDLINE_OP_NONE,
@@ -761,7 +788,8 @@ public machine admit_windows_cmdline_import(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_utf16_unit_le(
@@ -769,7 +797,8 @@ machine encode_utf16_unit_le(
     out_buf: @mutable [u8],
     out_pos: u64
 )
-    requires out_buf.length >= 2u64 && out_pos <= out_buf.length - 2u64 {
+    requires out_buf.length >= 2u64 && out_pos <= out_buf.length - 2u64
+{
     out_buf[out_pos] = (unit & 255u16) as u8;
     out_buf[out_pos + 1u64] = ((unit >> 8u16) & 255u16) as u8;
 }
@@ -784,8 +813,9 @@ machine encode_utf8_to_utf16le_loop(
 ) -> CmdlineEncodeResult
     requires index <= utf8.length
     requires out_pos <= out_buf.length
-    terminates by utf8.length - index {
-    match index >= utf8.length {
+    terminates by utf8.length - index
+{
+    let outcome: CmdlineEncodeResult = match index >= utf8.length {
         true -> CmdlineEncodeResult {
                 status: CMDLINE_ENCODE_OK,
                 bytes_written: out_pos,
@@ -999,7 +1029,8 @@ machine encode_utf8_to_utf16le_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `CommandLineEncoding::Wide.encode` (including surrogate pairs and 32,767 UTF-16 limit).
@@ -1028,7 +1059,7 @@ public machine select_linux_cmdline_operation(
         declaration_identity,
         "LinuxArm64CommandLineIo::"
     );
-    match !is_cmdline_trait {
+    let outcome: u8 = match !is_cmdline_trait {
         true -> LINUX_CMDLINE_OP_NONE,
         false ->
             match (target_profile == HOST_PROC_TARGET_LINUX_X64 && syscall_number == 257i64) || (target_profile == HOST_PROC_TARGET_LINUX_ARM64
@@ -1046,7 +1077,8 @@ public machine select_linux_cmdline_operation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxCommandLineImport::admit` in `process.rs`.
@@ -1065,7 +1097,7 @@ public machine admit_linux_cmdline_import(
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op_entry: u8 = select_linux_cmdline_operation(declaration_identity, target_profile, syscall_number);
-    match op_entry == LINUX_CMDLINE_OP_NONE {
+    let outcome: ProcessAdmitResult = match op_entry == LINUX_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: LINUX_CMDLINE_OP_NONE,
@@ -1102,7 +1134,8 @@ public machine admit_linux_cmdline_import(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxArgumentFiles::close`: returns 0 on success or -9 (-EBADF).
@@ -1111,7 +1144,7 @@ public machine linux_cmdline_close_slot(
     slot_count: u64,
     file_descriptor: i64
 ) -> i32 {
-    match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
+    let outcome: i32 = match slot_count > slots.length || file_descriptor < FIRST_LINUX_CMDLINE_FD {
         true -> -9i32,
         false -> {
             let slot_index: u64 = (file_descriptor - FIRST_LINUX_CMDLINE_FD) as u64;
@@ -1127,7 +1160,8 @@ public machine linux_cmdline_close_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_nul_byte_loop(
@@ -1136,15 +1170,17 @@ machine find_nul_byte_loop(
 ) -> u64
     requires index <= bytes.length
     ensures result <= bytes.length
-    terminates by bytes.length - index {
-    match index >= bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: u64 = match index >= bytes.length {
         true -> bytes.length,
         false ->
             match bytes[index] == 0u8 {
                 true -> index,
                 false -> find_nul_byte_loop(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LinuxCommandLineImport::handle_effect` `OpenAt` path check.
@@ -1154,7 +1190,7 @@ public machine validate_linux_cmdline_openat_request(
     mode: i64,
     path_bytes: @[u8]
 ) -> bool8 {
-    match dirfd != -100i64 || flags != 0i64 || mode != 0i64 {
+    let outcome: bool8 = match dirfd != -100i64 || flags != 0i64 || mode != 0i64 {
         true -> false,
         false -> {
             let nul_pos: u64 = find_nul_byte_loop(path_bytes, 0u64);
@@ -1163,7 +1199,8 @@ public machine validate_linux_cmdline_openat_request(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `MacosCommandLineOperation::from_binding` in `process.rs`.
@@ -1176,7 +1213,10 @@ public machine select_macos_cmdline_operation(
 ) -> u8 {
     let is_macos: bool8 = target_profile == HOST_PROC_TARGET_MACOS_ARM64 || target_profile == HOST_PROC_TARGET_MACOS_X64;
     let trait_ok: bool8 = proc_bytes_contains(declaration_identity, "MacosArm64CommandLineIo::");
-    match !trait_ok || !is_macos || locator_kind != HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL || !proc_bytes_eq(install_name, "/usr/lib/libSystem.B.dylib") {
+    let outcome: u8 = match !trait_ok || !is_macos || locator_kind != HOST_PROC_LOCATOR_MACHO_DYLIB_SYMBOL || !proc_bytes_eq(
+            install_name,
+            "/usr/lib/libSystem.B.dylib"
+        ) {
         true -> MACOS_CMDLINE_OP_NONE,
         false ->
             match proc_bytes_eq(symbol, "_getpid") {
@@ -1187,7 +1227,8 @@ public machine select_macos_cmdline_operation(
                         false -> MACOS_CMDLINE_OP_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `MacosCommandLineImport::admit` in `process.rs`.
@@ -1205,7 +1246,7 @@ public machine admit_macos_cmdline_import(
     exact_foreign_call_valid: bool8
 ) -> ProcessAdmitResult {
     let op_entry: u8 = select_macos_cmdline_operation(declaration_identity, target_profile, locator_kind, install_name, symbol);
-    match op_entry == MACOS_CMDLINE_OP_NONE {
+    let outcome: ProcessAdmitResult = match op_entry == MACOS_CMDLINE_OP_NONE {
         true -> ProcessAdmitResult {
                 status: PROC_ADMIT_UNMATCHED,
                 operation: MACOS_CMDLINE_OP_NONE,
@@ -1234,7 +1275,8 @@ public machine admit_macos_cmdline_import(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes_into_loop(
@@ -1245,14 +1287,15 @@ machine copy_bytes_into_loop(
 )
     requires dst_start <= destination.length && source.length <= destination.length - dst_start
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     match index >= source.length {
         true -> {},
         false -> {
             destination[dst_start + index] = source[index];
             copy_bytes_into_loop(source, destination, dst_start, index + 1u64)
         }
-    }
+    };
 }
 
 // Mirrors `format_linux_proc_cmdline` argv[0] prefix (`"omega-program\0"`).
@@ -1260,14 +1303,15 @@ public machine format_linux_proc_cmdline_header(
     out_buf: @mutable [u8]
 ) -> CmdlineEncodeResult {
     let argv0: @[u8] = "omega-program";
-    match out_buf.length < 14u64 {
+    let outcome: CmdlineEncodeResult = match out_buf.length < 14u64 {
         true -> CmdlineEncodeResult { status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL, .. },
         false -> {
             copy_bytes_into_loop(argv0, out_buf, 0u64, 0u64);
             out_buf[13u64] = 0u8;
             CmdlineEncodeResult { status: CMDLINE_ENCODE_OK, bytes_written: 14u64, .. }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `format_macos_procargs2` header (`argc: u32 LE` + `"omega-program\0omega-program\0"`).
@@ -1276,7 +1320,7 @@ public machine format_macos_procargs2_header(
     out_buf: @mutable [u8]
 ) -> CmdlineEncodeResult {
     let argv0: @[u8] = "omega-program";
-    match out_buf.length < 32u64 {
+    let outcome: CmdlineEncodeResult = match out_buf.length < 32u64 {
         true -> CmdlineEncodeResult { status: CMDLINE_ENCODE_ERR_BUFFER_TOO_SMALL, .. },
         false -> {
             let argc_u32: u32 = match guest_arg_count >= 4294967294u64 {
@@ -1293,21 +1337,24 @@ public machine format_macos_procargs2_header(
             out_buf[31u64] = 0u8;
             CmdlineEncodeResult { status: CMDLINE_ENCODE_OK, bytes_written: 32u64, .. }
         }
-    }
+    };
+    outcome
 }
 
 machine read_le_u32_at(
     bytes: @[u8],
     offset: u64
 ) -> u32
-    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
+    requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
+{
     (bytes[offset] as u32) | ((bytes[offset + 1u64] as u32) << 8u32) | ((bytes[offset + 2u64] as u32) << 16u32) | ((bytes[offset + 3u64] as u32) << 24u32)
 }
 
 machine read_le_u64_8(
     bytes: @[u8]
 ) -> u64
-    requires bytes.length >= 8u64 {
+    requires bytes.length >= 8u64
+{
     (bytes[0u64] as u64) | ((bytes[1u64] as u64) << 8u64) | ((bytes[2u64] as u64) << 16u64) | ((bytes[3u64] as u64) << 24u64) | ((bytes[4u64] as u64) << 32u64) | ((bytes[5u64] as u64) << 40u64) | ((bytes[6u64] as u64) << 48u64) | ((bytes[7u64] as u64) << 56u64)
 }
 
@@ -1315,7 +1362,8 @@ machine write_le_u64_8(
     value: u64,
     out_bytes: @mutable [u8]
 )
-    requires out_bytes.length >= 8u64 {
+    requires out_bytes.length >= 8u64
+{
     out_bytes[0u64] = (value & 255u64) as u8;
     out_bytes[1u64] = ((value >> 8u64) & 255u64) as u8;
     out_bytes[2u64] = ((value >> 16u64) & 255u64) as u8;
@@ -1337,8 +1385,9 @@ public machine evaluate_macos_procargs2_sysctl(
     payload_len: u64
 ) -> MacosSysctlCopyResult
     requires mib_bytes.length >= 12u64
-    requires oldlenp_bytes.length >= 8u64 {
-    match namelen != 3u64 || newp != 0u64 || newlen != 0u64 {
+    requires oldlenp_bytes.length >= 8u64
+{
+    let outcome: MacosSysctlCopyResult = match namelen != 3u64 || newp != 0u64 || newlen != 0u64 {
         true -> MacosSysctlCopyResult { status_code: -1i32, write_len: 0u64 },
         false -> {
             let m0: u32 = read_le_u32_at(mib_bytes, 0u64);
@@ -1361,7 +1410,8 @@ public machine evaluate_macos_procargs2_sysctl(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Descriptor I/O contract admission, containment, and routing (mirrors `io/descriptor_io.rs`).
@@ -1413,7 +1463,7 @@ public machine admit_descriptor_io_contract(
 ) -> DescriptorIoAdmitResult {
     let valid_abi: bool8 = input.abi == DESCRIPTOR_ABI_WINDOWS_CRT || input.abi == DESCRIPTOR_ABI_DARWIN_LIBSYSTEM || input.abi == DESCRIPTOR_ABI_LINUX_KERNEL
         || input.abi == DESCRIPTOR_ABI_LINUX_LIBC;
-    match !valid_abi || (input.operation != DESCRIPTOR_OP_READ && input.operation != DESCRIPTOR_OP_WRITE) {
+    let outcome: DescriptorIoAdmitResult = match !valid_abi || (input.operation != DESCRIPTOR_OP_READ && input.operation != DESCRIPTOR_OP_WRITE) {
         true -> DescriptorIoAdmitResult { status: DESCRIPTOR_ADMIT_UNMATCHED, .. },
         false -> {
             let word_bits: u16 = match input.abi == DESCRIPTOR_ABI_WINDOWS_CRT {
@@ -1466,7 +1516,8 @@ public machine admit_descriptor_io_contract(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `DescriptorIoImport::serves_contained_execution` in `descriptor_io.rs`.
@@ -1487,7 +1538,7 @@ public machine route_descriptor_io_operation(
     has_linux_filesystem: bool8,
     filesystem_models_standard: bool8
 ) -> u8 {
-    match operation == DESCRIPTOR_OP_WRITE {
+    let outcome: u8 = match operation == DESCRIPTOR_OP_WRITE {
         true ->
             match abi == DESCRIPTOR_ABI_WINDOWS_CRT && descriptor != 1i64 && descriptor != 2i64 {
                 true -> DESCRIPTOR_ROUTE_WIN_CRT_MINUS_ONE,
@@ -1513,5 +1564,6 @@ public machine route_descriptor_io_operation(
                     }
             }
         }
-    }
+    };
+    outcome
 }

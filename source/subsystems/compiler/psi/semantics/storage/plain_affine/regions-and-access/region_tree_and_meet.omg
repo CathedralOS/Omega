@@ -78,16 +78,18 @@ machine find_child_slice_loop(
     requires byte_length <= children.length
     requires index <= byte_length
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> byte_length,
         false -> {
-            transition (children[index].segment == seg) {
+            match (children[index].segment == seg) {
                 true -> index,
                 false -> find_child_slice_loop(children, byte_length, seg, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned slice variant of `region_available_child` with no fixed child cap.
@@ -97,16 +99,17 @@ public machine region_available_child_slice(
     children: @[ChildSlot],
     seg: u64
 ) -> bool8 {
-    transition (handle.child_len > children.length) {
+    let outcome: bool8 = match (handle.child_len > children.length) {
         true -> false,
         false -> {
             let position: u64 = find_child_slice_loop(children, handle.child_len, seg, 0u64);
-            transition (position < handle.child_len) {
+            match (position < handle.child_len) {
                 true -> children[position].available,
                 false -> handle.base
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_unavail_children_slice_loop(
@@ -119,16 +122,18 @@ machine count_unavail_children_slice_loop(
     requires index <= byte_length
     requires accumulator <= index
     ensures result <= byte_length
-    terminates by byte_length - index {
-    transition (index >= byte_length) {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match (index >= byte_length) {
         true -> accumulator,
         false -> {
-            transition (children[index].available) {
+            match (children[index].available) {
                 true -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator),
                 false -> count_unavail_children_slice_loop(children, byte_length, index + 1u64, accumulator + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refresh_region_header(
@@ -136,10 +141,11 @@ machine refresh_region_header(
     children: @[ChildSlot]
 )
     requires handle.child_len <= children.length
-    ensures handle.child_len <= children.length {
+    ensures handle.child_len <= children.length
+{
     let unavail: u64 = count_unavail_children_slice_loop(children, handle.child_len, 0u64, 0u64);
     let promotes: bool8 = handle.mode == 1u64 && handle.base && unavail == 0u64;
-    transition (promotes) {
+    match (promotes) {
         true -> {
             handle.mode = 0u64;
             handle.whole = true;
@@ -149,7 +155,7 @@ machine refresh_region_header(
             handle.whole = handle.mode == 0u64 && handle.base && unavail == 0u64;
             handle.unavailable_children = unavail;
         }
-    }
+    };
 }
 
 machine shift_children_left_slice_loop(
@@ -159,14 +165,15 @@ machine shift_children_left_slice_loop(
 )
     requires byte_length <= children.length
     requires position <= byte_length
-    terminates by byte_length - position {
-    transition (byte_length <= 1u64 || position >= byte_length - 1u64) {
+    terminates by byte_length - position
+{
+    match (byte_length <= 1u64 || position >= byte_length - 1u64) {
         true -> {},
         false -> {
             children[position] = children[position + 1u64];
             shift_children_left_slice_loop(children, byte_length, position + 1u64)
         }
-    }
+    };
 }
 
 /// Caller-owned slice variant of `region_set_child` with no fixed child cap.
@@ -178,14 +185,15 @@ public machine region_set_child_slice(
     seg: u64,
     available: bool8
 ) -> u64
-    ensures handle.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN {
-    transition (handle.child_len > children.length) {
+    ensures handle.child_len <= children.length || result == REGION_ERR_CORRUPT_LEN
+{
+    let outcome: u64 = match (handle.child_len > children.length) {
         true -> REGION_ERR_CORRUPT_LEN,
         false -> {
             let position: u64 = find_child_slice_loop(@children[..], handle.child_len, seg, 0u64);
-            transition (position < handle.child_len) {
+            match (position < handle.child_len) {
                 true -> {
-                    transition (available == handle.base) {
+                    match (available == handle.base) {
                         true -> {
                             shift_children_left_slice_loop(children, handle.child_len, position);
                             handle.child_len = handle.child_len - 1u64;
@@ -200,10 +208,10 @@ public machine region_set_child_slice(
                     }
                 },
                 false -> {
-                    transition (available == handle.base) {
+                    match (available == handle.base) {
                         true -> REGION_OK,
                         false -> {
-                            transition (handle.child_len >= children.length) {
+                            match (handle.child_len >= children.length) {
                                 true -> REGION_ERR_CAPACITY,
                                 false -> {
                                     children[handle.child_len] = ChildSlot { segment: seg, available: available };
@@ -217,7 +225,8 @@ public machine region_set_child_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned header variant of `region_partition_root`, lifting the 1000-partition cap
@@ -225,13 +234,13 @@ public machine region_set_child_slice(
 public machine region_partition_root_slice(
     handle: @mutable RegionHeader
 ) -> u64 {
-    transition (handle.mode == 2u64) {
+    let outcome: u64 = match (handle.mode == 2u64) {
         true -> {
             handle.whole = false;
             REGION_OK
         },
         false -> {
-            transition (handle.partition_count < 18446744073709551615u64) {
+            match (handle.partition_count < 18446744073709551615u64) {
                 true -> {
                     handle.mode = 2u64;
                     handle.partition_count = handle.partition_count + 1u64;
@@ -241,7 +250,8 @@ public machine region_partition_root_slice(
                 false -> REGION_ERR_PARTITION_OVERFLOW
             }
         }
-    }
+    };
+    outcome
 }
 
 machine apply_other_vacancies_slice_loop(
@@ -255,23 +265,25 @@ machine apply_other_vacancies_slice_loop(
     requires other_len <= other_children.length
     requires index <= other_len
     ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
-    terminates by other_len - index {
-    transition (index >= other_len) {
+    terminates by other_len - index
+{
+    let outcome: u64 = match (index >= other_len) {
         true -> REGION_OK,
         false -> {
             let count: ChildSlot = other_children[index];
-            transition (count.available) {
+            match (count.available) {
                 true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
                 false -> {
                     let status: u64 = region_set_child_slice(mine_h, mine_children, count.segment, false);
-                    transition (status == REGION_OK && mine_h.child_len <= mine_children.length) {
+                    match (status == REGION_OK && mine_h.child_len <= mine_children.length) {
                         true -> apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_len, index + 1u64),
                         false -> status
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Caller-owned slice variant of `region_intersection` with no fixed child cap.
@@ -283,16 +295,17 @@ public machine region_intersection_slice(
     other_h: RegionHeader,
     other_children: @[ChildSlot]
 ) -> u64
-    ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN {
-    transition (mine_h.child_len > mine_children.length || other_h.child_len > other_children.length) {
+    ensures mine_h.child_len <= mine_children.length || result == REGION_ERR_CORRUPT_LEN
+{
+    let outcome: u64 = match (mine_h.child_len > mine_children.length || other_h.child_len > other_children.length) {
         true -> REGION_ERR_CORRUPT_LEN,
         false -> {
-            transition (other_h.whole) {
+            match (other_h.whole) {
                 true -> REGION_OK,
                 false -> {
-                    transition (!other_h.base) {
+                    match (!other_h.base) {
                         true -> {
-                            transition (other_h.mode == 1u64) {
+                            match (other_h.mode == 1u64) {
                                 true -> {
                                     mine_h.mode = 1u64;
                                     mine_h.base = false;
@@ -314,10 +327,10 @@ public machine region_intersection_slice(
                         },
                         false -> {
                             let status: u64 = apply_other_vacancies_slice_loop(mine_h, mine_children, other_children, other_h.child_len, 0u64);
-                            transition (status != REGION_OK) {
+                            match (status != REGION_OK) {
                                 true -> status,
                                 false -> {
-                                    transition (other_h.mode == 1u64 && (!mine_h.whole)) {
+                                    match (other_h.mode == 1u64 && (!mine_h.whole)) {
                                         true -> {
                                             mine_h.mode = 1u64;
                                             mine_h.whole = false;
@@ -332,7 +345,8 @@ public machine region_intersection_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors zero-second-Vec active-place order comparison in `State::meet`.
@@ -346,23 +360,25 @@ machine check_other_active_matches_loop(
     requires o_idx <= other_active.length
     requires other_active.length == other_live_flags.length
     requires m_idx <= kept_mine.length
-    terminates by other_active.length - o_idx {
-    transition (o_idx >= other_active.length) {
+    terminates by other_active.length - o_idx
+{
+    let outcome: bool8 = match (o_idx >= other_active.length) {
         true -> {
             m_idx == kept_mine.length
         },
         false -> {
-            transition (other_live_flags[o_idx]) {
+            match (other_live_flags[o_idx]) {
                 false -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx),
                 true -> {
-                    transition (m_idx < kept_mine.length && kept_mine[m_idx] == other_active[o_idx]) {
+                    match (m_idx < kept_mine.length && kept_mine[m_idx] == other_active[o_idx]) {
                         true -> check_other_active_matches_loop(kept_mine, other_active, other_live_flags, o_idx + 1u64, m_idx + 1u64),
                         false -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine active_orders_agree(

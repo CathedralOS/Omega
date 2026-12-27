@@ -9,8 +9,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -25,7 +26,8 @@ machine put_u32(
 ) -> u64
     requires buffer.length >= 4u64 && cursor <= buffer.length - 4u64
     reaches none
-    ensures result == cursor + 4u64 && result <= buffer.length {
+    ensures result == cursor + 4u64 && result <= buffer.length
+{
     buffer[cursor] = (field_value & 255u32) as u8;
     buffer[cursor + 1u64] = ((field_value >> 8u32) & 255u32) as u8;
     buffer[cursor + 2u64] = ((field_value >> 16u32) & 255u32) as u8;
@@ -38,7 +40,8 @@ machine poke_u32(
     offset: u64,
     field_value: u32
 )
-    reaches none {
+    reaches none
+{
     match buffer.length >= 4u64 && offset <= buffer.length - 4u64 {
         true -> {
             buffer[offset] = (field_value & 255u32) as u8;
@@ -47,7 +50,7 @@ machine poke_u32(
             buffer[offset + 3u64] = ((field_value >> 24u32) & 255u32) as u8;
         },
         _ -> {}
-    }
+    };
 }
 
 machine put_zeroes(
@@ -58,14 +61,16 @@ machine put_zeroes(
     requires byte_count <= buffer.length && cursor <= buffer.length - byte_count
     reaches none
     terminates by byte_count
-    ensures result <= buffer.length {
-    transition byte_count > 0u64 {
+    ensures result <= buffer.length
+{
+    let outcome: u64 = match byte_count > 0u64 {
         true -> {
             buffer[cursor] = 0u8;
             put_zeroes(buffer, cursor + 1u64, byte_count - 1u64)
         },
         _ -> cursor
-    }
+    };
+    outcome
 }
 
 machine put_ocreq_header(
@@ -75,7 +80,8 @@ machine put_ocreq_header(
 ) -> u64
     requires buffer.length >= 16u64
     reaches none
-    ensures result == 16u64 {
+    ensures result == 16u64
+{
     buffer[0u64] = 79u8;
     buffer[1u64] = 67u8;
     buffer[2u64] = 82u8;
@@ -95,7 +101,8 @@ machine build_minimal_gitlab_request(
 ) -> u64
     requires buffer.length >= 320u64
     reaches none
-    ensures result >= 64u64 && result <= 300u64 {
+    ensures result >= 64u64 && result <= 300u64
+{
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
     // packages count = 1
     let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
@@ -144,7 +151,8 @@ machine build_minimal_gitlab_request(
 }
 
 machine test_tables_and_arithmetic()
-    crashes? Trap {
+    crashes? Trap
+{
     // Scalar-resource table: codes 1..38 + boundaries 0 and 39.
     require_true(|request|::scalar_resource_space(0u32) == |request|::SPACE_UNASSIGNED);
     require_true(|request|::scalar_resource_default_limit(0u32) == 0u64);
@@ -212,7 +220,8 @@ machine test_tables_and_arithmetic()
 }
 
 machine test_ocout_encoding()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable frame: [u8; 48];
 
     // Complete-only publication: tag 0 never encodes an OCOUT frame.
@@ -267,7 +276,8 @@ machine test_ocout_encoding()
 }
 
 machine test_ocreq_structure_and_vectors()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 320];
     let total_length: u64 = build_minimal_gitlab_request(@mutable buffer[..]);
 
@@ -389,19 +399,22 @@ machine test_ocreq_structure_and_vectors()
 
 public machine run_tables_and_arithmetic()
     satisfies StandaloneRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_tables_and_arithmetic();
 }
 
 public machine run_ocout_encoding()
     satisfies StandaloneRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_ocout_encoding();
 }
 
 public machine run_ocreq_structure_and_vectors()
     satisfies StandaloneRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_ocreq_structure_and_vectors();
 }
 
@@ -414,7 +427,8 @@ machine build_rich_request(
 ) -> u64
     requires buffer.length >= 320u64
     reaches none
-    ensures result >= 64u64 && result <= 300u64 {
+    ensures result >= 64u64 && result <= 300u64
+{
     let subject_start: u64 = put_ocreq_header(buffer, 0u32, 0u32);
     let after_pkg_count: u64 = put_u32(buffer, subject_start, 1u32);
     let after_owner: u64 = put_u32(buffer, after_pkg_count, |request|::OWNER_NAMED);
@@ -525,7 +539,8 @@ machine check_snapshot_edge(
     scope: u32
 )
     requires bytes.length >= 20u64 && bytes.length <= 320u64 && payload_width <= 8u64
-    crashes? Trap {
+    crashes? Trap
+{
     let tables: |request|::RequestStructureResult = |request|::check_ocreq_structure(bytes);
     require_true(tables.complete && tables.packages_start == 20u64 && tables.packages_end >= tables.packages_start && tables.packages_end <= bytes.length);
     let owner: |request|::PackageHeader = |request|::read_package_header(bytes, tables.packages_start, tables.packages_end);
@@ -536,7 +551,7 @@ machine check_snapshot_edge(
     require_true(row.payload_start == row.next);
     require_true(row.next == tables.packages_end && tables.edges_start == row.next + 4u64);
     let start: u64 = tables.edges_start;
-    transition start <= tables.edges_end && tables.edges_end <= bytes.length {
+    match start <= tables.edges_end && tables.edges_end <= bytes.length {
         false -> {
             crash Trap;
         },
@@ -545,12 +560,13 @@ machine check_snapshot_edge(
             require_true(edge.complete && edge.scope == scope);
             require_true(edge.alias_start == edge.alias_end && edge.next == start + 16u64 && edge.next == tables.edges_end);
         }
-    }
+    };
 }
 
 public machine run_lineage_snapshot_edge_vectors()
     satisfies StandaloneRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 320];
 
     // Anonymous owners omit the identity. The default source revision
@@ -662,7 +678,8 @@ public machine run_lineage_snapshot_edge_vectors()
 
 public machine run_subject_commitment()
     satisfies StandaloneRequestTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 320];
     let size: u64 = build_minimal_gitlab_request(@mutable bytes[..]);
     let rows: |request|::RequestStructureResult = |request|::check_ocreq_structure(@bytes[..size]);
@@ -670,38 +687,8 @@ public machine run_subject_commitment()
     // Independent tests/bootstrap/conformance/vectors.py digest of this
     // fixture's exact subject, including its empty resolution fields.
     let expected: [u8; 32] = [
-        26u8,
-        0u8,
-        54u8,
-        192u8,
-        58u8,
-        250u8,
-        166u8,
-        238u8,
-        97u8,
-        24u8,
-        106u8,
-        68u8,
-        143u8,
-        96u8,
-        155u8,
-        81u8,
-        148u8,
-        248u8,
-        116u8,
-        111u8,
-        21u8,
-        78u8,
-        19u8,
-        32u8,
-        227u8,
-        199u8,
-        54u8,
-        168u8,
-        18u8,
-        164u8,
-        181u8,
-        208u8
+        26u8, 0u8, 54u8, 192u8, 58u8, 250u8, 166u8, 238u8, 97u8, 24u8, 106u8, 68u8, 143u8, 96u8, 155u8, 81u8, 148u8, 248u8, 116u8, 111u8, 21u8, 78u8, 19u8,
+        32u8, 227u8, 199u8, 54u8, 168u8, 18u8, 164u8, 181u8, 208u8
     ];
     install_digest(@mutable bytes[size - 32..size], @expected[..], 0);
     require_true(|request|::check_commitment(@bytes[..size], rows) in |request|::Binding::Bound);
@@ -725,12 +712,13 @@ machine install_digest(
     index: u64
 )
     requires index <= digest.length && digest.length == bytes.length
-    terminates by digest.length - index {
-    transition index < digest.length && index < bytes.length {
+    terminates by digest.length - index
+{
+    match index < digest.length && index < bytes.length {
         true -> {
             bytes[index] = digest[index];
             install_digest(bytes, digest, index + 1)
         },
         false -> {}
-    }
+    };
 }

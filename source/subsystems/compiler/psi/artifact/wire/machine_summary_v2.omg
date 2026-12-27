@@ -48,7 +48,8 @@ public data MachineSummaryV2EmitResult [copy] {
 machine build_failed(
     status: u8
 ) -> MachineSummaryV2BuildResult
-    ensures result.machine_count == 0u64 {
+    ensures result.machine_count == 0u64
+{
     MachineSummaryV2BuildResult {
         status: status,
         machine_count: 0u64,
@@ -76,12 +77,13 @@ public machine build_machine_summary_v2_rows(
     out_rows: @mutable [|sec6|::MachineSummary],
     out_content_digests: @mutable [[u8; 32]]
 ) -> MachineSummaryV2BuildResult
-    ensures result.machine_count <= out_rows.length && result.machine_count <= out_content_digests.length {
-    transition inputs.length > out_rows.length || inputs.length > out_content_digests.length {
+    ensures result.machine_count <= out_rows.length && result.machine_count <= out_content_digests.length
+{
+    let outcome: MachineSummaryV2BuildResult = match inputs.length > out_rows.length || inputs.length > out_content_digests.length {
         true -> build_failed(|sec6|::SUMMARY_ERR_OUTPUT_TOO_SMALL),
         false -> {
             let status: u8 = populate_rows_loop(digest_enc, inputs, machine_wire_bytes, out_rows, out_content_digests, 0u64, 0u64);
-            transition status != |sec6|::SUMMARY_OK {
+            match status != |sec6|::SUMMARY_OK {
                 true -> build_failed(status),
                 false -> {
                     |de|::dde_init(digest_enc, @|sec6|::CONTENT_DIGEST_DOMAIN[..]);
@@ -96,7 +98,8 @@ public machine build_machine_summary_v2_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine populate_rows_loop(
         digest_enc: @mutable |de|::DomainDigestEncoder,
@@ -108,8 +111,9 @@ public machine build_machine_summary_v2_rows(
         prev_decl_id: u64
     ) -> u8
         requires inputs.length <= out_rows.length && inputs.length <= out_content_digests.length && entry_index <= inputs.length
-        terminates by inputs.length - entry_index {
-        transition entry_index < inputs.length {
+        terminates by inputs.length - entry_index
+    {
+        let outcome: u8 = match entry_index < inputs.length {
             false -> |sec6|::SUMMARY_OK,
             true -> {
                 let item: MachineSummaryV2Input = inputs[entry_index];
@@ -117,7 +121,7 @@ public machine build_machine_summary_v2_rows(
                 let header_len: u64 = item.header_len as u64;
                 let body_start: u64 = item.body_start as u64;
                 let body_len: u64 = item.body_len as u64;
-                transition {
+                match {
                     item.decl_id == 0u64 -> |sec6|::SUMMARY_ERR_ZERO_IDENTITY,
                     entry_index > 0u64 && item.decl_id <= prev_decl_id -> |sec6|::SUMMARY_ERR_NON_CANONICAL_ORDER,
                     header_start > machine_wire_bytes.length || header_len > machine_wire_bytes.length - header_start || body_start > machine_wire_bytes.length || body_len > machine_wire_bytes.length - body_start ->
@@ -145,7 +149,7 @@ public machine build_machine_summary_v2_rows(
                             frame_bytes: item.frame_bytes,
                             code_offset: item.code_offset
                         };
-                        transition !|sec6|::machine_summary_valid(row) {
+                        match !|sec6|::machine_summary_valid(row) {
                             true -> |sec6|::SUMMARY_ERR_INVALID_RECORD,
                             false -> {
                                 let content_digest: [u8; 32] = |sec6|::compute_machine_row_content_sha256(digest_enc, @machine_wire_bytes[body_start..body_end]);
@@ -157,7 +161,8 @@ public machine build_machine_summary_v2_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_content_digests_loop(
@@ -166,15 +171,16 @@ public machine build_machine_summary_v2_rows(
         entry_index: u64
     )
         requires entry_index <= digests.length
-        terminates by digests.length - entry_index {
-        transition entry_index < digests.length {
+        terminates by digests.length - entry_index
+    {
+        match entry_index < digests.length {
             true -> {
                 let depth: [u8; 32] = digests[entry_index];
                 |de|::dde_raw(digest_enc, @depth[..]);
                 hash_content_digests_loop(digest_enc, digests, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -190,7 +196,7 @@ public machine emit_machine_summaries_v2_slab(
     out_slab: @mutable [u8]
 ) -> MachineSummaryV2EmitResult {
     let built: MachineSummaryV2BuildResult = build_machine_summary_v2_rows(digest_enc, inputs, machine_wire_bytes, out_rows, out_content_digests);
-    transition built.status != |sec6|::SUMMARY_OK {
+    let outcome: MachineSummaryV2EmitResult = match built.status != |sec6|::SUMMARY_OK {
         true -> emit_failed(built.status),
         false -> {
             let encoded: |sec6|::AlignedMachineSummaryEncodeResult = |sec6|::encode_aligned_machine_summaries(
@@ -200,7 +206,7 @@ public machine emit_machine_summaries_v2_slab(
                 @out_rows[..built.machine_count],
                 out_slab
             );
-            transition encoded.status != |sec6|::SUMMARY_OK {
+            match encoded.status != |sec6|::SUMMARY_OK {
                 true -> emit_failed(encoded.status),
                 false ->
                     MachineSummaryV2EmitResult {
@@ -211,7 +217,8 @@ public machine emit_machine_summaries_v2_slab(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes and verifies an aligned `PSIALN\0\0` v2 slab via `omega_arena/flat_slab.omg`.

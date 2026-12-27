@@ -14,13 +14,13 @@ machine shift_difference(
     qr: i128
 ) -> Order {
     let any: Order = Order { less: true, equal: true, greater: true };
-    transition bl >= -DELTA_LIMIT && bl <= DELTA_LIMIT && br >= -DELTA_LIMIT && br <= DELTA_LIMIT && ql >= -DELTA_LIMIT && ql <= DELTA_LIMIT && qr >= -DELTA_LIMIT
+    let outcome: Order = match bl >= -DELTA_LIMIT && bl <= DELTA_LIMIT && br >= -DELTA_LIMIT && br <= DELTA_LIMIT && ql >= -DELTA_LIMIT && ql <= DELTA_LIMIT && qr >= -DELTA_LIMIT
             && qr <= DELTA_LIMIT {
         false -> any,
         true -> {
             let diff_branch: i128 = br - bl;
             let diff_query: i128 = qr - ql;
-            transition {
+            match {
                 diff_branch == diff_query -> edge,
                 diff_branch < diff_query ->
                     Order {
@@ -35,7 +35,8 @@ machine shift_difference(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -43,7 +44,7 @@ public machine main() -> u8 {
     let lt: Order = Order { less: true, equal: false, greater: false };
     let spaced: Order = shift_difference(gt, 0i128, 1i128, 0i128, 3i128);
     let adjacent: Order = shift_difference(lt, 0i128, 3i128, 0i128, 2i128);
-    match spaced.less && spaced.equal && spaced.greater && adjacent.less && adjacent.equal && !adjacent.greater {
+    transition spaced.less && spaced.equal && spaced.greater && adjacent.less && adjacent.equal && !adjacent.greater {
         true -> 42u8,
         false -> 1u8
     }

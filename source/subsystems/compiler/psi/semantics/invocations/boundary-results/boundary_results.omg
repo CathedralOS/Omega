@@ -103,8 +103,9 @@ machine family_path_covers_loop(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false ->
             match pat_start <= segs.length && offset < segs.length - pat_start && act_start <= segs.length && offset < segs.length - act_start {
@@ -121,7 +122,8 @@ machine family_path_covers_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine family_path_covers(
@@ -129,7 +131,7 @@ public machine family_path_covers(
     pattern: PathSliceRow,
     actual: PathSliceRow
 ) -> bool8 {
-    match pattern.len == actual.len {
+    transition pattern.len == actual.len {
         false -> false,
         true -> family_path_covers_loop(segs, pattern.start, actual.start, pattern.len, 0u64)
     }
@@ -143,8 +145,9 @@ machine count_covering_declared_loop(
     hits: u64
 ) -> u64
     requires index <= declared.length
-    terminates by declared.length - index {
-    match index == declared.length {
+    terminates by declared.length - index
+{
+    let outcome: u64 = match index == declared.length {
         true -> hits,
         false -> {
             let next_hits: u64 = match family_path_covers(segs, declared[index], leaf) {
@@ -157,7 +160,8 @@ machine count_covering_declared_loop(
             };
             count_covering_declared_loop(segs, declared, leaf, index + 1u64, next_hits)
         }
-    }
+    };
+    outcome
 }
 
 machine check_each_leaf_unique_loop(
@@ -167,15 +171,17 @@ machine check_each_leaf_unique_loop(
     index: u64
 ) -> bool8
     requires index <= leaves.length
-    terminates by leaves.length - index {
-    match index == leaves.length {
+    terminates by leaves.length - index
+{
+    let outcome: bool8 = match index == leaves.length {
         true -> true,
         false ->
             match count_covering_declared_loop(segs, declared, leaves[index], 0u64, 0u64) == 1u64 {
                 false -> false,
                 true -> check_each_leaf_unique_loop(segs, declared, leaves, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine any_leaf_covered_by_loop(
@@ -185,15 +191,17 @@ machine any_leaf_covered_by_loop(
     index: u64
 ) -> bool8
     requires index <= leaves.length
-    terminates by leaves.length - index {
-    match index == leaves.length {
+    terminates by leaves.length - index
+{
+    let outcome: bool8 = match index == leaves.length {
         true -> false,
         false ->
             match family_path_covers(segs, pattern, leaves[index]) {
                 true -> true,
                 false -> any_leaf_covered_by_loop(segs, pattern, leaves, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_each_declared_used_loop(
@@ -203,15 +211,17 @@ machine check_each_declared_used_loop(
     index: u64
 ) -> bool8
     requires index <= declared.length
-    terminates by declared.length - index {
-    match index == declared.length {
+    terminates by declared.length - index
+{
+    let outcome: bool8 = match index == declared.length {
         true -> true,
         false ->
             match any_leaf_covered_by_loop(segs, declared[index], leaves, 0u64) {
                 false -> false,
                 true -> check_each_declared_used_loop(segs, declared, leaves, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine check_declared_result_leaf_coverage(
@@ -221,7 +231,7 @@ public machine check_declared_result_leaf_coverage(
     has_family: bool8,
     expected_count: u64
 ) -> u64 {
-    match !has_family && leaves.length != expected_count {
+    let outcome: u64 = match !has_family && leaves.length != expected_count {
         true -> ERR_INCOMPLETE_FRONTIER,
         false ->
             match check_each_leaf_unique_loop(segs, declared, leaves, 0u64) {
@@ -232,7 +242,8 @@ public machine check_declared_result_leaf_coverage(
                         true -> ERR_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -254,7 +265,7 @@ public machine boundary_descriptor_access(
                     }
             }
     };
-    match declared == ACCESS_NONE {
+    let outcome: u64 = match declared == ACCESS_NONE {
         true -> ACCESS_NONE,
         false ->
             match inp.param_access == ACCESS_SHARED_BORROW {
@@ -265,7 +276,8 @@ public machine boundary_descriptor_access(
                         false -> ACCESS_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -280,8 +292,9 @@ machine has_dup_dest_before_loop(
     index: u64
 ) -> bool8
     requires index <= limit && limit <= outputs.length
-    terminates by limit - index {
-    match index == limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index == limit {
         true -> false,
         false -> {
             let offset: BoundaryRefOutputRow = outputs[index];
@@ -290,7 +303,8 @@ machine has_dup_dest_before_loop(
                 false -> has_dup_dest_before_loop(outputs, dest_param, path_hash, limit, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_dup_dep_before_loop(
@@ -301,8 +315,9 @@ machine has_dup_dep_before_loop(
     target: BoundaryDepRow
 ) -> bool8
     requires offset <= limit
-    terminates by limit - offset {
-    match offset == limit {
+    terminates by limit - offset
+{
+    let outcome: bool8 = match offset == limit {
         true -> false,
         false ->
             match start <= deps.length && offset < deps.length - start {
@@ -316,7 +331,8 @@ machine has_dup_dep_before_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_output_deps_loop(
@@ -327,8 +343,9 @@ machine check_output_deps_loop(
     offset: u64
 ) -> u64
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: u64 = match offset == byte_length {
         true -> ERR_OK,
         false ->
             match start <= deps.length && offset < deps.length - start {
@@ -368,7 +385,8 @@ machine check_output_deps_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_ref_outputs_loop(
@@ -378,8 +396,9 @@ machine check_ref_outputs_loop(
     index: u64
 ) -> u64
     requires index <= outputs.length
-    terminates by outputs.length - index {
-    match index == outputs.length {
+    terminates by outputs.length - index
+{
+    let outcome: u64 = match index == outputs.length {
         true -> ERR_OK,
         false -> {
             let offset: BoundaryRefOutputRow = outputs[index];
@@ -412,7 +431,8 @@ machine check_ref_outputs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_declared_reference_outputs(
@@ -422,7 +442,7 @@ public machine validate_declared_reference_outputs(
     outputs: @[BoundaryRefOutputRow],
     deps: @[BoundaryDepRow]
 ) -> u64 {
-    match is_lease_get_mut {
+    let outcome: u64 = match is_lease_get_mut {
         true ->
             match outputs.length == 0u64 {
                 true -> ERR_OK,
@@ -433,7 +453,8 @@ public machine validate_declared_reference_outputs(
                 false -> ERR_WRITABLE_COVERAGE,
                 true -> check_ref_outputs_loop(param_accesses, outputs, deps, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -446,8 +467,9 @@ machine check_lifetime_inputs_loop(
     index: u64
 ) -> u64
     requires index <= inputs.length
-    terminates by inputs.length - index {
-    match index == inputs.length {
+    terminates by inputs.length - index
+{
+    let outcome: u64 = match index == inputs.length {
         true -> ERR_OK,
         false -> {
             let inp: BoundaryDepRow = inputs[index];
@@ -478,7 +500,8 @@ machine check_lifetime_inputs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_result_lifetime_frontier(
@@ -490,7 +513,7 @@ public machine validate_result_lifetime_frontier(
     param_accesses: @[u64],
     inputs: @[BoundaryDepRow]
 ) -> u64 {
-    match has_result_regions {
+    let outcome: u64 = match has_result_regions {
         true -> ERR_JOINT_SPATIAL_LOGICAL,
         false ->
             match !has_declared_lifetimes {
@@ -509,21 +532,23 @@ public machine validate_result_lifetime_frontier(
                         false -> check_lifetime_inputs_loop(param_accesses, inputs, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine access_admits_referent(
     requested: u64,
     ceiling: u64
 ) -> bool8 {
-    match requested == ACCESS_SHARED_BORROW {
+    let outcome: bool8 = match requested == ACCESS_SHARED_BORROW {
         true -> ceiling == ACCESS_SHARED_BORROW || ceiling == ACCESS_MUTABLE_BORROW,
         false ->
             match requested == ACCESS_MUTABLE_BORROW {
                 true -> ceiling == ACCESS_MUTABLE_BORROW,
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine anchor_admits_origin_loop(
@@ -533,8 +558,9 @@ machine anchor_admits_origin_loop(
     index: u64
 ) -> bool8
     requires index <= anchors.length
-    terminates by anchors.length - index {
-    match index == anchors.length {
+    terminates by anchors.length - index
+{
+    let outcome: bool8 = match index == anchors.length {
         true -> false,
         false -> {
             let left: ProviderAnchorRow = anchors[index];
@@ -555,7 +581,8 @@ machine anchor_admits_origin_loop(
                 false -> anchor_admits_origin_loop(anchors, origin, output_access, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_provider_origins_loop(
@@ -565,15 +592,17 @@ machine check_provider_origins_loop(
     index: u64
 ) -> u64
     requires index <= origins.length
-    terminates by origins.length - index {
-    match index == origins.length {
+    terminates by origins.length - index
+{
+    let outcome: u64 = match index == origins.length {
         true -> ERR_OK,
         false ->
             match anchor_admits_origin_loop(anchors, origins[index], output_access, 0u64) {
                 false -> ERR_OUTPUT_EXCEEDS_ANCHORS,
                 true -> check_provider_origins_loop(anchors, origins, output_access, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_output_origins(
@@ -583,12 +612,13 @@ public machine validate_provider_output_origins(
     origins: @[ProviderOriginRow],
     output_access: u64
 ) -> u64 {
-    match keeps_its_input && preserves_storage {
+    let outcome: u64 = match keeps_its_input && preserves_storage {
         true -> ERR_OK,
         false ->
             match origins.length == 0u64 {
                 true -> ERR_OUTPUT_EXCEEDS_ANCHORS,
                 false -> check_provider_origins_loop(anchors, origins, output_access, 0u64)
             }
-    }
+    };
+    outcome
 }

@@ -66,8 +66,9 @@ machine encode_spec_branch(
     width_mode: u8,
     displacement: i64
 ) -> BranchFormResult
-    requires spec.condition_code < 16u8 {
-    transition {
+    requires spec.condition_code < 16u8
+{
+    let outcome: BranchFormResult = match {
         !canonical_model -> branch_error(BRANCH_ERR_NON_CANONICAL_MODEL),
         alternative.family != spec.family || alternative.variant >= spec.variant_count -> branch_error(BRANCH_ERR_ALTERNATIVE_MISMATCH),
         _ -> {
@@ -77,7 +78,7 @@ machine encode_spec_branch(
                 _ -> alternative.variant == 0u32
             };
             let encoded: |selected_form|::SmallForm = |selected_form|::encode_branch(spec.condition_code, is_near, displacement);
-            transition !encoded.ok {
+            match !encoded.ok {
                 true -> {
                     let error_code: u8 = match encoded.error == |selected_form|::FORM_ERR_DISP_I32 {
                         true -> BRANCH_ERR_DISPLACEMENT_OUTSIDE_I32,
@@ -102,7 +103,8 @@ machine encode_spec_branch(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_spec_branch(
@@ -113,25 +115,28 @@ machine validate_spec_branch(
     displacement: i64,
     candidate_bytes: @[u8]
 ) -> BranchFormResult
-    requires spec.condition_code < 16u8 {
+    requires spec.condition_code < 16u8
+{
     let expected: BranchFormResult = encode_spec_branch(canonical_model, alternative, spec, width_mode, displacement);
-    transition !expected.ok {
+    let outcome: BranchFormResult = match !expected.ok {
         true -> expected,
         _ -> {
             let is_near: bool8 = expected.byte_length == 6u8;
             let status: u8 = |selected_form|::validate_branch(spec.condition_code, is_near, displacement, candidate_bytes);
-            transition {
+            match {
                 status == |selected_form|::FORM_OK -> expected,
                 status == |selected_form|::FORM_ERR_MALFORMED -> branch_error(BRANCH_ERR_MALFORMED_ENCODING),
                 _ -> branch_error(BRANCH_ERR_ENCODED_FORM_MISMATCH)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine spec_nonzero(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_NONZERO,
         condition_code: |selected_form|::CC_NONZERO,
@@ -141,7 +146,8 @@ machine spec_nonzero(
 
 machine spec_zero(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_ZERO,
         condition_code: |selected_form|::CC_ZERO,
@@ -151,7 +157,8 @@ machine spec_zero(
 
 machine spec_u64_lt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_LESS_THAN,
         condition_code: |selected_form|::CC_U64_LT,
@@ -161,7 +168,8 @@ machine spec_u64_lt(
 
 machine spec_i64_lt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_I64_LESS_THAN,
         condition_code: |selected_form|::CC_I64_LT,
@@ -171,7 +179,8 @@ machine spec_i64_lt(
 
 machine spec_u64_ge(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_GREATER_OR_EQUAL,
         condition_code: |selected_form|::CC_U64_GE,
@@ -181,7 +190,8 @@ machine spec_u64_ge(
 
 machine spec_i64_ge(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_I64_GREATER_OR_EQUAL,
         condition_code: |selected_form|::CC_I64_GE,
@@ -191,7 +201,8 @@ machine spec_i64_ge(
 
 machine spec_u64_le(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_LESS_OR_EQUAL,
         condition_code: |selected_form|::CC_U64_LE,
@@ -201,7 +212,8 @@ machine spec_u64_le(
 
 machine spec_u64_gt(
 ) -> BranchSpec
-    ensures result.condition_code < 16u8 {
+    ensures result.condition_code < 16u8
+{
     BranchSpec {
         family: FAMILY_CONDITIONAL_BRANCH_U64_GREATER_THAN,
         condition_code: |selected_form|::CC_U64_GT,
@@ -385,12 +397,12 @@ public machine encode_x86_64_selected_jump_form(
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
-    transition {
+    let outcome: BranchFormResult = match {
         !canonical_model -> branch_error(BRANCH_ERR_NON_CANONICAL_MODEL),
         alternative.family != FAMILY_JUMP || alternative.variant != 0u32 -> branch_error(BRANCH_ERR_ALTERNATIVE_MISMATCH),
         _ -> {
             let encoded: |selected_form|::SmallForm = |selected_form|::encode_jump(displacement);
-            transition !encoded.ok {
+            match !encoded.ok {
                 true -> branch_error(BRANCH_ERR_ENCODED_FORM_MISMATCH),
                 _ ->
                     BranchFormResult {
@@ -409,7 +421,8 @@ public machine encode_x86_64_selected_jump_form(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `control/jump.rs::validate_x86_64_selected_jump_form`.
@@ -420,12 +433,13 @@ public machine validate_x86_64_selected_jump_form(
     candidate_bytes: @[u8]
 ) -> BranchFormResult {
     let expected: BranchFormResult = encode_x86_64_selected_jump_form(canonical_model, alternative, displacement);
-    transition !expected.ok {
+    let outcome: BranchFormResult = match !expected.ok {
         true -> expected,
         _ ->
             match |selected_form|::validate_jump(displacement, candidate_bytes) {
                 true -> expected,
                 false -> branch_error(BRANCH_ERR_ENCODED_FORM_MISMATCH)
             }
-    }
+    };
+    outcome
 }

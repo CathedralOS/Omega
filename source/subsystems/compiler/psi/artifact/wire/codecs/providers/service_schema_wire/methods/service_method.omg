@@ -35,14 +35,14 @@ public machine decode_header(
     offset: u64
 ) -> DecodedHeader {
     let completion: |wire|::ReadU8 = |wire|::read_u8(input, offset);
-    transition {
+    let outcome: DecodedHeader = match {
         completion.code != |wire|::OK -> DecodedHeader { code: completion.code, offset: offset, .. },
         !valid_completion(completion.value) -> DecodedHeader { code: |wire|::ERR_INVALID_TAG, offset: offset, .. },
         _ -> {
             let name: |wire|::DecodedText = |wire|::read_text(input, completion.offset);
             let owner: |wire|::DecodedText = |wire|::read_text(input, name.offset);
             let package: |wire|::DecodedPackage = |wire|::decode_boundary_package(input, owner.offset);
-            transition {
+            match {
                 name.code != |wire|::OK -> DecodedHeader { code: name.code, offset: offset, .. },
                 owner.code != |wire|::OK -> DecodedHeader { code: owner.code, offset: offset, .. },
                 package.code != |wire|::OK -> DecodedHeader { code: package.code, offset: offset, .. },
@@ -52,7 +52,7 @@ public machine decode_header(
                     mutable cursor: |wire|::WireCursor = |wire|::WireCursor { code: parameters.code, offset: parameters.offset };
                     let types: |wire|::IdentityList = |wire|::read_identity_list(input, @mutable cursor);
                     let start: u64 = cursor.offset;
-                    transition {
+                    match {
                         requirement.code != |wire|::OK || cursor.code != |wire|::OK || start > input.length || 32 > input.length - start || start > 18446744073709551615u64 - 32 ->
                             DecodedHeader { code: |wire|::ERR_UNEXPECTED_END, offset: offset, .. },
                         _ -> {
@@ -78,7 +78,8 @@ public machine decode_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_header(
@@ -89,7 +90,7 @@ public machine encode_header(
     owner: @[u8],
     parameter_types: @[u32]
 ) -> |wire|::WireCursor {
-    transition {
+    let outcome: |wire|::WireCursor = match {
         !valid_completion(row.completion) -> |wire|::WireCursor { code: |wire|::ERR_INVALID_TAG, offset: offset },
         name.length > |wire|::MAX_SERVICE_IDENTITY_BYTES || owner.length > |wire|::MAX_SERVICE_IDENTITY_BYTES ->
             |wire|::WireCursor { code: |wire|::ERR_STRING_TOO_LONG, offset: offset },
@@ -103,7 +104,7 @@ public machine encode_header(
                 false -> 54
             };
             let size: u64 = fixed + name.length + owner.length + 4 * parameter_types.length;
-            transition offset <= output.length && size <= output.length - offset {
+            match offset <= output.length && size <= output.length - offset {
                 false -> |wire|::WireCursor { code: |wire|::ERR_BUFFER_TOO_SMALL, offset: offset },
                 true -> {
                     let completion: |wire|::WireCursor = |wire|::write_u8(output, offset, row.completion);
@@ -117,5 +118,6 @@ public machine encode_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -99,7 +99,8 @@ public machine is_numeric_tag(
 machine reg_builtin(
     ordinal: u64
 ) -> CheckedRegisterIdentity
-    requires ordinal < |bf|::BUILTIN_FUNCTION_COUNT {
+    requires ordinal < |bf|::BUILTIN_FUNCTION_COUNT
+{
     CheckedRegisterIdentity {
         found: true,
         tag: TAG_BUILTIN_FUNCTION,
@@ -118,7 +119,7 @@ public machine checked_register_identity(
     operation_kind: u8,
     sub: u8
 ) -> CheckedRegisterIdentity {
-    match operation_kind {
+    let outcome: CheckedRegisterIdentity = match operation_kind {
         0u8 -> reg_builtin(|bf|::BF_ASM_HLT),
         1u8 -> reg_builtin(|bf|::BF_ASM_SWAP_GS),
         2u8 ->
@@ -241,28 +242,31 @@ public machine checked_register_identity(
                 _ -> reg_none()
             },
         _ -> reg_none()
-    }
+    };
+    outcome
 }
 
 public machine encode_checked_register_identity(
     resolved: CheckedRegisterIdentity,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match resolved.found {
+    let outcome: IdentityBytesResult = match resolved.found {
         false -> IdentityBytesResult { ok: false, len: 0u64 },
         true ->
             match resolved.tag == TAG_BUILTIN_FUNCTION {
                 true -> encode_builtin_function_identity(resolved.builtin_ordinal, out),
                 false -> encode_simple_identity(resolved.tag, resolved.subcode, out)
             }
-    }
+    };
+    outcome
 }
 
 machine write_be_u32(
     buffer: @mutable [u8],
     value: u32
 )
-    requires 4u64 <= buffer.length {
+    requires 4u64 <= buffer.length
+{
     buffer[0u64] = ((value >> 24u32) & 255u32) as u8;
     buffer[1u64] = ((value >> 16u32) & 255u32) as u8;
     buffer[2u64] = ((value >> 8u32) & 255u32) as u8;
@@ -276,20 +280,22 @@ machine copy_fixed(
 )
     requires source.length <= destination.length
     requires byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition byte_index < source.length {
+    terminates by source.length - byte_index
+{
+    match byte_index < source.length {
         true -> {
             destination[byte_index] = source[byte_index];
             copy_fixed(destination, source, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine zero_8(
     buffer: @mutable [u8]
 )
-    requires 8u64 <= buffer.length {
+    requires 8u64 <= buffer.length
+{
     buffer[0u64] = 0u8;
     buffer[1u64] = 0u8;
     buffer[2u64] = 0u8;
@@ -335,7 +341,7 @@ public machine is_valid_core_each_op(
 public machine is_valid_intrinsic_tag(
     tag: u8
 ) -> bool8 {
-    match tag {
+    transition tag {
         0u8 -> true,
         1u8 -> true,
         2u8 -> true,
@@ -372,7 +378,7 @@ machine is_valid_simple_identity(
     tag: u8,
     subcode: u8
 ) -> bool8 {
-    match tag {
+    transition tag {
         0u8 -> subcode == 0u8,
         3u8 -> subcode <= |ni|::FLOAT_FORMAT_F64,
         5u8 -> subcode == 0u8,
@@ -403,7 +409,7 @@ public machine encode_simple_identity(
     subcode: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 8u64 || !is_valid_simple_identity(tag, subcode) {
+    let outcome: IdentityBytesResult = match out.length < 8u64 || !is_valid_simple_identity(tag, subcode) {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -411,14 +417,15 @@ public machine encode_simple_identity(
             out[1u64] = subcode;
             IdentityBytesResult { ok: true, len: 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_builtin_function_identity(
     builtin_ordinal: u32,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 8u64 {
+    let outcome: IdentityBytesResult = match out.length < 8u64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -426,7 +433,8 @@ public machine encode_builtin_function_identity(
             write_be_u32(@mutable out[1u64..5u64], builtin_ordinal);
             IdentityBytesResult { ok: true, len: 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_primitive_float_binary_identity(
@@ -434,7 +442,7 @@ public machine encode_primitive_float_binary_identity(
     format_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 8u64 || operation_tag >= |ni|::PFLOAT_COUNT || format_tag > |ni|::FLOAT_FORMAT_F64 {
+    let outcome: IdentityBytesResult = match out.length < 8u64 || operation_tag >= |ni|::PFLOAT_COUNT || format_tag > |ni|::FLOAT_FORMAT_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -443,7 +451,8 @@ public machine encode_primitive_float_binary_identity(
             out[2u64] = format_tag;
             IdentityBytesResult { ok: true, len: 8u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_named_float_negation_identity(
@@ -458,7 +467,7 @@ public machine encode_primitive_int_cmp_identity(
     integer_type: |ni|::NumericType,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 18u64 || operation_tag >= |ni|::PINT_CMP_COUNT || integer_type.kind != |ni|::NUMERIC_TYPE_INTEGER {
+    let outcome: IdentityBytesResult = match out.length < 18u64 || operation_tag >= |ni|::PINT_CMP_COUNT || integer_type.kind != |ni|::NUMERIC_TYPE_INTEGER {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -468,7 +477,8 @@ public machine encode_primitive_int_cmp_identity(
             copy_fixed(@mutable out[8u64..18u64], @enc[..], 0u64);
             IdentityBytesResult { ok: true, len: 18u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_named_float_conversion_identity(
@@ -477,7 +487,8 @@ public machine encode_named_float_conversion_identity(
     domain_tag: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 28u64 || domain_tag > ARITH_DOMAIN_TRAPPING || source.kind > |ni|::NUMERIC_TYPE_F64 || target.kind > |ni|::NUMERIC_TYPE_F64 {
+    let outcome: IdentityBytesResult = match out.length < 28u64 || domain_tag > ARITH_DOMAIN_TRAPPING || source.kind > |ni|::NUMERIC_TYPE_F64
+            || target.kind > |ni|::NUMERIC_TYPE_F64 {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -489,7 +500,8 @@ public machine encode_named_float_conversion_identity(
             copy_fixed(@mutable out[18u64..28u64], @enc_dst[..], 0u64);
             IdentityBytesResult { ok: true, len: 28u64 }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_accessor_scalar_access_identity(
@@ -499,7 +511,7 @@ public machine encode_accessor_scalar_access_identity(
     operation: u8,
     out: @mutable [u8]
 ) -> IdentityBytesResult {
-    match out.length < 76u64 || operation > ACCESSOR_OP_SWAP {
+    let outcome: IdentityBytesResult = match out.length < 76u64 || operation > ACCESSOR_OP_SWAP {
         true -> IdentityBytesResult { ok: false, len: 0u64 },
         false -> {
             zero_8(out);
@@ -510,5 +522,6 @@ public machine encode_accessor_scalar_access_identity(
             write_be_u32(@mutable out[72u64..76u64], access_slot);
             IdentityBytesResult { ok: true, len: 76u64 }
         }
-    }
+    };
+    outcome
 }

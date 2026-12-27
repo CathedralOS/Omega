@@ -102,7 +102,7 @@ public machine export_match_record(
     current: ExportMatchState,
     value_id: u64
 ) -> ExportMatchState {
-    match current.kind == MATCH_NONE {
+    transition current.kind == MATCH_NONE {
         true -> ExportMatchState { kind: MATCH_UNIQUE, matched_id: value_id },
         false -> ExportMatchState { kind: MATCH_AMBIGUOUS, matched_id: 0u64 }
     }
@@ -121,14 +121,15 @@ public machine resolve_shared_library_export(
     machines: @[MachineExportCandidate],
     machine_count: u64
 ) -> ExportResolution
-    requires data_count <= data_rows.length && machine_count <= machines.length {
+    requires data_count <= data_rows.length && machine_count <= machines.length
+{
     let matched_data: ExportMatchState = scan_data(target_hash, path_hash, leaf_hash, path_is_unqualified, data_rows, data_count, 0u64, export_match_none());
     let exact_machine: ExportMatchState = scan_machines_exact(path_hash, lookup_path_hash, machines, machine_count, 0u64, export_match_none());
     let matched_machine: ExportMatchState = match exact_machine.kind == MATCH_NONE {
         true -> scan_machines_leaf(leaf_hash, lookup_is_unqualified, machines, machine_count, 0u64, export_match_none()),
         false -> exact_machine
     };
-    match matched_data.kind == MATCH_UNIQUE && matched_machine.kind == MATCH_NONE {
+    let outcome: ExportResolution = match matched_data.kind == MATCH_UNIQUE && matched_machine.kind == MATCH_NONE {
         true -> ExportResolution { status: EXPORT_OK_DATA, resolved_id: matched_data.matched_id },
         false ->
             match matched_data.kind == MATCH_NONE && matched_machine.kind == MATCH_UNIQUE {
@@ -142,7 +143,8 @@ public machine resolve_shared_library_export(
                         false -> ExportResolution { status: EXPORT_ERR_UNRESOLVED, resolved_id: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 
     machine scan_data(
         target_hash: u64,
@@ -155,8 +157,9 @@ public machine resolve_shared_library_export(
         accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= rows.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ExportMatchState = match index < count {
             false -> accumulator,
             true -> {
                 let row: ExportedDataCandidate = rows[index];
@@ -167,7 +170,8 @@ public machine resolve_shared_library_export(
                 };
                 scan_data(target_hash, path_hash, leaf_hash, path_is_unqualified, rows, count, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_machines_exact(
@@ -179,8 +183,9 @@ public machine resolve_shared_library_export(
         accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= machines.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ExportMatchState = match index < count {
             false -> accumulator,
             true -> {
                 let machine_entry: MachineExportCandidate = machines[index];
@@ -191,7 +196,8 @@ public machine resolve_shared_library_export(
                 };
                 scan_machines_exact(path_hash, lookup_path_hash, machines, count, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine scan_machines_leaf(
@@ -203,8 +209,9 @@ public machine resolve_shared_library_export(
         accumulator: ExportMatchState
     ) -> ExportMatchState
         requires count <= machines.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ExportMatchState = match index < count {
             false -> accumulator,
             true -> {
                 let machine_entry: MachineExportCandidate = machines[index];
@@ -215,7 +222,8 @@ public machine resolve_shared_library_export(
                 };
                 scan_machines_leaf(leaf_hash, lookup_is_unqualified, machines, count, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -225,8 +233,9 @@ public machine select_data_only_library_anchor(
     machines: @[MachineExportCandidate],
     machine_count: u64
 ) -> AnchorSelection
-    requires machine_count <= machines.length {
-    match machine_count == 0u64 {
+    requires machine_count <= machines.length
+{
+    transition machine_count == 0u64 {
         true -> AnchorSelection { found: false, machine_id: 0u64 },
         false -> scan_anchor(machines, machine_count, 0u64, false, 0u64)
     }
@@ -239,8 +248,9 @@ public machine select_data_only_library_anchor(
         unit_zero_id: u64
     ) -> AnchorSelection
         requires count > 0u64 && count <= machines.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: AnchorSelection = match index < count {
             false ->
                 match has_unit_zero {
                     true -> AnchorSelection { found: true, machine_id: unit_zero_id },
@@ -257,7 +267,8 @@ public machine select_data_only_library_anchor(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -265,7 +276,7 @@ public machine select_data_only_library_anchor(
 public machine validate_published_native_entry(
     check: PublishedEntryCheck
 ) -> u64 {
-    match !check.has_publication_metadata {
+    let outcome: u64 = match !check.has_publication_metadata {
         true -> ENTRY_ERR_MISSING_PUBLICATION,
         false ->
             match !check.has_target_profile {
@@ -280,14 +291,15 @@ public machine validate_published_native_entry(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with callback / installed-interrupt root activation in `prepare_published_application`.
 public machine classify_callback_activation(
     input: CallbackActivationInput
 ) -> u64 {
-    match !input.operation_reached {
+    let outcome: u64 = match !input.operation_reached {
         true -> CALLBACK_SKIP,
         false ->
             match input.is_installed_interrupt_registrar {
@@ -298,7 +310,8 @@ public machine classify_callback_activation(
                         false -> CALLBACK_ERR_MISSING_COMPOSITION_ROOT
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `bind_component_export` guard.
@@ -306,14 +319,15 @@ public machine validate_component_export_binding(
     provider_matches_artifact: bool8,
     has_checked_declaration: bool8
 ) -> u64 {
-    match !provider_matches_artifact {
+    let outcome: u64 = match !provider_matches_artifact {
         true -> COMPONENT_ERR_PROVIDER_MISMATCH,
         false ->
             match !has_checked_declaration {
                 true -> COMPONENT_ERR_MISSING_DECLARATION,
                 false -> COMPONENT_OK
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with artifact authorization selection in `project_root`.
@@ -321,14 +335,15 @@ public machine classify_artifact_authorization(
     same_artifact_ptr: bool8,
     original_is_contained: bool8
 ) -> u8 {
-    match same_artifact_ptr {
+    let outcome: u8 = match same_artifact_ptr {
         true -> AUTH_REUSE_ORIGINAL,
         false ->
             match original_is_contained {
                 true -> AUTH_CONTAINED_FOLDED,
                 false -> AUTH_HOST_FOLDED
             }
-    }
+    };
+    outcome
 }
 
 public data SharedLibraryExportRequest [copy] {
@@ -448,7 +463,8 @@ machine find_machine_declaration(
     machine_id: u64,
     index: u64
 ) -> MachineDeclarationLookup
-    requires binding_count <= bindings.length && index <= binding_count {
+    requires binding_count <= bindings.length && index <= binding_count
+{
     transition index == 0u64 && machine_id > 0u64 && machine_id <= binding_count && bindings[machine_id - 1u64].machine_id == machine_id {
         true -> MachineDeclarationLookup {
                 found: true,
@@ -464,8 +480,9 @@ machine find_machine_declaration(
         current: u64
     ) -> MachineDeclarationLookup
         requires binding_count <= bindings.length && current <= binding_count
-        terminates by binding_count - current {
-        transition current < binding_count {
+        terminates by binding_count - current
+    {
+        let outcome: MachineDeclarationLookup = match current < binding_count {
             false -> MachineDeclarationLookup { found: false, proof_declaration_id: 0u64 },
             true -> {
                 let entry: MachineDeclarationBinding = bindings[current];
@@ -477,7 +494,8 @@ machine find_machine_declaration(
                     false -> scan(bindings, binding_count, machine_id, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -488,15 +506,17 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires count <= items.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match items[index] == needle {
                 true -> true,
                 false -> contains_u64(items, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_relocation_range(
@@ -505,8 +525,9 @@ machine find_relocation_range(
     data_id: u64,
     index: u64
 ) -> RelocationRangeLookup
-    requires range_count <= ranges.length && index <= range_count {
-    transition index == 0u64 && data_id > 0u64 && data_id <= range_count && ranges[data_id - 1u64].data_id == data_id {
+    requires range_count <= ranges.length && index <= range_count
+{
+    let outcome: RelocationRangeLookup = match index == 0u64 && data_id > 0u64 && data_id <= range_count && ranges[data_id - 1u64].data_id == data_id {
         true -> {
             let entry: DataExportRelocationRange = ranges[data_id - 1u64];
             RelocationRangeLookup {
@@ -516,7 +537,8 @@ machine find_relocation_range(
             }
         },
         false -> scan(ranges, range_count, data_id, index)
-    }
+    };
+    outcome
 
     machine scan(
         ranges: @[DataExportRelocationRange],
@@ -525,8 +547,9 @@ machine find_relocation_range(
         current: u64
     ) -> RelocationRangeLookup
         requires range_count <= ranges.length && current <= range_count
-        terminates by range_count - current {
-        transition current < range_count {
+        terminates by range_count - current
+    {
+        let outcome: RelocationRangeLookup = match current < range_count {
             false -> RelocationRangeLookup { found: false, relocation_start: 0u64, relocation_count: 0u64 },
             true -> {
                 let entry: DataExportRelocationRange = ranges[current];
@@ -539,7 +562,8 @@ machine find_relocation_range(
                     false -> scan(ranges, range_count, data_id, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -553,7 +577,8 @@ machine register_shared_library_machine(
     out_roots: @mutable [u64],
     root_count: u64
 ) -> RegisterMachineResult
-    requires binding_count <= declaration_bindings.length && export_machine_count <= out_export_machines.length && root_count <= out_roots.length {
+    requires binding_count <= declaration_bindings.length && export_machine_count <= out_export_machines.length && root_count <= out_roots.length
+{
     let already_present: bool8 = contains_u64(out_export_machines, export_machine_count, machine_id, 0u64);
     let next_export_machines: u64 = match already_present {
         true -> export_machine_count,
@@ -566,7 +591,7 @@ machine register_shared_library_machine(
                 false -> out_export_machines.length +| 1u64
             }
     };
-    match !already_present && export_machine_count == out_export_machines.length {
+    let outcome: RegisterMachineResult = match !already_present && export_machine_count == out_export_machines.length {
         true -> RegisterMachineResult {
                 status: EXPORT_ERR_CAPACITY_EXCEEDED,
                 export_machine_count: export_machine_count,
@@ -599,22 +624,24 @@ machine register_shared_library_machine(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sort_u64_slice(
     values: @mutable [u64],
     count: u64
 )
-    requires count <= values.length {
-    transition count > 1u64 && !is_non_decreasing(values, count, 1u64) {
+    requires count <= values.length
+{
+    match count > 1u64 && !is_non_decreasing(values, count, 1u64) {
         true -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_u64_max_heap(values, count, last_parent);
             drain_u64_max_heap(values, count);
         },
         false -> {}
-    }
+    };
 
     machine is_non_decreasing(
         items: @[u64],
@@ -622,15 +649,17 @@ machine sort_u64_slice(
         current: u64
     ) -> bool8
         requires limit <= items.length && current >= 1u64 && current <= limit
-        terminates by limit - current {
-        transition current < limit {
+        terminates by limit - current
+    {
+        let outcome: bool8 = match current < limit {
             false -> true,
             true ->
                 match items[current - 1u64] <= items[current] {
                     true -> is_non_decreasing(items, limit, current + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine build_u64_max_heap(
@@ -640,7 +669,8 @@ machine sort_u64_slice(
     )
         requires heap_size <= heap.length
         requires parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_u64_heap_down(heap, heap_size, parent_index);
         transition parent_index == 0u64 {
             true -> {},
@@ -653,8 +683,9 @@ machine sort_u64_slice(
         remaining_size: u64
     )
         requires remaining_size <= heap.length
-        terminates by remaining_size {
-        transition remaining_size <= 1u64 {
+        terminates by remaining_size
+    {
+        match remaining_size <= 1u64 {
             true -> {},
             false -> {
                 let swap_index: u64 = remaining_size - 1u64;
@@ -664,7 +695,7 @@ machine sort_u64_slice(
                 sift_u64_heap_down(heap, swap_index, 0u64);
                 drain_u64_max_heap(heap, swap_index)
             }
-        }
+        };
     }
 
     machine sift_u64_heap_down(
@@ -674,9 +705,10 @@ machine sort_u64_slice(
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -691,7 +723,7 @@ machine sort_u64_slice(
                     },
                     false -> left_child
                 };
-                transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
+                match largest_child > root_index && heap_size - largest_child < heap_size - root_index && heap[root_index] < heap[largest_child] {
                     false -> {},
                     true -> {
                         let root_value: u64 = heap[root_index];
@@ -701,7 +733,7 @@ machine sort_u64_slice(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -709,8 +741,9 @@ machine dedup_sorted_u64_slice(
     values: @mutable [u64],
     count: u64
 ) -> u64
-    requires count <= values.length {
-    match count <= 1u64 {
+    requires count <= values.length
+{
+    transition count <= 1u64 {
         true -> count,
         false -> dedup_loop(values, count, 1u64, 1u64)
     }
@@ -722,8 +755,9 @@ machine dedup_sorted_u64_slice(
         write_index: u64
     ) -> u64
         requires count <= values.length && read_index <= count && write_index >= 1u64 && write_index <= read_index
-        terminates by count - read_index {
-        transition read_index < count {
+        terminates by count - read_index
+    {
+        let outcome: u64 = match read_index < count {
             false -> write_index,
             true -> {
                 let current: u64 = values[read_index];
@@ -736,7 +770,8 @@ machine dedup_sorted_u64_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -766,8 +801,9 @@ public machine collect_shared_library_exports(
         && relocation_range_count <= data_relocation_ranges.length
         && relocation_target_count <= relocation_target_machines.length
         && machine_count <= machines.length
-        && binding_count <= declaration_bindings.length {
-    match export_count > out_resolutions.length {
+        && binding_count <= declaration_bindings.length
+{
+    let outcome: SharedLibraryExportCollection = match export_count > out_resolutions.length {
         true -> SharedLibraryExportCollection {
                 status: EXPORT_ERR_CAPACITY_EXCEEDED,
                 entry_machine_id: 0u64,
@@ -873,7 +909,8 @@ public machine collect_shared_library_exports(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine register_data_relocations(
         relocation_target_machines: @[u64],
@@ -891,8 +928,9 @@ public machine collect_shared_library_exports(
             && binding_count <= declaration_bindings.length
             && export_machine_count <= out_export_machines.length
             && root_count <= out_roots.length
-        terminates by relocation_end - cursor {
-        transition cursor < relocation_end {
+        terminates by relocation_end - cursor
+    {
+        let outcome: RegisterMachineResult = match cursor < relocation_end {
             false -> RegisterMachineResult {
                     status: EXPORT_COLLECTION_OK,
                     export_machine_count: export_machine_count,
@@ -933,7 +971,8 @@ public machine collect_shared_library_exports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_exports(
@@ -967,8 +1006,9 @@ public machine collect_shared_library_exports(
             && binding_count <= declaration_bindings.length
             && export_machine_count <= out_export_machines.length
             && root_count <= out_roots.length
-        terminates by export_count - index {
-        transition index < export_count {
+        terminates by export_count - index
+    {
+        let outcome: RegisterMachineResult = match index < export_count {
             false -> RegisterMachineResult {
                     status: EXPORT_COLLECTION_OK,
                     export_machine_count: export_machine_count,
@@ -1108,7 +1148,8 @@ public machine collect_shared_library_exports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1128,15 +1169,17 @@ public machine operation_site_present_sorted(
     machine_id: u64,
     operation_id: u64
 ) -> bool8
-    requires count <= sites.length {
+    requires count <= sites.length
+{
     let index: u64 = lower_bound(sites, count, machine_id, operation_id, 0u64, count);
-    match index < count {
+    let outcome: bool8 = match index < count {
         false -> false,
         true -> {
             let found: OperationSiteKey = sites[index];
             found.machine_id == machine_id && found.operation_id == operation_id
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         sites: @[OperationSiteKey],
@@ -1148,12 +1191,13 @@ public machine operation_site_present_sorted(
     ) -> u64
         requires count <= sites.length && low_index <= count && remaining_span <= count - low_index
         ensures result <= count
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < count - low_index {
+                match half_span < remaining_span && half_span < count - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -1162,7 +1206,7 @@ public machine operation_site_present_sorted(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= count && next_span <= count - next_low && next_span < remaining_span {
+                                match next_low <= count && next_span <= count - next_low && next_span < remaining_span {
                                     true -> lower_bound(sites, count, machine_id, operation_id, next_low, next_span),
                                     false -> low_index
                                 }
@@ -1172,7 +1216,8 @@ public machine operation_site_present_sorted(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1192,7 +1237,8 @@ public machine collect_active_callback_roots(
     requires reached_count <= reached_operations.length
         && interrupt_site_count <= installed_interrupt_sites.length
         && callback_count <= callback_applications.length
-        && interrupt_callback_count <= interrupt_callbacks.length {
+        && interrupt_callback_count <= interrupt_callbacks.length
+{
     let after_callbacks: ActiveCallbackCollection = scan_callbacks(
         reached_operations,
         reached_count,
@@ -1204,7 +1250,7 @@ public machine collect_active_callback_roots(
         out_active_bodies,
         0u64
     );
-    match after_callbacks.status != CALLBACK_COLLECTION_OK {
+    let outcome: ActiveCallbackCollection = match after_callbacks.status != CALLBACK_COLLECTION_OK {
         true -> after_callbacks,
         false ->
             match after_callbacks.active_count <= out_active_bodies.length {
@@ -1220,7 +1266,8 @@ public machine collect_active_callback_roots(
                     ),
                 false -> ActiveCallbackCollection { status: CALLBACK_ERR_CAPACITY_EXCEEDED, active_count: 0u64 }
             }
-    }
+    };
+    outcome
 
     machine scan_callbacks(
         reached_operations: @[OperationSiteKey],
@@ -1238,8 +1285,9 @@ public machine collect_active_callback_roots(
             && callback_count <= callbacks.length
             && index <= callback_count
             && active_count <= out_active_bodies.length
-        terminates by callback_count - index {
-        transition index < callback_count {
+        terminates by callback_count - index
+    {
+        let outcome: ActiveCallbackCollection = match index < callback_count {
             false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
             true -> {
                 let cb: CallbackApplicationEntry = callbacks[index];
@@ -1296,7 +1344,8 @@ public machine collect_active_callback_roots(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_interrupt_callbacks(
@@ -1312,8 +1361,9 @@ public machine collect_active_callback_roots(
             && interrupt_callback_count <= interrupt_callbacks.length
             && index <= interrupt_callback_count
             && active_count <= out_active_bodies.length
-        terminates by interrupt_callback_count - index {
-        transition index < interrupt_callback_count {
+        terminates by interrupt_callback_count - index
+    {
+        let outcome: ActiveCallbackCollection = match index < interrupt_callback_count {
             false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
             true -> {
                 let entry: InterruptRegistrationCallbackEntry = interrupt_callbacks[index];
@@ -1354,7 +1404,8 @@ public machine collect_active_callback_roots(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1377,8 +1428,9 @@ public machine merge_inbound_calling_applications(
     out_calling: @mutable [CallingApplicationEntry],
     scratch_positions: @mutable [CommitmentPosition]
 ) -> CallingMergeResult
-    requires initial_count <= initial_calling.length && inbound_count <= inbound_callbacks.length {
-    match initial_count > out_calling.length || initial_count > scratch_positions.length {
+    requires initial_count <= initial_calling.length && inbound_count <= inbound_callbacks.length
+{
+    let outcome: CallingMergeResult = match initial_count > out_calling.length || initial_count > scratch_positions.length {
         true -> CallingMergeResult {
                 status: CALLING_MERGE_ERR_CAPACITY_EXCEEDED,
                 calling_count: 0u64
@@ -1387,7 +1439,8 @@ public machine merge_inbound_calling_applications(
             copy_initial(initial_calling, initial_count, 0u64, out_calling);
             merge_callbacks(inbound_callbacks, inbound_count, 0u64, out_calling, initial_count, scratch_positions, false)
         }
-    }
+    };
+    outcome
 
     machine copy_initial(
         source: @[CallingApplicationEntry],
@@ -1396,14 +1449,15 @@ public machine merge_inbound_calling_applications(
         destination: @mutable [CallingApplicationEntry]
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_initial(source, count, index + 1u64, destination)
             }
-        }
+        };
     }
 
     machine init_positions(
@@ -1413,8 +1467,9 @@ public machine merge_inbound_calling_applications(
         positions: @mutable [CommitmentPosition]
     )
         requires count <= calling.length && count <= positions.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let entry: CallingApplicationEntry = calling[index];
@@ -1425,15 +1480,16 @@ public machine merge_inbound_calling_applications(
                 };
                 init_positions(calling, count, index + 1u64, positions)
             }
-        }
+        };
     }
 
     machine positions_are_sorted(
         positions: @[CommitmentPosition],
         count: u64
     ) -> bool8
-        requires count <= positions.length {
-        match count <= 1u64 {
+        requires count <= positions.length
+    {
+        transition count <= 1u64 {
             true -> true,
             false -> scan(positions, count, 1u64)
         }
@@ -1444,8 +1500,9 @@ public machine merge_inbound_calling_applications(
             index: u64
         ) -> bool8
             requires count <= positions.length && index >= 1u64 && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true -> {
                     let prev: CommitmentPosition = positions[index - 1u64];
@@ -1455,7 +1512,8 @@ public machine merge_inbound_calling_applications(
                         false -> scan(positions, count, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1463,24 +1521,26 @@ public machine merge_inbound_calling_applications(
         positions: @mutable [CommitmentPosition],
         count: u64
     )
-        requires count <= positions.length {
-        transition count > 1u64 {
+        requires count <= positions.length
+    {
+        match count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
                 build_positions_max_heap(positions, count, last_parent);
                 drain_positions_max_heap(positions, count);
             },
             false -> {}
-        }
+        };
 
         machine position_less(
             left: CommitmentPosition,
             right: CommitmentPosition
         ) -> bool8 {
-            match commitment_less(left.commitment_lo, left.commitment_hi, right.commitment_lo, right.commitment_hi) {
+            let outcome: bool8 = match commitment_less(left.commitment_lo, left.commitment_hi, right.commitment_lo, right.commitment_hi) {
                 true -> true,
                 false -> left.commitment_hi == right.commitment_hi && left.commitment_lo == right.commitment_lo && left.position < right.position
-            }
+            };
+            outcome
         }
 
         machine build_positions_max_heap(
@@ -1490,7 +1550,8 @@ public machine merge_inbound_calling_applications(
         )
             requires heap_size <= heap.length
             requires parent_index < heap_size
-            terminates by parent_index {
+            terminates by parent_index
+        {
             sift_positions_heap_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -1503,8 +1564,9 @@ public machine merge_inbound_calling_applications(
             remaining_size: u64
         )
             requires remaining_size <= heap.length
-            terminates by remaining_size {
-            transition remaining_size <= 1u64 {
+            terminates by remaining_size
+        {
+            match remaining_size <= 1u64 {
                 true -> {},
                 false -> {
                     let swap_index: u64 = remaining_size - 1u64;
@@ -1514,7 +1576,7 @@ public machine merge_inbound_calling_applications(
                     sift_positions_heap_down(heap, swap_index, 0u64);
                     drain_positions_max_heap(heap, swap_index)
                 }
-            }
+            };
         }
 
         machine sift_positions_heap_down(
@@ -1524,9 +1586,10 @@ public machine merge_inbound_calling_applications(
         )
             requires heap_size <= heap.length
             requires root_index < heap_size
-            terminates by heap_size - root_index {
+            terminates by heap_size - root_index
+        {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 false -> {},
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
@@ -1541,7 +1604,7 @@ public machine merge_inbound_calling_applications(
                         },
                         false -> left_child
                     };
-                    transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && position_less(
+                    match largest_child > root_index && heap_size - largest_child < heap_size - root_index && position_less(
                             heap[root_index],
                             heap[largest_child]
                         ) {
@@ -1554,7 +1617,7 @@ public machine merge_inbound_calling_applications(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -1568,8 +1631,9 @@ public machine merge_inbound_calling_applications(
     ) -> u64
         requires count <= positions.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> lo,
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -1586,7 +1650,8 @@ public machine merge_inbound_calling_applications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bucket_contains_identity(
@@ -1600,8 +1665,9 @@ public machine merge_inbound_calling_applications(
         cursor: u64
     ) -> bool8
         requires count <= positions.length && calling_count <= calling.length && cursor <= count
-        terminates by count - cursor {
-        transition cursor < count {
+        terminates by count - cursor
+    {
+        let outcome: bool8 = match cursor < count {
             false -> false,
             true -> {
                 let entry: CommitmentPosition = positions[cursor];
@@ -1624,7 +1690,8 @@ public machine merge_inbound_calling_applications(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_positions_right(
@@ -1633,14 +1700,15 @@ public machine merge_inbound_calling_applications(
         cursor: u64
     )
         requires insert_at <= cursor && cursor < positions.length
-        terminates by cursor - insert_at {
-        transition cursor > insert_at {
+        terminates by cursor - insert_at
+    {
+        match cursor > insert_at {
             false -> {},
             true -> {
                 positions[cursor] = positions[cursor - 1u64];
                 shift_positions_right(positions, insert_at, cursor - 1u64)
             }
-        }
+        };
     }
 
     machine merge_callbacks(
@@ -1653,8 +1721,9 @@ public machine merge_inbound_calling_applications(
         positions_ready: bool8
     ) -> CallingMergeResult
         requires inbound_count <= callbacks.length && index <= inbound_count && calling_count <= out_calling.length && calling_count <= positions.length
-        terminates by inbound_count - index {
-        transition index < inbound_count {
+        terminates by inbound_count - index
+    {
+        let outcome: CallingMergeResult = match index < inbound_count {
             false -> CallingMergeResult { status: CALLING_MERGE_OK, calling_count: calling_count },
             true -> {
                 let cb: InboundCallbackCallingEntry = callbacks[index];
@@ -1715,7 +1784,8 @@ public machine merge_inbound_calling_applications(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1729,8 +1799,9 @@ public machine resolve_provider_provenance_schemas(
     scratch_leaf_order: @mutable [NamePosition],
     out_schema_hashes: @mutable [u64]
 ) -> u64
-    requires declaration_count <= declarations.length && leaf_count <= direct_leaves.length {
-    match declaration_count > out_schema_hashes.length || leaf_count > scratch_leaf_order.length {
+    requires declaration_count <= declarations.length && leaf_count <= direct_leaves.length
+{
+    let outcome: u64 = match declaration_count > out_schema_hashes.length || leaf_count > scratch_leaf_order.length {
         true -> PROVENANCE_ERR_CAPACITY_EXCEEDED,
         false -> {
             init_leaf_order(direct_leaves, leaf_count, 0u64, scratch_leaf_order);
@@ -1743,7 +1814,8 @@ public machine resolve_provider_provenance_schemas(
             resolve_loop(declarations, declaration_count, 0u64, direct_leaves, leaf_count, scratch_leaf_order, out_schema_hashes);
             PROVENANCE_OK
         }
-    }
+    };
+    outcome
 
     machine init_leaf_order(
         leaves: @[DirectBoundaryLeafEntry],
@@ -1752,22 +1824,24 @@ public machine resolve_provider_provenance_schemas(
         order: @mutable [NamePosition]
     )
         requires count <= leaves.length && count <= order.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 order[index] = NamePosition { name_hash: leaves[index].name_hash, position: index };
                 init_leaf_order(leaves, count, index + 1u64, order)
             }
-        }
+        };
     }
 
     machine leaf_order_is_sorted(
         order: @[NamePosition],
         count: u64
     ) -> bool8
-        requires count <= order.length {
-        match count <= 1u64 {
+        requires count <= order.length
+    {
+        transition count <= 1u64 {
             true -> true,
             false -> scan(order, count, 1u64)
         }
@@ -1778,15 +1852,17 @@ public machine resolve_provider_provenance_schemas(
             index: u64
         ) -> bool8
             requires count <= order.length && index >= 1u64 && index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match order[index].name_hash < order[index - 1u64].name_hash {
                         true -> false,
                         false -> scan(order, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1794,21 +1870,22 @@ public machine resolve_provider_provenance_schemas(
         order: @mutable [NamePosition],
         count: u64
     )
-        requires count <= order.length {
-        transition count > 1u64 {
+        requires count <= order.length
+    {
+        match count > 1u64 {
             true -> {
                 let last_parent: u64 = (count - 2u64) / 2u64;
                 build_leaf_order_max_heap(order, count, last_parent);
                 drain_leaf_order_max_heap(order, count);
             },
             false -> {}
-        }
+        };
 
         machine leaf_order_less(
             left: NamePosition,
             right: NamePosition
         ) -> bool8 {
-            match left.name_hash < right.name_hash {
+            transition left.name_hash < right.name_hash {
                 true -> true,
                 false -> left.name_hash == right.name_hash && left.position < right.position
             }
@@ -1821,7 +1898,8 @@ public machine resolve_provider_provenance_schemas(
         )
             requires heap_size <= heap.length
             requires parent_index < heap_size
-            terminates by parent_index {
+            terminates by parent_index
+        {
             sift_leaf_order_heap_down(heap, heap_size, parent_index);
             transition parent_index == 0u64 {
                 true -> {},
@@ -1834,8 +1912,9 @@ public machine resolve_provider_provenance_schemas(
             remaining_size: u64
         )
             requires remaining_size <= heap.length
-            terminates by remaining_size {
-            transition remaining_size <= 1u64 {
+            terminates by remaining_size
+        {
+            match remaining_size <= 1u64 {
                 true -> {},
                 false -> {
                     let swap_index: u64 = remaining_size - 1u64;
@@ -1845,7 +1924,7 @@ public machine resolve_provider_provenance_schemas(
                     sift_leaf_order_heap_down(heap, swap_index, 0u64);
                     drain_leaf_order_max_heap(heap, swap_index)
                 }
-            }
+            };
         }
 
         machine sift_leaf_order_heap_down(
@@ -1855,9 +1934,10 @@ public machine resolve_provider_provenance_schemas(
         )
             requires heap_size <= heap.length
             requires root_index < heap_size
-            terminates by heap_size - root_index {
+            terminates by heap_size - root_index
+        {
             let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 false -> {},
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
@@ -1872,7 +1952,7 @@ public machine resolve_provider_provenance_schemas(
                         },
                         false -> left_child
                     };
-                    transition largest_child > root_index && heap_size - largest_child < heap_size - root_index && leaf_order_less(
+                    match largest_child > root_index && heap_size - largest_child < heap_size - root_index && leaf_order_less(
                             heap[root_index],
                             heap[largest_child]
                         ) {
@@ -1885,7 +1965,7 @@ public machine resolve_provider_provenance_schemas(
                         }
                     }
                 }
-            }
+            };
         }
     }
 
@@ -1898,8 +1978,9 @@ public machine resolve_provider_provenance_schemas(
     ) -> u64
         requires count <= order.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             false -> lo,
             true -> {
                 let span_m1: u64 = span - 1u64;
@@ -1915,7 +1996,8 @@ public machine resolve_provider_provenance_schemas(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_matching_leaf_schema(
@@ -1927,8 +2009,9 @@ public machine resolve_provider_provenance_schemas(
         cursor: u64
     ) -> u64
         requires count <= order.length && leaf_count <= leaves.length && cursor <= count
-        terminates by count - cursor {
-        transition cursor < count {
+        terminates by count - cursor
+    {
+        let outcome: u64 = match cursor < count {
             false -> decl.default_schema_hash,
             true -> {
                 let entry: NamePosition = order[cursor];
@@ -1941,7 +2024,8 @@ public machine resolve_provider_provenance_schemas(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine resolve_loop(
@@ -1958,8 +2042,9 @@ public machine resolve_provider_provenance_schemas(
             && index <= declaration_count
             && leaf_count <= leaves.length
             && leaf_count <= order.length
-        terminates by declaration_count - index {
-        transition index < declaration_count {
+        terminates by declaration_count - index
+    {
+        match index < declaration_count {
             false -> {},
             true -> {
                 let decl: ProviderDeclarationEntry = declarations[index];
@@ -1970,6 +2055,6 @@ public machine resolve_provider_provenance_schemas(
                 };
                 resolve_loop(declarations, declaration_count, index + 1u64, leaves, leaf_count, order, out_schema_hashes)
             }
-        }
+        };
     }
 }

@@ -106,8 +106,9 @@ public data WasmFunctionMeta [copy] {
 public machine uleb128_u32_len(
     value: u32
 ) -> u64
-    ensures result >= 1u64 && result <= 5u64 {
-    match value < 0x80u32 {
+    ensures result >= 1u64 && result <= 5u64
+{
+    let outcome: u64 = match value < 0x80u32 {
         true -> 1u64,
         _ ->
             match value < 0x4000u32 {
@@ -122,7 +123,8 @@ public machine uleb128_u32_len(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_byte(
@@ -130,7 +132,7 @@ machine push_byte(
     cursor: u64,
     byte_value: u8
 ) -> |leb|::EncodeResult {
-    match cursor < out_bytes.length {
+    let outcome: |leb|::EncodeResult = match cursor < out_bytes.length {
         true -> {
             out_bytes[cursor] = byte_value;
             |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor + 1u64 }
@@ -139,7 +141,8 @@ machine push_byte(
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
                 next_cursor: cursor
             }
-    }
+    };
+    outcome
 }
 
 machine copy_span_bytes(
@@ -149,7 +152,7 @@ machine copy_span_bytes(
     source_start: u64,
     byte_count: u64
 ) -> |leb|::EncodeResult {
-    match (source_start <= source_bytes.length) && (byte_count <= source_bytes.length - source_start) {
+    let outcome: |leb|::EncodeResult = match (source_start <= source_bytes.length) && (byte_count <= source_bytes.length - source_start) {
         false -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
                 next_cursor: start_cursor
@@ -162,7 +165,8 @@ machine copy_span_bytes(
                     },
                 _ -> step(out_bytes, source_bytes, start_cursor, source_start, byte_count)
             }
-    }
+    };
+    outcome
 
     machine step(
         dst_buf: @mutable [u8],
@@ -171,8 +175,9 @@ machine copy_span_bytes(
         src_cursor: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: dst_cursor },
             _ ->
                 match (dst_cursor < dst_buf.length) && (src_cursor < src_buf.length) {
@@ -185,7 +190,8 @@ machine copy_span_bytes(
                             next_cursor: dst_cursor
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -196,7 +202,7 @@ machine encode_name_span(
     name_start: u64,
     name_len: u64
 ) -> |leb|::EncodeResult {
-    match name_len > 0xFFFFFFFFu64 {
+    let outcome: |leb|::EncodeResult = match name_len > 0xFFFFFFFFu64 {
         true -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
                 next_cursor: start_cursor
@@ -208,7 +214,8 @@ machine encode_name_span(
                 _ -> copy_span_bytes(out_bytes, len_res.next_cursor, name_pool, name_start, name_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_wasm_header(
@@ -236,7 +243,7 @@ public machine encode_wasm_limits(
     let invalid_shared: bool8 = limits.is_shared && !limits.has_max;
     let invalid_order: bool8 = limits.has_max && (limits.min > limits.max);
     let invalid_u32_range: bool8 = !limits.is_memory64 && ((limits.min > 0xFFFFFFFFu64) || (limits.has_max && (limits.max > 0xFFFFFFFFu64)));
-    match invalid_shared || invalid_order || invalid_u32_range {
+    let outcome: |leb|::EncodeResult = match invalid_shared || invalid_order || invalid_u32_range {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -281,7 +288,8 @@ public machine encode_wasm_limits(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_ref_type(
@@ -302,7 +310,7 @@ public machine encode_wasm_table_type(
     start_cursor: u64,
     table_type: WasmTableType
 ) -> |leb|::EncodeResult {
-    match !is_valid_ref_type(table_type.elem_type) || table_type.limits.is_shared || table_type.limits.is_memory64 {
+    let outcome: |leb|::EncodeResult = match !is_valid_ref_type(table_type.elem_type) || table_type.limits.is_shared || table_type.limits.is_memory64 {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -314,7 +322,8 @@ public machine encode_wasm_table_type(
                 _ -> encode_wasm_limits(out_bytes, elem_res.next_cursor, table_type.limits)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_wasm_global_type(
@@ -322,7 +331,7 @@ public machine encode_wasm_global_type(
     start_cursor: u64,
     global_type: WasmGlobalType
 ) -> |leb|::EncodeResult {
-    match !is_valid_val_type(global_type.val_type) {
+    let outcome: |leb|::EncodeResult = match !is_valid_val_type(global_type.val_type) {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -340,7 +349,8 @@ public machine encode_wasm_global_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_wasm_const_expr(
@@ -350,7 +360,7 @@ public machine encode_wasm_const_expr(
     op_count: u64
 ) -> |leb|::EncodeResult {
     let body_res: |leb|::EncodeResult = step(out_bytes, start_cursor, ops, 0u64, op_count);
-    match body_res.status != |leb|::CODEC_OK {
+    transition body_res.status != |leb|::CODEC_OK {
         true -> body_res,
         _ -> push_byte(out_bytes, body_res.next_cursor, 0x0Bu8)
     }
@@ -362,8 +372,9 @@ public machine encode_wasm_const_expr(
         op_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ ->
                 match op_index < const_ops.length {
@@ -380,7 +391,8 @@ public machine encode_wasm_const_expr(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -391,7 +403,7 @@ machine encode_single_const_op(
 ) -> |leb|::EncodeResult {
     let known: bool8 = (operation.opcode == CONST_OP_I32_CONST) || (operation.opcode == CONST_OP_I64_CONST) || ((operation.opcode == CONST_OP_REF_NULL)
         && is_valid_ref_type(operation.ref_type)) || (operation.opcode == CONST_OP_GLOBAL_GET) || (operation.opcode == CONST_OP_REF_FUNC);
-    match !known {
+    let outcome: |leb|::EncodeResult = match !known {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -415,7 +427,8 @@ machine encode_single_const_op(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_wasm_memarg(
@@ -425,7 +438,7 @@ public machine encode_wasm_memarg(
     mem_offset: u64
 ) -> |leb|::EncodeResult {
     let align_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, mem_align);
-    match align_res.status != |leb|::CODEC_OK {
+    transition align_res.status != |leb|::CODEC_OK {
         true -> align_res,
         _ -> |leb|::encode_u64(out_bytes, align_res.next_cursor, mem_offset)
     }
@@ -434,7 +447,7 @@ public machine encode_wasm_memarg(
 machine simple_op_opcode(
     kind: u8
 ) -> u16 {
-    match kind == |am|::OP_UNREACHABLE {
+    let outcome: u16 = match kind == |am|::OP_UNREACHABLE {
         true -> 0x00u16,
         _ ->
             match kind == |am|::OP_ELSE {
@@ -453,13 +466,14 @@ machine simple_op_opcode(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine simple_op_opcode_cmp_and_alu(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_I32_EQZ -> 0x45u16,
         |am|::OP_I32_EQ -> 0x46u16,
         |am|::OP_I32_NE -> 0x47u16,
@@ -489,7 +503,7 @@ machine simple_op_opcode_cmp_and_alu(
 machine simple_op_opcode_i64_and_conv(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_I32_CLZ -> 0x67u16,
         |am|::OP_I32_CTZ -> 0x68u16,
         |am|::OP_I32_POPCNT -> 0x69u16,
@@ -518,7 +532,7 @@ machine simple_op_opcode_i64_and_conv(
 machine simple_op_opcode_tail(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_I64_DIV_S -> 0x7Fu16,
         |am|::OP_I64_DIV_U -> 0x80u16,
         |am|::OP_SELECT_I64 -> 0x1Bu16,
@@ -544,7 +558,7 @@ machine simple_op_opcode_tail(
 machine simple_op_opcode_float(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_F32_EQ -> 0x5Bu16,
         |am|::OP_F32_NE -> 0x5Cu16,
         |am|::OP_F32_LT -> 0x5Du16,
@@ -576,7 +590,7 @@ machine simple_op_opcode_float(
 machine simple_op_opcode_float_conv(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_I32_TRUNC_F32_S -> 0xA8u16,
         |am|::OP_I32_TRUNC_F32_U -> 0xA9u16,
         |am|::OP_I32_TRUNC_F64_S -> 0xAAu16,
@@ -604,7 +618,7 @@ machine simple_op_opcode_float_conv(
 machine store_op_opcode(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_I32_LOAD -> 0x28u16,
         |am|::OP_I64_LOAD -> 0x29u16,
         |am|::OP_F32_LOAD -> 0x2Au16,
@@ -624,7 +638,7 @@ machine store_op_opcode(
 machine u32_imm_op_opcode(
     kind: u8
 ) -> u16 {
-    match kind {
+    transition kind {
         |am|::OP_BR -> 0x0Cu16,
         |am|::OP_BR_IF -> 0x0Du16,
         |am|::OP_CALL -> 0x10u16,
@@ -646,8 +660,9 @@ machine encode_u64_le_bytes(
     byte_index: u64
 ) -> |leb|::EncodeResult
     requires byte_index <= 8u64
-    terminates by 8u64 - byte_index {
-    transition byte_index < 8u64 {
+    terminates by 8u64 - byte_index
+{
+    let outcome: |leb|::EncodeResult = match byte_index < 8u64 {
         false -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: start_cursor },
         _ -> {
             let shift: u64 = byte_index * 8u64;
@@ -658,7 +673,8 @@ machine encode_u64_le_bytes(
                 _ -> encode_u64_le_bytes(out_bytes, range_value.next_cursor, value, byte_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_prefixed_imm_bytes(
@@ -666,7 +682,7 @@ machine encode_prefixed_imm_bytes(
     start_cursor: u64,
     operation: |am|::WasmOp
 ) -> |leb|::EncodeResult {
-    match operation.imm_len > 6u8 {
+    transition operation.imm_len > 6u8 {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
@@ -681,8 +697,9 @@ machine encode_prefixed_imm_bytes(
         imm_index: u8,
         remaining: u8
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u8 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u8 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ -> {
                 let byte_val: u8 = match imm_index {
@@ -705,7 +722,8 @@ machine encode_prefixed_imm_bytes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -714,11 +732,11 @@ machine encode_branch_table(
     start: u64,
     count: u32
 ) -> |leb|::EncodeResult {
-    transition count == 0 {
+    let outcome: |leb|::EncodeResult = match count == 0 {
         true -> |leb|::EncodeResult { status: CODEC_ERR_INVALID_ENCODING, next_cursor: start },
         false -> {
             let tag: |leb|::EncodeResult = push_byte(bytes, start, 0x0Eu8);
-            transition tag.status == |leb|::CODEC_OK {
+            match tag.status == |leb|::CODEC_OK {
                 true -> {
                     let size: |leb|::EncodeResult = |leb|::encode_u32(bytes, tag.next_cursor, count);
                     labels(bytes, size, 0, count)
@@ -726,7 +744,8 @@ machine encode_branch_table(
                 false -> tag
             }
         }
-    }
+    };
+    outcome
 
     machine labels(
         bytes: @mutable [u8],
@@ -735,15 +754,17 @@ machine encode_branch_table(
         count: u32
     ) -> |leb|::EncodeResult
         requires index <= count && count > 0
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        let outcome: |leb|::EncodeResult = match {
             previous.status != |leb|::CODEC_OK -> previous,
             index == count -> |leb|::encode_u32(bytes, previous.next_cursor, count - 1),
             _ -> {
                 let next: |leb|::EncodeResult = |leb|::encode_u32(bytes, previous.next_cursor, index);
                 labels(bytes, next, index + 1, count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -752,7 +773,7 @@ machine push_byte_after(
     prev: |leb|::EncodeResult,
     byte_value: u8
 ) -> |leb|::EncodeResult {
-    match prev.status == |leb|::CODEC_OK {
+    transition prev.status == |leb|::CODEC_OK {
         false -> prev,
         true -> push_byte(out_bytes, prev.next_cursor, byte_value)
     }
@@ -763,7 +784,7 @@ machine encode_u32_after(
     prev: |leb|::EncodeResult,
     value: u32
 ) -> |leb|::EncodeResult {
-    match prev.status == |leb|::CODEC_OK {
+    transition prev.status == |leb|::CODEC_OK {
         false -> prev,
         true -> |leb|::encode_u32(out_bytes, prev.next_cursor, value)
     }
@@ -776,7 +797,7 @@ machine copy_span_after(
     start: u64,
     count: u64
 ) -> |leb|::EncodeResult {
-    match prev.status == |leb|::CODEC_OK {
+    transition prev.status == |leb|::CODEC_OK {
         false -> prev,
         true -> copy_span_bytes(out_bytes, prev.next_cursor, pool, start, count)
     }
@@ -789,7 +810,7 @@ machine encode_name_span_after(
     start: u64,
     count: u64
 ) -> |leb|::EncodeResult {
-    match prev.status == |leb|::CODEC_OK {
+    transition prev.status == |leb|::CODEC_OK {
         false -> prev,
         true -> encode_name_span(out_bytes, prev.next_cursor, pool, start, count)
     }
@@ -801,7 +822,7 @@ machine encode_memarg_after(
     mem_align: u32,
     mem_offset: u64
 ) -> |leb|::EncodeResult {
-    match prev.status == |leb|::CODEC_OK {
+    transition prev.status == |leb|::CODEC_OK {
         false -> prev,
         true -> encode_wasm_memarg(out_bytes, prev.next_cursor, mem_align, mem_offset)
     }
@@ -830,7 +851,7 @@ machine encode_prefixed_op(
         true -> encode_memarg_after(out_bytes, sub_res, operation.mem_align, operation.mem_offset),
         false -> sub_res
     };
-    match mem_res.status == |leb|::CODEC_OK {
+    transition mem_res.status == |leb|::CODEC_OK {
         false -> mem_res,
         true -> encode_prefixed_imm_bytes(out_bytes, mem_res.next_cursor, operation)
     }
@@ -844,7 +865,7 @@ public machine encode_wasm_op(
     let simple_code: u16 = simple_op_opcode(operation.kind);
     let store_code: u16 = store_op_opcode(operation.kind);
     let u32_code: u16 = u32_imm_op_opcode(operation.kind);
-    match {
+    let outcome: |leb|::EncodeResult = match {
         operation.kind == |am|::OP_BR_TABLE_RANGE -> encode_branch_table(out_bytes, start_cursor, operation.imm_u32),
         simple_code != SIMPLE_OP_NONE -> push_byte(out_bytes, start_cursor, (simple_code & 0xFFu16) as u8),
         store_code != SIMPLE_OP_NONE -> {
@@ -903,7 +924,8 @@ public machine encode_wasm_op(
                 status: CODEC_ERR_INVALID_ENCODING,
                 next_cursor: start_cursor
             }
-    }
+    };
+    outcome
 }
 
 public machine count_local_runs(
@@ -921,8 +943,9 @@ public machine count_local_runs(
         previous_type: u8,
         run_count: u32
     ) -> u32
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 {
             true -> run_count,
             _ ->
                 match local_index < local_types.length {
@@ -937,7 +960,8 @@ public machine count_local_runs(
                         step(local_types, local_index + 1u64, remaining - 1u64, true, current_type, next_runs)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -953,7 +977,7 @@ public machine encode_function_body(
 ) -> |leb|::EncodeResult {
     let run_count: u32 = count_local_runs(locals, locals_start, locals_count);
     let count_res: |leb|::EncodeResult = |leb|::encode_u32(out_bytes, start_cursor, run_count);
-    match count_res.status != |leb|::CODEC_OK {
+    let outcome: |leb|::EncodeResult = match count_res.status != |leb|::CODEC_OK {
         true -> count_res,
         _ -> {
             let locals_res: |leb|::EncodeResult = encode_runs(out_bytes, count_res.next_cursor, locals, locals_start, locals_count, false, 0u8, 0u32);
@@ -968,7 +992,8 @@ public machine encode_function_body(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_runs(
         buffer: @mutable [u8],
@@ -980,8 +1005,9 @@ public machine encode_function_body(
         active_type: u8,
         active_count: u32
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true ->
                 match has_active {
                     true -> flush_run(buffer, cursor, active_count, active_type),
@@ -1016,7 +1042,8 @@ public machine encode_function_body(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine flush_run(
@@ -1026,7 +1053,7 @@ public machine encode_function_body(
         val_type: u8
     ) -> |leb|::EncodeResult {
         let len_res: |leb|::EncodeResult = |leb|::encode_u32(buffer, cursor, run_len);
-        match len_res.status != |leb|::CODEC_OK {
+        transition len_res.status != |leb|::CODEC_OK {
             true -> len_res,
             _ -> push_byte(buffer, len_res.next_cursor, val_type)
         }
@@ -1039,8 +1066,9 @@ public machine encode_function_body(
         op_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: cursor },
             _ ->
                 match op_index < inst_ops.length {
@@ -1057,7 +1085,8 @@ public machine encode_function_body(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1068,7 +1097,7 @@ machine wrap_scratch_section(
     section_scratch: @[u8],
     payload_len: u64
 ) -> |leb|::EncodeResult {
-    match (payload_len <= section_scratch.length) && (payload_len <= 0xFFFFFFFFu64) {
+    let outcome: |leb|::EncodeResult = match (payload_len <= section_scratch.length) && (payload_len <= 0xFFFFFFFFu64) {
         false -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
                 next_cursor: out_cursor
@@ -1086,7 +1115,8 @@ machine wrap_scratch_section(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_type_section(
@@ -1097,7 +1127,7 @@ public machine encode_type_section(
     type_count: u64,
     val_type_pool: @[u8]
 ) -> |leb|::EncodeResult {
-    match type_count == 0u64 {
+    let outcome: |leb|::EncodeResult = match type_count == 0u64 {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
             match type_count > 0xFFFFFFFFu64 {
@@ -1119,7 +1149,8 @@ public machine encode_type_section(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine step(
         sec_buf: @mutable [u8],
@@ -1129,8 +1160,9 @@ public machine encode_type_section(
         type_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match {
             remaining == 0u64 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             type_index >= types.length -> |leb|::EncodeResult {
                     status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -1156,7 +1188,8 @@ public machine encode_type_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1167,7 +1200,7 @@ public machine encode_function_section(
     functions: @[WasmFunctionMeta],
     function_count: u64
 ) -> |leb|::EncodeResult {
-    match function_count == 0u64 {
+    let outcome: |leb|::EncodeResult = match function_count == 0u64 {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
             match function_count > 0xFFFFFFFFu64 {
@@ -1189,7 +1222,8 @@ public machine encode_function_section(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine step(
         sec_buf: @mutable [u8],
@@ -1198,8 +1232,9 @@ public machine encode_function_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
                 match func_index < funcs.length {
@@ -1216,7 +1251,8 @@ public machine encode_function_section(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1227,7 +1263,7 @@ public machine encode_memory_section(
     memories: @[WasmLimits],
     memory_count: u64
 ) -> |leb|::EncodeResult {
-    match memory_count == 0u64 {
+    let outcome: |leb|::EncodeResult = match memory_count == 0u64 {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
             match memory_count > 0xFFFFFFFFu64 {
@@ -1249,7 +1285,8 @@ public machine encode_memory_section(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine step(
         sec_buf: @mutable [u8],
@@ -1258,8 +1295,9 @@ public machine encode_memory_section(
         mem_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match remaining == 0u64 {
             true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             _ ->
                 match mem_index < mems.length {
@@ -1276,7 +1314,8 @@ public machine encode_memory_section(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1291,7 +1330,7 @@ public machine encode_global_section(
     scratch: @mutable [u8],
     globals: @[WasmGlobal]
 ) -> |leb|::EncodeResult {
-    transition {
+    let outcome: |leb|::EncodeResult = match {
         globals.length == 0 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         globals.length > 0xFFFFFFFFu64 -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
@@ -1305,7 +1344,8 @@ public machine encode_global_section(
                 false -> body
             }
         }
-    }
+    };
+    outcome
 
     machine step(
         bytes: @mutable [u8],
@@ -1314,13 +1354,14 @@ public machine encode_global_section(
         index: u64
     ) -> |leb|::EncodeResult
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index < rows.length && cursor.status == |leb|::CODEC_OK {
+        terminates by rows.length - index
+    {
+        let outcome: |leb|::EncodeResult = match index < rows.length && cursor.status == |leb|::CODEC_OK {
             false -> cursor,
             true -> {
                 let row: WasmGlobal = rows[index];
                 let ty: |leb|::EncodeResult = encode_wasm_global_type(bytes, cursor.next_cursor, row.global_type);
-                transition ty.status == |leb|::CODEC_OK {
+                match ty.status == |leb|::CODEC_OK {
                     false -> ty,
                     true -> {
                         let init: [WasmConstOp; 1] = [row.init];
@@ -1329,7 +1370,8 @@ public machine encode_global_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1341,7 +1383,7 @@ public machine encode_export_section(
     export_count: u64,
     name_pool: @[u8]
 ) -> |leb|::EncodeResult {
-    match export_count == 0u64 {
+    let outcome: |leb|::EncodeResult = match export_count == 0u64 {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         _ ->
             match export_count > 0xFFFFFFFFu64 {
@@ -1363,7 +1405,8 @@ public machine encode_export_section(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine step(
         sec_buf: @mutable [u8],
@@ -1373,8 +1416,9 @@ public machine encode_export_section(
         export_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match {
             remaining == 0u64 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             export_index >= exps.length -> |leb|::EncodeResult {
                     status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -1395,7 +1439,8 @@ public machine encode_export_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1409,7 +1454,7 @@ public machine encode_code_section(
     locals_pool: @[u8],
     ops_pool: @[|am|::WasmOp]
 ) -> |leb|::EncodeResult {
-    match {
+    let outcome: |leb|::EncodeResult = match {
         function_count == 0u64 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: out_cursor },
         function_count > 0xFFFFFFFFu64 -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
@@ -1437,7 +1482,8 @@ public machine encode_code_section(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine step(
         sec_buf: @mutable [u8],
@@ -1449,8 +1495,9 @@ public machine encode_code_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match {
             remaining == 0u64 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sec_cursor },
             func_index >= funcs.length -> |leb|::EncodeResult {
                     status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -1484,7 +1531,8 @@ public machine encode_code_section(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1499,7 +1547,7 @@ public machine encode_name_custom_section(
     name_pool: @[u8]
 ) -> |leb|::EncodeResult {
     // Write custom section name `"name"` directly into `section_scratch`.
-    match section_scratch.length < 5u64 {
+    let outcome: |leb|::EncodeResult = match section_scratch.length < 5u64 {
         true -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
                 next_cursor: out_cursor
@@ -1544,7 +1592,8 @@ public machine encode_name_custom_section(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine count_named(
         funcs: @[WasmFunctionMeta],
@@ -1552,8 +1601,9 @@ public machine encode_name_custom_section(
         remaining: u64,
         total: u32
     ) -> u32
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 {
             true -> total,
             _ ->
                 match func_index < funcs.length {
@@ -1567,7 +1617,8 @@ public machine encode_name_custom_section(
                         count_named(funcs, func_index + 1u64, remaining - 1u64, next_total)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_named(
@@ -1579,8 +1630,9 @@ public machine encode_name_custom_section(
         func_index: u64,
         remaining: u64
     ) -> |leb|::EncodeResult
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |leb|::EncodeResult = match {
             remaining == 0u64 -> |leb|::EncodeResult { status: |leb|::CODEC_OK, next_cursor: sub_cursor },
             func_index >= funcs.length -> |leb|::EncodeResult {
                     status: |leb|::CODEC_ERR_BUFFER_TOO_SMALL,
@@ -1604,7 +1656,8 @@ public machine encode_name_custom_section(
                     false -> write_named(sub_buf, name_res.next_cursor, imported_base, funcs, pool, func_index + 1u64, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1616,7 +1669,7 @@ public machine encode_custom_section_direct(
 ) -> |leb|::EncodeResult {
     // Streams a custom section directly into `out_bytes` without staging `payload_bytes` in a scratch buffer.
     let max_u32_u64: u64 = 0xFFFFFFFFu64;
-    match (name_bytes.length > max_u32_u64) || (payload_bytes.length > max_u32_u64) {
+    let outcome: |leb|::EncodeResult = match (name_bytes.length > max_u32_u64) || (payload_bytes.length > max_u32_u64) {
         true -> |leb|::EncodeResult {
                 status: |leb|::CODEC_ERR_LEB128_OVERFLOW,
                 next_cursor: out_cursor
@@ -1646,5 +1699,6 @@ public machine encode_custom_section_direct(
                 }
             }
         }
-    }
+    };
+    outcome
 }

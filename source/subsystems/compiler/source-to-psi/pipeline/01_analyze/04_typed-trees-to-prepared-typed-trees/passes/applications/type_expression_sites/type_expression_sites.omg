@@ -53,15 +53,17 @@ machine subtree_has_generic_call_loop(
     requires call_offset <= subtree_calls.length
     requires call_count <= subtree_calls.length - call_offset
     requires call_index <= call_count
-    terminates by call_count - call_index {
-    transition call_index < call_count {
+    terminates by call_count - call_index
+{
+    let outcome: bool8 = match call_index < call_count {
         false -> false,
         true ->
             match subtree_calls[call_offset + call_index].has_machine_arguments {
                 true -> true,
                 false -> subtree_has_generic_call_loop(subtree_calls, call_offset, call_count, call_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine prescan_candidate_roots_loop(
@@ -77,8 +79,9 @@ machine prescan_candidate_roots_loop(
     requires type_reference_index <= type_reference_count, type_reference_count <= type_references.length
     requires candidate_count <= type_reference_index
     ensures result <= type_reference_count
-    terminates by type_reference_count - type_reference_index {
-    transition type_reference_index < type_reference_count {
+    terminates by type_reference_count - type_reference_index
+{
+    let outcome: u64 = match type_reference_index < type_reference_count {
         false -> candidate_count,
         true -> {
             let row: TypeReferenceRow = type_references[type_reference_index];
@@ -118,7 +121,8 @@ machine prescan_candidate_roots_loop(
                 next_candidates
             )
         }
-    }
+    };
+    outcome
 }
 
 machine emit_root_generic_calls_loop(
@@ -136,8 +140,9 @@ machine emit_root_generic_calls_loop(
     requires call_index <= call_count
     requires site_count.written_count <= sites_out.length
     ensures result.written_count <= sites_out.length
-    terminates by call_count - call_index {
-    transition call_index < call_count {
+    terminates by call_count - call_index
+{
+    let outcome: |output|::OutputCounts = match call_index < call_count {
         false -> site_count,
         true -> {
             let call_row: SubtreeCallRow = subtree_calls[call_offset + call_index];
@@ -164,7 +169,8 @@ machine emit_root_generic_calls_loop(
             };
             emit_root_generic_calls_loop(subtree_calls, call_offset, call_count, call_index + 1u64, lexical_owner, seen_calls, sites_out, next_site_count)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_authored_occurrences_loop(
@@ -185,8 +191,9 @@ machine scan_authored_occurrences_loop(
     requires occurrence_index <= occurrence_count, occurrence_count <= occurrences.length
     requires site_count.written_count <= sites_out.length
     ensures result.output_counts.written_count <= sites_out.length
-    terminates by occurrence_count - occurrence_index {
-    transition occurrence_index < occurrence_count && visited_count < expected_roots {
+    terminates by occurrence_count - occurrence_index
+{
+    let outcome: TypeExpressionScanSummary = match occurrence_index < occurrence_count && visited_count < expected_roots {
         false -> TypeExpressionScanSummary {
                 candidate_root_count: expected_roots,
                 occurrences_scanned: occurrence_index,
@@ -292,7 +299,8 @@ machine scan_authored_occurrences_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Discover every generic call inside `ConstExpression` type operands.
@@ -316,7 +324,8 @@ public machine collect_type_expression_call_sites(
 ) -> TypeExpressionScanSummary
     requires type_reference_count <= type_references.length
     requires occurrence_count <= occurrences.length
-    ensures result.output_counts.written_count <= sites_out.length {
+    ensures result.output_counts.written_count <= sites_out.length
+{
     _ = |bitset|::bitset_assign_prefix(checked_roots, 0u64);
     _ = |bitset|::bitset_assign_prefix(candidate_roots, 0u64);
     let candidate_count: u64 = prescan_candidate_roots_loop(
@@ -329,7 +338,7 @@ public machine collect_type_expression_call_sites(
         candidate_roots,
         0u64
     );
-    match candidate_count == 0u64 {
+    let outcome: TypeExpressionScanSummary = match candidate_count == 0u64 {
         true -> TypeExpressionScanSummary {
                 candidate_root_count: 0u64,
                 occurrences_scanned: 0u64,
@@ -354,5 +363,6 @@ public machine collect_type_expression_call_sites(
                 |output|::OutputCounts { .. }
             )
         }
-    }
+    };
+    outcome
 }

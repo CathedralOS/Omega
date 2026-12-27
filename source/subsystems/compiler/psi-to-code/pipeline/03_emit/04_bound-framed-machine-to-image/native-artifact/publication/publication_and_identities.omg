@@ -32,15 +32,17 @@ public machine bytes32_eq_loop(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         true ->
             match left_slice[index] != bytes[index] {
                 true -> false,
                 false -> bytes32_eq_loop(left_slice, bytes, index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine bytes32_eq(
@@ -166,7 +168,8 @@ machine write_u64_unchecked(
     position: u64,
     value: u64
 )
-    requires out.length >= 8u64 && position <= out.length - 8u64 {
+    requires out.length >= 8u64 && position <= out.length - 8u64
+{
     let bytes: [u8; 8] = |cb|::u64_to_le_bytes(value);
     out[position] = bytes[0u64];
     out[position + 1u64] = bytes[1u64];
@@ -183,7 +186,8 @@ machine write_u32_unchecked(
     position: u64,
     value: u32
 )
-    requires out.length >= 4u64 && position <= out.length - 4u64 {
+    requires out.length >= 4u64 && position <= out.length - 4u64
+{
     let bytes: [u8; 4] = |cb|::u32_to_le_bytes(value);
     out[position] = bytes[0u64];
     out[position + 1u64] = bytes[1u64];
@@ -198,8 +202,9 @@ public machine encode_operator_occurrence_identity(
     operation_id: u64,
     operation_ordinal: u64
 ) -> EncodeResult
-    ensures result.len <= out.length {
-    match out.length >= 24u64 {
+    ensures result.len <= out.length
+{
+    let outcome: EncodeResult = match out.length >= 24u64 {
         true -> {
             write_u64_unchecked(out, 0u64, machine_id);
             write_u64_unchecked(out, 8u64, operation_id);
@@ -207,7 +212,8 @@ public machine encode_operator_occurrence_identity(
             EncodeResult { ok: true, len: 24u64 }
         },
         false -> EncodeResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 // Mirrors `physical/identity_bytes.rs::append_boundary_occurrence_identity`.
@@ -220,8 +226,9 @@ public machine encode_boundary_occurrence_identity(
     boundary_id: u64,
     operation_ordinal: u64
 ) -> EncodeResult
-    ensures result.len <= out.length {
-    match site_kind <= SITE_CLEANUP {
+    ensures result.len <= out.length
+{
+    let outcome: EncodeResult = match site_kind <= SITE_CLEANUP {
         true ->
             match site_kind == SITE_CLEANUP {
                 true ->
@@ -251,7 +258,8 @@ public machine encode_boundary_occurrence_identity(
                     }
             },
         false -> EncodeResult { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 // First-wins flat sorted provider seal table mirroring `component_description.rs`.
@@ -269,8 +277,9 @@ machine copy_seals_check_strict_slice_loop(
     destination: @mutable [SealedProviderEntry]
 ) -> bool8
     requires count <= destination.length && count == source.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let current: SealedProviderEntry = source[index];
             destination[index] = current;
@@ -278,7 +287,8 @@ machine copy_seals_check_strict_slice_loop(
             copy_seals_check_strict_slice_loop(source, count, index + 1u64, current.req_hash, next_strict, destination)
         },
         false -> strict
-    }
+    };
+    outcome
 }
 
 machine dedup_seals_first_wins_slice(
@@ -289,8 +299,9 @@ machine dedup_seals_first_wins_slice(
 ) -> u64
     requires count <= destination.length && range_value <= count && width <= range_value
     ensures result <= count
-    terminates by count - range_value {
-    transition range_value < count {
+    terminates by count - range_value
+{
+    let outcome: u64 = match range_value < count {
         true -> {
             let current: SealedProviderEntry = destination[range_value];
             match width > 0u64 && destination[width - 1u64].req_hash == current.req_hash {
@@ -302,7 +313,8 @@ machine dedup_seals_first_wins_slice(
             }
         },
         false -> width
-    }
+    };
+    outcome
 }
 
 machine seal_order_lt(
@@ -310,7 +322,7 @@ machine seal_order_lt(
     left_orig: u64,
     right_orig: u64
 ) -> bool8 {
-    match left_orig < source.length && right_orig < source.length {
+    let outcome: bool8 = match left_orig < source.length && right_orig < source.length {
         false -> false,
         true -> {
             let left_hash: u64 = source[left_orig].req_hash;
@@ -324,7 +336,8 @@ machine seal_order_lt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_seal_order_loop(
@@ -333,14 +346,15 @@ machine init_seal_order_loop(
     index: u64
 )
     requires count <= order_scratch.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             order_scratch[index] = index;
             init_seal_order_loop(order_scratch, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_seal_order(
@@ -350,9 +364,10 @@ machine sift_down_seal_order(
     root_index: u64
 )
     requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -367,7 +382,7 @@ machine sift_down_seal_order(
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && seal_order_lt(source, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_len - best_child < heap_len - root_index && seal_order_lt(source, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
@@ -377,7 +392,7 @@ machine sift_down_seal_order(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_seal_order_heap(
@@ -387,7 +402,8 @@ machine build_seal_order_heap(
     next_root: u64
 )
     requires heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -395,7 +411,7 @@ machine build_seal_order_heap(
             sift_down_seal_order(source, order_scratch, heap_len, root);
             build_seal_order_heap(source, order_scratch, heap_len, root)
         }
-    }
+    };
 }
 
 machine extract_seal_order_heap(
@@ -404,7 +420,8 @@ machine extract_seal_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -415,7 +432,7 @@ machine extract_seal_order_heap(
             sift_down_seal_order(source, order_scratch, last, 0u64);
             extract_seal_order_heap(source, order_scratch, last)
         }
-    }
+    };
 }
 
 machine scatter_seals_by_order_loop(
@@ -426,8 +443,9 @@ machine scatter_seals_by_order_loop(
     index: u64
 ) -> bool8
     requires count <= source.length && count <= destination.length && count <= order_scratch.length && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let orig: u64 = order_scratch[index];
@@ -439,7 +457,8 @@ machine scatter_seals_by_order_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(N) strictly-increasing fast-path + O(N log N) stable index-heapsort + first-wins dedup.
@@ -449,9 +468,10 @@ public machine build_sealed_provider_table_slice_with_scratch(
     destination: @mutable [SealedProviderEntry],
     order_scratch: @mutable [u64]
 ) -> SealedTableBuildResult
-    ensures result.count <= destination.length {
+    ensures result.count <= destination.length
+{
     let total_count: u64 = source.length;
-    match total_count <= destination.length && total_count <= order_scratch.length {
+    let outcome: SealedTableBuildResult = match total_count <= destination.length && total_count <= order_scratch.length {
         false -> SealedTableBuildResult { ok: false, count: 0u64 },
         true -> {
             let already_strict: bool8 = copy_seals_check_strict_slice_loop(source, total_count, 0u64, 0u64, true, destination);
@@ -471,7 +491,8 @@ public machine build_sealed_provider_table_slice_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_seal_slice_loop(
@@ -481,8 +502,9 @@ machine lookup_seal_slice_loop(
     span: u64
 ) -> SealLookup
     requires lo <= entries.length && span <= entries.length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: SealLookup = match span > 0u64 {
         true -> {
             let half: u64 = span >> 1u64;
             match half < span && half < entries.length - lo {
@@ -527,7 +549,8 @@ machine lookup_seal_slice_loop(
             mutable zero: [u8; 32];
             SealLookup { found: false, plan_digest: zero }
         }
-    }
+    };
+    outcome
 }
 
 // Binary-searches a caller-owned sorted sealed-provider slice of active length `count`.
@@ -536,11 +559,12 @@ public machine lookup_sealed_provider_slice(
     count: u64,
     req_hash: u64
 ) -> SealLookup {
-    match count <= entries.length {
+    let outcome: SealLookup = match count <= entries.length {
         true -> lookup_seal_slice_loop(entries, req_hash, 0u64, count),
         false -> {
             mutable zero: [u8; 32];
             SealLookup { found: false, plan_digest: zero }
         }
-    }
+    };
+    outcome
 }

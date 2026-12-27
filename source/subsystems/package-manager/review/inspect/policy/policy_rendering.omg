@@ -80,8 +80,9 @@ machine push_comma_spans(
     index: u64
 ) -> u8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: u8 = match index < items.length {
         true -> {
             let comma: [u8; 2] = ", ";
             let sep_ok: bool8 = match index != 0u64 {
@@ -104,7 +105,8 @@ machine push_comma_spans(
             }
         },
         _ -> POLICY_RENDER_OK
-    }
+    };
+    outcome
 }
 
 machine push_span(
@@ -113,14 +115,15 @@ machine push_span(
     sp: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
-    match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+    let outcome: u8 = match sp.start <= pool.length && sp.len <= pool.length - sp.start {
         true ->
             match |prep|::bounded_push(bo, buffer, @pool[sp.start..sp.start + sp.len]) == |prep|::REPORT_OK {
                 true -> POLICY_RENDER_OK,
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             },
         _ -> POLICY_RENDER_ERR_INVALID_SPAN
-    }
+    };
+    outcome
 }
 
 machine span_in_bounds(
@@ -136,15 +139,17 @@ machine all_spans_in_bounds(
     index: u64
 ) -> bool8
     requires index <= items.length
-    terminates by items.length - index {
-    transition index < items.length {
+    terminates by items.length - index
+{
+    let outcome: bool8 = match index < items.length {
         true ->
             match span_in_bounds(items[index], pool_len) {
                 true -> all_spans_in_bounds(items, pool_len, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine hex_nibble(
@@ -187,7 +192,7 @@ machine push_escape_ascii_byte(
                 }
             }
     };
-    match st == |prep|::REPORT_OK {
+    transition st == |prep|::REPORT_OK {
         true -> POLICY_RENDER_OK,
         _ -> POLICY_RENDER_ERR_BYTE_LIMIT
     }
@@ -199,7 +204,7 @@ machine push_quoted_escape_ascii_span(
     sp: |ren|::TextSpan,
     pool: @[u8]
 ) -> u8 {
-    match sp.start <= pool.length && sp.len <= pool.length - sp.start {
+    let outcome: u8 = match sp.start <= pool.length && sp.len <= pool.length - sp.start {
         true ->
             match |prep|::bounded_push(bo, buffer, "\"") == |prep|::REPORT_OK {
                 true -> {
@@ -216,7 +221,8 @@ machine push_quoted_escape_ascii_span(
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             },
         _ -> POLICY_RENDER_ERR_INVALID_SPAN
-    }
+    };
+    outcome
 
     machine step(
         inner_bo: @mutable |prep|::BoundedOutput,
@@ -225,8 +231,9 @@ machine push_quoted_escape_ascii_span(
         byte_index: u64
     ) -> u8
         requires byte_index <= source.length
-        terminates by source.length - byte_index {
-        transition byte_index < source.length {
+        terminates by source.length - byte_index
+    {
+        let outcome: u8 = match byte_index < source.length {
             true -> {
                 let st: u8 = push_escape_ascii_byte(inner_bo, inner_buf, source[byte_index]);
                 match st != POLICY_RENDER_OK {
@@ -235,7 +242,8 @@ machine push_quoted_escape_ascii_span(
                 }
             },
             _ -> POLICY_RENDER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -244,7 +252,7 @@ machine validate_native_binding_input(
     angle_items: @[|ren|::TextSpan],
     pool_len: u64
 ) -> u8 {
-    match input.app_kind > NATIVE_APP_UNUSED_GENERIC {
+    let outcome: u8 = match input.app_kind > NATIVE_APP_UNUSED_GENERIC {
         true -> POLICY_RENDER_ERR_UNRECOGNIZED_BINDING,
         _ ->
             match input.app_kind == NATIVE_APP_CONCRETE_APPLIED && input.calling_plan_count != 1u64 {
@@ -283,7 +291,8 @@ machine validate_native_binding_input(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_native_binding_summary(
@@ -368,7 +377,7 @@ machine emit_native_binding_summary(
                 _ -> POLICY_RENDER_ERR_BYTE_LIMIT
             }
     };
-    match head_st != POLICY_RENDER_OK {
+    let outcome: u8 = match head_st != POLICY_RENDER_OK {
         true -> head_st,
         _ -> {
             let bind_st: u8 = match input.binding_kind {
@@ -480,7 +489,8 @@ machine emit_native_binding_summary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `report/policy/native.rs::Names::native_binding`.
@@ -493,7 +503,7 @@ public machine render_native_binding_summary(
     angle_items: @[|ren|::TextSpan],
     pool: @[u8]
 ) -> u8 {
-    match bo.failed {
+    let outcome: u8 = match bo.failed {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ -> {
             let valid_st: u8 = validate_native_binding_input(input, angle_items, pool.length);
@@ -517,7 +527,8 @@ public machine render_native_binding_summary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -542,15 +553,17 @@ machine all_domain_use_spans_valid(
     index: u64
 ) -> bool8
     requires index <= uses.length
-    terminates by uses.length - index {
-    transition index < uses.length {
+    terminates by uses.length - index
+{
+    let outcome: bool8 = match index < uses.length {
         true ->
             match span_in_bounds(uses[index].owner_name, pool_len) {
                 true -> all_domain_use_spans_valid(uses, pool_len, index + 1u64),
                 _ -> false
             },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine emit_domain_uses_and_findings(
@@ -562,7 +575,7 @@ machine emit_domain_uses_and_findings(
     pool: @[u8]
 ) -> DomainFindingFlags {
     let found_bs: u8 = emit_uses(bo, buffer, uses, pool, 0u64, false);
-    match found_bs == 2u8 {
+    let outcome: DomainFindingFlags = match found_bs == 2u8 {
         true -> DomainFindingFlags {
                 status: POLICY_RENDER_ERR_BYTE_LIMIT,
                 unrestricted_at_boundary: false,
@@ -595,7 +608,8 @@ machine emit_domain_uses_and_findings(
                     }
             }
         }
-    }
+    };
+    outcome
 
     // Returns 0 (ok, no boundary/service), 1 (ok, saw boundary/service), 2 (error).
     machine emit_uses(
@@ -607,8 +621,9 @@ machine emit_domain_uses_and_findings(
         saw_bs: bool8
     ) -> u8
         requires index <= us.length
-        terminates by us.length - index {
-        transition index < us.length {
+        terminates by us.length - index
+    {
+        let outcome: u8 = match index < us.length {
             true -> {
                 let unit_value: DomainUseSiteRow = us[index];
                 let pfx: [u8; 12] = "    used in ";
@@ -639,7 +654,8 @@ machine emit_domain_uses_and_findings(
                     true -> 1u8,
                     _ -> 0u8
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -652,7 +668,7 @@ public machine render_domain_uses_and_findings(
     uses: @[DomainUseSiteRow],
     pool: @[u8]
 ) -> DomainFindingFlags {
-    match bo.failed {
+    let outcome: DomainFindingFlags = match bo.failed {
         true -> DomainFindingFlags {
                 status: POLICY_RENDER_ERR_BYTE_LIMIT,
                 unrestricted_at_boundary: false,
@@ -682,7 +698,8 @@ public machine render_domain_uses_and_findings(
                         _ -> emit_domain_uses_and_findings(bo, buffer, is_restricted, was_restricted, uses, pool)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -701,8 +718,9 @@ machine all_invocation_spans_valid(
     index: u64
 ) -> bool8
     requires index <= invocations.length
-    terminates by invocations.length - index {
-    transition index < invocations.length {
+    terminates by invocations.length - index
+{
+    let outcome: bool8 = match index < invocations.length {
         true -> {
             let inv: InvocationRenderRow = invocations[index];
             let ok: bool8 = match inv.kind {
@@ -715,7 +733,8 @@ machine all_invocation_spans_valid(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 machine emit_reach_line(
@@ -733,7 +752,7 @@ machine emit_reach_line(
     let nl: [u8; 1] = "\n";
     let pfx_ok: bool8 = |prep|::bounded_push(bo, buffer, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buffer, label) == |prep|::REPORT_OK
         && |prep|::bounded_push(bo, buffer, @sp[..]) == |prep|::REPORT_OK;
-    match !pfx_ok {
+    let outcome: u8 = match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ -> {
             let body_st: u8 = match !present {
@@ -761,7 +780,8 @@ machine emit_reach_line(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `report/policy/callables.rs::Names::reach`.
@@ -774,7 +794,7 @@ public machine render_reach_line(
     absent: @[u8],
     pool: @[u8]
 ) -> u8 {
-    match bo.failed {
+    let outcome: u8 = match bo.failed {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ ->
             match present && !all_spans_in_bounds(services, pool.length, 0u64) {
@@ -796,7 +816,8 @@ public machine render_reach_line(
                         _ -> emit_reach_line(bo, buffer, label, present, services, absent, pool)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_invocations_line(
@@ -814,7 +835,7 @@ machine emit_invocations_line(
     let nl: [u8; 1] = "\n";
     let pfx_ok: bool8 = |prep|::bounded_push(bo, buffer, @ind[..]) == |prep|::REPORT_OK && |prep|::bounded_push(bo, buffer, label) == |prep|::REPORT_OK
         && |prep|::bounded_push(bo, buffer, @sp[..]) == |prep|::REPORT_OK;
-    match !pfx_ok {
+    let outcome: u8 = match !pfx_ok {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ -> {
             let body_st: u8 = match !present {
@@ -842,7 +863,8 @@ machine emit_invocations_line(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_invocs(
         right: @mutable |prep|::BoundedOutput,
@@ -852,8 +874,9 @@ machine emit_invocations_line(
         index: u64
     ) -> u8
         requires index <= invs.length
-        terminates by invs.length - index {
-        transition index < invs.length {
+        terminates by invs.length - index
+    {
+        let outcome: u8 = match index < invs.length {
             true -> {
                 let comma: [u8; 2] = ", ";
                 let param_pfx: [u8; 10] = "parameter ";
@@ -888,7 +911,8 @@ machine emit_invocations_line(
                 }
             },
             _ -> POLICY_RENDER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -902,7 +926,7 @@ public machine render_invocations_line(
     absent: @[u8],
     pool: @[u8]
 ) -> u8 {
-    match bo.failed {
+    let outcome: u8 = match bo.failed {
         true -> POLICY_RENDER_ERR_BYTE_LIMIT,
         _ ->
             match present && !all_invocation_spans_valid(invocations, pool.length, 0u64) {
@@ -924,5 +948,6 @@ public machine render_invocations_line(
                         _ -> emit_invocations_line(bo, buffer, label, present, invocations, absent, pool)
                     }
             }
-    }
+    };
+    outcome
 }

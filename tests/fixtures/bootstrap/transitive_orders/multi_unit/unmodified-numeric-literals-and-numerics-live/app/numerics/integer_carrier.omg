@@ -35,7 +35,7 @@ public machine fixed_int_new(
     sign: u8,
     width: u64
 ) -> OptFixedInteger {
-    match (sign == SIGN_SIGNED || sign == SIGN_UNSIGNED) && width > 0u64 {
+    transition (sign == SIGN_SIGNED || sign == SIGN_UNSIGNED) && width > 0u64 {
         true -> OptFixedInteger {
                 some: true,
                 carrier: FixedInteger { sign: sign, width: width }
@@ -87,21 +87,26 @@ public machine positive_decimal_width(
         transition {
             index == digits.length -> width,
             digits[index] < 48u8 || digits[index] > 57u8 -> 0,
-            _ -> {
+            _ -> parse_advance(digits, index, width)
+        }
+
+        machine parse_advance(digits: @[u8], index: u64, width: u64) -> u64
+        requires index <= digits.length
+        terminates by digits.length - index
+            requires index != digits.length {
                 let digit: u64 = (digits[index] - 48u8) as u64;
                 transition width < 1844674407370955161u64 || (width == 1844674407370955161u64 && digit <= 5) {
                     true -> parse(digits, index + 1, width * 10 + digit),
                     false -> 0
                 }
             }
-        }
     }
 }
 
 public machine fixed_int_from_decimal_spelling(
     name: @[u8]
 ) -> OptFixedInteger {
-    match name.length < 2u64 {
+    let outcome: OptFixedInteger = match name.length < 2u64 {
         true -> OptFixedInteger {
                 some: false,
                 carrier: FixedInteger { sign: SIGN_UNSIGNED, width: 0u64 }
@@ -120,7 +125,8 @@ public machine fixed_int_from_decimal_spelling(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Arbitrary-width membership decided purely from magnitude bit-length and power-of-two flag
@@ -131,7 +137,7 @@ public machine fixed_int_admits_bits(
     mag_bits: u64,
     mag_is_pow2: bool8
 ) -> bool8 {
-    match carrier.width == 0u64 {
+    let outcome: bool8 = match carrier.width == 0u64 {
         true -> false,
         _ ->
             match carrier.sign == SIGN_UNSIGNED {
@@ -142,13 +148,14 @@ public machine fixed_int_admits_bits(
                         _ -> mag_bits < carrier.width || (mag_bits == carrier.width && mag_is_pow2)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine u64_bit_len(
     v: u64
 ) -> u64 {
-    match v == 0u64 {
+    let outcome: u64 = match v == 0u64 {
         true -> 0u64,
         _ -> {
             let s32: u64 = match (v >> 32u64) != 0u64 {
@@ -182,13 +189,14 @@ machine u64_bit_len(
             };
             s32 + s16 + s8 + s4 + s2 + s1 + 1u64
         }
-    }
+    };
+    outcome
 }
 
 machine u64_is_pow2(
     v: u64
 ) -> bool8 {
-    match v == 0u64 {
+    transition v == 0u64 {
         true -> false,
         _ -> (v & (v - 1u64)) == 0u64
     }
@@ -198,21 +206,22 @@ public machine fixed_int_admits_u64(
     carrier: FixedInteger,
     value: u64
 ) -> bool8 {
-    match carrier.sign == SIGN_UNSIGNED && carrier.width >= 64u64 {
+    let outcome: bool8 = match carrier.sign == SIGN_UNSIGNED && carrier.width >= 64u64 {
         true -> true,
         _ ->
             match carrier.sign == SIGN_SIGNED && carrier.width >= 65u64 {
                 true -> true,
                 _ -> fixed_int_admits_bits(carrier, false, u64_bit_len(value), false)
             }
-    }
+    };
+    outcome
 }
 
 public machine fixed_int_admits_i64(
     carrier: FixedInteger,
     value: i64
 ) -> bool8 {
-    match value >= 0i64 {
+    let outcome: bool8 = match value >= 0i64 {
         true -> fixed_int_admits_u64(carrier, value as u64),
         _ ->
             match value == -9223372036854775808i64 {
@@ -222,13 +231,14 @@ public machine fixed_int_admits_i64(
                     fixed_int_admits_bits(carrier, true, u64_bit_len(mag), u64_is_pow2(mag))
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine fixed_int_native_scalar_bytes(
     carrier: FixedInteger
 ) -> OptScalarBytes {
-    match carrier.width {
+    transition carrier.width {
         8u64 -> OptScalarBytes { some: true, bytes: 1u64 },
         16u64 -> OptScalarBytes { some: true, bytes: 2u64 },
         32u64 -> OptScalarBytes { some: true, bytes: 4u64 },
@@ -241,7 +251,7 @@ public machine fixed_int_format(
     carrier: FixedInteger,
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
-    match carrier.sign == SIGN_SIGNED {
+    transition carrier.sign == SIGN_SIGNED {
         true -> write_spelling("i", carrier.width, out),
         false -> write_spelling("u", carrier.width, out)
     }
@@ -254,7 +264,7 @@ public machine format_width_spelling(
     out: @mutable [u8]
 ) -> u64 {
     let written: |cb|::WriteResult = write_spelling(family, width, out);
-    match written.ok {
+    transition written.ok {
         true -> written.next_pos,
         false -> 0
     }
@@ -266,14 +276,15 @@ machine write_spelling(
     out: @mutable [u8]
 ) -> |cb|::WriteResult {
     let prefix: |cb|::WriteResult = |cb|::write_bytes(out, 0, family);
-    match prefix.ok {
+    let outcome: |cb|::WriteResult = match prefix.ok {
         false -> prefix,
         true -> {
             mutable digits: [u8; 20];
             let count: u64 = format_dec_rev(width, @mutable digits[..], 0);
             emit_rev(out, prefix.next_pos, @digits[..], count)
         }
-    }
+    };
+    outcome
 
     machine format_dec_rev(
         v: u64,
@@ -284,20 +295,33 @@ machine write_spelling(
         ensures result <= buf.length
         terminates by buf.length - digit_count {
         transition v > 0u64 && digit_count < buf.length {
-            true -> {
+            true -> format_dec_rev_advance(v, buf, digit_count),
+            _ ->
+                format_dec_rev_finish(v, buf, digit_count)
+        }
+
+        machine format_dec_rev_advance(v: u64, buf: @mutable [u8], digit_count: u64) -> u64
+        requires buf.length >= 1u64 && digit_count <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - digit_count
+            requires v > 0u64 && digit_count < buf.length {
                 let d: u8 = (v % 10u64) as u8;
                 buf[digit_count] = 48u8 + d;
                 format_dec_rev(v / 10u64, buf, digit_count + 1u64)
-            },
-            _ ->
-                match digit_count == 0u64 {
+            }
+
+        machine format_dec_rev_finish(v: u64, buf: @mutable [u8], digit_count: u64) -> u64
+        requires buf.length >= 1u64 && digit_count <= buf.length
+        ensures result <= buf.length
+        terminates by buf.length - digit_count
+            requires !(v > 0u64 && digit_count < buf.length) { let outcome: u64 = match digit_count == 0u64 {
                     true -> {
                         buf[0u64] = 48u8;
                         1u64
                     },
                     _ -> digit_count
-                }
-        }
+                };
+            outcome }
     }
 
     machine emit_rev(
@@ -309,14 +333,19 @@ machine write_spelling(
         requires rem <= buf.length
         terminates by rem {
         transition rem > 0u64 {
-            true -> {
+            true -> emit_rev_advance(out, pos, buf, rem),
+            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
+        }
+
+        machine emit_rev_advance(out: @mutable [u8], pos: u64, buf: @[u8], rem: u64) -> |cb|::WriteResult
+        requires rem <= buf.length
+        terminates by rem
+            requires rem > 0u64 {
                 let r: |cb|::WriteResult = |cb|::write_byte(out, pos, buf[rem - 1u64]);
-                match r.ok {
+                transition r.ok {
                     true -> emit_rev(out, r.next_pos, buf, rem - 1u64),
                     _ -> r
                 }
-            },
-            _ -> |cb|::WriteResult { ok: true, next_pos: pos }
-        }
+            }
     }
 }

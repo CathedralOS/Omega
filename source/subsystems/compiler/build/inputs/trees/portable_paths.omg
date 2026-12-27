@@ -19,7 +19,7 @@ public data ReservePathResult [copy] {
 machine ascii_upper(
     byte: u8
 ) -> u8 {
-    match byte >= 97u8 && byte <= 122u8 {
+    transition byte >= 97u8 && byte <= 122u8 {
         true -> byte - 32u8,
         false -> byte
     }
@@ -31,10 +31,11 @@ machine eq_ignore_ascii_3(
     byte: u8,
     char_byte: u8
 ) -> bool8 {
-    match slice.length == 3 {
+    let outcome: bool8 = match slice.length == 3 {
         true -> ascii_upper(slice[0]) == first_byte && ascii_upper(slice[1]) == byte && ascii_upper(slice[2]) == char_byte,
         false -> false
-    }
+    };
+    outcome
 }
 
 machine eq_ignore_ascii_6(
@@ -46,12 +47,13 @@ machine eq_ignore_ascii_6(
     b4: u8,
     b5: u8
 ) -> bool8 {
-    match slice.length == 6 {
+    let outcome: bool8 = match slice.length == 6 {
         true ->
             ascii_upper(slice[0]) == b0 && ascii_upper(slice[1]) == b1 && ascii_upper(slice[2]) == b2 && ascii_upper(slice[3]) == b3 && ascii_upper(slice[4]) == b4
                 && ascii_upper(slice[5]) == b5,
         false -> false
-    }
+    };
+    outcome
 }
 
 machine eq_ignore_ascii_7(
@@ -64,12 +66,13 @@ machine eq_ignore_ascii_7(
     b5: u8,
     b6: u8
 ) -> bool8 {
-    match slice.length == 7 {
+    let outcome: bool8 = match slice.length == 7 {
         true ->
             ascii_upper(slice[0]) == b0 && ascii_upper(slice[1]) == b1 && ascii_upper(slice[2]) == b2 && ascii_upper(slice[3]) == b3 && ascii_upper(slice[4]) == b4
                 && ascii_upper(slice[5]) == b5 && ascii_upper(slice[6]) == b6,
         false -> false
-    }
+    };
+    outcome
 }
 
 machine trim_trailing_ascii_spaces_end(
@@ -78,15 +81,17 @@ machine trim_trailing_ascii_spaces_end(
 ) -> u64
     requires end_index <= bytes.length
     ensures result <= bytes.length
-    terminates by end_index {
-    transition end_index > 0u64 {
+    terminates by end_index
+{
+    let outcome: u64 = match end_index > 0u64 {
         true ->
             match bytes[end_index - 1u64] == 32u8 {
                 true -> trim_trailing_ascii_spaces_end(bytes, end_index - 1u64),
                 false -> end_index
             },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine is_reserved_dos_stem(
@@ -94,7 +99,7 @@ machine is_reserved_dos_stem(
 ) -> bool8 {
     let trimmed_end: u64 = trim_trailing_ascii_spaces_end(stem, stem.length);
     let trimmed: @[u8] = @stem[0..trimmed_end];
-    match trimmed.length {
+    let outcome: bool8 = match trimmed.length {
         3 ->
             eq_ignore_ascii_3(trimmed, 67u8, 79u8, 78u8) // CON
                 || eq_ignore_ascii_3(trimmed, 80u8, 82u8, 78u8) // PRN
@@ -113,7 +118,8 @@ machine is_reserved_dos_stem(
         6 -> eq_ignore_ascii_6(trimmed, 67u8, 79u8, 78u8, 73u8, 78u8, 36u8), // CONIN$
         7 -> eq_ignore_ascii_7(trimmed, 67u8, 79u8, 78u8, 79u8, 85u8, 84u8, 36u8), // CONOUT$
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine is_forbidden_component_byte(
@@ -133,7 +139,7 @@ machine is_forbidden_component_byte(
 machine is_dot(
     slice: @[u8]
 ) -> bool8 {
-    match slice.length == 1 {
+    transition slice.length == 1 {
         true -> slice[0] == 46u8,
         false -> false
     }
@@ -142,7 +148,7 @@ machine is_dot(
 machine is_dotdot(
     slice: @[u8]
 ) -> bool8 {
-    match slice.length == 2 {
+    transition slice.length == 2 {
         true -> slice[0] == 46u8 && slice[1] == 46u8,
         false -> false
     }
@@ -151,7 +157,7 @@ machine is_dotdot(
 public machine validate_portable_component(
     component: @[u8]
 ) -> u8 {
-    match component.length == 0 {
+    transition component.length == 0 {
         true -> PATH_NON_PORTABLE,
         false -> check_nonempty(component)
     }
@@ -159,12 +165,14 @@ public machine validate_portable_component(
     machine check_nonempty(
         count: @[u8]
     ) -> u8
-        requires count.length > 0 {
+        requires count.length > 0
+    {
         let last: u8 = count[count.length - 1];
-        match is_dot(count) || is_dotdot(count) || last == 46u8 || last == 32u8 {
+        let outcome: u8 = match is_dot(count) || is_dotdot(count) || last == 46u8 || last == 32u8 {
             true -> PATH_NON_PORTABLE,
             false -> scan_bytes(count, 0, count.length)
-        }
+        };
+        outcome
     }
 
     machine scan_bytes(
@@ -174,8 +182,9 @@ public machine validate_portable_component(
     ) -> u8
         requires byte_index <= count.length
         requires first_dot <= count.length
-        terminates by count.length - byte_index {
-        transition byte_index < count.length {
+        terminates by count.length - byte_index
+    {
+        let outcome: u8 = match byte_index < count.length {
             true -> {
                 let byte: u8 = count[byte_index];
                 match is_forbidden_component_byte(byte) {
@@ -194,7 +203,8 @@ public machine validate_portable_component(
                     true -> PATH_RESERVED_DEVICE,
                     false -> PATH_OK
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -208,8 +218,9 @@ machine is_valid_utf8(
         byte_index: u64
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
-        transition byte_index < slice.length {
+        terminates by slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < slice.length {
             true -> {
                 let b0: u8 = slice[byte_index];
                 let index1: u64 = byte_index + 1;
@@ -296,7 +307,8 @@ machine is_valid_utf8(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -306,51 +318,56 @@ machine find_slash_from(
 ) -> u64
     requires byte_index <= bytes.length
     ensures result >= byte_index && result <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index < bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < bytes.length {
         true ->
             match bytes[byte_index] == 47u8 {
                 true -> byte_index,
                 false -> find_slash_from(bytes, byte_index + 1)
             },
         false -> bytes.length
-    }
+    };
+    outcome
 }
 
 public machine validate_canonical_relative_path(
     path: @[u8]
 ) -> u8 {
-    match path.length == 0 {
+    let outcome: u8 = match path.length == 0 {
         true -> PATH_EMPTY,
         false ->
             match is_valid_utf8(path) {
                 true -> scan_components(path, 0),
                 false -> PATH_NON_PORTABLE
             }
-    }
+    };
+    outcome
 
     machine scan_components(
         path: @[u8],
         byte_offset: u64
     ) -> u8
         requires byte_offset <= path.length
-        terminates by path.length - byte_offset {
+        terminates by path.length - byte_offset
+    {
         let sep: u64 = find_slash_from(path, byte_offset);
         let comp_status: u8 = validate_portable_component(@path[byte_offset..sep]);
-        match comp_status == PATH_OK {
+        let outcome: u8 = match comp_status == PATH_OK {
             true ->
                 match sep == path.length {
                     true -> PATH_OK,
                     false -> {
                         let next_start: u64 = sep + 1;
-                        transition next_start < path.length && path.length - next_start < path.length - byte_offset {
+                        match next_start < path.length && path.length - next_start < path.length - byte_offset {
                             true -> scan_components(path, next_start),
                             false -> PATH_NON_PORTABLE
                         }
                     }
                 },
             false -> comp_status
-        }
+        };
+        outcome
     }
 }
 
@@ -366,8 +383,9 @@ machine count_slashes(
     ) -> u64
         requires byte_index <= bytes.length
         requires count <= byte_index
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: u64 = match byte_index < bytes.length {
             true -> {
                 let next_count: u64 = match bytes[byte_index] == 47u8 {
                     true -> count + 1,
@@ -376,7 +394,8 @@ machine count_slashes(
                 scan(bytes, byte_index + 1, next_count)
             },
             false -> count
-        }
+        };
+        outcome
     }
 }
 
@@ -390,15 +409,17 @@ machine contains_backslash_or_nul(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true ->
                 match bytes[byte_index] == 92u8 || bytes[byte_index] == 0u8 {
                     true -> true,
                     false -> scan(bytes, byte_index + 1)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -406,7 +427,7 @@ public machine validate_symlink_target(
     target: @[u8],
     link_relative_path: @[u8]
 ) -> u8 {
-    match target.length == 0 {
+    let outcome: u8 = match target.length == 0 {
         true -> PATH_NON_CANONICAL_SYMLINK,
         false ->
             match !is_valid_utf8(target) || target [0] == 47u8 || contains_backslash_or_nul(target) {
@@ -416,7 +437,8 @@ public machine validate_symlink_target(
                     walk_target(target, 0, initial_depth)
                 }
             }
-    }
+    };
+    outcome
 
     machine walk_target(
         target: @[u8],
@@ -424,10 +446,11 @@ public machine validate_symlink_target(
         depth: u64
     ) -> u8
         requires byte_offset <= target.length
-        terminates by target.length - byte_offset {
+        terminates by target.length - byte_offset
+    {
         let sep: u64 = find_slash_from(target, byte_offset);
         let comp: @[u8] = @target [byte_offset..sep];
-        match comp.length == 0 || is_dot(comp) {
+        let outcome: u8 = match comp.length == 0 || is_dot(comp) {
             true -> PATH_NON_CANONICAL_SYMLINK,
             false ->
                 match is_dotdot(comp) {
@@ -439,7 +462,7 @@ public machine validate_symlink_target(
                                     true -> PATH_OK,
                                     false -> {
                                         let next_start: u64 = sep + 1;
-                                        transition next_start < target.length && target.length - next_start < target.length - byte_offset {
+                                        match next_start < target.length && target.length - next_start < target.length - byte_offset {
                                             true -> walk_target(target, next_start, depth - 1),
                                             false -> PATH_NON_CANONICAL_SYMLINK
                                         }
@@ -456,7 +479,7 @@ public machine validate_symlink_target(
                                             true -> PATH_OK,
                                             false -> {
                                                 let next_start: u64 = sep + 1;
-                                                transition next_start < target.length && target.length - next_start < target.length - byte_offset {
+                                                match next_start < target.length && target.length - next_start < target.length - byte_offset {
                                                     true -> walk_target(target, next_start, depth + 1),
                                                     false -> PATH_NON_CANONICAL_SYMLINK
                                                 }
@@ -468,7 +491,8 @@ public machine validate_symlink_target(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -476,7 +500,7 @@ public machine reserve_path_bytes(
     current: u64,
     additional: u64
 ) -> ReservePathResult {
-    match current <= MAX_STAGED_OUTPUT_PATH_BYTES && additional <= MAX_STAGED_OUTPUT_PATH_BYTES - current {
+    transition current <= MAX_STAGED_OUTPUT_PATH_BYTES && additional <= MAX_STAGED_OUTPUT_PATH_BYTES - current {
         true -> ReservePathResult { ok: true, total: current + additional },
         false -> ReservePathResult { ok: false, total: current }
     }

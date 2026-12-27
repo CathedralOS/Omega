@@ -22,9 +22,10 @@ public machine discover<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let entry: |tests|::Discovery = |tests|::discover(source, binding, product, output);
-    transition input {
+    let outcome: |tests|::Discovery = match input {
         |product_pages|::Input::Single -> entry,
         |product_pages|::Input::Batch { pages } ->
             match entry {
@@ -32,7 +33,8 @@ public machine discover<'a>(
                     append(pages, product, parsed_scratch, output, 1, count),
                 _ -> |tests|::Discovery::Refused
             }
-    }
+    };
+    outcome
 }
 
 machine append<'a>(
@@ -45,8 +47,9 @@ machine append<'a>(
 ) -> |tests|::Discovery
     requires page <= pages.count
     reaches |vm|::OsPageMemory
-    terminates by pages.count - page {
-    transition {
+    terminates by pages.count - page
+{
+    let outcome: |tests|::Discovery = match {
         written > output.length -> |tests|::Discovery::Refused,
         page == pages.count -> |tests|::Discovery::Discovered { count: written },
         _ ->
@@ -55,7 +58,8 @@ machine append<'a>(
                     append(pages, product, parsed_scratch, output, page + 1, written + count),
                 _ -> |tests|::Discovery::Refused
             }
-    }
+    };
+    outcome
 }
 
 const DISCOVER_ENTRIES_SMALL: u64 = 32u64;
@@ -110,8 +114,9 @@ machine discover_page_large(
     product: @|frontend|::Stage06Workspace,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<|driver|::Entry>(parsed_scratch.roots.count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |tests|::Discovery = match |db|::allocate_zeroed::<|driver|::Entry>(parsed_scratch.roots.count) {
         |db|::CreateOutcome::<|driver|::Entry>::Failed -> |tests|::Discovery::Refused,
         |db|::CreateOutcome::<|driver|::Entry>::Ok { buffer as owned_entries } -> {
             mutable entries: |db|::DynamicBuffer<|driver|::Entry> = move owned_entries;
@@ -128,7 +133,8 @@ machine discover_page_large(
             |db|::release::<|driver|::Entry>(move entries);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine discover_page<'a>(
@@ -138,20 +144,21 @@ machine discover_page<'a>(
     parsed_scratch: @mutable |syntax|::ParsedText,
     output: @mutable [|tests|::Entry]
 ) -> |tests|::Discovery
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
     let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
-    transition {
+    let outcome: |tests|::Discovery = match {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> |tests|::Discovery::Refused,
         !|product_pages|::read(pages, page, parsed_scratch) -> |tests|::Discovery::Refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
-            transition {
+            match {
                 body.start > pages.pool.length || body.len > pages.pool.length - body.start -> |tests|::Discovery::Refused,
                 _ -> {
                     let source: @[u8] = @pages.pool[body.start..body.start + body.len];
                     let root_count: u64 = parsed_scratch.roots.count;
-                    transition {
+                    match {
                         root_count <= DISCOVER_ENTRIES_SMALL ->
                             discover_page_small(source, @$parsed_scratch, @pages.bindings[page - 1], @types, @facts, product, output),
                         root_count <= DISCOVER_ENTRIES_MEDIUM ->
@@ -161,7 +168,8 @@ machine discover_page<'a>(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve every pair against the final Product before reporting the plan.
@@ -175,17 +183,19 @@ public machine verify_adapters<'a>(
     index: u64
 ) -> bool8
     requires index <= tests.length
-    terminates by tests.length - index {
-    transition index == tests.length {
+    terminates by tests.length - index
+{
+    let outcome: bool8 = match index == tests.length {
         true -> true,
         false -> {
             let row: |roster|::Test = tests[index];
-            transition row.adapter == 0 || valid_adapter(pages, source, binding, product, parsed_scratch, row) {
+            match row.adapter == 0 || valid_adapter(pages, source, binding, product, parsed_scratch, row) {
                 false -> false,
                 true -> verify_adapters(pages, tests, source, binding, product, parsed_scratch, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_adapter<'a>(
@@ -197,12 +207,13 @@ machine valid_adapter<'a>(
     row: |roster|::Test
 ) -> bool8 {
     let id: u64 = row.symbol as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > product.resolved.machine_name_spans.length -> false,
         |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id == binding.source_id ->
             |frontend|::valid_test_adapter(source, binding, row.requirement, row.symbol, row.adapter, product),
         _ -> valid_imported_adapter(pages, |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id as u64, row, product, parsed_scratch)
-    }
+    };
+    outcome
 }
 
 machine valid_imported_adapter<'a>(
@@ -214,12 +225,12 @@ machine valid_imported_adapter<'a>(
 ) -> bool8 {
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
     let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
-    transition {
+    let outcome: bool8 = match {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> false,
         !|product_pages|::read(pages, page, parsed_scratch) -> false,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
-            transition {
+            match {
                 body.start > pages.pool.length || body.len > pages.pool.length - body.start -> false,
                 _ ->
                     |frontend|::valid_imported_test_adapter(
@@ -235,7 +246,8 @@ machine valid_imported_adapter<'a>(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine publish<'a>(
@@ -251,14 +263,15 @@ public machine publish<'a>(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u64 = symbol as u64;
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    transition {
+    let outcome: |frontend|::ApplicationPublication = match {
         id == 0 || id > product.resolved.machine_name_spans.length -> refused,
         _ -> {
             let page: u64 = |symbols|::machine_name_spans_get(@product.resolved, id - 1).source_id as u64;
-            transition {
+            match {
                 adapter != 0 && page == binding.source_id ->
                     |frontend|::publish_checked_adapter(source, binding, requirement, symbol, adapter, target, product, workspace, output),
                 page == binding.source_id -> |frontend|::publish_checked_test(source, binding, requirement, symbol, target, product, workspace, output),
@@ -270,7 +283,8 @@ public machine publish<'a>(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_imported<'a>(
@@ -285,16 +299,17 @@ machine publish_imported<'a>(
     workspace: @mutable |frontend|::ApplicationPublicationWorkspace,
     output: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap {
+    crashes? Trap
+{
     let types: |typing|::TypedPage = |typing|::page_at(pages.typed_pages, page);
     let facts: |prep|::PreparedPage = |prep|::page_at(pages.prepared_pages, page);
     let refused: |frontend|::ApplicationPublication = |frontend|::ApplicationPublication { .. };
-    transition {
+    let outcome: |frontend|::ApplicationPublication = match {
         page == 0 || page >= pages.files.length || page > pages.bindings.length -> refused,
         !|product_pages|::read(pages, page, parsed_scratch) -> refused,
         _ -> {
             let body: |custody|::TextSpan = pages.files[page].source;
-            transition {
+            match {
                 body.start > pages.pool.length || body.len > pages.pool.length - body.start -> refused,
                 adapter != 0 ->
                     |frontend|::publish_checked_imported_adapter(
@@ -327,5 +342,6 @@ machine publish_imported<'a>(
                     )
             }
         }
-    }
+    };
+    outcome
 }

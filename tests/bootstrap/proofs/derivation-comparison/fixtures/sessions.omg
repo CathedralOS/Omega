@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 12;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "repeat_and_reverse_have_distinct_keys",
         1 -> "false_comparisons_keep_consumed_work",
         2 -> "completed_child_survives_but_false_parent_is_not_memoized",
@@ -32,7 +32,7 @@ public machine build_case(
     expected_buf: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) -> u64 {
-    match index {
+    let outcome: u64 = match index {
         0 -> {
             build_chain(request_buf, request_state);
             |cw|::push_compared(expected_buf, expected_state, 1u64, 6u64);
@@ -107,7 +107,8 @@ public machine build_case(
             |cw|::ENTRY_INVALID
         },
         _ -> |cw|::ENTRY_ROOT
-    }
+    };
+    outcome
 }
 
 machine build_chain(
@@ -272,7 +273,7 @@ machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

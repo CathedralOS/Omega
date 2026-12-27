@@ -9,7 +9,8 @@ machine assert_eq_u64(
     actual: u64,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (actual == expected) {
         true -> {},
         false -> {
@@ -20,7 +21,8 @@ machine assert_eq_u64(
 
 public machine test_git_canonical_tree_entry_ordering()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "foo" (dir -> "foo/", '/'=47) vs "foo-bar" (file, '-'=45) -> foo-bar < foo/
     let foo: [u8; 3] = [102u8, 111u8, 111u8];
     let foo_dash: [u8; 7] = [102u8, 111u8, 111u8, 45u8, 98u8, 97u8, 114u8];
@@ -37,7 +39,8 @@ public machine test_git_canonical_tree_entry_ordering()
 
 public machine test_portable_component_and_reserved_windows_devices()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // "main.omg" -> OK
     let main_omg: [u8; 8] = [109u8, 97u8, 105u8, 110u8, 46u8, 111u8, 109u8, 103u8];
     assert_eq_u64(|goat|::validate_portable_git_component_slice(@main_omg[..]), |goat|::COMP_OK);
@@ -71,7 +74,8 @@ public machine test_portable_component_and_reserved_windows_devices()
 
 public machine test_mode_classification_and_symlink_depth_confinement()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, true), |goat|::CLASS_GITLINK_REJECT);
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_GITLINK, false), |goat|::CLASS_GITLINK_SELECTED);
     assert_eq_u64(|goat|::classify_git_tree_mode(|goat|::GIT_MODE_TREE, true), |goat|::CLASS_TREE);
@@ -95,7 +99,8 @@ public machine test_mode_classification_and_symlink_depth_confinement()
 
 public machine test_entries_already_in_git_tree_order()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Pool layout: [0..3]="foo", [3..10]="foo-bar", [10..14]="foo0"
     let pool: [u8; 14] = [
         102u8, 111u8, 111u8, 102u8, 111u8, 111u8, 45u8, 98u8, 97u8, 114u8, 102u8, 111u8, 111u8, 48u8
@@ -130,7 +135,8 @@ machine write_indexed_name_7(
     base: u64,
     tag: u8
 )
-    requires base <= 153u64 && base + 7u64 <= pool.length {
+    requires base <= 153u64 && base + 7u64 <= pool.length
+{
     pool[base] = 101u8;
     pool[base + 1u64] = 95u8;
     pool[base + 2u64] = tag;
@@ -151,8 +157,9 @@ machine push_entries_slice_loop(
 )
     requires index <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
-    terminates by limit - index {
-    transition (index >= limit) {
+    terminates by limit - index
+{
+    match (index >= limit) {
         true -> {},
         false -> {
             let tag: u8 = (65u64 + index) as u8;
@@ -168,7 +175,7 @@ machine push_entries_slice_loop(
             assert_eq_u64(found, index);
             push_entries_slice_loop(hdr, pool, entries, hashes, buckets, index + 1u64, limit)
         }
-    }
+    };
 }
 
 machine verify_entries_slice_loop(
@@ -182,8 +189,9 @@ machine verify_entries_slice_loop(
 )
     requires index <= limit && limit <= 20u64 && pool.length >= 160u64 && entries.length >= 20u64 && hashes.length >= 20u64 && buckets.length >= 64u64
     crashes? Trap
-    terminates by limit - index {
-    transition (index >= limit) {
+    terminates by limit - index
+{
+    match (index >= limit) {
         true -> {},
         false -> {
             let base: u64 = index * 7u64;
@@ -197,12 +205,13 @@ machine verify_entries_slice_loop(
             assert_eq_u64(dup_inserted, 0u64);
             verify_entries_slice_loop(hdr, pool, entries, hashes, buckets, index + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine test_flat_git_directory_index_linear_and_open_addressed()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable hdr: |goat|::FlatGitDirectoryHeader = |goat|::FlatGitDirectoryHeader { entry_count: 0u64, index_active: false };
     mutable pool: [u8; 160];
     mutable entries: [|goat|::GitDirectorySpanEntry; 20];
@@ -248,7 +257,8 @@ public machine test_flat_git_directory_index_linear_and_open_addressed()
 
 public machine test_git_auth_and_tree_fail_closed_boundaries()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Symlink depth > 255 must not wrap via 8-bit masking (depth 256 + ".." stays at 255).
     let dotdot_once: [u64; 1] = [|goat|::STEP_DOTDOT];
     assert_eq_u64(|goat|::validate_git_symlink_depth_slice(256u64, @dotdot_once[..]), |goat|::SYMLINK_OK);
@@ -301,8 +311,9 @@ machine fill_pool_name_24_loop(
     position: u64
 )
     requires base <= 1200u64 && base <= pool.length && 24u64 <= pool.length - base && id < 100u64 && position <= 24u64
-    terminates by 24u64 - position {
-    transition (position < 24u64) {
+    terminates by 24u64 - position
+{
+    match (position < 24u64) {
         false -> {},
         true -> {
             let byte: u8 = match position == 22u64 {
@@ -316,7 +327,7 @@ machine fill_pool_name_24_loop(
             pool[base + position] = byte;
             fill_pool_name_24_loop(pool, base, id, position + 1u64)
         }
-    }
+    };
 }
 
 machine init_pool_and_push_48_loop(
@@ -329,8 +340,9 @@ machine init_pool_and_push_48_loop(
 )
     requires pool.length >= 1200u64 && entries.length >= 48u64 && hashes.length >= 48u64 && buckets.length >= 128u64 && index <= 48u64
     terminates by 48u64 - index
-    crashes? Trap {
-    transition (index < 48u64) {
+    crashes? Trap
+{
+    match (index < 48u64) {
         false -> {},
         true -> {
             let base: u64 = index * 24u64;
@@ -343,7 +355,7 @@ machine init_pool_and_push_48_loop(
             assert_eq_u64(ok, 1u64);
             init_pool_and_push_48_loop(hdr, pool, entries, hashes, buckets, index + 1u64)
         }
-    }
+    };
 }
 
 machine verify_lookup_48_loop(
@@ -356,8 +368,9 @@ machine verify_lookup_48_loop(
 )
     requires pool.length >= 1200u64 && index <= 48u64
     terminates by 48u64 - index
-    crashes? Trap {
-    transition (index < 48u64) {
+    crashes? Trap
+{
+    match (index < 48u64) {
         false -> {},
         true -> {
             let base: u64 = index * 24u64;
@@ -365,7 +378,7 @@ machine verify_lookup_48_loop(
             assert_eq_u64(found, index);
             verify_lookup_48_loop(hdr, pool, entries, hashes, buckets, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_steps_20_loop(
@@ -373,8 +386,9 @@ machine init_steps_20_loop(
     index: u64
 )
     requires steps.length >= 20u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition (index < 20u64) {
+    terminates by 20u64 - index
+{
+    match (index < 20u64) {
         false -> {},
         true -> {
             steps[index] = match index < 10u64 {
@@ -383,12 +397,13 @@ machine init_steps_20_loop(
             };
             init_steps_20_loop(steps, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
     satisfies GitObjectsAuthAndTreeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 24-byte filenames (> 16-byte legacy cap) in validate_portable_git_component_slice & git_tree_entry_order_slice.
     mutable name_a: [u8; 24];
     mutable name_b: [u8; 24];
@@ -522,13 +537,14 @@ public machine test_unbounded_slice_tree_auth_and_48_entry_flat_dir()
         value: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index >= buffer.length {
+        terminates by buffer.length - index
+    {
+        match index >= buffer.length {
             true -> {},
             false -> {
                 buffer[index] = value;
                 fill_u64_loop(buffer, index + 1u64, value)
             }
-        }
+        };
     }
 }

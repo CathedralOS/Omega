@@ -86,15 +86,17 @@ machine any_observation_has_demand(
     observation_index: u64
 ) -> bool8
     requires observation_index <= observations.length
-    terminates by observations.length - observation_index {
-    match observation_index == observations.length {
+    terminates by observations.length - observation_index
+{
+    let outcome: bool8 = match observation_index == observations.length {
         true -> false,
         false ->
             match observations[observation_index].has_demand {
                 true -> true,
                 false -> any_observation_has_demand(observations, observation_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine access_plan_requires_observation_backing(
@@ -117,8 +119,9 @@ machine validate_callers_slice(
     caller_offset: u64
 ) -> bool8
     requires slice_start <= caller_pool.length && slice_count <= caller_pool.length - slice_start && caller_offset <= slice_count
-    terminates by slice_count - caller_offset {
-    match caller_offset == slice_count {
+    terminates by slice_count - caller_offset
+{
+    let outcome: bool8 = match caller_offset == slice_count {
         true -> true,
         false -> {
             let caller: CallerDescriptor = caller_pool[slice_start + caller_offset];
@@ -127,7 +130,8 @@ machine validate_callers_slice(
                 true -> validate_callers_slice(caller_pool, slice_start, slice_count, caller_offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binary search in sorted `fields` by handle, mirroring `fields.binary_search_by_key`.
@@ -138,8 +142,9 @@ machine find_governed_field_loop(
     search_span: u64
 ) -> u64
     requires low_index <= fields.length && search_span <= fields.length - low_index
-    terminates by search_span {
-    match search_span == 0u64 {
+    terminates by search_span
+{
+    let outcome: u64 = match search_span == 0u64 {
         true -> fields.length,
         false -> {
             let span_minus_one: u64 = search_span - 1u64;
@@ -160,7 +165,8 @@ machine find_governed_field_loop(
                 false -> fields.length
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) endpoint/range guards and base-offset dense probe with O(log N) interior binary search.
@@ -168,7 +174,7 @@ machine find_governed_field(
     fields: @[GovernedFieldRef],
     target_handle: u32
 ) -> u64 {
-    transition fields.length > 0u64 {
+    let outcome: u64 = match fields.length > 0u64 {
         false -> 0u64,
         true -> {
             let first_handle: u32 = fields[0u64].handle;
@@ -206,7 +212,8 @@ machine find_governed_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_caller_rows(
@@ -217,8 +224,9 @@ machine validate_caller_rows(
     row_index: u64
 ) -> u8
     requires row_index <= rows.length
-    terminates by rows.length - row_index {
-    match row_index == rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: u8 = match row_index == rows.length {
         true -> PLAN_OK,
         false -> {
             let row: CallerRuleRow = rows[row_index];
@@ -239,7 +247,8 @@ machine validate_caller_rows(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_observation_rows(
@@ -248,8 +257,9 @@ machine validate_observation_rows(
     observation_index: u64
 ) -> u8
     requires observation_index <= observations.length
-    terminates by observations.length - observation_index {
-    match observation_index == observations.length {
+    terminates by observations.length - observation_index
+{
+    let outcome: u8 = match observation_index == observations.length {
         true -> PLAN_OK,
         false -> {
             let row: ObservationRow = observations[observation_index];
@@ -265,7 +275,8 @@ machine validate_observation_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine governed_fields_strictly_ascending_step(
@@ -274,16 +285,18 @@ machine governed_fields_strictly_ascending_step(
 ) -> bool8
     requires field_index >= 1u64
     requires field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index == fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: bool8 = match field_index == fields.length {
         true -> true,
         false -> {
-            transition fields[field_index - 1u64].handle < fields[field_index].handle {
+            match fields[field_index - 1u64].handle < fields[field_index].handle {
                 false -> false,
                 true -> governed_fields_strictly_ascending_step(fields, field_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine governed_fields_strictly_ascending(
@@ -312,7 +325,7 @@ public machine validate_access_plan_rules(
                 true -> validate_callers_slice(callers, plan.issuance_start, plan.issuance_len, 0u64)
             }
     };
-    match !issuance_ok {
+    let outcome: u8 = match !issuance_ok {
         true -> PLAN_ERR_BAD_CALLER,
         false ->
             match !governed_fields_strictly_ascending(fields) {
@@ -331,14 +344,15 @@ public machine validate_access_plan_rules(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PlacementSnapshot::validate` cardinality gate.
 public machine validate_placement_snapshot_cardinality(
     snapshot: PlacementSnapshotSummary
 ) -> u8 {
-    match snapshot.layout_slot_count == snapshot.snapshot_access_len {
+    transition snapshot.layout_slot_count == snapshot.snapshot_access_len {
         true -> PLAN_OK,
         false -> PLAN_ERR_SNAPSHOT_CARDINALITY
     }
@@ -380,8 +394,9 @@ public data AutoCleanupSelection [copy] {
 public machine validate_auto_cleanup_selection(
     sel: AutoCleanupSelection
 ) -> u8
-    reaches none {
-    match !sel.has_auto_cleanup {
+    reaches none
+{
+    let outcome: u8 = match !sel.has_auto_cleanup {
         true -> AUTO_CLEANUP_OK,
         false ->
             match sel.domain_package_id == 0u64 || sel.carrier_package_id == 0u64 {
@@ -404,7 +419,8 @@ public machine validate_auto_cleanup_selection(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -465,8 +481,9 @@ machine validate_dma_transfer_header(
     receipt: DmaConfinementReceipt,
     direction: u8
 ) -> u8
-    reaches none {
-    match direction > DMA_DIR_BIDIRECTIONAL {
+    reaches none
+{
+    let outcome: u8 = match direction > DMA_DIR_BIDIRECTIONAL {
         true -> DMA_ERR_INVALID_DIRECTION,
         false ->
             match receipt.receipt_id == 0u64 || receipt.borrower_id == 0u64 {
@@ -481,7 +498,8 @@ machine validate_dma_transfer_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_dma_transfer_confinement(
@@ -494,9 +512,10 @@ public machine validate_dma_transfer_confinement(
     lineage_id: u64,
     required_rights_mask: u32
 ) -> u8
-    reaches none {
+    reaches none
+{
     let header_status: u8 = validate_dma_transfer_header(receipt, direction);
-    match header_status != DMA_OK {
+    let outcome: u8 = match header_status != DMA_OK {
         true -> header_status,
         false ->
             match receipt.space_id != space_id || receipt.mapping_era != mapping_era || receipt.lineage_id != lineage_id {
@@ -511,7 +530,8 @@ public machine validate_dma_transfer_confinement(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Restores CPU custody strictly when confinement, borrower release, and all
@@ -523,8 +543,9 @@ public machine validate_dma_completion_release(
     ordering_satisfied: bool8,
     _device_succeeded: bool8
 ) -> u8
-    reaches none {
-    match loan_id == 0u64 || !receipt_ok {
+    reaches none
+{
+    let outcome: u8 = match loan_id == 0u64 || !receipt_ok {
         true -> DMA_ERR_MISSING_RECEIPT,
         false ->
             match !borrower_released {
@@ -535,7 +556,8 @@ public machine validate_dma_completion_release(
                         false -> DMA_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Enforces strict role discriminant identity (`Publication`, `CacheMaintenance`,
@@ -549,8 +571,9 @@ public machine validate_dma_ordering_event(
     expected_mapping_era: u64,
     publication_invalidated: bool8
 ) -> u8
-    reaches none {
-    match event.role > DMA_ROLE_ACQUISITION || expected_role > DMA_ROLE_ACQUISITION {
+    reaches none
+{
+    let outcome: u8 = match event.role > DMA_ROLE_ACQUISITION || expected_role > DMA_ROLE_ACQUISITION {
         true -> DMA_ERR_INVALID_ROLE,
         false ->
             match event.role != expected_role {
@@ -566,5 +589,6 @@ public machine validate_dma_ordering_event(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -88,14 +88,16 @@ machine push_selected(
     inst: |bnd|::RvSelectedInst
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
-    transition count < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match count < out.length {
         true -> {
             out[count] = inst;
             count + 1u64
         },
         _ -> count
-    }
+    };
+    outcome
 }
 
 // Reverse-order pass matching `Program::optimize`: elides a trailing
@@ -113,8 +115,9 @@ machine optimize_blocks_rev_loop(
 ) -> RvProgramOptimizeResult
     requires remaining <=
     blocks.length
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: RvProgramOptimizeResult = match remaining == 0u64 {
         true -> RvProgramOptimizeResult { total_instructions: acc_count, elided_jumps: elided },
         _ -> {
             let index: u64 = remaining - 1u64;
@@ -150,7 +153,8 @@ machine optimize_blocks_rev_loop(
                 false -> optimize_blocks_rev_loop(machine_id, index, blocks, code, true, block.block_id, sat_add_u64(acc_count, block.len), elided)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rv_optimize_fallthrough_jumps(
@@ -161,7 +165,8 @@ public machine rv_optimize_fallthrough_jumps(
     code: @[|bnd|::RvSelectedInst]
 ) -> RvProgramOptimizeResult
     requires block_count <=
-    blocks.length {
+    blocks.length
+{
     optimize_blocks_rev_loop(machine_id, block_count, blocks, code, false, 0u64, prologue_len, 0u64)
 }
 
@@ -169,7 +174,7 @@ public machine rv_optimize_fallthrough_jumps(
 public machine rv_carrier_bounds(
     carrier: u8
 ) -> RvCarrierBounds {
-    match carrier {
+    transition carrier {
         0u8 -> RvCarrierBounds {
                 valid: true,
                 is_signed: true,
@@ -246,10 +251,11 @@ public machine rv_select_normalize_into(
     is_signed: bool8
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
-    transition bits > 0u8 && bits < 64u8 {
+    let outcome: u64 = match bits > 0u8 && bits < 64u8 {
         true -> {
             let shift: u8 = 64u8 - bits;
             let sgn_flag: u8 = match is_signed {
@@ -306,7 +312,8 @@ public machine rv_select_normalize_into(
                     aux2: 0u8
                 }
             )
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `selection/float.rs::Selector::float_copy` (`fsgnj.d dest, src, src`).
@@ -317,7 +324,8 @@ public machine rv_select_float_copy_into(
     source: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     push_selected(
         out,
@@ -346,7 +354,8 @@ public machine rv_select_float_constant_into(
     bits: i64
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
     let move_op: u8 = match precision == |enc|::FP_SINGLE {
@@ -398,10 +407,11 @@ public machine rv_select_float_compare_into(
     right: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let zero_reg: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let temp_reg: |bnd|::RvRegSpec = fixed_int_reg(RV_SELECT_TEMP);
-    match cmp_op {
+    let outcome: u64 = match cmp_op {
         0u8 ->
             push_selected(
                 out,
@@ -522,5 +532,6 @@ public machine rv_select_float_compare_into(
                 }
             ),
         _ -> count
-    }
+    };
+    outcome
 }

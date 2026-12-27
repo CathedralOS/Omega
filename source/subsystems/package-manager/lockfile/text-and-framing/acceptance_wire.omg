@@ -93,7 +93,7 @@ data RowLoopResult [copy] {
 public machine row_kind_name(
     kind: u64
 ) -> @[u8] {
-    match {
+    transition {
         kind == ROW_KIND_CALLABLE -> "callable",
         kind == ROW_KIND_TERMINAL_PERMISSION -> "terminal_permission",
         kind == ROW_KIND_EXTERNAL_SUPPLY -> "external_supply",
@@ -110,7 +110,7 @@ public machine row_kind_name(
 public machine parse_row_kind_name(
     name: @[u8]
 ) -> u64 {
-    match {
+    let outcome: u64 = match {
         bytes_equal(name, "callable") -> ROW_KIND_CALLABLE,
         bytes_equal(name, "terminal_permission") -> ROW_KIND_TERMINAL_PERMISSION,
         bytes_equal(name, "external_supply") -> ROW_KIND_EXTERNAL_SUPPLY,
@@ -121,7 +121,8 @@ public machine parse_row_kind_name(
         bytes_equal(name, "component_assumption") -> ROW_KIND_COMPONENT_ASSUMPTION,
         bytes_equal(name, "domain_issuance") -> ROW_KIND_DOMAIN_ISSUANCE,
         _ -> 255u64
-    }
+    };
+    outcome
 }
 
 machine slice_span(
@@ -131,7 +132,8 @@ machine slice_span(
 ) -> @[u8]
     requires offset <= pool.length
     requires length <= pool.length - offset
-    ensures result.length == length {
+    ensures result.length == length
+{
     let tail: @[u8] = @pool[offset..pool.length];
     @tail[0u64..length]
 }
@@ -143,15 +145,17 @@ machine bytes_equal_loop(
 ) -> bool8
     requires left.length == right.length
     requires byte_index <= left.length
-    terminates by left.length - byte_index {
-    transition byte_index < left.length {
+    terminates by left.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left.length {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 true -> bytes_equal_loop(left, right, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_equal(
@@ -177,15 +181,17 @@ machine digests_equal_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index {
-    transition byte_index < DIGEST_BYTES {
+    terminates by DIGEST_BYTES - byte_index
+{
+    let outcome: bool8 = match byte_index < DIGEST_BYTES {
         false -> true,
         true ->
             match left[byte_index] == right[byte_index] {
                 true -> digests_equal_loop(left, right, byte_index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine digests_lt_loop(
@@ -194,8 +200,9 @@ machine digests_lt_loop(
     byte_index: u64
 ) -> bool8
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index {
-    transition byte_index < DIGEST_BYTES {
+    terminates by DIGEST_BYTES - byte_index
+{
+    let outcome: bool8 = match byte_index < DIGEST_BYTES {
         false -> false,
         true ->
             match {
@@ -203,7 +210,8 @@ machine digests_lt_loop(
                 left[byte_index] > right[byte_index] -> false,
                 _ -> digests_lt_loop(left, right, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine acceptance_row_key_lt(
@@ -212,7 +220,7 @@ public machine acceptance_row_key_lt(
     right_kind: u64,
     right_key: @[u8; 32]
 ) -> bool8 {
-    match {
+    transition {
         left_kind < right_kind -> true,
         left_kind > right_kind -> false,
         _ -> digests_lt_loop(left_key, right_key, 0u64)
@@ -222,8 +230,9 @@ public machine acceptance_row_key_lt(
 machine hex_nibble(
     nibble: u8
 ) -> u8
-    requires nibble < 16u8 {
-    match nibble < 10u8 {
+    requires nibble < 16u8
+{
+    transition nibble < 10u8 {
         true -> nibble + ASCII_ZERO,
         false -> (nibble - 10u8) + ASCII_LOWER_A
     }
@@ -238,14 +247,15 @@ machine copy_bytes_at(
     requires offset <= output.length
     requires source.length <= output.length - offset
     requires source_index <= source.length
-    terminates by source.length - source_index {
-    transition source_index < source.length {
+    terminates by source.length - source_index
+{
+    match source_index < source.length {
         false -> {},
         true -> {
             output[offset + source_index] = source[source_index];
             copy_bytes_at(output, offset, source, source_index + 1u64)
         }
-    }
+    };
 }
 
 machine append_slice(
@@ -255,14 +265,16 @@ machine append_slice(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length {
-    transition !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
+    ensures result.pos <= output.length
+{
+    let outcome: WriteCursor = match !cursor.ok || bytes.length > output.length - cursor.pos || cursor.pos > max_bytes || bytes.length > max_bytes - cursor.pos {
         true -> WriteCursor { ok: false, pos: cursor.pos },
         false -> {
             copy_bytes_at(output, cursor.pos, bytes, 0u64);
             WriteCursor { ok: true, pos: cursor.pos + bytes.length }
         }
-    }
+    };
+    outcome
 }
 
 machine append_hex_digest_loop(
@@ -275,8 +287,9 @@ machine append_hex_digest_loop(
     requires cursor.pos <= output.length
     requires byte_index <= DIGEST_BYTES
     ensures result.pos <= output.length
-    terminates by DIGEST_BYTES - byte_index {
-    transition byte_index < DIGEST_BYTES && cursor.ok {
+    terminates by DIGEST_BYTES - byte_index
+{
+    let outcome: WriteCursor = match byte_index < DIGEST_BYTES && cursor.ok {
         false -> cursor,
         true -> {
             let digest_byte: u8 = digest[byte_index];
@@ -287,7 +300,8 @@ machine append_hex_digest_loop(
             let next_cursor: WriteCursor = append_slice(output, cursor, @pair[..], max_bytes);
             append_hex_digest_loop(output, next_cursor, digest, byte_index + 1u64, max_bytes)
         }
-    }
+    };
+    outcome
 }
 
 machine count_decimal_digits_loop(
@@ -298,7 +312,8 @@ machine count_decimal_digits_loop(
     requires digits <= 20u64
     ensures result >= 1u64
     ensures result <= 20u64
-    terminates by value {
+    terminates by value
+{
     transition value >= 10u64 && digits < 20u64 {
         false -> digits,
         true -> count_decimal_digits_loop(value / 10u64, digits + 1u64)
@@ -311,7 +326,8 @@ machine write_decimal_rev_loop(
     value: u64
 )
     requires position < 20u64
-    terminates by position {
+    terminates by position
+{
     buffer[position] = ((value % 10u64) as u8) + ASCII_ZERO;
     transition position > 0u64 {
         false -> {},
@@ -326,7 +342,8 @@ machine append_u64_decimal(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length {
+    ensures result.pos <= output.length
+{
     let digits: u64 = count_decimal_digits_loop(value, 1u64);
     mutable buffer: [u8; 20] = zero_value::<[u8; 20]>();
     write_decimal_rev_loop(@mutable buffer, digits - 1u64, value);
@@ -341,7 +358,8 @@ machine append_row_u64(
     max_bytes: u64
 ) -> WriteCursor
     requires cursor.pos <= output.length
-    ensures result.pos <= output.length {
+    ensures result.pos <= output.length
+{
     let after_label: WriteCursor = append_slice(output, cursor, label, max_bytes);
     let after_space: WriteCursor = append_slice(output, after_label, " ", max_bytes);
     let after_value: WriteCursor = append_u64_decimal(output, after_space, value, max_bytes);
@@ -361,8 +379,9 @@ machine encode_rows_loop(
     requires row_count <= rows.length
     requires row_index <= row_count
     ensures result.pos <= output.length
-    terminates by row_count - row_index {
-    transition row_index < row_count && cursor.ok {
+    terminates by row_count - row_index
+{
+    let outcome: WriteCursor = match row_index < row_count && cursor.ok {
         false -> cursor,
         true -> {
             let row: CanonicalAcceptanceRow = rows[row_index];
@@ -375,11 +394,11 @@ machine encode_rows_loop(
                     acceptance_row_key_lt(prev.kind, @prev.key, row.kind, @row.key)
                 }
             };
-            transition row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length && meaning_length <= text_pool.length - meaning_offset {
+            match row.kind <= |lab|::MAX_VALID_ROW_KIND && order_ok && meaning_length > 0u64 && meaning_offset <= text_pool.length && meaning_length <= text_pool.length - meaning_offset {
                 false -> WriteCursor { ok: false, pos: cursor.pos },
                 true -> {
                     let meaning: @[u8] = slice_span(text_pool, meaning_offset, meaning_length);
-                    transition meaning[meaning_length - 1u64] == ASCII_LF {
+                    match meaning[meaning_length - 1u64] == ASCII_LF {
                         false -> WriteCursor { ok: false, pos: cursor.pos },
                         true -> {
                             let after_row_prefix: WriteCursor = append_slice(output, cursor, "row ", max_bytes);
@@ -395,7 +414,8 @@ machine encode_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data AcceptanceBudget [copy] {
@@ -420,7 +440,7 @@ machine consume_row_budget(
     meaning_length: u64
 ) -> AcceptanceBudget {
     let after_fixed: AcceptanceBudget = consume_acceptance_budget(remaining, 83u64);
-    match !after_fixed.fits {
+    let outcome: AcceptanceBudget = match !after_fixed.fits {
         true -> AcceptanceBudget { fits: false, remaining: 0u64 },
         false -> {
             let after_kind: AcceptanceBudget = consume_acceptance_budget(after_fixed.remaining, kind_length);
@@ -435,7 +455,8 @@ machine consume_row_budget(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine measure_encode_rows_loop(
@@ -447,8 +468,9 @@ machine measure_encode_rows_loop(
 ) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: bool8 = match row_index < row_count {
         false -> "end_acceptance\n".length <= remaining,
         true -> {
             let row: CanonicalAcceptanceRow = rows[row_index];
@@ -483,7 +505,8 @@ machine measure_encode_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes canonical lockfile `acceptance` section bytes directly into `output`,
@@ -496,8 +519,9 @@ public machine encode_acceptance_section(
     max_bytes: u64,
     output: @mutable [u8]
 ) -> AcceptanceEncodeResult
-    ensures result.written <= output.length {
-    transition row_count > rows.length {
+    ensures result.written <= output.length
+{
+    let outcome: AcceptanceEncodeResult = match row_count > rows.length {
         true -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 },
         false -> {
             let effective_limit: u64 = match max_bytes < output.length {
@@ -509,7 +533,7 @@ public machine encode_acceptance_section(
             // "acceptance_schema " (18) + schema_digits + "\n" (1) + "rows " (5) + rows_digits + "\n" (1) = 25 + schema_digits + rows_digits
             let header_need: u64 = 25u64 + schema_digits + rows_digits;
             let after_header_budget: AcceptanceBudget = consume_acceptance_budget(effective_limit, header_need);
-            transition after_header_budget.fits && measure_encode_rows_loop(rows, text_pool, 0u64, row_count, after_header_budget.remaining) {
+            match after_header_budget.fits && measure_encode_rows_loop(rows, text_pool, 0u64, row_count, after_header_budget.remaining) {
                 false -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 },
                 true -> {
                     let initial_cursor: WriteCursor = WriteCursor { ok: true, pos: 0u64 };
@@ -517,14 +541,15 @@ public machine encode_acceptance_section(
                     let after_row_count: WriteCursor = append_row_u64(output, after_schema, "rows", row_count, max_bytes);
                     let after_rows: WriteCursor = encode_rows_loop(output, after_row_count, rows, text_pool, 0u64, row_count, max_bytes);
                     let after_trailer: WriteCursor = append_slice(output, after_rows, "end_acceptance\n", max_bytes);
-                    transition after_trailer.ok {
+                    match after_trailer.ok {
                         true -> AcceptanceEncodeResult { status: |lab|::TEXT_OK, written: after_trailer.pos },
                         false -> AcceptanceEncodeResult { status: |lab|::ERR_INVALID_FRAMING, written: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -540,16 +565,18 @@ machine find_lf_loop(
     ensures result.line_end <= text.length
     ensures result.next_offset >= result.line_end
     ensures result.next_offset <= text.length
-    terminates by text.length - offset {
-    transition offset < text.length {
+    terminates by text.length - offset
+{
+    let outcome: LineSplit = match offset < text.length {
         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
         true -> {
-            transition text[offset] == ASCII_LF {
+            match text[offset] == ASCII_LF {
                 true -> LineSplit { found: true, line_end: offset, next_offset: offset + 1u64 },
                 false -> find_lf_loop(text, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_space_loop(
@@ -559,22 +586,24 @@ machine find_space_loop(
     requires offset <= line.length
     ensures result.space_pos >= offset
     ensures result.space_pos <= line.length
-    terminates by line.length - offset {
-    transition offset < line.length {
+    terminates by line.length - offset
+{
+    let outcome: SpaceSplit = match offset < line.length {
         false -> SpaceSplit { found: false, space_pos: offset },
         true -> {
-            transition line[offset] == ASCII_SPACE {
+            match line[offset] == ASCII_SPACE {
                 true -> SpaceSplit { found: true, space_pos: offset },
                 false -> find_space_loop(line, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_nibble(
     byte_value: u8
 ) -> u8 {
-    match {
+    transition {
         byte_value >= ASCII_ZERO && byte_value <= ASCII_NINE -> byte_value - ASCII_ZERO,
         byte_value >= ASCII_LOWER_A && byte_value <= ASCII_LOWER_F -> (byte_value - ASCII_LOWER_A) + 10u8,
         _ -> 255u8
@@ -588,13 +617,14 @@ machine decode_hex_digest_loop(
 ) -> bool8
     requires hex.length == HEX_DIGEST_BYTES
     requires byte_index <= DIGEST_BYTES
-    terminates by DIGEST_BYTES - byte_index {
-    transition byte_index < DIGEST_BYTES {
+    terminates by DIGEST_BYTES - byte_index
+{
+    let outcome: bool8 = match byte_index < DIGEST_BYTES {
         false -> true,
         true -> {
             let hi: u8 = decode_nibble(hex[byte_index * 2u64]);
             let lo: u8 = decode_nibble(hex[(byte_index * 2u64) + 1u64]);
-            transition hi < 16u8 && lo < 16u8 {
+            match hi < 16u8 && lo < 16u8 {
                 false -> false,
                 true -> {
                     out[byte_index] = (hi << 4u8) | lo;
@@ -602,20 +632,22 @@ machine decode_hex_digest_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_hex_digest(
     hex: @[u8]
 ) -> HexDigestResult {
     mutable digest: [u8; 32] = zero_value::<[u8; 32]>();
-    transition hex.length == HEX_DIGEST_BYTES {
+    let outcome: HexDigestResult = match hex.length == HEX_DIGEST_BYTES {
         false -> HexDigestResult { ok: false, digest: digest },
         true -> {
             let ok: bool8 = decode_hex_digest_loop(hex, 0u64, @mutable digest);
             HexDigestResult { ok: ok, digest: digest }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_u64_loop(
@@ -624,37 +656,40 @@ machine parse_u64_loop(
     accumulator: u64
 ) -> U64ParseResult
     requires digit_index <= digits.length
-    terminates by digits.length - digit_index {
-    transition digit_index < digits.length {
+    terminates by digits.length - digit_index
+{
+    let outcome: U64ParseResult = match digit_index < digits.length {
         false -> U64ParseResult { ok: true, value: accumulator },
         true -> {
             let byte: u8 = digits[digit_index];
-            transition byte >= ASCII_ZERO && byte <= ASCII_NINE {
+            match byte >= ASCII_ZERO && byte <= ASCII_NINE {
                 false -> U64ParseResult { ok: false, value: 0u64 },
                 true -> {
                     let digit: u64 = (byte - ASCII_ZERO) as u64;
-                    transition accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
+                    match accumulator < U64_MAX_DIV_10 || (accumulator == U64_MAX_DIV_10 && digit <= U64_MAX_MOD_10) {
                         false -> U64ParseResult { ok: false, value: 0u64 },
                         true -> parse_u64_loop(digits, digit_index + 1u64, (accumulator * 10u64) + digit)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_canonical_u64(
     digits: @[u8]
 ) -> U64ParseResult {
-    transition digits.length == 0u64 || digits.length > 20u64 {
+    let outcome: U64ParseResult = match digits.length == 0u64 || digits.length > 20u64 {
         true -> U64ParseResult { ok: false, value: 0u64 },
         false -> {
-            transition digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
+            match digits.length > 1u64 && digits[0u64] == ASCII_ZERO {
                 true -> U64ParseResult { ok: false, value: 0u64 },
                 false -> parse_u64_loop(digits, 0u64, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_labeled_field(
@@ -665,18 +700,19 @@ machine parse_labeled_field(
     requires offset <= text.length
     ensures result.line_end >= offset
     ensures result.line_end <= text.length
-    ensures result.next_offset <= text.length {
+    ensures result.next_offset <= text.length
+{
     let split: LineSplit = find_lf_loop(text, offset);
-    transition !split.found {
+    let outcome: LineSplit = match !split.found {
         true -> LineSplit { found: false, line_end: offset, next_offset: offset },
         false -> {
             let line: @[u8] = slice_span(text, offset, split.line_end - offset);
             let sp: SpaceSplit = find_space_loop(line, 0u64);
-            transition sp.found && sp.space_pos < line.length {
+            match sp.found && sp.space_pos < line.length {
                 false -> LineSplit { found: false, line_end: offset, next_offset: offset },
                 true -> {
                     let label: @[u8] = @line[0u64..sp.space_pos];
-                    transition bytes_equal(label, expected_label) {
+                    match bytes_equal(label, expected_label) {
                         false -> LineSplit { found: false, line_end: offset, next_offset: offset },
                         true -> LineSplit {
                                 found: true,
@@ -687,14 +723,16 @@ machine parse_labeled_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slice_after_label(
     line_slice: @[u8],
     label_len: u64
 ) -> @[u8]
-    requires label_len < line_slice.length {
+    requires label_len < line_slice.length
+{
     let value_start: u64 = label_len + 1u64;
     @line_slice[value_start..line_slice.length]
 }
@@ -707,7 +745,8 @@ machine field_value_slice(
 ) -> @[u8]
     requires line_start <= line_end
     requires line_end <= text.length
-    requires label_len < line_end - line_start {
+    requires label_len < line_end - line_start
+{
     let line_slice: @[u8] = slice_span(text, line_start, line_end - line_start);
     slice_after_label(line_slice, label_len)
 }
@@ -721,9 +760,10 @@ machine read_framed_section(
     requires offset <= text.length
     ensures result.payload_offset <= text.length
     ensures result.payload_length <= text.length - result.payload_offset
-    ensures result.next_offset <= text.length {
+    ensures result.next_offset <= text.length
+{
     let line: LineSplit = parse_labeled_field(text, offset, label);
-    transition line.found && label.length < line.line_end - offset {
+    let outcome: SectionReadResult = match line.found && label.length < line.line_end - offset {
         false -> SectionReadResult {
                 ok: false,
                 payload_offset: offset,
@@ -733,7 +773,7 @@ machine read_framed_section(
         true -> {
             let item_value: @[u8] = field_value_slice(text, offset, line.line_end, label.length);
             let parsed_len: U64ParseResult = parse_canonical_u64(item_value);
-            transition parsed_len.ok && parsed_len.value <= max_section_bytes && parsed_len.value <= text.length - line.next_offset {
+            match parsed_len.ok && parsed_len.value <= max_section_bytes && parsed_len.value <= text.length - line.next_offset {
                 false -> SectionReadResult {
                         ok: false,
                         payload_offset: offset,
@@ -749,7 +789,8 @@ machine read_framed_section(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ParsedAcceptanceRow [copy] {
@@ -761,7 +802,8 @@ data ParsedAcceptanceRow [copy] {
 machine parsed_acceptance_row_err(
     offset: u64
 ) -> ParsedAcceptanceRow
-    ensures result.next_offset == offset {
+    ensures result.next_offset == offset
+{
     ParsedAcceptanceRow {
         ok: false,
         row: CanonicalAcceptanceRow {
@@ -783,9 +825,10 @@ machine parse_acceptance_row_meaning(
 ) -> ParsedAcceptanceRow
     requires offset <= text.length
     requires meaning_start <= text.length
-    ensures result.next_offset <= text.length {
+    ensures result.next_offset <= text.length
+{
     let meaning_sec: SectionReadResult = read_framed_section(text, meaning_start, "meaning", MAXIMUM_ACCEPTANCE_TEXT_BYTES);
-    match !(meaning_sec.ok && meaning_sec.payload_length > 0u64) {
+    let outcome: ParsedAcceptanceRow = match !(meaning_sec.ok && meaning_sec.payload_length > 0u64) {
         true -> parsed_acceptance_row_err(offset),
         false -> {
             let meaning: @[u8] = slice_span(text, meaning_sec.payload_offset, meaning_sec.payload_length);
@@ -804,7 +847,8 @@ machine parse_acceptance_row_meaning(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_next_acceptance_row(
@@ -815,9 +859,10 @@ machine parse_next_acceptance_row(
     prev_key: [u8; 32]
 ) -> ParsedAcceptanceRow
     requires offset <= text.length
-    ensures result.next_offset <= text.length {
+    ensures result.next_offset <= text.length
+{
     let row_line: LineSplit = parse_labeled_field(text, offset, "row");
-    match !(row_line.found && 3u64 < row_line.line_end - offset) {
+    let outcome: ParsedAcceptanceRow = match !(row_line.found && 3u64 < row_line.line_end - offset) {
         true -> parsed_acceptance_row_err(offset),
         false -> {
             let kind: u64 = parse_row_kind_name(field_value_slice(text, offset, row_line.line_end, 3u64));
@@ -839,7 +884,8 @@ machine parse_next_acceptance_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_rows_loop(
@@ -854,8 +900,9 @@ machine verify_rows_loop(
     requires offset <= text.length
     requires row_index <= row_count
     ensures result.next_offset <= text.length
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: RowLoopResult = match row_index < row_count {
         false -> RowLoopResult { status: |lab|::TEXT_OK, next_offset: offset },
         true -> {
             let parsed: ParsedAcceptanceRow = parse_next_acceptance_row(text, offset, has_prev, prev_kind, prev_key);
@@ -864,7 +911,8 @@ machine verify_rows_loop(
                 false -> verify_rows_loop(text, parsed.next_offset, row_index + 1u64, row_count, true, parsed.row.kind, parsed.row.key)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recover_rows_loop(
@@ -878,8 +926,9 @@ machine recover_rows_loop(
     requires row_count <= rows_out.length
     requires row_index <= row_count
     ensures result.next_offset <= text.length
-    terminates by row_count - row_index {
-    transition row_index < row_count {
+    terminates by row_count - row_index
+{
+    let outcome: RowLoopResult = match row_index < row_count {
         false -> RowLoopResult { status: |lab|::TEXT_OK, next_offset: offset },
         true -> {
             let has_prev: bool8 = row_index > 0u64;
@@ -900,13 +949,15 @@ machine recover_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recovery_err(
     status: u64
 ) -> AcceptanceWireRecoveryResult
-    ensures result.row_count == 0u64 {
+    ensures result.row_count == 0u64
+{
     AcceptanceWireRecoveryResult { status: status, row_count: 0u64, owned_bytes: 0u64 }
 }
 
@@ -919,16 +970,18 @@ data AcceptanceHeaderResult [copy] {
 machine acceptance_header_err(
     status: u64
 ) -> AcceptanceHeaderResult
-    ensures result.rows_offset == 0u64 {
+    ensures result.rows_offset == 0u64
+{
     AcceptanceHeaderResult { status: status, row_count: 0u64, rows_offset: 0u64 }
 }
 
 machine parse_acceptance_header(
     text: @[u8]
 ) -> AcceptanceHeaderResult
-    ensures result.rows_offset <= text.length {
+    ensures result.rows_offset <= text.length
+{
     let schema_line: LineSplit = parse_labeled_field(text, 0u64, "acceptance_schema");
-    match !(schema_line.found && 17u64 < schema_line.line_end) {
+    let outcome: AcceptanceHeaderResult = match !(schema_line.found && 17u64 < schema_line.line_end) {
         true -> acceptance_header_err(|lab|::ERR_INVALID_FRAMING),
         false -> {
             let schema_res: U64ParseResult = parse_canonical_u64(field_value_slice(text, 0u64, schema_line.line_end, 17u64));
@@ -951,7 +1004,8 @@ machine parse_acceptance_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recover_verified_acceptance_rows(
@@ -963,9 +1017,10 @@ machine recover_verified_acceptance_rows(
 ) -> AcceptanceWireRecoveryResult
     requires rows_offset <= text.length
     requires row_count <= rows_out.length
-    ensures result.row_count <= rows_out.length {
+    ensures result.row_count <= rows_out.length
+{
     let verify_res: RowLoopResult = verify_rows_loop(text, rows_offset, 0u64, row_count, false, 0u64, zero_value::<[u8; 32]>());
-    match verify_res.status != |lab|::TEXT_OK {
+    let outcome: AcceptanceWireRecoveryResult = match verify_res.status != |lab|::TEXT_OK {
         true -> recovery_err(verify_res.status),
         false -> {
             let verify_trailer: @[u8] = @text[verify_res.next_offset..text.length];
@@ -984,7 +1039,8 @@ machine recover_verified_acceptance_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parses and validates canonical lockfile `acceptance` section bytes matching
@@ -995,9 +1051,10 @@ public machine recover_acceptance_section(
     maximum_owned: u64,
     rows_out: @mutable [CanonicalAcceptanceRow]
 ) -> AcceptanceWireRecoveryResult
-    ensures result.row_count <= rows_out.length {
+    ensures result.row_count <= rows_out.length
+{
     let header: AcceptanceHeaderResult = parse_acceptance_header(text);
-    match header.status != |lab|::TEXT_OK {
+    let outcome: AcceptanceWireRecoveryResult = match header.status != |lab|::TEXT_OK {
         true -> recovery_err(header.status),
         false -> {
             let row_count: u64 = header.row_count;
@@ -1016,5 +1073,6 @@ public machine recover_acceptance_section(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -6,21 +6,32 @@ machine step(out: @mutable Out, flag: bool8, rem: u64) -> u64
     terminates by rem
 {
     transition rem > 0u64 {
-        true -> {
+        true -> step_advance(out, flag, rem),
+        _ -> out.len
+    }
+
+    machine step_advance(out: @mutable Out, flag: bool8, rem: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+        requires rem > 0u64 {
             let slot: u64 = out.len;
             transition slot < MAX_G {
-                true -> {
+                true -> step_step_2(out, flag, rem, slot),
+                _ -> out.len
+            }
+
+            machine step_step_2(out: @mutable Out, flag: bool8, rem: u64, slot: u64) -> u64
+    requires out.len <= MAX_G
+    terminates by rem
+        requires rem > 0u64
+                requires slot < MAX_G {
                     out.len = slot + 1u64;
                     match flag {
                         true -> { out.len = 99u64; },
                         false -> {}
                     };
                     step(out, flag, rem - 1u64)
-                },
-                _ -> out.len
-            }
-        },
-        _ -> out.len
-    }
+                }
+        }
 }
 public machine main() -> u8 { 0u8 }

@@ -44,14 +44,14 @@ machine roll_enemy_kind(
     enemy: @mutable |enemies|::Enemy
 )
     terminates? {
-    transition tier_for_depth(depth) {
+    match tier_for_depth(depth) {
         |enemies|::EnemyTier::Bat -> bat(enemy_tables, random, enemy),
         |enemies|::EnemyTier::Spider -> spider(enemy_tables, random, enemy),
         |enemies|::EnemyTier::Skeleton -> skeleton(enemy_tables, random, enemy),
         |enemies|::EnemyTier::Cultist -> cultist(enemy_tables, random, enemy),
         |enemies|::EnemyTier::Hellhound -> hellhound(enemy_tables, random, enemy),
         |enemies|::EnemyTier::PitFiend -> pit_fiend(enemy_tables, random, enemy)
-    }
+    };
 
     machine bat(
         enemy_tables: @mutable EnemyTables,

@@ -24,7 +24,7 @@ public machine encode_linux_write_line_literal(
     out: @mutable [u8]
 ) -> WriteLineEncoded {
     // payload_len = literal.length + 1; skip_rel = payload_len + 2 <= i32::MAX => literal.length <= 2147483644.
-    transition literal.length <= 2147483644u64 && out.length >= LINUX_WRITE_LINE_HEADER_BYTES + literal.length + 1u64 {
+    let outcome: WriteLineEncoded = match literal.length <= 2147483644u64 && out.length >= LINUX_WRITE_LINE_HEADER_BYTES + literal.length + 1u64 {
         true -> {
             let payload_len: u32 = (literal.length + 1u64) as u32;
             let skip_rel: u32 = payload_len + 2u32;
@@ -94,7 +94,8 @@ public machine encode_linux_write_line_literal(
             }
         },
         _ -> WriteLineEncoded { ok: false, total_len: 0u64, data_start: 0u64, data_end: 0u64 }
-    }
+    };
+    outcome
 
     machine copy_slice(
         destination: @mutable [u8],
@@ -103,8 +104,9 @@ public machine encode_linux_write_line_literal(
         index: u64
     ) -> u64
         requires index <= source.length && dst_base <= destination.length && source.length <= destination.length - dst_base
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: u64 = match index < source.length {
             true -> {
                 destination[dst_base + index] = source[index];
                 copy_slice(destination, dst_base, source, index + 1u64)
@@ -112,6 +114,7 @@ public machine encode_linux_write_line_literal(
             _ -> {
                 dst_base + index
             }
-        }
+        };
+        outcome
     }
 }

@@ -18,7 +18,8 @@ public trait InterpreterMemoryProvidersTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -29,7 +30,8 @@ machine assert_true(
 
 public machine test_provider_backing_rw_and_retire()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 3] = [7u8, 11u8, 13u8];
     let patch: [u8; 1] = [23u8];
     mutable out: [u8; 3] = [0u8, 0u8, 0u8];
@@ -47,7 +49,8 @@ public machine test_provider_backing_rw_and_retire()
 
 public machine test_provider_storage_liveness_and_prepare_view()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first_arg: |ps|::AllocationSlotMeta = |ps|::AllocationSlotMeta { live: true, extent_base: 4096u64, extent_length: 256u64 };
     let ea: |ps|::AllocationSlotMeta = |ps|::empty_alloc_slot();
     let allocs: [|ps|::AllocationSlotMeta; 8] = [first_arg, ea, ea, ea, ea, ea, ea, ea];
@@ -114,7 +117,8 @@ public machine test_provider_storage_liveness_and_prepare_view()
 
 public machine test_value_image_carrier_and_endian_codecs()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let layout: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(8u64, 8u64, 4u64, 4u64);
     let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
     assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
@@ -144,7 +148,8 @@ public machine test_value_image_carrier_and_endian_codecs()
 
 public machine test_replacement_receipt_sorted_validation()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let projected: [|ps|::ProjectedClaimRow; 2] = [
         |ps|::ProjectedClaimRow { claim_id: 10u64, path_tag: 100u64 },
         |ps|::ProjectedClaimRow { claim_id: 20u64, path_tag: 200u64 }
@@ -191,7 +196,8 @@ public machine test_replacement_receipt_sorted_validation()
 
 public machine test_provider_ranges_bindings_and_empty_tables()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|supply|::ranges_overlap(0u64, 8u64, 4u64, 12u64));
     assert_true(!|supply|::ranges_overlap(0u64, 4u64, 4u64, 8u64));
 
@@ -213,7 +219,8 @@ public machine test_provider_ranges_bindings_and_empty_tables()
 
 public machine test_provider_backing_unbounded_slices()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable primary_bytes: [u8; 32] = [
         0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
         0u8, 0u8
@@ -288,8 +295,9 @@ machine fill_profile_decode_inputs_loop(
     index: u64
 )
     requires raw_ext.length == 24u64 && raw_atom.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             let rule_in: |prof|::RawTransferInput = |prof|::RawTransferInput {
@@ -311,7 +319,7 @@ machine fill_profile_decode_inputs_loop(
             };
             fill_profile_decode_inputs_loop(raw_ext, raw_atom, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_unsorted_reach_48_loop(
@@ -319,8 +327,9 @@ machine fill_unsorted_reach_48_loop(
     index: u64
 )
     requires raw_services.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         false -> {},
         true -> {
             // 40 distinct descending keys (40..1) + 8 trailing duplicates (1..8) -> 48 inputs, 40 unique outputs.
@@ -331,12 +340,13 @@ machine fill_unsorted_reach_48_loop(
             raw_services[index] = service_id;
             fill_unsorted_reach_48_loop(raw_services, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_profiles_unbounded_decode_and_heapsort_reach()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 24 external & atomic transfer rules (> legacy MAX_PROFILE_TRANSFERS = 16).
     mutable raw_ext: [|prof|::RawTransferInput; 24] = zero_value::<[|prof|::RawTransferInput; 24]>();
     mutable raw_atom: [|prof|::RawAtomicEntryInput; 24] = zero_value::<[|prof|::RawAtomicEntryInput; 24]>();
@@ -425,7 +435,8 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
 
 public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     satisfies InterpreterMemoryProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Deep 12-segment path (> legacy MAX_PATH_SEGMENTS = 8) via push_joined + occupancy Take/Refill.
     mutable spans: [|rf|::SegmentSpan; 32] = zero_value::<[|rf|::SegmentSpan; 32]>();
     mutable segments: [|rf|::PathSegment; 320] = zero_value::<[|rf|::PathSegment; 320]>();
@@ -523,8 +534,9 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
     ) -> |rf|::FlatSegmentSpansState
         requires index <= 12u64
         terminates by 12u64 - index
-        crashes? Trap {
-        transition index < 12u64 {
+        crashes? Trap
+    {
+        let outcome: |rf|::FlatSegmentSpansState = match index < 12u64 {
             false -> current,
             true -> {
                 mutable path_24: [|rf|::PathSegment; 24] = zero_value::<[|rf|::PathSegment; 24]>();
@@ -535,7 +547,8 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
                 assert_true(pushed.status == |rf|::RESIDENT_OK);
                 push_twelve_vacancies(pushed.state, sp, segs, index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine remove_interior_loop(
@@ -546,14 +559,16 @@ public machine test_flat_segment_spans_csr_vacancies_and_compaction()
         remaining: u64
     ) -> |rf|::FlatSegmentSpansState
         terminates by remaining
-        crashes? Trap {
-        transition remaining > 0u64 {
+        crashes? Trap
+    {
+        let selected_outcome: |rf|::FlatSegmentSpansState = match remaining > 0u64 {
             false -> current,
             true -> {
                 let outcome: |rf|::FlatSpanMutationResult = |rf|::flat_spans_swap_remove(current, sp, segs, scr, 1u64);
                 assert_true(outcome.status == |rf|::RESIDENT_OK);
                 remove_interior_loop(outcome.state, sp, segs, scr, remaining - 1u64)
             }
-        }
+        };
+        selected_outcome
     }
 }

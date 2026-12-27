@@ -14,7 +14,8 @@ machine terminated(
     index: u64
 ) -> u64
     requires index <= path.length
-    terminates by path.length - index {
+    terminates by path.length - index
+{
     transition {
         index == path.length || path[index] == 0 -> index,
         _ -> terminated(path, index + 1)
@@ -28,12 +29,13 @@ machine read(
     entries: bool8
 ) -> i64
     reaches |fs|::FilesystemContentRead + |fs|::DirectoryEnumeration
-    blocks? {
-    transition {
+    blocks?
+{
+    let outcome: i64 = match {
         native < 0 -> (-9),
         length == 0 -> 0,
         _ -> {
-            transition @mutable storage.inner {
+            match @mutable storage.inner {
                 |st|::OptionalBufferInner::Empty -> (-22),
                 |st|::OptionalBufferInner::Live { buffer } -> {
                     let bytes: @mutable [u8] = |db|::as_mut_slice::<u8>(@mutable buffer);
@@ -48,7 +50,8 @@ machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The mount resolver accepts canonical components only. Validate the
@@ -58,10 +61,11 @@ machine realpath(
     state: @mutable |st|::InterpreterState
 ) -> i64
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks? {
+    blocks?
+{
     let path: @[u8] = |st|::opt_slice_prefix::<u8>(@state.out_buf, state.out_len);
     let length: u64 = terminated(path, 0);
-    transition {
+    let outcome: i64 = match {
         length == 0 -> (-2),
         length >= path.length || length >= 4096 -> (-36),
         _ -> {
@@ -72,16 +76,16 @@ machine realpath(
             let count: u64 = length + prefix;
             mutable guest: [u8; 4096];
             guest[0] = 47;
-            transition count < guest.length && |db|::copy_bytes_range(path, @mutable guest[..], 0, prefix, length) {
+            match count < guest.length && |db|::copy_bytes_range(path, @mutable guest[..], 0, prefix, length) {
                 false -> (-36),
                 true -> {
                     guest[count] = 0;
                     let status: i32 = blocks? |roots|::inspect(roots, @guest[..count]);
-                    transition {
+                    match {
                         status < 0 -> status as i64,
                         !|st|::opt_ensure_len_zeroed_in_place::<u8>(@mutable state.out_buf, count + 1) -> (-12),
                         _ -> {
-                            transition @mutable state.out_buf.inner {
+                            match @mutable state.out_buf.inner {
                                 |st|::OptionalBufferInner::Empty -> (-12),
                                 |st|::OptionalBufferInner::Live { buffer } ->
                                     match |db|::copy_bytes_range(@guest[..], |db|::as_mut_slice::<u8>(@mutable buffer), 0, 0, count + 1) {
@@ -94,7 +98,8 @@ machine realpath(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine permissions(
@@ -103,7 +108,8 @@ machine permissions(
     mode: u32
 ) -> i32
     reaches |fs|::FilesystemMetadataMutation
-    blocks? {
+    blocks?
+{
     let slot: |fd|::GuestDescriptorSlot = |handles|::issued(table, guest);
     transition {
         slot.native_descriptor < 0 -> (-9),
@@ -117,7 +123,8 @@ machine finish_metadata(
     result: i32,
     record: @[u8]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = |live|::DirectoryHost::metadata_size();
     count <= record.length && |io|::complete_metadata(state, result, @record[..count])
 }
@@ -131,16 +138,17 @@ machine named(
     operation: |io|::NameRequest
 ) -> bool8
     reaches |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks? {
+    blocks?
+{
     mutable guest: [u8; 4096];
     let entry: |names|::Entry = blocks? |names|::resolve(mounted, table, artifact, state, base, 0, @mutable guest[..]);
     let size: i32 = entry.size;
-    transition {
+    let outcome: bool8 = match {
         size < 0 -> |io|::complete(state, size as i64),
         size as u64 > guest.length -> false,
         _ -> {
             let path: @[u8] = @guest[..size as u64];
-            transition operation {
+            match operation {
                 |io|::NameRequest::Open { flags, mode } -> {
                     let result: i64 = blocks? |handles|::open(table, entry.location, path, flags, mode);
                     |io|::complete(state, result)
@@ -156,7 +164,8 @@ machine named(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine answer(
@@ -166,12 +175,13 @@ public machine answer(
     state: @mutable |st|::InterpreterState
 ) -> bool8
     reaches |fs|::DirectoryEnumeration + |fs|::FilesystemContentRead + |fs|::FilesystemContentWrite + |fs|::FilesystemMetadataQuery + |fs|::FilesystemMetadataMutation + |fs|::FilesystemNamespaceMutation + |vm|::OsPageMemory
-    blocks? {
-    transition active {
+    blocks?
+{
+    let outcome: bool8 = match active {
         |roots|::Installation::Absent -> false,
         |roots|::Installation::Ready { roots as mounted } -> {
             let operation: |io|::Operation = |io|::prepare(artifact, state);
-            transition operation {
+            match operation {
                 |io|::Operation::Refused -> false,
                 |io|::Operation::Realpath -> {
                     let result: i64 = blocks? realpath(mounted, state);
@@ -218,5 +228,6 @@ public machine answer(
                 |io|::Operation::Named { directory, request } -> blocks? named(mounted, table, artifact, state, directory, request)
             }
         }
-    }
+    };
+    outcome
 }

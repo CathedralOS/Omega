@@ -30,7 +30,7 @@ public machine compute_placement_compatibility_fingerprint(
     let identity_hash: u64 = access_identity *% 11400714819323198485u64;
     let reach_hash: u64 = (reach_mask ^ 7146474719896772503u64) *% 5871781006564002453u64;
     let mixed: u64 = (identity_hash ^ reach_hash) ^ ((identity_hash ^ reach_hash) >> 32u64);
-    match mixed == 0u64 {
+    transition mixed == 0u64 {
         true -> 1u64,
         false -> mixed
     }
@@ -48,7 +48,7 @@ public machine compute_authoritative_interpretation_id(
     let slot_reach_hash: u64 = (access_slot_count ^ reach_mask) *% 13787848793156543929u64;
     let combined: u64 = placement_hash ^ layout_hash ^ slot_reach_hash;
     let folded: u64 = combined ^ (combined >> 32u64);
-    match folded == 0u64 {
+    transition folded == 0u64 {
         true -> 1u64,
         false -> folded
     }
@@ -62,7 +62,7 @@ public machine validate_placement_summary(
     access_slot_count: u64,
     reach_mask: u64
 ) -> ValidatePlacementResult {
-    match !access_valid {
+    let outcome: ValidatePlacementResult = match !access_valid {
         true -> ValidatePlacementResult {
                 status: VALIDATE_PLACEMENT_ERR_ACCESS,
                 validated: zero_value::<|pl|::ValidatedPlacementSummary>()
@@ -94,7 +94,8 @@ public machine validate_placement_summary(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Unified package entrypoints.

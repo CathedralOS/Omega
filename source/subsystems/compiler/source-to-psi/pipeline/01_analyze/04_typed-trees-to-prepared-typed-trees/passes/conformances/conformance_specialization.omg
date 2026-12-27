@@ -67,10 +67,10 @@ public data NamedConformanceCallFacts [copy] {
 public machine preflight_conformance_application(
     spec: ConformanceAppPreflight
 ) -> u8 {
-    transition spec.app_has_member || !spec.is_conformance {
+    let outcome: u8 = match spec.app_has_member || !spec.is_conformance {
         true -> CONF_PREFLIGHT_SKIP_NON_CONFORMANCE,
         false -> {
-            transition spec.conformance_type_param_count == 0u32 || spec.conformance_has_lifetimes || spec.app_has_lifetimes {
+            match spec.conformance_type_param_count == 0u32 || spec.conformance_has_lifetimes || spec.app_has_lifetimes {
                 true -> CONF_PREFLIGHT_SKIP_LIFETIMES_OR_EMPTY,
                 false ->
                     match spec.conformance_type_param_count == spec.app_arg_count {
@@ -79,7 +79,8 @@ public machine preflight_conformance_application(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CollectOwnedMembersResult [copy] {
@@ -95,16 +96,18 @@ machine contains_u32_in_prefix(
 ) -> bool8
     requires byte_length <= buffer.length
     requires cursor <= byte_length
-    terminates by byte_length - cursor {
-    transition cursor == byte_length {
+    terminates by byte_length - cursor
+{
+    let outcome: bool8 = match cursor == byte_length {
         true -> false,
         false -> {
-            transition buffer[cursor] == needle {
+            match buffer[cursor] == needle {
                 true -> true,
                 false -> contains_u32_in_prefix(buffer, byte_length, needle, cursor + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unique_owned_members_checked_loop(
@@ -116,19 +119,20 @@ machine collect_unique_owned_members_checked_loop(
     requires cursor <= rows.length
     requires out_len <= out.length
     ensures result.count <= out.length
-    terminates by rows.length - cursor {
-    transition cursor == rows.length {
+    terminates by rows.length - cursor
+{
+    let outcome: CollectOwnedMembersResult = match cursor == rows.length {
         true -> CollectOwnedMembersResult { ok: true, count: out_len },
         false -> {
             let row: ConformanceRowSpec = rows[cursor];
-            transition row.owns_realization && !row.already_captured {
+            match row.owns_realization && !row.already_captured {
                 false -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
                 true -> {
                     let already_listed: bool8 = contains_u32_in_prefix(@out[..], out_len, row.realization_machine, 0u64);
-                    transition already_listed {
+                    match already_listed {
                         true -> collect_unique_owned_members_checked_loop(rows, cursor + 1u64, out, out_len),
                         false -> {
-                            transition out_len < out.length {
+                            match out_len < out.length {
                                 false -> CollectOwnedMembersResult { ok: false, count: out_len },
                                 true -> {
                                     out[out_len] = row.realization_machine;
@@ -140,7 +144,8 @@ machine collect_unique_owned_members_checked_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const OWNED_MEMBER_HASH_THRESHOLD: u64 = 16u64;
@@ -165,7 +170,8 @@ machine next_pow2_owned_buckets(
     shifts_left: u64
 ) -> u64
     requires current > 0u64
-    terminates by shifts_left {
+    terminates by shifts_left
+{
     transition shifts_left == 0u64 || current >= needed || current >= 9223372036854775808u64 {
         true -> current,
         false -> next_pow2_owned_buckets(needed, current + current, shifts_left - 1u64)
@@ -181,18 +187,19 @@ machine probe_or_insert_owned_member(
     probes_remaining: u64
 ) -> bool8
     requires slots.length > 0u64 && slot_index < slots.length
-    terminates by probes_remaining {
-    transition probes_remaining == 0u64 {
+    terminates by probes_remaining
+{
+    let outcome: bool8 = match probes_remaining == 0u64 {
         true -> true,
         false -> {
             let entry: OwnedMemberSlot = slots[slot_index];
-            transition entry.occupied == 0u8 {
+            match entry.occupied == 0u8 {
                 true -> {
                     slots[slot_index] = OwnedMemberSlot { member_id: needle, occupied: 1u8 };
                     false
                 },
                 false -> {
-                    transition entry.member_id == needle {
+                    match entry.member_id == needle {
                         true -> true,
                         false -> {
                             let next_slot: u64 = match slot_index + 1u64 == slots.length {
@@ -205,7 +212,8 @@ machine probe_or_insert_owned_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_unique_owned_members_hashed_loop(
@@ -220,23 +228,24 @@ machine collect_unique_owned_members_hashed_loop(
     requires out_len <= out.length
     requires slots.length > 0u64
     ensures result.count <= out.length
-    terminates by rows.length - cursor {
-    transition cursor == rows.length {
+    terminates by rows.length - cursor
+{
+    let outcome: CollectOwnedMembersResult = match cursor == rows.length {
         true -> CollectOwnedMembersResult { ok: true, count: out_len },
         false -> {
             let row: ConformanceRowSpec = rows[cursor];
-            transition row.owns_realization && !row.already_captured {
+            match row.owns_realization && !row.already_captured {
                 false -> collect_unique_owned_members_hashed_loop(rows, cursor + 1u64, slots, mask, out, out_len),
                 true -> {
                     let bucket: u64 = mix_owned_member_id(row.realization_machine) & mask;
-                    transition bucket >= slots.length {
+                    match bucket >= slots.length {
                         true -> CollectOwnedMembersResult { ok: false, count: out_len },
                         false -> {
                             let already_listed: bool8 = probe_or_insert_owned_member(slots, row.realization_machine, bucket, slots.length);
-                            transition already_listed {
+                            match already_listed {
                                 true -> collect_unique_owned_members_hashed_loop(rows, cursor + 1u64, slots, mask, out, out_len),
                                 false -> {
-                                    transition out_len < out.length {
+                                    match out_len < out.length {
                                         false -> CollectOwnedMembersResult { ok: false, count: out_len },
                                         true -> {
                                             out[out_len] = row.realization_machine;
@@ -250,7 +259,8 @@ machine collect_unique_owned_members_hashed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fail-closed variant of `collect_missing_owned_members`: reports `ok = false`
@@ -261,8 +271,9 @@ public machine collect_missing_owned_members_checked(
     missing_out: @mutable [u32]
 ) -> CollectOwnedMembersResult
     reaches |vm|::OsPageMemory
-    ensures result.count <= missing_out.length {
-    transition rows.length <= OWNED_MEMBER_HASH_THRESHOLD || rows.length > 9223372036854775807u64 {
+    ensures result.count <= missing_out.length
+{
+    let selected_outcome: CollectOwnedMembersResult = match rows.length <= OWNED_MEMBER_HASH_THRESHOLD || rows.length > 9223372036854775807u64 {
         true -> collect_unique_owned_members_checked_loop(rows, 0u64, missing_out, 0u64),
         false -> {
             let bucket_count: u64 = next_pow2_owned_buckets(rows.length + rows.length, 64u64, 57u64);
@@ -280,7 +291,8 @@ public machine collect_missing_owned_members_checked(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `specialize_conformance` `copied_members` deduplication and
@@ -290,7 +302,8 @@ public machine collect_missing_owned_members(
     missing_out: @mutable [u32]
 ) -> u64
     reaches |vm|::OsPageMemory
-    ensures result <= missing_out.length {
+    ensures result <= missing_out.length
+{
     collect_missing_owned_members_checked(rows, missing_out).count
 }
 
@@ -304,8 +317,9 @@ machine scan_capture_groups(
     found_handle: u32
 ) -> CaptureGroupLookup
     requires cursor <= groups.length
-    terminates by groups.length - cursor {
-    transition cursor == groups.length {
+    terminates by groups.length - cursor
+{
+    let outcome: CaptureGroupLookup = match cursor == groups.length {
         true ->
             CaptureGroupLookup {
                 status: match found_any {
@@ -317,17 +331,18 @@ machine scan_capture_groups(
         false -> {
             let group: CaptureGroupEntry = groups[cursor];
             let matched: bool8 = group.declaration == declaration && group.identity_hash == identity_hash && group.lexical_owner == lexical_owner;
-            transition matched {
+            match matched {
                 false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, found_any, found_handle),
                 true -> {
-                    transition found_any {
+                    match found_any {
                         true -> CaptureGroupLookup { status: CAPTURE_GROUP_AMBIGUOUS, group_handle: 0u32 },
                         false -> scan_capture_groups(groups, declaration, identity_hash, lexical_owner, cursor + 1u64, true, group.group_handle)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_conformance_capture_bodies` unique existing-group lookup
@@ -346,19 +361,19 @@ public machine find_unique_capture_group(
 public machine route_named_conformance_call(
     facts: NamedConformanceCallFacts
 ) -> u8 {
-    transition !facts.receiver_may_be_conformance && !facts.holder_in_generic_conformance {
+    let outcome: u8 = match !facts.receiver_may_be_conformance && !facts.holder_in_generic_conformance {
         true -> NAMED_ROUTE_SKIP,
         false -> {
-            transition !facts.has_source_member || !facts.conformance_has_type_params {
+            match !facts.has_source_member || !facts.conformance_has_type_params {
                 true -> NAMED_ROUTE_SKIP,
                 false -> {
-                    transition facts.row_owns_realization {
+                    match facts.row_owns_realization {
                         false -> NAMED_ROUTE_ERR_UNOWNED_BODY,
                         true -> {
-                            transition facts.qualifier_is_open {
+                            match facts.qualifier_is_open {
                                 true -> NAMED_ROUTE_OPEN_KEEP,
                                 false -> {
-                                    transition facts.has_existing_group {
+                                    match facts.has_existing_group {
                                         true ->
                                             match facts.existing_group_has_member {
                                                 true -> NAMED_ROUTE_REUSE_EXISTING_MEMBER,
@@ -377,5 +392,6 @@ public machine route_named_conformance_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }

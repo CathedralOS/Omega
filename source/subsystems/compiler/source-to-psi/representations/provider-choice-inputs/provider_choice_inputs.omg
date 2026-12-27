@@ -19,20 +19,23 @@ public machine provider_application_id_from_parts(
     index: u32,
     generation: u32
 ) -> ProviderApplicationId
-    reaches none {
+    reaches none
+{
     ProviderApplicationId { index: index, generation: generation }
 }
 
 public machine provider_application_id_default(
 ) -> ProviderApplicationId
-    reaches none {
+    reaches none
+{
     ProviderApplicationId { index: 0u32, generation: 0u32 }
 }
 
 public machine provider_application_id_is_valid(
     id: ProviderApplicationId
 ) -> bool8
-    reaches none {
+    reaches none
+{
     id.index != 0u32
 }
 
@@ -40,7 +43,8 @@ public machine provider_application_id_eq(
     left: ProviderApplicationId,
     right: ProviderApplicationId
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.index == right.index && left.generation == right.generation
 }
 
@@ -83,7 +87,8 @@ public machine supply_materialization_with_identity(
     supply: NativeBuildSupply,
     requirement_identity: |cu|::TextSpan
 ) -> NativeBindingMaterializationView
-    reaches none {
+    reaches none
+{
     NativeBindingMaterializationView {
         requirement_identity: requirement_identity,
         service_declaration: supply.selection.service_declaration,
@@ -100,7 +105,8 @@ public machine supply_materialization_with_identity(
 public machine supply_materialization(
     supply: NativeBuildSupply
 ) -> NativeBindingMaterializationView
-    reaches none {
+    reaches none
+{
     supply_materialization_with_identity(supply, supply.selection.requirement_identity)
 }
 
@@ -166,7 +172,8 @@ machine bytes_cmp(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -176,8 +183,9 @@ machine bytes_cmp(
     ) -> u8
         requires index <= left_slice.length && index <= bytes.length
         reaches none
-        terminates by left_slice.length - index {
-        transition {
+        terminates by left_slice.length - index
+    {
+        let outcome: u8 = match {
             index >= left_slice.length ->
                 match left_slice.length < bytes.length {
                     true -> 1u8,
@@ -187,7 +195,8 @@ machine bytes_cmp(
             left_slice[index] < bytes[index] -> 1u8,
             left_slice[index] > bytes[index] -> 2u8,
             _ -> cmp(left_slice, bytes, index + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -198,7 +207,8 @@ machine span_cmp_in_pool(
 ) -> u8
     requires left.start <= pool.length && left.len <= pool.length - left.start
     requires right.start <= pool.length && right.len <= pool.length - right.start
-    reaches none {
+    reaches none
+{
     let a_end: u64 = left.start + left.len;
     let b_end: u64 = right.start + right.len;
     bytes_cmp(@pool[left.start..a_end], @pool[right.start..b_end])
@@ -212,8 +222,9 @@ public machine build_provider_operator_family_coordinates(
     coords: @mutable [ProviderOperatorFamilyCoordinate],
     text_pool: @[u8]
 ) -> u8
-    reaches none {
-    match coords.length == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match coords.length == 0u64 {
         true -> OP_FAM_ERR_EMPTY,
         false ->
             match validate_spans(coords, text_pool, 0u64) {
@@ -223,7 +234,8 @@ public machine build_provider_operator_family_coordinates(
                     check_unique(coords, text_pool, 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine validate_spans(
         coords: @[ProviderOperatorFamilyCoordinate],
@@ -232,8 +244,9 @@ public machine build_provider_operator_family_coordinates(
     ) -> bool8
         requires index <= coords.length
         reaches none
-        terminates by coords.length - index {
-        transition index < coords.length {
+        terminates by coords.length - index
+    {
+        let outcome: bool8 = match index < coords.length {
             true -> {
                 let span: |cu|::TextSpan = coords[index].requirement_identity;
                 match span.start <= pool.length && span.len <= pool.length - span.start {
@@ -242,7 +255,8 @@ public machine build_provider_operator_family_coordinates(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine coord_less(
@@ -250,13 +264,15 @@ public machine build_provider_operator_family_coordinates(
         left: ProviderOperatorFamilyCoordinate,
         right: ProviderOperatorFamilyCoordinate
     ) -> bool8
-        reaches none {
+        reaches none
+    {
         let ls: |cu|::TextSpan = left.requirement_identity;
         let rs: |cu|::TextSpan = right.requirement_identity;
-        match ls.start <= pool.length && ls.len <= pool.length - ls.start && rs.start <= pool.length && rs.len <= pool.length - rs.start {
+        let outcome: bool8 = match ls.start <= pool.length && ls.len <= pool.length - ls.start && rs.start <= pool.length && rs.len <= pool.length - rs.start {
             true -> span_cmp_in_pool(pool, ls, rs) == 1u8,
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine sift_down_coords(
@@ -267,9 +283,10 @@ public machine build_provider_operator_family_coordinates(
     )
         requires heap_size <= coords.length && root_index < heap_size
         reaches none
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -284,7 +301,7 @@ public machine build_provider_operator_family_coordinates(
                         }
                     }
                 };
-                transition heap_size - largest_child < heap_size - root_index && coord_less(pool, coords[root_index], coords[largest_child]) {
+                match heap_size - largest_child < heap_size - root_index && coord_less(pool, coords[root_index], coords[largest_child]) {
                     false -> {},
                     true -> {
                         let saved_root: ProviderOperatorFamilyCoordinate = coords[root_index];
@@ -294,7 +311,7 @@ public machine build_provider_operator_family_coordinates(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_coords_heap(
@@ -305,15 +322,16 @@ public machine build_provider_operator_family_coordinates(
     )
         requires heap_size <= coords.length && next_root <= heap_size
         reaches none
-        terminates by next_root {
-        transition next_root > 0u64 {
+        terminates by next_root
+    {
+        match next_root > 0u64 {
             true -> {
                 let root_index: u64 = next_root - 1u64;
                 sift_down_coords(coords, pool, heap_size, root_index);
                 build_coords_heap(coords, pool, heap_size, root_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_coords_heap(
@@ -323,8 +341,9 @@ public machine build_provider_operator_family_coordinates(
     )
         requires heap_size <= coords.length
         reaches none
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             true -> {
                 let last_index: u64 = heap_size - 1u64;
                 let top_coord: ProviderOperatorFamilyCoordinate = coords[0u64];
@@ -334,22 +353,23 @@ public machine build_provider_operator_family_coordinates(
                 extract_coords_heap(coords, pool, last_index)
             },
             false -> {}
-        }
+        };
     }
 
     machine sort_coords_heapsort(
         coords: @mutable [ProviderOperatorFamilyCoordinate],
         pool: @[u8]
     )
-        reaches none {
+        reaches none
+    {
         let count: u64 = coords.length;
-        transition count > 1u64 {
+        match count > 1u64 {
             true -> {
                 build_coords_heap(coords, pool, count, count / 2u64);
                 extract_coords_heap(coords, pool, count);
             },
             false -> {}
-        }
+        };
     }
 
     machine check_unique(
@@ -359,8 +379,9 @@ public machine build_provider_operator_family_coordinates(
     ) -> u8
         requires index >= 1u64 && index <= coords.length
         reaches none
-        terminates by coords.length - index {
-        transition index < coords.length {
+        terminates by coords.length - index
+    {
+        let outcome: u8 = match index < coords.length {
             true -> {
                 let prev: |cu|::TextSpan = coords[index - 1u64].requirement_identity;
                 let curr: |cu|::TextSpan = coords[index].requirement_identity;
@@ -370,7 +391,8 @@ public machine build_provider_operator_family_coordinates(
                 }
             },
             false -> OP_FAM_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -379,8 +401,9 @@ public machine build_provider_operator_family_coordinates(
 public machine subject_has_package(
     subject: ProviderSelectionSubject
 ) -> bool8
-    reaches none {
-    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+    reaches none
+{
+    transition subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
         true -> subject.family.has_package,
         _ -> subject.identity.has_package
     }
@@ -389,8 +412,9 @@ public machine subject_has_package(
 public machine subject_package(
     subject: ProviderSelectionSubject
 ) -> |sp|::PackageKeyIdentity
-    reaches none {
-    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+    reaches none
+{
+    transition subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
         true -> subject.family.package,
         _ -> subject.identity.package
     }
@@ -399,8 +423,9 @@ public machine subject_package(
 public machine subject_canonical_path(
     subject: ProviderSelectionSubject
 ) -> |cu|::TextSpan
-    reaches none {
-    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+    reaches none
+{
+    transition subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
         true -> subject.family.canonical_path,
         _ -> subject.identity.canonical_path
     }
@@ -409,8 +434,9 @@ public machine subject_canonical_path(
 public machine subject_authored_path(
     subject: ProviderSelectionSubject
 ) -> |cu|::TextSpan
-    reaches none {
-    match subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
+    reaches none
+{
+    transition subject.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY {
         true -> subject.family.authored_path,
         _ -> subject.identity.authored_path
     }
@@ -422,15 +448,17 @@ machine opt_package_eq(
     has_b: bool8,
     right: |sp|::PackageKeyIdentity
 ) -> bool8
-    reaches none {
-    match has_a == has_b {
+    reaches none
+{
+    let outcome: bool8 = match has_a == has_b {
         false -> false,
         true ->
             match has_a {
                 false -> true,
                 true -> |sp|::package_key_eq(left, right)
             }
-    }
+    };
+    outcome
 }
 
 // Canonical text identifies a closed application across arenas. When only
@@ -439,13 +467,15 @@ public machine identity_valid(
     identity: ProviderSelectionIdentity,
     text: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let span: |cu|::TextSpan = identity.application_identity;
-    transition {
+    let outcome: bool8 = match {
         !|sym|::symbol_handle_is_valid(identity.symbol) -> false,
         identity.has_application_identity -> identity.applied && span.len > 0 && span.start <= text.length && span.len <= text.length - span.start,
         _ -> identity.applied == provider_application_id_is_valid(identity.application)
-    }
+    };
+    outcome
 }
 
 public machine same_declaration(
@@ -453,14 +483,16 @@ public machine same_declaration(
     right: ProviderSelectionIdentity,
     text: @[u8]
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         left.symbol.raw != right.symbol.raw || left.applied != right.applied || left.has_application_identity != right.has_application_identity -> false,
         !identity_valid(left, text) || !identity_valid(right, text) -> false,
         !left.applied -> true,
         left.has_application_identity -> |cu|::text_span_eq(left.application_identity, text, right.application_identity, text),
         _ -> provider_application_id_eq(left.application, right.application)
-    }
+    };
+    outcome
 }
 
 public machine subject_same_declaration_as(
@@ -468,8 +500,9 @@ public machine subject_same_declaration_as(
     right: ProviderSelectionSubject,
     text_pool: @[u8]
 ) -> bool8
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: bool8 = match {
         left.kind != right.kind -> false,
         left.kind == SUBJ_BOUNDARY_TRAIT || left.kind == SUBJ_BOUNDARY_REQUIREMENT -> same_declaration(left.identity, right.identity, text_pool),
         left.kind == SUBJ_BOUNDARY_OPERATOR_FAMILY ->
@@ -480,7 +513,8 @@ public machine subject_same_declaration_as(
                 text_pool
             ),
         _ -> false
-    }
+    };
+    outcome
 }
 
 // --- Canonical requirement & owner validation -------------------------------
@@ -512,8 +546,9 @@ public machine validate_requirement_owner(
     symbol: |sym|::SymbolHandle,
     facts: RequirementOwnerFacts
 ) -> u8
-    reaches none {
-    match facts.found && facts.owner_is_boundary && facts.signature_symbol.raw == symbol.raw {
+    reaches none
+{
+    let outcome: u8 = match facts.found && facts.owner_is_boundary && facts.signature_symbol.raw == symbol.raw {
         false -> REQ_ERR_LOST_BOUNDARY_DECL,
         true ->
             match facts.declaration_in_owner_sigs {
@@ -524,16 +559,18 @@ public machine validate_requirement_owner(
                         true -> REQ_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_canonical_requirement(
     selection: NativeBindingSelection,
     facts: RequirementOwnerFacts
 ) -> u8
-    reaches none {
+    reaches none
+{
     let owner_status: u8 = validate_requirement_owner(selection.requirement, facts);
-    match owner_status != REQ_OK {
+    let outcome: u8 = match owner_status != REQ_OK {
         true -> owner_status,
         false ->
             match facts.owner_symbol.raw != selection.subject.raw {
@@ -552,5 +589,6 @@ public machine validate_canonical_requirement(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

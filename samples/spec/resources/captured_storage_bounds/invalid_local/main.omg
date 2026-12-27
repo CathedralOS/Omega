@@ -130,10 +130,10 @@ machine main()
         origin: 13
     };
     update(@mutable second, false);
-    transition intact(@first, 11, 11) && intact(@second, 13, 13) {
+    match intact(@first, 11, 11) && intact(@second, 13, 13) {
         true -> done(),
         _ -> failed()
-    }
+    };
 
     machine done() {
     }

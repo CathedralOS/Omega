@@ -56,13 +56,13 @@ machine write_digest_loop(
     terminates by 32u64 - byte_index
     crashes? Trap
 {
-    transition byte_index < 32u64 {
+    match byte_index < 32u64 {
         true -> {
             check_write(|wire|::write_u8(writer, buffer, fill_byte));
             write_digest_loop(writer, buffer, fill_byte, byte_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine write_nonzero_digest(
@@ -581,7 +581,7 @@ public machine test_scalar_parameter_positions_follow_the_contract()
         terminates by 65 - index
         crashes? Trap
     {
-        transition index == 65 {
+        match index == 65 {
             true -> {},
             false -> {
                 check_write(|wire|::write_id(writer, bytes, 101 + index));
@@ -592,7 +592,7 @@ public machine test_scalar_parameter_positions_follow_the_contract()
                 check_write(|wire|::write_u64(writer, bytes, 0));
                 write_parameters(writer, bytes, index + 1)
             }
-        }
+        };
     }
 }
 

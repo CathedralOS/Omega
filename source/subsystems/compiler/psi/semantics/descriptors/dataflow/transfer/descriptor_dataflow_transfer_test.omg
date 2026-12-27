@@ -10,7 +10,8 @@ public trait DescriptorDataflowTransferTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -44,7 +45,8 @@ machine check_write_span(
 ) -> u64
     requires count <= entries.length
     ensures result <= entries.length
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |ot|::InsertOutcome = |ot|::overlap_tracker_check_and_insert_spans(entries, count, segs, location, strong, parameter);
     assert_true(outcome.status == expected);
     assert_true(
@@ -58,7 +60,8 @@ machine check_write_span(
 
 public machine test_repeated_weak_alternatives_of_parameter_zero()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segs: [u64; 1] = [1u64];
     mutable entries: [|ot|::WriteDestinationSpan; 4];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
@@ -75,7 +78,8 @@ public machine test_repeated_weak_alternatives_of_parameter_zero()
 
 public machine test_overlap_tracker_conflicts_and_alternatives()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // segs[0..3] = [3, 1, 2]; segs[3..5] = [3, 2]; segs[5..7] = [1, 1]
     let segs: [u64; 7] = [3u64, 1u64, 2u64, 3u64, 2u64, 1u64, 1u64];
     mutable entries: [|ot|::WriteDestinationSpan; 5];
@@ -100,7 +104,8 @@ public machine test_overlap_tracker_conflicts_and_alternatives()
 
 public machine test_overlap_tracker_beyond_eight_destinations()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
     mutable entries: [|ot|::WriteDestinationSpan; 12];
     let accepted: |ot|::InsertStatus = |ot|::InsertStatus::Accepted;
@@ -132,20 +137,23 @@ public machine test_overlap_tracker_beyond_eight_destinations()
         requires count <= entries.length
         ensures result <= entries.length
         crashes? Trap
-        terminates by entries.length - count {
-        transition count < 8u64 && count < entries.length {
+        terminates by entries.length - count
+    {
+        let outcome: u64 = match count < 8u64 && count < entries.length {
             false -> count,
             true -> {
                 _ = check_write_span(entries, count, segs, span_at(2u64, count, 1u64), true, 0u64, |ot|::InsertStatus::Accepted);
                 fill_siblings(entries, count + 1u64, segs)
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_exact_storage_and_parameter_init_policy()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let exact_clean: |tp|::ProjectionFlags = |tp|::ProjectionFlags {
         exact: true,
         upgraded_mutability: false,
@@ -197,7 +205,8 @@ public machine test_exact_storage_and_parameter_init_policy()
 
 public machine test_cleanup_sequence_validation()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable calls: [|tp|::CleanupCallMeta; 10] = [
         cleanup(0u64),
         cleanup(2u64),
@@ -248,7 +257,8 @@ public machine test_cleanup_sequence_validation()
 
 public machine test_in_place_compaction_and_last_write_wins()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // segs[0..3] = [1, 2, 3]
     let segs: [u64; 3] = [1u64, 2u64, 3u64];
     let r1_f1: |ot|::LocationSpan = span_at(1u64, 0u64, 1u64);
@@ -283,7 +293,7 @@ machine ready_with(
     batch: |ot|::UpdateBatch,
     expected: u64
 ) -> bool8 {
-    match batch {
+    transition batch {
         |ot|::UpdateBatch::Ready { count as written } -> written == expected,
         |ot|::UpdateBatch::InvalidLocation -> false
     }
@@ -291,7 +301,8 @@ machine ready_with(
 
 public machine test_shuffled_updates_keep_last_write_per_path()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // segs = [2, 1] -> [2, 1] is nested, [2] is segs[0..1], [1] is segs[1..2]
     let segs: [u64; 2] = [2u64, 1u64];
     let nested: |ot|::LocationSpan = span_at(1u64, 0u64, 2u64);
@@ -320,7 +331,8 @@ public machine test_shuffled_updates_keep_last_write_per_path()
 
 public machine test_invalid_update_locations()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segs: [u64; 1] = [1u64];
     mutable updates: [|ot|::KeyedUpdateSpanRow; 1] = [|ot|::KeyedUpdateSpanRow { location: span_whole(0u64), value_tag: 0u64 }];
     assert_true(
@@ -340,7 +352,8 @@ public machine test_invalid_update_locations()
 
 public machine test_changed_assignments_keep_missing_slots_and_order()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // segs[0..9] = [1..=9]; nested [1, 2] is segs[0..2]; field(k) (k=1..=9) is segs[k-1..k].
     let segs: [u64; 9] = [1u64, 2u64, 3u64, 4u64, 5u64, 6u64, 7u64, 8u64, 9u64];
     let nested: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_at(1u64, 0u64, 2u64), value_tag: 0u64 };
@@ -390,7 +403,8 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
         identity: u64,
         value: u64
     ) -> |ot|::KeyedUpdateSpanRow
-        requires identity >= 1u64 {
+        requires identity >= 1u64
+    {
         |ot|::KeyedUpdateSpanRow {
             location: span_at(1u64, identity - 1u64, 1u64),
             value_tag: value
@@ -400,7 +414,8 @@ public machine test_changed_assignments_keep_missing_slots_and_order()
 
 public machine test_invalid_assignment_runs()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let segs: [u64; 1] = [1u64];
     let first: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(1u64), value_tag: 1u64 };
     let last: |ot|::KeyedUpdateSpanRow = |ot|::KeyedUpdateSpanRow { location: span_whole(2u64), value_tag: 2u64 };
@@ -451,7 +466,7 @@ public machine test_invalid_assignment_runs()
     machine invalid(
         batch: |ot|::UpdateBatch
     ) -> bool8 {
-        match batch {
+        transition batch {
             |ot|::UpdateBatch::InvalidLocation -> true,
             _ -> false
         }
@@ -460,7 +475,8 @@ public machine test_invalid_assignment_runs()
 
 public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // overlap_tracker.omg through facade
     let segs: [u64; 1] = [3u64];
     let w1: |ot|::LocationSpan = span_whole(1u64);
@@ -485,7 +501,8 @@ public machine test_wired_all_descriptor_dataflow_transfer_entrypoints()
 
 public machine test_unbounded_overlap_tracker_spans_past_4_segments()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Flat segment arena for deep 10-segment paths (> Location4 cap of 4):
     // segs[0..10]  = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]  (deep path p10; prefix p8 = segs[0..8])
     // segs[10..20] = [1, 2, 3, 4, 5, 6, 7, 8, 9, 99]  (sibling p10_sib diverging at segment 9 > 4!)
@@ -573,8 +590,9 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
         index: u64
     )
         requires buffer.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index == 20u64 {
+        terminates by 20u64 - index
+    {
+        match index == 20u64 {
             true -> {},
             false -> {
                 let rel: u64 = match index < 10u64 {
@@ -584,13 +602,14 @@ public machine test_unbounded_overlap_tracker_spans_past_4_segments()
                 buffer[index] = rel + 1u64;
                 init_segs_20(buffer, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_unresolved_indirect_write_untracked_family_and_fail_closed()
     satisfies DescriptorDataflowTransferTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Resolved indirect storage stays Resolved regardless of slot kind or inventory.
     assert_true(|ep|::classify_unresolved_indirect_write(true, false, false, 0u64) == |tp|::TRANSFER_DEST_RESOLVED);
     assert_true(|ep|::classify_unresolved_indirect_write(true, true, true, 3u64) == |tp|::TRANSFER_DEST_RESOLVED);

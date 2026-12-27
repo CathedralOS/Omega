@@ -36,7 +36,8 @@ machine law(
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -47,7 +48,8 @@ machine expect(
 
 public machine chosen_candidates_partition_and_demand_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted by (provider, owner, requirement, source_callable).
     mutable rows: [|lp|::CandidateRow; 4];
     rows[0u64] = |lp|::CandidateRow {
@@ -113,7 +115,8 @@ public machine chosen_candidates_partition_and_demand_test()
 
 public machine method_realization_selection_and_errors_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: [|lp|::CandidateRow; 2];
     rows[0u64] = |lp|::CandidateRow {
         provider: 1u32,
@@ -255,7 +258,8 @@ public machine method_realization_selection_and_errors_test()
 
 public machine conservation_formal_places_and_guarantees_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable b_params: [|cons|::ParamSlot; 2];
     b_params[0u64] = |cons|::ParamSlot { place_id: 20u32, type_id: 1u32, position: 0u32, owned: true };
     b_params[1u64] = |cons|::ParamSlot { place_id: 10u32, type_id: 2u32, position: 1u32, owned: true };
@@ -349,7 +353,8 @@ public machine conservation_formal_places_and_guarantees_test()
 
 public machine sealed_external_prefilter_and_competing_tail_scan_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let supplies: [|lp|::ExternalSupplyEntry; 2] = [
         |lp|::ExternalSupplyEntry {
             has_sealed_intrinsic: false,
@@ -419,7 +424,8 @@ public machine sealed_external_prefilter_and_competing_tail_scan_test()
 
 public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted candidate rows fail closed on chosen_candidates_range and requirement_candidates_range.
     let unsorted_prov: [|lp|::CandidateRow; 2] = [
         |lp|::CandidateRow {
@@ -508,7 +514,8 @@ public machine fail_closed_unsorted_ranges_and_atomic_conservation_test()
 
 public machine test_empty_provider_catalogs()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_clauses: [|forwarding|::ContentLaw; 0] = [];
     let empty_maps: [|cons|::FormalMapping; 0] = [];
     expect(|cons|::match_declared_guarantees(@empty_clauses[..], @empty_maps[..], @empty_clauses[..]) == |cons|::CONS_NO_GUARANTEES);
@@ -531,8 +538,9 @@ machine fill_conservation_params(
 )
     requires count <= 128u64 && index <= count
     requires count <= b_params.length && count <= a_params.length && count <= refs.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let p_idx: u64 = match reverse {
@@ -556,7 +564,7 @@ machine fill_conservation_params(
             refs[index] = |contracts|::ProviderParameterRefinement { boundary_index: index as u32, candidate_index: index as u32 };
             fill_conservation_params(b_params, a_params, refs, index + 1u64, count, reverse)
         }
-    }
+    };
 }
 
 machine verify_sorted_formal_mappings(
@@ -566,20 +574,22 @@ machine verify_sorted_formal_mappings(
 )
     requires count <= 128u64 && index <= count && count <= maps.length
     crashes? Trap
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             expect(maps[index].formal_place == ((index + 10u64) as u32));
             expect(maps[index].actual_place == ((index + 1000u64) as u32));
             verify_sorted_formal_mappings(maps, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_path()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable b_params: [|cons|::ParamSlot; 64];
     mutable a_params: [|cons|::ParamSlot; 64];
     mutable refs: [|contracts|::ProviderParameterRefinement; 64];
@@ -634,7 +644,8 @@ public machine test_conservation_build_formal_places_heapsort_and_sorted_fast_pa
 
 public machine test_provider_promises_and_actual_returns()
     satisfies PsiSemanticsLogicalProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let required: |cons|::ContentContract = |cons|::ContentContract {
         parameters: |cons|::Range { start: 0, end: 1 },
         laws: |cons|::Range { start: 0, end: 1 },

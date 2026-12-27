@@ -94,7 +94,7 @@ data ContextLayout [copy] {
 machine context_layout(
     policy: u8
 ) -> ContextLayout {
-    match {
+    let outcome: ContextLayout = match {
         policy == |cc|::POLICY_SYSTEM_V_AMD64 || policy == |cc|::POLICY_LINUX_SYSCALL_X86_64 ->
             ContextLayout {
                 bytes: SYSV_CONTEXT_BYTES as u16,
@@ -120,7 +120,8 @@ machine context_layout(
             }
         },
         _ -> ContextLayout { bytes: 0, fp_control: 0, vector: 0 }
-    }
+    };
+    outcome
 }
 
 public machine fixed_control_layout_for_target(

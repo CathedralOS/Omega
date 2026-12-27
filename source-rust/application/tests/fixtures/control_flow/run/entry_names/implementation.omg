@@ -9,7 +9,7 @@ Table satisfies Reader {
 }
 
 machine main() crashes? Trap {
-    transition Table::read(3u64) == 4u64 { true -> done(), false -> wrong() }
+    match Table::read(3u64) == 4u64 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

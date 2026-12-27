@@ -110,10 +110,11 @@ machine scan_record_fields_bottom_up(
     requires field_end <= fields.length
     requires found_count <= 1u64
     requires found_depth <= current_shape_index
-    terminates by (field_end - field_cursor) -> |nat|::Nat::Descending {
-    transition field_cursor >= field_end {
+    terminates by (field_end - field_cursor) -> |nat|::Nat::Descending
+{
+    let outcome: ShapePathSummary = match field_cursor >= field_end {
         true -> {
-            transition found_count == 1u64 {
+            match found_count == 1u64 {
                 true -> {
                     ShapePathSummary {
                         status_code: SHAPE_PATH_FOUND,
@@ -132,7 +133,7 @@ machine scan_record_fields_bottom_up(
         },
         false -> {
             let child_shape_index: u64 = fields[field_cursor].child_shape_index;
-            transition child_shape_index >= current_shape_index || child_shape_index >= resolved.length {
+            match child_shape_index >= current_shape_index || child_shape_index >= resolved.length {
                 true -> {
                     ShapePathSummary {
                         status_code: SHAPE_PATH_NON_ACYCLIC_POSTORDER,
@@ -142,9 +143,9 @@ machine scan_record_fields_bottom_up(
                 },
                 false -> {
                     let child_result: ShapePathSummary = resolved[child_shape_index];
-                    transition child_result.status_code == SHAPE_PATH_FOUND {
+                    match child_result.status_code == SHAPE_PATH_FOUND {
                         true -> {
-                            transition found_count == 1u64 {
+                            match found_count == 1u64 {
                                 true -> {
                                     ShapePathSummary {
                                         status_code: SHAPE_PATH_MULTIPLE_RECORD_FIELDS,
@@ -172,7 +173,7 @@ machine scan_record_fields_bottom_up(
                             }
                         },
                         false -> {
-                            transition child_result.status_code == SHAPE_PATH_NOT_FOUND {
+                            match child_result.status_code == SHAPE_PATH_NOT_FOUND {
                                 true -> {
                                     scan_record_fields_bottom_up(
                                         fields,
@@ -195,7 +196,8 @@ machine scan_record_fields_bottom_up(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_shape_path_bottom_up(
@@ -209,8 +211,9 @@ machine resolve_shape_path_bottom_up(
     requires root_shape_index < shapes.length
     requires shapes.length <= resolved.length
     requires current_shape_index <= root_shape_index + 1u64
-    terminates by (root_shape_index + 1u64 - current_shape_index) -> |nat|::Nat::Descending {
-    transition current_shape_index > root_shape_index {
+    terminates by (root_shape_index + 1u64 - current_shape_index) -> |nat|::Nat::Descending
+{
+    let outcome: ShapePathSummary = match current_shape_index > root_shape_index {
         true -> {
             resolved[root_shape_index]
         },
@@ -296,7 +299,8 @@ machine resolve_shape_path_bottom_up(
             resolved[current_shape_index] = current_summary;
             resolve_shape_path_bottom_up(shapes, fields, root_shape_index, target_shape_index, current_shape_index + 1u64, resolved)
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_shape_path(
@@ -305,7 +309,7 @@ public machine resolve_shape_path(
     root_shape_index: u64,
     target_shape_index: u64
 ) -> ShapePathSummary {
-    transition root_shape_index >= shapes.length || target_shape_index >= shapes.length {
+    let outcome: ShapePathSummary = match root_shape_index >= shapes.length || target_shape_index >= shapes.length {
         true -> {
             ShapePathSummary {
                 status_code: SHAPE_PATH_OUT_OF_RANGE,
@@ -314,7 +318,7 @@ public machine resolve_shape_path(
             }
         },
         false -> {
-            transition root_shape_index == target_shape_index {
+            match root_shape_index == target_shape_index {
                 true -> {
                     ShapePathSummary {
                         status_code: SHAPE_PATH_FOUND,
@@ -323,7 +327,7 @@ public machine resolve_shape_path(
                     }
                 },
                 false -> {
-                    transition shapes.length > 64u64 {
+                    match shapes.length > 64u64 {
                         true -> {
                             ShapePathSummary {
                                 status_code: SHAPE_PATH_OUT_OF_RANGE,
@@ -339,7 +343,8 @@ public machine resolve_shape_path(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ParameterMatchState [copy] {
@@ -363,8 +368,9 @@ machine scan_parameter_roots_for_opaque(
 ) -> ParameterMatchState
     requires parameter_index <= parameter_roots.length
     requires match_count <= parameter_index
-    terminates by (parameter_roots.length - parameter_index) -> |nat|::Nat::Descending {
-    transition parameter_index >= parameter_roots.length {
+    terminates by (parameter_roots.length - parameter_index) -> |nat|::Nat::Descending
+{
+    let outcome: ParameterMatchState = match parameter_index >= parameter_roots.length {
         true -> {
             ParameterMatchState {
                 had_shape_error: false,
@@ -377,7 +383,7 @@ machine scan_parameter_roots_for_opaque(
         false -> {
             let root_shape: u64 = parameter_roots[parameter_index];
             let path_summary: ShapePathSummary = resolve_shape_path(shapes, fields, root_shape, target_shape_index);
-            transition path_summary.status_code == SHAPE_PATH_FOUND {
+            match path_summary.status_code == SHAPE_PATH_FOUND {
                 true -> {
                     scan_parameter_roots_for_opaque(
                         shapes,
@@ -392,7 +398,7 @@ machine scan_parameter_roots_for_opaque(
                     )
                 },
                 false -> {
-                    transition path_summary.status_code == SHAPE_PATH_NOT_FOUND {
+                    match path_summary.status_code == SHAPE_PATH_NOT_FOUND {
                         true -> {
                             scan_parameter_roots_for_opaque(
                                 shapes,
@@ -419,7 +425,8 @@ machine scan_parameter_roots_for_opaque(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data NativeMappingMatchState [copy] {
@@ -437,8 +444,9 @@ machine match_native_parameter_for_formal(
 ) -> NativeMappingMatchState
     requires native_index <= native_parameters.length
     requires match_count <= native_index
-    terminates by (native_parameters.length - native_index) -> |nat|::Nat::Descending {
-    transition native_index >= native_parameters.length {
+    terminates by (native_parameters.length - native_index) -> |nat|::Nat::Descending
+{
+    let outcome: NativeMappingMatchState = match native_index >= native_parameters.length {
         true -> {
             NativeMappingMatchState {
                 match_count: match_count,
@@ -448,7 +456,7 @@ machine match_native_parameter_for_formal(
         false -> {
             let entry: NativeParameterMapping = native_parameters[native_index];
             let matches_entry: bool8 = entry.is_semantic_formal && entry.formal_ordinal == formal_ordinal && entry.semantic_shape_root == semantic_shape_root;
-            transition matches_entry {
+            match matches_entry {
                 true -> {
                     match_native_parameter_for_formal(
                         native_parameters,
@@ -471,7 +479,8 @@ machine match_native_parameter_for_formal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_opaque_movement(
@@ -484,7 +493,7 @@ public machine resolve_opaque_movement(
     target_shape_index: u64
 ) -> OpaqueMovementSummary {
     let param_matches: ParameterMatchState = scan_parameter_roots_for_opaque(shapes, fields, parameter_roots, target_shape_index, 0u64, 0u64, 0u64, 0u64, 0u64);
-    transition param_matches.had_shape_error {
+    let outcome: OpaqueMovementSummary = match param_matches.had_shape_error {
         true -> {
             OpaqueMovementSummary {
                 status_code: MOVEMENT_SHAPE_ERROR,
@@ -502,7 +511,7 @@ public machine resolve_opaque_movement(
                         first_step_ordinal: 0u64
                     }
             };
-            transition result_summary.status_code != SHAPE_PATH_FOUND && result_summary.status_code != SHAPE_PATH_NOT_FOUND {
+            match result_summary.status_code != SHAPE_PATH_FOUND && result_summary.status_code != SHAPE_PATH_NOT_FOUND {
                 true -> {
                     OpaqueMovementSummary {
                         status_code: MOVEMENT_SHAPE_ERROR,
@@ -516,7 +525,7 @@ public machine resolve_opaque_movement(
                         true -> 1u64,
                         false -> 0u64
                     };
-                    transition param_matches.match_count == 1u64 && result_match_count == 0u64 {
+                    match param_matches.match_count == 1u64 && result_match_count == 0u64 {
                         true -> {
                             let native_match: NativeMappingMatchState = match_native_parameter_for_formal(
                                 native_parameters,
@@ -526,7 +535,7 @@ public machine resolve_opaque_movement(
                                 0u64,
                                 0u64
                             );
-                            transition native_match.match_count == 1u64 {
+                            match native_match.match_count == 1u64 {
                                 true -> {
                                     OpaqueMovementSummary {
                                         status_code: MOVEMENT_PARAMETER,
@@ -546,7 +555,7 @@ public machine resolve_opaque_movement(
                             }
                         },
                         false -> {
-                            transition param_matches.match_count == 0u64 && result_match_count == 1u64 {
+                            match param_matches.match_count == 0u64 && result_match_count == 1u64 {
                                 true -> {
                                     OpaqueMovementSummary {
                                         status_code: MOVEMENT_RESULT,
@@ -569,7 +578,8 @@ public machine resolve_opaque_movement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_policy_roster_loop(
@@ -577,19 +587,20 @@ machine validate_policy_roster_loop(
     request_index: u64
 ) -> u64
     requires request_index <= requests.length
-    terminates by (requests.length - request_index) -> |nat|::Nat::Descending {
-    transition request_index >= requests.length {
+    terminates by (requests.length - request_index) -> |nat|::Nat::Descending
+{
+    let outcome: u64 = match request_index >= requests.length {
         true -> {
             POLICY_ROSTER_ACCEPTED
         },
         false -> {
             let entry: CallingPolicyRequestSummary = requests[request_index];
-            transition !entry.has_declaration || entry.declaration_identifier == 0u64 {
+            match !entry.has_declaration || entry.declaration_identifier == 0u64 {
                 true -> {
                     POLICY_ROSTER_MISSING_DECLARATION
                 },
                 false -> {
-                    transition entry.instance_count == 0u64 {
+                    match entry.instance_count == 0u64 {
                         true -> {
                             POLICY_ROSTER_EMPTY_APPLICATIONS
                         },
@@ -600,7 +611,8 @@ machine validate_policy_roster_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_calling_policy_roster(
@@ -624,7 +636,7 @@ public machine validate_calling_policy_custody(
     has_publication_metadata: bool8,
     calling_custody_valid: bool8
 ) -> u64 {
-    match calling_policy_request_count == 0u64 {
+    let outcome: u64 = match calling_policy_request_count == 0u64 {
         true -> CALLING_CUSTODY_OK,
         false ->
             match !has_publication_metadata {
@@ -635,7 +647,8 @@ public machine validate_calling_policy_custody(
                         false -> CALLING_CUSTODY_ERR_INVALID_CUSTODY
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_calling_policy_roster_with_custody(
@@ -644,7 +657,7 @@ public machine validate_calling_policy_roster_with_custody(
     calling_custody_valid: bool8
 ) -> CallingPolicyAdmissionSummary {
     let custody_status: u64 = validate_calling_policy_custody(requests.length, has_publication_metadata, calling_custody_valid);
-    match custody_status != CALLING_CUSTODY_OK {
+    let outcome: CallingPolicyAdmissionSummary = match custody_status != CALLING_CUSTODY_OK {
         true -> CallingPolicyAdmissionSummary {
                 admitted: false,
                 custody_status: custody_status,
@@ -658,7 +671,8 @@ public machine validate_calling_policy_roster_with_custody(
                 roster_status: roster_status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_policy_for_declaring_or_owner_loop(
@@ -669,15 +683,16 @@ machine has_policy_for_declaring_or_owner_loop(
     instance_index: u64
 ) -> bool8
     requires instance_index <= instances.length
-    terminates by (instances.length - instance_index) -> |nat|::Nat::Descending {
-    transition instance_index >= instances.length {
+    terminates by (instances.length - instance_index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match instance_index >= instances.length {
         true -> {
             false
         },
         false -> {
             let declaring_id: u64 = instances[instance_index].declaring_application_identifier;
             let matches_policy: bool8 = declaring_id == declaring_application_identifier || (has_owner_filter && declaring_id == owner_application_identifier);
-            transition matches_policy {
+            match matches_policy {
                 true -> {
                     true
                 },
@@ -692,7 +707,8 @@ machine has_policy_for_declaring_or_owner_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SettledMatchState [copy] {
@@ -712,8 +728,9 @@ machine scan_settled_calling_applications(
 ) -> SettledMatchState
     requires application_index <= settled.length
     requires match_count <= application_index
-    terminates by (settled.length - application_index) -> |nat|::Nat::Descending {
-    transition application_index >= settled.length {
+    terminates by (settled.length - application_index) -> |nat|::Nat::Descending
+{
+    let outcome: SettledMatchState = match application_index >= settled.length {
         true -> {
             SettledMatchState {
                 match_count: match_count,
@@ -724,9 +741,9 @@ machine scan_settled_calling_applications(
             let candidate: SettledCallingApplicationRecord = settled[application_index];
             let owner_matches: bool8 = !has_owner_filter || candidate.owner_application_identifier == owner_application_identifier;
             let matches_row: bool8 = candidate.abi_identifier == abi_identifier && candidate.target_identifier == target_identifier && owner_matches;
-            transition matches_row {
+            match matches_row {
                 true -> {
-                    transition match_count >= 1u64 {
+                    match match_count >= 1u64 {
                         true -> {
                             SettledMatchState {
                                 match_count: match_count + 1u64,
@@ -761,7 +778,8 @@ machine scan_settled_calling_applications(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_calling_application_or_default(
@@ -784,7 +802,7 @@ public machine select_calling_application_or_default(
         0u64,
         0u64
     );
-    transition settled_match.match_count > 1u64 {
+    let outcome: CallingSelectionSummary = match settled_match.match_count > 1u64 {
         true -> {
             CallingSelectionSummary {
                 status_code: CALLING_SELECT_COMPETING_APPLICATIONS,
@@ -792,7 +810,7 @@ public machine select_calling_application_or_default(
             }
         },
         false -> {
-            transition settled_match.match_count == 1u64 {
+            match settled_match.match_count == 1u64 {
                 true -> {
                     CallingSelectionSummary {
                         status_code: CALLING_SELECT_SETTLED,
@@ -800,7 +818,7 @@ public machine select_calling_application_or_default(
                     }
                 },
                 false -> {
-                    transition has_policy_for_declaring_or_owner_loop(
+                    match has_policy_for_declaring_or_owner_loop(
                             policy_instances,
                             declaring_application_identifier,
                             owner_application_identifier,
@@ -814,7 +832,7 @@ public machine select_calling_application_or_default(
                             }
                         },
                         false -> {
-                            transition is_default_abi_eligible {
+                            match is_default_abi_eligible {
                                 true -> {
                                     CallingSelectionSummary {
                                         status_code: CALLING_SELECT_DEFAULT_FALLBACK,
@@ -833,7 +851,8 @@ public machine select_calling_application_or_default(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data SortedAbiIndexEntry [copy] {
@@ -854,8 +873,9 @@ machine abi_entries_strictly_sorted(
     index: u64
 ) -> bool8
     requires entry_count <= entries.length && index <= entry_count
-    terminates by entry_count - index {
-    match index < entry_count {
+    terminates by entry_count - index
+{
+    let outcome: bool8 = match index < entry_count {
         false -> true,
         true ->
             match index > 0u64 {
@@ -866,7 +886,8 @@ machine abi_entries_strictly_sorted(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine lower_bound_abi_index(
@@ -875,7 +896,8 @@ machine lower_bound_abi_index(
     abi_identifier: u64
 ) -> u64
     requires entry_count <= entries.length
-    ensures result <= entry_count {
+    ensures result <= entry_count
+{
     search_span(entries, entry_count, abi_identifier, 0u64, entry_count)
 
     machine search_span(
@@ -887,8 +909,9 @@ machine lower_bound_abi_index(
     ) -> u64
         requires limit_count <= rows.length && low_index <= limit_count && span_length <= limit_count - low_index
         ensures result <= limit_count
-        terminates by span_length {
-        transition span_length > 0u64 {
+        terminates by span_length
+    {
+        let outcome: u64 = match span_length > 0u64 {
             false -> low_index,
             true -> {
                 let half_span: u64 = span_length / 2u64;
@@ -909,7 +932,8 @@ machine lower_bound_abi_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -922,8 +946,9 @@ public machine lookup_or_insert_calling_abi_index(
     next_row_index: u64
 ) -> SortedAbiInsertResult
     requires entry_count <= entries.length
-    ensures result.entry_count <= entries.length {
-    match abi_entries_strictly_sorted(@entries[..], entry_count, 0u64) {
+    ensures result.entry_count <= entries.length
+{
+    let outcome: SortedAbiInsertResult = match abi_entries_strictly_sorted(@entries[..], entry_count, 0u64) {
         false -> SortedAbiInsertResult {
                 ok: false,
                 found_existing: false,
@@ -960,7 +985,8 @@ public machine lookup_or_insert_calling_abi_index(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine shift_right(
         rows: @mutable [SortedAbiIndexEntry],
@@ -968,14 +994,15 @@ public machine lookup_or_insert_calling_abi_index(
         insert_index: u64
     )
         requires write_index < rows.length && insert_index <= write_index
-        terminates by write_index - insert_index {
-        transition write_index > insert_index {
+        terminates by write_index - insert_index
+    {
+        match write_index > insert_index {
             false -> {},
             true -> {
                 rows[write_index] = rows[write_index - 1u64];
                 shift_right(rows, write_index - 1u64, insert_index)
             }
-        }
+        };
     }
 }
 
@@ -984,12 +1011,14 @@ public machine contains_calling_abi_index(
     entry_count: u64,
     abi_identifier: u64
 ) -> bool8
-    requires entry_count <= entries.length {
-    match abi_entries_strictly_sorted(entries, entry_count, 0u64) {
+    requires entry_count <= entries.length
+{
+    let outcome: bool8 = match abi_entries_strictly_sorted(entries, entry_count, 0u64) {
         false -> false,
         true -> {
             let found_index: u64 = lower_bound_abi_index(entries, entry_count, abi_identifier);
             found_index < entry_count && entries[found_index].abi_identifier == abi_identifier
         }
-    }
+    };
+    outcome
 }

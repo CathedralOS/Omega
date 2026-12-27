@@ -44,13 +44,15 @@ machine unique(
     index: u64
 ) -> bool8
     requires index <= previous.length
-    terminates by previous.length - index {
-    transition {
+    terminates by previous.length - index
+{
+    let outcome: bool8 = match {
         index == previous.length -> true,
         previous[index].schema_index == row.schema_index && previous[index].target.len == row.target.len && |wire|::spans_equal_loop(text, previous[index].target.start, row.target.start, row.target.len) ->
             false,
         _ -> unique(text, row, previous, index + 1)
-    }
+    };
+    outcome
 }
 
 public machine write(
@@ -62,8 +64,9 @@ public machine write(
     index: u64
 ) -> |bytes|::WriteResult
     requires index <= rows.length && rows.length == keys.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: |bytes|::WriteResult = match {
         !cursor.ok || index == rows.length -> cursor,
         _ -> {
             let row: Selection = rows[index];
@@ -72,14 +75,14 @@ public machine write(
             let size: u64 = row.target.len;
             let tag: u8 = custody_tag(row.custody);
             let bad: |bytes|::WriteResult = |bytes|::WriteResult { ok: false, next_pos: cursor.next_pos };
-            transition {
+            match {
                 tag == 0 || start > text.length || size > text.length - start -> bad,
                 !valid_target(@text[start..start + size]) || !unique(text, row, @rows[..index], 0) -> bad,
                 core.schema_declaration == 0 || core.schema_application == 0 || core.provider_declaration == 0 || core.provider_identity == 0 -> bad,
                 core.has_provider_application != (core.provider_application != 0) -> bad,
                 _ -> {
                     let name: |wire|::WireCursor = |wire|::write_wire_bytes(output, cursor.next_pos, @text[start..start + size]);
-                    transition name.code == |wire|::OK {
+                    match name.code == |wire|::OK {
                         false -> bad,
                         true -> {
                             let body: |wire|::WireCursor = |wire|::encode_provider_selection_core(output, name.offset, core);
@@ -91,7 +94,8 @@ public machine write(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // TerminalModule::provider_selection requires the optional package and
@@ -102,20 +106,21 @@ machine write_owner(
     tag: u8,
     digest: @[u8; 32]
 ) -> |wire|::WireCursor {
-    transition cursor.code != |wire|::OK {
+    let outcome: |wire|::WireCursor = match cursor.code != |wire|::OK {
         true -> cursor,
         false -> {
             let package: |wire|::WireCursor = |wire|::encode_boundary_package(output, cursor.offset, tag == 1, digest);
-            transition package.code == |wire|::OK {
+            match package.code == |wire|::OK {
                 false -> package,
                 true -> {
                     let owner: |wire|::WireCursor = |wire|::write_u8(output, package.offset, tag);
-                    transition owner.code == |wire|::OK && tag == 1 {
+                    match owner.code == |wire|::OK && tag == 1 {
                         true -> |wire|::encode_boundary_package(output, owner.offset, true, digest),
                         false -> owner
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

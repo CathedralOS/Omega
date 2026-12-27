@@ -41,16 +41,18 @@ public machine sort_and_dedup_u32(
     byte_length: u64
 ) -> u64
     requires byte_length <= buffer.length
-    ensures result <= byte_length {
-    transition byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
-            transition is_strictly_increasing_u32(@buffer[..], byte_length) {
+            match is_strictly_increasing_u32(@buffer[..], byte_length) {
                 true -> byte_length,
                 false -> |slice_ordering|::sort_and_dedup_u32_prefix(buffer, byte_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_increasing_u32_loop(
@@ -60,23 +62,26 @@ machine is_strictly_increasing_u32_loop(
 ) -> bool8
     requires byte_length <= buffer.length
     requires index < byte_length
-    terminates by byte_length - index {
-    transition index + 1u64 >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index + 1u64 >= byte_length {
         true -> true,
         false -> {
-            transition buffer[index] < buffer[index + 1u64] {
+            match buffer[index] < buffer[index + 1u64] {
                 true -> is_strictly_increasing_u32_loop(buffer, index + 1u64, byte_length),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_strictly_increasing_u32(
     buffer: @[u32],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= buffer.length {
+    requires byte_length <= buffer.length
+{
     transition byte_length <= 1u64 {
         true -> true,
         false -> is_strictly_increasing_u32_loop(buffer, 0u64, byte_length)
@@ -88,11 +93,13 @@ public machine bool_dep_normalize(
     params: @mutable [u32],
     param_count: u64
 ) -> BoolDepResult
-    requires param_count <= params.length {
-    transition concrete {
+    requires param_count <= params.length
+{
+    let outcome: BoolDepResult = match concrete {
         true -> BoolDepResult { concrete: true, .. },
         false -> BoolDepResult { param_count: sort_and_dedup_u32(params, param_count), .. }
-    }
+    };
+    outcome
 }
 
 public machine bool_dep_is_normalized(
@@ -100,7 +107,8 @@ public machine bool_dep_is_normalized(
     params: @[u32],
     param_count: u64
 ) -> bool8
-    requires param_count <= params.length {
+    requires param_count <= params.length
+{
     transition concrete && param_count > 0u64 {
         true -> false,
         false -> is_strictly_increasing_u32(params, param_count)
@@ -116,8 +124,9 @@ machine sorted_lower_bound_u32(
 ) -> u64
     requires count <= buffer.length && lo <= count && span <= count - lo
     ensures result <= count
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
             let remaining: u64 = span - half;
@@ -133,7 +142,8 @@ machine sorted_lower_bound_u32(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 data UnionSize [copy] {
@@ -147,14 +157,15 @@ machine shift_up_u32(
     end: u64
 )
     requires slot <= end && end < entries.length
-    terminates by end - slot {
-    transition end > slot {
+    terminates by end - slot
+{
+    match end > slot {
         true -> {
             entries[end] = entries[end - 1u64];
             shift_up_u32(entries, slot, end - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine insert_unique_sorted_u32(
@@ -163,13 +174,14 @@ machine insert_unique_sorted_u32(
     item: u32
 ) -> UnionSize
     requires count <= entries.length
-    ensures result.count <= entries.length {
+    ensures result.count <= entries.length
+{
     let slot: u64 = match {
         count == 0u64 || item > entries[count - 1u64] -> count,
         item == entries[count - 1u64] -> count - 1u64,
         _ -> sorted_lower_bound_u32(@entries[..], item, count, 0u64, count)
     };
-    transition {
+    let outcome: UnionSize = match {
         slot < count && entries[slot] == item -> UnionSize { count: count, .. },
         count < entries.length && slot <= count -> {
             shift_up_u32(entries, slot, count);
@@ -177,7 +189,8 @@ machine insert_unique_sorted_u32(
             UnionSize { count: count + 1u64, .. }
         },
         _ -> UnionSize { count: count, overflow: true }
-    }
+    };
+    outcome
 }
 
 // Append in O(1) while spare capacity remains; compact via heapsort+dedup
@@ -188,29 +201,31 @@ machine append_u32_compacting(
     item: u32
 ) -> UnionSize
     requires count <= entries.length
-    ensures result.count <= entries.length {
-    transition count < entries.length {
+    ensures result.count <= entries.length
+{
+    let outcome: UnionSize = match count < entries.length {
         true -> {
             entries[count] = item;
             UnionSize { count: count + 1u64, .. }
         },
         false -> {
             let compacted: u64 = sort_and_dedup_u32(entries, count);
-            transition compacted < entries.length {
+            match compacted < entries.length {
                 true -> {
                     entries[compacted] = item;
                     UnionSize { count: compacted + 1u64, .. }
                 },
                 false -> {
                     let slot: u64 = sorted_lower_bound_u32(@entries[..], item, compacted, 0u64, compacted);
-                    transition slot < compacted && entries[slot] == item {
+                    match slot < compacted && entries[slot] == item {
                         true -> UnionSize { count: compacted, .. },
                         false -> UnionSize { count: compacted, overflow: true }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A noncanonical input can repeat the same contribution. Append with
@@ -225,17 +240,19 @@ machine insert_source_u32(
     requires count <= destination.length
     requires position <= source_count && source_count <= source.length
     ensures result.count <= destination.length
-    terminates by source_count - position {
-    transition position == source_count {
+    terminates by source_count - position
+{
+    let outcome: UnionSize = match position == source_count {
         true -> UnionSize { count: sort_and_dedup_u32(destination, count), .. },
         false -> {
             let inserted: UnionSize = append_u32_compacting(destination, count, source[position]);
-            transition inserted.overflow {
+            match inserted.overflow {
                 true -> inserted,
                 false -> insert_source_u32(destination, inserted.count, source, position + 1u64, source_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Return the first remaining target position that could contain this ID.
@@ -246,7 +263,8 @@ machine advance_to_entry(
 ) -> u64
     requires position <= destination.length
     ensures result <= destination.length
-    terminates by destination.length - position {
+    terminates by destination.length - position
+{
     transition position < destination.length && destination[position] < item {
         true -> advance_to_entry(destination, position + 1u64, item),
         _ -> position
@@ -262,12 +280,13 @@ machine missing_entry_count(
     matches: u64
 ) -> u64
     requires position <= destination.length && matches <= source_index && source_index <= source.length
-    terminates by source.length - source_index {
-    transition position < destination.length && source_index < source.length {
+    terminates by source.length - source_index
+{
+    let outcome: u64 = match position < destination.length && source_index < source.length {
         true -> {
             let item: u32 = source[source_index];
             let candidate: u64 = advance_to_entry(destination, position, item);
-            transition candidate < destination.length && destination[candidate] == item {
+            match candidate < destination.length && destination[candidate] == item {
                 true -> missing_entry_count(destination, source, candidate + 1u64, source_index + 1u64, matches + 1u64),
                 _ -> missing_entry_count(destination, source, candidate, source_index + 1u64, matches)
             }
@@ -275,7 +294,8 @@ machine missing_entry_count(
         _ -> {
             source.length - matches
         }
-    }
+    };
+    outcome
 }
 
 // Fill from the end. Once the output meets the unread destination,
@@ -290,12 +310,13 @@ machine merge_back_u32(
     requires left <= destination.length
     requires right <= source.length
     requires output <= destination.length
-    terminates by output {
-    transition {
+    terminates by output
+{
+    match {
         output <= left || right == 0u64 -> {},
         _ -> {
             let item: u32 = source[right - 1u64];
-            transition {
+            match {
                 left > 0u64 && destination[left - 1u64] > item -> {
                     destination[output - 1u64] = destination[left - 1u64];
                     merge_back_u32(destination, left - 1u64, source, right, output - 1u64)
@@ -310,7 +331,7 @@ machine merge_back_u32(
                 }
             }
         }
-    }
+    };
 }
 
 machine extend_sorted_dedup_u32(
@@ -321,7 +342,8 @@ machine extend_sorted_dedup_u32(
 ) -> UnionSize
     requires destination_count <= destination.length
     requires source_count <= source.length
-    ensures result.count <= destination.length {
+    ensures result.count <= destination.length
+{
     let count: u64 = sort_and_dedup_u32(destination, destination_count);
     merge_into_sorted_set(destination, count, @source[..source_count])
 }
@@ -333,9 +355,10 @@ machine merge_into_sorted_set(
     source: @[u32]
 ) -> UnionSize
     requires count <= destination.length
-    ensures result.count <= destination.length {
+    ensures result.count <= destination.length
+{
     let source_count: u64 = source.length;
-    transition {
+    let outcome: UnionSize = match {
         source_count == 0u64 -> UnionSize { count: count, .. },
         source_count == 1u64 -> insert_unique_sorted_u32(destination, count, source[0u64]),
         !is_strictly_increasing_u32(source, source_count) -> insert_source_u32(destination, count, source, 0u64, source_count),
@@ -344,7 +367,7 @@ machine merge_into_sorted_set(
                 true -> source_count,
                 false -> missing_entry_count(@destination[..count], source, 0u64, 0u64, 0u64)
             };
-            transition {
+            match {
                 missing == 0u64 -> UnionSize { count: count, .. },
                 missing > destination.length - count -> UnionSize { count: count, overflow: true },
                 _ -> {
@@ -354,7 +377,8 @@ machine merge_into_sorted_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bool_dep_join(
@@ -366,14 +390,16 @@ public machine bool_dep_join(
     source_count: u64
 ) -> BoolDepResult
     requires destination_count <= destination_parameters.length
-    requires source_count <= source_parameters.length {
-    transition destination_concrete || source_concrete {
+    requires source_count <= source_parameters.length
+{
+    let outcome: BoolDepResult = match destination_concrete || source_concrete {
         true -> BoolDepResult { concrete: true, .. },
         false -> {
             let joined: UnionSize = extend_sorted_dedup_u32(destination_parameters, destination_count, source_parameters, source_count);
             BoolDepResult { param_count: joined.count, overflow: joined.overflow, .. }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_bool_params_loop(
@@ -385,15 +411,17 @@ machine eval_bool_params_loop(
 ) -> bool8
     requires param_count <= params.length
     requires index <= param_count
-    terminates by param_count - index {
-    transition index >= param_count {
+    terminates by param_count - index
+{
+    let outcome: bool8 = match index >= param_count {
         true -> accumulator,
         false -> {
             let position: u64 = params[index] as u64;
             let hit: bool8 = position < selected.length && selected[position] != 0u8;
             eval_bool_params_loop(params, index + 1u64, param_count, selected, accumulator || hit)
         }
-    }
+    };
+    outcome
 }
 
 public machine bool_dep_evaluate(
@@ -402,7 +430,8 @@ public machine bool_dep_evaluate(
     param_count: u64,
     selected: @[u8]
 ) -> bool8
-    requires param_count <= params.length {
+    requires param_count <= params.length
+{
     transition concrete {
         true -> true,
         false -> eval_bool_params_loop(params, 0u64, param_count, selected, false)
@@ -415,14 +444,15 @@ public machine validate_published_bool_dep(
     param_count: u64,
     telescope_len: u64
 ) -> u8
-    requires param_count <= params.length {
-    transition !bool_dep_is_normalized(concrete, params, param_count) {
+    requires param_count <= params.length
+{
+    let outcome: u8 = match !bool_dep_is_normalized(concrete, params, param_count) {
         true -> EC_ERR_NOT_NORMALIZED,
         false -> {
-            transition param_count > 0u64 {
+            match param_count > 0u64 {
                 true -> {
                     let max_p: u64 = params[param_count - 1u64] as u64;
-                    transition max_p >= telescope_len {
+                    match max_p >= telescope_len {
                         true -> EC_ERR_OUT_OF_TELESCOPE,
                         false -> EC_OK
                     }
@@ -430,7 +460,8 @@ public machine validate_published_bool_dep(
                 false -> EC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bool_dep_insert_parameter(
@@ -440,15 +471,17 @@ public machine bool_dep_insert_parameter(
     parameter: u32
 ) -> BoolDepResult
     requires param_count <= params.length
-    ensures result.param_count <= params.length {
-    transition concrete {
+    ensures result.param_count <= params.length
+{
+    let outcome: BoolDepResult = match concrete {
         true -> BoolDepResult { concrete: true, .. },
         false -> {
             let count: u64 = sort_and_dedup_u32(params, param_count);
             let inserted: UnionSize = insert_unique_sorted_u32(params, count, parameter);
             BoolDepResult { param_count: inserted.count, overflow: inserted.overflow, .. }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_dep_normalize(
@@ -458,7 +491,8 @@ public machine set_dep_normalize(
     param_len: u64
 ) -> SetDepResult
     requires concrete_len <= concrete.length
-    requires param_len <= params.length {
+    requires param_len <= params.length
+{
     let concrete_count: u64 = sort_and_dedup_u32(concrete, concrete_len);
     let parameter_count: u64 = sort_and_dedup_u32(params, param_len);
     SetDepResult {
@@ -481,7 +515,8 @@ public machine set_dep_join(
     requires destination_concrete_count <= destination_concrete.length
     requires destination_parameter_count <= destination_parameters.length
     requires source_concrete_count <= source_concrete.length
-    requires source_parameter_count <= source_parameters.length {
+    requires source_parameter_count <= source_parameters.length
+{
     let concrete: UnionSize = extend_sorted_dedup_u32(destination_concrete, destination_concrete_count, source_concrete, source_concrete_count);
     let parameters: UnionSize = extend_sorted_dedup_u32(destination_parameters, destination_parameter_count, source_parameters, source_parameter_count);
     SetDepResult {
@@ -514,20 +549,21 @@ machine merge_selected_set(
     count: u64
 ) -> SetEvaluation
     requires count <= output.length
-    ensures result.count <= output.length {
-    transition binder as u64 >= selections.length {
+    ensures result.count <= output.length
+{
+    let outcome: SetEvaluation = match binder as u64 >= selections.length {
         true -> SetEvaluation { status: EC_ERR_OUT_OF_TELESCOPE, .. },
         false -> {
             let selection: SetSelection = selections[binder as u64];
-            transition selection.first == 0u64 || selection.first - 1u64 > items.length {
+            match selection.first == 0u64 || selection.first - 1u64 > items.length {
                 true -> SetEvaluation { status: EC_ERR_SELECTION, .. },
                 false -> {
                     let remaining: @[u32] = @items[(selection.first - 1u64)..];
-                    transition selection.count <= remaining.length {
+                    match selection.count <= remaining.length {
                         false -> SetEvaluation { status: EC_ERR_SELECTION, .. },
                         true -> {
                             let merged: UnionSize = merge_into_sorted_set(output, count, @remaining[..selection.count]);
-                            transition merged.overflow {
+                            match merged.overflow {
                                 true -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
                                 false -> SetEvaluation { count: merged.count, status: EC_OK }
                             }
@@ -536,7 +572,8 @@ machine merge_selected_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_set_rows(
@@ -549,17 +586,19 @@ machine evaluate_set_rows(
 ) -> SetEvaluation
     requires position <= parameters.length && count <= output.length
     ensures result.count <= output.length
-    terminates by parameters.length - position {
-    transition position >= parameters.length {
+    terminates by parameters.length - position
+{
+    let outcome: SetEvaluation = match position >= parameters.length {
         true -> SetEvaluation { count: count, status: EC_OK },
         false -> {
             let merged: SetEvaluation = merge_selected_set(parameters[position], selections, items, output, count);
-            transition merged.status == EC_OK {
+            match merged.status == EC_OK {
                 true -> evaluate_set_rows(parameters, position + 1u64, selections, items, output, merged.count),
                 false -> merged
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only a successful result exposes a usable output prefix.
@@ -570,7 +609,8 @@ public machine set_dep_evaluate(
     items: @[u32],
     output: @mutable [u32]
 ) -> SetEvaluation
-    ensures result.count <= output.length {
+    ensures result.count <= output.length
+{
     let initial: UnionSize = merge_into_sorted_set(output, 0u64, concrete);
     transition initial.overflow {
         true -> SetEvaluation { status: EC_ERR_CAPACITY, .. },
@@ -599,8 +639,9 @@ machine join_forwarded_parameters(
     requires position <= parameters.length && sources.length == targets.length
     requires concrete_count <= concrete.length && binder_count <= binders.length
     ensures result.concrete_count <= concrete.length && result.parameter_count <= binders.length
-    terminates by parameters.length - position {
-    transition position >= parameters.length {
+    terminates by parameters.length - position
+{
+    let outcome: ForwardedSetResult = match position >= parameters.length {
         true -> ForwardedSetResult {
                 concrete_count: concrete_count,
                 parameter_count: sort_and_dedup_u32(binders, binder_count),
@@ -609,10 +650,10 @@ machine join_forwarded_parameters(
         false -> {
             let binder: u32 = parameters[position];
             let slot: u64 = sorted_lower_bound_u32(sources, binder, sources.length, 0u64, sources.length);
-            transition slot < sources.length && sources[slot] == binder {
+            match slot < sources.length && sources[slot] == binder {
                 true -> {
                     let inserted: UnionSize = append_u32_compacting(binders, binder_count, targets[slot]);
-                    transition inserted.overflow {
+                    match inserted.overflow {
                         true -> ForwardedSetResult { status: EC_ERR_CAPACITY, .. },
                         false ->
                             join_forwarded_parameters(
@@ -631,7 +672,7 @@ machine join_forwarded_parameters(
                 },
                 false -> {
                     let merged: SetEvaluation = merge_selected_set(binder, selections, items, concrete, concrete_count);
-                    transition merged.status == EC_OK {
+                    match merged.status == EC_OK {
                         true ->
                             join_forwarded_parameters(
                                 parameters,
@@ -650,7 +691,8 @@ machine join_forwarded_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Forwarding pairs are sorted by callee binder. Unmapped binders select
@@ -669,15 +711,17 @@ public machine set_dep_join_forwarded(
 ) -> ForwardedSetResult
     requires concrete_count <= caller_concrete.length && parameter_count <= caller_parameters.length
     requires sources.length == targets.length
-    ensures result.concrete_count <= caller_concrete.length && result.parameter_count <= caller_parameters.length {
+    ensures result.concrete_count <= caller_concrete.length && result.parameter_count <= caller_parameters.length
+{
     let fixed: UnionSize = extend_sorted_dedup_u32(caller_concrete, concrete_count, callee_concrete, callee_concrete.length);
-    transition fixed.overflow {
+    let outcome: ForwardedSetResult = match fixed.overflow {
         true -> ForwardedSetResult { status: EC_ERR_CAPACITY, .. },
         false -> {
             let count: u64 = sort_and_dedup_u32(caller_parameters, parameter_count);
             join_forwarded_parameters(callee_parameters, 0u64, sources, targets, selections, items, caller_concrete, fixed.count, caller_parameters, count)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_published_set_dep(
@@ -688,14 +732,15 @@ public machine validate_published_set_dep(
     telescope_len: u64
 ) -> u8
     requires concrete_len <= concrete.length
-    requires param_len <= params.length {
-    transition !is_strictly_increasing_u32(concrete, concrete_len) || !is_strictly_increasing_u32(params, param_len) {
+    requires param_len <= params.length
+{
+    let outcome: u8 = match !is_strictly_increasing_u32(concrete, concrete_len) || !is_strictly_increasing_u32(params, param_len) {
         true -> EC_ERR_NOT_NORMALIZED,
         false -> {
-            transition param_len > 0u64 {
+            match param_len > 0u64 {
                 true -> {
                     let max_p: u64 = params[param_len - 1u64] as u64;
-                    transition max_p >= telescope_len {
+                    match max_p >= telescope_len {
                         true -> EC_ERR_OUT_OF_TELESCOPE,
                         false -> EC_OK
                     }
@@ -703,5 +748,6 @@ public machine validate_published_set_dep(
                 false -> EC_OK
             }
         }
-    }
+    };
+    outcome
 }

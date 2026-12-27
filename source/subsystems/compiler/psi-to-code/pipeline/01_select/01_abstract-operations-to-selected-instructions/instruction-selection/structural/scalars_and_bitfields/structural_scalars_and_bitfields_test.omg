@@ -16,15 +16,17 @@ public trait StructuralScalarsAndBitfieldsTests {
 public data StructuralScalarsAndBitfieldsTestFn = machine() crashes? Trap;
 
 public machine run_structural_scalars_and_bitfields_test<const Test: StructuralScalarsAndBitfieldsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -34,7 +36,8 @@ machine assert_true(
 
 public machine test_bitfield_masks_and_fragment_packing()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|sc|::low_bit_mask_u64(1u64) == 1u64);
     assert_true(|sc|::low_bit_mask_u64(8u64) == 255u64);
     assert_true(|sc|::low_bit_mask_u64(12u64) == 4095u64);
@@ -103,7 +106,8 @@ public machine test_bitfield_masks_and_fragment_packing()
 
 public machine test_encoded_scalar_atomic_outcome_and_float_classify()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let direct: |sc|::ScalarAccessRoute = |sc|::classify_scalar_access_route(8u64, 8u64, true);
     match direct {
         |sc|::ScalarAccessRoute::DirectMemory -> {},
@@ -187,7 +191,8 @@ machine mk_test_state(
 
 public machine test_fragmented_scalar_and_encoded_lowering()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |fsl|::EmitState = mk_test_state(|sc|::TargetArchKind::X86_64);
     mutable insts: [|fsl|::EmittedInst; 64];
     mutable fps: [|fsl|::EmittedFootprint; 32];
@@ -322,7 +327,8 @@ public machine test_fragmented_scalar_and_encoded_lowering()
 
 public machine test_atomic_outcome_and_float_classify_lowering()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable st: |fsl|::EmitState = mk_test_state(|sc|::TargetArchKind::X86_64);
     mutable insts: [|fsl|::EmittedInst; 32];
     mutable fps: [|fsl|::EmittedFootprint; 16];
@@ -500,7 +506,8 @@ machine mk_packed_state(
 machine mk_f32_shape(
     lanes: u32
 ) -> |pf8|::PackedOperandShape
-    requires lanes <= 64u32 {
+    requires lanes <= 64u32
+{
     |pf8|::PackedOperandShape {
         elem_kind: |pf8|::ELEM_IEEE_FLOAT,
         elem_bits: 32u16,
@@ -513,7 +520,8 @@ machine mk_f32_shape(
 machine mk_i32_shape(
     lanes: u32
 ) -> |pf8|::PackedOperandShape
-    requires lanes <= 64u32 {
+    requires lanes <= 64u32
+{
     |pf8|::PackedOperandShape {
         elem_kind: |pf8|::ELEM_SIGNED_INT,
         elem_bits: 32u16,
@@ -573,7 +581,8 @@ machine select_float_row(
 
 public machine test_wide_float_roles_and_extents_match_the_declared_vector()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable shape: |pf8|::PackedOperandShape = mk_f32_shape(8);
     let family: u8 = |pf8|::PF_FAMILY_TERNARY;
     let operation: u8 = |pf8|::PF_TERN_FMA_F32X8;
@@ -587,7 +596,8 @@ public machine test_wide_float_roles_and_extents_match_the_declared_vector()
 
 public machine test_f32x8_comparisons_use_unsigned_masks_and_keep_the_predicate()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_comparison(|pf8|::PF_BIN_CMP_EQ_F32X8, 0, |pf8|::PIK_PACKED_CMP_EQ_F32X4_REG, 36);
     check_comparison(|pf8|::PF_BIN_CMP_LT_F32X8, 1, |pf8|::PIK_PACKED_CMP_LT_F32X4_REG, 37);
     check_comparison(|pf8|::PF_BIN_CMP_LE_F32X8, 2, |pf8|::PIK_PACKED_CMP_LE_F32X4_REG, 38);
@@ -598,7 +608,8 @@ public machine test_f32x8_comparisons_use_unsigned_masks_and_keep_the_predicate(
         half_kind: u8,
         half_key: u32
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let floats: |pf8|::PackedOperandShape = mk_f32_shape(8);
         mutable mask: |pf8|::PackedOperandShape = mk_i32_shape(8);
         mask.elem_kind = |pf8|::ELEM_UNSIGNED_INT;
@@ -643,7 +654,8 @@ public machine test_f32x8_comparisons_use_unsigned_masks_and_keep_the_predicate(
 
 public machine test_f32x8_half_selection_preserves_projection_offsets()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_half(|pf8|::PF_UN_LOW_HALF_F32X8, |pf8|::PIK_EXTRACT_LOW_128_OF_256_REG, 0);
     check_half(|pf8|::PF_UN_HIGH_HALF_F32X8, |pf8|::PIK_EXTRACT_HIGH_128_OF_256_REG, 16);
 
@@ -653,7 +665,8 @@ public machine test_f32x8_half_selection_preserves_projection_offsets()
         offset: u32
     )
         requires offset <= 16u32
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
             operation: 72,
             family: |pf8|::PF_FAMILY_UNARY,
@@ -690,7 +703,8 @@ public machine test_f32x8_half_selection_preserves_projection_offsets()
 
 public machine test_f32x8_concatenation_uses_two_four_lane_inputs()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
         operation: 73,
         family: |pf8|::PF_FAMILY_BINARY,
@@ -725,7 +739,8 @@ public machine test_f32x8_concatenation_uses_two_four_lane_inputs()
 
 public machine test_f32x8_negation_flips_one_sign_bit_per_lane()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let floats: |pf8|::PackedOperandShape = mk_f32_shape(8);
     let row: |pf8|::PackedF32x8RowSpec = |pf8|::PackedF32x8RowSpec {
         operation: 74,
@@ -757,7 +772,8 @@ public machine test_f32x8_negation_flips_one_sign_bit_per_lane()
 
 public machine test_f32x8_mask_selection_preserves_true_and_false_inputs()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let floats: |pf8|::PackedOperandShape = mk_f32_shape(8);
     mutable mask: |pf8|::PackedOperandShape = mk_i32_shape(8);
     mask.elem_kind = |pf8|::ELEM_UNSIGNED_INT;
@@ -803,7 +819,8 @@ public machine test_f32x8_mask_selection_preserves_true_and_false_inputs()
 
 public machine test_packed_f32x8_avx512_and_avx2_lowering()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Classification positive & negative twins.
     assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_UNARY, |pf8|::PF_UN_SPLAT_F32X8));
     assert_true(|pf8|::is_f32x8_op(|pf8|::PF_FAMILY_UNARY, |pf8|::PF_UN_HSUM_F32X8));
@@ -922,7 +939,8 @@ public machine test_packed_f32x8_avx512_and_avx2_lowering()
 
 public machine test_packed_f32x8_128_fallback_and_negative_twins()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable vregs: [|pf8|::PackedVreg; 64];
     mutable insts: [|fsl|::EmittedInst; 64];
     mutable fps: [|fsl|::EmittedFootprint; 32];
@@ -1026,11 +1044,12 @@ machine fill_sem_keys_loop(
     index: u64
 )
     requires index <= keys.length
-    terminates by keys.length - index {
-    transition index == keys.length {
+    terminates by keys.length - index
+{
+    match index == keys.length {
         true -> {},
         false -> {
-            transition index >= 4294967294u64 {
+            match index >= 4294967294u64 {
                 true -> {},
                 false -> {
                     keys[index] = (index as u32) + 1u32;
@@ -1038,7 +1057,7 @@ machine fill_sem_keys_loop(
                 }
             }
         }
-    }
+    };
 }
 
 machine mk_bytes_shape(
@@ -1124,7 +1143,8 @@ machine select_binary_row(
 
 public machine test_int256_concatenation_reads_two_halves_in_order()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_halves(|pi256|::Int256BinOp::ConcatPairU8x16ToU8x32);
     check_halves(|pi256|::Int256BinOp::ConcatPairI16x8ToI16x16);
     check_halves(|pi256|::Int256BinOp::ConcatPairI32x4ToI32x8);
@@ -1137,7 +1157,8 @@ public machine test_int256_concatenation_reads_two_halves_in_order()
     machine check_halves(
         operation: |pi256|::Int256BinOp
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let wide: PackedSelection = select_binary_row(operation, 16, true, |pi256|::SEM_PACKED_BLEND_HALVES_I256_REG);
         assert_true(wide.status == |pf8|::PF_OK && wide.state.inst_len == 5 && wide.state.fp_len == 3);
         assert_true(wide.instructions[1].kind == |pf8|::PIK_PACKED_LOAD_128 && wide.instructions[2].kind == |pf8|::PIK_PACKED_LOAD_128);
@@ -1158,7 +1179,8 @@ public machine test_int256_concatenation_reads_two_halves_in_order()
 
 public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_operation(|pi256|::Int256BinOp::SaturatingAddU8x32, true, |pi256|::I256_IK_SATURATING_ADD_U8X32_REG, |pi256|::SEM_PACKED_SATURATING_ADD_U8X32_REG);
     check_operation(|pi256|::Int256BinOp::SaturatingSubU8x32, true, |pi256|::I256_IK_SATURATING_SUB_U8X32_REG, |pi256|::SEM_PACKED_SATURATING_SUB_U8X32_REG);
     check_operation(|pi256|::Int256BinOp::SaturatingAddU8x32, false, |pi256|::I256_IK_SATURATING_ADD_U8X16_REG, |pi256|::SEM_PACKED_SATURATING_ADD_U8X16_REG);
@@ -1171,7 +1193,8 @@ public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths(
         semantic: u64
     )
         requires semantic < |pi256|::SEM_KEY_COUNT
-        crashes? Trap {
+        crashes? Trap
+    {
         let selected: PackedSelection = select_binary_row(operation, 32, use_256, |pi256|::SEM_KEY_COUNT);
         assert_true(selected.status == |pf8|::PF_OK && selected.state.ptr_len == 1);
         let expected_key: u32 = (semantic as u32) + 1u32;
@@ -1194,7 +1217,8 @@ public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths(
 
 public machine test_packed_int256_avx512_and_avx2_lowering()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|pi256|::is_int256_op(
         |pi256|::Int256Family::IntBinary,
         |pi256|::Int256BinOp::WrappingAddI16x16,
@@ -1351,7 +1375,8 @@ public machine test_packed_int256_avx512_and_avx2_lowering()
 
 public machine test_packed_int256_128_fallback_and_negative_twins()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable sem_keys: [u32; |pi256|::SEM_KEY_COUNT];
     fill_sem_keys_loop(@mutable sem_keys[..], 0u64);
     // Disable 256-bit load/store to force 128-bit fallback!
@@ -1619,7 +1644,8 @@ public machine test_packed_int256_128_fallback_and_negative_twins()
 
 public machine test_packed_primitive_map_and_vector_consumer_admission()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Shuffle fast patterns + general fallback twin.
     let fast_lo_words: [u8; 8] = [0u8, 8u8, 1u8, 9u8, 2u8, 10u8, 3u8, 11u8];
     let fast_hi_dup: [u8; 8] = [6u8, 7u8, 14u8, 15u8, 6u8, 7u8, 14u8, 15u8];
@@ -1878,7 +1904,8 @@ machine mk_pi128_arg(
 
 public machine test_packed_integer_crypto_rounds_and_route_dispatch()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. classify_packed_route covers f32x8, int256, 128-bit, legacy ids 3..7, and out-of-range.
     match |pi128|::classify_packed_route(|ppm|::OP_ADD_F32X8) {
         |pi128|::PackedDispatchRoute::RouteF32x8 -> {},
@@ -2134,7 +2161,8 @@ public machine test_packed_integer_crypto_rounds_and_route_dispatch()
 
 public machine test_packed_integer_128_register_gpr_vector_and_memory_paths()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable mem_keys: [u32; 140];
     mutable reg_keys: [u32; 128];
     fill_sem_keys_loop(@mutable mem_keys[..], 0u64);
@@ -2520,7 +2548,8 @@ public machine test_packed_integer_128_register_gpr_vector_and_memory_paths()
 
 public machine test_wired_all_structural_scalars_and_bitfields_entrypoints()
     satisfies StructuralScalarsAndBitfieldsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. structural_scalars_and_bitfields.omg (positive mask vs fail-closed zero/wide width)
     assert_true(|ssbe|::ssb_low_bit_mask_u64(8u64) == 255u64);
     assert_true(|ssbe|::ssb_low_bit_mask_u64(0u64) == 0u64);

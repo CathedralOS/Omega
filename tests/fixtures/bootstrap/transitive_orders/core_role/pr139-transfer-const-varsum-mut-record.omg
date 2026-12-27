@@ -14,13 +14,14 @@ machine admit(ok: bool8, out: @mutable [u64]) -> Admission
     machine fill(dst: @mutable [u64]) -> Admission
         ensures result.count <= dst.length
     {
-        transition dst.length > 0u64 {
+        let outcome: Admission = match dst.length > 0u64 {
             false -> refused(2u8),
             true -> {
                 dst[0u64] = 9u64;
                 Admission { status: 0u8, count: 1u64 }
             }
-        }
+        };
+        outcome
     }
 }
 machine count_flags(flags: @[u8], total: u64) -> u64
@@ -35,9 +36,18 @@ machine count_flags(flags: @[u8], total: u64) -> u64
         ensures result <= tot
         terminates by rem
     {
-        match rem == 0u64 {
+        transition rem == 0u64 {
             true -> acc,
-            false -> {
+            false -> scan_advance(arr, rem, acc, tot)
+        }
+
+        machine scan_advance(arr: @[u8], rem: u64, acc: u64, tot: u64) -> u64
+        requires tot <= arr.length
+        requires rem <= tot
+        requires acc <= tot - rem
+        ensures result <= tot
+        terminates by rem
+            requires rem > 0u64 {
                 let idx: u64 = rem - 1u64;
                 let next_acc: u64 = match arr[idx] == 1u8 {
                     true -> acc + 1u64,
@@ -45,7 +55,6 @@ machine count_flags(flags: @[u8], total: u64) -> u64
                 };
                 scan(arr, idx, next_acc, tot)
             }
-        }
     }
 }
 data StreamState [copy] {
@@ -62,7 +71,7 @@ machine step_stream(st: @mutable StreamState, n: u64) -> u64
     ensures st.used <= st.limit
     ensures st.agg <= st.cap
 {
-    match st.trunc {
+    let outcome: u64 = match st.trunc {
         true -> {
             match n > st.cap - st.agg {
                 true -> 0u64,
@@ -95,7 +104,8 @@ machine step_stream(st: @mutable StreamState, n: u64) -> u64
                 }
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable out: [u64; 2];
@@ -108,7 +118,7 @@ machine main() -> u8 {
     };
     let k1: u64 = step_stream(@mutable st, 15u64);
     let k2: u64 = step_stream(@mutable st, 6u64);
-    match a1.count == 1u64 && a2.count == 0u64 && cnt == 3u64 && k1 == 10u64 && k2 == 0u64 && st.flagged {
+    transition a1.count == 1u64 && a2.count == 0u64 && cnt == 3u64 && k1 == 10u64 && k2 == 0u64 && st.flagged {
         true -> 42u8,
         false -> 1u8
     }

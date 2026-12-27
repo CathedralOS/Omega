@@ -43,7 +43,7 @@ public machine bit_equality(
     let from_bits: bool8 = |scalar|::is_float(returned.scalar_type);
     let word: |scalar|::ScalarType = |scalar|::unsigned_type(width);
     let float: |scalar|::ScalarType = |scalar|::float_type(width);
-    transition {
+    let outcome: bool8 = match {
         body.declared_must_crash || body.result_bound.count != 1 || body.record_result.storage != 0 -> false,
         returned.id == 0 || returned.id != body.parameter_count +| 1 || body.parameter_count != params.length -> false,
         body.operation_count != ops.length || body.first_block >= rows.length || body.block_count > rows.length - body.first_block -> false,
@@ -54,7 +54,7 @@ public machine bit_equality(
             let row: |proposition|::Statement = |tables|::read(@mutable reader, bytes, |tables|::Mode::Framed);
             let left: u64 = row.operands.left;
             let right: u64 = row.operands.right;
-            transition {
+            match {
                 ordinal.status != |err|::CODEC_OK || ordinal.value != 1 || row.status != |err|::CODEC_OK || row.tag != |proposition|::EQUAL || row.rows != 1 ->
                     false,
                 left >= right || right >= row.end || row.end > bytes.length -> false,
@@ -74,7 +74,7 @@ public machine bit_equality(
                         true -> word,
                         false -> float
                     };
-                    transition {
+                    match {
                         target != returned.id || first.projected == second.projected -> false,
                         from_bits && input.literal -> {
                             // The backing word is available only after linking the calls.
@@ -97,7 +97,8 @@ public machine bit_equality(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine operand(
         bytes: @[u8],
@@ -110,7 +111,7 @@ public machine bit_equality(
         let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
         let ty: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, bytes);
         let invalid: BitOperand = BitOperand { .. };
-        transition {
+        let outcome: BitOperand = match {
             count.status == |err|::CODEC_OK && count.value == 1 && tag.status == |err|::CODEC_OK && tag.value == 3 ->
                 match |conditions|::closed(bytes, word) {
                     |conditions|::Term::Constant { bits } -> BitOperand { bits: bits, literal: true, .. },
@@ -125,13 +126,14 @@ public machine bit_equality(
                 let operation: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                 let format: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
                 let handle: |wire|::ReadU32Result = |wire|::read_u32(@mutable reader, bytes);
-                transition operation.status == |err|::CODEC_OK && operation.value == 46 && format.status == |err|::CODEC_OK && format.value == ty.value.sub_tag
+                match operation.status == |err|::CODEC_OK && operation.value == 46 && format.status == |err|::CODEC_OK && format.value == ty.value.sub_tag
                         && handle.status == |err|::CODEC_OK && handle.value == 0 && reader.offset == bytes.length {
                     true -> BitOperand { id: value.value, projected: true, .. },
                     false -> invalid
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine every_return(
@@ -147,9 +149,10 @@ public machine bit_equality(
         remaining: u64,
         witnessed: bool8
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let block: u64 = body.first_block +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> witnessed,
             block >= rows.length -> false,
             _ -> {
@@ -189,7 +192,7 @@ public machine bit_equality(
                     |scalar|::ScalarExit::Crash { .. } -> true,
                     |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                 };
-                transition valid {
+                match valid {
                     false -> false,
                     true ->
                         every_return(
@@ -207,7 +210,8 @@ public machine bit_equality(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -224,7 +228,7 @@ public machine linked_word(
     arguments: @[u64],
     ty: |scalar|::ScalarType
 ) -> u64 {
-    match guarantee {
+    let outcome: u64 = match guarantee {
         |scalar|::BitReturn::None -> 0,
         |scalar|::BitReturn::Literal { .. } -> 0,
         |scalar|::BitReturn::FromWord { parameter } ->
@@ -232,7 +236,8 @@ public machine linked_word(
                 true -> actual(params, arguments, parameter, |scalar|::unsigned_type(ty.width), params.length),
                 false -> 0
             }
-    }
+    };
+    outcome
 
     machine actual(
         params: @[|scalar|::ScalarValue],
@@ -241,8 +246,9 @@ public machine linked_word(
         word: |scalar|::ScalarType,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             remaining == 0 || remaining > params.length || remaining > arguments.length -> 0,
             params[remaining - 1].id == parameter ->
                 match |scalar|::same_type(params[remaining - 1].scalar_type, word) {
@@ -250,7 +256,8 @@ public machine linked_word(
                     false -> 0
                 },
             _ -> actual(params, arguments, parameter, word, remaining - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -274,9 +281,10 @@ public machine proves_literal(
         remaining: u64,
         witnessed: bool8
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         let block: u64 = body.first_block +| (remaining -| 1);
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> witnessed,
             block >= rows.length -> false,
             _ -> {
@@ -308,12 +316,13 @@ public machine proves_literal(
                     |scalar|::ScalarExit::Crash { .. } -> true,
                     |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                 };
-                transition valid {
+                match valid {
                     false -> false,
                     true -> check(body, rows, ops, bits, remaining - 1, witnessed || row.exit in |scalar|::ScalarExit::Return)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -329,7 +338,7 @@ public machine normal_clauses(
     arguments: @[u64],
     words: @mutable [u64]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|scalar|::is_float(body.result.scalar_type) || body.result.id == 0 || body.result.id != body.parameter_count +| 1 -> false,
         body.operation_count != ops.length || body.parameter_count != params.length || body.result_bound.count == 0 -> false,
         body.first_block >= rows.length || body.block_count > rows.length - body.first_block -> false,
@@ -342,7 +351,8 @@ public machine normal_clauses(
             let start: u64 = position.offset;
             check_returns(bytes, position, body, table, rows, block_params, params, ops, arguments, words, @contract, start, 0, false)
         }
-    }
+    };
+    outcome
 
     machine check_returns(
         bytes: @[u8],
@@ -361,8 +371,9 @@ public machine normal_clauses(
         witnessed: bool8
     ) -> bool8
         requires index <= body.block_count && body.first_block <= rows.length && body.block_count <= rows.length - body.first_block
-        terminates by body.block_count - index {
-        transition index == body.block_count {
+        terminates by body.block_count - index
+    {
+        let outcome: bool8 = match index == body.block_count {
             true -> witnessed,
             false -> {
                 let block: u64 = body.first_block + index;
@@ -403,7 +414,7 @@ public machine normal_clauses(
                     |scalar|::ScalarExit::Crash { .. } -> true,
                     |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                 };
-                transition ok {
+                match ok {
                     false -> false,
                     true ->
                         check_returns(
@@ -424,7 +435,8 @@ public machine normal_clauses(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -444,8 +456,9 @@ machine clauses(
     value: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -454,7 +467,7 @@ machine clauses(
             // One truth value per live handle in the declaration reader.
             mutable evidence: |terms|::TermTableStack;
             let count: u32 = scratch.prop_stack.row_count;
-            transition {
+            match {
                 id.status != |err|::CODEC_OK || id.value != (body.result_bound.count -| remaining) +| 1 -> false,
                 status != |err|::CODEC_OK || count == 0 -> false,
                 !evaluate(bytes, reader, body, table, rows, block_params, params, prior, arguments, words, contract, block, value, @mutable scratch, @mutable evidence.handles[..], count) ->
@@ -462,7 +475,8 @@ machine clauses(
                 _ -> clauses(bytes, reader, body, table, rows, block_params, params, prior, arguments, words, contract, block, value, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Failure to establish a guard leaves it unknown, even under negation.
@@ -489,7 +503,8 @@ machine evaluate(
     evidence: @mutable [u32],
     remaining: u32
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let start: u64 = reader.offset;
     let live: u64 = scratch.prop_stack.len;
     let status: u8 = |proposition|::decode_proposition_row_framed(
@@ -500,7 +515,7 @@ machine evaluate(
         @mutable scratch.scalar_stack
     );
     let slot: u64 = scratch.prop_stack.len;
-    transition {
+    let outcome: bool8 = match {
         status != |err|::CODEC_OK || start >= bytes.length || reader.offset > bytes.length -> false,
         slot >= evidence.length || slot > live || live > evidence.length -> false,
         |terms|::term_table_push_row(@mutable scratch.prop_stack) != |err|::CODEC_OK -> false,
@@ -539,7 +554,7 @@ machine evaluate(
                 _ -> INVALID
             };
             evidence[slot] = answer;
-            transition {
+            match {
                 answer == INVALID -> false,
                 remaining <= 1 -> answer == PROVED && |terms|::term_table_finish_single_root(@scratch.prop_stack) == |err|::CODEC_OK,
                 _ ->
@@ -563,7 +578,8 @@ machine evaluate(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine fold(
         children: @[u32],
@@ -572,12 +588,13 @@ machine evaluate(
         aggregate: u32
     ) -> u32
         requires index <= children.length
-        terminates by children.length - index {
+        terminates by children.length - index
+    {
         let decisive: u32 = match all {
             true -> REFUTED,
             false -> PROVED
         };
-        transition {
+        let outcome: u32 = match {
             children.length == 0 -> INVALID,
             index == children.length -> aggregate,
             children[index] == decisive -> decisive,
@@ -591,13 +608,14 @@ machine evaluate(
                         false -> aggregate
                     }
                 )
-        }
+        };
+        outcome
     }
 
     machine implication(
         children: @[u32]
     ) -> u32 {
-        match {
+        transition {
             children.length != 2 -> INVALID,
             children[0] == REFUTED || children[1] == PROVED -> PROVED,
             children[0] == PROVED && children[1] == REFUTED -> REFUTED,
@@ -618,7 +636,7 @@ machine evaluate(
             |paths|::IEEE_CMP_NOT_LESS_OR_EQUAL -> |paths|::IEEE_CMP_LESS_OR_EQUAL,
             _ -> 0
         };
-        match opposite == 0 {
+        transition opposite == 0 {
             true -> 0,
             false -> opposite +| |conditions|::IEEE_BASE
         }
@@ -653,17 +671,17 @@ machine identity(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: start +| 1 };
     let count: u64 = |wire|::read_u32(@mutable reader, bytes).value as u64;
     let first: Node = read_node(bytes, @mutable reader, contract, 0);
-    transition {
+    let outcome: u32 = match {
         count < 2 || !first.valid || |conditions|::value_id(first.source) != result.id -> INVALID,
         count - 1 > words.length / ROW_WORDS || !validate(bytes, @mutable reader, contract, params, words, count, 1) -> INVALID,
         _ -> {
             let left: u64 = |wire|::read_u32(@mutable reader, bytes).value as u64;
             let right: u64 = |wire|::read_u32(@mutable reader, bytes).value as u64;
-            transition {
+            match {
                 reader.offset != end || !((left == 0 && right == count - 1) || (right == 0 && left == count - 1)) -> INVALID,
                 _ -> {
                     let root: u64 = (count - 2) *| ROW_WORDS;
-                    transition root < words.length {
+                    match root < words.length {
                         false -> INVALID,
                         true -> {
                             words[root] = value;
@@ -673,7 +691,8 @@ machine identity(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate(
         bytes: @[u8],
@@ -685,14 +704,15 @@ machine identity(
         index: u64
     ) -> bool8
         requires index <= count
-        terminates by count - index {
-        transition index == count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index == count {
             true -> true,
             false -> {
                 let slot: u64 = (index -| 1) *| ROW_WORDS;
                 let node: Node = read_node(bytes, reader, contract, index);
                 let id: u64 = |conditions|::value_id(node.source);
-                transition {
+                match {
                     !node.valid -> false,
                     id != 0 && !|scalar|::same_type(|values|::parameter_type(params, params.length, id), |scalar|::float_type(contract.format)) -> false,
                     slot >= words.length || slot +| 1 >= words.length || slot +| 2 >= words.length || slot +| 3 >= words.length -> false,
@@ -713,7 +733,8 @@ machine identity(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -735,7 +756,7 @@ machine read_node(
     let format: u8 = |wire|::read_u8(reader, bytes).value;
     let operand: u8 = |wire|::read_u8(reader, bytes).value;
     let kind: u8 = |wire|::read_u8(reader, bytes).value;
-    transition {
+    let outcome: Node = match {
         carrier != 3 || format != contract.operation || operand != 4 -> Node { .. },
         kind == 0 -> {
             let source: |conditions|::Term = |conditions|::ieee_operand(bytes, reader, format, |scalar|::float_type(contract.format));
@@ -753,7 +774,7 @@ machine read_node(
             let semantic: u8 = |wire|::read_u8(reader, bytes).value;
             let version: u16 = |wire|::read_u16(reader, bytes).value;
             let expected: |catalogue|::Operation = |catalogue|::fixed(semantic);
-            transition {
+            match {
                 tag != 0 || expected.result != |catalogue|::MEANING -> Node { .. },
                 _ -> {
                     let formatted: bool8 = expected.formatted;
@@ -761,7 +782,7 @@ machine read_node(
                         true -> 1u32,
                         false -> 0u32
                     };
-                    transition {
+                    match {
                         version != |catalogue|::SEMANTIC_VERSION || !commitment(bytes, reader, @expected.commitment[..]) -> Node { .. },
                         |wire|::read_u8(reader, bytes).value != format -> Node { .. },
                         |wire|::read_u32(reader, bytes).value != count -> Node { .. },
@@ -782,7 +803,8 @@ machine read_node(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine references(
         bytes: @[u8],
@@ -790,18 +812,20 @@ machine read_node(
         index: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let tag: u8 = |wire|::read_u8(reader, bytes).value;
                 let child: u64 = |wire|::read_u32(reader, bytes).value as u64;
-                transition tag == 1 && child > 0 && child < index {
+                match tag == 1 && child > 0 && child < index {
                     true -> references(bytes, reader, index, remaining - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine commitment(
@@ -810,13 +834,14 @@ machine read_node(
         expected: @[u8]
     ) -> bool8 {
         let start: u64 = reader.offset;
-        transition start <= bytes.length && expected.length <= bytes.length - start {
+        let outcome: bool8 = match start <= bytes.length && expected.length <= bytes.length - start {
             false -> false,
             true -> {
                 reader.offset = start + expected.length;
                 |slices|::bytes_equal(@bytes[start..start + expected.length], expected)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -831,9 +856,10 @@ machine witness(
     words: @mutable [u64],
     remaining: u64
 ) -> u32
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (remaining -| 1) *| ROW_WORDS;
-    transition {
+    let outcome: u32 = match {
         remaining == 0 -> PROVED,
         slot >= words.length || slot +| 1 >= words.length || slot +| 2 >= words.length || slot +| 3 >= words.length -> INVALID,
         words[slot] == 0 -> INVALID,
@@ -859,12 +885,13 @@ machine witness(
                     }
                 }
             };
-            transition same {
+            match same {
                 false -> UNKNOWN,
                 true -> witness(bytes, contract, prior, arguments, words, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 
     machine bind(
         bytes: @[u8],
@@ -874,14 +901,15 @@ machine witness(
         index: u64
     ) -> bool8
         requires index <= args.length
-        terminates by args.length - index {
-        transition index == args.length {
+        terminates by args.length - index
+    {
+        let outcome: bool8 = match index == args.length {
             true -> true,
             false -> {
                 let kind: u8 = |wire|::read_u8(reader, bytes).value;
                 let child: u64 = |wire|::read_u32(reader, bytes).value as u64;
                 let slot: u64 = (child -| 1) *| ROW_WORDS;
-                transition {
+                match {
                     kind != 1 || child == 0 || slot >= earlier.length || args[index] == 0 -> false,
                     earlier[slot] != 0 && earlier[slot] != args[index] -> false,
                     _ -> {
@@ -890,7 +918,8 @@ machine witness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine provider(
@@ -898,7 +927,7 @@ machine witness(
         semantic: u8,
         format: u8
     ) -> bool8 {
-        match external {
+        transition external {
             |scalar|::ExternalCall::FloatBuiltin { semantic as operation, format as precision } -> semantic == operation && format == precision,
             |scalar|::ExternalCall::NumericFloat { sub_op } ->
                 sub_op < 8 && semantic == sub_op / 2u8 && ((sub_op & 1u8) == 1u8) == (format == |places|::FLOAT_BINARY64),

@@ -47,11 +47,11 @@ machine valid_schemas(
     requires index <= schemas.length
     terminates by schemas.length - index
 {
-    transition index < schemas.length {
+    let outcome: bool8 = match index < schemas.length {
         true -> {
             let row: |providers|::ServiceSchemaRow = schemas[index];
             let left: u64 = row.application as u64;
-            transition {
+            match {
                 left >= names.length || !|prefix|::has_text(bytes, names, row.declaration) || !|prefix|::has_text(bytes, names, row.application) -> false,
                 row.receiver_count == 0 || names[left].end -| names[left].start != row.root_application.len -> false,
                 !|wire|::spans_equal_loop(bytes, names[left].start, row.root_application.start, row.root_application.len) -> false,
@@ -60,7 +60,8 @@ machine valid_schemas(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // TerminalModule::provider_selection keys a choice by target and the
@@ -75,13 +76,13 @@ machine valid_selections(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    transition index == rows.length {
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: |providers|::ProviderSelectionRow = rows[index];
             let start: u64 = row.target_start;
             let size: u64 = row.target_length;
-            transition {
+            match {
                 size == 0 || start > bytes.length || size > bytes.length - start -> false,
                 !contains_schema(schemas, row.schema_declaration, row.schema_application, 0) -> false,
                 !|prefix|::has_text(bytes, names, row.provider_declaration) || !|prefix|::has_text(bytes, names, row.provider_identity) -> false,
@@ -90,17 +91,19 @@ machine valid_selections(
                 _ -> valid_selections(bytes, names, schemas, rows, index + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine custody(
         bytes: @[u8],
         row: |providers|::ProviderSelectionRow
     ) -> bool8 {
         let tag: u8 = row.provider_custody_tag;
-        transition row.has_provider_package {
+        let outcome: bool8 = match row.has_provider_package {
             true -> tag == |providers|::CUSTODY_PACKAGE && |wire|::spans_equal_loop(bytes, row.provider_package_offset, row.custody_package_offset, 32),
             false -> tag == |providers|::CUSTODY_TOOLCHAIN || tag == |providers|::CUSTODY_TOOLCHAIN_CONTRACT
-        }
+        };
+        outcome
     }
 
     machine unique(
@@ -112,12 +115,13 @@ machine valid_selections(
         requires next <= rows.length
         terminates by rows.length - next
     {
-        transition {
+        let outcome: bool8 = match {
             next == rows.length -> true,
             rows[next].schema_declaration == row.schema_declaration && rows[next].schema_application == row.schema_application && rows[next].target_length == row.target_length && |wire|::spans_equal_loop(bytes, row.target_start, rows[next].target_start, row.target_length) ->
                 false,
             _ -> unique(bytes, rows, row, next + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -145,11 +149,12 @@ machine unique_target(
     requires index <= entries.length
     terminates by entries.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == entries.length -> true,
         entries[index].target_length == byte_length && |wire|::spans_equal_loop(bytes, start, entries[index].target_start, byte_length) -> false,
         _ -> unique_target(bytes, entries, start, byte_length, index + 1)
-    }
+    };
+    outcome
 }
 
 machine valid_entries(
@@ -162,13 +167,13 @@ machine valid_entries(
     requires index <= entries.length
     terminates by entries.length - index
 {
-    transition index < entries.length {
+    let outcome: bool8 = match index < entries.length {
         true -> {
             let entry: |providers|::ProgramEntryContractRow = entries[index];
             let slot: u64 = |catalog|::retained_machine_index(machines, entry.entry);
             let start: u64 = entry.target_start;
             let byte_length: u64 = entry.target_length;
-            transition {
+            match {
                 byte_length == 0 || start > bytes.length || byte_length > bytes.length - start -> false,
                 !unique_target(bytes, entries, start, byte_length, index + 1) -> false,
                 !committed(@entry.physical_source_digest[..], 0) -> false,
@@ -178,7 +183,8 @@ machine valid_entries(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // The closed module has already checked the digest, declaration and schema.
@@ -195,7 +201,7 @@ public machine entry_for_execution(
     identity_count: u64,
     target: @[u8]
 ) -> u64 {
-    transition |columns|::header(packed) && identity_count <= names.length {
+    let outcome: u64 = match |columns|::header(packed) && identity_count <= names.length {
         false -> 0,
         true -> {
             let selected: |providers|::ProgramEntryContractRow = selected_contract(
@@ -211,7 +217,8 @@ public machine entry_for_execution(
             );
             selected.entry
         }
-    }
+    };
+    outcome
 }
 
 // Return the whole row so admission retains the same schema application
@@ -230,7 +237,7 @@ public machine selected_contract(
 ) -> |providers|::ProgramEntryContractRow {
     let count: u64 = counts.program_entry_contract_count;
     let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
-    transition slot < count && slot < tables.program_entry_contracts.length {
+    let outcome: |providers|::ProgramEntryContractRow = match slot < count && slot < tables.program_entry_contracts.length {
         false -> |providers|::ProgramEntryContractRow { .. },
         true -> {
             let row: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
@@ -249,7 +256,8 @@ public machine selected_contract(
                 false -> |providers|::ProgramEntryContractRow { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine selected_contract_with_seen(
@@ -266,7 +274,7 @@ public machine selected_contract_with_seen(
 ) -> |providers|::ProgramEntryContractRow {
     let count: u64 = counts.program_entry_contract_count;
     let slot: u64 = select(semantic, @tables.program_entry_contracts[..], count, target);
-    transition slot < count && slot < tables.program_entry_contracts.length {
+    let outcome: |providers|::ProgramEntryContractRow = match slot < count && slot < tables.program_entry_contracts.length {
         false -> |providers|::ProgramEntryContractRow { .. },
         true -> {
             let row: |providers|::ProgramEntryContractRow = tables.program_entry_contracts[slot];
@@ -286,7 +294,8 @@ public machine selected_contract_with_seen(
                 false -> |providers|::ProgramEntryContractRow { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine select(
@@ -295,7 +304,7 @@ machine select(
     count: u64,
     target: @[u8]
 ) -> u64 {
-    match count <= entries.length && target.length > 0 {
+    transition count <= entries.length && target.length > 0 {
         true -> unique(semantic, @entries[..count], target, 0, count),
         false -> count
     }
@@ -310,18 +319,19 @@ machine select(
         requires index <= entries.length
         terminates by entries.length - index
     {
-        transition index == entries.length {
+        let outcome: u64 = match index == entries.length {
             true -> selected,
             false -> {
                 let row: |providers|::ProgramEntryContractRow = entries[index];
                 let span: |views|::FieldSpan = |views|::FieldSpan { offset: row.target_start, length: row.target_length };
-                transition {
+                match {
                     span.offset > semantic.length || span.length > semantic.length - span.offset || row.entry == 0 -> entries.length,
                     !|views|::view_bytes_equal(semantic, span, target) -> unique(semantic, entries, target, index + 1, selected),
                     selected != entries.length -> entries.length,
                     _ -> unique(semantic, entries, target, index + 1, index)
                 }
             }
-        }
+        };
+        outcome
     }
 }

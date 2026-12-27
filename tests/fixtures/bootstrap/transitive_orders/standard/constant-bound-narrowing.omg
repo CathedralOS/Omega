@@ -17,9 +17,10 @@ machine at_limit(value: u32) -> u32
 }
 
 public machine main() -> u8 {
-    transition {
+    let outcome: u8 = match {
         insert(65534u64) != 65535u16 -> 1u8,
         at_limit(4294967295u32) != 4294967295u32 -> 2u8,
         _ -> 42u8
-    }
+    };
+    outcome
 }

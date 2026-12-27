@@ -49,16 +49,17 @@ machine allocate_page_buffer(
     crashes? Trap
     crashes? Abort {
     let rounded: u64 = |vm|::page_round_up_4k(byte_count);
-    transition rounded == 0u64 || rounded < byte_count {
+    let outcome: BufferAllocResult = match rounded == 0u64 || rounded < byte_count {
         true -> BufferAllocResult::Failed,
         false -> {
-            transition |pages|::allocate_zeroed::<u8>(rounded) {
+            match |pages|::allocate_zeroed::<u8>(rounded) {
                 |pages|::ZeroedAllocation::Ready { storage } ->
                     BufferAllocResult::Ready { buffer: PageBuffer { storage: move storage } },
                 |pages|::ZeroedAllocation::Failed -> BufferAllocResult::Failed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_bytes(
@@ -70,12 +71,18 @@ machine copy_bytes(
     reaches none
     terminates by source.length - offset {
     transition offset < source.length {
-        true -> {
-            destination[offset] = source[offset];
-            copy_bytes(destination, source, offset + 1u64)
-        },
+        true -> copy_bytes_advance(destination, source, offset),
         false -> {}
     }
+
+    machine copy_bytes_advance(destination: @mutable [u8], source: @[u8], offset: u64)
+    requires source.length <= destination.length && offset <= source.length
+    reaches none
+    terminates by source.length - offset
+        requires offset < source.length {
+            destination[offset] = source[offset];
+            copy_bytes(destination, source, offset + 1u64)
+        }
 }
 
 machine transfer_page_prefix(
@@ -85,13 +92,14 @@ machine transfer_page_prefix(
 ) -> bool8
     reaches none {
     let source_slice: @[u8] = |pages|::as_slice::<u8>(@source_buffer.storage);
-    transition used_len <= source_slice.length && used_len <= destination_slice.length {
+    let outcome: bool8 = match used_len <= source_slice.length && used_len <= destination_slice.length {
         true -> {
             copy_bytes(destination_slice, @source_slice[0..used_len], 0u64);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine grow_page_buffer(
@@ -103,13 +111,13 @@ machine grow_page_buffer(
     crashes? Trap
     crashes? Abort {
     mutable old_buf: PageBuffer = move old_owned;
-    transition new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
+    let outcome: BufferAllocResult = match new_cap <= MAX_BUF_CAP && used_len <= old_buf.storage.count {
         false -> {
             release_page_buffer(move old_buf);
             BufferAllocResult::Failed
         },
         true -> {
-            transition allocate_page_buffer(new_cap) {
+            match allocate_page_buffer(new_cap) {
                 BufferAllocResult::Failed -> {
                     release_page_buffer(move old_buf);
                     BufferAllocResult::Failed
@@ -118,7 +126,7 @@ machine grow_page_buffer(
                     mutable new_buf: PageBuffer = move fresh;
                     let copied: bool8 = transfer_page_prefix(|pages|::as_mut_slice::<u8>(@mutable new_buf.storage), @old_buf, used_len);
                     release_page_buffer(move old_buf);
-                    transition copied {
+                    match copied {
                         true -> BufferAllocResult::Ready { buffer: move new_buf },
                         false -> {
                             release_page_buffer(move new_buf);
@@ -128,7 +136,8 @@ machine grow_page_buffer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_stdin_chunk(
@@ -151,10 +160,11 @@ machine read_all_stdin(
     reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate_page_buffer(INITIAL_BUF_CAP) {
+    let outcome: ReadBytesOutcome = match allocate_page_buffer(INITIAL_BUF_CAP) {
         BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
         BufferAllocResult::Ready { buffer } -> blocks? stdin_loop(move buffer, 0u64)
-    }
+    };
+    outcome
 
     machine stdin_loop(
         owned: PageBuffer,
@@ -168,47 +178,134 @@ machine read_all_stdin(
         mutable buffer: PageBuffer = move owned;
         let cap: u64 = buffer.storage.count;
         transition offset > cap {
-            true -> {
+            true -> blocks? stdin_loop_finish(offset, cap, move buffer),
+            false -> blocks? stdin_loop_advance(offset, cap, move buffer)
+        }
+
+        machine stdin_loop_finish(offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset > cap {
                 release_page_buffer(move buffer);
                 ReadBytesOutcome::Failed
-            },
-            false -> {
+            }
+
+        machine stdin_loop_advance(offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap {
+            mutable buffer: PageBuffer = move initial_buffer;
+
                 transition offset == cap {
-                    true -> {
+                    true -> blocks? stdin_loop_step_2(offset, cap, move buffer),
+                    false -> blocks? stdin_loop_step_3(offset, cap, move buffer)
+                }
+
+                machine stdin_loop_step_2(offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset == cap {
                         let next_cap: u64 = cap *| 2u64;
-                        match grow_page_buffer(move buffer, offset, next_cap) {
+                        let selected_branch: BufferAllocResult = grow_page_buffer(move buffer, offset, next_cap);
+                        transition selected_branch {
                             BufferAllocResult::Failed -> ReadBytesOutcome::Failed,
                             BufferAllocResult::Ready { buffer as grown } -> blocks? stdin_loop(move grown, offset)
                         }
-                    },
-                    false -> {
+                    }
+
+                machine stdin_loop_step_3(offset: u64, cap: u64, initial_buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
+                    mutable buffer: PageBuffer = move initial_buffer;
+
                         let res: |fs|::IoResult = blocks? read_stdin_chunk(@mutable buffer, offset);
-                        match res {
+                        transition res {
                             |fs|::IoResult::Error { kind } ->
-                                match kind {
+                                blocks? stdin_loop_step_4(offset, cap, kind, move buffer),
+                            |fs|::IoResult::Ok { count } ->
+                                blocks? stdin_loop_step_5(offset, cap, count, move buffer)
+                        }
+
+                        machine stdin_loop_step_4(offset: u64, cap: u64, kind: |fs|::ErrorKind, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition kind {
                                     |fs|::ErrorKind::Interrupted -> blocks? stdin_loop(move buffer, offset),
-                                    _ -> {
+                                    _ -> blocks? stdin_loop_step_6(offset, cap, move buffer)
+                                }
+
+                    machine stdin_loop_step_6(offset: u64, cap: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap {
                                         release_page_buffer(move buffer);
                                         ReadBytesOutcome::Failed
-                                    }
-                                },
-                            |fs|::IoResult::Ok { count } ->
-                                match count == 0u64 {
+                                    } }
+
+                        machine stdin_loop_step_5(offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap { transition count == 0u64 {
                                     true -> ReadBytesOutcome::Loaded { buffer: move buffer, length: offset },
                                     false ->
-                                        match count <= cap - offset {
+                                        blocks? stdin_loop_step_6(offset, cap, count, move buffer)
+                                }
+
+                    machine stdin_loop_step_6(offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64 { transition count <= cap - offset {
                                             true -> blocks? stdin_loop(move buffer, offset + count),
-                                            false -> {
+                                            false -> blocks? stdin_loop_step_7(offset, cap, count, move buffer)
+                                        }
+
+                        machine stdin_loop_step_7(offset: u64, cap: u64, count: u64, buffer: PageBuffer) -> ReadBytesOutcome
+        blocks?
+        terminates?
+        reaches |proc_auth|::StandardInput + |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset <= cap
+                    requires offset != cap
+                        requires count > 0u64
+                            requires count > cap - offset {
                                                 release_page_buffer(move buffer);
                                                 ReadBytesOutcome::Failed
-                                            }
-                                        }
-                                }
-                        }
+                                            } } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -216,7 +313,7 @@ machine describe_outcome(
     outcome: |asm|::AssembleOutcome
 ) -> @[u8]
     reaches none {
-    match outcome {
+    transition outcome {
         |asm|::AssembleOutcome::Ok { .. } -> "",
         |asm|::AssembleOutcome::InvalidByte { .. } -> "beta_ref: invalid source byte",
         |asm|::AssembleOutcome::MalformedAssertion -> "beta_ref: malformed address assertion",
@@ -243,7 +340,7 @@ machine run_assemble_with_arena(
         false -> src_slice.length
     };
     let outcome: |asm|::AssembleOutcome = |asm|::assemble(@src_slice[0..safe_src], @mutable arena.bytes[..], @mutable arena.counts);
-    match outcome {
+    let selected_outcome: i32 = match outcome {
         |asm|::AssembleOutcome::Ok { written } -> {
             let safe_written: u64 = match written <= arena.bytes.length {
                 true -> written,
@@ -261,7 +358,8 @@ machine run_assemble_with_arena(
             |stderr|::ErrorConsole::write_line(describe_outcome(other));
             1
         }
-    }
+    };
+    selected_outcome
 }
 
 machine dispatch_with_arena(

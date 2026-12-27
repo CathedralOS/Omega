@@ -53,7 +53,7 @@ machine visited_bitmap_contains(
 ) -> bool8 {
     let word_index: u64 = (trait_index / 64u32) as u64;
     let bit_offset: u64 = (trait_index % 64u32) as u64;
-    match word_index < bitmap.length {
+    transition word_index < bitmap.length {
         false -> false,
         true -> (((bitmap[word_index] >> bit_offset) & 1u64) != 0u64)
     }
@@ -70,7 +70,7 @@ machine visited_bitmap_mark(
             bitmap[word_index] = bitmap[word_index] | (1u64 << bit_offset);
         },
         false -> {}
-    }
+    };
 }
 
 machine collect_inherited_candidates(
@@ -89,13 +89,13 @@ machine collect_inherited_candidates(
         all_share_first_owner: true
     };
     let selected_slot: u64 = selected_trait_index as u64;
-    transition selected_slot >= traits.length {
+    let outcome: CandidateScanState = match selected_slot >= traits.length {
         true -> initial_state,
         false -> {
             let selected_row: TraitNodeRow = traits[selected_slot];
             // A leaf trait has no parents; scan its own requirements directly
             // without touching the traversal work stack or visited bitmap.
-            transition selected_row.parent_edge_count == 0u32 {
+            match selected_row.parent_edge_count == 0u32 {
                 true ->
                     scan_trait_requirements(
                         requirements,
@@ -107,7 +107,7 @@ machine collect_inherited_candidates(
                         initial_state
                     ),
                 false -> {
-                    transition work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
+                    match work_stack.length == 0u64 || work_stack.length > 1048576u64 || traits.length > 1048576u64 {
                         true -> initial_state,
                         false -> {
                             work_stack[0u64] = selected_trait_index;
@@ -127,7 +127,8 @@ machine collect_inherited_candidates(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_trait_requirements(
         requirement_table: @[TraitRequirementRow],
@@ -138,8 +139,9 @@ machine collect_inherited_candidates(
         stop_on_duplicate_same_owner: bool8,
         accumulated: CandidateScanState
     ) -> CandidateScanState
-        terminates by remaining_count {
-        transition remaining_count == 0u64 || requirement_index >= requirement_table.length {
+        terminates by remaining_count
+    {
+        let outcome: CandidateScanState = match remaining_count == 0u64 || requirement_index >= requirement_table.length {
             true -> accumulated,
             false -> {
                 let row: TraitRequirementRow = requirement_table[requirement_index];
@@ -170,7 +172,7 @@ machine collect_inherited_candidates(
                     }
                 };
                 let ambiguity_decided: bool8 = updated.candidate_count > 1u32 && (stop_on_duplicate_same_owner || !updated.all_share_first_owner);
-                transition ambiguity_decided {
+                match ambiguity_decided {
                     true -> updated,
                     false ->
                         scan_trait_requirements(
@@ -184,7 +186,8 @@ machine collect_inherited_candidates(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_parents(
@@ -194,8 +197,9 @@ machine collect_inherited_candidates(
         remaining_count: u64,
         stack_depth: u64
     ) -> u64
-        terminates by remaining_count {
-        transition remaining_count == 0u64 || edge_index >= parent_edges.length {
+        terminates by remaining_count
+    {
+        let outcome: u64 = match remaining_count == 0u64 || edge_index >= parent_edges.length {
             true -> stack_depth,
             false -> {
                 let next_depth: u64 = match stack_depth < stack.length {
@@ -207,7 +211,8 @@ machine collect_inherited_candidates(
                 };
                 push_parents(parent_edges, stack, edge_index + 1u64, remaining_count - 1u64, next_depth)
             }
-        }
+        };
+        outcome
     }
 
     machine depth_first_loop(
@@ -224,14 +229,15 @@ machine collect_inherited_candidates(
         requires stack.length <= 1048576u64
         requires stack_depth <= stack.length
         requires rem_unvisited <= 1048576u64
-        terminates by 1048577u64 * rem_unvisited + stack_depth {
-        transition stack_depth == 0u64 {
+        terminates by 1048577u64 * rem_unvisited + stack_depth
+    {
+        let outcome: CandidateScanState = match stack_depth == 0u64 {
             true -> accumulated,
             false -> {
                 let top_slot: u64 = stack_depth - 1u64;
                 let current_trait_index: u32 = stack[top_slot];
                 let trait_slot: u64 = current_trait_index as u64;
-                transition trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
+                match trait_slot >= trait_table.length || visited_bitmap_contains(visited, current_trait_index) {
                     true -> depth_first_loop(trait_table, requirement_table, parent_edges, target_hash, visited, stack, top_slot, rem_unvisited, accumulated),
                     false -> {
                         visited_bitmap_mark(visited, current_trait_index);
@@ -247,7 +253,7 @@ machine collect_inherited_candidates(
                         );
                         // Once two distinct declaring traits match, both
                         // ambiguity and owner attribution are settled.
-                        transition next_state.candidate_count > 1u32 && !next_state.all_share_first_owner {
+                        match next_state.candidate_count > 1u32 && !next_state.all_share_first_owner {
                             true -> next_state,
                             false -> {
                                 let next_depth: u64 = push_parents(
@@ -257,7 +263,7 @@ machine collect_inherited_candidates(
                                     trait_row.parent_edge_count as u64,
                                     top_slot
                                 );
-                                transition rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
+                                match rem_unvisited > 0u64 && next_depth <= stack.length && 1048577u64 * (rem_unvisited - 1u64) + next_depth < 1048577u64 * rem_unvisited + stack_depth {
                                     true ->
                                         depth_first_loop(
                                             trait_table,
@@ -277,7 +283,8 @@ machine collect_inherited_candidates(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -293,7 +300,7 @@ public machine resolve_signature_free_requirement(
     visited_bitmap: @mutable [u64],
     work_stack: @mutable [u32]
 ) -> SignatureFreeResolutionOutcome {
-    transition path_segment_count < 2u32 {
+    let outcome: SignatureFreeResolutionOutcome = match path_segment_count < 2u32 {
         true ->
             SignatureFreeResolutionOutcome {
                 status: SIGFREE_ERR_INVALID_PATH,
@@ -305,7 +312,7 @@ public machine resolve_signature_free_requirement(
             },
         false -> {
             let trait_slot: u64 = unique_trait_index as u64;
-            transition trait_lookup_kind != TRAIT_LOOKUP_UNIQUE || trait_slot >= traits.length {
+            match trait_lookup_kind != TRAIT_LOOKUP_UNIQUE || trait_slot >= traits.length {
                 true ->
                     SignatureFreeResolutionOutcome {
                         status: SIGFREE_ERR_TRAIT_NOT_UNIQUE,
@@ -326,7 +333,7 @@ public machine resolve_signature_free_requirement(
                         visited_bitmap,
                         work_stack
                     );
-                    transition scanned.candidate_count == 1u32 {
+                    match scanned.candidate_count == 1u32 {
                         true ->
                             SignatureFreeResolutionOutcome {
                                 status: SIGFREE_OK,
@@ -354,5 +361,6 @@ public machine resolve_signature_free_requirement(
                 }
             }
         }
-    }
+    };
+    outcome
 }

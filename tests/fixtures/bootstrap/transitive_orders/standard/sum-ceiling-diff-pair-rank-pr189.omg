@@ -8,27 +8,12 @@ machine merge_unparen(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
     requires acc <= 1000u64
     terminates by a.length - li + b.length - ri
 {
-    match li < a.length && ri < b.length {
-        true -> match acc < 1000u64 {
-            false -> acc,
-            true -> match a[li] <= b[ri] {
-                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
-                false -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64)
-            }
-        },
-        false -> match li < a.length {
-            true -> match acc < 1000u64 {
-                true -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
-                false -> acc
-            },
-            false -> match ri < b.length {
-                true -> match acc < 1000u64 {
-                    true -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64),
-                    false -> acc
-                },
-                false -> acc
-            }
-        }
+    transition {
+        acc >= 1000u64 -> acc,
+        li < a.length && ri < b.length && a[li] <= b[ri] -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+        ri < b.length -> merge_unparen(a, b, li, ri + 1u64, acc + 1u64),
+        li < a.length -> merge_unparen(a, b, li + 1u64, ri, acc + 1u64),
+        _ -> acc
     }
 }
 
@@ -39,18 +24,11 @@ machine merge_paren(a: @[u8], b: @[u8], li: u64, ri: u64, acc: u64) -> u64
     requires acc <= 1000u64
     terminates by (a.length - li) + (b.length - ri)
 {
-    match li < a.length {
-        true -> match acc < 1000u64 {
-            true -> merge_paren(a, b, li + 1u64, ri, acc + 1u64),
-            false -> acc
-        },
-        false -> match ri < b.length {
-            true -> match acc < 1000u64 {
-                true -> merge_paren(a, b, li, ri + 1u64, acc + 1u64),
-                false -> acc
-            },
-            false -> acc
-        }
+    transition {
+        acc >= 1000u64 -> acc,
+        li < a.length -> merge_paren(a, b, li + 1u64, ri, acc + 1u64),
+        ri < b.length -> merge_paren(a, b, li, ri + 1u64, acc + 1u64),
+        _ -> acc
     }
 }
 

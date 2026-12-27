@@ -51,7 +51,7 @@ public machine classify_closed_application_precheck(
     has_type_equations: bool8,
     has_pending_const_op: bool8
 ) -> u8 {
-    match is_generic && has_base_info {
+    let outcome: u8 = match is_generic && has_base_info {
         false -> APP_PREP_SKIP_NOT_GENERIC_DATA,
         true ->
             match arg_count > param_count || (arg_count < param_count && !has_type_equations) {
@@ -62,7 +62,8 @@ public machine classify_closed_application_precheck(
                         false -> APP_PREP_PROCEED
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine scan_scope_plan_step(
@@ -76,8 +77,9 @@ machine scan_scope_plan_step(
     requires limit <= arg_is_const_expr.length
     requires index <= limit
     requires const_count <= index
-    terminates by limit - index {
-    match index >= limit {
+    terminates by limit - index
+{
+    let outcome: ApplicationScopePlan = match index >= limit {
         true ->
             match const_count == 0u64 {
                 true -> ApplicationScopePlan {
@@ -101,7 +103,8 @@ machine scan_scope_plan_step(
                         false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, limit, index + 1u64, const_count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -113,7 +116,7 @@ public machine plan_application_scope_and_type_args(
     param_is_const: @[bool8],
     arg_is_const_expr: @[bool8]
 ) -> ApplicationScopePlan {
-    match param_is_const.length <= arg_is_const_expr.length {
+    transition param_is_const.length <= arg_is_const_expr.length {
         true -> scan_scope_plan_step(param_is_const, arg_is_const_expr, param_is_const.length, 0u64, 0u64),
         false -> scan_scope_plan_step(param_is_const, arg_is_const_expr, arg_is_const_expr.length, 0u64, 0u64)
     }
@@ -128,7 +131,7 @@ public machine classify_const_argument_node(
     spelling_kind: u8,
     expected_is_bool: bool8
 ) -> u8 {
-    match node_kind == ARG_NODE_NAMED {
+    let outcome: u8 = match node_kind == ARG_NODE_NAMED {
         true ->
             match spelling_kind == SPELLING_CANONICAL || spelling_kind == SPELLING_INTEGER {
                 true -> CONST_ARG_ALREADY_CANONICAL,
@@ -143,7 +146,8 @@ public machine classify_const_argument_node(
                 true -> CONST_ARG_EVAL_EXPR,
                 false -> CONST_ARG_SKIP_OTHER
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -154,12 +158,13 @@ public machine resolve_monomorphizable_cache(
     cached_state: u8,
     fresh_result: bool8
 ) -> u8 {
-    match cached_state == MONO_CACHE_UNKNOWN {
+    let outcome: u8 = match cached_state == MONO_CACHE_UNKNOWN {
         false -> cached_state,
         true ->
             match fresh_result {
                 true -> MONO_CACHE_TRUE,
                 false -> MONO_CACHE_FALSE
             }
-    }
+    };
+    outcome
 }

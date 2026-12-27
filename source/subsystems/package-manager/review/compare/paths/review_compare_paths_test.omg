@@ -8,7 +8,8 @@ public trait ReviewComparePathsTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pkgs: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
     let empty_edges: [|bpr|::EdgeRow; 0] = [];
     mutable parents: [|bpr|::ParentLink; 4];
@@ -133,7 +135,8 @@ public machine test_bfs_shortest_canonical_path_and_diamond_tiebreak()
 
 public machine test_path_limits_unreachable_and_step_reversal()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let pkgs: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     // 3-hop chain 10 -> 20 -> 30 -> 40; pkg 50 is unreachable.
     let chain: [|bpr|::EdgeRow; 3] = [
@@ -321,7 +324,8 @@ public machine test_path_limits_unreachable_and_step_reversal()
 
 public machine test_root_role_contract_breaks_and_fingerprint_fast_path()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Same fingerprint -> O(1) fast path skips deep same_source_graph check!
     let same: |bpr|::RootAndSourceDiff = |bpr|::evaluate_root_and_source_diff(
         true,
@@ -445,14 +449,15 @@ machine fill_large_keys(
     requires count <= keys.length
     requires count <= 1000u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             keys[index] = (index + 1u64) * 10u64;
             fill_large_keys(keys, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Build 38 chain edges (10->20->...->390) across 40 packages (exceeding legacy
@@ -465,8 +470,9 @@ machine fill_large_chain_edges(
     requires chain_len <= edges.length
     requires chain_len <= 1000u64
     requires index <= chain_len
-    terminates by chain_len - index {
-    transition index < chain_len {
+    terminates by chain_len - index
+{
+    match index < chain_len {
         true -> {
             let req_k: u64 = (index + 1u64) * 10u64;
             let sel_k: u64 = (index + 2u64) * 10u64;
@@ -480,7 +486,7 @@ machine fill_large_chain_edges(
             fill_large_chain_edges(edges, chain_len, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine verify_chain_steps(
@@ -493,8 +499,9 @@ machine verify_chain_steps(
     requires count <= pre_steps.length
     requires count <= 1000u64
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let left: |bpr|::PathStep = steps[index];
             let right: |bpr|::PathStep = pre_steps[index];
@@ -505,13 +512,14 @@ machine verify_chain_steps(
                 true -> steps[index - 1u64].target_identity == left.requester_identity,
                 false -> true
             };
-            transition ok_cur && ok_chain {
+            match ok_cur && ok_chain {
                 true -> verify_chain_steps(steps, pre_steps, count, index + 1u64),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine fill_cycle_parents(
@@ -521,8 +529,9 @@ machine fill_cycle_parents(
 )
     requires count <= parents.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             let next_req: u64 = match index <= 1u64 {
                 true ->
@@ -536,12 +545,13 @@ machine fill_cycle_parents(
             fill_cycle_parents(parents, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_unbounded_slice_bfs_beyond_16_pkgs_and_32_edges()
     satisfies ReviewComparePathsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 40 packages (keys 10..400), 39 edges forming a 38-hop chain 10->20->...->390
     // (package 400 is unreachable). Exceeds both legacy 16-package and 32-edge limits.
     mutable pkg_keys: [u64; 40];

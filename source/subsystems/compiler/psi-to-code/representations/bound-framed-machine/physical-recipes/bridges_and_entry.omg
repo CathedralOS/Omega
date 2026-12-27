@@ -117,7 +117,7 @@ public data StackSwitchSummary [copy] {
 public machine call_stack_bias(
     arch: u8
 ) -> u32 {
-    match arch == |tp|::ARCH_X86_64 {
+    transition arch == |tp|::ARCH_X86_64 {
         true -> 8u32,
         _ -> 0u32
     }
@@ -155,14 +155,15 @@ machine clear_seen_flags(
     index: u64
 )
     requires count <= seen.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             seen[index] = false;
             clear_seen_flags(seen, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine within(
@@ -196,12 +197,14 @@ machine valid_rows(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match {
             index == rows.length -> true,
             !valid_placement(rows[index], count) -> false,
             _ -> placements(rows, count, index + 1)
-        }
+        };
+        outcome
     }
 
     machine materializations(
@@ -211,14 +214,16 @@ machine valid_rows(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match {
             index == rows.length -> true,
             rows[index].parameter >= count -> false,
             rows[index].place_kind == |pi|::NATIVE_PLACE_PARAM -> materializations(rows, length, count, index + 1),
             rows[index].place_kind != |pi|::NATIVE_PLACE_FIELD || !within(rows[index].field_path, length) -> false,
             _ -> materializations(rows, length, count, index + 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -235,13 +240,15 @@ machine same_clobbers(
     index: u64
 ) -> bool8
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match {
         left_slice.length != bytes.length -> false,
         index == left_slice.length -> true,
         !|cc|::reg_eq(left_slice[index], bytes[index]) -> false,
         _ -> same_clobbers(left_slice, bytes, index + 1)
-    }
+    };
+    outcome
 }
 
 machine same_callbacks(
@@ -251,8 +258,9 @@ machine same_callbacks(
     index: u64
 ) -> bool8
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match {
         left_slice.length != bytes.length -> false,
         index == left_slice.length -> true,
         left_slice[index].binder != bytes[index].binder || left_slice[index].place_kind != bytes[index].place_kind || left_slice[index].parameter != bytes[index].parameter ->
@@ -260,7 +268,8 @@ machine same_callbacks(
         left_slice[index].place_kind == |pi|::NATIVE_PLACE_FIELD && (left_slice[index].layout != bytes[index].layout || !same_path(left_slice[index].field_path, bytes[index].field_path, fields)) ->
             false,
         _ -> same_callbacks(left_slice, bytes, fields, index + 1)
-    }
+    };
+    outcome
 
     machine same_path(
         left: |pi|::SliceRange,
@@ -279,7 +288,8 @@ machine same_callbacks(
         index: u64
     ) -> bool8
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
+        terminates by left_slice.length - index
+    {
         transition {
             left_slice.length != bytes.length -> false,
             index == left_slice.length -> true,
@@ -317,13 +327,15 @@ machine same_parameters(
     index: u64
 ) -> bool8
     requires index <= ordinals.length
-    terminates by ordinals.length - index {
-    transition {
+    terminates by ordinals.length - index
+{
+    let outcome: bool8 = match {
         index == ordinals.length -> true,
         index >= left_slice.length || (ordinals[index] as u64) >= bytes.length -> false,
         !same_transport(left_slice[index], bytes[ordinals[index] as u64], left, right) -> false,
         _ -> same_parameters(left_slice, bytes, left, right, ordinals, index + 1)
-    }
+    };
+    outcome
 }
 
 // Check the complete mapping before publishing any parameters. Only this
@@ -360,7 +372,7 @@ public machine plan_callable_entry(
             validate(ordinals, codecs, seen, 0)
         }
     };
-    transition error == ENTRY_REQ_OK && ordinals.length <= codecs.length && ordinals.length <= output.length {
+    let outcome: CallableContext = match error == ENTRY_REQ_OK && ordinals.length <= codecs.length && ordinals.length <= output.length {
         false -> CallableContext {
                 internal: internal,
                 inbound: inbound,
@@ -386,7 +398,8 @@ public machine plan_callable_entry(
                 is_identity_transport: same
             }
         }
-    }
+    };
+    outcome
 
     machine validate(
         ordinals: @[u32],
@@ -395,8 +408,9 @@ public machine plan_callable_entry(
         index: u64
     ) -> u8
         requires index <= ordinals.length
-        terminates by ordinals.length - index {
-        transition {
+        terminates by ordinals.length - index
+    {
+        let outcome: u8 = match {
             index == ordinals.length -> ENTRY_REQ_OK,
             (ordinals[index] as u64) >= ordinals.length -> ENTRY_REQ_ERR_NOT_PERMUTATION,
             (ordinals[index] as u64) >= seen.length -> ENTRY_REQ_ERR_OVERFLOW,
@@ -407,7 +421,8 @@ public machine plan_callable_entry(
                 seen[ordinals[index] as u64] = true;
                 validate(ordinals, codecs, seen, index + 1)
             }
-        }
+        };
+        outcome
     }
 
     machine publish(
@@ -417,8 +432,9 @@ public machine plan_callable_entry(
         index: u64
     )
         requires index <= ordinals.length && ordinals.length <= codecs.length && ordinals.length <= output.length
-        terminates by ordinals.length - index {
-        transition index < ordinals.length {
+        terminates by ordinals.length - index
+    {
+        match index < ordinals.length {
             false -> {},
             true -> {
                 output[index] = NativeEntryParameter {
@@ -427,7 +443,7 @@ public machine plan_callable_entry(
                 };
                 publish(ordinals, codecs, output, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -437,15 +453,17 @@ machine bytes_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    match index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         _ ->
             match left_slice[index] == bytes[index] {
                 true -> bytes_eq_loop(left_slice, bytes, index + 1u64),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine check_unique_body_fixup_loop(
@@ -455,8 +473,9 @@ machine check_unique_body_fixup_loop(
     seen: bool8
 ) -> bool8
     requires index <= fixups.length
-    terminates by fixups.length - index {
-    match index < fixups.length {
+    terminates by fixups.length - index
+{
+    let outcome: bool8 = match index < fixups.length {
         false -> seen,
         _ ->
             match fixups[index].destination > DEST_BODY {
@@ -471,7 +490,8 @@ machine check_unique_body_fixup_loop(
                         _ -> check_unique_body_fixup_loop(fixups, expected_field, index + 1u64, seen)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `physical_stack_switch::StackSwitch::validate_bridge`.
@@ -482,7 +502,7 @@ public machine validate_stack_switch_bridge(
     bridge: NativeEntryBridgeCodeSummary,
     bridge_bytes: @[u8]
 ) -> u8 {
-    match sw_bytes.length < bridge_bytes.length {
+    let outcome: u8 = match sw_bytes.length < bridge_bytes.length {
         true -> SWITCH_ERR_BRIDGE_TOO_LONG,
         _ -> {
             let offset: u64 = sw_bytes.length - bridge_bytes.length;
@@ -513,5 +533,6 @@ public machine validate_stack_switch_bridge(
                 }
             }
         }
-    }
+    };
+    outcome
 }

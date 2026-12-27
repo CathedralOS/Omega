@@ -1,10 +1,13 @@
 machine bad(s: @[u32], i: u64, flag: bool8) -> u64 requires i <= s.length terminates by s.length - i {
     transition i < s.length {
         false -> i,
-        true -> {
+        true -> bad_advance(s, i, flag)
+    }
+
+    machine bad_advance(s: @[u32], i: u64, flag: bool8) -> u64 requires i <= s.length terminates by s.length - i
+        requires i < s.length {
             let next: u64 = match flag { true -> i + 1u64, false -> i };
             bad(s, next, flag)
         }
-    }
 }
 machine main() -> u8 { let a: [u32; 2] = [1u32, 2u32]; let _r: u64 = bad(@a[0..2], 0u64, false); 42 }

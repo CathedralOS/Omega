@@ -59,10 +59,10 @@ machine main()
     crashes? Trap {
     let observed: u64 = OBSERVED_SIZE;
     let slack: u64 = observed - 5u64;
-    transition observed == ExpectedExtent::expected() + 1u64 && slack == ExpectedExtent::expected() - 4u64 {
+    match observed == ExpectedExtent::expected() + 1u64 && slack == ExpectedExtent::expected() - 4u64 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

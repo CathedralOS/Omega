@@ -89,7 +89,7 @@ machine local_state_table_create_s2(
 ) -> LocalStateTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: LocalStateTableCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move kb_value);
             |dyn|::release::<u64>(move kb_mask);
@@ -109,7 +109,8 @@ machine local_state_table_create_s2(
                     kb_width: move kb_width
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine local_state_table_create_s1(
@@ -118,7 +119,7 @@ machine local_state_table_create_s1(
 ) -> LocalStateTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: LocalStateTableCreateOutcome = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|cverdict|::Interval>(move ranges);
             |dyn|::release::<bool8>(move initialized);
@@ -134,14 +135,15 @@ machine local_state_table_create_s1(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as kb_value } -> local_state_table_create_s2(move initialized, move ranges, move kb_mask, move kb_value)
             }
-    }
+    };
+    outcome
 }
 
 public machine local_state_table_create(
 ) -> LocalStateTableCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: LocalStateTableCreateOutcome = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> LocalStateTableCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as initialized } ->
             match |dyn|::allocate::<|cverdict|::Interval>(0u64) {
@@ -151,7 +153,8 @@ public machine local_state_table_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as ranges } -> local_state_table_create_s1(move initialized, move ranges)
             }
-    }
+    };
+    outcome
 }
 
 public machine local_state_table_release(
@@ -333,7 +336,7 @@ machine WsBundleA_create_s4(
 ) -> WsBundleACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleACreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move succ_cursor);
             |dyn|::release::<u64>(move incoming_edges);
@@ -359,7 +362,8 @@ machine WsBundleA_create_s4(
                     pred_cursor: move pred_cursor
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleA_create_s3(
@@ -372,7 +376,7 @@ machine WsBundleA_create_s3(
 ) -> WsBundleACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleACreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move pred_sources);
             |dyn|::release::<u64>(move pred_offsets);
@@ -406,7 +410,8 @@ machine WsBundleA_create_s3(
                         move succ_cursor
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleA_create_s2(
@@ -417,7 +422,7 @@ machine WsBundleA_create_s2(
 ) -> WsBundleACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleACreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move succ_targets);
             |dyn|::release::<u64>(move succ_offsets);
@@ -438,7 +443,8 @@ machine WsBundleA_create_s2(
                 |dyn|::CreateOutcome::Ok { buffer as pred_sources } ->
                     WsBundleA_create_s3(move contracts, move cfg_edges, move succ_offsets, move succ_targets, move pred_offsets, move pred_sources)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleA_create_s1(
@@ -447,7 +453,7 @@ machine WsBundleA_create_s1(
 ) -> WsBundleACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleACreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|s6_cf|::EdgeRow>(move cfg_edges);
             |dyn|::release::<CrashContract>(move contracts);
@@ -463,14 +469,15 @@ machine WsBundleA_create_s1(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as succ_targets } -> WsBundleA_create_s2(move contracts, move cfg_edges, move succ_offsets, move succ_targets)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleA_create(
 ) -> WsBundleACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<CrashContract>(0u64) {
+    let outcome: WsBundleACreate = match |dyn|::allocate::<CrashContract>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as contracts } ->
             match |dyn|::allocate::<|s6_cf|::EdgeRow>(0u64) {
@@ -480,7 +487,8 @@ machine WsBundleA_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as cfg_edges } -> WsBundleA_create_s1(move contracts, move cfg_edges)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleA_release(
@@ -538,7 +546,7 @@ machine WsBundleB_create_s4(
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleBCreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dominance|::release(move dominators);
             |dyn|::release::<u8>(move out_cyclic);
@@ -564,7 +572,8 @@ machine WsBundleB_create_s4(
                     block_checked: move block_checked
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleB_create_s3(
@@ -577,7 +586,7 @@ machine WsBundleB_create_s3(
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u8>(0u64) {
+    let outcome: WsBundleBCreate = match |dyn|::allocate::<u8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move pending);
             |dyn|::release::<u64>(move component_buf);
@@ -611,7 +620,8 @@ machine WsBundleB_create_s3(
                         move dominators
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleB_create_s2(
@@ -622,7 +632,7 @@ machine WsBundleB_create_s2(
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleBCreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u8>(move assigned);
             |dyn|::release::<u64>(move ordered);
@@ -643,7 +653,8 @@ machine WsBundleB_create_s2(
                 |dyn|::CreateOutcome::Ok { buffer as pending } ->
                     WsBundleB_create_s3(move visited, move dfs_stack, move ordered, move assigned, move component_buf, move pending)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleB_create_s1(
@@ -652,7 +663,7 @@ machine WsBundleB_create_s1(
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleBCreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|s6_cf|::DfsFrame>(move dfs_stack);
             |dyn|::release::<u8>(move visited);
@@ -668,14 +679,15 @@ machine WsBundleB_create_s1(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as assigned } -> WsBundleB_create_s2(move visited, move dfs_stack, move ordered, move assigned)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleB_create(
 ) -> WsBundleBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u8>(0u64) {
+    let outcome: WsBundleBCreate = match |dyn|::allocate::<u8>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as visited } ->
             match |dyn|::allocate::<|s6_cf|::DfsFrame>(0u64) {
@@ -685,7 +697,8 @@ machine WsBundleB_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as dfs_stack } -> WsBundleB_create_s1(move visited, move dfs_stack)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleB_release(
@@ -743,7 +756,7 @@ machine WsBundleC_create_s4(
 ) -> WsBundleCCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleCCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move exit_kb_value);
             |dyn|::release::<u64>(move exit_kb_mask);
@@ -769,7 +782,8 @@ machine WsBundleC_create_s4(
                     exit_kb_width: move exit_kb_width
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleC_create_s3(
@@ -782,7 +796,7 @@ machine WsBundleC_create_s3(
 ) -> WsBundleCCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleCCreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|cverdict|::Interval>(move exit_ranges);
             |dyn|::release::<bool8>(move exit_init);
@@ -816,7 +830,8 @@ machine WsBundleC_create_s3(
                         move exit_kb_value
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleC_create_s2(
@@ -827,7 +842,7 @@ machine WsBundleC_create_s2(
 ) -> WsBundleCCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleCCreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|branch_bounds|::Branch>(move branches);
             |dyn|::release::<u32>(move known_taken);
@@ -848,7 +863,8 @@ machine WsBundleC_create_s2(
                 |dyn|::CreateOutcome::Ok { buffer as exit_ranges } ->
                     WsBundleC_create_s3(move normal_entry, move normal_exit, move known_taken, move branches, move exit_init, move exit_ranges)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleC_create_s1(
@@ -857,7 +873,7 @@ machine WsBundleC_create_s1(
 ) -> WsBundleCCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleCCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move normal_exit);
             |dyn|::release::<bool8>(move normal_entry);
@@ -873,14 +889,15 @@ machine WsBundleC_create_s1(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as branches } -> WsBundleC_create_s2(move normal_entry, move normal_exit, move known_taken, move branches)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleC_create(
 ) -> WsBundleCCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleCCreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleCCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as normal_entry } ->
             match |dyn|::allocate::<bool8>(0u64) {
@@ -890,7 +907,8 @@ machine WsBundleC_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as normal_exit } -> WsBundleC_create_s1(move normal_entry, move normal_exit)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleC_release(
@@ -948,7 +966,7 @@ machine WsBundleD_create_s4(
 ) -> WsBundleDCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleDCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move val_ctor_origin);
             |dyn|::release::<u32>(move val_origin_local);
@@ -974,7 +992,8 @@ machine WsBundleD_create_s4(
                     val_opaque_owner: move val_opaque_owner
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleD_create_s3(
@@ -987,7 +1006,7 @@ machine WsBundleD_create_s3(
 ) -> WsBundleDCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleDCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move val_kb_width);
             |dyn|::release::<u64>(move val_kb_value);
@@ -1021,7 +1040,8 @@ machine WsBundleD_create_s3(
                         move val_ctor_origin
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleD_create_s2(
@@ -1032,7 +1052,7 @@ machine WsBundleD_create_s2(
 ) -> WsBundleDCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleDCreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move val_kb_mask);
             |dyn|::release::<u32>(move val_def_block);
@@ -1053,7 +1073,8 @@ machine WsBundleD_create_s2(
                 |dyn|::CreateOutcome::Ok { buffer as val_kb_width } ->
                     WsBundleD_create_s3(move val_retired_in, move val_moved_block, move val_def_block, move val_kb_mask, move val_kb_value, move val_kb_width)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleD_create_s1(
@@ -1062,7 +1083,7 @@ machine WsBundleD_create_s1(
 ) -> WsBundleDCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleDCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move val_moved_block);
             |dyn|::release::<u32>(move val_retired_in);
@@ -1079,14 +1100,15 @@ machine WsBundleD_create_s1(
                 |dyn|::CreateOutcome::Ok { buffer as val_kb_mask } ->
                     WsBundleD_create_s2(move val_retired_in, move val_moved_block, move val_def_block, move val_kb_mask)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleD_create(
 ) -> WsBundleDCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleDCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleDCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as val_retired_in } ->
             match |dyn|::allocate::<u32>(0u64) {
@@ -1096,7 +1118,8 @@ machine WsBundleD_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as val_moved_block } -> WsBundleD_create_s1(move val_retired_in, move val_moved_block)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleD_release(
@@ -1154,7 +1177,7 @@ machine WsBundleE_create_s4(
 ) -> WsBundleECreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleECreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<ActiveLoan>(move loans);
             |dyn|::release::<u64>(move collection_length_max);
@@ -1180,7 +1203,8 @@ machine WsBundleE_create_s4(
                     local_loan_head: move local_loan_head
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleE_create_s3(
@@ -1193,7 +1217,7 @@ machine WsBundleE_create_s3(
 ) -> WsBundleECreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u64>(0u64) {
+    let outcome: WsBundleECreate = match |dyn|::allocate::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move collection_length_min);
             |dyn|::release::<bool8>(move collection_length_known);
@@ -1227,7 +1251,8 @@ machine WsBundleE_create_s3(
                         move loans
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleE_create_s2(
@@ -1238,7 +1263,7 @@ machine WsBundleE_create_s2(
 ) -> WsBundleECreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleECreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move val_origin_field_offset);
             |dyn|::release::<bool8>(move val_origin_has_field);
@@ -1266,7 +1291,8 @@ machine WsBundleE_create_s2(
                         move collection_length_min
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleE_create_s1(
@@ -1275,7 +1301,7 @@ machine WsBundleE_create_s1(
 ) -> WsBundleECreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleECreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<bool8>(move val_projection_writable);
             |dyn|::release::<bool8>(move val_write_only);
@@ -1292,14 +1318,15 @@ machine WsBundleE_create_s1(
                 |dyn|::CreateOutcome::Ok { buffer as val_origin_field_offset } ->
                     WsBundleE_create_s2(move val_write_only, move val_projection_writable, move val_origin_has_field, move val_origin_field_offset)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleE_create(
 ) -> WsBundleECreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleECreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleECreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as val_write_only } ->
             match |dyn|::allocate::<bool8>(0u64) {
@@ -1309,7 +1336,8 @@ machine WsBundleE_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as val_projection_writable } -> WsBundleE_create_s1(move val_write_only, move val_projection_writable)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleE_release(
@@ -1370,7 +1398,7 @@ machine WsBundleF_create_s4(
 ) -> WsBundleFCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<|prd|::ProofReadEdge>(0u64) {
+    let outcome: WsBundleFCreate = match |dyn|::allocate::<|prd|::ProofReadEdge>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move proof_read_seen);
             |dyn|::release::<u32>(move fact_dag_trail);
@@ -1447,7 +1475,8 @@ machine WsBundleF_create_s4(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleF_create_s3(
@@ -1460,7 +1489,7 @@ machine WsBundleF_create_s3(
 ) -> WsBundleFCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleFCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move fact_dag_active);
             |dyn|::release::<|probe|::DirectProbeSlotU64U32>(move fact_dag_probe);
@@ -1494,7 +1523,8 @@ machine WsBundleF_create_s3(
                         move proof_read_seen
                     )
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleF_create_s2(
@@ -1505,7 +1535,7 @@ machine WsBundleF_create_s2(
 ) -> WsBundleFCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<|probe|::DirectProbeSlotU64U32>(0u64) {
+    let outcome: WsBundleFCreate = match |dyn|::allocate::<|probe|::DirectProbeSlotU64U32>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|fact_dag|::FactNode>(move fact_dag_nodes);
             |dyn|::release::<bool8>(move value_dirty);
@@ -1526,7 +1556,8 @@ machine WsBundleF_create_s2(
                 |dyn|::CreateOutcome::Ok { buffer as fact_dag_active } ->
                     WsBundleF_create_s3(move first_use, move touched_values, move value_dirty, move fact_dag_nodes, move fact_dag_probe, move fact_dag_active)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleF_create_s1(
@@ -1535,7 +1566,7 @@ machine WsBundleF_create_s1(
 ) -> WsBundleFCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<bool8>(0u64) {
+    let outcome: WsBundleFCreate = match |dyn|::allocate::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move touched_values);
             |dyn|::release::<u32>(move first_use);
@@ -1552,14 +1583,15 @@ machine WsBundleF_create_s1(
                 |dyn|::CreateOutcome::Ok { buffer as fact_dag_nodes } ->
                     WsBundleF_create_s2(move first_use, move touched_values, move value_dirty, move fact_dag_nodes)
             }
-    }
+    };
+    outcome
 }
 
 machine WsBundleF_create(
 ) -> WsBundleFCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate::<u32>(0u64) {
+    let outcome: WsBundleFCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> WsBundleFCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as first_use } ->
             match |dyn|::allocate::<u32>(0u64) {
@@ -1569,7 +1601,8 @@ machine WsBundleF_create(
                 },
                 |dyn|::CreateOutcome::Ok { buffer as touched_values } -> WsBundleF_create_s1(move first_use, move touched_values)
             }
-    }
+    };
+    outcome
 }
 
 public machine contracts_slice(
@@ -1595,7 +1628,7 @@ public machine contracts_at(
     slot: u64
 ) -> CrashContract {
     let s: @[CrashContract] = |dyn|::as_slice::<CrashContract>(@workspace.contracts);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> CrashContract { .. }
     }
@@ -1612,7 +1645,7 @@ public machine set_contracts(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine cfg_edges_slice(
@@ -1638,7 +1671,7 @@ public machine cfg_edges_at(
     slot: u64
 ) -> |s6_cf|::EdgeRow {
     let s: @[|s6_cf|::EdgeRow] = |dyn|::as_slice::<|s6_cf|::EdgeRow>(@workspace.cfg_edges);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |s6_cf|::EdgeRow { .. }
     }
@@ -1655,7 +1688,7 @@ public machine set_cfg_edges(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine succ_offsets_slice(
@@ -1681,7 +1714,7 @@ public machine succ_offsets_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_offsets);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1698,7 +1731,7 @@ public machine set_succ_offsets(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine succ_targets_slice(
@@ -1724,7 +1757,7 @@ public machine succ_targets_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_targets);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1741,7 +1774,7 @@ public machine set_succ_targets(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine pred_offsets_slice(
@@ -1767,7 +1800,7 @@ public machine pred_offsets_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_offsets);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1784,7 +1817,7 @@ public machine set_pred_offsets(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine pred_sources_slice(
@@ -1810,7 +1843,7 @@ public machine pred_sources_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_sources);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1827,7 +1860,7 @@ public machine set_pred_sources(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine incoming_edges_slice(
@@ -1853,7 +1886,7 @@ public machine incoming_edges_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.incoming_edges);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1870,7 +1903,7 @@ public machine set_incoming_edges(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine succ_cursor_slice(
@@ -1896,7 +1929,7 @@ public machine succ_cursor_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.succ_cursor);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1913,7 +1946,7 @@ public machine set_succ_cursor(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine pred_cursor_slice(
@@ -1939,7 +1972,7 @@ public machine pred_cursor_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pred_cursor);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -1956,7 +1989,7 @@ public machine set_pred_cursor(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine visited_slice(
@@ -1982,7 +2015,7 @@ public machine visited_at(
     slot: u64
 ) -> u8 {
     let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.visited);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u8
     }
@@ -1999,7 +2032,7 @@ public machine set_visited(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine dfs_stack_slice(
@@ -2025,7 +2058,7 @@ public machine dfs_stack_at(
     slot: u64
 ) -> |s6_cf|::DfsFrame {
     let s: @[|s6_cf|::DfsFrame] = |dyn|::as_slice::<|s6_cf|::DfsFrame>(@workspace.dfs_stack);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |s6_cf|::DfsFrame { .. }
     }
@@ -2042,7 +2075,7 @@ public machine set_dfs_stack(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine ordered_slice(
@@ -2068,7 +2101,7 @@ public machine ordered_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.ordered);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -2085,7 +2118,7 @@ public machine set_ordered(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine assigned_slice(
@@ -2111,7 +2144,7 @@ public machine assigned_at(
     slot: u64
 ) -> u8 {
     let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.assigned);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u8
     }
@@ -2128,7 +2161,7 @@ public machine set_assigned(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine component_buf_slice(
@@ -2154,7 +2187,7 @@ public machine component_buf_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.component_buf);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -2171,7 +2204,7 @@ public machine set_component_buf(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine pending_slice(
@@ -2197,7 +2230,7 @@ public machine pending_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.pending);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -2214,7 +2247,7 @@ public machine set_pending(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine out_cyclic_slice(
@@ -2240,7 +2273,7 @@ public machine out_cyclic_at(
     slot: u64
 ) -> u8 {
     let s: @[u8] = |dyn|::as_slice::<u8>(@workspace.out_cyclic);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u8
     }
@@ -2257,7 +2290,7 @@ public machine set_out_cyclic(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 // Block checking mutates loans and values in the workspace. Borrow the
@@ -2327,7 +2360,7 @@ public machine block_checked_at(
     slot: u64
 ) -> bool8 {
     let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.block_checked);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> false
     }
@@ -2344,7 +2377,7 @@ public machine set_block_checked(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine normal_entry_slice(
@@ -2370,7 +2403,7 @@ public machine normal_entry_at(
     slot: u64
 ) -> bool8 {
     let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.normal_entry);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> false
     }
@@ -2387,7 +2420,7 @@ public machine set_normal_entry(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine normal_exit_slice(
@@ -2413,7 +2446,7 @@ public machine normal_exit_at(
     slot: u64
 ) -> bool8 {
     let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.normal_exit);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> false
     }
@@ -2430,7 +2463,7 @@ public machine set_normal_exit(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine known_taken_slice(
@@ -2456,7 +2489,7 @@ public machine known_taken_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.known_taken);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -2473,7 +2506,7 @@ public machine set_known_taken(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine branches_slice(
@@ -2499,7 +2532,7 @@ public machine branches_at(
     slot: u64
 ) -> |branch_bounds|::Branch {
     let s: @[|branch_bounds|::Branch] = |dyn|::as_slice::<|branch_bounds|::Branch>(@workspace.branches);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |branch_bounds|::Branch { .. }
     }
@@ -2516,7 +2549,7 @@ public machine set_branches(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine exit_init_slice(
@@ -2542,7 +2575,7 @@ public machine exit_init_at(
     slot: u64
 ) -> bool8 {
     let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.exit_init);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> false
     }
@@ -2559,7 +2592,7 @@ public machine set_exit_init(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine exit_ranges_slice(
@@ -2585,7 +2618,7 @@ public machine exit_ranges_at(
     slot: u64
 ) -> |cverdict|::Interval {
     let s: @[|cverdict|::Interval] = |dyn|::as_slice::<|cverdict|::Interval>(@workspace.exit_ranges);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |cverdict|::Interval { .. }
     }
@@ -2602,7 +2635,7 @@ public machine set_exit_ranges(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine exit_kb_mask_slice(
@@ -2628,7 +2661,7 @@ public machine exit_kb_mask_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.exit_kb_mask);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -2645,7 +2678,7 @@ public machine set_exit_kb_mask(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine exit_kb_value_slice(
@@ -2671,7 +2704,7 @@ public machine exit_kb_value_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.exit_kb_value);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -2688,7 +2721,7 @@ public machine set_exit_kb_value(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine exit_kb_width_slice(
@@ -2714,7 +2747,7 @@ public machine exit_kb_width_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.exit_kb_width);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -2731,7 +2764,7 @@ public machine set_exit_kb_width(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine val_retired_in_slice(
@@ -2997,7 +3030,7 @@ public machine set_collection_length_known(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine collection_length_min_slice(
@@ -3023,7 +3056,7 @@ public machine collection_length_min_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_min);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -3040,7 +3073,7 @@ public machine set_collection_length_min(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine collection_length_max_slice(
@@ -3066,7 +3099,7 @@ public machine collection_length_max_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@workspace.collection_length_max);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -3083,7 +3116,7 @@ public machine set_collection_length_max(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine loans_slice(
@@ -3109,7 +3142,7 @@ public machine loans_at(
     slot: u64
 ) -> ActiveLoan {
     let s: @[ActiveLoan] = |dyn|::as_slice::<ActiveLoan>(@workspace.loans);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> ActiveLoan { .. }
     }
@@ -3126,7 +3159,7 @@ public machine set_loans(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine local_loan_head_slice(
@@ -3152,7 +3185,7 @@ public machine local_loan_head_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.local_loan_head);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -3169,7 +3202,7 @@ public machine set_local_loan_head(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine first_use_slice(
@@ -3213,7 +3246,7 @@ public machine touched_values_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.touched_values);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -3230,7 +3263,7 @@ public machine set_touched_values(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine value_dirty_slice(
@@ -3256,7 +3289,7 @@ public machine value_dirty_at(
     slot: u64
 ) -> bool8 {
     let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.value_dirty);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> false
     }
@@ -3273,7 +3306,7 @@ public machine set_value_dirty(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine fact_dag_nodes_slice(
@@ -3299,7 +3332,7 @@ public machine fact_dag_nodes_at(
     slot: u64
 ) -> |fact_dag|::FactNode {
     let s: @[|fact_dag|::FactNode] = |dyn|::as_slice::<|fact_dag|::FactNode>(@workspace.fact_dag_nodes);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |fact_dag|::FactNode { .. }
     }
@@ -3316,7 +3349,7 @@ public machine set_fact_dag_nodes(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine fact_dag_probe_slice(
@@ -3342,7 +3375,7 @@ public machine fact_dag_probe_at(
     slot: u64
 ) -> |probe|::DirectProbeSlotU64U32 {
     let s: @[|probe|::DirectProbeSlotU64U32] = |dyn|::as_slice::<|probe|::DirectProbeSlotU64U32>(@workspace.fact_dag_probe);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |probe|::DirectProbeSlotU64U32 { .. }
     }
@@ -3359,7 +3392,7 @@ public machine set_fact_dag_probe(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine fact_dag_active_slice(
@@ -3385,7 +3418,7 @@ public machine fact_dag_active_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.fact_dag_active);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -3402,7 +3435,7 @@ public machine set_fact_dag_active(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine fact_dag_trail_slice(
@@ -3428,7 +3461,7 @@ public machine fact_dag_trail_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.fact_dag_trail);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -3445,7 +3478,7 @@ public machine set_fact_dag_trail(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine proof_read_seen_slice(
@@ -3471,7 +3504,7 @@ public machine proof_read_seen_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@workspace.proof_read_seen);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -3488,7 +3521,7 @@ public machine set_proof_read_seen(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine proof_read_edges_slice(
@@ -3514,7 +3547,7 @@ public machine proof_read_edges_at(
     slot: u64
 ) -> |prd|::ProofReadEdge {
     let s: @[|prd|::ProofReadEdge] = |dyn|::as_slice::<|prd|::ProofReadEdge>(@workspace.proof_read_edges);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> |prd|::ProofReadEdge { .. }
     }
@@ -3531,7 +3564,7 @@ public machine set_proof_read_edges(
             s[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine established_embeds_slice(
@@ -3557,7 +3590,7 @@ public machine established_embeds_at(
     slot: u64
 ) -> EstablishedEmbed {
     let s: @[EstablishedEmbed] = |dyn|::as_slice::<EstablishedEmbed>(@workspace.established_embeds);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> EstablishedEmbed { .. }
     }
@@ -3574,7 +3607,7 @@ public machine append_established_embed(
         false -> {
             workspace.proof_storage_failed = true;
         }
-    }
+    };
 }
 
 public machine val_retired_extra_slice(
@@ -3592,7 +3625,7 @@ public machine record_val_retirement(
 )
     reaches |vm|::OsPageMemory
 {
-    transition block_local >= MAX_MACHINE_BLOCKS || block_local >= 4294967294u64 || !inst_slot_in_window(workspace, slot) {
+    match block_local >= MAX_MACHINE_BLOCKS || block_local >= 4294967294u64 || !inst_slot_in_window(workspace, slot) {
         true -> {
             workspace.proof_storage_failed = true;
         },
@@ -3601,7 +3634,7 @@ public machine record_val_retirement(
             let existing: u32 = val_retired_in_at(workspace, slot);
             mark_val_dirty(workspace, slot);
             workspace.val_retired_dirty = true;
-            transition {
+            match {
                 existing == 0u32 -> set_val_retired_in(workspace, slot, tag),
                 existing == tag -> {},
                 existing == VAL_RETIRED_MULTI -> {
@@ -3643,7 +3676,7 @@ public machine record_val_retirement(
                 }
             }
         }
-    }
+    };
 
     machine has_retired_pair(
         rows: @[RetiredValueBlock],
@@ -3654,7 +3687,7 @@ public machine record_val_retirement(
         requires index <= rows.length
         terminates by rows.length - index
     {
-        transition index == rows.length {
+        let outcome: bool8 = match index == rows.length {
             true -> false,
             false -> {
                 let row: RetiredValueBlock = rows[index];
@@ -3663,7 +3696,8 @@ public machine record_val_retirement(
                     false -> has_retired_pair(rows, slot, block_local, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3694,7 +3728,7 @@ public machine append_partial_move(
         false -> {
             workspace.proof_storage_failed = true;
         }
-    }
+    };
 }
 
 public machine has_partial_move(
@@ -3784,7 +3818,7 @@ public machine mark_partial_moves_all_affine_moved(
         requires entry_index <= rows.length
         terminates by rows.length - entry_index
     {
-        transition entry_index == rows.length {
+        match entry_index == rows.length {
             true -> {},
             false -> {
                 match rows[entry_index].root_local == root_local {
@@ -3805,7 +3839,7 @@ public machine mark_partial_moves_all_affine_moved(
                 };
                 mark_entries(rows, root_local, entry_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -3825,7 +3859,7 @@ public machine partial_moves_all_affine_moved(
         requires entry_index <= rows.length
         terminates by rows.length - entry_index
     {
-        transition entry_index == rows.length {
+        let outcome: bool8 = match entry_index == rows.length {
             true -> found_matching,
             false ->
                 match rows[entry_index].root_local == root_local {
@@ -3836,7 +3870,8 @@ public machine partial_moves_all_affine_moved(
                             true -> scan_entries(rows, root_local, entry_index + 1u64, true)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3859,11 +3894,11 @@ public machine clear_partial_moves_for_local(
         ensures result <= rows.length
         terminates by rows.length - read_index
     {
-        transition read_index == rows.length {
+        let outcome: u64 = match read_index == rows.length {
             true -> write_index,
             false -> {
                 let row: PartialFieldMove = rows[read_index];
-                transition row.root_local == root_local {
+                match row.root_local == root_local {
                     true -> compact(rows, root_local, read_index + 1u64, write_index),
                     false -> {
                         rows[write_index] = row;
@@ -3871,7 +3906,8 @@ public machine clear_partial_moves_for_local(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3883,7 +3919,7 @@ public machine reserve_call_facts(
     reaches |vm|::OsPageMemory
 {
     let needed: u64 = (workspace.fact_dag_state.node_count as u64) + 3u64;
-    transition {
+    let outcome: bool8 = match {
         workspace.proof_storage_failed || needed > 4294967295u64 -> false,
         needed <= workspace.fact_dag_state.active_header.active_len -> true,
         _ -> {
@@ -3901,7 +3937,8 @@ public machine reserve_call_facts(
                 workspace.fact_dag_active.length
             )
         }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_s4(
@@ -3916,7 +3953,7 @@ machine workspace_create_s4(
 ) -> WorkspaceCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition WsBundleF_create() {
+    let outcome: WorkspaceCreateOutcome = match WsBundleF_create() {
         WsBundleFCreate::Failed -> {
             WsBundleE_release(move part_e);
             WsBundleD_release(move part_d);
@@ -4082,7 +4119,8 @@ machine workspace_create_s4(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_s3(
@@ -4095,7 +4133,7 @@ machine workspace_create_s3(
 ) -> WorkspaceCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition WsBundleD_create() {
+    let outcome: WorkspaceCreateOutcome = match WsBundleD_create() {
         WsBundleDCreate::Failed -> {
             WsBundleC_release(move part_c);
             WsBundleB_release(move part_b);
@@ -4120,7 +4158,8 @@ machine workspace_create_s3(
                 WsBundleECreate::Ok { part as part_e } ->
                     workspace_create_s4(move calls, move pending_fields, move history, move part_a, move part_b, move part_c, move part_d, move part_e)
             }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_s2(
@@ -4131,7 +4170,7 @@ machine workspace_create_s2(
 ) -> WorkspaceCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition WsBundleB_create() {
+    let outcome: WorkspaceCreateOutcome = match WsBundleB_create() {
         WsBundleBCreate::Failed -> {
             WsBundleA_release(move part_a);
             |projection_bounds|::history_release(move history);
@@ -4152,7 +4191,8 @@ machine workspace_create_s2(
                 WsBundleCCreate::Ok { part as part_c } ->
                     workspace_create_s3(move calls, move pending_fields, move history, move part_a, move part_b, move part_c)
             }
-    }
+    };
+    outcome
 }
 
 machine workspace_create_s1(
@@ -4161,7 +4201,7 @@ machine workspace_create_s1(
 ) -> WorkspaceCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |projection_bounds|::history_create() {
+    let outcome: WorkspaceCreateOutcome = match |projection_bounds|::history_create() {
         |projection_bounds|::HistoryCreateOutcome::Failed -> {
             |field_restoration|::pending_release(move pending_fields);
             |call_progress|::call_graph_release(move calls);
@@ -4177,14 +4217,15 @@ machine workspace_create_s1(
                 },
                 WsBundleACreate::Ok { part as part_a } -> workspace_create_s2(move calls, move pending_fields, move history, move part_a)
             }
-    }
+    };
+    outcome
 }
 
 public machine workspace_create(
 ) -> WorkspaceCreateOutcome
     reaches |vm|::OsPageMemory
 {
-    transition |call_progress|::call_graph_create() {
+    let outcome: WorkspaceCreateOutcome = match |call_progress|::call_graph_create() {
         |call_progress|::CallGraphCreateOutcome::Failed -> WorkspaceCreateOutcome::Failed,
         |call_progress|::CallGraphCreateOutcome::Ok { graph as calls } ->
             match |field_restoration|::pending_create() {
@@ -4194,7 +4235,8 @@ public machine workspace_create(
                 },
                 |field_restoration|::PendingCreateOutcome::Ok { pending as pending_fields } -> workspace_create_s1(move calls, move pending_fields)
             }
-    }
+    };
+    outcome
 }
 
 public machine workspace_release(
@@ -4441,7 +4483,7 @@ machine mark_val_dirty(
     workspace: @mutable MachineCheckWorkspace,
     value_slot: u64
 ) {
-    transition value_slot >= workspace.inst_base {
+    match value_slot >= workspace.inst_base {
         false -> {
             workspace.touched_count = 18446744073709551615u64;
         },
@@ -4463,7 +4505,7 @@ machine mark_val_dirty(
                 }
             };
         }
-    }
+    };
 }
 
 // The per-local chains are valid only within one block. Clear touched
@@ -4484,7 +4526,7 @@ machine clear_active_loans(
     )
         terminates by count
     {
-        transition count == 0 {
+        match count == 0 {
             true -> {},
             false -> {
                 let target: u64 = loans_at(workspace, count - 1).target as u64;
@@ -4500,7 +4542,7 @@ machine clear_active_loans(
                 };
                 clear(workspace, count - 1)
             }
-        }
+        };
     }
 }
 
@@ -4541,7 +4583,7 @@ machine reset_machine_workspace(
     let dirty_end: u64 = workspace.block_dirty_end;
     let count: u64 = workspace.touched_count;
     let clear_retired: bool8 = workspace.val_retired_dirty;
-    match dirty_end <= MAX_MACHINE_BLOCKS && count <= workspace.touched_values.length {
+    let outcome: bool8 = match dirty_end <= MAX_MACHINE_BLOCKS && count <= workspace.touched_values.length {
         false -> false,
         true -> {
             match dirty_end != 0 {
@@ -4560,7 +4602,8 @@ machine reset_machine_workspace(
             workspace.history.inst_base = inst_base;
             cleared
         }
-    }
+    };
+    outcome
 
     machine clear_blocks(
         workspace: @mutable MachineCheckWorkspace,
@@ -4570,7 +4613,7 @@ machine reset_machine_workspace(
         requires block_index <= limit && limit <= MAX_MACHINE_BLOCKS
         terminates by limit - block_index
     {
-        transition block_index < limit {
+        match block_index < limit {
             true -> {
                 set_block_checked(workspace, block_index, false);
                 set_normal_entry(workspace, block_index, false);
@@ -4580,7 +4623,7 @@ machine reset_machine_workspace(
                 clear_blocks(workspace, block_index + 1u64, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine clear_values(
@@ -4590,12 +4633,12 @@ machine reset_machine_workspace(
     ) -> bool8
         terminates by remaining
     {
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             remaining > workspace.touched_values.length -> false,
             _ -> {
                 let value_slot: u64 = touched_values_at(workspace, remaining - 1) as u64;
-                transition value_slot < workspace.value_dirty.length {
+                match value_slot < workspace.value_dirty.length {
                     true -> {
                         set_value_dirty(workspace, value_slot, false);
                         set_val_def_block(workspace, value_slot +| workspace.inst_base, 0u32);
@@ -4621,7 +4664,8 @@ machine reset_machine_workspace(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4647,14 +4691,15 @@ public machine state_init_at(
     states: @LocalStateTable,
     slot: u64
 ) -> bool8 {
-    transition slot >= states.local_base {
+    let outcome: bool8 = match slot >= states.local_base {
         false -> false,
         true -> {
             let local_slot: u64 = slot - states.local_base;
             let s: @[bool8] = |dyn|::as_slice::<bool8>(@states.initialized);
             local_slot < s.length && s[local_slot]
         }
-    }
+    };
+    outcome
 }
 
 public machine set_state_init(
@@ -4662,7 +4707,7 @@ public machine set_state_init(
     slot: u64,
     value: bool8
 ) {
-    transition slot >= states.local_base {
+    match slot >= states.local_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4674,14 +4719,14 @@ public machine set_state_init(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine state_range_at(
     states: @LocalStateTable,
     slot: u64
 ) -> |cverdict|::Interval {
-    transition slot >= states.local_base {
+    let outcome: |cverdict|::Interval = match slot >= states.local_base {
         false -> |cverdict|::Interval { .. },
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4691,7 +4736,8 @@ public machine state_range_at(
                 false -> |cverdict|::Interval { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_state_range(
@@ -4699,7 +4745,7 @@ public machine set_state_range(
     slot: u64,
     value: |cverdict|::Interval
 ) {
-    transition slot >= states.local_base {
+    match slot >= states.local_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4711,14 +4757,14 @@ public machine set_state_range(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine state_kb_mask_at(
     states: @LocalStateTable,
     slot: u64
 ) -> u64 {
-    transition slot >= states.local_base {
+    let outcome: u64 = match slot >= states.local_base {
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4728,14 +4774,15 @@ public machine state_kb_mask_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine state_kb_value_at(
     states: @LocalStateTable,
     slot: u64
 ) -> u64 {
-    transition slot >= states.local_base {
+    let outcome: u64 = match slot >= states.local_base {
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4745,14 +4792,15 @@ public machine state_kb_value_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine state_kb_width_at(
     states: @LocalStateTable,
     slot: u64
 ) -> u32 {
-    transition slot >= states.local_base {
+    let outcome: u32 = match slot >= states.local_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4762,7 +4810,8 @@ public machine state_kb_width_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_state_kb(
@@ -4772,7 +4821,7 @@ public machine set_state_kb(
     value: u64,
     width: u32
 ) {
-    transition slot >= states.local_base {
+    match slot >= states.local_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4788,7 +4837,7 @@ public machine set_state_kb(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine set_state_kb_mask(
@@ -4796,7 +4845,7 @@ public machine set_state_kb_mask(
     slot: u64,
     mask: u64
 ) {
-    transition slot >= states.local_base {
+    match slot >= states.local_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - states.local_base;
@@ -4808,7 +4857,7 @@ public machine set_state_kb_mask(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine loan_head_in_window(
@@ -4822,7 +4871,7 @@ public machine loan_head_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.local_base {
+    let outcome: u32 = match slot >= workspace.local_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.local_base;
@@ -4832,7 +4881,8 @@ public machine loan_head_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_loan_head(
@@ -4840,7 +4890,7 @@ public machine set_loan_head(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.local_base {
+    match slot >= workspace.local_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.local_base;
@@ -4852,7 +4902,7 @@ public machine set_loan_head(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine inst_slot_in_window(
@@ -4866,7 +4916,7 @@ public machine val_def_block_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4876,7 +4926,8 @@ public machine val_def_block_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_def_block(
@@ -4884,7 +4935,7 @@ public machine set_val_def_block(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4896,14 +4947,14 @@ public machine set_val_def_block(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_retired_in_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4913,7 +4964,8 @@ public machine val_retired_in_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_retired_in(
@@ -4921,7 +4973,7 @@ public machine set_val_retired_in(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4933,14 +4985,14 @@ public machine set_val_retired_in(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_moved_block_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4950,7 +5002,8 @@ public machine val_moved_block_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_moved_block(
@@ -4958,7 +5011,7 @@ public machine set_val_moved_block(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4970,14 +5023,14 @@ public machine set_val_moved_block(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_kb_mask_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u64 {
-    transition slot >= workspace.inst_base {
+    let outcome: u64 = match slot >= workspace.inst_base {
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -4987,14 +5040,15 @@ public machine val_kb_mask_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine val_kb_value_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u64 {
-    transition slot >= workspace.inst_base {
+    let outcome: u64 = match slot >= workspace.inst_base {
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5004,14 +5058,15 @@ public machine val_kb_value_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine val_kb_width_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5021,7 +5076,8 @@ public machine val_kb_width_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_kb_width(
@@ -5029,7 +5085,7 @@ public machine set_val_kb_width(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5041,7 +5097,7 @@ public machine set_val_kb_width(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine set_val_kb(
@@ -5051,7 +5107,7 @@ public machine set_val_kb(
     value: u64,
     width: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5067,14 +5123,14 @@ public machine set_val_kb(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_origin_local_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5084,7 +5140,8 @@ public machine val_origin_local_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_origin_local(
@@ -5092,7 +5149,7 @@ public machine set_val_origin_local(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5104,14 +5161,14 @@ public machine set_val_origin_local(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_ctor_origin_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5121,7 +5178,8 @@ public machine val_ctor_origin_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_ctor_origin(
@@ -5129,7 +5187,7 @@ public machine set_val_ctor_origin(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5141,14 +5199,14 @@ public machine set_val_ctor_origin(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_opaque_owner_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5158,7 +5216,8 @@ public machine val_opaque_owner_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_opaque_owner(
@@ -5166,7 +5225,7 @@ public machine set_val_opaque_owner(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5178,21 +5237,22 @@ public machine set_val_opaque_owner(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_write_only_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    transition slot >= workspace.inst_base {
+    let outcome: bool8 = match slot >= workspace.inst_base {
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
             let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_write_only);
             local_slot < s.length && s[local_slot]
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_write_only(
@@ -5200,7 +5260,7 @@ public machine set_val_write_only(
     slot: u64,
     value: bool8
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5212,21 +5272,22 @@ public machine set_val_write_only(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_projection_writable_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    transition slot >= workspace.inst_base {
+    let outcome: bool8 = match slot >= workspace.inst_base {
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
             let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_projection_writable);
             local_slot < s.length && s[local_slot]
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_projection_writable(
@@ -5234,7 +5295,7 @@ public machine set_val_projection_writable(
     slot: u64,
     value: bool8
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5246,21 +5307,22 @@ public machine set_val_projection_writable(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_origin_has_field_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    transition slot >= workspace.inst_base {
+    let outcome: bool8 = match slot >= workspace.inst_base {
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
             let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.val_origin_has_field);
             local_slot < s.length && s[local_slot]
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_origin_has_field(
@@ -5268,7 +5330,7 @@ public machine set_val_origin_has_field(
     slot: u64,
     value: bool8
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5280,14 +5342,14 @@ public machine set_val_origin_has_field(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine val_origin_field_offset_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u64 {
-    transition slot >= workspace.inst_base {
+    let outcome: u64 = match slot >= workspace.inst_base {
         false -> 0u64,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5297,7 +5359,8 @@ public machine val_origin_field_offset_at(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_val_origin_field_offset(
@@ -5305,7 +5368,7 @@ public machine set_val_origin_field_offset(
     slot: u64,
     value: u64
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5317,14 +5380,14 @@ public machine set_val_origin_field_offset(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine first_use_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> u32 {
-    transition slot >= workspace.inst_base {
+    let outcome: u32 = match slot >= workspace.inst_base {
         false -> 0u32,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5334,7 +5397,8 @@ public machine first_use_at(
                 false -> 0u32
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_first_use(
@@ -5342,7 +5406,7 @@ public machine set_first_use(
     slot: u64,
     value: u32
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5354,28 +5418,29 @@ public machine set_first_use(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine collection_length_known_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> bool8 {
-    transition slot >= workspace.inst_base {
+    let outcome: bool8 = match slot >= workspace.inst_base {
         false -> false,
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
             let s: @[bool8] = |dyn|::as_slice::<bool8>(@workspace.collection_length_known);
             local_slot < s.length && s[local_slot]
         }
-    }
+    };
+    outcome
 }
 
 public machine collection_length_at(
     workspace: @MachineCheckWorkspace,
     slot: u64
 ) -> |cverdict|::Interval {
-    transition slot >= workspace.inst_base {
+    let outcome: |cverdict|::Interval = match slot >= workspace.inst_base {
         false -> |cverdict|::Interval { .. },
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5387,7 +5452,8 @@ public machine collection_length_at(
                 false -> |cverdict|::Interval { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_collection_length(
@@ -5395,7 +5461,7 @@ public machine set_collection_length(
     slot: u64,
     iv: |cverdict|::Interval
 ) {
-    transition slot >= workspace.inst_base {
+    match slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_slot: u64 = slot - workspace.inst_base;
@@ -5414,7 +5480,7 @@ public machine set_collection_length(
                     }
             }
         }
-    }
+    };
 }
 
 public machine copy_collection_length(
@@ -5422,7 +5488,7 @@ public machine copy_collection_length(
     dest_slot: u64,
     src_slot: u64
 ) {
-    transition dest_slot >= workspace.inst_base && src_slot >= workspace.inst_base {
+    match dest_slot >= workspace.inst_base && src_slot >= workspace.inst_base {
         false -> {},
         true -> {
             let local_dest: u64 = dest_slot - workspace.inst_base;
@@ -5444,7 +5510,7 @@ public machine copy_collection_length(
                     }
             }
         }
-    }
+    };
 }
 
 machine record_discharged_obligation(
@@ -5461,7 +5527,7 @@ machine record_discharged_obligation(
 public machine effective_proof_index_expansion_terms(
     workspace: @MachineCheckWorkspace
 ) -> u64 {
-    match workspace.proof_index_expansion_terms > 0u64 {
+    transition workspace.proof_index_expansion_terms > 0u64 {
         true -> workspace.proof_index_expansion_terms,
         false -> DEFAULT_PROOF_INDEX_EXPANSION_TERMS
     }

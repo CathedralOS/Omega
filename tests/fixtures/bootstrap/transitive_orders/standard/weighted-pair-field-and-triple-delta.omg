@@ -24,25 +24,39 @@ machine dfs_guarded(st: Stack8, rem: u64, acc: u64) -> u64
 {
     transition st.len == 0u64 || acc >= 1000u64 {
         true -> acc,
-        false -> {
+        false -> dfs_guarded_advance(st, rem, acc)
+    }
+
+    machine dfs_guarded_advance(st: Stack8, rem: u64, acc: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len {
             let popped: Stack8 = stack_pop(st);
             transition rem > 0u64 && popped.len <= 6u64 {
-                true -> {
+                true -> dfs_guarded_step_2(st, rem, acc, popped),
+                false -> dfs_guarded_step_3(st, rem, acc, popped)
+            }
+
+            machine dfs_guarded_step_2(st: Stack8, rem: u64, acc: u64, popped: Stack8) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+                requires rem > 0u64 && popped.len <= 6u64 {
                     let pushed: Stack8 = stack_push2(popped, st.top);
                     transition pushed.len <= 8u64 && 9u64 * (rem - 1u64) + pushed.len < 9u64 * rem + st.len {
                         true -> dfs_guarded(pushed, rem - 1u64, acc + 1u64),
                         false -> acc
                     }
-                },
-                false -> {
+                }
+
+            machine dfs_guarded_step_3(st: Stack8, rem: u64, acc: u64, popped: Stack8) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+                requires !(rem > 0u64 && popped.len <= 6u64) {
                     transition popped.len < st.len && 9u64 * rem + popped.len < 9u64 * rem + st.len {
                         true -> dfs_guarded(popped, rem, acc + 1u64),
                         false -> acc
                     }
                 }
-            }
         }
-    }
 }
 
 machine dfs_structural(st: Stack8, rem: u64, acc: u64) -> u64
@@ -51,22 +65,36 @@ machine dfs_structural(st: Stack8, rem: u64, acc: u64) -> u64
 {
     transition st.len == 0u64 || acc >= 1000u64 {
         true -> acc,
-        false -> {
+        false -> dfs_structural_advance(st, rem, acc)
+    }
+
+    machine dfs_structural_advance(st: Stack8, rem: u64, acc: u64) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len {
             let popped: Stack8 = stack_pop(st);
             transition rem > 0u64 && popped.len <= 6u64 {
-                true -> {
+                true -> dfs_structural_step_2(st, rem, acc, popped),
+                false -> dfs_structural_step_3(st, rem, acc, popped)
+            }
+
+            machine dfs_structural_step_2(st: Stack8, rem: u64, acc: u64, popped: Stack8) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+                requires rem > 0u64 && popped.len <= 6u64 {
                     let pushed: Stack8 = stack_push2(popped, st.top);
                     dfs_structural(pushed, rem - 1u64, acc + 1u64)
-                },
-                false -> {
+                }
+
+            machine dfs_structural_step_3(st: Stack8, rem: u64, acc: u64, popped: Stack8) -> u64
+    requires st.len <= 8u64 && rem <= 16u64 && acc <= 1000u64
+    terminates by 9u64 * rem + st.len
+                requires !(rem > 0u64 && popped.len <= 6u64) {
                     transition popped.len < st.len {
                         true -> dfs_structural(popped, rem, acc + 1u64),
                         false -> acc
                     }
                 }
-            }
         }
-    }
 }
 
 data StepRes [copy] {
@@ -78,13 +106,14 @@ machine try_push(buf: @mutable [u64], sp: u64, do_push: bool8) -> StepRes
     requires sp <= buf.length
     ensures result.sp >= sp && result.sp <= buf.length
 {
-    transition do_push && sp < buf.length {
+    let outcome: StepRes = match do_push && sp < buf.length {
         true -> {
             buf[sp] = sp;
             StepRes { pushed: true, sp: sp + 1u64 }
         },
         false -> StepRes { pushed: false, sp: sp }
-    }
+    };
+    outcome
 }
 
 machine topo_walk(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64) -> u64
@@ -93,26 +122,41 @@ machine topo_walk(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64
 {
     transition sp == 0u64 || acc >= 1000u64 {
         true -> acc,
-        false -> {
+        false -> topo_walk_advance(buf, sp, rem_u, rem_e, acc)
+    }
+
+    machine topo_walk_advance(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem_u + rem_e + sp {
             let top: u64 = sp - 1u64;
             transition rem_e == 0u64 {
                 true -> topo_walk(buf, top, rem_u, rem_e, acc + 1u64),
-                false -> {
+                false -> topo_walk_step_2(buf, sp, rem_u, rem_e, acc)
+            }
+
+            machine topo_walk_step_2(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem_u + rem_e + sp
+                requires rem_e > 0u64 {
                     let step: StepRes = try_push(buf, sp, rem_u > 0u64);
                     transition step.pushed {
-                        true -> {
+                        true -> topo_walk_step_3(buf, sp, rem_u, rem_e, acc, step),
+                        false -> topo_walk(buf, sp, rem_u, rem_e - 1u64, acc + 1u64)
+                    }
+
+                    machine topo_walk_step_3(buf: @mutable [u64], sp: u64, rem_u: u64, rem_e: u64, acc: u64, step: StepRes) -> u64
+    requires sp <= buf.length && buf.length <= 1048576u64 && rem_u <= 1048576u64 && rem_e <= 1048576u64 && acc <= 1000u64
+    terminates by 2u64 * rem_u + rem_e + sp
+                requires rem_e > 0u64
+                        requires step.pushed {
                             let added: u64 = step.sp - sp;
                             transition added == 1u64 && rem_u > 0u64 {
                                 true -> topo_walk(buf, step.sp, rem_u - 1u64, rem_e, acc + 1u64),
                                 false -> acc
                             }
-                        },
-                        false -> topo_walk(buf, sp, rem_u, rem_e - 1u64, acc + 1u64)
-                    }
+                        }
                 }
-            }
         }
-    }
 }
 
 machine triple_add_b(a: u64, b: u64, c: u64, acc: u64) -> u64
@@ -132,7 +176,7 @@ machine main() -> u8 {
     mutable buf: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let r3: u64 = topo_walk(@mutable buf[..], 1u64, 2u64, 2u64, 0u64);
     let r4: u64 = triple_add_b(3u64, 1u64, 2u64, 0u64);
-    match r1 == 5u64 && r2 == 5u64 && r3 == 7u64 && r4 == 3u64 {
+    transition r1 == 5u64 && r2 == 5u64 && r3 == 7u64 && r4 == 3u64 {
         true -> 42u8,
         _ -> 1u8
     }

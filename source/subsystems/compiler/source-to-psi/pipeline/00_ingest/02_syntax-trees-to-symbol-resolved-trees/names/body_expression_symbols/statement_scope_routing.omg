@@ -28,15 +28,17 @@ machine scan_has_assembly_loop(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 || index >= stmt_kinds.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || index >= stmt_kinds.length {
         true -> false,
         false ->
             match stmt_kinds[index] == STMT_KIND_ASSEMBLY {
                 true -> true,
                 false -> scan_has_assembly_loop(stmt_kinds, index + 1u64, remaining - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine should_run_assembly_scope_routing(
@@ -52,29 +54,32 @@ machine any_true_loop(
     index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    match remaining == 0u64 || index >= flags.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0u64 || index >= flags.length {
         true -> false,
         false ->
             match flags[index] {
                 true -> true,
                 false -> any_true_loop(flags, index + 1u64, remaining - 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine state_parameter_frontier_needs_copy(
     has_package_openings: bool8,
     param_needs_value_res: @[bool8]
 ) -> bool8 {
-    match param_needs_value_res.length == 0u64 {
+    let outcome: bool8 = match param_needs_value_res.length == 0u64 {
         true -> false,
         false ->
             match has_package_openings {
                 true -> true,
                 false -> any_true_loop(param_needs_value_res, 0u64, param_needs_value_res.length)
             }
-    }
+    };
+    outcome
 }
 
 // Classify the predicate synthesized for one retained transition pattern.
@@ -86,7 +91,7 @@ public machine classify_transition_pattern_test(
     is_structural: bool8,
     has_valid_head: bool8
 ) -> u8 {
-    match has_subject_binding && !has_guard {
+    let outcome: u8 = match has_subject_binding && !has_guard {
         true -> TRANS_PATTERN_SKIP_IRREFUTABLE,
         false ->
             match selected_sym_kind == SYM_KIND_DOMAIN && has_leading_domain_test {
@@ -105,7 +110,8 @@ public machine classify_transition_pattern_test(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine should_run_call_machine_argument_resolution(

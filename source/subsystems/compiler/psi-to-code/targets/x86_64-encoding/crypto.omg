@@ -37,7 +37,7 @@ const CRYPTO_OPCODE_INVALID: u8 = 0u8;
 machine crypto_opcode(
     operation: u8
 ) -> u8 {
-    match operation {
+    transition operation {
         0u8 -> 220u8,
         1u8 -> 221u8,
         2u8 -> 222u8,
@@ -53,7 +53,7 @@ public machine encode_crypto_instruction(
     insn: CryptoInstruction
 ) -> |pt|::EncodedInsn {
     let opcode: u8 = crypto_opcode(insn.operation);
-    match insn.destination_xmm < 16u8 && insn.source_xmm < 16u8 && opcode != 0u8 {
+    let outcome: |pt|::EncodedInsn = match insn.destination_xmm < 16u8 && insn.source_xmm < 16u8 && opcode != 0u8 {
         false -> |pt|::encoded_fail(),
         true -> {
             let aes_prefix: bool8 = insn.operation <= CRYPTO_AES_DECRYPT_LAST_ROUND;
@@ -90,13 +90,14 @@ public machine encode_crypto_instruction(
             bytes[offset + 3u64] = modrm;
             |pt|::EncodedInsn { ok: true, len: (offset + 4u64) as u8, bytes: bytes }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_crypto_instruction(
     bytes: @[u8]
 ) -> DecodedCryptoInsn {
-    match bytes.length < 4u64 {
+    let outcome: DecodedCryptoInsn = match bytes.length < 4u64 {
         true -> decoded_crypto_fail(),
         false -> {
             let aes_prefix: bool8 = bytes[0u64] == 102u8;
@@ -128,7 +129,8 @@ public machine decode_crypto_instruction(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine decode_crypto_op(
         aes_prefix: bool8,
@@ -154,7 +156,7 @@ public machine decode_crypto_instruction(
                     _ -> 255u8
                 }
         };
-        match operation == 255u8 {
+        let outcome: DecodedCryptoInsn = match operation == 255u8 {
             true -> decoded_crypto_fail(),
             false -> {
                 let dst_hi: u8 = match (rex & 4u8) != 0u8 {
@@ -177,6 +179,7 @@ public machine decode_crypto_instruction(
                     consumed: consumed
                 }
             }
-        }
+        };
+        outcome
     }
 }

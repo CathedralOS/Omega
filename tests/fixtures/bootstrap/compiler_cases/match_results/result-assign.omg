@@ -1,4 +1,4 @@
 machine main() -> u8 {
     mutable x: u8 = 42;
-    match true { true -> { x = 42; }, _ -> {} }
+    let outcome: u8 = match true { true -> { x = 42; }, _ -> {} }; outcome
 }

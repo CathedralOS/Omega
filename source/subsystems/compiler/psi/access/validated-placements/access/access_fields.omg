@@ -119,28 +119,32 @@ public data RegionProjectionResult [copy] {
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |geometry|::is_power_of_two(value)
 }
 
 public machine permissions_any(
     permissions: AccessPermissionsSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     permissions.read || permissions.write || permissions.take || permissions.swap || permissions.atomic_mask != 0u16
 }
 
 public machine stable_supply_reads(
     permissions: AccessPermissionsSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     permissions.read || permissions.take || permissions.swap
 }
 
 public machine stable_supply_writes(
     permissions: AccessPermissionsSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     permissions.write || permissions.take || permissions.swap
 }
 
@@ -148,7 +152,8 @@ public machine commitment_equals(
     left_commitment: @[u8],
     right_commitment: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition left_commitment.length == 32u64 && right_commitment.length == 32u64 {
         false -> false,
         true -> compare_commitment_bytes(left_commitment, right_commitment, 0u64)
@@ -161,16 +166,18 @@ public machine commitment_equals(
     ) -> bool8
         requires byte_index <= 32u64, left_bytes.length == 32u64, right_bytes.length == 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             false -> true,
             true -> {
-                transition left_bytes[byte_index] == right_bytes[byte_index] {
+                match left_bytes[byte_index] == right_bytes[byte_index] {
                     false -> false,
                     true -> compare_commitment_bytes(left_bytes, right_bytes, byte_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -178,7 +185,8 @@ public machine access_field_key_equals(
     left_key: AccessFieldKey,
     right_key: AccessFieldKey
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left_key.slot == right_key.slot && left_key.layout_report_fingerprint == right_key.layout_report_fingerprint && commitment_equals(
         @left_key.layout_commitment[..],
         @right_key.layout_commitment[..]
@@ -190,7 +198,8 @@ public machine key_matches_layout(
     layout_fingerprint: u64,
     layout_commitment: @[u8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     key.layout_report_fingerprint == layout_fingerprint && commitment_equals(@key.layout_commitment[..], layout_commitment)
 }
 
@@ -202,8 +211,9 @@ public machine logical_field_fragment_from_layout_placement(
     source_bit_offset: u64,
     width_bits: u64
 ) -> LogicalFieldFragmentResult
-    reaches none {
-    transition |geometry|::fragment_bit_offset(container_byte_offset, destination_lsb, source_bit_offset, width_bits) {
+    reaches none
+{
+    let outcome: LogicalFieldFragmentResult = match |geometry|::fragment_bit_offset(container_byte_offset, destination_lsb, source_bit_offset, width_bits) {
         |geometry|::BitOffset::None ->
             LogicalFieldFragmentResult {
                 valid: false,
@@ -222,14 +232,16 @@ public machine logical_field_fragment_from_layout_placement(
                     width_bits: width_bits
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine footprint_equals(
     left_footprint: ByteFootprint,
     right_footprint: ByteFootprint
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left_footprint.start == right_footprint.start && left_footprint.length_bytes == right_footprint.length_bytes
 }
 
@@ -238,7 +250,8 @@ public machine footprint_overlaps(
     left_footprint: ByteFootprint,
     right_footprint: ByteFootprint
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let left_before_right_end: bool8 = match right_footprint.length_bytes <= U64_MAX - right_footprint.start {
         true -> left_footprint.start < right_footprint.start + right_footprint.length_bytes,
         false -> true
@@ -253,8 +266,9 @@ public machine footprint_overlaps(
 public machine region_scalar_access(
     region: FieldRegion
 ) -> FieldAccessSpec
-    reaches none {
-    transition {
+    reaches none
+{
+    let outcome: FieldAccessSpec = match {
         region.observation == OBS_STABLE ->
             FieldAccessSpec {
                 kind: FIELD_ACCESS_STABLE,
@@ -312,7 +326,8 @@ public machine region_scalar_access(
                 byte_length: 0u64,
                 byte_alignment: 0u64
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors ValidatedAccessFields::validate_region_projection.
@@ -321,7 +336,8 @@ public machine validate_region_projection(
     byte_offset: u64,
     transfer_width_bits: u16
 ) -> RegionProjectionResult
-    reaches none {
+    reaches none
+{
     let bounds: |geometry|::RegionGeometry = |geometry|::RegionGeometry {
         byte_offset: region.byte_offset,
         byte_length: region.byte_length,
@@ -345,7 +361,7 @@ public machine validate_region_projection(
         source_bit_offset: 0u64,
         width_bits: 0u64
     };
-    transition |geometry|::project_region(bounds, byte_offset, width) {
+    let outcome: RegionProjectionResult = match |geometry|::project_region(bounds, byte_offset, width) {
         |geometry|::Projection::Invalid -> RegionProjectionResult {
                 status: ADM_INVALID_PROJECTION,
                 descriptor: descriptor,
@@ -371,7 +387,8 @@ public machine validate_region_projection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) empty/range/endpoint/dense 0-based slot probe with O(log N) binary-search
@@ -381,8 +398,9 @@ public machine find_field_descriptor_by_key(
     fields: @[FieldAccessDescriptor],
     key: AccessFieldKey
 ) -> u64
-    reaches none {
-    match fields.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match fields.length == 0u64 {
         true -> 0u64,
         false -> {
             let first_slot: u32 = fields[0u64].key.slot;
@@ -412,7 +430,7 @@ public machine find_field_descriptor_by_key(
                                                 true -> fields.length,
                                                 false -> {
                                                     let probe: u64 = key.slot as u64;
-                                                    transition probe < fields.length {
+                                                    match probe < fields.length {
                                                         true ->
                                                             match access_field_key_equals(fields[probe].key, key) {
                                                                 true -> probe,
@@ -428,7 +446,8 @@ public machine find_field_descriptor_by_key(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch_descriptor(
         fields: @[FieldAccessDescriptor],
@@ -438,8 +457,9 @@ public machine find_field_descriptor_by_key(
     ) -> u64
         requires low_index <= fields.length && search_span <= fields.length - low_index
         reaches none
-        terminates by search_span {
-        match search_span == 0u64 {
+        terminates by search_span
+    {
+        let outcome: u64 = match search_span == 0u64 {
             true -> fields.length,
             false -> {
                 let span_minus_one: u64 = search_span - 1u64;
@@ -464,7 +484,8 @@ public machine find_field_descriptor_by_key(
                     false -> fields.length
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -475,8 +496,9 @@ public machine find_field_region_by_key(
     regions: @[FieldRegion],
     key: AccessFieldKey
 ) -> u64
-    reaches none {
-    match regions.length == 0u64 {
+    reaches none
+{
+    let outcome: u64 = match regions.length == 0u64 {
         true -> 0u64,
         false -> {
             let first_slot: u32 = regions[0u64].key.slot;
@@ -506,7 +528,7 @@ public machine find_field_region_by_key(
                                                 true -> regions.length,
                                                 false -> {
                                                     let slot_probe_index: u64 = key.slot as u64;
-                                                    transition slot_probe_index < regions.length {
+                                                    match slot_probe_index < regions.length {
                                                         true ->
                                                             match access_field_key_equals(regions[slot_probe_index].key, key) {
                                                                 true -> slot_probe_index,
@@ -522,7 +544,8 @@ public machine find_field_region_by_key(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine bsearch_region(
         regions: @[FieldRegion],
@@ -532,8 +555,9 @@ public machine find_field_region_by_key(
     ) -> u64
         requires low_index <= regions.length && search_span <= regions.length - low_index
         reaches none
-        terminates by search_span {
-        match search_span == 0u64 {
+        terminates by search_span
+    {
+        let outcome: u64 = match search_span == 0u64 {
             true -> regions.length,
             false -> {
                 let span_minus_one: u64 = search_span - 1u64;
@@ -558,6 +582,7 @@ public machine find_field_region_by_key(
                     false -> regions.length
                 }
             }
-        }
+        };
+        outcome
     }
 }

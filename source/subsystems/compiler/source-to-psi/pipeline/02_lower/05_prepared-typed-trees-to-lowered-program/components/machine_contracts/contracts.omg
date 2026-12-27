@@ -105,7 +105,7 @@ public machine resolve_crash_ceiling(
     declares_none: bool8,
     has_crash_clauses: bool8
 ) -> CrashCeilingResult {
-    match declares_none {
+    let outcome: CrashCeilingResult = match declares_none {
         true ->
             match !has_crash_clauses {
                 true -> CrashCeilingResult { status: MC_OK, ceiling: CRASH_DECLARED_NONE },
@@ -120,7 +120,8 @@ public machine resolve_crash_ceiling(
                         false -> CrashCeilingResult { status: MC_OK, ceiling: CRASH_INFERRED }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine has_builtin_scalar_storage(
@@ -133,7 +134,7 @@ public machine has_builtin_scalar_storage(
 public machine validate_formal_param(
     input: FormalCheckInput
 ) -> FormalCheckResult {
-    match !input.symbol_valid {
+    let outcome: FormalCheckResult = match !input.symbol_valid {
         true -> FormalCheckResult {
                 status: MC_FOREIGN,
                 is_evidence_witness: false,
@@ -229,7 +230,8 @@ public machine validate_formal_param(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine visited_has_handle(
@@ -240,15 +242,17 @@ machine visited_has_handle(
 ) -> bool8
     requires count <= visited.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match visited[index] == handle {
                 true -> true,
                 false -> visited_has_handle(visited, count, handle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Peels nested `Constrained` wrappers with a zero-alloc fast path when the
@@ -262,8 +266,9 @@ machine unqual_peel_loop(
 ) -> UnqualResult
     requires vlen <= visited.length
     requires step <= 64u64
-    terminates by 64u64 - step {
-    match step == 64u64 || handle >= nodes.length {
+    terminates by 64u64 - step
+{
+    let outcome: UnqualResult = match step == 64u64 || handle >= nodes.length {
         true -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: step },
         false ->
             match visited_has_handle(@visited[..], vlen, handle, 0u64) {
@@ -283,7 +288,8 @@ machine unqual_peel_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine unqualified_type_reference(
@@ -291,7 +297,7 @@ public machine unqualified_type_reference(
     start: u64,
     visited: @mutable [u64]
 ) -> UnqualResult {
-    match start < nodes.length {
+    let outcome: UnqualResult = match start < nodes.length {
         false -> UnqualResult { status: MC_FOREIGN, handle: 0u64, peeled_depth: 0u64 },
         true -> {
             let first: TypeRefNode = nodes[start];
@@ -307,7 +313,8 @@ public machine unqualified_type_reference(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass `states_nothing` evaluation: fast-paths `true` and non-`And`
@@ -318,7 +325,7 @@ machine eval_conjunct_truth(
     requirement: bool8,
     premise_reading: bool8
 ) -> StatesNothingResult {
-    match truth == TRUTH_KNOWN_TRUE {
+    let outcome: StatesNothingResult = match truth == TRUTH_KNOWN_TRUE {
         true -> StatesNothingResult { status: MC_OK, nothing: true },
         false ->
             match truth == TRUTH_KNOWN_FALSE {
@@ -333,7 +340,8 @@ machine eval_conjunct_truth(
                         false -> StatesNothingResult { status: MC_OK, nothing: false }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine states_nothing_loop(
@@ -346,8 +354,9 @@ machine states_nothing_loop(
     steps_left: u64
 ) -> StatesNothingResult
     requires sp <= stack.length
-    terminates by steps_left {
-    match sp == 0u64 {
+    terminates by steps_left
+{
+    let outcome: StatesNothingResult = match sp == 0u64 {
         true -> StatesNothingResult { status: MC_OK, nothing: nothing },
         false ->
             match steps_left == 0u64 {
@@ -384,7 +393,8 @@ machine states_nothing_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine states_nothing(
@@ -394,7 +404,7 @@ public machine states_nothing(
     premise_reading: bool8,
     stack: @mutable [u64]
 ) -> StatesNothingResult {
-    match root < exprs.length {
+    let outcome: StatesNothingResult = match root < exprs.length {
         false -> StatesNothingResult { status: MC_OK, nothing: false },
         true -> {
             let node: ClauseExprNode = exprs[root];
@@ -419,7 +429,8 @@ public machine states_nothing(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_published_premises(
@@ -427,7 +438,7 @@ public machine check_published_premises(
     declared_premises: u64,
     read_premises: u64
 ) -> u64 {
-    match is_published_terminates && declared_premises != read_premises {
+    transition is_published_terminates && declared_premises != read_premises {
         true -> MC_FOREIGN,
         false -> MC_OK
     }
@@ -441,8 +452,9 @@ machine count_scalar_formals_loop(
     requires index <= slots.length
     requires count <= index
     ensures result <= slots.length
-    terminates by slots.length - index {
-    match index < slots.length {
+    terminates by slots.length - index
+{
+    let outcome: u64 = match index < slots.length {
         false -> count,
         true -> {
             let slot: FormalSlotSummary = slots[index];
@@ -452,13 +464,15 @@ machine count_scalar_formals_loop(
             };
             count_scalar_formals_loop(slots, index + 1u64, next)
         }
-    }
+    };
+    outcome
 }
 
 public machine result_value_id(
     slots: @[FormalSlotSummary]
 ) -> u64
-    requires slots.length < 1000000u64 {
+    requires slots.length < 1000000u64
+{
     count_scalar_formals_loop(slots, 0u64, 0u64) + 1u64
 }
 
@@ -488,7 +502,7 @@ public data SumCaseMembershipResult [copy] {
 public machine peel_reference_sum_case_membership(
     input: SumCaseMembershipInput
 ) -> SumCaseMembershipResult {
-    match !input.variant_belongs_to_sum {
+    let outcome: SumCaseMembershipResult = match !input.variant_belongs_to_sum {
         true -> SumCaseMembershipResult {
                 status: MC_REJECT,
                 needs_project_record: false,
@@ -528,7 +542,8 @@ public machine peel_reference_sum_case_membership(
                         resolved_sum_record_id: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `side_table_lowering/contracts.rs`: mutable and write-only reference

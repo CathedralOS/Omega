@@ -5,14 +5,15 @@ machine callee(zero: u64) -> bool8
     zero == 0u64
 }
 machine status(ok: bool8) -> u8 {
-    match ok { true -> 42u8, false -> 3u8 }
+    transition ok { true -> 42u8, false -> 3u8 }
 }
 public machine bad(first: u64) -> u8 {
     mutable next: u64 = first;
     let a: u64 = 1u64;
-    transition {
+    let outcome: u8 = match {
         a >= MAX_VREGS -> 1u8,
         _ -> status(callee(next))
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 42u8 }

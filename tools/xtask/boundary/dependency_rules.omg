@@ -67,7 +67,7 @@ public machine rule_matches_owner(
     owner: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         0u64 -> |runtime|::under(owner, |paths|::review_evidence()),
         1u64 -> |runtime|::under(owner, |paths|::provider_selection_root()),
         2u64 -> true,
@@ -124,7 +124,8 @@ public machine rule_matches_owner(
                 |paths|::native_stage_at(3u64)
             ) || |runtime|::under(owner, |native_stages|::encoding_and_layout()),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine rule_exempts_owner(
@@ -132,7 +133,7 @@ public machine rule_exempts_owner(
     owner: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         5u64 -> |byte_buffers|::slice_equal(owner, |paths|::source_driver()) || owner_under_psi_stages(owner, 0u64),
         7u64 -> |byte_buffers|::slice_equal(owner, |native_stages|::driver()) || |runtime|::under(owner, |paths|::native_stage_at(0u64)),
         8u64 -> |byte_buffers|::slice_equal(owner, |native_stages|::driver()) || |runtime|::under(owner, |paths|::native_stage_at(1u64)),
@@ -141,7 +142,8 @@ public machine rule_exempts_owner(
         11u64 -> |byte_buffers|::slice_equal(owner, |native_stages|::driver()) || |runtime|::under(owner, |paths|::native_stage_at(4u64)),
         19u64 -> |byte_buffers|::slice_equal(owner, |paths|::text_reader()),
         _ -> false
-    }
+    };
+    outcome
 
     machine owner_under_psi_stages(
         owner: @[u8],
@@ -150,14 +152,15 @@ public machine rule_exempts_owner(
         requires index <= |paths|::PSI_STAGES_COUNT
         reaches none
         terminates by |paths|::PSI_STAGES_COUNT - index {
-        transition index < |paths|::PSI_STAGES_COUNT {
+        let outcome: bool8 = match index < |paths|::PSI_STAGES_COUNT {
             false -> false,
             true ->
                 match |runtime|::under(owner, |paths|::psi_stage_at(index)) {
                     true -> true,
                     false -> owner_under_psi_stages(owner, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -166,7 +169,7 @@ public machine rule_forbids_dependency(
     dependency: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         0u64 -> |byte_buffers|::slice_equal(dependency, |paths|::package_manager()) || |byte_buffers|::slice_equal(dependency, |paths|::product_coordinator()),
         1u64 -> |byte_buffers|::slice_equal(dependency, |paths|::native_root()) || |runtime|::under(dependency, |paths|::source_compiler()),
         2u64 -> |byte_buffers|::slice_equal(dependency, |paths|::verified_optimization_input()),
@@ -202,7 +205,8 @@ public machine rule_forbids_dependency(
             |byte_buffers|::slice_equal(dependency, |paths|::product_coordinator()) || |byte_buffers|::slice_equal(dependency, |paths|::provider_admission()),
         23u64 -> |runtime|::under(dependency, |paths|::earlier_program_forms()) || |runtime|::under(dependency, |paths|::sealed_terminal_module()),
         _ -> false
-    }
+    };
+    outcome
 
     machine dependency_under_psi_stages(
         dependency: @[u8],
@@ -211,14 +215,15 @@ public machine rule_forbids_dependency(
         requires index <= |paths|::PSI_STAGES_COUNT
         reaches none
         terminates by |paths|::PSI_STAGES_COUNT - index {
-        transition index < |paths|::PSI_STAGES_COUNT {
+        let outcome: bool8 = match index < |paths|::PSI_STAGES_COUNT {
             false -> false,
             true ->
                 match |runtime|::under(dependency, |paths|::psi_stage_at(index)) {
                     true -> true,
                     false -> dependency_under_psi_stages(dependency, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine dependency_in_earlier_forms(
@@ -228,14 +233,15 @@ public machine rule_forbids_dependency(
         requires index <= |native_stages|::EARLIER_FORMS_COUNT
         reaches none
         terminates by |native_stages|::EARLIER_FORMS_COUNT - index {
-        transition index < |native_stages|::EARLIER_FORMS_COUNT {
+        let outcome: bool8 = match index < |native_stages|::EARLIER_FORMS_COUNT {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(dependency, |native_stages|::earlier_form_at(index)) {
                     true -> true,
                     false -> dependency_in_earlier_forms(dependency, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine dependency_in_stage_04_forms(
@@ -245,14 +251,15 @@ public machine rule_forbids_dependency(
         requires index <= |native_stages|::STAGE_04_FORMS_COUNT
         reaches none
         terminates by |native_stages|::STAGE_04_FORMS_COUNT - index {
-        transition index < |native_stages|::STAGE_04_FORMS_COUNT {
+        let outcome: bool8 = match index < |native_stages|::STAGE_04_FORMS_COUNT {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(dependency, |native_stages|::stage_04_form_at(index)) {
                     true -> true,
                     false -> dependency_in_stage_04_forms(dependency, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -262,7 +269,7 @@ public machine rule_allows_edge(
     dependency: @[u8]
 ) -> bool8
     reaches none {
-    transition rule_index {
+    let outcome: bool8 = match rule_index {
         2u64 ->
             |byte_buffers|::slice_equal(dependency, |paths|::verified_optimization_input()) && (|byte_buffers|::slice_equal(
                 owner,
@@ -281,7 +288,8 @@ public machine rule_allows_edge(
         10u64 -> |native_stages|::is_scoped_reader_for_stage(owner, dependency, |paths|::native_stage_at(3u64)),
         11u64 -> |native_stages|::is_scoped_reader_for_stage(owner, dependency, |paths|::native_stage_at(4u64)),
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine allowance_owner_at(
@@ -354,7 +362,7 @@ public machine forbidden_dependency_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_index, 56u64);
@@ -415,7 +423,8 @@ public machine forbidden_dependency_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_rules_for_edge(
@@ -432,7 +441,7 @@ public machine forbidden_dependency_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let fires: bool8 = rule_matches_owner(rule_index, owner_directory) && !rule_exempts_owner(rule_index, owner_directory) && rule_forbids_dependency(
@@ -467,7 +476,8 @@ public machine forbidden_dependency_violations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_edge_violation(
@@ -479,7 +489,7 @@ public machine forbidden_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations, owner_name, " -> ", dependency_leaf) {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations, owner_name, " -> ", dependency_leaf) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -514,7 +524,8 @@ public machine forbidden_dependency_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -538,7 +549,7 @@ public machine stale_allowance_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let owner: @[u8] = allowance_owner_at(allowance_index);
@@ -565,7 +576,8 @@ public machine stale_allowance_violations(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_covered_by_any_rule(
@@ -577,7 +589,7 @@ public machine stale_allowance_violations(
         requires remaining <= FORBIDDEN_RULE_COUNT && rule_index == FORBIDDEN_RULE_COUNT - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match rule_allows_edge(rule_index, owner, dependency) && rule_matches_owner(rule_index, owner) && rule_forbids_dependency(
@@ -587,7 +599,8 @@ public machine stale_allowance_violations(
                     true -> true,
                     false -> is_covered_by_any_rule(rule_index + 1u64, remaining - 1u64, owner, dependency)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_production_edge(
@@ -600,7 +613,7 @@ public machine stale_allowance_violations(
         requires remaining <= metadata.dependencies.count && dependency_index == metadata.dependencies.count - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_index, 56u64);
@@ -623,7 +636,8 @@ public machine stale_allowance_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_allowance_message(
@@ -635,7 +649,7 @@ public machine stale_allowance_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations, owner, " -> ", dependency) {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations, owner, " -> ", dependency) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -671,7 +685,8 @@ public machine stale_allowance_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -753,7 +768,7 @@ machine run_roots(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition remaining > 0u64 {
+    let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
         false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
         true -> {
             let start_directory: @[u8] = roots[root_index];
@@ -771,7 +786,8 @@ machine run_roots(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine walk_from_root(
         metadata: @|dependencies|::CargoMetadata,
@@ -787,7 +803,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(4096u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(4096u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |runtime|::TextArenaCreateOutcome::Ok { arena as walk_arena_init } ->
                 // Stack item stride = 32 bytes: [dir_off, dir_len, chain_off, chain_len]
@@ -846,7 +862,8 @@ machine run_roots(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_stack_item(
@@ -858,7 +875,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_push_bytes(move arena, directory) {
+        let outcome: StackPushOutcome = match |runtime|::arena_push_bytes(move arena, directory) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> StackPushOutcome::Failed { arena: move arena_on_error, stack: move stack },
             |runtime|::TextArenaPushOutcome::Ok { arena as with_directory, span as directory_span } ->
                 match |runtime|::arena_push_bytes(move with_directory, chain) {
@@ -878,7 +895,8 @@ machine run_roots(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_stack_child(
@@ -892,7 +910,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_push_bytes(move arena, directory) {
+        let outcome: StackPushOutcome = match |runtime|::arena_push_bytes(move arena, directory) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } -> StackPushOutcome::Failed { arena: move arena_on_error, stack: move stack },
             |runtime|::TextArenaPushOutcome::Ok { arena as with_directory, span as directory_span } ->
                 match |runtime|::arena_push_span_joined3(move with_directory, parent_chain_span, " -> ", child_name) {
@@ -912,7 +930,8 @@ machine run_roots(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine pop_dfs_loop(
@@ -930,7 +949,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition stack.count > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match stack.count > 0u64 {
             false -> {
                 |runtime|::arena_release(move walk_arena);
                 |runtime|::record_list_release(move stack);
@@ -1004,7 +1023,8 @@ machine run_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_unvisited_node(
@@ -1024,7 +1044,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(@walk_arena, directory_span) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_copy_to_new_buffer(@walk_arena, directory_span) {
             |byte_buffers|::BufferCreateOutcome::Failed -> {
                 |runtime|::arena_release(move walk_arena);
                 |runtime|::record_list_release(move stack);
@@ -1086,7 +1106,8 @@ machine run_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine compute_tree_or_exact_hit(
@@ -1123,7 +1144,7 @@ machine run_roots(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition hit {
+        let outcome: |dependencies|::ViolationListOutcome = match hit {
             true ->
                 match |runtime|::arena_copy_to_new_buffer(@walk_arena, chain_span) {
                     |byte_buffers|::BufferCreateOutcome::Failed -> {
@@ -1219,7 +1240,8 @@ machine run_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine handle_permitted_owners_node(
@@ -1240,7 +1262,7 @@ machine run_roots(
         reaches |virtual_memory|::OsPageMemory {
         let directory_slice: @[u8] = view_bytes(@directory_buffer);
         let package_lookup: |byte_buffers|::FindOutcome = |runtime|::string_map_lookup(@metadata.arena, @metadata.dir_to_package, directory_slice);
-        transition package_lookup {
+        let outcome: |dependencies|::ViolationListOutcome = match package_lookup {
             |byte_buffers|::FindOutcome::NotFound -> {
                 let pushed: |dependencies|::ViolationListOutcome = |dependencies|::violations_push_joined2(
                     move violations,
@@ -1325,7 +1347,8 @@ machine run_roots(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine expand_package_neighbors(
@@ -1350,7 +1373,7 @@ machine run_roots(
         let dependency_count: u64 = |runtime|::record_list_get_u64(@metadata.packages, package_index, 56u64);
         let safe_start: u64 = |byte_buffers|::min_u64(dependency_start, metadata.dependencies.count);
         let safe_count: u64 = |byte_buffers|::min_u64(dependency_count, metadata.dependencies.count - safe_start);
-        transition push_all_package_children(metadata, safe_start, safe_count, chain_span, move walk_arena, move stack) {
+        let outcome: |dependencies|::ViolationListOutcome = match push_all_package_children(metadata, safe_start, safe_count, chain_span, move walk_arena, move stack) {
             StackPushOutcome::Failed { arena as arena_on_error, stack as collection_on_error } -> {
                 |runtime|::arena_release(move arena_on_error);
                 |runtime|::record_list_release(move collection_on_error);
@@ -1359,7 +1382,8 @@ machine run_roots(
             },
             StackPushOutcome::Ok { arena as next_arena, stack as next_stack } ->
                 pop_dfs_loop(metadata, mode, forbidden_target, permitted_owners, reason, move next_arena, move next_stack, move visited, move violations)
-        }
+        };
+        outcome
     }
 
     machine push_all_package_children(
@@ -1375,7 +1399,7 @@ machine run_roots(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition remaining > 0u64 {
+        let outcome: StackPushOutcome = match remaining > 0u64 {
             false -> StackPushOutcome::Ok { arena: move walk_arena, stack: move stack },
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_cursor, 56u64);
@@ -1434,7 +1458,8 @@ machine run_roots(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1464,7 +1489,7 @@ public machine exact_package_forbidden_dependencies(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let package_directory_span: |runtime|::TextSpan = |dependencies|::metadata_package_dir_span(metadata, package_index);
@@ -1484,7 +1509,8 @@ public machine exact_package_forbidden_dependencies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_package_dependencies(
@@ -1501,7 +1527,7 @@ public machine exact_package_forbidden_dependencies(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_cursor, 56u64);
@@ -1564,7 +1590,8 @@ public machine exact_package_forbidden_dependencies(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine in_exact_list(
@@ -1576,14 +1603,15 @@ public machine exact_package_forbidden_dependencies(
         requires remaining <= haystack.length && index == haystack.length - remaining
         reaches none
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true ->
                 match |byte_buffers|::slice_equal(needle, haystack[index]) {
                     true -> true,
                     false -> in_exact_list(needle, haystack, index + 1u64, remaining - 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_exact_message(
@@ -1595,7 +1623,7 @@ public machine exact_package_forbidden_dependencies(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations, owner, " -> ", dependency_name) {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations, owner, " -> ", dependency_name) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -1631,7 +1659,8 @@ public machine exact_package_forbidden_dependencies(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1645,10 +1674,11 @@ public machine pipeline_dependency_violations(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition check_dev_rules(metadata, 0u64, metadata.dependencies.count, move violations) {
+    let outcome: |dependencies|::ViolationListOutcome = match check_dev_rules(metadata, 0u64, metadata.dependencies.count, move violations) {
         |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
         |dependencies|::ViolationListOutcome::Ok { list as after_dev } -> run_isolation_group(metadata, 0u64, move after_dev)
-    }
+    };
+    outcome
 
     machine check_dev_rules(
         metadata: @|dependencies|::CargoMetadata,
@@ -1661,7 +1691,7 @@ public machine pipeline_dependency_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let flags: u64 = |runtime|::record_list_get_u64(@metadata.dependencies, dependency_index, 56u64);
@@ -1735,7 +1765,8 @@ public machine pipeline_dependency_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dev_violation_tag(
@@ -1749,7 +1780,7 @@ public machine pipeline_dependency_violations(
         let shared_0: @[u8] = |paths|::shared_psi_at(0u64);
         let shared_1: @[u8] = |paths|::shared_psi_at(1u64);
         let in_shared: bool8 = |runtime|::under(owner, shared_0) || |runtime|::under(owner, shared_1);
-        transition (|runtime|::under(owner, source_root) || in_shared) && |runtime|::under(dependency, native_root) {
+        let outcome: @[u8] = match (|runtime|::under(owner, source_root) || in_shared) && |runtime|::under(dependency, native_root) {
             true -> ": a source or Psi test imports native compilation (",
             false ->
                 match in_shared && (|runtime|::under(dependency, source_root) || |runtime|::under(dependency, build_root) || |byte_buffers|::slice_equal(
@@ -1763,7 +1794,8 @@ public machine pipeline_dependency_violations(
                             false -> ""
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine in_psi_consumers(
@@ -1786,7 +1818,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |dependencies|::violations_push_joined3(move violations, owner_name, " -> ", dependency_name) {
+        let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations, owner_name, " -> ", dependency_name) {
             |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
             |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                 match with_prefix.entries.count >= 1u64 {
@@ -1822,7 +1854,8 @@ public machine pipeline_dependency_violations(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     // 4 isolation groups mirroring `dependencies.rs:519-529`:
@@ -1839,14 +1872,15 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition group_index < 4u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match group_index < 4u64 {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true ->
                 match check_single_group(metadata, group_index, move violations) {
                     |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
                     |dependencies|::ViolationListOutcome::Ok { list as updated } -> run_isolation_group(metadata, group_index + 1u64, move updated)
                 }
-        }
+        };
+        outcome
     }
 
     machine group_owns(
@@ -1854,13 +1888,14 @@ public machine pipeline_dependency_violations(
         path: @[u8]
     ) -> bool8
         reaches none {
-        transition group_index {
+        let outcome: bool8 = match group_index {
             0u64 -> |runtime|::under(path, |paths|::source_compiler()),
             1u64 -> |runtime|::under(path, |paths|::shared_psi_at(0u64)) || |runtime|::under(path, |paths|::shared_psi_at(1u64)),
             2u64 -> |runtime|::under(path, |paths|::psi_records()) && !in_psi_consumers(path),
             3u64 -> |runtime|::under(path, |native_stages|::driver()),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine group_forbids(
@@ -1872,7 +1907,7 @@ public machine pipeline_dependency_violations(
         let source_root: @[u8] = |paths|::source_compiler();
         let native_root: @[u8] = |native_stages|::driver();
         let build_root: @[u8] = |paths|::build_coordinator();
-        transition group_index {
+        let outcome: bool8 = match group_index {
             0u64 -> |runtime|::under(next, native_root),
             1u64 ->
                 |runtime|::under(next, source_root) || |runtime|::under(next, native_root) || |runtime|::under(next, build_root) || |byte_buffers|::slice_equal(
@@ -1888,7 +1923,8 @@ public machine pipeline_dependency_violations(
                 |runtime|::under(next, source_root) && !reads_pub
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine group_missing_owner_message(
@@ -1912,7 +1948,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(4096u64) {
+        let outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(4096u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |runtime|::TextArenaCreateOutcome::Ok { arena as queue_arena } ->
                 // Queue item stride = 32 bytes: [path_off, path_len, chain_off, chain_len]
@@ -1932,7 +1968,8 @@ public machine pipeline_dependency_violations(
                                 seed_and_bfs(metadata, group_index, move queue_arena, move queue_list, move seen, move violations)
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine enqueue_node(
@@ -1946,7 +1983,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::string_map_lookup(@arena, @seen, path) {
+        let outcome: QueueOutcome = match |runtime|::string_map_lookup(@arena, @seen, path) {
             |byte_buffers|::FindOutcome::Found { index as _ } -> QueueOutcome::Ok { arena: move arena, queue: move queue, seen: move seen },
             |byte_buffers|::FindOutcome::NotFound ->
                 match |runtime|::arena_push_bytes(move arena, path) {
@@ -1996,7 +2033,8 @@ public machine pipeline_dependency_violations(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_and_bfs(
@@ -2011,7 +2049,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition seed_packages(metadata, group_index, 0u64, metadata.packages.count, move queue_arena, move queue_list, move seen) {
+        let outcome: |dependencies|::ViolationListOutcome = match seed_packages(metadata, group_index, 0u64, metadata.packages.count, move queue_arena, move queue_list, move seen) {
             QueueOutcome::Failed { arena as arena_on_error, queue as queue_on_error, seen as collection_on_error } -> {
                 |runtime|::arena_release(move arena_on_error);
                 |runtime|::record_list_release(move queue_on_error);
@@ -2035,7 +2073,8 @@ public machine pipeline_dependency_violations(
                     },
                     false -> bfs_step(metadata, group_index, 0u64, move seeded_arena, move seeded_queue, move seeded_seen, move violations)
                 }
-        }
+        };
+        outcome
     }
 
     machine seed_packages(
@@ -2052,7 +2091,7 @@ public machine pipeline_dependency_violations(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates? {
-        transition remaining > 0u64 {
+        let outcome: QueueOutcome = match remaining > 0u64 {
             false -> QueueOutcome::Ok { arena: move arena, queue: move queue, seen: move seen },
             true -> {
                 let path_span: |runtime|::TextSpan = |dependencies|::metadata_package_dir_span(metadata, package_index);
@@ -2102,7 +2141,8 @@ public machine pipeline_dependency_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_step(
@@ -2119,7 +2159,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition cursor < queue.count {
+        let outcome: |dependencies|::ViolationListOutcome = match cursor < queue.count {
             false -> {
                 |runtime|::arena_release(move arena);
                 |runtime|::record_list_release(move queue);
@@ -2176,7 +2216,8 @@ public machine pipeline_dependency_violations(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_node_dependencies(
@@ -2197,7 +2238,7 @@ public machine pipeline_dependency_violations(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition step_dependency(
+        let outcome: |dependencies|::ViolationListOutcome = match step_dependency(
                 metadata,
                 group_index,
                 path_span,
@@ -2225,7 +2266,8 @@ public machine pipeline_dependency_violations(
                         |dependencies|::ViolationListOutcome::Ok { list: move next_violations }
                     }
                 }
-        }
+        };
+        outcome
 
         machine record_forbidden_dependency_step(
             chain_span: |runtime|::TextSpan,
@@ -2240,7 +2282,7 @@ public machine pipeline_dependency_violations(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
+            let outcome: ExpandOutcome = match |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
                 |byte_buffers|::BufferCreateOutcome::Failed ->
                     ExpandOutcome::Failed {
                         arena: move arena,
@@ -2294,7 +2336,8 @@ public machine pipeline_dependency_violations(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine step_dependency(
@@ -2314,7 +2357,7 @@ public machine pipeline_dependency_violations(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates? {
-            transition remaining > 0u64 {
+            let outcome: ExpandOutcome = match remaining > 0u64 {
                 false -> ExpandOutcome::Ok {
                         arena: move arena,
                         queue: move queue,
@@ -2489,7 +2532,8 @@ public machine pipeline_dependency_violations(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine enqueue_child_chain(
@@ -2504,7 +2548,7 @@ public machine pipeline_dependency_violations(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
+            let outcome: QueueOutcome = match |runtime|::arena_copy_to_new_buffer(@arena, chain_span) {
                 |byte_buffers|::BufferCreateOutcome::Failed -> QueueOutcome::Failed { arena: move arena, queue: move queue, seen: move seen },
                 |byte_buffers|::BufferCreateOutcome::Ok { buffer as parent_buffer } -> {
                     let parent_chain: @[u8] = view_bytes(@parent_buffer);
@@ -2543,7 +2587,8 @@ public machine pipeline_dependency_violations(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine push_forbidden_compiler_message(
@@ -2555,7 +2600,7 @@ public machine pipeline_dependency_violations(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |dependencies|::violations_push_joined3(move violations, "forbidden compiler dependency: ", chain_slice, " -> ") {
+            let outcome: |dependencies|::ViolationListOutcome = match |dependencies|::violations_push_joined3(move violations, "forbidden compiler dependency: ", chain_slice, " -> ") {
                 |dependencies|::ViolationListOutcome::Failed { list as failed } -> |dependencies|::ViolationListOutcome::Failed { list: move failed },
                 |dependencies|::ViolationListOutcome::Ok { list as with_prefix } ->
                     match with_prefix.entries.count >= 1u64 {
@@ -2598,7 +2643,8 @@ public machine pipeline_dependency_violations(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -2691,7 +2737,7 @@ public machine runtime_violations(
         |paths|::permitted_owner_at(12u64)
     ];
     let coord_forbidden: [@[u8]; 2] = [|paths|::interpreter(), |paths|::runtime_root()];
-    transition dependency_violations(metadata, |paths|::native_root(), @native_driver_owners[..], move violations) {
+    let outcome: |dependencies|::ViolationListOutcome = match dependency_violations(metadata, |paths|::native_root(), @native_driver_owners[..], move violations) {
         |dependencies|::ViolationListOutcome::Failed { list as failed_native_driver } ->
             |dependencies|::ViolationListOutcome::Failed { list: move failed_native_driver },
         |dependencies|::ViolationListOutcome::Ok { list as after_native_driver } ->
@@ -2727,5 +2773,6 @@ public machine runtime_violations(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

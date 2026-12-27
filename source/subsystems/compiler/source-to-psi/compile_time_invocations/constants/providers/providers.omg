@@ -143,15 +143,17 @@ machine selections_contains_loop(
 ) -> bool8
     requires byte_length <= selections.length && index <= byte_length
     reaches none
-    terminates by byte_length - index {
-    match index == byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index == byte_length {
         true -> false,
         false ->
             match selection_row_eq(selections[index], target) {
                 true -> true,
                 false -> selections_contains_loop(selections, byte_length, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_u64(
@@ -161,9 +163,10 @@ machine sift_down_u64(
 )
     requires heap_size <= values.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -178,7 +181,7 @@ machine sift_down_u64(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+            match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                 false -> {},
                 true -> {
                     let saved_root: u64 = values[root_index];
@@ -188,7 +191,7 @@ machine sift_down_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -198,7 +201,8 @@ machine build_u64_heap(
 )
     requires value_count <= values.length && remaining_roots <= value_count
     reaches none
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -206,7 +210,7 @@ machine build_u64_heap(
             sift_down_u64(values, root_index, value_count);
             build_u64_heap(values, root_index, value_count)
         }
-    }
+    };
 }
 
 machine drain_u64_heap(
@@ -215,7 +219,8 @@ machine drain_u64_heap(
 )
     requires heap_size <= values.length
     reaches none
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -226,7 +231,7 @@ machine drain_u64_heap(
             sift_down_u64(values, 0u64, last_index);
             drain_u64_heap(values, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_heapsort(
@@ -234,14 +239,15 @@ machine sort_u64_heapsort(
     value_count: u64
 )
     requires value_count <= values.length
-    reaches none {
+    reaches none
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_heap(values, value_count / 2u64, value_count);
             drain_u64_heap(values, value_count)
         }
-    }
+    };
 }
 
 machine dedup_u64_loop(
@@ -253,8 +259,9 @@ machine dedup_u64_loop(
     requires byte_length <= array.length && read_idx <= byte_length && write_idx <= byte_length && write_idx >= 1u64
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx {
-    match read_idx == byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx == byte_length {
         true -> write_idx,
         false -> {
             let current: u64 = array[read_idx];
@@ -271,21 +278,23 @@ machine dedup_u64_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine choice_lt(
     left: TargetBoundaryChoice,
     right: TargetBoundaryChoice
 ) -> bool8 {
-    match left.target_index != right.target_index {
+    let outcome: bool8 = match left.target_index != right.target_index {
         true -> left.target_index < right.target_index,
         false ->
             match left.boundary_id != right.boundary_id {
                 true -> left.boundary_id < right.boundary_id,
                 false -> left.order < right.order
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_choices(
@@ -295,9 +304,10 @@ machine sift_down_choices(
 )
     requires heap_size <= rows.length && root_index < heap_size
     reaches none
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -312,7 +322,7 @@ machine sift_down_choices(
                     }
                 }
             };
-            transition heap_size - largest_child < heap_size - root_index && choice_lt(rows[root_index], rows[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && choice_lt(rows[root_index], rows[largest_child]) {
                 false -> {},
                 true -> {
                     let saved_root: TargetBoundaryChoice = rows[root_index];
@@ -322,7 +332,7 @@ machine sift_down_choices(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_choices_heap(
@@ -332,7 +342,8 @@ machine build_choices_heap(
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     reaches none
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -340,7 +351,7 @@ machine build_choices_heap(
             sift_down_choices(rows, root_index, row_count);
             build_choices_heap(rows, root_index, row_count)
         }
-    }
+    };
 }
 
 machine drain_choices_heap(
@@ -349,7 +360,8 @@ machine drain_choices_heap(
 )
     requires heap_size <= rows.length
     reaches none
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -360,7 +372,7 @@ machine drain_choices_heap(
             sift_down_choices(rows, 0u64, last_index);
             drain_choices_heap(rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_choices_heapsort(
@@ -368,14 +380,15 @@ machine sort_choices_heapsort(
     row_count: u64
 )
     requires row_count <= rows.length
-    reaches none {
+    reaches none
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_choices_heap(rows, row_count / 2u64, row_count);
             drain_choices_heap(rows, row_count)
         }
-    }
+    };
 }
 
 // Keeps the latest (highest `order`) entry per `(target_index, boundary_id)` pair,
@@ -389,8 +402,9 @@ machine dedup_choices_keep_last_loop(
     requires byte_length <= array.length && read_idx <= byte_length && write_idx <= byte_length && write_idx >= 1u64
     ensures result <= byte_length
     reaches none
-    terminates by byte_length - read_idx {
-    match read_idx == byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx == byte_length {
         true -> write_idx,
         false -> {
             let current: TargetBoundaryChoice = array[read_idx];
@@ -410,7 +424,8 @@ machine dedup_choices_keep_last_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_target_choice(
@@ -422,8 +437,9 @@ machine lookup_target_choice(
 ) -> ChoiceLookup
     requires lo <= array.length && span <= array.length - lo
     reaches none
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: ChoiceLookup = match span == 0u64 {
         true -> ChoiceLookup {
                 found: false,
                 identity: provider_identity(0u64, 0u64, 0u64, 0u64)
@@ -455,7 +471,8 @@ machine lookup_target_choice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_requirements_loop(
@@ -472,8 +489,9 @@ machine collect_requirements_loop(
     requires index <= requirements.length && b_count <= boundaries.length && c_count <= choices.length && sel_count <= out_selections.length
     ensures result.boundary_count <= boundaries.length && result.choice_count <= choices.length && result.selection_count <= out_selections.length
     reaches none
-    terminates by requirements.length - index {
-    match index == requirements.length {
+    terminates by requirements.length - index
+{
+    let outcome: CollectOutcome = match index == requirements.length {
         true ->
             CollectOutcome {
                 error: PROV_ERR_NONE,
@@ -578,7 +596,8 @@ machine collect_requirements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_other_targets_loop(
@@ -591,8 +610,9 @@ machine verify_other_targets_loop(
 ) -> AgreeOutcome
     requires target_idx <= target_count && choice_count <= choices.length
     reaches none
-    terminates by target_count - target_idx {
-    match target_idx == target_count {
+    terminates by target_count - target_idx
+{
+    let outcome: AgreeOutcome = match target_idx == target_count {
         true -> AgreeOutcome {
                 error: PROV_ERR_NONE,
                 offending_target: 0u64,
@@ -610,7 +630,8 @@ machine verify_other_targets_loop(
                 false -> verify_other_targets_loop(boundary_id, first, target_idx + 1u64, target_count, choices, choice_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_boundaries_loop(
@@ -623,8 +644,9 @@ machine verify_boundaries_loop(
 ) -> AgreeOutcome
     requires target_count >= 1u64 && b_count <= boundaries.length && b_idx <= b_count && choice_count <= choices.length
     reaches none
-    terminates by b_count - b_idx {
-    match b_idx == b_count {
+    terminates by b_count - b_idx
+{
+    let outcome: AgreeOutcome = match b_idx == b_count {
         true -> AgreeOutcome {
                 error: PROV_ERR_NONE,
                 offending_target: 0u64,
@@ -647,7 +669,8 @@ machine verify_boundaries_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded caller-owned slice port of `constants::providers::choices`:
@@ -661,7 +684,7 @@ public machine resolve_provider_choices_slice(
     choices_scratch: @mutable [TargetBoundaryChoice],
     out_selections: @mutable [ProviderSelectionRow]
 ) -> ChoicesOutcome {
-    match target_count == 0u64 {
+    let outcome: ChoicesOutcome = match target_count == 0u64 {
         true -> ChoicesOutcome {
                 error: PROV_ERR_NO_TARGETS,
                 offending_target: 0u64,
@@ -723,7 +746,8 @@ public machine resolve_provider_choices_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hash_selection_slot(
@@ -731,7 +755,8 @@ machine hash_selection_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let s0: u64 = row.selection_id & 65535u64;
     let s1: u64 = (row.selection_id >> 16u64) & 65535u64;
     let vh0: u64 = row.identity.value_head & 65535u64;
@@ -752,7 +777,8 @@ machine selection_probe_contains(
     target: ProviderSelectionRow
 ) -> bool8
     requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64
-    reaches none {
+    reaches none
+{
     let start: u64 = hash_selection_slot(target, mask);
     step(items, count, slots, mask, target, start, 0u64)
 
@@ -767,8 +793,9 @@ machine selection_probe_contains(
     ) -> bool8
         requires count <= items.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
         reaches none
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: bool8 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -783,7 +810,8 @@ machine selection_probe_contains(
                 }
             },
             false -> selections_contains_loop(items, count, 0u64, target)
-        }
+        };
+        outcome
     }
 }
 
@@ -795,7 +823,8 @@ machine selection_probe_insert(
     mask: u64
 )
     requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
-    reaches none {
+    reaches none
+{
     let start: u64 = hash_selection_slot(row, mask);
     step(items, index, row, slots, mask, start, 0u64);
 
@@ -810,8 +839,9 @@ machine selection_probe_insert(
     )
         requires index < items.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
         reaches none
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -828,7 +858,7 @@ machine selection_probe_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -841,14 +871,15 @@ machine selection_probe_seed(
 )
     requires count <= items.length && count <= 2048u64 && index <= count && slots.length > 0u64 && mask == slots.length - 1u64
     reaches none
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             selection_probe_insert(items, index, items[index], slots, mask);
             selection_probe_seed(items, count, index + 1u64, slots, mask)
         },
         false -> {}
-    }
+    };
 }
 
 machine merge_reached_with_slots(
@@ -865,7 +896,8 @@ machine merge_reached_with_slots(
         && slots.length > 0u64
         && mask == slots.length - 1u64
     ensures result <= supplied.length && supplied_count <= result
-    reaches none {
+    reaches none
+{
     selection_probe_seed(@supplied[..], supplied_count, 0u64, slots, mask);
     step(reached, reached_count, 0u64, supplied, supplied_count, slots, mask)
 
@@ -886,8 +918,9 @@ machine merge_reached_with_slots(
             && mask == slots.length - 1u64
         ensures result <= supplied.length && count <= result
         reaches none
-        terminates by reached_count - index {
-        match index == reached_count {
+        terminates by reached_count - index
+    {
+        let outcome: u64 = match index == reached_count {
             true -> count,
             false -> {
                 let row: ProviderSelectionRow = reached[index];
@@ -904,7 +937,8 @@ machine merge_reached_with_slots(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -916,7 +950,8 @@ machine merge_reached_wide(
 ) -> u64
     requires reached_count <= reached.length && supplied_count <= supplied.length && supplied.length <= 2048u64
     ensures result <= supplied.length && supplied_count <= result
-    reaches none {
+    reaches none
+{
     mutable slots: [u16; 4096];
     merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 4095u64)
 }
@@ -930,8 +965,9 @@ public machine merge_reached_selections(
     supplied_count: u64
 ) -> u64
     requires reached_count <= reached.length && supplied_count <= supplied.length
-    ensures result <= supplied.length && supplied_count <= result {
-    match reached_count > 12u64 && supplied.length > 12u64 && supplied.length <= 256u64 {
+    ensures result <= supplied.length && supplied_count <= result
+{
+    let outcome: u64 = match reached_count > 12u64 && supplied.length > 12u64 && supplied.length <= 256u64 {
         true -> {
             mutable slots: [u16; 512];
             merge_reached_with_slots(reached, reached_count, supplied, supplied_count, @mutable slots[..], 511u64)
@@ -941,7 +977,8 @@ public machine merge_reached_selections(
                 true -> merge_reached_wide(reached, reached_count, supplied, supplied_count),
                 false -> merge_loop(reached, reached_count, 0u64, supplied, supplied_count)
             }
-    }
+    };
+    outcome
 
     machine merge_loop(
         reached: @[ProviderSelectionRow],
@@ -953,8 +990,9 @@ public machine merge_reached_selections(
         requires reached_count <= reached.length && index <= reached_count && count <= supplied.length
         ensures result <= supplied.length && count <= result
         reaches none
-        terminates by reached_count - index {
-        match index == reached_count {
+        terminates by reached_count - index
+    {
+        let outcome: u64 = match index == reached_count {
             true -> count,
             false -> {
                 let row: ProviderSelectionRow = reached[index];
@@ -970,7 +1008,8 @@ public machine merge_reached_selections(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -981,7 +1020,7 @@ public machine classify_provider_dispatch(
     anchor_target: u64,
     reached_count: u64
 ) -> DispatchOutcome {
-    match !needs_selected_provider {
+    let outcome: DispatchOutcome = match !needs_selected_provider {
         true -> DispatchOutcome {
                 kind: DISPATCH_INDEPENDENT,
                 anchor_target: 0u64,
@@ -1008,5 +1047,6 @@ public machine classify_provider_dispatch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

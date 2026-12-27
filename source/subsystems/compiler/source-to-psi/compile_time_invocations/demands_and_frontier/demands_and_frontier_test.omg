@@ -49,8 +49,9 @@ machine assert_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -62,7 +63,8 @@ machine make_symbol(
     arena_index: u32,
     generation: u32
 ) -> |demand_types|::SymbolKey
-    reaches none {
+    reaches none
+{
     |demand_types|::SymbolKey { arena_index: arena_index, generation: generation }
 }
 
@@ -71,7 +73,8 @@ machine make_span(
     start_offset: u64,
     end_offset: u64
 ) -> |demand_types|::SourceSpan
-    reaches none {
+    reaches none
+{
     |demand_types|::SourceSpan {
         source_id: source_id,
         start_offset: start_offset,
@@ -82,8 +85,9 @@ machine make_span(
 machine demand_refusal_is_stale(
     refusal: |demand_types|::DemandRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |demand_types|::DemandRefusal::StaleSourceDeclaration -> true,
         _ -> false
     }
@@ -92,8 +96,9 @@ machine demand_refusal_is_stale(
 machine demand_refusal_is_lost_owner(
     refusal: |demand_types|::DemandRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |demand_types|::DemandRefusal::LostOwningDeclaration -> true,
         _ -> false
     }
@@ -102,8 +107,9 @@ machine demand_refusal_is_lost_owner(
 machine demand_refusal_is_invalid_subject(
     refusal: |demand_types|::DemandRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |demand_types|::DemandRefusal::InvalidSubjectDeclaration -> true,
         _ -> false
     }
@@ -112,8 +118,9 @@ machine demand_refusal_is_invalid_subject(
 machine demand_refusal_is_missing_source_file(
     refusal: |demand_types|::DemandRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |demand_types|::DemandRefusal::MissingDeclarationSourceFile -> true,
         _ -> false
     }
@@ -122,8 +129,9 @@ machine demand_refusal_is_missing_source_file(
 machine typed_refusal_is_invalid_requester(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::InvalidRequesterOrigin -> true,
         _ -> false
     }
@@ -132,8 +140,9 @@ machine typed_refusal_is_invalid_requester(
 machine typed_refusal_is_missing_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::MissingGeneratedCaller -> true,
         _ -> false
     }
@@ -142,8 +151,9 @@ machine typed_refusal_is_missing_caller(
 machine typed_refusal_is_duplicate_caller(
     refusal: |invocation_lifecycle|::TypedInvocationRefusal
 ) -> bool8
-    reaches none {
-    match refusal {
+    reaches none
+{
+    transition refusal {
         |invocation_lifecycle|::TypedInvocationRefusal::DuplicateGeneratedCaller -> true,
         _ -> false
     }
@@ -151,7 +161,8 @@ machine typed_refusal_is_duplicate_caller(
 
 public machine test_reflect_callable_targets_positive_and_negative()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let callable_machine: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let callable_state_first: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let callable_state_second: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -207,7 +218,8 @@ public machine test_reflect_callable_targets_positive_and_negative()
 
 public machine test_layout_storage_candidates_positive_and_negative()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let layout_storage_symbol: |demand_types|::SymbolKey = make_symbol(100u32, 1u32);
     let closed_instance_symbol: |demand_types|::SymbolKey = make_symbol(101u32, 1u32);
     let ordinary_data_symbol: |demand_types|::SymbolKey = make_symbol(102u32, 1u32);
@@ -415,7 +427,8 @@ public machine test_layout_storage_candidates_positive_and_negative()
 
 public machine test_specialized_scopes_entry_and_provider_captures()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let template_entry: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let other_entry: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let closed_entry: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -616,7 +629,8 @@ public machine test_specialized_scopes_entry_and_provider_captures()
 
 public machine test_demands_conformance_isolation_and_supplies()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let requirement_first: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let requirement_second: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let machine_first: |demand_types|::SymbolKey = make_symbol(20u32, 1u32);
@@ -797,7 +811,8 @@ public machine test_demands_conformance_isolation_and_supplies()
 
 public machine test_demands_generic_specializations_only_described_and_subjects()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry_symbol: |demand_types|::SymbolKey = make_symbol(1u32, 1u32);
     let requirement_template: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let closed_requirement: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
@@ -1017,7 +1032,8 @@ public machine test_demands_generic_specializations_only_described_and_subjects(
 
 public machine test_typed_invocation_lifecycle_and_refusals()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let requester_symbol: |demand_types|::SymbolKey = make_symbol(5u32, 1u32);
     let unknown_requester: |demand_types|::SymbolKey = make_symbol(6u32, 1u32);
     mutable scratch: TestInvocationScratch = TestInvocationScratch { .. };
@@ -1143,7 +1159,8 @@ public machine test_typed_invocation_lifecycle_and_refusals()
 
 public machine test_frontier_recorded_work_and_declared_jobs()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unevaluated_const: |demand_types|::SymbolKey = make_symbol(10u32, 1u32);
     let entry_backed_const: |demand_types|::SymbolKey = make_symbol(11u32, 1u32);
     let entry_machine: |demand_types|::SymbolKey = make_symbol(12u32, 1u32);
@@ -1504,7 +1521,8 @@ public machine test_frontier_recorded_work_and_declared_jobs()
 
 public machine test_frontier_defer_refresh_require_and_authority_rejoin()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let layout_symbol: |demand_types|::SymbolKey = make_symbol(70u32, 1u32);
     let owner_alpha: |demand_types|::SymbolKey = make_symbol(80u32, 1u32);
     let owner_beta: |demand_types|::SymbolKey = make_symbol(81u32, 1u32);
@@ -1930,7 +1948,8 @@ machine select_product(
     output: @mutable [|demand_types|::SymbolKey]
 ) -> |demand_types|::DeclarationSelectionOutcome
     requires slots.length <= 8
-    ensures result.selected_count <= output.length {
+    ensures result.selected_count <= output.length
+{
     let symbols: [|demand_types|::SymbolKey; 0] = [];
     let packages: [u64; 0] = [];
     let bindings: [|demand_types|::BoundCallableShapeRecord; 0] = [];
@@ -1983,7 +2002,8 @@ machine select_product(
 
 public machine test_registered_subjects_defer_only_implicit_test_demands()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable subjects: [|demand_types|::SubjectDeclarationMetadata; 8] = [
         product_subject(1, |demand_types|::SubjectRole::Ordinary),
         product_subject(2, |demand_types|::SubjectRole::TestSatisfier),
@@ -2071,7 +2091,8 @@ public machine test_registered_subjects_defer_only_implicit_test_demands()
 
 public machine test_symbol_and_frontier_status()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let valid_sym: |demand_types|::SymbolKey = |demand_types|::SymbolKey { arena_index: 1u32, generation: 1u32 };
     assert_true(|demand_types|::symbol_key_is_valid(valid_sym));
     assert_true(!|demand_types|::symbol_key_is_valid(|demand_types|::NO_SYMBOL_KEY));
@@ -2088,8 +2109,9 @@ machine fill_20_scopes_and_base_entries(
     index: u64
 )
     requires index <= 20u64 && base_scopes.length >= 20u64 && base_entries.length >= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         false -> {},
         true -> {
             // Scope 19 contains the registration operation symbol (900, 1); all others hold unique symbols.
@@ -2108,7 +2130,7 @@ machine fill_20_scopes_and_base_entries(
             };
             fill_20_scopes_and_base_entries(base_scopes, base_entries, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_36_entry_applications(
@@ -2116,8 +2138,9 @@ machine fill_36_entry_applications(
     index: u64
 )
     requires index <= 36u64 && apps.length >= 36u64
-    terminates by 36u64 - index {
-    transition index < 36u64 {
+    terminates by 36u64 - index
+{
+    match index < 36u64 {
         false -> {},
         true -> {
             apps[index] = |scopes|::EntryApplicationRecord {
@@ -2129,12 +2152,13 @@ machine fill_36_entry_applications(
             };
             fill_36_entry_applications(apps, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_scope_propagation_across_twenty_targets()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Propagate 36 closed entries into scope 19 alongside its existing entry.
     mutable base_scopes: [|demand_types|::TargetLayoutScopeRecord; 20];
     mutable base_entries: [|demand_types|::SymbolKey; 20];
@@ -2203,8 +2227,9 @@ machine fill_160_unevaluated_constants(
     index: u64
 )
     requires index <= 160u64 && constants.length >= 160u64
-    terminates by 160u64 - index {
-    transition index < 160u64 {
+    terminates by 160u64 - index
+{
+    match index < 160u64 {
         false -> {},
         true -> {
             constants[index] = |frontier_engine|::ConstDeclarationRow {
@@ -2215,7 +2240,7 @@ machine fill_160_unevaluated_constants(
             };
             fill_160_unevaluated_constants(constants, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_200_materialized_expressions(
@@ -2225,8 +2250,9 @@ machine fill_200_materialized_expressions(
     index: u64
 )
     requires index <= 200u64 && expressions.length >= 200u64 && owners.length >= 200u64 && spans.length >= 200u64
-    terminates by 200u64 - index {
-    transition index < 200u64 {
+    terminates by 200u64 - index
+{
+    match index < 200u64 {
         false -> {},
         true -> {
             let owner_sym: |demand_types|::SymbolKey = make_symbol((4000u64 + index) as u32, 1u32);
@@ -2249,7 +2275,7 @@ machine fill_200_materialized_expressions(
             };
             fill_200_materialized_expressions(expressions, owners, spans, index + 1u64)
         }
-    }
+    };
 }
 
 machine populate_80_authority_packages(
@@ -2259,20 +2285,23 @@ machine populate_80_authority_packages(
     index: u64
 ) -> bool8
     requires index <= 80u64
-    terminates by 80u64 - index {
-    transition index < 80u64 {
+    terminates by 80u64 - index
+{
+    let outcome: bool8 = match index < 80u64 {
         false -> true,
         true ->
             match |frontier_engine|::authority_scope_add_package_slices(header, packages, grants, 100u64 + index) {
                 false -> false,
                 true -> populate_80_authority_packages(header, packages, grants, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_frontier_unbounded_200_deferred_rows_160_constants_and_80_packages()
     satisfies DemandsAndFrontierTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 160 unevaluated constants (> legacy 128 cap) with fail-closed scratch overflow & O(log N) lookup.
     mutable consts160: [|frontier_engine|::ConstDeclarationRow; 160];
     fill_160_unevaluated_constants(@mutable consts160[..], 0u64);

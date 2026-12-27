@@ -67,15 +67,15 @@ machine eval_ordered_scalar_cmp(
 ) -> GuardResult {
     let left_index: u64 = left_id as u64;
     let right_index: u64 = right_id as u64;
-    transition left_index < scalars.length && right_index < scalars.length {
+    let outcome: GuardResult = match left_index < scalars.length && right_index < scalars.length {
         true -> {
             let ls: |bud|::ScalarNode = scalars[left_index];
             let rs: |bud|::ScalarNode = scalars[right_index];
-            transition scalar_types_match(ls, rs) {
+            match scalar_types_match(ls, rs) {
                 true -> {
-                    transition prop_kind == |bud|::PROP_SCALAR_EQ && ls.type_kind == |int_eval|::SCALAR_TYPE_BOOL {
+                    match prop_kind == |bud|::PROP_SCALAR_EQ && ls.type_kind == |int_eval|::SCALAR_TYPE_BOOL {
                         true -> {
-                            transition ls.kind == |bud|::SCALAR_BOOL && rs.kind == |bud|::SCALAR_BOOL {
+                            match ls.kind == |bud|::SCALAR_BOOL && rs.kind == |bud|::SCALAR_BOOL {
                                 true -> guard_ok(|ieee|::tri_from_bool(ls.bool_val == rs.bool_val)),
                                 _ -> guard_ok(|ieee|::TRI_UNKNOWN)
                             }
@@ -87,7 +87,8 @@ machine eval_ordered_scalar_cmp(
             }
         },
         _ -> guard_ok(|ieee|::TRI_UNKNOWN)
-    }
+    };
+    outcome
 
     machine compare_int_scalars(
         prop_kind: u8,
@@ -98,10 +99,10 @@ machine eval_ordered_scalar_cmp(
         right_id: u32
     ) -> GuardResult {
         let lv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, left_id);
-        transition lv.status == |int_eval|::EVAL_OK {
+        let outcome: GuardResult = match lv.status == |int_eval|::EVAL_OK {
             true -> {
                 let rv: |int_eval|::EvalValueResult = |int_eval|::scalar_integer_big(scalars, wide_pool, val_stack, right_id);
-                transition rv.status == |int_eval|::EVAL_OK {
+                match rv.status == |int_eval|::EVAL_OK {
                     true -> {
                         let ord: u8 = |bn|::bi_cmp(lv.value, rv.value);
                         let matched: bool8 = match prop_kind {
@@ -123,7 +124,8 @@ machine eval_ordered_scalar_cmp(
                     true -> guard_limit(),
                     _ -> guard_ok(|ieee|::TRI_UNKNOWN)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -138,7 +140,7 @@ machine eval_math_cmp(
     right_id: u32
 ) -> GuardResult {
     let cmp: |int_eval|::EvalCompareResult = |int_eval|::evaluator_compare(eval, maths, scalars, wide_pool, val_stack, left_id, right_id);
-    match cmp.status {
+    let outcome: GuardResult = match cmp.status {
         0u8 -> {
             let matched: bool8 = match prop_kind {
                 6u8 -> cmp.ordering == |bn|::CMP_EQ,
@@ -149,7 +151,8 @@ machine eval_math_cmp(
         },
         2u8 -> guard_limit(),
         _ -> guard_ok(|ieee|::TRI_UNKNOWN)
-    }
+    };
+    outcome
 }
 
 machine eval_leaf(
@@ -162,7 +165,7 @@ machine eval_leaf(
     fm_scratch: @mutable [|bn|::ExactFloat],
     eval: @mutable |int_eval|::ClosedIntegerEvaluator
 ) -> GuardResult {
-    match position.kind {
+    let outcome: GuardResult = match position.kind {
         0u8 -> guard_ok(|ieee|::TRI_TRUE),
         1u8 -> guard_ok(|ieee|::TRI_FALSE),
         3u8 -> eval_ordered_scalar_cmp(3u8, scalars, wide_pool, val_stack, position.left, position.right),
@@ -184,7 +187,8 @@ machine eval_leaf(
                 fm_scratch
             )),
         _ -> guard_ok(|ieee|::TRI_UNKNOWN)
-    }
+    };
+    outcome
 }
 
 const WALK_ENTER: u8 = 0u8;
@@ -247,21 +251,22 @@ public machine closed_guard(
         remaining_steps: u64
     ) -> GuardResult
         requires fp <= frames.length
-        terminates by remaining_steps {
-        transition mode == WALK_DONE {
+        terminates by remaining_steps
+    {
+        let outcome: GuardResult = match mode == WALK_DONE {
             true -> current_res,
             _ -> {
-                transition remaining_steps > 0u64 {
+                match remaining_steps > 0u64 {
                     false -> guard_limit(),
                     true -> {
                         let next_step: WalkStep = match mode == WALK_ENTER {
                             true -> enter_node(props, prop_children, scalars, maths, wide_pool, val_stack, fm_rows, fm_scratch, eval, frames, fp, node_id),
                             _ -> deliver_value(prop_children, frames, fp, current_res)
                         };
-                        transition next_step.mode == WALK_DONE {
+                        match next_step.mode == WALK_DONE {
                             true -> next_step.res,
                             _ -> {
-                                transition next_step.fp <= frames.length {
+                                match next_step.fp <= frames.length {
                                     true ->
                                         walk_loop(
                                             props,
@@ -287,7 +292,8 @@ public machine closed_guard(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enter_node(
@@ -304,12 +310,13 @@ public machine closed_guard(
         fp: u64,
         id: u32
     ) -> WalkStep
-        requires fp <= frames.length {
+        requires fp <= frames.length
+    {
         let prop_index: u64 = id as u64;
-        transition fp < |bud|::MAX_BUDGET_DEPTH && fp < frames.length && prop_index < props.length {
+        let selected_outcome: WalkStep = match fp < |bud|::MAX_BUDGET_DEPTH && fp < frames.length && prop_index < props.length {
             true -> {
                 let position: |bud|::PropNode = props[prop_index];
-                transition position.kind == |bud|::PROP_CONJUNCTION || position.kind == |bud|::PROP_DISJUNCTION {
+                match position.kind == |bud|::PROP_CONJUNCTION || position.kind == |bud|::PROP_DISJUNCTION {
                     true -> {
                         let identity: u8 = match position.kind == |bud|::PROP_CONJUNCTION {
                             true -> |ieee|::TRI_TRUE,
@@ -317,7 +324,7 @@ public machine closed_guard(
                         };
                         let start: u64 = position.left as u64;
                         let byte_length: u64 = position.right as u64;
-                        transition byte_length == 0u64 {
+                        match byte_length == 0u64 {
                             true -> WalkStep {
                                     mode: WALK_DELIVER,
                                     fp: fp,
@@ -325,7 +332,7 @@ public machine closed_guard(
                                     res: guard_ok(identity)
                                 },
                             _ -> {
-                                transition start < prop_children.length && byte_length <= prop_children.length - start {
+                                match start < prop_children.length && byte_length <= prop_children.length - start {
                                     true -> {
                                         frames[fp] = PropFrame {
                                             kind: PFRAME_CONNECTIVE,
@@ -355,7 +362,7 @@ public machine closed_guard(
                         }
                     },
                     _ -> {
-                        transition position.kind == |bud|::PROP_IMPLICATION {
+                        match position.kind == |bud|::PROP_IMPLICATION {
                             true -> {
                                 frames[fp] = PropFrame {
                                     kind: PFRAME_IMP_PREMISE,
@@ -383,7 +390,8 @@ public machine closed_guard(
                 }
             },
             _ -> WalkStep { mode: WALK_DONE, fp: fp, next_id: 0u32, res: guard_limit() }
-        }
+        };
+        selected_outcome
     }
 
     machine deliver_value(
@@ -392,23 +400,25 @@ public machine closed_guard(
         fp: u64,
         outcome: GuardResult
     ) -> WalkStep
-        requires fp <= frames.length {
-        transition outcome.status != |int_eval|::EVAL_OK || fp == 0u64 {
+        requires fp <= frames.length
+    {
+        let selected_outcome: WalkStep = match outcome.status != |int_eval|::EVAL_OK || fp == 0u64 {
             true -> WalkStep { mode: WALK_DONE, fp: fp, next_id: 0u32, res: outcome },
             _ -> {
                 let top_index: u64 = fp - 1u64;
                 let frame: PropFrame = frames[top_index];
-                transition frame.kind == PFRAME_CONNECTIVE {
+                match frame.kind == PFRAME_CONNECTIVE {
                     true -> resume_connective(prop_children, frames, top_index, frame, outcome),
                     _ -> {
-                        transition frame.kind == PFRAME_IMP_PREMISE {
+                        match frame.kind == PFRAME_IMP_PREMISE {
                             true -> resume_imp_premise(frames, top_index, frame, outcome),
                             _ -> resume_imp_concl(top_index, frame, outcome)
                         }
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine resume_connective(
@@ -418,9 +428,10 @@ public machine closed_guard(
         frame: PropFrame,
         outcome: GuardResult
     ) -> WalkStep
-        requires top_index < frames.length {
+        requires top_index < frames.length
+    {
         // Deciding child ends connective evaluation immediately without visiting later siblings.
-        transition outcome.truth != |ieee|::TRI_UNKNOWN && outcome.truth != frame.identity {
+        let selected_outcome: WalkStep = match outcome.truth != |ieee|::TRI_UNKNOWN && outcome.truth != frame.identity {
             true -> WalkStep {
                     mode: WALK_DELIVER,
                     fp: top_index,
@@ -429,7 +440,7 @@ public machine closed_guard(
                 },
             _ -> {
                 let next_unknown: bool8 = frame.saw_unknown || outcome.truth == |ieee|::TRI_UNKNOWN;
-                transition frame.next_i < frame.len && frame.start <= prop_children.length && frame.next_i < prop_children.length - frame.start {
+                match frame.next_i < frame.len && frame.start <= prop_children.length && frame.next_i < prop_children.length - frame.start {
                     true -> {
                         let next_child: u32 = prop_children[frame.start + frame.next_i];
                         frames[top_index] = PropFrame {
@@ -463,7 +474,8 @@ public machine closed_guard(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine resume_imp_premise(
@@ -472,8 +484,9 @@ public machine closed_guard(
         frame: PropFrame,
         outcome: GuardResult
     ) -> WalkStep
-        requires top_index < frames.length {
-        transition outcome.truth == |ieee|::TRI_FALSE {
+        requires top_index < frames.length
+    {
+        let selected_outcome: WalkStep = match outcome.truth == |ieee|::TRI_FALSE {
             true -> WalkStep {
                     mode: WALK_DELIVER,
                     fp: top_index,
@@ -498,7 +511,8 @@ public machine closed_guard(
                     res: guard_ok(|ieee|::TRI_UNKNOWN)
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine resume_imp_concl(

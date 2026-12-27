@@ -80,14 +80,15 @@ machine clear_u8_prefix(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = 0u8;
             clear_u8_prefix(buffer, count, index + 1u64)
         }
-    }
+    };
 }
 
 /// Unbounded slice-backed `plain_owned_shape` (`shared_byte_slots == false`) and
@@ -103,7 +104,8 @@ public machine check_owned_shape_with_scratch(
     stack_idx: @mutable [u64],
     stack_cur: @mutable [u64]
 ) -> bool8 {
-    match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length || stack_cur.length < types.length {
+    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length
+            || stack_cur.length < types.length {
         true -> false,
         false -> {
             let ridx: u64 = find_shape_type(types, root_id, 0u64);
@@ -115,7 +117,7 @@ public machine check_owned_shape_with_scratch(
                         false -> false,
                         true -> {
                             clear_u8_prefix(state, types.length, 0u64);
-                            state [ridx] = 1u8;
+                            state[ridx] = 1u8;
                             stack_idx[0u64] = ridx;
                             stack_cur[0u64] = 0u64;
                             owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, 1u64, types.length - 1u64, edges_out.total)
@@ -124,7 +126,8 @@ public machine check_owned_shape_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice-backed `owned_plain_referent_shape` using caller-owned
@@ -142,8 +145,8 @@ public machine check_owned_plain_referent_shape_with_scratch(
     owned_stack_idx: @mutable [u64],
     owned_stack_cur: @mutable [u64]
 ) -> bool8 {
-    match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length || stack_cur.length < types.length
-            || owned_state.length < types.length || owned_stack_idx.length < types.length || owned_stack_cur.length < types.length {
+    let outcome: bool8 = match types.length == 0u64 || types.length > 100000000u64 || state.length < types.length || stack_idx.length < types.length
+            || stack_cur.length < types.length || owned_state.length < types.length || owned_stack_idx.length < types.length || owned_stack_cur.length < types.length {
         true -> false,
         false -> {
             let ridx: u64 = find_shape_type(types, root_id, 0u64);
@@ -155,7 +158,7 @@ public machine check_owned_plain_referent_shape_with_scratch(
                         false -> false,
                         true -> {
                             clear_u8_prefix(state, types.length, 0u64);
-                            state [ridx] = 1u8;
+                            state[ridx] = 1u8;
                             stack_idx[0u64] = ridx;
                             stack_cur[0u64] = 0u64;
                             plain_referent_dfs(
@@ -176,7 +179,8 @@ public machine check_owned_plain_referent_shape_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice-backed `validate_transfer_source_memberships` prerequisite gap check
@@ -192,7 +196,7 @@ public machine classify_transfer_membership_gap_with_scratch(
     out_routed: @mutable [u64]
 ) -> TransferGapOut {
     let seeded: ClosureOut = seed_supplied_domains(supplied_domains, supplied_closure_scratch, 0u64, 0u64);
-    match seeded.ok {
+    let outcome: TransferGapOut = match seeded.ok {
         false -> TransferGapOut { status: GAP_CAPACITY_OVERFLOW, routed_count: 0u64 },
         true -> {
             let expanded: ClosureOut = expand_domain_closure(req_edges, supplied_closure_scratch, 0u64, seeded.len);
@@ -211,7 +215,8 @@ public machine classify_transfer_membership_gap_with_scratch(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_shape_edges(
@@ -222,8 +227,9 @@ machine count_shape_edges(
 ) -> EdgeCountOut
     requires index <= types.length && accumulator <= EDGE_BUDGET_CAP
     ensures result.total <= EDGE_BUDGET_CAP
-    terminates by types.length - index {
-    match index == types.length {
+    terminates by types.length - index
+{
+    let outcome: EdgeCountOut = match index == types.length {
         true -> EdgeCountOut { ok: true, total: accumulator },
         false -> {
             let type_entry: ShapeType = types[index];
@@ -240,7 +246,8 @@ machine count_shape_edges(
                 true -> count_shape_edges(types, fields_pool_len, index + 1u64, accumulator + edges)
             }
         }
-    }
+    };
+    outcome
 }
 
 const SHAPE_PUSH_REJECT: u8 = 0u8;
@@ -261,19 +268,21 @@ machine push_shape_child(
         && rem_white <= types.length
         && state.length >= types.length
         && stack_idx.length >= types.length
-        && stack_cur.length >= types.length {
+        && stack_cur.length >= types.length
+{
     let cidx: u64 = find_shape_type(types, target_type, 0u64);
-    match {
-        cidx >= types.length || state [cidx] == 1u8 -> SHAPE_PUSH_REJECT,
-        state [cidx] == 2u8 -> SHAPE_PUSH_VISITED,
+    let outcome: u8 = match {
+        cidx >= types.length || state[cidx] == 1u8 -> SHAPE_PUSH_REJECT,
+        state[cidx] == 2u8 -> SHAPE_PUSH_VISITED,
         sp < types.length && rem_white > 0u64 -> {
-            state [cidx] = 1u8;
+            state[cidx] = 1u8;
             stack_idx[sp] = cidx;
             stack_cur[sp] = 0u64;
             SHAPE_PUSH_PUSHED
         },
         _ -> SHAPE_PUSH_REJECT
-    }
+    };
+    outcome
 }
 
 machine owned_shape_dfs(
@@ -294,8 +303,9 @@ machine owned_shape_dfs(
         && state.length >= types.length
         && stack_idx.length >= types.length
         && stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp {
-    match sp == 0u64 {
+    terminates by 2u64 * rem_white + rem_edges + sp
+{
+    let outcome: bool8 = match sp == 0u64 {
         true -> true,
         false -> {
             let tidx: u64 = stack_idx[sp - 1u64];
@@ -312,7 +322,7 @@ machine owned_shape_dfs(
                         (current == 0u64 && type_entry.has_erased_lifetimes && !shared_byte_slots) || rejected_shape -> false,
                         type_entry.shape == SHAPE_BYTES_SHARED_VIEW && !shared_byte_slots -> false,
                         leaf_ok || (type_entry.shape == SHAPE_FIXED_ARRAY && current > 0u64) || (type_entry.shape != SHAPE_FIXED_ARRAY && current >= type_entry.fields_len) -> {
-                            state [tidx] = 2u8;
+                            state[tidx] = 2u8;
                             owned_shape_dfs(types, fields_pool, shared_byte_slots, state, stack_idx, stack_cur, sp - 1u64, rem_white, rem_edges)
                         },
                         rem_edges == 0u64 -> false,
@@ -376,7 +386,8 @@ machine owned_shape_dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine plain_referent_dfs(
@@ -402,8 +413,9 @@ machine plain_referent_dfs(
         && owned_state.length >= types.length
         && owned_stack_idx.length >= types.length
         && owned_stack_cur.length >= types.length
-    terminates by 2u64 * rem_white + rem_edges + sp {
-    match sp == 0u64 {
+    terminates by 2u64 * rem_white + rem_edges + sp
+{
+    let outcome: bool8 = match sp == 0u64 {
         true -> true,
         false -> {
             let tidx: u64 = stack_idx[sp - 1u64];
@@ -420,7 +432,7 @@ machine plain_referent_dfs(
                         type_entry.shape == SHAPE_TYPE_PARAM || type_entry.shape == SHAPE_BORROWING_OPAQUE || (type_entry.shape == SHAPE_OPAQUE && type_entry.has_erased_lifetimes) ->
                             false,
                         leaf_ok || (is_single_child && current > 0u64) || (!is_single_child && current >= type_entry.fields_len) -> {
-                            state [tidx] = 2u8;
+                            state[tidx] = 2u8;
                             plain_referent_dfs(
                                 types,
                                 fields_pool,
@@ -577,7 +589,8 @@ machine plain_referent_dfs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ClosureOut [copy] {
@@ -593,8 +606,9 @@ machine seed_supplied_domains(
 ) -> ClosureOut
     requires supplied_index <= supplied.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by supplied.length - supplied_index {
-    transition supplied_index < supplied.length {
+    terminates by supplied.length - supplied_index
+{
+    let outcome: ClosureOut = match supplied_index < supplied.length {
         false -> ClosureOut { ok: true, len: count },
         true -> {
             let domain_id: u64 = supplied[supplied_index];
@@ -610,7 +624,8 @@ machine seed_supplied_domains(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine claim_loop(
@@ -624,8 +639,9 @@ machine claim_loop(
     routed_count: u64
 ) -> TransferGapOut
     requires index <= claimed.length && routed_count <= out_routed.length
-    terminates by claimed.length - index {
-    transition index < claimed.length {
+    terminates by claimed.length - index
+{
+    let outcome: TransferGapOut = match index < claimed.length {
         false -> {
             let st: u8 = match routed_count > 0u64 {
                 true -> GAP_NEEDS_ROUTED_PROOF,
@@ -665,7 +681,8 @@ machine claim_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_domain_closure(
@@ -676,8 +693,9 @@ machine expand_domain_closure(
 ) -> ClosureOut
     requires q_idx <= closure.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by closure.length - q_idx {
-    transition q_idx < closure.length && q_idx < count {
+    terminates by closure.length - q_idx
+{
+    let outcome: ClosureOut = match q_idx < closure.length && q_idx < count {
         false -> ClosureOut { ok: true, len: count },
         true -> {
             let current: u64 = closure[q_idx];
@@ -687,7 +705,8 @@ machine expand_domain_closure(
                 true -> expand_domain_closure(edges, closure, q_idx + 1u64, next_step.len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine add_req_neighbors(
@@ -699,8 +718,9 @@ machine add_req_neighbors(
 ) -> ClosureOut
     requires index <= edges.length && count <= closure.length
     ensures result.len <= closure.length
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: ClosureOut = match index < edges.length {
         false -> ClosureOut { ok: true, len: count },
         true -> {
             let edge: DomainReqEdge = edges[index];
@@ -716,7 +736,8 @@ machine add_req_neighbors(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domain_has_routes(
@@ -724,7 +745,7 @@ machine domain_has_routes(
     domain_id: u64
 ) -> bool8 {
     let didx: u64 = find_domain(domains, domain_id, 0u64);
-    match didx < domains.length {
+    transition didx < domains.length {
         true -> domains[didx].has_establishment_routes,
         false -> false
     }
@@ -740,8 +761,9 @@ machine collect_missing_routed(
 ) -> ClosureOut
     requires index <= req_closure.length && rc <= out_routed.length
     ensures result.len <= out_routed.length
-    terminates by req_closure.length - index {
-    transition index < req_closure.length {
+    terminates by req_closure.length - index
+{
+    let outcome: ClosureOut = match index < req_closure.length {
         false -> ClosureOut { ok: true, len: rc },
         true -> {
             let req_id: u64 = req_closure[index];
@@ -758,7 +780,8 @@ machine collect_missing_routed(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_shape_type(
@@ -767,15 +790,17 @@ machine find_shape_type(
     index: u64
 ) -> u64
     requires index <= types.length
-    terminates by types.length - index {
-    transition index < types.length {
+    terminates by types.length - index
+{
+    let outcome: u64 = match index < types.length {
         false -> types.length,
         true ->
             match types[index].id == id {
                 true -> index,
                 false -> find_shape_type(types, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_domain(
@@ -784,15 +809,17 @@ machine find_domain(
     index: u64
 ) -> u64
     requires index <= domains.length
-    terminates by domains.length - index {
-    transition index < domains.length {
+    terminates by domains.length - index
+{
+    let outcome: u64 = match index < domains.length {
         false -> domains.length,
         true ->
             match domains[index].id == id {
                 true -> index,
                 false -> find_domain(domains, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine contains_u64(
@@ -802,13 +829,15 @@ machine contains_u64(
     index: u64
 ) -> bool8
     requires byte_length <= array.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match array[index] == target {
                 true -> true,
                 false -> contains_u64(array, byte_length, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }

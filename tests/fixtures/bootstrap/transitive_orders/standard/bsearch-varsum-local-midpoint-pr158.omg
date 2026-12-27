@@ -4,11 +4,11 @@ machine bsearch(cache: @mutable Cache, limit: u64, low_index: u64, remaining_spa
     requires limit <= 8u64 && low_index <= limit && remaining_span <= limit - low_index
     terminates by remaining_span
 {
-    transition remaining_span == 0u64 {
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= limit - low_index {
+            match half_span < remaining_span && half_span <= limit - low_index {
                 false -> low_index,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -17,10 +17,11 @@ machine bsearch(cache: @mutable Cache, limit: u64, low_index: u64, remaining_spa
                 }
             }
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     mutable c: Cache;
     c.entries[4u64].bound = 42u64;
-    match bsearch(@mutable c, 8u64, 0u64, 8u64) == 42u64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match bsearch(@mutable c, 8u64, 0u64, 8u64) == 42u64 { true -> 42u8, _ -> 1u8 }; outcome
 }

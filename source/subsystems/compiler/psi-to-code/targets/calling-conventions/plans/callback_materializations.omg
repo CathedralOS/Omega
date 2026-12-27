@@ -171,16 +171,18 @@ machine u64_slices_eq(
         element_index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && element_index <= left_slice.length
-        terminates by left_slice.length - element_index {
-        transition element_index < left_slice.length {
+        terminates by left_slice.length - element_index
+    {
+        let outcome: bool8 = match element_index < left_slice.length {
             true -> {
-                transition left_slice[element_index] != bytes[element_index] {
+                match left_slice[element_index] != bytes[element_index] {
                     true -> false,
                     false -> walk(left_slice, bytes, element_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -199,16 +201,18 @@ machine u64_slice_starts_with(
         element_index: u64
     ) -> bool8
         requires prefix.length <= haystack.length && element_index <= prefix.length
-        terminates by prefix.length - element_index {
-        transition element_index < prefix.length {
+        terminates by prefix.length - element_index
+    {
+        let outcome: bool8 = match element_index < prefix.length {
             true -> {
-                transition haystack[element_index] != prefix[element_index] {
+                match haystack[element_index] != prefix[element_index] {
                     true -> false,
                     false -> walk(haystack, prefix, element_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -216,13 +220,13 @@ public machine validate_native_place(
     place: NativePlaceRef,
     slot_pool_len: u64
 ) -> u8 {
-    transition place.place_kind {
+    let outcome: u8 = match place.place_kind {
         0u8 -> CB_OK,
         1u8 -> {
-            transition place.field_path.start > place.field_path.end || place.field_path.end > slot_pool_len {
+            match place.field_path.start > place.field_path.end || place.field_path.end > slot_pool_len {
                 true -> CB_ERR_INVALID_SLOT_RANGE,
                 false -> {
-                    transition place.field_path.start == place.field_path.end {
+                    match place.field_path.start == place.field_path.end {
                         true -> CB_ERR_EMPTY_FIELD_PATH,
                         false -> CB_OK
                     }
@@ -230,7 +234,8 @@ public machine validate_native_place(
             }
         },
         _ -> CB_ERR_INVALID_SLOT_RANGE
-    }
+    };
+    outcome
 }
 
 public machine native_place_eq(
@@ -238,20 +243,21 @@ public machine native_place_eq(
     right: NativePlaceRef,
     slot_pool: @[u64]
 ) -> bool8 {
-    transition left.place_kind != right.place_kind || left.parameter != right.parameter {
+    let outcome: bool8 = match left.place_kind != right.place_kind || left.parameter != right.parameter {
         true -> false,
         false -> {
-            transition left.place_kind == |pi|::NATIVE_PLACE_PARAM {
+            match left.place_kind == |pi|::NATIVE_PLACE_PARAM {
                 true -> true,
                 false -> {
-                    transition left.layout != right.layout {
+                    match left.layout != right.layout {
                         true -> false,
                         false -> compare_paths(left.field_path, right.field_path, slot_pool)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine compare_paths(
         lr: |pi|::SliceRange,
@@ -274,20 +280,21 @@ public machine native_places_overlap(
     right: NativePlaceRef,
     slot_pool: @[u64]
 ) -> bool8 {
-    transition left.parameter != right.parameter {
+    let outcome: bool8 = match left.parameter != right.parameter {
         true -> false,
         false -> {
-            transition left.place_kind == |pi|::NATIVE_PLACE_PARAM || right.place_kind == |pi|::NATIVE_PLACE_PARAM {
+            match left.place_kind == |pi|::NATIVE_PLACE_PARAM || right.place_kind == |pi|::NATIVE_PLACE_PARAM {
                 true -> true,
                 false -> {
-                    transition left.layout != right.layout {
+                    match left.layout != right.layout {
                         true -> true,
                         false -> check_prefix_overlap(left.field_path, right.field_path, slot_pool)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_prefix_overlap(
         lr: |pi|::SliceRange,
@@ -298,14 +305,15 @@ public machine native_places_overlap(
         let left_end: u64 = lr.end;
         let right_start: u64 = rr.start;
         let right_end: u64 = rr.end;
-        transition left_start <= left_end && left_end <= slot_pool.length && right_start <= right_end && right_end <= slot_pool.length {
+        let outcome: bool8 = match left_start <= left_end && left_end <= slot_pool.length && right_start <= right_end && right_end <= slot_pool.length {
             true -> {
                 let lp: @[u64] = slot_pool[left_start..left_end];
                 let rp: @[u64] = slot_pool[right_start..right_end];
                 u64_slice_starts_with(lp, rp) || u64_slice_starts_with(rp, lp)
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -316,21 +324,21 @@ public machine validate_callback_materializations(
     slot_pool: @[u64]
 ) -> u8 {
     let b_err: u8 = check_ctx_binders(binders, 0u64);
-    transition b_err != CB_OK {
+    let outcome: u8 = match b_err != CB_OK {
         true -> b_err,
         false -> {
             let d_err: u8 = check_ctx_demands(demands, slot_pool, 0u64);
-            transition d_err != CB_OK {
+            match d_err != CB_OK {
                 true -> d_err,
                 false -> {
                     let r_err: u8 = check_rows(rows, binders, demands, slot_pool, 0u64);
-                    transition r_err != CB_OK {
+                    match r_err != CB_OK {
                         true -> r_err,
                         false -> {
-                            transition !all_binders_covered(binders, rows, 0u64) {
+                            match !all_binders_covered(binders, rows, 0u64) {
                                 true -> CB_ERR_OMITTED_BINDER,
                                 false -> {
-                                    transition !all_demands_satisfied(demands, rows, slot_pool, 0u64) {
+                                    match !all_demands_satisfied(demands, rows, slot_pool, 0u64) {
                                         true -> CB_ERR_UNSATISFIED_DEMAND,
                                         false -> CB_OK
                                     }
@@ -341,7 +349,8 @@ public machine validate_callback_materializations(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine has_prior_binder(
         binders: @[CallbackBinderRequirement],
@@ -350,16 +359,18 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool8
         requires limit <= binders.length && prior_index <= limit
-        terminates by limit - prior_index {
-        transition prior_index < limit {
+        terminates by limit - prior_index
+    {
+        let outcome: bool8 = match prior_index < limit {
             true -> {
-                transition binders[prior_index].binder == target {
+                match binders[prior_index].binder == target {
                     true -> true,
                     false -> has_prior_binder(binders, limit, target, prior_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_ctx_binders(
@@ -367,16 +378,18 @@ public machine validate_callback_materializations(
         binder_index: u64
     ) -> u8
         requires binder_index <= binders.length
-        terminates by binders.length - binder_index {
-        transition binder_index < binders.length {
+        terminates by binders.length - binder_index
+    {
+        let outcome: u8 = match binder_index < binders.length {
             true -> {
-                transition has_prior_binder(binders, binder_index, binders[binder_index].binder, 0u64) {
+                match has_prior_binder(binders, binder_index, binders[binder_index].binder, 0u64) {
                     true -> CB_ERR_CTX_DUPLICATE_BINDER,
                     false -> check_ctx_binders(binders, binder_index + 1u64)
                 }
             },
             false -> CB_OK
-        }
+        };
+        outcome
     }
 
     machine has_prior_overlapping_demand(
@@ -387,16 +400,18 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool8
         requires limit <= demands.length && prior_index <= limit
-        terminates by limit - prior_index {
-        transition prior_index < limit {
+        terminates by limit - prior_index
+    {
+        let outcome: bool8 = match prior_index < limit {
             true -> {
-                transition native_places_overlap(demands[prior_index].destination, place, slot_pool) {
+                match native_places_overlap(demands[prior_index].destination, place, slot_pool) {
                     true -> true,
                     false -> has_prior_overlapping_demand(demands, slot_pool, limit, place, prior_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_ctx_demands(
@@ -405,15 +420,16 @@ public machine validate_callback_materializations(
         demand_index: u64
     ) -> u8
         requires demand_index <= demands.length
-        terminates by demands.length - demand_index {
-        transition demand_index < demands.length {
+        terminates by demands.length - demand_index
+    {
+        let outcome: u8 = match demand_index < demands.length {
             true -> {
                 let depth: NativeCallbackDemand = demands[demand_index];
                 let p_err: u8 = validate_native_place(depth.destination, slot_pool.length);
-                transition p_err != CB_OK {
+                match p_err != CB_OK {
                     true -> p_err,
                     false -> {
-                        transition has_prior_overlapping_demand(demands, slot_pool, demand_index, depth.destination, 0u64) {
+                        match has_prior_overlapping_demand(demands, slot_pool, demand_index, depth.destination, 0u64) {
                             true -> CB_ERR_CTX_OVERLAPPING_DEMANDS,
                             false -> check_ctx_demands(demands, slot_pool, demand_index + 1u64)
                         }
@@ -421,7 +437,8 @@ public machine validate_callback_materializations(
                 }
             },
             false -> CB_OK
-        }
+        };
+        outcome
     }
 
     machine find_binder_index(
@@ -431,16 +448,18 @@ public machine validate_callback_materializations(
     ) -> u64
         requires binder_index <= binders.length
         ensures result <= binders.length
-        terminates by binders.length - binder_index {
-        transition binder_index < binders.length {
+        terminates by binders.length - binder_index
+    {
+        let outcome: u64 = match binder_index < binders.length {
             true -> {
-                transition binders[binder_index].binder == target {
+                match binders[binder_index].binder == target {
                     true -> binder_index,
                     false -> find_binder_index(binders, target, binder_index + 1u64)
                 }
             },
             false -> binders.length
-        }
+        };
+        outcome
     }
 
     machine find_demand_index(
@@ -451,16 +470,18 @@ public machine validate_callback_materializations(
     ) -> u64
         requires demand_index <= demands.length
         ensures result <= demands.length
-        terminates by demands.length - demand_index {
-        transition demand_index < demands.length {
+        terminates by demands.length - demand_index
+    {
+        let outcome: u64 = match demand_index < demands.length {
             true -> {
-                transition native_place_eq(demands[demand_index].destination, place, slot_pool) {
+                match native_place_eq(demands[demand_index].destination, place, slot_pool) {
                     true -> demand_index,
                     false -> find_demand_index(demands, place, slot_pool, demand_index + 1u64)
                 }
             },
             false -> demands.length
-        }
+        };
+        outcome
     }
 
     machine has_prior_row_binder(
@@ -470,16 +491,18 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool8
         requires limit <= rows.length && prior_index <= limit
-        terminates by limit - prior_index {
-        transition prior_index < limit {
+        terminates by limit - prior_index
+    {
+        let outcome: bool8 = match prior_index < limit {
             true -> {
-                transition rows[prior_index].binder == target {
+                match rows[prior_index].binder == target {
                     true -> true,
                     false -> has_prior_row_binder(rows, limit, target, prior_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine has_prior_row_overlap(
@@ -490,16 +513,18 @@ public machine validate_callback_materializations(
         prior_index: u64
     ) -> bool8
         requires limit <= rows.length && prior_index <= limit
-        terminates by limit - prior_index {
-        transition prior_index < limit {
+        terminates by limit - prior_index
+    {
+        let outcome: bool8 = match prior_index < limit {
             true -> {
-                transition native_places_overlap(callback_row_place(rows[prior_index]), place, slot_pool) {
+                match native_places_overlap(callback_row_place(rows[prior_index]), place, slot_pool) {
                     true -> true,
                     false -> has_prior_row_overlap(rows, slot_pool, limit, place, prior_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_rows(
@@ -510,21 +535,22 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> u8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: u8 = match row_index < rows.length {
             true -> {
                 let row: |pi|::CallbackMatRef = rows[row_index];
                 let dest: NativePlaceRef = callback_row_place(row);
                 let p_err: u8 = validate_native_place(dest, slot_pool.length);
                 let bi: u64 = find_binder_index(binders, row.binder, 0u64);
-                transition {
+                match {
                     p_err != CB_OK -> p_err,
                     bi >= binders.length -> CB_ERR_UNKNOWN_BINDER,
                     has_prior_row_binder(rows, row_index, row.binder, 0u64) -> CB_ERR_DUPLICATE_BINDER_ROW,
                     has_prior_row_overlap(rows, slot_pool, row_index, dest, 0u64) -> CB_ERR_OVERLAPPING_ROW_DEST,
                     _ -> {
                         let di: u64 = find_demand_index(demands, dest, slot_pool, 0u64);
-                        transition {
+                        match {
                             di >= demands.length -> CB_ERR_UNDECLARED_DEMAND,
                             binders[bi].requirement != demands[di].requirement -> CB_ERR_REQUIREMENT_MISMATCH,
                             _ -> check_rows(rows, binders, demands, slot_pool, row_index + 1u64)
@@ -533,7 +559,8 @@ public machine validate_callback_materializations(
                 }
             },
             false -> CB_OK
-        }
+        };
+        outcome
     }
 
     machine rows_has_binder(
@@ -542,16 +569,18 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true -> {
-                transition rows[row_index].binder == target {
+                match rows[row_index].binder == target {
                     true -> true,
                     false -> rows_has_binder(rows, target, row_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine all_binders_covered(
@@ -560,16 +589,18 @@ public machine validate_callback_materializations(
         binder_index: u64
     ) -> bool8
         requires binder_index <= binders.length
-        terminates by binders.length - binder_index {
-        transition binder_index < binders.length {
+        terminates by binders.length - binder_index
+    {
+        let outcome: bool8 = match binder_index < binders.length {
             true -> {
-                transition !rows_has_binder(rows, binders[binder_index].binder, 0u64) {
+                match !rows_has_binder(rows, binders[binder_index].binder, 0u64) {
                     true -> false,
                     false -> all_binders_covered(binders, rows, binder_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine rows_has_dest(
@@ -579,16 +610,18 @@ public machine validate_callback_materializations(
         row_index: u64
     ) -> bool8
         requires row_index <= rows.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < rows.length {
             true -> {
-                transition native_place_eq(callback_row_place(rows[row_index]), place, slot_pool) {
+                match native_place_eq(callback_row_place(rows[row_index]), place, slot_pool) {
                     true -> true,
                     false -> rows_has_dest(rows, place, slot_pool, row_index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine all_demands_satisfied(
@@ -598,15 +631,17 @@ public machine validate_callback_materializations(
         demand_index: u64
     ) -> bool8
         requires demand_index <= demands.length
-        terminates by demands.length - demand_index {
-        transition demand_index < demands.length {
+        terminates by demands.length - demand_index
+    {
+        let outcome: bool8 = match demand_index < demands.length {
             true -> {
-                transition !rows_has_dest(rows, demands[demand_index].destination, slot_pool, 0u64) {
+                match !rows_has_dest(rows, demands[demand_index].destination, slot_pool, 0u64) {
                     true -> false,
                     false -> all_demands_satisfied(demands, rows, slot_pool, demand_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

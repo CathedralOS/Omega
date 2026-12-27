@@ -20,14 +20,20 @@ machine number(
 {
     transition end == 0 {
         true -> 0,
-        false -> {
+        false -> number_advance(value, digits, end)
+    }
+
+    machine number_advance(value: u64, digits: @mutable [u8; 20], end: u64) -> u64
+    requires end <= 20
+    ensures result <= 20
+    terminates by end
+        requires end != 0 {
             digits[end - 1] = (48 + value % 10) as u8;
             transition value >= 10 {
                 true -> number(value / 10, digits, end - 1),
                 false -> end - 1
             }
         }
-    }
 }
 
 machine show(
@@ -120,7 +126,7 @@ machine probe(
     show("block ", verdict.refusal.block_index as u64);
     show("instruction ", verdict.refusal.inst_index as u64);
     show("related ", verdict.refusal.related_id as u64);
-    transition ok {
+    match ok {
         false -> {},
         true -> {
             mutable publish: |publication|::CanonicalPsiPublishWorkspace;
@@ -154,5 +160,5 @@ machine probe(
                 }
             );
         }
-    }
+    };
 }

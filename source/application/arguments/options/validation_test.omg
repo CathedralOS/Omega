@@ -19,8 +19,9 @@ public trait CliArgumentPoliciesTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +31,8 @@ machine assert_true(
 
 public machine test_profile_retains_one_exact_operand_across_buffer_reuse()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable profile: |build_profile|::Requested;
     let invalid: [u8; 1] = [255u8];
     let nul: [u8; 1] = [0u8];
@@ -48,7 +50,8 @@ public machine test_profile_retains_one_exact_operand_across_buffer_reuse()
 
 public machine test_build_and_run_sections_preserve_literal_tokens()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cursor: |section|::Cursor = |section|::Cursor { .. };
     mutable fields: [|views|::FieldSpan; 6];
     mutable pool: [u8; 31];
@@ -71,7 +74,8 @@ public machine test_build_and_run_sections_preserve_literal_tokens()
 
 public machine test_refused_section_token_leaves_the_live_prefix_unchanged()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable cursor: |section|::Cursor = |section|::Cursor { .. };
     mutable fields: [|views|::FieldSpan; 2];
     mutable pool: [u8; 2];
@@ -97,7 +101,8 @@ public machine test_refused_section_token_leaves_the_live_prefix_unchanged()
 
 public machine test_unsigned_cli_limits_budgets_and_timeouts()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limit: |cap|::OptionalU64 = |cap|::parse_u64_decimal("+0");
     assert_true(limit.found && limit.value == 0);
     assert_true(|cap|::parse_u64_decimal("0").found);
@@ -120,7 +125,8 @@ public machine test_unsigned_cli_limits_budgets_and_timeouts()
 
 public machine test_token_and_directory_mapping_policies()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let hex64: [u8; 64] = [
         48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 56u8, 57u8, 97u8, 98u8, 99u8, 100u8, 101u8, 102u8, 65u8, 66u8, 67u8, 68u8, 69u8, 70u8, 48u8, 49u8, 48u8,
         49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8, 50u8, 51u8, 52u8, 53u8, 54u8, 55u8, 48u8, 49u8,
@@ -181,7 +187,8 @@ public machine test_token_and_directory_mapping_policies()
 
 public machine test_flag_combination_validators()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |cap|::validate_run_flag_combinations(true, true, false, false, false, false) {
         |cap|::RunFlagValidation::BuildDirsRequireSource -> {},
         _ -> {
@@ -255,7 +262,8 @@ public machine test_flag_combination_validators()
 
 public machine test_run_policy_and_guest_argument_twins()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twins: saved Psi accepts --trusted-artifact and --max-psi-input-bytes; UTF-8 guest args without NUL pass.
     match |cap|::validate_run_flag_combinations(true, false, false, true, true, false) {
         |cap|::RunFlagValidation::Valid -> {},
@@ -286,7 +294,8 @@ public machine test_run_policy_and_guest_argument_twins()
 
 public machine test_registered_runs_require_source_without_runtime_cases()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_true(|cap|::validate_run_flag_combinations(false, false, false, false, false, true) in |cap|::RunFlagValidation::Valid);
     assert_true(|cap|::validate_run_flag_combinations(true, false, false, false, false, true) in |cap|::RunFlagValidation::TestsRequireSource);
     assert_true(|cap|::validate_run_flag_combinations(false, true, true, false, false, true) in |cap|::RunFlagValidation::Valid);
@@ -302,7 +311,8 @@ public machine test_registered_runs_require_source_without_runtime_cases()
 
 public machine test_unified_options_entrypoints()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // build_section: non-empty diagnostic message for invalid section issue.
     assert_true(|entry|::build_section_diagnostic(|section|::Issue::Saved).length > 0u64);
     assert_true(|entry|::build_section_diagnostic(|section|::Issue::Nul).length > 0u64);
@@ -326,7 +336,8 @@ public machine test_unified_options_entrypoints()
 
 public machine test_selectors_retain_exact_spelling_once_per_flag()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable request: |filters|::Request;
     assert_true(|filters|::push(@mutable request, |filters|::Kind::Group, "T::run") in |filters|::Result::Accepted);
     assert_true(|filters|::push(@mutable request, |filters|::Kind::Tag, "fast") in |filters|::Result::Accepted);
@@ -350,7 +361,8 @@ public machine test_selectors_retain_exact_spelling_once_per_flag()
 
 public machine test_refused_test_selector_preserves_the_request()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable request: |filters|::Request;
     let invalid: [u8; 1] = [255u8];
     let nul: [u8; 1] = [0u8];
@@ -369,7 +381,8 @@ public machine test_refused_test_selector_preserves_the_request()
 
 public machine test_cli_version_line_formatting()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable line_buf: [u8; 96];
     let linux_res: |version|::VersionWriteResult = |version|::format_cli_version_line(|targets|::PROFILE_LINUX_X64, @mutable line_buf[..]);
     let expected_linux: @[u8] = "omega 0.1.0-dev (unrecorded; linux_x86_64)";
@@ -405,7 +418,8 @@ public machine test_cli_version_line_formatting()
 
 public machine test_directory_inputs_keep_mount_identity_and_native_host_bytes()
     satisfies CliArgumentPoliciesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |mounts|::DirectoryMappingsHeader = |mounts|::mappings_empty_header();
     mutable entries: [|mounts|::MountEntry; 3];
     mutable pool: [u8; 32];
@@ -415,8 +429,8 @@ public machine test_directory_inputs_keep_mount_identity_and_native_host_bytes()
     assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], "aa::/b::/", true, false) == |mounts|::MAP_OK);
     assert_true(header.count == 2 && header.pool_used == 10);
     assert_true(entries[0].access == |mounts|::ACCESS_READ_WRITE && entries[1].access == |mounts|::ACCESS_READ_ONLY);
-    assert_true(|entry|::bytes_equal(|directories|::host(entries[0], @pool[..]), "aa::/b"));
-    assert_true(|entry|::bytes_equal(|directories|::host(entries[1], @pool[..]), @native[..1]));
+    assert_true(|entry|::bytes_equal(|directories|::host (entries[0], @pool[..]), "aa::/b"));
+    assert_true(|entry|::bytes_equal(|directories|::host (entries[1], @pool[..]), @native[..1]));
     assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], "other::/z", true, false) == |mounts|::MAP_ERR_ALREADY_EXISTS);
     assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..], @invalid[..], true, false) == |mounts|::MAP_ERR_INVALID_INPUT);
     assert_true(|directories|::insert(@mutable header, @mutable entries[..], @mutable pool[..11], "xx::/b", true, false) == |mounts|::MAP_ERR_CAPACITY);

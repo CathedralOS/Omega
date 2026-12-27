@@ -45,40 +45,43 @@ machine find_unique_arr_type_step(
 ) -> UniqueTypeHit
     requires entry_index <= byte_length
     requires byte_length <= types.length
-    terminates by byte_length - entry_index {
-    transition entry_index == byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: UniqueTypeHit = match entry_index == byte_length {
         true -> UniqueTypeHit { unique: count == 1u64, index: first_idx },
         false -> {
-            transition types[entry_index].type_id != target {
+            match types[entry_index].type_id != target {
                 true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, count, first_idx),
                 false -> {
-                    transition count == 0u64 {
+                    match count == 0u64 {
                         true -> find_unique_arr_type_step(types, entry_index + 1u64, byte_length, target, 1u64, entry_index),
                         false -> UniqueTypeHit { unique: false, index: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine access_admits_referent(
     outer: u8,
     ceiling: u8
 ) -> bool8 {
-    transition outer == ARR_ACCESS_SHARED {
+    let outcome: bool8 = match outer == ARR_ACCESS_SHARED {
         true -> {
             ceiling == ARR_ACCESS_SHARED || ceiling == ARR_ACCESS_MUTABLE
         },
         false -> {
-            transition outer == ARR_ACCESS_MUTABLE {
+            match outer == ARR_ACCESS_MUTABLE {
                 true -> {
                     ceiling == ARR_ACCESS_MUTABLE
                 },
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_reading_borrow(
@@ -121,20 +124,21 @@ machine borrowed_storage_ceiling_for_decl(
 ) -> u8 {
     let borrowed_ok: bool8 = param.access != ARR_ACCESS_OWNED && param.multiplicity == ARR_MULT_UNRESTRICTED && !decl.is_canonical_view_descriptor
         && decl.has_stored_ref_access && is_valid_borrow_access(decl.stored_ref_access);
-    transition !borrowed_ok {
+    let outcome: u8 = match !borrowed_ok {
         true -> ARR_ACCESS_NONE,
         false -> {
-            transition param.access == ARR_ACCESS_SHARED && decl.stored_ref_access != ARR_ACCESS_WRITE_ONLY {
+            match param.access == ARR_ACCESS_SHARED && decl.stored_ref_access != ARR_ACCESS_WRITE_ONLY {
                 true -> ARR_ACCESS_SHARED,
                 false -> {
-                    transition param.access == ARR_ACCESS_MUTABLE {
+                    match param.access == ARR_ACCESS_MUTABLE {
                         true -> decl.stored_ref_access,
                         false -> ARR_ACCESS_NONE
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `descriptor_parameter_access(parameter, declarations)` with a single
@@ -144,25 +148,26 @@ public machine descriptor_parameter_access(
     types: @[ArrivalTypeRow],
     types_len: u64
 ) -> u8
-    requires types_len <= types.length {
+    requires types_len <= types.length
+{
     let hit: UniqueTypeHit = find_unique_arr_type_step(types, 0u64, types_len, param.structural_type_id, 0u64, 0u64);
-    transition hit.unique && hit.index < types_len {
+    let outcome: u8 = match hit.unique && hit.index < types_len {
         false -> ARR_ACCESS_NONE,
         true -> {
             let decl: ArrivalTypeRow = types[hit.index];
-            transition param.access == ARR_ACCESS_OWNED {
+            match param.access == ARR_ACCESS_OWNED {
                 true -> {
                     let proj_ok: bool8 = !param.has_projected_quals || (decl.is_element_view && param.all_projected_are_element_membership);
-                    transition proj_ok && decl.has_descriptor_value_access && is_valid_descriptor_access(decl.descriptor_value_access) {
+                    match proj_ok && decl.has_descriptor_value_access && is_valid_descriptor_access(decl.descriptor_value_access) {
                         true -> decl.descriptor_value_access,
                         false -> ARR_ACCESS_NONE
                     }
                 },
                 false -> {
-                    transition view_descriptor_matches(param, decl) {
+                    match view_descriptor_matches(param, decl) {
                         true -> param.access,
                         false -> {
-                            transition decl.has_declared_access {
+                            match decl.has_declared_access {
                                 true -> borrowed_storage_ceiling_for_decl(param, decl),
                                 false -> ARR_ACCESS_NONE
                             }
@@ -171,7 +176,8 @@ public machine descriptor_parameter_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -204,9 +210,10 @@ machine seen_next_slot(
     slot_count: u64
 ) -> u64
     requires slot_index < slot_count
-    ensures result < slot_count {
+    ensures result < slot_count
+{
     let next: u64 = slot_index + 1u64;
-    match next == slot_count {
+    transition next == slot_count {
         true -> 0u64,
         false -> next
     }
@@ -221,10 +228,11 @@ public machine seen_block_roots_insert_slices(
     occupied: u64,
     pair: BlockRootPair
 ) -> SeenBlockRootsInsertSliceResult {
-    match pair.block_id == 0u64 || slots.length == 0u64 || occupied > slots.length {
+    let outcome: SeenBlockRootsInsertSliceResult = match pair.block_id == 0u64 || slots.length == 0u64 || occupied > slots.length {
         true -> SeenBlockRootsInsertSliceResult { ok: false, inserted: false, occupied: occupied },
         false -> probe_slice(slots, occupied, pair, block_root_hash(pair) % slots.length, slots.length)
-    }
+    };
+    outcome
 
     machine probe_slice(
         seen_slots: @mutable [BlockRootPair],
@@ -234,8 +242,9 @@ public machine seen_block_roots_insert_slices(
         remaining: u64
     ) -> SeenBlockRootsInsertSliceResult
         requires slot_index < seen_slots.length && cur_occupied <= seen_slots.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: SeenBlockRootsInsertSliceResult = match remaining > 0u64 {
             false -> SeenBlockRootsInsertSliceResult { ok: false, inserted: false, occupied: cur_occupied },
             true -> {
                 let existing: BlockRootPair = seen_slots[slot_index];
@@ -255,7 +264,8 @@ public machine seen_block_roots_insert_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,7 +273,7 @@ machine block_root_gt(
     left: BlockRootPair,
     right: BlockRootPair
 ) -> bool8 {
-    match left.block_id != right.block_id {
+    transition left.block_id != right.block_id {
         true -> left.block_id > right.block_id,
         false -> left.root_id > right.root_id
     }
@@ -275,8 +285,9 @@ public machine finalize_sorted_block_roots(
     entries: @mutable [BlockRootPair],
     entry_count: u64
 )
-    requires entry_count <= entries.length {
-    transition entry_count > 1u64 {
+    requires entry_count <= entries.length
+{
+    match entry_count > 1u64 {
         false -> {},
         true ->
             match is_sorted_pairs(@entries[0u64..entry_count], entry_count, 1u64) {
@@ -286,7 +297,7 @@ public machine finalize_sorted_block_roots(
                     drain_heap_loop(entries, entry_count)
                 }
             }
-    }
+    };
 
     machine is_sorted_pairs(
         rows: @[BlockRootPair],
@@ -294,15 +305,17 @@ public machine finalize_sorted_block_roots(
         row_index: u64
     ) -> bool8
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
-        terminates by limit - row_index {
-        transition row_index < limit {
+        terminates by limit - row_index
+    {
+        let outcome: bool8 = match row_index < limit {
             true ->
                 match block_root_gt(rows[row_index - 1u64], rows[row_index]) {
                     true -> false,
                     false -> is_sorted_pairs(rows, limit, row_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -311,9 +324,10 @@ public machine finalize_sorted_block_roots(
         root: u64
     )
         requires root < heap_len && heap_len <= rows.length
-        terminates by heap_len - root {
+        terminates by heap_len - root
+    {
         let tail_count: u64 = heap_len - root;
-        transition tail_count > root + 1u64 {
+        match tail_count > root + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root + 1u64);
                 let left: u64 = heap_len - rem_after_left;
@@ -338,7 +352,7 @@ public machine finalize_sorted_block_roots(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_loop(
@@ -347,15 +361,16 @@ public machine finalize_sorted_block_roots(
         remaining: u64
     )
         requires remaining <= heap_len && heap_len <= rows.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let index: u64 = remaining - 1u64;
                 sift_down(rows, heap_len, index);
                 heapify_loop(rows, heap_len, index)
             }
-        }
+        };
     }
 
     machine drain_heap_loop(
@@ -363,8 +378,9 @@ public machine finalize_sorted_block_roots(
         heap_len: u64
     )
         requires heap_len <= rows.length
-        terminates by heap_len {
-        transition heap_len <= 1u64 {
+        terminates by heap_len
+    {
+        match heap_len <= 1u64 {
             true -> {},
             false -> {
                 let last: u64 = heap_len - 1u64;
@@ -374,6 +390,6 @@ public machine finalize_sorted_block_roots(
                 sift_down(rows, last, 0u64);
                 drain_heap_loop(rows, last)
             }
-        }
+        };
     }
 }

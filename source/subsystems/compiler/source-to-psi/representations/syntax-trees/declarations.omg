@@ -70,7 +70,8 @@ public data GenericParameters [copy] {
 public const TYPE_PARAMETER_CAPACITY: u64 = 4096;
 
 public data GenericParameterPage [linear]
-    requires self.lifetimes.length <= 4294967294u64, self.types.length <= 4294967294u64 {
+    requires self.lifetimes.length <= 4294967294u64, self.types.length <= 4294967294u64
+{
     // The packed-integer contracts share 530 lifetime parameters.
     lifetimes: |dyn|::DynamicBuffer<|ids|::Identifier>;
     lifetime_count: u32;
@@ -178,15 +179,16 @@ public data GenericParameterPageCreateOutcome {
 
 public machine generic_parameter_page_create(
 ) -> GenericParameterPageCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Start with the bulk-copy page size. Generic declarations append
     // through append_lifetime and can grow past this initial allocation.
-    transition |dyn|::allocate_zeroed::<|ids|::Identifier>(576u64) {
+    let outcome: GenericParameterPageCreateOutcome = match |dyn|::allocate_zeroed::<|ids|::Identifier>(576u64) {
         |dyn|::CreateOutcome::Failed -> {
             GenericParameterPageCreateOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as lifetimes } -> {
-            transition |dyn|::allocate_zeroed::<TypeParameter>(TYPE_PARAMETER_CAPACITY) {
+            match |dyn|::allocate_zeroed::<TypeParameter>(TYPE_PARAMETER_CAPACITY) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<|ids|::Identifier>(move lifetimes);
                     GenericParameterPageCreateOutcome::Failed
@@ -198,13 +200,15 @@ public machine generic_parameter_page_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine generic_parameter_page_release(
     value: GenericParameterPage
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { lifetimes, types, .. } = move value;
     |dyn|::release::<TypeParameter>(move types);
     |dyn|::release::<|ids|::Identifier>(move lifetimes);
@@ -214,7 +218,8 @@ public machine gen_lifetimes_slice(
     page: @GenericParameterPage
 ) -> @[|ids|::Identifier]
     ensures result.length == page.lifetimes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<|ids|::Identifier>(@page.lifetimes)
 }
 
@@ -222,7 +227,8 @@ public machine gen_lifetimes_mut_slice(
     page: @mutable GenericParameterPage
 ) -> @mutable [|ids|::Identifier]
     ensures result.length == page.lifetimes.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable page.lifetimes)
 }
 
@@ -230,16 +236,18 @@ public machine append_lifetime(
     page: @mutable GenericParameterPage,
     member: |ids|::Identifier
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let slot: u32 = page.lifetime_count;
-    transition slot < 4294967295u32 && |page_growth|::ensure_slot::<|ids|::Identifier>(@mutable page.lifetimes, slot) {
+    let outcome: bool8 = match slot < 4294967295u32 && |page_growth|::ensure_slot::<|ids|::Identifier>(@mutable page.lifetimes, slot) {
         false -> false,
         true -> {
             gen_lifetimes_set(page, slot as u64, member);
             page.lifetime_count = slot + 1u32;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine gen_lifetimes_set(
@@ -248,21 +256,23 @@ public machine gen_lifetimes_set(
     value: |ids|::Identifier
 )
     ensures page.lifetimes.length == old(page.lifetimes.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable page.lifetimes);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine gen_lifetimes_get(
     page: @GenericParameterPage,
     slot: u64
 ) -> |ids|::Identifier
-    reaches none {
+    reaches none
+{
     let rows: @[|ids|::Identifier] = |dyn|::as_slice::<|ids|::Identifier>(@page.lifetimes);
     transition slot < rows.length {
         true -> rows[slot],
@@ -274,7 +284,8 @@ public machine gen_types_slice(
     page: @GenericParameterPage
 ) -> @[TypeParameter]
     ensures result.length == page.types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_slice::<TypeParameter>(@page.types)
 }
 
@@ -282,7 +293,8 @@ public machine gen_types_mut_slice(
     page: @mutable GenericParameterPage
 ) -> @mutable [TypeParameter]
     ensures result.length == page.types.length
-    reaches none {
+    reaches none
+{
     |dyn|::as_mut_slice::<TypeParameter>(@mutable page.types)
 }
 
@@ -292,21 +304,23 @@ public machine gen_types_set(
     value: TypeParameter
 )
     ensures page.types.length == old(page.types.length)
-    reaches none {
+    reaches none
+{
     let rows: @mutable [TypeParameter] = |dyn|::as_mut_slice::<TypeParameter>(@mutable page.types);
     match slot < rows.length {
         true -> {
             rows[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 public machine gen_types_get(
     page: @GenericParameterPage,
     slot: u64
 ) -> TypeParameter
-    reaches none {
+    reaches none
+{
     let rows: @[TypeParameter] = |dyn|::as_slice::<TypeParameter>(@page.types);
     transition slot < rows.length {
         true -> rows[slot],

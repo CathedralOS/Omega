@@ -30,10 +30,10 @@ machine read_seven(
 machine main()
     crashes? Trap {
     let items: [u64; 2] = [7, 11];
-    transition items[0] == 7 {
+    match items[0] == 7 {
         true -> finish(read_seven(@items, 0)),
         _ -> bad()
-    }
+    };
 
     machine finish(
         observed: u64

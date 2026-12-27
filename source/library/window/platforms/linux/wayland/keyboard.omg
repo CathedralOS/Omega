@@ -9,7 +9,7 @@ use platforms/linux/imports.omg;
 public machine reset(
     window: @mutable |api|::Window
 ) {
-    transition window.keyboard {
+    match window.keyboard {
         |imports|::KeyboardCache::Ready { symbols } -> {
             drop_state(window.key_state, @symbols);
             drop_state(window.plain_state, @symbols);
@@ -17,19 +17,19 @@ public machine reset(
             window.plain_state = 0;
         },
         _ -> {}
-    }
+    };
 }
 
 machine drop_state(
     state: u64,
     symbols: @|imports|::KeyboardSymbols
 ) {
-    transition state != 0 {
+    match state != 0 {
         true -> {
             |imports|::Calls::drop_state(state, symbols);
         },
         false -> {}
-    }
+    };
 }
 
 machine make_map(
@@ -38,11 +38,11 @@ machine make_map(
     context: u64,
     symbols: @|imports|::KeyboardSymbols
 ) -> u64 {
-    transition size >= 2 && size <= 16777216 {
+    let outcome: u64 = match size >= 2 && size <= 16777216 {
         false -> 0,
         true -> {
             let bytes: u64 = |native|::InputTransport::allocate(size);
-            transition bytes == 0 {
+            match bytes == 0 {
                 true -> 0,
                 false -> {
                     // Do not map a peer-controlled file into the process.
@@ -56,7 +56,8 @@ machine make_map(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine install(
@@ -65,15 +66,15 @@ public machine install(
     size: u32
 ) {
     reset(window);
-    transition window.keyboard {
+    match window.keyboard {
         |imports|::KeyboardCache::Ready { symbols } -> {
             let context: u64 = |imports|::Calls::new_context(0, @symbols);
-            transition context != 0 {
+            match context != 0 {
                 false -> {},
                 true -> {
                     let map: u64 = make_map(descriptor, size as u64, context, @symbols);
                     |imports|::Calls::drop_context(context, @symbols);
-                    transition map != 0 {
+                    match map != 0 {
                         false -> {},
                         true -> {
                             window.key_state = |imports|::Calls::new_state(map, @symbols);
@@ -85,7 +86,7 @@ public machine install(
             }
         },
         _ -> {}
-    }
+    };
 }
 
 public machine update(
@@ -93,9 +94,9 @@ public machine update(
     words: @[u32; 1024]
 ) {
     window.input.modifiers = |linux_input|::modifiers(words[3] | words[4] | words[5]);
-    transition window.keyboard {
+    match window.keyboard {
         |imports|::KeyboardCache::Ready { symbols } -> {
-            transition window.key_state != 0 && window.plain_state != 0 {
+            match window.key_state != 0 && window.plain_state != 0 {
                 true -> {
                     _ = |imports|::Calls::update_mask(window.key_state, words[3], words[4], words[5], 0, 0, words[6], @symbols);
                     _ = |imports|::Calls::update_mask(window.plain_state, 0, 0, 0, 0, 0, words[6], @symbols);
@@ -104,7 +105,7 @@ public machine update(
             }
         },
         _ -> {}
-    }
+    };
 }
 
 public machine key(
@@ -120,15 +121,15 @@ public machine key(
     event.input.logical = |input|::logical(0, usage);
     event.input.pressed = pressed;
     event.input.repeated = false;
-    transition window.keyboard {
+    match window.keyboard {
         |imports|::KeyboardCache::Ready { symbols } -> {
-            transition window.key_state != 0 && window.plain_state != 0 && code < 0xFFFF {
+            match window.key_state != 0 && window.plain_state != 0 && code < 0xFFFF {
                 true -> {
                     // wl_keyboard uses evdev codes, XKB reserves 0 through 7.
                     let keycode: u32 = code + 8;
                     let plain: u32 = |imports|::Calls::character(window.plain_state, keycode, @symbols);
                     event.input.logical = |input|::logical(plain, usage);
-                    transition pressed {
+                    match pressed {
                         true -> {
                             window.input.pending = |imports|::Calls::character(window.key_state, keycode, @symbols);
                         },
@@ -139,5 +140,5 @@ public machine key(
             }
         },
         _ -> {}
-    }
+    };
 }

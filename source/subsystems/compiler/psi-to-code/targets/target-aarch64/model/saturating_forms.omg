@@ -49,7 +49,7 @@ public machine carrier_is_signed(
 public machine carrier_minimum_bits(
     carrier: u8
 ) -> u64 {
-    match carrier {
+    transition carrier {
         0u8 -> 18446744073709551488u64, // i8::MIN as i64 as u64
         1u8 -> 18446744073709518848u64, // i16::MIN as i64 as u64
         2u8 -> 18446744071562067968u64, // i32::MIN as i64 as u64
@@ -61,7 +61,7 @@ public machine carrier_minimum_bits(
 public machine carrier_maximum_bits(
     carrier: u8
 ) -> u64 {
-    match carrier {
+    transition carrier {
         0u8 -> 127u64,
         1u8 -> 32767u64,
         2u8 -> 2147483647u64,
@@ -78,7 +78,7 @@ public machine realization_of(
     carrier: u8
 ) -> SaturatingRealization {
     let signed: bool8 = carrier_is_signed(carrier);
-    transition operation == SAT_OP_ADD && carrier == SAT_CARRIER_U64 {
+    let outcome: SaturatingRealization = match operation == SAT_OP_ADD && carrier == SAT_CARRIER_U64 {
         true -> SaturatingRealization {
                 kind: SAT_REAL_ADD_U64,
                 operation: operation,
@@ -86,7 +86,7 @@ public machine realization_of(
                 flag: false
             },
         _ -> {
-            transition operation == SAT_OP_SUBTRACT && !signed {
+            match operation == SAT_OP_SUBTRACT && !signed {
                 true -> SaturatingRealization {
                         kind: SAT_REAL_SUBTRACT_UNSIGNED,
                         operation: operation,
@@ -94,7 +94,7 @@ public machine realization_of(
                         flag: false
                     },
                 _ -> {
-                    transition operation == SAT_OP_DIVIDE && !signed {
+                    match operation == SAT_OP_DIVIDE && !signed {
                         true -> SaturatingRealization {
                                 kind: SAT_REAL_DIVIDE_UNSIGNED,
                                 operation: operation,
@@ -102,7 +102,7 @@ public machine realization_of(
                                 flag: false
                             },
                         _ -> {
-                            transition operation == SAT_OP_ADD && carrier == SAT_CARRIER_I64 {
+                            match operation == SAT_OP_ADD && carrier == SAT_CARRIER_I64 {
                                 true -> SaturatingRealization {
                                         kind: SAT_REAL_OVERFLOW_I64,
                                         operation: operation,
@@ -110,7 +110,7 @@ public machine realization_of(
                                         flag: false
                                     },
                                 _ -> {
-                                    transition operation == SAT_OP_SUBTRACT && carrier == SAT_CARRIER_I64 {
+                                    match operation == SAT_OP_SUBTRACT && carrier == SAT_CARRIER_I64 {
                                         true -> SaturatingRealization {
                                                 kind: SAT_REAL_OVERFLOW_I64,
                                                 operation: operation,
@@ -118,7 +118,7 @@ public machine realization_of(
                                                 flag: true
                                             },
                                         _ -> {
-                                            transition operation == SAT_OP_DIVIDE && carrier == SAT_CARRIER_I64 {
+                                            match operation == SAT_OP_DIVIDE && carrier == SAT_CARRIER_I64 {
                                                 true -> SaturatingRealization {
                                                         kind: SAT_REAL_DIVIDE_I64,
                                                         operation: operation,
@@ -126,7 +126,7 @@ public machine realization_of(
                                                         flag: false
                                                     },
                                                 _ -> {
-                                                    transition operation == SAT_OP_MULTIPLY && carrier == SAT_CARRIER_I64 {
+                                                    match operation == SAT_OP_MULTIPLY && carrier == SAT_CARRIER_I64 {
                                                         true ->
                                                             SaturatingRealization {
                                                                 kind: SAT_REAL_MULTIPLY_I64,
@@ -135,7 +135,7 @@ public machine realization_of(
                                                                 flag: false
                                                             },
                                                         _ -> {
-                                                            transition operation == SAT_OP_MULTIPLY && carrier == SAT_CARRIER_U64 {
+                                                            match operation == SAT_OP_MULTIPLY && carrier == SAT_CARRIER_U64 {
                                                                 true ->
                                                                     SaturatingRealization {
                                                                         kind: SAT_REAL_MULTIPLY_U64,
@@ -144,7 +144,7 @@ public machine realization_of(
                                                                         flag: false
                                                                     },
                                                                 _ -> {
-                                                                    transition operation == SAT_OP_REMAINDER {
+                                                                    match operation == SAT_OP_REMAINDER {
                                                                         true ->
                                                                             SaturatingRealization {
                                                                                 kind: SAT_REAL_REMAINDER,
@@ -175,13 +175,14 @@ public machine realization_of(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine realization_operand_count(
     range_value: SaturatingRealization
 ) -> u64 {
-    match range_value.kind == SAT_REAL_ADD_U64 || range_value.kind == SAT_REAL_SUBTRACT_UNSIGNED || range_value.kind == SAT_REAL_DIVIDE_UNSIGNED
+    transition range_value.kind == SAT_REAL_ADD_U64 || range_value.kind == SAT_REAL_SUBTRACT_UNSIGNED || range_value.kind == SAT_REAL_DIVIDE_UNSIGNED
             || range_value.kind == SAT_REAL_REMAINDER {
         true -> 3u64,
         _ -> 4u64
@@ -197,20 +198,21 @@ public machine realization_defines_nzcv(
 public machine realization_upper_condition(
     range_value: SaturatingRealization
 ) -> u32 {
-    match range_value.kind == SAT_REAL_CLAMP_NARROW && range_value.operation == SAT_OP_MULTIPLY && !carrier_is_signed(range_value.carrier) {
+    let outcome: u32 = match range_value.kind == SAT_REAL_CLAMP_NARROW && range_value.operation == SAT_OP_MULTIPLY && !carrier_is_signed(range_value.carrier) {
         true -> 8u32,
         _ -> 12u32
-    }
+    };
+    outcome
 }
 
 public machine realization_clamp_bounds(
     range_value: SaturatingRealization
 ) -> ClampBounds {
-    transition range_value.kind != SAT_REAL_CLAMP_NARROW {
+    let outcome: ClampBounds = match range_value.kind != SAT_REAL_CLAMP_NARROW {
         true -> ClampBounds { count: 0u8, bound0: 0u64, bound1: 0u64 },
         _ -> {
             let max_b: u64 = carrier_maximum_bits(range_value.carrier);
-            transition carrier_is_signed(range_value.carrier) && range_value.operation != SAT_OP_DIVIDE {
+            match carrier_is_signed(range_value.carrier) && range_value.operation != SAT_OP_DIVIDE {
                 true -> ClampBounds {
                         count: 2u8,
                         bound0: max_b,
@@ -219,13 +221,14 @@ public machine realization_clamp_bounds(
                 _ -> ClampBounds { count: 1u8, bound0: max_b, bound1: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine realization_byte_size(
     range_value: SaturatingRealization
 ) -> u16 {
-    transition range_value.kind {
+    let outcome: u16 = match range_value.kind {
         0u8 -> 8u16,
         1u8 -> 8u16,
         2u8 -> 4u16,
@@ -240,5 +243,6 @@ public machine realization_byte_size(
         6u8 -> 8u16,
         7u8 -> 24u16,
         _ -> 16u16
-    }
+    };
+    outcome
 }

@@ -27,13 +27,14 @@ public data TokensTestFn = machine(bufs: @mutable TokensTestBufs) reaches |vm|::
 
 public machine with_tokens_bufs<const Test: TokensTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |tokens|::compact_token_stream_create() {
+    crashes? Trap
+{
+    match |tokens|::compact_token_stream_create() {
         |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
         },
         |tokens|::CompactTokenStreamCreateOutcome::Ok { stream as sa } -> {
-            transition |tokens|::compact_token_stream_create() {
+            match |tokens|::compact_token_stream_create() {
                 |tokens|::CompactTokenStreamCreateOutcome::Failed -> {
                     |tokens|::compact_token_stream_release(move sa);
                     crash Trap;
@@ -47,13 +48,14 @@ public machine with_tokens_bufs<const Test: TokensTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -63,7 +65,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -73,7 +76,8 @@ public machine test_keywords_and_punctuation_longest_match(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     check_all_keywords(0u8);
     require_true(!|kw|::keyword_from_lexeme("identifier").found);
     require_true(!|kw|::keyword_from_lexeme("").found);
@@ -98,8 +102,9 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires index <= |kw|::KW_COUNT
         crashes? Trap
-        terminates by |kw|::KW_COUNT - index {
-        transition index < |kw|::KW_COUNT {
+        terminates by |kw|::KW_COUNT - index
+    {
+        match index < |kw|::KW_COUNT {
             true -> {
                 let lex: @[u8] = |kw|::keyword_lexeme(index);
                 let hit: |kw|::KeywordMatch = |kw|::keyword_from_lexeme(lex);
@@ -107,7 +112,7 @@ public machine test_keywords_and_punctuation_longest_match(
                 check_all_keywords(index + 1u8)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_all_punct(
@@ -115,8 +120,9 @@ public machine test_keywords_and_punctuation_longest_match(
     )
         requires index <= |punct|::PUNCT_COUNT
         crashes? Trap
-        terminates by |punct|::PUNCT_COUNT - index {
-        transition index < |punct|::PUNCT_COUNT {
+        terminates by |punct|::PUNCT_COUNT - index
+    {
+        match index < |punct|::PUNCT_COUNT {
             true -> {
                 let lex: @[u8] = |punct|::punctuation_lexeme(index);
                 let hit: |punct|::PunctuationMatch = |punct|::punctuation_matching_prefix(lex);
@@ -124,7 +130,7 @@ public machine test_keywords_and_punctuation_longest_match(
                 check_all_punct(index + 1u8)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -133,7 +139,8 @@ machine fill(
     stream: @mutable |tokens|::CompactTokenStream
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |tokens|::stream_init(stream, 22u32);
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_IDENTIFIER, 0u32));
     require_true(|tokens|::stream_push_raw(stream, |tokens|::KIND_WHITESPACE, 5u32));
@@ -159,7 +166,8 @@ public machine test_token_stream_storage_and_equality(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "alpha beta\"\\x00\\xFF\"\"\"";
     |tokens|::stream_init(@mutable bufs.stream_a, 22u32);
     require_true(|tokens|::stream_push_raw(@mutable bufs.stream_a, |tokens|::KIND_IDENTIFIER, 0u32));
@@ -255,7 +263,8 @@ public machine test_wired_all_tokens_entrypoints(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _s: @mutable |tokens|::CompactTokenStream = @mutable bufs.stream_a;
 
     // 1. compact.omg
@@ -295,7 +304,8 @@ public machine test_closing_angle_stays_in_range_and_respects_the_brace_role(
     bufs: @mutable TokensTestBufs
 )
     satisfies TokensTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let greater: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_GREATER;
     let semicolon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_SEMICOLON;
     let grouped: |delim|::BraceRole = |delim|::BraceRole::OperandGroup;

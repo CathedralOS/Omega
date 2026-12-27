@@ -1158,7 +1158,7 @@ machine pause() suspends? {}
                 let checked: u64 = helper(input);
                 pair.first = checked;
                 let preserved: u64 = touch_second(pair);
-                match input == 0u64 {
+                transition input == 0u64 {
                     true -> 0u64,
                     false -> preserved,
                 }

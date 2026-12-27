@@ -94,15 +94,17 @@ machine bytes_eq_range(
     requires a_off <= left_slice.length && byte_length <= left_slice.length - a_off
     requires b_off <= bytes.length && byte_length <= bytes.length - b_off
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match left_slice[a_off + index] == bytes[b_off + index] {
                 false -> false,
                 true -> bytes_eq_range(left_slice, a_off, bytes, b_off, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine reloc_intersects_range(
@@ -112,8 +114,9 @@ machine reloc_intersects_range(
     index: u64
 ) -> bool8
     requires index <= relocs.length
-    terminates by relocs.length - index {
-    match index < relocs.length {
+    terminates by relocs.length - index
+{
+    let outcome: bool8 = match index < relocs.length {
         false -> false,
         true -> {
             let range_value: |hbsi|::TextRelocationSpan = relocs[index];
@@ -122,7 +125,8 @@ machine reloc_intersects_range(
                 false -> reloc_intersects_range(relocs, span_start, span_end, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_supported_inplace_realization(
@@ -146,7 +150,7 @@ machine validate_provider_settlement_bytes(
     text_relocations: @[|hbsi|::TextRelocationSpan],
     has_port: bool8
 ) -> ProviderSettlementValidation {
-    match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
+    let outcome: ProviderSettlementValidation = match input.settlement_code_offset > 18446744073709551615u64 - input.function_text_offset {
         true -> ps_fail(PS_ERR_SPAN_OVERFLOW),
         false -> {
             let expected_obj_off: u64 = input.function_text_offset + input.settlement_code_offset;
@@ -187,7 +191,8 @@ machine validate_provider_settlement_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `derive_admitted_provider_settlement_child` validation gates 1:1.
@@ -210,7 +215,7 @@ public machine validate_admitted_provider_settlement_child(
                 && input.byte_count == 0u64 && input.op_result_is_unit && input.decl_result_is_unit
     };
     let has_port: bool8 = input.realization_kind == REALIZATION_METADATA_ONLY_PORT;
-    match {
+    let outcome: ProviderSettlementValidation = match {
         input.execution_record_kind != EXEC_RECORD_ADMITTED_PROVIDER || !is_supported_inplace_realization(input.realization_kind) ->
             ps_fail(PS_SKIP_NOT_APPLICABLE),
         !input.has_sole_terminal_op -> ps_fail(PS_ERR_NO_SOLE_OPERATION),
@@ -223,7 +228,8 @@ public machine validate_admitted_provider_settlement_child(
         !real_ok -> ps_fail(PS_ERR_REALIZATION_CUSTODY),
         !input.provider_execution_rejoined -> ps_fail(PS_ERR_PROVIDER_REJOIN),
         _ -> validate_provider_settlement_bytes(input, function_bytes, object_text_bytes, final_image_bytes, text_relocations, has_port)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------

@@ -152,7 +152,7 @@ public machine empty_possibilities(
 machine bit_for(
     index: u64
 ) -> u64 {
-    match index < 64u64 {
+    transition index < 64u64 {
         true -> 1u64 << index,
         false -> 0u64
     }
@@ -200,8 +200,9 @@ machine path_starts_with_loop(
     offset: u64
 ) -> bool8
     requires offset <= prefix_len
-    terminates by prefix_len - offset {
-    match offset < prefix_len {
+    terminates by prefix_len - offset
+{
+    let outcome: bool8 = match offset < prefix_len {
         false -> true,
         true ->
             match full_start <= segs.length && offset < segs.length - full_start && prefix_start <= segs.length && offset < segs.length - prefix_start {
@@ -215,7 +216,8 @@ machine path_starts_with_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine has_strict_storage_prefix_loop(
@@ -227,8 +229,9 @@ machine has_strict_storage_prefix_loop(
     index: u64
 ) -> bool8
     requires index <= queries_len
-    terminates by queries_len - index {
-    match index < queries_len && index < slots.length {
+    terminates by queries_len - index
+{
+    let outcome: bool8 = match index < queries_len && index < slots.length {
         false -> false,
         true -> {
             let d_idx: u64 = slots[index].def_idx;
@@ -253,7 +256,8 @@ machine has_strict_storage_prefix_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // SplitMix64 finalizer matching Rust `QueryHasher::finish`.
@@ -272,14 +276,15 @@ machine ordinal_table_clear_loop(
     index: u64
 )
     requires index <= lookup.length
-    terminates by lookup.length - index {
+    terminates by lookup.length - index
+{
     match index < lookup.length {
         false -> {},
         true -> {
             lookup[index] = EMPTY_ORDINAL;
             ordinal_table_clear_loop(lookup, index + 1u64)
         }
-    }
+    };
 }
 
 public machine ordinal_table_clear(
@@ -301,8 +306,9 @@ machine ordinal_table_probe_loop(
 ) -> LookupPos
     requires start < lookup.length
     requires step <= lookup.length
-    terminates by lookup.length - step {
-    match step < lookup.length {
+    terminates by lookup.length - step
+{
+    let outcome: LookupPos = match step < lookup.length {
         false -> LookupPos { found: false, pos: lookup.length },
         true -> {
             let tail: u64 = lookup.length - start;
@@ -320,7 +326,8 @@ machine ordinal_table_probe_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ordinal_table_probe_with_hash(
@@ -329,13 +336,14 @@ public machine ordinal_table_probe_with_hash(
     target_def_idx: u64,
     hash: u64
 ) -> LookupPos {
-    match lookup.length == 0u64 {
+    let outcome: LookupPos = match lookup.length == 0u64 {
         true -> LookupPos { found: false, pos: 0u64 },
         false -> {
             let start: u64 = hash % lookup.length;
             ordinal_table_probe_loop(slots, lookup, target_def_idx, start, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 public machine ordinal_table_probe(
@@ -354,7 +362,7 @@ machine read_query(
     queries_len: u64,
     target_def_idx: u64
 ) -> ReadResult {
-    match target_def_idx < defs.length {
+    let outcome: ReadResult = match target_def_idx < defs.length {
         false -> ReadResult {
                 status: SOLVE_CAPACITY_OR_INVALID,
                 value: empty_possibilities(),
@@ -398,7 +406,8 @@ machine read_query(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_sources_loop(
@@ -418,8 +427,9 @@ machine eval_sources_loop(
     requested_mask: u64
 ) -> EvalResult
     requires offset <= src_len
-    terminates by src_len - offset {
-    match offset < src_len {
+    terminates by src_len - offset
+{
+    let outcome: EvalResult = match offset < src_len {
         false -> EvalResult {
                 status: SOLVE_OK,
                 value: accumulator,
@@ -611,7 +621,8 @@ machine eval_sources_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine eval_pass_loop(
@@ -629,8 +640,9 @@ machine eval_pass_loop(
     requested_mask: u64
 ) -> PassResult
     requires index <= count
-    terminates by count - index {
-    match index < count && index < slots.length {
+    terminates by count - index
+{
+    let outcome: PassResult = match index < count && index < slots.length {
         false -> PassResult {
                 status: SOLVE_OK,
                 changed: changed,
@@ -695,7 +707,8 @@ machine eval_pass_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escalate_bottoms_loop(
@@ -706,8 +719,9 @@ machine escalate_bottoms_loop(
     any_bottom: bool8
 ) -> bool8
     requires index <= queries_len
-    terminates by queries_len - index {
-    match index < queries_len && index < slots.length {
+    terminates by queries_len - index
+{
+    let outcome: bool8 = match index < queries_len && index < slots.length {
         false -> any_bottom,
         true -> {
             let slot: QuerySlot = slots[index];
@@ -720,18 +734,20 @@ machine escalate_bottoms_loop(
                 false -> escalate_bottoms_loop(defs, slots, queries_len, index + 1u64, any_bottom)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine popcount_mask_u64(
     mask: u64
 ) -> u64
-    ensures result <= 64u64 {
+    ensures result <= 64u64
+{
     let x1: u64 = (mask & 0x5555555555555555u64) +% ((mask >> 1u64) & 0x5555555555555555u64);
     let x2: u64 = (x1 & 0x3333333333333333u64) +% ((x1 >> 2u64) & 0x3333333333333333u64);
     let x3: u64 = (x2 +% (x2 >> 4u64)) & 0x0f0f0f0f0f0f0f0fu64;
     let sum: u64 = (x3 *% 0x0101010101010101u64) >> 56u64;
-    match sum <= 64u64 {
+    transition sum <= 64u64 {
         true -> sum,
         false -> 64u64
     }
@@ -748,8 +764,9 @@ machine solver_slots_rank_loop(
     requires index <= queries_len
     requires accumulator <= 49408u64
     ensures result <= 49408u64
-    terminates by queries_len - index {
-    match index < queries_len {
+    terminates by queries_len - index
+{
+    let outcome: u64 = match index < queries_len {
         false -> accumulator,
         true -> {
             let entry_value: Possibilities = slots[index].value;
@@ -763,7 +780,8 @@ machine solver_slots_rank_loop(
             };
             solver_slots_rank_loop(slots, queries_len, index + 1u64, clamped)
         }
-    }
+    };
+    outcome
 }
 
 machine solver_lattice_rank(
@@ -773,7 +791,8 @@ machine solver_lattice_rank(
 ) -> u64
     requires queries_len <= slots.length
     requires queries_len <= 256u64
-    ensures result <= 49472u64 {
+    ensures result <= 49472u64
+{
     let s_rank: u64 = solver_slots_rank_loop(slots, queries_len, 0u64, 0u64);
     let r_bits: u64 = popcount_mask_u64(requested_mask);
     s_rank + r_bits
@@ -792,7 +811,8 @@ machine solve_fixed_point(
     prev_rank: u64
 ) -> SolveResult
     requires prev_rank <= 49472u64
-    terminates by 49472u64 - prev_rank {
+    terminates by 49472u64 - prev_rank
+{
     let pass: PassResult = eval_pass_loop(
         defs,
         sources,
@@ -807,7 +827,7 @@ machine solve_fixed_point(
         false,
         requested_mask
     );
-    match pass.status == SOLVE_OK {
+    let outcome: SolveResult = match pass.status == SOLVE_OK {
         false -> SolveResult {
                 status: pass.status,
                 value: empty_possibilities(),
@@ -917,7 +937,8 @@ machine solve_fixed_point(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_callable_value(
@@ -931,7 +952,7 @@ public machine resolve_callable_value(
     let empty_inputs: [Possibilities; 1] = [empty_possibilities()];
     ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
-    match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
+    let outcome: SolveResult = match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
         false ->
             SolveResult {
                 status: match init.status == SOLVE_OK {
@@ -945,7 +966,8 @@ public machine resolve_callable_value(
             let init_rank: u64 = solver_lattice_rank(@slots[..], init.queries_len, 0u64);
             solve_fixed_point(defs, sources, segs, false, @empty_inputs[..], slots, lookup, init.queries_len, 0u64, init_rank)
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_reached_value(
@@ -959,7 +981,7 @@ public machine resolve_reached_value(
 ) -> SolveResult {
     ordinal_table_clear(lookup);
     let init: ReadResult = read_query(defs, segs, slots, lookup, 0u64, root_def_idx);
-    match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
+    let outcome: SolveResult = match init.status == SOLVE_OK && init.queries_len <= slots.length && init.queries_len <= 256u64 {
         false ->
             SolveResult {
                 status: match init.status == SOLVE_OK {
@@ -973,7 +995,8 @@ public machine resolve_reached_value(
             let init_rank: u64 = solver_lattice_rank(@slots[..], init.queries_len, 0u64);
             solve_fixed_point(defs, sources, segs, true, reached_inputs, slots, lookup, init.queries_len, 0u64, init_rank)
         }
-    }
+    };
+    outcome
 }
 
 machine find_contract_type_unique(
@@ -984,8 +1007,9 @@ machine find_contract_type_unique(
     found_idx: u64
 ) -> LookupPos
     requires index <= types.length
-    terminates by types.length - index {
-    match index < types.length {
+    terminates by types.length - index
+{
+    let outcome: LookupPos = match index < types.length {
         false -> LookupPos { found: found_any, pos: found_idx },
         true ->
             match types[index].id == target {
@@ -996,7 +1020,8 @@ machine find_contract_type_unique(
                     },
                 false -> find_contract_type_unique(types, target, index + 1u64, found_any, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 machine find_field_unique(
@@ -1009,8 +1034,9 @@ machine find_field_unique(
     found_idx: u64
 ) -> LookupPos
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: LookupPos = match offset < byte_length {
         false -> LookupPos { found: found_any, pos: found_idx },
         true ->
             match start <= fields.length && offset < fields.length - start {
@@ -1027,7 +1053,8 @@ machine find_field_unique(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine find_case_unique(
@@ -1040,8 +1067,9 @@ machine find_case_unique(
     found_idx: u64
 ) -> LookupPos
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: LookupPos = match offset < byte_length {
         false -> LookupPos { found: found_any, pos: found_idx },
         true ->
             match start <= cases.length && offset < cases.length - start {
@@ -1058,7 +1086,8 @@ machine find_case_unique(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine walk_storage_contract_loop(
@@ -1079,8 +1108,9 @@ machine walk_storage_contract_loop(
     leaf_contract: u64
 ) -> ContractLookup
     requires offset <= path_len
-    terminates by path_len - offset {
-    match offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: ContractLookup = match offset < path_len {
         false ->
             match has_case {
                 true -> ContractLookup { found: false, contract: 0u64 },
@@ -1307,7 +1337,8 @@ machine walk_storage_contract_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine callable_storage_contract(
@@ -1334,8 +1365,9 @@ machine seed_query_dependents_worklist_step(
     requires query_count <= in_worklist.length
     requires query_index <= query_count
     requires worklist_length <= worklist.length
-    terminates by query_count - query_index {
-    transition query_index == query_count {
+    terminates by query_count - query_index
+{
+    let outcome: u64 = match query_index == query_count {
         true -> worklist_length,
         false ->
             match !possibilities_is_bottom(values[query_index]) && worklist_length < worklist.length && query_index <= 4294967295u64 {
@@ -1349,7 +1381,8 @@ machine seed_query_dependents_worklist_step(
                     seed_query_dependents_worklist_step(query_index + 1u64, query_count, values, in_worklist, worklist, worklist_length)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine propagate_query_dependents_step(
@@ -1368,8 +1401,9 @@ machine propagate_query_dependents_step(
     requires query_count <= values.length
     requires query_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by dep_edge_end - dep_edge_index {
-    transition dep_edge_index == dep_edge_end {
+    terminates by dep_edge_end - dep_edge_index
+{
+    let outcome: u64 = match dep_edge_index == dep_edge_end {
         true -> worklist_length,
         false -> {
             let caller_index: u64 = dep_callers[dep_edge_index] as u64;
@@ -1438,7 +1472,8 @@ machine propagate_query_dependents_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_query_dependents_worklist_loop(
@@ -1456,8 +1491,9 @@ machine drain_query_dependents_worklist_loop(
     requires query_count <= values.length
     requires query_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget {
-    transition budget == 0u64 || worklist_length == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match budget == 0u64 || worklist_length == 0u64 {
         true -> worklist_length,
         false -> {
             let remaining_length: u64 = worklist_length - 1u64;
@@ -1502,7 +1538,8 @@ machine drain_query_dependents_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine escalate_bottom_queries_worklist_step(
@@ -1519,8 +1556,9 @@ machine escalate_bottom_queries_worklist_step(
     requires query_count <= in_worklist.length
     requires query_index <= query_count
     requires worklist_length <= worklist.length
-    terminates by query_count - query_index {
-    transition query_index == query_count {
+    terminates by query_count - query_index
+{
+    let outcome: u64 = match query_index == query_count {
         true -> worklist_length,
         false ->
             match possibilities_is_bottom(values[query_index]) {
@@ -1554,7 +1592,8 @@ machine escalate_bottom_queries_worklist_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `solver::Solver::drain_worklist` + bottom-to-ceiling escalation over
@@ -1574,14 +1613,15 @@ public machine solve_query_dependents_worklist(
     requires query_count + 1u64 <= dep_offsets.length
     requires query_count <= values.length
     requires query_count <= in_worklist.length
-    requires query_count <= worklist.length {
+    requires query_count <= worklist.length
+{
     let initial_length: u64 = seed_query_dependents_worklist_step(0u64, query_count, values, in_worklist, worklist, 0u64);
     let drain_budget: u64 = (query_count * 193u64) + 1u64;
     let after_first: u64 = match initial_length <= worklist.length {
         true -> drain_query_dependents_worklist_loop(drain_budget, initial_length, query_count, dep_offsets, dep_callers, values, in_worklist, worklist),
         false -> 0u64
     };
-    match escalate_bottoms && after_first == 0u64 {
+    let outcome: u64 = match escalate_bottoms && after_first == 0u64 {
         false -> after_first,
         true -> {
             let escalated_length: u64 = escalate_bottom_queries_worklist_step(0u64, query_count, query_contracts, values, in_worklist, worklist, 0u64);
@@ -1591,7 +1631,8 @@ public machine solve_query_dependents_worklist(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1624,21 +1665,23 @@ machine init_dependent_heads_loop(
     cursor: u64
 )
     requires query_count <= dep_heads.length && cursor <= query_count
-    terminates by query_count - cursor {
-    transition cursor < query_count {
+    terminates by query_count - cursor
+{
+    match cursor < query_count {
         false -> {},
         true -> {
             dep_heads[cursor] = NO_DEPENDENT_NODE;
             init_dependent_heads_loop(dep_heads, query_count, cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine init_dependent_heads(
     query_count: u64,
     dep_heads: @mutable [u32]
 )
-    requires query_count <= dep_heads.length {
+    requires query_count <= dep_heads.length
+{
     init_dependent_heads_loop(dep_heads, query_count, 0u64)
 }
 
@@ -1650,20 +1693,21 @@ machine find_dependent_in_chain(
     budget: u64
 ) -> u8
     requires node_count <= dep_nodes.length
-    terminates by budget {
+    terminates by budget
+{
     // Returns: 0 = not found, 1 = found duplicate, 2 = corrupt chain (fail closed).
-    transition cursor == NO_DEPENDENT_NODE {
+    let outcome: u8 = match cursor == NO_DEPENDENT_NODE {
         true -> 0u8,
         false -> {
-            transition budget == 0u64 {
+            match budget == 0u64 {
                 true -> 2u8,
                 false -> {
                     let node_idx: u64 = cursor as u64;
-                    transition node_idx < node_count {
+                    match node_idx < node_count {
                         false -> 2u8,
                         true -> {
                             let node: DependentNode = dep_nodes[node_idx];
-                            transition node.caller_index == caller_u32 {
+                            match node.caller_index == caller_u32 {
                                 true -> 1u8,
                                 false -> find_dependent_in_chain(node.next_node, caller_u32, dep_nodes, node_count, budget - 1u64)
                             }
@@ -1672,7 +1716,8 @@ machine find_dependent_in_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `solver::Solver::record_dependent`: deduplicates `caller_index` along
@@ -1685,8 +1730,10 @@ public machine record_query_dependent_intrusive(
     dep_nodes: @mutable [DependentNode],
     node_count: u64
 ) -> DependentRecordResult
-    requires query_count <= dep_heads.length {
-    transition query_count <= 4294967295u64 && target_index < query_count && caller_index < query_count && node_count <= dep_nodes.length && node_count < 4294967295u64 {
+    requires query_count <= dep_heads.length
+{
+    let outcome: DependentRecordResult = match query_count <= 4294967295u64 && target_index < query_count && caller_index < query_count && node_count <= dep_nodes.length
+            && node_count < 4294967295u64 {
         false -> DependentRecordResult {
                 status: SOLVE_CAPACITY_OR_INVALID,
                 node_count: node_count,
@@ -1696,17 +1743,17 @@ public machine record_query_dependent_intrusive(
             let caller_u32: u32 = caller_index as u32;
             let head: u32 = dep_heads[target_index];
             let found: u8 = find_dependent_in_chain(head, caller_u32, dep_nodes, node_count, node_count);
-            transition found == 2u8 {
+            match found == 2u8 {
                 true -> DependentRecordResult {
                         status: SOLVE_CAPACITY_OR_INVALID,
                         node_count: node_count,
                         inserted: false
                     },
                 false -> {
-                    transition found == 1u8 {
+                    match found == 1u8 {
                         true -> DependentRecordResult { status: SOLVE_OK, node_count: node_count, inserted: false },
                         false -> {
-                            transition node_count < dep_nodes.length {
+                            match node_count < dep_nodes.length {
                                 false -> DependentRecordResult {
                                         status: SOLVE_CAPACITY_OR_INVALID,
                                         node_count: node_count,
@@ -1727,7 +1774,8 @@ public machine record_query_dependent_intrusive(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_intrusive_dependents_step(
@@ -1747,18 +1795,19 @@ machine propagate_intrusive_dependents_step(
     requires query_count <= values.length
     requires query_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget {
-    transition cursor == NO_DEPENDENT_NODE {
+    terminates by budget
+{
+    let outcome: IntrusiveWorklistResult = match cursor == NO_DEPENDENT_NODE {
         true -> IntrusiveWorklistResult { status: SOLVE_OK, remaining_worklist: worklist_length },
         false -> {
-            transition budget == 0u64 {
+            match budget == 0u64 {
                 true -> IntrusiveWorklistResult {
                         status: SOLVE_CAPACITY_OR_INVALID,
                         remaining_worklist: worklist_length
                     },
                 false -> {
                     let node_idx: u64 = cursor as u64;
-                    transition node_idx < node_count {
+                    match node_idx < node_count {
                         false -> IntrusiveWorklistResult {
                                 status: SOLVE_CAPACITY_OR_INVALID,
                                 remaining_worklist: worklist_length
@@ -1766,7 +1815,7 @@ machine propagate_intrusive_dependents_step(
                         true -> {
                             let node: DependentNode = dep_nodes[node_idx];
                             let caller_index: u64 = node.caller_index as u64;
-                            transition caller_index < query_count {
+                            match caller_index < query_count {
                                 false -> IntrusiveWorklistResult {
                                         status: SOLVE_CAPACITY_OR_INVALID,
                                         remaining_worklist: worklist_length
@@ -1774,7 +1823,7 @@ machine propagate_intrusive_dependents_step(
                                 true -> {
                                     let current_value: Possibilities = values[caller_index];
                                     let next_value: Possibilities = possibilities_join(current_value, source_value);
-                                    transition possibilities_eq(current_value, next_value) {
+                                    match possibilities_eq(current_value, next_value) {
                                         true ->
                                             propagate_intrusive_dependents_step(
                                                 node.next_node,
@@ -1790,7 +1839,7 @@ machine propagate_intrusive_dependents_step(
                                             ),
                                         false -> {
                                             values[caller_index] = next_value;
-                                            transition in_worklist[caller_index] {
+                                            match in_worklist[caller_index] {
                                                 true ->
                                                     propagate_intrusive_dependents_step(
                                                         node.next_node,
@@ -1805,7 +1854,7 @@ machine propagate_intrusive_dependents_step(
                                                         worklist_length
                                                     ),
                                                 false -> {
-                                                    transition worklist_length < worklist.length {
+                                                    match worklist_length < worklist.length {
                                                         false ->
                                                             IntrusiveWorklistResult {
                                                                 status: SOLVE_CAPACITY_OR_INVALID,
@@ -1839,7 +1888,8 @@ machine propagate_intrusive_dependents_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_intrusive_dependents_worklist_loop(
@@ -1859,11 +1909,12 @@ machine drain_intrusive_dependents_worklist_loop(
     requires query_count <= values.length
     requires query_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget {
-    transition worklist_length == 0u64 {
+    terminates by budget
+{
+    let outcome: IntrusiveWorklistResult = match worklist_length == 0u64 {
         true -> IntrusiveWorklistResult { status: SOLVE_OK, remaining_worklist: 0u64 },
         false -> {
-            transition budget == 0u64 {
+            match budget == 0u64 {
                 true -> IntrusiveWorklistResult {
                         status: SOLVE_CAPACITY_OR_INVALID,
                         remaining_worklist: worklist_length
@@ -1871,7 +1922,7 @@ machine drain_intrusive_dependents_worklist_loop(
                 false -> {
                     let remaining_length: u64 = worklist_length - 1u64;
                     let source_index: u64 = worklist[remaining_length] as u64;
-                    transition source_index < query_count {
+                    match source_index < query_count {
                         false -> IntrusiveWorklistResult {
                                 status: SOLVE_CAPACITY_OR_INVALID,
                                 remaining_worklist: remaining_length
@@ -1892,7 +1943,7 @@ machine drain_intrusive_dependents_worklist_loop(
                                 worklist,
                                 remaining_length
                             );
-                            transition step.status == SOLVE_OK && step.remaining_worklist <= worklist.length {
+                            match step.status == SOLVE_OK && step.remaining_worklist <= worklist.length {
                                 false -> IntrusiveWorklistResult {
                                         status: SOLVE_CAPACITY_OR_INVALID,
                                         remaining_worklist: step.remaining_worklist
@@ -1915,7 +1966,8 @@ machine drain_intrusive_dependents_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `solver::Solver::drain_worklist` + `enqueue_dependents` + bottom-to-ceiling
@@ -1937,10 +1989,11 @@ public machine solve_query_dependents_intrusive(
     requires node_count <= dep_nodes.length
     requires query_count <= values.length
     requires query_count <= in_worklist.length
-    requires query_count <= worklist.length {
+    requires query_count <= worklist.length
+{
     let initial_length: u64 = seed_query_dependents_worklist_step(0u64, query_count, values, in_worklist, worklist, 0u64);
     let drain_budget: u64 = (query_count * 193u64) + 1u64;
-    transition initial_length <= worklist.length {
+    let outcome: IntrusiveWorklistResult = match initial_length <= worklist.length {
         false -> IntrusiveWorklistResult {
                 status: SOLVE_CAPACITY_OR_INVALID,
                 remaining_worklist: initial_length
@@ -1957,11 +2010,11 @@ public machine solve_query_dependents_intrusive(
                 in_worklist,
                 worklist
             );
-            transition first.status == SOLVE_OK && first.remaining_worklist == 0u64 && escalate_bottoms {
+            match first.status == SOLVE_OK && first.remaining_worklist == 0u64 && escalate_bottoms {
                 false -> first,
                 true -> {
                     let escalated_length: u64 = escalate_bottom_queries_worklist_step(0u64, query_count, query_contracts, values, in_worklist, worklist, 0u64);
-                    transition escalated_length <= worklist.length {
+                    match escalated_length <= worklist.length {
                         false -> IntrusiveWorklistResult {
                                 status: SOLVE_CAPACITY_OR_INVALID,
                                 remaining_worklist: escalated_length
@@ -1982,5 +2035,6 @@ public machine solve_query_dependents_intrusive(
                 }
             }
         }
-    }
+    };
+    outcome
 }

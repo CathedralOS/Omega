@@ -5,7 +5,7 @@ public data InsRes [copy] {
 machine bump_visited(visited: @mutable [u64], vlen: u64) -> InsRes
     requires vlen <= visited.length
     ensures result.len <= visited.length {
-    match vlen < visited.length {
+    transition vlen < visited.length {
         true -> InsRes { len: vlen + 1u64, ok: true },
         false -> InsRes { len: vlen, ok: false }
     }
@@ -16,20 +16,28 @@ machine dfs_step(visited: @mutable [u64], vlen: u64, calls: @mutable [u64], clen
     requires calls.length <= 1048576u64
     requires clen <= calls.length
     terminates by 1048577u64 * (visited.length - vlen) + clen {
-    match clen == 0u64 {
+    transition clen == 0u64 {
         true -> vlen,
-        false -> {
+        false -> dfs_step_advance(visited, vlen, calls, clen)
+    }
+
+    machine dfs_step_advance(visited: @mutable [u64], vlen: u64, calls: @mutable [u64], clen: u64) -> u64
+    requires visited.length <= 1048576u64
+    requires vlen <= visited.length
+    requires calls.length <= 1048576u64
+    requires clen <= calls.length
+    terminates by 1048577u64 * (visited.length - vlen) + clen
+        requires clen > 0u64 {
             let ins: InsRes = bump_visited(visited, vlen);
-            match ins.ok && ins.len == vlen + 1u64 {
+            transition ins.ok && ins.len == vlen + 1u64 {
                 false -> vlen,
                 true -> dfs_step(visited, ins.len, calls, clen)
             }
         }
-    }
 }
 public machine main() -> u8 {
     mutable v: [u64; 3] = [0u64, 0u64, 0u64];
     mutable c: [u64; 2] = [0u64, 0u64];
     let r: u64 = dfs_step(@mutable v[..], 0u64, @mutable c[..], 1u64);
-    match r == 3u64 { true -> 42u8, false -> 1u8 }
+    transition r == 3u64 { true -> 42u8, false -> 1u8 }
 }

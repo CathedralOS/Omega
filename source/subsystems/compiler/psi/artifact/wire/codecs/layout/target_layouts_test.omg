@@ -43,7 +43,8 @@ machine assert_ok(
     cond: bool8
 )
     ensures cond
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         _ -> {
@@ -55,7 +56,8 @@ machine assert_ok(
 machine validate_fixture(
     mask: @mutable TargetLayoutsFixture
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition mask.identities_len > 8u64 || mask.types_len > 8u64 || mask.fields_len > 8u64 || mask.cases_len > 8u64 || mask.apps_len > 4u64
             || mask.target_inputs_len > 8u64 || mask.realizations_len > 8u64 || mask.schema_fields_len > 8u64 || mask.retired_len > 8u64 || mask.stored_fields_len > 8u64
             || mask.tagged_cases_len > 8u64 || mask.overlay_fields_len > 8u64 {
@@ -86,7 +88,8 @@ machine validate_fixture(
 machine setup_valid_record_and_overlay(
     mask: @mutable TargetLayoutsFixture
 )
-    reaches none {
+    reaches none
+{
     mask.identities_valid[0] = true;
     mask.identities_valid[1] = true;
     mask.identities_len = 2u64;
@@ -271,7 +274,8 @@ machine setup_valid_record_and_overlay(
 
 public machine test_target_layouts_record_and_overlay_contracts()
     satisfies TargetLayoutsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: TargetLayoutsFixture = zero_value::<TargetLayoutsFixture>();
     setup_valid_record_and_overlay(@mutable model);
     assert_ok(validate_fixture(@mutable model) == |tl|::TL_OK);
@@ -335,7 +339,8 @@ public machine test_target_layouts_record_and_overlay_contracts()
 
 public machine test_target_layouts_tagged_sum_contracts()
     satisfies TargetLayoutsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable model: TargetLayoutsFixture = zero_value::<TargetLayoutsFixture>();
     setup_valid_record_and_overlay(@mutable model);
 
@@ -408,7 +413,8 @@ public machine test_target_layouts_tagged_sum_contracts()
 
 public machine test_target_layouts_unbounded_slices()
     satisfies TargetLayoutsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exercise beyond all legacy caps:
     // - 40 identities (> 32), 80 types (> 32), 40 apps (> 16 apps and > 32 records)
     // - 40 target inputs + 40 realizations (> 32)
@@ -582,14 +588,15 @@ public machine test_target_layouts_unbounded_slices()
         index: u64
     )
         requires index <= array.length
-        terminates by array.length - index {
+        terminates by array.length - index
+    {
         match index >= array.length {
             true -> {},
             false -> {
                 array[index] = true;
                 fill_bool_true(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_40_fields(
@@ -600,7 +607,8 @@ public machine test_target_layouts_unbounded_slices()
         index: u64
     )
         requires index <= 40u64 && fields.length == 80u64 && schema_fields.length == 40u64 && stored_fields.length == 40u64 && overlay_fields.length == 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index >= 40u64 {
             true -> {},
             false -> {
@@ -643,7 +651,7 @@ public machine test_target_layouts_unbounded_slices()
                 overlay_fields[index] = rf_id;
                 init_40_fields(fields, schema_fields, stored_fields, overlay_fields, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_40_apps(
@@ -660,7 +668,8 @@ public machine test_target_layouts_unbounded_slices()
             && apps.length == 40u64
             && target_inputs.length == 40u64
             && realizations.length == 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index >= 40u64 {
             true -> {},
             false -> {
@@ -753,6 +762,6 @@ public machine test_target_layouts_unbounded_slices()
                 };
                 init_40_apps(identities, types, apps, target_inputs, realizations, index + 1u64)
             }
-        }
+        };
     }
 }

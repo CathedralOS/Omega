@@ -22,11 +22,12 @@ public machine fraction(
     log_half: f64,
     hill: f64
 ) -> f64 {
-    transition role {
+    let outcome: f64 = match role {
         1 -> 0.0,
         2 -> 1.0,
         _ -> (1.0 / (1.0 + |mathematics|::exponential(0.0 - hill * (logarithm - log_half))))
-    }
+    };
+    outcome
 }
 
 machine moments(
@@ -713,11 +714,9 @@ machine newton(
         mutable sums: Curvature;
         curvature(observations, query, best, @mutable sums);
         best.iterations = count + 1;
-        transition |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30) && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(
-                sums.hill_hill,
-                0.000000000001,
-                1.0e30
-            ) {
+        let selected_branch: bool8 = |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
+            && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(sums.hill_hill, 0.000000000001, 1.0e30);
+        transition selected_branch {
             true -> converged(best, count + 1),
             _ -> trial(observations, query, best, sums, damping, count, 0)
         }
@@ -768,17 +767,32 @@ machine newton(
         );
         transition candidate.sse < best.sse {
             true -> accept(observations, query, best, candidate, damping, count, movement),
-            _ ->
-                retry(
-                    observations,
-                    query,
-                    best,
-                    sums,
-                    damping,
-                    count,
-                    attempt,
-                    |mathematics|::clamp(|mathematics|::magnitude(half_step), |mathematics|::magnitude(hill_step), 1.0e30)
-                )
+            _ -> step_finish(observations, query, best, sums, damping, count, attempt, hill_step, half_step)
+        }
+
+        machine step_finish(
+            observations: @|model|::Observations,
+            query: @|model|::Profile,
+            best: @mutable |model|::Candidate,
+            sums: Curvature,
+            damping: f64,
+            count: u64,
+            attempt: u64,
+            hill_step: f64,
+            half_step: f64
+        )
+            requires count < 100 && attempt <= 19
+            terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
+            retry(
+                observations,
+                query,
+                best,
+                sums,
+                damping,
+                count,
+                attempt,
+                |mathematics|::clamp(|mathematics|::magnitude(half_step), |mathematics|::magnitude(hill_step), 1.0e30)
+            )
         }
     }
 
@@ -794,9 +808,7 @@ machine newton(
         requires count < 100
         terminates by count * 20 + 19 -> |nat|::Nat::IncreasingTo(2000) {
         copy_candidate(best, @candidate);
-        transition {
-            _ -> budget(observations, query, best, |mathematics|::clamp(damping / 3.0, 0.0000000001, 1.0e30), count + 1)
-        }
+        budget(observations, query, best, |mathematics|::clamp(damping / 3.0, 0.0000000001, 1.0e30), count + 1)
     }
 
     machine retry(
@@ -811,11 +823,9 @@ machine newton(
     )
         requires count < 100 && attempt <= 19
         terminates by count * 20 + attempt -> |nat|::Nat::IncreasingTo(2000) {
-        transition |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30) && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(
-                sums.hill_hill,
-                0.000000000001,
-                1.0e30
-            ) {
+        let selected_branch: bool8 = |mathematics|::magnitude(sums.half_gradient) < 0.0000001 * |mathematics|::clamp(sums.half_half, 0.000000000001, 1.0e30)
+            && |mathematics|::magnitude(sums.hill_gradient) < 0.0000001 * |mathematics|::clamp(sums.hill_hill, 0.000000000001, 1.0e30);
+        transition selected_branch {
             true -> converged(best, count + 1),
             _ -> attempts(observations, query, best, sums, damping, count, attempt)
         }
@@ -1531,10 +1541,10 @@ public machine fit_curve(
         observations: @|model|::Observations,
         fit: @mutable |model|::Fit
     ) {
-        transition |mathematics|::magnitude(fit.candidate.high - fit.candidate.low) > 5.0 * observations.sigma {
+        match |mathematics|::magnitude(fit.candidate.high - fit.candidate.low) > 5.0 * observations.sigma {
             true -> direction(observations, fit),
             _ -> flat(fit)
-        }
+        };
     }
 
     machine direction(

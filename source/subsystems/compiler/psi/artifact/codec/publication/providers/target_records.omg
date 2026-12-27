@@ -58,15 +58,16 @@ machine prepare(
         index: u64
     ) -> bool8
         requires index <= input.layouts.count
-        terminates by input.layouts.count - index {
-        transition {
+        terminates by input.layouts.count - index
+    {
+        let outcome: bool8 = match {
             index == input.layouts.count -> true,
             index >= input.layouts.records.length || index >= scratch.layouts.applications.length -> false,
             _ -> {
                 let row: Record = input.layouts.records[index];
                 let slot: u64 = row.record_slot;
                 let schema: u64 = row.schema_slot;
-                transition {
+                match {
                     slot >= input.structural_type_count || slot >= input.structural_types.length || slot >= scratch.layouts.by_type.length -> false,
                     schema >= input.structural_type_count || schema >= input.structural_types.length -> false,
                     scratch.layouts.by_type[slot] != 0 -> false,
@@ -74,7 +75,7 @@ machine prepare(
                     _ -> {
                         let record: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
                         let source: |canon|::PublishedStructuralTypeSpec = input.structural_types[schema];
-                        transition {
+                        match {
                             record.shape_tag != |types|::TAG_RECORD_TARGET_LAYOUT || source.shape_tag != |types|::TAG_RECORD_PACKED -> false,
                             record.multiplicity != source.multiplicity || record.owns_linear_claim != source.owns_linear_claim || record.field_count != source.field_count ->
                                 false,
@@ -91,7 +92,7 @@ machine prepare(
                                     policy_identity: policy,
                                     plan_identity: plan
                                 };
-                                transition policy != 0 && plan != 0 {
+                                match policy != 0 && plan != 0 {
                                     true -> walk(input, scratch, index + 1),
                                     false -> false
                                 }
@@ -100,7 +101,8 @@ machine prepare(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -126,8 +128,9 @@ machine matching_fields(
     index: u64
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         record >= input.structural_fields.length || index >= input.structural_fields.length - record -> false,
         schema >= input.structural_fields.length || index >= input.structural_fields.length - schema -> false,
@@ -147,12 +150,13 @@ machine matching_fields(
                     },
                 _ -> false
             };
-            transition same && left.relevance == right.relevance && left.inline_carrier == right.inline_carrier {
+            match same && left.relevance == right.relevance && left.inline_carrier == right.inline_carrier {
                 true -> matching_fields(input, record, schema, count, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_applications(
@@ -173,7 +177,7 @@ machine write_applications(
         input.name_len,
         0
     );
-    match ok {
+    transition ok {
         true -> |codec_bytes|::WriteResult { ok: true, next_pos: writer.offset },
         false -> |codec_bytes|::WriteResult { ok: false, next_pos: offset }
     }
@@ -189,8 +193,9 @@ machine write_rows(
     index: u64
 ) -> bool8
     requires index <= rows.count
-    terminates by rows.count - index {
-    transition {
+    terminates by rows.count - index
+{
+    let outcome: bool8 = match {
         index == rows.count -> true,
         index >= rows.records.length || index >= prepared.applications.length || used > names.length -> false,
         rows.field_count > rows.schema_fields.length || rows.field_count > rows.storage.length -> false,
@@ -199,7 +204,7 @@ machine write_rows(
             let row: Record = rows.records[index];
             let start: u64 = row.first_target;
             let count: u64 = row.target_count;
-            transition {
+            match {
                 rows.target_count > rows.targets.length || start > rows.target_count || count > rows.target_count - start -> false,
                 _ -> {
                     let status: u8 = |selected|::encode_record_application(
@@ -213,12 +218,13 @@ machine write_rows(
                         @rows.storage[..rows.field_count],
                         @rows.fragments[..rows.fragment_count]
                     );
-                    transition status == |codec|::CODEC_OK {
+                    match status == |codec|::CODEC_OK {
                         false -> false,
                         true -> write_rows(writer, bytes, prepared, rows, names, used, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

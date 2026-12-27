@@ -1,8 +1,11 @@
 machine count(n: u8) -> u8 terminates? {
-    match n > 0u8 {
-        true -> resume(count(n - 1u8)),
+    transition n > 0u8 {
+        true -> count_advance(n),
         false -> 42u8
     }
+
+    machine count_advance(n: u8) -> u8 terminates?
+        requires n > 0u8 { resume(count(n - 1u8)) }
 }
 
 machine resume(n: u8) -> u8 terminates? {

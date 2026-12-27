@@ -83,8 +83,9 @@ machine resolve_case_info_loop(
 ) -> CaseInfoSchemaResult
     requires fields.length == CASE_INFO_FIELD_COUNT
     requires cursor <= fields.length
-    terminates by fields.length - cursor {
-    transition cursor == fields.length {
+    terminates by fields.length - cursor
+{
+    let outcome: CaseInfoSchemaResult = match cursor == fields.length {
         true -> CaseInfoSchemaResult {
                 valid: seen_mask == 127u8,
                 slot_0: s0,
@@ -99,7 +100,7 @@ machine resolve_case_info_loop(
             let entry: CaseInfoFieldSlot = fields[cursor];
             let key: u8 = entry.key_id;
             let sym: u32 = entry.field_symbol;
-            transition key < 7u8 {
+            match key < 7u8 {
                 false -> CaseInfoSchemaResult {
                         valid: false,
                         slot_0: 0u32,
@@ -113,7 +114,7 @@ machine resolve_case_info_loop(
                 true -> {
                     let bit: u8 = 1u8 << key;
                     let dup: bool8 = (seen_mask & bit) != 0u8;
-                    transition dup {
+                    match dup {
                         true ->
                             CaseInfoSchemaResult {
                                 valid: false,
@@ -161,7 +162,8 @@ machine resolve_case_info_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_case_info_schema(
@@ -202,15 +204,16 @@ machine filter_live_payload_fields(
     requires cursor <= byte_length
     requires live_len <= live_out.length
     ensures result.new_live_len <= live_out.length
-    terminates by byte_length - cursor {
-    transition cursor == byte_length {
+    terminates by byte_length - cursor
+{
+    let outcome: FilterPayloadResult = match cursor == byte_length {
         true -> FilterPayloadResult { new_live_len: live_len, ok: true },
         false -> {
             let field: PayloadFieldSpec = all_fields[start + cursor];
-            transition field.is_erased {
+            match field.is_erased {
                 true -> filter_live_payload_fields(all_fields, start, byte_length, cursor + 1u64, live_out, live_len),
                 false -> {
-                    transition live_len < live_out.length {
+                    match live_len < live_out.length {
                         false -> FilterPayloadResult { new_live_len: live_len, ok: false },
                         true -> {
                             live_out[live_len] = field.field_symbol;
@@ -220,7 +223,8 @@ machine filter_live_payload_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data BuildCasesResult [copy] {
@@ -244,8 +248,9 @@ machine build_active_case_plans(
     requires cursor <= variants.length
     requires live_len <= live_fields_out.length
     requires refused_count <= cursor
-    terminates by variants.length - cursor {
-    transition cursor < variants.length {
+    terminates by variants.length - cursor
+{
+    let outcome: BuildCasesResult = match cursor < variants.length {
         false -> BuildCasesResult {
                 err_kind: AC_ERR_NONE,
                 live_field_count: live_len,
@@ -256,7 +261,7 @@ machine build_active_case_plans(
             let f_start: u64 = value.field_start as u64;
             let f_len: u64 = value.field_len as u64;
             let bounds_ok: bool8 = f_start <= all_fields.length && f_len <= all_fields.length - f_start;
-            transition bounds_ok {
+            match bounds_ok {
                 false -> BuildCasesResult {
                         err_kind: AC_ERR_MEMBER_MISMATCH,
                         live_field_count: live_len,
@@ -264,7 +269,7 @@ machine build_active_case_plans(
                     },
                 true -> {
                     let filtered: FilterPayloadResult = filter_live_payload_fields(all_fields, f_start, f_len, 0u64, live_fields_out, live_len);
-                    transition filtered.ok {
+                    match filtered.ok {
                         false -> BuildCasesResult {
                                 err_kind: AC_ERR_CAPACITY,
                                 live_field_count: live_len,
@@ -293,7 +298,8 @@ machine build_active_case_plans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of Stage 04 `active_cases::expand` validation and plan synthesis.
@@ -312,8 +318,9 @@ public machine plan_active_cases_dispatch(
     live_fields_out: @mutable [u32]
 ) -> ActiveCasesPlanResult
     requires all_fields.length <= 1048576u64
-    requires live_fields_out.length <= 1048576u64 {
-    transition has_lexical_owner {
+    requires live_fields_out.length <= 1048576u64
+{
+    let outcome: ActiveCasesPlanResult = match has_lexical_owner {
         false ->
             ActiveCasesPlanResult {
                 err_kind: AC_ERR_MISSING_OWNER,
@@ -324,7 +331,7 @@ public machine plan_active_cases_dispatch(
                 refused_case_count: 0u64
             },
         true -> {
-            transition callable_param_count == 4u64 {
+            match callable_param_count == 4u64 {
                 false ->
                     ActiveCasesPlanResult {
                         err_kind: AC_ERR_WRONG_BINDERS,
@@ -336,7 +343,7 @@ public machine plan_active_cases_dispatch(
                     },
                 true -> {
                     let static_ok: bool8 = static_arg_count == 3u64 || static_arg_count == 4u64;
-                    transition static_ok {
+                    match static_ok {
                         false ->
                             ActiveCasesPlanResult {
                                 err_kind: AC_ERR_WRONG_STATIC_ARITY,
@@ -347,7 +354,7 @@ public machine plan_active_cases_dispatch(
                                 refused_case_count: 0u64
                             },
                         true -> {
-                            transition value_arg_count == 2u64 {
+                            match value_arg_count == 2u64 {
                                 false ->
                                     ActiveCasesPlanResult {
                                         err_kind: AC_ERR_WRONG_VALUE_ARITY,
@@ -358,7 +365,7 @@ public machine plan_active_cases_dispatch(
                                         refused_case_count: 0u64
                                     },
                                 true -> {
-                                    transition same_package_sum {
+                                    match same_package_sum {
                                         false ->
                                             ActiveCasesPlanResult {
                                                 err_kind: AC_ERR_FOREIGN_SUM,
@@ -369,7 +376,7 @@ public machine plan_active_cases_dispatch(
                                                 refused_case_count: 0u64
                                             },
                                         true -> {
-                                            transition is_sum_shape {
+                                            match is_sum_shape {
                                                 false ->
                                                     ActiveCasesPlanResult {
                                                         err_kind: AC_ERR_NOT_SUM_SHAPE,
@@ -380,7 +387,7 @@ public machine plan_active_cases_dispatch(
                                                         refused_case_count: 0u64
                                                     },
                                                 true -> {
-                                                    transition variants.length == schema_member_count {
+                                                    match variants.length == schema_member_count {
                                                         false ->
                                                             ActiveCasesPlanResult {
                                                                 err_kind: AC_ERR_MEMBER_MISMATCH,
@@ -392,7 +399,7 @@ public machine plan_active_cases_dispatch(
                                                             },
                                                         true -> {
                                                             let ci: CaseInfoSchemaResult = resolve_case_info_schema(case_info_fields);
-                                                            transition ci.valid {
+                                                            match ci.valid {
                                                                 false ->
                                                                     ActiveCasesPlanResult {
                                                                         err_kind: AC_ERR_CASE_INFO_ROSTER,
@@ -403,7 +410,7 @@ public machine plan_active_cases_dispatch(
                                                                         refused_case_count: 0u64
                                                                     },
                                                                 true -> {
-                                                                    transition variants.length <= cases_out.length {
+                                                                    match variants.length <= cases_out.length {
                                                                         false ->
                                                                             ActiveCasesPlanResult {
                                                                                 err_kind: AC_ERR_CAPACITY,
@@ -423,7 +430,7 @@ public machine plan_active_cases_dispatch(
                                                                                 0u64,
                                                                                 0u64
                                                                             );
-                                                                            transition built.err_kind == AC_ERR_NONE {
+                                                                            match built.err_kind == AC_ERR_NONE {
                                                                                 false ->
                                                                                     ActiveCasesPlanResult {
                                                                                         err_kind: built.err_kind,
@@ -466,5 +473,6 @@ public machine plan_active_cases_dispatch(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -64,14 +64,16 @@ machine zero_u64_slice(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             buffer[index] = fill_val;
             zero_u64_slice(buffer, count, index + 1u64, fill_val)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine fill_obligation_index_step(
@@ -82,8 +84,9 @@ machine fill_obligation_index_step(
 ) -> u64
     requires formed_count <= formed.length
     requires index <= formed_count
-    terminates by formed_count - index {
-    match index < formed_count {
+    terminates by formed_count - index
+{
+    let outcome: u64 = match index < formed_count {
         true -> {
             let node: FormedLoanNode = formed[index];
             let _w: u64 = match node.obligation < by_obligation.length {
@@ -96,7 +99,8 @@ machine fill_obligation_index_step(
             fill_obligation_index_step(formed, formed_count, index + 1u64, by_obligation)
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 // Builds the O(1) obligation -> formed-slot table (`ABSENT_U64` for absent entries).
@@ -105,7 +109,8 @@ public machine build_obligation_index(
     formed_count: u64,
     by_obligation: @mutable [u64]
 ) -> u64
-    requires formed_count <= formed.length {
+    requires formed_count <= formed.length
+{
     let capacity: u64 = by_obligation.length;
     let _z: u64 = zero_u64_slice(by_obligation, capacity, 0u64, |conf|::ABSENT_U64);
     fill_obligation_index_step(formed, formed_count, 0u64, by_obligation)
@@ -116,7 +121,7 @@ public machine lookup_loan_parent(
     formed_count: u64,
     by_obligation: @[u64]
 ) -> u64 {
-    match obligation < by_obligation.length {
+    let outcome: u64 = match obligation < by_obligation.length {
         false -> |conf|::ABSENT_U64,
         true -> {
             let slot: u64 = by_obligation[obligation];
@@ -125,20 +130,22 @@ public machine lookup_loan_parent(
                 false -> |conf|::ABSENT_U64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine can_govern_same_use(
     choice: FormedLoanNode,
     target_idx: u64
 ) -> bool8 {
-    match target_idx < 64u64 {
+    let outcome: bool8 = match target_idx < 64u64 {
         true -> {
             let bit: u64 = 1u64 << target_idx;
             (choice.co_live_mask & bit) != 0u64
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 // Checks access attenuation across all selected parent loans (`check_selected_parents`).
@@ -156,8 +163,9 @@ machine check_selected_parents_step(
     requires start <= selected_parents.length
     requires count <= selected_parents.length - start
     requires offset <= count
-    terminates by count - offset {
-    match offset < count {
+    terminates by count - offset
+{
+    let outcome: u64 = match offset < count {
         false -> ANC_OK_TRUE,
         true -> {
             let parent_ob: u64 = selected_parents[start + offset];
@@ -173,7 +181,8 @@ machine check_selected_parents_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_selected_parents_access(
@@ -184,9 +193,10 @@ public machine check_selected_parents_access(
     by_obligation: @[u64]
 ) -> u64
     requires formed_count <= formed.length
-    requires child_idx < formed_count {
+    requires child_idx < formed_count
+{
     let child: FormedLoanNode = formed[child_idx];
-    match child.selected_start <= selected_parents.length {
+    let outcome: u64 = match child.selected_start <= selected_parents.length {
         false -> ANC_ERR_MISSING_PARENT,
         true ->
             match child.selected_count <= selected_parents.length - child.selected_start {
@@ -194,7 +204,8 @@ public machine check_selected_parents_access(
                 true ->
                     check_selected_parents_step(child, selected_parents, child.selected_start, child.selected_count, 0u64, formed, formed_count, by_obligation)
             }
-    }
+    };
+    outcome
 }
 
 // Propagates a completed child verdict `child_val` into the parent frame on top of `stack`.
@@ -248,7 +259,8 @@ machine ancestry_finish_frame(
     top_idx: u64
 ) -> AncestryStepOut
     requires frame.loan_idx < visited.length
-    requires top_idx < stack.length {
+    requires top_idx < stack.length
+{
     let verdict: bool8 = match {
         frame.decisive_set -> frame.decisive_val,
         edge_count == 0u64 || any_mode -> false,
@@ -258,7 +270,7 @@ machine ancestry_finish_frame(
         true -> STATE_CHECKED_TRUE,
         false -> STATE_CHECKED_FALSE
     };
-    match top_idx == 0u64 {
+    let outcome: AncestryStepOut = match top_idx == 0u64 {
         true ->
             match verdict {
                 true -> ancestry_step_stop(ANC_OK_TRUE),
@@ -270,7 +282,8 @@ machine ancestry_finish_frame(
             stack[parent_pos] = apply_child_verdict(pframe, any_mode, verdict);
             ancestry_step_continue(top_idx)
         }
-    }
+    };
+    outcome
 }
 
 machine ancestry_step_edge(
@@ -292,7 +305,8 @@ machine ancestry_step_edge(
     requires formed_count <= formed.length
     requires formed_count <= visited.length
     requires top_idx < depth && depth <= stack.length
-    requires edge_idx < 18446744073709551615u64 {
+    requires edge_idx < 18446744073709551615u64
+{
     // Advance edge cursor on current frame first.
     stack[top_idx] = DfsFrame {
         loan_idx: frame.loan_idx,
@@ -307,7 +321,7 @@ machine ancestry_step_edge(
             selected_parents[node.selected_start + edge_idx],
         _ -> |conf|::ABSENT_U64
     };
-    match parent_ob == |conf|::ABSENT_U64 {
+    let outcome: AncestryStepOut = match parent_ob == |conf|::ABSENT_U64 {
         true -> ancestry_step_stop(ANC_ERR_MISSING_PARENT),
         false -> {
             let pslot: u64 = lookup_loan_parent(parent_ob, formed_count, by_obligation);
@@ -347,7 +361,8 @@ machine ancestry_step_edge(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative DAG ancestry walk matching `ancestry.rs::ancestry`:
@@ -369,8 +384,9 @@ machine ancestry_dfs_step(
     requires formed_count <= formed.length
     requires formed_count <= visited.length
     requires depth <= stack.length
-    terminates by steps_left {
-    match {
+    terminates by steps_left
+{
+    let outcome: u64 = match {
         depth == 0u64 -> ANC_OK_FALSE,
         steps_left == 0u64 -> ANC_ERR_CYCLE,
         _ -> {
@@ -432,7 +448,8 @@ machine ancestry_dfs_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_loan_ancestry(
@@ -450,10 +467,11 @@ public machine check_loan_ancestry(
     requires formed_count <= visited.length
     requires child_idx < formed_count
     requires target_idx < formed_count
-    requires stack.length >= 1u64 {
+    requires stack.length >= 1u64
+{
     let child: FormedLoanNode = formed[child_idx];
     let target: FormedLoanNode = formed[target_idx];
-    match child.lender_kind <= |conf|::LENDER_SELECTED {
+    let outcome: u64 = match child.lender_kind <= |conf|::LENDER_SELECTED {
         false -> ANC_ERR_MISSING_PARENT,
         true -> {
             let is_root: bool8 = child.lender_kind == |conf|::LENDER_OWNER || child.lender_kind == |conf|::LENDER_INCOMING || child.lender_kind == |conf|::LENDER_PROVIDER
@@ -498,7 +516,8 @@ public machine check_loan_ancestry(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Checks whether releasing `released_idx` violates `ReleaseBeforeChildren`
@@ -521,8 +540,9 @@ machine check_release_children_step(
     requires formed_count <= visited.length
     requires released_idx < formed_count
     requires stack.length >= 1u64
-    terminates by holding_count - index {
-    match index < holding_count {
+    terminates by holding_count - index
+{
+    let selected_outcome: u64 = match index < holding_count {
         false -> |conf|::CONFLICT_NONE,
         true -> {
             let child_idx: u64 = holding_loans[index];
@@ -549,7 +569,8 @@ machine check_release_children_step(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine check_release_before_children(
@@ -567,6 +588,7 @@ public machine check_release_before_children(
     requires formed_count <= formed.length
     requires formed_count <= visited.length
     requires released_idx < formed_count
-    requires stack.length >= 1u64 {
+    requires stack.length >= 1u64
+{
     check_release_children_step(released_idx, holding_loans, holding_count, 0u64, formed, formed_count, selected_parents, by_obligation, visited, stack)
 }

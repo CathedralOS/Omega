@@ -44,8 +44,9 @@ machine types_strictly_ordered_loop(
 ) -> bool8
     requires count <= types.length
     requires index <= count
-    terminates by count - index {
-    match count == 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false ->
             match index < count - 1u64 {
@@ -56,7 +57,8 @@ machine types_strictly_ordered_loop(
                         false -> types_strictly_ordered_loop(types, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine any_type_parameter_loop(
@@ -66,15 +68,17 @@ machine any_type_parameter_loop(
 ) -> bool8
     requires count <= types.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match types[index].is_type_parameter {
                 true -> true,
                 false -> any_type_parameter_loop(types, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine collect_carriers_loop(
@@ -86,14 +90,15 @@ machine collect_carriers_loop(
     requires count <= sources.length
     requires count <= scratch.length
     requires index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             scratch[index] = sources[index].storage;
             collect_carriers_loop(sources, count, index + 1u64, scratch)
         }
-    }
+    };
 }
 
 machine sift_down_u64(
@@ -103,7 +108,8 @@ machine sift_down_u64(
 )
     requires heap_length <= buffer.length
     requires root_index < heap_length
-    terminates by heap_length - root_index {
+    terminates by heap_length - root_index
+{
     let remaining_after_root: u64 = (heap_length - root_index) - 1u64;
     match root_index < remaining_after_root {
         false -> {},
@@ -134,7 +140,7 @@ machine sift_down_u64(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_u64_heap(
@@ -144,7 +150,8 @@ machine build_u64_heap(
 )
     requires heap_length <= buffer.length
     requires next_root <= heap_length
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -152,7 +159,7 @@ machine build_u64_heap(
             sift_down_u64(buffer, heap_length, root_index);
             build_u64_heap(buffer, heap_length, root_index)
         }
-    }
+    };
 }
 
 machine extract_u64_heap(
@@ -160,7 +167,8 @@ machine extract_u64_heap(
     heap_length: u64
 )
     requires heap_length <= buffer.length
-    terminates by heap_length {
+    terminates by heap_length
+{
     match heap_length <= 1u64 {
         true -> {},
         false -> {
@@ -171,21 +179,22 @@ machine extract_u64_heap(
             sift_down_u64(buffer, last_index, 0u64);
             extract_u64_heap(buffer, last_index)
         }
-    }
+    };
 }
 
 machine sort_u64_heapsort(
     buffer: @mutable [u64],
     value_count: u64
 )
-    requires value_count <= buffer.length {
+    requires value_count <= buffer.length
+{
     match value_count <= 1u64 {
         true -> {},
         false -> {
             build_u64_heap(buffer, value_count, value_count / 2u64);
             extract_u64_heap(buffer, value_count);
         }
-    }
+    };
 }
 
 machine has_dup_u64_loop(
@@ -195,8 +204,9 @@ machine has_dup_u64_loop(
 ) -> bool8
     requires count <= sorted.length
     requires index <= count
-    terminates by count - index {
-    match count == 0u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> false,
         false ->
             match index < count - 1u64 {
@@ -207,7 +217,8 @@ machine has_dup_u64_loop(
                         false -> has_dup_u64_loop(sorted, count, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u64_loop(
@@ -218,8 +229,9 @@ machine binary_search_u64_loop(
 ) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -238,7 +250,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_type_bsearch_loop(
@@ -249,8 +262,9 @@ machine find_type_bsearch_loop(
 ) -> u64
     requires lo <= hi
     requires hi <= types.length
-    terminates by hi - lo {
-    match lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo >= hi {
         true -> types.length,
         false -> {
             let mid: u64 = lo + ((hi - lo) / 2u64);
@@ -269,7 +283,8 @@ machine find_type_bsearch_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) dense probe at `target_id - 1` before binary search.
@@ -278,12 +293,13 @@ machine find_type_meta(
     type_count: u64,
     target_id: u64
 ) -> u64
-    requires type_count <= types.length {
+    requires type_count <= types.length
+{
     let dense_hit: bool8 = match target_id > 0u64 && target_id <= type_count {
         true -> types[target_id - 1u64].id == target_id,
         false -> false
     };
-    match dense_hit {
+    let outcome: u64 = match dense_hit {
         true -> target_id - 1u64,
         false -> {
             let found: u64 = find_type_bsearch_loop(types, 0u64, type_count, target_id);
@@ -292,7 +308,8 @@ machine find_type_meta(
                 false -> type_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_generic_sources_loop(
@@ -308,8 +325,9 @@ machine check_generic_sources_loop(
     requires binder_count <= generic_binders.length
     requires type_count <= types.length
     requires index <= source_count
-    terminates by source_count - index {
-    match index < source_count {
+    terminates by source_count - index
+{
+    let outcome: u64 = match index < source_count {
         false -> GENERIC_STORAGE_OK,
         true -> {
             let source: GenericStorageSource = sources[index];
@@ -337,7 +355,8 @@ machine check_generic_sources_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_all_type_params_covered_loop(
@@ -350,8 +369,9 @@ machine check_all_type_params_covered_loop(
     requires type_count <= types.length
     requires declared_count <= sorted_declared.length
     requires index <= type_count
-    terminates by type_count - index {
-    match index < type_count {
+    terminates by type_count - index
+{
+    let outcome: bool8 = match index < type_count {
         false -> true,
         true -> {
             let row: StructuralTypeMeta = types[index];
@@ -364,7 +384,8 @@ machine check_all_type_params_covered_loop(
                 true -> check_all_type_params_covered_loop(types, type_count, sorted_declared, declared_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate generic type-parameter storage carriers and invariants.
@@ -382,8 +403,9 @@ public machine validate_generic_storage(
     requires type_count <= types.length
     requires source_count <= sources.length
     requires source_count <= scratch_declared.length
-    requires binder_count <= generic_binders.length {
-    match types_strictly_ordered_loop(types, type_count, 0u64) {
+    requires binder_count <= generic_binders.length
+{
+    let outcome: u64 = match types_strictly_ordered_loop(types, type_count, 0u64) {
         false -> GENERIC_STORAGE_UNORDERED_TYPES,
         true ->
             match source_count == 0u64 {
@@ -416,5 +438,6 @@ public machine validate_generic_storage(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

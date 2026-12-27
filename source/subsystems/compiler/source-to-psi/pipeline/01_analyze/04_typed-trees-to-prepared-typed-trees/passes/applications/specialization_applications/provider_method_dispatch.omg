@@ -15,7 +15,7 @@ public data PreparedMemberPair [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -49,15 +49,16 @@ public machine deduplicate_sorted_provider_rows(
     ) -> u32
         requires row_index <= sorted_rows.length
         requires output_count <= output_rows.length
-        terminates by sorted_rows.length - row_index {
-        transition row_index >= sorted_rows.length {
+        terminates by sorted_rows.length - row_index
+    {
+        let outcome: u32 = match row_index >= sorted_rows.length {
             true -> clamp_u64_to_u32(output_count),
             false -> {
                 let current_row: ProviderMethodRow = sorted_rows[row_index];
                 match has_previous && provider_row_equals(current_row, previous_row) {
                     true -> compact_rows(sorted_rows, row_index + 1u64, output_rows, output_count, true, previous_row),
                     false -> {
-                        transition output_count >= output_rows.length {
+                        match output_count >= output_rows.length {
                             true -> compact_rows(sorted_rows, row_index + 1u64, output_rows, output_count, true, current_row),
                             false -> {
                                 output_rows[output_count] = current_row;
@@ -67,7 +68,8 @@ public machine deduplicate_sorted_provider_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -87,8 +89,9 @@ public machine find_provider_requirement_partition(
     ) -> u64
         requires low <= high
         requires high <= sorted_rows.length
-        terminates by high - low {
-        match low == high {
+        terminates by high - low
+    {
+        let outcome: u64 = match low == high {
             true -> low,
             false -> {
                 let middle: u64 = low + (high - low) / 2u64;
@@ -107,7 +110,8 @@ public machine find_provider_requirement_partition(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -129,8 +133,9 @@ public machine is_member_requirement_prepared(
     ) -> bool8
         requires low <= high
         requires high <= sorted_prepared.length
-        terminates by high - low {
-        match low == high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low == high {
             true -> false,
             false -> {
                 let middle: u64 = low + (high - low) / 2u64;
@@ -156,6 +161,7 @@ public machine is_member_requirement_prepared(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

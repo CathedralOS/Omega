@@ -39,7 +39,7 @@ public data SelectAlternatives [copy] {
 machine invert_condition(
     condition: u8
 ) -> u8 {
-    match condition {
+    transition condition {
         |rs|::COND_EQ -> |rs|::COND_NE,
         |rs|::COND_NE -> |rs|::COND_EQ,
         |rs|::COND_ULT -> |rs|::COND_UGE,
@@ -63,7 +63,7 @@ machine select_alternative(
     let rhs_one: bool8 = arm.rhs_known && arm.rhs_constant == 1u64;
     let lhs_one: bool8 = arm.lhs_known && arm.lhs_constant == 1u64;
     let lhs_zero: bool8 = arm.lhs_known && arm.lhs_constant == 0u64;
-    match {
+    transition {
         available && (arm.kind == ARM_ADD || arm.kind == ARM_ADD_IMMEDIATE) && rhs_one ->
             SelectAlternative {
                 transform: SELECT_INCREMENT,

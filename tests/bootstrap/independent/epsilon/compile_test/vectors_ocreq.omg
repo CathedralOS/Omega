@@ -58,7 +58,7 @@ machine check_request_reply(
     let r_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
     let r_count: u64 = |byte_buffer|::min_u64(proc_res.stdout.length, r_raw.length);
     let reply: @[u8] = @r_raw[0..r_count];
-    transition proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
+    let outcome: bool8 = match proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
         false -> {
             |process_mod|::release_process_result(move proc_res);
             false
@@ -73,7 +73,8 @@ machine check_request_reply(
             |process_mod|::release_process_result(move proc_res);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine append_snapshot_file_row(
@@ -85,7 +86,7 @@ machine append_snapshot_file_row(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
             match |ocreq_mod|::buffer_push_field(move s0, path) {
@@ -96,7 +97,8 @@ machine append_snapshot_file_row(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } -> |ocreq_mod|::buffer_push_field(move s2, body)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_snapshot_symlink_row(
@@ -107,14 +109,15 @@ machine append_snapshot_symlink_row(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_u32_le(move buffer, 3u32) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 3u32) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
             match |ocreq_mod|::buffer_push_field(move s0, path) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } -> |ocreq_mod|::buffer_push_field(move s1, target)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_array_32(
@@ -126,12 +129,18 @@ machine fill_array_32(
     terminates by 32u64 - index
     reaches none {
     transition index < 32u64 {
-        true -> {
-            destination[index] = byte_value;
-            fill_array_32(destination, byte_value, index + 1u64)
-        },
+        true -> fill_array_32_advance(destination, byte_value, index),
         false -> {}
     }
+
+    machine fill_array_32_advance(destination: @mutable [u8; 32], byte_value: u8, index: u64)
+    requires index <= 32u64
+    terminates by 32u64 - index
+    reaches none
+        requires index < 32u64 {
+            destination[index] = byte_value;
+            fill_array_32(destination, byte_value, index + 1u64)
+        }
 }
 
 machine fill_range_32(
@@ -142,12 +151,18 @@ machine fill_range_32(
     terminates by 32u64 - index
     reaches none {
     transition index < 32u64 {
-        true -> {
-            destination[index] = index as u8;
-            fill_range_32(destination, index + 1u64)
-        },
+        true -> fill_range_32_advance(destination, index),
         false -> {}
     }
+
+    machine fill_range_32_advance(destination: @mutable [u8; 32], index: u64)
+    requires index <= 32u64
+    terminates by 32u64 - index
+    reaches none
+        requires index < 32u64 {
+            destination[index] = index as u8;
+            fill_range_32(destination, index + 1u64)
+        }
 }
 
 machine wrap_subject_and_check_request(
@@ -161,7 +176,7 @@ machine wrap_subject_and_check_request(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(subject.length +| 128u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(subject.length +| 128u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as pkt_init } -> {
             let empty_bytes: @[u8] = "";
@@ -179,7 +194,8 @@ machine wrap_subject_and_check_request(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_named_owner_header(
@@ -201,7 +217,7 @@ machine append_named_owner_header(
     mutable def_arr: [u8; 32];
     fill_array_32(@mutable core_arr, core_byte, 0u64);
     fill_array_32(@mutable def_arr, default_byte, 0u64);
-    match |ocreq_mod|::buffer_push_owner(move buffer, 1u32, build_tag, @core_arr[..], @def_arr[..]) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |ocreq_mod|::buffer_push_owner(move buffer, 1u32, build_tag, @core_arr[..], @def_arr[..]) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
             match |ocreq_mod|::buffer_push_field(move s0, package_name) {
@@ -226,7 +242,8 @@ machine append_named_owner_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_anon_owner_row_single(
@@ -246,7 +263,7 @@ machine append_anon_owner_row_single(
     mutable def_arr: [u8; 32];
     fill_array_32(@mutable core_arr, core_byte, 0u64);
     fill_array_32(@mutable def_arr, default_byte, 0u64);
-    match |ocreq_mod|::buffer_push_owner(move buffer, kind, build_tag, @core_arr[..], @def_arr[..]) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |ocreq_mod|::buffer_push_owner(move buffer, kind, build_tag, @core_arr[..], @def_arr[..]) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
             match |byte_buffer|::buffer_push_u32_le(move s0, role) {
@@ -257,7 +274,8 @@ machine append_anon_owner_row_single(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } -> append_snapshot_file_row(move s2, snap_path, 0u32, snap_body)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine append_edge_row(
@@ -270,7 +288,7 @@ machine append_edge_row(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_push_u32_le(move buffer, requester) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, requester) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
             match |byte_buffer|::buffer_push_u32_le(move s0, scope) {
@@ -281,7 +299,8 @@ machine append_edge_row(
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } -> |byte_buffer|::buffer_push_u32_le(move s2, target)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_lineage_cases(
@@ -312,7 +331,7 @@ machine verify_lineage_cases(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(256u64 +| payload.length) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(256u64 +| payload.length) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as lin_init } -> {
                 let framed_res: |byte_buffer|::BufferGrowOutcome = build_framed_lineage(is_retired, retired_kind, payload, move lin_init);
@@ -328,7 +347,8 @@ machine verify_lineage_cases(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine build_and_check_ocreq_with_lineage(
             request_exe: @[u8],
@@ -343,7 +363,7 @@ machine verify_lineage_cases(
             crashes? Abort {
             let f_raw: @[u8] = |pages|::as_slice::<u8>(@framed_buf.run);
             let f_count: u64 = |byte_buffer|::min_u64(framed_buf.length, f_raw.length);
-            match |byte_buffer|::buffer_open(512u64 +| f_count) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(512u64 +| f_count) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as req_init } ->
                     match |ocreq_mod|::build_single_file_ocreq("", "program.omg", true, @f_raw[0..f_count], move req_init) {
@@ -359,7 +379,8 @@ machine verify_lineage_cases(
                             ok
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -372,14 +393,15 @@ machine verify_lineage_cases(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition is_retired {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match is_retired {
             false -> |ocreq_mod|::buffer_push_field(move lin_init, payload),
             true ->
                 match |byte_buffer|::buffer_push_u32_le(move lin_init, retired_kind) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } -> |ocreq_mod|::buffer_push_field(move s0, payload)
                 }
-        }
+        };
+        outcome
     }
 
     machine build_git_payload(
@@ -398,7 +420,7 @@ machine verify_lineage_cases(
         let repo: @[u8] = "org/pkg";
         $out_retired = false;
         $out_retired_kind = 0u32;
-        transition case_index {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match case_index {
             0u64 -> {
                 $out_expect_complete = true;
                 $out_rel_bad = 0u64;
@@ -646,7 +668,8 @@ machine verify_lineage_cases(
                 $out_rel_bad = 2u64;
                 |byte_buffer|::buffer_push_slice(move payload_buffer, "git")
             }
-        }
+        };
+        outcome
     }
 
     machine step_lineage(
@@ -663,14 +686,33 @@ machine verify_lineage_cases(
         transition case_index >= 20u64 {
             true -> true,
             false ->
-                match |byte_buffer|::buffer_open(128u64) {
+                blocks? step_lineage_advance(request_exe, digest, payload_at, case_index)
+        }
+
+        machine step_lineage_advance(request_exe: @[u8], digest: @[u8; 32], payload_at: u64, case_index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 20u64 { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(128u64);
+            transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } -> {
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } -> blocks? step_lineage_step_2(request_exe, digest, payload_at, case_index, move p_init)
+                }
+
+            machine step_lineage_step_2(request_exe: @[u8], digest: @[u8; 32], payload_at: u64, case_index: u64, p_init: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 20u64 {
                         mutable expect_complete: bool8 = false;
                         mutable rel_bad: u64 = 0u64;
                         mutable is_retired: bool8 = false;
                         mutable retired_kind: u32 = 0u32;
-                        match build_git_payload(
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = build_git_payload(
                                 digest,
                                 case_index,
                                 @mutable expect_complete,
@@ -678,12 +720,30 @@ machine verify_lineage_cases(
                                 @mutable is_retired,
                                 @mutable retired_kind,
                                 move p_init
-                            ) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                            );
+                        transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? step_lineage_step_3(case_index, move kept),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> blocks? step_lineage_step_4(request_exe, digest, payload_at, case_index, move pay_buf, retired_kind, is_retired, rel_bad, expect_complete)
+                        }
+
+                        machine step_lineage_step_3(case_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 20u64 {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as pay_buf } -> {
+                            }
+
+                        machine step_lineage_step_4(request_exe: @[u8], digest: @[u8; 32], payload_at: u64, case_index: u64, pay_buf: |byte_buffer|::ByteBuffer, retired_kind: u32, is_retired: bool8, rel_bad: u64, expect_complete: bool8) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 20u64 {
                                 let p_raw: @[u8] = |pages|::as_slice::<u8>(@pay_buf.run);
                                 let p_count: u64 = |byte_buffer|::min_u64(pay_buf.length, p_raw.length);
                                 let ok: bool8 = blocks? check_single_lineage_payload(
@@ -700,10 +760,7 @@ machine verify_lineage_cases(
                                     true -> blocks? step_lineage(request_exe, digest, payload_at, case_index + 1u64)
                                 }
                             }
-                        }
-                    }
-                }
-        }
+                    } }
     }
 }
 
@@ -768,7 +825,7 @@ machine verify_provenance_and_collisions(
         let main_row_bytes: u64 = 51u64;
         let anon_prefix_bytes: u64 = 72u64;
         let root_len: u64 = anon_prefix_bytes + 8u64 + main_row_bytes;
-        transition case_index {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match case_index {
             0u64 -> {
                 // anonymous-default
                 $out_expect_complete = true;
@@ -947,7 +1004,8 @@ machine verify_provenance_and_collisions(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine append_trailing_edges_and_root(
             buffer: |byte_buffer|::ByteBuffer,
@@ -956,14 +1014,15 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move buffer, 0u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 0u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match |byte_buffer|::buffer_push_u32_le(move s0, root_index) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } -> |byte_buffer|::buffer_push_u32_le(move s1, 2u32)
                     }
-            }
+            };
+            outcome
         }
 
         machine append_two_file_anon_subject(
@@ -984,7 +1043,7 @@ machine verify_provenance_and_collisions(
             mutable def_arr: [u8; 32];
             fill_array_32(@mutable core_arr, core_byte, 0u64);
             fill_array_32(@mutable def_arr, default_byte, 0u64);
-            match |byte_buffer|::buffer_push_u32_le(move buffer, 1u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 1u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match |ocreq_mod|::buffer_push_owner(move s0, kind, build_tag, @core_arr[..], @def_arr[..]) {
@@ -1010,7 +1069,8 @@ machine verify_provenance_and_collisions(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1028,27 +1088,61 @@ machine verify_provenance_and_collisions(
         transition case_index >= 13u64 {
             true -> true,
             false ->
-                match |byte_buffer|::buffer_open(512u64) {
+                blocks? check_single_anon_cases_advance(request_exe, main_body, local_body, case_index)
+        }
+
+        machine check_single_anon_cases_advance(request_exe: @[u8], main_body: @[u8], local_body: @[u8], case_index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 13u64 { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(512u64);
+            transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> {
+                    |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> blocks? check_single_anon_cases_step_2(request_exe, main_body, local_body, case_index, move s_init)
+                }
+
+            machine check_single_anon_cases_step_2(request_exe: @[u8], main_body: @[u8], local_body: @[u8], case_index: u64, s_init: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 13u64 {
                         mutable expect_complete: bool8 = false;
                         mutable expected_failure: u64 = 0u64;
-                        match build_single_anon_case(main_body, local_body, case_index, @mutable expect_complete, @mutable expected_failure, move s_init) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        let selected_branch: |byte_buffer|::BufferGrowOutcome = build_single_anon_case(main_body, local_body, case_index, @mutable expect_complete, @mutable expected_failure, move s_init);
+                        transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_single_anon_cases_step_3(case_index, move kept),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> blocks? check_single_anon_cases_step_4(request_exe, main_body, local_body, case_index, move sub_buf, expected_failure, expect_complete)
+                        }
+
+                        machine check_single_anon_cases_step_3(case_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 13u64 {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
+                            }
+
+                        machine check_single_anon_cases_step_4(request_exe: @[u8], main_body: @[u8], local_body: @[u8], case_index: u64, sub_buf: |byte_buffer|::ByteBuffer, expected_failure: u64, expect_complete: bool8) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 13u64 {
                                 let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
                                 transition ok {
                                     false -> false,
                                     true -> blocks? check_single_anon_cases(request_exe, main_body, local_body, case_index + 1u64)
                                 }
                             }
-                        }
-                    }
-                }
-        }
+                    } }
     }
 
     machine check_bad_path_cases(
@@ -1063,24 +1157,58 @@ machine verify_provenance_and_collisions(
         transition case_index >= 6u64 {
             true -> true,
             false ->
-                match |byte_buffer|::buffer_open(256u64) {
+                blocks? check_bad_path_cases_advance(request_exe, case_index)
+        }
+
+        machine check_bad_path_cases_advance(request_exe: @[u8], case_index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 6u64 { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(256u64);
+            transition selected_branch {
                     |byte_buffer|::BufferOpenOutcome::Failed -> false,
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
-                        match append_bad_path_subject(case_index, move s_init) {
-                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                        blocks? check_bad_path_cases_step_2(request_exe, case_index, move s_init)
+                }
+
+            machine check_bad_path_cases_step_2(request_exe: @[u8], case_index: u64, s_init: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 6u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = append_bad_path_subject(case_index, move s_init);
+            transition selected_branch {
+                            |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? check_bad_path_cases_step_3(case_index, move kept),
+                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> blocks? check_bad_path_cases_step_4(request_exe, case_index, move sub_buf)
+                        }
+
+            machine check_bad_path_cases_step_3(case_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 6u64 {
                                 |byte_buffer|::buffer_close(move kept);
                                 false
-                            },
-                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
+                            }
+
+            machine check_bad_path_cases_step_4(request_exe: @[u8], case_index: u64, sub_buf: |byte_buffer|::ByteBuffer) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires case_index < 6u64 {
                                 let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, false, 108u64);
                                 transition ok {
                                     false -> false,
                                     true -> blocks? check_bad_path_cases(request_exe, case_index + 1u64)
                                 }
-                            }
-                        }
-                }
-        }
+                            } } }
 
         machine append_bad_path_subject(
             case_index: u64,
@@ -1089,7 +1217,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 1u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 1u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_anon_for_bad_path(case_index, move s0) {
@@ -1105,7 +1233,8 @@ machine verify_provenance_and_collisions(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_anon_for_bad_path(
@@ -1135,7 +1264,7 @@ machine verify_provenance_and_collisions(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(64u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(64u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as lin_init } -> {
                 mutable ws_arr: [u8; 32];
@@ -1174,7 +1303,8 @@ machine verify_provenance_and_collisions(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine append_named_with_lineage(
             buffer: |byte_buffer|::ByteBuffer,
@@ -1186,7 +1316,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match append_named_owner_header(move buffer, 2u32, 67u8, 68u8, name, lineage_payload, revision, "tree", "content", "") {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match append_named_owner_header(move buffer, 2u32, 67u8, 68u8, name, lineage_payload, revision, "tree", "content", "") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match |byte_buffer|::buffer_push_u32_le(move s0, 1u32) {
@@ -1197,7 +1327,8 @@ machine verify_provenance_and_collisions(
                                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } -> append_snapshot_file_row(move s2, "main.omg", 0u32, main_body)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1227,7 +1358,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_open(512u64) {
+            let outcome: u64 = match |byte_buffer|::buffer_open(512u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> 0u64,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as tmp_init } ->
                     match append_named_lib_row(move tmp_init, name, revision, main_body) {
@@ -1241,7 +1372,8 @@ machine verify_provenance_and_collisions(
                             measured
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine build_graph_case(
@@ -1257,7 +1389,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition case_index {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match case_index {
                 0u64 -> {
                     // duplicate-named: [lib, lib, root], failure at 20 + lib_len + 72
                     $out_expect_complete = false;
@@ -1318,7 +1450,8 @@ machine verify_provenance_and_collisions(
                     $out_failure = start +| edge_a_len;
                     build_two_pkg_graph_subject(move payload_buffer, main_body, 1u32, 0u32, 0u32, true, false)
                 }
-            }
+            };
+            outcome
         }
 
         machine build_two_pkg_graph_subject(
@@ -1333,7 +1466,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 2u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_named_lib_row(move s0, "lib", "rev", main_body) {
@@ -1345,7 +1478,8 @@ machine verify_provenance_and_collisions(
                                     append_edges_for_two(move s2, edge_count, mode_a, target_a, flag_bool, flag_second)
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_edges_for_two(
@@ -1359,7 +1493,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move buffer, edge_count) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, edge_count) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match edge_count == 0u32 {
@@ -1390,7 +1524,8 @@ machine verify_provenance_and_collisions(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_first_two_edge(
@@ -1426,10 +1561,11 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move buffer, root_index) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, root_index) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } -> |byte_buffer|::buffer_push_u32_le(move s0, 2u32)
-            }
+            };
+            outcome
         }
 
         machine build_three_pkg_graph_subject(
@@ -1445,7 +1581,7 @@ machine verify_provenance_and_collisions(
             crashes? Trap
             crashes? Abort {
             let _: bool8 = unused_flag;
-            match |byte_buffer|::buffer_push_u32_le(move buffer, 3u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move buffer, 3u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_named_lib_row(move s0, "lib", "rev", main_body) {
@@ -1486,7 +1622,8 @@ machine verify_provenance_and_collisions(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine step_graph(
@@ -1505,12 +1642,31 @@ machine verify_provenance_and_collisions(
             transition case_index >= 10u64 {
                 true -> true,
                 false ->
-                    match |byte_buffer|::buffer_open(1024u64) {
+                    blocks? step_graph_advance(request_exe, main_body, lib_len, start, edge_a_len, case_index)
+            }
+
+            machine step_graph_advance(request_exe: @[u8], main_body: @[u8], lib_len: u64, start: u64, edge_a_len: u64, case_index: u64) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires case_index < 10u64 { let selected_branch: |byte_buffer|::BufferOpenOutcome = |byte_buffer|::buffer_open(1024u64);
+                transition selected_branch {
                         |byte_buffer|::BufferOpenOutcome::Failed -> false,
-                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> {
+                        |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } -> blocks? step_graph_step_2(request_exe, main_body, lib_len, start, edge_a_len, case_index, move s_init)
+                    }
+
+                machine step_graph_step_2(request_exe: @[u8], main_body: @[u8], lib_len: u64, start: u64, edge_a_len: u64, case_index: u64, s_init: |byte_buffer|::ByteBuffer) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires case_index < 10u64 {
                             mutable expect_complete: bool8 = false;
                             mutable expected_failure: u64 = 0u64;
-                            match build_graph_case(
+                            let selected_branch: |byte_buffer|::BufferGrowOutcome = build_graph_case(
                                     main_body,
                                     lib_len,
                                     start,
@@ -1519,22 +1675,37 @@ machine verify_provenance_and_collisions(
                                     @mutable expect_complete,
                                     @mutable expected_failure,
                                     move s_init
-                                ) {
-                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
+                                );
+                            transition selected_branch {
+                                |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> blocks? step_graph_step_3(case_index, move kept),
+                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> blocks? step_graph_step_4(request_exe, main_body, lib_len, start, edge_a_len, case_index, move sub_buf, expected_failure, expect_complete)
+                            }
+
+                            machine step_graph_step_3(case_index: u64, kept: |byte_buffer|::ByteBuffer) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires case_index < 10u64 {
                                     |byte_buffer|::buffer_close(move kept);
                                     false
-                                },
-                                |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
+                                }
+
+                            machine step_graph_step_4(request_exe: @[u8], main_body: @[u8], lib_len: u64, start: u64, edge_a_len: u64, case_index: u64, sub_buf: |byte_buffer|::ByteBuffer, expected_failure: u64, expect_complete: bool8) -> bool8
+            blocks?
+            terminates?
+            reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+            crashes? Trap
+            crashes? Abort
+                requires case_index < 10u64 {
                                     let ok: bool8 = blocks? finish_subject_and_check(request_exe, move sub_buf, expect_complete, expected_failure);
                                     transition ok {
                                         false -> false,
                                         true -> blocks? step_graph(request_exe, main_body, lib_len, start, edge_a_len, case_index + 1u64)
                                     }
                                 }
-                            }
-                        }
-                    }
-            }
+                        } }
         }
     }
 
@@ -1564,7 +1735,7 @@ machine verify_provenance_and_collisions(
             crashes? Trap
             crashes? Abort {
             let _: u64 = unused_off;
-            match |byte_buffer|::buffer_open(64u64) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(64u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as lin_init } -> {
                     mutable ws_arr: [u8; 32];
@@ -1597,7 +1768,8 @@ machine verify_provenance_and_collisions(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_collision_with_lineage(
@@ -1611,7 +1783,7 @@ machine verify_provenance_and_collisions(
             reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_open(1024u64) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(1024u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
                     match |byte_buffer|::buffer_push_u32_le(move s_init, 3u32) {
@@ -1685,7 +1857,8 @@ machine verify_provenance_and_collisions(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_collision_pkg(
@@ -1699,14 +1872,15 @@ machine verify_provenance_and_collisions(
             crashes? Trap
             crashes? Abort {
             let rev_arr: [u8; 1] = [rev_byte];
-            match append_named_owner_header(move buffer, 2u32, 67u8, 68u8, name, lineage_payload, @rev_arr[..], "", "", "") {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match append_named_owner_header(move buffer, 2u32, 67u8, 68u8, name, lineage_payload, @rev_arr[..], "", "", "") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match |byte_buffer|::buffer_push_u32_le(move s0, role) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } -> |byte_buffer|::buffer_push_u32_le(move s1, 0u32)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1740,7 +1914,7 @@ machine verify_phase3_lineage_vectors(
         crashes? Abort {
         mutable zero_commit: [u8; 32];
         fill_array_32(@mutable zero_commit, 0u8, 0u64);
-        match |byte_buffer|::buffer_open(subject.length +| 128u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(subject.length +| 128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pkt_init } ->
                 match |ocreq_mod|::append_ocreq_packet_custom(subject, 4u32, "alpha_bootstrap", use_zero_commitment, @zero_commit[..], move pkt_init) {
@@ -1756,7 +1930,7 @@ machine verify_phase3_lineage_vectors(
                         let r_raw: @[u8] = |pages|::as_slice::<u8>(@proc_res.stdout.run);
                         let r_count: u64 = |byte_buffer|::min_u64(proc_res.stdout.length, r_raw.length);
                         let reply: @[u8] = @r_raw[0..r_count];
-                        transition proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
+                        match proc_res.ok && proc_res.exit_code == 0u32 && reply.length == 61u64 && check_exit_42_header(reply) {
                             false -> {
                                 |process_mod|::release_process_result(move proc_res);
                                 false
@@ -1788,7 +1962,8 @@ machine verify_phase3_lineage_vectors(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_origin_payload(
@@ -1801,7 +1976,7 @@ machine verify_phase3_lineage_vectors(
         crashes? Abort {
         let host: @[u8] = "git.example";
         let repo: @[u8] = "org/pkg";
-        transition origin_index {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match origin_index {
             0u64 ->
                 match |byte_buffer|::buffer_push_byte(move payload_buffer, 0u8) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
@@ -1906,7 +2081,8 @@ machine verify_phase3_lineage_vectors(
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } -> |ocreq_mod|::buffer_push_field(move s1, "system")
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_single_pkg_subject(
@@ -1920,7 +2096,7 @@ machine verify_phase3_lineage_vectors(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 1u32) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 1u32) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                 match append_named_owner_header(move s0, 2u32, 67u8, 68u8, name, lineage_payload, revision, tree, content, "") {
@@ -1946,7 +2122,8 @@ machine verify_phase3_lineage_vectors(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step_phase3(
@@ -1962,7 +2139,16 @@ machine verify_phase3_lineage_vectors(
         // 0..7 origins; 8..9 changed resolution; 10..12 alias/ordered; 13..16 misordered/dup/prec; 17..26 canonical bad; 27 bad name
         transition step_index >= 28u64 {
             true -> true,
-            false -> {
+            false -> blocks? step_phase3_advance(lineage_exe, digest, step_index)
+        }
+
+        machine step_phase3_advance(lineage_exe: @[u8], digest: @[u8; 32], step_index: u64) -> bool8
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires step_index < 28u64 {
                 let step_ok: bool8 = match step_index < 8u64 {
                     true -> blocks? check_origin_case(lineage_exe, digest, step_index),
                     false ->
@@ -1976,7 +2162,6 @@ machine verify_phase3_lineage_vectors(
                     true -> blocks? step_phase3(lineage_exe, digest, step_index + 1u64)
                 }
             }
-        }
     }
 
     machine check_origin_case(
@@ -1989,7 +2174,7 @@ machine verify_phase3_lineage_vectors(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(128u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match build_origin_payload(digest, origin_index, move p_init) {
@@ -2002,7 +2187,7 @@ machine verify_phase3_lineage_vectors(
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
                         mutable expected_key: [u8; 32];
                         let key_ok: bool8 = |ocreq_mod|::blake3_package_key("program", @l_raw[0..l_count], @mutable expected_key);
-                        transition key_ok {
+                        match key_ok {
                             false -> {
                                 |byte_buffer|::buffer_close(move lin_buf);
                                 false
@@ -2042,7 +2227,8 @@ machine verify_phase3_lineage_vectors(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_multi_and_order_case(
@@ -2055,7 +2241,7 @@ machine verify_phase3_lineage_vectors(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(128u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as g_init } ->
                 match build_origin_payload(digest, 0u64, move g_init) {
@@ -2087,7 +2273,8 @@ machine verify_phase3_lineage_vectors(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine run_multi_step_loaded(
             lineage_exe: @[u8],
@@ -2113,7 +2300,7 @@ machine verify_phase3_lineage_vectors(
                 ssh_lin,
                 @mutable ssh_key
             ) && |ocreq_mod|::compare_digest_32(@gh_key[..], @ssh_key[..]) < 0i32;
-            transition keys_ok {
+            let outcome: bool8 = match keys_ok {
                 false -> false,
                 true ->
                     match |byte_buffer|::buffer_open(512u64) {
@@ -2121,7 +2308,8 @@ machine verify_phase3_lineage_vectors(
                         |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
                             blocks? run_specific_multi_step(lineage_exe, step_index, gh_lin, ssh_lin, @gh_key, @ssh_key, move s_init)
                     }
-            }
+            };
+            outcome
         }
 
         machine run_specific_multi_step(
@@ -2154,7 +2342,7 @@ machine verify_phase3_lineage_vectors(
                 @mutable use_ssh_key,
                 move sub_init
             );
-            match built {
+            let outcome: bool8 = match built {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |byte_buffer|::buffer_close(move kept);
                     false
@@ -2162,7 +2350,7 @@ machine verify_phase3_lineage_vectors(
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as sub_buf } -> {
                     let s_raw: @[u8] = |pages|::as_slice::<u8>(@sub_buf.run);
                     let s_count: u64 = |byte_buffer|::min_u64(sub_buf.length, s_raw.length);
-                    transition use_ssh_key {
+                    match use_ssh_key {
                         true -> {
                             let ok: bool8 = blocks? run_and_check_phase3(
                                 lineage_exe,
@@ -2193,7 +2381,8 @@ machine verify_phase3_lineage_vectors(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_multi_subject(
@@ -2215,7 +2404,7 @@ machine verify_phase3_lineage_vectors(
             $out_has_p3_fail = false;
             $out_zero_commit = false;
             $out_use_ssh_key = false;
-            transition step_index {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match step_index {
                 8u64 -> append_single_pkg_subject("program", gh_lin, "rev-1", "tree-1", "cnt-1", move payload_buffer),
                 9u64 -> append_single_pkg_subject("program", gh_lin, "rev-2", "tree-2", "cnt-2", move payload_buffer),
                 10u64 -> {
@@ -2251,7 +2440,8 @@ machine verify_phase3_lineage_vectors(
                     $out_zero_commit = true;
                     append_two_misordered_subject(move payload_buffer, ssh_lin, gh_lin, false, "bad_edge", 99u32, out_p3_fail)
                 }
-            }
+            };
+            outcome
         }
 
         machine append_two_ordered_subject(
@@ -2263,7 +2453,7 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_empty_pkg_row(move s0, "program", gh_lin, "", 2u32) {
@@ -2288,7 +2478,8 @@ machine verify_phase3_lineage_vectors(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_two_misordered_subject(
@@ -2309,7 +2500,7 @@ machine verify_phase3_lineage_vectors(
                 true -> 1u32,
                 false -> 0u32
             };
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_empty_pkg_row(move s0, "program", ssh_lin, "", role1) {
@@ -2341,7 +2532,8 @@ machine verify_phase3_lineage_vectors(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_dup_key_subject(
@@ -2352,7 +2544,7 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 2u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match append_empty_pkg_row(move s0, "program", gh_lin, "r1", 2u32) {
@@ -2365,7 +2557,8 @@ machine verify_phase3_lineage_vectors(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine append_empty_pkg_row(
@@ -2378,14 +2571,15 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match append_named_owner_header(move payload_buffer, 2u32, 67u8, 68u8, name, lin, rev, "", "", "") {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match append_named_owner_header(move payload_buffer, 2u32, 67u8, 68u8, name, lin, rev, "", "", "") {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } ->
                     match |byte_buffer|::buffer_push_u32_le(move s0, role) {
                         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } -> |byte_buffer|::buffer_push_u32_le(move s1, 0u32)
                     }
-            }
+            };
+            outcome
         }
 
         machine finish_edges_none(
@@ -2395,10 +2589,11 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 0u32) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, 0u32) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } -> finish_root_role_only(move s0, root_pkg)
-            }
+            };
+            outcome
         }
 
         machine finish_root_role_only(
@@ -2408,10 +2603,11 @@ machine verify_phase3_lineage_vectors(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_push_u32_le(move payload_buffer, root_pkg) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_u32_le(move payload_buffer, root_pkg) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as s0 } -> |byte_buffer|::buffer_push_u32_le(move s0, 2u32)
-            }
+            };
+            outcome
         }
     }
 
@@ -2426,7 +2622,7 @@ machine verify_phase3_lineage_vectors(
         crashes? Trap
         crashes? Abort {
         let payload_at: u64 = 107u64;
-        match |byte_buffer|::buffer_open(128u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(128u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } -> {
                 mutable rel_bad: u64 = 0u64;
@@ -2439,7 +2635,7 @@ machine verify_phase3_lineage_vectors(
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as lin_buf } -> {
                         let l_raw: @[u8] = |pages|::as_slice::<u8>(@lin_buf.run);
                         let l_count: u64 = |byte_buffer|::min_u64(lin_buf.length, l_raw.length);
-                        transition bad_name {
+                        match bad_name {
                             true -> {
                                 let ok: bool8 = blocks? check_pkg_with_name(lineage_exe, "Program", @l_raw[0..l_count], 20u64 + 72u64 + 4u64);
                                 |byte_buffer|::buffer_close(move lin_buf);
@@ -2454,7 +2650,8 @@ machine verify_phase3_lineage_vectors(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine check_pkg_with_name(
             lineage_exe: @[u8],
@@ -2469,7 +2666,7 @@ machine verify_phase3_lineage_vectors(
             crashes? Abort {
             mutable dummy_key: [u8; 32];
             fill_array_32(@mutable dummy_key, 0u8, 0u64);
-            match |byte_buffer|::buffer_open(256u64) {
+            let outcome: bool8 = match |byte_buffer|::buffer_open(256u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> false,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as s_init } ->
                     match append_single_pkg_subject(pkg_name, lineage_payload, "", "", "", move s_init) {
@@ -2485,7 +2682,8 @@ machine verify_phase3_lineage_vectors(
                             ok
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine build_bad_canonical_payload(
@@ -2501,7 +2699,7 @@ machine verify_phase3_lineage_vectors(
             let host: @[u8] = "git.example";
             let repo: @[u8] = "org/pkg";
             $out_bad_name = false;
-            transition step_index {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match step_index {
                 17u64 -> {
                     $out_rel_bad = 5u64;
                     match |byte_buffer|::buffer_push_byte(move payload_buffer, 0u8) {
@@ -2657,7 +2855,8 @@ machine verify_phase3_lineage_vectors(
                     $out_bad_name = true;
                     build_origin_payload(digest, 0u64, move payload_buffer)
                 }
-            }
+            };
+            outcome
         }
     }
 }

@@ -11,7 +11,7 @@ data Root [copy] {
 }
 
 machine route(root: Root, phase: Pass) -> u8 {
-    match root {
+    transition root {
         _ if phase in Pass::Constants && !(root in Root::Constant) -> 1u8,
         _ if phase in Pass::Machines && !(root in Root::Machine) -> 2u8,
         Root::Machine { val } -> val,

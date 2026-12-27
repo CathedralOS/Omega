@@ -12,7 +12,8 @@ public trait SynchronizationTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -22,14 +23,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_sync_row_admission_and_report_accounting()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `declarations_do_not_authorize_suspension_or_unknown_tags` across all 256 u8 tags.
     require_true(|sync|::sync_row_reviewed(|sync|::sync_row_may_block()));
     check_all_other_tags(0u16);
@@ -110,8 +113,9 @@ public machine test_sync_row_admission_and_report_accounting()
     )
         requires tag <= 256u16
         terminates by 256u16 - tag
-        crashes? Trap {
-        transition tag < 256u16 {
+        crashes? Trap
+    {
+        match tag < 256u16 {
             false -> {},
             true -> {
                 let target: u8 = tag as u8;
@@ -120,13 +124,14 @@ public machine test_sync_row_admission_and_report_accounting()
                 require_true(|sync|::sync_row_reviewed_for_publication(row) == (target == 0u8 || target == 141u8 || target == 142u8));
                 check_all_other_tags(tag + 1u16)
             }
-        }
+        };
     }
 }
 
 public machine test_sync_publication_and_calling_policy_review()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let no_boundaries: [|sync|::BoundaryDeclRow; 0] = [];
     // Machines sorted strictly by sparse IDs:
     //   10 = registrar / entry
@@ -444,7 +449,8 @@ machine fill_digest32(
 // crossings, and bijective callback binder registration review.
 public machine test_sync_build_waits_and_callback_registrations()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Build dependency waits (`#19068`):
     //    Machine 10 (entry, may_suspend) -> direct call (op 100, crossing 1) to machine 20 (may_suspend)
     //    Machine 20 -> boundary wait (op 200, crossing 2) on provider unit boundary 7.
@@ -745,7 +751,8 @@ public machine test_sync_build_waits_and_callback_registrations()
 // unrelated callback registrar exclusion, and registration callback validation.
 public machine test_sync_static_interrupt_scope_review()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let c1: [u8; 32] = fill_digest32(11u8);
     let c2: [u8; 32] = fill_digest32(22u8);
     let c3: [u8; 32] = fill_digest32(33u8);
@@ -967,7 +974,8 @@ public machine test_sync_static_interrupt_scope_review()
 
 public machine test_portable_provider_calls_publication_review()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors Rust `#19940` (`synchronization.rs` + `transfers.rs::portable_provider_calls`):
     // machine 10 calls suspending Provider boundary 200 (non-unit result allowed in portable mode),
     // with matching frontier plan & site -> admitted during Publication, refused without portable
@@ -1099,7 +1107,8 @@ public machine test_portable_provider_calls_publication_review()
 
 public machine test_package_policies_heapsort_dedup_and_exact_capacity_compaction()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Entryless package with calling policy requests and an unreviewed non-policy op on machine 0
     // so `package_policies` must collect, heapsort, deduplicate, and review declared policy roots.
     // 24 reverse-ordered unique policy roots (IDs 10..33) duplicated twice + skipped undeclared rows
@@ -1202,8 +1211,9 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         count: u64
     )
         requires count <= 24u64 && index <= count && ops_buf.length >= 25u64 && blocks_buf.length >= 25u64 && machines_buf.length >= 25u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let slot: u64 = index + 1u64;
@@ -1234,7 +1244,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
                 };
                 seed_policy_machines(ops_buf, blocks_buf, machines_buf, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine seed_declared_rows(
@@ -1243,8 +1253,9 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
         count: u64
     )
         requires count <= 24u64 && index <= count && decl_buf.length >= 52u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let mid: u64 = 33u64 - index;
@@ -1252,7 +1263,7 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
                 decl_buf[index * 2u64 + 1u64] = |sync|::DeclaredPolicyRow { machine_id: mid, policy_declaration_ok: true };
                 seed_declared_rows(decl_buf, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine verify_sorted_roots(
@@ -1262,14 +1273,15 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
     )
         requires count <= roots.length && count <= 24u64 && index <= count
         crashes? Trap
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 require_true(roots[index] == 10u64 + index);
                 verify_sorted_roots(roots, index + 1u64, count)
             }
-        }
+        };
     }
 }
 
@@ -1277,7 +1289,8 @@ public machine test_package_policies_heapsort_dedup_and_exact_capacity_compactio
 // `call_may_suspend_in` reconciliation in `transfers::review_crossings`.
 public machine test_closed_module_callable_crossing_twins()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin 1: closed-module entry with no callable/structural params admits
     // suspending callable input contract when all ceilings are resolved.
     let closed_input_suspends: |sync|::ClosedCallableCrossingResult = |sync|::review_closed_callable_crossing(|sync|::ClosedCallableCrossingInput {
@@ -1363,7 +1376,8 @@ public machine test_closed_module_callable_crossing_twins()
 
 public machine test_dormant_portable_provider_calls_admission()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24447` (`transfers.rs::dormant_portable_provider_calls` + `synchronization.rs`).
     let summary: |sync|::SyncModuleSummary = |sync|::SyncModuleSummary {
         entry_kind: |sync|::ENTRY_MACHINE,
@@ -1673,7 +1687,8 @@ public machine test_dormant_portable_provider_calls_admission()
 
 public machine test_tokenless_native_borrow_pure_callback_contract()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24525` `linear/flow.rs::pure_callback_contract`.
     let allowed: [|sync|::AllowedUnsafeAtomRow; 2] = [
         |sync|::AllowedUnsafeAtomRow { atom_service_id: 101u64, parent_service_id: 900u64 },
@@ -1738,7 +1753,8 @@ public machine test_tokenless_native_borrow_pure_callback_contract()
 
 public machine test_acyclic_sync_closure_and_callback_target_resolution()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24563` `synchronization.rs::local_provider_choice` + `linear/flow.rs`.
     // 0 -> (svc 1 -> 1), 0 -> (svc 2 -> 2), 1 -> (svc 2 -> 2): diamond DAG (acyclic, valid).
     let dag_reqs: [|sync|::SyncRequirementNode; 3] = [
@@ -1875,7 +1891,8 @@ public machine test_acyclic_sync_closure_and_callback_target_resolution()
 
 public machine test_non_waiting_terminating_callback_admission()
     satisfies SynchronizationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `#24596` `linear/flow.rs::pure_callback_contract`.
     let services: [|sync|::ServiceWaitWakeRow; 3] = [
         |sync|::ServiceWaitWakeRow {

@@ -57,13 +57,13 @@ machine read_u32_slice_field(
 ) -> bool8
     reaches none {
     let total_len: u64 = lineage.length;
-    transition total_len >= 4u64 && cursor <= total_len - 4u64 {
+    let outcome: bool8 = match total_len >= 4u64 && cursor <= total_len - 4u64 {
         false -> false,
         true -> {
             let field_len: u64 = |buffer_lib|::read_u32_le(lineage, cursor) as u64;
             let body_start: u64 = cursor + 4u64;
             let end_pos: u64 = body_start +| field_len;
-            transition end_pos >= body_start && end_pos <= total_len {
+            match end_pos >= body_start && end_pos <= total_len {
                 false -> false,
                 true -> {
                     out_start[0] = body_start;
@@ -73,7 +73,8 @@ machine read_u32_slice_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine blake3_package_key(
@@ -82,14 +83,14 @@ public machine blake3_package_key(
     digest_out: @mutable [u8; 32]
 ) -> bool8
     reaches none {
-    transition lineage_payload.length == 0u64 {
+    let outcome: bool8 = match lineage_payload.length == 0u64 {
         true -> false,
         false -> {
             mutable hasher: |blake3|::Hasher = |blake3|::init();
             hash_field_be(@mutable hasher, "omega-package-key-identity-v1");
             hash_field_be(@mutable hasher, name);
             let family: u8 = lineage_payload[0];
-            transition family {
+            match family {
                 0u8 -> finish_package_key(hash_github(@mutable hasher, lineage_payload), @hasher, digest_out),
                 1u8 -> finish_package_key(hash_gitlab(@mutable hasher, lineage_payload), @hasher, digest_out),
                 2u8 -> finish_package_key(hash_git(@mutable hasher, lineage_payload), @hasher, digest_out),
@@ -99,7 +100,8 @@ public machine blake3_package_key(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 
     machine finish_package_key(
         ok: bool8,
@@ -107,14 +109,15 @@ public machine blake3_package_key(
         digest_out: @mutable [u8; 32]
     ) -> bool8
         reaches none {
-        transition ok {
+        let outcome: bool8 = match ok {
             false -> false,
             true -> {
                 let final_digest: [u8; 32] = |blake3|::finalize(hasher);
                 copy_digest32(@final_digest, digest_out);
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine copy_digest32(
@@ -134,11 +137,17 @@ public machine blake3_package_key(
             terminates by 32u64 - byte_index {
             transition byte_index == 32u64 {
                 true -> {},
-                false -> {
+                false -> copy_step_advance(source, destination, byte_index)
+            }
+
+            machine copy_step_advance(source: @[u8; 32], destination: @mutable [u8; 32], byte_index: u64)
+            requires byte_index <= 32u64
+            reaches none
+            terminates by 32u64 - byte_index
+                requires byte_index != 32u64 {
                     destination[byte_index] = source[byte_index];
                     copy_step(source, destination, byte_index + 1u64)
                 }
-            }
         }
     }
 
@@ -152,23 +161,23 @@ public machine blake3_package_key(
         mutable start_a: [u64; 1] = [0u64];
         mutable end_a: [u64; 1] = [0u64];
         mutable next_a: [u64; 1] = [0u64];
-        transition read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+        let outcome: bool8 = match read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
             false -> false,
             true -> {
                 let first_start: u64 = start_a[0];
                 let first_end: u64 = end_a[0];
                 let next_cursor_zero: u64 = next_a[0];
-                transition first_start <= first_end && first_end <= lineage.length {
+                match first_start <= first_end && first_end <= lineage.length {
                     false -> false,
                     true -> {
                         hash_field_be(hasher, @lineage[first_start..first_end]);
-                        transition read_u32_slice_field(lineage, next_cursor_zero, @mutable start_a, @mutable end_a, @mutable next_a) {
+                        match read_u32_slice_field(lineage, next_cursor_zero, @mutable start_a, @mutable end_a, @mutable next_a) {
                             false -> false,
                             true -> {
                                 let step_one: u64 = start_a[0];
                                 let encoder_one: u64 = end_a[0];
                                 let next_cursor_one: u64 = next_a[0];
-                                transition step_one <= encoder_one && encoder_one <= lineage.length && next_cursor_one == lineage.length {
+                                match step_one <= encoder_one && encoder_one <= lineage.length && next_cursor_one == lineage.length {
                                     false -> false,
                                     true -> {
                                         hash_field_be(hasher, @lineage[step_one..encoder_one]);
@@ -180,7 +189,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_gitlab(
@@ -193,13 +203,13 @@ public machine blake3_package_key(
         mutable start_a: [u64; 1] = [0u64];
         mutable end_a: [u64; 1] = [0u64];
         mutable next_a: [u64; 1] = [0u64];
-        transition read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+        let outcome: bool8 = match read_u32_slice_field(lineage, 1u64, @mutable start_a, @mutable end_a, @mutable next_a) {
             false -> false,
             true -> {
                 let first_start: u64 = start_a[0];
                 let first_end: u64 = end_a[0];
                 let next_cursor_zero: u64 = next_a[0];
-                transition first_start <= first_end && first_end <= lineage.length && next_cursor_zero == lineage.length {
+                match first_start <= first_end && first_end <= lineage.length && next_cursor_zero == lineage.length {
                     false -> false,
                     true -> {
                         hash_field_be(hasher, @lineage[first_start..first_end]);
@@ -207,7 +217,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_scoped(
@@ -219,20 +230,20 @@ public machine blake3_package_key(
         reaches none {
         hash_field_be(hasher, tag);
         let lineage_length: u64 = lineage.length;
-        transition lineage_length >= 33u64 {
+        let outcome: bool8 = match lineage_length >= 33u64 {
             false -> false,
             true -> {
                 hash_field_be(hasher, @lineage[1u64..33u64]);
                 mutable start_a: [u64; 1] = [0u64];
                 mutable end_a: [u64; 1] = [0u64];
                 mutable next_a: [u64; 1] = [0u64];
-                transition read_u32_slice_field(lineage, 33u64, @mutable start_a, @mutable end_a, @mutable next_a) {
+                match read_u32_slice_field(lineage, 33u64, @mutable start_a, @mutable end_a, @mutable next_a) {
                     false -> false,
                     true -> {
                         let first_start: u64 = start_a[0];
                         let first_end: u64 = end_a[0];
                         let next_cursor_zero: u64 = next_a[0];
-                        transition first_start <= first_end && first_end <= lineage_length && next_cursor_zero == lineage_length {
+                        match first_start <= first_end && first_end <= lineage_length && next_cursor_zero == lineage_length {
                             false -> false,
                             true -> {
                                 hash_field_be(hasher, @lineage[first_start..first_end]);
@@ -242,7 +253,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_git(
@@ -252,12 +264,12 @@ public machine blake3_package_key(
         requires lineage.length >= 1u64
         reaches none {
         let lineage_length: u64 = lineage.length;
-        transition lineage_length >= 3u64 {
+        let outcome: bool8 = match lineage_length >= 3u64 {
             false -> false,
             true -> {
                 let transport_code: u8 = lineage[1];
                 let transport_ok: bool8 = transport_code <= 2u8;
-                transition transport_ok {
+                match transport_ok {
                     false -> false,
                     true -> {
                         hash_field_be(hasher, "git");
@@ -273,7 +285,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_git_user_and_tail(
@@ -284,19 +297,19 @@ public machine blake3_package_key(
         requires lineage.length >= 3u64
         reaches none {
         let lineage_length: u64 = lineage.length;
-        transition has_user == 1u8 {
+        let outcome: bool8 = match has_user == 1u8 {
             false -> hash_git_host_and_tail(hasher, lineage, 3u64),
             true -> {
                 mutable field_start: [u64; 1] = [0u64];
                 mutable field_end: [u64; 1] = [0u64];
                 mutable next_cursor: [u64; 1] = [0u64];
-                transition read_u32_slice_field(lineage, 3u64, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+                match read_u32_slice_field(lineage, 3u64, @mutable field_start, @mutable field_end, @mutable next_cursor) {
                     false -> false,
                     true -> {
                         let us0: u64 = field_start[0];
                         let ue0: u64 = field_end[0];
                         let uc0: u64 = next_cursor[0];
-                        transition us0 <= ue0 && ue0 <= lineage_length {
+                        match us0 <= ue0 && ue0 <= lineage_length {
                             false -> false,
                             true -> {
                                 hash_field_be(hasher, @lineage[us0..ue0]);
@@ -306,7 +319,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_git_host_and_tail(
@@ -319,13 +333,13 @@ public machine blake3_package_key(
         mutable field_start: [u64; 1] = [0u64];
         mutable field_end: [u64; 1] = [0u64];
         mutable next_cursor: [u64; 1] = [0u64];
-        transition read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+        let outcome: bool8 = match read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
             false -> false,
             true -> {
                 let hs0: u64 = field_start[0];
                 let he0: u64 = field_end[0];
                 let hc0: u64 = next_cursor[0];
-                transition hs0 <= he0 && he0 <= lineage_length && hc0 < lineage_length {
+                match hs0 <= he0 && he0 <= lineage_length && hc0 < lineage_length {
                     false -> false,
                     true -> {
                         hash_field_be(hasher, @lineage[hs0..he0]);
@@ -333,10 +347,10 @@ public machine blake3_package_key(
                         let after_flag: u64 = hc0 + 1u64;
                         let port_marker: [u8; 1] = [has_port];
                         |blake3|::update_slice(hasher, @port_marker[..]);
-                        transition has_port == 1u8 {
+                        match has_port == 1u8 {
                             false -> hash_git_repo_path(hasher, lineage, after_flag),
                             true -> {
-                                transition lineage_length >= 2u64 && after_flag <= lineage_length - 2u64 {
+                                match lineage_length >= 2u64 && after_flag <= lineage_length - 2u64 {
                                     false -> false,
                                     true -> {
                                         let low_byte: u64 = lineage[after_flag] as u64;
@@ -351,7 +365,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_git_repo_path(
@@ -364,13 +379,13 @@ public machine blake3_package_key(
         mutable field_start: [u64; 1] = [0u64];
         mutable field_end: [u64; 1] = [0u64];
         mutable next_cursor: [u64; 1] = [0u64];
-        transition read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
+        let outcome: bool8 = match read_u32_slice_field(lineage, cursor, @mutable field_start, @mutable field_end, @mutable next_cursor) {
             false -> false,
             true -> {
                 let rs0: u64 = field_start[0];
                 let re0: u64 = field_end[0];
                 let rc0: u64 = next_cursor[0];
-                transition rs0 <= re0 && re0 <= lineage_length && rc0 == lineage_length {
+                match rs0 <= re0 && re0 <= lineage_length && rc0 == lineage_length {
                     false -> false,
                     true -> {
                         hash_field_be(hasher, @lineage[rs0..re0]);
@@ -378,7 +393,8 @@ public machine blake3_package_key(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_u16_decimal_field(
@@ -388,13 +404,13 @@ public machine blake3_package_key(
         requires value <= 65535u64
         reaches none {
         mutable digits: [u8; 5] = [0u8, 0u8, 0u8, 0u8, 0u8];
-        transition value == 0u64 {
+        match value == 0u64 {
             true -> hash_field_be(hasher, "0"),
             false -> {
                 let digit_start: u64 = fill_decimal_reverse(@mutable digits, 5u64, value);
                 hash_field_be(hasher, @digits[digit_start..5u64])
             }
-        }
+        };
 
         machine fill_decimal_reverse(
             digits: @mutable [u8; 5],
@@ -407,12 +423,19 @@ public machine blake3_package_key(
             terminates by remaining {
             transition remaining == 0u64 || write_pos == 0u64 {
                 true -> write_pos,
-                false -> {
+                false -> fill_decimal_reverse_advance(digits, write_pos, remaining)
+            }
+
+            machine fill_decimal_reverse_advance(digits: @mutable [u8; 5], write_pos: u64, remaining: u64) -> u64
+            requires write_pos <= 5u64 && remaining <= 65535u64
+            ensures result <= 5u64
+            reaches none
+            requires write_pos > 0u64 && remaining > 0u64
+            terminates by remaining {
                     let next_pos: u64 = write_pos - 1u64;
                     digits[next_pos] = (48u64 + (remaining % 10u64)) as u8;
                     fill_decimal_reverse(digits, next_pos, remaining / 10u64)
                 }
-            }
         }
     }
 }
@@ -435,15 +458,28 @@ public machine compare_digest32(
         transition byte_index == 32u64 {
             true -> 0i32,
             false ->
-                match left[byte_index] < right[byte_index] {
+                compare_step_advance(left, right, byte_index)
+        }
+
+        machine compare_step_advance(left: @[u8; 32], right: @[u8; 32], byte_index: u64) -> i32
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+            requires byte_index != 32u64 { transition left[byte_index] < right[byte_index] {
                     true -> -1i32,
                     false ->
-                        match left[byte_index] > right[byte_index] {
+                        compare_step_2(left, right, byte_index)
+                }
+
+            machine compare_step_2(left: @[u8; 32], right: @[u8; 32], byte_index: u64) -> i32
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+            requires byte_index != 32u64
+                requires left[byte_index] >= right[byte_index] { transition left[byte_index] > right[byte_index] {
                             true -> 1i32,
                             false -> compare_step(left, right, byte_index + 1u64)
-                        }
-                }
-        }
+                        } } }
     }
 }
 
@@ -459,7 +495,7 @@ public machine digest32_to_hex(
     ) -> u8
         requires nibble < 16u8
         reaches none {
-        match nibble < 10u8 {
+        transition nibble < 10u8 {
             true -> 48u8 + nibble,
             false -> 87u8 + nibble
         }
@@ -475,14 +511,20 @@ public machine digest32_to_hex(
         terminates by 32u64 - byte_index {
         transition byte_index == 32u64 {
             true -> {},
-            false -> {
+            false -> hex_step_advance(digest, hex_out, byte_index)
+        }
+
+        machine hex_step_advance(digest: @[u8; 32], hex_out: @mutable [u8; 64], byte_index: u64)
+        requires byte_index <= 32u64
+        reaches none
+        terminates by 32u64 - byte_index
+            requires byte_index != 32u64 {
                 let current: u8 = digest[byte_index];
                 let out_pos: u64 = byte_index * 2u64;
                 hex_out[out_pos] = hex_nibble_char((current >> 4u8) & 15u8);
                 hex_out[out_pos + 1u64] = hex_nibble_char(current & 15u8);
                 hex_step(digest, hex_out, byte_index + 1u64)
             }
-        }
     }
 }
 
@@ -515,11 +557,17 @@ public machine bundled_content_digest(
         terminates by 32u64 - index {
         transition index == 32u64 {
             true -> {},
-            false -> {
+            false -> copy_out_advance(source, destination, index)
+        }
+
+        machine copy_out_advance(source: @[u8; 32], destination: @mutable [u8; 32], index: u64)
+        requires index <= 32u64
+        reaches none
+        terminates by 32u64 - index
+            requires index != 32u64 {
                 destination[index] = source[index];
                 copy_out(source, destination, index + 1u64)
             }
-        }
     }
 }
 
@@ -621,7 +669,7 @@ public machine ocreq_frame_subject(
     crashes? Abort {
     let subj_len: u64 = subject_bytes.length;
     let prof_len: u64 = target_profile.length;
-    transition subj_len <= OCREQ_SUBJECT_LIMIT && prof_len <= 4294967251u64 {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match subj_len <= OCREQ_SUBJECT_LIMIT && prof_len <= 4294967251u64 {
         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             mutable hasher: |blake3|::Hasher = |blake3|::init();
@@ -631,7 +679,7 @@ public machine ocreq_frame_subject(
             let invocation_len: u32 = (4u64 + 4u64 + prof_len + 4u64 + 32u64) as u32;
             mutable active: |buffer_lib|::ByteBuffer = move output;
             |buffer_lib|::buffer_clear(@mutable active);
-            transition |buffer_lib|::buffer_push_slice(move active, "OCREQ\x01\x00\x00") {
+            match |buffer_lib|::buffer_push_slice(move active, "OCREQ\x01\x00\x00") {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } ->
                     match |buffer_lib|::buffer_push_u32_le(move step_one, subj_len as u32) {
@@ -670,7 +718,8 @@ public machine ocreq_frame_subject(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_sha256_bytes(

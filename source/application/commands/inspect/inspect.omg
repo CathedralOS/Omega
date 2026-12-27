@@ -98,7 +98,7 @@ machine allocate_inspect_catalog_buffers_tail(
 ) -> InspectCatalogOutcome
     reaches |vmem|::OsPageMemory
 {
-    match |db|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
+    let outcome: InspectCatalogOutcome = match |db|::allocate_zeroed::<|callable_cat|::OptionalEnvelopeRow>(|catalog|::MAX_MACHINES) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<|structural|::StructuralRow>(move st_buf);
             |db|::release::<|acatalog|::BoundaryMachineRow>(move bm_buf);
@@ -141,14 +141,15 @@ machine allocate_inspect_catalog_buffers_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_inspect_catalog_buffers(
 ) -> InspectCatalogOutcome
     reaches |vmem|::OsPageMemory
 {
-    match |db|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
+    let outcome: InspectCatalogOutcome = match |db|::allocate_zeroed::<|structural|::StructuralRow>(|catalog|::MAX_STRUCTURAL_TYPES) {
         |db|::CreateOutcome::Failed -> InspectCatalogOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as st_buf } ->
             match |db|::allocate_zeroed::<|acatalog|::BoundaryMachineRow>(|catalog|::MAX_MACHINES) {
@@ -176,7 +177,8 @@ machine allocate_inspect_catalog_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_inspect_catalog_buffers(
@@ -240,12 +242,12 @@ machine open_and_write_output_file(
     terminates?
     requires |bytes|::no_nul(path)
 {
-    match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
+    let outcome: FileCreateOutcome = match blocks? |fs|::Filesystem::create(path as + |fshost|::Path) {
         |fs|::OpenResult::Error { kind as _ } -> FileCreateOutcome::OpenFailed,
         |fs|::OpenResult::Ok { file } -> {
             let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, data);
             let close_result: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
-            transition written.status == |custody|::HOST_OK {
+            match written.status == |custody|::HOST_OK {
                 false -> FileCreateOutcome::WriteFailed,
                 true ->
                     match close_result {
@@ -254,7 +256,8 @@ machine open_and_write_output_file(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_output_file(
@@ -265,16 +268,17 @@ machine write_output_file(
     blocks?
     terminates?
 {
-    transition |bytes|::no_nul(path) {
+    let outcome: FileCreateOutcome = match |bytes|::no_nul(path) {
         false -> FileCreateOutcome::InvalidPath,
         true -> blocks? open_and_write_output_file(path, data)
-    }
+    };
+    outcome
 }
 
 machine profile_status_message(
     status: u8
 ) -> @[u8] {
-    match status {
+    transition status {
         |mobs|::PROFILE_ERR_NON_PORTABLE -> "cannot inspect Psi observation profile: observation profile requires a portable Psi module",
         |mobs|::PROFILE_ERR_ZERO_COMMITMENT -> "cannot inspect Psi observation profile: module commitment is zero",
         |mobs|::PROFILE_ERR_MISSING_ENTRY -> "cannot inspect Psi observation profile: observation profile requires an executable machine entry",
@@ -309,13 +313,13 @@ machine handle_profile_action(
     terminates?
     requires semantic_section_offset <= artifact.length, semantic_section_byte_count <= artifact.length - semantic_section_offset
 {
-    match profile {
+    let selected_outcome: bool8 = match profile {
         ProfileRequest::None -> true,
         ProfileRequest::Emit { arg_index } -> {
             mutable path_buf: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= path_buf.length {
+                    match length <= path_buf.length {
                         false -> {
                             |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
                             false
@@ -332,7 +336,7 @@ machine handle_profile_action(
                                 @mutable scratch.obs_ws,
                                 obs_buf
                             );
-                            transition outcome.ok && outcome.written <= obs_buf.length {
+                            match outcome.ok && outcome.written <= obs_buf.length {
                                 false -> {
                                     |inspection_error|::report_safe_message("", profile_status_message(outcome.status));
                                     false
@@ -359,7 +363,7 @@ machine handle_profile_action(
             mutable path_buf: [u8; 4096];
             match |argv|::ProcessArgumentReader::read_argument(arg_index, @mutable path_buf[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= path_buf.length {
+                    match length <= path_buf.length {
                         false -> {
                             |err|::ErrorConsole::write_line("cannot inspect Psi observation profile: observation profile path exceeds buffer");
                             false
@@ -375,7 +379,7 @@ machine handle_profile_action(
                                     false
                                 },
                                 |saved|::Result::Ok { length as prof_len } -> {
-                                    transition |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, report_buf.length) && |report_metrics|::artifact_bytes_within_limit(
+                                    match |report_metrics|::artifact_bytes_within_limit(prof_len, prof_len, true, report_buf.length) && |report_metrics|::artifact_bytes_within_limit(
                                             prof_len,
                                             prof_len,
                                             has_max_bytes,
@@ -398,7 +402,7 @@ machine handle_profile_action(
                                                 @mutable scratch.obs_ws,
                                                 obs_buf
                                             );
-                                            transition status == |mobs|::PROFILE_OK {
+                                            match status == |mobs|::PROFILE_OK {
                                                 true -> true,
                                                 false -> {
                                                     |inspection_error|::report_safe_message("", profile_status_message(status));
@@ -418,7 +422,8 @@ machine handle_profile_action(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine write_stdout_chunks(
@@ -429,19 +434,19 @@ machine write_stdout_chunks(
     requires offset <= text.length
     terminates by text.length - offset
 {
-    transition offset < text.length {
+    match offset < text.length {
         false -> {},
         true -> {
             let remaining: u64 = text.length - offset;
             let chunk: u64 = chunk_len(remaining, WRITE_CHUNK_BYTES);
             let next_offset: u64 = offset + chunk;
             |console|::Console::write(@text[offset..next_offset]);
-            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+            match next_offset <= text.length && text.length - next_offset < text.length - offset {
                 true -> write_stdout_chunks(text, next_offset),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine inspect_in_scratch(
@@ -459,7 +464,7 @@ machine inspect_in_scratch(
     crashes? Trap
     crashes? Abort
 {
-    transition blocks? |saved|::snapshot(path, has_max_bytes, max_bytes) {
+    let outcome: bool8 = match blocks? |saved|::snapshot(path, has_max_bytes, max_bytes) {
         |saved|::Snapshot::Failed { reason } -> {
             |err|::ErrorConsole::write("cannot read Psi artifact: ");
             |saved|::report(reason);
@@ -483,7 +488,8 @@ machine inspect_in_scratch(
             |pages|::release(move buffer);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_indexed(
@@ -525,7 +531,7 @@ machine inspect_bytes(
     blocks?
     terminates?
 {
-    transition allocate_inspect_catalog_buffers() {
+    let outcome: bool8 = match allocate_inspect_catalog_buffers() {
         InspectCatalogOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -553,7 +559,8 @@ machine inspect_bytes(
             release_inspect_catalog_buffers(move cat_bufs);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_bytes_with_catalog(
@@ -589,7 +596,7 @@ machine inspect_bytes_with_catalog(
         false -> base_limits
     };
     // Declaration decoding finishes before profile verification or report formatting reuses `report_buf`.
-    match |mi|::read(
+    let outcome: bool8 = match |mi|::read(
             @artifact[0u64..length],
             limits,
             ids,
@@ -607,7 +614,7 @@ machine inspect_bytes_with_catalog(
         |mi|::ModuleInspection::Module { summary } -> {
             let semantic_section_offset: u64 = summary.sections.semantic_start;
             let semantic_section_byte_count: u64 = summary.sections.semantic_len;
-            transition |diag_policy|::validate_semantic_section_bounds(
+            match |diag_policy|::validate_semantic_section_bounds(
                     summary.matched_seal_count,
                     summary.seal_count,
                     semantic_section_offset,
@@ -635,7 +642,7 @@ machine inspect_bytes_with_catalog(
                         obs_buf,
                         report_buf
                     );
-                    transition profile_ok {
+                    match profile_ok {
                         false -> false,
                         true -> {
                             let rep: |mrep|::ReportWriteResult = |mrep|::format_module_summary_selected(
@@ -650,7 +657,7 @@ machine inspect_bytes_with_catalog(
                                 selected_machine,
                                 report_buf
                             );
-                            transition rep.ok && rep.written <= report_buf.length {
+                            match rep.ok && rep.written <= report_buf.length {
                                 false -> {
                                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: report formatting failed or exceeded buffer");
                                     false
@@ -669,7 +676,8 @@ machine inspect_bytes_with_catalog(
             |inspection_error|::report(refusal);
             false
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_in_scratch_slots(
@@ -687,13 +695,14 @@ machine inspect_in_scratch_slots(
     crashes? Trap
     crashes? Abort
 {
-    transition slots.length > 0u64 {
+    let outcome: bool8 = match slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: inspection workspace initialization failed");
             false
         },
         true -> blocks? inspect_in_scratch(path, has_max_bytes, max_bytes, profile, @mutable slots[0u64], obs_buf, report_buf)
-    }
+    };
+    outcome
 }
 
 machine run_artifact_with_rep_buf(
@@ -710,7 +719,7 @@ machine run_artifact_with_rep_buf(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
+    let outcome: bool8 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -729,7 +738,8 @@ machine run_artifact_with_rep_buf(
             |db|::release::<u8>(move active);
             ran
         }
-    }
+    };
+    outcome
 }
 
 machine run_artifact_with_obs_buf(
@@ -745,7 +755,7 @@ machine run_artifact_with_obs_buf(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
+    let outcome: bool8 = match allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -756,7 +766,8 @@ machine run_artifact_with_obs_buf(
             |db|::release::<u8>(move active);
             ran
         }
-    }
+    };
+    outcome
 }
 
 public machine run_artifact(
@@ -775,7 +786,7 @@ public machine run_artifact(
         false,
         |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
     );
-    transition |vm_pages|::allocate_zeroed::<InspectScratch>(1u64) {
+    match |vm_pages|::allocate_zeroed::<InspectScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<InspectScratch> = move owned;
             let ok: bool8 = blocks? run_artifact_with_obs_buf(
@@ -797,7 +808,7 @@ public machine run_artifact(
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(failure_exit);
         }
-    }
+    };
 }
 
 data SourceInspectScratch {
@@ -821,9 +832,9 @@ machine write_inspected_output_argument(
     terminates?
 {
     mutable output_path: [u8; 4096];
-    match |argv|::ProcessArgumentReader::read_argument(output_arg_index, @mutable output_path[..]) {
+    let outcome: bool8 = match |argv|::ProcessArgumentReader::read_argument(output_arg_index, @mutable output_path[..]) {
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output_path.length {
+            match length <= output_path.length {
                 false -> {
                     |err|::ErrorConsole::write_line("cannot write Psi artifact: output path exceeds buffer");
                     false
@@ -854,7 +865,8 @@ machine write_inspected_output_argument(
             |err|::ErrorConsole::write_line("cannot write Psi artifact: could not read output path argument");
             false
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_build_with_slabs(
@@ -883,7 +895,7 @@ machine inspect_build_with_slabs(
     crashes? Trap
     crashes? Abort
 {
-    transition blocks? |project|::retain_build(
+    let outcome: bool8 = match blocks? |project|::retain_build(
             command,
             display_path,
             source,
@@ -896,7 +908,7 @@ machine inspect_build_with_slabs(
         ) {
         false -> false,
         true -> {
-            transition allocate_bytes_buffer(0u64) {
+            match allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> false,
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -925,7 +937,8 @@ machine inspect_build_with_slabs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_build_with_library_bytes(
@@ -954,7 +967,7 @@ machine inspect_build_with_library_bytes(
     crashes? Trap
     crashes? Abort
 {
-    transition |project|::allocate_build_buffers() {
+    let selected_outcome: bool8 = match |project|::allocate_build_buffers() {
         |project|::BuildBuffersOutcome::Failed -> false,
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
@@ -1004,7 +1017,7 @@ machine inspect_build_with_library_bytes(
                 @mutable slabs.bound_checked
             );
             |project|::release_build_buffers(move build_buffers);
-            transition ready {
+            match ready {
                 false -> false,
                 true ->
                     blocks? publish_and_inspect_checked(
@@ -1020,7 +1033,8 @@ machine inspect_build_with_library_bytes(
                     )
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine publish_and_inspect_checked(
@@ -1040,7 +1054,7 @@ machine publish_and_inspect_checked(
     crashes? Trap
     crashes? Abort
 {
-    match |publication_api|::named(workspace, machine_name) {
+    let outcome: bool8 = match |publication_api|::named(workspace, machine_name) {
         |publication_api|::Selection::NotFound -> {
             |diagnostics|::report_machine_selection(machine_name, "no declaration has that source name", request.verbose);
             false
@@ -1058,7 +1072,7 @@ machine publish_and_inspect_checked(
                 artifact_bytes
             );
             let written: u64 = |inspection|::published_length(published.ok, published.written, artifact_bytes.length);
-            transition written > 0u64 {
+            match written > 0u64 {
                 false -> {
                     |diagnostics|::report_error("could not publish inspected machine to checked Psi", request.verbose);
                     false
@@ -1069,7 +1083,7 @@ machine publish_and_inspect_checked(
                         false -> true,
                         true -> blocks? write_inspected_output_argument(request.output_arg_index, artifact)
                     };
-                    transition output_ok {
+                    match output_ok {
                         false -> false,
                         true ->
                             match |index_pages|::allocate(|index_pages|::required(artifact)) {
@@ -1084,7 +1098,8 @@ machine publish_and_inspect_checked(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compile_and_inspect_source(
@@ -1112,19 +1127,19 @@ machine compile_and_inspect_source(
 {
     let command: |project|::SourceCommand = |project|::SourceCommand::Build { verbose: request.verbose };
     |bound|::begin(@mutable scratch.bound);
-    transition !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable scratch.roots) {
+    let outcome: bool8 = match !|project|::parse_source(command, display_path, source, @mutable frontend_workspace.parsed, @mutable scratch.roots) {
         true -> false,
         false -> {
             mutable plan_request: |planner|::BuildPlanRequest = |planner|::default_plan_request();
             plan_request.check_only = true;
             let plan: |planner|::SelectedStage = |planner|::select_stage(scratch.roots, logical_path, |targets|::profile_target_name(target), plan_request);
-            transition {
+            match {
                 plan.status != |planner|::PLAN_OK -> {
                     |diagnostics|::report_error(|planner|::plan_status_message(plan.status), request.verbose);
                     false
                 },
                 plan.stage_selection.has_build_root -> {
-                    transition |page_slabs|::allocate_project() {
+                    match |page_slabs|::allocate_project() {
                         |page_slabs|::ProjectAllocation::Failed -> false,
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
@@ -1154,7 +1169,7 @@ machine compile_and_inspect_source(
                     }
                 },
                 _ -> {
-                    transition |page_slabs|::allocate_root() {
+                    match |page_slabs|::allocate_root() {
                         |page_slabs|::Allocation::Failed -> false,
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
@@ -1205,7 +1220,8 @@ machine compile_and_inspect_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_source_with_workspaces(
@@ -1224,7 +1240,7 @@ machine inspect_source_with_workspaces(
     crashes? Abort
 {
     let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
-    transition target == |targets|::PROFILE_NONE {
+    let outcome: bool8 = match target == |targets|::PROFILE_NONE {
         true -> false,
         false -> {
             mutable root_path_buf: [u8; 4096];
@@ -1233,7 +1249,7 @@ machine inspect_source_with_workspaces(
                 |argv|::ArgumentRead::Ok { length as root_length } -> {
                     match |argv|::ProcessArgumentReader::read_argument(request.machine_arg_index, @mutable machine_name_buf[..]) {
                         |argv|::ArgumentRead::Ok { length as machine_length } -> {
-                            transition root_length <= root_path_buf.length && machine_length <= machine_name_buf.length {
+                            match root_length <= root_path_buf.length && machine_length <= machine_name_buf.length {
                                 false -> {
                                     |diagnostics|::report_error("inspect source argument exceeds buffer", request.verbose);
                                     false
@@ -1242,17 +1258,17 @@ machine inspect_source_with_workspaces(
                                     let root_path: @[u8] = @root_path_buf[..root_length];
                                     let machine_name: @[u8] = @machine_name_buf[..machine_length];
                                     mutable resolved_path: [u8; 8192];
-                                    transition blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
+                                    match blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
                                         |source_path|::Result::Refused -> false,
                                         |source_path|::Result::Ready { root_end, name_start, end } -> {
-                                            transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+                                            match root_end <= name_start && name_start < end && end <= resolved_path.length {
                                                 false -> {
                                                     |diagnostics|::report_error("invalid source path", request.verbose);
                                                     false
                                                 },
                                                 true -> {
                                                     mutable executable: bool8 = false;
-                                                    transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
+                                                    match blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                                                         |pages|::Result::Loaded { buffer, length } -> {
                                                             let storage: @[u8] = |pages|::as_slice(@buffer);
                                                             let ok: bool8 = match length <= storage.length {
@@ -1310,7 +1326,8 @@ machine inspect_source_with_workspaces(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_source_in_slots(
@@ -1327,10 +1344,10 @@ machine inspect_source_in_slots(
     crashes? Trap
     crashes? Abort
 {
-    transition slots.length == 0u64 {
+    let outcome: bool8 = match slots.length == 0u64 {
         true -> false,
         false -> {
-            transition |frontend|::stage06_workspace_create() {
+            match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
                     false
@@ -1351,7 +1368,8 @@ machine inspect_source_in_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_source_with_rep_buf(
@@ -1367,7 +1385,7 @@ machine run_source_with_rep_buf(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
+    let outcome: bool8 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -1378,7 +1396,8 @@ machine run_source_with_rep_buf(
             |db|::release::<u8>(move active);
             ran
         }
-    }
+    };
+    outcome
 }
 
 machine run_source_with_obs_buf(
@@ -1393,7 +1412,7 @@ machine run_source_with_obs_buf(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
+    let outcome: bool8 = match allocate_bytes_buffer(OBS_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -1404,7 +1423,8 @@ machine run_source_with_obs_buf(
             |db|::release::<u8>(move active);
             ran
         }
-    }
+    };
+    outcome
 }
 
 machine run_source_with_art_buf(
@@ -1418,7 +1438,7 @@ machine run_source_with_art_buf(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(SOURCE_ARTIFACT_BUF_INITIAL_BYTES) {
+    let outcome: bool8 = match allocate_bytes_buffer(SOURCE_ARTIFACT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             false
@@ -1429,7 +1449,8 @@ machine run_source_with_art_buf(
             |db|::release::<u8>(move active);
             ran
         }
-    }
+    };
+    outcome
 }
 
 public machine run_source(
@@ -1446,7 +1467,7 @@ public machine run_source(
         false,
         |report_metrics|::saved_program_outcome_exit_status(|report_metrics|::saved_program_error_outcome(|report_metrics|::SavedProgramErrorKind::Output))
     );
-    transition |vm_pages|::allocate_zeroed::<SourceInspectScratch>(1u64) {
+    match |vm_pages|::allocate_zeroed::<SourceInspectScratch>(1u64) {
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<SourceInspectScratch> = move owned;
             let ok: bool8 = blocks? run_source_with_art_buf(inventory, request, |vm_pages|::as_mut_slice::<SourceInspectScratch>(@mutable storage));
@@ -1462,5 +1483,5 @@ public machine run_source(
             |err|::ErrorConsole::write_line("cannot inspect Psi artifact: virtual memory allocation failed");
             |process_exit|::ProcessExit::exit_process(failure_exit);
         }
-    }
+    };
 }

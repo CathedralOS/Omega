@@ -213,13 +213,14 @@ public MacosGuiProvider satisfies |app|::Gui {
         close_requested: @mutable bool8
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        transition |appkit|::poll(window_state) != 0 {
+        let outcome: u32 = match |appkit|::poll(window_state) != 0 {
             true -> {
                 _ = |appkit|::dispatch(window_state);
                 1
             },
             false -> 0
-        }
+        };
+        outcome
     }
 
     machine is_window(

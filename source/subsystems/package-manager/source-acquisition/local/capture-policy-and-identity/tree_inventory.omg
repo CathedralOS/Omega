@@ -20,10 +20,11 @@ machine before(
     right: Entry,
     paths: @[u8]
 ) -> bool8 {
-    transition left.start < left.end && left.end <= paths.length && right.start < right.end && right.end <= paths.length {
+    let outcome: bool8 = match left.start < left.end && left.end <= paths.length && right.start < right.end && right.end <= paths.length {
         true -> |slice_ops|::bytes_compare(@paths[left.start..left.end], @paths[right.start..right.end]) < 0i8,
         false -> false
-    }
+    };
+    outcome
 }
 
 // Move the larger child into the vacant slot at each level. Write the
@@ -36,9 +37,10 @@ machine sift_down(
     displaced: Entry
 )
     requires count <= entries.length, parent < count
-    terminates by count - parent {
+    terminates by count - parent
+{
     let tail_count: u64 = count - parent;
-    transition tail_count > parent + 1u64 {
+    match tail_count > parent + 1u64 {
         false -> {
             entries[parent] = displaced;
         },
@@ -55,7 +57,7 @@ machine sift_down(
                 },
                 false -> left
             };
-            transition larger > parent && count - larger < count - parent && before(displaced, entries[larger], paths) {
+            match larger > parent && count - larger < count - parent && before(displaced, entries[larger], paths) {
                 false -> {
                     entries[parent] = displaced;
                 },
@@ -65,7 +67,7 @@ machine sift_down(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify(
@@ -74,8 +76,9 @@ machine heapify(
     remaining: u64
 )
     requires remaining <= entries.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             let count: u64 = entries.length;
@@ -83,7 +86,7 @@ machine heapify(
             sift_down(entries, paths, count, remaining - 1u64, displaced);
             heapify(entries, paths, remaining - 1u64)
         }
-    }
+    };
 }
 
 // Each extraction fixes one more member of the sorted suffix. Require
@@ -94,14 +97,15 @@ machine extract(
     count: u64
 ) -> bool8
     requires count <= entries.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    let outcome: bool8 = match count > 0u64 {
         false -> true,
         true -> {
-            transition !valid(entries[0u64], paths) || (count < entries.length && !before(entries[0u64], entries[count], paths)) {
+            match !valid(entries[0u64], paths) || (count < entries.length && !before(entries[0u64], entries[count], paths)) {
                 true -> false,
                 false -> {
-                    transition count > 1u64 {
+                    match count > 1u64 {
                         false -> true,
                         true -> {
                             let displaced: Entry = entries[count - 1u64];
@@ -113,7 +117,8 @@ machine extract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_valid(
@@ -122,27 +127,30 @@ machine all_valid(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> true,
         true ->
             match valid(entries[index], paths) {
                 false -> false,
                 true -> all_valid(entries, paths, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine sort(
     entries: @mutable [Entry],
     paths: @[u8]
 ) -> bool8 {
-    transition all_valid(entries, paths, 0u64) {
+    let outcome: bool8 = match all_valid(entries, paths, 0u64) {
         false -> false,
         true -> {
             let count: u64 = entries.length;
             heapify(entries, paths, count / 2u64);
             extract(entries, paths, count)
         }
-    }
+    };
+    outcome
 }

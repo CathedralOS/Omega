@@ -14,8 +14,9 @@ public trait BundledEntryTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -61,7 +62,8 @@ machine page(
 
 public machine test_entered_build_belongs_to_the_captured_member()
     satisfies BundledEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let snapshot: @[u8] = "system/build.omgmachine build() {}";
     let pool: @[u8] = "machine build() {}build.omg";
     let stage: |entered|::Evidence = |entered|::local("build.omg", "", selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool);
@@ -70,7 +72,7 @@ public machine test_entered_build_belongs_to_the_captured_member()
     check(!|entered|::matches(stage, "build.omg", "", pool, "machine build() []"));
     check(|entered|::local("other.omg", "", selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool) in |entered|::Evidence::Refused);
     let result: |entered|::Evidence = |entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), pool);
-    transition result {
+    match result {
         |entered|::Evidence::Entered { row } -> {
             check(row.name_start == 7 && row.name_length == 9);
             check(row.span_start == 8 && row.span_end == 13);
@@ -83,12 +85,13 @@ public machine test_entered_build_belongs_to_the_captured_member()
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_entered_build_rejects_changed_capture()
     satisfies BundledEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let snapshot: @[u8] = "system/build.omgmachine build() {}";
     let pool: @[u8] = "machine build() {}build.omg";
     check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_MACHINE, page(), "machine build() []build.omg") in |entered|::Evidence::Refused);
@@ -108,7 +111,8 @@ public machine test_entered_build_rejects_changed_capture()
 
 public machine test_entered_build_rejects_another_declaration()
     satisfies BundledEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let snapshot: @[u8] = "system/build.omgmachine build() {}";
     let pool: @[u8] = "machine build() {}build.omg";
     check(|entered|::retain(snapshot, entry(), selected(), candidate(), |symbols|::KIND_CONSTANT, page(), pool) in |entered|::Evidence::Refused);
@@ -131,7 +135,8 @@ public machine test_entered_build_rejects_another_declaration()
 
 public machine test_preparing_stage_keeps_the_selected_name_without_changing_the_bundled_default()
     satisfies BundledEntryTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let body: @[u8] = "machine build() {}machine build_profile_ci() {}";
     let pool: @[u8] = "machine build() {}machine build_profile_ci() {}build.omg";
     mutable source: |custody|::SourceFile = page();

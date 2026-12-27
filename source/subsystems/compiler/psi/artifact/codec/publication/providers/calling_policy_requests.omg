@@ -185,8 +185,9 @@ public machine write(
     keys: @IdentityKeys,
     machine_count: u64
 ) -> |bytes|::WriteResult {
-    match rows.abi_count <= rows.abis.length && rows.operand_count <= rows.operands.length && rows.parameter_count <= rows.parameters.length && rows.request_count <= rows.requests.length
-            && rows.instance_count <= rows.instances.length && rows.signature_count <= rows.signatures.length && rows.refusal_count <= rows.refusals.length {
+    transition rows.abi_count <= rows.abis.length && rows.operand_count <= rows.operands.length && rows.parameter_count <= rows.parameters.length
+            && rows.request_count <= rows.requests.length && rows.instance_count <= rows.instances.length && rows.signature_count <= rows.signatures.length
+            && rows.refusal_count <= rows.refusals.length {
         false -> |bytes|::WriteResult { ok: false, next_pos: offset },
         true ->
             write_slice(
@@ -224,8 +225,9 @@ machine write_abis(
     previous: u64
 ) -> bool8
     requires index <= abis.length
-    terminates by abis.length - index {
-    transition {
+    terminates by abis.length - index
+{
+    let outcome: bool8 = match {
         index == abis.length -> true,
         index >= requirement_keys.length || index >= application_keys.length -> false,
         _ -> {
@@ -233,7 +235,7 @@ machine write_abis(
             let range_value: |text|::ByteSpan = row.requirement;
             let left: |text|::ByteSpan = row.application;
             let range: Range = row.operands;
-            transition {
+            match {
                 row.id <= previous || requirement_keys[index] == 0 || application_keys[index] == 0 -> false,
                 range_value.start > pool.length || range_value.len > pool.length - range_value.start || left.start > pool.length || left.len > pool.length - left.start ->
                     false,
@@ -252,7 +254,7 @@ machine write_abis(
                         && write_operands(writer, out, operands, operand_keys, range.first, false, 0) && |wire|::write_len(writer, out, operands.length) == |codec|::CODEC_OK
                         && write_operands(writer, out, operands, operand_keys, range.first, true, 0) && |wire|::write_bool(writer, out, row.default_eligible) == |codec|::CODEC_OK
                         && write_storage(writer, out, pool, all_parameters, row);
-                    transition accepted_row {
+                    match accepted_row {
                         true ->
                             write_abis(
                                 writer,
@@ -272,7 +274,8 @@ machine write_abis(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_operands(
@@ -285,8 +288,9 @@ machine write_operands(
     index: u64
 ) -> bool8
     requires index <= operands.length
-    terminates by operands.length - index {
-    transition {
+    terminates by operands.length - index
+{
+    let outcome: bool8 = match {
         index == operands.length -> true,
         first > operand_keys.length || index >= operand_keys.length - first -> false,
         _ -> {
@@ -297,12 +301,13 @@ machine write_operands(
                 true -> |wire|::write_bool(writer, out, false) == |codec|::CODEC_OK,
                 false -> |wire|::write_u32(writer, out, key) == |codec|::CODEC_OK
             };
-            transition accepted_row {
+            match accepted_row {
                 true -> write_operands(writer, out, operands, operand_keys, first, formal, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_storage(
@@ -319,7 +324,7 @@ machine write_storage(
         false -> write_text(writer, out, pool, row.owner_refusal) == true
     };
     let position: Range = row.parameters;
-    transition {
+    let outcome: bool8 = match {
         !owned || |wire|::write_bool(writer, out, storage_ok) != |codec|::CODEC_OK -> false,
         !storage_ok -> position.count == 0 && row.result_type == 0 && write_text(writer, out, pool, row.storage_refusal),
         position.first > all_parameters.length || position.count > all_parameters.length - position.first -> false,
@@ -333,7 +338,8 @@ machine write_storage(
             ) == |codec|::CODEC_OK && |wire|::write_len(writer, out, position.count) == |codec|::CODEC_OK && write_parameters(writer, out, parameters, true, 0)
                 && |wire|::write_len(writer, out, 0) == |codec|::CODEC_OK && |wire|::write_len(writer, out, 0) == |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine write_parameters(
@@ -344,8 +350,9 @@ machine write_parameters(
     index: u64
 ) -> bool8
     requires index <= parameters.length
-    terminates by parameters.length - index {
-    transition {
+    terminates by parameters.length - index
+{
+    let outcome: bool8 = match {
         index == parameters.length -> true,
         index > 4294967295u64 -> false,
         _ -> {
@@ -365,12 +372,13 @@ machine write_parameters(
                         parameter.access
                     ) == |codec|::CODEC_OK
             };
-            transition ok {
+            match ok {
                 true -> write_parameters(writer, out, parameters, formal, index + 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine unique(
         previous: @[Parameter],
@@ -378,7 +386,8 @@ machine write_parameters(
         index: u64
     ) -> bool8
         requires index <= previous.length
-        terminates by previous.length - index {
+        terminates by previous.length - index
+    {
         transition {
             index == previous.length -> true,
             previous[index].identity == id -> false,
@@ -402,8 +411,9 @@ machine write_requests(
     index: u64
 ) -> bool8
     requires index <= requests.length
-    terminates by requests.length - index {
-    transition {
+    terminates by requests.length - index
+{
+    let outcome: bool8 = match {
         index == requests.length -> true,
         index >= declaration_keys.length -> false,
         _ -> {
@@ -415,7 +425,7 @@ machine write_requests(
             };
             let instances: Range = request.instances;
             let refused: Range = request.refusals;
-            transition {
+            match {
                 !has_owner || !write_text(writer, out, pool, request.display_name) || |wire|::write_bool(writer, out, accepted) != |codec|::CODEC_OK -> false,
                 !valid(instances, all_instances.length) || !valid(refused, all_refusals.length) -> false,
                 !accepted && instances.count != 0 -> false,
@@ -444,7 +454,7 @@ machine write_requests(
                                 refused.count
                             )
                     };
-                    transition ok {
+                    match ok {
                         true ->
                             write_requests(
                                 writer,
@@ -465,7 +475,8 @@ machine write_requests(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_reasons(
@@ -476,12 +487,14 @@ machine write_reasons(
     index: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         index >= reasons.length || !write_text(writer, out, pool, reasons[index]) -> false,
         _ -> write_reasons(writer, out, pool, reasons, index + 1, count - 1)
-    }
+    };
+    outcome
 }
 
 machine write_instances(
@@ -496,8 +509,9 @@ machine write_instances(
     index: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         index >= all_instances.length || index >= instance_keys.length || instance_keys[index] == 0 -> false,
         _ -> {
@@ -519,12 +533,13 @@ machine write_instances(
                 false -> row.machine_id == 0 && write_text(writer, out, pool, row.machine_refusal)
             };
             let accepted_row: bool8 = target_ok && write_signatures(writer, out, pool, abis, all_signatures, row);
-            transition accepted_row {
+            match accepted_row {
                 true -> write_instances(writer, out, pool, abis, all_instances, all_signatures, instance_keys, machine_count, index + 1, count - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_signatures(
@@ -537,7 +552,7 @@ machine write_signatures(
 ) -> bool8 {
     let range: Range = row.signatures;
     let ok: bool8 = row.signatures_refusal.len == 0;
-    transition {
+    let outcome: bool8 = match {
         |wire|::write_bool(writer, out, ok) != |codec|::CODEC_OK -> false,
         !ok -> range.count == 0 && write_text(writer, out, pool, row.signatures_refusal),
         range.first > all_signatures.length || range.count > all_signatures.length - range.first -> false,
@@ -545,7 +560,8 @@ machine write_signatures(
             let ids: @[u64] = @all_signatures[range.first..range.first + range.count];
             resolved(ids, abis, 0) && |wire|::write_ids(writer, out, ids) == |codec|::CODEC_OK
         }
-    }
+    };
+    outcome
 
     machine resolved(
         ids: @[u64],
@@ -553,12 +569,14 @@ machine write_signatures(
         index: u64
     ) -> bool8
         requires index <= ids.length
-        terminates by ids.length - index {
-        transition {
+        terminates by ids.length - index
+    {
+        let outcome: bool8 = match {
             index == ids.length -> true,
             !has_signature(abis, ids[index], 0u64, abis.length) -> false,
             _ -> resolved(ids, abis, index + 1)
-        }
+        };
+        outcome
     }
 
     machine has_signature(
@@ -568,22 +586,23 @@ machine write_signatures(
         remaining_span: u64
     ) -> bool8
         requires low_index <= abis.length && remaining_span <= abis.length - low_index
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < abis.length - low_index {
+                match half_span < remaining_span && half_span < abis.length - low_index {
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let current: u64 = abis[mid].id;
-                        transition {
+                        match {
                             current == id -> true,
                             current < id -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
+                                match next_low <= abis.length && next_span <= abis.length - next_low && next_span < remaining_span {
                                     true -> has_signature(abis, id, next_low, next_span),
                                     false -> false
                                 }
@@ -593,6 +612,7 @@ machine write_signatures(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

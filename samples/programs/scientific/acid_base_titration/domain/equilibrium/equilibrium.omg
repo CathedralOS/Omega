@@ -121,8 +121,12 @@ machine logarithm(
     ) -> f64
         terminates by index -> |nat|::Nat::IncreasingTo(49) {
         transition index <= 47 {
-            true -> sum(term * square, square, index + 2, accumulated + 2.0 * term / |float_operations|::F64::from_u32(index)),
+            true -> sum_advance(term, square, index, accumulated),
             _ -> accumulated
         }
+
+        machine sum_advance(term: f64, square: f64, index: u32, accumulated: f64) -> f64
+        terminates by index -> |nat|::Nat::IncreasingTo(49)
+            requires index <= 47 { sum(term * square, square, index + 2, accumulated + 2.0 * term / |float_operations|::F64::from_u32(index)) }
     }
 }

@@ -29,14 +29,14 @@ public machine open(
     mutable tables: |columns|::Columns;
     output.layout = Layout { .. };
     let result: |prefix|::PrefixResult = |prefix|::open_header(input, @mutable arena[..], @mutable tables, names, work, @mutable page);
-    transition result in |prefix|::PrefixResult::Decoded {
+    let outcome: |prefix|::PrefixResult = match result in |prefix|::PrefixResult::Decoded {
         false -> result,
         true -> {
             let machines: u64 = tables.machines;
             let blocks: u64 = tables.blocks;
             let operations: u64 = tables.operations;
             let end: u64 = tables.end;
-            transition {
+            match {
                 tables.proofs >= machines || machines >= blocks || blocks > operations || operations > end || end > arena.length ->
                     |prefix|::PrefixResult::Truncated,
                 !|bytes|::write_bytes(@mutable output.bytes[..], 0, @arena[..machines]).ok -> |prefix|::PrefixResult::ResourceLimit,
@@ -47,7 +47,7 @@ public machine open(
                         @arena[operations..end],
                         @mutable output.bytes[machines..]
                     );
-                    transition length == 0 || length > CAPACITY - machines {
+                    match length == 0 || length > CAPACITY - machines {
                         true -> |prefix|::PrefixResult::Truncated,
                         false -> {
                             output.layout = Layout {
@@ -61,7 +61,8 @@ public machine open(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain(
@@ -69,13 +70,14 @@ public machine retain(
     input: @Storage
 ) -> bool8 {
     let length: u64 = input.layout.length;
-    transition length == 0 || length > CAPACITY || !|bytes|::write_bytes(@mutable output.bytes[..], 0, @input.bytes[..length]).ok {
+    let outcome: bool8 = match length == 0 || length > CAPACITY || !|bytes|::write_bytes(@mutable output.bytes[..], 0, @input.bytes[..length]).ok {
         true -> false,
         false -> {
             output.layout = input.layout;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine semantic<'module>(

@@ -68,8 +68,9 @@ machine lower_bound_requester(
     edges: @[DependencyEdgeRecord],
     target: u32
 ) -> u64
-    ensures result <= edges.length {
-    match edges.length == 0u64 {
+    ensures result <= edges.length
+{
+    let outcome: u64 = match edges.length == 0u64 {
         true -> 0u64,
         false ->
             match edges[0u64].requester_idx >= target {
@@ -86,7 +87,8 @@ machine lower_bound_requester(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine search(
         edges: @[DependencyEdgeRecord],
@@ -96,8 +98,9 @@ machine lower_bound_requester(
     ) -> u64
         requires lo <= edges.length && span <= edges.length - lo
         ensures result <= edges.length
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 let remaining: u64 = span - half;
@@ -113,7 +116,8 @@ machine lower_bound_requester(
                 }
             },
             _ -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -127,7 +131,7 @@ public machine build_bfs_paths_with_slices(
     parents: @mutable [ParentLink],
     queue: @mutable [u64]
 ) -> u8 {
-    match pkg_count == 0u64 || pkg_count > parents.length || pkg_count > queue.length || root_idx >= pkg_count || pkg_count > 18446744073709551615u64 / (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES) {
+    let outcome: u8 = match pkg_count == 0u64 || pkg_count > parents.length || pkg_count > queue.length || root_idx >= pkg_count || pkg_count > 18446744073709551615u64 / (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES) {
         true -> PATH_ERR_INVALID_SOURCE_PATH,
         _ -> {
             let slot_bytes: u64 = pkg_count * (PARENT_LINK_SLOT_BYTES + QUEUE_SLOT_BYTES);
@@ -146,7 +150,8 @@ public machine build_bfs_paths_with_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_parents_slice(
         parents: @mutable [ParentLink],
@@ -154,14 +159,15 @@ public machine build_bfs_paths_with_slices(
         index: u64
     )
         requires count <= parents.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 parents[index] = parent_link_none();
                 init_parents_slice(parents, count, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine bfs_loop_slice(
@@ -174,8 +180,9 @@ public machine build_bfs_paths_with_slices(
         qlen: u64
     ) -> u8
         requires pkg_count <= parents.length && pkg_count <= queue.length && position <= qlen && qlen <= pkg_count
-        terminates by pkg_count - position {
-        transition position < qlen {
+        terminates by pkg_count - position
+    {
+        let outcome: u8 = match position < qlen {
             true -> {
                 let req_idx: u64 = queue[position];
                 match req_idx < pkg_count && req_idx <= 4294967294u64 {
@@ -192,7 +199,8 @@ public machine build_bfs_paths_with_slices(
                 }
             },
             _ -> |lim|::CMP_OK
-        }
+        };
+        outcome
     }
 
     machine expand_edges_slice(
@@ -208,8 +216,9 @@ public machine build_bfs_paths_with_slices(
         requires pkg_count <= parents.length && pkg_count <= queue.length && ei <= edges.length && qlen <= pkg_count
         ensures result.new_qlen >= qlen
         ensures result.new_qlen <= pkg_count
-        terminates by edges.length - ei {
-        transition ei < edges.length {
+        terminates by edges.length - ei
+    {
+        let outcome: BfsExpandResult = match ei < edges.length {
             true -> {
                 let edge_entry: DependencyEdgeRecord = edges[ei];
                 match edge_entry.requester_idx != req_u32 {
@@ -236,7 +245,8 @@ public machine build_bfs_paths_with_slices(
                 }
             },
             _ -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen }
-        }
+        };
+        outcome
     }
 }
 
@@ -247,14 +257,15 @@ machine csr_init_parents_step(
     parents: @mutable [ParentLink]
 )
     requires pkg_count <= parents.length && cursor <= pkg_count
-    terminates by pkg_count - cursor {
-    transition cursor == pkg_count {
+    terminates by pkg_count - cursor
+{
+    match cursor == pkg_count {
         true -> {},
         false -> {
             parents[cursor] = parent_link_none();
             csr_init_parents_step(cursor + 1u64, pkg_count, parents)
         }
-    }
+    };
 }
 
 machine csr_bfs_expand_edges_step(
@@ -271,8 +282,9 @@ machine csr_bfs_expand_edges_step(
     requires edges.length < 4294967295u64
     requires edge_pos <= edges.length && qlen <= pkg_count
     ensures result.new_qlen <= pkg_count
-    terminates by edges.length - edge_pos {
-    transition edge_pos == edges.length {
+    terminates by edges.length - edge_pos
+{
+    let outcome: BfsExpandResult = match edge_pos == edges.length {
         true -> BfsExpandResult { status: |lim|::CMP_OK, new_qlen: qlen },
         false -> {
             let edge_entry: DependencyEdgeRecord = edges[edge_pos];
@@ -299,7 +311,8 @@ machine csr_bfs_expand_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_bfs_loop_step(
@@ -314,8 +327,9 @@ machine csr_bfs_loop_step(
     requires pkg_count <= parents.length && pkg_count <= queue.length && pkg_count < 4294967295u64
     requires edges.length < 4294967295u64
     requires head <= qlen && qlen <= pkg_count
-    terminates by pkg_count - head {
-    transition head == qlen {
+    terminates by pkg_count - head
+{
+    let outcome: u8 = match head == qlen {
         true -> |lim|::CMP_OK,
         false -> {
             let req_idx: u32 = queue[head];
@@ -326,7 +340,8 @@ machine csr_bfs_loop_step(
                 true -> csr_bfs_loop_step(pkg_count, root_idx, edges, parents, queue, head + 1u64, expanded.new_qlen)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_bfs_paths_csr(
@@ -337,7 +352,7 @@ public machine build_bfs_paths_csr(
     parents: @mutable [ParentLink],
     queue: @mutable [u32]
 ) -> u8 {
-    match pkg_count > 0u64 && pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_idx < pkg_count && pkg_count <= parents.length
+    let outcome: u8 = match pkg_count > 0u64 && pkg_count < 4294967295u64 && edges.length < 4294967295u64 && root_idx < pkg_count && pkg_count <= parents.length
             && (edges.length == 0u64 || pkg_count <= queue.length) {
         false -> PATH_ERR_INVALID_SOURCE_PATH,
         true -> {
@@ -361,7 +376,8 @@ public machine build_bfs_paths_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_measure_steps(
@@ -375,8 +391,9 @@ machine csr_measure_steps(
     budget: @mutable |lim|::Budget
 ) -> MeasurePathResult
     requires pkg_count <= parents.length && current < pkg_count && count <= pkg_count && pkg_count < 4294967295u64
-    terminates by pkg_count - count {
-    transition current == root_idx {
+    terminates by pkg_count - count
+{
+    let outcome: MeasurePathResult = match current == root_idx {
         true -> MeasurePathResult { status: |lim|::CMP_OK, steps: count },
         false -> {
             match count < pkg_count {
@@ -409,7 +426,8 @@ machine csr_measure_steps(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_fill_reverse_steps(
@@ -425,8 +443,9 @@ machine csr_fill_reverse_steps(
 ) -> u8
     requires pkg_count <= parents.length && pkg_count <= pkg_digests.length && current < pkg_count
     requires written <= step_limit && step_limit <= destination.length
-    terminates by step_limit - written {
-    transition current == root_idx {
+    terminates by step_limit - written
+{
+    let outcome: u8 = match current == root_idx {
         true -> |lim|::CMP_OK,
         false -> {
             let link: ParentLink = parents[current];
@@ -453,7 +472,8 @@ machine csr_fill_reverse_steps(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_reverse_steps_loop(
@@ -462,8 +482,9 @@ machine csr_reverse_steps_loop(
     hi: u64
 )
     requires lo <= hi && hi <= destination.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    match lo < hi {
         false -> {},
         true -> {
             let last: u64 = hi - 1u64;
@@ -477,7 +498,7 @@ machine csr_reverse_steps_loop(
                 }
             }
         }
-    }
+    };
 }
 
 public machine reconstruct_path_csr(
@@ -491,8 +512,8 @@ public machine reconstruct_path_csr(
     budget: @mutable |lim|::Budget,
     destination: @mutable [DependencyPathStep]
 ) -> ReconstructPathResult {
-    match pkg_count > 0u64 && pkg_count < 4294967295u64 && pkg_count <= parents.length && pkg_count <= pkg_digests.length && root_idx < pkg_count
-            && target_idx < pkg_count {
+    let outcome: ReconstructPathResult = match pkg_count > 0u64 && pkg_count < 4294967295u64 && pkg_count <= parents.length && pkg_count <= pkg_digests.length
+            && root_idx < pkg_count && target_idx < pkg_count {
         false -> ReconstructPathResult { status: PATH_ERR_INVALID_SOURCE_PATH, step_count: 0u64 },
         true ->
             match target_idx == root_idx {
@@ -534,5 +555,6 @@ public machine reconstruct_path_csr(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

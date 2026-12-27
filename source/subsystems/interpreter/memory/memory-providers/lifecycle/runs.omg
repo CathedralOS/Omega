@@ -215,15 +215,16 @@ machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    transition (right == 0u64) {
+    let outcome: CheckedU64 = match (right == 0u64) {
         true -> CheckedU64 { ok: true, value: 0u64 },
         false -> {
-            transition (left > U64_MAX_RUN / right) {
+            match (left > U64_MAX_RUN / right) {
                 true -> CheckedU64 { ok: false, value: 0u64 },
                 false -> CheckedU64 { ok: true, value: left *% right }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A split or merge can reuse the rows it will release. Select all destinations
@@ -234,16 +235,18 @@ machine releases_slot(
     slot: u64
 ) -> bool8
     requires index <= released.length
-    terminates by released.length - index {
-    transition index == released.length {
+    terminates by released.length - index
+{
+    let outcome: bool8 = match index == released.length {
         true -> false,
         false -> {
-            transition released[index] == slot {
+            match released[index] == slot {
                 true -> true,
                 false -> releases_slot(released, index + 1u64, slot)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_free_run_slot(
@@ -252,16 +255,18 @@ machine find_free_run_slot(
     slot_index: u64
 ) -> FreeSlotLookup
     requires slot_index <= residents.length
-    terminates by residents.length - slot_index {
-    transition slot_index == residents.length {
+    terminates by residents.length - slot_index
+{
+    let outcome: FreeSlotLookup = match slot_index == residents.length {
         true -> FreeSlotLookup { found: false, slot_index: 0u64 },
         false -> {
-            transition residents[slot_index].kind == RUN_RESIDENT_EMPTY || releases_slot(released, 0u64, slot_index) {
+            match residents[slot_index].kind == RUN_RESIDENT_EMPTY || releases_slot(released, 0u64, slot_index) {
                 true -> FreeSlotLookup { found: true, slot_index: slot_index },
                 false -> find_free_run_slot(residents, released, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_binding_is_live(
@@ -272,20 +277,20 @@ machine run_binding_is_live(
     let allocation_slot: u64 = binding.allocation_slot;
     let window_offset: u64 = binding.offset;
     let window_length: u64 = binding.length;
-    transition (allocation_slot >= allocations.length || window_offset > U64_MAX_RUN - window_length) {
+    let outcome: bool8 = match (allocation_slot >= allocations.length || window_offset > U64_MAX_RUN - window_length) {
         true -> false,
         false -> {
             let allocation: |storage|::AllocationSlotMeta = allocations[allocation_slot];
             let extent_base: u64 = allocation.extent_base;
             let extent_length: u64 = allocation.extent_length;
-            transition (!allocation.live || window_offset + window_length > extent_length || extent_base > U64_MAX_RUN - window_offset) {
+            match (!allocation.live || window_offset + window_length > extent_length || extent_base > U64_MAX_RUN - window_offset) {
                 true -> false,
                 false -> {
-                    transition (!binding.has_resident) {
+                    match (!binding.has_resident) {
                         true -> true,
                         false -> {
                             let resident_slot: u64 = binding.resident_slot;
-                            transition (resident_slot >= residents.length) {
+                            match (resident_slot >= residents.length) {
                                 true -> false,
                                 false -> {
                                     let resident: ResidentRunSlot = residents[resident_slot];
@@ -298,24 +303,25 @@ machine run_binding_is_live(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine require_complete_run_resident(
     residents: @[ResidentRunSlot],
     binding: |storage|::ProviderStorageBinding
 ) -> u8 {
-    transition (!binding.has_resident) {
+    let outcome: u8 = match (!binding.has_resident) {
         true -> RUN_OK,
         false -> {
-            transition (binding.resident_slot < residents.length) {
+            match (binding.resident_slot < residents.length) {
                 false -> RUN_ERR_MALFORMED,
                 true -> {
                     let slot: ResidentRunSlot = residents[binding.resident_slot];
-                    transition (slot.kind == RUN_RESIDENT_EMPTY) {
+                    match (slot.kind == RUN_RESIDENT_EMPTY) {
                         true -> RUN_ERR_MALFORMED,
                         false -> {
-                            transition (slot.kind == RUN_RESIDENT_LIVE && slot.has_vacancies) {
+                            match (slot.kind == RUN_RESIDENT_LIVE && slot.has_vacancies) {
                                 true -> RUN_ERR_CONTENT_MISMATCH,
                                 false -> RUN_OK
                             }
@@ -324,7 +330,8 @@ machine require_complete_run_resident(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine domains_included(
@@ -333,16 +340,18 @@ machine domains_included(
     index: u64
 ) -> bool8
     requires index <= subset.length
-    terminates by subset.length - index {
-    transition index == subset.length {
+    terminates by subset.length - index
+{
+    let outcome: bool8 = match index == subset.length {
         true -> true,
         false -> {
-            transition |life|::domain_slice_contains(superset, superset.length, subset[index]) {
+            match |life|::domain_slice_contains(superset, superset.length, subset[index]) {
                 false -> false,
                 true -> domains_included(subset, superset, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_all_zero(
@@ -356,16 +365,18 @@ machine bytes_all_zero(
     requires start_offset <= byte_limit
     requires length <= byte_limit - start_offset
     requires byte_index <= length
-    terminates by length - byte_index {
-    transition (byte_index == length) {
+    terminates by length - byte_index
+{
+    let outcome: bool8 = match (byte_index == length) {
         true -> true,
         false -> {
-            transition (backing_bytes[start_offset + byte_index] != 0u8) {
+            match (backing_bytes[start_offset + byte_index] != 0u8) {
                 true -> false,
                 false -> bytes_all_zero(backing_bytes, byte_limit, start_offset, length, byte_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `empty_run.rs::release_empty_run` over unbounded domain slices.
@@ -374,18 +385,18 @@ public machine release_empty_run_plan(
     backing_domains: @[u64],
     result_domains: @[u64]
 ) -> u8 {
-    transition (request.has_live_loan || !request.requirements_satisfied) {
+    let outcome: u8 = match (request.has_live_loan || !request.requirements_satisfied) {
         true -> RUN_ERR_CLAIM_TRANSFER,
         false -> {
-            transition (request.descriptor.count != 0u64 || request.descriptor.length != 0u64) {
+            match (request.descriptor.count != 0u64 || request.descriptor.length != 0u64) {
                 true -> RUN_ERR_CONTENT_MISMATCH,
                 false -> {
-                    transition (request.descriptor.has_binding && request.descriptor.binding.has_resident) {
+                    match (request.descriptor.has_binding && request.descriptor.binding.has_resident) {
                         true -> RUN_ERR_CONTENT_MISMATCH,
                         false -> {
                             let claims_ok: bool8 = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count
                                 && request.result_has_single_root_claim && domains_included(backing_domains, result_domains, 0u64);
-                            transition (!claims_ok) {
+                            match (!claims_ok) {
                                 true -> RUN_ERR_CLAIM_TRANSFER,
                                 false -> RUN_OK
                             }
@@ -394,7 +405,8 @@ public machine release_empty_run_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_split(
@@ -459,7 +471,7 @@ machine split_interior_resident_slot(
     left_base: u64,
     right_base: u64
 ) -> SplitRunResult {
-    match binding.resident_slot >= residents.length {
+    let outcome: SplitRunResult = match binding.resident_slot >= residents.length {
         true -> fail_split(RUN_ERR_MALFORMED),
         false -> {
             let old_slot: ResidentRunSlot = residents[binding.resident_slot];
@@ -519,7 +531,8 @@ machine split_interior_resident_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine split_run_with_geometry(
@@ -533,7 +546,7 @@ machine split_run_with_geometry(
 ) -> SplitRunResult {
     let descriptor: RunDescriptor = request.descriptor;
     let cut: u64 = request.cut;
-    match {
+    let outcome: SplitRunResult = match {
         cut > descriptor.count -> fail_split(RUN_ERR_CONTENT_MISMATCH),
         !descriptor.has_binding ->
             SplitRunResult {
@@ -587,7 +600,8 @@ machine split_run_with_geometry(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `empty_run.rs::split_run` over unbounded allocation and resident slices.
@@ -598,7 +612,7 @@ public machine split_run_plan(
 ) -> SplitRunResult {
     let claims_ok: bool8 = request.claim_count > 0u64 && request.claims_match_storage_field && request.receipt_count == request.claim_count;
     let descriptor: RunDescriptor = request.descriptor;
-    match {
+    let outcome: SplitRunResult = match {
         request.has_live_loan || !request.requirements_satisfied || !claims_ok -> fail_split(RUN_ERR_CLAIM_TRANSFER),
         request.cut > descriptor.count -> fail_split(RUN_ERR_CONTENT_MISMATCH),
         descriptor.count == 0u64 && descriptor.length != 0u64 -> fail_split(RUN_ERR_CONTENT_MISMATCH),
@@ -625,7 +639,8 @@ public machine split_run_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_merge(
@@ -657,7 +672,7 @@ machine merge_resident_slots(
     right_count: u64,
     total_count: u64
 ) -> MergeRunResult {
-    match left_binding.resident_slot >= residents.length || right_binding.resident_slot >= residents.length || left_binding.resident_slot == right_binding.resident_slot {
+    let outcome: MergeRunResult = match left_binding.resident_slot >= residents.length || right_binding.resident_slot >= residents.length || left_binding.resident_slot == right_binding.resident_slot {
         true -> fail_merge(RUN_ERR_MALFORMED),
         false -> {
             let left_slot: ResidentRunSlot = residents[left_binding.resident_slot];
@@ -696,7 +711,8 @@ machine merge_resident_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_both_bindings(
@@ -714,7 +730,7 @@ machine merge_both_bindings(
         && left_binding.length == left.length && right_binding.length == right.length;
     let left_complete: u8 = require_complete_run_resident(@residents[..], left_binding);
     let right_complete: u8 = require_complete_run_resident(@residents[..], right_binding);
-    match {
+    let outcome: MergeRunResult = match {
         !live_ok -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
         left_complete != RUN_OK -> fail_merge(left_complete),
         right_complete != RUN_OK -> fail_merge(right_complete),
@@ -757,7 +773,8 @@ machine merge_both_bindings(
                 _ -> merge_ok(merged_base, total_length, total_count, true, merged_window)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_single_bound_run(
@@ -771,7 +788,7 @@ machine merge_single_bound_run(
 ) -> MergeRunResult {
     let live_ok: bool8 = run_binding_is_live(allocations, residents, bound.binding) && bound.binding.length == bound.length;
     let complete_status: u8 = require_complete_run_resident(residents, bound.binding);
-    match {
+    transition {
         unbound.count != 0u64 || unbound.length != 0u64 || !live_ok -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
         complete_status != RUN_OK -> fail_merge(complete_status),
         _ -> merge_ok(merged_base, total_length, total_count, true, bound.binding)
@@ -786,7 +803,7 @@ public machine merge_run_plan(
 ) -> MergeRunResult {
     let left: RunDescriptor = request.left;
     let right: RunDescriptor = request.right;
-    match {
+    let outcome: MergeRunResult = match {
         request.left_has_live_loan || request.right_has_live_loan || !request.requirements_satisfied -> fail_merge(RUN_ERR_CLAIM_TRANSFER),
         left.count > U64_MAX_RUN - right.count || left.length > U64_MAX_RUN - right.length -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
         left.length != 0u64 && right.length != 0u64 && left.base > U64_MAX_RUN - left.length -> fail_merge(RUN_ERR_CONTENT_MISMATCH),
@@ -808,7 +825,8 @@ public machine merge_run_plan(
                 _ -> merge_ok(merged_base, total_length, total_count, false, empty_binding())
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_run_view(
@@ -834,7 +852,7 @@ public machine validate_run_slice_plan(
     };
     let descriptor: RunDescriptor = request.descriptor;
     let expected_mul: CheckedU64 = checked_mul_u64(descriptor.count, request.element_size);
-    match {
+    let outcome: RunSliceResult = match {
         !access_matches -> fail_run_view(RUN_ERR_MALFORMED),
         !request.element_layout_representable -> fail_run_view(RUN_ERR_CONTENT_MISMATCH),
         !expected_mul.ok -> fail_run_view(RUN_ERR_MALFORMED),
@@ -858,7 +876,8 @@ public machine validate_run_slice_plan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_zeroed_init(
@@ -890,7 +909,7 @@ public machine initialize_zeroed_run_plan(
         true -> 1u64,
         false -> 0u64
     };
-    match {
+    let outcome: ZeroedRunInitResult = match {
         request.has_live_loan || !request.requirements_satisfied || request.receipt_count != request.claim_count ->
             fail_zeroed_init(RUN_ERR_CLAIM_TRANSFER, backing_header),
         (alignment & (alignment - 1u64)) != 0u64 -> fail_zeroed_init(RUN_ERR_MALFORMED, backing_header),
@@ -947,7 +966,8 @@ public machine initialize_zeroed_run_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_byte_init(
@@ -964,7 +984,7 @@ public machine initialize_byte_run_plan(
     backing_bytes: @[u8],
     request: ByteRunInitRequest
 ) -> ByteRunInitResult {
-    match {
+    let outcome: ByteRunInitResult = match {
         request.has_live_loan || !request.requirements_satisfied || request.receipt_count != request.claim_count -> fail_byte_init(RUN_ERR_CLAIM_TRANSFER),
         !request.has_binding && request.length > 0u64 -> fail_byte_init(RUN_ERR_CONTENT_MISMATCH),
         !request.has_binding ->
@@ -988,7 +1008,8 @@ public machine initialize_byte_run_plan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_retire_byte_run(
@@ -1011,7 +1032,7 @@ public machine retire_byte_run_plan(
         result_domains,
         0u64
     );
-    match {
+    let outcome: RetireByteRunResult = match {
         request.retire_op > RETIRE_PLAIN_RUN -> fail_retire_byte_run(RUN_ERR_MALFORMED),
         request.has_live_loan || !request.requirements_satisfied -> fail_retire_byte_run(RUN_ERR_CLAIM_TRANSFER),
         request.retire_op == RETIRE_BYTE_RUN && descriptor.count != descriptor.length -> fail_retire_byte_run(RUN_ERR_CONTENT_MISMATCH),
@@ -1039,7 +1060,8 @@ public machine retire_byte_run_plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_relocate(
@@ -1067,7 +1089,7 @@ machine complete_relocation_transfer(
 ) -> RelocateRunResult {
     let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
     let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
-    match {
+    let outcome: RelocateRunResult = match {
         source_binding.length != destination_binding.length -> fail_relocate(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
         source_binding.has_resident && source_binding.resident_slot >= residents.length ->
             fail_relocate(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
@@ -1131,7 +1153,8 @@ machine complete_relocation_transfer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_relocation_overlap_and_claims(
@@ -1144,7 +1167,7 @@ machine check_relocation_overlap_and_claims(
 ) -> RelocateRunResult {
     let source_binding: |storage|::ProviderStorageBinding = request.source_binding;
     let destination_binding: |storage|::ProviderStorageBinding = request.destination_binding;
-    match {
+    transition {
         source_binding.offset > U64_MAX_RUN - source_binding.length -> fail_relocate(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
         destination_binding.offset > U64_MAX_RUN - destination_binding.length -> fail_relocate(RUN_ERR_MALFORMED, 0u8, request, destination_backing_header),
         source_binding.allocation_slot == destination_binding.allocation_slot && source_binding.offset < destination_binding.offset + destination_binding.length && destination_binding.offset < source_binding.offset + source_binding.length ->
@@ -1179,7 +1202,7 @@ public machine relocate_access_run_plan(
         @residents[..],
         destination_binding
     );
-    match {
+    let outcome: RelocateRunResult = match {
         !|life|::domain_slice_contains(owner_domains, owner_domains.length, request.live_domain) ->
             fail_relocate(RUN_ERR_CLAIM_TRANSFER, 0u8, request, destination_backing_header),
         !count_matches_custody || destination_binding.has_resident || !both_live ->
@@ -1211,5 +1234,6 @@ public machine relocate_access_run_plan(
                     )
             }
         }
-    }
+    };
+    outcome
 }

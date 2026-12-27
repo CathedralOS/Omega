@@ -43,14 +43,16 @@ machine clear_bools(
 ) -> u64
     requires count <= buffer.length
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> count,
         false -> {
             buffer[index] = false;
             clear_bools(count, index + 1u64, buffer)
         }
-    }
+    };
+    outcome
 }
 
 data WorklistPushResult [copy] {
@@ -72,8 +74,9 @@ machine push_unvisited_succs(
     requires block_count <= reachable.length
     requires s_len <= stack.length
     ensures result.len <= stack.length
-    terminates by s_end - s_idx {
-    transition s_idx == s_end {
+    terminates by s_end - s_idx
+{
+    let outcome: WorklistPushResult = match s_idx == s_end {
         true -> WorklistPushResult { ok: true, len: s_len },
         false -> {
             let nxt: u64 = succs[s_idx] as u64;
@@ -95,7 +98,8 @@ machine push_unvisited_succs(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dfs_normal_return(
@@ -111,8 +115,9 @@ machine dfs_normal_return(
     blocks.length
     requires block_count <= reachable.length
     requires s_len <= stack.length
-    terminates by budget {
-    transition s_len == 0u64 {
+    terminates by budget
+{
+    let outcome: bool8 = match s_len == 0u64 {
         true -> false,
         false ->
             match budget == 0u64 {
@@ -145,7 +150,8 @@ machine dfs_normal_return(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operational::has_reachable_normal_return`.
@@ -162,8 +168,9 @@ public machine has_reachable_normal_return(
     requires block_count <=
     blocks.length
     requires block_count <= reachable.length
-    requires stack.length > 0u64 {
-    match entry_idx < block_count && entry_idx < reachable.length && entry_idx <= 4294967295u64 {
+    requires stack.length > 0u64
+{
+    let outcome: bool8 = match entry_idx < block_count && entry_idx < reachable.length && entry_idx <= 4294967295u64 {
         false -> true,
         true ->
             match blocks[entry_idx].is_return {
@@ -179,7 +186,8 @@ public machine has_reachable_normal_return(
                     dfs_normal_return(budget, 1u64, block_count, blocks, succs, reachable, stack)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine any_block_has_must_effect(
@@ -190,8 +198,9 @@ machine any_block_has_must_effect(
     requires block_index <= block_count
     requires block_count <=
     blocks.length
-    terminates by block_count - block_index {
-    transition block_index == block_count {
+    terminates by block_count - block_index
+{
+    let outcome: bool8 = match block_index == block_count {
         true -> false,
         false -> {
             let block: OpEffectBlock = blocks[block_index];
@@ -200,7 +209,8 @@ machine any_block_has_must_effect(
                 false -> any_block_has_must_effect(block_index + 1u64, block_count, blocks)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_must_arrays(
@@ -214,8 +224,9 @@ machine init_must_arrays(
     requires count <= in_must.length
     requires count <= in_worklist.length
     requires block_index <= count
-    terminates by count - block_index {
-    transition block_index == count {
+    terminates by count - block_index
+{
+    let outcome: u64 = match block_index == count {
         true -> count,
         false -> {
             reachable[block_index] = false;
@@ -223,7 +234,8 @@ machine init_must_arrays(
             in_worklist[block_index] = false;
             init_must_arrays(count, block_index + 1u64, reachable, in_must, in_worklist)
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_must_succs_worklist(
@@ -245,8 +257,9 @@ machine propagate_must_succs_worklist(
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by successor_end - successor_index {
-    transition successor_index == successor_end {
+    terminates by successor_end - successor_index
+{
+    let outcome: WorklistPushResult = match successor_index == successor_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
             let target_block: u64 = succs[successor_index] as u64;
@@ -308,7 +321,8 @@ machine propagate_must_succs_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine must_worklist_loop(
@@ -328,8 +342,9 @@ machine must_worklist_loop(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget {
-    transition worklist_length == 0u64 {
+    terminates by budget
+{
+    let outcome: bool8 = match worklist_length == 0u64 {
         true -> true,
         false ->
             match budget == 0u64 {
@@ -386,7 +401,8 @@ machine must_worklist_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data ReturnMustAcc [copy] {
@@ -407,8 +423,9 @@ machine intersect_returns_step(
     requires block_count <= reachable.length
     requires block_count <= in_must.length
     requires index <= block_count
-    terminates by block_count - index {
-    transition index == block_count {
+    terminates by block_count - index
+{
+    let outcome: ReturnMustAcc = match index == block_count {
         true -> accumulator,
         false ->
             match reachable[index] && blocks[index].is_return {
@@ -425,7 +442,8 @@ machine intersect_returns_step(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operational::compute_machine_must`: returns 2-bit mask
@@ -448,9 +466,10 @@ public machine compute_machine_must(
     requires block_count <= in_must.length
     requires block_count <= in_worklist.length
     requires block_count <= worklist.length
-    requires block_count <= 786432u64 {
-    match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length && entry_idx < in_worklist.length && worklist.length > 0u64
-            && entry_idx <= 4294967295u64 {
+    requires block_count <= 786432u64
+{
+    let selected_outcome: u8 = match entry_idx < block_count && entry_idx < reachable.length && entry_idx < in_must.length && entry_idx < in_worklist.length
+            && worklist.length > 0u64 && entry_idx <= 4294967295u64 {
         false -> 0u8,
         true ->
             match any_block_has_must_effect(0u64, block_count, blocks) {
@@ -482,7 +501,8 @@ public machine compute_machine_must(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine init_inferred_operational_worklist(
@@ -500,8 +520,9 @@ machine init_inferred_operational_worklist(
     requires machine_position <= machine_count
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by machine_count - machine_position {
-    transition machine_position == machine_count {
+    terminates by machine_count - machine_position
+{
+    let outcome: WorklistPushResult = match machine_position == machine_count {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
             let spec: OpMachineContractSpec = specs[machine_position];
@@ -533,7 +554,8 @@ machine init_inferred_operational_worklist(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine propagate_inferred_callers_step(
@@ -555,8 +577,9 @@ machine propagate_inferred_callers_step(
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
     ensures result.len <= worklist.length
-    terminates by caller_edge_end - caller_edge_index {
-    transition caller_edge_index == caller_edge_end {
+    terminates by caller_edge_end - caller_edge_index
+{
+    let outcome: WorklistPushResult = match caller_edge_index == caller_edge_end {
         true -> WorklistPushResult { ok: true, len: worklist_length },
         false -> {
             let caller_position: u64 = reverse_callers[caller_edge_index] as u64;
@@ -623,7 +646,8 @@ machine propagate_inferred_callers_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inferred_operational_worklist_loop(
@@ -641,8 +665,9 @@ machine inferred_operational_worklist_loop(
     requires machine_count <= inferred_masks.length
     requires machine_count <= in_worklist.length
     requires worklist_length <= worklist.length
-    terminates by budget {
-    transition worklist_length == 0u64 || budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match worklist_length == 0u64 || budget == 0u64 {
         true -> worklist_length,
         false -> {
             let remaining_length: u64 = worklist_length - 1u64;
@@ -689,7 +714,8 @@ machine inferred_operational_worklist_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operational::propagate_inferred_operational_worklist`: computes the
@@ -709,9 +735,10 @@ public machine propagate_inferred_operational_worklist(
     requires machine_count <= inferred_masks.length
     requires machine_count <= in_worklist.length
     requires machine_count <= worklist.length
-    requires machine_count <= 4096u64 {
+    requires machine_count <= 4096u64
+{
     let seeded: WorklistPushResult = init_inferred_operational_worklist(0u64, machine_count, specs, inferred_masks, in_worklist, worklist, 0u64);
-    match seeded.ok {
+    let outcome: u64 = match seeded.ok {
         false -> 1u64,
         true -> {
             let budget: u64 = (machine_count * 2u64) + 1u64;
@@ -727,7 +754,8 @@ public machine propagate_inferred_operational_worklist(
                 worklist
             )
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_u64(
@@ -740,8 +768,9 @@ machine bsearch_u64(
     requires count <= array.length
     requires lo <= hi
     requires hi <= count
-    terminates by hi - lo {
-    transition lo >= hi {
+    terminates by hi - lo
+{
+    let outcome: bool8 = match lo >= hi {
         true -> false,
         false -> {
             let span: u64 = hi - lo;
@@ -761,7 +790,8 @@ machine bsearch_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_service_decl(
@@ -772,7 +802,8 @@ machine find_service_decl(
 ) -> u64
     requires decl_count <= decls.length
     requires index <= decl_count
-    ensures result <= decl_count {
+    ensures result <= decl_count
+{
     transition {
         target > 0u64 && target <= decl_count && target -1u64 >= index && decls[target -1u64].service_id == target -> target -1u64,
         target < decl_count && target >= index && decls[target].service_id == target -> target,
@@ -788,15 +819,17 @@ machine find_service_decl(
         requires decl_count <= decls.length
         requires cursor <= decl_count
         ensures result <= decl_count
-        terminates by decl_count - cursor {
-        transition cursor == decl_count {
+        terminates by decl_count - cursor
+    {
+        let outcome: u64 = match cursor == decl_count {
             true -> decl_count,
             false ->
                 match decls[cursor].service_id == target {
                     true -> cursor,
                     false -> scan(decls, decl_count, target, cursor + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -810,15 +843,17 @@ machine check_parents_present(
     requires p_end <= parent_ids.length
     requires p_idx <= p_end
     requires row_len <= row.length
-    terminates by p_end - p_idx {
-    transition p_idx == p_end {
+    terminates by p_end - p_idx
+{
+    let outcome: bool8 = match p_idx == p_end {
         true -> true,
         false ->
             match bsearch_u64(row, row_len, parent_ids[p_idx], 0u64, row_len) {
                 false -> false,
                 true -> check_parents_present(p_idx + 1u64, p_end, parent_ids, row, row_len)
             }
-    }
+    };
+    outcome
 }
 
 machine check_row_strictly_increasing(
@@ -829,15 +864,17 @@ machine check_row_strictly_increasing(
     requires row_len <= row.length
     requires row_len < 18446744073709551615u64
     requires index <= row_len
-    terminates by row_len - index {
-    transition index + 1u64 >= row_len {
+    terminates by row_len - index
+{
+    let outcome: bool8 = match index + 1u64 >= row_len {
         true -> true,
         false ->
             match row[index] >= row[index + 1u64] {
                 true -> false,
                 false -> check_row_strictly_increasing(index + 1u64, row_len, row)
             }
-    }
+    };
+    outcome
 }
 
 machine check_row_services_step(
@@ -852,8 +889,9 @@ machine check_row_services_step(
     requires row_len <= row.length
     requires decl_count <= decls.length
     requires index <= row_len
-    terminates by row_len - index {
-    transition index == row_len {
+    terminates by row_len - index
+{
+    let outcome: u8 = match index == row_len {
         true -> 0u8,
         false -> {
             let sid: u64 = row[index];
@@ -878,7 +916,8 @@ machine check_row_services_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ceilings::service_row` / `ceilings::well_formed_reach`.
@@ -892,9 +931,11 @@ public machine validate_service_row(
 ) -> u8
     requires row_len <= row.length
     requires decl_count <= decls.length
-    requires row_len < 18446744073709551615u64 {
-    match check_row_strictly_increasing(0u64, row_len, row) {
+    requires row_len < 18446744073709551615u64
+{
+    let outcome: u8 = match check_row_strictly_increasing(0u64, row_len, row) {
         false -> 1u8,
         true -> check_row_services_step(0u64, row_len, row, decls, decl_count, parent_ids, check_parents)
-    }
+    };
+    outcome
 }

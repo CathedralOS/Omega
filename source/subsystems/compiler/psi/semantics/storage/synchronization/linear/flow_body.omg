@@ -39,7 +39,7 @@ public machine build_core_op_summary(
         true -> |fs|::root_path(0u64),
         false -> |fs|::unknown_path()
     };
-    match $out_site_used < out_sites.length {
+    let outcome: |fs|::FlowSummaryMeta = match $out_site_used < out_sites.length {
         false -> {
             $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
             |fs|::FlowSummaryMeta {
@@ -79,7 +79,8 @@ public machine build_core_op_summary(
                 returned_task_pool: |fs|::unknown_path()
             }
         }
-    }
+    };
+    outcome
 
     machine params_tail_carry_token(
         mach: |fs|::FlowMachineRow,
@@ -87,7 +88,7 @@ public machine build_core_op_summary(
         type_rows: @[|fc|::FlowTypeRow],
         carries_table: @[bool8]
     ) -> bool8 {
-        match mach.param_len > 1u64 && mach.param_start < places.length && mach.param_len <= places.length - mach.param_start {
+        let outcome: bool8 = match mach.param_len > 1u64 && mach.param_start < places.length && mach.param_len <= places.length - mach.param_start {
             false -> false,
             true -> {
                 let tail_start: u64 = mach.param_start + 1u64;
@@ -97,7 +98,8 @@ public machine build_core_op_summary(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_tail(
@@ -108,15 +110,17 @@ public machine build_core_op_summary(
         limit: u64
     ) -> bool8
         requires cursor <= limit && limit <= places.length
-        terminates by limit - cursor {
-        transition cursor >= limit {
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor >= limit {
             true -> false,
             false ->
                 match |fc|::carries_token_lookup(type_rows, carries_table, places[cursor].type_id) {
                     true -> true,
                     false -> scan_tail(places, type_rows, carries_table, cursor + 1u64, limit)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -126,7 +130,7 @@ public machine resolve_place_origin(
     machine_offset: u64,
     place_id: u64
 ) -> |tw|::PlacePath {
-    match origin_len <= origins.length {
+    let outcome: |tw|::PlacePath = match origin_len <= origins.length {
         false -> |fs|::unknown_path(),
         true -> {
             let idx: u64 = |fs|::find_origin_index(origins, 0u64, origin_len, place_id, 0u64);
@@ -139,7 +143,8 @@ public machine resolve_place_origin(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine project_arg_origin(
@@ -153,7 +158,7 @@ public machine project_arg_origin(
     arg: |fs|::FlowStructuralArg,
     status: @mutable u8
 ) -> |tw|::PlacePath {
-    match origin_len <= origins.length && field_len <= fields.length {
+    let outcome: |tw|::PlacePath = match origin_len <= origins.length && field_len <= fields.length {
         false -> {
             $status = |fs|::FLOW_STATUS_CAPACITY_EXHAUSTED;
             |fs|::unknown_path()
@@ -183,7 +188,8 @@ public machine project_arg_origin(
             };
             |fs|::resolve_field_binding(fields, field_len, proj_pool, proj_used, projected, field_len, 18446744073709551615u64, status)
         }
-    }
+    };
+    outcome
 }
 
 public machine lookup_task_pool(
@@ -192,7 +198,7 @@ public machine lookup_task_pool(
     task_path: |tw|::PlacePath,
     projections: @[|tw|::Projection]
 ) -> |tw|::PlacePath {
-    match pool_len <= task_pools.length {
+    let outcome: |tw|::PlacePath = match pool_len <= task_pools.length {
         false -> |fs|::unknown_path(),
         true -> {
             let idx: u64 = |fs|::find_task_pool_index(task_pools, 0u64, pool_len, task_path, projections, 0u64);
@@ -201,7 +207,8 @@ public machine lookup_task_pool(
                 false -> |fs|::unknown_path()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_capacity_target(
@@ -212,7 +219,7 @@ machine resolve_capacity_target(
     mapped: |tw|::PlacePath,
     projections: @[|tw|::Projection]
 ) -> |tw|::PlacePath {
-    match pool_len <= task_pools.length {
+    let outcome: |tw|::PlacePath = match pool_len <= task_pools.length {
         false -> |fs|::unknown_path(),
         true -> {
             let idx: u64 = |fs|::find_task_pool_index(task_pools, 0u64, pool_len, mapped, projections, 0u64);
@@ -223,7 +230,8 @@ machine resolve_capacity_target(
                 _ -> mapped
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_snapshot_site(
@@ -286,8 +294,9 @@ machine copy_summary_sites_mapped(
     offset: u64
 )
     requires offset <= site_count
-    terminates by site_count - offset {
-    transition offset >= site_count || $status != |fs|::FLOW_STATUS_OK {
+    terminates by site_count - offset
+{
+    match offset >= site_count || $status != |fs|::FLOW_STATUS_OK {
         true -> {},
         false ->
             match callee_summary.site_start <= out_sites.length && offset < out_sites.length - callee_summary.site_start {
@@ -433,7 +442,7 @@ machine copy_summary_sites_mapped(
                     )
                 }
             }
-    }
+    };
 
     machine map_live_tokens(
         out_live: @[|fs|::FlowLiveToken],
@@ -450,8 +459,9 @@ machine copy_summary_sites_mapped(
         idx: u64
     )
         requires idx <= src_len
-        terminates by src_len - idx {
-        transition idx >= src_len || $status != |fs|::FLOW_STATUS_OK {
+        terminates by src_len - idx
+    {
+        match idx >= src_len || $status != |fs|::FLOW_STATUS_OK {
             true -> {},
             false ->
                 match src_start <= out_live.length && idx < out_live.length - src_start {
@@ -494,7 +504,7 @@ machine copy_summary_sites_mapped(
                         )
                     }
                 }
-        }
+        };
     }
 
     machine merge_caller_live(
@@ -507,14 +517,15 @@ machine copy_summary_sites_mapped(
         idx: u64
     )
         requires caller_live_len <= caller_live.length && idx <= caller_live_len
-        terminates by caller_live_len - idx {
-        transition idx >= caller_live_len || $status != |fs|::FLOW_STATUS_OK {
+        terminates by caller_live_len - idx
+    {
+        match idx >= caller_live_len || $status != |fs|::FLOW_STATUS_OK {
             true -> {},
             false -> {
                 |fs|::append_live_unique(temp_live, 0u64, temp_len, temp_live.length, caller_live[idx], projections, status);
                 merge_caller_live(caller_live, caller_live_len, temp_live, temp_len, projections, status, idx + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -610,7 +621,7 @@ public machine emit_machine_call(
                 status
             );
         }
-    }
+    };
 }
 
 public machine emit_spawn_task(
@@ -733,7 +744,7 @@ public machine emit_spawn_task(
                 status
             );
         }
-    }
+    };
 }
 
 public machine emit_boundary_call(
@@ -925,7 +936,7 @@ public machine emit_boundary_call(
                     )
             }
         }
-    }
+    };
 
     machine emit_pending_boundary_effects(
         b: |fs|::FlowBoundaryRow,
@@ -1155,8 +1166,9 @@ public machine emit_boundary_call(
         offset: u64
     )
         requires offset <= b.pending_body_len
-        terminates by b.pending_body_len - offset {
-        transition offset >= b.pending_body_len || $status != |fs|::FLOW_STATUS_OK {
+        terminates by b.pending_body_len - offset
+    {
+        match offset >= b.pending_body_len || $status != |fs|::FLOW_STATUS_OK {
             true -> {},
             false ->
                 match b.pending_body_start <= pending_bodies.length && offset < pending_bodies.length - b.pending_body_start {
@@ -1219,7 +1231,7 @@ public machine emit_boundary_call(
                         )
                     }
                 }
-        }
+        };
     }
 
     machine boundary_leaks_foreign_token(
@@ -1228,7 +1240,7 @@ public machine emit_boundary_call(
         type_rows: @[|fc|::FlowTypeRow],
         carries_table: @[bool8]
     ) -> bool8 {
-        match b.param_start <= boundary_params.length && b.param_len <= boundary_params.length - b.param_start {
+        transition b.param_start <= boundary_params.length && b.param_len <= boundary_params.length - b.param_start {
             false -> false,
             true -> scan_bparams(b.is_provider, boundary_params, type_rows, carries_table, b.param_start, b.param_start + b.param_len)
         }
@@ -1243,8 +1255,9 @@ public machine emit_boundary_call(
         limit: u64
     ) -> bool8
         requires cursor <= limit && limit <= boundary_params.length
-        terminates by limit - cursor {
-        transition cursor >= limit {
+        terminates by limit - cursor
+    {
+        let outcome: bool8 = match cursor >= limit {
             true -> false,
             false -> {
                 let type_id: u64 = boundary_params[cursor];
@@ -1254,7 +1267,8 @@ public machine emit_boundary_call(
                     false -> scan_bparams(is_provider, boundary_params, type_rows, carries_table, cursor + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1264,7 +1278,7 @@ public machine promote_waits_to_callbacks(
     start: u64,
     end_idx: u64
 ) {
-    match start <= end_idx && end_idx <= out_sites.length {
+    transition start <= end_idx && end_idx <= out_sites.length {
         false -> {},
         true -> scan(out_sites, start, end_idx)
     }
@@ -1275,8 +1289,9 @@ public machine promote_waits_to_callbacks(
         limit: u64
     )
         requires cursor <= limit && limit <= out_sites.length
-        terminates by limit - cursor {
-        transition cursor >= limit {
+        terminates by limit - cursor
+    {
+        match cursor >= limit {
             true -> {},
             false -> {
                 match out_sites[cursor].action == |fs|::ACTION_WAIT {
@@ -1287,7 +1302,7 @@ public machine promote_waits_to_callbacks(
                 };
                 scan(out_sites, cursor + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -1527,7 +1542,7 @@ public machine apply_core_op_call(
         _ -> {
             $status = |fs|::FLOW_STATUS_INVALID_CFG;
         }
-    }
+    };
 }
 
 public machine consume_arg_tokens(
@@ -1549,5 +1564,5 @@ public machine consume_arg_tokens(
                     };
                 }
             }
-    }
+    };
 }

@@ -3,6 +3,7 @@
 use {omega}/language/core/collections/slice.omg;
 use {source_admission}/custody.omg;
 use source-syntax/scalar_syntax.omg as syntax;
+use source-syntax/dispatch.omg as dispatch_rules;
 use driver/source_batch/support/packed_syntax.omg as packed;
 use driver/source_batch/support/byte_domains.omg;
 use driver/source_batch/semantics/trait_arguments.omg;
@@ -43,7 +44,8 @@ public machine scan_root_summary(
     roots: @|parser|::ParsedRootItems,
     limit: u64
 ) -> RootSummary
-    requires limit <= roots.items.length {
+    requires limit <= roots.items.length
+{
     scan_loop(roots, 0u64, limit, RootSummary { .. })
 
     machine scan_loop(
@@ -53,8 +55,9 @@ public machine scan_root_summary(
         accumulator: RootSummary
     ) -> RootSummary
         requires index <= limit && limit <= roots.items.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: RootSummary = match index < limit {
             false -> accumulator,
             true -> {
                 mutable next: RootSummary = accumulator;
@@ -104,7 +107,8 @@ public machine scan_root_summary(
                 };
                 scan_loop(roots, index + 1u64, limit, next)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -128,8 +132,9 @@ public machine collect_file_root_syms(
         out_syms: @mutable [u32]
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
-        transition {
+        terminates by limit - slot
+    {
+        match {
             slot == limit -> {},
             limit >= 4u64 && slot <= limit - 4u64 -> {
                 match |rside|::symbol_parent_get(resolved, slot) == |rside|::ROOT_SYMBOL {
@@ -197,7 +202,7 @@ public machine collect_file_root_syms(
                 };
                 fill_loop(resolved, slot + 1u64, limit, out_syms)
             }
-        }
+        };
     }
 }
 
@@ -210,7 +215,7 @@ public machine type_resolved_file(
     |type_declarations|::init_typed_side_table(resolved, typed);
     |tside|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
     let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
+    match item_count <= roots.items.length {
         false -> {},
         true ->
             match item_count <= 64u64 {
@@ -228,7 +233,7 @@ public machine type_resolved_file(
                         }
                     }
             }
-    }
+    };
 
     machine type_resolved_file_with_root_syms(
         source: @[u8],
@@ -238,8 +243,9 @@ public machine type_resolved_file(
         item_count: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires item_count <= roots.items.length {
-        transition item_count <= root_syms.length {
+        requires item_count <= roots.items.length
+    {
+        match item_count <= root_syms.length {
             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             true -> {
                 collect_file_root_syms(resolved, root_syms);
@@ -277,7 +283,7 @@ public machine type_resolved_file(
                 type_page_bodies_with_summary(source, roots, resolved, syms_view, item_count, false, summary.has_unannotated_const, typed);
                 |stage03_type|::complete_stored_fields(resolved, typed);
             }
-        }
+        };
     }
 }
 
@@ -292,7 +298,7 @@ public machine type_file_headers(
     |type_declarations|::init_typed_side_table(resolved, typed);
     |tside|::begin_page(typed, roots.tables.expressions.count, |resolve_batch|::syntax_extent(roots));
     let item_count: u64 = roots.count;
-    transition item_count <= roots.items.length {
+    match item_count <= roots.items.length {
         false -> {},
         true ->
             match item_count <= 64u64 {
@@ -310,7 +316,7 @@ public machine type_file_headers(
                         }
                     }
             }
-    }
+    };
 
     machine type_file_headers_with_root_syms(
         source: @[u8],
@@ -320,8 +326,9 @@ public machine type_file_headers(
         item_count: u64,
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires item_count <= roots.items.length {
-        transition item_count <= root_syms.length {
+        requires item_count <= roots.items.length
+    {
+        match item_count <= root_syms.length {
             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
             true -> {
                 collect_file_root_syms(resolved, root_syms);
@@ -360,7 +367,7 @@ public machine type_file_headers(
                 type_non_machine_bodies(source, roots, resolved, syms_view, 0u64, item_count, @mutable body_scratch, typed);
                 |stage03_type|::complete_stored_fields(resolved, typed);
             }
-        }
+        };
     }
 
     machine type_non_machine_bodies(
@@ -374,8 +381,9 @@ public machine type_file_headers(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires root_index <= limit && limit <= roots.items.length
-        terminates by limit - root_index {
-        transition root_index < limit && |tside|::is_ok(typed) {
+        terminates by limit - root_index
+    {
+        match root_index < limit && |tside|::is_ok(typed) {
             true -> {
                 let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
                 match root_entry {
@@ -434,7 +442,7 @@ public machine type_file_headers(
                 type_non_machine_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, scratch, typed)
             },
             false -> |type_declarations|::check_array_extents(typed)
-        }
+        };
     }
 }
 
@@ -449,6 +457,7 @@ public machine type_single_machine(
 ) {
     select_projection(source, roots, declaration, machine_sym, resolved, typed);
     |stage03_type|::type_machine_body(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, typed);
+    validate_dispatch_operators(roots, typed);
     typed.projection.machine_symbol = 0;
     typed.projection.embed = 0;
 }
@@ -464,6 +473,7 @@ public machine type_single_machine_reusing(
 ) {
     select_projection(source, roots, declaration, machine_sym, resolved, typed);
     |stage03_type|::type_machine_body_reusing(@roots.tables, resolved, @roots.parameters, @roots.clauses, declaration, machine_sym, scratch, typed);
+    validate_dispatch_operators(roots, typed);
     typed.projection.machine_symbol = 0;
     typed.projection.embed = 0;
 }
@@ -477,8 +487,10 @@ machine seed_file_constants(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0 && seed_alias_constants(roots, resolved, root_syms, roots.count, typed, false) {
+    terminates by remaining
+{
+    let selected_branch: bool8 = remaining > 0 && seed_alias_constants(roots, resolved, root_syms, roots.count, typed, false);
+    transition selected_branch {
         true -> seed_file_constants(roots, resolved, root_syms, typed, remaining - 1),
         false -> {}
     }
@@ -495,8 +507,9 @@ machine seed_alias_constants(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     changed: bool8
 ) -> bool8
-    terminates by remaining {
-    transition remaining > 0 && remaining <= roots.items.length {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining > 0 && remaining <= roots.items.length {
         false -> changed,
         true -> {
             let slot: u64 = remaining - 1;
@@ -532,7 +545,8 @@ machine seed_alias_constants(
             };
             seed_alias_constants(roots, resolved, root_syms, slot, typed, changed || updated)
         }
-    }
+    };
+    outcome
 }
 
 // Propagate constant u64 array extents across files in any capture order,
@@ -547,8 +561,9 @@ machine seed_constants_fixpoint(
     restored: @mutable |syntax|::ParsedText,
     remaining: u64
 )
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    match remaining > 0 {
         false -> {},
         true -> {
             load_binding(entry_binding, resolved);
@@ -561,12 +576,12 @@ machine seed_constants_fixpoint(
                 false
             );
             let rest_changed: bool8 = walk_seed(additional, bindings, resolved, typed, restored, 0, entry_changed);
-            transition rest_changed {
+            match rest_changed {
                 true -> seed_constants_fixpoint(roots, entry_binding, additional, bindings, resolved, typed, restored, remaining - 1),
                 false -> {}
             }
         }
-    }
+    };
 
     machine walk_seed(
         additional: |packed|::View,
@@ -578,8 +593,9 @@ machine seed_constants_fixpoint(
         accumulated: bool8
     ) -> bool8
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition index < bindings.length {
+        terminates by bindings.length - index
+    {
+        let outcome: bool8 = match index < bindings.length {
             false -> accumulated,
             true -> {
                 let loaded: bool8 = |packed|::read(additional, index, restored);
@@ -599,7 +615,8 @@ machine seed_constants_fixpoint(
                 };
                 walk_seed(additional, bindings, resolved, typed, restored, index + 1, step_changed)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -624,7 +641,7 @@ data AliasWorkCreateOutcome {
 
 machine alias_work_create(
 ) -> AliasWorkCreateOutcome {
-    match |dyn|::allocate_zeroed::<bool8>(0u64) {
+    let outcome: AliasWorkCreateOutcome = match |dyn|::allocate_zeroed::<bool8>(0u64) {
         |dyn|::CreateOutcome::Failed -> AliasWorkCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer } ->
             AliasWorkCreateOutcome::Ok {
@@ -639,7 +656,8 @@ machine alias_work_create(
                     end: 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine alias_work_release(
@@ -665,12 +683,12 @@ machine alias_work_clear_page(
     page: u64
 ) {
     let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.pages);
-    transition page < slice.length {
+    match page < slice.length {
         true -> {
             slice[page] = false;
         },
         false -> {}
-    }
+    };
 }
 
 machine alias_work_record_wait(
@@ -697,15 +715,15 @@ machine alias_work_mark_waiting(
     work: @mutable AliasWork,
     page: u64
 ) -> bool8 {
-    transition page == 18446744073709551615u64 {
+    let outcome: bool8 = match page == 18446744073709551615u64 {
         true -> false,
         false -> {
             let needed: u64 = page + 1u64;
-            transition |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable work.pages, needed) {
+            match |dyn|::ensure_len_zeroed_in_place::<bool8>(@mutable work.pages, needed) {
                 false -> false,
                 true -> {
                     let slice: @mutable [bool8] = |dyn|::as_mut_slice::<bool8>(@mutable work.pages);
-                    transition page < slice.length {
+                    match page < slice.length {
                         true -> {
                             slice[page] = true;
                             true
@@ -715,14 +733,15 @@ machine alias_work_mark_waiting(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_alias_round(
     work: @mutable AliasWork,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|tside|::is_ok(typed) || work.waiting == 0 -> false,
         work.completed == 0 -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_ALIAS_CYCLE, work.start, work.end, 0, 0);
@@ -734,7 +753,8 @@ machine finish_alias_round(
             work.retry = true;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine has_type_alias(
@@ -743,15 +763,17 @@ machine has_type_alias(
     limit: u64
 ) -> bool8
     requires index <= limit && limit <= roots.items.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true ->
             match |parser|::root_items_get(roots, index) {
                 |parser|::Root::Data { item } if item in |records|::DataItem::Alias -> true,
                 _ -> has_type_alias(roots, index + 1u64, limit)
             }
-    }
+    };
+    outcome
 }
 
 machine run_file_aliases(
@@ -761,8 +783,9 @@ machine run_file_aliases(
     limit: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires limit <= roots.items.length {
-    transition has_type_alias(roots, 0u64, limit) {
+    requires limit <= roots.items.length
+{
+    match has_type_alias(roots, 0u64, limit) {
         false -> {},
         true -> {
             match alias_work_create() {
@@ -774,7 +797,7 @@ machine run_file_aliases(
                 }
             };
         }
-    }
+    };
 }
 
 machine type_file_aliases(
@@ -787,7 +810,8 @@ machine type_file_aliases(
     remaining: u64
 )
     requires limit <= roots.items.length
-    terminates by remaining {
+    terminates by remaining
+{
     type_aliases(roots, resolved, root_syms, 0, limit, typed, work);
     match finish_alias_round(work, typed) {
         false -> {},
@@ -797,7 +821,7 @@ machine type_file_aliases(
                 false -> type_file_aliases(roots, resolved, root_syms, limit, typed, work, remaining - 1)
             }
         }
-    }
+    };
 }
 
 machine type_aliases(
@@ -810,8 +834,9 @@ machine type_aliases(
     work: @mutable AliasWork
 )
     requires root_index <= limit && limit <= roots.items.length
-    terminates by limit - root_index {
-    transition root_index < limit && |tside|::is_ok(typed) {
+    terminates by limit - root_index
+{
+    match root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             match root_entry {
@@ -875,7 +900,7 @@ machine type_aliases(
             type_aliases(roots, resolved, root_syms, root_index + 1u64, limit, typed, work)
         },
         false -> {}
-    }
+    };
 }
 
 machine matches_binder(
@@ -885,7 +910,7 @@ machine matches_binder(
     binder: |ids|::Identifier
 ) -> bool8 {
     let id: u64 = reference.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > roots.tables.type_references.count || id > roots.tables.type_references.nodes.length -> false,
         _ ->
             match |references|::tref_nodes_get(@roots.tables.type_references, id - 1) {
@@ -899,7 +924,8 @@ machine matches_binder(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 
     machine lifetime_matches_binder(
         source: @[u8],
@@ -924,12 +950,14 @@ machine matches_binder(
         binder: |ids|::Identifier,
         generation: u32
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || at == 0 || at > roots.tables.type_references.lifetime_count as u64 || at > roots.tables.type_references.lifetimes.length -> false,
             lifetime_matches_binder(source, |references|::tref_lifetimes_get(@roots.tables.type_references, at - 1), binder, generation) -> true,
             _ -> any_lifetime_matches_binder(source, roots, at + 1, remaining - 1, binder, generation)
-        }
+        };
+        outcome
     }
 }
 
@@ -944,7 +972,7 @@ machine result_lifetime_deps(
     let binders: |rel|::PageHandleSpan = declaration.generics.lifetime_parameters;
     let first: u64 = binders.start.arena_index as u64;
     let ret_id: u64 = declaration.return_type.arena_index as u64;
-    transition {
+    let outcome: |tside|::ResultLifetimeDeps = match {
         binders.count == 0 || first == 0 || first > roots.tables.generics.lifetime_count as u64 || first > roots.tables.generics.lifetimes.length ->
             |tside|::ResultLifetimeDeps { .. },
         ret_id == 0 || ret_id > roots.tables.type_references.count || ret_id > roots.tables.type_references.nodes.length -> |tside|::ResultLifetimeDeps { .. },
@@ -971,7 +999,8 @@ machine result_lifetime_deps(
                 },
                 _ -> |tside|::ResultLifetimeDeps { .. }
             }
-    }
+    };
+    outcome
 
     machine generic_result_deps(
         source: @[u8],
@@ -984,8 +1013,9 @@ machine result_lifetime_deps(
         found: bool8,
         acc_mask: u64
     ) -> |tside|::ResultLifetimeDeps
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: |tside|::ResultLifetimeDeps = match {
             remaining == 0 || at == 0 || at > roots.tables.type_references.lifetime_count as u64 || at > roots.tables.type_references.lifetimes.length ->
                 match found {
                     true -> |tside|::ResultLifetimeDeps { has_binder: true, param_mask: acc_mask },
@@ -1005,7 +1035,8 @@ machine result_lifetime_deps(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine same_lifetime(
@@ -1029,12 +1060,14 @@ machine result_lifetime_deps(
         remaining: u32,
         target: |ids|::Identifier
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || at == 0 || at > roots.tables.generics.lifetime_count as u64 || at > roots.tables.generics.lifetimes.length -> false,
             same_lifetime(source, |decl|::gen_lifetimes_get(@roots.tables.generics, at - 1), target) -> true,
             _ -> has_binder(source, roots, at + 1, remaining - 1, target)
-        }
+        };
+        outcome
     }
 
     machine param_mask(
@@ -1046,8 +1079,9 @@ machine result_lifetime_deps(
         remaining: u32,
         accumulator: u64
     ) -> u64
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u64 = match {
             // Later parameters cannot contribute a bit to this mask.
             index >= 64u64 || remaining == 0 || at == 0 || at > roots.parameters.used as u64 || at > roots.parameters.items.length -> accumulator,
             _ -> {
@@ -1058,7 +1092,8 @@ machine result_lifetime_deps(
                 };
                 param_mask(source, roots, target, at + 1, index + 1u64, remaining - 1, next_acc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1077,8 +1112,9 @@ machine type_signatures(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
-    terminates by limit - root_index {
-    transition root_index < limit && |tside|::is_ok(typed) {
+    terminates by limit - root_index
+{
+    match root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             let member: bool8 = root_entry in |parser|::Root::Trait || root_entry in |parser|::Root::Conformance;
@@ -1178,7 +1214,7 @@ machine type_signatures(
             type_signatures(source, roots, resolved, root_syms, root_index + 1u64, limit, member_owner, headers_only, phase, typed)
         },
         false -> {}
-    }
+    };
 
     // resolve_machine_header stops at the outer signature. A nested
     // machine belongs to the body, so its references only have bindings
@@ -1191,7 +1227,7 @@ machine type_signatures(
         headers_only: bool8,
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) {
-        match headers_only {
+        transition headers_only {
             true -> |type_declarations|::type_machine_header(@roots.tables, resolved, @roots.parameters, declaration, symbol, typed),
             false -> |type_declarations|::type_machine_signature(@roots.tables, resolved, @roots.parameters, declaration, symbol, typed)
         }
@@ -1209,16 +1245,17 @@ machine type_signatures(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset {
+        terminates by signatures.count - offset
+    {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
-        transition {
+        match {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
             signatures.start.arena_index == 0 || signatures.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.signatures.used as u64) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1;
                 let symbol: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, slot as u32, |rside|::KIND_STATE);
-                transition symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
+                match symbol != |rside|::SYMBOL_NONE && slot < roots.signatures.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
                         type_signature(roots, resolved, |machine_decl|::mach_items_get(@roots.signatures, slot), symbol, headers_only, typed);
@@ -1278,7 +1315,7 @@ machine type_signatures(
                     }
                 }
             }
-        }
+        };
     }
 
     // Other completions, unchecked caller obligations (`requires`, `invokes`,
@@ -1295,20 +1332,22 @@ machine type_signatures(
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let generation: u32 = roots.tables.text.sources[0].generation;
-        transition {
+        let outcome: bool8 = match {
             count == 0 -> false,
             generation == 0 || span.start.generation != generation || first == 0 -> false,
             first - 1 > roots.tables.generics.types.length || count > roots.tables.generics.types.length - (first - 1) -> false,
             first - 1 >(roots.tables.generics.type_count as u64) || count >(roots.tables.generics.type_count as u64) - (first - 1) -> false,
             _ -> scan_const_params(@|decl|::gen_types_slice(@roots.tables.generics)[first - 1..first - 1 + count], 0u64)
-        }
+        };
+        outcome
 
         machine scan_const_params(
             params: @[|decl|::TypeParameter],
             index: u64
         ) -> bool8
             requires index <= params.length
-            terminates by params.length - index {
+            terminates by params.length - index
+        {
             transition {
                 index == params.length -> true,
                 params[index].kind in |decl|::TypeParameterKind::Const -> scan_const_params(params, index + 1u64),
@@ -1327,7 +1366,7 @@ machine type_signatures(
         let count: u64 = signature.parameters.count as u64;
         let used: u64 = parameters.used as u64;
         let clause_mask: u8 = supported_requirement_clauses(@roots.clauses, signature.clauses, roots.tables.text.sources[0].generation);
-        transition {
+        let outcome: u8 = match {
             !signature.bodyless || (!plain_generics && signature.generics.type_parameters.count != 0) || signature.native_callback_parameters.count != 0 ->
                 255u8,
             signature.service_reach_is_installation_bound || signature.invokes.count != 0 || clause_mask == 255u8 -> 255u8,
@@ -1335,7 +1374,8 @@ machine type_signatures(
             used > parameters.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
             runtime_parameters(@|machine_decl|::param_items_slice(parameters)[..used], first - 1, count) -> clause_mask,
             _ -> 255u8
-        }
+        };
+        outcome
     }
 
     machine supported_requirement_clauses(
@@ -1346,12 +1386,13 @@ machine type_signatures(
         let first: u64 = span.start.arena_index as u64;
         let count: u64 = span.count as u64;
         let used: u64 = page.used as u64;
-        transition {
+        let outcome: u8 = match {
             count == 0 -> 0u8,
             generation == 0 || span.start.generation != generation -> 255u8,
             used > page.items.length || first == 0 || first > used || count > used - first + 1 -> 255u8,
             _ -> scan_clauses(@|machine_decl|::clause_items_slice(page)[..used], first - 1, count, 0u8)
-        }
+        };
+        outcome
 
         machine scan_clauses(
             items: @[|machine_decl|::OperationalClause],
@@ -1359,25 +1400,27 @@ machine type_signatures(
             count: u64,
             mask: u8
         ) -> u8
-            terminates by count {
-            transition {
+            terminates by count
+        {
+            let outcome: u8 = match {
                 count == 0 -> mask,
                 index >= items.length -> 255u8,
                 _ -> {
                     let next: u8 = clause_mask(items[index].kind, items[index].facts.count);
-                    transition {
+                    match {
                         next == 255u8 -> 255u8,
                         _ -> scan_clauses(items, index + 1, count - 1, mask | next)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine clause_mask(
             kind: |machine_decl|::ClauseKind,
             facts: u32
         ) -> u8 {
-            transition {
+            let outcome: u8 = match {
                 kind in |machine_decl|::ClauseKind::Ensures || kind in |machine_decl|::ClauseKind::Requires -> 0u8,
                 kind in |machine_decl|::ClauseKind::Crashes ->
                     match kind {
@@ -1390,7 +1433,7 @@ machine type_signatures(
                                         false -> 0u8
                                     }
                             };
-                            transition {
+                            match {
                                 cause_bit == 0u8 -> 255u8,
                                 // Conditional optional crashes (`crashes? Trap cond`) conservatively require
                                 // unconditional caller coverage (`BOUNDARY_CRASH_TRAP` / `BOUNDARY_CRASH_ABORT`).
@@ -1408,7 +1451,8 @@ machine type_signatures(
                 kind in |machine_decl|::ClauseKind::ReachesNone || kind in |machine_decl|::ClauseKind::Reaches || kind in |machine_decl|::ClauseKind::Suspends || kind in |machine_decl|::ClauseKind::Blocks ->
                     0u8,
                 _ -> 255u8
-            }
+            };
+            outcome
         }
     }
 
@@ -1422,15 +1466,16 @@ machine type_signatures(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= members.count
-        terminates by members.count - offset {
+        terminates by members.count - offset
+    {
         let at: u64 = (members.start.arena_index as u64) + (offset as u64);
-        transition {
+        match {
             offset == members.count || !|tside|::is_ok(typed) -> {},
             members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1;
-                transition slot < roots.conformances.items.length {
+                match slot < roots.conformances.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
                         let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
@@ -1450,7 +1495,7 @@ machine type_signatures(
                     }
                 }
             }
-        }
+        };
     }
 
     machine runtime_parameters(
@@ -1458,7 +1503,8 @@ machine type_signatures(
         at: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             at >= parameters.length || parameters[at].is_const || parameters[at].is_erased -> false,
@@ -1477,7 +1523,7 @@ machine select_projection(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
     let first: u64 = declaration.path.start.arena_index as u64;
-    transition {
+    match {
         declaration.path.count != 2 || first == 0 || first >= roots.members.length || first >= (roots.used as u64) -> {},
         _ -> {
             let owner: u64 = |projections|::subject(@roots.tables, resolved, @roots.clauses, declaration, machine_sym, typed) as u64;
@@ -1506,7 +1552,7 @@ machine select_projection(
                 }
             };
         }
-    }
+    };
 }
 
 // Signatures are available now, including those of later machines. Keep
@@ -1520,7 +1566,8 @@ machine type_page_bodies(
     headers_only: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires count <= roots.items.length {
+    requires count <= roots.items.length
+{
     type_page_bodies_with_summary(source, roots, resolved, root_symbols, count, headers_only, has_unannotated_constant_root(roots, 0u64, count), typed)
 
     machine has_unannotated_constant_root(
@@ -1529,8 +1576,9 @@ machine type_page_bodies(
         count: u64
     ) -> bool8
         requires root <= count && count <= roots.items.length
-        terminates by count - root {
-        transition root < count {
+        terminates by count - root
+    {
+        let outcome: bool8 = match root < count {
             false -> false,
             true ->
                 match |parser|::root_items_get(roots, root) {
@@ -1541,7 +1589,8 @@ machine type_page_bodies(
                         },
                     _ -> has_unannotated_constant_root(roots, root + 1u64, count)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1555,7 +1604,8 @@ machine type_page_bodies_with_summary(
     has_unannotated: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires count <= roots.items.length {
+    requires count <= roots.items.length
+{
     match has_unannotated {
         true ->
             match count <= 64u64 {
@@ -1586,7 +1636,11 @@ machine type_page_bodies_with_summary(
         false -> {}
     };
     mutable body_scratch: |stage03_type|::TypeScratch;
-    type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed)
+    type_bodies(source, roots, resolved, root_symbols, 0, count, headers_only, @mutable body_scratch, typed);
+    match !headers_only {
+        true -> validate_dispatch_operators(roots, typed),
+        false -> {}
+    };
 
     machine run_pending_cohort(
         roots: @|parser|::ParsedRootItems,
@@ -1596,7 +1650,8 @@ machine type_page_bodies_with_summary(
         pending_mut: @mutable [|stage03_type|::PendingConstant],
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
-        requires count <= roots.items.length {
+        requires count <= roots.items.length
+    {
         match count <= pending_mut.length {
             true ->
                 match collect(roots, resolved, root_symbols, 0, count, pending_mut, false, typed) {
@@ -1604,7 +1659,7 @@ machine type_page_bodies_with_summary(
                     false -> {}
                 },
             false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0)
-        }
+        };
     }
 
     machine collect(
@@ -1618,8 +1673,9 @@ machine type_page_bodies_with_summary(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> bool8
         requires root <= count && count <= roots.items.length && count <= pending.length
-        terminates by count - root {
-        transition root < count && |tside|::is_ok(typed) {
+        terminates by count - root
+    {
+        let outcome: bool8 = match root < count && |tside|::is_ok(typed) {
             false -> found,
             true -> {
                 let root_entry: |parser|::Root = |parser|::root_items_get(roots, root);
@@ -1643,8 +1699,26 @@ machine type_page_bodies_with_summary(
                 };
                 collect(roots, resolved, root_symbols, root + 1, count, pending, found || current, typed)
             }
-        }
+        };
+        outcome
     }
+}
+
+machine validate_dispatch_operators(
+    roots: @|parser|::ParsedRootItems,
+    typed: @mutable |tside|::TypedSyntaxSideTable
+) {
+    match |tside|::is_ok(typed) && roots.tables.statements.dispatches.used.count != 0 {
+        true -> {
+            let issue: |dispatch_rules|::Violation = |dispatch_rules|::check_operands(@roots.tables, |tside|::call_targets_slice(@$typed));
+            match issue.kind {
+                |dispatch_rules|::Kind::Clean -> {},
+                |dispatch_rules|::Kind::Operator -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_DISPATCH_OPERATOR, issue.start, issue.end, 0u32, 0u32),
+                _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, issue.start, issue.end, 0u32, 0u32)
+            };
+        },
+        false -> {}
+    };
 }
 
 machine type_bodies(
@@ -1659,8 +1733,9 @@ machine type_bodies(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires root_index <= limit && limit <= roots.items.length
-    terminates by limit - root_index {
-    transition root_index < limit && |tside|::is_ok(typed) {
+    terminates by limit - root_index
+{
+    match root_index < limit && |tside|::is_ok(typed) {
         true -> {
             let root_entry: |parser|::Root = |parser|::root_items_get(roots, root_index);
             match root_entry {
@@ -1744,7 +1819,7 @@ machine type_bodies(
             type_bodies(source, roots, resolved, root_syms, root_index + 1u64, limit, headers_only, scratch, typed)
         },
         false -> |type_declarations|::check_array_extents(typed)
-    }
+    };
 
     machine type_requirement_bodies(
         source: @[u8],
@@ -1757,10 +1832,11 @@ machine type_bodies(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= signatures.count
-        terminates by signatures.count - offset {
+        terminates by signatures.count - offset
+    {
         let at: u64 = (signatures.start.arena_index as u64) + (offset as u64);
         let slot: u64 = at -| 1u64;
-        transition {
+        match {
             offset == signatures.count || !|tside|::is_ok(typed) -> {},
             signatures.start.arena_index == 0u32 || at == 0u64 || at >(roots.signatures.used as u64) || slot >= roots.signatures.items.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
@@ -1790,7 +1866,7 @@ machine type_bodies(
                 };
                 type_requirement_bodies(source, roots, resolved, signatures, owner, offset + 1u32, scratch, typed)
             }
-        }
+        };
     }
 
     machine type_conformance_member_bodies(
@@ -1804,15 +1880,16 @@ machine type_bodies(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= members.count
-        terminates by members.count - offset {
+        terminates by members.count - offset
+    {
         let at: u64 = (members.start.arena_index as u64) + (offset as u64);
-        transition {
+        match {
             offset == members.count || !|tside|::is_ok(typed) -> {},
             members.start.arena_index == 0 || members.start.generation != roots.tables.text.sources[0].generation || at == 0 || at >(roots.conformances.used as u64) || at > roots.conformances.items.length ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
             _ -> {
                 let slot: u64 = at - 1;
-                transition slot < roots.conformances.items.length {
+                match slot < roots.conformances.items.length {
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                     true -> {
                         let item: |machine_decl|::ConformanceMember = |machine_decl|::conf_items_get(@roots.conformances, slot);
@@ -1842,7 +1919,7 @@ machine type_bodies(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -1855,7 +1932,8 @@ public machine lookup_page_root(
     index: u64,
     kind: u8
 ) -> u32
-    requires index < roots.items.length {
+    requires index < roots.items.length
+{
     transition index <= 4294967295u64 {
         true -> lookup_root(resolved, root_syms, index, kind),
         false -> |rside|::SYMBOL_NONE
@@ -1870,15 +1948,16 @@ public machine lookup_root(
     index: u64,
     kind: u8
 ) -> u32
-    requires index <= 4294967295u64 {
-    transition {
+    requires index <= 4294967295u64
+{
+    let outcome: u32 = match {
         root_syms.length == 0 -> |rside|::find_child_by_decl_and_kind(resolved, |rside|::ROOT_SYMBOL, index as u32, kind),
         index < root_syms.length -> {
             let sym: u32 = root_syms[index];
-            transition sym > 0 && sym <= resolved.symbol_count {
+            match sym > 0 && sym <= resolved.symbol_count {
                 true -> {
                     let slot: u64 = (sym - 1) as u64;
-                    transition slot < |rside|::MAX_SYMBOLS && |rside|::symbol_parent_get(resolved, slot) == resolved.active_module && |rside|::symbol_kind_get(
+                    match slot < |rside|::MAX_SYMBOLS && |rside|::symbol_parent_get(resolved, slot) == resolved.active_module && |rside|::symbol_kind_get(
                             resolved,
                             slot
                         ) == kind && (|rside|::symbol_decl_index_get(resolved, slot) as u64) == index {
@@ -1890,7 +1969,8 @@ public machine lookup_root(
             }
         },
         _ -> |rside|::SYMBOL_NONE
-    }
+    };
+    outcome
 }
 
 machine root_symbol(
@@ -1901,7 +1981,8 @@ machine root_symbol(
     kind: u8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    requires index < roots.items.length {
+    requires index < roots.items.length
+{
     let sym: u32 = lookup_page_root(roots, resolved, root_syms, index, kind);
     match sym == |rside|::SYMBOL_NONE && (root_syms.length != 0 || index > 4294967295u64) {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
@@ -1990,8 +2071,9 @@ public data TypedPage<'owner> [copy] {
 
 public machine create_batch(
 ) -> BatchAllocation
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<TypedRange>(0) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BatchAllocation = match |dyn|::allocate::<TypedRange>(0) {
         |dyn|::CreateOutcome::Failed -> BatchAllocation::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ranges } ->
             match |dyn|::allocate::<u32>(0) {
@@ -2037,13 +2119,15 @@ public machine create_batch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_batch(
     storage: TypedBatch
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { ranges, words, tags, indices, values } = move storage;
     |dyn|::release::<|rel|::PageHandle>(move values);
     |dyn|::release::<|rel|::PageHandleSpan>(move indices);
@@ -2145,13 +2229,14 @@ public machine matches_additional(
     start: u64,
     count: u64
 ) -> bool8 {
-    transition index < storage.ranges.length {
+    let outcome: bool8 = match index < storage.ranges.length {
         false -> false,
         true -> {
             let page: TypedPage = page_at(storage, index + 1);
             page.valid && page.start == start && page.expr_count == count
         }
-    }
+    };
+    outcome
 }
 
 public data ModuleResult [copy] {
@@ -2192,7 +2277,8 @@ public data ActiveBindingCreateOutcome {
 public machine active_binding_release(
     binding: ActiveBinding
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         module_scope as _,
         static_syms,
@@ -2218,7 +2304,7 @@ machine min_u64_len(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -2228,32 +2314,36 @@ machine clone_u32_prefix(
     src: @[u32],
     limit: u64
 ) -> |dyn|::CreateOutcome<u32>
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = min_u64_len(src.length, limit);
-    transition |dyn|::allocate_zeroed::<u32>(count) {
+    let outcome: |dyn|::CreateOutcome<u32> = match |dyn|::allocate_zeroed::<u32>(count) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } -> {
             mutable buf: |dyn|::DynamicBuffer<u32> = move raw;
             _ = |slice|::copy_range::<u32>(src, |dyn|::as_mut_slice::<u32>(@mutable buf), 0u64, 0u64, count);
             |dyn|::CreateOutcome::Ok { buffer: move buf }
         }
-    }
+    };
+    outcome
 }
 
 machine clone_call_routes_prefix(
     src: @[|rside|::CallRoute],
     limit: u64
 ) -> |dyn|::CreateOutcome<|rside|::CallRoute>
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = min_u64_len(src.length, limit);
-    transition |dyn|::allocate_zeroed::<|rside|::CallRoute>(count) {
+    let outcome: |dyn|::CreateOutcome<|rside|::CallRoute> = match |dyn|::allocate_zeroed::<|rside|::CallRoute>(count) {
         |dyn|::CreateOutcome::Failed -> |dyn|::CreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as raw } -> {
             mutable buf: |dyn|::DynamicBuffer<|rside|::CallRoute> = move raw;
             _ = |slice|::copy_range::<|rside|::CallRoute>(src, |dyn|::as_mut_slice::<|rside|::CallRoute>(@mutable buf), 0u64, 0u64, count);
             |dyn|::CreateOutcome::Ok { buffer: move buf }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_binding_tail(
@@ -2265,8 +2355,9 @@ machine capture_binding_tail(
     local_syms: |dyn|::DynamicBuffer<u32>,
     result_owner: |dyn|::DynamicBuffer<u32>
 ) -> ActiveBindingCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition clone_u32_prefix(|rside|::expr_syms_slice(resolved), expr_limit) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ActiveBindingCreateOutcome = match clone_u32_prefix(|rside|::expr_syms_slice(resolved), expr_limit) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move result_owner);
             |dyn|::release::<u32>(move local_syms);
@@ -2324,7 +2415,8 @@ machine capture_binding_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine active_binding_capture_prefix(
@@ -2332,8 +2424,9 @@ public machine active_binding_capture_prefix(
     expr_limit: u64,
     rows: |rside|::SyntaxRows
 ) -> ActiveBindingCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition clone_u32_prefix(|rside|::static_syms_slice(resolved), rows.static_arguments) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ActiveBindingCreateOutcome = match clone_u32_prefix(|rside|::static_syms_slice(resolved), rows.static_arguments) {
         |dyn|::CreateOutcome::Failed -> ActiveBindingCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as static_syms } ->
             match clone_u32_prefix(|rside|::type_syms_slice(resolved), rows.type_references) {
@@ -2361,13 +2454,15 @@ public machine active_binding_capture_prefix(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine active_binding_capture(
     resolved: @|rside|::ResolvedSyntaxSideTable
 ) -> ActiveBindingCreateOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let rows: |rside|::SyntaxRows = |rside|::SyntaxRows {
         static_arguments: |rside|::static_syms_slice(resolved).length,
         type_references: |rside|::type_syms_slice(resolved).length,
@@ -2465,7 +2560,7 @@ machine write_column<Element [copy]>(
     count: u64,
     fresh: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         count > source.length -> false,
         fresh -> {
             span.start = pool.length;
@@ -2474,7 +2569,8 @@ machine write_column<Element [copy]>(
         },
         span.len != count -> false,
         _ -> |slice|::copy_range::<Element>(source, |dyn|::as_mut_slice::<Element>(pool), 0, span.start, count)
-    }
+    };
+    outcome
 }
 
 machine write_page(
@@ -2628,14 +2724,15 @@ machine write_page(
         fresh
     );
     let ranges: @mutable [TypedRange] = |dyn|::as_mut_slice::<TypedRange>(@mutable storage.ranges);
-    transition copied && index < ranges.length {
+    let outcome: bool8 = match copied && index < ranges.length {
         false -> false,
         true -> {
             row.present = true;
             ranges[index] = row;
             true
         }
-    }
+    };
+    outcome
 }
 
 // The caller's active workspace can have unknown extents. Preserve every
@@ -2714,13 +2811,14 @@ machine restore_column<Element [copy]>(
     source: @[Element],
     count: u64
 ) -> bool8 {
-    transition count <= source.length {
+    let outcome: bool8 = match count <= source.length {
         false -> false,
         true -> {
             |dyn|::clear::<Element>(data_rows);
             |dyn|::extend_from_slice_in_place::<Element>(data_rows, @source[..count])
         }
-    }
+    };
+    outcome
 }
 
 public machine load_page(
@@ -2747,7 +2845,7 @@ machine load_columns(
 ) {
     |tside|::forget_page(typed);
     |tside|::mark_expressions_loaded(typed);
-    transition {
+    match {
         !page.valid || count > page.expr_count -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         !restore_column::<u32>(@mutable typed.static_types, page.static_types, page.static_types.length) || !restore_column::<u32>(@mutable typed.type_ref_types, page.type_ref_types, page.type_ref_types.length) || !restore_column::<|rel|::PageHandleSpan>(@mutable typed.fact_indices, page.fact_indices, page.fact_indices.length) || !restore_column::<|rel|::PageHandle>(@mutable typed.fact_values, page.fact_values, page.fact_values.length) || !restore_column::<u32>(@mutable typed.fact_targets, page.fact_targets, page.fact_targets.length) || !restore_column::<u32>(@mutable typed.expr_types, page.expr_types, match full { true -> page.expr_types.length, false -> count }) || !restore_column::<u32>(@mutable typed.member_fields, page.member_fields, match full { true -> page.member_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.initializer_fields, page.initializer_fields, match full { true -> page.initializer_fields.length, false -> count }) || !restore_column::<u32>(@mutable typed.selection_ids, page.selection_ids, match full { true -> page.selection_ids.length, false -> count }) || !restore_column::<u32>(@mutable typed.call_targets, page.call_targets, match full { true -> page.call_targets.length, false -> count }) || !restore_column::<u32>(@mutable typed.inferred_calls, page.inferred_calls, match full { true -> page.inferred_calls.length, false -> count }) || !restore_column::<u32>(@mutable typed.default_trait_applications, page.default_trait_applications, match full { true -> page.default_trait_applications.length, false -> count }) || !restore_column::<u32>(@mutable typed.membership_domains, page.membership_domains, match full { true -> page.membership_domains.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_meaning_kinds, page.expr_meaning_kinds, match full { true -> page.expr_meaning_kinds.length, false -> count }) || !restore_column::<u8>(@mutable typed.expr_result_routes, page.expr_result_routes, match full { true -> page.expr_result_routes.length, false -> count }) ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, 0, 0),
@@ -2758,7 +2856,7 @@ machine load_columns(
                 false -> |rside|::ExpressionExtent::Unknown
             };
         }
-    }
+    };
 }
 
 public machine clear_fixed_rows(
@@ -2789,8 +2887,9 @@ machine retain_policy_operators(
     index: u64
 )
     requires index <= roots.items.length
-    terminates by roots.items.length - index {
-    transition index < roots.count && index < roots.items.length && index < symbols.length {
+    terminates by roots.items.length - index
+{
+    match index < roots.count && index < roots.items.length && index < symbols.length {
         false -> {},
         true -> {
             let item: |parser|::Root = |parser|::root_items_get(roots, index);
@@ -2834,7 +2933,7 @@ machine retain_policy_operators(
             };
             retain_policy_operators(source, roots, resolved, symbols, typed, index + 1)
         }
-    }
+    };
 }
 
 // Avoid loading and saving the full side tables for pages without proof terms.
@@ -2843,12 +2942,14 @@ machine has_mathematical_definition(
     remaining: u64
 ) -> bool8
     requires remaining <= roots.items.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> false,
         |parser|::root_items_get(roots, remaining - 1) in |parser|::Root::Mathematical -> true,
         _ -> has_mathematical_definition(roots, remaining - 1)
-    }
+    };
+    outcome
 }
 
 machine visit(
@@ -2888,7 +2989,7 @@ machine visit(
             },
         false -> range_at(storage, index)
     };
-    transition {
+    let outcome: ModuleResult = match {
         count > roots.items.length || roots.tables.text.count != 1 || binding.generation == 0u32 || roots.tables.text.sources[0].generation != binding.generation || (roots.tables.text.sources[0].text_len as u64) != source.length ->
             ModuleResult::InvalidPage { source_id: id },
 
@@ -2968,13 +3069,14 @@ machine visit(
                 }
             };
 
-            transition {
+            match {
                 !|tside|::is_ok(typed) -> ModuleResult::Refused { source_id: id, refusal: typed.refusal },
                 !publish_expressions(typed, storage, index, row, fresh) -> ModuleResult::Capacity,
                 _ -> ModuleResult::Complete
             }
         }
-    }
+    };
+    outcome
 }
 
 machine begin_file(
@@ -2982,12 +3084,12 @@ machine begin_file(
     count: u64,
     extent: |rside|::SyntaxExtent
 ) -> bool8 {
-    transition extent {
+    let outcome: bool8 = match extent {
         |rside|::SyntaxExtent::Unknown -> false,
         |rside|::SyntaxExtent::Rows { rows } -> {
             let ready: bool8 = |tside|::ensure_static_len(typed, rows.static_arguments) && |tside|::ensure_type_ref_len(typed, rows.type_references)
                 && |tside|::ensure_fact_len(typed, rows.facts) && |tside|::ensure_expr_len(typed, count);
-            transition ready {
+            match ready {
                 false -> false,
                 true -> {
                     typed.expression_extent = |rside|::ExpressionExtent::Rows { count: count };
@@ -2996,7 +3098,8 @@ machine begin_file(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine restore_file(
@@ -3025,8 +3128,9 @@ machine type_with_page_scratch(
     output: @mutable TypedBatch,
     headers_only: bool8
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
-    transition |syntax|::parsed_text_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ModuleResult = match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> ModuleResult::Capacity,
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as created_scratch } -> {
             mutable scratch: |syntax|::ParsedText = move created_scratch;
@@ -3046,7 +3150,8 @@ machine type_with_page_scratch(
             |syntax|::parsed_text_release(move scratch);
             result
         }
-    }
+    };
+    outcome
 }
 
 public machine type_with_entry(
@@ -3060,7 +3165,8 @@ public machine type_with_entry(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable TypedBatch
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, false)
 }
 
@@ -3077,7 +3183,8 @@ public machine type_imported_headers(
     typed: @mutable |tside|::TypedSyntaxSideTable,
     output: @mutable TypedBatch
 ) -> ModuleResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     type_with_page_scratch(entry, roots, entry_binding, bytes, additional, bindings, resolved, typed, output, true)
 }
 
@@ -3096,7 +3203,7 @@ public machine type_imports(
     headers_only: bool8,
     scratch: @mutable |syntax|::ParsedText
 ) -> ModuleResult {
-    transition {
+    let outcome: ModuleResult = match {
         entry_binding.headers_only != headers_only || (!headers_only && entry_binding.member_owner != 0) ->
             ModuleResult::InvalidPage { source_id: entry_binding.source_id },
         !|rside|::is_ok(resolved) -> ModuleResult::ResolutionFailed,
@@ -3128,7 +3235,8 @@ public machine type_imports(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine type_imports_with_saved(
         entry: @[u8],
@@ -3143,7 +3251,8 @@ public machine type_imports(
         headers_only: bool8,
         scratch: @mutable |syntax|::ParsedText
     ) -> ModuleResult
-        requires |packed|::length(additional) == bindings.length {
+        requires |packed|::length(additional) == bindings.length
+    {
         // A read restores one file's live syntax. Only the bindings and
         // typed pages survive the next file or constant propagation round.
         // Chains may cross the same page repeatedly. Each successful
@@ -3158,7 +3267,7 @@ public machine type_imports(
             Pass::Mathematics,
             Pass::Bodies { headers_only: headers_only }
         ];
-        match alias_work_create() {
+        let outcome: ModuleResult = match alias_work_create() {
             AliasWorkCreateOutcome::Failed -> ModuleResult::Capacity,
             AliasWorkCreateOutcome::Ok { work as created_work } -> {
                 mutable work: AliasWork = move created_work;
@@ -3181,7 +3290,8 @@ public machine type_imports(
                 alias_work_release(move work);
                 result
             }
-        }
+        };
+        outcome
     }
 
     machine run(
@@ -3201,11 +3311,12 @@ public machine type_imports(
         remaining: u64
     ) -> ModuleResult
         requires phase <= phases.length
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: ModuleResult = match {
             phase == phases.length -> {
                 |stage03_type|::complete_stored_fields(resolved, typed);
-                transition |tside|::is_ok(typed) {
+                match |tside|::is_ok(typed) {
                     true -> ModuleResult::Complete,
                     false -> ModuleResult::Refused { source_id: entry_binding.source_id, refusal: typed.refusal }
                 }
@@ -3217,11 +3328,11 @@ public machine type_imports(
                     true -> ModuleResult::Complete,
                     false -> visit(entry, roots, entry_binding, phases[phase], resolved, typed, output, 0, 0, work)
                 };
-                transition first in ModuleResult::Complete {
+                match first in ModuleResult::Complete {
                     false -> first,
                     true -> {
                         let rest: ModuleResult = walk(bytes, additional, bindings, resolved, typed, output, restored, phases[phase], 0, 0, work);
-                        transition {
+                        match {
                             !(rest in ModuleResult::Complete) -> rest,
                             phases[phase] in Pass::Aliases && finish_alias_round(work, typed) ->
                                 run(
@@ -3264,7 +3375,8 @@ public machine type_imports(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -3281,12 +3393,13 @@ public machine type_imports(
         work: @mutable AliasWork
     ) -> ModuleResult
         requires index <= bindings.length
-        terminates by bindings.length - index {
-        transition {
+        terminates by bindings.length - index
+    {
+        let outcome: ModuleResult = match {
             index == bindings.length -> ModuleResult::Complete,
             work.retry && !alias_work_is_waiting(work, index + 1u64) -> {
                 let row: TypedRange = range_at(output, index + 1);
-                transition {
+                match {
                     !row.present || row.start != offset || row.len > 18446744073709551615u64 - offset ->
                         ModuleResult::InvalidPage { source_id: bindings[index].source_id },
                     _ -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + row.len, work)
@@ -3300,13 +3413,13 @@ public machine type_imports(
                 let count: u64 = restored.roots.tables.expressions.count;
                 let start: u64 = |packed|::source_file(additional, index).source.start;
                 let byte_length: u64 = |packed|::source_file(additional, index).source.len;
-                transition loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == identity(output, 0).headers_only && start <= bytes.length
+                match loaded && bindings[index].member_owner == 0 && bindings[index].headers_only == identity(output, 0).headers_only && start <= bytes.length
                         && id == bindings[index].source_id && prior.present && id > prior.source_id && bindings[index].generation > prior.generation
                         && offset <= 18446744073709551615u64 - count {
                     false -> ModuleResult::InvalidPage { source_id: id },
                     true -> {
                         let tail: @[u8] = @bytes[start..bytes.length];
-                        transition byte_length <= tail.length {
+                        match byte_length <= tail.length {
                             false -> ModuleResult::InvalidPage { source_id: id },
                             true -> {
                                 let scope: u64 = bindings[index].module_scope as u64;
@@ -3346,7 +3459,7 @@ public machine type_imports(
                                     offset,
                                     work
                                 );
-                                transition result in ModuleResult::Complete {
+                                match result in ModuleResult::Complete {
                                     true -> walk(bytes, additional, bindings, resolved, typed, output, restored, phase, index + 1, offset + count, work),
                                     false -> result
                                 }
@@ -3355,7 +3468,8 @@ public machine type_imports(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3425,5 +3539,5 @@ machine record_installed_projection(
                 },
                 false -> {}
             }
-    }
+    };
 }

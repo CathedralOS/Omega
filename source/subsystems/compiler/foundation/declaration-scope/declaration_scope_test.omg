@@ -37,7 +37,8 @@ public trait DeclarationScopeTests {
 public data ScopeTestFn = machine(bufs: @mutable ScopeTestBufs) crashes? Trap;
 
 public machine with_scope_bufs<const Test: ScopeTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ScopeTestBufs;
     Test(@mutable bufs);
 }
@@ -45,7 +46,8 @@ public machine with_scope_bufs<const Test: ScopeTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -55,7 +57,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -73,13 +76,24 @@ machine fill_pkg(
         byte_index: u64
     )
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
+        terminates by 32u64 - byte_index
+    {
         transition byte_index < 32u64 {
-            true -> {
-                array[byte_index] = byte;
-                fill_loop(array, byte, byte_index + 1u64)
-            },
+            true -> fill_loop_advance(array, byte, byte_index),
             _ -> {}
+        }
+
+        machine fill_loop_advance(
+            array: @mutable [u8; 32],
+            byte: u8,
+            byte_index: u64
+        )
+            requires byte_index <= 32u64
+            terminates by 32u64 - byte_index
+            requires byte_index < 32u64
+        {
+            array[byte_index] = byte;
+            fill_loop(array, byte, byte_index + 1u64)
         }
     }
 }
@@ -88,7 +102,7 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> loop_eq(left_slice, bytes, 0u64),
         _ -> false
     }
@@ -99,14 +113,26 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= left_slice.length && left_slice.length == bytes.length
-        terminates by left_slice.length - byte_index {
+        terminates by left_slice.length - byte_index
+    {
         transition byte_index < left_slice.length {
-            true ->
-                match left_slice[byte_index] == bytes[byte_index] {
-                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
-                    _ -> false
-                },
+            true -> loop_eq_advance(left_slice, bytes, byte_index),
             _ -> true
+        }
+
+        machine loop_eq_advance(
+            left_slice: @[u8],
+            bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires byte_index <= left_slice.length && left_slice.length == bytes.length
+            terminates by left_slice.length - byte_index
+            requires byte_index < left_slice.length
+        {
+            transition left_slice[byte_index] == bytes[byte_index] {
+                true -> loop_eq(left_slice, bytes, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -115,7 +141,8 @@ public machine test_scope_grants_only_direct_dependencies(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let right: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let third: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -163,18 +190,31 @@ public machine test_scope_grants_only_direct_dependencies(
         pkg_index: u64
     )
         requires pkg_index <= out.length
-        terminates by out.length - pkg_index {
-        match pkg_index < out.length {
+        terminates by out.length - pkg_index
+    {
+        transition pkg_index < out.length {
             false -> {},
-            true -> {
-                let remaining: u64 = pkg_index % 3u64;
-                out[pkg_index] = match remaining {
-                    0u64 -> first_param,
-                    1u64 -> second_param,
-                    _ -> p2
-                };
-                fill_repeated_pkgs(out, first_param, second_param, p2, pkg_index + 1u64)
-            }
+            true -> fill_repeated_pkgs_advance(out, first_param, second_param, p2, pkg_index)
+        }
+
+        machine fill_repeated_pkgs_advance(
+            out: @mutable [|prov|::PackageKeyIdentity],
+            first_param: |prov|::PackageKeyIdentity,
+            second_param: |prov|::PackageKeyIdentity,
+            p2: |prov|::PackageKeyIdentity,
+            pkg_index: u64
+        )
+            requires pkg_index <= out.length
+            terminates by out.length - pkg_index
+            requires pkg_index < out.length
+        {
+            let remaining: u64 = pkg_index % 3u64;
+            out[pkg_index] = match remaining {
+                0u64 -> first_param,
+                1u64 -> second_param,
+                _ -> p2
+            };
+            fill_repeated_pkgs(out, first_param, second_param, p2, pkg_index + 1u64)
         }
     }
 }
@@ -183,7 +223,8 @@ public machine test_retained_source_survives_new_grant_not_lost_one(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let kit: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let other: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -360,7 +401,8 @@ public machine test_closed_contract_custody_and_labels(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_param: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let pkgs: [|prov|::PackageKeyIdentity; 2] = [second_param, p2];
@@ -437,7 +479,8 @@ public machine test_package_name_table_sorting_dedup_and_formatting(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let second_param: |prov|::PackageKeyIdentity = fill_pkg(1u8);
     let p2: |prov|::PackageKeyIdentity = fill_pkg(2u8);
     let p3: |prov|::PackageKeyIdentity = fill_pkg(3u8);
@@ -619,14 +662,25 @@ machine fill_descending_package_keys(
     count: u64
 )
     requires count <= keys.length && index <= count && count <= 255u64
-    terminates by count - index {
+    terminates by count - index
+{
     transition index < count {
         false -> {},
-        true -> {
-            let value_byte: u8 = ((count - 1u64 - index) + 1u64) as u8;
-            keys[index] = fill_pkg(value_byte);
-            fill_descending_package_keys(keys, index + 1u64, count)
-        }
+        true -> fill_descending_package_keys_advance(keys, index, count)
+    }
+
+    machine fill_descending_package_keys_advance(
+        keys: @mutable [|prov|::PackageKeyIdentity],
+        index: u64,
+        count: u64
+    )
+        requires count <= keys.length && index <= count && count <= 255u64
+        terminates by count - index
+        requires index < count
+    {
+        let value_byte: u8 = ((count - 1u64 - index) + 1u64) as u8;
+        keys[index] = fill_pkg(value_byte);
+        fill_descending_package_keys(keys, index + 1u64, count)
     }
 }
 
@@ -640,14 +694,29 @@ machine fill_name_table_entries_75(
 )
     requires count <= keys.length && index <= count
     terminates by count - index
-    crashes? Trap {
+    crashes? Trap
+{
     transition index < count {
         false -> {},
-        true -> {
-            let sample_name: [u8; 16] = "package_name_016";
-            require_true(|ds|::name_table_insert_slice(header, entries, bytes, keys[index], @sample_name[..]));
-            fill_name_table_entries_75(header, entries, bytes, keys, index + 1u64, count)
-        }
+        true -> fill_name_table_entries_75_advance(header, entries, bytes, keys, index, count)
+    }
+
+    machine fill_name_table_entries_75_advance(
+        header: @mutable |ds|::PackageNameTableHeader,
+        entries: @mutable [|ds|::PackageNameEntry],
+        bytes: @mutable [u8],
+        keys: @[|prov|::PackageKeyIdentity],
+        index: u64,
+        count: u64
+    )
+        requires count <= keys.length && index <= count
+        terminates by count - index
+        crashes? Trap
+        requires index < count
+    {
+        let sample_name: [u8; 16] = "package_name_016";
+        require_true(|ds|::name_table_insert_slice(header, entries, bytes, keys[index], @sample_name[..]));
+        fill_name_table_entries_75(header, entries, bytes, keys, index + 1u64, count)
     }
 }
 
@@ -655,7 +724,8 @@ public machine test_declaration_scope_and_name_table_unbounded_slices(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 80 packages (> legacy SCOPE_MAX_PACKAGES = 64), spanning 2 bitset words per row = 160 words.
     require_true(|ds|::scope_words_per_row(80u64) == 2u64);
     mutable input_keys: [|prov|::PackageKeyIdentity; 80];
@@ -765,7 +835,8 @@ public machine test_package_name_table_bulk_finalize_slices(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input_keys: [|prov|::PackageKeyIdentity; 80];
     fill_descending_package_keys(@mutable input_keys[..], 0u64, 80u64);
 
@@ -867,14 +938,29 @@ public machine test_package_name_table_bulk_finalize_slices(
     )
         requires count <= keys.length && index <= count
         terminates by count - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < count {
             false -> {},
-            true -> {
-                let sample_name: [u8; 8] = "bulk_pkg";
-                require_true(|fe|::fe_name_table_append_unsorted_slice(header, entries, bytes, keys[index], @sample_name[..]));
-                append_bulk_names(header, entries, bytes, keys, index + 1u64, count)
-            }
+            true -> append_bulk_names_advance(header, entries, bytes, keys, index, count)
+        }
+
+        machine append_bulk_names_advance(
+            header: @mutable |ds|::PackageNameTableHeader,
+            entries: @mutable [|ds|::PackageNameEntry],
+            bytes: @mutable [u8],
+            keys: @[|prov|::PackageKeyIdentity],
+            index: u64,
+            count: u64
+        )
+            requires count <= keys.length && index <= count
+            terminates by count - index
+            crashes? Trap
+            requires index < count
+        {
+            let sample_name: [u8; 8] = "bulk_pkg";
+            require_true(|fe|::fe_name_table_append_unsorted_slice(header, entries, bytes, keys[index], @sample_name[..]));
+            append_bulk_names(header, entries, bytes, keys, index + 1u64, count)
         }
     }
 }
@@ -883,7 +969,8 @@ public machine test_scope_owner_count_swar_64_packages(
     bufs: @mutable ScopeTestBufs
 )
     satisfies DeclarationScopeTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable pkgs: [|prov|::PackageKeyIdentity; 64];
     mutable reqs: [|prov|::PackageKeyIdentity; 64];
     fill_64_pkgs(@mutable pkgs[..], @mutable reqs[..], 0u64);
@@ -918,14 +1005,25 @@ public machine test_scope_owner_count_swar_64_packages(
         index: u64
     )
         requires index <= 64u64 && out_pkgs.length >= 64u64 && out_reqs.length >= 64u64
-        terminates by 64u64 - index {
+        terminates by 64u64 - index
+    {
         transition index < 64u64 {
             false -> {},
-            true -> {
-                out_pkgs[index] = fill_pkg((index + 1u64) as u8);
-                out_reqs[index] = fill_pkg(1u8);
-                fill_64_pkgs(out_pkgs, out_reqs, index + 1u64)
-            }
+            true -> fill_64_pkgs_advance(out_pkgs, out_reqs, index)
+        }
+
+        machine fill_64_pkgs_advance(
+            out_pkgs: @mutable [|prov|::PackageKeyIdentity],
+            out_reqs: @mutable [|prov|::PackageKeyIdentity],
+            index: u64
+        )
+            requires index <= 64u64 && out_pkgs.length >= 64u64 && out_reqs.length >= 64u64
+            terminates by 64u64 - index
+            requires index < 64u64
+        {
+            out_pkgs[index] = fill_pkg((index + 1u64) as u8);
+            out_reqs[index] = fill_pkg(1u8);
+            fill_64_pkgs(out_pkgs, out_reqs, index + 1u64)
         }
     }
 }

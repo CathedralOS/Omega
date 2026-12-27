@@ -71,14 +71,15 @@ public machine bit_not_u64(
 public machine all_bits_u64(
     width: u32
 ) -> u64 {
-    match width == 0u32 {
+    let outcome: u64 = match width == 0u32 {
         true -> 0u64,
         false ->
             match width >= 64u32 {
                 true -> MAX_U64,
                 false -> (1u64 << (width as u64)) - 1u64
             }
-    }
+    };
+    outcome
 }
 
 public machine wrap_add_u64(
@@ -96,8 +97,9 @@ public machine wrap_shl_u64(
     first_value: u64,
     shift: u32
 ) -> u64
-    terminates by shift {
-    match shift == 0u32 {
+    terminates by shift
+{
+    let outcome: u64 = match shift == 0u32 {
         true -> first_value,
         false ->
             match shift >= 64u32 {
@@ -110,7 +112,8 @@ public machine wrap_shl_u64(
                     wrap_shl_u64(next_x, shift - 1u32)
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine kb_unknown(
@@ -146,7 +149,7 @@ public machine kb_widen(
     signed: bool8,
     width: u32
 ) -> KnownBits {
-    transition source.width == 0 || source.width > width || width > 64 {
+    let outcome: KnownBits = match source.width == 0 || source.width > width || width > 64 {
         true -> kb_unknown(width),
         false -> {
             let low: u64 = all_bits_u64(source.width);
@@ -166,7 +169,8 @@ public machine kb_widen(
                 value: (kb_known_ones(source) & low) | fill
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine kb_differing_bits(
@@ -184,7 +188,7 @@ public machine kb_merge(
     let mask: u64 = incoming.mask & all;
     let value: u64 = incoming.value & mask;
     let diff: u64 = kb_differing_bits(current, incoming) & all;
-    match diff != 0u64 {
+    let outcome: MergeBitsResult = match diff != 0u64 {
         true -> MergeBitsResult { ok: false, changed: false, bits: current },
         false -> {
             let new_mask: u64 = current.mask | mask;
@@ -196,7 +200,8 @@ public machine kb_merge(
                 bits: KnownBits { mask: new_mask, value: new_value, width: current.width }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine kb_bit_and(
@@ -248,7 +253,7 @@ public machine kb_shl(
     left: KnownBits,
     shift: u32
 ) -> KnownBits {
-    match shift >= left.width || shift >= 64u32 {
+    let outcome: KnownBits = match shift >= left.width || shift >= 64u32 {
         true -> kb_constant(left.width, 0u64),
         false -> {
             let all: u64 = all_bits_u64(left.width);
@@ -259,7 +264,8 @@ public machine kb_shl(
                 width: left.width
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine kb_shr(
@@ -268,7 +274,7 @@ public machine kb_shr(
     signed: bool8
 ) -> KnownBits {
     let all: u64 = all_bits_u64(left.width);
-    match left.width == 0u32 {
+    let outcome: KnownBits = match left.width == 0u32 {
         true -> kb_unknown(0u32),
         false -> {
             let sign_pos: u32 = match left.width <= 64u32 {
@@ -324,14 +330,16 @@ public machine kb_shr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine trailing_zeros_u64(
     first_value: u64
 ) -> u32
-    ensures result <= 64u32 {
-    match first_value == 0u64 {
+    ensures result <= 64u32
+{
+    let outcome: u32 = match first_value == 0u64 {
         true -> 64u32,
         false -> {
             let z32: bool8 = (first_value & 0xffffffffu64) == 0u64;
@@ -384,7 +392,8 @@ public machine trailing_zeros_u64(
                 false -> b5
             }
         }
-    }
+    };
+    outcome
 }
 
 // Forward topological evaluation of every node `0..node_count` into `node_bits`.
@@ -398,7 +407,8 @@ public machine eval_all_nodes(
     requires index <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_bits.length
-    terminates by node_count - index {
+    terminates by node_count - index
+{
     match index >= node_count {
         true -> {},
         false -> {
@@ -474,7 +484,7 @@ public machine eval_all_nodes(
             node_bits[index] = computed;
             eval_all_nodes(index + 1u64, node_count, nodes, values, node_bits)
         }
-    }
+    };
 }
 
 machine clear_node_targets(
@@ -486,14 +496,15 @@ machine clear_node_targets(
     requires index <= node_count
     requires node_count <= nodes.length
     requires node_count <= node_targets.length
-    terminates by node_count - index {
+    terminates by node_count - index
+{
     match index >= node_count {
         true -> {},
         false -> {
             node_targets[index] = kb_unknown(nodes[index].width);
             clear_node_targets(index + 1u64, node_count, nodes, node_targets)
         }
-    }
+    };
 }
 
 machine merge_target_slot(
@@ -501,7 +512,7 @@ machine merge_target_slot(
     incoming: KnownBits,
     node_targets: @mutable [KnownBits]
 ) -> bool8 {
-    match slot < node_targets.length {
+    let outcome: bool8 = match slot < node_targets.length {
         false -> true,
         true -> {
             let current: KnownBits = node_targets[slot];
@@ -514,7 +525,8 @@ machine merge_target_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check whether a required equality `goal` is refuted by propagated `node_bits`.
@@ -525,8 +537,9 @@ public machine conflicting_bit(
     node_bits: @[KnownBits]
 ) -> BitConflict
     requires node_count <= nodes.length
-    requires node_count <= node_bits.length {
-    match goal.left_node >= node_count || goal.right_node >= node_count {
+    requires node_count <= node_bits.length
+{
+    let outcome: BitConflict = match goal.left_node >= node_count || goal.right_node >= node_count {
         true -> BitConflict {
                 found: false,
                 bit_index: 0u32,
@@ -588,7 +601,8 @@ public machine conflicting_bit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data WatchWorklistStep [copy] {
@@ -615,8 +629,9 @@ machine enqueue_value_watchers(
     requires watch_pos <= watch_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by watch_end - watch_pos {
-    match watch_pos >= watch_end {
+    terminates by watch_end - watch_pos
+{
+    let outcome: u64 = match watch_pos >= watch_end {
         true -> queue_len,
         false -> {
             let watcher_eq: u64 = watch_equalities[watch_pos];
@@ -660,7 +675,8 @@ machine enqueue_value_watchers(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine merge_child_pair_targets(
@@ -671,19 +687,21 @@ machine merge_child_pair_targets(
     right_target: KnownBits,
     node_targets: @mutable [KnownBits]
 ) -> bool8
-    requires limit <= node_targets.length {
+    requires limit <= node_targets.length
+{
     let left_ok: bool8 = match left_node < limit {
         true -> merge_target_slot(left_node, left_target, node_targets),
         false -> true
     };
-    match left_ok {
+    let outcome: bool8 = match left_ok {
         false -> false,
         true ->
             match right_node < limit {
                 true -> merge_target_slot(right_node, right_target, node_targets),
                 false -> true
             }
-    }
+    };
+    outcome
 }
 
 machine backward_step_watch_value(
@@ -704,8 +722,9 @@ machine backward_step_watch_value(
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
-    requires queue_len <= worklist.length {
-    match value_slot < values.length {
+    requires queue_len <= worklist.length
+{
+    let outcome: WatchWorklistStep = match value_slot < values.length {
         false -> WatchWorklistStep { ok: true, queue_len: queue_len },
         true -> {
             let merged: MergeBitsResult = kb_merge(values[value_slot], target);
@@ -740,7 +759,8 @@ machine backward_step_watch_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine backward_step_watch_shift(
@@ -751,9 +771,10 @@ machine backward_step_watch_shift(
     node_targets: @mutable [KnownBits]
 ) -> bool8
     requires index <= node_targets.length
-    requires node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH {
+    requires node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL || node.kind == TERM_SHR_ARITH
+{
     let shift_all: u64 = all_bits_u64(shift_bits.width);
-    match node.width > 0u32 && node.width <= 64u32 && shift_bits.width > 0u32 && node.left_node < index && (shift_bits.mask & shift_all) == shift_all
+    let outcome: bool8 = match node.width > 0u32 && node.width <= 64u32 && shift_bits.width > 0u32 && node.left_node < index && (shift_bits.mask & shift_all) == shift_all
             && shift_bits.value < (node.width as u64) && shift_bits.value < 64u64 {
         false -> true,
         true -> {
@@ -817,7 +838,8 @@ machine backward_step_watch_shift(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine backward_step_watch_binary(
@@ -828,7 +850,8 @@ machine backward_step_watch_binary(
     node_targets: @mutable [KnownBits]
 ) -> bool8
     requires index <= node_bits.length
-    requires index <= node_targets.length {
+    requires index <= node_targets.length
+{
     let left_bound: KnownBits = match node.left_node < index {
         true -> node_bits[node.left_node],
         false -> kb_unknown(node.width)
@@ -842,7 +865,7 @@ machine backward_step_watch_binary(
     // would unsoundly fabricate a contradiction.
     let is_modeled_binary: bool8 = node.kind == TERM_AND || node.kind == TERM_OR || node.kind == TERM_XOR || node.kind == TERM_SHL || node.kind == TERM_SHR_LOGICAL
         || node.kind == TERM_SHR_ARITH;
-    match is_modeled_binary {
+    let outcome: bool8 = match is_modeled_binary {
         false -> true,
         true ->
             match node.kind == TERM_AND {
@@ -883,7 +906,8 @@ machine backward_step_watch_binary(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive reverse topological backward pass for one equality, skipping nodes with
@@ -913,8 +937,9 @@ machine backward_pass_watch_nodes(
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: WatchWorklistStep = match remaining == 0u64 {
         true -> WatchWorklistStep { ok: true, queue_len: queue_len },
         false -> {
             let index: u64 = remaining - 1u64;
@@ -975,7 +1000,8 @@ machine backward_pass_watch_nodes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_eq_worklist(
@@ -989,7 +1015,8 @@ machine seed_eq_worklist(
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
     requires eq_index <= eq_count
-    terminates by eq_count - eq_index {
+    terminates by eq_count - eq_index
+{
     match eq_index >= eq_count {
         true -> {},
         false -> {
@@ -998,7 +1025,7 @@ machine seed_eq_worklist(
             worklist[eq_index] = eq_index;
             seed_eq_worklist(eq_index + 1u64, eq_count, eval_counts, in_worklist, worklist)
         }
-    }
+    };
 }
 
 machine step_eq_worklist_item(
@@ -1029,9 +1056,10 @@ machine step_eq_worklist_item(
     requires eq_count <= in_worklist.length
     requires eq_count <= worklist.length
     requires next_head < worklist.length
-    requires after_pop_len <= worklist.length {
+    requires after_pop_len <= worklist.length
+{
     in_worklist[eq_index] = false;
-    match eval_counts[eq_index] >= 32u64 {
+    let outcome: WatchWorklistStep = match eval_counts[eq_index] >= 32u64 {
         true -> WatchWorklistStep { ok: true, queue_len: after_pop_len },
         false -> {
             eval_counts[eq_index] = eval_counts[eq_index] + 1u64;
@@ -1075,7 +1103,8 @@ machine step_eq_worklist_item(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_eq_worklist(
@@ -1106,8 +1135,9 @@ machine drain_eq_worklist(
     requires eq_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel {
-    match queue_len == 0u64 || fuel == 0u64 {
+    terminates by fuel
+{
+    let outcome: bool8 = match queue_len == 0u64 || fuel == 0u64 {
         true -> true,
         false -> {
             let eq_index: u64 = worklist[queue_head];
@@ -1159,7 +1189,8 @@ machine drain_eq_worklist(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Value-to-equality CSR watch-list propagation (1:1 mirror of `propagate_equalities` in `known_bits.rs`).
@@ -1185,8 +1216,9 @@ public machine propagate_equalities_worklist(
     requires node_count <= node_targets.length
     requires eq_count <= eval_counts.length
     requires eq_count <= in_worklist.length
-    requires eq_count <= worklist.length {
-    match eq_count == 0u64 {
+    requires eq_count <= worklist.length
+{
+    let outcome: bool8 = match eq_count == 0u64 {
         true -> {
             eval_all_nodes(0u64, node_count, nodes, values, node_bits);
             true
@@ -1218,5 +1250,6 @@ public machine propagate_equalities_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -30,8 +30,9 @@ machine demand_contracts_loop(
     requires contracts_start <= contracts.length && contracts_length <= contracts.length - contracts_start
     requires contract_offset <= contracts_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by contracts_length - contract_offset {
-    transition contract_offset < contracts_length {
+    terminates by contracts_length - contract_offset
+{
+    match contract_offset < contracts_length {
         false -> {},
         true -> {
             let contract: |demanded|::SignatureContractRecord = contracts[contracts_start + contract_offset];
@@ -70,7 +71,7 @@ machine demand_contracts_loop(
                 scratch_policy_roots
             )
         }
-    }
+    };
 }
 
 machine scan_params_signature_only_loop(
@@ -103,8 +104,9 @@ machine scan_params_signature_only_loop(
     requires params_start <= params.length && params_length <= params.length - params_start
     requires param_offset <= params_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by params_length - param_offset {
-    transition param_offset < params_length {
+    terminates by params_length - param_offset
+{
+    match param_offset < params_length {
         false -> {},
         true -> {
             |demanded|::scan_type_domains(
@@ -159,7 +161,7 @@ machine scan_params_signature_only_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_trait_signature_contracts_loop(
@@ -185,8 +187,9 @@ machine scan_trait_signature_contracts_loop(
     requires signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start
     requires contract_offset <= signature.contracts_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by signature.contracts_length - contract_offset {
-    transition contract_offset < signature.contracts_length {
+    terminates by signature.contracts_length - contract_offset
+{
+    match contract_offset < signature.contracts_length {
         false -> {},
         true -> {
             let contract: |demanded|::SignatureContractRecord = contracts[signature.contracts_start + contract_offset];
@@ -231,7 +234,7 @@ machine scan_trait_signature_contracts_loop(
                 scratch_policy_roots
             )
         }
-    }
+    };
 }
 
 machine scan_trait_signature(
@@ -262,7 +265,8 @@ machine scan_trait_signature(
     scratch_type_frames: @mutable [|demanded|::TypeScanFrame]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
         true -> {
             scan_trait_signature_contracts_loop(
@@ -403,8 +407,9 @@ machine scan_machine_states_loop(
     requires states_start <= states.length && states_length <= states.length - states_start
     requires state_offset <= states_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by states_length - state_offset {
-    transition state_offset < states_length {
+    terminates by states_length - state_offset
+{
+    match state_offset < states_length {
         false -> {},
         true -> {
             let state: |demanded|::StateRecord = states[states_start + state_offset];
@@ -509,16 +514,14 @@ machine scan_machine_states_loop(
                     |demand_storage|::saturating_add_u64(statement_arg_pool.length, |demand_storage|::saturating_add_u64(expression_arg_pool.length, 4u64))
                 )
             );
-            let work_params_start: u64 = match
-            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
-                true -> state.params_start, false -> 0u64
-            }
-            ;
-            let work_params_length: u64 = match
-            state.params_start <= params.length && state.params_length <= params.length - state.params_start {
-                true -> state.params_length, false -> 0u64
-            }
-            ;
+            let work_params_start: u64 = match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_start,
+                false -> 0u64
+            };
+            let work_params_length: u64 = match state.params_start <= params.length && state.params_length <= params.length - state.params_start {
+                true -> state.params_length,
+                false -> 0u64
+            };
             match work_params_start <= params.length && work_params_length <= params.length - work_params_start {
                 true -> {
                     |body_scan|::run_body_worklist_loop(
@@ -632,7 +635,7 @@ machine scan_machine_states_loop(
                 scratch_zero_types
             )
         }
-    }
+    };
 }
 
 machine scan_data_fields_signature_only_loop(
@@ -665,8 +668,9 @@ machine scan_data_fields_signature_only_loop(
     requires fields_start <= data_fields.length && fields_length <= data_fields.length - fields_start
     requires field_offset <= fields_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by fields_length - field_offset {
-    transition field_offset < fields_length {
+    terminates by fields_length - field_offset
+{
+    match field_offset < fields_length {
         false -> {},
         true -> {
             |demanded|::scan_type_domains(
@@ -721,7 +725,7 @@ machine scan_data_fields_signature_only_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 machine scan_trait_signatures_loop(
@@ -758,8 +762,9 @@ machine scan_trait_signatures_loop(
     requires sigs_start <= trait_sigs.length && sigs_length <= trait_sigs.length - sigs_start
     requires sig_offset <= sigs_length
     requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
-    terminates by sigs_length - sig_offset {
-    transition sig_offset < sigs_length {
+    terminates by sigs_length - sig_offset
+{
+    match sig_offset < sigs_length {
         false -> {},
         true -> {
             scan_trait_signature(
@@ -820,7 +825,7 @@ machine scan_trait_signatures_loop(
                 scratch_type_frames
             )
         }
-    }
+    };
 }
 
 // Mirrors `DomainDemandCollector::scan_declaration`.
@@ -879,7 +884,8 @@ machine scan_declaration(
     scratch_zero_types: @mutable [u32]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     let machine_index: u64 = |declaration_lookup|::find_machine_by_symbol_or_state_loop(machines, states, decl_symbol, 0u64);
     match machine_index < machines.length {
         true -> {
@@ -1540,5 +1546,5 @@ machine scan_declaration(
                 }
             };
         }
-    }
+    };
 }

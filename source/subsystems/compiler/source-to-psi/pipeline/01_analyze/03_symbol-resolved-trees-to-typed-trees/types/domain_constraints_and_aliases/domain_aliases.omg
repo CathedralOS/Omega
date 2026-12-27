@@ -47,8 +47,9 @@ machine contains_u32(
     ) -> bool8
         requires bound <= buffer.length
         requires remaining <= bound
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = bound - remaining;
@@ -57,7 +58,8 @@ machine contains_u32(
                     false -> walk(buffer, bound, target, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -80,8 +82,9 @@ machine frame_stack_contains(
     ) -> bool8
         requires bound <= frames.length
         requires remaining <= bound
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = bound - remaining;
@@ -90,7 +93,8 @@ machine frame_stack_contains(
                     false -> walk(frames, bound, target, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -115,8 +119,9 @@ machine contains_member(
     ) -> bool8
         requires bound <= out.length
         requires remaining <= bound
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = bound - remaining;
@@ -126,7 +131,8 @@ machine contains_member(
                     false -> walk(out, bound, sym, carrier, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -139,7 +145,7 @@ public machine expand_domain_alias(
     out: @mutable [ExpandedMember]
 ) -> ExpandResult {
     let root_idx: u64 = root_symbol as u64;
-    match root_idx < decls.length {
+    let outcome: ExpandResult = match root_idx < decls.length {
         false -> ExpandResult { status: 0u8, member_count: 0u64, offending_symbol: 0u32 },
         true -> {
             let root: DomainDecl = decls[root_idx];
@@ -190,7 +196,8 @@ public machine expand_domain_alias(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine step(
         decls: @[DomainDecl],
@@ -204,8 +211,9 @@ public machine expand_domain_alias(
         budget: u64
     ) -> ExpandResult
         requires sp <= frames.length
-        terminates by budget {
-        transition sp > 0u64 && budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: ExpandResult = match sp > 0u64 && budget > 0u64 {
             false ->
                 match sp > 0u64 {
                     true -> ExpandResult {
@@ -301,7 +309,8 @@ public machine expand_domain_alias(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -333,7 +342,7 @@ machine expanded_key_less(
     left: ExpandedMemberKey,
     right: ExpandedMemberKey
 ) -> bool8 {
-    match left.symbol_index != right.symbol_index {
+    let outcome: bool8 = match left.symbol_index != right.symbol_index {
         true -> left.symbol_index < right.symbol_index,
         false ->
             match left.symbol_generation != right.symbol_generation {
@@ -356,17 +365,19 @@ machine expanded_key_less(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine indexed_member_key_less(
     left: IndexedMemberKey,
     right: IndexedMemberKey
 ) -> bool8 {
-    match expanded_key_less(left.key, right.key) {
+    let outcome: bool8 = match expanded_key_less(left.key, right.key) {
         true -> true,
         false -> expanded_key_equal(left.key, right.key) && left.original_index < right.original_index
-    }
+    };
+    outcome
 }
 
 machine indexed_member_keys_is_sorted_loop(
@@ -375,15 +386,17 @@ machine indexed_member_keys_is_sorted_loop(
     index: u64
 ) -> bool8
     requires key_count <= indexed_keys.length && index <= key_count
-    terminates by key_count - index {
-    transition index >= key_count {
+    terminates by key_count - index
+{
+    let outcome: bool8 = match index >= key_count {
         true -> true,
         false ->
             match index > 0u64 && indexed_member_key_less(indexed_keys[index], indexed_keys[index - 1u64]) {
                 true -> false,
                 false -> indexed_member_keys_is_sorted_loop(indexed_keys, key_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine indexed_member_keys_sift_down(
@@ -392,9 +405,10 @@ machine indexed_member_keys_sift_down(
     heap_len: u64
 )
     requires heap_len <= indexed_keys.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_len - tail_count;
@@ -408,7 +422,7 @@ machine indexed_member_keys_sift_down(
                 },
                 false -> left_child
             };
-            transition heap_len - largest_child < heap_len - root_index && indexed_member_key_less(indexed_keys[root_index], indexed_keys[largest_child]) {
+            match heap_len - largest_child < heap_len - root_index && indexed_member_key_less(indexed_keys[root_index], indexed_keys[largest_child]) {
                 true -> {
                     let saved_root: IndexedMemberKey = indexed_keys[root_index];
                     indexed_keys[root_index] = indexed_keys[largest_child];
@@ -419,7 +433,7 @@ machine indexed_member_keys_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine indexed_member_keys_heapify_loop(
@@ -428,15 +442,16 @@ machine indexed_member_keys_heapify_loop(
     key_count: u64
 )
     requires key_count <= indexed_keys.length && index <= key_count
-    terminates by index {
-    transition index > 0u64 {
+    terminates by index
+{
+    match index > 0u64 {
         true -> {
             let parent: u64 = index - 1u64;
             indexed_member_keys_sift_down(indexed_keys, parent, key_count);
             indexed_member_keys_heapify_loop(indexed_keys, parent, key_count)
         },
         false -> {}
-    }
+    };
 }
 
 machine indexed_member_keys_extract_loop(
@@ -444,8 +459,9 @@ machine indexed_member_keys_extract_loop(
     end: u64
 )
     requires end <= indexed_keys.length
-    terminates by end {
-    transition end > 1u64 {
+    terminates by end
+{
+    match end > 1u64 {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: IndexedMemberKey = indexed_keys[0u64];
@@ -455,7 +471,7 @@ machine indexed_member_keys_extract_loop(
             indexed_member_keys_extract_loop(indexed_keys, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_indexed_member_keys(
@@ -463,14 +479,15 @@ machine sort_indexed_member_keys(
     key_count: u64,
     indexed_keys: @mutable [IndexedMemberKey]
 )
-    requires _i <= key_count && key_count <= indexed_keys.length {
+    requires _i <= key_count && key_count <= indexed_keys.length
+{
     match key_count > 1u64 && !indexed_member_keys_is_sorted_loop(indexed_keys, key_count, 1u64) {
         true -> {
             indexed_member_keys_heapify_loop(indexed_keys, key_count / 2u64, key_count);
             indexed_member_keys_extract_loop(indexed_keys, key_count);
         },
         false -> {}
-    }
+    };
 }
 
 machine collect_valid_member_keys(
@@ -487,8 +504,9 @@ machine collect_valid_member_keys(
     requires member_count <= keep.length
     requires member_count <= indexed_keys.length
     ensures result <= member_count
-    terminates by member_count - member_index {
-    match member_index >= member_count {
+    terminates by member_count - member_index
+{
+    let outcome: u64 = match member_index >= member_count {
         true -> valid_count,
         false -> {
             keep[member_index] = true;
@@ -501,7 +519,8 @@ machine collect_valid_member_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_duplicate_member_keys(
@@ -514,7 +533,8 @@ machine mark_duplicate_member_keys(
     requires key_index <= key_count && key_count <= indexed_keys.length
     requires member_count <= keep.length
     requires key_index > 0u64
-    terminates by key_count - key_index {
+    terminates by key_count - key_index
+{
     match key_index >= key_count {
         true -> {},
         false -> {
@@ -528,7 +548,7 @@ machine mark_duplicate_member_keys(
             };
             mark_duplicate_member_keys(key_index + 1u64, key_count, member_count, indexed_keys, keep)
         }
-    }
+    };
 }
 
 machine compact_kept_members(
@@ -541,8 +561,9 @@ machine compact_kept_members(
     requires write_index <= read_index && read_index <= member_count
     requires member_count <= keep.length && member_count <= members.length
     ensures result <= member_count
-    terminates by member_count - read_index {
-    match read_index >= member_count {
+    terminates by member_count - read_index
+{
+    let outcome: u64 = match read_index >= member_count {
         true -> write_index,
         false ->
             match keep[read_index] {
@@ -552,7 +573,8 @@ machine compact_kept_members(
                     compact_kept_members(read_index + 1u64, write_index + 1u64, member_count, keep, members)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `domain_aliases.rs::deduplicate_expanded_members`: deduplicates valid
@@ -567,8 +589,9 @@ public machine deduplicate_expanded_members_ordered(
     requires member_count <= members.length
     requires member_count <= keep.length
     requires member_count <= indexed_keys.length
-    ensures result <= member_count {
-    match member_count <= 1u64 {
+    ensures result <= member_count
+{
+    let outcome: u64 = match member_count <= 1u64 {
         true -> member_count,
         false -> {
             let valid_count: u64 = collect_valid_member_keys(0u64, member_count, 0u64, members, keep, indexed_keys);
@@ -581,5 +604,6 @@ public machine deduplicate_expanded_members_ordered(
                 }
             }
         }
-    }
+    };
+    outcome
 }

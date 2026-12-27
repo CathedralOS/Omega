@@ -24,7 +24,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -49,7 +50,8 @@ machine file(
 // corresponding host filesystem path. Keep its complete interned spelling.
 public machine test_logical_name_grows_with_path_components()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "data Name {}";
     let base: @[u8] = "file.omg";
     mutable bytes: [u8; 8214];
@@ -108,7 +110,7 @@ public machine test_logical_name_grows_with_path_components()
                 }
             }
         }
-    }
+    };
 
     machine fill_components(
         bytes: @mutable [u8],
@@ -116,20 +118,22 @@ public machine test_logical_name_grows_with_path_components()
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
-        transition remaining == 0 {
+        crashes? Trap
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 check(|slice|::copy_range::<u8>("a/", bytes, 0, offset, 2));
                 fill_components(bytes, offset +| 2, remaining - 1)
             }
-        }
+        };
     }
 }
 
 public machine test_boolean_widths_bind_one_builtin_per_carrier()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -172,14 +176,16 @@ public machine test_boolean_widths_bind_one_builtin_per_carrier()
         source: @[u8],
         workspace: @mutable |envelope|::Stage02Workspace
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
     }
 }
 
 public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "/*machine build(builder: @mutable BuildPlan) {}public data BuildPlan = u64;";
     let files: [|custody|::SourceFile; 3] = [file(0, 0, 2), file(1, 2, 45), file(2, 47, 28)];
     mutable selection: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_EXPLICIT, flag_len: 3, .. };
@@ -298,7 +304,8 @@ public machine test_build_entry_sees_later_declaration_without_aliasing_slots()
 
 public machine test_duplicate_roots_and_invalid_module_pages()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "data A = Later;data A = u32;";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 15), file(1, 15, 13)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -352,7 +359,8 @@ public machine test_duplicate_roots_and_invalid_module_pages()
 
 public machine test_named_constraint_uses_its_carrier_across_pages()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "data Plan { seal: Seal in Issued; }data Seal {} data Other {} domain Other::Issued; domain Seal::Issued;";
     mutable files: [|custody|::SourceFile; 2] = [file(0, 0, 35), file(1, 35, 69)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -399,7 +407,8 @@ public machine test_named_constraint_uses_its_carrier_across_pages()
 
 public machine test_mathematical_symbols_use_their_own_binders()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "public let same<T>(x: T): T = x; let other(x: u64): u64 = x;";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -492,7 +501,8 @@ public machine test_mathematical_symbols_use_their_own_binders()
         source: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
@@ -530,7 +540,8 @@ public machine test_mathematical_symbols_use_their_own_binders()
 
 public machine test_mathematical_names_and_handles_fail_closed()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -564,7 +575,8 @@ public machine test_mathematical_names_and_handles_fail_closed()
 
 public machine test_field_names_belong_to_their_record_or_case_payload()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |envelope|::stage02_workspace_create() {
         |envelope|::Stage02WorkspaceCreateOutcome::Failed -> {
             crash Trap;
@@ -585,7 +597,8 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
         at: u64,
         workspace: @mutable |envelope|::Stage02Workspace
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         check(|envelope|::parse_and_resolve_text(source, workspace) in |envelope|::ParseAndResolveResult::ResolveRefused);
         let refusal: |side|::ResolveRefusal = workspace.resolved.refusal;
         check(refusal.kind == |side|::REFUSAL_DUPLICATE_MEMBER);
@@ -601,7 +614,8 @@ public machine test_field_names_belong_to_their_record_or_case_payload()
 
 public machine test_measure_symbols_are_private_and_subjects_stay_local()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "measure Counter :: Rank(x: u64) -> u64 { x } measure Next(x: u64) -> u64 { x }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -677,7 +691,8 @@ public machine test_measure_symbols_are_private_and_subjects_stay_local()
 
 public machine test_page_loads_leave_no_bindings_from_the_previous_file()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -756,7 +771,8 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         slot: u64,
         symbol: u32
     )
-        requires slot < |side|::MAX_EXPR_SYMS {
+        requires slot < |side|::MAX_EXPR_SYMS
+    {
         _ = |side|::ensure_expr_len(symbols, slot + 1u64);
         |side|::expr_syms_set(symbols, slot, symbol);
         |side|::result_owner_set(symbols, slot, symbol);
@@ -769,7 +785,8 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         symbol: u32
     )
         crashes? Trap
-        requires slot < |side|::MAX_EXPR_SYMS {
+        requires slot < |side|::MAX_EXPR_SYMS
+    {
         check(|side|::expr_syms_get(symbols, slot) == symbol);
         check(|side|::result_owner_get(symbols, slot) == symbol);
         check(|side|::call_routes_get(symbols, slot).kind == |side|::CALL_PUBLIC_ONLY);
@@ -781,7 +798,8 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
         slot: u64
     )
         crashes? Trap
-        requires slot < |side|::MAX_EXPR_SYMS {
+        requires slot < |side|::MAX_EXPR_SYMS
+    {
         check(|side|::expr_syms_get(symbols, slot) == 0);
         check(|side|::result_owner_get(symbols, slot) == 0);
         check(|side|::call_routes_get(symbols, slot).kind == |side|::CALL_ORDINARY);
@@ -791,7 +809,8 @@ public machine test_page_loads_leave_no_bindings_from_the_previous_file()
 
 public machine test_page_loads_copy_only_known_syntax_rows()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -874,7 +893,8 @@ public machine test_page_loads_copy_only_known_syntax_rows()
         slot: u64,
         symbol: u32
     )
-        requires slot < 8 {
+        requires slot < 8
+    {
         _ = |side|::ensure_static_sym_len(symbols, slot + 1u64);
         _ = |side|::ensure_type_sym_len(symbols, slot + 1u64);
         _ = |side|::ensure_local_sym_len(symbols, slot + 1u64);
@@ -892,7 +912,8 @@ public machine test_page_loads_copy_only_known_syntax_rows()
         symbol: u32
     )
         crashes? Trap
-        requires slot < 8 {
+        requires slot < 8
+    {
         check(|side|::static_syms_get(symbols, slot) == symbol);
         check(|side|::type_syms_get(symbols, slot) == symbol);
         check(|side|::local_syms_get(symbols, slot) == symbol);
@@ -903,7 +924,8 @@ public machine test_page_loads_copy_only_known_syntax_rows()
 
 public machine test_measure_components_and_signature_across_pages()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "measure Counter::Rank(subject: Counter) -> i32 { 0 }data Counter { value: i32; } measure Counter::Order lexicographic { value, inner.remaining, Slice::Length }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 52), file(1, 52, 107)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -940,7 +962,8 @@ public machine test_measure_components_and_signature_across_pages()
 
 public machine test_invalid_computed_measures_point_at_the_final_name()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     invalid("measure Counter::Rank() -> i32 { 0 }");
     invalid("measure Counter::Rank(a: Counter, b: Counter) -> i32 { 0 }");
     invalid("measure Counter::Rank(subject: Counter) { 0 }");
@@ -948,7 +971,8 @@ public machine test_invalid_computed_measures_point_at_the_final_name()
     machine invalid(
         bytes: @[u8]
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |packed|::block_create() {
             |packed|::BlockCreateOutcome::Failed -> {
                 crash Trap;
@@ -1000,7 +1024,8 @@ public machine test_invalid_computed_measures_point_at_the_final_name()
 
 public machine test_measure_refusals_do_not_leak_between_declarations()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     refusal("measure M lexicographic { x } measure N(y: u64) -> u64 { x }", |side|::REFUSAL_UNDECLARED_IDENTIFIER);
     refusal("measure M(x: Missing) -> u64 { 0 }", |side|::REFUSAL_UNDECLARED_TYPE);
     refusal("measure M(x: u64) -> Missing { 0 }", |side|::REFUSAL_UNDECLARED_TYPE);
@@ -1010,7 +1035,8 @@ public machine test_measure_refusals_do_not_leak_between_declarations()
         bytes: @[u8],
         expected: u8
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
@@ -1037,7 +1063,8 @@ public machine test_measure_refusals_do_not_leak_between_declarations()
 
 public machine test_ranking_inputs_use_entry_parameters()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine walk(i: u64, limit: u64) terminates by (i, limit) -> Order(limit, i) in i..=limit {}";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -1082,7 +1109,8 @@ public machine test_ranking_inputs_use_entry_parameters()
 
 public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine walk(n: u64) terminates by (n, size(n)) {}machine size(n: u64) -> u64 terminates by n { n }";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 50), file(1, 50, 49)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -1127,7 +1155,8 @@ public machine test_ranking_calls_bind_later_pages_without_aliasing_parameters()
 
 public machine test_ranking_inputs_refuse_the_first_unbound_name()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     unbound("machine f() terminates by (later, other) { let later: u64 = 1u64; }", 27, 32);
     unbound("machine f(n: u64) terminates by n -> Order(later) {}", 43, 48);
     unbound("machine f(n: u64) terminates by n in later..n {}", 37, 42);
@@ -1139,7 +1168,8 @@ public machine test_ranking_inputs_refuse_the_first_unbound_name()
         start: u64,
         end: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |syntax|::parsed_text_create() {
             |syntax|::ParsedTextCreateOutcome::Failed -> {
                 crash Trap;
@@ -1170,7 +1200,8 @@ machine ranking_of(
     symbols: @|side|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> |side|::RankingViewSelection
-    crashes? Trap {
+    crashes? Trap
+{
     check(owner > 0);
     check(owner <= symbols.symbol_count);
     check((owner as u64) <= symbols.ranking_views.length);
@@ -1182,20 +1213,22 @@ machine selected_declaration(
     owner: u32,
     expected: u32
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match ranking_of(symbols, owner) {
         |side|::RankingViewSelection::Declaration { symbol } -> check(symbol == expected && expected != 0),
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine resolve_views(
     bytes: @[u8],
     symbols: @mutable |side|::ResolvedSyntaxSideTable
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1214,7 +1247,8 @@ machine resolve_views(
 
 public machine test_ranking_view_shadowing_and_table_reuse()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1251,7 +1285,8 @@ public machine test_ranking_view_shadowing_and_table_reuse()
 
 public machine test_ranking_view_stops_at_the_nearest_machine_scope()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1278,7 +1313,8 @@ public machine test_ranking_view_stops_at_the_nearest_machine_scope()
 
 public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use service.omg as api; machine start() -> u64 { |api|::forward(|api|::Value ::get()) }";
     let bytes: @[u8] = "use service.omg as api; machine start() -> u64 { |api|::forward(|api|::Value ::get()) }public boundary trait Value { machine get() -> u64 reaches none; } public boundary trait Other { machine get() -> u64 reaches none; } public boundary trait Later { machine get() -> u64 reaches none; } public machine forward(input: u64) -> u64 { let reference: u64 = Other::get; Later ::get() }";
     let files: [|custody|::SourceFile; 2] = [
@@ -1356,7 +1392,8 @@ public machine test_boundary_member_uses_follow_resolved_identity_across_pages()
 
 public machine test_private_roots_select_declarations_without_import_aliases()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "machine start() {}public boundary trait TimeHost {}machine unrelated() {}";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 18), file(1, 18, 55)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -1466,7 +1503,8 @@ public machine test_private_roots_select_declarations_without_import_aliases()
 
 public machine test_ranking_views_use_only_visible_imported_declarations()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use order.omg as ord; machine walk(n: u64) terminates by n -> |ord|::Counter :: Rank {} machine other(n: u64) terminates by n -> |ord|::Visible {} machine hidden(n: u64) terminates by n -> |ord|::Absent {} machine Absent() {}measure Counter::Rank(n: u64) -> u64 { n } public machine Visible() {}";
     let files: [|custody|::SourceFile; 2] = [file(0, 0, 225), file(1, 225, 70)];
     let all: |sources|::SourceSelection = |sources|::SourceSelection { kind: |sources|::SEL_ALL, .. };
@@ -1571,7 +1609,8 @@ public machine test_ranking_views_use_only_visible_imported_declarations()
 
 public machine test_natural_ranking_signatures_require_the_installed_page()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     invalid("public machine Nat::Descending(value: u64) -> u64;", 15, 30);
     invalid("public machine Nat::BoundedDistance(lower: u64, upper: u64) -> u64;", 15, 35);
     invalid("public machine Nat::IncreasingTo(cursor: u64, limit: u64) -> u64;", 15, 32);
@@ -1582,7 +1621,8 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
         start: u64,
         end: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         match |packed|::block_create() {
             |packed|::BlockCreateOutcome::Failed -> {
                 crash Trap;
@@ -1637,7 +1677,8 @@ public machine test_natural_ranking_signatures_require_the_installed_page()
 
 public machine test_ordinary_machines_cannot_supply_natural_rankings()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |side|::resolved_syntax_side_table_create() {
         |side|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -1655,7 +1696,8 @@ public machine test_ordinary_machines_cannot_supply_natural_rankings()
         bytes: @[u8],
         symbols: @mutable |side|::ResolvedSyntaxSideTable
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         _ = resolve_views(bytes, symbols);
         let name: u32 = |side|::lookup_name_id(@symbols.names, "Nat::Descending");
         let sym: u64 = |side|::lookup_lexical(symbols, |side|::ROOT_SYMBOL, name, |side|::NS_VALUE) as u64;
@@ -1669,7 +1711,8 @@ public machine test_ordinary_machines_cannot_supply_natural_rankings()
 
 public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_members()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry_src: @[u8] = "use helper.omg as helper; machine main() -> u64 { let v: u64 = |helper|::read(); v }";
     let helper_src: @[u8] = "public machine read() -> u64 { 7 } public trait Reader { machine read() -> u64; } public Actual satisfies Reader { machine read() -> u64 { 7 } }";
     let missing_src: @[u8] = "use missing.omg as missing; machine main() -> u64 { 0 }";
@@ -1800,7 +1843,8 @@ public machine test_bind_parsed_imports_and_cross_file_conformance_and_domain_me
 
 public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modules()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Paths packed in `bytes`:
     //   "helper.omg"
     //   "core/numeric/numeric_policy.omg"
@@ -2131,7 +2175,8 @@ public machine test_bind_all_parsed_imports_packages_aliases_and_transitive_modu
 // The local Word also checks that the qualifier selects the supplier's Word.
 public machine test_resolve_selected_package_pages()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let entry: @[u8] = "use {leaf}/types.omg as api; data Word {} machine read(value: |api|::Word) {}";
     let declaration: @[u8] = "public data Word {}";
     let bytes: @[u8] = "app/main.omgleaf/types.omgleaf/types/mod.omguse {leaf}/types.omg as api; data Word {} machine read(value: |api|::Word) {}public data Word {}";
@@ -2223,7 +2268,8 @@ machine package_case(
     expected: u8
 )
     requires bytes.length >= 26 && entry_size <= bytes.length - 26
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 2] = [
         file(0, 26, entry_size),
         file(1, 26 + entry_size, bytes.length - 26 - entry_size)
@@ -2264,7 +2310,8 @@ machine package_case(
 
 public machine test_imported_constant_arguments_and_extents_require_visible_constants()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; data Buffer { items: |api|::Slots<|api|::Size>; }public data Slots<const Count: u64> { bytes: [u8; Count]; } public const Size: u64 = 4;",
         78,
@@ -2295,7 +2342,8 @@ public machine test_imported_constant_arguments_and_extents_require_visible_cons
 
 public machine test_bare_services_and_imported_proof_calls_keep_their_namespaces()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() reaches Observe {}public boundary trait Observe {}", 62, 0);
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() reaches Observe {}boundary trait Observe {}",
@@ -2321,7 +2369,8 @@ public machine test_bare_services_and_imported_proof_calls_keep_their_namespaces
 
 public machine test_module_domains_overloads_and_inline_cases_keep_their_owners()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() {}public domain f64::Speed; public data Sample { value: f64 in Speed; }",
         46,
@@ -2356,7 +2405,8 @@ public machine test_module_domains_overloads_and_inline_cases_keep_their_owners(
 
 public machine test_invocation_visibility_and_overloaded_static_operands()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     package_case("app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() invokes |api|::Observe {}boundary trait Observe {}", 69, 0);
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine read() invokes |api|::Observe {}trait Observe {}",
@@ -2387,7 +2437,8 @@ public machine test_invocation_visibility_and_overloaded_static_operands()
 
 public machine test_selected_owners_require_visible_declarations_and_real_members()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine empty() -> |api|::Choice<u64> { |api|::Chosen::Empty {} }public data Choice<T> { case Some(value: T); case Empty; } public data Chosen<T> = Choice<T>;",
         94,
@@ -2433,7 +2484,8 @@ public machine test_selected_owners_require_visible_declarations_and_real_member
 
 public machine test_cross_package_private_domain_cast_1seg_fails_closed()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1-segment cross-package domain cast: public succeeds, private fails closed (#23026).
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: u64) -> u64 { (x as + |api|::Tag) as - |api|::Tag }public domain<T> T::Tag;",
@@ -2449,7 +2501,8 @@ public machine test_cross_package_private_domain_cast_1seg_fails_closed()
 
 public machine test_cross_package_private_domain_cast_2seg_fails_closed()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 2-segment cross-package carrier domain cast: public succeeds, private fails closed (#23026).
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok) -> |api|::Tok { (x as + |api|::Tok::Tag) as - |api|::Tok::Tag }public data Tok { v: u64; } public domain Tok::Tag;",
@@ -2465,7 +2518,8 @@ public machine test_cross_package_private_domain_cast_2seg_fails_closed()
 
 public machine test_cross_package_private_constrained_domain_fails_closed()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Cross-package constrained domain reference: public succeeds, private fails closed (#22892).
     package_case(
         "app/main.omgleaf/types.omguse {leaf}/types.omg as api; machine f(x: |api|::Tok in |api|::Tok::Tag) {}public data Tok { v: u64; } public domain Tok::Tag;",
@@ -2483,7 +2537,8 @@ public machine test_cross_package_private_constrained_domain_fails_closed()
 // crosses the old 256-row batch limit without filling either file's parser.
 public machine test_aliases_are_local_across_large_import_batches()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 2322];
     mutable imports: [|sources|::SourceImportBinding; 258];
     fill(@mutable bytes[..], @mutable imports[..], 0);
@@ -2567,8 +2622,9 @@ public machine test_aliases_are_local_across_large_import_batches()
         index: u64
     )
         requires bytes.length == 2322 && imports.length == 258 && index <= 129
-        terminates by 129 - index {
-        transition index < 129 {
+        terminates by 129 - index
+    {
+        match index < 129 {
             false -> {},
             true -> {
                 let start: u64 = index * 18;
@@ -2588,7 +2644,7 @@ public machine test_aliases_are_local_across_large_import_batches()
                 };
                 fill(bytes, imports, index + 1)
             }
-        }
+        };
     }
 
     machine copy(
@@ -2598,20 +2654,22 @@ public machine test_aliases_are_local_across_large_import_batches()
         index: u64
     )
         requires destination.length == 2322 && start <= 2304 && text.length == 18 && index <= 18
-        terminates by 18 - index {
-        transition index < 18 {
+        terminates by 18 - index
+    {
+        match index < 18 {
             false -> {},
             true -> {
                 destination[start + index] = text[index];
                 copy(destination, start, text, index + 1)
             }
-        }
+        };
     }
 }
 
 public machine test_sparse_import_targets_keep_distinct_scopes()
     satisfies ResolveSourceBatchTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "use a.omg as first; use b.omg as second;";
     // Select IDs 1 and 5. They share an initial bucket in the four-slot index.
     let files: [|custody|::SourceFile; 6] = [

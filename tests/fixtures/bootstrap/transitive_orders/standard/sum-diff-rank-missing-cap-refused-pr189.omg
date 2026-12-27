@@ -4,13 +4,19 @@ machine merge_missing_cap(a: @[u8], b: @[u8], li: u64, ri: u64) -> u64
     requires ri <= b.length
     terminates by a.length - li + b.length - ri
 {
-    match li < a.length {
+    transition li < a.length {
         true -> merge_missing_cap(a, b, li + 1u64, ri),
-        false -> match ri < b.length {
+        false -> merge_missing_cap_advance(a, b, li, ri)
+    }
+
+    machine merge_missing_cap_advance(a: @[u8], b: @[u8], li: u64, ri: u64) -> u64
+    requires li <= a.length
+    requires ri <= b.length
+    terminates by a.length - li + b.length - ri
+        requires li >= a.length { transition ri < b.length {
             true -> merge_missing_cap(a, b, li, ri + 1u64),
             false -> 0u64
-        }
-    }
+        } }
 }
 
 public machine main() -> u8 { 42u8 }

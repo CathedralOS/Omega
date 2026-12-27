@@ -413,8 +413,9 @@ public machine advance_epoch_single(
     counter: @mutable u32
 ) -> u32
     reaches none
-    ensures result >= 1u32 {
-    match $counter < 4294967295u32 {
+    ensures result >= 1u32
+{
+    let outcome: u32 = match $counter < 4294967295u32 {
         true -> {
             let next: u32 = $counter + 1u32;
             $counter = next;
@@ -425,7 +426,8 @@ public machine advance_epoch_single(
             $counter = 1u32;
             1u32
         }
-    }
+    };
+    outcome
 }
 
 public machine advance_epoch_pair(
@@ -434,8 +436,9 @@ public machine advance_epoch_pair(
     counter: @mutable u32
 ) -> u32
     reaches none
-    ensures result >= 1u32 {
-    match $counter < 4294967295u32 {
+    ensures result >= 1u32
+{
+    let outcome: u32 = match $counter < 4294967295u32 {
         true -> {
             let next: u32 = $counter + 1u32;
             $counter = next;
@@ -447,7 +450,8 @@ public machine advance_epoch_pair(
             $counter = 1u32;
             1u32
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_policy_roots(
@@ -459,9 +463,10 @@ public machine collect_policy_roots(
     output_roots: @mutable [|reflection|::SymbolKey]
 ) -> u64
     reaches none
-    ensures result <= output_roots.length {
+    ensures result <= output_roots.length
+{
     let root_position: u64 = selection_root_node as u64;
-    match root_position >= static_args.length {
+    let outcome: u64 = match root_position >= static_args.length {
         true -> 0u64,
         false -> {
             let root_node: StaticArgumentNode = static_args[root_position];
@@ -486,14 +491,16 @@ public machine collect_policy_roots(
                 max_steps
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine unwrap_constrained(
     type_nodes: @[TypeReferenceNodeRecord],
     root_type: u32
 ) -> u32
-    reaches none {
+    reaches none
+{
     |domain_classification|::unwrap_constrained_loop(type_nodes, root_type, type_nodes.length)
 }
 
@@ -507,8 +514,9 @@ public machine is_scalar_domain(
     current_epoch: u32,
     scratch_type_stack: @mutable [u32]
 ) -> bool8
-    reaches none {
-    match target_type == INVALID_HANDLE || scratch_type_stack.length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match target_type == INVALID_HANDLE || scratch_type_stack.length == 0u64 {
         true -> false,
         false -> {
             scratch_type_stack[0u64] = target_type;
@@ -528,7 +536,8 @@ public machine is_scalar_domain(
                 max_steps
             )
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demanded.rs::is_layout_storage_type`.
@@ -537,10 +546,11 @@ public machine is_layout_storage_type(
     type_nodes: @[TypeReferenceNodeRecord],
     base_type: u32
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let unwrapped: u32 = unwrap_constrained(type_nodes, base_type);
     let position: u64 = unwrapped as u64;
-    match unwrapped == INVALID_HANDLE || position >= type_nodes.length {
+    let outcome: bool8 = match unwrapped == INVALID_HANDLE || position >= type_nodes.length {
         true -> false,
         false -> {
             let node: TypeReferenceNodeRecord = type_nodes[position];
@@ -557,7 +567,8 @@ public machine is_layout_storage_type(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `demanded.rs::is_access_vocabulary_call` and `is_access_vocabulary_call_or_template`.
@@ -565,8 +576,9 @@ public machine is_access_vocabulary_call(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool8
-    reaches none {
-    match !|reflection|::symbol_key_is_valid(target_symbol) {
+    reaches none
+{
+    let outcome: bool8 = match !|reflection|::symbol_key_is_valid(target_symbol) {
         true -> false,
         false -> {
             let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
@@ -581,15 +593,17 @@ public machine is_access_vocabulary_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_access_vocabulary_call_or_template(
     symbol_metas: @[SymbolMeta],
     target_symbol: |reflection|::SymbolKey
 ) -> bool8
-    reaches none {
-    match is_access_vocabulary_call(symbol_metas, target_symbol) {
+    reaches none
+{
+    let outcome: bool8 = match is_access_vocabulary_call(symbol_metas, target_symbol) {
         true -> true,
         false -> {
             let meta_index: u64 = |declaration_lookup|::find_symbol_meta_loop(symbol_metas, target_symbol, 0u64);
@@ -598,14 +612,16 @@ public machine is_access_vocabulary_call_or_template(
                 false -> is_access_vocabulary_call(symbol_metas, symbol_metas[meta_index].instantiation_template)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine membership_root_symbol(
     expr_nodes: @[ExpressionNodeRecord],
     root_expr: u32
 ) -> |reflection|::SymbolKey
-    reaches none {
+    reaches none
+{
     |signature_contracts|::membership_root_symbol_loop(expr_nodes, root_expr, expr_nodes.length)
 }
 
@@ -617,8 +633,9 @@ public machine is_synthesized_parameter_domain_contract(
     signature: TraitSignatureRecord,
     contract: SignatureContractRecord
 ) -> bool8
-    reaches none {
-    match contract.has_keyword_source_span || contract.kind != CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match contract.has_keyword_source_span || contract.kind != CONTRACT_KIND_REQUIRES || contract.has_binding || contract.facts_length == 0u64 {
         true -> false,
         false ->
             match contract.facts_start <= proof_facts.length && contract.facts_length <= proof_facts.length - contract.facts_start && signature.params_start <= params.length
@@ -636,7 +653,8 @@ public machine is_synthesized_parameter_domain_contract(
                         signature.params_length
                     )
             }
-    }
+    };
+    outcome
 }
 
 public machine signature_requires_all_parameters(
@@ -646,8 +664,9 @@ public machine signature_requires_all_parameters(
     contracts: @[SignatureContractRecord],
     signature: TraitSignatureRecord
 ) -> bool8
-    reaches none {
-    match signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
+    reaches none
+{
+    transition signature.contracts_start <= contracts.length && signature.contracts_length <= contracts.length - signature.contracts_start {
         false -> false,
         true -> |signature_contracts|::signature_requires_all_parameters_loop(expr_nodes, proof_facts, params, contracts, signature, 0u64)
     }
@@ -668,7 +687,8 @@ public machine demand_domain(
     scratch_policy_roots: @mutable [|reflection|::SymbolKey]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     match !|reflection|::symbol_key_is_valid(target_symbol) {
         true -> {},
         false -> {
@@ -689,7 +709,7 @@ public machine demand_domain(
                 scratch_policy_roots
             )
         }
-    }
+    };
 }
 
 // Mirrors `DomainDemandCollector::scan_type_domains`.
@@ -726,7 +746,8 @@ public machine scan_type_domains(
     scratch_type_frames: @mutable [TypeScanFrame]
 )
     reaches none
-    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length {
+    requires candidate_count <= candidates.length && candidate_count <= candidate_index.length
+{
     match root_type == INVALID_HANDLE || scratch_type_frames.length == 0u64 {
         true -> {},
         false -> {
@@ -765,7 +786,7 @@ public machine scan_type_domains(
                 max_steps
             )
         }
-    }
+    };
 }
 
 // Mirrors `demanded.rs::demanded_policy_domains` 1:1.
@@ -836,7 +857,8 @@ public machine demanded_policy_domains(
     output_handles: @mutable [u32]
 ) -> DemandOutcome
     reaches none
-    ensures result.demanded_count <= output_handles.length {
+    ensures result.demanded_count <= output_handles.length
+{
     |demand_storage|::zero_u32_slice_loop(visited_full_epochs, 0u64);
     |demand_storage|::zero_u32_slice_loop(visited_sig_epochs, 0u64);
     |demand_storage|::zero_u32_slice_loop(visited_zero_type_epochs, 0u64);
@@ -862,7 +884,7 @@ public machine demanded_policy_domains(
         scratch_zero_types
     );
     let candidate_count: u64 = admission.count;
-    match admission.status != DEMAND_OK || candidate_count == 0u64 {
+    let outcome: DemandOutcome = match admission.status != DEMAND_OK || candidate_count == 0u64 {
         true -> DemandOutcome { status: admission.status, demanded_count: 0u64 },
         false -> {
             |live_candidates|::sort_candidate_index_heapsort(candidate_index, candidate_count);
@@ -1059,7 +1081,8 @@ public machine demanded_policy_domains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data TypeKindTag [copy] {
@@ -1075,7 +1098,7 @@ public data TypeKindTag [copy] {
 public machine decode_type_kind(
     raw: u8
 ) -> TypeKindTag {
-    match raw {
+    transition raw {
         1u8 -> TypeKindTag::Constrained,
         2u8 -> TypeKindTag::Reference,
         3u8 -> TypeKindTag::Named,
@@ -1110,7 +1133,7 @@ public data ExprKindTag [copy] {
 public machine decode_expr_kind(
     raw: u8
 ) -> ExprKindTag {
-    match raw {
+    transition raw {
         1u8 -> ExprKindTag::Name,
         2u8 -> ExprKindTag::Cast,
         3u8 -> ExprKindTag::Member,
@@ -1146,7 +1169,7 @@ public data StmtKindTag [copy] {
 public machine decode_stmt_kind(
     raw: u8
 ) -> StmtKindTag {
-    match raw {
+    transition raw {
         1u8 -> StmtKindTag::LocalData,
         2u8 -> StmtKindTag::Assignment,
         3u8 -> StmtKindTag::Call,
@@ -1168,7 +1191,7 @@ public data WorkKindTag [copy] {
 public machine decode_work_kind(
     raw: u8
 ) -> WorkKindTag {
-    match raw {
+    transition raw {
         1u8 -> WorkKindTag::Expression,
         2u8 -> WorkKindTag::Statement,
         3u8 -> WorkKindTag::Destructure,

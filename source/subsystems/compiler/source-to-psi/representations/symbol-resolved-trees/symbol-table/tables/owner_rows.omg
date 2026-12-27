@@ -51,8 +51,9 @@ machine osr_slice_upper_bound(
     requires lo <= rows.length
     requires span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         _ -> {
             let span_m1: u64 = span - 1u64;
@@ -60,7 +61,7 @@ machine osr_slice_upper_bound(
             match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition owner_key_le(rows[mid].owner, key) {
+                    match owner_key_le(rows[mid].owner, key) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let remaining: u64 = span_m1 - half;
@@ -75,7 +76,8 @@ machine osr_slice_upper_bound(
                 _ -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine osr_slice_lower_bound(
@@ -87,8 +89,9 @@ machine osr_slice_lower_bound(
     requires lo <= rows.length
     requires span <= rows.length - lo
     ensures result <= rows.length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         _ -> {
             let span_m1: u64 = span - 1u64;
@@ -96,7 +99,7 @@ machine osr_slice_lower_bound(
             match half <= span_m1 && half < rows.length - lo {
                 true -> {
                     let mid: u64 = lo + half;
-                    transition owner_key_lt(rows[mid].owner, key) {
+                    match owner_key_lt(rows[mid].owner, key) {
                         true -> {
                             let next_lo: u64 = mid + 1u64;
                             let remaining: u64 = span_m1 - half;
@@ -111,7 +114,8 @@ machine osr_slice_lower_bound(
                 _ -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine osr_slice_shift_right(
@@ -120,14 +124,15 @@ machine osr_slice_shift_right(
     current: u64
 )
     requires position <= current && current < rows.length
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             rows[current] = rows[current - 1u64];
             osr_slice_shift_right(rows, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Unbounded slice-backed push preserving insertion order per owner, with an
@@ -137,21 +142,21 @@ public machine osr_push_slice(
     byte_length: u64,
     entry: OwnedEntry
 ) -> OsrPushSliceResult {
-    transition byte_length < rows.length {
+    let outcome: OsrPushSliceResult = match byte_length < rows.length {
         false -> OsrPushSliceResult { ok: false, next_len: byte_length },
         true -> {
             let at_tail: bool8 = match byte_length == 0u64 {
                 true -> true,
                 _ -> owner_key_le(rows[byte_length - 1u64].owner, entry.owner)
             };
-            transition at_tail {
+            match at_tail {
                 true -> {
                     rows[byte_length] = entry;
                     OsrPushSliceResult { ok: true, next_len: byte_length + 1u64 }
                 },
                 _ -> {
                     let position: u64 = osr_slice_upper_bound(rows, 0u64, byte_length, entry.owner);
-                    transition position <= byte_length {
+                    match position <= byte_length {
                         true -> {
                             osr_slice_shift_right(rows, position, byte_length);
                             rows[position] = entry;
@@ -162,7 +167,8 @@ public machine osr_push_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed range lookup returning `[start, end)` in insertion order.
@@ -177,17 +183,17 @@ public machine osr_positions_owned_by_slice(
         _ -> rows.length
     };
     let start: u64 = osr_slice_lower_bound(rows, 0u64, limit, owner);
-    transition start < limit {
+    let outcome: OwnerRange = match start < limit {
         false -> OwnerRange { start: start, end: start },
         true -> {
-            transition owner_key_eq(rows[start].owner, owner) {
+            match owner_key_eq(rows[start].owner, owner) {
                 false -> OwnerRange { start: start, end: start },
                 true -> {
                     let next: u64 = start + 1u64;
-                    transition next < limit {
+                    match next < limit {
                         false -> OwnerRange { start: start, end: next },
                         true -> {
-                            transition owner_key_eq(rows[next].owner, owner) {
+                            match owner_key_eq(rows[next].owner, owner) {
                                 false -> OwnerRange { start: start, end: next },
                                 true -> {
                                     let tail_lo: u64 = next + 1u64;
@@ -201,7 +207,8 @@ public machine osr_positions_owned_by_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed sort validation. Fails closed (`false`) if `len > rows.length`.
@@ -209,15 +216,16 @@ public machine osr_is_sorted_valid_slice(
     rows: @[OwnedEntry],
     byte_length: u64
 ) -> bool8 {
-    transition byte_length > rows.length {
+    let outcome: bool8 = match byte_length > rows.length {
         true -> false,
         false -> {
-            transition byte_length <= 1u64 {
+            match byte_length <= 1u64 {
                 true -> true,
                 _ -> check(rows, 1u64, byte_length)
             }
         }
-    }
+    };
+    outcome
 
     machine check(
         range_value: @[OwnedEntry],
@@ -225,15 +233,17 @@ public machine osr_is_sorted_valid_slice(
         limit: u64
     ) -> bool8
         requires index >= 1u64 && index <= limit && limit <= range_value.length
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index < limit {
             true -> {
-                transition owner_key_le(range_value[index - 1u64].owner, range_value[index].owner) {
+                match owner_key_le(range_value[index - 1u64].owner, range_value[index].owner) {
                     true -> check(range_value, index + 1u64, limit),
                     _ -> false
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

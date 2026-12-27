@@ -14,7 +14,8 @@ machine plan_exports(
     state: @mutable |emit|::WasmWorkspace,
     name_pool: @mutable [u8]
 ) -> u64
-    requires name_pool.length == 256u64 {
+    requires name_pool.length == 256u64
+{
     let memory: @[u8] = "memory";
     let realloc: @[u8] = "cabi_realloc";
     let has_memory: bool8 = (state.memory in |emit|::LinearMemory::Private) == true;
@@ -27,7 +28,7 @@ machine plan_exports(
         true -> memory.length,
         false -> 0
     };
-    transition {
+    let outcome: u64 = match {
         name.length == 0 || name.length > name_pool.length -> 0,
         has_memory && (same(name, memory, 0) || !put(state, name_pool, 0, 0, memory, |module_codec|::EXPORT_KIND_MEMORY, 0)) -> 0,
         component && same(name, realloc, 0) -> 0,
@@ -35,7 +36,8 @@ machine plan_exports(
         !component -> slot + 1,
         put(state, name_pool, slot + 1, start + name.length, realloc, |module_codec|::EXPORT_KIND_FUNC, helper) -> slot + 2,
         _ -> 0
-    }
+    };
+    outcome
 
     machine same(
         left: @[u8],
@@ -43,7 +45,8 @@ machine plan_exports(
         index: u64
     ) -> bool8
         requires index <= left.length
-        terminates by left.length - index {
+        terminates by left.length - index
+    {
         transition {
             left.length != right.length -> false,
             index >= left.length -> true,
@@ -61,7 +64,7 @@ machine plan_exports(
         kind: u8,
         item: u32
     ) -> bool8 {
-        transition {
+        let outcome: bool8 = match {
             slot >= module.exports.length -> false,
             |emit|::copy_bytes_bounded(name_pool, start, name, name.length).status != |leb|::CODEC_OK -> false,
             _ -> {
@@ -73,7 +76,8 @@ machine plan_exports(
                 };
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -106,16 +110,10 @@ machine encode(
     };
     match cursor.status == |leb|::CODEC_OK {
         true -> {
-            cursor = match
-            state.memory {
-                |emit|::LinearMemory::Absent -> cursor, |emit|::LinearMemory::Private { layout } -> |arena|::encode_private_memory(
-                    layout,
-                    out_bytes,
-                    cursor.next_cursor,
-                    section_scratch
-                )
-            }
-            ;
+            cursor = match state.memory {
+                |emit|::LinearMemory::Absent -> cursor,
+                |emit|::LinearMemory::Private { layout } -> |arena|::encode_private_memory(layout, out_bytes, cursor.next_cursor, section_scratch)
+            };
         },
         false -> {}
     };

@@ -52,8 +52,9 @@ machine inspect_key_order_loop(
     has_adjacent_dup: bool8
 ) -> PendingKeyRun
     requires index <= keys.length
-    terminates by keys.length - index {
-    match index < keys.length {
+    terminates by keys.length - index
+{
+    let outcome: PendingKeyRun = match index < keys.length {
         false -> PendingKeyRun { is_sorted: is_sorted, has_duplicates: has_adjacent_dup },
         true ->
             match index == 0u64 {
@@ -66,7 +67,8 @@ machine inspect_key_order_loop(
                     inspect_key_order_loop(keys, index + 1u64, next_sorted, next_dup)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Single-pass scan over pending symbol keys checking monotonic order and
@@ -82,18 +84,18 @@ machine write_u32_checked(
     index: u64,
     value: u32
 ) {
-    transition index < buffer.length {
+    match index < buffer.length {
         true -> {
             buffer[index] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine sat_inc_u32(
     value: u32
 ) -> u32 {
-    match value < 4294967295u32 {
+    transition value < 4294967295u32 {
         true -> value + 1u32,
         false -> 4294967295u32
     }
@@ -109,8 +111,9 @@ machine partition_by_mask_loop(
     remaining: u32
 ) -> PartitionCounts
     requires index <= body_ordinals.length
-    terminates by body_ordinals.length - index {
-    match index < body_ordinals.length {
+    terminates by body_ordinals.length - index
+{
+    let outcome: PartitionCounts = match index < body_ordinals.length {
         false -> PartitionCounts {
                 taken_count: taken,
                 remaining_count: remaining,
@@ -134,7 +137,8 @@ machine partition_by_mask_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass partition of pending machine bodies into demanded and remaining
@@ -154,15 +158,17 @@ machine contains_u32_loop(
     index: u64
 ) -> bool8
     requires index <= haystack.length
-    terminates by haystack.length - index {
-    match index < haystack.length {
+    terminates by haystack.length - index
+{
+    let outcome: bool8 = match index < haystack.length {
         false -> false,
         true ->
             match haystack[index] == needle {
                 true -> true,
                 false -> contains_u32_loop(haystack, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine is_nondecreasing_u32_loop(
@@ -170,8 +176,9 @@ machine is_nondecreasing_u32_loop(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index < values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index < values.length {
         false -> true,
         true ->
             match index == 0u64 {
@@ -182,7 +189,8 @@ machine is_nondecreasing_u32_loop(
                         true -> is_nondecreasing_u32_loop(values, index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u32_loop(
@@ -193,8 +201,9 @@ machine binary_search_u32_loop(
 ) -> bool8
     requires low <= values.length
     requires span <= values.length - low
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: bool8 = match span == 0u64 {
         true -> false,
         false -> {
             let half: u64 = span / 2u64;
@@ -214,14 +223,15 @@ machine binary_search_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u32_sorted(
     haystack: @[u32],
     needle: u32
 ) -> bool8 {
-    match haystack.length > 0u64 {
+    let outcome: bool8 = match haystack.length > 0u64 {
         false -> false,
         true -> {
             let first: u32 = haystack[0u64];
@@ -236,7 +246,8 @@ machine contains_u32_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine partition_by_slot_order_loop(
@@ -253,8 +264,9 @@ machine partition_by_slot_order_loop(
     fallback_checks: u32
 ) -> PartitionCounts
     requires index <= body_symbols.length
-    terminates by body_symbols.length - index {
-    match index < body_symbols.length {
+    terminates by body_symbols.length - index
+{
+    let outcome: PartitionCounts = match index < body_symbols.length {
         false -> PartitionCounts {
                 taken_count: taken,
                 remaining_count: remaining,
@@ -330,7 +342,8 @@ machine partition_by_slot_order_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Partition pending bodies by pre-assigned slot order; when `has_duplicates` is
@@ -356,8 +369,9 @@ machine scan_new_flags_loop(
     hits: u32
 ) -> u32
     requires cursor <= flags.length
-    terminates by flags.length - cursor {
-    match cursor < flags.length {
+    terminates by flags.length - cursor
+{
+    let outcome: u32 = match cursor < flags.length {
         false -> hits,
         true -> {
             let next_hits: u32 = match flags[cursor] != 0u8 {
@@ -366,7 +380,8 @@ machine scan_new_flags_loop(
             };
             scan_new_flags_loop(flags, cursor + 1u64, next_hits)
         }
-    }
+    };
+    outcome
 }
 
 machine has_any_new_flag_loop(
@@ -374,15 +389,17 @@ machine has_any_new_flag_loop(
     cursor: u64
 ) -> bool8
     requires cursor <= flags.length
-    terminates by flags.length - cursor {
-    match cursor < flags.length {
+    terminates by flags.length - cursor
+{
+    let outcome: bool8 = match cursor < flags.length {
         false -> false,
         true ->
             match flags[cursor] != 0u8 {
                 true -> true,
                 false -> has_any_new_flag_loop(flags, cursor + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Advance incremental demand-closure cursors and decide which machine-table
@@ -394,11 +411,10 @@ public machine plan_closure_machine_scan(
     demanded_type_natural_flags: @[u8],
     has_subject_sources: bool8
 ) -> ClosureStepPlan {
-    let float_start: u64 = match
-    state.float_visited_cursor <= visited_float_flags.length {
-        true -> state.float_visited_cursor, false -> visited_float_flags.length
-    }
-    ;
+    let float_start: u64 = match state.float_visited_cursor <= visited_float_flags.length {
+        true -> state.float_visited_cursor,
+        false -> visited_float_flags.length
+    };
     let new_floats: u32 = scan_new_flags_loop(visited_float_flags, float_start, 0u32);
     state.float_visited_cursor = visited_float_flags.length;
 
@@ -406,16 +422,14 @@ public machine plan_closure_machine_scan(
     state.prev_demanded_traits_len = demanded_traits_len;
     state.trait_sources_cursor = demanded_traits_len;
 
-    let natural_start: u64 = match
-    state.naturals_cursor <= demanded_type_natural_flags.length {
-        true -> state.naturals_cursor, false -> demanded_type_natural_flags.length
-    }
-    ;
-    let found_new_natural: bool8 = match
-    state.naturals_found {
-        true -> false, false -> has_any_new_flag_loop(demanded_type_natural_flags, natural_start)
-    }
-    ;
+    let natural_start: u64 = match state.naturals_cursor <= demanded_type_natural_flags.length {
+        true -> state.naturals_cursor,
+        false -> demanded_type_natural_flags.length
+    };
+    let found_new_natural: bool8 = match state.naturals_found {
+        true -> false,
+        false -> has_any_new_flag_loop(demanded_type_natural_flags, natural_start)
+    };
     state.naturals_cursor = demanded_type_natural_flags.length;
     let naturals_now: bool8 = state.naturals_found || found_new_natural;
     state.naturals_found = naturals_now;

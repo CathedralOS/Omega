@@ -140,8 +140,9 @@ machine find_settled_source_loop(
     index: u64
 ) -> u64
     requires byte_length <= settled.length, index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true -> {
             match settled[index].source_id == source_id {
                 true -> index,
@@ -149,7 +150,8 @@ machine find_settled_source_loop(
             }
         },
         false -> byte_length
-    }
+    };
+    outcome
 }
 
 public machine remember_settled_slice(
@@ -158,9 +160,10 @@ public machine remember_settled_slice(
     incoming: SettledSourceEntry
 ) -> RememberSettledResult
     requires byte_length <= settled.length
-    ensures result.new_len <= settled.length {
+    ensures result.new_len <= settled.length
+{
     let found: u64 = find_settled_source_loop(@settled[..], byte_length, incoming.source_id, 0u64);
-    transition found < byte_length {
+    let outcome: RememberSettledResult = match found < byte_length {
         true -> {
             let earlier: SettledSourceEntry = settled[found];
             match incoming.capture_digest != earlier.capture_digest {
@@ -199,7 +202,7 @@ public machine remember_settled_slice(
             }
         },
         false -> {
-            transition byte_length < settled.length {
+            match byte_length < settled.length {
                 true -> {
                     settled[byte_length] = incoming;
                     RememberSettledResult {
@@ -211,7 +214,8 @@ public machine remember_settled_slice(
                 false -> RememberSettledResult { err: ERR_CAPACITY, index: 0, new_len: byte_length }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -227,7 +231,7 @@ public machine staged_grants_admits(
     grants: StagedGrants,
     op_kind: u8
 ) -> bool8 {
-    transition op_kind == OP_SEND_DATAGRAM || op_kind == OP_RECV_DATAGRAM {
+    let outcome: bool8 = match op_kind == OP_SEND_DATAGRAM || op_kind == OP_RECV_DATAGRAM {
         true -> {
             grants.network_kind == NET_GRANTED
         },
@@ -237,7 +241,8 @@ public machine staged_grants_admits(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -295,8 +300,9 @@ machine find_prepared_loop(
     index: u64
 ) -> u64
     requires prep_count <= prepared.length, index <= prep_count
-    terminates by prep_count - index {
-    transition index < prep_count {
+    terminates by prep_count - index
+{
+    let outcome: u64 = match index < prep_count {
         true -> {
             let position: PreparedEntry = prepared[index];
             match position.purpose == purpose && position.ordinal == ordinal {
@@ -305,7 +311,8 @@ machine find_prepared_loop(
             }
         },
         false -> prep_count
-    }
+    };
+    outcome
 }
 
 machine check_prepared_entries_loop(
@@ -314,8 +321,9 @@ machine check_prepared_entries_loop(
     index: u64
 ) -> u8
     requires prep_count <= prepared.length, index <= prep_count
-    terminates by prep_count - index {
-    transition index < prep_count {
+    terminates by prep_count - index
+{
+    let outcome: u8 = match index < prep_count {
         false -> STATUS_OK,
         true -> {
             let position: PreparedEntry = prepared[index];
@@ -330,7 +338,8 @@ machine check_prepared_entries_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_demanded_sources_loop(
@@ -341,8 +350,9 @@ machine check_demanded_sources_loop(
     index: u64
 ) -> u8
     requires demand_count <= demands.length, prep_count <= prepared.length, index <= demand_count
-    terminates by demand_count - index {
-    transition index < demand_count {
+    terminates by demand_count - index
+{
+    let outcome: u8 = match index < demand_count {
         false -> STATUS_OK,
         true -> {
             let depth: DemandedSource = demands[index];
@@ -350,7 +360,7 @@ machine check_demanded_sources_loop(
                 true -> ERR_INVALID_PURPOSE,
                 false -> {
                     let position: u64 = find_prepared_loop(prepared, prep_count, depth.purpose, depth.request_ordinal, 0u64);
-                    transition position < prep_count && position < prepared.length {
+                    match position < prep_count && position < prepared.length {
                         false -> ERR_DEMAND_NOT_PREPARED,
                         true -> {
                             match prepared[position].settled_identity != depth.package_identity {
@@ -362,7 +372,8 @@ machine check_demanded_sources_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_name(
@@ -387,8 +398,9 @@ machine alias_seen_loop(
     index: u64
 ) -> bool8
     requires index <= issued.length, issued.length <= bindings.length
-    terminates by issued.length - index {
-    transition index < issued.length {
+    terminates by issued.length - index
+{
+    let outcome: bool8 = match index < issued.length {
         false -> false,
         true -> {
             let prior: SuccessorBinding = bindings[index];
@@ -396,12 +408,13 @@ machine alias_seen_loop(
                 true -> |views|::view_bytes_equal(aliases, prior.name, spelling),
                 false -> |views|::view_bytes_equal(names, prior.name, spelling)
             };
-            transition issued[index].purpose == purpose && same {
+            match issued[index].purpose == purpose && same {
                 true -> true,
                 false -> alias_seen_loop(issued, bindings, aliases, names, purpose, spelling, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_demanded_loop(
@@ -412,8 +425,9 @@ machine is_demanded_loop(
     index: u64
 ) -> bool8
     requires demand_count <= demands.length, index <= demand_count
-    terminates by demand_count - index {
-    transition index < demand_count {
+    terminates by demand_count - index
+{
+    let outcome: bool8 = match index < demand_count {
         true -> {
             let depth: DemandedSource = demands[index];
             match depth.purpose == purpose && depth.request_ordinal == ordinal {
@@ -422,7 +436,8 @@ machine is_demanded_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine count_if(
@@ -431,7 +446,8 @@ machine count_if(
     next_index: u64
 ) -> u64
     requires count < next_index
-    ensures result <= next_index {
+    ensures result <= next_index
+{
     transition include {
         true -> count + 1,
         false -> count
@@ -455,8 +471,9 @@ machine join_registrations(
 ) -> SuccessorInputsSummary
     requires index <= issued.length && issued.length <= bindings.length
     requires products <= index && libraries <= index && inputs <= index
-    terminates by issued.length - index {
-    transition index == issued.length {
+    terminates by issued.length - index
+{
+    let outcome: SuccessorInputsSummary = match index == issued.length {
         true -> SuccessorInputsSummary {
                 err: STATUS_OK,
                 binding_count: index,
@@ -484,7 +501,7 @@ machine join_registrations(
                 true -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(aliases, name), 0),
                 false -> alias_seen_loop(@issued[..index], @bindings[..index], aliases, names, request.purpose, read_name(names, name), 0)
             };
-            transition {
+            match {
                 request.purpose > PURPOSE_BUILD -> SuccessorInputsSummary { err: ERR_INVALID_PURPOSE, .. },
                 row >= prepared.length -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
                 !|identity|::is_snake_case(read_name(names, declared)) || (explicit && !|identity|::is_snake_case(read_name(aliases, name))) ->
@@ -515,7 +532,8 @@ machine join_registrations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compact open-addressing probe tables (512 x u16 = 1 KB, load factor <= 0.50 for <= 256 items).
@@ -527,7 +545,8 @@ machine purpose_ordinal_slot_hash(
     purpose: u8,
     ordinal: u64
 ) -> u64
-    ensures result < PROBE_SLOTS {
+    ensures result < PROBE_SLOTS
+{
     let low_part: u64 = ordinal & 65535u64;
     let high_part: u64 = (ordinal >> 16u64) & 65535u64;
     let mixed: u64 = low_part + high_part * 37u64 + (purpose as u64) * 193u64;
@@ -543,14 +562,16 @@ machine alias_bytes_hash_loop(
 ) -> u64
     requires index <= bytes.length && accumulator < 65536u64
     ensures result < PROBE_SLOTS
-    terminates by bytes.length - index {
-    transition index >= bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: u64 = match index >= bytes.length {
         true -> ((accumulator + (purpose as u64) * 193u64) & PROBE_MASK),
         false -> {
             let next_acc: u64 = (((accumulator & 4095u64) * 131u64) + (bytes[index] as u64)) & 65535u64;
             alias_bytes_hash_loop(purpose, bytes, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine prepared_insert_probe(
@@ -564,8 +585,9 @@ machine prepared_insert_probe(
     steps_left: u64
 ) -> bool8
     requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index < prep_count && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left == 0u64 {
         true -> false,
         false -> {
             let entry: u16 = slots[slot];
@@ -584,7 +606,8 @@ machine prepared_insert_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepared_lookup_probe(
@@ -597,8 +620,9 @@ machine prepared_lookup_probe(
     steps_left: u64
 ) -> u64
     requires prep_count <= prepared.length && prep_count <= PROBE_CAP && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: u64 = match steps_left == 0u64 {
         true -> prep_count,
         false -> {
             let entry: u16 = slots[slot];
@@ -613,7 +637,8 @@ machine prepared_lookup_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_and_index_prepared_loop(
@@ -623,8 +648,9 @@ machine check_and_index_prepared_loop(
     slots: @mutable [u16; PROBE_SLOTS]
 ) -> u8
     requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index <= prep_count
-    terminates by prep_count - index {
-    transition index >= prep_count {
+    terminates by prep_count - index
+{
+    let outcome: u8 = match index >= prep_count {
         true -> STATUS_OK,
         false -> {
             let position: PreparedEntry = prepared[index];
@@ -646,7 +672,8 @@ machine check_and_index_prepared_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine demand_insert_probe(
@@ -660,8 +687,9 @@ machine demand_insert_probe(
     steps_left: u64
 )
     requires demand_count <= demands.length && demand_count <= PROBE_CAP && index < demand_count && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    match steps_left == 0u64 {
         true -> {},
         false -> {
             let entry: u16 = slots[slot];
@@ -679,7 +707,7 @@ machine demand_insert_probe(
                 }
             }
         }
-    }
+    };
 }
 
 machine demand_contains_probe(
@@ -692,8 +720,9 @@ machine demand_contains_probe(
     steps_left: u64
 ) -> bool8
     requires demand_count <= demands.length && demand_count <= PROBE_CAP && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left == 0u64 {
         true -> false,
         false -> {
             let entry: u16 = slots[slot];
@@ -708,7 +737,8 @@ machine demand_contains_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_and_index_demands_loop(
@@ -722,8 +752,9 @@ machine check_and_index_demands_loop(
 ) -> u8
     requires demand_count <= demands.length && demand_count <= PROBE_CAP
     requires prep_count <= prepared.length && prep_count <= PROBE_CAP && index <= demand_count
-    terminates by demand_count - index {
-    transition index >= demand_count {
+    terminates by demand_count - index
+{
+    let outcome: u8 = match index >= demand_count {
         true -> STATUS_OK,
         false -> {
             let depth: DemandedSource = demands[index];
@@ -739,7 +770,7 @@ machine check_and_index_demands_loop(
                         purpose_ordinal_slot_hash(depth.purpose, depth.request_ordinal),
                         PROBE_SLOTS
                     );
-                    transition position < prep_count && position < prepared.length {
+                    match position < prep_count && position < prepared.length {
                         false -> ERR_DEMAND_NOT_PREPARED,
                         true -> {
                             match prepared[position].settled_identity != depth.package_identity {
@@ -763,7 +794,8 @@ machine check_and_index_demands_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alias_insert_probe(
@@ -779,8 +811,9 @@ machine alias_insert_probe(
     steps_left: u64
 ) -> bool8
     requires index <= issued.length && index <= bindings.length && issued.length <= PROBE_CAP && slot < PROBE_SLOTS
-    terminates by steps_left {
-    transition steps_left == 0u64 {
+    terminates by steps_left
+{
+    let outcome: bool8 = match steps_left == 0u64 {
         true -> false,
         false -> {
             let entry: u16 = slots[slot];
@@ -822,7 +855,8 @@ machine alias_insert_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_registrations_indexed(
@@ -843,8 +877,9 @@ machine join_registrations_indexed(
     requires demands.length <= PROBE_CAP && prepared.length <= PROBE_CAP && issued.length <= PROBE_CAP
     requires index <= issued.length && issued.length <= bindings.length
     requires products <= index && libraries <= index && inputs <= index
-    terminates by issued.length - index {
-    transition index == issued.length {
+    terminates by issued.length - index
+{
+    let outcome: SuccessorInputsSummary = match index == issued.length {
         true -> SuccessorInputsSummary {
                 err: STATUS_OK,
                 binding_count: index,
@@ -876,7 +911,7 @@ machine join_registrations_indexed(
                 Alias::Explicit { name as supplied } -> supplied
             };
             let explicit: bool8 = request.alias in Alias::Explicit;
-            transition {
+            match {
                 request.purpose > PURPOSE_BUILD -> SuccessorInputsSummary { err: ERR_INVALID_PURPOSE, .. },
                 row >= prepared.length -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
                 !|identity|::is_snake_case(read_name(names, declared)) || (explicit && !|identity|::is_snake_case(read_name(aliases, name))) ->
@@ -910,7 +945,7 @@ machine join_registrations_indexed(
                                 PROBE_SLOTS
                             )
                     };
-                    transition !unique {
+                    match !unique {
                         true -> SuccessorInputsSummary { err: ERR_DUPLICATE_STAGED_ALIAS, .. },
                         false -> {
                             let supply: bool8 = request.forwarded || product;
@@ -950,7 +985,8 @@ machine join_registrations_indexed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_successor_inputs(
@@ -964,17 +1000,18 @@ public machine validate_successor_inputs(
     names: @[u8],
     bindings: @mutable [SuccessorBinding]
 ) -> SuccessorInputsSummary
-    requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length {
-    transition prep_count > 12u64 && prep_count <= PROBE_CAP && demand_count <= PROBE_CAP {
+    requires demand_count <= demands.length, prep_count <= prepared.length, issued_len <= issued.length
+{
+    let outcome: SuccessorInputsSummary = match prep_count > 12u64 && prep_count <= PROBE_CAP && demand_count <= PROBE_CAP {
         true -> {
             mutable prep_slots: [u16; PROBE_SLOTS];
             let perr: u8 = check_and_index_prepared_loop(prepared, prep_count, 0u64, @mutable prep_slots);
-            transition perr != STATUS_OK {
+            match perr != STATUS_OK {
                 true -> SuccessorInputsSummary { err: perr, .. },
                 false -> {
                     mutable demand_slots: [u16; PROBE_SLOTS];
                     let derr: u8 = check_and_index_demands_loop(demands, demand_count, prepared, prep_count, @prep_slots, @mutable demand_slots, 0u64);
-                    transition {
+                    match {
                         derr != STATUS_OK -> SuccessorInputsSummary { err: derr, .. },
                         issued_len != prep_count -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
                         issued_len > bindings.length -> SuccessorInputsSummary { err: ERR_CAPACITY, .. },
@@ -1002,11 +1039,11 @@ public machine validate_successor_inputs(
         },
         false -> {
             let perr: u8 = check_prepared_entries_loop(prepared, prep_count, 0);
-            transition perr != STATUS_OK {
+            match perr != STATUS_OK {
                 true -> SuccessorInputsSummary { err: perr, .. },
                 false -> {
                     let derr: u8 = check_demanded_sources_loop(demands, demand_count, prepared, prep_count, 0);
-                    transition {
+                    match {
                         derr != STATUS_OK -> SuccessorInputsSummary { err: derr, .. },
                         issued_len != prep_count -> SuccessorInputsSummary { err: ERR_PREPARED_WITHOUT_REGISTRATION, .. },
                         issued_len > bindings.length -> SuccessorInputsSummary { err: ERR_CAPACITY, .. },
@@ -1015,7 +1052,8 @@ public machine validate_successor_inputs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1064,8 +1102,9 @@ machine target_in_reviews_loop(
     index: u64
 ) -> bool8
     requires review_count <= reviews.length, index <= review_count
-    terminates by review_count - index {
-    transition index < review_count {
+    terminates by review_count - index
+{
+    let outcome: bool8 = match index < review_count {
         true -> {
             match reviews[index].target_id == target_id {
                 true -> true,
@@ -1073,7 +1112,8 @@ machine target_in_reviews_loop(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine reviews_have_duplicate_target_loop(
@@ -1082,15 +1122,17 @@ machine reviews_have_duplicate_target_loop(
     index: u64
 ) -> bool8
     requires review_count <= reviews.length, index <= review_count
-    terminates by review_count - index {
-    transition index < review_count {
+    terminates by review_count - index
+{
+    let outcome: bool8 = match index < review_count {
         false -> false,
         true ->
             match target_in_reviews_loop(reviews, review_count, reviews[index].target_id, index + 1u64) {
                 true -> true,
                 false -> reviews_have_duplicate_target_loop(reviews, review_count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_no_dropped_targets_loop(
@@ -1101,8 +1143,9 @@ machine check_no_dropped_targets_loop(
     index: u64
 ) -> bool8
     requires accepted_count <= accepted_targets.length, review_count <= reviews.length, index <= accepted_count
-    terminates by accepted_count - index {
-    transition index < accepted_count {
+    terminates by accepted_count - index
+{
+    let outcome: bool8 = match index < accepted_count {
         false -> true,
         true -> {
             match target_in_reviews_loop(reviews, review_count, accepted_targets[index], 0u64) {
@@ -1110,14 +1153,15 @@ machine check_no_dropped_targets_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine propose_lock_target_check(
     record: ReviewTargetRecord,
     current_compiler_id: u64
 ) -> u8 {
-    transition record.recorded_compiler_id != current_compiler_id {
+    let outcome: u8 = match record.recorded_compiler_id != current_compiler_id {
         true -> ERR_COMPILER_IDENTITY_CHANGED,
         false -> {
             match record.resolution_comparison_fp != record.recorded_changes_fp {
@@ -1130,7 +1174,8 @@ public machine propose_lock_target_check(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_reviews_loop(
@@ -1140,8 +1185,9 @@ machine verify_reviews_loop(
     index: u64
 ) -> u8
     requires review_count <= reviews.length, index <= review_count
-    terminates by review_count - index {
-    transition index < review_count {
+    terminates by review_count - index
+{
+    let outcome: u8 = match index < review_count {
         false -> STATUS_OK,
         true -> {
             let range_value: ReviewTargetRecord = reviews[index];
@@ -1163,7 +1209,8 @@ machine verify_reviews_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // L1d-resident staging set (4 KiB, <= 256 target IDs at 50% load) backed by `omega_arena/direct_probe.omg`.
@@ -1178,8 +1225,9 @@ machine reviews_index_and_dup_check_loop(
     index: u64
 ) -> u8
     requires review_count <= reviews.length && index <= review_count
-    terminates by review_count - index {
-    transition index >= review_count {
+    terminates by review_count - index
+{
+    let outcome: u8 = match index >= review_count {
         true -> 0u8,
         false -> {
             let tid: u32 = reviews[index].target_id;
@@ -1193,7 +1241,8 @@ machine reviews_index_and_dup_check_loop(
                 false -> 2u8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_no_dropped_targets_indexed_loop(
@@ -1204,8 +1253,9 @@ machine check_no_dropped_targets_indexed_loop(
     index: u64
 ) -> bool8
     requires accepted_count <= accepted_targets.length && index <= accepted_count
-    terminates by accepted_count - index {
-    transition index >= accepted_count {
+    terminates by accepted_count - index
+{
+    let outcome: bool8 = match index >= accepted_count {
         true -> true,
         false -> {
             let tid: u32 = accepted_targets[index];
@@ -1214,7 +1264,8 @@ machine check_no_dropped_targets_indexed_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_review_targets_unique_and_complete(
@@ -1223,8 +1274,9 @@ machine check_review_targets_unique_and_complete(
     reviews: @[ReviewTargetRecord],
     review_count: u64
 ) -> u8
-    requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
-    transition review_count > 12u64 && review_count <= REVIEW_PROBE_CAP {
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length
+{
+    let outcome: u8 = match review_count > 12u64 && review_count <= REVIEW_PROBE_CAP {
         true -> {
             mutable review_slots: [|dp|::DirectProbeSlotU32Tag; 512];
             mutable review_hdr: |dp|::DirectProbeHeader = |dp|::direct_probe_u32_tag_init(@mutable review_slots[..], REVIEW_PROBE_SLOTS);
@@ -1240,7 +1292,7 @@ machine check_review_targets_unique_and_complete(
                 _ -> {
                     let has_dup: bool8 = reviews_have_duplicate_target_loop(reviews, review_count, 0u64);
                     let keeps_all: bool8 = !has_dup && check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64);
-                    transition {
+                    match {
                         has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
                         !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
                         _ -> STATUS_OK
@@ -1251,13 +1303,14 @@ machine check_review_targets_unique_and_complete(
         false -> {
             let has_dup: bool8 = reviews_have_duplicate_target_loop(reviews, review_count, 0u64);
             let keeps_all: bool8 = !has_dup && check_no_dropped_targets_loop(accepted_targets, accepted_count, reviews, review_count, 0u64);
-            transition {
+            match {
                 has_dup -> ERR_DUPLICATE_REVIEW_TARGET,
                 !keeps_all -> ERR_WOULD_DROP_ACCEPTED_TARGET,
                 _ -> STATUS_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_reviewed_package_publication(
@@ -1267,10 +1320,11 @@ public machine verify_reviewed_package_publication(
     reviews: @[ReviewTargetRecord],
     review_count: u64
 ) -> u8
-    requires accepted_count <= accepted_targets.length, review_count <= reviews.length {
+    requires accepted_count <= accepted_targets.length, review_count <= reviews.length
+{
     let assoc_ok: bool8 = inp.tx_project_root_id == inp.stage_live_root_id && inp.stage_replacement_is_build_omg && inp.stage_expected_digest == inp.replacement_expected_digest
         && inp.stage_replacement_digest == inp.replacement_actual_digest;
-    transition {
+    let outcome: u8 = match {
         !assoc_ok -> ERR_ASSOCIATION_MISMATCH,
         inp.planned_root_id != inp.stage_live_root_id -> ERR_PLAN_OTHER_PROJECT,
         !inp.before_lock_matches_accepted -> ERR_LOCK_CHANGED_DURING_REVIEW,
@@ -1278,11 +1332,11 @@ public machine verify_reviewed_package_publication(
         review_count == 0u64 || review_count > inp.maximum_targets -> ERR_EMPTY_OR_OVERBOUND_TARGETS,
         _ -> {
             let dup_or_drop: u8 = check_review_targets_unique_and_complete(accepted_targets, accepted_count, reviews, review_count);
-            transition dup_or_drop != STATUS_OK {
+            match dup_or_drop != STATUS_OK {
                 true -> dup_or_drop,
                 false -> {
                     let rev_err: u8 = verify_reviews_loop(inp, reviews, review_count, 0u64);
-                    transition {
+                    match {
                         rev_err != STATUS_OK -> rev_err,
                         !inp.live_dependencies_unchanged -> ERR_LIVE_DEPENDENCY_CHANGED,
                         !inp.live_root_unchanged -> ERR_LIVE_ROOT_CHANGED,
@@ -1291,7 +1345,8 @@ public machine verify_reviewed_package_publication(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1311,8 +1366,9 @@ machine discover_check_root_loop(
     selected_depth: u64
 ) -> DiscoverRootResult
     requires count <= ancestor_entries.length, index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: DiscoverRootResult = match index < count {
         false -> {
             match has_selected {
                 true -> DiscoverRootResult { err: STATUS_OK, selected_depth: selected_depth },
@@ -1339,14 +1395,16 @@ machine discover_check_root_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine discover_check_root(
     ancestor_entries: @[u8],
     count: u64
 ) -> DiscoverRootResult
-    requires count <= ancestor_entries.length {
+    requires count <= ancestor_entries.length
+{
     discover_check_root_loop(ancestor_entries, count, 0u64, false, 0u64)
 }
 
@@ -1365,8 +1423,9 @@ machine lower_bound_u64(
 ) -> u64
     requires byte_length <= buffer.length && lo <= byte_length && span <= byte_length - lo
     ensures result <= byte_length
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let half: u64 = span / 2u64;
@@ -1382,7 +1441,8 @@ machine lower_bound_u64(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_right_slice_loop(
@@ -1391,14 +1451,15 @@ machine shift_right_slice_loop(
     current: u64
 )
     requires position <= current, current < buffer.length
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             buffer[current] = buffer[current - 1u64];
             shift_right_slice_loop(buffer, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine insert_sorted_unique_id_slice(
@@ -1407,10 +1468,11 @@ public machine insert_sorted_unique_id_slice(
     key: u64
 ) -> SortedInsertResult
     requires byte_length <= buffer.length
-    ensures result.new_len <= buffer.length {
-    transition byte_length > 0u64 && buffer[byte_length - 1u64] < key {
+    ensures result.new_len <= buffer.length
+{
+    let outcome: SortedInsertResult = match byte_length > 0u64 && buffer[byte_length - 1u64] < key {
         true -> {
-            transition byte_length < buffer.length {
+            match byte_length < buffer.length {
                 true -> {
                     buffer[byte_length] = key;
                     SortedInsertResult { err: STATUS_OK, new_len: byte_length + 1u64 }
@@ -1420,10 +1482,10 @@ public machine insert_sorted_unique_id_slice(
         },
         false -> {
             let position: u64 = lower_bound_u64(@buffer[..], byte_length, 0u64, byte_length, key);
-            transition position < byte_length && buffer[position] == key {
+            match position < byte_length && buffer[position] == key {
                 true -> SortedInsertResult { err: ERR_DUPLICATE_WORKSPACE_ITEM, new_len: byte_length },
                 false -> {
-                    transition byte_length < buffer.length {
+                    match byte_length < buffer.length {
                         true -> {
                             shift_right_slice_loop(buffer, position, byte_length);
                             buffer[position] = key;
@@ -1434,7 +1496,8 @@ public machine insert_sorted_unique_id_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 5. Dependency validation & ComponentSuppliers matching (`project/validation.rs`).
@@ -1474,7 +1537,7 @@ public machine resolve_validation_deployment_target(
     target_profile: u8,
     host_profile: u8
 ) -> u8 {
-    match is_product_purpose {
+    transition is_product_purpose {
         true -> target_profile,
         false -> host_profile
     }
@@ -1489,8 +1552,9 @@ machine find_supplier_loop(
 ) -> u64
     requires supplier_count <= suppliers.length, index <= supplier_count
     ensures result <= supplier_count
-    terminates by supplier_count - index {
-    match index == supplier_count {
+    terminates by supplier_count - index
+{
+    let outcome: u64 = match index == supplier_count {
         true -> supplier_count,
         false -> {
             let row: SettledSupplierRecord = suppliers[index];
@@ -1499,7 +1563,8 @@ machine find_supplier_loop(
                 false -> find_supplier_loop(suppliers, supplier_count, configuration_id, inputs_digest, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Matches a validation subject to its exact settled Build execution by
@@ -1511,7 +1576,8 @@ public machine find_matching_supplier(
     inputs_digest: u64
 ) -> u64
     requires supplier_count <= suppliers.length
-    ensures result <= supplier_count {
+    ensures result <= supplier_count
+{
     find_supplier_loop(suppliers, supplier_count, configuration_id, inputs_digest, 0u64)
 }
 
@@ -1525,8 +1591,9 @@ machine validate_subjects_loop(
     index: u64
 ) -> DependencyValidationOutcome
     requires subject_count <= subjects.length, supplier_count <= suppliers.length, index <= subject_count
-    terminates by subject_count - index {
-    match index == subject_count {
+    terminates by subject_count - index
+{
+    let outcome: DependencyValidationOutcome = match index == subject_count {
         true ->
             DependencyValidationOutcome {
                 status: VAL_OK,
@@ -1572,7 +1639,8 @@ machine validate_subjects_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_dependency_subjects(
@@ -1583,6 +1651,7 @@ public machine validate_dependency_subjects(
     target_profile: u8,
     host_profile: u8
 ) -> DependencyValidationOutcome
-    requires subject_count <= subjects.length, supplier_count <= suppliers.length {
+    requires subject_count <= subjects.length, supplier_count <= suppliers.length
+{
     validate_subjects_loop(subjects, subject_count, suppliers, supplier_count, target_profile, host_profile, 0u64)
 }

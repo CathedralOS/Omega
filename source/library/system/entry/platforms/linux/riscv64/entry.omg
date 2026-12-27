@@ -36,8 +36,18 @@ machine linux_riscv64_entry_plan(
     ) -> |abi|::BoundaryPlanResult {
         transition {
             argc >= signature.shape_count || result >= signature.shape_count || argc >= 256 || result >= 256 -> reject(),
-            !|shapes|::hosted_entry_integer_shape(@signature.shapes[argc], 8) || !|shapes|::hosted_entry_integer_shape(@signature.shapes[result], 4) -> reject(),
-            _ -> build_physical()
+            _ -> physical_shapes(signature.shapes[argc], signature.shapes[result])
+        }
+    }
+
+    machine physical_shapes(
+        argc: |abi|::ValueShape,
+        result: |abi|::ValueShape
+    ) -> |abi|::BoundaryPlanResult {
+        let valid: bool8 = |shapes|::hosted_entry_integer_shape(@argc, 8) && |shapes|::hosted_entry_integer_shape(@result, 4);
+        transition valid {
+            true -> build_physical(),
+            _ -> reject()
         }
     }
 

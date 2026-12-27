@@ -41,7 +41,8 @@ public machine fails(
     ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
-        transition contains_events(assignment, terms[index]) {
+        let selected_branch: bool8 = contains_events(assignment, terms[index]);
+        transition selected_branch {
             true -> true,
             _ -> scan(terms, count, assignment, index + 1)
         }
@@ -56,10 +57,11 @@ public machine minimal_cut(
     candidate: i32
 ) -> bool8
     terminates? {
-    transition fails(terms, count, candidate) {
+    let outcome: bool8 = match fails(terms, count, candidate) {
         true -> scan(terms, count, candidate, 0),
         _ -> false
-    }
+    };
+    outcome
 
     machine scan(
         terms: @[i32; 4],
@@ -82,7 +84,8 @@ public machine minimal_cut(
     ) -> bool8
         requires subset >= 0 && subset < 8
         terminates? {
-        transition subset != candidate && contains_events(candidate, subset) && fails(terms, count, subset) {
+        let selected_branch: bool8 = subset != candidate && contains_events(candidate, subset) && fails(terms, count, subset);
+        transition selected_branch {
             true -> false,
             _ -> scan(terms, count, candidate, subset + 1)
         }

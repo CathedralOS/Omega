@@ -30,16 +30,18 @@ machine prefix_matches_slice_loop(
     requires prefix_len <= prefix.length
     requires prefix_len <= full.length
     requires index <= prefix_len
-    terminates by prefix_len - index {
-    transition (index >= prefix_len) {
+    terminates by prefix_len - index
+{
+    let outcome: bool8 = match (index >= prefix_len) {
         true -> true,
         false -> {
-            transition (prefix[index] == full[index]) {
+            match (prefix[index] == full[index]) {
                 false -> false,
                 true -> prefix_matches_slice_loop(prefix, full, prefix_len, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_slice_loop(
@@ -55,14 +57,15 @@ machine copy_u64_slice_loop(
     requires dst_offset <= destination.length
     requires count <= destination.length - dst_offset
     requires index <= count
-    terminates by count - index {
-    transition (index >= count) {
+    terminates by count - index
+{
+    match (index >= count) {
         true -> {},
         false -> {
             destination[dst_offset + index] = source[src_offset + index];
             copy_u64_slice_loop(source, src_offset, destination, dst_offset, count, index + 1u64)
         }
-    }
+    };
 }
 
 // Unbounded slice version of `relocate_place`: relocates `home_segments` from `source_segments`
@@ -76,20 +79,21 @@ public machine relocate_place_into(
     home_segments: @[u64],
     out_segments: @mutable [u64]
 ) -> RelocateSliceResult
-    ensures !result.matched || result.len <= out_segments.length {
-    transition (home_identity != source_identity || home_segments.length < source_segments.length) {
+    ensures !result.matched || result.len <= out_segments.length
+{
+    let outcome: RelocateSliceResult = match (home_identity != source_identity || home_segments.length < source_segments.length) {
         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
         false -> {
             let pre_ok: bool8 = prefix_matches_slice_loop(source_segments, home_segments, source_segments.length, 0u64);
-            transition (!pre_ok) {
+            match (!pre_ok) {
                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                 false -> {
                     let suffix_len: u64 = home_segments.length - source_segments.length;
-                    transition (dest_segments.length > out_segments.length) {
+                    match (dest_segments.length > out_segments.length) {
                         true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                         false -> {
                             let remaining: u64 = out_segments.length - dest_segments.length;
-                            transition (suffix_len > remaining) {
+                            match (suffix_len > remaining) {
                                 true -> RelocateSliceResult { matched: false, opaque_identity: 0u64, len: 0u64 },
                                 false -> {
                                     copy_u64_slice_loop(dest_segments, 0u64, out_segments, 0u64, dest_segments.length, 0u64);
@@ -106,7 +110,8 @@ public machine relocate_place_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded version of `ConstructorValue::resolve` packed scalar array slice step (no 65536 cap).
@@ -116,21 +121,21 @@ public machine packed_scalars_slice_step_unbounded(
     axis_length: u64,
     axis_index: u64
 ) -> PackedSliceResult {
-    transition (axis_length == 0u64 || axis_index >= axis_length) {
+    let outcome: PackedSliceResult = match (axis_length == 0u64 || axis_index >= axis_length) {
         true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
         false -> {
-            transition ((total_count % axis_length) != 0u64) {
+            match ((total_count % axis_length) != 0u64) {
                 true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
                 false -> {
                     let sub_count: u64 = total_count / axis_length;
-                    transition (sub_count == 0u64) {
+                    match (sub_count == 0u64) {
                         true -> PackedSliceResult { ok: true, start: start, count: 0u64 },
                         false -> {
-                            transition (axis_index > U64_MAX / sub_count) {
+                            match (axis_index > U64_MAX / sub_count) {
                                 true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
                                 false -> {
                                     let delta: u64 = axis_index *% sub_count;
-                                    transition (delta > U64_MAX - start) {
+                                    match (delta > U64_MAX - start) {
                                         true -> PackedSliceResult { ok: false, start: 0u64, count: 0u64 },
                                         false -> PackedSliceResult { ok: true, start: start +% delta, count: sub_count }
                                     }
@@ -141,7 +146,8 @@ public machine packed_scalars_slice_step_unbounded(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decompose_coords_slice_loop(
@@ -152,13 +158,14 @@ machine decompose_coords_slice_loop(
 ) -> bool8
     requires dims.length <= out_coords.length
     requires pos_from_end <= dims.length
-    terminates by dims.length - pos_from_end {
-    transition (pos_from_end >= dims.length) {
+    terminates by dims.length - pos_from_end
+{
+    let outcome: bool8 = match (pos_from_end >= dims.length) {
         true -> remaining == 0u64,
         false -> {
             let slot: u64 = (dims.length - 1u64) - pos_from_end;
             let axis: u64 = dims[slot];
-            transition (axis == 0u64) {
+            match (axis == 0u64) {
                 true -> false,
                 false -> {
                     out_coords[slot] = remaining % axis;
@@ -166,7 +173,8 @@ machine decompose_coords_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_coords_slice_loop(
@@ -175,18 +183,20 @@ machine validate_coords_slice_loop(
     remaining: u64
 ) -> bool8
     requires pos_from_end <= dims.length
-    terminates by dims.length - pos_from_end {
-    transition (pos_from_end >= dims.length) {
+    terminates by dims.length - pos_from_end
+{
+    let outcome: bool8 = match (pos_from_end >= dims.length) {
         true -> remaining == 0u64,
         false -> {
             let slot: u64 = (dims.length - 1u64) - pos_from_end;
             let axis: u64 = dims[slot];
-            transition (axis == 0u64) {
+            match (axis == 0u64) {
                 true -> false,
                 false -> validate_coords_slice_loop(dims, pos_from_end + 1u64, remaining / axis)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded mixed-radix coordinate decomposition into caller-owned `out_coords` slice.
@@ -195,13 +205,14 @@ public machine leaf_coords_for_ordinal_into(
     leaf_ordinal: u64,
     out_coords: @mutable [u64]
 ) -> LeafCoordsSliceResult {
-    transition (out_coords.length < dims.length || !validate_coords_slice_loop(dims, 0u64, leaf_ordinal)) {
+    let outcome: LeafCoordsSliceResult = match (out_coords.length < dims.length || !validate_coords_slice_loop(dims, 0u64, leaf_ordinal)) {
         true -> LeafCoordsSliceResult { ok: false, rank: 0u64 },
         false -> {
             let ok: bool8 = decompose_coords_slice_loop(dims, 0u64, leaf_ordinal, out_coords);
             LeafCoordsSliceResult { ok: ok, rank: dims.length }
         }
-    }
+    };
+    outcome
 }
 
 machine min_u64(
@@ -209,7 +220,8 @@ machine min_u64(
     right: u64
 ) -> u64
     ensures result <= left
-    ensures result <= right {
+    ensures result <= right
+{
     transition (left <= right) {
         true -> left,
         false -> right
@@ -222,13 +234,14 @@ public machine paths_overlap_slice(
     b_identity: u64,
     b_segments: @[u64]
 ) -> bool8 {
-    transition (a_identity != b_identity) {
+    let outcome: bool8 = match (a_identity != b_identity) {
         true -> false,
         false -> {
             let min_len: u64 = min_u64(a_segments.length, b_segments.length);
             prefix_matches_slice_loop(a_segments, b_segments, min_len, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine any_place_overlaps_csr_loop(
@@ -243,20 +256,21 @@ machine any_place_overlaps_csr_loop(
     requires binding_identities.length == binding_offsets.length
     requires binding_identities.length == binding_lengths.length
     requires index <= binding_identities.length
-    terminates by binding_identities.length - index {
-    transition (index >= binding_identities.length) {
+    terminates by binding_identities.length - index
+{
+    let outcome: bool8 = match (index >= binding_identities.length) {
         true -> false,
         false -> {
             let seg_off: u64 = binding_offsets[index];
             let seg_len: u64 = binding_lengths[index];
-            transition (seg_off > binding_segments.length) {
+            match (seg_off > binding_segments.length) {
                 true -> true,
                 false -> {
                     let seg_tail: @[u64] = @binding_segments[seg_off..binding_segments.length];
-                    transition (seg_len > seg_tail.length) {
+                    match (seg_len > seg_tail.length) {
                         true -> true,
                         false -> {
-                            transition (paths_overlap_slice(binding_identities[index], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
+                            match (paths_overlap_slice(binding_identities[index], @seg_tail[0u64..seg_len], target_identity, target_segments)) {
                                 true -> true,
                                 false ->
                                     any_place_overlaps_csr_loop(
@@ -274,7 +288,8 @@ machine any_place_overlaps_csr_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // CSR flat-table version of `resident_field_has_bindings`: arbitrary binding count and path depth.
@@ -288,7 +303,8 @@ public machine resident_field_has_bindings_check_csr(
     target_segments: @[u64]
 ) -> bool8
     requires binding_identities.length == binding_offsets.length
-    requires binding_identities.length == binding_lengths.length {
+    requires binding_identities.length == binding_lengths.length
+{
     transition (owner_writes_count > 0u64) {
         true -> true,
         false -> any_place_overlaps_csr_loop(binding_identities, binding_offsets, binding_lengths, binding_segments, target_identity, target_segments, 0u64)

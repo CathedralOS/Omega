@@ -6,8 +6,9 @@ machine capped(left: u16, right: u16) -> u16 {
 }
 
 public machine main() -> u8 {
-    match capped(65535u16, 1u16) == 65535u16 && capped(40u16, 2u16) == 42u16 {
+    let outcome: u8 = match capped(65535u16, 1u16) == 65535u16 && capped(40u16, 2u16) == 42u16 {
         true -> 42u8,
         _ -> 0u8
-    }
+    };
+    outcome
 }

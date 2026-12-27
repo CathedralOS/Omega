@@ -35,7 +35,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -66,7 +67,8 @@ public trait ProductDescriptionTests {
 // to the Build. Authentication of the source file belongs to the resolver.
 public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
     satisfies ProductDescriptionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "data ParameterInfo<'text> { name: @'text [u8]; } boundary trait BuildBindingOperations { machine describe_parameter() -> ParameterInfo reaches none; } machine parameter(declaration: ()) -> ParameterInfo crashes? Trap { crash Trap; } machine f() { _ = |reflect|::parameter(|uefi_handoff|::UefiBootServices::allocate_pages::this); }";
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
@@ -224,25 +226,29 @@ public machine test_symbolic_parameter_commits_without_evaluating_the_stub()
         index: u64
     ) -> u64
         requires index <= program.insts.length
-        terminates by program.insts.length - index {
-        transition {
+        terminates by program.insts.length - index
+    {
+        let outcome: u64 = match {
             index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
             |ir|::insts_at(program, index).selection == 1 -> index,
             _ -> occurrence(program, index + 1)
-        }
+        };
+        outcome
     }
 }
 
 public machine test_root_path_commits_the_installed_requirement()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "bind", 0);
     verify("machine f(b: @mutable Plan) { Build::bind(b, linux_x86_64 :: ProgramEntry, |app|::main); }", true, "bind", 0);
 }
 
 public machine test_runtime_description_uses_the_declared_type()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("machine f(b: @mutable Plan, description: Entry) { Build::bind(b, Slot, description); }", true, "bind_description", 0);
     verify("machine f(b: @mutable Plan, bad: u64) { Build::bind(b, Slot, bad); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     verify("machine f(b: u64) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
@@ -250,7 +256,8 @@ public machine test_runtime_description_uses_the_declared_type()
 
 public machine test_user_page_cannot_supply_the_protocol()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     verify("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", false, "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
 }
 
@@ -260,14 +267,16 @@ machine verify(
     operation: @[u8],
     error: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>public data Plan {} public data Entry {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; machine bind_description(a: u64, e: Entry) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public boundary trait BuildRequestOperations { machine artifact_only(b: @Plan) reaches none; }";
     verify_protocol(entry, installed, operation, error, bytes);
 }
 
 public machine test_receiver_accepts_the_same_plan_with_an_elided_storage_lifetime()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>public data Plan<'storage> { name: @'storage [u8]; } public data Other {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind(a: u64) reaches none; } public machine build_selection_receiver<'activation, 'storage>(b: @'activation mutable Plan<'storage>) -> @'activation mutable Plan<'storage> { b }";
     verify_protocol("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "bind", 0, bytes);
     verify_protocol("machine f<'a>(b: @mutable Plan<'a>) { Build::bind(b, Slot, main); }", true, "bind", 0, bytes);
@@ -284,7 +293,8 @@ public machine test_receiver_accepts_the_same_plan_with_an_elided_storage_lifeti
 
 public machine test_prepare_cannot_borrow_an_unrelated_plan()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>public data Plan<'storage> { name: @'storage [u8]; } public data Other {} public boundary trait BuildBindingOperations { machine prepare(b: @Other) -> u64 reaches none; machine bind(a: u64) reaches none; } public machine build_selection_receiver<'activation, 'storage>(b: @'activation mutable Plan<'storage>) -> @'activation mutable Plan<'storage> { b }";
     verify_protocol("machine f(b: @mutable Plan) { Build::bind(b, Slot, main); }", true, "", |types|::TYPE_REFUSAL_NOT_CALLABLE, bytes);
 }
@@ -296,13 +306,15 @@ machine verify_protocol(
     error: u8,
     bytes: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     verify_pages(entry, installed, operation, error, bytes, 15, true, 0);
 }
 
 public machine test_product_calls_commit_by_ordinary_arity()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<|app|::Roots>(b); }", "select", 0);
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service>(b); }", "select", 0);
     product("machine f(b: @mutable Plan, t: Target) { Build::select_provider::<|app|::Contract, |app|::Provider>(b, t); }", "select_provider_option", 0);
@@ -313,7 +325,8 @@ public machine test_product_calls_commit_by_ordinary_arity()
 
 public machine test_service_requires_a_boundary_when_supplied_by_build()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     product("public boundary trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "describe_service", 0);
     product("public trait LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
     product("public data LocalService {} machine f(b: @mutable Plan) -> Service { Build::service::<LocalService>(b) }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
@@ -321,7 +334,8 @@ public machine test_service_requires_a_boundary_when_supplied_by_build()
 
 public machine test_applied_provider_keeps_the_authored_arguments()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Contract, |impl|::Service<u64>>(b); }", "select", 0);
 }
 
@@ -332,7 +346,8 @@ public trait NativeSelectionOperandsTests {
 
 public machine test_native_product_names_survive_the_target_and_locator_calls()
     satisfies NativeSelectionOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<|io|::Channel::read>(b, t, l); }", "bind_native", 0);
     native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<|io|::Channel<u64>::read>(b, t, l); }", "bind_native", 0);
     native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::export_native::<|app|::start>(b, t, l); }", "export_native", 0);
@@ -340,7 +355,8 @@ public machine test_native_product_names_survive_the_target_and_locator_calls()
 
 public machine test_native_product_names_cannot_replace_runtime_operands()
     satisfies NativeSelectionOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     native_product("machine f(b: @mutable Plan, t: Target) { Build::bind_native::<|io|::Channel::read>(b, t); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
     native_product("machine f(b: @mutable Plan, l: Locator) { Build::export_native::<|app|::start>(b, 0u64, l); }", "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     native_product("machine f(b: @mutable Plan, t: Target, l: Locator) { Build::bind_native::<1u64>(b, t, l); }", "", |types|::TYPE_REFUSAL_NOT_CALLABLE);
@@ -351,14 +367,16 @@ machine native_product(
     operation: @[u8],
     error: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {} public data Target {} public data Locator {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine bind_native<Value>(activation: u64, target: u64, locator: Value) reaches none; machine export_native<Value>(activation: u64, target: u64, locator: Value) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 }";
     verify_pages(entry, true, operation, error, bytes, 50, true, 0);
 }
 
 public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     product(
         "public boundary trait ForeignCodeExecution {} machine f(b: @mutable Plan) { Build::enable_unsafe::<ForeignCodeExecution>(b); }",
         "",
@@ -368,7 +386,8 @@ public machine test_enable_unsafe_refuses_a_user_boundary_with_the_core_name()
 
 public machine test_product_arguments_obey_the_installed_signatures()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     product("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", "", |types|::TYPE_REFUSAL_TYPE_MISMATCH);
     product("machine f(b: @mutable Plan) { Build::accept_boundary::<|app|::Roots>(b, 3u64); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
     product(
@@ -380,7 +399,8 @@ public machine test_product_arguments_obey_the_installed_signatures()
 
 public machine test_group_registration_borrows_the_installed_tests_facet()
     satisfies RegisteredGroupOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan { tests: Tests; } public data Other { tests: u64; } public data Tests { disabled: bool8; } public data Settings { timeout: u64; } public boundary trait BuildBindingOperations { machine prepare_tests(tests: @Tests) -> u64 reaches none; machine register_test_group(activation: u64) -> @mutable Settings reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b }";
     verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
     verify_pages("machine f(b: @mutable Plan) { _ = b.tests.group::<|suite|::Tests<u64>::run>(); }", true, "register_test_group", 0, bytes, 50, true, 0);
@@ -451,14 +471,16 @@ machine product(
     operation: @[u8],
     error: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>/Build/mod.omg machine unrelated_module() { missing(); }public data Marker {}public data Plan {} public data BuildPlan {} public data Service {} public data Target {} public boundary trait BuildBindingOperations { machine prepare(b: @Plan) -> u64 reaches none; machine select(a: u64) reaches none; machine select_provider_option<Value>(a: u64, option: Value) reaches none; machine select_provider<Value>(a: u64, target: u64, option: Value) reaches none; machine describe_service(a: u64) -> Service reaches none; machine enable_unsafe(a: u64) reaches none; } public machine build_selection_receiver(b: @mutable Plan) -> @mutable Plan { b } public machine build_selection_target(t: Target) -> u64 { 0u64 } machine unrelated_shared() { missing(); }";
     verify_pages(entry, true, operation, error, bytes, 92, true, 0);
 }
 
 public machine test_product_calls_require_the_installed_namespace_and_static_arity()
     satisfies BuildSelectionProtocolTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let bytes: @[u8] = "<build-prelude>/Build/mod.omgpublic data Marker {}public data Plan {}";
     verify_pages("machine f(b: u64) { Build::accept_boundary::<|app|::Roots>(b); }", false, "", 0, bytes, 50, false, |side|::REFUSAL_UNDECLARED_IDENTIFIER);
     product("machine f(b: @mutable Plan) { Build::select_provider::<|app|::Only>(b); }", "", |types|::TYPE_REFUSAL_ARITY_MISMATCH);
@@ -470,7 +492,8 @@ machine has_service(
     count: u64,
     owner: u64
 ) -> bool8
-    terminates by count {
+    terminates by count
+{
     transition {
         count == 0 || count > rows.length -> false,
         rows[count - 1].owner == owner -> true,
@@ -488,7 +511,8 @@ machine verify_pages(
     trusted: bool8,
     resolution_error: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -615,8 +639,9 @@ machine verify_pages(
         typed: @mutable |types|::TypedSyntaxSideTable
     )
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        transition result_resolve {
+        crashes? Trap
+    {
+        match result_resolve {
             |resolve_batch|::ModuleResult::Refused { source_id, refusal } -> check(resolution_error != 0 && source_id == 0 && refusal.kind == resolution_error),
             |resolve_batch|::ModuleResult::Complete -> {
                 check(resolution_error == 0);
@@ -636,7 +661,7 @@ machine verify_pages(
                     typed,
                     output
                 );
-                transition result {
+                match result {
                     |type_batch|::ModuleResult::Refused { source_id, refusal } -> check(error != 0 && source_id == 0 && refusal.kind == error),
                     |type_batch|::ModuleResult::Complete -> {
                         check(error == 0);
@@ -652,7 +677,7 @@ machine verify_pages(
                             |side|::lookup_name_id(@symbols.names, operation),
                             |side|::KIND_STATE
                         ));
-                        transition |prep|::prepared_syntax_side_table_create() {
+                        match |prep|::prepared_syntax_side_table_create() {
                             |prep|::PreparedCreateOutcome::Failed -> {
                                 crash Trap;
                             },
@@ -906,7 +931,7 @@ machine verify_pages(
             _ -> {
                 crash Trap;
             }
-        }
+        };
     }
 
     machine maybe_parse_second_page(
@@ -918,8 +943,9 @@ machine verify_pages(
         selection: @mutable |sources|::SourceRoots
     ) -> u64
         reaches |vm|::OsPageMemory
-        crashes? Trap {
-        transition start > 15 {
+        crashes? Trap
+    {
+        let outcome: u64 = match start > 15 {
             false -> 1,
             true -> {
                 check(start >= 29);
@@ -938,7 +964,8 @@ machine verify_pages(
                 selection.namespaces[0] = |sources|::SourceNamespace { source_id: 2, name_start: 16, name_end: 21 };
                 2
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -947,10 +974,11 @@ machine check_other_operands(
     row: |types|::BuildSelection,
     entry: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let subject: |types|::ProductOperand = row.operands.subject;
     let binding: bool8 = row.protocol == |build_ops|::SEL_PROTO_BIND_NATIVE;
-    transition binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
+    match binding || row.protocol == |build_ops|::SEL_PROTO_EXPORT_NATIVE {
         false -> check(subject.name == 0 && row.operands.provider.name == 0),
         true -> {
             check(row.route.kind == |side|::CALL_PRODUCT);
@@ -983,7 +1011,7 @@ machine check_other_operands(
                 false -> check(|side|::name_equals(@typed.selection_names, subject.name, @entry[start..end]))
             }
         }
-    }
+    };
 }
 
 machine verify_selection_operands(
@@ -994,7 +1022,8 @@ machine verify_selection_operands(
     index: u64,
     entry: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition group {
         true -> verify_group_operands(program, typed, checked, index, entry),
         false -> {}
@@ -1008,8 +1037,9 @@ machine verify_group_operands(
     index: u64,
     entry: @[u8]
 )
-    crashes? Trap {
-    transition index < typed.selections.length && index < program.types.selections.length {
+    crashes? Trap
+{
+    match index < typed.selections.length && index < program.types.selections.length {
         false -> {
             crash Trap;
         },
@@ -1050,7 +1080,7 @@ machine verify_group_operands(
 
             selections_mut_906[index].test_operands_valid = true;
         }
-    }
+    };
 }
 
 // The commit takes the activation and target in protocol order. The
@@ -1059,7 +1089,8 @@ machine check_targeted_pair(
     program: @|ir|::LoweredProgram,
     commit: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(commit >= 3);
     check(commit < program.insts.length);
     let prepare: |ir|::LoweredInst = |ir|::insts_at(program, commit - 1);
@@ -1082,17 +1113,20 @@ machine find_commit(
     index: u64
 ) -> u64
     requires index <= program.insts.length
-    terminates by program.insts.length - index {
-    transition {
+    terminates by program.insts.length - index
+{
+    let outcome: u64 = match {
         index >= program.insts.length || index >= (program.inst_count as u64) -> program.insts.length,
         index > 0 && |ir|::insts_at(program, index).selection == request && |ir|::insts_at(program, index - 1).selection == request -> index,
         _ -> find_commit(program, request, index + 1)
-    }
+    };
+    outcome
 }
 
 public machine test_qualified_spelling_retains_the_head_and_each_member()
     satisfies NativeSelectionOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1128,7 +1162,8 @@ public machine test_qualified_spelling_retains_the_head_and_each_member()
 
 public machine test_qualified_spelling_cannot_cross_trivia()
     satisfies NativeSelectionOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

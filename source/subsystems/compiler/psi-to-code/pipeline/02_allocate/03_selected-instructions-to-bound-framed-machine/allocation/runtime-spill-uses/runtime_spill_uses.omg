@@ -74,7 +74,8 @@ machine unsupported_scan_summary(
     dedicated: u64,
     reloaded: u64
 ) -> InstScanSummary
-    ensures result.retained_count == retained && result.dedicated_tie_count == dedicated && result.reloaded_use_count == reloaded {
+    ensures result.retained_count == retained && result.dedicated_tie_count == dedicated && result.reloaded_use_count == reloaded
+{
     InstScanSummary {
         verdict: SCAN_UNSUPPORTED_USE,
         defined_after: defined,
@@ -98,9 +99,10 @@ machine step_single_inst_operand(
     reloaded: u64
 ) -> InstScanSummary
     requires index < limit && retained <= index && dedicated <= index && reloaded <= index
-    ensures result.retained_count <= index + 1u64 && result.dedicated_tie_count <= index + 1u64 && result.reloaded_use_count <= index + 1u64 {
+    ensures result.retained_count <= index + 1u64 && result.dedicated_tie_count <= index + 1u64 && result.reloaded_use_count <= index + 1u64
+{
     let ok_use_base: bool8 = defined && !operation.is_primary_def && !operation.has_tied_to && !operation.is_early_clobber && operation.matches_victim_class;
-    transition {
+    let outcome: InstScanSummary = match {
         operation.access == ACCESS_DEF && !defined && operation.is_primary_def ->
             InstScanSummary {
                 verdict: SCAN_OK,
@@ -167,7 +169,8 @@ machine step_single_inst_operand(
                 reloaded_use_count: reloaded + 1u64
             },
         _ -> unsupported_scan_summary(defined, inst_has_redef, inst_has_usedef, retained, dedicated, reloaded)
-    }
+    };
+    outcome
 }
 
 machine scan_single_inst_loop(
@@ -181,8 +184,9 @@ machine scan_single_inst_loop(
     reloaded: u64
 ) -> InstScanSummary
     requires index <= ops.length && retained <= index && dedicated <= index && reloaded <= index
-    terminates by ops.length - index {
-    transition index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: InstScanSummary = match index < ops.length {
         false ->
             InstScanSummary {
                 verdict: SCAN_OK,
@@ -220,7 +224,8 @@ machine scan_single_inst_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operand_idx_seen_earlier(
@@ -230,15 +235,17 @@ machine operand_idx_seen_earlier(
     scan: u64
 ) -> bool8
     requires limit <= ops.length && scan <= limit
-    terminates by limit - scan {
-    match scan < limit {
+    terminates by limit - scan
+{
+    let outcome: bool8 = match scan < limit {
         false -> false,
         true ->
             match ops[scan].operand_idx == operand_idx {
                 true -> true,
                 false -> operand_idx_seen_earlier(ops, operand_idx, limit, scan + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine ops_valid_single_inst_loop(
@@ -247,8 +254,9 @@ machine ops_valid_single_inst_loop(
     index: u64
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match index < ops.length {
         false -> true,
         true -> {
             let operation: OperandEvent = ops[index];
@@ -257,7 +265,8 @@ machine ops_valid_single_inst_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scan_instruction_victim_operands(
@@ -268,7 +277,7 @@ public machine scan_instruction_victim_operands(
         true -> true,
         false -> ops_valid_single_inst_loop(ops, ops[0u64].inst_idx, 1u64)
     };
-    match valid_ops {
+    transition valid_ops {
         false ->
             InstScanSummary {
                 verdict: SCAN_UNSUPPORTED_USE,
@@ -290,8 +299,9 @@ machine any_in_half_open_range_loop(
     index: u64
 ) -> bool8
     requires index <= sorted_vals.length
-    terminates by sorted_vals.length - index {
-    match index < sorted_vals.length {
+    terminates by sorted_vals.length - index
+{
+    let outcome: bool8 = match index < sorted_vals.length {
         false -> false,
         true -> {
             let value: u64 = sorted_vals[index];
@@ -300,7 +310,8 @@ machine any_in_half_open_range_loop(
                 false -> any_in_half_open_range_loop(sorted_vals, lo_exclusive, hi_inclusive, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_close_in_range_loop(
@@ -310,8 +321,9 @@ machine any_close_in_range_loop(
     index: u64
 ) -> bool8
     requires index <= closes.length
-    terminates by closes.length - index {
-    match index < closes.length {
+    terminates by closes.length - index
+{
+    let outcome: bool8 = match index < closes.length {
         false -> false,
         true -> {
             let count: u64 = closes[index];
@@ -320,7 +332,8 @@ machine any_close_in_range_loop(
                 false -> any_close_in_range_loop(closes, prev_idx, next_idx, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unpinned_strictly_increasing_loop(
@@ -328,15 +341,17 @@ machine unpinned_strictly_increasing_loop(
     index: u64
 ) -> bool8
     requires index <= unpinned.length
-    terminates by unpinned.length - index {
-    match index < unpinned.length {
+    terminates by unpinned.length - index
+{
+    let outcome: bool8 = match index < unpinned.length {
         false -> true,
         true ->
             match index > 0u64 && unpinned[index].inst_idx <= unpinned[index - 1u64].inst_idx {
                 true -> false,
                 false -> unpinned_strictly_increasing_loop(unpinned, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine retain_span_tail_loop(
@@ -349,8 +364,9 @@ machine retain_span_tail_loop(
     remaining_reloaded: u64
 ) -> PostDefRetainResult
     requires index <= unpinned.length
-    terminates by unpinned.length - index {
-    match index < unpinned.length {
+    terminates by unpinned.length - index
+{
+    let outcome: PostDefRetainResult = match index < unpinned.length {
         false -> PostDefRetainResult {
                 retained_inst_count: retained_insts,
                 remaining_reloaded: remaining_reloaded
@@ -381,7 +397,8 @@ machine retain_span_tail_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Ports `retain_immediate_post_def_uses` for one definition anchor.
@@ -400,7 +417,7 @@ public machine plan_post_def_retention(
         true -> true,
         false -> unpinned_strictly_increasing_loop(unpinned, 1u64)
     };
-    match !unpinned_ok || first_use_ops == 0u64 || total_reloaded_uses <= 1u64 || !first_use_retainable || total_reloaded_uses <= first_use_ops {
+    let outcome: PostDefRetainResult = match !unpinned_ok || first_use_ops == 0u64 || total_reloaded_uses <= 1u64 || !first_use_retainable || total_reloaded_uses <= first_use_ops {
         true -> PostDefRetainResult {
                 retained_inst_count: 0u64,
                 remaining_reloaded: total_reloaded_uses
@@ -412,7 +429,8 @@ public machine plan_post_def_retention(
                 true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, 0u64, first_use_idx, 1u64, after_first)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------

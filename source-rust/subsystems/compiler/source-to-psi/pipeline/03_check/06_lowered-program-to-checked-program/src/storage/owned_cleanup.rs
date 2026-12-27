@@ -1555,13 +1555,13 @@ mod tests {
                 let { inner } = move guard;
                 match move inner {
                     MaybeBuf::Holding { bytes } -> {
-                        transition bytes.length > 0 {
+                        match bytes.length > 0 {
                             true -> write_first(bytes),
                             false -> finish(),
                         }
                     },
                     MaybeBuf::Empty -> {},
-                }
+                };
                 machine write_first(target: @mutable [u8]) requires target.length > 0 {
                     target[0] = 99u8;
                 }
@@ -1629,7 +1629,7 @@ mod tests {
             }
             machine release_ref<'a>(guard: RefGuard<'a>) {
                 let { inner } = move guard;
-                match move inner {
+                transition move inner {
                     MaybeRef::Holding { target } -> set_target(target),
                     MaybeRef::Inert -> {},
                 }

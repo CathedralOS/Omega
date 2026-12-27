@@ -15,8 +15,9 @@ public machine copy_bytes(
 )
     requires source.length <= destination.length
     requires index <= source.length
-    terminates by source.length - index {
-    transition {
+    terminates by source.length - index
+{
+    match {
         source.length >= 32u64 && index <= source.length - 32u64 -> {
             |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
             |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(source, index + 8u64));
@@ -33,7 +34,7 @@ public machine copy_bytes(
             copy_bytes(destination, source, index + 1u64)
         },
         _ -> done()
-    }
+    };
 
     machine done() {
     }
@@ -43,7 +44,7 @@ public machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         true -> loop_eq(left_slice, bytes, 0u64)
     }
@@ -55,11 +56,12 @@ public machine bytes_eq(
     ) -> bool8
         requires left_slice.length == bytes.length
         requires index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             false -> true,
             true -> {
-                transition {
+                match {
                     left_slice.length >= 32u64 && index <= left_slice.length - 32u64 ->
                         match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) && |byte_obs|::load_u64_le(
                                 left_slice,
@@ -83,7 +85,8 @@ public machine bytes_eq(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -99,7 +102,7 @@ public machine companion_wit_file_name(
         true -> wasm_file_name.length - 5u64,
         false -> wasm_file_name.length
     };
-    match out.length < 4u64 || stem_len > out.length - 4u64 {
+    let outcome: WriteNameResult = match out.length < 4u64 || stem_len > out.length - 4u64 {
         true -> WriteNameResult { ok: false, len: 0u64 },
         false -> {
             let total: u64 = stem_len + 4u64;
@@ -107,5 +110,6 @@ public machine companion_wit_file_name(
             copy_bytes(@mutable out[stem_len..total], @wit_ext[..], 0u64);
             WriteNameResult { ok: true, len: total }
         }
-    }
+    };
+    outcome
 }

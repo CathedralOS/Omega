@@ -179,7 +179,7 @@ public machine extension(
     opcode: u8,
     form: |arithmetic|::IntegerWordExtension
 ) -> |arithmetic|::IntegerWordExtension {
-    match opcode == OP_EXTEND_INTEGER_WORD {
+    let outcome: |arithmetic|::IntegerWordExtension = match opcode == OP_EXTEND_INTEGER_WORD {
         true -> form,
         false ->
             |arithmetic|::IntegerWordExtension {
@@ -191,7 +191,8 @@ public machine extension(
                     _ -> 0
                 }
             }
-    }
+    };
+    outcome
 }
 
 // LoadPacked and StorePacked use the byte-loop forms. In addition
@@ -219,7 +220,7 @@ public machine integer_registers(
     trap: |arithmetic|::TrappingForm,
     sat: |arithmetic|::SaturatingForm
 ) -> IntegerRegisters {
-    match arch == ARCH_AARCH64 {
+    let outcome: IntegerRegisters = match arch == ARCH_AARCH64 {
         true -> IntegerRegisters { left: 14, right: 15, scratch: 16, fixed_pair: false },
         false -> {
             let fixed: bool8 = match {
@@ -237,5 +238,6 @@ public machine integer_registers(
                 false -> IntegerRegisters { left: 10, right: 1, scratch: 11, fixed_pair: false }
             }
         }
-    }
+    };
+    outcome
 }

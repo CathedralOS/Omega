@@ -36,9 +36,10 @@ machine scan_sorted_and_unique(
     unique_ids: bool8
 ) -> u8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     // Returns bitmask: bit 0 = sorted, bit 1 = unique_ids.
-    transition index < byte_length {
+    let outcome: u8 = match index < byte_length {
         true -> {
             let cur_id: u32 = rows[index].instruction_id;
             let next_sorted: bool8 = sorted && cur_id >= prev_id;
@@ -56,7 +57,8 @@ machine scan_sorted_and_unique(
             };
             s_bit | u_bit
         }
-    }
+    };
+    outcome
 }
 
 machine check_unique_sorted(
@@ -65,15 +67,17 @@ machine check_unique_sorted(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length && index > 0u64 {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length && index > 0u64 {
         true ->
             match rows[index - 1u64].instruction_id == rows[index].instruction_id {
                 true -> false,
                 false -> check_unique_sorted(rows, byte_length, index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public data RosterBuildResult [copy] {
@@ -86,7 +90,7 @@ machine roster_order_lt(
     left_orig: u64,
     right_orig: u64
 ) -> bool8 {
-    match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
+    let outcome: bool8 = match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
             let left_id: u32 = copy_scratch[left_orig].instruction_id;
@@ -100,7 +104,8 @@ machine roster_order_lt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_roster_scratch_loop(
@@ -111,7 +116,8 @@ machine init_roster_scratch_loop(
     index: u64
 )
     requires byte_length <= rows.length && byte_length <= order_scratch.length && byte_length <= copy_scratch.length && index <= byte_length
-    terminates by byte_length - index {
+    terminates by byte_length - index
+{
     match index < byte_length {
         false -> {},
         true -> {
@@ -119,7 +125,7 @@ machine init_roster_scratch_loop(
             copy_scratch[index] = rows[index];
             init_roster_scratch_loop(rows, byte_length, order_scratch, copy_scratch, index + 1u64)
         }
-    }
+    };
 }
 
 machine sift_down_roster_order(
@@ -129,9 +135,10 @@ machine sift_down_roster_order(
     root_index: u64
 )
     requires heap_len <= order_scratch.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -146,7 +153,7 @@ machine sift_down_roster_order(
                 },
                 false -> left_child
             };
-            transition heap_len - best_child < heap_len - root_index && roster_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
+            match heap_len - best_child < heap_len - root_index && roster_order_lt(copy_scratch, order_scratch[root_index], order_scratch[best_child]) {
                 true -> {
                     let saved: u64 = order_scratch[root_index];
                     order_scratch[root_index] = order_scratch[best_child];
@@ -156,7 +163,7 @@ machine sift_down_roster_order(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine build_roster_order_heap(
@@ -166,7 +173,8 @@ machine build_roster_order_heap(
     next_root: u64
 )
     requires heap_len <= order_scratch.length && next_root <= heap_len
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -174,7 +182,7 @@ machine build_roster_order_heap(
             sift_down_roster_order(order_scratch, copy_scratch, heap_len, root);
             build_roster_order_heap(order_scratch, copy_scratch, heap_len, root)
         }
-    }
+    };
 }
 
 machine extract_roster_order_heap(
@@ -183,7 +191,8 @@ machine extract_roster_order_heap(
     heap_len: u64
 )
     requires heap_len <= order_scratch.length
-    terminates by heap_len {
+    terminates by heap_len
+{
     match heap_len <= 1u64 {
         true -> {},
         false -> {
@@ -194,7 +203,7 @@ machine extract_roster_order_heap(
             sift_down_roster_order(order_scratch, copy_scratch, last, 0u64);
             extract_roster_order_heap(order_scratch, copy_scratch, last)
         }
-    }
+    };
 }
 
 machine scatter_roster_rows_loop(
@@ -205,8 +214,9 @@ machine scatter_roster_rows_loop(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && byte_length <= order_scratch.length && byte_length <= copy_scratch.length && index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let source: u64 = order_scratch[index];
@@ -218,7 +228,8 @@ machine scatter_roster_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(N) sorted fast-path + O(N log N) stable index-heapsort preserving block order across duplicate ids.
@@ -229,14 +240,15 @@ public machine build_instruction_roster_with_scratch(
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [RosterRow]
 ) -> RosterBuildResult
-    requires byte_length <= rows.length {
+    requires byte_length <= rows.length
+{
     let empty_meta: RosterMeta = RosterMeta {
         len: 0u64,
         has_dense_base: false,
         dense_base: 0u32,
         unique_ids: true
     };
-    match order_scratch.length < byte_length || copy_scratch.length < byte_length {
+    let outcome: RosterBuildResult = match order_scratch.length < byte_length || copy_scratch.length < byte_length {
         true -> RosterBuildResult { ok: false, meta: empty_meta },
         false ->
             match byte_length == 0u64 {
@@ -280,7 +292,8 @@ public machine build_instruction_roster_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine partition_point_rows(
@@ -291,17 +304,18 @@ machine partition_point_rows(
     span: u64
 ) -> u64
     requires byte_length <= rows.length && lo <= byte_length && span <= byte_length - lo
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= byte_length - lo {
+            match half < span && half <= byte_length - lo {
                 true -> {
                     let mid: u64 = lo + half;
                     match rows[mid].instruction_id < target_id {
                         true -> {
                             let remaining: u64 = span - half;
-                            transition remaining >= 1u64 {
+                            match remaining >= 1u64 {
                                 true -> partition_point_rows(rows, byte_length, target_id, mid + 1u64, remaining - 1u64),
                                 false -> lo
                             }
@@ -313,7 +327,8 @@ machine partition_point_rows(
             }
         },
         false -> lo
-    }
+    };
+    outcome
 }
 
 machine count_equal_ids(
@@ -323,15 +338,17 @@ machine count_equal_ids(
     index: u64
 ) -> u64
     requires byte_length <= rows.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         true ->
             match rows[index].instruction_id == target_id {
                 true -> count_equal_ids(rows, byte_length, target_id, index + 1u64),
                 false -> index
             },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine rows_sorted_nondecreasing(
@@ -340,15 +357,17 @@ machine rows_sorted_nondecreasing(
     index: u64
 ) -> bool8
     requires byte_length <= rows.length && index >= 1u64 && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true ->
             match rows[index - 1u64].instruction_id <= rows[index].instruction_id {
                 false -> false,
                 true -> rows_sorted_nondecreasing(rows, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `SelectedInstructionRoster::rows(id)`: O(1) dense lookup, O(log N)
@@ -358,7 +377,7 @@ public machine roster_rows_range(
     meta: RosterMeta,
     id: u32
 ) -> RosterRange {
-    transition meta.len > rows.length {
+    let outcome: RosterRange = match meta.len > rows.length {
         true -> RosterRange { start: 0u64, end: 0u64 },
         false -> {
             let eff_len: u64 = meta.len;
@@ -367,7 +386,7 @@ public machine roster_rows_range(
                     match id >= meta.dense_base {
                         true -> {
                             let offset: u64 = (id - meta.dense_base) as u64;
-                            transition offset < eff_len && offset < rows.length {
+                            match offset < eff_len && offset < rows.length {
                                 true ->
                                     match rows[offset].instruction_id == id {
                                         true -> RosterRange { start: offset, end: offset + 1u64 },
@@ -387,7 +406,7 @@ public machine roster_rows_range(
                         false -> RosterRange { start: 0u64, end: 0u64 },
                         true -> {
                             let start: u64 = partition_point_rows(rows, eff_len, id, 0u64, eff_len);
-                            transition start < eff_len {
+                            match start < eff_len {
                                 true ->
                                     match rows[start].instruction_id == id {
                                         true -> RosterRange {
@@ -403,7 +422,8 @@ public machine roster_rows_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine roster_contains(
@@ -421,7 +441,7 @@ public machine roster_instruction_or_terminator(
     id: u32
 ) -> RosterMatch {
     let range_value: RosterRange = roster_rows_range(rows, meta, id);
-    transition range_value.start < range_value.end && range_value.start < rows.length {
+    let outcome: RosterMatch = match range_value.start < range_value.end && range_value.start < rows.length {
         true -> {
             let row: RosterRow = rows[range_value.start];
             RosterMatch {
@@ -437,7 +457,8 @@ public machine roster_instruction_or_terminator(
                 row_index: 0u32,
                 terminator: false
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_body_row(
@@ -446,8 +467,9 @@ machine find_first_body_row(
     end: u64
 ) -> RosterMatch
     requires end <= rows.length && index <= end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: RosterMatch = match index < end {
         true -> {
             let row: RosterRow = rows[index];
             match !row.terminator {
@@ -466,7 +488,8 @@ machine find_first_body_row(
                 row_index: 0u32,
                 terminator: false
             }
-    }
+    };
+    outcome
 }
 
 public machine roster_body_instruction(
@@ -492,7 +515,7 @@ public machine roster_unique(
     id: u32
 ) -> RosterMatch {
     let range_value: RosterRange = roster_rows_range(rows, meta, id);
-    transition range_value.start < range_value.end && range_value.end == range_value.start + 1u64 && range_value.start < rows.length {
+    let outcome: RosterMatch = match range_value.start < range_value.end && range_value.end == range_value.start + 1u64 && range_value.start < rows.length {
         true -> {
             let row: RosterRow = rows[range_value.start];
             RosterMatch {
@@ -508,7 +531,8 @@ public machine roster_unique(
                 row_index: 0u32,
                 terminator: false
             }
-    }
+    };
+    outcome
 }
 
 machine find_unique_body_row(
@@ -519,8 +543,9 @@ machine find_unique_body_row(
     found_row: RosterMatch
 ) -> RosterMatch
     requires end <= rows.length && index <= end
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: RosterMatch = match index < end {
         true -> {
             let row: RosterRow = rows[index];
             match !row.terminator {
@@ -550,7 +575,8 @@ machine find_unique_body_row(
             }
         },
         false -> found_row
-    }
+    };
+    outcome
 }
 
 public machine roster_unique_body_instruction(

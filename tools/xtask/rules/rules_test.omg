@@ -77,7 +77,7 @@ machine make_bytes(
         true -> text.length +| 16,
         false -> 64
     };
-    transition |byte_helpers|::buffer_allocate(capacity_bytes) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_allocate(capacity_bytes) {
         |byte_helpers|::BufferCreateOutcome::Failed -> {
             crash Abort;
         },
@@ -86,7 +86,8 @@ machine make_bytes(
                 |byte_helpers|::BufferAppendOutcome::Ok { buffer as ready } -> move ready,
                 |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
             }
-    }
+    };
+    outcome
 }
 
 machine new_list(
@@ -94,12 +95,13 @@ machine new_list(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_new() {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_new() {
         |dyn|::StringListOutcome::Ok { list } -> move list,
         |dyn|::StringListOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine new_map(
@@ -107,12 +109,13 @@ machine new_map(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_new() {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_new() {
         |dyn|::StringMapOutcome::Ok { map } -> move map,
         |dyn|::StringMapOutcome::Failed -> {
             crash Abort;
         }
-    }
+    };
+    outcome
 }
 
 machine push_string_item(
@@ -122,10 +125,11 @@ machine push_string_item(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_list_push(move list, text) {
+    let outcome: |dyn|::StringList = match |dyn|::string_list_push(move list, text) {
         |dyn|::StringListPushOutcome::Ok { list as updated } -> move updated,
         |dyn|::StringListPushOutcome::Failed { list as unchanged } -> move unchanged
-    }
+    };
+    outcome
 }
 
 machine set_map(
@@ -136,11 +140,12 @@ machine set_map(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |dyn|::string_map_insert_or_set(move map, key, number_value) {
+    let outcome: |dyn|::StringMap = match |dyn|::string_map_insert_or_set(move map, key, number_value) {
         |dyn|::MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
         |dyn|::MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
         |dyn|::MapInsertOutcome::Failed { map as unchanged } -> move unchanged
-    }
+    };
+    outcome
 }
 
 machine list_any_contains(
@@ -152,14 +157,24 @@ machine list_any_contains(
     reaches none {
     transition position < list.count {
         false -> false,
-        true -> {
-            let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
-            let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
-            let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
-            match |byte_helpers|::find_subslice_from(item, needle, 0) {
-                |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                |byte_helpers|::FindOutcome::NotFound -> list_any_contains(list, needle, position + 1)
-            }
+        true -> list_any_contains_advance(list, needle, position)
+    }
+
+    machine list_any_contains_advance(
+        list: @|dyn|::StringList,
+        needle: @[u8],
+        position: u64
+    ) -> bool8
+        terminates?
+        reaches none
+        requires position < list.count {
+        let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
+        let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
+        let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
+        let selected_branch: |byte_helpers|::FindOutcome = |byte_helpers|::find_subslice_from(item, needle, 0);
+        transition selected_branch {
+            |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+            |byte_helpers|::FindOutcome::NotFound -> list_any_contains(list, needle, position + 1)
         }
     }
 }
@@ -174,22 +189,32 @@ machine list_any_contains_both(
     reaches none {
     transition position < list.count {
         false -> false,
-        true -> {
-            let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
-            let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
-            let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
-            let has1: bool8 = match |byte_helpers|::find_subslice_from(item, needle1, 0) {
-                |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                |byte_helpers|::FindOutcome::NotFound -> false
-            };
-            let has2: bool8 = match |byte_helpers|::find_subslice_from(item, needle2, 0) {
-                |byte_helpers|::FindOutcome::Found { index as _ } -> true,
-                |byte_helpers|::FindOutcome::NotFound -> false
-            };
-            match has1 && has2 {
-                true -> true,
-                false -> list_any_contains_both(list, needle1, needle2, position + 1)
-            }
+        true -> list_any_contains_both_advance(list, needle1, needle2, position)
+    }
+
+    machine list_any_contains_both_advance(
+        list: @|dyn|::StringList,
+        needle1: @[u8],
+        needle2: @[u8],
+        position: u64
+    ) -> bool8
+        terminates?
+        reaches none
+        requires position < list.count {
+        let text_view: @[u8] = |pages|::as_slice::<u8>(@list.text.run);
+        let item_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(list, position, text_view.length);
+        let item: @[u8] = @text_view[item_span.start..item_span.end_offset];
+        let has1: bool8 = match |byte_helpers|::find_subslice_from(item, needle1, 0) {
+            |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+            |byte_helpers|::FindOutcome::NotFound -> false
+        };
+        let has2: bool8 = match |byte_helpers|::find_subslice_from(item, needle2, 0) {
+            |byte_helpers|::FindOutcome::Found { index as _ } -> true,
+            |byte_helpers|::FindOutcome::NotFound -> false
+        };
+        transition has1 && has2 {
+            true -> true,
+            false -> list_any_contains_both(list, needle1, needle2, position + 1)
         }
     }
 }
@@ -199,10 +224,11 @@ machine contains_subslice(
     needle: @[u8]
 ) -> bool8
     reaches none {
-    transition |byte_helpers|::find_subslice_from(haystack, needle, 0) {
+    let outcome: bool8 = match |byte_helpers|::find_subslice_from(haystack, needle, 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> true,
         |byte_helpers|::FindOutcome::NotFound -> false
-    }
+    };
+    outcome
 }
 
 public machine test_has_unsafe_keyword_and_sensitive_paths()
@@ -392,13 +418,25 @@ public machine test_bootstrap_subset_source_checks()
         reaches |vm_api|::OsPageMemory {
         transition position < sources.length {
             false -> {},
-            true -> {
-                let found: |dyn|::StringList = |subset|::check_source_text("bad.omg", sources[position], new_list());
-                let ok: bool8 = list_any_contains_both(@found, needles[position], |subset|::subset_contract(), 0);
-                |dyn|::string_list_release(move found);
-                require_true(ok);
-                check_bad_cases(sources, needles, position + 1)
-            }
+            true -> check_bad_cases_advance(sources, needles, position)
+        }
+
+        machine check_bad_cases_advance(
+            sources: @[@[u8]],
+            needles: @[@[u8]],
+            position: u64
+        )
+            requires sources.length == needles.length
+            terminates?
+            crashes? Trap
+            crashes? Abort
+            reaches |vm_api|::OsPageMemory
+            requires position < sources.length {
+            let found: |dyn|::StringList = |subset|::check_source_text("bad.omg", sources[position], new_list());
+            let ok: bool8 = list_any_contains_both(@found, needles[position], |subset|::subset_contract(), 0);
+            |dyn|::string_list_release(move found);
+            require_true(ok);
+            check_bad_cases(sources, needles, position + 1)
         }
     }
 }
@@ -499,7 +537,7 @@ machine read_temp_root(
     terminates?
     reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
     let storage: |byte_helpers|::DynamicBytes = make_bytes("");
-    match read_env_var("TEMP", move storage) {
+    let outcome: |byte_helpers|::DynamicBytes = match read_env_var("TEMP", move storage) {
         |dyn|::FileReadOutcome::Ok { buffer as found_temp } -> move found_temp,
         |dyn|::FileReadOutcome::Failed { buffer as miss_temp } ->
             match read_env_var("TMPDIR", move miss_temp) {
@@ -509,7 +547,8 @@ machine read_temp_root(
                     make_bytes("/tmp")
                 }
             }
-    }
+    };
+    outcome
 
     machine read_env_var(
         name: @[u8],
@@ -525,22 +564,57 @@ machine read_temp_root(
             |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
         );
         transition outcome {
-            |args_api|::EnvironmentRead::Ok { length } -> {
-                |byte_helpers|::buffer_set_length(@mutable mut_storage, length);
-                |dyn|::FileReadOutcome::Ok { buffer: move mut_storage }
-            },
-            |args_api|::EnvironmentRead::InsufficientStorage { required } ->
-                match required < 18446744073709551615u64 {
-                    false -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
-                    true ->
-                        match |byte_helpers|::buffer_reserve(move mut_storage, required + 1) {
-                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> |dyn|::FileReadOutcome::Failed { buffer: move failed },
-                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> read_env_var(name, move grown)
-                        }
-                },
+            |args_api|::EnvironmentRead::Ok { length } -> read_env_var_finish(length, move mut_storage),
+            |args_api|::EnvironmentRead::InsufficientStorage { required } -> read_env_var_advance(name, required, move mut_storage),
             |args_api|::EnvironmentRead::Missing -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
             |args_api|::EnvironmentRead::InvalidEncoding -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
             |args_api|::EnvironmentRead::Unsupported -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage }
+        }
+
+        machine read_env_var_finish(
+            length: u64,
+            initial_mut_storage: |byte_helpers|::DynamicBytes
+        ) -> |dyn|::FileReadOutcome
+            crashes? Trap
+            crashes? Abort
+            terminates?
+            reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
+            mutable mut_storage: |byte_helpers|::DynamicBytes = move initial_mut_storage;
+
+            |byte_helpers|::buffer_set_length(@mutable mut_storage, length);
+            |dyn|::FileReadOutcome::Ok { buffer: move mut_storage }
+        }
+
+        machine read_env_var_advance(
+            name: @[u8],
+            required: u64,
+            mut_storage: |byte_helpers|::DynamicBytes
+        ) -> |dyn|::FileReadOutcome
+            crashes? Trap
+            crashes? Abort
+            terminates?
+            reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
+            transition required < 18446744073709551615u64 {
+                false -> |dyn|::FileReadOutcome::Failed { buffer: move mut_storage },
+                true -> read_env_var_step_2(name, required, move mut_storage)
+            }
+
+            machine read_env_var_step_2(
+                name: @[u8],
+                required: u64,
+                mut_storage: |byte_helpers|::DynamicBytes
+            ) -> |dyn|::FileReadOutcome
+                crashes? Trap
+                crashes? Abort
+                terminates?
+                reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory
+                requires required < 18446744073709551615u64 {
+                let selected_branch: |byte_helpers|::BufferAppendOutcome = |byte_helpers|::buffer_reserve(move mut_storage, required + 1);
+                transition selected_branch {
+                    |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> |dyn|::FileReadOutcome::Failed { buffer: move failed },
+                    |byte_helpers|::BufferAppendOutcome::Ok { buffer as grown } -> read_env_var(name, move grown)
+                }
+            }
         }
     }
 }
@@ -579,12 +653,12 @@ machine create_scratch_dir(
     )
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(dir_slice) {
+        match |byte_obs|::no_nul(dir_slice) {
             false -> {},
             true -> {
                 _ = blocks? |fs_api|::Filesystem::create_dir_all(dir_slice as + |fs_paths|::Path);
             }
-        }
+        };
     }
 }
 
@@ -647,7 +721,7 @@ machine remove_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        match |byte_obs|::no_nul(path) {
             false -> {},
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -663,21 +737,21 @@ machine remove_tree(
                             }
                         }
                 }
-        }
+        };
 
         machine remove_file_direct(
             target_path: @[u8]
         )
             blocks?
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(target_path) {
+            match |byte_obs|::no_nul(target_path) {
                 false -> {},
                 true -> {
                     let writable_perms: |fs_api|::Permissions = |fs_api|::Permissions::Readonly { value: false };
                     _ = blocks? |fs_api|::Filesystem::set_permissions(target_path as + |fs_paths|::Path, writable_perms);
                     _ = blocks? |fs_api|::Filesystem::remove(target_path as + |fs_paths|::Path);
                 }
-            }
+            };
         }
     }
 
@@ -688,7 +762,7 @@ machine remove_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        match |byte_obs|::no_nul(path) {
             false -> {},
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -704,21 +778,21 @@ machine remove_tree(
                             }
                         }
                 }
-        }
+        };
 
         machine remove_directory_direct(
             target_path: @[u8]
         )
             blocks?
             reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(target_path) {
+            match |byte_obs|::no_nul(target_path) {
                 false -> {},
                 true -> {
                     let writable_perms: |fs_api|::Permissions = |fs_api|::Permissions::Readonly { value: false };
                     _ = blocks? |fs_api|::Filesystem::set_permissions(target_path as + |fs_paths|::Path, writable_perms);
                     _ = blocks? |fs_api|::Filesystem::remove_dir(target_path as + |fs_paths|::Path);
                 }
-            }
+            };
         }
     }
 
@@ -733,24 +807,35 @@ machine remove_tree(
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
         transition cursor < dir_queue.count {
             false -> move dir_queue,
-            true -> {
-                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
-                let cur_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@dir_queue, cursor, text_view.length);
-                let current_buffer: |byte_helpers|::DynamicBytes = make_bytes(@text_view[cur_span.start..cur_span.end_offset]);
-                let current_view: @[u8] = |pages|::as_slice::<u8>(@current_buffer.run);
-                let current_slice: @[u8] = @current_view[0..|byte_helpers|::min_u64(current_buffer.length, current_view.length)];
-                let next_queue: |dyn|::StringList = match blocks? open_dir_checked(current_slice) {
-                    |fs_api|::OpenDirResult::Error { kind as _ } -> move dir_queue,
-                    |fs_api|::OpenDirResult::Ok { directory } -> {
-                        mutable mutable_dir: |fs_api|::ReadDir = move directory;
-                        let updated_queue: |dyn|::StringList = blocks? delete_entries_loop(current_slice, @mutable mutable_dir, move dir_queue);
-                        _ = blocks? |fs_api|::Filesystem::close_dir(move mutable_dir);
-                        move updated_queue
-                    }
-                };
-                |byte_helpers|::buffer_release(move current_buffer);
-                blocks? sweep_queue(move next_queue, cursor + 1)
-            }
+            true -> blocks? sweep_queue_advance(move dir_queue, cursor)
+        }
+
+        machine sweep_queue_advance(
+            dir_queue: |dyn|::StringList,
+            cursor: u64
+        ) -> |dyn|::StringList
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            terminates?
+            reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory
+            requires cursor < dir_queue.count {
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
+            let cur_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(@dir_queue, cursor, text_view.length);
+            let current_buffer: |byte_helpers|::DynamicBytes = make_bytes(@text_view[cur_span.start..cur_span.end_offset]);
+            let current_view: @[u8] = |pages|::as_slice::<u8>(@current_buffer.run);
+            let current_slice: @[u8] = @current_view[0..|byte_helpers|::min_u64(current_buffer.length, current_view.length)];
+            let next_queue: |dyn|::StringList = match blocks? open_dir_checked(current_slice) {
+                |fs_api|::OpenDirResult::Error { kind as _ } -> move dir_queue,
+                |fs_api|::OpenDirResult::Ok { directory } -> {
+                    mutable mutable_dir: |fs_api|::ReadDir = move directory;
+                    let updated_queue: |dyn|::StringList = blocks? delete_entries_loop(current_slice, @mutable mutable_dir, move dir_queue);
+                    _ = blocks? |fs_api|::Filesystem::close_dir(move mutable_dir);
+                    move updated_queue
+                }
+            };
+            |byte_helpers|::buffer_release(move current_buffer);
+            blocks? sweep_queue(move next_queue, cursor + 1)
         }
     }
 
@@ -764,35 +849,48 @@ machine remove_tree(
         crashes? Abort
         terminates?
         reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition blocks? |fs_api|::Filesystem::read_dir_next(directory) {
+        let selected_branch: |fs_api|::DirEntryResult = blocks? |fs_api|::Filesystem::read_dir_next(directory);
+        transition selected_branch {
             |fs_api|::DirEntryResult::End -> move dir_queue,
             |fs_api|::DirEntryResult::Error { kind as _ } -> move dir_queue,
-            |fs_api|::DirEntryResult::Ok { entry } -> {
-                let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
-                let name: @[u8] = @entry.name[0..entry_length];
-                let skip: bool8 = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
-                let next_queue: |dyn|::StringList = match skip {
-                    true -> move dir_queue,
-                    false -> {
-                        let child_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), dir_path, name) {
-                            |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-                            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-                        };
-                        let child_view: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
-                        let child_slice: @[u8] = @child_view[0..|byte_helpers|::min_u64(child_path.length, child_view.length)];
-                        let pushed_queue: |dyn|::StringList = match entry.is_dir {
-                            true -> push_string_item(move dir_queue, child_slice),
-                            false -> {
-                                blocks? remove_file_checked(child_slice);
-                                move dir_queue
-                            }
-                        };
-                        |byte_helpers|::buffer_release(move child_path);
-                        move pushed_queue
-                    }
-                };
-                blocks? delete_entries_loop(dir_path, directory, move next_queue)
-            }
+            |fs_api|::DirEntryResult::Ok { entry } -> blocks? delete_entries_loop_advance(dir_path, directory, move dir_queue, entry)
+        }
+
+        machine delete_entries_loop_advance(
+            dir_path: @[u8],
+            directory: @mutable |fs_api|::ReadDir,
+            dir_queue: |dyn|::StringList,
+            entry: |fs_api|::DirEntry
+        ) -> |dyn|::StringList
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            terminates?
+            reaches |fs_auth|::FilesystemMetadataQuery + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
+            let entry_length: u64 = |byte_helpers|::min_u64(entry.name_len, entry.name.length);
+            let name: @[u8] = @entry.name[0..entry_length];
+            let skip: bool8 = |byte_helpers|::slice_equal(name, ".") || |byte_helpers|::slice_equal(name, "..");
+            let next_queue: |dyn|::StringList = match skip {
+                true -> move dir_queue,
+                false -> {
+                    let child_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), dir_path, name) {
+                        |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
+                        |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
+                    };
+                    let child_view: @[u8] = |pages|::as_slice::<u8>(@child_path.run);
+                    let child_slice: @[u8] = @child_view[0..|byte_helpers|::min_u64(child_path.length, child_view.length)];
+                    let pushed_queue: |dyn|::StringList = match entry.is_dir {
+                        true -> push_string_item(move dir_queue, child_slice),
+                        false -> {
+                            blocks? remove_file_checked(child_slice);
+                            move dir_queue
+                        }
+                    };
+                    |byte_helpers|::buffer_release(move child_path);
+                    move pushed_queue
+                }
+            };
+            blocks? delete_entries_loop(dir_path, directory, move next_queue)
         }
     }
 
@@ -807,14 +905,25 @@ machine remove_tree(
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
         transition remaining > 0 {
             false -> {},
-            true -> {
-                let target_index: u64 = remaining - 1;
-                let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
-                let target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(dir_queue, target_index, text_view.length);
-                let target_slice: @[u8] = @text_view[target_span.start..target_span.end_offset];
-                blocks? remove_dir_checked(target_slice);
-                blocks? remove_dirs_reverse(dir_queue, target_index)
-            }
+            true -> blocks? remove_dirs_reverse_advance(dir_queue, remaining)
+        }
+
+        machine remove_dirs_reverse_advance(
+            dir_queue: @|dyn|::StringList,
+            remaining: u64
+        )
+            blocks?
+            crashes? Trap
+            crashes? Abort
+            terminates by remaining
+            reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory
+            requires remaining > 0 {
+            let target_index: u64 = remaining - 1;
+            let text_view: @[u8] = |pages|::as_slice::<u8>(@dir_queue.text.run);
+            let target_span: |byte_helpers|::ByteSpan = |dyn|::string_list_span(dir_queue, target_index, text_view.length);
+            let target_slice: @[u8] = @text_view[target_span.start..target_span.end_offset];
+            blocks? remove_dir_checked(target_slice);
+            blocks? remove_dirs_reverse(dir_queue, target_index)
         }
     }
 }
@@ -829,7 +938,7 @@ machine run_git_checked(
     terminates?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
     let git_result: |dyn|::UnlimitedCommandResult = blocks? |dyn|::run_git_unlimited(repo_root, args, make_bytes(""), make_bytes(""));
-    match git_result.succeeded && git_result.exit_code == 0 {
+    let outcome: |byte_helpers|::DynamicBytes = match git_result.succeeded && git_result.exit_code == 0 {
         false -> {
             |dyn|::release_unlimited_command_result(move git_result);
             crash Trap;
@@ -842,7 +951,8 @@ machine run_git_checked(
             |dyn|::release_unlimited_command_result(move git_result);
             move trimmed
         }
-    }
+    };
+    outcome
 }
 
 machine init_scratch_git_repo(
@@ -895,7 +1005,7 @@ machine discover_live_root(
     crashes? Abort
     terminates?
     reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition blocks? |byte_helpers|::discover_current_repository(make_bytes("")) {
+    let outcome: |byte_helpers|::DynamicBytes = match blocks? |byte_helpers|::discover_current_repository(make_bytes("")) {
         |byte_helpers|::RepoDiscoverOutcome::Found { root_buffer } -> move root_buffer,
         |byte_helpers|::RepoDiscoverOutcome::GitCheckoutNotWorkspace { root_buffer } -> {
             |byte_helpers|::buffer_release(move root_buffer);
@@ -905,7 +1015,8 @@ machine discover_live_root(
             |byte_helpers|::buffer_release(move root_buffer);
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine test_interior_state_scan_reports_an_unreadable_configured_root()
@@ -1088,18 +1199,40 @@ machine string_maps_equal(
         reaches none {
         transition entry_slot < left.count {
             false -> true,
-            true -> {
-                let left_view: @[u8] = |pages|::as_slice::<u8>(@left.text.run);
-                let span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(left, entry_slot, left_view.length);
-                let key: @[u8] = @left_view[span.start..span.end_offset];
-                let left_value: u64 = |dyn|::string_map_value(left, entry_slot);
-                match |dyn|::string_map_lookup(right, key) {
-                    |dyn|::MapLookupOutcome::NotFound -> false,
-                    |dyn|::MapLookupOutcome::Found { entry_index as _, value as right_value } ->
-                        match left_value == right_value {
-                            false -> false,
-                            true -> step(left, right, entry_slot + 1)
-                        }
+            true -> step_advance(left, right, entry_slot)
+        }
+
+        machine step_advance(
+            left: @|dyn|::StringMap,
+            right: @|dyn|::StringMap,
+            entry_slot: u64
+        ) -> bool8
+            terminates?
+            reaches none
+            requires entry_slot < left.count {
+            let left_view: @[u8] = |pages|::as_slice::<u8>(@left.text.run);
+            let span: |byte_helpers|::ByteSpan = |dyn|::string_map_span(left, entry_slot, left_view.length);
+            let key: @[u8] = @left_view[span.start..span.end_offset];
+            let left_value: u64 = |dyn|::string_map_value(left, entry_slot);
+            let selected_branch: |dyn|::MapLookupOutcome = |dyn|::string_map_lookup(right, key);
+            transition selected_branch {
+                |dyn|::MapLookupOutcome::NotFound -> false,
+                |dyn|::MapLookupOutcome::Found { entry_index as _, value as right_value } -> step_step_2(left, right, entry_slot, right_value, left_value)
+            }
+
+            machine step_step_2(
+                left: @|dyn|::StringMap,
+                right: @|dyn|::StringMap,
+                entry_slot: u64,
+                right_value: u64,
+                left_value: u64
+            ) -> bool8
+                terminates?
+                reaches none
+                requires entry_slot < left.count {
+                transition left_value == right_value {
+                    false -> false,
+                    true -> step(left, right, entry_slot + 1)
                 }
             }
         }
@@ -1118,43 +1251,55 @@ machine verify_all_ratchet_baselines(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
     transition ratchet_index < |ratchet|::RATCHET_COUNT {
         false -> {},
-        true -> {
-            let single: |dyn|::StringMap = match blocks? |ratchet|::compute_ratchet_counts(root, ratchet_index) {
-                |ratchet|::SingleRatchetOutcome::Ok { counts as single_counts } -> move single_counts,
-                |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
-                    |byte_helpers|::buffer_release(move error_message);
-                    crash Trap;
-                }
-            };
-            let batch_ref: @|dyn|::StringMap = |ratchet|::counts_for_ratchet(counts, ratchet_index);
-            require_true(string_maps_equal(batch_ref, @single));
-            let base_rel: @[u8] = |ratchet|::ratchet_baseline_path(ratchet_index);
-            let base_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), root, base_rel) {
-                |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
-                |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-            };
-            let base_path_view: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
-            let base_text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
-                    @base_path_view[0..|byte_helpers|::min_u64(base_path.length, base_path_view.length)],
-                    make_bytes("")
-                ) {
-                |dyn|::FileReadOutcome::Ok { buffer as loaded } -> move loaded,
-                |dyn|::FileReadOutcome::Failed { buffer as failed } -> move failed
-            };
-            |byte_helpers|::buffer_release(move base_path);
-            let base_text_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
-            let baseline_map: |dyn|::StringMap = |ratchet|::read_baseline(
-                @base_text_view[0..|byte_helpers|::min_u64(base_text.length, base_text_view.length)],
-                new_map()
-            );
-            |byte_helpers|::buffer_release(move base_text);
-            let violations: |dyn|::StringList = |ratchet|::ratchet_violations(ratchet_index, @single, @baseline_map, new_list());
-            require_eq_u64(violations.count, 0);
-            |dyn|::string_list_release(move violations);
-            |dyn|::string_map_release(move baseline_map);
-            |dyn|::string_map_release(move single);
-            blocks? verify_all_ratchet_baselines(root, counts, ratchet_index + 1)
-        }
+        true -> blocks? verify_all_ratchet_baselines_advance(root, counts, ratchet_index)
+    }
+
+    machine verify_all_ratchet_baselines_advance(
+        root: @[u8],
+        counts: @|ratchet|::AllRatchetMaps,
+        ratchet_index: u64
+    )
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory
+        requires ratchet_index < |ratchet|::RATCHET_COUNT {
+        let single: |dyn|::StringMap = match blocks? |ratchet|::compute_ratchet_counts(root, ratchet_index) {
+            |ratchet|::SingleRatchetOutcome::Ok { counts as single_counts } -> move single_counts,
+            |ratchet|::SingleRatchetOutcome::Failed { error_message } -> {
+                |byte_helpers|::buffer_release(move error_message);
+                crash Trap;
+            }
+        };
+        let batch_ref: @|dyn|::StringMap = |ratchet|::counts_for_ratchet(counts, ratchet_index);
+        require_true(string_maps_equal(batch_ref, @single));
+        let base_rel: @[u8] = |ratchet|::ratchet_baseline_path(ratchet_index);
+        let base_path: |byte_helpers|::DynamicBytes = match |dyn|::path_join_posix(make_bytes(""), root, base_rel) {
+            |byte_helpers|::BufferAppendOutcome::Ok { buffer as joined } -> move joined,
+            |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
+        };
+        let base_path_view: @[u8] = |pages|::as_slice::<u8>(@base_path.run);
+        let base_text: |byte_helpers|::DynamicBytes = match blocks? |dyn|::read_entire_file_exact(
+                @base_path_view[0..|byte_helpers|::min_u64(base_path.length, base_path_view.length)],
+                make_bytes("")
+            ) {
+            |dyn|::FileReadOutcome::Ok { buffer as loaded } -> move loaded,
+            |dyn|::FileReadOutcome::Failed { buffer as failed } -> move failed
+        };
+        |byte_helpers|::buffer_release(move base_path);
+        let base_text_view: @[u8] = |pages|::as_slice::<u8>(@base_text.run);
+        let baseline_map: |dyn|::StringMap = |ratchet|::read_baseline(
+            @base_text_view[0..|byte_helpers|::min_u64(base_text.length, base_text_view.length)],
+            new_map()
+        );
+        |byte_helpers|::buffer_release(move base_text);
+        let violations: |dyn|::StringList = |ratchet|::ratchet_violations(ratchet_index, @single, @baseline_map, new_list());
+        require_eq_u64(violations.count, 0);
+        |dyn|::string_list_release(move violations);
+        |dyn|::string_map_release(move baseline_map);
+        |dyn|::string_map_release(move single);
+        blocks? verify_all_ratchet_baselines(root, counts, ratchet_index + 1)
     }
 }
 
@@ -1210,7 +1355,7 @@ machine verify_live_dangling_baseline(
             |dyn|::string_map_release(move dangling_base);
             |dyn|::string_map_release(move dangling);
         }
-    }
+    };
 
     machine append_board(
         root: @[u8],
@@ -1263,7 +1408,7 @@ public machine test_fail_open_pattern_ratchet_counts_rust_and_omega_violations()
     let rust_is_none_or: @[u8] = "fn f(a: Option<u32>) -> bool8 {\n    // a.is_none_or(|x| x == 0)\n    let s = \"a.is_none_or(|x| x == 0)\";\n    let _ = s;\n    a.is_none_or(|x| x == 0)\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_is_none_or_rust(rust_is_none_or), 1);
 
-    let omega_silent: @[u8] = "machine f(tag: u8) -> u32 {\n    // _ -> {} _ -> ERR_OK\n    match tag {\n        0u8 -> {},\n        _ -> {}\n    };\n    match tag {\n        0u8 -> ERR_BAD,\n        _ -> |tw|::PROVED\n    }\n}\n";
+    let omega_silent: @[u8] = "machine f(tag: u8) -> u32 {\n    // _ -> {} _ -> ERR_OK\n    match tag {\n        0u8 -> {},\n        _ -> {}\n    };\n    transition tag {\n        0u8 -> ERR_BAD,\n        _ -> |tw|::PROVED\n    }\n}\n";
     require_eq_u64(|ratchet|::count_fail_open_silent_drops_omega(omega_silent), 2);
     require_eq_u64(|ratchet|::count_fail_open_silent_drops_omega("_ -> proven() _ -> PROVEN _ -> unproven()"), 2);
 }

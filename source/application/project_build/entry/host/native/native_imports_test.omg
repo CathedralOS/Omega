@@ -34,8 +34,9 @@ machine check(
 )
     ensures ok
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -66,7 +67,8 @@ data FixtureBuffers [linear] {
 machine fixture_buffers_create(
 ) -> FixtureBuffers
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rows: |db|::DynamicBuffer<|adapter|::Locator> = match |db|::allocate::<|adapter|::Locator>(3u64) {
         |db|::CreateOutcome::<|adapter|::Locator>::Ok { buffer } -> move buffer,
         |db|::CreateOutcome::<|adapter|::Locator>::Failed -> {
@@ -86,7 +88,8 @@ machine fixture_buffers_create(
 machine fixture_buffers_release(
     fixture_bufs: FixtureBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { rows, pool_bytes } = move fixture_bufs;
     |db|::release::<u8>(move pool_bytes);
     |db|::release::<|adapter|::Locator>(move rows);
@@ -96,7 +99,8 @@ machine row_at(
     fixture_bufs: @FixtureBuffers,
     index: u64
 ) -> |adapter|::Locator
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|adapter|::Locator] = |db|::as_slice::<|adapter|::Locator>(@fixture_bufs.rows);
     check(index < slice.length);
     slice[index]
@@ -106,7 +110,8 @@ machine pool_byte_at(
     fixture_bufs: @FixtureBuffers,
     index: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[u8] = |db|::as_slice::<u8>(@fixture_bufs.pool_bytes);
     check(index < slice.length);
     slice[index]
@@ -119,7 +124,8 @@ machine name(
 )
     requires id < field_value.names.length
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let start: u64 = field_value.writer.offset;
     check(|wire|::write_bytes(@mutable field_value.writer, @mutable field_value.bytes[..], text) == |codec|::CODEC_OK);
     field_value.names[id] = |prefix|::IdentitySlot { start: start, end: field_value.writer.offset };
@@ -134,7 +140,8 @@ machine variant(
 )
     requires row < 2
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     field_value.records[row].header.type_id = 8 + row;
     field_value.records[row].cases_start = field_value.writer.offset;
     field_value.records[row].case_count = 1;
@@ -151,7 +158,8 @@ machine field(
     storage_id: u64
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable member: |fields|::FieldDeclaration;
     member.header = |fields|::StructuralFieldHeader {
         field_id: 60 + (identity as u64),
@@ -184,7 +192,8 @@ machine declaration(
     ordinal: bool8
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     field_value.writer = |wire|::writer_new();
     name(field_value, 1, "ForeignBinding::DllImport");
     name(field_value, 2, "import");
@@ -228,7 +237,8 @@ machine issue(
     act_bufs: @mutable |tickets|::ActivationBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let args: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: field_value.original };
     check(|tickets|::dispatch(@mutable field_value.host, act_bufs, field_value.owner, field_value.prepare, args) in |tickets|::Result::Ticket);
 }
@@ -240,7 +250,8 @@ machine stage(
     widths: |decoder|::LocatorWidths
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     field_value.owner.invocation = 1;
     field_value.original = |tickets|::Receiver { root: 2, record_type: 7 };
     field_value.prepare = |tickets|::Site { machine_id: 1, operation_id: 8, boundary_id: 3 };
@@ -295,8 +306,9 @@ machine write(
     requires index <= text.length
     terminates by text.length - index
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition index < text.length {
+    crashes? Trap
+{
+    match index < text.length {
         false -> {},
         true -> {
             let member: |storage|::PathKey = |storage|::path_append(path, |storage|::SEG_KIND_FIELD, id);
@@ -304,7 +316,7 @@ machine write(
             check(|storage|::cell_set(vm, 5, at, |values|::u8_val(text[index])));
             write(vm, path, id, text, index + 1)
         }
-    }
+    };
 }
 
 machine commit(
@@ -313,7 +325,8 @@ machine commit(
     act_bufs: @mutable |tickets|::ActivationBuffers,
     vm: @|storage|::InterpreterState
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let result: |tickets|::Result = |adapter|::commit(
         @mutable field_value.host,
         act_bufs,
@@ -336,7 +349,8 @@ public machine test_elf_binding_retains_the_realpath_coordinates_until_the_next_
     satisfies NativeImportTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     declaration(@mutable field_value, "DllImport::ElfVersioned", "object", "symbol", true, false);
@@ -384,7 +398,8 @@ public machine test_named_imports_read_each_platforms_declared_fields(
     satisfies NativeImportTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     let widths: |decoder|::LocatorWidths = |decoder|::LocatorWidths { w0: 3, w1: 2, w2: 0 };
@@ -419,7 +434,8 @@ public machine test_pe_ordinal_requires_a_nonzero_owned_u16(
     satisfies NativeImportTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable field_value: Fixture;
     mutable fixture_bufs: FixtureBuffers = fixture_buffers_create();
     stage(@mutable field_value, @mutable buffers.session_buffers.activation, @mutable buffers.vm, |decoder|::LocatorWidths { w0: 3,.. });

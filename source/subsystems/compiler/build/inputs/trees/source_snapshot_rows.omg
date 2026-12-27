@@ -62,8 +62,9 @@ machine compare_row_paths_at(
     requires b_len <= pool.length - b_start
     requires offset <= a_len
     requires offset <= b_len
-    terminates by a_len - offset {
-    match offset < a_len && offset < b_len {
+    terminates by a_len - offset
+{
+    let outcome: i8 = match offset < a_len && offset < b_len {
         true -> {
             let ba: u8 = pool[a_start + offset];
             let bb: u8 = pool[b_start + offset];
@@ -85,7 +86,8 @@ machine compare_row_paths_at(
                         false -> 0i8
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `charge_capture_path_bytes`.
@@ -123,8 +125,9 @@ public machine append_capture_row(
     content_limit: u64,
     row: SnapshotMetadataRow
 ) -> AppendRowResult
-    requires byte_length <= rows.length {
-    match row.kind > SNAP_ROW_SYMLINK {
+    requires byte_length <= rows.length
+{
+    let outcome: AppendRowResult = match row.kind > SNAP_ROW_SYMLINK {
         true -> AppendRowResult {
                 status: CANON_ERR_INVALID_ROW,
                 new_len: byte_length,
@@ -186,7 +189,8 @@ public machine append_capture_row(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Check if `rows[0..len]` is already strictly ascending by path (zero-sort fast path).
@@ -195,8 +199,9 @@ public machine rows_strictly_sorted(
     rows: @[SnapshotMetadataRow],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= rows.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= rows.length
+{
+    transition byte_length <= 1u64 {
         true -> true,
         false -> scan(pool, rows, byte_length, 0u64)
     }
@@ -210,8 +215,9 @@ public machine rows_strictly_sorted(
         requires count <= rs.length
         requires count >= 2u64
         requires index <= count - 1u64
-        terminates by count - index {
-        match index < count - 1u64 {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count - 1u64 {
             true -> {
                 let a_start: u64 = rs[index].path.start;
                 let a_len: u64 = rs[index].path.len;
@@ -227,7 +233,8 @@ public machine rows_strictly_sorted(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -236,15 +243,17 @@ machine row_path_greater(
     left_row: SnapshotMetadataRow,
     right_row: SnapshotMetadataRow
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let a_start: u64 = left_row.path.start;
     let a_len: u64 = left_row.path.len;
     let b_start: u64 = right_row.path.start;
     let b_len: u64 = right_row.path.len;
-    match a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
+    let outcome: bool8 = match a_start <= pool.length && a_len <= pool.length - a_start && b_start <= pool.length && b_len <= pool.length - b_start {
         true -> compare_row_paths_at(pool, a_start, a_len, b_start, b_len, 0u64) > 0i8,
         false -> false
-    }
+    };
+    outcome
 }
 
 machine sift_down_rows(
@@ -256,9 +265,10 @@ machine sift_down_rows(
     reaches none
     requires heap_size <= rows.length
     requires root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -273,7 +283,7 @@ machine sift_down_rows(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && row_path_greater(pool, rows[largest_child], rows[root_index]) {
+            match heap_size - largest_child < heap_size - root_index && row_path_greater(pool, rows[largest_child], rows[root_index]) {
                 false -> {},
                 true -> {
                     let saved_root: SnapshotMetadataRow = rows[root_index];
@@ -283,7 +293,7 @@ machine sift_down_rows(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_rows_heap(
@@ -295,7 +305,8 @@ machine build_rows_heap(
     reaches none
     requires heap_size <= rows.length
     requires next_root <= heap_size
-    terminates by next_root {
+    terminates by next_root
+{
     match next_root == 0u64 {
         true -> {},
         false -> {
@@ -303,7 +314,7 @@ machine build_rows_heap(
             sift_down_rows(pool, rows, heap_size, root_index);
             build_rows_heap(pool, rows, heap_size, root_index)
         }
-    }
+    };
 }
 
 machine extract_rows_heap(
@@ -313,7 +324,8 @@ machine extract_rows_heap(
 )
     reaches none
     requires heap_size <= rows.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -324,7 +336,7 @@ machine extract_rows_heap(
             sift_down_rows(pool, rows, last_index, 0u64);
             extract_rows_heap(pool, rows, last_index)
         }
-    }
+    };
 }
 
 machine sort_rows_heapsort(
@@ -333,14 +345,15 @@ machine sort_rows_heapsort(
     row_count: u64
 )
     reaches none
-    requires row_count <= rows.length {
+    requires row_count <= rows.length
+{
     match row_count <= 1u64 {
         true -> {},
         false -> {
             build_rows_heap(pool, rows, row_count, row_count / 2u64);
             extract_rows_heap(pool, rows, row_count);
         }
-    }
+    };
 }
 
 // Find first duplicate adjacent pair in sorted `rows[0..len]`; returns `len` if unique.
@@ -353,8 +366,9 @@ machine find_first_duplicate(
     requires byte_length <= rows.length
     requires byte_length >= 2u64
     requires index <= byte_length - 1u64
-    terminates by byte_length - index {
-    match index < byte_length - 1u64 {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length - 1u64 {
         true -> {
             let a_start: u64 = rows[index].path.start;
             let a_len: u64 = rows[index].path.len;
@@ -370,7 +384,8 @@ machine find_first_duplicate(
             }
         },
         false -> byte_length
-    }
+    };
+    outcome
 }
 
 machine rows_valid_spans_and_kinds(
@@ -381,8 +396,9 @@ machine rows_valid_spans_and_kinds(
 ) -> bool8
     requires byte_length <= rows.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let row: SnapshotMetadataRow = rows[index];
@@ -391,7 +407,8 @@ machine rows_valid_spans_and_kinds(
                 true -> rows_valid_spans_and_kinds(pool, rows, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `canonicalize_capture_rows`:
@@ -402,8 +419,9 @@ public machine canonicalize_capture_rows(
     rows: @mutable [SnapshotMetadataRow],
     byte_length: u64
 ) -> CanonicalizeRowsResult
-    requires byte_length <= rows.length {
-    match byte_length > 1073741824u64 {
+    requires byte_length <= rows.length
+{
+    let outcome: CanonicalizeRowsResult = match byte_length > 1073741824u64 {
         true -> CanonicalizeRowsResult {
                 status: CANON_ERR_CAPACITY,
                 fast_path: false,
@@ -449,7 +467,8 @@ public machine canonicalize_capture_rows(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `require_source_members` O(log N) lookup on canonicalized rows.
@@ -461,8 +480,9 @@ public machine contains_required_member(
 ) -> bool8
     requires byte_length <= rows.length
     requires target.start <= pool.length
-    requires target.len <= pool.length - target.start {
-    match byte_length == 0u64 || !rows_strictly_sorted(pool, rows, byte_length) {
+    requires target.len <= pool.length - target.start
+{
+    let outcome: bool8 = match byte_length == 0u64 || !rows_strictly_sorted(pool, rows, byte_length) {
         true -> false,
         false -> {
             let f_start: u64 = rows[0u64].path.start;
@@ -506,7 +526,8 @@ public machine contains_required_member(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 
     machine search(
         position: @[u8],
@@ -520,8 +541,9 @@ public machine contains_required_member(
         requires tl <= position.length - ts
         requires lo <= rs.length
         requires span <= rs.length - lo
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let span_m1: u64 = span - 1u64;
@@ -549,6 +571,7 @@ public machine contains_required_member(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

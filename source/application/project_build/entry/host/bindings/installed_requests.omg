@@ -110,8 +110,9 @@ data RequestStorage {
 
 machine request_storage(
 ) -> RequestStorage
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<|requests|::Site>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: RequestStorage = match |db|::allocate::<|requests|::Site>(0u64) {
         |db|::CreateOutcome::Failed -> RequestStorage::Failed,
         |db|::CreateOutcome::Ok { buffer as calls } ->
             match |db|::allocate_zeroed::<u8>(0u64) {
@@ -134,7 +135,8 @@ machine request_storage(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_calls_for(
@@ -153,8 +155,9 @@ machine allocate_calls_for(
     returned_native: |returned_native|::ExecutedBuffers,
     returned_providers: |returned_providers|::ExecutedBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition request_storage() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match request_storage() {
         RequestStorage::Failed -> {
             |returned_providers|::release_buffers(move returned_providers);
             |returned_native|::release_buffers(move returned_native);
@@ -194,7 +197,8 @@ machine allocate_calls_for(
                     query_payload: move payload
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_returned_providers_for(
@@ -212,8 +216,9 @@ machine allocate_returned_providers_for(
     native_sites: |native|::BindingsBuffers,
     returned_native: |returned_native|::ExecutedBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |returned_providers|::allocate_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |returned_providers|::allocate_buffers() {
         |returned_providers|::ExecutedBuffersOutcome::Failed -> {
             |returned_native|::release_buffers(move returned_native);
             |native|::release_buffers(move native_sites);
@@ -247,7 +252,8 @@ machine allocate_returned_providers_for(
                 move returned_native,
                 move returned_providers
             )
-    }
+    };
+    outcome
 }
 
 machine allocate_returned_native_for(
@@ -264,8 +270,9 @@ machine allocate_returned_native_for(
     host_bufs: |dependencies|::HostBuffers,
     native_sites: |native|::BindingsBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |returned_native|::allocate_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |returned_native|::allocate_buffers() {
         |returned_native|::ExecutedBuffersOutcome::Failed -> {
             |native|::release_buffers(move native_sites);
             |dependencies|::release_host_buffers(move host_bufs);
@@ -297,7 +304,8 @@ machine allocate_returned_native_for(
                 move native_sites,
                 move returned_native
             )
-    }
+    };
+    outcome
 }
 
 machine allocate_native_sites_for(
@@ -313,8 +321,9 @@ machine allocate_native_sites_for(
     native_site_names: |companion_names|::CompanionNames,
     host_bufs: |dependencies|::HostBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |native|::allocate_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |native|::allocate_buffers() {
         |native|::BindingsBuffersOutcome::Failed -> {
             |dependencies|::release_host_buffers(move host_bufs);
             |companion_names|::companion_names_release(move native_site_names);
@@ -344,7 +353,8 @@ machine allocate_native_sites_for(
                 move host_bufs,
                 move native_sites
             )
-    }
+    };
+    outcome
 }
 
 machine allocate_host_bufs_for(
@@ -359,8 +369,9 @@ machine allocate_host_bufs_for(
     native_names: |companion_names|::CompanionNames,
     native_site_names: |companion_names|::CompanionNames
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |dependencies|::allocate_host_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |dependencies|::allocate_host_buffers() {
         |dependencies|::HostBuffersOutcome::Failed -> {
             |companion_names|::companion_names_release(move native_site_names);
             |companion_names|::companion_names_release(move native_names);
@@ -388,7 +399,8 @@ machine allocate_host_bufs_for(
                 move native_site_names,
                 move host_bufs
             )
-    }
+    };
+    outcome
 }
 
 machine allocate_names_for(
@@ -397,8 +409,9 @@ machine allocate_names_for(
     catalog_bufs: |storage|::CatalogBuffers,
     host_deps: |dep_buffers|::DependencyHostBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |source|::companion_name_pools_create() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |source|::companion_name_pools_create() {
         |source|::CompanionNamePoolsOutcome::Failed -> {
             |tickets|::release_activation_buffers(move activation);
             |group_streams|::release(move groups_streams);
@@ -439,7 +452,8 @@ machine allocate_names_for(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_more_names_for(
@@ -451,8 +465,9 @@ machine allocate_more_names_for(
     group_names: |companion_names|::CompanionNames,
     provider_names: |companion_names|::CompanionNames
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |companion_names|::companion_names_create() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |companion_names|::companion_names_create() {
         |companion_names|::CompanionNamesOutcome::Failed -> {
             |companion_names|::companion_names_release(move provider_names);
             |companion_names|::companion_names_release(move group_names);
@@ -505,13 +520,15 @@ machine allocate_more_names_for(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine published_service_names<'view>(
     buffers: @'view SessionBuffers
 ) -> @'view |companion_names|::CompanionNames
-    reaches none {
+    reaches none
+{
     service_names(@buffers.published_names)
 }
 
@@ -519,7 +536,8 @@ public machine published_service_names<'view>(
 public machine service_names<'view>(
     names: @'view |source|::CompanionNamePools
 ) -> @'view |companion_names|::CompanionNames
-    reaches none {
+    reaches none
+{
     @names.services
 }
 
@@ -531,7 +549,8 @@ public machine retain_groups(
     root: u64,
     receiver: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     |returned_groups|::retain(
         companion,
         @buffers.published_names.groups,
@@ -551,8 +570,9 @@ machine allocate_host_deps_for(
     groups_streams: |group_streams|::Expectations,
     catalog_bufs: |storage|::CatalogBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |dep_buffers|::allocate() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |dep_buffers|::allocate() {
         |dep_buffers|::DependencyHostBuffersOutcome::Failed -> {
             |tickets|::release_activation_buffers(move activation);
             |group_streams|::release(move groups_streams);
@@ -561,50 +581,58 @@ machine allocate_host_deps_for(
         },
         |dep_buffers|::DependencyHostBuffersOutcome::Ok { buffers as host_deps } ->
             allocate_names_for(move activation, move groups_streams, move catalog_bufs, move host_deps)
-    }
+    };
+    outcome
 }
 
 machine allocate_catalog_for(
     activation: |tickets|::ActivationBuffers,
     groups_streams: |group_streams|::Expectations
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |storage|::create_catalog_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |storage|::create_catalog_buffers() {
         |storage|::CatalogBuffersOutcome::Failed -> {
             |tickets|::release_activation_buffers(move activation);
             |group_streams|::release(move groups_streams);
             SessionBuffersOutcome::Failed
         },
         |storage|::CatalogBuffersOutcome::Ok { buffers as catalog_bufs } -> allocate_host_deps_for(move activation, move groups_streams, move catalog_bufs)
-    }
+    };
+    outcome
 }
 
 machine allocate_groups_for(
     activation: |tickets|::ActivationBuffers
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |group_streams|::allocate(16u64, 64u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |group_streams|::allocate(16u64, 64u64) {
         |group_streams|::ExpectationsOutcome::Failed -> {
             |tickets|::release_activation_buffers(move activation);
             SessionBuffersOutcome::Failed
         },
         |group_streams|::ExpectationsOutcome::Ok { expectations } -> allocate_catalog_for(move activation, move expectations)
-    }
+    };
+    outcome
 }
 
 public machine allocate_session_buffers(
 ) -> SessionBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |tickets|::allocate_activation_buffers() {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: SessionBuffersOutcome = match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> SessionBuffersOutcome::Failed,
         |tickets|::ActivationBuffersOutcome::Ok { buffers as activation } -> allocate_groups_for(move activation)
-    }
+    };
+    outcome
 }
 
 public machine release_session_buffers(
     buffers: SessionBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let {
         activation,
         groups_streams,
@@ -647,7 +675,8 @@ public machine clear(
     session: @mutable Session,
     buffers: @mutable SessionBuffers
 )
-    reaches none {
+    reaches none
+{
     session.program = |loading|::TerminalPsiIdentity { .. };
     session.work_budget = 0;
     session.providers_sorted = false;
@@ -687,8 +716,9 @@ machine same_fingerprint(
     right: @[u8; 32],
     at: u64
 ) -> bool8
-    requires at <= 32 {
-    match at == 0 {
+    requires at <= 32
+{
+    transition at == 0 {
         true -> |closed|::digest32_eq(left, right),
         false -> same_fingerprint_tail(left, right, at)
     }
@@ -699,7 +729,8 @@ machine same_fingerprint(
         index: u64
     ) -> bool8
         requires index <= 32
-        terminates by 32 - index {
+        terminates by 32 - index
+    {
         transition {
             index == 32 -> true,
             left[index] != right[index] -> false,
@@ -738,7 +769,8 @@ public machine install(
     session: @mutable Session,
     buffers: @mutable SessionBuffers
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     install_reason(companion, entry, fingerprint, session, buffers) == 0u8
 }
 
@@ -749,14 +781,15 @@ public machine install_reason(
     session: @mutable Session,
     buffers: @mutable SessionBuffers
 ) -> u8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     clear(session, buffers);
     let count: u64 = companion.count;
     let roots: u64 = companion.roots.count;
     let providers: u64 = companion.providers.count;
     let group_count: u64 = companion.groups.count;
     let last: u64 = session.last_activation;
-    transition {
+    let outcome: u8 = match {
         companion.refused -> 1u8,
         entry == 0 || companion.entry_id != entry -> 2u8,
         !same_fingerprint(@companion.fingerprint, fingerprint, 0) -> 3u8,
@@ -768,13 +801,14 @@ public machine install_reason(
         last >= |handles|::ACTIVATION_ID_LIMIT - 1 -> 9u8,
         _ -> {
             let extra_calls: u64 = (roots + providers + group_count) * 2;
-            transition {
+            match {
                 count > 18446744073709551615u64 - extra_calls -> 8u8,
                 !|db|::ensure_len_zeroed_in_place::<|requests|::Site>(@mutable buffers.calls, count + extra_calls) -> 8u8,
                 _ -> install_with_calls(companion, session, buffers, count, roots, providers, group_count, last, count + extra_calls)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_with_calls(
@@ -793,10 +827,11 @@ machine install_with_calls(
     requires companion.providers.count == providers && providers <= companion.providers.rows.length
     requires companion.groups.count == group_count && group_count <= companion.groups.rows.length
     requires last < |handles|::ACTIVATION_ID_LIMIT - 1
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     mutable rows: RowCounts;
     let calls_mut: @mutable [|requests|::Site] = |db|::as_mut_slice::<|requests|::Site>(@mutable buffers.calls);
-    transition {
+    let outcome: u8 = match {
         total_calls > calls_mut.length -> 8u8,
         !collect(@companion.calls[..count], @mutable calls_mut[..count], @mutable buffers.host_bufs, @mutable rows, 0) -> 10u8,
         rows.services != rows.descriptions || rows.product_services != rows.product_descriptions -> 11u8,
@@ -817,7 +852,8 @@ machine install_with_calls(
             session.call_count = total_calls;
             0u8
         }
-    }
+    };
+    outcome
 }
 
 machine groups_intervals_sorted(
@@ -825,8 +861,9 @@ machine groups_intervals_sorted(
     index: u64
 ) -> bool8
     requires index <= groups.count && groups.count <= groups.rows.length
-    terminates by groups.count - index {
-    transition {
+    terminates by groups.count - index
+{
+    let outcome: bool8 = match {
         groups.count <= 1 || index >= groups.count - 1 -> true,
         _ -> {
             let current_row: |group_bindings|::Binding = groups.rows[index];
@@ -835,12 +872,13 @@ machine groups_intervals_sorted(
             let current_op: u64 = current_row.registration.operation_id;
             let next_machine: u64 = next_row.prepare.machine_id;
             let next_op: u64 = next_row.prepare.operation_id;
-            transition current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
+            match current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
                 false -> false,
                 true -> groups_intervals_sorted(groups, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine providers_select_sorted(
@@ -848,8 +886,9 @@ machine providers_select_sorted(
     index: u64
 ) -> bool8
     requires index <= providers.count && providers.count <= providers.rows.length
-    terminates by providers.count - index {
-    transition {
+    terminates by providers.count - index
+{
+    let outcome: bool8 = match {
         providers.count <= 1 || index >= providers.count - 1 -> true,
         _ -> {
             let current_row: |provider_bindings|::Binding = providers.rows[index];
@@ -858,12 +897,13 @@ machine providers_select_sorted(
             let current_op: u64 = current_row.select.operation_id;
             let next_machine: u64 = next_row.select.machine_id;
             let next_op: u64 = next_row.select.operation_id;
-            transition current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
+            match current_machine < next_machine || (current_machine == next_machine && current_op < next_op) {
                 false -> false,
                 true -> providers_select_sorted(providers, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reject incomplete companions before publishing any call. The exact
@@ -897,8 +937,9 @@ machine collect(
 ) -> bool8
     requires index <= source_calls.length
     reaches |os_vm|::OsPageMemory
-    terminates by source_calls.length - index {
-    transition {
+    terminates by source_calls.length - index
+{
+    let outcome: bool8 = match {
         index == source_calls.length -> true,
         index >= calls.length -> false,
         _ -> {
@@ -915,7 +956,7 @@ machine collect(
                 // Only registration calls have a dependency descriptor.
                 _ -> |dependencies|::Source::Unknown
             };
-            transition {
+            match {
                 row.machine_id == 0 || row.operation_id == 0 || row.boundary_id == 0 || row.request in |source|::Request::Unsupported -> false,
                 index > 0 && calls[index - 1].machine_id > row.machine_id -> false,
                 index > 0 && calls[index - 1].machine_id == row.machine_id && calls[index - 1].operation_id >= row.operation_id -> false,
@@ -1003,14 +1044,15 @@ machine collect(
                         |source|::Request::ExtendReach -> true,
                         _ -> accept_dependency_site(host_bufs, rows, site, kind)
                     };
-                    transition accepted {
+                    match accepted {
                         false -> false,
                         true -> collect(source_calls, calls, host_bufs, rows, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine accept_dependency_site(
@@ -1019,8 +1061,9 @@ machine accept_dependency_site(
     site: |requests|::Site,
     kind: |dependencies|::Source
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
-    match kind in |dependencies|::Source::Unknown {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: bool8 = match kind in |dependencies|::Source::Unknown {
         true -> false,
         false ->
             match |dependencies|::push_site(host_bufs, |dependencies|::Site { call: site, source: kind }) {
@@ -1030,5 +1073,6 @@ machine accept_dependency_site(
                     true
                 }
             }
-    }
+    };
+    outcome
 }

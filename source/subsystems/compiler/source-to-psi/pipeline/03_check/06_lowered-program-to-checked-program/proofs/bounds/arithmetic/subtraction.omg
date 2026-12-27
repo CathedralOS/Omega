@@ -32,13 +32,13 @@ machine order(
         true -> |bounds|::Order { equal: true, .. },
         false -> |bounds|::relative_in_program(program, facts, verdict, branches, @dominators.positive, @dominators.negative, left, right)
     };
-    transition {
+    let outcome: |bounds|::Order = match {
         // Keep a strict branch fact. Replacing it with a non-strict
         // upper bound would lose positivity of the exact difference.
         inst.arg_a == inst.arg_b || is_signed || (!edge.less && !edge.equal) -> edge,
         _ -> {
             let rhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_b);
-            transition {
+            match {
                 // A named exact step keeps the same order as its expression.
                 // In particular h < n permits n - used when used = h + 1.
                 edge.less && rhs != inst.arg_b && !|bounds|::relative_in_program(program, facts, verdict, branches, @dominators.positive, @dominators.negative, left, |bounds|::operand(program, facts, verdict, rhs)).less ->
@@ -130,7 +130,7 @@ machine order(
                         @dominators.positive,
                         @dominators.negative
                     );
-                    transition returned || sub_minuend_ok || bounded || (a.length && |projection|::guarded_field_length(
+                    match returned || sub_minuend_ok || bounded || (a.length && |projection|::guarded_field_length(
                             program,
                             facts,
                             history,
@@ -148,7 +148,8 @@ machine order(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Intersect an existing branch order with `>=` (`less: false`). Keeping
@@ -157,7 +158,7 @@ machine order(
 machine at_least(
     edge: |bounds|::Order
 ) -> |bounds|::Order {
-    match edge.equal || edge.greater {
+    transition edge.equal || edge.greater {
         true -> |bounds|::Order { equal: edge.equal, greater: edge.greater, .. },
         false -> |bounds|::Order { equal: true, greater: true, .. }
     }
@@ -170,7 +171,7 @@ machine subtracts_remainder(
     left: |bounds|::Operand,
     rhs: u32
 ) -> bool8 {
-    transition rhs > 0u32 && (rhs as u64) <= program.insts.length {
+    let outcome: bool8 = match rhs > 0u32 && (rhs as u64) <= program.insts.length {
         false -> false,
         true -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, (rhs - 1u32) as u64);
@@ -178,7 +179,8 @@ machine subtracts_remainder(
             row.op == |ir|::OP_MOD && row.type_id == inst.type_id && (row.arg_b == inst.arg_a || (divisor != |ir|::LOCAL_NONE && left.delta == 0i128
                 && divisor == left.local))
         }
-    }
+    };
+    outcome
 }
 
 // For any unsigned integer x and divisor d >= 1, floor(x / d) <= x so x - (x / d)
@@ -192,7 +194,7 @@ machine subtracts_unsigned_quotient(
     is_signed: bool8,
     rhs: u32
 ) -> bool8 {
-    transition is_signed || rhs == 0u32 || (rhs as u64) > program.insts.length {
+    let outcome: bool8 = match is_signed || rhs == 0u32 || (rhs as u64) > program.insts.length {
         true -> false,
         false -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, (rhs - 1u32) as u64);
@@ -200,7 +202,8 @@ machine subtracts_unsigned_quotient(
                 && |checks|::range_known_at(verdict, (row.arg_b as u64) - 1u64) && |checks|::value_range_at(verdict, (row.arg_b as u64) - 1u64).minimum >= 1i128;
             divisor_ok && same_sub_expr(program, facts, history, row.arg_a, inst.arg_a)
         }
-    }
+    };
+    outcome
 }
 
 // Tighten an exact `OP_SUB(a, b)` interval using dominating branches that
@@ -226,10 +229,11 @@ public machine tighten_by_branch(
         val: u32
     ) -> |checks|::Interval {
         let id: u64 = val as u64;
-        match id > 0u64 && id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, id - 1u64) {
+        let outcome: |checks|::Interval = match id > 0u64 && id <= |checks|::MAX_CHECKED_VALUES && |checks|::range_known_at(verdict, id - 1u64) {
             true -> |checks|::value_range_at(verdict, id - 1u64),
             false -> |checks|::Interval { .. }
-        }
+        };
+        outcome
     }
 
     machine matches_same_sub(
@@ -240,7 +244,7 @@ public machine tighten_by_branch(
         target: |ir|::LoweredInst
     ) -> bool8 {
         let cid: u64 = |bounds|::unique_immutable_init(program, cand) as u64;
-        transition cid == 0u64 || cid > program.insts.length {
+        let outcome: bool8 = match cid == 0u64 || cid > program.insts.length {
             true -> false,
             false -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, cid - 1u64);
@@ -252,7 +256,8 @@ public machine tighten_by_branch(
                     target.arg_a
                 ) && same_sub_expr(program, facts, history, row.arg_b, target.arg_b)
             }
-        }
+        };
+        outcome
     }
 
     machine apply_cmp(
@@ -277,7 +282,7 @@ public machine tighten_by_branch(
             true -> const_of(verdict, c_val),
             false -> |checks|::Interval { .. }
         };
-        transition (!l_is_sub && !r_is_sub) || !c_iv.known || c_iv.minimum != c_iv.maximum {
+        let outcome: |checks|::Interval = match (!l_is_sub && !r_is_sub) || !c_iv.known || c_iv.minimum != c_iv.maximum {
             true -> cur,
             false -> {
                 let k: i128 = c_iv.minimum;
@@ -305,7 +310,8 @@ public machine tighten_by_branch(
                     false -> cur
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine worklist_sub(
@@ -323,18 +329,18 @@ public machine tighten_by_branch(
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
         terminates by fuel
     {
-        transition count == 0u64 || fuel == 0u64 {
+        let outcome: |checks|::Interval = match count == 0u64 || fuel == 0u64 {
             true -> cur,
             false -> {
                 let top: u64 = count - 1u64;
                 let raw: u32 = |bounds|::unique_immutable_init(program, ids[top]);
                 let want_true: bool8 = dirs[top];
                 let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
+                match rid == 0u64 || rid > program.insts.length {
                     true -> worklist_sub(program, facts, verdict, history, target, ids, dirs, top, cur, fuel - 1u64),
                     false -> {
                         let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                        transition {
+                        match {
                             row.op == |ir|::OP_LOG_NOT -> {
                                 ids[top] = row.arg_a;
                                 dirs[top] = !want_true;
@@ -366,7 +372,8 @@ public machine tighten_by_branch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_sub_bounds(
@@ -383,7 +390,7 @@ public machine tighten_by_branch(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+        let outcome: |checks|::Interval = match slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> cur,
             false -> {
                 let b: |bounds|::Branch = branches[slot];
@@ -407,7 +414,8 @@ public machine tighten_by_branch(
                 };
                 scan_sub_bounds(program, facts, verdict, history, target, branches, dominators, slot + 1u64, next_iv)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -424,13 +432,14 @@ machine subject(
     local: u32
 ) -> Subject {
     let id: u64 = value as u64;
-    transition id > 0u64 && id <= program.insts.length && |ir|::insts_at(program, id - 1u64).op == |ir|::OP_COLLECTION_LENGTH {
+    let outcome: Subject = match id > 0u64 && id <= program.insts.length && |ir|::insts_at(program, id - 1u64).op == |ir|::OP_COLLECTION_LENGTH {
         true -> Subject {
                 local: |bounds|::stable_collection_local(program, facts, |ir|::insts_at(program, id - 1u64).arg_a),
                 length: true
             },
         false -> Subject { local: local, length: false }
-    }
+    };
+    outcome
 }
 
 machine is_zero_const(
@@ -438,13 +447,14 @@ machine is_zero_const(
     value: u32
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> false,
         false -> {
             let row: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
             (row.op == |ir|::OP_CONST_UINT || row.op == |ir|::OP_CONST_INT) && row.imm_u64 == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine matches_scalar_upper(
@@ -469,10 +479,11 @@ machine matches_upper_arg(
     upper_local: u32,
     upper_subject: Subject
 ) -> bool8 {
-    match is_length {
+    let outcome: bool8 = match is_length {
         true -> upper_subject.length && upper_subject.local != 0u32 && |bounds|::stable_collection_local(program, facts, arg_val) == upper_subject.local,
         false -> matches_scalar_upper(program, arg_val, upper_raw, upper_init, upper_local)
-    }
+    };
+    outcome
 }
 
 machine call_upper_param_matches(
@@ -491,10 +502,11 @@ machine call_upper_param_matches(
     let pstart: u64 = callee.param_start as u64;
     let param_off: u64 = (up_local -| pstart) -| 1u64;
     let arg_pos: u64 = (call.arg_b as u64) +| param_off;
-    transition up_local <= pstart || param_off >= (callee.param_count as u64) || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
+    let outcome: bool8 = match up_local <= pstart || param_off >= (callee.param_count as u64) || arg_pos >= (program.arg_count as u64) || arg_pos >= program.args.length {
         true -> false,
         false -> matches_upper_arg(program, facts, |ir|::args_at(program, arg_pos), is_length, upper_raw, upper_init, upper_local, upper_subject)
-    }
+    };
+    outcome
 }
 
 machine scan_result_upper_bounds(
@@ -513,7 +525,7 @@ machine scan_result_upper_bounds(
     requires index <= limit && limit <= program.result_upper_bounds.length
     terminates by limit - index
 {
-    transition index >= limit {
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let row: |ir|::ResultUpperBound = |ir|::result_upper_bounds_at(program, index);
@@ -529,13 +541,14 @@ machine scan_result_upper_bounds(
                 upper_local,
                 upper_subject
             );
-            transition matched {
+            match matched {
                 true -> true,
                 false ->
                     scan_result_upper_bounds(program, facts, callee_slot, callee, call, upper_raw, upper_init, upper_local, upper_subject, index + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_result_at_most_upper(
@@ -549,18 +562,18 @@ machine call_result_at_most_upper(
     upper_subject: Subject
 ) -> bool8 {
     let id: u64 = call_val as u64;
-    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> false,
         false -> {
             let call: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
             let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-            transition call.op != |ir|::OP_CALL || call.type_id != carrier || cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
+            match call.op != |ir|::OP_CALL || call.type_id != carrier || cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length
                     || cid > program.machine_meta.length || |ir|::residual_ensures_at(program, cid - 1u64) {
                 true -> false,
                 false -> {
                     let callee_slot: u64 = cid - 1u64;
                     let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
-                    transition callee.return_type != carrier {
+                    match callee.return_type != carrier {
                         true -> false,
                         false -> {
                             let via_primary: bool8 = callee_slot < program.machine_meta.length && callee_slot < program.machine_meta.length && |ir|::result_upper_param_at(
@@ -600,7 +613,8 @@ machine call_result_at_most_upper(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field_call_producer(
@@ -609,18 +623,18 @@ machine field_call_producer(
     carrier: u32
 ) -> u32 {
     let id: u64 = value as u64;
-    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let outcome: u32 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> 0u32,
         false -> {
             let read: |ir|::LoweredInst = |ir|::insts_at(program, id - 1u64);
             let rec_id: u64 = read.arg_a as u64;
-            transition read.op != |ir|::OP_FIELD_READ || read.imm_u64 != 0u64 || read.type_id != carrier || read.arg_b == 4294967295u32 || rec_id == 0u64
+            match read.op != |ir|::OP_FIELD_READ || read.imm_u64 != 0u64 || read.type_id != carrier || read.arg_b == 4294967295u32 || rec_id == 0u64
                     || rec_id >(program.inst_count as u64) || rec_id > program.insts.length {
                 true -> 0u32,
                 false -> {
                     let producer: u32 = |bounds|::unique_immutable_init(program, read.arg_a);
                     let pid: u64 = producer as u64;
-                    transition pid == 0u64 || pid >(program.inst_count as u64) || pid > program.insts.length || producer > read.arg_a {
+                    match pid == 0u64 || pid >(program.inst_count as u64) || pid > program.insts.length || producer > read.arg_a {
                         true -> 0u32,
                         false -> {
                             let call: |ir|::LoweredInst = |ir|::insts_at(program, pid - 1u64);
@@ -633,7 +647,8 @@ machine field_call_producer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_call_result_field_bounds(
@@ -658,7 +673,7 @@ machine scan_call_result_field_bounds(
     requires index <= limit && limit <= program.ensures_field_bounds.length
     terminates by limit - index
 {
-    transition index >= limit {
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
@@ -686,7 +701,7 @@ machine scan_call_result_field_bounds(
                 upper_subject
             );
             let via_peer: bool8 = header_ok && upper_same_call && row.value_param == 0u32 && !row.lower && row.result_peer != 0u32 && row.result_peer - 1u32 == upper_field_offset;
-            transition via_param || via_peer {
+            match via_param || via_peer {
                 true -> true,
                 false ->
                     scan_call_result_field_bounds(
@@ -710,7 +725,8 @@ machine scan_call_result_field_bounds(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_result_field_at_most_upper(
@@ -728,19 +744,21 @@ machine call_result_field_at_most_upper(
     let producer: u32 = field_call_producer(program, field_val, carrier);
     let pid: u64 = producer as u64;
     let fid: u64 = field_val as u64;
-    transition producer == 0u32 || pid > program.insts.length || fid == 0u64 || fid > program.insts.length {
+    let outcome: bool8 = match producer == 0u32 || pid > program.insts.length || fid == 0u64 || fid > program.insts.length {
         true -> false,
         false -> {
             let call: |ir|::LoweredInst = |ir|::insts_at(program, pid - 1u64);
             let field_offset: u32 = |ir|::insts_at(program, fid - 1u64).arg_b;
             let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length
-                    || |ir|::residual_ensures_at(program, cid - 1u64) {
+            match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length || |ir|::residual_ensures_at(
+                    program,
+                    cid - 1u64
+                ) {
                 true -> false,
                 false -> {
                     let callee_slot: u64 = cid - 1u64;
                     let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
-                    transition callee.return_type != call.type_id {
+                    match callee.return_type != call.type_id {
                         true -> false,
                         false -> {
                             let uid: u64 = upper_init as u64;
@@ -777,7 +795,8 @@ machine call_result_field_at_most_upper(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sub_chain_at_most_upper(
@@ -794,7 +813,7 @@ machine sub_chain_at_most_upper(
 {
     let init: u32 = |bounds|::unique_immutable_init(program, value);
     let id: u64 = init as u64;
-    transition {
+    let outcome: bool8 = match {
         id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length -> false,
         matches_scalar_upper(program, value, upper_raw, upper_init, upper_local) -> true,
         depth == 0u64 -> false,
@@ -803,12 +822,13 @@ machine sub_chain_at_most_upper(
             let row: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let sub_ok: bool8 = row.op == |ir|::OP_SUB && row.type_id == carrier && (row.imm_u64 == 2u64 || (row.imm_u64 == 0u64 && slot < |checks|::exact_arithmetic_proved_len(verdict)
                 && |checks|::exact_arithmetic_proved_at(verdict, slot)));
-            transition sub_ok {
+            match sub_ok {
                 false -> false,
                 true -> sub_chain_at_most_upper(program, verdict, carrier, row.arg_a, upper_raw, upper_init, upper_local, depth - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine direct_value_at_most_upper(
@@ -826,7 +846,7 @@ machine direct_value_at_most_upper(
     history: @|projection|::History
 ) -> bool8 {
     let id: u64 = value as u64;
-    transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+    let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
         true -> false,
         false -> {
             let init: u32 = |bounds|::unique_immutable_init(program, value);
@@ -853,7 +873,8 @@ machine direct_value_at_most_upper(
             ) || call_result_field_at_most_upper(program, facts, carrier, init, upper_raw, upper_init, upper_local, upper_subject, branches, dominators)
                 || call_result_field_at_least_lower(program, facts, carrier, upper_init, value, init, branches, dominators)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_call_result_field_lower_bounds(
@@ -878,7 +899,7 @@ machine scan_call_result_field_lower_bounds(
     requires index <= limit && limit <= program.ensures_field_bounds.length
     terminates by limit - index
 {
-    transition index >= limit {
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let row: |ir|::EnsuresFieldBound = |ir|::ensures_field_bounds_at(program, index);
@@ -906,7 +927,7 @@ machine scan_call_result_field_lower_bounds(
                 lower_subject
             );
             let via_peer: bool8 = header_ok && lower_same_call && row.value_param == 0u32 && !row.upper && row.result_peer != 0u32 && row.result_peer - 1u32 == lower_field_offset;
-            transition via_param || via_peer {
+            match via_param || via_peer {
                 true -> true,
                 false ->
                     scan_call_result_field_lower_bounds(
@@ -930,7 +951,8 @@ machine scan_call_result_field_lower_bounds(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine call_result_field_at_least_lower(
@@ -946,19 +968,21 @@ machine call_result_field_at_least_lower(
     let producer: u32 = field_call_producer(program, upper_field_val, carrier);
     let pid: u64 = producer as u64;
     let fid: u64 = upper_field_val as u64;
-    transition producer == 0u32 || pid > program.insts.length || fid == 0u64 || fid > program.insts.length {
+    let outcome: bool8 = match producer == 0u32 || pid > program.insts.length || fid == 0u64 || fid > program.insts.length {
         true -> false,
         false -> {
             let call: |ir|::LoweredInst = |ir|::insts_at(program, pid - 1u64);
             let upper_field_offset: u32 = |ir|::insts_at(program, fid - 1u64).arg_b;
             let cid: u64 = |ir|::find_machine_by_spec(program, call.arg_a) as u64;
-            transition cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length
-                    || |ir|::residual_ensures_at(program, cid - 1u64) {
+            match cid == 0u64 || cid >(program.machine_count as u64) || cid > program.machines.length || cid > program.machine_meta.length || |ir|::residual_ensures_at(
+                    program,
+                    cid - 1u64
+                ) {
                 true -> false,
                 false -> {
                     let callee_slot: u64 = cid - 1u64;
                     let callee: |ir|::LoweredMachine = |ir|::machines_at(program, callee_slot);
-                    transition callee.return_type != call.type_id {
+                    match callee.return_type != call.type_id {
                         true -> false,
                         false -> {
                             let lid: u64 = lower_init as u64;
@@ -997,7 +1021,8 @@ machine call_result_field_at_least_lower(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SubPhiWork [copy] {
@@ -1021,7 +1046,7 @@ machine push_sub_phi_arms(
     requires edge <= end && end <= workspace.pred_sources.length && count <= stack.length
     terminates by end - edge
 {
-    transition edge == end {
+    let outcome: u64 = match edge == end {
         true ->
             match pushed_any {
                 true -> count,
@@ -1030,14 +1055,14 @@ machine push_sub_phi_arms(
         false -> {
             let source: u64 = |check_workspace|::pred_sources_at(workspace, edge);
             let slot: u64 = (row.block_start as u64) +| source;
-            transition {
+            match {
                 source >= (row.block_count as u64) || source >= workspace.normal_exit.length || slot >= program.blocks.length -> 0u64,
                 !|check_workspace|::normal_exit_at(workspace, source) ->
                     push_sub_phi_arms(program, workspace, row, carrier, pid, edge + 1u64, end, stack, count, pushed_any),
                 _ -> {
                     let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, slot);
                     let val_id: u64 = jump.term_val_a as u64;
-                    transition jump.terminator_kind != |ir|::TERM_JUMP || val_id == 0u64 || val_id >= pid || val_id > program.insts.length || val_id >(program.inst_count as u64)
+                    match jump.terminator_kind != |ir|::TERM_JUMP || val_id == 0u64 || val_id >= pid || val_id > program.insts.length || val_id >(program.inst_count as u64)
                             || |ir|::insts_at(program, val_id - 1u64).type_id != carrier || count >= stack.length {
                         true -> 0u64,
                         false -> {
@@ -1048,7 +1073,8 @@ machine push_sub_phi_arms(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_sub_phi(
@@ -1062,8 +1088,11 @@ machine expand_sub_phi(
 ) -> u64
     requires top_slot <= stack.length
 {
-    transition init_id == 0u64 || init_id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, init_id - 1u64) || init_id >(program.inst_count as u64)
-            || |ir|::insts_at(program, init_id - 1u64).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(program, init_id - 1u64).type_id != carrier {
+    let outcome: u64 = match init_id == 0u64 || init_id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, init_id - 1u64)
+            || init_id >(program.inst_count as u64) || |ir|::insts_at(program, init_id - 1u64).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(
+            program,
+            init_id - 1u64
+        ).type_id != carrier {
         true -> 0u64,
         false -> {
             let id_slot: u64 = init_id - 1u64;
@@ -1071,20 +1100,21 @@ machine expand_sub_phi(
             let join: u64 = (row.block_start as u64) +| tag;
             let join_slot: u64 = join -| 1u64;
             let previous: u64 = tag -| 1u64;
-            transition tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
+            match tag == 0u64 || tag >(row.block_count as u64) || tag >= workspace.pred_offsets.length || previous >= workspace.pred_offsets.length
                     || join == 0u64 || join > program.blocks.length || join == (row.entry_block as u64) || (|ir|::blocks_at(program, join_slot).inst_start as u64) != id_slot {
                 true -> 0u64,
                 false -> {
                     let start: u64 = |check_workspace|::pred_offsets_at(workspace, previous);
                     let end: u64 = |check_workspace|::pred_offsets_at(workspace, tag);
-                    transition start >= end || end > workspace.pred_sources.length {
+                    match start >= end || end > workspace.pred_sources.length {
                         true -> 0u64,
                         false -> push_sub_phi_arms(program, workspace, row, carrier, init_id, start, end, stack, top_slot, false)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arm_dominator_proves_le(
@@ -1102,7 +1132,7 @@ machine arm_dominator_proves_le(
     branches: @[|bounds|::Branch],
     history: @|projection|::History
 ) -> bool8 {
-    transition arm_block >= workspace.dominators.length {
+    let outcome: bool8 = match arm_block >= workspace.dominators.length {
         true -> false,
         false -> {
             let arm_dom_val: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, arm_block);
@@ -1118,7 +1148,8 @@ machine arm_dominator_proves_le(
                 right_op
             ).less
         }
-    }
+    };
+    outcome
 }
 
 machine block_param_at_most_upper(
@@ -1139,7 +1170,7 @@ machine block_param_at_most_upper(
 ) -> bool8 {
     let owner: u64 = (machine_idx as u64) -| 1u64;
     let id: u64 = param_val as u64;
-    transition machine_idx == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length || id == 0u64 || id > program.insts.length
+    let outcome: bool8 = match machine_idx == 0u32 || machine_idx > program.machine_count || owner >= program.machines.length || id == 0u64 || id > program.insts.length
             || !|check_workspace|::inst_slot_in_window(workspace, id - 1u64) || id >(program.inst_count as u64) || |ir|::insts_at(program, id - 1u64).op != |ir|::OP_BLOCK_PARAM
             || |ir|::insts_at(program, id - 1u64).type_id != carrier {
         true -> false,
@@ -1165,7 +1196,8 @@ machine block_param_at_most_upper(
                 16u64
             )
         }
-    }
+    };
+    outcome
 
     machine drain(
         program: @|ir|::LoweredProgram,
@@ -1188,7 +1220,7 @@ machine block_param_at_most_upper(
         requires count <= stack.length
         terminates by budget
     {
-        transition {
+        let outcome: bool8 = match {
             count == 0u64 -> true,
             budget == 0u64 -> false,
             _ -> {
@@ -1223,7 +1255,7 @@ machine block_param_at_most_upper(
                     branches,
                     history
                 ));
-                transition arm_ok {
+                match arm_ok {
                     true ->
                         drain(
                             program,
@@ -1246,7 +1278,7 @@ machine block_param_at_most_upper(
                     false -> {
                         let init_id: u64 = |bounds|::unique_immutable_init(program, cur) as u64;
                         let next_count: u64 = expand_sub_phi(program, workspace, row, carrier, init_id, stack, top_slot);
-                        transition next_count > top_slot && next_count <= stack.length {
+                        match next_count > top_slot && next_count <= stack.length {
                             false -> false,
                             true ->
                                 drain(
@@ -1271,7 +1303,8 @@ machine block_param_at_most_upper(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1308,7 +1341,7 @@ machine value_at_most_upper(
         dominators,
         history
     );
-    transition direct {
+    let outcome: bool8 = match direct {
         true -> true,
         false -> {
             let init: u32 = |bounds|::unique_immutable_init(program, value);
@@ -1329,7 +1362,8 @@ machine value_at_most_upper(
                 history
             )
         }
-    }
+    };
+    outcome
 }
 
 machine is_const_one_u64(
@@ -1353,7 +1387,7 @@ machine local_is_unsigned_int(
     local_id: u32
 ) -> bool8 {
     let lid: u64 = local_id as u64;
-    transition lid == 0u64 || lid > program.locals.length {
+    let outcome: bool8 = match lid == 0u64 || lid > program.locals.length {
         true -> false,
         false -> {
             let raw_ty: u32 = |ir|::locals_at(program, lid - 1u64).type_id as u32;
@@ -1364,7 +1398,8 @@ machine local_is_unsigned_int(
             };
             |types|::type_kind(@facts.pool, ty) == |types|::TY_KIND_INT && |types|::type_data_a(@facts.pool, ty) == 0u32
         }
-    }
+    };
+    outcome
 }
 
 machine peer_strictly_below_a(
@@ -1375,14 +1410,15 @@ machine peer_strictly_below_a(
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    transition other_local == 0u32 || !local_is_unsigned_int(program, facts, other_local) {
+    let outcome: bool8 = match other_local == 0u32 || !local_is_unsigned_int(program, facts, other_local) {
         true -> false,
         false -> {
             let peer: |bounds|::Operand = |bounds|::Operand { local: other_local, .. };
             let rel: |bounds|::Order = |bounds|::relative(branches, @dominators.positive, @dominators.negative, peer, left);
             !rel.equal
         }
-    }
+    };
+    outcome
 }
 
 machine scan_comparisons_for_strict_peer(
@@ -1399,7 +1435,7 @@ machine scan_comparisons_for_strict_peer(
     requires slot <= limit && limit <= program.comparisons.length
     terminates by limit - slot
 {
-    transition slot == limit {
+    let outcome: bool8 = match slot == limit {
         true -> false,
         false -> {
             let cmp: |ir|::ParameterComparison = |ir|::comparisons_at(program, slot);
@@ -1408,12 +1444,13 @@ machine scan_comparisons_for_strict_peer(
                 |ir|::ParameterRelation::LessOrEqual -> true,
                 |ir|::ParameterRelation::Equal -> false
             };
-            transition le_ok && peer_strictly_below_a(program, facts, cmp.left, left, branches, dominators) {
+            match le_ok && peer_strictly_below_a(program, facts, cmp.left, left, branches, dominators) {
                 true -> true,
                 false -> scan_comparisons_for_strict_peer(program, facts, owner, a_subj, left, branches, dominators, slot + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_guards_for_strict_peer(
@@ -1430,7 +1467,7 @@ machine scan_guards_for_strict_peer(
     requires slot <= limit && limit <= program.guards.length
     terminates by limit - slot
 {
-    transition slot == limit {
+    let outcome: bool8 = match slot == limit {
         true -> false,
         false -> {
             let g: |ir|::EntryGuard = |ir|::guards_at(program, slot);
@@ -1447,12 +1484,13 @@ machine scan_guards_for_strict_peer(
                         _ -> 0u32
                     }
             };
-            transition peer_local != 0u32 && peer_strictly_below_a(program, facts, peer_local, left, branches, dominators) {
+            match peer_local != 0u32 && peer_strictly_below_a(program, facts, peer_local, left, branches, dominators) {
                 true -> true,
                 false -> scan_guards_for_strict_peer(program, facts, machine_idx, a_subj, left, branches, dominators, slot + 1u64, limit)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unsigned_one_below_strict_peer(
@@ -1465,12 +1503,12 @@ machine unsigned_one_below_strict_peer(
     branches: @[|bounds|::Branch],
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
-    transition machine_idx == 0u32 || left.delta != 0i128 || !is_const_one_u64(program, inst.arg_b, right) {
+    let outcome: bool8 = match machine_idx == 0u32 || left.delta != 0i128 || !is_const_one_u64(program, inst.arg_b, right) {
         true -> false,
         false -> {
             let lhs: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
             let a_subj: Subject = subject(program, facts, lhs, left.local);
-            transition a_subj.local == 0u32 {
+            match a_subj.local == 0u32 {
                 true -> false,
                 false -> {
                     let cmp_limit: u64 = match program.comparison_count <= program.comparisons.length {
@@ -1486,7 +1524,8 @@ machine unsigned_one_below_strict_peer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_leaf_expr(
@@ -1498,7 +1537,7 @@ machine same_leaf_expr(
 ) -> bool8 {
     let i1: u64 = u1 as u64;
     let i2: u64 = u2 as u64;
-    transition i1 == 0u64 || i2 == 0u64 || i1 > program.insts.length || i2 > program.insts.length {
+    let outcome: bool8 = match i1 == 0u64 || i2 == 0u64 || i1 > program.insts.length || i2 > program.insts.length {
         true -> false,
         false -> {
             let r1: |ir|::LoweredInst = |ir|::insts_at(program, i1 - 1u64);
@@ -1525,7 +1564,8 @@ machine same_leaf_expr(
                 8u64
             ))
         }
-    }
+    };
+    outcome
 }
 
 machine same_expr_worklist(
@@ -1540,19 +1580,19 @@ machine same_expr_worklist(
     requires count <= 8u64
     terminates by fuel
 {
-    transition {
+    let outcome: bool8 = match {
         count == 0u64 -> true,
         fuel == 0u64 -> false,
         _ -> {
             let next_count: u64 = count - 1u64;
             let u1: u32 = |bounds|::unique_immutable_init(program, lhs_stack[next_count]);
             let u2: u32 = |bounds|::unique_immutable_init(program, rhs_stack[next_count]);
-            transition same_leaf_expr(program, facts, history, u1, u2) {
+            match same_leaf_expr(program, facts, history, u1, u2) {
                 true -> same_expr_worklist(program, facts, history, lhs_stack, rhs_stack, next_count, fuel - 1u64),
                 false -> {
                     let i1: u64 = u1 as u64;
                     let i2: u64 = u2 as u64;
-                    transition i1 == 0u64 || i2 == 0u64 || i1 > program.insts.length || i2 > program.insts.length || next_count + 2u64 > 8u64 {
+                    match i1 == 0u64 || i2 == 0u64 || i1 > program.insts.length || i2 > program.insts.length || next_count + 2u64 > 8u64 {
                         true -> false,
                         false -> {
                             let r1: |ir|::LoweredInst = |ir|::insts_at(program, i1 - 1u64);
@@ -1561,7 +1601,7 @@ machine same_expr_worklist(
                                 && r1.type_id == r2.type_id && r1.imm_u64 == r2.imm_u64;
                             let pure_cast: bool8 = r1.op == |ir|::OP_CAST && r2.op == |ir|::OP_CAST && r1.type_id == r2.type_id && r1.selection == r2.selection
                                 && r1.arg_b == r2.arg_b && r1.imm_u64 == r2.imm_u64;
-                            transition {
+                            match {
                                 pure_bin -> {
                                     lhs_stack[next_count] = r1.arg_a;
                                     rhs_stack[next_count] = r2.arg_a;
@@ -1581,7 +1621,8 @@ machine same_expr_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_sub_expr(
@@ -1607,12 +1648,12 @@ machine sub_upper_matches(
     candidate: u32,
     need_hi: u32
 ) -> bool8 {
-    transition same_sub_expr(program, facts, history, candidate, need_hi) {
+    let outcome: bool8 = match same_sub_expr(program, facts, history, candidate, need_hi) {
         true -> true,
         false -> {
             let raw: u32 = |bounds|::unique_immutable_init(program, candidate);
             let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length || (rid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+            match rid == 0u64 || rid > program.insts.length || (rid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
                     verdict,
                     rid - 1u64
                 ) {
@@ -1630,7 +1671,8 @@ machine sub_upper_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_proves_le(
@@ -1647,12 +1689,12 @@ machine cmp_proves_le(
     need_lo: u32,
     need_hi: u32
 ) -> bool8 {
-    transition yes == no {
+    let outcome: bool8 = match yes == no {
         true -> false,
         false -> {
             let l_id: u64 = lhs as u64;
             let r_id: u64 = rhs as u64;
-            transition l_id == 0u64 || r_id == 0u64 || l_id > program.insts.length || r_id > program.insts.length {
+            match l_id == 0u64 || r_id == 0u64 || l_id > program.insts.length || r_id > program.insts.length {
                 true -> false,
                 false -> {
                     let same_ty: bool8 = |ir|::insts_at(program, l_id - 1u64).type_id == carrier && |ir|::insts_at(program, r_id - 1u64).type_id == carrier;
@@ -1680,7 +1722,8 @@ machine cmp_proves_le(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine structural_le_worklist(
@@ -1699,17 +1742,17 @@ machine structural_le_worklist(
     requires count <= 16u64
     terminates by fuel
 {
-    transition {
+    let outcome: bool8 = match {
         count == 0u64 || fuel == 0u64 -> false,
         _ -> {
             let next_count: u64 = count - 1u64;
             let raw: u32 = |bounds|::unique_immutable_init(program, ids[next_count]);
             let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length {
+            match rid == 0u64 || rid > program.insts.length {
                 true -> structural_le_worklist(program, facts, verdict, history, carrier, need_lo, need_hi, ids, yes, next_count, fuel - 1u64),
                 false -> {
                     let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                    transition {
+                    match {
                         cmp_proves_le(program, facts, verdict, history, carrier, row.op, row.arg_a, row.arg_b, yes, !yes, need_lo, need_hi) -> true,
                         ((yes && row.op == |ir|::OP_LOG_AND) || (!yes && row.op == |ir|::OP_LOG_OR)) && next_count + 2u64 <= 16u64 -> {
                             ids[next_count] = row.arg_a;
@@ -1721,7 +1764,8 @@ machine structural_le_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_structural_le_branches(
@@ -1739,7 +1783,7 @@ machine scan_structural_le_branches(
     requires slot <= branches.length
     terminates by branches.length - slot
 {
-    transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+    let outcome: bool8 = match slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
             let b: |bounds|::Branch = branches[slot];
@@ -1755,12 +1799,13 @@ machine scan_structural_le_branches(
                 },
                 false -> false
             };
-            transition direct || unpacked {
+            match direct || unpacked {
                 true -> true,
                 false -> scan_structural_le_branches(program, facts, verdict, history, carrier, need_lo, need_hi, branches, dominators, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_proves_lt(
@@ -1776,12 +1821,12 @@ machine cmp_proves_lt(
     need_lo: u32,
     need_hi: u32
 ) -> bool8 {
-    transition yes == no {
+    let outcome: bool8 = match yes == no {
         true -> false,
         false -> {
             let l_id: u64 = lhs as u64;
             let r_id: u64 = rhs as u64;
-            transition l_id == 0u64 || r_id == 0u64 || l_id > program.insts.length || r_id > program.insts.length {
+            match l_id == 0u64 || r_id == 0u64 || l_id > program.insts.length || r_id > program.insts.length {
                 true -> false,
                 false -> {
                     let same_ty: bool8 = |ir|::insts_at(program, l_id - 1u64).type_id == carrier && |ir|::insts_at(program, r_id - 1u64).type_id == carrier;
@@ -1792,7 +1837,8 @@ machine cmp_proves_lt(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine structural_lt_worklist(
@@ -1810,18 +1856,18 @@ machine structural_lt_worklist(
     requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
     terminates by fuel
 {
-    transition count == 0u64 || fuel == 0u64 {
+    let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
         true -> false,
         false -> {
             let top: u64 = count - 1u64;
             let raw: u32 = |bounds|::unique_immutable_init(program, ids[top]);
             let want_true: bool8 = dirs[top];
             let rid: u64 = raw as u64;
-            transition rid == 0u64 || rid > program.insts.length {
+            match rid == 0u64 || rid > program.insts.length {
                 true -> structural_lt_worklist(program, facts, history, carrier, need_lo, need_hi, ids, dirs, top, fuel - 1u64),
                 false -> {
                     let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                    transition {
+                    match {
                         row.op == |ir|::OP_LOG_NOT -> {
                             ids[top] = row.arg_a;
                             dirs[top] = !want_true;
@@ -1840,7 +1886,8 @@ machine structural_lt_worklist(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_structural_lt_branches(
@@ -1857,7 +1904,7 @@ machine scan_structural_lt_branches(
     requires slot <= branches.length
     terminates by branches.length - slot
 {
-    transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+    let outcome: bool8 = match slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
         true -> false,
         false -> {
             let b: |bounds|::Branch = branches[slot];
@@ -1876,12 +1923,13 @@ machine scan_structural_lt_branches(
                 },
                 false -> false
             };
-            transition direct || unpacked {
+            match direct || unpacked {
                 true -> true,
                 false -> scan_structural_lt_branches(program, facts, history, carrier, need_lo, need_hi, branches, dominators, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine branch_proves_structural_le(
@@ -1894,12 +1942,12 @@ machine branch_proves_structural_le(
     dominators: @|check_workspace|::Dominators
 ) -> bool8 {
     let direct: bool8 = scan_structural_le_branches(program, facts, verdict, history, inst.type_id as u32, inst.arg_b, inst.arg_a, branches, dominators, 0u64);
-    match direct {
+    let outcome: bool8 = match direct {
         true -> true,
         false -> {
             let hi_init: u32 = |bounds|::unique_immutable_init(program, inst.arg_a);
             let hid: u64 = hi_init as u64;
-            transition hid == 0u64 || hid > program.insts.length || (hid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+            match hid == 0u64 || hid > program.insts.length || (hid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
                     verdict,
                     hid - 1u64
                 ) {
@@ -1916,7 +1964,8 @@ machine branch_proves_structural_le(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // W6-5a: Prove unsigned `hi - (mid + 1)` when `mid = lo + (hi - lo) / 2` with
@@ -1980,21 +2029,20 @@ machine midpoint_or_sum_sub_ordered(
     ) -> bool8 {
         let mid_init: u32 = |bounds|::unique_immutable_init(program, cand_mid);
         let mid_id: u64 = mid_init as u64;
-        transition mid_id == 0u64 || mid_id > program.insts.length || (mid_id - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
-                verdict,
-                mid_id - 1u64
-            ) {
+        let outcome: bool8 = match mid_id == 0u64 || mid_id > program.insts.length || (mid_id - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict)
+                || !|checks|::exact_arithmetic_proved_at(verdict, mid_id - 1u64) {
             true -> false,
             false -> {
                 let mrow: |ir|::LoweredInst = |ir|::insts_at(program, mid_id - 1u64);
-                transition mrow.op == |ir|::OP_ADD && mrow.imm_u64 == 0u64 && mrow.type_id == carrier {
+                match mrow.op == |ir|::OP_ADD && mrow.imm_u64 == 0u64 && mrow.type_id == carrier {
                     false -> false,
                     true ->
                         half_diff_matches(program, facts, verdict, history, carrier, mrow.arg_a, mrow.arg_b, upper_val, branches, dominators)
                             || half_diff_matches(program, facts, verdict, history, carrier, mrow.arg_b, mrow.arg_a, upper_val, branches, dominators)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine half_diff_matches(
@@ -2010,7 +2058,7 @@ machine midpoint_or_sum_sub_ordered(
         dominators: @|check_workspace|::Dominators
     ) -> bool8 {
         let hid: u64 = |bounds|::unique_immutable_init(program, half_val) as u64;
-        transition hid == 0u64 || hid > program.insts.length {
+        let outcome: bool8 = match hid == 0u64 || hid > program.insts.length {
             true -> false,
             false -> {
                 let hrow: |ir|::LoweredInst = |ir|::insts_at(program, hid - 1u64);
@@ -2024,8 +2072,10 @@ machine midpoint_or_sum_sub_ordered(
                     true -> |bounds|::unique_immutable_init(program, hrow.arg_a) as u64,
                     false -> 0u64
                 };
-                transition sub_id == 0u64 || sub_id > program.insts.length || (sub_id - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict)
-                        || !|checks|::exact_arithmetic_proved_at(verdict, sub_id - 1u64) {
+                match sub_id == 0u64 || sub_id > program.insts.length || (sub_id - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
+                        verdict,
+                        sub_id - 1u64
+                    ) {
                     true -> false,
                     false -> {
                         let srow: |ir|::LoweredInst = |ir|::insts_at(program, sub_id - 1u64);
@@ -2062,7 +2112,8 @@ machine midpoint_or_sum_sub_ordered(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2100,7 +2151,7 @@ machine diff_sum_proves_min_const(
             true -> op.range.minimum,
             false -> 0i128
         };
-        match base_min > 0i128 {
+        let outcome: i128 = match base_min > 0i128 {
             true -> base_min,
             false -> {
                 let ord: |bounds|::Order = |bounds|::relative_in_program(
@@ -2118,7 +2169,8 @@ machine diff_sum_proves_min_const(
                     false -> 0i128
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine side_proves_min(
@@ -2135,20 +2187,12 @@ machine diff_sum_proves_min_const(
         dominators: @|check_workspace|::Dominators
     ) -> bool8 {
         let sid: u64 = |bounds|::unique_immutable_init(program, sub_val) as u64;
-        transition sid == 0u64 || sid > program.insts.length || (sid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict) || !|checks|::exact_arithmetic_proved_at(
-                verdict,
-                sid - 1u64
-            ) {
+        let outcome: bool8 = match sid == 0u64 || sid > program.insts.length || (sid - 1u64) >= |checks|::exact_arithmetic_proved_len(verdict)
+                || !|checks|::exact_arithmetic_proved_at(verdict, sid - 1u64) {
             true -> false,
             false -> {
                 let srow: |ir|::LoweredInst = |ir|::insts_at(program, sid - 1u64);
-                transition srow.op == |ir|::OP_SUB && srow.imm_u64 == 0u64 && srow.type_id == carrier && same_sub_expr(
-                        program,
-                        facts,
-                        history,
-                        srow.arg_a,
-                        target_u
-                    ) {
+                match srow.op == |ir|::OP_SUB && srow.imm_u64 == 0u64 && srow.type_id == carrier && same_sub_expr(program, facts, history, srow.arg_a, target_u) {
                     false -> false,
                     true -> {
                         let x_min: i128 = min_nonneg(program, facts, verdict, srow.arg_b, branches, dominators);
@@ -2157,7 +2201,8 @@ machine diff_sum_proves_min_const(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine cmp_proves_min(
@@ -2223,18 +2268,18 @@ machine diff_sum_proves_min_const(
         requires ids.length == 16u64 && dirs.length == 16u64 && count <= 16u64
         terminates by fuel
     {
-        transition count == 0u64 || fuel == 0u64 {
+        let outcome: bool8 = match count == 0u64 || fuel == 0u64 {
             true -> false,
             false -> {
                 let top: u64 = count - 1u64;
                 let raw: u32 = |bounds|::unique_immutable_init(program, ids[top]);
                 let want_true: bool8 = dirs[top];
                 let rid: u64 = raw as u64;
-                transition rid == 0u64 || rid > program.insts.length {
+                match rid == 0u64 || rid > program.insts.length {
                     true -> worklist_min(program, facts, verdict, history, carrier, target_u, need_k, ids, dirs, top, branches, dominators, fuel - 1u64),
                     false -> {
                         let row: |ir|::LoweredInst = |ir|::insts_at(program, rid - 1u64);
-                        transition {
+                        match {
                             row.op == |ir|::OP_LOG_NOT -> {
                                 ids[top] = row.arg_a;
                                 dirs[top] = !want_true;
@@ -2268,7 +2313,8 @@ machine diff_sum_proves_min_const(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_diff_min(
@@ -2286,7 +2332,7 @@ machine diff_sum_proves_min_const(
         requires slot <= branches.length
         terminates by branches.length - slot
     {
-        transition slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
+        let outcome: bool8 = match slot >= branches.length || (slot >= dominators.positive.limit && slot >= dominators.negative.limit) {
             true -> false,
             false -> {
                 let b: |bounds|::Branch = branches[slot];
@@ -2337,11 +2383,12 @@ machine diff_sum_proves_min_const(
                                 )
                         }
                 };
-                transition hit {
+                match hit {
                     true -> true,
                     false -> scan_diff_min(program, facts, verdict, history, carrier, target_u, need_k, branches, dominators, slot + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

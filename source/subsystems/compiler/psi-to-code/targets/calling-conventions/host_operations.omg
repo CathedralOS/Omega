@@ -156,7 +156,7 @@ public data InterruptGateAddressResult [copy] {
 public machine host_capability_name(
     capacity: u8
 ) -> @[u8] {
-    match capacity {
+    transition capacity {
         0u8 -> "<unknown>",
         1u8 -> "Process",
         2u8 -> "Stdin",
@@ -183,23 +183,25 @@ public machine host_capability_from_name(
         capability_tag: u8
     ) -> u8
         requires capability_tag <= 12u8
-        terminates by 12u8 - capability_tag {
-        transition capability_tag <= 11u8 {
+        terminates by 12u8 - capability_tag
+    {
+        let outcome: u8 = match capability_tag <= 11u8 {
             true -> {
-                transition |tp|::bytes_eq(name, host_capability_name(capability_tag)) {
+                match |tp|::bytes_eq(name, host_capability_name(capability_tag)) {
                     true -> capability_tag,
                     _ -> walk(name, capability_tag + 1u8)
                 }
             },
             _ -> CAP_CUSTOM
-        }
+        };
+        outcome
     }
 }
 
 public machine host_operation_name(
     operation: u8
 ) -> @[u8] {
-    match operation {
+    transition operation {
         0u8 -> "<unknown>",
         1u8 -> "exit",
         2u8 -> "exit_group",
@@ -310,16 +312,18 @@ public machine host_operation_from_name(
         operation_tag: u8
     ) -> u8
         requires operation_tag <= 96u8
-        terminates by 96u8 - operation_tag {
-        transition operation_tag <= 95u8 {
+        terminates by 96u8 - operation_tag
+    {
+        let outcome: u8 = match operation_tag <= 95u8 {
             true -> {
-                transition |tp|::bytes_eq(name, host_operation_name(operation_tag)) {
+                match |tp|::bytes_eq(name, host_operation_name(operation_tag)) {
                     true -> operation_tag,
                     _ -> walk(name, operation_tag + 1u8)
                 }
             },
             _ -> OP_CUSTOM
-        }
+        };
+        outcome
     }
 }
 
@@ -365,15 +369,16 @@ public machine interrupt_gate_address(
             && source_lsb + width <= 64u64
             && destination_lsb + width <= 64u64
             && bit_index <= width
-        terminates by width - bit_index {
-        transition bit_index < width {
+        terminates by width - bit_index
+    {
+        let outcome: BitLoopState = match bit_index < width {
             true -> {
                 let source: u64 = source_lsb + bit_index;
                 let one_w: u64 in |numeric_policy|::Wrapping = 1u64 as + |numeric_policy|::Wrapping;
                 let shift_w: u64 in |numeric_policy|::Wrapping = source as + |numeric_policy|::Wrapping;
                 let flag_w: u64 in |numeric_policy|::Wrapping = one_w << shift_w;
                 let flag: u64 = flag_w as - |numeric_policy|::Wrapping;
-                transition (covered & flag) != 0u64 {
+                match (covered & flag) != 0u64 {
                     true -> BitLoopState {
                             error: GATE_ERR_DUPLICATE_BIT,
                             covered: covered,
@@ -386,7 +391,7 @@ public machine interrupt_gate_address(
                             true -> source,
                             _ -> source + 32u64
                         };
-                        transition container > 2305843009213693951u64 {
+                        match container > 2305843009213693951u64 {
                             true -> BitLoopState {
                                     error: GATE_ERR_COORDINATE_OVERFLOW,
                                     covered: next_cov,
@@ -396,7 +401,7 @@ public machine interrupt_gate_address(
                             _ -> {
                                 let base_bits: u64 = container * 8u64;
                                 let dest_bit: u64 = destination_lsb + bit_index;
-                                transition dest_bit > 18446744073709551615u64 - base_bits {
+                                match dest_bit > 18446744073709551615u64 - base_bits {
                                     true -> BitLoopState {
                                             error: GATE_ERR_COORDINATE_OVERFLOW,
                                             covered: next_cov,
@@ -405,7 +410,7 @@ public machine interrupt_gate_address(
                                         },
                                     _ -> {
                                         let physical: u64 = base_bits + dest_bit;
-                                        transition physical < hw_bit {
+                                        match physical < hw_bit {
                                             true -> BitLoopState {
                                                     error: GATE_ERR_PRECEDES_GATE,
                                                     covered: next_cov,
@@ -414,7 +419,7 @@ public machine interrupt_gate_address(
                                                 },
                                             _ -> {
                                                 let base: u64 = physical - hw_bit;
-                                                transition (base % 128u64) != 0u64 || (has_gate && gate != base) {
+                                                match (base % 128u64) != 0u64 || (has_gate && gate != base) {
                                                     true ->
                                                         BitLoopState {
                                                             error: GATE_ERR_UNALIGNED_OR_DISJOINT_GATE,
@@ -439,7 +444,8 @@ public machine interrupt_gate_address(
                     has_gate: has_gate,
                     gate: gate
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_placements(
@@ -453,23 +459,23 @@ public machine interrupt_gate_address(
         env_min: u64
     ) -> InterruptGateAddressResult
         requires placement_index <= placements.length
-        terminates by placements.length - placement_index {
-        transition placement_index < placements.length {
+        terminates by placements.length - placement_index
+    {
+        let outcome: InterruptGateAddressResult = match placement_index < placements.length {
             true -> {
                 let place: BitPlacementInput = placements[placement_index];
-                transition !place.is_bits {
+                match !place.is_bits {
                     true -> fail_gate(GATE_ERR_NOT_BITS_PLACEMENT),
                     _ -> {
-                        transition place.width == 0u64 || place.width > 64u64 || place.container_width == 0u64 || place.container_width > 64u64
-                                || (place.container_width % 8u64) != 0u64 {
+                        match place.width == 0u64 || place.width > 64u64 || place.container_width == 0u64 || place.container_width > 64u64 || (place.container_width % 8u64) != 0u64 {
                             true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                             _ -> {
-                                transition place.width > place.container_width || place.source_lsb > 64u64 || place.destination_lsb > 64u64 || place.destination_lsb > place.container_width - place.width
+                                match place.width > place.container_width || place.source_lsb > 64u64 || place.destination_lsb > 64u64 || place.destination_lsb > place.container_width - place.width
                                         || place.destination_lsb > 64u64 - place.width || place.source_lsb > 64u64 - place.width {
                                     true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                                     _ -> {
                                         let cbytes: u64 = place.container_width / 8u64;
-                                        transition place.container > table_bytes || cbytes > table_bytes - place.container {
+                                        match place.container > table_bytes || cbytes > table_bytes - place.container {
                                             true -> fail_gate(GATE_ERR_EXCEEDS_CONTAINER),
                                             _ -> {
                                                 let bs: BitLoopState = walk_bits(
@@ -482,7 +488,7 @@ public machine interrupt_gate_address(
                                                     has_gate,
                                                     gate
                                                 );
-                                                transition bs.error != GATE_OK {
+                                                match bs.error != GATE_OK {
                                                     true -> fail_gate(bs.error),
                                                     _ -> {
                                                         let next_min: u64 = match !has_env || place.container < env_min {
@@ -511,17 +517,17 @@ public machine interrupt_gate_address(
                 }
             },
             _ -> {
-                transition covered != 18446744073709551615u64 {
+                match covered != 18446744073709551615u64 {
                     true -> fail_gate(GATE_ERR_INCOMPLETE_64_BITS),
                     _ -> {
-                        transition !has_gate || !has_env {
+                        match !has_gate || !has_env {
                             true -> fail_gate(GATE_ERR_INCOMPLETE_64_BITS),
                             _ -> {
                                 let g_off: u64 = gate / 8u64;
-                                transition g_off > 4294967295u64 || env_min > 4294967295u64 {
+                                match g_off > 4294967295u64 || env_min > 4294967295u64 {
                                     true -> fail_gate(GATE_ERR_OFFSET_OVERFLOW),
                                     _ -> {
-                                        transition g_off > table_bytes || 16u64 > table_bytes - g_off {
+                                        match g_off > table_bytes || 16u64 > table_bytes - g_off {
                                             true -> fail_gate(GATE_ERR_EXCEEDS_TABLE),
                                             _ -> InterruptGateAddressResult {
                                                     error: GATE_OK,
@@ -536,6 +542,7 @@ public machine interrupt_gate_address(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -69,14 +69,15 @@ public machine reset_const_cache(
         reg_index: u64
     )
         requires reg_index <= flags.length
-        terminates by flags.length - reg_index {
-        transition reg_index < flags.length {
+        terminates by flags.length - reg_index
+    {
+        match reg_index < flags.length {
             false -> {},
             true -> {
                 flags[reg_index] = false;
                 clear_valid(flags, reg_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -87,7 +88,8 @@ machine find_known_const(
     reg_index: u64
 ) -> u8
     requires reg_index <= valid.length && valid.length == values.length && valid.length <= 32u64
-    terminates by valid.length - reg_index {
+    terminates by valid.length - reg_index
+{
     transition {
         reg_index >= valid.length -> 255u8,
         valid[reg_index] && values[reg_index] == bits -> reg_index as u8,
@@ -129,7 +131,7 @@ public machine place_literals(
         false -> {
             table.length = table.length +| bytes.length;
         }
-    }
+    };
 
     machine write_bytes(
         cursor: @mutable Tape,
@@ -138,14 +140,15 @@ public machine place_literals(
         index: u64
     )
         requires index <= data_bytes.length
-        terminates by data_bytes.length - index {
-        transition index < data_bytes.length {
+        terminates by data_bytes.length - index
+    {
+        match index < data_bytes.length {
             false -> {},
             true -> {
                 byte(cursor, output, data_bytes[index]);
                 write_bytes(cursor, output, data_bytes, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -170,7 +173,7 @@ public machine immediate(
     destination: u8,
     bits: u64
 ) {
-    transition !table.const_tracking {
+    match !table.const_tracking {
         true -> {
             byte(table, out, IMM);
             byte(table, out, destination);
@@ -178,7 +181,7 @@ public machine immediate(
         },
         false -> {
             let already_present: bool8 = destination < 32u8 && table.known_const_valid[destination as u64] && table.known_const_value[destination as u64] == bits;
-            transition already_present {
+            match already_present {
                 true -> {},
                 false -> {
                     let cached_reg: u8 = find_known_const(@table.known_const_valid[..], @table.known_const_value[..], bits, 0u64);
@@ -204,7 +207,7 @@ public machine immediate(
                 }
             }
         }
-    }
+    };
 }
 
 public machine pair(
@@ -214,7 +217,7 @@ public machine pair(
     first_byte: u8,
     right_byte: u8
 ) {
-    transition opcode == MOV && first_byte == right_byte {
+    match opcode == MOV && first_byte == right_byte {
         true -> {},
         false -> {
             byte(table, out, opcode);
@@ -244,7 +247,7 @@ public machine pair(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 // Local branches within an instruction expansion use absolute tape offsets.
@@ -286,7 +289,8 @@ public machine guard_cursor(
     cursor: u8,
     limit: u64
 )
-    requires limit <= MEMORY_BYTES && cursor != 3u8 {
+    requires limit <= MEMORY_BYTES && cursor != 3u8
+{
     immediate(table, out, 3u8, limit + 1u64);
     pair(table, out, JLT, cursor, 3u8);
     let valid: u64 = forward(table, out);

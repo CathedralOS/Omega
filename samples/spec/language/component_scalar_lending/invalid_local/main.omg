@@ -15,10 +15,11 @@ machine entry(
     let reported: u64 = suspends? |producer|::Lending::write(@value, @token, original, member);
     let reused: u64 = suspends? |producer|::Reading::read(@value, @value, @token, @token, original, member);
     |producer|::Observation::seen(@token);
-    transition reused == 73 && value.before == 11 && value.after == 29 && address_of(@value) == original && address_of(@value.count) == member {
+    let outcome: u64 = match reused == 73 && value.before == 11 && value.after == 29 && address_of(@value) == original && address_of(@value.count) == member {
         true -> value.count,
         _ -> bad()
-    }
+    };
+    outcome
 
     machine bad(
     ) -> u64

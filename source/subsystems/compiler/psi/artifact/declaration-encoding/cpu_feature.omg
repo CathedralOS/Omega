@@ -9,15 +9,16 @@ public machine skip(
     bytes: @[u8]
 ) -> u8 {
     let architecture: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition architecture.status == |codec|::CODEC_OK {
+    let outcome: u8 = match architecture.status == |codec|::CODEC_OK {
         false -> architecture.status,
         true -> {
             let tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
+            match {
                 tag.status != |codec|::CODEC_OK -> tag.status,
                 |feature_tags|::is_valid(architecture.value, tag.value) -> |codec|::CODEC_OK,
                 _ -> |codec|::CODEC_ERR_INVALID_TAG
             }
         }
-    }
+    };
+    outcome
 }

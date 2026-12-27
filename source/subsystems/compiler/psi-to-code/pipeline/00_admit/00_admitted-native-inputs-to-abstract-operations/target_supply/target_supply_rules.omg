@@ -120,14 +120,15 @@ public machine classify_calling_application_admission(
 ) -> u64 {
     let matches_target: bool8 = candidate.target_id == native_target_id;
     let matches_abi: bool8 = !filter_by_abi || candidate.abi_hash == required_abi_hash;
-    transition matches_target && matches_abi {
+    let outcome: u64 = match matches_target && matches_abi {
         false -> {
             CALLING_ADMIT_SKIP_FILTERED
         },
         true -> {
             scan_existing(candidate, existing_rows, 0u64, false)
         }
-    }
+    };
+    outcome
 
     machine scan_existing(
         incoming: CallingApplicationRow,
@@ -136,8 +137,9 @@ public machine classify_calling_application_admission(
         already_present: bool8
     ) -> u64
         requires row_index <= rows.length
-        terminates by (rows.length - row_index) -> |nat|::Nat::Descending {
-        transition row_index >= rows.length {
+        terminates by (rows.length - row_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match row_index >= rows.length {
             true -> {
                 match already_present {
                     true -> CALLING_ADMIT_ALREADY_PRESENT,
@@ -149,12 +151,12 @@ public machine classify_calling_application_admission(
                 let same_abi: bool8 = existing.abi_hash == incoming.abi_hash;
                 let exact_match: bool8 = same_abi && existing.commitment_hash == incoming.commitment_hash && existing.promise_hash == incoming.promise_hash
                     && existing.target_id == incoming.target_id;
-                transition exact_match {
+                match exact_match {
                     true -> {
                         scan_existing(incoming, rows, row_index + 1u64, true)
                     },
                     false -> {
-                        transition same_abi {
+                        match same_abi {
                             true -> {
                                 CALLING_ADMIT_REFUSE_COMPETING_ABI
                             },
@@ -165,7 +167,8 @@ public machine classify_calling_application_admission(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -186,10 +189,11 @@ public machine validate_plain_external_binding(
         saw_exact_match: bool8
     ) -> u64
         requires row_index <= entries.length
-        terminates by (entries.length - row_index) -> |nat|::Nat::Descending {
-        transition row_index >= entries.length {
+        terminates by (entries.length - row_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match row_index >= entries.length {
             true -> {
-                transition seen_slot {
+                match seen_slot {
                     false -> {
                         EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE
                     },
@@ -204,12 +208,12 @@ public machine validate_plain_external_binding(
             false -> {
                 let entry: ExternalBindingEntry = entries[row_index];
                 let same_slot: bool8 = entry.requirement_identity_hash == target_row.requirement_identity_hash && entry.target_id == target_row.target_id;
-                transition same_slot {
+                match same_slot {
                     false -> {
                         scan_rows(target_row, entries, row_index + 1u64, seen_slot, saw_exact_match)
                     },
                     true -> {
-                        transition seen_slot {
+                        match seen_slot {
                             true -> {
                                 EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE
                             },
@@ -221,7 +225,8 @@ public machine validate_plain_external_binding(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -231,7 +236,7 @@ public machine validate_composition_mode_and_component(
     has_component: bool8,
     component_matches_plan: bool8
 ) -> u64 {
-    match composition_mode {
+    let outcome: u64 = match composition_mode {
         // COMPOSITION_MODE_FUSED
         1u64 -> {
             match has_component {
@@ -252,7 +257,8 @@ public machine validate_composition_mode_and_component(
             }
         },
         _ -> COMPOSITION_REFUSE_INDEPENDENT_MISMATCH
-    }
+    };
+    outcome
 }
 
 // Count how many compiler primitive leaves are newly joined because no earlier
@@ -261,14 +267,15 @@ public machine count_newly_joined_primitive_leaves(
     existing_direct_keys: @[DirectLeafKey],
     primitive_keys: @[DirectLeafKey]
 ) -> u64 {
-    transition primitive_keys.length == 0u64 {
+    let outcome: u64 = match primitive_keys.length == 0u64 {
         true -> {
             0u64
         },
         false -> {
             scan_primitives(existing_direct_keys, primitive_keys, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine scan_primitives(
         direct_keys: @[DirectLeafKey],
@@ -278,8 +285,9 @@ public machine count_newly_joined_primitive_leaves(
     ) -> u64
         requires candidate_index <= candidates.length
         requires joined_count <= candidate_index
-        terminates by (candidates.length - candidate_index) -> |nat|::Nat::Descending {
-        transition candidate_index >= candidates.length {
+        terminates by (candidates.length - candidate_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match candidate_index >= candidates.length {
             true -> {
                 joined_count
             },
@@ -287,7 +295,7 @@ public machine count_newly_joined_primitive_leaves(
                 let candidate: DirectLeafKey = candidates[candidate_index];
                 let already_in_direct: bool8 = contains_key(direct_keys, direct_keys.length, candidate, 0u64);
                 let already_in_prefix: bool8 = contains_key(candidates, candidate_index, candidate, 0u64);
-                transition already_in_direct || already_in_prefix {
+                match already_in_direct || already_in_prefix {
                     true -> {
                         scan_primitives(direct_keys, candidates, candidate_index + 1u64, joined_count)
                     },
@@ -296,7 +304,8 @@ public machine count_newly_joined_primitive_leaves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_key(
@@ -307,15 +316,16 @@ public machine count_newly_joined_primitive_leaves(
     ) -> bool8
         requires limit <= keys.length
         requires key_index <= limit
-        terminates by (limit - key_index) -> |nat|::Nat::Descending {
-        transition key_index >= limit {
+        terminates by (limit - key_index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match key_index >= limit {
             true -> {
                 false
             },
             false -> {
                 let entry: DirectLeafKey = keys[key_index];
                 let equal: bool8 = entry.declaration_identity_hash == needle.declaration_identity_hash && entry.callable_identity_hash == needle.callable_identity_hash;
-                transition equal {
+                match equal {
                     true -> {
                         true
                     },
@@ -324,7 +334,8 @@ public machine count_newly_joined_primitive_leaves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,7 +349,7 @@ public machine direct_leaf_key_cmp(
     left: DirectLeafKey,
     right: DirectLeafKey
 ) -> i8 {
-    match left.declaration_identity_hash < right.declaration_identity_hash {
+    let outcome: i8 = match left.declaration_identity_hash < right.declaration_identity_hash {
         true -> -1i8,
         false ->
             match left.declaration_identity_hash > right.declaration_identity_hash {
@@ -353,15 +364,17 @@ public machine direct_leaf_key_cmp(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine direct_leaf_keys_strictly_sorted(
     keys: @[DirectLeafKey],
     count: u64
 ) -> bool8
-    requires count <= keys.length {
-    match count <= 1u64 {
+    requires count <= keys.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> step(keys, count, 1u64)
     }
@@ -372,15 +385,17 @@ machine direct_leaf_keys_strictly_sorted(
         index: u64
     ) -> bool8
         requires count <= keys.length && index >= 1u64 && index <= count
-        terminates by (count - index) -> |nat|::Nat::Descending {
-        transition index < count {
+        terminates by (count - index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match direct_leaf_key_cmp(keys[index - 1u64], keys[index]) < 0i8 {
                     true -> step(keys, count, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -390,14 +405,15 @@ public machine contains_sorted_direct_leaf_key(
     count: u64,
     needle: DirectLeafKey
 ) -> bool8 {
-    match count <= keys.length {
+    let outcome: bool8 = match count <= keys.length {
         true ->
             match direct_leaf_keys_strictly_sorted(keys, count) {
                 true -> bsearch(keys, needle, 0u64, count),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 
     machine bsearch(
         keys: @[DirectLeafKey],
@@ -406,8 +422,9 @@ public machine contains_sorted_direct_leaf_key(
         high_index: u64
     ) -> bool8
         requires low_index <= high_index && high_index <= keys.length
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
-        transition low_index < high_index {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match low_index < high_index {
             false -> false,
             true -> {
                 let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -431,7 +448,8 @@ public machine contains_sorted_direct_leaf_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -444,7 +462,7 @@ public machine insert_sorted_direct_leaf_key(
     needle: DirectLeafKey
 ) -> bool8 {
     let total_count: u64 = $count;
-    match total_count > keys.length {
+    let outcome: bool8 = match total_count > keys.length {
         true -> false,
         false ->
             match direct_leaf_keys_strictly_sorted(@keys[..], total_count) {
@@ -496,7 +514,8 @@ public machine insert_sorted_direct_leaf_key(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine lower_bound(
         keys: @[DirectLeafKey],
@@ -506,8 +525,9 @@ public machine insert_sorted_direct_leaf_key(
     ) -> u64
         requires low_index <= high_index && high_index <= keys.length
         ensures result <= high_index
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
-        transition low_index < high_index {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match low_index < high_index {
             false -> low_index,
             true -> {
                 let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -526,7 +546,8 @@ public machine insert_sorted_direct_leaf_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -535,14 +556,15 @@ public machine insert_sorted_direct_leaf_key(
         stop: u64
     )
         requires stop <= slot_index && slot_index < keys.length
-        terminates by (slot_index - stop) -> |nat|::Nat::Descending {
-        transition slot_index > stop {
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending
+    {
+        match slot_index > stop {
             false -> {},
             true -> {
                 keys[slot_index] = keys[slot_index - 1u64];
                 shift_right(keys, slot_index - 1u64, stop)
             }
-        }
+        };
     }
 }
 
@@ -553,8 +575,9 @@ machine commitment_index_valid(
     index: u64
 ) -> bool8
     requires count <= rows.length && count <= entries.length && index <= count
-    terminates by (count - index) -> |nat|::Nat::Descending {
-    transition index < count {
+    terminates by (count - index) -> |nat|::Nat::Descending
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true -> {
             let entry: CommitmentPositionEntry = entries[index];
@@ -571,7 +594,8 @@ machine commitment_index_valid(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Flat sorted commitment-bucket deduplication mirroring `calling_positions_by_commitment`
@@ -585,7 +609,7 @@ public machine admit_calling_application_by_commitment(
     incoming: CallingApplicationRow
 ) -> bool8 {
     let count: u64 = $row_count;
-    match count > rows.length || count > index.length {
+    let outcome: bool8 = match count > rows.length || count > index.length {
         true -> false,
         false ->
             match commitment_index_valid(@rows[..], @index[..], count, 0u64) {
@@ -609,7 +633,8 @@ public machine admit_calling_application_by_commitment(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine partition_point_commitment(
         entries: @[CommitmentPositionEntry],
@@ -619,8 +644,9 @@ public machine admit_calling_application_by_commitment(
     ) -> u64
         requires low_index <= high_index && high_index <= entries.length
         ensures result <= high_index
-        terminates by (high_index - low_index) -> |nat|::Nat::Descending {
-        transition low_index < high_index {
+        terminates by (high_index - low_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match low_index < high_index {
             false -> low_index,
             true -> {
                 let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -639,7 +665,8 @@ public machine admit_calling_application_by_commitment(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bucket_contains(
@@ -650,8 +677,9 @@ public machine admit_calling_application_by_commitment(
         entry_index: u64
     ) -> bool8
         requires count <= rows.length && count <= entries.length && entry_index <= count
-        terminates by (count - entry_index) -> |nat|::Nat::Descending {
-        transition entry_index < count {
+        terminates by (count - entry_index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match entry_index < count {
             false -> false,
             true -> {
                 let entry: CommitmentPositionEntry = entries[entry_index];
@@ -673,7 +701,8 @@ public machine admit_calling_application_by_commitment(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_index_right(
@@ -682,14 +711,15 @@ public machine admit_calling_application_by_commitment(
         stop: u64
     )
         requires stop <= slot_index && slot_index < entries.length
-        terminates by (slot_index - stop) -> |nat|::Nat::Descending {
-        transition slot_index > stop {
+        terminates by (slot_index - stop) -> |nat|::Nat::Descending
+    {
+        match slot_index > stop {
             false -> {},
             true -> {
                 entries[slot_index] = entries[slot_index - 1u64];
                 shift_index_right(entries, slot_index - 1u64, stop)
             }
-        }
+        };
     }
 }
 
@@ -705,8 +735,9 @@ machine u64_slice_strictly_sorted(
     values: @[u64],
     count: u64
 ) -> bool8
-    requires count <= values.length {
-    match count <= 1u64 {
+    requires count <= values.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> step(values, count, 1u64)
     }
@@ -717,15 +748,17 @@ machine u64_slice_strictly_sorted(
         index: u64
     ) -> bool8
         requires count <= values.length && index >= 1u64 && index <= count
-        terminates by (count - index) -> |nat|::Nat::Descending {
-        transition index < count {
+        terminates by (count - index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match values[index - 1u64] < values[index] {
                     true -> step(values, count, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -736,8 +769,9 @@ machine binary_search_sorted_u64(
     needle: u64
 ) -> u64
     requires low_index <= high_index && high_index <= values.length
-    terminates by (high_index - low_index) -> |nat|::Nat::Descending {
-    transition low_index < high_index {
+    terminates by (high_index - low_index) -> |nat|::Nat::Descending
+{
+    let outcome: u64 = match low_index < high_index {
         false -> SERVICE_INDEX_NOT_FOUND,
         true -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -761,7 +795,8 @@ machine binary_search_sorted_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast O(1) direct-indexed lookup with fail-closed O(log N) binary-search fallback,
@@ -770,7 +805,7 @@ public machine resolve_service_index_fast(
     service_ids: @[u64],
     target_service_id: u64
 ) -> u64 {
-    match target_service_id == 0u64 {
+    let outcome: u64 = match target_service_id == 0u64 {
         true -> SERVICE_INDEX_NOT_FOUND,
         false -> {
             let direct_index: u64 = target_service_id - 1u64;
@@ -787,7 +822,8 @@ public machine resolve_service_index_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates the empty-requirements fast path of `resolve_installation_reach`:
@@ -796,7 +832,7 @@ public machine resolve_service_index_fast(
 public machine validate_empty_installation_requirements(
     root_installation_dependency_count: u64
 ) -> u64 {
-    match root_installation_dependency_count == 0u64 {
+    transition root_installation_dependency_count == 0u64 {
         true -> INSTALLATION_REACH_ADMIT,
         false -> INSTALLATION_REACH_REFUSE_MISSING_CENSUS
     }
@@ -813,7 +849,7 @@ public machine classify_installation_reach_candidate(
     row_requirement_identity_hash: u64,
     has_valid_dependency_identities: bool8
 ) -> u64 {
-    match u64_slice_strictly_sorted(installation_requirements, installation_requirements.length) {
+    let outcome: u64 = match u64_slice_strictly_sorted(installation_requirements, installation_requirements.length) {
         false -> INSTALLATION_REACH_REFUSE_UNSORTED_INPUT,
         true -> {
             let found: u64 = binary_search_sorted_u64(installation_requirements, 0u64, installation_requirements.length, supplied_boundary_id);
@@ -830,7 +866,8 @@ public machine classify_installation_reach_candidate(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verifies that every concretely reached service ID stays within the strictly sorted
@@ -839,10 +876,11 @@ public machine validate_installation_reach_ceiling(
     concrete_service_ids: @[u64],
     upper_bound_service_ids: @[u64]
 ) -> u64 {
-    match u64_slice_strictly_sorted(upper_bound_service_ids, upper_bound_service_ids.length) {
+    let outcome: u64 = match u64_slice_strictly_sorted(upper_bound_service_ids, upper_bound_service_ids.length) {
         false -> INSTALLATION_REACH_REFUSE_UNSORTED_INPUT,
         true -> scan_concrete(concrete_service_ids, upper_bound_service_ids, 0u64)
-    }
+    };
+    outcome
 
     machine scan_concrete(
         concrete: @[u64],
@@ -850,8 +888,9 @@ public machine validate_installation_reach_ceiling(
         index: u64
     ) -> u64
         requires index <= concrete.length
-        terminates by (concrete.length - index) -> |nat|::Nat::Descending {
-        transition index < concrete.length {
+        terminates by (concrete.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match index < concrete.length {
             false -> INSTALLATION_REACH_ADMIT,
             true -> {
                 let sid: u64 = concrete[index];
@@ -864,7 +903,8 @@ public machine validate_installation_reach_ceiling(
                     false -> INSTALLATION_REACH_REFUSE_CEILING_EXCEEDED
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -880,7 +920,7 @@ public machine classify_incomplete_row_validation(
     non_empty_machine_count: u64,
     all_entries_have_proof_scope: bool8
 ) -> u64 {
-    match has_provider_proposal {
+    let outcome: u64 = match has_provider_proposal {
         false -> INCOMPLETE_ROW_REFUSE_LOST_PROPOSAL,
         true ->
             match scalar_condition_count == 0u64 {
@@ -903,7 +943,8 @@ public machine classify_incomplete_row_validation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `From<MissingTargetSupplies> for Vec<Diagnostic>` in `incomplete.rs`.
@@ -911,14 +952,15 @@ public machine classify_missing_supply_diagnostic(
     has_source_label: bool8,
     has_boundary_identity: bool8
 ) -> u64 {
-    match has_source_label {
+    let outcome: u64 = match has_source_label {
         true -> MISSING_DIAG_SOURCE_LABEL,
         false ->
             match has_boundary_identity {
                 true -> MISSING_DIAG_BOUNDARY_IDENTITY,
                 false -> MISSING_DIAG_ANONYMOUS_BOUNDARY
             }
-    }
+    };
+    outcome
 }
 
 // Returns true iff `execution_kind` names an active `CheckedBoundaryExecution` variant.
@@ -926,7 +968,7 @@ public machine classify_missing_supply_diagnostic(
 public machine is_valid_execution_kind(
     execution_kind: u64
 ) -> bool8 {
-    match execution_kind {
+    transition execution_kind {
         1u64 -> true,
         2u64 -> true,
         3u64 -> true,
@@ -953,7 +995,7 @@ public machine is_runtime_handled_boundary_execution(
     has_access_lifecycle_plan: bool8,
     is_hosted_program_launcher: bool8
 ) -> bool8 {
-    match is_valid_execution_kind(execution_kind) {
+    let outcome: bool8 = match is_valid_execution_kind(execution_kind) {
         false -> false,
         true -> {
             let is_builtin_runtime_kind: bool8 = match execution_kind {
@@ -973,7 +1015,8 @@ public machine is_runtime_handled_boundary_execution(
             is_access_view_boundary || is_builtin_runtime_kind || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan)
                 || is_hosted_program_launcher
         }
-    }
+    };
+    outcome
 }
 
 // Rejects two distinct selected providers that share an inherited receiver application
@@ -989,15 +1032,17 @@ public machine check_shared_receiver_conflicts(
         left_index: u64
     ) -> u64
         requires left_index <= rows.length
-        terminates by (rows.length - left_index) -> |nat|::Nat::Descending {
-        transition left_index < rows.length {
+        terminates by (rows.length - left_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match left_index < rows.length {
             false -> SHARED_RECEIVER_ADMIT,
             true ->
                 match inner(rows, left_index, left_index + 1u64) {
                     true -> SHARED_RECEIVER_REFUSE_CONFLICT,
                     false -> outer(rows, left_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine inner(
@@ -1006,8 +1051,9 @@ public machine check_shared_receiver_conflicts(
         right_index: u64
     ) -> bool8
         requires left_index < rows.length && right_index <= rows.length
-        terminates by (rows.length - right_index) -> |nat|::Nat::Descending {
-        transition right_index < rows.length {
+        terminates by (rows.length - right_index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match right_index < rows.length {
             false -> false,
             true -> {
                 let left: ProviderReceiverRow = rows[left_index];
@@ -1020,7 +1066,8 @@ public machine check_shared_receiver_conflicts(
                     false -> inner(rows, left_index, right_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1030,7 +1077,7 @@ public machine classify_folded_entry_closure(
     has_target: bool8,
     dependency_count: u64
 ) -> u64 {
-    match program_matches {
+    let outcome: u64 = match program_matches {
         false -> FOLDED_ENTRY_REFUSE_PROGRAM_MISMATCH,
         true ->
             match has_target {
@@ -1041,5 +1088,6 @@ public machine classify_folded_entry_closure(
                         false -> FOLDED_ENTRY_CLOSE_AND_REBIND
                     }
             }
-    }
+    };
+    outcome
 }

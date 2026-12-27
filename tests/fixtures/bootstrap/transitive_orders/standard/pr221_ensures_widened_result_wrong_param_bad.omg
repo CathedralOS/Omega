@@ -1,7 +1,7 @@
 machine bad_param(cap: u64, other: u64, x: u16) -> u16
     requires cap >= 1u64 && cap <= 65535u64 && other >= 1u64 && other <= 65535u64
     ensures (result as u64) < cap {
-    match (x as u64) < other {
+    transition (x as u64) < other {
         true -> x,
         false -> 0u16
     }

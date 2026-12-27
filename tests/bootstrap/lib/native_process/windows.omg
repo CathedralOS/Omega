@@ -141,12 +141,12 @@ machine encode_quoted_command(
     destination: @mutable [u16; 32768]
 ) -> bool8
     reaches none {
-    transition executable.length == 0u64 || executable.length > 32764u64 {
+    let outcome: bool8 = match executable.length == 0u64 || executable.length > 32764u64 {
         true -> false,
         false -> {
             destination[0] = 34u16;
             let written: i64 = encode_utf8_units(executable, destination, 0u64, 1u64);
-            transition written > 0i64 && (written as u64) <= 32764u64 {
+            match written > 0i64 && (written as u64) <= 32764u64 {
                 false -> false,
                 true -> {
                     destination[1u64 + (written as u64)] = 34u16;
@@ -155,7 +155,8 @@ machine encode_quoted_command(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_utf8_units(
         source: @[u8],
@@ -168,41 +169,128 @@ machine encode_quoted_command(
         reaches none {
         transition source_index == source.length {
             true -> (destination_offset - 1u64) as i64,
-            false -> {
+            false -> encode_utf8_units_advance(source, destination, source_index, destination_offset)
+        }
+
+        machine encode_utf8_units_advance(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length {
                 let first: u8 = source[source_index];
                 transition first == 0u8 || destination_offset >= 32764u64 {
                     true -> -1i64,
-                    false -> {
+                    false -> encode_utf8_units_step_2(source, destination, source_index, destination_offset, first)
+                }
+
+                machine encode_utf8_units_step_2(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length {
                         transition first < 128u8 {
-                            true -> {
+                            true -> encode_utf8_units_step_3(source, destination, source_index, destination_offset, first),
+                            false -> encode_utf8_units_step_4(source, destination, source_index, destination_offset, first)
+                        }
+
+                        machine encode_utf8_units_step_3(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first < 128u8 {
                                 destination[destination_offset] = first as u16;
                                 encode_utf8_units(source, destination, source_index + 1u64, destination_offset + 1u64)
-                            },
-                            false -> {
+                            }
+
+                        machine encode_utf8_units_step_4(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8 {
                                 transition (first & 224u8) == 192u8 {
-                                    true -> {
+                                    true -> encode_utf8_units_step_5(source, destination, source_index, destination_offset, first),
+                                    false -> encode_utf8_units_step_6(source, destination, source_index, destination_offset, first)
+                                }
+
+                                machine encode_utf8_units_step_5(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) == 192u8 {
                                         transition source_index + 1u64 < source.length {
                                             false -> -1i64,
-                                            true -> {
+                                            true -> encode_utf8_units_step_7(source, destination, source_index, destination_offset, first)
+                                        }
+
+                                        machine encode_utf8_units_step_7(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) == 192u8
+                                            requires source_index + 1u64 < source.length {
                                                 let second: u8 = source[source_index + 1u64];
                                                 let valid_cont: bool8 = (second & 192u8) == 128u8;
                                                 let code_point: u32 = (((first & 31u8) as u32) << 6u32) | ((second & 63u8) as u32);
                                                 transition valid_cont && code_point >= 128u32 && code_point <= 65535u32 {
                                                     false -> -1i64,
-                                                    true -> {
+                                                    true -> encode_utf8_units_step_9(source, destination, source_index, destination_offset, first, code_point, valid_cont)
+                                                }
+
+                                                machine encode_utf8_units_step_9(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8, code_point: u32, valid_cont: bool8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) == 192u8
+                                            requires source_index + 1u64 < source.length
+                                                    requires valid_cont && code_point >= 128u32 && code_point <= 65535u32 {
                                                         destination[destination_offset] = code_point as u16;
                                                         encode_utf8_units(source, destination, source_index + 2u64, destination_offset + 1u64)
                                                     }
-                                                }
                                             }
-                                        }
-                                    },
-                                    false -> {
+                                    }
+
+                                machine encode_utf8_units_step_6(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8 {
                                         transition (first & 240u8) == 224u8 {
-                                            true -> {
+                                            true -> encode_utf8_units_step_7(source, destination, source_index, destination_offset, first),
+                                            false -> encode_utf8_units_step_8(source, destination, source_index, destination_offset, first)
+                                        }
+
+                                        machine encode_utf8_units_step_7(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) == 224u8 {
                                                 transition source_index + 2u64 < source.length {
                                                     false -> -1i64,
-                                                    true -> {
+                                                    true -> encode_utf8_units_step_9(source, destination, source_index, destination_offset, first)
+                                                }
+
+                                                machine encode_utf8_units_step_9(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) == 224u8
+                                                    requires source_index + 2u64 < source.length {
                                                         let second: u8 = source[source_index + 1u64];
                                                         let third: u8 = source[source_index + 2u64];
                                                         let valid_cont: bool8 = (second & 192u8) == 128u8 && (third & 192u8) == 128u8;
@@ -210,18 +298,47 @@ machine encode_quoted_command(
                                                         let non_surrogate: bool8 = code_point < 55296u32 || code_point > 57343u32;
                                                         transition valid_cont && code_point >= 2048u32 && code_point <= 65535u32 && non_surrogate {
                                                             false -> -1i64,
-                                                            true -> {
+                                                            true -> encode_utf8_units_step_10(source, destination, source_index, destination_offset, first, non_surrogate, code_point, valid_cont)
+                                                        }
+
+                                                        machine encode_utf8_units_step_10(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8, non_surrogate: bool8, code_point: u32, valid_cont: bool8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) == 224u8
+                                                    requires source_index + 2u64 < source.length
+                                                            requires valid_cont && code_point >= 2048u32 && code_point <= 65535u32 && non_surrogate {
                                                                 destination[destination_offset] = code_point as u16;
                                                                 encode_utf8_units(source, destination, source_index + 3u64, destination_offset + 1u64)
                                                             }
-                                                        }
                                                     }
-                                                }
-                                            },
-                                            false -> {
+                                            }
+
+                                        machine encode_utf8_units_step_8(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) != 224u8 {
                                                 transition (first & 248u8) == 240u8 && source_index + 3u64 < source.length && destination_offset + 1u64 < 32764u64 {
                                                     false -> -1i64,
-                                                    true -> {
+                                                    true -> encode_utf8_units_step_9(source, destination, source_index, destination_offset, first)
+                                                }
+
+                                                machine encode_utf8_units_step_9(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) != 224u8
+                                                    requires (first & 248u8) == 240u8 && source_index + 3u64 < source.length && destination_offset + 1u64 < 32764u64 {
                                                         let second: u8 = source[source_index + 1u64];
                                                         let third: u8 = source[source_index + 2u64];
                                                         let fourth: u8 = source[source_index + 3u64];
@@ -229,32 +346,49 @@ machine encode_quoted_command(
                                                         let code_point: u32 = (((first & 7u8) as u32) << 18u32) | (((second & 63u8) as u32) << 12u32) | (((third & 63u8) as u32) << 6u32) | ((fourth & 63u8) as u32);
                                                         transition valid_cont && code_point >= 65536u32 && code_point <= 1114111u32 {
                                                             false -> -1i64,
-                                                            true -> {
+                                                            true -> encode_utf8_units_step_10(source, destination, source_index, destination_offset, first, code_point, valid_cont)
+                                                        }
+
+                                                        machine encode_utf8_units_step_10(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8, code_point: u32, valid_cont: bool8) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) != 224u8
+                                                    requires (first & 248u8) == 240u8 && source_index + 3u64 < source.length && destination_offset + 1u64 < 32764u64
+                                                            requires valid_cont && code_point >= 65536u32 && code_point <= 1114111u32 {
                                                                 let reduced: u32 = code_point - 65536u32;
                                                                 let high_unit: u32 = 55296u32 + (reduced >> 10u32);
                                                                 let low_unit: u32 = 56320u32 + (reduced & 1023u32);
                                                                 transition high_unit <= 65535u32 && low_unit <= 65535u32 {
                                                                     false -> -1i64,
-                                                                    true -> {
+                                                                    true -> encode_utf8_units_step_11(source, destination, source_index, destination_offset, first, code_point, valid_cont, low_unit, high_unit)
+                                                                }
+
+                                                                machine encode_utf8_units_step_11(source: @[u8], destination: @mutable [u16; 32768], source_index: u64, destination_offset: u64, first: u8, code_point: u32, valid_cont: bool8, low_unit: u32, high_unit: u32) -> i64
+        requires source.length <= 32764u64 && destination_offset >= 1u64 && destination_offset <= 32765u64 && source_index <= source.length
+        terminates by source.length - source_index
+        reaches none
+            requires source_index != source.length
+                            requires first >= 128u8
+                                    requires (first & 224u8) != 192u8
+                                            requires (first & 240u8) != 224u8
+                                                    requires (first & 248u8) == 240u8 && source_index + 3u64 < source.length && destination_offset + 1u64 < 32764u64
+                                                            requires valid_cont && code_point >= 65536u32 && code_point <= 1114111u32
+                                                                    requires high_unit <= 65535u32 && low_unit <= 65535u32 {
                                                                         destination[destination_offset] = high_unit as u16;
                                                                         destination[destination_offset + 1u64] = low_unit as u16;
                                                                         encode_utf8_units(source, destination, source_index + 4u64, destination_offset + 2u64)
                                                                     }
-                                                                }
                                                             }
-                                                        }
                                                     }
-                                                }
                                             }
-                                        }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -262,12 +396,12 @@ machine close_if_valid_handle(
     handle: u64
 )
     reaches none {
-    transition handle != 0u64 && handle != INVALID_HANDLE_VALUE {
+    match handle != 0u64 && handle != INVALID_HANDLE_VALUE {
         true -> {
             _ = Win32NativeProcessIo::close_handle(handle);
         },
         false -> {}
-    }
+    };
 }
 
 data Win32RunResult [copy] {
@@ -290,7 +424,7 @@ machine open_win32_pipe(
     mutable read_end: u64 = 0u64;
     mutable write_end: u64 = 0u64;
     let created: i32 = Win32NativeProcessIo::create_pipe(@mutable read_end, @mutable write_end, sa_inherit, 0u32);
-    transition created != 0i32 {
+    let outcome: Win32PipeEnds = match created != 0i32 {
         false -> Win32PipeEnds { ok: false, child_handle: 0u64, parent_handle: 0u64 },
         true -> {
             let child_end: u64 = match is_input {
@@ -302,7 +436,7 @@ machine open_win32_pipe(
                 false -> read_end
             };
             let non_inherit_ok: i32 = Win32NativeProcessIo::set_handle_information(parent_end, HANDLE_FLAG_INHERIT, 0u32);
-            transition non_inherit_ok != 0i32 {
+            match non_inherit_ok != 0i32 {
                 true -> Win32PipeEnds { ok: true, child_handle: child_end, parent_handle: parent_end },
                 false -> {
                     close_if_valid_handle(read_end);
@@ -311,7 +445,8 @@ machine open_win32_pipe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_win32_chunk(
@@ -326,11 +461,17 @@ machine copy_win32_chunk(
     reaches none {
     transition byte_index < count {
         false -> {},
-        true -> {
+        true -> copy_win32_chunk_advance(source, source_offset, destination, byte_index, count)
+    }
+
+    machine copy_win32_chunk_advance(source: @[u8], source_offset: u64, destination: @mutable [u8; 16384], byte_index: u64, count: u64)
+    requires source_offset <= source.length && count <= 16384u64 && count <= source.length - source_offset && byte_index <= count
+    terminates by count - byte_index
+    reaches none
+        requires byte_index < count {
             destination[byte_index] = source[source_offset + byte_index];
             copy_win32_chunk(source, source_offset, destination, byte_index + 1u64, count)
         }
-    }
 }
 
 machine drain_win32_available(
@@ -344,15 +485,36 @@ machine drain_win32_available(
     mutable available: u32 = 0u32;
     let peeked: i32 = blocks? Win32NativeProcessIo::peek_named_pipe(stdout_handle, 0u64, 0u32, 0u64, @mutable available, 0u64);
     transition peeked == 0i32 {
-        true -> {
+        true -> blocks? drain_win32_available_finish(accumulated, peeked),
+        false -> blocks? drain_win32_available_advance(stdout_handle, io_chunk, accumulated, peeked, available)
+    }
+
+    machine drain_win32_available_finish(accumulated: u64, peeked: i32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires peeked == 0i32 {
             let last_error: u32 = Win32NativeProcessIo::get_last_error();
             let eof: bool8 = last_error == ERROR_BROKEN_PIPE || last_error == ERROR_NO_DATA;
             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
-        },
-        false -> {
+        }
+
+    machine drain_win32_available_advance(stdout_handle: u64, io_chunk: @mutable [u8; 16384], accumulated: u64, peeked: i32, available: u32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires peeked != 0i32 {
             transition available == 0u32 {
                 true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
-                false -> {
+                false -> blocks? drain_win32_available_step_2(stdout_handle, io_chunk, accumulated, peeked, available)
+            }
+
+            machine drain_win32_available_step_2(stdout_handle: u64, io_chunk: @mutable [u8; 16384], accumulated: u64, peeked: i32, available: u32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires peeked != 0i32
+                requires available > 0u32 {
                     let wanted: u32 = match (available as u64) <= WIN32_PIPE_CHUNK {
                         true -> available,
                         false -> 16384u32
@@ -360,21 +522,35 @@ machine drain_win32_available(
                     mutable transferred: u32 = 0u32;
                     let read_ok: i32 = blocks? Win32NativeProcessIo::read_file(stdout_handle, io_chunk, wanted, @mutable transferred, 0u64);
                     transition read_ok == 0i32 {
-                        true -> {
+                        true -> blocks? drain_win32_available_step_3(accumulated, peeked, available, read_ok),
+                        false ->
+                            blocks? drain_win32_available_step_4(stdout_handle, io_chunk, accumulated, peeked, available, read_ok, transferred)
+                    }
+
+                    machine drain_win32_available_step_3(accumulated: u64, peeked: i32, available: u32, read_ok: i32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires peeked != 0i32
+                requires available > 0u32
+                        requires read_ok == 0i32 {
                             let read_error: u32 = Win32NativeProcessIo::get_last_error();
                             let eof: bool8 = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
                             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
-                        },
-                        false ->
-                            match transferred == 0u32 {
+                        }
+
+                    machine drain_win32_available_step_4(stdout_handle: u64, io_chunk: @mutable [u8; 16384], accumulated: u64, peeked: i32, available: u32, read_ok: i32, transferred: u32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires peeked != 0i32
+                requires available > 0u32
+                        requires read_ok != 0i32 { transition transferred == 0u32 {
                                 true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
                                 false -> blocks? drain_win32_available(stdout_handle, io_chunk, accumulated +% (transferred as u64))
-                            }
-                    }
+                            } }
                 }
-            }
         }
-    }
 }
 
 machine pump_win32_stdin_and_drain(
@@ -396,14 +572,31 @@ machine pump_win32_stdin_and_drain(
     };
     transition !drain_step.ok {
         true -> drain_step,
-        false -> {
+        false -> blocks? pump_win32_stdin_and_drain_advance(parent_stdin, stdin_bytes, stdin_offset, parent_stdout, close_stdout, io_chunk, drain_step)
+    }
+
+    machine pump_win32_stdin_and_drain_advance(parent_stdin: u64, stdin_bytes: @[u8], stdin_offset: u64, parent_stdout: u64, close_stdout: bool8, io_chunk: @mutable [u8; 16384], drain_step: Win32RunResult) -> Win32RunResult
+    requires stdin_offset <= stdin_bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires drain_step.ok {
             transition stdin_offset == stdin_bytes.length {
                 true -> Win32RunResult {
                         ok: true,
                         exit_code: 0u32,
                         stdout_byte_count: drain_step.stdout_byte_count
                     },
-                false -> {
+                false -> blocks? pump_win32_stdin_and_drain_step_2(parent_stdin, stdin_bytes, stdin_offset, parent_stdout, close_stdout, io_chunk, drain_step)
+            }
+
+            machine pump_win32_stdin_and_drain_step_2(parent_stdin: u64, stdin_bytes: @[u8], stdin_offset: u64, parent_stdout: u64, close_stdout: bool8, io_chunk: @mutable [u8; 16384], drain_step: Win32RunResult) -> Win32RunResult
+    requires stdin_offset <= stdin_bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires drain_step.ok
+                requires stdin_offset != stdin_bytes.length {
                     let remaining: u64 = stdin_bytes.length - stdin_offset;
                     let batch_size: u64 = match remaining <= WIN32_PIPE_CHUNK {
                         true -> remaining,
@@ -413,7 +606,19 @@ machine pump_win32_stdin_and_drain(
                     mutable transferred: u32 = 0u32;
                     let write_ok: i32 = blocks? Win32NativeProcessIo::write_file(parent_stdin, io_chunk, batch_size as u32, @mutable transferred, 0u64);
                     transition write_ok == 0i32 {
-                        true -> {
+                        true -> blocks? pump_win32_stdin_and_drain_step_3(stdin_bytes, stdin_offset, drain_step, write_ok),
+                        false ->
+                            blocks? pump_win32_stdin_and_drain_step_4(parent_stdin, stdin_bytes, stdin_offset, parent_stdout, close_stdout, io_chunk, drain_step, write_ok, transferred, remaining)
+                    }
+
+                    machine pump_win32_stdin_and_drain_step_3(stdin_bytes: @[u8], stdin_offset: u64, drain_step: Win32RunResult, write_ok: i32) -> Win32RunResult
+    requires stdin_offset <= stdin_bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires drain_step.ok
+                requires stdin_offset != stdin_bytes.length
+                        requires write_ok == 0i32 {
                             let write_error: u32 = Win32NativeProcessIo::get_last_error();
                             let pipe_closed: bool8 = write_error == ERROR_BROKEN_PIPE || write_error == ERROR_NO_DATA;
                             Win32RunResult {
@@ -421,9 +626,16 @@ machine pump_win32_stdin_and_drain(
                                 exit_code: 0u32,
                                 stdout_byte_count: drain_step.stdout_byte_count
                             }
-                        },
-                        false ->
-                            match transferred > 0u32 && (transferred as u64) <= remaining {
+                        }
+
+                    machine pump_win32_stdin_and_drain_step_4(parent_stdin: u64, stdin_bytes: @[u8], stdin_offset: u64, parent_stdout: u64, close_stdout: bool8, io_chunk: @mutable [u8; 16384], drain_step: Win32RunResult, write_ok: i32, transferred: u32, remaining: u64) -> Win32RunResult
+    requires stdin_offset <= stdin_bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires drain_step.ok
+                requires stdin_offset != stdin_bytes.length
+                        requires write_ok != 0i32 { transition transferred > 0u32 && (transferred as u64) <= remaining {
                                 false -> Win32RunResult {
                                         ok: false,
                                         exit_code: 0u32,
@@ -439,12 +651,9 @@ machine pump_win32_stdin_and_drain(
                                         io_chunk,
                                         drain_step.stdout_byte_count
                                     )
-                            }
-                    }
+                            } }
                 }
-            }
         }
-    }
 }
 
 machine drain_win32_to_eof(
@@ -458,17 +667,29 @@ machine drain_win32_to_eof(
     mutable transferred: u32 = 0u32;
     let read_ok: i32 = blocks? Win32NativeProcessIo::read_file(stdout_handle, io_chunk, 16384u32, @mutable transferred, 0u64);
     transition read_ok == 0i32 {
-        true -> {
+        true -> blocks? drain_win32_to_eof_finish(accumulated, read_ok),
+        false ->
+            blocks? drain_win32_to_eof_advance(stdout_handle, io_chunk, accumulated, read_ok, transferred)
+    }
+
+    machine drain_win32_to_eof_finish(accumulated: u64, read_ok: i32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires read_ok == 0i32 {
             let read_error: u32 = Win32NativeProcessIo::get_last_error();
             let eof: bool8 = read_error == ERROR_BROKEN_PIPE || read_error == ERROR_NO_DATA;
             Win32RunResult { ok: eof, exit_code: 0u32, stdout_byte_count: accumulated }
-        },
-        false ->
-            match transferred == 0u32 {
+        }
+
+    machine drain_win32_to_eof_advance(stdout_handle: u64, io_chunk: @mutable [u8; 16384], accumulated: u64, read_ok: i32, transferred: u32) -> Win32RunResult
+    blocks?
+    terminates?
+    reaches none
+        requires read_ok != 0i32 { transition transferred == 0u32 {
                 true -> Win32RunResult { ok: true, exit_code: 0u32, stdout_byte_count: accumulated },
                 false -> blocks? drain_win32_to_eof(stdout_handle, io_chunk, accumulated +% (transferred as u64))
-            }
-    }
+            } }
 }
 
 machine win32_finish_io_and_wait(
@@ -521,7 +742,7 @@ machine win32_spawn_and_wait(
     terminates?
     reaches |launch_auth|::ProgramLaunch {
     mutable command_units: [u16; 32768];
-    transition encode_quoted_command(executable, @mutable command_units) {
+    let outcome: Win32RunResult = match encode_quoted_command(executable, @mutable command_units) {
         false -> Win32RunResult { ok: false, exit_code: 0u32, stdout_byte_count: 0u64 },
         true -> {
             let nul_path: [u16; 4] = [78u16, 85u16, 76u16, 0u16];
@@ -558,7 +779,7 @@ machine win32_spawn_and_wait(
                 0u64
             );
             let handles_valid: bool8 = stdin_pair.ok && stdout_pair.ok && stderr_handle != 0u64 && stderr_handle != INVALID_HANDLE_VALUE;
-            transition !handles_valid {
+            match !handles_valid {
                 true -> {
                     close_if_valid_handle(stdin_pair.child_handle);
                     close_if_valid_handle(stdin_pair.parent_handle);
@@ -590,7 +811,7 @@ machine win32_spawn_and_wait(
                     close_if_valid_handle(stdin_pair.child_handle);
                     close_if_valid_handle(stdout_pair.child_handle);
                     close_if_valid_handle(stderr_handle);
-                    transition created == 0i32 {
+                    match created == 0i32 {
                         true -> {
                             close_if_valid_handle(stdin_pair.parent_handle);
                             close_if_valid_handle(stdout_pair.parent_handle);
@@ -611,7 +832,8 @@ machine win32_spawn_and_wait(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
@@ -627,11 +849,11 @@ public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
         reaches |launch_auth|::ProgramLaunch + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition memory_limit_bytes > 0u64 {
+        let outcome: |api|::SpecialProcessOutcome = match memory_limit_bytes > 0u64 {
             true -> failed_outcome(),
             false -> {
                 let run_result: Win32RunResult = blocks? win32_spawn_and_wait(executable, stdin_bytes, close_stdin, close_stdout);
-                transition !run_result.ok {
+                match !run_result.ok {
                     true -> failed_outcome(),
                     false ->
                         |api|::SpecialProcessOutcome {
@@ -645,7 +867,8 @@ public WindowsNativeProcessHost satisfies |api|::NativeProcessHost {
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine create_symlink(

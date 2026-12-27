@@ -9,7 +9,8 @@ public trait SyncModelTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -19,7 +20,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -44,8 +46,9 @@ machine check_sound_v_loop(
     entry_value: u64
 ) -> bool8
     requires entry_value <= 16u64
-    terminates by 16u64 - entry_value {
-    match entry_value < 16u64 {
+    terminates by 16u64 - entry_value
+{
+    let outcome: bool8 = match entry_value < 16u64 {
         false -> true,
         true -> {
             let post: u64 = match eff.kind {
@@ -66,7 +69,8 @@ machine check_sound_v_loop(
                 true -> check_sound_v_loop(eff, pred, entry_value + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sound_val_loop(
@@ -76,8 +80,9 @@ machine check_sound_val_loop(
     item_value: u64
 ) -> bool8
     requires item_value <= 4u64
-    terminates by 4u64 - item_value {
-    match item_value < 4u64 {
+    terminates by 4u64 - item_value
+{
+    let outcome: bool8 = match item_value < 4u64 {
         false -> true,
         true -> {
             let pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: p_kind, mask: mask, value: item_value };
@@ -90,7 +95,8 @@ machine check_sound_val_loop(
                 true -> check_sound_val_loop(eff, p_kind, mask, item_value + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sound_mask_loop(
@@ -99,15 +105,17 @@ machine check_sound_mask_loop(
     mask: u64
 ) -> bool8
     requires mask <= 4u64
-    terminates by 4u64 - mask {
-    match mask < 4u64 {
+    terminates by 4u64 - mask
+{
+    let outcome: bool8 = match mask < 4u64 {
         false -> true,
         true ->
             match check_sound_val_loop(eff, p_kind, mask, 0u64) {
                 false -> false,
                 true -> check_sound_mask_loop(eff, p_kind, mask + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_sound_pkind_loop(
@@ -115,15 +123,17 @@ machine check_sound_pkind_loop(
     p_kind: u64
 ) -> bool8
     requires p_kind <= 4u64
-    terminates by 4u64 - p_kind {
-    match p_kind < 4u64 {
+    terminates by 4u64 - p_kind
+{
+    let outcome: bool8 = match p_kind < 4u64 {
         false -> true,
         true ->
             match check_sound_mask_loop(eff, p_kind, 0u64) {
                 false -> false,
                 true -> check_sound_pkind_loop(eff, p_kind + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_sound_eval_loop(
@@ -131,8 +141,9 @@ machine check_sound_eval_loop(
     e_val: u64
 ) -> bool8
     requires e_val <= 4u64
-    terminates by 4u64 - e_val {
-    match e_val < 4u64 {
+    terminates by 4u64 - e_val
+{
+    let outcome: bool8 = match e_val < 4u64 {
         false -> true,
         true -> {
             let eff: |sm|::WriteEffectRow = |sm|::WriteEffectRow { kind: e_kind, value: e_val };
@@ -141,27 +152,31 @@ machine check_sound_eval_loop(
                 true -> check_sound_eval_loop(e_kind, e_val + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sound_eff_loop(
     e_kind: u64
 ) -> bool8
     requires e_kind <= 3u64
-    terminates by 3u64 - e_kind {
-    match e_kind < 3u64 {
+    terminates by 3u64 - e_kind
+{
+    let outcome: bool8 = match e_kind < 3u64 {
         false -> true,
         true ->
             match check_sound_eval_loop(e_kind, 0u64) {
                 false -> false,
                 true -> check_sound_eff_loop(e_kind + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine test_predicates_and_masked_cycles()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors r11_01b_wrong_wake_bitmask_is_rejected & consuming_zero_falsifies_claim_predicate.
     let claim_pred: |sm|::ValuePredicateRow = |sm|::ValuePredicateRow { kind: |sm|::PRED_MASK_EQ, mask: 1u64, value: 1u64 };
     require_true(|sm|::write_effect_implies(|sm|::WriteEffectRow { kind: |sm|::EFF_FETCH_OR_CONST, value: 1u64 }, claim_pred));
@@ -257,7 +272,8 @@ public machine test_predicates_and_masked_cycles()
 
 public machine test_lock_order_wait_discharge_and_protocol()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable color: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable snode: [u64; 16] = [
         0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64
@@ -566,7 +582,8 @@ machine protocol_step(
 
 public machine test_later_publications_resume_earlier_waiters()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u64; 0] = [];
     let participants: [|sm|::ParticipantProtocolRow; 3] = [
         |sm|::ParticipantProtocolRow { step_start: 0, step_len: 1 },
@@ -615,7 +632,8 @@ public machine test_later_publications_resume_earlier_waiters()
 
 public machine test_pool_proof_flags_are_replaced_by_permit_balances()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: [u64; 0] = [];
     mutable capacities: [u64; 2] = [1, 2];
     let participants: [|sm|::ParticipantProtocolRow; 2] = [
@@ -664,7 +682,8 @@ public machine test_pool_proof_flags_are_replaced_by_permit_balances()
 
 public machine test_publication_between_capacity_requests()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let capacity: [u64; 1] = [2];
     let empty: [u64; 0] = [];
     let participants: [|sm|::ParticipantProtocolRow; 2] = [
@@ -717,7 +736,8 @@ public machine test_publication_between_capacity_requests()
 
 public machine test_check_lock_order_acyclic_csr()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Acyclic CSR diamond: 0 -> {1, 2}, 1 -> 3, 2 -> 3.
     let dag_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let dag_targets: [|sm|::CsrLockTargetRow; 4] = [
@@ -801,7 +821,8 @@ public machine test_check_lock_order_acyclic_csr()
 
 public machine test_enabled_signal_bitset_tiers()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
     mutable extra_words: [u64; 8] = zero_value::<[u64; 8]>();
     mutable sparse_slots: [u64; 32] = zero_value::<[u64; 32]>();
@@ -833,7 +854,8 @@ public machine test_enabled_signal_bitset_tiers()
     )
         requires entry_index <= ids.length
         terminates by ids.length - entry_index
-        crashes? Trap {
+        crashes? Trap
+    {
         match entry_index < ids.length {
             false -> {},
             true -> {
@@ -843,7 +865,7 @@ public machine test_enabled_signal_bitset_tiers()
                 require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, signal_id));
                 insert_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_samples(
@@ -856,20 +878,22 @@ public machine test_enabled_signal_bitset_tiers()
     )
         requires entry_index <= ids.length
         terminates by ids.length - entry_index
-        crashes? Trap {
+        crashes? Trap
+    {
         match entry_index < ids.length {
             false -> {},
             true -> {
                 require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[entry_index]));
                 verify_samples(mask, ew, ss, so, ids, entry_index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_closed()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 16 extra words cover dense IDs [64, 1088), well past legacy 576 cap; 61 prime sparse slots filled to 100% load.
     mutable meta: |sm|::EnabledSignalSliceMeta = |sm|::enabled_signals_slice_meta_init();
     mutable extra_words: [u64; 16];
@@ -947,7 +971,8 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     )
         requires index <= ids.length
         terminates by ids.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index < ids.length {
             false -> {},
             true -> {
@@ -956,7 +981,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
                 require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
                 insert_dense(mask, ew, ss, so, ids, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_dense(
@@ -969,14 +994,15 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     )
         requires index <= ids.length
         terminates by ids.length - index
-        crashes? Trap {
+        crashes? Trap
+    {
         match index < ids.length {
             false -> {},
             true -> {
                 require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, ids[index]));
                 verify_dense(mask, ew, ss, so, ids, index + 1u64)
             }
-        }
+        };
     }
 
     machine insert_sparse_range(
@@ -989,7 +1015,8 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     )
         requires step <= limit && limit <= 60u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -998,7 +1025,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
                 require_true(|sm|::enabled_signals_insert_slices(mask, ew, ss, so, sid));
                 insert_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
-        }
+        };
     }
 
     machine verify_sparse_range(
@@ -1011,7 +1038,8 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
     )
         requires step <= limit && limit <= 60u64
         terminates by limit - step
-        crashes? Trap {
+        crashes? Trap
+    {
         match step < limit {
             false -> {},
             true -> {
@@ -1019,7 +1047,7 @@ public machine test_enabled_signal_slices_extended_dense_prime_sparse_and_fail_c
                 require_true(|sm|::enabled_signals_contains_slices(mask, ew, ss, so, sid));
                 verify_sparse_range(mask, ew, ss, so, step + 1u64, limit)
             }
-        }
+        };
     }
 }
 
@@ -1036,7 +1064,8 @@ machine token_status(
 
 public machine test_live_token_effects()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable token: |token_wait|::LiveToken;
     token.kind = |token_wait|::GUARD;
     token.may_block = true;
@@ -1100,7 +1129,8 @@ public machine test_live_token_effects()
 
 public machine test_wait_place_identity()
     satisfies SyncModelTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable tokens: [|token_wait|::LiveToken; 1];
     mutable projections: [|token_wait|::Projection; 2];
     mutable installed: [|token_wait|::PlacePath; 1];

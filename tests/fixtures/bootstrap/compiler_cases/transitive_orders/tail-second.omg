@@ -1,14 +1,15 @@
 machine read(bytes: @[u8], offset: u64, count: u64, position: u64) -> u8
     requires offset <= bytes.length && count <= bytes.length - offset
     requires position <= count {
-    match position < count {
+    let outcome: u8 = match position < count {
         true -> {
             let start: u64 = offset + position;
             let tail: @[u8] = @bytes[start..bytes.length];
             tail[1u64]
         },
         false -> 0u8
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

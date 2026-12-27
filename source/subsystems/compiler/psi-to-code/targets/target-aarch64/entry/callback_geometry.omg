@@ -24,8 +24,9 @@ public machine callback_field_bytes(
         total: u16
     ) -> OptU16
         requires placement_index <= placements.length
-        terminates by placements.length - placement_index {
-        transition placement_index < placements.length {
+        terminates by placements.length - placement_index
+    {
+        let selected_outcome: OptU16 = match placement_index < placements.length {
             false -> OptU16 { some: true, value: total },
             true -> {
                 let outcome: |sf|::PrivateAddressResult = |sf|::private_address_fragment(placements[placement_index], 18446744073709551615u64);
@@ -35,12 +36,12 @@ public machine callback_field_bytes(
                 let whole: bool8 = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
                 let is_pow2: bool8 = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
                 let remaining: u32 = 65535u32 - (total as u32);
-                transition {
+                match {
                     !outcome.ok || count < 1u32 || count > 8u32 -> OptU16 { some: false, value: 0u16 },
                     is_pow2 -> {
                         let stride: u64 = count as u64;
                         let add_b: u32 = step_bytes(whole, 1u32, 1u32);
-                        transition {
+                        match {
                             (offset % stride) != 0u64 || (offset / stride) > 4095u64 || add_b > remaining -> OptU16 { some: false, value: 0u16 },
                             _ -> walk(placements, placement_index + 1u64, total + (add_b as u16))
                         }
@@ -53,14 +54,15 @@ public machine callback_field_bytes(
                             6u32 -> step_bytes(whole, 13u32, 11u32),
                             _ -> step_bytes(whole, 15u32, 13u32)
                         };
-                        transition {
+                        match {
                             offset > 4095u64 || span > 4095u64 - offset || add_b > remaining -> OptU16 { some: false, value: 0u16 },
                             _ -> walk(placements, placement_index + 1u64, total + (add_b as u16))
                         }
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine step_bytes(
@@ -69,7 +71,8 @@ public machine callback_field_bytes(
         store: u32
     ) -> u32
         requires load <= 20u32 && store <= 20u32
-        ensures result <= 168u32 {
+        ensures result <= 168u32
+    {
         let words: u32 = match whole {
             true -> {
                 1u32 + store

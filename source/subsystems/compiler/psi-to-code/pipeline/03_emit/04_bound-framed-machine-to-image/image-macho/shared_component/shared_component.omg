@@ -60,7 +60,8 @@ machine read_le_u32(
     offset: u64
 ) -> u32
     requires bytes.length >= 4u64 && offset <= bytes.length - 4u64
-    reaches none {
+    reaches none
+{
     |cb|::u32_from_le_bytes(bytes[offset], bytes[offset + 1u64], bytes[offset + 2u64], bytes[offset + 3u64])
 }
 
@@ -69,7 +70,8 @@ machine read_le_u64(
     offset: u64
 ) -> u64
     requires bytes.length >= 8u64 && offset <= bytes.length - 8u64
-    reaches none {
+    reaches none
+{
     |cb|::u64_from_le_bytes(
         bytes[offset],
         bytes[offset + 1u64],
@@ -86,8 +88,9 @@ machine span_contains_zero(
     pool: @[u8],
     sp: |mimp|::TextSpan
 ) -> bool8
-    reaches none {
-    match sp.len > pool.length || sp.start > pool.length - sp.len {
+    reaches none
+{
+    transition sp.len > pool.length || sp.start > pool.length - sp.len {
         true -> true,
         false -> scan(pool, sp.start, sp.len, 0u64)
     }
@@ -100,15 +103,17 @@ machine span_contains_zero(
     ) -> bool8
         requires index <= byte_length && position <= pool.length
         reaches none
-        terminates by byte_length - index {
-        transition index < byte_length && position < pool.length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length && position < pool.length {
             false -> false,
             true ->
                 match pool[position] == 0u8 {
                     true -> true,
                     false -> scan(pool, position + 1u64, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -117,8 +122,9 @@ machine span_eq(
     left: |mimp|::TextSpan,
     right: |mimp|::TextSpan
 ) -> bool8
-    reaches none {
-    match left.len != right.len || left.len > pool.length || left.start > pool.length - left.len || right.start > pool.length - right.len {
+    reaches none
+{
+    transition left.len != right.len || left.len > pool.length || left.start > pool.length - left.len || right.start > pool.length - right.len {
         true -> false,
         false -> cmp(pool, left.start, right.start, left.len, 0u64)
     }
@@ -132,15 +138,17 @@ machine span_eq(
     ) -> bool8
         requires index <= byte_length && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by byte_length - index {
-        transition index < byte_length && pa < pool.length && pb < pool.length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length && pa < pool.length && pb < pool.length {
             false -> true,
             true ->
                 match pool[pa] != pool[pb] {
                     true -> false,
                     false -> cmp(pool, pa + 1u64, pb + 1u64, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,8 +157,9 @@ machine span_lt(
     left: |mimp|::TextSpan,
     right: |mimp|::TextSpan
 ) -> bool8
-    reaches none {
-    match left.len > pool.length || left.start > pool.length - left.len || right.len > pool.length || right.start > pool.length - right.len {
+    reaches none
+{
+    let outcome: bool8 = match left.len > pool.length || left.start > pool.length - left.len || right.len > pool.length || right.start > pool.length - right.len {
         true -> false,
         false -> {
             let min_len: u64 = match left.len < right.len {
@@ -159,7 +168,8 @@ machine span_lt(
             };
             cmp(pool, left.start, right.start, min_len, left.len < right.len, 0u64)
         }
-    }
+    };
+    outcome
 
     machine cmp(
         pool: @[u8],
@@ -171,22 +181,25 @@ machine span_lt(
     ) -> bool8
         requires index <= byte_length && pa <= pool.length && pb <= pool.length
         reaches none
-        terminates by byte_length - index {
-        transition index < byte_length && pa < pool.length && pb < pool.length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length && pa < pool.length && pb < pool.length {
             false -> a_shorter,
             true ->
                 match pool[pa] != pool[pb] {
                     true -> pool[pa] < pool[pb],
                     false -> cmp(pool, pa + 1u64, pb + 1u64, byte_length, a_shorter, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine commit_is_zero(
     count: @[u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     scan(count, 0u64)
 
     machine scan(
@@ -195,15 +208,17 @@ machine commit_is_zero(
     ) -> bool8
         requires index <= 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match count[index] != 0u8 {
                     true -> false,
                     false -> scan(count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -211,7 +226,8 @@ machine commit_eq(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -221,15 +237,17 @@ machine commit_eq(
     ) -> bool8
         requires index <= 32u64
         reaches none
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match left_slice[index] != bytes[index] {
                     true -> false,
                     false -> cmp(left_slice, bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,7 +258,8 @@ machine copy_slice_at(
 ) -> u64
     requires position <= destination.length && embed(position) + embed(source.length) <= embed(destination.length)
     ensures source.length <= destination.length && position <= destination.length - source.length && result == position + source.length
-    reaches none {
+    reaches none
+{
     loop (source, destination, position, 0u64);
     position + source.length
 
@@ -252,14 +271,15 @@ machine copy_slice_at(
     )
         requires index <= source.length && dst_pos <= destination.length
         reaches none
-        terminates by source.length - index {
-        transition index < source.length && dst_pos < destination.length {
+        terminates by source.length - index
+    {
+        match index < source.length && dst_pos < destination.length {
             true -> {
                 destination[dst_pos] = source[index];
                 loop (source, destination, dst_pos + 1u64, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -269,7 +289,8 @@ machine zero_range(
     end: u64
 )
     requires start <= end && end <= destination.length
-    reaches none {
+    reaches none
+{
     loop (destination, start, end)
 
     machine loop(
@@ -279,14 +300,15 @@ machine zero_range(
     )
         requires index <= end && end <= destination.length
         reaches none
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        match index < end {
             true -> {
                 destination[index] = 0u8;
                 loop (destination, index + 1u64, end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -296,7 +318,8 @@ machine all_zero(
     end: u64
 ) -> bool8
     requires start <= end && end <= bytes.length
-    reaches none {
+    reaches none
+{
     loop (bytes, start, end)
 
     machine loop(
@@ -306,15 +329,17 @@ machine all_zero(
     ) -> bool8
         requires index <= end && end <= bytes.length
         reaches none
-        terminates by end - index {
-        transition index < end {
+        terminates by end - index
+    {
+        let outcome: bool8 = match index < end {
             false -> true,
             true ->
                 match bytes[index] != 0u8 {
                     true -> false,
                     false -> loop (bytes, index + 1u64, end)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -325,8 +350,9 @@ machine bytes_eq_at(
     start_b: u64,
     byte_length: u64
 ) -> bool8
-    reaches none {
-    match byte_length <= buf_a.length && start_a <= buf_a.length - byte_length && byte_length <= buf_b.length && start_b <= buf_b.length - byte_length {
+    reaches none
+{
+    transition byte_length <= buf_a.length && start_a <= buf_a.length - byte_length && byte_length <= buf_b.length && start_b <= buf_b.length - byte_length {
         false -> false,
         true -> cmp(buf_a, start_a, buf_b, start_b, byte_length, 0u64)
     }
@@ -341,15 +367,17 @@ machine bytes_eq_at(
     ) -> bool8
         requires index <= byte_length && pa <= left_slice.length && pb <= bytes.length
         reaches none
-        terminates by byte_length - index {
-        transition index < byte_length && pa < left_slice.length && pb < bytes.length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length && pa < left_slice.length && pb < bytes.length {
             false -> true,
             true ->
                 match left_slice[pa] != bytes[pb] {
                     true -> false,
                     false -> cmp(left_slice, pa + 1u64, bytes, pb + 1u64, byte_length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -357,7 +385,8 @@ machine commit_lt(
     left_slice: @[u8; 32],
     bytes: @[u8; 32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -367,15 +396,17 @@ machine commit_lt(
     ) -> bool8
         requires byte_index <= 32u64
         reaches none
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             false -> false,
             true ->
                 match left_slice[byte_index] != bytes[byte_index] {
                     true -> left_slice[byte_index] < bytes[byte_index],
                     false -> cmp(left_slice, bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -387,8 +418,9 @@ public machine validate_component_exports(
     exports: @[MachoComponentExportInput],
     text_len: u64
 ) -> u8
-    reaches none {
-    match exports.length == 0u64 {
+    reaches none
+{
+    transition exports.length == 0u64 {
         true -> SC_ERR_INVALID,
         false -> check_each(pool, exports, text_len, 0u64, true, true)
     }
@@ -403,8 +435,9 @@ public machine validate_component_exports(
     ) -> u8
         requires index <= exports.length
         reaches none
-        terminates by exports.length - index {
-        transition index < exports.length {
+        terminates by exports.length - index
+    {
+        let outcome: u8 = match index < exports.length {
             false ->
                 match (!names_strict && has_dup_name(pool, exports, 0u64)) || (!commits_strict && has_dup_commit(exports, 0u64)) {
                     true -> SC_ERR_INVALID,
@@ -434,7 +467,8 @@ public machine validate_component_exports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_dup_name(
@@ -444,15 +478,17 @@ public machine validate_component_exports(
     ) -> bool8
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index {
-        transition export_index < exports.length {
+        terminates by exports.length - export_index
+    {
+        let outcome: bool8 = match export_index < exports.length {
             false -> false,
             true ->
                 match has_dup_name_after(pool, exports, exports[export_index].name, export_index + 1u64) {
                     true -> true,
                     false -> has_dup_name(pool, exports, export_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_dup_name_after(
@@ -463,15 +499,17 @@ public machine validate_component_exports(
     ) -> bool8
         requires scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index {
-        transition scan_index < exports.length {
+        terminates by exports.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < exports.length {
             false -> false,
             true ->
                 match span_eq(pool, target_name, exports[scan_index].name) {
                     true -> true,
                     false -> has_dup_name_after(pool, exports, target_name, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_dup_commit(
@@ -480,15 +518,17 @@ public machine validate_component_exports(
     ) -> bool8
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index {
-        transition export_index < exports.length {
+        terminates by exports.length - export_index
+    {
+        let outcome: bool8 = match export_index < exports.length {
             false -> false,
             true ->
                 match has_dup_commit_after(exports, export_index, export_index + 1u64) {
                     true -> true,
                     false -> has_dup_commit(exports, export_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_dup_commit_after(
@@ -498,15 +538,17 @@ public machine validate_component_exports(
     ) -> bool8
         requires target_index < exports.length && scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index {
-        transition scan_index < exports.length {
+        terminates by exports.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < exports.length {
             false -> false,
             true ->
                 match commit_eq(@exports[target_index].slot_commitment, @exports[scan_index].slot_commitment) {
                     true -> true,
                     false -> has_dup_commit_after(exports, target_index, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -522,7 +564,8 @@ public machine compute_shared_component_identity(
     out_label: @mutable [u8],
     out_install_name: @mutable [u8]
 ) -> ComponentIdentityResult
-    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length {
+    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
+{
     compute_shared_component_identity_for_platform(enc, pool, exports, isa, |tp|::MACHO_PLATFORM_MACOS, order_scratch, out_label, out_install_name)
 }
 
@@ -536,9 +579,10 @@ public machine compute_shared_component_identity_for_platform(
     out_label: @mutable [u8],
     out_install_name: @mutable [u8]
 ) -> ComponentIdentityResult
-    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length {
+    ensures result.label_len <= out_label.length && result.install_name_len <= out_install_name.length
+{
     let profile: u8 = |misa|::macho_isa_target_profile_for_platform(isa, macho_platform);
-    match profile == |tp|::PROFILE_NONE || exports.length == 0u64 {
+    let outcome: ComponentIdentityResult = match profile == |tp|::PROFILE_NONE || exports.length == 0u64 {
         true -> ComponentIdentityResult {
                 status: SC_ERR_INVALID,
                 label_len: 0u64,
@@ -589,7 +633,8 @@ public machine compute_shared_component_identity_for_platform(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine all_export_spans_valid(
         pool: @[u8],
@@ -598,8 +643,9 @@ public machine compute_shared_component_identity_for_platform(
     ) -> bool8
         requires index <= exports.length
         reaches none
-        terminates by exports.length - index {
-        transition index < exports.length {
+        terminates by exports.length - index
+    {
+        let outcome: bool8 = match index < exports.length {
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = exports[index].name;
@@ -608,7 +654,8 @@ public machine compute_shared_component_identity_for_platform(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine exports_sorted_by_name(
@@ -618,15 +665,17 @@ public machine compute_shared_component_identity_for_platform(
     ) -> bool8
         requires index >= 1u64 && index <= exports.length
         reaches none
-        terminates by exports.length - index {
-        transition index < exports.length {
+        terminates by exports.length - index
+    {
+        let outcome: bool8 = match index < exports.length {
             false -> true,
             true ->
                 match span_lt(pool, exports[index].name, exports[index - 1u64].name) {
                     true -> false,
                     false -> exports_sorted_by_name(pool, exports, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine hash_direct(
@@ -636,8 +685,9 @@ public machine compute_shared_component_identity_for_platform(
         export_index: u64
     )
         requires export_index <= exports.length
-        terminates by exports.length - export_index {
-        transition export_index < exports.length {
+        terminates by exports.length - export_index
+    {
+        match export_index < exports.length {
             false -> {},
             true -> {
                 let entry: MachoComponentExportInput = exports[export_index];
@@ -650,7 +700,7 @@ public machine compute_shared_component_identity_for_platform(
                 };
                 hash_direct(enc, pool, exports, export_index + 1u64)
             }
-        }
+        };
     }
 
     machine init_order(
@@ -660,14 +710,15 @@ public machine compute_shared_component_identity_for_platform(
     )
         requires count <= order.length && index <= count
         reaches none
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 order[index] = index;
                 init_order(order, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine sort_order(
@@ -678,14 +729,15 @@ public machine compute_shared_component_identity_for_platform(
         _i: u64
     )
         requires count == exports.length && count <= order.length
-        reaches none {
+        reaches none
+    {
         match count > 1u64 && !is_sorted(pool, exports, @order[..], count, 1u64) {
             true -> {
                 build_heap(pool, exports, order, count, count / 2u64);
                 drain_heap(pool, exports, order, count)
             },
             false -> {}
-        }
+        };
 
         machine order_lt(
             pool: @[u8],
@@ -693,11 +745,13 @@ public machine compute_shared_component_identity_for_platform(
             a_idx: u64,
             b_idx: u64
         ) -> bool8
-            reaches none {
-            match a_idx < exports.length && b_idx < exports.length {
+            reaches none
+        {
+            let outcome: bool8 = match a_idx < exports.length && b_idx < exports.length {
                 true -> span_lt(pool, exports[a_idx].name, exports[b_idx].name) || (span_eq(pool, exports[a_idx].name, exports[b_idx].name) && a_idx < b_idx),
                 false -> a_idx < b_idx
-            }
+            };
+            outcome
         }
 
         machine is_sorted(
@@ -709,15 +763,17 @@ public machine compute_shared_component_identity_for_platform(
         ) -> bool8
             requires count == exports.length && count <= order.length && index >= 1u64 && index <= count
             reaches none
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match order_lt(pool, exports, order[index], order[index - 1u64]) {
                         true -> false,
                         false -> is_sorted(pool, exports, order, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine sift_down(
@@ -729,9 +785,10 @@ public machine compute_shared_component_identity_for_platform(
         )
             requires heap_count <= order.length && root_index < heap_count
             reaches none
-            terminates by heap_count - root_index {
+            terminates by heap_count - root_index
+        {
             let remaining_after_root: u64 = (heap_count - root_index) - 1u64;
-            transition root_index < remaining_after_root {
+            match root_index < remaining_after_root {
                 true -> {
                     let tail_count: u64 = remaining_after_root - root_index;
                     let left_child: u64 = heap_count - tail_count;
@@ -745,7 +802,7 @@ public machine compute_shared_component_identity_for_platform(
                         },
                         false -> left_child
                     };
-                    transition heap_count - best_child < heap_count - root_index && order_lt(pool, exports, order[root_index], order[best_child]) {
+                    match heap_count - best_child < heap_count - root_index && order_lt(pool, exports, order[root_index], order[best_child]) {
                         true -> {
                             let temporary: u64 = order[root_index];
                             order[root_index] = order[best_child];
@@ -756,7 +813,7 @@ public machine compute_shared_component_identity_for_platform(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine build_heap(
@@ -768,15 +825,16 @@ public machine compute_shared_component_identity_for_platform(
         )
             requires heap_count <= order.length && cursor <= heap_count
             reaches none
-            terminates by cursor {
-            transition cursor > 0u64 {
+            terminates by cursor
+        {
+            match cursor > 0u64 {
                 true -> {
                     let next_root: u64 = cursor - 1u64;
                     sift_down(pool, exports, order, heap_count, next_root);
                     build_heap(pool, exports, order, heap_count, next_root)
                 },
                 false -> {}
-            }
+            };
         }
 
         machine drain_heap(
@@ -787,8 +845,9 @@ public machine compute_shared_component_identity_for_platform(
         )
             requires remaining <= order.length
             reaches none
-            terminates by remaining {
-            transition remaining > 1u64 {
+            terminates by remaining
+        {
+            match remaining > 1u64 {
                 true -> {
                     let last: u64 = remaining - 1u64;
                     let top: u64 = order[0u64];
@@ -798,7 +857,7 @@ public machine compute_shared_component_identity_for_platform(
                     drain_heap(pool, exports, order, last)
                 },
                 false -> {}
-            }
+            };
         }
     }
 
@@ -811,8 +870,9 @@ public machine compute_shared_component_identity_for_platform(
         export_index: u64
     )
         requires export_count == exports.length && export_count <= order.length && export_index <= export_count
-        terminates by export_count - export_index {
-        transition export_index < export_count {
+        terminates by export_count - export_index
+    {
+        match export_index < export_count {
             false -> {},
             true -> {
                 let index: u64 = order[export_index];
@@ -831,7 +891,7 @@ public machine compute_shared_component_identity_for_platform(
                 };
                 hash_ordered(enc, pool, exports, order, export_count, export_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -871,7 +931,8 @@ public machine emit_macho_dylib_image(
         && export_bytes.length <= |cs|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     emit_macho_dylib_image_for_platform(
         sha_state,
         sig_scratch,
@@ -927,7 +988,8 @@ public machine emit_macho_dylib_image_for_platform(
         && export_bytes.length <= |cs|::CODE_LIMIT_U32
         && code_sig_identifier.length >= 1u64
         && code_sig_identifier.length <= |cs|::MAX_IDENT_LEN
-    ensures result.bytes_written <= out.length {
+    ensures result.bytes_written <= out.length
+{
     let dylibs_valid: bool8 = all_dylib_spans_valid(dylib_pool, dylibs, 0u64);
     let names_valid: bool8 = !slice_contains_zero(install_name, 0u64) && !slice_contains_zero(code_sig_identifier, 0u64);
     let dylib_cmds_sz: u64 = sum_dylib_cmd_sizes(dylibs, 0u64, 0u64);
@@ -956,7 +1018,8 @@ public machine emit_macho_dylib_image_for_platform(
     };
     let position: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    match !dylibs_valid || !names_valid || !position.ok || !|misa|::macho_platform_is_supported(isa, macho_platform) || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
+    let outcome: |memit|::MachoEmitResult = match !dylibs_valid || !names_valid || !position.ok || !|misa|::macho_platform_is_supported(isa, macho_platform)
+            || id_cmd_sz_raw > |mplan|::MAX_MACHO_IDENTITY_COMMAND_SIZE {
         true -> |memit|::MachoEmitResult {
                 status: |memit|::EMIT_ERR_INVALID_INPUT,
                 bytes_written: 0u64,
@@ -1090,7 +1153,8 @@ public machine emit_macho_dylib_image_for_platform(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine slice_contains_zero(
         bytes: @[u8],
@@ -1098,15 +1162,17 @@ public machine emit_macho_dylib_image_for_platform(
     ) -> bool8
         requires index <= bytes.length
         reaches none
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: bool8 = match index < bytes.length {
             false -> false,
             true ->
                 match bytes[index] == 0u8 {
                     true -> true,
                     false -> slice_contains_zero(bytes, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine all_dylib_spans_valid(
@@ -1116,8 +1182,9 @@ public machine emit_macho_dylib_image_for_platform(
     ) -> bool8
         requires index <= dylibs.length
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: bool8 = match index < dylibs.length {
             false -> true,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
@@ -1126,7 +1193,8 @@ public machine emit_macho_dylib_image_for_platform(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine sum_dylib_cmd_sizes(
@@ -1137,8 +1205,9 @@ public machine emit_macho_dylib_image_for_platform(
         requires dylibs.length <= 15u64 && index <= dylibs.length && accumulator <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         ensures result <= |mplan|::MAX_MACHO_DYLIB_COMMANDS_SIZE
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: u64 = match index < dylibs.length {
             false -> accumulator,
             true -> {
                 let byte_length: u64 = dylibs[index].len;
@@ -1153,7 +1222,8 @@ public machine emit_macho_dylib_image_for_platform(
                 };
                 sum_dylib_cmd_sizes(dylibs, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 
     machine write_dylibs(
@@ -1166,8 +1236,9 @@ public machine emit_macho_dylib_image_for_platform(
         requires position <= out.length && index <= dylibs.length
         ensures result <= out.length
         reaches none
-        terminates by dylibs.length - index {
-        transition index < dylibs.length {
+        terminates by dylibs.length - index
+    {
+        let outcome: u64 = match index < dylibs.length {
             false -> position,
             true -> {
                 let sp: |mimp|::TextSpan = dylibs[index];
@@ -1181,7 +1252,8 @@ public machine emit_macho_dylib_image_for_platform(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1211,7 +1283,7 @@ public machine validate_macho_export_trie_interval(
     extents: @mutable [|mexp|::TrieExtent],
     first_bytes: @mutable [bool8]
 ) -> ExportIntervalResult {
-    match bytes.length < 32u64 || read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 12u64) != |mlc|::MH_DYLIB {
+    let selected_outcome: ExportIntervalResult = match bytes.length < 32u64 || read_le_u32(bytes, 0u64) != 0xfeedfacfu32 || read_le_u32(bytes, 12u64) != |mlc|::MH_DYLIB {
         true -> ExportIntervalResult { status: SC_ERR_INVALID, terminal_count: 0u64 },
         false -> {
             let cmd_count: u64 = read_le_u32(bytes, 16u64) as u64;
@@ -1272,11 +1344,13 @@ public machine validate_macho_export_trie_interval(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine fail_scan(
     ) -> TrieIntervalScan
-        reaches none {
+        reaches none
+    {
         TrieIntervalScan {
             ok: false,
             has_trie: false,
@@ -1302,8 +1376,9 @@ public machine validate_macho_export_trie_interval(
     ) -> TrieIntervalScan
         requires index <= cmd_count && cursor <= cmds_end && cmds_end <= bytes.length
         reaches none
-        terminates by cmd_count - index {
-        transition index < cmd_count {
+        terminates by cmd_count - index
+    {
+        let outcome: TrieIntervalScan = match index < cmd_count {
             false ->
                 match cursor == cmds_end {
                     true -> st,
@@ -1462,7 +1537,8 @@ public machine validate_macho_export_trie_interval(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1476,8 +1552,9 @@ public machine validate_shared_library_exports(
     text_len: u64,
     data_len: u64
 ) -> u8
-    reaches none {
-    match exports.length == 0u64 {
+    reaches none
+{
+    transition exports.length == 0u64 {
         true -> SC_ERR_INVALID,
         false -> check_each(pool, exports, text_len, data_len, 0u64, true)
     }
@@ -1492,8 +1569,9 @@ public machine validate_shared_library_exports(
     ) -> u8
         requires index <= exports.length
         reaches none
-        terminates by exports.length - index {
-        transition index < exports.length {
+        terminates by exports.length - index
+    {
+        let outcome: u8 = match index < exports.length {
             false ->
                 match !names_strict && has_dup_name(pool, exports, 0u64) {
                     true -> SC_ERR_INVALID,
@@ -1524,7 +1602,8 @@ public machine validate_shared_library_exports(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_dup_name(
@@ -1534,15 +1613,17 @@ public machine validate_shared_library_exports(
     ) -> bool8
         requires export_index <= exports.length
         reaches none
-        terminates by exports.length - export_index {
-        transition export_index < exports.length {
+        terminates by exports.length - export_index
+    {
+        let outcome: bool8 = match export_index < exports.length {
             false -> false,
             true ->
                 match has_dup_name_after(pool, exports, exports[export_index].name, export_index + 1u64) {
                     true -> true,
                     false -> has_dup_name(pool, exports, export_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine has_dup_name_after(
@@ -1553,15 +1634,17 @@ public machine validate_shared_library_exports(
     ) -> bool8
         requires scan_index <= exports.length
         reaches none
-        terminates by exports.length - scan_index {
-        transition scan_index < exports.length {
+        terminates by exports.length - scan_index
+    {
+        let outcome: bool8 = match scan_index < exports.length {
             false -> false,
             true ->
                 match span_eq(pool, target_name, exports[scan_index].name) {
                     true -> true,
                     false -> has_dup_name_after(pool, exports, target_name, scan_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1579,15 +1662,17 @@ public machine build_shared_library_export_entries(
     out_entries: @mutable [|mexp|::ExportEntry]
 ) -> SharedLibraryExportBuildResult
     ensures result.entry_count <= out_entries.length
-    reaches none {
-    match validate_shared_library_exports(pool, exports, text_len, data_len) != SC_OK {
+    reaches none
+{
+    let outcome: SharedLibraryExportBuildResult = match validate_shared_library_exports(pool, exports, text_len, data_len) != SC_OK {
         true -> SharedLibraryExportBuildResult { status: SC_ERR_INVALID, entry_count: 0u64 },
         false ->
             match exports.length > out_entries.length {
                 true -> SharedLibraryExportBuildResult { status: SC_ERR_BUFFER_TOO_SMALL, entry_count: 0u64 },
                 false -> fill(exports, text_offset, data_offset, out_entries, 0u64)
             }
-    }
+    };
+    outcome
 
     machine fill(
         exports: @[MachoSharedLibraryExportInput],
@@ -1599,8 +1684,9 @@ public machine build_shared_library_export_entries(
         requires exports.length <= out_entries.length && index <= exports.length
         ensures result.entry_count <= out_entries.length
         reaches none
-        terminates by exports.length - index {
-        transition index < exports.length {
+        terminates by exports.length - index
+    {
+        let outcome: SharedLibraryExportBuildResult = match index < exports.length {
             false -> SharedLibraryExportBuildResult { status: SC_OK, entry_count: exports.length },
             true -> {
                 let entry: MachoSharedLibraryExportInput = exports[index];
@@ -1620,6 +1706,7 @@ public machine build_shared_library_export_entries(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

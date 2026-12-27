@@ -7,7 +7,7 @@ public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
         true -> xs.length - start,
         false -> 1u64
     };
-    match pos < count {
+    let outcome: u8 = match pos < count {
         true -> {
             let next: u64 = start + pos;
             match next < xs.length {
@@ -16,7 +16,8 @@ public machine read_guarded(xs: @[u8], start: u64, end: u64, pos: u64) -> u8
             }
         },
         false -> 1u8
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
     let buf: [u8; 4] = [10u8, 42u8, 20u8, 30u8];

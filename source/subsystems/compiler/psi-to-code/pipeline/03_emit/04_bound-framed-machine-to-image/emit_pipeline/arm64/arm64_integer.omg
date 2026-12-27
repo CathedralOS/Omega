@@ -8,7 +8,7 @@ use {bound_framed_machine}/bound_framed_machine_program.omg as bound_ir;
 machine aarch64_power_of_two_shift(
     value: u64
 ) -> u8 {
-    match value >= 2u64 && (value & (value -% 1u64)) == 0u64 {
+    let outcome: u8 = match value >= 2u64 && (value & (value -% 1u64)) == 0u64 {
         false -> 0u8,
         true -> {
             let shift_32: u8 = match (value & 4294967295u64) == 0u64 {
@@ -42,7 +42,8 @@ machine aarch64_power_of_two_shift(
             };
             shift_32 +% shift_16 +% shift_8 +% shift_4 +% shift_2 +% shift_1
         }
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_mov_imm64(
@@ -51,9 +52,10 @@ machine encode_aarch64_mov_imm64(
     text_len: u64,
     text: @mutable [u8]
 ) -> u64
-    requires destination <= 30u8 {
+    requires destination <= 30u8
+{
     let rd: u32 = destination as u32;
-    match imm <= 65535u64 {
+    let outcome: u64 = match imm <= 65535u64 {
         true -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOVZ_X | ((imm as u32) <<% 5u32) | rd, text_len, text),
         false -> {
             let capacity: u64 = text.length;
@@ -171,7 +173,8 @@ machine encode_aarch64_mov_imm64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_test_rr_word(
@@ -181,10 +184,11 @@ machine encode_aarch64_test_rr_word(
     test_sh: u8
 ) -> u32
     requires lhs <= 30u8
-    requires rhs <= 30u8 {
+    requires rhs <= 30u8
+{
     let sh_kind: u32 = ((test_sh >> 6u8) & 3u8) as u32;
     let sh_imm: u32 = (test_sh & 63u8) as u32;
-    match test_aux {
+    let outcome: u32 = match test_aux {
         |machine_forms|::TEST_RR_PLAIN ->
             match test_sh == 0u8 {
                 true -> |opcodes|::ARM64_OPC_ANDS_X | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32) | 31u32,
@@ -195,7 +199,8 @@ machine encode_aarch64_test_rr_word(
         |machine_forms|::TEST_RR_BICS ->
             |opcodes|::ARM64_OPC_ANDS_X | 2097152u32 | (sh_kind << 22u32) | ((rhs as u32) << 16u32) | (sh_imm << 10u32) | ((lhs as u32) << 5u32) | 31u32,
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_test_rr(
@@ -207,7 +212,7 @@ machine encode_aarch64_test_rr(
 ) -> |text|::EncodeCursor {
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
-    transition lhs > 30u8 || rhs > 30u8 {
+    let outcome: |text|::EncodeCursor = match lhs > 30u8 || rhs > 30u8 {
         true -> |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                 site: site,
@@ -245,7 +250,8 @@ machine encode_aarch64_test_rr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_cmp_rr_word(
@@ -255,8 +261,9 @@ machine encode_aarch64_cmp_rr_word(
     cmp_sh: u8
 ) -> u32
     requires lhs <= 30u8
-    requires rhs <= 30u8 {
-    match cmp_aux {
+    requires rhs <= 30u8
+{
+    let outcome: u32 = match cmp_aux {
         |machine_forms|::CMP_RR_PLAIN ->
             match cmp_sh == 0u8 {
                 true -> |opcodes|::ARM64_OPC_CMP_X_REG | ((rhs as u32) << 16u32) | ((lhs as u32) << 5u32),
@@ -282,7 +289,8 @@ machine encode_aarch64_cmp_rr_word(
             }
         },
         _ -> 0u32
-    }
+    };
+    outcome
 }
 
 // Both explicit extensions and inputs recovered from a wider ABI carrier
@@ -295,10 +303,11 @@ machine append_aarch64_integer_input(
     signed: bool8,
     position: u64
 ) -> u64
-    requires source_value <= 30 && destination_value <= 30 {
+    requires source_value <= 30 && destination_value <= 30
+{
     let source: u32 = source_value as u32;
     let destination: u32 = destination_value as u32;
-    transition {
+    let outcome: u64 = match {
         position > |text|::REL32_SPAN || bits == 0 || bits > 64 -> |text|::INVALID_OFFSET,
         bits == 64 -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_ORR_X | (source << 16) | (31u32 << 5) | destination, position, text_store),
         bits == 32 && !signed -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_MOV_W | (source << 16) | destination, position, text_store),
@@ -310,5 +319,6 @@ machine append_aarch64_integer_input(
             let word: u32 = opcode | (((bits - 1) as u32) << 10) | (source << 5) | destination;
             |text|::append_u32_le_text(word, position, text_store)
         }
-    }
+    };
+    outcome
 }

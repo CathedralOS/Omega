@@ -35,9 +35,9 @@ machine encode_aarch64_instruction(
     let destination: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
-    match {
+    let outcome: |text|::EncodeCursor = match {
         operation == |machine_forms|::OP_MOV_IMM64 -> {
-            transition destination > 30u8 {
+            match destination > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -66,7 +66,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_ZERO -> {
-            transition lhs > 30u8 {
+            match lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -96,7 +96,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RI -> {
-            transition lhs > 30u8 {
+            match lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -158,7 +158,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RI || operation == |machine_forms|::OP_SUB_RI || operation == |machine_forms|::OP_AND_RI || operation == |machine_forms|::OP_AND_MASK || operation == |machine_forms|::OP_OR_RI || operation == |machine_forms|::OP_XOR_RI -> {
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -318,7 +318,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_ADD_RR || operation == |machine_forms|::OP_SUB_RR || operation == |machine_forms|::OP_MUL_RR || operation == |machine_forms|::OP_MNEG || operation == |machine_forms|::OP_AND_RR || operation == |machine_forms|::OP_OR_RR || operation == |machine_forms|::OP_XOR_RR -> {
-            transition destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -386,7 +386,7 @@ machine encode_aarch64_instruction(
         },
         operation == |machine_forms|::OP_COPY_I64 && destination == lhs && destination <= 30u8 -> cursor,
         operation == |machine_forms|::OP_COPY_I64 -> {
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -438,7 +438,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_MUL_RI -> {
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -508,7 +508,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_NEG -> {
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -540,7 +540,7 @@ machine encode_aarch64_instruction(
         },
         |machine_forms|::is_extension(operation) -> {
             let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(operation, inst.word_extension);
-            transition {
+            match {
                 destination > 30 || lhs > 30 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -590,7 +590,7 @@ machine encode_aarch64_instruction(
                 true -> 32u8,
                 false -> 64u8
             };
-            transition destination > 30u8 || lhs > 30u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
+            match destination > 30u8 || lhs > 30u8 || invalid_ror_aux || inst.shift_amount >= max_shift {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -640,7 +640,7 @@ machine encode_aarch64_instruction(
         operation == |machine_forms|::OP_UBFX || operation == |machine_forms|::OP_SBFX -> {
             let lsb: u8 = inst.shift_amount;
             let width: u64 = inst.immediate_value;
-            transition destination > 30u8 || lhs > 30u8 || lsb < 1u8 || lsb > 63u8 || width < 1u64 || width >(64u64 -% (lsb as u64)) {
+            match destination > 30u8 || lhs > 30u8 || lsb < 1u8 || lsb > 63u8 || width < 1u64 || width >(64u64 -% (lsb as u64)) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -677,7 +677,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SCAN_BYTE_SEQUENCE -> {
-            transition {
+            match {
                 destination > 30u8 || lhs > 30u8 || rhs > 30u8 || lhs == 14u8 || lhs == 15u8 || lhs == 16u8 || rhs == 14u8 || rhs == 15u8 || rhs == 16u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -738,7 +738,7 @@ machine encode_aarch64_instruction(
             let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES
                 || aux == |machine_forms|::BIT_OP_COUNT_ONES;
             let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
-            transition {
+            match {
                 destination > 30u8 || lhs > 30u8 ->
                     |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -877,7 +877,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CSEL -> {
-            transition destination > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |machine_forms|::CSEL_ALL_ONES {
+            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 || inst.auxiliary_kind < 2u8 || inst.auxiliary_kind > 11u8 || inst.shift_amount > |machine_forms|::CSEL_ALL_ONES {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -921,7 +921,7 @@ machine encode_aarch64_instruction(
         },
         operation == |machine_forms|::OP_TEST_RR -> |arm64_integer|::encode_aarch64_test_rr(text_store, inst, site, cursor, workspace),
         operation == |machine_forms|::OP_TEST_RI -> {
-            transition lhs > 30u8 {
+            match lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -968,7 +968,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_CMP_RR -> {
-            transition lhs > 30u8 || rhs > 30u8 {
+            match lhs > 30u8 || rhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1009,7 +1009,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHR_S_RI -> {
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1045,7 +1045,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHL_RR || operation == |machine_forms|::OP_SHR_U_RR || operation == |machine_forms|::OP_SHR_S_RR -> {
-            transition destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1080,7 +1080,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_SHIFTED_ALU_RR -> {
-            transition destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1106,7 +1106,7 @@ machine encode_aarch64_instruction(
                         _ -> 0u32
                     };
                     let shift_kind: u32 = ((inst.shift_amount >> 6u8) & 3u8) as u32;
-                    transition alu_base == 0u32 || ext_invalid || (!is_ext_add_sub && shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
+                    match alu_base == 0u32 || ext_invalid || (!is_ext_add_sub && shift_kind > 2u32 && inst.auxiliary_kind < 3u8) {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -1146,7 +1146,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_MAT_BOOL -> {
-            transition destination > 30u8 {
+            match destination > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1189,7 +1189,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_DIV_RR || operation == |machine_forms|::OP_REM_RR -> {
-            transition destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 || rhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1263,7 +1263,7 @@ machine encode_aarch64_instruction(
                 inst.call_target_id,
                 inst.outgoing_bytes as u64
             ));
-            transition !recorded {
+            match !recorded {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1311,7 +1311,7 @@ machine encode_aarch64_instruction(
                 true -> destination,
                 false -> rhs
             };
-            transition val_reg > 30u8 || lhs > 30u8 {
+            match val_reg > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1345,7 +1345,7 @@ machine encode_aarch64_instruction(
         operation == |machine_forms|::OP_MUL_ADD_SHIFTED -> {
             let add_shift: u8 = inst.auxiliary_kind;
             let final_shift: u8 = inst.shift_amount;
-            transition destination > 30u8 || lhs > 30u8 {
+            match destination > 30u8 || lhs > 30u8 {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
                         site: site,
@@ -1356,7 +1356,7 @@ machine encode_aarch64_instruction(
                     // Stage 02 (`strength_reduce::decompose_mul_constant`) emits
                     // `c = (1 + 2^a) * 2^b` with `a = auxiliary_kind` (`1..=63`)
                     // and `b = shift_amount` (`0..=63`).
-                    transition add_shift < 1u8 || add_shift > 63u8 || final_shift > 63u8 {
+                    match add_shift < 1u8 || add_shift > 63u8 || final_shift > 63u8 {
                         true ->
                             |text|::EncodeCursor {
                                 status: |pipeline|::EMIT_REFUSAL_UNSUPPORTED_OP,
@@ -1400,7 +1400,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_COPY_BYTES -> {
-            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+            match cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1415,7 +1415,7 @@ machine encode_aarch64_instruction(
                         destination,
                         @mutable text_store[cursor.text_len..]
                     );
-                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                    match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                         true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                         false ->
                             |text|::EncodeCursor {
@@ -1429,7 +1429,7 @@ machine encode_aarch64_instruction(
             }
         },
         operation == |machine_forms|::OP_ZERO_BYTES -> {
-            transition cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
+            match cursor.text_len > text_store.length || cursor.text_len > |text|::REL32_SPAN {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
                         site: site,
@@ -1442,7 +1442,7 @@ machine encode_aarch64_instruction(
                         inst.immediate_value,
                         @mutable text_store[cursor.text_len..]
                     );
-                    transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+                    match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                         true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                         false ->
                             |text|::EncodeCursor {
@@ -1462,7 +1462,8 @@ machine encode_aarch64_instruction(
                 text_len: 0u64,
                 encoded_count: cursor.encoded_count
             }
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_scalar_float(
@@ -1476,7 +1477,7 @@ machine encode_aarch64_scalar_float(
 ) -> |text|::EncodeCursor {
     let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
     let regs_valid: bool8 = destination <= 30u8 && lhs <= 30u8 && ((binary && rhs <= 30u8) || (!binary && rhs == |bound_ir|::PHYS_REG_NONE));
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         sub_op >= |machine_forms|::FLOAT_OP_COUNT ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1545,7 +1546,7 @@ machine encode_aarch64_scalar_float(
                 destination,
                 @mutable text_store[cursor.text_len..]
             );
-            transition encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
+            match encoded.ok && encoded.next_len <= |text|::REL32_SPAN - cursor.text_len {
                 true -> |text|::finish_instruction(cursor.text_len + encoded.next_len, cursor, site),
                 false ->
                     |text|::EncodeCursor {
@@ -1556,7 +1557,8 @@ machine encode_aarch64_scalar_float(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_external_call(
@@ -1569,12 +1571,12 @@ machine emit_external_call(
 ) -> u64 {
     let index: u64 = inst.call_target_id;
     let slot: u64 = workspace.slot_call_count;
-    transition {
+    let outcome: u64 = match {
         index >= imports.count || index >= imports.entries.length || inst.result_storage_bytes != 0 || inst.high_result.present || inst.outgoing_bytes != 0 || (inst.call_arg_count as u64) > 8 || (offset & 3) != 0 ->
             |text|::INVALID_OFFSET,
         _ -> {
             let entry: |publication|::ExternalImportEntry = imports.entries[index];
-            transition {
+            match {
                 entry.is_process_exit && (inst.call_arg_count as u64) != 1 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall && (inst.call_arg_count as u64) > 6 -> |text|::INVALID_OFFSET,
                 entry.is_linux_syscall -> {
@@ -1592,7 +1594,7 @@ machine emit_external_call(
                 _ -> {
                     let sequence: [u8; 12] = |thk|::arm64_slot_call();
                     let end: u64 = |text|::append_text_slice(@sequence[..], 12, offset, text_store);
-                    transition end <= |text|::REL32_SPAN && offset <= 4294967295u64 && index <= 4294967295u64 {
+                    match end <= |text|::REL32_SPAN && offset <= 4294967295u64 && index <= 4294967295u64 {
                         false -> |text|::INVALID_OFFSET,
                         true -> {
                             slot_calls[slot] = |thk|::SlotCallSite { text_offset: offset as u32, import_index: index as u32 };
@@ -1603,7 +1605,8 @@ machine emit_external_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Alias-proof AArch64 `OP_BYTE_SEQUENCE_EQUAL` emitter reusing
@@ -1617,7 +1620,7 @@ machine append_a64_stage_input(
     sp_offset_qwords: u32,
     start: u64
 ) -> u64 {
-    transition register > 30u8 || sp_offset_qwords > 3u32 || start > |text|::REL32_SPAN {
+    let outcome: u64 = match register > 30u8 || sp_offset_qwords > 3u32 || start > |text|::REL32_SPAN {
         true -> |text|::INVALID_OFFSET,
         false ->
             match register >= 10u8 && register <= 13u8 {
@@ -1636,7 +1639,8 @@ machine append_a64_stage_input(
                     |text|::append_u32_le_text(str_word, start, text_store)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine encode_aarch64_byte_sequence_equal(
@@ -1661,7 +1665,7 @@ machine encode_aarch64_byte_sequence_equal(
         true -> 17u8,
         false -> right_count_arg.preg
     };
-    transition {
+    let outcome: |text|::EncodeCursor = match {
         lhs > 30u8 || rhs > 30u8 || destination > 30u8 || lc_reg > 30u8 || rc_reg > 30u8 ->
             |text|::EncodeCursor {
                 status: |pipeline|::EMIT_REFUSAL_INVALID_PREG,
@@ -1762,5 +1766,6 @@ machine encode_aarch64_byte_sequence_equal(
                 false -> |text|::finish_instruction(end, cursor, site)
             }
         }
-    }
+    };
+    outcome
 }

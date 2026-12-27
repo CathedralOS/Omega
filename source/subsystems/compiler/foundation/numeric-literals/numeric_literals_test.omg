@@ -21,7 +21,8 @@ public trait NumericLiteralsTests {
 public data NumLitTestFn = machine(bufs: @mutable NumLitTestBufs) crashes? Trap;
 
 public machine with_numlit_bufs<const Test: NumLitTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: NumLitTestBufs;
     Test(@mutable bufs);
 }
@@ -29,7 +30,8 @@ public machine with_numlit_bufs<const Test: NumLitTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -39,7 +41,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -48,7 +51,7 @@ machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         true -> loop_eq(left_slice, bytes, 0u64),
         _ -> false
     }
@@ -59,14 +62,26 @@ machine bytes_eq(
         byte_index: u64
     ) -> bool8
         requires byte_index <= left_slice.length && left_slice.length == bytes.length
-        terminates by left_slice.length - byte_index {
+        terminates by left_slice.length - byte_index
+    {
         transition byte_index < left_slice.length {
-            true ->
-                match left_slice[byte_index] == bytes[byte_index] {
-                    true -> loop_eq(left_slice, bytes, byte_index + 1u64),
-                    _ -> false
-                },
+            true -> loop_eq_advance(left_slice, bytes, byte_index),
             _ -> true
+        }
+
+        machine loop_eq_advance(
+            left_slice: @[u8],
+            bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires byte_index <= left_slice.length && left_slice.length == bytes.length
+            terminates by left_slice.length - byte_index
+            requires byte_index < left_slice.length
+        {
+            transition left_slice[byte_index] == bytes[byte_index] {
+                true -> loop_eq(left_slice, bytes, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -75,7 +90,8 @@ public machine test_integer_literals_and_landed_types(
     bufs: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // LandedIntegerType parsing and membership.
     let n_addr: [u8; 7] = "address";
     let n_u: [u8; 1] = "u";
@@ -191,7 +207,8 @@ public machine test_float_literals_and_evaluated_constants(
     bufs: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Float parsing with suffix & underscore stripping.
     let f1: [u8; 12] = "+1_2.5e-1f32";
     let second_value: |nl|::FloatParseResult = |nl|::float_lit_parse_normalize(@f1[..], @mutable bufs.float_buf[..]);
@@ -246,7 +263,8 @@ public machine test_numeric_literals_atomicity_and_integer128_digits(
     bufs: @mutable NumLitTestBufs
 )
     satisfies NumericLiteralsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. integer128 rejects empty or underscore-only digit slices even for landed zero.
     let u128_name: [u8; 4] = "u128";
     let lt_u128: |nl|::LandedIntegerType = |nl|::landed_from_name(@u128_name[..]);

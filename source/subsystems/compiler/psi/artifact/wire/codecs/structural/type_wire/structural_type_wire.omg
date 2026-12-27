@@ -130,7 +130,7 @@ machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> DecodeU32 {
-    match buffer.length < 4u64 {
+    let outcome: DecodeU32 = match buffer.length < 4u64 {
         true -> DecodeU32 { code: ERR_UNEXPECTED_END, value: 0u32, offset: offset },
         false ->
             match offset > buffer.length - 4u64 {
@@ -143,7 +143,8 @@ machine read_u32_le(
                     DecodeU32 { code: OK, value: b0 | b1 | b2 | b3, offset: offset + 4u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_u64_le(
@@ -151,7 +152,7 @@ machine read_u64_le(
     offset: u64
 ) -> DecodeU64 {
     let first_value: DecodeU32 = read_u32_le(buffer, offset);
-    match first_value.code == OK {
+    let outcome: DecodeU64 = match first_value.code == OK {
         false -> DecodeU64 { code: first_value.code, value: 0u64, offset: offset },
         true -> {
             let second_value: DecodeU32 = read_u32_le(buffer, first_value.offset);
@@ -164,7 +165,8 @@ machine read_u64_le(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Tag & pre-encode validation ---
@@ -185,7 +187,7 @@ public machine is_ordinary_record_storage_tag(
 public machine validate_multiplicity_tag(
     tag: u8
 ) -> u32 {
-    match tag >= 1u8 && tag <= 3u8 {
+    transition tag >= 1u8 && tag <= 3u8 {
         true -> OK,
         false -> ERR_INVALID_MULTIPLICITY_TAG
     }
@@ -194,7 +196,7 @@ public machine validate_multiplicity_tag(
 public machine validate_array_extent_tag(
     tag: u8
 ) -> u32 {
-    match tag == EXTENT_LITERAL || tag == EXTENT_APPLICATION {
+    transition tag == EXTENT_LITERAL || tag == EXTENT_APPLICATION {
         true -> OK,
         false -> ERR_INVALID_EXTENT_TAG
     }
@@ -212,7 +214,7 @@ public machine validate_encodable_shape(
     let known_shape: bool8 = is_record_storage_tag(shape_tag) || shape_tag == TAG_FIXED_ARRAY || shape_tag == TAG_SUM || shape_tag == TAG_BYTE_SEQUENCE
         || shape_tag == TAG_MIXED || shape_tag == TAG_PRIMITIVE_SCALAR || shape_tag == TAG_REFERENCE || shape_tag == TAG_ELEMENT_VIEW || shape_tag == TAG_PRIMITIVE_RESTRICTED
         || shape_tag == TAG_ATOMIC_CELL || shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE || shape_tag == TAG_TARGET_SUM;
-    transition {
+    let outcome: u32 = match {
         shape_tag == TAG_TYPE_PARAMETER -> ERR_TYPE_PARAMETER_UNSERIALIZABLE,
         !known_shape -> ERR_INVALID_SHAPE_TAG,
         shape_tag == TAG_OPAQUE || shape_tag == TAG_BORROWING_OPAQUE ->
@@ -230,11 +232,11 @@ public machine validate_encodable_shape(
                     }
             },
         shape_tag == TAG_FIXED_ARRAY -> {
-            transition {
+            match {
                 array_extent_kind == EXTENT_PARAMETER -> ERR_ARRAY_EXTENT_RIGID_PARAM,
                 validate_array_extent_tag(array_extent_kind) != OK -> ERR_INVALID_EXTENT_TAG,
                 _ -> {
-                    transition has_requires {
+                    match has_requires {
                         true -> ERR_REQUIRES_NON_RECORD_SUM,
                         false -> OK
                     }
@@ -253,7 +255,8 @@ public machine validate_encodable_shape(
                 false -> OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep the first refusal and publish the header only after its shape tag
@@ -276,7 +279,7 @@ public machine decode_declaration_header(
     let descriptor: bool8 = flag(buffer, @mutable cursor);
     let erased: bool8 = flag(buffer, @mutable cursor);
     let multiplicity: u8 = byte(buffer, @mutable cursor);
-    transition {
+    let outcome: u32 = match {
         cursor.code != OK -> cursor.code,
         validate_multiplicity_tag(multiplicity) != OK -> ERR_INVALID_MULTIPLICITY_TAG,
         _ -> {
@@ -333,21 +336,22 @@ public machine decode_declaration_header(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_consumer_ids(
         bytes: @[u8],
         range_value: @mutable WireCursor,
         consumer_count: u64
     ) {
-        transition {
+        match {
             range_value.code != OK -> {},
             consumer_count == 0u64 -> {},
             range_value.offset > bytes.length || consumer_count > bytes.length - range_value.offset -> {
                 range_value.code = ERR_UNEXPECTED_END;
             },
             _ -> read_consumer_ids(bytes, range_value, consumer_count)
-        }
+        };
     }
 
     machine read_consumer_ids(
@@ -355,14 +359,15 @@ public machine decode_declaration_header(
         range_value: @mutable WireCursor,
         remaining_consumers: u64
     )
-        terminates by remaining_consumers {
-        transition {
+        terminates by remaining_consumers
+    {
+        match {
             range_value.code != OK || remaining_consumers == 0u64 -> {},
             _ -> {
                 _ = id(bytes, range_value);
                 read_consumer_ids(bytes, range_value, remaining_consumers - 1u64)
             }
-        }
+        };
     }
 
     machine byte(
@@ -370,7 +375,7 @@ public machine decode_declaration_header(
         range_value: @mutable WireCursor
     ) -> u8 {
         let start: u64 = range_value.offset;
-        transition {
+        let outcome: u8 = match {
             range_value.code != OK -> 0u8,
             start >= bytes.length -> {
                 range_value.code = ERR_UNEXPECTED_END;
@@ -380,7 +385,8 @@ public machine decode_declaration_header(
                 range_value.offset = start + 1;
                 bytes[start]
             }
-        }
+        };
+        outcome
     }
 
     machine flag(
@@ -388,20 +394,21 @@ public machine decode_declaration_header(
         range_value: @mutable WireCursor
     ) -> bool8 {
         let value: u8 = byte(bytes, range_value);
-        match value > 1 {
+        let outcome: bool8 = match value > 1 {
             true -> {
                 range_value.code = ERR_INVALID_BOOLEAN;
                 false
             },
             false -> value == 1
-        }
+        };
+        outcome
     }
 
     machine index(
         bytes: @[u8],
         range_value: @mutable WireCursor
     ) -> u32 {
-        match range_value.code == OK {
+        let outcome: u32 = match range_value.code == OK {
             false -> 0u32,
             true -> {
                 let value: DecodeU32 = read_u32_le(bytes, range_value.offset);
@@ -409,14 +416,15 @@ public machine decode_declaration_header(
                 range_value.offset = value.offset;
                 value.value
             }
-        }
+        };
+        outcome
     }
 
     machine id(
         bytes: @[u8],
         range_value: @mutable WireCursor
     ) -> u64 {
-        match range_value.code == OK {
+        let outcome: u64 = match range_value.code == OK {
             false -> 0u64,
             true -> {
                 let value: DecodeU64 = read_u64_le(bytes, range_value.offset);
@@ -427,7 +435,8 @@ public machine decode_declaration_header(
                 range_value.offset = value.offset;
                 value.value
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -435,7 +444,7 @@ public machine decode_shape_header(
     buffer: @[u8],
     offset: u64
 ) -> ShapeHeaderDecoded {
-    match offset >= buffer.length {
+    let outcome: ShapeHeaderDecoded = match offset >= buffer.length {
         true -> ShapeHeaderDecoded {
                 code: ERR_UNEXPECTED_END,
                 shape_tag: 0u8,
@@ -495,14 +504,15 @@ public machine decode_shape_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_requires_tail(
     declares_requires: bool8,
     clause_count: u64
 ) -> u32 {
-    match declares_requires && clause_count == 0u64 {
+    transition declares_requires && clause_count == 0u64 {
         true -> ERR_EMPTY_REQUIRES_CLAUSES,
         false -> OK
     }
@@ -511,7 +521,7 @@ public machine validate_requires_tail(
 public machine validate_borrowing_opaque_lifetimes(
     lifetime_count: u32
 ) -> u32 {
-    match lifetime_count == 0u32 {
+    transition lifetime_count == 0u32 {
         true -> ERR_BORROWING_OPAQUE_ZERO_LIFETIMES,
         false -> OK
     }
@@ -528,14 +538,14 @@ public machine encode_authored_field_storage(
     stored_scalar: |places|::ScalarTypeWire,
     frags: @[BitFragmentRec]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         tag != FIELD_STORAGE_FRAGMENTED && tag > FIELD_STORAGE_DIRECT -> |codec|::CODEC_ERR_INVALID_TAG,
         tag == FIELD_STORAGE_FRAGMENTED && frags.length == 0 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         |wire|::write_u8(writer, buffer, tag) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_NONE -> |codec|::CODEC_OK,
         tag == FIELD_STORAGE_FRAGMENTED -> {
             let status: u8 = |wire|::write_len(writer, buffer, frags.length);
-            transition status == |codec|::CODEC_OK {
+            match status == |codec|::CODEC_OK {
                 true -> encode_fragments(writer, buffer, frags, 0),
                 false -> status
             }
@@ -543,12 +553,13 @@ public machine encode_authored_field_storage(
         |wire|::write_u64(writer, buffer, byte_offset) != |codec|::CODEC_OK -> |codec|::CODEC_ERR_UNEXPECTED_END,
         tag == FIELD_STORAGE_REPEATED -> |wire|::write_u64(writer, buffer, element_stride),
         _ -> {
-            transition tag == FIELD_STORAGE_SCALAR_STORED {
+            match tag == FIELD_STORAGE_SCALAR_STORED {
                 true -> |places|::encode_scalar_type_wire(writer, buffer, stored_scalar),
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_fragments(
@@ -558,12 +569,13 @@ machine encode_fragments(
     index: u64
 ) -> u8
     requires index <= frags.length
-    terminates by frags.length - index {
-    transition index < frags.length {
+    terminates by frags.length - index
+{
+    let outcome: u8 = match index < frags.length {
         false -> |codec|::CODEC_OK,
         true -> {
             let field_value: BitFragmentRec = frags[index];
-            transition |wire|::write_u64(writer, buffer, field_value.container_byte_offset) == |codec|::CODEC_OK && |wire|::write_u64(
+            match |wire|::write_u64(writer, buffer, field_value.container_byte_offset) == |codec|::CODEC_OK && |wire|::write_u64(
                     writer,
                     buffer,
                     field_value.container_width_bits
@@ -576,7 +588,8 @@ machine encode_fragments(
                 false -> |codec|::CODEC_ERR_UNEXPECTED_END
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read just one storage entry. Publish neither a partial descriptor nor a
@@ -588,7 +601,7 @@ public machine decode_authored_field_storage(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     mutable result: FieldStorageDecoded;
     let status: u8 = read_storage(@mutable reader, buffer, @mutable result);
-    match status == |codec|::CODEC_OK {
+    let outcome: FieldStorageDecoded = match status == |codec|::CODEC_OK {
         true -> {
             result.status = |codec|::CODEC_OK;
             result.offset = reader.offset;
@@ -600,7 +613,8 @@ public machine decode_authored_field_storage(
             failed.offset = offset;
             failed
         }
-    }
+    };
+    outcome
 }
 
 machine read_storage(
@@ -627,7 +641,7 @@ machine read_offset_storage(
 ) -> u8 {
     let at: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
     out.byte_offset = at.value;
-    transition {
+    let outcome: u8 = match {
         at.status != |codec|::CODEC_OK -> at.status,
         tag == FIELD_STORAGE_SCALAR_STORED -> {
             let scalar: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(reader, buffer);
@@ -635,7 +649,7 @@ machine read_offset_storage(
             scalar.status
         },
         _ -> {
-            transition tag == FIELD_STORAGE_REPEATED {
+            match tag == FIELD_STORAGE_REPEATED {
                 true -> {
                     let stride: |wire|::ReadU64Result = |wire|::read_u64(reader, buffer);
                     out.element_stride = stride.value;
@@ -644,7 +658,8 @@ machine read_offset_storage(
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_fragments(
@@ -653,13 +668,14 @@ machine read_fragments(
     out: @mutable FieldStorageDecoded
 ) -> u8 {
     let count: |wire|::ReadU32Result = |wire|::read_u32(reader, buffer);
-    transition count.status == |codec|::CODEC_OK && count.value != 0 {
+    let outcome: u8 = match count.status == |codec|::CODEC_OK && count.value != 0 {
         false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         true -> {
             out.fragment_count = count.value as u64;
             take_recipe(reader, buffer, (count.value as u64) * 40)
         }
-    }
+    };
+    outcome
 
     machine take_recipe(
         reader: @mutable |wire|::WireReader,
@@ -667,13 +683,14 @@ machine read_fragments(
         size: u64
     ) -> u8 {
         let start: u64 = reader.offset;
-        transition start <= buffer.length && size <= buffer.length - start {
+        let outcome: u8 = match start <= buffer.length && size <= buffer.length - start {
             false -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
             true -> {
                 reader.offset = start + size;
                 |codec|::CODEC_OK
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -696,7 +713,7 @@ public machine read_authorized_consumer(
         base_offset: u64,
         byte_offset: u64
     ) -> DecodeU64 {
-        transition base_offset <= buffer.length && byte_offset <= buffer.length - base_offset {
+        let outcome: DecodeU64 = match base_offset <= buffer.length && byte_offset <= buffer.length - base_offset {
             false -> DecodeU64 { code: ERR_UNEXPECTED_END, value: 0u64, offset: base_offset },
             true -> {
                 let entry_offset: u64 = base_offset + byte_offset;
@@ -706,7 +723,8 @@ public machine read_authorized_consumer(
                     false -> decoded
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -719,7 +737,7 @@ public machine encode_declaration_header_with_consumers(
     header: @DeclarationHeader,
     authorized_consumers: @[u64]
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         header.type_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         validate_multiplicity_tag(header.multiplicity) != OK -> |codec|::CODEC_ERR_INVALID_TAG,
         header.owns_linear_claim && header.multiplicity != 3u8 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
@@ -798,7 +816,8 @@ public machine encode_declaration_header_with_consumers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes the canonical structural type declaration header with no authorized
@@ -825,7 +844,7 @@ public machine encode_case_header(
     identity: u32,
     field_count: u64
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         case_id == 0u64 -> |codec|::CODEC_ERR_ZERO_IDENTITY,
         _ -> {
             let s0: u8 = |wire|::write_u32(writer, bytes, declaration_identity);
@@ -842,7 +861,8 @@ public machine encode_case_header(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `TAG_FIXED_ARRAY` (`2`) + element type ID + literal extent (`0` + u64).
@@ -861,7 +881,7 @@ public machine encode_fixed_array_literal_shape(
         true -> |wire|::write_u8(writer, bytes, EXTENT_LITERAL),
         false -> s1
     };
-    match s2 == |codec|::CODEC_OK {
+    transition s2 == |codec|::CODEC_OK {
         true -> |wire|::write_u64(writer, bytes, literal_length),
         false -> s2
     }
@@ -874,7 +894,7 @@ public machine encode_primitive_scalar_shape(
     scalar: |places|::ScalarTypeWire
 ) -> u8 {
     let s0: u8 = |wire|::write_u8(writer, bytes, TAG_PRIMITIVE_SCALAR);
-    match s0 == |codec|::CODEC_OK {
+    transition s0 == |codec|::CODEC_OK {
         true -> |places|::encode_scalar_type_wire(writer, bytes, scalar),
         false -> s0
     }
@@ -887,7 +907,7 @@ public machine encode_reference_shape(
     referent_type_id: u64,
     access_tag: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         access_tag < 2u8 || access_tag > 4u8 -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let s0: u8 = |wire|::write_u8(writer, bytes, TAG_REFERENCE);
@@ -900,7 +920,8 @@ public machine encode_reference_shape(
                 false -> s1
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `TAG_ELEMENT_VIEW` (`8`) + element ID + optional borrow access (`2..=4`).
@@ -911,7 +932,7 @@ public machine encode_element_view_shape(
     has_access: bool8,
     access_tag: u8
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         has_access && (access_tag < 2u8 || access_tag > 4u8) -> |codec|::CODEC_ERR_INVALID_TAG,
         _ -> {
             let s0: u8 = |wire|::write_u8(writer, bytes, TAG_ELEMENT_VIEW);
@@ -928,7 +949,8 @@ public machine encode_element_view_shape(
                 false -> s2
             }
         }
-    }
+    };
+    outcome
 }
 
 // Encodes `TAG_BORROWING_OPAQUE` (`21`) + nonzero lifetime count.
@@ -937,7 +959,7 @@ public machine encode_borrowing_opaque_shape(
     bytes: @mutable [u8],
     lifetime_count: u32
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         lifetime_count == 0u32 -> |codec|::CODEC_ERR_MALFORMED_STRUCTURAL,
         _ -> {
             let s0: u8 = |wire|::write_u8(writer, bytes, TAG_BORROWING_OPAQUE);
@@ -946,5 +968,6 @@ public machine encode_borrowing_opaque_shape(
                 false -> s0
             }
         }
-    }
+    };
+    outcome
 }

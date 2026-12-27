@@ -184,14 +184,15 @@ public data RdDisplacedResult [copy] {
 machine alloc_vreg(
     st: @mutable RdEmitState
 ) -> RdVregResult {
-    transition st.next_vreg == 4294967295u32 {
+    let outcome: RdVregResult = match st.next_vreg == 4294967295u32 {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let id: u32 = st.next_vreg;
             st.next_vreg = id + 1u32;
             RdVregResult { status: RD_OK, vreg: id }
         }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -200,14 +201,15 @@ machine push_inst(
     inst: RdEmittedInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    transition index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> RD_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             RD_OK
         }
-    }
+    };
+    outcome
 }
 
 machine push_fp(
@@ -216,14 +218,15 @@ machine push_fp(
     fp: RdEmittedFootprint
 ) -> u8 {
     let index: u64 = st.fp_len;
-    transition index >= fps.length {
+    let outcome: u8 = match index >= fps.length {
         true -> RD_ERR_CAPACITY,
         false -> {
             fps[index] = fp;
             st.fp_len = index + 1u64;
             RD_OK
         }
-    }
+    };
+    outcome
 }
 
 machine mk_inst(
@@ -260,17 +263,19 @@ machine find_ptr_loop(
     place: u64
 ) -> RdVregResult
     requires byte_length <= ptrs.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: RdVregResult = match index >= byte_length {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
             let place_id: RdPlacePointer = ptrs[index];
-            transition place_id.place == place {
+            match place_id.place == place {
                 true -> RdVregResult { status: RD_OK, vreg: place_id.vreg },
                 false -> find_ptr_loop(ptrs, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_slot_loop(
@@ -280,17 +285,19 @@ machine has_slot_loop(
     place: u64
 ) -> bool8
     requires byte_length <= slots.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index >= byte_length {
         true -> false,
         false -> {
             let slot: RdLocalSlot = slots[index];
-            transition slot.place == place {
+            match slot.place == place {
                 true -> true,
                 false -> has_slot_loop(slots, byte_length, index + 1u64, place)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_off_cache_loop(
@@ -301,17 +308,19 @@ machine find_off_cache_loop(
     offset: u32
 ) -> RdVregResult
     requires byte_length <= cache.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index >= byte_length {
+    terminates by byte_length - index
+{
+    let outcome: RdVregResult = match index >= byte_length {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
             let entry: RdOffsetCacheEntry = cache[index];
-            transition entry.base_vreg == base && entry.byte_offset == offset {
+            match entry.base_vreg == base && entry.byte_offset == offset {
                 true -> RdVregResult { status: RD_OK, vreg: entry.address_vreg },
                 false -> find_off_cache_loop(cache, byte_length, index + 1u64, base, offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_scaled_cache_loop(
@@ -323,17 +332,19 @@ machine find_scaled_cache_loop(
     stride: u64
 ) -> RdVregResult
     requires byte_length <= cache.length && entry_index <= byte_length
-    terminates by byte_length - entry_index {
-    transition entry_index >= byte_length {
+    terminates by byte_length - entry_index
+{
+    let outcome: RdVregResult = match entry_index >= byte_length {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
             let entry: RdScaledCacheEntry = cache[entry_index];
-            transition entry.base_vreg == base && entry.index_vreg == index && entry.stride == stride {
+            match entry.base_vreg == base && entry.index_vreg == index && entry.stride == stride {
                 true -> RdVregResult { status: RD_OK, vreg: entry.address_vreg },
                 false -> find_scaled_cache_loop(cache, byte_length, entry_index + 1u64, base, index, stride)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_mat(
@@ -343,16 +354,17 @@ machine emit_mat(
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
     let keys: RdConstraintKeys = st.keys;
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(RDIK_MATERIALIZE_I64, keys.materialize_i64, value, 0u32, 0u8, 1u8, vr.vreg, 0u32, 0u32));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_load64(
@@ -363,16 +375,17 @@ machine emit_load64(
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
     let keys: RdConstraintKeys = st.keys;
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(RDIK_LOAD64, keys.load64, 0u64, disp, 8u8, 2u8, base, vr.vreg, 0u32));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_store8(
@@ -394,16 +407,17 @@ machine emit_addr_off(
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
     let keys: RdConstraintKeys = st.keys;
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(RDIK_ADDRESS_OFFSET, keys.address_offset, 0u64, offset, 0u8, 2u8, base, vr.vreg, 0u32));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_bva(
@@ -414,16 +428,17 @@ machine emit_bva(
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
     let keys: RdConstraintKeys = st.keys;
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(RDIK_BYTE_VIEW_ADDRESS, keys.byte_view_address, 0u64, 0u32, 0u8, 3u8, base, offset, vr.vreg));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_word_bin(
@@ -435,16 +450,17 @@ machine emit_word_bin(
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
     let keys: RdConstraintKeys = st.keys;
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(kind, keys.word_binary, 0u64, 0u32, 0u8, 3u8, left, right, vr.vreg));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 machine admits_disp(
@@ -452,7 +468,7 @@ machine admits_disp(
     byte_offset: u32,
     byte_size: u32
 ) -> bool8 {
-    match byte_size == 0u32 {
+    let outcome: bool8 = match byte_size == 0u32 {
         true -> byte_offset == 0u32,
         false ->
             match arch == RD_ARCH_X86_64 {
@@ -467,7 +483,8 @@ machine admits_disp(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural.rs::displaced_memory_pointer`, wired to `|rd|::classify_displaced_pointer_action`.
@@ -481,7 +498,7 @@ public machine emit_displaced_pointer(
     work_is_empty: bool8
 ) -> RdDisplacedResult {
     let clen: u64 = st.offset_cache_len;
-    transition clen > off_cache.length {
+    let outcome: RdDisplacedResult = match clen > off_cache.length {
         true -> RdDisplacedResult {
                 status: RD_ERR_CAPACITY,
                 pointer_vreg: 0u32,
@@ -491,7 +508,7 @@ public machine emit_displaced_pointer(
             let direct: bool8 = admits_disp(st.arch, byte_offset, byte_size);
             let hit: RdVregResult = find_off_cache_loop(off_cache, clen, 0u64, pointer_vreg, byte_offset);
             let act: |rd|::DisplacedPointerAction = |rd|::classify_displaced_pointer_action(direct, work_is_empty, hit.status == RD_OK);
-            transition act {
+            match act {
                 |rd|::DisplacedPointerAction::AdmitDirect -> RdDisplacedResult {
                         status: RD_OK,
                         pointer_vreg: pointer_vreg,
@@ -500,10 +517,10 @@ public machine emit_displaced_pointer(
                 |rd|::DisplacedPointerAction::ReuseBlockOffsetAddress -> RdDisplacedResult { status: RD_OK, pointer_vreg: hit.vreg, displacement: 0u32 },
                 |rd|::DisplacedPointerAction::EmitAddressOffset -> {
                     let left: RdVregResult = emit_addr_off(st, insts, pointer_vreg, byte_offset);
-                    transition left.status != RD_OK {
+                    match left.status != RD_OK {
                         true -> RdDisplacedResult { status: left.status, pointer_vreg: 0u32, displacement: 0u32 },
                         false -> {
-                            transition clen < off_cache.length {
+                            match clen < off_cache.length {
                                 true -> {
                                     off_cache[clen] = RdOffsetCacheEntry {
                                         base_vreg: pointer_vreg,
@@ -520,7 +537,8 @@ public machine emit_displaced_pointer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -557,18 +575,18 @@ public machine emit_descriptor_table_op(
         |rd|::DescriptorTableOpKind::ReadSegmentSelector -> keys.has_segment_selector_read,
         |rd|::DescriptorTableOpKind::ReadTaskRegister -> keys.has_task_register_read
     };
-    transition !has_key {
+    let outcome: RdVregResult = match !has_key {
         true -> RdVregResult { status: RD_ERR_CUSTODY, vreg: 0u32 },
         false -> {
             let entries_u64: u64 = spec.entries as u64;
-            transition !spec.has_result || entries_u64 > 8192u64 {
+            match !spec.has_result || entries_u64 > 8192u64 {
                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let plan: |rd|::DescriptorTablePlan = |rd|::plan_descriptor_table_op(spec.op_kind, entries_u64, true);
-                    transition !plan.valid {
+                    match !plan.valid {
                         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                         false -> {
-                            transition spec.op_kind {
+                            match spec.op_kind {
                                 |rd|::DescriptorTableOpKind::ActivateTaskRegister -> {
                                     let byte_count: u32 = (spec.entries as u32) * 8u32;
                                     let ext: RdVregResult = emit_mat(st, insts, byte_count as u64);
@@ -637,7 +655,7 @@ public machine emit_descriptor_table_op(
                                             accepted_fact: 0u64
                                         }
                                     );
-                                    transition ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK || f3 != RD_OK {
+                                    match ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK || f3 != RD_OK {
                                         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                                         false -> {
                                             let position: u8 = push_inst(
@@ -658,7 +676,7 @@ public machine emit_descriptor_table_op(
                                                     op5: out.vreg
                                                 }
                                             );
-                                            transition position != RD_OK {
+                                            match position != RD_OK {
                                                 true -> RdVregResult { status: position, vreg: 0u32 },
                                                 false -> out
                                             }
@@ -671,7 +689,7 @@ public machine emit_descriptor_table_op(
                                     emit_segment_reload_op(st, insts, fps, spec, RDIK_REGISTER_ACCESS_SEG_RELOAD_DATA, keys.data_segment_reload),
                                 |rd|::DescriptorTableOpKind::ReadSegmentSelector -> {
                                     let out: RdVregResult = alloc_vreg(st);
-                                    transition out.status != RD_OK {
+                                    match out.status != RD_OK {
                                         true -> out,
                                         false -> {
                                             let pointer: u8 = push_inst(
@@ -689,7 +707,7 @@ public machine emit_descriptor_table_op(
                                                     0u32
                                                 )
                                             );
-                                            transition pointer != RD_OK {
+                                            match pointer != RD_OK {
                                                 true -> RdVregResult { status: pointer, vreg: 0u32 },
                                                 false -> out
                                             }
@@ -698,7 +716,7 @@ public machine emit_descriptor_table_op(
                                 },
                                 |rd|::DescriptorTableOpKind::ReadTaskRegister -> {
                                     let out: RdVregResult = alloc_vreg(st);
-                                    transition out.status != RD_OK {
+                                    match out.status != RD_OK {
                                         true -> out,
                                         false -> {
                                             let prefix: u8 = push_inst(
@@ -706,7 +724,7 @@ public machine emit_descriptor_table_op(
                                                 insts,
                                                 mk_inst(RDIK_REGISTER_ACCESS_TR_READ, keys.task_register_read, 0u64, 0u32, 0u8, 1u8, out.vreg, 0u32, 0u32)
                                             );
-                                            transition prefix != RD_OK {
+                                            match prefix != RD_OK {
                                                 true -> RdVregResult { status: prefix, vreg: 0u32 },
                                                 false -> out
                                             }
@@ -719,7 +737,8 @@ public machine emit_descriptor_table_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_segment_reload_op(
@@ -781,7 +800,7 @@ machine emit_segment_reload_op(
             accepted_fact: 0u64
         }
     );
-    transition ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK {
+    let outcome: RdVregResult = match ext.status != RD_OK || out.status != RD_OK || f0 != RD_OK || f1 != RD_OK || f2 != RD_OK {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let position: u8 = push_inst(
@@ -802,12 +821,13 @@ machine emit_segment_reload_op(
                     op5: 0u32
                 }
             );
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> out
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -842,16 +862,17 @@ machine emit_ext_unary(
     input: u32
 ) -> RdVregResult {
     let vr: RdVregResult = alloc_vreg(st);
-    transition vr.status != RD_OK {
+    let outcome: RdVregResult = match vr.status != RD_OK {
         true -> vr,
         false -> {
             let position: u8 = push_inst(st, insts, mk_inst(kind, key, 0u64, 0u32, 0u8, 2u8, input, vr.vreg, 0u32));
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> RdVregResult { status: position, vreg: 0u32 },
                 false -> vr
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural.rs::add_scaled_stride_lazy`, wired to `|rd|::plan_scaled_stride_action`.
@@ -866,7 +887,7 @@ machine emit_add_scaled_stride_cached(
 ) -> RdVregResult {
     let keys: RdConstraintKeys = st.keys;
     let sclen: u64 = st.scaled_cache_len;
-    transition sclen > scaled_cache.length {
+    let selected_outcome: RdVregResult = match sclen > scaled_cache.length {
         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
         false -> {
             let hit: RdVregResult = find_scaled_cache_loop(scaled_cache, sclen, 0u64, base_vreg, index_vreg, stride);
@@ -952,11 +973,11 @@ machine emit_add_scaled_stride_cached(
                     }
                 }
             };
-            transition outcome.status != RD_OK || !work_is_empty || hit.status == RD_OK {
+            match outcome.status != RD_OK || !work_is_empty || hit.status == RD_OK {
                 true -> outcome,
                 false -> {
                     let nlen: u64 = st.scaled_cache_len;
-                    transition nlen < scaled_cache.length {
+                    match nlen < scaled_cache.length {
                         true -> {
                             scaled_cache[nlen] = RdScaledCacheEntry {
                                 base_vreg: base_vreg,
@@ -972,7 +993,8 @@ machine emit_add_scaled_stride_cached(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine scale_range_loop(
@@ -986,24 +1008,26 @@ machine scale_range_loop(
     work_is_empty: bool8
 ) -> RdVregResult
     requires start <= end && end <= indices.length
-    terminates by end - start {
-    transition start >= end {
+    terminates by end - start
+{
+    let outcome: RdVregResult = match start >= end {
         true -> RdVregResult { status: RD_OK, vreg: address },
         false -> {
             let row: RdRuntimeIndex = indices[start];
             let idx_r: RdVregResult = emit_index_register(st, insts, row);
-            transition idx_r.status != RD_OK {
+            match idx_r.status != RD_OK {
                 true -> idx_r,
                 false -> {
                     let next: RdVregResult = emit_add_scaled_stride_cached(st, insts, scaled_cache, address, idx_r.vreg, row.stride as u64, work_is_empty);
-                    transition next.status != RD_OK {
+                    match next.status != RD_OK {
                         true -> next,
                         false -> scale_range_loop(st, insts, scaled_cache, indices, start + 1u64, end, next.vreg, work_is_empty)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_address.rs::scale_at_site`.
@@ -1037,8 +1061,9 @@ machine emit_indexed_fps_loop(
     written_value: u64
 ) -> u8
     requires start <= end && end <= indices.length
-    terminates by end - start {
-    transition start >= end {
+    terminates by end - start
+{
+    let outcome: u8 = match start >= end {
         true -> RD_OK,
         false -> {
             let row: RdRuntimeIndex = indices[start];
@@ -1058,12 +1083,13 @@ machine emit_indexed_fps_loop(
                     accepted_fact: row.accepted_fact
                 }
             );
-            transition position != RD_OK {
+            match position != RD_OK {
                 true -> position,
                 false -> emit_indexed_fps_loop(st, fps, indices, start + 1u64, end, place, byte_offset, byte_count, role, written_value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_footprint(
@@ -1078,12 +1104,12 @@ public machine emit_footprint(
     written: |rd|::FootprintWriteKind,
     written_value: u64
 ) -> u8 {
-    transition idx_start > idx_end || idx_end > indices.length {
+    let outcome: u8 = match idx_start > idx_end || idx_end > indices.length {
         true -> RD_ERR_INVALID,
         false -> {
             let count: u64 = idx_end - idx_start;
             let role: |rd|::MemoryAccessRoleKind = |rd|::classify_footprint_role(count, written);
-            transition count == 0u64 {
+            match count == 0u64 {
                 true ->
                     push_fp(
                         st,
@@ -1104,7 +1130,8 @@ public machine emit_footprint(
                 false -> emit_indexed_fps_loop(st, fps, indices, idx_start, idx_end, place, byte_offset, byte_count, role, written_value)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_address.rs::projection_origin`, wired to `|rd|::classify_address_origin`.
@@ -1126,7 +1153,7 @@ public machine emit_projection_origin(
     slots: @[|rd|::PointerChaseSlot]
 ) -> RdOriginResult {
     let plen: u64 = st.ptr_len;
-    transition plen > ptrs.length {
+    let outcome: RdOriginResult = match plen > ptrs.length {
         true -> RdOriginResult {
                 status: RD_ERR_CAPACITY,
                 pointer_vreg: 0u32,
@@ -1150,7 +1177,7 @@ public machine emit_projection_origin(
                 false -> false
             };
             let orig: |rd|::AddressOriginKind = |rd|::classify_address_origin(spec.is_byte_view, spec.is_element_view, slots.length, f_off, f_s, f_e, f_sd);
-            transition orig {
+            match orig {
                 |rd|::AddressOriginKind::InvalidFirstSlot -> RdOriginResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, slot_start: 0u64 },
                 |rd|::AddressOriginKind::StoragePointerWithSlots -> RdOriginResult {
                         status: RD_OK,
@@ -1159,7 +1186,7 @@ public machine emit_projection_origin(
                     },
                 |rd|::AddressOriginKind::BaseDirect -> {
                     let position: RdVregResult = find_ptr_loop(ptrs, plen, 0u64, spec.place);
-                    transition position.status != RD_OK {
+                    match position.status != RD_OK {
                         true -> RdOriginResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, slot_start: 0u64 },
                         false -> RdOriginResult { status: RD_OK, pointer_vreg: position.vreg, slot_start: 0u64 }
                     }
@@ -1169,7 +1196,7 @@ public machine emit_projection_origin(
                         true -> emit_bva(st, insts, spec.view_backing_vreg, spec.view_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.view_backing_vreg }
                     };
-                    transition base.status != RD_OK {
+                    match base.status != RD_OK {
                         true -> RdOriginResult { status: base.status, pointer_vreg: 0u32, slot_start: 0u64 },
                         false -> RdOriginResult { status: RD_OK, pointer_vreg: base.vreg, slot_start: 1u64 }
                     }
@@ -1179,14 +1206,15 @@ public machine emit_projection_origin(
                         true -> emit_bva(st, insts, spec.view_backing_vreg, spec.view_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.view_backing_vreg }
                     };
-                    transition base.status != RD_OK {
+                    match base.status != RD_OK {
                         true -> RdOriginResult { status: base.status, pointer_vreg: 0u32, slot_start: 0u64 },
                         false -> RdOriginResult { status: RD_OK, pointer_vreg: base.vreg, slot_start: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_address.rs::cross_references_at_site`.
@@ -1206,12 +1234,13 @@ machine cross_refs_range_loop(
     work_is_empty: bool8
 ) -> RdCrossResult
     requires slot_idx <= slot_end && slot_end <= slots.length
-    terminates by slot_end - slot_idx {
-    transition slot_idx >= slot_end {
+    terminates by slot_end - slot_idx
+{
+    let outcome: RdCrossResult = match slot_idx >= slot_end {
         true -> RdCrossResult { status: RD_OK, pointer_vreg: pointer, leaf_index: leaf_index },
         false -> {
             let sl: |rd|::PointerChaseSlot = slots[slot_idx];
-            transition sl.scalar_descriptor || sl.index_start > sl.index_end || sl.index_end > indices.length || sl.byte_offset > 4294967295u64 {
+            match sl.scalar_descriptor || sl.index_start > sl.index_end || sl.index_end > indices.length || sl.byte_offset > 4294967295u64 {
                 true -> RdCrossResult { status: RD_ERR_INVALID, pointer_vreg: 0u32, leaf_index: 0u64 },
                 false -> {
                     let off32: u32 = sl.byte_offset as u32;
@@ -1219,11 +1248,11 @@ machine cross_refs_range_loop(
                         true -> RdVregResult { status: RD_OK, vreg: pointer },
                         false -> scale_range_loop(st, insts, scaled_cache, indices, sl.index_start, sl.index_end, pointer, work_is_empty)
                     };
-                    transition addr_r.status != RD_OK {
+                    match addr_r.status != RD_OK {
                         true -> RdCrossResult { status: addr_r.status, pointer_vreg: 0u32, leaf_index: 0u64 },
                         false -> {
                             let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, addr_r.vreg, off32, 8u32, work_is_empty);
-                            transition disp_r.status != RD_OK {
+                            match disp_r.status != RD_OK {
                                 true -> RdCrossResult { status: disp_r.status, pointer_vreg: 0u32, leaf_index: 0u64 },
                                 false -> {
                                     let fp_st: u8 = emit_footprint(
@@ -1239,7 +1268,7 @@ machine cross_refs_range_loop(
                                         0u64
                                     );
                                     let ld: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement);
-                                    transition fp_st != RD_OK || ld.status != RD_OK {
+                                    match fp_st != RD_OK || ld.status != RD_OK {
                                         true -> RdCrossResult {
                                                 status: RD_ERR_CAPACITY,
                                                 pointer_vreg: 0u32,
@@ -1269,7 +1298,8 @@ machine cross_refs_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_cross_references(
@@ -1310,7 +1340,7 @@ public machine emit_scalar_reference(
         true -> slots[slots.length - 1u64].scalar_descriptor,
         false -> false
     };
-    transition !has_tail_scalar && !is_borrowed_scalar_source {
+    let outcome: RdPairVregResult = match !has_tail_scalar && !is_borrowed_scalar_source {
         true -> RdPairVregResult { status: RD_OK, has_value: false, first: 0u32, second: 0u32 },
         false -> {
             let home_r: RdVregResult = match has_tail_scalar {
@@ -1351,7 +1381,7 @@ public machine emit_scalar_reference(
                 true -> slots[slots.length - 1u64].index_end,
                 false -> 0u64
             };
-            transition home_r.status == RD_OK && byte_off_u64 <= 4294967287u64 {
+            match home_r.status == RD_OK && byte_off_u64 <= 4294967287u64 {
                 false -> RdPairVregResult {
                         status: RD_ERR_INVALID,
                         has_value: false,
@@ -1361,7 +1391,7 @@ public machine emit_scalar_reference(
                 true -> {
                     let off32: u32 = byte_off_u64 as u32;
                     let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, home_r.vreg, off32, 16u32, work_is_empty);
-                    transition disp_r.status == RD_OK && disp_r.displacement <= 4294967287u32 {
+                    match disp_r.status == RD_OK && disp_r.displacement <= 4294967287u32 {
                         false -> RdPairVregResult {
                                 status: RD_ERR_INVALID,
                                 has_value: false,
@@ -1373,7 +1403,7 @@ public machine emit_scalar_reference(
                             let addr: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement);
                             let f1: u8 = emit_footprint(st, fps, place, off32 + 8u32, 8u32, indices, tr_s, tr_e, |rd|::FootprintWriteKind::None, 0u64);
                             let codec: RdVregResult = emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement + 8u32);
-                            transition f0 != RD_OK || addr.status != RD_OK || f1 != RD_OK || codec.status != RD_OK {
+                            match f0 != RD_OK || addr.status != RD_OK || f1 != RD_OK || codec.status != RD_OK {
                                 true -> RdPairVregResult {
                                         status: RD_ERR_CAPACITY,
                                         has_value: false,
@@ -1392,7 +1422,8 @@ public machine emit_scalar_reference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_scalar_reference_address(
@@ -1405,7 +1436,7 @@ public machine emit_scalar_reference_address(
     work_is_empty: bool8
 ) -> RdVregResult {
     let disp_r: RdDisplacedResult = emit_displaced_pointer(st, insts, off_cache, pointer, 0u32, 8u32, work_is_empty);
-    transition disp_r.status != RD_OK {
+    let outcome: RdVregResult = match disp_r.status != RD_OK {
         true -> RdVregResult { status: disp_r.status, vreg: 0u32 },
         false -> {
             let f0: u8 = push_fp(
@@ -1424,12 +1455,13 @@ public machine emit_scalar_reference_address(
                     accepted_fact: 0u64
                 }
             );
-            transition f0 != RD_OK {
+            match f0 != RD_OK {
                 true -> RdVregResult { status: f0, vreg: 0u32 },
                 false -> emit_load64(st, insts, disp_r.pointer_vreg, disp_r.displacement)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1451,7 +1483,7 @@ public machine emit_write_descriptor(
     let layout: |rd|::DescriptorWriteLayout = |rd|::plan_descriptor_write(has_second_word);
     let slen: u64 = st.slot_len;
     let plen: u64 = st.ptr_len;
-    transition slen >= slots.length || plen >= ptrs.length || layout.byte_size > 16u64 || layout.alignment > 16u64 {
+    let outcome: u8 = match slen >= slots.length || plen >= ptrs.length || layout.byte_size > 16u64 || layout.alignment > 16u64 {
         true -> RD_ERR_CAPACITY,
         false -> {
             slots[slen] = RdLocalSlot {
@@ -1462,7 +1494,7 @@ public machine emit_write_descriptor(
             };
             st.slot_len = slen + 1u64;
             let home: RdVregResult = alloc_vreg(st);
-            transition home.status != RD_OK {
+            match home.status != RD_OK {
                 true -> home.status,
                 false -> {
                     let fa_st: u8 = push_inst(st, insts, mk_inst(RDIK_FRAME_ADDRESS, keys.frame_address, result_place, 0u32, 0u8, 1u8, home.vreg, 0u32, 0u32));
@@ -1509,7 +1541,7 @@ public machine emit_write_descriptor(
                         }
                     );
                     let s0: u8 = emit_store8(st, insts, home.vreg, value_vreg, 0u32);
-                    transition fa_st != RD_OK || w1 != RD_OK || f0 != RD_OK || s0 != RD_OK {
+                    match fa_st != RD_OK || w1 != RD_OK || f0 != RD_OK || s0 != RD_OK {
                         true -> RD_ERR_CAPACITY,
                         false -> {
                             ptrs[plen] = RdPlacePointer { place: result_place, vreg: home.vreg };
@@ -1520,7 +1552,8 @@ public machine emit_write_descriptor(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data EstablishReferenceSpec [copy] {
@@ -1552,12 +1585,12 @@ public machine emit_reference_establish(
 ) -> u8 {
     let plen: u64 = st.ptr_len;
     let slen: u64 = st.slot_len;
-    transition plen > ptrs.length || slen > slots.length {
+    let outcome: u8 = match plen > ptrs.length || slen > slots.length {
         true -> RD_ERR_CAPACITY,
         false -> {
             let dup_p: bool8 = find_ptr_loop(ptrs, plen, 0u64, spec.result_place).status == RD_OK;
             let dup_s: bool8 = has_slot_loop(slots, slen, 0u64, spec.result_place);
-            transition dup_p || dup_s || (spec.has_storage_offset && !spec.storage_offset_is_u64) || (spec.load_codec && spec.byte_offset > 4294967287u32) {
+            match dup_p || dup_s || (spec.has_storage_offset && !spec.storage_offset_is_u64) || (spec.load_codec && spec.byte_offset > 4294967287u32) {
                 true -> RD_ERR_INVALID,
                 false -> {
                     let orig: RdOriginResult = match pointer_slots.length == 0u64 {
@@ -1568,7 +1601,7 @@ public machine emit_reference_establish(
                             },
                         false -> emit_projection_origin(st, insts, ptrs, spec.origin, pointer_slots)
                     };
-                    transition orig.status != RD_OK {
+                    match orig.status != RD_OK {
                         true -> orig.status,
                         false -> {
                             let cr: RdCrossResult = emit_cross_references(
@@ -1585,7 +1618,7 @@ public machine emit_reference_establish(
                                 pointer_slots.length,
                                 spec.work_is_empty
                             );
-                            transition cr.status != RD_OK {
+                            match cr.status != RD_OK {
                                 true -> cr.status,
                                 false -> {
                                     let sc: RdVregResult = emit_scale_indices(
@@ -1598,21 +1631,21 @@ public machine emit_reference_establish(
                                         cr.pointer_vreg,
                                         spec.work_is_empty
                                     );
-                                    transition sc.status != RD_OK {
+                                    match sc.status != RD_OK {
                                         true -> sc.status,
                                         false -> {
                                             let off_r: RdVregResult = match spec.byte_offset != 0u32 {
                                                 true -> emit_addr_off(st, insts, sc.vreg, spec.byte_offset),
                                                 false -> sc
                                             };
-                                            transition off_r.status != RD_OK {
+                                            match off_r.status != RD_OK {
                                                 true -> off_r.status,
                                                 false -> {
                                                     let dyn_r: RdVregResult = match spec.has_storage_offset {
                                                         true -> emit_bva(st, insts, off_r.vreg, spec.storage_offset_vreg),
                                                         false -> off_r
                                                     };
-                                                    transition dyn_r.status != RD_OK {
+                                                    match dyn_r.status != RD_OK {
                                                         true -> dyn_r.status,
                                                         false -> {
                                                             let val_r: RdVregResult = match spec.load_pointer {
@@ -1640,7 +1673,7 @@ public machine emit_reference_establish(
                                                                 },
                                                                 false -> dyn_r
                                                             };
-                                                            transition val_r.status != RD_OK {
+                                                            match val_r.status != RD_OK {
                                                                 true -> val_r.status,
                                                                 false -> {
                                                                     let has_codec: bool8 = spec.load_codec || spec.has_encoded_codec;
@@ -1673,7 +1706,7 @@ public machine emit_reference_establish(
                                                                                 false -> RdVregResult { status: RD_OK, vreg: 0u32 }
                                                                             }
                                                                     };
-                                                                    transition codec_r.status != RD_OK {
+                                                                    match codec_r.status != RD_OK {
                                                                         true -> codec_r.status,
                                                                         false ->
                                                                             emit_write_descriptor(
@@ -1704,7 +1737,8 @@ public machine emit_reference_establish(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference.rs::borrow_at`, wired to `|rd|::validate_borrow_at_operands`.
@@ -1741,17 +1775,17 @@ public machine emit_borrow_at(
         spec.count_is_unsigned,
         spec.count_bits
     );
-    transition !ok {
+    let outcome: u8 = match !ok {
         true -> RD_ERR_INVALID,
         false -> {
-            transition spec.has_element_count {
+            match spec.has_element_count {
                 true -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, spec.address_vreg, true, spec.count_vreg),
                 false -> {
                     let codec_r: RdVregResult = match spec.has_encoded_codec {
                         true -> emit_mat(st, insts, spec.encoded_codec_bits),
                         false -> RdVregResult { status: RD_OK, vreg: 0u32 }
                     };
-                    transition codec_r.status != RD_OK {
+                    match codec_r.status != RD_OK {
                         true -> codec_r.status,
                         false ->
                             emit_write_descriptor(
@@ -1770,7 +1804,8 @@ public machine emit_borrow_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference.rs::establish_view_window` (`view as @[T; N]`).
@@ -1795,26 +1830,27 @@ public machine emit_establish_view_window(
 ) -> u8 {
     let plen: u64 = st.ptr_len;
     let slen: u64 = st.slot_len;
-    transition plen > ptrs.length || slen > slots.length {
+    let outcome: u8 = match plen > ptrs.length || slen > slots.length {
         true -> RD_ERR_CAPACITY,
         false -> {
             let dup_p: bool8 = find_ptr_loop(ptrs, plen, 0u64, spec.result_place).status == RD_OK;
             let dup_s: bool8 = has_slot_loop(slots, slen, 0u64, spec.result_place);
-            transition spec.has_scalar_result || dup_p || dup_s {
+            match spec.has_scalar_result || dup_p || dup_s {
                 true -> RD_ERR_INVALID,
                 false -> {
                     let addr_r: RdVregResult = match spec.source_path_is_empty && spec.has_active_parent_view {
                         true -> emit_bva(st, insts, spec.parent_backing_vreg, spec.parent_byte_offset_vreg),
                         false -> RdVregResult { status: RD_OK, vreg: spec.fallback_backing_vreg }
                     };
-                    transition addr_r.status != RD_OK {
+                    match addr_r.status != RD_OK {
                         true -> addr_r.status,
                         false -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, addr_r.vreg, false, 0u32)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `reference.rs::{borrowed_argument, opened_argument}`.
@@ -1838,7 +1874,7 @@ machine emit_opened_argument(
     idx_end: u64
 ) -> RdVregResult {
     let keys: RdConstraintKeys = st.keys;
-    transition offset > 4294967287u32 {
+    let outcome: RdVregResult = match offset > 4294967287u32 {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
             let f0: u8 = emit_footprint(st, fps, place, offset, 8u32, indices, idx_start, idx_end, |rd|::FootprintWriteKind::None, 0u64);
@@ -1847,7 +1883,7 @@ machine emit_opened_argument(
             let codec: RdVregResult = emit_load64(st, insts, descriptor, 8u32);
             let zero: RdVregResult = emit_mat(st, insts, 0u64);
             let direct: RdVregResult = alloc_vreg(st);
-            transition f0 != RD_OK || backing.status != RD_OK || f1 != RD_OK || codec.status != RD_OK || zero.status != RD_OK || direct.status != RD_OK {
+            match f0 != RD_OK || backing.status != RD_OK || f1 != RD_OK || codec.status != RD_OK || zero.status != RD_OK || direct.status != RD_OK {
                 true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                 false -> {
                     let cmp_st: u8 = push_inst(st, insts, mk_inst(RDIK_COMPARE_I64_ZERO, keys.compare_i64_zero, 0u64, 0u32, 0u8, 1u8, codec.vreg, 0u32, 0u32));
@@ -1857,15 +1893,15 @@ machine emit_opened_argument(
                         mk_inst(RDIK_MATERIALIZE_BOOL_EQ, keys.materialize_boolean, 0u64, 0u32, 0u8, 1u8, direct.vreg, 0u32, 0u32)
                     );
                     let mask_r: RdVregResult = emit_word_bin(st, insts, RDIK_WRAPPING_SUB_I64, zero.vreg, direct.vreg);
-                    transition cmp_st != RD_OK || mat_st != RD_OK || mask_r.status != RD_OK {
+                    match cmp_st != RD_OK || mat_st != RD_OK || mask_r.status != RD_OK {
                         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                         false -> {
                             let x0: RdVregResult = emit_word_bin(st, insts, RDIK_BITWISE_XOR_I64, descriptor, backing.vreg);
-                            transition x0.status != RD_OK {
+                            match x0.status != RD_OK {
                                 true -> x0,
                                 false -> {
                                     let first_arg: RdVregResult = emit_word_bin(st, insts, RDIK_BITWISE_AND_I64, x0.vreg, mask_r.vreg);
-                                    transition first_arg.status != RD_OK {
+                                    match first_arg.status != RD_OK {
                                         true -> first_arg,
                                         false -> emit_word_bin(st, insts, RDIK_BITWISE_XOR_I64, descriptor, first_arg.vreg)
                                     }
@@ -1876,7 +1912,8 @@ machine emit_opened_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_borrowed_argument(
@@ -1912,14 +1949,14 @@ public machine emit_borrowed_argument(
         cross_end,
         spec.work_is_empty
     );
-    transition cr.status != RD_OK {
+    let outcome: RdVregResult = match cr.status != RD_OK {
         true -> RdVregResult { status: cr.status, vreg: 0u32 },
         false -> {
             let desc_bad: bool8 = match has_desc_slot {
                 true -> spec.referent_offset != 0u32 || slots[cross_end].index_end != indices.length || slots[cross_end].byte_offset > 4294967295u64,
                 false -> false
             };
-            transition desc_bad {
+            match desc_bad {
                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                 false -> {
                     let s_start: u64 = match has_desc_slot {
@@ -1935,20 +1972,20 @@ public machine emit_borrowed_argument(
                         false -> spec.referent_offset
                     };
                     let sc: RdVregResult = emit_scale_indices(st, insts, scaled_cache, indices, s_start, s_end, cr.pointer_vreg, spec.work_is_empty);
-                    transition sc.status != RD_OK {
+                    match sc.status != RD_OK {
                         true -> sc,
                         false -> {
                             let out: RdVregResult = match off32 == 0u32 {
                                 true -> emit_ext_unary(st, insts, RDIK_COPY_I64, keys.copy_i64, sc.vreg),
                                 false -> emit_addr_off(st, insts, sc.vreg, off32)
                             };
-                            transition out.status != RD_OK {
+                            match out.status != RD_OK {
                                 true -> out,
                                 false -> {
-                                    transition !spec.opened_package {
+                                    match !spec.opened_package {
                                         true -> out,
                                         false -> {
-                                            transition !has_desc_slot {
+                                            match !has_desc_slot {
                                                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                                                 false -> emit_opened_argument(st, insts, fps, spec.place, out.vreg, off32, indices, s_start, s_end)
                                             }
@@ -1961,7 +1998,8 @@ public machine emit_borrowed_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1996,10 +2034,10 @@ public machine emit_descriptor_backing(
     indices: @[RdRuntimeIndex],
     slots: @[|rd|::PointerChaseSlot]
 ) -> RdVregResult {
-    transition !spec.runtime_indices_match || (spec.owned_elements_offset as u64) > 65536u64 {
+    let outcome: RdVregResult = match !spec.runtime_indices_match || (spec.owned_elements_offset as u64) > 65536u64 {
         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
         false -> {
-            transition spec.path_empty && spec.has_completed_view {
+            match spec.path_empty && spec.has_completed_view {
                 true -> RdVregResult { status: RD_OK, vreg: spec.completed_backing_vreg },
                 false -> {
                     let orig: RdOriginResult = match spec.path_empty {
@@ -2026,7 +2064,7 @@ public machine emit_descriptor_backing(
                         },
                         false -> emit_projection_origin(st, insts, ptrs, spec.origin, slots)
                     };
-                    transition orig.status != RD_OK {
+                    match orig.status != RD_OK {
                         true -> RdVregResult { status: orig.status, vreg: 0u32 },
                         false -> {
                             let cr: RdCrossResult = emit_cross_references(
@@ -2043,7 +2081,7 @@ public machine emit_descriptor_backing(
                                 slots.length,
                                 spec.work_is_empty
                             );
-                            transition cr.status != RD_OK {
+                            match cr.status != RD_OK {
                                 true -> RdVregResult { status: cr.status, vreg: 0u32 },
                                 false -> {
                                     let sc: RdVregResult = emit_scale_indices(
@@ -2056,7 +2094,7 @@ public machine emit_descriptor_backing(
                                         cr.pointer_vreg,
                                         spec.work_is_empty
                                     );
-                                    transition sc.status != RD_OK {
+                                    match sc.status != RD_OK {
                                         true -> sc,
                                         false -> {
                                             let addr_w: u32 = match !spec.is_element_descriptor && (spec.is_fixed_byte_array || spec.is_owned_element_view) {
@@ -2072,7 +2110,7 @@ public machine emit_descriptor_backing(
                                                 addr_w,
                                                 spec.work_is_empty
                                             );
-                                            transition dp.status != RD_OK || (dp.displacement as u64) > 65536u64 {
+                                            match dp.status != RD_OK || (dp.displacement as u64) > 65536u64 {
                                                 true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                                                 false -> {
                                                     let plan: |rd|::DescriptorBackingPlan = |rd|::plan_descriptor_backing(
@@ -2086,11 +2124,11 @@ public machine emit_descriptor_backing(
                                                         spec.is_fixed_byte_array,
                                                         dp.displacement as u64
                                                     );
-                                                    transition plan.effective_offset > 4294967295u64 {
+                                                    match plan.effective_offset > 4294967295u64 {
                                                         true -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                                                         false -> {
                                                             let eff32: u32 = plan.effective_offset as u32;
-                                                            transition plan.kind {
+                                                            match plan.kind {
                                                                 |rd|::DescriptorBackingKind::Invalid -> RdVregResult { status: RD_ERR_INVALID, vreg: 0u32 },
                                                                 |rd|::DescriptorBackingKind::CompletedViewFastPath ->
                                                                     RdVregResult { status: RD_OK, vreg: spec.completed_backing_vreg },
@@ -2123,7 +2161,7 @@ public machine emit_descriptor_backing(
                                                                             accepted_fact: 0u64
                                                                         }
                                                                     );
-                                                                    transition f0 != RD_OK || f1 != RD_OK {
+                                                                    match f0 != RD_OK || f1 != RD_OK {
                                                                         true -> RdVregResult { status: RD_ERR_CAPACITY, vreg: 0u32 },
                                                                         false -> emit_load64(st, insts, dp.pointer_vreg, eff32)
                                                                     }
@@ -2148,7 +2186,8 @@ public machine emit_descriptor_backing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_descriptor_view_words(
@@ -2162,7 +2201,7 @@ public machine emit_descriptor_view_words(
     indices: @[RdRuntimeIndex],
     slots: @[|rd|::PointerChaseSlot]
 ) -> RdPairVregResult {
-    transition !spec.runtime_indices_match || spec.byte_offset > 4294967287u32 {
+    let outcome: RdPairVregResult = match !spec.runtime_indices_match || spec.byte_offset > 4294967287u32 {
         true -> RdPairVregResult {
                 status: RD_ERR_INVALID,
                 has_value: false,
@@ -2170,7 +2209,7 @@ public machine emit_descriptor_view_words(
                 second: 0u32
             },
         false -> {
-            transition spec.path_empty && spec.has_completed_view {
+            match spec.path_empty && spec.has_completed_view {
                 true -> RdPairVregResult {
                         status: RD_OK,
                         has_value: true,
@@ -2178,7 +2217,7 @@ public machine emit_descriptor_view_words(
                         second: spec.completed_length_vreg
                     },
                 false -> {
-                    transition !(spec.is_element_descriptor || spec.is_borrowed_byte_carrier) {
+                    match !(spec.is_element_descriptor || spec.is_borrowed_byte_carrier) {
                         true -> RdPairVregResult {
                                 status: RD_ERR_INVALID,
                                 has_value: false,
@@ -2210,7 +2249,7 @@ public machine emit_descriptor_view_words(
                                 },
                                 false -> emit_projection_origin(st, insts, ptrs, spec.origin, slots)
                             };
-                            transition orig.status != RD_OK {
+                            match orig.status != RD_OK {
                                 true -> RdPairVregResult {
                                         status: orig.status,
                                         has_value: false,
@@ -2232,7 +2271,7 @@ public machine emit_descriptor_view_words(
                                         slots.length,
                                         spec.work_is_empty
                                     );
-                                    transition cr.status != RD_OK {
+                                    match cr.status != RD_OK {
                                         true -> RdPairVregResult {
                                                 status: cr.status,
                                                 has_value: false,
@@ -2250,7 +2289,7 @@ public machine emit_descriptor_view_words(
                                                 cr.pointer_vreg,
                                                 spec.work_is_empty
                                             );
-                                            transition sc.status != RD_OK {
+                                            match sc.status != RD_OK {
                                                 true -> RdPairVregResult {
                                                         status: sc.status,
                                                         has_value: false,
@@ -2267,7 +2306,7 @@ public machine emit_descriptor_view_words(
                                                         16u32,
                                                         spec.work_is_empty
                                                     );
-                                                    transition dp.status != RD_OK || dp.displacement > 4294967287u32 {
+                                                    match dp.status != RD_OK || dp.displacement > 4294967287u32 {
                                                         true -> RdPairVregResult {
                                                                 status: RD_ERR_INVALID,
                                                                 has_value: false,
@@ -2321,7 +2360,7 @@ public machine emit_descriptor_view_words(
                                                                 }
                                                             );
                                                             let w1: RdVregResult = emit_load64(st, insts, dp.pointer_vreg, dp.displacement + 8u32);
-                                                            transition fp_all != RD_OK || f0 != RD_OK || w0.status != RD_OK || f1 != RD_OK || w1.status != RD_OK {
+                                                            match fp_all != RD_OK || f0 != RD_OK || w0.status != RD_OK || f1 != RD_OK || w1.status != RD_OK {
                                                                 true ->
                                                                     RdPairVregResult {
                                                                         status: RD_ERR_CAPACITY,
@@ -2349,7 +2388,8 @@ public machine emit_descriptor_view_words(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data MutabilityUpgradeSpec [copy] {
@@ -2377,13 +2417,13 @@ public machine emit_mutability_upgrade(
     pointer_slots: @[|rd|::PointerChaseSlot]
 ) -> u8 {
     let valid: bool8 = !spec.has_scalar_result && spec.source_is_shared_borrow && spec.result_is_affine && !spec.has_claims_or_quals && spec.shapes_match_upgrade;
-    transition !valid {
+    let outcome: u8 = match !valid {
         true -> RD_ERR_INVALID,
         false -> {
-            transition spec.target_is_bounded_view {
+            match spec.target_is_bounded_view {
                 true -> {
                     let right: RdVregResult = emit_descriptor_backing(st, insts, fps, ptrs, off_cache, scaled_cache, spec.backing_spec, indices, pointer_slots);
-                    transition right.status != RD_OK {
+                    match right.status != RD_OK {
                         true -> right.status,
                         false -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, right.vreg, false, 0u32)
                     }
@@ -2400,12 +2440,13 @@ public machine emit_mutability_upgrade(
                         indices,
                         pointer_slots
                     );
-                    transition width.status != RD_OK || !width.has_value {
+                    match width.status != RD_OK || !width.has_value {
                         true -> RD_ERR_INVALID,
                         false -> emit_write_descriptor(st, insts, fps, slots, ptrs, spec.operation, spec.result_place, width.first, true, width.second)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

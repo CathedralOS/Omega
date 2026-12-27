@@ -3,7 +3,7 @@ data Pool [copy] {
     data_buf: [u64; 8];
 }
 machine read_at(tbl: @Pool, idx: u64) -> u64 {
-    match idx < tbl.str_pool_len && tbl.str_pool_len <= 8u64 {
+    transition idx < tbl.str_pool_len && tbl.str_pool_len <= 8u64 {
         true -> tbl.data_buf[idx],
         false -> 0u64
     }
@@ -15,22 +15,31 @@ machine sum_slice(tbl: @Pool, base: u64, len: u64, i: u64, acc: u64) -> u64
     requires i <= len
     terminates by len - i {
     transition i < len {
-        true -> {
+        true -> sum_slice_advance(tbl, base, len, i, acc),
+        false -> acc
+    }
+
+    machine sum_slice_advance(tbl: @Pool, base: u64, len: u64, i: u64, acc: u64) -> u64
+    requires tbl.str_pool_len <= 8u64
+    requires base <= tbl.str_pool_len
+    requires len <= tbl.str_pool_len - base
+    requires i <= len
+    terminates by len - i
+        requires i < len {
             let v: u64 = read_at(tbl, base + i);
-            match acc <= 18446744073709551615u64 - v {
+            transition acc <= 18446744073709551615u64 - v {
                 true -> sum_slice(tbl, base, len, i + 1u64, acc + v),
                 false -> acc
             }
-        },
-        false -> acc
-    }
+        }
 }
 public machine main() -> u8 {
     let p: Pool = Pool { str_pool_len: 4u64, data_buf: [10u64, 20u64, 22u64, 99u64, 0u64, 0u64, 0u64, 0u64] };
     let base: u64 = 1u64;
     let len: u64 = 2u64;
-    match p.str_pool_len <= 8u64 && base <= p.str_pool_len && len <= p.str_pool_len - base {
+    let outcome: u8 = match p.str_pool_len <= 8u64 && base <= p.str_pool_len && len <= p.str_pool_len - base {
         true -> match sum_slice(@p, base, len, 0u64, 0u64) == 42u64 { true -> 42u8, false -> 1u8 },
         false -> 1u8
-    }
+    };
+    outcome
 }

@@ -77,7 +77,8 @@ machine number(
         blocks?
         terminates? {
         let byte: i32 = blocks? character(reader);
-        transition whitespace(byte) {
+        let selected_branch: bool8 = whitespace(byte);
+        transition selected_branch {
             true -> blocks? start(reader),
             _ -> blocks? digits(reader, byte, 0i32 as + |numeric_policy|::Wrapping, 0)
         }
@@ -118,10 +119,11 @@ machine number(
         value: i32 in |numeric_policy|::Wrapping,
         count: i32
     ) -> Number {
-        transition count > 0 && (whitespace(byte) || byte == -1) {
+        let outcome: Number = match count > 0 && (whitespace(byte) || byte == -1) {
             true -> Number { valid: true, value: value },
             _ -> Number { valid: false, value: 0i32 as + |numeric_policy|::Wrapping }
-        }
+        };
+        outcome
     }
 }
 
@@ -143,7 +145,8 @@ machine ended(
     ) -> bool8
         blocks?
         terminates? {
-        transition whitespace(byte) {
+        let selected_branch: bool8 = whitespace(byte);
+        transition selected_branch {
             true -> blocks? ended(reader),
             _ -> false
         }

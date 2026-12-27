@@ -53,20 +53,23 @@ public trait LocalCaptureTests {
 machine alloc_provider_bufs(
 ) -> |providers|::ExecutedBuffers
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    match |providers|::allocate_buffers() {
+    crashes? Trap
+{
+    let outcome: |providers|::ExecutedBuffers = match |providers|::allocate_buffers() {
         |providers|::ExecutedBuffersOutcome::Ok { buffers as allocated } -> move allocated,
         |providers|::ExecutedBuffersOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine returned_application(
     storage: @mutable |buffers|::Buffers
 ) -> |local|::Admission
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
@@ -101,7 +104,8 @@ public machine test_site_free_application_needs_a_binding_without_reusing_a_prev
     satisfies LocalCaptureTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     storage.companion.entry_id = 2;
     let fingerprint: [u8; 32] = storage.companion.fingerprint;
     |fixture|::check(|installed|::install(@storage.companion, 2, @fingerprint, @mutable storage.session, @mutable storage.session_buffers));
@@ -126,7 +130,8 @@ public machine test_executed_paths_survive_publication_reuse_only_for_the_return
     satisfies LocalCaptureTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
@@ -257,7 +262,8 @@ public machine test_local_application_admits_authenticated_native_bindings_and_r
     satisfies LocalCaptureTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
@@ -509,7 +515,8 @@ machine register_path(
     host_bufs: @mutable |adapter|::HostBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |fixture|::check(|db|::ensure_len_zeroed_in_place::<|registrations|::Registration>(@mutable host_bufs.issued, 1u64));
     |fixture|::check(|db|::ensure_len_zeroed_in_place::<|adapter|::Dependency>(@mutable host_bufs.dependencies, 1u64));
     |fixture|::check(|db|::ensure_len_zeroed_in_place::<u8>(@mutable host_bufs.text, 16u64));
@@ -532,7 +539,8 @@ machine provider_activation(
 ) -> |receiver|::Invocation
     terminates?
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable row: |published|::Binding = |provider_fixture|::stage(@mutable storage.vm);
     row.request.source_span.source_id = 4;
     row.request.source_span.span.start = 30;
@@ -608,7 +616,8 @@ public machine test_local_provider_ticket_survives_entry_binding_without_package
     satisfies LocalCaptureTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
@@ -668,7 +677,8 @@ public machine test_package_closure_preserves_the_returning_provider_owner(
     satisfies LocalCaptureTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selected: |local|::SelectedRoots;
     mutable policy: |providers|::Targeted;
     mutable policy_bufs: |providers|::ExecutedBuffers = alloc_provider_bufs();
@@ -724,7 +734,8 @@ machine check_provider_package(
     inactive_bufs: @|providers|::ExecutedBuffers
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let target: u8 = |targets|::PROFILE_LINUX_X64;
     mutable graph: |packages|::Closure;
     mutable graph_bufs: |packages|::ClosureBuffers = match |packages|::allocate_closure_buffers() {
@@ -733,7 +744,7 @@ machine check_provider_package(
             crash Trap;
         }
     };
-    transition |children|::workspace_create() {
+    match |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> {
             |packages|::release_closure_buffers(move graph_bufs);
             crash Trap;
@@ -756,7 +767,7 @@ machine check_provider_package(
             |children|::workspace_release(move work);
             |packages|::release_closure_buffers(move graph_bufs);
         }
-    }
+    };
 }
 
 machine check_provider_package_with_work(
@@ -773,7 +784,8 @@ machine check_provider_package_with_work(
     work: @mutable |children|::Workspace
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |packages|::reset(graph, graph_bufs);
     let child: |receiver|::Invocation = |receiver|::Invocation::Completed {
         root_id: 2,
@@ -912,7 +924,8 @@ machine check_provider_package_with_work(
         bufs: @|providers|::ExecutedBuffers,
         index: u64
     ) -> |providers|::Selection
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @[|providers|::Selection] = |providers|::rows_slice(bufs);
         |fixture|::check(index < rows.length);
         rows[index]
@@ -923,7 +936,8 @@ machine check_provider_package_with_work(
         index: u64,
         value: |providers|::Selection
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let rows: @mutable [|providers|::Selection] = |providers|::rows_mut_slice(bufs);
         |fixture|::check(index < rows.length);
         rows[index] = value;
@@ -941,10 +955,11 @@ machine select(
     target: u8,
     index: u64
 ) -> |local|::Selection
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let pages: [|imported|::Page; 3] = |fixture|::pages(member, alias.length);
     mutable modes: [|local|::Parameters; 1];
-    transition |local|::allocate_parameter_pool() {
+    let outcome: |local|::Selection = match |local|::allocate_parameter_pool() {
         |local|::ParameterPoolOutcome::Failed -> |local|::Selection::Refused,
         |local|::ParameterPoolOutcome::Ok { pool as created } -> {
             mutable pool: |local|::ParameterPool = move created;
@@ -955,7 +970,8 @@ machine select(
             |local|::release_parameter_pool(move pool);
             result
         }
-    }
+    };
+    outcome
 }
 
 public trait LocalProductTests {
@@ -971,7 +987,8 @@ public machine test_two_targets_select_different_local_machines(
 )
     satisfies LocalProductTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let primary: u32 = |fixture|::declare(product, "main", 0, |symbols|::ROOT_SYMBOL);
     let other: u32 = |fixture|::declare(product, "start", 0, |symbols|::ROOT_SYMBOL);
     mutable parameters: [|machines|::StateParameterNode; 1];
@@ -1186,8 +1203,9 @@ machine check_arguments(
     requires index <= invalid.length
     terminates by invalid.length - index
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
-    transition index < invalid.length {
+    crashes? Trap
+{
+    match index < invalid.length {
         false -> {},
         true -> {
             let start: u32 = pool.args_count;
@@ -1196,7 +1214,7 @@ machine check_arguments(
             |fixture|::check(signature != |types|::TYPE_NONE && |local|::process_argument(pool, signature) == |types|::TYPE_NONE);
             check_arguments(pool, invalid, index + 1)
         }
-    }
+    };
 }
 
 public trait LocalPlanTests {
@@ -1219,7 +1237,8 @@ machine plan(
     expressions: @|values|::ExpressionTable,
     test: @mutable ApplicationPlan
 ) -> |local|::PlanResult
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let invocation: |receiver|::Invocation = |receiver|::Invocation::Completed {
         receiver_type: 3,
         root_id: 1,
@@ -1250,7 +1269,8 @@ machine plan(
 public machine test_plan_requires_the_executed_build_operand()
     satisfies LocalPlanTests::run
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ab: |tickets|::ActivationBuffers = match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Ok { buffers as v } -> move v,
         |tickets|::ActivationBuffersOutcome::Failed -> {
@@ -1352,7 +1372,8 @@ machine run_plan_requires_the_executed_build_operand(
     test: @mutable ApplicationPlan
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable expressions: |values|::ExpressionTable = match |values|::expression_table_create() {
         |values|::ExpressionTableCreateOutcome::Ok { value } -> move value,
         |values|::ExpressionTableCreateOutcome::Failed -> {
@@ -1499,7 +1520,8 @@ machine check_message(
     expected: @[u8]
 )
     reaches |os_vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable text: [u8; 256];
     mutable repeated: |rel|::SyntaxSpan = |rel|::SyntaxSpan { start: 1, end: 2 };
     |fixture|::check(|local|::slot_error(planning, manifest_buffers, plan_buffers, roots, @mutable text[..8], @mutable repeated) == 0);

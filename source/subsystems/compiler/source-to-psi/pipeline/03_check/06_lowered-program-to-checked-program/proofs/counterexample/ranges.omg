@@ -48,7 +48,7 @@ public machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -58,7 +58,7 @@ public machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -82,21 +82,22 @@ public machine interval_intersect(
     left: UnsignedInterval,
     right: UnsignedInterval
 ) -> UnsignedInterval {
-    match !left.nonempty || !right.nonempty {
+    let outcome: UnsignedInterval = match !left.nonempty || !right.nonempty {
         true -> UnsignedInterval { lo: 1u64, hi: 0u64, nonempty: false },
         false -> {
             let lo: u64 = max_u64(left.lo, right.lo);
             let hi: u64 = min_u64(left.hi, right.hi);
             UnsignedInterval { lo: lo, hi: hi, nonempty: lo <= hi }
         }
-    }
+    };
+    outcome
 }
 
 public machine interval_enclose(
     left: UnsignedInterval,
     right: UnsignedInterval
 ) -> UnsignedInterval {
-    match !left.nonempty {
+    let outcome: UnsignedInterval = match !left.nonempty {
         true -> right,
         false ->
             match !right.nonempty {
@@ -107,14 +108,15 @@ public machine interval_enclose(
                         nonempty: true
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Compute an interior point avoiding carrier extremes (`lo + min((hi - lo)/2, 1024)` when `hi - lo >= 2`).
 public machine interior_point_u64(
     iv: UnsignedInterval
 ) -> OptionalU64 {
-    match !iv.nonempty || iv.hi < iv.lo {
+    let outcome: OptionalU64 = match !iv.nonempty || iv.hi < iv.lo {
         true -> OptionalU64 { valid: false, value: 0u64 },
         false -> {
             let span: u64 = iv.hi - iv.lo;
@@ -130,7 +132,8 @@ public machine interior_point_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine init_intervals(
@@ -142,21 +145,22 @@ machine init_intervals(
     requires index <= var_count
     requires var_count <= var_bits.length
     requires var_count <= intervals.length
-    terminates by var_count - index {
+    terminates by var_count - index
+{
     match index >= var_count {
         true -> {},
         false -> {
             intervals[index] = carrier_interval_u64(var_bits[index]);
             init_intervals(index + 1u64, var_count, var_bits, intervals)
         }
-    }
+    };
 }
 
 machine apply_literal_constraint_to_interval(
     current: UnsignedInterval,
     count: RangeConstraint
 ) -> UnsignedInterval {
-    match count.kind == CONS_LE_LIT {
+    let outcome: UnsignedInterval = match count.kind == CONS_LE_LIT {
         true -> interval_intersect(current, UnsignedInterval { lo: 0u64, hi: count.literal, nonempty: true }),
         false ->
             match count.kind == CONS_LT_LIT {
@@ -183,7 +187,8 @@ machine apply_literal_constraint_to_interval(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine apply_literal_constraints(
@@ -196,7 +201,8 @@ machine apply_literal_constraints(
     requires index <= cons_count
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by cons_count - index {
+    terminates by cons_count - index
+{
     match index >= cons_count {
         true -> {},
         false -> {
@@ -209,7 +215,7 @@ machine apply_literal_constraints(
             };
             apply_literal_constraints(index + 1u64, cons_count, var_count, constraints, intervals)
         }
-    }
+    };
 }
 
 machine is_literal_excluded(
@@ -221,8 +227,9 @@ machine is_literal_excluded(
 ) -> bool8
     requires index <= cons_count
     requires cons_count <= constraints.length
-    terminates by cons_count - index {
-    match index >= cons_count {
+    terminates by cons_count - index
+{
+    let outcome: bool8 = match index >= cons_count {
         true -> false,
         false -> {
             let count: RangeConstraint = constraints[index];
@@ -231,7 +238,8 @@ machine is_literal_excluded(
                 false -> is_literal_excluded(index + 1u64, cons_count, var_slot, candidate, constraints)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_up_excluded(
@@ -243,8 +251,9 @@ machine step_up_excluded(
     constraints: @[RangeConstraint]
 ) -> OptionalU64
     requires cons_count <= constraints.length
-    terminates by steps_left {
-    match !is_literal_excluded(0u64, cons_count, var_slot, item_value, constraints) {
+    terminates by steps_left
+{
+    let outcome: OptionalU64 = match !is_literal_excluded(0u64, cons_count, var_slot, item_value, constraints) {
         true ->
             match item_value <= limit_hi {
                 true -> OptionalU64 { valid: true, value: item_value },
@@ -255,7 +264,8 @@ machine step_up_excluded(
                 true -> OptionalU64 { valid: false, value: 0u64 },
                 false -> step_up_excluded(item_value + 1u64, limit_hi, steps_left - 1u64, var_slot, cons_count, constraints)
             }
-    }
+    };
+    outcome
 }
 
 machine step_down_excluded(
@@ -267,8 +277,9 @@ machine step_down_excluded(
     constraints: @[RangeConstraint]
 ) -> OptionalU64
     requires cons_count <= constraints.length
-    terminates by steps_left {
-    match !is_literal_excluded(0u64, cons_count, var_slot, item_value, constraints) {
+    terminates by steps_left
+{
+    let outcome: OptionalU64 = match !is_literal_excluded(0u64, cons_count, var_slot, item_value, constraints) {
         true ->
             match item_value >= limit_lo {
                 true -> OptionalU64 { valid: true, value: item_value },
@@ -279,7 +290,8 @@ machine step_down_excluded(
                 true -> OptionalU64 { valid: false, value: 0u64 },
                 false -> step_down_excluded(item_value - 1u64, limit_lo, steps_left - 1u64, var_slot, cons_count, constraints)
             }
-    }
+    };
+    outcome
 }
 
 // Step interval endpoints past excluded literals before relaxing variable orders.
@@ -293,7 +305,8 @@ machine tighten_exclusions_loop(
     requires entry_value <= var_count
     requires var_count <= intervals.length
     requires cons_count <= constraints.length
-    terminates by var_count - entry_value {
+    terminates by var_count - entry_value
+{
     match entry_value >= var_count {
         true -> {},
         false -> {
@@ -315,7 +328,7 @@ machine tighten_exclusions_loop(
             };
             tighten_exclusions_loop(entry_value + 1u64, var_count, cons_count, constraints, intervals)
         }
-    }
+    };
 }
 
 machine relax_var_orders_pass(
@@ -329,8 +342,9 @@ machine relax_var_orders_pass(
     requires index <= cons_count
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by cons_count - index {
-    match index >= cons_count {
+    terminates by cons_count - index
+{
+    let outcome: bool8 = match index >= cons_count {
         true -> changed,
         false -> {
             let count: RangeConstraint = constraints[index];
@@ -388,7 +402,8 @@ machine relax_var_orders_pass(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_var_orders_rounds(
@@ -400,7 +415,8 @@ machine relax_var_orders_rounds(
 )
     requires cons_count <= constraints.length
     requires var_count <= intervals.length
-    terminates by rounds_left {
+    terminates by rounds_left
+{
     match rounds_left == 0u64 {
         true -> {},
         false -> {
@@ -410,7 +426,7 @@ machine relax_var_orders_rounds(
                 false -> relax_var_orders_rounds(rounds_left - 1u64, cons_count, var_count, constraints, intervals)
             }
         }
-    }
+    };
 }
 
 machine emit_seeds_loop(
@@ -428,8 +444,9 @@ machine emit_seeds_loop(
     requires var_count <= intervals.length
     requires cons_count <= constraints.length
     requires out_cursor <= out_seeds.length
-    terminates by var_count - entry_value {
-    match entry_value >= var_count {
+    terminates by var_count - entry_value
+{
+    let outcome: u64 = match entry_value >= var_count {
         true -> out_cursor,
         false -> {
             let iv: UnsignedInterval = intervals[entry_value];
@@ -457,7 +474,8 @@ machine emit_seeds_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compute concrete `[lower, upper, interior]` counterexample seeds for unsigned integer variables.
@@ -473,8 +491,9 @@ public machine compute_integer_seeds(
     requires var_count <= var_bits.length
     requires var_count <= is_defined.length
     requires var_count <= intervals.length
-    requires cons_count <= constraints.length {
-    match var_count == 0u64 {
+    requires cons_count <= constraints.length
+{
+    let outcome: u64 = match var_count == 0u64 {
         true -> 0u64,
         false -> {
             init_intervals(0u64, var_count, var_bits, intervals);
@@ -488,7 +507,8 @@ public machine compute_integer_seeds(
             };
             emit_seeds_loop(0u64, var_count, 0u64, cons_count, is_defined, constraints, intervals, out_seeds)
         }
-    }
+    };
+    outcome
 }
 
 public data ExcludedEntry [copy] {
@@ -507,12 +527,13 @@ machine is_excluded_sorted_step(
 ) -> bool8
     requires low_index <= entries.length
     requires remaining_span <= entries.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= entries.length - low_index {
+            match half_span < remaining_span && half_span <= entries.length - low_index {
                 false -> false,
                 true -> {
                     let mid_index: u64 = low_index + half_span;
@@ -528,7 +549,8 @@ machine is_excluded_sorted_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_literal_excluded_sorted(
@@ -537,7 +559,8 @@ public machine is_literal_excluded_sorted(
     candidate: u64,
     entries: @[ExcludedEntry]
 ) -> bool8
-    requires entry_count <= entries.length {
+    requires entry_count <= entries.length
+{
     is_excluded_sorted_step(0u64, entry_count, var_slot, candidate, entries)
 }
 
@@ -557,8 +580,9 @@ machine seed_csr_worklist_vars(
     requires var_count <= worklist.length
     requires var_index <= var_count
     requires queue_len <= var_index
-    terminates by var_count - var_index {
-    match var_index >= var_count {
+    terminates by var_count - var_index
+{
+    let outcome: u64 = match var_index >= var_count {
         true -> queue_len,
         false -> {
             pop_counts[var_index] = 0u64;
@@ -574,7 +598,8 @@ machine seed_csr_worklist_vars(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine relax_lower_edges_step(
@@ -601,8 +626,9 @@ machine relax_lower_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos {
-    match edge_pos >= edge_end {
+    terminates by edge_end - edge_pos
+{
+    let outcome: u64 = match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
             let cons_index: u64 = lower_edges[edge_pos];
@@ -723,7 +749,8 @@ machine relax_lower_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_lower_worklist(
@@ -748,7 +775,8 @@ machine drain_lower_worklist(
     requires var_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel {
+    terminates by fuel
+{
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -848,7 +876,7 @@ machine drain_lower_worklist(
                 }
             }
         }
-    }
+    };
 }
 
 machine relax_upper_edges_step(
@@ -875,8 +903,9 @@ machine relax_upper_edges_step(
     requires edge_pos <= edge_end
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by edge_end - edge_pos {
-    match edge_pos >= edge_end {
+    terminates by edge_end - edge_pos
+{
+    let outcome: u64 = match edge_pos >= edge_end {
         true -> queue_len,
         false -> {
             let cons_index: u64 = upper_edges[edge_pos];
@@ -997,7 +1026,8 @@ machine relax_upper_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine drain_upper_worklist(
@@ -1022,7 +1052,8 @@ machine drain_upper_worklist(
     requires var_count <= worklist.length
     requires queue_head < worklist.length
     requires queue_len <= worklist.length
-    terminates by fuel {
+    terminates by fuel
+{
     match queue_len == 0u64 || fuel == 0u64 {
         true -> {},
         false -> {
@@ -1122,7 +1153,7 @@ machine drain_upper_worklist(
                 }
             }
         }
-    }
+    };
 }
 
 // Forward lower-bound and backward upper-bound CSR worklist relaxation over variable orders.
@@ -1146,7 +1177,8 @@ public machine relax_var_orders_csr_worklist(
     requires var_count <= intervals.length
     requires var_count <= in_worklist.length
     requires var_count <= pop_counts.length
-    requires var_count <= worklist.length {
+    requires var_count <= worklist.length
+{
     let fuel: u64 = var_count * 4u64;
     let lower_seed_len: u64 = seed_csr_worklist_vars(0u64, var_count, lower_offsets, in_worklist, pop_counts, worklist, 0u64);
     match lower_seed_len <= worklist.length {
@@ -1193,7 +1225,8 @@ public machine propagate_determined_equations_kahn(
     requires remaining_inputs.length >= rules.length
     requires queue.length >= value_count
     requires queued.length >= value_count
-    ensures result <= value_count {
+    ensures result <= value_count
+{
     zero_u64_slice(watcher_offsets, value_count + 1u64, 0u64);
     zero_bool_slice(queued, value_count, 0u64);
     count_rule_watchers(value_count, rules, rule_inputs, watcher_offsets, 0u64);
@@ -1238,14 +1271,15 @@ public machine propagate_determined_equations_kahn(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = 0u64;
                 zero_u64_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_bool_slice(
@@ -1254,14 +1288,15 @@ public machine propagate_determined_equations_kahn(
         item_index: u64
     )
         requires limit_count <= items.length && item_index <= limit_count
-        terminates by limit_count - item_index {
-        transition item_index < limit_count {
+        terminates by limit_count - item_index
+    {
+        match item_index < limit_count {
             false -> {},
             true -> {
                 items[item_index] = false;
                 zero_bool_slice(items, limit_count, item_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_single_rule_inputs(
@@ -1273,8 +1308,9 @@ public machine propagate_determined_equations_kahn(
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
         requires end_pos <= inputs.length && position <= end_pos
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        match position < end_pos {
             false -> {},
             true -> {
                 let input_slot: u64 = inputs[position];
@@ -1291,7 +1327,7 @@ public machine propagate_determined_equations_kahn(
                 };
                 count_single_rule_inputs(v_count, inputs, position + 1u64, end_pos, offsets)
             }
-        }
+        };
     }
 
     machine count_rule_watchers(
@@ -1302,8 +1338,9 @@ public machine propagate_determined_equations_kahn(
         rule_index: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && rule_index <= eq_rules.length
-        terminates by eq_rules.length - rule_index {
-        transition rule_index < eq_rules.length {
+        terminates by eq_rules.length - rule_index
+    {
+        match rule_index < eq_rules.length {
             false -> {},
             true -> {
                 let rule: DirectedEquationRule = eq_rules[rule_index];
@@ -1313,7 +1350,7 @@ public machine propagate_determined_equations_kahn(
                 };
                 count_rule_watchers(v_count, eq_rules, inputs, offsets, rule_index + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_sum_offsets(
@@ -1323,8 +1360,9 @@ public machine propagate_determined_equations_kahn(
         running_sum: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 && slot_index <= v_count
-        terminates by v_count - slot_index {
-        transition slot_index < v_count {
+        terminates by v_count - slot_index
+    {
+        match slot_index < v_count {
             false -> {
                 offsets[v_count] = running_sum;
             },
@@ -1337,7 +1375,7 @@ public machine propagate_determined_equations_kahn(
                 offsets[slot_index] = running_sum;
                 prefix_sum_offsets(offsets, v_count, slot_index + 1u64, next_sum)
             }
-        }
+        };
     }
 
     machine fill_single_rule_inputs(
@@ -1351,8 +1389,9 @@ public machine propagate_determined_equations_kahn(
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64
         requires end_pos <= inputs.length && position <= end_pos
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        match position < end_pos {
             false -> {},
             true -> {
                 let input_slot: u64 = inputs[position];
@@ -1371,7 +1410,7 @@ public machine propagate_determined_equations_kahn(
                 };
                 fill_single_rule_inputs(v_count, rule_index, inputs, position + 1u64, end_pos, cursors, watch_list)
             }
-        }
+        };
     }
 
     machine fill_watcher_csr(
@@ -1383,8 +1422,9 @@ public machine propagate_determined_equations_kahn(
         rule_index: u64
     )
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && cursors.length >= v_count + 1u64 && rule_index <= eq_rules.length
-        terminates by eq_rules.length - rule_index {
-        transition rule_index < eq_rules.length {
+        terminates by eq_rules.length - rule_index
+    {
+        match rule_index < eq_rules.length {
             false -> {},
             true -> {
                 let rule: DirectedEquationRule = eq_rules[rule_index];
@@ -1394,14 +1434,15 @@ public machine propagate_determined_equations_kahn(
                 };
                 fill_watcher_csr(v_count, eq_rules, inputs, cursors, watch_list, rule_index + 1u64)
             }
-        }
+        };
     }
 
     machine restore_offsets(
         offsets: @mutable [u64],
         v_count: u64
     )
-        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64 {
+        requires v_count <= MAX_COUNTEREXAMPLE_VARS && offsets.length >= v_count + 1u64
+    {
         shift_back(offsets, v_count)
 
         machine shift_back(
@@ -1409,8 +1450,9 @@ public machine propagate_determined_equations_kahn(
             cursor: u64
         )
             requires cursor < rows.length
-            terminates by cursor {
-            transition cursor > 0u64 {
+            terminates by cursor
+        {
+            match cursor > 0u64 {
                 false -> {
                     rows[0u64] = 0u64;
                 },
@@ -1418,7 +1460,7 @@ public machine propagate_determined_equations_kahn(
                     rows[cursor] = rows[cursor - 1u64];
                     shift_back(rows, cursor - 1u64)
                 }
-            }
+            };
         }
     }
 
@@ -1429,7 +1471,8 @@ public machine propagate_determined_equations_kahn(
         has_ovr: bool8,
         ovr_slot: u64
     ) -> bool8
-        requires v_count <= unreached_flags.length {
+        requires v_count <= unreached_flags.length
+    {
         slot < v_count && ((has_ovr && slot == ovr_slot) || !unreached_flags[slot])
     }
 
@@ -1446,8 +1489,9 @@ public machine propagate_determined_equations_kahn(
     ) -> u64
         requires v_count <= unreached_flags.length && v_count <= det_flags.length
         requires end_pos <= inputs.length && position <= end_pos
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: u64 = match position < end_pos {
             false -> missing_acc,
             true -> {
                 let input_slot: u64 = inputs[position];
@@ -1468,7 +1512,8 @@ public machine propagate_determined_equations_kahn(
                 };
                 count_missing_inputs(v_count, inputs, position + 1u64, end_pos, unreached_flags, has_ovr, ovr_slot, det_flags, next_missing)
             }
-        }
+        };
+        outcome
     }
 
     machine seed_ready_rules(
@@ -1489,8 +1534,9 @@ public machine propagate_determined_equations_kahn(
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires rule_index <= eq_rules.length && tail <= wl.length
         ensures result <= wl.length
-        terminates by eq_rules.length - rule_index {
-        transition rule_index < eq_rules.length {
+        terminates by eq_rules.length - rule_index
+    {
+        let outcome: u64 = match rule_index < eq_rules.length {
             false -> tail,
             true -> {
                 let rule: DirectedEquationRule = eq_rules[rule_index];
@@ -1533,7 +1579,8 @@ public machine propagate_determined_equations_kahn(
                 };
                 seed_ready_rules(v_count, eq_rules, inputs, unreached_flags, has_ovr, ovr_slot, det_flags, rem_inputs, wl, in_wl, rule_index + 1u64, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine relax_single_watched_rule(
@@ -1552,8 +1599,9 @@ public machine propagate_determined_equations_kahn(
         requires v_count <= MAX_COUNTEREXAMPLE_VARS && unreached_flags.length >= v_count && det_flags.length >= v_count
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires tail <= wl.length
-        ensures result <= wl.length {
-        match rule_index < eq_rules.length && rule_index < rem_inputs.length {
+        ensures result <= wl.length
+    {
+        let outcome: u64 = match rule_index < eq_rules.length && rule_index < rem_inputs.length {
             false -> tail,
             true -> {
                 let remaining: u64 = rem_inputs[rule_index];
@@ -1591,7 +1639,8 @@ public machine propagate_determined_equations_kahn(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine relax_watched_rules(
@@ -1613,8 +1662,9 @@ public machine propagate_determined_equations_kahn(
         requires rem_inputs.length >= eq_rules.length && wl.length >= v_count && in_wl.length >= v_count
         requires end_pos <= watch_list.length && position <= end_pos && tail <= wl.length
         ensures result <= wl.length
-        terminates by end_pos - position {
-        transition position < end_pos {
+        terminates by end_pos - position
+    {
+        let outcome: u64 = match position < end_pos {
             false -> tail,
             true -> {
                 let next_tail: u64 = relax_single_watched_rule(
@@ -1646,7 +1696,8 @@ public machine propagate_determined_equations_kahn(
                     next_tail
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine drain_equation_queue(
@@ -1669,8 +1720,9 @@ public machine propagate_determined_equations_kahn(
         requires offsets.length >= v_count + 1u64 && rem_inputs.length >= eq_rules.length
         requires wl.length >= v_count && in_wl.length >= v_count
         requires head <= tail && tail <= wl.length
-        terminates by budget {
-        transition head >= tail || budget == 0u64 {
+        terminates by budget
+    {
+        match head >= tail || budget == 0u64 {
             true -> {},
             false -> {
                 let input_slot: u64 = wl[head];
@@ -1737,7 +1789,7 @@ public machine propagate_determined_equations_kahn(
                     }
                 }
             }
-        }
+        };
     }
 
     machine count_determined_values(
@@ -1748,14 +1800,16 @@ public machine propagate_determined_equations_kahn(
     ) -> u64
         requires v_count <= det_flags.length && slot_index <= v_count && accumulator <= slot_index
         ensures result <= v_count
-        terminates by v_count - slot_index {
-        transition slot_index < v_count {
+        terminates by v_count - slot_index
+    {
+        let outcome: u64 = match slot_index < v_count {
             false -> accumulator,
             true ->
                 match det_flags[slot_index] {
                     true -> count_determined_values(v_count, det_flags, slot_index + 1u64, accumulator + 1u64),
                     false -> count_determined_values(v_count, det_flags, slot_index + 1u64, accumulator)
                 }
-        }
+        };
+        outcome
     }
 }

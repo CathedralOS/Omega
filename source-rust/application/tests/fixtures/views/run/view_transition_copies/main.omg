@@ -12,9 +12,12 @@ machine first(view: @[u8]) -> u32 ensures result <= 255 {
 // Sums first(x) + first(y) over `rounds` rounds with the views unchanged.
 machine kept(x: @[u8], y: @[u8], rounds: u32, acc: u32) -> u32 terminates? {
     transition rounds > 0 && acc < 1000 {
-        true -> kept(x, y, rounds - 1, acc + first(x) + first(y)),
+        true -> kept_advance(x, y, rounds, acc),
         false -> acc
     }
+
+    machine kept_advance(x: @[u8], y: @[u8], rounds: u32, acc: u32) -> u32 terminates?
+        requires rounds > 0 && acc < 1000 { kept(x, y, rounds - 1, acc + first(x) + first(y)) }
 }
 
 machine main() terminates? crashes? Trap {

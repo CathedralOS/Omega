@@ -18,15 +18,17 @@ machine field_paths_strictly_ascending(
 ) -> bool8
     requires field_count <= field_path_keys.length
     requires field_index <= field_count
-    terminates by field_count - field_index {
-    match field_count > 1u64 && field_index < field_count - 1u64 {
+    terminates by field_count - field_index
+{
+    let outcome: bool8 = match field_count > 1u64 && field_index < field_count - 1u64 {
         true ->
             match field_path_keys[field_index] < field_path_keys[field_index + 1u64] {
                 true -> field_paths_strictly_ascending(field_path_keys, field_count, field_index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine binary_search_field_path(
@@ -40,8 +42,9 @@ machine binary_search_field_path(
     requires high_index <= field_count
     requires low_index <= high_index
     ensures result <= field_count
-    terminates by high_index - low_index {
-    match low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> field_count,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
@@ -65,7 +68,8 @@ machine binary_search_field_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_field_path_fast(
@@ -74,8 +78,9 @@ machine lookup_field_path_fast(
     target_path_key: u64
 ) -> u64
     requires field_count <= field_path_keys.length
-    ensures result <= field_count {
-    match field_count == 0u64 {
+    ensures result <= field_count
+{
+    let outcome: u64 = match field_count == 0u64 {
         true -> 0u64,
         false -> {
             let first: u64 = field_path_keys[0u64];
@@ -108,7 +113,8 @@ machine lookup_field_path_fast(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_original_test_group_loan(
@@ -123,10 +129,11 @@ public machine validate_original_test_group_loan(
     field_count: u64,
     disabled_path_key: u64
 ) -> OriginalGroupLoanValidation
-    requires field_count <= field_path_keys.length {
+    requires field_count <= field_path_keys.length
+{
     let header_ok: bool8 = has_group_shape && artifact_matches && argument_index == 0u64 && is_mutable_borrow && argument_path_is_empty && referent_path_is_empty
         && boundary_and_view_authorized;
-    match header_ok {
+    let outcome: OriginalGroupLoanValidation = match header_ok {
         false -> OriginalGroupLoanValidation {
                 status: GROUP_LOAN_INVALID_HEADER,
                 disabled_field_index: 0u64
@@ -148,5 +155,6 @@ public machine validate_original_test_group_loan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

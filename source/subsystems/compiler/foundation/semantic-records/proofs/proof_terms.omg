@@ -39,7 +39,7 @@ public data ProofTermNode [copy] {
 public machine proof_term_has_nested_terms(
     node: ProofTermNode
 ) -> bool8 {
-    match node.kind == PROOF_TERM_ARRAY || node.kind == PROOF_TERM_CONSTRUCTION {
+    transition node.kind == PROOF_TERM_ARRAY || node.kind == PROOF_TERM_CONSTRUCTION {
         true -> node.child_count > 0u64,
         false -> false
     }
@@ -49,7 +49,7 @@ public machine proof_term_has_nested_terms(
 public machine proof_term_rank(
     kind: u8
 ) -> u8 {
-    match kind <= PROOF_TERM_PROJECTION {
+    transition kind <= PROOF_TERM_PROJECTION {
         true -> kind,
         false -> 255u8
     }
@@ -59,7 +59,7 @@ public machine proof_term_rank(
 public machine validate_proof_term_node(
     node: ProofTermNode
 ) -> u8 {
-    match node.kind {
+    let outcome: u8 = match node.kind {
         0u8 ->
             // Mathematical: requires non-empty type_identity and proof_evidence.
             match node.type_id_len == 0u64 || node.evidence_len == 0u64 {
@@ -110,7 +110,8 @@ public machine validate_proof_term_node(
                 false -> PROOF_OK
             },
         _ -> PROOF_ERR_INVALID_KIND
-    }
+    };
+    outcome
 }
 
 machine validate_nodes_loop(
@@ -119,15 +120,26 @@ machine validate_nodes_loop(
     node_index: u64
 ) -> u8
     requires node_index <= count && count <= nodes.length
-    terminates by count - node_index {
-    match node_index < count {
+    terminates by count - node_index
+{
+    transition node_index < count {
         false -> PROOF_OK,
-        true -> {
-            let status: u8 = validate_proof_term_node(nodes[node_index]);
-            match status == PROOF_OK {
-                true -> validate_nodes_loop(nodes, count, node_index + 1u64),
-                false -> status
-            }
+        true -> validate_nodes_loop_advance(nodes, count, node_index)
+    }
+
+    machine validate_nodes_loop_advance(
+        nodes: @[ProofTermNode],
+        count: u64,
+        node_index: u64
+    ) -> u8
+        requires node_index <= count && count <= nodes.length
+        terminates by count - node_index
+        requires node_index < count
+    {
+        let status: u8 = validate_proof_term_node(nodes[node_index]);
+        transition status == PROOF_OK {
+            true -> validate_nodes_loop(nodes, count, node_index + 1u64),
+            false -> status
         }
     }
 }
@@ -137,7 +149,7 @@ public machine validate_proof_term_nodes(
     nodes: @[ProofTermNode],
     count: u64
 ) -> u8 {
-    match count == 0u64 {
+    let outcome: u8 = match count == 0u64 {
         true -> PROOF_OK,
         false ->
             match count <= nodes.length {
@@ -148,7 +160,8 @@ public machine validate_proof_term_nodes(
                         false -> validate_nodes_loop(nodes, count, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProofTerm::visit_value_ids` fast classification: returns true only
@@ -156,14 +169,15 @@ public machine validate_proof_term_nodes(
 public machine proof_term_can_contain_value_ids(
     node: ProofTermNode
 ) -> bool8 {
-    match node.kind == PROOF_TERM_SCALAR {
+    let outcome: bool8 = match node.kind == PROOF_TERM_SCALAR {
         true -> true,
         false ->
             match node.kind == PROOF_TERM_MATHEMATICAL_APPLICATION {
                 true -> node.arg_count > 0u64,
                 false -> proof_term_has_nested_terms(node)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ProofTermField::validate`: requires non-empty field identity before
@@ -172,7 +186,7 @@ public machine validate_proof_term_field(
     field_identity_len: u64,
     term_node: ProofTermNode
 ) -> u8 {
-    match field_identity_len == 0u64 {
+    transition field_identity_len == 0u64 {
         true -> PROOF_ERR_EMPTY_FIELD_IDENTITY,
         false -> validate_proof_term_node(term_node)
     }

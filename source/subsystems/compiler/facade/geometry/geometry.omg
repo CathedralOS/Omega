@@ -16,8 +16,9 @@ public machine lookup_field_type_shape(
     type_count: u64,
     shapes: @[|geometry|::Shape]
 ) -> |geometry|::Shape
-    requires type_count <= rows.length, type_count <= shapes.length {
-    match field_type {
+    requires type_count <= rows.length, type_count <= shapes.length
+{
+    let outcome: |geometry|::Shape = match field_type {
         |sfield|::FieldType::Scalar { value } -> |geometry|::field(value),
         |sfield|::FieldType::Atomic { value } -> |geometry|::field(value),
         |sfield|::FieldType::IeeeFloat { format } -> |geometry|::ieee_float(format),
@@ -33,7 +34,8 @@ public machine lookup_field_type_shape(
             }
         },
         _ -> |geometry|::Shape { .. }
-    }
+    };
+    outcome
 }
 
 // Records and sum payloads place the same checked fields. Keep the end
@@ -65,7 +67,8 @@ machine measure_fields(
     offset: u64,
     count: u64
 ) -> FieldLayout
-    requires type_count <= rows.length, type_count <= shapes.length {
+    requires type_count <= rows.length, type_count <= shapes.length
+{
     let empty: FieldLayout = FieldLayout { ok: true, next_offset: offset, alignment: 1, .. };
     measure_remaining(semantic, rows, type_count, shapes, count, empty)
 
@@ -78,9 +81,10 @@ machine measure_fields(
         current: FieldLayout
     ) -> FieldLayout
         requires type_count <= rows.length, type_count <= shapes.length
-        terminates by remaining {
+        terminates by remaining
+    {
         mutable field: |sfield|::FieldDeclaration;
-        transition {
+        let outcome: FieldLayout = match {
             remaining == 0 -> current,
             |sfield|::decode_field(semantic, current.next_offset, @mutable field) != |codec|::CODEC_OK -> FieldLayout { .. },
             _ -> {
@@ -94,7 +98,7 @@ machine measure_fields(
                             current.size,
                             |ordering|::Placement { size: shape.size, alignment: shape.alignment, .. }
                         );
-                        transition !shape.ok || !end.ok {
+                        match !shape.ok || !end.ok {
                             true -> FieldLayout { .. },
                             false -> {
                                 next.size = end.value;
@@ -124,7 +128,8 @@ machine measure_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -132,7 +137,7 @@ machine padded_shape(
     fields: FieldLayout
 ) -> |geometry|::Shape {
     let aligned: |ordering|::CheckedU32 = |ordering|::checked_align_up_u32(fields.size, fields.alignment);
-    match fields.ok && aligned.ok {
+    transition fields.ok && aligned.ok {
         true -> |geometry|::Shape { ok: true, size: aligned.value, alignment: fields.alignment },
         false -> |geometry|::Shape { .. }
     }
@@ -157,10 +162,11 @@ machine resolve_sum_cases_loop(
     second_alignment: u32
 ) -> |geometry|::Shape
     requires type_count <= rows.length, type_count <= shapes.length, case_index <= case_count
-    terminates by case_count - case_index {
-    transition case_index == case_count {
+    terminates by case_count - case_index
+{
+    let outcome: |geometry|::Shape = match case_index == case_count {
         true -> {
-            transition common_live == 0u64 && case_count == 2u64 && first_empty && second_single_reference {
+            match common_live == 0u64 && case_count == 2u64 && first_empty && second_single_reference {
                 true -> |geometry|::Shape { ok: true, size: second_size, alignment: second_alignment },
                 false -> {
                     let tag_size: u32 = match case_count <= 256u64 {
@@ -206,12 +212,12 @@ machine resolve_sum_cases_loop(
         false -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
             let field_count: |wire|::ReadU64Result = |structural|::read_case_field_count(@mutable reader, semantic);
-            transition field_count.status != |codec|::CODEC_OK {
+            match field_count.status != |codec|::CODEC_OK {
                 true -> |geometry|::Shape { .. },
                 false -> {
                     let payload: FieldLayout = measure_fields(semantic, rows, type_count, shapes, reader.offset, field_count.value);
                     let padded: |geometry|::Shape = padded_shape(payload);
-                    transition !padded.ok {
+                    match !padded.ok {
                         true -> |geometry|::Shape { .. },
                         false -> {
                             let largest_size: u32 = match padded.size > max_payload_size {
@@ -261,7 +267,8 @@ machine resolve_sum_cases_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_primitive(
@@ -290,7 +297,7 @@ machine read_literal_array(
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
     let element: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, semantic);
     let extent: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, semantic);
-    transition element.status == |codec|::CODEC_OK && extent.status == |codec|::CODEC_OK && extent.value == |stype|::EXTENT_LITERAL {
+    let outcome: LiteralArray = match element.status == |codec|::CODEC_OK && extent.status == |codec|::CODEC_OK && extent.value == |stype|::EXTENT_LITERAL {
         false -> LiteralArray { .. },
         true -> {
             let length: |wire|::ReadU64Result = |wire|::read_u64(@mutable reader, semantic);
@@ -299,7 +306,8 @@ machine read_literal_array(
                 false -> LiteralArray { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A zero dimension can enclose a primitive array too large to lay out
@@ -311,20 +319,21 @@ machine has_primitive_leaf(
     type_index: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 || type_index >= rows.length -> false,
         _ -> {
             let row: |structural|::StructuralRow = rows[type_index];
             let tag: u8 = row.header.shape.shape_tag;
-            transition {
+            match {
                 is_primitive(tag) -> {
                     let scalar: |places|::ReadScalarTypeResult = read_primitive(semantic, row);
                     scalar.status == |codec|::CODEC_OK && |geometry|::has_storage_codec(scalar.value)
                 },
                 tag == |stype|::TAG_FIXED_ARRAY -> {
                     let array: LiteralArray = read_literal_array(semantic, row);
-                    transition array.element == 0 {
+                    match array.element == 0 {
                         true -> false,
                         false -> {
                             let element: u64 = |structural|::structural_type_position(rows, array.element);
@@ -335,7 +344,8 @@ machine has_primitive_leaf(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compute_type_shape_tag(
@@ -345,9 +355,10 @@ machine compute_type_shape_tag(
     type_count: u64,
     shapes: @[|geometry|::Shape]
 ) -> |geometry|::Shape
-    requires type_count <= rows.length, type_count <= shapes.length {
+    requires type_count <= rows.length, type_count <= shapes.length
+{
     let tag: u8 = row.header.shape.shape_tag;
-    transition {
+    let outcome: |geometry|::Shape = match {
         is_primitive(tag) -> {
             let scalar: |places|::ReadScalarTypeResult = read_primitive(semantic, row);
             match scalar.status == |codec|::CODEC_OK {
@@ -357,7 +368,7 @@ machine compute_type_shape_tag(
         },
         tag == |stype|::TAG_REFERENCE -> {
             let referent: u64 = |structural|::structural_type_position(@rows[..type_count], row.target_type);
-            transition {
+            match {
                 referent >= type_count -> |geometry|::Shape { .. },
                 !is_primitive(rows[referent].header.shape.shape_tag) -> |geometry|::reference(false),
                 _ -> {
@@ -383,7 +394,7 @@ machine compute_type_shape_tag(
         },
         tag == |stype|::TAG_ATOMIC_CELL -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.header.shape.offset };
-            transition row.payload_end > semantic.length || reader.offset >= row.payload_end {
+            match row.payload_end > semantic.length || reader.offset >= row.payload_end {
                 true -> |geometry|::Shape { .. },
                 false -> {
                     let resident: |places|::ReadScalarTypeResult = |structural|::read_atomic_resident(@mutable reader, @semantic[..row.payload_end]);
@@ -416,7 +427,7 @@ machine compute_type_shape_tag(
         tag == |stype|::TAG_FIXED_ARRAY -> {
             let array: LiteralArray = read_literal_array(semantic, row);
             let element: u64 = |structural|::structural_type_position(@rows[..type_count], array.element);
-            transition {
+            match {
                 array.element == 0 || element >= type_count -> |geometry|::Shape { .. },
                 shapes[element].ok -> |geometry|::fixed_array(shapes[element], array.length, row.header.type_id),
                 array.length == 0 && has_primitive_leaf(semantic, @rows[..type_count], element, type_count) -> |geometry|::Shape { ok: true, alignment: 1, .. },
@@ -489,7 +500,8 @@ machine compute_type_shape_tag(
             }
         },
         _ -> |geometry|::Shape { .. }
-    }
+    };
+    outcome
 }
 
 // Resolve each type once its children have known geometry. A pass with
@@ -499,7 +511,8 @@ public machine resolve_type_shapes(
     rows: @[|structural|::StructuralRow],
     shapes: @mutable [|geometry|::Shape]
 )
-    requires rows.length == shapes.length {
+    requires rows.length == shapes.length
+{
     clear_shapes(shapes, 0);
     resolve_passes(semantic, rows, shapes, rows.length)
 
@@ -508,14 +521,15 @@ public machine resolve_type_shapes(
         type_index: u64
     )
         requires type_index <= shapes.length
-        terminates by shapes.length - type_index {
-        transition type_index < shapes.length {
+        terminates by shapes.length - type_index
+    {
+        match type_index < shapes.length {
             true -> {
                 shapes[type_index] = |geometry|::Shape { .. };
                 clear_shapes(shapes, type_index + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine resolve_passes(
@@ -525,9 +539,11 @@ public machine resolve_type_shapes(
         remaining: u64
     )
         requires rows.length == shapes.length
-        terminates by remaining {
+        terminates by remaining
+    {
         // Stop at the fixed point or after one pass per type.
-        transition remaining > 0 && resolve_pass(semantic, rows, shapes, 0, false) {
+        let selected_branch: bool8 = remaining > 0 && resolve_pass(semantic, rows, shapes, 0, false);
+        transition selected_branch {
             true -> resolve_passes(semantic, rows, shapes, remaining - 1),
             false -> {}
         }
@@ -541,8 +557,9 @@ public machine resolve_type_shapes(
         progress: bool8
     ) -> bool8
         requires rows.length == shapes.length, type_index <= rows.length
-        terminates by rows.length - type_index {
-        transition {
+        terminates by rows.length - type_index
+    {
+        let outcome: bool8 = match {
             type_index == rows.length -> progress,
             shapes[type_index].ok -> resolve_pass(semantic, rows, shapes, type_index + 1, progress),
             _ -> {
@@ -550,6 +567,7 @@ public machine resolve_type_shapes(
                 shapes[type_index] = shape;
                 resolve_pass(semantic, rows, shapes, type_index + 1, progress || shape.ok)
             }
-        }
+        };
+        outcome
     }
 }

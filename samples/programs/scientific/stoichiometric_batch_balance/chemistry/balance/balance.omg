@@ -33,7 +33,7 @@ machine signature_of(
     third: i64 in |numeric_policy|::Wrapping,
     fourth: i64 in |numeric_policy|::Wrapping
 ) -> |model|::Signature {
-    match species as - |numeric_policy|::Wrapping {
+    transition species as - |numeric_policy|::Wrapping {
         3 -> absent_signature(first, second, third),
         _ -> present_signature(first, second, third, fourth)
     }
@@ -47,7 +47,7 @@ machine axis<'row>(
     third: @'row [i64 in |numeric_policy|::Wrapping; 4],
     which: i64
 ) -> @'row [i64 in |numeric_policy|::Wrapping; 4] {
-    match which {
+    transition which {
         0 -> first,
         1 -> second,
         _ -> third
@@ -68,7 +68,7 @@ machine reactant_window<'row>(
     which: i64
 ) -> @'row [i64 in |numeric_policy|::Wrapping]
     ensures result.length == 2 {
-    match which {
+    transition which {
         0 -> @row[0..2],
         _ -> @row[2..4]
     }
@@ -81,7 +81,7 @@ machine mutable_reactant_window<'row>(
     which: i64
 ) -> @'row mutable [i64 in |numeric_policy|::Wrapping]
     ensures result.length == 2 {
-    match which {
+    transition which {
         0 -> @mutable row[0..2],
         _ -> @mutable row[2..4]
     }

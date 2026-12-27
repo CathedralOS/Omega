@@ -81,7 +81,7 @@ machine entry_start()
     let audited: bool8 = |merkle|::audit(@block);
     |chacha|::apply(@mutable block);
     let decrypted: bool8 = |merkle|::equal(@block[..], @plaintext[..]);
-    transition encrypted && audited && decrypted {
+    match encrypted && audited && decrypted {
         true -> {
             |console|::Console::write_line("ChaCha20 verified 64 bytes and recovered the plaintext");
             |console|::Console::write_line("SHA-256 verified two proofs and rejected record, position and path changes");
@@ -90,5 +90,5 @@ machine entry_start()
         _ -> {
             |process_exit|::ProcessExit::exit_process(1);
         }
-    }
+    };
 }

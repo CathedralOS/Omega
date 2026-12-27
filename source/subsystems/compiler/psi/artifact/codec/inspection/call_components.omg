@@ -100,15 +100,17 @@ machine visit_roots(
     index: u64
 ) -> bool8
     requires index <= graph.count
-    terminates by graph.count - index {
-    transition {
+    terminates by graph.count - index
+{
+    let outcome: bool8 = match {
         index == graph.count -> true,
         index >= visits.length -> false,
         visits[index].discovery != 0 -> visit_roots(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, steps, index + 1),
         !discover(visits, open, discovered, open_count, index, 0) || !walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, index + 1, steps) ->
             false,
         _ -> visit_roots(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, steps, index + 1)
-    }
+    };
+    outcome
 }
 
 machine discover(
@@ -121,7 +123,7 @@ machine discover(
 ) -> bool8 {
     let position: u64 = $open_count;
     let discovery: u64 = ($discovered) +| 1;
-    transition {
+    let outcome: bool8 = match {
         index >= visits.length || position >= open.length -> false,
         _ -> {
             visits[index] = Visit { discovery: discovery, earliest: discovery, parent: parent, .. };
@@ -130,7 +132,8 @@ machine discover(
             $discovered = discovery;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine walk(
@@ -146,9 +149,10 @@ machine walk(
     current: u64,
     steps: u64
 ) -> bool8
-    terminates by steps {
+    terminates by steps
+{
     let index: u64 = current -| 1;
-    transition {
+    let outcome: bool8 = match {
         current == 0 -> true,
         steps == 0 || index >= visits.length || index >= machines.length -> false,
         _ -> {
@@ -159,7 +163,7 @@ machine walk(
                 Edge::Invalid -> false,
                 Edge::Local -> walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, current, steps - 1),
                 Edge::Finished -> {
-                    transition row.earliest != row.discovery || close(visits, open, open_count, index) {
+                    match row.earliest != row.discovery || close(visits, open, open_count, index) {
                         false -> false,
                         true -> {
                             lower(visits, row.parent -| 1, row.parent != 0, row.earliest);
@@ -168,10 +172,10 @@ machine walk(
                     }
                 },
                 Edge::Target { index as target } -> {
-                    transition {
+                    match {
                         target >= visits.length -> false,
                         visits[target].discovery == 0 -> {
-                            transition discover(visits, open, discovered, open_count, target, current) {
+                            match discover(visits, open, discovered, open_count, target, current) {
                                 true -> walk(visits, open, discovered, open_count, graph, graph_rows, machines, heads, operations, target +| 1, steps - 1),
                                 false -> false
                             }
@@ -191,7 +195,8 @@ machine walk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lower(
@@ -225,7 +230,7 @@ machine edge_at(
     let block: u64 = caller.body.first_block +| position;
     let ordinal: u64 = position -| blocks;
     let operation: u64 = caller.first_operation +| ordinal;
-    transition {
+    let outcome: Edge = match {
         position < blocks && block >= heads.length -> Edge::Invalid,
         position < blocks && heads[block] == 0 -> Edge::Local,
         position < blocks -> target_edge(graph, graph_rows, heads[block]),
@@ -234,7 +239,8 @@ machine edge_at(
         operations[operation].kind == |scalar|::CALL_MACHINE -> target_edge(graph, graph_rows, operations[operation].callee),
         !|scalar|::direct_call(operations[operation].kind) || !(operations[operation].external in |scalar|::ExternalCall::None) -> Edge::Local,
         _ -> target_edge(graph, graph_rows, operations[operation].callee)
-    }
+    };
+    outcome
 }
 
 machine target_edge(
@@ -265,17 +271,18 @@ machine close(
         root: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || remaining > open.length || root >= visits.length -> false,
             _ -> {
                 let member: u64 = open[remaining - 1];
-                transition {
+                match {
                     member >= visits.length -> false,
                     _ -> {
                         visits[member].component = root + 1;
                         $open_count = remaining - 1;
-                        transition member == root {
+                        match member == root {
                             true -> true,
                             false -> {
                                 visits[root].recursive = true;
@@ -285,7 +292,8 @@ machine close(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,7 +306,8 @@ public machine publish_groups(
     machines: @mutable [|program|::MachineSummary],
     index: u64
 ) -> bool8
-    requires index <= machines.length {
+    requires index <= machines.length
+{
     publish_groups_in_slices(visits, machine_count, machines, index)
 }
 
@@ -309,14 +318,15 @@ public machine publish_groups_in_slices(
     index: u64
 ) -> bool8
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition {
+    terminates by machines.length - index
+{
+    let outcome: bool8 = match {
         index == machine_count -> true,
         index >= machines.length || index >= visits.length -> false,
         _ -> {
             let component: u64 = visits[index].component;
             let root: u64 = component -| 1;
-            transition {
+            match {
                 component == 0 || root >= visits.length -> false,
                 _ -> {
                     match visits[root].first_member == 0 {
@@ -333,5 +343,6 @@ public machine publish_groups_in_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }

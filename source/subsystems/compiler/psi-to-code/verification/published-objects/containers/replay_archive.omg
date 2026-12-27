@@ -41,8 +41,9 @@ public machine cmp_key32(
         index: u64
     ) -> i8
         requires index <= 32
-        terminates by 32 - index {
-        transition index < 32 {
+        terminates by 32 - index
+    {
+        let outcome: i8 = match index < 32 {
             true ->
                 match first_value[index] < second_value[index] {
                     true -> -1i8,
@@ -53,14 +54,15 @@ public machine cmp_key32(
                         }
                 },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
 public machine validate_sorted_private_bodies(
     entries: @[PrivateBodyEntry]
 ) -> u8 {
-    match entries.length <= 1u64 {
+    transition entries.length <= 1u64 {
         true -> REPLAY_OK,
         false -> scan(entries, 1u64)
     }
@@ -70,8 +72,9 @@ public machine validate_sorted_private_bodies(
         index: u64
     ) -> u8
         requires index >= 1u64 && index <= es.length
-        terminates by es.length - index {
-        transition index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: u8 = match index < es.length {
             true -> {
                 let cmp: i8 = cmp_key32(@es[index - 1].identity, @es[index].identity);
                 match cmp == 0i8 {
@@ -84,7 +87,8 @@ public machine validate_sorted_private_bodies(
                 }
             },
             false -> REPLAY_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -102,11 +106,12 @@ public machine lookup_private_body(
     ) -> LookupResult
         requires low_index <= es.length
         requires remaining_span <= es.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: LookupResult = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < es.length - low_index {
+                match half_span < remaining_span && half_span < es.length - low_index {
                     false -> LookupResult { found: false, index: low_index },
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -118,7 +123,7 @@ public machine lookup_private_body(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
+                                        match next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
                                             true -> bsearch(es, key, next_low, next_span),
                                             false -> LookupResult { found: false, index: low_index }
                                         }
@@ -130,7 +135,8 @@ public machine lookup_private_body(
                 }
             },
             false -> LookupResult { found: false, index: low_index }
-        }
+        };
+        outcome
     }
 }
 
@@ -140,7 +146,7 @@ public machine lookup_private_body(
 public machine validate_sorted_components(
     entries: @[ComponentBodyEntry]
 ) -> u8 {
-    match entries.length <= 1u64 {
+    transition entries.length <= 1u64 {
         true -> REPLAY_OK,
         false -> scan(entries, 1u64)
     }
@@ -150,8 +156,9 @@ public machine validate_sorted_components(
         index: u64
     ) -> u8
         requires index >= 1u64 && index <= es.length
-        terminates by es.length - index {
-        transition index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: u8 = match index < es.length {
             true -> {
                 let cmp: i8 = cmp_key32(@es[index - 1].slot, @es[index].slot);
                 match cmp > 0i8 {
@@ -164,7 +171,8 @@ public machine validate_sorted_components(
                 }
             },
             false -> REPLAY_OK
-        }
+        };
+        outcome
     }
 
     machine has_same_encoding_before(
@@ -175,8 +183,9 @@ public machine validate_sorted_components(
     ) -> bool8
         requires current < es.length
         requires key <= current
-        terminates by key {
-        transition key > 0 {
+        terminates by key
+    {
+        let outcome: bool8 = match key > 0 {
             true -> {
                 let prev: u64 = key - 1;
                 match cmp_key32(@es[prev].slot, @es[current].slot) == 0i8 {
@@ -189,7 +198,8 @@ public machine validate_sorted_components(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -200,7 +210,7 @@ public machine lookup_component_body(
     encoding_id: u64
 ) -> LookupResult {
     let start: u64 = lower_bound(entries, slot, 0u64, entries.length);
-    match start <= entries.length {
+    transition start <= entries.length {
         true -> scan_run(entries, slot, physical_id, encoding_id, start),
         false -> LookupResult { found: false, index: 0 }
     }
@@ -213,11 +223,12 @@ public machine lookup_component_body(
     ) -> u64
         requires low_index <= es.length
         requires remaining_span <= es.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < es.length - low_index {
+                match half_span < remaining_span && half_span < es.length - low_index {
                     false -> low_index,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -225,7 +236,7 @@ public machine lookup_component_body(
                             true -> {
                                 let next_low: u64 = mid + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
+                                match next_low <= es.length && next_span <= es.length - next_low && next_span < remaining_span {
                                     true -> lower_bound(es, key, next_low, next_span),
                                     false -> low_index
                                 }
@@ -236,7 +247,8 @@ public machine lookup_component_body(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 
     machine scan_run(
@@ -247,8 +259,9 @@ public machine lookup_component_body(
         entry_index: u64
     ) -> LookupResult
         requires entry_index <= es.length
-        terminates by es.length - entry_index {
-        transition entry_index < es.length {
+        terminates by es.length - entry_index
+    {
+        let outcome: LookupResult = match entry_index < es.length {
             true ->
                 match cmp_key32(@es[entry_index].slot, key) == 0i8 {
                     true ->
@@ -259,7 +272,8 @@ public machine lookup_component_body(
                     false -> LookupResult { found: false, index: entry_index }
                 },
             false -> LookupResult { found: false, index: entry_index }
-        }
+        };
+        outcome
     }
 }
 
@@ -268,7 +282,7 @@ public machine check_selected_optimization_replay(
     is_rewritten: bool8,
     replay_valid: bool8
 ) -> u8 {
-    match has_replay {
+    let outcome: u8 = match has_replay {
         true ->
             match replay_valid {
                 true -> OPT_VERIFIED,
@@ -279,5 +293,6 @@ public machine check_selected_optimization_replay(
                 true -> OPT_REPLAY_UNAVAILABLE,
                 false -> OPT_NOT_REWRITTEN
             }
-    }
+    };
+    outcome
 }

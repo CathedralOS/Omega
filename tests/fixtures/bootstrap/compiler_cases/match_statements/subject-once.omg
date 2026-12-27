@@ -3,5 +3,5 @@ data State{flag:bool8; value:u8;}
         machine main()->u8 {
             mutable st:State;
             match toggle(@mutable st) {true->{st.value=42;}, _->{st.value=1;}};
-            match st.flag {true->st.value, _->2}
+            transition st.flag {true->st.value, _->2}
         }

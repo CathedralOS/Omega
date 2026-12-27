@@ -6,7 +6,7 @@ data Choice<Element> [copy]
     case Flag(payload: bool8);
 }
 machine extract<Element>(choice: Choice<Element>) -> Element requires Element == u32 {
-    match choice { Choice::Number { payload } -> payload }
+    transition choice { Choice::Number { payload } -> payload }
 }
 machine main() {
     let choice: Choice<u32> = Choice::Number { payload: 9 };

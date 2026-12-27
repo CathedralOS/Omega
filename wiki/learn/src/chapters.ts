@@ -100,51 +100,55 @@ machine start() terminates? blocks?
     |process_exit|::ProcessExit::exit_process(status);
 }
 
-machine read(seen: bool) -> Result terminates? blocks? {
+machine read(seen: bool8) -> Result terminates? blocks? {
     mutable buf: [u8; 4];
     let line: |console|::LineReadResult =
         blocks? |console|::Console::read_line(@mutable buf[..]);
     transition line {
-        |console|::LineReadResult::Full { count } -> {
-            transition digits(@buf, count) {
-                true -> blocks? read(true),
-                false -> Result::BadDigit
-            }
-        },
-        |console|::LineReadResult::LineComplete { count } -> {
-            transition count > 0u64 {
-                true -> finish(@buf, count - 1u64, seen),
-                false -> Result::ReadError
-            }
-        },
+        |console|::LineReadResult::Full { count } ->
+            blocks? check_chunk(buf, count),
+        |console|::LineReadResult::LineComplete { count } ->
+            complete(@buf, count, seen),
         |console|::LineReadResult::EndOfInput { count } ->
             finish(@buf, count, seen),
         _ -> Result::ReadError
     }
 }
 
-machine finish(buf: @[u8; 4], n: u64, seen: bool) -> Result {
-    transition n == 0u64 && !seen {
+machine check_chunk(buf: [u8; 4], count: u64) -> Result terminates? blocks? {
+    let valid: bool8 = digits(@buf, count);
+    transition valid {
+        true -> blocks? read(true),
+        false -> Result::BadDigit
+    }
+}
+
+machine complete(buf: @[u8; 4], count: u64, seen: bool8) -> Result {
+    transition count > 0u64 {
+        true -> finish(buf, count - 1u64, seen),
+        false -> Result::ReadError
+    }
+}
+
+machine finish(buf: @[u8; 4], n: u64, seen: bool8) -> Result {
+    let result: Result = match n == 0u64 && !seen {
         true -> Result::Empty,
         false -> match digits(buf, n) {
             true -> Result::Valid,
             false -> Result::BadDigit
         }
-    }
+    };
+    result
 }
 
-machine digits(buf: @[u8; 4], n: u64) -> bool
+machine digits(buf: @[u8; 4], n: u64) -> bool8
 terminates by n
 {
-    transition n > 0u64 && n <= 4u64 {
-        true -> {
-            let byte: u8 = buf[n - 1u64];
-            transition byte >= 48u8 && byte <= 57u8 {
-                true -> digits(buf, n - 1u64),
-                false -> false
-            }
-        },
-        false -> n == 0u64
+    transition {
+        n == 0u64 -> true,
+        n > 4u64 -> false,
+        buf[n - 1u64] < 48u8 || buf[n - 1u64] > 57u8 -> false,
+        _ -> digits(buf, n - 1u64)
     }
 }`;
 
@@ -1212,23 +1216,25 @@ machine start()
           code: reader,
           filename: "main.omg",
           companion: inputBuild,
-          highlight: [17, 30, 34, 40, 51, 65],
+          highlight: [17, 30, 43, 45, 52, 58, 74],
         },
         notes: [
           { for: 5, text: "Four cases keep valid text, empty input, bad characters and read errors distinct." },
           { for: 12, text: "The entry may wait. A stream of digits that never ends could keep it running indefinitely." },
           { for: 17, text: "Start with `seen` set to `false`. The `blocks?` at the call site acknowledges a possible wait." },
           { for: 18, text: "Each arm prints one message and returns an exit status. The program reads only the first line and stops early on a bad chunk." },
-          { for: 28, text: "The fixed array gives each read four writable bytes. The next step only needs a Boolean, so no borrow of this buffer has to survive the next call." },
+          { for: 28, text: "Each read starts with four writable bytes. Only the full chunk passes a copy of all four bytes to `check_chunk`." },
           { for: 32, text: "`Full` means there was no LF in the chunk. Check all four bytes." },
-          { for: 34, text: "On success, carry `true` to the next read. No digits need to be stored between calls." },
-          { for: 39, text: "The line count includes LF. Testing for a positive count justifies subtracting one. The library contract says a complete line always includes that byte." },
-          { for: 44, text: "At end of input there is no LF to remove. The last chunk can still contain digits." },
-          { for: 46, text: "Treat an input error or an unexpected result as a failed read." },
-          { for: 51, text: "After four digits, a second chunk containing only LF has zero digits of its own. `seen` keeps that line distinct from an empty one." },
-          { for: 61, text: "Each recursive call checks a shorter prefix. This check finishes even though reading the entire stream may not." },
-          { for: 63, text: "The guard puts `n` between 1 and 4, so `n - 1` is a valid index from 0 to 3." },
-          { for: 66, text: "Check the last byte first and work backwards. Only codes 48 through 57 count as digits. A carriage return, byte 13, fails this rule." },
+          { for: 36, text: "At end of input there is no LF to remove. The last chunk can still contain digits." },
+          { for: 38, text: "Treat an input error or an unexpected result as a failed read." },
+          { for: 43, text: "Run `digits` only for a full chunk. The next `transition` tests its saved answer and each arm has one exit." },
+          { for: 45, text: "On success, carry `true` to the next read. No digits need to be stored between calls." },
+          { for: 51, text: "The count includes LF. Check for a positive count before subtracting one to leave only the bytes that need testing." },
+          { for: 58, text: "After four digits, a second chunk containing only LF has zero digits of its own. `seen` keeps that line distinct from an empty one." },
+          { for: 60, text: "This `match` can call `digits` because its arms rejoin at the local `result` binding." },
+          { for: 69, text: "Each recursive call checks a shorter prefix. This check finishes even though reading the entire stream may not." },
+          { for: 73, text: "The first two arms handle zero and counts above four. That leaves `n` between 1 and 4, so `n - 1` is a valid index." },
+          { for: 74, text: "Check the last byte first and work backwards. Only codes 48 through 57 count as digits. A carriage return, byte 13, fails this rule." },
         ],
       },
       {

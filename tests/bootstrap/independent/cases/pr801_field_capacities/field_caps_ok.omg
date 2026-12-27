@@ -2,13 +2,14 @@ data TailRec [copy] { arr: [u8; 2]; v: u8; }
 data TailSum [copy] { case Empty; case Pair(arr: [u8; 2], v: u8); }
 
 machine read_rec(r: @TailRec) -> u8 {
-    match r.v == 2u8 { true -> r.arr[1], _ -> 0u8 }
+    transition r.v == 2u8 { true -> r.arr[1], _ -> 0u8 }
 }
 machine read_sum(s: TailSum) -> u8 {
-    match s {
+    let outcome: u8 = match s {
         TailSum::Empty -> 0u8,
         TailSum::Pair { arr, v } -> match v == 8u8 { true -> arr[0], _ -> 0u8 }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable rec: TailRec;
@@ -16,5 +17,5 @@ machine main() -> u8 {
     rec.v = 2u8;
     let first: u8 = read_rec(@rec);
     let second: u8 = read_sum(TailSum::Pair { arr: [42u8, 5u8], v: 8u8 });
-    match first == second { true -> first, _ -> 1u8 }
+    transition first == second { true -> first, _ -> 1u8 }
 }

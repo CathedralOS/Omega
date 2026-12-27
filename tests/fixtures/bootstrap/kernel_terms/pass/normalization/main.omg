@@ -30,7 +30,7 @@ machine main() -> u8 terminates? {
     let refused: |subst|::TermRes = |whnf|::weak_head_normalize(
         @mutable levels, @mutable terms, @signature, @mutable remap, @mutable scratch, application, @mutable empty);
 
-    match reduced.err == |levels|::ERR_OK && reduced.handle == argument
+    transition reduced.err == |levels|::ERR_OK && reduced.handle == argument
         && stopped.err == |levels|::ERR_OK && stopped.handle == under_lambda
         && refused.err == |levels|::ERR_STEP_CEILING { true -> 42, _ -> 7 }
 }

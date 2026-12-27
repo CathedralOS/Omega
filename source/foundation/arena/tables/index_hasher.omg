@@ -89,20 +89,44 @@ public machine index_hasher_write_bytes(
         byte_position: u64
     ) -> IndexHasher
         requires byte_position <= bytes.length
-        terminates by bytes.length - byte_position {
+        terminates by bytes.length - byte_position
+    {
         let word_option: |cb|::OptU64 = |cb|::u64_at(bytes, byte_position);
         transition word_option.some && bytes.length - byte_position >= 8u64 {
-            true -> chunk_loop(index_hasher_add(hasher, word_option.value), bytes, byte_position + 8u64),
-            _ ->
-                match byte_position < bytes.length {
-                    true -> {
-                        mutable tail: [u8; 8];
-                        copy_tail(bytes, byte_position, @mutable tail, 0u64);
-                        let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
-                        index_hasher_add(hasher, word)
-                    },
-                    _ -> hasher
-                }
+            true -> chunk_loop_advance(hasher, bytes, byte_position, word_option),
+            _ -> chunk_loop_finish(hasher, bytes, byte_position)
+        }
+
+        machine chunk_loop_advance(
+            hasher: IndexHasher,
+            bytes: @[u8],
+            byte_position: u64,
+            word_option: |cb|::OptU64
+        ) -> IndexHasher
+            requires byte_position <= bytes.length
+            terminates by bytes.length - byte_position
+            requires word_option.some && bytes.length - byte_position >= 8u64
+        {
+            chunk_loop(index_hasher_add(hasher, word_option.value), bytes, byte_position + 8u64)
+        }
+
+        machine chunk_loop_finish(
+            hasher: IndexHasher,
+            bytes: @[u8],
+            byte_position: u64
+        ) -> IndexHasher
+            requires byte_position <= bytes.length
+        {
+            let outcome: IndexHasher = match byte_position < bytes.length {
+                true -> {
+                    mutable tail: [u8; 8];
+                    copy_tail(bytes, byte_position, @mutable tail, 0u64);
+                    let word: u64 = |cb|::u64_from_le_bytes(tail[0u64], tail[1u64], tail[2u64], tail[3u64], tail[4u64], tail[5u64], tail[6u64], tail[7u64]);
+                    index_hasher_add(hasher, word)
+                },
+                _ -> hasher
+            };
+            outcome
         }
     }
 
@@ -113,13 +137,25 @@ public machine index_hasher_write_bytes(
         tail_index: u64
     )
         requires byte_position <= bytes.length && tail_index <= 8u64
-        terminates by 8u64 - tail_index {
+        terminates by 8u64 - tail_index
+    {
         transition byte_position < bytes.length && tail_index < 8u64 {
-            true -> {
-                tail[tail_index] = bytes[byte_position];
-                copy_tail(bytes, byte_position + 1u64, tail, tail_index + 1u64)
-            },
+            true -> copy_tail_advance(bytes, byte_position, tail, tail_index),
             _ -> {}
+        }
+
+        machine copy_tail_advance(
+            bytes: @[u8],
+            byte_position: u64,
+            tail: @mutable [u8; 8],
+            tail_index: u64
+        )
+            requires byte_position <= bytes.length && tail_index <= 8u64
+            terminates by 8u64 - tail_index
+            requires byte_position < bytes.length && tail_index < 8u64
+        {
+            tail[tail_index] = bytes[byte_position];
+            copy_tail(bytes, byte_position + 1u64, tail, tail_index + 1u64)
         }
     }
 }

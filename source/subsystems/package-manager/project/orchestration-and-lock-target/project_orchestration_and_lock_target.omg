@@ -121,8 +121,9 @@ machine find_unique_build_loop(
     found_idx: u64
 ) -> BuildMatchResult
     requires entry_index <= builds.length, found_count <= 2
-    terminates by builds.length - entry_index {
-    transition entry_index < builds.length {
+    terminates by builds.length - entry_index
+{
+    let outcome: BuildMatchResult = match entry_index < builds.length {
         true -> {
             let right: SettledBuildTag = builds[entry_index];
             match right.root_id == root_id && right.source_inputs_id == source_inputs_id {
@@ -139,7 +140,8 @@ machine find_unique_build_loop(
                 true -> BuildMatchResult { status: BUILD_MATCH_OK, index: found_idx },
                 false -> BuildMatchResult { status: BUILD_MATCH_NONE, index: 0 }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_unique_settled_build(
@@ -154,7 +156,7 @@ public machine admit_root_declaration_kind(
     open_purpose: u8,
     decl_kind: u8
 ) -> u8 {
-    match open_purpose <= OPEN_MEMBER && decl_kind <= DECL_SHARED_LIBRARY {
+    let outcome: u8 = match open_purpose <= OPEN_MEMBER && decl_kind <= DECL_SHARED_LIBRARY {
         false -> ROOT_DECL_ERR_INVALID_INPUT,
         true ->
             match decl_kind == DECL_WORKSPACE {
@@ -173,7 +175,8 @@ public machine admit_root_declaration_kind(
                         false -> ROOT_DECL_OK_PRODUCT
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine can_open_shared_product(
@@ -190,8 +193,9 @@ machine insert_sorted_unique_u64_shift(
     index: u64
 ) -> u64
     requires index < out.length
-    terminates by index {
-    transition index > 0 {
+    terminates by index
+{
+    let outcome: u64 = match index > 0 {
         true -> {
             let prev: u64 = out[index - 1];
             match prev > value {
@@ -209,7 +213,8 @@ machine insert_sorted_unique_u64_shift(
             out[0] = value;
             0
         }
-    }
+    };
+    outcome
 }
 
 machine u64_bsearch(
@@ -222,8 +227,9 @@ machine u64_bsearch(
     requires byte_length <= sorted.length
     requires lo <= byte_length
     requires span <= byte_length - lo
-    terminates by span {
-    transition span > 0 {
+    terminates by span
+{
+    let outcome: LookupResult = match span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
@@ -244,7 +250,8 @@ machine u64_bsearch(
             }
         },
         false -> LookupResult { found: false, index: 0 }
-    }
+    };
+    outcome
 }
 
 machine u64_lookup_sorted(
@@ -252,8 +259,9 @@ machine u64_lookup_sorted(
     byte_length: u64,
     target: u64
 ) -> LookupResult
-    requires byte_length <= sorted.length {
-    match byte_length == 0 {
+    requires byte_length <= sorted.length
+{
+    let outcome: LookupResult = match byte_length == 0 {
         true -> LookupResult { found: false, index: 0 },
         false -> {
             let first: u64 = sorted[0];
@@ -282,7 +290,8 @@ machine u64_lookup_sorted(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine canonicalize_targets_loop(
@@ -293,15 +302,16 @@ machine canonicalize_targets_loop(
 ) -> TargetProfileCanonResult
     requires index <= profiles.length, out_len <= out.length
     ensures result.count <= out.length
-    terminates by profiles.length - index {
-    transition index < profiles.length {
+    terminates by profiles.length - index
+{
+    let outcome: TargetProfileCanonResult = match index < profiles.length {
         true -> {
             let position: u64 = profiles[index];
             let lk: LookupResult = u64_lookup_sorted(out, out_len, position);
             match lk.found {
                 true -> canonicalize_targets_loop(profiles, index + 1, out, out_len),
                 false -> {
-                    transition out_len < out.length {
+                    match out_len < out.length {
                         true -> {
                             let _pos: u64 = insert_sorted_unique_u64_shift(out, position, out_len);
                             canonicalize_targets_loop(profiles, index + 1, out, out_len + 1)
@@ -312,19 +322,20 @@ machine canonicalize_targets_loop(
             }
         },
         false -> TargetProfileCanonResult { ok: true, count: out_len }
-    }
+    };
+    outcome
 }
 
 public machine canonicalize_target_profiles(
     profiles: @[u64],
     out: @mutable [u64]
 ) -> TargetProfileCanonResult {
-    transition profiles.length == 0 {
+    let outcome: TargetProfileCanonResult = match profiles.length == 0 {
         true -> TargetProfileCanonResult { ok: true, count: 0 },
         false -> {
-            transition profiles.length == 1 {
+            match profiles.length == 1 {
                 true -> {
-                    transition out.length >= 1 {
+                    match out.length >= 1 {
                         true -> {
                             out[0] = profiles[0];
                             TargetProfileCanonResult { ok: true, count: 1 }
@@ -335,7 +346,8 @@ public machine canonicalize_target_profiles(
                 false -> canonicalize_targets_loop(profiles, 0, out, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -348,8 +360,9 @@ machine validate_catalogs_loop(
     has_prep: bool8
 ) -> u8
     requires index <= catalogs.length
-    terminates by catalogs.length - index {
-    transition index < catalogs.length {
+    terminates by catalogs.length - index
+{
+    let outcome: u8 = match index < catalogs.length {
         true -> {
             let count: CatalogDependencyTag = catalogs[index];
             match !count.is_member {
@@ -362,7 +375,8 @@ machine validate_catalogs_loop(
                 true -> LOCK_ERR_MULTIPLE_BUILD_ENTRIES,
                 false -> LOCK_OK
             }
-    }
+    };
+    outcome
 }
 
 machine validate_occurrences_loop(
@@ -375,8 +389,9 @@ machine validate_occurrences_loop(
     index: u64
 ) -> u8
     requires roster.length == occurrences.length, index <= roster.length
-    terminates by roster.length - index {
-    transition index < roster.length {
+    terminates by roster.length - index
+{
+    let outcome: u8 = match index < roster.length {
         true -> {
             let range_value: RosterOccurrence = roster[index];
             let offset: LockOccurrenceRow = occurrences[index];
@@ -415,7 +430,8 @@ machine validate_occurrences_loop(
             }
         },
         false -> LOCK_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_lock_target(
@@ -428,13 +444,13 @@ public machine validate_lock_target(
     source_fingerprint: u64
 ) -> u8 {
     let cat_status: u8 = validate_catalogs_loop(catalogs, 0, false);
-    match cat_status != LOCK_OK {
+    let outcome: u8 = match cat_status != LOCK_OK {
         true -> cat_status,
         false -> {
-            transition occurrences.length != roster.length {
+            match occurrences.length != roster.length {
                 true -> LOCK_ERR_OCCURRENCE_COVERAGE,
                 false -> {
-                    transition occurrences.length == 0 {
+                    match occurrences.length == 0 {
                         true ->
                             match decision_subject_fingerprint != source_fingerprint {
                                 true -> LOCK_ERR_DECISION_SOURCE_MISMATCH,
@@ -464,7 +480,8 @@ public machine validate_lock_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_target_order_bad(
@@ -472,13 +489,15 @@ machine is_target_order_bad(
     index: u64,
     cur_id: u64
 ) -> bool8
-    requires index < targets.length {
-    transition index > 0 {
+    requires index < targets.length
+{
+    let outcome: bool8 = match index > 0 {
         true -> {
             targets[index - 1].target_id >= cur_id
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine validate_lock_targets_loop(
@@ -492,8 +511,9 @@ machine validate_lock_targets_loop(
     acc_decs: u64
 ) -> u8
     requires index <= targets.length, acc_pkgs <= limits.max_packages, acc_reqs <= limits.max_requests, acc_decs <= limits.max_decisions
-    terminates by targets.length - index {
-    transition index < targets.length {
+    terminates by targets.length - index
+{
+    let outcome: u8 = match index < targets.length {
         true -> {
             let target: LockTargetSummary = targets[index];
             match is_target_order_bad(targets, index, target.target_id) {
@@ -502,7 +522,7 @@ machine validate_lock_targets_loop(
                     match index > 0 && target.source_graph_id != first_graph_id {
                         true -> LOCK_ERR_SOURCE_GRAPH_MISMATCH,
                         false -> {
-                            transition target.package_count <= limits.max_packages - acc_pkgs && per_target_requests <= limits.max_requests - acc_reqs
+                            match target.package_count <= limits.max_packages - acc_pkgs && per_target_requests <= limits.max_requests - acc_reqs
                                     && target.decision_count <= limits.max_decisions - acc_decs {
                                 true ->
                                     validate_lock_targets_loop(
@@ -522,17 +542,18 @@ machine validate_lock_targets_loop(
             }
         },
         false -> LOCK_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_package_lock(
     targets: @[LockTargetSummary],
     limits: LockLimits
 ) -> u8 {
-    transition targets.length == 0 {
+    let outcome: u8 = match targets.length == 0 {
         true -> LOCK_ERR_EMPTY_TARGETS,
         false -> {
-            transition targets.length > limits.max_targets {
+            match targets.length > limits.max_targets {
                 true -> LOCK_ERR_COUNT_LIMIT_EXCEEDED,
                 false -> {
                     let first: LockTargetSummary = targets[0];
@@ -540,7 +561,8 @@ public machine validate_package_lock(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_lock_target_bsearch(
@@ -551,8 +573,9 @@ machine find_lock_target_bsearch(
 ) -> LookupResult
     requires lo <= targets.length
     requires span <= targets.length - lo
-    terminates by span {
-    transition span > 0 {
+    terminates by span
+{
+    let outcome: LookupResult = match span > 0 {
         true -> {
             let span_minus_one: u64 = span - 1;
             let half: u64 = span / 2;
@@ -573,14 +596,15 @@ machine find_lock_target_bsearch(
             }
         },
         false -> LookupResult { found: false, index: 0 }
-    }
+    };
+    outcome
 }
 
 public machine find_lock_target(
     targets: @[LockTargetSummary],
     target_id: u64
 ) -> LookupResult {
-    match targets.length == 0 {
+    let outcome: LookupResult = match targets.length == 0 {
         true -> LookupResult { found: false, index: 0 },
         false -> {
             let first: u64 = targets[0].target_id;
@@ -609,5 +633,6 @@ public machine find_lock_target(
                     }
             }
         }
-    }
+    };
+    outcome
 }

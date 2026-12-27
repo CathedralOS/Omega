@@ -107,14 +107,15 @@ machine clear_bools(
     index: u64
 )
     requires count <= flags.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             flags[index] = false;
             clear_bools(flags, count, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // The source and accessor descend together. A repeated accessor is invalid
@@ -125,7 +126,8 @@ public machine access_field_leaf(
     accessor: u64,
     visited: @mutable [bool8]
 ) -> FieldLeafResult
-    requires types.length <= visited.length {
+    requires types.length <= visited.length
+{
     clear_bools(visited, types.length, 0);
     walk(types, value, accessor, visited, types.length)
 
@@ -137,8 +139,9 @@ public machine access_field_leaf(
         remaining: u64
     ) -> FieldLeafResult
         requires types.length <= visited.length
-        terminates by remaining {
-        match remaining == 0 || accessor == 0 || accessor > types.length {
+        terminates by remaining
+    {
+        let outcome: FieldLeafResult = match remaining == 0 || accessor == 0 || accessor > types.length {
             true -> FieldLeafResult::AccessorMissing,
             false -> {
                 let index: u64 = accessor - 1;
@@ -181,7 +184,8 @@ public machine access_field_leaf(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -205,8 +209,9 @@ public machine check_accessor_chain(
         query: AccessorQuery,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        match remaining == 0 || current == 0 || current > types.length {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0 || current == 0 || current > types.length {
             true -> false,
             false -> {
                 let row: TypeDecl = types[current - 1];
@@ -219,7 +224,8 @@ public machine check_accessor_chain(
                     false -> walk(types, row.array_element, query, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -229,7 +235,7 @@ public machine accessor_signature_matches(
     kind: u32,
     leaf: FieldType
 ) -> bool8 {
-    match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
+    let outcome: bool8 = match kind > ACCESSOR_SWAP || !boundary.is_callable_role || !boundary.is_normal_return {
         true -> false,
         false -> {
             let consumes: bool8 = kind == ACCESSOR_WRITE || kind == ACCESSOR_SWAP;
@@ -283,7 +289,8 @@ public machine accessor_signature_matches(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// 1:1 port of the strict `(machine, runtime_position)` canonical order check
@@ -291,7 +298,7 @@ public machine accessor_signature_matches(
 public machine validate_input_order(
     inputs: @[AccessViewInputKey]
 ) -> bool8 {
-    match inputs.length <= 1u64 {
+    transition inputs.length <= 1u64 {
         true -> true,
         false -> check(inputs, 1u64)
     }
@@ -301,8 +308,9 @@ public machine validate_input_order(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= inputs.length
-        terminates by inputs.length - index {
-        transition index < inputs.length {
+        terminates by inputs.length - index
+    {
+        let outcome: bool8 = match index < inputs.length {
             true -> {
                 let prev: AccessViewInputKey = inputs[index - 1u64];
                 let current: AccessViewInputKey = inputs[index];
@@ -313,7 +321,8 @@ public machine validate_input_order(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -333,7 +342,7 @@ public machine contains_access_carrier(
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8 {
-    match types.length > plan_carriers.length || types.length > visited.length || stack.length == 0 || root_id == 0 || root_id > types.length {
+    let outcome: bool8 = match types.length > plan_carriers.length || types.length > visited.length || stack.length == 0 || root_id == 0 || root_id > types.length {
         true -> true,
         false -> {
             clear_bools(visited, types.length, 0);
@@ -341,7 +350,8 @@ public machine contains_access_carrier(
             stack[0] = root_id - 1;
             dfs(types, children, plan_carriers, stack, 1, @mutable visited[..types.length], types.length)
         }
-    }
+    };
+    outcome
 
     machine dfs(
         types: @[TypeDecl],
@@ -353,8 +363,9 @@ public machine contains_access_carrier(
         remaining: u64
     ) -> bool8
         requires types.length <= plan_carriers.length && visited.length == types.length && size <= stack.length
-        terminates by remaining {
-        match size == 0 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match size == 0 {
             true -> false,
             false -> {
                 let index: u64 = stack[size - 1];
@@ -377,7 +388,8 @@ public machine contains_access_carrier(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand(
@@ -387,8 +399,9 @@ public machine contains_access_carrier(
         size: u64,
         visited: @mutable [bool8]
     ) -> Pending
-        requires size <= stack.length {
-        match row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED || row.shape == SHAPE_TARGET_SUM {
+        requires size <= stack.length
+    {
+        let outcome: Pending = match row.shape == SHAPE_RECORD || row.shape == SHAPE_SUM || row.shape == SHAPE_MIXED || row.shape == SHAPE_TARGET_SUM {
             true ->
                 match row.child_start <= children.length && row.child_len <= children.length - row.child_start {
                     true -> push(@children[row.child_start..row.child_start + row.child_len], 0, stack, size, visited),
@@ -402,7 +415,8 @@ public machine contains_access_carrier(
                     },
                     false -> Pending::Ready { next: size }
                 }
-        }
+        };
+        outcome
     }
 
     machine push(
@@ -413,8 +427,9 @@ public machine contains_access_carrier(
         visited: @mutable [bool8]
     ) -> Pending
         requires size <= stack.length && entry_index <= edges.length
-        terminates by edges.length - entry_index {
-        transition entry_index < edges.length {
+        terminates by edges.length - entry_index
+    {
+        let outcome: Pending = match entry_index < edges.length {
             false -> Pending::Ready { next: size },
             true -> {
                 let id: u64 = edges[entry_index];
@@ -441,6 +456,7 @@ public machine contains_access_carrier(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

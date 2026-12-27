@@ -60,25 +60,27 @@ machine check_uncomposed_iter(
     index: u64
 ) -> u32
     requires actual.length == expected.length && index <= actual.length
-    terminates by actual.length - index {
-    transition (index >= actual.length) {
+    terminates by actual.length - index
+{
+    let outcome: u32 = match (index >= actual.length) {
         true -> AUTH_OK,
         false -> {
             let mask: |grd|::InstalledStackRequirement = actual[index];
             let group: |grd|::InstalledStackRequirement = expected[index];
             let invalid_uncomposed: bool8 = mask.has_arrival || !|grd|::own_stack_bytes_ok(mask) || !|grd|::is_power_of_two_u32(mask.alignment);
-            transition (invalid_uncomposed) {
+            match (invalid_uncomposed) {
                 true -> AUTH_ERR_NOT_FINITE_UNCOMPOSED,
                 false -> {
                     let same_key: bool8 = |grd|::placement_key_eq(|grd|::req_placement_key(mask), |grd|::req_placement_key(group));
-                    transition (!same_key) {
+                    match (!same_key) {
                         true -> AUTH_ERR_KEY_DIFFERS,
                         false -> check_uncomposed_iter(actual, expected, index + 1u64)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_exact_reqs_iter(
@@ -87,16 +89,18 @@ machine check_exact_reqs_iter(
     index: u64
 ) -> bool8
     requires actual.length == expected.length && index <= actual.length
-    terminates by actual.length - index {
-    transition (index >= actual.length) {
+    terminates by actual.length - index
+{
+    let outcome: bool8 = match (index >= actual.length) {
         true -> true,
         false -> {
-            transition (!req_exact_eq(actual[index], expected[index])) {
+            match (!req_exact_eq(actual[index], expected[index])) {
                 true -> false,
                 false -> check_exact_reqs_iter(actual, expected, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_bound_installation_authority(
@@ -115,18 +119,18 @@ public machine verify_bound_installation_authority(
     let prog_mismatch: bool8 = physical.psi != resources_program.psi || physical.target != resources_program.target || physical.entry_machine != resources_program.machine_id
         || (root.present && root.adapter_machine != physical.entry_machine) || frame.target != physical.target || !frame.names_physical_machine
         || physical.identity != physical.recomputed_identity;
-    transition (prog_mismatch) {
+    let outcome: AuthorityVerifyOutcome = match (prog_mismatch) {
         true -> AuthorityVerifyOutcome { status: AUTH_ERR_PROGRAM_MISMATCH, authority: zero_auth },
         false -> {
-            transition (actual.length != expected.length) {
+            match (actual.length != expected.length) {
                 true -> AuthorityVerifyOutcome { status: AUTH_ERR_MISSING_HANDLER, authority: zero_auth },
                 false -> {
                     let uncomp_st: u32 = check_uncomposed_iter(actual, expected, 0u64);
-                    transition (uncomp_st != AUTH_OK) {
+                    match (uncomp_st != AUTH_OK) {
                         true -> AuthorityVerifyOutcome { status: uncomp_st, authority: zero_auth },
                         false -> {
                             let eq_all: bool8 = check_exact_reqs_iter(actual, expected, 0u64);
-                            transition (!eq_all) {
+                            match (!eq_all) {
                                 true -> AuthorityVerifyOutcome { status: AUTH_ERR_GUARD_DIFFERS, authority: zero_auth },
                                 false ->
                                     AuthorityVerifyOutcome {
@@ -143,5 +147,6 @@ public machine verify_bound_installation_authority(
                 }
             }
         }
-    }
+    };
+    outcome
 }

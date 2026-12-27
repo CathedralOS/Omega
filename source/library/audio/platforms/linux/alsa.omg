@@ -18,10 +18,11 @@ PcmOutput satisfies |pcm|::NativeOutput {
         unsigned8: bool8
     ) -> |pcm|::Opened
         blocks?
-        reaches |output|::AudioOutput {
+        reaches |output|::AudioOutput
+    {
         let name: [u8; 8] = device_name(device);
         mutable handle: u64;
-        transition |pcm|::valid(format) && name[7] == 0 {
+        let outcome: |pcm|::Opened = match |pcm|::valid(format) && name[7] == 0 {
             true -> {
                 let opened: i32 = blocks? |device_api|::Alsa::open(@mutable handle, @name, 0, 0);
                 match opened >= 0 {
@@ -43,7 +44,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
                 }
             },
             false -> |pcm|::Opened::Error { status: -22 }
-        }
+        };
+        outcome
     }
 
     machine write(
@@ -54,7 +56,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
         frames: u64
     ) -> i64
         blocks?
-        reaches |output|::AudioOutput {
+        reaches |output|::AudioOutput
+    {
         blocks? |device_api|::Alsa::write(handle, pointer, frames)
     }
 
@@ -64,7 +67,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |output|::AudioOutput {
+        reaches |output|::AudioOutput
+    {
         blocks? |device_api|::Alsa::drain(handle)
     }
 
@@ -74,7 +78,8 @@ PcmOutput satisfies |pcm|::NativeOutput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |output|::AudioOutput {
+        reaches |output|::AudioOutput
+    {
         blocks? |device_api|::Alsa::close(handle)
     }
 }
@@ -85,10 +90,11 @@ PcmInput satisfies |pcm|::NativeInput {
         format: |pcm|::Format
     ) -> |pcm|::Opened
         blocks?
-        reaches |output|::AudioInput {
+        reaches |output|::AudioInput
+    {
         let name: [u8; 8] = device_name(device);
         mutable handle: u64;
-        transition |pcm|::valid(format) && name[7] == 0 {
+        let outcome: |pcm|::Opened = match |pcm|::valid(format) && name[7] == 0 {
             true -> {
                 let opened: i32 = blocks? |device_api|::AlsaCapture::open(@mutable handle, @name, 1, 0);
                 match opened >= 0 {
@@ -106,7 +112,8 @@ PcmInput satisfies |pcm|::NativeInput {
                 }
             },
             false -> |pcm|::Opened::Error { status: -22 }
-        }
+        };
+        outcome
     }
 
     machine read(
@@ -118,7 +125,8 @@ PcmInput satisfies |pcm|::NativeInput {
     ) -> i64
         blocks?
         reaches |output|::AudioInput
-        requires samples.length > 0 && frames <= samples.length {
+        requires samples.length > 0 && frames <= samples.length
+    {
         let pointer: u64 = address_of(@mutable samples[0]) as u64;
         blocks? |device_api|::AlsaCapture::read(handle, pointer, frames)
     }
@@ -129,7 +137,8 @@ PcmInput satisfies |pcm|::NativeInput {
         channels_count: u32
     ) -> i32
         blocks?
-        reaches |output|::AudioInput {
+        reaches |output|::AudioInput
+    {
         blocks? |device_api|::AlsaCapture::close(handle)
     }
 }

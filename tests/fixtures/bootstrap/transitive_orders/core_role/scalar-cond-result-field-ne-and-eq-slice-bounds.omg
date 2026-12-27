@@ -31,15 +31,31 @@ machine scan_rejoin(
     terminates by rows.length - idx
 {
     transition idx < rows.length {
-        false -> match found {
+        false -> scan_rejoin_finish(rows, idx, found, found_idx),
+        true -> scan_rejoin_advance(rows, target, idx, found, found_idx)
+    }
+
+    machine scan_rejoin_finish(rows: @[u64], idx: u64, found: bool8, found_idx: u64) -> RejoinRes
+    reaches none
+    requires idx <= rows.length
+    requires !found || found_idx < rows.length
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+    terminates by rows.length - idx
+        requires idx >= rows.length { transition found {
             true -> RejoinRes { status: STATUS_OK, matched_index: found_idx },
             false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
-        },
-        true -> match rows[idx] == target {
+        } }
+
+    machine scan_rejoin_advance(rows: @[u64], target: u64, idx: u64, found: bool8, found_idx: u64) -> RejoinRes
+    reaches none
+    requires idx <= rows.length
+    requires !found || found_idx < rows.length
+    ensures result.status != STATUS_OK || result.matched_index < rows.length
+    terminates by rows.length - idx
+        requires idx < rows.length { transition rows[idx] == target {
             true -> scan_rejoin(rows, target, idx + 1u64, true, idx),
             false -> scan_rejoin(rows, target, idx + 1u64, found, found_idx)
-        }
-    }
+        } }
 }
 
 machine wrapper_rejoin(rows: @[u64], target: u64) -> RejoinRes
@@ -47,7 +63,7 @@ machine wrapper_rejoin(rows: @[u64], target: u64) -> RejoinRes
     ensures result.status != STATUS_OK || result.matched_index < rows.length
 {
     let r: RejoinRes = scan_rejoin(rows, target, 0u64, false, 0u64);
-    match r.status != STATUS_OK {
+    let outcome: RejoinRes = match r.status != STATUS_OK {
         true -> r,
         false -> {
             let v: u64 = rows[r.matched_index];
@@ -56,14 +72,15 @@ machine wrapper_rejoin(rows: @[u64], target: u64) -> RejoinRes
                 false -> RejoinRes { status: STATUS_MISSING, matched_index: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_nonzero_count(rows: @[u64]) -> CountRes
     reaches none
     ensures result.count == 0u64 || result.index < rows.length
 {
-    match rows.length > 0u64 {
+    transition rows.length > 0u64 {
         true -> CountRes { count: 1u64, index: 0u64 },
         false -> CountRes { count: 0u64, index: 0u64 }
     }
@@ -73,7 +90,7 @@ machine find_ready_status(rows: @[u64]) -> RejoinRes
     reaches none
     ensures result.status != STATUS_READY || result.matched_index < rows.length
 {
-    match rows.length > 1u64 {
+    transition rows.length > 1u64 {
         true -> RejoinRes { status: STATUS_READY, matched_index: 1u64 },
         false -> RejoinRes { status: STATUS_FAIL, matched_index: 0u64 }
     }
@@ -83,7 +100,7 @@ machine find_flag_ne(rows: @[u64]) -> FlagRes
     reaches none
     ensures result.flag != true || result.index < rows.length
 {
-    match rows.length > 0u64 {
+    transition rows.length > 0u64 {
         true -> FlagRes { flag: true, index: 0u64 },
         false -> FlagRes { flag: false, index: 0u64 }
     }
@@ -115,7 +132,7 @@ machine main() -> u8 reaches none {
         true -> rows[r4.index],
         false -> 0u64
     };
-    match v1 == 12u64 && v2 == 10u64 && v2b == 10u64 && v3 == 20u64 && v4 == 10u64 {
+    transition v1 == 12u64 && v2 == 10u64 && v2b == 10u64 && v3 == 20u64 && v4 == 10u64 {
         true -> 42u8,
         false -> 1u8
     }

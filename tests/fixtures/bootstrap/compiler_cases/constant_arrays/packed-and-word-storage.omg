@@ -8,7 +8,7 @@ machine main() -> u8 {
     let one: [u8; 1] = ONE;
     let wide: [u64; 2] = WIDE;
     let signed: [i32; 2] = SIGNED;
-    match flags[0] && !flags[1] && signed[0] == -7i32 &&
+    transition flags[0] && !flags[1] && signed[0] == -7i32 &&
         wide[0] == 0xffffffffffffffffu64 && wide[1] == 0x8000000000000042u64 {
         true -> one[0], _ -> 0
     }

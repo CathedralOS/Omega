@@ -333,14 +333,15 @@ public machine main()
         terminates by (cursor, limit) -> Nat::BoundedDistance
     {
         let salt: u64 = cursor ^ 43690;
-        transition one(cursor, salt) == one_direct(cursor, salt) && seven(cursor, salt) == seven_direct(cursor, salt) && sixteen(cursor, salt) == sixteen_direct(
+        let selected_branch: bool8 = one(cursor, salt) == one_direct(cursor, salt) && seven(cursor, salt) == seven_direct(cursor, salt) && sixteen(cursor, salt) == sixteen_direct(
                 cursor,
                 salt
             ) && thirty_one(cursor, salt) == thirty_one_direct(cursor, salt) && sixty_three(cursor, salt) == sixty_three_direct(cursor, salt)
                 && reversed(cursor, salt) == reversed_direct(cursor, salt) && mixed(cursor, salt) == mixed_direct(cursor, salt) && masked(cursor, salt) == masked_direct(
                 cursor,
                 salt
-            ) && sparse(cursor, salt) == sparse_direct(cursor, salt) {
+            ) && sparse(cursor, salt) == sparse_direct(cursor, salt);
+        transition selected_branch {
             true -> iterate(cursor + 1, limit),
             false -> wrong()
         }

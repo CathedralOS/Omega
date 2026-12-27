@@ -23,7 +23,7 @@ machine publisher_position(
     slot: u64,
     sentinel: u64
 ) -> u64 {
-    match slot < publishers.length {
+    transition slot < publishers.length {
         true -> publishers[slot] as u64,
         false -> sentinel
     }
@@ -39,8 +39,9 @@ machine lower_bound(
 ) -> u64
     requires start <= publishers.length && remaining <= publishers.length - start
     ensures result <= publishers.length
-    terminates by remaining {
-    match remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> start,
         false -> {
             let last: u64 = remaining - 1u64;
@@ -51,7 +52,7 @@ machine lower_bound(
                     let position: u64 = publishers[middle] as u64;
                     match position < rows.length {
                         true -> {
-                            transition rows[position].requirement_id < requirement || (rows[position].requirement_id == requirement && rows[position].plan_id < plan) {
+                            match rows[position].requirement_id < requirement || (rows[position].requirement_id == requirement && rows[position].plan_id < plan) {
                                 true -> lower_bound(rows, publishers, requirement, plan, middle + 1u64, last - half),
                                 false -> lower_bound(rows, publishers, requirement, plan, start, half)
                             }
@@ -62,7 +63,8 @@ machine lower_bound(
                 false -> start
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pub_key_lt(
@@ -72,7 +74,7 @@ machine pub_key_lt(
 ) -> bool8 {
     let ai: u64 = left as u64;
     let bi: u64 = right as u64;
-    match ai < rows.length && bi < rows.length {
+    let outcome: bool8 = match ai < rows.length && bi < rows.length {
         true -> {
             let ra: InstallationRowSpec = rows[ai];
             let rb: InstallationRowSpec = rows[bi];
@@ -80,7 +82,8 @@ machine pub_key_lt(
                 && ai < bi)))
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine pub_strict_lt(
@@ -88,7 +91,8 @@ machine pub_strict_lt(
     left: u64,
     right: u64
 ) -> bool8
-    requires left < rows.length && right < rows.length {
+    requires left < rows.length && right < rows.length
+{
     let ra: InstallationRowSpec = rows[left];
     let rb: InstallationRowSpec = rows[right];
     ra.requirement_id < rb.requirement_id || (ra.requirement_id == rb.requirement_id && ra.plan_id < rb.plan_id)
@@ -101,7 +105,7 @@ machine pub_same_key(
 ) -> bool8 {
     let ai: u64 = left as u64;
     let bi: u64 = right as u64;
-    match ai < rows.length && bi < rows.length {
+    transition ai < rows.length && bi < rows.length {
         true -> rows[ai].requirement_id == rows[bi].requirement_id && rows[ai].plan_id == rows[bi].plan_id,
         false -> false
     }
@@ -114,15 +118,17 @@ machine fill_publishers_and_check_sorted(
     strictly_sorted: bool8
 ) -> bool8
     requires row_index <= rows.length && rows.length <= publishers.length && rows.length < U32_MAX
-    terminates by rows.length - row_index {
-    transition row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: bool8 = match row_index < rows.length {
         true -> {
             publishers[row_index] = row_index as u32;
             let next_sorted: bool8 = strictly_sorted && (row_index == 0u64 || pub_strict_lt(rows, row_index - 1u64, row_index));
             fill_publishers_and_check_sorted(rows, publishers, row_index + 1u64, next_sorted)
         },
         false -> strictly_sorted
-    }
+    };
+    outcome
 }
 
 machine sift_down_publishers(
@@ -132,9 +138,10 @@ machine sift_down_publishers(
     heap_size: u64
 )
     requires heap_size <= publishers.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
             let left_child: u64 = heap_size - tail_count;
@@ -148,7 +155,7 @@ machine sift_down_publishers(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && pub_key_lt(rows, publishers[root_index], publishers[largest_child]) {
+            match heap_size - largest_child < heap_size - root_index && pub_key_lt(rows, publishers[root_index], publishers[largest_child]) {
                 true -> {
                     let saved_root: u32 = publishers[root_index];
                     publishers[root_index] = publishers[largest_child];
@@ -159,7 +166,7 @@ machine sift_down_publishers(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_publishers_heap(
@@ -169,15 +176,16 @@ machine build_publishers_heap(
     remaining_roots: u64
 )
     requires heap_size <= publishers.length && remaining_roots <= heap_size
-    terminates by remaining_roots {
-    transition remaining_roots > 0u64 {
+    terminates by remaining_roots
+{
+    match remaining_roots > 0u64 {
         true -> {
             let root_index: u64 = remaining_roots - 1u64;
             sift_down_publishers(rows, publishers, root_index, heap_size);
             build_publishers_heap(rows, publishers, heap_size, root_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_publishers_heap(
@@ -186,8 +194,9 @@ machine drain_publishers_heap(
     heap_size: u64
 )
     requires heap_size <= publishers.length
-    terminates by heap_size {
-    transition heap_size > 1u64 {
+    terminates by heap_size
+{
+    match heap_size > 1u64 {
         true -> {
             let last_index: u64 = heap_size - 1u64;
             let saved_root: u32 = publishers[0u64];
@@ -197,7 +206,7 @@ machine drain_publishers_heap(
             drain_publishers_heap(rows, publishers, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine dedup_publishers(
@@ -209,8 +218,9 @@ machine dedup_publishers(
 ) -> u64
     requires byte_length <= publishers.length && read <= byte_length && write <= read && write > 0u64
     ensures result <= publishers.length
-    terminates by byte_length - read {
-    transition read < byte_length {
+    terminates by byte_length - read
+{
+    let outcome: u64 = match read < byte_length {
         true -> {
             let current: u32 = publishers[read];
             match pub_same_key(rows, publishers[write - 1u64], current) {
@@ -222,7 +232,8 @@ machine dedup_publishers(
             }
         },
         false -> write
-    }
+    };
+    outcome
 }
 
 machine index_publishers(
@@ -230,9 +241,10 @@ machine index_publishers(
     publishers: @mutable [u32]
 ) -> u64
     requires rows.length <= publishers.length && rows.length < U32_MAX
-    ensures result <= publishers.length {
+    ensures result <= publishers.length
+{
     let count: u64 = rows.length;
-    match count == 0u64 {
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         false -> {
             let strictly_sorted: bool8 = fill_publishers_and_check_sorted(rows, publishers, 0u64, true);
@@ -245,7 +257,8 @@ machine index_publishers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Adjacent keys tell us whether the first publisher is unique. Only a
@@ -256,10 +269,11 @@ machine dependency_target(
     requirement: u32,
     owner_plan: u64
 ) -> u32
-    requires rows.length < U32_MAX {
+    requires rows.length < U32_MAX
+{
     let first: u64 = lower_bound(rows, publishers, requirement, 0u64, 0u64, publishers.length);
     let position: u64 = publisher_position(publishers, first, rows.length);
-    match first < publishers.length && position < rows.length && rows[position].requirement_id == requirement {
+    let outcome: u32 = match first < publishers.length && position < rows.length && rows[position].requirement_id == requirement {
         true -> {
             let next: u64 = first + 1u64;
             let other: u64 = publisher_position(publishers, next, rows.length);
@@ -276,7 +290,8 @@ machine dependency_target(
             }
         },
         false -> |reach|::REACH_DEP_NONE
-    }
+    };
+    outcome
 }
 
 machine has_dependencies(
@@ -284,15 +299,17 @@ machine has_dependencies(
     row_index: u64
 ) -> bool8
     requires row_index <= rows.length
-    terminates by rows.length - row_index {
-    transition row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: bool8 = match row_index < rows.length {
         true ->
             match rows[row_index].deps_len != 0u64 {
                 true -> true,
                 false -> has_dependencies(rows, row_index + 1u64)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 data LoadRowsResult [copy] {
@@ -320,7 +337,7 @@ public machine resolve_installation_reach(
     unresolved_rows: @mutable [u32],
     unresolved_rem: @mutable [u32]
 ) -> |reach|::ReachCsrResult {
-    transition rows.length == 0u64 {
+    let outcome: |reach|::ReachCsrResult = match rows.length == 0u64 {
         true -> |reach|::ReachCsrResult {
                 status: |reach|::REACH_OK,
                 err_row: 0u64,
@@ -329,7 +346,7 @@ public machine resolve_installation_reach(
                 out_items_len: 0u64
             },
         false -> {
-            transition rows.length < U32_MAX && fixed_pool.length <= U32_MAX && in_deps.length <= U32_MAX && rows.length <= row_fixed_start.length
+            match rows.length < U32_MAX && fixed_pool.length <= U32_MAX && in_deps.length <= U32_MAX && rows.length <= row_fixed_start.length
                     && rows.length <= row_fixed_end.length && rows.length <= row_dep_start.length && rows.length <= row_dep_end.length && rows.length <= remaining.length {
                 false ->
                     |reach|::ReachCsrResult {
@@ -359,7 +376,7 @@ public machine resolve_installation_reach(
                         0u64,
                         0u64
                     );
-                    transition loaded.ok {
+                    match loaded.ok {
                         false ->
                             |reach|::ReachCsrResult {
                                 status: |reach|::REACH_ERR_CAPACITY,
@@ -392,7 +409,8 @@ public machine resolve_installation_reach(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine load_rows(
         rows: @[InstallationRowSpec],
@@ -411,8 +429,9 @@ public machine resolve_installation_reach(
         requires fixed_pool.length <= U32_MAX && in_deps.length <= U32_MAX && dep_cursor <= in_deps.length
         requires rows.length <= row_fixed_start.length && rows.length <= row_fixed_end.length
         requires rows.length <= row_dep_start.length && rows.length <= row_dep_end.length
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        let outcome: LoadRowsResult = match row_index < rows.length {
             true -> {
                 let row: InstallationRowSpec = rows[row_index];
                 match row.fixed_start <= fixed_pool.length && row.fixed_len <= fixed_pool.length - row.fixed_start && row.deps_start <= requirements.length
@@ -443,7 +462,8 @@ public machine resolve_installation_reach(
                 }
             },
             false -> LoadRowsResult { ok: true, err_row: 0u64 }
-        }
+        };
+        outcome
     }
 
     machine resolve_row_deps(
@@ -460,13 +480,14 @@ public machine resolve_installation_reach(
         requires rows.length < U32_MAX
         requires start <= requirements.length && count <= requirements.length - start
         requires dst_base <= in_deps.length && count <= in_deps.length - dst_base && offset <= count
-        terminates by count - offset {
-        transition offset < count {
+        terminates by count - offset
+    {
+        match offset < count {
             true -> {
                 in_deps[dst_base + offset] = dependency_target(rows, publishers, requirements[start + offset], owner_plan);
                 resolve_row_deps(rows, publishers, requirements, start, count, owner_plan, in_deps, dst_base, offset + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

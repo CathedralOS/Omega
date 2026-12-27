@@ -20,9 +20,10 @@ machine matches(subject: Mode, expected: u8) -> bool8 {
 }
 
 machine main() -> u8 {
-    transition matches(pair(7), 7) && matches(pair(42), 42) {
+    let outcome: u8 = match matches(pair(7), 7) && matches(pair(42), 42) {
         true -> yes(), _ -> no()
-    }
+    };
+    outcome
     machine yes() -> u8 { 42 }
     machine no() -> u8 { 1 }
 }

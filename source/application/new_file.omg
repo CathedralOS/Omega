@@ -32,13 +32,14 @@ public machine save(
 ) -> bool8
     reaches |process|::StandardError + |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
+    terminates?
+{
     let windows: bool8 = |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS;
     let start: u64 = |identity|::name_start(path, windows, path.length);
     let name: @[u8] = @path[start..];
     mutable sibling: [u8; 4160];
     let prefix: |codec|::WriteResult = |codec|::write_bytes(@mutable sibling[..], 0, @path[..start]);
-    transition {
+    let outcome: bool8 = match {
         name.length == 0 || |tokens|::bytes_equal(name, ".") || |tokens|::bytes_equal(name, "..") || !prefix.ok || start > sibling.length || !|bytes|::no_nul(path) -> {
             |err|::ErrorConsole::write_line(missing_name);
             false
@@ -48,7 +49,8 @@ public machine save(
             let result: Outcome = blocks? try_stage(path, contents, @mutable sibling[..], start, owner, 0);
             report(path, start, failure, result, windows)
         }
-    }
+    };
+    outcome
 }
 
 machine try_stage(
@@ -63,9 +65,10 @@ machine try_stage(
     blocks?
     terminates?
     requires start <= sibling.length, start <= path.length
-    requires |bytes|::no_nul(path) {
+    requires |bytes|::no_nul(path)
+{
     let formatted: |record|::FormatNameResult = |record|::format_record_stage_name(owner, attempt, @mutable sibling[start..]);
-    transition {
+    let outcome: Outcome = match {
         attempt >= |record|::MAXIMUM_STAGE_ATTEMPTS || formatted.status != |record|::REC_FILE_OK || formatted.len > sibling.length - start ->
             Outcome::Failed { kind: |fs|::ErrorKind::Other },
         // Avoid the requested name even on case-insensitive filesystems.
@@ -76,7 +79,8 @@ machine try_stage(
                 result -> result
             }
         }
-    }
+    };
+    outcome
 }
 
 machine create_stage(
@@ -88,11 +92,13 @@ machine create_stage(
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
     terminates?
-    requires |bytes|::no_nul(path) {
-    transition |bytes|::no_nul(stage) {
+    requires |bytes|::no_nul(path)
+{
+    let outcome: Outcome = match |bytes|::no_nul(stage) {
         false -> Outcome::Failed { kind: |fs|::ErrorKind::InvalidInput },
         true -> blocks? create_valid(stage, path, contents, directory)
-    }
+    };
+    outcome
 
     machine create_valid(
         sibling: @[u8],
@@ -104,15 +110,17 @@ machine create_stage(
         blocks?
         terminates?
         requires |bytes|::no_nul(sibling)
-        requires |bytes|::no_nul(destination) {
-        match blocks? |fs|::Filesystem::create_new(sibling as + |paths|::Path) {
+        requires |bytes|::no_nul(destination)
+    {
+        let outcome: Outcome = match blocks? |fs|::Filesystem::create_new(sibling as + |paths|::Path) {
             |fs|::OpenResult::Error { kind } ->
                 match kind {
                     |fs|::ErrorKind::AlreadyExists -> Outcome::StageOccupied,
                     _ -> Outcome::Failed { kind: kind }
                 },
             |fs|::OpenResult::Ok { file } -> blocks? publish(file, sibling, destination, payload, parent)
-        }
+        };
+        outcome
     }
 }
 
@@ -121,7 +129,8 @@ machine matches_file(
     expected: |output|::ObjectIdentity
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let actual: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |identity|::metadata(path), false);
     |output|::same_object(expected, actual)
 }
@@ -136,14 +145,15 @@ machine verify_contents(
     reaches |auth|::FilesystemContentRead
     blocks?
     terminates?
-    requires offset <= expected.length {
+    requires offset <= expected.length
+{
     let remaining: u64 = expected.length - offset;
     let requested: u64 = match {
         remaining == 0 -> 1,
         remaining < buffer.length -> remaining,
         _ -> buffer.length
     };
-    transition offset <= 9223372036854775807u64 {
+    let outcome: bool8 = match offset <= 9223372036854775807u64 {
         false -> false,
         true -> {
             match blocks? |fs|::Filesystem::read_at(file, buffer, requested, offset as i64) {
@@ -153,7 +163,7 @@ machine verify_contents(
                         _ -> false
                     },
                 |fs|::IoResult::Ok { count } -> {
-                    transition {
+                    match {
                         count == 0 -> remaining == 0,
                         count > remaining || count > buffer.length -> false,
                         _ -> {
@@ -168,7 +178,8 @@ machine verify_contents(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -182,7 +193,8 @@ machine publish(
     blocks?
     terminates?
     requires |bytes|::no_nul(stage)
-    requires |bytes|::no_nul(path) {
+    requires |bytes|::no_nul(path)
+{
     let held: |output|::ObjectIdentity = |identity|::from_metadata(blocks? |fs|::Filesystem::metadata(file), false);
     let written: |custody|::HostUnitOutcome = blocks? |custody|::write_all_to_file(file, contents);
     let prepared: |custody|::HostUnitOutcome = match written.status == |custody|::HOST_OK {
@@ -213,7 +225,7 @@ machine publish(
         }
     };
     let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
-    match installed {
+    let outcome: Outcome = match installed {
         Outcome::Saved -> {
             let flushed: bool8 = match {
                 |targets|::profile_platform_family(|hosted|::HostTarget::profile()) == |targets|::FAMILY_WINDOWS -> true,
@@ -227,7 +239,8 @@ machine publish(
             }
         },
         _ -> installed
-    }
+    };
+    outcome
 }
 
 machine sync_parent(
@@ -235,11 +248,13 @@ machine sync_parent(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
     blocks?
-    terminates? {
-    transition |bytes|::no_nul(directory) {
+    terminates?
+{
+    let outcome: bool8 = match |bytes|::no_nul(directory) {
         true -> blocks? flush(directory),
         false -> false
-    }
+    };
+    outcome
 
     machine flush(
         path: @[u8]
@@ -247,15 +262,17 @@ machine sync_parent(
         reaches |auth|::FilesystemMetadataQuery + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation
         blocks?
         terminates?
-        requires |bytes|::no_nul(path) {
-        match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
+        requires |bytes|::no_nul(path)
+    {
+        let outcome: bool8 = match blocks? |fs|::Filesystem::open(path as + |paths|::Path) {
             |fs|::OpenResult::Error { .. } -> false,
             |fs|::OpenResult::Ok { file } -> {
                 let flushed: |custody|::HostUnitOutcome = blocks? |custody|::sync_file(file);
                 let closed: |custody|::HostUnitOutcome = blocks? |custody|::close_file(file);
                 flushed.status == |custody|::HOST_OK && closed.status == |custody|::HOST_OK
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -267,8 +284,9 @@ machine report(
     windows: bool8
 ) -> bool8
     reaches |process|::StandardError
-    requires start <= path.length {
-    match result {
+    requires start <= path.length
+{
+    let outcome: bool8 = match result {
         Outcome::Saved -> true,
         _ -> {
             |err|::ErrorConsole::write(failure);
@@ -305,5 +323,6 @@ machine report(
             };
             false
         }
-    }
+    };
+    outcome
 }

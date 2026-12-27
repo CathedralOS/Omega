@@ -55,7 +55,8 @@ machine scalar_image(
     width: u64,
     little_endian: bool8
 ) -> ScalarImage
-    requires width <= 16u64 {
+    requires width <= 16u64
+{
     let low: u64 = match (width > 8u64) {
         true -> 8u64,
         false -> width
@@ -64,7 +65,7 @@ machine scalar_image(
         true -> width - 8u64,
         false -> 0u64
     };
-    match little_endian {
+    transition little_endian {
         true -> ScalarImage {
                 order: |fw|::BYTE_ORDER_LITTLE,
                 low_length: low,
@@ -88,7 +89,7 @@ public machine encode_scalar_bytes(
     little_endian: bool8,
     bytes: @mutable [u8]
 ) -> bool8 {
-    transition (width == 0u64 || width > 16u64 || bytes.length != width) {
+    let outcome: bool8 = match (width == 0u64 || width > 16u64 || bytes.length != width) {
         true -> false,
         false -> {
             let image: ScalarImage = scalar_image(width, little_endian);
@@ -100,7 +101,8 @@ public machine encode_scalar_bytes(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_scalar_bytes(
@@ -108,7 +110,7 @@ public machine decode_scalar_bytes(
     width: u64,
     little_endian: bool8
 ) -> DecodedScalarBits {
-    transition (width == 0u64 || width > 16u64 || bytes.length != width) {
+    let outcome: DecodedScalarBits = match (width == 0u64 || width > 16u64 || bytes.length != width) {
         true -> DecodedScalarBits { ok: false, bits: 0u128 },
         false -> {
             let image: ScalarImage = scalar_image(width, little_endian);
@@ -119,5 +121,6 @@ public machine decode_scalar_bytes(
             };
             DecodedScalarBits { ok: true, bits: ((high as u128) <<% 64u128) | (low as u128) }
         }
-    }
+    };
+    outcome
 }

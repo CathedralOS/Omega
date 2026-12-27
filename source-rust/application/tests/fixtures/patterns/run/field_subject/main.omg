@@ -10,7 +10,7 @@ machine low_of(outer: @Outer) -> i32 {
 }
 machine main() crashes? Trap {
     let outer: Outer = Outer { inner: Inner { low: 3, high: 7 }, tag: 1 };
-    transition high_of(@outer) == 7 && low_of(@outer) == 3 { true -> done(), false -> failed() }
+    match high_of(@outer) == 7 && low_of(@outer) == 3 { true -> done(), false -> failed() };
     machine done() {}
     machine failed() crashes Trap { crash Trap; }
 }

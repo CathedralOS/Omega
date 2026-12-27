@@ -82,10 +82,10 @@ machine main()
     crashes? Trap {
     let observed: u64 = target_size();
     let slack: u64 = observed - 4u64;
-    transition observed == expected() && slack == expected() - 4u64 {
+    match observed == expected() && slack == expected() - 4u64 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

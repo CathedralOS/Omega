@@ -1,13 +1,14 @@
 
 public machine bad_neg(signed_value: i64) -> i64 {
-    match signed_value >= 0i64 {
+    let outcome: i64 = match signed_value >= 0i64 {
         true -> signed_value,
         _ -> {
             let shifted: i64 = signed_value + 0i64;
             0i64 - shifted
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
-    match bad_neg(-1i64) == 1i64 { true -> 42u8, _ -> 1u8 }
+    let outcome: u8 = match bad_neg(-1i64) == 1i64 { true -> 42u8, _ -> 1u8 }; outcome
 }

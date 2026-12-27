@@ -186,7 +186,7 @@ machine min_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left <= right {
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -196,7 +196,7 @@ machine max_u32(
     left: u32,
     right: u32
 ) -> u32 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -206,7 +206,7 @@ machine max_u32(
 public machine descriptor_scalar_prefix_byte_width(
     spec: ClosedScalarSpec
 ) -> ScalarWidthResult {
-    match spec.closure_present == 0u32 || spec.closure_matches == 0u32 {
+    let outcome: ScalarWidthResult = match spec.closure_present == 0u32 || spec.closure_matches == 0u32 {
         true -> ScalarWidthResult { status: GUARD_STATUS_ERR_SCALAR, byte_width: 0u32 },
         false ->
             match spec.kind == SCALAR_KIND_BOOL {
@@ -227,7 +227,8 @@ public machine descriptor_scalar_prefix_byte_width(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine limit_from_opaque_regions(
@@ -236,8 +237,9 @@ machine limit_from_opaque_regions(
     limit: u32
 ) -> u32
     requires index <= regions.length
-    terminates by regions.length - index {
-    transition index < regions.length {
+    terminates by regions.length - index
+{
+    let outcome: u32 = match index < regions.length {
         true -> {
             let register: OpaqueRegionSpec = regions[index];
             match register.byte_size != 0u32 && register.has_zero_repetition == 0u32 {
@@ -246,7 +248,8 @@ machine limit_from_opaque_regions(
             }
         },
         false -> limit
-    }
+    };
+    outcome
 }
 
 machine limit_from_discriminators(
@@ -255,8 +258,9 @@ machine limit_from_discriminators(
     limit: u32
 ) -> u32
     requires index <= discriminators.length
-    terminates by discriminators.length - index {
-    transition index < discriminators.length {
+    terminates by discriminators.length - index
+{
+    let outcome: u32 = match index < discriminators.length {
         true -> {
             let depth: DiscriminatorSpec = discriminators[index];
             match depth.has_zero_repetition == 0u32 {
@@ -265,7 +269,8 @@ machine limit_from_discriminators(
             }
         },
         false -> limit
-    }
+    };
+    outcome
 }
 
 machine limit_from_fields(
@@ -274,8 +279,9 @@ machine limit_from_fields(
     limit: u32
 ) -> u32
     requires index <= fields.length
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: u32 = match index < fields.length {
         true -> {
             let field: LayoutFieldSpec = fields[index];
             match field.has_zero_repetition == 0u32 && (field.is_unrestricted == 0u32 || field.logical_matches_stored == 0u32) {
@@ -284,7 +290,8 @@ machine limit_from_fields(
             }
         },
         false -> limit
-    }
+    };
+    outcome
 }
 
 // Compute the upper byte limit before any opaque interval, sum discriminator,
@@ -311,8 +318,9 @@ machine collect_active_fields_loop(
 ) -> ActiveCollectResult
     requires index <= fields.length && active_count <= active.length
     ensures result.active_count <= active.length && result.status <= 6u64
-    terminates by fields.length - index {
-    transition index < fields.length {
+    terminates by fields.length - index
+{
+    let outcome: ActiveCollectResult = match index < fields.length {
         true -> {
             let field: LayoutFieldSpec = fields[index];
             let width: ScalarWidthResult = descriptor_scalar_prefix_byte_width(field.stored_scalar);
@@ -368,7 +376,8 @@ machine collect_active_fields_loop(
                 total_field_depths: total_field_depths,
                 status: GUARD_STATUS_SOME as u64
             }
-    }
+    };
+    outcome
 }
 
 machine dim_at_depth(
@@ -378,7 +387,7 @@ machine dim_at_depth(
     depth: u64
 ) -> RepetitionDimSpec {
     let fi: u64 = field_idx as u64;
-    match fi < fields.length {
+    let outcome: RepetitionDimSpec = match fi < fields.length {
         true -> {
             let field: LayoutFieldSpec = fields[fi];
             let r_start: u64 = field.rep_start as u64;
@@ -399,21 +408,23 @@ machine dim_at_depth(
                 byte_stride: 0u32,
                 path_valid: 0u32
             }
-    }
+    };
+    outcome
 }
 
 machine dim_key_lt(
     left: RepetitionDimSpec,
     right: RepetitionDimSpec
 ) -> bool8 {
-    match left.path_hash != right.path_hash {
+    let outcome: bool8 = match left.path_hash != right.path_hash {
         true -> left.path_hash < right.path_hash,
         false ->
             match left.byte_stride != right.byte_stride {
                 true -> left.byte_stride < right.byte_stride,
                 false -> left.rep_length < right.rep_length
             }
-    }
+    };
+    outcome
 }
 
 machine dim_key_eq(
@@ -433,8 +444,9 @@ machine partition_leaves_loop(
 ) -> u64
     requires hi <= active.length && write_leaf <= index && index <= hi
     ensures result >= write_leaf && result <= hi
-    terminates by hi - index {
-    transition index < hi {
+    terminates by hi - index
+{
+    let outcome: u64 = match index < hi {
         true -> {
             let fi_u32: u32 = active[index];
             let fi: u64 = fi_u32 as u64;
@@ -453,7 +465,8 @@ machine partition_leaves_loop(
             }
         },
         false -> write_leaf
-    }
+    };
+    outcome
 }
 
 machine emit_leaf_intervals_loop(
@@ -466,8 +479,9 @@ machine emit_leaf_intervals_loop(
 ) -> IntervalRangeResult
     requires leaf_end <= active.length && index <= leaf_end && out_cur <= out_intervals.length
     ensures result.out_end <= out_intervals.length && result.status <= 6u64
-    terminates by leaf_end - index {
-    transition index < leaf_end {
+    terminates by leaf_end - index
+{
+    let outcome: IntervalRangeResult = match index < leaf_end {
         true -> {
             let fi: u64 = active[index] as u64;
             match fi < fields.length {
@@ -497,7 +511,8 @@ machine emit_leaf_intervals_loop(
             }
         },
         false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 }
-    }
+    };
+    outcome
 }
 
 machine is_active_slice_sorted_by_depth(
@@ -508,8 +523,9 @@ machine is_active_slice_sorted_by_depth(
     index: u64
 ) -> bool8
     requires index <= active.length
-    terminates by active.length - index {
-    transition active.length > 1u64 && index < active.length - 1u64 {
+    terminates by active.length - index
+{
+    let outcome: bool8 = match active.length > 1u64 && index < active.length - 1u64 {
         true -> {
             let left: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
             let right: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index + 1u64], depth);
@@ -519,7 +535,8 @@ machine is_active_slice_sorted_by_depth(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_active_by_depth(
@@ -531,9 +548,10 @@ machine sift_down_active_by_depth(
     heap_count: u64
 )
     requires heap_count <= active.length && root < heap_count
-    terminates by heap_count - root {
+    terminates by heap_count - root
+{
     let tail_count: u64 = heap_count - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         false -> {},
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
@@ -548,7 +566,7 @@ machine sift_down_active_by_depth(
                 },
                 false -> left
             };
-            transition best > root && heap_count - best < heap_count - root && dim_key_lt(
+            match best > root && heap_count - best < heap_count - root && dim_key_lt(
                     dim_at_depth(fields, rep_dims, active[root], depth),
                     dim_at_depth(fields, rep_dims, active[best], depth)
                 ) {
@@ -561,7 +579,7 @@ machine sift_down_active_by_depth(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_active_heap(
@@ -573,7 +591,8 @@ machine build_active_heap(
     count: u64
 )
     requires count <= active.length && remaining_roots <= count
-    terminates by remaining_roots {
+    terminates by remaining_roots
+{
     match remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -581,7 +600,7 @@ machine build_active_heap(
             sift_down_active_by_depth(fields, rep_dims, active, depth, root, count);
             build_active_heap(fields, rep_dims, active, depth, root, count)
         }
-    }
+    };
 }
 
 machine drain_active_heap(
@@ -592,7 +611,8 @@ machine drain_active_heap(
     heap_count: u64
 )
     requires heap_count <= active.length
-    terminates by heap_count {
+    terminates by heap_count
+{
     match heap_count <= 1u64 {
         true -> {},
         false -> {
@@ -603,7 +623,7 @@ machine drain_active_heap(
             sift_down_active_by_depth(fields, rep_dims, active, depth, 0u64, last);
             drain_active_heap(fields, rep_dims, active, depth, last)
         }
-    }
+    };
 }
 
 machine sort_active_slice_by_depth(
@@ -623,7 +643,7 @@ machine sort_active_slice_by_depth(
                     drain_active_heap(fields, rep_dims, active, depth, count)
                 }
             }
-    }
+    };
 }
 
 machine find_depth_group_end(
@@ -637,8 +657,9 @@ machine find_depth_group_end(
 ) -> u64
     requires hi <= active.length && index <= hi
     ensures result >= index && result <= hi
-    terminates by hi - index {
-    transition index < hi {
+    terminates by hi - index
+{
+    let outcome: u64 = match index < hi {
         true -> {
             let cur_dim: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
             match dim_key_eq(head_dim, cur_dim) {
@@ -647,7 +668,8 @@ machine find_depth_group_end(
             }
         },
         false -> index
-    }
+    };
+    outcome
 }
 
 machine check_group_paths_valid(
@@ -659,8 +681,9 @@ machine check_group_paths_valid(
     index: u64
 ) -> bool8
     requires g_end <= active.length && index <= g_end
-    terminates by g_end - index {
-    transition index < g_end {
+    terminates by g_end - index
+{
+    let outcome: bool8 = match index < g_end {
         true -> {
             let delta: RepetitionDimSpec = dim_at_depth(fields, rep_dims, active[index], depth);
             match delta.path_valid == 0u32 {
@@ -669,7 +692,8 @@ machine check_group_paths_valid(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine expand_intervals_in_place(
@@ -680,8 +704,9 @@ machine expand_intervals_in_place(
     rep_length: u64
 ) -> bool8
     requires end_idx <= out_intervals.length && index <= end_idx
-    terminates by end_idx - index {
-    transition index < end_idx {
+    terminates by end_idx - index
+{
+    let outcome: bool8 = match index < end_idx {
         true -> {
             let exp: |dc|::ByteInterval = |dc|::expand_repetition_interval(out_intervals[index], byte_stride, rep_length);
             match exp.start <= exp.end {
@@ -693,7 +718,8 @@ machine expand_intervals_in_place(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine coverage_iterative_step(
@@ -708,8 +734,9 @@ machine coverage_iterative_step(
 ) -> IntervalRangeResult
     requires sp <= frames.length && out_cur <= out_intervals.length
     ensures result.out_end <= out_intervals.length && result.status <= 6u64
-    terminates by budget {
-    transition sp > 0u64 && budget > 0u64 {
+    terminates by budget
+{
+    let outcome: IntervalRangeResult = match sp > 0u64 && budget > 0u64 {
         true -> {
             let top: u64 = sp - 1u64;
             let field_value: CoverageFrame = frames[top];
@@ -869,7 +896,8 @@ machine coverage_iterative_step(
                 true -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_SOME as u64 },
                 false -> IntervalRangeResult { out_end: out_cur, status: GUARD_STATUS_ERR_OVERFLOW as u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine accumulate_contiguous_prefix_loop(
@@ -880,8 +908,9 @@ machine accumulate_contiguous_prefix_loop(
     end: u32
 ) -> u32
     requires count <= intervals.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: u32 = match index < count {
         true -> {
             let iv: |dc|::ByteInterval = intervals[index];
             match iv.start > end {
@@ -896,7 +925,8 @@ machine accumulate_contiguous_prefix_loop(
             }
         },
         false -> end
-    }
+    };
+    outcome
 }
 
 // Compute contiguous writable scalar prefix byte count before any opaque region,
@@ -914,7 +944,7 @@ public machine descriptor_compute_scalar_prefix(
 ) -> ScalarPrefixResult {
     let limit: u32 = descriptor_compute_prefix_limit(layout_byte_size, opaque_regions, discriminators, fields);
     let collected: ActiveCollectResult = collect_active_fields_loop(fields, rep_dims.length, limit, 0u64, active_scratch, 0u64, 0u64);
-    match collected.status != (GUARD_STATUS_SOME as u64) {
+    let outcome: ScalarPrefixResult = match collected.status != (GUARD_STATUS_SOME as u64) {
         true -> ScalarPrefixResult { status: collected.status as u32, prefix_bytes: 0u32 },
         false ->
             match collected.active_count == 0u64 {
@@ -958,7 +988,8 @@ public machine descriptor_compute_scalar_prefix(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine derive_descriptor_guard_core(
@@ -998,7 +1029,7 @@ machine derive_descriptor_guard_core(
         structural_argument: 0u32,
         count_width_bits: 0u32
     };
-    match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
+    let outcome: DescriptorInputGuardResult = match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
         true -> none_res,
         false ->
             match access_kind != ACCESS_MUTABLE_BORROW || has_layout == 0u32 || opaque_regions.length == 0u64 {
@@ -1054,7 +1085,8 @@ machine derive_descriptor_guard_core(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirror of descriptor_input.rs::descriptor_input_guard_with_closed_scalars.
@@ -1080,7 +1112,7 @@ public machine descriptor_derive_input_guard_for_decl(
     let shape_ok: bool8 = decl.structural_param_count == 1u32 && decl.content_guarantee_count == 0u32 && decl.completion_kind == COMPLETION_NORMAL_RETURN
         && decl.param_order_len == 3u32 && decl.param_order0 == PARAM_KIND_SCALAR && decl.param_order1 == PARAM_KIND_STRUCTURAL && decl.param_order2 == PARAM_KIND_SCALAR
         && (decl.result_kind == RESULT_UNIT || decl.result_kind == RESULT_SCALAR);
-    match shape_ok {
+    let outcome: DescriptorInputGuardResult = match shape_ok {
         false -> none_res,
         true ->
             match decl.scalar_param_count == 2u32 {
@@ -1122,7 +1154,8 @@ public machine descriptor_derive_input_guard_for_decl(
                         frame_scratch
                     )
             }
-    }
+    };
+    outcome
 }
 
 // Mirror of descriptor_input.rs::descriptor_input_guard_for_call_with_closed_scalars.
@@ -1145,7 +1178,7 @@ public machine descriptor_derive_input_guard_for_call(
         structural_argument: 0u32,
         count_width_bits: 0u32
     };
-    match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
+    let outcome: DescriptorInputGuardResult = match binding.abi_kind == DESC_ABI_NONE || binding.operation_kind != DESC_OP_READ {
         true -> none_res,
         false ->
             match call_spec.structural_arg_count != 1u32 || call_spec.scalar_arg_count != 2u32 || call_spec.scalar0_param_index != 0u32 || call_spec.scalar1_param_index != 2u32 {
@@ -1190,5 +1223,6 @@ public machine descriptor_derive_input_guard_for_call(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

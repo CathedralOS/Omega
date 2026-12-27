@@ -17,7 +17,7 @@ machine integer_geometry(
     bits: u16,
     alignment_cap: u64
 ) -> OptionalGeometry {
-    match bits == 0u16 || bits > MAX_INTEGER_BITS {
+    let outcome: OptionalGeometry = match bits == 0u16 || bits > MAX_INTEGER_BITS {
         true -> OptionalGeometry {
                 present: false,
                 geometry: StorageGeometry { byte_size: 0u64, byte_alignment: 0u64 }
@@ -49,7 +49,8 @@ machine integer_geometry(
                 geometry: StorageGeometry { byte_size: bytes, byte_alignment: align }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A standalone integer uses the default alignment up to eight bytes.

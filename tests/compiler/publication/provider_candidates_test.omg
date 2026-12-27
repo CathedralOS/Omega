@@ -67,13 +67,14 @@ machine matches(
     expected: @[u8]
 ) -> bool8 {
     let index: u64 = id as u64;
-    transition {
+    let outcome: bool8 = match {
         index == 0 || index >= names.length -> false,
         _ -> {
             let name: |prefix|::IdentitySlot = names[index];
             name.start < name.end && name.end <= bytes.length && |fixtures|::slices_equal(@bytes[name.start..name.end], expected)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_publish_only_the_selected_provider_for_a_repeated_boundary()

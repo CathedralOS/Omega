@@ -19,7 +19,7 @@ machine read_span(bytes: @[u8], offset: u64, width: u64) -> u64
     offset + width
 }
 machine call_full_subrange(bytes: @mutable [u8], offset: u64, width: u64) -> u64 {
-    match bytes.length < width || offset > bytes.length - width {
+    transition bytes.length < width || offset > bytes.length - width {
         true -> 0u64,
         false -> read_span(bytes[..], offset, width)
     }
@@ -28,13 +28,14 @@ machine merge_pick(a: @[u8], ai: u64, b: @[u8], bi: u64) -> u8
     requires ai <= a.length
     requires bi <= b.length
 {
-    match ai == a.length && bi == b.length {
+    let outcome: u8 = match ai == a.length && bi == b.length {
         true -> 0u8,
         false -> match ai == a.length {
             true -> b[bi],
             false -> a[ai]
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     mutable nums: [u64; 1] = [0u64];
@@ -44,7 +45,7 @@ machine main() -> u8 {
     let r1: u64 = multi_wildcard(@mutable nums[..]);
     let r2: u64 = call_full_subrange(@mutable raw[..], 3u64, 4u64);
     let r3: u8 = merge_pick(@a[..], 2u64, @b[..], 1u64);
-    match r1 == 3u64 && r2 == 7u64 && r3 == 36u8 {
+    transition r1 == 3u64 && r2 == 7u64 && r3 == 36u8 {
         true -> 42u8,
         false -> 1u8
     }

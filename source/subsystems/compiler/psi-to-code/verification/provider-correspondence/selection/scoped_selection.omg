@@ -24,7 +24,7 @@ public machine check_nominees(
     matches: @[bool8]
 ) -> u8 {
     let status: u8 = |db_scoped|::check_nominees(nominees, matches);
-    match status {
+    transition status {
         0u8 -> NOMINEE_OK,
         2u8 -> NOMINEE_SCOPED_MISMATCH,
         _ -> NOMINEE_EXCEEDS_OR_REPEATS
@@ -84,7 +84,7 @@ public machine verify_and_attach_direct_provider_selection(
         nominees,
         scratch
     );
-    match receipt.status != |db_scoped|::SCOPED_OK {
+    let outcome: DirectSelectionOutcome = match receipt.status != |db_scoped|::SCOPED_OK {
         true -> DirectSelectionOutcome {
                 status: receipt.status,
                 attachment_status: |db_scoped|::SCOPED_ERR_ATTACHMENT_MISMATCH,
@@ -98,7 +98,8 @@ public machine verify_and_attach_direct_provider_selection(
                 receipt: receipt
             }
         }
-    }
+    };
+    outcome
 }
 
 // Binds a direct-boundary leaf to its receiving terminal declaration via

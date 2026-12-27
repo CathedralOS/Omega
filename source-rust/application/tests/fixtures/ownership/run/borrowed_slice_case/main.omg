@@ -20,21 +20,26 @@ machine sum(
     terminates by rows.length - index {
     transition index == rows.length {
         true -> total,
-        false -> {
+        false -> sum_advance(rows, index, total)
+    }
+
+    machine sum_advance(rows: @[Row], index: u64, total: u64) -> u64
+    requires index <= rows.length
+    terminates by rows.length - index
+        requires index != rows.length {
             let value: u64 = match rows[index].amount {
                 Amount::Count { word } -> word,
                 Amount::Pair { left, right } -> left +| right
             };
             sum(rows, index + 1, total +| value)
         }
-    }
 }
 
 machine second(
     rows: @mutable [Row]
 ) -> u64
     requires rows.length >= 2 {
-    match rows[1].amount {
+    transition rows[1].amount {
         Amount::Count { word } -> word,
         Amount::Pair { left, right } -> left +| right
     }
@@ -53,5 +58,5 @@ machine main()
         false -> {
             crash Trap;
         }
-    }
+    };
 }

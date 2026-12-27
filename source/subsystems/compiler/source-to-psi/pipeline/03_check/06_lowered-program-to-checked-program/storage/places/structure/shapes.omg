@@ -153,7 +153,7 @@ public machine lookup_declaration(
     types: @[StructuralTypeDecl],
     type_id: u64
 ) -> TypeDeclLookup {
-    match type_id > 0u64 && type_id - 1u64 < types.length {
+    let outcome: TypeDeclLookup = match type_id > 0u64 && type_id - 1u64 < types.length {
         false -> TypeDeclLookup { found: false, decl: empty_type_decl() },
         true -> {
             let td: StructuralTypeDecl = types[type_id - 1u64];
@@ -162,7 +162,8 @@ public machine lookup_declaration(
                 false -> TypeDeclLookup { found: false, decl: empty_type_decl() }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_param_step(
@@ -173,8 +174,9 @@ machine find_param_step(
     index: u64
 ) -> u64
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: u64 = match index < params.length {
         false -> params.length,
         true -> {
             let parameter: StructuralParamDecl = params[index];
@@ -183,7 +185,8 @@ machine find_param_step(
                 false -> find_param_step(params, block_id, position, place_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine root_type_ok(
@@ -201,7 +204,7 @@ public machine resolve_root_type(
     result_type: u64,
     root_place: u64
 ) -> RootTypeResult {
-    match root_place > 0u64 && root_place - 1u64 < places.length {
+    let outcome: RootTypeResult = match root_place > 0u64 && root_place - 1u64 < places.length {
         false -> root_type_err(),
         true -> {
             let decl: StructuralPlaceDecl = places[root_place - 1u64];
@@ -230,7 +233,8 @@ public machine resolve_root_type(
                 _ -> root_type_err()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shape_for_type(
@@ -238,7 +242,7 @@ machine shape_for_type(
     type_id: u64
 ) -> ShapeValue {
     let lk: TypeDeclLookup = lookup_declaration(types, type_id);
-    match lk.found {
+    let outcome: ShapeValue = match lk.found {
         false -> shape_err(),
         true -> {
             let td: StructuralTypeDecl = lk.decl;
@@ -270,7 +274,8 @@ machine shape_for_type(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_field_in_range_step(
@@ -281,15 +286,17 @@ machine find_field_in_range_step(
     field_id: u64
 ) -> u64
     requires step <= byte_length
-    terminates by byte_length - step {
-    match step < byte_length && offset <= fields.length && step < fields.length - offset {
+    terminates by byte_length - step
+{
+    let outcome: u64 = match step < byte_length && offset <= fields.length && step < fields.length - offset {
         false -> fields.length,
         true ->
             match fields[offset + step].field_id == field_id {
                 true -> offset + step,
                 false -> find_field_in_range_step(fields, offset, byte_length, step + 1u64, field_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_case_in_range_step(
@@ -300,15 +307,17 @@ machine find_case_in_range_step(
     case_id: u64
 ) -> u64
     requires step <= byte_length
-    terminates by byte_length - step {
-    match step < byte_length && offset <= cases.length && step < cases.length - offset {
+    terminates by byte_length - step
+{
+    let outcome: u64 = match step < byte_length && offset <= cases.length && step < cases.length - offset {
         false -> cases.length,
         true ->
             match cases[offset + step].case_id == case_id {
                 true -> offset + step,
                 false -> find_case_in_range_step(cases, offset, byte_length, step + 1u64, case_id)
             }
-    }
+    };
+    outcome
 }
 
 machine shape_ok(
@@ -325,7 +334,7 @@ machine resolve_field_decl_shape(
     field_id: u64
 ) -> ShapeValue {
     let field_index: u64 = find_field_in_range_step(fields, offset, byte_length, 0u64, field_id);
-    match field_index < fields.length {
+    let outcome: ShapeValue = match field_index < fields.length {
         false -> shape_err(),
         true -> {
             let field: StructuralFieldDecl = fields[field_index];
@@ -337,7 +346,8 @@ machine resolve_field_decl_shape(
                 _ -> shape_err()
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_typed_segment(
@@ -347,7 +357,7 @@ machine step_typed_segment(
     type_decl: StructuralTypeDecl,
     seg: PathSegment
 ) -> ShapeValue {
-    match {
+    let outcome: ShapeValue = match {
         seg.kind == SEG_FIELD ->
             match type_decl.shape_kind == TYPE_RECORD {
                 true -> resolve_field_decl_shape(fields, type_decl.fields_off, type_decl.fields_len, seg.primary),
@@ -385,7 +395,8 @@ machine step_typed_segment(
                 false -> shape_err()
             },
         _ -> shape_err()
-    }
+    };
+    outcome
 }
 
 machine step_segment(
@@ -395,7 +406,7 @@ machine step_segment(
     current: ShapeValue,
     seg: PathSegment
 ) -> ShapeValue {
-    match {
+    let outcome: ShapeValue = match {
         !current.valid -> shape_err(),
         seg.kind == SEG_REPR_VIEW ->
             match current.kind == SHAPE_TYPED || current.kind == SHAPE_SCALAR || current.kind == SHAPE_ARRAY_WINDOW {
@@ -417,7 +428,8 @@ machine step_segment(
                 true -> step_typed_segment(types, fields, cases, lookup.decl, seg)
             }
         }
-    }
+    };
+    outcome
 }
 
 public const NOT_FOUND: u64 = 18446744073709551615u64;
@@ -434,8 +446,9 @@ machine resolve_shape_step(
 ) -> ShapeValue
     requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
-    terminates by seg_len - step {
-    match step < seg_len {
+    terminates by seg_len - step
+{
+    let outcome: ShapeValue = match step < seg_len {
         false -> current,
         true -> {
             let next: ShapeValue = step_segment(types, fields, cases, current, segments[seg_off + step]);
@@ -444,7 +457,8 @@ machine resolve_shape_step(
                 true -> resolve_shape_step(types, fields, cases, next, segments, seg_off, seg_len, step + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolves the exact shape at `(root_place, segments[seg_off..seg_off+seg_len])`.
@@ -462,7 +476,7 @@ public machine resolve_shape(
     seg_off: u64,
     seg_len: u64
 ) -> ShapeValue {
-    match seg_off <= segments.length && seg_len <= segments.length - seg_off {
+    let outcome: ShapeValue = match seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> shape_err(),
         true -> {
             let rt: RootTypeResult = resolve_root_type(places, params, has_result, result_place, result_type, root_place);
@@ -474,7 +488,8 @@ public machine resolve_shape(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Records every `SEG_REFERENT` prefix length for `backing_access` without allocating per-prefix slices.
@@ -488,8 +503,9 @@ machine collect_referent_prefixes_step(
 ) -> u64
     requires seg_off <= segments.length && seg_len <= segments.length - seg_off
     requires step <= seg_len
-    terminates by seg_len - step {
-    match step < seg_len {
+    terminates by seg_len - step
+{
+    let outcome: u64 = match step < seg_len {
         false -> written,
         true ->
             match segments[seg_off + step].kind == SEG_REFERENT {
@@ -503,7 +519,8 @@ machine collect_referent_prefixes_step(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine collect_backing_pointer_prefixes(
@@ -512,7 +529,7 @@ public machine collect_backing_pointer_prefixes(
     seg_len: u64,
     out_prefix_lens: @mutable [u64]
 ) -> u64 {
-    match seg_off <= segments.length && seg_len <= segments.length - seg_off {
+    transition seg_off <= segments.length && seg_len <= segments.length - seg_off {
         false -> NOT_FOUND,
         true -> collect_referent_prefixes_step(segments, seg_off, seg_len, 0u64, out_prefix_lens, 0u64)
     }

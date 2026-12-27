@@ -48,14 +48,14 @@ public machine wasm_run_outcome_close(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition outcome {
+    match outcome {
         WasmRunOutcome::AllocationFailed -> {},
         WasmRunOutcome::Failed { detail } -> |page_arena|::arena_close(move detail),
         WasmRunOutcome::Completed { trapped as _trapped, stdout_arena, stderr_arena, exit_code as _exit_code, exited as _exited, signaled as _signaled, signal_number as _signal_number } -> {
             |page_arena|::arena_close(move stdout_arena);
             |page_arena|::arena_close(move stderr_arena);
         }
-    }
+    };
 }
 
 public machine is_wasm_target(
@@ -90,7 +90,7 @@ public machine strip_trap_stderr(
     exited_zero: bool8
 ) -> TrapStripOutcome
     reaches none {
-    transition exited_zero {
+    let outcome: TrapStripOutcome = match exited_zero {
         true -> TrapStripOutcome::NotTrapped { truncated_length: stderr_bytes.length },
         false -> {
             let marker: @[u8] = "Error: failed to run ";
@@ -110,7 +110,8 @@ public machine strip_trap_stderr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_last_subslice(
         haystack: @[u8],
@@ -133,14 +134,15 @@ public machine strip_trap_stderr(
             terminates by position
             reaches none {
             let candidate: @[u8] = @haystack[position..position + needle.length];
-            transition |byte_text|::bytes_equal(candidate, needle) {
+            let outcome: u64 = match |byte_text|::bytes_equal(candidate, needle) {
                 true -> position,
                 false ->
                     match position == 0u64 {
                         true -> haystack.length,
                         false -> scan_back(haystack, needle, position - 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -154,7 +156,7 @@ public machine inspect_wasm_shared_memory(
     crashes? Abort {
     let core_magic: [u8; 8] = [0u8, 97u8, 115u8, 109u8, 1u8, 0u8, 0u8, 0u8];
     let component_magic: [u8; 8] = [0u8, 97u8, 115u8, 109u8, 13u8, 0u8, 1u8, 0u8];
-    transition module_bytes.length < 8u64 {
+    let outcome: WasmInspectOutcome = match module_bytes.length < 8u64 {
         true -> WasmInspectOutcome::NoSharedMemory,
         false -> {
             let header: @[u8] = @module_bytes[0..8];
@@ -171,7 +173,8 @@ public machine inspect_wasm_shared_memory(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine inspect_component_with_stack(
         module_bytes: @[u8]
@@ -180,7 +183,7 @@ public machine inspect_wasm_shared_memory(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(4096u64) {
+        let outcome: WasmInspectOutcome = match |page_arena|::open_arena(4096u64) {
             |page_arena|::ArenaOpenOutcome::Failed -> WasmInspectOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as stack_arena } -> {
                 let with_frame: |page_arena|::ArenaGrowOutcome = push_stack_frame(move stack_arena, 8u64, module_bytes.length);
@@ -192,7 +195,8 @@ public machine inspect_wasm_shared_memory(
                     |page_arena|::ArenaGrowOutcome::Ready { arena as seeded_stack } -> scan_component_stack(module_bytes, move seeded_stack)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_stack_frame(
@@ -217,7 +221,7 @@ public machine inspect_wasm_shared_memory(
     )
         reaches none {
         let mutable_backing: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable stack_arena.run);
-        transition mutable_backing.length >= 8u64 && top_byte_offset <= mutable_backing.length - 8u64 {
+        match mutable_backing.length >= 8u64 && top_byte_offset <= mutable_backing.length - 8u64 {
             false -> {},
             true -> {
                 mutable_backing[top_byte_offset] = |numeric_conversion|::narrow_u64_to_u8_wrapping(new_start);
@@ -229,7 +233,7 @@ public machine inspect_wasm_shared_memory(
                 mutable_backing[top_byte_offset + 6u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(new_start >> 48u64);
                 mutable_backing[top_byte_offset + 7u64] = |numeric_conversion|::narrow_u64_to_u8_wrapping(new_start >> 56u64);
             }
-        }
+        };
     }
 
     machine scan_component_stack(
@@ -241,7 +245,7 @@ public machine inspect_wasm_shared_memory(
         crashes? Trap
         crashes? Abort {
         let used_bytes: u64 = stack_arena.used_bytes;
-        transition used_bytes < 16u64 {
+        let outcome: WasmInspectOutcome = match used_bytes < 16u64 {
             true -> {
                 |page_arena|::arena_close(move stack_arena);
                 WasmInspectOutcome::NoSharedMemory
@@ -289,7 +293,8 @@ public machine inspect_wasm_shared_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine process_nested_module(
             bytes: @[u8],
@@ -306,7 +311,7 @@ public machine inspect_wasm_shared_memory(
             let component_magic: [u8; 8] = [0u8, 97u8, 115u8, 109u8, 13u8, 0u8, 1u8, 0u8];
             let header_end: u64 = payload_start + 8u64;
             let nested_header: @[u8] = @bytes[payload_start..header_end];
-            match |byte_text|::bytes_equal(nested_header, @core_magic[..]) {
+            let outcome: WasmInspectOutcome = match |byte_text|::bytes_equal(nested_header, @core_magic[..]) {
                 true ->
                     match scan_core_sections(@bytes[header_end..payload_end], 0u64) {
                         true -> {
@@ -327,7 +332,8 @@ public machine inspect_wasm_shared_memory(
                                 |page_arena|::ArenaGrowOutcome::Ready { arena as pushed } -> scan_component_stack(bytes, move pushed)
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -338,7 +344,7 @@ public machine inspect_wasm_shared_memory(
         requires offset <= bytes.length
         terminates?
         reaches none {
-        transition offset >= bytes.length {
+        let outcome: bool8 = match offset >= bytes.length {
             true -> false,
             false -> {
                 let section_id: u8 = bytes[offset];
@@ -364,7 +370,8 @@ public machine inspect_wasm_shared_memory(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine import_section_has_shared(
@@ -386,7 +393,7 @@ public machine inspect_wasm_shared_memory(
             requires offset <= payload.length
             terminates?
             reaches none {
-            transition remaining == 0u64 {
+            let outcome: bool8 = match remaining == 0u64 {
                 true -> false,
                 false -> {
                     let module_name_length: LebDecode = decode_leb_u64(payload, offset);
@@ -410,7 +417,8 @@ public machine inspect_wasm_shared_memory(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine step_import_kind(
@@ -421,7 +429,7 @@ public machine inspect_wasm_shared_memory(
             requires after_field <= payload.length, remaining >= 1u64
             terminates?
             reaches none {
-            match payload.length >= 1u64 {
+            let outcome: bool8 = match payload.length >= 1u64 {
                 false -> false,
                 true ->
                     match after_field <= payload.length - 1u64 {
@@ -477,7 +485,8 @@ public machine inspect_wasm_shared_memory(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -500,7 +509,7 @@ public machine inspect_wasm_shared_memory(
             requires offset <= payload.length
             terminates?
             reaches none {
-            transition remaining == 0u64 {
+            let outcome: bool8 = match remaining == 0u64 {
                 true -> false,
                 false -> {
                     let limits: LimitsDecode = skip_limits(payload, offset);
@@ -513,7 +522,8 @@ public machine inspect_wasm_shared_memory(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 }
@@ -525,11 +535,12 @@ public machine wasm_uses_shared_memory(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition inspect_wasm_shared_memory(module_bytes) {
+    let outcome: bool8 = match inspect_wasm_shared_memory(module_bytes) {
         WasmInspectOutcome::SharedMemory -> true,
         WasmInspectOutcome::NoSharedMemory -> false,
         WasmInspectOutcome::Failed -> false
-    }
+    };
+    outcome
 }
 
 data LebDecode [copy] {
@@ -560,7 +571,7 @@ machine decode_leb_u64(
     ) -> LebDecode
         terminates?
         reaches none {
-        transition position >= bytes.length || shift_bits >= 64u8 {
+        let outcome: LebDecode = match position >= bytes.length || shift_bits >= 64u8 {
             true -> LebDecode { succeeded: false, value: 0u64, next_offset: position },
             false -> {
                 let current_byte: u8 = bytes[position];
@@ -580,7 +591,8 @@ machine decode_leb_u64(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_leb_piece(
@@ -611,7 +623,7 @@ machine skip_limits(
 ) -> LimitsDecode
     terminates?
     reaches none {
-    transition offset >= bytes.length {
+    let outcome: LimitsDecode = match offset >= bytes.length {
         true -> LimitsDecode { succeeded: false, flags: 0u8, next_offset: offset },
         false -> {
             let flags: u8 = bytes[offset];
@@ -640,7 +652,8 @@ machine skip_limits(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine discover_wasmtime(
@@ -651,11 +664,12 @@ public machine discover_wasmtime(
     reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition |host_io|::read_env_exact("OMEGA_WASMTIME_BIN") {
+    let outcome: |page_arena|::ArenaOpenOutcome = match |host_io|::read_env_exact("OMEGA_WASMTIME_BIN") {
         |host_io|::EnvReadOutcome::Ready { arena as explicit } -> blocks? verify_explicit_wasmtime(move explicit, is_windows),
         |host_io|::EnvReadOutcome::Missing -> blocks? scan_path_environment(is_windows),
         |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed
-    }
+    };
+    outcome
 
     machine verify_explicit_wasmtime(
         explicit: |page_arena|::PageArena,
@@ -668,7 +682,7 @@ public machine discover_wasmtime(
         crashes? Abort {
         let full: @[u8] = |pages|::as_slice::<u8>(@explicit.run);
         let used: u64 = |page_arena|::minimum_u64(explicit.used_bytes, full.length);
-        transition used == 0u64 {
+        let outcome: |page_arena|::ArenaOpenOutcome = match used == 0u64 {
             true -> {
                 |page_arena|::arena_close(move explicit);
                 blocks? scan_path_environment(is_windows)
@@ -683,7 +697,8 @@ public machine discover_wasmtime(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_path_environment(
@@ -699,7 +714,7 @@ public machine discover_wasmtime(
             false -> 58u8
         };
         let path_outcome: |host_io|::EnvReadOutcome = |host_io|::read_env_exact("PATH");
-        transition path_outcome {
+        let outcome: |page_arena|::ArenaOpenOutcome = match path_outcome {
             |host_io|::EnvReadOutcome::Ready { arena as path_arena } -> {
                 let matched_path: |page_arena|::ArenaOpenOutcome = blocks? probe_path_entries(@path_arena, separator, is_windows);
                 |page_arena|::arena_close(move path_arena);
@@ -710,7 +725,8 @@ public machine discover_wasmtime(
             },
             |host_io|::EnvReadOutcome::Missing -> blocks? check_default_wasmtime(is_windows),
             |host_io|::EnvReadOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed
-        }
+        };
+        outcome
     }
 
     machine probe_path_entries(
@@ -740,7 +756,7 @@ public machine discover_wasmtime(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition start_offset >= path_bytes.length {
+        let outcome: |page_arena|::ArenaOpenOutcome = match start_offset >= path_bytes.length {
             true -> |page_arena|::ArenaOpenOutcome::Failed,
             false -> {
                 let end_offset: u64 = |byte_text|::find_byte(path_bytes, separator, start_offset);
@@ -755,7 +771,8 @@ public machine discover_wasmtime(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine try_non_empty_directory(
@@ -782,14 +799,15 @@ public machine discover_wasmtime(
         reaches |filesystem_authority|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition is_windows {
+        let outcome: |page_arena|::ArenaOpenOutcome = match is_windows {
             false -> blocks? test_joined_binary(directory, "wasmtime"),
             true ->
                 match blocks? test_joined_binary(directory, "wasmtime.exe") {
                     |page_arena|::ArenaOpenOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready },
                     |page_arena|::ArenaOpenOutcome::Failed -> blocks? test_joined_binary(directory, "wasmtime")
                 }
-        }
+        };
+        outcome
     }
 
     machine test_joined_binary(
@@ -802,7 +820,7 @@ public machine discover_wasmtime(
         crashes? Trap
         crashes? Abort {
         let required_bytes: u64 = |page_arena|::checked_add_u64(directory.length, |page_arena|::checked_add_u64(binary_name.length, 2u64));
-        transition |page_arena|::open_arena(required_bytes) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(required_bytes) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
                 match |host_io|::path_join_into(move path_arena, directory, binary_name) {
@@ -822,7 +840,8 @@ public machine discover_wasmtime(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine check_default_wasmtime(
@@ -852,7 +871,7 @@ public machine run_wasm_artifact(
     reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemNamespaceMutation + |program_launch|::ProgramLaunch + |virtual_memory|::OsPageMemory + |process_authority|::ProcessArguments + |time_host|::TimeHost
     crashes? Trap
     crashes? Abort {
-    transition blocks? discover_wasmtime(is_windows) {
+    let outcome: WasmRunOutcome = match blocks? discover_wasmtime(is_windows) {
         |page_arena|::ArenaOpenOutcome::Failed -> make_failed_outcome("wasmtime unavailable"),
         |page_arena|::ArenaOpenOutcome::Ready { arena as wasmtime_binary_arena } ->
             match blocks? |host_io|::read_file_exact(artifact_path) {
@@ -878,7 +897,8 @@ public machine run_wasm_artifact(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine make_failed_outcome(
         message: @[u8]
@@ -890,7 +910,7 @@ public machine run_wasm_artifact(
             true -> 4096u64,
             false -> message.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: WasmRunOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> WasmRunOutcome::AllocationFailed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, message) {
@@ -900,7 +920,8 @@ public machine run_wasm_artifact(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> WasmRunOutcome::Failed { detail: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine prepare_and_spawn(
@@ -974,7 +995,7 @@ public machine run_wasm_artifact(
         let after_argv0: |page_arena|::TextListOutcome = push_if(move after_cli, wasi_enabled, "--argv0=omega-program");
         let after_directory: |page_arena|::TextListOutcome = push_if(move after_argv0, wasi_enabled, "--dir=.");
         let final_arguments: |page_arena|::TextListOutcome = push_argument(move after_directory, artifact_path);
-        transition final_arguments {
+        let outcome: WasmRunOutcome = match final_arguments {
             |page_arena|::TextListOutcome::Failed { list as kept } -> {
                 |page_arena|::text_list_close(move kept);
                 |page_arena|::text_list_close(move empty_environment);
@@ -996,7 +1017,8 @@ public machine run_wasm_artifact(
                 |page_arena|::text_list_close(move empty_environment);
                 finalize_wasm_capture(move capture)
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_wasm_capture(
@@ -1005,7 +1027,7 @@ public machine run_wasm_artifact(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition capture {
+        let outcome: WasmRunOutcome = match capture {
             |process_runner|::CommandCapture::Failed { kind as spawn_error } -> {
                 let _unused_spawn_error: |console_process|::ProcessErrorKind = spawn_error;
                 make_failed_outcome("wasmtime spawn failed")
@@ -1055,7 +1077,8 @@ public machine run_wasm_artifact(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine inspect_stderr_trap(
@@ -1104,10 +1127,11 @@ public machine run_wasm_artifact(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition enabled {
+        let outcome: |page_arena|::TextListOutcome = match enabled {
             false -> move state,
             true -> push_argument(push_argument(move state, first_item), second_item)
-        }
+        };
+        outcome
     }
 
     machine close_list_open(

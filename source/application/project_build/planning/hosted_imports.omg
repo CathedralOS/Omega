@@ -21,11 +21,13 @@ public machine canonical(
     root: @[u8]
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery
-    blocks? {
-    transition |bytes|::no_nul(root) {
+    blocks?
+{
+    let outcome: bool8 = match |bytes|::no_nul(root) {
         false -> false,
         true -> blocks? checked_canonical(root)
-    }
+    };
+    outcome
 }
 
 machine checked_canonical(
@@ -33,9 +35,10 @@ machine checked_canonical(
 ) -> bool8
     reaches |auth|::FilesystemMetadataQuery
     blocks?
-    requires |bytes|::no_nul(root) {
+    requires |bytes|::no_nul(root)
+{
     mutable actual: [u8; 4096];
-    transition root.length < actual.length {
+    let outcome: bool8 = match root.length < actual.length {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::canonicalize(root as + |host_paths|::Path, @mutable actual[..]) {
@@ -43,7 +46,8 @@ machine checked_canonical(
                     actual[root.length] == 0 && |views|::view_bytes_equal(@actual[..], |views|::FieldSpan { offset: 0, length: root.length }, root),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine read_member<'library>(
@@ -61,13 +65,14 @@ public machine read_member<'library>(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let location: |packages|::Location = |packages|::location(graph, packages_bufs, owner);
     let start: u64 = location.text.offset;
     let length: u64 = location.text.length;
     let pkg_count: u64 = |packages|::packages_slice(packages_bufs).length;
     let paths_slice: @[u8] = |packages|::paths_slice(packages_bufs);
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > pkg_count || length == 0 || start > paths_slice.length || length > paths_slice.length - start -> false,
         _ -> {
             let root: @[u8] = @paths_slice[start..start + length];
@@ -100,7 +105,8 @@ public machine read_member<'library>(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine normalize_windows_slashes(
@@ -109,8 +115,9 @@ machine normalize_windows_slashes(
     end: u64
 )
     requires index <= end && end <= path.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         true -> {
             match path[index] == 47u8 {
                 true -> {
@@ -121,7 +128,7 @@ machine normalize_windows_slashes(
             normalize_windows_slashes(path, index + 1, end)
         },
         false -> {}
-    }
+    };
 }
 
 machine read_local(
@@ -136,10 +143,11 @@ machine read_local(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let length: u64 = root.length;
     mutable prefix: [u8; 12288];
-    transition {
+    let outcome: bool8 = match {
         length == 0 || length >= 4096 || length >= prefix.length -> false,
         !blocks? canonical(root) -> false,
         |src|::append_bytes(@mutable prefix[..], 0, root) != length -> false,
@@ -151,21 +159,22 @@ machine read_local(
             };
             let base: u64 = length + 1;
             let end: u64 = |src|::append_bytes(@mutable prefix[..], base, name);
-            transition {
+            match {
                 end <= base || end > prefix.length || end - base != name.length -> false,
                 _ -> {
                     match windows {
                         true -> normalize_windows_slashes(@mutable prefix[..], base, end),
                         false -> {}
                     };
-                    transition !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) {
+                    match !(blocks? |inventory|::implicit_member(@prefix[..end], base) in |inventory|::Member::File) {
                         true -> false,
                         false -> blocks? load(@prefix[..end], name, pool, captured, slot) in |local|::Stored::Present
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_file(
@@ -181,11 +190,12 @@ public machine read_file(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable path: [u8; 12288];
     let start: u64 = |src|::append_bytes(@mutable path[..], 0, prefix);
     let end: u64 = |src|::append_bytes(@mutable path[..], start, name);
-    transition {
+    let outcome: |local|::Stored = match {
         start != prefix.length || end <= start || end > path.length || end - start != name.length -> |local|::Stored::Unavailable,
         !|inventory|::admits_inventory_name(inventory, name) -> |local|::Stored::Unavailable,
         _ -> {
@@ -201,7 +211,8 @@ public machine read_file(
                 |inventory|::Member::File -> blocks? load(@path[..end], name, pool, captured, slot)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine load(
@@ -216,10 +227,11 @@ machine load(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable executable: bool8 = false;
     let loaded: |input|::Result = blocks? |input|::read_source(path, @mutable executable);
-    transition loaded {
+    let outcome: |local|::Stored = match loaded {
         |input|::Result::Failed { kind as _ } -> |local|::Stored::Unavailable,
         |input|::Result::OutOfMemory -> |local|::Stored::Capacity,
         |input|::Result::Loaded { buffer, length } -> {
@@ -232,5 +244,6 @@ machine load(
             |input|::release(move buffer);
             result
         }
-    }
+    };
+    outcome
 }

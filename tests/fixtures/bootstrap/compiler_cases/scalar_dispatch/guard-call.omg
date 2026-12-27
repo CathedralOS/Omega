@@ -1,4 +1,4 @@
 machine main() -> u8 {
-    transition { flag() -> 42, _ -> 7 }
+    let outcome: u8 = match { flag() -> 42, _ -> 7 }; outcome
 }
 machine flag() -> bool8 { true }

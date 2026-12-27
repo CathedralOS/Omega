@@ -59,40 +59,43 @@ public data PolicyOccurrenceInfo [copy] {
 public machine row_initial_requires_decision(
     kind: u64
 ) -> u64 {
-    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+    let outcome: u64 = match (kind != ROW_KIND_DOMAIN_ISSUANCE) {
         true -> {
             1u64
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine row_update_requires_decision(
     kind: u64
 ) -> u64 {
-    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+    let outcome: u64 = match (kind != ROW_KIND_DOMAIN_ISSUANCE) {
         true -> {
             1u64
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine row_audit_recommended_when_present(
     kind: u64
 ) -> u64 {
-    transition (kind != ROW_KIND_DOMAIN_ISSUANCE) {
+    let outcome: u64 = match (kind != ROW_KIND_DOMAIN_ISSUANCE) {
         true -> {
             1u64
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 public machine row_audit_recommended_on_change(
@@ -103,14 +106,15 @@ public machine row_audit_recommended_on_change(
 public machine row_requires_runtime_consent(
     kind: u64
 ) -> u64 {
-    transition (kind == ROW_KIND_RUNTIME_CONSENT || kind == ROW_KIND_CAPABILITY) {
+    let outcome: u64 = match (kind == ROW_KIND_RUNTIME_CONSENT || kind == ROW_KIND_CAPABILITY) {
         true -> {
             1u64
         },
         false -> {
             0u64
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `PackagePolicyRowKind::retained_in_acceptance(initial)`:
@@ -121,30 +125,31 @@ public machine row_retained_in_acceptance(
     kind: u64,
     initial: u64
 ) -> u64 {
-    match initial > 1u64 {
+    let outcome: u64 = match initial > 1u64 {
         true -> 0u64,
         false ->
             match initial == 1u64 || kind == ROW_KIND_DOMAIN_ISSUANCE {
                 true -> 1u64,
                 false -> 0u64
             }
-    }
+    };
+    outcome
 }
 
 machine row_lt_full(
     left: AcceptanceRow,
     right: AcceptanceRow
 ) -> bool8 {
-    transition (left.kind < right.kind) {
+    let outcome: bool8 = match (left.kind < right.kind) {
         true -> true,
         false -> {
-            transition (left.kind > right.kind) {
+            match (left.kind > right.kind) {
                 true -> false,
                 false -> {
-                    transition (left.key_id < right.key_id) {
+                    match (left.key_id < right.key_id) {
                         true -> true,
                         false -> {
-                            transition (left.key_id > right.key_id) {
+                            match (left.key_id > right.key_id) {
                                 true -> false,
                                 false -> left.text_hash < right.text_hash
                             }
@@ -153,7 +158,8 @@ machine row_lt_full(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sift_down_rows_slice(
@@ -162,9 +168,10 @@ machine sift_down_rows_slice(
     end: u64
 )
     requires root < end && end <= rows.length
-    terminates by end - root {
+    terminates by end - root
+{
     let tail_count: u64 = end - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = end - rem_after_left;
@@ -178,7 +185,7 @@ machine sift_down_rows_slice(
                 },
                 false -> left
             };
-            transition best > root && end - best < end - root && row_lt_full(rows[root], rows[best]) {
+            match best > root && end - best < end - root && row_lt_full(rows[root], rows[best]) {
                 true -> {
                     let temporary: AcceptanceRow = rows[root];
                     rows[root] = rows[best];
@@ -189,7 +196,7 @@ machine sift_down_rows_slice(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_heap_rows_slice(
@@ -198,14 +205,15 @@ machine build_heap_rows_slice(
     position: u64
 )
     requires count <= rows.length && position <= count
-    terminates by position {
-    transition (position > 0u64) {
+    terminates by position
+{
+    match (position > 0u64) {
         true -> {
             sift_down_rows_slice(rows, position - 1u64, count);
             build_heap_rows_slice(rows, count, position - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine drain_heap_rows_slice(
@@ -213,8 +221,9 @@ machine drain_heap_rows_slice(
     end: u64
 )
     requires end <= rows.length
-    terminates by end {
-    transition (end > 1u64) {
+    terminates by end
+{
+    match (end > 1u64) {
         true -> {
             let last: u64 = end - 1u64;
             let temporary: AcceptanceRow = rows[0u64];
@@ -224,21 +233,22 @@ machine drain_heap_rows_slice(
             drain_heap_rows_slice(rows, last)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_rows_slice(
     rows: @mutable [AcceptanceRow],
     count: u64
 )
-    requires count <= rows.length {
-    transition (count > 1u64) {
+    requires count <= rows.length
+{
+    match (count > 1u64) {
         true -> {
             build_heap_rows_slice(rows, count, count / 2u64);
             drain_heap_rows_slice(rows, count)
         },
         false -> {}
-    }
+    };
 }
 
 machine count_runtime_consent_slice_loop(
@@ -248,25 +258,27 @@ machine count_runtime_consent_slice_loop(
     accumulator: u64
 ) -> u64
     requires count <= rows.length && index <= count && accumulator <= index
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count) {
         true -> {
             let row: AcceptanceRow = rows[index];
             let inc: u64 = row_requires_runtime_consent(row.kind);
-            transition (inc == 1u64) {
+            match (inc == 1u64) {
                 true -> count_runtime_consent_slice_loop(rows, index + 1u64, count, accumulator + 1u64),
                 false -> count_runtime_consent_slice_loop(rows, index + 1u64, count, accumulator)
             }
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine project_acceptance_rows_in_slice(
     rows: @mutable [AcceptanceRow],
     count: u64
 ) -> AcceptanceProjectSummary {
-    transition (count > rows.length) {
+    let outcome: AcceptanceProjectSummary = match (count > rows.length) {
         true -> AcceptanceProjectSummary {
                 status: ERR_COUNT_LIMIT_EXCEEDED,
                 row_count: 0u64,
@@ -274,7 +286,7 @@ public machine project_acceptance_rows_in_slice(
                 sort_runs: 0u64
             },
         false -> {
-            transition (count > 1u64) {
+            match (count > 1u64) {
                 true -> {
                     sort_rows_slice(rows, count);
                     let rows_ro: @[AcceptanceRow] = @rows[..];
@@ -298,7 +310,8 @@ public machine project_acceptance_rows_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_native_bindings_slice_loop(
@@ -310,18 +323,20 @@ machine check_native_bindings_slice_loop(
     expected_pkg: u64
 ) -> u64
     requires offset <= bindings.length && count <= bindings.length - offset && index <= count
-    terminates by count - index {
-    transition (index < count) {
+    terminates by count - index
+{
+    let outcome: u64 = match (index < count) {
         true -> {
             let slot: u64 = offset + index;
             let right: NativeBindingRow = bindings[slot];
-            transition (right.target_name_id != expected_target || right.supplier_package_id != expected_pkg || right.eval_valid != 1u64) {
+            match (right.target_name_id != expected_target || right.supplier_package_id != expected_pkg || right.eval_valid != 1u64) {
                 true -> ERR_OCCURRENCE_COVERAGE,
                 false -> check_native_bindings_slice_loop(bindings, offset, index + 1u64, count, expected_target, expected_pkg)
             }
         },
         false -> LOCK_OK
-    }
+    };
+    outcome
 }
 
 machine validate_occ_native_bindings_slice(
@@ -332,15 +347,16 @@ machine validate_occ_native_bindings_slice(
     expected_pkg: u64,
     native_bindings: @[NativeBindingRow]
 ) -> u64 {
-    transition (nb_count > 0u64) {
+    let outcome: u64 = match (nb_count > 0u64) {
         true -> {
-            transition (purpose != PURPOSE_PRODUCT || offset > native_bindings.length || nb_count > native_bindings.length - offset) {
+            match (purpose != PURPOSE_PRODUCT || offset > native_bindings.length || nb_count > native_bindings.length - offset) {
                 true -> ERR_OCCURRENCE_COVERAGE,
                 false -> check_native_bindings_slice_loop(native_bindings, offset, 0u64, nb_count, expected_target, expected_pkg)
             }
         },
         false -> LOCK_OK
-    }
+    };
+    outcome
 }
 
 public machine validate_policy_occurrence_in_slice(
@@ -352,20 +368,20 @@ public machine validate_policy_occurrence_in_slice(
     let ctx_target: u64 = occ.context_target_id;
     let acc_target: u64 = occ.acceptance_target_id;
     let acc_pkg: u64 = occ.acceptance_package_id;
-    transition (purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD) {
+    let outcome: u64 = match (purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD) {
         true -> ERR_OCCURRENCE_COVERAGE,
         false -> {
-            transition (occ.has_build_exec_profile > 1u64) {
+            match (occ.has_build_exec_profile > 1u64) {
                 true -> ERR_EXECUTION_PROFILE_MISMATCH,
                 false -> {
                     let nb_status: u64 = validate_occ_native_bindings_slice(nb_count, purpose, occ.native_binding_offset, ctx_target, acc_pkg, native_bindings);
-                    transition (nb_status != LOCK_OK) {
+                    match (nb_status != LOCK_OK) {
                         true -> nb_status,
                         false -> {
-                            transition (ctx_target != acc_target) {
+                            match (ctx_target != acc_target) {
                                 true -> ERR_TARGET_MISMATCH,
                                 false -> {
-                                    transition (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile != 1u64 || occ.build_exec_profile_id != acc_target)) {
+                                    match (purpose == PURPOSE_BUILD && (occ.has_build_exec_profile != 1u64 || occ.build_exec_profile_id != acc_target)) {
                                         true -> ERR_TARGET_MISMATCH,
                                         false -> LOCK_OK
                                     }
@@ -376,5 +392,6 @@ public machine validate_policy_occurrence_in_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }

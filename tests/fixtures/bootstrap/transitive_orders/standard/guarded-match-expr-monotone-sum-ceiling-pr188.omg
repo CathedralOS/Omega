@@ -6,12 +6,19 @@ machine copy_buf(buf: @mutable [u8; 64], dst_off: u64, src: @[u8], src_off: u64,
     terminates by count - i
 {
     transition i < count {
-        true -> {
-            buf[dst_off + i] = src[src_off + i];
-            copy_buf(buf, dst_off, src, src_off, count, i + 1u64)
-        },
+        true -> copy_buf_advance(buf, dst_off, src, src_off, count, i),
         _ -> {}
     }
+
+    machine copy_buf_advance(buf: @mutable [u8; 64], dst_off: u64, src: @[u8], src_off: u64, count: u64, i: u64)
+    requires dst_off + count <= 64u64
+    requires src_off + count <= src.length
+    requires i <= count
+    terminates by count - i
+        requires i < count {
+            buf[dst_off + i] = src[src_off + i];
+            copy_buf(buf, dst_off, src, src_off, count, i + 1u64)
+        }
 }
 
 machine feed(buf: @mutable [u8; 64], blen: u64, data: @[u8]) -> u64

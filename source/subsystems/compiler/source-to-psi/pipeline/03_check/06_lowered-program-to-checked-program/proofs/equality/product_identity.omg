@@ -20,15 +20,17 @@ machine find_finite_sum_step(
 ) -> u64
     requires sum_count <= sums.length
     requires sum_index <= sum_count
-    terminates by sum_count - sum_index {
-    match sum_index < sum_count {
+    terminates by sum_count - sum_index
+{
+    let outcome: u64 = match sum_index < sum_count {
         false -> |ds|::NO_INDEX,
         true ->
             match sums[sum_index].record_type_id == record_type_id {
                 true -> sum_index,
                 false -> find_finite_sum_step(sums, sum_count, sum_index + 1u64, record_type_id)
             }
-    }
+    };
+    outcome
 }
 
 machine product_stack_contains_record_step(
@@ -39,15 +41,17 @@ machine product_stack_contains_record_step(
 ) -> bool8
     requires stack_count <= stack.length
     requires scan_index <= stack_count
-    terminates by stack_count - scan_index {
-    match scan_index < stack_count {
+    terminates by stack_count - scan_index
+{
+    let outcome: bool8 = match scan_index < stack_count {
         false -> false,
         true ->
             match stack[scan_index].record_index == record_index {
                 true -> true,
                 false -> product_stack_contains_record_step(stack, stack_count, scan_index + 1u64, record_index)
             }
-    }
+    };
+    outcome
 }
 
 machine advance_completed_product_frames_step(
@@ -59,8 +63,9 @@ machine advance_completed_product_frames_step(
     requires stack_count <= stack.length
     requires record_count <= records.length
     ensures result <= stack.length
-    terminates by stack_count {
-    match stack_count == 0u64 {
+    terminates by stack_count
+{
+    let outcome: u64 = match stack_count == 0u64 {
         true -> 0u64,
         false -> {
             let top_index: u64 = stack_count - 1u64;
@@ -87,7 +92,8 @@ machine advance_completed_product_frames_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProductStackStepOutcome [copy] {
@@ -104,7 +110,8 @@ machine no_proof_identity_result(
     next_node_count: u64,
     unproved_field_depth: u64
 ) -> |ds|::IdentityProveResult
-    ensures result.next_node_count == next_node_count {
+    ensures result.next_node_count == next_node_count
+{
     |ds|::IdentityProveResult {
         status: |ds|::SEARCH_STATUS_NO_PROOF,
         budget_limit: |ds|::no_budget_limit(),
@@ -120,7 +127,8 @@ machine search_error_identity_result(
     direct: |ds|::EqualitySearchResult,
     proof_steps_total: u64
 ) -> |ds|::IdentityProveResult
-    ensures result.next_node_count == direct.next_node_count {
+    ensures result.next_node_count == direct.next_node_count
+{
     |ds|::IdentityProveResult {
         status: direct.status,
         budget_limit: direct.budget_limit,
@@ -163,9 +171,10 @@ machine prove_product_field_fallback(
     requires stack_count <= stack.length
     ensures result.result.next_node_count <= nodes.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_stack_count <= stack.length {
+    ensures result.next_stack_count <= stack.length
+{
     let sum_index: u64 = find_finite_sum_for_carrier(sums, sum_count, field.carrier);
-    transition sum_index < sum_count {
+    let outcome: ProductStackStepOutcome = match sum_index < sum_count {
         true -> {
             let sum_result: |ds|::EqualitySearchResult = |fs|::prove_finite_sum_from_case_tests(
                 nodes,
@@ -180,7 +189,7 @@ machine prove_product_field_fallback(
                 citation_count,
                 search_steps
             );
-            transition sum_result.status == |ds|::SEARCH_STATUS_PROVED {
+            match sum_result.status == |ds|::SEARCH_STATUS_PROVED {
                 true -> {
                     let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
                     let next_proof_steps: u64 = match proof_steps_total < |ds|::MAX_SAFE_U64 {
@@ -223,7 +232,7 @@ machine prove_product_field_fallback(
                 0u64,
                 nested_record
             );
-            transition can_descend && stack_count < stack.length {
+            match can_descend && stack_count < stack.length {
                 true -> {
                     _ = record_unproved_field_identity(unproved_field_path_out, top_index, field.field_identity);
                     stack[stack_count] = |ds|::ProductDecomposeFrame {
@@ -252,7 +261,8 @@ machine prove_product_field_fallback(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prove_product_field_step(
@@ -289,8 +299,9 @@ machine prove_product_field_step(
     requires stack_count <= stack.length
     ensures result.result.next_node_count <= nodes.length
     ensures result.next_node_count <= nodes.length
-    ensures result.next_stack_count <= stack.length {
-    transition frame.record_index < record_count {
+    ensures result.next_stack_count <= stack.length
+{
+    let outcome: ProductStackStepOutcome = match frame.record_index < record_count {
         false ->
             ProductStackStepOutcome {
                 done: true,
@@ -304,7 +315,7 @@ machine prove_product_field_step(
             let field_start: u64 = record.field_start;
             let field_count: u64 = record.field_count;
             let field_offset: u64 = frame.field_offset;
-            transition field_start <= total_field_count && field_count <= total_field_count - field_start && field_offset < field_count && field_offset < total_field_count - field_start {
+            match field_start <= total_field_count && field_count <= total_field_count - field_start && field_offset < field_count && field_offset < total_field_count - field_start {
                 false ->
                     ProductStackStepOutcome {
                         done: true,
@@ -322,7 +333,7 @@ machine prove_product_field_step(
                         frame.field_offset,
                         record.field_count
                     );
-                    transition left_field.ok {
+                    match left_field.ok {
                         false ->
                             ProductStackStepOutcome {
                                 done: true,
@@ -339,7 +350,7 @@ machine prove_product_field_step(
                                 frame.field_offset,
                                 record.field_count
                             );
-                            transition right_field.ok {
+                            match right_field.ok {
                                 false ->
                                     ProductStackStepOutcome {
                                         done: true,
@@ -361,7 +372,7 @@ machine prove_product_field_step(
                                         license_count,
                                         search_steps
                                     );
-                                    transition {
+                                    match {
                                         direct.status == |ds|::SEARCH_STATUS_PROVED -> {
                                             let next_stack_count: u64 = advance_completed_product_frames_step(stack, stack_count, records, record_count);
                                             let next_proof_steps: u64 = match proof_steps_total < |ds|::MAX_SAFE_U64 {
@@ -416,7 +427,8 @@ machine prove_product_field_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prove_product_stack_step(
@@ -451,8 +463,9 @@ machine prove_product_stack_step(
     requires total_sum_case_count <= sum_cases.length
     requires stack_count <= stack.length
     ensures result.next_node_count <= nodes.length
-    terminates by remaining_work {
-    transition stack_count == 0u64 {
+    terminates by remaining_work
+{
+    let outcome: |ds|::IdentityProveResult = match stack_count == 0u64 {
         true ->
             |ds|::IdentityProveResult {
                 status: |ds|::SEARCH_STATUS_PROVED,
@@ -464,7 +477,7 @@ machine prove_product_stack_step(
                 used_quotient_soundness: false
             },
         false -> {
-            transition remaining_work == 0u64 {
+            match remaining_work == 0u64 {
                 true -> no_proof_identity_result(search_steps, proof_steps_total, node_count, 0u64),
                 false -> {
                     let top_index: u64 = stack_count - 1u64;
@@ -492,7 +505,7 @@ machine prove_product_stack_step(
                         search_steps,
                         proof_steps_total
                     );
-                    transition step.done {
+                    match step.done {
                         true -> step.result,
                         false ->
                             prove_product_stack_step(
@@ -522,7 +535,8 @@ machine prove_product_stack_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_finite_sum_for_carrier(
@@ -530,8 +544,9 @@ machine find_finite_sum_for_carrier(
     sum_count: u64,
     carrier: |ds|::FieldCarrierSpec
 ) -> u64
-    requires sum_count <= sums.length {
-    match carrier.kind == |ds|::FIELD_CARRIER_CLAUSE_STRUCTURAL {
+    requires sum_count <= sums.length
+{
+    transition carrier.kind == |ds|::FIELD_CARRIER_CLAUSE_STRUCTURAL {
         true -> find_finite_sum_step(sums, sum_count, 0u64, carrier.structural_type_id),
         false -> |ds|::NO_INDEX
     }
@@ -542,8 +557,9 @@ machine find_product_record_for_carrier(
     record_count: u64,
     carrier: |ds|::FieldCarrierSpec
 ) -> u64
-    requires record_count <= records.length {
-    match carrier.kind == |ds|::FIELD_CARRIER_CLAUSE_STRUCTURAL {
+    requires record_count <= records.length
+{
+    transition carrier.kind == |ds|::FIELD_CARRIER_CLAUSE_STRUCTURAL {
         true -> |ds|::find_product_record_step(records, record_count, 0u64, carrier.structural_type_id),
         false -> |ds|::NO_INDEX
     }
@@ -554,13 +570,14 @@ machine record_unproved_field_identity(
     depth_index: u64,
     field_identity: u64
 ) -> u64 {
-    match depth_index < unproved_field_path_out.length {
+    let outcome: u64 = match depth_index < unproved_field_path_out.length {
         true -> {
             unproved_field_path_out[depth_index] = field_identity;
             depth_index + 1u64
         },
         false -> unproved_field_path_out.length
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Declarations::prove_identity` over a caller-owned product-decomposition stack slice.
@@ -596,7 +613,8 @@ public machine prove_identity_with_decomposition_slice(
     requires total_field_count <= fields.length
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     let direct: |ds|::EqualitySearchResult = |search|::run_search_equality_local(
         nodes,
         node_count,
@@ -609,7 +627,7 @@ public machine prove_identity_with_decomposition_slice(
         license_count,
         search_steps
     );
-    match direct.status != |ds|::SEARCH_STATUS_NO_PROOF {
+    let outcome: |ds|::IdentityProveResult = match direct.status != |ds|::SEARCH_STATUS_NO_PROOF {
         true ->
             |ds|::IdentityProveResult {
                 status: direct.status,
@@ -695,7 +713,8 @@ public machine prove_identity_with_decomposition_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `equality.rs:789-815`: tries direct/decomposed proof first, then falls back
@@ -737,7 +756,8 @@ public machine prove_identity_with_quotient_fallback(
     requires total_field_count <= fields.length
     requires sum_count <= sums.length
     requires total_sum_case_count <= sum_cases.length
-    ensures result.next_node_count <= nodes.length {
+    ensures result.next_node_count <= nodes.length
+{
     let primary: |ds|::IdentityProveResult = prove_identity_with_decomposition_slice(
         nodes,
         node_count,
@@ -763,7 +783,7 @@ public machine prove_identity_with_quotient_fallback(
         stack,
         max_stack_steps
     );
-    match primary.status == |ds|::SEARCH_STATUS_NO_PROOF && has_quotient_soundness {
+    let outcome: |ds|::IdentityProveResult = match primary.status == |ds|::SEARCH_STATUS_NO_PROOF && has_quotient_soundness {
         false -> primary,
         true -> {
             let related: |ds|::IdentityProveResult = prove_identity_with_decomposition_slice(
@@ -801,5 +821,6 @@ public machine prove_identity_with_quotient_fallback(
                 used_quotient_soundness: related.status == |ds|::SEARCH_STATUS_PROVED
             }
         }
-    }
+    };
+    outcome
 }

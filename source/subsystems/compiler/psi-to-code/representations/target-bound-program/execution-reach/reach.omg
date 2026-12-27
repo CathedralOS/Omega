@@ -19,7 +19,8 @@ public machine finish_reach(
     boundaries: @mutable [u64],
     callbacks: @[ReachedCallback]
 ) -> ExecutionReach
-    ensures result.machine_count == machines.length && result.boundary_count == boundaries.length && result.callback_count == callbacks.length {
+    ensures result.machine_count == machines.length && result.boundary_count == boundaries.length && result.callback_count == callbacks.length
+{
     sort_ids(machines);
     sort_ids(boundaries);
     ExecutionReach {
@@ -33,8 +34,9 @@ machine is_non_decreasing_u64_arr(
     array: @[u64],
     count: u64
 ) -> bool8
-    requires count <= array.length {
-    match count <= 1u64 {
+    requires count <= array.length
+{
+    transition count <= 1u64 {
         true -> true,
         _ -> step(array, count, 1u64)
     }
@@ -45,15 +47,17 @@ machine is_non_decreasing_u64_arr(
         index: u64
     ) -> bool8
         requires count <= array.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> true,
             true ->
                 match array[index] < array[index - 1u64] {
                     true -> false,
                     _ -> step(array, count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -69,7 +73,7 @@ public machine sort_ids(
             build_heap(array, count / 2u64, count);
             drain_heap(array, count)
         }
-    }
+    };
 
     machine sift_down(
         values: @mutable [u64],
@@ -77,9 +81,10 @@ public machine sort_ids(
         heap_size: u64
     )
         requires heap_size <= values.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -94,7 +99,7 @@ public machine sort_ids(
                         }
                     }
                 };
-                transition heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
+                match heap_size - largest_child < heap_size - root_index && values[root_index] < values[largest_child] {
                     false -> {},
                     true -> {
                         let saved_root: u64 = values[root_index];
@@ -104,7 +109,7 @@ public machine sort_ids(
                     }
                 }
             }
-        }
+        };
     }
 
     machine build_heap(
@@ -113,7 +118,8 @@ public machine sort_ids(
         value_count: u64
     )
         requires value_count <= values.length && remaining_roots <= value_count
-        terminates by remaining_roots {
+        terminates by remaining_roots
+    {
         match remaining_roots == 0u64 {
             true -> {},
             false -> {
@@ -121,7 +127,7 @@ public machine sort_ids(
                 sift_down(values, root_index, value_count);
                 build_heap(values, root_index, value_count)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -129,7 +135,8 @@ public machine sort_ids(
         heap_size: u64
     )
         requires heap_size <= values.length
-        terminates by heap_size {
+        terminates by heap_size
+    {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -140,7 +147,7 @@ public machine sort_ids(
                 sift_down(values, 0u64, last_index);
                 drain_heap(values, last_index)
             }
-        }
+        };
     }
 }
 
@@ -151,7 +158,7 @@ public machine contains_id(
     count: u64,
     target: u64
 ) -> bool8 {
-    match count > array.length {
+    let outcome: bool8 = match count > array.length {
         true -> false,
         false ->
             match target > 0u64 {
@@ -164,7 +171,8 @@ public machine contains_id(
                 },
                 false -> search(array, 0u64, count, target)
             }
-    }
+    };
+    outcome
 
     machine search(
         array: @[u64],
@@ -173,11 +181,12 @@ public machine contains_id(
         target: u64
     ) -> bool8
         requires low_index <= array.length && remaining_span <= array.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < array.length - low_index {
+                match half_span < remaining_span && half_span < array.length - low_index {
                     false -> false,
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -189,7 +198,7 @@ public machine contains_id(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= array.length && next_span <= array.length - next_low && next_span < remaining_span {
+                                        match next_low <= array.length && next_span <= array.length - next_low && next_span < remaining_span {
                                             true -> search(array, next_low, next_span, target),
                                             false -> false
                                         }
@@ -201,6 +210,7 @@ public machine contains_id(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 }

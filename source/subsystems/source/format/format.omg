@@ -55,7 +55,7 @@ machine fail_fmt(
 machine map_stream_err(
     code: u8
 ) -> u8 {
-    match code {
+    transition code {
         |st|::STREAM_ERR_UTF8 -> FMT_ERR_UTF8,
         |st|::STREAM_ERR_LEX -> FMT_ERR_LEX,
         |st|::STREAM_ERR_TOKEN_CAP -> FMT_ERR_TOKEN_CAP,
@@ -81,10 +81,10 @@ public machine format_text_slices(
     out: @mutable [u8]
 ) -> FormatResult {
     let meta: |st|::TokenModelMeta = |st|::build_token_model(source, tokens, comments);
-    transition !meta.ok {
+    let outcome: FormatResult = match !meta.ok {
         true -> fail_fmt(map_stream_err(meta.err_code), meta.err_pos),
         _ -> {
-            transition meta.token_count > delim_match.length || meta.token_count > generic_close.length {
+            match meta.token_count > delim_match.length || meta.token_count > generic_close.length {
                 true -> fail_fmt(FMT_ERR_TOKEN_CAP, 0),
                 _ ->
                     run_print(
@@ -104,7 +104,8 @@ public machine format_text_slices(
                     )
             }
         }
-    }
+    };
+    outcome
 
     machine run_print(
         source: @[u8],
@@ -134,16 +135,17 @@ public machine format_text_slices(
             },
             false -> true
         };
-        transition !delim_ok {
+        let outcome: FormatResult = match !delim_ok {
             true -> fail_fmt(FMT_ERR_OUT_CAP, 0),
             false -> {
                 let pres: |pr|::PrintResult = |pr|::print(source, tokens, comments, meta, delim_match, generic_close, rules, scratch, frames, out);
-                transition !pres.ok || pres.out_len > out.length {
+                match !pres.ok || pres.out_len > out.length {
                     true -> fail_fmt(FMT_ERR_OUT_CAP, pres.out_len),
                     false -> run_verify(source, tokens, comments, meta, out, pres.out_len, verify_tokens, verify_comments)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_verify(
@@ -156,8 +158,9 @@ public machine format_text_slices(
         verify_tokens: @mutable [|st|::CodeToken],
         verify_comments: @mutable [|st|::Comment]
     ) -> FormatResult
-        requires out_len <= out.length {
-        transition |st|::spans_eq(source, 0u64, source.length, out, 0u64, out_len) {
+        requires out_len <= out.length
+    {
+        let outcome: FormatResult = match |st|::spans_eq(source, 0u64, source.length, out, 0u64, out_len) {
             true -> FormatResult {
                     out_len: out_len,
                     err_pos: 0,
@@ -167,7 +170,7 @@ public machine format_text_slices(
                 },
             _ -> {
                 let vcode: u8 = |vf|::verify_preserved(source, tokens, comments, meta, @out[0..out_len], verify_tokens, verify_comments);
-                transition vcode != |vf|::VERIFY_OK {
+                match vcode != |vf|::VERIFY_OK {
                     true -> fail_fmt(FMT_ERR_VERIFY, vcode as u64),
                     _ -> FormatResult {
                             out_len: out_len,
@@ -178,7 +181,8 @@ public machine format_text_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

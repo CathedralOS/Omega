@@ -38,8 +38,9 @@ machine copy_ids_loop(
 ) -> bool8
     requires index <= machine_ids.length
     requires machine_ids.length <= entries.length
-    terminates by machine_ids.length - index {
-    transition index < machine_ids.length {
+    terminates by machine_ids.length - index
+{
+    let outcome: bool8 = match index < machine_ids.length {
         true -> {
             let id: u64 = machine_ids[index];
             entries[index] = MachineSlotEntry { id: id, slot: index };
@@ -47,7 +48,8 @@ machine copy_ids_loop(
             copy_ids_loop(machine_ids, index + 1u64, entries, next_sorted, id)
         },
         false -> sorted_so_far
-    }
+    };
+    outcome
 }
 
 machine sift_down_machine_slots(
@@ -56,9 +58,10 @@ machine sift_down_machine_slots(
     root_index: u64
 )
     requires heap_len <= entries.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -72,7 +75,7 @@ machine sift_down_machine_slots(
                 },
                 false -> left_child
             };
-            transition largest_child > root_index && heap_len - largest_child < heap_len - root_index && entries[largest_child].id > entries[root_index].id {
+            match largest_child > root_index && heap_len - largest_child < heap_len - root_index && entries[largest_child].id > entries[root_index].id {
                 true -> {
                     let temporary: MachineSlotEntry = entries[root_index];
                     entries[root_index] = entries[largest_child];
@@ -83,7 +86,7 @@ machine sift_down_machine_slots(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_machine_slots_heap(
@@ -92,15 +95,16 @@ machine build_machine_slots_heap(
     remaining: u64
 )
     requires count <= entries.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_machine_slots(entries, count, node_index);
             build_machine_slots_heap(entries, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_machine_slots_heap(
@@ -108,8 +112,9 @@ machine extract_machine_slots_heap(
     heap_len: u64
 )
     requires heap_len <= entries.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_entry: MachineSlotEntry = entries[0u64];
@@ -119,21 +124,22 @@ machine extract_machine_slots_heap(
             extract_machine_slots_heap(entries, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_machine_slots_heapsort(
     entries: @mutable [MachineSlotEntry],
     count: u64
 )
-    requires count <= entries.length {
-    transition count <= 1u64 {
+    requires count <= entries.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             build_machine_slots_heap(entries, count, count / 2u64);
             extract_machine_slots_heap(entries, count)
         }
-    }
+    };
 }
 
 // Return the first repeated entry's position, or the end of the sorted slice.
@@ -142,16 +148,18 @@ machine first_duplicate(
     index: u64
 ) -> u64
     requires index <= entries.length
-    terminates by entries.length - index {
-    transition index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: u64 = match index < entries.length {
         true -> {
-            transition index > 0 && entries[index - 1].id == entries[index].id {
+            match index > 0 && entries[index - 1].id == entries[index].id {
                 true -> index,
                 false -> first_duplicate(entries, index + 1)
             }
         },
         false -> entries.length
-    }
+    };
+    outcome
 }
 
 // Zero means absent. Every machine, including the first, gets a nonzero handle.
@@ -160,14 +168,15 @@ machine clear_dense_handles(
     index: u64
 )
     requires index <= handles.length
-    terminates by handles.length - index {
-    transition index < handles.length {
+    terminates by handles.length - index
+{
+    match index < handles.length {
         true -> {
             handles[index] = 0u32;
             clear_dense_handles(handles, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine fill_dense_handles(
@@ -176,8 +185,9 @@ machine fill_dense_handles(
     slot: u64
 )
     requires slot <= machine_ids.length && machine_ids.length <= 4294967295u64
-    terminates by machine_ids.length - slot {
-    transition slot < machine_ids.length {
+    terminates by machine_ids.length - slot
+{
+    match slot < machine_ids.length {
         true -> {
             let identity: u64 = machine_ids[slot];
             match identity < handles.length {
@@ -189,7 +199,7 @@ machine fill_dense_handles(
             fill_dense_handles(machine_ids, handles, slot + 1)
         },
         false -> {}
-    }
+    };
 }
 
 // The sorted roster remains available for identity-order iteration. Pass
@@ -200,9 +210,10 @@ public machine build_machine_slots(
     dense_handles: @mutable [u32]
 ) -> MachineSlotsBuildResult
     ensures result.count <= by_id.length
-    ensures result.dense_len <= dense_handles.length {
+    ensures result.dense_len <= dense_handles.length
+{
     let count: u64 = machine_ids.length;
-    match count > by_id.length {
+    let outcome: MachineSlotsBuildResult = match count > by_id.length {
         true -> MachineSlotsBuildResult {
                 status: BUILD_CAPACITY_EXCEEDED,
                 count: 0,
@@ -250,7 +261,8 @@ public machine build_machine_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_slot_loop(
@@ -260,9 +272,10 @@ machine binary_search_slot_loop(
     remaining: u64
 ) -> SlotLookup
     requires start <= by_id.length && remaining <= by_id.length - start
-    terminates by remaining {
+    terminates by remaining
+{
     let missing: SlotLookup = SlotLookup { found: false, slot: 0 };
-    match remaining == 0 {
+    let outcome: SlotLookup = match remaining == 0 {
         true -> missing,
         false -> {
             let half: u64 = remaining / 2u64;
@@ -274,7 +287,7 @@ machine binary_search_slot_loop(
                     match entry.id == target {
                         true -> SlotLookup { found: true, slot: entry.slot },
                         false -> {
-                            transition entry.id < target {
+                            match entry.id < target {
                                 true -> binary_search_slot_loop(by_id, target, middle + 1, last - half),
                                 false -> binary_search_slot_loop(by_id, target, start, half)
                             }
@@ -284,7 +297,8 @@ machine binary_search_slot_loop(
                 false -> missing
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entries_strictly_sorted_loop(
@@ -294,23 +308,26 @@ machine entries_strictly_sorted_loop(
 ) -> bool8
     requires count <= by_id.length
     requires index >= 1u64 && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match by_id[index - 1u64].id < by_id[index].id {
                 true -> entries_strictly_sorted_loop(by_id, count, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine entries_strictly_sorted(
     by_id: @[MachineSlotEntry],
     count: u64
 ) -> bool8
-    requires count <= by_id.length {
-    match count <= 1u64 {
+    requires count <= by_id.length
+{
+    transition count <= 1u64 {
         true -> true,
         false -> entries_strictly_sorted_loop(by_id, count, 1u64)
     }
@@ -322,8 +339,9 @@ public machine lookup_machine_slot(
     count: u64,
     dense_handles: @[u32]
 ) -> SlotLookup
-    requires count <= by_id.length {
-    match dense_handles.length == 0 {
+    requires count <= by_id.length
+{
+    let outcome: SlotLookup = match dense_handles.length == 0 {
         true ->
             match count == 0u64 || !entries_strictly_sorted(by_id, count) {
                 true -> SlotLookup { found: false, slot: 0u64 },
@@ -374,5 +392,6 @@ public machine lookup_machine_slot(
                 false -> SlotLookup { found: false, slot: 0 }
             }
         }
-    }
+    };
+    outcome
 }

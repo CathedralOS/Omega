@@ -21,7 +21,7 @@ public machine named(
     |encoding|::append(output, writer, "named(");
     |encoding|::atom(output, writer, "name", text);
     |encoding|::append(output, writer, ")");
-    match writer.ok {
+    transition writer.ok {
         true -> |records|::ByteSpan { start: start, len: writer.length -| start },
         false -> |records|::ByteSpan { .. }
     }
@@ -42,20 +42,22 @@ public machine builtin_type(
 ) -> |records|::ByteSpan {
     let slot: u64 = (reference.arena_index as u64) -| 1;
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
-    transition {
+    let outcome: |records|::ByteSpan = match {
         reference.arena_index == 0 || reference.generation != generation || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             empty,
         !(|types|::tref_nodes_get(@tables.type_references, slot) in |types|::TypeReferenceNode::Named) -> empty,
-        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != |typing|::type_ref_types_get(typed, slot) -> empty,
+        slot >= typed.type_ref_types.length || slot >= product.type_syms.length || expected == 0 || expected != |typing|::type_ref_types_get(typed, slot) ->
+            empty,
         _ -> {
             let symbol: u32 = |symbols|::type_syms_get(product, slot);
             let at: u64 = (symbol as u64) -| 1;
             let atom: |builtin|::AtomResult = |builtin|::atom_from_ordinal(at -| (|symbols|::ROOT_SYMBOL as u64));
             mutable spelling: [u8; 32];
             let total_count: u64 = |builtin|::atom_symbol_name(atom.atom, @mutable spelling[..]);
-            transition {
+            match {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || at >= |symbols|::MAX_SYMBOLS || at >= typed.sym_types.length -> empty,
-                |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_BUILTIN_TYPE || |symbols|::symbol_parent_get(product, at) != |symbols|::ROOT_SYMBOL -> empty,
+                |symbols|::symbol_kind_get(product, at) != |symbols|::KIND_BUILTIN_TYPE || |symbols|::symbol_parent_get(product, at) != |symbols|::ROOT_SYMBOL ->
+                    empty,
                 |symbols|::symbol_decl_index_get(product, at) != |symbols|::NO_ROOT_DECLARATION || |typing|::sym_types_get(typed, at) != expected -> empty,
                 !atom.found || total_count == 0 || total_count > spelling.length || !|symbols|::name_equals(@product.names, |symbols|::symbol_name_get(product, at), @spelling[..total_count]) ->
                     empty,
@@ -64,13 +66,13 @@ public machine builtin_type(
                     let length: u64 = |builtin|::atom_identity(atom.atom, @mutable spelling[..]);
                     mutable text: [u8; 96];
                     mutable inner: |encoding|::Writer = |encoding|::start();
-                    transition length > 0 && length <= spelling.length {
+                    match length > 0 && length <= spelling.length {
                         false -> empty,
                         true -> {
                             |encoding|::append(@mutable text[..], @mutable inner, "compiler-type(");
                             |encoding|::atom(@mutable text[..], @mutable inner, "atom", @spelling[..length]);
                             |encoding|::append(@mutable text[..], @mutable inner, ")");
-                            transition inner.ok && inner.length <= text.length {
+                            match inner.ok && inner.length <= text.length {
                                 true -> named(output, writer, @text[..inner.length]),
                                 false -> empty
                             }
@@ -79,7 +81,8 @@ public machine builtin_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine imported(
@@ -89,7 +92,8 @@ machine imported(
     index: u64
 ) -> bool8
     requires index <= aliases.length
-    terminates by aliases.length - index {
+    terminates by aliases.length - index
+{
     transition {
         index == aliases.length -> false,
         aliases[index].importer == importer && aliases[index].scope == scope && aliases[index].name != 0 && aliases[index].same_instance -> true,
@@ -108,15 +112,17 @@ machine filename(
         || |symbols|::symbol_kind_get(product, active_slot) == |symbols|::KIND_MODULE);
     let slot: u64 = (scope as u64) -| 1;
     let count: u64 = product.file_alias_count;
-    transition {
+    let outcome: u32 = match {
         !product.has_file_selection || !active_ok -> 0,
         scope == 0 || scope > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
-        |symbols|::module_contract_get(product, slot) || |symbols|::module_is_foundation_get(product, slot) || |symbols|::module_in_build_scope_get(product, slot) -> 0,
+        |symbols|::module_contract_get(product, slot) || |symbols|::module_is_foundation_get(product, slot) || |symbols|::module_in_build_scope_get(product, slot) ->
+            0,
         scope == active -> |symbols|::module_filename_get(product, slot),
         |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_MODULE || count > product.file_aliases.length -> 0,
         !imported(@|symbols|::file_aliases_slice(product)[..count], file.source_id.index, scope, 0) -> 0,
         _ -> |symbols|::module_filename_get(product, slot)
-    }
+    };
+    outcome
 }
 
 // Only a direct monomorphic data declaration can use this encoding.
@@ -177,7 +183,7 @@ machine non_array_parameter(
     let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
     let index: u64 = (reference.arena_index as u64) -| 1;
     let kind: u8 = |typing|::type_kind(@typed.pool, expected);
-    transition {
+    let outcome: ParamResult = match {
         kind != |typing|::TY_KIND_DATA -> {
             let buffer: |records|::ByteSpan = builtin_type(reference, generation, qualified, tables, product, typed, expected, output, writer);
             match buffer.len == 0 {
@@ -195,14 +201,15 @@ machine non_array_parameter(
         _ -> {
             let symbol: u32 = |symbols|::type_syms_get(product, index);
             let slot: u64 = (symbol as u64) -| 1;
-            transition {
+            match {
                 symbol <= |symbols|::ROOT_SYMBOL || symbol > product.symbol_count || slot >= |symbols|::MAX_SYMBOLS || slot >= typed.sym_types.length || slot >= typed.data_parameters.length ->
                     ParamResult { span: empty, err: 5u8 },
                 |symbols|::symbol_kind_get(product, slot) != |symbols|::KIND_DATA || |symbols|::symbol_decl_index_get(product, slot) == |symbols|::NO_ROOT_DECLARATION ->
                     ParamResult { span: empty, err: 6u8 },
                 |symbols|::data_lifetime_count_get(product, slot) != 0 || |symbols|::type_parameters_get(product, slot).count != 0 || |typing|::data_parameters_get(typed, slot).arguments != 0 || |typing|::data_parameters_get(typed, slot).lifetimes != 0 ->
                     ParamResult { span: empty, err: 7u8 },
-                |typing|::sym_types_get(typed, slot) != expected || |typing|::type_data_a(@typed.pool, expected) != symbol -> ParamResult { span: empty, err: 8u8 },
+                |typing|::sym_types_get(typed, slot) != expected || |typing|::type_data_a(@typed.pool, expected) != symbol ->
+                    ParamResult { span: empty, err: 8u8 },
                 _ -> {
                     let id: u32 = filename(file, product, |symbols|::symbol_parent_get(product, slot));
                     let width: |records|::ByteSpan = write_name(
@@ -219,7 +226,8 @@ machine non_array_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fixed_array(
@@ -253,7 +261,8 @@ machine fixed_array(
         depth: u64,
         start: u64
     ) -> ParamResult
-        requires depth < lengths.length {
+        requires depth < lengths.length
+    {
         let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
         let elem: ParamResult = non_array_parameter(file, element_type, generation, qualified, tables, product, typed, elem_ty, output, writer);
         close_arrays(output, writer, @lengths[..depth + 1], depth + 1);
@@ -282,10 +291,11 @@ machine fixed_array(
         start: u64
     ) -> ParamResult
         requires lengths.length >= 16 && depth <= 16
-        terminates by 16 - depth {
+        terminates by 16 - depth
+    {
         let empty: |records|::ByteSpan = |records|::ByteSpan { .. };
         let index: u64 = (reference.arena_index as u64) -| 1;
-        transition {
+        let outcome: ParamResult = match {
             depth == 16 || reference.arena_index == 0 || generation == 0 || reference.generation != generation || index >= tables.type_references.count || index >= tables.type_references.nodes.length ->
                 ParamResult { span: empty, err: 2u8 },
             index >= typed.type_ref_types.length || |typing|::type_ref_types_get(typed, index) != expected -> ParamResult { span: empty, err: 4u8 },
@@ -301,14 +311,14 @@ machine fixed_array(
                             |typing|::FixedArrayLength::Literal { value as actual } -> is_literal && actual == literal_len,
                             _ -> false
                         };
-                        transition {
+                        match {
                             !is_literal -> ParamResult { span: empty, err: 3u8 },
                             !matches_length -> ParamResult { span: empty, err: 4u8 },
                             _ -> {
                                 let elem_ty: u32 = |typing|::type_data_a(@typed.pool, expected);
                                 lengths[depth] = literal_len;
                                 |encoding|::append(output, writer, "array(");
-                                transition |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
+                                match |typing|::type_kind(@typed.pool, elem_ty) == |typing|::TY_KIND_ARRAY {
                                     true ->
                                         unwrap_array(
                                             file,
@@ -347,7 +357,8 @@ machine fixed_array(
                     },
                     _ -> ParamResult { span: empty, err: 3u8 }
                 }
-        }
+        };
+        outcome
     }
 
     machine close_arrays(
@@ -357,8 +368,9 @@ machine fixed_array(
         remaining: u64
     )
         requires remaining <= lengths.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 |encoding|::append(output, writer, ",literal(");
@@ -366,7 +378,7 @@ machine fixed_array(
                 |encoding|::append(output, writer, "))");
                 close_arrays(output, writer, lengths, remaining - 1)
             }
-        }
+        };
     }
 
     machine append_decimal(
@@ -385,19 +397,21 @@ machine fixed_array(
         ) -> u64
             requires buffer.length >= 20 && count <= 20
             ensures result <= 20
-            terminates by 20 - count {
-            transition count == 20 {
+            terminates by 20 - count
+        {
+            let outcome: u64 = match count == 20 {
                 true -> count,
                 false -> {
                     let digit: u8 = 48u8 +| ((remaining % 10u64) as u8);
                     buffer[count] = digit;
                     let next: u64 = remaining / 10u64;
-                    transition next == 0u64 {
+                    match next == 0u64 {
                         true -> count + 1,
                         false -> fill_digits(next, buffer, count + 1)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine write_reversed(
@@ -407,14 +421,15 @@ machine fixed_array(
             left: u64
         )
             requires left <= buffer.length
-            terminates by left {
-            transition left == 0 {
+            terminates by left
+        {
+            match left == 0 {
                 true -> {},
                 false -> {
                     |encoding|::append(output, writer, @buffer[left - 1..left]);
                     write_reversed(buffer, output, writer, left - 1)
                 }
-            }
+            };
         }
     }
 }
@@ -432,16 +447,17 @@ machine write_name(
     |encoding|::append(@mutable local[..], @mutable name, path);
     |encoding|::append(@mutable local[..], @mutable name, "::");
     |encoding|::append(@mutable local[..], @mutable name, label);
-    transition {
+    let outcome: |records|::ByteSpan = match {
         path.length == 0 || label.length == 0 || !name.ok || name.length > local.length -> empty,
         _ -> {
             mutable text: [u8; 8448];
             mutable value: |encoding|::Writer = |encoding|::start();
             |encoding|::nominal(@mutable text[..], @mutable value, @file.package_identity.digest, @local[..name.length]);
-            transition {
+            match {
                 !value.ok || value.length > text.length -> empty,
                 _ -> named(output, writer, @text[..value.length])
             }
         }
-    }
+    };
+    outcome
 }

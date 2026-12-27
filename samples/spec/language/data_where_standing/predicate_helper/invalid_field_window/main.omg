@@ -52,11 +52,11 @@ machine main()
     let holder: Holder = Holder { counter: counter };
     let low: Counter = produce(-2147483648);
     let low_holder: Holder = Holder { counter: low };
-    transition holder.counter.before == 17 && holder.counter.after == 53 && low_holder.counter.before == 17 && low_holder.counter.after == 53
+    match holder.counter.before == 17 && holder.counter.after == 53 && low_holder.counter.before == 17 && low_holder.counter.after == 53
             && compute(@holder) == 130 && compute(@low_holder) == -2147483578 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -96,7 +96,7 @@ public machine validate_structural_case_membership(
     is_boolean: bool8,
     quals_empty: bool8
 ) -> u32 {
-    match has_scalar_result && is_boolean && quals_empty {
+    transition has_scalar_result && is_boolean && quals_empty {
         true -> ERR_OK,
         false -> ERR_CASE_MEMBERSHIP_RESULT
     }
@@ -105,7 +105,7 @@ public machine validate_structural_case_membership(
 public machine validate_write_only_primitive_store(
     spec: WriteOnlyPrimitiveSpec
 ) -> u32 {
-    match !spec.is_unit_result {
+    let outcome: u32 = match !spec.is_unit_result {
         true -> ERR_WO_STORE_UNIT,
         false -> {
             let custody_res: u32 = match spec.is_param {
@@ -157,7 +157,8 @@ public machine validate_write_only_primitive_store(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_scalar_field_store(
@@ -171,7 +172,7 @@ public machine validate_structural_scalar_field_store(
     has_value_type: bool8,
     value_scalar_type: u64
 ) -> u32 {
-    match !is_unit_result {
+    let outcome: u32 = match !is_unit_result {
         true -> ERR_SCALAR_STORE_UNIT,
         false ->
             match !has_field_decl {
@@ -194,7 +195,8 @@ public machine validate_structural_scalar_field_store(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_move_structural_field(
@@ -205,7 +207,7 @@ public machine validate_move_structural_field(
     has_projected_override: bool8,
     projected_override_type: u64
 ) -> u32 {
-    match !has_structural_result {
+    let outcome: u32 = match !has_structural_result {
         true -> ERR_MOVE_FIELD_RESULT,
         false ->
             match !has_window_root {
@@ -216,13 +218,14 @@ public machine validate_move_structural_field(
                         false -> ERR_MOVE_FIELD_TYPE
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_store_structural_field(
     spec: StoreStructuralFieldSpec
 ) -> u32 {
-    match !spec.is_unit_result {
+    let outcome: u32 = match !spec.is_unit_result {
         true -> ERR_STORE_FIELD_UNIT,
         false ->
             match spec.disposition != DISP_INIT_UNINIT && spec.disposition != DISP_REPLACE_DISCARDABLE {
@@ -266,7 +269,8 @@ public machine validate_store_structural_field(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine scalar_observation_authorized(
@@ -275,14 +279,15 @@ public machine scalar_observation_authorized(
     is_atomic_field: bool8
 ) -> bool8 {
     let readable: bool8 = backing_access == ACCESS_OWNED || backing_access == ACCESS_SHARED_BORROW || backing_access == ACCESS_MUTABLE_BORROW;
-    match !has_backing_access || !readable {
+    let outcome: bool8 = match !has_backing_access || !readable {
         true -> false,
         false ->
             match is_atomic_field {
                 false -> true,
                 true -> backing_access == ACCESS_OWNED || backing_access == ACCESS_MUTABLE_BORROW
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_scalar_structural_field(
@@ -300,7 +305,7 @@ public machine validate_scalar_structural_field(
     backing_access: u32,
     is_atomic_field: bool8
 ) -> u32 {
-    match !has_scalar_result {
+    let outcome: u32 = match !has_scalar_result {
         true -> ERR_OBS_NO_SCALAR,
         false ->
             match !result_type_matches_op_kind {
@@ -333,5 +338,6 @@ public machine validate_scalar_structural_field(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

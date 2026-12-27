@@ -44,8 +44,9 @@ public machine validate_holder_carrier_identities(
         saw_missing: bool8
     ) -> u32
         requires holder_index <= holders.length
-        terminates by holders.length - holder_index {
-        transition holder_index >= holders.length {
+        terminates by holders.length - holder_index
+    {
+        let outcome: u32 = match holder_index >= holders.length {
             true ->
                 match saw_missing || (has_first_identity == false) {
                     true -> CARRIER_CHECK_MISSING_CARRIER,
@@ -66,7 +67,8 @@ public machine validate_holder_carrier_identities(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -86,8 +88,9 @@ public machine select_membership_domain_across_carriers(
         selected_symbol: u32
     ) -> MembershipSelectionOutcome
         requires lookup_index <= lookups.length
-        terminates by lookups.length - lookup_index {
-        transition lookup_index >= lookups.length {
+        terminates by lookups.length - lookup_index
+    {
+        let outcome: MembershipSelectionOutcome = match lookup_index >= lookups.length {
             true ->
                 match selected_symbol == MEMBERSHIP_ABSENT {
                     true -> MembershipSelectionOutcome {
@@ -123,6 +126,7 @@ public machine select_membership_domain_across_carriers(
                     _ -> scan_lookups(lookups, supplied_argument_count, lookup_index + 1u64, row.selected_domain_symbol)
                 }
             }
-        }
+        };
+        outcome
     }
 }

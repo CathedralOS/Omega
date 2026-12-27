@@ -17,19 +17,21 @@ use {omega}/language/core/numeric/numeric_conversion.omg as numeric;
 machine windows_filesystem_native_failure_i32(
 ) -> i32 {
     let code: u32 = |win_io|::WindowsFilesystemIo::c_get_last_error();
-    transition code > 0 && code <= 2147483647 {
+    let outcome: i32 = match code > 0 && code <= 2147483647 {
         true -> (|numeric|::narrow_i64_to_i32_wrapping(0 - |numeric|::widen_u32_to_i64(code))),
         _ -> (-31)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_failure_i64(
 ) -> i64 {
     let code: u32 = |win_io|::WindowsFilesystemIo::c_get_last_error();
-    transition code != 0 {
+    let outcome: i64 = match code != 0 {
         true -> (0 - |numeric|::widen_u32_to_i64(code)),
         _ -> (-31)
-    }
+    };
+    outcome
 }
 
 // A HANDLE is opaque: reject only NULL and INVALID_HANDLE_VALUE, not every
@@ -66,16 +68,18 @@ machine windows_filesystem_native_create_file(
     flags_and_attributes: u32
 ) -> u64
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
-    transition (flags_and_attributes & 1073741824) == 0 {
+    let outcome: u64 = match (flags_and_attributes & 1073741824) == 0 {
         true ->
             match raw_path.length < 512 {
                 true -> blocks? windows_create_file_small(path, desired_access, share_mode, creation_disposition, flags_and_attributes),
                 false -> blocks? windows_create_file_large(raw_path, desired_access, share_mode, creation_disposition, flags_and_attributes)
             },
         false -> windows_filesystem_native_invalid_handle()
-    }
+    };
+    outcome
 }
 
 // Widen four ASCII bytes at a time. The shared decoder handles all other
@@ -85,14 +89,15 @@ machine windows_encode_short_path(
     wide: @mutable [u16]
 ) -> i64 {
     let path: @[u8] = input as - |paths|::Path;
-    transition path.length < wide.length && path.length < 512 && |bytes|::ascii_only(path) {
+    let outcome: i64 = match path.length < wide.length && path.length < 512 && |bytes|::ascii_only(path) {
         false -> |utf8|::to_terminated_utf16(path, wide),
         true -> {
             widen(path, wide, 0);
             wide[path.length] = 0;
             (path.length + 1) as i64
         }
-    }
+    };
+    outcome
 
     machine widen(
         path: @[u8],
@@ -100,24 +105,24 @@ machine windows_encode_short_path(
         offset: u64
     )
         requires offset <= path.length && path.length < wide.length && path.length < 512
-        terminates by path.length - offset {
-        transition offset + 4 <= path.length {
-            true -> {
+        terminates by path.length - offset
+    {
+        match {
+            offset + 4 <= path.length -> {
                 wide[offset] = path[offset] as u16;
                 wide[offset + 1] = path[offset + 1] as u16;
                 wide[offset + 2] = path[offset + 2] as u16;
                 wide[offset + 3] = path[offset + 3] as u16;
-                widen(path, wide, offset + 4)
             },
-            false -> {
-                transition offset < path.length {
-                    true -> {
-                        wide[offset] = path[offset] as u16;
-                        widen(path, wide, offset + 1)
-                    },
-                    false -> {}
-                }
-            }
+            offset < path.length -> {
+                wide[offset] = path[offset] as u16;
+            },
+            _ -> {}
+        };
+        transition {
+            offset + 4 <= path.length -> widen(path, wide, offset + 4),
+            offset < path.length -> widen(path, wide, offset + 1),
+            _ -> {}
         }
     }
 }
@@ -130,11 +135,12 @@ machine windows_create_file_small(
     flags_and_attributes: u32
 ) -> u64
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 512];
     let count: i64 = windows_encode_short_path(path, @mutable wide[..]);
     wide[511] = 0;
-    transition count > 0 {
+    let outcome: u64 = match count > 0 {
         true ->
             (windows_filesystem_native_normalize_handle(blocks? |win_io|::WindowsFilesystemIo::c_create_file::<512>(
                 @wide,
@@ -146,7 +152,8 @@ machine windows_create_file_small(
                 0
             ))),
         false -> windows_filesystem_native_invalid_handle()
-    }
+    };
+    outcome
 }
 
 machine windows_create_file_large(
@@ -157,11 +164,12 @@ machine windows_create_file_large(
     flags_and_attributes: u32
 ) -> u64
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition count > 0 {
+    let outcome: u64 = match count > 0 {
         true ->
             (windows_filesystem_native_normalize_handle(blocks? |win_io|::WindowsFilesystemIo::c_create_file::<32768>(
                 @wide,
@@ -173,13 +181,15 @@ machine windows_create_file_large(
                 0
             ))),
         false -> windows_filesystem_native_invalid_handle()
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_close_handle(
     handle: u64
 ) -> i32
-    blocks? {
+    blocks?
+{
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     let ok: i32 = blocks? |win_io|::WindowsFilesystemIo::c_close_handle(raw_handle);
     transition ok == 0 {
@@ -203,7 +213,8 @@ machine windows_filesystem_native_last_error(
 machine windows_filesystem_native_flush_file_buffers(
     handle: u64
 ) -> i32
-    blocks? {
+    blocks?
+{
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_flush_file_buffers(raw_handle))
 }
@@ -213,7 +224,8 @@ machine windows_filesystem_native_set_file_pointer(
     distance: i64,
     method: u32
 ) -> i64
-    blocks? {
+    blocks?
+{
     mutable position: i64 = 0;
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     let succeeded: i32 = blocks? |win_io|::WindowsFilesystemIo::c_set_file_pointer(raw_handle, distance, @mutable position, method);
@@ -242,7 +254,8 @@ machine windows_filesystem_native_move_file(
     flags: u32
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_from: @[u8] = from as - |paths|::Path;
     let raw_to: @[u8] = to as - |paths|::Path;
     transition raw_from.length < 1024 && raw_to.length < 1024 {
@@ -257,17 +270,19 @@ machine windows_move_file_small(
     flags: u32
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_from: [u16; 1024];
     mutable wide_to: [u16; 1024];
     let from_count: i64 = |utf8|::to_terminated_utf16(raw_from, @mutable wide_from[..]);
     wide_from[1023] = 0;
     let to_count: i64 = |utf8|::to_terminated_utf16(raw_to, @mutable wide_to[..]);
     wide_to[1023] = 0;
-    transition from_count > 0 && to_count > 0 {
+    let outcome: i32 = match from_count > 0 && to_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_move_file::<1024, 1024>(@wide_from, @wide_to, flags))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_move_file_large(
@@ -276,17 +291,19 @@ machine windows_move_file_large(
     flags: u32
 ) -> i32
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_from: [u16; 32768];
     mutable wide_to: [u16; 32768];
     let from_count: i64 = |utf8|::to_terminated_utf16(raw_from, @mutable wide_from[..]);
     wide_from[32767] = 0;
     let to_count: i64 = |utf8|::to_terminated_utf16(raw_to, @mutable wide_to[..]);
     wide_to[32767] = 0;
-    transition from_count > 0 && to_count > 0 {
+    let outcome: i32 = match from_count > 0 && to_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_move_file::<32768, 32768>(@wide_from, @wide_to, flags))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_rename_file(
@@ -294,7 +311,8 @@ machine windows_filesystem_native_rename_file(
     to: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_from: @[u8] = from as - |paths|::Path;
     let raw_to: @[u8] = to as - |paths|::Path;
     transition raw_from.length < 1024 && raw_to.length < 1024 {
@@ -308,17 +326,19 @@ machine windows_rename_file_small(
     raw_to: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_from: [u16; 1024];
     mutable wide_to: [u16; 1024];
     let from_count: i64 = |utf8|::to_terminated_utf16(raw_from, @mutable wide_from[..]);
     wide_from[1023] = 0;
     let to_count: i64 = |utf8|::to_terminated_utf16(raw_to, @mutable wide_to[..]);
     wide_to[1023] = 0;
-    transition from_count > 0 && to_count > 0 {
+    let outcome: i32 = match from_count > 0 && to_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_rename_file::<1024, 1024>(@wide_from, @wide_to, 1))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_rename_file_large(
@@ -326,17 +346,19 @@ machine windows_rename_file_large(
     raw_to: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_from: [u16; 32768];
     mutable wide_to: [u16; 32768];
     let from_count: i64 = |utf8|::to_terminated_utf16(raw_from, @mutable wide_from[..]);
     wide_from[32767] = 0;
     let to_count: i64 = |utf8|::to_terminated_utf16(raw_to, @mutable wide_to[..]);
     wide_to[32767] = 0;
-    transition from_count > 0 && to_count > 0 {
+    let outcome: i32 = match from_count > 0 && to_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_rename_file::<32768, 32768>(@wide_from, @wide_to, 1))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_hard_link(
@@ -344,7 +366,8 @@ machine windows_filesystem_native_hard_link(
     link: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_original: @[u8] = original as - |paths|::Path;
     let raw_link: @[u8] = link as - |paths|::Path;
     transition raw_original.length < 1024 && raw_link.length < 1024 {
@@ -358,17 +381,19 @@ machine windows_hard_link_small(
     raw_link: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_original: [u16; 1024];
     mutable wide_link: [u16; 1024];
     let original_count: i64 = |utf8|::to_terminated_utf16(raw_original, @mutable wide_original[..]);
     wide_original[1023] = 0;
     let link_count: i64 = |utf8|::to_terminated_utf16(raw_link, @mutable wide_link[..]);
     wide_link[1023] = 0;
-    transition original_count > 0 && link_count > 0 {
+    let outcome: i32 = match original_count > 0 && link_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_hard_link::<1024, 1024>(@wide_link, @wide_original, 0))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_hard_link_large(
@@ -376,17 +401,19 @@ machine windows_hard_link_large(
     raw_link: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_original: [u16; 32768];
     mutable wide_link: [u16; 32768];
     let original_count: i64 = |utf8|::to_terminated_utf16(raw_original, @mutable wide_original[..]);
     wide_original[32767] = 0;
     let link_count: i64 = |utf8|::to_terminated_utf16(raw_link, @mutable wide_link[..]);
     wide_link[32767] = 0;
-    transition original_count > 0 && link_count > 0 {
+    let outcome: i32 = match original_count > 0 && link_count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_hard_link::<32768, 32768>(@wide_link, @wide_original, 0))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_symlink(
@@ -395,7 +422,8 @@ machine windows_filesystem_native_symlink(
     kind: |win_fs|::SymlinkTarget
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_target: @[u8] = target as - |paths|::Path;
     let raw_link: @[u8] = link as - |paths|::Path;
     transition raw_target.length < 1024 && raw_link.length < 1024 {
@@ -410,14 +438,15 @@ machine windows_symlink_small(
     kind: |win_fs|::SymlinkTarget
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_target: [u16; 1024];
     mutable wide_link: [u16; 1024];
     let target_count: i64 = |utf8|::to_terminated_utf16(raw_target, @mutable wide_target[..]);
     wide_target[1023] = 0;
     let link_count: i64 = |utf8|::to_terminated_utf16(raw_link, @mutable wide_link[..]);
     wide_link[1023] = 0;
-    transition target_count > 0 && link_count > 0 {
+    let outcome: i32 = match target_count > 0 && link_count > 0 {
         true -> {
             let flags: u32 = match kind {
                 |win_fs|::SymlinkTarget::File -> 0,
@@ -427,7 +456,7 @@ machine windows_symlink_small(
             // unrecognized flag (ERROR_INVALID_PARAMETER) on older Windows.
             let created: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link::<1024, 1024>(@wide_link, @wide_target, flags + 2);
             let status: i32 = windows_filesystem_native_completion_status(created as i32);
-            transition status == -87 {
+            match status == -87 {
                 true -> {
                     let legacy: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link::<1024, 1024>(@wide_link, @wide_target, flags);
                     windows_filesystem_native_completion_status(legacy as i32)
@@ -436,7 +465,8 @@ machine windows_symlink_small(
             }
         },
         false -> -87
-    }
+    };
+    outcome
 }
 
 machine windows_symlink_large(
@@ -445,14 +475,15 @@ machine windows_symlink_large(
     kind: |win_fs|::SymlinkTarget
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide_target: [u16; 32768];
     mutable wide_link: [u16; 32768];
     let target_count: i64 = |utf8|::to_terminated_utf16(raw_target, @mutable wide_target[..]);
     wide_target[32767] = 0;
     let link_count: i64 = |utf8|::to_terminated_utf16(raw_link, @mutable wide_link[..]);
     wide_link[32767] = 0;
-    transition target_count > 0 && link_count > 0 {
+    let outcome: i32 = match target_count > 0 && link_count > 0 {
         true -> {
             let flags: u32 = match kind {
                 |win_fs|::SymlinkTarget::File -> 0,
@@ -460,7 +491,7 @@ machine windows_symlink_large(
             };
             let created: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link::<32768, 32768>(@wide_link, @wide_target, flags + 2);
             let status: i32 = windows_filesystem_native_completion_status(created as i32);
-            transition status == -87 {
+            match status == -87 {
                 true -> {
                     let legacy: u8 = blocks? |win_io|::WindowsFilesystemIo::c_symbolic_link::<32768, 32768>(@wide_link, @wide_target, flags);
                     windows_filesystem_native_completion_status(legacy as i32)
@@ -469,7 +500,8 @@ machine windows_symlink_large(
             }
         },
         false -> -87
-    }
+    };
+    outcome
 }
 
 // FILETIME is two little-endian DWORDs, not an arbitrary borrowed Omega u64.
@@ -482,7 +514,8 @@ machine windows_filesystem_native_set_file_time(
     write_time: u64
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation
-    blocks? {
+    blocks?
+{
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     mutable access_record: [u32; 2];
     access_record[0] = |numeric|::narrow_u64_to_u32_wrapping(access_time);
@@ -497,7 +530,8 @@ machine windows_filesystem_native_get_file_time(
     handle: u64
 ) -> |win_fs|::WindowsFileTimeResult
     reaches |authority|::FilesystemMetadataQuery
-    blocks? {
+    blocks?
+{
     let raw_handle: i64 = |numeric|::narrow_u64_to_i64_wrapping(handle);
     mutable access_time: u64 = 0;
     mutable write_time: u64 = 0;
@@ -526,7 +560,8 @@ machine windows_filesystem_native_set_file_attributes(
     attributes: u32
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
     transition raw_path.length < 2048 {
         true -> blocks? windows_set_attrs_small(raw_path, attributes),
@@ -539,14 +574,16 @@ machine windows_set_attrs_small(
     attributes: u32
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 2048];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_set_file_attributes::<2048>(@wide, attributes))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_set_attrs_large(
@@ -554,21 +591,24 @@ machine windows_set_attrs_large(
     attributes: u32
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_set_file_attributes::<32768>(@wide, attributes))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_create_directory(
     path: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
     transition raw_path.length < 2048 {
         true -> blocks? windows_create_dir_small(raw_path),
@@ -580,35 +620,40 @@ machine windows_create_dir_small(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 2048];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_create_directory::<2048>(@wide, 0))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_create_dir_large(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_create_directory::<32768>(@wide, 0))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_remove_directory(
     path: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
     transition raw_path.length < 2048 {
         true -> blocks? windows_remove_dir_small(raw_path),
@@ -620,35 +665,40 @@ machine windows_remove_dir_small(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 2048];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_remove_directory::<2048>(@wide))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_remove_dir_large(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_remove_directory::<32768>(@wide))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_filesystem_native_delete_file(
     path: @[u8] in |paths|::Path
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let raw_path: @[u8] = path as - |paths|::Path;
     transition raw_path.length < 2048 {
         true -> blocks? windows_delete_file_small(raw_path),
@@ -660,26 +710,30 @@ machine windows_delete_file_small(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 2048];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[2047] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_delete_file::<2048>(@wide))),
         false -> (-87)
-    }
+    };
+    outcome
 }
 
 machine windows_delete_file_large(
     raw_path: @[u8]
 ) -> i32
     reaches |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     mutable wide: [u16; 32768];
     let count: i64 = |utf8|::to_terminated_utf16(raw_path, @mutable wide[..]);
     wide[32767] = 0;
-    transition count > 0 {
+    let outcome: i32 = match count > 0 {
         true -> (windows_filesystem_native_completion_status(blocks? |win_io|::WindowsFilesystemIo::c_delete_file::<32768>(@wide))),
         false -> (-87)
-    }
+    };
+    outcome
 }

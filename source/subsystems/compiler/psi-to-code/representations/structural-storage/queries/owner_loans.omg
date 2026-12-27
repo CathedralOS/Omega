@@ -8,7 +8,7 @@ public machine is_bounded_owner_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
 ) -> bool8 {
-    match |sch|::is_reading_borrow(param.access) && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
+    let outcome: bool8 = match |sch|::is_reading_borrow(param.access) && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
             let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
@@ -17,14 +17,15 @@ public machine is_bounded_owner_loan(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_shared_byte_view(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
 ) -> bool8 {
-    match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
+    let outcome: bool8 = match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
             let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
@@ -33,14 +34,15 @@ public machine is_shared_byte_view(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_owned_bounded_byte_parameter(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
 ) -> bool8 {
-    match param.access == |stc|::ACCESS_OWNED && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
+    let outcome: bool8 = match param.access == |stc|::ACCESS_OWNED && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true -> {
             let entry_index: |sch|::OptIndex = |sch|::unique_decl_index(decls, param.structural_type);
@@ -49,7 +51,8 @@ public machine is_owned_bounded_byte_parameter(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Explicit DFS stack frame for tail-recursive cycle-checked view-carrier traversal.
@@ -70,14 +73,15 @@ machine zero_visit_state_prefix(
     decl_index: u64
 )
     requires count <= visit_state.length && decl_index <= count
-    terminates by count - decl_index {
-    transition decl_index < count {
+    terminates by count - decl_index
+{
+    match decl_index < count {
         false -> {},
         true -> {
             visit_state[decl_index] = VISIT_UNVISITED;
             zero_visit_state_prefix(visit_state, count, decl_index + 1u64)
         }
-    }
+    };
 }
 
 public machine is_shared_view_carrier_loan_with_scratch(
@@ -87,7 +91,7 @@ public machine is_shared_view_carrier_loan_with_scratch(
     stack_scratch: @mutable [CarrierFrame],
     visit_state_scratch: @mutable [u8]
 ) -> bool8 {
-    match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
+    let outcome: bool8 = match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         true ->
             match stack_scratch.length == 0u64 || visit_state_scratch.length < decls.length {
@@ -122,7 +126,8 @@ public machine is_shared_view_carrier_loan_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive 3-color memoized DFS over nested record/mixed carriers with O(1) cycle detection.
@@ -135,8 +140,9 @@ machine dfs_view_carrier(
     remaining_steps: u64
 ) -> bool8
     requires depth <= stack.length && decls.length <= visit_state.length
-    terminates by remaining_steps {
-    match depth == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match depth == 0u64 {
         true -> true,
         false ->
             match remaining_steps > 0u64 {
@@ -235,5 +241,6 @@ machine dfs_view_carrier(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

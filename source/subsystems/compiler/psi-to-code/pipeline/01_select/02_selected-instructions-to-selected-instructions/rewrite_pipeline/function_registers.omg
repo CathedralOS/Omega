@@ -19,7 +19,7 @@ public machine plan(
     count: u64
 ) -> Reservation {
     let high: u64 = registers.highest;
-    match high < LIMIT && count > 0 && count < LIMIT - high {
+    transition high < LIMIT && count > 0 && count < LIMIT - high {
         true -> Reservation { first: high + 1, last: high + count },
         false -> Reservation { .. }
     }
@@ -43,7 +43,8 @@ public machine publish(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     match reservation.last > registers.highest && reservation.last < LIMIT {
         true -> {
             registers.highest = reservation.last;
@@ -55,7 +56,7 @@ public machine publish(
             }
         },
         false -> {}
-    }
+    };
 }
 
 public machine for_function(
@@ -78,7 +79,8 @@ public machine for_function(
     requires si_terminators.length == |selected_ir|::MAX_SELECTED_BLOCKS
     requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
     requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS {
+    requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
+{
     Registers {
         highest: scan_blocks(
             program,
@@ -99,7 +101,7 @@ public machine for_function(
         left: u64,
         right: u64
     ) -> u64 {
-        match left >= right {
+        transition left >= right {
             true -> left,
             false -> right
         }
@@ -113,11 +115,13 @@ public machine for_function(
         requires cursor <=
         registers.length
         terminates by
-        registers.length - cursor {
-        transition cursor < registers.length {
+        registers.length - cursor
+    {
+        let outcome: u64 = match cursor < registers.length {
             false -> highest,
             true -> arguments(registers, cursor + 1, max_u64(highest, registers[cursor]))
-        }
+        };
+        outcome
     }
 
     machine scan_insts(
@@ -141,8 +145,9 @@ public machine for_function(
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by limit - cursor {
-        transition cursor < limit {
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor < limit {
             false -> accumulator,
             true -> {
                 let inst: @|selected_ir|::SelectedInstructionEntry = @si_instructions[cursor];
@@ -153,7 +158,7 @@ public machine for_function(
                 let span: |selected_ir|::CallArgumentSpan = inst.arguments;
                 let arg_start: u64 = span.start as u64;
                 let arg_count: u64 = span.count as u64;
-                transition {
+                match {
                     span.count == 0 ->
                         scan_insts(
                             prog,
@@ -188,7 +193,8 @@ public machine for_function(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -212,8 +218,9 @@ public machine for_function(
         requires si_trapping.length == |selected_ir|::MAX_SELECTED_TRAPPING
         requires si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
         requires si_arg_param_bits.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by limit - cursor {
-        transition cursor < limit {
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor < limit {
             false -> accumulator,
             true -> {
                 let block: @|selected_ir|::SelectedBlockEntry = @si_blocks[cursor];
@@ -221,7 +228,7 @@ public machine for_function(
                 let with_term: u64 = max_u64(accumulator, max_u64(term.condition_vreg, term.high_result_vreg));
                 let istart: u64 = block.instructions_start;
                 let ilen: u64 = block.instructions_len;
-                transition istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
+                match istart <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && ilen <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - istart {
                     true ->
                         scan_blocks(
                             prog,
@@ -251,6 +258,7 @@ public machine for_function(
                     false -> LIMIT
                 }
             }
-        }
+        };
+        outcome
     }
 }

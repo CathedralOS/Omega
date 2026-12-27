@@ -26,22 +26,24 @@ machine case_word_position(
     end: u64
 ) -> u64
     requires start <= end && end <= words.length
-    terminates by end - start {
-    transition start == end {
+    terminates by end - start
+{
+    let outcome: u64 = match start == end {
         true -> end,
         false -> {
             let middle: u64 = start + (end - start) / 2u64;
-            transition middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
+            match middle >= start && middle < end && end - (middle + 1u64) < end - start && middle - start < end - start {
                 false -> words.length,
                 true -> {
-                    transition words[middle].index < target {
+                    match words[middle].index < target {
                         true -> case_word_position(words, target, middle + 1u64, end),
                         false -> case_word_position(words, target, start, middle)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_case_word(
@@ -51,8 +53,9 @@ machine insert_case_word(
     word: CaseWord
 )
     requires position <= remaining && remaining < words.length
-    terminates by remaining - position {
-    transition remaining == position {
+    terminates by remaining - position
+{
+    match remaining == position {
         true -> {
             words[position] = word;
         },
@@ -60,7 +63,7 @@ machine insert_case_word(
             words[remaining] = words[remaining - 1u64];
             insert_case_word(words, position, remaining - 1u64, word)
         }
-    }
+    };
 }
 
 machine collect_case_words(
@@ -72,8 +75,9 @@ machine collect_case_words(
 ) -> CaseProgress
     requires index <= cases.length && count <= words.length
     ensures result.word_count <= words.length
-    terminates by cases.length - index {
-    transition index == cases.length {
+    terminates by cases.length - index
+{
+    let outcome: CaseProgress = match index == cases.length {
         true -> CaseProgress {
                 valid: true,
                 selected: selected,
@@ -83,12 +87,12 @@ machine collect_case_words(
         false -> {
             let case_index: u32 = cases[index];
             let bit: u64 = case_bit(case_index);
-            transition case_index < 64u32 {
+            match case_index < 64u32 {
                 true -> collect_case_words(cases, index + 1u64, selected | bit, words, count),
                 false -> {
                     let target: u32 = case_index >> 6u32;
                     let position: u64 = case_word_position(words, target, 0u64, count);
-                    transition {
+                    match {
                         position < count && words[position].index == target -> {
                             words[position].selected = words[position].selected | bit;
                             collect_case_words(cases, index + 1u64, selected, words, count)
@@ -103,7 +107,8 @@ machine collect_case_words(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Only the returned prefix of words belongs to this dispatch. A short
@@ -112,7 +117,8 @@ public machine init_case_progress(
     cases: @[u32],
     words: @mutable [CaseWord]
 ) -> CaseProgress
-    ensures result.word_count <= words.length {
+    ensures result.word_count <= words.length
+{
     collect_case_words(cases, 0u64, 0u64, words, 0u64)
 }
 
@@ -121,7 +127,7 @@ public machine case_progress_is_closed(
     words: @[CaseWord],
     target: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !progress.valid || progress.word_count > words.length -> false,
         target < 64u32 -> {
             (progress.closed & case_bit(target)) != 0u64
@@ -129,14 +135,15 @@ public machine case_progress_is_closed(
         _ -> {
             let index: u32 = target >> 6u32;
             let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
-            transition position < progress.word_count {
+            match position < progress.word_count {
                 true -> {
                     words[position].index == index && (words[position].closed & case_bit(target)) != 0u64
                 },
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine case_progress_close(
@@ -145,7 +152,7 @@ public machine case_progress_close(
     target: u32
 ) -> bool8 {
     let bit: u64 = case_bit(target);
-    transition {
+    let outcome: bool8 = match {
         !progress.valid || progress.word_count > words.length -> false,
         target < 64u32 ->
             match (progress.selected & bit) != 0u64 {
@@ -158,7 +165,7 @@ public machine case_progress_close(
         _ -> {
             let index: u32 = target >> 6u32;
             let position: u64 = case_word_position(words, index, 0u64, progress.word_count);
-            transition {
+            match {
                 position >= progress.word_count -> false,
                 words[position].index != index || (words[position].selected & bit) == 0u64 -> false,
                 _ -> {
@@ -167,5 +174,6 @@ public machine case_progress_close(
                 }
             }
         }
-    }
+    };
+    outcome
 }

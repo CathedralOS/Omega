@@ -17,9 +17,10 @@ machine declare(
     name: @[u8],
     spec: |publish|::PublishedStructuralTypeSpec
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = input.structural_type_count;
-    transition slot < input.structural_types.length && spec.id == slot + 1 {
+    match slot < input.structural_types.length && spec.id == slot + 1 {
         false -> {
             crash Trap;
         },
@@ -35,7 +36,7 @@ machine declare(
             input.structural_types[slot] = row;
             input.structural_type_count = slot + 1;
         }
-    }
+    };
 }
 
 machine variant(
@@ -44,9 +45,10 @@ machine variant(
     name: @[u8],
     count: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = input.structural_case_count;
-    transition slot < input.structural_cases.length {
+    match slot < input.structural_cases.length {
         false -> {
             crash Trap;
         },
@@ -61,7 +63,7 @@ machine variant(
             };
             input.structural_case_count = slot + 1;
         }
-    }
+    };
 }
 
 // Zero selects the inline u64 carrier. Other values are declared type IDs.
@@ -71,9 +73,10 @@ machine member(
     name: @[u8],
     target: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = input.structural_field_count;
-    transition slot < input.structural_fields.length {
+    match slot < input.structural_fields.length {
         false -> {
             crash Trap;
         },
@@ -94,20 +97,21 @@ machine member(
             };
             input.structural_field_count = slot + 1;
         }
-    }
+    };
 }
 
 machine require_bounds(
     input: @mutable |publish|::CanonicalPublishInput,
     bounds: @[|clauses|::U64FieldBound]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bytes: [u8; 256];
     mutable writer: |wire|::WireWriter = |wire|::writer_new();
     let valid: u8 = |clauses|::encode_u64_field_bounds(@mutable writer, @mutable bytes[..], bounds);
     let size: u64 = writer.offset;
     let owner: u64 = input.structural_type_count;
-    transition {
+    match {
         valid != |codec|::CODEC_OK || size > bytes.length -> {
             crash Trap;
         },
@@ -115,13 +119,14 @@ machine require_bounds(
             crash Trap;
         },
         _ -> {}
-    }
+    };
 }
 
 public machine declare_schema(
     input: @mutable |publish|::CanonicalPublishInput
 )
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bounds: [|clauses|::U64FieldBound; 4];
     declare(
         input,

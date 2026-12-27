@@ -18,8 +18,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -29,7 +30,8 @@ machine check(
 
 public machine test_lex_into_parser_cursor()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -60,7 +62,8 @@ public machine test_lex_into_parser_cursor()
 
 public machine test_number_flags_ranges_and_quotes()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -88,7 +91,8 @@ public machine test_number_flags_ranges_and_quotes()
 
 public machine test_string_cursor_reads_decoded_text_and_raw_bytes()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -137,7 +141,8 @@ machine refused(
     start: u64,
     end: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, stream);
     check(result.status == status && result.span_start == start && result.span_end == end);
     check(!stream.finished && stream.token_len == 0u64 && stream.decoded_len == 0u64 && stream.decoded_byte_len == 0u64);
@@ -145,7 +150,8 @@ machine refused(
 
 public machine test_initial_byte_order_mark_preserves_file_offsets()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -168,7 +174,8 @@ public machine test_initial_byte_order_mark_preserves_file_offsets()
 
 public machine test_refusal_spans_and_reuse()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -188,7 +195,8 @@ public machine test_refusal_spans_and_reuse()
 
 public machine test_every_keyword_and_punctuation_spelling()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -212,20 +220,30 @@ public machine test_every_keyword_and_punctuation_spelling()
     )
         requires code >= |tokens_ir|::KEYWORD_BASE, code <= |tokens_ir|::INT_BASE
         terminates by |tokens_ir|::INT_BASE - code
-        crashes? Trap {
+        crashes? Trap
+    {
         transition code < |tokens_ir|::INT_BASE {
-            true -> {
-                let spelling: @[u8] = match code < |tokens_ir|::PUNCT_BASE {
-                    true -> |keywords|::keyword_lexeme(code - |tokens_ir|::KEYWORD_BASE),
-                    false -> |punctuation|::punctuation_lexeme(code - |tokens_ir|::PUNCT_BASE)
-                };
-                let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(spelling, stream);
-                check(result.status == |lexer|::OK && stream.finished && stream.token_len == 1u64);
-                check(|tokens_ir|::stream_kind(stream, 0) == code && |tokens_ir|::stream_start(stream, 0) == 0u32 && |tokens_ir|::stream_start(stream, 1) as u64 == spelling.length);
-                verify_prefix(spelling, code);
-                verify(stream, code + 1u8)
-            },
+            true -> verify_advance(stream, code),
             false -> {}
+        }
+
+        machine verify_advance(
+            stream: @mutable |tokens_ir|::CompactTokenStream,
+            code: u8
+        )
+            requires code >= |tokens_ir|::KEYWORD_BASE, code <= |tokens_ir|::INT_BASE
+            terminates by |tokens_ir|::INT_BASE - code
+            crashes? Trap
+        {
+            let spelling: @[u8] = match code < |tokens_ir|::PUNCT_BASE {
+                true -> |keywords|::keyword_lexeme(code - |tokens_ir|::KEYWORD_BASE),
+                false -> |punctuation|::punctuation_lexeme(code - |tokens_ir|::PUNCT_BASE)
+            };
+            let result: |lexer|::LexResult = |lexer|::lex_unit_reusing(spelling, stream);
+            check(result.status == |lexer|::OK && stream.finished && stream.token_len == 1u64);
+            check(|tokens_ir|::stream_kind(stream, 0) == code && |tokens_ir|::stream_start(stream, 0) == 0u32 && |tokens_ir|::stream_start(stream, 1) as u64 == spelling.length);
+            verify_prefix(spelling, code);
+            verify(stream, code + 1u8)
         }
     }
 
@@ -235,12 +253,13 @@ public machine test_every_keyword_and_punctuation_spelling()
         spelling: @[u8],
         code: u8
     )
-        crashes? Trap {
-        transition spelling.length >= 2 {
+        crashes? Trap
+    {
+        match spelling.length >= 2 {
             true -> {
                 let pair: u64 = (spelling[0] as u64) | ((spelling[1] as u64) <<% 8);
                 let kind: u8 = |prefixes|::PAIR_KIND[pair & 4095];
-                transition code < |tokens_ir|::PUNCT_BASE {
+                match code < |tokens_ir|::PUNCT_BASE {
                     true -> {
                         check(kind == |prefixes|::CHECK_KEYWORD);
                         let initial: u8 = match spelling[0] == 114 {
@@ -266,7 +285,7 @@ public machine test_every_keyword_and_punctuation_spelling()
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine pack(
@@ -275,7 +294,8 @@ public machine test_every_keyword_and_punctuation_spelling()
         word: u64
     ) -> u64
         requires index <= spelling.length, spelling.length <= 8
-        terminates by spelling.length - index {
+        terminates by spelling.length - index
+    {
         transition index < spelling.length {
             true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
             false -> word
@@ -285,7 +305,8 @@ public machine test_every_keyword_and_punctuation_spelling()
 
 public machine test_capacity_never_publishes_truncated_output()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -316,20 +337,31 @@ public machine test_capacity_never_publishes_truncated_output()
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index {
+        terminates by source.length - index
+    {
         transition index < source.length {
-            true -> {
-                source[index] = 34u8;
-                fill_quotes(source, index + 1)
-            },
+            true -> fill_quotes_advance(source, index),
             false -> {}
+        }
+
+        machine fill_quotes_advance(
+            source: @mutable [u8],
+            index: u64
+        )
+            requires index <= source.length
+            terminates by source.length - index
+            requires index < source.length
+        {
+            source[index] = 34u8;
+            fill_quotes(source, index + 1)
         }
     }
 }
 
 public machine test_single_file_lexical_refusals_and_reuse()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -370,7 +402,8 @@ public machine test_single_file_lexical_refusals_and_reuse()
 
 public machine test_scalar_request_tokens_match_hosted()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |tokens_ir|::compact_token_stream_create() {
         |tokens_ir|::CompactTokenStreamCreateOutcome::Failed -> {
             crash Trap;
@@ -411,7 +444,8 @@ public machine test_scalar_request_tokens_match_hosted()
         hosted: @mutable |tokens_ir|::CompactTokenStream,
         scalar: @mutable |tokens_ir|::CompactTokenStream
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let left: |lexer|::LexResult = |lexer|::lex_unit_reusing(source, hosted);
         let right: |lexer|::LexResult = |lexer|::lex_unit_scalar(source, scalar);
         check(left.status == right.status && left.span_start == right.span_start && left.span_end == right.span_end);
@@ -435,17 +469,29 @@ public machine test_scalar_request_tokens_match_hosted()
     )
         requires remaining <= |tokens_ir|::COMPACT_MAX_TOKENS
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining > 0 {
-            true -> {
-                let index: u64 = remaining - 1;
-                check(|tokens_ir|::stream_kind(hosted, index) == |tokens_ir|::stream_kind(scalar, index) && |tokens_ir|::stream_start(hosted, index) == |tokens_ir|::stream_start(
-                    scalar,
-                    index
-                ));
-                compare(hosted, scalar, index)
-            },
+            true -> compare_advance(hosted, scalar, remaining),
             false -> {}
+        }
+
+        machine compare_advance(
+            hosted: @|tokens_ir|::CompactTokenStream,
+            scalar: @|tokens_ir|::CompactTokenStream,
+            remaining: u64
+        )
+            requires remaining <= |tokens_ir|::COMPACT_MAX_TOKENS
+            terminates by remaining
+            crashes? Trap
+            requires remaining > 0
+        {
+            let index: u64 = remaining - 1;
+            check(|tokens_ir|::stream_kind(hosted, index) == |tokens_ir|::stream_kind(scalar, index) && |tokens_ir|::stream_start(hosted, index) == |tokens_ir|::stream_start(
+                scalar,
+                index
+            ));
+            compare(hosted, scalar, index)
         }
     }
 
@@ -455,16 +501,27 @@ public machine test_scalar_request_tokens_match_hosted()
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERALS {
-            true -> {
-                let index: u64 = remaining - 1;
-                let he: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(hosted);
-                let se: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(scalar);
-                check(index < he.length && index < se.length && he[index].token_index == se[index].token_index && he[index].byte_end == se[index].byte_end);
-                literals(hosted, scalar, index)
-            },
+            true -> literals_advance(hosted, scalar, remaining),
             false -> check(remaining == 0)
+        }
+
+        machine literals_advance(
+            hosted: @|tokens_ir|::CompactTokenStream,
+            scalar: @|tokens_ir|::CompactTokenStream,
+            remaining: u64
+        )
+            terminates by remaining
+            crashes? Trap
+            requires remaining > 0
+        {
+            let index: u64 = remaining - 1;
+            let he: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(hosted);
+            let se: @[|tokens_ir|::DecodedLiteralEntry] = |tokens_ir|::stream_decoded_entries(scalar);
+            check(index < he.length && index < se.length && he[index].token_index == se[index].token_index && he[index].byte_end == se[index].byte_end);
+            literals(hosted, scalar, index)
         }
     }
 
@@ -474,23 +531,35 @@ public machine test_scalar_request_tokens_match_hosted()
         remaining: u64
     )
         terminates by remaining
-        crashes? Trap {
+        crashes? Trap
+    {
         transition remaining > 0 && remaining <= |tokens_ir|::COMPACT_MAX_LITERAL_BYTES {
-            true -> {
-                let index: u64 = remaining - 1;
-                let hb: @[u8] = |tokens_ir|::stream_decoded_bytes(hosted);
-                let sb: @[u8] = |tokens_ir|::stream_decoded_bytes(scalar);
-                check(index < hb.length && index < sb.length && hb[index] == sb[index]);
-                bytes(hosted, scalar, index)
-            },
+            true -> bytes_advance(hosted, scalar, remaining),
             false -> check(remaining == 0)
+        }
+
+        machine bytes_advance(
+            hosted: @|tokens_ir|::CompactTokenStream,
+            scalar: @|tokens_ir|::CompactTokenStream,
+            remaining: u64
+        )
+            terminates by remaining
+            crashes? Trap
+            requires remaining > 0
+        {
+            let index: u64 = remaining - 1;
+            let hb: @[u8] = |tokens_ir|::stream_decoded_bytes(hosted);
+            let sb: @[u8] = |tokens_ir|::stream_decoded_bytes(scalar);
+            check(index < hb.length && index < sb.length && hb[index] == sb[index]);
+            bytes(hosted, scalar, index)
         }
     }
 }
 
 public machine test_materialized_stage00_tables_match_builders()
     satisfies LexerTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let expected_pairs: [u8; 4096] = |prefixes|::build_pair_kinds();
     check_bytes_4096(@|prefixes|::PAIR_KIND, @expected_pairs, 0u64);
     let expected_firsts: [u8; 256] = |prefixes|::build_first_kinds();
@@ -511,13 +580,25 @@ public machine test_materialized_stage00_tables_match_builders()
     )
         requires index <= 4096u64
         crashes? Trap
-        terminates by 4096u64 - index {
+        terminates by 4096u64 - index
+    {
         transition index < 4096u64 {
-            true -> {
-                check(actual[index] == expected[index]);
-                check_bytes_4096(actual, expected, index + 1u64)
-            },
+            true -> check_bytes_4096_advance(actual, expected, index),
             false -> {}
+        }
+
+        machine check_bytes_4096_advance(
+            actual: @[u8; 4096],
+            expected: @[u8; 4096],
+            index: u64
+        )
+            requires index <= 4096u64
+            crashes? Trap
+            terminates by 4096u64 - index
+            requires index < 4096u64
+        {
+            check(actual[index] == expected[index]);
+            check_bytes_4096(actual, expected, index + 1u64)
         }
     }
 
@@ -528,13 +609,25 @@ public machine test_materialized_stage00_tables_match_builders()
     )
         requires index <= 256u64
         crashes? Trap
-        terminates by 256u64 - index {
+        terminates by 256u64 - index
+    {
         transition index < 256u64 {
-            true -> {
-                check(actual[index] == expected[index]);
-                check_bytes_256(actual, expected, index + 1u64)
-            },
+            true -> check_bytes_256_advance(actual, expected, index),
             false -> {}
+        }
+
+        machine check_bytes_256_advance(
+            actual: @[u8; 256],
+            expected: @[u8; 256],
+            index: u64
+        )
+            requires index <= 256u64
+            crashes? Trap
+            terminates by 256u64 - index
+            requires index < 256u64
+        {
+            check(actual[index] == expected[index]);
+            check_bytes_256(actual, expected, index + 1u64)
         }
     }
 
@@ -544,14 +637,25 @@ public machine test_materialized_stage00_tables_match_builders()
     )
         requires slot <= 64u64
         crashes? Trap
-        terminates by 64u64 - slot {
+        terminates by 64u64 - slot
+    {
         transition slot < 64u64 {
-            true -> {
-                check(|prefixes|::short_keyword_word(slot) == expected.words[slot]);
-                check(|prefixes|::short_keyword_kind(slot) == expected.kinds[slot]);
-                check_short_keywords(expected, slot + 1u64)
-            },
+            true -> check_short_keywords_advance(expected, slot),
             false -> {}
+        }
+
+        machine check_short_keywords_advance(
+            expected: @|prefixes|::ShortKeywords,
+            slot: u64
+        )
+            requires slot <= 64u64
+            crashes? Trap
+            terminates by 64u64 - slot
+            requires slot < 64u64
+        {
+            check(|prefixes|::short_keyword_word(slot) == expected.words[slot]);
+            check(|prefixes|::short_keyword_kind(slot) == expected.kinds[slot]);
+            check_short_keywords(expected, slot + 1u64)
         }
     }
 
@@ -561,16 +665,27 @@ public machine test_materialized_stage00_tables_match_builders()
     )
         requires slot <= 128u64
         crashes? Trap
-        terminates by 128u64 - slot {
+        terminates by 128u64 - slot
+    {
         transition slot < 128u64 {
-            true -> {
-                check(|ftab|::prefix_word(slot) == expected.words[slot]);
-                check(|ftab|::prefix_width(slot) == expected.widths[slot]);
-                check(|ftab|::prefix_shift(slot) == expected.shifts[slot]);
-                check(|ftab|::prefix_kind(slot) == expected.kinds[slot]);
-                check_prefixes(expected, slot + 1u64)
-            },
+            true -> check_prefixes_advance(expected, slot),
             false -> {}
+        }
+
+        machine check_prefixes_advance(
+            expected: @|ftab|::ShortPrefixes,
+            slot: u64
+        )
+            requires slot <= 128u64
+            crashes? Trap
+            terminates by 128u64 - slot
+            requires slot < 128u64
+        {
+            check(|ftab|::prefix_word(slot) == expected.words[slot]);
+            check(|ftab|::prefix_width(slot) == expected.widths[slot]);
+            check(|ftab|::prefix_shift(slot) == expected.shifts[slot]);
+            check(|ftab|::prefix_kind(slot) == expected.kinds[slot]);
+            check_prefixes(expected, slot + 1u64)
         }
     }
 }

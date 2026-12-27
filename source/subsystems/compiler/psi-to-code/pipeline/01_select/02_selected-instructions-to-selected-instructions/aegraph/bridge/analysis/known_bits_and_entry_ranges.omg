@@ -179,16 +179,17 @@ public machine known_bits_is_consistent(
 public machine known_bits_sanitize(
     bits: KnownBits
 ) -> KnownBits {
-    match known_bits_is_consistent(bits) {
+    let outcome: KnownBits = match known_bits_is_consistent(bits) {
         true -> bits,
         false -> known_bits_unknown()
-    }
+    };
+    outcome
 }
 
 machine leading_zeros_u64(
     value: u64
 ) -> u64 {
-    match value == 0u64 {
+    let outcome: u64 = match value == 0u64 {
         true -> 64u64,
         false -> {
             mutable remaining: u64 = value;
@@ -236,14 +237,15 @@ machine leading_zeros_u64(
             };
             count
         }
-    }
+    };
+    outcome
 }
 
 public machine known_bits_from_bounds(
     min_value: u64,
     max_value: u64
 ) -> KnownBits {
-    match min_value > max_value {
+    let outcome: KnownBits = match min_value > max_value {
         true -> known_bits_unknown(),
         false -> {
             let diff: u64 = min_value ^ max_value;
@@ -261,7 +263,8 @@ public machine known_bits_from_bounds(
                 known_ones: min_value & fixed
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine known_bits_add(
@@ -295,7 +298,7 @@ public machine valid_extract(
 machine sign_extend_i32_to_u64(
     raw_imm: u32
 ) -> u64 {
-    match (raw_imm & 0x80000000u32) != 0u32 {
+    transition (raw_imm & 0x80000000u32) != 0u32 {
         true -> (raw_imm as u64) | 0xFFFFFFFF00000000u64,
         false -> raw_imm as u64
     }
@@ -305,8 +308,9 @@ machine arithmetic_shr_u64(
     value: u64,
     shift_amount: u64
 ) -> u64
-    requires shift_amount < 64u64 {
-    match shift_amount == 0u64 {
+    requires shift_amount < 64u64
+{
+    let outcome: u64 = match shift_amount == 0u64 {
         true -> value,
         false -> {
             let shifted: u64 = value >> shift_amount;
@@ -315,7 +319,8 @@ machine arithmetic_shr_u64(
                 false -> shifted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine canonical_class_id(
@@ -323,7 +328,7 @@ machine canonical_class_id(
     canonical_class: @[u32]
 ) -> u32 {
     let class_index: u64 = class_id as u64;
-    match class_index < canonical_class.length {
+    transition class_index < canonical_class.length {
         true -> canonical_class[class_index],
         false -> class_id
     }
@@ -335,7 +340,7 @@ machine lookup_class_bits(
     canonical_class: @[u32]
 ) -> KnownBits {
     let canon: u64 = canonical_class_id(class_id, canonical_class) as u64;
-    match canon < facts.length {
+    transition canon < facts.length {
         true -> known_bits_sanitize(facts[canon]),
         false -> known_bits_unknown()
     }
@@ -347,7 +352,7 @@ public machine known_bits_transfer(
     canonical_class: @[u32]
 ) -> KnownBits {
     let operation: u8 = node.op_kind;
-    match {
+    let outcome: KnownBits = match {
         operation == KB_OP_CONST -> known_bits_constant(node.const_value),
         operation == KB_OP_ADD -> known_bits_add(lookup_class_bits(node.child0, facts, canonical_class), lookup_class_bits(node.child1, facts, canonical_class)),
         operation == KB_OP_ADD_IMM ->
@@ -449,7 +454,8 @@ public machine known_bits_transfer(
             }
         },
         _ -> known_bits_unknown()
-    }
+    };
+    outcome
 }
 
 // Mirrors Rust `ENode::valid_projection_width` (#19290): full-word low masks
@@ -516,14 +522,15 @@ machine is_binary_identity(
     kept_bits: KnownBits,
     other_bits: KnownBits
 ) -> bool8 {
-    match op_kind == KB_OP_AND {
+    let outcome: bool8 = match op_kind == KB_OP_AND {
         true -> (bit_not_u64(kept_bits.known_zeros) & bit_not_u64(other_bits.known_ones)) == 0u64,
         false ->
             match op_kind == KB_OP_OR {
                 true -> (bit_not_u64(other_bits.known_zeros) & bit_not_u64(kept_bits.known_ones)) == 0u64,
                 false -> other_bits.known_zeros == ALL_ONES_U64
             }
-    }
+    };
+    outcome
 }
 
 machine collect_identities_for_node(
@@ -586,7 +593,7 @@ machine node_child_at(
     node: KnownBitsNode,
     slot: u8
 ) -> u32 {
-    match slot == 0u8 {
+    transition slot == 0u8 {
         true -> node.child0,
         false -> node.child1
     }
@@ -604,8 +611,9 @@ machine collect_class_nodes(
     accumulated: KnownBits
 ) -> KnownBits
     requires index <= nodes.length
-    terminates by nodes.length - index {
-    transition index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: KnownBits = match index < nodes.length {
         false -> accumulated,
         true -> {
             let node: KnownBitsNode = nodes[index];
@@ -617,7 +625,8 @@ machine collect_class_nodes(
             };
             collect_class_nodes(facts, equivs, unions, counts, class_id, nodes, canonical_class, index + 1, next)
         }
-    }
+    };
+    outcome
 }
 
 // Each canonical class is entered once. Its facts start unknown, so a
@@ -632,8 +641,9 @@ machine prepare_visits(
     steps: u64
 ) -> u64
     requires classes.length == facts.length && classes.length == visits.length && index <= classes.length
-    terminates by classes.length - index {
-    transition index < classes.length {
+    terminates by classes.length - index
+{
+    let outcome: u64 = match index < classes.length {
         false -> steps,
         true -> {
             visits[index] = KnownBitsVisit { .. };
@@ -641,7 +651,8 @@ machine prepare_visits(
             let cost: u64 = (classes[index].nodes_len as u64) * 3 + 1;
             prepare_visits(classes, facts, visits, index + 1, steps +| cost)
         }
-    }
+    };
+    outcome
 }
 
 machine finish_class(
@@ -656,7 +667,7 @@ machine finish_class(
 ) -> KnownBits {
     let start: u64 = info.nodes_start as u64;
     let size: u64 = info.nodes_len as u64;
-    transition {
+    let outcome: KnownBits = match {
         size == 0 || start >= nodes.length || start + size > nodes.length -> known_bits_unknown(),
         nodes[start].op_kind == KB_OP_VECTOR -> known_bits_unknown(),
         _ -> {
@@ -672,7 +683,8 @@ machine finish_class(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 machine visit_class(
@@ -689,19 +701,20 @@ machine visit_class(
     steps: u64
 ) -> bool8
     requires classes.length == facts.length && classes.length == visits.length && classes.length <= 4294967295u64
-    terminates by steps {
-    transition {
+    terminates by steps
+{
+    let outcome: bool8 = match {
         entry_index >= classes.length || steps == 0 -> false,
         _ -> {
             let info: KnownBitsClassInfo = classes[entry_index];
             let row: KnownBitsVisit = visits[entry_index];
             let index: u64 = (info.nodes_start as u64) + (row.node as u64);
-            transition {
+            match {
                 row.node == info.nodes_len -> {
                     let result: KnownBits = finish_class(info, entry_index as u32, nodes, canonical_class, @facts[..], equivs, unions, counts);
                     facts[entry_index] = result;
                     counts.visited = counts.visited +| 1;
-                    transition entry_index == root {
+                    match entry_index == root {
                         true -> true,
                         false -> visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, root, row.parent, steps - 1)
                     }
@@ -731,7 +744,8 @@ machine visit_class(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Finish each class in postorder. Emit results immediately, without
@@ -746,7 +760,7 @@ public machine collect_known_bits(
     unions: @mutable [KnownBitsUnion]
 ) -> KnownBitsResult {
     let count: u64 = classes.length;
-    transition {
+    let outcome: KnownBitsResult = match {
         count > 4294967295u64 || facts.length < count || visits.length < count -> KnownBitsResult { overflowed: true, .. },
         _ -> {
             let steps: u64 = prepare_visits(classes, @mutable facts[..count], @mutable visits[..count], 0, 0);
@@ -766,7 +780,8 @@ public machine collect_known_bits(
             counts.ok = complete && !counts.overflowed;
             counts
         }
-    }
+    };
+    outcome
 
     machine roots(
         classes: @[KnownBitsClassInfo],
@@ -781,8 +796,9 @@ public machine collect_known_bits(
         steps: u64
     ) -> bool8
         requires classes.length == facts.length && classes.length == visits.length && index <= classes.length && classes.length <= 4294967295u64
-        terminates by classes.length - index {
-        transition index < classes.length {
+        terminates by classes.length - index
+    {
+        let outcome: bool8 = match index < classes.length {
             false -> true,
             true -> {
                 let complete: bool8 = match !visits[index].seen && (canonical_class_id(index as u32, canonical_class) as u64) == index {
@@ -792,12 +808,13 @@ public machine collect_known_bits(
                         visit_class(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index, index, steps)
                     }
                 };
-                transition complete {
+                match complete {
                     false -> false,
                     true -> roots(classes, nodes, canonical_class, facts, visits, equivs, unions, counts, index + 1, steps)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -810,12 +827,13 @@ machine lookup_parameter_range_loop(
     parameter_ranges: @[EntryParameterRange],
     entry_index: u64
 ) -> EntryRangeLookup
-    requires entry_index <= parameter_ranges.length {
-    transition entry_index == 0u64 && parameter_ranges.length > 0u64 {
+    requires entry_index <= parameter_ranges.length
+{
+    let outcome: EntryRangeLookup = match entry_index == 0u64 && parameter_ranges.length > 0u64 {
         true -> {
             let key: u64 = source_value as u64;
             let first_id: u64 = parameter_ranges[0u64].source_value as u64;
-            transition {
+            match {
                 key > 0u64 && key <= parameter_ranges.length && parameter_ranges[key - 1u64].source_value == source_value -> {
                     let entry: EntryParameterRange = parameter_ranges[key - 1u64];
                     EntryRangeLookup {
@@ -834,7 +852,7 @@ machine lookup_parameter_range_loop(
                 },
                 key >= first_id -> {
                     let delta: u64 = key - first_id;
-                    transition delta < parameter_ranges.length && parameter_ranges[delta].source_value == source_value {
+                    match delta < parameter_ranges.length && parameter_ranges[delta].source_value == source_value {
                         true -> {
                             let entry: EntryParameterRange = parameter_ranges[delta];
                             EntryRangeLookup {
@@ -850,7 +868,8 @@ machine lookup_parameter_range_loop(
             }
         },
         false -> scan(source_value, parameter_ranges, entry_index)
-    }
+    };
+    outcome
 
     machine scan(
         source_value: u32,
@@ -858,8 +877,9 @@ machine lookup_parameter_range_loop(
         cursor: u64
     ) -> EntryRangeLookup
         requires cursor <= parameter_ranges.length
-        terminates by parameter_ranges.length - cursor {
-        transition cursor < parameter_ranges.length {
+        terminates by parameter_ranges.length - cursor
+    {
+        let outcome: EntryRangeLookup = match cursor < parameter_ranges.length {
             true -> {
                 let entry: EntryParameterRange = parameter_ranges[cursor];
                 match entry.source_value == source_value {
@@ -872,7 +892,8 @@ machine lookup_parameter_range_loop(
                 }
             },
             false -> EntryRangeLookup { found: false, min_value: 0i64, max_value: 0i64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -883,7 +904,7 @@ public machine entry_ranges_incoming(
 ) -> EntryRangeLookup {
     let not_found: EntryRangeLookup = EntryRangeLookup { found: false, min_value: 0i64, max_value: 0i64 };
     let valid_origin: bool8 = register.origin_kind == ENTRY_ORIGIN_PARAMETER && register.scalar_kind == ENTRY_SCALAR_INTEGER && register.integer_bits > 0u16;
-    match !valid_origin {
+    let outcome: EntryRangeLookup = match !valid_origin {
         true -> not_found,
         false -> {
             let blocked_width: bool8 = register.integer_bits > 64u16 || (config.normalize && register.integer_bits < 64u16);
@@ -892,7 +913,8 @@ public machine entry_ranges_incoming(
                 false -> lookup_parameter_range_loop(register.origin_source_value, parameter_ranges, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_virtual_register_index_loop(
@@ -900,17 +922,18 @@ machine find_virtual_register_index_loop(
     virtual_registers: @[EntryVirtualRegister],
     register_index: u64
 ) -> u64
-    requires register_index <= virtual_registers.length {
-    transition register_index == 0u64 && virtual_registers.length > 0u64 {
+    requires register_index <= virtual_registers.length
+{
+    let outcome: u64 = match register_index == 0u64 && virtual_registers.length > 0u64 {
         true -> {
             let key: u64 = register_id as u64;
             let first_id: u64 = virtual_registers[0u64].register_id as u64;
-            transition {
+            match {
                 key > 0u64 && key <= virtual_registers.length && virtual_registers[key - 1u64].register_id == register_id -> key - 1u64,
                 key < virtual_registers.length && virtual_registers[key].register_id == register_id -> key,
                 key >= first_id -> {
                     let delta: u64 = key - first_id;
-                    transition delta < virtual_registers.length && virtual_registers[delta].register_id == register_id {
+                    match delta < virtual_registers.length && virtual_registers[delta].register_id == register_id {
                         true -> delta,
                         false -> scan(register_id, virtual_registers, 0u64)
                     }
@@ -919,7 +942,8 @@ machine find_virtual_register_index_loop(
             }
         },
         false -> scan(register_id, virtual_registers, register_index)
-    }
+    };
+    outcome
 
     machine scan(
         register_id: u32,
@@ -927,15 +951,17 @@ machine find_virtual_register_index_loop(
         cursor: u64
     ) -> u64
         requires cursor <= virtual_registers.length
-        terminates by virtual_registers.length - cursor {
-        transition cursor < virtual_registers.length {
+        terminates by virtual_registers.length - cursor
+    {
+        let outcome: u64 = match cursor < virtual_registers.length {
             true ->
                 match virtual_registers[cursor].register_id == register_id {
                     true -> cursor,
                     false -> scan(register_id, virtual_registers, cursor + 1u64)
                 },
             false -> virtual_registers.length
-        }
+        };
+        outcome
     }
 }
 
@@ -945,7 +971,7 @@ machine instruction_matches_integer_extension(
     instruction: EntryInstruction
 ) -> bool8 {
     let kind: u8 = instruction.kind;
-    match {
+    transition {
         kind == ENTRY_INST_SIGN_EXTEND_I8 -> integer_signed && integer_bits == 8u16,
         kind == ENTRY_INST_SIGN_EXTEND_I16 -> integer_signed && integer_bits == 16u16,
         kind == ENTRY_INST_SIGN_EXTEND_I32 -> integer_signed && integer_bits == 32u16,
@@ -966,8 +992,9 @@ machine collect_normalized_bindings_loop(
     binding_count: u64
 ) -> u64
     requires instruction_index <= entry_instructions.length
-    terminates by entry_instructions.length - instruction_index {
-    match instruction_index < entry_instructions.length {
+    terminates by entry_instructions.length - instruction_index
+{
+    let outcome: u64 = match instruction_index < entry_instructions.length {
         true -> {
             let inst: EntryInstruction = entry_instructions[instruction_index];
             let next_count: u64 = match inst.operand_count == 2u8 {
@@ -1010,7 +1037,8 @@ machine collect_normalized_bindings_loop(
             collect_normalized_bindings_loop(entry_instructions, instruction_index + 1u64, virtual_registers, parameter_ranges, bindings_out, next_count)
         },
         false -> binding_count
-    }
+    };
+    outcome
 }
 
 public machine entry_ranges_normalized(
@@ -1020,7 +1048,7 @@ public machine entry_ranges_normalized(
     parameter_ranges: @[EntryParameterRange],
     bindings_out: @mutable [NormalizedEntryBinding]
 ) -> u64 {
-    match !config.normalize || parameter_ranges.length == 0u64 {
+    transition !config.normalize || parameter_ranges.length == 0u64 {
         true -> 0u64,
         false -> collect_normalized_bindings_loop(entry_instructions, 0u64, virtual_registers, parameter_ranges, bindings_out, 0u64)
     }

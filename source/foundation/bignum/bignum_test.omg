@@ -24,7 +24,8 @@ public trait BignumTests {
 public data BignumTestFn = machine(bufs: @mutable BignumTestBufs) crashes? Trap;
 
 public machine with_bignum_bufs<const Test: BignumTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BignumTestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_bignum_bufs<const Test: BignumTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -42,7 +44,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -52,7 +55,7 @@ machine bytes_equal(
     a_len: u64,
     bytes: @[u8]
 ) -> bool8 {
-    match a_len <= left_slice.length && a_len == bytes.length {
+    transition a_len <= left_slice.length && a_len == bytes.length {
         true -> loop_cmp(left_slice, bytes, a_len, 0),
         _ -> false
     }
@@ -64,14 +67,27 @@ machine bytes_equal(
         index: u64
     ) -> bool8
         requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
-        terminates by byte_length - index {
+        terminates by byte_length - index
+    {
         transition index < byte_length {
-            true ->
-                match left_slice[index] == bytes[index] {
-                    true -> loop_cmp(left_slice, bytes, byte_length, index + 1),
-                    _ -> false
-                },
+            true -> loop_cmp_advance(left_slice, bytes, byte_length, index),
             _ -> true
+        }
+
+        machine loop_cmp_advance(
+            left_slice: @[u8],
+            bytes: @[u8],
+            byte_length: u64,
+            index: u64
+        ) -> bool8
+            requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
+            terminates by byte_length - index
+            requires index < byte_length
+        {
+            transition left_slice[index] == bytes[index] {
+                true -> loop_cmp(left_slice, bytes, byte_length, index + 1),
+                _ -> false
+            }
         }
     }
 }
@@ -80,7 +96,8 @@ public machine test_bigint_ring_shifts_bitwise_and_narrowing(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Zero is signless.
     let third_value: |bn|::BigInt = |bn|::bi_zero();
     let five: |bn|::BigInt = |bn|::bi_from_i64(5);
@@ -159,7 +176,8 @@ public machine test_bigint_decimal_and_radix_round_trips(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let first_value: |bn|::BigInt = |bt|::bi_from_decimal("0");
     let low_word: |bt|::BignumWriteResult = |bt|::bi_write_decimal(first_value, @mutable bufs.out[..], 0);
     require_true(low_word.ok && bytes_equal(@bufs.out[..], low_word.out_len, "0"));
@@ -210,7 +228,8 @@ public machine test_rational_exact_arithmetic_and_display(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let seven: |bn|::BigRational = |bn|::br_from_i64(7);
     let two: |bn|::BigRational = |bn|::br_from_i64(2);
     let quotient: |bn|::BigRational = |bn|::br_div(seven, two);
@@ -250,7 +269,8 @@ public machine test_rational_ieee_rounding_and_exact_float(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 0.1 + 0.2 == 0.3 exact in IEEE binary64 (0x3FD3_3333_3333_3333 = 4599075939470750515).
     let tenth: |bn|::BigRational = |bt|::br_from_decimal("0.1");
     let two_tenths: |bn|::BigRational = |bt|::br_from_decimal("0.2");
@@ -305,7 +325,8 @@ public machine test_canonical_words_u128_parts_and_same_den_fast_paths(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Canonical word decoding matches BigInt::from_canonical_words.
     let empty_words: [u64; 0] = [];
     let zero_ok: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @empty_words[..]);
@@ -430,7 +451,8 @@ public machine test_shifted_magnitude_comparison(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let third_value: |bn|::BigInt = |bn|::bi_zero();
     let one: |bn|::BigInt = |bn|::bi_one();
     require_true(|bo|::bi_cmp_shifted_mag(third_value, third_value, 0u64) == |bn|::CMP_EQ);
@@ -486,7 +508,8 @@ public machine test_wired_all_bignum_entrypoints(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. bignum.omg
     require_true(|be|::bignum_clz64(0u64) == 64u64 && |be|::bignum_clz64(1u64) == 63u64);
     let zero_bi: |bn|::BigInt = |be|::bignum_zero();
@@ -520,7 +543,8 @@ public machine test_full_width_power_division(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let one: |bn|::BigInt = |bn|::bi_one();
     let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
     let divisor: |bn|::BigInt = |bn|::bi_shl_bits(one, 511);
@@ -549,7 +573,8 @@ public machine test_dyadic_reduction_and_full_width_rounding(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let one: |bn|::BigInt = |bn|::bi_one();
     let top: |bn|::BigInt = |bn|::bi_shl_bits(one, 1023);
     let numerator: |bn|::BigInt = |bn|::bi_shl_bits(|bn|::bi_from_u64(3), 1019);
@@ -579,7 +604,8 @@ machine verify_div_identity(
     dividend: |bn|::BigInt,
     divisor: |bn|::BigInt
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let outcome: |bn|::BigDivRem = |bn|::bi_div_rem(dividend, divisor);
     require_true(outcome.ok);
     let prod: |bn|::BigInt = |bn|::bi_mul(outcome.q, divisor);
@@ -598,7 +624,8 @@ public machine test_knuth_multi_limb_division_and_shifted_gcd(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Single-32-bit-word divisor fast path (v_len == 1) across 4-limb and 16-limb dividends.
     let d1_words: [u64; 1] = [0xfffffffbu64];
     let d1: |bn|::BigInt = |bn|::bi_from_canonical_words(false, @d1_words[..]);
@@ -669,7 +696,8 @@ public machine test_symmetric_squaring_and_padded_decimals(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Symmetric squaring agrees with `bi_mul(x, x)` across 0, 1, 2, 4, 8 limbs (pos/neg) and all-ones limbs.
     require_true(|bn|::bi_eq(|bn|::bi_square(|bn|::bi_zero()), |bn|::bi_zero()));
     let one: |bn|::BigInt = |bn|::bi_one();
@@ -755,13 +783,24 @@ public machine test_symmetric_squaring_and_padded_decimals(
         end_pos: u64
     )
         requires position <= end_pos && end_pos <= destination.length
-        terminates by end_pos - position {
+        terminates by end_pos - position
+    {
         transition position < end_pos {
             false -> {},
-            true -> {
-                destination[position] = 48u8;
-                fill_zeros(destination, position + 1u64, end_pos)
-            }
+            true -> fill_zeros_advance(destination, position, end_pos)
+        }
+
+        machine fill_zeros_advance(
+            destination: @mutable [u8],
+            position: u64,
+            end_pos: u64
+        )
+            requires position <= end_pos && end_pos <= destination.length
+            terminates by end_pos - position
+            requires position < end_pos
+        {
+            destination[position] = 48u8;
+            fill_zeros(destination, position + 1u64, end_pos)
         }
     }
 }
@@ -770,7 +809,8 @@ public machine test_fail_closed_corrupt_limbs_rounding_modes_and_atomic_display(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Corrupt inline BigInt (`overflow == 0`, `len == 17`) and overflowed BigInt fail closed everywhere.
     mutable corrupt_17: |bn|::BigInt = |bn|::bi_from_u64(5u64);
     corrupt_17.len = 17u16;
@@ -956,7 +996,8 @@ public machine test_ef_from_decimal_for_ieee_rounding_extreme_exponents(
     bufs: @mutable BignumTestBufs
 )
     satisfies BignumTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let inf64_pos: u64 = 9218868437227405312u64;
     let inf64_neg: u64 = 18442240474082181120u64;
     let max64_pos: u64 = 9218868437227405311u64;

@@ -101,7 +101,8 @@ public data DynamicLayoutPlan {
 
 public machine complete_section_name_table(
 ) -> @[u8]
-    reaches none {
+    reaches none
+{
     "\0.interp\0.dynstr\0.dynsym\0.hash\0.gnu.version\0.gnu.version_r\0.shstrtab\0.gnu.hash\0.plt\0.got.plt\0.rela.plt\0.rela.dyn\0.dynamic\0"
 }
 
@@ -109,8 +110,9 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> |cb|::OptU64
-    reaches none {
-    match left <= 18446744073709551615u64 - right {
+    reaches none
+{
+    transition left <= 18446744073709551615u64 - right {
         true -> |cb|::OptU64 { some: true, value: left + right },
         false -> |cb|::OptU64 { some: false, value: 0u64 }
     }
@@ -120,8 +122,9 @@ machine abs_diff_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left - right,
         false -> right - left
     }
@@ -131,8 +134,9 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64
-    reaches none {
-    match left >= right {
+    reaches none
+{
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -150,7 +154,8 @@ machine make_section(
     alignment: u64,
     entry_size: u64
 ) -> PlannedSection
-    reaches none {
+    reaches none
+{
     PlannedSection {
         index: index,
         name_offset: name_offset,
@@ -171,8 +176,9 @@ machine align_pow2_fast(
     cursor: u64,
     align: u64
 ) -> |cb|::OptU64
-    reaches none {
-    match align <= 1u64 {
+    reaches none
+{
+    let outcome: |cb|::OptU64 = match align <= 1u64 {
         true ->
             match align == 1u64 {
                 true -> |cb|::OptU64 { some: true, value: cursor },
@@ -195,7 +201,8 @@ machine align_pow2_fast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine place_one_section(
@@ -205,11 +212,12 @@ machine place_one_section(
     allocated: bool8
 ) -> |cb|::OptU64
     requires index < sections.length
-    reaches none {
+    reaches none
+{
     let align: u64 = sections[index].alignment;
     let size: u64 = sections[index].byte_size;
     let aligned: |cb|::OptU64 = align_pow2_fast(cursor, align);
-    match !aligned.some {
+    let outcome: |cb|::OptU64 = match !aligned.some {
         true -> |cb|::OptU64 { some: false, value: 0u64 },
         false -> {
             let vaddr_opt: |cb|::OptU64 = match allocated {
@@ -226,7 +234,8 @@ machine place_one_section(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Plans all 14 ELF64 sections and 5 program headers into `plan` and validates
@@ -237,12 +246,13 @@ public machine plan_dynamic_layout_with_call_sites(
     call_site_offsets: @[u64],
     plan: @mutable DynamicLayoutPlan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     plan.ok = false;
     let is_x64: bool8 = inp.arch == |tp|::ARCH_X86_64;
     let is_a64: bool8 = inp.arch == |tp|::ARCH_AARCH64;
-    match (!is_x64 && !is_a64) || !|se|::is_power_of_two_u64(inp.bss_alignment) || !|se|::is_power_of_two_u64(inp.pointer_alignment) || inp.text_len == 0u64
-            || inp.entry_offset >= inp.text_len || inp.plt_len == 0u64 || inp.got_plt_len == 0u64 {
+    let outcome: bool8 = match (!is_x64 && !is_a64) || !|se|::is_power_of_two_u64(inp.bss_alignment) || !|se|::is_power_of_two_u64(inp.pointer_alignment)
+            || inp.text_len == 0u64 || inp.entry_offset >= inp.text_len || inp.plt_len == 0u64 || inp.got_plt_len == 0u64 {
         true -> false,
         false -> {
             let plt_flags: u64 = match is_x64 {
@@ -445,7 +455,8 @@ public machine plan_dynamic_layout_with_call_sites(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine place_if(
         current: |cb|::OptU64,
@@ -454,8 +465,9 @@ public machine plan_dynamic_layout_with_call_sites(
         allocated: bool8
     ) -> |cb|::OptU64
         requires index < sections.length
-        reaches none {
-        match current.some {
+        reaches none
+    {
+        transition current.some {
             false -> current,
             true -> place_one_section(sections, index, current.value, allocated)
         }
@@ -465,8 +477,9 @@ public machine plan_dynamic_layout_with_call_sites(
         current: |cb|::OptU64,
         align: u64
     ) -> |cb|::OptU64
-        reaches none {
-        match current.some {
+        reaches none
+    {
+        transition current.some {
             false -> current,
             true -> align_pow2_fast(current.value, align)
         }
@@ -476,8 +489,9 @@ public machine plan_dynamic_layout_with_call_sites(
         current: |cb|::OptU64,
         delta: u64
     ) -> |cb|::OptU64
-        reaches none {
-        match current.some {
+        reaches none
+    {
+        transition current.some {
             false -> current,
             true -> checked_add_u64(current.value, delta)
         }
@@ -504,22 +518,23 @@ public machine validate_entry_symbol(
     entry_handle: |imp|::SymbolHandle,
     text_len: u64
 ) -> EntrySymbolResult
-    reaches none {
+    reaches none
+{
     let slot: u64 = entry_handle.slot as u64;
-    transition slot < symbols.length {
+    let outcome: EntrySymbolResult = match slot < symbols.length {
         false -> EntrySymbolResult { status: ENTRY_SYM_ERR_INVALID_HANDLE, entry_offset: 0u64 },
         true -> {
             let entry: |imp|::SymbolRecord = symbols[slot];
-            transition !entry.alive || entry.generation != entry_handle.generation {
+            match !entry.alive || entry.generation != entry_handle.generation {
                 true -> EntrySymbolResult { status: ENTRY_SYM_ERR_INVALID_HANDLE, entry_offset: 0u64 },
                 false -> {
-                    transition entry.section != |imp|::SECTION_TEXT {
+                    match entry.section != |imp|::SECTION_TEXT {
                         true -> EntrySymbolResult { status: ENTRY_SYM_ERR_NOT_TEXT, entry_offset: 0u64 },
                         false -> {
-                            transition entry.kind != |imp|::SYM_KIND_FUNCTION {
+                            match entry.kind != |imp|::SYM_KIND_FUNCTION {
                                 true -> EntrySymbolResult { status: ENTRY_SYM_ERR_NOT_FUNCTION, entry_offset: 0u64 },
                                 false -> {
-                                    transition entry.size == 0u64 {
+                                    match entry.size == 0u64 {
                                         true -> EntrySymbolResult { status: ENTRY_SYM_ERR_EMPTY_SPAN, entry_offset: 0u64 },
                                         false -> {
                                             let end_opt: |cb|::OptU64 = checked_add_u64(entry.offset, entry.size);
@@ -536,7 +551,8 @@ public machine validate_entry_symbol(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const ENVELOPE_OK: u8 = 0u8;
@@ -558,28 +574,29 @@ public machine validate_abi_and_envelopes(
     text_address: u64,
     call_site_offsets: @[u64]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let is_x64: bool8 = arch == |tp|::ARCH_X86_64;
     let is_a64: bool8 = arch == |tp|::ARCH_AARCH64;
-    transition !is_x64 && !is_a64 {
+    let outcome: u8 = match !is_x64 && !is_a64 {
         true -> ENVELOPE_ERR_TARGET,
         false -> {
             let page_size: u64 = |se|::elf_page_size(arch);
             let pt_status: u8 = |dt|::validate_pt_load_headers(@program_headers[1..4], page_size);
-            transition pt_status != |dt|::LAYOUT_OK {
+            match pt_status != |dt|::LAYOUT_OK {
                 true -> ENVELOPE_ERR_PT_LOAD,
                 false -> {
                     let plt: PlannedSection = sections[8];
                     let got: PlannedSection = sections[9];
-                    transition got.alignment < 8u64 || (got.virtual_address & 7u64) != 0u64 {
+                    match got.alignment < 8u64 || (got.virtual_address & 7u64) != 0u64 {
                         true -> ENVELOPE_ERR_GOT_ALIGNMENT,
                         false -> {
-                            transition plt.byte_size == 0u64 || got.byte_size == 0u64 {
+                            match plt.byte_size == 0u64 || got.byte_size == 0u64 {
                                 true -> ENVELOPE_ERR_EMPTY_LINKAGE,
                                 false -> {
                                     let plt_last_opt: |cb|::OptU64 = checked_add_u64(plt.virtual_address, plt.byte_size - 1u64);
                                     let got_last_opt: |cb|::OptU64 = checked_add_u64(got.virtual_address, got.byte_size - 1u64);
-                                    transition !plt_last_opt.some || !got_last_opt.some {
+                                    match !plt_last_opt.some || !got_last_opt.some {
                                         true -> ENVELOPE_ERR_PLT_GOT_ENVELOPE,
                                         false -> {
                                             let plt_got_ok: bool8 = match is_x64 {
@@ -594,7 +611,7 @@ public machine validate_abi_and_envelopes(
                                                     |dt|::aarch64_page_delta_covers_extent(plt.virtual_address, got.virtual_address, got.byte_size)
                                                         && |dt|::aarch64_page_delta_covers_extent(plt_last_opt.value, got.virtual_address, got.byte_size)
                                             };
-                                            transition !plt_got_ok {
+                                            match !plt_got_ok {
                                                 true -> ENVELOPE_ERR_PLT_GOT_ENVELOPE,
                                                 false ->
                                                     check_call_sites(is_x64, text_address, plt.virtual_address, plt_last_opt.value, call_site_offsets, 0u64)
@@ -608,7 +625,8 @@ public machine validate_abi_and_envelopes(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_call_sites(
         x64: bool8,
@@ -620,12 +638,13 @@ public machine validate_abi_and_envelopes(
     ) -> u8
         requires index <= sites.length
         terminates by sites.length - index
-        reaches none {
-        transition index < sites.length {
+        reaches none
+    {
+        let outcome: u8 = match index < sites.length {
             false -> ENVELOPE_OK,
             true -> {
                 let src_opt: |cb|::OptU64 = checked_add_u64(t_addr, sites[index]);
-                transition !src_opt.some {
+                match !src_opt.some {
                     true -> ENVELOPE_ERR_CALL_SITE_ENVELOPE,
                     false -> {
                         let source: u64 = src_opt.value;
@@ -641,7 +660,8 @@ public machine validate_abi_and_envelopes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -649,7 +669,8 @@ public machine plan_dynamic_layout(
     inp: DynamicLayoutInputs,
     plan: @mutable DynamicLayoutPlan
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let empty_sites: [u64; 0] = [];
     plan_dynamic_layout_with_call_sites(inp, @empty_sites[..], plan)
 }

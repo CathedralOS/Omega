@@ -31,10 +31,10 @@ machine main(
     )
         blocks?
         terminates? {
-        transition |input|::configuration(@main.line, count) {
+        match |input|::configuration(@main.line, count) {
             true -> blocks? configure(main),
             false -> bad_input(main)
-        }
+        };
     }
 
     machine configure(
@@ -117,7 +117,8 @@ machine main(
         requires step <= 8
         blocks?
         terminates? {
-        transition |input|::reading(@main.line, count) {
+        let selected_branch: bool8 = |input|::reading(@main.line, count);
+        transition selected_branch {
             true -> blocks? numeric(main, step),
             false -> bad_input(main)
         }
@@ -158,7 +159,8 @@ machine main(
         requires step <= 8
         blocks?
         terminates? {
-        transition |matrix|::covariance_valid(main.filter.covariance) && |float_operations|::F64::is_finite(main.filter.estimate.position) && |float_operations|::F64::is_finite(main.filter.estimate.velocity) {
+        let selected_branch: bool8 = |matrix|::covariance_valid(main.filter.covariance) && |float_operations|::F64::is_finite(main.filter.estimate.position) && |float_operations|::F64::is_finite(main.filter.estimate.velocity);
+        transition selected_branch {
             true -> blocks? output(main, step),
             false -> invariant(main)
         }

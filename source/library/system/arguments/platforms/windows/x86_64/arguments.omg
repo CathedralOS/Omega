@@ -18,7 +18,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
         out_line: @mutable [u8]
     ) -> u64
         ensures result <= out_line.length
-        reaches |process|::ProcessArguments {
+        reaches |process|::ProcessArguments
+    {
         let cmd_ptr: u64 = |windows_x64_args_io|::WindowsX64CommandLineIo::get_command_line_a();
         let capacity: u64 = out_line.length;
         transition cmd_ptr != 0 && capacity > 0 {
@@ -33,7 +34,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
         ) -> u64
             requires cmd_ptr != 0, capacity > 0, capacity == out_line.length
             ensures result <= out_line.length
-            reaches |process|::ProcessArguments {
+            reaches |process|::ProcessArguments
+        {
             copy_loop(out_line, cmd_ptr, 0, capacity, capacity)
         }
 
@@ -47,7 +49,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             requires written <= capacity, remaining <= capacity
             ensures result <= capacity
             reaches |process|::ProcessArguments
-            terminates by remaining {
+            terminates by remaining
+        {
             let step: ChunkStep = read_chunk(out_line, cmd_ptr, written);
             let count: u64 = step.copied;
             transition step.more && count > 0 && count <= remaining && count <= capacity - written {
@@ -61,7 +64,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             extra: u64,
             capacity: u64
         ) -> u64
-            ensures result <= capacity {
+            ensures result <= capacity
+        {
             transition written <= capacity && extra <= capacity - written {
                 true -> (written + extra),
                 false -> capacity
@@ -73,7 +77,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             cmd_ptr: u64,
             written: u64
         ) -> ChunkStep
-            reaches |process|::ProcessArguments {
+            reaches |process|::ProcessArguments
+        {
             transition written < out_line.length && written <= 18446744073709551615u64 - cmd_ptr {
                 true -> choose_limit(out_line, cmd_ptr, written),
                 false -> (ChunkStep { copied: 0, more: false })
@@ -86,7 +91,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             written: u64
         ) -> ChunkStep
             requires written < out_line.length, written <= 18446744073709551615u64 - cmd_ptr
-            reaches |process|::ProcessArguments {
+            reaches |process|::ProcessArguments
+        {
             let remaining: u64 = out_line.length - written;
             transition remaining >= 4095 {
                 true -> copy_at_limit(out_line, cmd_ptr, written, 4095),
@@ -101,7 +107,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             limit: u64
         ) -> ChunkStep
             requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written, written <= 18446744073709551615u64 - cmd_ptr
-            reaches |process|::ProcessArguments {
+            reaches |process|::ProcessArguments
+        {
             let max_len: i32 = (limit + 1) as i32;
             mutable chunk: [u8; 4096];
             let copied: u64 = |windows_x64_args_io|::WindowsX64CommandLineIo::copy_cstr_a(@mutable chunk, cmd_ptr + written, max_len);
@@ -117,7 +124,8 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             written: u64,
             limit: u64
         ) -> ChunkStep
-            requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written {
+            requires limit > 0, limit <= 4095, written < out_line.length, limit <= out_line.length - written
+        {
             let count: u64 = copy_bytes(chunk, out_line, written, 0, limit);
             transition count == limit {
                 true -> (ChunkStep { copied: limit, more: true }),
@@ -135,20 +143,18 @@ public WindowsX64CommandLine satisfies |arguments|::CommandLine {
             requires limit > 0, limit <= 4095, written <= out_line.length, limit <= out_line.length - written, index <= limit
             ensures result <= limit
             reaches none
-            terminates by limit - index {
-            match index < limit {
-                false -> limit,
+            terminates by limit - index
+        {
+            let copy: bool8 = index < limit && chunk[index] != 0;
+            match copy && index < limit {
                 true -> {
-                    let byte: u8 = chunk[index];
-                    match byte == 0 {
-                        true -> index,
-                        false -> {
-                            let destination: u64 = written + index;
-                            out_line[destination] = byte;
-                            copy_bytes(chunk, out_line, written, index + 1, limit)
-                        }
-                    }
-                }
+                    out_line[written + index] = chunk[index];
+                },
+                false -> {}
+            };
+            transition copy && index < limit {
+                true -> copy_bytes(chunk, out_line, written, index + 1, limit),
+                false -> index
             }
         }
     }

@@ -4,12 +4,13 @@ public machine equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    transition left.length == right.length {
+    let outcome: bool8 = match left.length == right.length {
         true -> compare(left, right, 0),
         _ -> {
             false
         }
-    }
+    };
+    outcome
 
     machine compare(
         left: @[u8],
@@ -19,18 +20,34 @@ public machine equal(
         requires index <= left.length, left.length == right.length
         terminates by left.length - index {
         transition index < left.length {
-            true -> {
+            true -> compare_advance(left, right, index),
+            _ -> compare_finish(left, right, index)
+        }
+
+        machine compare_advance(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+            requires index < left.length {
                 transition left[index] == right[index] {
                     true -> compare(left, right, index + 1),
-                    _ -> {
+                    _ -> compare_step_2(left, right, index)
+                }
+
+                machine compare_step_2(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+            requires index < left.length
+                    requires left[index] != right[index] {
                         false
                     }
-                }
-            },
-            _ -> {
+            }
+
+        machine compare_finish(left: @[u8], right: @[u8], index: u64) -> bool8
+        requires index <= left.length, left.length == right.length
+        terminates by left.length - index
+            requires index >= left.length {
                 true
             }
-        }
     }
 }
 
@@ -53,12 +70,17 @@ machine copy_into(
         requires offset <= buffer.length, source.length <= buffer.length - offset, index <= source.length
         terminates by source.length - index {
         transition index < source.length {
-            true -> {
-                buffer[offset + index] = source[index];
-                copy_byte(buffer, offset, source, index + 1)
-            },
+            true -> copy_byte_advance(buffer, offset, source, index),
             _ -> {}
         }
+
+        machine copy_byte_advance(buffer: @mutable [u8], offset: u64, source: @[u8], index: u64)
+        requires offset <= buffer.length, source.length <= buffer.length - offset, index <= source.length
+        terminates by source.length - index
+            requires index < source.length {
+                buffer[offset + index] = source[index];
+                copy_byte(buffer, offset, source, index + 1)
+            }
     }
 }
 

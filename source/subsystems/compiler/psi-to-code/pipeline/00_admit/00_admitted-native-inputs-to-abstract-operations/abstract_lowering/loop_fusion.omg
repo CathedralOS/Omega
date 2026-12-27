@@ -180,7 +180,7 @@ public machine is_pure_header_op_kind(
 public machine is_allowed_body_op(
     operation: LoopOpRow
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         is_pure_header_op_kind(operation.kind) -> true,
         operation.kind == OP_BYTE_SEQUENCE_READ -> operation.source_sub_empty,
         operation.kind == OP_BYTE_SEQUENCE_WRITE -> operation.source_sub_empty,
@@ -189,7 +189,8 @@ public machine is_allowed_body_op(
         operation.kind == OP_PRIMITIVE_SCALAR_READ -> operation.single_runtime_index_sub,
         operation.kind == OP_WRITE_ONLY_PRIMITIVE_STORE -> operation.dest_is_parameter && !operation.has_range_obligation && operation.single_runtime_index_sub,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine classify_memory_access_op(
@@ -202,7 +203,7 @@ public machine classify_memory_access_op(
         true -> INDEX_KIND_IV,
         false -> INDEX_KIND_OTHER
     };
-    match {
+    let outcome: MemoryAccessOutcome = match {
         operation.kind == OP_BYTE_SEQUENCE_READ ->
             match operation.source_sub_empty {
                 false -> MemoryAccessOutcome {
@@ -299,7 +300,8 @@ public machine classify_memory_access_op(
                 index_kind: INDEX_KIND_OTHER,
                 access_kind: ACCESS_KIND_READ
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -310,7 +312,7 @@ public machine loop1_access_flag_bits(
     index_kind: u8,
     access_kind: u8
 ) -> u8 {
-    match access_kind == ACCESS_KIND_WRITE {
+    let outcome: u8 = match access_kind == ACCESS_KIND_WRITE {
         true ->
             match index_kind != INDEX_KIND_IV {
                 true -> LOOP_ACCESS_FLAG_WRITE | LOOP_ACCESS_FLAG_NON_IV_WRITE,
@@ -321,7 +323,8 @@ public machine loop1_access_flag_bits(
                 true -> LOOP_ACCESS_FLAG_NON_IV_READ,
                 false -> 0u8
             }
-    }
+    };
+    outcome
 }
 
 public machine loop2_flags_have_dependence_conflict(
@@ -330,14 +333,15 @@ public machine loop2_flags_have_dependence_conflict(
     index_kind: u8,
     access_kind: u8
 ) -> bool8 {
-    match !has_loop1_entry {
+    let outcome: bool8 = match !has_loop1_entry {
         true -> false,
         false ->
             match access_kind == ACCESS_KIND_WRITE {
                 true -> index_kind != INDEX_KIND_IV || (loop1_flags & (LOOP_ACCESS_FLAG_NON_IV_READ | LOOP_ACCESS_FLAG_NON_IV_WRITE)) != 0u8,
                 false -> (loop1_flags & LOOP_ACCESS_FLAG_NON_IV_WRITE) != 0u8 || (index_kind != INDEX_KIND_IV && (loop1_flags & LOOP_ACCESS_FLAG_WRITE) != 0u8)
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -350,15 +354,17 @@ machine lookup_binding(
     param_id: u64
 ) -> u64
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    match index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u64 = match index < pairs.length {
         false -> NO_VAL_ID,
         true ->
             match pairs[index].param_id == param_id {
                 true -> pairs[index].arg_id,
                 false -> lookup_binding(pairs, index + 1u64, param_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_param_bound_to_arg(
@@ -367,15 +373,17 @@ machine find_param_bound_to_arg(
     arg_id: u64
 ) -> u64
     requires index <= pairs.length
-    terminates by pairs.length - index {
-    match index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: u64 = match index < pairs.length {
         false -> NO_VAL_ID,
         true ->
             match pairs[index].arg_id == arg_id {
                 true -> pairs[index].param_id,
                 false -> find_param_bound_to_arg(pairs, index + 1u64, arg_id)
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_scalar_origin_step(
@@ -388,8 +396,9 @@ machine resolve_scalar_origin_step(
     l1_entry_b: @[BindingPair],
     steps: u64
 ) -> u64
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: u64 = match steps == 0u64 {
         true -> current,
         false -> {
             let second_param: u64 = lookup_binding(l2_body_b, 0u64, current);
@@ -437,7 +446,8 @@ machine resolve_scalar_origin_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_scalar_origin(
@@ -461,8 +471,9 @@ machine resolve_home_root_step(
     l1_entry_h: @[BindingPair],
     steps: u64
 ) -> u64
-    terminates by steps {
-    match steps == 0u64 {
+    terminates by steps
+{
+    let outcome: u64 = match steps == 0u64 {
         true -> current,
         false -> {
             let second_param: u64 = lookup_binding(l2_body_h, 0u64, current);
@@ -495,7 +506,8 @@ machine resolve_home_root_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_home_root(
@@ -521,8 +533,9 @@ machine find_int_const(
     val_id: u64
 ) -> ConstHit
     requires index <= consts.length
-    terminates by consts.length - index {
-    match index < consts.length {
+    terminates by consts.length - index
+{
+    let outcome: ConstHit = match index < consts.length {
         false -> ConstHit { found: false, is_signed: false, bits: 0u64 },
         true ->
             match consts[index].val_id == val_id {
@@ -533,7 +546,8 @@ machine find_int_const(
                     },
                 false -> find_int_const(consts, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine is_zero_const(
@@ -558,15 +572,17 @@ machine find_length_source(
     val_id: u64
 ) -> u64
     requires index <= sources.length
-    terminates by sources.length - index {
-    match index < sources.length {
+    terminates by sources.length - index
+{
+    let outcome: u64 = match index < sources.length {
         false -> NO_VAL_ID,
         true ->
             match sources[index].val_id == val_id {
                 true -> sources[index].home_id,
                 false -> find_length_source(sources, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine same_trip_bound(
@@ -580,7 +596,7 @@ public machine same_trip_bound(
     l1_body_h: @[BindingPair],
     l1_entry_h: @[BindingPair]
 ) -> bool8 {
-    match b1_origin == b2_origin {
+    let outcome: bool8 = match b1_origin == b2_origin {
         true -> true,
         false -> {
             let c1: ConstHit = find_int_const(consts, 0u64, b1_origin);
@@ -605,7 +621,8 @@ public machine same_trip_bound(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -628,8 +645,9 @@ machine scan_header_ops(
     bound: u64
 ) -> HeaderScanResult
     requires index <= ops.length
-    terminates by ops.length - index {
-    match index < ops.length {
+    terminates by ops.length - index
+{
+    let outcome: HeaderScanResult = match index < ops.length {
         false -> HeaderScanResult {
                 all_pure: true,
                 found_cond: found,
@@ -652,7 +670,8 @@ machine scan_header_ops(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ParamFindResult [copy] {
@@ -667,8 +686,9 @@ machine find_scalar_param(
     val_id: u64
 ) -> ParamFindResult
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: ParamFindResult = match index < params.length {
         false -> ParamFindResult { found: false, is_integer: false, iv_type: 0u32 },
         true ->
             match params[index].val_id == val_id {
@@ -679,7 +699,8 @@ machine find_scalar_param(
                     },
                 false -> find_scalar_param(params, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine find_iv_increment_op(
@@ -692,8 +713,9 @@ machine find_iv_increment_op(
     consts: @[IntConstRow]
 ) -> bool8
     requires index <= body_ops.length
-    terminates by body_ops.length - index {
-    match index < body_ops.length {
+    terminates by body_ops.length - index
+{
+    let outcome: bool8 = match index < body_ops.length {
         false -> false,
         true -> {
             let operation: LoopOpRow = body_ops[index];
@@ -709,7 +731,8 @@ machine find_iv_increment_op(
                 false -> find_iv_increment_op(body_ops, index + 1u64, iv_next, iv_type, iv_header, iv_body, consts)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_params_invariant(
@@ -720,8 +743,9 @@ machine check_scalar_params_invariant(
     body_b: @[BindingPair]
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> true,
         true -> {
             let pv: u64 = params[index].val_id;
@@ -746,7 +770,8 @@ machine check_scalar_params_invariant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_home_params_invariant(
@@ -756,8 +781,9 @@ machine check_home_params_invariant(
     body_h: @[BindingPair]
 ) -> bool8
     requires index <= home_params.length
-    terminates by home_params.length - index {
-    match index < home_params.length {
+    terminates by home_params.length - index
+{
+    let outcome: bool8 = match index < home_params.length {
         false -> true,
         true -> {
             let hp: u64 = home_params[index];
@@ -777,7 +803,8 @@ machine check_home_params_invariant(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine unrecognized_loop(
@@ -814,7 +841,7 @@ public machine recognize_counted_loop(
         && cand.when_false_cleanup_empty && cand.when_true_target != cand.header && cand.when_false_target != cand.header && cand.when_false_target != cand.when_true_target
         && cand.when_true_target != cand.entry_block && cand.body_pred_count == 1u64 && cand.body_pred0 == cand.header && cand.body_ends_jump
         && cand.body_jump_target == cand.header && cand.body_cleanup_empty && cand.preheader_edge_valid && cand.preheader_cleanup_empty;
-    match !basic_cfg_ok {
+    let outcome: CountedLoopSummary = match !basic_cfg_ok {
         true -> unrecognized_loop(),
         false -> {
             let body_id: u64 = cand.when_true_target;
@@ -870,7 +897,8 @@ public machine recognize_counted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -883,15 +911,17 @@ machine u64_slice_contains(
     target: u64
 ) -> bool8
     requires index <= array.length
-    terminates by array.length - index {
-    match index < array.length {
+    terminates by array.length - index
+{
+    let outcome: bool8 = match index < array.length {
         false -> false,
         true ->
             match array[index] == target {
                 true -> true,
                 false -> u64_slice_contains(array, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine any_claim_eliminated(
@@ -900,15 +930,17 @@ machine any_claim_eliminated(
     elim_homes: @[u64]
 ) -> bool8
     requires index <= claims.length
-    terminates by claims.length - index {
-    match index < claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index < claims.length {
         false -> false,
         true ->
             match u64_slice_contains(elim_homes, 0u64, claims[index]) {
                 true -> true,
                 false -> any_claim_eliminated(claims, index + 1u64, elim_homes)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_def_block(
@@ -917,15 +949,17 @@ machine lookup_def_block(
     val_id: u64
 ) -> u64
     requires index <= defs.length
-    terminates by defs.length - index {
-    match index < defs.length {
+    terminates by defs.length - index
+{
+    let outcome: u64 = match index < defs.length {
         false -> NO_BLOCK_ID,
         true ->
             match defs[index].val_id == val_id {
                 true -> defs[index].block_id,
                 false -> lookup_def_block(defs, index + 1u64, val_id)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_resolved_homes(
@@ -938,8 +972,9 @@ machine has_duplicate_resolved_homes(
     l1_entry_h: @[BindingPair]
 ) -> bool8
     requires index <= homes.length
-    terminates by homes.length - index {
-    match index < homes.length {
+    terminates by homes.length - index
+{
+    let outcome: bool8 = match index < homes.length {
         false -> false,
         true -> {
             let ri: u64 = resolve_home_root(homes[index], l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h);
@@ -948,7 +983,8 @@ machine has_duplicate_resolved_homes(
                 false -> has_duplicate_resolved_homes(homes, index + 1u64, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_dup_home_inner(
@@ -962,15 +998,17 @@ machine scan_dup_home_inner(
     l1_entry_h: @[BindingPair]
 ) -> bool8
     requires inner_index <= homes.length
-    terminates by homes.length - inner_index {
-    match inner_index < homes.length {
+    terminates by homes.length - inner_index
+{
+    let outcome: bool8 = match inner_index < homes.length {
         false -> false,
         true ->
             match resolve_home_root(homes[inner_index], l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h) == target_root {
                 true -> true,
                 false -> scan_dup_home_inner(homes, inner_index + 1u64, target_root, l2_body_h, l2_entry_h, bridge_h, l1_body_h, l1_entry_h)
             }
-    }
+    };
+    outcome
 }
 
 machine op_uses_val(
@@ -988,15 +1026,17 @@ machine op_uses_any_in(
 ) -> bool8
     requires byte_length <= vals.length
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> false,
         true ->
             match op_uses_val(operation, vals[index]) {
                 true -> true,
                 false -> op_uses_any_in(operation, vals, byte_length, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_bridge_hoist_ops(
@@ -1008,8 +1048,9 @@ machine check_bridge_hoist_ops(
     defs: @[ValueDefBlockRow]
 ) -> bool8
     requires index <= bridge_ops.length
-    terminates by bridge_ops.length - index {
-    match index < bridge_ops.length {
+    terminates by bridge_ops.length - index
+{
+    let outcome: bool8 = match index < bridge_ops.length {
         false -> true,
         true -> {
             let operation: LoopOpRow = bridge_ops[index];
@@ -1027,7 +1068,8 @@ machine check_bridge_hoist_ops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bridge_operand_hoistable(
@@ -1037,7 +1079,7 @@ machine bridge_operand_hoistable(
     l1_entry_scalar_b: @[BindingPair],
     defs: @[ValueDefBlockRow]
 ) -> bool8 {
-    match value == NO_VAL_ID {
+    let outcome: bool8 = match value == NO_VAL_ID {
         true -> true,
         false -> {
             let bp_mapped: u64 = lookup_binding(bridge_scalar_b, 0u64, value);
@@ -1063,7 +1105,8 @@ machine bridge_operand_hoistable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProducerDepsResult [copy] {
@@ -1080,8 +1123,9 @@ machine collect_producer_deps(
     requires index <= h1_ops.length
     requires deps_len <= deps_buf.length
     ensures result.len <= deps_buf.length
-    terminates by h1_ops.length - index {
-    match index < h1_ops.length {
+    terminates by h1_ops.length - index
+{
+    let outcome: ProducerDepsResult = match index < h1_ops.length {
         false -> ProducerDepsResult { len: deps_len, overflowed: false },
         true -> {
             let operation: LoopOpRow = h1_ops[index];
@@ -1101,7 +1145,8 @@ machine collect_producer_deps(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_binding_arg_in(
@@ -1112,15 +1157,17 @@ machine any_binding_arg_in(
 ) -> bool8
     requires index <= pairs.length
     requires byte_length <= vals.length
-    terminates by pairs.length - index {
-    match index < pairs.length {
+    terminates by pairs.length - index
+{
+    let outcome: bool8 = match index < pairs.length {
         false -> false,
         true ->
             match u64_slice_contains(@vals[..byte_length], 0u64, pairs[index].arg_id) {
                 true -> true,
                 false -> any_binding_arg_in(pairs, index + 1u64, vals, byte_length)
             }
-    }
+    };
+    outcome
 }
 
 public data HomeFlagRow [copy] {
@@ -1140,15 +1187,17 @@ machine find_home_flag_slot(
     requires byte_length <= table.length
     requires index <= byte_length
     ensures result == NO_VAL_ID || result < byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: u64 = match index < byte_length {
         false -> NO_VAL_ID,
         true ->
             match table[index].root_home == root_home {
                 true -> index,
                 false -> find_home_flag_slot(table, byte_length, index + 1u64, root_home)
             }
-    }
+    };
+    outcome
 }
 
 data B1ScanResult [copy] {
@@ -1171,8 +1220,9 @@ machine scan_b1_ops(
     requires index <= b1_ops.length
     requires table_len <= table.length
     ensures result.table_len <= table.length
-    terminates by b1_ops.length - index {
-    match index < b1_ops.length {
+    terminates by b1_ops.length - index
+{
+    let outcome: B1ScanResult = match index < b1_ops.length {
         false -> B1ScanResult { ok: true, table_len: table_len },
         true -> {
             let operation: LoopOpRow = b1_ops[index];
@@ -1246,7 +1296,8 @@ machine scan_b1_ops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data B2ScanResult [copy] {
@@ -1275,8 +1326,9 @@ machine scan_b2_ops(
     requires index <= b2_ops.length
     requires prod_deps_len <= prod_deps.length
     requires table_len <= table.length
-    terminates by b2_ops.length - index {
-    match index < b2_ops.length {
+    terminates by b2_ops.length - index
+{
+    let outcome: B2ScanResult = match index < b2_ops.length {
         false -> B2ScanResult {
                 status: FUSION_OK,
                 forwarded_count: fwd_count,
@@ -1429,7 +1481,8 @@ machine scan_b2_ops(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_adjacent_loop_fusion_legality(
@@ -1465,7 +1518,7 @@ public machine check_adjacent_loop_fusion_legality(
 ) -> FusionLegalityOutcome {
     let disjoint_ok: bool8 = l1.recognized && l2.recognized && l1.header != l2.header && l1.body != l2.body && l1.body != l2.header && l1.header != l2.body
         && l1.iv_type == l2.iv_type;
-    match !disjoint_ok {
+    let outcome: FusionLegalityOutcome = match !disjoint_ok {
         true -> FusionLegalityOutcome {
                 status: FUSION_ERR_DISJOINT_OR_TYPE,
                 forwarded_read_count: 0u64,
@@ -1664,5 +1717,6 @@ public machine check_adjacent_loop_fusion_legality(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

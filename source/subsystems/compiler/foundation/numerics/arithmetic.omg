@@ -22,7 +22,7 @@ machine bytes_eq(
 public machine arith_from_name(
     name: @[u8]
 ) -> u8 {
-    match bytes_eq(name, @NAME_WRAPPING[..]) {
+    let outcome: u8 = match bytes_eq(name, @NAME_WRAPPING[..]) {
         true -> ARITH_WRAPPING,
         false ->
             match bytes_eq(name, @NAME_SATURATING[..]) {
@@ -33,7 +33,8 @@ public machine arith_from_name(
                         false -> ARITH_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 const ARITH_OPERATOR_SUFFIX_NONE: u8 = 0u8;
@@ -42,7 +43,7 @@ const ARITH_OPERATOR_SUFFIX_NONE: u8 = 0u8;
 public machine arith_operator_suffix_byte(
     domain: u8
 ) -> u8 {
-    match domain {
+    transition domain {
         2u8 -> 37u8, // '%'
         3u8 -> 124u8, // '|'
         4u8 -> 33u8, // '!'

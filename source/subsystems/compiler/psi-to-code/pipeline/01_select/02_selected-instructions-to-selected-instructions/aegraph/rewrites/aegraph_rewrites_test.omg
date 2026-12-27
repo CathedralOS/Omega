@@ -24,7 +24,8 @@ public trait AegraphRewritesTests {
 public data TestFn = machine(bufs: @mutable TestBufs) crashes? Trap;
 
 public machine with_bufs<const Test: TestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_bufs<const Test: TestFn>()
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -47,14 +49,16 @@ machine reset_u64(
     elem_index: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = value;
             reset_u64(buffer, value, elem_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reset_bool(
@@ -62,14 +66,16 @@ machine reset_bool(
     elem_index: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = false;
             reset_bool(buffer, elem_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reset_ranges(
@@ -77,14 +83,16 @@ machine reset_ranges(
     elem_index: u64
 ) -> u64
     requires elem_index <= buffer.length
-    terminates by buffer.length - elem_index {
-    transition elem_index >= buffer.length {
+    terminates by buffer.length - elem_index
+{
+    let outcome: u64 = match elem_index >= buffer.length {
         true -> 0u64,
         false -> {
             buffer[elem_index] = |cap|::range_none();
             reset_ranges(buffer, elem_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reset_all(
@@ -126,7 +134,8 @@ public machine test_flags_mul_strength_and_add_fusion(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify signed vs unsigned KnownFlagOutcome (-1 < 1 signed, but MAX > 1 unsigned).
     let neg1: u64 = 18446744073709551615u64;
     let fl: |cap|::KnownFlagOutcome = |cap|::known_flags_some(neg1, 1u64);
@@ -209,7 +218,8 @@ public machine test_bitwise_shifts_ranges_and_select(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let fl: |cap|::KnownFlagOutcome = |cap|::known_flags_some(5u64, 5u64);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(fl);
@@ -263,7 +273,8 @@ public machine test_vector_fusion_and_range_narrowing(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
     let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
@@ -313,7 +324,8 @@ public machine test_mul_imm_extract_bits_and_and_mask_zext(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
     let x64: |cap|::TargetRewriteCaps = |cap|::caps_x86_64(|cap|::known_flags_none());
@@ -365,7 +377,8 @@ public machine test_aegraph_rewrites_parity_and_fail_closed(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
 
@@ -438,7 +451,8 @@ public machine test_scalar_parity_folding_fusion_and_shifts(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
     let x64: |cap|::TargetRewriteCaps = |cap|::caps_x86_64(|cap|::known_flags_none());
@@ -554,7 +568,8 @@ public machine test_vector_parity_identities_and_mla_narrowing(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let a64: |cap|::TargetRewriteCaps = |cap|::caps_aarch64(|cap|::known_flags_none());
     let third_value: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
@@ -635,7 +650,8 @@ machine check_shifted_fold(
     amount: u8,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |rw|::EmitCounts = collect_rewrites(
         bufs,
         14u64,
@@ -644,14 +660,14 @@ machine check_shifted_fold(
         |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 }
     );
     require_true(result.union_len == 0u64);
-    transition amount < 64u8 && operation < 5u8 && direction < 3u8 {
+    match amount < 64u8 && operation < 5u8 && direction < 3u8 {
         true -> {
             require_true(result.equiv_len == 1u64 && bufs.equivs[0].class_id == 14u64 && bufs.equivs[0].node.kind == |cap|::ENODE_CONST && bufs.equivs[0].node.imm == expected);
         },
         false -> {
             require_true(result.equiv_len == 0u64);
         }
-    }
+    };
 }
 
 machine check_shifted_operations(
@@ -660,7 +676,8 @@ machine check_shifted_operations(
     amount: u8,
     shifted: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let left: u64 = bufs.const_val[1];
     check_shifted_fold(bufs, 0, direction, amount, left +% shifted);
     check_shifted_fold(bufs, 1, direction, amount, left -% shifted);
@@ -675,8 +692,9 @@ machine check_shifted_amounts(
 )
     requires amount <= 64u8
     terminates by 64u8 - amount
-    crashes? Trap {
-    transition amount < 64u8 {
+    crashes? Trap
+{
+    match amount < 64u8 {
         true -> {
             let right: u64 = bufs.const_val[2];
             // Complement a negative operand before and after a logical shift to model sign extension.
@@ -695,14 +713,15 @@ machine check_shifted_amounts(
             check_shifted_operations(bufs, 1, amount, 0);
             check_shifted_operations(bufs, 2, amount, 0);
         }
-    }
+    };
 }
 
 public machine test_shifted_alu_constant_results(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     bufs.const_has[1] = true;
     bufs.const_has[2] = true;
@@ -721,7 +740,8 @@ machine check_nested_shift(
     inner: u64,
     outer: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.nodes[4] = |cap|::enode_unary(kind, 2, inner);
     let result: |rw|::EmitCounts = collect_rewrites(
         bufs,
@@ -731,14 +751,14 @@ machine check_nested_shift(
         |rw|::EmitCounts { equiv_len: 0, union_len: 0 }
     );
     require_true(result.union_len == 0);
-    transition inner >= 64 || outer >= 64 {
+    match inner >= 64 || outer >= 64 {
         true -> {
             require_true(result.equiv_len == 0);
         },
         false -> {
             require_true(result.equiv_len == 1 && bufs.equivs[0].class_id == 5);
             let node: |cap|::ENode = bufs.equivs[0].node;
-            transition {
+            match {
                 outer < 64 - inner -> {
                     require_true(node.kind == kind && node.a == 2 && node.imm == inner + outer);
                 },
@@ -750,7 +770,7 @@ machine check_nested_shift(
                 }
             }
         }
-    }
+    };
 }
 
 // Include values that would become legal counts if narrowed to a byte.
@@ -772,8 +792,9 @@ machine check_outer_counts(
 )
     requires index <= 68
     terminates by 68 - index
-    crashes? Trap {
-    transition index < 68 {
+    crashes? Trap
+{
+    match index < 68 {
         true -> {
             let outer: u64 = nested_count(index);
             check_nested_shift(bufs, |cap|::ENODE_SHL_IMM, inner, outer);
@@ -782,7 +803,7 @@ machine check_outer_counts(
             check_outer_counts(bufs, inner, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 machine check_inner_counts(
@@ -791,21 +812,23 @@ machine check_inner_counts(
 )
     requires index <= 68
     terminates by 68 - index
-    crashes? Trap {
-    transition index < 68 {
+    crashes? Trap
+{
+    match index < 68 {
         true -> {
             check_outer_counts(bufs, nested_count(index), 0);
             check_inner_counts(bufs, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_nested_shift_counts(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     bufs.class_head[4] = 4;
     check_inner_counts(bufs, 0)
@@ -817,7 +840,8 @@ machine check_extension_bypass(
     outer_kind: u8,
     outer_width: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |rw|::EmitCounts = collect_rewrites(
         bufs,
         5,
@@ -830,7 +854,7 @@ machine check_extension_bypass(
         true -> inner_width >= 1 && inner_width <= 64,
         false -> inner_width == 8 || inner_width == 16 || inner_width == 32
     };
-    transition valid && outer_width <= inner_width {
+    match valid && outer_width <= inner_width {
         true -> {
             require_true(result.equiv_len == 1 && bufs.equivs[0].class_id == 5);
             let node: |cap|::ENode = bufs.equivs[0].node;
@@ -839,7 +863,7 @@ machine check_extension_bypass(
         false -> {
             require_true(result.equiv_len == 0);
         }
-    }
+    };
 }
 
 machine check_inner_extension(
@@ -847,7 +871,8 @@ machine check_inner_extension(
     kind: u8,
     width: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.nodes[4] = |cap|::enode_unary(kind, 2, width);
     check_extension_bypass(bufs, width, |cap|::ENODE_ZEXT, 8);
     check_extension_bypass(bufs, width, |cap|::ENODE_ZEXT, 16);
@@ -864,8 +889,9 @@ machine check_extension_widths(
 )
     requires index <= 260
     terminates by 260 - index
-    crashes? Trap {
-    transition index < 260 {
+    crashes? Trap
+{
+    match index < 260 {
         true -> {
             // The full immediate must be checked before narrowing it to a byte.
             let width: u64 = match index {
@@ -881,14 +907,15 @@ machine check_extension_widths(
             check_extension_widths(bufs, index + 1)
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_nested_extension_widths(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     bufs.class_head[4] = 4;
     check_extension_widths(bufs, 0)
@@ -898,7 +925,8 @@ public machine test_aegraph_rewrites_entrypoints_wiring(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     let fl: |cap|::KnownFlagOutcome = |entry|::known_flags_some(5u64, 5u64);
     let ok_cmp: bool8 = |entry|::known_flags_eval(fl, |cap|::COND_EQ) && |entry|::is_power_of_two_u64(8u64);
@@ -917,8 +945,9 @@ machine verify_cap_ctz_shr_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap {
-    transition bit < 64u64 {
+    crashes? Trap
+{
+    match bit < 64u64 {
         false -> {},
         true -> {
             let single: u64 = 1u64 << bit;
@@ -927,14 +956,15 @@ machine verify_cap_ctz_shr_loop(
             require_true(|cap|::shr_u64(single, bit as u8) == 1u64);
             verify_cap_ctz_shr_loop(bit + 1u64)
         }
-    }
+    };
 }
 
 public machine test_capabilities_binary_search_ctz_and_shr(
     bufs: @mutable TestBufs
 )
     satisfies AegraphRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     _ = reset_all(bufs);
     require_true(|cap|::trailing_zeros_u64(0u64) == 64u8);
     require_true(|cap|::trailing_zeros_u64(18446744073709551615u64) == 0u8);

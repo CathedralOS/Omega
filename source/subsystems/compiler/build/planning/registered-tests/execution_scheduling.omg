@@ -69,7 +69,7 @@ public machine resolve_test_work_budget(
     has_explicit_budget: bool8,
     explicit_budget: u64
 ) -> u64 {
-    match has_explicit_budget {
+    transition has_explicit_budget {
         true -> explicit_budget,
         false -> TEST_PSI_WORK_ALLOWANCE
     }
@@ -98,7 +98,7 @@ public machine cohort_worker_count(
         true -> capped_max,
         false -> bucket_len
     };
-    match capped_bucket > 0u64 {
+    transition capped_bucket > 0u64 {
         true -> capped_bucket,
         false -> 1u64
     }
@@ -112,8 +112,9 @@ public machine partition_tests_into_cohorts(
     out_cohort_ids: @mutable [u64],
     out_is_cohort: @mutable [bool8]
 ) -> CohortPlanSummary
-    requires cohort_keys.length == out_cohort_ids.length && cohort_keys.length == out_is_cohort.length {
-    match is_wasm {
+    requires cohort_keys.length == out_cohort_ids.length && cohort_keys.length == out_is_cohort.length
+{
+    let outcome: CohortPlanSummary = match is_wasm {
         true -> {
             mark_all_singles(out_cohort_ids, out_is_cohort, 0u64);
             CohortPlanSummary {
@@ -123,7 +124,8 @@ public machine partition_tests_into_cohorts(
             }
         },
         false -> assign_groups(cohort_keys, out_cohort_ids, out_is_cohort, 0u64, 0u64, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine mark_all_singles(
         ids: @mutable [u64],
@@ -131,7 +133,8 @@ public machine partition_tests_into_cohorts(
         index: u64
     )
         requires ids.length == flags.length && index <= ids.length
-        terminates by ids.length - index {
+        terminates by ids.length - index
+    {
         match index < ids.length {
             true -> {
                 ids[index] = 0u64;
@@ -139,7 +142,7 @@ public machine partition_tests_into_cohorts(
                 mark_all_singles(ids, flags, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine count_matching_key(
@@ -150,8 +153,9 @@ public machine partition_tests_into_cohorts(
     ) -> u64
         requires index <= keys.length && accumulator <= index
         ensures result <= keys.length
-        terminates by keys.length - index {
-        match index < keys.length {
+        terminates by keys.length - index
+    {
+        let outcome: u64 = match index < keys.length {
             true -> {
                 let next_acc: u64 = match keys[index] == target_key {
                     true -> accumulator + 1u64,
@@ -160,7 +164,8 @@ public machine partition_tests_into_cohorts(
                 count_matching_key(keys, target_key, index + 1u64, next_acc)
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 
     machine find_earlier_key(
@@ -171,15 +176,17 @@ public machine partition_tests_into_cohorts(
     ) -> u64
         requires limit <= keys.length && index <= limit
         ensures result <= limit
-        terminates by limit - index {
-        match index < limit {
+        terminates by limit - index
+    {
+        let outcome: u64 = match index < limit {
             true ->
                 match keys[index] == target_key {
                     true -> index,
                     false -> find_earlier_key(keys, target_key, limit, index + 1u64)
                 },
             false -> limit
-        }
+        };
+        outcome
     }
 
     machine assign_groups(
@@ -193,8 +200,9 @@ public machine partition_tests_into_cohorts(
     ) -> CohortPlanSummary
         requires keys.length == ids.length && keys.length == flags.length && index <= keys.length
         requires next_cohort_id <= index && cohort_tests <= index && single_tests <= index
-        terminates by keys.length - index {
-        match index < keys.length {
+        terminates by keys.length - index
+    {
+        let outcome: CohortPlanSummary = match index < keys.length {
             true -> {
                 let key: u64 = keys[index];
                 let earlier: u64 = find_earlier_key(keys, key, index, 0u64);
@@ -236,7 +244,8 @@ public machine partition_tests_into_cohorts(
                     cohort_test_count: cohort_tests,
                     single_test_count: single_tests
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -246,7 +255,7 @@ public machine resolve_standard_input_mode(
     has_explicit_stdin: bool8,
     target_profile: u8
 ) -> u8 {
-    match has_explicit_stdin {
+    let outcome: u8 = match has_explicit_stdin {
         true -> STDIN_EXPLICIT,
         false ->
             match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
@@ -255,7 +264,8 @@ public machine resolve_standard_input_mode(
                 true -> STDIN_EMPTY_PIPE,
                 false -> STDIN_NONE
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `native.rs:192-219`: maps bounded-process capture errors and limits_reached to EngineError.
@@ -263,7 +273,7 @@ public machine classify_native_capture_error(
     capture_err_kind: u8,
     has_limit_reached: bool8
 ) -> u8 {
-    match capture_err_kind == CAPTURE_ERR_SPAWN {
+    let outcome: u8 = match capture_err_kind == CAPTURE_ERR_SPAWN {
         true -> |ra|::ENGINE_UNAVAILABLE,
         false ->
             match capture_err_kind == CAPTURE_ERR_INVALID_LIMITS {
@@ -274,7 +284,8 @@ public machine classify_native_capture_error(
                         false -> |ra|::ENGINE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi.rs:189-199` (`map_runtime_error`).
@@ -283,14 +294,15 @@ public machine map_psi_runtime_error(
     is_file_observation_error: bool8,
     unavailable_before_guest_effects: bool8
 ) -> u8 {
-    match has_sponsor_exhaustion || is_file_observation_error {
+    let outcome: u8 = match has_sponsor_exhaustion || is_file_observation_error {
         true -> |ra|::ENGINE_INCOMPLETE,
         false ->
             match unavailable_before_guest_effects {
                 true -> |ra|::ENGINE_UNAVAILABLE,
                 false -> |ra|::ENGINE_FAILED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi.rs:318-334`: classifies `TerminalExecutionStatus` into `EngineRun` / `PsiTermination`.
@@ -299,7 +311,7 @@ public machine classify_psi_execution_status(
     exit_code: i32,
     crash_cause: u8
 ) -> PsiExecutionClassification {
-    match exec_status == PSI_STATUS_COMPLETE_UNIT {
+    let outcome: PsiExecutionClassification = match exec_status == PSI_STATUS_COMPLETE_UNIT {
         true -> PsiExecutionClassification {
                 engine_status: |ra|::ENGINE_OK,
                 termination_kind: |ra|::PSI_TERM_RETURNED,
@@ -343,7 +355,8 @@ public machine classify_psi_execution_status(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi.rs:351-395` (`prepare_filesystem`).
@@ -353,7 +366,7 @@ public machine select_psi_filesystem_mode(
     host_profile: u8,
     host_is_windows: bool8
 ) -> u8 {
-    match !private_filesystem {
+    let outcome: u8 = match !private_filesystem {
         true -> FS_MODE_STANDARD_STREAMS_ONLY,
         false ->
             match target_profile == |pw|::TARGET_PROFILE_LINUX_X64 || target_profile == |pw|::TARGET_PROFILE_LINUX_ARM64 || target_profile == |pw|::TARGET_PROFILE_MACOS_ARM64
@@ -367,14 +380,15 @@ public machine select_psi_filesystem_mode(
                         false -> FS_MODE_UNAVAILABLE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi.rs:462-485` (`validate_windows_private_path`).
 public machine validate_windows_private_path(
     path: @[u8]
 ) -> u8 {
-    match path.length == 0u64 || path.length >= WIN_PRIVATE_PATH_MAX_LEN {
+    let outcome: u8 = match path.length == 0u64 || path.length >= WIN_PRIVATE_PATH_MAX_LEN {
         true -> WIN_PATH_ERR_NOT_CANONICAL,
         false ->
             match check_canonical_segments(path, 0u64, 0u64) {
@@ -389,15 +403,17 @@ public machine validate_windows_private_path(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine segment_is_valid(
         bytes: @[u8],
         seg_start: u64,
         seg_end: u64
     ) -> bool8
-        requires seg_start <= seg_end && seg_end <= bytes.length {
-        match seg_start >= seg_end {
+        requires seg_start <= seg_end && seg_end <= bytes.length
+    {
+        let outcome: bool8 = match seg_start >= seg_end {
             true -> false,
             false -> {
                 let seg_len: u64 = seg_end - seg_start;
@@ -410,7 +426,8 @@ public machine validate_windows_private_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_canonical_segments(
@@ -419,8 +436,9 @@ public machine validate_windows_private_path(
         seg_start: u64
     ) -> bool8
         requires seg_start <= position && position <= bytes.length
-        terminates by bytes.length - position {
-        match position >= bytes.length {
+        terminates by bytes.length - position
+    {
+        let outcome: bool8 = match position >= bytes.length {
             true -> segment_is_valid(bytes, seg_start, position),
             false -> {
                 let byte: u8 = bytes[position];
@@ -437,7 +455,8 @@ public machine validate_windows_private_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_cont(
@@ -451,8 +470,9 @@ public machine validate_windows_private_path(
         position: u64
     ) -> bool8
         requires bytes.length < WIN_PRIVATE_PATH_MAX_LEN && position <= bytes.length
-        terminates by bytes.length - position {
-        match position >= bytes.length {
+        terminates by bytes.length - position
+    {
+        let outcome: bool8 = match position >= bytes.length {
             true -> true,
             false -> {
                 let b0: u8 = bytes[position];
@@ -503,7 +523,8 @@ public machine validate_windows_private_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_backslash_or_colon(
@@ -511,15 +532,17 @@ public machine validate_windows_private_path(
         position: u64
     ) -> bool8
         requires position <= bytes.length
-        terminates by bytes.length - position {
-        match position < bytes.length {
+        terminates by bytes.length - position
+    {
+        let outcome: bool8 = match position < bytes.length {
             true ->
                 match bytes[position] == 92u8 || bytes[position] == 58u8 {
                     true -> true,
                     false -> has_backslash_or_colon(bytes, position + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -531,7 +554,7 @@ public machine classify_windows_private_walk_step(
     is_file: bool8,
     is_last: bool8
 ) -> u8 {
-    match is_symlink || (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
+    let outcome: u8 = match is_symlink || (file_attributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0u32 {
         true -> WIN_WALK_ERR_NOT_REGULAR_FILE,
         false ->
             match !is_last && !is_dir {
@@ -542,5 +565,6 @@ public machine classify_windows_private_walk_step(
                         false -> WIN_WALK_CONTINUE
                     }
             }
-    }
+    };
+    outcome
 }

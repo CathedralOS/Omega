@@ -149,7 +149,7 @@ machine min_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left < right {
+    transition left < right {
         true -> left,
         false -> right
     }
@@ -174,7 +174,7 @@ public machine clamp_row_limits(
 machine row_kind_order_rank(
     tag: u8
 ) -> u8 {
-    match tag {
+    transition tag {
         27 -> 28,
         28 -> 27,
         _ -> tag
@@ -185,7 +185,7 @@ machine row_coord_less(
     left: RowCoord,
     right: RowCoord
 ) -> bool8 {
-    match is_valid_row_kind_tag(left.kind_tag) && is_valid_row_kind_tag(right.kind_tag) {
+    let outcome: bool8 = match is_valid_row_kind_tag(left.kind_tag) && is_valid_row_kind_tag(right.kind_tag) {
         false -> false,
         true -> {
             let ra: u8 = row_kind_order_rank(left.kind_tag);
@@ -195,7 +195,8 @@ machine row_coord_less(
                 false -> ra == rb && left.key_hash < right.key_hash
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rows_strictly_ordered_loop(
@@ -203,8 +204,9 @@ machine rows_strictly_ordered_loop(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition rows.length > 0 && index < rows.length - 1 {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match rows.length > 0 && index < rows.length - 1 {
         true -> {
             match row_coord_less(rows[index], rows[index + 1]) {
                 true -> rows_strictly_ordered_loop(rows, index + 1),
@@ -212,21 +214,23 @@ machine rows_strictly_ordered_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine rows_already_strictly_ordered(
     rows: @[RowCoord]
 ) -> bool8 {
-    transition rows.length == 0 {
+    let outcome: bool8 = match rows.length == 0 {
         true -> true,
         false -> {
-            transition rows.length == 1 {
+            match rows.length == 1 {
                 true -> is_valid_row_kind_tag(rows[0].kind_tag),
                 false -> rows_strictly_ordered_loop(rows, 0)
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -250,8 +254,9 @@ machine label_chars_ok(
     index: u64
 ) -> bool8
     requires index <= slice.length
-    terminates by slice.length - index {
-    transition index < slice.length {
+    terminates by slice.length - index
+{
+    let outcome: bool8 = match index < slice.length {
         true -> {
             match is_label_char(slice[index]) {
                 true -> label_chars_ok(slice, index + 1),
@@ -259,13 +264,14 @@ machine label_chars_ok(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine is_valid_markup_label(
     slice: @[u8]
 ) -> bool8 {
-    transition slice.length == 0 || slice.length > 64 {
+    let outcome: bool8 = match slice.length == 0 || slice.length > 64 {
         true -> false,
         false -> {
             match is_ascii_lower(slice[0]) {
@@ -273,7 +279,8 @@ public machine is_valid_markup_label(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine text_writer_append_len(
@@ -283,7 +290,7 @@ public machine text_writer_append_len(
     match state.error != TEXT_OK {
         true -> {},
         false -> {
-            transition state.position <= state.maximum && length <= state.maximum - state.position {
+            match state.position <= state.maximum && length <= state.maximum - state.position {
                 true -> {
                     state.position = state.position + length;
                 },
@@ -292,7 +299,7 @@ public machine text_writer_append_len(
                 }
             }
         }
-    }
+    };
 }
 
 public machine text_writer_open_scope(
@@ -300,7 +307,7 @@ public machine text_writer_open_scope(
     permits_scalar: bool8
 ) {
     text_writer_append_len(state, 3);
-    transition state.depth < MAXIMUM_MARKUP_DEPTH {
+    match state.depth < MAXIMUM_MARKUP_DEPTH {
         true -> {
             let word: u64 = state.depth / 64;
             let shift: u64 = state.depth % 64;
@@ -324,18 +331,18 @@ public machine text_writer_open_scope(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine text_writer_begin_scalar(
     state: @mutable TextWriterState
 ) {
-    transition state.depth > 0 {
+    match state.depth > 0 {
         true -> {
             let index: u64 = state.depth - 1;
             let word: u64 = index / 64;
             let shift: u64 = index % 64;
-            transition word < 16 && shift < 64 {
+            match word < 16 && shift < 64 {
                 true -> {
                     let bit: u64 = 1 << shift;
                     let allowed: bool8 = (state.permits_scalar[word] & bit) != 0;
@@ -367,16 +374,16 @@ public machine text_writer_begin_scalar(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine text_writer_close_scope(
     state: @mutable TextWriterState
 ) {
-    transition state.depth > 0 {
+    match state.depth > 0 {
         true -> {
             state.depth = state.depth - 1;
-            transition state.depth <= MAXIMUM_MARKUP_DEPTH {
+            match state.depth <= MAXIMUM_MARKUP_DEPTH {
                 true -> {
                     let close_len: u64 = state.depth + state.depth + 2;
                     text_writer_append_len(state, close_len);
@@ -392,20 +399,21 @@ public machine text_writer_close_scope(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine text_writer_finish_status(
     state: TextWriterState
 ) -> u8 {
-    match state.error != TEXT_OK {
+    let outcome: u8 = match state.error != TEXT_OK {
         true -> state.error,
         false ->
             match state.depth != 0 {
                 true -> TEXT_ERR_TRAILING_STRUCTURE,
                 false -> TEXT_OK
             }
-    }
+    };
+    outcome
 }
 
 machine escaped_bytes_len_loop(
@@ -414,8 +422,9 @@ machine escaped_bytes_len_loop(
     accumulator: u64
 ) -> u64
     requires index <= bytes.length, bytes.length <= 1000000, accumulator <= index + index + index + index
-    terminates by bytes.length - index {
-    transition index < bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: u64 = match index < bytes.length {
         true -> {
             let byte: u8 = bytes[index];
             let step: u64 = match byte == 34 || byte == 92 {
@@ -429,13 +438,15 @@ machine escaped_bytes_len_loop(
             escaped_bytes_len_loop(bytes, index + 1, accumulator + step)
         },
         false -> accumulator
-    }
+    };
+    outcome
 }
 
 public machine quoted_ascii_escaped_len(
     bytes: @[u8]
 ) -> u64
-    requires bytes.length <= 1000000 {
+    requires bytes.length <= 1000000
+{
     escaped_bytes_len_loop(bytes, 0, 0)
 }
 
@@ -450,7 +461,7 @@ public machine encoder_append_bytes(
     match budget.exceeded {
         true -> {},
         false -> {
-            transition budget.encoded_bytes <= budget.maximum_bytes && length <= budget.maximum_bytes - budget.encoded_bytes {
+            match budget.encoded_bytes <= budget.maximum_bytes && length <= budget.maximum_bytes - budget.encoded_bytes {
                 true -> {
                     budget.encoded_bytes = budget.encoded_bytes + length;
                 },
@@ -459,31 +470,33 @@ public machine encoder_append_bytes(
                 }
             }
         }
-    }
+    };
 }
 
 public machine encoder_enter_nested(
     budget: @mutable EncoderBudget
 ) -> bool8 {
-    transition budget.remaining_elements >= 1 && budget.depth < budget.maximum_depth {
+    let outcome: bool8 = match budget.remaining_elements >= 1 && budget.depth < budget.maximum_depth {
         true -> {
             budget.remaining_elements = budget.remaining_elements - 1;
             budget.depth = budget.depth + 1;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine encoder_consume_elements(
     budget: @mutable EncoderBudget,
     count: u64
 ) -> bool8 {
-    transition count <= budget.remaining_elements {
+    let outcome: bool8 = match count <= budget.remaining_elements {
         true -> {
             budget.remaining_elements = budget.remaining_elements - count;
             true
         },
         false -> false
-    }
+    };
+    outcome
 }

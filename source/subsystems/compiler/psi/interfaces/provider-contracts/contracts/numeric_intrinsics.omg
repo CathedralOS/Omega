@@ -102,15 +102,17 @@ machine all_params_match(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index == params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index == params.length {
         true -> true,
         false ->
             match scalar_type_tag_eq(params[index], expected) {
                 false -> false,
                 true -> all_params_match(params, expected, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine structural_is_float_class_step(
@@ -121,8 +123,9 @@ machine structural_is_float_class_step(
     matched_is_float_class: bool8
 ) -> bool8
     requires index <= types.length
-    terminates by types.length - index {
-    match index == types.length {
+    terminates by types.length - index
+{
+    let outcome: bool8 = match index == types.length {
         true -> found_any && matched_is_float_class,
         false ->
             match types[index].id == target_id {
@@ -133,7 +136,8 @@ machine structural_is_float_class_step(
                     },
                 false -> structural_is_float_class_step(types, target_id, index + 1u64, found_any, matched_is_float_class)
             }
-    }
+    };
+    outcome
 }
 
 machine structural_is_float_class(
@@ -150,7 +154,7 @@ public machine validate_numeric_intrinsic_signature(
     signature: NumericIntrinsicSignature,
     structural_types: @[StructuralTypeShape]
 ) -> u8 {
-    match !boundary.has_numeric_intrinsic {
+    let outcome: u8 = match !boundary.has_numeric_intrinsic {
         true -> NUMERIC_SIG_OK,
         false ->
             match !signature.supported {
@@ -198,5 +202,6 @@ public machine validate_numeric_intrinsic_signature(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

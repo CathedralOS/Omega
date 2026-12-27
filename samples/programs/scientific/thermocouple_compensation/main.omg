@@ -84,13 +84,13 @@ machine main(
         high: f64
     )
         terminates? {
-        transition |model|::valid(first) && |model|::valid(second) && first.high == second.low && |model|::magnitude(|model|::voltage(first, first.high) - |model|::voltage(
+        match |model|::valid(first) && |model|::valid(second) && first.high == second.low && |model|::magnitude(|model|::voltage(first, first.high) - |model|::voltage(
                 second,
                 second.low
             )) < 0.0000000095 {
             true -> cold_junction(application, first, second, measured, cold, reference, low, high),
             _ -> calibration_error(application)
-        }
+        };
     }
 
     machine calibration_error(
@@ -111,10 +111,10 @@ machine main(
         high: f64
     )
         terminates? {
-        transition |model|::inside(first, cold) {
+        match |model|::inside(first, cold) {
             true -> compensate(application, first, second, measured + |model|::voltage(first, cold), reference, low, high),
             _ -> cold_second(application, first, second, measured, cold, reference, low, high)
-        }
+        };
     }
 
     machine cold_second(
@@ -128,10 +128,10 @@ machine main(
         high: f64
     )
         terminates? {
-        transition |model|::inside(second, cold) {
+        match |model|::inside(second, cold) {
             true -> compensate(application, first, second, measured + |model|::voltage(second, cold), reference, low, high),
             _ -> cold_error(application)
-        }
+        };
     }
 
     machine cold_error(

@@ -85,14 +85,16 @@ data ComplexityBuffersOutcome {
 machine allocate_zeroed_buffer<T [copy]>(
     initial_length: u64
 ) -> |db|::CreateOutcome<T>
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     |db|::allocate_zeroed::<T>(initial_length)
 }
 
 machine release_complexity_buffers(
     buffers: ComplexityBuffers
 )
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     let {
         summary_table,
         call_frames,
@@ -111,11 +113,12 @@ machine release_complexity_buffers(
 
 machine allocate_complexity_buffers(
 ) -> ComplexityBuffersOutcome
-    reaches |vmem|::OsPageMemory {
-    transition allocate_zeroed_buffer::<|complexity_sum|::SummaryRecord>(COMPLEXITY_SUMMARY_CAP) {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_sum|::SummaryRecord>(COMPLEXITY_SUMMARY_CAP) {
         |db|::CreateOutcome::Failed -> ComplexityBuffersOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as summary_table } -> {
-            transition allocate_zeroed_buffer::<|complexity_paths|::CallFrameState>(COMPLEXITY_CALL_FRAMES_CAP) {
+            match allocate_zeroed_buffer::<|complexity_paths|::CallFrameState>(COMPLEXITY_CALL_FRAMES_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
                     ComplexityBuffersOutcome::Failed
@@ -125,22 +128,24 @@ machine allocate_complexity_buffers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_complexity_buffers_mid(
     summary_table: |db|::DynamicBuffer<|complexity_sum|::SummaryRecord>,
     call_frames: |db|::DynamicBuffer<|complexity_paths|::CallFrameState>
 ) -> ComplexityBuffersOutcome
-    reaches |vmem|::OsPageMemory {
-    transition allocate_zeroed_buffer::<|complexity_paths|::WalkFrame>(COMPLEXITY_WALK_FRAMES_CAP) {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_paths|::WalkFrame>(COMPLEXITY_WALK_FRAMES_CAP) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
             |db|::release::<|complexity_sum|::SummaryRecord>(move summary_table);
             ComplexityBuffersOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as walk_frames } -> {
-            transition allocate_zeroed_buffer::<|complexity_paths|::LoopEntry>(COMPLEXITY_ACTIVE_LOOPS_CAP) {
+            match allocate_zeroed_buffer::<|complexity_paths|::LoopEntry>(COMPLEXITY_ACTIVE_LOOPS_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
                     |db|::release::<|complexity_paths|::CallFrameState>(move call_frames);
@@ -152,7 +157,8 @@ machine allocate_complexity_buffers_mid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_complexity_buffers_tail(
@@ -161,8 +167,9 @@ machine allocate_complexity_buffers_tail(
     walk_frames: |db|::DynamicBuffer<|complexity_paths|::WalkFrame>,
     active_loops: |db|::DynamicBuffer<|complexity_paths|::LoopEntry>
 ) -> ComplexityBuffersOutcome
-    reaches |vmem|::OsPageMemory {
-    transition allocate_zeroed_buffer::<|complexity_rep|::PartialHelperEntry>(COMPLEXITY_PARTIAL_HELPERS_CAP) {
+    reaches |vmem|::OsPageMemory
+{
+    let outcome: ComplexityBuffersOutcome = match allocate_zeroed_buffer::<|complexity_rep|::PartialHelperEntry>(COMPLEXITY_PARTIAL_HELPERS_CAP) {
         |db|::CreateOutcome::Failed -> {
             |db|::release::<|complexity_paths|::LoopEntry>(move active_loops);
             |db|::release::<|complexity_paths|::WalkFrame>(move walk_frames);
@@ -171,7 +178,7 @@ machine allocate_complexity_buffers_tail(
             ComplexityBuffersOutcome::Failed
         },
         |db|::CreateOutcome::Ok { buffer as partial_helpers } -> {
-            transition allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_SEEN_CASES_CAP) {
+            match allocate_zeroed_buffer::<|inspection_summary|::TextSpan>(COMPLEXITY_SEEN_CASES_CAP) {
                 |db|::CreateOutcome::Failed -> {
                     |db|::release::<|complexity_rep|::PartialHelperEntry>(move partial_helpers);
                     |db|::release::<|complexity_paths|::LoopEntry>(move active_loops);
@@ -193,13 +200,15 @@ machine allocate_complexity_buffers_tail(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allocate_bytes_buffer(
     initial_length: u64
 ) -> |db|::CreateOutcome<u8>
-    reaches |vmem|::OsPageMemory {
+    reaches |vmem|::OsPageMemory
+{
     allocate_zeroed_buffer::<u8>(initial_length)
 }
 
@@ -216,8 +225,9 @@ machine write_stdout_chunks(
 )
     reaches |process|::StandardOutput
     requires offset <= text.length
-    terminates by text.length - offset {
-    transition offset < text.length {
+    terminates by text.length - offset
+{
+    match offset < text.length {
         false -> {},
         true -> {
             let remaining: u64 = text.length - offset;
@@ -227,12 +237,12 @@ machine write_stdout_chunks(
             };
             let next_offset: u64 = offset + step;
             |console|::Console::write(@text[offset..next_offset]);
-            transition next_offset <= text.length && text.length - next_offset < text.length - offset {
+            match next_offset <= text.length && text.length - next_offset < text.length - offset {
                 true -> write_stdout_chunks(text, next_offset),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine fail_analysis(
@@ -256,7 +266,8 @@ machine publish_for_analysis(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact_bytes: @mutable [u8]
 ) -> AnalysisPublication
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError {
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError
+{
     mutable machine_name_bytes: [u8; 4096];
     mutable selected_id: u32 = 0u32;
     mutable selected_symbol: u32 = 0u32;
@@ -307,7 +318,7 @@ machine publish_for_analysis(
         }
     };
 
-    transition selection_failed {
+    let outcome: AnalysisPublication = match selection_failed {
         true -> AnalysisPublication::Refused,
         false -> {
             let subject: |publication_api|::InspectionSubject = match request.has_machine && selected_id != 0u32 {
@@ -321,7 +332,7 @@ machine publish_for_analysis(
                 publication,
                 artifact_bytes
             );
-            transition |inspection|::published_length(published.ok, published.written, artifact_bytes.length) {
+            match |inspection|::published_length(published.ok, published.written, artifact_bytes.length) {
                 0u64 -> {
                     let reason: @[u8] = match request.has_machine {
                         true -> "could not publish inspected machine to checked Psi",
@@ -337,7 +348,8 @@ machine publish_for_analysis(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine analyze_checked_workspace(
@@ -350,12 +362,13 @@ machine analyze_checked_workspace(
     artifact_bytes: @mutable [u8],
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
-    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError {
+    reaches |vmem|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError
+{
     let publication: AnalysisPublication = publish_for_analysis(checked_ref, publication_request, request, @mutable ws.publication_workspace, artifact_bytes);
-    transition publication {
+    let outcome: SingleAnalysisOutcome = match publication {
         AnalysisPublication::Refused -> fail_analysis(),
         AnalysisPublication::Ready { selected_id, fingerprint, optimizations } -> {
-            transition |publication_api|::extract_complexity(checked_ref, @mutable ws.extraction) {
+            match |publication_api|::extract_complexity(checked_ref, @mutable ws.extraction) {
                 |publication_api|::Extraction::Invalid -> fail_analysis(),
                 |publication_api|::Extraction::Capacity -> {
                     |diagnostics|::report_error("complexity machine table exceeds available storage", request.verbose);
@@ -369,7 +382,8 @@ machine analyze_checked_workspace(
                     analyze_extraction(request, effective_limit, selected_id, fingerprint, optimizations, count, ws, bufs, report_text)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine analyze_extraction(
@@ -383,7 +397,8 @@ machine analyze_extraction(
     bufs: @mutable ComplexityBuffers,
     report_text: @mutable [u8]
 ) -> SingleAnalysisOutcome
-    reaches |process|::ProcessArguments + |process|::StandardError {
+    reaches |process|::ProcessArguments + |process|::StandardError
+{
     mutable entry_index: u64 = (selected_id as u64) -| 1u64;
     mutable has_entry: bool8 = selected_id != 0u32 && entry_index < machine_count;
     mutable entry_id: u64 = selected_id as u64;
@@ -439,7 +454,7 @@ machine analyze_extraction(
         false -> {}
     };
 
-    transition helper_failed || machine_count > ws.extraction.machines.length {
+    let outcome: SingleAnalysisOutcome = match helper_failed || machine_count > ws.extraction.machines.length {
         true -> fail_analysis(),
         false -> {
             let config: |complexity_paths|::WalkConfig = |complexity_paths|::WalkConfig {
@@ -480,7 +495,7 @@ machine analyze_extraction(
                 |db|::as_slice::<|complexity_rep|::PartialHelperEntry>(@bufs.partial_helpers),
                 report_text
             );
-            transition !rendered.ok {
+            match !rendered.ok {
                 true -> {
                     |err|::ErrorConsole::write_line("complexity report exceeded output buffer");
                     fail_analysis()
@@ -493,7 +508,8 @@ machine analyze_extraction(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_and_analyze_with_slabs(
@@ -519,8 +535,9 @@ machine build_and_analyze_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |page_slabs|::allocate_project() {
+    crashes? Abort
+{
+    let outcome: SingleAnalysisOutcome = match |page_slabs|::allocate_project() {
         |page_slabs|::ProjectAllocation::Failed -> fail_analysis(),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
@@ -547,7 +564,8 @@ machine build_and_analyze_with_slabs(
             |page_slabs|::release_project(move owned_pages);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine build_and_analyze_inner(
@@ -574,8 +592,9 @@ machine build_and_analyze_inner(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition blocks? |project|::retain_build(
+    crashes? Abort
+{
+    let selected_outcome: SingleAnalysisOutcome = match blocks? |project|::retain_build(
             command,
             display_path,
             source,
@@ -588,7 +607,7 @@ machine build_and_analyze_inner(
         ) {
         false -> fail_analysis(),
         true -> {
-            transition allocate_bytes_buffer(0u64) {
+            match allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> fail_analysis(),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -617,7 +636,8 @@ machine build_and_analyze_inner(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine analyze_build_with_library_bytes(
@@ -644,8 +664,9 @@ machine analyze_build_with_library_bytes(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |project|::allocate_build_buffers() {
+    crashes? Abort
+{
+    let outcome: SingleAnalysisOutcome = match |project|::allocate_build_buffers() {
         |project|::BuildBuffersOutcome::Failed -> fail_analysis(),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
@@ -695,7 +716,7 @@ machine analyze_build_with_library_bytes(
                 @mutable slabs.bound_checked
             );
             |project|::release_build_buffers(move build_buffers);
-            transition ready {
+            match ready {
                 false -> fail_analysis(),
                 true ->
                     analyze_checked_workspace(
@@ -710,7 +731,8 @@ machine analyze_build_with_library_bytes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_product_and_analyze_with_slabs(
@@ -733,8 +755,9 @@ machine check_product_and_analyze_with_slabs(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |page_slabs|::allocate_root() {
+    crashes? Abort
+{
+    let selected_outcome: SingleAnalysisOutcome = match |page_slabs|::allocate_root() {
         |page_slabs|::Allocation::Failed -> fail_analysis(),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
@@ -780,7 +803,8 @@ machine check_product_and_analyze_with_slabs(
             |page_slabs|::release(move owned_pages);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine compile_and_analyze_path(
@@ -799,19 +823,20 @@ machine compile_and_analyze_path(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     mutable resolved_path: [u8; 8192];
-    transition blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
+    let selected_outcome: SingleAnalysisOutcome = match blocks? |source_path|::resolve(inventory, root_path, request.verbose, @mutable resolved_path[..]) {
         |source_path|::Result::Refused -> fail_analysis(),
         |source_path|::Result::Ready { root_end, name_start, end } -> {
-            transition root_end <= name_start && name_start < end && end <= resolved_path.length {
+            match root_end <= name_start && name_start < end && end <= resolved_path.length {
                 false -> {
                     |diagnostics|::report_error("invalid source path", request.verbose);
                     fail_analysis()
                 },
                 true -> {
                     mutable executable: bool8 = false;
-                    transition blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
+                    match blocks? |pages|::read_source(@resolved_path[..end], @mutable executable) {
                         |pages|::Result::Loaded { buffer, length } -> {
                             let storage: @[u8] = |pages|::as_slice(@buffer);
                             let outcome: SingleAnalysisOutcome = match length <= storage.length {
@@ -900,7 +925,8 @@ machine compile_and_analyze_path(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 data AppendedSpan {
@@ -914,7 +940,8 @@ machine append_span(
     bytes: @[u8]
 ) -> AppendedSpan
     requires cursor <= pool.length
-    ensures result.end <= pool.length {
+    ensures result.end <= pool.length
+{
     let end_cursor: u64 = |src|::append_bytes(pool, cursor, bytes);
     AppendedSpan {
         span: |inspection_summary|::TextSpan { offset: cursor, length: end_cursor -| cursor },
@@ -978,7 +1005,8 @@ machine analyze_argument(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let argument_index: u64 = match write_baseline {
         true -> request.compare_arg_index,
         false -> request.root_arg_index
@@ -988,7 +1016,7 @@ machine analyze_argument(
         |argv|::ArgumentRead::Ok { length } -> length,
         _ -> path.length + 1u64
     };
-    transition path_length <= path.length {
+    let outcome: SingleAnalysisOutcome = match path_length <= path.length {
         false -> {
             |err|::ErrorConsole::write_line(
                 match write_baseline {
@@ -1011,7 +1039,8 @@ machine analyze_argument(
                 report_text,
                 frontend_workspace
             )
-    }
+    };
+    outcome
 }
 
 // Only two successfully rendered reports can produce comparison output.
@@ -1031,7 +1060,8 @@ machine compare_reports(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let target_name: @[u8] = |targets|::profile_target_name(target);
     let before: |blake3|::Hash = |blake3|::Hash { bytes: baseline.optimizations };
     let after: |blake3|::Hash = |blake3|::Hash { bytes: current.optimizations };
@@ -1102,12 +1132,12 @@ machine compare_reports(
             blocks? |measurements|::read(request.measurements_arg_index, binaries, @identity_pool[..], identity, measurement_summary, seen_cases)
         }
     };
-    transition measurement.ok {
+    let outcome: i32 = match measurement.ok {
         false -> 1i32,
         true -> {
             write_stdout_chunks(@measurement_summary[..measurement.written], 0u64);
             let review_code: u8 = |src|::review_complexity_reports(@current.report, @baseline.report);
-            transition review_code != |complexity_work|::REVIEW_UNCHANGED {
+            match review_code != |complexity_work|::REVIEW_UNCHANGED {
                 true -> {
                     mutable review_line: [u8; 256];
                     let rendered_review: |complexity_rep|::RenderOutcome = |src|::render_complexity_review_line(review_code, @mutable review_line[..]);
@@ -1130,7 +1160,8 @@ machine compare_reports(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine execute_complexity_in_workspace(
@@ -1148,7 +1179,8 @@ machine execute_complexity_in_workspace(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
+    crashes? Abort
+{
     let target: u8 = |target_option|::resolve(request.has_target, request.target_arg_index, request.verbose);
     let preflight: |src|::ComplexityPreflightOutcome = |src|::preflight_complexity_request(
         request.has_analysis_limit,
@@ -1156,7 +1188,7 @@ machine execute_complexity_in_workspace(
         request.has_budget,
         request.budget
     );
-    transition {
+    let outcome: i32 = match {
         target == |targets|::PROFILE_NONE -> 1i32,
         preflight.status != 0u8 || preflight.effective_limit == 0u64 -> {
             |err|::ErrorConsole::write_line("omega: complexity analysis limit must be positive");
@@ -1183,7 +1215,7 @@ machine execute_complexity_in_workspace(
                     absent
                 }
             };
-            transition !request.has_compare || baseline.rendered.ok {
+            match !request.has_compare || baseline.rendered.ok {
                 false -> 1i32,
                 true -> {
                     let current: SingleAnalysisOutcome = blocks? analyze_argument(
@@ -1200,14 +1232,14 @@ machine execute_complexity_in_workspace(
                     );
                     let baseline_length: u64 = baseline.rendered.written_length;
                     let current_length: u64 = current.rendered.written_length;
-                    transition {
+                    match {
                         !current.rendered.ok -> 1i32,
                         baseline_length > baseline_text.length -> 1i32,
                         current_length > current_text.length -> 1i32,
                         _ -> {
-                            transition request.has_compare {
+                            match request.has_compare {
                                 true -> {
-                                    transition blocks? |measurements|::compiler_identity(measurements_out) {
+                                    match blocks? |measurements|::compiler_identity(measurements_out) {
                                         |measurements|::CompilerIdentity::Unavailable -> {
                                             |err|::ErrorConsole::write_line("error: cannot identify the hosted compiler executable");
                                             1i32
@@ -1237,7 +1269,8 @@ machine execute_complexity_in_workspace(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_with_workspaces(
@@ -1254,8 +1287,9 @@ machine run_complexity_with_workspaces(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate_complexity_buffers() {
+    crashes? Abort
+{
+    let outcome: i32 = match allocate_complexity_buffers() {
         ComplexityBuffersOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
@@ -1276,7 +1310,8 @@ machine run_complexity_with_workspaces(
             release_complexity_buffers(move bufs);
             code
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_in_slots(
@@ -1292,14 +1327,15 @@ machine run_complexity_in_slots(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition slots.length > 0u64 {
+    crashes? Abort
+{
+    let outcome: i32 = match slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("omega: complexity workspace initialization failed");
             1i32
         },
         true -> {
-            transition |frontend|::stage06_workspace_create() {
+            match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
                     1i32
@@ -1321,7 +1357,8 @@ machine run_complexity_in_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_with_meas_buf(
@@ -1336,8 +1373,9 @@ machine run_complexity_with_meas_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
+    crashes? Abort
+{
+    let outcome: i32 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
@@ -1356,7 +1394,8 @@ machine run_complexity_with_meas_buf(
             |db|::release::<u8>(move active);
             code
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_with_current_buf(
@@ -1370,8 +1409,9 @@ machine run_complexity_with_current_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
+    crashes? Abort
+{
+    let outcome: i32 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
@@ -1389,7 +1429,8 @@ machine run_complexity_with_current_buf(
             |db|::release::<u8>(move active);
             code
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_with_baseline_buf(
@@ -1402,8 +1443,9 @@ machine run_complexity_with_baseline_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
+    crashes? Abort
+{
+    let outcome: i32 = match allocate_bytes_buffer(REPORT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
@@ -1414,7 +1456,8 @@ machine run_complexity_with_baseline_buf(
             |db|::release::<u8>(move active);
             code
         }
-    }
+    };
+    outcome
 }
 
 machine run_complexity_with_artifact_buf(
@@ -1426,8 +1469,9 @@ machine run_complexity_with_artifact_buf(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition allocate_bytes_buffer(ARTIFACT_BUF_INITIAL_BYTES) {
+    crashes? Abort
+{
+    let outcome: i32 = match allocate_bytes_buffer(ARTIFACT_BUF_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
@@ -1438,7 +1482,8 @@ machine run_complexity_with_artifact_buf(
             |db|::release::<u8>(move active);
             code
         }
-    }
+    };
+    outcome
 }
 
 public machine run(
@@ -1449,8 +1494,9 @@ public machine run(
     blocks?
     terminates?
     crashes? Trap
-    crashes? Abort {
-    transition |vm_pages|::allocate_zeroed::<ComplexityWorkspace>(1u64) {
+    crashes? Abort
+{
+    let outcome: i32 = match |vm_pages|::allocate_zeroed::<ComplexityWorkspace>(1u64) {
         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
             mutable storage: |vm_pages|::PageBuffer<ComplexityWorkspace> = move owned;
             let exit_code: i32 = blocks? run_complexity_with_artifact_buf(inventory, request, |vm_pages|::as_mut_slice::<ComplexityWorkspace>(@mutable storage));
@@ -1461,5 +1507,6 @@ public machine run(
             |err|::ErrorConsole::write_line("omega: virtual memory allocation failed for complexity workspace");
             1i32
         }
-    }
+    };
+    outcome
 }

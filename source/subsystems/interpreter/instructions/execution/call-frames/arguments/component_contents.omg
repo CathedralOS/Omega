@@ -47,25 +47,26 @@ machine rehome_slice_loop(
     requires step_count <= steps.length
     requires step_count <= out_mapped_ids.length
     requires step_index <= step_count
-    terminates by step_count - step_index {
-    transition (step_index >= step_count) {
+    terminates by step_count - step_index
+{
+    let outcome: RehomeSliceOutcome = match (step_index >= step_count) {
         true -> {
-            transition (in_case) {
+            match (in_case) {
                 true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                 false -> RehomeSliceOutcome { status: REHOME_OK, out_len: step_count }
             }
         },
         false -> {
             let step: PathStepSpec = steps[step_index];
-            transition (step.kind == SEG_REFERENT) {
+            match (step.kind == SEG_REFERENT) {
                 true -> RehomeSliceOutcome { status: REHOME_REFERENT_CROSSING, out_len: 0u64 },
                 false -> {
-                    transition (step.identity_absent || !check_nominal_owner(step.source_owner, step.dest_owner)) {
+                    match (step.identity_absent || !check_nominal_owner(step.source_owner, step.dest_owner)) {
                         true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                         false -> {
-                            transition (step.kind == SEG_CASE) {
+                            match (step.kind == SEG_CASE) {
                                 true -> {
-                                    transition (in_case) {
+                                    match (in_case) {
                                         true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                                         false -> {
                                             out_mapped_ids[step_index] = step.mapped_id;
@@ -74,9 +75,9 @@ machine rehome_slice_loop(
                                     }
                                 },
                                 false -> {
-                                    transition (step.kind == SEG_FIELD) {
+                                    match (step.kind == SEG_FIELD) {
                                         true -> {
-                                            transition (step.is_erased) {
+                                            match (step.is_erased) {
                                                 true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
                                                 false -> {
                                                     out_mapped_ids[step_index] = step.mapped_id;
@@ -85,8 +86,7 @@ machine rehome_slice_loop(
                                             }
                                         },
                                         false -> {
-                                            transition (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len
-                                                    && step.element_index < step.source_array_len) {
+                                            match (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len && step.element_index < step.source_array_len) {
                                                 true -> {
                                                     out_mapped_ids[step_index] = step.element_index;
                                                     rehome_slice_loop(steps, step_index + 1u64, step_count, false, out_mapped_ids)
@@ -102,7 +102,8 @@ machine rehome_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine preflight_rehome_slice_loop(
@@ -113,40 +114,40 @@ machine preflight_rehome_slice_loop(
 ) -> u64
     requires step_count <= steps.length
     requires step_index <= step_count
-    terminates by step_count - step_index {
-    transition (step_index >= step_count) {
+    terminates by step_count - step_index
+{
+    let outcome: u64 = match (step_index >= step_count) {
         true -> {
-            transition (in_case) {
+            match (in_case) {
                 true -> REHOME_MALFORMED,
                 false -> REHOME_OK
             }
         },
         false -> {
             let step: PathStepSpec = steps[step_index];
-            transition (step.kind == SEG_REFERENT) {
+            match (step.kind == SEG_REFERENT) {
                 true -> REHOME_REFERENT_CROSSING,
                 false -> {
-                    transition (step.identity_absent || !check_nominal_owner(step.source_owner, step.dest_owner)) {
+                    match (step.identity_absent || !check_nominal_owner(step.source_owner, step.dest_owner)) {
                         true -> REHOME_MALFORMED,
                         false -> {
-                            transition (step.kind == SEG_CASE) {
+                            match (step.kind == SEG_CASE) {
                                 true -> {
-                                    transition (in_case) {
+                                    match (in_case) {
                                         true -> REHOME_MALFORMED,
                                         false -> preflight_rehome_slice_loop(steps, step_index + 1u64, step_count, true)
                                     }
                                 },
                                 false -> {
-                                    transition (step.kind == SEG_FIELD) {
+                                    match (step.kind == SEG_FIELD) {
                                         true -> {
-                                            transition (step.is_erased) {
+                                            match (step.is_erased) {
                                                 true -> REHOME_MALFORMED,
                                                 false -> preflight_rehome_slice_loop(steps, step_index + 1u64, step_count, false)
                                             }
                                         },
                                         false -> {
-                                            transition (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len
-                                                    && step.element_index < step.source_array_len) {
+                                            match (step.kind == SEG_FIXED_INDEX && !in_case && step.source_array_len == step.dest_array_len && step.element_index < step.source_array_len) {
                                                 true -> preflight_rehome_slice_loop(steps, step_index + 1u64, step_count, false),
                                                 false -> REHOME_MALFORMED
                                             }
@@ -159,7 +160,8 @@ machine preflight_rehome_slice_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rehome_component_path_slices(
@@ -167,14 +169,15 @@ public machine rehome_component_path_slices(
     step_count: u64,
     out_mapped_ids: @mutable [u64]
 ) -> RehomeSliceOutcome {
-    transition (step_count > steps.length || step_count > out_mapped_ids.length) {
+    let outcome: RehomeSliceOutcome = match (step_count > steps.length || step_count > out_mapped_ids.length) {
         true -> RehomeSliceOutcome { status: REHOME_MALFORMED, out_len: 0u64 },
         false -> {
             let preflight_status: u64 = preflight_rehome_slice_loop(steps, 0u64, step_count, false);
-            transition (preflight_status != REHOME_OK) {
+            match (preflight_status != REHOME_OK) {
                 true -> RehomeSliceOutcome { status: preflight_status, out_len: 0u64 },
                 false -> rehome_slice_loop(steps, 0u64, step_count, false, out_mapped_ids)
             }
         }
-    }
+    };
+    outcome
 }

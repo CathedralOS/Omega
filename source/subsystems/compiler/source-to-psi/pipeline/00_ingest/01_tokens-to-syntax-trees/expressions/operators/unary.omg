@@ -34,7 +34,7 @@ public data Issue [copy] {
 public machine message(
     issue: Issue
 ) -> @[u8] {
-    match issue {
+    transition issue {
         Issue::Retired -> "singular `suspend`/`block` call acknowledgements are retired: write `suspends`/`suspends?` or `blocks`/`blocks?`",
         Issue::DuplicateSuspends -> "duplicate `suspends` call acknowledgement; write it exactly once",
         Issue::DuplicateBlocks -> "duplicate `blocks` call acknowledgement; write it exactly once",
@@ -59,13 +59,11 @@ public machine starts_named_transition_target(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8
-    requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
+    requires stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS
+{
     let prefix: |classifier|::UnaryPrefixResult = |classifier|::classify_unary_prefix(source, stream, (cursor.pos as u64), (cursor.end as u64), false);
     let kinds: @[u8] = |tokens|::stream_kinds_range(stream, 0u64, (cursor.end as u64));
-    prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= kinds.length && |classifier|::starts_named_transition_target(
-        kinds,
-        prefix
-    )
+    prefix.status == |classifier|::PREFIX_OK && prefix.next_index <= kinds.length && |classifier|::starts_named_transition_target(kinds, prefix)
 }
 
 const UNARY_AT: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_AT;
@@ -83,7 +81,7 @@ public machine may_start_unary_prefix(
     cursor: |input|::ParserCursor
 ) -> bool8 {
     let code: u8 = |input|::cursor_code(stream, cursor);
-    match code == |tokens|::KIND_IDENTIFIER {
+    let outcome: bool8 = match code == |tokens|::KIND_IDENTIFIER {
         true -> {
             let token_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let start_offset: u64 = token_span.start as u64;
@@ -99,7 +97,8 @@ public machine may_start_unary_prefix(
             }
         },
         false -> code == UNARY_AT || code == UNARY_EXCLAMATION || code == UNARY_TILDE || code == UNARY_DOLLAR || code == UNARY_MINUS
-    }
+    };
+    outcome
 }
 
 public machine take_unary_prefix(
@@ -108,7 +107,7 @@ public machine take_unary_prefix(
     cursor: |input|::ParserCursor,
     allows_type_expression: bool8
 ) -> Take {
-    transition may_start_unary_prefix(source, stream, cursor) && stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len
+    let outcome: Take = match may_start_unary_prefix(source, stream, cursor) && stream.finished && cursor.pos < cursor.end && cursor.end <= stream.token_len
             && stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
         false -> Take::Absent,
         true -> {
@@ -121,7 +120,7 @@ public machine take_unary_prefix(
             );
             mutable rest: |input|::ParserCursor = cursor;
             rest.pos = |input|::bounded_pos(found.next_index);
-            transition found.status {
+            match found.status {
                 |classifier|::PREFIX_OK -> take(stream, cursor, rest, found),
                 |classifier|::PREFIX_ERR_RETIRED_ACK -> Take::Refused { issue: Issue::Retired, site: rest },
                 |classifier|::PREFIX_ERR_DUPLICATE_SUSPENDS -> Take::Refused { issue: Issue::DuplicateSuspends, site: rest },
@@ -129,7 +128,8 @@ public machine take_unary_prefix(
                 _ -> Take::Refused { issue: Issue::Reversed, site: rest }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine take(
@@ -138,7 +138,7 @@ machine take(
     rest: |input|::ParserCursor,
     found: |classifier|::UnaryPrefixResult
 ) -> Take {
-    transition found.prefix_kind {
+    let outcome: Take = match found.prefix_kind {
         |classifier|::PREFIX_NONE -> Take::Absent,
         _ -> {
             let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
@@ -164,7 +164,8 @@ machine take(
             };
             Take::Taken { prefix: prefix, location: location, rest: rest }
         }
-    }
+    };
+    outcome
 }
 
 public data Applied [copy] {
@@ -190,7 +191,7 @@ machine acknowledge(
     block: u8
 ) -> Applied {
     let index: u64 = operand.arena_index as u64;
-    transition index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: Applied = match index > 0 && index <= table.count && index <= table.nodes.length {
         false -> Applied::Incomplete,
         true ->
             match |values|::expr_nodes_get(table, index - 1) {
@@ -214,7 +215,8 @@ machine acknowledge(
                     Applied::Refused { issue: issue, site: site }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine mark_runtime_invoke(
@@ -223,7 +225,7 @@ machine mark_runtime_invoke(
     site: |input|::ParserCursor
 ) -> Applied {
     let index: u64 = operand.arena_index as u64;
-    transition index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: Applied = match index > 0 && index <= table.count && index <= table.nodes.length {
         false -> Applied::Incomplete,
         true ->
             match |values|::expr_nodes_get(table, index - 1) {
@@ -243,7 +245,8 @@ machine mark_runtime_invoke(
                     },
                 _ -> Applied::Refused { issue: Issue::ExpectedInvokeCall, site: site }
             }
-    }
+    };
+    outcome
 }
 
 public machine apply_unary_prefix(
@@ -254,7 +257,7 @@ public machine apply_unary_prefix(
     operand: |spans|::PageHandle
 ) -> Applied {
     let generation: u32 = operand.generation;
-    transition prefix {
+    let outcome: Applied = match prefix {
         Prefix::Operator { operator } -> {
             let expression: |values|::TableUnaryExpression = |values|::TableUnaryExpression { operator: operator, operand: operand };
             value(|values|::insert(table, generation, location, |values|::ExpressionNode::Unary { expression: expression }))
@@ -267,7 +270,8 @@ public machine apply_unary_prefix(
         Prefix::Invoke { site } -> mark_runtime_invoke(table, operand, site),
         Prefix::Acknowledge { site, suspend, block } -> acknowledge(table, operand, site, suspend, block),
         Prefix::Negate -> value(negate(source, table, location, operand))
-    }
+    };
+    outcome
 }
 
 machine negate(
@@ -278,11 +282,11 @@ machine negate(
 ) -> |spans|::PageHandle {
     let index: u64 = operand.arena_index as u64;
     let generation: u32 = operand.generation;
-    transition index > 0 && index <= table.count && index <= table.nodes.length {
+    let outcome: |spans|::PageHandle = match index > 0 && index <= table.count && index <= table.nodes.length {
         false -> |spans|::PageHandle { .. },
         true -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
-            transition node {
+            match node {
                 |values|::ExpressionNode::Integer { slot } -> {
                     let entry: |values|::TableIntegerExpression = |values|::integer_at(table, slot);
                     |values|::insert_integer(table, generation, location, |numbers|::int_lit_negated(entry.value), entry.digits, entry.spelling_end)
@@ -290,7 +294,7 @@ machine negate(
                 |values|::ExpressionNode::Float { slot } -> {
                     let spelling: |floats|::FloatSpelling = |values|::float_at(table, slot);
                     let negative: |floats|::FloatSpelling = |floats|::negated_in_file(source, @spelling, location);
-                    transition negative.kind == |floats|::FLOAT_KIND_OWNED && negative.owned_len == 0 {
+                    match negative.kind == |floats|::FLOAT_KIND_OWNED && negative.owned_len == 0 {
                         true -> |spans|::PageHandle { .. },
                         false -> |values|::insert_float(table, generation, location, negative)
                     }
@@ -315,5 +319,6 @@ machine negate(
                 }
             }
         }
-    }
+    };
+    outcome
 }

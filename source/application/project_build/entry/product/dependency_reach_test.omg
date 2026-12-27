@@ -444,24 +444,24 @@ machine frozen_declaration(
 {
     let slot: u64 = facts_table.symbol_count as u64;
     let name: u32 = |facts|::intern_name(@mutable facts_table.names, spelling);
-    transition {
+    let outcome: u32 = match {
         name == 0 || slot >= 4294967294u64 -> 0,
         _ -> {
-            transition |facts|::ensure_publication_symbol_capacity(facts_table, slot + 1u64) {
+            match |facts|::ensure_publication_symbol_capacity(facts_table, slot + 1u64) {
                 false -> 0,
                 true -> {
                     let names_slice: @mutable [u32] = |facts|::symbol_name_mut_slice(facts_table);
-                    transition slot < names_slice.length {
+                    match slot < names_slice.length {
                         false -> 0,
                         true -> {
                             names_slice[slot] = name;
                             let kinds_slice: @mutable [u8] = |facts|::symbol_kind_mut_slice(facts_table);
-                            transition slot < kinds_slice.length {
+                            match slot < kinds_slice.length {
                                 false -> 0,
                                 true -> {
                                     kinds_slice[slot] = kind;
                                     let parents_slice: @mutable [u32] = |facts|::symbol_parent_mut_slice(facts_table);
-                                    transition slot < parents_slice.length {
+                                    match slot < parents_slice.length {
                                         false -> 0,
                                         true -> {
                                             parents_slice[slot] = parent;
@@ -476,5 +476,6 @@ machine frozen_declaration(
                 }
             }
         }
-    }
+    };
+    outcome
 }

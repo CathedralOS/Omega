@@ -110,7 +110,7 @@ machine push_node_slice(
     node: ExprNode
 ) -> ExprRef {
     let total_count: u64 = $count;
-    match total_count > nodes.length {
+    let outcome: ExprRef = match total_count > nodes.length {
         true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         false ->
             match total_count < nodes.length {
@@ -121,7 +121,8 @@ machine push_node_slice(
                 },
                 false -> ExprRef { status: ERR_ARENA_FULL, node_id: 0 }
             }
-    }
+    };
+    outcome
 }
 
 public machine get_node_slice(
@@ -129,13 +130,14 @@ public machine get_node_slice(
     count: u64,
     id: u64
 ) -> ExprNode {
-    match count <= nodes.length && id < count {
+    let outcome: ExprNode = match count <= nodes.length && id < count {
         true -> nodes[id],
         false -> {
             mutable empty: ExprNode;
             empty
         }
-    }
+    };
+    outcome
 }
 
 public machine expr_constant_slice(
@@ -166,7 +168,7 @@ public machine expr_root_boundary_slice(
     boundary_kind: u64,
     provenance_instr: u64
 ) -> ExprRef {
-    match !is_valid_root_boundary(boundary_kind) {
+    let outcome: ExprRef = match !is_valid_root_boundary(boundary_kind) {
         true -> ExprRef { status: ERR_INVALID_BOUNDARY, node_id: 0 },
         false -> {
             mutable total_count: ExprNode;
@@ -175,7 +177,8 @@ public machine expr_root_boundary_slice(
             total_count.provenance_instr = provenance_instr;
             push_node_slice(nodes, count, total_count)
         }
-    }
+    };
+    outcome
 }
 
 public machine expr_load_slice(
@@ -186,7 +189,7 @@ public machine expr_load_slice(
     provenance_instr: u64
 ) -> ExprRef {
     let item_count: u64 = $count;
-    match item_count > nodes.length {
+    let outcome: ExprRef = match item_count > nodes.length {
         true -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         false ->
             match address_id >= item_count {
@@ -200,7 +203,8 @@ public machine expr_load_slice(
                     push_node_slice(nodes, count, total_count)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine is_pow2_ge2(
@@ -212,8 +216,9 @@ machine is_pow2_ge2(
 machine trailing_zeros_clamped63(
     value: u64
 ) -> u64
-    ensures result <= 63 {
-    match (value & 0x7fffffffffffffffu64) == 0u64 {
+    ensures result <= 63
+{
+    let outcome: u64 = match (value & 0x7fffffffffffffffu64) == 0u64 {
         true -> 63u64,
         false -> {
             let z32: bool8 = (value & 0xffffffffu64) == 0u64;
@@ -266,13 +271,14 @@ machine trailing_zeros_clamped63(
                 false -> b5
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bool_to_u64(
     flag: bool8
 ) -> u64 {
-    match flag {
+    transition flag {
         true -> 1u64,
         false -> 0u64
     }
@@ -283,7 +289,7 @@ machine fold_binary_constants(
     left_value: u64,
     right_value: u64
 ) -> ExprRef {
-    match {
+    let outcome: ExprRef = match {
         operation == BIN_ADD -> ExprRef { status: EXPR_OK, node_id: left_value +% right_value },
         operation == BIN_SUB -> ExprRef { status: EXPR_OK, node_id: left_value -% right_value },
         operation == BIN_MUL -> ExprRef { status: EXPR_OK, node_id: left_value *% right_value },
@@ -308,7 +314,8 @@ machine fold_binary_constants(
                 node_id: bool_to_u64(left_value <= right_value)
             },
         _ -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 }
-    }
+    };
+    outcome
 }
 
 machine push_binary_raw_slice(
@@ -335,7 +342,7 @@ machine push_mul_pow2_shift_slice(
     let saved_count: u64 = $count;
     let shift: u64 = trailing_zeros_clamped63(multiplier);
     let shift_const: ExprRef = expr_constant_slice(nodes, count, shift);
-    match shift_const.status != EXPR_OK {
+    let outcome: ExprRef = match shift_const.status != EXPR_OK {
         true -> shift_const,
         false -> {
             let shifted: ExprRef = push_binary_raw_slice(nodes, count, BIN_LEFT, left_id, shift_const.node_id);
@@ -347,7 +354,8 @@ machine push_mul_pow2_shift_slice(
                 false -> shifted
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expr_binary_inner_slice(
@@ -357,9 +365,10 @@ machine expr_binary_inner_slice(
     left_id: u64,
     right_id: u64
 ) -> ExprRef
-    terminates by left_id {
+    terminates by left_id
+{
     let node_count: u64 = $count;
-    match {
+    let outcome: ExprRef = match {
         !is_valid_bin_op(operation) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
         node_count > nodes.length -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         left_id >= node_count || right_id >= node_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
@@ -401,7 +410,8 @@ machine expr_binary_inner_slice(
                 _ -> push_binary_raw_slice(nodes, count, operation, left_id, right_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine expr_binary_slice(
@@ -412,7 +422,7 @@ public machine expr_binary_slice(
     right_id: u64
 ) -> ExprRef {
     let node_count: u64 = $count;
-    match {
+    let outcome: ExprRef = match {
         !is_valid_bin_op(operation) -> ExprRef { status: ERR_INVALID_OP, node_id: 0 },
         node_count > nodes.length -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         left_id >= node_count || right_id >= node_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
@@ -430,7 +440,8 @@ public machine expr_binary_slice(
                 false -> result_ref
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_add_constant_with_rollback(
@@ -441,7 +452,7 @@ machine push_add_constant_with_rollback(
     addend: u64
 ) -> ExprRef {
     let const_ref: ExprRef = expr_constant_slice(nodes, count, addend);
-    match const_ref.status != EXPR_OK {
+    let outcome: ExprRef = match const_ref.status != EXPR_OK {
         true -> const_ref,
         false -> {
             let sum_ref: ExprRef = expr_binary_slice(nodes, count, BIN_ADD, lhs_id, const_ref.node_id);
@@ -453,7 +464,8 @@ machine push_add_constant_with_rollback(
                 false -> sum_ref
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine expr_offset_slice(
@@ -463,7 +475,7 @@ public machine expr_offset_slice(
     offset: u64
 ) -> ExprRef {
     let saved_count: u64 = $count;
-    match {
+    let outcome: ExprRef = match {
         saved_count > nodes.length -> ExprRef { status: ERR_CAPACITY, node_id: 0 },
         base_id >= saved_count -> ExprRef { status: ERR_INVALID_NODE, node_id: 0 },
         offset == 0u64 -> ExprRef { status: EXPR_OK, node_id: base_id },
@@ -481,7 +493,8 @@ public machine expr_offset_slice(
                 _ -> push_add_constant_with_rollback(nodes, count, saved_count, base_id, offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expr_eq_worklist_slice(
@@ -494,8 +507,9 @@ machine expr_eq_worklist_slice(
     steps_remaining: u64
 ) -> bool8
     requires node_count <= nodes.length && top <= stack_left.length && stack_left.length == stack_right.length && stack_left.length == stack_depth.length
-    terminates by steps_remaining {
-    transition top > 0 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match top > 0 {
         false -> true,
         true ->
             match steps_remaining == 0 {
@@ -548,7 +562,8 @@ machine expr_eq_worklist_slice(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Structural equality over caller-owned node slice and worklist stacks with arbitrary depth and step budget,
@@ -564,7 +579,7 @@ public machine expr_eq_slice(
     stack_b: @mutable [u64],
     stack_d: @mutable [u64]
 ) -> bool8 {
-    match count > nodes.length || stack_a.length == 0 || stack_a.length != stack_b.length || stack_a.length != stack_d.length {
+    let outcome: bool8 = match count > nodes.length || stack_a.length == 0 || stack_a.length != stack_b.length || stack_a.length != stack_d.length {
         true -> false,
         false -> {
             stack_a[0] = a_id;
@@ -572,7 +587,8 @@ public machine expr_eq_slice(
             stack_d[0] = max_depth;
             expr_eq_worklist_slice(nodes, count, stack_a, stack_b, stack_d, 1, max_steps)
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_operand_loop(
@@ -584,8 +600,9 @@ machine find_unique_operand_loop(
     matches: u64
 ) -> OperandLookup
     requires count <= operands.length && index <= count && matches <= index
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: OperandLookup = match index < count {
         true ->
             match operands[index].operand_index == target_index {
                 true ->
@@ -600,7 +617,8 @@ machine find_unique_operand_loop(
                 true -> OperandLookup { status: EXPR_OK, virtual_register: found_reg },
                 false -> OperandLookup { status: ERR_OPERAND_NOT_UNIQUE, virtual_register: 0 }
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_unique_operand_slice(

@@ -48,7 +48,8 @@ machine build(builder: @mutable BuildPlan) {
         let main = format!(
             r#"use {{packet_api}}/main.omg as packet_api;
                    machine main() crashes? Trap {{
-                       transition {observation} == 41u32 {{ true -> done(), _ -> wrong() }}
+                       let observed: u32 = {observation};
+                       transition observed == 41u32 {{ true -> done(), _ -> wrong() }}
                        machine done() {{}}
                        machine wrong() crashes Trap {{ crash Trap; }}
                    }}"#

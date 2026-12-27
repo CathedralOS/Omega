@@ -24,7 +24,8 @@ public Wasm32WasiP2Clock satisfies |clock|::Clock {
         milliseconds: u32
     )
         reaches |clock|::Clock
-        blocks? {
+        blocks?
+    {
         let ns: u64 = (milliseconds as u64) * 1000000u64;
         let pollable: u32 = |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::subscribe_duration_clock(ns);
         blocks? |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_block_clock(pollable);
@@ -35,22 +36,25 @@ public Wasm32WasiP2Clock satisfies |clock|::Clock {
 public Wasm32WasiP2TimeHost satisfies |time_host|::TimeHost {
     machine monotonic_ticks(
     ) -> u64
-        reaches |time_host|::TimeHost {
+        reaches |time_host|::TimeHost
+    {
         |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::monotonic_now()
     }
 
     machine monotonic_ticks_per_second(
     ) -> u64
-        reaches |time_host|::TimeHost {
+        reaches |time_host|::TimeHost
+    {
         1000000000u64
     }
 
     machine wall_clock_raw(
     ) -> u64
-        reaches |time_host|::TimeHost {
+        reaches |time_host|::TimeHost
+    {
         mutable dt: [u64; 2];
         let dt_raw: u64 = address_of(@mutable dt) as u64;
-        transition dt_raw != 0u64 && dt_raw <= 4294967295u64 {
+        let outcome: u64 = match dt_raw != 0u64 && dt_raw <= 4294967295u64 {
             false -> 0u64,
             true -> {
                 |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::wall_now(dt_raw as u32);
@@ -58,18 +62,21 @@ public Wasm32WasiP2TimeHost satisfies |time_host|::TimeHost {
                 let nsec: u64 = (dt[1u64] & 4294967295u64) % 1000000000u64;
                 sec * 1000000000u64 + nsec
             }
-        }
+        };
+        outcome
     }
 
     machine wall_clock_units_per_second(
     ) -> u64
-        reaches |time_host|::TimeHost {
+        reaches |time_host|::TimeHost
+    {
         1000000000u64
     }
 
     machine wall_clock_epoch_offset_seconds(
     ) -> u64
-        reaches |time_host|::TimeHost {
+        reaches |time_host|::TimeHost
+    {
         0u64
     }
 
@@ -77,7 +84,8 @@ public Wasm32WasiP2TimeHost satisfies |time_host|::TimeHost {
         milliseconds: u32
     )
         reaches |time_host|::TimeHost
-        blocks? {
+        blocks?
+    {
         let ns: u64 = (milliseconds as u64) * 1000000u64;
         let pollable: u32 = |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::subscribe_duration_time(ns);
         blocks? |wasm32_wasi_p2_clock_io|::Wasm32WasiP2ClockIo::pollable_block_time(pollable);

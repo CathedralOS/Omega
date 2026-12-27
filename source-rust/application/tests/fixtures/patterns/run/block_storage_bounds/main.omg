@@ -79,11 +79,12 @@ machine nested_subjects(first: bool8, second: bool8) -> u32 {
 machine main() crashes? Trap {
     let selected: Ticket = select_ticket(Ticket { slot: 4 }, true);
     let { slot } = move selected;
-    transition scalar(true) == 9 && scalar(false) == 5
+    let valid: bool8 = scalar(true) == 9 && scalar(false) == 5
         && field(true) == 8 && field(false) == 4 && slot == 7
         && nested(true, true) == 9 && nested(true, false) == 5 && nested(false, true) == 5
         && nested_field(true, true) == 8 && nested_field(true, false) == 6 && nested_field(false, true) == 4
-        && nested_subjects(true, true) == 11 && nested_subjects(true, false) == 7 && nested_subjects(false, true) == 7 {
+        && nested_subjects(true, true) == 11 && nested_subjects(true, false) == 7 && nested_subjects(false, true) == 7;
+    transition valid {
         true -> success(), false -> failed(),
     }
     machine success() {}

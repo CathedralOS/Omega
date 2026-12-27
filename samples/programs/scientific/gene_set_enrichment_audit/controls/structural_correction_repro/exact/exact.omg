@@ -114,10 +114,11 @@ public machine minimum(
     left: Fraction,
     right: Fraction
 ) -> Fraction {
-    transition less(left, right) {
+    let outcome: Fraction = match less(left, right) {
         true -> left,
         false -> right
-    }
+    };
+    outcome
 }
 
 public machine scaled(

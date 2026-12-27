@@ -12,7 +12,7 @@ data Pool {
 machine peek8(bytes: @[u8], pos: u64) -> OptWord
     requires pos <= bytes.length
 {
-    match pos < bytes.length && bytes.length - pos >= 8u64 {
+    transition pos < bytes.length && bytes.length - pos >= 8u64 {
         true -> OptWord { some: true, val: (bytes[pos] as u64) + 1u64 },
         _ -> OptWord { some: false, val: 0u64 }
     }
@@ -28,9 +28,14 @@ machine hash_chunks(h: u64, bytes: @[u8], pos: u64) -> u64
 {
     let w: OptWord = peek8(bytes, pos);
     transition w.some && bytes.length - pos >= 8u64 {
-        true -> hash_chunks(mix_word(h, w.val), bytes, pos + 8u64),
+        true -> hash_chunks_advance(h, bytes, pos, w),
         _ -> h
     }
+
+    machine hash_chunks_advance(h: u64, bytes: @[u8], pos: u64, w: OptWord) -> u64
+    requires pos <= bytes.length
+    terminates?
+        requires w.some && bytes.length - pos >= 8u64 { hash_chunks(mix_word(h, w.val), bytes, pos + 8u64) }
 }
 
 machine dedup_step(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u64
@@ -38,19 +43,30 @@ machine dedup_step(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, 
     terminates?
 {
     transition read_i < end {
-        true -> {
+        true -> dedup_step_advance(arr, start, end, read_i, write_i),
+        _ -> write_i
+    }
+
+    machine dedup_step_advance(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64) -> u64
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+    terminates?
+        requires read_i < end {
             let cur: u32 = arr[read_i];
             let prev: u32 = arr[write_i - 1u64];
-            match cur == prev {
+            transition cur == prev {
                 true -> dedup_step(arr, start, end, read_i + 1u64, write_i),
-                _ -> {
+                _ -> dedup_step_2(arr, start, end, read_i, write_i, prev, cur)
+            }
+
+            machine dedup_step_2(arr: @mutable [u32; 256], start: u64, end: u64, read_i: u64, write_i: u64, prev: u32, cur: u32) -> u64
+    requires start < write_i && write_i <= read_i && read_i <= end && end <= 256u64
+    terminates?
+        requires read_i < end
+                requires cur != prev {
                     arr[write_i] = cur;
                     dedup_step(arr, start, end, read_i + 1u64, write_i + 1u64)
                 }
-            }
-        },
-        _ -> write_i
-    }
+        }
 }
 
 machine append_pool(ws: @mutable Pool, src: @[u32]) -> u32
@@ -77,12 +93,17 @@ machine append_pool(ws: @mutable Pool, src: @[u32]) -> u32
         terminates?
     {
         transition i < src.length {
-            true -> {
-                ws.buf[base + i] = src[i];
-                copy_items(ws, src, base, i + 1u64)
-            },
+            true -> copy_items_advance(ws, src, base, i),
             _ -> {}
         }
+
+        machine copy_items_advance(ws: @mutable Pool, src: @[u32], base: u64, i: u64)
+        requires base <= 512u64 && src.length <= 512u64 - base && i <= src.length
+        terminates?
+            requires i < src.length {
+                ws.buf[base + i] = src[i];
+                copy_items(ws, src, base, i + 1u64)
+            }
     }
 }
 
@@ -103,7 +124,7 @@ machine main() -> u8
     items[0] = 7u32; items[1] = 8u32; items[2] = 9u32;
     let new_len: u32 = append_pool(@mutable pool, @items[0..3]);
 
-    match h == (4u64 ^ 6u64) && unique == 3u64 && arr[1] == 20u32 && arr[2] == 30u32 &&
+    transition h == (4u64 ^ 6u64) && unique == 3u64 && arr[1] == 20u32 && arr[2] == 30u32 &&
         new_len == 5u32 && pool.len == 5u64 && pool.buf[4] == 9u32 {
         true -> 42,
         _ -> 1

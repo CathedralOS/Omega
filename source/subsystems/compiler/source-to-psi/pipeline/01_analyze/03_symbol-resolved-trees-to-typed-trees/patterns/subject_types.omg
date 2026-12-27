@@ -32,7 +32,8 @@ public machine classify_shared_read_type(
     start_index: u32,
     initially_shared: bool8
 ) -> bool8
-    requires types.length <= 1048576u64 {
+    requires types.length <= 1048576u64
+{
     walk(types, start_index, initially_shared, 0u64)
 
     machine walk(
@@ -43,8 +44,9 @@ public machine classify_shared_read_type(
     ) -> bool8
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps {
-        transition steps >= types.length || (current as u64) >= types.length {
+        terminates by types.length - steps
+    {
+        let outcome: bool8 = match steps >= types.length || (current as u64) >= types.length {
             true -> false,
             false -> {
                 let node: SubjectTypeNode = types[current as u64];
@@ -66,7 +68,8 @@ public machine classify_shared_read_type(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -76,7 +79,8 @@ public machine classify_scalar_value_type(
     types: @[SubjectTypeNode],
     start_index: u32
 ) -> bool8
-    requires types.length <= 1048576u64 {
+    requires types.length <= 1048576u64
+{
     walk(types, start_index, 0u64)
 
     machine walk(
@@ -86,8 +90,9 @@ public machine classify_scalar_value_type(
     ) -> bool8
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps {
-        transition steps >= types.length || (current as u64) >= types.length {
+        terminates by types.length - steps
+    {
+        let outcome: bool8 = match steps >= types.length || (current as u64) >= types.length {
             true -> false,
             false -> {
                 let node: SubjectTypeNode = types[current as u64];
@@ -96,7 +101,8 @@ public machine classify_scalar_value_type(
                     false -> node.node_kind == TYPE_KIND_NAMED_PRIMITIVE
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -107,8 +113,9 @@ public machine resolve_builtin_index_element_type(
     collection_type_index: u32,
     index_is_builtin_operand: bool8
 ) -> u32
-    requires types.length <= 1048576u64 {
-    match !index_is_builtin_operand {
+    requires types.length <= 1048576u64
+{
+    transition !index_is_builtin_operand {
         true -> SUBJ_ABSENT,
         false -> walk(types, collection_type_index, 0u64)
     }
@@ -120,8 +127,9 @@ public machine resolve_builtin_index_element_type(
     ) -> u32
         requires types.length <= 1048576u64
         requires steps <= types.length
-        terminates by types.length - steps {
-        transition steps >= types.length || (current as u64) >= types.length {
+        terminates by types.length - steps
+    {
+        let outcome: u32 = match steps >= types.length || (current as u64) >= types.length {
             true -> SUBJ_ABSENT,
             false -> {
                 let node: SubjectTypeNode = types[current as u64];
@@ -133,7 +141,7 @@ public machine resolve_builtin_index_element_type(
                             false -> SUBJ_ABSENT,
                             true -> {
                                 let elem: u32 = node.inner_type_index;
-                                transition (elem as u64) >= types.length {
+                                match (elem as u64) >= types.length {
                                     true -> SUBJ_ABSENT,
                                     false ->
                                         match types[elem as u64].node_kind == TYPE_KIND_NAMED_PRIMITIVE {
@@ -145,7 +153,8 @@ public machine resolve_builtin_index_element_type(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -155,14 +164,16 @@ public machine resolve_builtin_index_element_type(
 public machine compact_unique_coverage_bindings_in_place(
     bindings: @mutable [CoverageBindingRow]
 ) -> u64
-    requires bindings.length <= 1048576u64 {
-    transition bindings.length == 0u64 {
+    requires bindings.length <= 1048576u64
+{
+    let outcome: u64 = match bindings.length == 0u64 {
         true -> 0u64,
         false -> {
             let first: CoverageBindingRow = bindings[0u64];
             scan(bindings, 1u64, 0u64, first, 1u64)
         }
-    }
+    };
+    outcome
 
     machine scan(
         bindings: @mutable [CoverageBindingRow],
@@ -175,8 +186,9 @@ public machine compact_unique_coverage_bindings_in_place(
         requires cursor <= bindings.length
         requires write_pos < cursor
         requires pending_count >= 1u64 && pending_count <= 1048576u64
-        terminates by bindings.length - cursor {
-        transition cursor >= bindings.length {
+        terminates by bindings.length - cursor
+    {
+        let outcome: u64 = match cursor >= bindings.length {
             true ->
                 match pending_count == 1u64 {
                     true -> {
@@ -205,7 +217,8 @@ public machine compact_unique_coverage_bindings_in_place(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -221,7 +234,7 @@ public machine lookup_data_definition_position(
     symbol_valid: bool8
 ) -> u32 {
     let symbol_slot: u64 = target_symbol as u64;
-    match symbol_valid && symbol_slot < symbol_positions.length {
+    let outcome: u32 = match symbol_valid && symbol_slot < symbol_positions.length {
         false -> SUBJ_ABSENT,
         true -> {
             let entry: DataPositionSlot = symbol_positions[symbol_slot];
@@ -230,5 +243,6 @@ public machine lookup_data_definition_position(
                 false -> SUBJ_ABSENT
             }
         }
-    }
+    };
+    outcome
 }

@@ -89,7 +89,7 @@ machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
 ) -> bool8 {
-    match left_bytes.length == right_bytes.length {
+    transition left_bytes.length == right_bytes.length {
         false -> false,
         true -> compare_loop(left_bytes, right_bytes, 0u64)
     }
@@ -100,11 +100,12 @@ machine bytes_equal(
         byte_index: u64
     ) -> bool8
         requires first_slice.length == second_slice.length && byte_index <= first_slice.length
-        terminates by first_slice.length - byte_index {
-        match byte_index == first_slice.length {
+        terminates by first_slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index == first_slice.length {
             true -> true,
             false -> {
-                transition {
+                match {
                     first_slice.length - byte_index >= 8u64 ->
                         match |byte_obs|::load_u64_le(first_slice, byte_index) == |byte_obs|::load_u64_le(second_slice, byte_index) {
                             true -> compare_loop(first_slice, second_slice, byte_index + 8u64),
@@ -122,7 +123,8 @@ machine bytes_equal(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -134,7 +136,7 @@ public machine select_clock_syscall(
     let is_read_timespec: bool8 = (target_profile == TARGET_LINUX_X64 && syscall_number == 228u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 113u64);
     let is_poll: bool8 = target_profile == TARGET_LINUX_X64 && syscall_number == 7u64;
     let is_nanosleep: bool8 = (target_profile == TARGET_LINUX_X64 && syscall_number == 35u64) || (target_profile == TARGET_LINUX_ARM64 && syscall_number == 101u64);
-    match is_read_timespec {
+    let outcome: ClockSelectionResult = match is_read_timespec {
         true -> ClockSelectionResult {
                 matched: true,
                 namespace: CLOCK_NS_LINUX,
@@ -161,7 +163,8 @@ public machine select_clock_syscall(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors Darwin Mach-O dylib symbol selection in `clock/admission.rs`.
@@ -172,7 +175,7 @@ public machine select_clock_darwin_dylib(
 ) -> ClockSelectionResult {
     let darwin_target: bool8 = target_profile == TARGET_MACOS_ARM64 || target_profile == TARGET_MACOS_X64;
     let expected_dylib: [u8; 26] = "/usr/lib/libSystem.B.dylib";
-    match !darwin_target || !bytes_equal(install_name, @expected_dylib[..]) {
+    let outcome: ClockSelectionResult = match !darwin_target || !bytes_equal(install_name, @expected_dylib[..]) {
         true -> ClockSelectionResult {
                 matched: false,
                 namespace: CLOCK_NS_NONE,
@@ -220,7 +223,8 @@ public machine select_clock_darwin_dylib(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors Windows PE kernel32 export selection in `clock/windows.rs`.
@@ -231,7 +235,7 @@ public machine select_clock_windows_pe(
 ) -> ClockSelectionResult {
     let windows_target: bool8 = target_profile == TARGET_WINDOWS_X64 || target_profile == TARGET_WINDOWS_ARM64;
     let expected_dll: [u8; 12] = "kernel32.dll";
-    match !windows_target || !bytes_equal(library_name, @expected_dll[..]) {
+    let outcome: ClockSelectionResult = match !windows_target || !bytes_equal(library_name, @expected_dll[..]) {
         true -> ClockSelectionResult {
                 matched: false,
                 namespace: CLOCK_NS_NONE,
@@ -279,7 +283,8 @@ public machine select_clock_windows_pe(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClockImport::is_timer_wait` (`#22255`): admits timer poll and finite
@@ -310,7 +315,8 @@ public machine admit_clock_timespec_loan(
                 false -> false
             }
     };
-    match structural_param_count == 1u64 && layout_found && access_valid && is_unrestricted && !has_qualifications && byte_size >= 16u64 && alignment >= 8u64 {
+    transition structural_param_count == 1u64 && layout_found && access_valid && is_unrestricted && !has_qualifications && byte_size >= 16u64
+            && alignment >= 8u64 {
         true -> CLOCK_ADMIT_OK,
         false -> CLOCK_ADMIT_ERR_TIMESPEC_LOAN
     }
@@ -380,7 +386,7 @@ public machine validate_clock_admission(
             }
     };
 
-    match !shape_and_order_valid {
+    let outcome: u8 = match !shape_and_order_valid {
         true -> CLOCK_ADMIT_ERR_SHAPE_OR_ORDER,
         false -> {
             let needs_timespec: bool8 = input.implementation == CLOCK_IMPL_READ_TIMESPEC || input.implementation == CLOCK_IMPL_NANOSLEEP;
@@ -411,5 +417,6 @@ public machine validate_clock_admission(
                     }
             }
         }
-    }
+    };
+    outcome
 }

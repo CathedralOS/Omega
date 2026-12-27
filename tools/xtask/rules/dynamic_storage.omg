@@ -156,7 +156,7 @@ public machine next_line_split(
         && result.next_offset >= result.line_end
         && result.next_offset <= text.length
     reaches none {
-    transition offset >= text.length {
+    let outcome: LineSplit = match offset >= text.length {
         true -> LineSplit {
                 line_start: offset,
                 line_end: offset,
@@ -180,7 +180,8 @@ public machine next_line_split(
                 has_line: true
             }
         }
-    }
+    };
+    outcome
 
     machine find_eol(
         text: @[u8],
@@ -190,14 +191,15 @@ public machine next_line_split(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length {
+        let outcome: u64 = match position < text.length {
             false -> position,
             true ->
                 match text[position] == 10 || text[position] == 13 {
                     true -> position,
                     false -> find_eol(text, position + 1)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -211,10 +213,11 @@ public machine u64_list_new(
         true -> 4096,
         false -> |byte_helpers|::max_u64(initial_elements * 8, 4096)
     };
-    transition |byte_helpers|::buffer_allocate(min_bytes) {
+    let outcome: U64ListOutcome = match |byte_helpers|::buffer_allocate(min_bytes) {
         |byte_helpers|::BufferCreateOutcome::Failed -> U64ListOutcome::Failed,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer } -> U64ListOutcome::Ok { list: U64List { storage: move buffer, count: 0 } }
-    }
+    };
+    outcome
 }
 
 public machine u64_list_release(
@@ -243,10 +246,11 @@ public machine u64_list_push(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let U64List { storage, count } = move list;
-    transition append_u64_le_to_buffer(move storage, value) {
+    let outcome: U64ListPushOutcome = match append_u64_le_to_buffer(move storage, value) {
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> U64ListPushOutcome::Failed { list: U64List { storage: move failed, count: count } },
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as appended } -> U64ListPushOutcome::Ok { list: U64List { storage: move appended, count: count +| 1 } }
-    }
+    };
+    outcome
 }
 
 public machine u64_list_get(
@@ -285,7 +289,7 @@ public machine string_list_new(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: StringListOutcome = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> StringListOutcome::Failed,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } ->
             match |byte_helpers|::buffer_allocate(4096) {
@@ -298,7 +302,8 @@ public machine string_list_new(
                         list: StringList { text: move text_storage, spans: move span_storage, count: 0 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine string_list_release(
@@ -330,7 +335,7 @@ public machine string_list_push(
     reaches |vm_api|::OsPageMemory {
     let StringList { text, spans, count } = move list;
     let offset: u64 = text.length;
-    transition |byte_helpers|::buffer_append_bytes(move text, item) {
+    let outcome: StringListPushOutcome = match |byte_helpers|::buffer_append_bytes(move text, item) {
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed_text } ->
             StringListPushOutcome::Failed {
                 list: StringList { text: move failed_text, spans: move spans, count: count }
@@ -357,7 +362,8 @@ public machine string_list_push(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine string_list_push_buffer(
@@ -381,7 +387,7 @@ public machine string_list_span(
     let safe_text_length: u64 = |byte_helpers|::min_u64(list.text.length, max_text_length);
     let byte_offset: u64 = index *| 16;
     let length_offset: u64 = byte_offset +| 8;
-    transition index < list.count && span_slice.length >= 16 && byte_offset <= span_slice.length - 16 && length_offset <= span_slice.length - 8 {
+    let outcome: |byte_helpers|::ByteSpan = match index < list.count && span_slice.length >= 16 && byte_offset <= span_slice.length - 16 && length_offset <= span_slice.length - 8 {
         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 },
         true -> {
             let offset: u64 = |byte_obs|::load_u64_le(span_slice, byte_offset);
@@ -392,7 +398,8 @@ public machine string_list_span(
                 false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine string_list_item_equal(
@@ -415,7 +422,7 @@ machine string_list_swap_spans(
     let first_length_offset: u64 = first_offset +| 8;
     let second_offset: u64 = second_index *| 16;
     let second_length_offset: u64 = second_offset +| 8;
-    transition first_index != second_index && used_length <= spans_mut.length && used_length >= 16 && first_offset <= used_length - 16 && first_length_offset <= used_length - 8
+    match first_index != second_index && used_length <= spans_mut.length && used_length >= 16 && first_offset <= used_length - 16 && first_length_offset <= used_length - 8
             && second_offset <= used_length - 16 && second_length_offset <= used_length - 8 && spans_mut.length >= 16 && first_offset <= spans_mut.length - 16
             && first_length_offset <= spans_mut.length - 8 && second_offset <= spans_mut.length - 16 && second_length_offset <= spans_mut.length - 8 {
         false -> {},
@@ -429,7 +436,7 @@ machine string_list_swap_spans(
             |byte_obs|::store_u64_le(spans_mut, second_offset, first_text_offset);
             |byte_obs|::store_u64_le(spans_mut, second_length_offset, first_text_length);
         }
-    }
+    };
 }
 
 machine span_bounds(
@@ -441,7 +448,7 @@ machine span_bounds(
     ensures result.start <= result.end_offset && result.end_offset <= max_text_length {
     let byte_offset: u64 = index *| 16;
     let length_offset: u64 = byte_offset +| 8;
-    transition spans_slice.length >= 16 && byte_offset <= spans_slice.length - 16 && length_offset <= spans_slice.length - 8 {
+    let outcome: |byte_helpers|::ByteSpan = match spans_slice.length >= 16 && byte_offset <= spans_slice.length - 16 && length_offset <= spans_slice.length - 8 {
         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 },
         true -> {
             let offset: u64 = |byte_obs|::load_u64_le(spans_slice, byte_offset);
@@ -452,7 +459,8 @@ machine span_bounds(
                 false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // In-place O(N log N) heapsort on `StringList` spans with zero extra allocation.
@@ -495,14 +503,14 @@ public machine string_list_sort_lex(
     )
         terminates by cursor
         reaches none {
-        transition cursor > 0 {
+        match cursor > 0 {
             false -> {},
             true -> {
                 let next_index: u64 = cursor - 1;
                 sift_down(text_slice, spans_bytes, spans_used, next_index, count);
                 heapify(text_slice, spans_bytes, spans_used, count, next_index)
             }
-        }
+        };
     }
 
     machine sort_down(
@@ -513,7 +521,7 @@ public machine string_list_sort_lex(
     )
         terminates by remaining
         reaches none {
-        transition remaining > 1 {
+        match remaining > 1 {
             false -> {},
             true -> {
                 let last: u64 = remaining - 1;
@@ -521,7 +529,7 @@ public machine string_list_sort_lex(
                 sift_down(text_slice, spans_bytes, spans_used, 0, last);
                 sort_down(text_slice, spans_bytes, spans_used, last)
             }
-        }
+        };
     }
 
     machine pick_swap_target(
@@ -549,10 +557,11 @@ public machine string_list_sort_lex(
         };
         let root_span: |byte_helpers|::ByteSpan = span_bounds(spans_ro, root, text_slice.length);
         let child_span: |byte_helpers|::ByteSpan = span_bounds(spans_ro, largest_child, text_slice.length);
-        transition |byte_helpers|::slice_compare_lex(@text_slice[root_span.start..root_span.end_offset], @text_slice[child_span.start..child_span.end_offset]) < 0 {
+        let outcome: u64 = match |byte_helpers|::slice_compare_lex(@text_slice[root_span.start..root_span.end_offset], @text_slice[child_span.start..child_span.end_offset]) < 0 {
             true -> largest_child,
             false -> root
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -565,7 +574,7 @@ public machine string_list_sort_lex(
         terminates by limit -| root
         reaches none {
         let left: u64 = (root *| 2) +| 1;
-        transition left < limit && spans_used <= spans_bytes.length {
+        match left < limit && spans_used <= spans_bytes.length {
             false -> {},
             true -> {
                 let next_target: u64 = pick_swap_target(text_slice, @spans_bytes[0..spans_used], root, left, limit);
@@ -577,7 +586,7 @@ public machine string_list_sort_lex(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -612,14 +621,15 @@ machine write_zero_u64_buckets(
     reaches |vm_api|::OsPageMemory {
     let needed_bytes: u64 = bucket_count *| 8;
     let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buckets_storage.run);
-    transition needed_bytes <= source_bytes.length {
+    let outcome: bool8 = match needed_bytes <= source_bytes.length {
         false -> false,
         true -> {
             zero_step(source_bytes, 0, bucket_count);
             |byte_helpers|::buffer_set_length(buckets_storage, needed_bytes);
             true
         }
-    }
+    };
+    outcome
 
     machine zero_step(
         slice: @mutable [u8],
@@ -628,7 +638,7 @@ machine write_zero_u64_buckets(
     )
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        match remaining > 0 {
             false -> {},
             true -> {
                 let byte_offset: u64 = index *| 8;
@@ -638,7 +648,7 @@ machine write_zero_u64_buckets(
                 };
                 zero_step(slice, index +| 1, remaining - 1)
             }
-        }
+        };
     }
 }
 
@@ -648,7 +658,7 @@ public machine string_map_new(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let initial_buckets: u64 = 64;
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: StringMapOutcome = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> StringMapOutcome::Failed,
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as text_storage } ->
             match |byte_helpers|::buffer_allocate(4096) {
@@ -687,7 +697,8 @@ public machine string_map_new(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine string_map_release(
@@ -725,7 +736,7 @@ public machine string_map_span(
     let safe_text_length: u64 = |byte_helpers|::min_u64(map.text.length, max_text_length);
     let byte_offset: u64 = entry_index *| 32;
     let length_offset: u64 = byte_offset +| 8;
-    transition entry_index < map.count && entries_slice.length >= 32 && byte_offset <= entries_slice.length - 32 && length_offset <= entries_slice.length - 8 {
+    let outcome: |byte_helpers|::ByteSpan = match entry_index < map.count && entries_slice.length >= 32 && byte_offset <= entries_slice.length - 32 && length_offset <= entries_slice.length - 8 {
         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 },
         true -> {
             let offset: u64 = |byte_obs|::load_u64_le(entries_slice, byte_offset);
@@ -736,7 +747,8 @@ public machine string_map_span(
                 false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine string_map_value(
@@ -767,7 +779,7 @@ machine map_probe(
     requires bucket_count > 0 && remaining <= bucket_count
     reaches none
     terminates by remaining {
-    transition remaining > 0 {
+    let outcome: u64 = match remaining > 0 {
         false -> bucket_count,
         true -> {
             let bucket_offset: u64 = slot *| 8;
@@ -818,7 +830,8 @@ machine map_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine string_map_lookup(
@@ -826,7 +839,7 @@ public machine string_map_lookup(
     key: @[u8]
 ) -> MapLookupOutcome
     reaches none {
-    transition map.bucket_count == 0 {
+    let outcome: MapLookupOutcome = match map.bucket_count == 0 {
         true -> MapLookupOutcome::NotFound,
         false -> {
             let key_hash: u64 = fnv1a_hash(key);
@@ -859,7 +872,8 @@ public machine string_map_lookup(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine map_rehash(
@@ -872,7 +886,7 @@ machine map_rehash(
     reaches |vm_api|::OsPageMemory {
     let StringMap { text, entries, buckets, count, bucket_count as _ } = move map;
     let needed_bytes: u64 = new_bucket_count *| 8;
-    transition |byte_helpers|::buffer_reserve(move buckets, needed_bytes) {
+    let outcome: StringMapOutcome = match |byte_helpers|::buffer_reserve(move buckets, needed_bytes) {
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> {
             |byte_helpers|::buffer_release(move text);
             |byte_helpers|::buffer_release(move entries);
@@ -904,7 +918,8 @@ machine map_rehash(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine store_bucket_u64(
         buckets_storage: |byte_helpers|::DynamicBytes,
@@ -935,7 +950,7 @@ machine map_rehash(
         requires bucket_count > 0 && entry_index <= total_entries
         reaches none
         terminates by total_entries - entry_index {
-        transition entry_index < total_entries {
+        let outcome: |byte_helpers|::DynamicBytes = match entry_index < total_entries {
             false -> move buckets_storage,
             true -> {
                 let entry_offset: u64 = entry_index *| 32;
@@ -951,7 +966,8 @@ machine map_rehash(
                 };
                 reinsert_all(entries_slice, move next_buckets, bucket_count, entry_index + 1, total_entries)
             }
-        }
+        };
+        outcome
     }
 
     machine find_empty_slot(
@@ -963,7 +979,7 @@ machine map_rehash(
         requires bucket_count > 0 && remaining <= bucket_count
         reaches none
         terminates by remaining {
-        transition remaining > 0 {
+        let outcome: u64 = match remaining > 0 {
             false -> bucket_count,
             true -> {
                 let bucket_offset: u64 = slot *| 8;
@@ -976,7 +992,8 @@ machine map_rehash(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -989,7 +1006,7 @@ public machine string_map_insert_or_set(
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
     let needs_grow: bool8 = map.bucket_count == 0 || ((map.count +| 1) *| 10) >= (map.bucket_count *| 7);
-    transition needs_grow {
+    let outcome: MapInsertOutcome = match needs_grow {
         true -> {
             let next_buckets: u64 = match map.bucket_count == 0 {
                 true -> 64,
@@ -1010,7 +1027,8 @@ public machine string_map_insert_or_set(
             }
         },
         false -> insert_after_capacity(move map, key, value)
-    }
+    };
+    outcome
 
     machine map_placeholder_crash(
     ) -> StringMap
@@ -1055,7 +1073,7 @@ public machine string_map_insert_or_set(
             },
             false -> 0
         };
-        transition slot < mut_map.bucket_count {
+        let outcome: MapInsertOutcome = match slot < mut_map.bucket_count {
             false -> MapInsertOutcome::Failed { map: move mut_map },
             true -> {
                 let buckets_ro: @[u8] = buffer_view(@mut_map.buckets);
@@ -1139,7 +1157,8 @@ public machine string_map_insert_or_set(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_entry_record(
@@ -1169,10 +1188,11 @@ public machine string_map_add_count(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition string_map_lookup(@map, key) {
+    let outcome: MapInsertOutcome = match string_map_lookup(@map, key) {
         MapLookupOutcome::NotFound -> string_map_insert_or_set(move map, key, delta),
         MapLookupOutcome::Found { entry_index, value } -> string_map_insert_or_set(move map, key, value +| delta)
-    }
+    };
+    outcome
 }
 
 machine map_entry_key_span(
@@ -1184,7 +1204,7 @@ machine map_entry_key_span(
     ensures result.start <= result.end_offset && result.end_offset <= max_text_length {
     let entry_offset: u64 = entry_index *| 32;
     let length_offset: u64 = entry_offset +| 8;
-    transition entries_slice.length >= 32 && entry_offset <= entries_slice.length - 32 && length_offset <= entries_slice.length - 8 {
+    let outcome: |byte_helpers|::ByteSpan = match entries_slice.length >= 32 && entry_offset <= entries_slice.length - 32 && length_offset <= entries_slice.length - 8 {
         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 },
         true -> {
             let offset: u64 = |byte_obs|::load_u64_le(entries_slice, entry_offset);
@@ -1195,7 +1215,8 @@ machine map_entry_key_span(
                 false -> |byte_helpers|::ByteSpan { start: 0, end_offset: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine string_map_sorted_indices(
@@ -1205,7 +1226,7 @@ public machine string_map_sorted_indices(
     crashes? Abort
     terminates?
     reaches |vm_api|::OsPageMemory {
-    transition u64_list_new(map.count) {
+    let outcome: SortedIndicesOutcome = match u64_list_new(map.count) {
         U64ListOutcome::Failed ->
             match u64_list_new(0) {
                 U64ListOutcome::Failed -> crash_oob(),
@@ -1219,7 +1240,8 @@ public machine string_map_sorted_indices(
                     SortedIndicesOutcome::Ok { indices: move sorted_list }
                 }
             }
-    }
+    };
+    outcome
 
     machine crash_oob(
     ) -> SortedIndicesOutcome
@@ -1237,14 +1259,15 @@ public machine string_map_sorted_indices(
         crashes? Abort
         reaches |vm_api|::OsPageMemory
         terminates? {
-        transition index < total {
+        let outcome: U64ListPushOutcome = match index < total {
             false -> U64ListPushOutcome::Ok { list: move list },
             true ->
                 match u64_list_push(move list, index) {
                     U64ListPushOutcome::Failed { list as failed } -> U64ListPushOutcome::Failed { list: move failed },
                     U64ListPushOutcome::Ok { list as next_list } -> fill_indices(move next_list, index +| 1, total)
                 }
-        }
+        };
+        outcome
     }
 
     machine sort_indices(
@@ -1293,7 +1316,7 @@ public machine string_map_sorted_indices(
         reaches none {
         let off_a: u64 = first *| 8;
         let off_b: u64 = second *| 8;
-        transition first != second && used <= slice.length && used >= 8 && off_a <= used - 8 && off_b <= used - 8 && slice.length >= 8 && off_a <= slice.length - 8
+        match first != second && used <= slice.length && used >= 8 && off_a <= used - 8 && off_b <= used - 8 && slice.length >= 8 && off_a <= slice.length - 8
                 && off_b <= slice.length - 8 {
             false -> {},
             true -> {
@@ -1302,7 +1325,7 @@ public machine string_map_sorted_indices(
                 |byte_obs|::store_u64_le(slice, off_a, val_b);
                 |byte_obs|::store_u64_le(slice, off_b, val_a);
             }
-        }
+        };
     }
 
     machine get_index(
@@ -1327,14 +1350,14 @@ public machine string_map_sorted_indices(
     )
         terminates by cursor
         reaches none {
-        transition cursor > 0 {
+        match cursor > 0 {
             false -> {},
             true -> {
                 let next_index: u64 = cursor - 1;
                 sift_down(text_slice, entries_slice, source_bytes, used, next_index, count);
                 heapify(text_slice, entries_slice, source_bytes, used, count, next_index)
             }
-        }
+        };
     }
 
     machine sort_down(
@@ -1346,7 +1369,7 @@ public machine string_map_sorted_indices(
     )
         terminates by remaining
         reaches none {
-        transition remaining > 1 {
+        match remaining > 1 {
             false -> {},
             true -> {
                 let last: u64 = remaining - 1;
@@ -1354,7 +1377,7 @@ public machine string_map_sorted_indices(
                 sift_down(text_slice, entries_slice, source_bytes, used, 0, last);
                 sort_down(text_slice, entries_slice, source_bytes, used, last)
             }
-        }
+        };
     }
 
     machine pick_largest_map_index(
@@ -1383,13 +1406,14 @@ public machine string_map_sorted_indices(
         };
         let root_span: |byte_helpers|::ByteSpan = map_entry_key_span(entries_slice, get_index(ro, root), text_slice.length);
         let largest_span: |byte_helpers|::ByteSpan = map_entry_key_span(entries_slice, get_index(ro, largest), text_slice.length);
-        transition |byte_helpers|::slice_compare_lex(
+        let outcome: u64 = match |byte_helpers|::slice_compare_lex(
                 @text_slice[root_span.start..root_span.end_offset],
                 @text_slice[largest_span.start..largest_span.end_offset]
             ) < 0 {
             true -> largest,
             false -> root
-        }
+        };
+        outcome
     }
 
     machine sift_down(
@@ -1403,7 +1427,7 @@ public machine string_map_sorted_indices(
         terminates by limit -| root
         reaches none {
         let left: u64 = (root *| 2) +| 1;
-        transition left < limit && used <= source_bytes.length {
+        match left < limit && used <= source_bytes.length {
             false -> {},
             true -> {
                 let next_target: u64 = pick_largest_map_index(text_slice, entries_slice, @source_bytes[0..used], root, left, limit);
@@ -1415,7 +1439,7 @@ public machine string_map_sorted_indices(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -1444,7 +1468,7 @@ public machine read_entire_file_exact(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: FileReadOutcome = match |byte_obs|::no_nul(path) {
         false -> FileReadOutcome::Failed { buffer: move output },
         true -> {
             let meta_length: i64 = blocks? stat_file_length(path);
@@ -1469,7 +1493,8 @@ public machine read_entire_file_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine stat_file_length(
         path: @[u8]
@@ -1478,7 +1503,7 @@ public machine read_entire_file_exact(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: i64 = match |byte_obs|::no_nul(path) {
             false -> -1,
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -1493,21 +1518,23 @@ public machine read_entire_file_exact(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine query_length(
             target_path: @[u8]
         ) -> i64
             blocks?
             reaches |fs_auth|::FilesystemMetadataQuery {
-            transition |byte_obs|::no_nul(target_path) {
+            let outcome: i64 = match |byte_obs|::no_nul(target_path) {
                 false -> -1,
                 true ->
                     match blocks? |fs_api|::Filesystem::metadata_path(target_path as + |fs_paths|::Path) {
                         |fs_api|::MetadataResult::Error { kind as _ } -> -1,
                         |fs_api|::MetadataResult::Ok { meta } -> meta.length
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1518,7 +1545,7 @@ public machine read_entire_file_exact(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: |fs_api|::OpenResult = match |byte_obs|::no_nul(path) {
             false -> |fs_api|::OpenResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
             true ->
                 match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -1533,14 +1560,15 @@ public machine read_entire_file_exact(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine open_direct(
             target_path: @[u8]
         ) -> |fs_api|::OpenResult
             blocks?
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(target_path) {
+            let outcome: |fs_api|::OpenResult = match |byte_obs|::no_nul(target_path) {
                 false -> |fs_api|::OpenResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
                 true -> {
                     let options: |fs_api|::OpenOptions = |fs_api|::OpenOptions {
@@ -1553,7 +1581,8 @@ public machine read_entire_file_exact(
                     };
                     blocks? |fs_api|::Filesystem::open_with(target_path as + |fs_paths|::Path, options)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1566,7 +1595,7 @@ public machine read_entire_file_exact(
         reaches |fs_auth|::FilesystemContentRead {
         let slice_view: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let capacity_bytes: u64 = slice_view.length;
-        transition used >= capacity_bytes {
+        let outcome: ReadChunkOutcome = match used >= capacity_bytes {
             true -> ReadChunkOutcome { status: ReadChunkStatus::Failed, count: 0 },
             false -> {
                 let avail: u64 = capacity_bytes - used;
@@ -1586,7 +1615,8 @@ public machine read_entire_file_exact(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_space(
@@ -1612,7 +1642,7 @@ public machine read_entire_file_exact(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |vm_api|::OsPageMemory {
-        transition ensure_space(move buffer) {
+        let outcome: FileReadOutcome = match ensure_space(move buffer) {
             |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> FileReadOutcome::Failed { buffer: move failed },
             |byte_helpers|::BufferAppendOutcome::Ok { buffer as target_storage } -> {
                 mutable mutable_bytes_storage: |byte_helpers|::DynamicBytes = move target_storage;
@@ -1628,7 +1658,8 @@ public machine read_entire_file_exact(
                     ReadChunkStatus::Failed -> FileReadOutcome::Failed { buffer: move mutable_bytes_storage }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1641,7 +1672,7 @@ public machine write_entire_file(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true ->
             match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -1656,7 +1687,8 @@ public machine write_entire_file(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine write_slice_path(
         target_path: @[u8],
@@ -1665,7 +1697,7 @@ public machine write_entire_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(target_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(target_path) {
             false -> false,
             true -> {
                 let options: |fs_api|::OpenOptions = |fs_api|::OpenOptions {
@@ -1688,7 +1720,8 @@ public machine write_entire_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_all(
@@ -1699,7 +1732,7 @@ public machine write_entire_file(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentWrite {
-        transition offset < content.length {
+        let outcome: bool8 = match offset < content.length {
             false -> true,
             true ->
                 match blocks? |fs_api|::Filesystem::write(file, @content[offset..content.length]) {
@@ -1714,7 +1747,8 @@ public machine write_entire_file(
                             false -> blocks? write_all(file, content, offset + count)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1726,7 +1760,7 @@ machine check_path_kind(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true ->
             match |byte_helpers|::needs_win32_extended_prefix(path) {
@@ -1741,7 +1775,8 @@ machine check_path_kind(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_direct(
         target_path: @[u8],
@@ -1749,7 +1784,7 @@ machine check_path_kind(
     ) -> bool8
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(target_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(target_path) {
             false -> false,
             true ->
                 match blocks? |fs_api|::Filesystem::metadata_path(target_path as + |fs_paths|::Path) {
@@ -1760,7 +1795,8 @@ machine check_path_kind(
                             false -> |byte_helpers|::is_regular_file_kind(meta.kind)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1791,7 +1827,7 @@ public machine open_dir_checked(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition |byte_obs|::no_nul(dir_path) {
+    let outcome: |fs_api|::OpenDirResult = match |byte_obs|::no_nul(dir_path) {
         false -> |fs_api|::OpenDirResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
         true ->
             match |byte_helpers|::needs_win32_extended_prefix(dir_path) {
@@ -1806,17 +1842,19 @@ public machine open_dir_checked(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine open_directory_direct(
         target_path: @[u8]
     ) -> |fs_api|::OpenDirResult
         blocks?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery {
-        transition |byte_obs|::no_nul(target_path) {
+        let outcome: |fs_api|::OpenDirResult = match |byte_obs|::no_nul(target_path) {
             false -> |fs_api|::OpenDirResult::Error { kind: |fs_api|::ErrorKind::InvalidInput },
             true -> blocks? |fs_api|::Filesystem::open_dir(target_path as + |fs_paths|::Path)
-        }
+        };
+        outcome
     }
 }
 
@@ -1838,10 +1876,11 @@ public machine collect_all_cli_arguments(
     crashes? Abort
     terminates?
     reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(4096) {
+    let outcome: StringListPushOutcome = match |byte_helpers|::buffer_allocate(4096) {
         |byte_helpers|::BufferCreateOutcome::Failed -> StringListPushOutcome::Failed { list: move out_list },
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as arg_scratch } -> collect_step(0, move out_list, move arg_scratch)
-    }
+    };
+    outcome
 
     machine collect_step(
         index: u64,
@@ -1852,7 +1891,7 @@ public machine collect_all_cli_arguments(
         crashes? Abort
         terminates?
         reaches |proc_auth|::ProcessArguments + |vm_api|::OsPageMemory {
-        transition read_arg_loop(index, move scratch) {
+        let outcome: StringListPushOutcome = match read_arg_loop(index, move scratch) {
             ArgLoopOutcome::End { buffer as done_scratch } -> {
                 |byte_helpers|::buffer_release(move done_scratch);
                 StringListPushOutcome::Ok { list: move list }
@@ -1871,7 +1910,8 @@ public machine collect_all_cli_arguments(
                     StringListPushOutcome::Ok { list as next_list } -> collect_step(index +| 1, move next_list, move ready_arg)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine read_arg_loop(
@@ -1887,7 +1927,7 @@ public machine collect_all_cli_arguments(
             index,
             |pages|::as_mut_slice::<u8>(@mutable mutable_bytes_storage.run)
         );
-        transition result {
+        let outcome: ArgLoopOutcome = match result {
             |args_api|::ArgumentRead::End -> {
                 |byte_helpers|::buffer_set_length(@mutable mutable_bytes_storage, 0);
                 ArgLoopOutcome::End { buffer: move mutable_bytes_storage }
@@ -1913,7 +1953,8 @@ public machine collect_all_cli_arguments(
                 |byte_helpers|::buffer_set_length(@mutable mutable_bytes_storage, 0);
                 ArgLoopOutcome::Failed { buffer: move mutable_bytes_storage }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1967,7 +2008,7 @@ public machine run_command_unlimited(
         stdout: |proc_api|::StreamMode::Pipe,
         stderr: |proc_api|::StreamMode::Pipe
     };
-    transition blocks? |proc_api|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
+    let outcome: UnlimitedCommandResult = match blocks? |proc_api|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio) {
         |proc_api|::SpawnOutcome::Error { kind as _ } ->
             UnlimitedCommandResult {
                 succeeded: false,
@@ -1986,7 +2027,8 @@ public machine run_command_unlimited(
             _ = |proc_api|::ConsoleProcessService::close_writer(move stdin_pipe);
             blocks? poll_unlimited(move proc_handle, move stdout_pipe, move stderr_pipe, move stdout_buffer, move stderr_buffer)
         }
-    }
+    };
+    outcome
 
     machine read_pipe_chunk(
         pipe: @|proc_api|::PipeReader,
@@ -1998,7 +2040,7 @@ public machine run_command_unlimited(
         reaches none {
         let source_bytes: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable buffer.run);
         let capacity_bytes: u64 = source_bytes.length;
-        transition used < capacity_bytes {
+        let outcome: PipeChunkOutcome = match used < capacity_bytes {
             false -> PipeChunkOutcome { status: 2, count: 0 },
             true -> {
                 let to_read: u64 = |byte_helpers|::min_u64(max_bytes, capacity_bytes - used);
@@ -2014,7 +2056,8 @@ public machine run_command_unlimited(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine ensure_pipe_room(
@@ -2050,7 +2093,7 @@ public machine run_command_unlimited(
                     |proc_api|::PipeTransferOutcome::Ok { count } -> count
                 }
         };
-        transition request == 0 {
+        let outcome: |byte_helpers|::DynamicBytes = match request == 0 {
             true -> move buffer,
             false ->
                 match ensure_pipe_room(move buffer, request) {
@@ -2072,7 +2115,8 @@ public machine run_command_unlimited(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine poll_unlimited(
@@ -2089,7 +2133,7 @@ public machine run_command_unlimited(
         reaches |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
         let out_now: |byte_helpers|::DynamicBytes = blocks? drain_pipe_into(@out_pipe, move stdout_buffer, false);
         let stderr_chunk: |byte_helpers|::DynamicBytes = blocks? drain_pipe_into(@child_stderr_pipe, move stderr_buffer, false);
-        transition |proc_api|::ConsoleProcessService::try_wait_launched(move proc_handle) {
+        let outcome: UnlimitedCommandResult = match |proc_api|::ConsoleProcessService::try_wait_launched(move proc_handle) {
             |proc_api|::WaitPollOutcome::Exited { status } -> {
                 let final_out: |byte_helpers|::DynamicBytes = blocks? drain_pipe_into(@out_pipe, move out_now, true);
                 let final_error: |byte_helpers|::DynamicBytes = blocks? drain_pipe_into(@child_stderr_pipe, move stderr_chunk, true);
@@ -2127,7 +2171,8 @@ public machine run_command_unlimited(
                 blocks? |clock_api|::TimeHost::sleep(10u32);
                 blocks? poll_unlimited(move still_running, move out_pipe, move child_stderr_pipe, move out_now, move stderr_chunk)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2149,7 +2194,7 @@ public machine read_env_unlimited(
         name,
         |pages|::as_mut_slice::<u8>(@mutable mut_storage.run)
     );
-    transition read_outcome {
+    let outcome: FileReadOutcome = match read_outcome {
         |args_api|::EnvironmentRead::Ok { length } -> {
             |byte_helpers|::buffer_set_length(@mutable mut_storage, length);
             FileReadOutcome::Ok { buffer: move mut_storage }
@@ -2166,7 +2211,8 @@ public machine read_env_unlimited(
         |args_api|::EnvironmentRead::Missing -> FileReadOutcome::Failed { buffer: move mut_storage },
         |args_api|::EnvironmentRead::InvalidEncoding -> FileReadOutcome::Failed { buffer: move mut_storage },
         |args_api|::EnvironmentRead::Unsupported -> FileReadOutcome::Failed { buffer: move mut_storage }
-    }
+    };
+    outcome
 }
 
 public machine resolve_program_in_path(
@@ -2179,7 +2225,7 @@ public machine resolve_program_in_path(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    match |byte_helpers|::find_byte_from(program, 47, 0) {
+    let outcome: PathResolveOutcome = match |byte_helpers|::find_byte_from(program, 47, 0) {
         |byte_helpers|::FindOutcome::Found { index as _ } -> {
             |byte_helpers|::buffer_release(move env_buffer);
             blocks? check_direct(program, move path_buffer)
@@ -2213,7 +2259,8 @@ public machine resolve_program_in_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine check_direct(
         program: @[u8],
@@ -2226,10 +2273,11 @@ public machine resolve_program_in_path(
         mutable direct_init: |byte_helpers|::DynamicBytes = move storage;
         |byte_helpers|::buffer_clear(@mutable direct_init);
         let direct: |byte_helpers|::DynamicBytes = append_bytes_keep(move direct_init, program);
-        match blocks? is_regular_file_checked(buffer_view(@direct)) {
+        let outcome: PathResolveOutcome = match blocks? is_regular_file_checked(buffer_view(@direct)) {
             true -> PathResolveOutcome::Found { path_buffer: move direct },
             false -> PathResolveOutcome::NotFound { path_buffer: move direct }
-        }
+        };
+        outcome
     }
 
     machine scan_path_segments(
@@ -2245,7 +2293,7 @@ public machine resolve_program_in_path(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition offset <= env_slice.length {
+        let outcome: PathResolveOutcome = match offset <= env_slice.length {
             false -> PathResolveOutcome::NotFound { path_buffer: move candidate },
             true -> {
                 let seg_end: u64 = match |byte_helpers|::find_byte_from(env_slice, sep_byte, offset) {
@@ -2270,7 +2318,8 @@ public machine resolve_program_in_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine probe_dir(
@@ -2283,14 +2332,15 @@ public machine resolve_program_in_path(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        match try_exe {
+        let outcome: PathResolveOutcome = match try_exe {
             false -> blocks? probe_one(dir, program, false, move candidate),
             true ->
                 match blocks? probe_one(dir, program, true, move candidate) {
                     PathResolveOutcome::Found { path_buffer as ok_path } -> PathResolveOutcome::Found { path_buffer: move ok_path },
                     PathResolveOutcome::NotFound { path_buffer as missed } -> blocks? probe_one(dir, program, false, move missed)
                 }
-        }
+        };
+        outcome
     }
 
     machine probe_one(
@@ -2313,10 +2363,11 @@ public machine resolve_program_in_path(
             false -> move base_joined,
             true -> append_bytes_keep(move base_joined, ".exe")
         };
-        match blocks? is_regular_file_checked(buffer_view(@full_joined)) {
+        let outcome: PathResolveOutcome = match blocks? is_regular_file_checked(buffer_view(@full_joined)) {
             true -> PathResolveOutcome::Found { path_buffer: move full_joined },
             false -> PathResolveOutcome::NotFound { path_buffer: move full_joined }
-        }
+        };
+        outcome
     }
 }
 
@@ -2331,7 +2382,7 @@ public machine run_git_unlimited(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |clock_api|::TimeHost + |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_allocate(128) {
+    let outcome: UnlimitedCommandResult = match |byte_helpers|::buffer_allocate(128) {
         |byte_helpers|::BufferCreateOutcome::Failed -> fail_spawn(move stdout_buffer, move stderr_buffer),
         |byte_helpers|::BufferCreateOutcome::Ok { buffer as prog_storage } ->
             match |byte_helpers|::buffer_allocate(128) {
@@ -2361,7 +2412,8 @@ public machine run_git_unlimited(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine fail_spawn(
         stdout_buffer: |byte_helpers|::DynamicBytes,
@@ -2398,7 +2450,7 @@ public machine collect_files_tree(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-    transition string_list_new() {
+    let outcome: CollectFilesOutcome = match string_list_new() {
         StringListOutcome::Failed -> CollectFilesOutcome::Failed { files: move files, errors: move errors },
         StringListOutcome::Ok { list as pending_dirs } ->
             match string_list_push(move pending_dirs, start_dir) {
@@ -2409,7 +2461,8 @@ public machine collect_files_tree(
                 StringListPushOutcome::Ok { list as ready_dirs } ->
                     blocks? walk_dirs(repo_root, ext_with_dot, skip_target_dir, move ready_dirs, 0, move files, move errors)
             }
-    }
+    };
+    outcome
 
     machine walk_dirs(
         repo_root: @[u8],
@@ -2425,7 +2478,7 @@ public machine collect_files_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition dir_cursor < pending_dirs.count {
+        let outcome: CollectFilesOutcome = match dir_cursor < pending_dirs.count {
             false -> {
                 string_list_release(move pending_dirs);
                 CollectFilesOutcome::Ok { files: move files, errors: move errors }
@@ -2529,7 +2582,8 @@ public machine collect_files_tree(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Nested duplicate removed — uses top-level `open_dir_checked`.
@@ -2543,7 +2597,7 @@ public machine collect_files_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition blocks? |fs_api|::Filesystem::read_dir_next(dir_cursor) {
+        let outcome: DirCollectOutcome = match blocks? |fs_api|::Filesystem::read_dir_next(dir_cursor) {
             |fs_api|::DirEntryResult::Error { kind as _ } -> DirCollectOutcome::ReadFailed { names: move names },
             |fs_api|::DirEntryResult::End -> DirCollectOutcome::Ok { names: move names },
             |fs_api|::DirEntryResult::Ok { entry } -> {
@@ -2567,7 +2621,8 @@ public machine collect_files_tree(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_tagged_name(
@@ -2578,7 +2633,7 @@ public machine collect_files_tree(
         crashes? Trap
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
-        transition |byte_helpers|::buffer_allocate(name.length +| 1) {
+        let outcome: StringListPushOutcome = match |byte_helpers|::buffer_allocate(name.length +| 1) {
             |byte_helpers|::BufferCreateOutcome::Failed -> StringListPushOutcome::Failed { list: move names },
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as temp } ->
                 match |byte_helpers|::buffer_append_byte(move temp, tag) {
@@ -2599,7 +2654,8 @@ public machine collect_files_tree(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine classify_entries(
@@ -2616,7 +2672,7 @@ public machine collect_files_tree(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |vm_api|::OsPageMemory {
-        transition index < sorted_names.count {
+        let outcome: ClassifyEntriesOutcome = match index < sorted_names.count {
             false -> ClassifyEntriesOutcome::Ok { dirs: move dirs, files: move files },
             true -> {
                 let tagged: @[u8] = string_list_item(sorted_names, index);
@@ -2706,7 +2762,8 @@ public machine collect_files_tree(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_dir_error(
@@ -2719,7 +2776,7 @@ public machine collect_files_tree(
         crashes? Abort
         reaches |vm_api|::OsPageMemory {
         let rel: @[u8] = strip_repo_prefix(repo_root, dir);
-        transition |byte_helpers|::buffer_allocate(rel.length +| message.length +| 16) {
+        let outcome: StringList = match |byte_helpers|::buffer_allocate(rel.length +| message.length +| 16) {
             |byte_helpers|::BufferCreateOutcome::Failed -> move errors,
             |byte_helpers|::BufferCreateOutcome::Ok { buffer as buf0 } -> {
                 let buf1: |byte_helpers|::DynamicBytes = append_bytes_keep(move buf0, rel);
@@ -2733,7 +2790,8 @@ public machine collect_files_tree(
                 |byte_helpers|::buffer_release(move buf3);
                 move next_errs
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2743,7 +2801,7 @@ public machine strip_repo_prefix_span(
 ) -> |byte_helpers|::ByteSpan
     reaches none
     ensures result.start <= result.end_offset && result.end_offset <= path.length {
-    transition repo_root.length > 0 && |byte_helpers|::starts_with(path, repo_root) {
+    let outcome: |byte_helpers|::ByteSpan = match repo_root.length > 0 && |byte_helpers|::starts_with(path, repo_root) {
         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: path.length },
         true ->
             match path.length == repo_root.length {
@@ -2754,7 +2812,8 @@ public machine strip_repo_prefix_span(
                         false -> |byte_helpers|::ByteSpan { start: 0, end_offset: path.length }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine strip_repo_prefix<'a>(
@@ -2812,10 +2871,11 @@ public machine append_bytes_keep(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_bytes(move buffer, bytes) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_bytes(move buffer, bytes) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    }
+    };
+    outcome
 }
 
 public machine append_byte_keep(
@@ -2825,10 +2885,11 @@ public machine append_byte_keep(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_byte(move buffer, byte_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_byte(move buffer, byte_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    }
+    };
+    outcome
 }
 
 public machine append_u64_keep(
@@ -2838,10 +2899,11 @@ public machine append_u64_keep(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition |byte_helpers|::buffer_append_u64(move buffer, number_value) {
+    let outcome: |byte_helpers|::DynamicBytes = match |byte_helpers|::buffer_append_u64(move buffer, number_value) {
         |byte_helpers|::BufferAppendOutcome::Ok { buffer as ok } -> move ok,
         |byte_helpers|::BufferAppendOutcome::Failed { buffer as failed } -> move failed
-    }
+    };
+    outcome
 }
 
 public machine string_list_push_keep(
@@ -2851,10 +2913,11 @@ public machine string_list_push_keep(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition string_list_push(move list, bytes) {
+    let outcome: StringList = match string_list_push(move list, bytes) {
         StringListPushOutcome::Ok { list as ok } -> move ok,
         StringListPushOutcome::Failed { list as failed } -> move failed
-    }
+    };
+    outcome
 }
 
 public machine string_map_set_keep(
@@ -2865,9 +2928,10 @@ public machine string_map_set_keep(
     crashes? Trap
     crashes? Abort
     reaches |vm_api|::OsPageMemory {
-    transition string_map_insert_or_set(move map, key, value) {
+    let outcome: StringMap = match string_map_insert_or_set(move map, key, value) {
         MapInsertOutcome::Inserted { map as updated, entry_index as _ } -> move updated,
         MapInsertOutcome::Updated { map as updated, entry_index as _, previous as _ } -> move updated,
         MapInsertOutcome::Failed { map as failed } -> move failed
-    }
+    };
+    outcome
 }

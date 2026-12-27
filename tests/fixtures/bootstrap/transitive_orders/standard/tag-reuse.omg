@@ -8,8 +8,9 @@ public machine main() -> u8 {
     let has_item: bool8 = original in Choice::Item;
     let current: Choice = move original;
     let available: bool8 = original in Choice::Item;
-    match move current {
+    let outcome: u8 = match move current {
         Choice::Empty -> 0u8,
         Choice::Item { code } -> match has_item && available { true -> code, false -> 1u8 }
-    }
+    };
+    outcome
 }

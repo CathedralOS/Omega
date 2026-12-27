@@ -19,20 +19,20 @@ public machine select(
 ) -> Target {
     let name: |custody|::TextSpan = file.path;
     let body: |custody|::TextSpan = file.source;
-    transition {
+    let outcome: Target = match {
         file.origin != |custody|::SOURCE_ORIGIN_USER || file.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> Target::Invalid,
         body.start >= pool.length || body.len == 0 || body.len > pool.length - body.start -> Target::Invalid,
         name.start >= body.start || name.len != body.start - name.start -> Target::Invalid,
         prefix.length > path.length || name.len > path.length - prefix.length -> Target::Invalid,
         _ -> {
             let relative: @[u8] = @pool[name.start..body.start];
-            transition !|files|::is_normal_relative_omg(relative) {
+            match !|files|::is_normal_relative_omg(relative) {
                 true -> Target::Invalid,
                 false -> {
                     let base: u64 = |text|::append_bytes(path, 0, prefix);
                     let end: u64 = |text|::append_bytes(path, base, relative);
                     let windows: bool8 = prefix.length > 0 && prefix[0] != 47u8;
-                    transition base > end || end > path.length {
+                    match base > end || end > path.length {
                         true -> Target::Invalid,
                         false -> Target::Selected {
                                 name_start: normalize(path, windows, base, base, end),
@@ -42,7 +42,8 @@ public machine select(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Match local_build_imports.read_file's host separators. The transaction
@@ -56,8 +57,9 @@ machine normalize(
 ) -> u64
     requires index <= end
     requires end <= path.length
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: u64 = match {
         index == end -> name_start,
         path[index] != 47u8 -> normalize(path, windows, name_start, index + 1, end),
         _ -> {
@@ -69,7 +71,8 @@ machine normalize(
             };
             normalize(path, windows, index + 1, index + 1, end)
         }
-    }
+    };
+    outcome
 }
 
 // Rules delete bytes only. Shorten the primary span without relocating
@@ -81,7 +84,7 @@ public machine stage(
     original: @mutable [u8]
 ) -> bool8 {
     let body: |custody|::TextSpan = file.source;
-    transition {
+    let outcome: bool8 = match {
         body.start >= pool.length || body.len > pool.length - body.start || body.len > original.length -> false,
         replacement.length == 0 || replacement.length >= body.len -> false,
         _ -> {
@@ -90,5 +93,6 @@ public machine stage(
             file.source.len = replacement.length;
             saved == body.len && end == body.start + replacement.length
         }
-    }
+    };
+    outcome
 }

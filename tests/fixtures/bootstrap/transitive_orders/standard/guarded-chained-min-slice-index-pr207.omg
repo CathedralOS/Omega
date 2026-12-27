@@ -19,7 +19,7 @@ machine insert_entry(
         true -> cap_pair,
         false -> MAX_ENT
     };
-    match state.entry_count > entry_cap {
+    let outcome: u64 = match state.entry_count > entry_cap {
         true -> 0u64,
         false ->
             match existing_index < state.entry_count {
@@ -37,7 +37,8 @@ machine insert_entry(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
@@ -46,7 +47,7 @@ public machine main() -> u8 {
     mutable st: State = State { entry_count: 2u64 };
     let v1: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 1u64);
     let v2: u64 = insert_entry(@mutable h[..], @mutable e[..], @mutable st, 5u64);
-    match v1 == 42u64 && v2 == 42u64 {
+    transition v1 == 42u64 && v2 == 42u64 {
         true -> 42u8,
         _ -> 1u8
     }

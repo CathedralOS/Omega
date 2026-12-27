@@ -96,22 +96,25 @@ machine bytes32_is_zero(
         byte_index: u64
     ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index {
-        transition byte_index < 32u64 {
+        terminates by 32u64 - byte_index
+    {
+        let outcome: bool8 = match byte_index < 32u64 {
             true ->
                 match bytes[byte_index] != 0u8 {
                     true -> false,
                     false -> scan(bytes, byte_index + 1u64)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 machine domain_matches(
     buffer: @[u8]
 ) -> bool8
-    requires buffer.length >= OBS_DOMAIN_LEN {
+    requires buffer.length >= OBS_DOMAIN_LEN
+{
     let expected: [u8; 37] = obs_domain_bytes();
     cmp(buffer, @expected[..], 0u64)
 
@@ -121,8 +124,9 @@ machine domain_matches(
         byte_index: u64
     ) -> bool8
         requires buffer.length >= OBS_DOMAIN_LEN && expected.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
-        terminates by OBS_DOMAIN_LEN - byte_index {
-        transition byte_index < OBS_DOMAIN_LEN {
+        terminates by OBS_DOMAIN_LEN - byte_index
+    {
+        let outcome: bool8 = match byte_index < OBS_DOMAIN_LEN {
             false -> true,
             true ->
                 match byte_index <= OBS_DOMAIN_LEN - 8u64 {
@@ -137,7 +141,8 @@ machine domain_matches(
                             false -> cmp(buffer, expected, byte_index + 1u64)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -147,8 +152,9 @@ machine copy_domain(
     byte_index: u64
 )
     requires destination.length == OBS_DOMAIN_LEN && source.length >= OBS_DOMAIN_LEN && byte_index <= OBS_DOMAIN_LEN
-    terminates by OBS_DOMAIN_LEN - byte_index {
-    transition byte_index < OBS_DOMAIN_LEN {
+    terminates by OBS_DOMAIN_LEN - byte_index
+{
+    match byte_index < OBS_DOMAIN_LEN {
         false -> {},
         true ->
             match byte_index <= OBS_DOMAIN_LEN - 8u64 {
@@ -161,7 +167,7 @@ machine copy_domain(
                     copy_domain(destination, source, byte_index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine copy_fp_out(
@@ -170,8 +176,9 @@ machine copy_fp_out(
     byte_index: u64
 )
     requires destination.length == 32u64 && byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
         false -> {},
         true ->
             match byte_index == 0u64 {
@@ -187,7 +194,7 @@ machine copy_fp_out(
                     copy_fp_out(destination, source, byte_index + 1u64)
                 }
             }
-    }
+    };
 }
 
 machine copy_fp_in(
@@ -196,8 +203,9 @@ machine copy_fp_in(
     byte_index: u64
 )
     requires source.length == 32u64 && byte_index <= 32u64
-    terminates by 32u64 - byte_index {
-    transition byte_index < 32u64 {
+    terminates by 32u64 - byte_index
+{
+    match byte_index < 32u64 {
         false -> {},
         true ->
             match byte_index == 0u64 {
@@ -213,7 +221,7 @@ machine copy_fp_in(
                     copy_fp_in(destination, source, byte_index + 1u64)
                 }
             }
-    }
+    };
 }
 
 // Encode the 73-byte `omega.terminal.observation-profile.v2` wire header.
@@ -221,8 +229,9 @@ public machine obs_encode_header(
     identity: |wire|::TerminalPsiIdentity,
     destination: @mutable [u8]
 ) -> u8
-    requires destination.length >= OBS_HEADER_LEN {
-    match identity.vocabulary_marker != OBS_VOCABULARY_MARKER_CURRENT {
+    requires destination.length >= OBS_HEADER_LEN
+{
+    let outcome: u8 = match identity.vocabulary_marker != OBS_VOCABULARY_MARKER_CURRENT {
         true -> OBS_ERR_INVALID_VOCABULARY,
         false ->
             match bytes32_is_zero(@identity.program_fingerprint) {
@@ -238,7 +247,8 @@ public machine obs_encode_header(
                     OBS_OK
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Decode and validate the 73-byte `omega.terminal.observation-profile.v2` header.
@@ -249,7 +259,7 @@ public machine obs_decode_header(
         vocabulary_marker: 0u16,
         program_fingerprint: |wire|::bytes32_zero()
     };
-    match bytes.length == 0u64 {
+    let outcome: ObservationHeaderDecode = match bytes.length == 0u64 {
         true -> ObservationHeaderDecode {
                 status: OBS_ERR_EMPTY,
                 schema_version: 0u16,
@@ -317,7 +327,8 @@ public machine obs_decode_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine obs_check_expected_commitment(
@@ -325,49 +336,52 @@ public machine obs_check_expected_commitment(
     has_expected: bool8,
     expected: [u8; 32]
 ) -> u8 {
-    match !has_expected {
+    let outcome: u8 = match !has_expected {
         true -> OBS_OK,
         false ->
             match |wire|::bytes32_eq(actual.program_fingerprint, expected) {
                 true -> OBS_OK,
                 false -> OBS_ERR_COMMITMENT_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 public machine obs_compare_identities(
     decoded: |wire|::TerminalPsiIdentity,
     derived: |wire|::TerminalPsiIdentity
 ) -> u8 {
-    match decoded.vocabulary_marker != derived.vocabulary_marker {
+    let outcome: u8 = match decoded.vocabulary_marker != derived.vocabulary_marker {
         true -> OBS_ERR_VOCABULARY_MISMATCH,
         false ->
             match |wire|::bytes32_eq(decoded.program_fingerprint, derived.program_fingerprint) {
                 true -> OBS_OK,
                 false -> OBS_ERR_COMMITMENT_MISMATCH
             }
-    }
+    };
+    outcome
 }
 
 public machine obs_validate_scalar_schema(
     scalar_kind: u8,
     bits: u16
 ) -> u8 {
-    match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
+    let outcome: u8 = match scalar_kind == OBS_SCALAR_BOOL || scalar_kind == OBS_SCALAR_FLOAT {
         true -> OBS_OK,
         false ->
             match (scalar_kind == OBS_SCALAR_FIXED_SIGNED || scalar_kind == OBS_SCALAR_FIXED_UNSIGNED) && bits > 0u16 && bits <= OBS_MAX_FIXED_INTEGER_BITS {
                 true -> OBS_OK,
                 false -> OBS_ERR_INVALID_SCALAR_SCHEMA
             }
-    }
+    };
+    outcome
 }
 
 // Zero-allocation check matching `port_write_arguments` (`[Exact u16, Exact u8]`).
 public machine obs_is_port_write_arguments(
     args: @[ObservationInputArg]
 ) -> bool8 {
-    match args.length != 2u64 {
+    transition args.length != 2u64 {
         true -> false,
         false ->
             args[0].is_scalar && args[0].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED && args[0].bits == 16u16 && args[1].is_scalar && args[1].scalar_kind == OBS_SCALAR_FIXED_UNSIGNED
@@ -401,7 +415,7 @@ public machine op_site_eq(
 public machine crash_sites_strictly_increasing(
     sites: @[ObservationCrashSite]
 ) -> bool8 {
-    match sites.length <= 1u64 {
+    transition sites.length <= 1u64 {
         true -> true,
         false -> check(sites, 1u64)
     }
@@ -411,22 +425,24 @@ public machine crash_sites_strictly_increasing(
         site_index: u64
     ) -> bool8
         requires sites.length >= 2u64 && site_index >= 1u64 && site_index <= sites.length
-        terminates by sites.length - site_index {
-        transition site_index < sites.length {
+        terminates by sites.length - site_index
+    {
+        let outcome: bool8 = match site_index < sites.length {
             true ->
                 match edge_site_lt(sites[site_index - 1u64].site, sites[site_index].site) {
                     true -> check(sites, site_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine boundary_crash_keys_strictly_increasing(
     keys: @[ObservationBoundaryCrashKey]
 ) -> bool8 {
-    match keys.length <= 1u64 {
+    transition keys.length <= 1u64 {
         true -> true,
         false -> check(keys, 1u64)
     }
@@ -436,8 +452,9 @@ public machine boundary_crash_keys_strictly_increasing(
         key_index: u64
     ) -> bool8
         requires keys.length >= 2u64 && key_index >= 1u64 && key_index <= keys.length
-        terminates by keys.length - key_index {
-        transition key_index < keys.length {
+        terminates by keys.length - key_index
+    {
+        let outcome: bool8 = match key_index < keys.length {
             true -> {
                 let prev: ObservationBoundaryCrashKey = keys[key_index - 1u64];
                 let current: ObservationBoundaryCrashKey = keys[key_index];
@@ -448,6 +465,7 @@ public machine boundary_crash_keys_strictly_increasing(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

@@ -61,14 +61,15 @@ machine skip_whitespace_loop(
     ensures result <= limit
     terminates by limit - index
 {
-    match index < limit {
+    let outcome: u64 = match index < limit {
         false -> index,
         true ->
             match is_ascii_whitespace(bytes[index]) {
                 true -> skip_whitespace_loop(bytes, index + 1u64, limit),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 machine skip_field_loop(
@@ -82,14 +83,15 @@ machine skip_field_loop(
     ensures result <= limit
     terminates by limit - index
 {
-    match index < limit {
+    let outcome: u64 = match index < limit {
         false -> index,
         true ->
             match is_ascii_whitespace(bytes[index]) {
                 true -> index,
                 false -> skip_field_loop(bytes, index + 1u64, limit)
             }
-    }
+    };
+    outcome
 }
 
 machine parse_u64_token_loop(
@@ -102,7 +104,7 @@ machine parse_u64_token_loop(
     requires index <= end
     terminates by end - index
 {
-    match index < end {
+    let outcome: OptionalU64 = match index < end {
         false -> OptionalU64 { found: true, value: accumulator },
         true -> {
             let byte: u8 = bytes[index];
@@ -123,7 +125,8 @@ machine parse_u64_token_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_u64_token(
@@ -134,7 +137,7 @@ machine parse_u64_token(
     requires end <= bytes.length
     requires start <= end
 {
-    match start == end {
+    transition start == end {
         true -> OptionalU64 { found: false, value: 0u64 },
         false -> parse_u64_token_loop(bytes, start, end, 0u64)
     }
@@ -149,14 +152,15 @@ machine find_line_end_loop(
     ensures result >= index
     terminates by bytes.length - index
 {
-    match index < bytes.length {
+    let outcome: u64 = match index < bytes.length {
         false -> bytes.length,
         true ->
             match bytes[index] == 10u8 {
                 true -> index,
                 false -> find_line_end_loop(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine line_has_vm_hwm_prefix(
@@ -168,7 +172,7 @@ machine line_has_vm_hwm_prefix(
     requires start <= line_end
 {
     // "VmHWM:" = [86, 109, 72, 87, 77, 58]
-    match line_end >= 6u64 {
+    let outcome: bool8 = match line_end >= 6u64 {
         false -> false,
         true ->
             match start <= line_end - 6u64 {
@@ -183,7 +187,8 @@ machine line_has_vm_hwm_prefix(
                         && bytes[mark_initial_index] == 77u8 && bytes[colon_index] == 58u8
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine parse_vm_hwm_lines_loop(
@@ -194,7 +199,7 @@ machine parse_vm_hwm_lines_loop(
     requires line_start <= bytes.length
     terminates by remaining
 {
-    match remaining > 0u64 && line_start < bytes.length {
+    let outcome: OptionalU64 = match remaining > 0u64 && line_start < bytes.length {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> {
             let line_end: u64 = find_line_end_loop(bytes, line_start);
@@ -212,7 +217,8 @@ machine parse_vm_hwm_lines_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_proc_status_vm_hwm_kib(
@@ -232,14 +238,15 @@ machine find_last_closing_parenthesis_loop(
     ensures !result.found || result.value < bytes.length
     terminates by bytes.length - index
 {
-    match index < bytes.length {
+    let outcome: OptionalU64 = match index < bytes.length {
         false -> OptionalU64 { found: found, value: last_closing_parenthesis },
         true ->
             match bytes[index] == 41u8 {
                 true -> find_last_closing_parenthesis_loop(bytes, index + 1u64, true, index),
                 false -> find_last_closing_parenthesis_loop(bytes, index + 1u64, found, last_closing_parenthesis)
             }
-    }
+    };
+    outcome
 }
 
 machine parse_stat_fields_loop(
@@ -254,7 +261,7 @@ machine parse_stat_fields_loop(
     terminates by 10u64 - field_index
 {
     let field_start: u64 = skip_whitespace_loop(bytes, index, bytes.length);
-    match field_start < bytes.length {
+    let outcome: ProcPageFaults = match field_start < bytes.length {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
         true -> {
             let field_end: u64 = skip_field_loop(bytes, field_start, bytes.length);
@@ -291,14 +298,15 @@ machine parse_stat_fields_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_proc_stat_page_faults(
     stat: @[u8]
 ) -> ProcPageFaults {
     let closing_parenthesis: OptionalU64 = find_last_closing_parenthesis_loop(stat, 0u64, false, 0u64);
-    match closing_parenthesis.found {
+    transition closing_parenthesis.found {
         false -> ProcPageFaults { found: false, minor_faults: 0u64, major_faults: 0u64 },
         true -> parse_stat_fields_loop(stat, closing_parenthesis.value + 1u64, 0u64, false, 0u64)
     }
@@ -307,7 +315,7 @@ public machine parse_proc_stat_page_faults(
 public machine classify_rate_tier(
     units_per_second: u64
 ) -> RateDisplayTier {
-    match units_per_second >= 100000000u64 {
+    let outcome: RateDisplayTier = match units_per_second >= 100000000u64 {
         true -> RateDisplayTier::MillionsNoDecimal,
         false ->
             match units_per_second >= 1000000u64 {
@@ -322,14 +330,15 @@ public machine classify_rate_tier(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_boundary_flow(
     has_input: bool8,
     has_output: bool8
 ) -> BoundaryFlowKind {
-    match has_input {
+    let outcome: BoundaryFlowKind = match has_input {
         true ->
             match has_output {
                 true -> BoundaryFlowKind::InputAndOutput,
@@ -340,7 +349,8 @@ public machine classify_boundary_flow(
                 true -> BoundaryFlowKind::OutputOnly,
                 false -> BoundaryFlowKind::Neither
             }
-    }
+    };
+    outcome
 }
 
 public machine should_emit_boundary_rate(
@@ -354,7 +364,7 @@ public machine should_emit_boundary_rate(
 public machine writes_output_flag_in_summary(
     kind: CommittedProductKind
 ) -> bool8 {
-    match kind {
+    transition kind {
         CommittedProductKind::Psi -> false,
         _ -> true
     }
@@ -363,7 +373,7 @@ public machine writes_output_flag_in_summary(
 public machine saved_program_error_outcome(
     kind: SavedProgramErrorKind
 ) -> CompilerOutcomeKind {
-    match kind {
+    transition kind {
         SavedProgramErrorKind::Diagnostics -> CompilerOutcomeKind::Reject,
         SavedProgramErrorKind::Output -> CompilerOutcomeKind::Reject,
         SavedProgramErrorKind::Internal -> CompilerOutcomeKind::InternalFailure
@@ -382,7 +392,7 @@ public machine artifact_bytes_within_limit(
     has_limit: bool8,
     limit: u64
 ) -> bool8 {
-    match has_limit {
+    transition has_limit {
         false -> true,
         true -> metadata_len <= limit && read_len <= limit
     }
@@ -392,23 +402,24 @@ public machine compute_units_per_second(
     units: u64,
     microseconds: u64
 ) -> u64 {
-    transition microseconds == 0u64 || units == 0u64 {
+    let outcome: u64 = match microseconds == 0u64 || units == 0u64 {
         true -> 0u64,
         false -> {
             let scaled: u128 = (units as u128) * 1000000u128;
             let rate: u128 = scaled / (microseconds as u128);
-            transition rate <= 18446744073709551615u128 {
+            match rate <= 18446744073709551615u128 {
                 true -> rate as u64,
                 false -> 18446744073709551615u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine rate_tier_label(
     tier: RateDisplayTier
 ) -> @[u8] {
-    match tier {
+    transition tier {
         RateDisplayTier::MillionsNoDecimal -> "M/s",
         RateDisplayTier::MillionsOneDecimal -> "M/s",
         RateDisplayTier::ThousandsNoDecimal -> "K/s",
@@ -420,7 +431,7 @@ public machine rate_tier_label(
 public machine boundary_flow_label(
     flow: BoundaryFlowKind
 ) -> @[u8] {
-    match flow {
+    transition flow {
         BoundaryFlowKind::InputAndOutput -> "in+out",
         BoundaryFlowKind::InputOnly -> "in",
         BoundaryFlowKind::OutputOnly -> "out",
@@ -431,7 +442,7 @@ public machine boundary_flow_label(
 public machine saved_program_outcome_exit_status(
     outcome: CompilerOutcomeKind
 ) -> i32 {
-    match outcome {
+    transition outcome {
         CompilerOutcomeKind::Complete -> 0i32,
         CompilerOutcomeKind::Reject -> 1i32,
         CompilerOutcomeKind::InternalFailure -> 200i32

@@ -35,50 +35,52 @@ public machine bounded_field_accepts_i64(
     field: BoundedFieldSpec,
     value: i64
 ) -> bool8 {
-    transition (field.carrier.kind != |sq|::SCALAR_INT) {
+    let outcome: bool8 = match (field.carrier.kind != |sq|::SCALAR_INT) {
         true -> false,
         false -> {
-            transition (!field.has_bounds) {
+            match (!field.has_bounds) {
                 true -> true,
                 false -> {
                     value >= field.min_i64 && value <= field.max_i64
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scalar_field_accepts_zero(
     field: BoundedFieldSpec,
     refinement_accepts_zero: bool8
 ) -> bool8 {
-    transition (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |sq|::SCALAR_CALLABLE) {
+    let outcome: bool8 = match (field.kind == FIELD_STRUCTURAL || field.carrier.kind == |sq|::SCALAR_CALLABLE) {
         true -> false,
         false -> {
-            transition (!scalar_field_requires_initialization_evidence(field.kind)) {
+            match (!scalar_field_requires_initialization_evidence(field.kind)) {
                 true -> true,
                 false -> {
-                    transition (field.kind == FIELD_BOUNDED_INT || field.kind == FIELD_ATOMIC_BOUNDED_INT) {
+                    match (field.kind == FIELD_BOUNDED_INT || field.kind == FIELD_ATOMIC_BOUNDED_INT) {
                         true -> bounded_field_accepts_i64(field, 0i64),
                         false -> refinement_accepts_zero
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine bounded_field_entails(
     established: BoundedFieldSpec,
     required: BoundedFieldSpec
 ) -> bool8 {
-    transition (!|sq|::scalar_type_eq(established.carrier, required.carrier)) {
+    let outcome: bool8 = match (!|sq|::scalar_type_eq(established.carrier, required.carrier)) {
         true -> false,
         false -> {
-            transition (!scalar_field_requires_evidence(required.kind)) {
+            match (!scalar_field_requires_evidence(required.kind)) {
                 true -> true,
                 false -> {
-                    transition (established.kind == FIELD_BOUNDED_INT && required.kind == FIELD_BOUNDED_INT) {
+                    match (established.kind == FIELD_BOUNDED_INT && required.kind == FIELD_BOUNDED_INT) {
                         true -> {
                             established.min_i64 >= required.min_i64 && established.max_i64 <= required.max_i64
                         },
@@ -87,7 +89,8 @@ public machine bounded_field_entails(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_domain_admits_zero`: routed domains never admit zero, callable
@@ -98,18 +101,19 @@ public machine scalar_domain_admits_zero(
     has_predicate: bool8,
     predicate_holds_for_zero: bool8
 ) -> bool8 {
-    transition (has_nonempty_routes) {
+    let outcome: bool8 = match (has_nonempty_routes) {
         true -> false,
         false -> {
-            transition (!has_predicate) {
+            match (!has_predicate) {
                 true -> true,
                 false -> {
-                    transition (carrier_kind == |sq|::SCALAR_CALLABLE) {
+                    match (carrier_kind == |sq|::SCALAR_CALLABLE) {
                         true -> false,
                         false -> predicate_holds_for_zero
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }

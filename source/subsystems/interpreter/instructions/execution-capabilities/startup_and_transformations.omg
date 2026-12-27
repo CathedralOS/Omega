@@ -69,8 +69,9 @@ public data ContentParentCheck [copy] {
 public machine validate_inline_empty_host_value(
     check: InlineEmptyHostValueCheck
 ) -> u32 {
-    match (check.require_field_only_path && !check.path_is_field_only) || !check.stays_in_inline_storage || !check.is_packed_empty_record || !check.no_code_affine_cleanup
-            || check.owns_linear_claim || check.has_nominal_cleanup || check.described_leaf_count > 0u64 || check.requires_atomic_storage || check.requires_erased_establishment {
+    transition (check.require_field_only_path && !check.path_is_field_only) || !check.stays_in_inline_storage || !check.is_packed_empty_record
+            || !check.no_code_affine_cleanup || check.owns_linear_claim || check.has_nominal_cleanup || check.described_leaf_count > 0u64 || check.requires_atomic_storage
+            || check.requires_erased_establishment {
         true -> STARTUP_ERR_MALFORMED,
         false -> STARTUP_OK
     }
@@ -86,8 +87,9 @@ machine scan_sorted_projected_host_atoms(
 ) -> u32
     requires atom_count <= atoms.length
     requires entry_index <= atom_count
-    terminates by atom_count - entry_index {
-    match entry_index == atom_count {
+    terminates by atom_count - entry_index
+{
+    let outcome: u32 = match entry_index == atom_count {
         true -> STARTUP_OK,
         false -> {
             let current: SortedProjectedHostAtom = atoms[entry_index];
@@ -101,14 +103,15 @@ machine scan_sorted_projected_host_atoms(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_sorted_projected_host_atoms(
     atoms: @[SortedProjectedHostAtom],
     atom_count: u64
 ) -> u32 {
-    match atom_count > atoms.length {
+    let outcome: u32 = match atom_count > atoms.length {
         true -> STARTUP_ERR_MALFORMED,
         false ->
             match atom_count == 0u64 {
@@ -123,7 +126,8 @@ public machine validate_sorted_projected_host_atoms(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_retained_host_structural_payload(
@@ -132,14 +136,15 @@ public machine classify_retained_host_structural_payload(
     requires_materialized_custody: bool8,
     has_materialized_input_for_argument: bool8
 ) -> u32 {
-    match !access_is_owned || is_zero_initialized || requires_materialized_custody {
+    let outcome: u32 = match !access_is_owned || is_zero_initialized || requires_materialized_custody {
         true -> HOST_PAYLOAD_SKIP,
         false ->
             match has_materialized_input_for_argument {
                 true -> HOST_PAYLOAD_MATERIALIZED,
                 false -> HOST_PAYLOAD_OPAQUE
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_callable_scalar_read(
@@ -149,20 +154,21 @@ public machine validate_callable_scalar_read(
     descriptor_exists: bool8,
     descriptor_contract_matches: bool8
 ) -> u32 {
-    match !value_present {
+    let outcome: u32 = match !value_present {
         true -> STARTUP_ERR_MALFORMED,
         false ->
             match is_callable && (!contract_exists || !descriptor_exists || !descriptor_contract_matches) {
                 true -> STARTUP_ERR_MALFORMED,
                 false -> STARTUP_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_code_layout_result_schema(
     check: NativeCodeLayoutSchemaCheck
 ) -> u32 {
-    match !check.has_environment || !check.has_machine_layout {
+    let outcome: u32 = match !check.has_environment || !check.has_machine_layout {
         true -> STARTUP_ERR_UNSUPPORTED_CAPABILITY,
         false ->
             match !check.result_is_structural || (check.multiplicity != MULTIPLICITY_UNRESTRICTED && check.multiplicity != MULTIPLICITY_AFFINE)
@@ -172,7 +178,8 @@ public machine validate_native_code_layout_result_schema(
                 true -> STARTUP_ERR_MALFORMED,
                 false -> STARTUP_OK
             }
-    }
+    };
+    outcome
 }
 
 machine scan_content_parents(
@@ -181,8 +188,9 @@ machine scan_content_parents(
     parent_count: u64
 ) -> u32
     requires parent_index <= parent_count
-    terminates by parent_count - parent_index {
-    match parent_index == parent_count {
+    terminates by parent_count - parent_index
+{
+    let outcome: u32 = match parent_index == parent_count {
         true -> STARTUP_OK,
         false ->
             match parent_index >= parents.length {
@@ -215,7 +223,8 @@ machine scan_content_parents(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine sorted_claim_slices_equal(
@@ -225,8 +234,9 @@ machine sorted_claim_slices_equal(
     claim_count: u64
 ) -> bool8
     requires claim_index <= claim_count
-    terminates by claim_count - claim_index {
-    match claim_index == claim_count {
+    terminates by claim_count - claim_index
+{
+    let outcome: bool8 = match claim_index == claim_count {
         true -> true,
         false ->
             match claim_index >= expected_claims.length || claim_index >= actual_claims.length {
@@ -237,7 +247,8 @@ machine sorted_claim_slices_equal(
                         false -> sorted_claim_slices_equal(expected_claims, actual_claims, claim_index + 1u64, claim_count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_content_transformation_parent_claims(
@@ -249,7 +260,7 @@ public machine validate_content_transformation_parent_claims(
     actual_claims: @[u64],
     actual_claim_count: u64
 ) -> u32 {
-    match parent_count == 0u64 && derivation_count == 0u64 {
+    let outcome: u32 = match parent_count == 0u64 && derivation_count == 0u64 {
         true -> STARTUP_OK,
         false ->
             match parent_count == 0u64 || derivation_count == 0u64 || parent_count > parents.length || expected_claim_count > expected_claims.length
@@ -272,5 +283,6 @@ public machine validate_content_transformation_parent_claims(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

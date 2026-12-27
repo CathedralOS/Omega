@@ -83,21 +83,22 @@ public machine select_inline_mode(
     acyclic_call_inlining_enabled: bool8,
     packed_vector_promotion_enabled: bool8
 ) -> u8 {
-    match acyclic_call_inlining_enabled {
+    let outcome: u8 = match acyclic_call_inlining_enabled {
         true -> INLINE_MODE_FULL_ACYCLIC,
         false ->
             match packed_vector_promotion_enabled {
                 true -> INLINE_MODE_SIMD_LEAVES_ONLY,
                 false -> INLINE_MODE_OFF
             }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left <= MAX_U64_VALUE - right {
+    transition left <= MAX_U64_VALUE - right {
         true -> left + right,
         false -> MAX_U64_VALUE
     }
@@ -114,7 +115,7 @@ machine callee_mode_budget_ok(
     let is_tiny_wrapper: bool8 = facts.block_count <= TINY_WRAPPER_MAX_BLOCKS && facts.op_count <= TINY_WRAPPER_MAX_OPS && facts.local_bytes == 0u64
         && !facts.has_cfg_loop;
     let general_caller_ok: bool8 = caller_ops <= CALLER_MAX_OPS && facts.op_count <= CALLER_MAX_OPS - caller_ops;
-    transition mode == INLINE_MODE_SIMD_LEAVES_ONLY {
+    let outcome: bool8 = match mode == INLINE_MODE_SIMD_LEAVES_ONLY {
         true -> is_small_simd_leaf,
         false ->
             match is_small_simd_leaf || is_tiny_wrapper {
@@ -134,7 +135,8 @@ machine callee_mode_budget_ok(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine callee_within_budget(
@@ -166,10 +168,10 @@ public machine function_has_cfg_loop(
     visit_state: @mutable [u8],
     dfs_stack: @mutable [CfgDfsFrame]
 ) -> bool8 {
-    transition block_count == 0u64 {
+    let outcome: bool8 = match block_count == 0u64 {
         true -> false,
         false -> {
-            transition succ_offsets.length <= block_count || visit_state.length < block_count || dfs_stack.length < block_count {
+            match succ_offsets.length <= block_count || visit_state.length < block_count || dfs_stack.length < block_count {
                 true -> true,
                 false -> {
                     clear_u8_slice(visit_state, block_count, 0u64);
@@ -177,7 +179,8 @@ public machine function_has_cfg_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_u8_slice(
         buffer: @mutable [u8],
@@ -185,14 +188,15 @@ public machine function_has_cfg_loop(
         index: u64
     )
         requires count <= buffer.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buffer[index] = 0u8;
                 clear_u8_slice(buffer, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine push_dfs_target(
@@ -207,9 +211,10 @@ public machine function_has_cfg_loop(
             && block_count <= visit_state.length
             && block_count <= dfs_stack.length
             && stack_len <= dfs_stack.length
-            && target < block_count {
+            && target < block_count
+    {
         let next_target_offset: u64 = target + 1u64;
-        transition stack_len < dfs_stack.length && next_target_offset < succ_offsets.length {
+        let outcome: bool8 = match stack_len < dfs_stack.length && next_target_offset < succ_offsets.length {
             false -> false,
             true -> {
                 visit_state[target] = 1u8;
@@ -222,7 +227,8 @@ public machine function_has_cfg_loop(
                 };
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine step_dfs_edge(
@@ -243,24 +249,25 @@ public machine function_has_cfg_loop(
             && top_index < dfs_stack.length
             && frame.edge_cursor < succ_targets.length
             && remaining_steps > 0u64
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         let target: u64 = succ_targets[frame.edge_cursor];
         dfs_stack[top_index] = CfgDfsFrame {
             block_index: frame.block_index,
             edge_cursor: frame.edge_cursor + 1u64,
             edge_end: frame.edge_end
         };
-        transition target >= block_count {
+        let outcome: bool8 = match target >= block_count {
             true -> true,
             false -> {
                 let target_state: u8 = visit_state[target];
-                transition target_state == 1u8 {
+                match target_state == 1u8 {
                     true -> true,
                     false ->
                         match target_state == 0u8 {
                             false -> walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len, remaining_steps - 1u64),
                             true -> {
-                                transition stack_len < dfs_stack.length && push_dfs_target(block_count, succ_offsets, visit_state, dfs_stack, stack_len, target) {
+                                match stack_len < dfs_stack.length && push_dfs_target(block_count, succ_offsets, visit_state, dfs_stack, stack_len, target) {
                                     false -> true,
                                     true -> walk_dfs(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len + 1u64, remaining_steps - 1u64)
                                 }
@@ -268,7 +275,8 @@ public machine function_has_cfg_loop(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_dfs(
@@ -281,16 +289,17 @@ public machine function_has_cfg_loop(
         remaining_steps: u64
     ) -> bool8
         requires block_count < succ_offsets.length && block_count <= visit_state.length && block_count <= dfs_stack.length && stack_len <= dfs_stack.length
-        terminates by remaining_steps {
-        transition stack_len == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: bool8 = match stack_len == 0u64 {
             true -> false,
             false -> {
-                transition remaining_steps == 0u64 {
+                match remaining_steps == 0u64 {
                     true -> true,
                     false -> {
                         let top_index: u64 = stack_len - 1u64;
                         let frame: CfgDfsFrame = dfs_stack[top_index];
-                        transition frame.edge_cursor < frame.edge_end && frame.edge_cursor < succ_targets.length {
+                        match frame.edge_cursor < frame.edge_end && frame.edge_cursor < succ_targets.length {
                             true -> step_dfs_edge(block_count, succ_offsets, succ_targets, visit_state, dfs_stack, stack_len, top_index, frame, remaining_steps),
                             false -> {
                                 match frame.block_index < block_count {
@@ -305,7 +314,8 @@ public machine function_has_cfg_loop(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_starts(
@@ -317,8 +327,9 @@ public machine function_has_cfg_loop(
         start_block: u64
     ) -> bool8
         requires block_count < succ_offsets.length && block_count <= visit_state.length && block_count <= dfs_stack.length && start_block <= block_count
-        terminates by block_count - start_block {
-        transition start_block < block_count {
+        terminates by block_count - start_block
+    {
+        let outcome: bool8 = match start_block < block_count {
             false -> false,
             true ->
                 match visit_state[start_block] != 0u8 {
@@ -339,7 +350,8 @@ public machine function_has_cfg_loop(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -360,10 +372,10 @@ public machine compute_bottom_up_inline_waves(
     is_cyclic: @mutable [bool8]
 ) -> WaveOrderResult {
     let failed: WaveOrderResult = WaveOrderResult { ok: false, scc_count: 0u64, max_height: 0u64 };
-    transition node_count == 0u64 {
+    let outcome: WaveOrderResult = match node_count == 0u64 {
         true -> WaveOrderResult { ok: true, scc_count: 0u64, max_height: 0u64 },
         false -> {
-            transition edge_offsets.length <= node_count || discovery.length < node_count || lowlink.length < node_count || on_stack.length < node_count
+            match edge_offsets.length <= node_count || discovery.length < node_count || lowlink.length < node_count || on_stack.length < node_count
                     || tarjan_stack.length < node_count || dfs_stack.length < node_count || scc_of.length < node_count || scc_size.length < node_count
                     || scc_height.length < node_count || is_cyclic.length < node_count {
                 true -> failed,
@@ -390,7 +402,7 @@ public machine compute_bottom_up_inline_waves(
                         },
                         scc_step_budget
                     );
-                    transition !tarjan_done.ok || tarjan_done.scc_count > node_count {
+                    match !tarjan_done.ok || tarjan_done.scc_count > node_count {
                         true -> failed,
                         false -> {
                             mark_cyclic_nodes(node_count, edge_offsets, edge_targets, @scc_of[..], @scc_size[..], is_cyclic, 0u64);
@@ -414,7 +426,8 @@ public machine compute_bottom_up_inline_waves(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine init_arrays(
         discovery: @mutable [u64],
@@ -435,8 +448,9 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_height.length
             && node_count <= is_cyclic.length
             && index <= node_count
-        terminates by node_count - index {
-        transition index < node_count {
+        terminates by node_count - index
+    {
+        match index < node_count {
             false -> {},
             true -> {
                 discovery[index] = UNVISITED_INDEX;
@@ -448,7 +462,7 @@ public machine compute_bottom_up_inline_waves(
                 is_cyclic[index] = false;
                 init_arrays(discovery, lowlink, on_stack, scc_of, scc_size, scc_height, is_cyclic, node_count, index + 1u64)
             }
-        }
+        };
     }
 
     machine pop_component(
@@ -462,13 +476,14 @@ public machine compute_bottom_up_inline_waves(
     ) -> TarjanPopResult
         requires tarjan_len <= tarjan_stack.length
         ensures result.new_len <= tarjan_len
-        terminates by tarjan_len {
-        transition tarjan_len == 0u64 {
+        terminates by tarjan_len
+    {
+        let outcome: TarjanPopResult = match tarjan_len == 0u64 {
             true -> TarjanPopResult { ok: false, new_len: 0u64, count: count },
             false -> {
                 let next_len: u64 = tarjan_len - 1u64;
                 let member: u64 = tarjan_stack[next_len];
-                transition member < on_stack.length && member < scc_of.length {
+                match member < on_stack.length && member < scc_of.length {
                     false -> TarjanPopResult { ok: false, new_len: next_len, count: count },
                     true -> {
                         on_stack[member] = false;
@@ -481,7 +496,8 @@ public machine compute_bottom_up_inline_waves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_tarjan_node(
@@ -506,7 +522,8 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_size.length
             && node < node_count
             && top_index < dfs_stack.length
-            && state.tarjan_len <= tarjan_stack.length {
+            && state.tarjan_len <= tarjan_stack.length
+    {
         let node_low: u64 = lowlink[node];
         let node_disc: u64 = discovery[node];
         let after_pop: TarjanState = match node_low == node_disc {
@@ -568,9 +585,10 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= dfs_stack.length
             && dfs_len <= dfs_stack.length
             && neighbor < node_count
-            && state.tarjan_len <= tarjan_stack.length {
+            && state.tarjan_len <= tarjan_stack.length
+    {
         let next_neighbor_offset: u64 = neighbor + 1u64;
-        transition dfs_len < dfs_stack.length && state.tarjan_len < tarjan_stack.length && next_neighbor_offset < edge_offsets.length {
+        let outcome: TarjanState = match dfs_len < dfs_stack.length && state.tarjan_len < tarjan_stack.length && next_neighbor_offset < edge_offsets.length {
             false -> TarjanState {
                     ok: false,
                     next_index: state.next_index,
@@ -592,7 +610,8 @@ public machine compute_bottom_up_inline_waves(
                     scc_count: state.scc_count
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_tarjan_edge(
@@ -626,14 +645,15 @@ public machine compute_bottom_up_inline_waves(
             && frame.edge_cursor < edge_targets.length
             && state.tarjan_len <= tarjan_stack.length
             && remaining_steps > 0u64
-        terminates by remaining_steps {
+        terminates by remaining_steps
+    {
         let neighbor: u64 = edge_targets[frame.edge_cursor];
         dfs_stack[top_index] = TarjanFrame {
             node: frame.node,
             edge_cursor: frame.edge_cursor + 1u64,
             edge_end: frame.edge_end
         };
-        transition neighbor < node_count {
+        let outcome: TarjanState = match neighbor < node_count {
             false -> TarjanState {
                     ok: false,
                     next_index: state.next_index,
@@ -642,7 +662,7 @@ public machine compute_bottom_up_inline_waves(
                 },
             true -> {
                 let neighbor_disc: u64 = discovery[neighbor];
-                transition neighbor_disc == UNVISITED_INDEX {
+                match neighbor_disc == UNVISITED_INDEX {
                     false -> {
                         match on_stack[neighbor] && neighbor_disc < lowlink[frame.node] {
                             true -> {
@@ -679,7 +699,7 @@ public machine compute_bottom_up_inline_waves(
                             neighbor,
                             state
                         );
-                        transition next_state.ok && dfs_len < dfs_stack.length && next_state.tarjan_len <= tarjan_stack.length {
+                        match next_state.ok && dfs_len < dfs_stack.length && next_state.tarjan_len <= tarjan_stack.length {
                             false -> TarjanState {
                                     ok: false,
                                     next_index: next_state.next_index,
@@ -706,7 +726,8 @@ public machine compute_bottom_up_inline_waves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_tarjan_frame(
@@ -739,8 +760,9 @@ public machine compute_bottom_up_inline_waves(
             && frame.node < node_count
             && state.tarjan_len <= tarjan_stack.length
             && remaining_steps > 0u64
-        terminates by remaining_steps {
-        transition frame.edge_cursor < frame.edge_end && frame.edge_cursor < edge_targets.length {
+        terminates by remaining_steps
+    {
+        let outcome: TarjanState = match frame.edge_cursor < frame.edge_end && frame.edge_cursor < edge_targets.length {
             true ->
                 step_tarjan_edge(
                     node_count,
@@ -773,7 +795,7 @@ public machine compute_bottom_up_inline_waves(
                     top_index,
                     state
                 );
-                transition after_pop.tarjan_len <= tarjan_stack.length {
+                match after_pop.tarjan_len <= tarjan_stack.length {
                     false -> TarjanState {
                             ok: false,
                             next_index: after_pop.next_index,
@@ -798,7 +820,8 @@ public machine compute_bottom_up_inline_waves(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_tarjan_stack(
@@ -826,11 +849,12 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_size.length
             && dfs_len <= dfs_stack.length
             && state.tarjan_len <= tarjan_stack.length
-        terminates by remaining_steps {
-        transition !state.ok || dfs_len == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: TarjanState = match !state.ok || dfs_len == 0u64 {
             true -> state,
             false -> {
-                transition remaining_steps == 0u64 {
+                match remaining_steps == 0u64 {
                     true -> TarjanState {
                             ok: false,
                             next_index: state.next_index,
@@ -840,7 +864,7 @@ public machine compute_bottom_up_inline_waves(
                     false -> {
                         let top_index: u64 = dfs_len - 1u64;
                         let frame: TarjanFrame = dfs_stack[top_index];
-                        transition frame.node < node_count {
+                        match frame.node < node_count {
                             false -> TarjanState {
                                     ok: false,
                                     next_index: state.next_index,
@@ -869,7 +893,8 @@ public machine compute_bottom_up_inline_waves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_tarjan_from_root(
@@ -896,8 +921,9 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_of.length
             && node_count <= scc_size.length
             && node < node_count
-            && state.tarjan_len <= tarjan_stack.length {
-        transition state.tarjan_len < tarjan_stack.length {
+            && state.tarjan_len <= tarjan_stack.length
+    {
+        let outcome: TarjanState = match state.tarjan_len < tarjan_stack.length {
             false -> TarjanState {
                     ok: false,
                     next_index: state.next_index,
@@ -934,7 +960,8 @@ public machine compute_bottom_up_inline_waves(
                     step_budget
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine scan_nodes(
@@ -962,8 +989,9 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_size.length
             && node <= node_count
             && state.tarjan_len <= tarjan_stack.length
-        terminates by node_count - node {
-        transition !state.ok || node >= node_count {
+        terminates by node_count - node
+    {
+        let outcome: TarjanState = match !state.ok || node >= node_count {
             true -> state,
             false -> {
                 let next_state: TarjanState = match discovery[node] != UNVISITED_INDEX {
@@ -985,7 +1013,7 @@ public machine compute_bottom_up_inline_waves(
                             step_budget
                         )
                 };
-                transition next_state.tarjan_len <= tarjan_stack.length {
+                match next_state.tarjan_len <= tarjan_stack.length {
                     false -> TarjanState {
                             ok: false,
                             next_index: next_state.next_index,
@@ -1010,7 +1038,8 @@ public machine compute_bottom_up_inline_waves(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_self_edge(
@@ -1020,15 +1049,17 @@ public machine compute_bottom_up_inline_waves(
         edge_end: u64
     ) -> bool8
         requires cursor <= edge_end
-        terminates by edge_end - cursor {
-        transition cursor < edge_end && cursor < edge_targets.length {
+        terminates by edge_end - cursor
+    {
+        let outcome: bool8 = match cursor < edge_end && cursor < edge_targets.length {
             false -> false,
             true ->
                 match edge_targets[cursor] == node {
                     true -> true,
                     false -> has_self_edge(node, edge_targets, cursor + 1u64, edge_end)
                 }
-        }
+        };
+        outcome
     }
 
     machine mark_cyclic_nodes(
@@ -1045,8 +1076,9 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_size.length
             && node_count <= is_cyclic.length
             && node <= node_count
-        terminates by node_count - node {
-        transition node < node_count {
+        terminates by node_count - node
+    {
+        match node < node_count {
             false -> {},
             true -> {
                 let scc_id: u64 = scc_of[node];
@@ -1060,7 +1092,7 @@ public machine compute_bottom_up_inline_waves(
                 is_cyclic[node] = multi_node || self_loop;
                 mark_cyclic_nodes(node_count, edge_offsets, edge_targets, scc_of, scc_size, is_cyclic, node + 1u64)
             }
-        }
+        };
     }
 
     machine max_child_height_for_node(
@@ -1075,8 +1107,9 @@ public machine compute_bottom_up_inline_waves(
         best_height: u64
     ) -> u64
         requires node_count <= scc_of.length && node_count <= scc_height.length && cursor <= edge_end
-        terminates by edge_end - cursor {
-        transition cursor < edge_end && cursor < edge_targets.length {
+        terminates by edge_end - cursor
+    {
+        let outcome: u64 = match cursor < edge_end && cursor < edge_targets.length {
             false ->
                 match has_child {
                     true -> saturating_add_u64(best_height, 1u64),
@@ -1108,7 +1141,8 @@ public machine compute_bottom_up_inline_waves(
                 };
                 max_child_height_for_node(node_count, caller_scc, edge_targets, scc_of, scc_height, cursor + 1u64, edge_end, next_pair_has, next_best)
             }
-        }
+        };
+        outcome
     }
 
     machine compute_one_scc_height(
@@ -1122,8 +1156,9 @@ public machine compute_bottom_up_inline_waves(
         current_height: u64
     ) -> u64
         requires node_count < edge_offsets.length && node_count <= scc_of.length && node_count <= scc_height.length && node <= node_count
-        terminates by node_count - node {
-        transition node < node_count {
+        terminates by node_count - node
+    {
+        let outcome: u64 = match node < node_count {
             false -> current_height,
             true -> {
                 let updated_height: u64 = match scc_of[node] == target_scc {
@@ -1143,7 +1178,8 @@ public machine compute_bottom_up_inline_waves(
                 };
                 compute_one_scc_height(node_count, target_scc, edge_offsets, edge_targets, scc_of, scc_height, node + 1u64, updated_height)
             }
-        }
+        };
+        outcome
     }
 
     machine compute_scc_heights(
@@ -1161,8 +1197,9 @@ public machine compute_bottom_up_inline_waves(
             && node_count <= scc_height.length
             && scc_count <= node_count
             && scc_id <= scc_count
-        terminates by scc_count - scc_id {
-        transition scc_id < scc_count {
+        terminates by scc_count - scc_id
+    {
+        let outcome: u64 = match scc_id < scc_count {
             false -> max_height,
             true -> {
                 let chosen_h: u64 = compute_one_scc_height(node_count, scc_id, edge_offsets, edge_targets, scc_of, scc_height, 0u64, 0u64);
@@ -1173,7 +1210,8 @@ public machine compute_bottom_up_inline_waves(
                 };
                 compute_scc_heights(node_count, scc_count, edge_offsets, edge_targets, scc_of, scc_height, scc_id + 1u64, updated_max)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1208,15 +1246,17 @@ machine find_layout_bytes(
     index: u64
 ) -> u64
     requires index <= layouts.length
-    terminates by layouts.length - index {
-    transition index >= layouts.length {
+    terminates by layouts.length - index
+{
+    let outcome: u64 = match index >= layouts.length {
         true -> MAX_U64_VALUE,
         false ->
             match layouts[index].structural_type_id == type_id {
                 true -> layouts[index].byte_size,
                 false -> find_layout_bytes(layouts, type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_place_fact_index(
@@ -1225,15 +1265,17 @@ machine find_place_fact_index(
     index: u64
 ) -> u64
     requires index <= place_facts.length
-    terminates by place_facts.length - index {
-    transition index >= place_facts.length {
+    terminates by place_facts.length - index
+{
+    let outcome: u64 = match index >= place_facts.length {
         true -> place_facts.length,
         false ->
             match place_facts[index].place_id == place_id {
                 true -> index,
                 false -> find_place_fact_index(place_facts, place_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Computes non-vector local establishment bytes >32B using resolved layouts.
@@ -1253,20 +1295,21 @@ public machine callee_non_vector_local_bytes_from_layouts(
         total: u64
     ) -> u64
         requires index <= establishments.length
-        terminates by establishments.length - index {
-        transition index >= establishments.length {
+        terminates by establishments.length - index
+    {
+        let outcome: u64 = match index >= establishments.length {
             true -> total,
             false -> {
                 let est: @LocalEstablishDesc = @establishments[index];
                 let slot_index: u64 = find_place_fact_index(place_facts, est.place_id, 0u64);
-                transition slot_index >= place_facts.length {
+                match slot_index >= place_facts.length {
                     true -> MAX_U64_VALUE,
                     false ->
                         match place_facts[slot_index].is_vector {
                             true -> sum_loop(establishments, place_facts, layouts, index + 1u64, total),
                             false -> {
                                 let size: u64 = find_layout_bytes(layouts, est.structural_type_id, 0u64);
-                                transition size == MAX_U64_VALUE {
+                                match size == MAX_U64_VALUE {
                                     true -> MAX_U64_VALUE,
                                     false -> {
                                         let next_total: u64 = match size > 32u64 {
@@ -1280,7 +1323,8 @@ public machine callee_non_vector_local_bytes_from_layouts(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1299,8 +1343,9 @@ public machine callee_local_frame_bytes_from_layouts(
         total: u64
     ) -> u64
         requires index <= place_facts.length
-        terminates by place_facts.length - index {
-        transition index >= place_facts.length {
+        terminates by place_facts.length - index
+    {
+        let outcome: u64 = match index >= place_facts.length {
             true -> total,
             false -> {
                 let fact: @PlaceLayoutFactEntry = @place_facts[index];
@@ -1308,14 +1353,15 @@ public machine callee_local_frame_bytes_from_layouts(
                     true -> sum_frame_loop(place_facts, layouts, index + 1u64, total),
                     false -> {
                         let size: u64 = find_layout_bytes(layouts, fact.structural_type_id, 0u64);
-                        transition size == MAX_U64_VALUE {
+                        match size == MAX_U64_VALUE {
                             true -> MAX_U64_VALUE,
                             false -> sum_frame_loop(place_facts, layouts, index + 1u64, saturating_add_u64(total, size))
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1335,18 +1381,20 @@ public machine is_read_accessor_ops(
         reads_storage: bool8
     ) -> bool8
         requires index <= op_classes.length
-        terminates by op_classes.length - index {
-        transition index >= op_classes.length {
+        terminates by op_classes.length - index
+    {
+        let outcome: bool8 = match index >= op_classes.length {
             true -> reads_storage,
             false -> {
                 let tag: u8 = op_classes[index];
-                transition {
+                match {
                     tag == ACC_OP_STORAGE_READ -> scan_ops(op_classes, index + 1u64, true),
                     tag == ACC_OP_PURE_GUARD_OR_BRANCH -> scan_ops(op_classes, index + 1u64, reads_storage),
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1362,7 +1410,7 @@ public machine callee_within_budget_with_accessor(
     caller_ops: u64,
     caller_local_bytes: u64
 ) -> bool8 {
-    match callee_within_budget(facts, call_sites, mode, caller_ops, caller_local_bytes) {
+    let outcome: bool8 = match callee_within_budget(facts, call_sites, mode, caller_ops, caller_local_bytes) {
         true -> true,
         false -> {
             let caller_ops_ok: bool8 = caller_ops <= SMALL_LEAF_CALLER_MAX_OPS && facts.op_count <= SMALL_LEAF_CALLER_MAX_OPS - caller_ops;
@@ -1371,7 +1419,8 @@ public machine callee_within_budget_with_accessor(
                 && facts.block_count <= ACCESSOR_MAX_BLOCKS;
             caller_ops_ok && frame_ok && accessor_ok
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `abstract_inlining.rs::compute_reachable_from_roots` (`a1afd300d` / `#29116`).
@@ -1422,14 +1471,15 @@ machine clear_reach_flags(
     index: u64
 )
     requires count <= flags.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    match index >= count {
         true -> {},
         false -> {
             flags[index] = false;
             clear_reach_flags(flags, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine find_function_row_index(
@@ -1439,15 +1489,17 @@ machine find_function_row_index(
 ) -> u64
     requires index <= functions.length
     ensures result <= functions.length
-    terminates by functions.length - index {
-    transition index >= functions.length {
+    terminates by functions.length - index
+{
+    let outcome: u64 = match index >= functions.length {
         true -> functions.length,
         false ->
             match functions[index].machine_id == machine_id {
                 true -> index,
                 false -> find_function_row_index(functions, machine_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_descriptor_index(
@@ -1457,15 +1509,17 @@ machine find_descriptor_index(
 ) -> u64
     requires index <= descriptors.length
     ensures result <= descriptors.length
-    terminates by descriptors.length - index {
-    transition index >= descriptors.length {
+    terminates by descriptors.length - index
+{
+    let outcome: u64 = match index >= descriptors.length {
         true -> descriptors.length,
         false ->
             match descriptors[index].descriptor_id == descriptor_id {
                 true -> index,
                 false -> find_descriptor_index(descriptors, descriptor_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine enqueue_machine_id(
@@ -1476,15 +1530,16 @@ machine enqueue_machine_id(
     worklist_len: u64
 ) -> WorklistUpdate
     requires functions.length <= reachable_out.length && functions.length <= worklist.length && worklist_len <= worklist.length
-    ensures result.next_len <= worklist.length {
+    ensures result.next_len <= worklist.length
+{
     let target_idx: u64 = find_function_row_index(functions, machine_id, 0u64);
-    transition target_idx < functions.length {
+    let outcome: WorklistUpdate = match target_idx < functions.length {
         false -> WorklistUpdate { ok: true, next_len: worklist_len },
         true ->
             match reachable_out[target_idx] {
                 true -> WorklistUpdate { ok: true, next_len: worklist_len },
                 false -> {
-                    transition worklist_len < worklist.length {
+                    match worklist_len < worklist.length {
                         false -> WorklistUpdate { ok: false, next_len: worklist_len },
                         true -> {
                             reachable_out[target_idx] = true;
@@ -1494,7 +1549,8 @@ machine enqueue_machine_id(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine seed_reachability_roots(
@@ -1507,8 +1563,9 @@ machine seed_reachability_roots(
 ) -> WorklistUpdate
     requires functions.length <= reachable_out.length && functions.length <= worklist.length && root_index <= roots.length && worklist_len <= worklist.length
     ensures result.next_len <= worklist.length
-    terminates by roots.length - root_index {
-    transition root_index >= roots.length {
+    terminates by roots.length - root_index
+{
+    let outcome: WorklistUpdate = match root_index >= roots.length {
         true -> WorklistUpdate { ok: true, next_len: worklist_len },
         false -> {
             let upd: WorklistUpdate = enqueue_machine_id(functions, roots[root_index], reachable_out, worklist, worklist_len);
@@ -1517,7 +1574,8 @@ machine seed_reachability_roots(
                 true -> seed_reachability_roots(functions, roots, root_index + 1u64, reachable_out, worklist, upd.next_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue_function_ref_ops(
@@ -1538,8 +1596,9 @@ machine enqueue_function_ref_ops(
         && offset <= ref_len
         && worklist_len <= worklist.length
     ensures result.next_len <= worklist.length
-    terminates by ref_len - offset {
-    transition offset >= ref_len {
+    terminates by ref_len - offset
+{
+    let outcome: WorklistUpdate = match offset >= ref_len {
         true -> WorklistUpdate { ok: true, next_len: worklist_len },
         false -> {
             let op: MachineRefOpDesc = ref_ops[ref_start + offset];
@@ -1556,7 +1615,7 @@ machine enqueue_function_ref_ops(
                 },
                 op.kind == REF_OP_SELECT_MACHINE -> {
                     let desc_idx: u64 = find_descriptor_index(descriptors, op.descriptor_id, 0u64);
-                    transition desc_idx < descriptors.length {
+                    match desc_idx < descriptors.length {
                         false -> WorklistUpdate { ok: false, next_len: worklist_len },
                         true -> {
                             let upd: WorklistUpdate = enqueue_machine_id(functions, descriptors[desc_idx].machine_id, reachable_out, worklist, worklist_len);
@@ -1581,7 +1640,8 @@ machine enqueue_function_ref_ops(
                 _ -> WorklistUpdate { ok: false, next_len: worklist_len }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_machine_reachability(
@@ -1594,22 +1654,23 @@ machine walk_machine_reachability(
     pops_done: u64
 ) -> bool8
     requires functions.length <= reachable_out.length && functions.length <= worklist.length && worklist_len <= worklist.length && pops_done <= functions.length
-    terminates by functions.length - pops_done {
-    transition worklist_len == 0u64 {
+    terminates by functions.length - pops_done
+{
+    let outcome: bool8 = match worklist_len == 0u64 {
         true -> true,
         false -> {
-            transition pops_done >= functions.length {
+            match pops_done >= functions.length {
                 true -> false,
                 false -> {
                     let popped_len: u64 = worklist_len - 1u64;
                     let fn_index: u64 = worklist[popped_len];
-                    transition fn_index < functions.length {
+                    match fn_index < functions.length {
                         false -> false,
                         true -> {
                             let row: FunctionReachabilityRow = functions[fn_index];
                             let ref_start: u64 = row.ref_start;
                             let ref_len: u64 = row.ref_len;
-                            transition ref_start <= ref_ops.length && ref_len <= ref_ops.length - ref_start && popped_len <= worklist.length {
+                            match ref_start <= ref_ops.length && ref_len <= ref_ops.length - ref_start && popped_len <= worklist.length {
                                 false -> false,
                                 true -> {
                                     let upd: WorklistUpdate = enqueue_function_ref_ops(
@@ -1635,7 +1696,8 @@ machine walk_machine_reachability(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_reachable_flags(
@@ -1646,15 +1708,17 @@ machine count_reachable_flags(
 ) -> u64
     requires count <= flags.length && index <= count && reachable_count <= index
     ensures result <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> reachable_count,
         false ->
             match flags[index] {
                 true -> count_reachable_flags(flags, count, index + 1u64, reachable_count + 1u64),
                 false -> count_reachable_flags(flags, count, index + 1u64, reachable_count)
             }
-    }
+    };
+    outcome
 }
 
 public machine compute_reachable_from_roots(
@@ -1666,7 +1730,7 @@ public machine compute_reachable_from_roots(
     worklist_scratch: @mutable [u64]
 ) -> ReachabilityResult {
     let function_count: u64 = functions.length;
-    transition function_count <= 1u64 || reachable_out.length < function_count || worklist_scratch.length < function_count {
+    let outcome: ReachabilityResult = match function_count <= 1u64 || reachable_out.length < function_count || worklist_scratch.length < function_count {
         true -> failed_reachability_result(),
         false -> {
             clear_reach_flags(reachable_out, function_count, 0u64);
@@ -1689,5 +1753,6 @@ public machine compute_reachable_from_roots(
                 }
             }
         }
-    }
+    };
+    outcome
 }

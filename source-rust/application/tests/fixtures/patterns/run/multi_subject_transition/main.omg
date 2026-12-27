@@ -15,7 +15,9 @@ machine take(bits: @mutable u64) -> bool8 {
     (old & 1u64) == 1u64
 }
 machine classify(bits: @mutable u64) -> u64 {
-    transition (take(bits), take(bits)) {
+    let low: bool8 = take(bits);
+    let high: bool8 = take(bits);
+    transition (low, high) {
         (true, true) -> answer(1u64),
         (true, false) if $bits == 0u64 -> answer(1u64),
         (true, false) -> answer(2u64),
@@ -33,9 +35,10 @@ machine main() crashes? Trap {
     let first: u64 = classify(@mutable bits);
     let after_first: u64 = bits;
     let second: u64 = classify(@mutable bits);
-    transition first == 2u64 && after_first == 6u64 && second == 3u64 && bits == 1u64
+    let valid: bool8 = first == 2u64 && after_first == 6u64 && second == 3u64 && bits == 1u64
         && choose(@empty, @b) == 1u64 && choose(@empty, @empty) == 1u64
-        && choose(@a, @b) == 6u64 && choose(@a, @a) == 8u64 && choose(@a, @empty) == 4u64 {
+        && choose(@a, @b) == 6u64 && choose(@a, @a) == 8u64 && choose(@a, @empty) == 4u64;
+    transition valid {
         true -> done(), false -> wrong()
     }
     machine done() {}

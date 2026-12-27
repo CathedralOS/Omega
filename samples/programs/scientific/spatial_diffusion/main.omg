@@ -279,10 +279,10 @@ machine main(
         grid: @mutable |grid|::Grid
     )
         terminates? {
-        transition |grid|::valid(grid) {
+        match |grid|::valid(grid) {
             true -> execute(grid),
             false -> invalid()
-        }
+        };
     }
 
     machine execute(

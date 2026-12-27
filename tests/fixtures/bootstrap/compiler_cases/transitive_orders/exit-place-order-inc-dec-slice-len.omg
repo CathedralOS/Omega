@@ -17,7 +17,7 @@ machine insert_entry(state: @mutable State, buf: @mutable [Entry], entry: Entry)
     requires state.count <= buf.length
     ensures state.count <= buf.length
 {
-    match state.count < buf.length {
+    let outcome: bool8 = match state.count < buf.length {
         true -> {
             let current: u64 = state.count;
             shift_right(buf, 0u64, current);
@@ -26,7 +26,8 @@ machine insert_entry(state: @mutable State, buf: @mutable [Entry], entry: Entry)
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine remove_entry(state: @mutable State, buf: @mutable [Entry]) -> u64
@@ -34,7 +35,7 @@ machine remove_entry(state: @mutable State, buf: @mutable [Entry]) -> u64
     ensures state.count <= buf.length
 {
     let current: u64 = state.count;
-    match current > 0u64 {
+    let outcome: u64 = match current > 0u64 {
         true -> {
             let next: u64 = current - 1u64;
             shift_left(buf, 0u64, next);
@@ -42,7 +43,8 @@ machine remove_entry(state: @mutable State, buf: @mutable [Entry]) -> u64
             next
         },
         _ -> 0u64
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
@@ -62,5 +64,5 @@ machine main() -> u8 {
         true -> remove_entry(@mutable state, @mutable buf[..]),
         _ -> 99u64
     };
-    match ok1 && ok2 && !ok3 && after_rem == 1u64 && state.count == 1u64 { true -> 42u8, _ -> 1u8 }
+    transition ok1 && ok2 && !ok3 && after_rem == 1u64 && state.count == 1u64 { true -> 42u8, _ -> 1u8 }
 }

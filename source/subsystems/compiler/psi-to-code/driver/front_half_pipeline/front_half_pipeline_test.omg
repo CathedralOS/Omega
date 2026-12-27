@@ -44,7 +44,8 @@ public data FrontHalfTestFn = machine(bufs: @mutable FrontHalfTestBufs) reaches 
 
 public machine with_front_half_bufs<const Test: FrontHalfTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<FrontHalfTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -63,7 +64,7 @@ public machine with_front_half_bufs<const Test: FrontHalfTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait FrontHalfPipelineTests {
@@ -82,8 +83,9 @@ machine all_opt_selections(
 machine require_ok(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -158,7 +160,8 @@ machine seed_arithmetic_and_bitwise_program(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+{
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -283,7 +286,8 @@ machine seed_shifted_alu_and_logical_imm_program(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+{
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 1u64;
@@ -369,7 +373,8 @@ machine seed_control_call_and_storage_program(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+{
     seed_base_header(input, target_arch);
     input.function_count = 1u64;
     input.block_count = 3u64;
@@ -509,7 +514,8 @@ public machine test_positive_scalar_arithmetic_and_bitwise_for_x86_64_and_aarch6
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_arithmetic_and_bitwise_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -619,7 +625,8 @@ public machine test_exact_shift_and_add_require_their_own_facts_before_fusion(
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_alu_and_logical_imm_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -754,7 +761,8 @@ public machine test_positive_aarch64_shifted_alu_and_logical_imm_vs_x86_64(
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_shifted_alu_and_logical_imm_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -900,7 +908,8 @@ machine check_call_arguments(
     si_arg_vregs: @[u64]
 )
     requires si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS && si_arg_vregs.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-    crashes? Trap {
+    crashes? Trap
+{
     let direct: |selected_ir|::SelectedInstructionEntry = si_instructions[1];
     let external: |selected_ir|::SelectedInstructionEntry = si_instructions[2];
     require_ok(direct.opcode == |selected_ir|::SEL_OP_CALL_DIRECT && direct.call_target_id == 10 && direct.arguments.start == 0 && direct.arguments.count == 2);
@@ -914,7 +923,8 @@ public machine test_positive_control_branch_fusion_calls_and_storage_for_both_ta
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_control_call_and_storage_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -1019,7 +1029,8 @@ public machine test_negative_invalid_calling_policy_missing_entry_and_target_mis
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_arithmetic_and_bitwise_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -1179,7 +1190,8 @@ public machine test_negative_unsupported_op_bad_operand_reg_class_and_address_of
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_arithmetic_and_bitwise_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -1379,7 +1391,8 @@ public machine test_selection_and_rewrites_preserve_the_full_call_span(
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_control_call_and_storage_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -1468,7 +1481,8 @@ public machine test_front_half_empty_selections_disables_optional_optimizations(
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_arithmetic_and_bitwise_program(
         @mutable bufs.input_program,
         @mutable bufs.ad_types[..],
@@ -1521,7 +1535,8 @@ public machine test_admission_finds_entry_after_first_128_functions(
 )
     satisfies FrontHalfPipelineTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     seed_base_header(@mutable bufs.input_program, |abstract_ir|::TARGET_ARCH_X86_64);
     bufs.input_program.function_count = 129;
     bufs.input_program.block_count = 129;
@@ -1604,8 +1619,9 @@ public machine test_admission_finds_entry_after_first_128_functions(
             && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
             && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
-        terminates by 129 - index {
-        transition index < 129 {
+        terminates by 129 - index
+    {
+        match index < 129 {
             true -> {
                 ad_fns[index] = |abstract_ir|::AdmittedFunctionInput {
                     machine_id: index + 1,
@@ -1622,6 +1638,6 @@ public machine test_admission_finds_entry_after_first_128_functions(
                 seed_functions(input, ad_types, ad_bindings, ad_args, ad_ev_idx, ad_ev_rows, ad_fns, ad_blks, ad_ops, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }

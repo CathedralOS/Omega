@@ -18,7 +18,7 @@ public machine find_idx(
     target_id: u64
 ) -> u64
     ensures result <= count {
-    transition {
+    let outcome: u64 = match {
         dense_count > count || target_id == 0u64 -> count,
         target_id <= dense_count -> { target_id - 1u64 },
         dense_count == count || count - dense_count > sparse.length -> count,
@@ -27,7 +27,8 @@ public machine find_idx(
             let position: u64 = search_suffix(sparse, suffix_count);
             dense_count + position
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

@@ -7,7 +7,7 @@ machine pack_all(machine_count: u64, out_params: @mutable [u64], idx: u64) -> u6
     requires machine_count <= 4u64
     requires out_params.length >= 15u64
     requires idx <= machine_count {
-    match idx == machine_count {
+    transition idx == machine_count {
         true -> 0u64,
         false -> pack_one(out_params, idx * 4u64)
     }

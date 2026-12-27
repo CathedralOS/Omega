@@ -63,15 +63,17 @@ public machine build_block_index_table(
     indices: @mutable [BlockIndexEntry]
 ) -> bool8
     requires block_count <=
-    blocks.length && block_count <= indices.length {
-    match block_count == 0u64 {
+    blocks.length && block_count <= indices.length
+{
+    let outcome: bool8 = match block_count == 0u64 {
         true -> true,
         false -> {
             let first_id: u64 = blocks[0u64].block_id;
             indices[0u64] = BlockIndexEntry { block_id: first_id, index: 0u64 };
             copy_strictly_increasing(blocks, indices, 1u64, block_count, first_id)
         }
-    }
+    };
+    outcome
 
     machine copy_strictly_increasing(
         blocks: @[ThreadBlock],
@@ -82,8 +84,9 @@ public machine build_block_index_table(
     ) -> bool8
         requires count <=
         blocks.length && count <= indices.length && entry_index >= 1u64 && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        let outcome: bool8 = match entry_index < count {
             true -> {
                 let cur_id: u64 = blocks[entry_index].block_id;
                 match cur_id > prev_id {
@@ -100,7 +103,8 @@ public machine build_block_index_table(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine copy_remaining(
@@ -111,14 +115,15 @@ public machine build_block_index_table(
     )
         requires count <=
         blocks.length && count <= indices.length && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        match entry_index < count {
             true -> {
                 indices[entry_index] = BlockIndexEntry { block_id: blocks[entry_index].block_id, index: entry_index };
                 copy_remaining(blocks, indices, entry_index + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine sift_down_indices(
@@ -127,9 +132,10 @@ public machine build_block_index_table(
         heap_len: u64
     )
         requires heap_len <= indices.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_len - tail_count;
@@ -143,7 +149,7 @@ public machine build_block_index_table(
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && indices[largest_child].block_id > indices[root_index].block_id {
+                match heap_len - largest_child < heap_len - root_index && indices[largest_child].block_id > indices[root_index].block_id {
                     true -> {
                         let temporary: BlockIndexEntry = indices[root_index];
                         indices[root_index] = indices[largest_child];
@@ -154,7 +160,7 @@ public machine build_block_index_table(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_indices(
@@ -163,15 +169,16 @@ public machine build_block_index_table(
         remaining: u64
     )
         requires count <= indices.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
                 sift_down_indices(indices, index, count);
                 heapify_indices(indices, count, index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_indices(
@@ -179,8 +186,9 @@ public machine build_block_index_table(
         end: u64
     )
         requires end <= indices.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let max_entry: BlockIndexEntry = indices[0u64];
@@ -190,7 +198,7 @@ public machine build_block_index_table(
                 extract_indices(indices, last)
             },
             false -> {}
-        }
+        };
     }
 
     machine has_no_duplicates(
@@ -199,15 +207,17 @@ public machine build_block_index_table(
         count: u64
     ) -> bool8
         requires count <= indices.length && index >= 1u64 && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match indices[index - 1u64].block_id == indices[index].block_id {
                     true -> false,
                     false -> has_no_duplicates(indices, index + 1u64, count)
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -216,17 +226,19 @@ public machine lookup_block_index(
     count: u64,
     block_id: u64
 ) -> |cb|::OptU64
-    requires count <= indices.length {
-    transition block_id < count {
+    requires count <= indices.length
+{
+    let outcome: |cb|::OptU64 = match block_id < count {
         true -> {
             let direct: BlockIndexEntry = indices[block_id];
-            transition direct.block_id == block_id {
+            match direct.block_id == block_id {
                 true -> |cb|::OptU64 { some: true, value: direct.index },
                 false -> bsearch(indices, 0u64, count, block_id)
             }
         },
         false -> bsearch(indices, 0u64, count, block_id)
-    }
+    };
+    outcome
 
     machine bsearch(
         indices: @[BlockIndexEntry],
@@ -235,8 +247,9 @@ public machine lookup_block_index(
         block_id: u64
     ) -> |cb|::OptU64
         requires lo <= indices.length && span <= indices.length - lo
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: |cb|::OptU64 = match span > 0u64 {
             true -> {
                 let half: u64 = span >> 1u64;
                 match half < span && half < indices.length - lo {
@@ -269,7 +282,8 @@ public machine lookup_block_index(
                 }
             },
             false -> |cb|::OptU64 { some: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -278,7 +292,7 @@ public machine form_reaches_delta(
     reference_offset: u64,
     is_short_form: bool8
 ) -> |lg|::OptI64 {
-    match reference_offset > 9223372036854775807u64 {
+    transition reference_offset > 9223372036854775807u64 {
         true -> |lg|::OptI64 { some: false, value: 0i64 },
         false -> check_sub(delta, reference_offset as i64, is_short_form)
     }
@@ -288,9 +302,10 @@ public machine form_reaches_delta(
         ref_i64: i64,
         is_short_form: bool8
     ) -> |lg|::OptI64
-        requires ref_i64 >= 0i64 {
+        requires ref_i64 >= 0i64
+    {
         let can_sub: bool8 = delta >= 0i64 || (delta >= -2147483648i64 && ref_i64 <= 2147483648i64);
-        match can_sub {
+        let outcome: |lg|::OptI64 = match can_sub {
             true -> {
                 let disp: i64 = delta - ref_i64;
                 let fits: bool8 = match is_short_form {
@@ -303,7 +318,8 @@ public machine form_reaches_delta(
                 }
             },
             false -> |lg|::OptI64 { some: false, value: 0i64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -317,7 +333,8 @@ public machine thread_function_jumps(
     budget: |br|::RelaxWorkBudget
 ) -> ThreadOutcome
     requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length {
+    blocks.length && block_count <= indices.length && inst_count <= insts.length
+{
     let empty_usage: |br|::RelaxWorkUsage = |br|::RelaxWorkUsage {
         iterations: 1u64,
         rule_evaluations: 0u64,
@@ -325,7 +342,7 @@ public machine thread_function_jumps(
         validation_steps: 0u64,
         commits: 0u64
     };
-    match block_count > exits.length {
+    transition block_count > exits.length {
         true -> ThreadOutcome { status: THREAD_TOO_MANY_BLOCKS, usage: empty_usage },
         false -> run_bounded(blocks, block_count, insts, inst_count, indices, exits, budget, empty_usage)
     }
@@ -341,9 +358,10 @@ public machine thread_function_jumps(
         init_usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
         requires block_count <= exits.length && block_count <=
-        blocks.length && block_count <= indices.length && inst_count <= insts.length {
+        blocks.length && block_count <= indices.length && inst_count <= insts.length
+    {
         let built: bool8 = build_block_index_table(blocks, block_count, indices);
-        match !built {
+        let outcome: ThreadOutcome = match !built {
             true -> ThreadOutcome { status: THREAD_DUPLICATE_BLOCK, usage: init_usage },
             false -> {
                 let init_status: u8 = init_destinations(blocks, insts, inst_count, indices, exits, 0u64, block_count);
@@ -355,7 +373,8 @@ public machine thread_function_jumps(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_destinations(
@@ -369,8 +388,9 @@ public machine thread_function_jumps(
     ) -> u8
         requires count <= exits.length && count <=
         blocks.length && count <= indices.length && inst_count <= insts.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u8 = match index < count {
             true -> {
                 let block: ThreadBlock = blocks[index];
                 match block.inst_start <= inst_count && block.inst_len <= inst_count - block.inst_start {
@@ -409,7 +429,8 @@ public machine thread_function_jumps(
                 }
             },
             false -> THREAD_OK
-        }
+        };
+        outcome
     }
 
     machine walk_chain(
@@ -419,8 +440,9 @@ public machine thread_function_jumps(
         remaining: u64
     ) -> DestinationEntry
         requires count <= exits.length && current < count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: DestinationEntry = match remaining > 0u64 {
             true -> {
                 let st: DestinationEntry = exits[current];
                 match st.state == DEST_FORWARD {
@@ -461,7 +483,8 @@ public machine thread_function_jumps(
                     end_block_id: 0u64,
                     end_offset: 0u64
                 }
-        }
+        };
+        outcome
     }
 
     machine compress_chain(
@@ -472,8 +495,9 @@ public machine thread_function_jumps(
         remaining: u64
     )
         requires count <= exits.length && current < count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let st: DestinationEntry = exits[current];
                 match st.state == DEST_VISITING {
@@ -489,7 +513,7 @@ public machine thread_function_jumps(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine resolve_all_chains(
@@ -498,8 +522,9 @@ public machine thread_function_jumps(
         count: u64
     )
         requires count <= exits.length && start <= count
-        terminates by count - start {
-        transition start < count {
+        terminates by count - start
+    {
+        match start < count {
             true -> {
                 match exits[start].state == DEST_FORWARD {
                     true -> {
@@ -511,7 +536,7 @@ public machine thread_function_jumps(
                 resolve_all_chains(exits, start + 1u64, count)
             },
             false -> {}
-        }
+        };
     }
 
     machine redirect_insts(
@@ -525,8 +550,9 @@ public machine thread_function_jumps(
         usage: |br|::RelaxWorkUsage
     ) -> ThreadOutcome
         requires block_count <= exits.length && block_count <= indices.length && inst_count <= insts.length && index <= inst_count
-        terminates by inst_count - index {
-        transition index < inst_count {
+        terminates by inst_count - index
+    {
+        let outcome: ThreadOutcome = match index < inst_count {
             true -> {
                 let row: ThreadInst = insts[index];
                 match row.branch_kind == |br|::BRANCH_NONE {
@@ -631,6 +657,7 @@ public machine thread_function_jumps(
                 }
             },
             false -> ThreadOutcome { status: THREAD_OK, usage: usage }
-        }
+        };
+        outcome
     }
 }

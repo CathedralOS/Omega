@@ -116,7 +116,7 @@ machine u32_from_le(
 public machine invert_predicate(
     predicate: u8
 ) -> u8 {
-    match predicate {
+    transition predicate {
         0u8 -> PRED_ZERO_V1,
         1u8 -> PRED_NON_ZERO_V1,
         2u8 -> PRED_BRANCH_IF_ZERO_I64_V1,
@@ -134,7 +134,7 @@ public machine invert_predicate(
 public machine family_for_predicate(
     predicate: u8
 ) -> u8 {
-    match predicate {
+    transition predicate {
         0u8 -> FAMILY_CONDITIONAL_BRANCH_NON_ZERO,
         1u8 -> FAMILY_CONDITIONAL_BRANCH_ZERO,
         2u8 -> FAMILY_BRANCH_IF_NON_ZERO_I64,
@@ -153,7 +153,7 @@ public machine invert_aarch64_cond_word(
     instruction_word: u32
 ) -> OptInstructionWord {
     // `b.<cond> imm19`: top 8 bits = 0x54, bit 4 = 0. Condition is bits 3..0; XOR 1 inverts.
-    transition (instruction_word & 0xff000010u32) == 0x54000000u32 {
+    let outcome: OptInstructionWord = match (instruction_word & 0xff000010u32) == 0x54000000u32 {
         true -> OptInstructionWord { some: true, word: instruction_word ^ 1u32 },
         false -> {
             // `cbz` / `cbnz` (32-bit 0x34/0x35 or 64-bit 0xb4/0xb5): bit 24 distinguishes cbz vs cbnz.
@@ -162,7 +162,8 @@ public machine invert_aarch64_cond_word(
                 false -> OptInstructionWord { some: false, word: 0u32 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invert_branch_alternative(
@@ -171,10 +172,10 @@ public machine invert_branch_alternative(
     flipped_family: u8
 ) -> OptBranchAlternative {
     mutable updated_bytes: [u8; 8] = alternative.bytes;
-    transition {
+    let outcome: OptBranchAlternative = match {
         architecture == ARCH_X86_64 && alternative.field == FIELD_RELATIVE8 -> {
             // Short `jcc rel8`: [0x70..=0x7f, disp8]. Flipping bit 0 inverts the condition.
-            transition alternative.byte_length != 2u8 || updated_bytes[0u64] < 0x70u8 || updated_bytes[0u64] > 0x7fu8 {
+            match alternative.byte_length != 2u8 || updated_bytes[0u64] < 0x70u8 || updated_bytes[0u64] > 0x7fu8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                 false -> {
                     updated_bytes[0u64] = updated_bytes[0u64] ^ 1u8;
@@ -193,7 +194,7 @@ public machine invert_branch_alternative(
         },
         architecture == ARCH_X86_64 && alternative.field == FIELD_RELATIVE32 -> {
             // Near `jcc rel32`: [0x0f, 0x80..=0x8f, disp32]. Flipping bit 0 of byte 1 inverts.
-            transition alternative.byte_length != 6u8 || updated_bytes[0u64] != 0x0fu8 || updated_bytes[1u64] < 0x80u8 || updated_bytes[1u64] > 0x8fu8 {
+            match alternative.byte_length != 6u8 || updated_bytes[0u64] != 0x0fu8 || updated_bytes[1u64] < 0x80u8 || updated_bytes[1u64] > 0x8fu8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                 false -> {
                     updated_bytes[1u64] = updated_bytes[1u64] ^ 1u8;
@@ -211,12 +212,12 @@ public machine invert_branch_alternative(
             }
         },
         architecture == ARCH_AARCH64 && alternative.field == FIELD_AARCH64_CONDITIONAL19 -> {
-            transition alternative.byte_length != 4u8 {
+            match alternative.byte_length != 4u8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                 false -> {
                     let word: u32 = u32_from_le(updated_bytes[0u64], updated_bytes[1u64], updated_bytes[2u64], updated_bytes[3u64]);
                     let flipped: OptInstructionWord = invert_aarch64_cond_word(word);
-                    transition !flipped.some {
+                    match !flipped.some {
                         true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                         false -> {
                             updated_bytes[0u64] = (flipped.word & 255u32) as u8;
@@ -240,12 +241,12 @@ public machine invert_branch_alternative(
         },
         architecture == ARCH_AARCH64 && alternative.field == FIELD_AARCH64_BRANCH26 -> {
             // Widened conditional pair: word 0 is inverted short conditional over word 1 (`b imm26`).
-            transition alternative.byte_length != 8u8 {
+            match alternative.byte_length != 8u8 {
                 true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                 false -> {
                     let word_zero: u32 = u32_from_le(updated_bytes[0u64], updated_bytes[1u64], updated_bytes[2u64], updated_bytes[3u64]);
                     let flipped_zero: OptInstructionWord = invert_aarch64_cond_word(word_zero);
-                    transition !flipped_zero.some {
+                    match !flipped_zero.some {
                         true -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() },
                         false -> {
                             updated_bytes[0u64] = (flipped_zero.word & 255u32) as u8;
@@ -268,7 +269,8 @@ public machine invert_branch_alternative(
             }
         },
         _ -> OptBranchAlternative { some: false, alternative: empty_branch_alternative() }
-    }
+    };
+    outcome
 }
 
 public machine invert_control_alternatives(
@@ -277,25 +279,25 @@ public machine invert_control_alternatives(
     flipped_predicate: u8
 ) -> OptControlAlternatives {
     let flipped_family: u8 = family_for_predicate(flipped_predicate);
-    transition flipped_family == FAMILY_INVALID {
+    let outcome: OptControlAlternatives = match flipped_family == FAMILY_INVALID {
         true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
         false -> {
             let flipped_baseline: OptBranchAlternative = invert_branch_alternative(architecture, original.baseline, flipped_family);
-            transition !flipped_baseline.some {
+            match !flipped_baseline.some {
                 true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
                 false -> {
                     let flipped_widened: OptBranchAlternative = match original.has_widened {
                         true -> invert_branch_alternative(architecture, original.widened, flipped_family),
                         false -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
                     };
-                    transition !flipped_widened.some {
+                    match !flipped_widened.some {
                         true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
                         false -> {
                             let flipped_shortened: OptBranchAlternative = match original.has_shortened {
                                 true -> invert_branch_alternative(architecture, original.shortened, flipped_family),
                                 false -> OptBranchAlternative { some: true, alternative: empty_branch_alternative() }
                             };
-                            transition !flipped_shortened.some {
+                            match !flipped_shortened.some {
                                 true -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() },
                                 false ->
                                     OptControlAlternatives {
@@ -314,7 +316,8 @@ public machine invert_control_alternatives(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Sort control-alternative override entries by `instruction_id` in ascending order
@@ -324,7 +327,8 @@ public machine sort_control_overrides(
     overrides: @mutable [ControlOverrideEntry],
     override_count: u64
 )
-    requires override_count <= overrides.length {
+    requires override_count <= overrides.length
+{
     match override_count > 1u64 {
         true ->
             match is_overrides_sorted(overrides, override_count, 1u64) {
@@ -335,7 +339,7 @@ public machine sort_control_overrides(
                 }
             },
         false -> {}
-    }
+    };
 
     machine is_overrides_sorted(
         entries: @[ControlOverrideEntry],
@@ -343,12 +347,13 @@ public machine sort_control_overrides(
         index: u64
     ) -> bool8
         requires count <= entries.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
-                transition index > 0u64 {
+                match index > 0u64 {
                     true -> {
-                        transition entries[index - 1u64].instruction_id <= entries[index].instruction_id {
+                        match entries[index - 1u64].instruction_id <= entries[index].instruction_id {
                             true -> is_overrides_sorted(entries, count, index + 1u64),
                             false -> false
                         }
@@ -357,7 +362,8 @@ public machine sort_control_overrides(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine sift_down_overrides(
@@ -366,9 +372,10 @@ public machine sort_control_overrides(
         heap_len: u64
     )
         requires heap_len <= entries.length && root_index < heap_len
-        terminates by heap_len - root_index {
+        terminates by heap_len - root_index
+    {
         let remaining_after_root: u64 = (heap_len - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
                 let left_child: u64 = heap_len - tail_count;
@@ -382,7 +389,7 @@ public machine sort_control_overrides(
                     },
                     false -> left_child
                 };
-                transition heap_len - largest_child < heap_len - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
+                match heap_len - largest_child < heap_len - root_index && entries[largest_child].instruction_id > entries[root_index].instruction_id {
                     true -> {
                         let temporary: ControlOverrideEntry = entries[root_index];
                         entries[root_index] = entries[largest_child];
@@ -393,7 +400,7 @@ public machine sort_control_overrides(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine heapify_overrides(
@@ -402,15 +409,16 @@ public machine sort_control_overrides(
         remaining: u64
     )
         requires count <= entries.length && remaining <= count
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             true -> {
                 let index: u64 = remaining - 1u64;
                 sift_down_overrides(entries, index, count);
                 heapify_overrides(entries, count, index)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract_overrides(
@@ -418,8 +426,9 @@ public machine sort_control_overrides(
         end: u64
     )
         requires end <= entries.length
-        terminates by end {
-        transition end > 1u64 {
+        terminates by end
+    {
+        match end > 1u64 {
             true -> {
                 let last: u64 = end - 1u64;
                 let max_entry: ControlOverrideEntry = entries[0u64];
@@ -429,7 +438,7 @@ public machine sort_control_overrides(
                 extract_overrides(entries, last)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -440,24 +449,25 @@ machine binary_search_overrides(
     target_id: u32
 ) -> OptControlAlternatives
     requires low_index <= entries.length && span <= entries.length - low_index
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: OptControlAlternatives = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= entries.length - low_index {
+            match half < span && half <= entries.length - low_index {
                 true -> {
                     let remaining_after_half: u64 = span - half;
-                    transition remaining_after_half >= 1u64 {
+                    match remaining_after_half >= 1u64 {
                         true -> {
                             let mid_index: u64 = low_index + half;
                             let right_span: u64 = remaining_after_half - 1u64;
                             let entry: ControlOverrideEntry = entries[mid_index];
-                            transition {
+                            match {
                                 entry.instruction_id == target_id -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
                                 target_id < entry.instruction_id -> binary_search_overrides(entries, low_index, half, target_id),
                                 _ -> {
                                     let next_low: u64 = mid_index + 1u64;
-                                    transition next_low <= entries.length && right_span <= entries.length - next_low {
+                                    match next_low <= entries.length && right_span <= entries.length - next_low {
                                         true -> binary_search_overrides(entries, next_low, right_span, target_id),
                                         false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
                                     }
@@ -471,7 +481,8 @@ machine binary_search_overrides(
             }
         },
         false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-    }
+    };
+    outcome
 }
 
 // Binary search sorted PGO overrides, falling back to an unsorted stage-11 base table
@@ -483,17 +494,19 @@ public machine resolved_controls_get(
     override_count: u64,
     instruction_id: u32
 ) -> OptControlAlternatives
-    requires base_count <= base_entries.length && override_count <= sorted_overrides.length {
-    transition override_count > 0u64 {
+    requires base_count <= base_entries.length && override_count <= sorted_overrides.length
+{
+    let outcome: OptControlAlternatives = match override_count > 0u64 {
         true -> {
             let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
-            transition override_hit.some {
+            match override_hit.some {
                 true -> override_hit,
                 false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
             }
         },
         false -> linear_lookup(base_entries, base_count, instruction_id, 0u64)
-    }
+    };
+    outcome
 
     machine linear_lookup(
         entries: @[ControlOverrideEntry],
@@ -502,17 +515,19 @@ public machine resolved_controls_get(
         entry_index: u64
     ) -> OptControlAlternatives
         requires count <= entries.length && entry_index <= count
-        terminates by count - entry_index {
-        transition entry_index < count {
+        terminates by count - entry_index
+    {
+        let outcome: OptControlAlternatives = match entry_index < count {
             true -> {
                 let entry: ControlOverrideEntry = entries[entry_index];
-                transition entry.instruction_id == target_id {
+                match entry.instruction_id == target_id {
                     true -> OptControlAlternatives { some: true, alternatives: entry.alternatives },
                     false -> linear_lookup(entries, count, target_id, entry_index + 1u64)
                 }
             },
             false -> OptControlAlternatives { some: false, alternatives: empty_control_alternatives() }
-        }
+        };
+        outcome
     }
 }
 
@@ -525,17 +540,19 @@ public machine resolved_controls_get_sorted(
     override_count: u64,
     instruction_id: u32
 ) -> OptControlAlternatives
-    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length {
-    transition override_count > 0u64 {
+    requires base_count <= sorted_base_entries.length && override_count <= sorted_overrides.length
+{
+    let outcome: OptControlAlternatives = match override_count > 0u64 {
         true -> {
             let override_hit: OptControlAlternatives = binary_search_overrides(sorted_overrides, 0u64, override_count, instruction_id);
-            transition override_hit.some {
+            match override_hit.some {
                 true -> override_hit,
                 false -> binary_search_overrides(sorted_base_entries, 0u64, base_count, instruction_id)
             }
         },
         false -> binary_search_overrides(sorted_base_entries, 0u64, base_count, instruction_id)
-    }
+    };
+    outcome
 }
 
 // Merge rotated backedge overrides into `overrides[..override_count]` and sort by
@@ -547,25 +564,27 @@ public machine extend_backedge_overrides(
     backedges: @[ControlOverrideEntry],
     backedge_count: u64
 ) -> OptOverrideCount
-    requires override_count <= overrides.length && backedge_count <= backedges.length {
-    transition backedge_count == 0u64 {
+    requires override_count <= overrides.length && backedge_count <= backedges.length
+{
+    let outcome: OptOverrideCount = match backedge_count == 0u64 {
         true -> OptOverrideCount { ok: true, count: override_count },
         false -> {
             let remaining_cap: u64 = overrides.length - override_count;
-            transition backedge_count > remaining_cap {
+            match backedge_count > remaining_cap {
                 true -> OptOverrideCount { ok: false, count: override_count },
                 false -> {
                     let total_count: u64 = override_count + backedge_count;
                     append_backedges(overrides, override_count, backedges, backedge_count, 0u64);
                     sort_control_overrides(overrides, total_count);
-                    transition has_strictly_increasing_override_ids(overrides, total_count, 1u64) {
+                    match has_strictly_increasing_override_ids(overrides, total_count, 1u64) {
                         true -> OptOverrideCount { ok: true, count: total_count },
                         false -> OptOverrideCount { ok: false, count: override_count }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine append_backedges(
         destination: @mutable [ControlOverrideEntry],
@@ -575,14 +594,15 @@ public machine extend_backedge_overrides(
         index: u64
     )
         requires dst_offset <= destination.length && count <= destination.length - dst_offset && count <= source.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 destination[dst_offset + index] = source[index];
                 append_backedges(destination, dst_offset, source, count, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine has_strictly_increasing_override_ids(
@@ -591,14 +611,15 @@ public machine extend_backedge_overrides(
         index: u64
     ) -> bool8
         requires count <= entries.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
-                transition index > 0u64 {
+                match index > 0u64 {
                     true -> {
                         let prev: ControlOverrideEntry = entries[index - 1u64];
                         let current: ControlOverrideEntry = entries[index];
-                        transition prev.instruction_id < current.instruction_id {
+                        match prev.instruction_id < current.instruction_id {
                             true -> has_strictly_increasing_override_ids(entries, count, index + 1u64),
                             false -> false
                         }
@@ -607,7 +628,8 @@ public machine extend_backedge_overrides(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -619,21 +641,22 @@ machine lower_bound_guard_u32(
 ) -> u64
     requires low_index <= guards.length && span <= guards.length - low_index
     ensures result <= guards.length
-    terminates by span {
-    transition span > 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span > 0u64 {
         true -> {
             let half: u64 = span / 2u64;
-            transition half < span && half <= guards.length - low_index {
+            match half < span && half <= guards.length - low_index {
                 true -> {
                     let remaining_after_half: u64 = span - half;
-                    transition remaining_after_half >= 1u64 {
+                    match remaining_after_half >= 1u64 {
                         true -> {
                             let mid_index: u64 = low_index + half;
                             let right_span: u64 = remaining_after_half - 1u64;
-                            transition guards[mid_index] < target_id {
+                            match guards[mid_index] < target_id {
                                 true -> {
                                     let next_low: u64 = mid_index + 1u64;
-                                    transition next_low <= guards.length && right_span <= guards.length - next_low {
+                                    match next_low <= guards.length && right_span <= guards.length - next_low {
                                         true -> lower_bound_guard_u32(guards, next_low, right_span, target_id),
                                         false -> low_index
                                     }
@@ -648,7 +671,8 @@ machine lower_bound_guard_u32(
             }
         },
         false -> low_index
-    }
+    };
+    outcome
 }
 
 // Insert a fallthrough guard instruction ID into sorted deduplicated `guards[..guard_count]`
@@ -658,10 +682,11 @@ public machine record_fallthrough_guard_sorted(
     guard_count: u64,
     instruction_id: u32
 ) -> OptOverrideCount
-    requires guard_count <= guards.length {
-    transition guard_count == 0u64 {
+    requires guard_count <= guards.length
+{
+    let outcome: OptOverrideCount = match guard_count == 0u64 {
         true -> {
-            transition guards.length > 0u64 {
+            match guards.length > 0u64 {
                 true -> {
                     guards[0u64] = instruction_id;
                     OptOverrideCount { ok: true, count: 1u64 }
@@ -671,9 +696,9 @@ public machine record_fallthrough_guard_sorted(
         },
         false -> {
             let last_id: u32 = guards[guard_count - 1u64];
-            transition {
+            match {
                 last_id < instruction_id -> {
-                    transition guard_count < guards.length {
+                    match guard_count < guards.length {
                         true -> {
                             guards[guard_count] = instruction_id;
                             OptOverrideCount { ok: true, count: guard_count + 1u64 }
@@ -684,10 +709,10 @@ public machine record_fallthrough_guard_sorted(
                 last_id == instruction_id -> OptOverrideCount { ok: true, count: guard_count },
                 _ -> {
                     let position: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
-                    transition position < guard_count && guards[position] == instruction_id {
+                    match position < guard_count && guards[position] == instruction_id {
                         true -> OptOverrideCount { ok: true, count: guard_count },
                         false -> {
-                            transition guard_count < guards.length && position <= guard_count {
+                            match guard_count < guards.length && position <= guard_count {
                                 true -> {
                                     shift_guards_right(guards, position, guard_count);
                                     guards[position] = instruction_id;
@@ -700,7 +725,8 @@ public machine record_fallthrough_guard_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine shift_guards_right(
         buffer: @mutable [u32],
@@ -708,15 +734,16 @@ public machine record_fallthrough_guard_sorted(
         cursor: u64
     )
         requires stop_pos <= cursor && cursor < buffer.length
-        terminates by cursor - stop_pos {
-        transition cursor > stop_pos {
+        terminates by cursor - stop_pos
+    {
+        match cursor > stop_pos {
             true -> {
                 let prev: u64 = cursor - 1u64;
                 buffer[cursor] = buffer[prev];
                 shift_guards_right(buffer, stop_pos, prev)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -727,12 +754,14 @@ public machine is_fallthrough_guard_sorted(
     guard_count: u64,
     instruction_id: u32
 ) -> bool8
-    requires guard_count <= guards.length {
-    transition guard_count > 0u64 {
+    requires guard_count <= guards.length
+{
+    let outcome: bool8 = match guard_count > 0u64 {
         true -> {
             let position: u64 = lower_bound_guard_u32(guards, 0u64, guard_count, instruction_id);
             position < guard_count && guards[position] == instruction_id
         },
         false -> false
-    }
+    };
+    outcome
 }

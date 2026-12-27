@@ -26,7 +26,8 @@ use {omega}/language/core/concurrency/wait_wake.omg as core_wait;
 public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
     machine query(
     ) -> |cpu_topology|::CpuTopology
-        reaches |core_wait|::WaitWake {
+        reaches |core_wait|::WaitWake
+    {
         mutable buffer: [u64; 1024];
         zero_buf(@mutable buffer, 0u64, 1024u64);
         mutable returned_len: u32 = 8192u32;
@@ -43,7 +44,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         )
             requires index <= 1024u64, remaining <= 1024u64, index + remaining == 1024u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             transition remaining > 0u64 {
                 true -> zero_one(buffer, index, remaining),
                 false -> done()
@@ -57,18 +59,21 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         )
             requires index < 1024u64, remaining <= 1024u64, remaining > 0u64, index + remaining == 1024u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             buffer[index] = 0u64;
             zero_buf(buffer, index + 1u64, remaining - 1u64)
         }
 
         machine done()
-            reaches none {
+            reaches none
+        {
         }
 
         machine fallback_system_info(
         ) -> |cpu_topology|::CpuTopology
-            reaches |core_wait|::WaitWake {
+            reaches |core_wait|::WaitWake
+        {
             mutable info: [u64; 6];
             info[0] = 0u64;
             info[1] = 0u64;
@@ -97,7 +102,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             buffer: @[u64; 1024],
             returned_len: u32
         ) -> |cpu_topology|::CpuTopology
-            reaches none {
+            reaches none
+        {
             let raw_count: u64 = (returned_len as u64) / 32u64;
             let count: u64 = clamp_256(raw_count);
             scan_records(buffer, 0u64, count, 0u64, 0u64, 0u64, 0u64, 0u64)
@@ -107,7 +113,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
             count: u64
         ) -> u64
             ensures result <= 256u64
-            reaches none {
+            reaches none
+        {
             transition count > 256u64 {
                 true -> 256u64,
                 false -> count
@@ -121,7 +128,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> u64
             requires bits_left <= 64u64
             terminates by bits_left
-            reaches none {
+            reaches none
+        {
             transition bits_left > 0u64 {
                 true -> popcount_u64(mask >> 1u64, bits_left - 1u64, accumulator +% (mask & 1u64)),
                 false -> accumulator
@@ -140,7 +148,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires index <= 256u64, remaining <= 256u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             transition remaining > 0u64 && index < 256u64 {
                 true -> scan_one(buffer, index, remaining, phys, log, line, l1d, l2),
                 false ->
@@ -168,15 +177,20 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires index < 256u64, remaining <= 256u64, remaining > 0u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             let base: u64 = index * 4u64;
             let w0: u64 = buffer[base];
             let w1: u64 = buffer[base + 1u64];
             let w2: u64 = buffer[base + 2u64];
             let w3: u64 = buffer[base + 3u64];
             let rel: u64 = w1 & 4294967295u64;
+            let logical: u64 = match rel == 0u64 {
+                true -> log +% popcount_u64(w0, 64u64, 0u64),
+                false -> log
+            };
             transition rel == 0u64 {
-                true -> scan_records(buffer, index + 1u64, remaining - 1u64, phys +% 1u64, log +% popcount_u64(w0, 64u64, 0u64), line, l1d, l2),
+                true -> scan_records(buffer, index + 1u64, remaining - 1u64, phys +% 1u64, logical, line, l1d, l2),
                 false -> check_cache(buffer, index, remaining, phys, log, line, l1d, l2, rel, w2, w3)
             }
         }
@@ -196,7 +210,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires index < 256u64, remaining <= 256u64, remaining > 0u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             transition rel == 2u64 {
                 true -> apply_cache(buffer, index, remaining, phys, log, line, l1d, l2, w2, w3),
                 false -> scan_records(buffer, index + 1u64, remaining - 1u64, phys, log, line, l1d, l2)
@@ -217,7 +232,8 @@ public WindowsCpuTopologyHost satisfies |cpu_topology|::CpuTopologyHost {
         ) -> |cpu_topology|::CpuTopology
             requires index < 256u64, remaining <= 256u64, remaining > 0u64
             terminates by remaining
-            reaches none {
+            reaches none
+        {
             let level: u64 = w2 & 255u64;
             let line_size: u64 = (w2 >> 16u64) & 65535u64;
             let cache_size: u64 = (w2 >> 32u64) & 4294967295u64;

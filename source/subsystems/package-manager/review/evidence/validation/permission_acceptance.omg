@@ -48,7 +48,8 @@ machine text_range_valid(
     range: |pr|::TextRange,
     pool_len: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     range.start <= MAX_POOL_LEN && range.len <= MAX_POOL_LEN && range.start <= pool_len && range.len <= pool_len - range.start
 }
 
@@ -56,7 +57,8 @@ machine digest_cmp(
     left_slice: [u8; 32],
     bytes: [u8; 32]
 ) -> u8
-    reaches none {
+    reaches none
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -66,7 +68,8 @@ machine digest_cmp(
     ) -> u8
         requires index <= 32u64
         reaches none
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         transition {
             index >= 32u64 -> 0u8,
             left_slice[index] < bytes[index] -> 1u8,
@@ -80,7 +83,8 @@ machine bytes_cmp(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     cmp(left_slice, bytes, 0u64)
 
     machine cmp(
@@ -90,8 +94,9 @@ machine bytes_cmp(
     ) -> u8
         requires index <= left_slice.length && index <= bytes.length
         reaches none
-        terminates by left_slice.length - index {
-        transition {
+        terminates by left_slice.length - index
+    {
+        let outcome: u8 = match {
             index >= left_slice.length ->
                 match left_slice.length < bytes.length {
                     true -> 1u8,
@@ -101,7 +106,8 @@ machine bytes_cmp(
             left_slice[index] < bytes[index] -> 1u8,
             left_slice[index] > bytes[index] -> 2u8,
             _ -> cmp(left_slice, bytes, index + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -111,16 +117,18 @@ machine text_cmp(
     pool_b: @[u8],
     right: |pr|::TextRange
 ) -> u8
-    reaches none {
-    match left.start <= MAX_POOL_LEN && left.len <= MAX_POOL_LEN && left.start + left.len <= pool_a.length && right.start <= MAX_POOL_LEN && right.len <= MAX_POOL_LEN
-            && right.start + right.len <= pool_b.length {
+    reaches none
+{
+    let outcome: u8 = match left.start <= MAX_POOL_LEN && left.len <= MAX_POOL_LEN && left.start + left.len <= pool_a.length && right.start <= MAX_POOL_LEN
+            && right.len <= MAX_POOL_LEN && right.start + right.len <= pool_b.length {
         true -> {
             let a_end: u64 = left.start + left.len;
             let b_end: u64 = right.start + right.len;
             bytes_cmp(@pool_a[left.start..a_end], @pool_b[right.start..b_end])
         },
         _ -> TEXT_CMP_INVALID
-    }
+    };
+    outcome
 }
 
 machine row_cmp(
@@ -129,9 +137,10 @@ machine row_cmp(
     right: AcceptedPermissionRow,
     pool_b: @[u8]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let dk: u8 = digest_cmp(left.key_digest, right.key_digest);
-    match dk != 0u8 {
+    transition dk != 0u8 {
         true -> dk,
         false -> text_cmp(pool_a, left.canonical_text, pool_b, right.canonical_text)
     }
@@ -144,24 +153,27 @@ public machine check_acceptance_subject(
     package: |sp|::PackageKeyIdentity,
     target: u8
 ) -> u8
-    reaches none {
-    match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
+    reaches none
+{
+    let outcome: u8 = match header.schema_version != |pr|::PACKAGE_POLICY_ROW_VERSION {
         true -> ACCEPT_ERR_OBSOLETE_SCHEMA,
         false ->
             match digest_cmp(package.digest, header.package.digest) != 0u8 || target != header.target {
                 true -> ACCEPT_ERR_SUBJECT_MISMATCH,
                 false -> ACCEPT_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine policy_row_accepted_entry(
     row: |pr|::PackagePolicyRow,
     key_pool: @[u8]
 ) -> AcceptedEntryResult
-    reaches none {
+    reaches none
+{
     mutable zero_key: [u8; 32];
-    match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
+    let outcome: AcceptedEntryResult = match row.key_bytes.start <= MAX_POOL_LEN && row.key_bytes.len <= MAX_POOL_LEN && row.key_bytes.start + row.key_bytes.len <= key_pool.length {
         true -> {
             let end: u64 = row.key_bytes.start + row.key_bytes.len;
             AcceptedEntryResult {
@@ -176,7 +188,8 @@ public machine policy_row_accepted_entry(
                 valid: false,
                 entry: AcceptedPermissionRow { key_digest: zero_key, canonical_text: row.canonical_text }
             }
-    }
+    };
+    outcome
 }
 
 // Compares candidate `rows` against lock `accepted_rows` across arbitrary lock order:
@@ -194,14 +207,15 @@ public machine compare_permission_rows(
     scratch_cand: @mutable [AcceptedPermissionRow],
     scratch_acc: @mutable [AcceptedPermissionRow]
 ) -> CompareRowsResult
-    reaches none {
+    reaches none
+{
     let inputs_valid: bool8 = accepted_rows_valid(accepted_rows, accepted_text_pool.length, 0u64) && candidate_rows_valid(
         candidate_rows,
         candidate_key_pool.length,
         candidate_text_pool.length,
         0u64
     );
-    match !inputs_valid {
+    let outcome: CompareRowsResult = match !inputs_valid {
         true -> compare_status(ACCEPT_ERR_INVALID_SPAN),
         false -> {
             let acc_sorted: bool8 = match accepted_rows.length <= 1u64 {
@@ -234,12 +248,14 @@ public machine compare_permission_rows(
                 _ -> compare_collected_rows(accepted_rows, accepted_text_pool, acc_sorted, candidate_text_pool, scratch_cand, scratch_acc)
             }
         }
-    }
+    };
+    outcome
 
     machine compare_status(
         status: u8
     ) -> CompareRowsResult
-        reaches none {
+        reaches none
+    {
         CompareRowsResult {
             status: status,
             unaccepted_component_count: 0u64,
@@ -256,9 +272,10 @@ public machine compare_permission_rows(
         scratch_acc: @mutable [AcceptedPermissionRow]
     ) -> CompareRowsResult
         requires accepted_rows.length <= scratch_cand.length
-        reaches none {
+        reaches none
+    {
         let count: u64 = accepted_rows.length;
-        match {
+        let outcome: CompareRowsResult = match {
             count == 0u64 -> compare_status(ACCEPT_OK),
             rows_equal(@scratch_cand[0..count], candidate_text_pool, accepted_rows, accepted_text_pool, 0u64) -> compare_status(ACCEPT_OK),
             count <= 1u64 -> compare_status(ACCEPT_ERR_POLICY_DIFFERS),
@@ -290,7 +307,8 @@ public machine compare_permission_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine accepted_rows_valid(
@@ -300,15 +318,17 @@ public machine compare_permission_rows(
     ) -> bool8
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match text_range_valid(rows[index].canonical_text, pool_len) {
                     true -> accepted_rows_valid(rows, pool_len, index + 1u64),
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine candidate_rows_valid(
@@ -319,8 +339,9 @@ public machine compare_permission_rows(
     ) -> bool8
         requires index <= cands.length
         reaches none
-        terminates by cands.length - index {
-        transition index < cands.length {
+        terminates by cands.length - index
+    {
+        let outcome: bool8 = match index < cands.length {
             true -> {
                 let row: |pr|::PackagePolicyRow = cands[index];
                 let kind_ok: bool8 = row.kind <= |pr|::ROW_KIND_PUBLIC_MATHEMATICAL_DEFINITION;
@@ -334,7 +355,8 @@ public machine compare_permission_rows(
                 }
             },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine is_rows_sorted(
@@ -344,15 +366,17 @@ public machine compare_permission_rows(
     ) -> bool8
         requires index >= 1u64 && index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        transition index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index < rows.length {
             true ->
                 match row_cmp(rows[index - 1u64], pool, rows[index], pool) >= 2u8 {
                     true -> false,
                     false -> is_rows_sorted(rows, pool, index + 1u64)
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 
     machine accepted_contains_sorted(
@@ -364,8 +388,9 @@ public machine compare_permission_rows(
         span: u64
     ) -> bool8
         reaches none
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let half: u64 = span / 2u64;
@@ -385,7 +410,8 @@ public machine compare_permission_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine accepted_contains(
@@ -397,15 +423,17 @@ public machine compare_permission_rows(
     ) -> bool8
         requires position <= accepted.length
         reaches none
-        terminates by accepted.length - position {
-        transition position < accepted.length {
+        terminates by accepted.length - position
+    {
+        let outcome: bool8 = match position < accepted.length {
             true ->
                 match row_cmp(accepted[position], acc_pool, cand, cand_pool) == 0u8 {
                     true -> true,
                     false -> accepted_contains(accepted, acc_pool, cand, cand_pool, position + 1u64)
                 },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine collect_consent_rows(
@@ -424,8 +452,9 @@ public machine compare_permission_rows(
         requires index <= cands.length && written <= out.length && unacc_count <= index
         ensures result.written <= out.length
         reaches none
-        terminates by cands.length - index {
-        match index >= cands.length {
+        terminates by cands.length - index
+    {
+        let outcome: CollectResult = match index >= cands.length {
             true ->
                 CollectResult {
                     invalid_span: false,
@@ -493,7 +522,8 @@ public machine compare_permission_rows(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_accepted(
@@ -503,14 +533,15 @@ public machine compare_permission_rows(
     )
         requires source.length <= destination.length && index <= source.length
         reaches none
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[index] = source[index];
                 copy_accepted(source, destination, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine shift_down(
@@ -521,8 +552,9 @@ public machine compare_permission_rows(
     )
         requires slot_index < rows.length
         reaches none
-        terminates by slot_index {
-        transition slot_index > 0u64 {
+        terminates by slot_index
+    {
+        match slot_index > 0u64 {
             true -> {
                 let prev_index: u64 = slot_index - 1u64;
                 let left: AcceptedPermissionRow = rows[prev_index];
@@ -539,7 +571,7 @@ public machine compare_permission_rows(
             _ -> {
                 rows[0u64] = key;
             }
-        }
+        };
     }
 
     machine sort_rows(
@@ -549,10 +581,11 @@ public machine compare_permission_rows(
     )
         requires row_index <= rows.length
         reaches none
-        terminates by rows.length - row_index {
-        transition row_index < rows.length {
+        terminates by rows.length - row_index
+    {
+        match row_index < rows.length {
             true -> {
-                transition row_index > 0u64 {
+                match row_index > 0u64 {
                     true -> {
                         let prev_index: u64 = row_index - 1u64;
                         let left: AcceptedPermissionRow = rows[prev_index];
@@ -570,7 +603,7 @@ public machine compare_permission_rows(
                 }
             },
             _ -> {}
-        }
+        };
     }
 
     machine rows_equal(
@@ -582,15 +615,17 @@ public machine compare_permission_rows(
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
         reaches none
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match row_cmp(left_slice[index], pool_a, bytes[index], pool_b) == 0u8 {
                     true -> rows_equal(left_slice, pool_a, bytes, pool_b, index + 1u64),
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 

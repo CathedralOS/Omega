@@ -10,7 +10,8 @@ public trait PairMemoryAndCleanupTests {
 public data PairMemoryAndCleanupTestFn = machine() crashes? Trap;
 
 public machine run_pair_memory_and_cleanup_test<const Test: PairMemoryAndCleanupTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
@@ -18,8 +19,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -29,7 +31,8 @@ machine require_true(
 
 public machine test_pair_memory_load_store_and_remaps()
     satisfies PairMemoryAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|pm|::intervals_disjoint(0u32, 8u32, 8u32, 8u32));
     require_true(!|pm|::intervals_disjoint(0u32, 16u32, 8u32, 8u32));
 
@@ -270,7 +273,8 @@ public machine test_pair_memory_load_store_and_remaps()
 
 public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     satisfies PairMemoryAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Dead CompareI64 + MaterializeEqual elimination with NZCV liveness.
     let insts: [|cl|::CleanupInst; 4] = [
         |cl|::CleanupInst {
@@ -465,7 +469,8 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
 
 public machine test_pair_memory_and_cleanup_fail_closed()
     satisfies PairMemoryAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. intervals_disjoint fails closed on 0-width intervals even at boundary offsets.
     require_true(!|pm|::intervals_disjoint(8u32, 0u32, 8u32, 8u32));
     require_true(!|pm|::intervals_disjoint(8u32, 8u32, 8u32, 0u32));
@@ -655,7 +660,8 @@ public machine test_pair_memory_and_cleanup_fail_closed()
 
 public machine test_wired_all_pair_memory_and_cleanup_entrypoints()
     satisfies PairMemoryAndCleanupTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|entry|::pair_memory_cleanup_is_materialize_bool(1u8));
     require_true(!|entry|::pair_memory_cleanup_is_materialize_bool(0u8));
     require_true(|entry|::pair_memory_is_pair_candidate_kind(1u8));

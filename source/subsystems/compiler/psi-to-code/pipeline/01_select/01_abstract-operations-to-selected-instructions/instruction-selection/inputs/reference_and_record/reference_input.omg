@@ -134,7 +134,7 @@ public machine resolve_source_access(
     has_descriptor_access: bool8,
     descriptor_access: |rri|::BorrowAccessKind
 ) -> SourceAccessResult {
-    match origin_kind == SOURCE_ORIGIN_PARAMETER {
+    let outcome: SourceAccessResult = match origin_kind == SOURCE_ORIGIN_PARAMETER {
         true -> {
             let is_owned: bool8 = match declared_access {
                 |rri|::BorrowAccessKind::Owned -> true,
@@ -201,7 +201,8 @@ public machine resolve_source_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_native_address_borrow(
@@ -217,7 +218,7 @@ public machine validate_native_address_borrow(
     };
     let base_ok: bool8 = destination_admitted && is_affine && !request.has_qualification_establishments && !request.has_claims && !request.has_scalar_result
         && request.shape_matches && request.home_matches;
-    match base_ok {
+    let outcome: NativeAddressPlan = match base_ok {
         false -> NativeAddressPlan { valid: false, carries_scalar_codec: false },
         true -> {
             let needs_scalar_codec: bool8 = !request.has_element_count && request.referent_is_scalar;
@@ -230,14 +231,15 @@ public machine validate_native_address_borrow(
                 false -> NativeAddressPlan { valid: true, carries_scalar_codec: false }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine borrow_access_equals(
     left_access: |rri|::BorrowAccessKind,
     right_access: |rri|::BorrowAccessKind
 ) -> bool8 {
-    match left_access {
+    let outcome: bool8 = match left_access {
         |rri|::BorrowAccessKind::Owned ->
             match right_access {
                 |rri|::BorrowAccessKind::Owned -> true,
@@ -258,7 +260,8 @@ machine borrow_access_equals(
                 |rri|::BorrowAccessKind::WriteOnlyBorrow -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine establishment_access_compatible(
@@ -300,7 +303,7 @@ public machine plan_establishment_address(
     };
     let header_ok: bool8 = !request.has_scalar_result && request.shape_matches && is_affine && !request.has_qualification_establishments && !request.has_claims
         && request.home_matches && request.runtime_indices_match && establishment_access_compatible(request.kind, request.source_access, request.target_access);
-    match header_ok {
+    let outcome: EstablishmentPlan = match header_ok {
         false -> EstablishmentPlan {
                 valid: false,
                 load_pointer: false,
@@ -335,7 +338,8 @@ public machine plan_establishment_address(
                 use_logical_scalar_codec: use_logical_scalar_codec
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_borrowed_argument_reference(
@@ -343,7 +347,7 @@ public machine validate_borrowed_argument_reference(
 ) -> BorrowedArgumentPlan {
     let early_ok: bool8 = request.place_matches && request.path_matches && request.access_matches && !request.has_fixed_array_length && !request.has_element_stride
         && request.root_type_matches;
-    match early_ok {
+    let outcome: BorrowedArgumentPlan = match early_ok {
         false -> BorrowedArgumentPlan {
                 valid: false,
                 opened_package: false,
@@ -379,7 +383,8 @@ public machine validate_borrowed_argument_reference(
                 expected_shape_kind: expected_shape_kind
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_last_referent_loop(
@@ -389,15 +394,17 @@ machine scan_last_referent_loop(
     last_index: u64
 ) -> ReferentCrossingResult
     requires segment_index <= segments.length
-    terminates by segments.length - segment_index {
-    transition segment_index < segments.length {
+    terminates by segments.length - segment_index
+{
+    let outcome: ReferentCrossingResult = match segment_index < segments.length {
         false -> ReferentCrossingResult { found: found_so_far, crossing_index: last_index },
         true ->
             match segments[segment_index] == PATH_SEGMENT_REFERENT {
                 true -> scan_last_referent_loop(segments, segment_index + 1u64, true, segment_index),
                 false -> scan_last_referent_loop(segments, segment_index + 1u64, found_so_far, last_index)
             }
-    }
+    };
+    outcome
 }
 
 public machine find_last_referent_crossing(
@@ -409,7 +416,7 @@ public machine find_last_referent_crossing(
         |rri|::MultiplicityKind::Linear -> true,
         _ -> false
     };
-    match is_linear || has_blocking_claims_or_qualifications {
+    transition is_linear || has_blocking_claims_or_qualifications {
         true -> ReferentCrossingResult { found: false, crossing_index: 0u64 },
         false -> scan_last_referent_loop(segments, 0u64, false, 0u64)
     }

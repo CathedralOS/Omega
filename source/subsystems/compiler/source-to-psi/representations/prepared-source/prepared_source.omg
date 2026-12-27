@@ -57,7 +57,7 @@ public machine entry_application_in_source(
     source_identity: u64,
     max_app_handle: u32
 ) -> u32 {
-    match entry.source_identity == source_identity && entry.application_handle != 0u32 && entry.application_handle <= max_app_handle {
+    transition entry.source_identity == source_identity && entry.application_handle != 0u32 && entry.application_handle <= max_app_handle {
         true -> entry.application_handle,
         _ -> 0u32
     }
@@ -84,7 +84,7 @@ public machine prepared_new_into(
     out_domain_schemas: @mutable [DomainSchema],
     out_summary: @mutable PreparedTypedTreesSummary
 ) -> u8 {
-    match entries.length > out_entries.length || domain_schemas.length > out_domain_schemas.length {
+    let outcome: u8 = match entries.length > out_entries.length || domain_schemas.length > out_domain_schemas.length {
         true -> |val|::PREP_ERR_CAPACITY_EXCEEDED,
         _ -> {
             mutable resolved_summary: |val|::ResolvedConstantsSummary;
@@ -111,7 +111,8 @@ public machine prepared_new_into(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_entries(
         out_entries: @mutable [EntryBinding],
@@ -119,14 +120,15 @@ public machine prepared_new_into(
         entry_index: u64
     )
         requires source_entries.length <= out_entries.length && entry_index <= source_entries.length
-        terminates by source_entries.length - entry_index {
-        transition entry_index < source_entries.length {
+        terminates by source_entries.length - entry_index
+    {
+        match entry_index < source_entries.length {
             true -> {
                 out_entries[entry_index] = source_entries[entry_index];
                 copy_entries(out_entries, source_entries, entry_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_schemas(
@@ -135,14 +137,15 @@ public machine prepared_new_into(
         schema_index: u64
     )
         requires source_schemas.length <= out_domain_schemas.length && schema_index <= source_schemas.length
-        terminates by source_schemas.length - schema_index {
-        transition schema_index < source_schemas.length {
+        terminates by source_schemas.length - schema_index
+    {
+        match schema_index < source_schemas.length {
             true -> {
                 out_domain_schemas[schema_index] = source_schemas[schema_index];
                 copy_schemas(out_domain_schemas, source_schemas, schema_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -151,7 +154,7 @@ public machine prepared_entry_for_application_slice(
     entry_count: u64,
     application: EntryApplication
 ) -> OptSymbolKey {
-    match entry_count <= entries.length {
+    transition entry_count <= entries.length {
         true -> scan(entries, 0u64, entry_count, application),
         _ -> OptSymbolKey {
                 found: false,
@@ -166,8 +169,9 @@ public machine prepared_entry_for_application_slice(
         application: EntryApplication
     ) -> OptSymbolKey
         requires entry_count <= entries.length && entry_index <= entry_count
-        terminates by entry_count - entry_index {
-        transition entry_index < entry_count {
+        terminates by entry_count - entry_index
+    {
+        let outcome: OptSymbolKey = match entry_index < entry_count {
             true ->
                 match entry_application_eq(entries[entry_index].application, application) {
                     true -> OptSymbolKey { found: true, symbol: entries[entry_index].machine_symbol },
@@ -177,7 +181,8 @@ public machine prepared_entry_for_application_slice(
                     found: false,
                     symbol: |val|::SymbolKey { arena_index: 0u32, generation: 0u32 }
                 }
-        }
+        };
+        outcome
     }
 }
 

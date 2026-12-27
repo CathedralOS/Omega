@@ -38,12 +38,13 @@ machine is_u8_flag_set(
     index: u32
 ) -> bool8 {
     let entry_index: u64 = index as u64;
-    transition entry_index < flags.length {
+    let outcome: bool8 = match entry_index < flags.length {
         true -> {
             flags[entry_index] != 0u8
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine is_multi_def_flag(
@@ -51,12 +52,13 @@ machine is_multi_def_flag(
     index: u32
 ) -> bool8 {
     let entry_index: u64 = index as u64;
-    transition entry_index < flags.length {
+    let outcome: bool8 = match entry_index < flags.length {
         true -> {
             flags[entry_index] != 0u8
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine get_slot_origin_raw(
@@ -85,7 +87,7 @@ machine set_slot_origin_if(
     let klen: u64 = kinds.length;
     let ilen: u64 = ids.length;
     let olen: u64 = offs.length;
-    transition index < klen && index < ilen && index < olen {
+    let outcome: u64 = match index < klen && index < ilen && index < olen {
         true -> {
             kinds[index] = kind;
             ids[index] = slot_id;
@@ -93,7 +95,8 @@ machine set_slot_origin_if(
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine get_escape_idx(
@@ -114,14 +117,15 @@ machine lower_escape_idx(
 ) -> u64 {
     let entry_index: u64 = slot_id as u64;
     let elen: u64 = escape_idxs.length;
-    transition entry_index < elen {
+    let outcome: u64 = match entry_index < elen {
         true -> {
             let current: u64 = escape_idxs[entry_index];
             escape_idxs[entry_index] = |pm|::min_u64(current, index);
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine resolve_vreg_origin(
@@ -151,17 +155,18 @@ machine record_outgoing_escape_for_op(
     op_pos: u8,
     inst_idx: u64
 ) -> u64 {
-    transition op_reads != 0u8 {
+    let outcome: u64 = match op_reads != 0u8 {
         true -> {
             let orig: |pm|::SlotOrigin = get_slot_origin_raw(vreg_kind, vreg_id, vreg_off, op_vreg);
             let safe_use: bool8 = op_pos == 0u8 && (|pm|::inst_is_pointer_access(inst_kind) || inst_kind == |pm|::IK_COPY_I64 || inst_kind == |pm|::IK_ADDRESS_OFFSET);
-            transition orig.kind == |pm|::SLOT_OUTGOING && !safe_use {
+            match orig.kind == |pm|::SLOT_OUTGOING && !safe_use {
                 true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                 false -> 0u64
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine reset_u8_loop(
@@ -171,14 +176,16 @@ machine reset_u8_loop(
 ) -> u64
     requires count <= buffer.length
     requires elem_index <= count
-    terminates by count - elem_index {
-    transition elem_index >= count {
+    terminates by count - elem_index
+{
+    let outcome: u64 = match elem_index >= count {
         true -> 0u64,
         false -> {
             buffer[elem_index] = 0u8;
             reset_u8_loop(buffer, elem_index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine reset_escape_loop(
@@ -188,14 +195,16 @@ machine reset_escape_loop(
 ) -> u64
     requires count <= buffer.length
     requires elem_index <= count
-    terminates by count - elem_index {
-    transition elem_index >= count {
+    terminates by count - elem_index
+{
+    let outcome: u64 = match elem_index >= count {
         true -> 0u64,
         false -> {
             buffer[elem_index] = |pm|::MAX_ESCAPE_IDX;
             reset_escape_loop(buffer, elem_index + 1u64, count)
         }
-    }
+    };
+    outcome
 }
 
 machine track_disjoint_def(
@@ -211,15 +220,15 @@ machine track_disjoint_def(
     vreg_off: @mutable [u32],
     outgoing_escape: @mutable [u64]
 ) -> u64 {
-    transition inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
+    let outcome: u64 = match inst.kind == |pm|::IK_FRAME_ADDRESS && inst.op_count == 1u8 {
         true -> {
             let destination: u32 = inst.op0;
-            transition !is_multi_def_flag(multi_def, destination) {
+            match !is_multi_def_flag(multi_def, destination) {
                 true -> {
-                    transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
+                    match inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
                         true -> set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination, |pm|::SLOT_LOCAL, inst.slot_id, inst.byte_offset),
                         false -> {
-                            transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                            match inst.slot_kind == |pm|::SLOT_OUTGOING {
                                 true -> {
                                     let wrote: u64 = set_slot_origin_if(
                                         vreg_kind,
@@ -230,7 +239,7 @@ machine track_disjoint_def(
                                         inst.slot_id,
                                         inst.byte_offset
                                     );
-                                    transition wrote == 0u64 {
+                                    match wrote == 0u64 {
                                         true -> lower_escape_idx(outgoing_escape, inst.slot_id, inst_idx),
                                         false -> wrote
                                     }
@@ -241,7 +250,7 @@ machine track_disjoint_def(
                     }
                 },
                 false -> {
-                    transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                    match inst.slot_kind == |pm|::SLOT_OUTGOING {
                         true -> lower_escape_idx(outgoing_escape, inst.slot_id, inst_idx),
                         false -> 0u64
                     }
@@ -249,23 +258,23 @@ machine track_disjoint_def(
             }
         },
         false -> {
-            transition inst.kind == |pm|::IK_COPY_I64 && inst.op_count == 2u8 {
+            match inst.kind == |pm|::IK_COPY_I64 && inst.op_count == 2u8 {
                 true -> {
                     let source: u32 = inst.op0;
                     let destination_value: u32 = inst.op1;
                     let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, source);
-                    transition orig.kind != |pm|::SLOT_NONE {
+                    match orig.kind != |pm|::SLOT_NONE {
                         true -> {
-                            transition !is_multi_def_flag(multi_def, destination_value) {
+                            match !is_multi_def_flag(multi_def, destination_value) {
                                 true -> {
                                     let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination_value, orig.kind, orig.slot_id, orig.offset);
-                                    transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
+                                    match wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
                                         true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                         false -> wrote
                                     }
                                 },
                                 false -> {
-                                    transition orig.kind == |pm|::SLOT_OUTGOING {
+                                    match orig.kind == |pm|::SLOT_OUTGOING {
                                         true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                         false -> 0u64
                                     }
@@ -276,24 +285,24 @@ machine track_disjoint_def(
                     }
                 },
                 false -> {
-                    transition inst.kind == |pm|::IK_ADDRESS_OFFSET && inst.op_count == 2u8 {
+                    match inst.kind == |pm|::IK_ADDRESS_OFFSET && inst.op_count == 2u8 {
                         true -> {
                             let source_value: u32 = inst.op0;
                             let destination_bytes: u32 = inst.op1;
                             let orig: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, source_value);
-                            transition orig.kind != |pm|::SLOT_NONE {
+                            match orig.kind != |pm|::SLOT_NONE {
                                 true -> {
-                                    transition !is_multi_def_flag(multi_def, destination_bytes) && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
+                                    match !is_multi_def_flag(multi_def, destination_bytes) && |pm|::checked_add_u32_ok(orig.offset, inst.byte_offset) {
                                         true -> {
                                             let sum: u32 = |pm|::checked_add_u32_val(orig.offset, inst.byte_offset);
                                             let wrote: u64 = set_slot_origin_if(vreg_kind, vreg_id, vreg_off, destination_bytes, orig.kind, orig.slot_id, sum);
-                                            transition wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
+                                            match wrote == 0u64 && orig.kind == |pm|::SLOT_OUTGOING {
                                                 true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                                 false -> wrote
                                             }
                                         },
                                         false -> {
-                                            transition orig.kind == |pm|::SLOT_OUTGOING {
+                                            match orig.kind == |pm|::SLOT_OUTGOING {
                                                 true -> lower_escape_idx(outgoing_escape, orig.slot_id, inst_idx),
                                                 false -> 0u64
                                             }
@@ -308,7 +317,8 @@ machine track_disjoint_def(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_disjoint_loop(
@@ -327,8 +337,9 @@ machine build_disjoint_loop(
 ) -> u64
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index {
-    transition inst_index >= inst_count {
+    terminates by inst_count - inst_index
+{
+    let outcome: u64 = match inst_index >= inst_count {
         true -> 0u64,
         false -> {
             let inst: |pm|::InstRec = insts[inst_index];
@@ -367,7 +378,8 @@ machine build_disjoint_loop(
                 outgoing_escape
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine build_block_disjoint_info(
@@ -383,7 +395,8 @@ public machine build_block_disjoint_info(
     vreg_off: @mutable [u32],
     outgoing_escape: @mutable [u64]
 ) -> u64
-    requires inst_count <= insts.length {
+    requires inst_count <= insts.length
+{
     let vlen: u64 = vreg_kind.length;
     let olen: u64 = outgoing_escape.length;
     _ = reset_u8_loop(vreg_kind, 0u64, vlen);
@@ -418,17 +431,17 @@ public machine slot_origin_at(
     before_idx: u64
 ) -> |pm|::SlotOrigin {
     let raw: |pm|::SlotOrigin = resolve_vreg_origin(vreg_kind, vreg_id, vreg_off, global_kind, global_id, global_off, pointer);
-    transition raw.kind == |pm|::SLOT_NONE || !|pm|::checked_add_u32_ok(raw.offset, extra_offset) {
+    let outcome: |pm|::SlotOrigin = match raw.kind == |pm|::SLOT_NONE || !|pm|::checked_add_u32_ok(raw.offset, extra_offset) {
         true -> |pm|::empty_slot_origin(),
         false -> {
             let total: u32 = |pm|::checked_add_u32_val(raw.offset, extra_offset);
-            transition raw.kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, raw.slot_id) {
+            match raw.kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, raw.slot_id) {
                 true -> |pm|::SlotOrigin { kind: |pm|::SLOT_LOCAL, slot_id: raw.slot_id, offset: total },
                 false -> {
-                    transition raw.kind == |pm|::SLOT_OUTGOING {
+                    match raw.kind == |pm|::SLOT_OUTGOING {
                         true -> {
                             let esc: u64 = get_escape_idx(outgoing_escape, raw.slot_id);
-                            transition before_idx < esc {
+                            match before_idx < esc {
                                 true -> |pm|::SlotOrigin {
                                         kind: |pm|::SLOT_OUTGOING,
                                         slot_id: raw.slot_id,
@@ -442,7 +455,8 @@ public machine slot_origin_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine direct_frame_origin(
@@ -451,20 +465,20 @@ machine direct_frame_origin(
     inst: |pm|::InstRec,
     before_idx: u64
 ) -> |pm|::SlotOrigin {
-    transition !|pm|::inst_is_direct_frame_access(inst.kind) {
+    let outcome: |pm|::SlotOrigin = match !|pm|::inst_is_direct_frame_access(inst.kind) {
         true -> |pm|::empty_slot_origin(),
         false -> {
-            transition inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
+            match inst.slot_kind == |pm|::SLOT_LOCAL && is_u8_flag_set(non_escaping_locals, inst.slot_id) {
                 true -> |pm|::SlotOrigin {
                         kind: |pm|::SLOT_LOCAL,
                         slot_id: inst.slot_id,
                         offset: inst.byte_offset
                     },
                 false -> {
-                    transition inst.slot_kind == |pm|::SLOT_OUTGOING {
+                    match inst.slot_kind == |pm|::SLOT_OUTGOING {
                         true -> {
                             let esc: u64 = get_escape_idx(outgoing_escape, inst.slot_id);
-                            transition before_idx < esc {
+                            match before_idx < esc {
                                 true -> |pm|::SlotOrigin {
                                         kind: |pm|::SLOT_OUTGOING,
                                         slot_id: inst.slot_id,
@@ -478,7 +492,8 @@ machine direct_frame_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_disjoint_from_ptr_access(
@@ -512,15 +527,15 @@ public machine is_disjoint_from_ptr_access(
 
     // Case 1: direct frame slot access
     let direct_orig: |pm|::SlotOrigin = direct_frame_origin(non_escaping_locals, outgoing_escape, mid, before_idx);
-    transition direct_orig.kind != |pm|::SLOT_NONE {
+    let outcome: bool8 = match direct_orig.kind != |pm|::SLOT_NONE {
         true -> |pm|::origins_disjoint(direct_orig, mid.access_width, target_slot, width),
         false -> {
             // Case 2: pointer-based load/store with known offset and width
-            transition |pm|::inst_is_pointer_access(mid.kind) && mid.op_count >= 1u8 {
+            match |pm|::inst_is_pointer_access(mid.kind) && mid.op_count >= 1u8 {
                 true -> {
                     let mid_base: u32 = mid.op0;
                     let mid_width: u32 = |pm|::inst_pointer_access_width(mid);
-                    transition mid_base == base && |pm|::intervals_disjoint(mid.byte_offset, mid_width, offset, width) {
+                    match mid_base == base && |pm|::intervals_disjoint(mid.byte_offset, mid_width, offset, width) {
                         true -> true,
                         false -> {
                             let mid_slot: |pm|::SlotOrigin = slot_origin_at(
@@ -542,7 +557,7 @@ public machine is_disjoint_from_ptr_access(
                 },
                 false -> {
                     // Case 3: indexed pointer access disjoint from non-escaping slot if base not derived from a slot
-                    transition target_slot.kind != |pm|::SLOT_NONE && |pm|::inst_is_indexed_access(mid.kind) && mid.op_count >= 1u8 {
+                    match target_slot.kind != |pm|::SLOT_NONE && |pm|::inst_is_indexed_access(mid.kind) && mid.op_count >= 1u8 {
                         true -> {
                             let idx_slot: |pm|::SlotOrigin = slot_origin_at(
                                 non_escaping_locals,
@@ -564,7 +579,8 @@ public machine is_disjoint_from_ptr_access(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_adjacent(
@@ -581,7 +597,7 @@ machine match_adjacent(
     };
     let c1_plus: u64 = (c1.byte_offset as u64) + (stride as u64);
     let c2_plus: u64 = (c2.byte_offset as u64) + (stride as u64);
-    transition c1_plus == (c2.byte_offset as u64) {
+    let outcome: AdjacentMatch = match c1_plus == (c2.byte_offset as u64) {
         true -> AdjacentMatch {
                 matched: 1u8,
                 low_off: c1.byte_offset,
@@ -590,7 +606,7 @@ machine match_adjacent(
                 first_is_low: 1u8
             },
         false -> {
-            transition c2_plus == (c1.byte_offset as u64) {
+            match c2_plus == (c1.byte_offset as u64) {
                 true -> AdjacentMatch {
                         matched: 1u8,
                         low_off: c2.byte_offset,
@@ -601,7 +617,8 @@ machine match_adjacent(
                 false -> none
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_one_intervening(
@@ -620,15 +637,15 @@ machine verify_one_intervening(
     stride: u32
 ) -> bool8 {
     let is_load: bool8 = |pm|::pair_kind_is_load(c1.kind);
-    transition |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) {
+    let outcome: bool8 = match |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) {
         true -> false,
         false -> {
-            transition is_load {
+            match is_load {
                 true -> {
-                    transition |pm|::inst_touches_vreg(mid, c2.val_or_dst) {
+                    match |pm|::inst_touches_vreg(mid, c2.val_or_dst) {
                         true -> false,
                         false -> {
-                            transition |pm|::inst_may_write_memory(mid.kind) {
+                            match |pm|::inst_may_write_memory(mid.kind) {
                                 true ->
                                     is_disjoint_from_ptr_access(
                                         non_escaping_locals,
@@ -651,10 +668,10 @@ machine verify_one_intervening(
                     }
                 },
                 false -> {
-                    transition |pm|::inst_writes_vreg(mid, c1.val_or_dst) {
+                    match |pm|::inst_writes_vreg(mid, c1.val_or_dst) {
                         true -> false,
                         false -> {
-                            transition |pm|::inst_has_memory_effect(mid.kind) {
+                            match |pm|::inst_has_memory_effect(mid.kind) {
                                 true ->
                                     is_disjoint_from_ptr_access(
                                         non_escaping_locals,
@@ -678,7 +695,8 @@ machine verify_one_intervening(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_intervening_loop(
@@ -701,11 +719,12 @@ machine verify_intervening_loop(
     requires i2 <= insts.length
     requires i2 <= removed.length
     requires key <= i2
-    terminates by i2 - key {
-    transition key >= i2 {
+    terminates by i2 - key
+{
+    let outcome: bool8 = match key >= i2 {
         true -> true,
         false -> {
-            transition removed[key] != 0u8 {
+            match removed[key] != 0u8 {
                 true ->
                     verify_intervening_loop(
                         insts,
@@ -741,7 +760,7 @@ machine verify_intervening_loop(
                         c2,
                         stride
                     );
-                    transition ok {
+                    match ok {
                         true ->
                             verify_intervening_loop(
                                 insts,
@@ -765,7 +784,8 @@ machine verify_intervening_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine empty_search_hit(
@@ -795,10 +815,13 @@ machine should_stop_scan_at(
     stride: u32
 ) -> bool8 {
     let is_load: bool8 = |pm|::pair_kind_is_load(c1.kind);
-    transition |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) || (!is_load && |pm|::inst_writes_vreg(mid, c1.val_or_dst)) {
+    let outcome: bool8 = match |pm|::inst_is_barrier_or_trap(mid.kind) || |pm|::inst_writes_vreg(mid, c1.base) || (!is_load && |pm|::inst_writes_vreg(
+            mid,
+            c1.val_or_dst
+        )) {
         true -> true,
         false -> {
-            transition !is_load && |pm|::inst_has_memory_effect(mid.kind) {
+            match !is_load && |pm|::inst_has_memory_effect(mid.kind) {
                 true -> {
                     let ok: bool8 = is_disjoint_from_ptr_access(
                         non_escaping_locals,
@@ -820,7 +843,8 @@ machine should_stop_scan_at(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_pair_loop(
@@ -846,11 +870,12 @@ machine search_pair_loop(
     requires i1 < limit
     requires i2 > i1
     requires i2 <= limit
-    terminates by limit - i2 {
-    transition i2 >= limit {
+    terminates by limit - i2
+{
+    let outcome: PairSearchHit = match i2 >= limit {
         true -> empty_search_hit(),
         false -> {
-            transition removed[i2] != 0u8 {
+            match removed[i2] != 0u8 {
                 true ->
                     search_pair_loop(
                         insts,
@@ -878,7 +903,7 @@ machine search_pair_loop(
                     let aligned: bool8 = stride != 0u32 && (adj.low_off % stride) == 0u32;
                     let can_pair: bool8 = cand_inst.is_protected == 0u8 && c2.valid != 0u8 && c2.kind == c1.kind && c2.base == c1.base && adj.matched != 0u8
                         && aligned && adj.low_off <= max_off && (!is_load || adj.rt1 != adj.rt2);
-                    transition can_pair {
+                    match can_pair {
                         true -> {
                             let ok: bool8 = verify_intervening_loop(
                                 insts,
@@ -897,7 +922,7 @@ machine search_pair_loop(
                                 c2,
                                 stride
                             );
-                            transition ok {
+                            match ok {
                                 true -> PairSearchHit {
                                         found: 1u8,
                                         i2: i2,
@@ -921,7 +946,7 @@ machine search_pair_loop(
                                         c1,
                                         stride
                                     );
-                                    transition stop_now {
+                                    match stop_now {
                                         true -> empty_search_hit(),
                                         false ->
                                             search_pair_loop(
@@ -961,7 +986,7 @@ machine search_pair_loop(
                                 c1,
                                 stride
                             );
-                            transition stop_now {
+                            match stop_now {
                                 true -> empty_search_hit(),
                                 false ->
                                     search_pair_loop(
@@ -988,7 +1013,8 @@ machine search_pair_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine search_pair_partner(
@@ -1008,7 +1034,8 @@ machine search_pair_partner(
 ) -> PairSearchHit
     requires inst_count <= insts.length
     requires inst_count <= removed.length
-    requires i1 < inst_count {
+    requires i1 < inst_count
+{
     let stride: u32 = |pm|::pair_kind_stride(c1.kind);
     let max_off: u32 = |pm|::pair_kind_max_offset(c1.kind);
     let span: u64 = |pm|::MAX_PAIR_WINDOW + 1u64;
@@ -1063,18 +1090,20 @@ machine count_pairable_loop(
 ) -> u64
     requires inst_count <= insts.length
     requires inst_index <= inst_count
-    terminates by inst_count - inst_index {
-    transition inst_index >= inst_count || accumulator >= 2u64 {
+    terminates by inst_count - inst_index
+{
+    let outcome: u64 = match inst_index >= inst_count || accumulator >= 2u64 {
         true -> accumulator,
         false -> {
             let inst: |pm|::InstRec = insts[inst_index];
             let count: |pm|::PairCandidate = |pm|::classify_candidate(inst);
-            transition inst.is_protected == 0u8 && count.valid != 0u8 && |pm|::pair_kind_is_enabled(count.kind, caps) {
+            match inst.is_protected == 0u8 && count.valid != 0u8 && |pm|::pair_kind_is_enabled(count.kind, caps) {
                 true -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, accumulator + 1u64),
                 false -> count_pairable_loop(insts, inst_index + 1u64, inst_count, caps, accumulator)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_origin_remap(
@@ -1083,13 +1112,14 @@ machine push_origin_remap(
     entry: |pm|::OriginRemap
 ) -> u64 {
     let rlen: u64 = remaps.length;
-    transition count < rlen {
+    let outcome: u64 = match count < rlen {
         true -> {
             remaps[count] = entry;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine push_mem_remap(
@@ -1098,13 +1128,14 @@ machine push_mem_remap(
     entry: |pm|::MemRemap
 ) -> u64 {
     let rlen: u64 = remaps.length;
-    transition count < rlen {
+    let outcome: u64 = match count < rlen {
         true -> {
             remaps[count] = entry;
             count + 1u64
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine copy_inst_if(
@@ -1113,13 +1144,14 @@ machine copy_inst_if(
     value: |pm|::InstRec
 ) -> u64 {
     let ilen: u64 = insts.length;
-    transition destination < ilen {
+    let outcome: u64 = match destination < ilen {
         true -> {
             insts[destination] = value;
             1u64
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 machine compact_loop(
@@ -1133,11 +1165,12 @@ machine compact_loop(
     requires inst_count <= removed.length
     requires write_index <= read_index
     requires read_index <= inst_count
-    terminates by inst_count - read_index {
-    transition read_index >= inst_count {
+    terminates by inst_count - read_index
+{
+    let outcome: u64 = match read_index >= inst_count {
         true -> write_index,
         false -> {
-            transition removed[read_index] == 0u8 {
+            match removed[read_index] == 0u8 {
                 true -> {
                     let current: |pm|::InstRec = insts[read_index];
                     _ = copy_inst_if(insts, write_index, current);
@@ -1146,7 +1179,8 @@ machine compact_loop(
                 false -> compact_loop(insts, removed, read_index + 1u64, write_index, inst_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine maybe_compact_block_insts(
@@ -1156,7 +1190,8 @@ machine maybe_compact_block_insts(
     block_changed: u8
 ) -> u64
     requires inst_count <= insts.length
-    requires inst_count <= removed.length {
+    requires inst_count <= removed.length
+{
     transition block_changed != 0u8 {
         true -> compact_loop(insts, removed, 0u64, 0u64, inst_count),
         false -> inst_count
@@ -1178,13 +1213,14 @@ machine apply_pair_hit(
     requires inst_count <= insts.length
     requires inst_count <= removed.length
     requires i1 < inst_count
-    requires hit_i2 < inst_count {
+    requires hit_i2 < inst_count
+{
     let is_load: bool8 = |pm|::pair_kind_is_load(c1.kind);
     let new_kind: u8 = |pm|::paired_inst_kind(c1.kind);
     let pair_width: u32 = |pm|::pair_kind_pair_width(c1.kind);
     let cur1: |pm|::InstRec = insts[i1];
     let cur2: |pm|::InstRec = insts[hit_i2];
-    transition is_load {
+    let outcome: LoopState = match is_load {
         true -> {
             let del_op: u16 = |pm|::select_u16(hit.first_is_low != 0u8, 2u16, 1u16);
             let updated: |pm|::InstRec = |pm|::InstRec {
@@ -1255,7 +1291,8 @@ machine apply_pair_hit(
             let next_mem: u64 = push_mem_remap(mem_remaps, st.mem_count, |pm|::MemRemap { deleted_id: cur1.id, target_is_read: 0u8, surviving_id: cur2.id });
             LoopState { changed: 1u8, orig_count: next_orig, mem_count: next_mem }
         }
-    }
+    };
+    outcome
 }
 
 machine pair_block_loop(
@@ -1279,13 +1316,14 @@ machine pair_block_loop(
     requires inst_count <= insts.length
     requires inst_count <= removed.length
     requires i1 <= inst_count
-    terminates by inst_count - i1 {
-    transition i1 >= inst_count {
+    terminates by inst_count - i1
+{
+    let outcome: LoopState = match i1 >= inst_count {
         true -> st,
         false -> {
             let cur1: |pm|::InstRec = insts[i1];
             let skip1: bool8 = removed[i1] != 0u8 || cur1.is_protected != 0u8;
-            transition skip1 {
+            match skip1 {
                 true ->
                     pair_block_loop(
                         insts,
@@ -1309,7 +1347,7 @@ machine pair_block_loop(
                     let c1: |pm|::PairCandidate = |pm|::classify_candidate(cur1);
                     let is_load: bool8 = |pm|::pair_kind_is_load(c1.kind);
                     let self_clobber: bool8 = is_load && c1.val_or_dst == c1.base;
-                    transition c1.valid != 0u8 && |pm|::pair_kind_is_enabled(c1.kind, caps) && !self_clobber {
+                    match c1.valid != 0u8 && |pm|::pair_kind_is_enabled(c1.kind, caps) && !self_clobber {
                         true -> {
                             let hit: PairSearchHit = search_pair_partner(
                                 insts,
@@ -1328,7 +1366,7 @@ machine pair_block_loop(
                             );
                             let hit_i2: u64 = hit.i2;
                             let has_remap_room: bool8 = st.orig_count < origin_remaps.length && st.mem_count < mem_remaps.length;
-                            transition hit.found != 0u8 && hit_i2 < inst_count && has_remap_room {
+                            match hit.found != 0u8 && hit_i2 < inst_count && has_remap_room {
                                 true -> {
                                     let next_st: LoopState = apply_pair_hit(insts, inst_count, removed, origin_remaps, mem_remaps, i1, hit_i2, c1, hit, st);
                                     pair_block_loop(
@@ -1394,7 +1432,8 @@ machine pair_block_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `pair_memory.rs::pair_aarch64_loads_and_stores` (`#19184`):
@@ -1419,9 +1458,10 @@ public machine pair_block_loads_and_stores_guarded(
     mem_remaps: @mutable [|pm|::MemRemap]
 ) -> PairResult
     requires inst_count <= insts.length
-    requires inst_count <= removed.length {
+    requires inst_count <= removed.length
+{
     let cand_count: u64 = count_pairable_loop(insts, 0u64, inst_count, caps, 0u64);
-    transition block_has_settlement || inst_count < 2u64 || cand_count < 2u64 {
+    let outcome: PairResult = match block_has_settlement || inst_count < 2u64 || cand_count < 2u64 {
         true -> PairResult {
                 changed: 0u8,
                 new_inst_count: inst_count,
@@ -1471,7 +1511,8 @@ public machine pair_block_loads_and_stores_guarded(
                 mem_remap_count: st.mem_count
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine pair_block_loads_and_stores(
@@ -1492,7 +1533,8 @@ public machine pair_block_loads_and_stores(
     mem_remaps: @mutable [|pm|::MemRemap]
 ) -> PairResult
     requires inst_count <= insts.length
-    requires inst_count <= removed.length {
+    requires inst_count <= removed.length
+{
     pair_block_loads_and_stores_guarded(
         insts,
         inst_count,
@@ -1534,12 +1576,13 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     requires inst_count <= insts.length
     requires global_id.length == global_kind.length
     requires global_off.length == global_kind.length
-    requires global_kind.length <= multi_def.length {
+    requires global_kind.length <= multi_def.length
+{
     let vreg_count: u64 = global_kind.length;
     clear_global_ptrs(global_kind, global_id, global_off, 0u64);
     let scratch_ok: bool8 = vreg_count <= worklist.length && vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
         && inst_count <= edge_dsts.length && inst_count <= edge_deltas.length;
-    match scratch_ok {
+    let outcome: bool8 = match scratch_ok {
         false -> false,
         true -> {
             let root_count: u64 = seed_local_roots(insts, inst_count, non_escaping_locals, multi_def, global_kind, global_id, global_off, worklist, 0u64, 0u64);
@@ -1568,7 +1611,8 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine clear_global_ptrs(
         kinds: @mutable [u8],
@@ -1577,8 +1621,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         vreg_index: u64
     )
         requires ids.length == kinds.length && offs.length == kinds.length && vreg_index <= kinds.length
-        terminates by kinds.length - vreg_index {
-        transition vreg_index < kinds.length {
+        terminates by kinds.length - vreg_index
+    {
+        match vreg_index < kinds.length {
             false -> {},
             true -> {
                 kinds[vreg_index] = |pm|::SLOT_NONE;
@@ -1586,7 +1631,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 offs[vreg_index] = 0u32;
                 clear_global_ptrs(kinds, ids, offs, vreg_index + 1u64)
             }
-        }
+        };
     }
 
     machine zero_u64_prefix(
@@ -1595,14 +1640,15 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         index: u64
     )
         requires count <= buffer.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 buffer[index] = 0u64;
                 zero_u64_prefix(buffer, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine seed_local_roots(
@@ -1625,8 +1671,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && root_count <= kinds.length
         ensures result <= kinds.length
-        terminates by count - inst_index {
-        transition inst_index < count {
+        terminates by count - inst_index
+    {
+        let outcome: u64 = match inst_index < count {
             false -> root_count,
             true -> {
                 let row: |pm|::InstRec = rows[inst_index];
@@ -1650,7 +1697,8 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 seed_local_roots(rows, count, non_escaping, mdef, kinds, ids, offs, worklist, inst_index + 1u64, next_roots)
             }
-        }
+        };
+        outcome
     }
 
     machine count_local_edges(
@@ -1663,8 +1711,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
         edge_counts: @mutable [u64]
     )
         requires count <= rows.length && inst_index <= count && vreg_count <= mdef.length && vreg_count <= edge_counts.length
-        terminates by count - inst_index {
-        transition inst_index < count {
+        terminates by count - inst_index
+    {
+        match inst_index < count {
             false -> {},
             true -> {
                 let row: |pm|::InstRec = rows[inst_index];
@@ -1684,7 +1733,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 count_local_edges(rows, count, vreg_count, edge_cap, mdef, inst_index + 1u64, edge_counts)
             }
-        }
+        };
     }
 
     machine prefix_sum_local_edges(
@@ -1698,8 +1747,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
     )
         requires vreg_count <= edge_counts.length && vreg_count < edge_offsets.length && vreg_count <= write_cursors.length
         requires vreg_index <= vreg_count && running_offset <= edge_cap
-        terminates by vreg_count - vreg_index {
-        transition vreg_index < vreg_count {
+        terminates by vreg_count - vreg_index
+    {
+        match vreg_index < vreg_count {
             false -> {
                 edge_offsets[vreg_index] = running_offset;
             },
@@ -1713,7 +1763,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 prefix_sum_local_edges(edge_counts, vreg_count, edge_cap, vreg_index + 1u64, next_offset, edge_offsets, write_cursors)
             }
-        }
+        };
     }
 
     machine fill_local_edges(
@@ -1733,8 +1783,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && vreg_count <= write_cursors.length
             && edge_cap <= edge_dsts.length
             && edge_cap <= edge_deltas.length
-        terminates by count - inst_index {
-        transition inst_index < count {
+        terminates by count - inst_index
+    {
+        match inst_index < count {
             false -> {},
             true -> {
                 let row: |pm|::InstRec = rows[inst_index];
@@ -1765,7 +1816,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 fill_local_edges(rows, count, vreg_count, edge_cap, mdef, inst_index + 1u64, write_cursors, edge_dsts, edge_deltas)
             }
-        }
+        };
     }
 
     machine relax_local_edges(
@@ -1789,8 +1840,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && tail_index <= kinds.length
         ensures result <= kinds.length
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: u64 = match edge_index < edge_end {
             false -> tail_index,
             true -> {
                 let dst_idx: u64 = edge_dsts[edge_index];
@@ -1817,7 +1869,8 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 relax_local_edges(edge_dsts, edge_deltas, edge_index + 1u64, edge_end, base_slot, base_off, kinds, ids, offs, worklist, next_tail)
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_local_ptrs(
@@ -1841,8 +1894,9 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
             && kinds.length <= worklist.length
             && head_index <= kinds.length
             && tail_index <= kinds.length
-        terminates by remaining_steps {
-        transition remaining_steps > 0u64 && head_index < tail_index && head_index < kinds.length {
+        terminates by remaining_steps
+    {
+        match remaining_steps > 0u64 && head_index < tail_index && head_index < kinds.length {
             false -> {},
             true -> {
                 let src_idx: u64 = worklist[head_index];
@@ -1873,7 +1927,7 @@ public machine collect_global_non_escaping_local_ptrs_with_scratch(
                 };
                 bfs_local_ptrs(edge_offsets, edge_dsts, edge_deltas, edge_cap, kinds, ids, offs, worklist, head_index + 1u64, next_tail, remaining_steps - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1899,7 +1953,8 @@ public machine propagate_local_copy_chain_escapes(
     ptr_slot: @mutable [u32],
     escaped_locals: @mutable [u8]
 )
-    requires ptr_has_slot.length == ptr_slot.length {
+    requires ptr_has_slot.length == ptr_slot.length
+{
     let max_rounds: u64 = match copies.length < 18446744073709551615u64 {
         true -> copies.length + 1u64,
         false -> copies.length
@@ -1916,7 +1971,7 @@ public machine propagate_local_copy_chain_escapes(
                 escaped[index] = 1u8;
             },
             false -> {}
-        }
+        };
     }
 
     machine relax_once(
@@ -1929,8 +1984,9 @@ public machine propagate_local_copy_chain_escapes(
         progress: bool8
     ) -> bool8
         requires has_slot.length == slots.length && position <= edges.length
-        terminates by edges.length - position {
-        transition position < edges.length {
+        terminates by edges.length - position
+    {
+        let outcome: bool8 = match position < edges.length {
             false -> progress,
             true -> {
                 let edge: PairCopyEdge = edges[position];
@@ -1969,7 +2025,8 @@ public machine propagate_local_copy_chain_escapes(
                 };
                 relax_once(edges, mdef, has_slot, slots, escaped, position + 1u64, progress || did_progress)
             }
-        }
+        };
+        outcome
     }
 
     machine fixpoint_rounds(
@@ -1981,8 +2038,9 @@ public machine propagate_local_copy_chain_escapes(
         remaining: u64
     )
         requires has_slot.length == slots.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let progressed: bool8 = relax_once(edges, mdef, has_slot, slots, escaped, 0u64, false);
@@ -1991,7 +2049,7 @@ public machine propagate_local_copy_chain_escapes(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -2009,7 +2067,8 @@ public machine collect_pair_multi_def_flags(
 )
     requires body_count <= body_insts.length
     requires term_count <= term_insts.length
-    requires seen_def.length == multi_def.length {
+    requires seen_def.length == multi_def.length
+{
     _ = reset_u8_loop(seen_def, 0u64, seen_def.length);
     _ = reset_u8_loop(multi_def, 0u64, multi_def.length);
     record_entries(entry_def_vregs, seen_def, multi_def, 0u64);
@@ -2021,7 +2080,8 @@ public machine collect_pair_multi_def_flags(
         seen: @mutable [u8],
         multi: @mutable [u8]
     )
-        requires seen.length == multi.length {
+        requires seen.length == multi.length
+    {
         let index: u64 = vreg as u64;
         match index < seen.length {
             true ->
@@ -2034,7 +2094,7 @@ public machine collect_pair_multi_def_flags(
                     }
                 },
             false -> {}
-        }
+        };
     }
 
     machine record_entries(
@@ -2044,14 +2104,15 @@ public machine collect_pair_multi_def_flags(
         position: u64
     )
         requires seen.length == multi.length && position <= vregs.length
-        terminates by vregs.length - position {
-        transition position < vregs.length {
+        terminates by vregs.length - position
+    {
+        match position < vregs.length {
             false -> {},
             true -> {
                 record_write(vregs[position], seen, multi);
                 record_entries(vregs, seen, multi, position + 1u64)
             }
-        }
+        };
     }
 
     machine record_inst_slice(
@@ -2062,8 +2123,9 @@ public machine collect_pair_multi_def_flags(
         position: u64
     )
         requires count <= rows.length && seen.length == multi.length && position <= count
-        terminates by count - position {
-        transition position < count {
+        terminates by count - position
+    {
+        match position < count {
             false -> {},
             true -> {
                 let range_value: |pm|::InstRec = rows[position];
@@ -2082,6 +2144,6 @@ public machine collect_pair_multi_def_flags(
                 };
                 record_inst_slice(rows, count, seen, multi, position + 1u64)
             }
-        }
+        };
     }
 }

@@ -164,7 +164,8 @@ public data PreCheckAuthorityHeader [copy] {
 
 public machine frontier_ok(
 ) -> FrontierError
-    reaches none {
+    reaches none
+{
     FrontierError {
         status: FRONTIER_STATUS_OK,
         refusal_kind: DRIVER_REFUSAL_NONE,
@@ -182,7 +183,8 @@ machine frontier_unsupported(
     has_span: bool8,
     span: |demand_types|::SourceSpan
 ) -> FrontierError
-    reaches none {
+    reaches none
+{
     FrontierError {
         status: status,
         refusal_kind: DRIVER_REFUSAL_DEFERRED_EVALUATION_UNSUPPORTED,
@@ -195,19 +197,22 @@ machine frontier_unsupported(
 
 public machine deferred_refusal_header_empty(
 ) -> DeferredRefusalHeader
-    reaches none {
+    reaches none
+{
     DeferredRefusalHeader { row_count: 0u64 }
 }
 
 public machine recorded_work_summary_empty(
 ) -> RecordedWorkSummary
-    reaches none {
+    reaches none
+{
     RecordedWorkSummary { constant_recipe_count: 0u64, .. }
 }
 
 public machine authority_scope_header_empty(
 ) -> AuthorityScopeHeader
-    reaches none {
+    reaches none
+{
     AuthorityScopeHeader { package_count: 0u64, grant_count: 0u64 }
 }
 
@@ -217,11 +222,13 @@ machine deferred_row_key_less(
     right_declaration: |demand_types|::SymbolKey,
     right_request: u8
 ) -> bool8
-    reaches none {
-    match |demand_types|::symbol_key_equals(left_declaration, right_declaration) {
+    reaches none
+{
+    let outcome: bool8 = match |demand_types|::symbol_key_equals(left_declaration, right_declaration) {
         true -> left_request < right_request,
         false -> |demand_types|::symbol_key_less(left_declaration, right_declaration)
-    }
+    };
+    outcome
 }
 
 machine deferred_row_key_equals(
@@ -230,7 +237,8 @@ machine deferred_row_key_equals(
     right_declaration: |demand_types|::SymbolKey,
     right_request: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |demand_types|::symbol_key_equals(left_declaration, right_declaration) && left_request == right_request
 }
 
@@ -242,7 +250,8 @@ machine find_deferred_refusal_position_slice(
 ) -> u64
     reaches none
     requires row_count <= rows.length
-    ensures result <= row_count {
+    ensures result <= row_count
+{
     search_range(rows, 0u64, row_count, row_count, declaration, request)
 
     machine search_range(
@@ -258,12 +267,13 @@ machine find_deferred_refusal_position_slice(
         requires low_index <= upper_bound
         requires remaining_span <= upper_bound - low_index
         ensures result <= upper_bound
-        terminates by remaining_span {
-        transition remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span == 0u64 {
             true -> low_index,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < upper_bound - low_index {
+                match half_span < remaining_span && half_span < upper_bound - low_index {
                     false -> low_index,
                     true -> {
                         let midpoint: u64 = low_index + half_span;
@@ -272,7 +282,7 @@ machine find_deferred_refusal_position_slice(
                             true -> {
                                 let next_low: u64 = midpoint + 1u64;
                                 let next_span: u64 = remaining_span - half_span - 1u64;
-                                transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                                match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                     true -> search_range(rows, next_low, upper_bound, next_span, declaration, request),
                                     false -> low_index
                                 }
@@ -282,7 +292,8 @@ machine find_deferred_refusal_position_slice(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -292,8 +303,9 @@ public machine deferred_refusal_table_contains_slices(
     declaration: |demand_types|::SymbolKey,
     request: u8
 ) -> bool8
-    reaches none {
-    match header.row_count <= rows.length {
+    reaches none
+{
+    let outcome: bool8 = match header.row_count <= rows.length {
         false -> false,
         true -> {
             let candidate_position: u64 = find_deferred_refusal_position_slice(rows, header.row_count, declaration, request);
@@ -305,7 +317,8 @@ public machine deferred_refusal_table_contains_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_deferred_rows_right_slice(
@@ -316,14 +329,15 @@ machine shift_deferred_rows_right_slice(
     reaches none
     requires insert_position <= write_index
     requires write_index < rows.length
-    terminates by write_index - insert_position {
-    transition write_index > insert_position {
+    terminates by write_index - insert_position
+{
+    match write_index > insert_position {
         false -> {},
         true -> {
             rows[write_index] = rows[write_index - 1u64];
             shift_deferred_rows_right_slice(rows, insert_position, write_index - 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of `TypedTrees::record_deferred_refusal` backed by caller-owned slices:
@@ -337,8 +351,9 @@ public machine record_deferred_refusal_row_slices(
     request: u8,
     span: |demand_types|::SourceSpan
 ) -> FrontierError
-    reaches none {
-    match header.row_count <= rows.length {
+    reaches none
+{
+    let outcome: FrontierError = match header.row_count <= rows.length {
         false -> frontier_unsupported(FRONTIER_STATUS_CAPACITY_EXCEEDED, request, declaration, false, |demand_types|::EMPTY_SOURCE_SPAN),
         true -> {
             let normalized_declaration: |demand_types|::SymbolKey = |demand_types|::lookup_refusal_declaration(refusal_owners, declaration);
@@ -368,14 +383,16 @@ public machine record_deferred_refusal_row_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_symbol_source_span(
     symbol_spans: @[SymbolSpanRow],
     declaration: |demand_types|::SymbolKey
 ) -> |demand_types|::SourceSpan
-    reaches none {
+    reaches none
+{
     scan(symbol_spans, 0u64, declaration)
 
     machine scan(
@@ -385,15 +402,17 @@ machine lookup_symbol_source_span(
     ) -> |demand_types|::SourceSpan
         reaches none
         requires entry_index <= symbol_spans.length
-        terminates by symbol_spans.length - entry_index {
-        transition entry_index < symbol_spans.length {
+        terminates by symbol_spans.length - entry_index
+    {
+        let outcome: |demand_types|::SourceSpan = match entry_index < symbol_spans.length {
             false -> |demand_types|::EMPTY_SOURCE_SPAN,
             true ->
                 match |demand_types|::symbol_key_equals(symbol_spans[entry_index].symbol, declaration) {
                     true -> symbol_spans[entry_index].span,
                     false -> scan(symbol_spans, entry_index + 1u64, declaration)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -410,9 +429,10 @@ public machine require_no_unevaluated_constant_use_with_scratch(
     unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
     constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
 ) -> FrontierError
-    reaches none {
+    reaches none
+{
     let unevaluated_raw: ScratchCollectOutcome = collect_unevaluated(constants, 0u64, unevaluated_symbols_scratch, 0u64);
-    match unevaluated_raw.overflowed {
+    let outcome: FrontierError = match unevaluated_raw.overflowed {
         true ->
             frontier_unsupported(
                 FRONTIER_STATUS_CAPACITY_EXCEEDED,
@@ -443,7 +463,8 @@ public machine require_no_unevaluated_constant_use_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine collect_unevaluated(
         constants: @[ConstDeclarationRow],
@@ -455,8 +476,9 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires constant_index <= constants.length
         requires written_count <= unevaluated_symbols.length
         ensures result.count <= unevaluated_symbols.length
-        terminates by constants.length - constant_index {
-        transition constant_index < constants.length {
+        terminates by constants.length - constant_index
+    {
+        let outcome: ScratchCollectOutcome = match constant_index < constants.length {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let row: ConstDeclarationRow = constants[constant_index];
@@ -473,7 +495,8 @@ public machine require_no_unevaluated_constant_use_with_scratch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_constant_owned(
@@ -486,8 +509,9 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires constant_index <= constants.length
         requires written_count <= constant_owned.length
         ensures result.count <= constant_owned.length
-        terminates by constants.length - constant_index {
-        transition constant_index < constants.length {
+        terminates by constants.length - constant_index
+    {
+        let outcome: ScratchCollectOutcome = match constant_index < constants.length {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let row: ConstDeclarationRow = constants[constant_index];
@@ -510,7 +534,8 @@ public machine require_no_unevaluated_constant_use_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_use_sites(
@@ -525,8 +550,9 @@ public machine require_no_unevaluated_constant_use_with_scratch(
         requires site_index <= use_sites.length
         requires unevaluated_count <= unevaluated_symbols.length
         requires owned_count <= constant_owned.length
-        terminates by use_sites.length - site_index {
-        transition site_index < use_sites.length {
+        terminates by use_sites.length - site_index
+    {
+        let outcome: FrontierError = match site_index < use_sites.length {
             false -> frontier_ok(),
             true -> {
                 let site: ConstantUseSite = use_sites[site_index];
@@ -544,7 +570,8 @@ public machine require_no_unevaluated_constant_use_with_scratch(
                     false -> scan_use_sites(use_sites, site_index + 1u64, unevaluated_symbols, unevaluated_count, constant_owned, owned_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -557,14 +584,15 @@ public machine require_no_recorded_work_with_scratch(
     unevaluated_symbols_scratch: @mutable [|demand_types|::SymbolKey],
     constant_owned_scratch: @mutable [|demand_types|::SymbolKey]
 ) -> FrontierError
-    reaches none {
+    reaches none
+{
     let constant_use_check: FrontierError = require_no_unevaluated_constant_use_with_scratch(
         constants,
         use_sites,
         unevaluated_symbols_scratch,
         constant_owned_scratch
     );
-    match constant_use_check.status != FRONTIER_STATUS_OK {
+    let outcome: FrontierError = match constant_use_check.status != FRONTIER_STATUS_OK {
         true -> constant_use_check,
         false ->
             match summary.constant_recipe_count > 0u64 || summary.constant_expression_context_count > 0u64 || summary.constant_closure_value_count > 0u64
@@ -623,7 +651,8 @@ public machine require_no_recorded_work_with_scratch(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine check_designated_arguments(
         designated_arguments: @[DesignatedTypeArgumentRow],
@@ -631,8 +660,9 @@ public machine require_no_recorded_work_with_scratch(
     ) -> FrontierError
         reaches none
         requires argument_index <= designated_arguments.length
-        terminates by designated_arguments.length - argument_index {
-        transition argument_index < designated_arguments.length {
+        terminates by designated_arguments.length - argument_index
+    {
+        let outcome: FrontierError = match argument_index < designated_arguments.length {
             false -> frontier_ok(),
             true -> {
                 let row: DesignatedTypeArgumentRow = designated_arguments[argument_index];
@@ -648,7 +678,8 @@ public machine require_no_recorded_work_with_scratch(
                     false -> check_designated_arguments(designated_arguments, argument_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -660,14 +691,16 @@ public machine is_callable_description_call(
     expression_index: u64
 ) -> bool8
     reaches none
-    requires callable_target_count <= callable_targets.length {
-    match callable_target_count == 0u64 || expression_index >= expressions.length {
+    requires callable_target_count <= callable_targets.length
+{
+    let outcome: bool8 = match callable_target_count == 0u64 || expression_index >= expressions.length {
         true -> false,
         false -> {
             let expression: ExpressionCandidateRow = expressions[expression_index];
             expression.is_call && |demand_types|::linear_symbol_contains(callable_targets, callable_target_count, expression.call_target_symbol)
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `is_callable_description_const_expression` (empty array literal vacuously returns true).
@@ -679,8 +712,9 @@ public machine is_callable_description_const_expression(
     expression_index: u64
 ) -> bool8
     reaches none
-    requires callable_target_count <= callable_targets.length {
-    match is_callable_description_call(expressions, callable_targets, callable_target_count, expression_index) {
+    requires callable_target_count <= callable_targets.length
+{
+    let outcome: bool8 = match is_callable_description_call(expressions, callable_targets, callable_target_count, expression_index) {
         true -> true,
         false ->
             match expression_index < expressions.length {
@@ -702,7 +736,8 @@ public machine is_callable_description_const_expression(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine all_elements_are_callable_calls(
         expressions: @[ExpressionCandidateRow],
@@ -716,8 +751,9 @@ public machine is_callable_description_const_expression(
         reaches none
         requires callable_target_count <= callable_targets.length
         requires element_offset <= element_count
-        terminates by element_count - element_offset {
-        transition element_offset < element_count {
+        terminates by element_count - element_offset
+    {
+        let outcome: bool8 = match element_offset < element_count {
             false -> true,
             true ->
                 match element_start <= array_element_indices.length && element_offset < array_element_indices.length - element_start {
@@ -739,7 +775,8 @@ public machine is_callable_description_const_expression(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -781,9 +818,10 @@ public machine collect_declared_jobs_with_scratch(
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
     requires callable_target_count <= callable_targets.length
-    ensures result.job_count <= output_jobs.length {
+    ensures result.job_count <= output_jobs.length
+{
     let expression_scan: CandidateCountOutcome = scan_expressions(expressions, 0u64, expression_candidates_scratch, 0u64);
-    match expression_scan.overflowed {
+    let outcome: DeclaredJobsOutcome = match expression_scan.overflowed {
         true ->
             DeclaredJobsOutcome {
                 error: frontier_unsupported(
@@ -854,7 +892,8 @@ public machine collect_declared_jobs_with_scratch(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_expressions(
         expressions: @[ExpressionCandidateRow],
@@ -866,8 +905,9 @@ public machine collect_declared_jobs_with_scratch(
         requires expression_index <= expressions.length
         requires candidate_count <= candidates.length
         ensures result.count <= candidates.length
-        terminates by expressions.length - expression_index {
-        transition expression_index < expressions.length {
+        terminates by expressions.length - expression_index
+    {
+        let outcome: CandidateCountOutcome = match expression_index < expressions.length {
             false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
             true ->
                 match expressions[expression_index].has_materialization_source {
@@ -884,14 +924,16 @@ public machine collect_declared_jobs_with_scratch(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine type_reference_is_const_expression(
         kind: |demand_types|::TypeReferenceKind
     ) -> bool8
-        reaches none {
-        match kind {
+        reaches none
+    {
+        transition kind {
             |demand_types|::TypeReferenceKind::ConstExpression -> true,
             _ -> false
         }
@@ -900,8 +942,9 @@ public machine collect_declared_jobs_with_scratch(
     machine type_reference_is_fixed_array(
         kind: |demand_types|::TypeReferenceKind
     ) -> bool8
-        reaches none {
-        match kind {
+        reaches none
+    {
+        transition kind {
             |demand_types|::TypeReferenceKind::FixedArray -> true,
             _ -> false
         }
@@ -922,7 +965,8 @@ public machine collect_declared_jobs_with_scratch(
         reaches none
         requires layout_data_count <= layout_data_symbols.length
         requires instance_count <= instance_symbols.length
-        requires callable_target_count <= callable_targets.length {
+        requires callable_target_count <= callable_targets.length
+    {
         let matches_layout: bool8 = |demand_types|::layout_candidate_may_match(
             layout_data_symbols,
             layout_data_count,
@@ -931,7 +975,7 @@ public machine collect_declared_jobs_with_scratch(
             type_references,
             row.type_reference_index
         ) && row.has_layout_storage_arguments;
-        match matches_layout {
+        let outcome: u8 = match matches_layout {
             true ->
                 // Layout precedence + continue: never fall through to ConstExpression/FixedArray.
                 match row.has_installed_layout_plan {
@@ -968,7 +1012,8 @@ public machine collect_declared_jobs_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_types(
@@ -993,8 +1038,9 @@ public machine collect_declared_jobs_with_scratch(
         requires callable_target_count <= callable_targets.length
         requires candidate_count <= candidates.length
         ensures result.count <= candidates.length
-        terminates by type_candidates.length - candidate_row_index {
-        transition candidate_row_index < type_candidates.length {
+        terminates by type_candidates.length - candidate_row_index
+    {
+        let outcome: CandidateCountOutcome = match candidate_row_index < type_candidates.length {
             false -> CandidateCountOutcome { overflowed: false, count: candidate_count },
             true -> {
                 let matched_request: u8 = classify_type_candidate(
@@ -1038,7 +1084,8 @@ public machine collect_declared_jobs_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_valid_owners(
@@ -1056,8 +1103,9 @@ public machine collect_declared_jobs_with_scratch(
         requires job_count <= output_jobs.length
         requires valid_owner_count <= job_count
         ensures result.next_job_count <= output_jobs.length
-        terminates by owner_count - owner_offset {
-        transition owner_offset < owner_count {
+        terminates by owner_count - owner_offset
+    {
+        let outcome: OwnerEmitOutcome = match owner_offset < owner_count {
             false -> OwnerEmitOutcome {
                     error: frontier_ok(),
                     next_job_count: job_count,
@@ -1114,7 +1162,8 @@ public machine collect_declared_jobs_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine has_any_valid_owner(
@@ -1125,8 +1174,9 @@ public machine collect_declared_jobs_with_scratch(
     ) -> bool8
         reaches none
         requires owner_offset <= owner_count
-        terminates by owner_count - owner_offset {
-        transition owner_offset < owner_count {
+        terminates by owner_count - owner_offset
+    {
+        let outcome: bool8 = match owner_offset < owner_count {
             false -> false,
             true ->
                 match owner_start <= owners.length && owner_offset < owners.length - owner_start {
@@ -1139,7 +1189,8 @@ public machine collect_declared_jobs_with_scratch(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine emit_expression_jobs(
@@ -1156,8 +1207,9 @@ public machine collect_declared_jobs_with_scratch(
         requires candidate_index <= candidate_count
         requires job_count <= output_jobs.length
         ensures result.job_count <= output_jobs.length
-        terminates by candidate_count - candidate_index {
-        transition candidate_index < candidate_count {
+        terminates by candidate_count - candidate_index
+    {
+        let outcome: DeclaredJobsOutcome = match candidate_index < candidate_count {
             false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
             true -> {
                 let tag: CandidateJobTag = candidates[candidate_index];
@@ -1220,7 +1272,8 @@ public machine collect_declared_jobs_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_type_jobs(
@@ -1238,8 +1291,9 @@ public machine collect_declared_jobs_with_scratch(
         requires candidate_index <= candidate_count
         requires job_count <= output_jobs.length
         ensures result.job_count <= output_jobs.length
-        terminates by candidate_count - candidate_index {
-        transition candidate_index < candidate_count {
+        terminates by candidate_count - candidate_index
+    {
+        let outcome: DeclaredJobsOutcome = match candidate_index < candidate_count {
             false -> DeclaredJobsOutcome { error: frontier_ok(), job_count: job_count },
             true -> {
                 let tag: CandidateJobTag = candidates[candidate_index];
@@ -1340,7 +1394,8 @@ public machine collect_declared_jobs_with_scratch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1354,7 +1409,8 @@ machine record_job_list_slices(
     only_layout_jobs: bool8
 ) -> FrontierError
     reaches none
-    requires job_count <= jobs.length {
+    requires job_count <= jobs.length
+{
     walk(header, rows, refusal_owners, symbol_spans, jobs, job_count, 0u64, only_layout_jobs)
 
     machine walk(
@@ -1370,8 +1426,9 @@ machine record_job_list_slices(
         reaches none
         requires job_count <= jobs.length
         requires job_index <= job_count
-        terminates by job_count - job_index {
-        transition job_index < job_count {
+        terminates by job_count - job_index
+    {
+        let outcome: FrontierError = match job_index < job_count {
             false -> frontier_ok(),
             true -> {
                 let job: SourceJobRow = jobs[job_index];
@@ -1387,7 +1444,8 @@ machine record_job_list_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1422,7 +1480,8 @@ public machine defer_declared_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
+    requires callable_target_count <= callable_targets.length
+{
     let work_check: FrontierError = require_no_recorded_work_with_scratch(
         summary,
         constants,
@@ -1431,7 +1490,7 @@ public machine defer_declared_requests_slices(
         unevaluated_symbols_scratch,
         constant_owned_scratch
     );
-    match work_check.status != FRONTIER_STATUS_OK {
+    let outcome: FrontierError = match work_check.status != FRONTIER_STATUS_OK {
         true -> work_check,
         false -> {
             let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
@@ -1456,13 +1515,15 @@ public machine defer_declared_requests_slices(
                 false -> record_job_list_slices(header, rows, refusal_owners, symbol_spans, jobs_scratch, declared.job_count, false)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_written_request(
     request: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     request == DEFERRED_REQUEST_TYPE_EXPRESSION_EVALUATION || request == DEFERRED_REQUEST_ARRAY_EXTENT_EVALUATION
 }
 
@@ -1494,7 +1555,8 @@ public machine refresh_evaluated_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
+    requires callable_target_count <= callable_targets.length
+{
     let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
         expressions,
         array_element_indices,
@@ -1512,7 +1574,7 @@ public machine refresh_evaluated_requests_slices(
         type_job_candidates_scratch,
         discovered_jobs_scratch
     );
-    match declared.error.status != FRONTIER_STATUS_OK {
+    let outcome: FrontierError = match declared.error.status != FRONTIER_STATUS_OK {
         true -> declared.error,
         false -> {
             let written: ScratchCollectOutcome = collect_current_written(
@@ -1543,7 +1605,8 @@ public machine refresh_evaluated_requests_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect_current_written(
         jobs: @[SourceJobRow],
@@ -1558,8 +1621,9 @@ public machine refresh_evaluated_requests_slices(
         requires job_index <= job_count
         requires written_count <= current_written.length
         ensures result.count <= current_written.length
-        terminates by job_count - job_index {
-        transition job_index < job_count {
+        terminates by job_count - job_index
+    {
+        let outcome: ScratchCollectOutcome = match job_index < job_count {
             false -> ScratchCollectOutcome { overflowed: false, count: written_count },
             true -> {
                 let job: SourceJobRow = jobs[job_index];
@@ -1576,7 +1640,8 @@ public machine refresh_evaluated_requests_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine written_list_contains(
@@ -1589,8 +1654,9 @@ public machine refresh_evaluated_requests_slices(
         reaches none
         requires written_count <= current_written.length
         requires entry_index <= written_count
-        terminates by written_count - entry_index {
-        transition entry_index < written_count {
+        terminates by written_count - entry_index
+    {
+        let outcome: bool8 = match entry_index < written_count {
             false -> false,
             true -> {
                 let row: SourceJobRow = current_written[entry_index];
@@ -1599,7 +1665,8 @@ public machine refresh_evaluated_requests_slices(
                     false -> written_list_contains(current_written, written_count, entry_index + 1u64, declaration, request)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_rows(
@@ -1616,8 +1683,9 @@ public machine refresh_evaluated_requests_slices(
         requires read_index <= old_row_count
         requires written_count <= current_written.length
         ensures result <= old_row_count
-        terminates by old_row_count - read_index {
-        transition read_index < old_row_count {
+        terminates by old_row_count - read_index
+    {
+        let outcome: u64 = match read_index < old_row_count {
             false -> write_count,
             true -> {
                 let row: DeferredRefusalRow = rows[read_index];
@@ -1636,7 +1704,8 @@ public machine refresh_evaluated_requests_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1670,7 +1739,8 @@ public machine require_recorded_requests_slices(
     reaches none
     requires layout_data_count <= layout_data_symbols.length
     requires instance_count <= instance_symbols.length
-    requires callable_target_count <= callable_targets.length {
+    requires callable_target_count <= callable_targets.length
+{
     let work_check: FrontierError = require_no_recorded_work_with_scratch(
         summary,
         constants,
@@ -1679,7 +1749,7 @@ public machine require_recorded_requests_slices(
         unevaluated_symbols_scratch,
         constant_owned_scratch
     );
-    match work_check.status != FRONTIER_STATUS_OK {
+    let outcome: FrontierError = match work_check.status != FRONTIER_STATUS_OK {
         true -> work_check,
         false -> {
             let declared: DeclaredJobsOutcome = collect_declared_jobs_with_scratch(
@@ -1704,7 +1774,8 @@ public machine require_recorded_requests_slices(
                 false -> verify_all_recorded(header, rows, refusal_owners, jobs_scratch, declared.job_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine verify_all_recorded(
         header: @DeferredRefusalHeader,
@@ -1717,8 +1788,9 @@ public machine require_recorded_requests_slices(
         reaches none
         requires job_count <= jobs.length
         requires job_index <= job_count
-        terminates by job_count - job_index {
-        transition job_index < job_count {
+        terminates by job_count - job_index
+    {
+        let outcome: FrontierError = match job_index < job_count {
             false -> frontier_ok(),
             true -> {
                 let job: SourceJobRow = jobs[job_index];
@@ -1728,7 +1800,8 @@ public machine require_recorded_requests_slices(
                     true -> verify_all_recorded(header, rows, refusal_owners, jobs, job_count, job_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1744,7 +1817,8 @@ machine find_package_slot_slice(
     package_count: u64,
     package_identity: u64
 ) -> PackageSlotLookup
-    reaches none {
+    reaches none
+{
     let count: u64 = match package_count <= packages.length {
         true -> package_count,
         false -> packages.length
@@ -1760,15 +1834,17 @@ machine find_package_slot_slice(
         reaches none
         requires package_count <= packages.length
         requires slot_index <= package_count
-        terminates by package_count - slot_index {
-        transition slot_index < package_count {
+        terminates by package_count - slot_index
+    {
+        let outcome: PackageSlotLookup = match slot_index < package_count {
             false -> PackageSlotLookup { found: false, slot_index: 0u64 },
             true ->
                 match packages[slot_index] == package_identity {
                     true -> PackageSlotLookup { found: true, slot_index: slot_index },
                     false -> scan(packages, package_count, slot_index + 1u64, package_identity)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1778,7 +1854,8 @@ public machine authority_scope_allows_grant_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let count: u64 = match header.grant_count <= grants.length {
         true -> header.grant_count,
         false -> grants.length
@@ -1795,8 +1872,9 @@ public machine authority_scope_allows_grant_slices(
         reaches none
         requires grant_count <= grants.length
         requires grant_index <= grant_count
-        terminates by grant_count - grant_index {
-        transition grant_index < grant_count {
+        terminates by grant_count - grant_index
+    {
+        let outcome: bool8 = match grant_index < grant_count {
             false -> false,
             true -> {
                 let edge: AuthorityGrantEdge = grants[grant_index];
@@ -1805,7 +1883,8 @@ public machine authority_scope_allows_grant_slices(
                     false -> scan(grants, grant_count, grant_index + 1u64, requester_identity, owner_identity)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1815,8 +1894,9 @@ public machine authority_scope_add_package_slices(
     grants: @mutable [AuthorityGrantEdge],
     package_identity: u64
 ) -> bool8
-    reaches none {
-    match header.package_count <= packages.length && header.grant_count <= grants.length {
+    reaches none
+{
+    let outcome: bool8 = match header.package_count <= packages.length && header.grant_count <= grants.length {
         false -> false,
         true -> {
             let existing: PackageSlotLookup = find_package_slot_slice(packages, header.package_count, package_identity);
@@ -1841,7 +1921,8 @@ public machine authority_scope_add_package_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authority_scope_grant_edge_slices(
@@ -1851,8 +1932,9 @@ public machine authority_scope_grant_edge_slices(
     requester_identity: u64,
     owner_identity: u64
 ) -> bool8
-    reaches none {
-    match header.package_count <= packages.length && header.grant_count <= grants.length {
+    reaches none
+{
+    let outcome: bool8 = match header.package_count <= packages.length && header.grant_count <= grants.length {
         false -> false,
         true -> {
             let requester_lookup: PackageSlotLookup = find_package_slot_slice(packages, header.package_count, requester_identity);
@@ -1878,7 +1960,8 @@ public machine authority_scope_grant_edge_slices(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine authority_scope_equals_slices(
@@ -1889,8 +1972,9 @@ public machine authority_scope_equals_slices(
     right_packages: @[u64],
     right_grants: @[AuthorityGrantEdge]
 ) -> bool8
-    reaches none {
-    match left_header.package_count != right_header.package_count || left_header.package_count > left_packages.length || right_header.package_count > right_packages.length
+    reaches none
+{
+    let outcome: bool8 = match left_header.package_count != right_header.package_count || left_header.package_count > left_packages.length || right_header.package_count > right_packages.length
             || left_header.grant_count > left_grants.length || right_header.grant_count > right_grants.length {
         true -> false,
         false ->
@@ -1901,7 +1985,8 @@ public machine authority_scope_equals_slices(
                 right_grants,
                 0u64
             ) && all_grants_subset(right_grants, right_header.grant_count, left_header, left_grants, 0u64)
-    }
+    };
+    outcome
 
     machine all_packages_present(
         source_packages: @[u64],
@@ -1913,8 +1998,9 @@ public machine authority_scope_equals_slices(
         reaches none
         requires source_count <= source_packages.length
         requires slot_index <= source_count
-        terminates by source_count - slot_index {
-        transition slot_index < source_count {
+        terminates by source_count - slot_index
+    {
+        let outcome: bool8 = match slot_index < source_count {
             false -> true,
             true -> {
                 let lookup: PackageSlotLookup = find_package_slot_slice(target_packages, target_count, source_packages[slot_index]);
@@ -1923,7 +2009,8 @@ public machine authority_scope_equals_slices(
                     true -> all_packages_present(source_packages, source_count, target_packages, target_count, slot_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_grants_subset(
@@ -1936,8 +2023,9 @@ public machine authority_scope_equals_slices(
         reaches none
         requires source_count <= source_grants.length
         requires grant_index <= source_count
-        terminates by source_count - grant_index {
-        transition grant_index < source_count {
+        terminates by source_count - grant_index
+    {
+        let outcome: bool8 = match grant_index < source_count {
             false -> true,
             true -> {
                 let edge: AuthorityGrantEdge = source_grants[grant_index];
@@ -1946,7 +2034,8 @@ public machine authority_scope_equals_slices(
                     true -> all_grants_subset(source_grants, source_count, target_header, target_grants, grant_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1954,7 +2043,8 @@ public machine pre_check_authority_new(
     has_declaration_scope: bool8,
     scope: AuthorityScopeHeader
 ) -> PreCheckAuthorityHeader
-    reaches none {
+    reaches none
+{
     PreCheckAuthorityHeader {
         has_declaration_scope: has_declaration_scope,
         scope: scope,
@@ -1967,7 +2057,8 @@ public machine pre_check_authority_from_parts(
     scope: AuthorityScopeHeader,
     needs_scope_check: bool8
 ) -> PreCheckAuthorityHeader
-    reaches none {
+    reaches none
+{
     PreCheckAuthorityHeader {
         has_declaration_scope: has_declaration_scope,
         scope: scope,
@@ -1987,10 +2078,11 @@ public machine pre_check_rejoin_source_authority_slices(
     current_packages: @[u64],
     current_grants: @[AuthorityGrantEdge]
 ) -> u8
-    reaches none {
+    reaches none
+{
     // Fail-closed latch: mark needs_scope_check BEFORE verifying authority.
     state.needs_scope_check = true;
-    match has_current_scope {
+    let outcome: u8 = match has_current_scope {
         false ->
             match state.has_declaration_scope {
                 true -> AUTHORITY_REJOIN_LOST_AUTHORITY,
@@ -2030,7 +2122,8 @@ public machine pre_check_rejoin_source_authority_slices(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine verify_previous_grants_preserved_slices(
         previous_grants: @[AuthorityGrantEdge],
@@ -2043,8 +2136,9 @@ public machine pre_check_rejoin_source_authority_slices(
         reaches none
         requires previous_grant_count <= previous_grants.length
         requires grant_index <= previous_grant_count
-        terminates by previous_grant_count - grant_index {
-        transition grant_index < previous_grant_count {
+        terminates by previous_grant_count - grant_index
+    {
+        let outcome: bool8 = match grant_index < previous_grant_count {
             false -> true,
             true -> {
                 let edge: AuthorityGrantEdge = previous_grants[grant_index];
@@ -2073,7 +2167,8 @@ public machine pre_check_rejoin_source_authority_slices(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_retained_files(
@@ -2090,8 +2185,9 @@ public machine pre_check_rejoin_source_authority_slices(
         reaches none
         requires previous_scope.grant_count <= previous_grants.length
         requires file_index <= retained_files.length
-        terminates by retained_files.length - file_index {
-        transition file_index < retained_files.length {
+        terminates by retained_files.length - file_index
+    {
+        let outcome: u8 = match file_index < retained_files.length {
             false -> AUTHORITY_REJOIN_OK,
             true -> {
                 let retained_file: RetainedSourceFile = retained_files[file_index];
@@ -2170,7 +2266,8 @@ public machine pre_check_rejoin_source_authority_slices(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_u64_slice(
@@ -2183,14 +2280,15 @@ public machine pre_check_rejoin_source_authority_slices(
         requires count <= source.length
         requires count <= destination.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_u64_slice(source, count, index + 1u64, destination)
             }
-        }
+        };
     }
 
     machine copy_grant_slice(
@@ -2203,14 +2301,15 @@ public machine pre_check_rejoin_source_authority_slices(
         requires count <= source.length
         requires count <= destination.length
         requires index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = source[index];
                 copy_grant_slice(source, count, index + 1u64, destination)
             }
-        }
+        };
     }
 }
 
@@ -2222,8 +2321,9 @@ public machine pre_check_same_pending_work_slices(
     right_packages: @[u64],
     right_grants: @[AuthorityGrantEdge]
 ) -> bool8
-    reaches none {
-    match left.needs_scope_check || right.needs_scope_check {
+    reaches none
+{
+    let outcome: bool8 = match left.needs_scope_check || right.needs_scope_check {
         true -> false,
         false ->
             match left.has_declaration_scope != right.has_declaration_scope {
@@ -2234,13 +2334,15 @@ public machine pre_check_same_pending_work_slices(
                         true -> authority_scope_equals_slices(@left.scope, left_packages, left_grants, @right.scope, right_packages, right_grants)
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine pre_check_require_rejoined_authorities_slices(
     continuations: @[PreCheckAuthorityHeader]
 ) -> FrontierError
-    reaches none {
+    reaches none
+{
     scan(continuations, 0u64)
 
     machine scan(
@@ -2249,8 +2351,9 @@ public machine pre_check_require_rejoined_authorities_slices(
     ) -> FrontierError
         reaches none
         requires continuation_index <= continuations.length
-        terminates by continuations.length - continuation_index {
-        transition continuation_index < continuations.length {
+        terminates by continuations.length - continuation_index
+    {
+        let outcome: FrontierError = match continuation_index < continuations.length {
             false -> frontier_ok(),
             true ->
                 match continuations[continuation_index].needs_scope_check {
@@ -2265,6 +2368,7 @@ public machine pre_check_require_rejoined_authorities_slices(
                         },
                     false -> scan(continuations, continuation_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

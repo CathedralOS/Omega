@@ -72,14 +72,16 @@ public trait SelectedRewritesTests {
 public data SelectedRewritesTestFn = machine() crashes? Trap;
 
 public machine run_selected_rewrites_test<const Test: SelectedRewritesTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -89,13 +91,15 @@ machine require_ok(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_selection_uses_exact_operation_bounds()
-    crashes? Trap {
+    crashes? Trap
+{
     let minimum: |evidence|::I128 = |evidence|::i128_from_i64(-7i64);
     let maximum: |evidence|::I128 = |evidence|::i128_from_i64(12i64);
     let bounds: |ranges|::AeRange = |ranges|::ae_range_from_vr(|evidence|::value_range_new(minimum, maximum));
@@ -106,7 +110,8 @@ public machine test_selection_uses_exact_operation_bounds()
 }
 
 public machine test_window_hazards_and_place_storage()
-    crashes? Trap {
+    crashes? Trap
+{
     // Window hazards classification.
     require_ok(|wh|::unrostered_reach(|wh|::InstructionHazardSummary {
         is_private_spill_or_boundary_store: true,
@@ -181,7 +186,8 @@ public machine test_window_hazards_and_place_storage()
 }
 
 public machine test_rewrite_progress_measure()
-    crashes? Trap {
+    crashes? Trap
+{
     // Progress measure matching Rust test `ranks_reset_at_block_entry_and_follow_each_function_revision`:
     // Block 0: 3 calls each using+defining vreg 0 -> ranks 0 + 1 + 2 = 3.
     // Block 1: 2 calls each using+defining vreg 0 -> ranks 0 + 1 = 1. Total = 4.
@@ -346,7 +352,8 @@ machine check_sp_empty_reach(
 }
 
 public machine test_address_and_condition_queries()
-    crashes? Trap {
+    crashes? Trap
+{
     let dom_bits: [u64; 2] = [1u64, 3u64];
     let sorted_u32: [u32; 3] = [10u32, 20u32, 30u32];
 
@@ -361,7 +368,8 @@ public machine test_address_and_condition_queries()
 }
 
 machine test_rewrite_predicates()
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(check_acse_empty_inst());
     require_ok(check_ab_zero_s128());
     require_ok(check_adp_zero_mask());
@@ -414,7 +422,8 @@ public data Stage02RewriteTestBufs {
 public data Stage02RewriteTestFn = machine(bufs: @mutable Stage02RewriteTestBufs) crashes? Trap;
 
 public machine with_stage02_rewrite_bufs<const Test: Stage02RewriteTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: Stage02RewriteTestBufs;
     Test(@mutable bufs);
 }
@@ -430,7 +439,8 @@ public machine test_rewrite_and_dead_code_elimination(
     bufs: @mutable Stage02RewriteTestBufs
 )
     satisfies SelectedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // copy-propagates into call arguments while preserving live 9th argument.
     bufs.selected_program.admitted = true;
     bufs.selected_program.refusal_code = |selected_ir|::SELECT_OK;
@@ -572,7 +582,8 @@ public machine test_rewrite_and_dead_code_elimination(
 }
 
 public machine test_aegraph_dp_extract()
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|extraction|::dpe_x86_mov_imm64_bytes(42u64) == 5u32);
     require_ok(|extraction|::dpe_x86_mov_imm64_bytes(0x0123456789ABCDEFu64) == 10u32);
     require_ok(|extraction|::dpe_arm64_mov_imm64_bytes(0u64) == 4u32);
@@ -623,7 +634,8 @@ public machine test_aegraph_dp_extract()
 }
 
 public machine test_aegraph_bridge()
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_zero()));
     require_ok(!|ab_pl|::slot_mask_is_empty(|ab_pl|::slot_mask_bit(3u64)));
     require_ok(|ab_pa|::is_schedule_strictly_better(10u32, 4u64, 3u64, 8u32, 4u64, 3u64));
@@ -653,7 +665,8 @@ public machine test_aegraph_bridge()
 }
 
 public machine test_structural_progress_and_call_inlining()
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|structural|::sp_policy_contains(|sp_pad|::PAD_POLICY_ALL, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
     require_ok(!|structural|::sp_policy_contains(0u16, |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64));
     require_ok(|structural|::sp_rule_catalog_row(|sp_pad|::PAD_FAMILY_COPY_REMOVAL).policy_bit == |sp_pad|::PAD_POLICY_SAME_BLOCK_COPY_I64);
@@ -689,7 +702,8 @@ public machine test_structural_progress_and_call_inlining()
 }
 
 public machine test_range_progress_and_hazards()
-    crashes? Trap {
+    crashes? Trap
+{
     let range_value: |ranges|::AeRange = |ranges|::ae_range_new(1i64, 10i64);
     require_ok(range_value.valid && range_value.min == 1i64 && range_value.max == 10i64);
     let empty_b: [|pm|::BlockMeasureSpan; 0] = [];
@@ -720,7 +734,8 @@ public machine test_range_progress_and_hazards()
 }
 
 public machine test_vector_promotion()
-    crashes? Trap {
+    crashes? Trap
+{
     let direct: |vp_vz|::BlockInstructionItem = |vp_vz|::BlockInstructionItem {
         kind_tag: |vp_vz|::INST_CALL_SCALAR,
         target: |vp_vz|::Target::Direct { index: 0 },
@@ -864,7 +879,8 @@ public machine test_vector_promotion()
 // Keep separate inputs for each family of rewrite checks.
 public machine test_selected_rewrites_cases()
     satisfies SelectedRewritesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     test_selection_uses_exact_operation_bounds();
     test_window_hazards_and_place_storage();
     test_rewrite_progress_measure();
@@ -890,7 +906,8 @@ public machine test_dead_chains_and_return_dependencies(
     bufs: @mutable Stage02RewriteTestBufs
 )
     satisfies SelectedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.selected_program.admitted = true;
     // Alpha keeps the chains intact through local rewriting.
     let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
@@ -982,8 +999,9 @@ public machine test_dead_chains_and_return_dependencies(
         index: u64
     )
         requires index <= 8 && si_instructions.length == |selected_ir|::MAX_SELECTED_INSTRUCTIONS
-        terminates by 8 - index {
-        transition index < 8 {
+        terminates by 8 - index
+    {
+        match index < 8 {
             false -> {},
             true -> {
                 let operation: u8 = match index == 0 {
@@ -1004,7 +1022,7 @@ public machine test_dead_chains_and_return_dependencies(
                 };
                 chain(program, si_instructions, index + 1)
             }
-        }
+        };
     }
 }
 
@@ -1012,7 +1030,8 @@ public machine test_reject_missing_function_spans_before_rewriting(
     bufs: @mutable Stage02RewriteTestBufs
 )
     satisfies SelectedProgramTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: |selections|::OptimizationSelections = |selections|::opt_selections_empty();
     let all_sel: |selections|::OptimizationSelections = |selections|::OptimizationSelections { mask: |catalog|::OPT_ALL_MASK };
     bufs.selected_program.admitted = true;

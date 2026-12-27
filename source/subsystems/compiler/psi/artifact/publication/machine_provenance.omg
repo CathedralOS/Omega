@@ -118,14 +118,15 @@ machine prov_push_str(
     bytes: @[u8]
 ) -> TextSpan {
     let string_length: u64 = position.string_len;
-    match string_length <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - string_length {
+    let outcome: TextSpan = match string_length <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - string_length {
         true -> {
             copy_bytes(position, string_length, bytes, 0u64);
             position.string_len = string_length + bytes.length;
             TextSpan { start: string_length as u32, len: bytes.length as u32 }
         },
         false -> text_span_empty()
-    }
+    };
+    outcome
 
     machine copy_bytes(
         position: @mutable TerminalMachineProvenance,
@@ -134,7 +135,8 @@ machine prov_push_str(
         byte_index: u64
     )
         requires byte_index <= bytes.length && base <= PROV_MAX_STRINGS && bytes.length <= PROV_MAX_STRINGS - base
-        terminates by bytes.length - byte_index {
+        terminates by bytes.length - byte_index
+    {
         copy_string_words(@mutable position.strings[base + byte_index..base + bytes.length], @bytes[byte_index..bytes.length], 0u64);
     }
 }
@@ -145,8 +147,9 @@ machine copy_string_words(
     offset: u64
 )
     requires destination.length == source.length && offset <= source.length
-    terminates by source.length - offset {
-    transition {
+    terminates by source.length - offset
+{
+    match {
         source.length - offset >= 8u64 -> {
             |byte_obs|::store_u64_le(destination, offset, |byte_obs|::load_u64_le(source, offset));
             copy_string_words(destination, source, offset + 8u64)
@@ -156,7 +159,7 @@ machine copy_string_words(
             copy_string_words(destination, source, offset + 4u64)
         },
         _ -> {
-            transition offset < source.length {
+            match offset < source.length {
                 true -> {
                     destination[offset] = source[offset];
                     copy_string_words(destination, source, offset + 1u64)
@@ -164,7 +167,7 @@ machine copy_string_words(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine find_machine_lb(
@@ -175,8 +178,9 @@ machine find_machine_lb(
 ) -> u64
     requires low_index <= PROV_MAX_MACHINES && remaining_span <= PROV_MAX_MACHINES - low_index
     ensures result <= PROV_MAX_MACHINES
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             let tail_span: u64 = remaining_span - half_span;
@@ -199,7 +203,8 @@ machine find_machine_lb(
             }
         },
         false -> low_index
-    }
+    };
+    outcome
 }
 
 machine find_caller_lb(
@@ -210,8 +215,9 @@ machine find_caller_lb(
 ) -> u64
     requires low_index <= PROV_MAX_CALLERS && remaining_span <= PROV_MAX_CALLERS - low_index
     ensures result <= PROV_MAX_CALLERS
-    terminates by remaining_span {
-    transition remaining_span > 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span > 0u64 {
         true -> {
             let half_span: u64 = remaining_span / 2u64;
             let tail_span: u64 = remaining_span - half_span;
@@ -234,7 +240,8 @@ machine find_caller_lb(
             }
         },
         false -> low_index
-    }
+    };
+    outcome
 }
 
 machine shift_machines_right(
@@ -243,14 +250,15 @@ machine shift_machines_right(
     slot_index: u64
 )
     requires from_index <= slot_index && slot_index < PROV_MAX_MACHINES
-    terminates by slot_index - from_index {
-    transition slot_index > from_index {
+    terminates by slot_index - from_index
+{
+    match slot_index > from_index {
         true -> {
             position.machines[slot_index] = position.machines[slot_index - 1u64];
             shift_machines_right(position, from_index, slot_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine shift_callers_right(
@@ -259,14 +267,15 @@ machine shift_callers_right(
     slot_index: u64
 )
     requires from_index <= slot_index && slot_index < PROV_MAX_CALLERS
-    terminates by slot_index - from_index {
-    transition slot_index > from_index {
+    terminates by slot_index - from_index
+{
+    match slot_index > from_index {
         true -> {
             position.callers[slot_index] = position.callers[slot_index - 1u64];
             shift_callers_right(position, from_index, slot_index - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for machine table lookup.
@@ -276,8 +285,9 @@ machine find_machine_slot(
     machine_count: u64
 ) -> u64
     requires machine_count <= PROV_MAX_MACHINES
-    ensures result <= PROV_MAX_MACHINES {
-    match machine_count == 0u64 {
+    ensures result <= PROV_MAX_MACHINES
+{
+    let outcome: u64 = match machine_count == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u64 = position.machines[0u64].
@@ -328,7 +338,8 @@ machine find_machine_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(1) empty/range/endpoint + dense 1-based probe with binary-search fallback for caller table lookup.
@@ -338,8 +349,9 @@ machine find_caller_slot(
     caller_count: u64
 ) -> u64
     requires caller_count <= PROV_MAX_CALLERS
-    ensures result <= PROV_MAX_CALLERS {
-    match caller_count == 0u64 {
+    ensures result <= PROV_MAX_CALLERS
+{
+    let outcome: u64 = match caller_count == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u64 = position.callers[0u64].
@@ -390,7 +402,8 @@ machine find_caller_slot(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Insert a machine name if absent (matches Rust `TerminalMachineProvenance::name`
@@ -403,7 +416,9 @@ public machine prov_name(
     span: |st|::SourceSpan
 ) -> bool8 {
     let machine_count: u64 = position.machine_count;
-    match machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
+    let outcome: bool8 = match
+
+    machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
         true -> {
             let tail_append: bool8 = match machine_count == 0u64 {
                 true -> true,
@@ -481,9 +496,11 @@ public machine prov_name(
                         }
                     }
             }
-        },
-        false -> false
+        }, false -> false
     }
+
+    ;
+    outcome
 }
 
 // Upsert a machine name (used by `for_root` to bind the selected root label).
@@ -495,7 +512,9 @@ machine prov_set_name(
     span: |st|::SourceSpan
 ) -> bool8 {
     let machine_count: u64 = position.machine_count;
-    match machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
+    let outcome: bool8 = match
+
+    machine != 0u64 && machine_count <= PROV_MAX_MACHINES {
         true -> {
             let slot_index: u64 = find_machine_slot(position, machine, machine_count);
             match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == machine {
@@ -513,9 +532,11 @@ machine prov_set_name(
                 },
                 false -> prov_name(position, machine, name, has_span, span)
             }
-        },
-        false -> false
+        }, false -> false
     }
+
+    ;
+    outcome
 }
 
 // Record the first caller of `machine` if absent (with O(1) ascending tail-append fast path).
@@ -525,7 +546,9 @@ public machine prov_record_caller(
     caller: u64
 ) -> bool8 {
     let caller_count: u64 = position.caller_count;
-    match machine != 0u64 && caller != 0u64 && caller_count <= PROV_MAX_CALLERS {
+    let outcome: bool8 = match
+
+    machine != 0u64 && caller != 0u64 && caller_count <= PROV_MAX_CALLERS {
         true -> {
             let tail_append: bool8 = match caller_count == 0u64 {
                 true -> true,
@@ -581,9 +604,11 @@ public machine prov_record_caller(
                         }
                     }
             }
-        },
-        false -> false
+        }, false -> false
     }
+
+    ;
+    outcome
 }
 
 public machine prov_exact_name(
@@ -591,7 +616,7 @@ public machine prov_exact_name(
     machine: u64
 ) -> ExactNameLookup {
     let machine_count: u64 = position.machine_count;
-    match machine_count <= PROV_MAX_MACHINES {
+    let outcome: ExactNameLookup = match machine_count <= PROV_MAX_MACHINES {
         true -> {
             let slot_index: u64 = find_machine_slot(position, machine, machine_count);
             match slot_index < machine_count && slot_index < PROV_MAX_MACHINES && position.machines[slot_index].machine == machine {
@@ -600,7 +625,8 @@ public machine prov_exact_name(
             }
         },
         false -> ExactNameLookup { found: false, name: text_span_empty() }
-    }
+    };
+    outcome
 }
 
 machine prov_caller_entry(
@@ -608,7 +634,7 @@ machine prov_caller_entry(
     machine: u64
 ) -> u64 {
     let caller_count: u64 = position.caller_count;
-    match caller_count <= PROV_MAX_CALLERS {
+    let outcome: u64 = match caller_count <= PROV_MAX_CALLERS {
         true -> {
             let slot_index: u64 = find_caller_slot(position, machine, caller_count);
             match slot_index < caller_count && slot_index < PROV_MAX_CALLERS && position.callers[slot_index].machine == machine {
@@ -617,7 +643,8 @@ machine prov_caller_entry(
             }
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine prov_named_ancestor(
@@ -625,7 +652,7 @@ public machine prov_named_ancestor(
     machine: u64
 ) -> MachineNameLookup {
     let caller_count: u64 = position.caller_count;
-    match caller_count <= PROV_MAX_CALLERS {
+    transition caller_count <= PROV_MAX_CALLERS {
         true -> walk(position, machine, 0u64, caller_count + 1u64),
         false -> not_found()
     }
@@ -648,8 +675,9 @@ public machine prov_named_ancestor(
         step_limit: u64
     ) -> MachineNameLookup
         requires step_index <= step_limit
-        terminates by step_limit - step_index {
-        transition step_index < step_limit {
+        terminates by step_limit - step_index
+    {
+        let outcome: MachineNameLookup = match step_index < step_limit {
             true -> {
                 let machine_count: u64 = position.machine_count;
                 match machine_count <= PROV_MAX_MACHINES {
@@ -679,7 +707,8 @@ public machine prov_named_ancestor(
                 }
             },
             false -> not_found()
-        }
+        };
+        outcome
     }
 }
 
@@ -688,13 +717,14 @@ public machine prov_source_span(
     machine: u64
 ) -> SourceSpanLookup {
     let ancestor: MachineNameLookup = prov_named_ancestor(position, machine);
-    match ancestor.found && ancestor.has_span {
+    let outcome: SourceSpanLookup = match ancestor.found && ancestor.has_span {
         true -> SourceSpanLookup { found: true, span: ancestor.span },
         false -> SourceSpanLookup {
                 found: false,
                 span: |st|::source_span_new(|st|::source_id_new(0u64), |st|::span_new(0u64, 0u64))
             }
-    }
+    };
+    outcome
 }
 
 // Copy shared machine names into `out`, bind optional root name, and BFS retained edges.
@@ -713,7 +743,7 @@ public machine prov_for_root(
     prov_init(out);
     let machine_count: u64 = source.machine_count;
     let string_length: u64 = source.string_len;
-    match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
+    let outcome: bool8 = match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
         true -> {
             copy_machines(source, out, machine_count, 0u64);
             copy_string_words(@mutable out.strings[..string_length], @source.strings[..string_length], 0u64);
@@ -722,7 +752,8 @@ public machine prov_for_root(
             prov_for_root_in_place(edges, providers, entry, has_root_name, root_name, has_root_span, root_span, scratch, out)
         },
         false -> false
-    }
+    };
+    outcome
 
     machine copy_machines(
         source: @TerminalMachineProvenance,
@@ -731,14 +762,15 @@ public machine prov_for_root(
         machine_index: u64
     )
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        match machine_index < machine_count {
             true -> {
                 out.machines[machine_index] = source.machines[machine_index];
                 copy_machines(source, out, machine_count, machine_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -758,7 +790,7 @@ public machine prov_for_root_in_place(
     out.caller_count = 0u64;
     let machine_count: u64 = out.machine_count;
     let string_length: u64 = out.string_len;
-    match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
+    let outcome: bool8 = match entry != 0u64 && machine_count <= PROV_MAX_MACHINES && string_length <= PROV_MAX_STRINGS {
         true -> {
             let name_ok: bool8 = match has_root_name {
                 true -> prov_set_name(out, entry, root_name, has_root_span, root_span),
@@ -795,12 +827,13 @@ public machine prov_for_root_in_place(
             }
         },
         false -> false
-    }
+    };
+    outcome
 
     machine providers_are_sorted(
         providers: @[ProviderCandidateEdge]
     ) -> bool8 {
-        match providers.length <= 1u64 {
+        transition providers.length <= 1u64 {
             true -> true,
             false -> check_order(providers, 1u64)
         }
@@ -810,15 +843,17 @@ public machine prov_for_root_in_place(
             provider_index: u64
         ) -> bool8
             requires provider_index >= 1u64 && provider_index <= providers.length
-            terminates by providers.length - provider_index {
-            transition provider_index < providers.length {
+            terminates by providers.length - provider_index
+        {
+            let outcome: bool8 = match provider_index < providers.length {
                 true ->
                     match providers[provider_index - 1u64].boundary <= providers[provider_index].boundary {
                         true -> check_order(providers, provider_index + 1u64),
                         false -> false
                     },
                 false -> true
-            }
+            };
+            outcome
         }
     }
 
@@ -830,8 +865,9 @@ public machine prov_for_root_in_place(
     ) -> u64
         requires low_index <= providers.length && remaining_span <= providers.length - low_index
         ensures result <= providers.length
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -854,7 +890,8 @@ public machine prov_for_root_in_place(
                 }
             },
             false -> low_index
-        }
+        };
+        outcome
     }
 
     // Write the last occurrence in forward order and the first in reverse.
@@ -866,8 +903,9 @@ public machine prov_for_root_in_place(
         left: u64
     )
         requires left <= edges.length
-        terminates by left {
-        transition left == 0 {
+        terminates by left
+    {
+        match left == 0 {
             true -> {},
             false -> {
                 let forward: u64 = edges.length - left;
@@ -893,7 +931,7 @@ public machine prov_for_root_in_place(
                 };
                 index_edges(scratch, edges, left - 1)
             }
-        }
+        };
     }
 
     machine remember(
@@ -908,7 +946,7 @@ public machine prov_for_root_in_place(
             false -> {
                 _ = |dp|::direct_probe_u64_u32_insert(@mutable scratch.ext_visited_hdr, @mutable scratch.ext_visited_slots[..], machine_id, 1u32);
             }
-        }
+        };
     }
 
     machine visited_contains(
@@ -918,16 +956,18 @@ public machine prov_for_root_in_place(
         visited_index: u64
     ) -> bool8
         requires visited_index <= visited_length && visited_length <= PROV_MAX_MACHINES
-        terminates by visited_length - visited_index {
+        terminates by visited_length - visited_index
+    {
         let slot: u64 = target -% 1;
-        transition {
+        let outcome: bool8 = match {
             slot < PROV_MAX_MACHINES -> |em|::epoch_marks_is_marked(@scratch.visited_hdr, @scratch.visited_marks[..], slot as u32),
             |dp|::direct_probe_u64_u32_get(@scratch.ext_visited_hdr, @scratch.ext_visited_slots[..], target).found -> true,
             scratch.ext_visited_hdr.len < (PROV_EXT_VISITED_SLOTS >> 1u64) -> false,
             visited_index >= visited_length -> false,
             scratch.queue[visited_index] == target -> true,
             _ -> visited_contains(scratch, visited_length, target, visited_index + 1u64)
-        }
+        };
+        outcome
     }
 
     machine visit_candidate(
@@ -939,8 +979,9 @@ public machine prov_for_root_in_place(
         visited_length: u64
     ) -> BfsState
         requires queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES {
-        match callee != 0u64 && !visited_contains(scratch, visited_length, callee, 0u64) {
+        ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
+    {
+        let outcome: BfsState = match callee != 0u64 && !visited_contains(scratch, visited_length, callee, 0u64) {
             true ->
                 match queue_tail < PROV_MAX_MACHINES && visited_length < PROV_MAX_MACHINES {
                     true -> {
@@ -964,7 +1005,8 @@ public machine prov_for_root_in_place(
                     queue_tail: queue_tail,
                     visited_length: visited_length
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_providers_sorted(
@@ -979,8 +1021,9 @@ public machine prov_for_root_in_place(
     ) -> BfsState
         requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by providers.length - provider_index {
-        transition provider_index < providers.length {
+        terminates by providers.length - provider_index
+    {
+        let outcome: BfsState = match provider_index < providers.length {
             true -> {
                 let candidate_edge: ProviderCandidateEdge = providers[provider_index];
                 match candidate_edge.boundary != boundary {
@@ -1013,7 +1056,8 @@ public machine prov_for_root_in_place(
                     queue_tail: queue_tail,
                     visited_length: visited_length
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_providers_linear(
@@ -1028,8 +1072,9 @@ public machine prov_for_root_in_place(
     ) -> BfsState
         requires provider_index <= providers.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by providers.length - provider_index {
-        transition provider_index < providers.length {
+        terminates by providers.length - provider_index
+    {
+        let outcome: BfsState = match provider_index < providers.length {
             true -> {
                 let candidate_edge: ProviderCandidateEdge = providers[provider_index];
                 match candidate_edge.boundary == boundary {
@@ -1058,7 +1103,8 @@ public machine prov_for_root_in_place(
                     queue_tail: queue_tail,
                     visited_length: visited_length
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_edges(
@@ -1074,8 +1120,9 @@ public machine prov_for_root_in_place(
     ) -> BfsState
         requires edge_index <= edges.length && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
         ensures result.queue_tail <= PROV_MAX_MACHINES && result.visited_length <= PROV_MAX_MACHINES
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: BfsState = match edge_index < edges.length {
             true -> {
                 let behavior_edge: BehaviorEdge = edges[edge_index];
                 match behavior_edge.machine == current {
@@ -1115,7 +1162,8 @@ public machine prov_for_root_in_place(
                     queue_tail: queue_tail,
                     visited_length: visited_length
                 }
-        }
+        };
+        outcome
     }
 
     machine bfs(
@@ -1129,8 +1177,9 @@ public machine prov_for_root_in_place(
         visited_length: u64
     ) -> bool8
         requires queue_head <= queue_tail && queue_tail <= PROV_MAX_MACHINES && visited_length <= PROV_MAX_MACHINES
-        terminates by PROV_MAX_MACHINES - queue_head {
-        transition queue_head < queue_tail {
+        terminates by PROV_MAX_MACHINES - queue_head
+    {
+        let outcome: bool8 = match queue_head < queue_tail {
             true -> {
                 let current: u64 = scratch.queue[queue_head];
                 let slot: u64 = current -% 1;
@@ -1157,7 +1206,8 @@ public machine prov_for_root_in_place(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1168,7 +1218,7 @@ public machine prov_write(
     out: @mutable [u8]
 ) -> |rlim|::RecordStatus {
     let st0: |rlim|::RecordStatus = |rw|::rw_enter_record(writer);
-    match st0.code != |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
         true -> st0,
         false -> {
             let machine_count: u64 = position.machine_count;
@@ -1212,7 +1262,8 @@ public machine prov_write(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_machines(
         position: @TerminalMachineProvenance,
@@ -1222,8 +1273,9 @@ public machine prov_write(
         machine_index: u64
     ) -> |rlim|::RecordStatus
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
             true -> {
                 let entry: MachineNameEntry = position.machines[machine_index];
                 let st_id: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(writer, out, entry.machine);
@@ -1252,7 +1304,8 @@ public machine prov_write(
                 }
             },
             false -> |rlim|::status_ok(writer.pos)
-        }
+        };
+        outcome
     }
 
     machine write_callers(
@@ -1263,8 +1316,9 @@ public machine prov_write(
         caller_index: u64
     ) -> |rlim|::RecordStatus
         requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
-        terminates by caller_count - caller_index {
-        transition caller_index < caller_count {
+        terminates by caller_count - caller_index
+    {
+        let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
             true -> {
                 let caller_edge: CallerEdge = position.callers[caller_index];
                 let st0: |rlim|::RecordStatus = |rw|::rw_write_nonzero_u64(writer, out, caller_edge.machine);
@@ -1280,7 +1334,8 @@ public machine prov_write(
                 }
             },
             false -> |rlim|::status_ok(writer.pos)
-        }
+        };
+        outcome
     }
 }
 
@@ -1290,7 +1345,7 @@ machine write_opt_span(
     writer: @mutable |rw|::RecordWriter,
     out: @mutable [u8]
 ) -> |rlim|::RecordStatus {
-    match has_span {
+    let outcome: |rlim|::RecordStatus = match has_span {
         true -> {
             let st0: |rlim|::RecordStatus = |rw|::rw_write_u8(writer, out, 1u8);
             match st0.code != |rlim|::REC_OK {
@@ -1311,7 +1366,8 @@ machine write_opt_span(
             }
         },
         false -> |rw|::rw_write_u8(writer, out, 0u8)
-    }
+    };
+    outcome
 }
 
 // Inspection needs canonical bytes for comparison, but no lookup table.
@@ -1324,7 +1380,7 @@ public machine prov_replay(
     output: @mutable [u8]
 ) -> |rlim|::RecordStatus {
     let opened: |rlim|::RecordStatus = |rr|::rr_enter_record(reader);
-    match opened.code == |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match opened.code == |rlim|::REC_OK {
         false -> opened,
         true -> {
             let writing: |rlim|::RecordStatus = |rw|::rw_enter_record(writer);
@@ -1343,7 +1399,8 @@ public machine prov_replay(
             |rr|::rr_leave_record(reader);
             status
         }
-    }
+    };
+    outcome
 }
 
 machine replay_sequence(
@@ -1358,7 +1415,7 @@ machine replay_sequence(
         false -> 24
     };
     let count: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, cost);
-    match count.status.code == |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match count.status.code == |rlim|::REC_OK {
         false -> count.status,
         true -> {
             let written: |rlim|::RecordStatus = |rw|::rw_sequence(writer, output, count.value);
@@ -1367,7 +1424,8 @@ machine replay_sequence(
                 true -> replay_rows(reader, bytes, writer, output, callers, count.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replay_rows(
@@ -1378,8 +1436,9 @@ machine replay_rows(
     callers: bool8,
     remaining: u64
 ) -> |rlim|::RecordStatus
-    terminates by remaining {
-    match remaining == 0 {
+    terminates by remaining
+{
+    let outcome: |rlim|::RecordStatus = match remaining == 0 {
         true -> |rlim|::status_ok(reader.position),
         false -> {
             let machine_id: |rlim|::RecordStatus = replay_id(reader, bytes, writer, output);
@@ -1396,7 +1455,8 @@ machine replay_rows(
                 true -> replay_rows(reader, bytes, writer, output, callers, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replay_id(
@@ -1406,7 +1466,7 @@ machine replay_id(
     output: @mutable [u8]
 ) -> |rlim|::RecordStatus {
     let id: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
-    match id.status.code == |rlim|::REC_OK {
+    transition id.status.code == |rlim|::REC_OK {
         false -> id.status,
         true -> |rw|::rw_write_nonzero_u64(writer, output, id.value)
     }
@@ -1419,7 +1479,7 @@ machine replay_name(
     output: @mutable [u8]
 ) -> |rlim|::RecordStatus {
     let name: |rr|::TakeResult = |rr|::rr_read_str(reader, bytes);
-    transition {
+    let outcome: |rlim|::RecordStatus = match {
         name.status.code != |rlim|::REC_OK -> name.status,
         name.start > name.end || name.end > bytes.length -> |rlim|::status_err(|rlim|::REC_ERR_TRUNCATED, reader.position),
         _ -> {
@@ -1436,7 +1496,8 @@ machine replay_name(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_opt_span(
@@ -1445,7 +1506,7 @@ machine read_opt_span(
     location: @mutable |st|::SourceSpan
 ) -> |rr|::ReadU8Res {
     let tag: |rr|::ReadU8Res = |rr|::rr_read_u8(reader, bytes);
-    transition {
+    let outcome: |rr|::ReadU8Res = match {
         tag.status.code != |rlim|::REC_OK -> tag,
         tag.value == 0 -> {
             location.source_id = |st|::source_id_new(0);
@@ -1479,7 +1540,8 @@ machine read_opt_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Read `TerminalMachineProvenance` from canonical `record_storage` wire format.
@@ -1490,7 +1552,7 @@ public machine prov_read(
 ) -> |rlim|::RecordStatus {
     prov_init(out);
     let st0: |rlim|::RecordStatus = |rr|::rr_enter_record(reader);
-    match st0.code != |rlim|::REC_OK {
+    let outcome: |rlim|::RecordStatus = match st0.code != |rlim|::REC_OK {
         true -> st0,
         false -> {
             let mseq: |rr|::ReadU64Res = |rr|::rr_sequence(reader, bytes, 24u64);
@@ -1538,7 +1600,8 @@ public machine prov_read(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine read_machines(
         reader: @mutable |rr|::RecordReader,
@@ -1548,8 +1611,9 @@ public machine prov_read(
         machine_index: u64
     ) -> |rlim|::RecordStatus
         requires machine_index <= machine_count && machine_count <= PROV_MAX_MACHINES
-        terminates by machine_count - machine_index {
-        transition machine_index < machine_count {
+        terminates by machine_count - machine_index
+    {
+        let outcome: |rlim|::RecordStatus = match machine_index < machine_count {
             true -> {
                 let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
                 match mid.status.code != |rlim|::REC_OK {
@@ -1590,7 +1654,8 @@ public machine prov_read(
                 }
             },
             false -> |rlim|::status_ok(reader.position)
-        }
+        };
+        outcome
     }
 
     machine read_callers(
@@ -1601,8 +1666,9 @@ public machine prov_read(
         caller_index: u64
     ) -> |rlim|::RecordStatus
         requires caller_index <= caller_count && caller_count <= PROV_MAX_CALLERS
-        terminates by caller_count - caller_index {
-        transition caller_index < caller_count {
+        terminates by caller_count - caller_index
+    {
+        let outcome: |rlim|::RecordStatus = match caller_index < caller_count {
             true -> {
                 let mid: |rr|::ReadU64Res = |rr|::rr_read_nonzero_u64(reader, bytes);
                 match mid.status.code != |rlim|::REC_OK {
@@ -1621,6 +1687,7 @@ public machine prov_read(
                 }
             },
             false -> |rlim|::status_ok(reader.position)
-        }
+        };
+        outcome
     }
 }

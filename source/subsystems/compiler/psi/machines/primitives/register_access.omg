@@ -45,7 +45,7 @@ public machine register_operation_kind(
 public machine register_kind_is_valid(
     kind: u8
 ) -> bool8 {
-    match {
+    transition {
         kind == REG_PROCESSOR_HALT -> true,
         kind == REG_SWAP_GS_BASE -> true,
         kind == REG_SOFTWARE_INTERRUPT -> true,
@@ -75,7 +75,7 @@ public machine register_kind_is_valid(
 public machine register_input_count(
     kind: u8
 ) -> u64 {
-    match {
+    transition {
         kind == REG_PROCESSOR_HALT -> 0u64,
         kind == REG_SWAP_GS_BASE -> 0u64,
         kind == REG_SOFTWARE_INTERRUPT -> 0u64,
@@ -104,15 +104,16 @@ public machine register_inputs(
     ev: RegisterAccessEvent
 ) -> RegInputs2 {
     let count: u64 = register_input_count(ev.kind);
-    transition count == 0u64 {
+    let outcome: RegInputs2 = match count == 0u64 {
         true -> RegInputs2 { len: 0u64, v0: 0u64, v1: 0u64 },
         false -> {
-            transition count == 1u64 {
+            match count == 1u64 {
                 true -> RegInputs2 { len: 1u64, v0: ev.op0, v1: 0u64 },
                 false -> RegInputs2 { len: 2u64, v0: ev.op0, v1: ev.op1 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine register_map_operands_add(
@@ -121,12 +122,13 @@ public machine register_map_operands_add(
 )
     requires delta <= 1000000u64
     requires ev.op0 <= 1000000u64
-    requires ev.op1 <= 1000000u64 {
+    requires ev.op1 <= 1000000u64
+{
     let count: u64 = register_input_count(ev.kind);
-    transition count == 0u64 {
+    match count == 0u64 {
         true -> {},
         false -> {
-            transition count == 1u64 {
+            match count == 1u64 {
                 true -> {
                     ev.op0 = ev.op0 + delta;
                 },
@@ -136,5 +138,5 @@ public machine register_map_operands_add(
                 }
             }
         }
-    }
+    };
 }

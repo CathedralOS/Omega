@@ -7,7 +7,7 @@ machine main() crashes? Trap {
     let bytes: [u8; 1] = [9u8];
     let first: View = View { bytes: @bytes[..], marker: true };
     let second: View = View { bytes: @bytes[..], marker: false };
-    transition inspect(@first, @second) { true -> done(), false -> wrong() }
+    match inspect(@first, @second) { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

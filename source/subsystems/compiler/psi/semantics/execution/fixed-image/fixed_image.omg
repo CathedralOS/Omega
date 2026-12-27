@@ -174,13 +174,14 @@ public machine fixed_image_operation_matches(
     operation: u8,
     shape: FixedImageOpShape
 ) -> bool8 {
-    transition operation {
+    let outcome: bool8 = match operation {
         0u8 -> {
             shape.declared_param_count == 0u64 && shape.param_order_count == 0u64 && shape.structural_param_count == 0u64 && shape.requires_empty
                 && shape.scalar_requires_empty && shape.crash_route_count == 0u64 && shape.result_is_addr64_scalar && shape.result_type_is_address
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Check structural and scalar operands, result and blocking modality together.
@@ -188,7 +189,7 @@ public machine primitive_signature_matches(
     operation: u8,
     sig: ProviderSignatureShape
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         operation == LINEAR_MEMORY_GROW -> {
             sig.structural_param_count == 0u64 && sig.scalar_param_count == 1u64 && sig.scalar_param0 == SCALAR_U64 && sig.result_is_scalar && sig.result_scalar == SCALAR_I64
                 && !sig.published_may_block
@@ -206,7 +207,8 @@ public machine primitive_signature_matches(
                 && !sig.published_may_block
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine package_matches(
@@ -223,7 +225,7 @@ machine row_matches_choice(
     row: ExternalSupplyRow
 ) -> bool8 {
     // Check sealed_kind first (O(1) tag check) before owner/requirement fields.
-    transition row.sealed_kind == SEALED_NONE {
+    let outcome: bool8 = match row.sealed_kind == SEALED_NONE {
         true -> false,
         false -> {
             row.has_owner && row.owner_declaration == choice.provider_declaration && row.owner_identity == choice.provider_identity && package_matches(
@@ -233,14 +235,16 @@ machine row_matches_choice(
                 choice.provider_package
             ) && row.requirement_id == choice.requirement_id
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_sealed_intrinsic_kind(
     sealed_intrinsic_tag: u8
 ) -> u8
-    reaches none {
-    match sealed_intrinsic_tag {
+    reaches none
+{
+    transition sealed_intrinsic_tag {
         15u8 -> SEALED_OWNED_PROVIDER,
         19u8 -> SEALED_HOSTED,
         20u8 -> SEALED_HOSTED,
@@ -257,9 +261,10 @@ machine evaluate_matched_supply_row(
     row: ExternalSupplyRow,
     has_match: bool8
 ) -> u8
-    reaches none {
+    reaches none
+{
     let custody_ok: bool8 = choice.custody_is_toolchain && !choice.has_provider_application && choice.composition_is_fused;
-    match custody_ok {
+    let outcome: u8 = match custody_ok {
         false -> SEL_ERR_BUNDLED_CUSTODY,
         true ->
             match row.sealed_kind {
@@ -285,7 +290,8 @@ machine evaluate_matched_supply_row(
                 4u8 -> SEL_ERR_OWNED_PROVIDER_REQUIRES_LOAD,
                 _ -> SEL_ERR_UNKNOWN_INTRINSIC
             }
-    }
+    };
+    outcome
 }
 
 machine select_loop(
@@ -296,28 +302,30 @@ machine select_loop(
     matched_pos: u64
 ) -> SelectionResult
     requires index <= supplies.length
-    terminates by supplies.length - index {
-    transition index < supplies.length {
+    terminates by supplies.length - index
+{
+    let outcome: SelectionResult = match index < supplies.length {
         false -> {
-            transition has_match {
+            match has_match {
                 true -> SelectionResult { status: SEL_MATCHED, matched_position: matched_pos },
                 false -> SelectionResult { status: SEL_NONE, matched_position: 0u64 }
             }
         },
         true -> {
             let row: ExternalSupplyRow = supplies[index];
-            transition row_matches_choice(choice, row) {
+            match row_matches_choice(choice, row) {
                 false -> select_loop(choice, supplies, index + 1u64, has_match, matched_pos),
                 true -> {
                     let row_status: u8 = evaluate_matched_supply_row(choice, row, has_match);
-                    transition row_status == SEL_MATCHED {
+                    match row_status == SEL_MATCHED {
                         true -> select_loop(choice, supplies, index + 1u64, true, index),
                         false -> SelectionResult { status: row_status, matched_position: 0u64 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `fixed_image::selected`.
@@ -380,15 +388,17 @@ public data CodePlacementState [copy] {
 public machine qualify_admitted_executable(
     record: AdmittedExecutableRecord
 ) -> u8
-    reaches none {
-    match !record.sealed_by_receiver || record.mutated_since_admission || !record.relocations_valid {
+    reaches none
+{
+    let outcome: u8 = match !record.sealed_by_receiver || record.mutated_since_admission || !record.relocations_valid {
         true -> EXEC_INST_ERR_UNSEALED_OR_MUTATED,
         false ->
             match record.content_digest == 0u64 || record.proof_digest == 0u64 || record.final_bytes_digest == 0u64 || record.footprint_bytes == 0u64 {
                 true -> EXEC_INST_ERR_MISSING_COMMITMENT,
                 false -> EXEC_INST_OK
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_wx_and_audience(
@@ -397,8 +407,9 @@ public machine validate_wx_and_audience(
     visibility_completed: bool8,
     quiescence_proved: bool8
 ) -> u8
-    reaches none {
-    match wx_mode == WX_HARDWARE_ENFORCED || wx_mode == WX_CONVENTION_ONLY {
+    reaches none
+{
+    let outcome: u8 = match wx_mode == WX_HARDWARE_ENFORCED || wx_mode == WX_CONVENTION_ONLY {
         false -> EXEC_INST_ERR_WX_UNSUPPORTED,
         true ->
             match audience {
@@ -415,7 +426,8 @@ public machine validate_wx_and_audience(
                     },
                 _ -> EXEC_INST_ERR_INVALID_AUDIENCE
             }
-    }
+    };
+    outcome
 }
 
 /// Linear forward lifecycle transition for `CodePlacement`.
@@ -430,8 +442,9 @@ public machine advance_code_placement(
     visibility_completed: bool8,
     quiescence_proved: bool8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         current.spent || (current.writable && current.executable) -> EXEC_INST_ERR_INVALID_TRANSITION,
         current.phase == PLACEMENT_DECODED_ADMITTED && next_phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC -> EXEC_INST_OK,
         current.phase == PLACEMENT_MATERIALIZED_RW_NO_EXEC && next_phase == PLACEMENT_FROZEN_RO_NO_EXEC -> EXEC_INST_OK,
@@ -451,7 +464,8 @@ public machine advance_code_placement(
             }
         },
         _ -> EXEC_INST_ERR_INVALID_TRANSITION
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -476,8 +490,9 @@ public data InterruptionFenceEvidence [copy] {
 public machine validate_interruption_fence_evidence(
     ev: InterruptionFenceEvidence
 ) -> u8
-    reaches none {
-    match ev.root_route_id == 0u64 {
+    reaches none
+{
+    let outcome: u8 = match ev.root_route_id == 0u64 {
         true -> INT_FENCE_ERR_MISSING_ROOT_ROUTE,
         false ->
             match ev.handler_id == 0u64 || ev.async_source_id == 0u64 || ev.execution_context_id == 0u64 || ev.interrupted_context_id == 0u64 {
@@ -488,7 +503,8 @@ public machine validate_interruption_fence_evidence(
                         false -> INT_FENCE_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -601,8 +617,9 @@ public machine validate_load_provider_admission(
     expected_requirement_id: u64,
     expected_target_profile: u8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         !request.verified_component_admitted || !request.policy_admits_imports -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
         request.description_image_digest == 0u64 || request.description_image_digest != request.actual_image_digest -> {
             PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH
@@ -619,7 +636,8 @@ public machine validate_load_provider_admission(
                 false -> PROVIDER_LOAD_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Full `ProviderLoader::load_provider` policy, authority, resource, behavior-exclusion,
@@ -629,8 +647,9 @@ public machine validate_load_provider_policy(
     expected_requirement_id: u64,
     expected_target_profile: u8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         policy_input.construction_origin != PROVIDER_ORIGIN_LOAD_PROVIDER -> PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN,
         !policy_input.requirement_closed_materializable -> PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE,
         !policy_input.staged_resources_accounted -> PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES,
@@ -642,7 +661,8 @@ public machine validate_load_provider_policy(
             PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED
         },
         _ -> validate_load_provider_admission(policy_input.request, expected_requirement_id, expected_target_profile)
-    }
+    };
+    outcome
 }
 
 /// Validates sealing invariants for the compiler-sealed `SI_OWNED_PROVIDER_DATA` carrier
@@ -652,8 +672,9 @@ public machine validate_load_provider_policy(
 public machine validate_owned_provider_carrier(
     carrier: OwnedProviderCarrierCheck
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         classify_sealed_intrinsic_kind(carrier.sealed_intrinsic_tag) != SEALED_OWNED_PROVIDER -> {
             PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC
         },
@@ -667,13 +688,15 @@ public machine validate_owned_provider_carrier(
                 false -> PROVIDER_CARRIER_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_has_active_loans(
     state: OwnedProviderCustodyState
 ) -> bool8
-    reaches none {
+    reaches none
+{
     state.active_borrow_loans > 0u64 || state.active_extracted_callable_loans > 0u64
 }
 
@@ -684,8 +707,9 @@ public machine validate_owned_provider_custody_op(
     state: OwnedProviderCustodyState,
     operation: u8
 ) -> u8
-    reaches none {
-    match operation {
+    reaches none
+{
+    let outcome: u8 = match operation {
         0u8 -> {
             match state.installed_era_pin == 0u64 {
                 true -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
@@ -760,7 +784,8 @@ public machine validate_owned_provider_custody_op(
             }
         },
         _ -> PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -789,8 +814,9 @@ public data BoundaryContractCheckInput [copy] {
 public machine verify_boundary_contract_obligations(
     input: BoundaryContractCheckInput
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         !input.flags.normal_qualifications_empty && !input.normal_qualifications_verified -> {
             BOUNDARY_CONTRACT_ERR_NORMAL_QUALIFICATIONS
         },
@@ -812,5 +838,6 @@ public machine verify_boundary_contract_obligations(
                 false -> BOUNDARY_CONTRACT_OK
             }
         }
-    }
+    };
+    outcome
 }

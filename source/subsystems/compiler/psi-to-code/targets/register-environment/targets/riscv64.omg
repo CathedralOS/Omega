@@ -50,8 +50,9 @@ public data Riscv64PhysicalModel {
 public machine riscv64_register(
     view_id: u16
 ) -> Riscv64RegisterLookup
-    reaches none {
-    match view_id < 32u16 {
+    reaches none
+{
+    let outcome: Riscv64RegisterLookup = match view_id < 32u16 {
         true -> Riscv64RegisterLookup { found: true, bank: RISCV64_BANK_X, register: view_id as u8 },
         false ->
             match view_id < 64u16 {
@@ -62,21 +63,24 @@ public machine riscv64_register(
                     },
                 false -> Riscv64RegisterLookup { found: false, bank: RISCV64_BANK_NONE, register: 0u8 }
             }
-    }
+    };
+    outcome
 }
 
 public machine riscv64_is_callee_saved_bank_reg(
     register: u8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     register == 8u8 || register == 9u8 || (register >= 18u8 && register <= 27u8)
 }
 
 public machine riscv64_view_is_allocatable(
     view_id: u16
 ) -> bool8
-    reaches none {
-    match view_id < 32u16 {
+    reaches none
+{
+    let outcome: bool8 = match view_id < 32u16 {
         true -> {
             let register: u8 = view_id as u8;
             register != 8u8 && riscv64_is_callee_saved_bank_reg(register)
@@ -86,34 +90,39 @@ public machine riscv64_view_is_allocatable(
                 true -> riscv64_is_callee_saved_bank_reg((view_id - 32u16) as u8),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine riscv64_unit_is_fixed(
     unit_id: u16
 ) -> bool8
-    reaches none {
+    reaches none
+{
     unit_id == 0u16 || unit_id == 2u16 || unit_id == 3u16 || unit_id == 4u16
 }
 
 public machine riscv64_unit_is_callee_saved(
     unit_id: u16
 ) -> bool8
-    reaches none {
-    match unit_id < 32u16 {
+    reaches none
+{
+    let outcome: bool8 = match unit_id < 32u16 {
         true -> riscv64_is_callee_saved_bank_reg(unit_id as u8),
         false ->
             match unit_id < 64u16 {
                 true -> riscv64_is_callee_saved_bank_reg((unit_id - 32u16) as u8),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine riscv64_unit_is_caller_saved(
     unit_id: u16
 ) -> bool8
-    reaches none {
+    reaches none
+{
     unit_id < 64u16 && !riscv64_unit_is_fixed(unit_id) && !riscv64_unit_is_callee_saved(unit_id)
 }
 
@@ -123,7 +132,8 @@ machine append_literal(
     source: @[u8]
 ) -> |rv|::SliceRange
     requires cursor <= pool.length && source.length <= pool.length - cursor
-    reaches none {
+    reaches none
+{
     copy_bytes(pool, cursor, source, 0u64);
     |rv|::SliceRange { start: cursor, end: cursor + source.length }
 
@@ -135,14 +145,15 @@ machine append_literal(
     )
         requires base <= destination.length && bytes.length <= destination.length - base && index <= bytes.length
         terminates by bytes.length - index
-        reaches none {
+        reaches none
+    {
         match index >= bytes.length {
             true -> {},
             false -> {
                 destination[base + index] = bytes[index];
                 copy_bytes(destination, base, bytes, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -153,9 +164,10 @@ machine append_bank_reg_name(
     register: u64
 ) -> |rv|::SliceRange
     requires register < 32u64 && cursor <= 253u64 && pool.length == 256u64
-    reaches none {
+    reaches none
+{
     pool[cursor] = prefix;
-    match register < 10u64 {
+    let outcome: |rv|::SliceRange = match register < 10u64 {
         true -> {
             pool[cursor + 1u64] = (48u64 + register) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 2u64 }
@@ -165,7 +177,8 @@ machine append_bank_reg_name(
             pool[cursor + 2u64] = (48u64 + (register % 10u64)) as u8;
             |rv|::SliceRange { start: cursor, end: cursor + 3u64 }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `riscv64.rs::validated_riscv64_physical_register_model`:
@@ -175,7 +188,8 @@ machine append_bank_reg_name(
 public machine build_riscv64_physical_register_model(
     out: @mutable Riscv64PhysicalModel
 )
-    reaches none {
+    reaches none
+{
     let gpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 0u64, "gpr64");
     let fpr_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 5u64, "fpr64");
     let conv_name: |rv|::SliceRange = append_literal(@mutable out.name_pool[..], 10u64, "lp64d");
@@ -224,8 +238,9 @@ public machine build_riscv64_physical_register_model(
         requires index <= RISCV64_REGISTER_COUNT
         requires name_cursor <= 15u64 + index * 3u64
         terminates by RISCV64_REGISTER_COUNT - index
-        reaches none {
-        match index >= RISCV64_REGISTER_COUNT {
+        reaches none
+    {
+        let outcome: u64 = match index >= RISCV64_REGISTER_COUNT {
             true -> name_cursor,
             false -> {
                 let id_u16: u16 = index as u16;
@@ -272,7 +287,8 @@ public machine build_riscv64_physical_register_model(
                 };
                 fill_regs(model, next_idx, next_name_cursor)
             }
-        }
+        };
+        outcome
     }
 
     machine fill_argument_views(
@@ -281,7 +297,8 @@ public machine build_riscv64_physical_register_model(
     )
         requires slot <= 8u64
         terminates by 8u64 - slot
-        reaches none {
+        reaches none
+    {
         match slot >= 8u64 {
             true -> {},
             false -> {
@@ -289,7 +306,7 @@ public machine build_riscv64_physical_register_model(
                 model.view_unit_pool[72u64 + slot] = (42u64 + slot) as u16;
                 fill_argument_views(model, slot + 1u64)
             }
-        }
+        };
     }
 
     machine fill_saved_pools(
@@ -302,14 +319,15 @@ public machine build_riscv64_physical_register_model(
         requires callee_cursor <= RISCV64_CALLEE_SAVED_COUNT
         requires caller_cursor <= RISCV64_CALLER_SAVED_COUNT
         terminates by RISCV64_REGISTER_COUNT - unit_idx
-        reaches none {
+        reaches none
+    {
         match unit_idx >= RISCV64_REGISTER_COUNT {
             true -> {},
             false -> {
                 let unit_id: u16 = unit_idx as u16;
-                transition riscv64_unit_is_callee_saved(unit_id) {
+                match riscv64_unit_is_callee_saved(unit_id) {
                     true -> {
-                        transition callee_cursor < RISCV64_CALLEE_SAVED_COUNT {
+                        match callee_cursor < RISCV64_CALLEE_SAVED_COUNT {
                             true -> {
                                 model.view_unit_pool[88u64 + callee_cursor] = unit_id;
                                 fill_saved_pools(model, unit_idx + 1u64, callee_cursor + 1u64, caller_cursor)
@@ -318,7 +336,7 @@ public machine build_riscv64_physical_register_model(
                         }
                     },
                     false -> {
-                        transition riscv64_unit_is_caller_saved(unit_id) && caller_cursor < RISCV64_CALLER_SAVED_COUNT {
+                        match riscv64_unit_is_caller_saved(unit_id) && caller_cursor < RISCV64_CALLER_SAVED_COUNT {
                             true -> {
                                 model.view_unit_pool[112u64 + caller_cursor] = unit_id;
                                 fill_saved_pools(model, unit_idx + 1u64, callee_cursor, caller_cursor + 1u64)
@@ -328,6 +346,6 @@ public machine build_riscv64_physical_register_model(
                     }
                 }
             }
-        }
+        };
     }
 }

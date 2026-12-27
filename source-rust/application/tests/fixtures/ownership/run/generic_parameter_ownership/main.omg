@@ -20,7 +20,7 @@ machine entry() -> bool8 {
         && value.before == 19u32 && value.after == 23u32
 }
 machine main() crashes? Trap {
-    transition entry() { true -> done(), false -> bad() }
+    match entry() { true -> done(), false -> bad() };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

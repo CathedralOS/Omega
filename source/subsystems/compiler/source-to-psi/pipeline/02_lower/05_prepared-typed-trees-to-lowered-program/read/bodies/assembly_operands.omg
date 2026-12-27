@@ -37,9 +37,10 @@ machine check_blocks(
     program: @mutable |ir|::LoweredProgram
 )
     requires offset <= graph_blocks.count
-    terminates by graph_blocks.count - offset {
+    terminates by graph_blocks.count - offset
+{
     let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
-    transition {
+    match {
         offset == graph_blocks.count || !|ir|::is_ok(program) -> {},
         index == 0 || index > tables.statements.assembly.used.blocks as u64 || index > tables.statements.assembly.blocks.length -> invalid(program),
         !valid_adjacency(tables, graph_blocks, offset, index) -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, offset),
@@ -47,7 +48,7 @@ machine check_blocks(
             check_instructions(tables, graph_blocks, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).instructions, 0, program);
             check_blocks(tables, graph_blocks, offset + 1u32, program)
         }
-    }
+    };
 }
 
 // A transition has no instruction to redirect. The next row in lexical
@@ -60,10 +61,11 @@ machine valid_adjacency(
 ) -> bool8
     requires offset < graph_blocks.count
     requires index > 0 && index <= tables.statements.assembly.
-    blocks.length {
+    blocks.length
+{
     let block: |assembly|::Block = |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1);
     let generation: u32 = graph_blocks.start.generation;
-    transition {
+    let outcome: bool8 = match {
         block.adjacent.kind == |ids|::IDENT_KIND_MISSING -> true,
         block.adjacent.kind != |ids|::IDENT_KIND_SOURCE_BACKED || block.adjacent.source_gen != generation -> false,
         offset + 1u32 >= graph_blocks.count || index >= tables.statements.assembly.blocks.length || index >= tables.statements.assembly.used.blocks as u64 ->
@@ -81,7 +83,8 @@ machine valid_adjacency(
                 next.label
             )
         }
-    }
+    };
+    outcome
 }
 
 machine matches_label(
@@ -107,9 +110,10 @@ machine check_instructions(
     offset: u32,
     program: @mutable |ir|::LoweredProgram
 )
-    terminates by 4294967295u32 - offset {
+    terminates by 4294967295u32 - offset
+{
     let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
-    transition {
+    match {
         offset >= instructions.count || !|ir|::is_ok(program) -> {},
         instructions.start.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.assembly.used.instructions as u64 || index > tables.statements.assembly.instructions.length ->
             invalid(program),
@@ -120,7 +124,7 @@ machine check_instructions(
             };
             check_instructions(tables, graph_blocks, instructions, offset + 1u32, program)
         }
-    }
+    };
 }
 
 machine check_operands(
@@ -130,16 +134,17 @@ machine check_operands(
     offset: u32,
     program: @mutable |ir|::LoweredProgram
 )
-    terminates by 4294967295u32 - offset {
+    terminates by 4294967295u32 - offset
+{
     let index: u64 = (operands.start.arena_index as u64) + (offset as u64);
-    transition {
+    match {
         offset >= operands.count || !|ir|::is_ok(program) -> {},
         operands.start.generation != generation || index == 0 || index > tables.statements.assembly.used.operands as u64 || index > tables.statements.assembly.operands.length ->
             invalid(program),
         _ -> {
             let handle: |rel|::PageHandle = |assembly|::asm_operands_get(@tables.statements.assembly, index - 1);
             let expression: u64 = handle.arena_index as u64;
-            transition {
+            match {
                 handle.generation != generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
                     invalid(program),
                 |expressions|::expr_nodes_get(@tables.expressions, expression - 1) in |expressions|::ExpressionNode::ArrayLiteral ->
@@ -147,7 +152,7 @@ machine check_operands(
                 _ -> check_operands(tables, operands, generation, offset + 1u32, program)
             }
         }
-    }
+    };
 }
 
 // authored_assembly.rs::bare_identifier. Parsing preserves a complete call
@@ -159,20 +164,20 @@ machine check_target(
     program: @mutable |ir|::LoweredProgram
 ) {
     let index: u64 = target.arena_index as u64;
-    transition {
+    match {
         target.generation != graph_blocks.start.generation || index == 0 || index > tables.statements.target_count as u64 || index > tables.statements.targets.length ->
             invalid(program),
         _ -> {
             let handle: |rel|::PageHandle = |flow|::target_expression(|flow|::stmt_targets_get(@tables.statements, index - 1));
             let expression: u64 = handle.arena_index as u64;
-            transition {
+            match {
                 handle.generation != graph_blocks.start.generation || expression == 0 || expression > tables.expressions.count || expression > tables.expressions.nodes.length ->
                     invalid(program),
                 is_block_label(tables, graph_blocks, |expressions|::expr_nodes_get(@tables.expressions, expression - 1)) -> {},
                 _ -> |ir|::record_refusal(program, |ir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, 0, 0, handle.arena_index)
             }
         }
-    }
+    };
 }
 
 machine is_block_label(
@@ -180,11 +185,11 @@ machine is_block_label(
     graph_blocks: |rel|::PageHandleSpan,
     node: |expressions|::ExpressionNode
 ) -> bool8 {
-    transition node {
+    let outcome: bool8 = match node {
         |expressions|::ExpressionNode::Name { members, extra } -> {
             let application: |expressions|::StaticSymbolApplication = |expressions|::name_application(@tables.expressions, extra);
             let index: u64 = members.start.arena_index as u64;
-            transition {
+            match {
                 |expressions|::has_application(application) || application.member.arena_index != 0 -> false,
                 members.count != 1 || members.start.generation != graph_blocks.start.generation -> false,
                 index == 0 || index > tables.expressions.path_count as u64 || index > tables.expressions.path_members.length -> false,
@@ -201,7 +206,8 @@ machine is_block_label(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Search this graph's preorder range only. A sibling machine can reuse the
@@ -213,18 +219,20 @@ machine contains_label(
     offset: u32
 ) -> bool8
     requires offset <= graph_blocks.count
-    terminates by graph_blocks.count - offset {
+    terminates by graph_blocks.count - offset
+{
     let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
-    transition {
+    let outcome: bool8 = match {
         name.length == 0 || offset == graph_blocks.count || index == 0 || index > tables.statements.assembly.blocks.length || index > tables.statements.assembly.used.blocks as u64 ->
             false,
         _ -> {
-            transition matches_label(tables, graph_blocks.start.generation, name, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).label) {
+            match matches_label(tables, graph_blocks.start.generation, name, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1).label) {
                 true -> true,
                 false -> contains_label(tables, graph_blocks, name, offset + 1u32)
             }
         }
-    }
+    };
+    outcome
 }
 
 // True when any instruction in the authored assembly graph writes a
@@ -246,14 +254,16 @@ public machine invalidates_vector_state(
         offset: u32
     ) -> bool8
         requires offset <= graph_blocks.count
-        terminates by graph_blocks.count - offset {
+        terminates by graph_blocks.count - offset
+    {
         let index: u64 = (graph_blocks.start.arena_index as u64) + (offset as u64);
-        transition {
+        let outcome: bool8 = match {
             offset >= graph_blocks.count -> false,
             index == 0u64 || index >(tables.statements.assembly.used.blocks as u64) || index > tables.statements.assembly.blocks.length -> false,
             scan_insts(tables, graph_blocks.start.generation, |assembly|::asm_blocks_get(@tables.statements.assembly, index - 1u64).instructions, 0u32) -> true,
             _ -> scan_blocks(tables, graph_blocks, offset + 1u32)
-        }
+        };
+        outcome
     }
 
     machine scan_insts(
@@ -262,9 +272,10 @@ public machine invalidates_vector_state(
         instructions: |rel|::PageHandleSpan,
         offset: u32
     ) -> bool8
-        terminates by 4294967295u32 - offset {
+        terminates by 4294967295u32 - offset
+    {
         let index: u64 = (instructions.start.arena_index as u64) + (offset as u64);
-        transition {
+        let outcome: bool8 = match {
             offset >= instructions.count || instructions.start.generation != generation -> false,
             index == 0u64 || index >(tables.statements.assembly.used.instructions as u64) || index > tables.statements.assembly.instructions.length -> false,
             _ -> {
@@ -283,6 +294,7 @@ public machine invalidates_vector_state(
                     false -> scan_insts(tables, generation, instructions, offset + 1u32)
                 }
             }
-        }
+        };
+        outcome
     }
 }

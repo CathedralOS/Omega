@@ -42,7 +42,7 @@ public machine main()
                 @mutable run_controls,
                 @mutable compact_ropes
             );
-            transition parse_ok && positional_count == 2u64 {
+            match parse_ok && positional_count == 2u64 {
                 false -> {
                     |bytes_mod|::arg_list_close(move args);
                     _ = blocks? |bytes_mod|::write_stderr_line("usage: delta_literal_compiler <stages> <output> [--request <path>] [--full-deployment] [--controls] [--compact-ropes]");
@@ -67,7 +67,7 @@ public machine main()
                 }
             }
         }
-    }
+    };
 
     machine dispatch_from_args(
         args: @|bytes_mod|::ArgList,
@@ -87,17 +87,17 @@ public machine main()
         let s_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, stages_index);
         let o_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, output_index);
         let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
-        transition s_span.valid && s_span.start <= arena_raw.length && s_span.length <= arena_raw.length - s_span.start && o_span.valid && o_span.start <= arena_raw.length
+        let outcome: bool8 = match s_span.valid && s_span.start <= arena_raw.length && s_span.length <= arena_raw.length - s_span.start && o_span.valid && o_span.start <= arena_raw.length
                 && o_span.length <= arena_raw.length - o_span.start {
             false -> false,
             true -> {
                 let stages_slice: @[u8] = @arena_raw[s_span.start..s_span.start + s_span.length];
                 let out_slice: @[u8] = @arena_raw[o_span.start..o_span.start + o_span.length];
-                transition has_request {
+                match has_request {
                     false -> blocks? launch_with_root(stages_slice, out_slice, "", false, full_deployment, run_controls, compact_ropes),
                     true -> {
                         let r_span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, request_index);
-                        transition r_span.valid && r_span.start <= arena_raw.length && r_span.length <= arena_raw.length - r_span.start {
+                        match r_span.valid && r_span.start <= arena_raw.length && r_span.length <= arena_raw.length - r_span.start {
                             false -> false,
                             true ->
                                 blocks? launch_with_root(
@@ -113,7 +113,8 @@ public machine main()
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine launch_with_root(
@@ -130,7 +131,7 @@ public machine main()
         reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardError + |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |bytes_mod|::buffer_open(4096u64) {
+        let outcome: bool8 = match |bytes_mod|::buffer_open(4096u64) {
             |bytes_mod|::BufferOpenOutcome::Failed -> false,
             |bytes_mod|::BufferOpenOutcome::Ok { buffer as root_init } ->
                 match blocks? |bytes_mod|::find_repo_root(move root_init) {
@@ -155,7 +156,8 @@ public machine main()
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_cli_args(
@@ -174,18 +176,51 @@ public machine main()
         reaches none {
         transition arg_index >= args.count {
             true -> true,
-            false -> {
+            false -> parse_cli_args_advance(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes)
+        }
+
+        machine parse_cli_args_advance(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count {
                 let span: |bytes_mod|::ArgSpan = |bytes_mod|::arg_list_span(args, arg_index);
                 let arena_raw: @[u8] = |pages|::as_slice::<u8>(@args.arena.run);
-                match span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
+                transition span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
                     false -> false,
-                    true -> {
+                    true -> parse_cli_args_step_2(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span)
+                }
+
+                machine parse_cli_args_step_2(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start {
                         let slice: @[u8] = @arena_raw[span.start..span.start + span.length];
-                        match |bytes_mod|::bytes_equal(slice, "--request") {
+                        let selected_branch: bool8 = |bytes_mod|::bytes_equal(slice, "--request");
+                        transition selected_branch {
                             true ->
-                                match arg_index + 1u64 < args.count {
+                                parse_cli_args_step_3(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch),
+                            false ->
+                                parse_cli_args_step_4(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, slice)
+                        }
+
+                        machine parse_cli_args_step_3(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires selected_branch { transition arg_index + 1u64 < args.count {
                                     false -> false,
-                                    true -> {
+                                    true -> parse_cli_args_step_5(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch)
+                                }
+
+                            machine parse_cli_args_step_5(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires selected_branch
+                                requires arg_index + 1u64 < args.count {
                                         $has_request = true;
                                         $request_index = arg_index + 1u64;
                                         parse_cli_args(
@@ -200,11 +235,27 @@ public machine main()
                                             run_controls,
                                             compact_ropes
                                         )
-                                    }
-                                },
-                            false ->
-                                match |bytes_mod|::bytes_equal(slice, "--full-deployment") {
-                                    true -> {
+                                    } }
+
+                        machine parse_cli_args_step_4(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8]) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch) { let selected_branch_next: bool8 = |bytes_mod|::bytes_equal(slice, "--full-deployment");
+                            transition selected_branch_next {
+                                    true -> parse_cli_args_step_6(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next),
+                                    false ->
+                                        parse_cli_args_step_7(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, slice, selected_branch_next)
+                                }
+
+                            machine parse_cli_args_step_6(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires selected_branch_next {
                                         $full_deployment = true;
                                         parse_cli_args(
                                             args,
@@ -218,10 +269,29 @@ public machine main()
                                             run_controls,
                                             compact_ropes
                                         )
-                                    },
-                                    false ->
-                                        match |bytes_mod|::bytes_equal(slice, "--controls") {
-                                            true -> {
+                                    }
+
+                            machine parse_cli_args_step_7(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8], selected_branch_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next) { let selected_branch_next_next: bool8 = |bytes_mod|::bytes_equal(slice, "--controls");
+                                transition selected_branch_next_next {
+                                            true -> parse_cli_args_step_8(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next),
+                                            false ->
+                                                parse_cli_args_step_9(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, slice, selected_branch_next, selected_branch_next_next)
+                                        }
+
+                                machine parse_cli_args_step_8(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires selected_branch_next_next {
                                                 $run_controls = true;
                                                 parse_cli_args(
                                                     args,
@@ -235,10 +305,31 @@ public machine main()
                                                     run_controls,
                                                     compact_ropes
                                                 )
-                                            },
-                                            false ->
-                                                match |bytes_mod|::bytes_equal(slice, "--compact-ropes") {
-                                                    true -> {
+                                            }
+
+                                machine parse_cli_args_step_9(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next) { let selected_branch_next_next_next: bool8 = |bytes_mod|::bytes_equal(slice, "--compact-ropes");
+                                    transition selected_branch_next_next_next {
+                                                    true -> parse_cli_args_step_10(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next),
+                                                    false ->
+                                                        parse_cli_args_step_11(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, slice, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next)
+                                                }
+
+                                    machine parse_cli_args_step_10(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires selected_branch_next_next_next {
                                                         $compact_ropes = true;
                                                         parse_cli_args(
                                                             args,
@@ -252,13 +343,49 @@ public machine main()
                                                             run_controls,
                                                             compact_ropes
                                                         )
-                                                    },
-                                                    false ->
-                                                        match |bytes_mod|::is_option_arg(slice) {
+                                                    }
+
+                                    machine parse_cli_args_step_11(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, slice: @[u8], selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires !(selected_branch_next_next_next) { let selected_branch_next_next_next_next: bool8 = |bytes_mod|::is_option_arg(slice);
+                                        transition selected_branch_next_next_next_next {
                                                             true -> false,
                                                             false ->
-                                                                match $positional_count == 0u64 {
-                                                                    true -> {
+                                                                parse_cli_args_step_12(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next)
+                                                        }
+
+                                        machine parse_cli_args_step_12(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires !(selected_branch_next_next_next)
+                                            requires !(selected_branch_next_next_next_next) { transition $positional_count == 0u64 {
+                                                                    true -> parse_cli_args_step_13(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next),
+                                                                    false ->
+                                                                        parse_cli_args_step_14(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next)
+                                                                }
+
+                                            machine parse_cli_args_step_13(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires !(selected_branch_next_next_next)
+                                            requires !(selected_branch_next_next_next_next)
+                                                requires $positional_count == 0u64 {
                                                                         $stages_index = arg_index;
                                                                         $positional_count = 1u64;
                                                                         parse_cli_args(
@@ -273,10 +400,35 @@ public machine main()
                                                                             run_controls,
                                                                             compact_ropes
                                                                         )
-                                                                    },
-                                                                    false ->
-                                                                        match $positional_count == 1u64 {
-                                                                            true -> {
+                                                                    }
+
+                                            machine parse_cli_args_step_14(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires !(selected_branch_next_next_next)
+                                            requires !(selected_branch_next_next_next_next)
+                                                requires $positional_count > 0u64 { transition $positional_count == 1u64 {
+                                                                            true -> parse_cli_args_step_15(args, arg_index, stages_index, output_index, positional_count, request_index, has_request, full_deployment, run_controls, compact_ropes, arena_raw, span, selected_branch, selected_branch_next, selected_branch_next_next, selected_branch_next_next_next, selected_branch_next_next_next_next),
+                                                                            false -> false
+                                                                        }
+
+                                                machine parse_cli_args_step_15(args: @|bytes_mod|::ArgList, arg_index: u64, stages_index: @mutable u64, output_index: @mutable u64, positional_count: @mutable u64, request_index: @mutable u64, has_request: @mutable bool8, full_deployment: @mutable bool8, run_controls: @mutable bool8, compact_ropes: @mutable bool8, arena_raw: @[u8], span: |bytes_mod|::ArgSpan, selected_branch: bool8, selected_branch_next: bool8, selected_branch_next_next: bool8, selected_branch_next_next_next: bool8, selected_branch_next_next_next_next: bool8) -> bool8
+        terminates?
+        reaches none
+            requires arg_index < args.count
+                    requires span.valid && span.start <= arena_raw.length && span.length <= arena_raw.length - span.start
+                            requires !(selected_branch)
+                                requires !(selected_branch_next)
+                                    requires !(selected_branch_next_next)
+                                        requires !(selected_branch_next_next_next)
+                                            requires !(selected_branch_next_next_next_next)
+                                                requires $positional_count > 0u64
+                                                    requires $positional_count == 1u64 {
                                                                                 $output_index = arg_index;
                                                                                 $positional_count = 2u64;
                                                                                 parse_cli_args(
@@ -291,18 +443,8 @@ public machine main()
                                                                                     run_controls,
                                                                                     compact_ropes
                                                                                 )
-                                                                            },
-                                                                            false -> false
-                                                                        }
-                                                                }
-                                                        }
-                                                }
-                                        }
-                                }
-                        }
+                                                                            } } } } } } }
                     }
-                }
             }
-        }
     }
 }

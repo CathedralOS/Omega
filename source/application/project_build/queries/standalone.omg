@@ -69,8 +69,9 @@ data StandaloneBuffersOutcome {
 
 machine allocate_standalone_buffers(
 ) -> StandaloneBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |installed|::allocate_session_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StandaloneBuffersOutcome = match |installed|::allocate_session_buffers() {
         |installed|::SessionBuffersOutcome::Failed -> StandaloneBuffersOutcome::Failed,
         |installed|::SessionBuffersOutcome::Ok { buffers as session } ->
             match |planner|::allocate_dynamic_manifest_buffers() {
@@ -88,7 +89,8 @@ machine allocate_standalone_buffers(
                         |planner|::DynamicPlanBuffersOutcome::Ok { buffers as plan } -> allocate_standalone_providers(move session, move manifest, move plan)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_standalone_providers(
@@ -96,8 +98,9 @@ machine allocate_standalone_providers(
     manifest: |planner|::DynamicManifestBuffers,
     plan: |planner|::DynamicPlanBuffers
 ) -> StandaloneBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |returned_providers|::allocate_buffers() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: StandaloneBuffersOutcome = match |returned_providers|::allocate_buffers() {
         |returned_providers|::ExecutedBuffersOutcome::Failed -> {
             |planner|::release_dynamic_plan_buffers(move plan);
             |planner|::release_dynamic_manifest_buffers(move manifest);
@@ -124,13 +127,15 @@ machine allocate_standalone_providers(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine release_standalone_buffers(
     buffers: StandaloneBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { session, manifest, plan, product_providers, pages_packages } = move buffers;
     |packages|::release_closure_buffers(move pages_packages);
     |returned_providers|::release_buffers(move product_providers);
@@ -149,12 +154,13 @@ public machine activate(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     // Keep the bound application separate from the per-file storage.
     mutable application: |bound|::Workspace;
     let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
     let source_members: @[|member|::Entry] = |request|::members_slice(sources);
-    transition {
+    let selected_outcome: Result = match {
         subject.package_count == 0 || subject.package_count > order.length || subject.package_count > source_owners.length -> Result::Incomplete,
         subject.member_count == 0 || subject.member_count > source_members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
         _ ->
@@ -167,7 +173,8 @@ public machine activate(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine with_pages(
@@ -182,10 +189,11 @@ machine with_pages(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort
-    terminates? {
+    terminates?
+{
     |bound|::begin(application);
     application.selected.count = 0;
-    transition |packed|::block_create() {
+    let outcome: Result = match |packed|::block_create() {
         |packed|::BlockCreateOutcome::Failed -> Result::Incomplete,
         |packed|::BlockCreateOutcome::Ok { block as owned_additional } -> {
             mutable additional: |packed|::Block = move owned_additional;
@@ -193,7 +201,8 @@ machine with_pages(
             |packed|::block_release(move additional);
             result
         }
-    }
+    };
+    outcome
 }
 
 data PageBuffers [linear] {
@@ -216,8 +225,9 @@ machine allocate_page_buffers(
     length: u64,
     extent: u64
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |page_slabs|::empty_bindings() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PageBuffersOutcome = match |page_slabs|::empty_bindings() {
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> PageBuffersOutcome::Failed,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as additional_bindings } ->
             match |typing|::create_batch() {
@@ -236,7 +246,8 @@ machine allocate_page_buffers(
                             allocate_page_pools(length, extent, move additional_bindings, move typed_pages, move prepared_pages)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_page_pools(
@@ -246,8 +257,9 @@ machine allocate_page_pools(
     typed_pages: |typing|::TypedBatch,
     prepared_pages: |preparation|::PreparedBatch
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u8>(extent) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PageBuffersOutcome = match |db|::allocate_zeroed::<u8>(extent) {
         |db|::CreateOutcome::<u8>::Failed -> {
             |preparation|::release_batch(move prepared_pages);
             |typing|::release_batch(move typed_pages);
@@ -266,7 +278,8 @@ machine allocate_page_pools(
                 |db|::CreateOutcome::<u8>::Ok { buffer as successor_pool } ->
                     allocate_page_tail(length, extent, move additional_bindings, move typed_pages, move prepared_pages, move product_pool, move successor_pool)
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_page_tail(
@@ -278,8 +291,9 @@ machine allocate_page_tail(
     product_pool: |db|::DynamicBuffer<u8>,
     successor_pool: |db|::DynamicBuffer<u8>
 ) -> PageBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate_zeroed::<u8>(extent) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PageBuffersOutcome = match |db|::allocate_zeroed::<u8>(extent) {
         |db|::CreateOutcome::<u8>::Failed -> {
             |db|::release::<u8>(move successor_pool);
             |db|::release::<u8>(move product_pool);
@@ -326,7 +340,8 @@ machine allocate_page_tail(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine evaluate_pages(
@@ -341,8 +356,9 @@ machine evaluate_pages(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
-    transition allocate_page_buffers(bytes.length, |build_sources|::snapshot_bytes(bytes.length)) {
+    terminates?
+{
+    let outcome: Result = match allocate_page_buffers(bytes.length, |build_sources|::snapshot_bytes(bytes.length)) {
         PageBuffersOutcome::Failed -> Result::Incomplete,
         PageBuffersOutcome::Ok { buffers as owned_pages } -> {
             let {
@@ -391,7 +407,8 @@ machine evaluate_pages(
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move additional_bindings);
             result
         }
-    }
+    };
+    outcome
 }
 
 // Keep syntax, side tables and the live checker in separate native frames.
@@ -416,13 +433,14 @@ machine with_publication(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
+    terminates?
+{
     mutable inputs: |build_sources|::Workspace;
     mutable publication: |frontend|::ApplicationPublicationWorkspace;
     // Keep the interpreter with the reusable publication buffers.
     // The live checker and retained owner selections share the next frame.
     mutable execution: |activation|::InterpreterWorkspace;
-    transition |page_slabs|::create_scratch() {
+    let outcome: Result = match |page_slabs|::create_scratch() {
         |page_slabs|::ScratchOutcome::Failed -> Result::Incomplete,
         |page_slabs|::ScratchOutcome::Ok { scratch as owned_scratch } -> {
             mutable scratch: |page_slabs|::Scratch = move owned_scratch;
@@ -451,7 +469,8 @@ machine with_publication(
             |page_slabs|::release_scratch(move scratch);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate(
@@ -478,11 +497,12 @@ machine evaluate(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
-    transition |frontend|::stage06_workspace_create() {
+    terminates?
+{
+    let outcome: Result = match |frontend|::stage06_workspace_create() {
         |frontend|::Stage06WorkspaceCreateOutcome::Failed -> Result::Incomplete,
         |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_checked } -> {
-            transition |frontend|::stage06_workspace_create() {
+            match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> {
                     |frontend|::stage06_workspace_release(move owned_checked);
                     Result::Incomplete
@@ -520,7 +540,8 @@ machine evaluate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_in_publication_buffer(
@@ -549,10 +570,11 @@ machine evaluate_in_publication_buffer(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
+    terminates?
+{
     // Publication takes one output slice and exposes no sizing pass. Use the
     // codec's output extent just as the hosted child publisher does.
-    transition |db|::allocate_zeroed::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
+    let outcome: Result = match |db|::allocate_zeroed::<u8>(|canonical|::CANONICAL_MAX_ARTIFACT_BYTES) {
         |db|::CreateOutcome::Failed -> Result::Incomplete,
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable artifact: |db|::DynamicBuffer<u8> = move buffer;
@@ -584,7 +606,8 @@ machine evaluate_in_publication_buffer(
             |db|::release::<u8>(move artifact);
             result
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_with_artifact(
@@ -614,11 +637,12 @@ machine evaluate_with_artifact(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
+    terminates?
+{
     let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
     mutable pages: |build_sources|::Workspace;
     |packages|::reset(@mutable pages.packages, @mutable buffers.pages_packages);
-    transition |children|::workspace_create() {
+    let outcome: Result = match |children|::workspace_create() {
         |children|::WorkspaceOutcome::Failed -> Result::Incomplete,
         |children|::WorkspaceOutcome::Ok { work as owned_candidates } ->
             match |staged|::allocate_returns(subject.package_count) {
@@ -683,7 +707,8 @@ machine evaluate_with_artifact(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine finish_selected(
@@ -698,8 +723,9 @@ machine finish_selected(
 ) -> Result
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
-    match selected {
+    terminates?
+{
+    let outcome: Result = match selected {
         Selection::Incomplete -> Result::Incomplete,
         Selection::MissingEntry -> Result::MissingEntry,
         Selection::Checked -> {
@@ -727,7 +753,8 @@ machine finish_selected(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish_bound_application(
@@ -738,18 +765,20 @@ machine publish_bound_application(
     publication: @mutable |frontend|::ApplicationPublicationWorkspace,
     artifact: @mutable [u8]
 ) -> |frontend|::ApplicationPublication
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: |frontend|::ApplicationPublication = match {
         expected == 0 || name.length == 0 || !slot.exists || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0 ->
             |frontend|::ApplicationPublication { ok: false, .. },
         _ -> {
             let published: |frontend|::ApplicationPublication = |frontend|::publish_checked_application(name, slot.owner, checked, publication, artifact);
-            transition published.ok && published.entry_machine_id == expected {
+            match published.ok && published.entry_machine_id == expected {
                 true -> published,
                 false -> |frontend|::ApplicationPublication { ok: false, .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine evaluate_and_resume_owner(
@@ -781,12 +810,13 @@ machine evaluate_and_resume_owner(
     reaches |vm|::OsPageMemory
     crashes? Trap
     terminates?
-    requires range.first < range.end && range.end <= subject.member_count {
+    requires range.first < range.end && range.end <= subject.member_count
+{
     let members: @[|member|::Entry] = |request|::members_slice(sources);
-    transition subject.member_count > members.length {
+    let outcome: |receiver|::Invocation = match subject.member_count > members.length {
         true -> |receiver|::Invocation::InvalidReceiver,
         false -> {
-            transition |storage|::create_interpreter_state() {
+            match |storage|::create_interpreter_state() {
                 |storage|::CreateStateOutcome::Failed -> |receiver|::Invocation::Capacity,
                 |storage|::CreateStateOutcome::Ok { vm as live_vm } -> {
                     mutable owner_vm: |storage|::InterpreterState = move live_vm;
@@ -841,7 +871,8 @@ machine evaluate_and_resume_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_owner_invocation(
@@ -864,14 +895,15 @@ machine finish_owner_invocation(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
+    terminates?
+{
     let members: @[|member|::Entry] = |request|::members_slice(sources);
-    transition subject.member_count > members.length {
+    let outcome: |receiver|::Invocation = match subject.member_count > members.length {
         true -> |receiver|::Invocation::InvalidReceiver,
         false -> {
-            transition result {
+            match result {
                 |project|::BuildInputResult::Activation { result as started, machine_id, written } -> {
-                    transition started in |receiver|::Invocation::Query {
+                    match started in |receiver|::Invocation::Query {
                         false -> started,
                         true ->
                             resume_supplier(
@@ -898,7 +930,8 @@ machine finish_owner_invocation(
                 _ -> |receiver|::Invocation::InvalidReceiver
             }
         }
-    }
+    };
+    outcome
 }
 
 machine owners(
@@ -933,15 +966,16 @@ machine owners(
 ) -> Selection
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
+    terminates?
+{
     let source_owners: @[|request|::BuildRange] = |request|::owners_slice(sources);
     let source_members: @[|member|::Entry] = |request|::members_slice(sources);
-    transition {
+    let outcome: Selection = match {
         index >= order.length || (order[index] as u64) >= source_owners.length -> Selection::Incomplete,
         _ -> {
             let owner: u32 = order[index];
             let range: |request|::BuildRange = source_owners[owner as u64];
-            transition {
+            match {
                 (owner as u64) >= |staged|::returns_len(returns) -> Selection::Incomplete,
                 range.first >= range.end || range.end > subject.member_count || subject.member_count > source_members.length -> Selection::Incomplete,
                 _ -> {
@@ -971,7 +1005,7 @@ machine owners(
                         application,
                         buffers
                     );
-                    transition {
+                    match {
                         !(invocation in |receiver|::Invocation::Completed) -> Selection::Incomplete,
                         !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Product, returns, @execution.dependencies.host, @buffers.session.host_bufs, candidates) ->
                             Selection::Incomplete,
@@ -1033,21 +1067,23 @@ machine owners(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine issuer_depth(
     bytes: @[u8],
     owner: |request|::BuildRange
 ) -> u64 {
-    match |suppliers|::directory(bytes, owner) {
+    let outcome: u64 = match |suppliers|::directory(bytes, owner) {
         |suppliers|::Directory::Workspace { path, end,.. } ->
             match path < end && end <= bytes.length {
                 true -> |project|::directory_depth(@bytes[path..end], false),
                 false -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // A Build edge belongs to the preparing receiver. Close the registration
@@ -1083,7 +1119,8 @@ machine evaluate_owner(
 ) -> |project|::BuildInputResult
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
     let first: |project|::BuildInputResult = |project|::evaluate_child(
         range.entry,
@@ -1112,7 +1149,7 @@ machine evaluate_owner(
         @mutable buffers.session
     );
     mutable chain: |successor|::ClosedChain;
-    transition |project|::advance(
+    let outcome: |project|::BuildInputResult = match |project|::advance(
             first,
             bytes,
             entries,
@@ -1147,7 +1184,7 @@ machine evaluate_owner(
                 false -> |project|::BuildInputResult::InvalidSelection
             },
         |project|::Handoff::Join { issuer, pending,.. } -> {
-            transition {
+            match {
                 !|staged|::stage(bytes, sources, owner, |suppliers|::Scope::Build, returns, @execution.dependencies.host, @buffers.session.host_bufs, candidates) ->
                     |project|::BuildInputResult::InvalidSelection,
                 _ -> {
@@ -1171,7 +1208,7 @@ machine evaluate_owner(
                         |project|::ChildStep::Joined { count } -> count == pending && count != 0,
                         _ -> false
                     };
-                    transition {
+                    match {
                         !joined || planning.validated.service_count != 0 -> |project|::BuildInputResult::InvalidSelection,
                         _ ->
                             match |project|::advance(
@@ -1210,7 +1247,8 @@ machine evaluate_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The suspended Build still owns its publication, VM and source pages.
@@ -1236,8 +1274,9 @@ machine resume_supplier(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: |receiver|::Invocation = match {
         entry == 0 || entry != execution.published_entry || written == 0 || written > artifact.length || written != execution.published_length ->
             |receiver|::Invocation::InvalidPublication { reason: 43u8 },
         range.first >= range.end || range.end > inventory.length -> |receiver|::Invocation::MissingQueryProduct,
@@ -1245,11 +1284,11 @@ machine resume_supplier(
             match |query_pages|::captured(bytes, range) {
                 |query_pages|::Pinned::Unavailable -> |receiver|::Invocation::MissingQueryProduct,
                 |query_pages|::Pinned::Verified { directory } -> {
-                    transition |packed|::block_create() {
+                    match |packed|::block_create() {
                         |packed|::BlockCreateOutcome::Failed -> |receiver|::Invocation::Capacity,
                         |packed|::BlockCreateOutcome::Ok { block as owned_additional } -> {
                             mutable additional: |packed|::Block = move owned_additional;
-                            transition |page_slabs|::create_scratch() {
+                            match |page_slabs|::create_scratch() {
                                 |page_slabs|::ScratchOutcome::Failed -> {
                                     |packed|::block_release(move additional);
                                     |receiver|::Invocation::Capacity
@@ -1285,7 +1324,8 @@ machine resume_supplier(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine answer_supplier(
@@ -1310,8 +1350,9 @@ machine answer_supplier(
 ) -> |receiver|::Invocation
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |page_slabs|::empty_bindings() {
+    crashes? Trap
+{
+    let outcome: |receiver|::Invocation = match |page_slabs|::empty_bindings() {
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> |receiver|::Invocation::Capacity,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as owned_bindings } ->
             match |typing|::create_batch() {
@@ -1360,7 +1401,8 @@ machine answer_supplier(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Every supplier has returned before its issuer. Preserve its key,
@@ -1384,9 +1426,10 @@ machine retain_supplier(
     selections: @mutable |child_selections|::Retained,
     returns: @mutable |staged|::Returns
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let length: u64 = |children|::package_length(invocation);
-    transition {
+    let outcome: bool8 = match {
         length == 0 || length > execution.product_text.length || !|request|::matches_supplier(bytes, owner, @execution.product_text[..length]) -> false,
         // Publication sites can be dormant. The staged edges and the
         // closure account for the requests the supplier actually issued.
@@ -1404,7 +1447,7 @@ machine retain_supplier(
                     };
                     let first: u64 = graph.ceilings.count;
                     |packages|::retain_child_requests(graph, @execution.dependencies.host, @session_buffers.host_bufs, @session_buffers.activation, bundled);
-                    transition {
+                    match {
                         graph.requires_admission || !(graph.status in |packages|::Status::Pending) -> false,
                         (execution.dependencies.providers.count != 0 || execution.dependencies.native.count != 0) && !|child_selections|::capture(|provenance|::PackageKeyIdentity { digest: key }, |targets|::PROFILE_ALPHA_BOOTSTRAP, inputs, @product_pool[..], additional, @mutable scratch.parsed, @checked.parsed.roots, @execution.dependencies.providers, @session_buffers.provider_names, @session_buffers.returned_providers, @execution.dependencies.native, @session_buffers.native_names, @session_buffers.returned_native, selections) ->
                             false,
@@ -1443,7 +1486,8 @@ machine retain_supplier(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine plan(
@@ -1467,7 +1511,8 @@ machine plan(
 ) -> Selection
     reaches |vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
     // Never turn an unjoined registration or an unaccounted request edge
     // into an entry diagnostic. Only the completed, closed receiver can
@@ -1483,7 +1528,7 @@ machine plan(
         @mutable buffers.product_providers,
         @mutable application.selected
     );
-    transition {
+    let outcome: Selection = match {
         execution.dependencies.native.count != 0 -> Selection::Incomplete,
         admitted in |product|::Admission::MissingBinding && |build_publication|::all_roots_returned(publication, execution.dependencies.host.roots.root_count) && |leaf|::closed(@execution.dependencies) ->
             Selection::MissingEntry,
@@ -1561,7 +1606,7 @@ machine plan(
                 |product|::PlanResult::InvalidCount { selected } -> selected == 0 && execution.dependencies.host.roots.provider_count == 0,
                 _ -> false
             };
-            transition {
+            match {
                 no_entry && pages.packages.count == 0 -> Selection::MissingEntry,
                 !(ready in |product|::PlanResult::Planned) && !(ready in |product|::PlanResult::NeedsProviders) -> Selection::Incomplete,
                 !registered && (application.planning.validated.service_count != 0 || pages.packages.count != 0) -> Selection::Incomplete,
@@ -1570,7 +1615,7 @@ machine plan(
                 owner.first >= owner.end || owner.end > inventory.length -> Selection::Incomplete,
                 _ -> {
                     let root: @[|member|::Entry] = @inventory[owner.first..owner.end];
-                    transition |bound|::capture_snapshot(
+                    match |bound|::capture_snapshot(
                             inputs,
                             @buffers.pages_packages,
                             @page_product_pool[..],
@@ -1584,11 +1629,11 @@ machine plan(
                             bound_checked
                         ) {
                         |bound|::Member::Captured -> {
-                            transition |packed|::block_create() {
+                            match |packed|::block_create() {
                                 |packed|::BlockCreateOutcome::Failed -> Selection::Incomplete,
                                 |packed|::BlockCreateOutcome::Ok { block as owned_prod_add } -> {
                                     mutable product_additional: |packed|::Block = move owned_prod_add;
-                                    transition |page_slabs|::create_scratch() {
+                                    match |page_slabs|::create_scratch() {
                                         |page_slabs|::ScratchOutcome::Failed -> {
                                             |packed|::block_release(move product_additional);
                                             Selection::Incomplete
@@ -1628,7 +1673,8 @@ machine plan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SnapshotBuffers [linear] {
@@ -1646,8 +1692,9 @@ data SnapshotBuffersOutcome {
 machine allocate_snapshot_buffers(
     length: u64
 ) -> SnapshotBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |page_slabs|::empty_bindings() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SnapshotBuffersOutcome = match |page_slabs|::empty_bindings() {
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Failed -> SnapshotBuffersOutcome::Failed,
         |vm_pages|::ZeroedAllocation::<|resolver|::ResolvedPage>::Ready { storage as product_bindings } ->
             match |typing|::create_batch() {
@@ -1657,7 +1704,8 @@ machine allocate_snapshot_buffers(
                 },
                 |typing|::BatchAllocation::Ready { storage as product_typed } -> allocate_snapshot_tail(length, move product_bindings, move product_typed)
             }
-    }
+    };
+    outcome
 }
 
 machine allocate_snapshot_tail(
@@ -1665,8 +1713,9 @@ machine allocate_snapshot_tail(
     product_bindings: |vm_pages|::PageBuffer<|resolver|::ResolvedPage>,
     product_typed: |typing|::TypedBatch
 ) -> SnapshotBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition |preparation|::create_batch() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SnapshotBuffersOutcome = match |preparation|::create_batch() {
         |preparation|::BatchAllocation::Failed -> {
             |typing|::release_batch(move product_typed);
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
@@ -1690,7 +1739,8 @@ machine allocate_snapshot_tail(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_snapshot(
@@ -1715,8 +1765,9 @@ machine check_snapshot(
 ) -> Selection
     reaches |vm|::OsPageMemory
     crashes? Trap
-    terminates? {
-    transition allocate_snapshot_buffers(bytes.length) {
+    terminates?
+{
+    let outcome: Selection = match allocate_snapshot_buffers(bytes.length) {
         SnapshotBuffersOutcome::Failed -> Selection::Incomplete,
         SnapshotBuffersOutcome::Ok { buffers as owned_snap } -> {
             let {
@@ -1762,5 +1813,6 @@ machine check_snapshot(
             |vm_pages|::release_plain::<|resolver|::ResolvedPage>(move product_bindings);
             sel
         }
-    }
+    };
+    outcome
 }

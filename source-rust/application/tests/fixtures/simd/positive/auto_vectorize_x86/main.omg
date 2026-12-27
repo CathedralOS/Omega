@@ -270,7 +270,7 @@ machine expected_half(
 ) -> i32
     requires lane < 173u64
 {
-    match lane < 69u64 {
+    transition lane < 69u64 {
         true -> (lane as i32) +% 32699i32,
         false -> (lane as i32) -% 32837i32
     }

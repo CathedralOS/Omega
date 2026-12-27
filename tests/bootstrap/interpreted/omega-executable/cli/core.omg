@@ -30,7 +30,7 @@ public machine build_core_deployment(
     crashes? Trap
     crashes? Abort {
     let hook: @[u8] = "self.run(self.console.remaining_input, \"\", \"\");";
-    transition |byte_buffer|::bytes_count(entry_bytes, hook) == 1u64 {
+    let outcome: CoreDeploymentOutcome = match |byte_buffer|::bytes_count(entry_bytes, hook) == 1u64 {
         false -> blocks? fail_deployment_blocking(),
         true ->
             match |byte_buffer|::buffer_open(repo_root.length +| 32u64) {
@@ -52,7 +52,8 @@ public machine build_core_deployment(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine fail_deployment_blocking(
     ) -> CoreDeploymentOutcome
@@ -71,14 +72,15 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition blocks? |snapshot|::load_library(lib_dir_path) {
+        let outcome: CoreDeploymentOutcome = match blocks? |snapshot|::load_library(lib_dir_path) {
             |snapshot|::LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
             |snapshot|::LibraryTreeOutcome::Ok { tree as library } -> {
                 let res: CoreDeploymentOutcome = assemble_deployment(@library, entry_bytes, hook);
                 |snapshot|::library_tree_close(move library);
                 res
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_deployment(
@@ -89,7 +91,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |snapshot|::project_prefixed_tree(library, "core/", true) {
+        let outcome: CoreDeploymentOutcome = match |snapshot|::project_prefixed_tree(library, "core/", true) {
             |snapshot|::LibraryTreeOutcome::Failed -> CoreDeploymentOutcome::Failed,
             |snapshot|::LibraryTreeOutcome::Ok { tree as core_tree } -> {
                 let core_data_raw: @[u8] = |pages|::as_slice::<u8>(@core_tree.data_buffer.run);
@@ -158,7 +160,8 @@ public machine build_core_deployment(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine open_zero_or_trap(
@@ -166,12 +169,13 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(16u64) {
+        let outcome: |byte_buffer|::ByteBuffer = match |byte_buffer|::buffer_open(16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> {
                 crash Trap;
             },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer } -> move buffer
-        }
+        };
+        outcome
     }
 
     machine build_core_image(
@@ -182,7 +186,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(65536u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as img_init } ->
                 match |byte_buffer|::buffer_push_slice(move img_init, core_id) {
@@ -205,7 +209,8 @@ public machine build_core_deployment(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_catalog(
@@ -222,7 +227,7 @@ public machine build_core_deployment(
         mutable tsv_start: [u64; 1] = [0u64];
         mutable tsv_len: [u64; 1] = [0u64];
         let found_tsv: bool8 = |snapshot|::find_entry_bytes(library, "packages.tsv", @mutable tsv_start, @mutable tsv_len);
-        transition found_tsv && tsv_start[0] <= lib_data_raw.length && tsv_len[0] <= lib_data_raw.length - tsv_start[0] {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match found_tsv && tsv_start[0] <= lib_data_raw.length && tsv_len[0] <= lib_data_raw.length - tsv_start[0] {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             true ->
                 match |byte_buffer|::buffer_open(4096u64) {
@@ -230,7 +235,8 @@ public machine build_core_deployment(
                     |byte_buffer|::BufferOpenOutcome::Ok { buffer as cat_init } ->
                         catalog_lines_loop(library, library_id, core_id, default_id, tsv_start[0], tsv_start[0] + tsv_len[0], move cat_init)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_line_end(
@@ -245,11 +251,18 @@ public machine build_core_deployment(
         transition start < limit {
             false -> limit,
             true ->
-                match bytes[start] == 10u8 {
+                find_line_end_advance(bytes, start, limit)
+        }
+
+        machine find_line_end_advance(bytes: @[u8], start: u64, limit: u64) -> u64
+        requires start <= limit && limit <= bytes.length
+        ensures result >= start && result <= limit
+        terminates by limit - start
+        reaches none
+            requires start < limit { transition bytes[start] == 10u8 {
                     true -> start,
                     false -> find_line_end(bytes, start + 1u64, limit)
-                }
-        }
+                } }
     }
 
     machine step_catalog_line(
@@ -266,7 +279,7 @@ public machine build_core_deployment(
         crashes? Trap
         crashes? Abort {
         let lib_data_raw: @[u8] = |pages|::as_slice::<u8>(@library.data_buffer.run);
-        transition limit <= lib_data_raw.length {
+        let outcome: CatalogLineOutcome = match limit <= lib_data_raw.length {
             false -> CatalogLineOutcome { ok: false, next_offset: limit, catalog: move catalog },
             true -> {
                 let line_end: u64 = find_line_end(lib_data_raw, offset, limit);
@@ -306,7 +319,8 @@ public machine build_core_deployment(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine catalog_lines_loop(
@@ -325,14 +339,22 @@ public machine build_core_deployment(
         crashes? Abort {
         transition offset < limit {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move catalog },
-            true -> {
+            true -> catalog_lines_loop_advance(library, library_id, core_id, default_id, offset, limit, move catalog)
+        }
+
+        machine catalog_lines_loop_advance(library: @|snapshot|::LibraryTree, library_id: @[u8], core_id: @[u8], default_id: @[u8], offset: u64, limit: u64, catalog: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires offset <= limit && library_id.length == 32u64 && core_id.length == 32u64 && default_id.length == 32u64
+        terminates by limit - offset
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires offset < limit {
                 let stepped: CatalogLineOutcome = step_catalog_line(library, library_id, core_id, default_id, offset, limit, move catalog);
                 transition stepped.ok && stepped.next_offset > offset && stepped.next_offset <= limit {
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move stepped.catalog },
                     true -> catalog_lines_loop(library, library_id, core_id, default_id, stepped.next_offset, limit, move stepped.catalog)
                 }
             }
-        }
     }
 
     machine hex_lower_32(
@@ -365,12 +387,18 @@ public machine build_core_deployment(
             reaches none {
             transition index < 32u64 {
                 false -> {},
-                true -> {
+                true -> fill_hex_advance(out_hex, digest, index)
+            }
+
+            machine fill_hex_advance(out_hex: @mutable [u8], digest: @[u8], index: u64)
+            requires out_hex.length == 64u64 && digest.length == 32u64 && index <= 32u64
+            terminates by 32u64 - index
+            reaches none
+                requires index < 32u64 {
                     out_hex[index * 2u64] = nibble((digest[index] >> 4u8) & 15u8);
                     out_hex[index * 2u64 + 1u64] = nibble(digest[index] & 15u8);
                     fill_hex(out_hex, digest, index + 1u64)
                 }
-            }
         }
     }
 
@@ -387,7 +415,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(dir_rel.length +| 4u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(dir_rel.length +| 4u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move catalog },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as pfx_init } ->
                 match |byte_buffer|::buffer_push_two(move pfx_init, dir_rel, "/") {
@@ -448,7 +476,8 @@ public machine build_core_deployment(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_package_row(
@@ -471,7 +500,7 @@ public machine build_core_deployment(
         };
         let tree_hex: [u8; 64] = hex_lower_32(@tree_digest[..]);
         let content_digest: [u8; 32] = compute_content_digest(@tree_hex[..]);
-        transition has_tree {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match has_tree {
             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             true ->
                 match |byte_buffer|::buffer_open(64u64 + dir_rel.length) {
@@ -505,7 +534,8 @@ public machine build_core_deployment(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine compute_content_digest(
             tree_hex: @[u8]
@@ -531,7 +561,7 @@ public machine build_core_deployment(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |byte_buffer|::buffer_push_byte(move buffer, 5u8) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move buffer, 5u8) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_tag } ->
                     match |byte_buffer|::buffer_push_slice(move after_tag, library_id) {
@@ -539,7 +569,8 @@ public machine build_core_deployment(
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_id } -> |ocreq|::push_length_prefixed_field(move after_id, dir_rel)
                     }
-            }
+            };
+            outcome
         }
 
         machine assemble_row_bytes(
@@ -556,7 +587,7 @@ public machine build_core_deployment(
             reaches |vm|::OsPageMemory
             crashes? Trap
             crashes? Abort {
-            transition |byte_buffer|::buffer_open(4096u64) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as row_init } ->
                     match |ocreq|::push_owner_header(move row_init, 1u32, build_mode, core_id, default_id) {
@@ -600,7 +631,8 @@ public machine build_core_deployment(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -613,7 +645,7 @@ public machine build_core_deployment(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_open(4096u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: open_zero_or_trap() },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as call_init } ->
                 match |byte_buffer|::buffer_push_slice(move call_init, "self.run(self.console.remaining_input, ") {
@@ -665,6 +697,7 @@ public machine build_core_deployment(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

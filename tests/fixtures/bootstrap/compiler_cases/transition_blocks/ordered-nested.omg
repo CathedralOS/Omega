@@ -1,19 +1,20 @@
 machine choose(n: u64) -> u8 {
-    transition {
+    let outcome: u8 = match {
         n == 0 -> 7,
         n < 10 -> {
             let selected: u8 = match n == 5 {
                 false -> 8,
                 true -> 42
             };
-            transition n == 5 {
+            match n == 5 {
                 false -> 9,
                 true -> selected
             }
         },
         n < 20 -> 10,
         _ -> 11
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {

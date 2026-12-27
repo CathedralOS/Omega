@@ -83,7 +83,7 @@ public machine closed_integer_family_scalar(
     sign: u8,
     width: u64
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         width == 0 -> SCALAR_NONE,
         sign == INT_FAMILY_SIGNED ->
             match width {
@@ -104,7 +104,8 @@ public machine closed_integer_family_scalar(
                 _ -> SCALAR_UNSIGNED_WIDTH
             },
         _ -> SCALAR_NONE
-    }
+    };
+    outcome
 }
 
 // Scans `type_refs[start..type_ref_len]` for `TY_GENERIC` applications of a
@@ -122,7 +123,8 @@ public machine prepare_integer_families_from(
     retained: @mutable [RetainedFamilyArgument],
     retained_len: u32
 ) -> IntegerFamilyPrepResult
-    requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && start <= type_ref_len && (retained_len as u64) <= retained.length {
+    requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && start <= type_ref_len && (retained_len as u64) <= retained.length
+{
     scan(type_refs, type_ref_len, arg_pool, symbol_families, start, retained, retained_len, 0u32)
 
     machine scan(
@@ -136,8 +138,9 @@ public machine prepare_integer_families_from(
         settled: u32
     ) -> IntegerFamilyPrepResult
         requires type_ref_len <= type_refs.length && type_ref_len <= 4294967295u64 && site <= type_ref_len && (ret_len as u64) <= retained.length
-        terminates by type_ref_len - site {
-        transition site < type_ref_len {
+        terminates by type_ref_len - site
+    {
+        let outcome: IntegerFamilyPrepResult = match site < type_ref_len {
             true -> {
                 let node: TypeRefNode = type_refs[site];
                 let base_idx: u64 = node.symbol as u64;
@@ -235,6 +238,7 @@ public machine prepare_integer_families_from(
                     retained_len: ret_len,
                     failed_site: 0u32
                 }
-        }
+        };
+        outcome
     }
 }

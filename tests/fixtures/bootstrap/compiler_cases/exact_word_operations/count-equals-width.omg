@@ -1,1 +1,1 @@
-machine zero(x:u17)->u17 { 0u17 << 17 } machine main()->u8 { match zero(0) == 0 { true -> 42, _ -> 7 } }
+machine zero(x:u17)->u17 { 0u17 << 17 } machine main()->u8 { let outcome: u8 = match zero(0) == 0 { true -> 42, _ -> 7 }; outcome }

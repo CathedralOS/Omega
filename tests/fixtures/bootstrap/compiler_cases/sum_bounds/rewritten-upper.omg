@@ -9,4 +9,4 @@ machine relay(left: u32, upper: u32, value: u32) -> u32 requires left + upper <=
         _ -> 0
     }
 }
-machine main() -> u8 { match relay(30, 12, 42) == 0u32 { true -> 42, _ -> 7 } }
+machine main() -> u8 { let outcome: u8 = match relay(30, 12, 42) == 0u32 { true -> 42, _ -> 7 }; outcome }

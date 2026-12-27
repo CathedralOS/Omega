@@ -41,14 +41,15 @@ machine clear_scalar_visit_marks(
 )
     requires mark_cursor <= rows_len
     requires rows_len <= visit_marks.length
-    terminates by rows_len - mark_cursor {
-    transition mark_cursor == rows_len {
+    terminates by rows_len - mark_cursor
+{
+    match mark_cursor == rows_len {
         true -> {},
         false -> {
             visit_marks[mark_cursor] = SCALAR_MARK_UNVISITED;
             clear_scalar_visit_marks(visit_marks, mark_cursor + 1u64, rows_len)
         }
-    }
+    };
 }
 
 machine find_origin_step(
@@ -59,16 +60,18 @@ machine find_origin_step(
 ) -> u64
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor {
-    transition row_cursor == rows_len {
+    terminates by rows_len - row_cursor
+{
+    let outcome: u64 = match row_cursor == rows_len {
         true -> rows_len,
         false -> {
-            transition rows[row_cursor].value_id == value_id {
+            match rows[row_cursor].value_id == value_id {
                 true -> row_cursor,
                 false -> find_origin_step(rows, row_cursor + 1u64, rows_len, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 data ScalarDfsStep [copy] {
@@ -82,7 +85,8 @@ data ScalarDfsStep [copy] {
 
 machine scalar_dfs_step_fail(
 ) -> ScalarDfsStep
-    ensures !result.ok {
+    ensures !result.ok
+{
     ScalarDfsStep {
         ok: false,
         next_depth: 0u64,
@@ -113,8 +117,9 @@ machine step_scalar_dfs_incoming(
     requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
     ensures !result.ok
-        || (result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_SCALAR_FRAMES && result.next_return_phase <= 1u64 && result.next_edges <= MAX_UNBOUNDED_SCALAR_EDGES && result.next_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES) {
-    match top.next_idx < incoming_pool.length && remaining_edges > 0u64 {
+        || (result.next_depth <= frames.length && result.next_depth <= MAX_UNBOUNDED_SCALAR_FRAMES && result.next_return_phase <= 1u64 && result.next_edges <= MAX_UNBOUNDED_SCALAR_EDGES && result.next_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES)
+{
+    let outcome: ScalarDfsStep = match top.next_idx < incoming_pool.length && remaining_edges > 0u64 {
         false -> scalar_dfs_step_fail(),
         true -> {
             let next_edges: u64 = remaining_edges - 1u64;
@@ -184,7 +189,8 @@ machine step_scalar_dfs_incoming(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive explicit-stack DFS matching `unchanged_scalar_identity`.
@@ -210,8 +216,9 @@ machine dfs_loop(
     requires return_phase <= 1u64
     requires remaining_edges <= MAX_UNBOUNDED_SCALAR_EDGES
     requires remaining_pushes <= MAX_UNBOUNDED_SCALAR_PUSHES
-    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase {
-    transition stack_depth == 0u64 {
+    terminates by 4294967296u64 * remaining_pushes + 4u64 * remaining_edges + 2u64 * stack_depth + return_phase
+{
+    let outcome: UnchangedIdentityResult = match stack_depth == 0u64 {
         true -> UnchangedIdentityResult { found: true, identity: child_id },
         false -> {
             let top_index: u64 = stack_depth - 1u64;
@@ -276,7 +283,8 @@ machine dfs_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_origin_inner(
@@ -287,16 +295,18 @@ machine has_duplicate_origin_inner(
 ) -> bool8
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor {
-    transition row_cursor == rows_len {
+    terminates by rows_len - row_cursor
+{
+    let outcome: bool8 = match row_cursor == rows_len {
         true -> false,
         false -> {
-            transition rows[row_cursor].value_id == target_id {
+            match rows[row_cursor].value_id == target_id {
                 true -> true,
                 false -> has_duplicate_origin_inner(rows, target_id, row_cursor + 1u64, rows_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 const ORIGIN_PROBE_LINEAR_THRESHOLD: u64 = 12u64;
@@ -310,7 +320,8 @@ machine hash_origin_id_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let widened: u64 = value_id as u64;
     let low_limb: u64 = widened & 65535u64;
     let high_limb: u64 = (widened >> 16u64) & 65535u64;
@@ -326,7 +337,8 @@ machine origin_probe_insert_unique(
     slots: @mutable [u16],
     mask: u64
 ) -> bool8
-    requires row_index < rows_len && rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires row_index < rows_len && rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let value_id: u32 = rows[row_index].value_id;
     let start_slot: u64 = hash_origin_id_slot(value_id, mask);
     step(rows, row_index, value_id, slots, mask, start_slot, 0u64)
@@ -346,8 +358,9 @@ machine origin_probe_insert_unique(
             && mask == slots.length - 1u64
             && slot_index < slots.length
             && probe_count <= slots.length
-        terminates by slots.length - probe_count {
-        transition probe_count < slots.length {
+        terminates by slots.length - probe_count
+    {
+        let outcome: bool8 = match probe_count < slots.length {
             true -> {
                 let encoded: u16 = slots[slot_index];
                 match encoded > 0u16 {
@@ -365,7 +378,8 @@ machine origin_probe_insert_unique(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -377,22 +391,25 @@ machine origin_probe_check_all(
     mask: u64
 ) -> bool8
     requires row_cursor <= rows_len && rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP && slots.length > 0u64 && mask == slots.length - 1u64
-    terminates by rows_len - row_cursor {
-    transition row_cursor < rows_len {
+    terminates by rows_len - row_cursor
+{
+    let outcome: bool8 = match row_cursor < rows_len {
         true ->
             match origin_probe_insert_unique(rows, row_cursor, rows_len, slots, mask) {
                 true -> true,
                 false -> origin_probe_check_all(rows, row_cursor + 1u64, rows_len, slots, mask)
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_origin_rows_wide(
     rows: @[ScalarOriginRow],
     rows_len: u64
 ) -> bool8
-    requires rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP {
+    requires rows_len <= rows.length && rows_len <= ORIGIN_PROBE_WIDE_CAP
+{
     mutable slots: [u16; 4096];
     origin_probe_check_all(rows, 0u64, rows_len, @mutable slots[..], ORIGIN_PROBE_WIDE_MASK)
 }
@@ -401,8 +418,9 @@ machine has_duplicate_origin_rows_fast(
     rows: @[ScalarOriginRow],
     rows_len: u64
 ) -> bool8
-    requires rows_len <= rows.length {
-    match rows_len > ORIGIN_PROBE_LINEAR_THRESHOLD && rows_len <= ORIGIN_PROBE_SMALL_CAP {
+    requires rows_len <= rows.length
+{
+    let outcome: bool8 = match rows_len > ORIGIN_PROBE_LINEAR_THRESHOLD && rows_len <= ORIGIN_PROBE_SMALL_CAP {
         true -> {
             mutable slots: [u16; 512];
             origin_probe_check_all(rows, 0u64, rows_len, @mutable slots[..], ORIGIN_PROBE_SMALL_MASK)
@@ -412,7 +430,8 @@ machine has_duplicate_origin_rows_fast(
                 true -> has_duplicate_origin_rows_wide(rows, rows_len),
                 false -> has_duplicate_origin_rows(rows, 0u64, rows_len)
             }
-    }
+    };
+    outcome
 }
 
 machine has_duplicate_origin_rows(
@@ -422,16 +441,18 @@ machine has_duplicate_origin_rows(
 ) -> bool8
     requires row_cursor <= rows_len
     requires rows_len <= rows.length
-    terminates by rows_len - row_cursor {
-    transition row_cursor == rows_len {
+    terminates by rows_len - row_cursor
+{
+    let outcome: bool8 = match row_cursor == rows_len {
         true -> false,
         false -> {
-            transition has_duplicate_origin_inner(rows, rows[row_cursor].value_id, row_cursor + 1u64, rows_len) {
+            match has_duplicate_origin_inner(rows, rows[row_cursor].value_id, row_cursor + 1u64, rows_len) {
                 true -> true,
                 false -> has_duplicate_origin_rows(rows, row_cursor + 1u64, rows_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `unchanged_scalar_identity(value, origin)` using caller-owned scratch
@@ -446,21 +467,22 @@ public machine unchanged_scalar_identity_with_scratch(
     visit_marks: @mutable [u8],
     done_identities: @mutable [u64]
 ) -> UnchangedIdentityResult
-    requires rows_len <= rows.length {
-    transition has_duplicate_origin_rows_fast(rows, rows_len) {
+    requires rows_len <= rows.length
+{
+    let outcome: UnchangedIdentityResult = match has_duplicate_origin_rows_fast(rows, rows_len) {
         true -> UnchangedIdentityResult { found: false, identity: 0u64 },
         false -> {
             let root_position: u64 = find_origin_step(rows, 0u64, rows_len, root_value_id);
-            transition root_position < rows_len {
+            match root_position < rows_len {
                 false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                 true -> {
                     let root_row: ScalarOriginRow = rows[root_position];
-                    transition root_row.kind == ORIGIN_KNOWN {
+                    match root_row.kind == ORIGIN_KNOWN {
                         true -> UnchangedIdentityResult { found: true, identity: root_row.identity },
                         false -> {
                             let root_start: u64 = root_row.incoming_start;
                             let root_len: u64 = root_row.incoming_len;
-                            transition root_row.kind == ORIGIN_INCOMING && root_len > 0u64 && root_start <= incoming_pool.length && root_len <= incoming_pool.length - root_start
+                            match root_row.kind == ORIGIN_INCOMING && root_len > 0u64 && root_start <= incoming_pool.length && root_len <= incoming_pool.length - root_start
                                     && root_len <= MAX_UNBOUNDED_SCALAR_EDGES && frames.length > 0u64 && visit_marks.length >= rows_len && done_identities.length >= rows_len {
                                 false -> UnchangedIdentityResult { found: false, identity: 0u64 },
                                 true -> {
@@ -486,7 +508,8 @@ public machine unchanged_scalar_identity_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `unchanged_scalar_identity(value, origin)`.
@@ -497,7 +520,8 @@ public machine unchanged_scalar_identity(
     rows_len: u64,
     incoming_pool: @[u32]
 ) -> UnchangedIdentityResult
-    requires rows_len <= rows.length {
+    requires rows_len <= rows.length
+{
     mutable frames: [DfsFrame; 32];
     mutable visit_marks: [u8; 64];
     mutable done_identities: [u64; 64];

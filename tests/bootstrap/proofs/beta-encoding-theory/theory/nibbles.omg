@@ -8,7 +8,7 @@ public const NIBBLES_CASE_COUNT: u64 = 14;
 public machine nibbles_case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "all_256_nibble_joins",
         1 -> "join_public_wrong_clause",
         2 -> "join_helper_wrong_clause",
@@ -35,18 +35,18 @@ public machine build_nibbles_case(
     expected_buffer: @mutable [u8],
     expected_state: @mutable |wire_mod|::ByteBufferState
 ) {
-    transition index < NIBBLES_CASE_COUNT {
+    match index < NIBBLES_CASE_COUNT {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
         },
         true -> {
-            transition index < 7 {
+            match index < 7 {
                 true -> build_join_case(index, definitions, request_buffer, request_state, expected_buffer, expected_state),
                 false -> build_split_case(index - 7, definitions, request_buffer, request_state, expected_buffer, expected_state)
             }
         }
-    }
+    };
 }
 
 machine build_join_case(
@@ -101,7 +101,7 @@ machine build_join_case(
     let start_coord: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-    transition !rows.overflow && !request_state.overflow {
+    match !rows.overflow && !request_state.overflow {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
@@ -119,7 +119,7 @@ machine build_join_case(
                     expected_state.overflow = true;
                 }
             }
-    }
+    };
 
     machine build_join_rows(
         rows: @mutable |literal_rows|::LiteralRows,
@@ -132,7 +132,13 @@ machine build_join_case(
         terminates by 256 - pair_idx {
         transition pair_idx < 256 {
             false -> {},
-            true -> {
+            true -> build_join_rows_advance(rows, pair_idx, pub_terms, helper_terms, byte_terms)
+        }
+
+        machine build_join_rows_advance(rows: @mutable |literal_rows|::LiteralRows, pair_idx: u64, pub_terms: @mutable [u32; 256], helper_terms: @mutable [u32; 256], byte_terms: @mutable [u32; 256])
+        requires pair_idx <= 256
+        terminates by 256 - pair_idx
+            requires pair_idx < 256 {
                 let high: u64 = pair_idx / 16;
                 let low: u64 = pair_idx % 16;
                 let pub_id: u32 = |literal_rows|::intern_term2(rows, 2u32, 21u32, (257 + high) as u32, (257 + low) as u32);
@@ -146,7 +152,6 @@ machine build_join_case(
                 byte_terms[pair_idx] = byte_id;
                 build_join_rows(rows, pair_idx + 1, pub_terms, helper_terms, byte_terms)
             }
-        }
     }
 
     machine apply_join_mutation(
@@ -156,7 +161,7 @@ machine build_join_case(
         helper_terms: @[u32]
     )
         requires pub_terms.length == 256 && helper_terms.length == 256 {
-        match index {
+        transition index {
             1 -> replace_proof4(rows, (3 * 255) + 0, 5u32, pub_terms[255], helper_terms[255], 15u32),
             2 -> replace_proof4(rows, (3 * 255) + 1, 5u32, helper_terms[255], 256u32, 15u32),
             3 -> replace_proof4(rows, (3 * 255) + 1, 5u32, helper_terms[255], 255u32, 16u32),
@@ -224,7 +229,7 @@ machine build_split_case(
     let start_coord: u64 = 24 + definitions_bytes + bounded_prop_bytes + 12;
     |wire_mod|::finish_envelope(request_buffer, request_state, envelope_start, theory_bytes, prop_bytes, cert_bytes);
 
-    transition !rows.overflow && !request_state.overflow {
+    match !rows.overflow && !request_state.overflow {
         false -> {
             request_state.overflow = true;
             expected_state.overflow = true;
@@ -242,7 +247,7 @@ machine build_split_case(
                     expected_state.overflow = true;
                 }
             }
-    }
+    };
 
     machine build_split_rows(
         rows: @mutable |literal_rows|::LiteralRows,
@@ -254,7 +259,13 @@ machine build_split_case(
         terminates by 512 - row_idx {
         transition row_idx < 512 {
             false -> {},
-            true -> {
+            true -> build_split_rows_advance(rows, row_idx, root_lefts, root_rights)
+        }
+
+        machine build_split_rows_advance(rows: @mutable |literal_rows|::LiteralRows, row_idx: u64, root_lefts: @mutable [u32; 512], root_rights: @mutable [u32; 512])
+        requires row_idx <= 512
+        terminates by 512 - row_idx
+            requires row_idx < 512 {
                 let fn_id: u32 = match row_idx < 256 {
                     true -> 22u32,
                     false -> 23u32
@@ -271,7 +282,6 @@ machine build_split_case(
                 root_rights[row_idx] = right_id;
                 build_split_rows(rows, row_idx + 1, root_lefts, root_rights)
             }
-        }
     }
 }
 
@@ -289,11 +299,16 @@ machine add_byte_and_nibble_terms(
         terminates by 256 - byte_value {
         transition byte_value < 256 {
             false -> {},
-            true -> {
+            true -> bytes_loop_advance(rows, byte_value)
+        }
+
+        machine bytes_loop_advance(rows: @mutable |literal_rows|::LiteralRows, byte_value: u64)
+        requires byte_value <= 256
+        terminates by 256 - byte_value
+            requires byte_value < 256 {
                 _ = |literal_rows|::intern_term0(rows, 1u32, (byte_value + 1) as u32);
                 bytes_loop(rows, byte_value + 1)
             }
-        }
     }
 
     machine nibbles_loop(
@@ -304,11 +319,16 @@ machine add_byte_and_nibble_terms(
         terminates by 16 - nibble {
         transition nibble < 16 {
             false -> {},
-            true -> {
+            true -> nibbles_loop_advance(rows, nibble)
+        }
+
+        machine nibbles_loop_advance(rows: @mutable |literal_rows|::LiteralRows, nibble: u64)
+        requires nibble <= 16
+        terminates by 16 - nibble
+            requires nibble < 16 {
                 _ = |literal_rows|::intern_term0(rows, 1u32, (259 + nibble) as u32);
                 nibbles_loop(rows, nibble + 1)
             }
-        }
     }
 }
 
@@ -320,14 +340,14 @@ machine replace_proof4(
     w2: u32,
     w3: u32
 ) {
-    transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+    match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
         false -> {
             rows.overflow = true;
         },
         true -> {
             let word_off: u64 = rows.proof_offsets[proof_idx] as u64;
             let word_len: u64 = rows.proof_lengths[proof_idx] as u64;
-            transition word_len == 4 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
+            match word_len == 4 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 4 {
                 false -> {
                     rows.overflow = true;
                 },
@@ -339,7 +359,7 @@ machine replace_proof4(
                 }
             }
         }
-    }
+    };
 }
 
 machine replace_proof5(
@@ -351,14 +371,14 @@ machine replace_proof5(
     w3: u32,
     w4: u32
 ) {
-    transition proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
+    match proof_idx < rows.proof_count && proof_idx < |literal_rows|::LIT_MAX_PROOFS {
         false -> {
             rows.overflow = true;
         },
         true -> {
             let word_off: u64 = rows.proof_offsets[proof_idx] as u64;
             let word_len: u64 = rows.proof_lengths[proof_idx] as u64;
-            transition word_len == 5 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 5 {
+            match word_len == 5 && word_off <= |literal_rows|::LIT_MAX_PROOF_WORDS - 5 {
                 false -> {
                     rows.overflow = true;
                 },
@@ -371,7 +391,7 @@ machine replace_proof5(
                 }
             }
         }
-    }
+    };
 }
 
 machine span_len(
@@ -379,11 +399,12 @@ machine span_len(
     start: u64,
     state: @mutable |wire_mod|::ByteBufferState
 ) -> u64 {
-    transition end >= start {
+    let outcome: u64 = match end >= start {
         true -> end - start,
         false -> {
             state.overflow = true;
             0
         }
-    }
+    };
+    outcome
 }

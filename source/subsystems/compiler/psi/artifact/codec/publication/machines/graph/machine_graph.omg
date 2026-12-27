@@ -14,7 +14,8 @@ machine find_service_by_id_top(
 ) -> u64
     requires index <= input.service_count, input.service_count <= |canon|::CANONICAL_MAX_SERVICES
     ensures result <= input.service_count
-    terminates by input.service_count - index {
+    terminates by input.service_count - index
+{
     transition {
         index == 0u64 && target > 0u64 && target <= input.service_count && input.services[target -1u64].id == target -> target -1u64,
         index == input.service_count -> input.service_count,
@@ -30,7 +31,8 @@ machine find_external_exit_for_slot(
 ) -> u64
     requires index <= input.external_exit_count, input.external_exit_count <= |canon|::CANONICAL_MAX_EXTERNAL_EXITS
     ensures result <= input.external_exit_count
-    terminates by input.external_exit_count - index {
+    terminates by input.external_exit_count - index
+{
     transition {
         index == input.external_exit_count -> input.external_exit_count,
         input.external_exits[index].block_slot == block_slot -> index,
@@ -45,7 +47,8 @@ machine find_structural_type_slot_top(
 ) -> u64
     requires index <= input.structural_type_count, input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     ensures result <= input.structural_type_count
-    terminates by input.structural_type_count - index {
+    terminates by input.structural_type_count - index
+{
     transition {
         index == 0u64 && target > 0u64 && target <= input.structural_type_count && input.structural_types[target -1u64].id == target -> target -1u64,
         index == input.structural_type_count -> input.structural_type_count,
@@ -61,7 +64,8 @@ machine find_structural_case_slot_top(
 ) -> u64
     requires index <= input.structural_case_count, input.structural_case_count <= |canon|::CANONICAL_MAX_STRUCTURAL_CASES
     ensures result <= input.structural_case_count
-    terminates by input.structural_case_count - index {
+    terminates by input.structural_case_count - index
+{
     transition {
         index == 0u64 && target > 0u64 && target <= input.structural_case_count && input.structural_cases[target -1u64].id == target -> target -1u64,
         index == input.structural_case_count -> input.structural_case_count,
@@ -77,7 +81,8 @@ machine find_domain_by_id_top(
 ) -> u64
     requires index <= input.structural_domain_count, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     ensures result <= input.structural_domain_count
-    terminates by input.structural_domain_count - index {
+    terminates by input.structural_domain_count - index
+{
     transition {
         index == 0u64 && target > 0u64 && target <= input.structural_domain_count && input.structural_domains[target -1u64].id == target -> target -1u64,
         index == input.structural_domain_count -> input.structural_domain_count,
@@ -93,7 +98,8 @@ machine find_boundary_by_id_top(
 ) -> u64
     requires index <= input.boundary_machine_count, input.boundary_machine_count <= |canon|::CANONICAL_MAX_BOUNDARY_MACHINES
     ensures result <= input.boundary_machine_count
-    terminates by input.boundary_machine_count - index {
+    terminates by input.boundary_machine_count - index
+{
     transition {
         index == 0u64 && target > 0u64 && target <= input.boundary_machine_count && input.boundary_machines[target -1u64].id == target -> target -1u64,
         index == input.boundary_machine_count -> input.boundary_machine_count,
@@ -115,7 +121,8 @@ machine find_machine_block_by_id_scan(
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
     ensures result <= block_count
-    terminates by block_count - index {
+    terminates by block_count - index
+{
     transition {
         index == block_count -> block_count,
         target_id != 0u64 && input.blocks.rows[first_block + index].id == target_id -> index,
@@ -135,8 +142,9 @@ machine find_machine_block_by_id_top(
     blocks.count - first_block
     requires input.
     blocks.count <= |scalar|::MAX_BLOCKS
-    ensures result <= block_count {
-    transition index == 0u64 && target_id > 0u64 && target_id <= block_count {
+    ensures result <= block_count
+{
+    let outcome: u64 = match index == 0u64 && target_id > 0u64 && target_id <= block_count {
         true -> {
             let slot: u64 = target_id - 1u64;
             let row_idx: u64 = first_block + slot;
@@ -146,7 +154,8 @@ machine find_machine_block_by_id_top(
             }
         },
         false -> find_machine_block_by_id_scan(input, first_block, block_count, target_id, index)
-    }
+    };
+    outcome
 }
 
 machine find_block_ext_for_slot(
@@ -155,7 +164,8 @@ machine find_block_ext_for_slot(
     block_slot: u64
 ) -> u64
     requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
-    ensures result <= input.block_ext_count {
+    ensures result <= input.block_ext_count
+{
     let first: u64 = spec.first_block_ext as u64;
     let count: u64 = spec.block_ext_count as u64;
     transition first <= input.block_ext_count && count <= input.block_ext_count - first {
@@ -173,7 +183,8 @@ machine find_block_ext_for_slot(
         requires offset <= count, first <= input.block_ext_count, count <= input.block_ext_count - first
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
         ensures result <= input.block_ext_count
-        terminates by count - offset {
+        terminates by count - offset
+    {
         transition {
             offset == count -> input.block_ext_count,
             (input.block_exts[first + offset].block_slot as u64) == block_slot -> first + offset,
@@ -193,7 +204,8 @@ machine boundary_call_target(
     input: @|canon|::CanonicalPublishInput,
     operation: |scalar|::ScalarOperation
 ) -> u64 {
-    transition operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS && operation.constant < input.struct_op_count {
+    let outcome: u64 = match operation.kind == |canon|::OP_STRUCTURAL_DISPATCH && input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+            && operation.constant < input.struct_op_count {
         false -> 0u64,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
@@ -202,7 +214,8 @@ machine boundary_call_target(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_block_obligations(
@@ -210,19 +223,21 @@ public machine has_block_obligations(
     spec: |canon|::PublishedMachineSpec,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 || spec.first_block >= |scalar|::MAX_BLOCKS || remaining > |scalar|::MAX_BLOCKS - spec.first_block -> false,
         _ -> {
             let row: |scalar|::ScalarBlock = input.blocks.rows[spec.first_block + remaining - 1];
-            transition {
+            match {
                 |scalar|::passes_arguments(row.exit) -> true,
                 row.first_op <= |canon|::CANONICAL_MAX_OPS && row.op_count <= |canon|::CANONICAL_MAX_OPS - row.first_op && block_requirements(input, row.first_op, row.op_count, 0, false).obligations ->
                     true,
                 _ -> has_block_obligations(input, spec, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Extended encoding and proof ownership overlap, but an ordinary
@@ -241,8 +256,9 @@ machine block_requirements(
     extended: bool8
 ) -> BlockRequirements
     requires offset <= count, first_op <= |canon|::CANONICAL_MAX_OPS, count <= |canon|::CANONICAL_MAX_OPS - first_op
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    let outcome: BlockRequirements = match offset < count {
         false -> BlockRequirements { extended: extended, obligations: false },
         true -> {
             let operation: |scalar|::ScalarOperation = input.ops[first_op + offset];
@@ -264,7 +280,7 @@ machine block_requirements(
                 },
                 false -> scalar_call_obligations(input, operation)
             };
-            transition owes {
+            match owes {
                 true -> BlockRequirements { extended: true, obligations: true },
                 false ->
                     block_requirements(
@@ -276,7 +292,8 @@ machine block_requirements(
                     )
             }
         }
-    }
+    };
+    outcome
 
     // The obligation is an explicit operand on a measured access.
     // Fixed-array projections carry it in the runtime path segment.
@@ -286,7 +303,8 @@ machine block_requirements(
         index: u64
     ) -> bool8
         requires index <= input.requirement_list_count
-        terminates by input.requirement_list_count - index {
+        terminates by input.requirement_list_count - index
+    {
         transition {
             owner_type == 0u64 || index == input.requirement_list_count || index >= input.requirement_lists.length -> false,
             input.requirement_lists[index].owner == owner_type -> true,
@@ -332,7 +350,8 @@ machine block_requirements(
         first: u64,
         remaining: u64
     ) -> bool8
-        terminates by remaining {
+        terminates by remaining
+    {
         transition {
             remaining == 0 || first >= input.path_segs.length || remaining > input.path_segs.length - first -> false,
             input.path_segs[first].tag == |places|::SEG_RUNTIME_INDEX -> true,
@@ -348,7 +367,8 @@ machine has_loan(
     first: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let index: u64 = first +| (remaining -| 1);
     transition {
         remaining == 0 || index >= input.struct_arg_count || index >= input.struct_args.length -> false,
@@ -376,8 +396,9 @@ machine count_nominal_cleanups_in_slice(
     requires offset <= count, first <= input.cleanup_action_count, count <= input.cleanup_action_count - first
     requires input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS, accumulator <= |canon|::CANONICAL_MAX_OPS
     ensures result <= |canon|::CANONICAL_MAX_OPS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: u64 = match offset == count {
         true -> accumulator,
         false -> {
             let next_acc: u64 = match input.cleanup_actions[first + offset].tag == |spwire|::TAG_CLEANUP_INVOKE_OWNED && accumulator < |canon|::CANONICAL_MAX_OPS {
@@ -386,7 +407,8 @@ machine count_nominal_cleanups_in_slice(
             };
             count_nominal_cleanups_in_slice(input, first, count, offset + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_nominal_cleanups_in_cases(
@@ -400,8 +422,9 @@ machine count_nominal_cleanups_in_cases(
     requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
     requires accumulator <= |canon|::CANONICAL_MAX_OPS
     ensures result <= |canon|::CANONICAL_MAX_OPS
-    terminates by case_count - offset {
-    transition offset == case_count {
+    terminates by case_count - offset
+{
+    let outcome: u64 = match offset == case_count {
         true -> accumulator,
         false -> {
             let cs: |canon|::PublishedCaseSucc = input.case_succs[first_case + offset];
@@ -413,7 +436,8 @@ machine count_nominal_cleanups_in_cases(
             };
             count_nominal_cleanups_in_cases(input, first_case, case_count, offset + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 machine count_nominal_cleanups_in_machine(
@@ -426,8 +450,9 @@ machine count_nominal_cleanups_in_machine(
     requires input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS, input.cleanup_action_count <= |canon|::CANONICAL_MAX_CLEANUP_ACTIONS
     requires accumulator <= |canon|::CANONICAL_MAX_OPS
     ensures result <= |canon|::CANONICAL_MAX_OPS
-    terminates by spec.block_count - index {
-    transition {
+    terminates by spec.block_count - index
+{
+    let outcome: u64 = match {
         index == spec.block_count -> accumulator,
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> accumulator,
         _ -> {
@@ -466,7 +491,8 @@ machine count_nominal_cleanups_in_machine(
             };
             count_nominal_cleanups_in_machine(input, spec, index + 1u64, next_acc)
         }
-    }
+    };
+    outcome
 }
 
 // Extended CFG classifier supporting `StructuralCase` edges in `input.block_exts`.
@@ -476,7 +502,7 @@ machine classify_machine_cfg(
     spec: |canon|::PublishedMachineSpec
 ) -> |scalar|::ControlFlow {
     let invalid: |scalar|::ControlFlow = |scalar|::ControlFlow { valid: false, cyclic: false };
-    match spec.block_ext_count == 0u32 {
+    let outcome: |scalar|::ControlFlow = match spec.block_ext_count == 0u32 {
         true ->
             |scalar|::classify_blocks_slices(
                 @input.blocks.cases,
@@ -488,14 +514,14 @@ machine classify_machine_cfg(
                 spec.promises.crash_mask
             ),
         false -> {
-            transition spec.block_count > 0u64 && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && input.blocks.count <= |scalar|::MAX_BLOCKS
+            match spec.block_count > 0u64 && spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE && input.blocks.count <= |scalar|::MAX_BLOCKS
                     && spec.first_block <= input.blocks.count && spec.block_count <= input.blocks.count - spec.first_block && input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS
                     && input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS {
                 false -> invalid,
                 true -> {
                     let ids_ok: bool8 = check_unique_block_ids(input, spec.first_block, spec.block_count, 0u64);
                     let entry_slot: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, spec.entry_block, 0u64);
-                    transition ids_ok && entry_slot < spec.block_count {
+                    match ids_ok && entry_slot < spec.block_count {
                         false -> invalid,
                         true -> {
                             mutable indeg: [u16; |scalar|::MAX_BLOCKS_PER_MACHINE];
@@ -513,7 +539,8 @@ machine classify_machine_cfg(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine check_unique_block_ids(
         input: @|canon|::CanonicalPublishInput,
@@ -526,17 +553,19 @@ machine classify_machine_cfg(
         blocks.count - first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS
-        terminates by block_count - index {
-        transition index == block_count {
+        terminates by block_count - index
+    {
+        let outcome: bool8 = match index == block_count {
             true -> true,
             false -> {
                 let bid: u64 = input.blocks.rows[first_block + index].id;
-                transition bid != 0u64 && index <= input.blocks.count - first_block && find_machine_block_by_id_top(input, first_block, index, bid, 0u64) == index {
+                match bid != 0u64 && index <= input.blocks.count - first_block && find_machine_block_by_id_top(input, first_block, index, bid, 0u64) == index {
                     true -> check_unique_block_ids(input, first_block, block_count, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_arrays(
@@ -545,15 +574,16 @@ machine classify_machine_cfg(
         count: u64
     )
         requires count <= indeg.length, count <= peeled.length
-        terminates by count {
-        transition count > 0u64 {
+        terminates by count
+    {
+        match count > 0u64 {
             true -> {
                 indeg[count - 1u64] = 0u16;
                 peeled[count - 1u64] = false;
                 init_arrays(indeg, peeled, count - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine inc_target(
@@ -566,15 +596,17 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
+    {
         let target: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, destination, 0u64);
-        match target < spec.block_count && target < indeg.length && indeg[target] < 65535u16 {
+        let outcome: bool8 = match target < spec.block_count && target < indeg.length && indeg[target] < 65535u16 {
             false -> false,
             true -> {
                 indeg[target] = indeg[target] + 1u16;
                 true
             }
-        }
+        };
+        outcome
     }
 
     machine inc_case_targets(
@@ -592,17 +624,19 @@ machine classify_machine_cfg(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
-        terminates by cnt_cs - offset {
-        transition offset == cnt_cs {
+        terminates by cnt_cs - offset
+    {
+        let outcome: bool8 = match offset == cnt_cs {
             true -> true,
             false -> {
                 let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + offset];
-                transition inc_target(input, spec, indeg, cs.target_block) {
+                match inc_target(input, spec, indeg, cs.target_block) {
                     true -> inc_case_targets(input, spec, indeg, first_cs, cnt_cs, offset + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_cfg_indegrees(
@@ -617,8 +651,9 @@ machine classify_machine_cfg(
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by spec.block_count - index {
-        transition index == spec.block_count {
+        terminates by spec.block_count - index
+    {
+        let outcome: bool8 = match index == spec.block_count {
             true -> true,
             false -> {
                 let bslot: u64 = spec.first_block + index;
@@ -653,12 +688,13 @@ machine classify_machine_cfg(
                             |scalar|::ScalarExit::ExternalCompletion { .. } -> true
                         }
                 };
-                transition ok {
+                match ok {
                     true -> build_cfg_indegrees(input, spec, indeg, index + 1u64),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine dec_target(
@@ -671,14 +707,15 @@ machine classify_machine_cfg(
         blocks.count, spec.block_count <= input.
         blocks.count - spec.first_block
         requires input.
-        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length {
+        blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
+    {
         let target: u64 = find_machine_block_by_id_top(input, spec.first_block, spec.block_count, destination, 0u64);
         match target < spec.block_count && target < indeg.length && indeg[target] > 0u16 {
             true -> {
                 indeg[target] = indeg[target] - 1u16;
             },
             false -> {}
-        }
+        };
     }
 
     machine dec_case_targets(
@@ -696,15 +733,16 @@ machine classify_machine_cfg(
         blocks.count - spec.first_block
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length
-        terminates by cnt_cs - offset {
-        transition offset < cnt_cs {
+        terminates by cnt_cs - offset
+    {
+        match offset < cnt_cs {
             true -> {
                 let cs: |canon|::PublishedCaseSucc = input.case_succs[first_cs + offset];
                 dec_target(input, spec, indeg, cs.target_block);
                 dec_case_targets(input, spec, indeg, first_cs, cnt_cs, offset + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine find_zero(
@@ -715,7 +753,8 @@ machine classify_machine_cfg(
     ) -> u64
         requires index <= count, count <= indeg.length, count <= peeled.length
         ensures result <= count
-        terminates by count - index {
+        terminates by count - index
+    {
         transition {
             index == count -> count,
             !peeled[index] && indeg[index] == 0u16 -> index,
@@ -736,12 +775,13 @@ machine classify_machine_cfg(
         requires input.
         blocks.count <= |scalar|::MAX_BLOCKS, spec.block_count <= |scalar|::MAX_BLOCKS_PER_MACHINE, spec.block_count <= indeg.length, spec.block_count <= peeled.length
         requires input.block_ext_count <= |canon|::CANONICAL_MAX_BLOCK_EXTS, input.case_succ_count <= |canon|::CANONICAL_MAX_CASE_SUCCS
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let unit_value: u64 = find_zero(@indeg[..], @peeled[..], spec.block_count, 0u64);
-                transition unit_value == spec.block_count || unit_value >= peeled.length {
+                match unit_value == spec.block_count || unit_value >= peeled.length {
                     true -> false,
                     false -> {
                         peeled[unit_value] = true;
@@ -782,7 +822,8 @@ machine classify_machine_cfg(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -793,8 +834,9 @@ machine count_crashes_in_machine(
     accumulator: u64
 ) -> u64
     requires index <= spec.block_count
-    terminates by spec.block_count - index {
-    transition {
+    terminates by spec.block_count - index
+{
+    let outcome: u64 = match {
         index == spec.block_count -> accumulator,
         spec.first_block >= |scalar|::MAX_BLOCKS || index >= |scalar|::MAX_BLOCKS - spec.first_block -> (|canon|::CANONICAL_MAX_OPS + 1),
         _ -> {
@@ -809,5 +851,6 @@ machine count_crashes_in_machine(
             };
             count_crashes_in_machine(input, spec, index + 1, next_acc)
         }
-    }
+    };
+    outcome
 }

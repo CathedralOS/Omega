@@ -26,7 +26,8 @@ public trait BuildExecutionInputsTests {
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -36,14 +37,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_execution_defaults_snapshot_dir_and_admission()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Network state & whole-subject-first check.
     let net_off: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_OFFLINE };
     let net_on: |es|::BuildNetworkState = |es|::BuildNetworkState { kind: |es|::NETWORK_GRANTED };
@@ -122,7 +125,8 @@ public machine test_execution_defaults_snapshot_dir_and_admission()
 
 public machine test_restricted_build_request_projection()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let reads: [|rr|::FilesystemGrantRootRow; 2] = [
         |rr|::FilesystemGrantRootRow {
             root_identity: |rr|::BUILD_SOURCE_ROOT_ID,
@@ -287,7 +291,8 @@ public machine test_restricted_build_request_projection()
 
 public machine test_prelude_selects_only_admitted_build_sources()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable selection: |sources|::SourceSelection;
     mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];
     mutable pool: [u8; 524288];
@@ -473,14 +478,15 @@ public machine test_prelude_selects_only_admitted_build_sources()
         index: u64
     )
         requires index <= entry.length
-        terminates by entry.length - index {
-        transition {
+        terminates by entry.length - index
+    {
+        match {
             index >= entry.length || index >= pool.length -> done(),
             _ -> {
                 pool[index] = entry[index];
                 seed(pool, entry, index + 1)
             }
-        }
+        };
 
         machine done() {
         }
@@ -489,7 +495,8 @@ public machine test_prelude_selects_only_admitted_build_sources()
 
 public machine test_package_imports_wait_for_a_supplied_build_library()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use {system}/time/time_host.omg as clocks;";
     let root: |ids|::Identifier = name(5, 11);
     let path: [|ids|::Identifier; 2] = [name(13, 17), name(18, 27)];
@@ -534,7 +541,8 @@ public machine test_package_imports_wait_for_a_supplied_build_library()
 
 public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable_pages()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let source: @[u8] = "use {omega}/build/dependency.omg;";
     let root: |ids|::Identifier = name(5, 10);
     mutable path: [|ids|::Identifier; 2];
@@ -694,8 +702,9 @@ public machine test_toolchain_imports_keep_occurrences_and_select_only_reachable
     machine installed_slot(
         target: |authored|::Target
     ) -> u64
-        crashes? Trap {
-        match target {
+        crashes? Trap
+    {
+        transition target {
             |authored|::Target::Installed { slot } -> slot,
             _ -> {
                 crash Trap;
@@ -715,7 +724,8 @@ machine name(
 // target is a different host. Their process authority is a real import.
 public machine test_alpha_console_imports_share_process_authority()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |ids|::Identifier = name(5, 10);
     let alpha: [|ids|::Identifier; 3] = [name(12, 20), name(21, 25), name(26, 42)];
     let process: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 35), name(36, 53)];
@@ -733,7 +743,8 @@ public machine test_alpha_console_imports_share_process_authority()
 // package also imports wasm_primitives, which uses the same declaration.
 public machine test_compiler_and_system_share_the_wait_wake_source()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |ids|::Identifier = name(5, 10);
     let wait_path: [|ids|::Identifier; 4] = [name(12, 20), name(21, 25), name(26, 37), name(38, 47)];
     let wasm_path: [|ids|::Identifier; 3] = [name(12, 20), name(21, 25), name(26, 41)];
@@ -778,7 +789,8 @@ public machine test_compiler_and_system_share_the_wait_wake_source()
 
 public machine test_compiler_and_system_imports_keep_each_installed_dependency_in_build_scope()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable requests: |authored|::EntryImports;
     require_true(!request("use {omega}/language/core/cryptography/siphash_missing.omg;", 38, 7, @mutable requests));
     require_true(!request("use {omega}/language/core/cryptography/sha_256_missing.omg;", 38, 2, @mutable requests));
@@ -839,7 +851,8 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
         ordinal: u64,
         imports: @mutable |authored|::EntryImports
     ) -> bool8
-        crashes? Trap {
+        crashes? Trap
+    {
         let path: [|ids|::Identifier; 4] = [
             name(12, 20),
             name(21, 25),
@@ -852,7 +865,8 @@ public machine test_compiler_and_system_imports_keep_each_installed_dependency_i
 
 public machine test_supplied_pages_share_the_installed_core_closure()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; |prelude|::LOCAL_BASE + 8];
     mutable pool: [u8; 524288];
     mutable selection: |sources|::SourceSelection;
@@ -926,7 +940,8 @@ public machine test_supplied_pages_share_the_installed_core_closure()
         ordinal: u64,
         requests: @mutable |authored|::EntryImports
     ) -> bool8
-        requires id < |sources|::SRC_MAX_FILES {
+        requires id < |sources|::SRC_MAX_FILES
+    {
         let gen: u32 = (id + 1) as u32;
         let path: [|ids|::Identifier; 4] = [
             |ids|::source_name(gen, id, 12, 20),
@@ -946,9 +961,10 @@ machine edge(
     ordinal: u64,
     expected: @[u8]
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let id: u64 = find(sources, importer, ordinal, 0);
-    transition id > 0 && id < pages.length {
+    let outcome: u64 = match id > 0 && id < pages.length {
         false -> {
             crash Trap;
         },
@@ -959,7 +975,8 @@ machine edge(
             require_true(|custody|::text_span_eq(file.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected) == true);
             id
         }
-    }
+    };
+    outcome
 }
 
 machine find(
@@ -969,18 +986,21 @@ machine find(
     index: u64
 ) -> u64
     requires index <= sources.imports.length
-    terminates by sources.imports.length - index {
-    transition {
+    terminates by sources.imports.length - index
+{
+    let outcome: u64 = match {
         index == sources.imports.length || index >= sources.import_count -> 0,
         |sources|::importer(sources.imports[index]) == importer && |sources|::ordinal(sources.imports[index]) == ordinal ->
             |sources|::declaration(sources.imports[index]),
         _ -> find(sources, importer, ordinal, index + 1)
-    }
+    };
+    outcome
 }
 
 public machine test_reserve_successor_paths_without_activating_imports()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable future: |authored|::EntryImports = |authored|::EntryImports { capture_only: true, .. };
     require_true(|authored|::enqueue_local("product", @mutable future) == 0);
     require_true(|authored|::enqueue_local("../escape", @mutable future) == |authored|::IMPORT_CAPACITY);
@@ -1002,7 +1022,8 @@ machine fill_path_pool(
     imports: @mutable |authored|::EntryImports
 ) -> u64
     ensures result == 64u64
-    crashes? Trap {
+    crashes? Trap
+{
     let chunks: u64 = 64u64;
     let chunk_bytes: u64 = imports.paths.length / chunks;
     require_true(chunk_bytes >= 128u64 && chunk_bytes * chunks == imports.paths.length);
@@ -1019,14 +1040,15 @@ machine fill_path_pool(
         index: u64
     )
         requires index <= text.length
-        terminates by text.length - index {
-        transition index < text.length {
+        terminates by text.length - index
+    {
+        match index < text.length {
             false -> {},
             true -> {
                 text[index] = 97;
                 initialize(text, index + 1)
             }
-        }
+        };
     }
 
     machine fill(
@@ -1038,8 +1060,9 @@ machine fill_path_pool(
     )
         requires index <= chunks && chunks <= path.length
         terminates by chunks - index
-        crashes? Trap {
-        transition index < chunks {
+        crashes? Trap
+    {
+        match index < chunks {
             false -> {},
             true -> {
                 path[index] = 98;
@@ -1047,7 +1070,7 @@ machine fill_path_pool(
                     true -> (chunk_bytes -| 15) -| input.used,
                     false -> chunk_bytes -| 4
                 };
-                transition length > 0 && length <= path.length {
+                match length > 0 && length <= path.length {
                     false -> {
                         crash Trap;
                     },
@@ -1057,13 +1080,14 @@ machine fill_path_pool(
                     }
                 }
             }
-        }
+        };
     }
 }
 
 public machine test_repeated_successor_does_not_need_another_copy_of_its_path()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable future: |authored|::EntryImports = |authored|::EntryImports { capture_only: true, .. };
     let product_slot: u64 = fill_path_pool(@mutable future);
     require_true(|authored|::enqueue_local("product", @mutable future) == product_slot);
@@ -1089,7 +1113,8 @@ public machine test_repeated_successor_does_not_need_another_copy_of_its_path()
 
 public machine test_full_path_pool_keeps_root_and_alias_occurrences_distinct()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable input: |authored|::EntryImports;
     require_true(|local_sources|::begin("main.omg", @mutable input));
     let product_slot: u64 = fill_path_pool(@mutable input);
@@ -1126,7 +1151,8 @@ public machine test_full_path_pool_keeps_root_and_alias_occurrences_distinct()
 // entry does import one of these files it must bind the same page.
 public machine test_implicit_core_sources_share_the_authored_build_page()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 1 + |prelude|::PRELUDE_UNIT_COUNT];
     mutable pool: [u8; 524288];
     mutable selection: |sources|::SourceSelection;
@@ -1183,7 +1209,8 @@ public machine test_implicit_core_sources_share_the_authored_build_page()
         expected: @[u8],
         id: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_true(page.source_id.index == id && page.origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
         require_true(page.dependency_scope == |provenance|::DEP_SCOPE_BUILD && page.source.len > 0);
         require_true(|custody|::text_span_eq(page.path, bytes, |custody|::TextSpan { start: 0, len: expected.length }, expected) == true);
@@ -1205,7 +1232,8 @@ machine install_prelude_for_test(
 
 public machine test_wired_all_build_execution_inputs_entrypoints()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. build_imports + local_sources
     mutable imps: |authored|::EntryImports;
     |bei_ep|::bei_reset_imports(@mutable imps);
@@ -1282,14 +1310,15 @@ machine poison_bools_bei(
     index: u64
 )
     requires index <= destination.length
-    terminates by destination.length - index {
-    transition index < destination.length {
+    terminates by destination.length - index
+{
+    match index < destination.length {
         true -> {
             destination[index] = value;
             poison_bools_bei(destination, value, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine fill_long_stem_bytes(
@@ -1298,8 +1327,9 @@ machine fill_long_stem_bytes(
     position: u64
 )
     requires buffer.length == 78u64 && index < 200u64 && position <= 74u64
-    terminates by 74u64 - position {
-    transition position < 74u64 {
+    terminates by 74u64 - position
+{
+    match position < 74u64 {
         true -> {
             buffer[position] = 97u8;
             fill_long_stem_bytes(buffer, index, position + 1u64)
@@ -1310,7 +1340,7 @@ machine fill_long_stem_bytes(
             buffer[76u64] = (((index / 10u64) % 10u64) as u8) + 48u8;
             buffer[77u64] = ((index % 10u64) as u8) + 48u8;
         }
-    }
+    };
 }
 
 machine select_many_local_imports_loop(
@@ -1326,8 +1356,9 @@ machine select_many_local_imports_loop(
     count: u64
 ) -> bool8
     requires count <= 200u64 && index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             mutable stem: [u8; 78];
@@ -1351,18 +1382,20 @@ machine select_many_local_imports_loop(
                 empty_edges,
                 ""
             );
-            transition ok {
+            match ok {
                 false -> false,
                 true ->
                     select_many_local_imports_loop(header, edges_buf, paths, local_paths, owners, packages_buf, empty_pkgs, empty_edges, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_build_imports_unbounded_slices_beyond_capacity()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Scale beyond legacy IMPORT_CAPACITY (128) AND legacy paths pool (12288 bytes):
     //    160 distinct 78-byte stems -> 160 * 82 = 13,120 bytes > 12,288, 160 local entries > 128.
     mutable header: |authored|::EntryImportsHeader = |bei_ep|::bei_entry_imports_header_empty();
@@ -1587,7 +1620,8 @@ machine fill_short_stem_5(
     buffer: @mutable [u8],
     index: u64
 )
-    requires buffer.length >= 5u64 && index < 1000u64 {
+    requires buffer.length >= 5u64 && index < 1000u64
+{
     buffer[0u64] = 102u8;
     buffer[1u64] = 95u8;
     buffer[2u64] = ((index / 100u64) as u8) + 48u8;
@@ -1602,14 +1636,15 @@ machine copy_bytes_slice_bei(
     index: u64
 )
     requires index <= source.length && dst_off <= destination.length && source.length <= destination.length - dst_off
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    match index < source.length {
         true -> {
             destination[dst_off + index] = source[index];
             copy_bytes_slice_bei(destination, dst_off, source, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine request_many_standalone_loop(
@@ -1624,8 +1659,9 @@ machine request_many_standalone_loop(
     count: u64
 ) -> bool8
     requires count <= 100u64 && index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
             mutable stem: [u8; 5];
@@ -1645,12 +1681,13 @@ machine request_many_standalone_loop(
                 owners,
                 packages_buf
             );
-            transition ok {
+            match ok {
                 false -> false,
                 true -> request_many_standalone_loop(header, edges_buf, paths, local_paths, owners, packages_buf, ordinal_base, index + 1u64, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine populate_local_files_loop(
@@ -1670,12 +1707,13 @@ machine populate_local_files_loop(
         && files.length >= 1u64
         && local_count <= files.length - 1u64
     ensures result <= pool.length
-    terminates by local_count - entry_index {
-    transition entry_index == local_count {
+    terminates by local_count - entry_index
+{
+    let outcome: u64 = match entry_index == local_count {
         true -> used,
         false -> {
             let sp: |custody|::TextSpan = local_paths[entry_index];
-            transition sp.start <= req_paths.length && sp.len <= req_paths.length - sp.start && used <= pool.length && sp.len <= pool.length - used {
+            match sp.start <= req_paths.length && sp.len <= req_paths.length - sp.start && used <= pool.length && sp.len <= pool.length - used {
                 false -> 0u64,
                 true -> {
                     let path_slice: @[u8] = @req_paths[sp.start..sp.start + sp.len];
@@ -1694,12 +1732,14 @@ machine populate_local_files_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_local_sources_unbounded_slices_beyond_capacity()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Scale beyond SRC_MAX_FILES (64) AND IMPORT_CAPACITY (128):
     //    entry "main.omg" + 70 distinct local files = 71 files (> 64),
     //    imported twice each -> 140 import edges (> 128, ordinals 0..139).
@@ -2039,11 +2079,12 @@ machine fill_build_locals_loop(
 ) -> u64
     requires used <= pool.length && entry_index <= count && count <= 1000u64 && base <= files.length && count <= files.length - base
     ensures result <= pool.length
-    terminates by count - entry_index {
-    transition entry_index == count {
+    terminates by count - entry_index
+{
+    let outcome: u64 = match entry_index == count {
         true -> used,
         false -> {
-            transition used <= pool.length && 5u64 <= pool.length - used {
+            match used <= pool.length && 5u64 <= pool.length - used {
                 false -> 0u64,
                 true -> {
                     mutable stem: [u8; 5];
@@ -2061,7 +2102,8 @@ machine fill_build_locals_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_reverse_build_edges_loop(
@@ -2069,8 +2111,9 @@ machine fill_reverse_build_edges_loop(
     index: u64
 )
     requires index <= 140u64 && edges.length >= 140u64
-    terminates by 140u64 - index {
-    transition index == 140u64 {
+    terminates by 140u64 - index
+{
+    match index == 140u64 {
         true -> {},
         false -> {
             match index < 42u64 {
@@ -2103,7 +2146,7 @@ machine fill_reverse_build_edges_loop(
             };
             fill_reverse_build_edges_loop(edges, index + 1u64)
         }
-    }
+    };
 }
 
 machine bindings_sorted_bei(
@@ -2111,8 +2154,9 @@ machine bindings_sorted_bei(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false ->
             match index == 0u64 {
@@ -2122,18 +2166,20 @@ machine bindings_sorted_bei(
                     let current: |sources|::SourceImportBinding = rows[index];
                     let ordered: bool8 = |sources|::importer(prev) < |sources|::importer(current) || (|sources|::importer(prev) == |sources|::importer(current)
                         && |sources|::ordinal(prev) < |sources|::ordinal(current));
-                    transition ordered {
+                    match ordered {
                         false -> false,
                         true -> bindings_sorted_bei(rows, index + 1u64)
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine test_prelude_and_successor_unbounded_slices()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. successor_sources::select_slices scales beyond IMPORT_CAPACITY (128):
     //    slot 160 on 170-entry slices succeeds once, then reports Repeated.
     mutable succ_entries: [bool8; 170];
@@ -2380,7 +2426,8 @@ public machine test_prelude_and_successor_unbounded_slices()
 
 public machine test_retain_supplied_optional_catalog_materializes_and_fails_closed()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable files: [|custody|::SourceFile; 40];
     mutable pool: [u8; 524288];
     mutable selection: |sources|::SourceSelection;
@@ -2491,20 +2538,22 @@ public machine test_retain_supplied_optional_catalog_materializes_and_fails_clos
         index: u64
     )
         requires index <= source.length && source.length <= pool.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 pool[index] = source[index];
                 seed_bytes(pool, source, index + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine test_prepare_sources_into_and_entry_imports_copy()
     satisfies BuildExecutionInputsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable source_imports: |authored|::EntryImports;
     mutable copied_imports: |authored|::EntryImports;
     source_imports.capture_only = true;
@@ -2580,13 +2629,14 @@ public machine test_prepare_sources_into_and_entry_imports_copy()
         index: u64
     )
         requires index <= src.length && src.length <= dst.length
-        terminates by src.length - index {
-        transition index < src.length {
+        terminates by src.length - index
+    {
+        match index < src.length {
             true -> {
                 dst[index] = src[index];
                 seed_local(dst, src, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

@@ -61,16 +61,18 @@ machine scan_block_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index {
-    transition block_index == blocks_count {
+    terminates by blocks_count - block_index
+{
+    let outcome: u64 = match block_index == blocks_count {
         true -> NOT_FOUND,
         false -> {
-            transition blocks[block_index].id == block_id {
+            match blocks[block_index].id == block_id {
                 true -> block_index,
                 false -> scan_block_step(blocks, block_index + 1u64, blocks_count, block_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fast O(1) direct 1-based slot check with exact linear-scan fallback.
@@ -80,13 +82,14 @@ public machine machine_block_index(
     block_id: u32
 ) -> u64
     requires blocks_count <=
-    blocks.length {
-    transition block_id > 0u32 {
+    blocks.length
+{
+    let outcome: u64 = match block_id > 0u32 {
         true -> {
             let slot_position: u64 = (block_id - 1u32) as u64;
-            transition slot_position < blocks_count {
+            match slot_position < blocks_count {
                 true -> {
-                    transition blocks[slot_position].id == block_id {
+                    match blocks[slot_position].id == block_id {
                         true -> slot_position,
                         false -> scan_block_step(blocks, 0u64, blocks_count, block_id)
                     }
@@ -95,7 +98,8 @@ public machine machine_block_index(
             }
         },
         false -> scan_block_step(blocks, 0u64, blocks_count, block_id)
-    }
+    };
+    outcome
 }
 
 machine block_has_valid_operations(
@@ -116,16 +120,18 @@ machine next_nonempty_block_index(
     blocks.length
     ensures result >= candidate_index
     ensures result <= upper_index
-    terminates by upper_index - candidate_index {
-    transition candidate_index == upper_index {
+    terminates by upper_index - candidate_index
+{
+    let outcome: u64 = match candidate_index == upper_index {
         true -> upper_index,
         false -> {
-            transition block_has_valid_operations(blocks[candidate_index], operations_length) {
+            match block_has_valid_operations(blocks[candidate_index], operations_length) {
                 true -> candidate_index,
                 false -> next_nonempty_block_index(blocks, candidate_index + 1u64, upper_index, operations_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operation_block_partition_point(
@@ -137,26 +143,27 @@ machine operation_block_partition_point(
 ) -> u64
     requires low_index <= high_index && high_index <=
     blocks.length
-    terminates by high_index - low_index {
-    transition low_index == high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index == high_index {
         true -> low_index,
         false -> {
             let middle_index: u64 = low_index + (high_index - low_index) / 2u64;
             let candidate_index: u64 = next_nonempty_block_index(blocks, middle_index, high_index, operations.length);
-            transition candidate_index >= low_index && candidate_index < high_index {
+            match candidate_index >= low_index && candidate_index < high_index {
                 false -> operation_block_partition_point(blocks, operations, low_index, middle_index, operation_id),
                 true -> {
                     let block_summary: BlockSummary = blocks[candidate_index];
                     let operations_start: u64 = block_summary.ops_start;
                     let operations_count: u64 = block_summary.ops_len;
-                    transition operations_count > 0u64 && operations_start <= operations.length {
+                    match operations_count > 0u64 && operations_start <= operations.length {
                         false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id),
                         true -> {
-                            transition operations_count <= operations.length - operations_start {
+                            match operations_count <= operations.length - operations_start {
                                 false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id),
                                 true -> {
                                     let last_operation_index: u64 = operations_start + (operations_count - 1u64);
-                                    transition operations[last_operation_index].op_id < operation_id {
+                                    match operations[last_operation_index].op_id < operation_id {
                                         true -> operation_block_partition_point(blocks, operations, candidate_index + 1u64, high_index, operation_id),
                                         false -> operation_block_partition_point(blocks, operations, low_index, candidate_index, operation_id)
                                     }
@@ -167,7 +174,8 @@ machine operation_block_partition_point(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operation_in_block_partition_point(
@@ -178,18 +186,19 @@ machine operation_in_block_partition_point(
 ) -> u64
     requires low_index <= operations.length
     requires remaining_span <= operations.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= operations.length - low_index {
+            match half_span < remaining_span && half_span <= operations.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition operations[middle_index].op_id < operation_id {
+                    match operations[middle_index].op_id < operation_id {
                         true -> {
                             let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && middle_index + 1u64 <= operations.length && tail_span - 1u64 <= operations.length - (middle_index + 1u64) {
+                            match tail_span > 0u64 && middle_index + 1u64 <= operations.length && tail_span - 1u64 <= operations.length - (middle_index + 1u64) {
                                 true -> operation_in_block_partition_point(operations, middle_index + 1u64, tail_span - 1u64, operation_id),
                                 false -> low_index
                             }
@@ -200,7 +209,8 @@ machine operation_in_block_partition_point(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_operations_in_range_step(
@@ -211,16 +221,18 @@ machine scan_operations_in_range_step(
 ) -> u64
     requires operation_index <= range_end
     requires range_end <= operations.length
-    terminates by range_end - operation_index {
-    transition operation_index == range_end {
+    terminates by range_end - operation_index
+{
+    let outcome: u64 = match operation_index == range_end {
         true -> NOT_FOUND,
         false -> {
-            transition operations[operation_index].op_id == operation_id {
+            match operations[operation_index].op_id == operation_id {
                 true -> operation_index,
                 false -> scan_operations_in_range_step(operations, operation_index + 1u64, range_end, operation_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_operations_across_blocks_step(
@@ -233,25 +245,27 @@ machine scan_operations_across_blocks_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index {
-    transition block_index == blocks_count {
+    terminates by blocks_count - block_index
+{
+    let outcome: u64 = match block_index == blocks_count {
         true -> NOT_FOUND,
         false -> {
             let block_summary: BlockSummary = blocks[block_index];
             let operations_start: u64 = block_summary.ops_start;
             let operations_count: u64 = block_summary.ops_len;
-            transition operations_start <= operations.length && operations_count <= operations.length - operations_start {
+            match operations_start <= operations.length && operations_count <= operations.length - operations_start {
                 false -> scan_operations_across_blocks_step(blocks, block_index + 1u64, blocks_count, operations, operation_id),
                 true -> {
                     let found_index: u64 = scan_operations_in_range_step(operations, operations_start, operations_start + operations_count, operation_id);
-                    transition found_index != NOT_FOUND {
+                    match found_index != NOT_FOUND {
                         true -> found_index,
                         false -> scan_operations_across_blocks_step(blocks, block_index + 1u64, blocks_count, operations, operation_id)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors TerminalMachine::operation: O(log B + log K) partition search with exact linear fallback.
@@ -262,26 +276,27 @@ public machine machine_operation_index(
     operation_id: u32
 ) -> u64
     requires blocks_count <=
-    blocks.length {
+    blocks.length
+{
     let partition_block_index: u64 = operation_block_partition_point(blocks, operations, 0u64, blocks_count, operation_id);
-    transition partition_block_index <= blocks_count {
+    let outcome: u64 = match partition_block_index <= blocks_count {
         false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id),
         true -> {
             let candidate_block_index: u64 = next_nonempty_block_index(blocks, partition_block_index, blocks_count, operations.length);
-            transition candidate_block_index < blocks_count {
+            match candidate_block_index < blocks_count {
                 false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id),
                 true -> {
                     let block_summary: BlockSummary = blocks[candidate_block_index];
                     let operations_start: u64 = block_summary.ops_start;
                     let operations_count: u64 = block_summary.ops_len;
-                    transition operations_start <= operations.length && operations_count <= operations.length - operations_start {
+                    match operations_start <= operations.length && operations_count <= operations.length - operations_start {
                         false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id),
                         true -> {
                             let operations_end: u64 = operations_start + operations_count;
                             let slot_index: u64 = operation_in_block_partition_point(operations, operations_start, operations_count, operation_id);
-                            transition slot_index < operations_end && slot_index < operations.length {
+                            match slot_index < operations_end && slot_index < operations.length {
                                 true -> {
-                                    transition operations[slot_index].op_id == operation_id {
+                                    match operations[slot_index].op_id == operation_id {
                                         true -> slot_index,
                                         false -> scan_operations_across_blocks_step(blocks, 0u64, blocks_count, operations, operation_id)
                                     }
@@ -293,7 +308,8 @@ public machine machine_operation_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine place_partition_point(
@@ -304,18 +320,19 @@ machine place_partition_point(
 ) -> u64
     requires low_index <= places.length
     requires remaining_span <= places.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= places.length - low_index {
+            match half_span < remaining_span && half_span <= places.length - low_index {
                 true -> {
                     let middle_index: u64 = low_index + half_span;
-                    transition places[middle_index].id < place_id {
+                    match places[middle_index].id < place_id {
                         true -> {
                             let tail_span: u64 = remaining_span - half_span;
-                            transition tail_span > 0u64 && middle_index + 1u64 <= places.length && tail_span - 1u64 <= places.length - (middle_index + 1u64) {
+                            match tail_span > 0u64 && middle_index + 1u64 <= places.length && tail_span - 1u64 <= places.length - (middle_index + 1u64) {
                                 true -> place_partition_point(places, middle_index + 1u64, tail_span - 1u64, place_id),
                                 false -> low_index
                             }
@@ -326,7 +343,8 @@ machine place_partition_point(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_place_step(
@@ -337,16 +355,18 @@ machine scan_place_step(
 ) -> u64
     requires place_index <= places_count
     requires places_count <= places.length
-    terminates by places_count - place_index {
-    transition place_index == places_count {
+    terminates by places_count - place_index
+{
+    let outcome: u64 = match place_index == places_count {
         true -> NOT_FOUND,
         false -> {
-            transition places[place_index].id == place_id {
+            match places[place_index].id == place_id {
                 true -> place_index,
                 false -> scan_place_step(places, place_index + 1u64, places_count, place_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors crate::find_by_identity: O(log N) partition_point with linear fallback.
@@ -355,17 +375,19 @@ public machine machine_structural_place_index(
     places_count: u64,
     place_id: u32
 ) -> u64
-    requires places_count <= places.length {
+    requires places_count <= places.length
+{
     let slot_position: u64 = place_partition_point(places, 0u64, places_count, place_id);
-    transition slot_position < places_count {
+    let outcome: u64 = match slot_position < places_count {
         true -> {
-            transition places[slot_position].id == place_id {
+            match places[slot_position].id == place_id {
                 true -> slot_position,
                 false -> scan_place_step(places, 0u64, places_count, place_id)
             }
         },
         false -> scan_place_step(places, 0u64, places_count, place_id)
-    }
+    };
+    outcome
 }
 
 machine find_parameter_type_step(
@@ -376,17 +398,19 @@ machine find_parameter_type_step(
 ) -> OptionalType
     requires parameter_index <= parameters_count
     requires parameters_count <= parameters.length
-    terminates by parameters_count - parameter_index {
-    transition parameter_index == parameters_count {
+    terminates by parameters_count - parameter_index
+{
+    let outcome: OptionalType = match parameter_index == parameters_count {
         true -> OptionalType { present: false, structural_type: 0u32 },
         false -> {
             let parameter: StructuralParamDecl = parameters[parameter_index];
-            transition parameter.place == place_id {
+            match parameter.place == place_id {
                 true -> OptionalType { present: true, structural_type: parameter.structural_type },
                 false -> find_parameter_type_step(parameters, parameter_index + 1u64, parameters_count, place_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_structural_place_type(
@@ -400,25 +424,26 @@ public machine machine_structural_place_type(
     place_id: u32
 ) -> OptionalType
     requires parameters_count <= parameters.length
-    requires places_count <= places.length {
+    requires places_count <= places.length
+{
     let from_parameter: OptionalType = find_parameter_type_step(parameters, 0u64, parameters_count, place_id);
-    transition from_parameter.present {
+    let outcome: OptionalType = match from_parameter.present {
         true -> from_parameter,
         false -> {
             let place_index: u64 = machine_structural_place_index(places, places_count, place_id);
-            transition place_index < places_count {
+            match place_index < places_count {
                 false -> OptionalType { present: false, structural_type: 0u32 },
                 true -> {
                     let place_row: StructuralPlaceDecl = places[place_index];
-                    transition place_row.kind == PLACE_KIND_RESULT {
+                    match place_row.kind == PLACE_KIND_RESULT {
                         true -> {
-                            transition has_result_structural && result_place == place_id {
+                            match has_result_structural && result_place == place_id {
                                 true -> OptionalType { present: true, structural_type: result_type },
                                 false -> OptionalType { present: false, structural_type: 0u32 }
                             }
                         },
                         false -> {
-                            transition place_row.kind == PLACE_KIND_PRODUCED {
+                            match place_row.kind == PLACE_KIND_PRODUCED {
                                 true -> OptionalType { present: true, structural_type: place_row.produced_type },
                                 false -> OptionalType { present: false, structural_type: 0u32 }
                             }
@@ -427,7 +452,8 @@ public machine machine_structural_place_type(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_direct_partial_initializer(
@@ -441,25 +467,26 @@ public machine machine_direct_partial_initializer(
     source_path_length: u64
 ) -> bool8
     requires blocks_count <=
-    blocks.length {
-    transition source_access != ACCESS_OWNED || source_path_length != 0u64 || store_position == 0u64 {
+    blocks.length
+{
+    let outcome: bool8 = match source_access != ACCESS_OWNED || source_path_length != 0u64 || store_position == 0u64 {
         true -> false,
         false -> {
             let block_index: u64 = machine_block_index(blocks, blocks_count, block_id);
-            transition block_index < blocks_count {
+            match block_index < blocks_count {
                 false -> false,
                 true -> {
                     let block_summary: BlockSummary = blocks[block_index];
                     let previous_local_index: u64 = store_position - 1u64;
                     let operations_start: u64 = block_summary.ops_start;
-                    transition previous_local_index < block_summary.ops_len && operations_start <= operations.length {
+                    match previous_local_index < block_summary.ops_len && operations_start <= operations.length {
                         false -> false,
                         true -> {
-                            transition previous_local_index <= operations.length - operations_start {
+                            match previous_local_index <= operations.length - operations_start {
                                 false -> false,
                                 true -> {
                                     let producer_index: u64 = operations_start + previous_local_index;
-                                    transition producer_index < operations.length {
+                                    match producer_index < operations.length {
                                         false -> false,
                                         true -> {
                                             let producer_operation: MachineOpSummary = operations[producer_index];
@@ -474,7 +501,8 @@ public machine machine_direct_partial_initializer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine hardware_entry_step(
@@ -485,17 +513,19 @@ machine hardware_entry_step(
     requires block_index <= blocks_count
     requires blocks_count <=
     blocks.length
-    terminates by blocks_count - block_index {
-    transition block_index == blocks_count {
+    terminates by blocks_count - block_index
+{
+    let outcome: OptionalHwEntry = match block_index == blocks_count {
         true -> OptionalHwEntry { present: false, entry_kind: 0u8 },
         false -> {
             let block_summary: BlockSummary = blocks[block_index];
-            transition block_summary.exit_kind == EXIT_HARDWARE_ENTRY {
+            match block_summary.exit_kind == EXIT_HARDWARE_ENTRY {
                 true -> OptionalHwEntry { present: true, entry_kind: block_summary.hardware_entry_kind },
                 false -> hardware_entry_step(blocks, block_index + 1u64, blocks_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine machine_hardware_entry(
@@ -503,6 +533,7 @@ public machine machine_hardware_entry(
     blocks_count: u64
 ) -> OptionalHwEntry
     requires blocks_count <=
-    blocks.length {
+    blocks.length
+{
     hardware_entry_step(blocks, 0u64, blocks_count)
 }

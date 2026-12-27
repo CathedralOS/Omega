@@ -20,7 +20,8 @@ public trait InterpreterMemoryReferencesExtraTests {
 machine assert_condition(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (condition) {
         true -> {},
         false -> {
@@ -57,7 +58,8 @@ machine captured_by_rows(
 
 public machine test_capture_compares_entire_typed_paths()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_REFERENT, value: 0, detail: 0 };
     let field: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 8, detail: 0 };
     let interval: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry {
@@ -119,7 +121,8 @@ public machine test_capture_compares_entire_typed_paths()
 
 public machine test_capture_lookups_carrier_access_and_contracts()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_REFERENT, value: 0, detail: 0 };
     let steps: [|capture|::PathSegmentEntry; 7] = [
         root,
@@ -508,7 +511,8 @@ public machine test_capture_lookups_carrier_access_and_contracts()
 
 public machine test_resident_array_cell_matches_only_the_selected_loan()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty: |capture|::PathSegmentEntry = |capture|::empty_path_segment();
     let parent: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_REFERENT, .. };
     let index: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIXED_INDEX, value: 4u64, .. };
@@ -536,7 +540,8 @@ public machine test_resident_array_cell_matches_only_the_selected_loan()
 
 public machine test_projection_byte_owner_presentation_and_boundaries()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let field: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIELD, value: 3, detail: 0 };
     let item: |capture|::PathSegmentEntry = |capture|::PathSegmentEntry { kind: |capture|::PATH_SEGMENT_FIXED_INDEX, value: 7, .. };
     let steps: [|capture|::PathSegmentEntry; 5] = [field, field, field, field, item];
@@ -703,7 +708,8 @@ public machine test_projection_byte_owner_presentation_and_boundaries()
 
 public machine test_placed_authorization_and_backing()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.carrier = 200u64;
     ram_ref.byte_offset = 16u64;
@@ -791,7 +797,8 @@ public machine test_placed_authorization_and_backing()
 
 public machine test_private_entry_preserves_wide_fields()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reference: |placed|::AccessReference = |placed|::empty_access_reference();
     reference.source_byte_length = 16u64;
     reference.access = |origin_backings|::ACCESS_MUTABLE_BORROW;
@@ -867,14 +874,15 @@ machine assert_observed_bytes(
 )
     requires bytes.length == expected.length && index <= bytes.length
     terminates by bytes.length - index
-    crashes? Trap {
-    transition index == bytes.length {
+    crashes? Trap
+{
+    match index == bytes.length {
         true -> {},
         false -> {
             assert_condition(bytes[index] == expected[index]);
             assert_observed_bytes(bytes, expected, index + 1u64)
         }
-    }
+    };
 }
 
 machine assert_private_field_rejected(
@@ -883,7 +891,8 @@ machine assert_private_field_rejected(
     byte_width: u64
 )
     requires image_length > 0u64 && image_length <= 21u64
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|observation|::PrivateEntryScalarField; 2] = [
         |observation|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 4u64, raw_bits: 12345u128 },
         |observation|::PrivateEntryScalarField {
@@ -908,7 +917,8 @@ machine assert_private_field_rejected(
 
 public machine test_private_entry_rejects_invalid_fields_before_writing()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     assert_private_field_rejected(21u64, 4u64, 0u64);
     assert_private_field_rejected(21u64, 4u64, 17u64);
     assert_private_field_rejected(21u64, |placed|::PLACED_U64_MAX, 1u64);
@@ -917,7 +927,8 @@ public machine test_private_entry_rejects_invalid_fields_before_writing()
 
 public machine test_placed_private_entry_and_capture()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let fields: [|observation|::PrivateEntryScalarField; 2] = [
         |observation|::PrivateEntryScalarField { byte_offset: 0u64, byte_width: 2u64, raw_bits: 4660u128 },
         |observation|::PrivateEntryScalarField { byte_offset: 4u64, byte_width: 4u64, raw_bits: 16909060u128 }
@@ -956,7 +967,8 @@ public machine test_placed_private_entry_and_capture()
 
 public machine test_placed_projection_and_dispatch()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.carrier = 200u64;
     ram_ref.byte_offset = 16u64;
@@ -1086,7 +1098,8 @@ public machine test_placed_projection_and_dispatch()
 
 public machine test_placed_scalar_routes_and_cell_operations()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.carrier = 200u64;
     ram_ref.byte_offset = 0u64;
@@ -1264,7 +1277,8 @@ machine transfer_signature(
 
 public machine test_transfer_refuses_inconsistent_results_before_claim_retirement()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let root: |sp|::PathSpan = |sp|::PathSpan { start: 0, len: 0 };
     let steps: [|sp|::PathSegment; 0] = [];
     let completions: [|placed_transfer|::LoanCompletionRecord; 1] = [|placed_transfer|::LoanCompletionRecord { place_id: 10, path: root }];
@@ -1289,7 +1303,8 @@ public machine test_transfer_refuses_inconsistent_results_before_claim_retiremen
 
 public machine test_transfer_compacts_all_completed_subtrees()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A non-local take preserves all claims. A matching local completion
     // then retires all six completed subtrees, including each descendant.
     mutable completions: [|placed_transfer|::LoanCompletionRecord; 6];
@@ -1346,8 +1361,9 @@ machine populate_placed_transfer_fixture(
     index: u64
 )
     requires index <= claims.length && claims.length == steps.length && claims.length == 16
-    terminates by claims.length - index {
-    transition {
+    terminates by claims.length - index
+{
+    match {
         index == claims.length -> {},
         _ -> {
             steps[index] = |sp|::PathSegment { kind: |sp|::SP_SEG_FIXED_INDEX, a: index, b: 0 };
@@ -1369,12 +1385,13 @@ machine populate_placed_transfer_fixture(
             };
             populate_placed_transfer_fixture(completions, claims, steps, index + 1)
         }
-    }
+    };
 }
 
 public machine test_placed_transfer_geometry_overlap_and_custody()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
     ram_ref.ram_home_kind = |placed|::RAM_HOME_FRAME;
@@ -1647,7 +1664,8 @@ machine plan_projected_write(
 
 public machine test_projected_scalar_write_requires_matching_leaf()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable projected_reference: |placed|::AccessReference = |placed|::empty_access_reference();
     projected_reference.storage_kind = |placed|::ACCESS_STORAGE_RAM;
     projected_reference.ram_home_kind = |placed|::RAM_HOME_FRAME;
@@ -1756,7 +1774,8 @@ public machine test_projected_scalar_write_requires_matching_leaf()
 
 public machine test_placed_scalar_projection_atomicity_and_depth_bounds()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // validate_capture_ram_home_geometry rejects zero allocation_alignment.
     assert_condition(|placed|::validate_capture_ram_home_geometry(false, 300u64, 300u64, false, 16u64, 32u64, 32u64, 64u64, 0u64, 8u64) == |placed|::PLACED_ERR_UNSUPPORTED_VARIANT);
 
@@ -1797,7 +1816,8 @@ machine authorize_region_read(
 
 public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Check authorization against the transfer width admitted by the region.
     mutable ram_ref: |placed|::AccessReference = |placed|::empty_access_reference();
     ram_ref.storage_kind = |placed|::ACCESS_STORAGE_RAM;
@@ -1933,7 +1953,8 @@ public machine test_ram_transfer_alignment_width_and_wrapping_bounds()
 
 public machine test_transfer_distinguishes_deep_siblings_and_exact_completion_paths()
     satisfies InterpreterMemoryReferencesExtraTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let field: |sp|::PathSegment = |sp|::PathSegment { kind: |sp|::SP_SEG_FIELD, a: 7, .. };
     let steps: [|sp|::PathSegment; 8] = [
         field,

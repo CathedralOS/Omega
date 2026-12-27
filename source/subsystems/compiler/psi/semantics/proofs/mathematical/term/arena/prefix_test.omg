@@ -11,8 +11,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_nested_binders_and_closure_storage()
     satisfies TermPrefixTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable terms: [|tw|::TermNode; 512];
     mutable work: [|prefix|::PendingTerm; 152];
     mutable arena: |builder|::State = |builder|::State { .. };
@@ -54,14 +56,16 @@ public machine test_nested_binders_and_closure_storage()
         current: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 {
             true -> current,
             false -> {
                 let next: u32 = |builder|::pi(arena, terms, dom, current);
                 push_pi_chain(arena, terms, dom, next, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine push_apply_chain(
@@ -71,13 +75,15 @@ public machine test_nested_binders_and_closure_storage()
         current: u32,
         remaining: u64
     ) -> u32
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u32 = match remaining == 0u64 {
             true -> current,
             false -> {
                 let next: u32 = |builder|::apply(arena, terms, fn_term, current);
                 push_apply_chain(arena, terms, fn_term, next, remaining - 1u64)
             }
-        }
+        };
+        outcome
     }
 }

@@ -11,8 +11,9 @@ public trait SelectedInstructionsTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_ok(
 
 public machine test_foreign_argument_register_ordering()
     satisfies SelectedInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ops: [|args|::ForeignOperand; 6] = [
         |args|::ForeignOperand {
             is_float_class: true,
@@ -73,7 +75,8 @@ public machine test_foreign_argument_register_ordering()
 
 public machine test_shifted_alu_results()
     satisfies SelectedInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 13 and (3 << 1) distinguish the arithmetic and logical operations.
     check_result(1u8, 13u64, 3u64, 1u8, 19u64);
     check_result(2u8, 13u64, 3u64, 1u8, 7u64);
@@ -106,14 +109,16 @@ machine check_result(
     encoding: u8,
     expected: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let actual: |shifted|::ShiftedValue = |shifted|::evaluate(operation, left, right, encoding);
     require_ok(actual.known && actual.value == expected);
 }
 
 public machine test_extension_classification()
     satisfies SelectedInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|machine_forms|::is_extension(|sip|::SEL_OP_ZEXT_U8));
     require_ok(!|machine_forms|::is_extension(255u8));
     require_ok(|shifted|::arithmetic_shr_u64(16u64, 2u64) == 4u64);
@@ -122,7 +127,8 @@ public machine test_extension_classification()
 
 public machine test_selected_slices_across_batch_boundaries()
     satisfies SelectedInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |sip|::SelectedInstructionProgram;
     mutable instructions: [|sip|::SelectedInstructionEntry; 8193];
     instructions[8192].opcode = 1u8;

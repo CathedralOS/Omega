@@ -33,15 +33,16 @@ machine core_entries(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> tree_rows.count > 0,
         _ -> {
             let row: |member|::Entry = rows[index];
             let base: u64 = row.start;
             let end: u64 = row.end;
             let slot: u64 = tree_rows.count;
-            transition {
+            match {
                 base >= end || end > bytes.length || row.body > row.limit || row.limit > bytes.length -> false,
                 end - base <= 5 || |tree|::cmp_bytes(@bytes[base..base + 5], "core/") != 0 -> core_entries(bytes, rows, tree_rows, index + 1),
                 slot >= tree_rows.rows.length -> false,
@@ -62,7 +63,8 @@ machine core_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // defaults/build.omg is admitted again under the virtual default Build
@@ -76,14 +78,14 @@ machine default_build(
     buffer: @mutable [u8]
 ) -> bool8 {
     let slot: |tree|::LookupResult = |tree|::lookup_entry(rows, bytes, "defaults/build.omg");
-    transition {
+    let outcome: bool8 = match {
         !slot.found || slot.index >= rows.length -> false,
         _ -> {
             let entry: |tree|::TreeEntryRef = rows[slot.index];
             let start: u64 = entry.payload_start;
             let size: u64 = entry.payload_len;
             let offset: u64 = |src|::append_bytes(buffer, 0, @|custody|::DEFAULT_BUILD_PATH[..]);
-            transition {
+            match {
                 entry.kind != |tree|::ENTRY_FILE || start > bytes.length || size > bytes.length - start -> false,
                 offset != |custody|::DEFAULT_BUILD_PATH.length || offset > buffer.length || size > buffer.length - offset -> false,
                 |src|::append_bytes(buffer, offset, @bytes[start..start + size]) != offset + size -> false,
@@ -109,7 +111,8 @@ machine default_build(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_default_build_with_scratch(
@@ -120,11 +123,13 @@ machine run_default_build_with_scratch(
     revision_count: @mutable u64,
     encoder: @mutable |dde|::DomainDigestEncoder
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision_in_slice(revision_rows, revision_count, core.digest) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match core.status == |owner|::ANON_OWNER_OK && |owner|::retain_revision_in_slice(revision_rows, revision_count, core.digest) {
         false -> false,
         true -> run_default_build_allocated(bytes, rows, revision_rows, revision_count, encoder)
-    }
+    };
+    outcome
 }
 
 machine run_default_build_allocated(
@@ -134,8 +139,9 @@ machine run_default_build_allocated(
     revision_count: @mutable u64,
     encoder: @mutable |dde|::DomainDigestEncoder
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<u8>(1048576u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match |db|::allocate::<u8>(1048576u64) {
         |db|::CreateOutcome::Failed -> false,
         |db|::CreateOutcome::Ok { buffer } ->
             match |db|::resize_zeroed::<u8>(move buffer, 1048576u64) {
@@ -150,7 +156,8 @@ machine run_default_build_allocated(
                     saved
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine begin(
@@ -163,7 +170,8 @@ machine begin(
 ) -> bool8
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     workspace.snapshot.count = 0;
     $revision_count = 0;
     let opened: |toolchain_snapshot|::Snapshot = blocks? |toolchain|::capture_host(
@@ -173,10 +181,10 @@ machine begin(
         @mutable library.audit,
         @mutable library_buffers.audit
     );
-    transition opened {
+    let outcome: bool8 = match opened {
         |toolchain_snapshot|::Snapshot::Verified { count, used,.. } -> {
             let records_view: @[|member|::Entry] = |db|::as_slice::<|member|::Entry>(@library_buffers.audit.records);
-            transition {
+            match {
                 used > library_bytes.length || count > records_view.length -> false,
                 !core_entries(@|db|::as_slice::<u8>(@$library_bytes)[..used], @records_view[..count], @mutable workspace.snapshot, 0) -> false,
                 workspace.snapshot.count > workspace.snapshot.rows.length -> false,
@@ -201,7 +209,8 @@ machine begin(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine add_members(
@@ -214,8 +223,9 @@ machine add_members(
     entry_mode: bool8
 ) -> bool8
     requires index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: bool8 = match {
         index == count -> true,
         index >= files.length || index > executable.length -> false,
         _ -> {
@@ -232,13 +242,14 @@ machine add_members(
                 executable: mode,
                 kind: |tree|::ENTRY_FILE
             };
-            transition {
+            match {
                 file.origin != |custody|::SOURCE_ORIGIN_USER || file.has_package_identity || file.source_id.index != index -> false,
                 !|selected|::retain_file(bytes, entry, selection) -> false,
                 _ -> add_members(files, executable, selection, bytes, count, index + 1, entry_mode)
             }
         }
-    }
+    };
+    outcome
 }
 
 public data Capture [copy] {
@@ -254,7 +265,7 @@ machine seal(
 ) -> Capture {
     let total_count: u64 = workspace.snapshot.count;
     mutable edges: [|owner|::ResolvedDependencyEdgeRow; 0];
-    transition {
+    let outcome: Capture = match {
         total_count == 0 || total_count > workspace.snapshot.rows.length || revision_count == 0 || revision_count > revision_rows.length -> Capture::Refused,
         _ -> {
             let sealed: |owner|::OwnerDigestResult = |owner|::derive_anonymous_content_owner(
@@ -264,12 +275,13 @@ machine seal(
                 @edges[..],
                 @revision_rows[..revision_count]
             );
-            transition sealed.status == |owner|::ANON_OWNER_OK {
+            match sealed.status == |owner|::ANON_OWNER_OK {
                 true -> Capture::Captured { key: sealed.digest },
                 false -> Capture::Refused
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine direct(
@@ -282,7 +294,8 @@ public machine direct(
 ) -> Capture
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     let used: u64 = inputs.workspace.prepared.byte_count;
     let captured: Capture = match used > inputs_pool.length || inputs.workspace.retained == 0 || inputs.workspace.retained > inputs.workspace.prepared.file_count {
         true -> Capture::Refused,
@@ -305,8 +318,9 @@ machine direct_with_library_bytes(
 ) -> Capture
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
-    transition |db|::allocate_zeroed::<u8>(0u64) {
+    terminates?
+{
+    let outcome: Capture = match |db|::allocate_zeroed::<u8>(0u64) {
         |db|::CreateOutcome::Failed -> Capture::Refused,
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -314,7 +328,8 @@ machine direct_with_library_bytes(
             |db|::release::<u8>(move library_bytes);
             captured
         }
-    }
+    };
+    outcome
 }
 
 machine direct_with_slice(
@@ -328,8 +343,9 @@ machine direct_with_slice(
 ) -> Capture
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
-    match {
+    terminates?
+{
+    transition {
         used > inputs_pool.length -> Capture::Refused,
         _ -> blocks? direct_with_revisions(executable, inputs, inputs_pool, library, library_bytes, workspace, used)
     }
@@ -346,10 +362,11 @@ machine direct_with_revisions(
 ) -> Capture
     reaches |vm|::OsPageMemory + |process|::ProcessArguments + |process|::StandardError + |auth|::FilesystemContentRead + |auth|::FilesystemContentWrite + |auth|::FilesystemMetadataQuery + |auth|::FilesystemMetadataMutation + |auth|::FilesystemNamespaceMutation + |auth|::DirectoryEnumeration
     blocks?
-    terminates? {
+    terminates?
+{
     mutable revision_rows: [[u8; 32]; 8];
     mutable revision_count: u64 = 0;
-    match used > inputs_pool.length {
+    let outcome: Capture = match used > inputs_pool.length {
         true -> Capture::Refused,
         false ->
             match |bundled|::allocate_workspace_buffers() {
@@ -367,5 +384,6 @@ machine direct_with_revisions(
                     captured
                 }
             }
-    }
+    };
+    outcome
 }

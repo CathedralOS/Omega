@@ -191,14 +191,15 @@ public machine validate_counted_array_bounds(
     capacity: u64,
     cells_len: u64
 ) -> u8 {
-    match count > capacity {
+    let outcome: u8 = match count > capacity {
         true -> DECODE_ERR_COUNT_EXCEEDS_CAPACITY,
         false ->
             match count > cells_len {
                 true -> DECODE_ERR_COUNT_EXCEEDS_CELLS,
                 false -> DECODE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_boundary_plan_result` dispatch & UTF-8 rejection rules.
@@ -208,7 +209,7 @@ public machine decode_boundary_plan_header(
     dispatch_param_id: u64,
     rejection_utf8_valid: bool8
 ) -> DecodedBoundaryPlanHeader {
-    match result_variant == PLAN_RESULT_ACCEPTED {
+    let outcome: DecodedBoundaryPlanHeader = match result_variant == PLAN_RESULT_ACCEPTED {
         true ->
             match table_args_variant == TABLE_ARGS_PASS_ALL {
                 true -> DecodedBoundaryPlanHeader {
@@ -269,7 +270,8 @@ public machine decode_boundary_plan_header(
                         dispatch_parameter: 0u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Retain the validated range into the same slot pool as the demands.
@@ -283,7 +285,7 @@ public machine decode_callback_materialization_target(
     field_step_count: u64,
     slot_pool: @[u64]
 ) -> DecodedCallbackTarget {
-    transition {
+    let outcome: DecodedCallbackTarget = match {
         binder_id == 0 || parameter_id == 0 -> DecodedCallbackTarget { status: DECODE_ERR_ZERO_IDENTITY, .. },
         target_kind == TARGET_KIND_PARAMETER ->
             DecodedCallbackTarget {
@@ -316,7 +318,8 @@ public machine decode_callback_materialization_target(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine valid_slots(
         slots: @[u64],
@@ -324,7 +327,8 @@ public machine decode_callback_materialization_target(
         end: u64
     ) -> bool8
         requires index <= end && end <= slots.length
-        terminates by end - index {
+        terminates by end - index
+    {
         transition {
             index == end -> true,
             slots[index] == 0 -> false,
@@ -342,7 +346,7 @@ public machine decode_value_shape(
     byte_size_u64: u64,
     alignment_u64: u64
 ) -> DecodedValueShape {
-    match byte_size_u64 > 4294967295u64 {
+    let outcome: DecodedValueShape = match byte_size_u64 > 4294967295u64 {
         true ->
             DecodedValueShape {
                 status: DECODE_ERR_RANGE_U32,
@@ -447,7 +451,8 @@ public machine decode_value_shape(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_register` across all 22 compiler-owned `MachineRegister` cases.
@@ -455,7 +460,7 @@ public machine decode_register(
     family: u8,
     index_u64: u64
 ) -> DecodedRegister {
-    match family <= REG_X86_R15 {
+    let outcome: DecodedRegister = match family <= REG_X86_R15 {
         true -> DecodedRegister { status: DECODE_OK, family: family, index: 0u8 },
         false ->
             match family == REG_X86_XMM || family == REG_AARCH64_X || family == REG_AARCH64_V || family == REG_ALPHA {
@@ -474,7 +479,8 @@ public machine decode_register(
                         false -> DecodedRegister { status: DECODE_ERR_UNKNOWN_VARIANT, family: 0u8, index: 0u8 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_value_location` and `decode_indirect_pointer`.
@@ -489,7 +495,7 @@ public machine decode_value_location(
     byte_size_u64: u64,
     alignment_u64: u64
 ) -> DecodedValueLocation {
-    match byte_size_u64 > 4294967295u64 {
+    let outcome: DecodedValueLocation = match byte_size_u64 > 4294967295u64 {
         true -> DecodedValueLocation { status: DECODE_ERR_RANGE_U32, .. },
         false ->
             match kind == LOC_REGISTER {
@@ -601,7 +607,8 @@ public machine decode_value_location(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_entry_control` and `decode_call_plan` policy derivation:
@@ -614,7 +621,7 @@ public machine decode_entry_control_and_policy(
     immediate_u64: u64,
     target_has_native_syscall: bool8
 ) -> DecodedEntryControl {
-    match kind == ENTRY_CTRL_CALL_RETURN || kind == ENTRY_CTRL_INTERRUPT_RETURN {
+    let outcome: DecodedEntryControl = match kind == ENTRY_CTRL_CALL_RETURN || kind == ENTRY_CTRL_INTERRUPT_RETURN {
         true ->
             DecodedEntryControl {
                 status: DECODE_OK,
@@ -677,7 +684,8 @@ public machine decode_entry_control_and_policy(
                         derived_policy: 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `decode_machine_state_set`: packs all 9 `MachineState` flags into a canonical bitmask.
@@ -741,7 +749,7 @@ public machine decode_state_plan(
     let stack_valid: bool8 = stack_kind == STACK_INTERRUPTED || stack_kind == STACK_DEDICATED || stack_kind == STACK_PROVIDER_SELECTED;
     let preempt_valid: bool8 = preemption_kind == PREEMPT_NOT_APPLICABLE || preemption_kind == PREEMPT_MASKED || preemption_kind == PREEMPT_NESTABLE
         || preemption_kind == PREEMPT_PROVIDER_DEFINED;
-    match !(regime_valid && stack_valid && preempt_valid) {
+    let outcome: DecodedStatePlan = match !(regime_valid && stack_valid && preempt_valid) {
         true -> DecodedStatePlan { status: DECODE_ERR_UNKNOWN_VARIANT, .. },
         false ->
             match regime_kind == REGIME_AARCH64_A64 && exception_level_u64 > 255u64 {
@@ -782,5 +790,6 @@ public machine decode_state_plan(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

@@ -31,7 +31,8 @@ LinuxLoader satisfies |loader|::NativeLoader {
         path: @[u8] in |paths|::Path
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         blocks? open_absolute(path, 2)
     }
 
@@ -40,7 +41,8 @@ LinuxLoader satisfies |loader|::NativeLoader {
         name: @[u8; 512]
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         blocks? Imports::symbol(handle, name)
     }
 
@@ -48,7 +50,8 @@ LinuxLoader satisfies |loader|::NativeLoader {
         handle: u64
     ) -> bool8
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         let status: i32 = blocks? Imports::close(handle);
         status == 0
     }
@@ -59,7 +62,8 @@ DarwinLoader satisfies |loader|::NativeLoader {
         path: @[u8] in |paths|::Path
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         blocks? open_absolute(path, 6)
     }
 
@@ -68,7 +72,8 @@ DarwinLoader satisfies |loader|::NativeLoader {
         name: @[u8; 512]
     ) -> u64
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         blocks? Imports::symbol(handle, name)
     }
 
@@ -76,7 +81,8 @@ DarwinLoader satisfies |loader|::NativeLoader {
         handle: u64
     ) -> bool8
         blocks?
-        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+        reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+    {
         let status: i32 = blocks? Imports::close(handle);
         status == 0
     }
@@ -90,10 +96,12 @@ machine open_absolute(
 ) -> u64
     requires flags == 2 || flags == 6
     blocks?
-    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution {
+    reaches |images|::NativeImageLoad + |trust|::ForeignCodeExecution
+{
     mutable native_path: [u8; 4096];
-    transition path.length > 0 && path[0] == 47 && |terminated|::copy_terminated(path as - |paths|::Path, @mutable native_path[..]) {
+    let outcome: u64 = match path.length > 0 && path[0] == 47 && |terminated|::copy_terminated(path as - |paths|::Path, @mutable native_path[..]) {
         true -> blocks? Imports::open(@native_path, flags),
         false -> 0
-    }
+    };
+    outcome
 }

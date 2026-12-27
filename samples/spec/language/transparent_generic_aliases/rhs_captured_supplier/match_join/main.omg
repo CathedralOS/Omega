@@ -26,10 +26,10 @@ machine joined(
 
 machine main()
     crashes? Trap {
-    transition joined(true) && joined(false) {
+    match joined(true) && joined(false) {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

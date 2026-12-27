@@ -28,7 +28,8 @@ machine append_fixed_10(
     bytes: [u8; 10]
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     copy_loop(output, position, @bytes[..], 0u64)
 
     machine copy_loop(
@@ -41,11 +42,12 @@ machine append_fixed_10(
         requires source.length == 10u64
         requires byte_index <= 10u64
         ensures result.next_len <= output.length
-        terminates by 10u64 - byte_index {
-        transition byte_index < 10u64 {
+        terminates by 10u64 - byte_index
+    {
+        let outcome: |sfe|::AppendResult = match byte_index < 10u64 {
             false -> |sfe|::AppendResult { ok: true, next_len: position },
             true -> {
-                transition position < output.length {
+                match position < output.length {
                     false -> |sfe|::AppendResult { ok: false, next_len: position },
                     true -> {
                         output[position] = source[byte_index];
@@ -53,7 +55,8 @@ machine append_fixed_10(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -68,17 +71,19 @@ machine append_vex_sequence(
     requires spec_index <= spec_count
     requires spec_count <= specs.length
     ensures result.next_len <= output.length
-    terminates by spec_count - spec_index {
-    transition spec_index < spec_count {
+    terminates by spec_count - spec_index
+{
+    let outcome: |sfe|::AppendResult = match spec_index < spec_count {
         false -> |sfe|::AppendResult { ok: true, next_len: position },
         true -> {
             let step: |sfe|::AppendResult = |ps|::append_vex_spec(output, position, specs[spec_index]);
-            transition step.ok {
+            match step.ok {
                 false -> step,
                 true -> append_vex_sequence(output, step.next_len, specs, spec_index + 1u64, spec_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine vex_vmovdqu_load(
@@ -171,23 +176,24 @@ public machine encode_load_xmm_const_via_gpr(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition scratch_gpr < 16u8 && destination_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match scratch_gpr < 16u8 && destination_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let mov_lo: [u8; 10] = |ps|::encode_movabs_gpr_imm64(scratch_gpr, low_qword);
             let second_value: |sfe|::AppendResult = append_fixed_10(output, position, mov_lo);
-            transition second_value.ok {
+            match second_value.ok {
                 false -> second_value,
                 true -> {
                     let vmovq: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F, |ps|::VEX_PP_66, true, 110u8, destination_xmm, 0u8, scratch_gpr);
                     let r2: |sfe|::AppendResult = |ps|::append_vex_spec(output, second_value.next_len, vmovq);
-                    transition r2.ok {
+                    match r2.ok {
                         false -> r2,
                         true -> {
                             let mov_hi: [u8; 10] = |ps|::encode_movabs_gpr_imm64(scratch_gpr, high_qword);
                             let r3: |sfe|::AppendResult = append_fixed_10(output, r2.next_len, mov_hi);
-                            transition r3.ok {
+                            match r3.ok {
                                 false -> r3,
                                 true -> {
                                     let vpinsrq: |ps|::VexSpec = |ps|::vex_reg_bin_imm(
@@ -209,7 +215,8 @@ public machine encode_load_xmm_const_via_gpr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedConcatU8x8`.
@@ -219,8 +226,9 @@ public machine encode_concat_u8x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 4] = [
@@ -231,7 +239,8 @@ public machine encode_concat_u8x8(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 4u64)
         }
-    }
+    };
+    outcome
 }
 
 public data WidenAddU8Variant [copy] {
@@ -248,8 +257,9 @@ public machine encode_widen_add_u8_to_i16x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match left_gpr < 16u8 && right_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let vpmov0: |ps|::VexSpec = |ps|::vex_reg_bin(false, |ps|::VEX_MAP_0F38, |ps|::VEX_PP_66, false, 48u8, 0u8, 0u8, 0u8);
@@ -294,7 +304,8 @@ public machine encode_widen_add_u8_to_i16x8(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `planar_u8::deinterleave3_channels` (23 VEX instructions).
@@ -310,8 +321,9 @@ public machine encode_deinterleave3_channels(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition first_param < 16u8 && second_param < 16u8 && p2 < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && scratch_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match first_param < 16u8 && second_param < 16u8 && p2 < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && scratch_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let specs: [|ps|::VexSpec; 23] = [
@@ -344,7 +356,8 @@ public machine encode_deinterleave3_channels(
             ];
             append_vex_sequence(output, position, @specs[..], 0u64, 23u64)
         }
-    }
+    };
+    outcome
 }
 
 machine encode_interleave3_prepend(
@@ -358,8 +371,9 @@ machine encode_interleave3_prepend(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition start_offset <= suffix_bytes && suffix_bytes < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match start_offset <= suffix_bytes && suffix_bytes < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let need_shift: bool8 = start_offset != suffix_bytes;
@@ -389,7 +403,8 @@ machine encode_interleave3_prepend(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `planar_u8::interleave3_chunk`.
@@ -407,9 +422,10 @@ public machine encode_interleave3_chunk(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
-    transition first_xmm < 16u8 && middle_xmm < 16u8 && last_xmm < 16u8 && interleave_mask_xmm < 16u8 && accumulator_xmm < 16u8 && scratch_xmm < 16u8
-            && last_start < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match first_xmm < 16u8 && middle_xmm < 16u8 && last_xmm < 16u8 && interleave_mask_xmm < 16u8 && accumulator_xmm < 16u8
+            && scratch_xmm < 16u8 && last_start < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
             let after_tail: |sfe|::AppendResult = match last_start != 0u8 {
@@ -420,7 +436,7 @@ public machine encode_interleave3_chunk(
                 true -> accumulator_xmm,
                 false -> last_xmm
             };
-            transition after_tail.ok {
+            match after_tail.ok {
                 false -> after_tail,
                 true -> {
                     let after_middle: |sfe|::AppendResult = encode_interleave3_prepend(
@@ -433,7 +449,7 @@ public machine encode_interleave3_chunk(
                         output,
                         after_tail.next_len
                     );
-                    transition after_middle.ok {
+                    match after_middle.ok {
                         false -> after_middle,
                         true -> {
                             let after_first: |sfe|::AppendResult = encode_interleave3_prepend(
@@ -446,7 +462,7 @@ public machine encode_interleave3_chunk(
                                 output,
                                 after_middle.next_len
                             );
-                            transition after_first.ok {
+                            match after_first.ok {
                                 false -> after_first,
                                 true -> {
                                     let shuf: |ps|::VexSpec = |ps|::vex_reg_bin(
@@ -467,7 +483,8 @@ public machine encode_interleave3_chunk(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_next_scratch_excluding_4(
@@ -480,15 +497,17 @@ machine pick_next_scratch_excluding_4(
 ) -> u8
     requires start_reg <= limit_reg
     requires limit_reg <= 16u8
-    terminates by limit_reg - start_reg {
-    transition start_reg < limit_reg {
+    terminates by limit_reg - start_reg
+{
+    let outcome: u8 = match start_reg < limit_reg {
         false -> limit_reg,
         true ->
             match start_reg != first_byte && start_reg != byte && start_reg != char_byte && start_reg != depth {
                 true -> start_reg,
                 false -> pick_next_scratch_excluding_4(first_byte, byte, char_byte, depth, start_reg + 1u8, limit_reg)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedDeinterleave4U8x16MemToRegs` (distinct-output guard + 22 VEX instructions).
@@ -500,17 +519,18 @@ public machine encode_deinterleave4_mem_to_regs(
     o3: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let distinct: bool8 = o0 != o1 && o0 != o2 && o0 != o3 && o1 != o2 && o1 != o3 && o2 != o3;
-    transition base_gpr < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && o3 < 16u8 && distinct {
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && o3 < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let t0: u8 = pick_next_scratch_excluding_4(o0, o1, o2, o3, 0u8, 6u8);
-            transition t0 < 6u8 {
+            match t0 < 6u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true -> {
                     let t1: u8 = pick_next_scratch_excluding_4(o0, o1, o2, o3, t0 + 1u8, 6u8);
-                    transition t1 < 6u8 {
+                    match t1 < 6u8 {
                         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                         true -> {
                             let specs: [|ps|::VexSpec; 22] = [
@@ -543,7 +563,8 @@ public machine encode_deinterleave4_mem_to_regs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedInterleave4U8x16RegsToMem` (12 insns) and `PackedInterleave4U8x8RegsToMem` (6 insns).
@@ -556,8 +577,9 @@ public machine encode_interleave4_regs_to_mem(
     first_byte: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition base_gpr < 16u8 && range_value < 16u8 && group < 16u8 && byte < 16u8 && first_byte < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && range_value < 16u8 && group < 16u8 && byte < 16u8 && first_byte < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let t0: u8 = pick_next_scratch_excluding_4(range_value, group, byte, first_byte, 0u8, 7u8);
@@ -569,7 +591,7 @@ public machine encode_interleave4_regs_to_mem(
                 true -> pick_next_scratch_excluding_4(range_value, group, byte, first_byte, t1 + 1u8, 7u8),
                 false -> 7u8
             };
-            transition t0 < 7u8 && t1 < 7u8 && t2 < 7u8 {
+            match t0 < 7u8 && t1 < 7u8 && t2 < 7u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true -> {
                     let low_specs: [|ps|::VexSpec; 6] = [
@@ -581,7 +603,7 @@ public machine encode_interleave4_regs_to_mem(
                         vex_vmovdqu_store(base_gpr, 16i32, t2)
                     ];
                     let r_low: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @low_specs[..], 0u64, 6u64);
-                    transition {
+                    match {
                         !r_low.ok || is_u8x8 -> r_low,
                         _ -> {
                             let high_specs: [|ps|::VexSpec; 6] = [
@@ -598,7 +620,8 @@ public machine encode_interleave4_regs_to_mem(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine pick_next_scratch_excluding_3(
@@ -610,15 +633,17 @@ machine pick_next_scratch_excluding_3(
 ) -> u8
     requires start_reg <= limit_reg
     requires limit_reg <= 16u8
-    terminates by limit_reg - start_reg {
-    transition start_reg < limit_reg {
+    terminates by limit_reg - start_reg
+{
+    let outcome: u8 = match start_reg < limit_reg {
         false -> limit_reg,
         true ->
             match start_reg != first_reg && start_reg != second_reg && start_reg != third_reg {
                 true -> start_reg,
                 false -> pick_next_scratch_excluding_3(first_reg, second_reg, third_reg, start_reg + 1u8, limit_reg)
             }
-    }
+    };
+    outcome
 }
 
 machine vex_vpshufb(
@@ -642,14 +667,15 @@ machine encode_deinterleave3_body(
     scratch_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let loads: [|ps|::VexSpec; 3] = [
         vex_vmovdqu_load(plane0_xmm, base_gpr, 0i32),
         vex_vmovdqu_load(plane1_xmm, base_gpr, 16i32),
         vex_vmovdqu_load(plane2_xmm, base_gpr, 32i32)
     ];
     let after_loads: |sfe|::AppendResult = append_vex_sequence(output, 0u64, @loads[..], 0u64, 3u64);
-    transition after_loads.ok {
+    let outcome: |sfe|::AppendResult = match after_loads.ok {
         false -> after_loads,
         true -> {
             let after_const: |sfe|::AppendResult = encode_load_xmm_const_via_gpr(
@@ -660,7 +686,7 @@ machine encode_deinterleave3_body(
                 output,
                 after_loads.next_len
             );
-            transition after_const.ok {
+            match after_const.ok {
                 false -> after_const,
                 true -> {
                     let shufs: [|ps|::VexSpec; 3] = [
@@ -669,7 +695,7 @@ machine encode_deinterleave3_body(
                         vex_vpshufb(plane2_xmm, plane2_xmm, shuf_xmm)
                     ];
                     let after_shufs: |sfe|::AppendResult = append_vex_sequence(output, after_const.next_len, @shufs[..], 0u64, 3u64);
-                    transition after_shufs.ok {
+                    match after_shufs.ok {
                         false -> after_shufs,
                         true ->
                             encode_deinterleave3_channels(
@@ -687,7 +713,8 @@ machine encode_deinterleave3_body(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedDeinterleave3U8x16MemToRegs`.
@@ -698,9 +725,10 @@ public machine encode_deinterleave3_mem_to_regs(
     out2_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let distinct: bool8 = out0_xmm != out1_xmm && out0_xmm != out2_xmm && out1_xmm != out2_xmm;
-    transition base_gpr < 16u8 && out0_xmm < 16u8 && out1_xmm < 16u8 && out2_xmm < 16u8 && distinct {
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && out0_xmm < 16u8 && out1_xmm < 16u8 && out2_xmm < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let shuf_xmm: u8 = pick_next_scratch_excluding_3(out0_xmm, out1_xmm, out2_xmm, 0u8, 8u8);
@@ -720,13 +748,14 @@ public machine encode_deinterleave3_mem_to_regs(
                 true -> pick_next_scratch_excluding_3(out0_xmm, out1_xmm, out2_xmm, plane2_xmm + 1u8, 8u8),
                 false -> 8u8
             };
-            transition shuf_xmm < 8u8 && plane0_xmm < 8u8 && plane1_xmm < 8u8 && plane2_xmm < 8u8 && scratch_xmm < 8u8 {
+            match shuf_xmm < 8u8 && plane0_xmm < 8u8 && plane1_xmm < 8u8 && plane2_xmm < 8u8 && scratch_xmm < 8u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true ->
                     encode_deinterleave3_body(base_gpr, 0u8, shuf_xmm, plane0_xmm, plane1_xmm, plane2_xmm, out0_xmm, out1_xmm, out2_xmm, scratch_xmm, output)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedDeinterleave3U8x16`.
@@ -735,8 +764,9 @@ public machine encode_deinterleave3_u8x16(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_gpr: u8 = match destination_gpr == 0u8 {
@@ -744,7 +774,7 @@ public machine encode_deinterleave3_u8x16(
                 false -> 0u8
             };
             let after_body: |sfe|::AppendResult = encode_deinterleave3_body(source_gpr, scratch_gpr, 3u8, 0u8, 1u8, 2u8, 4u8, 6u8, 7u8, 5u8, output);
-            transition after_body.ok {
+            match after_body.ok {
                 false -> after_body,
                 true -> {
                     let stores: [|ps|::VexSpec; 3] = [
@@ -756,7 +786,8 @@ public machine encode_deinterleave3_u8x16(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_interleave3_regs_chunk_step(
@@ -775,8 +806,9 @@ machine encode_interleave3_regs_chunk_step(
     prev: |sfe|::AppendResult
 ) -> |sfe|::AppendResult
     requires prev.next_len <= output.length
-    ensures result.next_len <= output.length {
-    transition prev.ok {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match prev.ok {
         false -> prev,
         true -> {
             let chunk: |sfe|::AppendResult = encode_interleave3_chunk(
@@ -792,12 +824,13 @@ machine encode_interleave3_regs_chunk_step(
                 output,
                 prev.next_len
             );
-            transition chunk.ok {
+            match chunk.ok {
                 false -> chunk,
                 true -> |ps|::append_vex_spec(output, chunk.next_len, vex_vmovdqu_store(base_gpr, store_disp, accumulator_xmm))
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_interleave3_regs_chunks(
@@ -812,7 +845,8 @@ machine encode_interleave3_regs_chunks(
     position: u64
 ) -> |sfe|::AppendResult
     requires position <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     let start: |sfe|::AppendResult = |sfe|::AppendResult { ok: true, next_len: position };
     let step0: |sfe|::AppendResult = encode_interleave3_regs_chunk_step(
         base_gpr,
@@ -869,8 +903,9 @@ public machine encode_interleave3_regs_to_mem(
     blue_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition base_gpr < 16u8 && red_xmm < 16u8 && green_xmm < 16u8 && blue_xmm < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match base_gpr < 16u8 && red_xmm < 16u8 && green_xmm < 16u8 && blue_xmm < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let interleave_mask_xmm: u8 = pick_next_scratch_excluding_3(red_xmm, green_xmm, blue_xmm, 0u8, 6u8);
@@ -886,7 +921,7 @@ public machine encode_interleave3_regs_to_mem(
                 true -> 10u8,
                 false -> 0u8
             };
-            transition interleave_mask_xmm < 6u8 && accumulator_xmm < 6u8 && scratch_xmm < 6u8 {
+            match interleave_mask_xmm < 6u8 && accumulator_xmm < 6u8 && scratch_xmm < 6u8 {
                 false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                 true -> {
                     let after_const: |sfe|::AppendResult = encode_load_xmm_const_via_gpr(
@@ -897,7 +932,7 @@ public machine encode_interleave3_regs_to_mem(
                         output,
                         0u64
                     );
-                    transition after_const.ok {
+                    match after_const.ok {
                         false -> after_const,
                         true ->
                             encode_interleave3_regs_chunks(
@@ -915,7 +950,8 @@ public machine encode_interleave3_regs_to_mem(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine encode_interleave3_chunk_if_ok(
@@ -932,7 +968,8 @@ machine encode_interleave3_chunk_if_ok(
     prev: |sfe|::AppendResult
 ) -> |sfe|::AppendResult
     requires prev.next_len <= output.length
-    ensures result.next_len <= output.length {
+    ensures result.next_len <= output.length
+{
     transition prev.ok {
         false -> prev,
         true ->
@@ -958,8 +995,9 @@ public machine encode_interleave3_u8x16(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let scratch_gpr: u8 = match destination_gpr == 0u8 {
@@ -979,7 +1017,7 @@ public machine encode_interleave3_u8x16(
             let chunk0: |sfe|::AppendResult = encode_interleave3_chunk_if_ok(0u8, 1u8, 2u8, 0u8, 0u8, 0u8, 3u8, 6u8, 5u8, output, after_const);
             let chunk1: |sfe|::AppendResult = encode_interleave3_chunk_if_ok(1u8, 2u8, 0u8, 5u8, 5u8, 6u8, 3u8, 7u8, 5u8, output, chunk0);
             let chunk2: |sfe|::AppendResult = encode_interleave3_chunk_if_ok(2u8, 0u8, 1u8, 10u8, 11u8, 11u8, 3u8, 4u8, 5u8, output, chunk1);
-            transition chunk2.ok {
+            match chunk2.ok {
                 false -> chunk2,
                 true -> {
                     let stores: [|ps|::VexSpec; 3] = [
@@ -991,7 +1029,8 @@ public machine encode_interleave3_u8x16(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedDeinterleave4U8x16` (24 VEX instructions).
@@ -1000,8 +1039,9 @@ public machine encode_deinterleave4_u8x16(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 24] = [
@@ -1032,7 +1072,8 @@ public machine encode_deinterleave4_u8x16(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 24u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedInterleave4U8x16` (16 VEX instructions).
@@ -1041,8 +1082,9 @@ public machine encode_interleave4_u8x16(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 16] = [
@@ -1065,7 +1107,8 @@ public machine encode_interleave4_u8x16(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 16u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Kind::PackedInterleave4U8x8` (10 VEX instructions).
@@ -1074,8 +1117,9 @@ public machine encode_interleave4_u8x8(
     destination_gpr: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
-    ensures result.next_len <= output.length {
-    transition source_gpr < 16u8 && destination_gpr < 16u8 {
+    ensures result.next_len <= output.length
+{
+    let outcome: |sfe|::AppendResult = match source_gpr < 16u8 && destination_gpr < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
             let specs: [|ps|::VexSpec; 10] = [
@@ -1092,5 +1136,6 @@ public machine encode_interleave4_u8x8(
             ];
             append_vex_sequence(output, 0u64, @specs[..], 0u64, 10u64)
         }
-    }
+    };
+    outcome
 }

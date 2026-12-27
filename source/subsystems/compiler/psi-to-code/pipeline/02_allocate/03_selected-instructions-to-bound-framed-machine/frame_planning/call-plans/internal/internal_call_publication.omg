@@ -188,7 +188,7 @@ public machine indirect_pointer_supports_copy(
     stack_byte_offset: u32,
     alignment: u16
 ) -> bool8 {
-    match ptr_kind == PTR_REGISTER {
+    transition ptr_kind == PTR_REGISTER {
         true -> true,
         false -> ptr_kind == PTR_STACK && alignment == 8u16 && stack_byte_offset % 8u32 == 0u32
     }
@@ -208,8 +208,9 @@ machine all_locations_reg_or_stack(
 ) -> bool8
     requires end <= locs.length
     requires index <= end
-    terminates by end - index {
-    match index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> true,
         true -> {
             let loc: AbiLocationEntry = locs[index];
@@ -218,7 +219,8 @@ machine all_locations_reg_or_stack(
                 true -> all_locations_reg_or_stack(locs, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine inline_owned_binding(
@@ -229,8 +231,9 @@ public machine inline_owned_binding(
     loc_len: u64
 ) -> bool8
     requires loc_start <= locs.length
-    requires loc_len <= locs.length - loc_start {
-    match access == ICP_ACCESS_OWNED {
+    requires loc_len <= locs.length - loc_start
+{
+    let outcome: bool8 = match access == ICP_ACCESS_OWNED {
         false -> false,
         true -> {
             let empty_zero_int: bool8 = shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 0u32 && shape.alignment == 1u16 && loc_len == 0u64;
@@ -239,7 +242,8 @@ public machine inline_owned_binding(
                 false -> loc_len > 0u64 && all_locations_reg_or_stack(locs, loc_start, loc_start + loc_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shapes_equal(
@@ -271,15 +275,17 @@ machine location_slices_equal(
     requires start_b <= locs_b.length
     requires byte_length <= locs_b.length - start_b
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset < byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset < byte_length {
         false -> true,
         true ->
             match locations_equal(locs_a[start_a + offset], locs_b[start_b + offset]) {
                 false -> false,
                 true -> location_slices_equal(locs_a, start_a, locs_b, start_b, byte_length, offset + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine incoming_location(
@@ -291,8 +297,9 @@ public machine incoming_location(
     decl_kind: u8
 ) -> IncomingLocationOutcome
     requires loc_start <= locs.length
-    requires loc_len <= locs.length - loc_start {
-    match access == ICP_ACCESS_OWNED {
+    requires loc_len <= locs.length - loc_start
+{
+    let outcome: IncomingLocationOutcome = match access == ICP_ACCESS_OWNED {
         true ->
             match loc_len == 1u64 && loc_start < locs.length {
                 false -> err_incoming_loc(ICP_ERR_MISMATCH),
@@ -402,7 +409,8 @@ public machine incoming_location(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data IndexLookup [copy] {
@@ -417,15 +425,17 @@ machine find_first_decl(
 ) -> IndexLookup
     requires entry_index <= decls.length
     ensures result.found_count == 0u64 || result.index < decls.length
-    terminates by decls.length - entry_index {
-    match entry_index < decls.length {
+    terminates by decls.length - entry_index
+{
+    let outcome: IndexLookup = match entry_index < decls.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true ->
             match decls[entry_index].type_id == type_id {
                 true -> IndexLookup { found_count: 1u64, index: entry_index },
                 false -> find_first_decl(decls, entry_index + 1u64, type_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine parameter_location(
@@ -434,9 +444,10 @@ public machine parameter_location(
     locs: @[AbiLocationEntry]
 ) -> IncomingLocationOutcome
     requires param.loc_start <= locs.length
-    requires param.loc_len <= locs.length - param.loc_start {
+    requires param.loc_len <= locs.length - param.loc_start
+{
     let hit: IndexLookup = find_first_decl(decls, 0u64, param.structural_type);
-    match hit.found_count == 1u64 {
+    transition hit.found_count == 1u64 {
         false -> err_incoming_loc(ICP_ERR_MISMATCH),
         true -> incoming_location(param.access, param.shape, locs, param.loc_start, param.loc_len, decls[hit.index].shape_kind)
     }
@@ -452,8 +463,9 @@ machine find_unique_param_for_slot(
     requires entry_index <= params.length
     requires found_count == 0u64 || found_idx < params.length
     ensures result.found_count != 1u64 || result.index < params.length
-    terminates by params.length - entry_index {
-    match entry_index < params.length {
+    terminates by params.length - entry_index
+{
+    let outcome: IndexLookup = match entry_index < params.length {
         false -> IndexLookup { found_count: found_count, index: found_idx },
         true ->
             match params[entry_index].slot_id == target_slot {
@@ -464,7 +476,8 @@ machine find_unique_param_for_slot(
                     },
                 false -> find_unique_param_for_slot(params, entry_index + 1u64, target_slot, found_count, found_idx)
             }
-    }
+    };
+    outcome
 }
 
 public machine source_location(
@@ -474,7 +487,7 @@ public machine source_location(
     locs: @[AbiLocationEntry],
     target_slot: u64
 ) -> IncomingLocationOutcome {
-    match has_structural_contract {
+    let outcome: IncomingLocationOutcome = match has_structural_contract {
         false -> err_incoming_loc(ICP_ERR_MISMATCH),
         true -> {
             let hit: IndexLookup = find_unique_param_for_slot(params, 0u64, target_slot, 0u64, 0u64);
@@ -489,7 +502,8 @@ public machine source_location(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_arg_borrowed_scalar_ref(
@@ -497,8 +511,9 @@ machine any_arg_borrowed_scalar_ref(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         false -> false,
         true -> {
             let left: StructuralArgRow = args[index];
@@ -507,7 +522,8 @@ machine any_arg_borrowed_scalar_ref(
                 false -> any_arg_borrowed_scalar_ref(args, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_arg_is_structural(
@@ -515,15 +531,17 @@ machine any_arg_is_structural(
     index: u64
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         false -> false,
         true ->
             match args[index].is_structural {
                 true -> true,
                 false -> any_arg_is_structural(args, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine matches_inline_owned_param(
@@ -534,8 +552,9 @@ machine matches_inline_owned_param(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> false,
         true -> {
             let parameter: IncomingParamRow = params[index];
@@ -558,7 +577,8 @@ machine matches_inline_owned_param(
                 false -> matches_inline_owned_param(params, param_locs, arg, arg_src_locs, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_block_param(
@@ -569,8 +589,9 @@ machine find_block_param(
 ) -> IndexLookup
     requires entry_index <= block_params.length
     ensures result.found_count == 0u64 || result.index < block_params.length
-    terminates by block_params.length - entry_index {
-    match entry_index < block_params.length {
+    terminates by block_params.length - entry_index
+{
+    let outcome: IndexLookup = match entry_index < block_params.length {
         false -> IndexLookup { found_count: 0u64, index: 0u64 },
         true -> {
             let bp: BlockParamRow = block_params[entry_index];
@@ -579,7 +600,8 @@ machine find_block_param(
                 false -> find_block_param(block_params, entry_index + 1u64, block_id, slot_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_borrowed_or_element_view_decl(
@@ -588,8 +610,9 @@ machine has_borrowed_or_element_view_decl(
     type_id: u64
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index < decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index < decls.length {
         false -> false,
         true -> {
             let declaration: StructuralTypeDeclRow = decls[index];
@@ -598,7 +621,8 @@ machine has_borrowed_or_element_view_decl(
                 false -> has_borrowed_or_element_view_decl(decls, index + 1u64, type_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arg_blocks_publication(
@@ -611,7 +635,7 @@ machine arg_blocks_publication(
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
 ) -> bool8 {
-    match arg.is_structural {
+    let outcome: bool8 = match arg.is_structural {
         false -> false,
         true -> {
             let dest_inline_owned: bool8 = match arg.dest_loc_start <= arg_dest_locs.length && arg.dest_loc_len <= arg_dest_locs.length - arg.dest_loc_start {
@@ -649,7 +673,8 @@ machine arg_blocks_publication(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine any_arg_blocks_publication(
@@ -664,8 +689,9 @@ machine any_arg_blocks_publication(
     decls: @[StructuralTypeDeclRow]
 ) -> bool8
     requires index <= args.length
-    terminates by args.length - index {
-    match index < args.length {
+    terminates by args.length - index
+{
+    let outcome: bool8 = match index < args.length {
         false -> false,
         true ->
             match arg_blocks_publication(args[index], arg_dest_locs, arg_src_locs, has_structural_contract, params, param_locs, block_params, decls) {
@@ -683,7 +709,8 @@ machine any_arg_blocks_publication(
                         decls
                     )
             }
-    }
+    };
+    outcome
 }
 
 public machine is_published_call(
@@ -697,7 +724,7 @@ public machine is_published_call(
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
 ) -> bool8 {
-    match call.inline_depth != 0u64 || !call.has_direct_machine_target || !call.owner_is_operation || call.has_structural_result {
+    let outcome: bool8 = match call.inline_depth != 0u64 || !call.has_direct_machine_target || !call.owner_is_operation || call.has_structural_result {
         true -> false,
         false ->
             match any_arg_borrowed_scalar_ref(args, 0u64) {
@@ -708,7 +735,8 @@ public machine is_published_call(
                         false -> !call.has_result_binding || any_arg_is_structural(args, 0u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 data AppendU32Result [copy] {
@@ -723,8 +751,9 @@ machine append_u32_if(
     value: u32
 ) -> AppendU32Result
     requires byte_length <= buffer.length
-    ensures result.new_len <= buffer.length {
-    match cond {
+    ensures result.new_len <= buffer.length
+{
+    let outcome: AppendU32Result = match cond {
         false -> AppendU32Result { ok: true, new_len: byte_length },
         true ->
             match byte_length < buffer.length {
@@ -734,7 +763,8 @@ machine append_u32_if(
                     AppendU32Result { ok: true, new_len: byte_length + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_owned_span_step(
@@ -750,8 +780,9 @@ machine collect_owned_span_step(
     requires index <= accesses.length
     requires extent_len <= out_extent.length
     requires transfers_len <= out_transfers.length
-    terminates by accesses.length - index {
-    match index < accesses.length {
+    terminates by accesses.length - index
+{
+    let outcome: OwnedSpanOutcome = match index < accesses.length {
         false -> OwnedSpanOutcome {
                 status: ICP_OK,
                 extent_len: extent_len,
@@ -796,7 +827,8 @@ machine collect_owned_span_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_owned_argument_span(
@@ -807,7 +839,7 @@ public machine collect_owned_argument_span(
     out_extent: @mutable [u32],
     out_transfers: @mutable [u32]
 ) -> OwnedSpanOutcome {
-    match owner_is_operation {
+    transition owner_is_operation {
         false -> OwnedSpanOutcome {
                 status: ICP_ERR_MISMATCH,
                 extent_len: 0u64,
@@ -827,8 +859,9 @@ machine collect_parameter_homes_step(
 ) -> ParameterHomesOutcome
     requires index <= params.length
     requires home_count <= out_homes.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: ParameterHomesOutcome = match index < params.length {
         false -> ParameterHomesOutcome { status: ICP_OK, home_count: home_count },
         true -> {
             let parameter: IncomingParamRow = params[index];
@@ -863,7 +896,8 @@ machine collect_parameter_homes_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collect_parameter_homes(
@@ -874,7 +908,7 @@ public machine collect_parameter_homes(
     decls: @[StructuralTypeDeclRow],
     out_homes: @mutable [ParameterHomeRecord]
 ) -> ParameterHomesOutcome {
-    match is_hardware_entry || !has_structural_contract {
+    transition is_hardware_entry || !has_structural_contract {
         true -> ParameterHomesOutcome { status: ICP_OK, home_count: 0u64 },
         false -> collect_parameter_homes_step(params, 0u64, param_locs, decls, out_homes, 0u64)
     }

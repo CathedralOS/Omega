@@ -17,7 +17,7 @@ machine main() crashes? Trap {
         && signed_id::<13u64>(-37i13) == -37i13
         && signed_id::<13u64>(-1i13) < unsigned_id::<24u64>(0u24) {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     program::assert_silent_return(source);
 }
@@ -32,7 +32,7 @@ machine ninth(a: u24, b: u24, c: u24, d: u24, e: u24,
 machine main() crashes? Trap {
     match ninth(1u24, 2u24, 3u24, 4u24, 5u24, 6u24, 7u24, 8u24, 8388613u24) == 8388613u24 {
         true -> {}, false -> { crash Trap; },
-    }
+    };
 }";
     program::assert_silent_return(source);
 }

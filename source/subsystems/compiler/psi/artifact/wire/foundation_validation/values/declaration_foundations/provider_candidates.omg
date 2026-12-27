@@ -29,7 +29,7 @@ public machine validate_references(
     let size: u64 = counts.provider_candidate_count;
     let exported: u64 = counts.provider_export_count;
     let schemas: u64 = counts.service_schema_count;
-    transition {
+    let outcome: bool8 = match {
         size == 0 && exported == 0 -> true,
         schemas > tables.service_schemas.length || exported > tables.provider_exports.length -> false,
         size > tables.provider_candidates.length || counts.machine_count > machines.length || counts.boundary_machine_count > boundary_machines.length -> false,
@@ -37,7 +37,8 @@ public machine validate_references(
             false,
         !candidates(bytes, names, counts, tables, structural_types, boundary_machines, machines, @tables.provider_candidates[..size], 0) -> false,
         _ -> exports(bytes, names, @tables.service_schemas[..schemas], @tables.provider_candidates[..size], @tables.provider_exports[..exported])
-    }
+    };
+    outcome
 }
 
 machine candidates(
@@ -56,14 +57,14 @@ machine candidates(
 {
     let machines: u64 = counts.machine_count;
     let boundaries: u64 = counts.boundary_machine_count;
-    transition {
+    let outcome: bool8 = match {
         index == rows.length -> true,
         machines > machine_rows.length || boundaries > boundary_machines.length -> false,
         _ -> {
             let row: |providers|::ProviderCandidateRow = rows[index];
             let machine_slot: u64 = |catalog|::retained_machine_index(@machine_rows[..machines], row.candidate);
             let slot: u64 = boundary_index(@boundary_machines[..boundaries], row, 0);
-            transition {
+            match {
                 row.end > bytes.length || row.start >= row.end -> false,
                 !identities(bytes, names, row) -> false,
                 slot >= boundaries || machine_slot >= machines -> false,
@@ -72,7 +73,8 @@ machine candidates(
                 _ -> candidates(bytes, names, counts, tables, structural_types, boundary_machines, machine_rows, rows, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_index(
@@ -97,7 +99,7 @@ machine identities(
     names: @[|prefix|::IdentitySlot],
     row: |providers|::ProviderCandidateRow
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         !|prefix|::has_text(bytes, names, row.requirement_identity) || !|prefix|::has_text(bytes, names, row.source_requirement_identity) -> false,
         !|prefix|::has_text(bytes, names, row.provider_identity) || !|prefix|::has_text(bytes, names, row.provider_declaration) -> false,
         !|prefix|::has_text(bytes, names, row.candidate_identity) || !|prefix|::has_text(bytes, names, row.source_candidate_identity) -> false,
@@ -110,7 +112,8 @@ machine identities(
             let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, regions, 4);
             count.status == |codec|::CODEC_OK && count.value == row.receiving_region_count && region_names(regions, names, @mutable reader, count.value)
         }
-    }
+    };
+    outcome
 
     machine region_names(
         bytes: @[u8],
@@ -120,16 +123,17 @@ machine identities(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                transition {
+                match {
                     id.status != |codec|::CODEC_OK || !|prefix|::has_text(bytes, names, id.value) -> false,
                     _ -> region_names(bytes, names, reader, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -141,7 +145,7 @@ machine signature(
     row: |providers|::ProviderCandidateRow
 ) -> bool8 {
     let end: u64 = row.realized_service_ceiling_start;
-    transition {
+    let outcome: bool8 = match {
         end > bytes.length || row.signature_parameter_start < row.start -> false,
         _ -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.signature_parameter_start };
@@ -156,7 +160,8 @@ machine signature(
                 count.value
             ) && references(bytes, counts, tables, structural_types, end, row.realized_service_ceiling_count, Inventory::Services)
         }
-    }
+    };
+    outcome
 
     machine parameters(
         bytes: @[u8],
@@ -168,11 +173,11 @@ machine signature(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let parameter: |providers|::ProviderParameter = |providers|::decode_provider_parameter(reader, bytes);
-                transition {
+                match {
                     parameter.status != |codec|::CODEC_OK || !contains (tables, structural_types, Inventory::Types, parameter.structural_type, counts.structural_type_count) ->
                         false,
                     !references(bytes, counts, tables, structural_types, parameter.qualifications_start, parameter.qualification_count, Inventory::Domains) ->
@@ -180,7 +185,8 @@ machine signature(
                     _ -> parameters(bytes, counts, tables, structural_types, reader, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -219,16 +225,17 @@ machine references(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0 {
+        let outcome: bool8 = match remaining == 0 {
             true -> true,
             false -> {
                 let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-                transition {
+                match {
                     id.status != |codec|::CODEC_OK || !contains (tables, structural_types, kind, id.value, size) -> false,
                     _ -> check(bytes, reader, tables, structural_types, kind, size, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -241,7 +248,7 @@ machine contains(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> false,
         false -> {
             let index: u64 = remaining - 1;
@@ -250,12 +257,13 @@ machine contains(
                 Inventory::Domains -> index < tables.structural_domains.length && tables.structural_domains[index].id == id,
                 Inventory::Services -> index < tables.services.length && tables.services[index].service_id == id
             };
-            transition found {
+            match found {
                 true -> true,
                 false -> contains (tables, structural_types, kind, id, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // An internal candidate exposes no action by itself. Each explicit export
@@ -269,13 +277,14 @@ machine exports(
 ) -> bool8
     terminates by remaining.length
 {
-    transition {
+    let outcome: bool8 = match {
         remaining.length == 0 -> true,
         !|prefix|::has_text(bytes, names, remaining[0].provider_declaration) -> false,
         !|prefix|::has_text(bytes, names, remaining[0].provider_identity) -> false,
         !resolve_export(bytes, names, schemas, candidates, @remaining[0]) -> false,
         _ -> exports(bytes, names, schemas, candidates, @remaining[1..])
-    }
+    };
+    outcome
 }
 
 machine resolve_export(
@@ -321,7 +330,7 @@ machine check_surface(
     mutable members: [Member; 512];
     let decoded: |surfaces|::Decoded = |surfaces|::decode(bytes, schema.start, @mutable local[..]);
     let size: u64 = decoded.header.identity_count as u64;
-    transition {
+    let outcome: bool8 = match {
         decoded.status != |codec|::CODEC_OK || decoded.offset != schema.end -> false,
         size > local.length || size > members.length || row.members_start > row.end || row.end > bytes.length -> false,
         decoded.header.value.declaration != row.schema_declaration || decoded.header.value.application != row.schema_application -> false,
@@ -330,14 +339,15 @@ machine check_surface(
             let identities: @[|surface|::ByteSpan] = @local[..size];
             let links: @mutable [Member] = @mutable members[..size];
             let listed: @[u8] = @bytes[row.members_start..row.end];
-            transition {
+            match {
                 !link_members(bytes, names, identities, candidates, row, listed, 0, links) -> false,
                 !link_methods(bytes, decoded.first_method, row.member_count, links) -> false,
                 !link_receivers(bytes, names, identities, candidates, decoded.header.offset, decoded.header.value.receiver_count, links) -> false,
                 _ -> complete(links)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine local_name(
@@ -349,11 +359,12 @@ machine local_name(
     requires index <= names.length
     terminates by names.length - index
 {
-    transition {
+    let outcome: u64 = match {
         index == names.length || text.end <= text.start -> names.length,
         names[index].len == text.end - text.start && |surface|::spans_equal_loop(bytes, text.start, names[index].start, names[index].len) -> index,
         _ -> local_name(bytes, names, text, index + 1)
-    }
+    };
+    outcome
 }
 
 // Candidates and exported members are both ordered by boundary. Search
@@ -369,18 +380,19 @@ machine unique_candidate(
     requires cursor <= rows.length
     terminates by rows.length - cursor
 {
-    transition {
+    let outcome: u64 = match {
         cursor == rows.length || rows[cursor].boundary > boundary -> found,
         _ -> {
             let member: bool8 = rows[cursor].boundary == boundary && rows[cursor].candidate == body;
             let supplier: bool8 = rows[cursor].provider_declaration == row.provider_declaration && rows[cursor].provider_identity == row.provider_identity;
-            transition {
+            match {
                 !member || !supplier -> unique_candidate(rows, row, boundary, body, cursor + 1, found),
                 found != rows.length -> rows.length,
                 _ -> unique_candidate(rows, row, boundary, body, cursor + 1, cursor)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine link_members(
@@ -395,22 +407,22 @@ machine link_members(
 ) -> bool8
     terminates by listed.length
 {
-    transition {
+    let outcome: bool8 = match {
         listed.length == 0 -> true,
         listed.length < 16 || cursor >= candidates.length -> false,
         _ -> {
             let boundary: u64 = |observation|::load_u64_le(listed, 0);
             let body: u64 = |observation|::load_u64_le(listed, 8);
             let slot: u64 = unique_candidate(candidates, row, boundary, body, cursor, candidates.length);
-            transition slot < candidates.length {
+            match slot < candidates.length {
                 false -> false,
                 true -> {
                     let source: u64 = candidates[slot].source_requirement_identity as u64;
-                    transition source < names.length {
+                    match source < names.length {
                         false -> false,
                         true -> {
                             let index: u64 = local_name(bytes, local, names[source], 0);
-                            transition {
+                            match {
                                 index >= members.length || members[index].candidate_slot != 0 -> false,
                                 _ -> {
                                     members[index].candidate_slot = slot + 1;
@@ -422,7 +434,8 @@ machine link_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine link_methods(
@@ -433,12 +446,12 @@ machine link_methods(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let item: |method|::Decoded = |method|::decode(bytes, offset);
             let requirement: u64 = item.header.value.requirement_identity as u64;
-            transition {
+            match {
                 item.status != |codec|::CODEC_OK || requirement == 0 || requirement > members.length -> false,
                 members[requirement - 1].candidate_slot == 0 || members[requirement - 1].owner.len != 0 -> false,
                 item.header.requirement_owner.len == 0 -> false,
@@ -450,7 +463,8 @@ machine link_methods(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The declaring receiver can be inherited. Compare both its owner and
@@ -466,20 +480,21 @@ machine link_receivers(
 ) -> bool8
     terminates by remaining
 {
-    transition remaining == 0 {
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let view: |receiver|::Decoded = |receiver|::decode(bytes, offset);
             let owner: u64 = view.value.trait_name as u64;
             let application: u64 = view.value.application as u64;
-            transition {
+            match {
                 view.code != |surface|::OK -> false,
                 owner == 0 || owner > local.length || application == 0 || application > local.length -> false,
                 !requirements(bytes, names, candidates, @view, local[owner - 1], local[application - 1], 0, members) -> false,
                 _ -> link_receivers(bytes, names, local, candidates, view.offset, remaining - 1, members)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine requirements(
@@ -495,19 +510,20 @@ machine requirements(
     requires index <= view.requirements.count
     terminates by view.requirements.count - index
 {
-    transition index == view.requirements.count {
+    let outcome: bool8 = match index == view.requirements.count {
         true -> true,
         false -> {
             let position: u64 = view.requirements.start +% (index as u64) * 4;
             let read: |surface|::ReadU32 = |surface|::read_u32_le(bytes, position);
             let id: u64 = read.value as u64;
-            transition {
+            match {
                 read.code != |surface|::OK || id == 0 || id > members.length -> false,
                 !check_receiver(bytes, names, candidates, view, owner, application, @mutable members[id - 1]) -> false,
                 _ -> requirements(bytes, names, candidates, view, owner, application, index + 1, members)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_receiver(
@@ -522,12 +538,12 @@ machine check_receiver(
     let same_owner: bool8 = owner.len == member.owner.len && |surface|::spans_equal_loop(bytes, owner.start, member.owner.start, owner.len);
     let same_package: bool8 = member.has_package == view.value.has_trait_package && |slice|::bytes_equal(@member.package[..], @view.value.trait_package[..]);
     let slot: u64 = member.candidate_slot;
-    transition {
+    let outcome: bool8 = match {
         !same_owner || !same_package -> true,
         slot == 0 || slot > candidates.length -> false,
         _ -> {
             let declared: u64 = candidates[slot - 1].declaration_application as u64;
-            transition {
+            match {
                 declared == 0 -> {
                     let plain: bool8 = view.arguments.count == 0 && view.lifetimes.count == 0;
                     member.declared = plain;
@@ -547,7 +563,8 @@ machine check_receiver(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine complete(

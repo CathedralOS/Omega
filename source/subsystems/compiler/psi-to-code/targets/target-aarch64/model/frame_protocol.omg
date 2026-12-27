@@ -49,18 +49,18 @@ public machine decode_canonical_frame_register(
     //   x{0..=30} => 2 * i (even, <= 60)
     //   q{0..=31} => 66 + 3 * i
     //   d{0..=31} => 67 + 3 * i
-    transition view_id <= 60u16 && (view_id % 2u16) == 0u16 {
+    let outcome: Aarch64RegDecode = match view_id <= 60u16 && (view_id % 2u16) == 0u16 {
         true -> Aarch64RegDecode { ok: true, kind: REG_KIND_X, number: (view_id / 2u16) as u8 },
         false -> {
-            transition view_id >= 66u16 && view_id <= 161u16 {
+            match view_id >= 66u16 && view_id <= 161u16 {
                 true -> {
                     let rel: u16 = view_id - 66u16;
                     let index: u8 = (rel / 3u16) as u8;
                     let lane: u16 = rel % 3u16;
-                    transition lane == 0u16 {
+                    match lane == 0u16 {
                         true -> Aarch64RegDecode { ok: true, kind: REG_KIND_Q, number: index },
                         false -> {
-                            transition lane == 1u16 {
+                            match lane == 1u16 {
                                 true -> Aarch64RegDecode { ok: true, kind: REG_KIND_D, number: index },
                                 false -> Aarch64RegDecode { ok: false, kind: 0u8, number: 0u8 }
                             }
@@ -70,7 +70,8 @@ public machine decode_canonical_frame_register(
                 false -> Aarch64RegDecode { ok: false, kind: 0u8, number: 0u8 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fail_plan(
@@ -96,12 +97,12 @@ machine validate_probe(
     frame_size_bytes: u64,
     probe: Aarch64StackProbe
 ) -> bool8 {
-    transition probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > MAX_STACK_PROBE_INTERVAL_BYTES {
+    let outcome: bool8 = match probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > MAX_STACK_PROBE_INTERVAL_BYTES {
         true -> false,
         false -> {
-            transition frame_size_bytes > probe.interval_bytes {
+            match frame_size_bytes > probe.interval_bytes {
                 true -> {
-                    transition probe.touches == 0u32 {
+                    match probe.touches == 0u32 {
                         true -> false,
                         false -> {
                             let expected_m1: u64 = (frame_size_bytes - 1u64) / probe.interval_bytes;
@@ -114,7 +115,8 @@ machine validate_probe(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_slots(
@@ -124,16 +126,16 @@ machine validate_slots(
     prev_end: u64
 ) -> u8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: u8 = match slot_index < slots.length {
         true -> {
             let slot: Aarch64FrameSlot = slots[slot_index];
-            transition slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
+            match slot.size_bytes > 18446744073709551615u64 - slot.offset_bytes {
                 true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
                     let end: u64 = slot.offset_bytes + slot.size_bytes;
-                    transition slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64
-                            && slot.offset_bytes < prev_end) {
+                    match slot.size_bytes != 8u64 || (slot.offset_bytes % 8u64) != 0u64 || end > frame_size_bytes || (slot_index != 0u64 && slot.offset_bytes < prev_end) {
                         true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                         false -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)
                     }
@@ -141,29 +143,31 @@ machine validate_slots(
             }
         },
         false -> FRAME_OK
-    }
+    };
+    outcome
 }
 
 machine compute_split_lower(
     slots: @[Aarch64FrameSlot]
 ) -> u64 {
-    transition slots.length == 0u64 {
+    let outcome: u64 = match slots.length == 0u64 {
         true -> 0u64,
         false -> {
             let first: Aarch64FrameSlot = slots[0u64];
             let last: Aarch64FrameSlot = slots[slots.length - 1u64];
-            transition last.offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+            match last.offset_bytes <= MAX_DIRECT_SAVE_OFFSET_BYTES {
                 true -> 0u64,
                 false -> {
                     let lower: u64 = first.offset_bytes & (~15u64);
-                    transition lower > 0u64 && last.offset_bytes >= lower && (last.offset_bytes - lower) <= MAX_DIRECT_SAVE_OFFSET_BYTES {
+                    match lower > 0u64 && last.offset_bytes >= lower && (last.offset_bytes - lower) <= MAX_DIRECT_SAVE_OFFSET_BYTES {
                         true -> lower,
                         false -> 0u64
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_direct_scaled(
@@ -172,17 +176,19 @@ machine all_direct_scaled(
     slot_index: u64
 ) -> bool8
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: bool8 = match slot_index < slots.length {
         true -> {
             let offset: u64 = slots[slot_index].offset_bytes;
-            transition offset < lower_bytes || ((offset - lower_bytes) / 8u64) > 4095u64 {
+            match offset < lower_bytes || ((offset - lower_bytes) / 8u64) > 4095u64 {
                 true -> false,
                 false -> all_direct_scaled(slots, lower_bytes, slot_index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine find_scratch(
@@ -193,11 +199,12 @@ machine find_scratch(
     x17_free: bool8
 ) -> Aarch64FramePlanResult
     requires slot_index <= slots.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: Aarch64FramePlanResult = match slot_index < slots.length {
         true -> {
             let dec: Aarch64RegDecode = decode_canonical_frame_register(slots[slot_index].view_id);
-            transition !dec.ok {
+            match !dec.ok {
                 true -> fail_plan(FRAME_ERR_UNKNOWN_VIEW, slots[slot_index].view_id),
                 false -> {
                     let next16: bool8 = match dec.kind == REG_KIND_X && dec.number == 16u8 {
@@ -213,7 +220,7 @@ machine find_scratch(
             }
         },
         false -> {
-            transition x16_free {
+            match x16_free {
                 true -> Aarch64FramePlanResult {
                         error: FRAME_OK,
                         bad_view_id: 0u16,
@@ -222,7 +229,7 @@ machine find_scratch(
                         scratch: 16u8
                     },
                 false -> {
-                    transition x17_free {
+                    match x17_free {
                         true -> Aarch64FramePlanResult {
                                 error: FRAME_OK,
                                 bad_view_id: 0u16,
@@ -235,7 +242,8 @@ machine find_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan_aapcs64_frame_protocol(
@@ -244,21 +252,21 @@ public machine plan_aapcs64_frame_protocol(
     probe: Aarch64StackProbe,
     slots: @[Aarch64FrameSlot]
 ) -> Aarch64FramePlanResult {
-    transition !model_is_canonical {
+    let outcome: Aarch64FramePlanResult = match !model_is_canonical {
         true -> fail_plan(FRAME_ERR_MODEL_MISMATCH, 0u16),
         false -> {
-            transition (frame_size_bytes % 16u64) != 0u64 || frame_size_bytes > 4294967295u64 {
+            match (frame_size_bytes % 16u64) != 0u64 || frame_size_bytes > 4294967295u64 {
                 true -> fail_plan(FRAME_ERR_INVALID_FRAME_SIZE, 0u16),
                 false -> {
-                    transition !validate_probe(frame_size_bytes, probe) {
+                    match !validate_probe(frame_size_bytes, probe) {
                         true -> fail_plan(FRAME_ERR_NON_CANONICAL_PROBE, 0u16),
                         false -> {
                             let s_err: u8 = validate_slots(frame_size_bytes, slots, 0u64, 0u64);
-                            transition s_err != FRAME_OK {
+                            match s_err != FRAME_OK {
                                 true -> fail_plan(s_err, 0u16),
                                 false -> {
                                     let lower: u64 = compute_split_lower(slots);
-                                    transition all_direct_scaled(slots, lower, 0u64) {
+                                    match all_direct_scaled(slots, lower, 0u64) {
                                         true ->
                                             Aarch64FramePlanResult {
                                                 error: FRAME_OK,
@@ -276,5 +284,6 @@ public machine plan_aapcs64_frame_protocol(
                 }
             }
         }
-    }
+    };
+    outcome
 }

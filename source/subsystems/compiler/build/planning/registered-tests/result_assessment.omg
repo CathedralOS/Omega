@@ -227,7 +227,7 @@ public machine compare_observations(
     host_is_unix: bool8
 ) -> CompareObservationsResult {
     let term_match: u8 = native_matches_psi_termination(native_term, psi_term, host_profile, host_is_unix);
-    match term_match == MATCH_DIFFERS {
+    let outcome: CompareObservationsResult = match term_match == MATCH_DIFFERS {
         true -> CompareObservationsResult {
                 verdict: OBS_CMP_TERMINATION_DIFFERS,
                 entry_index: 0u64,
@@ -280,7 +280,8 @@ public machine compare_observations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `result.rs::assess`: combines Psi and optional native engine verdicts
@@ -309,7 +310,7 @@ public machine assess_registered_test(
     let base_failed: bool8 = !mode_valid || psi_failed || native_failed || !any_passed;
     let has_unavailable: bool8 = psi_unavail || native_unavail;
 
-    match execution_mode == |pw|::EXECUTION_MODE_COMPARE {
+    let outcome: AssessmentOutcome = match execution_mode == |pw|::EXECUTION_MODE_COMPARE {
         true -> {
             let eff_cmp: u8 = match both_observed && has_native && !has_unavailable {
                 true -> comparison_verdict,
@@ -331,7 +332,8 @@ public machine assess_registered_test(
                 has_unavailable: has_unavailable,
                 compare_verdict: OBS_CMP_AGREES
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `result.rs:154-215` for all Psi vs. native comparison verdicts.
@@ -346,8 +348,9 @@ public machine format_compare_observations_message(
     native_file_bytes: @[u8]
 ) -> |fo|::ObsFormatResult
     requires start <= output.length
-    ensures result.len <= output.length {
-    match {
+    ensures result.len <= output.length
+{
+    let outcome: |fo|::ObsFormatResult = match {
         comparison.verdict == OBS_CMP_AGREES -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_OK, len: start },
         comparison.verdict == OBS_CMP_TERMINATION_DIFFERS -> |fo|::obs_append_slice(output, start, "native/Psi comparison differs in termination"),
         comparison.verdict == OBS_CMP_STDOUT_DIFFERS -> {
@@ -395,5 +398,6 @@ public machine format_compare_observations_message(
         comparison.verdict == OBS_CMP_MISSING_OBSERVATION ->
             |fo|::obs_append_slice(output, start, "native/Psi comparison unavailable because both observations are required"),
         _ -> |fo|::ObsFormatResult { status: |fo|::OBS_FMT_ERR_INVALID_KIND, len: 0u64 }
-    }
+    };
+    outcome
 }

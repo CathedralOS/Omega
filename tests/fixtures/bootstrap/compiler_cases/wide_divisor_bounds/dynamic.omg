@@ -5,5 +5,5 @@ machine run(value: u64, divisor: u64) -> u64
 }
 
 machine main() -> u8 {
-    transition run(18446744073709551615, 4294967296) == 4294967296 { true -> 42, _ -> 0 }
+    let outcome: u8 = match run(18446744073709551615, 4294967296) == 4294967296 { true -> 42, _ -> 0 }; outcome
 }

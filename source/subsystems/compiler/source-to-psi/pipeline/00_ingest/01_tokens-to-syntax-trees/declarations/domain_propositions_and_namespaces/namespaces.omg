@@ -34,17 +34,18 @@ public machine parse_package_declaration(
         generation: u32
     ) -> PackageResult
         requires first_member <= member_index
-        terminates by 4294967295u32 - member_index {
-        transition |input|::take_identifier(stream, cursor, source_generation) {
+        terminates by 4294967295u32 - member_index
+    {
+        let outcome: PackageResult = match |input|::take_identifier(stream, cursor, source_generation) {
             |input|::IdentifierResult::Refused { refusal } -> PackageResult::Refused { refusal: refusal },
             |input|::IdentifierResult::Taken { member, rest } -> {
-                transition member_index < 4294967295u32 && (member_index as u64) < members.length {
+                match member_index < 4294967295u32 && (member_index as u64) < members.length {
                     false -> PackageResult::Full,
                     true -> {
                         members[member_index as u64] = member;
                         let next_member: u32 = member_index + 1u32;
                         let separator: u8 = |input|::cursor_code(stream, rest);
-                        transition separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT || separator == |input|::PUNCT_COLON_COLON {
+                        match separator == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT || separator == |input|::PUNCT_COLON_COLON {
                             true -> parse_path(stream, |input|::cursor_advance(stream, rest), source_generation, members, first_member, next_member, generation),
                             false -> {
                                 let path: |spans|::PageHandleSpan = |spans|::page_handle_span(first_member, next_member, generation);
@@ -61,6 +62,7 @@ public machine parse_package_declaration(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

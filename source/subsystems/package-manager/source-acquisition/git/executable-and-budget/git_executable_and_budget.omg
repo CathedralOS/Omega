@@ -75,10 +75,10 @@ public machine project_deadline_error(
     error: u64,
     err_timeout_ms: u64
 ) -> ProjectedError {
-    transition (error > ERR_GIT_OTHER) {
+    let outcome: ProjectedError = match (error > ERR_GIT_OTHER) {
         true -> ProjectedError { err: ERR_GIT_OTHER, timeout_ms: err_timeout_ms },
         false -> {
-            transition (error == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
+            match (error == ERR_GIT_TIMED_OUT && deadline.has_resolution_timeout) {
                 true -> ProjectedError {
                         err: ERR_GIT_RESOLUTION_TIMED_OUT,
                         timeout_ms: deadline.resolution_timeout_ms
@@ -86,7 +86,8 @@ public machine project_deadline_error(
                 false -> ProjectedError { err: error, timeout_ms: err_timeout_ms }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine begin_launch(
@@ -99,7 +100,7 @@ public machine begin_launch(
         resolution_timeout_ms: 0u64
     };
     // Single clock read checks remaining wall-clock budget before checking launch ceiling
-    transition (elapsed_ms >= budget.timeout_ms) {
+    let outcome: LaunchOutcome = match (elapsed_ms >= budget.timeout_ms) {
         true -> LaunchOutcome {
                 err: ERR_GIT_RESOLUTION_TIMED_OUT,
                 deadline: empty_deadline,
@@ -108,7 +109,7 @@ public machine begin_launch(
         false -> {
             let remaining_ms: u64 = budget.timeout_ms - elapsed_ms;
             let cur_launches: u64 = budget.launches;
-            transition (cur_launches >= budget.maximum_launches) {
+            match (cur_launches >= budget.maximum_launches) {
                 true -> LaunchOutcome {
                         err: ERR_GIT_COMMAND_LIMIT,
                         deadline: empty_deadline,
@@ -121,46 +122,50 @@ public machine begin_launch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine git_resolution_captured_output_ceiling(
     max_bytes: u64
 ) -> u64 {
-    transition (max_bytes > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
+    let outcome: u64 = match (max_bytes > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
         true -> GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT,
         false -> {
             let total: u64 = max_bytes + GIT_CAPTURED_OUTPUT_FIXED_ALLOWANCE;
-            transition (total > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
+            match (total > GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT) {
                 true -> GIT_CAPTURED_OUTPUT_ABSOLUTE_LIMIT,
                 false -> total
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ascii_lower(
     byte: u8
 ) -> u8 {
-    transition (byte >= 65u8 && byte <= 90u8) {
+    let outcome: u8 = match (byte >= 65u8 && byte <= 90u8) {
         true -> {
             byte + 32u8
         },
         false -> byte
-    }
+    };
+    outcome
 }
 
 public machine is_direct_windows_git_executable_slice(
     basename: @[u8]
 ) -> bool8 {
-    transition (basename.length == 7u64) {
+    let outcome: bool8 = match (basename.length == 7u64) {
         false -> false,
         true -> {
             // "git.exe" case-insensitive ASCII
             ascii_lower(basename[0u64]) == 103u8 && ascii_lower(basename[1u64]) == 105u8 && ascii_lower(basename[2u64]) == 116u8 && basename[3u64] == 46u8
                 && ascii_lower(basename[4u64]) == 101u8 && ascii_lower(basename[5u64]) == 120u8 && ascii_lower(basename[6u64]) == 101u8
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_explicit_git_selection_slice(
@@ -173,14 +178,14 @@ public machine verify_explicit_git_selection_slice(
     unix_mode: u64,
     basename: @[u8]
 ) -> ExplicitSelectionOutcome {
-    transition (!is_absolute) {
+    let outcome: ExplicitSelectionOutcome = match (!is_absolute) {
         true -> ExplicitSelectionOutcome {
                 err: EXEC_NOT_ABSOLUTE,
                 stat_calls: 0u64,
                 deduped_canonical_root: root_canonical_equals_raw
             },
         false -> {
-            transition (raw_in_excluded || canonical_in_excluded) {
+            match (raw_in_excluded || canonical_in_excluded) {
                 true -> ExplicitSelectionOutcome {
                         err: EXEC_INSIDE_EXCLUDED_ROOT,
                         stat_calls: 0u64,
@@ -188,16 +193,16 @@ public machine verify_explicit_git_selection_slice(
                     },
                 false -> {
                     // Single stat call for launchability (no duplicate check in freeze_canonical_primary_git)
-                    transition (!is_regular_file) {
+                    match (!is_regular_file) {
                         true -> ExplicitSelectionOutcome {
                                 err: EXEC_NOT_REGULAR_FILE,
                                 stat_calls: 1u64,
                                 deduped_canonical_root: root_canonical_equals_raw
                             },
                         false -> {
-                            transition (is_windows) {
+                            match (is_windows) {
                                 true -> {
-                                    transition (is_direct_windows_git_executable_slice(basename)) {
+                                    match (is_direct_windows_git_executable_slice(basename)) {
                                         true -> ExplicitSelectionOutcome {
                                                 err: EXEC_OK,
                                                 stat_calls: 1u64,
@@ -213,7 +218,7 @@ public machine verify_explicit_git_selection_slice(
                                 },
                                 false -> {
                                     // 0o111 = 73; require non-empty basename as well as executable bit.
-                                    transition (basename.length == 0u64 || (unix_mode & 73u64) == 0u64) {
+                                    match (basename.length == 0u64 || (unix_mode & 73u64) == 0u64) {
                                         true ->
                                             ExplicitSelectionOutcome {
                                                 err: EXEC_NOT_EXECUTABLE,
@@ -233,7 +238,8 @@ public machine verify_explicit_git_selection_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Frozen `PATH` snapshot validation (mirrors `source-rust/.../git/executable.rs`).
@@ -255,16 +261,18 @@ machine has_nul_byte_loop(
     position: u64
 ) -> bool8
     requires position <= buffer.length
-    terminates by buffer.length - position {
-    transition position >= buffer.length {
+    terminates by buffer.length - position
+{
+    let outcome: bool8 = match position >= buffer.length {
         true -> false,
         false -> {
-            transition buffer[position] == 0u8 {
+            match buffer[position] == 0u8 {
                 true -> true,
                 false -> has_nul_byte_loop(buffer, position + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_sep_byte(
@@ -284,23 +292,24 @@ machine is_absolute_path_entry(
     entry: @[u8],
     is_windows: bool8
 ) -> bool8 {
-    transition entry.length == 0u64 {
+    let outcome: bool8 = match entry.length == 0u64 {
         true -> false,
         false -> {
-            transition is_windows {
+            match is_windows {
                 false -> entry[0u64] == 47u8,
                 true ->
                     (entry.length >= 3u64 && is_ascii_letter(entry[0u64]) && entry[1u64] == 58u8 && is_sep_byte(entry[2u64], true)) || (entry.length >= 2u64
                         && entry[0u64] == 92u8 && entry[1u64] == 92u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_dot_component(
     comp: @[u8]
 ) -> bool8 {
-    match comp.length {
+    transition comp.length {
         1u64 -> comp[0u64] == 46u8,
         2u64 -> comp[0u64] == 46u8 && comp[1u64] == 46u8,
         _ -> false
@@ -315,13 +324,14 @@ machine has_dot_component_loop(
 ) -> bool8
     requires position <= entry.length
     requires comp_start <= position
-    terminates by entry.length - position {
-    transition position >= entry.length {
+    terminates by entry.length - position
+{
+    let outcome: bool8 = match position >= entry.length {
         true -> is_dot_component(@entry[comp_start..position]),
         false -> {
-            transition is_sep_byte(entry[position], is_windows) {
+            match is_sep_byte(entry[position], is_windows) {
                 true -> {
-                    transition is_dot_component(@entry[comp_start..position]) {
+                    match is_dot_component(@entry[comp_start..position]) {
                         true -> true,
                         false -> has_dot_component_loop(entry, position + 1u64, position + 1u64, is_windows)
                     }
@@ -329,7 +339,8 @@ machine has_dot_component_loop(
                 false -> has_dot_component_loop(entry, position + 1u64, comp_start, is_windows)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rejects empty, NUL-bearing, relative, dot-segment (`.`/`..`), and
@@ -339,14 +350,15 @@ public machine verify_frozen_path_entry_slice(
     is_windows: bool8,
     in_excluded_root: bool8
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         entry.length == 0u64 -> PATH_ERR_EMPTY,
         has_nul_byte_loop(entry, 0u64) -> PATH_ERR_NUL,
         !is_absolute_path_entry(entry, is_windows) -> PATH_ERR_NOT_ABSOLUTE,
         has_dot_component_loop(entry, 0u64, 0u64, is_windows) -> PATH_ERR_DOT_COMPONENT,
         in_excluded_root -> PATH_ERR_EXCLUDED_ROOT,
         _ -> PATH_OK
-    }
+    };
+    outcome
 }
 
 machine verify_frozen_path_snapshot_loop(
@@ -359,20 +371,21 @@ machine verify_frozen_path_snapshot_loop(
 ) -> FrozenPathOutcome
     requires position <= snapshot.length
     requires entry_start <= position
-    terminates by snapshot.length - position {
-    transition position >= snapshot.length {
+    terminates by snapshot.length - position
+{
+    let outcome: FrozenPathOutcome = match position >= snapshot.length {
         true -> {
             let error: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..position], is_windows, false);
-            transition error != PATH_OK {
+            match error != PATH_OK {
                 true -> FrozenPathOutcome { err: error, entry_count: count },
                 false -> FrozenPathOutcome { err: PATH_OK, entry_count: count +| 1u64 }
             }
         },
         false -> {
-            transition snapshot[position] == separator_byte {
+            match snapshot[position] == separator_byte {
                 true -> {
                     let failure: u64 = verify_frozen_path_entry_slice(@snapshot[entry_start..position], is_windows, false);
-                    transition failure != PATH_OK {
+                    match failure != PATH_OK {
                         true -> FrozenPathOutcome { err: failure, entry_count: count },
                         false -> verify_frozen_path_snapshot_loop(snapshot, position + 1u64, position + 1u64, separator_byte, is_windows, count +| 1u64)
                     }
@@ -380,7 +393,8 @@ machine verify_frozen_path_snapshot_loop(
                 false -> verify_frozen_path_snapshot_loop(snapshot, position + 1u64, entry_start, separator_byte, is_windows, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validates a complete separator-delimited frozen `PATH` snapshot without allocating.

@@ -58,8 +58,9 @@ machine binary_search_u64_loop(
 ) -> u64
     requires low_index <= values.length
     requires span <= values.length - low_index
-    terminates by span {
-    transition span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> UNRESOLVED_TARGET,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -80,7 +81,8 @@ machine binary_search_u64_loop(
                 false -> UNRESOLVED_TARGET
             }
         }
-    }
+    };
+    outcome
 }
 
 machine advance_requests_before_key_loop(
@@ -90,15 +92,17 @@ machine advance_requests_before_key_loop(
     package_key_id: u64
 ) -> u64
     requires request_count <= requests.length && request_cursor <= request_count
-    terminates by request_count - request_cursor {
-    transition request_cursor >= request_count {
+    terminates by request_count - request_cursor
+{
+    let outcome: u64 = match request_cursor >= request_count {
         true -> request_cursor,
         false ->
             match requests[request_cursor].requester_key_id < package_key_id {
                 true -> advance_requests_before_key_loop(requests, request_count, request_cursor + 1u64, package_key_id),
                 false -> request_cursor
             }
-    }
+    };
+    outcome
 }
 
 machine advance_requests_matching_key_loop(
@@ -108,15 +112,17 @@ machine advance_requests_matching_key_loop(
     package_key_id: u64
 ) -> u64
     requires request_count <= requests.length && request_cursor <= request_count
-    terminates by request_count - request_cursor {
-    transition request_cursor >= request_count {
+    terminates by request_count - request_cursor
+{
+    let outcome: u64 = match request_cursor >= request_count {
         true -> request_cursor,
         false ->
             match requests[request_cursor].requester_key_id == package_key_id {
                 true -> advance_requests_matching_key_loop(requests, request_count, request_cursor + 1u64, package_key_id),
                 false -> request_cursor
             }
-    }
+    };
+    outcome
 }
 
 public const UNRESOLVED_TARGET_U32: u32 = 4294967295u32;
@@ -136,23 +142,26 @@ machine u64_strictly_ascending_step(
     requires count <= values.length
     requires index >= 1u64
     requires index <= count
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> true,
         false -> {
-            transition values[index - 1u64] < values[index] {
+            match values[index - 1u64] < values[index] {
                 false -> false,
                 true -> u64_strictly_ascending_step(values, count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u64_strictly_ascending(
     values: @[u64],
     count: u64
 ) -> bool8
-    requires count <= values.length {
+    requires count <= values.length
+{
     transition count <= 1u64 {
         true -> true,
         false -> u64_strictly_ascending_step(values, count, 1u64)
@@ -169,8 +178,9 @@ machine validate_requests_step(
     requires package_count <= package_key_ids.length
     requires request_count <= requests.length
     requires index <= request_count
-    terminates by request_count - index {
-    transition index == request_count {
+    terminates by request_count - index
+{
+    let outcome: bool8 = match index == request_count {
         true -> true,
         false -> {
             let req: DependencyRequestEdge = requests[index];
@@ -185,7 +195,8 @@ machine validate_requests_step(
                 true -> validate_requests_step(package_key_ids, package_count, requests, request_count, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_zero_u8_step(
@@ -194,14 +205,15 @@ machine csr_zero_u8_step(
     buffer: @mutable [u8]
 )
     requires limit <= buffer.length && cursor <= limit
-    terminates by limit - cursor {
-    transition cursor == limit {
+    terminates by limit - cursor
+{
+    match cursor == limit {
         true -> {},
         false -> {
             buffer[cursor] = 0u8;
             csr_zero_u8_step(cursor + 1u64, limit, buffer)
         }
-    }
+    };
 }
 
 machine csr_fill_unresolved_targets_step(
@@ -210,14 +222,15 @@ machine csr_fill_unresolved_targets_step(
     edge_targets: @mutable [u32]
 )
     requires limit <= edge_targets.length && cursor <= limit
-    terminates by limit - cursor {
-    transition cursor == limit {
+    terminates by limit - cursor
+{
+    match cursor == limit {
         true -> {},
         false -> {
             edge_targets[cursor] = UNRESOLVED_TARGET_U32;
             csr_fill_unresolved_targets_step(cursor + 1u64, limit, edge_targets)
         }
-    }
+    };
 }
 
 machine csr_build_edge_ranges_step(
@@ -234,8 +247,9 @@ machine csr_build_edge_ranges_step(
     requires package_count <= edge_starts.length && package_count <= edge_ends.length
     requires request_count <= requests.length && request_count < MAX_CSR_SLOTS
     requires package_index <= package_count && request_cursor <= request_count
-    terminates by package_count - package_index {
-    transition package_index == package_count {
+    terminates by package_count - package_index
+{
+    let outcome: bool8 = match package_index == package_count {
         true -> true,
         false -> {
             let pkg_key: u64 = package_key_ids[package_index];
@@ -264,7 +278,8 @@ machine csr_build_edge_ranges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_propagate_requester_edges_step(
@@ -286,8 +301,9 @@ machine csr_propagate_requester_edges_step(
     requires edge_index <= edge_end && edge_end <= request_count
     requires pending_count <= package_count
     ensures result.pending_count <= package_count
-    terminates by edge_end - edge_index {
-    transition edge_index == edge_end {
+    terminates by edge_end - edge_index
+{
+    let outcome: CsrPropagateStep = match edge_index == edge_end {
         true -> CsrPropagateStep { ok: true, pending_count: pending_count },
         false -> {
             let req: DependencyRequestEdge = requests[edge_index];
@@ -365,7 +381,8 @@ machine csr_propagate_requester_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine csr_drain_pending_step(
@@ -386,8 +403,9 @@ machine csr_drain_pending_step(
     requires package_count <= purpose_masks.length && package_count <= pending.length
     requires request_count <= requests.length && request_count <= edge_targets.length
     requires pending_count <= package_count
-    terminates by steps_remaining {
-    transition pending_count == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match pending_count == 0u64 {
         true -> true,
         false ->
             match steps_remaining == 0u64 {
@@ -441,7 +459,8 @@ machine csr_drain_pending_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine csr_any_zero_mask_step(
@@ -450,15 +469,17 @@ machine csr_any_zero_mask_step(
     purpose_masks: @[u8]
 ) -> bool8
     requires package_count <= purpose_masks.length && cursor <= package_count
-    terminates by package_count - cursor {
-    transition cursor == package_count {
+    terminates by package_count - cursor
+{
+    let outcome: bool8 = match cursor == package_count {
         true -> false,
         false ->
             match purpose_masks[cursor] == 0u8 {
                 true -> true,
                 false -> csr_any_zero_mask_step(cursor + 1u64, package_count, purpose_masks)
             }
-    }
+    };
+    outcome
 }
 
 public machine derive_occurrence_purpose_masks_csr(
@@ -473,9 +494,9 @@ public machine derive_occurrence_purpose_masks_csr(
     pending: @mutable [u32],
     purpose_masks: @mutable [u8]
 ) -> OccurrenceRosterVerdict {
-    match package_count < MAX_CSR_SLOTS && request_count < MAX_CSR_SLOTS && package_count <= package_key_ids.length && package_count <= edge_starts.length
-            && package_count <= edge_ends.length && package_count <= pending.length && package_count <= purpose_masks.length && request_count <= requests.length
-            && request_count <= edge_targets.length {
+    let outcome: OccurrenceRosterVerdict = match package_count < MAX_CSR_SLOTS && request_count < MAX_CSR_SLOTS && package_count <= package_key_ids.length
+            && package_count <= edge_starts.length && package_count <= edge_ends.length && package_count <= pending.length && package_count <= purpose_masks.length
+            && request_count <= requests.length && request_count <= edge_targets.length {
         false -> OccurrenceRosterVerdict::UnknownPackage,
         true -> {
             csr_zero_u8_step(0u64, package_count, purpose_masks);
@@ -544,13 +565,14 @@ public machine derive_occurrence_purpose_masks_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mask_occurrence_count(
     purpose_mask: u8
 ) -> u64 {
-    match purpose_mask {
+    transition purpose_mask {
         1u8 -> 1u64,
         2u8 -> 1u64,
         3u8 -> 2u64,
@@ -566,8 +588,9 @@ machine sum_occurrence_counts_slice_loop(
 ) -> u64
     requires package_count <= purpose_masks.length && package_count < MAX_CSR_SLOTS && package_index <= package_count
     requires accumulated <= MAX_CSR_OCCURRENCES
-    terminates by package_count - package_index {
-    transition package_index >= package_count {
+    terminates by package_count - package_index
+{
+    let outcome: u64 = match package_index >= package_count {
         true -> accumulated,
         false -> {
             let entry_count: u64 = mask_occurrence_count(purpose_masks[package_index]);
@@ -576,7 +599,8 @@ machine sum_occurrence_counts_slice_loop(
                 false -> accumulated
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_occurrence_row_slice(
@@ -589,8 +613,9 @@ machine validate_single_occurrence_row_slice(
     sorted_package_identities: @[u64],
     package_count: u64
 ) -> LockTargetVerdict
-    requires package_count <= sorted_package_identities.length {
-    match row.package_identity != expected_package_identity || row.purpose != expected_purpose {
+    requires package_count <= sorted_package_identities.length
+{
+    let outcome: LockTargetVerdict = match row.package_identity != expected_package_identity || row.purpose != expected_purpose {
         true -> LockTargetVerdict::OccurrenceCoverage,
         false -> {
             let binding_missing: bool8 = match row.has_semantic_binding {
@@ -613,13 +638,14 @@ machine validate_single_occurrence_row_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_valid_lock_verdict(
     verdict: LockTargetVerdict
 ) -> bool8 {
-    match verdict {
+    transition verdict {
         LockTargetVerdict::Valid -> true,
         _ -> false
     }
@@ -641,8 +667,9 @@ machine validate_lock_occurrences_slice_loop(
     requires package_count <= package_identities.length && package_count <= sorted_package_identities.length && package_count <= purpose_masks.length
     requires package_index <= package_count
     requires occurrence_count <= occurrences.length && occurrence_index <= occurrence_count
-    terminates by package_count - package_index {
-    transition package_index >= package_count {
+    terminates by package_count - package_index
+{
+    let outcome: LockTargetVerdict = match package_index >= package_count {
         true -> LockTargetVerdict::Valid,
         false -> {
             let package_identity: u64 = package_identities[package_index];
@@ -773,7 +800,8 @@ machine validate_lock_occurrences_slice_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `PackageLockTarget::validate`.
@@ -798,7 +826,7 @@ public machine validate_lock_target_occurrences_csr(
     pending: @mutable [u32],
     purpose_masks: @mutable [u8]
 ) -> LockTargetVerdict {
-    match has_workspace_root_catalog_input {
+    let outcome: LockTargetVerdict = match has_workspace_root_catalog_input {
         true -> LockTargetVerdict::WorkspaceRootInput,
         false ->
             match has_catalog_preparation {
@@ -873,5 +901,6 @@ public machine validate_lock_target_occurrences_csr(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

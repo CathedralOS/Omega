@@ -19,8 +19,9 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +31,8 @@ machine check(
 
 public machine test_nested_call_arguments_and_statements()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -105,7 +107,8 @@ public machine test_nested_call_arguments_and_statements()
 
 public machine test_call_path_receiver_callable_and_compound_value()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -157,7 +160,8 @@ public machine test_call_path_receiver_callable_and_compound_value()
 
 public machine test_call_refusals_rewind_every_argument_page()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -181,7 +185,8 @@ public machine test_call_refusals_rewind_every_argument_page()
 
 public machine test_evidence_projections_retain_identifiers_without_a_path()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -229,7 +234,8 @@ public machine test_evidence_projections_retain_identifiers_without_a_path()
 
 public machine test_lifetime_only_application_keeps_the_next_operand_with_the_parent()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -270,7 +276,8 @@ public machine test_lifetime_only_application_keeps_the_next_operand_with_the_pa
 
 public machine test_nested_static_arguments_keep_each_list_contiguous()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -355,7 +362,8 @@ public machine test_nested_static_arguments_keep_each_list_contiguous()
 
 public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -428,7 +436,8 @@ public machine test_nested_calls_keep_independent_static_and_runtime_arguments()
 
 public machine test_generic_group_projects_tests_facet_only_with_machine_arguments()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -489,7 +498,8 @@ public machine test_generic_group_projects_tests_facet_only_with_machine_argumen
 
 public machine test_uninvoked_names_keep_arguments_and_source_spans()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -526,7 +536,7 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
                 }
             };
             check(|values|::expr_spans_get(@file.roots.tables.expressions, 2).span.start == 73 && |values|::expr_spans_get(@file.roots.tables.expressions, 2).span.end == 91);
-            check(|syntax|::parse_text("machine process_batch() { match encode::<Entry> { _ -> record } }", @mutable file) in |syntax|::ParseResult::Complete);
+            check(|syntax|::parse_text("machine process_batch() { match encode::<Entry> { _ -> record }; }", @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.expressions.static_count == 1 && |values|::expr_subjects_get(@file.roots.tables.expressions, 0).subject.arena_index == 1);
             check(|syntax|::parse_text("machine process_batch() { Record::<Entry> { .. } }", @mutable file) in |syntax|::ParseResult::Complete);
             check(file.roots.tables.expressions.count == 1 && file.roots.tables.expressions.static_count == 2);
@@ -563,7 +573,8 @@ public machine test_uninvoked_names_keep_arguments_and_source_spans()
 
 public machine test_static_paths_keep_qualified_heads_and_individual_members()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -601,7 +612,8 @@ public machine test_static_paths_keep_qualified_heads_and_individual_members()
 
 public machine test_selected_members_keep_each_application_on_its_own_path()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -665,7 +677,8 @@ public machine test_selected_members_keep_each_application_on_its_own_path()
 
 public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -738,7 +751,8 @@ public machine test_applied_calls_keep_receiver_and_method_arguments_separate()
 
 public machine test_chained_requirement_calls_retain_only_the_receiver_selection()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -819,7 +833,8 @@ public machine test_chained_requirement_calls_retain_only_the_receiver_selection
 
 public machine test_static_call_requires_a_closed_list_before_the_call()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -844,7 +859,8 @@ public machine test_static_call_requires_a_closed_list_before_the_call()
 
 public machine test_invalid_static_call_blames_separator_and_rewinds()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -875,7 +891,8 @@ public machine test_invalid_static_call_blames_separator_and_rewinds()
 
 public machine test_zero_value_keeps_the_array_type_before_postfix_indexing()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -920,7 +937,8 @@ public machine test_zero_value_keeps_the_array_type_before_postfix_indexing()
 
 public machine test_zero_value_requires_one_type_and_an_empty_call()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -941,7 +959,8 @@ public machine test_zero_value_requires_one_type_and_an_empty_call()
 
 public machine test_contextual_prefixes_reuse_operand_handles()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -980,7 +999,8 @@ public machine test_contextual_prefixes_reuse_operand_handles()
 
 public machine test_call_modifiers_require_a_call_and_rewind()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1000,7 +1020,8 @@ public machine test_call_modifiers_require_a_call_and_rewind()
 
 public machine test_static_arithmetic_keeps_the_selected_name_as_an_operand()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1049,7 +1070,8 @@ public machine test_static_arithmetic_keeps_the_selected_name_as_an_operand()
 
 public machine test_static_operands_keep_called_members_on_their_receiver()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1101,7 +1123,8 @@ public machine test_static_operands_keep_called_members_on_their_receiver()
 
 public machine test_static_paths_use_the_storage_of_their_final_operand()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1133,7 +1156,8 @@ public machine test_static_paths_use_the_storage_of_their_final_operand()
 
 public machine test_call_retains_domain_and_reference_type_operands()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1167,7 +1191,8 @@ public machine test_call_retains_domain_and_reference_type_operands()
 
 public machine test_call_type_operand_rewinds_before_qualified_retry()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1189,7 +1214,8 @@ public machine test_call_type_operand_rewinds_before_qualified_retry()
 
 public machine test_bracket_call_operands_choose_type_or_retry_as_value()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1247,7 +1273,8 @@ public machine test_bracket_call_operands_choose_type_or_retry_as_value()
 
 public machine test_rejected_bracket_value_rewinds_the_entire_call()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1271,7 +1298,8 @@ public machine test_rejected_bracket_value_rewinds_the_entire_call()
 
 public machine test_nested_static_type_waits_for_call_in_array_length()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1315,7 +1343,8 @@ public machine test_nested_static_type_waits_for_call_in_array_length()
 
 public machine test_nested_static_list_retries_values_and_resumes_siblings()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1350,7 +1379,8 @@ public machine test_nested_static_list_retries_values_and_resumes_siblings()
 
 public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1391,7 +1421,8 @@ public machine test_call_rewinds_an_inner_array_when_the_outer_list_is_full()
 
 public machine test_static_call_values_share_the_type_and_expression_pages()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1424,7 +1455,8 @@ public machine test_static_call_values_share_the_type_and_expression_pages()
 
 public machine test_static_expression_suspends_parent_list_and_rewinds_refusals()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1448,7 +1480,8 @@ public machine test_static_expression_suspends_parent_list_and_rewinds_refusals(
 
 public machine test_standalone_static_integers_need_no_expression_or_type_rows()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1484,7 +1517,8 @@ machine check_static_addition(
     left: u64,
     right: u64
 )
-    crashes? Trap {
+    crashes? Trap
+{
     check(file.roots.tables.type_references.count == 1 && file.roots.tables.expressions.count == 5);
     match |types|::tref_nodes_get(@file.roots.tables.type_references, 0) {
         |types|::TypeReferenceNode::ConstExpression { expression } -> check(expression.arena_index == 4),
@@ -1517,7 +1551,8 @@ machine check_static_addition(
 
 public machine test_static_addition_keeps_both_operands_and_the_operator()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1548,7 +1583,8 @@ public machine test_static_addition_keeps_both_operands_and_the_operator()
 
 public machine test_invalid_integer_arguments_rewind_the_entire_call()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1566,7 +1602,8 @@ public machine test_invalid_integer_arguments_rewind_the_entire_call()
 
 public machine test_static_integer_values_rewind_the_expression_probe()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1598,7 +1635,8 @@ public machine test_static_integer_values_rewind_the_expression_probe()
 
 public machine test_uninvoked_static_arguments_retain_values_and_selected_members()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1638,7 +1676,8 @@ public machine test_uninvoked_static_arguments_retain_values_and_selected_member
 
 public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and_patterns()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1663,7 +1702,7 @@ public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and
                 },
                 _ -> check(false)
             };
-            let pattern: @[u8] = "machine read_packet() { match packet { Packet::<Width + 1>::Data { value } -> value, _ -> 0 } }";
+            let pattern: @[u8] = "machine read_packet() { match packet { Packet::<Width + 1>::Data { value } -> value, _ -> 0 }; }";
             check(|syntax|::parse_text(pattern, @mutable file) in |syntax|::ParseResult::Complete);
             check(|types|::tref_nodes_get(@file.roots.tables.type_references, 0) in |types|::TypeReferenceNode::ConstExpression);
             check(|types|::tref_nodes_get(@file.roots.tables.type_references, 1) in |types|::TypeReferenceNode::ConstructorCarrier);
@@ -1675,7 +1714,8 @@ public machine test_uninvoked_values_keep_their_expression_slots_in_literals_and
 
 public machine test_uninvoked_value_argument_failure_rewinds_the_owner_chain()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;
@@ -1695,7 +1735,8 @@ public machine test_uninvoked_value_argument_failure_rewinds_the_owner_chain()
 
 public machine test_rejected_member_arguments_identify_the_unconsumed_separator()
     satisfies CallTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
         |syntax|::ParsedTextCreateOutcome::Failed -> {
             crash Trap;

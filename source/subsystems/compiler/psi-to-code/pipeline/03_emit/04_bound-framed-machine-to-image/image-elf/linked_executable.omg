@@ -62,7 +62,8 @@ data LinkedElfBuffersOutcome {
 machine release_buffers(
     buffers: LinkedElfBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |dyn|::release::<|versions|::VersionPair>(move buffers.pairs);
     |dyn|::release::<u16>(move buffers.versions);
     |dyn|::release::<|dt|::ElfVersionNeed>(move buffers.needs);
@@ -91,8 +92,9 @@ machine release_buffers(
 machine alloc_buffers(
     import_count: u64
 ) -> LinkedElfBuffersOutcome
-    reaches |vm|::OsPageMemory {
-    transition import_count == 0u64 || import_count > ELF_IMPORT_COUNT_LIMIT {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match import_count == 0u64 || import_count > ELF_IMPORT_COUNT_LIMIT {
         true -> LinkedElfBuffersOutcome::Failed,
         false -> {
             let plus1: u64 = import_count + 1u64;
@@ -126,7 +128,8 @@ machine alloc_buffers(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_buffers_b(
@@ -138,8 +141,9 @@ machine alloc_buffers_b(
     aux: |dyn|::DynamicBuffer<|dt|::ElfVersionNeedAuxiliary>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(import_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u32>(import_count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move pairs);
             |dyn|::release(move versions);
@@ -196,7 +200,8 @@ machine alloc_buffers_b(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_buffers_c(
@@ -212,8 +217,9 @@ machine alloc_buffers_c(
     sysv_buckets: |dyn|::DynamicBuffer<u32>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(plus1) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u32>(plus1) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move sysv_buckets);
             |dyn|::release(move symbols);
@@ -290,7 +296,8 @@ machine alloc_buffers_c(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_buffers_d(
@@ -310,8 +317,9 @@ machine alloc_buffers_d(
     relocs: |dyn|::DynamicBuffer<|rel|::ElfRelaEntry>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(import_count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u64>(import_count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move relocs);
             |dyn|::release(move gnu_chains);
@@ -408,7 +416,8 @@ machine alloc_buffers_d(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_buffers_e(
@@ -432,8 +441,9 @@ machine alloc_buffers_e(
     sysv_bytes: |dyn|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT && plus1 == import_count + 1u64
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>(28u64 + import_count * 4u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u8>(28u64 + import_count * 4u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move sysv_bytes);
             |dyn|::release(move symbol_bytes);
@@ -523,7 +533,8 @@ machine alloc_buffers_e(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine alloc_buffers_f(
@@ -549,8 +560,9 @@ machine alloc_buffers_f(
     need_bytes: |dyn|::DynamicBuffer<u8>
 ) -> LinkedElfBuffersOutcome
     requires import_count > 0u64 && import_count <= ELF_IMPORT_COUNT_LIMIT
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u8>((import_count + 18u64) * 16u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: LinkedElfBuffersOutcome = match |dyn|::allocate_zeroed::<u8>((import_count + 18u64) * 16u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release(move need_bytes);
             |dyn|::release(move version_bytes);
@@ -682,7 +694,8 @@ machine alloc_buffers_f(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine prepare_symbols(
@@ -695,12 +708,13 @@ machine prepare_symbols(
     row_index: u64
 ) -> bool8
     requires row_index <= requests.length && requests.length <= names.length && requests.length < symbols.length && requests.length <= references.length
-    terminates by requests.length - row_index {
-    transition row_index < requests.length {
+    terminates by requests.length - row_index
+{
+    let outcome: bool8 = match row_index < requests.length {
         false -> true,
         true -> {
             let request: |imp|::ElfImportRequest = requests[row_index];
-            transition {
+            match {
                 request.plan_kind != |imp|::IMPORT_PLAN_ELF_VERSIONED || request.target_arch != arch || request.version.len == 0 || request.reloc_count == 0 || !|versions|::valid_name(strings, request.symbol) || request.symbol.start > 4294967295u64 ->
                     false,
                 _ -> {
@@ -711,7 +725,8 @@ machine prepare_symbols(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolve direct calls against the same ordinal used by dynsym and JUMP_SLOT.
@@ -728,8 +743,9 @@ machine patch_calls(
     end: u64
 ) -> bool8
     requires count <= offsets.length && count <= references.length && row_index <= calls.length
-    terminates by calls.length - row_index {
-    transition row_index < calls.length {
+    terminates by calls.length - row_index
+{
+    let outcome: bool8 = match row_index < calls.length {
         false -> consumed(@references[..count], 0),
         true -> {
             let call: Call = calls[row_index];
@@ -737,7 +753,7 @@ machine patch_calls(
             let index: u64 = call.request;
             let base: u64 = plan.text_address;
             let plt: u64 = plan.sections[8].virtual_address;
-            transition {
+            match {
                 site.status != |rel|::RELOC_OK || index >= count || site.instruction_offset < end -> false,
                 references[index] == 0 || site.relocation_offset > 0xfffffffffffffffb || site.relocation_offset > 0xffffffffffffffff - base -> false,
                 _ -> {
@@ -750,7 +766,7 @@ machine patch_calls(
                         false -> |rel|::RELOC_ERR_RANGE,
                         true -> |rel|::apply_elf_fixup(text, site.relocation_offset, kind, base + site.relocation_offset, plt + offset)
                     };
-                    transition result == |rel|::RELOC_OK {
+                    match result == |rel|::RELOC_OK {
                         false -> false,
                         true -> {
                             references[index] = references[index] - 1;
@@ -760,15 +776,17 @@ machine patch_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine consumed(
         remaining: @[u64],
         index: u64
     ) -> bool8
         requires index <= remaining.length
-        terminates by remaining.length - index {
-        match {
+        terminates by remaining.length - index
+    {
+        transition {
             index >= remaining.length -> true,
             remaining[index] != 0 -> false,
             _ -> consumed(remaining, index + 1)
@@ -783,7 +801,8 @@ machine x64_header(
     plt_address: u64,
     got_slots: u64
 ) -> bool8
-    requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef {
+    requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef
+{
     let header: [u8; 16] = [255, 53, 0, 0, 0, 0, 255, 37, 0, 0, 0, 0, 15, 31, 64, 0];
     |cb|::write_bytes(plt, 0, @header[..]).ok && |rel|::apply_elf_fixup(plt, 2, |rel|::FIXUP_X86_PC_REL32, plt_address + 2, got_slots + 8) == |rel|::RELOC_OK
         && |rel|::apply_elf_fixup(plt, 8, |rel|::FIXUP_X86_PC_REL32, plt_address + 8, got_slots + 16) == |rel|::RELOC_OK
@@ -796,7 +815,8 @@ machine x64_entry(
     slot: u64,
     ordinal: u32
 ) -> bool8
-    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT {
+    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT
+{
     let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
     |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
         plt,
@@ -813,7 +833,8 @@ machine arm_entry(
     plt_address: u64,
     slot: u64
 ) -> bool8
-    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT {
+    requires start <= PLT_OFFSET_LIMIT && plt_address <= PLT_BASE_LIMIT
+{
     // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
     |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
         && |cb|::write_u32(plt, start + 12, 0xd61f0220u32).ok && |rel|::apply_elf_fixup(plt, start, |rel|::FIXUP_AARCH64_PAGE21, plt_address + start, slot) == |rel|::RELOC_OK
@@ -842,11 +863,12 @@ machine linkage(
         && import_count <= relocs.length
         && row_index <= import_count
         && start <= 32
-    terminates by import_count - row_index {
+    terminates by import_count - row_index
+{
     let plt_address: u64 = plan.sections[8].virtual_address;
     let got_slots: u64 = plan.sections[9].virtual_address;
     let x64: bool8 = plan.arch == |tp|::ARCH_X86_64;
-    transition {
+    let outcome: bool8 = match {
         plt_address > PLT_BASE_LIMIT || got_slots > GOT_BASE_LIMIT -> false,
         row_index == import_count -> {
             let addresses: |rel|::DynamicTargetAddresses = |rel|::DynamicTargetAddresses {
@@ -881,12 +903,13 @@ machine linkage(
                 true -> x64_entry(plt, offset, plt_address, slot, row_index as u32),
                 false -> arm_entry(plt, offset, plt_address, slot)
             };
-            transition ok {
+            match ok {
                 false -> false,
                 true -> linkage(plan, offsets, relocs, plt, got_slots_buf, rela_bytes, import_count, start, row_index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare_tables(
@@ -918,8 +941,9 @@ machine prepare_tables(
         && needs <= needs_buf.length
         && aux <= aux_buf.length
         && row_index <= needs
-    terminates by needs - row_index {
-    transition row_index < needs {
+    terminates by needs - row_index
+{
+    let outcome: bool8 = match row_index < needs {
         true -> {
             providers[row_index] = needs_buf[row_index].file;
             prepare_tables(
@@ -961,7 +985,8 @@ machine prepare_tables(
                 @versions[..import_count + 1]
             ).ok && |dt|::encode_verneed(need_bytes, 0, @needs_buf[..needs], @aux_buf[..aux]).ok
         }
-    }
+    };
+    outcome
 }
 
 machine dynamic(
@@ -973,7 +998,8 @@ machine dynamic(
     relocation_size: u64,
     size: u64
 ) -> bool8
-    requires providers <= providers_buf.length {
+    requires providers <= providers_buf.length
+{
     let addresses: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
         got_plt: plan.sections[9].virtual_address,
         sysv_hash: plan.sections[4].virtual_address,
@@ -1035,11 +1061,12 @@ machine emit_versioned_calls_with_bufs(
     fragments: @mutable [|dt|::FileFragment],
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
-    ensures result.total_bytes <= output.length {
+    ensures result.total_bytes <= output.length
+{
     let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     let import_count: u64 = requests.length;
     workspace.plan.ok = false;
-    transition {
+    let outcome: |exe|::DynamicEmitResult = match {
         import_count == 0 || import_count > ELF_IMPORT_COUNT_LIMIT || import_count > names.length || import_count >= symbols.length || import_count >= versions.length || import_count > references.length || import_count > offsets.length || import_count > relocs.length || import_count > providers.length || import_count > needs.length || import_count > aux.length || strings.length == 0 || strings[0] != 0 || interpreter.length < 2 || interpreter[0] != 47 || interpreter[interpreter.length - 1] != 0 || !|bytes|::no_nul(@interpreter[..interpreter.length - 1]) ->
             bad,
         !prepare_symbols(arch, strings, requests, names, symbols, references, 0) -> bad,
@@ -1048,7 +1075,7 @@ machine emit_versioned_calls_with_bufs(
             let provider_count: u64 = plan.need_count;
             let auxiliary_count: u64 = plan.auxiliary_count;
             let dynamic_size: |cb|::OptU64 = |dt|::dynamic_table_byte_size(provider_count, true);
-            transition {
+            match {
                 !plan.ok || provider_count == 0 || provider_count > import_count || auxiliary_count > import_count || !dynamic_size.some || dynamic_size.value > dynamic_bytes.length || (import_count + 1) * 24 > symbol_bytes.length || 12 + 8 * import_count > sysv_bytes.length || (import_count + 1) * 2 > version_bytes.length || (provider_count + auxiliary_count) * 16 > need_bytes.length || 28 + 4 * import_count > gnu_bytes.length || 32 + 16 * import_count > plt.length || 24 + 8 * import_count > got_slots.length || import_count * 24 > rela_bytes.length ->
                     bad,
                 !prepare_tables(providers, @needs[..], @aux[..], symbols, @names[..], @versions[..], sysv_buckets, sysv_chains, sysv_tails, gnu_chains, symbol_bytes, sysv_bytes, gnu_bytes, version_bytes, need_bytes, strings, import_count, provider_count, auxiliary_count, 0) ->
@@ -1080,7 +1107,7 @@ machine emit_versioned_calls_with_bufs(
                         rela_dyn_len: 0,
                         dynamic_len: dynamic_size.value
                     };
-                    transition {
+                    match {
                         !|layout|::plan_dynamic_layout(inputs, @mutable workspace.plan) -> bad,
                         text.length > text_scratch.length || workspace.plan.total_file_size > output.length ->
                             |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_BUFFER_TOO_SMALL, .. },
@@ -1110,7 +1137,8 @@ machine emit_versioned_calls_with_bufs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_versioned_calls(
@@ -1127,10 +1155,11 @@ public machine emit_versioned_calls(
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
     reaches |vm|::OsPageMemory
-    ensures result.total_bytes <= output.length {
+    ensures result.total_bytes <= output.length
+{
     let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     workspace.plan.ok = false;
-    match alloc_buffers(requests.length) {
+    let selected_outcome: |exe|::DynamicEmitResult = match alloc_buffers(requests.length) {
         LinkedElfBuffersOutcome::Failed -> bad,
         LinkedElfBuffersOutcome::Ok { buffers as bufs } ->
             match |dyn|::allocate_zeroed::<|dt|::FileFragment>(|dt|::MAX_FRAGMENTS) {
@@ -1183,7 +1212,8 @@ public machine emit_versioned_calls(
                     outcome
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 // A final image can interleave imports and place callers out of order. Map
@@ -1194,13 +1224,14 @@ machine index_requests(
     index: u64
 ) -> bool8
     requires index <= requests.length
-    terminates by requests.length - index {
-    transition index < requests.length {
+    terminates by requests.length - index
+{
+    let outcome: bool8 = match index < requests.length {
         false -> true,
         true -> {
             let request: |imp|::ElfImportRequest = requests[index];
             let slot: u64 = request.symbol_handle.slot as u64;
-            transition slot < slots.length && index < 4294967295 {
+            match slot < slots.length && index < 4294967295 {
                 false -> false,
                 true -> {
                     slots[slot] = index as u32;
@@ -1208,7 +1239,8 @@ machine index_requests(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Placement [copy] {
@@ -1230,21 +1262,22 @@ machine place_calls(
 ) -> Placement
     requires index <= relocations.length && count <= calls.length
     ensures result.count <= calls.length
-    terminates by relocations.length - index {
+    terminates by relocations.length - index
+{
     let bad: Placement = Placement { .. };
-    transition index < relocations.length {
+    let outcome: Placement = match index < relocations.length {
         false -> Placement { ok: true, ordered: ordered, count: count },
         true -> {
             let row: |imp|::RelocationRow = relocations[index];
             let slot: u64 = row.symbol_handle.slot as u64;
-            transition {
+            match {
                 slot >= symbols.length || slot >= slots.length -> bad,
                 !symbols[slot].alive || symbols[slot].generation != row.symbol_handle.generation -> bad,
                 // Local addresses have already been resolved by the image producer.
                 symbols[slot].kind != |imp|::SYM_KIND_IMPORT -> place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count, ordered),
                 _ -> {
                     let request: u64 = slots[slot] as u64;
-                    transition {
+                    match {
                         request >= requests.length || count >= calls.length -> bad,
                         requests[request].symbol_handle.slot != row.symbol_handle.slot || requests[request].symbol_handle.generation != row.symbol_handle.generation ->
                             bad,
@@ -1259,7 +1292,8 @@ machine place_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // No second call array. Already ordered images skip the heap pass entirely.
@@ -1270,21 +1304,22 @@ machine sift(
     levels: u64
 )
     requires size <= calls.length && root < size
-    terminates by levels {
+    terminates by levels
+{
     // A heap indexed by u64 has at most 64 levels. A larger parent
     // cannot have a child within any representable slice.
-    transition levels > 0 && root < size / 2 && root <= 9223372036854775806u64 {
+    match levels > 0 && root < size / 2 && root <= 9223372036854775806u64 {
         false -> {},
         true -> {
             let left: u64 = root * 2 + 1;
-            transition left < size {
+            match left < size {
                 false -> {},
                 true -> {
                     let child: u64 = match left + 1 < size && calls[left + 1].relocation_offset > calls[left].relocation_offset {
                         true -> left + 1,
                         false -> left
                     };
-                    transition child > root && child < size && calls[child].relocation_offset > calls[root].relocation_offset {
+                    match child > root && child < size && calls[child].relocation_offset > calls[root].relocation_offset {
                         false -> {},
                         true -> {
                             let saved: Call = calls[root];
@@ -1296,7 +1331,7 @@ machine sift(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify(
@@ -1304,15 +1339,16 @@ machine heapify(
     remaining: u64
 )
     requires remaining <= calls.length
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    match remaining > 0 {
         false -> {},
         true -> {
             let size: u64 = calls.length;
             sift(calls, remaining - 1, size, 64);
             heapify(calls, remaining - 1)
         }
-    }
+    };
 }
 
 machine order_calls(
@@ -1320,8 +1356,9 @@ machine order_calls(
     size: u64
 )
     requires size <= calls.length
-    terminates by size {
-    transition size > 1 {
+    terminates by size
+{
+    match size > 1 {
         false -> {},
         true -> {
             let largest: Call = calls[0];
@@ -1330,7 +1367,7 @@ machine order_calls(
             sift(calls, 0, size - 1, 64);
             order_calls(calls, size - 1)
         }
-    }
+    };
 }
 
 // Linux versioned functions with direct text calls. Imported data slots and
@@ -1356,7 +1393,8 @@ public machine emit_versioned_image(
     output: @mutable [u8]
 ) -> |exe|::DynamicEmitResult
     reaches |vm|::OsPageMemory
-    ensures result.total_bytes <= output.length {
+    ensures result.total_bytes <= output.length
+{
     workspace.plan.ok = false;
     let bad: |exe|::DynamicEmitResult = |exe|::DynamicEmitResult { status: |exe|::DYN_EMIT_ERR_INVALID_PLAN, .. };
     let admitted: |imp|::CanonicalImportsResult = |imp|::canonical_referenced_imports(
@@ -1371,12 +1409,12 @@ public machine emit_versioned_image(
         requests
     );
     let total_count: u64 = admitted.request_count;
-    transition {
+    let outcome: |exe|::DynamicEmitResult = match {
         admitted.status != |imp|::ELF_IMPORT_OK || total_count == 0 || total_count > ELF_IMPORT_COUNT_LIMIT -> bad,
         !index_requests(@requests[..total_count], slots, 0) -> bad,
         _ -> {
             let sites: Placement = place_calls(arch, symbols, relocations, slots, @requests[..total_count], calls, 0, 0, true);
-            transition sites.ok {
+            match sites.ok {
                 false -> bad,
                 true -> {
                     match sites.ordered {
@@ -1402,5 +1440,6 @@ public machine emit_versioned_image(
                 }
             }
         }
-    }
+    };
+    outcome
 }

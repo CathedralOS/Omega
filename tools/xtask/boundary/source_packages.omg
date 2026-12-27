@@ -112,7 +112,7 @@ public machine packages_collect(
     reaches |virtual_memory|::OsPageMemory {
     let total_modules: u64 = |source_graph|::source_graph_module_count(graph);
     let manifest_count: u64 = count_manifests(graph, 0u64, total_modules, 0u64);
-    transition |runtime|::record_list_create(PACKAGE_STRIDE, |byte_buffers|::max_u64(manifest_count, 16u64)) {
+    let outcome: PackagesCreateOutcome = match |runtime|::record_list_create(PACKAGE_STRIDE, |byte_buffers|::max_u64(manifest_count, 16u64)) {
         |runtime|::RecordListCreateOutcome::Failed -> PackagesCreateOutcome::Failed,
         |runtime|::RecordListCreateOutcome::Ok { list as init_entries } -> {
             mutable next_entries: |runtime|::RecordList = move init_entries;
@@ -121,7 +121,8 @@ public machine packages_collect(
             sort_packages(graph, @mutable next_entries);
             PackagesCreateOutcome::Ok { packages: Packages { entries: move next_entries } }
         }
-    }
+    };
+    outcome
 
     machine count_manifests(
         graph: @|source_graph|::SourceGraph,
@@ -131,7 +132,7 @@ public machine packages_collect(
     ) -> u64
         reaches none
         terminates? {
-        transition module_index < total {
+        let outcome: u64 = match module_index < total {
             false -> accumulated,
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -142,7 +143,8 @@ public machine packages_collect(
                 };
                 count_manifests(graph, module_index +| 1u64, total, accumulated +| manifest_increment)
             }
-        }
+        };
+        outcome
     }
 
     machine populate_manifests(
@@ -153,7 +155,7 @@ public machine packages_collect(
     )
         reaches none
         terminates? {
-        transition module_index < total {
+        match module_index < total {
             false -> {},
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -174,7 +176,7 @@ public machine packages_collect(
                 };
                 populate_manifests(graph, module_index +| 1u64, total, entries)
             }
-        }
+        };
     }
 
     machine package_directory_span_at(
@@ -199,7 +201,7 @@ public machine packages_collect(
         right_slot: u64
     )
         reaches none {
-        transition left_slot == right_slot {
+        match left_slot == right_slot {
             true -> {},
             false -> {
                 let left_mod: u64 = |runtime|::record_list_get_u64(entries, left_slot, PACKAGE_MODULE_INDEX);
@@ -211,7 +213,7 @@ public machine packages_collect(
                 |runtime|::record_list_set_u64(entries, right_slot, PACKAGE_MODULE_INDEX, left_mod);
                 |runtime|::record_list_set_u64(entries, right_slot, PACKAGE_DIRECTORY_LENGTH, left_length);
             }
-        }
+        };
     }
 
     machine package_less(
@@ -237,7 +239,7 @@ public machine packages_collect(
         terminates?
         reaches none {
         let left_child: u64 = (root_slot *| 2u64) +| 1u64;
-        transition left_child < heap_end {
+        match left_child < heap_end {
             false -> {},
             true -> {
                 let right_child: u64 = left_child +| 1u64;
@@ -254,7 +256,7 @@ public machine packages_collect(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify_pkg(
@@ -265,14 +267,14 @@ public machine packages_collect(
     )
         terminates?
         reaches none {
-        transition remaining > 0u64 {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 let start: u64 = remaining - 1u64;
                 sift_down_pkg(graph, entries, start, total);
                 heapify_pkg(graph, entries, start, total)
             }
-        }
+        };
     }
 
     machine drain_heap_pkg(
@@ -282,7 +284,7 @@ public machine packages_collect(
     )
         terminates?
         reaches none {
-        transition heap_end > 1u64 {
+        match heap_end > 1u64 {
             false -> {},
             true -> {
                 let next_end: u64 = heap_end - 1u64;
@@ -290,7 +292,7 @@ public machine packages_collect(
                 sift_down_pkg(graph, entries, 0u64, next_end);
                 drain_heap_pkg(graph, entries, next_end)
             }
-        }
+        };
     }
 
     machine sort_packages(
@@ -300,13 +302,13 @@ public machine packages_collect(
         terminates?
         reaches none {
         let total: u64 = entries.count;
-        transition total > 1u64 {
+        match total > 1u64 {
             false -> {},
             true -> {
                 heapify_pkg(graph, entries, total >> 1, total);
                 drain_heap_pkg(graph, entries, total);
             }
-        }
+        };
     }
 }
 
@@ -328,7 +330,7 @@ public machine packages_index(
     ) -> |byte_buffers|::FindOutcome
         reaches none
         terminates? {
-        transition low < high {
+        let outcome: |byte_buffers|::FindOutcome = match low < high {
             false -> |byte_buffers|::FindOutcome::NotFound,
             true -> {
                 let midpoint: u64 = low +| ((high - low) >> 1);
@@ -343,7 +345,8 @@ public machine packages_index(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -363,7 +366,7 @@ public machine packages_owner(
     ) -> |byte_buffers|::FindOutcome
         reaches none
         terminates? {
-        transition |byte_buffers|::rfind_byte(current_path, 47u8) {
+        let outcome: |byte_buffers|::FindOutcome = match |byte_buffers|::rfind_byte(current_path, 47u8) {
             |byte_buffers|::FindOutcome::NotFound -> |byte_buffers|::FindOutcome::NotFound,
             |byte_buffers|::FindOutcome::Found { index as slash_position } ->
                 match slash_position <= current_path.length {
@@ -376,7 +379,8 @@ public machine packages_owner(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -387,7 +391,7 @@ public machine packages_name_resolve(
 ) -> PackageNameResolution
     terminates?
     reaches none {
-    transition packages_index(packages, graph, directory) {
+    let outcome: PackageNameResolution = match packages_index(packages, graph, directory) {
         |byte_buffers|::FindOutcome::Found { index as package_index } -> {
             let module_index_slot: u64 = packages_module_index(packages, package_index);
             match |source_graph|::source_graph_module_has_product(graph, module_index_slot) {
@@ -396,16 +400,18 @@ public machine packages_name_resolve(
             }
         },
         |byte_buffers|::FindOutcome::NotFound -> catalog_lookup(directory)
-    }
+    };
+    outcome
 
     machine catalog_lookup(
         directory: @[u8]
     ) -> PackageNameResolution
         reaches none {
-        match (|package_dirs|::catalog_name(directory)).length > 0u64 {
+        let outcome: PackageNameResolution = match (|package_dirs|::catalog_name(directory)).length > 0u64 {
             true -> PackageNameResolution::FromCatalog,
             false -> PackageNameResolution::NotFound
-        }
+        };
+        outcome
     }
 }
 
@@ -417,7 +423,7 @@ public machine packages_provider(
 ) -> PackageProviderResolution
     terminates?
     reaches none {
-    transition packages_owner(packages, graph, file) {
+    let outcome: PackageProviderResolution = match packages_owner(packages, graph, file) {
         |byte_buffers|::FindOutcome::NotFound -> PackageProviderResolution::NotFound,
         |byte_buffers|::FindOutcome::Found { index as owner_package_index } -> {
             let owner_mod: u64 = packages_module_index(packages, owner_package_index);
@@ -425,7 +431,8 @@ public machine packages_provider(
             let path_count: u64 = |source_graph|::source_graph_module_path_count(graph, owner_mod);
             scan_owner_paths(packages, graph, name, path_start, path_count, false, path_start)
         }
-    }
+    };
+    outcome
 
     machine scan_owner_paths(
         packages: @Packages,
@@ -438,7 +445,7 @@ public machine packages_provider(
     ) -> PackageProviderResolution
         reaches none
         terminates? {
-        transition remaining > 0u64 {
+        let outcome: PackageProviderResolution = match remaining > 0u64 {
             false ->
                 match found_one {
                     true -> PackageProviderResolution::Found { path_index: first_path_index },
@@ -474,7 +481,8 @@ public machine packages_provider(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -569,13 +577,14 @@ machine rule_scope_is_psi_or_package_manager(
 ) -> bool8
     reaches none {
     let matched_index: i64 = |subsystems_rules|::find_subsystem_rule_index(path);
-    transition matched_index >= 0i64 {
+    let outcome: bool8 = match matched_index >= 0i64 {
         false -> false,
         true -> {
             let scope: @[u8] = |subsystems_rules|::subsystem_rule_owner(matched_index as u64);
             |byte_buffers|::slice_equal(scope, "source/subsystems/compiler/psi") || |byte_buffers|::slice_equal(scope, "source/subsystems/package-manager")
         }
-    }
+    };
+    outcome
 }
 
 public machine packages_permits_dependency(
@@ -665,7 +674,7 @@ public machine packages_validate(
     let package_count: u64 = packages_count(packages);
     let total_paths: u64 = graph.paths.count;
     let total_modules: u64 = |source_graph|::source_graph_module_count(graph);
-    transition |runtime|::record_list_create(EDGE_METADATA_STRIDE, |byte_buffers|::max_u64(package_count, 16u64)) {
+    let outcome: |dependencies|::ViolationListOutcome = match |runtime|::record_list_create(EDGE_METADATA_STRIDE, |byte_buffers|::max_u64(package_count, 16u64)) {
         |runtime|::RecordListCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
         |runtime|::RecordListCreateOutcome::Ok { list as edge_metadata_init } ->
             match |runtime|::record_list_create(8u64, |byte_buffers|::max_u64(total_paths, 32u64)) {
@@ -703,7 +712,8 @@ public machine packages_validate(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine push_site_format(
         violations: |dependencies|::ViolationList,
@@ -718,7 +728,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_create(file.length +| middle.length +| argument_text.length +| suffix.length +| 64u64) {
+        let selected_outcome: |dependencies|::ViolationListOutcome = match |runtime|::arena_create(file.length +| middle.length +| argument_text.length +| suffix.length +| 64u64) {
             |runtime|::TextArenaCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |runtime|::TextArenaCreateOutcome::Ok { arena } ->
                 match |source_graph|::source_graph_format_site_joined(file, site_kind, site_value, ":", move arena) {
@@ -739,7 +749,8 @@ public machine packages_validate(
                         outcome
                     }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine push_arena1_joined4(
@@ -796,7 +807,7 @@ public machine packages_validate(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let total: u64 = first_part.length +| second_part.length +| third_part.length +| fourth_part.length +| fifth_part.length +| sixth_part.length;
-        transition |byte_buffers|::buffer_allocate(total +| 16u64) {
+        let selected_outcome: |dependencies|::ViolationListOutcome = match |byte_buffers|::buffer_allocate(total +| 16u64) {
             |byte_buffers|::BufferCreateOutcome::Failed -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             |byte_buffers|::BufferCreateOutcome::Ok { buffer } -> {
                 mutable scratch: |byte_buffers|::DynamicBytes = move buffer;
@@ -818,7 +829,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine run_validation(
@@ -884,7 +896,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition package_index < package_count {
+        let outcome: |dependencies|::ViolationListOutcome = match package_index < package_count {
             false ->
                 validate_modules_loop(
                     packages,
@@ -980,7 +992,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine start_package_edges(
@@ -1041,7 +1054,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false -> {
                 let edge_count: u64 = flat_edges.count -| edge_start;
                 match |runtime|::record_list_push_zeroed(move edge_metadata) {
@@ -1163,7 +1176,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_ambiguous_edge(
@@ -1201,7 +1215,7 @@ public machine packages_validate(
             true -> @graph_base[directory_span.offset..directory_end],
             false -> @graph_base[0..0]
         };
-        transition packages_name_resolve(packages, graph, target_directory) {
+        let outcome: |dependencies|::ViolationListOutcome = match packages_name_resolve(packages, graph, target_directory) {
             PackageNameResolution::NotFound ->
                 validate_package_edges(
                     packages,
@@ -1270,7 +1284,8 @@ public machine packages_validate(
                             move next_violations
                         )
                 }
-        }
+        };
+        outcome
 
         machine check_provider_for_name(
             packages: @Packages,
@@ -1285,11 +1300,12 @@ public machine packages_validate(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition packages_provider(packages, graph, file, dependency_name) {
+            let outcome: |dependencies|::ViolationListOutcome = match packages_provider(packages, graph, file, dependency_name) {
                 PackageProviderResolution::Found { path_index as _ } -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
                 PackageProviderResolution::NotFound ->
                     push_site_format(move violations, file, site_kind, site_value, " ambiguous direct dependency `", dependency_name, "`")
-            }
+            };
+            outcome
         }
     }
 
@@ -1309,7 +1325,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition module_index < total_modules {
+        let outcome: |dependencies|::ViolationListOutcome = match module_index < total_modules {
             false -> check_paths(packages, graph, package_count, move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
             true -> {
                 let file_span: |runtime|::TextSpan = |source_graph|::source_graph_module_file_span(graph, module_index);
@@ -1354,7 +1370,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine validate_module_imports(
@@ -1376,7 +1393,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition remaining > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining > 0u64 {
             false ->
                 validate_modules_loop(
                     packages,
@@ -1629,7 +1646,8 @@ public machine packages_validate(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_resolved_import(
@@ -1667,7 +1685,7 @@ public machine packages_validate(
             true -> @graph_base[import_path_span.offset..import_path_end],
             false -> @graph_base[0..0]
         };
-        transition |runtime|::arena_push_joined3(move nested_arena, provider_directory, "/", import_path) {
+        let outcome: ImportStepOutcome = match |runtime|::arena_push_joined3(move nested_arena, provider_directory, "/", import_path) {
             |runtime|::TextArenaPushOutcome::Failed { arena as arena_on_error } ->
                 ImportStepOutcome::Failed {
                     nested_arena: move arena_on_error,
@@ -1738,7 +1756,8 @@ public machine packages_validate(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine owner_or_neg1(
@@ -1748,14 +1767,15 @@ public machine packages_validate(
     ) -> i64
         terminates?
         reaches none {
-        transition packages_owner(packages, graph, target) {
+        let outcome: i64 = match packages_owner(packages, graph, target) {
             |byte_buffers|::FindOutcome::NotFound -> -1i64,
             |byte_buffers|::FindOutcome::Found { index as actual_index } ->
                 match actual_index <= 9223372036854775807u64 {
                     true -> actual_index as i64,
                     false -> -1i64
                 }
-        }
+        };
+        outcome
     }
 
     machine lookup_nested_child(
@@ -1769,7 +1789,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |runtime|::arena_copy_to_new_buffer(arena, target_span) {
+        let outcome: NestedChildOutcome = match |runtime|::arena_copy_to_new_buffer(arena, target_span) {
             |byte_buffers|::BufferCreateOutcome::Failed -> NestedChildOutcome::Failed,
             |byte_buffers|::BufferCreateOutcome::Ok { buffer as target_bytes } -> {
                 let target_backing_bytes: @[u8] = |pages|::as_slice::<u8>(@target_bytes.run);
@@ -1781,7 +1801,8 @@ public machine packages_validate(
                     false -> NestedChildOutcome::NotFound
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine continue_after_exists(
@@ -1800,7 +1821,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition lookup_nested_child(packages, graph, @next_nested_arena, target_span, provider_index) {
+        let outcome: ImportStepOutcome = match lookup_nested_child(packages, graph, @next_nested_arena, target_span, provider_index) {
             NestedChildOutcome::Failed ->
                 ImportStepOutcome::Failed {
                     nested_arena: move next_nested_arena,
@@ -1836,7 +1857,8 @@ public machine packages_validate(
                     nested_list: move nested_list,
                     violations: move violations_after_exists
                 }
-        }
+        };
+        outcome
     }
 
     machine check_paths(
@@ -1856,7 +1878,7 @@ public machine packages_validate(
         let safe_package_slots: u64 = |byte_buffers|::max_u64(package_count, 16u64);
         let safe_trace_slots: u64 = |byte_buffers|::max_u64(package_count +| 1u64, 16u64);
         let safe_nested_slots: u64 = |byte_buffers|::max_u64(nested_list.count, 16u64);
-        transition |runtime|::record_list_create(8u64, safe_package_slots) {
+        let selected_outcome: |dependencies|::ViolationListOutcome = match |runtime|::record_list_create(8u64, safe_package_slots) {
             |runtime|::RecordListCreateOutcome::Failed ->
                 cleanup_and_fail(move edge_metadata, move flat_edges, move nested_arena, move nested_list, move violations),
             |runtime|::RecordListCreateOutcome::Ok { list as parents_init } ->
@@ -1909,7 +1931,8 @@ public machine packages_validate(
                                 }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine init_u64_array(
@@ -1930,13 +1953,13 @@ public machine packages_validate(
         )
             reaches none
             terminates? {
-            transition slot < count {
+            match slot < count {
                 false -> {},
                 true -> {
                     |runtime|::record_list_set_u64(list, slot, 0u64, fill_value);
                     fill_step(list, slot +| 1u64, count, fill_value)
                 }
-            }
+            };
         }
     }
 
@@ -1957,13 +1980,13 @@ public machine packages_validate(
         )
             reaches none
             terminates? {
-            transition slot < count {
+            match slot < count {
                 false -> {},
                 true -> {
                     |runtime|::record_list_set_u64(list, slot, 0u64, fill_value);
                     fill_existing(list, slot +| 1u64, count, fill_value)
                 }
-            }
+            };
         }
     }
 
@@ -1986,7 +2009,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition start_package < package_count {
+        let outcome: |dependencies|::ViolationListOutcome = match start_package < package_count {
             false -> {
                 |runtime|::record_list_release(move parents);
                 |runtime|::record_list_release(move queue);
@@ -2055,7 +2078,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_pop(
@@ -2080,7 +2104,7 @@ public machine packages_validate(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition queue_head < queue.count {
+        let outcome: |dependencies|::ViolationListOutcome = match queue_head < queue.count {
             false -> {
                 let after_nested: |dependencies|::ViolationListOutcome = check_nested_for_start(
                     packages,
@@ -2145,7 +2169,8 @@ public machine packages_validate(
                     move violations
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_edges(
@@ -2174,7 +2199,7 @@ public machine packages_validate(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let sentinel: u64 = BFS_UNVISITED;
-        transition remaining_edges > 0u64 {
+        let outcome: |dependencies|::ViolationListOutcome = match remaining_edges > 0u64 {
             false ->
                 bfs_pop(
                     packages,
@@ -2309,7 +2334,8 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine enqueue_and_continue(
@@ -2340,7 +2366,7 @@ public machine packages_validate(
         reaches |virtual_memory|::OsPageMemory {
         mutable next_parents: |runtime|::RecordList = move parents;
         mutable next_queue: |runtime|::RecordList = move queue;
-        match target_package != start_package {
+        let outcome: |dependencies|::ViolationListOutcome = match target_package != start_package {
             true -> {
                 |runtime|::record_list_set_u64(@mutable next_parents, target_package, 0u64, current_node);
                 let queue_slot: u64 = next_queue.count;
@@ -2390,7 +2416,8 @@ public machine packages_validate(
                     move active_nested,
                     move violations
                 )
-        }
+        };
+        outcome
     }
 
     machine format_chain_violation(
@@ -2422,7 +2449,7 @@ public machine packages_validate(
             false -> 0u64
         };
         let exact_bytes: u64 = start_file.length +| reason.length +| trace_bytes +| separator_bytes +| 1u64;
-        transition collected_trace {
+        let selected_outcome: |dependencies|::ViolationListOutcome = match collected_trace {
             false -> |dependencies|::ViolationListOutcome::Failed { list: move violations },
             true ->
                 match |byte_buffers|::buffer_allocate(exact_bytes) {
@@ -2454,7 +2481,8 @@ public machine packages_validate(
                         }
                     }
                 }
-        }
+        };
+        selected_outcome
 
         machine measure_trace_bytes(
             packages: @Packages,
@@ -2466,14 +2494,15 @@ public machine packages_validate(
         ) -> u64
             reaches none
             terminates? {
-            transition position < trace_count {
+            let outcome: u64 = match position < trace_count {
                 false -> accumulated,
                 true -> {
                     let node_package: u64 = |runtime|::record_list_get_u64(trace, position, 0u64);
                     let directory_span: |runtime|::TextSpan = packages_directory_span(packages, graph, node_package);
                     measure_trace_bytes(packages, graph, trace, trace_count, position +| 1u64, accumulated +| directory_span.length)
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_trace(
@@ -2485,7 +2514,7 @@ public machine packages_validate(
         ) -> bool8
             terminates by fuel
             reaches none {
-            transition fuel > 0u64 {
+            let outcome: bool8 = match fuel > 0u64 {
                 false -> false,
                 true ->
                     match cursor != start_package {
@@ -2512,7 +2541,8 @@ public machine packages_validate(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine write_trace_reversed(
@@ -2526,7 +2556,7 @@ public machine packages_validate(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: bool8 = match remaining > 0u64 {
                 false -> true,
                 true -> {
                     let index: u64 = remaining - 1u64;
@@ -2546,7 +2576,8 @@ public machine packages_validate(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine ensure_write(
@@ -2579,7 +2610,7 @@ public machine packages_validate(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
         let sentinel: u64 = BFS_UNVISITED;
-        transition nested_index < nested_list.count {
+        let outcome: |dependencies|::ViolationListOutcome = match nested_index < nested_list.count {
             false -> |dependencies|::ViolationListOutcome::Ok { list: move violations },
             true -> {
                 let is_active: u64 = |runtime|::record_list_get_u64(active_nested, nested_index, 0u64);
@@ -2713,6 +2744,7 @@ public machine packages_validate(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

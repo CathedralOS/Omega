@@ -20,7 +20,7 @@ machine main(
     ];
     mutable mask: [u32; 1];
     packed(@mutable mask, bytes);
-    match mask[0] == 35228u32 {
+    transition mask[0] == 35228u32 {
         true -> 42,
         _ -> 7
     }

@@ -44,7 +44,7 @@ machine plain_integer_at_depth(
     terminates by remaining
 {
     let index: u64 = operand.arena_index as u64;
-    transition remaining > 0 && index_depth < 16 && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
+    let outcome: bool8 = match remaining > 0 && index_depth < 16 && index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length
             && index <= resolved.expr_syms.length {
         false -> false,
         true ->
@@ -124,7 +124,8 @@ machine plain_integer_at_depth(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine plain_binding_at_depth(
@@ -136,16 +137,16 @@ machine plain_binding_at_depth(
     address_operation: bool8,
     index_depth: u64
 ) -> bool8 {
-    transition sym > 0 && sym <= resolved.symbol_count {
+    let outcome: bool8 = match sym > 0 && sym <= resolved.symbol_count {
         false -> false,
         true -> {
             let row: u64 = (sym - 1) as u64;
-            transition row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
+            match row < resolved.symbol_decl_index.length && row < resolved.symbol_kind.length {
                 false -> false,
                 true -> {
                     let slot: u64 = |rside|::symbol_decl_index_get(resolved, row) as u64;
                     let kind: u8 = |rside|::symbol_kind_get(resolved, row);
-                    transition {
+                    match {
                         kind == |rside|::KIND_CONSTANT -> index_depth == 0,
                         kind == |rside|::KIND_GENERIC_PARAM && index_depth == 0 && slot < tables.generics.type_count as u64 && slot < tables.generics.types.length ->
                             match |decl|::gen_types_get(@tables.generics, slot).kind {
@@ -171,7 +172,8 @@ machine plain_binding_at_depth(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A record-pattern let introduces a local initialized by a field read.
@@ -184,7 +186,7 @@ machine plain_field_at_depth(
     index_depth: u64
 ) -> bool8 {
     let id: u64 = read.arena_index as u64;
-    transition id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
+    let outcome: bool8 = match id > 0 && id <= tables.expressions.count && id <= tables.expressions.nodes.length && id <= typed.member_fields.length {
         false -> false,
         true ->
             |exprs|::expr_kind(@tables.expressions, id - 1) == |exprs|::EXPR_MEMBER && plain_field_declaration_at_depth(
@@ -194,7 +196,8 @@ machine plain_field_at_depth(
                 typed,
                 index_depth
             )
-    }
+    };
+    outcome
 }
 
 machine plain_field_declaration_at_depth(
@@ -204,7 +207,7 @@ machine plain_field_declaration_at_depth(
     typed: @|tside|::TypedSyntaxSideTable,
     index_depth: u64
 ) -> bool8 {
-    transition field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
+    let outcome: bool8 = match field > 0 && (field as u64) <= |rside|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let row: u64 = (field - 1) as u64;
@@ -238,20 +241,22 @@ machine plain_field_declaration_at_depth(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine local_record(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     owner: u32
 ) -> bool8 {
-    transition owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner > 0 && (owner as u64) <= |rside|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let slot: u64 = (owner - 1) as u64;
             |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_DATA && |rside|::symbol_parent_get(resolved, slot) == resolved.active_module
         }
-    }
+    };
+    outcome
 }
 
 machine plain_type_at_depth(
@@ -264,7 +269,8 @@ machine plain_type_at_depth(
     terminates by remaining
 {
     let index: u64 = reference.arena_index as u64;
-    transition remaining > 0 && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length && index <= resolved.type_syms.length {
+    let outcome: bool8 = match remaining > 0 && index > 0 && index <= tables.type_references.count && index <= tables.type_references.nodes.length
+            && index <= resolved.type_syms.length {
         false -> false,
         true ->
             match |types|::tref_nodes_get(@tables.type_references, index - 1) {
@@ -283,7 +289,8 @@ machine plain_type_at_depth(
                     index_depth == 0 && |type_declarations|::lookup_symbol_kind(resolved, |rside|::type_syms_get(resolved, index - 1)) == |rside|::KIND_BUILTIN_TYPE,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // read/bodies/expressions/binary.rs uses the address/count signature,
@@ -308,7 +315,7 @@ public machine address(
     let lhs: u8 = primitive_tag(operation, left, false);
     let rhs: u8 = primitive_tag(operation, right, true);
     let result: u8 = |primitive|::builtin_integer_result_carrier(operation, lhs, rhs);
-    transition {
+    let outcome: u32 = match {
         scoped || expression.policy != |numeric|::ARITH_EXACT || result == |primitive|::PRIM_NONE || !admitted(tables, resolved, parameters, expression.left, left, typed) || !admitted(tables, resolved, parameters, expression.right, right, typed) -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, start, end, left, right);
             |tside|::TYPE_NONE
@@ -321,14 +328,15 @@ public machine address(
                 false -> |tside|::TYPE_U64
             }
         }
-    }
+    };
+    outcome
 
     machine primitive_tag(
         operation: u8,
         ty: u32,
         right: bool8
     ) -> u8 {
-        match {
+        transition {
             ty == |tside|::TYPE_ADDRESS -> |primitive|::PRIM_ADDR,
             ty == |tside|::TYPE_U64 -> |primitive|::PRIM_U64,
             ty == |tside|::TYPE_UNTYPED_INT -> |primitive|::integer_peer_operand_carrier(operation, |primitive|::PRIM_ADDR, right),
@@ -345,7 +353,7 @@ public machine address(
         typed: @|tside|::TypedSyntaxSideTable
     ) -> bool8 {
         let id: u64 = operand.arena_index as u64;
-        transition {
+        let outcome: bool8 = match {
             ty != |tside|::TYPE_UNTYPED_INT -> plain_integer_operand(tables, resolved, parameters, operand, typed, true),
             id == 0 || id > tables.expressions.nodes.length || id > tables.expressions.count || id > typed.expr_types.length -> false,
             _ ->
@@ -360,7 +368,8 @@ public machine address(
                         ).value.is_large,
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine land(
@@ -392,7 +401,7 @@ machine is_type_operand(
     operand: |rel|::PageHandle
 ) -> bool8 {
     let index: u64 = operand.arena_index as u64;
-    transition index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
+    let outcome: bool8 = match index > 0 && index <= tables.expressions.count && index <= tables.expressions.nodes.length && index <= resolved.expr_syms.length {
         false -> false,
         true ->
             match |exprs|::expr_nodes_get(@tables.expressions, index - 1) {
@@ -403,7 +412,8 @@ machine is_type_operand(
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // As in expressions/operator_calls.rs::core_application, comparing two
@@ -490,11 +500,12 @@ public machine comparison(
         },
         _ -> compatible && |tside|::is_numeric_type(@typed.pool, left)
     };
-    match accepted {
+    let outcome: u32 = match accepted {
         true -> |tside|::TYPE_BOOL,
         false -> {
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span_start, span_end, left, right);
             |tside|::TYPE_NONE
         }
-    }
+    };
+    outcome
 }

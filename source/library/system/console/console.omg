@@ -14,7 +14,8 @@ use {omega}/language/core/sandbox/streams.omg as sandbox;
 // `Eof` is the zero-initialized default. `Error` reports a failed read;
 // `Byte` holds a byte value from 0 to 255.
 public data ByteRead
-    requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255)) {
+    requires (self in ByteRead::Eof) || (self in ByteRead::Error) || ((self in ByteRead::Byte) && (self.value >= 0 && self.value <= 255))
+{
     case Eof;
     case Byte(value: i32);
     case Error;
@@ -129,7 +130,8 @@ public InterpreterConsole satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |sandbox|::SandboxOutput::write(text);
         |sandbox|::SandboxOutput::write("\n");
     }
@@ -137,7 +139,8 @@ public InterpreterConsole satisfies Console {
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |sandbox|::SandboxOutput::write(text);
     }
 
@@ -148,7 +151,8 @@ public InterpreterConsole satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<InterpreterBytes>(out_line)
     }
 
@@ -156,14 +160,16 @@ public InterpreterConsole satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? InterpreterBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         InterpreterBytes::write_byte(byte);
     }
 
@@ -171,14 +177,16 @@ public InterpreterConsole satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? console_read_stdin_bytes::<InterpreterBytes>(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |sandbox|::SandboxOutput::write(buffer);
         |filesystem|::IoResult::Ok { count: buffer.length }
     }
@@ -188,7 +196,8 @@ InterpreterBytes satisfies ConsoleByteOperations {
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         let result: i32 = blocks? |sandbox|::SandboxInput::read_byte();
         transition {
             result == -1 -> end(),
@@ -218,7 +227,8 @@ InterpreterBytes satisfies ConsoleByteOperations {
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let bytes: [u8; 1] = [|numeric|::narrow_i32_to_u8_wrapping(byte)];
         |sandbox|::SandboxOutput::write(@bytes[..]);
     }
@@ -228,14 +238,16 @@ public WindowsConsole satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<|windows|::WindowsConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<|windows|::WindowsConsoleBytes>(text, false);
     }
 
@@ -246,7 +258,8 @@ public WindowsConsole satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<|windows|::WindowsConsoleBytes>(out_line)
     }
 
@@ -254,14 +267,16 @@ public WindowsConsole satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |windows|::WindowsConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |windows|::WindowsConsoleBytes::write_byte(byte);
     }
 
@@ -269,14 +284,16 @@ public WindowsConsole satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? |windows_console_host|::WindowsConsoleHost::read_stdin_bytes(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |windows_console_host|::WindowsConsoleHost::write_stdout_bytes(buffer)
     }
 }
@@ -285,14 +302,16 @@ public AlphaConsole satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<|alpha|::AlphaConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<|alpha|::AlphaConsoleBytes>(text, false);
     }
 
@@ -303,7 +322,8 @@ public AlphaConsole satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<|alpha|::AlphaConsoleBytes>(out_line)
     }
 
@@ -311,14 +331,16 @@ public AlphaConsole satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? |alpha|::AlphaConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |alpha|::AlphaConsoleBytes::write_byte(byte);
     }
 
@@ -326,14 +348,16 @@ public AlphaConsole satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? console_read_stdin_bytes::<|alpha|::AlphaConsoleBytes>(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<|alpha|::AlphaConsoleBytes>(buffer, false);
         |filesystem|::IoResult::Ok { count: buffer.length }
     }
@@ -343,14 +367,16 @@ public LinuxX86Console satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<LinuxX86ConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<LinuxX86ConsoleBytes>(text, false);
     }
 
@@ -361,7 +387,8 @@ public LinuxX86Console satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<LinuxX86ConsoleBytes>(out_line)
     }
 
@@ -369,14 +396,16 @@ public LinuxX86Console satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? LinuxX86ConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         LinuxX86ConsoleBytes::write_byte(byte);
     }
 
@@ -384,14 +413,16 @@ public LinuxX86Console satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? linux_x86_console_read_stdin_bytes(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         linux_x86_console_write_stdout_bytes(buffer)
     }
 }
@@ -400,14 +431,16 @@ public LinuxArm64Console satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<LinuxArm64ConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<LinuxArm64ConsoleBytes>(text, false);
     }
 
@@ -418,7 +451,8 @@ public LinuxArm64Console satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<LinuxArm64ConsoleBytes>(out_line)
     }
 
@@ -426,14 +460,16 @@ public LinuxArm64Console satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? LinuxArm64ConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         LinuxArm64ConsoleBytes::write_byte(byte);
     }
 
@@ -441,14 +477,16 @@ public LinuxArm64Console satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? linux_arm64_console_read_stdin_bytes(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         linux_arm64_console_write_stdout_bytes(buffer)
     }
 }
@@ -457,14 +495,16 @@ public DarwinArm64Console satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<DarwinArm64ConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<DarwinArm64ConsoleBytes>(text, false);
     }
 
@@ -475,7 +515,8 @@ public DarwinArm64Console satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<DarwinArm64ConsoleBytes>(out_line)
     }
 
@@ -483,14 +524,16 @@ public DarwinArm64Console satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? DarwinArm64ConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         DarwinArm64ConsoleBytes::write_byte(byte);
     }
 
@@ -498,14 +541,16 @@ public DarwinArm64Console satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? darwin_arm64_console_read_stdin_bytes(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         darwin_arm64_console_write_stdout_bytes(buffer)
     }
 }
@@ -514,14 +559,16 @@ public DarwinX86Console satisfies Console {
     machine write_line(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<DarwinX86ConsoleBytes>(text, true);
     }
 
     machine write(
         text: @[u8]
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         console_write_bytes::<DarwinX86ConsoleBytes>(text, false);
     }
 
@@ -532,7 +579,8 @@ public DarwinX86Console satisfies Console {
         blocks?
         terminates?
         ensures !(result in LineReadResult::Invalid)
-            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+            && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+    {
         blocks? console_read_line::<DarwinX86ConsoleBytes>(out_line)
     }
 
@@ -540,14 +588,16 @@ public DarwinX86Console satisfies Console {
     ) -> ByteRead
         reaches |process|::StandardInput
         blocks?
-        terminates? {
+        terminates?
+    {
         blocks? DarwinX86ConsoleBytes::read_byte()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         DarwinX86ConsoleBytes::write_byte(byte);
     }
 
@@ -555,14 +605,16 @@ public DarwinX86Console satisfies Console {
         buffer: @mutable [u8]
     ) -> |filesystem|::IoResult
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? darwin_x86_console_read_stdin_bytes(buffer)
     }
 
     machine write_stdout_bytes(
         buffer: @[u8]
     ) -> |filesystem|::IoResult
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         darwin_x86_console_write_stdout_bytes(buffer)
     }
 }
@@ -575,7 +627,8 @@ LinuxX86ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? |console_io|::LinuxX86ConsoleIo::read(descriptor, buffer, count)
     }
 
@@ -585,7 +638,8 @@ LinuxX86ConsoleRaw satisfies PosixConsoleRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |console_io|::LinuxX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
@@ -594,14 +648,16 @@ LinuxX86ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? posix_console_read_byte::<LinuxX86ConsoleRaw>()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         posix_console_write_byte::<LinuxX86ConsoleRaw>(byte);
     }
 }
@@ -614,7 +670,8 @@ LinuxArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? |console_io|::LinuxArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
@@ -624,7 +681,8 @@ LinuxArm64ConsoleRaw satisfies PosixConsoleRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |console_io|::LinuxArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
@@ -633,14 +691,16 @@ LinuxArm64ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? posix_console_read_byte::<LinuxArm64ConsoleRaw>()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         posix_console_write_byte::<LinuxArm64ConsoleRaw>(byte);
     }
 }
@@ -653,7 +713,8 @@ DarwinArm64ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? |console_io|::DarwinArm64ConsoleIo::read(descriptor, buffer, count)
     }
 
@@ -663,7 +724,8 @@ DarwinArm64ConsoleRaw satisfies PosixConsoleRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |console_io|::DarwinArm64ConsoleIo::write(descriptor, buffer, count)
     }
 }
@@ -672,14 +734,16 @@ DarwinArm64ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? posix_console_read_byte::<DarwinArm64ConsoleRaw>()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         posix_console_write_byte::<DarwinArm64ConsoleRaw>(byte);
     }
 }
@@ -692,7 +756,8 @@ DarwinX86ConsoleRaw satisfies PosixConsoleRawOperations {
     ) -> i64
         requires descriptor == 0 && count <= 4
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? |console_io|::DarwinX86ConsoleIo::read(descriptor, buffer, count)
     }
 
@@ -702,7 +767,8 @@ DarwinX86ConsoleRaw satisfies PosixConsoleRawOperations {
         count: u64
     ) -> i64
         requires descriptor == 1 && count <= 4
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         |console_io|::DarwinX86ConsoleIo::write(descriptor, buffer, count)
     }
 }
@@ -711,14 +777,16 @@ DarwinX86ConsoleBytes satisfies ConsoleByteOperations {
     machine read_byte(
     ) -> ByteRead
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         blocks? posix_console_read_byte::<DarwinX86ConsoleRaw>()
     }
 
     machine write_byte(
         byte: i32
     )
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         posix_console_write_byte::<DarwinX86ConsoleRaw>(byte);
     }
 }
@@ -729,7 +797,8 @@ DarwinX86ConsoleBytes satisfies ConsoleByteOperations {
 machine posix_console_read_byte<const Raw: PosixConsoleRawOperations>(
 ) -> ByteRead
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     mutable cell: i32 = 0;
     let count: i64 = blocks? Raw::read(0, @mutable cell, 1);
     transition count {
@@ -759,7 +828,8 @@ machine posix_console_read_byte<const Raw: PosixConsoleRawOperations>(
 machine posix_console_write_byte<const Raw: PosixConsoleRawOperations>(
     byte: i32
 )
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     mutable cell: i32 = byte;
     let written: i64 = Raw::write(1, @mutable cell, 1);
 }
@@ -775,7 +845,8 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
     blocks?
     terminates?
     ensures !(result in LineReadResult::Invalid)
-        && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length)) {
+        && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
+{
     transition {
         _ -> blocks? scan(out_line, 0)
     }
@@ -788,24 +859,24 @@ machine console_read_line<const Bytes: ConsoleByteOperations>(
         ensures !(result in LineReadResult::Invalid)
             && (((result in LineReadResult::LineComplete) && result.count <= out_line.length) || ((result in LineReadResult::EndOfInput) && result.count <= out_line.length) || ((result in LineReadResult::Full) && result.count <= out_line.length) || ((result in LineReadResult::Error) && result.count <= out_line.length))
         terminates by out_line.length - position
-        blocks? {
-        transition position < out_line.length {
-            true -> {
-                let observed: ByteRead = blocks? Bytes::read_byte();
-                transition observed {
-                    ByteRead::Byte { value } -> {
-                        out_line[position] = value as u8;
-                        let next: u64 = position + 1;
-                        transition value == 10 {
-                            true -> LineReadResult::LineComplete { count: next },
-                            false -> blocks? scan(out_line, next)
-                        }
-                    },
-                    ByteRead::Eof -> LineReadResult::EndOfInput { count: position },
-                    ByteRead::Error -> LineReadResult::Error { count: position }
-                }
+        blocks?
+    {
+        let observed: ByteRead = match position < out_line.length {
+            true -> blocks? Bytes::read_byte(),
+            false -> ByteRead::Eof
+        };
+        match observed {
+            ByteRead::Byte { value } if position < out_line.length && value >= 0 && value <= 255 -> {
+                out_line[position] = value as u8;
             },
-            false -> LineReadResult::Full { count: position }
+            _ -> {}
+        };
+        transition {
+            position >= out_line.length -> LineReadResult::Full { count: position },
+            observed in ByteRead::Eof -> LineReadResult::EndOfInput { count: position },
+            observed in ByteRead::Error -> LineReadResult::Error { count: position },
+            observed in ByteRead::Byte && observed.value == 10 -> LineReadResult::LineComplete { count: position + 1 },
+            _ -> blocks? scan(out_line, position + 1)
         }
     }
 }
@@ -816,7 +887,8 @@ machine console_write_bytes<const Bytes: ConsoleByteOperations>(
     newline: bool8
 )
     terminates by bytes -> Slice::Length
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     transition bytes.length > 0 {
         true -> emit(bytes[0], bytes[1..], newline),
         false -> finish(newline)
@@ -827,7 +899,8 @@ machine console_write_bytes<const Bytes: ConsoleByteOperations>(
         bytes: @[u8],
         newline: bool8
     )
-        terminates by bytes -> Slice::Length {
+        terminates by bytes -> Slice::Length
+    {
         mutable output: u8 = byte;
         Bytes::write_byte(output as i32);
         transition bytes.length > 0 {
@@ -860,7 +933,8 @@ machine console_read_stdin_bytes<const Bytes: ConsoleByteOperations>(
     buffer: @mutable [u8]
 ) -> |filesystem|::IoResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -875,27 +949,30 @@ machine console_read_stdin_bytes<const Bytes: ConsoleByteOperations>(
         requires position <= total
         terminates by total - position
         reaches |process|::StandardInput
-        blocks? {
-        transition position < total && position < buffer.length {
+        blocks?
+    {
+        let observed: ByteRead = match position < total && position < buffer.length {
+            true -> blocks? Bytes::read_byte(),
+            false -> ByteRead::Eof
+        };
+        match position < buffer.length && observed in ByteRead::Byte {
             true -> {
-                let observed: ByteRead = blocks? Bytes::read_byte();
-                transition observed {
-                    ByteRead::Byte { value } -> {
-                        buffer[position] = |numeric|::narrow_i32_to_u8_wrapping(value);
-                        blocks? read_loop(buffer, position + 1, total)
-                    },
-                    ByteRead::Eof -> (|filesystem|::IoResult::Ok { count: position }),
-                    ByteRead::Error -> error_or_partial(position)
-                }
+                buffer[position] = |numeric|::narrow_i32_to_u8_wrapping(observed.value);
             },
-            false -> (|filesystem|::IoResult::Ok { count: position })
+            false -> {}
+        };
+        transition {
+            observed in ByteRead::Error -> error_or_partial(position),
+            position < total && observed in ByteRead::Byte -> blocks? read_loop(buffer, position + 1, total),
+            _ -> (|filesystem|::IoResult::Ok { count: position })
         }
     }
 
     machine error_or_partial(
         position: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition position > 0 {
             true -> (|filesystem|::IoResult::Ok { count: position }),
             false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::Other })
@@ -909,10 +986,27 @@ data ConsoleChunkWrite {
     kind: |filesystem|::ErrorKind;
 }
 
+machine posix_console_read_error(
+    count: i64
+) -> |filesystem|::IoResult
+    reaches none
+{
+    |filesystem|::IoResult::Error { kind: posix_console_error_kind(count) }
+}
+
+machine posix_chunk_error(
+    count: i64
+) -> ConsoleChunkWrite
+    reaches none
+{
+    ConsoleChunkWrite { ok: false, count: 0, kind: posix_console_error_kind(count) }
+}
+
 machine posix_console_error_kind(
     code: i64
 ) -> |filesystem|::ErrorKind
-    reaches none {
+    reaches none
+{
     transition code {
         -4 -> |filesystem|::ErrorKind::Interrupted,
         -9 -> |filesystem|::ErrorKind::BadDescriptor,
@@ -927,7 +1021,8 @@ machine linux_x86_console_read_stdin_bytes(
     buffer: @mutable [u8]
 ) -> |filesystem|::IoResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -942,12 +1037,13 @@ machine linux_x86_console_read_stdin_bytes(
         requires total > 0, total == buffer.length
         terminates by eintr_left
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         let count: i64 = blocks? read_once(buffer, total);
         transition {
             count >= 0 -> (|filesystem|::IoResult::Ok { count: count as u64 }),
             count == -4 && eintr_left > 0 -> blocks? retry_read(buffer, total, eintr_left - 1),
-            _ -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+            _ -> posix_console_read_error(count)
         }
     }
 
@@ -957,7 +1053,8 @@ machine linux_x86_console_read_stdin_bytes(
     ) -> i64
         requires total > 0, total == buffer.length
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         transition total <= 2147479552 {
             true -> blocks? |console_io|::LinuxX86ConsoleIo::read_slice(0, buffer),
             false -> blocks? |console_io|::LinuxX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
@@ -969,7 +1066,8 @@ machine linux_arm64_console_read_stdin_bytes(
     buffer: @mutable [u8]
 ) -> |filesystem|::IoResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -984,12 +1082,13 @@ machine linux_arm64_console_read_stdin_bytes(
         requires total > 0, total == buffer.length
         terminates by eintr_left
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         let count: i64 = blocks? read_once(buffer, total);
         transition {
             count >= 0 -> (|filesystem|::IoResult::Ok { count: count as u64 }),
             count == -4 && eintr_left > 0 -> blocks? retry_read(buffer, total, eintr_left - 1),
-            _ -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+            _ -> posix_console_read_error(count)
         }
     }
 
@@ -999,7 +1098,8 @@ machine linux_arm64_console_read_stdin_bytes(
     ) -> i64
         requires total > 0, total == buffer.length
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         transition total <= 2147479552 {
             true -> blocks? |console_io|::LinuxArm64ConsoleIo::read_slice(0, buffer),
             false -> blocks? |console_io|::LinuxArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
@@ -1011,7 +1111,8 @@ machine darwin_arm64_console_read_stdin_bytes(
     buffer: @mutable [u8]
 ) -> |filesystem|::IoResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1026,12 +1127,13 @@ machine darwin_arm64_console_read_stdin_bytes(
         requires total > 0, total == buffer.length
         terminates by eintr_left
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         let count: i64 = blocks? read_once(buffer, total);
         transition {
             count >= 0 -> (|filesystem|::IoResult::Ok { count: count as u64 }),
             count == -4 && eintr_left > 0 -> blocks? retry_read(buffer, total, eintr_left - 1),
-            _ -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+            _ -> posix_console_read_error(count)
         }
     }
 
@@ -1041,7 +1143,8 @@ machine darwin_arm64_console_read_stdin_bytes(
     ) -> i64
         requires total > 0, total == buffer.length
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         transition total <= 2147479552 {
             true -> blocks? |console_io|::DarwinArm64ConsoleIo::read_slice(0, buffer),
             false -> blocks? |console_io|::DarwinArm64ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
@@ -1053,7 +1156,8 @@ machine darwin_x86_console_read_stdin_bytes(
     buffer: @mutable [u8]
 ) -> |filesystem|::IoResult
     reaches |process|::StandardInput
-    blocks? {
+    blocks?
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1068,12 +1172,13 @@ machine darwin_x86_console_read_stdin_bytes(
         requires total > 0, total == buffer.length
         terminates by eintr_left
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         let count: i64 = blocks? read_once(buffer, total);
         transition {
             count >= 0 -> (|filesystem|::IoResult::Ok { count: count as u64 }),
             count == -4 && eintr_left > 0 -> blocks? retry_read(buffer, total, eintr_left - 1),
-            _ -> (|filesystem|::IoResult::Error { kind: posix_console_error_kind(count) })
+            _ -> posix_console_read_error(count)
         }
     }
 
@@ -1083,7 +1188,8 @@ machine darwin_x86_console_read_stdin_bytes(
     ) -> i64
         requires total > 0, total == buffer.length
         reaches |process|::StandardInput
-        blocks? {
+        blocks?
+    {
         transition total <= 2147479552 {
             true -> blocks? |console_io|::DarwinX86ConsoleIo::read_slice(0, buffer),
             false -> blocks? |console_io|::DarwinX86ConsoleIo::read_slice(0, @mutable buffer[0..2147479552])
@@ -1094,7 +1200,8 @@ machine darwin_x86_console_read_stdin_bytes(
 machine linux_x86_console_write_stdout_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1109,7 +1216,8 @@ machine linux_x86_console_write_stdout_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let chunk: ConsoleChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -1122,7 +1230,8 @@ machine linux_x86_console_write_stdout_bytes(
         chunk: ConsoleChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -1136,7 +1245,8 @@ machine linux_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ConsoleChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -1150,7 +1260,8 @@ machine linux_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -1165,7 +1276,8 @@ machine linux_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -1178,7 +1290,8 @@ machine linux_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -1194,13 +1307,14 @@ machine linux_x86_console_write_stdout_bytes(
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let count: i64 = |console_io|::LinuxX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ConsoleChunkWrite { ok: false, count: 0, kind: posix_console_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -1208,7 +1322,8 @@ machine linux_x86_console_write_stdout_bytes(
 machine linux_arm64_console_write_stdout_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1223,7 +1338,8 @@ machine linux_arm64_console_write_stdout_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let chunk: ConsoleChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -1236,7 +1352,8 @@ machine linux_arm64_console_write_stdout_bytes(
         chunk: ConsoleChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -1250,7 +1367,8 @@ machine linux_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ConsoleChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -1264,7 +1382,8 @@ machine linux_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -1279,7 +1398,8 @@ machine linux_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -1292,7 +1412,8 @@ machine linux_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -1308,13 +1429,14 @@ machine linux_arm64_console_write_stdout_bytes(
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let count: i64 = |console_io|::LinuxArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ConsoleChunkWrite { ok: false, count: 0, kind: posix_console_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -1322,7 +1444,8 @@ machine linux_arm64_console_write_stdout_bytes(
 machine darwin_arm64_console_write_stdout_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1337,7 +1460,8 @@ machine darwin_arm64_console_write_stdout_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let chunk: ConsoleChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -1350,7 +1474,8 @@ machine darwin_arm64_console_write_stdout_bytes(
         chunk: ConsoleChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -1364,7 +1489,8 @@ machine darwin_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ConsoleChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -1378,7 +1504,8 @@ machine darwin_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -1393,7 +1520,8 @@ machine darwin_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -1406,7 +1534,8 @@ machine darwin_arm64_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -1422,13 +1551,14 @@ machine darwin_arm64_console_write_stdout_bytes(
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let count: i64 = |console_io|::DarwinArm64ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ConsoleChunkWrite { ok: false, count: 0, kind: posix_console_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }
@@ -1436,7 +1566,8 @@ machine darwin_arm64_console_write_stdout_bytes(
 machine darwin_x86_console_write_stdout_bytes(
     buffer: @[u8]
 ) -> |filesystem|::IoResult
-    reaches |process|::StandardOutput {
+    reaches |process|::StandardOutput
+{
     let total: u64 = buffer.length;
     transition total == 0 {
         true -> (|filesystem|::IoResult::Ok { count: 0 }),
@@ -1451,7 +1582,8 @@ machine darwin_x86_console_write_stdout_bytes(
     ) -> |filesystem|::IoResult
         requires total == buffer.length, position <= total, remaining <= total
         terminates by remaining
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let chunk: ConsoleChunkWrite = write_step(buffer, position, remaining, total);
         let total_count: u64 = chunk.count;
         transition chunk.ok && total_count > 0 && total_count <= remaining && total_count <= total - position {
@@ -1464,7 +1596,8 @@ machine darwin_x86_console_write_stdout_bytes(
         chunk: ConsoleChunkWrite,
         total: u64
     ) -> |filesystem|::IoResult
-        reaches none {
+        reaches none
+    {
         transition chunk.ok {
             true -> (|filesystem|::IoResult::Ok { count: total }),
             false -> (|filesystem|::IoResult::Error { kind: chunk.kind })
@@ -1478,7 +1611,8 @@ machine darwin_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position <= total, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition remaining > 0 && position < total {
             true -> pick_chunk(buffer, position, remaining, total),
             false -> (ConsoleChunkWrite { ok: true, count: 0, kind: |filesystem|::ErrorKind::Other })
@@ -1492,7 +1626,8 @@ machine darwin_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, remaining > 0, remaining <= total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let max_slice: u64 = total - position;
         transition remaining <= max_slice {
             true -> clamp_chunk(buffer, position, remaining, total),
@@ -1507,7 +1642,8 @@ machine darwin_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, room > 0, room <= total, room <= total - position
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition room <= 2147479552 {
             true -> write_chunk_with_eintr(buffer, position, room, total, 1024),
             false -> send_cap(buffer, position, total)
@@ -1520,7 +1656,8 @@ machine darwin_x86_console_write_stdout_bytes(
         total: u64
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         transition 2147479552 <= total - position {
             true -> write_chunk_with_eintr(buffer, position, 2147479552, total, 1024),
             false -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::InvalidInput })
@@ -1536,13 +1673,14 @@ machine darwin_x86_console_write_stdout_bytes(
     ) -> ConsoleChunkWrite
         requires total == buffer.length, position < total, chunk_len > 0, chunk_len <= 2147479552, chunk_len <= total - position
         terminates by eintr_left
-        reaches |process|::StandardOutput {
+        reaches |process|::StandardOutput
+    {
         let count: i64 = |console_io|::DarwinX86ConsoleIo::write_slice(1, @buffer[position..position + chunk_len]);
         transition {
             count > 0 -> (ConsoleChunkWrite { ok: true, count: count as u64, kind: |filesystem|::ErrorKind::Other }),
             count == -4 && eintr_left > 0 -> write_chunk_with_eintr(buffer, position, chunk_len, total, eintr_left - 1),
             count == 0 -> (ConsoleChunkWrite { ok: false, count: 0, kind: |filesystem|::ErrorKind::WriteZero }),
-            _ -> (ConsoleChunkWrite { ok: false, count: 0, kind: posix_console_error_kind(count) })
+            _ -> posix_chunk_error(count)
         }
     }
 }

@@ -16,7 +16,7 @@ public machine reduce(
     width: u16,
     signed: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         width == 64 -> true,
         width == 0 || width > 63 -> false,
         _ -> {
@@ -41,7 +41,8 @@ public machine reduce(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine skip_if_less(
@@ -76,7 +77,7 @@ machine min_max(
         true -> bias(table, out),
         false -> {}
     };
-    transition {
+    let outcome: bool8 = match {
         predicate == 4 || predicate == 5 -> {
             skip_if_less(table, out, 5, 6);
             |tape|::pair(table, out, |tape|::MOV, 7, 4);
@@ -88,7 +89,8 @@ machine min_max(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // R5 and R6 hold copied operands. The operation may alias either input
@@ -397,7 +399,7 @@ machine saturating_div_rem(
         true -> |tape|::MOD,
         false -> |tape|::DIV
     };
-    transition {
+    let outcome: bool8 = match {
         !signed && width == 64 -> div_rem(table, out, is_rem, |machine_forms|::DIV_UNSIGNED),
         !reduce(table, out, 7, width, signed) || !reduce(table, out, 6, width, signed) -> false,
         !signed -> {
@@ -427,7 +429,8 @@ machine saturating_div_rem(
             |tape|::resolve(table, out, done);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Word operations detect overflow from both inputs. Narrow operations
@@ -446,7 +449,7 @@ machine saturating_integer(
         _ -> 0
     };
     let subtract: bool8 = opcode == |tape|::SUB;
-    transition {
+    let outcome: bool8 = match {
         form.carrier >= |arithmetic|::SAT_CARRIER_COUNT -> false,
         form.operation == |arithmetic|::SAT_OP_DIVIDE || form.operation == |arithmetic|::SAT_OP_REMAINDER ->
             saturating_div_rem(table, out, form.carrier, form.operation == |arithmetic|::SAT_OP_REMAINDER),
@@ -480,7 +483,7 @@ machine saturating_integer(
                 },
                 false -> true
             };
-            transition {
+            match {
                 !capped -> false,
                 !signed && !subtract -> true,
                 _ -> {
@@ -490,7 +493,8 @@ machine saturating_integer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 64-bit division and remainder from R5 (dividend) and R6 (divisor) into R7.
@@ -507,7 +511,7 @@ machine div_rem(
         true -> |tape|::MOD,
         false -> |tape|::DIV
     };
-    transition {
+    let outcome: bool8 = match {
         mode == |machine_forms|::DIV_SIGNED -> {
             |tape|::pair(table, out, operation, 7, 6);
             true
@@ -609,7 +613,8 @@ machine div_rem(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // 64-bit wrapping shifts from R5 (value, copied in R7) and R6 (count) into R7.
@@ -622,7 +627,8 @@ machine emit_shift_64_binary_step(
     step: u64,
     is_right: bool8
 )
-    requires step >= 1u64 && step <= 32u64 {
+    requires step >= 1u64 && step <= 32u64
+{
     |tape|::immediate(table, out, 3u8, step);
     |tape|::pair(table, out, |tape|::JLT, 8u8, 3u8);
     let skip: u64 = |tape|::forward(table, out);
@@ -771,13 +777,13 @@ machine trapping_integer(
     let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(carrier);
     let operand_width: u16 = |arithmetic|::saturating_carrier_bits(operand);
     let operand_signed: bool8 = |arithmetic|::saturating_carrier_is_signed(operand);
-    transition {
+    let outcome: bool8 = match {
         site.psi_operation == 0 || op_kind >= |arithmetic|::TRAP_OP_COUNT || carrier >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT ->
             false,
         op_kind < |arithmetic|::TRAP_OP_SHIFT_LEFT && carrier != operand -> false,
         unary && ((op_kind == |arithmetic|::TRAP_OP_CONVERT_SIGNED) != operand_signed) -> false,
         unary -> {
-            transition reduce(table, out, 7, operand_width, operand_signed) {
+            match reduce(table, out, 7, operand_width, operand_signed) {
                 false -> false,
                 true -> {
                     match {
@@ -811,7 +817,7 @@ machine trapping_integer(
                 |arithmetic|::TRAP_OP_SUBTRACT -> |tape|::SUB,
                 _ -> |tape|::MUL
             };
-            transition {
+            match {
                 width == 64 && opcode == |tape|::MUL -> {
                     mul_64_checked(table, out, signed, true);
                     true
@@ -837,7 +843,7 @@ machine trapping_integer(
         },
         op_kind == |arithmetic|::TRAP_OP_DIVIDE || op_kind == |arithmetic|::TRAP_OP_REMAINDER -> {
             let is_rem: bool8 = op_kind == |arithmetic|::TRAP_OP_REMAINDER;
-            transition {
+            match {
                 width == 64 ->
                     div_rem(
                         table,
@@ -880,7 +886,7 @@ machine trapping_integer(
             }
         },
         _ -> {
-            transition !reduce(table, out, 7, width, signed) || !reduce(table, out, 6, operand_width, operand_signed) {
+            match !reduce(table, out, 7, width, signed) || !reduce(table, out, 6, operand_width, operand_signed) {
                 true -> false,
                 false -> {
                     let max_shift: u64 = match width {
@@ -924,7 +930,8 @@ machine trapping_integer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Zero-extending little-endian memory load from `R5 + op.memory_offset` into `destination`.
@@ -937,8 +944,9 @@ machine load_mem_le_tail(
     scale: u64
 )
     requires byte_index <= width && width <= 7u8
-    terminates by width - byte_index {
-    transition byte_index < width {
+    terminates by width - byte_index
+{
+    match byte_index < width {
         false -> {},
         true -> {
             |tape|::pair(table, out, |tape|::ADD, 5, 3);
@@ -948,7 +956,7 @@ machine load_mem_le_tail(
             |tape|::pair(table, out, |tape|::ADD, destination, 8);
             load_mem_le_tail(table, out, destination, byte_index + 1u8, width, scale *% 256u64)
         }
-    }
+    };
 }
 
 machine load_mem(
@@ -960,7 +968,7 @@ machine load_mem(
         true -> 8u8,
         false -> operation.memory_width_bytes
     };
-    transition {
+    let outcome: bool8 = match {
         operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         width > 8u8 -> false,
         _ -> {
@@ -986,7 +994,8 @@ machine load_mem(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine store_mem_le_bytes(
@@ -995,16 +1004,17 @@ machine store_mem_le_bytes(
     remaining: u8
 )
     requires remaining >= 1u8 && remaining <= 7u8
-    terminates by remaining {
+    terminates by remaining
+{
     |tape|::pair(table, out, |tape|::STOREB, 5, 6);
-    transition remaining > 1u8 {
+    match remaining > 1u8 {
         false -> {},
         true -> {
             |tape|::pair(table, out, |tape|::ADD, 5, 3);
             |tape|::pair(table, out, |tape|::DIV, 6, 4);
             store_mem_le_bytes(table, out, remaining - 1u8)
         }
-    }
+    };
 }
 
 machine is_allocatable_register(
@@ -1026,7 +1036,7 @@ machine store_mem(
         true -> 8u8,
         false -> operation.memory_width_bytes
     };
-    transition {
+    let outcome: bool8 = match {
         operation.destination_preg != |bound|::PHYS_REG_NONE || operation.destination_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         width > 8u8 -> false,
         (width == 8u8 || width == 1u8) && is_allocatable_register(operation.source_left_preg, operation.source_left_spill_slot) && is_allocatable_register(operation.source_right_preg, operation.source_right_spill_slot) -> {
@@ -1078,7 +1088,8 @@ machine store_mem(
             };
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine store_mem_fallback(
@@ -1088,8 +1099,9 @@ machine store_mem_fallback(
     operation: @|bound|::BoundInstructionEntry,
     width: u8
 ) -> bool8
-    requires width >= 1u8 && width <= 8u8 {
-    transition !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 5) || !|frame|::read_home(
+    requires width >= 1u8 && width <= 8u8
+{
+    let outcome: bool8 = match !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 5) || !|frame|::read_home(
             table,
             out,
             func,
@@ -1106,7 +1118,7 @@ machine store_mem_fallback(
                 },
                 false -> {}
             };
-            transition {
+            match {
                 width == 8u8 -> {
                     |tape|::pair(table, out, |tape|::STORE, 5, 6);
                     true
@@ -1127,7 +1139,8 @@ machine store_mem_fallback(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // R7 accumulates R5 & R6 from the high bits. The wrapping sum counts
@@ -1223,7 +1236,8 @@ machine shl_64_imm(
     destination: u8,
     amount: u8
 )
-    requires amount < 64u8 {
+    requires amount < 64u8
+{
     match {
         amount == 0u8 -> {},
         amount == 1u8 -> |tape|::pair(table, out, |tape|::ADD, destination, destination),
@@ -1243,7 +1257,8 @@ machine shr_64_imm(
     amount: u8,
     signed: bool8
 )
-    requires amount < 64u8 && destination != 3u8 && destination != 4u8 {
+    requires amount < 64u8 && destination != 3u8 && destination != 4u8
+{
     match {
         amount == 0u8 -> {},
         amount == 63u8 -> {
@@ -1290,7 +1305,7 @@ machine shr_64_imm(
 machine low_bit_mask_width(
     mask: u64
 ) -> u16 {
-    match mask == 0u64 || mask == 18446744073709551615u64 || (mask & (mask +% 1u64)) != 0u64 {
+    transition mask == 0u64 || mask == 18446744073709551615u64 || (mask & (mask +% 1u64)) != 0u64 {
         true -> 0u16,
         false -> count_low_ones(mask, 0u16)
     }
@@ -1300,7 +1315,8 @@ machine low_bit_mask_width(
         bits: u16
     ) -> u16
         requires bits <= 63u16
-        terminates by 64u16 - bits {
+        terminates by 64u16 - bits
+    {
         transition remaining == 0u64 || bits == 63u16 {
             true -> bits,
             false -> count_low_ones(remaining >> 1u64, bits + 1u16)
@@ -1314,7 +1330,8 @@ machine ror_64_imm(
     out: @mutable [u8],
     amount: u8
 )
-    requires amount < 64u8 {
+    requires amount < 64u8
+{
     match amount == 0u8 {
         true -> {},
         false -> {
@@ -1337,14 +1354,15 @@ machine bitfield_extract(
 ) -> bool8 {
     let lsb: u8 = operation.shift_amount;
     let width: u64 = operation.immediate_value;
-    transition {
+    let outcome: bool8 = match {
         operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         lsb < 1u8 || lsb > 63u8 || width < 1u64 || width > 64u64 - (lsb as u64) -> false,
         _ -> {
             shr_64_imm(table, out, 7u8, lsb, false);
             reduce(table, out, 7, width as u16, signed)
         }
-    }
+    };
+    outcome
 }
 
 // Shifted/extended ALU (`SEL_OP_SHIFTED_ALU_RR`): `lhs <op> (rhs <shift/ext>)`.
@@ -1361,7 +1379,7 @@ machine shifted_alu_rr(
     let ext_opt: u8 = (shift_amount >> 3u8) & 7u8;
     let ext_imm3: u8 = shift_amount & 7u8;
     let ext_invalid: bool8 = is_ext && (shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
-    transition {
+    let outcome: bool8 = match {
         aux < 1u8 || aux > 10u8 || ext_invalid || (!is_ext && shift_kind == 3u8 && aux < 3u8) -> false,
         _ -> {
             |tape|::pair(table, out, |tape|::MOV, 11, 5);
@@ -1396,7 +1414,7 @@ machine shifted_alu_rr(
                     true
                 }
             };
-            transition rhs_ok {
+            match rhs_ok {
                 false -> false,
                 true -> {
                     match aux >= 6u8 && aux <= 8u8 {
@@ -1421,7 +1439,8 @@ machine shifted_alu_rr(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reverse the 4 bytes of unsigned 32-bit `src` (`0 <= src < 2^32`) into `dst`.
@@ -1455,7 +1474,8 @@ machine emit_clz_binary_step(
     out: @mutable [u8],
     step: u64
 )
-    requires step >= 2u64 && step <= 32u64 {
+    requires step >= 2u64 && step <= 32u64
+{
     let limit: u64 = 1u64 <<% (64u64 - step);
     |tape|::pair(table, out, |tape|::JLT, 5u8, 3u8);
     let skip_neg: u64 = |tape|::forward(table, out);
@@ -1480,7 +1500,8 @@ machine emit_ctz_binary_step(
     out: @mutable [u8],
     step: u64
 )
-    requires step >= 1u64 && step <= 32u64 {
+    requires step >= 1u64 && step <= 32u64
+{
     let modulus: u64 = 1u64 <<% step;
     |tape|::immediate(table, out, 4u8, modulus);
     |tape|::pair(table, out, |tape|::MOV, 8u8, 5u8);
@@ -1624,7 +1645,7 @@ machine scalar_bit_op(
     let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES
         || aux == |machine_forms|::BIT_OP_COUNT_ONES;
     let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
-    transition {
+    let outcome: bool8 = match {
         operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         !valid_aux || !valid_width -> false,
         !reduce(table, out, 7, width as u16, false) -> false,
@@ -1720,7 +1741,8 @@ machine scalar_bit_op(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 machine calculate(
@@ -1732,20 +1754,20 @@ machine calculate(
     op_entry: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let code: u8 = op_entry.opcode;
-    transition {
+    let outcome: bool8 = match {
         code == |machine_forms|::OP_MOV_IMM64 -> {
             |tape|::immediate(table, out, 7, op_entry.immediate_value);
             true
         },
         code == |machine_forms|::OP_FRAME_ADDRESS -> {
-            transition op_entry.source_left_preg != |bound|::PHYS_REG_NONE || op_entry.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op_entry.source_right_preg != |bound|::PHYS_REG_NONE
+            match op_entry.source_left_preg != |bound|::PHYS_REG_NONE || op_entry.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || op_entry.source_right_preg != |bound|::PHYS_REG_NONE
                     || op_entry.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                 true -> false,
                 false -> |frame|::frame_address(table, out, func, op_entry.memory_offset as u64, 7u8)
             }
         },
         code == |machine_forms|::OP_RESULT_POINTER || (code == |machine_forms|::OP_COPY_I64 && func.indirect_result && op_entry.source_left_preg == 0u8 && op_entry.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
-            transition !func.indirect_result || op_entry.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op_entry.source_left_preg != |bound|::PHYS_REG_NONE
+            match !func.indirect_result || op_entry.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (op_entry.source_left_preg != |bound|::PHYS_REG_NONE
                     && op_entry.source_left_preg != 0u8) || op_entry.source_right_preg != |bound|::PHYS_REG_NONE || op_entry.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                 true -> false,
                 false -> {
@@ -1768,7 +1790,7 @@ machine calculate(
         code == |machine_forms|::OP_LOAD_MEM -> load_mem(table, out, op_entry),
         _ -> {
             |tape|::pair(table, out, |tape|::MOV, 7, 5);
-            transition {
+            match {
                 code == |machine_forms|::OP_COPY_I64 -> true,
                 |machine_forms|::is_extension(code) -> {
                     let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(code, op_entry.word_extension);
@@ -1812,7 +1834,7 @@ machine calculate(
                         },
                         _ -> |frame|::read_home(table, out, func, op_entry.source_right_preg, op_entry.source_right_spill_slot, 6)
                     };
-                    transition {
+                    match {
                         !ready -> false,
                         code == |machine_forms|::OP_ALPHA_MIN_MAX -> min_max(table, out, op_entry.auxiliary_kind),
                         code == |machine_forms|::OP_ALPHA_COMPARE_RR || code == |machine_forms|::OP_ALPHA_COMPARE_RI ->
@@ -1927,7 +1949,8 @@ machine calculate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const DIRECT_FALLBACK: u8 = 0u8;
@@ -1971,7 +1994,7 @@ machine emit_direct_register(
     operation: @|bound|::BoundInstructionEntry
 ) -> u8 {
     let dst_reg: u8 = operation.destination_preg;
-    transition !is_allocatable_register(dst_reg, operation.destination_spill_slot) {
+    let outcome: u8 = match !is_allocatable_register(dst_reg, operation.destination_spill_slot) {
         true -> DIRECT_FALLBACK,
         false -> {
             let code: u8 = operation.opcode;
@@ -1979,13 +2002,13 @@ machine emit_direct_register(
             let right_reg: u8 = operation.source_right_preg;
             let left_in_reg: bool8 = is_allocatable_register(left_reg, operation.source_left_spill_slot);
             let right_in_reg: bool8 = is_allocatable_register(right_reg, operation.source_right_spill_slot);
-            transition {
+            match {
                 code == |machine_forms|::OP_MOV_IMM64 -> {
                     |tape|::immediate(table, out, dst_reg, operation.immediate_value);
                     DIRECT_EMITTED
                 },
                 code == |machine_forms|::OP_FRAME_ADDRESS -> {
-                    transition operation.source_left_preg != |bound|::PHYS_REG_NONE || operation.source_left_spill_slot != |bound|::SPILL_SLOT_NONE
+                    match operation.source_left_preg != |bound|::PHYS_REG_NONE || operation.source_left_spill_slot != |bound|::SPILL_SLOT_NONE
                             || operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                         true -> DIRECT_REJECTED,
                         false ->
@@ -1996,7 +2019,7 @@ machine emit_direct_register(
                     }
                 },
                 code == |machine_forms|::OP_RESULT_POINTER || (code == |machine_forms|::OP_COPY_I64 && func.indirect_result && operation.source_left_preg == 0u8 && operation.source_left_spill_slot == |bound|::SPILL_SLOT_NONE) -> {
-                    transition !func.indirect_result || operation.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (operation.source_left_preg != |bound|::PHYS_REG_NONE
+                    match !func.indirect_result || operation.source_left_spill_slot != |bound|::SPILL_SLOT_NONE || (operation.source_left_preg != |bound|::PHYS_REG_NONE
                             && operation.source_left_preg != 0u8) || operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE {
                         true -> DIRECT_REJECTED,
                         false -> {
@@ -2052,7 +2075,7 @@ machine emit_direct_register(
                         true -> |tape|::MOD,
                         false -> |tape|::DIV
                     };
-                    transition {
+                    match {
                         dst_reg == left_reg -> {
                             |tape|::pair(table, out, div_opcode, dst_reg, right_reg);
                             DIRECT_EMITTED
@@ -2075,7 +2098,7 @@ machine emit_direct_register(
                         true -> 8u8,
                         false -> operation.memory_width_bytes
                     };
-                    transition {
+                    match {
                         operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE || width > 8u8 ->
                             DIRECT_REJECTED,
                         width == 8u8 || width == 1u8 -> {
@@ -2110,7 +2133,7 @@ machine emit_direct_register(
                     }
                 },
                 code == |machine_forms|::OP_MUL_ADD_SHIFTED && left_in_reg -> {
-                    transition operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE
+                    match operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE
                             || operation.auxiliary_kind < 1u8 || operation.auxiliary_kind > 63u8 || operation.shift_amount > 63u8 {
                         true -> DIRECT_REJECTED,
                         false -> {
@@ -2132,7 +2155,7 @@ machine emit_direct_register(
                 },
                 code == |machine_forms|::OP_ALPHA_COMPARE_RR && left_in_reg && right_in_reg -> {
                     let predicate: u8 = operation.auxiliary_kind;
-                    transition {
+                    match {
                         predicate > 4u8 -> DIRECT_REJECTED,
                         predicate == 2u8 || predicate == 4u8 -> {
                             |tape|::immediate(table, out, 3u8, 9223372036854775808u64);
@@ -2156,7 +2179,7 @@ machine emit_direct_register(
                 },
                 code == |machine_forms|::OP_ALPHA_COMPARE_RI && left_in_reg -> {
                     let predicate: u8 = operation.auxiliary_kind;
-                    transition {
+                    match {
                         predicate > 4u8 -> DIRECT_REJECTED,
                         predicate == 0u8 && operation.immediate_value == 0u64 -> {
                             let res_reg: u8 = match dst_reg != left_reg {
@@ -2208,7 +2231,7 @@ machine emit_direct_register(
                         |machine_forms|::OP_SUB_RR -> |tape|::SUB,
                         _ -> |tape|::MUL
                     };
-                    transition {
+                    match {
                         dst_reg == left_reg -> {
                             |tape|::pair(table, out, arith_opcode, dst_reg, right_reg);
                             DIRECT_EMITTED
@@ -2234,7 +2257,7 @@ machine emit_direct_register(
                 },
                 (code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI || code == |machine_forms|::OP_MUL_RI) && operation.auxiliary_kind == |machine_forms|::ARITH_WRAPPING && left_in_reg -> {
                     let imm: u64 = operation.immediate_value;
-                    transition {
+                    match {
                         (code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI) && imm == 0u64 -> {
                             match dst_reg != left_reg {
                                 true -> |tape|::pair(table, out, |tape|::MOV, dst_reg, left_reg),
@@ -2283,7 +2306,7 @@ machine emit_direct_register(
                     }
                 },
                 code == |machine_forms|::OP_SHL_RI && left_in_reg -> {
-                    transition operation.shift_amount >= 64u8 {
+                    match operation.shift_amount >= 64u8 {
                         true -> DIRECT_REJECTED,
                         false -> {
                             match dst_reg != left_reg {
@@ -2296,7 +2319,7 @@ machine emit_direct_register(
                     }
                 },
                 (code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI) && left_in_reg -> {
-                    transition operation.shift_amount >= 64u8 || dst_reg == 3u8 || dst_reg == 4u8 {
+                    match operation.shift_amount >= 64u8 || dst_reg == 3u8 || dst_reg == 4u8 {
                         true -> DIRECT_REJECTED,
                         false -> {
                             match dst_reg != left_reg {
@@ -2310,7 +2333,7 @@ machine emit_direct_register(
                 },
                 |machine_forms|::is_extension(code) && left_in_reg -> {
                     let form: |arithmetic|::IntegerWordExtension = |machine_forms|::extension(code, operation.word_extension);
-                    transition form.bits == 0u8 || form.bits >= 64u8 {
+                    match form.bits == 0u8 || form.bits >= 64u8 {
                         true -> DIRECT_REJECTED,
                         false -> reduce_direct(table, out, dst_reg, left_reg, form.bits as u16, form.signed)
                     }
@@ -2368,7 +2391,8 @@ machine emit_direct_register(
                 _ -> DIRECT_FALLBACK
             }
         }
-    }
+    };
+    outcome
 
     machine reduce_direct(
         table: @mutable |tape|::Tape,
@@ -2390,7 +2414,7 @@ machine emit_direct_register(
             true -> |tape|::reset_const_cache(table),
             false -> {}
         };
-        match ok {
+        transition ok {
             true -> DIRECT_EMITTED,
             false -> DIRECT_REJECTED
         }
@@ -2412,7 +2436,7 @@ machine copy_bytes(
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let byte_count: u64 = operation.immediate_value;
-    transition {
+    let outcome: bool8 = match {
         byte_count > ALPHA_MAX_BULK_BYTES -> false,
         byte_count == 0u64 -> true,
         !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 5u8) || !|frame|::read_home(table, out, func, operation.source_right_preg, operation.source_right_spill_slot, 6u8) ->
@@ -2542,7 +2566,8 @@ machine copy_bytes(
             |tape|::resolve(table, out, done_same);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Emits zero-initialization of `byte_count` bytes at `destination` (dst_ptr).
@@ -2556,7 +2581,7 @@ machine zero_bytes(
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let byte_count: u64 = operation.immediate_value;
-    transition {
+    let outcome: bool8 = match {
         byte_count > ALPHA_MAX_BULK_BYTES -> false,
         byte_count == 0u64 -> true,
         !|frame|::read_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 5u8) -> false,
@@ -2626,7 +2651,8 @@ machine zero_bytes(
             };
             true
         }
-    }
+    };
+    outcome
 }
 
 // Reuses `byte_sequences.omg::emit_byte_sequence_predicate` for live
@@ -2639,12 +2665,12 @@ machine byte_sequence_equal(
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let first: u64 = operation.call_arg_start as u64;
-    transition operation.call_arg_count == 2u16 && first <= bf_arg_rows.length && 2u64 <= bf_arg_rows.length - first && first + 1u64 < bf_arg_rows.length {
+    let outcome: bool8 = match operation.call_arg_count == 2u16 && first <= bf_arg_rows.length && 2u64 <= bf_arg_rows.length - first && first + 1u64 < bf_arg_rows.length {
         false -> false,
         true -> {
             let left_count: |bound|::CallArgument = bf_arg_rows[first];
             let right_count: |bound|::CallArgument = bf_arg_rows[first + 1u64];
-            transition {
+            match {
                 !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 5u8) -> false,
                 !|frame|::read_home(table, out, func, left_count.preg, left_count.spill_slot, 6u8) -> false,
                 !|frame|::read_home(table, out, func, operation.source_right_preg, operation.source_right_spill_slot, 8u8) -> false,
@@ -2653,7 +2679,8 @@ machine byte_sequence_equal(
                 _ -> |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 7u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_byte_sequence(
@@ -2662,19 +2689,20 @@ machine scan_byte_sequence(
     func: @|bound|::BoundFunctionEntry,
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         operation.auxiliary_kind > |byte_seq|::ALPHA_BYTE_PRED_VALID_UTF8 -> false,
         !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 5u8) || !|frame|::read_home(table, out, func, operation.source_right_preg, operation.source_right_spill_slot, 6u8) ->
             false,
         !|byte_seq|::emit_byte_sequence_predicate(table, out, operation.auxiliary_kind, 5u8, 6u8, 7u8) -> false,
         _ -> |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 7u8)
-    }
+    };
+    outcome
 }
 
 machine scalar_float_compare_rel(
     sub_op: u8
 ) -> u8 {
-    match {
+    transition {
         sub_op == |machine_forms|::FLOAT_OP_CMP_EQ_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_EQ_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_EQ,
         sub_op == |machine_forms|::FLOAT_OP_CMP_NE_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_NE_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_NE,
         sub_op == |machine_forms|::FLOAT_OP_CMP_LT_F32 || sub_op == |machine_forms|::FLOAT_OP_CMP_LT_F64 -> |alpha_float|::ALPHA_FLOAT_CMP_LT,
@@ -2694,7 +2722,7 @@ machine emit_scalar_float_op(
         true -> |alpha_float|::ALPHA_FLOAT_F64,
         false -> |alpha_float|::ALPHA_FLOAT_F32
     };
-    transition {
+    let outcome: bool8 = match {
         sub_op == |machine_forms|::FLOAT_OP_ADD_F32 || sub_op == |machine_forms|::FLOAT_OP_ADD_F64 ->
             |alpha_float|::emit_ieee_float_add_sub(table, out, 7u8, 6u8, 7u8, format, false),
         sub_op == |machine_forms|::FLOAT_OP_SUB_F32 || sub_op == |machine_forms|::FLOAT_OP_SUB_F64 ->
@@ -2716,7 +2744,8 @@ machine emit_scalar_float_op(
         sub_op == |machine_forms|::FLOAT_OP_F32_TO_F64 -> |alpha_float|::emit_ieee_float_convert_format(table, out, 7u8, 6u8, |alpha_float|::ALPHA_FLOAT_F64),
         sub_op == |machine_forms|::FLOAT_OP_F64_TO_F32 -> |alpha_float|::emit_ieee_float_convert_format(table, out, 7u8, 6u8, |alpha_float|::ALPHA_FLOAT_F32),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine scalar_float(
@@ -2726,11 +2755,11 @@ machine scalar_float(
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
     let sub_op: u8 = operation.auxiliary_kind;
-    transition sub_op >= |machine_forms|::FLOAT_OP_COUNT {
+    let outcome: bool8 = match sub_op >= |machine_forms|::FLOAT_OP_COUNT {
         true -> false,
         false -> {
             let binary: bool8 = |machine_forms|::float_op_is_binary(sub_op);
-            transition {
+            match {
                 !binary && (operation.source_right_preg != |bound|::PHYS_REG_NONE || operation.source_right_spill_slot != |bound|::SPILL_SLOT_NONE) -> false,
                 !|frame|::read_home(table, out, func, operation.source_left_preg, operation.source_left_spill_slot, 6u8) -> false,
                 binary && !|frame|::read_home(table, out, func, operation.source_right_preg, operation.source_right_spill_slot, 7u8) -> false,
@@ -2738,7 +2767,8 @@ machine scalar_float(
                 _ -> |frame|::write_home(table, out, func, operation.destination_preg, operation.destination_spill_slot, 7u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit(
@@ -2750,7 +2780,7 @@ public machine emit(
     bf_arg_rows: @[|bound|::CallArgument],
     operation: @|bound|::BoundInstructionEntry
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         operation.opcode == |machine_forms|::OP_NOP -> true,
         operation.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(table, out, func, operation),
         operation.opcode == |machine_forms|::OP_COPY_BYTES -> {
@@ -2810,7 +2840,7 @@ public machine emit(
         },
         _ -> {
             let direct: u8 = emit_direct_register(table, out, func, operation);
-            transition {
+            match {
                 direct == DIRECT_EMITTED -> true,
                 direct == DIRECT_REJECTED -> false,
                 _ -> {
@@ -2833,7 +2863,8 @@ public machine emit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public const ALPHA_CORE_RESIDENT_STORE: u8 = 0u8;
@@ -2847,14 +2878,15 @@ public machine emit_alpha_console_read_byte(
     out: @mutable [u8],
     dst_reg: u8
 ) -> bool8 {
-    transition dst_reg >= 32u8 {
+    let outcome: bool8 = match dst_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::byte(table, out, |tape|::READ);
             |tape|::byte(table, out, dst_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `isa-alpha/selection/operations.rs` (`AlphaConsoleWriteByte`):
@@ -2864,14 +2896,15 @@ public machine emit_alpha_console_write_byte(
     out: @mutable [u8],
     src_reg: u8
 ) -> bool8 {
-    transition src_reg >= 32u8 {
+    let outcome: bool8 = match src_reg >= 32u8 {
         true -> false,
         false -> {
             |tape|::byte(table, out, |tape|::WRITE);
             |tape|::byte(table, out, src_reg);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `isa-alpha/selection/dispatch/operations.rs`: Alpha selects all three

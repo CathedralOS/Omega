@@ -69,7 +69,7 @@ machine settle_part_a_step2(
 ) -> SettleDynamicPartACreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<u32>(n) {
+    let outcome: SettleDynamicPartACreate = match |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|graph|::ReverseCallSite>(move sites);
             |dyn|::release::<u32>(move reverse);
@@ -96,7 +96,8 @@ machine settle_part_a_step2(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine settle_part_a_create(
@@ -106,7 +107,7 @@ machine settle_part_a_create(
     reaches |vm|::OsPageMemory
     requires n <= 4294967294u64
 {
-    transition |dyn|::allocate_zeroed::<|graph|::RankInput>(n) {
+    let outcome: SettleDynamicPartACreate = match |dyn|::allocate_zeroed::<|graph|::RankInput>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as ranks } ->
             match |dyn|::allocate_zeroed::<u32>(n + 1u64) {
@@ -124,7 +125,8 @@ machine settle_part_a_create(
                         |dyn|::CreateOutcome::Ok { buffer as sites } -> settle_part_a_step2(move ranks, move reverse, move sites, n)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine settle_part_a_release(
@@ -148,7 +150,7 @@ machine settle_part_b_step2(
 ) -> SettleDynamicPartBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<|graph|::DfsFrame>(n) {
+    let outcome: SettleDynamicPartBCreate = match |dyn|::allocate_zeroed::<|graph|::DfsFrame>(n) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move finished);
             |dyn|::release::<bool8>(move visited);
@@ -187,7 +189,8 @@ machine settle_part_b_step2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine settle_part_b_create(
@@ -195,7 +198,7 @@ machine settle_part_b_create(
 ) -> SettleDynamicPartBCreate
     reaches |vm|::OsPageMemory
 {
-    transition |dyn|::allocate_zeroed::<u32>(n) {
+    let outcome: SettleDynamicPartBCreate = match |dyn|::allocate_zeroed::<u32>(n) {
         |dyn|::CreateOutcome::Failed -> SettleDynamicPartBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as members } ->
             match |dyn|::allocate_zeroed::<bool8>(n) {
@@ -213,7 +216,8 @@ machine settle_part_b_create(
                         |dyn|::CreateOutcome::Ok { buffer as finished } -> settle_part_b_step2(move members, move visited, move finished, n)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine settle_part_b_release(
@@ -240,12 +244,12 @@ machine run_settle_dynamic(
 ) -> bool8
     requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
 {
-    transition part_a.ranks.length != n || part_a.reverse.length < n + 1 || part_a.sites.length < targets.length || part_a.owners.length < n || part_a.components.length < n
-            || part_b.members.length < n || part_b.visited.length < n || part_b.finished.length < n || part_b.stack.length < n || part_b.work.length < n
-            || part_b.slots.length < n {
+    let outcome: bool8 = match part_a.ranks.length != n || part_a.reverse.length < n + 1 || part_a.sites.length < targets.length || part_a.owners.length < n
+            || part_a.components.length < n || part_b.members.length < n || part_b.visited.length < n || part_b.finished.length < n || part_b.stack.length < n
+            || part_b.work.length < n || part_b.slots.length < n {
         true -> false,
         false -> {
-            transition !prepare(meta, offsets, |dyn|::as_mut_slice::<|graph|::RankInput>(@mutable part_a.ranks), n) {
+            match !prepare(meta, offsets, |dyn|::as_mut_slice::<|graph|::RankInput>(@mutable part_a.ranks), n) {
                 true -> false,
                 false ->
                     settle_with_buffers(
@@ -267,7 +271,8 @@ machine run_settle_dynamic(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settle_dynamic(
@@ -279,11 +284,11 @@ machine settle_dynamic(
     reaches |vm|::OsPageMemory
     requires n <= 4294967294u64 && n == meta.length && offsets.length == n + 1 && targets.length <= 4294967294u64
 {
-    transition settle_part_a_create(n, targets.length) {
+    let outcome: bool8 = match settle_part_a_create(n, targets.length) {
         SettleDynamicPartACreate::Failed -> false,
         SettleDynamicPartACreate::Ok { part as created_a } -> {
             mutable part_a: SettleDynamicPartA = move created_a;
-            transition settle_part_b_create(n) {
+            match settle_part_b_create(n) {
                 SettleDynamicPartBCreate::Failed -> {
                     settle_part_a_release(move part_a);
                     false
@@ -297,7 +302,8 @@ machine settle_dynamic(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine settle_with_buffers(
@@ -350,7 +356,7 @@ machine settle_with_buffers(
         slots
     );
     let count: u64 = summary.component_count as u64;
-    transition !summary.ok || count > n || n > owners.length || n > members.length || count > components.length || !|graph|::rank_components(
+    let outcome: bool8 = match !summary.ok || count > n || n > owners.length || n > members.length || count > components.length || !|graph|::rank_components(
             offsets,
             targets,
             @owners[..n],
@@ -363,7 +369,8 @@ machine settle_with_buffers(
             publish(meta, @owners[..n], @components[..count], n);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine prepare(
@@ -375,7 +382,7 @@ machine prepare(
     requires n < offsets.length && n <= meta.length && n <= ranks.length
     terminates by n
 {
-    transition {
+    let outcome: bool8 = match {
         n == 0 -> true,
         offsets[n - 1] > offsets[n] -> false,
         _ -> {
@@ -386,7 +393,8 @@ machine prepare(
             };
             prepare(meta, offsets, ranks, n - 1)
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -411,5 +419,5 @@ machine publish(
             publish(meta, owners, components, n - 1)
         },
         false -> {}
-    }
+    };
 }

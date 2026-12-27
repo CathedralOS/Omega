@@ -86,7 +86,7 @@ public machine access_admits_referent(
     required_access: u8,
     actual_access: u8
 ) -> bool8 {
-    match required_access == ACCESS_SHARED_BORROW {
+    let outcome: bool8 = match required_access == ACCESS_SHARED_BORROW {
         true -> actual_access == ACCESS_SHARED_BORROW || actual_access == ACCESS_MUTABLE_BORROW,
         _ -> {
             match required_access == ACCESS_MUTABLE_BORROW {
@@ -99,7 +99,8 @@ public machine access_admits_referent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_nonlinear_multiplicity(
@@ -114,7 +115,7 @@ public machine admit_borrowed_window_root(
     required_access: u8
 ) -> u8 {
     let valid_tags: bool8 = required_access <= ACCESS_WRITE_ONLY_BORROW && place.access <= ACCESS_WRITE_ONLY_BORROW && place.multiplicity <= MULTIPLICITY_LINEAR;
-    match place.has_unique_declaration && valid_tags {
+    let outcome: u8 = match place.has_unique_declaration && valid_tags {
         false -> WINDOW_ROOT_REJECTED,
         _ -> {
             match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
@@ -153,7 +154,8 @@ public machine admit_borrowed_window_root(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `borrowed_windows.rs::root_window_loan` and `lower_store` whole-owned-store rule.
@@ -175,7 +177,7 @@ public machine resolve_store_destination_kind(
     place: StoragePlaceDescriptor
 ) -> u8 {
     let valid_tags: bool8 = place.access <= ACCESS_WRITE_ONLY_BORROW && place.multiplicity <= MULTIPLICITY_LINEAR;
-    match place.has_unique_declaration && valid_tags {
+    let outcome: u8 = match place.has_unique_declaration && valid_tags {
         false -> STORE_DESTINATION_REJECTED,
         _ -> {
             match place.place_kind == PLACE_KIND_ENTRY_PARAMETER {
@@ -215,14 +217,15 @@ public machine resolve_store_destination_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_scalar_fields.rs::opened_store_contract`.
 public machine check_opened_store_contract(
     input: OpenedStoreContractInput
 ) -> u8 {
-    match input.has_checked_override {
+    let outcome: u8 = match input.has_checked_override {
         false -> {
             match input.declared_is_callable == input.stored_is_callable && input.declared_scalar_id == input.stored_scalar_id {
                 true -> STORE_CONTRACT_PLAIN,
@@ -235,7 +238,8 @@ public machine check_opened_store_contract(
                 _ -> STORE_CONTRACT_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_scalar_fields.rs::readable_source_type` + atomic backing access check.
@@ -284,7 +288,7 @@ public machine admit_structural_leaf_copy(
     let shared_descriptor_copy: bool8 = check.result_multiplicity == MULTIPLICITY_AFFINE && check.result_is_copyable_carrier;
     let fresh_copyable: bool8 = (check.result_multiplicity == MULTIPLICITY_UNRESTRICTED || shared_descriptor_copy) && !check.result_has_establishments
         && !check.result_has_claims && check.result_matches_producer;
-    match fresh_copyable {
+    let outcome: u8 = match fresh_copyable {
         false -> LEAF_COPY_NOT_FRESH_COPYABLE,
         _ -> {
             let readable_source: bool8 = check.source_access == ACCESS_OWNED || check.source_access == ACCESS_SHARED_BORROW || check.source_access == ACCESS_MUTABLE_BORROW;
@@ -305,7 +309,8 @@ public machine admit_structural_leaf_copy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_establishment.rs::EstablishTrivialAffineLocal` ordinal and empty-record check.
@@ -341,7 +346,8 @@ public machine build_dedup_predecessor_csr(
         && block_count <= counts_and_cursors.length
         && block_count < offsets_out.length
         && edges.length <= predecessors_out.length
-        && edges.length <= 1048576u64 {
+        && edges.length <= 1048576u64
+{
     let grouped: bool8 = match edges.length <= 1u64 {
         true -> true,
         false -> edges_grouped_by_pred(edges, 1u64)
@@ -358,8 +364,9 @@ public machine build_dedup_predecessor_csr(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= edges.length
-        terminates by edges.length - index {
-        transition index < edges.length {
+        terminates by edges.length - index
+    {
+        let outcome: bool8 = match index < edges.length {
             false -> true,
             true -> {
                 match edges[index - 1u64].predecessor_block > edges[index].predecessor_block {
@@ -367,7 +374,8 @@ public machine build_dedup_predecessor_csr(
                     false -> edges_grouped_by_pred(edges, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine edge_seen_earlier(
@@ -378,8 +386,9 @@ public machine build_dedup_predecessor_csr(
         succ: u32
     ) -> bool8
         requires scan_index <= limit_index && limit_index <= edges.length
-        terminates by limit_index - scan_index {
-        transition scan_index < limit_index {
+        terminates by limit_index - scan_index
+    {
+        let outcome: bool8 = match scan_index < limit_index {
             false -> false,
             true -> {
                 let prior: ControlFlowEdge = edges[scan_index];
@@ -388,7 +397,8 @@ public machine build_dedup_predecessor_csr(
                     false -> edge_seen_earlier(edges, scan_index + 1u64, limit_index, pred, succ)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reset_block_scratch(
@@ -398,15 +408,16 @@ public machine build_dedup_predecessor_csr(
         block_index: u64
     )
         requires block_count <= last_seen.length && block_count <= counts.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 last_seen[block_index] = NO_PREDECESSOR_BLOCK;
                 counts[block_index] = 0u64;
                 reset_block_scratch(block_count, last_seen, counts, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine reset_last_seen_only(
@@ -415,14 +426,15 @@ public machine build_dedup_predecessor_csr(
         block_index: u64
     )
         requires block_count <= last_seen.length && block_index <= block_count
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {},
             true -> {
                 last_seen[block_index] = NO_PREDECESSOR_BLOCK;
                 reset_last_seen_only(block_count, last_seen, block_index + 1u64)
             }
-        }
+        };
     }
 
     machine count_unique_predecessors(
@@ -439,8 +451,9 @@ public machine build_dedup_predecessor_csr(
             && edge_index <= edges.length
             && edges.length <= 1048576u64
             && unique_count <= edge_index
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: u64 = match edge_index < edges.length {
             false -> unique_count,
             true -> {
                 let edge: ControlFlowEdge = edges[edge_index];
@@ -469,7 +482,8 @@ public machine build_dedup_predecessor_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine prefix_sum_predecessor_offsets(
@@ -480,8 +494,9 @@ public machine build_dedup_predecessor_csr(
         running_offset: u64
     )
         requires block_count < offsets_out.length && block_count <= cursors.length && block_index <= block_count && running_offset <= 1048576u64
-        terminates by block_count - block_index {
-        transition block_index < block_count {
+        terminates by block_count - block_index
+    {
+        match block_index < block_count {
             false -> {
                 offsets_out[block_count] = running_offset;
             },
@@ -495,7 +510,7 @@ public machine build_dedup_predecessor_csr(
                 };
                 prefix_sum_predecessor_offsets(block_count, cursors, offsets_out, block_index + 1u64, next_offset)
             }
-        }
+        };
     }
 
     machine scatter_unique_predecessors(
@@ -508,8 +523,9 @@ public machine build_dedup_predecessor_csr(
         edge_index: u64
     )
         requires block_count <= last_seen.length && block_count <= cursors.length && edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        match edge_index < edges.length {
             false -> {},
             true -> {
                 let edge: ControlFlowEdge = edges[edge_index];
@@ -540,7 +556,7 @@ public machine build_dedup_predecessor_csr(
                 };
                 scatter_unique_predecessors(block_count, edges, grouped, last_seen, cursors, predecessors_out, edge_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -604,7 +620,7 @@ public machine admit_primitive_scalar_read(
     let readable_param: bool8 = check.source_is_parameter && (check.source_parameter_access == ACCESS_OWNED || check.source_parameter_access == ACCESS_SHARED_BORROW
         || check.source_parameter_access == ACCESS_MUTABLE_BORROW);
     let source_ok: bool8 = check.source_is_owned_result || readable_param;
-    match check.has_scalar_result && source_ok && check.has_storage_leaf_scalar {
+    let outcome: bool8 = match check.has_scalar_result && source_ok && check.has_storage_leaf_scalar {
         false -> false,
         true -> {
             match check.has_package_projected_field {
@@ -612,7 +628,8 @@ public machine admit_primitive_scalar_read(
                 false -> check.storage_leaf_scalar_id == check.result_scalar_type_id
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `operations/storage/primitive_storage.rs::owned_state_storage_parameter`.
@@ -640,7 +657,7 @@ public machine admit_establish_record_fields(
     has_structural_result: bool8,
     instantiated_field_ids: @[u32]
 ) -> bool8 {
-    match has_structural_result {
+    transition has_structural_result {
         false -> false,
         true -> check_no_duplicate_fields(instantiated_field_ids, 0u64)
     }
@@ -652,8 +669,9 @@ public machine admit_establish_record_fields(
         scan: u64
     ) -> bool8
         requires limit <= fields.length && scan <= limit
-        terminates by limit - scan {
-        transition scan < limit {
+        terminates by limit - scan
+    {
+        let outcome: bool8 = match scan < limit {
             false -> false,
             true -> {
                 match fields[scan] == target {
@@ -661,7 +679,8 @@ public machine admit_establish_record_fields(
                     false -> field_seen_earlier(fields, limit, target, scan + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_no_duplicate_fields(
@@ -669,8 +688,9 @@ public machine admit_establish_record_fields(
         index: u64
     ) -> bool8
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: bool8 = match index < fields.length {
             false -> true,
             true -> {
                 match field_seen_earlier(fields, index, fields[index], 0u64) {
@@ -678,7 +698,8 @@ public machine admit_establish_record_fields(
                     false -> check_no_duplicate_fields(fields, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -695,7 +716,7 @@ public machine admit_machine_effect_result(
     effect_kind: u8,
     has_scalar_result: bool8
 ) -> bool8 {
-    match effect_kind {
+    transition effect_kind {
         1u8 -> true,
         2u8 -> has_scalar_result,
         3u8 -> has_scalar_result,

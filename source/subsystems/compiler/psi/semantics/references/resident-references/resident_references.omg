@@ -55,7 +55,8 @@ public machine resident_access_admitted(
     source_access: |caps|::StructuralAccess,
     requested_access: |caps|::StructuralAccess
 ) -> bool8
-    reaches none {
+    reaches none
+{
     |caps|::is_reading_borrow(source_access) && |caps|::is_reading_borrow(requested_access) && |caps|::access_admits(requested_access, source_access)
 }
 
@@ -93,13 +94,14 @@ public machine backing_range_region_field(
     owns_linear_claim: bool8,
     fields: @[BackingRangeFieldSpec]
 ) -> BackingRangeRegionField
-    reaches none {
+    reaches none
+{
     let absent: BackingRangeRegionField = BackingRangeRegionField {
         found: false,
         region_field_identity: 0u64,
         region_structural_type: 0u64
     };
-    match !is_record || owns_linear_claim || multiplicity != MULTIPLICITY_LINEAR {
+    transition !is_record || owns_linear_claim || multiplicity != MULTIPLICITY_LINEAR {
         true -> absent,
         false -> scan_backing_fields(fields, 0u64, false, 0u64, 0u64)
     }
@@ -113,8 +115,9 @@ public machine backing_range_region_field(
     ) -> BackingRangeRegionField
         reaches none
         requires field_index <= fields.length
-        terminates by fields.length - field_index {
-        match field_index == fields.length {
+        terminates by fields.length - field_index
+    {
+        let outcome: BackingRangeRegionField = match field_index == fields.length {
             true -> BackingRangeRegionField {
                     found: found_region,
                     region_field_identity: region_identity,
@@ -138,7 +141,8 @@ public machine backing_range_region_field(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -149,15 +153,17 @@ machine root_domains_contain_loop(
 ) -> bool8
     reaches none
     requires qual_index <= qualifications.length
-    terminates by qualifications.length - qual_index {
-    match qual_index == qualifications.length {
+    terminates by qualifications.length - qual_index
+{
+    let outcome: bool8 = match qual_index == qualifications.length {
         true -> false,
         false ->
             match qualifications[qual_index] == granted {
                 true -> true,
                 false -> root_domains_contain_loop(qualifications, granted, qual_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine projected_region_domains_contain_loop(
@@ -168,8 +174,9 @@ machine projected_region_domains_contain_loop(
 ) -> bool8
     reaches none
     requires row_index <= projected.length
-    terminates by projected.length - row_index {
-    match row_index == projected.length {
+    terminates by projected.length - row_index
+{
+    let outcome: bool8 = match row_index == projected.length {
         true -> false,
         false -> {
             let row: ProjectedFieldDomainRow = projected[row_index];
@@ -178,7 +185,8 @@ machine projected_region_domains_contain_loop(
                 false -> projected_region_domains_contain_loop(projected, region_identity, granted, row_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resident_references::backing_has_granted_domain` (`aeb5fc202f`):
@@ -190,15 +198,17 @@ public machine backing_has_granted_domain(
     root_qualifications: @[u64],
     projected_qualifications: @[ProjectedFieldDomainRow]
 ) -> bool8
-    reaches none {
-    match granted == 0u64 {
+    reaches none
+{
+    let outcome: bool8 = match granted == 0u64 {
         true -> false,
         false ->
             match region_field.found {
                 true -> projected_region_domains_contain_loop(projected_qualifications, region_field.region_field_identity, granted, 0u64),
                 false -> root_domains_contain_loop(root_qualifications, granted, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_resident_owner_fields(
@@ -207,7 +217,8 @@ public machine validate_resident_owner_fields(
     length: u64,
     fields: @[ResidentFieldSpec]
 ) -> u8
-    reaches none {
+    reaches none
+{
     validate_resident_owner_fields_with_custody(owner, owner.owns_linear_claim, base, length, fields)
 }
 
@@ -218,7 +229,8 @@ public machine validate_resident_owner_fields_with_custody(
     length: u64,
     fields: @[ResidentFieldSpec]
 ) -> u8
-    reaches none {
+    reaches none
+{
     transition {
         owner.id == 0u64 || !owner.is_record -> RESIDENT_STATUS_NOT_RECORD,
         !has_linear_custody || base == 0u64 || length == 0u64 || base == length -> RESIDENT_STATUS_LOST_LINEAR_OR_DISTINCT_FIELDS,
@@ -234,14 +246,15 @@ public machine validate_resident_owner_fields_with_custody(
     ) -> u8
         reaches none
         requires index <= fields.length
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: u8 = match index < fields.length {
             false -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
             true -> {
                 let field: ResidentFieldSpec = fields[index];
                 let is_base: bool8 = pending_base != 0u64 && field.field_id == pending_base;
                 let is_length: bool8 = pending_length != 0u64 && field.field_id == pending_length;
-                transition {
+                match {
                     field.is_erased || (!is_base && !is_length) -> walk_fields(fields, index + 1u64, pending_base, pending_length),
                     is_base && field.scalar_kind != FIELD_SCALAR_ADDRESS -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
                     is_length && field.scalar_kind != FIELD_SCALAR_UNSIGNED_64 -> RESIDENT_STATUS_INVALID_FIELD_TYPES,
@@ -250,7 +263,8 @@ public machine validate_resident_owner_fields_with_custody(
                     _ -> walk_fields(fields, index + 1u64, pending_base, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,7 +274,8 @@ machine valid_domain_roles(
     granted: u64,
     resident: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     transition {
         granted == 0u64 || resident == 0u64 || granted == resident -> false,
         _ -> walk(domains, 0u64, carrier, granted, resident)
@@ -275,12 +290,13 @@ machine valid_domain_roles(
     ) -> bool8
         reaches none
         requires index <= domains.length
-        terminates by domains.length - index {
-        transition index < domains.length {
+        terminates by domains.length - index
+    {
+        let outcome: bool8 = match index < domains.length {
             false -> false,
             true -> {
                 let domain: ResidentDomainRow = domains[index];
-                transition {
+                match {
                     domain.id == 0u64 || (domain.id != pending_granted && domain.id != pending_resident) ->
                         walk(domains, index + 1u64, carrier, pending_granted, pending_resident),
                     domain.carrier != carrier -> false,
@@ -289,7 +305,8 @@ machine valid_domain_roles(
                     _ -> walk(domains, index + 1u64, carrier, pending_granted, 0u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -297,7 +314,8 @@ public machine select_unique_access_view_plan(
     plan_carriers: @[u64],
     referent: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     transition {
         referent == 0u64 -> 0u64,
         _ -> walk(plan_carriers, referent, 0u64, 0u64)
@@ -311,17 +329,19 @@ public machine select_unique_access_view_plan(
     ) -> u64
         reaches none
         requires index <= plan_carriers.length
-        terminates by plan_carriers.length - index {
-        transition index < plan_carriers.length {
+        terminates by plan_carriers.length - index
+    {
+        let outcome: u64 = match index < plan_carriers.length {
             false -> plan_handle,
             true -> {
-                transition {
+                match {
                     plan_carriers[index] != referent -> walk(plan_carriers, referent, index + 1u64, plan_handle),
                     plan_handle != 0u64 -> 0u64,
                     _ -> walk(plan_carriers, referent, index + 1u64, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -334,26 +354,29 @@ public machine resident_reference_plan(
     domains: @[ResidentDomainRow],
     plan_carriers: @[u64]
 ) -> ResidentPlanValidationOutcome
-    reaches none {
+    reaches none
+{
     let geometry: u8 = validate_resident_owner_fields(owner, resident.base, resident.length, fields);
-    transition {
+    let outcome: ResidentPlanValidationOutcome = match {
         geometry != RESIDENT_STATUS_OK -> reject(geometry),
         result.referent == 0u64 -> reject(RESIDENT_STATUS_NOT_REFERENCE_RESULT),
         !resident_access_admitted(access, result.access) -> reject(RESIDENT_STATUS_ACCESS_ESCALATION),
         !valid_domain_roles(domains, owner.id, resident.granted, resident.resident) -> reject(RESIDENT_STATUS_INVALID_DOMAIN_ROLES),
         _ -> {
             let selected: u64 = select_unique_access_view_plan(plan_carriers, result.referent);
-            transition {
+            match {
                 selected == 0u64 -> reject(RESIDENT_STATUS_PLAN_NOT_UNIQUE),
                 _ -> ResidentPlanValidationOutcome { plan_handle: selected, status: RESIDENT_STATUS_OK }
             }
         }
-    }
+    };
+    outcome
 
     machine reject(
         status: u8
     ) -> ResidentPlanValidationOutcome
-        reaches none {
+        reaches none
+    {
         ResidentPlanValidationOutcome { plan_handle: 0u64, status: status }
     }
 }

@@ -55,7 +55,7 @@ public data ProviderReferenceHandle [copy] {
 public machine is_power_of_two(
     value: u64
 ) -> bool8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -67,7 +67,7 @@ public machine one_based_ordinal_to_dense_index(
     ordinal: u64,
     table_length: u64
 ) -> u64 {
-    match ordinal == 0u64 {
+    let outcome: u64 = match ordinal == 0u64 {
         true -> DENSE_INDEX_ABSENT,
         false -> {
             let dense_index: u64 = ordinal - 1u64;
@@ -76,7 +76,8 @@ public machine one_based_ordinal_to_dense_index(
                 false -> DENSE_INDEX_ABSENT
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_home_pointer_range(
@@ -85,13 +86,14 @@ public machine validate_home_pointer_range(
     byte_size: u64,
     alignment: u64
 ) -> bool8 {
-    match alignment == 0u64 {
+    let outcome: bool8 = match alignment == 0u64 {
         true -> false,
         false -> {
             let alignment_mask: u64 = alignment - 1u64;
             ((alignment & alignment_mask) == 0u64) && ((byte_offset & alignment_mask) == 0u64) && (byte_offset <= home_extent) && (byte_size <= (home_extent - byte_offset))
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_pointer_link_request(
@@ -102,7 +104,7 @@ public machine validate_pointer_link_request(
     slot: PointerSlotRequest,
     target: PointerTargetRequest
 ) -> u8 {
-    match is_faulted || slot.home_era != process_era || target.home_era != process_era {
+    let outcome: u8 = match is_faulted || slot.home_era != process_era || target.home_era != process_era {
         true -> LINK_STATUS_FAULTED_OR_WRONG_ERA,
         false ->
             match home_count > homes.length {
@@ -136,7 +138,8 @@ public machine validate_pointer_link_request(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_returned_pointer_request(
@@ -147,7 +150,7 @@ public machine validate_returned_pointer_request(
     home_count: u64,
     target: PointerTargetRequest
 ) -> u8 {
-    match returned_word_byte_length != 8u64 {
+    let outcome: u8 = match returned_word_byte_length != 8u64 {
         true -> LINK_STATUS_INVALID_WORD_WIDTH,
         false ->
             match is_faulted || target.home_era != process_era {
@@ -168,7 +171,8 @@ public machine validate_returned_pointer_request(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_provider_reference_read(
@@ -180,7 +184,7 @@ public machine validate_provider_reference_read(
     read_offset: u64,
     read_byte_length: u64
 ) -> u8 {
-    match is_faulted || reference.era != process_era {
+    let outcome: u8 = match is_faulted || reference.era != process_era {
         true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
         false ->
             match slot_count > slots.length {
@@ -209,7 +213,8 @@ public machine validate_provider_reference_read(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine retire_provider_reference_occurrence(
@@ -219,7 +224,7 @@ public machine retire_provider_reference_occurrence(
     slot_count: u64,
     reference: ProviderReferenceHandle
 ) -> u8 {
-    match is_faulted || reference.era != process_era {
+    let outcome: u8 = match is_faulted || reference.era != process_era {
         true -> REF_STATUS_FAULTED_OR_WRONG_ERA,
         false ->
             match slot_count > slots.length {
@@ -249,5 +254,6 @@ public machine retire_provider_reference_occurrence(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

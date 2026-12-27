@@ -1,9 +1,10 @@
 
 machine bad(x: u8) -> u8 {
-    match x {
+    let outcome: u8 = match x {
         1u8 -> { 1u8 },
         2u8 -> { true },
         _ -> 0u8
-    }
+    };
+    outcome
 }
 machine main() -> u8 { bad(1u8) }

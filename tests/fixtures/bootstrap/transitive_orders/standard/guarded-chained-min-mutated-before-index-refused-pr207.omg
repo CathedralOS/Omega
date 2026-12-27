@@ -19,7 +19,7 @@ machine bad_mutated(
         true -> cap_pair,
         false -> MAX_ENT
     };
-    match state.entry_count > entry_cap {
+    let outcome: u64 = match state.entry_count > entry_cap {
         true -> 0u64,
         false -> {
             state.entry_count = 99u64;
@@ -31,7 +31,8 @@ machine bad_mutated(
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

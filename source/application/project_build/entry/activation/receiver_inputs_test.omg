@@ -47,13 +47,14 @@ public data TestFunction = machine(buffers: @mutable Buffers) reaches |vmem|::Os
 public machine with_buffers<const Test: TestFunction>()
     reaches |vmem|::OsPageMemory
     terminates?
-    crashes? Trap {
-    transition |storage|::create_interpreter_state() {
+    crashes? Trap
+{
+    match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> {
             crash Trap;
         },
         |storage|::CreateStateOutcome::Ok { vm } -> {
-            transition |installed|::allocate_session_buffers() {
+            match |installed|::allocate_session_buffers() {
                 |installed|::SessionBuffersOutcome::Failed -> {
                     |storage|::release_interpreter_state(move vm);
                     crash Trap;
@@ -80,14 +81,15 @@ public machine with_buffers<const Test: TestFunction>()
                 }
             }
         }
-    }
+    };
 }
 
 public machine vm_cell(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |storage|::LeafCell
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|storage|::LeafCell] = |dyn|::as_slice::<|storage|::LeafCell>(@vm.cells);
     transition index < slice.length {
         true -> slice[index],
@@ -101,7 +103,8 @@ public machine vm_byte_field(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |storage|::ByteFieldCell
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|storage|::ByteFieldCell] = |dyn|::as_slice::<|storage|::ByteFieldCell>(@vm.byte_fields);
     transition index < slice.length {
         true -> slice[index],
@@ -115,7 +118,8 @@ public machine vm_byte(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[u8] = |dyn|::as_slice::<u8>(@vm.byte_arena);
     transition index < slice.length {
         true -> slice[index],
@@ -129,7 +133,8 @@ public machine vm_field_id(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
         true -> slice[index].field_id,
@@ -143,7 +148,8 @@ public machine vm_field_case_id(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> u64
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
         true -> slice[index].case_id,
@@ -157,7 +163,8 @@ public machine vm_field_identity(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let slice: @[|storage|::FieldMeta] = |storage|::opt_as_slice::<|storage|::FieldMeta>(@vm.field_meta);
     transition index < slice.length {
         true -> slice[index].identity,
@@ -171,7 +178,8 @@ public machine vm_tmp_place(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |storage|::PlaceBinding
-    crashes? Trap {
+    crashes? Trap
+{
     let got: |storage|::PlaceLookupResult = |storage|::tmp_place_at(vm, index);
     check(got.found);
     got.binding
@@ -181,7 +189,8 @@ public machine vm_tmp_scalar(
     vm: @|storage|::InterpreterState,
     index: u64
 ) -> |values|::ScalarVal
-    crashes? Trap {
+    crashes? Trap
+{
     let got: |storage|::ScalarLookupResult = |storage|::tmp_scalar_at(vm, index);
     check(got.found);
     got.val
@@ -193,8 +202,9 @@ public machine set_tmp_place(
     value: |storage|::PlaceBinding
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
@@ -202,7 +212,7 @@ public machine set_tmp_place(
             check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index + 1u64));
             check(|storage|::opt_set_at::<|storage|::PlaceBinding>(@mutable vm.tmp_places, index, value));
         }
-    }
+    };
 }
 
 public machine set_tmp_scalar(
@@ -211,8 +221,9 @@ public machine set_tmp_scalar(
     value: |values|::ScalarVal
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
@@ -220,7 +231,7 @@ public machine set_tmp_scalar(
             check(|storage|::opt_ensure_len_zeroed_in_place::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index + 1u64));
             check(|storage|::opt_set_at::<|values|::ScalarVal>(@mutable vm.tmp_scalars, index, value));
         }
-    }
+    };
 }
 
 public machine set_byte(
@@ -229,15 +240,16 @@ public machine set_byte(
     value: u8
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             check(|dyn|::ensure_len_zeroed_in_place::<u8>(@mutable vm.byte_arena, index + 1u64));
             let slice: @mutable [u8] = |dyn|::as_mut_slice::<u8>(@mutable vm.byte_arena);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     slice[index] = value;
                 },
@@ -246,7 +258,7 @@ public machine set_byte(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_cell(
@@ -255,15 +267,16 @@ public machine set_cell(
     value: |storage|::LeafCell
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             check(|dyn|::ensure_len_zeroed_in_place::<|storage|::LeafCell>(@mutable vm.cells, index + 1u64));
             let slice: @mutable [|storage|::LeafCell] = |dyn|::as_mut_slice::<|storage|::LeafCell>(@mutable vm.cells);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     slice[index] = value;
                 },
@@ -272,7 +285,7 @@ public machine set_cell(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_frame_places(
@@ -282,15 +295,16 @@ public machine set_frame_places(
     place_count: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             check(|dyn|::ensure_len_zeroed_in_place::<|storage|::CallFrame>(@mutable vm.frames, index + 1u64));
             let slice: @mutable [|storage|::CallFrame] = |dyn|::as_mut_slice::<|storage|::CallFrame>(@mutable vm.frames);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     slice[index].place_base = place_base;
                     slice[index].place_count = place_count;
@@ -300,7 +314,7 @@ public machine set_frame_places(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_array_extent(
@@ -309,15 +323,16 @@ public machine set_array_extent(
     extent: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
             let slice: @[|storage|::ArrayShape] = |storage|::opt_as_slice::<|storage|::ArrayShape>(@vm.array_shapes);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     mutable entry: |storage|::ArrayShape = slice[index];
                     entry.extent = extent;
@@ -328,7 +343,7 @@ public machine set_array_extent(
                 }
             }
         }
-    }
+    };
 }
 
 public machine set_array_element(
@@ -337,15 +352,16 @@ public machine set_array_element(
     element: u64
 )
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
-    transition index == 18446744073709551615u64 {
+    crashes? Trap
+{
+    match index == 18446744073709551615u64 {
         true -> {
             crash Trap;
         },
         false -> {
             check(|storage|::opt_ensure_len_zeroed_in_place::<|storage|::ArrayShape>(@mutable vm.array_shapes, index + 1u64));
             let slice: @[|storage|::ArrayShape] = |storage|::opt_as_slice::<|storage|::ArrayShape>(@vm.array_shapes);
-            transition index < slice.length {
+            match index < slice.length {
                 true -> {
                     mutable entry: |storage|::ArrayShape = slice[index];
                     entry.element = element;
@@ -356,7 +372,7 @@ public machine set_array_element(
                 }
             }
         }
-    }
+    };
 }
 
 public trait ReceiverInputTests {
@@ -372,8 +388,9 @@ machine check(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -388,7 +405,8 @@ machine program(
     buffers: @mutable Buffers,
     access: u8
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap {
+    crashes? Trap
+{
     |publish|::reset_publish_input(@mutable buffers.input);
     buffers.input.entry = |prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::build");
@@ -500,7 +518,8 @@ machine program(
 machine publish_program(
     buffers: @mutable Buffers
 ) -> |publish|::CanonicalPublishResult
-    crashes? Trap {
+    crashes? Trap
+{
     let result: |publish|::CanonicalPublishResult = |publish|::publish_canonical_psiart_v4(
         @buffers.input,
         @mutable buffers.scratch,
@@ -518,7 +537,8 @@ machine invoke(
     bytes: @[u8]
 ) -> |receiver|::Invocation
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let size: u64 = published.written;
     buffers.companion.entry_id = selected;
     buffers.companion.fingerprint = published.fingerprint;
@@ -553,7 +573,8 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let spans: [|views|::FieldSpan; 3] = [
         |views|::FieldSpan { offset: 0, length: 9 },
@@ -590,7 +611,7 @@ public machine test_returned_receiver_has_default_policy_and_retained_arguments(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 // Give both fields IDs distinct from their identities. The first execution
@@ -601,7 +622,8 @@ public machine test_disabled_flag_follows_the_executed_store(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let facet: u64 = |publish|::push_name_bytes(@mutable buffers.input, "pkg::Tests");
     let parent: u64 = |publish|::push_name_bytes(@mutable buffers.input, "tests");
@@ -682,7 +704,7 @@ public machine test_disabled_flag_follows_the_executed_store(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 machine finish_without_product(
@@ -712,7 +734,8 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let flag: |tests|::Selection = |tests|::Selection::Declared { path: path };
@@ -732,7 +755,7 @@ public machine test_declared_flag_requires_a_boolean_on_the_returned_root(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_proof_limit_reads_the_returned_value_only_on_success(
@@ -741,7 +764,8 @@ public machine test_proof_limit_reads_the_returned_value_only_on_success(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let parent: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 8);
     let path: |storage|::PathKey = |storage|::path_append(parent, |storage|::SEG_KIND_FIELD, 5);
     let returned: |engine|::RecordInvocation = |engine|::RecordInvocation { event: |engine|::RunEvent::CompleteUnit, root_id: 3 };
@@ -773,7 +797,8 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     mutable published: |publish|::CanonicalPublishResult = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     let spans: [|views|::FieldSpan; 2] = [
         |views|::FieldSpan { offset: 0, length: 5 },
@@ -796,7 +821,7 @@ public machine test_refuse_unbound_machines_invalid_arguments_and_wrong_loans(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_returned_optimizations_keep_sparse_overrides_and_report(
@@ -805,7 +830,8 @@ public machine test_returned_optimizations_keep_sparse_overrides_and_report(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     let home: |storage|::PathKey = |storage|::path_append(|storage|::empty_path(), |storage|::SEG_KIND_FIELD, 2);
     let selected: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 3);
     let report: |storage|::PathKey = |storage|::path_append(home, |storage|::SEG_KIND_FIELD, 4);
@@ -832,7 +858,8 @@ public machine test_published_optimization_slots_require_the_catalog_extent(
     satisfies ReceiverInputTests::run
     reaches |os_vm|::OsPageMemory
     terminates?
-    crashes? Trap {
+    crashes? Trap
+{
     _ = program(buffers, |tags|::ACCESS_MUTABLE_BORROW);
     buffers.input.structural_types[3].field_count = 3;
     |fixture|::member(@mutable buffers.input, 71, "optimizations", 7);

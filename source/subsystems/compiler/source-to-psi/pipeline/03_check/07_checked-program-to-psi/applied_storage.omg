@@ -13,7 +13,7 @@ public machine is_record(
 ) -> bool8 {
     let kind: u8 = |types|::type_kind(@typed.pool, ty);
     let owner: u64 = |types|::type_data_a(@typed.pool, ty) as u64;
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner >(resolved.symbol_count as u64) || owner > |symbols|::MAX_SYMBOLS || owner > |symbols|::MAX_SYMBOLS -> false,
         |symbols|::parameter_count_at(resolved, owner - 1) != 0 -> valid_application(resolved, typed, ty),
         |symbols|::data_lifetime_count_at(resolved, owner - 1) == 0 -> kind == |types|::TY_KIND_DATA,
@@ -22,7 +22,8 @@ public machine is_record(
                 typed,
                 ty
             ) && |types|::type_data_c(@typed.pool, ty) == 0
-    }
+    };
+    outcome
 }
 
 // A pointer-sized carrier can have the same value width as a fixed
@@ -55,12 +56,12 @@ public machine is_integer_parameter(
     offset: u64
 ) -> bool8 {
     let owner_slot: u64 = (owner as u64) -| 1u64;
-    transition owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS {
         true -> false,
         false -> {
             let param_start: u32 = |symbols|::parameter_start_at(resolved, owner_slot);
             let decl_index: u64 = ((param_start as u64) -| 1u64) +| offset;
-            transition param_start == 0u32 || decl_index > 4294967295u64 {
+            match param_start == 0u32 || decl_index > 4294967295u64 {
                 true -> false,
                 false -> {
                     let param_sym: u64 = |symbols|::find_child_by_decl_and_kind(resolved, owner, decl_index as u32, |symbols|::KIND_GENERIC_PARAM) as u64;
@@ -68,7 +69,8 @@ public machine is_integer_parameter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine valid_nominal_data_argument(
@@ -77,13 +79,14 @@ machine valid_nominal_data_argument(
     argument: u32
 ) -> bool8 {
     let symbol: u64 = |types|::type_data_a(@typed.pool, argument) as u64;
-    transition |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0u64 || symbol >(resolved.symbol_count as u64)
+    let outcome: bool8 = match |types|::type_kind(@typed.pool, argument) != |types|::TY_KIND_DATA || symbol == 0u64 || symbol >(resolved.symbol_count as u64)
             || symbol > |symbols|::MAX_SYMBOLS {
         true -> false,
         false ->
             |symbols|::symbol_kind_at(resolved, symbol - 1u64) == |symbols|::KIND_DATA && |symbols|::parameter_count_at(resolved, symbol - 1u64) == 0u32
                 && |symbols|::data_lifetime_count_at(resolved, symbol - 1u64) == 0u32
-    }
+    };
+    outcome
 }
 
 machine valid_application_arg(
@@ -95,7 +98,7 @@ machine valid_application_arg(
 ) -> bool8 {
     let first: u64 = |types|::type_data_b(@typed.pool, receiver) as u64;
     let index: u64 = first +| offset;
-    transition index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) {
+    let outcome: bool8 = match index >= typed.pool.args.length || index >= (typed.pool.args_count as u64) {
         true -> false,
         false -> {
             let argument: u32 = |types|::pool_arg_at(@typed.pool, index);
@@ -109,7 +112,8 @@ machine valid_application_arg(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_application_args(
@@ -121,15 +125,17 @@ machine check_application_args(
     count: u64
 ) -> bool8
     requires offset <= count
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false ->
             match valid_application_arg(resolved, typed, owner, receiver, offset) {
                 false -> false,
                 true -> check_application_args(resolved, typed, owner, receiver, offset + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 public machine valid_application(
@@ -140,13 +146,14 @@ public machine valid_application(
     let owner: u32 = |types|::type_data_a(@typed.pool, receiver);
     let owner_slot: u64 = (owner as u64) -| 1u64;
     let count: u32 = |types|::type_data_c(@typed.pool, receiver);
-    transition {
+    let outcome: bool8 = match {
         !|types|::valid_data_application(typed, receiver) || count == 0u32 -> false,
         owner == 0u32 || owner > resolved.symbol_count || owner_slot >= |symbols|::MAX_SYMBOLS || owner_slot >= |symbols|::MAX_SYMBOLS -> false,
         |symbols|::symbol_kind_at(resolved, owner_slot) != |symbols|::KIND_DATA || |symbols|::parameter_count_at(resolved, owner_slot) != count -> false,
         |symbols|::data_lifetime_count_at(resolved, owner_slot) != 0u32 || |types|::data_parameters_at(typed, owner_slot).lifetimes != 0u32 -> false,
         _ -> check_application_args(resolved, typed, owner, receiver, 0u64, count as u64)
-    }
+    };
+    outcome
 }
 
 public machine argument_count(
@@ -154,10 +161,11 @@ public machine argument_count(
     typed: @|types|::LoweredTypes,
     receiver: u32
 ) -> u64 {
-    match valid_application(resolved, typed, receiver) {
+    let outcome: u64 = match valid_application(resolved, typed, receiver) {
         true -> |types|::type_data_c(@typed.pool, receiver) as u64,
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine argument_at(
@@ -166,10 +174,11 @@ public machine argument_at(
     offset: u64
 ) -> u32 {
     let index: u64 = (|types|::type_data_b(@typed.pool, receiver) as u64) +| offset;
-    transition offset < (|types|::type_data_c(@typed.pool, receiver) as u64) && index < typed.pool.args.length && index < (typed.pool.args_count as u64) {
+    let outcome: u32 = match offset < (|types|::type_data_c(@typed.pool, receiver) as u64) && index < typed.pool.args.length && index < (typed.pool.args_count as u64) {
         true -> |types|::pool_arg_at(@typed.pool, index),
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 // Imported native locators and declaration results live in file scopes.
@@ -184,12 +193,13 @@ public machine installed_record(
     let kind: u8 = selected.vocab.sub;
     let description: bool8 = selected.vocab.tag == |vocabulary|::CV_REFLECTION && (kind == |vocabulary|::REFL_PARAMETER_INFO || kind == |vocabulary|::REFL_FIELD_INFO
         || kind == |vocabulary|::REFL_CASE_INFO);
-    transition {
+    let outcome: bool8 = match {
         !selected.found || slot >= |symbols|::MAX_SYMBOLS -> false,
         !description && selected.vocab.tag != |vocabulary|::CV_EXTERNAL_BINDING -> false,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_DATA -> false,
         _ -> |symbols|::installed_core_at(resolved, slot)
-    }
+    };
+    outcome
 }
 
 public machine known_owner(
@@ -197,7 +207,7 @@ public machine known_owner(
     owner: u32
 ) -> bool8 {
     let slot: u64 = (owner as u64) -| 1;
-    transition owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
+    let outcome: bool8 = match owner > 0 && owner <= resolved.symbol_count && slot < |symbols|::MAX_SYMBOLS {
         false -> false,
         true -> {
             let parent: u32 = |symbols|::symbol_parent_at(resolved, slot);
@@ -205,7 +215,8 @@ public machine known_owner(
             parent == |symbols|::ROOT_SYMBOL || prefix.used > 0 || |symbols|::contract_module(resolved, parent) || installed_record(resolved, owner)
                 || package_module(resolved, parent)
         }
-    }
+    };
+    outcome
 }
 
 machine package_module(
@@ -213,19 +224,20 @@ machine package_module(
     parent: u32
 ) -> bool8 {
     let slot: u64 = (parent as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         slot >= |symbols|::MAX_SYMBOLS || parent <= |symbols|::ROOT_SYMBOL || parent > resolved.symbol_count -> false,
         |symbols|::symbol_kind_at(resolved, slot) != |symbols|::KIND_MODULE -> false,
         |symbols|::module_filename_at(resolved, slot) != 0 -> true,
         _ -> {
             let file: |symbols|::ModuleFile = |symbols|::declaration_file(resolved, parent);
-            transition file.owner {
+            match file.owner {
                 |symbols|::FileOwner::Package { key } ->
                     file.scope == parent && file.filename != 0 && file.filename <= resolved.names.count && |provenance|::package_key_is_valid(key),
                 |symbols|::FileOwner::Toolchain { .. } -> file.scope == parent && file.filename != 0 && file.filename <= resolved.names.count
             }
         }
-    }
+    };
+    outcome
 }
 
 // Verify that `applied` is the substitution of `declared` under `receiver`'s own generic arguments.
@@ -236,7 +248,7 @@ public machine direct_argument(
     declared: u32,
     applied: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         declared == applied -> true,
         !valid_application(resolved, typed, receiver) -> false,
         _ -> {
@@ -255,7 +267,8 @@ public machine direct_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SubstitutionPair [copy] {
@@ -272,7 +285,8 @@ machine check_substitution(
     pending: @mutable [SubstitutionPair],
     budget: u64
 ) -> bool8
-    requires pending.length > 0 {
+    requires pending.length > 0
+{
     pending[0] = SubstitutionPair { declared: declared, applied: applied };
     substitutes_stack(resolved, typed, receiver, pending, 1u64, budget)
 }
@@ -286,8 +300,9 @@ machine substitutes_stack(
     budget: u64
 ) -> bool8
     requires depth <= pending.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: bool8 = match {
         depth == 0u64 -> true,
         budget == 0u64 -> false,
         _ -> {
@@ -295,7 +310,7 @@ machine substitutes_stack(
             let declared: u32 = pair.declared;
             let applied: u32 = pair.applied;
             let kind: u8 = |types|::type_kind(@typed.pool, declared);
-            transition {
+            match {
                 declared == applied -> substitutes_stack(resolved, typed, receiver, pending, depth - 1u64, budget - 1u64),
                 kind == |types|::TY_KIND_GENERIC_PARAM -> {
                     let expected: u32 = |constants|::bound_argument(resolved, typed, receiver, |types|::type_data_a(@typed.pool, declared));
@@ -341,7 +356,7 @@ machine substitutes_stack(
                 kind == |types|::TY_KIND_GENERIC_INSTANCE -> {
                     let arg_count: u64 = |types|::type_data_c(@typed.pool, declared) as u64;
                     let base: u64 = depth - 1u64;
-                    transition |types|::type_data_a(@typed.pool, declared) == |types|::type_data_a(@typed.pool, applied) && (arg_count as u32) == |types|::type_data_c(
+                    match |types|::type_data_a(@typed.pool, declared) == |types|::type_data_a(@typed.pool, applied) && (arg_count as u32) == |types|::type_data_c(
                             @typed.pool,
                             applied
                         ) && arg_count <= pending.length - base {
@@ -351,7 +366,7 @@ machine substitutes_stack(
                                 false -> false,
                                 true -> {
                                     let next: u64 = base +| arg_count;
-                                    transition next <= pending.length {
+                                    match next <= pending.length {
                                         true -> substitutes_stack(resolved, typed, receiver, pending, next, budget - 1u64),
                                         false -> false
                                     }
@@ -362,7 +377,8 @@ machine substitutes_stack(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_array_extent(
@@ -372,7 +388,7 @@ machine same_array_extent(
     declared: u32,
     applied: u32
 ) -> bool8 {
-    match |types|::array_length(@typed.pool, declared) {
+    let outcome: bool8 = match |types|::array_length(@typed.pool, declared) {
         |types|::FixedArrayLength::Literal { value as expected } ->
             match |types|::array_length(@typed.pool, applied) {
                 |types|::FixedArrayLength::Literal { value as actual } -> expected == actual,
@@ -390,7 +406,8 @@ machine same_array_extent(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine push_arg_pairs(
@@ -403,8 +420,9 @@ machine push_arg_pairs(
     count: u64
 ) -> bool8
     requires offset <= count && base <= pending.length && count <= pending.length - base
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         false -> {
             let decl_arg: u32 = argument_at(typed, declared, offset);
@@ -417,5 +435,6 @@ machine push_arg_pairs(
                 }
             }
         }
-    }
+    };
+    outcome
 }

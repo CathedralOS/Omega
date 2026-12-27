@@ -277,8 +277,9 @@ machine lookup_operand_slice(
         index: u64
     ) -> LookupOperand
         requires index <= operands.length
-        terminates by operands.length - index {
-        match index < operands.length {
+        terminates by operands.length - index
+    {
+        let outcome: LookupOperand = match index < operands.length {
             false -> {
                 mutable none: LookupOperand;
                 none
@@ -288,7 +289,8 @@ machine lookup_operand_slice(
                     true -> LookupOperand { found: true, op: operands[index] },
                     false -> scan(operands, number, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -298,7 +300,7 @@ machine u16_slice_eq(
     bytes: @[u16; 16],
     b_len: u64
 ) -> bool8 {
-    match a_len == b_len && a_len <= CAT_MAX_UNITS {
+    transition a_len == b_len && a_len <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (left_slice, bytes, a_len, 0u64)
     }
@@ -311,15 +313,17 @@ machine u16_slice_eq(
     ) -> bool8
         requires length <= CAT_MAX_UNITS
         requires index <= length
-        terminates by length - index {
-        match index < length {
+        terminates by length - index
+    {
+        let outcome: bool8 = match index < length {
             false -> true,
             true ->
                 match left_slice[index] == bytes[index] {
                     false -> false,
                     true -> loop (left_slice, bytes, length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -328,7 +332,7 @@ machine u16_slice_contains(
     length: u64,
     target: u16
 ) -> bool8 {
-    match length <= CAT_MAX_UNITS {
+    transition length <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (left_slice, length, target, 0u64)
     }
@@ -341,15 +345,17 @@ machine u16_slice_contains(
     ) -> bool8
         requires length <= CAT_MAX_UNITS
         requires index <= length
-        terminates by length - index {
-        match index < length {
+        terminates by length - index
+    {
+        let outcome: bool8 = match index < length {
             false -> false,
             true ->
                 match left_slice[index] == target {
                     true -> true,
                     false -> loop (left_slice, length, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -357,7 +363,7 @@ machine u16_slice_strictly_sorted(
     left_slice: @[u16; 16],
     length: u64
 ) -> bool8 {
-    match length <= CAT_MAX_UNITS {
+    transition length <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (left_slice, length, 0u64)
     }
@@ -369,15 +375,17 @@ machine u16_slice_strictly_sorted(
     ) -> bool8
         requires length <= CAT_MAX_UNITS
         requires index <= length
-        terminates by length - index {
-        match index + 1u64 < length {
+        terminates by length - index
+    {
+        let outcome: bool8 = match index + 1u64 < length {
             false -> true,
             true ->
                 match left_slice[index] < left_slice[index + 1u64] {
                     false -> false,
                     true -> loop (left_slice, length, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -387,7 +395,7 @@ machine u16_slice_is_iota(
     start: u64,
     expected_len: u64
 ) -> bool8 {
-    match length == expected_len && length <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
+    transition length == expected_len && length <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (left_slice, length, start, 0u64)
     }
@@ -401,15 +409,17 @@ machine u16_slice_is_iota(
         requires length <= CAT_MAX_UNITS
         requires start <= CAT_MAX_UNITS
         requires index <= length
-        terminates by length - index {
-        match index < length {
+        terminates by length - index
+    {
+        let outcome: bool8 = match index < length {
             false -> true,
             true ->
                 match (left_slice[index] as u64) == start + index {
                     false -> false,
                     true -> loop (left_slice, length, start, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -430,7 +440,7 @@ machine positional_roster(
     inputs: u64,
     total: u64
 ) -> bool8 {
-    match constraint.operand_count == total && total <= CAT_MAX_OPERANDS {
+    transition constraint.operand_count == total && total <= CAT_MAX_OPERANDS {
         false -> false,
         true -> loop (constraint, inputs, total, 0u64)
     }
@@ -443,8 +453,9 @@ machine positional_roster(
     ) -> bool8
         requires total <= CAT_MAX_OPERANDS
         requires index <= total
-        terminates by total - index {
-        match index < total {
+        terminates by total - index
+    {
+        let outcome: bool8 = match index < total {
             false -> true,
             true -> {
                 let operation: RegisterOperandConstraint = constraint.operands[index];
@@ -459,7 +470,8 @@ machine positional_roster(
                     true -> loop (constraint, inputs, total, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -507,7 +519,7 @@ public machine validate_applicability_slice(
     applicability: MachineAlternativeApplicability
 ) -> bool8 {
     let target: u8 = applicability.tag;
-    match target == APP_ALWAYS {
+    let selected_outcome: bool8 = match target == APP_ALWAYS {
         true -> true,
         false ->
             match target == APP_RESULT_ALIASES_OPERAND {
@@ -543,7 +555,8 @@ public machine validate_applicability_slice(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 // --- 2. Size knowledge validation (declaration.rs) ---
@@ -552,7 +565,7 @@ public machine validate_size_knowledge(
     semantic: u16,
     size: MachineSizeKnowledge
 ) -> u8 {
-    match size.tag == SIZE_EXACT_BYTES {
+    let outcome: u8 = match size.tag == SIZE_EXACT_BYTES {
         true ->
             match size.min_bytes == 0u32 {
                 true -> CAT_ERR_INVALID_SIZE_KNOWLEDGE,
@@ -575,7 +588,8 @@ public machine validate_size_knowledge(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- 3. Declaration header validation (declaration.rs) ---
@@ -583,7 +597,7 @@ public machine validate_size_knowledge(
 machine expected_barrier_for_semantic(
     semantic: u16
 ) -> u8 {
-    match has_policy_trap(semantic) || semantic == SEM_HOSTED_WRITE_BYTE_I32 || semantic == SEM_HOSTED_EXIT_PROCESS_I32 || touches_external_state(semantic) {
+    let outcome: u8 = match has_policy_trap(semantic) || semantic == SEM_HOSTED_WRITE_BYTE_I32 || semantic == SEM_HOSTED_EXIT_PROCESS_I32 || touches_external_state(semantic) {
         true -> BARRIER_EXTERNAL_EFFECT,
         false ->
             match semantic >= SEM_CRASH && semantic <= SEM_RETURN_UNIT {
@@ -594,7 +608,8 @@ machine expected_barrier_for_semantic(
                         false -> BARRIER_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine indexed_load_width(
@@ -617,7 +632,7 @@ machine expected_memory_for_semantic(
 ) -> u8 {
     let temp_stack: bool8 = (architecture == ARCH_AARCH64 && semantic == SEM_CPU_FEATURE_PROBE) || (architecture == ARCH_X86_64 && (semantic == SEM_SYSTEM_REGISTER_READ
         || semantic == SEM_SYSTEM_REGISTER_WRITE || semantic == SEM_NEAREST_FLOAT_DIRECTED_ROUND));
-    match {
+    let outcome: u8 = match {
         callback_writes -> |ee|::MEM_PRIVATE_CALLBACK_MAT,
         table_call -> |ee|::MEM_READ_POINTER,
         temp_stack -> |ee|::MEM_TEMP_STACK_STORAGE,
@@ -630,13 +645,14 @@ machine expected_memory_for_semantic(
         semantic == SEM_TASK_REGISTER_ACTIVATE -> |ee|::MEM_TASK_REGISTER_ACTIVATE,
         semantic == SEM_CODE_SEGMENT_RELOAD || semantic == SEM_DATA_SEGMENT_RELOAD -> |ee|::MEM_SEGMENT_DESCRIPTOR_RELOAD,
         _ -> expected_memory_rest(semantic)
-    }
+    };
+    outcome
 }
 
 machine expected_memory_rest(
     semantic: u16
 ) -> u8 {
-    match {
+    transition {
         semantic == SEM_MEMORY_FENCE -> |ee|::MEM_CATALOG_FENCE,
         semantic == SEM_ATOMIC_FENCE -> |ee|::MEM_ATOMIC_FENCE,
         semantic == SEM_HOSTED_WRITE_BYTE_I32 -> |ee|::MEM_HOSTED_WRITE_BYTE,
@@ -661,7 +677,7 @@ machine expected_trap_for_semantic(
     semantic: u16,
     expected_memory: u8
 ) -> u8 {
-    match has_policy_trap(semantic) {
+    let outcome: u8 = match has_policy_trap(semantic) {
         true -> |ee|::TRAP_TRAPPING_INTEGER,
         false ->
             match semantic == SEM_CRASH {
@@ -683,13 +699,14 @@ machine expected_trap_for_semantic(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine all_alts_are_table_call(
     declaration: @MachineEffectDeclaration
 ) -> bool8 {
-    match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
+    transition declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, 0u64)
     }
@@ -700,22 +717,24 @@ machine all_alts_are_table_call(
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires index <= declaration.alternative_count
-        terminates by declaration.alternative_count - index {
-        match index < declaration.alternative_count {
+        terminates by declaration.alternative_count - index
+    {
+        let outcome: bool8 = match index < declaration.alternative_count {
             false -> true,
             true ->
                 match declaration.alternatives[index].encoded.control.tag == |ee|::CTRL_INDIRECT_EXTERNAL_CALL && declaration.alternatives[index].encoded.memory.tag == |ee|::MEM_READ_TABLE_FIELD {
                     false -> false,
                     true -> loop (declaration, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
 machine all_alts_are_callback_writes(
     declaration: @MachineEffectDeclaration
 ) -> bool8 {
-    match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
+    transition declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, 0u64)
     }
@@ -726,15 +745,17 @@ machine all_alts_are_callback_writes(
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires index <= declaration.alternative_count
-        terminates by declaration.alternative_count - index {
-        match index < declaration.alternative_count {
+        terminates by declaration.alternative_count - index
+    {
+        let outcome: bool8 = match index < declaration.alternative_count {
             false -> true,
             true ->
                 match declaration.alternatives[index].encoded.memory.tag == |ee|::MEM_PRIVATE_CALLBACK_MAT {
                     false -> false,
                     true -> loop (declaration, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -742,7 +763,7 @@ machine all_alts_match_fence(
     declaration: @MachineEffectDeclaration,
     mem_tag: u8
 ) -> bool8 {
-    match declaration.alternative_count <= CAT_MAX_ALTS {
+    transition declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, mem_tag, 0u64)
     }
@@ -754,15 +775,17 @@ machine all_alts_match_fence(
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires index <= declaration.alternative_count
-        terminates by declaration.alternative_count - index {
-        match index < declaration.alternative_count {
+        terminates by declaration.alternative_count - index
+    {
+        let outcome: bool8 = match index < declaration.alternative_count {
             false -> true,
             true ->
                 match is_fence_encoded_effect(@declaration.alternatives[index].encoded, mem_tag) {
                     false -> false,
                     true -> loop (declaration, mem_tag, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -772,7 +795,7 @@ public machine validate_declaration_header(
     declaration: @MachineEffectDeclaration
 ) -> u8 {
     let semantic: u16 = declaration.semantic;
-    match declaration.barrier == expected_barrier_for_semantic(semantic) {
+    let outcome: u8 = match declaration.barrier == expected_barrier_for_semantic(semantic) {
         false -> CAT_ERR_BARRIER_MISMATCH,
         true ->
             match semantic == SEM_PORT_WRITE && (architecture != ARCH_X86_64 || constraint.operand_count != 0u64 || constraint.implicit_use_count != 0u64
@@ -803,7 +826,8 @@ public machine validate_declaration_header(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine call_header_matches(
         semantic: u16,
@@ -811,7 +835,7 @@ public machine validate_declaration_header(
         call_kind: u8,
         align: u32
     ) -> bool8 {
-        match semantic == SEM_INVOKE_NO_NORMAL || semantic == SEM_TAIL_CALL {
+        let outcome: bool8 = match semantic == SEM_INVOKE_NO_NORMAL || semantic == SEM_TAIL_CALL {
             true -> call_kind == CALL_INTERNAL_NO_NORMAL_V1 && is_power_of_two_u32(align) && key_family == CONSTR_FAMILY_CALL,
             false ->
                 match semantic == SEM_CALL_SCALAR || semantic == SEM_CALL_UNIT || semantic == SEM_CALL_AGGREGATE {
@@ -824,7 +848,8 @@ public machine validate_declaration_header(
                             false -> call_kind == CALL_NONE_V1
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -836,7 +861,7 @@ machine encoded_operands_match_constraint(
     applicability: MachineAlternativeApplicability,
     encoded: @|ee|::EncodedEffects
 ) -> bool8 {
-    match constraint.operand_count <= CAT_MAX_OPERANDS && constraint.clobber_count <= CAT_MAX_UNITS && encoded.read_count <= CAT_MAX_OPERANDS
+    let outcome: bool8 = match constraint.operand_count <= CAT_MAX_OPERANDS && constraint.clobber_count <= CAT_MAX_UNITS && encoded.read_count <= CAT_MAX_OPERANDS
             && encoded.write_count <= CAT_MAX_OPERANDS && u16_slice_strictly_sorted(@encoded.external_operand_reads, encoded.read_count) && u16_slice_strictly_sorted(
             @encoded.external_operand_writes,
             encoded.write_count
@@ -867,7 +892,8 @@ machine encoded_operands_match_constraint(
                 exp_read_len
             ) && u16_slice_eq(@encoded.implicit_unit_defs, encoded.def_unit_count, @constraint.implicit_defs, constraint.implicit_def_count) && clobbers_ok
         }
-    }
+    };
+    outcome
 
     machine collect_writes(
         constraint: @RegisterInstructionConstraint,
@@ -878,8 +904,9 @@ machine encoded_operands_match_constraint(
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires index <= constraint.operand_count
         requires out_len <= index
-        terminates by constraint.operand_count - index {
-        match index < constraint.operand_count {
+        terminates by constraint.operand_count - index
+    {
+        let outcome: u64 = match index < constraint.operand_count {
             false -> out_len,
             true -> {
                 let operation: RegisterOperandConstraint = constraint.operands[index];
@@ -891,7 +918,8 @@ machine encoded_operands_match_constraint(
                     false -> collect_writes(constraint, out, index + 1u64, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine collect_reads(
@@ -906,8 +934,9 @@ machine encoded_operands_match_constraint(
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires index <= constraint.operand_count
         requires out_len <= index
-        terminates by constraint.operand_count - index {
-        match index < constraint.operand_count {
+        terminates by constraint.operand_count - index
+    {
+        let outcome: u64 = match index < constraint.operand_count {
             false -> out_len,
             true -> {
                 let operation: RegisterOperandConstraint = constraint.operands[index];
@@ -920,7 +949,8 @@ machine encoded_operands_match_constraint(
                     false -> collect_reads(constraint, drop_pair, drop_l, drop_r, out, index + 1u64, out_len)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine all_in_slice(
@@ -932,15 +962,17 @@ machine encoded_operands_match_constraint(
     ) -> bool8
         requires need_len <= CAT_MAX_UNITS
         requires index <= need_len
-        terminates by need_len - index {
-        match index < need_len {
+        terminates by need_len - index
+    {
+        let outcome: bool8 = match index < need_len {
             false -> true,
             true ->
                 match u16_slice_contains(have, have_len, need[index]) {
                     false -> false,
                     true -> all_in_slice(need, need_len, have, have_len, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -957,7 +989,7 @@ machine validate_encoded_memory_and_stack(
     let byte: u8 = encoded.control.tag;
 
     // HostedExitProcessI32 & HostedWriteByteI32
-    match {
+    let outcome: bool8 = match {
         sem == SEM_HOSTED_EXIT_PROCESS_I32 ->
             mask == |ee|::MEM_NONE && state == |ee|::STACK_UNCHANGED && tr == |ee|::TRAP_HOSTED_EXIT_RETURNED && byte == |ee|::CTRL_HOSTED_EXIT_OR_TRAP
                 && u16_slice_is_iota(@encoded.external_operand_reads, encoded.read_count, 0u64, 1u64) && encoded.write_count == 0u64 && constraint.operand_count == 1u64
@@ -1000,7 +1032,8 @@ machine validate_encoded_memory_and_stack(
                 3u64
             ) && u16_slice_is_iota(@encoded.external_operand_writes, encoded.write_count, 3u64, 3u64) && encoded_scalar_constraint(constraint, 3u64),
         _ -> validate_encoded_memory_general(architecture, constraint, declaration, encoded)
-    }
+    };
+    outcome
 }
 
 machine validate_encoded_memory_general(
@@ -1010,7 +1043,7 @@ machine validate_encoded_memory_general(
     encoded: @|ee|::EncodedEffects
 ) -> bool8 {
     let width: u16 = indexed_load_width(declaration.semantic);
-    match width != 0 || encoded.memory.tag == |ee|::MEM_READ_INDEXED_POINTER {
+    let outcome: bool8 = match width != 0 || encoded.memory.tag == |ee|::MEM_READ_INDEXED_POINTER {
         true ->
             width != 0 && declaration.memory == |ee|::MEM_READ_POINTER && encoded.memory.tag == |ee|::MEM_READ_INDEXED_POINTER && encoded.memory.u16_0 == 0
                 && encoded.memory.u16_1 == 1 && encoded.memory.u16_2 == width && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT
@@ -1021,7 +1054,8 @@ machine validate_encoded_memory_general(
                 1
             ),
         false -> validate_non_indexed_memory(architecture, constraint, declaration, encoded)
-    }
+    };
+    outcome
 }
 
 machine validate_non_indexed_memory(
@@ -1036,7 +1070,7 @@ machine validate_non_indexed_memory(
     let tr: u8 = encoded.trap;
     let byte: u8 = encoded.control.tag;
 
-    match {
+    let outcome: bool8 = match {
         mask == |ee|::MEM_TEMP_STACK_STORAGE && state == |ee|::STACK_TEMPORARY_BYTES && tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT && encoded.memory.u16_0 == encoded.stack.stack_pointer && encoded.memory.u16_1 == encoded.stack.byte_count && declaration.memory == |ee|::MEM_TEMP_STACK_STORAGE ->
             (architecture == ARCH_AARCH64 && sem == SEM_CPU_FEATURE_PROBE && encoded.stack.byte_count == AARCH64_CPU_PROBE_BYTES) || ((sem == SEM_SYSTEM_REGISTER_READ
                 || sem == SEM_SYSTEM_REGISTER_WRITE) && encoded.stack.byte_count == 8u16) || (sem == SEM_NEAREST_FLOAT_DIRECTED_ROUND && encoded.stack.byte_count == 16u16),
@@ -1079,7 +1113,8 @@ machine validate_non_indexed_memory(
             // Wider trap (MayArchitecturalFaultV1) allowed for NeverV1 row; never narrower.
             tr == |ee|::TRAP_MAY_ARCHITECTURAL_FAULT || declaration.trap == |ee|::TRAP_NEVER,
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine validate_encoded_effects(
@@ -1091,7 +1126,7 @@ public machine validate_encoded_effects(
 ) -> bool8 {
     let sem: u16 = declaration.semantic;
     // Crash & PrivilegedCrash special short-circuit rules (encoded_effects.rs lines 42..130).
-    match {
+    let outcome: bool8 = match {
         sem == SEM_PRIVILEGED_CRASH ->
             constraint.operand_count == 0u64 && constraint.implicit_use_count > 0u64 && u16_slice_eq(
                 @constraint.implicit_defs,
@@ -1132,7 +1167,8 @@ public machine validate_encoded_effects(
             };
             trap_bijection_ok && ctrl_barrier_ok && ctrl_shape_ok && validate_encoded_memory_and_stack(architecture, constraint, declaration, encoded)
         }
-    }
+    };
+    outcome
 
     machine all_fixed_uses(
         constraint: @RegisterInstructionConstraint,
@@ -1140,15 +1176,17 @@ public machine validate_encoded_effects(
     ) -> bool8
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires index <= constraint.operand_count
-        terminates by constraint.operand_count - index {
-        match index < constraint.operand_count {
+        terminates by constraint.operand_count - index
+    {
+        let outcome: bool8 = match index < constraint.operand_count {
             false -> true,
             true ->
                 match constraint.operands[index].access == ACCESS_USE && constraint.operands[index].has_fixed_view {
                     false -> false,
                     true -> all_fixed_uses(constraint, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine control_barrier_matches(
@@ -1157,7 +1195,7 @@ public machine validate_encoded_effects(
         call_kind: u8,
         ctrl: u8
     ) -> bool8 {
-        match {
+        let outcome: bool8 = match {
             ctrl == |ee|::CTRL_CRASH || ctrl == |ee|::CTRL_PRIVILEGED_STOP -> false,
             ctrl == |ee|::CTRL_FALL_THROUGH_OR_TRAP || ctrl == |ee|::CTRL_FALL_THROUGH_OR_STOP || ctrl == |ee|::CTRL_HOSTED_EXIT_OR_TRAP || ctrl == |ee|::CTRL_HOSTED_WRITE_RETURN_OR_TRAP ->
                 barrier == BARRIER_EXTERNAL_EFFECT,
@@ -1173,7 +1211,8 @@ public machine validate_encoded_effects(
             ctrl == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_UNCONDITIONAL_RELATIVE_BRANCH || ctrl == |ee|::CTRL_RETURN_FROM_ACTIVATION_STACK || ctrl == |ee|::CTRL_RETURN_INDIRECT_REGISTER ->
                 barrier == BARRIER_CONTROL_FLOW,
             _ -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1192,7 +1231,7 @@ public machine validate_declaration(
     declaration: @MachineEffectDeclaration
 ) -> u8 {
     let hdr: u8 = validate_declaration_header(architecture, constraint, declaration);
-    match hdr == CAT_OK {
+    let outcome: u8 = match hdr == CAT_OK {
         false -> hdr,
         true ->
             match declaration.alternative_count == 0u64 || declaration.alternative_count > CAT_MAX_ALTS {
@@ -1203,7 +1242,8 @@ public machine validate_declaration(
                         true -> check_alternatives(architecture, constraint, declaration, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine check_canonical_keys(
         declaration: @MachineEffectDeclaration,
@@ -1211,15 +1251,17 @@ public machine validate_declaration(
     ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires index <= declaration.alternative_count
-        terminates by declaration.alternative_count - index {
-        match index + 1u64 < declaration.alternative_count {
+        terminates by declaration.alternative_count - index
+    {
+        let outcome: bool8 = match index + 1u64 < declaration.alternative_count {
             false -> true,
             true ->
                 match alt_key_ge(declaration.alternatives[index].key, declaration.alternatives[index + 1u64].key) {
                     true -> false,
                     false -> check_canonical_keys(declaration, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_alternatives(
@@ -1230,8 +1272,9 @@ public machine validate_declaration(
     ) -> u8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires index <= declaration.alternative_count
-        terminates by declaration.alternative_count - index {
-        match index < declaration.alternative_count {
+        terminates by declaration.alternative_count - index
+    {
+        let outcome: u8 = match index < declaration.alternative_count {
             false -> CAT_OK,
             true -> {
                 let alt: @MachineAlternative = @declaration.alternatives[index];
@@ -1257,7 +1300,8 @@ public machine validate_declaration(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1273,7 +1317,7 @@ machine u32_slice_contains(
     count: u64,
     key: u32
 ) -> bool8 {
-    match count <= keys.length {
+    transition count <= keys.length {
         false -> false,
         true -> loop (keys, count, key, 0u64)
     }
@@ -1285,15 +1329,17 @@ machine u32_slice_contains(
         index: u64
     ) -> bool8
         requires count <= keys.length && index <= count
-        terminates by count - index {
-        match index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> false,
             true ->
                 match keys[index] == key {
                     true -> true,
                     false -> loop (keys, count, key, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1315,7 +1361,7 @@ machine push_unique_key_slice(
                     cursor.overflowed = true;
                 }
             }
-    }
+    };
 }
 
 machine push_raw_key_slice(
@@ -1332,7 +1378,7 @@ machine push_raw_key_slice(
         false -> {
             cursor.overflowed = true;
         }
-    }
+    };
 }
 
 machine append_unique_slice(
@@ -1349,14 +1395,15 @@ machine append_unique_slice(
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 push_unique_key_slice(out_keys, cursor, source[index]);
                 loop (source, out_keys, cursor, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1374,14 +1421,15 @@ machine append_raw_slice(
         index: u64
     )
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 push_raw_key_slice(out_keys, cursor, source[index]);
                 loop (source, out_keys, cursor, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1414,7 +1462,7 @@ public machine declaration_keys_for_semantic_slices(
     out_keys: @mutable [u32]
 ) -> KeyListSliceResult {
     mutable cursor: KeyListSliceResult = KeyListSliceResult { count: 0u64, overflowed: false };
-    match {
+    let outcome: KeyListSliceResult = match {
         semantic == SEM_RETURN_SCALAR -> {
             push_raw_key_slice(out_keys, @mutable cursor, return_i64);
             append_raw_slice(return_float, out_keys, @mutable cursor);
@@ -1446,7 +1494,8 @@ public machine declaration_keys_for_semantic_slices(
             cursor
         },
         _ -> cursor
-    }
+    };
+    outcome
 }
 
 public machine push_dedup_alias_key_slice(

@@ -146,15 +146,19 @@ machine parse_hex64(
         let is_lo: bool8 = ch >= 97 && ch <= 102;
         let is_hi: bool8 = ch >= 65 && ch <= 70;
         transition is_digit || is_lo || is_hi {
-            true -> {
+            true -> step_finish(source, destination, index, is_hi, ch),
+            false -> false
+        }
+
+        machine step_finish(source: @[u8], destination: @mutable [u8; 64], index: u64, is_hi: bool8, ch: u8) -> bool8
+        requires source.length == 64 && index < 64
+        terminates? {
                 destination[index] = match is_hi {
                     true -> ch + 32,
                     false -> ch
                 };
                 walk(source, destination, index + 1)
-            },
-            false -> false
-        }
+            }
     }
 }
 
@@ -164,13 +168,14 @@ public machine apply_collect_flag(
     cfg: @mutable CollectConfig
 ) -> bool8
     terminates? {
-    transition |text|::bytes_eq(flag, "--data-file") {
+    let outcome: bool8 = match |text|::bytes_eq(flag, "--data-file") {
         true -> {
             cfg.data_file_len = |text|::copy_slice_clamped(item_value, @mutable cfg.data_file[..]);
             true
         },
         false -> f_profile(flag, item_value, cfg)
-    }
+    };
+    outcome
 
     machine f_profile(
         flag: @[u8],
@@ -178,13 +183,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--profile") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--profile") {
             true -> {
                 cfg.profile_len = |text|::copy_slice_clamped(value, @mutable cfg.profile[..]);
                 true
             },
             false -> f_profile_name(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_profile_name(
@@ -193,13 +199,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--profile-name") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--profile-name") {
             true -> {
                 cfg.profile_name_len = |text|::copy_slice_clamped(value, @mutable cfg.profile_name[..]);
                 true
             },
             false -> f_revision(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_revision(
@@ -208,13 +215,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--revision") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--revision") {
             true -> {
                 cfg.revision_len = |text|::copy_slice_clamped(value, @mutable cfg.revision[..]);
                 true
             },
             false -> f_date(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_date(
@@ -223,13 +231,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--date") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--date") {
             true -> {
                 cfg.date_len = |text|::copy_slice_clamped(value, @mutable cfg.date[..]);
                 true
             },
             false -> f_wall(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_wall(
@@ -238,10 +247,10 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--build-wall-s") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--build-wall-s") {
             true -> {
                 let position: |text|::ParsedU64 = |dtsv|::parse_decimal_tenths(item_value);
-                transition position.ok {
+                match position.ok {
                     true -> {
                         cfg.build_wall_tenths = position.value;
                         cfg.has_build_wall = true;
@@ -251,7 +260,8 @@ public machine apply_collect_flag(
                 }
             },
             false -> f_bin(flag, item_value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_bin(
@@ -260,13 +270,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--omega-bin") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--omega-bin") {
             true -> {
                 cfg.omega_bin_len = |text|::copy_slice_clamped(value, @mutable cfg.omega_bin[..]);
                 true
             },
             false -> f_omega_sha(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_omega_sha(
@@ -275,14 +286,15 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--omega-sha256") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--omega-sha256") {
             true -> {
                 let ok: bool8 = parse_hex64(value, @mutable cfg.omega_sha256);
                 cfg.has_omega_sha256 = ok;
                 ok
             },
             false -> f_rust_bin(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_rust_bin(
@@ -291,13 +303,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--rust-lexer-bin") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--rust-lexer-bin") {
             true -> {
                 cfg.rust_lexer_bin_len = |text|::copy_slice_clamped(value, @mutable cfg.rust_lexer_bin[..]);
                 true
             },
             false -> f_rust_sha(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_rust_sha(
@@ -306,14 +319,15 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--rust-lexer-sha256") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--rust-lexer-sha256") {
             true -> {
                 let ok: bool8 = parse_hex64(value, @mutable cfg.rust_lexer_sha256);
                 cfg.has_rust_lexer_sha256 = ok;
                 ok
             },
             false -> f_compile(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_compile(
@@ -322,13 +336,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--compile-tsv") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--compile-tsv") {
             true -> {
                 cfg.compile_tsv_len = |text|::copy_slice_clamped(value, @mutable cfg.compile_tsv[..]);
                 true
             },
             false -> f_runtime(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_runtime(
@@ -337,13 +352,14 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--runtime-tsv") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--runtime-tsv") {
             true -> {
                 cfg.runtime_tsv_len = |text|::copy_slice_clamped(value, @mutable cfg.runtime_tsv[..]);
                 true
             },
             false -> f_app(flag, value, cfg)
-        }
+        };
+        outcome
     }
 
     machine f_app(
@@ -352,10 +368,10 @@ public machine apply_collect_flag(
         cfg: @mutable CollectConfig
     ) -> bool8
         terminates? {
-        transition |text|::bytes_eq(flag, "--app-json") {
+        let outcome: bool8 = match |text|::bytes_eq(flag, "--app-json") {
             true -> {
                 let index: u64 = cfg.app_path_count;
-                transition index < MAX_APP_FILES {
+                match index < MAX_APP_FILES {
                     true -> {
                         mutable pbuf: [u8; 128];
                         cfg.app_path_lens[index] = |text|::copy_slice_clamped(value, @mutable pbuf[..]);
@@ -367,7 +383,8 @@ public machine apply_collect_flag(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -380,10 +397,11 @@ machine read_whole_file(
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     terminates? {
     $out_len = 0;
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         true -> blocks? open_and_read(path, destination, out_len),
         false -> false
-    }
+    };
+    outcome
 
     machine open_and_read(
         path: @[u8],
@@ -394,7 +412,7 @@ machine read_whole_file(
         blocks?
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::open(path as + |paths|::Path);
-        match opened {
+        let outcome: bool8 = match opened {
             |fs|::OpenResult::Ok { file } -> {
                 let ok: bool8 = blocks? read_loop(file, destination, 0, out_len);
                 let closed: |fs|::UnitResult = blocks? |fs|::Filesystem::close(file);
@@ -404,7 +422,8 @@ machine read_whole_file(
                 }
             },
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine read_loop(
@@ -434,23 +453,40 @@ machine read_whole_file(
         let end: u64 = destination.length;
         let remaining: u64 = end - used;
         let outcome: |fs|::IoResult = blocks? |fs|::Filesystem::read(file, @mutable destination[used..end], remaining);
-        match outcome {
-            |fs|::IoResult::Ok { count } -> {
+        transition outcome {
+            |fs|::IoResult::Ok { count } -> blocks? read_chunk_finish(file, destination, used, out_len, count, remaining),
+            _ -> false
+        }
+
+        machine read_chunk_finish(file: |fs|::File, destination: @mutable [u8], used: u64, out_len: @mutable u64, count: u64, remaining: u64) -> bool8
+        requires used < destination.length
+        blocks?
+        terminates? {
                 transition count == 0 {
-                    true -> {
+                    true -> blocks? read_chunk_step_2(destination, used, out_len, count),
+                    false -> blocks? read_chunk_step_3(file, destination, used, out_len, count, remaining)
+                }
+
+                machine read_chunk_step_2(destination: @mutable [u8], used: u64, out_len: @mutable u64, count: u64) -> bool8
+        requires used < destination.length
+        blocks?
+        terminates?
+                    requires count == 0 {
                         $out_len = used;
                         true
-                    },
-                    false -> {
+                    }
+
+                machine read_chunk_step_3(file: |fs|::File, destination: @mutable [u8], used: u64, out_len: @mutable u64, count: u64, remaining: u64) -> bool8
+        requires used < destination.length
+        blocks?
+        terminates?
+                    requires count != 0 {
                         transition count <= remaining {
                             true -> blocks? read_loop(file, destination, used + count, out_len),
                             false -> false
                         }
                     }
-                }
-            },
-            _ -> false
-        }
+            }
     }
 }
 
@@ -464,13 +500,14 @@ machine load_compile_tsv(
     mutable buffer: [u8; 262144];
     mutable count: u64 = 0;
     let ok: bool8 = blocks? read_whole_file(path, @mutable buffer[..], @mutable count);
-    transition ok && count <= COMPILE_BUF_CAP {
+    let outcome: bool8 = match ok && count <= COMPILE_BUF_CAP {
         true -> {
             |dtsv|::parse_compile_tsv(@buffer[0..count], out);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine load_runtime_tsv(
@@ -483,13 +520,14 @@ machine load_runtime_tsv(
     mutable buffer: [u8; 65536];
     mutable count: u64 = 0;
     let ok: bool8 = blocks? read_whole_file(path, @mutable buffer[..], @mutable count);
-    transition ok && count <= RUNTIME_BUF_CAP {
+    let outcome: bool8 = match ok && count <= RUNTIME_BUF_CAP {
         true -> {
             |dtsv|::parse_runtime_tsv(@buffer[0..count], out);
             true
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine app_id_eq(
@@ -499,20 +537,21 @@ machine app_id_eq(
     target: @[u8]
 ) -> bool8
     terminates? {
-    transition range_value.from_doc {
+    let outcome: bool8 = match range_value.from_doc {
         true -> {
-            transition range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2 && range_value.id_end <= doc.length {
+            match range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2 && range_value.id_end <= doc.length {
                 true -> |jscan|::string_eq(doc, range_value.id_start, range_value.id_end, target),
                 false -> false
             }
         },
         false -> {
-            transition range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2 && range_value.id_end <= apps_buf.length {
+            match range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2 && range_value.id_end <= apps_buf.length {
                 true -> |jscan|::string_eq(apps_buf, range_value.id_start, range_value.id_end, target),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine upsert_app(
@@ -522,20 +561,20 @@ machine upsert_app(
     item: AppRef
 )
     terminates? {
-    transition item.from_doc {
+    match item.from_doc {
         true -> {
-            transition item.id_end >= 2 && item.id_start <= item.id_end - 2 && item.id_end <= doc.length {
+            match item.id_end >= 2 && item.id_start <= item.id_end - 2 && item.id_end <= doc.length {
                 true -> find_or_append(table, doc, apps_buf, item, @doc[(item.id_start + 1)..(item.id_end - 1)], 0),
                 false -> {}
             }
         },
         false -> {
-            transition item.id_end >= 2 && item.id_start <= item.id_end - 2 && item.id_end <= apps_buf.length {
+            match item.id_end >= 2 && item.id_start <= item.id_end - 2 && item.id_end <= apps_buf.length {
                 true -> find_or_append(table, doc, apps_buf, item, @apps_buf[(item.id_start + 1)..(item.id_end - 1)], 0),
                 false -> {}
             }
         }
-    }
+    };
 
     machine find_or_append(
         table: @mutable AppTable,
@@ -548,25 +587,42 @@ machine upsert_app(
         requires index <= MAX_MERGED_APPS
         terminates? {
         transition index < table.count && index < MAX_MERGED_APPS {
-            true -> {
-                transition app_id_eq(doc, apps_buf, table.items[index], id_slice) {
-                    true -> {
-                        table.items[index] = item;
-                    },
+            true -> find_or_append_advance(table, doc, apps_buf, item, id_slice, index),
+            false -> find_or_append_finish(table, item, index)
+        }
+
+        machine find_or_append_advance(table: @mutable AppTable, doc: @[u8], apps_buf: @[u8], item: AppRef, id_slice: @[u8], index: u64)
+        requires index <= MAX_MERGED_APPS
+        terminates?
+            requires index < table.count && index < MAX_MERGED_APPS {
+                let selected_branch: bool8 = app_id_eq(doc, apps_buf, table.items[index], id_slice);
+                transition selected_branch {
+                    true -> find_or_append_step_2(table, item, index, selected_branch),
                     false -> find_or_append(table, doc, apps_buf, item, id_slice, index + 1)
                 }
-            },
-            false -> {
+
+                machine find_or_append_step_2(table: @mutable AppTable, item: AppRef, index: u64, selected_branch: bool8)
+        requires index <= MAX_MERGED_APPS
+        terminates?
+            requires index < table.count && index < MAX_MERGED_APPS
+                    requires selected_branch {
+                        table.items[index] = item;
+                    }
+            }
+
+        machine find_or_append_finish(table: @mutable AppTable, item: AppRef, index: u64)
+        requires index <= MAX_MERGED_APPS
+        terminates?
+            requires !(index < table.count && index < MAX_MERGED_APPS) {
                 let entry_index: u64 = table.count;
-                transition entry_index < MAX_MERGED_APPS {
+                match entry_index < MAX_MERGED_APPS {
                     true -> {
                         table.items[entry_index] = item;
                         table.count = entry_index + 1;
                     },
                     false -> {}
-                }
+                };
             }
-        }
     }
 }
 
@@ -580,13 +636,13 @@ machine collect_existing_apps(
     requires doc_obj.start <= doc_obj.end && doc_obj.end <= doc.length
     terminates? {
     let profs: |jscan|::Span = |jscan|::object_get(doc, doc_obj.start, doc_obj.end, "profiles");
-    transition profs.ok {
+    match profs.ok {
         true -> {
             let current: u64 = |jscan|::array_start(doc, profs.start, profs.end);
             find_profile(doc, current, profs.end, profile_id, table, apps_buf)
         },
         false -> {}
-    }
+    };
 
     machine find_profile(
         doc: @[u8],
@@ -600,15 +656,21 @@ machine collect_existing_apps(
         terminates? {
         let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, position, arr_end);
         transition elem.ok {
-            true -> {
+            true -> find_profile_advance(doc, position, arr_end, profile_id, table, apps_buf, elem),
+            false -> {}
+        }
+
+        machine find_profile_advance(doc: @[u8], position: u64, arr_end: u64, profile_id: @[u8], table: @mutable AppTable, apps_buf: @[u8], elem: |jscan|::ArrayElem)
+        requires position <= arr_end && arr_end <= doc.length
+        terminates?
+            requires elem.ok {
                 let id_span: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "id");
-                transition id_span.ok && id_span.end >= 2 && id_span.start <= id_span.end - 2 && |jscan|::string_eq(doc, id_span.start, id_span.end, profile_id) {
+                let selected_branch: bool8 = id_span.ok && id_span.end >= 2 && id_span.start <= id_span.end - 2 && |jscan|::string_eq(doc, id_span.start, id_span.end, profile_id);
+                transition selected_branch {
                     true -> read_profile_apps(doc, elem.val_start, elem.val_end, table, apps_buf),
                     false -> find_profile(doc, elem.next_pos, arr_end, profile_id, table, apps_buf)
                 }
-            },
-            false -> {}
-        }
+            }
     }
 
     machine read_profile_apps(
@@ -621,13 +683,13 @@ machine collect_existing_apps(
         requires p_start <= p_end && p_end <= doc.length
         terminates? {
         let apps: |jscan|::Span = |jscan|::object_get(doc, p_start, p_end, "apps");
-        transition apps.ok {
+        match apps.ok {
             true -> {
                 let current: u64 = |jscan|::array_start(doc, apps.start, apps.end);
                 walk_apps(doc, current, apps.end, table, apps_buf)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_apps(
@@ -641,7 +703,14 @@ machine collect_existing_apps(
         terminates? {
         let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, position, arr_end);
         transition elem.ok {
-            true -> {
+            true -> walk_apps_advance(doc, position, arr_end, table, apps_buf, elem),
+            false -> {}
+        }
+
+        machine walk_apps_advance(doc: @[u8], position: u64, arr_end: u64, table: @mutable AppTable, apps_buf: @[u8], elem: |jscan|::ArrayElem)
+        requires position <= arr_end && arr_end <= doc.length
+        terminates?
+            requires elem.ok {
                 let id_span: |jscan|::Span = |jscan|::object_get(doc, elem.val_start, elem.val_end, "id");
                 match id_span.ok && id_span.end > 2 && id_span.start < id_span.end - 2 {
                     true ->
@@ -660,9 +729,7 @@ machine collect_existing_apps(
                     false -> {}
                 };
                 walk_apps(doc, elem.next_pos, arr_end, table, apps_buf)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -709,17 +776,44 @@ machine load_extra_apps(
         let plen: u64 = cfg.app_path_lens[index];
         let base: u64 = $apps_used;
         transition plen > 0 && plen <= 128 && base < APPS_BUF_CAP {
-            true -> {
+            true -> blocks? load_one_finish(cfg, index, doc, apps_buf, apps_used, table, base, plen),
+            false -> false
+        }
+
+        machine load_one_finish(cfg: @CollectConfig, index: u64, doc: @[u8], apps_buf: @mutable [u8; 65536], apps_used: @mutable u64, table: @mutable AppTable, base: u64, plen: u64) -> bool8
+        requires index < MAX_APP_FILES
+        blocks?
+        terminates?
+            requires plen > 0 && plen <= 128 && base < APPS_BUF_CAP {
                 let path_buf: [u8; 128] = cfg.app_paths[index];
                 mutable got: u64 = 0;
                 let ok: bool8 = blocks? read_whole_file(@path_buf[0..plen], @mutable apps_buf[base..APPS_BUF_CAP], @mutable got);
                 transition ok && got <= APPS_BUF_CAP - base {
-                    true -> {
+                    true -> blocks? load_one_step_2(cfg, index, doc, apps_buf, apps_used, table, base, plen, ok, got),
+                    false -> false
+                }
+
+                machine load_one_step_2(cfg: @CollectConfig, index: u64, doc: @[u8], apps_buf: @mutable [u8; 65536], apps_used: @mutable u64, table: @mutable AppTable, base: u64, plen: u64, ok: bool8, got: u64) -> bool8
+        requires index < MAX_APP_FILES
+        blocks?
+        terminates?
+            requires plen > 0 && plen <= 128 && base < APPS_BUF_CAP
+                    requires ok && got <= APPS_BUF_CAP - base {
                         let end: u64 = base + got;
                         $apps_used = end;
                         let obj: |jscan|::Span = |jscan|::scan_value(@apps_buf[0..end], base, end);
                         transition obj.ok {
-                            true -> {
+                            true -> blocks? load_one_step_3(cfg, index, doc, apps_buf, apps_used, table, base, plen, ok, got, move obj, end),
+                            false -> false
+                        }
+
+                        machine load_one_step_3(cfg: @CollectConfig, index: u64, doc: @[u8], apps_buf: @mutable [u8; 65536], apps_used: @mutable u64, table: @mutable AppTable, base: u64, plen: u64, ok: bool8, got: u64, obj: |jscan|::Span, end: u64) -> bool8
+        requires index < MAX_APP_FILES
+        blocks?
+        terminates?
+            requires plen > 0 && plen <= 128 && base < APPS_BUF_CAP
+                    requires ok && got <= APPS_BUF_CAP - base
+                            requires obj.ok {
                                 let id_span: |jscan|::Span = |jscan|::object_get(@apps_buf[0..end], obj.start, obj.end, "id");
                                 match id_span.ok && id_span.end > 2 && id_span.start < id_span.end - 2 {
                                     true ->
@@ -738,15 +832,9 @@ machine load_extra_apps(
                                     false -> {}
                                 };
                                 blocks? walk(cfg, index + 1, doc, apps_buf, apps_used, table)
-                            },
-                            false -> false
-                        }
-                    },
-                    false -> false
-                }
-            },
-            false -> false
-        }
+                            }
+                    }
+            }
     }
 }
 
@@ -795,14 +883,14 @@ machine emit_compile_json(
     blocks? |jw|::jw_bytes(writer, ",\n        \"total\": ");
     blocks? |jw|::jw_u64(writer, cmp.total);
     blocks? |jw|::jw_bytes(writer, ",\n        \"workloads\": [");
-    transition cmp.total > 0 {
+    match cmp.total > 0 {
         true -> {
             blocks? |jw|::jw_byte(writer, 10);
             blocks? emit_workloads(writer, cmp, 0);
             blocks? |jw|::jw_bytes(writer, "\n        ]\n      }")
         },
         false -> blocks? |jw|::jw_bytes(writer, "]\n      }")
-    }
+    };
 
     machine emit_workloads(
         writer: @mutable |jw|::JsonWriter,
@@ -813,16 +901,21 @@ machine emit_compile_json(
         blocks?
         terminates? {
         transition index < cmp.total && index < |dtsv|::MAX_WORKLOADS {
-            true -> {
+            true -> blocks? emit_workloads_advance(writer, cmp, index),
+            false -> {}
+        }
+
+        machine emit_workloads_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64)
+        requires index <= |dtsv|::MAX_WORKLOADS
+        blocks?
+        terminates? {
                 match index > 0 {
                     true -> blocks? |jw|::jw_bytes(writer, ",\n"),
                     false -> {}
                 };
                 blocks? emit_one_workload(writer, @cmp.workloads[index]);
                 blocks? emit_workloads(writer, cmp, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine emit_one_workload(
@@ -947,15 +1040,19 @@ machine emit_compile_json(
             requires index <= |dtsv|::TOTAL_STAGES
             terminates? {
             transition index < |dtsv|::TOTAL_STAGES {
-                true -> {
+                true -> sum_stages_advance(wl, index, accumulator),
+                false -> accumulator
+            }
+
+            machine sum_stages_advance(wl: @|dtsv|::WorkloadEntry, index: u64, accumulator: u64) -> u64
+            requires index <= |dtsv|::TOTAL_STAGES
+            terminates? {
                     let add: u64 = match wl.stages[index].present {
                         true -> |dtsv|::round_us_tenths(wl.stages[index].elapsed_us),
                         false -> 0
                     };
                     sum_stages(wl, index + 1, |dtsv|::sat_add(accumulator, add))
-                },
-                false -> accumulator
-            }
+                }
         }
 
         machine sum_overhead(
@@ -966,15 +1063,19 @@ machine emit_compile_json(
             requires index <= |dtsv|::OVERHEAD_STAGE_COUNT
             terminates? {
             transition index < |dtsv|::OVERHEAD_STAGE_COUNT {
-                true -> {
+                true -> sum_overhead_advance(wl, index, accumulator),
+                false -> accumulator
+            }
+
+            machine sum_overhead_advance(wl: @|dtsv|::WorkloadEntry, index: u64, accumulator: u64) -> u64
+            requires index <= |dtsv|::OVERHEAD_STAGE_COUNT
+            terminates? {
                     let add: u64 = match wl.has_overhead && wl.overhead_present[index] {
                         true -> |dtsv|::round_us_tenths(|dtsv|::overhead_net_us(wl, index)),
                         false -> 0
                     };
                     sum_overhead(wl, index + 1, |dtsv|::sat_add(accumulator, add))
-                },
-                false -> accumulator
-            }
+                }
         }
     }
 
@@ -987,7 +1088,14 @@ machine emit_compile_json(
         blocks?
         terminates? {
         transition index < |dtsv|::OVERHEAD_STAGE_COUNT {
-            true -> {
+            true -> blocks? emit_overhead_group_advance(writer, wl, index),
+            false -> {}
+        }
+
+        machine emit_overhead_group_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64)
+        requires index <= |dtsv|::OVERHEAD_STAGE_COUNT
+        blocks?
+        terminates? {
                 blocks? |jw|::jw_bytes(writer, "              \"");
                 blocks? |jw|::jw_bytes(writer, |dtsv|::overhead_key_name(index));
                 blocks? |jw|::jw_bytes(writer, "\": ");
@@ -1001,9 +1109,7 @@ machine emit_compile_json(
                     false -> {}
                 };
                 blocks? emit_overhead_group(writer, wl, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine emit_sub_stages(
@@ -1030,7 +1136,14 @@ machine emit_compile_json(
             blocks?
             terminates? {
             transition index < |dtsv|::SUB_STAGE_COUNT {
-                true -> {
+                true -> blocks? walk_subs_advance(writer, wl, index, first),
+                false -> {}
+            }
+
+            machine walk_subs_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64, first: @mutable bool8)
+            requires index <= |dtsv|::SUB_STAGE_COUNT
+            blocks?
+            terminates? {
                     match wl.sub_present[index] {
                         true -> {
                             match $first {
@@ -1048,9 +1161,7 @@ machine emit_compile_json(
                         false -> {}
                     };
                     blocks? walk_subs(writer, wl, index + 1, first)
-                },
-                false -> {}
-            }
+                }
         }
     }
 
@@ -1064,7 +1175,15 @@ machine emit_compile_json(
         blocks?
         terminates? {
         transition index < end {
-            true -> {
+            true -> blocks? emit_stage_group_advance(writer, wl, index, end),
+            false -> {}
+        }
+
+        machine emit_stage_group_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64, end: u64)
+        requires index <= end && end <= |dtsv|::TOTAL_STAGES
+        blocks?
+        terminates?
+            requires index < end {
                 blocks? |jw|::jw_bytes(writer, "              \"");
                 blocks? |jw|::jw_bytes(writer, |dtsv|::stage_key_name(index));
                 blocks? |jw|::jw_bytes(writer, "\": ");
@@ -1078,9 +1197,7 @@ machine emit_compile_json(
                     false -> {}
                 };
                 blocks? emit_stage_group(writer, wl, index + 1, end)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine emit_stage_metrics(
@@ -1108,7 +1225,14 @@ machine emit_compile_json(
         blocks?
         terminates? {
         transition index < |dtsv|::TOTAL_STAGES {
-            true -> {
+            true -> blocks? walk_metrics_advance(writer, wl, index, first),
+            false -> {}
+        }
+
+        machine walk_metrics_advance(writer: @mutable |jw|::JsonWriter, wl: @|dtsv|::WorkloadEntry, index: u64, first: @mutable bool8)
+        requires index <= |dtsv|::TOTAL_STAGES
+        blocks?
+        terminates? {
                 match wl.stages[index].present {
                     true -> {
                         match $first {
@@ -1123,9 +1247,7 @@ machine emit_compile_json(
                     false -> {}
                 };
                 blocks? walk_metrics(writer, wl, index + 1, first)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine emit_one_metric(
@@ -1256,13 +1378,13 @@ machine emit_runtime_json(
             },
             false -> {}
         };
-        transition rs.bin_bytes > 0 {
+        match rs.bin_bytes > 0 {
             true -> {
                 blocks? |jw|::jw_bytes(writer, ",\n          \"rust_bin_kib\": ");
                 blocks? |jw|::jw_tenths(writer, |dtsv|::round_tenths(rs.bin_bytes, 1024));
             },
             false -> {}
-        }
+        };
     }
 
     machine emit_kernels(
@@ -1275,7 +1397,14 @@ machine emit_runtime_json(
         blocks?
         terminates? {
         transition index < |dtsv|::KERNEL_ORDER_COUNT {
-            true -> {
+            true -> blocks? emit_kernels_advance(writer, rt, index, first),
+            false -> {}
+        }
+
+        machine emit_kernels_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, first: @mutable bool8)
+        requires index <= |dtsv|::KERNEL_ORDER_COUNT
+        blocks?
+        terminates? {
                 let kname: @[u8] = |dtsv|::kernel_order_name(index);
                 let ridx: u64 = |dtsv|::find_runtime_row(rt, kname);
                 match ridx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[ridx].kernel_ns > 0 {
@@ -1292,9 +1421,7 @@ machine emit_runtime_json(
                     false -> {}
                 };
                 blocks? emit_kernels(writer, rt, index + 1, first)
-            },
-            false -> {}
-        }
+            }
     }
 
     machine emit_one_kernel(
@@ -1360,14 +1487,14 @@ machine emit_profile_obj(
     blocks? |jw|::jw_bytes(writer, ",\n      \"runtime\": ");
     blocks? emit_runtime_json(writer, rt);
     blocks? |jw|::jw_bytes(writer, ",\n      \"apps\": [");
-    transition apps.count > 0 {
+    match apps.count > 0 {
         true -> {
             blocks? |jw|::jw_byte(writer, 10);
             blocks? emit_apps_list(writer, doc, apps_buf, apps, 0);
             blocks? |jw|::jw_bytes(writer, "\n      ]\n    }")
         },
         false -> blocks? |jw|::jw_bytes(writer, "]\n    }")
-    }
+    };
 
     machine emit_apps_list(
         writer: @mutable |jw|::JsonWriter,
@@ -1380,7 +1507,15 @@ machine emit_profile_obj(
         blocks?
         terminates? {
         transition index < apps.count && index < MAX_MERGED_APPS {
-            true -> {
+            true -> blocks? emit_apps_list_advance(writer, doc, apps_buf, apps, index),
+            false -> {}
+        }
+
+        machine emit_apps_list_advance(writer: @mutable |jw|::JsonWriter, doc: @[u8], apps_buf: @[u8], apps: @AppTable, index: u64)
+        requires index <= MAX_MERGED_APPS
+        blocks?
+        terminates?
+            requires index < apps.count && index < MAX_MERGED_APPS {
                 match index > 0 {
                     true -> blocks? |jw|::jw_bytes(writer, ",\n"),
                     false -> {}
@@ -1402,9 +1537,7 @@ machine emit_profile_obj(
                     }
                 };
                 blocks? emit_apps_list(writer, doc, apps_buf, apps, index + 1)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -1510,10 +1643,10 @@ machine emit_history_entry(
         blocks? |jw|::jw_bytes(writer, key);
         blocks? |jw|::jw_bytes(writer, "\": ");
         let index: u64 = |dtsv|::find_workload(cmp, wname);
-        transition index < |dtsv|::MAX_WORKLOADS && cmp.workloads[index].is_pass {
+        match index < |dtsv|::MAX_WORKLOADS && cmp.workloads[index].is_pass {
             true -> blocks? |jw|::jw_tenths(writer, |dtsv|::round_tenths(cmp.workloads[index].wall_ns, 1000000)),
             false -> blocks? |jw|::jw_bytes(writer, "null")
-        }
+        };
     }
 
     machine emit_kernel_rate_field(
@@ -1528,10 +1661,10 @@ machine emit_history_entry(
         blocks? |jw|::jw_bytes(writer, key);
         blocks? |jw|::jw_bytes(writer, "\": ");
         let index: u64 = |dtsv|::find_runtime_row(rt, kname);
-        transition index < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[index].kernel_ns > 0 {
+        match index < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[index].kernel_ns > 0 {
             true -> blocks? |jw|::jw_tenths(writer, |dtsv|::round_mega_per_sec_tenths(rt.rows[index].work_units, rt.rows[index].kernel_ns)),
             false -> blocks? |jw|::jw_bytes(writer, "null")
-        }
+        };
     }
 
     machine emit_wall_map(
@@ -1555,7 +1688,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < cmp.total && index < |dtsv|::MAX_WORKLOADS {
-                true -> {
+                true -> blocks? walk_advance(writer, cmp, index, first),
+                false -> {}
+            }
+
+            machine walk_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, first: @mutable bool8)
+            requires index <= |dtsv|::MAX_WORKLOADS
+            blocks?
+            terminates? {
                     match cmp.workloads[index].is_pass {
                         true -> {
                             blocks? write_kv_sep(writer, first, 8);
@@ -1571,9 +1711,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk(writer, cmp, index + 1, first)
-                },
-                false -> {}
-            }
+                }
         }
     }
 
@@ -1601,7 +1739,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < cmp.total && index < |dtsv|::MAX_WORKLOADS {
-                true -> {
+                true -> blocks? walk_advance(writer, cmp, index, first, peak),
+                false -> {}
+            }
+
+            machine walk_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, first: @mutable bool8, peak: @mutable u64)
+            requires index <= |dtsv|::MAX_WORKLOADS
+            blocks?
+            terminates? {
                     match cmp.workloads[index].is_pass {
                         true -> {
                             let mib: u64 = |dtsv|::round_tenths(cmp.workloads[index].rss_bytes, 1048576);
@@ -1624,9 +1769,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk(writer, cmp, index + 1, first, peak)
-                },
-                false -> {}
-            }
+                }
         }
     }
 
@@ -1664,13 +1807,13 @@ machine emit_history_entry(
         )
             blocks?
             terminates? {
-            transition $started {
+            match $started {
                 true -> blocks? |jw|::jw_bytes(writer, ",\n        "),
                 false -> {
                     $started = true;
                     blocks? |jw|::jw_bytes(writer, ",\n      \"bin_kib\": {\n        ");
                 }
-            }
+            };
         }
 
         machine emit_app_bins(
@@ -1685,7 +1828,15 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < apps.count && index < MAX_MERGED_APPS {
-                true -> {
+                true -> blocks? emit_app_bins_advance(writer, doc, apps_buf, apps, index, started),
+                false -> {}
+            }
+
+            machine emit_app_bins_advance(writer: @mutable |jw|::JsonWriter, doc: @[u8], apps_buf: @[u8], apps: @AppTable, index: u64, started: @mutable bool8)
+            requires index <= MAX_MERGED_APPS
+            blocks?
+            terminates?
+                requires index < apps.count && index < MAX_MERGED_APPS {
                     let range_value: AppRef = apps.items[index];
                     // `omega_lexer` is already emitted under `rt:omega_lexer`, so skip it in app binary sizes.
                     match !app_id_eq(doc, apps_buf, range_value, "omega_lexer") {
@@ -1693,9 +1844,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? emit_app_bins(writer, doc, apps_buf, apps, index + 1, started)
-                },
-                false -> {}
-            }
+                }
         }
 
         machine emit_one_app_bin(
@@ -1721,14 +1870,14 @@ machine emit_history_entry(
         )
             blocks?
             terminates? {
-            transition range_value.start <= range_value.end && range_value.end <= source.length && range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2
+            match range_value.start <= range_value.end && range_value.end <= source.length && range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2
                     && range_value.id_end <= source.length {
                 true -> {
                     let right: |jscan|::Span = |jscan|::object_get(source, range_value.start, range_value.end, "build");
-                    transition right.ok {
+                    match right.ok {
                         true -> {
                             let bk: |jscan|::Span = |jscan|::object_get(source, right.start, right.end, "omega_bin_kib");
-                            transition bk.ok && bk.start <= bk.end && bk.end <= source.length && !|jscan|::is_null(source, bk.start, bk.end) {
+                            match bk.ok && bk.start <= bk.end && bk.end <= source.length && !|jscan|::is_null(source, bk.start, bk.end) {
                                 true -> {
                                     blocks? begin_bin_entry(writer, started);
                                     blocks? |jw|::jw_bytes(writer, "\"app:");
@@ -1743,7 +1892,7 @@ machine emit_history_entry(
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine emit_kernel_bins(
@@ -1756,7 +1905,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < |dtsv|::KERNEL_ORDER_COUNT {
-                true -> {
+                true -> blocks? emit_kernel_bins_advance(writer, rt, index, started),
+                false -> {}
+            }
+
+            machine emit_kernel_bins_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, started: @mutable bool8)
+            requires index <= |dtsv|::KERNEL_ORDER_COUNT
+            blocks?
+            terminates? {
                     let kname: @[u8] = |dtsv|::kernel_order_name(index);
                     let ridx: u64 = |dtsv|::find_runtime_row(rt, kname);
                     match ridx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[ridx].kernel_ns > 0 {
@@ -1770,9 +1926,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? emit_kernel_bins(writer, rt, index + 1, started)
-                },
-                false -> {}
-            }
+                }
         }
 
         machine emit_cmp_bins(
@@ -1785,7 +1939,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < cmp.total && index < |dtsv|::MAX_WORKLOADS {
-                true -> {
+                true -> blocks? emit_cmp_bins_advance(writer, cmp, index, started),
+                false -> {}
+            }
+
+            machine emit_cmp_bins_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, index: u64, started: @mutable bool8)
+            requires index <= |dtsv|::MAX_WORKLOADS
+            blocks?
+            terminates? {
                     match cmp.workloads[index].is_pass && cmp.workloads[index].has_bin_kib {
                         true -> {
                             blocks? begin_bin_entry(writer, started);
@@ -1802,9 +1963,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? emit_cmp_bins(writer, cmp, index + 1, started)
-                },
-                false -> {}
-            }
+                }
         }
     }
 
@@ -1846,13 +2005,13 @@ machine emit_history_entry(
         )
             blocks?
             terminates? {
-            transition $started {
+            match $started {
                 true -> blocks? |jw|::jw_bytes(writer, ",\n        "),
                 false -> {
                     $started = true;
                     blocks? |jw|::jw_bytes(writer, ",\n      \"runtime_rates\": {\n        ");
                 }
-            }
+            };
         }
 
         machine walk_kernels(
@@ -1865,7 +2024,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < |dtsv|::KERNEL_ORDER_COUNT {
-                true -> {
+                true -> blocks? walk_kernels_advance(writer, rt, index, started),
+                false -> {}
+            }
+
+            machine walk_kernels_advance(writer: @mutable |jw|::JsonWriter, rt: @|dtsv|::RuntimeSummary, index: u64, started: @mutable bool8)
+            requires index <= |dtsv|::KERNEL_ORDER_COUNT
+            blocks?
+            terminates? {
                     let kname: @[u8] = |dtsv|::kernel_order_name(index);
                     let ridx: u64 = |dtsv|::find_runtime_row(rt, kname);
                     match ridx < |dtsv|::MAX_RUNTIME_ROWS && rt.rows[ridx].kernel_ns > 0 {
@@ -1878,9 +2044,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk_kernels(writer, rt, index + 1, started)
-                },
-                false -> {}
-            }
+                }
         }
     }
 
@@ -1908,7 +2072,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition ok < |dtsv|::OVERHEAD_STAGE_COUNT {
-                true -> {
+                true -> blocks? walk_overhead_advance(writer, cmp, ok, outer_started),
+                false -> {}
+            }
+
+            machine walk_overhead_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, ok: u64, outer_started: @mutable bool8)
+            requires ok <= |dtsv|::OVERHEAD_STAGE_COUNT
+            blocks?
+            terminates? {
                     match overhead_has_any(cmp, ok, 0) {
                         true -> {
                             match $outer_started {
@@ -1927,9 +2098,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk_overhead(writer, cmp, ok + 1, outer_started)
-                },
-                false -> {}
-            }
+                }
         }
 
         machine overhead_has_any(
@@ -1940,14 +2109,18 @@ machine emit_history_entry(
             requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
-                true -> {
+                true -> overhead_has_any_advance(cmp, ok, wi),
+                false -> false
+            }
+
+            machine overhead_has_any_advance(cmp: @|dtsv|::CompileSummary, ok: u64, wi: u64) -> bool8
+            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
+            terminates? {
                     transition cmp.workloads[wi].is_pass && cmp.workloads[wi].has_overhead && cmp.workloads[wi].overhead_present[ok] {
                         true -> true,
                         false -> overhead_has_any(cmp, ok, wi + 1)
                     }
-                },
-                false -> false
-            }
+                }
         }
 
         machine walk_ov_wl(
@@ -1961,12 +2134,17 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
-                true -> {
-                    blocks? emit_wl_ov(writer, @cmp.workloads[wi], ok, first);
-                    blocks? walk_ov_wl(writer, cmp, ok, wi + 1, first)
-                },
+                true -> blocks? walk_ov_wl_advance(writer, cmp, ok, wi, first),
                 false -> {}
             }
+
+            machine walk_ov_wl_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, ok: u64, wi: u64, first: @mutable bool8)
+            requires ok < |dtsv|::OVERHEAD_STAGE_COUNT && wi <= |dtsv|::MAX_WORKLOADS
+            blocks?
+            terminates? {
+                    blocks? emit_wl_ov(writer, @cmp.workloads[wi], ok, first);
+                    blocks? walk_ov_wl(writer, cmp, ok, wi + 1, first)
+                }
         }
 
         machine emit_wl_ov(
@@ -1978,7 +2156,7 @@ machine emit_history_entry(
             requires ok < |dtsv|::OVERHEAD_STAGE_COUNT
             blocks?
             terminates? {
-            transition wl.is_pass && wl.has_overhead && wl.overhead_present[ok] {
+            match wl.is_pass && wl.has_overhead && wl.overhead_present[ok] {
                 true -> {
                     blocks? write_kv_sep(writer, first, 10);
                     let nlen: u64 = wl.name_len;
@@ -1991,7 +2169,7 @@ machine emit_history_entry(
                     blocks? |jw|::jw_bytes(writer, ",\n            null,\n            null\n          ]");
                 },
                 false -> {}
-            }
+            };
         }
 
         machine walk_stages(
@@ -2004,7 +2182,14 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition sk < |dtsv|::TOTAL_STAGES {
-                true -> {
+                true -> blocks? walk_stages_advance(writer, cmp, sk, outer_started),
+                false -> {}
+            }
+
+            machine walk_stages_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, sk: u64, outer_started: @mutable bool8)
+            requires sk <= |dtsv|::TOTAL_STAGES
+            blocks?
+            terminates? {
                     match stage_has_any(cmp, sk, 0) {
                         true -> {
                             match $outer_started {
@@ -2023,9 +2208,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk_stages(writer, cmp, sk + 1, outer_started)
-                },
-                false -> {}
-            }
+                }
         }
 
         machine stage_has_any(
@@ -2036,14 +2219,18 @@ machine emit_history_entry(
             requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
-                true -> {
+                true -> stage_has_any_advance(cmp, sk, wi),
+                false -> false
+            }
+
+            machine stage_has_any_advance(cmp: @|dtsv|::CompileSummary, sk: u64, wi: u64) -> bool8
+            requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
+            terminates? {
                     transition cmp.workloads[wi].is_pass && cmp.workloads[wi].stages[sk].present {
                         true -> true,
                         false -> stage_has_any(cmp, sk, wi + 1)
                     }
-                },
-                false -> false
-            }
+                }
         }
 
         machine walk_wl(
@@ -2057,12 +2244,17 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition wi < cmp.total && wi < |dtsv|::MAX_WORKLOADS {
-                true -> {
-                    blocks? emit_wl_stage(writer, @cmp.workloads[wi], sk, first);
-                    blocks? walk_wl(writer, cmp, sk, wi + 1, first)
-                },
+                true -> blocks? walk_wl_advance(writer, cmp, sk, wi, first),
                 false -> {}
             }
+
+            machine walk_wl_advance(writer: @mutable |jw|::JsonWriter, cmp: @|dtsv|::CompileSummary, sk: u64, wi: u64, first: @mutable bool8)
+            requires sk < |dtsv|::TOTAL_STAGES && wi <= |dtsv|::MAX_WORKLOADS
+            blocks?
+            terminates? {
+                    blocks? emit_wl_stage(writer, @cmp.workloads[wi], sk, first);
+                    blocks? walk_wl(writer, cmp, sk, wi + 1, first)
+                }
         }
 
         machine emit_wl_stage(
@@ -2074,7 +2266,7 @@ machine emit_history_entry(
             requires sk < |dtsv|::TOTAL_STAGES
             blocks?
             terminates? {
-            transition wl.is_pass && wl.stages[sk].present {
+            match wl.is_pass && wl.stages[sk].present {
                 true -> {
                     blocks? write_kv_sep(writer, first, 10);
                     let nlen: u64 = wl.name_len;
@@ -2087,7 +2279,7 @@ machine emit_history_entry(
                     blocks? |jw|::jw_bytes(writer, "\n          ]");
                 },
                 false -> {}
-            }
+            };
         }
 
         machine emit_stage_triple(
@@ -2137,7 +2329,15 @@ machine emit_history_entry(
             blocks?
             terminates? {
             transition index < apps.count && index < MAX_MERGED_APPS {
-                true -> {
+                true -> blocks? walk_advance(writer, doc, apps_buf, apps, index, started),
+                false -> {}
+            }
+
+            machine walk_advance(writer: @mutable |jw|::JsonWriter, doc: @[u8], apps_buf: @[u8], apps: @AppTable, index: u64, started: @mutable bool8)
+            requires index <= MAX_MERGED_APPS
+            blocks?
+            terminates?
+                requires index < apps.count && index < MAX_MERGED_APPS {
                     let range_value: AppRef = apps.items[index];
                     // `omega_lexer` is tracked under top-level `lexer_mibs`/`runtime_rates`, not history `apps`.
                     match !app_id_eq(doc, apps_buf, range_value, "omega_lexer") {
@@ -2145,9 +2345,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk(writer, doc, apps_buf, apps, index + 1, started)
-                },
-                false -> {}
-            }
+                }
         }
 
         machine emit_one_app(
@@ -2173,7 +2371,7 @@ machine emit_history_entry(
         )
             blocks?
             terminates? {
-            transition range_value.start <= range_value.end && range_value.end <= source.length && range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2
+            match range_value.start <= range_value.end && range_value.end <= source.length && range_value.id_end >= 2 && range_value.id_start <= range_value.id_end - 2
                     && range_value.id_end <= source.length {
                 true -> {
                     match $started {
@@ -2202,13 +2400,13 @@ machine emit_history_entry(
                         },
                         false -> {}
                     };
-                    transition wfirst {
+                    match wfirst {
                         true -> blocks? |jw|::jw_bytes(writer, "}\n        }"),
                         false -> blocks? |jw|::jw_bytes(writer, "\n          }\n        }")
                     }
                 },
                 false -> {}
-            }
+            };
         }
 
         machine emit_build_field(
@@ -2227,10 +2425,10 @@ machine emit_history_entry(
             };
             blocks? |jw|::jw_bytes(writer, out_key);
             blocks? |jw|::jw_bytes(writer, "\": ");
-            transition right.ok && right.start <= right.end && right.end <= source.length {
+            match right.ok && right.start <= right.end && right.end <= source.length {
                 true -> blocks? write_opt_json_val(writer, source, |jscan|::object_get(source, right.start, right.end, in_key)),
                 false -> blocks? |jw|::jw_bytes(writer, "null")
-            }
+            };
         }
 
         machine walk_app_wls(
@@ -2245,7 +2443,15 @@ machine emit_history_entry(
             terminates? {
             let elem: |jscan|::ArrayElem = |jscan|::array_next(source, position, arr_end);
             transition elem.ok {
-                true -> {
+                true -> blocks? walk_app_wls_advance(writer, source, position, arr_end, first, elem),
+                false -> {}
+            }
+
+            machine walk_app_wls_advance(writer: @mutable |jw|::JsonWriter, source: @[u8], position: u64, arr_end: u64, first: @mutable bool8, elem: |jscan|::ArrayElem)
+            requires position <= arr_end && arr_end <= source.length
+            blocks?
+            terminates?
+                requires elem.ok {
                     let wn: |jscan|::Span = |jscan|::object_get(source, elem.val_start, elem.val_end, "name");
                     match wn.ok && wn.end > 2 && wn.start < wn.end - 2 {
                         true -> {
@@ -2270,9 +2476,7 @@ machine emit_history_entry(
                         false -> {}
                     };
                     blocks? walk_app_wls(writer, source, elem.next_pos, arr_end, first)
-                },
-                false -> {}
-            }
+                }
         }
     }
 }
@@ -2406,7 +2610,15 @@ machine emit_updated_doc(
         terminates? {
         let kh: |jscan|::KeyHeader = |jscan|::object_next_key(doc, position, obj_end);
         transition kh.ok {
-            true -> {
+            true -> blocks? walk_top_advance(writer, cfg, cmp, rt, doc, position, obj_end, apps_buf, apps, wst, first, wrote_rev, wrote_date, wrote_sha, wrote_rust_sha, wrote_profiles, wrote_history, kh),
+            false -> {}
+        }
+
+        machine walk_top_advance(writer: @mutable |jw|::JsonWriter, cfg: @CollectConfig, cmp: @|dtsv|::CompileSummary, rt: @|dtsv|::RuntimeSummary, doc: @[u8], position: u64, obj_end: u64, apps_buf: @[u8], apps: @AppTable, wst: @mutable WriteState, first: @mutable bool8, wrote_rev: @mutable bool8, wrote_date: @mutable bool8, wrote_sha: @mutable bool8, wrote_rust_sha: @mutable bool8, wrote_profiles: @mutable bool8, wrote_history: @mutable bool8, kh: |jscan|::KeyHeader)
+        requires position <= obj_end && obj_end <= doc.length
+        blocks?
+        terminates?
+            requires kh.ok {
                 blocks? write_kv_sep(writer, first, 2);
                 blocks? |jw|::jw_bytes(writer, @doc[kh.key_start..kh.key_end]);
                 blocks? |jw|::jw_bytes(writer, ": ");
@@ -2447,9 +2659,7 @@ machine emit_updated_doc(
                     wrote_profiles,
                     wrote_history
                 )
-            },
-            false -> {}
-        }
+            }
     }
 
     machine handle_top_key(
@@ -2474,7 +2684,7 @@ machine emit_updated_doc(
         ensures result <= obj_end
         blocks?
         terminates? {
-        transition |jscan|::string_eq(doc, kh.key_start, kh.key_end, "profiles") {
+        let outcome: u64 = match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "profiles") {
             true -> {
                 $wrote_profiles = true;
                 blocks? emit_profiles_array(writer, cfg, cmp, rt, doc, kh.val_pos, obj_end, apps_buf, apps)
@@ -2497,7 +2707,8 @@ machine emit_updated_doc(
                     wrote_rust_sha,
                     wrote_history
                 )
-        }
+        };
+        outcome
     }
 
     machine check_history_key(
@@ -2521,13 +2732,14 @@ machine emit_updated_doc(
         ensures result <= obj_end
         blocks?
         terminates? {
-        transition |jscan|::string_eq(doc, kh.key_start, kh.key_end, "history") {
+        let outcome: u64 = match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "history") {
             true -> {
                 $wrote_history = true;
                 blocks? emit_history_array(writer, cfg, cmp, rt, doc, kh.val_pos, obj_end, apps_buf, apps, wst)
             },
             false -> blocks? handle_scalar_key(writer, cfg, doc, kh, obj_end, wst, wrote_rev, wrote_date, wrote_sha, wrote_rust_sha)
-        }
+        };
+        outcome
     }
 
     machine handle_scalar_key(
@@ -2547,7 +2759,7 @@ machine emit_updated_doc(
         blocks?
         terminates? {
         let value: |jscan|::Span = |jscan|::scan_value(doc, kh.val_pos, obj_end);
-        transition value.ok {
+        let outcome: u64 = match value.ok {
             true -> {
                 match |jscan|::string_eq(doc, kh.key_start, kh.key_end, "revision") {
                     true -> {
@@ -2597,7 +2809,8 @@ machine emit_updated_doc(
                 |jscan|::after_value(doc, value.end, obj_end)
             },
             false -> obj_end
-        }
+        };
+        outcome
     }
 
     machine emit_profiles_array(
@@ -2652,7 +2865,16 @@ machine emit_updated_doc(
             terminates? {
             let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, position, limit);
             transition elem.ok {
-                true -> {
+                true -> blocks? walk_profs_advance(writer, cfg, cmp, rt, doc, position, limit, apps_buf, apps, pfirst, replaced, elem),
+                false -> position
+            }
+
+            machine walk_profs_advance(writer: @mutable |jw|::JsonWriter, cfg: @CollectConfig, cmp: @|dtsv|::CompileSummary, rt: @|dtsv|::RuntimeSummary, doc: @[u8], position: u64, limit: u64, apps_buf: @[u8], apps: @AppTable, pfirst: @mutable bool8, replaced: @mutable bool8, elem: |jscan|::ArrayElem) -> u64
+            requires position <= limit && limit <= doc.length
+            ensures result <= limit
+            blocks?
+            terminates?
+                requires elem.ok {
                     match $pfirst {
                         true -> {
                             $pfirst = false;
@@ -2678,9 +2900,7 @@ machine emit_updated_doc(
                         }
                     };
                     blocks? walk_profs(writer, cfg, cmp, rt, doc, elem.next_pos, limit, apps_buf, apps, pfirst, replaced)
-                },
-                false -> position
-            }
+                }
         }
     }
 
@@ -2740,7 +2960,16 @@ machine emit_updated_doc(
             terminates? {
             let elem: |jscan|::ArrayElem = |jscan|::array_next(doc, position, limit);
             transition elem.ok {
-                true -> {
+                true -> blocks? walk_hist_advance(writer, cfg, cmp, rt, doc, position, limit, apps_buf, apps, wst, hfirst, replaced, elem),
+                false -> position
+            }
+
+            machine walk_hist_advance(writer: @mutable |jw|::JsonWriter, cfg: @CollectConfig, cmp: @|dtsv|::CompileSummary, rt: @|dtsv|::RuntimeSummary, doc: @[u8], position: u64, limit: u64, apps_buf: @[u8], apps: @AppTable, wst: @mutable WriteState, hfirst: @mutable bool8, replaced: @mutable bool8, elem: |jscan|::ArrayElem) -> u64
+            requires position <= limit && limit <= doc.length
+            ensures result <= limit
+            blocks?
+            terminates?
+                requires elem.ok {
                     match $hfirst {
                         true -> {
                             $hfirst = false;
@@ -2766,9 +2995,7 @@ machine emit_updated_doc(
                     };
                     wst.history_count = |dtsv|::sat_add(wst.history_count, 1);
                     blocks? walk_hist(writer, cfg, cmp, rt, doc, elem.next_pos, limit, apps_buf, apps, wst, hfirst, replaced)
-                },
-                false -> position
-            }
+                }
         }
     }
 }
@@ -2786,14 +3013,15 @@ public machine cmd_collect_dashboard(
     let r_len: u64 = cfg.revision_len;
     let d_len: u64 = cfg.date_len;
     let p_len: u64 = cfg.profile_len;
-    transition df_len > 0 && df_len <= 128 && ct_len > 0 && ct_len <= 128 && rt_len > 0 && rt_len <= 128 && r_len > 0 && r_len <= 64 && d_len > 0
+    let outcome: i32 = match df_len > 0 && df_len <= 128 && ct_len > 0 && ct_len <= 128 && rt_len > 0 && rt_len <= 128 && r_len > 0 && r_len <= 64 && d_len > 0
             && d_len <= 32 && p_len > 0 && p_len <= 64 && cfg.has_build_wall {
         true -> blocks? run_collect(cfg, @cfg.data_file[0..df_len], @cfg.compile_tsv[0..ct_len], @cfg.runtime_tsv[0..rt_len], @cfg.profile[0..p_len], out_buf),
         false -> {
             |console|::Console::write_line("collect-dashboard error: missing required arguments (--data-file, --revision, --date, --build-wall-s, --compile-tsv, --runtime-tsv)");
             2
         }
-    }
+    };
+    outcome
 
     machine run_collect(
         cfg: @CollectConfig,
@@ -2808,13 +3036,14 @@ public machine cmd_collect_dashboard(
         terminates? {
         mutable cmp: |dtsv|::CompileSummary;
         let ok_c: bool8 = blocks? load_compile_tsv(compile_path, @mutable cmp);
-        transition !ok_c {
+        let outcome: i32 = match !ok_c {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read compile TSV");
                 1
             },
             false -> blocks? step_runtime(cfg, data_path, runtime_path, profile_id, @cmp, out_buf)
-        }
+        };
+        outcome
     }
 
     machine step_runtime(
@@ -2830,13 +3059,14 @@ public machine cmd_collect_dashboard(
         terminates? {
         mutable rt: |dtsv|::RuntimeSummary;
         let ok_r: bool8 = blocks? load_runtime_tsv(runtime_path, @mutable rt);
-        transition !ok_r {
+        let outcome: i32 = match !ok_r {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read runtime TSV");
                 1
             },
             false -> blocks? step_doc(cfg, data_path, profile_id, cmp, @rt, out_buf)
-        }
+        };
+        outcome
     }
 
     machine step_doc(
@@ -2853,13 +3083,14 @@ public machine cmd_collect_dashboard(
         mutable doc_buf: [u8; 2097152];
         mutable doc_len: u64 = 0;
         let ok_d: bool8 = blocks? read_whole_file(data_path, @mutable doc_buf[..], @mutable doc_len);
-        transition !ok_d || doc_len > DOC_BUF_CAP {
+        let outcome: i32 = match !ok_d || doc_len > DOC_BUF_CAP {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: cannot read data JSON file");
                 1
             },
             false -> blocks? step_merge_and_write(cfg, data_path, profile_id, cmp, rt, @doc_buf[0..doc_len], out_buf)
-        }
+        };
+        outcome
     }
 
     machine step_merge_and_write(
@@ -2875,7 +3106,7 @@ public machine cmd_collect_dashboard(
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let doc_obj: |jscan|::Span = |jscan|::object_bounds(doc);
-        transition !doc_obj.ok {
+        let outcome: i32 = match !doc_obj.ok {
             true -> {
                 |console|::Console::write_line("collect-dashboard error: invalid data JSON file");
                 1
@@ -2890,7 +3121,7 @@ public machine cmd_collect_dashboard(
                     false -> {}
                 };
                 let ok_a: bool8 = blocks? load_extra_apps(cfg, doc, @mutable apps_buf, @mutable apps_used, @mutable apps);
-                transition !ok_a || apps_used > APPS_BUF_CAP {
+                match !ok_a || apps_used > APPS_BUF_CAP {
                     true -> {
                         |console|::Console::write_line("collect-dashboard error: cannot read --app-json file");
                         1
@@ -2934,7 +3165,8 @@ public machine cmd_collect_dashboard(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_out(
@@ -2953,10 +3185,11 @@ public machine cmd_collect_dashboard(
         blocks?
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
-        transition |byte_obs|::no_nul(data_path) {
+        let outcome: i32 = match |byte_obs|::no_nul(data_path) {
             true -> blocks? create_and_emit(cfg, data_path, cmp, rt, doc, doc_obj, apps_buf, apps, wst, out_buf),
             false -> 1
-        }
+        };
+        outcome
     }
 
     machine create_and_emit(
@@ -2976,7 +3209,7 @@ public machine cmd_collect_dashboard(
         reaches |proc_auth|::StandardOutput + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         terminates? {
         let opened: |fs|::OpenResult = blocks? |fs|::Filesystem::create(data_path as + |paths|::Path);
-        match opened {
+        let outcome: i32 = match opened {
             |fs|::OpenResult::Ok { file } -> {
                 mutable writer: |jw|::JsonWriter = |jw|::jw_init(file);
                 blocks? emit_updated_doc(@mutable writer, cfg, cmp, rt, doc, doc_obj, apps_buf, apps, wst);
@@ -3021,6 +3254,7 @@ public machine cmd_collect_dashboard(
                 |console|::Console::write_line("collect-dashboard error: cannot open output JSON for writing");
                 1
             }
-        }
+        };
+        outcome
     }
 }

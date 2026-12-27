@@ -91,7 +91,7 @@ public machine admit_current_encoded_machine(
     max_size: u32
 ) -> CurrentEncodingAdmissionResult {
     let int_rc: u64 = |rv|::validate_encoded_integrity(integrity_roots);
-    match int_rc != |rv|::STATUS_OK {
+    let outcome: CurrentEncodingAdmissionResult = match int_rc != |rv|::STATUS_OK {
         true -> CurrentEncodingAdmissionResult {
                 status: ENC_ERR_INTEGRITY,
                 detail_code: int_rc,
@@ -198,7 +198,8 @@ public machine admit_current_encoded_machine(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Admit a resolved function-relative layout and its optimization transitions by composing:
@@ -246,7 +247,7 @@ public machine admit_resolved_layout_optimization(
         visited,
         out_order
     );
-    match ord.status != |lv|::STATUS_OK {
+    let outcome: ResolvedLayoutAdmissionResult = match ord.status != |lv|::STATUS_OK {
         true -> ResolvedLayoutAdmissionResult {
                 status: ENC_ERR_BLOCK_ORDER,
                 detail_code: ord.status,
@@ -306,5 +307,6 @@ public machine admit_resolved_layout_optimization(
                 }
             }
         }
-    }
+    };
+    outcome
 }

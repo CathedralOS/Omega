@@ -98,14 +98,14 @@ machine sha256_compress_staged_block(
         requires word_index <= 16u64
         terminates by 16u64 - word_index
         reaches none {
-        transition word_index >= 16u64 {
+        match word_index >= 16u64 {
             true -> {},
             false -> {
                 let byte_offset: u64 = word_index * 4u64;
                 stream.schedule_words[word_index] = ((stream.block[byte_offset] as u32 + |numeric_policy|::Wrapping) << 24) | ((stream.block[byte_offset + 1u64] as u32 + |numeric_policy|::Wrapping) << 16) | ((stream.block[byte_offset + 2u64] as u32 + |numeric_policy|::Wrapping) << 8) | (stream.block[byte_offset + 3u64] as u32 + |numeric_policy|::Wrapping);
                 load_initial_words(stream, word_index + 1u64)
             }
-        }
+        };
     }
 
     machine extend_schedule_words(
@@ -115,7 +115,7 @@ machine sha256_compress_staged_block(
         requires word_index >= 16u64 && word_index <= 64u64
         terminates by 64u64 - word_index
         reaches none {
-        transition word_index >= 64u64 {
+        match word_index >= 64u64 {
             true -> {},
             false -> {
                 let word_minus_fifteen: u32 in |numeric_policy|::Wrapping = stream.schedule_words[word_index - 15u64];
@@ -125,7 +125,7 @@ machine sha256_compress_staged_block(
                 stream.schedule_words[word_index] = stream.schedule_words[word_index - 16u64] + sigma_zero + stream.schedule_words[word_index - 7u64] + sigma_one;
                 extend_schedule_words(stream, word_index + 1u64)
             }
-        }
+        };
     }
 
     machine run_compression_rounds(
@@ -143,7 +143,7 @@ machine sha256_compress_staged_block(
         requires round_index <= 64u64
         terminates by 64u64 - round_index
         reaches none {
-        transition round_index >= 64u64 {
+        match round_index >= 64u64 {
             true -> {
                 stream.state_words[0] = stream.state_words[0] + accumulator_zero;
                 stream.state_words[1] = stream.state_words[1] + accumulator_one;
@@ -175,7 +175,7 @@ machine sha256_compress_staged_block(
                     accumulator_six
                 )
             }
-        }
+        };
     }
 }
 
@@ -184,7 +184,7 @@ machine sha256_stream_update_byte(
     byte_value: u8
 )
     reaches none {
-    transition stream.failed || stream.block_used >= 64u64 || stream.total_bytes >= 2305843009213693951u64 {
+    match stream.failed || stream.block_used >= 64u64 || stream.total_bytes >= 2305843009213693951u64 {
         true -> {
             stream.failed = true;
         },
@@ -200,7 +200,7 @@ machine sha256_stream_update_byte(
                 false -> {}
             };
         }
-    }
+    };
 }
 
 machine sha256_stream_update_slice(
@@ -209,7 +209,7 @@ machine sha256_stream_update_slice(
 )
     terminates?
     reaches none {
-    transition stream.failed || stream.block_used >= 64u64 || payload.length > 2305843009213693951u64 || stream.total_bytes > 2305843009213693951u64 - payload.length {
+    match stream.failed || stream.block_used >= 64u64 || payload.length > 2305843009213693951u64 || stream.total_bytes > 2305843009213693951u64 - payload.length {
         true -> {
             stream.failed = true;
         },
@@ -217,7 +217,7 @@ machine sha256_stream_update_slice(
             stream.total_bytes = stream.total_bytes + payload.length;
             feed_payload(stream, payload, 0u64);
         }
-    }
+    };
 
     machine feed_payload(
         stream: @mutable Sha256Stream,
@@ -227,7 +227,7 @@ machine sha256_stream_update_slice(
         requires offset <= payload.length && stream.block_used < 64u64
         terminates by payload.length - offset
         reaches none {
-        transition offset >= payload.length {
+        match offset >= payload.length {
             true -> {},
             false ->
                 match stream.block_used == 0u64 && payload.length - offset >= 64u64 {
@@ -270,7 +270,7 @@ machine sha256_stream_update_slice(
                         }
                     }
                 }
-        }
+        };
     }
 
     machine stage_full_block(
@@ -282,14 +282,14 @@ machine sha256_stream_update_slice(
         requires base_offset <= payload.length && payload.length - base_offset >= 64u64 && byte_index <= 64u64
         terminates by 64u64 - byte_index
         reaches none {
-        transition byte_index >= 64u64 {
+        match byte_index >= 64u64 {
             true -> {},
             false -> {
                 let remaining: @[u8] = @payload[base_offset..payload.length];
                 stream.block[byte_index] = remaining[byte_index];
                 stage_full_block(stream, payload, base_offset, byte_index + 1u64)
             }
-        }
+        };
     }
 
     machine copy_partial_block(
@@ -306,13 +306,13 @@ machine sha256_stream_update_slice(
             && copied_index <= copy_count
         terminates by copy_count - copied_index
         reaches none {
-        transition copied_index >= copy_count {
+        match copied_index >= copy_count {
             true -> {},
             false -> {
                 stream.block[stream.block_used + copied_index] = payload[base_offset + copied_index];
                 copy_partial_block(stream, payload, base_offset, copy_count, copied_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -321,7 +321,7 @@ machine sha256_stream_finalize_bytes(
     destination_digest: @mutable [u8; 32]
 ) -> bool8
     reaches none {
-    transition stream.failed || stream.block_used >= 64u64 || stream.total_bytes > 2305843009213693951u64 {
+    let outcome: bool8 = match stream.failed || stream.block_used >= 64u64 || stream.total_bytes > 2305843009213693951u64 {
         true -> false,
         false -> {
             stream.block[stream.block_used] = 128u8;
@@ -340,7 +340,8 @@ machine sha256_stream_finalize_bytes(
             write_digest_words(stream, destination_digest, 0u64);
             true
         }
-    }
+    };
+    outcome
 
     machine zero_block_range(
         stream: @mutable Sha256Stream,
@@ -350,13 +351,13 @@ machine sha256_stream_finalize_bytes(
         requires position <= end_position && end_position <= 64u64
         terminates by end_position - position
         reaches none {
-        transition position >= end_position {
+        match position >= end_position {
             true -> {},
             false -> {
                 stream.block[position] = 0u8;
                 zero_block_range(stream, position + 1u64, end_position)
             }
-        }
+        };
     }
 
     machine write_bit_length_be(
@@ -367,14 +368,14 @@ machine sha256_stream_finalize_bytes(
         requires byte_index <= 8u64
         terminates by 8u64 - byte_index
         reaches none {
-        transition byte_index >= 8u64 {
+        match byte_index >= 8u64 {
             true -> {},
             false -> {
                 let shift_bits: u64 = (7u64 - byte_index) * 8u64;
                 stream.block[56u64 + byte_index] = |numeric_conversion|::narrow_u64_to_u8_wrapping(bit_length >> shift_bits);
                 write_bit_length_be(stream, bit_length, byte_index + 1u64)
             }
-        }
+        };
     }
 
     machine write_digest_words(
@@ -385,7 +386,7 @@ machine sha256_stream_finalize_bytes(
         requires word_index <= 8u64
         terminates by 8u64 - word_index
         reaches none {
-        transition word_index >= 8u64 {
+        match word_index >= 8u64 {
             true -> {},
             false -> {
                 let state_word: u32 in |numeric_policy|::Wrapping = stream.state_words[word_index];
@@ -396,7 +397,7 @@ machine sha256_stream_finalize_bytes(
                 digest_bytes[byte_offset + 3u64] = |numeric_conversion|::narrow_u32_to_u8_wrapping(state_word as - |numeric_policy|::Wrapping);
                 write_digest_words(stream, digest_bytes, word_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -407,7 +408,7 @@ machine sha256_stream_finalize_hex(
     crashes? Trap
     crashes? Abort {
     mutable digest_bytes: [u8; 32];
-    transition sha256_stream_finalize_bytes(stream, @mutable digest_bytes) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match sha256_stream_finalize_bytes(stream, @mutable digest_bytes) {
         false -> |page_arena|::ArenaOpenOutcome::Failed,
         true ->
             match |page_arena|::open_arena(64u64) {
@@ -421,7 +422,8 @@ machine sha256_stream_finalize_hex(
                         |page_arena|::ArenaGrowOutcome::Ready { arena as ready_hex } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready_hex }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine sha256_bytes_streaming_32(
@@ -459,10 +461,11 @@ public machine hash_directory_tree_sha256(
     crashes? Abort {
     mutable stream: Sha256Stream;
     sha256_stream_reset(@mutable stream);
-    transition blocks? stream_directory_tree_into(@mutable stream, directory_path) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match blocks? stream_directory_tree_into(@mutable stream, directory_path) {
         false -> |page_arena|::ArenaOpenOutcome::Failed,
         true -> sha256_stream_finalize_hex(@mutable stream)
-    }
+    };
+    outcome
 }
 
 public machine prepare_cache_base_hex(
@@ -482,7 +485,7 @@ public machine prepare_cache_base_hex(
     sha256_stream_update_byte(@mutable stream, 0u8);
     sha256_stream_update_slice(@mutable stream, compiler_sha256_hex);
     sha256_stream_update_byte(@mutable stream, 0u8);
-    transition blocks? stream_directory_tree_into(@mutable stream, library_root) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match blocks? stream_directory_tree_into(@mutable stream, library_root) {
         false -> |page_arena|::ArenaOpenOutcome::Failed,
         true -> {
             sha256_stream_update_byte(@mutable stream, 0u8);
@@ -491,7 +494,8 @@ public machine prepare_cache_base_hex(
             sha256_stream_update_slice(@mutable stream, mode_name);
             sha256_stream_finalize_hex(@mutable stream)
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_sample_cache_key_streaming_hex(
@@ -539,10 +543,11 @@ public machine compute_sample_cache_key_streaming_hex(
     };
     sha256_stream_update_slice(@mutable stream, relative_path);
     sha256_stream_update_byte(@mutable stream, 0u8);
-    transition blocks? stream_directory_tree_into(@mutable stream, sample_directory) {
+    let outcome: |page_arena|::ArenaOpenOutcome = match blocks? stream_directory_tree_into(@mutable stream, sample_directory) {
         false -> |page_arena|::ArenaOpenOutcome::Failed,
         true -> sha256_stream_finalize_hex(@mutable stream)
-    }
+    };
+    outcome
 }
 
 machine stream_directory_tree_into(
@@ -556,7 +561,7 @@ machine stream_directory_tree_into(
     crashes? Abort {
     let queue_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
     let files_open: |page_arena|::TextListOpenOutcome = |page_arena|::text_list_open();
-    transition queue_open {
+    let outcome: bool8 = match queue_open {
         |page_arena|::TextListOpenOutcome::Failed -> {
             close_list_open(move files_open);
             false
@@ -578,7 +583,8 @@ machine stream_directory_tree_into(
                             blocks? collect_and_stream_tree(stream, directory_path, move ready_queue, move initial_files)
                     }
             }
-    }
+    };
+    outcome
 
     machine close_list_open(
         outcome: |page_arena|::TextListOpenOutcome
@@ -603,7 +609,7 @@ machine stream_directory_tree_into(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition blocks? process_relative_queue(directory_path, 0u64, move queue, move files) {
+        let outcome: bool8 = match blocks? process_relative_queue(directory_path, 0u64, move queue, move files) {
             |page_arena|::TextListOpenOutcome::Failed -> false,
             |page_arena|::TextListOpenOutcome::Ready { list as collected } -> {
                 let sorted_outcome: |page_arena|::TextListOpenOutcome = sort_text_list(@collected);
@@ -618,7 +624,8 @@ machine stream_directory_tree_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_sorted_loop(
@@ -634,7 +641,7 @@ machine stream_directory_tree_into(
         reaches |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: bool8 = match position >= total {
             true -> true,
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@sorted_files.payload.run);
@@ -647,7 +654,8 @@ machine stream_directory_tree_into(
                     true -> blocks? stream_sorted_loop(stream, directory_path, sorted_files, position + 1u64, total)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_relative_file_record(
@@ -661,7 +669,7 @@ machine stream_directory_tree_into(
         crashes? Trap
         crashes? Abort {
         let needed: u64 = |page_arena|::checked_add_u64(directory_path.length, |page_arena|::checked_add_u64(relative_path.length, 4u64));
-        transition |page_arena|::open_arena(needed) {
+        let outcome: bool8 = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> false,
             |page_arena|::ArenaOpenOutcome::Ready { arena as path_arena } ->
                 match |host_io|::path_join_into(move path_arena, directory_path, relative_path) {
@@ -692,7 +700,8 @@ machine stream_directory_tree_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine sort_text_list(
@@ -702,7 +711,7 @@ machine stream_directory_tree_into(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::text_list_open() {
+        let outcome: |page_arena|::TextListOpenOutcome = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> |page_arena|::TextListOpenOutcome::Failed,
             |page_arena|::TextListOpenOutcome::Ready { list as sorted_destination } ->
                 match |host_io|::sort_text_list_into(source, move sorted_destination) {
@@ -712,7 +721,8 @@ machine stream_directory_tree_into(
                     },
                     |page_arena|::TextListOutcome::Ready { list as ready } -> |page_arena|::TextListOpenOutcome::Ready { list: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_queue_directory(
@@ -731,7 +741,7 @@ machine stream_directory_tree_into(
             true -> 256u64,
             false -> slice.length
         };
-        transition |page_arena|::open_arena(reserve) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(reserve) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match |page_arena|::arena_push_slice(move arena, slice) {
@@ -741,7 +751,8 @@ machine stream_directory_tree_into(
                     },
                     |page_arena|::ArenaGrowOutcome::Ready { arena as ready } -> |page_arena|::ArenaOpenOutcome::Ready { arena: move ready }
                 }
-        }
+        };
+        outcome
     }
 
     machine process_relative_queue(
@@ -756,7 +767,7 @@ machine stream_directory_tree_into(
         crashes? Trap
         crashes? Abort {
         let total: u64 = |page_arena|::text_list_count(@queue);
-        transition cursor >= total {
+        let outcome: |page_arena|::TextListOpenOutcome = match cursor >= total {
             true -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::TextListOpenOutcome::Ready { list: move files }
@@ -780,7 +791,8 @@ machine stream_directory_tree_into(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine visit_cache_directory(
@@ -795,7 +807,7 @@ machine stream_directory_tree_into(
         crashes? Trap
         crashes? Abort {
         let absolute_needed: u64 = |page_arena|::checked_add_u64(root_directory.length, |page_arena|::checked_add_u64(relative_subdirectory.length, 4u64));
-        transition |page_arena|::open_arena(absolute_needed) {
+        let outcome: CacheWalkState = match |page_arena|::open_arena(absolute_needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::text_list_close(move files);
@@ -822,7 +834,8 @@ machine stream_directory_tree_into(
                         result_state
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine enumerate_relative_directory(
@@ -836,7 +849,7 @@ machine stream_directory_tree_into(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |page_arena|::text_list_open() {
+        let outcome: CacheWalkState = match |page_arena|::text_list_open() {
             |page_arena|::TextListOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::text_list_close(move files);
@@ -864,7 +877,8 @@ machine stream_directory_tree_into(
                         result_walk_state
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_entries(
@@ -882,7 +896,7 @@ machine stream_directory_tree_into(
         reaches |filesystem_authority|::DirectoryEnumeration + |filesystem_authority|::FilesystemContentRead + |filesystem_authority|::FilesystemMetadataQuery + |filesystem_authority|::FilesystemContentWrite + |filesystem_authority|::FilesystemMetadataMutation + |filesystem_authority|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition position >= total {
+        let outcome: CacheWalkState = match position >= total {
             true -> CacheWalkState::Continue { queue: move queue, files: move files },
             false -> {
                 let backing: @[u8] = |pages|::as_slice::<u8>(@names.payload.run);
@@ -913,7 +927,8 @@ machine stream_directory_tree_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine visit_entry(
@@ -930,7 +945,7 @@ machine stream_directory_tree_into(
         crashes? Abort {
         let absolute_needed: u64 = |page_arena|::checked_add_u64(current_directory.length, |page_arena|::checked_add_u64(entry_name.length, 4u64));
         let relative_needed: u64 = |page_arena|::checked_add_u64(relative_subdirectory.length, |page_arena|::checked_add_u64(entry_name.length, 4u64));
-        match |page_arena|::open_arena(absolute_needed) {
+        let selected_outcome: CacheWalkState = match |page_arena|::open_arena(absolute_needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> {
                 |page_arena|::text_list_close(move queue);
                 |page_arena|::text_list_close(move files);
@@ -967,7 +982,8 @@ machine stream_directory_tree_into(
                             }
                         }
                 }
-        }
+        };
+        selected_outcome
     }
 
     machine record_stat_entry(
@@ -979,7 +995,7 @@ machine stream_directory_tree_into(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition stat_result {
+        let outcome: CacheWalkState = match stat_result {
             |host_io|::FileStatInfo::Missing -> CacheWalkState::Continue { queue: move queue, files: move files },
             |host_io|::FileStatInfo::Error { kind as stat_error } -> {
                 let _unused_stat_error: |filesystem|::ErrorKind = stat_error;
@@ -1018,7 +1034,8 @@ machine stream_directory_tree_into(
                     |filesystem|::FileKind::Socket -> CacheWalkState::Continue { queue: move queue, files: move files }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_posix_relative_arena(
@@ -1029,7 +1046,7 @@ machine stream_directory_tree_into(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |page_arena|::open_arena(needed) {
+        let outcome: |page_arena|::ArenaOpenOutcome = match |page_arena|::open_arena(needed) {
             |page_arena|::ArenaOpenOutcome::Failed -> |page_arena|::ArenaOpenOutcome::Failed,
             |page_arena|::ArenaOpenOutcome::Ready { arena } ->
                 match relative_subdirectory.length == 0u64 {
@@ -1065,7 +1082,8 @@ machine stream_directory_tree_into(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 

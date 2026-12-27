@@ -99,8 +99,9 @@ public machine domain_constraint_has_const_argument(
         cursor: u64
     ) -> bool8
         requires cursor <= kinds.length
-        terminates by kinds.length - cursor {
-        transition cursor >= kinds.length {
+        terminates by kinds.length - cursor
+    {
+        let outcome: bool8 = match cursor >= kinds.length {
             true -> false,
             false -> {
                 let kind: u32 = kinds[cursor];
@@ -109,7 +110,8 @@ public machine domain_constraint_has_const_argument(
                     false -> scan_kinds(kinds, cursor + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -127,8 +129,9 @@ public machine classify_closed_application_work(
     owner_is_valid: bool8,
     arguments: @[ClosedArgumentRow]
 ) -> ClosedApplicationWorkPlan
-    requires arguments.length <= 1048576u64 {
-    match is_universe_sort {
+    requires arguments.length <= 1048576u64
+{
+    let outcome: ClosedApplicationWorkPlan = match is_universe_sort {
         true ->
             match arguments.length == 1u64 {
                 true -> ClosedApplicationWorkPlan {
@@ -143,7 +146,8 @@ public machine classify_closed_application_work(
                     }
             },
         false -> scan_arguments(frontier, has_parameter_declarations, parameter_count, owner_is_valid, arguments, 0u64, false, 0u32, 0u32)
-    }
+    };
+    outcome
 
     machine scan_arguments(
         frontier: u32,
@@ -160,8 +164,9 @@ public machine classify_closed_application_work(
         requires arguments.length <= 1048576u64
         requires owner_count <= 1048576u32
         requires demand_count <= 1048576u32
-        terminates by arguments.length - cursor {
-        transition cursor >= arguments.length {
+        terminates by arguments.length - cursor
+    {
+        let outcome: ClosedApplicationWorkPlan = match cursor >= arguments.length {
             true ->
                 match !has_past_frontier {
                     true -> ClosedApplicationWorkPlan {
@@ -234,7 +239,8 @@ public machine classify_closed_application_work(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -248,7 +254,7 @@ public machine resolve_builtin_const_carrier(
     carrier_fixed_integer_id: u32,
     slots: @[ParameterCarrierSlot]
 ) -> ResolvedBuiltinCarrier {
-    match !carrier_is_named_valid {
+    transition !carrier_is_named_valid {
         true -> ResolvedBuiltinCarrier { kind: CARRIER_KIND_NONE, fixed_integer_id: 0u32 },
         false -> scan_slots(carrier_symbol, carrier_builtin_kind, carrier_fixed_integer_id, slots, 0u64)
     }
@@ -261,8 +267,9 @@ public machine resolve_builtin_const_carrier(
         cursor: u64
     ) -> ResolvedBuiltinCarrier
         requires cursor <= slots.length
-        terminates by slots.length - cursor {
-        transition cursor >= slots.length {
+        terminates by slots.length - cursor
+    {
+        let outcome: ResolvedBuiltinCarrier = match cursor >= slots.length {
             true -> ResolvedBuiltinCarrier {
                     kind: carrier_builtin_kind,
                     fixed_integer_id: carrier_fixed_integer_id
@@ -281,7 +288,8 @@ public machine resolve_builtin_const_carrier(
                     false -> scan_slots(carrier_symbol, carrier_builtin_kind, carrier_fixed_integer_id, slots, cursor + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -291,7 +299,7 @@ public machine classify_const_argument_admission(
     evidence: ConstArgumentEvidence
 ) -> u32 {
     let accepts_static: bool8 = evidence.parameter_kind == PARAM_KIND_CONST || evidence.parameter_kind == PARAM_KIND_VALUE;
-    match !accepts_static {
+    let outcome: u32 = match !accepts_static {
         true -> CONST_ARG_UNCHANGED,
         false -> {
             let is_named_const_source: bool8 = evidence.argument_node_kind == ARG_NODE_NAMED_CONST_DECLARATION || evidence.argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER;
@@ -318,13 +326,14 @@ public machine classify_const_argument_admission(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine classify_non_const_source(
         evidence: ConstArgumentEvidence
     ) -> u32 {
         let proceed_to_carrier: bool8 = (evidence.argument_node_kind == ARG_NODE_CONST_EXPRESSION && evidence.needs_admission) || evidence.argument_node_kind == ARG_NODE_NAMED_OTHER_VALID;
-        transition !proceed_to_carrier {
+        let outcome: u32 = match !proceed_to_carrier {
             true ->
                 match evidence.needs_admission {
                     true -> CONST_ARG_REQUIRES_TYPING,
@@ -335,13 +344,14 @@ public machine classify_const_argument_admission(
                     true -> CONST_ARG_UNCHANGED,
                     false -> classify_const_expr_carrier(evidence)
                 }
-        }
+        };
+        outcome
     }
 
     machine classify_const_expr_carrier(
         evidence: ConstArgumentEvidence
     ) -> u32 {
-        transition {
+        let outcome: u32 = match {
             evidence.expr_kind == EXPR_KIND_INTEGER_LITERAL ->
                 match evidence.carrier_kind == CARRIER_KIND_INTEGER {
                     false -> CONST_ARG_TYPE_MISMATCH,
@@ -372,7 +382,8 @@ public machine classify_const_argument_admission(
                     }
                 },
             _ -> CONST_ARG_UNCHANGED
-        }
+        };
+        outcome
     }
 }
 
@@ -386,7 +397,7 @@ public machine classify_alias_const_argument_request(
     needs_admission: bool8,
     has_builtin_carrier: bool8
 ) -> u32 {
-    transition {
+    let outcome: u32 = match {
         admission_verdict == CONST_ARG_CANONICAL -> ALIAS_REQUEST_NONE,
         argument_node_kind == ARG_NODE_NAMED_CONST_PARAMETER -> ALIAS_REQUEST_NONE,
         parameter_kind == PARAM_KIND_VALUE && argument_node_kind == ARG_NODE_NAMED_OTHER_VALID -> ALIAS_REQUEST_NONE,
@@ -397,5 +408,6 @@ public machine classify_alias_const_argument_request(
                 false -> ALIAS_REQUEST_CONST_ARGUMENT_ADMISSION
             },
         _ -> ALIAS_REQUEST_INVALID_CONST_ARGUMENT
-    }
+    };
+    outcome
 }

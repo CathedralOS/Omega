@@ -5,17 +5,13 @@ use math/nat.omg;
 public machine from_u64(
     value: u64
 ) -> |nat|::Nat {
-    transition {
-        _ -> (embed(value) as |nat|::Nat)
-    }
+    (embed(value) as |nat|::Nat)
 }
 
 public machine from_u128(
     value: u128
 ) -> |nat|::Nat {
-    transition {
-        _ -> (embed(value) as |nat|::Nat)
-    }
+    (embed(value) as |nat|::Nat)
 }
 
 public machine one(

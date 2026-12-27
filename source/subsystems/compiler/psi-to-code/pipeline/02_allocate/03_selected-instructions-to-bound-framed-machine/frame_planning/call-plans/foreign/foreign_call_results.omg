@@ -161,15 +161,17 @@ machine find_inst_before_call_loop(
 ) -> u64
     requires call_position <= block_insts.length && index <= call_position
     ensures result <= call_position
-    terminates by call_position - index {
-    transition index < call_position {
+    terminates by call_position - index
+{
+    let outcome: u64 = match index < call_position {
         false -> call_position,
         true ->
             match block_insts[index].inst_id == target_inst_id {
                 true -> index,
                 false -> find_inst_before_call_loop(block_insts, call_position, target_inst_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine trace_copy_chain_loop(
@@ -182,8 +184,9 @@ machine trace_copy_chain_loop(
     steps_remaining: u64
 ) -> IndirectTraceResult
     requires call_position <= block_insts.length
-    terminates by steps_remaining {
-    transition steps_remaining > 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: IndirectTraceResult = match steps_remaining > 0u64 {
         false -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
         true -> {
             let v_idx: u64 = current_vreg as u64;
@@ -224,7 +227,8 @@ machine trace_copy_chain_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the indirect hidden-pointer `CopyI64` split-chain walk in `structural_result_capture`.
@@ -236,7 +240,7 @@ public machine trace_indirect_result_preparation(
     expected_slot_id: u32,
     argument_vreg: u32
 ) -> IndirectTraceResult {
-    match call_position > block_insts.length {
+    transition call_position > block_insts.length {
         true -> IndirectTraceResult { ok: false, prepared_inst_id: 0u32 },
         false -> trace_copy_chain_loop(block_insts, call_position, vregs, expected_target_id, expected_slot_id, argument_vreg, call_position +| 1u64)
     }
@@ -254,13 +258,14 @@ machine transport_vreg_matches(
     byte_offset: u32
 ) -> bool8 {
     let index: u64 = vreg as u64;
-    match index >= vregs.length {
+    let outcome: bool8 = match index >= vregs.length {
         true -> false,
         false -> {
             let row: AbiTransportVregRow = vregs[index];
             row.is_abi_transport && row.instruction_id == inst_id && row.target_id == target_id && row.byte_offset == byte_offset
         }
-    }
+    };
+    outcome
 }
 
 machine verify_direct_locations_loop(
@@ -274,8 +279,9 @@ machine verify_direct_locations_loop(
     shape_byte_size: u32
 ) -> u64
     requires loc_idx <= locations.length
-    terminates by locations.length - loc_idx {
-    transition loc_idx < locations.length {
+    terminates by locations.length - loc_idx
+{
+    let outcome: u64 = match loc_idx < locations.length {
         false -> position,
         true -> {
             let loc: DirectResultLocationRow = locations[loc_idx];
@@ -345,7 +351,8 @@ machine verify_direct_locations_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the direct-register store sequence + optional `ScalarReferenceLayout::NATIVE`
@@ -362,7 +369,7 @@ public machine verify_direct_result_capture_stores(
     scalar_ref_codec: u64
 ) -> bool8 {
     let next_pos: u64 = verify_direct_locations_loop(block_insts, vregs, locations, 0u64, first_store_pos, pointer_vreg, expected_target_id, shape_byte_size);
-    match next_pos == 18446744073709551615u64 {
+    let outcome: bool8 = match next_pos == 18446744073709551615u64 {
         true -> false,
         false ->
             match !has_scalar_ref_codec {
@@ -382,7 +389,8 @@ public machine verify_direct_result_capture_stores(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -395,15 +403,17 @@ machine find_durable_offset_loop(
     index: u64
 ) -> u64
     requires index <= offsets.length
-    terminates by offsets.length - index {
-    transition index < offsets.length {
+    terminates by offsets.length - index
+{
+    let outcome: u64 = match index < offsets.length {
         false -> offsets.length,
         true ->
             match offsets[index].operation_id == operation_id {
                 true -> index,
                 false -> find_durable_offset_loop(offsets, operation_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `foreign_scalar_result_custody` Unit / Scalar dispatch, normalization check,
@@ -412,7 +422,7 @@ public machine verify_foreign_scalar_result_custody(
     input: ScalarResultCustodyInput,
     durable_offsets: @[|fct|::DurableHomeOffset]
 ) -> ScalarResultCustodyOutcome {
-    match input.result_kind == |fct|::RESULT_UNIT {
+    let outcome: ScalarResultCustodyOutcome = match input.result_kind == |fct|::RESULT_UNIT {
         true ->
             match !input.has_placement {
                 true -> ScalarResultCustodyOutcome {
@@ -500,5 +510,6 @@ public machine verify_foreign_scalar_result_custody(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

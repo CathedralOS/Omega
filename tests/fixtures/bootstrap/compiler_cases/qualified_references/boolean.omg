@@ -5,5 +5,5 @@ machine test_flag(src: @Flagged) -> bool8 { $src as -Flag }
 machine main() -> u8 {
     mutable f: Flagged = false as +Flag;
     set(@mutable f);
-    transition test_flag(@f) { true -> 42, _ -> 7 }
+    let outcome: u8 = match test_flag(@f) { true -> 42, _ -> 7 }; outcome
 }

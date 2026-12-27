@@ -10,7 +10,8 @@ public trait RecordOperandsTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (ok) {
         true -> {},
         false -> {
@@ -35,7 +36,8 @@ machine active(
 
 public machine test_typed_paths_and_atomic_binding()
     satisfies RecordOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let steps: [|op|::ClaimStep; 10] = [
         |op|::ClaimStep::Field { identity: 1u64 },
         |op|::ClaimStep::Case { identity: 2u64 },
@@ -81,7 +83,8 @@ public machine test_typed_paths_and_atomic_binding()
 
 public machine test_nominal_root_and_case_membership()
     satisfies RecordOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let steps: [|op|::ClaimStep; 1] = [|op|::ClaimStep::Case { identity: 8u64 }];
     let root: |op|::Claim = claim(7u64, 0u64, 0u64);
     let leaf: |op|::Claim = claim(9u64, 0u64, 1u64);
@@ -136,8 +139,9 @@ machine fill_claims(
     requested: @mutable [|op|::RequestedClaim]
 )
     requires source.length == requested.length && source.length == steps.length
-    terminates by source.length {
-    transition (source.length > 0u64 && requested.length > 0u64 && steps.length > 0u64) {
+    terminates by source.length
+{
+    match (source.length > 0u64 && requested.length > 0u64 && steps.length > 0u64) {
         true -> {
             steps[0u64] = |op|::ClaimStep::FixedIndex { index: steps.length - 1u64 };
             source[0u64] = claim(source.length, source.length - 1u64, source.length);
@@ -145,12 +149,13 @@ machine fill_claims(
             fill_claims(@mutable steps[1u64..], @mutable source[1u64..], @mutable requested[1u64..])
         },
         false -> {}
-    }
+    };
 }
 
 public machine test_unsorted_claims_and_invalid_extents()
     satisfies RecordOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable steps: [|op|::ClaimStep; 40];
     mutable source: [|op|::Claim; 40];
     mutable requested: [|op|::RequestedClaim; 40];
@@ -194,7 +199,8 @@ machine operand(
 
 public machine test_staging_checks_only_the_selected_place_and_requires_frontier_consumption()
     satisfies RecordOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let steps: [|op|::ClaimStep; 4] = [
         |op|::ClaimStep::Field { identity: 1u64 },
         |op|::ClaimStep::Field { identity: 2u64 },
@@ -270,7 +276,8 @@ public machine test_staging_checks_only_the_selected_place_and_requires_frontier
 
 public machine test_claim_custody_conflicts_by_prefix_and_place()
     satisfies RecordOperandsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let steps: [|op|::ClaimStep; 3] = [
         |op|::ClaimStep::Field { identity: 1u64 },
         |op|::ClaimStep::FixedIndex { index: 2u64 },

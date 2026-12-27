@@ -22,7 +22,8 @@ machine apply_param_domain_bounds(
     param_sym: u32,
     param_slot: u64
 )
-    requires slot < 4294967294u64 && param_slot < |lowered_types|::MAX_SYMBOLS {
+    requires slot < 4294967294u64 && param_slot < |lowered_types|::MAX_SYMBOLS
+{
     let dom_sym: u32 = |lowered_types|::binding_domain_at(facts, param_slot);
     match dom_sym > 0u32 {
         false -> {},
@@ -79,8 +80,9 @@ machine init_local_states(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires offset <= count && local_start <= 4294967294u64 && count <= 4294967294u64 - local_start
-    terminates by count - offset {
-    transition offset < count {
+    terminates by count - offset
+{
+    match offset < count {
         true -> {
             let slot: u64 = local_start + offset;
             let width: u32 = |scalar_facts|::int_type_bit_width(facts, |lpir|::locals_at(program, slot).type_id as u32);
@@ -155,7 +157,7 @@ machine init_local_states(
             init_local_states(program, facts, local_start, offset + 1u64, count, states, machine_idx, verdict)
         },
         false -> {}
-    }
+    };
 }
 
 machine tighten_param_ranges_from_comparisons(
@@ -184,7 +186,7 @@ machine tighten_immutable_param_comparisons(
                 false -> walk_linear(program, facts, owner, states, program.comparison_count)
             }
         }
-    }
+    };
 
     machine apply_pair(
         program: @|lpir|::LoweredProgram,
@@ -306,7 +308,7 @@ machine tighten_immutable_param_comparisons(
                     false -> {}
                 };
             }
-        }
+        };
     }
 
     machine walk_chain(
@@ -316,14 +318,15 @@ machine tighten_immutable_param_comparisons(
         slot_one_based: u64,
         fuel: u64
     )
-        terminates by fuel {
-        transition slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
+        terminates by fuel
+    {
+        match slot_one_based == 0u64 || fuel == 0u64 || slot_one_based > program.comparisons.length {
             true -> {},
             false -> {
                 apply_pair(program, facts, |lpir|::comparisons_at(program, slot_one_based - 1u64), states);
                 walk_chain(program, facts, states, |lpir|::next_comparison_for_owner(program, slot_one_based), fuel - 1u64)
             }
-        }
+        };
     }
 
     machine walk_linear(
@@ -334,8 +337,9 @@ machine tighten_immutable_param_comparisons(
         remaining: u64
     )
         requires remaining <= program.comparisons.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        match remaining == 0u64 {
             true -> {},
             false -> {
                 let pair: |lpir|::ParameterComparison = |lpir|::comparisons_at(program, remaining - 1u64);
@@ -345,7 +349,7 @@ machine tighten_immutable_param_comparisons(
                 };
                 walk_linear(program, facts, owner, states, remaining - 1u64)
             }
-        }
+        };
     }
 }
 
@@ -375,7 +379,7 @@ machine intersect_local(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine tighten_immutable_dominator_branches(
@@ -386,7 +390,7 @@ machine tighten_immutable_dominator_branches(
     workspace: @|check_workspace|::MachineCheckWorkspace,
     states: @mutable |check_workspace|::LocalStateTable
 ) {
-    transition machine_idx != 0u32 && block_local_slot < workspace.dominators.length {
+    match machine_idx != 0u32 && block_local_slot < workspace.dominators.length {
         false -> {},
         true -> {
             let pos_lim: u64 = |check_workspace|::dominators_at(workspace, block_local_slot).positive.limit;
@@ -420,7 +424,7 @@ machine tighten_immutable_dominator_branches(
             };
             passes(program, facts, machine_idx, first_pair, block_local_slot, limit, 4u64 + extra, workspace, states);
         }
-    }
+    };
 
     // Apply all active constants before following any parameter pairs, even
     // when the endpoint is the last clause. Skip the pair scan on other paths.
@@ -437,7 +441,7 @@ machine tighten_immutable_dominator_branches(
     ) -> u64
         terminates by program.result_bool_guard_count -| slot
     {
-        transition slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: u64 = match slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
             false -> first_pair,
             true -> {
                 let constant: bool8 = |lpir|::result_bool_guards_at(program, slot).has_const_bound;
@@ -463,7 +467,8 @@ machine tighten_immutable_dominator_branches(
                 };
                 seed_ranges(program, facts, owner, edges, positive, negative, states, slot + 1u64, first)
             }
-        }
+        };
+        outcome
     }
 
     machine apply_constant(
@@ -477,7 +482,7 @@ machine tighten_immutable_dominator_branches(
         match parameter_carrier(program, facts, subject, states) != |lowered_types|::TYPE_NONE {
             true -> intersect_local(states, subject.local, minimum, maximum),
             false -> {}
-        }
+        };
     }
 
     machine parameter_carrier(
@@ -487,10 +492,8 @@ machine tighten_immutable_dominator_branches(
         states: @|check_workspace|::LocalStateTable
     ) -> u32 {
         let index: u64 = subject.local as u64;
-        match index > 0u64 && index <= program.locals.length && |check_workspace|::state_slot_in_window(states, index - 1u64) && |check_workspace|::state_init_at(
-                states,
-                index - 1u64
-            ) {
+        let outcome: u32 = match index > 0u64 && index <= program.locals.length && |check_workspace|::state_slot_in_window(states, index - 1u64)
+                && |check_workspace|::state_init_at(states, index - 1u64) {
             true -> {
                 let local: |lpir|::LoweredLocal = |lpir|::locals_at(program, index - 1u64);
                 let carrier: u32 = operand_carrier_type(facts, local, subject.is_length);
@@ -502,7 +505,8 @@ machine tighten_immutable_dominator_branches(
                 }
             },
             false -> |lowered_types|::TYPE_NONE
-        }
+        };
+        outcome
     }
 
     machine passes(
@@ -519,7 +523,7 @@ machine tighten_immutable_dominator_branches(
         requires machine_idx != 0u32 && block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
         terminates by remaining
     {
-        transition remaining == 0u64 || limit == 0u64 {
+        match remaining == 0u64 || limit == 0u64 {
             true -> {},
             false -> {
                 let branch_changed: bool8 = scan(program, facts, block_local_slot, limit, 0u64, false, workspace, states);
@@ -539,12 +543,12 @@ machine tighten_immutable_dominator_branches(
                     true -> tighten_immutable_param_comparisons(program, facts, machine_idx, states),
                     false -> {}
                 };
-                transition branch_changed || pair_changed {
+                match branch_changed || pair_changed {
                     true -> passes(program, facts, machine_idx, first_pair, block_local_slot, limit, remaining - 1u64, workspace, states),
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine propagate_pairs(
@@ -560,7 +564,7 @@ machine tighten_immutable_dominator_branches(
     ) -> bool8
         terminates by program.result_bool_guard_count -| slot
     {
-        transition slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
+        let outcome: bool8 = match slot < program.result_bool_guard_count && slot < |lpir|::MAX_RESULT_BOOL_GUARDS {
             false -> changed,
             true -> {
                 let narrowed: bool8 = match |parameter_order|::active_order(program, owner, slot, false, edges, positive, negative) {
@@ -579,7 +583,8 @@ machine tighten_immutable_dominator_branches(
                 };
                 propagate_pairs(program, facts, owner, edges, positive, negative, states, slot + 1u64, changed || narrowed)
             }
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -593,8 +598,9 @@ machine tighten_immutable_dominator_branches(
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
         requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
-        terminates by limit - slot {
-        transition slot == limit {
+        terminates by limit - slot
+    {
+        let outcome: bool8 = match slot == limit {
             true -> changed,
             false -> {
                 let yes: bool8 = |check_workspace|::dominator_positive_has(workspace, block_local_slot, slot);
@@ -605,7 +611,8 @@ machine tighten_immutable_dominator_branches(
                 };
                 scan(program, facts, block_local_slot, limit, slot + 1u64, changed || step_changed, workspace, states)
             }
-        }
+        };
+        outcome
     }
 
     machine operand_carrier_type(
@@ -613,7 +620,7 @@ machine tighten_immutable_dominator_branches(
         local: |lpir|::LoweredLocal,
         is_collection: bool8
     ) -> u32 {
-        match is_collection {
+        let outcome: u32 = match is_collection {
             false ->
                 match !local.is_mutable {
                     true -> |branch_bounds|::unwrap_integer_carrier(facts, local.type_id as u32),
@@ -628,7 +635,8 @@ machine tighten_immutable_dominator_branches(
                     false -> |lowered_types|::TYPE_NONE
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_branch(
@@ -641,13 +649,14 @@ machine tighten_immutable_dominator_branches(
         yes: bool8,
         states: @mutable |check_workspace|::LocalStateTable
     ) -> bool8
-        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length {
+        requires block_local_slot < workspace.dominators.length && limit <= workspace.branches.length
+    {
         let left_slot: u64 = edge.left.local as u64;
         let right_slot: u64 = edge.right.local as u64;
         let shape_ok: bool8 = left_slot > 0u64 && right_slot > 0u64 && left_slot != right_slot && left_slot <= program.locals.length && right_slot <= program.locals.length
             && |check_workspace|::state_slot_in_window(states, left_slot - 1u64) && |check_workspace|::state_slot_in_window(states, right_slot - 1u64)
             && edge.left.delta == 0i128 && edge.right.delta == 0i128 && edge.left.float_kind == 0u8 && edge.right.float_kind == 0u8;
-        transition shape_ok {
+        let outcome: bool8 = match shape_ok {
             false -> false,
             true -> {
                 let left_idx: u64 = left_slot - 1u64;
@@ -662,7 +671,7 @@ machine tighten_immutable_dominator_branches(
                     states,
                     right_idx
                 ).known);
-                transition ready {
+                match ready {
                     false -> false,
                     true -> {
                         let operation: u8 = edge.op;
@@ -694,7 +703,8 @@ machine tighten_immutable_dominator_branches(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine tighten_order(
@@ -770,8 +780,9 @@ machine has_dominating_disequality(
     slot: u64
 ) -> bool8
     requires block_local_slot < workspace.dominators.length && slot <= limit && limit <= workspace.branches.length
-    terminates by limit - slot {
-    transition slot == limit {
+    terminates by limit - slot
+{
+    let outcome: bool8 = match slot == limit {
         true -> false,
         false -> {
             let yes: bool8 = |check_workspace|::dominator_positive_has(workspace, block_local_slot, slot);
@@ -781,12 +792,13 @@ machine has_dominating_disequality(
             let same_pair: bool8 = cand.left.delta == 0i128 && cand.right.delta == 0i128 && cand.left.float_kind == 0u8 && cand.right.float_kind == 0u8
                 && ((cand.left.local == left_local && (cand.left_collection != 0u32) == left_is_col && cand.right.local == right_local && (cand.right_collection != 0u32) == right_is_col)
                 || (cand.left.local == right_local && (cand.left_collection != 0u32) == right_is_col && cand.right.local == left_local && (cand.right_collection != 0u32) == left_is_col));
-            transition is_ne && same_pair {
+            match is_ne && same_pair {
                 true -> true,
                 false -> has_dominating_disequality(workspace, block_local_slot, limit, left_local, left_is_col, right_local, right_is_col, slot + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine snapshot_block_exit_states(
@@ -796,9 +808,10 @@ machine snapshot_block_exit_states(
     states: @|check_workspace|::LocalStateTable,
     workspace: @mutable |check_workspace|::MachineCheckWorkspace
 ) -> bool8
-    requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start {
+    requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
+{
     let slots: u64 = workspace.exit_slots;
-    transition row_base <= slots && local_count <= slots - row_base && slots <= workspace.exit_init.length && slots <= workspace.exit_ranges.length
+    let outcome: bool8 = match row_base <= slots && local_count <= slots - row_base && slots <= workspace.exit_init.length && slots <= workspace.exit_ranges.length
             && slots <= workspace.exit_kb_mask.length && slots <= workspace.exit_kb_value.length && slots <= workspace.exit_kb_width.length && local_start == states.local_base
             && local_count == states.local_count {
         false -> false,
@@ -806,7 +819,8 @@ machine snapshot_block_exit_states(
             copy_step(local_start, 0u64, local_count, row_base, slots, states, workspace);
             true
         }
-    }
+    };
+    outcome
 
     machine copy_step(
         local_start: u64,
@@ -819,8 +833,9 @@ machine snapshot_block_exit_states(
     )
         requires offset <= local_count && local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
         requires row_base <= slots && local_count <= slots - row_base
-        terminates by local_count - offset {
-        transition offset < local_count {
+        terminates by local_count - offset
+    {
+        match offset < local_count {
             true -> {
                 let global_slot: u64 = local_start + offset;
                 let cell_slot: u64 = row_base + offset;
@@ -832,7 +847,7 @@ machine snapshot_block_exit_states(
                 copy_step(local_start, offset + 1u64, local_count, row_base, slots, states, workspace)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -853,16 +868,18 @@ machine merge_predecessor_local_states(
     states: @mutable |check_workspace|::LocalStateTable
 ) -> BlockEntry
     requires local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
-    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS {
+    requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
+{
     let pred_begin: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot);
     let pred_end: u64 = |check_workspace|::pred_offsets_at(workspace, block_local_slot + 1u64);
-    transition {
+    let outcome: BlockEntry = match {
         pred_begin > pred_end || pred_end > |check_workspace|::MAX_MACHINE_EDGES -> BlockEntry::Capacity,
         !has_predecessor(pred_begin, pred_end, workspace) -> BlockEntry::Unreached,
         !merge_all_locals(program, facts, verdict, local_start, 0u64, local_count, block_local_slot, pred_begin, pred_end, workspace, states) ->
             BlockEntry::Capacity,
         _ -> BlockEntry::Reached
-    }
+    };
+    outcome
 
     machine merge_all_locals(
         program: @|lpir|::LoweredProgram,
@@ -880,8 +897,9 @@ machine merge_predecessor_local_states(
         requires offset <= local_count && local_start <= 4294967294u64 && local_count <= 4294967294u64 - local_start
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
         requires pred_begin <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by local_count - offset {
-        transition offset < local_count {
+        terminates by local_count - offset
+    {
+        let outcome: bool8 = match offset < local_count {
             false -> true,
             true -> {
                 let global_slot: u64 = local_start + offset;
@@ -904,7 +922,7 @@ machine merge_predecessor_local_states(
                     global_slot,
                     states
                 );
-                transition merged {
+                match merged {
                     false -> false,
                     true ->
                         merge_all_locals(
@@ -922,7 +940,8 @@ machine merge_predecessor_local_states(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_predecessor(
@@ -931,17 +950,19 @@ machine merge_predecessor_local_states(
         workspace: @|check_workspace|::MachineCheckWorkspace
     ) -> bool8
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
-        terminates by pred_end - edge_index {
-        transition edge_index < pred_end {
+        terminates by pred_end - edge_index
+    {
+        let outcome: bool8 = match edge_index < pred_end {
             false -> false,
             true -> {
                 let pred_slot: u64 = |check_workspace|::pred_sources_at(workspace, edge_index);
-                transition pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, pred_slot) {
+                match pred_slot < |check_workspace|::MAX_MACHINE_BLOCKS && |check_workspace|::block_checked_at(workspace, pred_slot) {
                     true -> true,
                     false -> has_predecessor(edge_index + 1u64, pred_end, workspace)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine merge_one_local(
@@ -966,8 +987,9 @@ machine merge_predecessor_local_states(
         requires block_local_slot < |check_workspace|::MAX_MACHINE_BLOCKS
         requires edge_index <= pred_end && pred_end <= |check_workspace|::MAX_MACHINE_EDGES
         requires local_offset < local_count && global_slot < 4294967294u64
-        terminates by pred_end - edge_index {
-        transition edge_index < pred_end {
+        terminates by pred_end - edge_index
+    {
+        let outcome: bool8 = match edge_index < pred_end {
             false -> {
                 |check_workspace|::set_state_init(states, global_slot, has_seed && acc_reached.kind == |s6_reach|::REACHED_ESTABLISHED);
                 |check_workspace|::set_state_range(states, global_slot, acc_range);
@@ -999,7 +1021,7 @@ machine merge_predecessor_local_states(
                     block_local_slot
                 ) && (!|check_workspace|::normal_exit_at(workspace, pred_slot) || (|check_workspace|::known_taken_at(workspace, pred_slot) != 0u32
                     && (|check_workspace|::known_taken_at(workspace, pred_slot) as u64) != block_local_slot + 1u64));
-                transition {
+                match {
                     pred_slot >= |check_workspace|::MAX_MACHINE_BLOCKS -> false,
                     !|check_workspace|::block_checked_at(workspace, pred_slot) || skip_infeasible ->
                         merge_one_local(
@@ -1112,7 +1134,8 @@ machine merge_predecessor_local_states(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1123,8 +1146,9 @@ machine tighten_from_linear_guards(
     slot: u64
 )
     requires slot <= program.guards.length
-    terminates by program.guards.length - slot {
-    transition machine_idx == 0u32 || slot >= program.guard_count || slot >= program.guards.length {
+    terminates by program.guards.length - slot
+{
+    match machine_idx == 0u32 || slot >= program.guard_count || slot >= program.guards.length {
         true -> {},
         false -> {
             let guard: |lpir|::EntryGuard = |lpir|::guards_at(program, slot);
@@ -1169,7 +1193,7 @@ machine tighten_from_linear_guards(
             };
             tighten_from_linear_guards(program, machine_idx, states, slot + 1u64)
         }
-    }
+    };
 
     machine apply_linear_balance(
         states: @mutable |check_workspace|::LocalStateTable,
@@ -1231,7 +1255,7 @@ machine tighten_from_linear_guards(
                     false -> {}
                 };
             }
-        }
+        };
     }
 
     machine apply_single_linear_shift(
@@ -1288,6 +1312,6 @@ machine tighten_from_linear_guards(
                     }
                 };
             }
-        }
+        };
     }
 }

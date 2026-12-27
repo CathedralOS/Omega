@@ -57,7 +57,7 @@ public machine validate_machine_declaration_header(
     admitted_same_stack_bytes: u64,
     is_bodyless: bool8
 ) -> u32 {
-    match has_operator_spelling && has_satisfies {
+    let outcome: u32 = match has_operator_spelling && has_satisfies {
         true -> MACHINE_HEADER_ERR_OPERATOR_WITH_SATISFIES,
         false -> {
             match at_retired_via {
@@ -70,7 +70,8 @@ public machine validate_machine_declaration_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematical_bindings.rs::parse_let_definition` header and body checks.
@@ -80,7 +81,7 @@ public machine validate_mathematical_let_header(
     is_boundary: bool8,
     at_semicolon_after_type: bool8
 ) -> u32 {
-    match has_lifetime_parameters {
+    let outcome: u32 = match has_lifetime_parameters {
         true -> MATH_LET_ERR_LIFETIMES,
         false -> {
             match has_conformance_bounds {
@@ -98,7 +99,8 @@ public machine validate_mathematical_let_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematical_bindings.rs::try_parse_dependent_arrow_binder` zero-checkpoint pre-check:
@@ -107,23 +109,24 @@ public machine opens_dependent_arrow_binder_prefix(
     tokens: @[u32],
     start_index: u64
 ) -> bool8
-    requires start_index <= tokens.length {
+    requires start_index <= tokens.length
+{
     let token_count: u64 = tokens.length;
-    transition start_index < token_count {
+    let outcome: bool8 = match start_index < token_count {
         false -> false,
         true -> {
             match tokens[start_index] == MATH_TOKEN_LEFT_PAREN {
                 false -> false,
                 true -> {
                     let name_index: u64 = start_index + 1u64;
-                    transition name_index < token_count {
+                    match name_index < token_count {
                         false -> false,
                         true -> {
                             match tokens[name_index] == MATH_TOKEN_IDENTIFIER {
                                 false -> false,
                                 true -> {
                                     let after_name: u64 = name_index + 1u64;
-                                    transition after_name < token_count {
+                                    match after_name < token_count {
                                         false -> false,
                                         true -> {
                                             let next_token: u32 = tokens[after_name];
@@ -134,15 +137,15 @@ public machine opens_dependent_arrow_binder_prefix(
                                                         false -> false,
                                                         true -> {
                                                             let prop_index: u64 = after_name + 1u64;
-                                                            transition prop_index < token_count {
+                                                            match prop_index < token_count {
                                                                 false -> false,
                                                                 true -> {
                                                                     let close_index: u64 = prop_index + 1u64;
-                                                                    transition close_index < token_count {
+                                                                    match close_index < token_count {
                                                                         false -> false,
                                                                         true -> {
                                                                             let colon_index: u64 = close_index + 1u64;
-                                                                            transition colon_index < token_count {
+                                                                            match colon_index < token_count {
                                                                                 false -> false,
                                                                                 true -> {
                                                                                     tokens[prop_index] == MATH_TOKEN_IDENTIFIER && tokens[close_index] == MATH_TOKEN_RIGHT_BRACKET
@@ -166,7 +169,8 @@ public machine opens_dependent_arrow_binder_prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `mathematical_bindings.rs::parse_arrow_domain` prefix dispatch:
@@ -175,16 +179,17 @@ public machine classify_arrow_domain_head(
     tokens: @[u32],
     start_index: u64
 ) -> u32
-    requires start_index <= tokens.length {
+    requires start_index <= tokens.length
+{
     let token_count: u64 = tokens.length;
-    transition start_index < token_count {
+    let outcome: u32 = match start_index < token_count {
         false -> ARROW_DOMAIN_ORDINARY,
         true -> {
             match tokens[start_index] == MATH_TOKEN_LEFT_PAREN {
                 false -> ARROW_DOMAIN_ORDINARY,
                 true -> {
                     let inside_index: u64 = start_index + 1u64;
-                    transition inside_index < token_count {
+                    match inside_index < token_count {
                         false -> ARROW_DOMAIN_PARENTHESIZED,
                         true -> {
                             let inside: u32 = tokens[inside_index];
@@ -195,7 +200,7 @@ public machine classify_arrow_domain_head(
                                         false -> ARROW_DOMAIN_PARENTHESIZED,
                                         true -> {
                                             let colon_index: u64 = inside_index + 1u64;
-                                            transition colon_index < token_count {
+                                            match colon_index < token_count {
                                                 false -> ARROW_DOMAIN_PARENTHESIZED,
                                                 true -> {
                                                     match tokens[colon_index] == MATH_TOKEN_COLON {
@@ -213,7 +218,8 @@ public machine classify_arrow_domain_head(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -230,8 +236,9 @@ public machine machines_math_parse_clauses(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |clauses|::Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |clauses|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |clauses|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -239,7 +246,8 @@ public machine machines_math_parse_clauses(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine machines_math_parse_satisfies_traits(
@@ -249,8 +257,9 @@ public machine machines_math_parse_satisfies_traits(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |conformance|::Result
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |conformance|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |conformance|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -258,7 +267,8 @@ public machine machines_math_parse_satisfies_traits(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine machines_math_publish_effects(
@@ -302,8 +312,9 @@ public machine machines_math_parse_machine_prefix(
     used: u32
 ) -> |machines|::MachineResult
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |body|::sequence_stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |machines|::MachineResult = match |body|::sequence_stack_create() {
         |body|::SequenceStackCreateOutcome::Failed -> |machines|::MachineResult::Incomplete,
         |body|::SequenceStackCreateOutcome::Ok { stack as created } -> {
             mutable seq_stack: |body|::SequenceStack = move created;
@@ -326,7 +337,8 @@ public machine machines_math_parse_machine_prefix(
             |body|::sequence_stack_release(move seq_stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine machines_math_parse_ranked_subjects(
@@ -336,8 +348,9 @@ public machine machines_math_parse_ranked_subjects(
     item: @mutable |syntax|::Machine,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |ranking|::Result
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |ranking|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |ranking|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -345,7 +358,8 @@ public machine machines_math_parse_ranked_subjects(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine machines_math_parse_bounds(
@@ -356,8 +370,9 @@ public machine machines_math_parse_bounds(
     table: @mutable |trees|::SyntaxTreeTables,
     bounds: @mutable |values|::TableRangeExpression
 ) -> |ranking|::Result
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: |ranking|::Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> |ranking|::Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -365,5 +380,6 @@ public machine machines_math_parse_bounds(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }

@@ -9,12 +9,13 @@ machine through_field(holder: Holder) -> u8 {
     alpha
 }
 machine through_block(pair: Pair, tag: u8) -> u8 {
-    match tag {
+    let outcome: u8 = match tag {
         0 -> {
             let local: Pair = pair;
             let { zeta as _, alpha } = local;
             alpha
         },
         _ -> 0,
-    }
+    };
+    outcome
 }

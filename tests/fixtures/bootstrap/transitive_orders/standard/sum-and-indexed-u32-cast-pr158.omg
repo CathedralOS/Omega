@@ -6,7 +6,7 @@ machine commit(pool_len: u64, added: u64, cap: u64) -> Range {
     }
 }
 machine read_u32(vals: @[u64], idx: u64) -> u32 {
-    match idx < vals.length && vals[idx] <= 4294967295u64 {
+    transition idx < vals.length && vals[idx] <= 4294967295u64 {
         true -> vals[idx] as u32,
         _ -> 0u32
     }
@@ -14,8 +14,9 @@ machine read_u32(vals: @[u64], idx: u64) -> u32 {
 public machine main() -> u8 {
     let r: Range = commit(10u64, 32u64, 100u64);
     let vs: [u64; 1] = [42u64];
-    match r.start == 10u32 && r.end == 42u32 && read_u32(@vs[..], 0u64) == 42u32 {
+    let outcome: u8 = match r.start == 10u32 && r.end == 42u32 && read_u32(@vs[..], 0u64) == 42u32 {
         true -> 42u8,
         _ -> 1u8
-    }
+    };
+    outcome
 }

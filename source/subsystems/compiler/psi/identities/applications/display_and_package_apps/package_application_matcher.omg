@@ -31,7 +31,7 @@ public machine check_witness_substitution(
     witnesses: @[WitnessMapping],
     frames: @mutable [ComparePairFrame]
 ) -> bool8 {
-    match has_duplicate_formal(witnesses, witnesses.length) {
+    let outcome: bool8 = match has_duplicate_formal(witnesses, witnesses.length) {
         true -> false,
         false ->
             match public_root >= nodes.length || actual_root >= nodes.length || frames.length == 0u64 {
@@ -48,15 +48,17 @@ public machine check_witness_substitution(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine has_duplicate_formal(
         witnesses: @[WitnessMapping],
         remaining: u64
     ) -> bool8
         requires remaining <= witnesses.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> false,
             true -> {
                 let index: u64 = witnesses.length - remaining;
@@ -66,7 +68,8 @@ public machine check_witness_substitution(
                     false -> has_duplicate_formal(witnesses, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine contains_formal(
@@ -75,8 +78,9 @@ public machine check_witness_substitution(
         byte_length: u64
     ) -> bool8
         requires byte_length <= witnesses.length
-        terminates by byte_length {
-        transition byte_length > 0u64 {
+        terminates by byte_length
+    {
+        let outcome: bool8 = match byte_length > 0u64 {
             false -> false,
             true -> {
                 let position: u64 = byte_length - 1u64;
@@ -85,7 +89,8 @@ public machine check_witness_substitution(
                     false -> contains_formal(witnesses, needle, position)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_witness_actual(
@@ -94,8 +99,9 @@ public machine check_witness_substitution(
         remaining: u64
     ) -> u64
         requires remaining <= witnesses.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> 18446744073709551615u64,
             true -> {
                 let position: u64 = witnesses.length - remaining;
@@ -104,7 +110,8 @@ public machine check_witness_substitution(
                     false -> find_witness_actual(witnesses, formal_id, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -116,8 +123,9 @@ public machine check_witness_substitution(
         budget: u64
     ) -> bool8
         requires sp <= frames.length
-        terminates by budget {
-        transition sp > 0u64 && budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: bool8 = match sp > 0u64 && budget > 0u64 {
             false -> {
                 sp == 0u64
             },
@@ -142,7 +150,8 @@ public machine check_witness_substitution(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // Returns new stack pointer (<= frames.length) on success, or frames.length + 1 on mismatch/overflow.
@@ -157,8 +166,9 @@ public machine check_witness_substitution(
         sp: u64
     ) -> u64
         requires sp <= frames.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> sp,
             true ->
                 match p_cur >= arg_indices.length || a_cur >= arg_indices.length {
@@ -202,13 +212,14 @@ public machine check_witness_substitution(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine fail_sp(
         capacity: u64
     ) -> u64 {
-        match capacity < 18446744073709551615u64 {
+        transition capacity < 18446744073709551615u64 {
             true -> capacity + 1u64,
             false -> capacity
         }
@@ -224,7 +235,7 @@ public machine application_uses_witness(
     witness_atom_id: u32,
     stack: @mutable [u64]
 ) -> bool8 {
-    match root_idx >= nodes.length || stack.length == 0u64 {
+    let outcome: bool8 = match root_idx >= nodes.length || stack.length == 0u64 {
         true -> false,
         false ->
             match nodes[root_idx].kind != 1u8 {
@@ -234,7 +245,8 @@ public machine application_uses_witness(
                     dfs(nodes, arg_indices, witness_atom_id, stack, 1u64, 512u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine dfs(
         nodes: @[TypeAppNode],
@@ -245,8 +257,9 @@ public machine application_uses_witness(
         budget: u64
     ) -> bool8
         requires sp <= stack.length
-        terminates by budget {
-        transition sp > 0u64 && budget > 0u64 {
+        terminates by budget
+    {
+        let outcome: bool8 = match sp > 0u64 && budget > 0u64 {
             false -> false,
             true -> {
                 let top: u64 = sp - 1u64;
@@ -268,7 +281,8 @@ public machine application_uses_witness(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_args(
@@ -281,8 +295,9 @@ public machine application_uses_witness(
         sp: u64
     ) -> u64
         requires sp <= stack.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u64 {
             false -> sp,
             true ->
                 match current >= arg_indices.length {
@@ -312,6 +327,7 @@ public machine application_uses_witness(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

@@ -568,21 +568,22 @@ public machine descriptor_graph_refusal_reason(
     error_kind: u64,
     detail_code: u64
 ) -> u64 {
-    match error_kind == DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE {
+    let outcome: u64 = match error_kind == DESC_ERR_MISSING_OR_AMBIGUOUS_MACHINE {
         true -> REFUSAL_FOREIGN_IDENTITY,
         false ->
             match detail_code >= DESC_DETAIL_CALL_ORDINAL_OVERFLOWS && detail_code <= DESC_DETAIL_SUCCESSOR_NO_TARGET_FLOW_POINT {
                 true -> REFUSAL_FOREIGN_IDENTITY,
                 false -> REFUSAL_UNSUPPORTED
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::storage_family_refusal_reason`.
 public machine storage_family_refusal_reason(
     detail_code: u64
 ) -> u64 {
-    match detail_code >= SF_DETAIL_MACHINE_ABSENT_OR_STALE && detail_code <= SF_DETAIL_BACKING_CHANGES_REFEREE_TYPE {
+    transition detail_code >= SF_DETAIL_MACHINE_ABSENT_OR_STALE && detail_code <= SF_DETAIL_BACKING_CHANGES_REFEREE_TYPE {
         true -> REFUSAL_FOREIGN_IDENTITY,
         false -> REFUSAL_UNSUPPORTED
     }
@@ -601,14 +602,16 @@ machine fill_u64_slice_step(
 ) -> u64
     requires count <= buffer.length
     requires step_index <= count
-    terminates by count - step_index {
-    match step_index < count {
+    terminates by count - step_index
+{
+    let outcome: u64 = match step_index < count {
         false -> step_index,
         true -> {
             buffer[step_index] = fill_value;
             fill_u64_slice_step(buffer, count, fill_value, step_index + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine index_dense_machines_step(
@@ -621,8 +624,9 @@ machine index_dense_machines_step(
     requires machine_count <= machines.length
     requires machine_count <= machine_slots.length
     requires step_index <= machine_count
-    terminates by machine_count - step_index {
-    match step_index < machine_count {
+    terminates by machine_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < machine_count {
         false -> refusal_ok(),
         true -> {
             let candidate_id: u64 = machines[step_index].machine_id;
@@ -645,7 +649,8 @@ machine index_dense_machines_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_dense_types_step(
@@ -658,8 +663,9 @@ machine index_dense_types_step(
     requires type_count <= types.length
     requires type_count <= type_slots.length
     requires step_index <= type_count
-    terminates by type_count - step_index {
-    match step_index < type_count {
+    terminates by type_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < type_count {
         false -> refusal_ok(),
         true -> {
             let candidate_id: u64 = types[step_index].type_id;
@@ -681,7 +687,8 @@ machine index_dense_types_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::Catalog::new`.
@@ -696,7 +703,8 @@ public machine build_dense_catalog(
     requires machine_count <= machines.length
     requires type_count <= types.length
     requires machine_count <= machine_slots.length
-    requires type_count <= type_slots.length {
+    requires type_count <= type_slots.length
+{
     let first_machine_id: u64 = match machine_count > 0u64 {
         true -> machines[0u64].machine_id,
         false -> 1u64
@@ -704,7 +712,7 @@ public machine build_dense_catalog(
     let _cleared_machines: u64 = fill_u64_slice_step(machine_slots, machine_count, |cln|::ABSENT_U64, 0u64);
     let _cleared_types: u64 = fill_u64_slice_step(type_slots, type_count, |cln|::ABSENT_U64, 0u64);
     let machine_check: OwnedCleanupRefusal = index_dense_machines_step(machines, machine_count, 0u64, first_machine_id, machine_slots);
-    match machine_check.reason == REFUSAL_NONE {
+    transition machine_check.reason == REFUSAL_NONE {
         false -> machine_check,
         true -> index_dense_types_step(types, type_count, 0u64, first_machine_id, type_slots)
     }
@@ -738,7 +746,7 @@ machine validate_catalog_target_decl(
     let sig_compatible: bool8 = target_decl.result_is_unit && target_decl.scalar_parameter_count == 0u64 && target_decl.first_param_position == 0u64
         && target_decl.first_param_structural_type == type_decl.type_id && target_decl.first_param_access == |eff|::ACCESS_OWNED && target_decl.first_param_multiplicity == type_decl.multiplicity;
     let has_erased: bool8 = target_decl.erased_scalar_count > 0u64 || target_decl.erased_proof_count > 0u64;
-    match {
+    let outcome: CatalogTargetResult = match {
         !type_decl.has_nominal_cleanup -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_NO_SELECTED_CONSUMER),
         !carrier_matches -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_CARRIER_MISMATCH),
         target_decl.structural_parameter_count != 1u64 -> catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_PARAM_ARITY_MISMATCH),
@@ -751,7 +759,8 @@ machine validate_catalog_target_decl(
                 requires_clause_count: target_decl.requires_clause_count,
                 published_writes_empty: target_decl.has_published_writes && target_decl.published_writes_empty
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `Catalog::target` + `nominal_cleanup::validate_owned_cleanup_target`
@@ -773,8 +782,9 @@ public machine resolve_catalog_target(
     requires type_count <= types.length
     requires type_count <= type_slots.length
     requires machine_count <= machines.length
-    requires machine_count <= machine_slots.length {
-    match {
+    requires machine_count <= machine_slots.length
+{
+    let outcome: CatalogTargetResult = match {
         structural_type_id == 0u64 || structural_type_id - 1u64 >= type_count ->
             catalog_target_error(caller_machine_id, edge_id, DETAIL_CLEANUP_SUBJECT_TYPE_ABSENT),
         _ -> {
@@ -802,7 +812,8 @@ public machine resolve_catalog_target(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -820,8 +831,9 @@ machine validate_inline_segments_step(
     requires path_start <= segments.length
     requires path_len <= segments.length - path_start
     requires offset <= path_len
-    terminates by path_len - offset {
-    match offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: OwnedCleanupRefusal = match offset < path_len {
         false -> refusal_ok(),
         true -> {
             let segment_kind: u64 = segments[path_start + offset].kind;
@@ -831,7 +843,8 @@ machine validate_inline_segments_step(
                 true -> validate_inline_segments_step(machine_id, segments, path_start, path_len, offset + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::subject_path`.
@@ -842,14 +855,15 @@ public machine validate_subject_inline_path(
     path_start: u64,
     path_len: u64
 ) -> OwnedCleanupRefusal {
-    match has_place_type && path_start <= segments.length {
+    let outcome: OwnedCleanupRefusal = match has_place_type && path_start <= segments.length {
         false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
         true ->
             match path_len <= segments.length - path_start {
                 false -> make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
                 true -> validate_inline_segments_step(machine_id, segments, path_start, path_len, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_child_place_step(
@@ -862,8 +876,9 @@ machine find_child_place_step(
     requires place_count <= places.length
     requires step_index <= place_count
     ensures result <= place_count
-    terminates by place_count - step_index {
-    match step_index < place_count {
+    terminates by place_count - step_index
+{
+    let outcome: u64 = match step_index < place_count {
         false -> place_count,
         true -> {
             let node: PlaceInternNode = places[step_index];
@@ -872,7 +887,8 @@ machine find_child_place_step(
                 false -> find_child_place_step(places, place_count, parent_place_id, segment, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_exact_place_step(
@@ -889,8 +905,9 @@ machine lookup_exact_place_step(
     requires path_len <= segments.length - path_start
     requires offset <= path_len
     requires place_count <= places.length
-    terminates by path_len - offset {
-    match offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: ExactPlaceResult = match offset < path_len {
         false -> ExactPlaceResult {
                 refusal: refusal_ok(),
                 exact_place_id: current_place_id,
@@ -908,7 +925,8 @@ machine lookup_exact_place_step(
                 true -> lookup_exact_place_step(machine_id, segments, path_start, path_len, offset + 1u64, places, place_count, next_place_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::exact_place`.
@@ -922,8 +940,9 @@ public machine lookup_exact_place(
     places: @[PlaceInternNode],
     place_count: u64
 ) -> ExactPlaceResult
-    requires place_count <= places.length {
-    match root_exact_place_id < place_count {
+    requires place_count <= places.length
+{
+    let outcome: ExactPlaceResult = match root_exact_place_id < place_count {
         false ->
             ExactPlaceResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_EXACT_INTERNED_PLACE),
@@ -959,7 +978,8 @@ public machine lookup_exact_place(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine intern_actual_place_step(
@@ -977,8 +997,9 @@ machine intern_actual_place_step(
     requires offset <= path_len
     requires place_count <= places.length
     ensures result.place_count <= places.length
-    terminates by path_len - offset {
-    match offset < path_len {
+    terminates by path_len - offset
+{
+    let outcome: ExactPlaceResult = match offset < path_len {
         false -> ExactPlaceResult {
                 refusal: refusal_ok(),
                 exact_place_id: current_place_id,
@@ -1008,7 +1029,8 @@ machine intern_actual_place_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::intern_actual`.
@@ -1023,8 +1045,9 @@ public machine intern_actual_place(
     place_count: u64
 ) -> ExactPlaceResult
     requires place_count <= places.length
-    ensures result.place_count <= places.length {
-    match root_exact_place_id < place_count {
+    ensures result.place_count <= places.length
+{
+    let outcome: ExactPlaceResult = match root_exact_place_id < place_count {
         false ->
             ExactPlaceResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_MACHINE, machine_id, DETAIL_NO_OWNED_ROOT),
@@ -1060,7 +1083,8 @@ public machine intern_actual_place(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1074,15 +1098,17 @@ machine has_any_invoke_owned_step(
 ) -> bool8
     requires action_count <= actions.length
     requires step_index <= action_count
-    terminates by action_count - step_index {
-    match step_index < action_count {
+    terminates by action_count - step_index
+{
+    let outcome: bool8 = match step_index < action_count {
         false -> false,
         true ->
             match actions[step_index].is_invoke_owned {
                 true -> true,
                 false -> has_any_invoke_owned_step(actions, action_count, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine count_cleanup_invocations_step(
@@ -1097,8 +1123,9 @@ machine count_cleanup_invocations_step(
     requires invocation_count <= invocations.length
     requires step_index <= invocation_count
     requires matched_count <= step_index
-    terminates by invocation_count - step_index {
-    match step_index < invocation_count {
+    terminates by invocation_count - step_index
+{
+    let outcome: u64 = match step_index < invocation_count {
         false -> matched_count,
         true -> {
             let row: CleanupInvocationRow = invocations[step_index];
@@ -1109,7 +1136,8 @@ machine count_cleanup_invocations_step(
             };
             count_cleanup_invocations_step(invocations, invocation_count, machine_id, edge_id, action_ordinal, step_index + 1u64, next_matched)
         }
-    }
+    };
+    outcome
 }
 
 machine find_edge_source_step(
@@ -1122,8 +1150,9 @@ machine find_edge_source_step(
     requires edge_source_count <= edge_sources.length
     requires step_index <= edge_source_count
     ensures result <= edge_source_count
-    terminates by edge_source_count - step_index {
-    match step_index < edge_source_count {
+    terminates by edge_source_count - step_index
+{
+    let outcome: u64 = match step_index < edge_source_count {
         false -> edge_source_count,
         true -> {
             let row: EdgeSourceRow = edge_sources[step_index];
@@ -1132,7 +1161,8 @@ machine find_edge_source_step(
                 false -> find_edge_source_step(edge_sources, edge_source_count, machine_id, edge_id, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mint_cleanup_obligations_step(
@@ -1149,8 +1179,9 @@ machine mint_cleanup_obligations_step(
     requires clause_ordinal <= clause_count
     requires obligation_count <= obligations.length
     ensures result <= obligations.length
-    terminates by clause_count - clause_ordinal {
-    match clause_ordinal < clause_count {
+    terminates by clause_count - clause_ordinal
+{
+    let outcome: u64 = match clause_ordinal < clause_count {
         false -> obligation_count,
         true ->
             match obligation_count < obligations.length {
@@ -1177,7 +1208,8 @@ machine mint_cleanup_obligations_step(
                     )
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine materialize_one_owned_cleanup_action(
@@ -1213,8 +1245,9 @@ machine materialize_one_owned_cleanup_action(
     ensures result.place_count <= places.length
     ensures result.invocation_count <= invocations.length
     ensures result.obligation_count <= obligations.length
-    ensures result.updated_action_count <= updated_actions.length {
-    match !action.is_invoke_owned {
+    ensures result.updated_action_count <= updated_actions.length
+{
+    let outcome: MaterializeResult = match !action.is_invoke_owned {
         true ->
             MaterializeResult {
                 refusal: refusal_ok(),
@@ -1375,7 +1408,8 @@ machine materialize_one_owned_cleanup_action(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine materialize_owned_cleanups_step(
@@ -1415,8 +1449,9 @@ machine materialize_owned_cleanups_step(
     ensures result.invocation_count <= invocations.length
     ensures result.obligation_count <= obligations.length
     ensures result.updated_action_count <= updated_actions.length
-    terminates by action_count - action_index {
-    match action_index < action_count {
+    terminates by action_count - action_index
+{
+    let outcome: MaterializeResult = match action_index < action_count {
         false ->
             MaterializeResult {
                 refusal: refusal_ok(),
@@ -1474,7 +1509,8 @@ machine materialize_owned_cleanups_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::materialize`.
@@ -1510,8 +1546,9 @@ public machine materialize_owned_cleanups(
     ensures result.place_count <= places.length
     ensures result.invocation_count <= invocations.length
     ensures result.obligation_count <= obligations.length
-    ensures result.updated_action_count <= updated_actions.length {
-    match has_any_invoke_owned_step(actions, action_count, 0u64) {
+    ensures result.updated_action_count <= updated_actions.length
+{
+    let outcome: MaterializeResult = match has_any_invoke_owned_step(actions, action_count, 0u64) {
         false ->
             MaterializeResult {
                 refusal: refusal_ok(),
@@ -1556,7 +1593,8 @@ public machine materialize_owned_cleanups(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1576,8 +1614,9 @@ machine copy_segments_step(
     requires offset <= copy_count
     requires output_count <= output_segments.length
     ensures result <= output_segments.length
-    terminates by copy_count - offset {
-    match offset < copy_count {
+    terminates by copy_count - offset
+{
+    let outcome: u64 = match offset < copy_count {
         false -> output_count,
         true ->
             match output_count < output_segments.length {
@@ -1587,7 +1626,8 @@ machine copy_segments_step(
                     copy_segments_step(source_segments, source_start, copy_count, offset + 1u64, output_segments, output_count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_backing_with_referent(
@@ -1599,9 +1639,10 @@ machine append_backing_with_referent(
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let output_capacity: u64 = output_segments.length;
-    match base_location.path_start <= input_segments.length {
+    let outcome: BackingPathResult = match base_location.path_start <= input_segments.length {
         false ->
             BackingPathResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_NO_EXACT_INLINE_OWNED_PATH),
@@ -1662,7 +1703,8 @@ machine append_backing_with_referent(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data CopyPrefixResult [copy] {
@@ -1683,8 +1725,9 @@ machine copy_address_prefix_steps(
     requires offset <= step_len
     requires output_count <= output_segments.length
     ensures result.next_count <= output_segments.length
-    terminates by step_len - offset {
-    match offset < step_len {
+    terminates by step_len - offset
+{
+    let outcome: CopyPrefixResult = match offset < step_len {
         false -> CopyPrefixResult { next_count: output_count, copied_len: offset },
         true ->
             match output_count < output_segments.length {
@@ -1700,7 +1743,8 @@ machine copy_address_prefix_steps(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine empty_backing_place(
@@ -1723,8 +1767,9 @@ machine copy_backing_path_checked(
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: BackingPathResult = match {
         path_start > input_segments.length || path_len > input_segments.length - path_start ->
             BackingPathResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, invalid_detail),
@@ -1749,7 +1794,8 @@ machine copy_backing_path_checked(
                 segment_count: next_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine optional_backing_error(
@@ -1760,7 +1806,8 @@ machine optional_backing_error(
     place_id: u64,
     output_segment_count: u64
 ) -> OptionalBackingResult
-    ensures result.segment_count == output_segment_count {
+    ensures result.segment_count == output_segment_count
+{
     OptionalBackingResult {
         refusal: make_refusal(reason, caller_machine_id, CONSTRUCT_EDGE, edge_id, detail),
         found: false,
@@ -1788,9 +1835,10 @@ public machine resolve_cleanup_argument_backing(
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let empty_backing: |cln|::BackingPlace = empty_backing_place(source_place_id, output_segment_count);
-    match {
+    let outcome: BackingPathResult = match {
         !source_has_type ->
             BackingPathResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_ARG_BACKING_NO_TYPE),
@@ -1846,7 +1894,8 @@ public machine resolve_cleanup_argument_backing(
                 backing: empty_backing,
                 segment_count: output_segment_count
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::incoming_view_write_backing`.
@@ -1866,9 +1915,10 @@ public machine resolve_incoming_view_write_backing(
     output_segment_count: u64
 ) -> BackingPathResult
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let empty_steps_backing: |cln|::BackingPlace = empty_backing_place(incoming_steps_root, output_segment_count);
-    match {
+    let outcome: BackingPathResult = match {
         incoming_query_status == INCOMING_QUERY_EXACT ->
             copy_backing_path_checked(
                 caller_machine_id,
@@ -1921,7 +1971,8 @@ public machine resolve_incoming_view_write_backing(
                 backing: empty_steps_backing,
                 segment_count: output_segment_count
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::local_native_reference_backing`.
@@ -1942,12 +1993,13 @@ public machine resolve_local_native_reference_backing(
     output_segment_count: u64
 ) -> OptionalBackingResult
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let extra_len: u64 = match projection_status == PROJ_VALID_EXACT {
         true -> projection_path_len,
         false -> 0u64
     };
-    match {
+    let outcome: OptionalBackingResult = match {
         !(origin_machine_id == caller_machine_id && place_has_type && place_is_reference) ->
             OptionalBackingResult {
                 refusal: refusal_ok(),
@@ -1997,7 +2049,8 @@ public machine resolve_local_native_reference_backing(
                 segment_count: next_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_access_formation_op_step(
@@ -2009,8 +2062,9 @@ machine find_access_formation_op_step(
     requires access_op_count <= access_ops.length
     requires step_index <= access_op_count
     ensures result <= access_op_count
-    terminates by access_op_count - step_index {
-    match step_index < access_op_count {
+    terminates by access_op_count - step_index
+{
+    let outcome: u64 = match step_index < access_op_count {
         false -> access_op_count,
         true -> {
             let row: AccessFormationOpRow = access_ops[step_index];
@@ -2019,7 +2073,8 @@ machine find_access_formation_op_step(
                 false -> find_access_formation_op_step(access_ops, access_op_count, operation_id, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::local_access_formation_backing`.
@@ -2044,12 +2099,13 @@ public machine resolve_local_access_formation_backing(
 ) -> OptionalBackingResult
     requires access_op_count <= access_ops.length
     requires output_segment_count <= output_segments.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let op_slot: u64 = match origin_machine_id == caller_machine_id {
         true -> find_access_formation_op_step(access_ops, access_op_count, origin_operation_id, 0u64),
         false -> access_op_count
     };
-    match op_slot < access_op_count {
+    let outcome: OptionalBackingResult = match op_slot < access_op_count {
         false ->
             resolve_local_native_reference_backing(
                 caller_machine_id,
@@ -2110,7 +2166,8 @@ public machine resolve_local_access_formation_backing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2129,8 +2186,9 @@ machine check_unknown_contents_step(
     requires start_index <= unknowns.length
     requires item_count <= unknowns.length - start_index
     requires offset <= item_count
-    terminates by item_count - offset {
-    match offset < item_count {
+    terminates by item_count - offset
+{
+    let outcome: OwnedCleanupRefusal = match offset < item_count {
         false -> refusal_ok(),
         true -> {
             let row: UnknownContentsRow = unknowns[start_index + offset];
@@ -2148,7 +2206,8 @@ machine check_unknown_contents_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_cleanup_write(
@@ -2164,8 +2223,9 @@ machine append_cleanup_write(
 ) -> CollectWritesResult
     requires write_count <= output_writes.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count == segment_count {
-    match write_count < output_writes.length {
+    ensures result.segment_count == segment_count
+{
+    let outcome: CollectWritesResult = match write_count < output_writes.length {
         false ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_BUFFER_TOO_SMALL, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_BUFFER_CAPACITY_EXCEEDED),
@@ -2186,7 +2246,8 @@ machine append_cleanup_write(
                 segment_count: segment_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_worklist_range_step(
@@ -2202,8 +2263,9 @@ machine push_worklist_range_step(
     requires offset <= item_count
     requires worklist_count <= worklist.length
     ensures result <= worklist.length
-    terminates by item_count - offset {
-    match offset < item_count {
+    terminates by item_count - offset
+{
+    let outcome: u64 = match offset < item_count {
         false -> worklist_count,
         true ->
             match worklist_count < worklist.length {
@@ -2213,7 +2275,8 @@ machine push_worklist_range_step(
                     push_worklist_range_step(start_index, item_count, source_limit, offset + 1u64, worklist, worklist_count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_debt_indices_step(
@@ -2229,8 +2292,9 @@ machine push_debt_indices_step(
     requires offset <= debt_len
     requires worklist_count <= worklist.length
     ensures result <= worklist.length
-    terminates by debt_len - offset {
-    match offset < debt_len {
+    terminates by debt_len - offset
+{
+    let outcome: u64 = match offset < debt_len {
         false -> worklist_count,
         true ->
             match worklist_count < worklist.length {
@@ -2240,7 +2304,8 @@ machine push_debt_indices_step(
                     push_debt_indices_step(debt_indices, debt_start, debt_len, offset + 1u64, worklist, worklist_count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_resolved_backing_write(
@@ -2254,8 +2319,9 @@ machine append_resolved_backing_write(
 ) -> CollectWritesResult
     requires write_count <= output_writes.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count == resolved.segment_count {
-    match resolved.refusal.reason == REFUSAL_NONE {
+    ensures result.segment_count == resolved.segment_count
+{
+    transition resolved.refusal.reason == REFUSAL_NONE {
         false -> CollectWritesResult {
                 refusal: resolved.refusal,
                 write_count: write_count,
@@ -2287,8 +2353,9 @@ machine append_optional_backing_write(
 ) -> CollectWritesResult
     requires write_count <= output_writes.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count == opt_backing.segment_count {
-    match {
+    ensures result.segment_count == opt_backing.segment_count
+{
+    let outcome: CollectWritesResult = match {
         opt_backing.refusal.reason != REFUSAL_NONE ->
             CollectWritesResult {
                 refusal: opt_backing.refusal,
@@ -2312,7 +2379,8 @@ machine append_optional_backing_write(
                 write_count,
                 opt_backing.segment_count
             )
-    }
+    };
+    outcome
 }
 
 data ViewOriginStepState [copy] {
@@ -2328,7 +2396,8 @@ machine view_origin_step_from_writes(
 ) -> ViewOriginStepState
     ensures result.worklist_count == worklist_count
     ensures result.write_count == writes.write_count
-    ensures result.segment_count == writes.segment_count {
+    ensures result.segment_count == writes.segment_count
+{
     ViewOriginStepState {
         refusal: writes.refusal,
         worklist_count: worklist_count,
@@ -2350,8 +2419,9 @@ machine expand_view_provider_origin(
     requires top_index <= worklist.length
     ensures result.worklist_count <= worklist.length
     ensures result.write_count == write_count
-    ensures result.segment_count == segment_count {
-    match {
+    ensures result.segment_count == segment_count
+{
+    let outcome: ViewOriginStepState = match {
         origin.provider_debt_start > provider_debt_indices.length || origin.provider_debt_len > provider_debt_indices.length - origin.provider_debt_start ->
             ViewOriginStepState {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_VIEW_NO_CAPTURED_ORIGINS),
@@ -2382,7 +2452,8 @@ machine expand_view_provider_origin(
                 segment_count: segment_count
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_view_fallback_origin(
@@ -2403,8 +2474,9 @@ machine expand_view_fallback_origin(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         origin.kind == SRC_ORIGIN_BACKING_ACCESS_FORMATION ->
             append_optional_backing_write(
                 caller_machine_id,
@@ -2464,7 +2536,8 @@ machine expand_view_fallback_origin(
                 write_count: write_count,
                 segment_count: segment_count
             }
-    }
+    };
+    outcome
 }
 
 machine step_expand_view_origin(
@@ -2491,8 +2564,9 @@ machine step_expand_view_origin(
     requires segment_count <= output_segments.length
     ensures result.worklist_count <= worklist.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: ViewOriginStepState = match {
         origin.kind == SRC_ORIGIN_BACKING_INVOCATION ->
             ViewOriginStepState {
                 refusal: make_refusal(REFUSAL_VIOLATION, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_VIEW_INVOCATION_LOCAL),
@@ -2586,7 +2660,8 @@ machine step_expand_view_origin(
                 ),
                 top_index
             )
-    }
+    };
+    outcome
 }
 
 machine expand_view_origins_step(
@@ -2614,8 +2689,9 @@ machine expand_view_origins_step(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: CollectWritesResult = match {
         worklist_count == 0u64 -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -2686,7 +2762,8 @@ machine expand_view_origins_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_one_carried_view_slot(
@@ -2710,10 +2787,11 @@ machine process_one_carried_view_slot(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let is_view_carrier: bool8 = slot.carrier_shape == VIEW_CARRIER_BORROWED_BYTE || slot.carrier_shape == VIEW_CARRIER_BOUNDED_BYTE || slot.carrier_shape == VIEW_CARRIER_ELEMENT_VIEW;
     let writable_view: bool8 = slot.access_opt == OPT_ACCESS_MUTABLE_BORROW || slot.access_opt == OPT_ACCESS_WRITE_ONLY_BORROW;
-    match {
+    let outcome: CollectWritesResult = match {
         slot.carrier_shape == VIEW_CARRIER_BOUNDED_OWNED ->
             CollectWritesResult {
                 refusal: refusal_ok(),
@@ -2800,7 +2878,8 @@ machine process_one_carried_view_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_carried_view_slots_step(
@@ -2831,8 +2910,9 @@ machine process_carried_view_slots_step(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length
-    terminates by slot_len - offset {
-    match offset < slot_len {
+    terminates by slot_len - offset
+{
+    let outcome: CollectWritesResult = match offset < slot_len {
         false -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -2881,7 +2961,8 @@ machine process_carried_view_slots_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_one_call_origin(
@@ -2902,8 +2983,9 @@ machine expand_one_call_origin(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         origin.kind == CALL_ORIGIN_INVOCATION ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_VIOLATION, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_REF_INVOCATION_LOCAL),
@@ -2995,7 +3077,8 @@ machine expand_one_call_origin(
                 write_count: write_count,
                 segment_count: segment_count
             }
-    }
+    };
+    outcome
 }
 
 machine expand_call_origins_step(
@@ -3023,8 +3106,9 @@ machine expand_call_origins_step(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length
-    terminates by origin_len - offset {
-    match offset < origin_len {
+    terminates by origin_len - offset
+{
+    let outcome: CollectWritesResult = match offset < origin_len {
         false -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -3067,7 +3151,8 @@ machine expand_call_origins_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_carried_reference_family_writes(
@@ -3089,7 +3174,8 @@ machine expand_carried_reference_family_writes(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let use_provider: bool8 = slot.family_status == FAMILY_ERR && slot.has_provider_footprint;
     let chosen_start: u64 = match use_provider {
         true -> slot.provider_origin_start,
@@ -3099,7 +3185,7 @@ machine expand_carried_reference_family_writes(
         true -> slot.provider_origin_len,
         false -> slot.family_origin_len
     };
-    match {
+    let outcome: CollectWritesResult = match {
         slot.family_status == FAMILY_EMPTY -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -3141,7 +3227,8 @@ machine expand_carried_reference_family_writes(
                 output_segments,
                 segment_count
             )
-    }
+    };
+    outcome
 }
 
 machine process_one_carried_reference_slot(
@@ -3162,8 +3249,9 @@ machine process_one_carried_reference_slot(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         !slot.is_reference_shape ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_REF_INVENTORY_CHANGED_TYPE),
@@ -3232,7 +3320,8 @@ machine process_one_carried_reference_slot(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_carried_reference_slots_step(
@@ -3260,8 +3349,9 @@ machine process_carried_reference_slots_step(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length
-    terminates by slot_len - offset {
-    match offset < slot_len {
+    terminates by slot_len - offset
+{
+    let outcome: CollectWritesResult = match offset < slot_len {
         false -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -3304,7 +3394,8 @@ machine process_carried_reference_slots_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_action_carried_view_writes(
@@ -3328,8 +3419,9 @@ machine collect_action_carried_view_writes(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         !action.has_view_inventory ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_UNSUPPORTED, caller_machine_id, CONSTRUCT_EDGE, action.edge_id, DETAIL_NO_FINITE_VIEW_INVENTORY),
@@ -3381,7 +3473,8 @@ machine collect_action_carried_view_writes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_action_carried_ref_writes(
@@ -3402,8 +3495,9 @@ machine collect_action_carried_ref_writes(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         !action.has_ref_inventory ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_UNSUPPORTED, caller_machine_id, CONSTRUCT_EDGE, action.edge_id, DETAIL_NO_FINITE_REF_INVENTORY),
@@ -3452,7 +3546,8 @@ machine collect_action_carried_ref_writes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_action_carried_writes(
@@ -3478,7 +3573,8 @@ machine collect_action_carried_writes(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
+    ensures result.segment_count <= output_segments.length
+{
     let after_views: CollectWritesResult = collect_action_carried_view_writes(
         caller_machine_id,
         action,
@@ -3496,7 +3592,7 @@ machine collect_action_carried_writes(
         output_segments,
         segment_count
     );
-    match after_views.refusal.reason == REFUSAL_NONE {
+    transition after_views.refusal.reason == REFUSAL_NONE {
         false -> after_views,
         true ->
             collect_action_carried_ref_writes(
@@ -3549,8 +3645,9 @@ machine collect_one_owned_cleanup_action_writes(
     requires write_count <= output_writes.length
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match {
         !action.subject_has_type ->
             CollectWritesResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, caller_machine_id, CONSTRUCT_EDGE, action.edge_id, DETAIL_SUBJECT_NO_TYPE),
@@ -3633,7 +3730,8 @@ machine collect_one_owned_cleanup_action_writes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_owned_cleanup_writes_step(
@@ -3674,8 +3772,9 @@ machine collect_owned_cleanup_writes_step(
     requires segment_count <= output_segments.length
     ensures result.write_count <= output_writes.length
     ensures result.segment_count <= output_segments.length
-    terminates by action_count - action_index {
-    match action_index < action_count {
+    terminates by action_count - action_index
+{
+    let outcome: CollectWritesResult = match action_index < action_count {
         false -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: write_count,
@@ -3739,7 +3838,8 @@ machine collect_owned_cleanup_writes_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::writes`.
@@ -3774,8 +3874,9 @@ public machine collect_owned_cleanup_writes(
     requires machine_count <= machine_slots.length
     requires access_op_count <= access_ops.length
     ensures result.write_count <= output_writes.length
-    ensures result.segment_count <= output_segments.length {
-    match action_count == 0u64 {
+    ensures result.segment_count <= output_segments.length
+{
+    let outcome: CollectWritesResult = match action_count == 0u64 {
         true -> CollectWritesResult {
                 refusal: refusal_ok(),
                 write_count: 0u64,
@@ -3820,7 +3921,8 @@ public machine collect_owned_cleanup_writes(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -3838,8 +3940,9 @@ machine init_edge_entry_points_step(
     requires edge_count <= entry_points.length
     requires edge_count <= seen_edges.length
     requires step_index <= edge_count
-    terminates by edge_count - step_index {
-    match step_index < edge_count {
+    terminates by edge_count - step_index
+{
+    let outcome: u64 = match step_index < edge_count {
         false -> step_index,
         true -> {
             let row: CallerEdgeRow = caller_edges[step_index];
@@ -3852,7 +3955,8 @@ machine init_edge_entry_points_step(
             seen_edges[step_index] = false;
             init_edge_entry_points_step(caller_edges, edge_count, step_index + 1u64, entry_points, seen_edges)
         }
-    }
+    };
+    outcome
 }
 
 machine find_caller_edge_step(
@@ -3864,15 +3968,17 @@ machine find_caller_edge_step(
     requires edge_count <= caller_edges.length
     requires step_index <= edge_count
     ensures result <= edge_count
-    terminates by edge_count - step_index {
-    match step_index < edge_count {
+    terminates by edge_count - step_index
+{
+    let outcome: u64 = match step_index < edge_count {
         false -> edge_count,
         true ->
             match caller_edges[step_index].edge_id == edge_id {
                 true -> step_index,
                 false -> find_caller_edge_step(caller_edges, edge_count, edge_id, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine apply_cleanup_rosters_step(
@@ -3890,8 +3996,9 @@ machine apply_cleanup_rosters_step(
     requires edge_count <= seen_edges.length
     requires roster_count <= rosters.length
     requires step_index <= roster_count
-    terminates by roster_count - step_index {
-    match step_index < roster_count {
+    terminates by roster_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < roster_count {
         false -> refusal_ok(),
         true -> {
             let roster: CleanupRosterRow = rosters[step_index];
@@ -3933,7 +4040,8 @@ machine apply_cleanup_rosters_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `owned_cleanup.rs::edge_entry_points`.
@@ -3949,7 +4057,8 @@ public machine compute_edge_entry_points(
     requires edge_count <= caller_edges.length
     requires edge_count <= entry_points.length
     requires edge_count <= seen_edges.length
-    requires roster_count <= rosters.length {
+    requires roster_count <= rosters.length
+{
     let _initialized: u64 = init_edge_entry_points_step(caller_edges, edge_count, 0u64, entry_points, seen_edges);
     apply_cleanup_rosters_step(machine_id, caller_edges, edge_count, rosters, roster_count, 0u64, entry_points, seen_edges)
 }
@@ -3962,15 +4071,17 @@ machine route_requires_disposal(
     slot: OwnedObligationSlot,
     route_kind: u64
 ) -> bool8
-    requires route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND {
-    match route_kind == ROUTE_NORMAL_EXIT {
+    requires route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND
+{
+    let outcome: bool8 = match route_kind == ROUTE_NORMAL_EXIT {
         true -> slot.requires_cleanup_on_exit,
         false ->
             match route_kind == ROUTE_CRASH {
                 true -> slot.requires_cleanup_on_crash,
                 false -> slot.requires_cleanup_on_unwind
             }
-    }
+    };
+    outcome
 }
 
 machine edge_vacates_place_step(
@@ -3983,8 +4094,9 @@ machine edge_vacates_place_step(
 ) -> bool8
     requires write_count <= cleanup_writes.length
     requires step_index <= write_count
-    terminates by write_count - step_index {
-    match step_index < write_count {
+    terminates by write_count - step_index
+{
+    let outcome: bool8 = match step_index < write_count {
         false -> false,
         true -> {
             let row: |cln|::CleanupWriteRow = cleanup_writes[step_index];
@@ -3998,7 +4110,8 @@ machine edge_vacates_place_step(
                 false -> edge_vacates_place_step(cleanup_writes, write_count, edge_id, watched, segments, step_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_route_disposal_step(
@@ -4017,8 +4130,9 @@ machine verify_route_disposal_step(
     requires slot_count <= slots.length
     requires slot_index <= slot_count
     requires write_count <= cleanup_writes.length
-    terminates by slot_count - slot_index {
-    match slot_index < slot_count {
+    terminates by slot_count - slot_index
+{
+    let outcome: RouteDisposalResult = match slot_index < slot_count {
         false -> RouteDisposalResult { refusal: refusal_ok(), failing_slot_index: |cln|::ABSENT_U64 },
         true -> {
             let slot: OwnedObligationSlot = slots[slot_index];
@@ -4070,7 +4184,8 @@ machine verify_route_disposal_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_route_disposal_and_windows(
@@ -4085,15 +4200,17 @@ public machine verify_route_disposal_and_windows(
     segments: @[|cln|::PathSeg]
 ) -> RouteDisposalResult
     requires slot_count <= slots.length
-    requires write_count <= cleanup_writes.length {
-    match route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND {
+    requires write_count <= cleanup_writes.length
+{
+    let outcome: RouteDisposalResult = match route_kind == ROUTE_NORMAL_EXIT || route_kind == ROUTE_CRASH || route_kind == ROUTE_UNWIND {
         false ->
             RouteDisposalResult {
                 refusal: make_refusal(REFUSAL_FOREIGN_IDENTITY, machine_id, CONSTRUCT_EDGE, edge_id, DETAIL_UNDISPOSED_AFFINE_OBLIGATION),
                 failing_slot_index: |cln|::ABSENT_U64
             },
         true -> verify_route_disposal_step(machine_id, block_id, edge_id, route_kind, slots, slot_count, 0u64, cleanup_writes, write_count, segments)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -4109,8 +4226,9 @@ machine check_empty_generic_storage_step(
 ) -> OwnedCleanupRefusal
     requires type_count <= types.length
     requires step_index <= type_count
-    terminates by type_count - step_index {
-    match step_index < type_count {
+    terminates by type_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < type_count {
         false -> refusal_ok(),
         true -> {
             let row: GenericStorageTypeRow = types[step_index];
@@ -4123,7 +4241,8 @@ machine check_empty_generic_storage_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine types_strictly_ordered_step(
@@ -4133,8 +4252,9 @@ machine types_strictly_ordered_step(
 ) -> bool8
     requires type_count <= types.length
     requires step_index <= type_count
-    terminates by type_count - step_index {
-    match step_index < type_count {
+    terminates by type_count - step_index
+{
+    let outcome: bool8 = match step_index < type_count {
         false -> true,
         true -> {
             let next_index: u64 = step_index + 1u64;
@@ -4147,7 +4267,8 @@ machine types_strictly_ordered_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sources_strictly_ordered_step(
@@ -4157,8 +4278,9 @@ machine sources_strictly_ordered_step(
 ) -> bool8
     requires source_count <= sources.length
     requires step_index <= source_count
-    terminates by source_count - step_index {
-    match step_index < source_count {
+    terminates by source_count - step_index
+{
+    let outcome: bool8 = match step_index < source_count {
         false -> true,
         true -> {
             let next_index: u64 = step_index + 1u64;
@@ -4171,7 +4293,8 @@ machine sources_strictly_ordered_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_source_carriers_step(
@@ -4183,14 +4306,16 @@ machine copy_source_carriers_step(
     requires source_count <= sources.length
     requires source_count <= carriers.length
     requires step_index <= source_count
-    terminates by source_count - step_index {
-    match step_index < source_count {
+    terminates by source_count - step_index
+{
+    let outcome: u64 = match step_index < source_count {
         false -> step_index,
         true -> {
             carriers[step_index] = sources[step_index].storage_type_id;
             copy_source_carriers_step(sources, source_count, step_index + 1u64, carriers)
         }
-    }
+    };
+    outcome
 }
 
 // Tail-recursive O(log N) max-heap sift-down with linear-arithmetic termination proof.
@@ -4201,8 +4326,9 @@ machine sift_down_u64(
 ) -> u64
     requires heap_len <= values.length
     requires root_index < heap_len
-    terminates by heap_len - root_index {
-    match root_index < 4611686018427387904u64 {
+    terminates by heap_len - root_index
+{
+    let outcome: u64 = match root_index < 4611686018427387904u64 {
         false -> root_index,
         true -> {
             let left_child: u64 = root_index + root_index + 1u64;
@@ -4249,7 +4375,8 @@ machine sift_down_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_max_heap_step(
@@ -4259,15 +4386,17 @@ machine build_max_heap_step(
 ) -> u64
     requires heap_len <= values.length
     requires remaining_roots <= heap_len
-    terminates by remaining_roots {
-    match remaining_roots == 0u64 {
+    terminates by remaining_roots
+{
+    let outcome: u64 = match remaining_roots == 0u64 {
         true -> 0u64,
         false -> {
             let root_index: u64 = remaining_roots - 1u64;
             let _sifted: u64 = sift_down_u64(values, root_index, heap_len);
             build_max_heap_step(values, heap_len, root_index)
         }
-    }
+    };
+    outcome
 }
 
 machine drain_max_heap_step(
@@ -4275,8 +4404,9 @@ machine drain_max_heap_step(
     heap_len: u64
 ) -> u64
     requires heap_len <= values.length
-    terminates by heap_len {
-    match heap_len <= 1u64 {
+    terminates by heap_len
+{
+    let outcome: u64 = match heap_len <= 1u64 {
         true -> heap_len,
         false -> {
             let last_index: u64 = heap_len - 1u64;
@@ -4287,7 +4417,8 @@ machine drain_max_heap_step(
             let _sifted: u64 = sift_down_u64(values, 0u64, last_index);
             drain_max_heap_step(values, last_index)
         }
-    }
+    };
+    outcome
 }
 
 // O(N log N) in-place heapsort on `values[0..count]`.
@@ -4295,15 +4426,17 @@ public machine heapsort_u64(
     values: @mutable [u64],
     count: u64
 ) -> u64
-    requires count <= values.length {
-    match count <= 1u64 {
+    requires count <= values.length
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false -> {
             let half: u64 = count / 2u64;
             let _built: u64 = build_max_heap_step(values, count, half);
             drain_max_heap_step(values, count)
         }
-    }
+    };
+    outcome
 }
 
 machine sorted_has_adjacent_duplicate_step(
@@ -4313,8 +4446,9 @@ machine sorted_has_adjacent_duplicate_step(
 ) -> bool8
     requires count <= values.length
     requires step_index <= count
-    terminates by count - step_index {
-    match step_index < count {
+    terminates by count - step_index
+{
+    let outcome: bool8 = match step_index < count {
         false -> false,
         true -> {
             let next_index: u64 = step_index + 1u64;
@@ -4327,7 +4461,8 @@ machine sorted_has_adjacent_duplicate_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_u64_step(
@@ -4338,8 +4473,9 @@ machine binary_search_u64_step(
 ) -> bool8
     requires low_index <= high_index
     requires high_index <= sorted.length
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index < high_index {
         false -> false,
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -4363,7 +4499,8 @@ machine binary_search_u64_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_source_carrier_step(
@@ -4374,8 +4511,9 @@ machine binary_search_source_carrier_step(
 ) -> bool8
     requires low_index <= high_index
     requires high_index <= sources.length
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: bool8 = match low_index < high_index {
         false -> false,
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -4399,7 +4537,8 @@ machine binary_search_source_carrier_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine binary_search_type_row_step(
@@ -4413,8 +4552,9 @@ machine binary_search_type_row_step(
     requires low_index <= high_index
     requires high_index <= type_count
     ensures result <= type_count
-    terminates by high_index - low_index {
-    match low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: u64 = match low_index < high_index {
         false -> type_count,
         true -> {
             let mid_index: u64 = low_index + ((high_index - low_index) / 2u64);
@@ -4438,7 +4578,8 @@ machine binary_search_type_row_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_generic_type_row(
@@ -4447,8 +4588,9 @@ machine lookup_generic_type_row(
     storage_type_id: u64
 ) -> u64
     requires type_count <= types.length
-    ensures result <= type_count {
-    match storage_type_id > 0u64 && storage_type_id - 1u64 < type_count {
+    ensures result <= type_count
+{
+    let outcome: u64 = match storage_type_id > 0u64 && storage_type_id - 1u64 < type_count {
         true -> {
             let direct_slot: u64 = storage_type_id - 1u64;
             match types[direct_slot].type_id == storage_type_id {
@@ -4457,7 +4599,8 @@ machine lookup_generic_type_row(
             }
         },
         false -> binary_search_type_row_step(types, type_count, storage_type_id, 0u64, type_count)
-    }
+    };
+    outcome
 }
 
 machine validate_generic_sources_step(
@@ -4473,8 +4616,9 @@ machine validate_generic_sources_step(
     requires source_count <= sources.length
     requires binder_count <= binders.length
     requires step_index <= source_count
-    terminates by source_count - step_index {
-    match step_index < source_count {
+    terminates by source_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < source_count {
         false -> refusal_ok(),
         true -> {
             let source: GenericStorageSourceRow = sources[step_index];
@@ -4504,7 +4648,8 @@ machine validate_generic_sources_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_unbacked_type_params_step(
@@ -4520,8 +4665,9 @@ machine check_unbacked_type_params_step(
     requires step_index <= type_count
     requires source_count <= sources.length
     requires !use_sorted_scratch || source_count <= sorted_carriers.length
-    terminates by type_count - step_index {
-    match step_index < type_count {
+    terminates by type_count - step_index
+{
+    let outcome: OwnedCleanupRefusal = match step_index < type_count {
         false -> refusal_ok(),
         true -> {
             let row: GenericStorageTypeRow = types[step_index];
@@ -4540,7 +4686,8 @@ machine check_unbacked_type_params_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_generic_sources_and_unbacked(
@@ -4556,9 +4703,10 @@ machine validate_generic_sources_and_unbacked(
     requires type_count <= types.length
     requires source_count <= sources.length
     requires binder_count <= binders.length
-    requires !use_sorted_scratch || source_count <= sorted_carriers.length {
+    requires !use_sorted_scratch || source_count <= sorted_carriers.length
+{
     let source_check: OwnedCleanupRefusal = validate_generic_sources_step(types, type_count, sources, source_count, binders, binder_count, 0u64);
-    match source_check.reason == REFUSAL_NONE {
+    transition source_check.reason == REFUSAL_NONE {
         false -> source_check,
         true -> check_unbacked_type_params_step(types, type_count, 0u64, use_sorted_scratch, sources, source_count, sorted_carriers)
     }
@@ -4576,8 +4724,9 @@ public machine validate_generic_storage_declared(
 ) -> OwnedCleanupRefusal
     requires type_count <= types.length
     requires source_count <= sources.length
-    requires binder_count <= binders.length {
-    match {
+    requires binder_count <= binders.length
+{
+    let outcome: OwnedCleanupRefusal = match {
         source_count == 0u64 -> check_empty_generic_storage_step(types, type_count, 0u64, false, 0u64),
         !types_strictly_ordered_step(types, type_count, 0u64) ->
             make_refusal(REFUSAL_FOREIGN_IDENTITY, 1u64, CONSTRUCT_MACHINE, 1u64, DETAIL_GENERIC_UNORDERED_TYPES),
@@ -4592,5 +4741,6 @@ public machine validate_generic_storage_declared(
                 false -> validate_generic_sources_and_unbacked(types, type_count, sources, source_count, binders, binder_count, true, sorted_carrier_scratch)
             }
         }
-    }
+    };
+    outcome
 }

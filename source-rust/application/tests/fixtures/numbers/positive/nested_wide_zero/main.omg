@@ -24,7 +24,7 @@ machine main()
         }
     };
     clear(@mutable output);
-    match output.record.count == 0u64 && output.record.selections.mask == 0u128 {
+    transition output.record.count == 0u64 && output.record.selections.mask == 0u128 {
         true -> {},
         false -> {
             crash Trap;

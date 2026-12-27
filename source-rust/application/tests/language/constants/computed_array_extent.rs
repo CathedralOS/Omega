@@ -71,10 +71,10 @@ machine main() crashes? Trap {{
     machine check(items: @[u8; SIZE]) crashes? Trap
         requires 0u64 < SIZE && {last_index}u64 < SIZE
     {{
-        transition read_at(items, 0u64) == 10u8 && read_at(items, {last_index}u64) == 80u8 {{
+        match read_at(items, 0u64) == 10u8 && read_at(items, {last_index}u64) == 80u8 {{
             true -> done(),
             false -> failed()
-        }}
+        }};
     }}
     machine done() {{}}
     machine failed() crashes Trap {{ crash Trap; }}

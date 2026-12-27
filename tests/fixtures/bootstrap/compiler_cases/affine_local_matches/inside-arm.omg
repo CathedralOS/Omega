@@ -6,8 +6,9 @@ data Choice {
 machine main() -> u8 {
     let original: Choice = Choice::Item { code: 42 };
     let current: Choice = move original;
-    match current {
+    let outcome: u8 = match current {
         Choice::Empty -> 0,
         Choice::Item { code } -> { let again: Choice = current; code }
-    }
+    };
+    outcome
 }

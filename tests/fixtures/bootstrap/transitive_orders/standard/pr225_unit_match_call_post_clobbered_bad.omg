@@ -12,10 +12,11 @@ machine insert_into(
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow.length {
     let idx: u64 = id as u64;
-    match idx < stamps.length {
+    let outcome: bool8 = match idx < stamps.length {
         true -> { stamps[idx] = id; true },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine maybe_insert_bad(
@@ -33,7 +34,7 @@ machine maybe_insert_bad(
             state.dense_len = 100u64;
         },
         false -> {}
-    }
+    };
 }
 
 public machine main() -> u8 { 42u8 }

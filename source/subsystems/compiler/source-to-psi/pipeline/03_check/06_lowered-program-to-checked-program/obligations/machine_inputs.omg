@@ -52,7 +52,7 @@ machine sat_add(
     right: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match left > max_u64 - right {
+    transition left > max_u64 - right {
         true -> max_u64,
         false -> left + right
     }
@@ -66,14 +66,16 @@ machine init_inputs_loop(
 ) -> u64
     requires machine_count <= out_inputs.length
     requires position <= machine_count
-    terminates by machine_count - position {
-    match position >= machine_count {
+    terminates by machine_count - position
+{
+    let outcome: u64 = match position >= machine_count {
         true -> visits,
         false -> {
             out_inputs[position] = empty_input_row();
             init_inputs_loop(out_inputs, machine_count, position + 1u64, sat_add(visits, 1u64))
         }
-    }
+    };
+    outcome
 }
 
 machine bind_one_authored_source(
@@ -81,7 +83,8 @@ machine bind_one_authored_source(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length {
+    requires machine_count <= out_inputs.length
+{
     match source.machine_id >= 1u64 {
         false -> {},
         true -> {
@@ -100,7 +103,7 @@ machine bind_one_authored_source(
                 }
             }
         }
-    }
+    };
 }
 
 machine bind_authored_sources_loop(
@@ -114,14 +117,16 @@ machine bind_authored_sources_loop(
     requires authored_count <= authored.length
     requires machine_count <= out_inputs.length
     requires position <= authored_count
-    terminates by authored_count - position {
-    match position >= authored_count {
+    terminates by authored_count - position
+{
+    let outcome: u64 = match position >= authored_count {
         true -> visits,
         false -> {
             bind_one_authored_source(authored[position], machine_count, out_inputs);
             bind_authored_sources_loop(authored, authored_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_one_requirement(
@@ -129,7 +134,8 @@ machine mark_one_requirement(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length {
+    requires machine_count <= out_inputs.length
+{
     match mid >= 1u64 {
         false -> {},
         true -> {
@@ -141,7 +147,7 @@ machine mark_one_requirement(
                 }
             }
         }
-    }
+    };
 }
 
 machine mark_requirements_loop(
@@ -155,14 +161,16 @@ machine mark_requirements_loop(
     requires req_count <= requirements.length
     requires machine_count <= out_inputs.length
     requires position <= req_count
-    terminates by req_count - position {
-    match position >= req_count {
+    terminates by req_count - position
+{
+    let outcome: u64 = match position >= req_count {
         true -> visits,
         false -> {
             mark_one_requirement(requirements[position], machine_count, out_inputs);
             mark_requirements_loop(requirements, req_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
-    }
+    };
+    outcome
 }
 
 machine bind_one_carried(
@@ -171,7 +179,8 @@ machine bind_one_carried(
     machine_count: u64,
     out_inputs: @mutable [MachineInputRow]
 )
-    requires machine_count <= out_inputs.length {
+    requires machine_count <= out_inputs.length
+{
     match offer.specialization_machine_id >= 1u64 {
         false -> {},
         true -> {
@@ -189,7 +198,7 @@ machine bind_one_carried(
                 }
             }
         }
-    }
+    };
 }
 
 machine bind_first_carried_loop(
@@ -203,14 +212,16 @@ machine bind_first_carried_loop(
     requires carried_count <= carried.length
     requires machine_count <= out_inputs.length
     requires position <= carried_count
-    terminates by carried_count - position {
-    match position >= carried_count {
+    terminates by carried_count - position
+{
+    let outcome: u64 = match position >= carried_count {
         true -> visits,
         false -> {
             bind_one_carried(carried[position], position, machine_count, out_inputs);
             bind_first_carried_loop(carried, carried_count, machine_count, position + 1u64, sat_add(visits, 1u64), out_inputs)
         }
-    }
+    };
+    outcome
 }
 
 public machine prepare_machine_inputs(
@@ -226,7 +237,8 @@ public machine prepare_machine_inputs(
     requires machine_count <= out_inputs.length
     requires authored_count <= authored.length
     requires req_count <= requirements.length
-    requires carried_count <= carried.length {
+    requires carried_count <= carried.length
+{
     let second_value: u64 = init_inputs_loop(out_inputs, machine_count, 0u64, 0u64);
     let third_value: u64 = bind_authored_sources_loop(authored, authored_count, machine_count, 0u64, second_value, out_inputs);
     let v3: u64 = mark_requirements_loop(requirements, req_count, machine_count, 0u64, third_value, out_inputs);
@@ -239,8 +251,9 @@ public machine lookup_machine_input(
     machine_count: u64,
     machine_id: u64
 ) -> InputLookup
-    requires machine_count <= inputs.length {
-    match machine_id >= 1u64 {
+    requires machine_count <= inputs.length
+{
+    let outcome: InputLookup = match machine_id >= 1u64 {
         false -> InputLookup { found: 0u8, row: empty_input_row() },
         true -> {
             let slot: u64 = machine_id - 1u64;
@@ -249,5 +262,6 @@ public machine lookup_machine_input(
                 true -> InputLookup { found: 1u8, row: inputs[slot] }
             }
         }
-    }
+    };
+    outcome
 }

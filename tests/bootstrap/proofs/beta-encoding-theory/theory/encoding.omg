@@ -200,7 +200,7 @@ public machine add_constructor(
     sort_id: u32,
     args: @[u32]
 ) {
-    transition !catalog.overflow && catalog.ctor_count < MAX_CTORS && args.length <= MAX_CTOR_ARGS && catalog.ctor_arg_used <= MAX_CTOR_ARGS - args.length {
+    match !catalog.overflow && catalog.ctor_count < MAX_CTORS && args.length <= MAX_CTOR_ARGS && catalog.ctor_arg_used <= MAX_CTOR_ARGS - args.length {
         false -> {
             catalog.overflow = true;
         },
@@ -214,7 +214,7 @@ public machine add_constructor(
             catalog.ctor_arg_used = base + args.length;
             catalog.ctor_count = index + 1;
         }
-    }
+    };
 
     machine copy_u32_to_ctor_args(
         catalog: @mutable TheoryCatalog,
@@ -226,11 +226,16 @@ public machine add_constructor(
         terminates by args.length - index {
         transition index < args.length {
             false -> {},
-            true -> {
+            true -> copy_u32_to_ctor_args_advance(catalog, base, args, index)
+        }
+
+        machine copy_u32_to_ctor_args_advance(catalog: @mutable TheoryCatalog, base: u64, args: @[u32], index: u64)
+        requires base <= MAX_CTOR_ARGS && args.length <= MAX_CTOR_ARGS - base && index <= args.length
+        terminates by args.length - index
+            requires index < args.length {
                 catalog.ctor_args[base + index] = args[index];
                 copy_u32_to_ctor_args(catalog, base, args, index + 1)
             }
-        }
     }
 }
 
@@ -286,7 +291,7 @@ public machine begin_function(
     mode: u32,
     selected: u32
 ) -> u64 {
-    transition !catalog.overflow && catalog.fn_count < MAX_FUNCS && args.length <= MAX_FN_ARGS && catalog.fn_arg_used <= MAX_FN_ARGS - args.length
+    let outcome: u64 = match !catalog.overflow && catalog.fn_count < MAX_FUNCS && args.length <= MAX_FN_ARGS && catalog.fn_arg_used <= MAX_FN_ARGS - args.length
             && catalog.clause_count <= MAX_CLAUSES {
         false -> {
             catalog.overflow = true;
@@ -307,7 +312,8 @@ public machine begin_function(
             catalog.fn_count = function_index + 1;
             function_index
         }
-    }
+    };
+    outcome
 
     machine copy_fn_args(
         catalog: @mutable TheoryCatalog,
@@ -319,11 +325,16 @@ public machine begin_function(
         terminates by args.length - index {
         transition index < args.length {
             false -> {},
-            true -> {
+            true -> copy_fn_args_advance(catalog, base, args, index)
+        }
+
+        machine copy_fn_args_advance(catalog: @mutable TheoryCatalog, base: u64, args: @[u32], index: u64)
+        requires base <= MAX_FN_ARGS && args.length <= MAX_FN_ARGS - base && index <= args.length
+        terminates by args.length - index
+            requires index < args.length {
                 catalog.fn_args[base + index] = args[index];
                 copy_fn_args(catalog, base, args, index + 1)
             }
-        }
     }
 }
 
@@ -332,7 +343,7 @@ public machine begin_clause(
     function_index: u64,
     constructor_id: u32
 ) -> u64 {
-    transition !catalog.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS && catalog.clause_count < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES
+    let outcome: u64 = match !catalog.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS && catalog.clause_count < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES
             && catalog.fn_clause_count[function_index] < 3200u32 {
         false -> {
             catalog.overflow = true;
@@ -348,7 +359,8 @@ public machine begin_clause(
             catalog.fn_clause_count[function_index] = catalog.fn_clause_count[function_index] + 1u32;
             clause_idx
         }
-    }
+    };
+    outcome
 }
 
 public machine finish_clause(
@@ -356,13 +368,13 @@ public machine finish_clause(
     clause_idx: u64,
     body_row: u32
 ) {
-    transition !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES {
+    match !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count <= MAX_TEMPLATES {
         false -> {
             catalog.overflow = true;
         },
         true -> {
             let start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
-            transition start <= catalog.tmpl_count {
+            match start <= catalog.tmpl_count {
                 false -> {
                     catalog.overflow = true;
                 },
@@ -372,7 +384,7 @@ public machine finish_clause(
                 }
             }
         }
-    }
+    };
 }
 
 public machine row_push(
@@ -382,7 +394,7 @@ public machine row_push(
     symbol: u32,
     children: @[u32]
 ) -> u32 {
-    transition !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count < MAX_TEMPLATES && children.length <= MAX_TEMPLATE_CHILDREN
+    let outcome: u32 = match !catalog.overflow && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && catalog.tmpl_count < MAX_TEMPLATES && children.length <= MAX_TEMPLATE_CHILDREN
             && catalog.tmpl_child_used <= MAX_TEMPLATE_CHILDREN - children.length {
         false -> {
             catalog.overflow = true;
@@ -399,7 +411,7 @@ public machine row_push(
             catalog.tmpl_child_count[tmpl_idx] = children.length as u32;
             catalog.tmpl_child_used = child_base + children.length;
             catalog.tmpl_count = tmpl_idx + 1;
-            transition tmpl_idx >= start {
+            match tmpl_idx >= start {
                 true -> ((tmpl_idx - start) + 1) as u32,
                 false -> {
                     catalog.overflow = true;
@@ -407,7 +419,8 @@ public machine row_push(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_children(
         catalog: @mutable TheoryCatalog,
@@ -419,11 +432,16 @@ public machine row_push(
         terminates by children.length - index {
         transition index < children.length {
             false -> {},
-            true -> {
+            true -> copy_children_advance(catalog, base, children, index)
+        }
+
+        machine copy_children_advance(catalog: @mutable TheoryCatalog, base: u64, children: @[u32], index: u64)
+        requires base <= MAX_TEMPLATE_CHILDREN && children.length <= MAX_TEMPLATE_CHILDREN - base && index <= children.length
+        terminates by children.length - index
+            requires index < children.length {
                 catalog.tmpl_children[base + index] = children[index];
                 copy_children(catalog, base, children, index + 1)
             }
-        }
     }
 }
 
@@ -599,7 +617,7 @@ public machine row_byte(
     clause_idx: u64,
     byte_value: u32
 ) -> u32 {
-    transition clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && byte_value <= 255u32 {
+    let outcome: u32 = match clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES && byte_value <= 255u32 {
         false -> {
             catalog.overflow = true;
             0u32
@@ -610,12 +628,13 @@ public machine row_byte(
                 true -> find_byte_row(catalog, start, start, byte_value + 1u32),
                 false -> 0u32
             };
-            transition found != 0u32 {
+            match found != 0u32 {
                 true -> found,
                 false -> row_const(catalog, clause_idx, byte_value + 1u32)
             }
         }
-    }
+    };
+    outcome
 
     machine find_byte_row(
         catalog: @TheoryCatalog,
@@ -627,13 +646,18 @@ public machine row_byte(
         terminates by MAX_TEMPLATES - cursor {
         transition cursor < catalog.tmpl_count && cursor < MAX_TEMPLATES && cursor >= start {
             false -> 0u32,
-            true -> {
+            true -> find_byte_row_advance(catalog, start, cursor, target_sym)
+        }
+
+        machine find_byte_row_advance(catalog: @TheoryCatalog, start: u64, cursor: u64, target_sym: u32) -> u32
+        requires cursor <= MAX_TEMPLATES
+        terminates by MAX_TEMPLATES - cursor
+            requires cursor < catalog.tmpl_count && cursor < MAX_TEMPLATES && cursor >= start {
                 transition catalog.tmpl_tag[cursor] == 1u32 && catalog.tmpl_sym[cursor] == target_sym && catalog.tmpl_child_count[cursor] == 0u32 {
                     true -> ((cursor - start) + 1) as u32,
                     false -> find_byte_row(catalog, start, cursor + 1, target_sym)
                 }
             }
-        }
     }
 }
 
@@ -665,7 +689,7 @@ public machine emit_section_bytes(
     buffer: @mutable [u8],
     state: @mutable |wire_mod|::ByteBufferState
 ) {
-    transition catalog.ctor_count <= MAX_CTORS && catalog.fn_count <= MAX_FUNCS {
+    match catalog.ctor_count <= MAX_CTORS && catalog.fn_count <= MAX_FUNCS {
         false -> {
             state.overflow = true;
         },
@@ -676,7 +700,7 @@ public machine emit_section_bytes(
             |wire_mod|::push_u32_le(buffer, state, catalog.fn_count as u32);
             emit_fns(catalog, 0, buffer, state);
         }
-    }
+    };
 
     machine emit_ctors(
         catalog: @TheoryCatalog,
@@ -688,7 +712,13 @@ public machine emit_section_bytes(
         terminates by MAX_CTORS - index {
         transition !state.overflow && index < catalog.ctor_count && index < MAX_CTORS {
             false -> {},
-            true -> {
+            true -> emit_ctors_advance(catalog, index, buffer, state)
+        }
+
+        machine emit_ctors_advance(catalog: @TheoryCatalog, index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+        requires index <= MAX_CTORS
+        terminates by MAX_CTORS - index
+            requires !state.overflow && index < catalog.ctor_count && index < MAX_CTORS {
                 let sort_id: u32 = catalog.ctor_sort[index];
                 let arity: u32 = catalog.ctor_arity[index];
                 let arg_start: u64 = catalog.ctor_arg_start[index] as u64;
@@ -696,17 +726,28 @@ public machine emit_section_bytes(
                 |wire_mod|::push_u32_le(buffer, state, sort_id);
                 |wire_mod|::push_u32_le(buffer, state, arity);
                 transition arg_start <= MAX_CTOR_ARGS && (arity as u64) <= MAX_CTOR_ARGS - arg_start {
-                    false -> {
+                    false -> emit_ctors_step_2(catalog, index, state, arg_start, arity),
+                    true -> emit_ctors_step_3(catalog, index, buffer, state, record_start, arg_start, arity)
+                }
+
+                machine emit_ctors_step_2(catalog: @TheoryCatalog, index: u64, state: @mutable |wire_mod|::ByteBufferState, arg_start: u64, arity: u32)
+        requires index <= MAX_CTORS
+        terminates by MAX_CTORS - index
+            requires !state.overflow && index < catalog.ctor_count && index < MAX_CTORS
+                    requires !(arg_start <= MAX_CTOR_ARGS && (arity as u64) <= MAX_CTOR_ARGS - arg_start) {
                         state.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine emit_ctors_step_3(catalog: @TheoryCatalog, index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, record_start: u64, arg_start: u64, arity: u32)
+        requires index <= MAX_CTORS
+        terminates by MAX_CTORS - index
+            requires !state.overflow && index < catalog.ctor_count && index < MAX_CTORS
+                    requires arg_start <= MAX_CTOR_ARGS && (arity as u64) <= MAX_CTOR_ARGS - arg_start {
                         |wire_mod|::push_u32_slice(buffer, state, @catalog.ctor_args[arg_start..(arg_start + (arity as u64))]);
                         |wire_mod|::end_nested_record(buffer, state, record_start);
                         emit_ctors(catalog, index + 1, buffer, state)
                     }
-                }
             }
-        }
     }
 
     machine emit_fns(
@@ -719,17 +760,36 @@ public machine emit_section_bytes(
         terminates by MAX_FUNCS - function_index {
         transition !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS {
             false -> {},
-            true -> {
+            true -> emit_fns_advance(catalog, function_index, buffer, state)
+        }
+
+        machine emit_fns_advance(catalog: @TheoryCatalog, function_index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index
+            requires !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS {
                 let fn_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
                 let argc: u32 = catalog.fn_argc[function_index];
                 let arg_start: u64 = catalog.fn_arg_start[function_index] as u64;
                 |wire_mod|::push_u32_le(buffer, state, catalog.fn_result[function_index]);
                 |wire_mod|::push_u32_le(buffer, state, argc);
                 transition arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start {
-                    false -> {
+                    false -> emit_fns_step_2(catalog, function_index, state, arg_start, argc),
+                    true -> emit_fns_step_3(catalog, function_index, buffer, state, arg_start, argc, fn_start)
+                }
+
+                machine emit_fns_step_2(catalog: @TheoryCatalog, function_index: u64, state: @mutable |wire_mod|::ByteBufferState, arg_start: u64, argc: u32)
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index
+            requires !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS
+                    requires !(arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start) {
                         state.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine emit_fns_step_3(catalog: @TheoryCatalog, function_index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, arg_start: u64, argc: u32, fn_start: u64)
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index
+            requires !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS
+                    requires arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start {
                         |wire_mod|::push_u32_slice(buffer, state, @catalog.fn_args[arg_start..(arg_start + (argc as u64))]);
                         |wire_mod|::push_u32_le(buffer, state, catalog.fn_mode[function_index]);
                         |wire_mod|::push_u32_le(buffer, state, catalog.fn_selected[function_index]);
@@ -737,19 +797,31 @@ public machine emit_section_bytes(
                         let clause_count: u64 = catalog.fn_clause_count[function_index] as u64;
                         |wire_mod|::push_u32_le(buffer, state, clause_count as u32);
                         transition clause_start <= MAX_CLAUSES && clause_count <= MAX_CLAUSES - clause_start {
-                            false -> {
+                            false -> emit_fns_step_4(catalog, function_index, state, arg_start, argc, clause_count, clause_start),
+                            true -> emit_fns_step_5(catalog, function_index, buffer, state, arg_start, argc, fn_start, clause_count, clause_start)
+                        }
+
+                        machine emit_fns_step_4(catalog: @TheoryCatalog, function_index: u64, state: @mutable |wire_mod|::ByteBufferState, arg_start: u64, argc: u32, clause_count: u64, clause_start: u64)
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index
+            requires !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS
+                    requires arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start
+                            requires !(clause_start <= MAX_CLAUSES && clause_count <= MAX_CLAUSES - clause_start) {
                                 state.overflow = true;
-                            },
-                            true -> {
+                            }
+
+                        machine emit_fns_step_5(catalog: @TheoryCatalog, function_index: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, arg_start: u64, argc: u32, fn_start: u64, clause_count: u64, clause_start: u64)
+        requires function_index <= MAX_FUNCS
+        terminates by MAX_FUNCS - function_index
+            requires !state.overflow && function_index < catalog.fn_count && function_index < MAX_FUNCS
+                    requires arg_start <= MAX_FN_ARGS && (argc as u64) <= MAX_FN_ARGS - arg_start
+                            requires clause_start <= MAX_CLAUSES && clause_count <= MAX_CLAUSES - clause_start {
                                 emit_clauses(catalog, clause_start, clause_start + clause_count, buffer, state);
                                 |wire_mod|::end_nested_record(buffer, state, fn_start);
                                 emit_fns(catalog, function_index + 1, buffer, state)
                             }
-                        }
                     }
-                }
             }
-        }
     }
 
     machine emit_clauses(
@@ -763,25 +835,42 @@ public machine emit_section_bytes(
         terminates by MAX_CLAUSES - clause_idx {
         transition !state.overflow && clause_idx < clause_end && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES {
             false -> {},
-            true -> {
+            true -> emit_clauses_advance(catalog, clause_idx, clause_end, buffer, state)
+        }
+
+        machine emit_clauses_advance(catalog: @TheoryCatalog, clause_idx: u64, clause_end: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+        requires clause_idx <= MAX_CLAUSES
+        terminates by MAX_CLAUSES - clause_idx
+            requires !state.overflow && clause_idx < clause_end && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES {
                 let c_start: u64 = |wire_mod|::begin_length_prefixed(buffer, state);
                 |wire_mod|::push_u32_le(buffer, state, catalog.clause_ctor[clause_idx]);
                 let tmpl_start: u64 = catalog.clause_tmpl_start[clause_idx] as u64;
                 let tmpl_count: u64 = catalog.clause_tmpl_count[clause_idx] as u64;
                 |wire_mod|::push_u32_le(buffer, state, tmpl_count as u32);
                 transition tmpl_start <= MAX_TEMPLATES && tmpl_count <= MAX_TEMPLATES - tmpl_start {
-                    false -> {
+                    false -> emit_clauses_step_2(catalog, clause_idx, clause_end, state, tmpl_count, tmpl_start),
+                    true -> emit_clauses_step_3(catalog, clause_idx, clause_end, buffer, state, tmpl_count, tmpl_start, c_start)
+                }
+
+                machine emit_clauses_step_2(catalog: @TheoryCatalog, clause_idx: u64, clause_end: u64, state: @mutable |wire_mod|::ByteBufferState, tmpl_count: u64, tmpl_start: u64)
+        requires clause_idx <= MAX_CLAUSES
+        terminates by MAX_CLAUSES - clause_idx
+            requires !state.overflow && clause_idx < clause_end && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES
+                    requires !(tmpl_start <= MAX_TEMPLATES && tmpl_count <= MAX_TEMPLATES - tmpl_start) {
                         state.overflow = true;
-                    },
-                    true -> {
+                    }
+
+                machine emit_clauses_step_3(catalog: @TheoryCatalog, clause_idx: u64, clause_end: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, tmpl_count: u64, tmpl_start: u64, c_start: u64)
+        requires clause_idx <= MAX_CLAUSES
+        terminates by MAX_CLAUSES - clause_idx
+            requires !state.overflow && clause_idx < clause_end && clause_idx < catalog.clause_count && clause_idx < MAX_CLAUSES
+                    requires tmpl_start <= MAX_TEMPLATES && tmpl_count <= MAX_TEMPLATES - tmpl_start {
                         emit_tmpls(catalog, tmpl_start, tmpl_start + tmpl_count, buffer, state);
                         |wire_mod|::push_u32_le(buffer, state, catalog.clause_body[clause_idx]);
                         |wire_mod|::end_nested_record(buffer, state, c_start);
                         emit_clauses(catalog, clause_idx + 1, clause_end, buffer, state)
                     }
-                }
             }
-        }
     }
 
     machine emit_tmpls(
@@ -795,7 +884,13 @@ public machine emit_section_bytes(
         terminates by MAX_TEMPLATES - tmpl_idx {
         transition !state.overflow && tmpl_idx < tmpl_end && tmpl_idx < catalog.tmpl_count && tmpl_idx < MAX_TEMPLATES {
             false -> {},
-            true -> {
+            true -> emit_tmpls_advance(catalog, tmpl_idx, tmpl_end, buffer, state)
+        }
+
+        machine emit_tmpls_advance(catalog: @TheoryCatalog, tmpl_idx: u64, tmpl_end: u64, buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState)
+        requires tmpl_idx <= MAX_TEMPLATES
+        terminates by MAX_TEMPLATES - tmpl_idx
+            requires !state.overflow && tmpl_idx < tmpl_end && tmpl_idx < catalog.tmpl_count && tmpl_idx < MAX_TEMPLATES {
                 let tag: u32 = catalog.tmpl_tag[tmpl_idx];
                 let sym: u32 = catalog.tmpl_sym[tmpl_idx];
                 match tag == 0u32 {
@@ -820,7 +915,6 @@ public machine emit_section_bytes(
                 };
                 emit_tmpls(catalog, tmpl_idx + 1, tmpl_end, buffer, state)
             }
-        }
     }
 }
 
@@ -890,11 +984,15 @@ public machine add_new_constructors(
         terminates by remaining {
         transition remaining > 0u32 {
             false -> {},
-            true -> {
+            true -> add_nullary_loop_advance(catalog, sort_id, remaining)
+        }
+
+        machine add_nullary_loop_advance(catalog: @mutable TheoryCatalog, sort_id: u32, remaining: u32)
+        terminates by remaining
+            requires remaining > 0u32 {
                 add_ctor0(catalog, sort_id);
                 add_nullary_loop(catalog, sort_id, remaining - 1u32)
             }
-        }
     }
 }
 
@@ -1776,11 +1874,16 @@ machine build_dfa_step(
         terminates by 352 - state_ctor {
         transition state_ctor <= D_W4 as u64 {
             false -> {},
-            true -> {
+            true -> loop_states_advance(catalog, function_index, state_ctor)
+        }
+
+        machine loop_states_advance(catalog: @mutable TheoryCatalog, function_index: u64, state_ctor: u64)
+        requires state_ctor >= D_BAD as u64 && state_ctor <= 352
+        terminates by 352 - state_ctor
+            requires state_ctor <= D_W4 as u64 {
                 build_one_dfa_clause(catalog, function_index, state_ctor as u32);
                 loop_states(catalog, function_index, state_ctor + 1)
             }
-        }
     }
 
     machine build_one_dfa_clause(
@@ -2052,11 +2155,16 @@ machine build_dfa_end(
         terminates by 352 - state_ctor {
         transition state_ctor <= D_W4 as u64 {
             false -> {},
-            true -> {
+            true -> loop_end_states_advance(catalog, function_index, state_ctor)
+        }
+
+        machine loop_end_states_advance(catalog: @mutable TheoryCatalog, function_index: u64, state_ctor: u64)
+        requires state_ctor >= D_BAD as u64 && state_ctor <= 352
+        terminates by 352 - state_ctor
+            requires state_ctor <= D_W4 as u64 {
                 build_one_end_clause(catalog, function_index, state_ctor as u32);
                 loop_end_states(catalog, function_index, state_ctor + 1)
             }
-        }
     }
 
     machine build_one_end_clause(

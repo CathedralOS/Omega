@@ -34,16 +34,18 @@ public machine count_shadowed_binders(
         shadowed: u64
     ) -> u64
         requires index <= binders.length, shadowed <= index
-        terminates by binders.length - index {
-        transition index < binders.length {
+        terminates by binders.length - index
+    {
+        let outcome: u64 = match index < binders.length {
             false -> shadowed,
             true -> {
-                transition seen_in_prefix(source, @binders[0u64..index], binders[index], 0u64) {
+                match seen_in_prefix(source, @binders[0u64..index], binders[index], 0u64) {
                     true -> scan(source, binders, index + 1u64, shadowed + 1u64),
                     false -> scan(source, binders, index + 1u64, shadowed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seen_in_prefix(
@@ -53,17 +55,19 @@ public machine count_shadowed_binders(
         index: u64
     ) -> bool8
         requires index <= prefix.length
-        terminates by prefix.length - index {
-        transition index < prefix.length {
+        terminates by prefix.length - index
+    {
+        let outcome: bool8 = match index < prefix.length {
             false -> false,
             true -> {
                 let earlier: ScopedBinderRecord = prefix[index];
-                transition earlier.namespace == candidate.namespace && |tokens|::same_spelling(source, earlier.name, candidate.name) {
+                match earlier.namespace == candidate.namespace && |tokens|::same_spelling(source, earlier.name, candidate.name) {
                     true -> true,
                     false -> seen_in_prefix(source, prefix, candidate, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -86,17 +90,19 @@ public machine count_matching_nested_type_references(
         matched: u64
     ) -> u64
         requires index <= candidates.length, matched <= index
-        terminates by candidates.length - index {
-        transition index < candidates.length {
+        terminates by candidates.length - index
+    {
+        let outcome: u64 = match index < candidates.length {
             false -> matched,
             true -> {
                 let candidate: TypeReferenceCandidate = candidates[index];
-                transition candidate.in_scope && !candidate.already_qualified && |tokens|::contains_spelling(source, nested_names, candidate.head_segment) {
+                match candidate.in_scope && !candidate.already_qualified && |tokens|::contains_spelling(source, nested_names, candidate.head_segment) {
                     true -> scan(source, candidates, nested_names, index + 1u64, matched + 1u64),
                     false -> scan(source, candidates, nested_names, index + 1u64, matched)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -127,7 +133,7 @@ public const ITEM_FOLLOWER_LESS: u32 = 5u32;
 public machine classify_data_family_shape(
     nested_declaration_count: u64
 ) -> u32 {
-    match nested_declaration_count == 0u64 {
+    transition nested_declaration_count == 0u64 {
         true -> DATA_FAMILY_SINGLE_ITEM,
         false -> DATA_FAMILY_MULTIPLE_ITEMS
     }
@@ -141,14 +147,15 @@ public machine classify_data_member_summary(
     numbered_case_count: u64,
     retired_count: u64
 ) -> u32 {
-    match field_count > 0u64 && case_count > 0u64 {
+    let outcome: u32 = match field_count > 0u64 && case_count > 0u64 {
         true -> DATA_MEMBERS_ERR_MIXED_FIELDS_AND_CASES,
         false ->
             match numbered_field_count > 0u64 || numbered_case_count > 0u64 || retired_count > 0u64 {
                 true -> DATA_MEMBERS_NEEDS_IDENTITY_VALIDATION,
                 false -> DATA_MEMBERS_OK_UNNUMBERED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declarations/items.rs::parse_declared_item` single `at_identifier()`
@@ -158,7 +165,7 @@ public machine classify_identifier_item_prefix(
     follower_kind: u32,
     generic_followed_by_satisfies: bool8
 ) -> u32 {
-    match starts_with_identifier {
+    let outcome: u32 = match starts_with_identifier {
         false -> ITEM_PREFIX_NONE,
         true ->
             match follower_kind {
@@ -173,5 +180,6 @@ public machine classify_identifier_item_prefix(
                     },
                 _ -> ITEM_PREFIX_NONE
             }
-    }
+    };
+    outcome
 }

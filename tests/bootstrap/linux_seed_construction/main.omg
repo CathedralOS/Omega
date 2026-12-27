@@ -35,12 +35,13 @@ machine open_buffer_or_trap(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(initial_capacity) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(initial_capacity) {
         |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 machine parse_seed_options(
@@ -76,8 +77,18 @@ machine parse_seed_options(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
         crashes? Trap
         crashes? Abort {
-        transition |process_lib|::read_argument_dynamic(argument_index, open_buffer_or_trap(256u64)) {
-            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> {
+        let selected_branch: |process_lib|::DynamicArgumentOutcome = |process_lib|::read_argument_dynamic(argument_index, open_buffer_or_trap(256u64));
+        transition selected_branch {
+            |process_lib|::DynamicArgumentOutcome::End { buffer as kept } -> parse_step_finish(alpha, delta, live_pairs, move kept),
+            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> parse_step_finish_2(move kept),
+            |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> parse_step_advance(argument_index, alpha, delta, live_pairs, move argument_buffer)
+        }
+
+        machine parse_step_finish(alpha: bool8, delta: bool8, live_pairs: bool8, kept: |buffer_lib|::ByteBuffer) -> SeedOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move kept);
                 transition alpha && live_pairs {
                     true -> bad_seed_options("--alpha and --live-pairs are mutually exclusive"),
@@ -89,19 +100,44 @@ machine parse_seed_options(
                             live_pairs: live_pairs
                         }
                 }
-            },
-            |process_lib|::DynamicArgumentOutcome::Error { buffer as kept } -> {
+            }
+
+        machine parse_step_finish_2(kept: |buffer_lib|::ByteBuffer) -> SeedOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                 |buffer_lib|::buffer_close(move kept);
                 bad_seed_options("failed to read argument")
-            },
-            |process_lib|::DynamicArgumentOutcome::Ok { buffer as argument_buffer } -> {
+            }
+
+        machine parse_step_advance(argument_index: u64, alpha: bool8, delta: bool8, live_pairs: bool8, argument_buffer: |buffer_lib|::ByteBuffer) -> SeedOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort {
                 let argument_storage: @[u8] = |pages|::as_slice::<u8>(@argument_buffer.run);
                 transition argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
-                    false -> {
+                    false -> parse_step_2(move argument_buffer, argument_storage),
+                    true -> parse_step_3(argument_index, alpha, delta, live_pairs, move argument_buffer, argument_storage)
+                }
+
+                machine parse_step_2(argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8]) -> SeedOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                    requires !(argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length) {
                         |buffer_lib|::buffer_close(move argument_buffer);
                         bad_seed_options("empty argument")
-                    },
-                    true -> {
+                    }
+
+                machine parse_step_3(argument_index: u64, alpha: bool8, delta: bool8, live_pairs: bool8, argument_buffer: |buffer_lib|::ByteBuffer, argument_storage: @[u8]) -> SeedOptions
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardError
+        crashes? Trap
+        crashes? Abort
+                    requires argument_buffer.length > 0u64 && argument_buffer.length <= argument_storage.length {
                         let token: @[u8] = @argument_storage[0..argument_buffer.length];
                         let flag_kind: u8 = match |buffer_lib|::bytes_equal(token, "--live-pairs") {
                             true -> 1u8,
@@ -123,9 +159,7 @@ machine parse_seed_options(
                             _ -> bad_seed_options("unrecognized argument")
                         }
                     }
-                }
             }
-        }
     }
 }
 
@@ -180,14 +214,14 @@ machine join_and_read_exact(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
+    let outcome: |source_lib|::ReadFileOutcome = match |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             |source_lib|::ReadFileOutcome::Failed { buffer: move output }
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
             let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-            transition path_buffer.length <= path_storage.length {
+            match path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
                     |source_lib|::ReadFileOutcome::Failed { buffer: move output }
@@ -199,7 +233,8 @@ machine join_and_read_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_and_write_bytes(
@@ -212,14 +247,14 @@ machine join_and_write_bytes(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
+    let outcome: bool8 = match |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
             let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-            transition path_buffer.length <= path_storage.length {
+            match path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
                     false
@@ -231,7 +266,8 @@ machine join_and_write_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_and_exists(
@@ -243,14 +279,14 @@ machine join_and_exists(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    transition |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
+    let outcome: bool8 = match |source_lib|::join_path(base_directory, relative_name, open_buffer_or_trap(256u64)) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as path_buffer } -> {
             let path_storage: @[u8] = |pages|::as_slice::<u8>(@path_buffer.run);
-            transition path_buffer.length <= path_storage.length {
+            match path_buffer.length <= path_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move path_buffer);
                     false
@@ -262,7 +298,8 @@ machine join_and_exists(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine file_equals_bytes(
@@ -275,7 +312,7 @@ machine file_equals_bytes(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition blocks? join_and_read_exact(base_directory, relative_name, open_buffer_or_trap(expected_bytes.length +% 64u64)) {
+    let outcome: bool8 = match blocks? join_and_read_exact(base_directory, relative_name, open_buffer_or_trap(expected_bytes.length +% 64u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
@@ -289,7 +326,8 @@ machine file_equals_bytes(
             |buffer_lib|::buffer_close(move file_bytes);
             equal
         }
-    }
+    };
+    outcome
 }
 
 machine two_files_equal(
@@ -303,7 +341,7 @@ machine two_files_equal(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition blocks? join_and_read_exact(first_directory, first_name, open_buffer_or_trap(65536u64)) {
+    let outcome: bool8 = match blocks? join_and_read_exact(first_directory, first_name, open_buffer_or_trap(65536u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
@@ -317,7 +355,8 @@ machine two_files_equal(
             |buffer_lib|::buffer_close(move first_bytes);
             matched
         }
-    }
+    };
+    outcome
 }
 
 machine write_executable_0700(
@@ -329,24 +368,25 @@ machine write_executable_0700(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition !blocks? |source_lib|::write_host_file(executable_path, image_bytes) {
+    let outcome: bool8 = match !blocks? |source_lib|::write_host_file(executable_path, image_bytes) {
         true -> false,
         false -> {
-            transition !|byte_observation|::no_nul(executable_path) {
+            match !|byte_observation|::no_nul(executable_path) {
                 true -> false,
                 false -> {
                     let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::set_permissions(
                         executable_path as + |filesystem_paths|::Path,
                         |filesystem|::Permissions::Posix { mode: EXECUTABLE_MODE }
                     );
-                    transition result {
+                    match result {
                         |filesystem|::UnitResult::Ok -> true,
                         |filesystem|::UnitResult::Error { .. } -> false
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_native_elf(
@@ -357,7 +397,7 @@ machine check_native_elf(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition blocks? |process_lib|::read_host_file_exact(program_path, open_buffer_or_trap(65536u64)) {
+    let outcome: bool8 = match blocks? |process_lib|::read_host_file_exact(program_path, open_buffer_or_trap(65536u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
@@ -368,13 +408,14 @@ machine check_native_elf(
             |buffer_lib|::buffer_close(move image);
             ok
         }
-    }
+    };
+    outcome
 
     machine validate_elf_bytes(
         image: @[u8]
     ) -> bool8
         reaches none {
-        transition image.length < 58u64 {
+        let outcome: bool8 = match image.length < 58u64 {
             true -> false,
             false -> {
                 let magic: [u8; 7] = [127u8, 69u8, 76u8, 70u8, 2u8, 1u8, 1u8];
@@ -382,7 +423,7 @@ machine check_native_elf(
                     image,
                     18u64
                 ) == 62u16;
-                transition !header_ok {
+                match !header_ok {
                     true -> false,
                     false -> {
                         let program_header_offset: u64 = read_u64_le_at(image, 32u64);
@@ -392,7 +433,8 @@ machine check_native_elf(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_segments(
@@ -408,31 +450,61 @@ machine check_native_elf(
         reaches none {
         transition segment_index == count {
             true -> saw_load,
-            false -> {
+            false -> scan_segments_advance(image, base_offset, stride, count, segment_index, saw_load)
+        }
+
+        machine scan_segments_advance(image: @[u8], base_offset: u64, stride: u64, count: u64, segment_index: u64, saw_load: bool8) -> bool8
+        requires segment_index <= count
+        terminates by count - segment_index
+        reaches none
+            requires segment_index != count {
                 transition stride > 0u64 && stride <= 65535u64 && segment_index <= 65535u64 {
                     false -> false,
-                    true -> {
+                    true -> scan_segments_step_2(image, base_offset, stride, count, segment_index, saw_load)
+                }
+
+                machine scan_segments_step_2(image: @[u8], base_offset: u64, stride: u64, count: u64, segment_index: u64, saw_load: bool8) -> bool8
+        requires segment_index <= count
+        terminates by count - segment_index
+        reaches none
+            requires segment_index != count
+                    requires stride > 0u64 && stride <= 65535u64 && segment_index <= 65535u64 {
                         let segment_offset: u64 = segment_index * stride;
                         transition base_offset <= 18446744073709551615u64 - segment_offset {
                             false -> false,
-                            true -> {
+                            true -> scan_segments_step_3(image, base_offset, stride, count, segment_index, saw_load, segment_offset)
+                        }
+
+                        machine scan_segments_step_3(image: @[u8], base_offset: u64, stride: u64, count: u64, segment_index: u64, saw_load: bool8, segment_offset: u64) -> bool8
+        requires segment_index <= count
+        terminates by count - segment_index
+        reaches none
+            requires segment_index != count
+                    requires stride > 0u64 && stride <= 65535u64 && segment_index <= 65535u64
+                            requires base_offset <= 18446744073709551615u64 - segment_offset {
                                 let entry_offset: u64 = base_offset + segment_offset;
                                 transition image.length >= 4u64 && entry_offset <= image.length - 4u64 {
                                     false -> false,
-                                    true -> {
+                                    true -> scan_segments_step_4(image, base_offset, stride, count, segment_index, saw_load, segment_offset, entry_offset)
+                                }
+
+                                machine scan_segments_step_4(image: @[u8], base_offset: u64, stride: u64, count: u64, segment_index: u64, saw_load: bool8, segment_offset: u64, entry_offset: u64) -> bool8
+        requires segment_index <= count
+        terminates by count - segment_index
+        reaches none
+            requires segment_index != count
+                    requires stride > 0u64 && stride <= 65535u64 && segment_index <= 65535u64
+                            requires base_offset <= 18446744073709551615u64 - segment_offset
+                                    requires image.length >= 4u64 && entry_offset <= image.length - 4u64 {
                                         let segment_type: u32 = read_u32_le_at(image, entry_offset);
                                         transition segment_type == 2u32 || segment_type == 3u32 {
                                             true -> false,
                                             false -> scan_segments(image, base_offset, stride, count, segment_index + 1u64, saw_load || segment_type == 1u32)
                                         }
                                     }
-                                }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -448,7 +520,7 @@ machine invoke_artifact(
     crashes? Trap
     crashes? Abort {
     let args: [@[u8]; 0] = [];
-    transition alpha {
+    let outcome: |process_lib|::ProcessRunResult = match alpha {
         false -> blocks? invoke_isolated(path, @args[..], input),
         true -> {
             let tape: |buffer_lib|::ByteBuffer = match blocks? |process_lib|::read_host_file_exact(path, open_buffer_or_trap(4096u64)) {
@@ -490,7 +562,8 @@ machine invoke_artifact(
             |buffer_lib|::buffer_close(move request);
             move result
         }
-    }
+    };
+    outcome
 }
 
 machine check_construction(
@@ -505,20 +578,20 @@ machine check_construction(
     reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition blocks? join_and_read_exact(repository_root, "bootstrap/beta/beta_compiler_bytecode.tape", open_buffer_or_trap(65536u64)) {
+    let outcome: bool8 = match blocks? join_and_read_exact(repository_root, "bootstrap/beta/beta_compiler_bytecode.tape", open_buffer_or_trap(65536u64)) {
         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             false
         },
         |source_lib|::ReadFileOutcome::Ok { buffer as beta_bytes } -> {
-            transition blocks? join_and_read_exact(out_directory, "gamma.tape", open_buffer_or_trap(65536u64)) {
+            match blocks? join_and_read_exact(out_directory, "gamma.tape", open_buffer_or_trap(65536u64)) {
                 |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |buffer_lib|::buffer_close(move beta_bytes);
                     false
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as gamma_bytes } -> {
-                    transition blocks? join_and_read_exact(repository_root, "bootstrap/alpha/alpha_x64_linux", open_buffer_or_trap(65536u64)) {
+                    match blocks? join_and_read_exact(repository_root, "bootstrap/alpha/alpha_x64_linux", open_buffer_or_trap(65536u64)) {
                         |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             |buffer_lib|::buffer_close(move gamma_bytes);
@@ -552,7 +625,8 @@ machine check_construction(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine verify_construction_artifacts(
         bootstrap_path: @[u8],
@@ -577,20 +651,20 @@ machine check_construction(
             "compiler.gamma",
             compiler_source
         );
-        transition !base_tapes_ok || compiler_source.length > 4294967295u64 {
+        let outcome: bool8 = match !base_tapes_ok || compiler_source.length > 4294967295u64 {
             true -> false,
             false -> {
                 let request_growth: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_u32_le(
                     open_buffer_or_trap(compiler_source.length *% 2u64 +% 8u64),
                     compiler_source.length as u32
                 );
-                transition request_growth {
+                match request_growth {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one } -> {
-                        transition |buffer_lib|::buffer_push_two(move step_one, compiler_source, compiler_source) {
+                        match |buffer_lib|::buffer_push_two(move step_one, compiler_source, compiler_source) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
@@ -603,7 +677,7 @@ machine check_construction(
                                     @request_slice[0..request_buffer.length]
                                 );
                                 |buffer_lib|::buffer_close(move request_buffer);
-                                transition !request_matches {
+                                match !request_matches {
                                     true -> false,
                                     false -> {
                                         let compiler: @[u8] = match alpha {
@@ -627,7 +701,8 @@ machine check_construction(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_native_elf_relative(
@@ -639,7 +714,7 @@ machine check_construction(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(base_directory, leaf_name, open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(base_directory, leaf_name, open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -650,7 +725,8 @@ machine check_construction(
                 |buffer_lib|::buffer_close(move path_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -672,13 +748,13 @@ machine compile_and_run_isolated(
     let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.stdout_buffer.run);
     let compiled_ok: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 0u32 && compiled.stderr_buffer.length == 0u64 && compiled.stdout_buffer.length > 0u64
         && compiled.stdout_buffer.length <= compiled_storage.length;
-    transition !compiled_ok {
+    let outcome: bool8 = match !compiled_ok {
         true -> {
             |process_lib|::process_run_result_close(move compiled);
             false
         },
         false -> {
-            transition |source_lib|::join_path(work_directory, program_name, open_buffer_or_trap(256u64)) {
+            match |source_lib|::join_path(work_directory, program_name, open_buffer_or_trap(256u64)) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |process_lib|::process_run_result_close(move compiled);
@@ -687,7 +763,7 @@ machine compile_and_run_isolated(
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as program_path } -> {
                     let written: bool8 = blocks? write_compiled_program_path(@program_path, @compiled_storage[0..compiled.stdout_buffer.length]);
                     |process_lib|::process_run_result_close(move compiled);
-                    transition !written {
+                    match !written {
                         true -> {
                             |buffer_lib|::buffer_close(move program_path);
                             false
@@ -707,7 +783,8 @@ machine compile_and_run_isolated(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_compiled_program_path(
@@ -780,20 +857,20 @@ machine replace_single_exact(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition original.length == 0u64 {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match original.length == 0u64 {
         true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
         false -> {
-            transition |buffer_lib|::bytes_find_from(haystack, original, 0u64) {
+            match |buffer_lib|::bytes_find_from(haystack, original, 0u64) {
                 |buffer_lib|::FindOutcome::Missing -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
                 |buffer_lib|::FindOutcome::Found { offset as first_offset } -> {
                     let tail_start: u64 = first_offset +% original.length;
-                    transition first_offset <= haystack.length && tail_start <= haystack.length {
+                    match first_offset <= haystack.length && tail_start <= haystack.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
                         true -> {
-                            transition |buffer_lib|::bytes_find_from(haystack, original, tail_start) {
+                            match |buffer_lib|::bytes_find_from(haystack, original, tail_start) {
                                 |buffer_lib|::FindOutcome::Found { .. } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move output },
                                 |buffer_lib|::FindOutcome::Missing -> {
-                                    transition |buffer_lib|::buffer_push_two(move output, @haystack[0..first_offset], replacement) {
+                                    match |buffer_lib|::buffer_push_two(move output, @haystack[0..first_offset], replacement) {
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } ->
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefixed } ->
@@ -806,7 +883,8 @@ machine replace_single_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_pair_capacity(
@@ -820,7 +898,7 @@ machine check_pair_capacity(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition replace_single_exact(
+    let outcome: bool8 = match replace_single_exact(
             compiler_source,
             "(def n_young_size () Int 8388608)",
             "(def n_young_size () Int 128)",
@@ -833,7 +911,7 @@ machine check_pair_capacity(
         },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as step_one_source } -> {
             let step_one_storage: @[u8] = |pages|::as_slice::<u8>(@step_one_source.run);
-            transition step_one_source.length <= step_one_storage.length {
+            match step_one_source.length <= step_one_storage.length {
                 false -> {
                     |buffer_lib|::buffer_close(move step_one_source);
                     |error_console|::ErrorConsole::write_line("linux_seed_construction: pair capacity step_one bounds failed");
@@ -847,7 +925,7 @@ machine check_pair_capacity(
                         open_buffer_or_trap(step_one_source.length +% 64u64)
                     );
                     |buffer_lib|::buffer_close(move step_one_source);
-                    transition replaced_two {
+                    match replaced_two {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             |error_console|::ErrorConsole::write_line("linux_seed_construction: pair capacity replace e_pair_heap_end failed");
@@ -868,7 +946,8 @@ machine check_pair_capacity(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine run_capacity_probes(
         work_directory: @[u8],
@@ -881,13 +960,13 @@ machine check_pair_capacity(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(work_directory, "small-heap-compiler", open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(work_directory, "small-heap-compiler", open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as small_path } -> {
-                transition |source_lib|::join_path(work_directory, "small-heap-program", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "small-heap-program", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move small_path);
@@ -909,7 +988,8 @@ machine check_pair_capacity(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_isolated_executable(
@@ -927,7 +1007,7 @@ machine check_pair_capacity(
         let stdout_storage: @[u8] = |pages|::as_slice::<u8>(@run_result.stdout_buffer.run);
         let built_ok: bool8 = run_result.ok && run_result.exited && run_result.exit_code == 0u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length > 0u64
             && run_result.stdout_buffer.length <= stdout_storage.length;
-        transition !built_ok {
+        let outcome: bool8 = match !built_ok {
             true -> {
                 |process_lib|::process_run_result_close(move run_result);
                 false
@@ -937,7 +1017,8 @@ machine check_pair_capacity(
                 |process_lib|::process_run_result_close(move run_result);
                 wrote
             }
-        }
+        };
+        outcome
     }
 
     machine exercise_small_heap(
@@ -953,27 +1034,27 @@ machine check_pair_capacity(
         crashes? Trap
         crashes? Abort {
         let probe_program: @[u8] = "(def $application () Int 1)\n(def fill ((count Int) (tail Int)) Int (if count (fill (- count 1) (pair count tail)) tail))\n(def sum ((count Int) (node Int)) Int (if count (+ (first node) (sum (- count 1) (second node))) 0))\n(def main () Int\n  (let ((prefix Int (write 42)) (count Int (read 0)) (out Int (write (sum count (fill count 0))))) (pair 0 1)))\n";
-        transition !blocks? build_isolated_executable(compiler_path, modified_compiler_source, small_path) {
+        let outcome: bool8 = match !blocks? build_isolated_executable(compiler_path, modified_compiler_source, small_path) {
             true -> {
                 |error_console|::ErrorConsole::write_line("linux_seed_construction: build small-heap-compiler failed");
                 false
             },
             false -> {
-                transition !blocks? build_isolated_executable(small_path, probe_program, guest_path) {
+                match !blocks? build_isolated_executable(small_path, probe_program, guest_path) {
                     true -> {
                         |error_console|::ErrorConsole::write_line("linux_seed_construction: build small-heap-program failed");
                         false
                     },
                     false -> {
                         let counts: [u8; 10] = [0u8, 4u8, 5u8, 7u8, 8u8, 9u8, 14u8, 15u8, 16u8, 17u8];
-                        transition !blocks? check_list_counts(guest_path, live_pairs, @counts[..], 0u64) {
+                        match !blocks? check_list_counts(guest_path, live_pairs, @counts[..], 0u64) {
                             true -> {
                                 |error_console|::ErrorConsole::write_line("linux_seed_construction: check_list_counts failed");
                                 false
                             },
                             false -> {
                                 let churn_source: @[u8] = "(def $application () Int 1)\n(def loop ((count Int) (node Int)) Int (if count (loop (- count 1) (pair (first node) count)) (first node)))\n(def main () Int (let out Int (write (loop 10000 (pair 42 0))) (pair 0 1)))\n";
-                                transition !blocks? build_isolated_executable(small_path, churn_source, guest_path) {
+                                match !blocks? build_isolated_executable(small_path, churn_source, guest_path) {
                                     true -> {
                                         |error_console|::ErrorConsole::write_line("linux_seed_construction: build churn small-heap-program failed");
                                         false
@@ -992,7 +1073,7 @@ machine check_pair_capacity(
                                                     && run_result.stdout_buffer.length == 0u64
                                         };
                                         |process_lib|::process_run_result_close(move run_result);
-                                        transition !matched {
+                                        match !matched {
                                             true -> {
                                                 |error_console|::ErrorConsole::write_line("linux_seed_construction: churn run check failed");
                                                 false
@@ -1006,7 +1087,8 @@ machine check_pair_capacity(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_list_counts(
@@ -1023,7 +1105,17 @@ machine check_pair_capacity(
         crashes? Abort {
         transition entry_index == counts.length {
             true -> true,
-            false -> {
+            false -> blocks? check_list_counts_advance(guest_path, live_pairs, counts, entry_index)
+        }
+
+        machine check_list_counts_advance(guest_path: @[u8], live_pairs: bool8, counts: @[u8], entry_index: u64) -> bool8
+        requires entry_index <= counts.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires entry_index != counts.length {
                 let count_byte: u8 = counts[entry_index];
                 let payload: [u8; 1] = [count_byte];
                 let threshold: u8 = match live_pairs {
@@ -1045,18 +1137,37 @@ machine check_pair_capacity(
                         run_result.ok && run_result.exited && run_result.exit_code == 252u32 && run_result.stderr_buffer.length == 0u64 && run_result.stdout_buffer.length == 0u64
                 };
                 transition matched {
-                    false -> {
+                    false -> blocks? check_list_counts_step_2(counts, entry_index, matched, count_u64, move run_result, fits),
+                    true -> blocks? check_list_counts_step_3(guest_path, live_pairs, counts, entry_index, matched, move run_result)
+                }
+
+                machine check_list_counts_step_2(counts: @[u8], entry_index: u64, matched: bool8, count_u64: u64, run_result: |process_lib|::ProcessRunResult, fits: bool8) -> bool8
+        requires entry_index <= counts.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires entry_index != counts.length
+                    requires !(matched) {
                         report_list_mismatch(count_u64, fits, @run_result);
                         |process_lib|::process_run_result_close(move run_result);
                         false
-                    },
-                    true -> {
+                    }
+
+                machine check_list_counts_step_3(guest_path: @[u8], live_pairs: bool8, counts: @[u8], entry_index: u64, matched: bool8, run_result: |process_lib|::ProcessRunResult) -> bool8
+        requires entry_index <= counts.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
+        crashes? Trap
+        crashes? Abort
+            requires entry_index != counts.length
+                    requires matched {
                         |process_lib|::process_run_result_close(move run_result);
                         blocks? check_list_counts(guest_path, live_pairs, counts, entry_index + 1u64)
                     }
-                }
             }
-        }
 
         machine write_decimal_stderr(
             number_value: u64
@@ -1064,7 +1175,7 @@ machine check_pair_capacity(
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError
             crashes? Trap
             crashes? Abort {
-            transition |buffer_lib|::buffer_push_u64_decimal(open_buffer_or_trap(32u64), number_value) {
+            match |buffer_lib|::buffer_push_u64_decimal(open_buffer_or_trap(32u64), number_value) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |error_console|::ErrorConsole::write("?");
@@ -1083,7 +1194,7 @@ machine check_pair_capacity(
                     };
                     |buffer_lib|::buffer_close(move number_buffer);
                 }
-            }
+            };
         }
 
         machine report_list_mismatch(
@@ -1145,27 +1256,27 @@ machine check_source_producer(
     let producer_source: @[u8] = "(def $application () Int 1)\n(def emit_after_header ((byte_index Int)) Int\n  (if (eq byte_index (input)) (pair 0 1)\n    (let byte_value Int (write (read byte_index)) (emit_after_header (+ byte_index 1)))))\n(def main () Int (emit_after_header 1))\n";
     let program: @[u8] = "(def main () Int (+ (read 0) 19))";
     let invalid: @[u8] = "(def main () Int undefined)";
-    transition !(blocks? join_and_write_bytes(work_directory, "producer.gamma", producer_source) && blocks? join_and_write_bytes(
+    let outcome: bool8 = match !(blocks? join_and_write_bytes(work_directory, "producer.gamma", producer_source) && blocks? join_and_write_bytes(
             work_directory,
             "producer input",
             "\xff(def main () Int (+ (read 0) 19))"
         )) {
         true -> false,
         false -> {
-            transition |source_lib|::join_path(work_directory, "producer.gamma", open_buffer_or_trap(256u64)) {
+            match |source_lib|::join_path(work_directory, "producer.gamma", open_buffer_or_trap(256u64)) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     false
                 },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as producer_path } -> {
-                    transition |source_lib|::join_path(work_directory, "producer input", open_buffer_or_trap(256u64)) {
+                    match |source_lib|::join_path(work_directory, "producer input", open_buffer_or_trap(256u64)) {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             |buffer_lib|::buffer_close(move producer_path);
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_path } -> {
-                            transition |source_lib|::join_path(work_directory, "from-producer", open_buffer_or_trap(256u64)) {
+                            match |source_lib|::join_path(work_directory, "from-producer", open_buffer_or_trap(256u64)) {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |buffer_lib|::buffer_close(move kept);
                                     |buffer_lib|::buffer_close(move request_path);
@@ -1173,7 +1284,7 @@ machine check_source_producer(
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_path } -> {
-                                    transition |source_lib|::join_path(work_directory, "bad-producer-output", open_buffer_or_trap(256u64)) {
+                                    match |source_lib|::join_path(work_directory, "bad-producer-output", open_buffer_or_trap(256u64)) {
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                             |buffer_lib|::buffer_close(move kept);
                                             |buffer_lib|::buffer_close(move out_path);
@@ -1182,7 +1293,7 @@ machine check_source_producer(
                                             false
                                         },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as rejected_path } -> {
-                                            transition |source_lib|::join_path(work_directory, "missing-producer-input", open_buffer_or_trap(256u64)) {
+                                            match |source_lib|::join_path(work_directory, "missing-producer-input", open_buffer_or_trap(256u64)) {
                                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                     |buffer_lib|::buffer_close(move kept);
                                                     |buffer_lib|::buffer_close(move rejected_path);
@@ -1192,7 +1303,7 @@ machine check_source_producer(
                                                     false
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as missing_path } -> {
-                                                    transition |source_lib|::join_path(work_directory, "absent.input", open_buffer_or_trap(256u64)) {
+                                                    match |source_lib|::join_path(work_directory, "absent.input", open_buffer_or_trap(256u64)) {
                                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                             |buffer_lib|::buffer_close(move kept);
                                                             |buffer_lib|::buffer_close(move missing_path);
@@ -1248,7 +1359,8 @@ machine check_source_producer(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine invoke_bootstrap_with_producer(
         bootstrap_path: @[u8],
@@ -1263,7 +1375,7 @@ machine check_source_producer(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition alpha {
+        let outcome: |process_lib|::ProcessRunResult = match alpha {
             true -> {
                 let args: [@[u8]; 5] = [
                     "--alpha",
@@ -1278,7 +1390,8 @@ machine check_source_producer(
                 let args: [@[u8]; 4] = [source_directory, out_directory, producer_path, request_path];
                 blocks? invoke_isolated(bootstrap_path, @args[..], "")
             }
-        }
+        };
+        outcome
     }
 
     machine run_producer_cases(
@@ -1312,7 +1425,7 @@ machine check_source_producer(
         );
         let first_ok: bool8 = first_run.ok && first_run.exited && first_run.exit_code == 0u32 && first_run.stdout_buffer.length == 0u64 && first_run.stderr_buffer.length == 0u64;
         |process_lib|::process_run_result_close(move first_run);
-        transition !first_ok {
+        let outcome: bool8 = match !first_ok {
             true -> false,
             false -> {
                 let artifacts_ok: bool8 = blocks? file_equals_bytes(out_directory, "program.input", "\xff(def main () Int (+ (read 0) 19))") && blocks? file_equals_bytes(
@@ -1320,7 +1433,7 @@ machine check_source_producer(
                     "producer.output",
                     program
                 ) && blocks? check_construction(repository_root, bootstrap_path, out_directory, compiler_source, alpha);
-                transition !artifacts_ok {
+                match !artifacts_ok {
                     true -> false,
                     false -> {
                         let direct_name: @[u8] = match alpha {
@@ -1328,10 +1441,10 @@ machine check_source_producer(
                             false -> "successor"
                         };
                         let compiler_ok: bool8 = blocks? verify_producer_successor(out_directory, compiler_path, alpha, program, direct_name);
-                        transition !compiler_ok {
+                        match !compiler_ok {
                             true -> false,
                             false -> {
-                                transition !blocks? |source_lib|::write_host_file(request_path, "\x00(def main () Int undefined)") {
+                                match !blocks? |source_lib|::write_host_file(request_path, "\x00(def main () Int undefined)") {
                                     true -> false,
                                     false -> {
                                         let rejected_run: |process_lib|::ProcessRunResult = blocks? invoke_bootstrap_with_producer(
@@ -1344,7 +1457,7 @@ machine check_source_producer(
                                         );
                                         let rejected_ok: bool8 = rejected_run.ok && rejected_run.exited && rejected_run.exit_code == 249u32 && rejected_run.stdout_buffer.length == 0u64;
                                         |process_lib|::process_run_result_close(move rejected_run);
-                                        transition !rejected_ok {
+                                        match !rejected_ok {
                                             true -> false,
                                             false -> {
                                                 let refused_artifacts_ok: bool8 = blocks? file_equals_bytes(rejected_directory, "producer.output", invalid)
@@ -1352,7 +1465,7 @@ machine check_source_producer(
                                                     rejected_directory,
                                                     "successor.tape"
                                                 );
-                                                transition !refused_artifacts_ok {
+                                                match !refused_artifacts_ok {
                                                     true -> false,
                                                     false -> {
                                                         let missing_run: |process_lib|::ProcessRunResult = blocks? invoke_bootstrap_with_producer(
@@ -1378,7 +1491,8 @@ machine check_source_producer(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_producer_successor(
@@ -1393,7 +1507,7 @@ machine check_source_producer(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(
+        let outcome: bool8 = match |source_lib|::join_path(
                 out_directory,
                 match alpha {
                     true -> "gamma-compiler.tape",
@@ -1406,7 +1520,7 @@ machine check_source_producer(
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_compiler } -> {
-                transition |source_lib|::join_path(
+                match |source_lib|::join_path(
                         out_directory,
                         match alpha {
                             true -> "successor.tape",
@@ -1439,7 +1553,8 @@ machine check_source_producer(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_with_lengths(
@@ -1458,10 +1573,10 @@ machine check_source_producer(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition out_compiler_length <= out_compiler_storage.length && successor_length <= successor_storage.length {
+        let outcome: bool8 = match out_compiler_length <= out_compiler_storage.length && successor_length <= successor_storage.length {
             false -> false,
             true -> {
-                transition alpha {
+                match alpha {
                     true ->
                         blocks? verify_successor_io(
                             out_directory,
@@ -1474,7 +1589,8 @@ machine check_source_producer(
                     false -> blocks? verify_successor_io(out_directory, alpha, compiler_path, @successor_storage[0..successor_length], program, direct_name)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_successor_io(
@@ -1495,7 +1611,7 @@ machine check_source_producer(
         let direct_ok: bool8 = direct_run.ok && direct_run.exited && direct_run.exit_code == 0u32 && direct_run.stderr_buffer.length == 0u64 && direct_run.stdout_buffer.length <= direct_storage.length
             && blocks? file_equals_bytes(out_directory, direct_name, @direct_storage[0..direct_run.stdout_buffer.length]);
         |process_lib|::process_run_result_close(move direct_run);
-        transition !direct_ok || (!alpha && !blocks? check_native_elf(successor_path)) {
+        let outcome: bool8 = match !direct_ok || (!alpha && !blocks? check_native_elf(successor_path)) {
             true -> false,
             false ->
                 blocks? check_successor_byte(out_directory, alpha, successor_path, 0u8, 19u8) && blocks? check_successor_byte(
@@ -1505,7 +1621,8 @@ machine check_source_producer(
                     23u8,
                     42u8
                 )
-        }
+        };
+        outcome
     }
 
     machine check_successor_byte(
@@ -1563,19 +1680,20 @@ machine run_all_seed_construction_checks(
     ) -> bool8
         blocks?
         reaches |filesystem_auth|::FilesystemNamespaceMutation {
-        transition |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(target_path) && |byte_observation|::no_nul(link_path) {
             false -> false,
             true -> {
                 let result: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::symlink(
                     target_path as + |filesystem_paths|::Path,
                     link_path as + |filesystem_paths|::Path
                 );
-                transition result {
+                match result {
                     |filesystem|::UnitResult::Ok -> true,
                     |filesystem|::UnitResult::Error { .. } -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_manifest_edits(
@@ -1587,7 +1705,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(work_directory, "edited", open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(work_directory, "edited", open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1602,7 +1720,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move edited_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine setup_and_run_manifest_edits(
@@ -1615,7 +1734,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(edited_directory, "bootstrap/delta/compiler/implementation", open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(edited_directory, "bootstrap/delta/compiler/implementation", open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1631,7 +1750,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move members_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine populate_edited_tree_and_test(
@@ -1645,22 +1765,22 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition !blocks? |source_lib|::host_ensure_dir_all(members_directory) {
+        let outcome: bool8 = match !blocks? |source_lib|::host_ensure_dir_all(members_directory) {
             true -> fail_seed_step("manifest edits mkdir failed"),
             false -> {
                 let base_files_ok: bool8 = blocks? join_and_write_bytes(edited_directory, "bootstrap/delta/compiler/delta_compiler.gamma", "; prefix")
                     && blocks? join_and_write_bytes(members_directory, "z.gamma", " Z") && blocks? join_and_write_bytes(members_directory, "a.gamma", " A")
                     && blocks? join_and_write_bytes(members_directory, "binary.gamma", "\x80a");
-                transition !base_files_ok {
+                match !base_files_ok {
                     true -> fail_seed_step("manifest edits write base files failed"),
                     false -> {
-                        transition |source_lib|::join_path(members_directory, "link.gamma", open_buffer_or_trap(256u64)) {
+                        match |source_lib|::join_path(members_directory, "link.gamma", open_buffer_or_trap(256u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as link_buffer } -> {
-                                transition |source_lib|::join_path(members_directory, "linked", open_buffer_or_trap(256u64)) {
+                                match |source_lib|::join_path(members_directory, "linked", open_buffer_or_trap(256u64)) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         |buffer_lib|::buffer_close(move link_buffer);
@@ -1676,7 +1796,7 @@ machine run_all_seed_construction_checks(
                                         );
                                         |buffer_lib|::buffer_close(move linked_dir_buffer);
                                         |buffer_lib|::buffer_close(move link_buffer);
-                                        transition symlinks_ok {
+                                        match symlinks_ok {
                                             false -> fail_seed_step("manifest edits symlink creation failed"),
                                             true ->
                                                 blocks? verify_manifest_rows_and_refusals(bootstrap_path, work_directory, edited_directory, members_directory)
@@ -1688,7 +1808,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine build_boundary_rows(
@@ -1700,13 +1821,13 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         mutable digest_hex: [u8; 64];
         _ = |alpha_seed|::compute_sha256_hex(payload, @mutable digest_hex);
-        transition |buffer_lib|::buffer_push_slice(move output, "# packed ") {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_slice(move output, "# packed ") {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length_prefix } -> {
-                transition |buffer_lib|::buffer_push_u64_decimal(move with_length_prefix, payload.length) {
+                match |buffer_lib|::buffer_push_u64_decimal(move with_length_prefix, payload.length) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length } -> {
-                        transition |buffer_lib|::buffer_push_two(move with_length, " ", @digest_hex[..]) {
+                        match |buffer_lib|::buffer_push_two(move with_length, " ", @digest_hex[..]) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_digest } ->
                                 match |buffer_lib|::buffer_push_slice(move with_digest, "\nmember ") {
@@ -1723,7 +1844,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_manifest_build(
@@ -1741,10 +1863,10 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition !blocks? join_and_write_bytes(edited_directory, "bootstrap/delta/compiler/implementation/implementation.gamma.sources", manifest_text) {
+        let outcome: bool8 = match !blocks? join_and_write_bytes(edited_directory, "bootstrap/delta/compiler/implementation/implementation.gamma.sources", manifest_text) {
             true -> false,
             false -> {
-                transition |source_lib|::join_path(work_directory, case_name, open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, case_name, open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
@@ -1764,7 +1886,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_and_check_manifest(
@@ -1783,7 +1906,7 @@ machine run_all_seed_construction_checks(
         let args: [@[u8]; 3] = ["--delta", edited_directory, out_directory];
         let run_result: |process_lib|::ProcessRunResult = blocks? invoke_isolated(bootstrap_path, @args[..], "");
         let stderr_ok: bool8 = check_stderr_match(@run_result, expected_stderr_substring);
-        transition !stderr_ok {
+        let outcome: bool8 = match !stderr_ok {
             true -> {
                 dump_manifest_stderr(@run_result);
                 |process_lib|::process_run_result_close(move run_result);
@@ -1791,12 +1914,13 @@ machine run_all_seed_construction_checks(
             },
             false -> {
                 |process_lib|::process_run_result_close(move run_result);
-                transition expect_program_exists {
+                match expect_program_exists {
                     true -> blocks? file_equals_bytes(out_directory, "program.gamma", expected_program_gamma),
                     false -> !blocks? join_and_exists(out_directory, "program.gamma")
                 }
             }
-        }
+        };
+        outcome
 
         machine check_stderr_match(
             run_result: @|process_lib|::ProcessRunResult,
@@ -1832,14 +1956,15 @@ machine run_all_seed_construction_checks(
         needle: @[u8]
     ) -> bool8
         reaches none {
-        transition needle.length == 0u64 {
+        let outcome: bool8 = match needle.length == 0u64 {
             true -> true,
             false ->
                 match |buffer_lib|::bytes_find_from(haystack, needle, 0u64) {
                     |buffer_lib|::FindOutcome::Found { .. } -> true,
                     |buffer_lib|::FindOutcome::Missing -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_manifest_rows_and_refusals(
@@ -1880,7 +2005,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition manifest_outcome {
+        let outcome: bool8 = match manifest_outcome {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -1900,7 +2025,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move text_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine join_lines_2(
@@ -1911,10 +2037,11 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_push_two(open_buffer_or_trap(first.length +% separator.length +% second.length +% 8u64), first, separator) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match |buffer_lib|::buffer_push_two(open_buffer_or_trap(first.length +% separator.length +% second.length +% 8u64), first, separator) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as combined } -> |buffer_lib|::buffer_push_slice(move combined, second)
-        }
+        };
+        outcome
     }
 
     machine join_lines_3(
@@ -1926,10 +2053,11 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition join_lines_2(first, separator, second) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match join_lines_2(first, separator, second) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as combined } -> |buffer_lib|::buffer_push_two(move combined, separator, third)
-        }
+        };
+        outcome
     }
 
     machine run_manifest_case_suite(
@@ -1966,13 +2094,13 @@ machine run_all_seed_construction_checks(
             true,
             "; prefix Z A"
         );
-        transition !crlf_ok {
+        let outcome: bool8 = match !crlf_ok {
             true -> fail_seed_step("manifest edits crlf edited-output failed"),
             false -> {
                 let boundary_lengths: [u64; 9] = [
                     0u64, 55u64, 56u64, 63u64, 64u64, 65u64, 16383u64, 16384u64, 16385u64
                 ];
-                transition !blocks? check_sha256_boundaries(
+                match !blocks? check_sha256_boundaries(
                         bootstrap_path,
                         work_directory,
                         edited_directory,
@@ -1997,7 +2125,7 @@ machine run_all_seed_construction_checks(
                             "z.gamma",
                             " Z"
                         );
-                        transition !stale_ok {
+                        match !stale_ok {
                             true -> fail_seed_step("manifest edits stale digest check failed"),
                             false -> {
                                 let all_22_ok: bool8 = blocks? verify_all_22_refused_manifests(
@@ -2008,7 +2136,7 @@ machine run_all_seed_construction_checks(
                                     first_row,
                                     second_row
                                 );
-                                transition !all_22_ok {
+                                match !all_22_ok {
                                     true -> fail_seed_step("manifest edits 22 refused manifests failed"),
                                     false -> true
                                 }
@@ -2017,7 +2145,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine join_and_exists_in_subdir(
@@ -2030,7 +2159,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(work_directory, subdir, open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(work_directory, subdir, open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -2041,7 +2170,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move sub_buffer);
                 exists
             }
-        }
+        };
+        outcome
     }
 
     machine check_sha256_boundaries(
@@ -2061,7 +2191,17 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         transition entry_index == lengths.length {
             true -> true,
-            false -> {
+            false -> blocks? check_sha256_boundaries_advance(bootstrap_path, work_directory, edited_directory, members_directory, header, lengths, entry_index)
+        }
+
+        machine check_sha256_boundaries_advance(bootstrap_path: @[u8], work_directory: @[u8], edited_directory: @[u8], members_directory: @[u8], header: @[u8], lengths: @[u64], entry_index: u64) -> bool8
+        requires entry_index <= lengths.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires entry_index != lengths.length {
                 let target_length: u64 = lengths[entry_index];
                 let ok: bool8 = blocks? run_single_sha256_boundary(bootstrap_path, work_directory, edited_directory, members_directory, header, target_length);
                 transition !ok {
@@ -2078,7 +2218,6 @@ machine run_all_seed_construction_checks(
                         )
                 }
             }
-        }
     }
 
     machine run_single_sha256_boundary(
@@ -2094,7 +2233,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition build_boundary_payload(target_length) {
+        let outcome: bool8 = match build_boundary_payload(target_length) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -2112,7 +2251,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move payload_buffer);
                 ok
             }
-        }
+        };
+        outcome
 
         machine build_boundary_payload(
             target_length: u64
@@ -2134,18 +2274,26 @@ machine run_all_seed_construction_checks(
                 let pattern: @[u8] = "provenance ";
                 transition buffer.length >= target_length {
                     true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
-                    false -> {
+                    false -> append_pattern_advance(move buffer, target_length, pattern)
+                }
+
+                machine append_pattern_advance(buffer: |buffer_lib|::ByteBuffer, target_length: u64, pattern: @[u8]) -> |buffer_lib|::BufferGrowOutcome
+                terminates?
+                reaches |virtual_memory|::OsPageMemory
+                crashes? Trap
+                crashes? Abort
+                    requires buffer.length < target_length {
                         let remaining: u64 = target_length - buffer.length;
                         let piece: u64 = match remaining <= pattern.length {
                             true -> remaining,
                             false -> pattern.length
                         };
-                        transition |buffer_lib|::buffer_push_slice(move buffer, @pattern[0..piece]) {
+                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @pattern[0..piece]);
+                        transition selected_branch {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> append_pattern(move grown, target_length)
                         }
                     }
-                }
             }
         }
 
@@ -2162,30 +2310,30 @@ machine run_all_seed_construction_checks(
             reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            transition !blocks? join_and_write_bytes(members_directory, "boundary.gamma", payload) {
+            let outcome: bool8 = match !blocks? join_and_write_bytes(members_directory, "boundary.gamma", payload) {
                 true -> false,
                 false -> {
-                    transition build_boundary_rows(payload, open_buffer_or_trap(256u64)) {
+                    match build_boundary_rows(payload, open_buffer_or_trap(256u64)) {
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                             |buffer_lib|::buffer_close(move kept);
                             false
                         },
                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as row_buffer } -> {
-                            transition |buffer_lib|::buffer_push_slice(open_buffer_or_trap(payload.length +% 16u64), "; prefix") {
+                            match |buffer_lib|::buffer_push_slice(open_buffer_or_trap(payload.length +% 16u64), "; prefix") {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |buffer_lib|::buffer_close(move kept);
                                     |buffer_lib|::buffer_close(move row_buffer);
                                     false
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as expected_prefixed } -> {
-                                    transition |buffer_lib|::buffer_push_slice(move expected_prefixed, payload) {
+                                    match |buffer_lib|::buffer_push_slice(move expected_prefixed, payload) {
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                             |buffer_lib|::buffer_close(move kept);
                                             |buffer_lib|::buffer_close(move row_buffer);
                                             false
                                         },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as expected_program_buffer } -> {
-                                            transition |buffer_lib|::buffer_push_slice(open_buffer_or_trap(64u64), "boundary-") {
+                                            match |buffer_lib|::buffer_push_slice(open_buffer_or_trap(64u64), "boundary-") {
                                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                     |buffer_lib|::buffer_close(move kept);
                                                     |buffer_lib|::buffer_close(move expected_program_buffer);
@@ -2193,7 +2341,7 @@ machine run_all_seed_construction_checks(
                                                     false
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as case_prefix } -> {
-                                                    transition |buffer_lib|::buffer_push_u64_decimal(move case_prefix, payload.length) {
+                                                    match |buffer_lib|::buffer_push_u64_decimal(move case_prefix, payload.length) {
                                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                             |buffer_lib|::buffer_close(move kept);
                                                             |buffer_lib|::buffer_close(move expected_program_buffer);
@@ -2230,7 +2378,8 @@ machine run_all_seed_construction_checks(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2285,7 +2434,7 @@ machine run_all_seed_construction_checks(
         ) && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 9u64, join_lines_3(header, second_row, first_row, "\n"))
             && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 10u64, join_lines_3(duplicate, first_row, first_row, "\n"))
             && blocks? check_refused_text(bootstrap_path, work_directory, edited_directory, 11u64, join_lines_2("GammaSourceClosureV2", "\n", first_row));
-        transition !base_refusals {
+        let outcome: bool8 = match !base_refusals {
             true -> false,
             false -> {
                 let bad_paths: [@[u8]; 11] = [
@@ -2303,7 +2452,8 @@ machine run_all_seed_construction_checks(
                 ];
                 blocks? check_refused_path_loop(bootstrap_path, work_directory, edited_directory, single, first_row, @bad_paths[..], 0u64)
             }
-        }
+        };
+        outcome
     }
 
     machine replaced_line(
@@ -2315,11 +2465,11 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition replace_single_exact(row, original, replacement, open_buffer_or_trap(row.length +% replacement.length +% 8u64)) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match replace_single_exact(row, original, replacement, open_buffer_or_trap(row.length +% replacement.length +% 8u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as modified_row } -> {
                 let modified_storage: @[u8] = |pages|::as_slice::<u8>(@modified_row.run);
-                transition modified_row.length <= modified_storage.length {
+                match modified_row.length <= modified_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move modified_row);
                         |buffer_lib|::BufferGrowOutcome::Failed { buffer: open_buffer_or_trap(64u64) }
@@ -2331,7 +2481,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_refused_path_loop(
@@ -2351,7 +2502,17 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         transition path_index == bad_paths.length {
             true -> true,
-            false -> {
+            false -> blocks? check_refused_path_loop_advance(bootstrap_path, work_directory, edited_directory, header, first_row, bad_paths, path_index)
+        }
+
+        machine check_refused_path_loop_advance(bootstrap_path: @[u8], work_directory: @[u8], edited_directory: @[u8], header: @[u8], first_row: @[u8], bad_paths: @[@[u8]], path_index: u64) -> bool8
+        requires path_index <= bad_paths.length
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires path_index != bad_paths.length {
                 let case_ok: bool8 = blocks? check_refused_text(
                     bootstrap_path,
                     work_directory,
@@ -2364,7 +2525,6 @@ machine run_all_seed_construction_checks(
                     true -> blocks? check_refused_path_loop(bootstrap_path, work_directory, edited_directory, header, first_row, bad_paths, path_index + 1u64)
                 }
             }
-        }
     }
 
     machine check_refused_text(
@@ -2379,20 +2539,20 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition manifest_outcome {
+        let outcome: bool8 = match manifest_outcome {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as text_buffer } -> {
-                transition |buffer_lib|::buffer_push_slice(open_buffer_or_trap(64u64), "refused-") {
+                match |buffer_lib|::buffer_push_slice(open_buffer_or_trap(64u64), "refused-") {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move text_buffer);
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefix } -> {
-                        transition |buffer_lib|::buffer_push_u64_decimal(move prefix, case_number) {
+                        match |buffer_lib|::buffer_push_u64_decimal(move prefix, case_number) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 |buffer_lib|::buffer_close(move text_buffer);
@@ -2419,7 +2579,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_and_stage_manifest(
@@ -2434,14 +2595,14 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? join_and_read_exact(repository_root, manifest_relative, open_buffer_or_trap(4096u64)) {
+        let outcome: |source_lib|::ReadFileOutcome = match blocks? join_and_read_exact(repository_root, manifest_relative, open_buffer_or_trap(4096u64)) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as manifest_buffer } -> {
                 let manifest_storage: @[u8] = |pages|::as_slice::<u8>(@manifest_buffer.run);
-                transition manifest_buffer.length <= manifest_storage.length {
+                match manifest_buffer.length <= manifest_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move manifest_buffer);
                         |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
@@ -2460,7 +2621,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_manifest_lines(
@@ -2486,11 +2648,12 @@ machine run_all_seed_construction_checks(
             true -> find_newline(manifest_bytes, first_end + 1u64),
             false -> first_end
         };
-        transition |buffer_lib|::bytes_equal(header_line, "GammaSourceClosureV2") && pin_end < manifest_bytes.length {
+        let outcome: |source_lib|::ReadFileOutcome = match |buffer_lib|::bytes_equal(header_line, "GammaSourceClosureV2") && pin_end < manifest_bytes.length {
             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
             true ->
                 blocks? walk_rows(repository_root, destination_root, manifest_dir, copy_to_destination, manifest_bytes, pin_end + 1u64, 0u64, move expected_out)
-        }
+        };
+        outcome
 
         machine find_parent_dir_end(
             path: @[u8],
@@ -2503,11 +2666,18 @@ machine run_all_seed_construction_checks(
             transition remaining == 0u64 {
                 true -> 0u64,
                 false ->
-                    match path[remaining - 1u64] == 47u8 {
+                    find_parent_dir_end_advance(path, remaining)
+            }
+
+            machine find_parent_dir_end_advance(path: @[u8], remaining: u64) -> u64
+            requires remaining <= path.length
+            terminates by remaining
+            ensures result <= path.length
+            reaches none
+                requires remaining > 0u64 { transition path[remaining - 1u64] == 47u8 {
                         true -> remaining - 1u64,
                         false -> find_parent_dir_end(path, remaining - 1u64)
-                    }
-            }
+                    } }
         }
 
         machine find_newline(
@@ -2521,11 +2691,18 @@ machine run_all_seed_construction_checks(
             transition offset == bytes.length {
                 true -> offset,
                 false ->
-                    match bytes[offset] == 10u8 {
+                    find_newline_advance(bytes, offset)
+            }
+
+            machine find_newline_advance(bytes: @[u8], offset: u64) -> u64
+            requires offset <= bytes.length
+            terminates by bytes.length - offset
+            ensures result >= offset && result <= bytes.length
+            reaches none
+                requires offset != bytes.length { transition bytes[offset] == 10u8 {
                         true -> offset,
                         false -> find_newline(bytes, offset + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine trimmed_cr_end(
@@ -2557,11 +2734,30 @@ machine run_all_seed_construction_checks(
             crashes? Abort {
             transition offset == manifest_bytes.length {
                 true ->
-                    match row_count > 0u64 {
+                    blocks? walk_rows_finish(manifest_bytes, offset, row_count, move expected_out),
+                false -> blocks? walk_rows_advance(repository_root, destination_root, manifest_dir, copy_to_destination, manifest_bytes, offset, row_count, move expected_out)
+            }
+
+            machine walk_rows_finish(manifest_bytes: @[u8], offset: u64, row_count: u64, expected_out: |buffer_lib|::ByteBuffer) -> |source_lib|::ReadFileOutcome
+            requires offset <= manifest_bytes.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires offset == manifest_bytes.length { transition row_count > 0u64 {
                         true -> |source_lib|::ReadFileOutcome::Ok { buffer: move expected_out },
                         false -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
-                    },
-                false -> {
+                    } }
+
+            machine walk_rows_advance(repository_root: @[u8], destination_root: @[u8], manifest_dir: @[u8], copy_to_destination: bool8, manifest_bytes: @[u8], offset: u64, row_count: u64, expected_out: |buffer_lib|::ByteBuffer) -> |source_lib|::ReadFileOutcome
+            requires offset <= manifest_bytes.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires offset != manifest_bytes.length {
                     let line_end: u64 = find_newline(manifest_bytes, offset);
                     let raw_row: @[u8] = @manifest_bytes[offset..line_end];
                     let trimmed_end: u64 = trimmed_cr_end(raw_row);
@@ -2572,8 +2768,20 @@ machine run_all_seed_construction_checks(
                     };
                     transition row.length == 0u64 {
                         true -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
-                        false -> {
-                            transition blocks? handle_single_row(repository_root, destination_root, manifest_dir, copy_to_destination, row, move expected_out) {
+                        false -> blocks? walk_rows_step_2(repository_root, destination_root, manifest_dir, copy_to_destination, manifest_bytes, offset, row_count, move expected_out, next_offset, row)
+                    }
+
+                    machine walk_rows_step_2(repository_root: @[u8], destination_root: @[u8], manifest_dir: @[u8], copy_to_destination: bool8, manifest_bytes: @[u8], offset: u64, row_count: u64, expected_out: |buffer_lib|::ByteBuffer, next_offset: u64, row: @[u8]) -> |source_lib|::ReadFileOutcome
+            requires offset <= manifest_bytes.length
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            crashes? Trap
+            crashes? Abort
+                requires offset != manifest_bytes.length
+                        requires row.length > 0u64 {
+                            let selected_branch: |source_lib|::ReadFileOutcome = blocks? handle_single_row(repository_root, destination_root, manifest_dir, copy_to_destination, row, move expected_out);
+                            transition selected_branch {
                                 |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                 |source_lib|::ReadFileOutcome::Ok { buffer as next_expected } ->
                                     blocks? walk_rows(
@@ -2588,9 +2796,7 @@ machine run_all_seed_construction_checks(
                                     )
                             }
                         }
-                    }
                 }
-            }
         }
 
         machine find_space(
@@ -2604,11 +2810,18 @@ machine run_all_seed_construction_checks(
             transition offset == row.length {
                 true -> offset,
                 false ->
-                    match row[offset] == 32u8 {
+                    find_space_advance(row, offset)
+            }
+
+            machine find_space_advance(row: @[u8], offset: u64) -> u64
+            requires offset <= row.length
+            terminates by row.length - offset
+            ensures result >= offset && result <= row.length
+            reaches none
+                requires offset != row.length { transition row[offset] == 32u8 {
                         true -> offset,
                         false -> find_space(row, offset + 1u64)
-                    }
-            }
+                    } }
         }
 
         machine handle_single_row(
@@ -2629,22 +2842,22 @@ machine run_all_seed_construction_checks(
                 true -> find_space(row, space_one + 1u64),
                 false -> row.length
             };
-            transition space_one < row.length && space_two < row.length {
+            let selected_outcome: |source_lib|::ReadFileOutcome = match space_one < row.length && space_two < row.length {
                 false -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
                 true -> {
                     let size_slice: @[u8] = @row[space_one + 1u64..space_two];
                     let spelling: @[u8] = @row[space_two + 1u64..row.length];
-                    transition |buffer_lib|::parse_u64(size_slice) {
+                    match |buffer_lib|::parse_u64(size_slice) {
                         |buffer_lib|::ParseU64Outcome::Invalid -> |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out },
                         |buffer_lib|::ParseU64Outcome::Ok { value as expected_size } -> {
-                            transition |source_lib|::join_path(manifest_dir, spelling, open_buffer_or_trap(256u64)) {
+                            match |source_lib|::join_path(manifest_dir, spelling, open_buffer_or_trap(256u64)) {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                     |buffer_lib|::buffer_close(move kept);
                                     |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
                                 },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as rel_path_buffer } -> {
                                     let relative_storage: @[u8] = |pages|::as_slice::<u8>(@rel_path_buffer.run);
-                                    transition rel_path_buffer.length <= relative_storage.length {
+                                    match rel_path_buffer.length <= relative_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move rel_path_buffer);
                                             |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
@@ -2667,7 +2880,8 @@ machine run_all_seed_construction_checks(
                         }
                     }
                 }
-            }
+            };
+            selected_outcome
         }
 
         machine load_and_verify_member(
@@ -2683,14 +2897,14 @@ machine run_all_seed_construction_checks(
             reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            transition blocks? join_and_read_exact(repository_root, relative_member, open_buffer_or_trap(expected_size +% 64u64)) {
+            let outcome: |source_lib|::ReadFileOutcome = match blocks? join_and_read_exact(repository_root, relative_member, open_buffer_or_trap(expected_size +% 64u64)) {
                 |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
                 },
                 |source_lib|::ReadFileOutcome::Ok { buffer as member_bytes } -> {
                     let valid_member: bool8 = member_bytes.length == expected_size;
-                    transition !valid_member {
+                    match !valid_member {
                         true -> {
                             |buffer_lib|::buffer_close(move member_bytes);
                             |source_lib|::ReadFileOutcome::Failed { buffer: move expected_out }
@@ -2704,14 +2918,15 @@ machine run_all_seed_construction_checks(
                                 move expected_out
                             );
                             |buffer_lib|::buffer_close(move member_bytes);
-                            transition appended {
+                            match appended {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> |source_lib|::ReadFileOutcome::Ok { buffer: move grown }
                             }
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine copy_and_append_member(
@@ -2727,7 +2942,7 @@ machine run_all_seed_construction_checks(
             crashes? Trap
             crashes? Abort {
             let member_storage: @[u8] = |pages|::as_slice::<u8>(@member_bytes.run);
-            transition member_bytes.length <= member_storage.length {
+            let outcome: |buffer_lib|::BufferGrowOutcome = match member_bytes.length <= member_storage.length {
                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move expected_out },
                 true -> {
                     let payload: @[u8] = @member_storage[0..member_bytes.length];
@@ -2735,12 +2950,13 @@ machine run_all_seed_construction_checks(
                         false -> true,
                         true -> blocks? copy_relative_file(destination_root, relative_member, payload)
                     };
-                    transition !copied {
+                    match !copied {
                         true -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move expected_out },
                         false -> |buffer_lib|::buffer_push_slice(move expected_out, payload)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2755,10 +2971,10 @@ machine run_all_seed_construction_checks(
         crashes? Trap
         crashes? Abort {
         let dir_end: u64 = find_slash(relative_path, relative_path.length);
-        transition dir_end == 0u64 {
+        let outcome: bool8 = match dir_end == 0u64 {
             true -> blocks? join_and_write_bytes(destination_root, relative_path, payload),
             false -> {
-                transition |source_lib|::join_path(destination_root, @relative_path[0..dir_end], open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(destination_root, @relative_path[0..dir_end], open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
@@ -2767,14 +2983,15 @@ machine run_all_seed_construction_checks(
                         let parent_storage: @[u8] = |pages|::as_slice::<u8>(@parent_dir.run);
                         let created: bool8 = parent_dir.length <= parent_storage.length && blocks? |source_lib|::host_ensure_dir_all(@parent_storage[0..parent_dir.length]);
                         |buffer_lib|::buffer_close(move parent_dir);
-                        transition created {
+                        match created {
                             false -> false,
                             true -> blocks? join_and_write_bytes(destination_root, relative_path, payload)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine find_slash(
             path: @[u8],
@@ -2787,11 +3004,18 @@ machine run_all_seed_construction_checks(
             transition remaining == 0u64 {
                 true -> 0u64,
                 false ->
-                    match path[remaining - 1u64] == 47u8 {
+                    find_slash_advance(path, remaining)
+            }
+
+            machine find_slash_advance(path: @[u8], remaining: u64) -> u64
+            requires remaining <= path.length
+            terminates by remaining
+            ensures result <= path.length
+            reaches none
+                requires remaining > 0u64 { transition path[remaining - 1u64] == 47u8 {
                         true -> remaining - 1u64,
                         false -> find_slash(path, remaining - 1u64)
-                    }
-            }
+                    } }
         }
     }
 
@@ -2807,10 +3031,10 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition !blocks? check_manifest_edits(bootstrap_path, work_directory) {
+        let outcome: bool8 = match !blocks? check_manifest_edits(bootstrap_path, work_directory) {
             true -> fail_seed_step("check_manifest_edits failed"),
             false -> {
-                transition |source_lib|::join_path(work_directory, "source", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "source", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
@@ -2830,7 +3054,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_delta_tree(
@@ -2846,20 +3071,20 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? populate_stage_sources(repository_root, source_directory, alpha, live_pairs) {
+        let outcome: bool8 = match blocks? populate_stage_sources(repository_root, source_directory, alpha, live_pairs) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 fail_seed_step("delta populate_stage_sources failed")
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as compiler_source_buffer } -> {
-                transition blocks? join_and_read_exact(repository_root, "bootstrap/delta/compiler/delta_compiler.gamma", open_buffer_or_trap(65536u64)) {
+                match blocks? join_and_read_exact(repository_root, "bootstrap/delta/compiler/delta_compiler.gamma", open_buffer_or_trap(65536u64)) {
                     |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move compiler_source_buffer);
                         false
                     },
                     |source_lib|::ReadFileOutcome::Ok { buffer as entry_buffer } -> {
-                        transition blocks? join_and_read_exact(
+                        match blocks? join_and_read_exact(
                                 repository_root,
                                 "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
                                 open_buffer_or_trap(4096u64)
@@ -2884,14 +3109,14 @@ machine run_all_seed_construction_checks(
                                     @manifest_storage[0..manifest_bytes.length]
                                 );
                                 |buffer_lib|::buffer_close(move manifest_bytes);
-                                transition !copied_top {
+                                match !copied_top {
                                     true -> {
                                         |buffer_lib|::buffer_close(move entry_buffer);
                                         |buffer_lib|::buffer_close(move compiler_source_buffer);
                                         false
                                     },
                                     false -> {
-                                        transition blocks? parse_and_stage_manifest(
+                                        match blocks? parse_and_stage_manifest(
                                                 repository_root,
                                                 source_directory,
                                                 "bootstrap/delta/compiler/implementation/implementation.gamma.sources",
@@ -2904,7 +3129,7 @@ machine run_all_seed_construction_checks(
                                                 false
                                             },
                                             |source_lib|::ReadFileOutcome::Ok { buffer as expected_gamma_buffer } -> {
-                                                transition blocks? parse_and_stage_manifest(
+                                                match blocks? parse_and_stage_manifest(
                                                         repository_root,
                                                         source_directory,
                                                         "bootstrap/delta/compiler/support/support.gamma.sources",
@@ -2948,7 +3173,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_delta_dcreq(
@@ -2969,25 +3195,25 @@ machine run_all_seed_construction_checks(
         crashes? Abort {
         let customer: @[u8] = "(def main ((source Bytes)) Bytes (bytes_concat source source))\n";
         let magic: @[u8] = "DCREQ\x01\x00\x00";
-        transition |buffer_lib|::buffer_push_slice(open_buffer_or_trap(support_bytes.length +% customer.length +% 32u64), magic) {
+        let outcome: bool8 = match |buffer_lib|::buffer_push_slice(open_buffer_or_trap(support_bytes.length +% customer.length +% 32u64), magic) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_magic } -> {
-                transition |buffer_lib|::buffer_push_u32_le(move with_magic, 1u32) {
+                match |buffer_lib|::buffer_push_u32_le(move with_magic, 1u32) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_version } -> {
-                        transition |buffer_lib|::buffer_push_u32_le(move with_version, customer.length as u32) {
+                        match |buffer_lib|::buffer_push_u32_le(move with_version, customer.length as u32) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_length } -> {
-                                transition |buffer_lib|::buffer_push_two(move with_length, customer, support_bytes) {
+                                match |buffer_lib|::buffer_push_two(move with_length, customer, support_bytes) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         false
@@ -3018,7 +3244,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_delta_output(
@@ -3037,13 +3264,13 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(work_directory, "double.dcreq", open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(work_directory, "double.dcreq", open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
             },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as request_path } -> {
-                transition |source_lib|::join_path(work_directory, "delta", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "delta", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |buffer_lib|::buffer_close(move request_path);
@@ -3070,7 +3297,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_delta_launcher_and_double(
@@ -3101,13 +3329,13 @@ machine run_all_seed_construction_checks(
         let launcher_ok: bool8 = launcher_run.ok && launcher_run.exited && launcher_run.exit_code == 0u32 && launcher_run.stdout_buffer.length == 0u64
             && launcher_run.stderr_buffer.length == 0u64;
         |process_lib|::process_run_result_close(move launcher_run);
-        transition !launcher_ok {
+        let outcome: bool8 = match !launcher_ok {
             true -> fail_seed_step("delta launcher invocation failed"),
             false -> {
-                transition !blocks? file_equals_bytes(out_directory, "program.gamma", expected_gamma) {
+                match !blocks? file_equals_bytes(out_directory, "program.gamma", expected_gamma) {
                     true -> fail_seed_step("delta program.gamma mismatch"),
                     false -> {
-                        transition |source_lib|::join_path(
+                        match |source_lib|::join_path(
                                 out_directory,
                                 match alpha {
                                     true -> "gamma-compiler.tape",
@@ -3120,7 +3348,7 @@ machine run_all_seed_construction_checks(
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as gamma_compiler_path } -> {
-                                transition |source_lib|::join_path(
+                                match |source_lib|::join_path(
                                         out_directory,
                                         match alpha {
                                             true -> "successor.tape",
@@ -3158,7 +3386,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_delta_launcher(
@@ -3174,7 +3403,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition alpha {
+        let outcome: |process_lib|::ProcessRunResult = match alpha {
             true -> {
                 let args: [@[u8]; 5] = [
                     "--alpha",
@@ -3186,7 +3415,7 @@ machine run_all_seed_construction_checks(
                 blocks? invoke_isolated(bootstrap_path, @args[..], "")
             },
             false -> {
-                transition live_pairs {
+                match live_pairs {
                     true -> {
                         let args: [@[u8]; 5] = [
                             "--live-pairs",
@@ -3203,7 +3432,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_delta_generated_programs(
@@ -3231,20 +3461,20 @@ machine run_all_seed_construction_checks(
         let direct_ok: bool8 = direct.ok && direct.exited && direct.exit_code == 0u32 && direct.stderr_buffer.length == 0u64 && direct.stdout_buffer.length <= direct_storage.length
             && blocks? file_equals_bytes(out_directory, artifact_name, @direct_storage[0..direct.stdout_buffer.length]);
         |process_lib|::process_run_result_close(move direct);
-        transition !direct_ok {
+        let outcome: bool8 = match !direct_ok {
             true -> fail_seed_step("delta direct gamma-compiler check failed"),
             false -> {
-                transition !blocks? check_construction(repository_root, bootstrap_path, out_directory, compiler_source, alpha) {
+                match !blocks? check_construction(repository_root, bootstrap_path, out_directory, compiler_source, alpha) {
                     true -> fail_seed_step("delta check_construction failed"),
                     false -> {
-                        transition (!alpha && !blocks? check_native_elf(successor_path)) {
+                        match (!alpha && !blocks? check_native_elf(successor_path)) {
                             true -> fail_seed_step("delta successor ELF check failed"),
                             false -> {
-                                transition !blocks? file_equals_bytes(out_directory, "program.input", request_bytes) {
+                                match !blocks? file_equals_bytes(out_directory, "program.input", request_bytes) {
                                     true -> fail_seed_step("delta program.input mismatch"),
                                     false -> {
                                         let doubled_ok: bool8 = blocks? verify_successor_doubling(out_directory, alpha, successor_path);
-                                        transition !doubled_ok {
+                                        match !doubled_ok {
                                             true -> fail_seed_step("delta successor doubling check failed"),
                                             false -> true
                                         }
@@ -3255,7 +3485,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine verify_successor_doubling(
@@ -3282,11 +3513,17 @@ machine run_all_seed_construction_checks(
             reaches none {
             transition byte_index == target.length {
                 true -> {},
-                false -> {
+                false -> fill_bytes_advance(target, byte_index)
+            }
+
+            machine fill_bytes_advance(target: @mutable [u8], byte_index: u64)
+            requires byte_index <= target.length
+            terminates by target.length - byte_index
+            reaches none
+                requires byte_index != target.length {
                     target [byte_index] = (byte_index % 256u64) as u8;
                     fill_bytes(target, byte_index + 1u64)
                 }
-            }
         }
 
         machine check_doubled(
@@ -3339,7 +3576,7 @@ machine run_all_seed_construction_checks(
             source_directory,
             gamma_rel
         );
-        transition !stage_copied {
+        let outcome: |source_lib|::ReadFileOutcome = match !stage_copied {
             true -> |source_lib|::ReadFileOutcome::Failed { buffer: open_buffer_or_trap(64u64) },
             false -> {
                 let target_mode: @[u8] = match alpha {
@@ -3369,12 +3606,13 @@ machine run_all_seed_construction_checks(
                             policy_rel
                         )
                 };
-                transition !extra_copied {
+                match !extra_copied {
                     true -> |source_lib|::ReadFileOutcome::Failed { buffer: open_buffer_or_trap(64u64) },
                     false -> blocks? load_concat_compiler_source(repository_root, target_mode)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_repo_file(
@@ -3387,7 +3625,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? join_and_read_exact(repository_root, relative_path, open_buffer_or_trap(65536u64)) {
+        let outcome: bool8 = match blocks? join_and_read_exact(repository_root, relative_path, open_buffer_or_trap(65536u64)) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -3402,7 +3640,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move payload_buffer);
                 copied
             }
-        }
+        };
+        outcome
     }
 
     machine load_concat_compiler_source(
@@ -3415,16 +3654,16 @@ machine run_all_seed_construction_checks(
         crashes? Trap
         crashes? Abort {
         let _unused: u64 = target_mode.length;
-        transition blocks? join_and_read_exact(repository_root, "bootstrap/gamma/compiler/compiler.gamma", open_buffer_or_trap(65536u64)) {
+        let outcome: |source_lib|::ReadFileOutcome = match blocks? join_and_read_exact(repository_root, "bootstrap/gamma/compiler/compiler.gamma", open_buffer_or_trap(65536u64)) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
             |source_lib|::ReadFileOutcome::Ok { buffer as after_compiler } -> {
-                transition |buffer_lib|::buffer_push_byte(move after_compiler, 10u8) {
+                match |buffer_lib|::buffer_push_byte(move after_compiler, 10u8) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_newline_one } -> {
-                        transition blocks? append_rel_file(repository_root, "bootstrap/gamma/compiler/frontend.gamma", move with_newline_one) {
+                        match blocks? append_rel_file(repository_root, "bootstrap/gamma/compiler/frontend.gamma", move with_newline_one) {
                             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                             |source_lib|::ReadFileOutcome::Ok { buffer as after_frontend } -> {
-                                transition |buffer_lib|::buffer_push_byte(move after_frontend, 10u8) {
+                                match |buffer_lib|::buffer_push_byte(move after_frontend, 10u8) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_newline_two } ->
                                         blocks? append_tail_mode(repository_root, target_mode, move with_newline_two)
@@ -3434,7 +3673,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_tail_mode(
@@ -3447,13 +3687,13 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::bytes_equal(target_mode, "alpha") {
+        let outcome: |source_lib|::ReadFileOutcome = match |buffer_lib|::bytes_equal(target_mode, "alpha") {
             true -> blocks? append_rel_file(repository_root, "bootstrap/gamma/compiler/alpha/alpha_backend.gamma", move output_buffer),
             false -> {
-                transition blocks? append_rel_file(repository_root, "bootstrap/gamma/compiler/linux_x86_64/native.gamma", move output_buffer) {
+                match blocks? append_rel_file(repository_root, "bootstrap/gamma/compiler/linux_x86_64/native.gamma", move output_buffer) {
                     |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                     |source_lib|::ReadFileOutcome::Ok { buffer as with_native } -> {
-                        transition |buffer_lib|::buffer_push_byte(move with_native, 10u8) {
+                        match |buffer_lib|::buffer_push_byte(move with_native, 10u8) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as with_newline } -> {
                                 let policy_rel: @[u8] = match |buffer_lib|::bytes_equal(target_mode, "linux-live") {
@@ -3466,7 +3706,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_rel_file(
@@ -3479,14 +3720,14 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? join_and_read_exact(repository_root, relative_path, open_buffer_or_trap(65536u64)) {
+        let outcome: |source_lib|::ReadFileOutcome = match blocks? join_and_read_exact(repository_root, relative_path, open_buffer_or_trap(65536u64)) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 |source_lib|::ReadFileOutcome::Failed { buffer: move target_buffer }
             },
             |source_lib|::ReadFileOutcome::Ok { buffer as loaded } -> {
                 let loaded_storage: @[u8] = |pages|::as_slice::<u8>(@loaded.run);
-                transition loaded.length <= loaded_storage.length {
+                match loaded.length <= loaded_storage.length {
                     false -> {
                         |buffer_lib|::buffer_close(move loaded);
                         |source_lib|::ReadFileOutcome::Failed { buffer: move target_buffer }
@@ -3494,14 +3735,15 @@ machine run_all_seed_construction_checks(
                     true -> {
                         let appended: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move target_buffer, @loaded_storage[0..loaded.length]);
                         |buffer_lib|::buffer_close(move loaded);
-                        transition appended {
+                        match appended {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> |source_lib|::ReadFileOutcome::Ok { buffer: move grown }
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_direct_and_alpha_modes(
@@ -3516,7 +3758,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |source_lib|::join_path(work_directory, "source", open_buffer_or_trap(256u64)) {
+        let outcome: bool8 = match |source_lib|::join_path(work_directory, "source", open_buffer_or_trap(256u64)) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 fail_seed_step("failed to join source directory path")
@@ -3534,7 +3776,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move source_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine drive_staged_tree(
@@ -3550,7 +3793,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? populate_stage_sources(repository_root, source_directory, alpha, live_pairs) {
+        let outcome: bool8 = match blocks? populate_stage_sources(repository_root, source_directory, alpha, live_pairs) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 fail_seed_step("populate_stage_sources failed")
@@ -3569,7 +3812,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move compiler_source_buffer);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine execute_native_or_alpha(
@@ -3606,16 +3850,16 @@ machine run_all_seed_construction_checks(
         crashes? Trap
         crashes? Abort {
         let caller_source: @[u8] = "(def main () Int (+ (read 0) 7))";
-        transition !blocks? join_and_write_bytes(work_directory, "customer input.gamma", caller_source) {
+        let outcome: bool8 = match !blocks? join_and_write_bytes(work_directory, "customer input.gamma", caller_source) {
             true -> fail_seed_step("failed to write customer input.gamma"),
             false -> {
-                transition |source_lib|::join_path(work_directory, "built", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "built", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as out_buffer } -> {
-                        transition |source_lib|::join_path(work_directory, "customer input.gamma", open_buffer_or_trap(256u64)) {
+                        match |source_lib|::join_path(work_directory, "customer input.gamma", open_buffer_or_trap(256u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 |buffer_lib|::buffer_close(move out_buffer);
@@ -3643,7 +3887,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_cold_bootstrap(
@@ -3658,7 +3903,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        transition live_pairs {
+        let outcome: |process_lib|::ProcessRunResult = match live_pairs {
             true -> {
                 let args: [@[u8]; 4] = ["--live-pairs", source_directory, out_directory, caller_path];
                 blocks? invoke_isolated(bootstrap_path, @args[..], "")
@@ -3667,7 +3912,8 @@ machine run_all_seed_construction_checks(
                 let args: [@[u8]; 3] = [source_directory, out_directory, caller_path];
                 blocks? invoke_isolated(bootstrap_path, @args[..], "")
             }
-        }
+        };
+        outcome
     }
 
     machine verify_built_cold_outputs(
@@ -3696,22 +3942,22 @@ machine run_all_seed_construction_checks(
         let initial_ok: bool8 = initial_run.ok && initial_run.exited && initial_run.exit_code == 0u32 && initial_run.stdout_buffer.length == 0u64
             && initial_run.stderr_buffer.length == 0u64;
         |process_lib|::process_run_result_close(move initial_run);
-        transition !initial_ok {
+        let outcome: bool8 = match !initial_ok {
             true -> fail_seed_step("initial cold bootstrap invocation failed"),
             false -> {
-                transition !blocks? check_construction(repository_root, bootstrap_path, out_directory, compiler_source, false) {
+                match !blocks? check_construction(repository_root, bootstrap_path, out_directory, compiler_source, false) {
                     true -> fail_seed_step("check_construction failed"),
                     false -> {
-                        transition !blocks? file_equals_bytes(out_directory, "program.gamma", caller_source) {
+                        match !blocks? file_equals_bytes(out_directory, "program.gamma", caller_source) {
                             true -> fail_seed_step("program.gamma did not match caller_source"),
                             false -> {
-                                transition |source_lib|::join_path(out_directory, "gamma-compiler", open_buffer_or_trap(256u64)) {
+                                match |source_lib|::join_path(out_directory, "gamma-compiler", open_buffer_or_trap(256u64)) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         false
                                     },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as compiler_buffer } -> {
-                                        transition |source_lib|::join_path(out_directory, "program", open_buffer_or_trap(256u64)) {
+                                        match |source_lib|::join_path(out_directory, "program", open_buffer_or_trap(256u64)) {
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                 |buffer_lib|::buffer_close(move kept);
                                                 |buffer_lib|::buffer_close(move compiler_buffer);
@@ -3746,7 +3992,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine exercise_native_compiler_and_refusals(
@@ -3784,19 +4031,19 @@ machine run_all_seed_construction_checks(
         let invalid_run: |process_lib|::ProcessRunResult = blocks? invoke_isolated(compiler_path, @empty_args[..], "(def main () Int undefined)");
         let invalid_ok: bool8 = invalid_run.ok && invalid_run.exited && invalid_run.exit_code == 249u32 && invalid_run.stdout_buffer.length == 0u64;
         |process_lib|::process_run_result_close(move invalid_run);
-        transition !direct_ok {
+        let outcome: bool8 = match !direct_ok {
             true -> fail_seed_step("direct gamma-compiler invocation mismatch"),
             false -> {
-                transition !prog_ok {
+                match !prog_ok {
                     true -> fail_seed_step("initial customer program output mismatch"),
                     false -> {
-                        transition !inc_ok {
+                        match !inc_ok {
                             true -> fail_seed_step("check_increment failed"),
                             false -> {
-                                transition !invalid_ok {
+                                match !invalid_ok {
                                     true -> fail_seed_step("invalid customer program was not refused with 249"),
                                     false -> {
-                                        transition blocks? join_and_read_exact(out_directory, "compiler.gamma", open_buffer_or_trap(65536u64)) {
+                                        match blocks? join_and_read_exact(out_directory, "compiler.gamma", open_buffer_or_trap(65536u64)) {
                                             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                                                 |buffer_lib|::buffer_close(move kept);
                                                 fail_seed_step("failed to read compiler.gamma")
@@ -3813,16 +4060,16 @@ machine run_all_seed_construction_checks(
                                                     live_pairs
                                                 );
                                                 |buffer_lib|::buffer_close(move emitted_compiler_gamma);
-                                                transition !lifetimes_ok {
+                                                match !lifetimes_ok {
                                                     true -> fail_seed_step("check_pair_lifetimes failed"),
                                                     false -> {
-                                                        transition !old_pairs_ok {
+                                                        match !old_pairs_ok {
                                                             true -> fail_seed_step("check_old_pairs failed"),
                                                             false -> {
-                                                                transition !capacity_ok {
+                                                                match !capacity_ok {
                                                                     true -> fail_seed_step("check_pair_capacity failed"),
                                                                     false -> {
-                                                                        transition live_pairs {
+                                                                        match live_pairs {
                                                                             true -> true,
                                                                             false -> {
                                                                                 let producer_ok: bool8 = blocks? check_source_producer(
@@ -3834,7 +4081,7 @@ machine run_all_seed_construction_checks(
                                                                                     compiler_path,
                                                                                     false
                                                                                 );
-                                                                                transition !producer_ok {
+                                                                                match !producer_ok {
                                                                                     true -> fail_seed_step("check_source_producer failed"),
                                                                                     false ->
                                                                                         blocks? check_cold_refusals(
@@ -3863,7 +4110,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_increment(
@@ -3882,13 +4130,13 @@ machine run_all_seed_construction_checks(
         let compiled_storage: @[u8] = |pages|::as_slice::<u8>(@compiled.stdout_buffer.run);
         let built: bool8 = compiled.ok && compiled.exited && compiled.exit_code == 0u32 && compiled.stderr_buffer.length == 0u64 && compiled.stdout_buffer.length > 0u64
             && compiled.stdout_buffer.length <= compiled_storage.length;
-        transition !built {
+        let outcome: bool8 = match !built {
             true -> {
                 |process_lib|::process_run_result_close(move compiled);
                 false
             },
             false -> {
-                transition |source_lib|::join_path(work_directory, "customer", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "customer", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         |process_lib|::process_run_result_close(move compiled);
@@ -3896,7 +4144,7 @@ machine run_all_seed_construction_checks(
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as customer_path } -> {
                         let customer_storage: @[u8] = |pages|::as_slice::<u8>(@customer_path.run);
-                        transition customer_path.length <= customer_storage.length {
+                        match customer_path.length <= customer_storage.length {
                             false -> {
                                 |process_lib|::process_run_result_close(move compiled);
                                 |buffer_lib|::buffer_close(move customer_path);
@@ -3918,7 +4166,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine probe_increment_byte(
@@ -3954,7 +4203,7 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |process_lib|::read_host_file_exact(compiler_path, open_buffer_or_trap(65536u64)) {
+        let outcome: bool8 = match blocks? |process_lib|::read_host_file_exact(compiler_path, open_buffer_or_trap(65536u64)) {
             |source_lib|::ReadFileOutcome::Failed { buffer as kept } -> {
                 |buffer_lib|::buffer_close(move kept);
                 false
@@ -3972,7 +4221,8 @@ machine run_all_seed_construction_checks(
                 |buffer_lib|::buffer_close(move original_image);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine execute_refusal_cases(
@@ -3988,23 +4238,23 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition !blocks? |source_lib|::write_host_file(caller_path, "(def main () Int undefined)") {
+        let outcome: bool8 = match !blocks? |source_lib|::write_host_file(caller_path, "(def main () Int undefined)") {
             true -> false,
             false -> {
-                transition |source_lib|::join_path(work_directory, "invalid-customer", open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, "invalid-customer", open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as bad_customer_dir } -> {
-                        transition |source_lib|::join_path(work_directory, "missing-input", open_buffer_or_trap(256u64)) {
+                        match |source_lib|::join_path(work_directory, "missing-input", open_buffer_or_trap(256u64)) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                 |buffer_lib|::buffer_close(move kept);
                                 |buffer_lib|::buffer_close(move bad_customer_dir);
                                 false
                             },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as missing_dir } -> {
-                                transition |source_lib|::join_path(work_directory, "absent.gamma", open_buffer_or_trap(256u64)) {
+                                match |source_lib|::join_path(work_directory, "absent.gamma", open_buffer_or_trap(256u64)) {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                         |buffer_lib|::buffer_close(move kept);
                                         |buffer_lib|::buffer_close(move missing_dir);
@@ -4038,7 +4288,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_bad_and_beta_refusals(
@@ -4080,13 +4331,13 @@ machine run_all_seed_construction_checks(
         );
         |process_lib|::process_run_result_close(move again_run);
 
-        transition !bad_ok {
+        let outcome: bool8 = match !bad_ok {
             true -> fail_seed_step("bad customer refusal check failed"),
             false -> {
-                transition !missing_ok {
+                match !missing_ok {
                     true -> fail_seed_step("missing input refusal check failed"),
                     false -> {
-                        transition !again_ok {
+                        match !again_ok {
                             true -> fail_seed_step("missing third argument refusal check failed"),
                             false -> {
                                 let diff_ok: bool8 = blocks? check_tampered_beta(
@@ -4097,7 +4348,7 @@ machine run_all_seed_construction_checks(
                                     "halt r0\n",
                                     1u32
                                 );
-                                transition !diff_ok {
+                                match !diff_ok {
                                     true -> fail_seed_step("tampered different beta refusal check failed"),
                                     false -> {
                                         let mal_ok: bool8 = blocks? check_tampered_beta(
@@ -4108,7 +4359,7 @@ machine run_all_seed_construction_checks(
                                             "halt r0\nunknown\n",
                                             8u32
                                         );
-                                        transition mal_ok {
+                                        match mal_ok {
                                             true -> true,
                                             false -> fail_seed_step("tampered malformed beta refusal check failed")
                                         }
@@ -4119,7 +4370,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_tampered_beta(
@@ -4135,10 +4387,10 @@ machine run_all_seed_construction_checks(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition !blocks? join_and_write_bytes(source_directory, "bootstrap/beta/beta_compiler.beta", beta_source) {
+        let outcome: bool8 = match !blocks? join_and_write_bytes(source_directory, "bootstrap/beta/beta_compiler.beta", beta_source) {
             true -> false,
             false -> {
-                transition |source_lib|::join_path(work_directory, case_name, open_buffer_or_trap(256u64)) {
+                match |source_lib|::join_path(work_directory, case_name, open_buffer_or_trap(256u64)) {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
@@ -4156,7 +4408,8 @@ machine run_all_seed_construction_checks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_tampered_check(
@@ -4191,18 +4444,18 @@ machine resolve_work_directory(
     crashes? Trap
     crashes? Abort {
     let ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
-    transition |source_lib|::join_path(repository_root, "build/linux-seed-construction-", open_buffer_or_trap(256u64)) {
+    let outcome: |buffer_lib|::BufferGrowOutcome = match |source_lib|::join_path(repository_root, "build/linux-seed-construction-", open_buffer_or_trap(256u64)) {
         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
         |buffer_lib|::BufferGrowOutcome::Ok { buffer as prefixed } -> {
-            transition |buffer_lib|::buffer_push_u64_decimal(move prefixed, ticks) {
+            match |buffer_lib|::buffer_push_u64_decimal(move prefixed, ticks) {
                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move kept },
                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as full_path } -> {
                     let full_storage: @[u8] = |pages|::as_slice::<u8>(@full_path.run);
-                    transition full_path.length <= full_storage.length {
+                    match full_path.length <= full_storage.length {
                         false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path },
                         true -> {
                             let created: bool8 = blocks? |source_lib|::host_ensure_dir_all(@full_storage[0..full_path.length]);
-                            transition created {
+                            match created {
                                 true -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move full_path },
                                 false -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move full_path }
                             }
@@ -4211,7 +4464,8 @@ machine resolve_work_directory(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_fill_slice(
@@ -4223,11 +4477,17 @@ machine zero_fill_slice(
     reaches none {
     transition index == destination.length {
         true -> {},
-        false -> {
+        false -> zero_fill_slice_advance(destination, index)
+    }
+
+    machine zero_fill_slice_advance(destination: @mutable [u8], index: u64)
+    requires index <= destination.length
+    terminates by destination.length - index
+    reaches none
+        requires index != destination.length {
             destination[index] = 0u8;
             zero_fill_slice(destination, index + 1u64)
         }
-    }
 }
 
 machine cstr_length_scan(
@@ -4241,25 +4501,33 @@ machine cstr_length_scan(
     transition index == bytes.length {
         true -> bytes.length,
         false ->
-            match bytes[index] == 0u8 {
+            cstr_length_scan_advance(bytes, index)
+    }
+
+    machine cstr_length_scan_advance(bytes: @[u8], index: u64) -> u64
+    requires index <= bytes.length
+    ensures result <= bytes.length
+    terminates by bytes.length - index
+    reaches none
+        requires index != bytes.length { transition bytes[index] == 0u8 {
                 true -> index,
                 false -> cstr_length_scan(bytes, index + 1u64)
-            }
-    }
+            } }
 }
 
 machine is_absolute_path(
     path: @[u8]
 ) -> bool8
     reaches none {
-    transition path.length > 0u64 {
+    let outcome: bool8 = match path.length > 0u64 {
         false -> false,
         true ->
             match path[0] == 47u8 || path[0] == 92u8 {
                 true -> true,
                 false -> path.length >= 3u64 && path[1] == 58u8 && (path[2] == 47u8 || path[2] == 92u8)
             }
-    }
+    };
+    outcome
 }
 
 machine canonicalize_repo_root_if_relative(
@@ -4271,19 +4539,19 @@ machine canonicalize_repo_root_if_relative(
     crashes? Trap
     crashes? Abort {
     let root_storage: @[u8] = |pages|::as_slice::<u8>(@root_buffer.run);
-    transition root_buffer.length > 0u64 && root_buffer.length <= root_storage.length {
+    let outcome: |source_lib|::RootOutcome = match root_buffer.length > 0u64 && root_buffer.length <= root_storage.length {
         false -> |source_lib|::RootOutcome::Failed { buffer: move root_buffer },
         true -> {
             let candidate: @[u8] = @root_storage[0..root_buffer.length];
-            transition is_absolute_path(candidate) {
+            match is_absolute_path(candidate) {
                 true -> |source_lib|::RootOutcome::Ok { buffer: move root_buffer },
                 false -> {
-                    transition |byte_observation|::no_nul(candidate) {
+                    match |byte_observation|::no_nul(candidate) {
                         false -> |source_lib|::RootOutcome::Failed { buffer: move root_buffer },
                         true -> {
                             mutable canonical_buffer: |buffer_lib|::ByteBuffer = open_buffer_or_trap(4096u64);
                             let canonical_ok: bool8 = blocks? canonicalize_into_buffer(candidate, @mutable canonical_buffer);
-                            transition canonical_ok {
+                            match canonical_ok {
                                 true -> {
                                     |buffer_lib|::buffer_close(move root_buffer);
                                     |source_lib|::RootOutcome::Ok { buffer: move canonical_buffer }
@@ -4298,7 +4566,8 @@ machine canonicalize_repo_root_if_relative(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine canonicalize_into_buffer(
         path: @[u8],
@@ -4306,12 +4575,12 @@ machine canonicalize_repo_root_if_relative(
     ) -> bool8
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery {
-        transition |byte_observation|::no_nul(path) {
+        let outcome: bool8 = match |byte_observation|::no_nul(path) {
             false -> false,
             true -> {
                 let out_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable destination.run);
                 zero_fill_slice(out_slice, 0u64);
-                transition blocks? |filesystem|::Filesystem::canonicalize(path as + |filesystem_paths|::Path, out_slice) {
+                match blocks? |filesystem|::Filesystem::canonicalize(path as + |filesystem_paths|::Path, out_slice) {
                     |filesystem|::UnitResult::Error { .. } -> false,
                     |filesystem|::UnitResult::Ok -> {
                         let measured: u64 = cstr_length_scan(out_slice, 0u64);
@@ -4320,7 +4589,8 @@ machine canonicalize_repo_root_if_relative(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4332,14 +4602,14 @@ machine run_seed_construction(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |process_auth|::StandardOutput + |process_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration
     crashes? Trap
     crashes? Abort {
-    transition blocks? |source_lib|::find_repo_root(open_buffer_or_trap(256u64)) {
+    let outcome: i32 = match blocks? |source_lib|::find_repo_root(open_buffer_or_trap(256u64)) {
         |source_lib|::RootOutcome::Failed { buffer as kept } -> {
             |buffer_lib|::buffer_close(move kept);
             |error_console|::ErrorConsole::write_line("linux_seed_construction: could not locate Omega repository root");
             1
         },
         |source_lib|::RootOutcome::Ok { buffer as initial_repo_buffer } -> {
-            transition blocks? canonicalize_repo_root_if_relative(move initial_repo_buffer) {
+            match blocks? canonicalize_repo_root_if_relative(move initial_repo_buffer) {
                 |source_lib|::RootOutcome::Failed { buffer as kept } -> {
                     |buffer_lib|::buffer_close(move kept);
                     |error_console|::ErrorConsole::write_line("linux_seed_construction: invalid repository root path");
@@ -4347,14 +4617,14 @@ machine run_seed_construction(
                 },
                 |source_lib|::RootOutcome::Ok { buffer as repository_buffer } -> {
                     let repo_init_storage: @[u8] = |pages|::as_slice::<u8>(@repository_buffer.run);
-                    transition repository_buffer.length <= repo_init_storage.length {
+                    match repository_buffer.length <= repo_init_storage.length {
                         false -> {
                             |buffer_lib|::buffer_close(move repository_buffer);
                             |error_console|::ErrorConsole::write_line("linux_seed_construction: repository root length mismatch");
                             1
                         },
                         true -> {
-                            transition |source_lib|::join_path(
+                            match |source_lib|::join_path(
                                     @repo_init_storage[0..repository_buffer.length],
                                     "tests/bootstrap/linux_x86_64/bootstrap",
                                     open_buffer_or_trap(256u64)
@@ -4368,7 +4638,7 @@ machine run_seed_construction(
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as bootstrap_buffer } -> {
                                     let repository_storage: @[u8] = |pages|::as_slice::<u8>(@repository_buffer.run);
                                     let bootstrap_storage: @[u8] = |pages|::as_slice::<u8>(@bootstrap_buffer.run);
-                                    transition repository_buffer.length <= repository_storage.length && bootstrap_buffer.length <= bootstrap_storage.length {
+                                    match repository_buffer.length <= repository_storage.length && bootstrap_buffer.length <= bootstrap_storage.length {
                                         false -> {
                                             |buffer_lib|::buffer_close(move bootstrap_buffer);
                                             |buffer_lib|::buffer_close(move repository_buffer);
@@ -4378,7 +4648,7 @@ machine run_seed_construction(
                                         true -> {
                                             let repository_root: @[u8] = @repository_storage[0..repository_buffer.length];
                                             let bootstrap_path: @[u8] = @bootstrap_storage[0..bootstrap_buffer.length];
-                                            transition blocks? resolve_work_directory(repository_root) {
+                                            match blocks? resolve_work_directory(repository_root) {
                                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                                                     |buffer_lib|::buffer_close(move kept);
                                                     |buffer_lib|::buffer_close(move bootstrap_buffer);
@@ -4388,7 +4658,7 @@ machine run_seed_construction(
                                                 },
                                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as work_buffer } -> {
                                                     let work_storage: @[u8] = |pages|::as_slice::<u8>(@work_buffer.run);
-                                                    transition work_buffer.length <= work_storage.length {
+                                                    match work_buffer.length <= work_storage.length {
                                                         false -> {
                                                             |buffer_lib|::buffer_close(move work_buffer);
                                                             |buffer_lib|::buffer_close(move bootstrap_buffer);
@@ -4410,7 +4680,7 @@ machine run_seed_construction(
                                                             |buffer_lib|::buffer_close(move work_buffer);
                                                             |buffer_lib|::buffer_close(move bootstrap_buffer);
                                                             |buffer_lib|::buffer_close(move repository_buffer);
-                                                            transition ok {
+                                                            match ok {
                                                                 true -> {
                                                                     |console|::Console::write_line("Cold Linux construction, changed programs and refusals passed");
                                                                     0
@@ -4433,7 +4703,8 @@ machine run_seed_construction(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main()
@@ -4443,11 +4714,11 @@ public machine main()
     crashes? Trap
     crashes? Abort {
     let options: SeedOptions = parse_seed_options();
-    transition !options.valid {
+    match !options.valid {
         true -> |process_exit|::ProcessExit::exit_process(options.exit_code),
         false -> {
             let status: i32 = blocks? run_seed_construction(options);
             |process_exit|::ProcessExit::exit_process(status);
         }
-    }
+    };
 }

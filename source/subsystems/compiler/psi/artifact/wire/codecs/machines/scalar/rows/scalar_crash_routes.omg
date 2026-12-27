@@ -33,7 +33,7 @@ public machine get_route(
     slot: u16
 ) -> RoutePredicates {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= rows.length {
+    transition index != 0u64 && index <= pool.count && index <= rows.length {
         true -> rows[index - 1u64],
         false -> RoutePredicates { .. }
     }
@@ -46,7 +46,7 @@ public machine alloc_route(
     value: RoutePredicates
 ) -> bool8 {
     let existing: u64 = ($slot) as u64;
-    transition {
+    let outcome: bool8 = match {
         existing != 0u64 && existing <= pool.count && existing <= rows.length -> {
             rows[existing - 1u64] = value;
             true
@@ -59,7 +59,8 @@ public machine alloc_route(
             $slot = (at + 1u64) as u16;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine unconditional(
@@ -71,7 +72,7 @@ public machine unconditional(
 public machine carrier(
     test: RoutePredicate
 ) -> |scalar|::ScalarType {
-    match test.signed {
+    transition test.signed {
         true -> |scalar|::signed_type(test.width),
         false -> |scalar|::unsigned_type(test.width)
     }
@@ -111,12 +112,13 @@ public machine read(
         prev: u8,
         mask: u8
     ) -> u8
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining == 0 {
             true -> mask,
             false -> {
                 let cause: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
-                transition {
+                match {
                     !cause.ok || cause.value <= prev || cause.value > 2 || !single_guard(bytes, cursor_position) -> 255,
                     _ -> {
                         let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(bytes, cursor_position);
@@ -124,7 +126,7 @@ public machine read(
                             true -> decode(|conditions|::read(bytes, locals, locals.count, cursor_position), locals),
                             false -> RoutePredicate { .. }
                         };
-                        transition {
+                        match {
                             !tag.ok || tag.value > 1 || (tag.value == 1 && predicate.subject in |conditions|::Term::Invalid) -> 255,
                             cause.value == 1 -> {
                                 routes.trap = predicate;
@@ -138,7 +140,8 @@ public machine read(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode(
@@ -160,7 +163,7 @@ public machine read(
             true -> clause.right,
             false -> clause.left
         };
-        transition {
+        let outcome: RoutePredicate = match {
             clause.relation == 0 || !valid || !|scalar|::fixed_integer(clause.ty) || clause.ty.width > 64 -> RoutePredicate { .. },
             _ ->
                 match other {
@@ -175,7 +178,8 @@ public machine read(
                         },
                     _ -> RoutePredicate { .. }
                 }
-        }
+        };
+        outcome
     }
 }
 

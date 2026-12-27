@@ -29,10 +29,10 @@ machine exercise(
 
 machine main()
     crashes? Trap {
-    transition exercise(0) && exercise(1) {
+    match exercise(0) && exercise(1) {
         true -> done(),
         false -> wrong()
-    }
+    };
 
     machine done() {
     }

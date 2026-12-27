@@ -24,13 +24,14 @@ machine u64_mul_wide(a: u64, b: u64) -> Pair64 terminates? {
 }
 
 machine guarded_prod_hi(a: u64, b: u64) -> u64 terminates? {
-    transition a <= 4294967295u64 && b <= 4294967295u64 {
+    let outcome: u64 = match a <= 4294967295u64 && b <= 4294967295u64 {
         true -> {
             let prod: u64 = a * b;
             (prod >> 32) + 1
         },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 terminates? {

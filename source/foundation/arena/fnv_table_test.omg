@@ -24,7 +24,8 @@ public trait FnvTableTests {
 public data FnvTableTestFn = machine(bufs: @mutable FnvTableTestBufs) crashes? Trap;
 
 public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: FnvTableTestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_fnv_table_bufs<const Test: FnvTableTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -42,7 +44,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -51,7 +54,8 @@ public machine test_fnv1a_hash_vectors_and_power_of_two_helpers(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact 64-bit FNV-1a reference vectors (matching Rust `fnv_table.rs`).
     require_true(|fnv|::fnv1a_hash_bytes("") == |fnv|::FNV1A_64_OFFSET_BASIS);
     // "a" = 0xaf63dc4c8601ec8c = 12638153115695167455? Let's verify via mix:
@@ -79,7 +83,8 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.large_buckets[..]);
     require_true(!|fnv|::flat_fnv_pair_u32_get(@header, @bufs.pair_entries[..], @bufs.large_buckets[..], 1u32, 2u32).found);
@@ -127,14 +132,27 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     )
         requires index <= 200u32
         terminates by 200u32 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 200u32 {
             false -> {},
-            true -> {
-                let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, index, index * 3u32, (index as u64) + 10u64);
-                require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
-                insert_200(header, entries, buckets, index + 1u32)
-            }
+            true -> insert_200_advance(header, entries, buckets, index)
+        }
+
+        machine insert_200_advance(
+            header: @mutable |fnv|::FlatFnvMapHeader,
+            entries: @mutable [|fnv|::FlatFnvPairU32Entry],
+            buckets: @mutable [u32],
+            index: u32
+        )
+            requires index <= 200u32
+            terminates by 200u32 - index
+            crashes? Trap
+            requires index < 200u32
+        {
+            let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_pair_u32_insert(header, entries, buckets, index, index * 3u32, (index as u64) + 10u64);
+            require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
+            insert_200(header, entries, buckets, index + 1u32)
         }
     }
 
@@ -146,14 +164,27 @@ public machine test_flat_fnv_pair_u32_inserts_rehashes_updates_and_clears(
     )
         requires index <= 200u32
         terminates by 200u32 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 200u32 {
             false -> {},
-            true -> {
-                let got: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_pair_u32_get(header, entries, buckets, index, index * 3u32);
-                require_true(got.found && got.value == (index as u64) + 10u64);
-                verify_200(header, entries, buckets, index + 1u32)
-            }
+            true -> verify_200_advance(header, entries, buckets, index)
+        }
+
+        machine verify_200_advance(
+            header: @|fnv|::FlatFnvMapHeader,
+            entries: @[|fnv|::FlatFnvPairU32Entry],
+            buckets: @[u32],
+            index: u32
+        )
+            requires index <= 200u32
+            terminates by 200u32 - index
+            crashes? Trap
+            requires index < 200u32
+        {
+            let got: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_pair_u32_get(header, entries, buckets, index, index * 3u32);
+            require_true(got.found && got.value == (index as u64) + 10u64);
+            verify_200(header, entries, buckets, index + 1u32)
         }
     }
 }
@@ -162,7 +193,8 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.small_buckets[..]);
 
@@ -208,14 +240,28 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     )
         requires cursor <= limit && limit <= 256u64
         terminates by limit - cursor
-        crashes? Trap {
+        crashes? Trap
+    {
         transition cursor < limit {
             false -> {},
-            true -> {
-                let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(header, entries, buckets, cursor * 13u64 + 1u64, cursor + 100u64);
-                require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
-                insert_range(header, entries, buckets, cursor + 1u64, limit)
-            }
+            true -> insert_range_advance(header, entries, buckets, cursor, limit)
+        }
+
+        machine insert_range_advance(
+            header: @mutable |fnv|::FlatFnvMapHeader,
+            entries: @mutable [|fnv|::FlatFnvU64Entry],
+            buckets: @mutable [u32],
+            cursor: u64,
+            limit: u64
+        )
+            requires cursor <= limit && limit <= 256u64
+            terminates by limit - cursor
+            crashes? Trap
+            requires cursor < limit
+        {
+            let out: |fnv|::FlatFnvInsertOutcome = |fnv|::flat_fnv_u64_insert(header, entries, buckets, cursor * 13u64 + 1u64, cursor + 100u64);
+            require_true(out.status == |fnv|::FNV_INSERT_OK && !out.replaced);
+            insert_range(header, entries, buckets, cursor + 1u64, limit)
         }
     }
 
@@ -228,14 +274,28 @@ public machine test_flat_fnv_u64_rehash_and_negative_twins(
     )
         requires cursor <= limit && limit <= 256u64
         terminates by limit - cursor
-        crashes? Trap {
+        crashes? Trap
+    {
         transition cursor < limit {
             false -> {},
-            true -> {
-                let got: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_u64_get(header, entries, buckets, cursor * 13u64 + 1u64);
-                require_true(got.found && got.value == cursor + 100u64);
-                verify_range(header, entries, buckets, cursor + 1u64, limit)
-            }
+            true -> verify_range_advance(header, entries, buckets, cursor, limit)
+        }
+
+        machine verify_range_advance(
+            header: @|fnv|::FlatFnvMapHeader,
+            entries: @[|fnv|::FlatFnvU64Entry],
+            buckets: @[u32],
+            cursor: u64,
+            limit: u64
+        )
+            requires cursor <= limit && limit <= 256u64
+            terminates by limit - cursor
+            crashes? Trap
+            requires cursor < limit
+        {
+            let got: |fnv|::FlatFnvLookup = |fnv|::flat_fnv_u64_get(header, entries, buckets, cursor * 13u64 + 1u64);
+            require_true(got.found && got.value == cursor + 100u64);
+            verify_range(header, entries, buckets, cursor + 1u64, limit)
         }
     }
 }
@@ -244,7 +304,8 @@ public machine test_flat_fnv_bytes_separates_scopes_and_borrows_lookups(
     bufs: @mutable FnvTableTestBufs
 )
     satisfies FnvTableTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let text_pool: @[u8] = "alphabetagamma";
     mutable header: |fnv|::FlatFnvMapHeader = |fnv|::flat_fnv_header_new();
     |fnv|::fnv_clear_buckets(@mutable bufs.small_buckets[..]);

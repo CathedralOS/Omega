@@ -43,7 +43,7 @@ public data WorkAttribution [copy] {
 public machine work_schedule_identity_new(
     raw: u64
 ) -> WorkScheduleIdentity {
-    match raw > 0u64 {
+    transition raw > 0u64 {
         true -> WorkScheduleIdentity { valid: true, marker: raw },
         _ -> WorkScheduleIdentity { valid: false, marker: 0u64 }
     }
@@ -113,7 +113,7 @@ public machine site_lt(
     left: WorkChargeSite,
     right: WorkChargeSite
 ) -> bool8 {
-    match left.kind != right.kind {
+    transition left.kind != right.kind {
         true -> left.kind < right.kind,
         _ -> left.id < right.id
     }

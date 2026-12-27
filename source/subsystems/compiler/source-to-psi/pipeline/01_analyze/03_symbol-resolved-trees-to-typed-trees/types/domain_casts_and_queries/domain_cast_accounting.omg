@@ -32,8 +32,9 @@ public machine mark_inner_cast_entries(
         outer_count: u64
     ) -> u64
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u64 = match index < sites.length {
             false -> count_outer(sites, @is_inner[..], 0u64, 0u64),
             true -> {
                 let state: CastSite = sites[index];
@@ -51,7 +52,8 @@ public machine mark_inner_cast_entries(
                 };
                 walk(sites, is_inner, index + 1u64, outer_count)
             }
-        }
+        };
+        outcome
     }
 
     machine count_outer(
@@ -61,8 +63,9 @@ public machine mark_inner_cast_entries(
         accumulator: u64
     ) -> u64
         requires index <= sites.length
-        terminates by sites.length - index {
-        transition index < sites.length {
+        terminates by sites.length - index
+    {
+        let outcome: u64 = match index < sites.length {
             false -> accumulator,
             true -> {
                 let e_idx: u64 = sites[index].expr_id as u64;
@@ -76,7 +79,8 @@ public machine mark_inner_cast_entries(
                 };
                 count_outer(sites, is_inner, index + 1u64, next_acc)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -87,7 +91,7 @@ public machine account_domain_cast_run(
     result_atoms: @mutable [bool8]
 ) -> CastAccountResult {
     let step1: CastAccountResult = check_entries(carried_atoms, entries, seen_atoms, result_atoms, 0u64, 0u64, 0u64);
-    match step1.status != 0u8 {
+    transition step1.status != 0u8 {
         true -> step1,
         false -> check_all_carried_accounted(carried_atoms, @seen_atoms[..], 0u64, step1.result_count)
     }
@@ -102,8 +106,9 @@ public machine account_domain_cast_run(
         policy_count: u64
     ) -> CastAccountResult
         requires index <= entries.length
-        terminates by entries.length - index {
-        transition index < entries.length {
+        terminates by entries.length - index
+    {
+        let outcome: CastAccountResult = match index < entries.length {
             false -> CastAccountResult {
                     status: 0u8,
                     result_count: result_count,
@@ -209,7 +214,8 @@ public machine account_domain_cast_run(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_all_carried_accounted(
@@ -219,8 +225,9 @@ public machine account_domain_cast_run(
         result_count: u64
     ) -> CastAccountResult
         requires index <= carried_atoms.length
-        terminates by carried_atoms.length - index {
-        transition index < carried_atoms.length {
+        terminates by carried_atoms.length - index
+    {
+        let outcome: CastAccountResult = match index < carried_atoms.length {
             false -> CastAccountResult {
                     status: 0u8,
                     result_count: result_count,
@@ -244,6 +251,7 @@ public machine account_domain_cast_run(
                     false -> check_all_carried_accounted(carried_atoms, seen_atoms, index + 1u64, result_count)
                 }
             }
-        }
+        };
+        outcome
     }
 }

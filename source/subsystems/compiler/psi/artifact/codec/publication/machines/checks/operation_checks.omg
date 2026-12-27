@@ -22,7 +22,8 @@ machine validate_nonzero_struct_ids(
 ) -> bool8
     requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    terminates by count - offset {
+    terminates by count - offset
+{
     transition {
         offset == count -> true,
         input.struct_ids[first + offset] == 0u64 -> false,
@@ -39,17 +40,19 @@ machine validate_sorted_domain_ids(
 ) -> bool8
     requires offset <= count, first <= input.struct_id_count, count <= input.struct_id_count - first
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS, input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
-    terminates by count - offset {
-    transition offset == count {
+    terminates by count - offset
+{
+    let outcome: bool8 = match offset == count {
         true -> true,
         _ -> {
             let did: u64 = input.struct_ids[first + offset];
-            transition did > prev && |machine_graph|::find_domain_by_id_top(input, did, 0u64) < input.structural_domain_count {
+            match did > prev && |machine_graph|::find_domain_by_id_top(input, did, 0u64) < input.structural_domain_count {
                 true -> validate_sorted_domain_ids(input, first, count, offset + 1u64, did),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_struct_op_result(
@@ -61,14 +64,15 @@ machine validate_struct_op_result(
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
     requires input.structural_domain_count <= |canon|::CANONICAL_MAX_STRUCTURAL_DOMAINS
     requires input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
-    requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS {
-    match {
+    requires input.path_qual_count <= |canon|::CANONICAL_MAX_PATH_QUALS, input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS
+{
+    let outcome: bool8 = match {
         sop.result_kind == |bwire|::TAG_OP_RESULT_UNIT -> operation.result.id == 0u64 && sop.result_idx == 0u32,
         sop.result_kind == |bwire|::TAG_OP_RESULT_SCALAR ->
             operation.result.id != 0u64 && operation.result.scalar_type.tag != 0u8 && operation.result.scalar_type.tag != 255u8 && sop.result_idx == 0u32,
         sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL -> {
             let ridx: u64 = sop.result_idx as u64;
-            transition operation.result.id == 0u64 && ridx < input.struct_op_result_count {
+            match operation.result.id == 0u64 && ridx < input.struct_op_result_count {
                 false -> false,
                 true -> {
                     let range_value: |canon|::PublishedStructOpResult = input.struct_op_results[ridx];
@@ -89,7 +93,8 @@ machine validate_struct_op_result(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Fixed arrays of plain primitive values use first_a/count_a in struct_ids.
@@ -102,8 +107,9 @@ machine literal_destination(
     remaining: u64
 ) -> bool8
     requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         destination == 0 || remaining == 0 || slot >= input.structural_place_count || slot >= input.structural_places.length -> false,
         input.structural_places[slot].place_id != destination -> literal_destination(input, destination, slot + 1, remaining - 1),
         _ -> {
@@ -111,7 +117,8 @@ machine literal_destination(
             let at: u64 = |machine_graph|::find_structural_type_slot_top(input, kind.id_a, 0);
             kind.tag == |places|::PLACE_BYTE_SEQUENCE_LITERAL && at < input.structural_type_count && at < input.structural_types.length && |canon|::shared_byte_view(input.structural_types[at])
         }
-    }
+    };
+    outcome
 }
 
 machine validate_fixed_array(
@@ -122,11 +129,12 @@ machine validate_fixed_array(
     first_op: u64,
     preceding: u64
 ) -> bool8
-    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES {
+    requires input.structural_type_count <= |canon|::CANONICAL_MAX_STRUCTURAL_TYPES
+{
     let result_index: u64 = sop.result_idx as u64;
     let first: u64 = sop.first_a as u64;
     let count: u64 = sop.count_a as u64;
-    transition {
+    let outcome: bool8 = match {
         sop.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL || result_index >= input.struct_op_result_count || result_index >= input.struct_op_results.length ->
             false,
         first > input.struct_id_count || count > input.struct_id_count - first || first > input.struct_ids.length || count > input.struct_ids.length - first ->
@@ -134,12 +142,12 @@ machine validate_fixed_array(
         _ -> {
             let result: |canon|::PublishedStructOpResult = input.struct_op_results[result_index];
             let slot: u64 = |machine_graph|::find_structural_type_slot_top(input, result.structural_type, 0);
-            transition {
+            match {
                 slot >= input.structural_type_count || slot >= input.structural_types.length -> false,
                 _ -> {
                     let array: |canon|::PublishedStructuralTypeSpec = input.structural_types[slot];
                     let leaf: u64 = |machine_graph|::find_structural_type_slot_top(input, array.target_type, 0);
-                    transition {
+                    match {
                         array.shape_tag != |stype|::TAG_FIXED_ARRAY || leaf >= input.structural_type_count || leaf >= input.structural_types.length -> false,
                         _ -> {
                             let element: |canon|::PublishedStructuralTypeSpec = input.structural_types[leaf];
@@ -155,7 +163,7 @@ machine validate_fixed_array(
                                 true -> |foundations|::MULT_UNRESTRICTED,
                                 false -> |foundations|::MULT_AFFINE
                             };
-                            transition {
+                            match {
                                 array.multiplicity != result.multiplicity || element.multiplicity != result.multiplicity -> false,
                                 sop.op_tag == |sop_enc|::OP_ESTABLISH_STRUCTURAL_ARRAY ->
                                     home && (unrestricted || |canon|::affine_record_array(array, element)) && result.qual_count == 0 && result.proj_qual_count == 0
@@ -199,7 +207,8 @@ machine validate_fixed_array(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operation_result_home(
@@ -209,17 +218,19 @@ machine operation_result_home(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 || first >= input.structural_place_count || first >= input.structural_places.length -> false,
         _ -> {
             let place: |canon|::PublishedStructuralPlace = input.structural_places[first];
-            transition place.place_id == result.place_id {
+            match place.place_id == result.place_id {
                 true -> |canon|::is_operation_result(place, producer, result.structural_type),
                 false -> operation_result_home(input, result, producer, first + 1, count - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Whole structural arguments must belong to this machine. Like scalar
@@ -235,13 +246,14 @@ machine structural_elements(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         first >= input.struct_ids.length -> false,
         _ -> {
             let source: u64 = input.struct_ids[first];
-            transition source != 0 && source != destination && (!consume || distinct(input, source, first + 1, count - 1)) && (parameter(
+            match source != 0 && source != destination && (!consume || distinct(input, source, first + 1, count - 1)) && (parameter(
                     input,
                     source,
                     element,
@@ -252,7 +264,8 @@ machine structural_elements(
                 true -> structural_elements(input, owner, first_op, preceding, element, consume, destination, first + 1, count - 1)
             }
         }
-    }
+    };
+    outcome
 
     // These operands are whole places. Equal roots overlap even if
     // the caller supplied them through distinct SSA loads.
@@ -262,7 +275,8 @@ machine structural_elements(
         first: u64,
         count: u64
     ) -> bool8
-        terminates by count {
+        terminates by count
+    {
         transition {
             count == 0 -> true,
             first >= input.struct_ids.length || input.struct_ids[first] == place -> false,
@@ -277,17 +291,19 @@ machine structural_elements(
         start: u64,
         count: u64
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 || start >= input.structural_param_count || start >= input.structural_params.length -> false,
             _ -> {
                 let row: |canon|::PublishedStructuralParam = input.structural_params[start];
-                transition row.place_id == place {
+                match row.place_id == place {
                     true -> row.access == |decl_tags|::ACCESS_OWNED && row.structural_type == element,
                     false -> parameter(input, place, element, start + 1, count - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine produced(
@@ -297,8 +313,9 @@ machine structural_elements(
         start: u64,
         count: u64
     ) -> bool8
-        terminates by count {
-        transition {
+        terminates by count
+    {
+        let outcome: bool8 = match {
             count == 0 || start >= input.op_count || start >= input.ops.length -> false,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[start];
@@ -311,12 +328,13 @@ machine structural_elements(
                             && input.struct_op_results[index].place_id == place && input.struct_op_results[index].structural_type == element
                     }
                 };
-                transition found {
+                match found {
                     true -> true,
                     false -> produced(input, place, element, start + 1, count - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -329,19 +347,21 @@ machine scalar_elements(
     first: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         first >= input.struct_ids.length || input.struct_ids[first] == 0 -> false,
         _ -> {
             let actual: |scalar|::ScalarType = element_type(input, input.struct_ids[first], owner.first_param, owner.param_count, first_op, preceding);
             let wire: |places|::ScalarTypeWire = |canon|::publication_type(actual);
-            transition actual.tag == wire.tag && wire.tag == leaf.tag && wire.sub_tag == leaf.sub_tag && wire.width_bits == leaf.width_bits && wire.contract_id == leaf.contract_id {
+            match actual.tag == wire.tag && wire.tag == leaf.tag && wire.sub_tag == leaf.sub_tag && wire.width_bits == leaf.width_bits && wire.contract_id == leaf.contract_id {
                 true -> scalar_elements(input, owner, first_op, preceding, leaf, first + 1, count - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine element_type(
@@ -352,17 +372,19 @@ machine element_type(
     first_op: u64,
     ops: u64
 ) -> |scalar|::ScalarType
-    terminates by params {
-    transition {
+    terminates by params
+{
+    let outcome: |scalar|::ScalarType = match {
         params > 0 && first_param < input.param_count && first_param < input.params.length -> {
             let param: |scalar|::ScalarValue = input.params[first_param].value;
-            transition param.id == value {
+            match param.id == value {
                 true -> param.scalar_type,
                 false -> element_type(input, value, first_param + 1, params - 1, first_op, ops)
             }
         },
         _ -> preceding_type(input, value, first_op, ops)
-    }
+    };
+    outcome
 }
 
 machine preceding_type(
@@ -371,17 +393,19 @@ machine preceding_type(
     first_op: u64,
     ops: u64
 ) -> |scalar|::ScalarType
-    terminates by ops {
-    transition {
+    terminates by ops
+{
+    let outcome: |scalar|::ScalarType = match {
         ops > 0 && first_op < input.op_count && first_op < input.ops.length -> {
             let result: |scalar|::ScalarValue = input.ops[first_op].result;
-            transition result.id == value {
+            match result.id == value {
                 true -> result.scalar_type,
                 false -> preceding_type(input, value, first_op + 1, ops - 1)
             }
         },
         _ -> |scalar|::unknown_type()
-    }
+    };
+    outcome
 }
 
 // Match the primitive local and the zero offset in this block. Do not
@@ -397,7 +421,7 @@ machine valid_scalar_view(
     let stored: u64 = view.id_b;
     let arg: u64 = view.first_a as u64;
     let destination: u64 = view.result_idx as u64;
-    transition {
+    let outcome: bool8 = match {
         preceding < 2 || first > input.ops.length || preceding > input.ops.length - first -> false,
         view.count_a != 1 || arg >= input.struct_arg_count || arg >= input.struct_args.length -> false,
         view.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL || destination >= input.struct_op_result_count || destination >= input.struct_op_results.length ->
@@ -410,7 +434,7 @@ machine valid_scalar_view(
             let zero: |scalar|::ScalarOperation = input.ops[first + preceding - 1];
             let start: u64 = owner.first_structural_place as u64;
             let count: u64 = owner.structural_place_count as u64;
-            transition {
+            match {
                 source.access != |decl_tags|::ACCESS_SHARED_BORROW || source.seg_count != 0 || source.place_id == result.place_id -> false,
                 result.multiplicity != |decl_tags|::MULTIPLICITY_AFFINE || !|canon|::scalar_view_storage(input, result.structural_type, stored) -> false,
                 !operation_result_home(input, result, producer, start, count) -> false,
@@ -421,7 +445,7 @@ machine valid_scalar_view(
                 _ -> {
                     let cell: |canon|::PublishedStructOp = input.struct_ops[operation];
                     let source_value: u64 = cell.result_idx as u64;
-                    transition {
+                    match {
                         cell.op_tag != |sop_enc|::OP_ESTABLISH_PRIMITIVE_LOCAL || cell.flag || cell.result_kind != |bwire|::TAG_OP_RESULT_STRUCTURAL -> false,
                         source_value >= input.struct_op_result_count || source_value >= input.struct_op_results.length || stored == 0 || stored > input.structural_types.length ->
                             false,
@@ -438,7 +462,8 @@ machine valid_scalar_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The checked publisher emits a fresh length immediately before each
@@ -450,7 +475,7 @@ machine measured_source(
     access: |canon|::PublishedStructOp,
     tag: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         preceding == 0 || first_op >= input.ops.length || preceding > input.ops.length - first_op -> false,
         _ -> {
             let length_id: u64 = match access.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE {
@@ -459,7 +484,7 @@ machine measured_source(
             };
             let producer: |scalar|::ScalarOperation = input.ops[first_op + (preceding - 1)];
             let slot: u64 = producer.constant;
-            transition {
+            match {
                 producer.kind != |canon|::OP_STRUCTURAL_DISPATCH || producer.result.id != length_id -> false,
                 slot >= input.struct_op_count || slot >= input.struct_ops.length -> false,
                 _ -> {
@@ -468,7 +493,8 @@ machine measured_source(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The operation carries no width tag. A read takes its width from
@@ -484,7 +510,7 @@ machine valid_byte_access(
 ) -> bool8 {
     let write: bool8 = row.op_tag == |sop_enc|::OP_BYTE_SEQUENCE_WRITE;
     let mutable_view: bool8 = access == |decl_tags|::ACCESS_MUTABLE_BORROW;
-    transition {
+    let outcome: bool8 = match {
         row.id_a == 0 || row.id_b == 0 || row.id_c == 0 || preceding == 0 -> false,
         !measured_source(input, first, preceding, row, |sop_enc|::OP_BYTE_SEQUENCE_LENGTH) -> false,
         write && (!mutable_view || row.result_kind != |bwire|::TAG_OP_RESULT_UNIT || row.id_d == 0 || row.id_a == row.id_c || row.id_b == row.id_c) -> false,
@@ -501,7 +527,8 @@ machine valid_byte_access(
                 |scalar|::unsigned_type(32)
             ) || |scalar|::same_type(carrier, |scalar|::unsigned_type(64)))
         }
-    }
+    };
+    outcome
 }
 
 machine validate_one_struct_op(
@@ -524,8 +551,9 @@ machine validate_one_struct_op(
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
     requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
-    transition operation.id != 0u64 && operation.constant < input.struct_op_count {
+    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+{
+    let outcome: bool8 = match operation.id != 0u64 && operation.constant < input.struct_op_count {
         false -> false,
         true -> {
             let sop: |canon|::PublishedStructOp = input.struct_ops[operation.constant];
@@ -535,14 +563,14 @@ machine validate_one_struct_op(
             let fb: u64 = sop.first_b as u64;
             let cb: u64 = sop.count_b as u64;
             let args_ok: bool8 = operation.argument_start <= input.arg_count && operation.argument_count <= input.arg_count - operation.argument_start;
-            transition res_ok && args_ok {
+            match res_ok && args_ok {
                 false -> false,
                 true -> {
-                    transition sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
+                    match sop.op_tag == |sop_enc|::OP_BOUNDARY_CALL {
                         true -> {
                             let bm_slot: u64 = |machine_graph|::find_boundary_by_id_top(input, sop.id_a, 0u64);
-                            transition bm_slot < input.boundary_machine_count && |operand_paths|::materialize_struct_args(input, fa, ca, sargs)
-                                    && fb <= input.struct_id_count && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64) {
+                            match bm_slot < input.boundary_machine_count && |operand_paths|::materialize_struct_args(input, fa, ca, sargs) && fb <= input.struct_id_count
+                                    && cb <= input.struct_id_count - fb && validate_nonzero_struct_ids(input, fb, cb, 0u64) {
                                 false -> false,
                                 true -> {
                                     let bm: |canon|::PublishedBoundaryMachineSpec = input.boundary_machines[bm_slot];
@@ -565,7 +593,7 @@ machine validate_one_struct_op(
                                             )
                                         }
                                     };
-                                    transition valid && prev < |canon|::CANONICAL_MAX_OPS {
+                                    match valid && prev < |canon|::CANONICAL_MAX_OPS {
                                         false -> false,
                                         true -> {
                                             scratch.ext_exit_count[m_idx] = prev + 1u64;
@@ -584,7 +612,7 @@ machine validate_one_struct_op(
                                     // value_foundations.rs::validate_establish_zeroed_structural
                                     // requires a nonlinear result in this machine's own operation place.
                                     let index: u64 = sop.result_idx as u64;
-                                    transition sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count {
+                                    match sop.result_kind == |bwire|::TAG_OP_RESULT_STRUCTURAL && index < input.struct_op_result_count {
                                         false -> false,
                                         true -> {
                                             let result: |canon|::PublishedStructOpResult = input.struct_op_results[index];
@@ -808,7 +836,8 @@ machine validate_one_struct_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_ops_in_block(
@@ -831,8 +860,9 @@ machine validate_ops_in_block(
     requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
     requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
     requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
-    match offset == count {
+    requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+{
+    transition offset == count {
         true -> true,
         false -> validate_ops_with_scratch(input, scratch, m_idx, first_op, count, offset)
     }
@@ -857,7 +887,8 @@ machine validate_ops_in_block(
         requires input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS
         requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
-        requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS {
+        requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
+    {
         mutable sargs: [|spwire|::StructuralArgument; |canon|::CANONICAL_MAX_DECL_MIXED_PARAMS];
         validate_ops_loop(input, scratch, m_idx, first_op, count, offset, @mutable sargs[..])
     }
@@ -884,8 +915,9 @@ machine validate_ops_in_block(
         requires input.record_field_init_count <= |canon|::CANONICAL_MAX_RECORD_FIELD_INITS
         requires input.struct_op_result_count <= |canon|::CANONICAL_MAX_STRUCT_OP_RESULTS
         requires input.struct_op_count <= |canon|::CANONICAL_MAX_STRUCT_OP_ROWS
-        terminates by count - offset {
-        transition offset == count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset == count {
             true -> true,
             _ -> {
                 let operation: |scalar|::ScalarOperation = input.ops[first_op + offset];
@@ -893,11 +925,12 @@ machine validate_ops_in_block(
                     false -> true,
                     true -> validate_one_struct_op(input, scratch, m_idx, first_op, offset, operation, sargs)
                 };
-                transition ok {
+                match ok {
                     true -> validate_ops_loop(input, scratch, m_idx, first_op, count, offset + 1u64, sargs),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }

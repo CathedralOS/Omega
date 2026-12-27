@@ -70,23 +70,23 @@ public machine parse_data_definition(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
+    let outcome: DataResult = match parse_header(source, stream, cursor, generation, is_public, boundary, storage, stack) {
         Header::Incomplete -> DataResult::Incomplete,
         Header::Refused { error } -> DataResult::Refused { error: error },
         Header::Parsed { owner, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
-            transition {
+            match {
                 boundary && |facts|::starts_requirement(source, stream, rest) -> refused(stream, rest, |expected|::DataError::OpaquePredicate),
                 boundary -> {
-                    transition |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
+                    match |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
                         |domains|::Selection::Incomplete -> DataResult::Incomplete,
                         |domains|::Selection::Refused { error } -> DataResult::Refused { error: error },
                         |domains|::Selection::Parsed { handle, rest as tail } -> {
                             mutable complete: |decl|::DataDefinition = owner;
                             complete.access_policy = handle;
-                            transition |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
+                            match |input|::cursor_code(stream, tail) == |input|::PUNCT_SEMICOLON {
                                 true -> DataResult::Parsed {
                                         item: DataItem::Definition { definition: complete },
                                         rest: |input|::cursor_advance(stream, tail)
@@ -122,7 +122,8 @@ public machine parse_data_definition(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Header [copy] {
@@ -143,24 +144,16 @@ machine parse_header(
 ) -> Header
     crashes? Trap
 {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Header = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Header::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-            transition |keywords|::lexeme_equals(word, "Slice") {
+            match |keywords|::lexeme_equals(word, "Slice") {
                 true -> Header::Refused {
                         error: |expected|::data_error(stream, rest, |expected|::DataError::ReservedSlice)
                     },
                 false -> {
-                    transition |generics|::parse_generic_parameters_with_stack(
-                            source,
-                            stream,
-                            rest,
-                            generation,
-                            |generics|::Syntax::DataDeclaration,
-                            storage,
-                            stack
-                        ) {
+                    match |generics|::parse_generic_parameters_with_stack(source, stream, rest, generation, |generics|::Syntax::DataDeclaration, storage, stack) {
                         |generics|::Result::Incomplete -> Header::Incomplete,
                         |generics|::Result::Refused { error, site } -> Header::Refused { error: |expected|::generic_error(stream, site, error) },
                         |generics|::Result::Parsed { binders, after_header } ->
@@ -169,7 +162,8 @@ machine parse_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_properties(
@@ -186,14 +180,14 @@ machine parse_properties(
 ) -> Header
     crashes? Trap
 {
-    transition |props|::parse_property_brackets(source, stream, cursor) {
+    let outcome: Header = match |props|::parse_property_brackets(source, stream, cursor) {
         |props|::PropertyResult::Expected { site, code } -> Header::Refused { error: |expected|::token(stream, site, code) },
         |props|::PropertyResult::Refused { site, issue } ->
             Header::Refused {
                 error: |expected|::data_error(stream, site, |expected|::DataError::Property { property_error: issue })
             },
         |props|::PropertyResult::Parsed { properties, rest } -> {
-            transition |requirements|::parse_machine_parameter_contracts(source, stream, rest, generation) {
+            match |requirements|::parse_machine_parameter_contracts(source, stream, rest, generation) {
                 |requirements|::Result::Identifier { refusal } -> Header::Refused { error: |expected|::identifier(refusal) },
                 |requirements|::Result::Refused { issue, site } -> Header::Refused { error: |expected|::requirement_error(stream, site, issue) },
                 |requirements|::Result::Absent -> {
@@ -208,10 +202,10 @@ machine parse_properties(
                         },
                         ..
                     };
-                    transition boundary {
+                    match boundary {
                         true -> Header::Parsed { owner: owner, rest: rest },
                         false -> {
-                            transition |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
+                            match |domains|::parse_data_access_policy(source, stream, rest, generation, storage, stack) {
                                 |domains|::Selection::Incomplete -> Header::Incomplete,
                                 |domains|::Selection::Refused { error } -> Header::Refused { error: error },
                                 |domains|::Selection::Parsed { handle, rest as tail } -> {
@@ -225,7 +219,8 @@ machine parse_properties(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // All written requires lists contribute to one contiguous fact span.
@@ -246,13 +241,13 @@ machine parse_default_domain(
     crashes? Trap
 {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
+    let outcome: DataResult = match {
         |facts|::starts_requirement(source, stream, cursor) -> {
-            transition remaining == 0 {
+            match remaining == 0 {
                 true -> DataResult::Incomplete,
                 false -> {
                     let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
-                    transition |expected|::fact_result(stream, start, result) {
+                    match |expected|::fact_result(stream, start, result) {
                         |expected|::FactResult::Parsed { rest } ->
                             parse_default_domain(source, stream, rest, generation, owner, first, clauses, storage, stack, remaining - 1),
                         |expected|::FactResult::Refused { error } -> DataResult::Refused { error: error },
@@ -262,11 +257,11 @@ machine parse_default_domain(
             }
         },
         owner.access_policy.arena_index == 0 -> {
-            transition |domains|::parse_data_access_policy(source, stream, cursor, generation, storage, stack) {
+            match |domains|::parse_data_access_policy(source, stream, cursor, generation, storage, stack) {
                 |domains|::Selection::Incomplete -> DataResult::Incomplete,
                 |domains|::Selection::Refused { error } -> DataResult::Refused { error: error },
                 |domains|::Selection::Parsed { handle, rest } -> {
-                    transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
+                    match |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_BRACE {
                         false -> DataResult::Refused {
                                 error: |expected|::token(stream, rest, |input|::PUNCT_LEFT_BRACE)
                             },
@@ -320,7 +315,8 @@ machine parse_default_domain(
         _ -> DataResult::Refused {
                 error: |expected|::token(stream, cursor, |input|::PUNCT_LEFT_BRACE)
             }
-    }
+    };
+    outcome
 }
 
 machine has_some(
@@ -331,17 +327,18 @@ machine has_some(
     terminates by 4294967295u32 - at
 {
     let start: u64 = parameters.start.arena_index as u64;
-    transition at >= parameters.count || start == 0 {
+    let outcome: bool8 = match at >= parameters.count || start == 0 {
         true -> false,
         false -> {
             let index: u64 = (start - 1) + (at as u64);
-            transition {
+            match {
                 index >= page.types.length -> false,
                 |decl|::gen_types_get(page, index).kind in |decl|::TypeParameterKind::SomeType -> true,
                 _ -> has_some(page, parameters, at + 1u32)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_carrier(
@@ -355,13 +352,13 @@ machine finish_carrier(
     reaches |vm|::OsPageMemory
     crashes? Trap
 {
-    transition target {
+    let outcome: DataResult = match target {
         |aliases|::Result::Incomplete -> DataResult::Incomplete,
         |aliases|::Result::Refused { error } -> DataResult::Refused { error: error },
         |aliases|::Result::Parsed { handle, rest } -> {
             let multiplicity: u8 = owner.properties.multiplicity;
             let code: u8 = |input|::cursor_code(stream, rest);
-            transition {
+            match {
                 code == |input|::PUNCT_SEMICOLON && has_some(@storage.generics, owner.generics.type_parameters, 0u32) ->
                     refused(stream, rest, |expected|::DataError::AliasSome),
                 code == |input|::PUNCT_SEMICOLON && owner.access_policy.arena_index != 0 -> refused(stream, rest, |expected|::DataError::AliasAccessPolicy),
@@ -385,7 +382,7 @@ machine finish_carrier(
                 multiplicity == |semantics|::MULTIPLICITY_LINEAR -> refused(stream, rest, |expected|::DataError::LinearQuotient),
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_PERCENT -> {
                     let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-                    transition |quotients|::parse(source, stream, start, handle, storage, stack) {
+                    match |quotients|::parse(source, stream, start, handle, storage, stack) {
                         |quotients|::Result::Incomplete -> DataResult::Incomplete,
                         |quotients|::Result::Refused { error } -> DataResult::Refused { error: error },
                         |quotients|::Result::Parsed { quotient, rest as next } -> {
@@ -403,7 +400,8 @@ machine finish_carrier(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data MemberResult [copy] {
@@ -424,10 +422,11 @@ machine named(
     generation: u32,
     identity: |numbers|::OptU64
 ) -> Head {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Head = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Head::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> Head::Named { identity: identity, name: member, rest: rest }
-    }
+    };
+    outcome
 }
 
 // Only the two-token introducer retires a number. In particular, retired:
@@ -443,17 +442,17 @@ machine take_head(
     let next: u8 = |input|::cursor_code(stream, after);
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let retired: bool8 = next == HASH && |keywords|::lexeme_equals(word, "retired");
-    transition {
+    let outcome: Head = match {
         retired || |input|::cursor_code(stream, cursor) == HASH -> {
             let number: |input|::ParserCursor = match retired {
                 true -> |input|::cursor_advance(stream, after),
                 false -> after
             };
             let code: u8 = |input|::cursor_code(stream, number);
-            transition |literals|::take_integer_literal(source, stream, number) {
+            match |literals|::take_integer_literal(source, stream, number) {
                 |literals|::IntegerResult::Taken { value, rest,.. } -> {
                     let id: |numbers|::OptU64 = |numbers|::int_lit_value_u64(value);
-                    transition {
+                    match {
                         !id.some -> Head::Refused {
                                 error: |expected|::data_error(stream, number, |expected|::DataError::IdentityOverflow)
                             },
@@ -462,7 +461,7 @@ machine take_head(
                     }
                 },
                 |literals|::IntegerResult::Invalid -> {
-                    transition code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
+                    match code >= |tokens|::INT_BASE && code < |tokens|::FLOAT_BASE {
                         true -> Head::Refused {
                                 error: |expected|::expression_error(stream, number, |expr_state|::ExpressionError::InvalidInteger)
                             },
@@ -484,7 +483,8 @@ machine take_head(
                 error: |expected|::data_error(stream, cursor, |expected|::DataError::Version)
             },
         _ -> named(stream, cursor, generation, |numbers|::OptU64 { .. })
-    }
+    };
+    outcome
 }
 
 machine retire(
@@ -492,14 +492,15 @@ machine retire(
     number: u64
 ) -> bool8 {
     let slot: u64 = page.count;
-    transition slot < page.values.length {
+    let outcome: bool8 = match slot < page.values.length {
         false -> false,
         true -> {
             |trees|::retired_values_set(page, slot, number);
             page.count = slot + 1;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine parse_data_members(
@@ -554,10 +555,10 @@ machine parse_data_members_fast(
     let slot: u64 = storage.data_member_count;
     let cur_pos: u64 = cursor.pos as u64;
     let in_slices: bool8 = limit <= kinds.length && limit < starts.length;
-    transition remaining > 0u64 && in_slices && cur_pos < limit && slot < storage.data_members.length {
+    let outcome: DataResult = match remaining > 0u64 && in_slices && cur_pos < limit && slot < storage.data_members.length {
         true -> {
             let name_code: u8 = kinds[cur_pos];
-            transition name_code == |tokens|::KIND_IDENTIFIER {
+            match name_code == |tokens|::KIND_IDENTIFIER {
                 false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
                 true -> {
                     let n_start: u32 = starts[cur_pos];
@@ -621,7 +622,7 @@ machine parse_data_members_fast(
                         && semi_code == |input|::PUNCT_SEMICOLON && scope.retired <= retired && retired <= storage.retired_members.values.length
                         && scope.first <= slot && name_slot < storage.type_references.names.length && name_slot < 4294967295u64 && node_slot < storage.type_references.nodes.length
                         && node_slot < 4294967295u64 && semi_pos < limit;
-                    transition can_fast_field {
+                    match can_fast_field {
                         false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
                         true -> {
                             let t_start: u32 = starts[type_pos];
@@ -632,7 +633,7 @@ machine parse_data_members_fast(
                                 false -> 0u8
                             };
                             let maybe_retired_type: bool8 = (t_len == 4u32 && tb0 == 98u8) || (t_len == 3u32 && tb0 == 100u8);
-                            transition maybe_retired_type {
+                            match maybe_retired_type {
                                 true -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining),
                                 false -> {
                                     let wrote_field: bool8 = write_fast_data_field(
@@ -647,7 +648,7 @@ machine parse_data_members_fast(
                                         t_start,
                                         t_end
                                     );
-                                    transition wrote_field {
+                                    match wrote_field {
                                         false -> DataResult::Incomplete,
                                         true -> {
                                             mutable next_scope: |members|::Scope = scope;
@@ -692,7 +693,8 @@ machine parse_data_members_fast(
             }
         },
         false -> parse_data_members_slow(source, stream, cursor, generation, owner, scope, clauses, storage, stack, remaining)
-    }
+    };
+    outcome
 }
 
 machine write_fast_data_field(
@@ -712,7 +714,7 @@ machine write_fast_data_field(
     let tref_names: @mutable [|ids|::Identifier] = |dyn|::as_mut_slice::<|ids|::Identifier>(@mutable storage.type_references.names);
     let tref_nodes: @mutable [|type_ir|::TypeReferenceNode] = |dyn|::as_mut_slice::<|type_ir|::TypeReferenceNode>(@mutable storage.type_references.nodes);
     let dm_rows: @mutable [|decl|::DataMember] = |dyn|::as_mut_slice::<|decl|::DataMember>(@mutable storage.data_members);
-    transition name_slot < tref_names.length && node_slot < tref_nodes.length && slot < dm_rows.length {
+    let outcome: bool8 = match name_slot < tref_names.length && node_slot < tref_nodes.length && slot < dm_rows.length {
         false -> false,
         true -> {
             let t_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -754,7 +756,8 @@ machine write_fast_data_field(
             storage.data_member_count = slot + 1u64;
             true
         }
-    }
+    };
+    outcome
 }
 
 machine parse_data_members_slow(
@@ -775,12 +778,12 @@ machine parse_data_members_slow(
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: DataResult = match {
         scope.retired > retired || retired > storage.retired_members.values.length -> DataResult::Incomplete,
         scope.first > slot || slot > storage.data_members.length -> DataResult::Incomplete,
         code == |input|::PUNCT_RIGHT_BRACE -> {
             let verdict: |members|::Verdict = |members|::validate(scope, retired);
-            transition verdict {
+            match verdict {
                 |members|::Verdict::Mixed -> refused(stream, cursor, |expected|::DataError::Mixed),
                 |members|::Verdict::Valid -> {
                     mutable definition: |decl|::DataDefinition = owner;
@@ -796,11 +799,11 @@ machine parse_data_members_slow(
         },
         remaining == 0 || code == DATA -> DataResult::Incomplete,
         _ -> {
-            transition take_head(source, stream, cursor, generation, false) {
+            match take_head(source, stream, cursor, generation, false) {
                 Head::Refused { error } -> DataResult::Refused { error: error },
                 Head::Retired { identity, rest } -> {
                     let next: |members|::Scope = |members|::record(storage, scope, identity, true, retired);
-                    transition {
+                    match {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
                             DataResult::Refused {
                                 error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
@@ -822,10 +825,10 @@ machine parse_data_members_slow(
                     }
                 },
                 Head::Named { identity, name, rest } -> {
-                    transition slot < storage.data_members.length {
+                    match slot < storage.data_members.length {
                         false -> DataResult::Incomplete,
                         true -> {
-                            transition parse_member(source, stream, rest, generation, name, identity, clauses, storage, stack) {
+                            match parse_member(source, stream, rest, generation, name, identity, clauses, storage, stack) {
                                 MemberResult::Incomplete -> DataResult::Incomplete,
                                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                                 MemberResult::Parsed { entry, rest as tail } -> {
@@ -846,7 +849,8 @@ machine parse_data_members_slow(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_member(
@@ -879,7 +883,7 @@ machine parse_member(
         _ -> |members|::MEMBER_NEXT_OTHER
     };
     let action: u64 = |members|::classify_data_member_introducer(head, following, false);
-    transition {
+    let outcome: MemberResult = match {
         action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table, stack),
         action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
             MemberResult::Refused {
@@ -890,12 +894,12 @@ machine parse_member(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
             },
         _ -> {
-            transition parse_field(source, stream, rest, generation, member, identity, false, clauses, table, stack) {
+            match parse_field(source, stream, rest, generation, member, identity, false, clauses, table, stack) {
                 FieldResult::Incomplete -> MemberResult::Incomplete,
                 FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                 FieldResult::Parsed { field, rest as next } -> {
                     let tail: u8 = |input|::cursor_code(stream, next);
-                    transition {
+                    match {
                         tail == EQUAL ->
                             MemberResult::Refused {
                                 error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
@@ -909,7 +913,8 @@ machine parse_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_case(
@@ -923,7 +928,7 @@ machine parse_case(
 ) -> MemberResult
     crashes? Trap
 {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: MemberResult = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> MemberResult::Refused { error: |expected|::identifier(refusal) },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let first: u64 = table.payload_field_count;
@@ -933,7 +938,7 @@ machine parse_case(
                 payload: true,
                 ..
             };
-            transition |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
+            match |input|::cursor_code(stream, rest) == |input|::PUNCT_LEFT_PAREN {
                 false -> finish_case(source, stream, rest, member, identity, |spans|::PageHandleSpan { .. }, |spans|::PageHandleSpan { .. }),
                 true ->
                     payload_fields(
@@ -950,7 +955,8 @@ machine parse_case(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Fields are checked first, followed by tombstones in source order, as
@@ -974,13 +980,13 @@ machine payload_fields(
     let end: u64 = table.retired_payload_fields.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
+    let outcome: MemberResult = match {
         scope.retired > end || end > table.retired_payload_fields.values.length -> MemberResult::Incomplete,
         scope.first > slot || slot > table.payload_fields.length -> MemberResult::Incomplete,
         code == |input|::PUNCT_RIGHT_PAREN -> {
             let complete: |members|::Scope = check_retired_payload(table, scope, scope.retired, end);
             let verdict: |members|::Verdict = |members|::validate(complete, end);
-            transition verdict in |members|::Verdict::Valid {
+            match verdict in |members|::Verdict::Valid {
                 false ->
                     MemberResult::Refused {
                         error: |expected|::data_error(stream, after, |expected|::DataError::Numbering { cases: false, payload: true, issue: verdict })
@@ -999,11 +1005,11 @@ machine payload_fields(
         },
         remaining == 0 -> MemberResult::Incomplete,
         _ -> {
-            transition take_head(source, stream, cursor, generation, true) {
+            match take_head(source, stream, cursor, generation, true) {
                 Head::Refused { error } -> MemberResult::Refused { error: error },
                 Head::Retired { identity as number, rest } -> {
                     let separator: u8 = |input|::cursor_code(stream, rest);
-                    transition {
+                    match {
                         separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
                             MemberResult::Refused {
                                 error: |expected|::token(stream, rest, |input|::PUNCT_RIGHT_PAREN)
@@ -1013,12 +1019,12 @@ machine payload_fields(
                     }
                 },
                 Head::Named { name as member, identity as number, rest } -> {
-                    transition parse_simple_field(source, stream, rest, generation, member, number, true, table, stack) {
+                    match parse_simple_field(source, stream, rest, generation, member, number, true, table, stack) {
                         FieldResult::Incomplete -> MemberResult::Incomplete,
                         FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                         FieldResult::Parsed { field, rest as next } -> {
                             let separator: u8 = |input|::cursor_code(stream, next);
-                            transition {
+                            match {
                                 separator != |input|::PUNCT_COMMA && separator != |input|::PUNCT_RIGHT_PAREN ->
                                     MemberResult::Refused {
                                         error: |expected|::token(stream, next, |input|::PUNCT_RIGHT_PAREN)
@@ -1047,17 +1053,19 @@ machine payload_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine after_separator(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> |input|::ParserCursor {
-    match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
+    let outcome: |input|::ParserCursor = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_COMMA {
         true -> |input|::cursor_advance(stream, cursor),
         false -> cursor
-    }
+    };
+    outcome
 }
 
 machine check_retired_payload(
@@ -1069,7 +1077,7 @@ machine check_retired_payload(
     requires slot <= end
     terminates by (end - slot)
 {
-    transition slot < end && slot < table.retired_payload_fields.values.length {
+    let outcome: |members|::Scope = match slot < end && slot < table.retired_payload_fields.values.length {
         false -> scope,
         true -> {
             let identity: |numbers|::OptU64 = |numbers|::OptU64 {
@@ -1079,7 +1087,8 @@ machine check_retired_payload(
             let updated: |members|::Scope = |members|::record(table, scope, identity, true, slot);
             check_retired_payload(table, updated, slot + 1, end)
         }
-    }
+    };
+    outcome
 }
 
 machine finish_case(
@@ -1092,7 +1101,7 @@ machine finish_case(
     retired: |spans|::PageHandleSpan
 ) -> MemberResult {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (rest.pos as u64)));
-    transition |keywords|::lexeme_equals(word, "requires") {
+    let outcome: MemberResult = match |keywords|::lexeme_equals(word, "requires") {
         true -> MemberResult::Refused {
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CasePredicate)
             },
@@ -1105,7 +1114,8 @@ machine finish_case(
                 },
                 rest: rest
             }
-    }
+    };
+    outcome
 }
 
 data FieldResult [copy] {
@@ -1128,7 +1138,7 @@ machine parse_field(
 ) -> FieldResult
     crashes? Trap
 {
-    transition |callable|::parse_relevance(source, stream, cursor) {
+    let outcome: FieldResult = match |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
             FieldResult::Refused {
                 error: |expected|::binding_error(stream, site, error, |expected|::BindingSite::DataField)
@@ -1136,7 +1146,7 @@ machine parse_field(
         |callable|::Relevance::Parsed { erased, rest } -> {
             let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-            transition {
+            match {
                 |input|::cursor_code(stream, rest) != colon ->
                     FieldResult::Refused {
                         error: match payload {
@@ -1145,13 +1155,13 @@ machine parse_field(
                         }
                     },
                 |input|::cursor_code(stream, start) == DATA -> {
-                    transition payload {
+                    match payload {
                         true -> FieldResult::Incomplete,
                         false -> parse_inline_data_field(source, stream, start, generation, name, identity, erased, clauses, table, stack)
                     }
                 },
                 _ -> {
-                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
+                    match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
                         |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->
@@ -1169,7 +1179,8 @@ machine parse_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_inline_data_field(
@@ -1187,7 +1198,7 @@ machine parse_inline_data_field(
     crashes? Trap
 {
     let name_cursor: |input|::ParserCursor = |input|::cursor_advance(stream, data_cursor);
-    transition parse_header(source, stream, name_cursor, generation, false, false, table, stack) {
+    let outcome: FieldResult = match parse_header(source, stream, name_cursor, generation, false, false, table, stack) {
         Header::Incomplete -> FieldResult::Incomplete,
         Header::Refused { error } -> FieldResult::Refused { error: error },
         Header::Parsed { owner, rest } -> {
@@ -1203,7 +1214,7 @@ machine parse_inline_data_field(
                 |tokens|::COMPACT_MAX_TOKENS
             );
             clauses.fact_count = saved_facts;
-            transition body_cursor {
+            match body_cursor {
                 InlineDomainResult::Incomplete -> FieldResult::Incomplete,
                 InlineDomainResult::Refused { error } -> FieldResult::Refused { error: error },
                 InlineDomainResult::Ready { brace } -> {
@@ -1225,7 +1236,7 @@ machine parse_inline_data_field(
                     // The inline body borrowed the outer member slots as scratch.
                     table.data_member_count = saved_members;
                     table.retired_members.count = saved_retired;
-                    transition parsed {
+                    match parsed {
                         DataResult::Incomplete -> FieldResult::Incomplete,
                         DataResult::Refused { error } -> FieldResult::Refused { error: error },
                         DataResult::Parsed { item, rest as after_body } -> {
@@ -1234,7 +1245,7 @@ machine parse_inline_data_field(
                                 DataItem::Alias { .. } -> owner
                             };
                             let inline_data: u32 = store_inline_definition(table, definition, saved_members, member_end, generation);
-                            transition inline_data == 0u32 {
+                            match inline_data == 0u32 {
                                 true -> FieldResult::Incomplete,
                                 false -> {
                                     let single_name_cursor: |input|::ParserCursor = |input|::ParserCursor {
@@ -1246,7 +1257,7 @@ machine parse_inline_data_field(
                                         source_id: name_cursor.source_id,
                                         ..
                                     };
-                                    transition |refs|::parse_type_reference_handle_with_stack(
+                                    match |refs|::parse_type_reference_handle_with_stack(
                                             source,
                                             stream,
                                             single_name_cursor,
@@ -1277,7 +1288,8 @@ machine parse_inline_data_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data InlineDomainResult [copy] {
@@ -1296,13 +1308,13 @@ machine store_inline_definition(
 ) -> u32 {
     let index: u64 = table.inline_data_count;
     let inline_start: u64 = table.inline_data_member_count;
-    transition {
+    let outcome: u32 = match {
         member_start > member_end || member_end > table.data_members.length -> 0u32,
         index >= table.inline_data_defs.length || inline_start > table.inline_data_members.length -> 0u32,
         _ -> {
             let member_count: u64 = member_end - member_start;
             let inline_end: u64 = inline_start + member_count;
-            transition inline_end <= table.inline_data_members.length {
+            match inline_end <= table.inline_data_members.length {
                 false -> 0u32,
                 true -> {
                     mutable stored: |decl|::DataDefinition = definition;
@@ -1315,7 +1327,8 @@ machine store_inline_definition(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_inline_members(
@@ -1332,7 +1345,7 @@ machine copy_inline_members(
         && count <= table.inline_data_members.length - dest_start
     terminates by count - offset
 {
-    transition offset < count {
+    match offset < count {
         true -> {
             let member: |decl|::DataMember = |trees|::tables_data_members_get(table, source_start + offset);
             |trees|::tables_inline_data_members_set(table, dest_start + offset, member);
@@ -1343,7 +1356,7 @@ machine copy_inline_members(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine parse_inline_default_domain(
@@ -1360,7 +1373,7 @@ machine parse_inline_default_domain(
     crashes? Trap
 {
     let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition {
+    let outcome: InlineDomainResult = match {
         |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE -> InlineDomainResult::Ready { brace: cursor },
         !|facts|::starts_requirement(source, stream, cursor) ->
             InlineDomainResult::Refused {
@@ -1369,13 +1382,14 @@ machine parse_inline_default_domain(
         remaining == 0 -> InlineDomainResult::Incomplete,
         _ -> {
             let result: |facts|::Result = |facts|::parse_default_domain_facts(source, stream, start, generation, clauses, storage, stack);
-            transition |expected|::fact_result(stream, start, result) {
+            match |expected|::fact_result(stream, start, result) {
                 |expected|::FactResult::Parsed { rest } -> parse_inline_default_domain(source, stream, rest, generation, clauses, storage, stack, remaining - 1),
                 |expected|::FactResult::Refused { error } -> InlineDomainResult::Refused { error: error },
                 |expected|::FactResult::Incomplete -> InlineDomainResult::Incomplete
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_inline_data_members(
@@ -1395,12 +1409,12 @@ machine parse_inline_data_members(
     let slot: u64 = storage.data_member_count;
     let retired: u64 = storage.retired_members.count;
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: DataResult = match {
         scope.retired > retired || retired > storage.retired_members.values.length -> DataResult::Incomplete,
         scope.first > slot || slot > storage.data_members.length -> DataResult::Incomplete,
         code == |input|::PUNCT_RIGHT_BRACE -> {
             let verdict: |members|::Verdict = |members|::validate(scope, retired);
-            transition verdict {
+            match verdict {
                 |members|::Verdict::Mixed -> refused(stream, cursor, |expected|::DataError::Mixed),
                 |members|::Verdict::Valid -> {
                     mutable definition: |decl|::DataDefinition = owner;
@@ -1416,11 +1430,11 @@ machine parse_inline_data_members(
         },
         remaining == 0 || code == DATA -> DataResult::Incomplete,
         _ -> {
-            transition take_head(source, stream, cursor, generation, false) {
+            match take_head(source, stream, cursor, generation, false) {
                 Head::Refused { error } -> DataResult::Refused { error: error },
                 Head::Retired { identity, rest } -> {
                     let next: |members|::Scope = |members|::record(storage, scope, identity, true, retired);
-                    transition {
+                    match {
                         |input|::cursor_code(stream, rest) != |input|::PUNCT_SEMICOLON ->
                             DataResult::Refused {
                                 error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
@@ -1441,10 +1455,10 @@ machine parse_inline_data_members(
                     }
                 },
                 Head::Named { identity, name, rest } -> {
-                    transition slot < storage.data_members.length {
+                    match slot < storage.data_members.length {
                         false -> DataResult::Incomplete,
                         true -> {
-                            transition parse_inline_member(source, stream, rest, generation, name, identity, storage, stack) {
+                            match parse_inline_member(source, stream, rest, generation, name, identity, storage, stack) {
                                 MemberResult::Incomplete -> DataResult::Incomplete,
                                 MemberResult::Refused { error } -> DataResult::Refused { error: error },
                                 MemberResult::Parsed { entry, rest as tail } -> {
@@ -1465,7 +1479,8 @@ machine parse_inline_data_members(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_inline_member(
@@ -1497,7 +1512,7 @@ machine parse_inline_member(
         _ -> |members|::MEMBER_NEXT_OTHER
     };
     let action: u64 = |members|::classify_data_member_introducer(head, following, false);
-    transition {
+    let outcome: MemberResult = match {
         action == |members|::MEMBER_ACTION_CASE_MEMBER -> parse_case(source, stream, rest, generation, identity, table, stack),
         action == |members|::MEMBER_ACTION_REFUSE_CASE_HASH_ORDER ->
             MemberResult::Refused {
@@ -1508,12 +1523,12 @@ machine parse_inline_member(
                 error: |expected|::data_error(stream, rest, |expected|::DataError::CaseBlock)
             },
         _ -> {
-            transition parse_simple_field(source, stream, rest, generation, member, identity, false, table, stack) {
+            match parse_simple_field(source, stream, rest, generation, member, identity, false, table, stack) {
                 FieldResult::Incomplete -> MemberResult::Incomplete,
                 FieldResult::Refused { error } -> MemberResult::Refused { error: error },
                 FieldResult::Parsed { field, rest as next } -> {
                     let tail: u8 = |input|::cursor_code(stream, next);
-                    transition {
+                    match {
                         tail == EQUAL ->
                             MemberResult::Refused {
                                 error: |expected|::data_error(stream, next, |expected|::DataError::FieldDefault { field: member.source_span.span })
@@ -1527,7 +1542,8 @@ machine parse_inline_member(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_simple_field(
@@ -1541,7 +1557,7 @@ machine parse_simple_field(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> FieldResult {
-    transition |callable|::parse_relevance(source, stream, cursor) {
+    let outcome: FieldResult = match |callable|::parse_relevance(source, stream, cursor) {
         |callable|::Relevance::Refused { error, site } ->
             FieldResult::Refused {
                 error: |expected|::binding_error(stream, site, error, |expected|::BindingSite::DataField)
@@ -1549,7 +1565,7 @@ machine parse_simple_field(
         |callable|::Relevance::Parsed { erased, rest } -> {
             let colon: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
-            transition {
+            match {
                 |input|::cursor_code(stream, rest) != colon ->
                     FieldResult::Refused {
                         error: match payload {
@@ -1559,7 +1575,7 @@ machine parse_simple_field(
                     },
                 |input|::cursor_code(stream, start) == DATA -> FieldResult::Incomplete,
                 _ -> {
-                    transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
+                    match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::Ordinary, table, stack) {
                         |refs|::TypeResult::Incomplete -> FieldResult::Incomplete,
                         |refs|::TypeResult::Refused { error, site } -> FieldResult::Refused { error: |expected|::type_error(stream, site, error) },
                         |refs|::TypeResult::Parsed { handle, rest as tail } ->
@@ -1577,5 +1593,6 @@ machine parse_simple_field(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -37,7 +37,8 @@ public trait ForeignCallsTests {
 public data ForeignCallTestFn = machine(bufs: @mutable ForeignCallTestBufs) crashes? Trap;
 
 public machine with_foreign_call_bufs<const Test: ForeignCallTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: ForeignCallTestBufs;
     Test(@mutable bufs);
 }
@@ -45,7 +46,8 @@ public machine with_foreign_call_bufs<const Test: ForeignCallTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -55,7 +57,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -73,14 +76,15 @@ machine fill32(
         index: u64
     )
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 depth[index] = value;
                 go(depth, value, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -88,7 +92,8 @@ public machine test_admit_foreign_call_precedence_and_template(
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let phys: [u8; 32] = fill32(11u8);
     let wrong_phys: [u8; 32] = fill32(12u8);
     let eff: [u8; 32] = fill32(22u8);
@@ -406,7 +411,8 @@ public machine test_return_transport_resolve_direct_structural_indirect_and_exit
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ExternalCompletion (HostedExitProcess) positive & negative twins.
     reset_rt_bufs(bufs);
 
@@ -863,7 +869,8 @@ public machine test_return_transport_save_position_private_transport_and_reloads
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     reset_rt_bufs(bufs);
 
     // Word spill slot for v0 (8B, align 8).
@@ -1168,7 +1175,8 @@ public machine test_wired_foreign_calls_entrypoints(
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.func.virtual_register_count;
     let d1: [u8; 32] = fill32(7u8);
     let d2: [u8; 32] = fill32(7u8);
@@ -1209,8 +1217,9 @@ machine init_unbounded_filler_vregs(
     index: u64
 )
     requires vregs.length == 44u64 && index <= 44u64
-    terminates by 44u64 - index {
-    transition index < 44u64 {
+    terminates by 44u64 - index
+{
+    match index < 44u64 {
         true -> {
             vregs[index].id = index as u32;
             vregs[index].scalar_type = |rt|::SCALAR_TYPE_I64;
@@ -1219,7 +1228,7 @@ machine init_unbounded_filler_vregs(
             init_unbounded_filler_vregs(vregs, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine init_unbounded_filler_slots(
@@ -1227,8 +1236,9 @@ machine init_unbounded_filler_slots(
     index: u64
 )
     requires slots.length == 24u64 && index <= 22u64
-    terminates by 22u64 - index {
-    transition index < 22u64 {
+    terminates by 22u64 - index
+{
+    match index < 22u64 {
         true -> {
             slots[index] = |rt|::LocalStorageSlot {
                 local_kind: |rt|::LOCAL_SLOT_BOUNDARY,
@@ -1240,7 +1250,7 @@ machine init_unbounded_filler_slots(
             init_unbounded_filler_slots(slots, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine init_unbounded_filler_mem_ids(
@@ -1248,14 +1258,15 @@ machine init_unbounded_filler_mem_ids(
     index: u64
 )
     requires mem_ids.length == 20u64 && index <= 20u64
-    terminates by 20u64 - index {
-    transition index < 20u64 {
+    terminates by 20u64 - index
+{
+    match index < 20u64 {
         true -> {
             mem_ids[index] = (9000u64 + index) as u32;
             init_unbounded_filler_mem_ids(mem_ids, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 machine init_unbounded_filler_insts(
@@ -1263,22 +1274,24 @@ machine init_unbounded_filler_insts(
     index: u64
 )
     requires insts.length == 48u64 && index <= 48u64
-    terminates by 48u64 - index {
-    transition index < 48u64 {
+    terminates by 48u64 - index
+{
+    match index < 48u64 {
         true -> {
             insts[index].id = (1000u64 + index) as u32;
             insts[index].kind = |rt|::KIND_OTHER;
             init_unbounded_filler_insts(insts, index + 1u64)
         },
         _ -> {}
-    }
+    };
 }
 
 public machine test_return_transport_unbounded_slices(
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.func.virtual_register_count;
 
     // 44 vregs (> MAX_VIRTUAL_REGISTERS=32), 24 slots (> MAX_LOCAL_SLOTS=16),
@@ -1729,7 +1742,8 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
     bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _touch: u64 = bufs.func.virtual_register_count;
     // Exercises resolve_into_slice with 10 structural return registers (> MAX_RESULT_REGISTERS=8)
     // and 12 call operands (> MAX_OPERANDS=8), plus floating-control restore, post-restore copies,
@@ -1955,7 +1969,8 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
         requires locs.length >= 10u64
         requires call_ops.length >= 12u64
         requires index <= 10u64
-        terminates by 10u64 - index {
+        terminates by 10u64 - index
+    {
         match index < 10u64 {
             false -> {},
             true -> {
@@ -1987,7 +2002,7 @@ public machine test_return_transport_resolve_into_slice_beyond_caps(
                 };
                 init_ten_structural_outputs(vregs, locs, call_ops, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1995,7 +2010,8 @@ public machine test_admit_foreign_call_template_unbounded_slices(
     _bufs: @mutable ForeignCallTestBufs
 )
     satisfies ForeignCallsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 24 operand views (> NFC_MAX_OPERANDS = 16), 24 callbacks (> NFC_MAX_CALLBACKS = 16),
     // and 320 template bytes (> NFC_MAX_TEMPLATE_BYTES = 256).
     let phys: [u8; 32] = fill32(31u8);
@@ -2131,8 +2147,9 @@ public machine test_admit_foreign_call_template_unbounded_slices(
         index: u64
     )
         requires views.length == 24u64 && accesses.length == 24u64 && constraints.length == 24u64 && cbs.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             false -> {},
             true -> {
                 let value: u32 = (100u64 + index) as u32;
@@ -2147,7 +2164,7 @@ public machine test_admit_foreign_call_template_unbounded_slices(
                 };
                 fill_24_ops(views, accesses, constraints, cbs, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_320_bytes(
@@ -2155,13 +2172,14 @@ public machine test_admit_foreign_call_template_unbounded_slices(
         index: u64
     )
         requires buffer.length == 320u64 && index <= 320u64
-        terminates by 320u64 - index {
-        transition index < 320u64 {
+        terminates by 320u64 - index
+    {
+        match index < 320u64 {
             false -> {},
             true -> {
                 buffer[index] = (index % 256u64) as u8;
                 fill_320_bytes(buffer, index + 1u64)
             }
-        }
+        };
     }
 }

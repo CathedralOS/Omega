@@ -55,10 +55,9 @@ pub(crate) fn parse_statements<'tokens, 'source>(
 /// and an expression the `}` closes is the block's value, as it is a
 /// machine body's. A block with no final expression has the Unit value.
 ///
-/// A block holds bindings, assignments, calls, `transition` dispatches and
-/// `crash` statements. A `transition` or `crash` completes or leaves the
-/// enclosing machine from the arm. An `asm`, root or proof-output binding
-/// statement is refused here at the statement.
+/// A local match block may contain bindings, assignments, calls and crashes.
+/// Its value rejoins the match. No arm can dispatch out of the machine.
+/// Only a direct crash may form a nonempty braced transition exit.
 pub(crate) fn parse_block_value<'tokens, 'source>(
     syntax_trees: &mut SyntaxTrees,
     input: Input<'tokens, 'source>,
@@ -111,7 +110,13 @@ pub(crate) fn parse_block_value<'tokens, 'source>(
                         syntax_trees.statements.transition(*transition_handle).exit,
                         TransitionExit::Crash(_)
                     ) => {}
-                StatementNode::Dispatch(_) => {}
+                StatementNode::Dispatch(handle) => {
+                    let issue = syntax_trees::dispatch::Violation {
+                        rule: syntax_trees::dispatch::Rule::TransitionInMatch,
+                        span: syntax_trees.statements.dispatch(*handle).source_span,
+                    };
+                    return Err(crate::ParseError::dispatch_issue(issue));
+                }
                 StatementNode::Transition(_)
                 | StatementNode::Assembly(_)
                 | StatementNode::AuthoredAssembly(_)

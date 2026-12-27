@@ -9,7 +9,8 @@ public trait PsiSemanticsMembershipPresentationsTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -20,7 +21,8 @@ machine expect(
 
 public machine membership_presentation_leaf_and_parent_chain_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Carrier 1 (source): D1 (sem=100, leaf), D2 (sem=200, requires [100])
     // Carrier 2 (dest):   D3 (sem=100, leaf), D4 (sem=200, requires [100])
     mutable reqs: [u32; 2];
@@ -123,7 +125,8 @@ public machine membership_presentation_leaf_and_parent_chain_test()
 
 public machine membership_presentation_cycle_and_ambiguity_rejection_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Cyclic required memberships: sem 100 requires [100] -> must fail same_presented_theory!
     mutable reqs: [u32; 2];
     reqs[0u64] = 100u32;
@@ -218,7 +221,8 @@ public machine membership_presentation_cycle_and_ambiguity_rejection_test()
 
 public machine byte_carriers_layout_width_and_bounds_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     expect(|bc|::byte_carrier_fits_at(8u64, 8u64, 16u64));
     expect(!|bc|::byte_carrier_fits_at(9u64, 8u64, 16u64));
     expect(!|bc|::byte_carrier_fits_at(1u64, 18446744073709551615u64, 18446744073709551615u64));
@@ -243,7 +247,8 @@ public machine byte_carriers_layout_width_and_bounds_test()
 
 public machine membership_presentation_sorted_index_lookup_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let index: [|mp|::SemanticCarrierEntry; 5] = [
         |mp|::SemanticCarrierEntry {
             semantic_domain_id: 100u32,
@@ -306,7 +311,8 @@ public machine membership_presentation_sorted_index_lookup_test()
 
 public machine test_wired_all_membership_presentations_entrypoints()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // byte_carriers.omg through facade
     expect(|bc|::byte_carrier_fits_at(8u64, 8u64, 16u64));
     expect(!|bc|::byte_carrier_fits_at(8u64, 12u64, 16u64));
@@ -338,13 +344,14 @@ machine write_parent_req_if_needed(
     level_u32: u32
 )
     requires level <= reqs.length
-    requires level_u32 <= 80u32 {
-    transition level > 0u64 && level_u32 > 0u32 {
+    requires level_u32 <= 80u32
+{
+    match level > 0u64 && level_u32 > 0u32 {
         true -> {
             reqs[level - 1u64] = 1000u32 + (level_u32 - 1u32);
         },
         false -> {}
-    }
+    };
 }
 
 machine populate_deep_presentation_chain_step(
@@ -359,8 +366,9 @@ machine populate_deep_presentation_chain_step(
     requires level_u32 <= 80u32
     requires domains.length >= 160u64
     requires reqs.length >= 80u64
-    terminates by chain_depth - level {
-    transition level == chain_depth {
+    terminates by chain_depth - level
+{
+    match level == chain_depth {
         true -> {},
         false -> {
             let semantic_id: u32 = 1000u32 + level_u32;
@@ -393,12 +401,12 @@ machine populate_deep_presentation_chain_step(
                 req_start: parent_req_start,
                 req_len: parent_req_len
             };
-            transition level_u32 < 80u32 {
+            match level_u32 < 80u32 {
                 true -> populate_deep_presentation_chain_step(domains, reqs, level + 1u64, level_u32 + 1u32, chain_depth),
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine dirty_marks_step(
@@ -406,19 +414,21 @@ machine dirty_marks_step(
     mark_cursor: u64
 )
     requires mark_cursor <= marks.length
-    terminates by marks.length - mark_cursor {
-    transition mark_cursor == marks.length {
+    terminates by marks.length - mark_cursor
+{
+    match mark_cursor == marks.length {
         true -> {},
         false -> {
             marks[mark_cursor] = 2u8;
             dirty_marks_step(marks, mark_cursor + 1u64)
         }
-    }
+    };
 }
 
 public machine membership_presentation_unbounded_scratch_past_64_test()
     satisfies PsiSemanticsMembershipPresentationsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable domains: [|mp|::DomainDeclRow; 160];
     mutable reqs: [u32; 80];
     populate_deep_presentation_chain_step(@mutable domains[..], @mutable reqs[..], 0u64, 0u32, 80u64);

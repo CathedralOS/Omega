@@ -19,7 +19,7 @@ public machine emit_wide_shift(
     result_spec: |wl_core|::WideResultSpec
 ) -> bool8 {
     let source_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, value);
-    match !source_def.found {
+    let outcome: bool8 = match !source_def.found {
         true -> {
             |wl_core|::fail_wide(state, |wl_core|::WIDE_ERR_CUSTODY);
             false
@@ -486,7 +486,8 @@ public machine emit_wide_shift(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CompareOperand [copy] {
@@ -507,7 +508,7 @@ machine prepare_compare_operand(
     value_id: u64
 ) -> CompareOperand {
     let wide_def: |wl_core|::WideDefLookup = |wl_core|::resolve_wide_def(state, wide_defs, value_id);
-    match wide_def.found {
+    let outcome: CompareOperand = match wide_def.found {
         true -> {
             let slot_ptr: u64 = |wl_core|::emit_slot_addr(state, insts, registers, wide_def.slot_id);
             let sign_extension_reg: u64 = |wl_abi|::emit_sign_extension_word(state, insts, registers, slot_ptr, wide_def.bit_width, wide_def.signed);
@@ -578,7 +579,8 @@ machine prepare_compare_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_wide_compare(
@@ -595,7 +597,7 @@ public machine emit_wide_compare(
 ) -> u64 {
     let left_operand: CompareOperand = prepare_compare_operand(state, insts, slots, registers, wide_defs, narrow_defs, left);
     let right_operand: CompareOperand = prepare_compare_operand(state, insts, slots, registers, wide_defs, narrow_defs, right);
-    match !left_operand.ok || !right_operand.ok {
+    let outcome: u64 = match !left_operand.ok || !right_operand.ok {
         true -> 0u64,
         false -> {
             let max_limbs: u64 = match left_operand.limb_count >= right_operand.limb_count {
@@ -719,7 +721,8 @@ public machine emit_wide_compare(
             |wl_core|::push_narrow_def(state, narrow_defs, result_value_id, out_reg, 1u64, false);
             out_reg
         }
-    }
+    };
+    outcome
 }
 
 machine emit_any_upper_limb_ne(
@@ -732,7 +735,7 @@ machine emit_any_upper_limb_ne(
     end_limb: u64,
     expected: u64
 ) -> u64 {
-    match start_limb >= end_limb {
+    let outcome: u64 = match start_limb >= end_limb {
         true -> |wl_core|::emit_const_u64(state, insts, registers, 0u64),
         false -> {
             let scan_state_ptr: u64 = |wl_core|::alloc_scratch_slot_and_addr(state, insts, slots, registers, 16u64);
@@ -758,7 +761,8 @@ machine emit_any_upper_limb_ne(
             |wl_core|::push_inst(state, insts, |wl_core|::WideInstKind::ControlWhileEnd, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64);
             |wl_core|::emit_load_u64(state, insts, registers, scan_state_ptr, 8u64)
         }
-    }
+    };
+    outcome
 }
 
 machine emit_wide_has_bits_at_or_above(
@@ -777,7 +781,7 @@ machine emit_wide_has_bits_at_or_above(
     };
     let start_limb: u64 = bit_pos / 64u64;
     let bit_in_limb: u64 = bit_pos % 64u64;
-    match start_limb >= src_limbs || start_limb > 64u64 {
+    let outcome: u64 = match start_limb >= src_limbs || start_limb > 64u64 {
         true -> |wl_core|::emit_const_u64(state, insts, registers, 0u64),
         false ->
             match bit_in_limb == 0u64 {
@@ -809,5 +813,6 @@ machine emit_wide_has_bits_at_or_above(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

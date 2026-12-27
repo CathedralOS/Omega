@@ -33,9 +33,9 @@ machine read_case(kind: cell) -> i32 {
 }
 
 machine main() crashes? Trap {
-    transition read_case(cell::Stored) == 7 && read_case(cell::Supplied) == 9 {
+    match read_case(cell::Stored) == 7 && read_case(cell::Supplied) == 9 {
         true -> done(), _ -> bad()
-    }
+    };
     machine done() {}
     machine bad() crashes Trap { crash Trap; }
 }

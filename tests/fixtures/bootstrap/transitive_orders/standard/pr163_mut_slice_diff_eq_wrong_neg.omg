@@ -6,16 +6,17 @@ machine rehash_mut(slots: @mutable [u64], mask: u64) -> u64
 }
 
 machine run_bad(slots: @mutable [u64]) -> u64 {
-    transition slots.length >= 2u64 {
+    let outcome: u64 = match slots.length >= 2u64 {
         false -> 0u64,
         true -> {
             let mask: u64 = slots.length - 2u64;
             rehash_mut(slots, mask)
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     mutable slots: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
-    match run_bad(@mutable slots[..]) == 2u64 { true -> 42u8, false -> 1u8 }
+    let outcome: u8 = match run_bad(@mutable slots[..]) == 2u64 { true -> 42u8, false -> 1u8 }; outcome
 }

@@ -33,8 +33,9 @@ machine search_u64(
 ) -> SearchResult
     requires lo <= table.length
     requires byte_length <= table.length - lo
-    terminates by byte_length {
-    match byte_length == 0u64 {
+    terminates by byte_length
+{
+    let outcome: SearchResult = match byte_length == 0u64 {
         true -> SearchResult { found: false, index: lo },
         false -> {
             let half: u64 = byte_length / 2u64;
@@ -60,7 +61,8 @@ machine search_u64(
                 false -> SearchResult { found: false, index: lo }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shift_u64_right(
@@ -70,7 +72,8 @@ machine shift_u64_right(
 )
     requires insert_at <= cursor
     requires cursor < table.length
-    terminates by cursor - insert_at {
+    terminates by cursor - insert_at
+{
     match cursor > insert_at {
         true -> {
             let prev: u64 = cursor - 1u64;
@@ -78,15 +81,16 @@ machine shift_u64_right(
             shift_u64_right(table, insert_at, prev)
         },
         false -> {}
-    }
+    };
 }
 
 machine is_strictly_ascending_u64(
     table: @[u64],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= table.length {
-    match byte_length <= 1u64 {
+    requires byte_length <= table.length
+{
+    transition byte_length <= 1u64 {
         true -> true,
         false -> scan(table, byte_length, 1u64)
     }
@@ -97,15 +101,17 @@ machine is_strictly_ascending_u64(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= limit && limit <= xs.length
-        terminates by limit - index {
-        transition index >= limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index >= limit {
             true -> true,
             false ->
                 match xs[index - 1u64] < xs[index] {
                     true -> scan(xs, limit, index + 1u64),
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -113,11 +119,13 @@ machine is_strictly_ascending_nonzero_u64(
     table: @[u64],
     byte_length: u64
 ) -> bool8
-    requires byte_length <= table.length {
-    match byte_length == 0u64 {
+    requires byte_length <= table.length
+{
+    let outcome: bool8 = match byte_length == 0u64 {
         true -> true,
         false -> table[0u64] != 0u64 && is_strictly_ascending_u64(table, byte_length)
-    }
+    };
+    outcome
 }
 
 public machine contains_u64(
@@ -125,11 +133,13 @@ public machine contains_u64(
     byte_length: u64,
     target: u64
 ) -> bool8
-    requires byte_length <= table.length {
-    match is_strictly_ascending_u64(table, byte_length) {
+    requires byte_length <= table.length
+{
+    let outcome: bool8 = match is_strictly_ascending_u64(table, byte_length) {
         false -> false,
         true -> search_u64(@table[0u64..byte_length], target, 0u64, byte_length).found
-    }
+    };
+    outcome
 }
 
 public machine admit_selected_plan(
@@ -142,8 +152,9 @@ public machine admit_selected_plan(
 ) -> InsertRosterResult
     requires plan_count <= identities.length
     requires plan_count <= boundary_slots.length
-    requires settled_count <= settled_identities.length {
-    match plan.identity == 0u64 {
+    requires settled_count <= settled_identities.length
+{
+    let outcome: InsertRosterResult = match plan.identity == 0u64 {
         true -> InsertRosterResult {
                 status: ROSTER_ERR_ZERO_IDENTITY,
                 new_plans: plan_count,
@@ -260,7 +271,8 @@ public machine admit_selected_plan(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_from(
@@ -270,15 +282,17 @@ machine slices_equal_from(
 ) -> bool8
     requires left_slice.length == bytes.length
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
-    match index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         true ->
             match left_slice[index] == bytes[index] {
                 true -> slices_equal_from(left_slice, bytes, index + 1u64),
                 false -> false
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine settled_rosters_agree(
@@ -288,13 +302,15 @@ public machine settled_rosters_agree(
     candidate_len: u64
 ) -> bool8
     requires recovered_len <= recovered.length
-    requires candidate_len <= candidate.length {
-    match recovered_len != candidate_len {
+    requires candidate_len <= candidate.length
+{
+    let outcome: bool8 = match recovered_len != candidate_len {
         true -> false,
         false ->
             match is_strictly_ascending_nonzero_u64(recovered, recovered_len) && is_strictly_ascending_nonzero_u64(candidate, candidate_len) {
                 false -> false,
                 true -> slices_equal_from(@recovered[0u64..recovered_len], @candidate[0u64..candidate_len], 0u64)
             }
-    }
+    };
+    outcome
 }

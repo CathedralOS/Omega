@@ -13,7 +13,8 @@ public trait PrivateFsHostTests {
 machine check(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -25,7 +26,8 @@ machine check(
 public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
     satisfies PrivateFsHostTests::run
     reaches |vmem|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Positive twin: supported POSIX target enables private filesystem, seeds
     // non-empty and empty files, and distinguishes empty from absent.
     check(|private_fs_host|::supported(|targets|::PROFILE_LINUX_X64));
@@ -39,7 +41,7 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
     check(!|private_fs_host|::supported(|targets|::PROFILE_WASM32_FREESTANDING));
     check(!|private_fs_host|::supported(|targets|::PROFILE_NONE));
 
-    transition |storage|::create_interpreter_state() {
+    match |storage|::create_interpreter_state() {
         |storage|::CreateStateOutcome::Failed -> {
             crash Trap;
         },
@@ -86,5 +88,5 @@ public machine test_private_filesystem_host_seeds_reads_and_isolates_siblings()
             |private_fs_host|::release_slot(move host_slot);
             |storage|::release_interpreter_state(move vm);
         }
-    }
+    };
 }

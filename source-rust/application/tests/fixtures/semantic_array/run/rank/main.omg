@@ -8,7 +8,7 @@ terminates by remaining {
 }
 machine main() crashes? Trap {
     let values: [u8; 2] = [254u8, 2u8];
-    transition count(@values[..], 2u64, 0u8) == 255u8 { true -> done(), false -> wrong() }
+    match count(@values[..], 2u64, 0u8) == 255u8 { true -> done(), false -> wrong() };
     machine done() {}
     machine wrong() crashes Trap { crash Trap; }
 }

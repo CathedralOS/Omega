@@ -23,7 +23,7 @@ machine join_mark_at(
     slot: u64
 ) -> u64 {
     let places: @[|cleanup|::PlaceUse] = |dyn|::as_slice::<|cleanup|::PlaceUse>(@flow.places);
-    match slot < places.length {
+    transition slot < places.length {
         true -> places[slot].join,
         false -> 0u64
     }

@@ -24,7 +24,8 @@ public data TlTestBufs {
 public data TlTestFn = machine(bufs: @mutable TlTestBufs) crashes? Trap;
 
 public machine with_tl_bufs<const Test: TlTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: TlTestBufs;
     Test(@mutable bufs);
 }
@@ -39,8 +40,9 @@ public trait TargetLoweringTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -52,7 +54,8 @@ public machine test_descriptor_repetition_coverage_and_merging(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Group 1 (stride=8, rep=4): two adjacent 4-byte fields [0..4] and [4..8]
     // merge to [0..8] (span == stride == 8) -> expands across 4 elements to [0..32].
     // Group 2 (stride=16, rep=3): single 4-byte field [40..44] (span < stride)
@@ -104,7 +107,8 @@ public machine test_claim_completion_only_boundary_validation(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.out[0u64].start <= 4294967295u32);
     let caller_args: [|bc|::BoundaryArgSpec; 2] = [
         |bc|::BoundaryArgSpec {
@@ -194,7 +198,8 @@ public machine test_native_callback_argument_binding_precedence(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.scratch[0u64].start <= 4294967295u32);
     let calls: [|bc|::RegistrarCallSite; 1] = [|bc|::RegistrarCallSite { machine_id: 5u32, operation_id: 42u32 }];
     let ok_rows: [|bc|::AdmittedCallbackRow; 1] = [|bc|::AdmittedCallbackRow { registrar_machine: 5u32, terminal_operation: 42u32, placement_index: 0u32, thunk_placement_index: 0u32, callback_valid: true, commitment_nonzero: true, is_field_destination: false, has_field_placements: false, destination_param: 1u32, application_param: 1u32, materialization_count: 1u32, binder_count: 1u32, demand_count: 1u32 }];
@@ -217,7 +222,8 @@ public machine test_dominator_bitset_solver_diamond_and_cycle(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // CFG: 0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1, 3 -> 4.
     // Immediate dominators: idom(0)=NO_IDOM, idom(1)=0, idom(2)=0, idom(3)=0, idom(4)=3.
     let e_from: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
@@ -252,7 +258,8 @@ public machine test_settlement_roster_validation_cases(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.doms[0u64] >= 0u64);
     let calls_ok: [|dt|::BoundaryCallSite; 3] = [
         |dt|::BoundaryCallSite { boundary: 10u32, installed: true },
@@ -286,7 +293,8 @@ public machine test_reference_storage_arrival_merge(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left: [|rst|::RefStorageRow; 2] = [
         |rst|::RefStorageRow {
             place: 1u32,
@@ -342,7 +350,8 @@ public machine test_reference_storage_relocation_and_disjoint_destinations(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|rst|::RefStorageRow; 3] = [
         |rst|::RefStorageRow {
             place: 1u32,
@@ -388,7 +397,8 @@ public machine test_settlement_roster_installed_calls_and_signatures(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Settlement binding indexing: rejects duplicates and unknown boundaries, sorts output.
     let declared: [u64; 3] = [10u64, 20u64, 30u64];
     let setts_ok: [u64; 2] = [30u64, 10u64];
@@ -575,7 +585,8 @@ public machine test_scalar_bit_operations(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let word: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 32u16);
     let double_word: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 64u16);
     let narrow: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 13u16);
@@ -606,7 +617,8 @@ public machine test_scalar_bit_operations(
         swapped: u64,
         ones: u64
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         let value: |so|::IntVal = |so|::int_val_u(bits);
         let low: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_TRAILING_ZEROS, scalar_type, value);
         let high: |so|::OptIntVal = |so|::fold_bit_op(|so|::BIT_OP_LEADING_ZEROS, scalar_type, value);
@@ -623,7 +635,8 @@ public machine test_arithmetic_overflow_policies(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned_8: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 8u16);
     let unsigned_13: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 13u16);
     let unsigned_64: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 64u16);
@@ -655,7 +668,8 @@ public machine test_arithmetic_overflow_policies(
         wrapped: |so|::IntVal,
         saturated: |so|::IntVal
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         mutable values: [|so|::ScalarSlot; 4] = [
             |so|::ScalarSlot {
                 kind: |so|::VAL_INT_IMM,
@@ -701,7 +715,8 @@ public machine test_arithmetic_overflow_policies(
         slot: |so|::ScalarSlot,
         expected: |so|::IntVal
     )
-        crashes? Trap {
+        crashes? Trap
+    {
         require_ok(slot.kind == |so|::VAL_INT_IMM && slot.imm.is_signed == expected.is_signed);
         require_ok(slot.imm.signed_val == expected.signed_val && slot.imm.unsigned_val == expected.unsigned_val);
     }
@@ -711,7 +726,8 @@ public machine test_signed_wrapping_shift_counts(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unsigned_24: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 24u16);
     let signed_64: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 64u16);
     let minimum: |so|::IntVal = |so|::int_val_s(-9223372036854775807i64 - 1i64);
@@ -773,7 +789,8 @@ public machine test_scalar_integer_lowering_folding_and_byte_views(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_t: |so|::IntType = |so|::int_type(|so|::SIGN_UNSIGNED, 8u16);
     let i8_t: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 8u16);
     let i16_t: |so|::IntType = |so|::int_type(|so|::SIGN_SIGNED, 16u16);
@@ -1224,7 +1241,8 @@ public machine test_atomic_access_lowering_and_validation(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let base: |aa|::AtomicEventSpec = |aa|::AtomicEventSpec {
         kind: |aa|::EVT_LOAD,
         ordering: |aa|::ORD_ACQUIRE,
@@ -1317,7 +1335,8 @@ public machine test_scalar_call_inputs(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|tl|::scalar_call_arity(2, 0, 2));
     require_ok(!|tl|::scalar_call_arity(1, 1, 2));
     require_ok(!|tl|::scalar_call_arity(2, 0, 1));
@@ -1329,7 +1348,8 @@ public machine test_csr_rpo_dominator_tree_and_backedge_detection(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable rpo: [u32; 8];
     mutable rpo_rank: [u32; 8];
     mutable child_offsets: [u32; 9];
@@ -1423,10 +1443,11 @@ machine build_80_block_diamond_cfg(
 )
     requires in_offsets.length == 81u64 && in_targets.length == 80u64 && out_offsets.length == 81u64 && out_targets.length == 80u64
     requires index <= 80u64
-    terminates by 80u64 - index {
+    terminates by 80u64 - index
+{
     // Blocks 0..78: 0 -> {1, 78}, linear chain 1 -> 2 -> ... -> 77 -> 78, plus unreachable block 79.
     // Outgoing counts: block 0 has 2 (1, 78); blocks 1..77 have 1 (b+1); blocks 78, 79 have 0. Total = 79 edges (+1 backedge 78->1 in cyclic variant or 79 total; wait: let's add 78 -> 78? No, keep DAG first with 79 edges!).
-    transition index == 0u64 {
+    match index == 0u64 {
         true -> {
             out_offsets[0u64] = 0u32;
             out_targets[0u64] = 1u32;
@@ -1455,14 +1476,15 @@ machine build_80_block_diamond_cfg(
                     in_offsets[80u64] = 79u32;
                 }
             }
-    }
+    };
 }
 
 public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.doms[0u64] = 0u64;
     // 80 blocks (> 64-block legacy bitset cap): 0 -> {1, 78}, 1 -> 2 -> ... -> 77 -> 78, unreachable 79.
     mutable in_offsets: [u32; 81];
@@ -1570,7 +1592,8 @@ public machine test_body_selection_and_storage_checks(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let edge_from: [u64; 3] = [0u64, 0u64, 1u64];
     let edge_to: [u64; 3] = [1u64, 2u64, 2u64];
     mutable rpo: [u32; 4];
@@ -1702,7 +1725,8 @@ public machine test_target_lowering_context_provider_binding_coordination_and_re
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.out[0u64].start <= 4294967295u32);
 
     // 1. require_lowering_context: admit all 11 TargetOperations IDs (#47,#48,#49,#62,#63,#67-#72);
@@ -1862,7 +1886,8 @@ public machine test_emission_facts_projection_and_legalized_roster_derivation(
     bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.out[0u64].start <= 4294967295u32);
 
     // 1. emission_facts::project_emission_function_facts across all fact categories
@@ -1911,7 +1936,8 @@ public machine test_lowering_context_callbacks_and_descriptor_inputs(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_rules: [u8; 0] = [];
     mutable bad_ctx: |tlo|::LoweringContext;
     bad_ctx.facts_context_ok = false;
@@ -1941,7 +1967,8 @@ public machine test_descriptor_input_guard_and_nested_coverage(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Scalar prefix byte width closure (positive & negative twins).
     let u32_spec: |di|::ClosedScalarSpec = |di|::ClosedScalarSpec {
         kind: |di|::SCALAR_KIND_INT,
@@ -2256,7 +2283,8 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Check all 12 rules and all 20 settlements.
     mutable rules: [u8; 12];
     init_rules(@mutable rules[..], 0u64);
@@ -2398,8 +2426,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index {
-        transition index < 12u64 {
+        terminates by 12u64 - index
+    {
+        match index < 12u64 {
             false -> {},
             true -> {
                 array[index] = match index == 11u64 {
@@ -2408,7 +2437,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
                 };
                 init_rules(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_settlements(
@@ -2416,8 +2445,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = |tlo|::AdmittedSettlementSpec {
@@ -2432,7 +2462,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
                 };
                 init_settlements(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_priv_refs(
@@ -2441,15 +2471,16 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires fc.length == 12u64 && ic.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index {
-        transition index < 12u64 {
+        terminates by 12u64 - index
+    {
+        match index < 12u64 {
             false -> {},
             true -> {
                 fc[index] = 111u64 - index;
                 ic[index] = 119u64 - index;
                 init_priv_refs(fc, ic, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_funcs(
@@ -2457,8 +2488,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = |tlo|::CoordinationFuncSpec {
@@ -2473,7 +2505,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
                 };
                 init_funcs(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_emission_ops(
@@ -2481,8 +2513,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             false -> {},
             true -> {
                 let remaining: u64 = index % 4u64;
@@ -2499,7 +2532,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
                 };
                 init_emission_ops(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_roster_rows(
@@ -2507,8 +2540,9 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             false -> {},
             true -> {
                 array[index] = |tlo|::RosterRowSpec {
@@ -2518,7 +2552,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
                 };
                 init_roster_rows(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_roster_params(
@@ -2526,14 +2560,15 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = true;
                 init_roster_params(array, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -2541,7 +2576,8 @@ public machine test_index_settlement_bindings_reverse_heapsort(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable decl: [u64; 32];
     mutable rev: [u64; 32];
     init_settlement_arrays(@mutable decl[..], @mutable rev[..], 0u64);
@@ -2564,15 +2600,16 @@ public machine test_index_settlement_bindings_reverse_heapsort(
         index: u64
     )
         requires depth.length == 32u64 && range_value.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             false -> {},
             true -> {
                 depth[index] = (index + 1u64) * 10u64;
                 range_value[index] = (32u64 - index) * 10u64;
                 init_settlement_arrays(depth, range_value, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_settlements_sorted(
@@ -2580,15 +2617,17 @@ public machine test_index_settlement_bindings_reverse_heapsort(
         index: u64
     ) -> bool8
         requires left_slice.length == 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             false -> true,
             true ->
                 match left_slice[index] == (index + 1u64) * 10u64 {
                     false -> false,
                     true -> verify_settlements_sorted(left_slice, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2597,22 +2636,24 @@ machine verify_dt_popcount64_loop(
 )
     requires bit <= 64u64
     terminates by 64u64 - bit
-    crashes? Trap {
-    transition bit < 64u64 {
+    crashes? Trap
+{
+    match bit < 64u64 {
         false -> {},
         true -> {
             require_ok(|dt|::popcount64(1u64 << bit) == 1u64);
             require_ok(|dt|::popcount64(18446744073709551615u64 <<% bit) == 64u64 - bit);
             verify_dt_popcount64_loop(bit + 1u64)
         }
-    }
+    };
 }
 
 public machine test_dominance_and_transfers_swar_popcount64(
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|dt|::popcount64(0u64) == 0u64);
     require_ok(|dt|::popcount64(18446744073709551615u64) == 64u64);
     require_ok(|dt|::popcount64(0x5555555555555555u64) == 32u64);
@@ -2624,7 +2665,8 @@ public machine test_collect_retained_private_references_large_reverse_and_compac
     _bufs: @mutable TlTestBufs
 )
     satisfies TargetLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 64 reverse-ordered foreign callbacks (163..100) + 64 reverse-ordered interrupt callbacks
     // (195..132, 32 overlaps with foreign -> 96 distinct sorted unique IDs 100..195).
     // Output slice has exact capacity 96 < 128 raw inputs, exercising on-the-fly heapsort compaction + binary search.
@@ -2651,14 +2693,15 @@ public machine test_collect_retained_private_references_large_reverse_and_compac
         index: u64
     )
         requires base <= 1000u64 && count <= 128u64 && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 destination[index] = base + ((count - 1u64) - index);
                 fill_reverse_range(destination, base, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_contiguous_u64(
@@ -2669,14 +2712,15 @@ public machine test_collect_retained_private_references_large_reverse_and_compac
     )
         requires base <= 1000u64 && count <= 128u64 && count <= values.length && index <= count
         terminates by count - index
-        crashes? Trap {
-        transition index < count {
+        crashes? Trap
+    {
+        match index < count {
             false -> {},
             true -> {
                 require_ok(values[index] == base + index);
                 verify_contiguous_u64(values, base, count, index + 1u64)
             }
-        }
+        };
     }
 
     machine verify_strictly_ascending_u64(
@@ -2686,13 +2730,14 @@ public machine test_collect_retained_private_references_large_reverse_and_compac
     )
         requires count <= values.length && index >= 1u64 && index <= count
         terminates by count - index
-        crashes? Trap {
-        transition index < count {
+        crashes? Trap
+    {
+        match index < count {
             false -> {},
             true -> {
                 require_ok(values[index - 1u64] < values[index]);
                 verify_strictly_ascending_u64(values, count, index + 1u64)
             }
-        }
+        };
     }
 }

@@ -48,10 +48,11 @@ machine append_bytes_keep(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    match |bytes|::buffer_append_bytes(move work_buffer, slice_text) {
+    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move work_buffer, slice_text) {
         |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-    }
+    };
+    outcome
 }
 
 machine append_json_str_keep(
@@ -61,10 +62,11 @@ machine append_json_str_keep(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    match |json|::append_json_string(move work_buffer, slice_text) {
+    let outcome: |bytes|::DynamicBytes = match |json|::append_json_string(move work_buffer, slice_text) {
         |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-    }
+    };
+    outcome
 }
 
 machine push_list_keep(
@@ -74,10 +76,11 @@ machine push_list_keep(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    match |slist|::list_push(move list, item) {
+    let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, item) {
         |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
         |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
-    }
+    };
+    outcome
 }
 
 // A linked worktree keeps its private Git files outside the checkout.
@@ -97,7 +100,7 @@ machine held_ticket_path(
         "omega-claim-tickets"
     ];
     let empty_env: [@[u8]; 0] = [];
-    transition |bytes|::buffer_allocate(512u64) {
+    let outcome: |bytes|::BufferCreateOutcome = match |bytes|::buffer_allocate(512u64) {
         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferCreateOutcome::Failed,
         |bytes|::BufferCreateOutcome::Ok { buffer } ->
             match blocks? run_git_output(repository, @args[..], @empty_env[..], move buffer) {
@@ -122,7 +125,8 @@ machine held_ticket_path(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine view_bytes(
@@ -184,10 +188,11 @@ machine timestamp_max(
     right: TimestampNanos
 ) -> TimestampNanos
     reaches none {
-    transition timestamp_ge(left, right) {
+    let outcome: TimestampNanos = match timestamp_ge(left, right) {
         true -> left,
         false -> right
-    }
+    };
+    outcome
 }
 
 machine timestamp_min(
@@ -195,10 +200,11 @@ machine timestamp_min(
     right: TimestampNanos
 ) -> TimestampNanos
     reaches none {
-    transition timestamp_ge(left, right) {
+    let outcome: TimestampNanos = match timestamp_ge(left, right) {
         true -> right,
         false -> left
-    }
+    };
+    outcome
 }
 
 machine is_leap_year(
@@ -214,7 +220,7 @@ machine days_in_month(
 ) -> u64
     ensures result >= 28u64 && result <= 31u64
     reaches none {
-    transition month == 2u64 {
+    let outcome: u64 = match month == 2u64 {
         true ->
             match is_leap_year(year) {
                 true -> 29u64,
@@ -225,7 +231,8 @@ machine days_in_month(
                 true -> 30u64,
                 false -> 31u64
             }
-    }
+    };
+    outcome
 }
 
 machine days_before_year(
@@ -242,7 +249,7 @@ public machine parse_expiry(
 ) -> TimestampNanos
     reaches none {
     let invalid: TimestampNanos = TimestampNanos { valid: false, seconds: 0i64, nanoseconds: 0u32 };
-    transition text.length < 20u64 {
+    let outcome: TimestampNanos = match text.length < 20u64 {
         true -> invalid,
         false ->
             match text[4] == 45u8 && text[7] == 45u8 && (text[10] == 84u8 || text[10] == 116u8) && text[13] == 58u8 && text[16] == 58u8 {
@@ -281,7 +288,8 @@ public machine parse_expiry(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine finish_parse(
         year: u64,
@@ -296,7 +304,7 @@ public machine parse_expiry(
         reaches none {
         let valid_cal: bool8 = year >= 1u64 && year <= 9999u64 && month >= 1u64 && month <= 12u64 && day >= 1u64 && day <= days_in_month(year, month)
             && hour <= 23u64 && minute <= 59u64 && second <= 59u64;
-        transition valid_cal {
+        let outcome: TimestampNanos = match valid_cal {
             false -> invalid,
             true -> {
                 let zone_pos: u64 = find_zone_start(tail, 0u64);
@@ -348,7 +356,8 @@ public machine parse_expiry(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_zone_start(
@@ -359,7 +368,7 @@ public machine parse_expiry(
         ensures result <= tail.length
         reaches none
         terminates by tail.length - index {
-        transition index >= tail.length {
+        let outcome: u64 = match index >= tail.length {
             true -> tail.length,
             false -> {
                 let ch: u8 = tail[index];
@@ -368,28 +377,30 @@ public machine parse_expiry(
                     false -> find_zone_start(tail, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_fraction(
         fraction: @[u8]
     ) -> |bytes|::U64ParseOutcome
         reaches none {
-        transition fraction.length == 0u64 {
+        let outcome: |bytes|::U64ParseOutcome = match fraction.length == 0u64 {
             true -> |bytes|::U64ParseOutcome::Ok { value: 0u64 },
             false ->
                 match fraction[0] == 46u8 && fraction.length >= 2u64 {
                     false -> |bytes|::U64ParseOutcome::Invalid,
                     true -> parse_frac_digits(@fraction[1..fraction.length])
                 }
-        }
+        };
+        outcome
 
         machine parse_frac_digits(
             digits: @[u8]
         ) -> |bytes|::U64ParseOutcome
             reaches none {
             let all_digits: bool8 = check_digits(digits, 0u64, digits.length);
-            match all_digits {
+            let outcome: |bytes|::U64ParseOutcome = match all_digits {
                 false -> |bytes|::U64ParseOutcome::Invalid,
                 true -> {
                     let precision: u64 = |bytes|::min_u64(digits.length, 9u64);
@@ -405,7 +416,8 @@ public machine parse_expiry(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine check_digits(
@@ -416,14 +428,15 @@ public machine parse_expiry(
             requires remaining <= digits.length && index == digits.length - remaining
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: bool8 = match remaining > 0u64 {
                 false -> true,
                 true ->
                     match |bytes|::is_ascii_digit(digits[index]) {
                         true -> check_digits(digits, index + 1u64, remaining - 1u64),
                         false -> false
                     }
-            }
+            };
+            outcome
         }
 
         machine scale_pow10(
@@ -445,14 +458,15 @@ public machine parse_expiry(
             requires index <= digits.length
             reaches none
             terminates by digits.length - index {
-            transition index >= digits.length {
+            let outcome: bool8 = match index >= digits.length {
                 true -> false,
                 false ->
                     match digits[index] != 48u8 {
                         true -> true,
                         false -> has_nonzero_digit(digits, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -460,7 +474,7 @@ public machine parse_expiry(
         zone: @[u8]
     ) -> |bytes|::I64ParseOutcome
         reaches none {
-        transition |bytes|::slice_equal(zone, "Z") || |bytes|::slice_equal(zone, "z") {
+        let outcome: |bytes|::I64ParseOutcome = match |bytes|::slice_equal(zone, "Z") || |bytes|::slice_equal(zone, "z") {
             true -> |bytes|::I64ParseOutcome::Ok { value: 0i64 },
             false ->
                 match zone.length == 6u64 && (zone[0] == 43u8 || zone[0] == 45u8) && zone[3] == 58u8 {
@@ -485,7 +499,8 @@ public machine parse_expiry(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine sum_month_days(
@@ -498,10 +513,11 @@ public machine parse_expiry(
         ensures result >= 0i64 && result <= 400i64
         reaches none
         terminates by limit_month - cur_month {
-        transition cur_month < limit_month && accumulator <= 369i64 {
+        let outcome: i64 = match cur_month < limit_month && accumulator <= 369i64 {
             false -> accumulator,
             true -> sum_month_days(year, limit_month, cur_month + 1u64, accumulator + (days_in_month(year, cur_month) as i64))
-        }
+        };
+        outcome
     }
 }
 
@@ -513,7 +529,7 @@ public machine format_utc(
     requires out_storage.length >= 40u64
     ensures result <= out_storage.length
     reaches none {
-    transition unix_secs < 0i64 || unix_secs > 253402300799i64 {
+    let outcome: u64 = match unix_secs < 0i64 || unix_secs > 253402300799i64 {
         true -> 0u64,
         false -> {
             let secs_u64: u64 = unix_secs as u64;
@@ -548,7 +564,8 @@ public machine format_utc(
             };
             finish_utc_timezone(cursor, out_storage)
         }
-    }
+    };
+    outcome
 
     machine finish_utc_timezone(
         cursor: u64,
@@ -574,14 +591,14 @@ public machine format_utc(
             true -> 366u64,
             false -> 365u64
         };
-        transition $year < 9999u64 && $days >= yd {
+        match $year < 9999u64 && $days >= yd {
             false -> {},
             true -> {
                 $days = $days - yd;
                 $year = $year + 1u64;
                 advance_years(days, year)
             }
-        }
+        };
     }
 
     machine advance_months(
@@ -593,14 +610,14 @@ public machine format_utc(
         reaches none
         terminates by 13u64 - $month {
         let md: u64 = days_in_month(year, $month);
-        transition $month <= 12u64 && $days >= md {
+        match $month <= 12u64 && $days >= md {
             false -> {},
             true -> {
                 $days = $days - md;
                 $month = $month + 1u64;
                 advance_months(year, days, month)
             }
-        }
+        };
     }
 
     machine write_digits_2(
@@ -686,7 +703,7 @@ public machine paths_overlap(
         terminates?
         reaches none {
         let skipped: u64 = skip_seps_and_dots(path, position);
-        transition skipped >= path.length {
+        let outcome: SegmentSpan = match skipped >= path.length {
             true -> SegmentSpan { found: false, start: path.length, end: path.length },
             false -> {
                 let end_pos: u64 = scan_to_sep(path, skipped);
@@ -696,7 +713,8 @@ public machine paths_overlap(
                     false -> SegmentSpan { found: true, start: skipped, end: end_pos }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_seps_and_dots(
@@ -707,7 +725,8 @@ public machine paths_overlap(
         ensures result >= position && result <= path.length
         reaches none
         terminates by path.length - position {
-        transition position < path.length && |bytes|::is_path_separator(path[position]) {
+        let selected_branch: bool8 = position < path.length && |bytes|::is_path_separator(path[position]);
+        transition selected_branch {
             true -> skip_seps_and_dots(path, position + 1u64),
             false -> position
         }
@@ -721,7 +740,8 @@ public machine paths_overlap(
         ensures result >= position && result <= path.length
         reaches none
         terminates by path.length - position {
-        transition position < path.length && !|bytes|::is_path_separator(path[position]) {
+        let selected_branch: bool8 = position < path.length && !|bytes|::is_path_separator(path[position]);
+        transition selected_branch {
             true -> scan_to_sep(path, position + 1u64),
             false -> position
         }
@@ -738,7 +758,7 @@ public machine paths_overlap(
         terminates? {
         let l_seg: SegmentSpan = next_segment(left, left_pos);
         let r_seg: SegmentSpan = next_segment(right, right_pos);
-        transition !l_seg.found || !r_seg.found {
+        let outcome: bool8 = match !l_seg.found || !r_seg.found {
             true -> true,
             false ->
                 match l_seg.start <= l_seg.end && l_seg.end <= left.length && r_seg.start <= r_seg.end && r_seg.end <= right.length {
@@ -753,7 +773,8 @@ public machine paths_overlap(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -782,14 +803,15 @@ public machine compute_claim_expiry(
                 nanoseconds: alive.nanoseconds
             }
     };
-    transition recorded.valid && ceiling.valid {
+    let outcome: TimestampNanos = match recorded.valid && ceiling.valid {
         true -> timestamp_min(recorded, ceiling),
         false ->
             match recorded.valid {
                 true -> recorded,
                 false -> ceiling
             }
-    }
+    };
+    outcome
 
     machine read_ts_field(
         obj: @[u8],
@@ -798,7 +820,7 @@ public machine compute_claim_expiry(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(64u64) {
+        let outcome: TimestampNanos = match |bytes|::buffer_allocate(64u64) {
             |bytes|::BufferCreateOutcome::Failed -> TimestampNanos { valid: false, seconds: 0i64, nanoseconds: 0u32 },
             |bytes|::BufferCreateOutcome::Ok { buffer as text_decode_buffer } ->
                 match |json|::parse_object_string_field_to_buffer(obj, key, move text_decode_buffer) {
@@ -817,7 +839,8 @@ public machine compute_claim_expiry(
                         TimestampNanos { valid: false, seconds: 0i64, nanoseconds: 0u32 }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -846,7 +869,7 @@ machine run_git_output(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(1024u64) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(1024u64) {
         |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as effort_env_buffer } -> {
             let out: |execution|::CommandOutput = blocks? |execution|::run_command_with_timeout(
@@ -881,7 +904,8 @@ machine run_git_output(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_json_array_slice(
@@ -913,7 +937,7 @@ machine print_json_string_escaped(
             |console|::Console::write(slice);
             |bytes|::buffer_release(move built);
         }
-    }
+    };
 }
 
 machine generate_ticket_id_next(
@@ -993,7 +1017,7 @@ machine fetch_remote_head(
     let empty_env: [@[u8]; 0] = [];
     mutable clean_version: |bytes|::DynamicBytes = move out_version;
     |bytes|::buffer_clear(@mutable clean_version);
-    transition blocks? run_git_output(repository, @args[..], @empty_env[..], move clean_version) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? run_git_output(repository, @args[..], @empty_env[..], move clean_version) {
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as err_buffer } -> {
             |stderr|::ErrorConsole::write_line("claims: cannot read the remote registry reference");
             |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move err_buffer }
@@ -1025,7 +1049,8 @@ machine fetch_remote_head(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_exact_ref_span(
         text: @[u8],
@@ -1035,7 +1060,7 @@ machine fetch_remote_head(
         ensures result.start <= result.end && result.end <= text.length
         reaches none
         terminates by text.length - start {
-        transition start >= text.length {
+        let outcome: |bytes|::ByteSpan = match start >= text.length {
             true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
             false -> {
                 let line_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -1066,7 +1091,8 @@ machine fetch_remote_head(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_ws(
@@ -1077,7 +1103,8 @@ machine fetch_remote_head(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && |bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && |bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_ws(text, position + 1u64),
             false -> position
         }
@@ -1091,7 +1118,8 @@ machine fetch_remote_head(
         ensures result >= position && result <= text.length
         reaches none
         terminates by text.length - position {
-        transition position < text.length && !|bytes|::is_ascii_whitespace(text[position]) {
+        let selected_branch: bool8 = position < text.length && !|bytes|::is_ascii_whitespace(text[position]);
+        transition selected_branch {
             true -> skip_non_ws(text, position + 1u64),
             false -> position
         }
@@ -1107,7 +1135,7 @@ machine snapshot_is_cached(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(128u64) {
+    let outcome: bool8 = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as spec_buffer } ->
             match |bytes|::buffer_append_bytes(move spec_buffer, version) {
@@ -1124,7 +1152,8 @@ machine snapshot_is_cached(
                         |bytes|::BufferAppendOutcome::Ok { buffer as ready_spec } -> blocks? run_cached_check(repository, move ready_spec)
                     }
             }
-    }
+    };
+    outcome
 
     machine run_cached_check(
         repository: @[u8],
@@ -1135,7 +1164,7 @@ machine snapshot_is_cached(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(64u64) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(64u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move ready_spec);
                 crash Trap;
@@ -1157,7 +1186,8 @@ machine snapshot_is_cached(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1304,7 +1334,7 @@ machine fetch_snapshot(
         |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
     };
     let empty_default: @[u8] = "{\"protocol\":\"omega-claims-v1\",\"claims\":[],\"notes\":[]}";
-    transition blocks? fetch_remote_head(repository, move ver_buf_alloc) {
+    let outcome: SnapshotFetchOutcome = match blocks? fetch_remote_head(repository, move ver_buf_alloc) {
         |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } ->
             SnapshotFetchOutcome {
                 ok: false,
@@ -1326,7 +1356,8 @@ machine fetch_snapshot(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine read_snapshot_record(
         repository: @[u8],
@@ -1342,7 +1373,7 @@ machine fetch_snapshot(
         let ver_s: @[u8] = slice_bytes_5;
         let args: [@[u8]; 4] = ["show", "-s", "--format=%B", ver_s];
         let empty_env: [@[u8]; 0] = [];
-        match blocks? run_git_output(repository, @args[..], @empty_env[..], move out_record) {
+        let outcome: SnapshotFetchOutcome = match blocks? run_git_output(repository, @args[..], @empty_env[..], move out_record) {
             |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed_bytes_buffer } -> {
                 |stderr|::ErrorConsole::write("claims: cannot read registry snapshot ");
                 |stderr|::ErrorConsole::write_line(ver_s);
@@ -1397,7 +1428,8 @@ machine fetch_snapshot(
                     true -> SnapshotFetchOutcome { ok: true, version: move version, record_json: move loaded }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine fetch_snapshot_with_lock(
@@ -1410,7 +1442,7 @@ machine fetch_snapshot(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition blocks? |repo|::acquire_git_fetch_lock(repository) {
+        let selected_outcome: SnapshotFetchOutcome = match blocks? |repo|::acquire_git_fetch_lock(repository) {
             |repo|::FetchLockOutcome::Failed -> {
                 |stderr|::ErrorConsole::write_line("claims: cannot acquire shared Git fetch lock");
                 SnapshotFetchOutcome {
@@ -1458,7 +1490,8 @@ machine fetch_snapshot(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
 
         machine perform_remote_fetch(
             repository: @[u8],
@@ -1473,7 +1506,7 @@ machine fetch_snapshot(
             let slice_bytes_9: @[u8] = view_bytes(@ver_ready);
             let ver_s: @[u8] = slice_bytes_9;
             let fetch_args: [@[u8]; 4] = ["-q", "--depth=1", "origin", ver_s];
-            transition |bytes|::buffer_allocate(256u64) {
+            let outcome: SnapshotFetchOutcome = match |bytes|::buffer_allocate(256u64) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     |stderr|::ErrorConsole::write("claims: cannot fetch registry snapshots [\"");
                     |stderr|::ErrorConsole::write(ver_s);
@@ -1516,7 +1549,8 @@ machine fetch_snapshot(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -1530,7 +1564,7 @@ machine append_push_ref(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_append_bytes(move target, commit_sha) {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move target, commit_sha) {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed_bytes_buffer },
         |bytes|::BufferAppendOutcome::Ok { buffer as part_step_1 } ->
             match |bytes|::buffer_append_byte(move part_step_1, 58u8) {
@@ -1538,7 +1572,8 @@ machine append_push_ref(
                     |bytes|::BufferAppendOutcome::Failed { buffer: move failed_bytes_buffer },
                 |bytes|::BufferAppendOutcome::Ok { buffer as part_step_2 } -> |bytes|::buffer_append_bytes(move part_step_2, destination_ref)
             }
-    }
+    };
+    outcome
 }
 
 machine commit_and_push_record(
@@ -1553,7 +1588,7 @@ machine commit_and_push_record(
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let hash_args: [@[u8]; 4] = ["hash-object", "-t", "tree", "--stdin"];
     let empty_env: [@[u8]; 0] = [];
-    transition |bytes|::buffer_allocate(128u64) {
+    let outcome: i32 = match |bytes|::buffer_allocate(128u64) {
         |bytes|::BufferCreateOutcome::Failed -> 1i32,
         |bytes|::BufferCreateOutcome::Ok { buffer as tree_buffer } ->
             match blocks? run_git_output(repository, @hash_args[..], @empty_env[..], move tree_buffer) {
@@ -1565,7 +1600,8 @@ machine commit_and_push_record(
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as tree_ready } ->
                     blocks? commit_tree_with_tree(repository, prev_version, record_json_compact, move tree_ready)
             }
-    }
+    };
+    outcome
 
     machine commit_tree_with_tree(
         repository: @[u8],
@@ -1582,7 +1618,7 @@ machine commit_and_push_record(
         let span_slice_2: @[u8] = trim_ascii_view(slice_bytes_10);
         let tree_sha: @[u8] = span_slice_2;
         let empty_env: [@[u8]; 0] = [];
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: i32 = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move tree_ready);
                 1i32
@@ -1628,7 +1664,8 @@ machine commit_and_push_record(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_created_commit(
@@ -1656,7 +1693,7 @@ machine commit_and_push_record(
         let slice_bytes_11: @[u8] = view_bytes(@new_sha_buffer);
         let span_slice_3: @[u8] = trim_ascii_view(slice_bytes_11);
         let new_sha: @[u8] = span_slice_3;
-        transition ct_ok && new_sha.length > 0u64 {
+        let outcome: i32 = match ct_ok && new_sha.length > 0u64 {
             false -> {
                 |bytes|::buffer_release(move new_sha_buffer);
                 |stderr|::ErrorConsole::write_line("claims: git commit-tree failed");
@@ -1681,7 +1718,8 @@ machine commit_and_push_record(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine perform_push_target(
@@ -1696,7 +1734,7 @@ machine commit_and_push_record(
         let empty_env: [@[u8]; 0] = [];
         let slice_bytes_12: @[u8] = view_bytes(@push_target);
         let push_args: [@[u8]; 4] = ["push", "-q", "origin", slice_bytes_12];
-        transition |bytes|::buffer_allocate(128u64) {
+        let outcome: i32 = match |bytes|::buffer_allocate(128u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move push_target);
                 1i32
@@ -1716,7 +1754,8 @@ machine commit_and_push_record(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1764,7 +1803,7 @@ machine run_cli_with_repo_mode(
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |proc_list|::ProcessListHost + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
     let list_item_view_13: @[u8] = list_item_at(arguments, arg_start);
     let list_item_view_14: @[u8] = list_item_at(arguments, arg_start);
-    transition arg_start >= arguments.count || |bytes|::slice_equal(list_item_view_13, "-h") || |bytes|::slice_equal(list_item_view_14, "--help") {
+    let outcome: i32 = match arg_start >= arguments.count || |bytes|::slice_equal(list_item_view_13, "-h") || |bytes|::slice_equal(list_item_view_14, "--help") {
         true -> {
             |console|::Console::write_line(usage_text());
             0i32
@@ -1792,7 +1831,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine dispatch_claims(
         repository: @[u8],
@@ -1808,7 +1848,7 @@ machine run_cli_with_repo_mode(
         let list_item_view_16: @[u8] = list_item_at(arguments, arg_start);
         let sub: @[u8] = list_item_view_16;
         let next_arg: u64 = arg_start + 1u64;
-        transition |bytes|::slice_equal(sub, "status") {
+        let outcome: i32 = match |bytes|::slice_equal(sub, "status") {
             true -> blocks? cmd_status(repository, arguments, next_arg),
             false ->
                 match |bytes|::slice_equal(sub, "check-overlap") {
@@ -1848,7 +1888,8 @@ machine run_cli_with_repo_mode(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine extract_handoffs_from_claims(
@@ -1866,7 +1907,7 @@ machine run_cli_with_repo_mode(
         |bytes|::buffer_clear(@mutable c_buffer);
         let h_buf_init: |bytes|::DynamicBytes = append_bytes_keep(move h_buffer, "[]");
         let c_buf_init: |bytes|::DynamicBytes = append_bytes_keep(move c_buffer, "[");
-        transition !is_json_array_slice(claims_array_json) {
+        let outcome: HandoffSplit = match !is_json_array_slice(claims_array_json) {
             true -> {
                 |stderr|::ErrorConsole::write_line("claims: malformed `claims` array in registry snapshot");
                 HandoffSplit {
@@ -1888,7 +1929,8 @@ machine run_cli_with_repo_mode(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine step(
             array_json: @[u8],
@@ -1902,7 +1944,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: HandoffSplit = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> HandoffSplit {
                         handoffs_json: move h_buffer,
                         claims_json: move c_buffer,
@@ -1946,7 +1988,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1961,7 +2004,7 @@ machine run_cli_with_repo_mode(
         reaches |virtual_memory|::OsPageMemory {
         mutable work_buffer: |bytes|::DynamicBytes = move out_live;
         |bytes|::buffer_clear(@mutable work_buffer);
-        match |bytes|::buffer_append_byte(move work_buffer, 91u8) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_byte(move work_buffer, 91u8) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer,
             |bytes|::BufferAppendOutcome::Ok { buffer as opened } -> {
                 let walked: |bytes|::DynamicBytes = step(claims_array_json, |json|::json_array_first_element(claims_array_json), now, move opened, false);
@@ -1970,7 +2013,8 @@ machine run_cli_with_repo_mode(
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                 }
             }
-        }
+        };
+        outcome
 
         machine step(
             array_json: @[u8],
@@ -1983,7 +2027,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> work_buffer,
                 true -> {
                     let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -2004,7 +2048,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2022,7 +2067,7 @@ machine run_cli_with_repo_mode(
         ) -> u64
             reaches none
             terminates? {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: u64 = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> count,
                 true -> {
                     let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(array_json, elem.next_position);
@@ -2031,7 +2076,8 @@ machine run_cli_with_repo_mode(
                         false -> count +| 1u64
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2055,7 +2101,7 @@ machine run_cli_with_repo_mode(
             "1000"
         ];
         let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
-        transition |bytes|::buffer_allocate(1024u64) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(1024u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move out_prs);
                 false
@@ -2095,7 +2141,8 @@ machine run_cli_with_repo_mode(
                 |bytes|::buffer_release(move cap_out);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine fetch_open_prs_kept(
@@ -2119,7 +2166,7 @@ machine run_cli_with_repo_mode(
         let gh_env: [@[u8]; 1] = ["GH_PROMPT_DISABLED=1"];
         let out_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(4096u64);
         let err_alloc: |bytes|::BufferCreateOutcome = |bytes|::buffer_allocate(1024u64);
-        transition out_alloc {
+        let outcome: OpenPrsOutcome = match out_alloc {
             |bytes|::BufferCreateOutcome::Failed -> {
                 match err_alloc {
                     |bytes|::BufferCreateOutcome::Failed -> {},
@@ -2179,7 +2226,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine enrich_large_pr_files(
             repository: @[u8],
@@ -2212,7 +2260,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
+                let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
                     false -> out_storage,
                     true -> {
                         let pr_obj: @[u8] = @prs_json[elem.item_start..elem.item_end];
@@ -2233,7 +2281,8 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(prs_json, elem.next_position);
                         blocks? step_pr(repository, prs_json, next_e, move next_buffer, true)
                     }
-                }
+                };
+                outcome
 
                 machine append_pr_with_files(
                     repository: @[u8],
@@ -2249,7 +2298,7 @@ machine run_cli_with_repo_mode(
                     let paged: |bytes|::DynamicBytes = blocks? fetch_paginated_pr_files(repository, pr_number);
                     let slice_bytes_20: @[u8] = view_bytes(@paged);
                     let paged_s: @[u8] = slice_bytes_20;
-                    transition paged_s.length > 0u64 {
+                    let outcome: |bytes|::DynamicBytes = match paged_s.length > 0u64 {
                         true -> {
                             let rebuilt: |bytes|::DynamicBytes = replace_object_field_raw(pr_obj, "files", paged_s);
                             |bytes|::buffer_release(move paged);
@@ -2262,7 +2311,8 @@ machine run_cli_with_repo_mode(
                             |bytes|::buffer_release(move paged);
                             append_bytes_keep(move out_storage, pr_obj)
                         }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -2351,7 +2401,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-                transition !ok {
+                let outcome: |bytes|::DynamicBytes = match !ok {
                     true -> {
                         |stderr|::ErrorConsole::write("claims: warning: files for PR #");
                         mutable num_buffer: [u8; 24];
@@ -2367,7 +2417,8 @@ machine run_cli_with_repo_mode(
                         let field_step_2: |bytes|::DynamicBytes = flatten_pages(pages_s, |json|::json_array_first_element(pages_s), move field_step_1, false);
                         append_bytes_keep(move field_step_2, "]")
                     }
-                }
+                };
+                outcome
             }
 
             machine flatten_pages(
@@ -2380,7 +2431,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition page_elem.found && page_elem.item_end <= pages_json.length && page_elem.item_start < page_elem.item_end {
+                let outcome: |bytes|::DynamicBytes = match page_elem.found && page_elem.item_end <= pages_json.length && page_elem.item_start < page_elem.item_end {
                     false -> out_storage,
                     true -> {
                         let page_array: @[u8] = @pages_json[page_elem.item_start..page_elem.item_end];
@@ -2394,7 +2445,8 @@ machine run_cli_with_repo_mode(
                         let next_page: |json|::JsonArrayStep = |json|::json_array_element_at(pages_json, page_elem.next_position);
                         flatten_pages(pages_json, next_page, move appended, next_has)
                     }
-                }
+                };
+                outcome
             }
 
             machine copy_page_items(
@@ -2407,7 +2459,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition item_elem.found && item_elem.item_end <= page_array.length && item_elem.item_start < item_elem.item_end {
+                let outcome: |bytes|::DynamicBytes = match item_elem.found && item_elem.item_end <= page_array.length && item_elem.item_start < item_elem.item_end {
                     false -> out_storage,
                     true -> {
                         let sep_b: |bytes|::DynamicBytes = match $has_any {
@@ -2419,7 +2471,8 @@ machine run_cli_with_repo_mode(
                         let next_item: |json|::JsonArrayStep = |json|::json_array_element_at(page_array, item_elem.next_position);
                         copy_page_items(page_array, next_item, move next_b, has_any)
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -2464,7 +2517,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition !wrote_target {
+            let outcome: |bytes|::DynamicBytes = match !wrote_target {
                 false -> finalized,
                 true -> {
                     let field_step_1: |bytes|::DynamicBytes = match has_any {
@@ -2478,7 +2531,8 @@ machine run_cli_with_repo_mode(
                     let field_step_3: |bytes|::DynamicBytes = append_bytes_keep(move field_step_2, ":");
                     append_bytes_keep(move field_step_3, raw_value)
                 }
-            }
+            };
+            outcome
         }
 
         machine step_fields(
@@ -2494,7 +2548,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition entry.found && entry.key_start <= entry.key_end && entry.key_end <= obj_json.length && entry.value_start <= entry.value_end
+            let outcome: |bytes|::DynamicBytes = match entry.found && entry.key_start <= entry.key_end && entry.key_end <= obj_json.length && entry.value_start <= entry.value_end
                     && entry.value_end <= obj_json.length {
                 false -> out_storage,
                 true -> {
@@ -2518,7 +2572,8 @@ machine run_cli_with_repo_mode(
                     let next_entry: |json|::JsonObjectEntryStep = |json|::json_object_entry_at(obj_json, entry.next_position);
                     step_fields(obj_json, next_entry, target_key, raw_value, move next_buffer, has_any, wrote_target)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2584,10 +2639,11 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            match |slist|::list_push_unique(move list, item) {
+            let outcome: |slist|::DynamicStringList = match |slist|::list_push_unique(move list, item) {
                 |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
                 |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
-            }
+            };
+            outcome
         }
 
         machine is_pr_in_open_list(
@@ -2597,7 +2653,7 @@ machine run_cli_with_repo_mode(
         ) -> bool8
             terminates?
             reaches none {
-            transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
+            let outcome: bool8 = match elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
                 false -> false,
                 true -> {
                     let obj: @[u8] = @prs_json[elem.item_start..elem.item_end];
@@ -2607,7 +2663,8 @@ machine run_cli_with_repo_mode(
                         false -> is_pr_in_open_list(prs_json, |json|::json_array_element_at(prs_json, elem.next_position), target_pr)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine inspect_linked_prs(
@@ -2624,7 +2681,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= claims_json.length && elem.item_start < elem.item_end {
+            let outcome: LinkedPrLists = match elem.found && elem.item_end <= claims_json.length && elem.item_start < elem.item_end {
                 false -> LinkedPrLists { checked: move checked, finished: move finished },
                 true -> {
                     let obj: @[u8] = @claims_json[elem.item_start..elem.item_end];
@@ -2653,7 +2710,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine query_pr_is_finished(
@@ -2740,7 +2798,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= claims_json.length && elem.item_start < elem.item_end {
+            let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= claims_json.length && elem.item_start < elem.item_end {
                 false -> out_storage,
                 true -> {
                     let obj: @[u8] = @claims_json[elem.item_start..elem.item_end];
@@ -2765,7 +2823,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2782,7 +2841,7 @@ machine run_cli_with_repo_mode(
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         mutable include_prs: bool8 = false;
         let args_ok: i32 = parse_status_args(arguments, arg_start, @mutable include_prs);
-        transition args_ok != 0i32 {
+        let outcome: i32 = match args_ok != 0i32 {
             true ->
                 match args_ok == -1i32 {
                     true -> 0i32,
@@ -2826,7 +2885,8 @@ machine run_cli_with_repo_mode(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine emit_status_from_snapshot(
             repository: @[u8],
@@ -2854,7 +2914,7 @@ machine run_cli_with_repo_mode(
                 false -> @rec_slice[0..0]
             };
             let split: HandoffSplit = extract_handoffs_from_claims(raw_claims, move h_alloc, move c_alloc);
-            transition split.error {
+            let outcome: i32 = match split.error {
                 true -> {
                     |bytes|::buffer_release(move live_alloc);
                     |bytes|::buffer_release(move split.handoffs_json);
@@ -2887,7 +2947,8 @@ machine run_cli_with_repo_mode(
                     |bytes|::buffer_release(move split.claims_json);
                     0i32
                 }
-            }
+            };
+            outcome
         }
 
         machine load_optional_prs(
@@ -2899,7 +2960,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition include_prs {
+            let outcome: OpenPrsOutcome = match include_prs {
                 true -> blocks? fetch_open_prs_kept(repository),
                 false ->
                     OpenPrsOutcome {
@@ -2911,7 +2972,8 @@ machine run_cli_with_repo_mode(
                             |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine parse_status_args(
@@ -2922,7 +2984,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let list_item_view_36: @[u8] = list_item_at(arguments, index);
@@ -2947,7 +3009,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine print_status_json(
@@ -3044,7 +3107,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: OverlapParseOutcome = match index >= arguments.count {
                 true -> OverlapParseOutcome {
                         code: 0i32,
                         strict: strict,
@@ -3105,7 +3168,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine has_empty_trimmed(
@@ -3116,7 +3180,7 @@ machine run_cli_with_repo_mode(
             requires remaining <= paths.count && index == paths.count - remaining
             reaches none
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: bool8 = match remaining > 0u64 {
                 false -> false,
                 true -> {
                     let list_item_view_38: @[u8] = list_item_at(paths, index);
@@ -3126,7 +3190,8 @@ machine run_cli_with_repo_mode(
                         false -> has_empty_trimmed(paths, index + 1u64, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine alloc_buf_local(
@@ -3135,12 +3200,13 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(min_cap) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(min_cap) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-            }
+            };
+            outcome
         }
 
         machine run_overlap(
@@ -3155,7 +3221,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let snap: SnapshotFetchOutcome = blocks? fetch_snapshot(repository);
-            transition !snap.ok {
+            let outcome: i32 = match !snap.ok {
                 true -> {
                     release_snapshot(move snap);
                     1i32
@@ -3234,7 +3300,8 @@ machine run_cli_with_repo_mode(
                         false -> 0i32
                     }
                 }
-            }
+            };
+            outcome
 
             machine load_visible_overlap_claims(
                 repository: @[u8],
@@ -3267,10 +3334,11 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition has_prs {
+                let outcome: OverlapResultAcc = match has_prs {
                     false -> accumulator,
                     true -> collect_pr_overlaps(prs_slice, |json|::json_array_first_element(prs_slice), paths, move accumulator)
-                }
+                };
+                outcome
             }
         }
 
@@ -3285,7 +3353,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+            let outcome: OverlapResultAcc = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                 false -> accumulator,
                 true -> {
                     let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -3301,7 +3369,8 @@ machine run_cli_with_repo_mode(
                     };
                     collect_claim_overlaps(array_json, next_e, now, target_paths, move next_acc)
                 }
-            }
+            };
+            outcome
 
             machine process_claim_overlap(
                 obj: @[u8],
@@ -3313,7 +3382,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let p_span: |json|::JsonSpan = |json|::find_object_field_raw(obj, "paths");
-                transition p_span.found && p_span.start <= p_span.end && p_span.end <= obj.length {
+                let outcome: OverlapResultAcc = match p_span.found && p_span.start <= p_span.end && p_span.end <= obj.length {
                     false -> accumulator,
                     true -> {
                         let c_paths: @[u8] = @obj[p_span.start..p_span.end];
@@ -3366,7 +3435,8 @@ machine run_cli_with_repo_mode(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine collect_matching_claim_paths(
@@ -3379,7 +3449,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= c_paths.length && elem.item_start < elem.item_end {
+                let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= c_paths.length && elem.item_start < elem.item_end {
                     false -> out_hits,
                     true -> {
                         let raw_p: @[u8] = @c_paths[elem.item_start..elem.item_end];
@@ -3390,7 +3460,8 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(c_paths, elem.next_position);
                         collect_matching_claim_paths(c_paths, next_e, targets, move next_hits)
                     }
-                }
+                };
+                outcome
 
                 machine check_decoded_path(
                     raw_p: @[u8],
@@ -3401,7 +3472,7 @@ machine run_cli_with_repo_mode(
                     crashes? Trap
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory {
-                    transition |bytes|::buffer_allocate(256u64) {
+                    let outcome: |slist|::DynamicStringList = match |bytes|::buffer_allocate(256u64) {
                         |bytes|::BufferCreateOutcome::Failed -> out_hits,
                         |bytes|::BufferCreateOutcome::Ok { buffer as db } ->
                             match |json|::decode_json_string_to_buffer(raw_p, move db) {
@@ -3420,7 +3491,8 @@ machine run_cli_with_repo_mode(
                                     outcome_value
                                 }
                             }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -3464,7 +3536,7 @@ machine run_cli_with_repo_mode(
             requires remaining <= targets.count && index == targets.count - remaining
             terminates?
             reaches none {
-            transition remaining > 0u64 {
+            let outcome: bool8 = match remaining > 0u64 {
                 false -> false,
                 true -> {
                     let list_item_view_52: @[u8] = list_item_at(targets, index);
@@ -3473,7 +3545,8 @@ machine run_cli_with_repo_mode(
                         false -> any_target_overlaps(targets, cand, index + 1u64, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine append_joined_hits(
@@ -3486,7 +3559,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by hits.count - index {
-            transition index >= hits.count {
+            let outcome: |bytes|::DynamicBytes = match index >= hits.count {
                 true -> table_buffer,
                 false -> {
                     let buffer_step_1: |bytes|::DynamicBytes = match index > 0u64 {
@@ -3497,7 +3570,8 @@ machine run_cli_with_repo_mode(
                     let buffer_step_2: |bytes|::DynamicBytes = append_unquoted_bytes(move buffer_step_1, list_item_view_53);
                     append_joined_hits(hits, index + 1u64, move buffer_step_2)
                 }
-            }
+            };
+            outcome
         }
 
         machine build_json_string_array(
@@ -3522,7 +3596,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by remaining {
-                transition remaining > 0u64 {
+                let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
                     false -> work_buffer,
                     true -> {
                         let sep_b: |bytes|::DynamicBytes = match index > 0u64 {
@@ -3536,7 +3610,8 @@ machine run_cli_with_repo_mode(
                         };
                         step_items(items, index + 1u64, remaining - 1u64, move next_b)
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -3550,7 +3625,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
+            let outcome: OverlapResultAcc = match elem.found && elem.item_end <= prs_json.length && elem.item_start < elem.item_end {
                 false -> accumulator,
                 true -> {
                     let pr_obj: @[u8] = @prs_json[elem.item_start..elem.item_end];
@@ -3558,7 +3633,8 @@ machine run_cli_with_repo_mode(
                     let next_acc: OverlapResultAcc = process_pr_overlap(pr_obj, target_paths, move accumulator);
                     collect_pr_overlaps(prs_json, next_e, target_paths, move next_acc)
                 }
-            }
+            };
+            outcome
 
             machine process_pr_overlap(
                 pr_obj: @[u8],
@@ -3570,7 +3646,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let files_span: |json|::JsonSpan = |json|::find_object_field_raw(pr_obj, "files");
-                transition files_span.found && files_span.start <= files_span.end && files_span.end <= pr_obj.length {
+                let outcome: OverlapResultAcc = match files_span.found && files_span.start <= files_span.end && files_span.end <= pr_obj.length {
                     false -> accumulator,
                     true -> {
                         let files_array: @[u8] = @pr_obj[files_span.start..files_span.end];
@@ -3624,7 +3700,8 @@ machine run_cli_with_repo_mode(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine collect_matching_pr_files(
@@ -3637,7 +3714,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= files_array.length && elem.item_start < elem.item_end {
+                let outcome: PrFilterAcc = match elem.found && elem.item_end <= files_array.length && elem.item_start < elem.item_end {
                     false -> f_acc,
                     true -> {
                         let f_obj: @[u8] = @files_array[elem.item_start..elem.item_end];
@@ -3662,7 +3739,8 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(files_array, elem.next_position);
                         collect_matching_pr_files(files_array, next_e, targets, move next_acc)
                     }
-                }
+                };
+                outcome
 
                 machine read_pr_file_path(
                     f_obj: @[u8]
@@ -3670,7 +3748,7 @@ machine run_cli_with_repo_mode(
                     crashes? Trap
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory {
-                    transition |bytes|::buffer_allocate(256u64) {
+                    let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(256u64) {
                         |bytes|::BufferCreateOutcome::Failed -> {
                             crash Trap;
                         },
@@ -3685,7 +3763,8 @@ machine run_cli_with_repo_mode(
                                     },
                                 |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> discarded_buffer
                             }
-                    }
+                    };
+                    outcome
                 }
             }
 
@@ -3741,7 +3820,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(128u64) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
@@ -3751,7 +3830,8 @@ machine run_cli_with_repo_mode(
                         |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> append_unquoted_bytes(move discarded_buffer, "-"),
                         |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> append_unquoted_bytes(move discarded_buffer, "-")
                     }
-            }
+            };
+            outcome
         }
 
         machine append_unquoted_bytes(
@@ -3780,7 +3860,7 @@ machine run_cli_with_repo_mode(
         mutable for_arg_index: u64 = 0u64;
         mutable json_out: bool8 = false;
         let p_code: i32 = parse_handoffs_args(arguments, arg_start, @mutable has_for, @mutable for_arg_index, @mutable json_out);
-        transition p_code != 0i32 {
+        let outcome: i32 = match p_code != 0i32 {
             true ->
                 match p_code == -1i32 {
                     true -> 0i32,
@@ -3847,7 +3927,8 @@ machine run_cli_with_repo_mode(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine extract_handoffs_from_rec(
             record_json: @|bytes|::DynamicBytes,
@@ -3878,7 +3959,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let list_item_view_66: @[u8] = list_item_at(arguments, index);
@@ -3918,7 +3999,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine print_handoffs(
@@ -3943,7 +4025,7 @@ machine run_cli_with_repo_mode(
                         false -> {}
                     };
                 }
-            }
+            };
 
             machine walk_handoffs(
                 byte_array: @[u8],
@@ -3956,7 +4038,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardOutput + |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> {},
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -4000,7 +4082,7 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(byte_array, elem.next_position);
                         walk_handoffs(byte_array, next_e, has_for, target_filter, count)
                     }
-                }
+                };
             }
 
             machine read_field_buffer(
@@ -4011,7 +4093,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition |bytes|::buffer_allocate(128u64) {
+                let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(128u64) {
                     |bytes|::BufferCreateOutcome::Failed -> {
                         crash Trap;
                     },
@@ -4021,7 +4103,8 @@ machine run_cli_with_repo_mode(
                             |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> append_bytes_keep(move discarded_buffer, fallback),
                             |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> append_bytes_keep(move discarded_buffer, fallback)
                         }
-                }
+                };
+                outcome
             }
         }
     }
@@ -4108,7 +4191,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= claims_array.length && elem.item_start < elem.item_end {
+            let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= claims_array.length && elem.item_start < elem.item_end {
                 false -> tickets,
                 true -> {
                     let obj: @[u8] = @claims_array[elem.item_start..elem.item_end];
@@ -4138,7 +4221,8 @@ machine run_cli_with_repo_mode(
                     let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(claims_array, elem.next_position);
                     collect_tickets(claims_array, next_e, move next_t)
                 }
-            }
+            };
+            outcome
         }
 
         machine filter_notes(
@@ -4152,7 +4236,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= notes_array.length && elem.item_start < elem.item_end {
+            let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= notes_array.length && elem.item_start < elem.item_end {
                 false -> work_buffer,
                 true -> {
                     let obj: @[u8] = @notes_array[elem.item_start..elem.item_end];
@@ -4197,7 +4281,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4231,7 +4316,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let snap: SnapshotFetchOutcome = blocks? fetch_snapshot(repository);
-            transition !snap.ok {
+            let outcome: i32 = match !snap.ok {
                 true -> {
                     release_snapshot(move snap);
                     1i32
@@ -4252,7 +4337,8 @@ machine run_cli_with_repo_mode(
                         false -> outcome_value
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine compute_cas_payload(
@@ -4318,7 +4404,7 @@ machine run_cli_with_repo_mode(
             let rec_s: @[u8] = slice_bytes_78;
             let slice_bytes_79: @[u8] = view_bytes(new_payload);
             let new_s: @[u8] = slice_bytes_79;
-            transition new_s.length == 0u64 {
+            let outcome: i32 = match new_s.length == 0u64 {
                 true -> 1i32,
                 false ->
                     match |bytes|::slice_equal(new_s, rec_s) {
@@ -4363,7 +4449,8 @@ machine run_cli_with_repo_mode(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine alloc_zero(
@@ -4372,12 +4459,13 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(min_cap) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(min_cap) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-            }
+            };
+            outcome
         }
 
         machine apply_mutation(
@@ -4434,7 +4522,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
-            transition mode {
+            let outcome: CasMutationParts = match mode {
                 1u64 -> {
                     mutable conflict: bool8 = false;
                     let next_c: |bytes|::DynamicBytes = append_claim_checked(claims_json, arg_b, alloc_zero(4096u64), @mutable conflict);
@@ -4504,7 +4592,8 @@ machine run_cli_with_repo_mode(
                         next_handoffs: alloc_zero(64u64),
                         failed: true
                     }
-            }
+            };
+            outcome
         }
 
         machine fields_equal_or_both_absent(
@@ -4517,14 +4606,15 @@ machine run_cli_with_repo_mode(
             let r_span: |json|::JsonSpan = |json|::find_object_field_raw(right_obj, key);
             let l_ok: bool8 = l_span.found && l_span.start <= l_span.end && l_span.end <= left_obj.length;
             let r_ok: bool8 = r_span.found && r_span.start <= r_span.end && r_span.end <= right_obj.length;
-            transition l_ok != r_ok {
+            let outcome: bool8 = match l_ok != r_ok {
                 true -> false,
                 false ->
                     match !l_ok {
                         true -> true,
                         false -> |bytes|::slice_equal(@left_obj[l_span.start..l_span.end], @right_obj[r_span.start..r_span.end])
                     }
-            }
+            };
+            outcome
         }
 
         machine claim_identity_matches(
@@ -4559,14 +4649,15 @@ machine run_cli_with_repo_mode(
                 false -> @new_claim_json[0..0]
             };
             let matched: bool8 = scan_existing(claims_json, |json|::json_array_first_element(claims_json), new_claim_json, new_ticket_quoted, conflict);
-            transition $conflict {
+            let outcome: |bytes|::DynamicBytes = match $conflict {
                 true -> out_storage,
                 false ->
                     match matched {
                         true -> append_bytes_keep(move out_storage, claims_json),
                         false -> append_item_to_array(claims_json, new_claim_json, move out_storage)
                     }
-            }
+            };
+            outcome
 
             machine scan_existing(
                 array_json: @[u8],
@@ -4579,7 +4670,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardError {
-                transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+                let outcome: bool8 = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                     false -> false,
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -4603,7 +4694,8 @@ machine run_cli_with_repo_mode(
                                 scan_existing(array_json, |json|::json_array_element_at(array_json, elem.next_position), new_obj, new_ticket_quoted, conflict)
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -4651,14 +4743,15 @@ machine run_cli_with_repo_mode(
                 new_handoff_id_quoted,
                 conflict
             );
-            transition $conflict {
+            let outcome: |bytes|::DynamicBytes = match $conflict {
                 true -> out_storage,
                 false ->
                     match matched {
                         true -> append_bytes_keep(move out_storage, handoffs_json),
                         false -> append_item_to_array(handoffs_json, new_handoff_json, move out_storage)
                     }
-            }
+            };
+            outcome
 
             machine scan_existing_handoffs(
                 array_json: @[u8],
@@ -4671,7 +4764,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |proc_auth|::StandardError {
-                transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+                let outcome: bool8 = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                     false -> false,
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -4701,7 +4794,8 @@ machine run_cli_with_repo_mode(
                                 )
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -4727,7 +4821,7 @@ machine run_cli_with_repo_mode(
             ) -> bool8
                 terminates?
                 reaches none {
-                transition elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
+                let outcome: bool8 = match elem.found && elem.item_end <= array_json.length && elem.item_start < elem.item_end {
                     false -> false,
                     true -> {
                         let obj: @[u8] = @array_json[elem.item_start..elem.item_end];
@@ -4742,7 +4836,8 @@ machine run_cli_with_repo_mode(
                             false -> has_identical_note(array_json, |json|::json_array_element_at(array_json, elem.next_position), new_obj)
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -4764,7 +4859,7 @@ machine run_cli_with_repo_mode(
             };
             mutable array_buffer: |bytes|::DynamicBytes = move out_storage;
             |bytes|::buffer_clear(@mutable array_buffer);
-            transition trimmed.length < 2u64 {
+            let outcome: |bytes|::DynamicBytes = match trimmed.length < 2u64 {
                 true -> {
                     let buffer_step_1: |bytes|::DynamicBytes = append_bytes_keep(move array_buffer, "[");
                     let buffer_step_2: |bytes|::DynamicBytes = append_bytes_keep(move buffer_step_1, item_json);
@@ -4779,7 +4874,8 @@ machine run_cli_with_repo_mode(
                     let buffer_step_3: |bytes|::DynamicBytes = append_bytes_keep(move buffer_step_2, item_json);
                     append_bytes_keep(move buffer_step_3, "]")
                 }
-            }
+            };
+            outcome
         }
 
         machine remove_claim_by_ticket(
@@ -4859,7 +4955,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+            let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                 false -> work_buffer,
                 true -> {
                     let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -4898,7 +4994,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -4933,7 +5030,7 @@ machine run_cli_with_repo_mode(
             @mutable has_owner,
             @mutable owner_index
         );
-        transition p_code != 0i32 {
+        let outcome: i32 = match p_code != 0i32 {
             true ->
                 match p_code == -1i32 {
                     true -> 0i32,
@@ -4989,7 +5086,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine parse_hadd(
             arguments: @|slist|::DynamicStringList,
@@ -5006,7 +5104,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let list_item_view_94: @[u8] = list_item_at(arguments, index);
@@ -5075,7 +5173,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine build_handoff_json(
@@ -5128,7 +5227,7 @@ machine run_cli_with_repo_mode(
         mutable has_id: bool8 = false;
         mutable id_arg_index: u64 = 0u64;
         let p_code: i32 = parse_res_args(arguments, arg_start, @mutable has_id, @mutable id_arg_index);
-        transition p_code != 0i32 {
+        let outcome: i32 = match p_code != 0i32 {
             true ->
                 match p_code == -1i32 {
                     true -> 0i32,
@@ -5164,7 +5263,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine parse_res_args(
             arguments: @|slist|::DynamicStringList,
@@ -5175,7 +5275,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let list_item_view_96: @[u8] = list_item_at(arguments, index);
@@ -5208,7 +5308,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5363,12 +5464,13 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 64u64)) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> append_bytes_keep(move work_buffer, text)
-            }
+            };
+            outcome
         }
 
         machine set_claim_parse_code(
@@ -5391,7 +5493,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: ClaimParseOutcome = match index >= arguments.count {
                 true -> state,
                 false -> {
                     let list_item_view_106: @[u8] = list_item_at(arguments, index);
@@ -5431,7 +5533,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
 
             machine apply_claim_opt(
                 opt: @[u8],
@@ -5443,7 +5546,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |proc_auth|::StandardError + |virtual_memory|::OsPageMemory {
                 mutable updated: ClaimParseOutcome = move state;
-                transition |bytes|::slice_equal(opt, "--pr") {
+                let outcome: ClaimParseOutcome = match |bytes|::slice_equal(opt, "--pr") {
                     true ->
                         match |bytes|::parse_u64_decimal(field_value) {
                             |bytes|::U64ParseOutcome::Ok { value } ->
@@ -5501,7 +5604,8 @@ machine run_cli_with_repo_mode(
                                         }
                                 }
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -5516,7 +5620,7 @@ machine run_cli_with_repo_mode(
             reaches |virtual_memory|::OsPageMemory
             terminates by field_value.length - position {
             let start: u64 = skip_path_seps(field_value, position);
-            transition start >= field_value.length {
+            let outcome: |slist|::DynamicStringList = match start >= field_value.length {
                 true -> paths,
                 false -> {
                     let end_p: u64 = scan_path_tok(field_value, start);
@@ -5533,7 +5637,8 @@ machine run_cli_with_repo_mode(
                         false -> next_paths
                     }
                 }
-            }
+            };
+            outcome
 
             machine skip_path_seps(
                 text: @[u8],
@@ -5543,7 +5648,8 @@ machine run_cli_with_repo_mode(
                 ensures result >= position && result <= text.length
                 reaches none
                 terminates by text.length - position {
-                transition position < text.length && (text[position] == 44u8 || |bytes|::is_ascii_whitespace(text[position])) {
+                let selected_branch: bool8 = position < text.length && (text[position] == 44u8 || |bytes|::is_ascii_whitespace(text[position]));
+                transition selected_branch {
                     true -> skip_path_seps(text, position + 1u64),
                     false -> position
                 }
@@ -5557,7 +5663,8 @@ machine run_cli_with_repo_mode(
                 ensures result >= position && result <= text.length
                 reaches none
                 terminates by text.length - position {
-                transition position < text.length && text[position] != 44u8 && !|bytes|::is_ascii_whitespace(text[position]) {
+                let selected_branch: bool8 = position < text.length && text[position] != 44u8 && !|bytes|::is_ascii_whitespace(text[position]);
+                transition selected_branch {
                     true -> scan_path_tok(text, position + 1u64),
                     false -> position
                 }
@@ -5629,7 +5736,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by paths.count - index {
-                transition index >= paths.count {
+                let outcome: |bytes|::DynamicBytes = match index >= paths.count {
                     true -> builder,
                     false -> {
                         let sep_b: |bytes|::DynamicBytes = match index > 0u64 {
@@ -5640,7 +5747,8 @@ machine run_cli_with_repo_mode(
                         let next_b: |bytes|::DynamicBytes = append_json_str_keep(move sep_b, list_item_view_108);
                         append_paths_array(paths, index + 1u64, move next_b)
                     }
-                }
+                };
+                outcome
             }
         }
     }
@@ -5676,7 +5784,7 @@ machine run_cli_with_repo_mode(
             blocks?
             terminates?
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(path) {
+            let outcome: bool8 = match |byte_obs|::no_nul(path) {
                 false -> false,
                 true -> {
                     // Append requires an existing file. Exclusive creation
@@ -5698,7 +5806,8 @@ machine run_cli_with_repo_mode(
                         |filesystem|::OpenResult::Error { .. } -> false
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5716,7 +5825,7 @@ machine run_cli_with_repo_mode(
         mutable has_ticket: bool8 = false;
         mutable ticket_index: u64 = 0u64;
         let parse_code: i32 = parse_release_args(arguments, arg_start, @mutable has_ticket, @mutable ticket_index);
-        transition parse_code != 0i32 {
+        let outcome: i32 = match parse_code != 0i32 {
             true ->
                 match parse_code == -1i32 {
                     true -> 0i32,
@@ -5765,7 +5874,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine filter_unreleased_lines(
             held_lines: @|slist|::DynamicStringList,
@@ -5778,7 +5888,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by held_lines.count - index {
-            transition index >= held_lines.count {
+            let outcome: |slist|::DynamicStringList = match index >= held_lines.count {
                 true -> out_kept,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@held_lines.text.run);
@@ -5801,7 +5911,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine parse_release_args(
@@ -5813,7 +5924,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let raw_text: @[u8] = |pages|::as_slice::<u8>(@arguments.text.run);
@@ -5850,7 +5961,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -5870,7 +5982,7 @@ machine run_cli_with_repo_mode(
         mutable has_text: bool8 = false;
         mutable text_arg_index: u64 = 0u64;
         let p_code: i32 = parse_note_args(arguments, arg_start, @mutable has_ticket, @mutable ticket_arg_index, @mutable has_text, @mutable text_arg_index);
-        transition p_code != 0i32 {
+        let outcome: i32 = match p_code != 0i32 {
             true ->
                 match p_code == -1i32 {
                     true -> 0i32,
@@ -5925,7 +6037,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-        }
+        };
+        outcome
 
         machine parse_note_args(
             arguments: @|slist|::DynamicStringList,
@@ -5938,7 +6051,7 @@ machine run_cli_with_repo_mode(
             requires index <= arguments.count
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError
             terminates by arguments.count - index {
-            transition index >= arguments.count {
+            let outcome: i32 = match index >= arguments.count {
                 true -> 0i32,
                 false -> {
                     let list_item_view_118: @[u8] = list_item_at(arguments, index);
@@ -5981,7 +6094,8 @@ machine run_cli_with_repo_mode(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -6051,7 +6165,7 @@ machine run_cli_with_repo_mode(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |slist|::DynamicStringList = match remaining > 0u64 {
             false -> output_destination,
             true -> {
                 let list_item_view_119: @[u8] = list_item_at(source_input, index);
@@ -6061,7 +6175,8 @@ machine run_cli_with_repo_mode(
                 };
                 copy_tickets_list(source_input, index + 1u64, remaining - 1u64, move next_destination)
             }
-        }
+        };
+        outcome
     }
 
     machine extract_held_tickets(
@@ -6075,7 +6190,7 @@ machine run_cli_with_repo_mode(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by remaining {
-        transition remaining > 0u64 {
+        let outcome: |slist|::DynamicStringList = match remaining > 0u64 {
             false -> output_destination,
             true -> {
                 let list_item_view_120: @[u8] = list_item_at(held_lines, index);
@@ -6105,7 +6220,8 @@ machine run_cli_with_repo_mode(
                 };
                 extract_held_tickets(held_lines, index + 1u64, remaining - 1u64, move next_destination)
             }
-        }
+        };
+        outcome
     }
 
     machine execute_renew_cas(
@@ -6132,7 +6248,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
             let snap: SnapshotFetchOutcome = blocks? fetch_snapshot(repository);
-            transition !snap.ok {
+            let outcome: i32 = match !snap.ok {
                 true -> {
                     release_snapshot(move snap);
                     1i32
@@ -6151,7 +6267,8 @@ machine run_cli_with_repo_mode(
                         false -> outcome_value
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine run_renew_attempt(
@@ -6298,12 +6415,13 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(min_cap) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(min_cap) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as byte_buffer } -> byte_buffer
-            }
+            };
+            outcome
         }
 
         machine alloc_list_local(
@@ -6311,12 +6429,13 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |slist|::list_allocate() {
+            let outcome: |slist|::DynamicStringList = match |slist|::list_allocate() {
                 |slist|::StringListCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
-            }
+            };
+            outcome
         }
 
         machine apply_renew_targets(
@@ -6332,7 +6451,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition remaining > 0u64 {
+            let outcome: RenewStepAcc = match remaining > 0u64 {
                 false -> accumulator,
                 true -> {
                     let list_item_view_133: @[u8] = list_item_at(tickets, index);
@@ -6376,7 +6495,8 @@ machine run_cli_with_repo_mode(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine find_saved_claim_index(
@@ -6390,7 +6510,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: i64 = match remaining > 0u64 {
                 false -> -1i64,
                 true -> {
                     let list_item_view_140: @[u8] = list_item_at(held_lines, index);
@@ -6420,7 +6540,8 @@ machine run_cli_with_repo_mode(
                         false -> find_saved_claim_index(held_lines, ticket, index + 1u64, remaining - 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_revive_overlaps(
@@ -6453,7 +6574,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= claims_array.length && elem.item_start < elem.item_end {
+                let outcome: ReviveOverlapAcc = match elem.found && elem.item_end <= claims_array.length && elem.item_start < elem.item_end {
                     false -> accumulator,
                     true -> {
                         let obj: @[u8] = @claims_array[elem.item_start..elem.item_end];
@@ -6506,7 +6627,8 @@ machine run_cli_with_repo_mode(
                         };
                         step_claims(claims_array, next_e, ticket, my_paths, now, move next_acc)
                     }
-                }
+                };
+                outcome
             }
 
             machine any_pair_overlaps(
@@ -6518,7 +6640,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition my_elem.found && my_elem.item_end <= my_paths.length && my_elem.item_start < my_elem.item_end {
+                let outcome: bool8 = match my_elem.found && my_elem.item_end <= my_paths.length && my_elem.item_start < my_elem.item_end {
                     false -> false,
                     true -> {
                         let mine_bytes: @[u8] = @my_paths[my_elem.item_start..my_elem.item_end];
@@ -6543,7 +6665,8 @@ machine run_cli_with_repo_mode(
                             false -> any_pair_overlaps(my_paths, |json|::json_array_element_at(my_paths, my_elem.next_position), their_paths)
                         }
                     }
-                }
+                };
+                outcome
 
                 machine any_theirs_overlaps(
                     my_path: @[u8],
@@ -6554,7 +6677,7 @@ machine run_cli_with_repo_mode(
                     crashes? Trap
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory {
-                    transition their_elem.found && their_elem.item_end <= their_paths.length && their_elem.item_start < their_elem.item_end {
+                    let outcome: bool8 = match their_elem.found && their_elem.item_end <= their_paths.length && their_elem.item_start < their_elem.item_end {
                         false -> false,
                         true -> {
                             let theirs_bytes: @[u8] = @their_paths[their_elem.item_start..their_elem.item_end];
@@ -6579,7 +6702,8 @@ machine run_cli_with_repo_mode(
                                 false -> any_theirs_overlaps(my_path, their_paths, |json|::json_array_element_at(their_paths, their_elem.next_position))
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -6633,7 +6757,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                let outcome: ClaimsCopyAcc = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> accumulator,
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -6659,7 +6783,8 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(byte_array, elem.next_position);
                         copy_without_ticket(byte_array, next_e, ticket, move next_acc)
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -6696,7 +6821,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                let outcome: |slist|::DynamicStringList = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> tickets,
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -6726,7 +6851,8 @@ machine run_cli_with_repo_mode(
                         let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(byte_array, elem.next_position);
                         collect_live_tickets(byte_array, next_e, move next_t)
                     }
-                }
+                };
+                outcome
             }
 
             machine filter_live_notes(
@@ -6740,7 +6866,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> work_buffer,
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -6785,7 +6911,8 @@ machine run_cli_with_repo_mode(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -6876,7 +7003,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition remaining > 0u64 {
+                let outcome: |slist|::DynamicStringList = match remaining > 0u64 {
                     false -> out_lines,
                     true -> {
                         let list_item_view_147: @[u8] = list_item_at(held_lines, index);
@@ -6926,7 +7053,8 @@ machine run_cli_with_repo_mode(
                         };
                         step_held(held_lines, published_claims, renewed, revived, lapsed, index + 1u64, remaining - 1u64, move next_lines)
                     }
-                }
+                };
+                outcome
             }
 
             machine find_claim_in_array_span(
@@ -6939,7 +7067,7 @@ machine run_cli_with_repo_mode(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 ensures result.start <= result.end && result.end <= byte_array.length {
-                transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                let outcome: |bytes|::ByteSpan = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
                     true -> {
                         let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -6953,7 +7081,8 @@ machine run_cli_with_repo_mode(
                             false -> find_claim_in_array_span(byte_array, |json|::json_array_element_at(byte_array, elem.next_position), ticket)
                         }
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -7007,7 +7136,7 @@ machine run_cli_with_repo_mode(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by remaining {
-                    transition remaining > 0u64 {
+                    let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
                         false -> work_buffer,
                         true -> {
                             let sep_b: |bytes|::DynamicBytes = match index > 0u64 {
@@ -7021,7 +7150,8 @@ machine run_cli_with_repo_mode(
                             };
                             step_s(list, index + 1u64, remaining - 1u64, move next_b)
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -7037,7 +7167,7 @@ machine run_cli_with_repo_mode(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates by arguments.count - index {
-        transition index >= arguments.count {
+        let outcome: RenewParseOutcome = match index >= arguments.count {
             true -> RenewParseOutcome { code: 0i32, tickets: move tickets },
             false -> {
                 let list_item_view_151: @[u8] = list_item_at(arguments, index);
@@ -7073,7 +7203,8 @@ machine run_cli_with_repo_mode(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine load_held_ticket_lines(
@@ -7090,7 +7221,7 @@ machine run_cli_with_repo_mode(
             },
             |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
         };
-        transition blocks? held_ticket_path(repository) {
+        let outcome: |slist|::DynamicStringList = match blocks? held_ticket_path(repository) {
             |bytes|::BufferCreateOutcome::Failed -> init_list,
             |bytes|::BufferCreateOutcome::Ok { buffer as path } -> {
                 let out_list: |slist|::DynamicStringList = match |bytes|::buffer_allocate(1024u64) {
@@ -7120,7 +7251,8 @@ machine run_cli_with_repo_mode(
                 |bytes|::buffer_release(move path);
                 out_list
             }
-        }
+        };
+        outcome
 
         machine push_lines(
             text: @[u8],
@@ -7132,7 +7264,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by text.length - start {
-            transition start >= text.length {
+            let outcome: |slist|::DynamicStringList = match start >= text.length {
                 true -> list,
                 false -> {
                     let line_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -7158,7 +7290,8 @@ machine run_cli_with_repo_mode(
                         false -> next_l
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -7195,7 +7328,7 @@ machine run_cli_with_repo_mode(
             blocks?
             terminates?
             reaches |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(p_slice) {
+            match |byte_obs|::no_nul(p_slice) {
                 false -> {},
                 true ->
                     match blocks? |filesystem|::Filesystem::write_all(p_slice as + |fs_paths|::Path, body_slice) {
@@ -7205,7 +7338,7 @@ machine run_cli_with_repo_mode(
                             |stderr|::ErrorConsole::write_line(p_slice);
                         }
                     }
-            }
+            };
         }
 
         machine append_lines_text(
@@ -7219,7 +7352,7 @@ machine run_cli_with_repo_mode(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by remaining {
-            transition remaining > 0u64 {
+            let outcome: |bytes|::DynamicBytes = match remaining > 0u64 {
                 false -> work_buffer,
                 true -> {
                     let list_item_view_159: @[u8] = list_item_at(lines, index);
@@ -7230,7 +7363,8 @@ machine run_cli_with_repo_mode(
                     };
                     append_lines_text(lines, index + 1u64, remaining - 1u64, move with_nl)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -7328,7 +7462,7 @@ machine run_cli_with_repo_mode(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+            let outcome: |bytes|::DynamicBytes = match elem.found && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                 false -> work_buffer,
                 true -> {
                     let obj: @[u8] = @byte_array[elem.item_start..elem.item_end];
@@ -7360,7 +7494,8 @@ machine run_cli_with_repo_mode(
                     let next_e: |json|::JsonArrayStep = |json|::json_array_element_at(byte_array, elem.next_position);
                     step_rn(byte_array, next_e, ticket, now, renewed_utc, expires_utc, move next_b, true, renewed_out)
                 }
-            }
+            };
+            outcome
 
             machine check_renewed_ge_now(
                 obj: @[u8],
@@ -7369,7 +7504,7 @@ machine run_cli_with_repo_mode(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                transition |bytes|::buffer_allocate(64u64) {
+                let outcome: bool8 = match |bytes|::buffer_allocate(64u64) {
                     |bytes|::BufferCreateOutcome::Failed -> false,
                     |bytes|::BufferCreateOutcome::Ok { buffer as rb } ->
                         match |json|::parse_object_string_field_to_buffer(obj, "renewed_utc", move rb) {
@@ -7388,7 +7523,8 @@ machine run_cli_with_repo_mode(
                                 ts.valid && timestamp_ge(ts, now)
                             }
                         }
-                }
+                };
+                outcome
             }
         }
     }

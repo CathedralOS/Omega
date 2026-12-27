@@ -20,7 +20,8 @@ public trait MachineSelectionTests {
 public data SelectionTest = machine(workspace: @mutable Workspace) crashes? Trap;
 
 public machine with_workspace<const Test: SelectionTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -47,7 +48,8 @@ public machine with_workspace<const Test: SelectionTest>()
 machine expect(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -62,18 +64,20 @@ machine selects(
     expected_id: u32,
     expected_symbol: u32
 ) -> bool8 {
-    match |selection|::named(@workspace.resolved, @workspace.program, path) {
+    let outcome: bool8 = match |selection|::named(@workspace.resolved, @workspace.program, path) {
         |selection|::Selection::Found { machine_id, symbol } -> machine_id == expected_id && symbol == expected_symbol,
         |selection|::Selection::Ambiguous -> false,
         |selection|::Selection::NotFound -> false
-    }
+    };
+    outcome
 }
 
 public machine test_declaring_symbol_distinguishes_overloads_from_specializations(
     workspace: @mutable Workspace
 )
     satisfies MachineSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let module: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "math");
     let name: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "step");
     workspace.resolved.symbol_count = 4;
@@ -119,7 +123,8 @@ public machine test_packed_names_never_turn_a_longer_name_into_its_prefix(
     workspace: @mutable Workspace
 )
     satisfies MachineSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let module: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "math");
     let short: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "step");
     let long: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "steps");
@@ -167,8 +172,9 @@ machine write_parent_chain(
     slot: u64
 )
     requires slot <= 70u64
-    terminates by slot {
-    transition slot == 0u64 {
+    terminates by slot
+{
+    match slot == 0u64 {
         true -> {},
         false -> {
             |symbols|::symbol_kind_set(resolved, slot, |symbols|::KIND_MODULE);
@@ -176,14 +182,15 @@ machine write_parent_chain(
             |symbols|::symbol_parent_set(resolved, slot, slot as u32);
             write_parent_chain(resolved, name, slot - 1u64)
         }
-    }
+    };
 }
 
 public machine test_deep_path_requires_a_complete_parent_chain(
     workspace: @mutable Workspace
 )
     satisfies MachineSelectionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scope: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "scope");
     let leaf: u32 = |symbols|::intern_name(@mutable workspace.resolved.names, "leaf");
     workspace.resolved.symbol_count = 72;
@@ -210,7 +217,8 @@ machine compare_growing(
     workspace: @Workspace,
     expected: @[u8]
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |dyn|::allocate::<u8>(0) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
@@ -245,5 +253,5 @@ machine compare_growing(
             };
             |dyn|::release::<u8>(move bytes);
         }
-    }
+    };
 }

@@ -124,7 +124,7 @@ machine type_graph_valid(
     type_count: u64,
     edges: @[StructuralTypeEdge]
 ) -> bool8 {
-    match type_count == 0u64 || type_count > MAX_GRAPH_NODES {
+    transition type_count == 0u64 || type_count > MAX_GRAPH_NODES {
         true -> false,
         false -> check_edges(type_count, edges, 0u64)
     }
@@ -135,8 +135,9 @@ machine type_graph_valid(
         edge_index: u64
     ) -> bool8
         requires edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index {
-        transition edge_index < edge_rows.length {
+        terminates by edge_rows.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < edge_rows.length {
             true -> {
                 let edge: StructuralTypeEdge = edge_rows[edge_index];
                 match (edge.parent_type_id as u64) < count && (edge.child_type_id as u64) < count {
@@ -145,7 +146,8 @@ machine type_graph_valid(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -158,10 +160,8 @@ public machine structural_type_contains_in_graph(
     root_type_id: u32,
     target_type_id: u32
 ) -> bool8 {
-    match type_count == 0u64 || type_count > MAX_GRAPH_NODES || (root_type_id as u64) >= type_count || (target_type_id as u64) >= type_count || !type_graph_valid(
-            type_count,
-            edges
-        ) {
+    let outcome: bool8 = match type_count == 0u64 || type_count > MAX_GRAPH_NODES || (root_type_id as u64) >= type_count || (target_type_id as u64) >= type_count
+            || !type_graph_valid(type_count, edges) {
         true -> false,
         false ->
             match root_type_id == target_type_id {
@@ -198,7 +198,8 @@ public machine structural_type_contains_in_graph(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine zero_offsets(
         offsets: @mutable [u64],
@@ -206,14 +207,15 @@ public machine structural_type_contains_in_graph(
         slot_index: u64
     )
         requires limit <= offsets.length && slot_index <= limit
-        terminates by limit - slot_index {
-        transition slot_index < limit {
+        terminates by limit - slot_index
+    {
+        match slot_index < limit {
             true -> {
                 offsets[slot_index] = 0u64;
                 zero_offsets(offsets, limit, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine count_out_degrees(
@@ -223,8 +225,9 @@ public machine structural_type_contains_in_graph(
         edge_index: u64
     )
         requires count <= MAX_GRAPH_NODES && count < offsets.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index {
-        transition edge_index < edge_rows.length {
+        terminates by edge_rows.length - edge_index
+    {
+        match edge_index < edge_rows.length {
             true -> {
                 let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
                 let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
@@ -249,7 +252,7 @@ public machine structural_type_contains_in_graph(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine prefix_sum_offsets(
@@ -259,8 +262,9 @@ public machine structural_type_contains_in_graph(
         slot_index: u64
     )
         requires count <= MAX_GRAPH_NODES && count < offsets.length && count <= cursors.length && slot_index <= count
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        match slot_index < count {
             true -> {
                 let start_offset: u64 = offsets[slot_index];
                 let degree: u64 = offsets[slot_index + 1u64];
@@ -273,7 +277,7 @@ public machine structural_type_contains_in_graph(
                 prefix_sum_offsets(offsets, cursors, count, slot_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine scatter_targets(
@@ -284,8 +288,9 @@ public machine structural_type_contains_in_graph(
         edge_index: u64
     )
         requires count <= MAX_GRAPH_NODES && count <= cursors.length && edge_rows.length <= MAX_GRAPH_EDGES && edge_index <= edge_rows.length
-        terminates by edge_rows.length - edge_index {
-        transition edge_index < edge_rows.length {
+        terminates by edge_rows.length - edge_index
+    {
+        match edge_index < edge_rows.length {
             true -> {
                 let parent_slot: u64 = edge_rows[edge_index].parent_type_id as u64;
                 let child_slot: u64 = edge_rows[edge_index].child_type_id as u64;
@@ -305,7 +310,7 @@ public machine structural_type_contains_in_graph(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine bfs_reach_target(
@@ -324,8 +329,9 @@ public machine structural_type_contains_in_graph(
             && count <= worklist.length
             && head_index <= tail_index
             && tail_index <= count
-        terminates by count - head_index {
-        transition head_index < tail_index {
+        terminates by count - head_index
+    {
+        let outcome: bool8 = match head_index < tail_index {
             true -> {
                 let current_slot: u64 = worklist[head_index] as u64;
                 match current_slot < count {
@@ -347,7 +353,8 @@ public machine structural_type_contains_in_graph(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine expand_children(
@@ -366,8 +373,9 @@ public machine structural_type_contains_in_graph(
             && edge_end <= targets.length
             && tail_index <= count
         ensures result >= tail_index && result <= count
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
+        terminates by edge_end - edge_index
+    {
+        let outcome: u64 = match edge_index < edge_end {
             true -> {
                 let child_slot: u64 = targets[edge_index] as u64;
                 match child_slot < count && child_slot < visited.length && !visited[child_slot] && tail_index < count && tail_index < worklist.length {
@@ -380,7 +388,8 @@ public machine structural_type_contains_in_graph(
                 }
             },
             false -> tail_index
-        }
+        };
+        outcome
     }
 
     machine relax_rounds(
@@ -391,8 +400,9 @@ public machine structural_type_contains_in_graph(
         round_index: u64
     ) -> bool8
         requires type_count <= reachable.length && round_index <= type_count && (target_type_id as u64) < type_count
-        terminates by type_count - round_index {
-        transition round_index < type_count {
+        terminates by type_count - round_index
+    {
+        let outcome: bool8 = match round_index < type_count {
             true -> {
                 let changed: bool8 = relax_edges(reachable, type_count, edges, 0u64, false);
                 match reachable[target_type_id as u64] {
@@ -405,7 +415,8 @@ public machine structural_type_contains_in_graph(
                 }
             },
             false -> reachable[target_type_id as u64]
-        }
+        };
+        outcome
     }
 
     machine relax_edges(
@@ -416,8 +427,9 @@ public machine structural_type_contains_in_graph(
         changed: bool8
     ) -> bool8
         requires type_count <= reachable.length && edge_index <= edges.length
-        terminates by edges.length - edge_index {
-        transition edge_index < edges.length {
+        terminates by edges.length - edge_index
+    {
+        let outcome: bool8 = match edge_index < edges.length {
             true -> {
                 let edge: StructuralTypeEdge = edges[edge_index];
                 let parent_slot: u64 = edge.parent_type_id as u64;
@@ -432,7 +444,8 @@ public machine structural_type_contains_in_graph(
                 relax_edges(reachable, type_count, edges, edge_index + 1u64, next_changed)
             },
             false -> changed
-        }
+        };
+        outcome
     }
 }
 
@@ -449,8 +462,10 @@ public machine wrapper_closure_only_views_input_extent_graph(
     extent_carrier_type_id: u32,
     allowed_view_boundaries: @[u32]
 ) -> bool8 {
-    match machine_count == 0u64 || machine_count > MAX_GRAPH_NODES || (root_machine_id as u64) >= machine_count || !type_graph_valid(type_count, type_edges)
-            || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count {
+    let outcome: bool8 = match machine_count == 0u64 || machine_count > MAX_GRAPH_NODES || (root_machine_id as u64) >= machine_count || !type_graph_valid(
+            type_count,
+            type_edges
+        ) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count {
         true -> false,
         false ->
             match call_edges.length <= MAX_GRAPH_EDGES && type_edges.length <= MAX_GRAPH_EDGES {
@@ -509,7 +524,8 @@ public machine wrapper_closure_only_views_input_extent_graph(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine expand_call_closure(
         reachable_machines: @mutable [bool8],
@@ -518,8 +534,9 @@ public machine wrapper_closure_only_views_input_extent_graph(
         round_index: u64
     ) -> bool8
         requires machine_count <= reachable_machines.length && round_index <= machine_count
-        terminates by machine_count - round_index {
-        transition round_index < machine_count {
+        terminates by machine_count - round_index
+    {
+        let outcome: bool8 = match round_index < machine_count {
             true -> {
                 let step_status: u8 = step_call_edges(reachable_machines, machine_count, call_edges, 0u64, false);
                 match step_status {
@@ -530,7 +547,8 @@ public machine wrapper_closure_only_views_input_extent_graph(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     // Returns 0 = unchanged & valid, 1 = changed & valid, 2 = missing callee machine.
@@ -542,8 +560,9 @@ public machine wrapper_closure_only_views_input_extent_graph(
         changed: bool8
     ) -> u8
         requires machine_count <= reachable_machines.length && edge_index <= call_edges.length
-        terminates by call_edges.length - edge_index {
-        transition edge_index < call_edges.length {
+        terminates by call_edges.length - edge_index
+    {
+        let outcome: u8 = match edge_index < call_edges.length {
             true -> {
                 let edge: MachineCallEdge = call_edges[edge_index];
                 let caller_slot: u64 = edge.caller_machine_id as u64;
@@ -575,7 +594,8 @@ public machine wrapper_closure_only_views_input_extent_graph(
                     true -> 1u8,
                     false -> 0u8
                 }
-        }
+        };
+        outcome
     }
 
     machine boundary_in_allowed(
@@ -584,15 +604,17 @@ public machine wrapper_closure_only_views_input_extent_graph(
         boundary_index: u64
     ) -> bool8
         requires boundary_index <= allowed_view_boundaries.length
-        terminates by allowed_view_boundaries.length - boundary_index {
-        transition boundary_index < allowed_view_boundaries.length {
+        terminates by allowed_view_boundaries.length - boundary_index
+    {
+        let outcome: bool8 = match boundary_index < allowed_view_boundaries.length {
             true ->
                 match allowed_view_boundaries[boundary_index] == target_boundary_id {
                     true -> true,
                     false -> boundary_in_allowed(allowed_view_boundaries, target_boundary_id, boundary_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine verify_reachable_operations(
@@ -608,8 +630,9 @@ public machine wrapper_closure_only_views_input_extent_graph(
         invoked_view_boundary: bool8
     ) -> bool8
         requires machine_count <= reachable_machines.length && operation_index <= operations.length
-        terminates by operations.length - operation_index {
-        transition operation_index < operations.length {
+        terminates by operations.length - operation_index
+    {
+        let outcome: bool8 = match operation_index < operations.length {
             true -> {
                 let operation: WrapperMachineOperation = operations[operation_index];
                 let owner_slot: u64 = operation.owner_machine_id as u64;
@@ -737,7 +760,8 @@ public machine wrapper_closure_only_views_input_extent_graph(
                 }
             },
             false -> invoked_view_boundary
-        }
+        };
+        outcome
     }
 }
 
@@ -749,7 +773,7 @@ public machine validate_wrapper_lifecycle_plans(
     has_local_access_view_establishment: bool8,
     lifecycle_plans: @[AccessLifecyclePlanRow]
 ) -> WrapperLifecycleCheckResult {
-    match !is_access_view_carrier || has_local_access_view_establishment {
+    transition !is_access_view_carrier || has_local_access_view_establishment {
         true -> WrapperLifecycleCheckResult {
                 status: WRAPPER_PLAN_NOT_ACCESS_VIEW_OR_LOCAL,
                 extent_carrier_type_id: 0u32,
@@ -766,8 +790,9 @@ public machine validate_wrapper_lifecycle_plans(
         granted_domain_id: u32
     ) -> WrapperLifecycleCheckResult
         requires plan_index <= lifecycle_plans.length
-        terminates by lifecycle_plans.length - plan_index {
-        transition plan_index < lifecycle_plans.length {
+        terminates by lifecycle_plans.length - plan_index
+    {
+        let outcome: WrapperLifecycleCheckResult = match plan_index < lifecycle_plans.length {
             true -> {
                 let plan: AccessLifecyclePlanRow = lifecycle_plans[plan_index];
                 match plan.matches_target_profile && plan.produces_carrier {
@@ -811,7 +836,8 @@ public machine validate_wrapper_lifecycle_plans(
                             granted_domain_id: 0u32
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -826,11 +852,12 @@ public machine validate_wrapper_issuer_parameters(
     extent_carrier_type_id: u32,
     parameters: @[WrapperIssuerParameter]
 ) -> bool8 {
-    match !type_graph_valid(type_count, type_edges) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count
+    let outcome: bool8 = match !type_graph_valid(type_count, type_edges) || (carrier_type_id as u64) >= type_count || (extent_carrier_type_id as u64) >= type_count
             || (has_view_schema && (view_schema_type_id as u64) >= type_count) {
         true -> false,
         false -> scan_parameters(type_count, type_edges, carrier_type_id, has_view_schema, view_schema_type_id, extent_carrier_type_id, parameters, 0u64, false)
-    }
+    };
+    outcome
 
     machine scan_parameters(
         type_count: u64,
@@ -844,8 +871,9 @@ public machine validate_wrapper_issuer_parameters(
         saw_admitted_extent: bool8
     ) -> bool8
         requires parameter_index <= parameters.length
-        terminates by parameters.length - parameter_index {
-        transition parameter_index < parameters.length {
+        terminates by parameters.length - parameter_index
+    {
+        let outcome: bool8 = match parameter_index < parameters.length {
             true -> {
                 let parameter: WrapperIssuerParameter = parameters[parameter_index];
                 match (parameter.structural_type_id as u64) >= type_count || parameter.access_kind > ACCESS_MUTATING_BORROW {
@@ -903,7 +931,8 @@ public machine validate_wrapper_issuer_parameters(
                 }
             },
             false -> saw_admitted_extent
-        }
+        };
+        outcome
     }
 }
 
@@ -915,7 +944,7 @@ public machine backing_grant_satisfied(
     has_root_granted_domain: bool8,
     has_projected_region_granted_domain: bool8
 ) -> bool8 {
-    match is_backed_range_carrier {
+    transition is_backed_range_carrier {
         true -> has_projected_region_granted_domain,
         false -> has_root_granted_domain
     }
@@ -943,18 +972,20 @@ public machine route_authorizes_any_checked_body(
     candidates: @[CheckedBodyCandidateRow],
     conformance_rows: @[ClosedConformanceRow]
 ) -> bool8 {
-    match any_candidate_matches(candidates, 0u64) {
+    let outcome: bool8 = match any_candidate_matches(candidates, 0u64) {
         true -> true,
         false -> any_conformance_matches(conformance_rows, 0u64)
-    }
+    };
+    outcome
 
     machine any_candidate_matches(
         candidates: @[CheckedBodyCandidateRow],
         candidate_index: u64
     ) -> bool8
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        transition candidate_index < candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: bool8 = match candidate_index < candidates.length {
             true -> {
                 let candidate: CheckedBodyCandidateRow = candidates[candidate_index];
                 let same_direct: bool8 = candidate.declaration_matches && (candidate.source_requirement_matches || candidate.callable_matches);
@@ -964,7 +995,8 @@ public machine route_authorizes_any_checked_body(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine any_conformance_matches(
@@ -972,8 +1004,9 @@ public machine route_authorizes_any_checked_body(
         row_index: u64
     ) -> bool8
         requires row_index <= conformance_rows.length
-        terminates by conformance_rows.length - row_index {
-        transition row_index < conformance_rows.length {
+        terminates by conformance_rows.length - row_index
+    {
+        let outcome: bool8 = match row_index < conformance_rows.length {
             true -> {
                 let row: ClosedConformanceRow = conformance_rows[row_index];
                 match row.public_requirement_matches && row.declaration_matches && row.has_realization_callable {
@@ -982,7 +1015,8 @@ public machine route_authorizes_any_checked_body(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -997,22 +1031,24 @@ public machine admits_external_entry_table_supplier(
     provider_export_members: @[ProviderExportMemberRow],
     retained_suppliers: @[ExternalSupplierFact]
 ) -> bool8 {
-    match has_entry_contract && entry_contract_machine_supplies_domain {
+    let outcome: bool8 = match has_entry_contract && entry_contract_machine_supplies_domain {
         true -> true,
         false ->
             match any_provider_export_supplies(provider_export_members, 0u64) {
                 true -> true,
                 false -> any_retained_supplier_admits(has_entry_contract, entry_contract_machine_id, retained_suppliers, 0u64)
             }
-    }
+    };
+    outcome
 
     machine any_provider_export_supplies(
         provider_export_members: @[ProviderExportMemberRow],
         member_index: u64
     ) -> bool8
         requires member_index <= provider_export_members.length
-        terminates by provider_export_members.length - member_index {
-        transition member_index < provider_export_members.length {
+        terminates by provider_export_members.length - member_index
+    {
+        let outcome: bool8 = match member_index < provider_export_members.length {
             true -> {
                 let member: ProviderExportMemberRow = provider_export_members[member_index];
                 match member.export_members_checked && member.boundary_supplies_domain && member.machine_supplies_domain {
@@ -1021,7 +1057,8 @@ public machine admits_external_entry_table_supplier(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine any_retained_supplier_admits(
@@ -1031,8 +1068,9 @@ public machine admits_external_entry_table_supplier(
         supplier_index: u64
     ) -> bool8
         requires supplier_index <= retained_suppliers.length
-        terminates by retained_suppliers.length - supplier_index {
-        transition supplier_index < retained_suppliers.length {
+        terminates by retained_suppliers.length - supplier_index
+    {
+        let outcome: bool8 = match supplier_index < retained_suppliers.length {
             true -> {
                 let fact: ExternalSupplierFact = retained_suppliers[supplier_index];
                 let admitted: bool8 = match fact.supplier.kind == |bd|::SUPPLIER_PHYSICAL_ENTRY {
@@ -1053,7 +1091,8 @@ public machine admits_external_entry_table_supplier(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -1083,14 +1122,15 @@ machine csr_zero_u32_step(
 )
     requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             buffer[index] = 0u32;
             csr_zero_u32_step(buffer, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_zero_u8_step(
@@ -1100,14 +1140,15 @@ machine csr_zero_u8_step(
 )
     requires limit <= buffer.length && index <= limit
     reaches none
-    terminates by limit - index {
-    transition index == limit {
+    terminates by limit - index
+{
+    match index == limit {
         true -> {},
         false -> {
             buffer[index] = 0u8;
             csr_zero_u8_step(buffer, limit, index + 1u64)
         }
-    }
+    };
 }
 
 machine csr_prefix_sum_u32_step(
@@ -1119,8 +1160,9 @@ machine csr_prefix_sum_u32_step(
 ) -> bool8
     requires count < offsets.length && count <= cursors.length && index <= count && running <= U32_CSR_MAX
     reaches none
-    terminates by count - index {
-    transition index == count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index == count {
         true -> {
             offsets[count] = running as u32;
             true
@@ -1136,7 +1178,8 @@ machine csr_prefix_sum_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_type_degrees_u32_step(
@@ -1147,8 +1190,9 @@ machine count_type_degrees_u32_step(
 ) -> bool8
     requires type_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: StructuralTypeEdge = edges[index];
@@ -1168,7 +1212,8 @@ machine count_type_degrees_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_type_targets_u32_step(
@@ -1180,8 +1225,9 @@ machine scatter_type_targets_u32_step(
 ) -> bool8
     requires type_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: StructuralTypeEdge = edges[index];
@@ -1202,7 +1248,8 @@ machine scatter_type_targets_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_type_graph_csr_u32(
@@ -1212,9 +1259,10 @@ public machine build_type_graph_csr_u32(
     write_cursors: @mutable [u32],
     targets_out: @mutable [u32]
 ) -> bool8
-    reaches none {
-    match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= offsets_out.length && type_count <= write_cursors.length && edges.length <= targets_out.length
-            && edges.length < U32_CSR_MAX {
+    reaches none
+{
+    let outcome: bool8 = match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= offsets_out.length && type_count <= write_cursors.length
+            && edges.length <= targets_out.length && edges.length < U32_CSR_MAX {
         false -> false,
         true -> {
             csr_zero_u32_step(write_cursors, type_count, 0u64);
@@ -1227,7 +1275,8 @@ public machine build_type_graph_csr_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_call_degrees_u32_step(
@@ -1238,8 +1287,9 @@ machine count_call_degrees_u32_step(
 ) -> bool8
     requires machine_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let position: u64 = edges[index].caller_machine_id as u64;
@@ -1257,7 +1307,8 @@ machine count_call_degrees_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scatter_call_targets_u32_step(
@@ -1269,8 +1320,9 @@ machine scatter_call_targets_u32_step(
 ) -> bool8
     requires machine_count <= cursors.length && index <= edges.length
     reaches none
-    terminates by edges.length - index {
-    transition index == edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index == edges.length {
         true -> true,
         false -> {
             let edge: MachineCallEdge = edges[index];
@@ -1291,7 +1343,8 @@ machine scatter_call_targets_u32_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_call_graph_csr_u32(
@@ -1301,8 +1354,9 @@ public machine build_call_graph_csr_u32(
     write_cursors: @mutable [u32],
     targets_out: @mutable [u32]
 ) -> bool8
-    reaches none {
-    match machine_count > 0u64 && machine_count < U32_CSR_MAX && machine_count + 1u64 <= offsets_out.length && machine_count <= write_cursors.length
+    reaches none
+{
+    let outcome: bool8 = match machine_count > 0u64 && machine_count < U32_CSR_MAX && machine_count + 1u64 <= offsets_out.length && machine_count <= write_cursors.length
             && edges.length <= targets_out.length && edges.length < U32_CSR_MAX {
         false -> false,
         true -> {
@@ -1316,7 +1370,8 @@ public machine build_call_graph_csr_u32(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expand_type_pair_edges_step(
@@ -1336,8 +1391,9 @@ machine expand_type_pair_edges_step(
     requires edge_idx <= edge_end && edge_end <= type_targets.length && tail <= type_count
     ensures result.next_tail <= type_count
     reaches none
-    terminates by edge_end - edge_idx {
-    transition edge_idx == edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: TypePairExpandStep = match edge_idx == edge_end {
         true -> TypePairExpandStep {
                 next_tail: tail,
                 contains_forbidden: 0u32,
@@ -1393,7 +1449,8 @@ machine expand_type_pair_edges_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_type_pair_csr_step(
@@ -1413,8 +1470,9 @@ machine bfs_type_pair_csr_step(
     requires type_count <= visit_gen.length && type_count <= worklist.length
     requires head <= tail && tail <= type_count
     reaches none
-    terminates by type_count - head {
-    transition head == tail {
+    terminates by type_count - head
+{
+    let outcome: TypePairReachResult = match head == tail {
         true -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: hit_carrier },
         false -> {
             let node: u64 = worklist[head] as u64;
@@ -1471,7 +1529,8 @@ machine bfs_type_pair_csr_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass generation-stamped O(V + E) BFS over a flat `u32` type-graph CSR,
@@ -1488,10 +1547,11 @@ public machine structural_type_contains_pair_csr_u32(
     cur_gen: u32,
     worklist: @mutable [u32]
 ) -> TypePairReachResult
-    reaches none {
+    reaches none
+{
     let root_u: u64 = root_type_id as u64;
-    match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= type_offsets.length && type_count <= visit_gen.length && type_count <= worklist.length
-            && root_u < type_count && cur_gen > 0u32 {
+    let outcome: TypePairReachResult = match type_count > 0u64 && type_count < U32_CSR_MAX && type_count + 1u64 <= type_offsets.length && type_count <= visit_gen.length
+            && type_count <= worklist.length && root_u < type_count && cur_gen > 0u32 {
         false -> TypePairReachResult { contains_forbidden: 0u32, contains_carrier: 0u32 },
         true -> {
             let init_carrier: u32 = match root_type_id == carrier_type_id {
@@ -1519,7 +1579,8 @@ public machine structural_type_contains_pair_csr_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V + E) generation-stamped type reachability over a flat `u32` CSR.
@@ -1533,7 +1594,8 @@ public machine structural_type_contains_csr_u32(
     cur_gen: u32,
     worklist: @mutable [u32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let outcome: TypePairReachResult = structural_type_contains_pair_csr_u32(
         type_count,
         type_offsets,
@@ -1561,8 +1623,9 @@ machine expand_machine_call_edges_step(
     requires edge_idx <= edge_end && edge_end <= call_targets.length && tail <= machine_count
     ensures result.next_tail <= machine_count
     reaches none
-    terminates by edge_end - edge_idx {
-    transition edge_idx == edge_end {
+    terminates by edge_end - edge_idx
+{
+    let outcome: MachineExpandStep = match edge_idx == edge_end {
         true -> MachineExpandStep { next_tail: tail, ok: 1u64 },
         false -> {
             let callee: u32 = call_targets[edge_idx];
@@ -1580,7 +1643,8 @@ machine expand_machine_call_edges_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bfs_reachable_machines_csr_step(
@@ -1596,8 +1660,9 @@ machine bfs_reachable_machines_csr_step(
     requires machine_count <= reachable.length && machine_count <= worklist.length
     requires head <= tail && tail <= machine_count
     reaches none
-    terminates by machine_count - head {
-    transition head == tail {
+    terminates by machine_count - head
+{
+    let outcome: bool8 = match head == tail {
         true -> true,
         false -> {
             let current: u64 = worklist[head] as u64;
@@ -1620,7 +1685,8 @@ machine bfs_reachable_machines_csr_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine allowed_boundary_contains_step(
@@ -1630,15 +1696,17 @@ machine allowed_boundary_contains_step(
 ) -> bool8
     requires index <= allowed.length
     reaches none
-    terminates by allowed.length - index {
-    transition index == allowed.length {
+    terminates by allowed.length - index
+{
+    let outcome: bool8 = match index == allowed.length {
         true -> false,
         false ->
             match allowed[index] == target {
                 true -> true,
                 false -> allowed_boundary_contains_step(allowed, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine verify_wrapper_ops_csr_step(
@@ -1662,8 +1730,9 @@ machine verify_wrapper_ops_csr_step(
     requires type_count <= type_visit_gen.length && type_count <= type_worklist.length
     requires cur_gen > 0u32
     reaches none
-    terminates by operations.length - op_idx {
-    transition op_idx == operations.length {
+    terminates by operations.length - op_idx
+{
+    let outcome: bool8 = match op_idx == operations.length {
         true -> invoked_view_boundary,
         false -> {
             let operation: WrapperMachineOperation = operations[op_idx];
@@ -1868,7 +1937,8 @@ machine verify_wrapper_ops_csr_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded O(V + E) flat-CSR wrapper closure verification over caller-supplied scratch slices:
@@ -1895,13 +1965,14 @@ public machine wrapper_closure_only_views_input_extent_csr_u32(
     type_visit_gen_scratch: @mutable [u32],
     type_worklist_scratch: @mutable [u32]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let root_m: u64 = root_machine_id as u64;
-    match machine_count > 0u64 && machine_count < U32_CSR_MAX && root_m < machine_count && type_count > 0u64 && type_count < U32_CSR_MAX && (carrier_type_id as u64) < type_count
-            && (extent_carrier_type_id as u64) < type_count && machine_count + 1u64 <= call_offsets_scratch.length && machine_count <= call_cursors_scratch.length
-            && call_edges.length <= call_targets_scratch.length && machine_count <= reachable_machines_scratch.length && machine_count <= machine_worklist_scratch.length
-            && type_count + 1u64 <= type_offsets_scratch.length && type_count <= type_cursors_scratch.length && type_edges.length <= type_targets_scratch.length
-            && type_count <= type_visit_gen_scratch.length && type_count <= type_worklist_scratch.length {
+    let outcome: bool8 = match machine_count > 0u64 && machine_count < U32_CSR_MAX && root_m < machine_count && type_count > 0u64 && type_count < U32_CSR_MAX
+            && (carrier_type_id as u64) < type_count && (extent_carrier_type_id as u64) < type_count && machine_count + 1u64 <= call_offsets_scratch.length
+            && machine_count <= call_cursors_scratch.length && call_edges.length <= call_targets_scratch.length && machine_count <= reachable_machines_scratch.length
+            && machine_count <= machine_worklist_scratch.length && type_count + 1u64 <= type_offsets_scratch.length && type_count <= type_cursors_scratch.length
+            && type_edges.length <= type_targets_scratch.length && type_count <= type_visit_gen_scratch.length && type_count <= type_worklist_scratch.length {
         false -> false,
         true ->
             match build_call_graph_csr_u32(machine_count, call_edges, call_offsets_scratch, call_cursors_scratch, call_targets_scratch) && build_type_graph_csr_u32(
@@ -1949,5 +2020,6 @@ public machine wrapper_closure_only_views_input_extent_csr_u32(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

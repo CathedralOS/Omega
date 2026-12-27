@@ -85,7 +85,7 @@ machine resolve_unqualified_machine_or_fallback(
     inp: StaticArgResolutionInputs,
     fallback_sym: u32
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         inp.has_owner && inp.top_machine_entry != CALL_SYM_INVALID -> inp.top_machine_entry,
         inp.has_owner -> fallback_sym,
         inp.lexical_machine_status == LOOKUP_AMBIGUOUS -> CALL_SYM_INVALID,
@@ -99,13 +99,14 @@ machine resolve_unqualified_machine_or_fallback(
                 false -> fallback_sym
             }
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_callable_role_argument(
     inp: StaticArgResolutionInputs
 ) -> u32 {
-    match !inp.has_owner && inp.machine_callable_param != CALL_SYM_INVALID {
+    transition !inp.has_owner && inp.machine_callable_param != CALL_SYM_INVALID {
         true -> inp.machine_callable_param,
         false -> resolve_unqualified_machine_or_fallback(inp, inp.top_const)
     }
@@ -120,7 +121,7 @@ machine resolve_declaration_role_argument(
         inp.machine_callable_param != CALL_SYM_INVALID -> inp.machine_callable_param,
         _ -> inp.machine_conformance_param
     };
-    match {
+    transition {
         local_param != CALL_SYM_INVALID -> local_param,
         inp.top_conformance != CALL_SYM_INVALID -> inp.top_conformance,
         inp.top_const != CALL_SYM_INVALID && inp.top_builtin_or_data != CALL_SYM_INVALID -> CALL_SYM_INVALID,
@@ -136,7 +137,7 @@ machine resolve_declaration_role_argument(
 public machine resolve_static_machine_argument(
     inp: StaticArgResolutionInputs
 ) -> u32 {
-    match {
+    let outcome: u32 = match {
         inp.role == ROLE_TYPE -> inp.top_builtin_or_data,
         inp.role == ROLE_VALUE ->
             match inp.top_value_decl != CALL_SYM_INVALID || !inp.has_owner {
@@ -150,7 +151,8 @@ public machine resolve_static_machine_argument(
             },
         inp.role == ROLE_CALLABLE -> resolve_callable_role_argument(inp),
         _ -> resolve_declaration_role_argument(inp)
-    }
+    };
+    outcome
 }
 
 // Mirrors `calls.rs::assign_call_machine_argument_symbols` operand dispatch.
@@ -159,7 +161,7 @@ public machine route_call_machine_argument(
     is_layout_query: bool8,
     arg_index: u64
 ) -> u8 {
-    match build_op == BUILD_OP_NONE {
+    let outcome: u8 = match build_op == BUILD_OP_NONE {
         true ->
             match is_layout_query && arg_index == 0u64 {
                 true -> ROUTE_DATA_LAYOUT_QUERY,
@@ -189,14 +191,15 @@ public machine route_call_machine_argument(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binder_matches_role(
     entry: RoleBinderEntry,
     role: u8
 ) -> bool8 {
-    match role == ROLE_TYPE {
+    let outcome: bool8 = match role == ROLE_TYPE {
         true -> entry.introduces_type,
         false ->
             match role == ROLE_VALUE {
@@ -211,7 +214,8 @@ machine binder_matches_role(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine find_role_binder(
@@ -221,8 +225,9 @@ machine find_role_binder(
     role: u8
 ) -> u32
     requires index <= binders.length
-    terminates by binders.length - index {
-    match index < binders.length {
+    terminates by binders.length - index
+{
+    let outcome: u32 = match index < binders.length {
         false -> CALL_SYM_INVALID,
         true -> {
             let entry: RoleBinderEntry = binders[index];
@@ -231,7 +236,8 @@ machine find_role_binder(
                 false -> find_role_binder(binders, index + 1u64, name_hash, role)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `calls.rs::assign_role_argument_symbol` with lazy runtime-subject evaluation:
@@ -251,7 +257,7 @@ public machine resolve_role_argument(
         true -> find_role_binder(binders, 0u64, name_hash, role),
         false -> CALL_SYM_INVALID
     };
-    match binder_sym != CALL_SYM_INVALID {
+    let outcome: RoleArgOutcome = match binder_sym != CALL_SYM_INVALID {
         true -> RoleArgOutcome {
                 selected_symbol: binder_sym,
                 consulted_runtime_subject: false
@@ -274,7 +280,8 @@ public machine resolve_role_argument(
                         consulted_runtime_subject: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine walk_proposition_scope_chain(
@@ -282,8 +289,9 @@ machine walk_proposition_scope_chain(
     cur_idx: u32,
     budget: u64
 ) -> u32
-    terminates by budget {
-    match budget == 0u64 || cur_idx == CALL_SYM_INVALID {
+    terminates by budget
+{
+    let outcome: u32 = match budget == 0u64 || cur_idx == CALL_SYM_INVALID {
         true -> CALL_SYM_INVALID,
         false -> {
             let idx_u64: u64 = cur_idx as u64;
@@ -298,7 +306,8 @@ machine walk_proposition_scope_chain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `calls.rs::resolve_proposition_binder_argument_symbol`:
@@ -311,7 +320,7 @@ public machine resolve_proposition_binder_argument(
     concrete_type_sym: u32,
     static_declaration_sym: u32
 ) -> u32 {
-    match !is_single_segment {
+    let outcome: u32 = match !is_single_segment {
         true -> static_declaration_sym,
         false -> {
             let budget: u64 = match scopes.length < 18446744073709551615u64 {
@@ -328,5 +337,6 @@ public machine resolve_proposition_binder_argument(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -104,7 +104,7 @@ public machine record_view_validate(
     name_pool_length: u64,
     schema: @RecordViewSchema
 ) -> SchemaValidationResult {
-    match descriptors.length == schema.field_count {
+    transition descriptors.length == schema.field_count {
         true -> scan_descriptors(descriptors, name_pool_length, schema, 0u64, 0u64),
         _ -> SchemaValidationResult {
                 status: SCHEMA_FIELD_COUNT_MISMATCH,
@@ -121,42 +121,115 @@ public machine record_view_validate(
     ) -> SchemaValidationResult
         requires descriptor_index <= descriptor_table.length
         requires copied_field_count <= descriptor_index
-        terminates by descriptor_table.length - descriptor_index {
+        terminates by descriptor_table.length - descriptor_index
+    {
         transition descriptor_index < descriptor_table.length {
-            true -> {
-                let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
-                match accessor_kind_is_valid(entry.accessor_kind) {
-                    true -> {
-                        let name_span: FieldSpan = FieldSpan { offset: entry.name_offset, length: entry.name_length };
-                        let value_span: FieldSpan = FieldSpan { offset: entry.byte_offset, length: entry.byte_length };
-                        match field_span_within(name_span, pool_length) && field_span_within(value_span, view_schema.total_byte_length) {
-                            true -> {
-                                let next_copied_count: u64 = match entry.accessor_kind == ACCESSOR_COPIED {
-                                    true -> copied_field_count + 1u64,
-                                    _ -> copied_field_count
-                                };
-                                scan_descriptors(descriptor_table, pool_length, view_schema, descriptor_index + 1u64, next_copied_count)
-                            },
-                            _ -> SchemaValidationResult {
-                                    status: SCHEMA_FIELD_OUT_OF_BOUNDS,
-                                    offending_field_index: descriptor_index
-                                }
-                        }
-                    },
+            true -> scan_descriptors_advance(descriptor_table, pool_length, view_schema, descriptor_index, copied_field_count),
+            _ -> scan_descriptors_finish(descriptor_table, view_schema, descriptor_index, copied_field_count)
+        }
+
+        machine scan_descriptors_advance(
+            descriptor_table: @[FieldViewDescriptor],
+            pool_length: u64,
+            view_schema: @RecordViewSchema,
+            descriptor_index: u64,
+            copied_field_count: u64
+        ) -> SchemaValidationResult
+            requires descriptor_index <= descriptor_table.length
+            requires copied_field_count <= descriptor_index
+            terminates by descriptor_table.length - descriptor_index
+            requires descriptor_index < descriptor_table.length
+        {
+            let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
+            let selected_branch: bool8 = accessor_kind_is_valid(entry.accessor_kind);
+            transition selected_branch {
+                true -> scan_descriptors_step_2(descriptor_table, pool_length, view_schema, descriptor_index, copied_field_count, selected_branch, entry),
+                _ -> SchemaValidationResult {
+                        status: SCHEMA_INVALID_ACCESSOR_KIND,
+                        offending_field_index: descriptor_index
+                    }
+            }
+
+            machine scan_descriptors_step_2(
+                descriptor_table: @[FieldViewDescriptor],
+                pool_length: u64,
+                view_schema: @RecordViewSchema,
+                descriptor_index: u64,
+                copied_field_count: u64,
+                selected_branch: bool8,
+                entry: FieldViewDescriptor
+            ) -> SchemaValidationResult
+                requires descriptor_index <= descriptor_table.length
+                requires copied_field_count <= descriptor_index
+                terminates by descriptor_table.length - descriptor_index
+                requires descriptor_index < descriptor_table.length
+                requires selected_branch
+            {
+                let name_span: FieldSpan = FieldSpan { offset: entry.name_offset, length: entry.name_length };
+                let value_span: FieldSpan = FieldSpan { offset: entry.byte_offset, length: entry.byte_length };
+                let selected_branch_next: bool8 = field_span_within(name_span, pool_length) && field_span_within(value_span, view_schema.total_byte_length);
+                transition selected_branch_next {
+                    true ->
+                        scan_descriptors_step_3(
+                            descriptor_table,
+                            pool_length,
+                            view_schema,
+                            descriptor_index,
+                            copied_field_count,
+                            selected_branch,
+                            entry,
+                            selected_branch_next
+                        ),
                     _ -> SchemaValidationResult {
-                            status: SCHEMA_INVALID_ACCESSOR_KIND,
+                            status: SCHEMA_FIELD_OUT_OF_BOUNDS,
                             offending_field_index: descriptor_index
                         }
                 }
-            },
-            _ ->
-                match view_schema.has_constructor && copied_field_count == 0u64 {
-                    true -> SchemaValidationResult {
-                            status: SCHEMA_CONSTRUCTOR_MISSING_COPIED_FIELDS,
-                            offending_field_index: 0u64
-                        },
-                    _ -> SchemaValidationResult { status: SCHEMA_VALID, offending_field_index: 0u64 }
+
+                machine scan_descriptors_step_3(
+                    descriptor_table: @[FieldViewDescriptor],
+                    pool_length: u64,
+                    view_schema: @RecordViewSchema,
+                    descriptor_index: u64,
+                    copied_field_count: u64,
+                    selected_branch: bool8,
+                    entry: FieldViewDescriptor,
+                    selected_branch_next: bool8
+                ) -> SchemaValidationResult
+                    requires descriptor_index <= descriptor_table.length
+                    requires copied_field_count <= descriptor_index
+                    terminates by descriptor_table.length - descriptor_index
+                    requires descriptor_index < descriptor_table.length
+                    requires selected_branch
+                    requires selected_branch_next
+                {
+                    let next_copied_count: u64 = match entry.accessor_kind == ACCESSOR_COPIED {
+                        true -> copied_field_count + 1u64,
+                        _ -> copied_field_count
+                    };
+                    scan_descriptors(descriptor_table, pool_length, view_schema, descriptor_index + 1u64, next_copied_count)
                 }
+            }
+        }
+
+        machine scan_descriptors_finish(
+            descriptor_table: @[FieldViewDescriptor],
+            view_schema: @RecordViewSchema,
+            descriptor_index: u64,
+            copied_field_count: u64
+        ) -> SchemaValidationResult
+            requires descriptor_index <= descriptor_table.length
+            requires copied_field_count <= descriptor_index
+            terminates by descriptor_table.length - descriptor_index
+            requires descriptor_index >= descriptor_table.length
+        {
+            transition view_schema.has_constructor && copied_field_count == 0u64 {
+                true -> SchemaValidationResult {
+                        status: SCHEMA_CONSTRUCTOR_MISSING_COPIED_FIELDS,
+                        offending_field_index: 0u64
+                    },
+                _ -> SchemaValidationResult { status: SCHEMA_VALID, offending_field_index: 0u64 }
+            }
         }
     }
 }
@@ -175,16 +248,29 @@ public machine record_view_count_by_kind(
     ) -> u64
         requires descriptor_index <= descriptor_table.length
         requires matched_count <= descriptor_index
-        terminates by descriptor_table.length - descriptor_index {
+        terminates by descriptor_table.length - descriptor_index
+    {
         transition descriptor_index < descriptor_table.length {
-            true -> {
-                let next_count: u64 = match descriptor_table[descriptor_index].accessor_kind == expected_kind {
-                    true -> matched_count + 1u64,
-                    _ -> matched_count
-                };
-                count_loop(descriptor_table, expected_kind, descriptor_index + 1u64, next_count)
-            },
+            true -> count_loop_advance(descriptor_table, expected_kind, descriptor_index, matched_count),
             _ -> matched_count
+        }
+
+        machine count_loop_advance(
+            descriptor_table: @[FieldViewDescriptor],
+            expected_kind: u8,
+            descriptor_index: u64,
+            matched_count: u64
+        ) -> u64
+            requires descriptor_index <= descriptor_table.length
+            requires matched_count <= descriptor_index
+            terminates by descriptor_table.length - descriptor_index
+            requires descriptor_index < descriptor_table.length
+        {
+            let next_count: u64 = match descriptor_table[descriptor_index].accessor_kind == expected_kind {
+                true -> matched_count + 1u64,
+                _ -> matched_count
+            };
+            count_loop(descriptor_table, expected_kind, descriptor_index + 1u64, next_count)
         }
     }
 }
@@ -194,7 +280,7 @@ machine span_matches_bytes(
     span: FieldSpan,
     expected_bytes: @[u8]
 ) -> bool8 {
-    match span.offset <= backing_bytes.length && span.length <= backing_bytes.length - span.offset && span.length == expected_bytes.length {
+    transition span.offset <= backing_bytes.length && span.length <= backing_bytes.length - span.offset && span.length == expected_bytes.length {
         true -> compare_loop(@backing_bytes[span.offset..span.offset + span.length], expected_bytes, 0u64),
         _ -> false
     }
@@ -205,24 +291,60 @@ machine span_matches_bytes(
         byte_index: u64
     ) -> bool8
         requires source_bytes.length == target_bytes.length && byte_index <= target_bytes.length
-        terminates by target_bytes.length - byte_index {
+        terminates by target_bytes.length - byte_index
+    {
         transition {
-            target_bytes.length - byte_index >= 8u64 ->
-                match |byte_obs|::load_u64_le(source_bytes, byte_index) == |byte_obs|::load_u64_le(target_bytes, byte_index) {
-                    true -> compare_loop(source_bytes, target_bytes, byte_index + 8u64),
-                    _ -> false
-                },
-            target_bytes.length - byte_index >= 4u64 ->
-                match |byte_obs|::load_u32_le(source_bytes, byte_index) == |byte_obs|::load_u32_le(target_bytes, byte_index) {
-                    true -> compare_loop(source_bytes, target_bytes, byte_index + 4u64),
-                    _ -> false
-                },
-            byte_index < target_bytes.length ->
-                match source_bytes[byte_index] == target_bytes[byte_index] {
-                    true -> compare_loop(source_bytes, target_bytes, byte_index + 1u64),
-                    _ -> false
-                },
+            target_bytes.length - byte_index >= 8u64 -> compare_loop_advance(source_bytes, target_bytes, byte_index),
+            target_bytes.length - byte_index >= 4u64 -> compare_loop_advance_2(source_bytes, target_bytes, byte_index),
+            byte_index < target_bytes.length -> compare_loop_advance_3(source_bytes, target_bytes, byte_index),
             _ -> true
+        }
+
+        machine compare_loop_advance(
+            source_bytes: @[u8],
+            target_bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires source_bytes.length == target_bytes.length && byte_index <= target_bytes.length
+            terminates by target_bytes.length - byte_index
+            requires target_bytes.length - byte_index >= 8u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u64_le(source_bytes, byte_index) == |byte_obs|::load_u64_le(target_bytes, byte_index);
+            transition selected_branch {
+                true -> compare_loop(source_bytes, target_bytes, byte_index + 8u64),
+                _ -> false
+            }
+        }
+
+        machine compare_loop_advance_2(
+            source_bytes: @[u8],
+            target_bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires source_bytes.length == target_bytes.length && byte_index <= target_bytes.length
+            terminates by target_bytes.length - byte_index
+            requires target_bytes.length - byte_index >= 4u64
+        {
+            let selected_branch: bool8 = |byte_obs|::load_u32_le(source_bytes, byte_index) == |byte_obs|::load_u32_le(target_bytes, byte_index);
+            transition selected_branch {
+                true -> compare_loop(source_bytes, target_bytes, byte_index + 4u64),
+                _ -> false
+            }
+        }
+
+        machine compare_loop_advance_3(
+            source_bytes: @[u8],
+            target_bytes: @[u8],
+            byte_index: u64
+        ) -> bool8
+            requires source_bytes.length == target_bytes.length && byte_index <= target_bytes.length
+            terminates by target_bytes.length - byte_index
+            requires byte_index < target_bytes.length
+        {
+            transition source_bytes[byte_index] == target_bytes[byte_index] {
+                true -> compare_loop(source_bytes, target_bytes, byte_index + 1u64),
+                _ -> false
+            }
         }
     }
 }
@@ -241,20 +363,10 @@ public machine record_view_find_field(
         descriptor_index: u64
     ) -> FieldLookupResult
         requires descriptor_index <= descriptor_table.length
-        terminates by descriptor_table.length - descriptor_index {
+        terminates by descriptor_table.length - descriptor_index
+    {
         transition descriptor_index < descriptor_table.length {
-            true -> {
-                let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
-                let name_span: FieldSpan = FieldSpan { offset: entry.name_offset, length: entry.name_length };
-                match span_matches_bytes(pool_bytes, name_span, wanted_name) {
-                    true -> FieldLookupResult {
-                            found: true,
-                            field_index: descriptor_index,
-                            descriptor: entry
-                        },
-                    _ -> search_loop(descriptor_table, pool_bytes, wanted_name, descriptor_index + 1u64)
-                }
-            },
+            true -> search_loop_advance(descriptor_table, pool_bytes, wanted_name, descriptor_index),
             _ ->
                 FieldLookupResult {
                     found: false,
@@ -268,6 +380,29 @@ public machine record_view_find_field(
                     }
                 }
         }
+
+        machine search_loop_advance(
+            descriptor_table: @[FieldViewDescriptor],
+            pool_bytes: @[u8],
+            wanted_name: @[u8],
+            descriptor_index: u64
+        ) -> FieldLookupResult
+            requires descriptor_index <= descriptor_table.length
+            terminates by descriptor_table.length - descriptor_index
+            requires descriptor_index < descriptor_table.length
+        {
+            let entry: FieldViewDescriptor = descriptor_table[descriptor_index];
+            let name_span: FieldSpan = FieldSpan { offset: entry.name_offset, length: entry.name_length };
+            let selected_branch: bool8 = span_matches_bytes(pool_bytes, name_span, wanted_name);
+            transition selected_branch {
+                true -> FieldLookupResult {
+                        found: true,
+                        field_index: descriptor_index,
+                        descriptor: entry
+                    },
+                _ -> search_loop(descriptor_table, pool_bytes, wanted_name, descriptor_index + 1u64)
+            }
+        }
     }
 }
 
@@ -275,7 +410,7 @@ public machine view_read_u8(
     record_bytes: @[u8],
     byte_offset: u64
 ) -> |cur|::ReadU8Result {
-    match byte_offset < record_bytes.length {
+    transition byte_offset < record_bytes.length {
         true -> |cur|::ReadU8Result { ok: true, value: record_bytes[byte_offset] },
         _ -> |cur|::ReadU8Result { ok: false, value: 0u8 }
     }
@@ -285,7 +420,7 @@ public machine view_read_bool(
     record_bytes: @[u8],
     byte_offset: u64
 ) -> ReadBoolViewResult {
-    match byte_offset < record_bytes.length {
+    let outcome: ReadBoolViewResult = match byte_offset < record_bytes.length {
         true -> {
             let raw_byte: u8 = record_bytes[byte_offset];
             match raw_byte == 0u8 {
@@ -298,14 +433,15 @@ public machine view_read_bool(
             }
         },
         _ -> ReadBoolViewResult { ok: false, value: false }
-    }
+    };
+    outcome
 }
 
 public machine view_read_u16(
     record_bytes: @[u8],
     byte_offset: u64
 ) -> |cur|::ReadU16Result {
-    match record_bytes.length >= 2u64 && byte_offset <= record_bytes.length - 2u64 {
+    let outcome: |cur|::ReadU16Result = match record_bytes.length >= 2u64 && byte_offset <= record_bytes.length - 2u64 {
         true -> {
             let window: @[u8] = @record_bytes[byte_offset..byte_offset + 2u64];
             |cur|::ReadU16Result {
@@ -314,33 +450,36 @@ public machine view_read_u16(
             }
         },
         _ -> |cur|::ReadU16Result { ok: false, value: 0u16 }
-    }
+    };
+    outcome
 }
 
 public machine view_read_u32(
     record_bytes: @[u8],
     byte_offset: u64
 ) -> |cur|::ReadU32Result {
-    match record_bytes.length >= 4u64 && byte_offset <= record_bytes.length - 4u64 {
+    let outcome: |cur|::ReadU32Result = match record_bytes.length >= 4u64 && byte_offset <= record_bytes.length - 4u64 {
         true -> |cur|::ReadU32Result {
                 ok: true,
                 value: |byte_obs|::load_u32_le(record_bytes, byte_offset)
             },
         _ -> |cur|::ReadU32Result { ok: false, value: 0u32 }
-    }
+    };
+    outcome
 }
 
 public machine view_read_u64(
     record_bytes: @[u8],
     byte_offset: u64
 ) -> |cur|::ReadU64Result {
-    match record_bytes.length >= 8u64 && byte_offset <= record_bytes.length - 8u64 {
+    let outcome: |cur|::ReadU64Result = match record_bytes.length >= 8u64 && byte_offset <= record_bytes.length - 8u64 {
         true -> |cur|::ReadU64Result {
                 ok: true,
                 value: |byte_obs|::load_u64_le(record_bytes, byte_offset)
             },
         _ -> |cur|::ReadU64Result { ok: false, value: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine view_copy_slice(
@@ -348,13 +487,14 @@ public machine view_copy_slice(
     span: FieldSpan,
     destination: @mutable [u8]
 ) -> SliceCopyResult {
-    match span.offset <= record_bytes.length && span.length <= record_bytes.length - span.offset && span.length <= destination.length {
+    let outcome: SliceCopyResult = match span.offset <= record_bytes.length && span.length <= record_bytes.length - span.offset && span.length <= destination.length {
         true -> {
             copy_loop(@record_bytes[span.offset..span.offset + span.length], @mutable destination[0u64..span.length], 0u64);
             SliceCopyResult { ok: true, copied_length: span.length }
         },
         _ -> SliceCopyResult { ok: false, copied_length: 0u64 }
-    }
+    };
+    outcome
 
     machine copy_loop(
         source_bytes: @[u8],
@@ -362,21 +502,52 @@ public machine view_copy_slice(
         byte_index: u64
     )
         requires source_bytes.length == target_bytes.length && byte_index <= source_bytes.length
-        terminates by source_bytes.length - byte_index {
+        terminates by source_bytes.length - byte_index
+    {
         transition {
-            source_bytes.length - byte_index >= 8u64 -> {
-                |byte_obs|::store_u64_le(target_bytes, byte_index, |byte_obs|::load_u64_le(source_bytes, byte_index));
-                copy_loop(source_bytes, target_bytes, byte_index + 8u64)
-            },
-            source_bytes.length - byte_index >= 4u64 -> {
-                |byte_obs|::store_u32_le(target_bytes, byte_index, |byte_obs|::load_u32_le(source_bytes, byte_index));
-                copy_loop(source_bytes, target_bytes, byte_index + 4u64)
-            },
-            byte_index < source_bytes.length -> {
-                target_bytes[byte_index] = source_bytes[byte_index];
-                copy_loop(source_bytes, target_bytes, byte_index + 1u64)
-            },
+            source_bytes.length - byte_index >= 8u64 -> copy_loop_advance(source_bytes, target_bytes, byte_index),
+            source_bytes.length - byte_index >= 4u64 -> copy_loop_advance_2(source_bytes, target_bytes, byte_index),
+            byte_index < source_bytes.length -> copy_loop_advance_3(source_bytes, target_bytes, byte_index),
             _ -> done()
+        }
+
+        machine copy_loop_advance(
+            source_bytes: @[u8],
+            target_bytes: @mutable [u8],
+            byte_index: u64
+        )
+            requires source_bytes.length == target_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires source_bytes.length - byte_index >= 8u64
+        {
+            |byte_obs|::store_u64_le(target_bytes, byte_index, |byte_obs|::load_u64_le(source_bytes, byte_index));
+            copy_loop(source_bytes, target_bytes, byte_index + 8u64)
+        }
+
+        machine copy_loop_advance_2(
+            source_bytes: @[u8],
+            target_bytes: @mutable [u8],
+            byte_index: u64
+        )
+            requires source_bytes.length == target_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires source_bytes.length - byte_index >= 4u64
+        {
+            |byte_obs|::store_u32_le(target_bytes, byte_index, |byte_obs|::load_u32_le(source_bytes, byte_index));
+            copy_loop(source_bytes, target_bytes, byte_index + 4u64)
+        }
+
+        machine copy_loop_advance_3(
+            source_bytes: @[u8],
+            target_bytes: @mutable [u8],
+            byte_index: u64
+        )
+            requires source_bytes.length == target_bytes.length && byte_index <= source_bytes.length
+            terminates by source_bytes.length - byte_index
+            requires byte_index < source_bytes.length
+        {
+            target_bytes[byte_index] = source_bytes[byte_index];
+            copy_loop(source_bytes, target_bytes, byte_index + 1u64)
         }
 
         machine done() {

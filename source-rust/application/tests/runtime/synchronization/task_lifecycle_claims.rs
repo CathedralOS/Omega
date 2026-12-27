@@ -508,7 +508,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
         blocks? |sync|::spawn::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 41u32);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move child);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Failed { .. } -> 0u32,
         |task|::TaskOutcome::Cancelled -> 0u32
@@ -572,7 +572,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
         blocks? |task|::TaskRuntime::start::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 1u32);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Failed { .. } -> 0u32,
         |task|::TaskOutcome::Cancelled -> 0u32
@@ -589,7 +589,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
         blocks? |task|::TaskRuntime::start::<u32, LeafJob, mid, |task|::ActivationStorage::Fixed>(job.next_auth, move inner);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move t);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Failed { .. } -> 0u32,
         |task|::TaskOutcome::Cancelled -> 0u32
@@ -641,7 +641,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
         blocks? |task|::TaskRuntime::start::<u32, PairAuth, task_b, |task|::ActivationStorage::Fixed>(pair.b, move next);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move tb);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Failed { .. } -> 0u32,
         |task|::TaskOutcome::Cancelled -> 0u32
@@ -658,7 +658,7 @@ suspends? blocks? crashes? Trap crashes? Abort {
         blocks? |task|::TaskRuntime::start::<u32, PairAuth, task_a, |task|::ActivationStorage::Fixed>(pair.a, move next);
     let outcome: |task|::TaskOutcome<u32> =
         suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move ta);
-    match outcome {
+    transition outcome {
         |task|::TaskOutcome::Returned { value } -> value,
         |task|::TaskOutcome::Failed { .. } -> 0u32,
         |task|::TaskOutcome::Cancelled -> 0u32
@@ -770,7 +770,7 @@ reaches |task|::TaskRuntime + |task|::TaskLifecycle
 invokes |task|::TaskRuntime
 invokes |task|::TaskLifecycle
 suspends? blocks? crashes? Trap crashes? Abort {
-    match blocks? |task|::TaskRuntime::try_start::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 1u32) {
+    let selected_outcome: u32 = match blocks? |task|::TaskRuntime::try_start::<u32, u32, leaf, |task|::ActivationStorage::Fixed>(job.auth, 1u32) {
         |task|::StartOutcome::Started { task } -> {
             let outcome: |task|::TaskOutcome<u32> =
                 suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move task);
@@ -781,7 +781,8 @@ suspends? blocks? crashes? Trap crashes? Abort {
             }
         },
         |task|::StartOutcome::Rejected { .. } -> 0u32
-    }
+    };
+    selected_outcome
 }
 
 public machine main()
@@ -815,7 +816,7 @@ use {omega}/language/core/concurrency/task.omg;
 machine trap_worker(x: u32) -> u32
 reaches none
 crashes? Trap {
-    match x == 0u32 {
+    transition x == 0u32 {
         true -> { crash Trap; },
         false -> x
     }
@@ -850,7 +851,7 @@ use {omega}/language/core/concurrency/wait_wake.omg as ww;
 machine may_trap(v: u64) -> u64
 reaches none
 crashes? Trap {
-    match v == 0u64 {
+    transition v == 0u64 {
         true -> { crash Trap; },
         false -> v
     }
@@ -1109,10 +1110,11 @@ crashes? Trap {
         |activation|::ActivationPreparation::Ready { owner } -> move owner,
         |activation|::ActivationPreparation::Rejected { arguments, retained } -> fail_step()
     };
-    match |activation|::step_fixed::<u32, u32, pure_worker>(move ready) {
+    let outcome: u32 = match |activation|::step_fixed::<u32, u32, pure_worker>(move ready) {
         |activation|::ActivationStep::Returned { value, retained } -> value,
         |activation|::ActivationStep::Parked { .. } -> fail_step()
-    }
+    };
+    outcome
 }
 
 public machine main()

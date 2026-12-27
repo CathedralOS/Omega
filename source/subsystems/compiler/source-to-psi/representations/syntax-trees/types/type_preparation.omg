@@ -130,24 +130,25 @@ data AliasRead [copy] {
 
 public machine tp_create(
 ) -> TypePreparationCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TypePreparationCreateOutcome = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> TypePreparationCreateOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as alias_header_refs } -> {
-            transition |dyn|::allocate::<GenericApplicationOrigin>(0u64) {
+            match |dyn|::allocate::<GenericApplicationOrigin>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move alias_header_refs);
                     TypePreparationCreateOutcome::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as generic_origins } -> {
-                    transition |dyn|::allocate::<TypeAliasApplicationOrigin>(0u64) {
+                    match |dyn|::allocate::<TypeAliasApplicationOrigin>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
                             |dyn|::release::<u32>(move alias_header_refs);
                             TypePreparationCreateOutcome::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as type_alias_apps } -> {
-                            transition |dyn|::allocate::<SuppliedOperandOwner>(0u64) {
+                            match |dyn|::allocate::<SuppliedOperandOwner>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
                                     |dyn|::release::<GenericApplicationOrigin>(move generic_origins);
@@ -155,7 +156,7 @@ public machine tp_create(
                                     TypePreparationCreateOutcome::Failed
                                 },
                                 |dyn|::CreateOutcome::Ok { buffer as operand_owners } -> {
-                                    transition |dyn|::allocate::<PendingConstArgument>(0u64) {
+                                    match |dyn|::allocate::<PendingConstArgument>(0u64) {
                                         |dyn|::CreateOutcome::Failed -> {
                                             |dyn|::release::<SuppliedOperandOwner>(move operand_owners);
                                             |dyn|::release::<TypeAliasApplicationOrigin>(move type_alias_apps);
@@ -164,7 +165,7 @@ public machine tp_create(
                                             TypePreparationCreateOutcome::Failed
                                         },
                                         |dyn|::CreateOutcome::Ok { buffer as pending_const_args } -> {
-                                            transition |dyn|::allocate::<RetainedConstNorm>(0u64) {
+                                            match |dyn|::allocate::<RetainedConstNorm>(0u64) {
                                                 |dyn|::CreateOutcome::Failed -> {
                                                     |dyn|::release::<PendingConstArgument>(move pending_const_args);
                                                     |dyn|::release::<SuppliedOperandOwner>(move operand_owners);
@@ -200,13 +201,15 @@ public machine tp_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tp_release(
     prep: TypePreparation
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         alias_header_refs,
         alias_header_count as _,
@@ -300,7 +303,8 @@ machine clamped_len(
     buffer_len: u64
 ) -> u64
     reaches none
-    ensures result <= buffer_len {
+    ensures result <= buffer_len
+{
     transition count <= buffer_len {
         true -> count,
         false -> buffer_len
@@ -314,7 +318,8 @@ machine alias_header_lower_bound(
     target: u32
 ) -> u64
     requires byte_length <= refs.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     search(refs, byte_length, target, 0u64, byte_length)
 
     machine search(
@@ -326,23 +331,54 @@ machine alias_header_lower_bound(
     ) -> u64
         requires byte_length <= refs.length && low_index <= byte_length && remaining_span <= byte_length - low_index
         ensures result <= byte_length
-        terminates by remaining_span {
+        terminates by remaining_span
+    {
         transition remaining_span > 0u64 {
-            true -> {
-                let remaining_after_mid: u64 = remaining_span - 1u64;
-                let half_span: u64 = remaining_span / 2u64;
-                transition half_span <= remaining_after_mid && half_span <= byte_length - low_index {
-                    false -> low_index,
-                    true -> {
-                        let mid_index: u64 = low_index + half_span;
-                        match refs[mid_index] < target {
-                            true -> search(refs, byte_length, target, mid_index + 1u64, remaining_after_mid - half_span),
-                            _ -> search(refs, byte_length, target, low_index, half_span)
-                        }
-                    }
-                }
-            },
+            true -> search_advance(refs, byte_length, target, low_index, remaining_span),
             _ -> low_index
+        }
+
+        machine search_advance(
+            refs: @[u32],
+            byte_length: u64,
+            target: u32,
+            low_index: u64,
+            remaining_span: u64
+        ) -> u64
+            requires byte_length <= refs.length && low_index <= byte_length && remaining_span <= byte_length - low_index
+            ensures result <= byte_length
+            terminates by remaining_span
+            requires remaining_span > 0u64
+        {
+            let remaining_after_mid: u64 = remaining_span - 1u64;
+            let half_span: u64 = remaining_span / 2u64;
+            transition half_span <= remaining_after_mid && half_span <= byte_length - low_index {
+                false -> low_index,
+                true -> search_step_2(refs, byte_length, target, low_index, remaining_span, half_span, remaining_after_mid)
+            }
+
+            machine search_step_2(
+                refs: @[u32],
+                byte_length: u64,
+                target: u32,
+                low_index: u64,
+                remaining_span: u64,
+                half_span: u64,
+                remaining_after_mid: u64
+            ) -> u64
+                requires byte_length <= refs.length && low_index <= byte_length && remaining_span <= byte_length - low_index
+                ensures result <= byte_length
+                terminates by remaining_span
+                requires remaining_span > 0u64
+                requires remaining_after_mid == remaining_span - 1u64
+                requires half_span <= remaining_after_mid && half_span <= byte_length - low_index
+            {
+                let mid_index: u64 = low_index + half_span;
+                transition refs[mid_index] < target {
+                    true -> search(refs, byte_length, target, mid_index + 1u64, remaining_after_mid - half_span),
+                    _ -> search(refs, byte_length, target, low_index, half_span)
+                }
+            }
         }
     }
 }
@@ -361,24 +397,25 @@ public machine tp_retain_alias_header_ref(
     tp: @mutable TypePreparation,
     reference: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition reference == TP_INVALID_HANDLE {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match reference == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
         false -> {
             let count_before: u64 = tp.alias_header_count;
             let exists_and_pos: AliasHeaderProbe = probe_alias_header(@tp.alias_header_refs, count_before, reference);
-            transition exists_and_pos.found {
+            match exists_and_pos.found {
                 true -> TP_OK,
                 false -> {
                     let needed: u64 = exists_and_pos.len +| 1u64;
-                    transition exists_and_pos.len == 18446744073709551615u64 {
+                    match exists_and_pos.len == 18446744073709551615u64 {
                         true -> TP_ERR_FULL,
                         false -> {
-                            transition |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable tp.alias_header_refs, needed) {
+                            match |dyn|::ensure_len_zeroed_in_place::<u32>(@mutable tp.alias_header_refs, needed) {
                                 false -> TP_ERR_FULL,
                                 true -> {
                                     let refs_mut: @mutable [u32] = |dyn|::as_mut_slice::<u32>(@mutable tp.alias_header_refs);
-                                    transition exists_and_pos.len < refs_mut.length && exists_and_pos.pos <= exists_and_pos.len {
+                                    match exists_and_pos.len < refs_mut.length && exists_and_pos.pos <= exists_and_pos.len {
                                         false -> TP_ERR_FULL,
                                         true -> {
                                             shift_right(refs_mut, exists_and_pos.pos, exists_and_pos.len);
@@ -394,7 +431,8 @@ public machine tp_retain_alias_header_ref(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine probe_alias_header(
         buf: @|dyn|::DynamicBuffer<u32>,
@@ -414,14 +452,25 @@ public machine tp_retain_alias_header_ref(
         slot_index: u64
     )
         requires target_slot <= slot_index && slot_index < refs.length
-        terminates by slot_index - target_slot {
+        terminates by slot_index - target_slot
+    {
         transition slot_index > target_slot {
-            true -> {
-                let prev_slot: u64 = slot_index - 1u64;
-                refs[slot_index] = refs[prev_slot];
-                shift_right(refs, target_slot, prev_slot)
-            },
+            true -> shift_right_advance(refs, target_slot, slot_index),
             false -> {}
+        }
+
+        machine shift_right_advance(
+            refs: @mutable [u32],
+            target_slot: u64,
+            slot_index: u64
+        )
+            requires target_slot <= slot_index && slot_index < refs.length
+            terminates by slot_index - target_slot
+            requires slot_index > target_slot
+        {
+            let prev_slot: u64 = slot_index - 1u64;
+            refs[slot_index] = refs[prev_slot];
+            shift_right(refs, target_slot, prev_slot)
         }
     }
 }
@@ -443,16 +492,29 @@ public machine tp_lookup_generic_origin(
         row_index: u64
     ) -> u32
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: GenericApplicationOrigin = rows[row_index];
-                match row.active && row.instance == instance && row.kind == kind {
-                    true -> row.application,
-                    _ -> scan(rows, byte_length, instance, kind, row_index + 1u64)
-                }
-            },
+            true -> scan_advance(rows, byte_length, instance, kind, row_index),
             _ -> TP_INVALID_HANDLE
+        }
+
+        machine scan_advance(
+            rows: @[GenericApplicationOrigin],
+            byte_length: u64,
+            instance: u32,
+            kind: u8,
+            row_index: u64
+        ) -> u32
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: GenericApplicationOrigin = rows[row_index];
+            transition row.active && row.instance == instance && row.kind == kind {
+                true -> row.application,
+                _ -> scan(rows, byte_length, instance, kind, row_index + 1u64)
+            }
         }
     }
 }
@@ -463,11 +525,12 @@ public machine tp_retain_generic_origin(
     application: u32,
     kind: u8
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application || kind > APP_ORIGIN_NESTED_DATA {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application || kind > APP_ORIGIN_NESTED_DATA {
         true -> TP_ERR_INVALID,
         false -> {
-            transition tp_lookup_generic_origin(tp, instance, kind) != TP_INVALID_HANDLE {
+            match tp_lookup_generic_origin(tp, instance, kind) != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
                 false -> {
                     let row: GenericApplicationOrigin = GenericApplicationOrigin {
@@ -477,7 +540,7 @@ public machine tp_retain_generic_origin(
                         active: true
                     };
                     let n: u64 = tp.generic_origin_count;
-                    transition append_generic_origin(@mutable tp.generic_origins, n, row) {
+                    match append_generic_origin(@mutable tp.generic_origins, n, row) {
                         true -> {
                             tp.generic_origin_count = n + 1u64;
                             TP_OK
@@ -487,7 +550,8 @@ public machine tp_retain_generic_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_generic_origin(
@@ -496,11 +560,12 @@ machine append_generic_origin(
     row: GenericApplicationOrigin
 ) -> bool8
     ensures !result || slot < 18446744073709551615u64
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<GenericApplicationOrigin>(buf, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<GenericApplicationOrigin>(buf, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [GenericApplicationOrigin] = |dyn|::as_mut_slice::<GenericApplicationOrigin>(buf);
@@ -509,7 +574,8 @@ machine append_generic_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_type_alias_app(
@@ -518,11 +584,12 @@ machine append_type_alias_app(
     row: TypeAliasApplicationOrigin
 ) -> bool8
     ensures !result || slot < 18446744073709551615u64
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<TypeAliasApplicationOrigin>(buf, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<TypeAliasApplicationOrigin>(buf, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [TypeAliasApplicationOrigin] = |dyn|::as_mut_slice::<TypeAliasApplicationOrigin>(buf);
@@ -531,7 +598,8 @@ machine append_type_alias_app(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_operand_owner(
@@ -540,11 +608,12 @@ machine append_operand_owner(
     row: SuppliedOperandOwner
 ) -> bool8
     ensures !result || slot < 18446744073709551615u64
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<SuppliedOperandOwner>(buf, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<SuppliedOperandOwner>(buf, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
@@ -553,7 +622,8 @@ machine append_operand_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_pending_const_arg(
@@ -562,11 +632,12 @@ machine append_pending_const_arg(
     row: PendingConstArgument
 ) -> bool8
     ensures !result || slot < 18446744073709551615u64
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<PendingConstArgument>(buf, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<PendingConstArgument>(buf, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [PendingConstArgument] = |dyn|::as_mut_slice::<PendingConstArgument>(buf);
@@ -575,7 +646,8 @@ machine append_pending_const_arg(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_const_norm(
@@ -584,11 +656,12 @@ machine append_const_norm(
     row: RetainedConstNorm
 ) -> bool8
     ensures !result || slot < 18446744073709551615u64
-    reaches |vm|::OsPageMemory {
-    transition slot == 18446744073709551615u64 {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match slot == 18446744073709551615u64 {
         true -> false,
         false -> {
-            transition |dyn|::ensure_len_zeroed_in_place::<RetainedConstNorm>(buf, slot + 1u64) {
+            match |dyn|::ensure_len_zeroed_in_place::<RetainedConstNorm>(buf, slot + 1u64) {
                 false -> false,
                 true -> {
                     let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(buf);
@@ -597,7 +670,8 @@ machine append_const_norm(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tp_retain_type_alias_app(
@@ -607,12 +681,13 @@ public machine tp_retain_type_alias_app(
     decl_start: u32,
     decl_end: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match instance == TP_INVALID_HANDLE || application == TP_INVALID_HANDLE || instance == application {
         true -> TP_ERR_INVALID,
         false -> {
             let found: bool8 = has_alias_row(@tp.type_alias_apps, tp.type_alias_app_count, instance, application, decl_start, decl_end);
-            transition found {
+            match found {
                 true -> TP_OK,
                 false -> {
                     let n: u64 = tp.type_alias_app_count;
@@ -623,7 +698,7 @@ public machine tp_retain_type_alias_app(
                         decl_end: decl_end,
                         active: true
                     };
-                    transition append_type_alias_app(@mutable tp.type_alias_apps, n, row) {
+                    match append_type_alias_app(@mutable tp.type_alias_apps, n, row) {
                         true -> {
                             tp.type_alias_app_count = n + 1u64;
                             TP_OK
@@ -633,7 +708,8 @@ public machine tp_retain_type_alias_app(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine has_alias_row(
         buf: @|dyn|::DynamicBuffer<TypeAliasApplicationOrigin>,
@@ -658,16 +734,31 @@ public machine tp_retain_type_alias_app(
         row_index: u64
     ) -> bool8
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: TypeAliasApplicationOrigin = rows[row_index];
-                match row.active && row.instance == instance && row.application == application && row.decl_start == decl_start && row.decl_end == decl_end {
-                    true -> true,
-                    _ -> exists_row(rows, byte_length, instance, application, decl_start, decl_end, row_index + 1u64)
-                }
-            },
+            true -> exists_row_advance(rows, byte_length, instance, application, decl_start, decl_end, row_index),
             _ -> false
+        }
+
+        machine exists_row_advance(
+            rows: @[TypeAliasApplicationOrigin],
+            byte_length: u64,
+            instance: u32,
+            application: u32,
+            decl_start: u32,
+            decl_end: u32,
+            row_index: u64
+        ) -> bool8
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: TypeAliasApplicationOrigin = rows[row_index];
+            transition row.active && row.instance == instance && row.application == application && row.decl_start == decl_start && row.decl_end == decl_end {
+                true -> true,
+                _ -> exists_row(rows, byte_length, instance, application, decl_start, decl_end, row_index + 1u64)
+            }
         }
     }
 }
@@ -688,17 +779,30 @@ public machine tp_count_type_alias_apps(
         accumulator: u64
     ) -> u64
         requires byte_length <= rows.length && row_index <= byte_length && accumulator <= row_index
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: TypeAliasApplicationOrigin = rows[row_index];
-                let next_acc: u64 = match row.active && row.instance == instance {
-                    true -> accumulator + 1u64,
-                    _ -> accumulator
-                };
-                count_rows(rows, byte_length, instance, row_index + 1u64, next_acc)
-            },
+            true -> count_rows_advance(rows, byte_length, instance, row_index, accumulator),
             _ -> accumulator
+        }
+
+        machine count_rows_advance(
+            rows: @[TypeAliasApplicationOrigin],
+            byte_length: u64,
+            instance: u32,
+            row_index: u64,
+            accumulator: u64
+        ) -> u64
+            requires byte_length <= rows.length && row_index <= byte_length && accumulator <= row_index
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: TypeAliasApplicationOrigin = rows[row_index];
+            let next_acc: u64 = match row.active && row.instance == instance {
+                true -> accumulator + 1u64,
+                _ -> accumulator
+            };
+            count_rows(rows, byte_length, instance, row_index + 1u64, next_acc)
         }
     }
 }
@@ -710,7 +814,7 @@ public machine tp_is_generic_node_visible(
     tp: @TypePreparation,
     handle: u32
 ) -> bool8 {
-    match handle == TP_INVALID_HANDLE || tp_is_alias_header_ref(tp, handle) {
+    let outcome: bool8 = match handle == TP_INVALID_HANDLE || tp_is_alias_header_ref(tp, handle) {
         true -> false,
         _ -> {
             let grows: @[GenericApplicationOrigin] = |dyn|::as_slice::<GenericApplicationOrigin>(@tp.generic_origins);
@@ -724,7 +828,8 @@ public machine tp_is_generic_node_visible(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine is_generic_target(
         rows: @[GenericApplicationOrigin],
@@ -733,16 +838,28 @@ public machine tp_is_generic_node_visible(
         row_index: u64
     ) -> bool8
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: GenericApplicationOrigin = rows[row_index];
-                match row.active && row.application == target {
-                    true -> true,
-                    _ -> is_generic_target(rows, byte_length, target, row_index + 1u64)
-                }
-            },
+            true -> is_generic_target_advance(rows, byte_length, target, row_index),
             _ -> false
+        }
+
+        machine is_generic_target_advance(
+            rows: @[GenericApplicationOrigin],
+            byte_length: u64,
+            target: u32,
+            row_index: u64
+        ) -> bool8
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: GenericApplicationOrigin = rows[row_index];
+            transition row.active && row.application == target {
+                true -> true,
+                _ -> is_generic_target(rows, byte_length, target, row_index + 1u64)
+            }
         }
     }
 
@@ -753,16 +870,28 @@ public machine tp_is_generic_node_visible(
         row_index: u64
     ) -> bool8
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: TypeAliasApplicationOrigin = rows[row_index];
-                match row.active && row.application == target {
-                    true -> true,
-                    _ -> is_alias_target(rows, byte_length, target, row_index + 1u64)
-                }
-            },
+            true -> is_alias_target_advance(rows, byte_length, target, row_index),
             _ -> false
+        }
+
+        machine is_alias_target_advance(
+            rows: @[TypeAliasApplicationOrigin],
+            byte_length: u64,
+            target: u32,
+            row_index: u64
+        ) -> bool8
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: TypeAliasApplicationOrigin = rows[row_index];
+            transition row.active && row.application == target {
+                true -> true,
+                _ -> is_alias_target(rows, byte_length, target, row_index + 1u64)
+            }
         }
     }
 }
@@ -773,7 +902,8 @@ machine find_operand_owner_slot(
     operand: u32
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     scan(rows, byte_length, operand, 0u64)
 
     machine scan(
@@ -784,16 +914,29 @@ machine find_operand_owner_slot(
     ) -> u64
         requires byte_length <= rows.length && row_index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: SuppliedOperandOwner = rows[row_index];
-                match row.active && row.operand == operand {
-                    true -> row_index,
-                    _ -> scan(rows, byte_length, operand, row_index + 1u64)
-                }
-            },
+            true -> scan_advance(rows, byte_length, operand, row_index),
             _ -> byte_length
+        }
+
+        machine scan_advance(
+            rows: @[SuppliedOperandOwner],
+            byte_length: u64,
+            operand: u32,
+            row_index: u64
+        ) -> u64
+            requires byte_length <= rows.length && row_index <= byte_length
+            ensures result <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: SuppliedOperandOwner = rows[row_index];
+            transition row.active && row.operand == operand {
+                true -> row_index,
+                _ -> scan(rows, byte_length, operand, row_index + 1u64)
+            }
         }
     }
 }
@@ -805,7 +948,7 @@ public machine tp_lookup_operand_owner(
     let rows: @[SuppliedOperandOwner] = |dyn|::as_slice::<SuppliedOperandOwner>(@tp.operand_owners);
     let n: u64 = clamped_len(tp.operand_owner_count, rows.length);
     let slot: u64 = find_operand_owner_slot(rows, n, operand);
-    match slot < n {
+    let outcome: OperandOwnerLookup = match slot < n {
         true -> {
             let decl: u32 = rows[slot].declaration;
             match decl != TP_INVALID_HANDLE {
@@ -814,7 +957,8 @@ public machine tp_lookup_operand_owner(
             }
         },
         _ -> OperandOwnerLookup { status: OWNER_ABSENT, declaration: TP_INVALID_HANDLE }
-    }
+    };
+    outcome
 }
 
 public machine tp_retain_operand_owner(
@@ -822,17 +966,18 @@ public machine tp_retain_operand_owner(
     operand: u32,
     declaration: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition operand == TP_INVALID_HANDLE || declaration == TP_INVALID_HANDLE {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match operand == TP_INVALID_HANDLE || declaration == TP_INVALID_HANDLE {
         true -> TP_OK,
         false -> {
             let updated: bool8 = update_existing_operand_owner(@mutable tp.operand_owners, tp.operand_owner_count, operand, declaration);
-            transition updated {
+            match updated {
                 true -> TP_OK,
                 false -> {
                     let n: u64 = tp.operand_owner_count;
                     let row: SuppliedOperandOwner = SuppliedOperandOwner { operand: operand, declaration: declaration, active: true };
-                    transition append_operand_owner(@mutable tp.operand_owners, n, row) {
+                    match append_operand_owner(@mutable tp.operand_owners, n, row) {
                         true -> {
                             tp.operand_owner_count = n + 1u64;
                             TP_OK
@@ -842,7 +987,8 @@ public machine tp_retain_operand_owner(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine update_existing_operand_owner(
         buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
@@ -853,7 +999,7 @@ public machine tp_retain_operand_owner(
         let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
         let n: u64 = clamped_len(count, rows.length);
         let slot: u64 = find_operand_owner_slot(@rows[..], n, operand);
-        transition slot < n {
+        let outcome: bool8 = match slot < n {
             true -> {
                 match rows[slot].declaration != declaration {
                     true -> {
@@ -864,7 +1010,8 @@ public machine tp_retain_operand_owner(
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -872,9 +1019,10 @@ public machine tp_retain_unresolved_operand_owner(
     tp: @mutable TypePreparation,
     operand: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let updated: bool8 = mark_existing_unresolved(@mutable tp.operand_owners, tp.operand_owner_count, operand);
-    transition updated {
+    let outcome: u8 = match updated {
         true -> TP_OK,
         false -> {
             let n: u64 = tp.operand_owner_count;
@@ -883,7 +1031,7 @@ public machine tp_retain_unresolved_operand_owner(
                 declaration: TP_INVALID_HANDLE,
                 active: true
             };
-            transition append_operand_owner(@mutable tp.operand_owners, n, row) {
+            match append_operand_owner(@mutable tp.operand_owners, n, row) {
                 true -> {
                     tp.operand_owner_count = n + 1u64;
                     TP_OK
@@ -891,7 +1039,8 @@ public machine tp_retain_unresolved_operand_owner(
                 false -> TP_ERR_FULL
             }
         }
-    }
+    };
+    outcome
 
     machine mark_existing_unresolved(
         buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
@@ -901,13 +1050,14 @@ public machine tp_retain_unresolved_operand_owner(
         let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(buf);
         let n: u64 = clamped_len(count, rows.length);
         let slot: u64 = find_operand_owner_slot(@rows[..], n, operand);
-        transition slot < n {
+        let outcome: bool8 = match slot < n {
             true -> {
                 rows[slot].declaration = TP_INVALID_HANDLE;
                 true
             },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -916,9 +1066,10 @@ public machine tp_retain_copied_operand_owner(
     source: u32,
     destination: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let found: OperandOwnerLookup = tp_lookup_operand_owner(tp, source);
-    match found.status == OWNER_UNRESOLVED {
+    transition found.status == OWNER_UNRESOLVED {
         true -> tp_retain_unresolved_operand_owner(tp, destination),
         _ -> tp_retain_operand_owner(tp, destination, found.declaration)
     }
@@ -931,10 +1082,11 @@ public machine tp_remap_operand_owners(
     dst_decls: @[u32],
     map_len: u64
 )
-    requires map_len <= src_decls.length && map_len <= dst_decls.length {
+    requires map_len <= src_decls.length && map_len <= dst_decls.length
+{
     let rows: @mutable [SuppliedOperandOwner] = |dyn|::as_mut_slice::<SuppliedOperandOwner>(@mutable tp.operand_owners);
     let n: u64 = clamped_len(tp.operand_owner_count, rows.length);
-    match frontier < n {
+    transition frontier < n {
         true -> step(rows, n, src_decls, dst_decls, map_len, frontier),
         false -> {}
     }
@@ -947,14 +1099,28 @@ public machine tp_remap_operand_owners(
         map_index: u64
     ) -> u32
         requires map_len <= src_decls.length && map_len <= dst_decls.length && map_index <= map_len
-        terminates by map_len - map_index {
+        terminates by map_len - map_index
+    {
         transition map_index < map_len {
-            true ->
-                match src_decls[map_index] == decl {
-                    true -> dst_decls[map_index],
-                    _ -> lookup_mapped(src_decls, dst_decls, map_len, decl, map_index + 1u64)
-                },
+            true -> lookup_mapped_advance(src_decls, dst_decls, map_len, decl, map_index),
             _ -> TP_INVALID_HANDLE
+        }
+
+        machine lookup_mapped_advance(
+            src_decls: @[u32],
+            dst_decls: @[u32],
+            map_len: u64,
+            decl: u32,
+            map_index: u64
+        ) -> u32
+            requires map_len <= src_decls.length && map_len <= dst_decls.length && map_index <= map_len
+            terminates by map_len - map_index
+            requires map_index < map_len
+        {
+            transition src_decls[map_index] == decl {
+                true -> dst_decls[map_index],
+                _ -> lookup_mapped(src_decls, dst_decls, map_len, decl, map_index + 1u64)
+            }
         }
     }
 
@@ -967,19 +1133,33 @@ public machine tp_remap_operand_owners(
         row_index: u64
     )
         requires byte_length <= rows.length && map_len <= src_decls.length && map_len <= dst_decls.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                match rows[row_index].active {
-                    true -> {
-                        let mapped: u32 = lookup_mapped(src_decls, dst_decls, map_len, rows[row_index].declaration, 0u64);
-                        rows[row_index].declaration = mapped;
-                    },
-                    false -> {}
-                };
-                step(rows, byte_length, src_decls, dst_decls, map_len, row_index + 1u64)
-            },
+            true -> step_advance(rows, byte_length, src_decls, dst_decls, map_len, row_index),
             false -> {}
+        }
+
+        machine step_advance(
+            rows: @mutable [SuppliedOperandOwner],
+            byte_length: u64,
+            src_decls: @[u32],
+            dst_decls: @[u32],
+            map_len: u64,
+            row_index: u64
+        )
+            requires byte_length <= rows.length && map_len <= src_decls.length && map_len <= dst_decls.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            match rows[row_index].active {
+                true -> {
+                    let mapped: u32 = lookup_mapped(src_decls, dst_decls, map_len, rows[row_index].declaration, 0u64);
+                    rows[row_index].declaration = mapped;
+                },
+                false -> {}
+            };
+            step(rows, byte_length, src_decls, dst_decls, map_len, row_index + 1u64)
         }
     }
 }
@@ -1001,16 +1181,29 @@ public machine tp_has_pending_const_arg(
         row_index: u64
     ) -> bool8
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: PendingConstArgument = rows[row_index];
-                match row.active && row.position == position && row.original == original && row.original != TP_INVALID_HANDLE {
-                    true -> true,
-                    _ -> scan(rows, byte_length, position, original, row_index + 1u64)
-                }
-            },
+            true -> scan_advance(rows, byte_length, position, original, row_index),
             _ -> false
+        }
+
+        machine scan_advance(
+            rows: @[PendingConstArgument],
+            byte_length: u64,
+            position: u32,
+            original: u32,
+            row_index: u64
+        ) -> bool8
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: PendingConstArgument = rows[row_index];
+            transition row.active && row.position == position && row.original == original && row.original != TP_INVALID_HANDLE {
+                true -> true,
+                _ -> scan(rows, byte_length, position, original, row_index + 1u64)
+            }
         }
     }
 }
@@ -1020,13 +1213,14 @@ public machine tp_retain_pending_const_arg(
     position: u32,
     original: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition tp_has_pending_const_arg(tp, position, original) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match tp_has_pending_const_arg(tp, position, original) {
         true -> TP_OK,
         false -> {
             let n: u64 = tp.pending_const_arg_count;
             let row: PendingConstArgument = PendingConstArgument { position: position, original: original, active: true };
-            transition append_pending_const_arg(@mutable tp.pending_const_args, n, row) {
+            match append_pending_const_arg(@mutable tp.pending_const_args, n, row) {
                 true -> {
                     tp.pending_const_arg_count = n + 1u64;
                     TP_OK
@@ -1034,7 +1228,8 @@ public machine tp_retain_pending_const_arg(
                 false -> TP_ERR_FULL
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_const_norm_slot(
@@ -1043,7 +1238,8 @@ machine find_const_norm_slot(
     argument: u32
 ) -> u64
     requires byte_length <= rows.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     scan(rows, byte_length, argument, 0u64)
 
     machine scan(
@@ -1054,16 +1250,29 @@ machine find_const_norm_slot(
     ) -> u64
         requires byte_length <= rows.length && row_index <= byte_length
         ensures result <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                let row: RetainedConstNorm = rows[row_index];
-                match row.active && row.argument == argument {
-                    true -> row_index,
-                    _ -> scan(rows, byte_length, argument, row_index + 1u64)
-                }
-            },
+            true -> scan_advance(rows, byte_length, argument, row_index),
             _ -> byte_length
+        }
+
+        machine scan_advance(
+            rows: @[RetainedConstNorm],
+            byte_length: u64,
+            argument: u32,
+            row_index: u64
+        ) -> u64
+            requires byte_length <= rows.length && row_index <= byte_length
+            ensures result <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            let row: RetainedConstNorm = rows[row_index];
+            transition row.active && row.argument == argument {
+                true -> row_index,
+                _ -> scan(rows, byte_length, argument, row_index + 1u64)
+            }
         }
     }
 }
@@ -1075,7 +1284,7 @@ public machine tp_lookup_const_norm(
     let rows: @[RetainedConstNorm] = |dyn|::as_slice::<RetainedConstNorm>(@tp.const_norm_rows);
     let n: u64 = clamped_len(tp.const_norm_count, rows.length);
     let slot: u64 = find_const_norm_slot(rows, n, argument);
-    match slot < n {
+    let outcome: ConstNormLookup = match slot < n {
         true -> {
             let row: RetainedConstNorm = rows[slot];
             ConstNormLookup {
@@ -1096,7 +1305,8 @@ public machine tp_lookup_const_norm(
                 ref_end: 0u32,
                 encoding_hash: 0u64
             }
-    }
+    };
+    outcome
 }
 
 public machine tp_retain_const_norm(
@@ -1106,12 +1316,13 @@ public machine tp_retain_const_norm(
     ref_end: u32,
     encoding_hash: u64
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition argument == TP_INVALID_HANDLE {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match argument == TP_INVALID_HANDLE {
         true -> TP_ERR_INVALID,
         false -> {
             let duplicate: bool8 = tp_lookup_const_norm(tp, argument).found;
-            transition duplicate {
+            match duplicate {
                 true -> TP_ERR_DUPLICATE,
                 false -> {
                     let n: u64 = tp.const_norm_count;
@@ -1124,7 +1335,7 @@ public machine tp_retain_const_norm(
                         encoding_hash: encoding_hash,
                         active: true
                     };
-                    transition append_const_norm(@mutable tp.const_norm_rows, n, row) {
+                    match append_const_norm(@mutable tp.const_norm_rows, n, row) {
                         true -> {
                             tp.const_norm_count = n + 1u64;
                             TP_OK
@@ -1134,7 +1345,8 @@ public machine tp_retain_const_norm(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine tp_set_const_norm_authored_expr(
@@ -1145,7 +1357,7 @@ public machine tp_set_const_norm_authored_expr(
     let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(@mutable tp.const_norm_rows);
     let n: u64 = clamped_len(tp.const_norm_count, rows.length);
     let slot: u64 = find_const_norm_slot(@rows[..], n, argument);
-    match slot < n {
+    let outcome: u8 = match slot < n {
         true ->
             match rows[slot].authored_expr != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
@@ -1155,7 +1367,8 @@ public machine tp_set_const_norm_authored_expr(
                 }
             },
         _ -> TP_ERR_NOT_FOUND
-    }
+    };
+    outcome
 }
 
 public machine tp_set_const_norm_materialized_expr(
@@ -1166,7 +1379,7 @@ public machine tp_set_const_norm_materialized_expr(
     let rows: @mutable [RetainedConstNorm] = |dyn|::as_mut_slice::<RetainedConstNorm>(@mutable tp.const_norm_rows);
     let n: u64 = clamped_len(tp.const_norm_count, rows.length);
     let slot: u64 = find_const_norm_slot(@rows[..], n, argument);
-    match slot < n {
+    let outcome: u8 = match slot < n {
         true ->
             match rows[slot].materialized_expr != TP_INVALID_HANDLE {
                 true -> TP_ERR_DUPLICATE,
@@ -1176,7 +1389,8 @@ public machine tp_set_const_norm_materialized_expr(
                 }
             },
         _ -> TP_ERR_NOT_FOUND
-    }
+    };
+    outcome
 }
 
 // Mirrors `TypeReferenceTable::replace_type_occurrence` 1:1 across all five
@@ -1188,24 +1402,25 @@ public machine tp_replace_type_occurrence(
     destination: u32,
     source: u32
 ) -> u8
-    reaches |vm|::OsPageMemory {
-    transition destination == TP_INVALID_HANDLE || source == TP_INVALID_HANDLE || destination == source {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: u8 = match destination == TP_INVALID_HANDLE || source == TP_INVALID_HANDLE || destination == source {
         true -> TP_ERR_INVALID,
         false -> {
             let s1: u8 = transfer_operand_owner(tp, destination, source);
-            transition s1 != TP_OK {
+            match s1 != TP_OK {
                 true -> s1,
                 false -> {
                     let s2: u8 = transfer_generic_origins(tp, destination, source);
-                    transition s2 != TP_OK {
+                    match s2 != TP_OK {
                         true -> s2,
                         false -> {
                             let s3: u8 = transfer_const_norm(tp, destination, source);
-                            transition s3 != TP_OK {
+                            match s3 != TP_OK {
                                 true -> s3,
                                 false -> {
                                     let s4: u8 = transfer_pending_const_args(tp, destination, source);
-                                    transition s4 != TP_OK {
+                                    match s4 != TP_OK {
                                         true -> s4,
                                         false -> transfer_type_alias_apps(tp, destination, source)
                                     }
@@ -1216,7 +1431,8 @@ public machine tp_replace_type_occurrence(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine read_and_clear_owner(
         buf: @mutable |dyn|::DynamicBuffer<SuppliedOperandOwner>,
@@ -1245,9 +1461,10 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         source: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let copy: OwnerCopy = read_and_clear_owner(@mutable tp.operand_owners, tp.operand_owner_count, destination, source);
-        transition copy.found {
+        let outcome: u8 = match copy.found {
             true -> {
                 let n: u64 = tp.operand_owner_count;
                 let row: SuppliedOperandOwner = SuppliedOperandOwner {
@@ -1255,7 +1472,7 @@ public machine tp_replace_type_occurrence(
                     declaration: copy.declaration,
                     active: true
                 };
-                transition append_operand_owner(@mutable tp.operand_owners, n, row) {
+                match append_operand_owner(@mutable tp.operand_owners, n, row) {
                     true -> {
                         tp.operand_owner_count = n + 1u64;
                         TP_OK
@@ -1264,7 +1481,8 @@ public machine tp_replace_type_occurrence(
                 }
             },
             false -> TP_OK
-        }
+        };
+        outcome
     }
 
     machine transfer_generic_origins(
@@ -1272,7 +1490,8 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         source: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let closed_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_CLOSED_INSTANCE);
         let nested_app: u32 = tp_lookup_generic_origin(tp, source, APP_ORIGIN_NESTED_DATA);
         clear_generic_buf(@mutable tp.generic_origins, tp.generic_origin_count, destination);
@@ -1280,15 +1499,16 @@ public machine tp_replace_type_occurrence(
             true -> append_generic(tp, APP_ORIGIN_CLOSED_INSTANCE, destination, closed_app),
             false -> TP_OK
         };
-        transition s_closed != TP_OK {
+        let outcome: u8 = match s_closed != TP_OK {
             true -> s_closed,
             false -> {
-                transition nested_app != TP_INVALID_HANDLE {
+                match nested_app != TP_INVALID_HANDLE {
                     true -> append_generic(tp, APP_ORIGIN_NESTED_DATA, destination, nested_app),
                     false -> TP_OK
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine clear_generic_buf(
@@ -1308,18 +1528,30 @@ public machine tp_replace_type_occurrence(
         row_index: u64
     )
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                match rows[row_index].active && rows[row_index].instance == destination {
-                    true -> {
-                        rows[row_index].active = false;
-                    },
-                    false -> {}
-                };
-                clear_generic_dest(rows, byte_length, destination, row_index + 1u64)
-            },
+            true -> clear_generic_dest_advance(rows, byte_length, destination, row_index),
             false -> {}
+        }
+
+        machine clear_generic_dest_advance(
+            rows: @mutable [GenericApplicationOrigin],
+            byte_length: u64,
+            destination: u32,
+            row_index: u64
+        )
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            match rows[row_index].active && rows[row_index].instance == destination {
+                true -> {
+                    rows[row_index].active = false;
+                },
+                false -> {}
+            };
+            clear_generic_dest(rows, byte_length, destination, row_index + 1u64)
         }
     }
 
@@ -1329,7 +1561,8 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         application: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let n: u64 = tp.generic_origin_count;
         let row: GenericApplicationOrigin = GenericApplicationOrigin {
             kind: kind,
@@ -1337,13 +1570,14 @@ public machine tp_replace_type_occurrence(
             application: application,
             active: true
         };
-        transition append_generic_origin(@mutable tp.generic_origins, n, row) {
+        let outcome: u8 = match append_generic_origin(@mutable tp.generic_origins, n, row) {
             true -> {
                 tp.generic_origin_count = n + 1u64;
                 TP_OK
             },
             false -> TP_ERR_FULL
-        }
+        };
+        outcome
     }
 
     machine read_and_clear_norm(
@@ -1373,9 +1607,10 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         source: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let copy: NormCopy = read_and_clear_norm(@mutable tp.const_norm_rows, tp.const_norm_count, destination, source);
-        transition copy.found {
+        let outcome: u8 = match copy.found {
             true -> {
                 let n: u64 = tp.const_norm_count;
                 let row: RetainedConstNorm = RetainedConstNorm {
@@ -1387,7 +1622,7 @@ public machine tp_replace_type_occurrence(
                     encoding_hash: copy.row.encoding_hash,
                     active: true
                 };
-                transition append_const_norm(@mutable tp.const_norm_rows, n, row) {
+                match append_const_norm(@mutable tp.const_norm_rows, n, row) {
                     true -> {
                         tp.const_norm_count = n + 1u64;
                         TP_OK
@@ -1396,7 +1631,8 @@ public machine tp_replace_type_occurrence(
                 }
             },
             false -> TP_OK
-        }
+        };
+        outcome
     }
 
     machine transfer_pending_const_args(
@@ -1404,7 +1640,8 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         source: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let orig_n: u64 = tp.pending_const_arg_count;
         clear_pending_buf(@mutable tp.pending_const_args, orig_n, destination);
         copy_pending_src(tp, orig_n, destination, source, 0u64)
@@ -1427,18 +1664,30 @@ public machine tp_replace_type_occurrence(
         row_index: u64
     )
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                match rows[row_index].active && rows[row_index].position == destination {
-                    true -> {
-                        rows[row_index].active = false;
-                    },
-                    false -> {}
-                };
-                clear_pending_dest(rows, byte_length, destination, row_index + 1u64)
-            },
+            true -> clear_pending_dest_advance(rows, byte_length, destination, row_index),
             false -> {}
+        }
+
+        machine clear_pending_dest_advance(
+            rows: @mutable [PendingConstArgument],
+            byte_length: u64,
+            destination: u32,
+            row_index: u64
+        )
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            match rows[row_index].active && rows[row_index].position == destination {
+                true -> {
+                    rows[row_index].active = false;
+                },
+                false -> {}
+            };
+            clear_pending_dest(rows, byte_length, destination, row_index + 1u64)
         }
     }
 
@@ -1448,7 +1697,7 @@ public machine tp_replace_type_occurrence(
         source: u32
     ) -> PendingRead {
         let rows: @[PendingConstArgument] = |dyn|::as_slice::<PendingConstArgument>(buf);
-        transition row_index < rows.length {
+        let outcome: PendingRead = match row_index < rows.length {
             true -> {
                 let row: PendingConstArgument = rows[row_index];
                 PendingRead {
@@ -1457,7 +1706,8 @@ public machine tp_replace_type_occurrence(
                 }
             },
             false -> PendingRead { matched: false, original: TP_INVALID_HANDLE }
-        }
+        };
+        outcome
     }
 
     machine copy_pending_src(
@@ -1469,26 +1719,59 @@ public machine tp_replace_type_occurrence(
     ) -> u8
         reaches |vm|::OsPageMemory
         requires row_index <= orig_n
-        terminates by orig_n - row_index {
+        terminates by orig_n - row_index
+    {
         transition row_index < orig_n {
-            true -> {
-                let item: PendingRead = read_pending_row(@tp.pending_const_args, row_index, source);
-                transition item.matched {
-                    true -> {
-                        let cur_n: u64 = tp.pending_const_arg_count;
-                        let row: PendingConstArgument = PendingConstArgument { position: destination, original: item.original, active: true };
-                        transition append_pending_const_arg(@mutable tp.pending_const_args, cur_n, row) {
-                            true -> {
-                                tp.pending_const_arg_count = cur_n + 1u64;
-                                copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
-                            },
-                            false -> TP_ERR_FULL
-                        }
-                    },
-                    false -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
-                }
-            },
+            true -> copy_pending_src_advance(tp, orig_n, destination, source, row_index),
             false -> TP_OK
+        }
+
+        machine copy_pending_src_advance(
+            tp: @mutable TypePreparation,
+            orig_n: u64,
+            destination: u32,
+            source: u32,
+            row_index: u64
+        ) -> u8
+            reaches |vm|::OsPageMemory
+            requires row_index <= orig_n
+            terminates by orig_n - row_index
+            requires row_index < orig_n
+        {
+            let item: PendingRead = read_pending_row(@tp.pending_const_args, row_index, source);
+            transition item.matched {
+                true -> copy_pending_src_step_2(tp, orig_n, destination, source, row_index, item),
+                false -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64)
+            }
+
+            machine copy_pending_src_step_2(
+                tp: @mutable TypePreparation,
+                orig_n: u64,
+                destination: u32,
+                source: u32,
+                row_index: u64,
+                item: PendingRead
+            ) -> u8
+                reaches |vm|::OsPageMemory
+                requires row_index <= orig_n
+                terminates by orig_n - row_index
+                requires row_index < orig_n
+                requires item.matched
+            {
+                let cur_n: u64 = tp.pending_const_arg_count;
+                let row: PendingConstArgument = PendingConstArgument { position: destination, original: item.original, active: true };
+                let selected_branch: bool8 = append_pending_const_arg(@mutable tp.pending_const_args, cur_n, row);
+                match selected_branch {
+                    true -> {
+                        tp.pending_const_arg_count = cur_n + 1u64;
+                    },
+                    false -> {}
+                };
+                transition selected_branch {
+                    true -> copy_pending_src(tp, orig_n, destination, source, row_index + 1u64),
+                    false -> TP_ERR_FULL
+                }
+            }
         }
     }
 
@@ -1497,7 +1780,8 @@ public machine tp_replace_type_occurrence(
         destination: u32,
         source: u32
     ) -> u8
-        reaches |vm|::OsPageMemory {
+        reaches |vm|::OsPageMemory
+    {
         let orig_n: u64 = tp.type_alias_app_count;
         clear_alias_buf(@mutable tp.type_alias_apps, orig_n, destination);
         copy_alias_src(tp, orig_n, destination, source, 0u64)
@@ -1520,18 +1804,30 @@ public machine tp_replace_type_occurrence(
         row_index: u64
     )
         requires byte_length <= rows.length && row_index <= byte_length
-        terminates by byte_length - row_index {
+        terminates by byte_length - row_index
+    {
         transition row_index < byte_length {
-            true -> {
-                match rows[row_index].active && rows[row_index].instance == destination {
-                    true -> {
-                        rows[row_index].active = false;
-                    },
-                    false -> {}
-                };
-                clear_alias_dest(rows, byte_length, destination, row_index + 1u64)
-            },
+            true -> clear_alias_dest_advance(rows, byte_length, destination, row_index),
             false -> {}
+        }
+
+        machine clear_alias_dest_advance(
+            rows: @mutable [TypeAliasApplicationOrigin],
+            byte_length: u64,
+            destination: u32,
+            row_index: u64
+        )
+            requires byte_length <= rows.length && row_index <= byte_length
+            terminates by byte_length - row_index
+            requires row_index < byte_length
+        {
+            match rows[row_index].active && rows[row_index].instance == destination {
+                true -> {
+                    rows[row_index].active = false;
+                },
+                false -> {}
+            };
+            clear_alias_dest(rows, byte_length, destination, row_index + 1u64)
         }
     }
 
@@ -1541,7 +1837,7 @@ public machine tp_replace_type_occurrence(
         source: u32
     ) -> AliasRead {
         let rows: @[TypeAliasApplicationOrigin] = |dyn|::as_slice::<TypeAliasApplicationOrigin>(buf);
-        transition row_index < rows.length {
+        let outcome: AliasRead = match row_index < rows.length {
             true -> {
                 let row: TypeAliasApplicationOrigin = rows[row_index];
                 AliasRead { matched: row.active && row.instance == source, row: row }
@@ -1550,7 +1846,8 @@ public machine tp_replace_type_occurrence(
                     matched: false,
                     row: zero_value::<TypeAliasApplicationOrigin>()
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_alias_src(
@@ -1562,32 +1859,65 @@ public machine tp_replace_type_occurrence(
     ) -> u8
         reaches |vm|::OsPageMemory
         requires row_index <= orig_n
-        terminates by orig_n - row_index {
+        terminates by orig_n - row_index
+    {
         transition row_index < orig_n {
-            true -> {
-                let item: AliasRead = read_alias_row(@tp.type_alias_apps, row_index, source);
-                transition item.matched {
-                    true -> {
-                        let cur_n: u64 = tp.type_alias_app_count;
-                        let row: TypeAliasApplicationOrigin = TypeAliasApplicationOrigin {
-                            instance: destination,
-                            application: item.row.application,
-                            decl_start: item.row.decl_start,
-                            decl_end: item.row.decl_end,
-                            active: true
-                        };
-                        transition append_type_alias_app(@mutable tp.type_alias_apps, cur_n, row) {
-                            true -> {
-                                tp.type_alias_app_count = cur_n + 1u64;
-                                copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
-                            },
-                            false -> TP_ERR_FULL
-                        }
-                    },
-                    false -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
-                }
-            },
+            true -> copy_alias_src_advance(tp, orig_n, destination, source, row_index),
             false -> TP_OK
+        }
+
+        machine copy_alias_src_advance(
+            tp: @mutable TypePreparation,
+            orig_n: u64,
+            destination: u32,
+            source: u32,
+            row_index: u64
+        ) -> u8
+            reaches |vm|::OsPageMemory
+            requires row_index <= orig_n
+            terminates by orig_n - row_index
+            requires row_index < orig_n
+        {
+            let item: AliasRead = read_alias_row(@tp.type_alias_apps, row_index, source);
+            transition item.matched {
+                true -> copy_alias_src_step_2(tp, orig_n, destination, source, row_index, item),
+                false -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64)
+            }
+
+            machine copy_alias_src_step_2(
+                tp: @mutable TypePreparation,
+                orig_n: u64,
+                destination: u32,
+                source: u32,
+                row_index: u64,
+                item: AliasRead
+            ) -> u8
+                reaches |vm|::OsPageMemory
+                requires row_index <= orig_n
+                terminates by orig_n - row_index
+                requires row_index < orig_n
+                requires item.matched
+            {
+                let cur_n: u64 = tp.type_alias_app_count;
+                let row: TypeAliasApplicationOrigin = TypeAliasApplicationOrigin {
+                    instance: destination,
+                    application: item.row.application,
+                    decl_start: item.row.decl_start,
+                    decl_end: item.row.decl_end,
+                    active: true
+                };
+                let selected_branch: bool8 = append_type_alias_app(@mutable tp.type_alias_apps, cur_n, row);
+                match selected_branch {
+                    true -> {
+                        tp.type_alias_app_count = cur_n + 1u64;
+                    },
+                    false -> {}
+                };
+                transition selected_branch {
+                    true -> copy_alias_src(tp, orig_n, destination, source, row_index + 1u64),
+                    false -> TP_ERR_FULL
+                }
+            }
         }
     }
 }

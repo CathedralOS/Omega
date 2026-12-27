@@ -549,14 +549,15 @@ public machine check_envelope_and_reach(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.envelope_type_count <= bundle.envelope_types.length && bundle.envelope_field_count <= bundle.envelope_fields.length
         && bundle.envelope_service_count <= bundle.envelope_services.length && bundle.envelope_param_order_count <= bundle.envelope_param_order.length
         && bundle.envelope_scalar_kind_count <= bundle.envelope_scalar_kinds.length && bundle.envelope_struct_type_count <= bundle.envelope_struct_types.length
         && bundle.envelope_required_service_count <= bundle.envelope_required_services.length && bundle.envelope_selected_service_count <= bundle.envelope_selected_services.length
         && bundle.envelope_required_invocation_count <= bundle.envelope_required_invocations.length && bundle.envelope_selected_invocation_count <= bundle.envelope_selected_invocations.length
         && bundle.reachable_machine_count <= 64u64 && bundle.reachable_site_count <= bundle.reachable_sites.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -605,14 +606,16 @@ public machine check_envelope_and_reach(
                 @mutable formal_ceiling[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_refinement_solver_and_terminal(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.refinement_param_order_count <= bundle.refinement_param_order.length && bundle.refinement_scalar_count <= bundle.refinement_req_scalars.length
         && bundle.refinement_scalar_count <= bundle.refinement_sel_scalars.length && bundle.refinement_ensures_count <= bundle.refinement_ensures_obligations.length
         && bundle.refinement_expected_lane_count <= bundle.refinement_expected_lanes.length && bundle.refinement_prop_decl_count <= bundle.refinement_prop_decls.length
@@ -621,7 +624,7 @@ public machine check_refinement_solver_and_terminal(
         && bundle.solver_def_count <= bundle.solver_defs.length && bundle.solver_source_count <= bundle.solver_sources.length && bundle.solver_root_def_index < bundle.solver_def_count
         && bundle.solver_contract_type_count <= bundle.solver_contract_types.length && bundle.solver_contract_field_count <= bundle.solver_contract_fields.length
         && bundle.solver_contract_path_len <= bundle.solver_contract_path.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -687,18 +690,20 @@ public machine check_refinement_solver_and_terminal(
                 @bundle.solver_contract_path[..bundle.solver_contract_path_len]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_caller_and_layout(
     bundle: @Fixture,
     scratch: @mutable |workspace|::VerifierScratch
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.caller_telescope_count <= bundle.caller_static_args.length && bundle.caller_telescope_count <= bundle.caller_telescope.length
         && bundle.caller_domain_count <= bundle.caller_domains.length && bundle.caller_req_edge_count <= bundle.caller_req_edges.length && bundle.caller_required_seed_count <= bundle.caller_required_seeds.length
         && bundle.caller_delivered_seed_count <= bundle.caller_delivered_seeds.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -734,19 +739,21 @@ public machine check_caller_and_layout(
                 @mutable scratch.caller_delivered_closure[..]
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine check_boundary_gates(
     bundle: @Fixture
 ) -> |refusals|::Verification
-    crashes? Trap {
+    crashes? Trap
+{
     let bounds_ok: bool8 = bundle.boundary_inline_decl_count <= bundle.boundary_inline_decls.length && bundle.boundary_witness_op_count <= bundle.boundary_witness_ops.length
         && bundle.invocation_completion_arg_count <= bundle.invocation_completion_args.length && bundle.invocation_provider_choice_count <= bundle.invocation_provider_choices.length
         && bundle.result_param_access_count <= bundle.result_param_accesses.length && bundle.result_ref_output_count <= bundle.result_ref_outputs.length
         && bundle.result_dep_count <= bundle.result_deps.length && bundle.result_provider_anchor_count <= bundle.result_provider_anchors.length
         && bundle.result_provider_origin_count <= bundle.result_provider_origins.length;
-    transition bounds_ok {
+    let outcome: |refusals|::Verification = match bounds_ok {
         false -> {
             crash Trap;
         },
@@ -805,5 +812,6 @@ public machine check_boundary_gates(
                 @bundle.result_provider_origins[..bundle.result_provider_origin_count]
             )
         }
-    }
+    };
+    outcome
 }

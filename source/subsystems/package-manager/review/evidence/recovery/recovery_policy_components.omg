@@ -74,8 +74,9 @@ public data DecodedProviderGrantSelector [copy] {
 public machine component_envelope_magic(
     component_kind: u8
 ) -> @[u8]
-    reaches none {
-    match component_kind {
+    reaches none
+{
+    transition component_kind {
         0u8 -> "OMEGA-PACKAGE-POLICY\0",
         1u8 -> "OMEGA-EXTERNAL-SUPPLY-POLICY\0",
         2u8 -> "OMEGA-CALLING-POLICY\0",
@@ -92,8 +93,9 @@ public machine recover_component_envelope_header(
     input_bytes: @[u8],
     component_kind: u8
 ) -> u8
-    reaches none {
-    match component_kind > COMPONENT_CALLABLE {
+    reaches none
+{
+    let outcome: u8 = match component_kind > COMPONENT_CALLABLE {
         true -> |reader|::REC_ERR_INVALID_TAG,
         false -> {
             let magic_status: u8 = |reader|::reader_literal(recovery_reader, input_bytes, component_envelope_magic(component_kind));
@@ -112,7 +114,8 @@ public machine recover_component_envelope_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- `components/conformance.rs` ---
@@ -121,7 +124,8 @@ public machine recover_conformance_const_argument(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedConformanceConstArgument
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -130,7 +134,7 @@ public machine recover_conformance_const_argument(
         path_length: 0u64
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedConformanceConstArgument = match tag_result.status != |reader|::REC_OK {
         true ->
             DecodedConformanceConstArgument {
                 status: tag_result.status,
@@ -285,7 +289,8 @@ public machine recover_conformance_const_argument(
                         binder_identity: empty_nominal
                     }
             }
-    }
+    };
+    outcome
 }
 
 // --- `components/representation.rs` ---
@@ -294,7 +299,8 @@ public machine recover_opaque_representation_header(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedOpaqueRepresentationHeader
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -312,7 +318,7 @@ public machine recover_opaque_representation_header(
         copy_disposition_tag: 0u8
     };
     let opaque_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
-    match opaque_decoded.status != |reader|::REC_OK {
+    let outcome: DecodedOpaqueRepresentationHeader = match opaque_decoded.status != |reader|::REC_OK {
         true -> DecodedOpaqueRepresentationHeader { status: opaque_decoded.status, header: empty_header },
         false -> {
             let carrier_decoded: |rcc|::DecodedNominalIdentity = |rcc|::recover_nominal_identity(recovery_reader, input_bytes);
@@ -374,7 +380,8 @@ public machine recover_opaque_representation_header(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- `components/external.rs` & `components/selected_providers/bindings.rs` ---
@@ -383,7 +390,8 @@ public machine recover_foreign_locator(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedForeignLocator
-    reaches none {
+    reaches none
+{
     let empty_locator: |epv|::ForeignLocatorRecord = |epv|::ForeignLocatorRecord {
         locator_kind: 0u8,
         part_one_start: 0u64,
@@ -395,7 +403,7 @@ public machine recover_foreign_locator(
         pe_ordinal: 0u16
     };
     let tag_result: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_result.status != |reader|::REC_OK {
+    let outcome: DecodedForeignLocator = match tag_result.status != |reader|::REC_OK {
         true -> DecodedForeignLocator { status: tag_result.status, locator: empty_locator },
         false ->
             match tag_result.value {
@@ -520,17 +528,19 @@ public machine recover_foreign_locator(
                         locator: empty_locator
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_carry_policy(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedCarryPolicy
-    reaches none {
+    reaches none
+{
     let empty_policy: |epv|::CarryPolicyRecord = |epv|::CarryPolicyRecord { suspension: 0u8, cpu: 0u8, host_thread: 0u8, address: 0u8 };
     let susp_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match susp_res.status != |reader|::REC_OK || susp_res.value > |epv|::CARRY_SUSPENSION_ALLOWED {
+    let outcome: DecodedCarryPolicy = match susp_res.status != |reader|::REC_OK || susp_res.value > |epv|::CARRY_SUSPENSION_ALLOWED {
         true ->
             DecodedCarryPolicy {
                 status: match susp_res.status != |reader|::REC_OK {
@@ -588,14 +598,16 @@ public machine recover_carry_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine recover_service_progress_route(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedServiceProgressRoute
-    reaches none {
+    reaches none
+{
     mutable empty_digest: [u8; 32];
     let empty_nominal: |enc|::NominalIdentityRecord = |enc|::NominalIdentityRecord {
         owner_kind: |enc|::NOMINAL_OWNER_UNRESOLVED,
@@ -609,7 +621,7 @@ public machine recover_service_progress_route(
         requirement: empty_nominal
     };
     let kind_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match kind_res.status != |reader|::REC_OK {
+    let outcome: DecodedServiceProgressRoute = match kind_res.status != |reader|::REC_OK {
         true -> DecodedServiceProgressRoute { status: kind_res.status, route: empty_route },
         false ->
             match kind_res.value > |enc|::PROGRESS_ROUTE_BOUNDARY_REQUIREMENT {
@@ -632,16 +644,18 @@ public machine recover_service_progress_route(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine recover_provider_grant_selector(
     recovery_reader: @mutable |reader|::PolicyRecoveryReader,
     input_bytes: @[u8]
 ) -> DecodedProviderGrantSelector
-    reaches none {
+    reaches none
+{
     let tag_res: |reader|::ReadU8Result = |reader|::reader_u8(recovery_reader, input_bytes);
-    match tag_res.status != |reader|::REC_OK {
+    let outcome: DecodedProviderGrantSelector = match tag_res.status != |reader|::REC_OK {
         true ->
             DecodedProviderGrantSelector {
                 status: tag_res.status,
@@ -719,5 +733,6 @@ public machine recover_provider_grant_selector(
                         application_length: 0u64
                     }
             }
-    }
+    };
+    outcome
 }

@@ -81,15 +81,17 @@ public machine bound_function_body_is_valid(
         index: u64
     ) -> bool8
         requires index <= items.length
-        terminates by items.length - index {
-        transition index < items.length {
+        terminates by items.length - index
+    {
+        let outcome: bool8 = match index < items.length {
             true -> {
-                transition !|ent|::bound_fixed_activation_is_valid(items[index]) {
+                match !|ent|::bound_fixed_activation_is_valid(items[index]) {
                     true -> false,
                     false -> check_activations(items, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }

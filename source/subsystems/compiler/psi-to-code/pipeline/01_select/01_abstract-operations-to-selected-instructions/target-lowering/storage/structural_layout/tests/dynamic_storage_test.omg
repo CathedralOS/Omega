@@ -9,15 +9,17 @@ public trait LeafStorageTests {
 public data StorageTest = machine() crashes? Trap;
 
 public machine run_storage_test<const Test: StorageTest>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine check(
     condition: bool8
 )
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -27,7 +29,8 @@ machine check(
 
 public machine test_large_leaf_budget_and_missing_end_offset()
     satisfies LeafStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|layout|::StructuralTypeRow; 1] = [|layout|::StructuralTypeRow { type_identity: 1u64, shape_kind: |layout|::SHAPE_KIND_REFERENCE,.. }];
     let contains_reference: [bool8; 1] = [true];
     let fields: [|layout|::StructuralFieldRow; 0] = [];

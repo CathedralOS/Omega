@@ -65,8 +65,9 @@ machine find_unique_machine_step(
 ) -> UniqueMachineHit
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: UniqueMachineHit = match row_index < count {
         false -> UniqueMachineHit {
                 found_unique: found_count == 1u64,
                 payload_index: found_payload
@@ -82,7 +83,8 @@ machine find_unique_machine_step(
                 false -> find_unique_machine_step(rows, count, row_index + 1u64, target_machine, found_count, found_payload)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_unique_machine(
@@ -90,7 +92,8 @@ public machine find_unique_machine(
     count: u64,
     target_machine: u64
 ) -> UniqueMachineHit
-    requires count <= rows.length {
+    requires count <= rows.length
+{
     find_unique_machine_step(rows, count, 0u64, target_machine, 0u64, 0u64)
 }
 
@@ -164,8 +167,9 @@ machine find_matching_scalar_call_row(
     requires row_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: ScalarRowHit = match row_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let row: AbstractScalarCallRow = rows[row_index];
@@ -183,7 +187,8 @@ machine find_matching_scalar_call_row(
                 false -> find_matching_scalar_call_row(rows, count, row_index + 1u64, contract, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_call_inst(
@@ -198,8 +203,9 @@ machine find_unique_call_inst(
     requires inst_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index {
-    match inst_index < count {
+    terminates by count - inst_index
+{
+    let outcome: ScalarRowHit = match inst_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let inst: SelectedCallInstMeta = insts[inst_index];
@@ -212,7 +218,8 @@ machine find_unique_call_inst(
                 false -> find_unique_call_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_scalar_call_result(
@@ -224,8 +231,9 @@ public machine validate_scalar_call_result(
     selected_count: u64
 ) -> ScalarCallResultCheck
     requires abstract_count <= abstract_rows.length
-    requires selected_count <= selected_insts.length {
-    match !contract.has_callee_machine || !contract.has_result_placement {
+    requires selected_count <= selected_insts.length
+{
+    let outcome: ScalarCallResultCheck = match !contract.has_callee_machine || !contract.has_result_placement {
         true -> ScalarCallResultCheck {
                 error_code: IC_OK,
                 has_result: false,
@@ -303,7 +311,8 @@ public machine validate_scalar_call_result(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -400,8 +409,9 @@ machine find_unique_producer(
     requires row_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - row_index {
-    match row_index < count {
+    terminates by count - row_index
+{
+    let outcome: ScalarRowHit = match row_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let row: DescriptorProducerRow = rows[row_index];
@@ -414,7 +424,8 @@ machine find_unique_producer(
                 false -> find_unique_producer(rows, count, row_index + 1u64, producer_op, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_local_view_slot(
@@ -429,8 +440,9 @@ machine find_unique_local_view_slot(
     requires slot_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - slot_index {
-    match slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: ScalarRowHit = match slot_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let slot: LocalViewSlotMeta = slots[slot_index];
@@ -443,7 +455,8 @@ machine find_unique_local_view_slot(
                 false -> find_unique_local_view_slot(slots, count, slot_index + 1u64, slot_id, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_frame_view_slot(
@@ -458,8 +471,9 @@ machine find_unique_frame_view_slot(
     requires slot_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - slot_index {
-    match slot_index < count {
+    terminates by count - slot_index
+{
+    let outcome: ScalarRowHit = match slot_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let slot: LocalViewFrameSlot = slots[slot_index];
@@ -472,7 +486,8 @@ machine find_unique_frame_view_slot(
                 false -> find_unique_frame_view_slot(slots, count, slot_index + 1u64, slot_id, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_view_access(
@@ -490,8 +505,9 @@ machine find_unique_view_access(
     requires access_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - access_index {
-    match access_index < count {
+    terminates by count - access_index
+{
+    let outcome: ScalarRowHit = match access_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let access: ViewMemoryAccessMeta = accesses[access_index];
@@ -506,7 +522,8 @@ machine find_unique_view_access(
                 false -> find_unique_view_access(accesses, count, access_index + 1u64, origin_kind, origin_id, place, slot_id, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_frame_addr_inst(
@@ -521,8 +538,9 @@ machine find_unique_frame_addr_inst(
     requires inst_index <= count
     requires found_count == 0u64 || found_index < count
     ensures result.found_count != 1u64 || result.index < count
-    terminates by count - inst_index {
-    match inst_index < count {
+    terminates by count - inst_index
+{
+    let outcome: ScalarRowHit = match inst_index < count {
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let inst: ViewFrameAddrInst = insts[inst_index];
@@ -535,7 +553,8 @@ machine find_unique_frame_addr_inst(
                 false -> find_unique_frame_addr_inst(insts, count, inst_index + 1u64, target_id, found_count, found_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine err_view(
@@ -568,7 +587,8 @@ public machine validate_local_view_location(
     requires local_slot_count <= local_slots.length
     requires frame_slot_count <= frame_slots.length
     requires access_count <= accesses.length
-    requires inst_count <= insts.length {
+    requires inst_count <= insts.length
+{
     let byte_size: u64 = match arg.carrier_kind == CARRIER_BORROWED_VIEW || arg.carrier_kind == CARRIER_ELEMENT_VIEW {
         true -> 16u64,
         false ->
@@ -577,7 +597,7 @@ public machine validate_local_view_location(
                 false -> 0u64
             }
     };
-    match byte_size == 0u64 {
+    let outcome: ViewLocationResult = match byte_size == 0u64 {
         true -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
         false -> {
             let arg_ok: bool8 = match arg.has_path {
@@ -669,7 +689,8 @@ public machine validate_local_view_location(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_established_view_producer(
@@ -678,9 +699,10 @@ public machine validate_established_view_producer(
     producer_op: u64,
     arg: ViewArgumentSpec
 ) -> u64
-    requires producer_count <= producers.length {
+    requires producer_count <= producers.length
+{
     let hit: ScalarRowHit = find_unique_producer(producers, producer_count, 0u64, producer_op, 0u64, 0u64);
-    match hit.found_count == 1u64 {
+    let outcome: u64 = match hit.found_count == 1u64 {
         false -> IC_ERR_VIEW_PRODUCER_MISMATCH,
         true -> {
             let position: DescriptorProducerRow = producers[hit.index];
@@ -702,7 +724,8 @@ public machine validate_established_view_producer(
                 false -> IC_ERR_VIEW_PRODUCER_MISMATCH
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_block_view_parameter(
@@ -716,7 +739,7 @@ public machine validate_block_view_parameter(
     let qual_ok: bool8 = param.qualifications_empty || param.descriptor_access == ACCESS_SHARED_BORROW;
     let ok: bool8 = tags_valid && param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer)
         && qual_ok;
-    match ok {
+    transition ok {
         true -> IC_OK,
         false -> IC_ERR_BLOCK_VIEW_MISMATCH
     }

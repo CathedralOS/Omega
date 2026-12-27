@@ -14,14 +14,15 @@ machine constant_fits(
     value: u64,
     width: u16
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         width == 64 -> true,
         width == 0 -> (value == 0),
         width > 63 -> false,
         _ -> {
             (value >>(width as u32)) == 0
         }
-    }
+    };
+    outcome
 }
 
 // The normal result of a trapping operation uses the corresponding
@@ -29,11 +30,12 @@ machine constant_fits(
 public machine normal_return_kind(
     operation: @|scalar|::ScalarOperation
 ) -> u8 {
-    transition {
+    let outcome: u8 = match {
         operation.kind != |structural|::OP_TRAPPING_INTEGER -> operation.kind,
         operation.constant > 255 -> |checked|::TAG_NONE,
         _ -> |checked|::trapping_row(operation.constant as u8).tag
-    }
+    };
+    outcome
 }
 
 public machine is_trapping_integer(
@@ -70,7 +72,7 @@ public machine valid_scalar_operation(
 ) -> bool8 {
     let kind: u8 = normal_return_kind(operation);
     let result: |scalar|::ScalarType = operation.result.scalar_type;
-    transition {
+    let outcome: bool8 = match {
         |scalar|::cpu_pause(operation) -> true,
         kind == |scalar|::SELECT_MACHINE -> operation.callee != 0 && |scalar|::same_type(result, |scalar|::callable_type(result.contract_id)),
         kind == |scalar|::CALL_MACHINE -> |scalar|::same_qualified_type(left, |scalar|::callable_type(operation.callee)),
@@ -88,7 +90,8 @@ public machine valid_scalar_operation(
                 || |scalar|::same_type(result, |scalar|::address_type())) && !(left.is_address && result.is_address),
         kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> valid_shift(left, right, result),
         _ -> |scalar|::fixed_integer(left) && |scalar|::same_type(left, right) && |scalar|::same_type(left, result)
-    }
+    };
+    outcome
 }
 
 // A count carries its own integer type. Only the shifted value shares the
@@ -99,12 +102,12 @@ public machine valid_leaf(
     right: |scalar|::ScalarType
 ) -> bool8 {
     let result: |scalar|::ScalarType = operation.result.scalar_type;
-    transition operation.obligation == 0 && operation.constant_high == 0 {
+    let outcome: bool8 = match operation.obligation == 0 && operation.constant_high == 0 {
         false -> false,
         true ->
             match |scalar|::leaf_operands(operation.kind) {
                 |scalar|::ScalarLeafOperands::IntegerLiteral -> {
-                    transition {
+                    match {
                         !|scalar|::fixed_integer(result) || result.width == 0 -> false,
                         !result.signed -> constant_fits(operation.constant, result.width),
                         operation.constant <= 9223372036854775807u64 -> constant_fits(operation.constant, result.width - 1),
@@ -127,5 +130,6 @@ public machine valid_leaf(
                 |scalar|::ScalarLeafOperands::IntegerShift -> valid_shift(left, right, result),
                 |scalar|::ScalarLeafOperands::Unsupported -> false
             }
-    }
+    };
+    outcome
 }

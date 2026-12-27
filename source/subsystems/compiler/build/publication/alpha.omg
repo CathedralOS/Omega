@@ -18,7 +18,7 @@ public machine check_alpha_tape_staging(
     component_count: u64,
     executable_mode: bool8
 ) -> u8 {
-    match component_count > 0u64 {
+    let outcome: u8 = match component_count > 0u64 {
         true -> |out_mod|::OUT_ERR_ALPHA_COMPONENTS_UNSUPPORTED,
         false ->
             match tape_len == 0u64 {
@@ -29,7 +29,8 @@ public machine check_alpha_tape_staging(
                         false -> |out_mod|::OUT_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Formats `<build_dir>/<omega-program.tape>` (or `<build_dir>\\<omega-program.tape>` on Windows),
@@ -40,7 +41,7 @@ public machine alpha_tape_output_path(
     out: @mutable [u8]
 ) -> |cw|::WriteNameResult {
     let fname: [u8; 18] = alpha_tape_file_name();
-    match build_dir.length == 0u64 {
+    let outcome: |cw|::WriteNameResult = match build_dir.length == 0u64 {
         true ->
             match out.length < ALPHA_TAPE_FILE_NAME_LEN {
                 true -> |cw|::WriteNameResult { ok: false, len: 0u64 },
@@ -89,5 +90,6 @@ public machine alpha_tape_output_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }

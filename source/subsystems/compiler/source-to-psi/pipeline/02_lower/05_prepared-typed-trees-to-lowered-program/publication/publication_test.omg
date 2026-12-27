@@ -14,8 +14,9 @@ public trait Stage05PublicationTests {
 machine fail_if(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {
             crash Trap;
         },
@@ -25,7 +26,8 @@ machine fail_if(
 
 public machine test_service_map_lookup_and_sorted_union()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let applied: [|rch|::AppliedServiceBinding; 1] = [|rch|::AppliedServiceBinding { machine: 2u64, source_reach: 10u64, service_id: 99u64 }];
     let bindings: [|rch|::ServiceBinding; 2] = [
         |rch|::ServiceBinding { source_reach: 10u64, service_id: 1u64 },
@@ -62,19 +64,21 @@ machine fill_duplicate_roots(
     count: u64
 )
     requires count <= roots.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    match count > 0u64 {
         false -> {},
         true -> {
             roots[count - 1u64] = 1u64;
             fill_duplicate_roots(roots, count - 1u64)
         }
-    }
+    };
 }
 
 public machine test_closure_visits_roots_beyond_the_first_sixty_four()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
     mutable slots: [|rch|::ClosureSlot; 2] = [dirty, dirty];
     let defs: [|rch|::ServiceNodeDef; 2] = [
@@ -95,8 +99,9 @@ machine fill_service_chain(
     count: u64
 )
     requires count <= defs.length && count <= parents.length
-    terminates by count {
-    transition count > 0u64 {
+    terminates by count
+{
+    match count > 0u64 {
         false -> {},
         true -> {
             let index: u64 = count - 1u64;
@@ -108,12 +113,13 @@ machine fill_service_chain(
             parents[index] = index;
             fill_service_chain(defs, parents, index)
         }
-    }
+    };
 }
 
 public machine test_closure_walks_a_deep_inheritance_chain()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable defs: [|rch|::ServiceNodeDef; 70];
     mutable parents: [u64; 70];
     mutable slots: [|rch|::ClosureSlot; 70];
@@ -127,7 +133,8 @@ public machine test_closure_walks_a_deep_inheritance_chain()
 
 public machine test_closure_rejects_short_output_and_malformed_parent_spans()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let defs: [|rch|::ServiceNodeDef; 3] = [
         |rch|::ServiceNodeDef { id: 90u64, parent_start: 0u64, parent_count: 1u64 },
         |rch|::ServiceNodeDef { id: 4u64, parent_start: 0u64, parent_count: 0u64 },
@@ -150,7 +157,8 @@ public machine test_closure_rejects_short_output_and_malformed_parent_spans()
 
 public machine test_source_closure_dag_and_cycle_detection()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let dirty: |rch|::ClosureSlot = |rch|::ClosureSlot { previous: 99u64, remaining: 99u64, visit: 2u8 };
     mutable slots: [|rch|::ClosureSlot; 4] = [dirty, dirty, dirty, dirty];
     // Diamond DAG: 1 -> {2, 3}, 2 -> {4}, 3 -> {4}, 4 -> {}.
@@ -219,8 +227,9 @@ machine init_call_chain(
     requires machines.length == direct.length && machines.length == rows.length && machines.length == counts.length
     requires index <= machines.length
     requires machines.length < offsets.length && machines.length <= 66u64
-    terminates by machines.length - index {
-    transition index < machines.length {
+    terminates by machines.length - index
+{
+    match index < machines.length {
         false -> {},
         true -> {
             let leaf: bool8 = index + 1u64 == machines.length;
@@ -241,12 +250,13 @@ machine init_call_chain(
             };
             init_call_chain(machines, offsets, direct, rows, counts, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_service_reach_crosses_sixty_five_calls()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machines: [|rch|::MachineReachInput; 66];
     mutable offsets: [u32; 67];
     offsets[66] = 65u32;
@@ -279,7 +289,8 @@ public machine test_service_reach_crosses_sixty_five_calls()
 
 public machine test_service_reach_cycle_reuses_links_and_reports_short_storage()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Two distinct edges. Self calls and repeated calls need no extra links.
     let machines: [|rch|::MachineReachInput; 2] = [
         |rch|::MachineReachInput {
@@ -369,7 +380,8 @@ public machine test_service_reach_cycle_reuses_links_and_reports_short_storage()
 
 public machine test_service_reach_fixed_point_propagation()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 machines (ordinals 0..3), stride 4:
     // m0 (no ceiling): calls m1 directly and boundary 10 (whose ceiling is {8} and install_work is m3)
     // m1 (no ceiling): calls m2 directly
@@ -436,7 +448,8 @@ public machine test_service_reach_fixed_point_propagation()
 
 public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|clm|::StructuralTypeNode; 3] = [
         |clm|::StructuralTypeNode {
             type_id: 1u64,
@@ -539,7 +552,8 @@ public machine test_cleanup_repeated_fields_leave_room_for_distinct_children()
 
 public machine test_cleanup_sparse_cycle_and_missing_references()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let types: [|clm|::StructuralTypeNode; 2] = [
         |clm|::StructuralTypeNode {
             type_id: 7u64,
@@ -622,7 +636,8 @@ public machine test_cleanup_sparse_cycle_and_missing_references()
 
 public machine test_short_claim_storage_discards_incomplete_rows()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|clm|::MachineClaimDirectInput; 3] = [
         |clm|::MachineClaimDirectInput {
             machine_id: 1u64,
@@ -681,7 +696,8 @@ public machine test_short_claim_storage_discards_incomplete_rows()
 
 public machine test_claim_reads_sort_sparse_cycles_and_reuse_incomplete_rows()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 7 and 3 form a cycle that also reaches 9. Machine 8 depends on
     // the dynamic machine 5. Machine 9 only reads itself.
     let machines: [|clm|::MachineClaimDirectInput; 5] = [
@@ -764,19 +780,21 @@ machine fill_repeated_calls(
     remaining: u64
 )
     requires remaining <= callees.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         false -> {},
         true -> {
             callees[remaining - 1u64] = 2u64;
             fill_repeated_calls(callees, remaining - 1u64)
         }
-    }
+    };
 }
 
 public machine test_repeated_direct_calls_preserve_a_late_distinct_dependency()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|clm|::MachineClaimDirectInput; 3] = [
         |clm|::MachineClaimDirectInput {
             machine_id: 1u64,
@@ -841,8 +859,9 @@ machine initialize_claim_batch(
 )
     requires machines.length == types.length
     requires index <= machines.length
-    terminates by machines.length - index {
-    transition index < machines.length {
+    terminates by machines.length - index
+{
+    match index < machines.length {
         false -> {},
         true -> {
             let identity: u64 = index + 1u64;
@@ -871,12 +890,13 @@ machine initialize_claim_batch(
             };
             initialize_claim_batch(machines, types, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_claim_batch_reuses_storage_across_direct_and_cleanup_targets()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable machines: [|clm|::MachineClaimDirectInput; 33];
     mutable types: [|clm|::StructuralTypeNode; 33];
     initialize_claim_batch(@mutable machines[..], @mutable types[..], 0u64);
@@ -961,7 +981,8 @@ machine check_claim_identity(
     second_complete: bool8
 )
     requires capacity <= 2u64
-    crashes? Trap {
+    crashes? Trap
+{
     let machines: [|clm|::MachineClaimDirectInput; 2] = [
         |clm|::MachineClaimDirectInput {
             machine_id: first_id,
@@ -1011,7 +1032,7 @@ machine check_claim_identity(
         true -> fail_if(total != 1u64 || rows[0].count != 1u64 || reads[0] != 2u64),
         false -> fail_if(total != 0u64 || rows[0].count != 0u64)
     };
-    match first_id == 1u64 {
+    transition first_id == 1u64 {
         true -> fail_if(ordinals[0].machine_id != 77u64 || ordinals[0].ordinal != 88u64),
         false -> {}
     }
@@ -1019,7 +1040,8 @@ machine check_claim_identity(
 
 public machine test_invalid_machine_identity_disables_claim_read_sets()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // The second machine has ID 2. Bad IDs and missing sparse pairs
     // invalidate the batch. Missing callees invalidate only the caller.
     check_claim_identity(0u64, 2u64, 2u64, false, false);
@@ -1033,7 +1055,8 @@ public machine test_invalid_machine_identity_disables_claim_read_sets()
 
 public machine test_static_claim_read_sets_with_generation_stamps()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4 machines with dense IDs 1, 2, 3, 4:
     // m1 (id 1): calls m2 directly, holds structural place of type 10 (whose child type 11 has nominal cleanup m3).
     // m2 (id 2): leaf machine (no calls, no types).
@@ -1140,7 +1163,8 @@ public machine test_static_claim_read_sets_with_generation_stamps()
 
 public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Dense O(1) probe and sparse binary-search fallback for machine & boundary declarations.
     let dense_machines: [|psc|::MachineDeclEntry; 3] = [
         |psc|::MachineDeclEntry { machine_id: 1u64, proof_decl_id: 10u32 },
@@ -1214,7 +1238,8 @@ public machine test_proof_scope_dense_probe_classification_and_ceiling_owner()
 
 public machine test_calling_roster_and_visited_type_refs_fast_paths()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let left_slice: [u64; 3] = [10u64, 20u64, 30u64];
     let b_ok: [u64; 3] = [10u64, 20u64, 30u64];
     let b_mismatch: [u64; 3] = [10u64, 25u64, 30u64];
@@ -1327,19 +1352,22 @@ machine insert_reverse_visited_refs_step(
 ) -> u64
     requires remaining <= 40u64
     requires slots.length > 0u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> 0u64,
         false -> {
             _ = |psc|::insert_visited_type_ref(set, visited, slots, remaining + 100u64);
             insert_reverse_visited_refs_step(remaining - 1u64, set, visited, slots)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_claim_bearing_types_reverse_parent_bfs()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Reverse chain 5 (seed) <- 4 <- 3 <- 2 <- 1 <- 0; clean cycle 6 <-> 7.
     let edges: [|clm|::ClaimTypeEdge; 7] = [
         |clm|::ClaimTypeEdge { child_slot: 5u64, parent_slot: 4u64 },
@@ -1379,8 +1407,9 @@ machine fill_service_bindings_step(
     requires row_count <= bindings.length
     requires row_index <= row_count
     requires row_count <= 40u64
-    terminates by row_count - row_index {
-    transition row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u64 = match row_index == row_count {
         true -> row_count,
         false -> {
             let reach_id: u64 = row_index + 10u64;
@@ -1392,12 +1421,14 @@ machine fill_service_bindings_step(
             bindings[row_index] = |rch|::ServiceBinding { source_reach: reach_id, service_id: row_index + 1u64 };
             fill_service_bindings_step(row_index + 1u64, row_count, applied, bindings)
         }
-    }
+    };
+    outcome
 }
 
 public machine test_service_map_open_index_inline_and_spill()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_applied: |rch|::AppliedServiceBinding = |rch|::AppliedServiceBinding { machine: 0u64, source_reach: 0u64, service_id: 0u64 };
     let empty_binding: |rch|::ServiceBinding = |rch|::ServiceBinding { source_reach: 0u64, service_id: 0u64 };
     mutable applied: [|rch|::AppliedServiceBinding; 32] = [
@@ -1692,7 +1723,8 @@ public machine test_service_map_open_index_inline_and_spill()
 
 public machine test_wired_publication_subpackages()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. qualifications (`stage05_qualifications`)
     fail_if(!|pub_ep|::publication_qualification_route_eq(1u64, 10u64, 20u64, 1u64, 10u64, 20u64));
     fail_if(|pub_ep|::publication_qualification_route_eq(1u64, 10u64, 20u64, 1u64, 10u64, 21u64));
@@ -1707,7 +1739,8 @@ public machine test_wired_publication_subpackages()
 
 public machine test_proof_callable_headers_issued_in_declaration_order()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mixed machine + boundary declarations (including an undeclared machine skipped).
     let machines: [|psc|::MachineHeaderInput; 3] = [
         |psc|::MachineHeaderInput {
@@ -1817,7 +1850,8 @@ public machine test_proof_callable_headers_issued_in_declaration_order()
 
 public machine test_wired_publication_sibling_modules()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // claims.omg
     let edges: [|clm|::ClaimTypeEdge; 1] = [|clm|::ClaimTypeEdge { parent_slot: 0u64, child_slot: 1u64 }];
     mutable walk_flags: [bool8; 3] = [false, true, false];
@@ -1852,7 +1886,8 @@ public machine test_wired_publication_sibling_modules()
 
 public machine test_closed_call_csr_and_policy_sig_buckets()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ClosedCallEdges 2-pass flat u32 CSR builder: positive & fail-closed twins.
     let pairs: [|rch|::ClosedCallEdgePair; 3] = [
         |rch|::ClosedCallEdgePair { caller_spec: 0u32, callee_spec: 1u32 },
@@ -1914,7 +1949,8 @@ public machine test_closed_call_csr_and_policy_sig_buckets()
 
 public machine test_boundary_trait_invokes_validation_and_propagation()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Validation: boundary trait resolves as service; undeclared or non-boundary fails closed.
     fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, true, true, false, false) != |rch|::INVOKES_ENTRY_SERVICE);
     fail_if(|pub_ep|::publication_validate_boundary_invokes_entry(true, true, false, false, false) != |rch|::INVOKES_ENTRY_INVALID);
@@ -1981,14 +2017,15 @@ machine fill_claim_chain(
     edge_count: u64
 )
     requires edge_count <= edges.length && index <= edge_count
-    terminates by edge_count - index {
-    transition index < edge_count {
+    terminates by edge_count - index
+{
+    match index < edge_count {
         false -> {},
         true -> {
             edges[index] = |clm|::ClaimTypeEdge { child_slot: index + 1u64, parent_slot: index };
             fill_claim_chain(edges, index + 1u64, edge_count)
         }
-    }
+    };
 }
 
 machine fill_provenance_chain(
@@ -1997,8 +2034,9 @@ machine fill_provenance_chain(
     count: u64
 )
     requires count <= 100u64 && count <= nodes.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let is_root: bool8 = index == 0u64;
@@ -2014,7 +2052,7 @@ machine fill_provenance_chain(
             };
             fill_provenance_chain(nodes, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine dirty_pub_bools(
@@ -2023,19 +2061,21 @@ machine dirty_pub_bools(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
-    transition index < buffer.length {
+    terminates by buffer.length - index
+{
+    match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             dirty_pub_bools(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 80-type reverse-parent chain 79 -> 78 -> ... -> 0 (> legacy 64-type cap).
     mutable edges: [|clm|::ClaimTypeEdge; 79];
     fill_claim_chain(@mutable edges[..], 0u64, 79u64);
@@ -2096,7 +2136,8 @@ public machine test_unbounded_claim_bfs_csr_and_ceiling_owner_indexed()
 
 public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compaction()
     satisfies Stage05PublicationTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. sorted_union_u64 with 40 reverse-ordered unique items + duplicates inside an exact 40-slot destination.
     mutable destination: [u64; 40] = zero_value::<[u64; 40]>();
     mutable source: [u64; 80] = zero_value::<[u64; 80]>();
@@ -2149,8 +2190,9 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
         count: u64
     )
         requires count <= 40u64 && index <= count && buffer.length >= 80u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 let value: u64 = 139u64 - index;
@@ -2158,7 +2200,7 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
                 buffer[index * 2u64 + 1u64] = value;
                 seed_reverse_dup_u64(buffer, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine check_seq_from_100(
@@ -2168,14 +2210,15 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
     )
         requires count <= buffer.length && count <= 40u64 && index <= count
         crashes? Trap
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 fail_if(buffer[index] != 100u64 + index);
                 check_seq_from_100(buffer, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine seed_reverse_service_chain(
@@ -2185,8 +2228,9 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
         count: u64
     )
         requires count <= 32u64 && index <= count && defs_buf.length >= 32u64 && parents_buf.length >= 32u64
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             false -> {},
             true -> {
                 // Service IDs stored in reverse order 131, 130, ..., 100; each points to id - 1 except 100.
@@ -2206,7 +2250,7 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
                 };
                 seed_reverse_service_chain(defs_buf, parents_buf, index + 1u64, count)
             }
-        }
+        };
     }
 
     machine push_reverse_dup_policy_sigs(
@@ -2219,8 +2263,9 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
         requires count <= 20u64 && index <= count && heads_buf.length >= 1u64 && nodes_buf.length >= 40u64 && current <= nodes_buf.length
         ensures result <= nodes_buf.length
         crashes? Trap
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             false -> current,
             true -> {
                 let id: u64 = 119u64 - index;
@@ -2230,6 +2275,7 @@ public machine test_reach_heapsort_union_unsorted_closure_and_policy_sig_compact
                 fail_if(!r2.ok);
                 push_reverse_dup_policy_sigs(heads_buf, nodes_buf, r2.next_len, index + 1u64, count)
             }
-        }
+        };
+        outcome
     }
 }

@@ -63,7 +63,7 @@ public data OffsetIsolationResult [copy] {
 public machine flip_direction(
     dir: u8
 ) -> u8 {
-    match dir == DIR_UPPER {
+    transition dir == DIR_UPPER {
         true -> DIR_LOWER,
         false -> DIR_UPPER
     }
@@ -83,15 +83,17 @@ machine is_width_binder_id_step(
     id: u64
 ) -> bool8
     requires position <= binders.length
-    terminates by binders.length - position {
-    match position < binders.length {
+    terminates by binders.length - position
+{
+    let outcome: bool8 = match position < binders.length {
         false -> false,
         true ->
             match binders[position] == id {
                 true -> true,
                 false -> is_width_binder_id_step(binders, position + 1u64, id)
             }
-    }
+    };
+    outcome
 }
 
 // Extracts width parameter `N` from exponent `N` or `N - 1` (`widths.rs::width_exponent`).
@@ -100,8 +102,9 @@ public machine width_exponent(
     byte_length: u64,
     count: u64
 ) -> u64
-    requires byte_length <= nodes.length {
-    match count < byte_length {
+    requires byte_length <= nodes.length
+{
+    let outcome: u64 = match count < byte_length {
         false -> NO_WIDTH_PARAM,
         true -> {
             let total_count: WidthTermNode = nodes[count];
@@ -121,7 +124,8 @@ public machine width_exponent(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_bool_slice_loop(
@@ -130,14 +134,15 @@ machine clear_bool_slice_loop(
     count: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             buffer[index] = false;
             clear_bool_slice_loop(buffer, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine push_unvisited_width_node(
@@ -148,15 +153,17 @@ machine push_unvisited_width_node(
     visited: @mutable [bool8]
 ) -> u64
     requires byte_length <= visited.length && sp <= stack.length
-    ensures result <= stack.length {
-    match child < byte_length && !visited[child] && sp < stack.length {
+    ensures result <= stack.length
+{
+    let outcome: u64 = match child < byte_length && !visited[child] && sp < stack.length {
         false -> sp,
         true -> {
             visited[child] = true;
             stack[sp] = child;
             sp + 1u64
         }
-    }
+    };
+    outcome
 }
 
 // Iterative flat-stack check mirroring `widths.rs::mentions_parameter_width`.
@@ -174,8 +181,9 @@ machine mentions_parameter_width_step(
     requires byte_length <= nodes.length
     requires byte_length <= visited.length
     requires sp <= stack.length
-    terminates by steps_remaining {
-    match sp == 0u64 || steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: bool8 = match sp == 0u64 || steps_remaining == 0u64 {
         true -> false,
         false -> {
             let top_idx: u64 = sp - 1u64;
@@ -227,7 +235,8 @@ machine mentions_parameter_width_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `mentions_parameter_width`. Clears
@@ -240,8 +249,9 @@ public machine mentions_parameter_width_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires byte_length <= nodes.length {
-    match root < byte_length && stack.length >= 1u64 && byte_length <= visited.length {
+    requires byte_length <= nodes.length
+{
+    let outcome: bool8 = match root < byte_length && stack.length >= 1u64 && byte_length <= visited.length {
         false -> false,
         true -> {
             clear_bool_slice_loop(visited, 0u64, byte_length);
@@ -249,7 +259,8 @@ public machine mentions_parameter_width_with_scratch(
             stack[0u64] = root;
             mentions_parameter_width_step(nodes, byte_length, binders, stack, 1u64, visited, byte_length)
         }
-    }
+    };
+    outcome
 }
 
 machine is_leaf_node(
@@ -257,14 +268,16 @@ machine is_leaf_node(
     byte_length: u64,
     handle: u64
 ) -> bool8
-    requires byte_length <= nodes.length {
-    match handle < byte_length {
+    requires byte_length <= nodes.length
+{
+    let outcome: bool8 = match handle < byte_length {
         false -> false,
         true -> {
             let key: u8 = nodes[handle].kind;
             key == WT_VALUE || key == WT_LITERAL
         }
-    }
+    };
+    outcome
 }
 
 public machine classify_width_expr(
@@ -272,8 +285,9 @@ public machine classify_width_expr(
     byte_length: u64,
     term: u64
 ) -> WidthExprView
-    requires byte_length <= nodes.length {
-    match term < byte_length {
+    requires byte_length <= nodes.length
+{
+    let outcome: WidthExprView = match term < byte_length {
         false -> WidthExprView { kind: EXPR_NONE, first: NO_NODE, second: NO_NODE },
         true -> {
             let count: WidthTermNode = nodes[term];
@@ -290,7 +304,8 @@ public machine classify_width_expr(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `width_goal_covered`, reusing `stack`
@@ -304,7 +319,8 @@ public machine width_goal_covered_with_scratch(
     stack: @mutable [u64],
     visited: @mutable [bool8]
 ) -> bool8
-    requires byte_length <= nodes.length {
+    requires byte_length <= nodes.length
+{
     let mentions_left: bool8 = mentions_parameter_width_with_scratch(nodes, byte_length, left, binders, stack, visited);
     let mentions: bool8 = match mentions_left {
         true -> true,
@@ -323,7 +339,7 @@ public machine carrier_endpoint_bound(
     width_param: u64,
     direction: u8
 ) -> WidthLinearBound {
-    match direction == DIR_UPPER || direction == DIR_LOWER {
+    let outcome: WidthLinearBound = match direction == DIR_UPPER || direction == DIR_LOWER {
         false -> WidthLinearBound {
                 ok: false,
                 power_coeff: 0i64,
@@ -368,7 +384,8 @@ public machine carrier_endpoint_bound(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine literal_width_bound(
@@ -391,8 +408,8 @@ public machine combine_add_bounds(
     let bp: i64 = right.power_coeff;
     let ac: i64 = left.const_offset;
     let bc: i64 = right.const_offset;
-    match left.ok && right.ok && ap >= -1000000000000i64 && ap <= 1000000000000i64 && bp >= -1000000000000i64 && bp <= 1000000000000i64 && ac >= -1000000000000i64
-            && ac <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
+    let outcome: WidthLinearBound = match left.ok && right.ok && ap >= -1000000000000i64 && ap <= 1000000000000i64 && bp >= -1000000000000i64
+            && bp <= 1000000000000i64 && ac >= -1000000000000i64 && ac <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
         false -> WidthLinearBound {
                 ok: false,
                 power_coeff: 0i64,
@@ -441,7 +458,8 @@ public machine combine_add_bounds(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine combine_sub_bounds(
@@ -450,7 +468,7 @@ public machine combine_sub_bounds(
 ) -> WidthLinearBound {
     let bp: i64 = right.power_coeff;
     let bc: i64 = right.const_offset;
-    match bp >= -1000000000000i64 && bp <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
+    transition bp >= -1000000000000i64 && bp <= 1000000000000i64 && bc >= -1000000000000i64 && bc <= 1000000000000i64 {
         false -> WidthLinearBound {
                 ok: false,
                 power_coeff: 0i64,
@@ -478,22 +496,25 @@ machine pow2_i64_loop(
 ) -> i64
     requires remaining <= 30u64 && accumulator >= 1i64 && accumulator <= 1073741824i64
     ensures result >= 1i64 && result <= 1073741824i64
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: i64 = match remaining > 0u64 {
         false -> accumulator,
         true ->
             match accumulator <= 536870912i64 {
                 true -> pow2_i64_loop(remaining - 1u64, accumulator + accumulator),
                 false -> 1073741824i64
             }
-    }
+    };
+    outcome
 }
 
 // Exact `2^exp` for `0 <= exp <= 30`, clamped to `2^30 = 1073741824` above 30.
 machine pow2_lower_bound(
     exp: u64
 ) -> i64
-    ensures result >= 1i64 && result <= 1073741824i64 {
+    ensures result >= 1i64 && result <= 1073741824i64
+{
     let clamped: u64 = match exp <= 30u64 {
         true -> exp,
         false -> 30u64
@@ -516,7 +537,7 @@ public machine width_linear_le(
     let diff: WidthLinearBound = combine_sub_bounds(high, low);
     let dp: i64 = diff.power_coeff;
     let dc: i64 = diff.const_offset;
-    match diff.ok && min_width >= 1u64 {
+    let outcome: bool8 = match diff.ok && min_width >= 1u64 {
         false -> false,
         true ->
             match dp < 0i64 {
@@ -537,7 +558,8 @@ public machine width_linear_le(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data OffsetStep [copy] {
@@ -566,8 +588,9 @@ machine build_offset_chain_step(
     requires byte_length <= nodes.length
     requires step_count <= steps.length
     requires position <= step_count
-    terminates by step_count - position {
-    match position < step_count {
+    terminates by step_count - position
+{
+    let outcome: OffsetIsolationResult = match position < step_count {
         false -> OffsetIsolationResult {
                 found: true,
                 has_zero_offset: false,
@@ -655,7 +678,8 @@ machine build_offset_chain_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative O(V) DFS isolating `subject` in exact Add/Sub trees and DAGs
@@ -675,8 +699,9 @@ machine find_offset_step(
     requires byte_length <= nodes.length
     requires byte_length <= visited.length
     requires sp <= stack.length
-    terminates by steps_remaining {
-    match sp == 0u64 || steps_remaining == 0u64 {
+    terminates by steps_remaining
+{
+    let outcome: OffsetIsolationResult = match sp == 0u64 || steps_remaining == 0u64 {
         true -> OffsetIsolationResult {
                 found: false,
                 has_zero_offset: false,
@@ -798,7 +823,8 @@ machine find_offset_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed counterpart to `isolate_offset_from`. Clears
@@ -813,8 +839,9 @@ public machine isolate_offset_from_with_scratch(
     steps: @mutable [OffsetStep],
     visited: @mutable [bool8]
 ) -> OffsetIsolationResult
-    requires byte_length <= nodes.length {
-    match stack.length >= 1u64 && byte_length <= visited.length {
+    requires byte_length <= nodes.length
+{
+    let outcome: OffsetIsolationResult = match stack.length >= 1u64 && byte_length <= visited.length {
         false -> OffsetIsolationResult {
                 found: false,
                 has_zero_offset: false,
@@ -827,5 +854,6 @@ public machine isolate_offset_from_with_scratch(
             let budget: u64 = 1u64 +| (byte_length *| 3u64);
             find_offset_step(nodes, byte_length, subject, stack, 1u64, steps, visited, budget)
         }
-    }
+    };
+    outcome
 }

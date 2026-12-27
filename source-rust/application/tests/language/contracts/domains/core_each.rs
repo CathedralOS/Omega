@@ -101,7 +101,7 @@ machine main() crashes? Trap {
     // Both lenders are mutable again now that the custody chain is fully discharged.
     driver_a.state = 30u64;
     driver_b.state = 40u64;
-    match (driver_a.state +% driver_b.state) == 70u64 {
+    transition (driver_a.state +% driver_b.state) == 70u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -194,7 +194,7 @@ machine main() crashes? Trap {
             move restored
         );
     let sum: u64 = observed_104 +% remove_handler::<100u64>(move out0) +% remove_handler::<104u64>(move out1);
-    match sum == 308u64 {
+    transition sum == 308u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -515,7 +515,7 @@ machine main() crashes? Trap {
         Empty {}
     );
     // sum0 (30) + v0 (30) + v1 (35 + 45 = 80) = 140.
-    match total == 140u64 {
+    transition total == 140u64 {
         true -> {},
         false -> { crash Trap; },
     }
@@ -627,7 +627,7 @@ machine main() crashes? Trap {
     let t3: u64 = retire_slot::<3u64>(|each|::into_one::<SlotSpace, SlotToken<0u64>, SlotToken<3u64>, 0u64, 1u64, 3u64, 4u64, 3u64>(move f3));
     let total: u64 = v5 +% retire_slot::<5u64>(move out5) +% retire_slot::<0u64>(move out0) +% borrowed_sum +% t0 +% t1 +% t2 +% t3;
     // 5 + 5 + 0 + (0 + 1 + 3) + (0 + 1 + 2 + 3) = 20.
-    match total == 20u64 {
+    transition total == 20u64 {
         true -> {},
         false -> { crash Trap; },
     }

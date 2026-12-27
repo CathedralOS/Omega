@@ -21,15 +21,17 @@ machine find_seen(
     ) -> u64
         requires bound <= seen.length
         requires index <= bound
-        terminates by bound - index {
-        transition index < bound {
+        terminates by bound - index
+    {
+        let outcome: u64 = match index < bound {
             false -> bound,
             true ->
                 match seen[index] == target {
                     true -> index,
                     false -> walk(seen, bound, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -39,7 +41,7 @@ public machine validate_external_lifetime_partition(
     requirement_lifetime_partition: @[u32],
     seen_scratch: @mutable [u32]
 ) -> u8 {
-    match trait_lifetime_arguments.length != requirement_lifetime_partition.length {
+    let outcome: u8 = match trait_lifetime_arguments.length != requirement_lifetime_partition.length {
         true -> 2u8,
         false ->
             match trait_lifetime_arguments.length == 0u64 {
@@ -52,7 +54,8 @@ public machine validate_external_lifetime_partition(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_prior_arg(
         args: @[u32],
@@ -63,15 +66,17 @@ public machine validate_external_lifetime_partition(
         requires limit <= args.length
         requires position <= limit
         ensures result <= limit
-        terminates by limit - position {
-        transition position < limit {
+        terminates by limit - position
+    {
+        let outcome: u64 = match position < limit {
             false -> limit,
             true ->
                 match args[position] == target {
                     true -> position,
                     false -> find_prior_arg(args, limit, target, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine precheck(
@@ -85,8 +90,9 @@ public machine validate_external_lifetime_partition(
         requires args.length == partition.length
         requires index <= args.length
         requires distinct_count <= index
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: u8 = match index < args.length {
             false -> 0u8,
             true -> {
                 let ord: u32 = args[index];
@@ -113,7 +119,8 @@ public machine validate_external_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -126,8 +133,9 @@ public machine validate_external_lifetime_partition(
     ) -> u8
         requires args.length == partition.length
         requires index <= args.length
-        terminates by args.length - index {
-        transition index < args.length {
+        terminates by args.length - index
+    {
+        let outcome: u8 = match index < args.length {
             false -> 0u8,
             true -> {
                 let ord: u32 = args[index];
@@ -160,6 +168,7 @@ public machine validate_external_lifetime_partition(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -8,7 +8,8 @@ public trait ComponentRankingTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match cond {
         true -> {},
         false -> {
@@ -19,7 +20,8 @@ machine assert_true(
 
 public machine test_forwarded_inputs_and_reborrowed()
     satisfies ComponentRankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable arena: [|rank|::RankExpr; 32];
     mutable count: u64 = 0u64;
     let ty_bool: |rank|::RankType = |rank|::RankType { kind: |rank|::SCALAR, carrier_id: 1u64, .. };
@@ -206,7 +208,8 @@ public machine test_forwarded_inputs_and_reborrowed()
 
 public machine test_rank_substitution_and_carry_worklist()
     satisfies ComponentRankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable arena: [|rank|::RankExpr; 32];
     mutable count: u64 = 0u64;
     let ty_u64: |rank|::RankType = |rank|::RankType {
@@ -335,8 +338,9 @@ machine fill_u64_rank_params(
     index: u64
 )
     requires index <= params.length
-    terminates by params.length - index {
-    transition index == params.length {
+    terminates by params.length - index
+{
+    match index == params.length {
         true -> {},
         false -> {
             params[index] = |rank|::RankParam {
@@ -346,7 +350,7 @@ machine fill_u64_rank_params(
             };
             fill_u64_rank_params(params, ty_u64, index + 1u64)
         }
-    }
+    };
 }
 
 machine push_slot_nodes_and_reversed_args(
@@ -360,8 +364,9 @@ machine push_slot_nodes_and_reversed_args(
     requires slots.length == 8u64
     requires rev_args.length == 8u64
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index == 8u64 {
+    terminates by 8u64 - index
+{
+    let outcome: bool8 = match index == 8u64 {
         true -> true,
         false -> {
             let id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 1u64, a: index, b: 0u64, result: ty_u64 });
@@ -374,7 +379,8 @@ machine push_slot_nodes_and_reversed_args(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_field_chain_node(
@@ -384,8 +390,9 @@ machine build_field_chain_node(
     ty_rec: |rank|::RankType,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> cur_id,
         false -> {
             let next_id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 8u64, a: cur_id, b: remaining, result: ty_rec });
@@ -394,7 +401,8 @@ machine build_field_chain_node(
                 false -> build_field_chain_node(arena_nodes, arena_count, next_id, ty_rec, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_nested_add_chain(
@@ -405,8 +413,9 @@ machine build_nested_add_chain(
     ty_u64: |rank|::RankType,
     remaining: u64
 ) -> u64
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining == 0u64 {
         true -> cur_id,
         false -> {
             let next_id: u64 = |rank|::arena_push(arena_nodes, arena_count, |rank|::RankExpr { kind: 3u64, a: lit_one, b: cur_id, result: ty_u64 });
@@ -415,7 +424,8 @@ machine build_nested_add_chain(
                 false -> build_nested_add_chain(arena_nodes, arena_count, next_id, lit_one, ty_u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_carry_chain_8(
@@ -430,8 +440,9 @@ machine fill_carry_chain_8(
     requires sigs.length == 8u64
     requires sites.length == 8u64
     requires index <= 8u64
-    terminates by 8u64 - index {
-    transition index == 8u64 {
+    terminates by 8u64 - index
+{
+    match index == 8u64 {
         true -> {},
         false -> {
             comp_ids[index] = 1u64;
@@ -451,12 +462,13 @@ machine fill_carry_chain_8(
             };
             fill_carry_chain_8(comp_ids, in_cycle, sigs, sites, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_rankings_arena_signatures_and_carry()
     satisfies ComponentRankingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ty_u64: |rank|::RankType = |rank|::RankType {
         kind: |rank|::SCALAR,
         carrier_id: 64u64,

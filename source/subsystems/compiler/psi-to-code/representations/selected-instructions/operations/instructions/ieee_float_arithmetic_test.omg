@@ -19,7 +19,8 @@ public trait IeeeFloatTests {
 public data IeeeFloatTestFn = machine(bufs: @mutable IeeeFloatTestBufs) crashes? Trap;
 
 public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: IeeeFloatTestBufs;
     Test(@mutable bufs);
 }
@@ -27,7 +28,8 @@ public machine with_ieee_float_bufs<const Test: IeeeFloatTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -37,7 +39,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -53,8 +56,9 @@ machine sweep_all_146_forms(
     requires index <= 146u64
     requires trap_n <= index && tern_n <= index && bin_n <= index && un_n <= index
     crashes? Trap
-    terminates by 146u64 - index {
-    transition index < 146u64 {
+    terminates by 146u64 - index
+{
+    match index < 146u64 {
         true -> {
             let payload: u8 = index as u8;
             let dec: |fp|::DecodedIeeeFloatForm = |fp|::ieee_float_form_from_payload(payload);
@@ -91,14 +95,15 @@ machine sweep_all_146_forms(
             bufs.binary_count = bin_n;
             bufs.unary_count = un_n;
         }
-    }
+    };
 }
 
 public machine test_all_146_ieee_float_forms_and_bit_transfers(
     bufs: @mutable IeeeFloatTestBufs
 )
     satisfies IeeeFloatTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     sweep_all_146_forms(bufs, 0u64, 0u64, 0u64, 0u64, 0u64);
 
     // 8 integer carriers * 2 float formats = 16 trapping truncation forms

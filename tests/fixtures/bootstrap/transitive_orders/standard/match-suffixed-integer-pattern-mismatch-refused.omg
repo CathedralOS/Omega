@@ -1,6 +1,6 @@
 
 machine bad_pat(b: u8) -> u64 terminates? {
-    match b {
+    transition b {
         92u64 -> 1u64,
         _ -> 0u64
     }

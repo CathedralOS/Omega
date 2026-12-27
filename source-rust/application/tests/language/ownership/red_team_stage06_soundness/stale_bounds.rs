@@ -10,13 +10,14 @@ fn evil_stale_index_and_slice_length_after_mutation() {
         "stale_index_after_wrapping_increment",
         r"machine attack(s: @[u8], start: u64) -> u8 {
     mutable i: u64 = start;
-    match i < s.length {
+    let outcome: u8 = match i < s.length {
         true -> {
             i = i +% 1u64;
             s[i]
         },
         false -> 0u8,
-    }
+    };
+    outcome
 }
 machine main() {
     let buf: [u8; 2] = [1u8, 2u8];
@@ -29,13 +30,14 @@ machine main() {
         "stale_index_after_overwrite",
         r"machine attack(s: @[u8], a: u64, b: u64) -> u8 {
     mutable i: u64 = a;
-    match i < s.length {
+    let outcome: u8 = match i < s.length {
         true -> {
             i = b;
             s[i]
         },
         false -> 0u8,
-    }
+    };
+    outcome
 }
 machine main() {
     let buf: [u8; 2] = [1u8, 2u8];
@@ -50,13 +52,14 @@ machine main() {
     let big: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let small: [u8; 1] = [9u8];
     mutable view: @[u8] = @big[..];
-    match i < view.length {
+    let outcome: u8 = match i < view.length {
         true -> {
             view = @small[..];
             view[i]
         },
         false -> 0u8,
-    }
+    };
+    outcome
 }
 machine main() { let _: u8 = attack(3u64); }",
     );
@@ -73,7 +76,7 @@ machine main() { let _: u8 = attack(3u64); }",
             let _: u8 = view[2u64];
         },
         false -> {},
-    }
+    };
 }",
     );
 
@@ -89,7 +92,7 @@ machine main() { let _: u8 = attack(3u64); }",
             let _: u8 = data[indices[0u64]];
         },
         false -> {},
-    }
+    };
 }",
     );
 
@@ -107,7 +110,7 @@ machine main() {
             let _: u8 = data[cursor.pos];
         },
         false -> {},
-    }
+    };
 }",
     );
 
@@ -125,7 +128,7 @@ machine main() {
             let _: u8 = data[cursor.pos];
         },
         false -> {},
-    }
+    };
 }",
     );
 
@@ -147,7 +150,7 @@ machine main() {
             let _: u8 = table[buf[0u64]];
         },
         false -> {},
-    }
+    };
 }",
     );
 
@@ -155,7 +158,7 @@ machine main() {
     assert_evil_rejected(
         "off_by_one_index_leq_length",
         r"machine attack(s: @[u8], i: u64) -> u8 {
-    match i <= s.length {
+    transition i <= s.length {
         true -> s[i],
         false -> 0u8,
     }
@@ -171,14 +174,15 @@ machine main() {
         "stale_subslice_lo_after_mutation",
         r"machine attack(s: @[u8], a: u64, hi: u64) -> u64 {
     mutable lo: u64 = a;
-    match lo <= hi && hi <= s.length {
+    let outcome: u64 = match lo <= hi && hi <= s.length {
         true -> {
             lo = hi +% 1u64;
             let w: @[u8] = @s[lo..hi];
             w.length
         },
         false -> 0u64,
-    }
+    };
+    outcome
 }
 machine main() {
     let buf: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
@@ -193,14 +197,15 @@ machine main() {
     let big: [u8; 4] = [1u8, 2u8, 3u8, 4u8];
     let small: [u8; 1] = [9u8];
     mutable view: @[u8] = @big[..];
-    match hi <= view.length {
+    let outcome: u64 = match hi <= view.length {
         true -> {
             view = @small[..];
             let sub: @[u8] = @view[0u64..hi];
             sub.length
         },
         false -> 0u64,
-    }
+    };
+    outcome
 }
 machine main() { let _: u64 = attack(3u64); }",
     );
@@ -209,7 +214,7 @@ machine main() { let _: u64 = attack(3u64); }",
     assert_evil_rejected(
         "unguarded_index_subtraction_underflow",
         r"machine attack(s: @[u8], i: u64) -> u8 {
-    match i < s.length {
+    transition i < s.length {
         true -> s[i - 1u64],
         false -> 0u8,
     }
@@ -228,7 +233,7 @@ fn legal_stale_bound_twins_match_psi_and_native() {
         "legal_rechecked_index_after_increment",
         r"machine read_next(s: @[u8], start: u64) -> u8 {
     mutable i: u64 = start;
-    match i < s.length {
+    let outcome: u8 = match i < s.length {
         true -> {
             i = i +% 1u64;
             match i < s.length {
@@ -237,14 +242,15 @@ fn legal_stale_bound_twins_match_psi_and_native() {
             }
         },
         false -> 0u8,
-    }
+    };
+    outcome
 }
 machine main() crashes? Trap {
     let buf: [u8; 3] = [10u8, 20u8, 30u8];
     match read_next(@buf[..], 1u64) == 30u8 && read_next(@buf[..], 2u64) == 0u8 {
         true -> {},
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 
@@ -264,7 +270,7 @@ machine main() crashes? Trap {
             }
         },
         false -> { crash Trap; },
-    }
+    };
 }",
     );
 }

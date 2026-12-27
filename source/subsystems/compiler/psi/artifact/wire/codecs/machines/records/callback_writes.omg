@@ -38,14 +38,15 @@ public machine selected(
         minimum: u64,
         count: u64
     ) -> bool8
-        terminates by count {
-        transition count == 0 {
+        terminates by count
+    {
+        let outcome: bool8 = match count == 0 {
             true -> true,
             false -> {
                 let index: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 let fields: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 let entry_index: u64 = index.value as u64;
-                transition {
+                match {
                     !index.ok || entry_index < minimum || entry_index >= 64 || !fields.ok || fields.value != 0 -> false,
                     _ -> {
                         $writes = $writes | (1u64 <<% entry_index);
@@ -53,7 +54,8 @@ public machine selected(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -84,8 +86,9 @@ public machine read(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by rows.length - index {
-        transition index == rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> true,
             false -> {
                 let tag: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
@@ -95,7 +98,7 @@ public machine read(
                 let target: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 let depth: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 let authored: u64 = position(order, target.value, 0);
-                transition {
+                match {
                     !tag.ok || tag.value != 1 || !binder.ok || !callee.ok || callee.value >= 64 -> false,
                     !kind.ok || kind.value != 1 || !target.ok || target.value >= 64 || !depth.ok || depth.value != 0 -> false,
                     authored >= order.length -> false,
@@ -107,14 +110,15 @@ public machine read(
                             authored: authored,
                             ..
                         };
-                        transition index > 0 && !before(rows[index - 1], rows[index]) {
+                        match index > 0 && !before(rows[index - 1], rows[index]) {
                             true -> false,
                             false -> decode(input, cursor_position, order, rows, index + 1)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine before(
@@ -134,7 +138,8 @@ public machine read(
         index: u64
     ) -> u64
         requires index <= order.length
-        terminates by order.length - index {
+        terminates by order.length - index
+    {
         transition {
             index == order.length -> index,
             order[index] == |contract|::PARAM_KIND_SCALAR -> position(order, ordinal, index + 1),
@@ -151,8 +156,9 @@ public machine commit(
     index: u64
 ) -> bool8
     requires index <= 64
-    terminates by 64 - index {
-    transition {
+    terminates by 64 - index
+{
+    let outcome: bool8 = match {
         index == projections.count -> true,
         index >= 64 || index >= projections.rows.length -> false,
         _ -> {
@@ -166,7 +172,8 @@ public machine commit(
             |digest|::dde_len(encoder, 0);
             commit(encoder, projections, index + 1)
         }
-    }
+    };
+    outcome
 }
 
 // Every writable actual must have a corresponding projection, even
@@ -193,15 +200,16 @@ public machine apply(
         index: u64
     ) -> bool8
         requires index <= args.length
-        terminates by args.length - index {
-        transition {
+        terminates by args.length - index
+    {
+        let outcome: bool8 = match {
             index == args.length -> writes == 0,
             index >= 64 -> false,
             _ -> {
                 let row: |inputs|::Input = args[index];
                 let written: bool8 = (writes & 1) != 0;
                 let writable: bool8 = |inputs|::writable(row.access);
-                transition {
+                match {
                     written && !writable -> false,
                     writable && (row.place == 0 || row.place >(parameters.count as u64) || row.place > 64) -> false,
                     writable && !consume(out, binder, index, row.place -| 1, 0) -> false,
@@ -216,7 +224,8 @@ public machine apply(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine consume(
@@ -227,8 +236,9 @@ public machine apply(
         index: u64
     ) -> bool8
         requires index <= 64
-        terminates by 64 - index {
-        transition {
+        terminates by 64 - index
+    {
+        let outcome: bool8 = match {
             index >= out.count || index >= 64 || index >= out.rows.length -> false,
             out.rows[index].binder != binder || (out.rows[index].callee as u64) != callee || (out.rows[index].target as u64) != target ->
                 consume(out, binder, callee, target, index + 1),
@@ -236,7 +246,8 @@ public machine apply(
                 out.rows[index].used = true;
                 true
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -245,7 +256,8 @@ public machine complete(
     index: u64
 ) -> bool8
     requires index <= 64
-    terminates by 64 - index {
+    terminates by 64 - index
+{
     transition {
         index == projections.count -> true,
         index >= 64 || index >= projections.rows.length || !projections.rows[index].used -> false,

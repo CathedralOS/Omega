@@ -39,7 +39,7 @@ public machine bit_pos_lt(
     left: BitPos,
     right: BitPos
 ) -> bool8 {
-    match left.hi < right.hi {
+    transition left.hi < right.hi {
         true -> true,
         false -> left.hi == right.hi && left.lo < right.lo
     }
@@ -85,10 +85,11 @@ machine span_greater_than(
     left: FieldBits,
     right: FieldBits
 ) -> bool8 {
-    match bit_pos_lt(right.start, left.start) {
+    let outcome: bool8 = match bit_pos_lt(right.start, left.start) {
         true -> true,
         false -> bit_pos_eq(left.start, right.start) && bit_pos_lt(right.end, left.end)
-    }
+    };
+    outcome
 }
 
 machine spans_are_sorted(
@@ -96,15 +97,17 @@ machine spans_are_sorted(
     span_index: u64
 ) -> bool8
     requires span_index <= bits.length
-    terminates by bits.length - span_index {
-    transition span_index < bits.length && span_index + 1u64 < bits.length {
+    terminates by bits.length - span_index
+{
+    let outcome: bool8 = match span_index < bits.length && span_index + 1u64 < bits.length {
         true ->
             match span_greater_than(bits[span_index], bits[span_index + 1u64]) {
                 true -> false,
                 false -> spans_are_sorted(bits, span_index + 1u64)
             },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine sift_down_bits(
@@ -113,11 +116,12 @@ machine sift_down_bits(
     end_index: u64
 )
     requires end_index <= bits.length, current_index < end_index
-    terminates by end_index - current_index {
-    transition current_index < 4611686018427387904u64 {
+    terminates by end_index - current_index
+{
+    match current_index < 4611686018427387904u64 {
         true -> {
             let left_child: u64 = current_index + current_index + 1u64;
-            transition left_child < end_index && left_child < bits.length {
+            match left_child < end_index && left_child < bits.length {
                 true -> {
                     let right_child: u64 = left_child + 1u64;
                     let best_child: u64 = match right_child < end_index && right_child < bits.length {
@@ -128,7 +132,7 @@ machine sift_down_bits(
                             },
                         false -> left_child
                     };
-                    transition best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index && span_greater_than(
+                    match best_child > current_index && best_child < end_index && end_index - best_child < end_index - current_index && span_greater_than(
                             bits[best_child],
                             bits[current_index]
                         ) {
@@ -145,20 +149,20 @@ machine sift_down_bits(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_field_bits(
     bits: @mutable [FieldBits]
 ) {
     let span_count: u64 = bits.length;
-    transition span_count > 1u64 && !spans_are_sorted(bits, 0u64) {
+    match span_count > 1u64 && !spans_are_sorted(bits, 0u64) {
         true -> {
             heapify(bits, span_count, span_count / 2u64);
             extract(bits, span_count - 1u64);
         },
         false -> {}
-    }
+    };
 
     machine heapify(
         bits: @mutable [FieldBits],
@@ -166,14 +170,15 @@ machine sort_field_bits(
         remaining_roots: u64
     )
         requires span_count <= bits.length, remaining_roots <= span_count
-        terminates by remaining_roots {
-        transition remaining_roots > 0u64 {
+        terminates by remaining_roots
+    {
+        match remaining_roots > 0u64 {
             true -> {
                 sift_down_bits(bits, remaining_roots - 1u64, span_count);
                 heapify(bits, span_count, remaining_roots - 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine extract(
@@ -181,8 +186,9 @@ machine sort_field_bits(
         last_index: u64
     )
         requires last_index < bits.length
-        terminates by last_index {
-        transition last_index > 0u64 {
+        terminates by last_index
+    {
+        match last_index > 0u64 {
             true -> {
                 let swapped_span: FieldBits = bits[0u64];
                 bits[0u64] = bits[last_index];
@@ -191,43 +197,46 @@ machine sort_field_bits(
                 extract(bits, last_index - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
 public machine conflicting_fields(
     bits: @mutable [FieldBits]
 ) -> ConflictResult {
-    transition bits.length <= 1u64 {
+    let outcome: ConflictResult = match bits.length <= 1u64 {
         true -> ConflictResult { found: false, first: 0u64, second: 0u64 },
         false -> {
             sort_field_bits(bits);
             scan_first_span(bits, 0u64)
         }
-    }
+    };
+    outcome
 
     machine scan_first_span(
         bits: @[FieldBits],
         first_index: u64
     ) -> ConflictResult
         requires first_index <= bits.length
-        terminates by bits.length - first_index {
-        transition first_index < bits.length {
+        terminates by bits.length - first_index
+    {
+        let outcome: ConflictResult = match first_index < bits.length {
             false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
             true -> {
                 let first_span: FieldBits = bits[first_index];
-                transition !bit_pos_lt(first_span.start, first_span.end) {
+                match !bit_pos_lt(first_span.start, first_span.end) {
                     true -> scan_first_span(bits, first_index + 1u64),
                     false -> {
                         let conflict: ConflictResult = scan_second_span(bits, first_span, first_index + 1u64);
-                        transition conflict.found {
+                        match conflict.found {
                             true -> conflict,
                             false -> scan_first_span(bits, first_index + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_second_span(
@@ -236,17 +245,18 @@ public machine conflicting_fields(
         second_index: u64
     ) -> ConflictResult
         requires second_index <= bits.length
-        terminates by bits.length - second_index {
-        transition second_index < bits.length {
+        terminates by bits.length - second_index
+    {
+        let outcome: ConflictResult = match second_index < bits.length {
             false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
             true -> {
                 let second_span: FieldBits = bits[second_index];
-                transition bit_pos_lt(second_span.start, first_span.end) {
+                match bit_pos_lt(second_span.start, first_span.end) {
                     false -> ConflictResult { found: false, first: 0u64, second: 0u64 },
                     true -> {
                         let second_non_empty: bool8 = bit_pos_lt(second_span.start, second_span.end);
                         let same_group: bool8 = first_span.has_group && second_span.has_group && first_span.group == second_span.group;
-                        transition second_non_empty && (first_span.field == second_span.field || !same_group) {
+                        match second_non_empty && (first_span.field == second_span.field || !same_group) {
                             true -> ConflictResult {
                                     found: true,
                                     first: first_span.field,
@@ -257,6 +267,7 @@ public machine conflicting_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -46,14 +46,15 @@ machine named(
     token: @[u8],
     name: @[u8]
 ) -> bool8 {
-    transition option_prefix(token) && token.length >= 2 && name.length <= token.length - 2 {
+    let outcome: bool8 = match option_prefix(token) && token.length >= 2 && name.length <= token.length - 2 {
         true ->
             match name.length + 2 == token.length || token[name.length + 2] == 61 {
                 true -> same_bytes(token[2..name.length + 2], name),
                 false -> false
             },
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine lookup<'input>(
@@ -69,22 +70,60 @@ public machine lookup<'input>(
         found: u64
     ) -> OptionValue<'input>
         requires index <= arguments.length
-        terminates by arguments.length - index {
+        terminates by arguments.length - index
+    {
         transition index < arguments.length {
-            true ->
-                match named(arguments[index], name) {
-                    true ->
-                        match found < arguments.length {
-                            true -> OptionValue::Duplicate,
-                            false -> search(arguments, name, index + 1, index)
-                        },
-                    false -> search(arguments, name, index + 1, found)
-                },
-            false ->
-                match found < arguments.length {
-                    true -> value_at(arguments, name.length, found),
-                    false -> OptionValue::Missing
+            true -> search_advance(arguments, name, index, found),
+            false -> search_finish(arguments, name, index, found)
+        }
+
+        machine search_advance(
+            arguments: @[@'input [u8]],
+            name: @[u8],
+            index: u64,
+            found: u64
+        ) -> OptionValue<'input>
+            requires index <= arguments.length
+            terminates by arguments.length - index
+            requires index < arguments.length
+        {
+            let selected_branch: bool8 = named(arguments[index], name);
+            transition selected_branch {
+                true -> search_step_2(arguments, name, index, found),
+                false -> search(arguments, name, index + 1, found)
+            }
+
+            machine search_step_2(
+                arguments: @[@'input [u8]],
+                name: @[u8],
+                index: u64,
+                found: u64
+            ) -> OptionValue<'input>
+                requires index <= arguments.length
+                terminates by arguments.length - index
+                requires index < arguments.length
+            {
+                transition found < arguments.length {
+                    true -> OptionValue::Duplicate,
+                    false -> search(arguments, name, index + 1, index)
                 }
+            }
+        }
+
+        machine search_finish(
+            arguments: @[@'input [u8]],
+            name: @[u8],
+            index: u64,
+            found: u64
+        ) -> OptionValue<'input>
+            requires index <= arguments.length
+            terminates by arguments.length - index
+            requires index >= arguments.length
+        {
+            transition found < arguments.length {
+                true -> value_at(arguments, name.length, found),
+                false -> OptionValue::Missing
+            }
         }
     }
 
@@ -93,9 +132,10 @@ public machine lookup<'input>(
         name_length: u64,
         found: u64
     ) -> OptionValue<'input>
-        requires found < arguments.length {
+        requires found < arguments.length
+    {
         let token: @'input [u8] = arguments[found];
-        transition token.length >= 3 && name_length <= token.length - 3 {
+        let outcome: OptionValue<'input> = match token.length >= 3 && name_length <= token.length - 3 {
             true -> OptionValue::Value { bytes: token[name_length + 3..] },
             false ->
                 match found + 1 < arguments.length {
@@ -106,7 +146,8 @@ public machine lookup<'input>(
                         },
                     false -> OptionValue::Flag
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -114,7 +155,7 @@ public machine parse_bool(
     arguments: @[@[u8]],
     name: @[u8]
 ) -> BoolArgument {
-    transition lookup(arguments, name) {
+    let outcome: BoolArgument = match lookup(arguments, name) {
         OptionValue::Missing -> BoolArgument::Missing,
         OptionValue::Duplicate -> BoolArgument::Duplicate,
         OptionValue::Flag -> BoolArgument::Parsed { value: true },
@@ -127,14 +168,15 @@ public machine parse_bool(
                         false -> BoolArgument::Invalid
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine parse_u64(
     arguments: @[@[u8]],
     name: @[u8]
 ) -> U64Argument {
-    transition lookup(arguments, name) {
+    let outcome: U64Argument = match lookup(arguments, name) {
         OptionValue::Missing -> U64Argument::Missing,
         OptionValue::Duplicate -> U64Argument::Duplicate,
         OptionValue::Flag -> U64Argument::Invalid,
@@ -143,7 +185,8 @@ public machine parse_u64(
                 true -> decimal(bytes, 0, 0),
                 false -> U64Argument::Invalid
             }
-    }
+    };
+    outcome
 
     machine decimal(
         bytes: @[u8],
@@ -151,20 +194,44 @@ public machine parse_u64(
         value: u64
     ) -> U64Argument
         requires index <= bytes.length
-        terminates by bytes.length - index {
+        terminates by bytes.length - index
+    {
         transition index < bytes.length {
-            true -> {
-                let digit: u64 = bytes[index] as u64;
-                transition digit >= 48 && digit <= 57 {
-                    true ->
-                        match value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 53) {
-                            true -> U64Argument::Overflow,
-                            false -> decimal(bytes, index + 1, value *% 10u64 +% (digit - 48))
-                        },
-                    false -> U64Argument::Invalid
-                }
-            },
+            true -> decimal_advance(bytes, index, value),
             false -> U64Argument::Parsed { value: value }
+        }
+
+        machine decimal_advance(
+            bytes: @[u8],
+            index: u64,
+            value: u64
+        ) -> U64Argument
+            requires index <= bytes.length
+            terminates by bytes.length - index
+            requires index < bytes.length
+        {
+            let digit: u64 = bytes[index] as u64;
+            transition digit >= 48 && digit <= 57 {
+                true -> decimal_step_2(bytes, index, value, digit),
+                false -> U64Argument::Invalid
+            }
+
+            machine decimal_step_2(
+                bytes: @[u8],
+                index: u64,
+                value: u64,
+                digit: u64
+            ) -> U64Argument
+                requires index <= bytes.length
+                terminates by bytes.length - index
+                requires index < bytes.length
+                requires digit >= 48 && digit <= 57
+            {
+                transition value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 53) {
+                    true -> U64Argument::Overflow,
+                    false -> decimal(bytes, index + 1, value *% 10u64 +% (digit - 48))
+                }
+            }
         }
     }
 }

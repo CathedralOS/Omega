@@ -38,7 +38,8 @@ public machine close_provider_image(
     image: LoadedProviderImage
 ) -> bool8
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     image.handle == 0 || PosixLoader::close_image(image.handle) == 0
 }
 
@@ -47,12 +48,14 @@ public machine open_provider_image(
     path: @[u8]
 ) -> LoadedProviderImage
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     mutable terminated_path: [u8; 512];
-    transition path.length > 0 && path[0] == 47 && terminated_name(path, @mutable terminated_path) {
+    let outcome: LoadedProviderImage = match path.length > 0 && path[0] == 47 && terminated_name(path, @mutable terminated_path) {
         true -> LoadedProviderImage { handle: PosixLoader::open_image(@terminated_path, 2) },
         _ -> LoadedProviderImage { handle: 0 }
-    }
+    };
+    outcome
 }
 
 // A null handle must never select the process-global symbol table. A null
@@ -63,28 +66,32 @@ public machine provider_symbol(
     version: @[u8]
 ) -> u64
     reaches |authority|::ForeignCodeExecution
-    terminates? {
+    terminates?
+{
     mutable terminated_symbol: [u8; 512];
     mutable terminated_version: [u8; 512];
-    transition {
+    let outcome: u64 = match {
         image.handle == 0 || !terminated_name(symbol, @mutable terminated_symbol) -> 0,
         version.length == 0 -> PosixLoader::find_symbol(image.handle, @terminated_symbol),
         terminated_name(version, @mutable terminated_version) -> PosixLoader::find_versioned_symbol(image.handle, @terminated_symbol, @terminated_version),
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine terminated_name(
     name: @[u8],
     buffer: @mutable [u8; 512]
 ) -> bool8
-    terminates? {
-    transition name.length > 0 && name.length < 512 && |bytes|::no_nul(name) {
+    terminates?
+{
+    let outcome: bool8 = match name.length > 0 && name.length < 512 && |bytes|::no_nul(name) {
         true -> {
             _ = |slice_ops|::copy_bytes_range(name, @mutable buffer[..], 0u64, 0u64, name.length);
             buffer[name.length] = 0;
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }

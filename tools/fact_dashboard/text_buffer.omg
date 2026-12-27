@@ -38,12 +38,12 @@ public machine buffer_push_byte(
     reaches none
     terminates? {
     let current_length: u64 = report_buffer.length;
-    transition current_length < REPORT_BUFFER_CAPACITY {
+    match current_length < REPORT_BUFFER_CAPACITY {
         true -> write_byte(report_buffer, current_length, byte_value),
         false -> {
             report_buffer.overflowed = true;
         }
-    }
+    };
 
     machine write_byte(
         report_buffer: @mutable ReportBuffer,
@@ -66,12 +66,12 @@ public machine buffer_push_bytes(
     terminates? {
     let start_offset: u64 = report_buffer.length;
     let available: u64 = REPORT_BUFFER_CAPACITY - start_offset;
-    transition source.length <= available {
+    match source.length <= available {
         true -> append_all(report_buffer, source, start_offset),
         false -> {
             report_buffer.overflowed = true;
         }
-    }
+    };
 
     machine append_all(
         report_buffer: @mutable ReportBuffer,
@@ -260,7 +260,7 @@ public machine scaled_per_mille(
         let whole_per_mille: u64 = scale_quotient(quotient);
         let fractional_per_mille: u64 = scale_remainder(remainder, denominator);
         let combined: CheckedUnsigned = checked_add_u64(whole_per_mille, fractional_per_mille);
-        match combined.valid {
+        transition combined.valid {
             true -> combined.value,
             false -> MAX_U64_VALUE
         }
@@ -309,7 +309,7 @@ public machine scaled_per_mille(
     ) -> u64
         reaches none
         terminates? {
-        match raw_scaled > 999 {
+        transition raw_scaled > 999 {
             true -> 999,
             false -> raw_scaled
         }
@@ -323,10 +323,10 @@ public machine buffer_push_percent_tenths(
 )
     reaches none
     terminates? {
-    transition denominator == 0 {
+    match denominator == 0 {
         true -> buffer_push_bytes(report_buffer, "n/a"),
         false -> emit_percent(report_buffer, scaled_per_mille(numerator, denominator))
-    }
+    };
 
     machine emit_percent(
         report_buffer: @mutable ReportBuffer,
@@ -361,7 +361,7 @@ public machine max_u64(
 ) -> u64
     reaches none
     terminates? {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -550,7 +550,8 @@ public machine contains_subslice(
         requires needle.length > 0 && needle.length <= haystack.length && last_start == haystack.length - needle.length && position <= last_start
         reaches none
         terminates? {
-        transition bytes_equal(@haystack[position..position + needle.length], needle) {
+        let selected_branch: bool8 = bytes_equal(@haystack[position..position + needle.length], needle);
+        transition selected_branch {
             true -> true,
             false -> advance_position(haystack, needle, position, last_start)
         }

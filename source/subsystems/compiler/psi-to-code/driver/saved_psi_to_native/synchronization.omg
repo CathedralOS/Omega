@@ -56,7 +56,7 @@ public machine admit_synchronization(
                 tag: |codec_sync|::TAG_MISSING_ENTRY_OR_EMPTY
             }
     };
-    match review.admitted {
+    transition review.admitted {
         true -> DriverSyncAdmissionResult {
                 admitted: true,
                 refusal_kind: REFUSAL_NONE,

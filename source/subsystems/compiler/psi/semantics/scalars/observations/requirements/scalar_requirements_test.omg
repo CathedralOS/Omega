@@ -11,7 +11,8 @@ public trait PsiSemanticsScalarRequirementsTests {
 machine expect(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine expect(
 
 public machine scalar_field_requirements_zero_and_entailment_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let plain_u32: |sfr|::ScalarFieldSpec = |sfr|::ScalarFieldSpec {
         kind: |sfr|::SF_SCALAR,
         carrier_kind: |sfr|::CARRIER_INT,
@@ -163,7 +165,8 @@ public machine scalar_field_requirements_zero_and_entailment_test()
 
 public machine scalar_conditions_provider_edges_and_apps_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bindings: [|sc|::CallableDeclBinding; 2];
     bindings[0u64] = |sc|::CallableDeclBinding { is_boundary: true, callable_id: 10u32, proof_decl_id: 100u32 };
     bindings[1u64] = |sc|::CallableDeclBinding {
@@ -214,7 +217,8 @@ public machine scalar_conditions_provider_edges_and_apps_test()
 
 public machine arrival_storage_view_and_descriptor_access_test()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // T1: canonical ElementView (owned value access = Mutable)
     // T2: stored reference cell (non-canonical view, stored_ref_access = Mutable, has_declared_access = true)
     // T3: corrupted stored_ref_access / descriptor_value_access tags
@@ -332,7 +336,8 @@ public machine arrival_storage_view_and_descriptor_access_test()
 
 public machine test_wired_all_scalar_requirements_entrypoints()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable seen_slots: [|arr|::BlockRootPair; 4];
     let ins: |arr|::SeenBlockRootsInsertSliceResult = |entry|::scalar_requirements_seen_block_roots_insert_slices(
         @mutable seen_slots[..],
@@ -362,7 +367,8 @@ public machine test_wired_all_scalar_requirements_entrypoints()
 
 public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     satisfies PsiSemanticsScalarRequirementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. SeenBlockRoots open-addressed slice past ARR_SEEN_SLOT_COUNT=32 (48 distinct entries in non-power-of-two 60 slots).
     mutable slots60: [|arr|::BlockRootPair; 60];
     let occ: u64 = fill_seen_pairs(@mutable slots60[..], 0u64, 48u64);
@@ -414,8 +420,9 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     ) -> u64
         requires step <= limit && limit <= 48u64
         terminates by limit - step
-        crashes? Trap {
-        transition step == limit {
+        crashes? Trap
+    {
+        let selected_outcome: u64 = match step == limit {
             true -> step,
             false -> {
                 let position: |arr|::BlockRootPair = |arr|::BlockRootPair { block_id: step / 3u64 + 1u64, root_id: 100u64 + step };
@@ -423,7 +430,8 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
                 expect(outcome.ok && outcome.inserted && outcome.occupied == step + 1u64);
                 fill_seen_pairs(slots, step + 1u64, limit)
             }
-        }
+        };
+        selected_outcome
     }
 
     machine fill_unsorted_behind(
@@ -432,15 +440,16 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
         limit: u64
     )
         requires index <= limit && limit <= buffer.length && limit == 48u64
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        match index == limit {
             true -> {},
             false -> {
                 let rev: u64 = 47u64 - index;
                 buffer[index] = |arr|::BlockRootPair { block_id: rev / 3u64 + 1u64, root_id: 100u64 + rev };
                 fill_unsorted_behind(buffer, index + 1u64, limit)
             }
-        }
+        };
     }
 
     machine verify_sorted_behind(
@@ -450,13 +459,14 @@ public machine test_unbounded_seen_block_roots_and_heapsort_past_32()
     )
         requires index <= limit && limit <= buffer.length && limit == 48u64
         terminates by limit - index
-        crashes? Trap {
-        transition index == limit {
+        crashes? Trap
+    {
+        match index == limit {
             true -> {},
             false -> {
                 expect(buffer[index].block_id == index / 3u64 + 1u64 && buffer[index].root_id == 100u64 + index);
                 verify_sorted_behind(buffer, index + 1u64, limit)
             }
-        }
+        };
     }
 }

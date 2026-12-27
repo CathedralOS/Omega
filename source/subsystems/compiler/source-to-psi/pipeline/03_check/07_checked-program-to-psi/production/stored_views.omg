@@ -15,11 +15,12 @@ machine shared_element(
     ty: u32
 ) -> u32 {
     let slice: u32 = |types|::type_data_a(pool, ty);
-    transition {
+    let outcome: u32 = match {
         |types|::type_kind(pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(pool, ty) != |types|::REF_ACCESS_SHARED -> |types|::TYPE_NONE,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> |types|::TYPE_NONE,
         _ -> |types|::type_data_a(pool, slice)
-    }
+    };
+    outcome
 }
 
 public machine byte_view_access(
@@ -30,14 +31,15 @@ public machine byte_view_access(
     let ref_access: u32 = |types|::type_data_b(pool, type_id);
     let octets: bool8 = |types|::type_kind(pool, type_id) == |types|::TY_KIND_REFERENCE && |types|::type_kind(pool, slice_type) == |types|::TY_KIND_SLICE
         && |types|::type_data_a(pool, slice_type) == |types|::TYPE_U8;
-    transition octets && (ref_access == |types|::REF_ACCESS_SHARED || ref_access == |types|::REF_ACCESS_MUTABLE) {
+    let outcome: u8 = match octets && (ref_access == |types|::REF_ACCESS_SHARED || ref_access == |types|::REF_ACCESS_MUTABLE) {
         false -> 0u8,
         true ->
             match ref_access == |types|::REF_ACCESS_MUTABLE {
                 true -> |declaration|::ACCESS_MUTABLE_BORROW,
                 false -> |declaration|::ACCESS_SHARED_BORROW
             }
-    }
+    };
+    outcome
 }
 
 public machine shared_bytes(
@@ -63,12 +65,13 @@ machine literal_owner(
     pool: @|types|::TypePool,
     ty: u32
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner > resolved.symbol_count || (owner as u64) > resolved.symbol_kind.length -> false,
         |types|::type_kind(pool, ty) != |types|::TY_KIND_ARRAY -> |symbols|::contract_module(resolved, owner) || |applications|::package_module(resolved, owner),
         owner == |symbols|::ROOT_SYMBOL -> |symbols|::symbol_kind_at(resolved, 0) == |symbols|::KIND_ROOT,
         _ -> |symbols|::symbol_kind_at(resolved, (owner - 1) as u64) == |symbols|::KIND_MODULE
-    }
+    };
+    outcome
 }
 
 // record_casts.byte_field checks the selected domain at the source
@@ -80,13 +83,13 @@ public machine qualified_literal(
     program: @|ir|::LoweredProgram,
     slot: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slot >= program.insts.length -> false,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let domain: u64 = inst.imm_u64;
             let id: u64 = inst.arg_a as u64;
-            transition {
+            match {
                 inst.op != |ir|::OP_CAST || id == 0 || id > slot || inst.arg_b != 0 -> false,
                 domain == 0 || domain >(resolved.symbol_count as u64) || domain > resolved.symbol_kind.length || domain > typed.sym_types.length -> false,
                 |types|::sym_type_at(typed, domain - 1) != |types|::reference_carrier(@typed.pool, inst.type_id as u32) -> false,
@@ -98,7 +101,7 @@ public machine qualified_literal(
                     let end: u64 = start + (source.arg_b as u64);
                     let bits: u8 = |types|::domain_predicate_mask_at(typed, domain - 1);
                     let required: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(bits);
-                    transition {
+                    match {
                         bits == 0 || !required.some -> false,
                         source.op == |ir|::OP_CONST_BYTES && source.imm_u64 == 0 && source.type_id == inst.type_id && |types|::accepts_byte_literal(@typed.pool, inst.type_id as u32, source.arg_b as u64) && end <= program.literal_count && end <= program.literal_bytes.length -> {
                             let lit_s: @[u8] = |ir|::literal_bytes_slice(program);
@@ -109,7 +112,8 @@ public machine qualified_literal(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_block_start(
         program: @|ir|::LoweredProgram,
@@ -121,18 +125,19 @@ public machine qualified_literal(
         blocks.length
         terminates by limit - block_index
     {
-        transition block_index == limit {
+        let outcome: u64 = match block_index == limit {
             true -> program.insts.length,
             false -> {
                 let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, block_index);
                 let first: u64 = blk.inst_start as u64;
                 let count: u64 = blk.inst_count as u64;
-                transition first <= slot && first <= program.insts.length && count <= program.insts.length - first && (slot - first) < count {
+                match first <= slot && first <= program.insts.length && count <= program.insts.length - first && (slot - first) < count {
                     true -> first,
                     false -> find_block_start(program, slot, block_index + 1u64, limit)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_immutable_init(
@@ -144,17 +149,18 @@ public machine qualified_literal(
         requires start <= cursor && cursor <= program.insts.length
         terminates by cursor - start
     {
-        transition cursor == start {
+        let outcome: u64 = match cursor == start {
             true -> 0u64,
             false -> {
                 let prev: u64 = cursor - 1u64;
                 let cand: |ir|::LoweredInst = |ir|::insts_at(program, prev);
-                transition cand.op == |ir|::OP_STORE_LOCAL && cand.arg_a == local_id && cand.arg_b > 0u32 {
+                match cand.op == |ir|::OP_STORE_LOCAL && cand.arg_a == local_id && cand.arg_b > 0u32 {
                     true -> cand.arg_b as u64,
                     false -> find_immutable_init(program, local_id, start, prev)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine qualified_byte_field(
@@ -168,14 +174,14 @@ public machine qualified_literal(
     ) -> bool8
         terminates by remaining
     {
-        transition remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
+        let outcome: bool8 = match remaining == 0u32 || current == 0u64 || current > cast_slot || current > program.insts.length {
             true -> false,
             false -> {
                 let row: |ir|::LoweredInst = |ir|::insts_at(program, current - 1u64);
-                transition {
+                match {
                     row.op == |ir|::OP_FIELD_READ -> {
                         let recv_id: u64 = row.arg_a as u64;
-                        transition recv_id == 0u64 || recv_id >= current || recv_id > program.insts.length {
+                        match recv_id == 0u64 || recv_id >= current || recv_id > program.insts.length {
                             true -> false,
                             false -> {
                                 let recv: |ir|::LoweredInst = |ir|::insts_at(program, recv_id - 1u64);
@@ -186,7 +192,7 @@ public machine qualified_literal(
                                 let rec_ty: u32 = |types|::type_data_a(@typed.pool, recv.type_id as u32);
                                 let rec_kind: u8 = |types|::type_kind(@typed.pool, rec_ty);
                                 let owner: u64 = |types|::type_data_a(@typed.pool, rec_ty) as u64;
-                                transition !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
+                                match !recv_is_shared || (rec_kind != |types|::TY_KIND_DATA && rec_kind != |types|::TY_KIND_GENERIC_INSTANCE)
                                         || owner == 0u64 {
                                     true -> false,
                                     false ->
@@ -194,8 +200,7 @@ public machine qualified_literal(
                                             |ir|::SourceRecord::Fields { first, count } -> {
                                                 let field_off: u64 = row.arg_b as u64;
                                                 let field_idx: u64 = (first as u64) +| field_off;
-                                                transition row.imm_u64 != 0u64 || field_off >= (count as u64) || field_idx >= program.field_count
-                                                        || field_idx >= program.fields.length {
+                                                match row.imm_u64 != 0u64 || field_off >= (count as u64) || field_idx >= program.field_count || field_idx >= program.fields.length {
                                                     true -> false,
                                                     false -> {
                                                         let field_sym: u64 = |ir|::fields_at(program, field_idx).symbol as u64;
@@ -203,12 +208,12 @@ public machine qualified_literal(
                                                             true -> |types|::byte_field_domain_at(typed, field_sym - 1u64) as u64,
                                                             false -> 0u64
                                                         };
-                                                        transition src_dom == 0u64 {
+                                                        match src_dom == 0u64 {
                                                             true -> false,
                                                             false -> {
                                                                 let src_mask: u8 = |types|::domain_predicate_mask_at(typed, src_dom - 1u64);
                                                                 let established: |predicates|::OptBytePredicateSet = |predicates|::bp_set_from_bits(src_mask);
-                                                                transition src_mask == 0u8 || !established.some {
+                                                                match src_mask == 0u8 || !established.some {
                                                                     true -> false,
                                                                     false -> {
                                                                         let effective: |predicates|::ByteSequencePredicateSet = match windowed {
@@ -249,10 +254,10 @@ public machine qualified_literal(
                             false -> program.blocks.length
                         };
                         let blk_start: u64 = find_block_start(program, current - 1u64, 0u64, block_limit);
-                        transition local_id > 0u32 && local_slot < program.locals.length && !|ir|::locals_at(program, local_slot).is_mutable && blk_start <= current - 1u64 {
+                        match local_id > 0u32 && local_slot < program.locals.length && !|ir|::locals_at(program, local_slot).is_mutable && blk_start <= current - 1u64 {
                             true -> {
                                 let init: u64 = find_immutable_init(program, local_id, blk_start, current - 1u64);
-                                transition init > 0u64 && init < current {
+                                match init > 0u64 && init < current {
                                     true -> qualified_byte_field(typed, program, current - 1u64, init, windowed, required, remaining - 1u32),
                                     false -> false
                                 }
@@ -263,7 +268,8 @@ public machine qualified_literal(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -276,10 +282,11 @@ public machine parameter(
     ids: @mutable [u64],
     input: @mutable |codec|::CanonicalPublishInput
 ) -> u64 {
-    transition byte_view_access(pool, ty) == |declaration|::ACCESS_MUTABLE_BORROW {
+    let outcome: u64 = match byte_view_access(pool, ty) == |declaration|::ACCESS_MUTABLE_BORROW {
         true -> append(input, 0, 0, "slice(named(name(u8)))"),
         false -> declare(pool, ty, ids, input)
-    }
+    };
+    outcome
 }
 
 // A list names its byte descriptor, never a flattened array.
@@ -296,7 +303,7 @@ public machine declare(
     let access: u8 = byte_view_access(pool, bytes);
     let exclusive: bool8 = access == |declaration|::ACCESS_MUTABLE_BORROW;
     let key: u64 = (bytes as u64) -| 1;
-    transition {
+    let outcome: u64 = match {
         bytes == 0 || key >= ids.length || access == 0 || (exclusive && bytes != ty) -> 0,
         _ -> {
             match ids[key] == 0 {
@@ -310,7 +317,7 @@ public machine declare(
                 false -> {}
             };
             let id: u64 = ids[key];
-            transition {
+            match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> 0,
                 input.structural_types[id - 1].shape_tag != |wire|::TAG_BYTE_SEQUENCE || input.structural_types[id - 1].target_access != access -> 0,
                 bytes == ty -> id,
@@ -324,7 +331,7 @@ public machine declare(
                         false -> {}
                     };
                     let list: u64 = ids[slot];
-                    transition {
+                    match {
                         list == 0 || list > input.structural_type_count || list > input.structural_types.length -> 0,
                         input.structural_types[list - 1].shape_tag != |wire|::TAG_ELEMENT_VIEW || input.structural_types[list - 1].target_type != id -> 0,
                         _ -> list
@@ -332,7 +339,8 @@ public machine declare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_existing(
@@ -348,17 +356,18 @@ machine find_existing(
         true -> |wire|::TAG_BYTE_SEQUENCE,
         false -> |wire|::TAG_ELEMENT_VIEW
     };
-    transition index == input.structural_type_count {
+    let outcome: u64 = match index == input.structural_type_count {
         true -> 0,
         false -> {
             let row: |codec|::PublishedStructuralTypeSpec = input.structural_types[index];
             let matches: bool8 = row.shape_tag == wanted_tag && row.target_type == element && row.has_target_access == (access != 0) && row.target_access == access;
-            transition matches {
+            match matches {
                 true -> row.id,
                 false -> find_existing(input, element, access, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
@@ -368,18 +377,18 @@ machine append(
     name: @[u8]
 ) -> u64 {
     let slot: u64 = input.structural_type_count;
-    transition slot <= input.structural_types.length {
+    let outcome: u64 = match slot <= input.structural_types.length {
         false -> 0,
         true -> {
             let existing: u64 = find_existing(input, element, access, 0);
-            transition existing != 0 {
+            match existing != 0 {
                 true -> existing,
                 false -> {
-                    transition slot < input.structural_types.length {
+                    match slot < input.structural_types.length {
                         false -> 0,
                         true -> {
                             let start: u64 = |codec|::push_name_bytes(input, name);
-                            transition start < |codec|::CANONICAL_MAX_NAMES {
+                            match start < |codec|::CANONICAL_MAX_NAMES {
                                 false -> 0,
                                 true -> {
                                     input.structural_types[slot] = |codec|::PublishedStructuralTypeSpec {
@@ -410,5 +419,6 @@ machine append(
                 }
             }
         }
-    }
+    };
+    outcome
 }

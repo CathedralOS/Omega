@@ -54,16 +54,18 @@ machine mcr_is_sorted(
     limit: u64
 ) -> bool8
     requires index >= 1u64 && index <= limit && limit <= pairs.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         true -> {
-            transition |osr|::owner_key_le(pairs[index - 1u64].module_key, pairs[index].module_key) {
+            match |osr|::owner_key_le(pairs[index - 1u64].module_key, pairs[index].module_key) {
                 true -> mcr_is_sorted(pairs, index + 1u64, limit),
                 _ -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine mcr_copy_slice(
@@ -73,14 +75,15 @@ machine mcr_copy_slice(
     end: u64
 )
     requires index <= end && end <= destination.length && end <= source.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    match index < end {
         false -> {},
         true -> {
             destination[index] = source[index];
             mcr_copy_slice(destination, source, index + 1u64, end)
         }
-    }
+    };
 }
 
 machine mcr_merge_runs_scratch(
@@ -95,8 +98,9 @@ machine mcr_merge_runs_scratch(
 )
     requires left_idx <= mid && mid <= right_idx && right_idx <= hi && hi <= source.length
     requires out_idx <= hi && hi <= destination.length
-    terminates by remaining {
-    transition remaining > 0u64 && out_idx < hi {
+    terminates by remaining
+{
+    match remaining > 0u64 && out_idx < hi {
         false -> {},
         true ->
             match left_idx < mid {
@@ -130,7 +134,7 @@ machine mcr_merge_runs_scratch(
                         }
                     }
             }
-    }
+    };
 }
 
 machine mcr_merge_pass_scratch(
@@ -141,9 +145,10 @@ machine mcr_merge_pass_scratch(
     lo: u64
 )
     requires count <= pairs.length && count <= scratch.length && lo <= count && width >= 1u64
-    terminates by count - lo {
+    terminates by count - lo
+{
     let remaining: u64 = count - lo;
-    transition remaining > width {
+    match remaining > width {
         false -> {},
         true -> {
             let right_rem: u64 = remaining - width;
@@ -180,7 +185,7 @@ machine mcr_merge_pass_scratch(
                     }
             }
         }
-    }
+    };
 }
 
 machine mcr_width_loop_scratch(
@@ -190,8 +195,9 @@ machine mcr_width_loop_scratch(
     width: u64
 )
     requires count <= pairs.length && count <= scratch.length && width >= 1u64 && width <= count
-    terminates by count - width {
-    transition width < count {
+    terminates by count - width
+{
+    match width < count {
         false -> {},
         true -> {
             mcr_merge_pass_scratch(pairs, scratch, count, width, 0u64);
@@ -204,7 +210,7 @@ machine mcr_width_loop_scratch(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine mcr_reverse_range(
@@ -213,9 +219,10 @@ machine mcr_reverse_range(
     hi: u64
 )
     requires lo <= hi && hi <= pairs.length
-    terminates by hi - lo {
+    terminates by hi - lo
+{
     let span: u64 = hi - lo;
-    transition span >= 2u64 {
+    match span >= 2u64 {
         false -> {},
         true -> {
             let last: u64 = hi - 1u64;
@@ -230,7 +237,7 @@ machine mcr_reverse_range(
                 }
             }
         }
-    }
+    };
 }
 
 machine mcr_rotate_ranges(
@@ -239,7 +246,8 @@ machine mcr_rotate_ranges(
     mid: u64,
     hi: u64
 )
-    requires lo <= mid && mid <= hi && hi <= pairs.length {
+    requires lo <= mid && mid <= hi && hi <= pairs.length
+{
     match lo < mid && mid < hi {
         true -> {
             mcr_reverse_range(pairs, lo, mid);
@@ -247,7 +255,7 @@ machine mcr_rotate_ranges(
             mcr_reverse_range(pairs, lo, hi)
         },
         false -> {}
-    }
+    };
 }
 
 machine mcr_bound_lower(
@@ -259,12 +267,13 @@ machine mcr_bound_lower(
 ) -> u64
     requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < upper_bound - low_index {
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
                     let mid: u64 = low_index + half_span;
@@ -272,7 +281,7 @@ machine mcr_bound_lower(
                         true -> {
                             let next_low: u64 = mid + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
-                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> mcr_bound_lower(pairs, next_low, upper_bound, next_span, key),
                                 false -> low_index
                             }
@@ -282,7 +291,8 @@ machine mcr_bound_lower(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcr_bound_upper(
@@ -294,12 +304,13 @@ machine mcr_bound_upper(
 ) -> u64
     requires upper_bound <= pairs.length && low_index <= upper_bound && remaining_span <= upper_bound - low_index
     ensures result >= low_index && result <= upper_bound
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span < upper_bound - low_index {
+            match half_span < remaining_span && half_span < upper_bound - low_index {
                 false -> low_index,
                 true -> {
                     let mid: u64 = low_index + half_span;
@@ -308,7 +319,7 @@ machine mcr_bound_upper(
                         false -> {
                             let next_low: u64 = mid + 1u64;
                             let next_span: u64 = remaining_span - half_span - 1u64;
-                            transition next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
+                            match next_low <= upper_bound && next_span <= upper_bound - next_low && next_span < remaining_span {
                                 true -> mcr_bound_upper(pairs, next_low, upper_bound, next_span, key),
                                 false -> low_index
                             }
@@ -317,7 +328,8 @@ machine mcr_bound_upper(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mcr_merge_in_place_step(
@@ -329,8 +341,9 @@ machine mcr_merge_in_place_step(
     fuel: u64
 )
     requires sp <= lo_stk.length && lo_stk.length == mid_stk.length && lo_stk.length == hi_stk.length
-    terminates by fuel {
-    transition fuel > 0u64 && sp > 0u64 {
+    terminates by fuel
+{
+    match fuel > 0u64 && sp > 0u64 {
         false -> {},
         true -> {
             let top: u64 = sp - 1u64;
@@ -421,7 +434,7 @@ machine mcr_merge_in_place_step(
                     }
             }
         }
-    }
+    };
 }
 
 machine mcr_merge_in_place(
@@ -430,7 +443,8 @@ machine mcr_merge_in_place(
     mid: u64,
     hi: u64
 )
-    requires lo <= mid && mid <= hi && hi <= pairs.length {
+    requires lo <= mid && mid <= hi && hi <= pairs.length
+{
     mutable lo_stk: [u64; 128];
     mutable mid_stk: [u64; 128];
     mutable hi_stk: [u64; 128];
@@ -447,9 +461,10 @@ machine mcr_merge_pass_in_place(
     lo: u64
 )
     requires count <= pairs.length && lo <= count && width >= 1u64
-    terminates by count - lo {
+    terminates by count - lo
+{
     let remaining: u64 = count - lo;
-    transition remaining > width {
+    match remaining > width {
         false -> {},
         true -> {
             let right_rem: u64 = remaining - width;
@@ -473,7 +488,7 @@ machine mcr_merge_pass_in_place(
                     }
             }
         }
-    }
+    };
 }
 
 machine mcr_width_loop_in_place(
@@ -482,8 +497,9 @@ machine mcr_width_loop_in_place(
     width: u64
 )
     requires count <= pairs.length && width >= 1u64 && width <= count
-    terminates by count - width {
-    transition width < count {
+    terminates by count - width
+{
+    match width < count {
         false -> {},
         true -> {
             mcr_merge_pass_in_place(pairs, count, width, 0u64);
@@ -496,7 +512,7 @@ machine mcr_width_loop_in_place(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine mcr_stable_sort(
@@ -504,8 +520,9 @@ machine mcr_stable_sort(
     limit: u64,
     sort_scratch: @mutable [ModuleMemberPair]
 )
-    requires limit <= pairs.length {
-    transition limit <= 1u64 {
+    requires limit <= pairs.length
+{
+    match limit <= 1u64 {
         true -> {},
         false ->
             match mcr_is_sorted(@pairs[..], 1u64, limit) {
@@ -523,7 +540,7 @@ machine mcr_stable_sort(
                             }
                     }
             }
-    }
+    };
 }
 
 machine mcr_build_runs_into(
@@ -538,8 +555,9 @@ machine mcr_build_runs_into(
     requires index <= limit && limit <= pairs.length
     requires module_len <= modules_out.length && child_len <= children_out.length
     ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: ModuleChildRosterCounts = match index < limit {
         false -> ModuleChildRosterCounts { ok: true, module_len: module_len, child_len: child_len },
         true -> {
             let current: ModuleMemberPair = pairs[index];
@@ -573,7 +591,8 @@ machine mcr_build_runs_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded caller-owned slice variant of `mcr_from_members`.
@@ -587,14 +606,16 @@ public machine mcr_from_members_into(
     children_out: @mutable [|osr|::OwnerKey],
     sort_scratch: @mutable [ModuleMemberPair]
 ) -> ModuleChildRosterCounts
-    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length {
-    match count > pairs.length || count > children_out.length {
+    ensures result.module_len <= modules_out.length && result.child_len <= children_out.length
+{
+    let outcome: ModuleChildRosterCounts = match count > pairs.length || count > children_out.length {
         true -> ModuleChildRosterCounts { ok: false, module_len: 0u64, child_len: 0u64 },
         false -> {
             mcr_stable_sort(pairs, count, sort_scratch);
             mcr_build_runs_into(@pairs[..], 0u64, count, modules_out, 0u64, children_out, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine mcr_bsearch_module_slice(
@@ -604,12 +625,13 @@ machine mcr_bsearch_module_slice(
     module_key: |osr|::OwnerKey
 ) -> |osr|::OwnerRange
     requires low_index <= high_index && high_index <= modules.length
-    terminates by high_index - low_index {
-    transition low_index < high_index {
+    terminates by high_index - low_index
+{
+    let outcome: |osr|::OwnerRange = match low_index < high_index {
         false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
         true -> {
             let mid_index: u64 = low_index + (high_index - low_index) / 2u64;
-            transition mid_index >= low_index && mid_index < high_index {
+            match mid_index >= low_index && mid_index < high_index {
                 false -> |osr|::OwnerRange { start: 0u64, end: 0u64 },
                 true -> {
                     let run: ModuleRun = modules[mid_index];
@@ -624,7 +646,8 @@ machine mcr_bsearch_module_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Unbounded slice lookup over sorted `modules[0..module_len]` produced by `mcr_from_members_into`.
@@ -672,8 +695,9 @@ public machine select_file_import_target(
         same_id: u32
     ) -> ImportSelectResult
         requires index <= count && count <= fs.length
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: ImportSelectResult = match index < count {
             true -> {
                 let field_value: ImportCandidateFile = fs[index];
                 let owned: bool8 = match okind == IMPORT_OWNER_PACKAGE {
@@ -722,6 +746,7 @@ public machine select_file_import_target(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

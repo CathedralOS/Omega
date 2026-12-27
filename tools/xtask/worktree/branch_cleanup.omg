@@ -158,7 +158,7 @@ public machine parse_nonnegative_hours_seconds(
     reaches none {
     let span_slice_1: @[u8] = trim_ascii_view(text);
     let trimmed: @[u8] = span_slice_1;
-    transition trimmed.length == 0u64 {
+    let outcome: |bytes|::I64ParseOutcome = match trimmed.length == 0u64 {
         true -> |bytes|::I64ParseOutcome::Invalid,
         false ->
             match |bytes|::find_byte_from(trimmed, 46u8, 0u64) {
@@ -202,7 +202,8 @@ public machine parse_nonnegative_hours_seconds(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine to_i64_checked(
         secs: u64
@@ -250,7 +251,7 @@ public machine classify_branch_flags(
     include_unmerged: bool8
 ) -> BranchClassification
     reaches none {
-    transition is_protected_branch_base(name, default_branch) || is_protected_linked {
+    let outcome: BranchClassification = match is_protected_branch_base(name, default_branch) || is_protected_linked {
         true -> BranchClassification {
                 category: CATEGORY_PROTECTED,
                 delete: false,
@@ -325,7 +326,8 @@ public machine classify_branch_flags(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_branch(
@@ -433,7 +435,7 @@ public machine run_cli(
             ),
         false -> 0i32
     };
-    transition parse_code != 0i32 {
+    let outcome: i32 = match parse_code != 0i32 {
         true ->
             match parse_code == -1i32 {
                 true -> 0i32,
@@ -460,7 +462,8 @@ public machine run_cli(
                 out_arg_index,
                 do_delete
             )
-    }
+    };
+    outcome
 
     machine dispatch_git_dir(
         arguments: @|slist|::DynamicStringList,
@@ -487,7 +490,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_git_dir && git_dir_arg_index < arguments.count {
+        let outcome: i32 = match has_git_dir && git_dir_arg_index < arguments.count {
             true -> {
                 let list_item_view_1: @[u8] = list_item_at(arguments, git_dir_arg_index);
                 blocks? dispatch_checkout(
@@ -530,7 +533,8 @@ public machine run_cli(
                     out_arg_index,
                     do_delete
                 )
-        }
+        };
+        outcome
     }
 
     machine dispatch_checkout(
@@ -557,7 +561,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_checkout && checkout_arg_index < arguments.count {
+        let outcome: i32 = match has_checkout && checkout_arg_index < arguments.count {
             true -> {
                 let list_item_view_2: @[u8] = list_item_at(arguments, checkout_arg_index);
                 blocks? dispatch_remote(
@@ -598,7 +602,8 @@ public machine run_cli(
                     out_arg_index,
                     do_delete
                 )
-        }
+        };
+        outcome
     }
 
     machine dispatch_remote(
@@ -624,7 +629,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_remote && remote_arg_index < arguments.count {
+        let outcome: i32 = match has_remote && remote_arg_index < arguments.count {
             true -> {
                 let list_item_view_3: @[u8] = list_item_at(arguments, remote_arg_index);
                 blocks? dispatch_min_age(
@@ -663,7 +668,8 @@ public machine run_cli(
                     out_arg_index,
                     do_delete
                 )
-        }
+        };
+        outcome
     }
 
     machine dispatch_min_age(
@@ -688,7 +694,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_min_age && min_age_arg_index < arguments.count {
+        let outcome: i32 = match has_min_age && min_age_arg_index < arguments.count {
             true -> {
                 let list_item_view_4: @[u8] = list_item_at(arguments, min_age_arg_index);
                 blocks? dispatch_out(
@@ -725,7 +731,8 @@ public machine run_cli(
                     out_arg_index,
                     do_delete
                 )
-        }
+        };
+        outcome
     }
 
     machine dispatch_out(
@@ -749,7 +756,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_out && out_arg_index < arguments.count {
+        let outcome: i32 = match has_out && out_arg_index < arguments.count {
             true -> {
                 let list_item_view_5: @[u8] = list_item_at(arguments, out_arg_index);
                 blocks? dispatch_repo(
@@ -784,7 +791,8 @@ public machine run_cli(
                     do_fetch,
                     do_delete
                 )
-        }
+        };
+        outcome
     }
 
     machine dispatch_repo(
@@ -807,7 +815,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition has_repo && repository_arg_index < arguments.count {
+        let outcome: i32 = match has_repo && repository_arg_index < arguments.count {
             true -> {
                 let list_item_view_6: @[u8] = list_item_at(arguments, repository_arg_index);
                 blocks? execute_cleanup(
@@ -897,7 +905,8 @@ public machine run_cli(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine alloc_set(
@@ -906,7 +915,7 @@ public machine run_cli(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 128u64)) {
+        let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(|bytes|::max_u64(text.length +| 1u64, 128u64)) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 crash Trap;
             },
@@ -915,7 +924,8 @@ public machine run_cli(
                     |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
                 }
-        }
+        };
+        outcome
     }
 
     machine parse_cleanup_args(
@@ -944,7 +954,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |virtual_memory|::OsPageMemory
         terminates by arguments.count - index {
-        transition index >= arguments.count {
+        let outcome: i32 = match index >= arguments.count {
             true -> 0i32,
             false -> {
                 let list_item_view_8: @[u8] = list_item_at(arguments, index);
@@ -1088,7 +1098,8 @@ public machine run_cli(
                         }
                 }
             }
-        }
+        };
+        outcome
 
         machine handle_val_flag(
             arguments: @|slist|::DynamicStringList,
@@ -1122,7 +1133,7 @@ public machine run_cli(
             let is_max_del: bool8 = |bytes|::slice_equal(flag, "--max-delete");
             let is_out: bool8 = |bytes|::slice_equal(flag, "--out");
             let known: bool8 = is_repo || is_git_dir || is_checkout || is_remote || is_min_age || is_max_del || is_out;
-            transition !known {
+            let outcome: bool8 = match !known {
                 true -> {
                     |stderr|::ErrorConsole::write("unknown argument ");
                     |stderr|::ErrorConsole::write_line(flag);
@@ -1203,7 +1214,8 @@ public machine run_cli(
                             val_ok
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1218,7 +1230,7 @@ public machine run_cli(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let out_buffer: |bytes|::DynamicBytes = alloc_set("");
-        transition |bytes|::buffer_allocate(1024u64) {
+        let outcome: ProgCaptureOutcome = match |bytes|::buffer_allocate(1024u64) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move out_buffer);
                 crash Trap;
@@ -1248,7 +1260,8 @@ public machine run_cli(
                 } = move out;
                 ProgCaptureOutcome { ok: ok, stdout: move cap_out, stderr: move cap_err }
             }
-        }
+        };
+        outcome
     }
 
     machine execute_cleanup(
@@ -1287,7 +1300,7 @@ public machine run_cli(
         let gh_args: [@[u8]; 2] = ["api", slice_bytes_11];
         let repo_meta: ProgCaptureOutcome = blocks? run_prog("gh", @gh_args[..], ".");
         |bytes|::buffer_release(move gh_path);
-        transition repo_meta.ok {
+        let outcome: i32 = match repo_meta.ok {
             false -> {
                 |stderr|::ErrorConsole::write("branch-cleanup: ");
                 let slice_bytes_12: @[u8] = view_bytes(@repo_meta.stderr);
@@ -1332,7 +1345,8 @@ public machine run_cli(
                 |bytes|::buffer_release(move default_buffer);
                 code
             }
-        }
+        };
+        outcome
     }
 
     machine run_with_default(
@@ -1468,7 +1482,7 @@ public machine run_cli(
             prefix_s
         ];
         let heads_res: ProgCaptureOutcome = blocks? run_prog("git", @heads_args[..], git_dir);
-        transition heads_res.ok {
+        let outcome: i32 = match heads_res.ok {
             false -> {
                 |stderr|::ErrorConsole::write("branch-cleanup: ");
                 let slice_bytes_18: @[u8] = view_bytes(@heads_res.stderr);
@@ -1573,19 +1587,21 @@ public machine run_cli(
                 |slist|::list_release(move branch_times);
                 outcome_value
             }
-        }
+        };
+        outcome
 
         machine alloc_list(
         ) -> |slist|::DynamicStringList
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            match |slist|::list_allocate() {
+            let outcome: |slist|::DynamicStringList = match |slist|::list_allocate() {
                 |slist|::StringListCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |slist|::StringListCreateOutcome::Ok { list as allocated_list } -> allocated_list
-            }
+            };
+            outcome
         }
 
         machine parse_heads_lines(
@@ -1599,7 +1615,7 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by text.length - start {
-            transition start >= text.length {
+            let outcome: HeadsLists = match start >= text.length {
                 true -> accumulator,
                 false -> {
                     let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -1670,7 +1686,8 @@ public machine run_cli(
                         false -> next_acc
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine collect_merged_names(
@@ -1684,7 +1701,7 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by text.length - start {
-            transition start >= text.length {
+            let outcome: |slist|::DynamicStringList = match start >= text.length {
                 true -> merged,
                 false -> {
                     let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -1710,7 +1727,8 @@ public machine run_cli(
                         false -> advance_merged(text, start, line_end, prefix_s, move merged)
                     }
                 }
-            }
+            };
+            outcome
 
             machine advance_merged(
                 text: @[u8],
@@ -1724,7 +1742,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by text.length - line_end {
-                transition line_end < text.length {
+                let outcome: |slist|::DynamicStringList = match line_end < text.length {
                     true -> {
                         let next_start: u64 = line_end + 1u64;
                         match next_start > start {
@@ -1733,7 +1751,8 @@ public machine run_cli(
                         }
                     },
                     false -> merged
-                }
+                };
+                outcome
             }
         }
     }
@@ -1919,7 +1938,7 @@ public machine run_cli(
                 stdout as cap_out,
                 stderr as cap_err
             } = move out;
-            match !no_err {
+            let outcome: i32 = match !no_err {
                 true -> {
                     |stderr|::ErrorConsole::write("branch-cleanup: git grep in ");
                     |stderr|::ErrorConsole::write(checkout);
@@ -1984,7 +2003,8 @@ public machine run_cli(
                             )
                         }
                     }
-            }
+            };
+            outcome
 
             machine append_escaped_repo(
                 work_buffer: |bytes|::DynamicBytes,
@@ -1997,7 +2017,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by remaining {
-                transition remaining == 0u64 {
+                let outcome: |bytes|::DynamicBytes = match remaining == 0u64 {
                     true -> work_buffer,
                     false -> {
                         let byte: u8 = repo[index];
@@ -2012,7 +2032,8 @@ public machine run_cli(
                                 }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine append_lower_bytes(
@@ -2026,7 +2047,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by remaining {
-                transition remaining == 0u64 {
+                let outcome: |bytes|::DynamicBytes = match remaining == 0u64 {
                     true -> work_buffer,
                     false -> {
                         let ch: u8 = |bytes|::ascii_to_lower(text[index]);
@@ -2037,7 +2058,8 @@ public machine run_cli(
                                 append_lower_bytes(move failed_bytes_buffer, text, index + 1u64, remaining - 1u64)
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine extract_links_from_text(
@@ -2052,7 +2074,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by text.length - start {
-                transition start >= text.length {
+                let outcome: |slist|::DynamicStringList = match start >= text.length {
                     true -> linked,
                     false -> {
                         let raw_end: u64 = match |bytes|::find_byte_from(text, 10u8, start) {
@@ -2109,7 +2131,8 @@ public machine run_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine advance_links(
                     text: @[u8],
@@ -2124,7 +2147,7 @@ public machine run_cli(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by text.length - line_end {
-                    transition line_end < text.length {
+                    let outcome: |slist|::DynamicStringList = match line_end < text.length {
                         true -> {
                             let next_start: u64 = line_end + 1u64;
                             match next_start > start {
@@ -2133,7 +2156,8 @@ public machine run_cli(
                             }
                         },
                         false -> linked
-                    }
+                    };
+                    outcome
                 }
 
                 machine find_ci_needle(
@@ -2144,7 +2168,7 @@ public machine run_cli(
                     requires position <= haystack.length
                     reaches none
                     terminates by haystack.length - position {
-                    transition lower_needle.length == 0u64 {
+                    let outcome: |bytes|::FindOutcome = match lower_needle.length == 0u64 {
                         true -> |bytes|::FindOutcome::Found { index: position },
                         false ->
                             match position < haystack.length && lower_needle.length <= haystack.length - position {
@@ -2155,7 +2179,8 @@ public machine run_cli(
                                         false -> find_ci_needle(haystack, lower_needle, position + 1u64)
                                     }
                             }
-                    }
+                    };
+                    outcome
                 }
 
                 machine find_longest_branch_end(
@@ -2166,7 +2191,7 @@ public machine run_cli(
                     requires end_pos <= tail.length
                     reaches none
                     terminates by end_pos {
-                    transition end_pos == 0u64 {
+                    let outcome: BranchEndMatch = match end_pos == 0u64 {
                         true -> BranchEndMatch { found: false, end_pos: 0u64 },
                         false -> {
                             let cand: @[u8] = @tail[0..end_pos];
@@ -2183,7 +2208,8 @@ public machine run_cli(
                                     }
                             }
                         }
-                    }
+                    };
+                    outcome
 
                     machine find_last_slash(
                         slice: @[u8],
@@ -2192,14 +2218,15 @@ public machine run_cli(
                         requires remaining <= slice.length
                         reaches none
                         terminates by remaining {
-                        transition remaining > 0u64 {
+                        let outcome: |bytes|::FindOutcome = match remaining > 0u64 {
                             false -> |bytes|::FindOutcome::NotFound,
                             true ->
                                 match slice[remaining - 1u64] == 47u8 {
                                     true -> |bytes|::FindOutcome::Found { index: remaining - 1u64 },
                                     false -> find_last_slash(slice, remaining - 1u64)
                                 }
-                        }
+                        };
+                        outcome
                     }
                 }
             }
@@ -2243,7 +2270,7 @@ public machine run_cli(
             let ep_s: @[u8] = slice_bytes_27;
             let gh_args: [@[u8]; 2] = ["api", ep_s];
             let outcome_value: ProgCaptureOutcome = blocks? run_prog("gh", @gh_args[..], ".");
-            transition outcome_value.ok {
+            let outcome: i32 = match outcome_value.ok {
                 false -> {
                     |bytes|::buffer_release(move endpoint);
                     |stderr|::ErrorConsole::write("branch-cleanup: ");
@@ -2291,7 +2318,8 @@ public machine run_cli(
                         move pr_flags
                     )
                 }
-            }
+            };
+            outcome
 
             machine check_pr_merged(
                 pr_object: @[u8]
@@ -2299,10 +2327,11 @@ public machine run_cli(
                 terminates?
                 crashes? Trap {
                 let merged_span: |json|::JsonSpan = |json|::find_object_field_raw(pr_object, "merged_at");
-                transition merged_span.found && merged_span.start <= merged_span.end && merged_span.end <= pr_object.length {
+                let outcome: bool8 = match merged_span.found && merged_span.start <= merged_span.end && merged_span.end <= pr_object.length {
                     true -> !|bytes|::slice_equal(@pr_object[merged_span.start..merged_span.end], "null"),
                     false -> false
-                }
+                };
+                outcome
             }
 
             machine is_same_head_repo(
@@ -2313,7 +2342,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let repo_span: |json|::JsonSpan = |json|::find_object_field_raw(head_obj, "repo");
-                transition repo_span.found && repo_span.start <= repo_span.end && repo_span.end <= head_obj.length {
+                let outcome: bool8 = match repo_span.found && repo_span.start <= repo_span.end && repo_span.end <= head_obj.length {
                     false -> |bytes|::equals_ignore_ascii_case("", repo),
                     true -> {
                         let head_repo_b: |bytes|::DynamicBytes = read_str_field(@head_obj[repo_span.start..repo_span.end], "full_name");
@@ -2322,7 +2351,8 @@ public machine run_cli(
                         |bytes|::buffer_release(move head_repo_b);
                         same
                     }
-                }
+                };
+                outcome
             }
 
             machine step_pr_array_item(
@@ -2360,7 +2390,7 @@ public machine run_cli(
                 let byte_array: @[u8] = slice_bytes_31;
                 let slice_bytes_32: @[u8] = view_bytes(@endpoint);
                 let ep_s: @[u8] = slice_bytes_32;
-                transition elem.found && elem.item_start <= elem.item_end && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
+                let outcome: i32 = match elem.found && elem.item_start <= elem.item_end && elem.item_end <= byte_array.length && elem.item_start < elem.item_end {
                     false -> {
                         |bytes|::buffer_release(move page_buffer);
                         |bytes|::buffer_release(move endpoint);
@@ -2568,7 +2598,8 @@ public machine run_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine read_str_field(
@@ -2579,11 +2610,12 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let init: |bytes|::DynamicBytes = alloc_set("");
-                match |json|::parse_object_string_field_to_buffer(obj, key, move init) {
+                let outcome: |bytes|::DynamicBytes = match |json|::parse_object_string_field_to_buffer(obj, key, move init) {
                     |json|::JsonStringFieldOutcome::Found { buffer as ready_buffer } -> ready_buffer,
                     |json|::JsonStringFieldOutcome::Missing { buffer as discarded_buffer } -> discarded_buffer,
                     |json|::JsonStringFieldOutcome::Failed { buffer as discarded_buffer } -> discarded_buffer
-                }
+                };
+                outcome
             }
         }
 
@@ -2663,7 +2695,7 @@ public machine run_cli(
             sort_doomed_by_time(@mutable doomed_table, doomed_count, 0u64);
             let active_doomed: u64 = |bytes|::min_u64(doomed_count, max_delete);
             let capped: u64 = apply_cap_to_rows(@mutable rows_table, @doomed_table, doomed_count, active_doomed, 0u64);
-            match do_delete {
+            let outcome: i32 = match do_delete {
                 true -> {
                     let final_results: |slist|::DynamicStringList = blocks? execute_delete_batches(
                         git_dir,
@@ -2713,7 +2745,8 @@ public machine run_cli(
                         move notes_list,
                         move init_results
                     )
-            }
+            };
+            outcome
 
             machine finalize_reports(
                 repo: @[u8],
@@ -2781,7 +2814,7 @@ public machine run_cli(
                 row_table_release(move rows_table);
                 doomed_table_release(move doomed_table);
 
-                match dir_ok && write_sum_ok && write_json_ok && !any_failed {
+                transition dir_ok && write_sum_ok && write_json_ok && !any_failed {
                     true -> 0i32,
                     false -> 1i32
                 }
@@ -2821,7 +2854,7 @@ public machine run_cli(
                     encode_u64(@mutable output_destination[0..8], 0u64);
                     encode_u64(@mutable output_destination[8..16], value as u64);
                 }
-            }
+            };
         }
 
         machine decode_i64_pair(
@@ -2829,7 +2862,7 @@ public machine run_cli(
             mag: u64
         ) -> i64
             reaches none {
-            match neg == 0u64 {
+            let outcome: i64 = match neg == 0u64 {
                 true ->
                     match mag <= 9223372036854775807u64 {
                         true -> mag as i64,
@@ -2843,7 +2876,8 @@ public machine run_cli(
                         },
                         false -> 0i64
                     }
-            }
+            };
+            outcome
         }
 
         machine encode_row(
@@ -2876,12 +2910,13 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
             let cap_bytes: u64 = |bytes|::max_u64(capacity_entries *| stride, stride);
-            transition |bytes|::buffer_allocate(cap_bytes) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_allocate(cap_bytes) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     crash Trap;
                 },
                 |bytes|::BufferCreateOutcome::Ok { buffer as work_buffer } -> work_buffer
-            }
+            };
+            outcome
         }
 
         machine append_record_or_trap(
@@ -2891,13 +2926,14 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_append_bytes(move work_buffer, record) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move work_buffer, record) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> {
                     |bytes|::buffer_release(move failed_bytes_buffer);
                     crash Trap;
                 },
                 |bytes|::BufferAppendOutcome::Ok { buffer as grown } -> grown
-            }
+            };
+            outcome
         }
 
         machine row_table_allocate(
@@ -2986,7 +3022,7 @@ public machine run_cli(
             let raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable table.bytes.run);
             let byte_off: u64 = index *| 56u64;
             let end_off: u64 = byte_off +| 56u64;
-            transition is_valid && end_off >= byte_off && end_off - byte_off == 56u64 && end_off <= safe_len && end_off <= raw.length {
+            match is_valid && end_off >= byte_off && end_off - byte_off == 56u64 && end_off <= safe_len && end_off <= raw.length {
                 false -> {},
                 true -> {
                     let output_destination: @mutable [u8] = @mutable raw[byte_off..end_off];
@@ -2995,7 +3031,7 @@ public machine run_cli(
                         false -> {}
                     }
                 }
-            }
+            };
         }
 
         machine doomed_table_allocate(
@@ -3083,7 +3119,7 @@ public machine run_cli(
             let raw: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable table.bytes.run);
             let byte_off: u64 = index *| 24u64;
             let end_off: u64 = byte_off +| 24u64;
-            transition is_valid && end_off >= byte_off && end_off - byte_off == 24u64 && end_off <= safe_len && end_off <= raw.length {
+            match is_valid && end_off >= byte_off && end_off - byte_off == 24u64 && end_off <= safe_len && end_off <= raw.length {
                 false -> {},
                 true -> {
                     let output_destination: @mutable [u8] = @mutable raw[byte_off..end_off];
@@ -3092,7 +3128,7 @@ public machine run_cli(
                         false -> {}
                     }
                 }
-            }
+            };
         }
 
         machine populate_rows(
@@ -3118,7 +3154,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            transition index >= total {
+            let outcome: PopulateRowsResult = match index >= total {
                 true -> PopulateRowsResult { rows: move rows, notes_list: move notes_list },
                 false -> {
                     let list_item_view_38: @[u8] = list_item_at(names, index);
@@ -3327,7 +3363,8 @@ public machine run_cli(
                             }
                     }
                 }
-            }
+            };
+            outcome
 
             machine inspect_branch_prs(
                 bname: @[u8],
@@ -3346,7 +3383,7 @@ public machine run_cli(
                 requires remaining <= pr_heads.count && index == pr_heads.count - remaining
                 reaches none
                 terminates by remaining {
-                transition remaining > 0u64 {
+                match remaining > 0u64 {
                     false -> {},
                     true -> {
                         let list_item_view_43: @[u8] = list_item_at(pr_heads, index);
@@ -3393,7 +3430,7 @@ public machine run_cli(
                             match_merged
                         )
                     }
-                }
+                };
             }
 
             machine format_moved_pr_notes(
@@ -3423,7 +3460,7 @@ public machine run_cli(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory {
                     let next_max: u64 = find_largest_below(bname, pr_heads, pr_nums, pr_flags, ceiling, 0u64, pr_heads.count, 0u64);
-                    transition next_max == 0u64 {
+                    let outcome: |bytes|::DynamicBytes = match next_max == 0u64 {
                         true -> note_buffer,
                         false -> {
                             let with_sep: |bytes|::DynamicBytes = match has_any {
@@ -3437,7 +3474,8 @@ public machine run_cli(
                             };
                             step_desc(bname, pr_heads, pr_nums, pr_flags, next_max, true, move with_num)
                         }
-                    }
+                    };
+                    outcome
 
                     machine find_largest_below(
                         bname: @[u8],
@@ -3452,7 +3490,7 @@ public machine run_cli(
                         requires remaining <= pr_heads.count && index == pr_heads.count - remaining
                         reaches none
                         terminates by remaining {
-                        transition remaining > 0u64 {
+                        let outcome: u64 = match remaining > 0u64 {
                             false -> best,
                             true -> {
                                 let list_item_view_47: @[u8] = list_item_at(pr_heads, index);
@@ -3473,7 +3511,8 @@ public machine run_cli(
                                 };
                                 find_largest_below(bname, pr_heads, pr_nums, pr_flags, ceiling, index + 1u64, remaining - 1u64, cand)
                             }
-                        }
+                        };
+                        outcome
                     }
                 }
             }
@@ -3488,7 +3527,7 @@ public machine run_cli(
             requires outer <= count
             reaches none
             terminates by count - outer {
-            transition count < 2u64 || outer >= count - 1u64 {
+            match count < 2u64 || outer >= count - 1u64 {
                 true -> {},
                 false -> {
                     match outer == 0u64 && count > 16u64 {
@@ -3506,7 +3545,7 @@ public machine run_cli(
                         }
                     }
                 }
-            }
+            };
 
             machine swap_rows(
                 rows: @mutable BranchTable,
@@ -3529,7 +3568,7 @@ public machine run_cli(
                 reaches none {
                 let row_current: BranchRow = row_table_get(rows, left_index);
                 let row_best: BranchRow = row_table_get(rows, right_index);
-                transition row_current.category != row_best.category {
+                let outcome: bool8 = match row_current.category != row_best.category {
                     true -> row_current.category < row_best.category,
                     false -> {
                         let list_raw_text: @[u8] = |pages|::as_slice::<u8>(@names.text.run);
@@ -3541,7 +3580,8 @@ public machine run_cli(
                         let cmp: i8 = |bytes|::slice_compare_lex(list_item_view_left, list_item_view_right);
                         cmp < 0i8 || (cmp == 0i8 && row_current.orig_index < row_best.orig_index)
                     }
-                }
+                };
+                outcome
             }
 
             machine sift_down_rows(
@@ -3575,7 +3615,7 @@ public machine run_cli(
                             }
                         }
                     }
-                }
+                };
             }
 
             machine heapify_rows(
@@ -3593,7 +3633,7 @@ public machine run_cli(
                         sift_down_rows(rows, names, heap_len, index, heap_len);
                         heapify_rows(rows, names, heap_len, index)
                     }
-                }
+                };
             }
 
             machine heapsort_extract_rows(
@@ -3611,7 +3651,7 @@ public machine run_cli(
                         sift_down_rows(rows, names, last, 0u64, last);
                         heapsort_extract_rows(rows, names, last)
                     }
-                }
+                };
             }
 
             machine find_min_row(
@@ -3624,7 +3664,7 @@ public machine run_cli(
                 requires index <= count && best < count
                 reaches none
                 terminates by count - index {
-                transition index >= count {
+                let outcome: u64 = match index >= count {
                     true -> best,
                     false -> {
                         let next_best: u64 = match row_less_at(rows, names, index, best) {
@@ -3633,7 +3673,8 @@ public machine run_cli(
                         };
                         find_min_row(rows, names, count, index + 1u64, next_best)
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -3648,7 +3689,7 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by count - index {
-            transition index >= count {
+            let outcome: DoomedTable = match index >= count {
                 true -> doomed,
                 false -> {
                     let row: BranchRow = row_table_get(rows, index);
@@ -3663,7 +3704,8 @@ public machine run_cli(
                         false -> collect_doomed(rows, count, index + 1u64, move doomed)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine sort_doomed_by_time(
@@ -3674,7 +3716,7 @@ public machine run_cli(
             requires outer <= count
             reaches none
             terminates by count - outer {
-            transition count < 2u64 || outer >= count - 1u64 {
+            match count < 2u64 || outer >= count - 1u64 {
                 true -> {},
                 false -> {
                     let best: u64 = find_oldest(doomed, count, outer + 1u64, outer);
@@ -3689,7 +3731,7 @@ public machine run_cli(
                     };
                     sort_doomed_by_time(doomed, count, outer + 1u64)
                 }
-            }
+            };
 
             machine find_oldest(
                 doomed: @mutable DoomedTable,
@@ -3700,7 +3742,7 @@ public machine run_cli(
                 requires index <= count && best < count
                 reaches none
                 terminates by count - index {
-                transition index >= count {
+                let outcome: u64 = match index >= count {
                     true -> best,
                     false -> {
                         let next_best: u64 = match doomed_table_get(doomed, index).commit_time < doomed_table_get(doomed, best).commit_time {
@@ -3709,7 +3751,8 @@ public machine run_cli(
                         };
                         find_oldest(doomed, count, index + 1u64, next_best)
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -3723,7 +3766,7 @@ public machine run_cli(
             requires index <= doomed_count
             reaches none
             terminates by doomed_count - index {
-            transition index >= doomed_count {
+            let outcome: u64 = match index >= doomed_count {
                 true -> capped_acc,
                 false -> {
                     let rp: u64 = doomed_table_get(doomed, index).row_pos;
@@ -3749,7 +3792,8 @@ public machine run_cli(
                     };
                     apply_cap_to_rows(rows, doomed, doomed_count, index + 1u64, next_acc)
                 }
-            }
+            };
+            outcome
         }
 
         machine execute_delete_batches(
@@ -3773,7 +3817,7 @@ public machine run_cli(
                 true -> total_doomed,
                 false -> doomed.count
             };
-            transition offset >= cap_limit {
+            let outcome: |slist|::DynamicStringList = match offset >= cap_limit {
                 true -> results_list,
                 false -> {
                     let remaining_count: u64 = cap_limit - offset;
@@ -3794,7 +3838,8 @@ public machine run_cli(
                     );
                     blocks? execute_delete_batches(git_dir, remote, names, shas, rows, doomed, total_doomed, end_off, batch_index +| 1u64, move next_results)
                 }
-            }
+            };
+            outcome
 
             machine compute_delete_chunk_len(
                 names: @|slist|::DynamicStringList,
@@ -3810,7 +3855,7 @@ public machine run_cli(
                 ensures result >= 1u64 && result <= max_remaining
                 reaches none
                 terminates by max_remaining - taken {
-                transition taken >= max_remaining || taken >= 51u64 {
+                let outcome: u64 = match taken >= max_remaining || taken >= 51u64 {
                     true ->
                         match taken >= max_remaining {
                             true -> max_remaining,
@@ -3840,7 +3885,8 @@ public machine run_cli(
                             false -> compute_delete_chunk_len(names, shas, rows, doomed, offset, max_remaining, taken + 1u64, next_bytes)
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine run_one_batch(
@@ -3878,7 +3924,7 @@ public machine run_cli(
                 let arg_count: u64 = |bytes|::min_u64(arg_bufs.count, 108u64);
                 mutable spawn_arena: |slist|::SpawnArgArena;
                 let packed_ok: bool8 = |slist|::spawn_arena_from_list(@arg_bufs, @mutable spawn_arena);
-                transition packed_ok {
+                let outcome: |slist|::DynamicStringList = match packed_ok {
                     false -> {
                         |slist|::list_release(move arg_bufs);
                         let fail_res: BatchResultsOutcome = record_chunk_results(
@@ -4076,7 +4122,8 @@ public machine run_cli(
                         |console|::Console::write_line(@bbuf[0..cl]);
                         next_results
                     }
-                }
+                };
+                outcome
             }
 
             machine push_s(
@@ -4086,10 +4133,11 @@ public machine run_cli(
                 crashes? Trap
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
-                match |slist|::list_push(move list, slice_text) {
+                let outcome: |slist|::DynamicStringList = match |slist|::list_push(move list, slice_text) {
                     |slist|::StringListAppendOutcome::Ok { list as updated_string_list } -> updated_string_list,
                     |slist|::StringListAppendOutcome::Failed { list as kept_list } -> kept_list
-                }
+                };
+                outcome
             }
 
             machine append_lease_args(
@@ -4107,7 +4155,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by chunk_len - step {
-                transition step >= chunk_len {
+                let outcome: |slist|::DynamicStringList = match step >= chunk_len {
                     true -> args_list,
                     false -> {
                         let doomed_step_index: u64 = offset +| step;
@@ -4136,7 +4184,8 @@ public machine run_cli(
                             false -> append_lease_args(names, shas, rows, doomed, offset, chunk_len, step + 1u64, move args_list)
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine append_refspec_args(
@@ -4153,7 +4202,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by chunk_len - step {
-                transition step >= chunk_len {
+                let outcome: |slist|::DynamicStringList = match step >= chunk_len {
                     true -> args_list,
                     false -> {
                         let doomed_step_index: u64 = offset +| step;
@@ -4176,7 +4225,8 @@ public machine run_cli(
                             false -> append_refspec_args(names, rows, doomed, offset, chunk_len, step + 1u64, move args_list)
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine last_nonempty_line_span(
@@ -4184,7 +4234,7 @@ public machine run_cli(
             ) -> |bytes|::ByteSpan
                 ensures result.start <= result.end && result.end <= text.length
                 reaches none {
-                transition text.length == 0u64 {
+                let outcome: |bytes|::ByteSpan = match text.length == 0u64 {
                     true -> |bytes|::ByteSpan { start: 0u64, end: 0u64 },
                     false ->
                         match |bytes|::last_byte_index(text, 10u8) {
@@ -4200,7 +4250,8 @@ public machine run_cli(
                                     false -> |bytes|::ByteSpan { start: 0u64, end: text.length }
                                 }
                         }
-                }
+                };
+                outcome
             }
 
             machine record_chunk_results(
@@ -4220,7 +4271,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by chunk_len - step {
-                transition step >= chunk_len {
+                let outcome: BatchResultsOutcome = match step >= chunk_len {
                     true -> BatchResultsOutcome { deleted_cnt: deleted_cnt, results_list: move results_list },
                     false -> {
                         let doomed_step_index: u64 = offset +| step;
@@ -4259,7 +4310,8 @@ public machine run_cli(
                                 record_chunk_results(porcelain, fallback, names, rows, doomed, offset, chunk_len, step + 1u64, deleted_cnt, move results_list)
                         }
                     }
-                }
+                };
+                outcome
 
                 machine alloc_prefixed(
                     prefix: @[u8],
@@ -4293,7 +4345,7 @@ public machine run_cli(
                         crashes? Abort
                         reaches |virtual_memory|::OsPageMemory
                         terminates by text.length - start {
-                        transition start >= text.length {
+                        let outcome: |bytes|::DynamicBytes = match start >= text.length {
                             true -> {
                                 let effective_fb: @[u8] = match fallback.length == 0u64 {
                                     true -> "no result",
@@ -4387,7 +4439,8 @@ public machine run_cli(
                                         }
                                 }
                             }
-                        }
+                        };
+                        outcome
                     }
                 }
             }
@@ -4402,7 +4455,7 @@ public machine run_cli(
             requires index <= count
             reaches none
             terminates by count - index {
-            transition index >= count {
+            match index >= count {
                 true -> {},
                 false -> {
                     let cat: u64 = row_table_get(rows, index).category;
@@ -4414,7 +4467,7 @@ public machine run_cli(
                     };
                     count_categories(rows, count, index + 1u64, cat_counts)
                 }
-            }
+            };
         }
 
         machine has_any_failure(
@@ -4426,7 +4479,7 @@ public machine run_cli(
             requires index <= count
             reaches none
             terminates by count - index {
-            transition index >= count {
+            let outcome: bool8 = match index >= count {
                 true -> false,
                 false -> {
                     let list_raw_text_56: @[u8] = |pages|::as_slice::<u8>(@results_list.text.run);
@@ -4443,7 +4496,8 @@ public machine run_cli(
                         false -> has_any_failure(rows, count, results_list, index + 1u64)
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine print_stdout_before_details(
@@ -4461,14 +4515,15 @@ public machine run_cli(
                 ensures result <= summary.length
                 reaches none
                 terminates by summary.length - position {
-                transition summary.length < 9u64 || position > summary.length - 9u64 {
+                let outcome: u64 = match summary.length < 9u64 || position > summary.length - 9u64 {
                     true -> summary.length,
                     false ->
                         match |bytes|::starts_with(@summary[position..summary.length], "<details>") {
                             true -> position,
                             false -> find_details_pos(summary, position + 1u64)
                         }
-                }
+                };
+                outcome
             }
         }
 
@@ -4582,7 +4637,7 @@ public machine run_cli(
                 requires index <= count
                 reaches none
                 terminates by count - index {
-                transition index >= count {
+                let outcome: u64 = match index >= count {
                     true -> accumulator,
                     false -> {
                         let row: BranchRow = row_table_get(rows, index);
@@ -4593,7 +4648,8 @@ public machine run_cli(
                         };
                         count_deleted_ok(rows, count, results_list, index + 1u64, accumulator +| inc)
                     }
-                }
+                };
+                outcome
             }
 
             machine append_category_details(
@@ -4613,7 +4669,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by 9u64 - cat {
-                transition cat >= 9u64 {
+                let outcome: |bytes|::DynamicBytes = match cat >= 9u64 {
                     true -> work_buffer,
                     false -> {
                         let counted_total: u64 = cat_counts[cat];
@@ -4657,7 +4713,8 @@ public machine run_cli(
                                 append_category_details(cat_counts, cat + 1u64, now_secs, rows, total, names, shas, notes_list, results_list, move work_buffer)
                         }
                     }
-                }
+                };
+                outcome
             }
 
             machine append_group_rows(
@@ -4677,7 +4734,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by total - index {
-                transition index >= total {
+                let outcome: |bytes|::DynamicBytes = match index >= total {
                     true -> work_buffer,
                     false -> {
                         let row: BranchRow = row_table_get(rows, index);
@@ -4722,7 +4779,8 @@ public machine run_cli(
                             }
                         }
                     }
-                }
+                };
+                outcome
 
                 machine append_days_tenths(
                     age_secs: i64,
@@ -4731,14 +4789,15 @@ public machine run_cli(
                     crashes? Trap
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory {
-                    transition age_secs < 0i64 {
+                    let outcome: |bytes|::DynamicBytes = match age_secs < 0i64 {
                         true -> {
                             let neg_plus_one: i64 = -(age_secs + 1i64);
                             let abs_secs: u64 = (neg_plus_one as u64) + 1u64;
                             append_days_body(abs_secs, replace_or_append(move work_buffer, "-"))
                         },
                         false -> append_days_body(age_secs as u64, replace_or_append(move work_buffer, ""))
-                    }
+                    };
+                    outcome
 
                     machine append_days_body(
                         abs_secs: u64,
@@ -4775,14 +4834,15 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory {
                 let any_fail: bool8 = has_any_failure(rows, total, results_list, 0u64);
-                transition !any_fail {
+                let outcome: |bytes|::DynamicBytes = match !any_fail {
                     true -> replace_or_append(move work_buffer, ""),
                     false -> {
                         let filter_step_0: |bytes|::DynamicBytes = replace_or_append(move work_buffer, "## Failures\n\n```text\n");
                         let filter_step_1: |bytes|::DynamicBytes = append_fail_lines(rows, total, 0u64, names, results_list, move filter_step_0);
                         replace_or_append(move filter_step_1, "```\n")
                     }
-                }
+                };
+                outcome
 
                 machine append_fail_lines(
                     rows: @BranchTable,
@@ -4797,7 +4857,7 @@ public machine run_cli(
                     crashes? Abort
                     reaches |virtual_memory|::OsPageMemory
                     terminates by total - index {
-                    transition index >= total {
+                    let outcome: |bytes|::DynamicBytes = match index >= total {
                         true -> work_buffer,
                         false -> {
                             let row: BranchRow = row_table_get(rows, index);
@@ -4815,7 +4875,8 @@ public machine run_cli(
                                 false -> append_fail_lines(rows, total, index + 1u64, names, results_list, move work_buffer)
                             }
                         }
-                    }
+                    };
+                    outcome
                 }
             }
         }
@@ -4833,7 +4894,7 @@ public machine run_cli(
             reaches |virtual_memory|::OsPageMemory {
             let init_buffer: |bytes|::DynamicBytes = alloc_set("[");
             let out: |bytes|::DynamicBytes = step_json(rows, total, 0u64, names, shas, notes_list, results_list, move init_buffer);
-            match total > 0u64 {
+            transition total > 0u64 {
                 true -> replace_or_append(move out, "\n]"),
                 false -> replace_or_append(move out, "]")
             }
@@ -4853,7 +4914,7 @@ public machine run_cli(
                 crashes? Abort
                 reaches |virtual_memory|::OsPageMemory
                 terminates by total - index {
-                transition index >= total {
+                let outcome: |bytes|::DynamicBytes = match index >= total {
                     true -> work_buffer,
                     false -> {
                         let row: BranchRow = row_table_get(rows, index);
@@ -4918,7 +4979,8 @@ public machine run_cli(
                         let json_step_9: |bytes|::DynamicBytes = replace_or_append(move json_step_8, "  }");
                         step_json(rows, total, index + 1u64, names, shas, notes_list, results_list, move json_step_9)
                     }
-                }
+                };
+                outcome
             }
         }
 
@@ -4929,10 +4991,11 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory {
-            match |bytes|::buffer_append_bytes(move work_buffer, slice_text) {
+            let outcome: |bytes|::DynamicBytes = match |bytes|::buffer_append_bytes(move work_buffer, slice_text) {
                 |bytes|::BufferAppendOutcome::Ok { buffer as ready_buffer } -> ready_buffer,
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed_bytes_buffer } -> failed_bytes_buffer
-            }
+            };
+            outcome
         }
 
         machine append_table_rows(
@@ -4946,7 +5009,7 @@ public machine run_cli(
             crashes? Abort
             reaches |virtual_memory|::OsPageMemory
             terminates by 9u64 - cat {
-            transition cat >= 9u64 {
+            let outcome: |bytes|::DynamicBytes = match cat >= 9u64 {
                 true -> work_buffer,
                 false -> {
                     let deletes: bool8 = cat == CATEGORY_MERGED_PR || cat == CATEGORY_CLOSED_PR || cat == CATEGORY_ANCESTOR || cat == CATEGORY_EXPLICIT
@@ -4966,7 +5029,8 @@ public machine run_cli(
                     let report_step_6: |bytes|::DynamicBytes = replace_or_append(move report_step_5, " |\n");
                     append_table_rows(cat_counts, include_unmerged, cat + 1u64, move report_step_6)
                 }
-            }
+            };
+            outcome
         }
 
         machine write_all_checked(
@@ -4976,14 +5040,15 @@ public machine run_cli(
             blocks?
             terminates?
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-            transition |byte_obs|::no_nul(path) {
+            let outcome: bool8 = match |byte_obs|::no_nul(path) {
                 false -> false,
                 true ->
                     match blocks? |filesystem|::Filesystem::write_all(path as + |fs_paths|::Path, content) {
                         |filesystem|::UnitResult::Ok -> true,
                         |filesystem|::UnitResult::Error { kind as _ } -> false
                     }
-            }
+            };
+            outcome
         }
 
         machine write_out_file(
@@ -4996,7 +5061,7 @@ public machine run_cli(
             crashes? Trap
             crashes? Abort
             reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(512u64) {
+            let outcome: bool8 = match |bytes|::buffer_allocate(512u64) {
                 |bytes|::BufferCreateOutcome::Failed -> false,
                 |bytes|::BufferCreateOutcome::Ok { buffer as project_path_buffer } ->
                     match |bytes|::path_join_to_buffer(move project_path_buffer, out_dir, file_name, |host_platform|::HostPlatform::is_windows()) {
@@ -5011,7 +5076,8 @@ public machine run_cli(
                             wrote
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 }

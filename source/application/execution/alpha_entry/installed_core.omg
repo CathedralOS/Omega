@@ -31,13 +31,14 @@ public machine check(
     let start: u64 = header.build_offset +| 4;
     let core: [u8; 32] = snapshot();
     let result: Check = compare(bytes, start, @core, 0);
-    transition result.current && header.build_kind == |request|::BUILD_DEFAULT {
+    let outcome: Check = match result.current && header.build_kind == |request|::BUILD_DEFAULT {
         false -> result,
         true -> {
             let expected: [u8; 32] = default_build();
             compare(bytes, start +| |request|::OCREQ_COMMITMENT_BYTES, @expected, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine compare(
@@ -47,7 +48,8 @@ machine compare(
     index: u64
 ) -> Check
     requires index <= 32
-    terminates by 32 - index {
+    terminates by 32 - index
+{
     let position: u64 = start +| index;
     transition {
         index == 32 -> Check { current: true, .. },

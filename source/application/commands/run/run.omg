@@ -122,10 +122,11 @@ machine present_execution_exit(
         |exec_policy|::TerminalOutcomeKind::Failed -> |run_policy|::RunOutcomeKind::Failed
     };
     let exit_code: i32 = |run_policy|::present_terminal_exit_status(run_outcome, run_status, external_code);
-    match |exec_policy|::is_termination_complete(termination_kind) {
+    let outcome: i32 = match |exec_policy|::is_termination_complete(termination_kind) {
         true -> exit_code,
         false -> |run_policy|::RUN_FAILURE_EXIT
-    }
+    };
+    outcome
 }
 
 // The neutral runner stops on the first host effect. Only terminal events
@@ -140,10 +141,10 @@ machine present(
     blocks?
     terminates?
 {
-    transition outputs_arg_index == 0 {
+    let outcome: i32 = match outputs_arg_index == 0 {
         true -> execution_result(event, target),
         false -> {
-            transition event {
+            match event {
                 |engine|::RunEvent::CompleteUnit -> blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Returned, 0i32, ""),
                 |engine|::RunEvent::ExternalCompletion { boundary_id as _, kind as _, code } ->
                     blocks? write_termination(outputs_arg_index, |exec_policy|::PsiTerminationKind::Exited, code, ""),
@@ -162,7 +163,8 @@ machine present(
                 _ -> execution_result(event, target)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_termination(
@@ -177,10 +179,11 @@ machine write_termination(
 {
     mutable record: [u8; 288];
     let formatted: |obs_fmt|::FormatResult = |exec_entry|::format_termination_tsv(@mutable record[..], kind, code, detail);
-    transition formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
+    let outcome: i32 = match formatted.status == |obs_fmt|::FMT_OK && formatted.len <= record.length {
         true -> blocks? |observation|::write(outputs_arg_index, "", "", @record[..formatted.len], |exec_policy|::is_termination_complete(kind)),
         false -> |run_policy|::RUN_FAILURE_EXIT
-    }
+    };
+    outcome
 }
 
 machine execution_result(
@@ -189,7 +192,7 @@ machine execution_result(
 ) -> i32
     reaches |process|::StandardError
 {
-    transition ev {
+    let outcome: i32 = match ev {
         |engine|::RunEvent::NoTargetEntry -> {
             |err|::ErrorConsole::write_line("Psi compile FAILED:");
             |err|::ErrorConsole::write("  error: target `");
@@ -265,7 +268,8 @@ machine execution_result(
                 0i32
             )
         }
-    }
+    };
+    outcome
 }
 
 machine cpu_observations(
@@ -274,10 +278,11 @@ machine cpu_observations(
 ) -> |vmst|::CpuFeatureObservations
     reaches none
 {
-    match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
+    let outcome: |vmst|::CpuFeatureObservations = match |host_cpu|::admits_host_observations(|hosted|::HostTarget::profile(), target, contained) {
         true -> |vmst|::CpuFeatureObservations::Observed { features: |host_cpu|::capture() },
         false -> |vmst|::CpuFeatureObservations::Absent
-    }
+    };
+    outcome
 }
 
 // Slot zero holds the executable name. Resolve explicit targets after artifact
@@ -288,12 +293,12 @@ machine run_target(
     reaches |process|::ProcessArguments + |process|::StandardError
 {
     mutable text: [u8; 4096];
-    transition target_arg_index == 0 {
+    let outcome: u8 = match target_arg_index == 0 {
         true -> |hosted|::HostTarget::profile(),
         false ->
             match |argv|::ProcessArgumentReader::read_argument(target_arg_index, @mutable text[..]) {
                 |argv|::ArgumentRead::Ok { length } -> {
-                    transition length <= text.length {
+                    match length <= text.length {
                         true -> {
                             let name: @[u8] = @text[..length];
                             let profile: u8 = |targets|::profile_from_target_name(name);
@@ -316,7 +321,8 @@ machine run_target(
                 },
                 _ -> |targets|::PROFILE_NONE
             }
-    }
+    };
+    outcome
 }
 
 machine execute_saved_checked(
@@ -335,7 +341,7 @@ machine execute_saved_checked(
     blocks?
     terminates?
 {
-    transition !|decode|::prepare_with_limits(dec_scratch, artifact_bytes, limits) {
+    let outcome: i32 = match !|decode|::prepare_with_limits(dec_scratch, artifact_bytes, limits) {
         true -> guest_failure("virtual memory allocation failed"),
         false ->
             match |storage|::create_catalog_buffers() {
@@ -362,7 +368,8 @@ machine execute_saved_checked(
                     status
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine execute_saved_with_catalog(
@@ -383,7 +390,7 @@ machine execute_saved_with_catalog(
     terminates?
 {
     let length: u64 = artifact_bytes.length;
-    match |engine|::read_catalog_for_execution(
+    let outcome: i32 = match |engine|::read_catalog_for_execution(
             artifact_bytes,
             limits,
             |db|::as_mut_slice::<|prefix|::IdentitySlot>(@mutable dec_scratch.identities),
@@ -395,14 +402,8 @@ machine execute_saved_with_catalog(
         |mi|::ModuleInspection::Module { summary } -> {
             let sem_start: u64 = summary.sections.semantic_start;
             let sem_len: u64 = summary.sections.semantic_len;
-            transition |diag_policy|::validate_semantic_section_bounds(
-                    summary.matched_seal_count,
-                    summary.seal_count,
-                    sem_start,
-                    sem_len,
-                    length,
-                    artifact_capacity
-                ) && sem_start <= length && sem_len <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
+            match |diag_policy|::validate_semantic_section_bounds(summary.matched_seal_count, summary.seal_count, sem_start, sem_len, length, artifact_capacity)
+                    && sem_start <= length && sem_len <= length - sem_start && summary.expanded_length == scratch.runtime.tables.expanded.layout.length {
                 false -> {
                     |err|::ErrorConsole::write_line("compilation failed");
                     |err|::ErrorConsole::write_line("  error: unmatched proof obligation seal or malformed semantic section");
@@ -424,7 +425,7 @@ machine execute_saved_with_catalog(
                         |run_policy|::SavedProgramRoute::Contained ->
                             |exec_policy|::admit_contained_execution(product_run.options.has_work_budget, product_run.options.work_budget)
                     };
-                    transition {
+                    match {
                         !contained_admitted -> {
                             |err|::ErrorConsole::write_line("Psi execution FAILED: contained execution policy refused");
                             |run_policy|::RUN_FAILURE_EXIT
@@ -438,10 +439,10 @@ machine execute_saved_with_catalog(
                             let target: u8 = run_target(product_run.options.target_arg_index);
                             let host_profile: u8 = |hosted|::HostTarget::profile();
                             let host_windows: bool8 = host_profile == |targets|::PROFILE_WINDOWS_X64 || host_profile == |targets|::PROFILE_WINDOWS_ARM64;
-                            transition {
+                            match {
                                 target == |targets|::PROFILE_NONE -> |run_policy|::compile_failure_exit_status(true, false),
                                 _ -> {
-                                    transition blocks? |host_packages|::check_configured_host_packages(host_windows, target) {
+                                    match blocks? |host_packages|::check_configured_host_packages(host_windows, target) {
                                         |host_packages|::HostPackageCheck::Refused -> |run_policy|::RUN_FAILURE_EXIT,
                                         |host_packages|::HostPackageCheck::Ready { configured as _, bindings } -> {
                                             let no_publication: [|native|::Published; 0] = [];
@@ -490,7 +491,8 @@ machine execute_saved_with_catalog(
             |inspection_error|::report(refusal);
             |run_policy|::compile_failure_exit_status(true, false)
         }
-    }
+    };
+    outcome
 }
 
 machine run_in_scratch(
@@ -508,7 +510,7 @@ machine run_in_scratch(
     blocks?
     terminates?
 {
-    transition !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
+    let outcome: i32 = match !|exec_policy|::validate_work_budget(product_run.options.has_work_budget, product_run.options.work_budget) {
         true -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: --psi-work-budget requires a positive u64");
             |run_policy|::RUN_FAILURE_EXIT
@@ -526,7 +528,7 @@ machine run_in_scratch(
                 |saved|::Result::Ok { length } -> {
                     let caller_size_ok: bool8 = |run_policy|::check_artifact_read_size(has_max_bytes, max_bytes, length) in |run_policy|::ArtifactReadStatus::WithinLimit;
                     let buffer_size_ok: bool8 = |report_metrics|::artifact_bytes_within_limit(length, length, true, artifact_bytes.length);
-                    transition caller_size_ok && buffer_size_ok && length <= artifact_bytes.length {
+                    match caller_size_ok && buffer_size_ok && length <= artifact_bytes.length {
                         false -> {
                             |err|::ErrorConsole::write_line("compilation failed");
                             |err|::ErrorConsole::write_line("  error: saved Psi exceeds workspace buffer capacity");
@@ -558,7 +560,8 @@ machine run_in_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_in_scratch_slots(
@@ -576,7 +579,7 @@ machine run_in_scratch_slots(
     blocks?
     terminates?
 {
-    transition slots.length > 0u64 {
+    let outcome: i32 = match slots.length > 0u64 {
         false -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: execution workspace initialization failed");
             |run_policy|::RUN_FAILURE_EXIT
@@ -593,7 +596,8 @@ machine run_in_scratch_slots(
                 dec_scratch,
                 artifact_bytes
             )
-    }
+    };
+    outcome
 }
 
 machine run_artifact_with_buffer(
@@ -609,14 +613,14 @@ machine run_artifact_with_buffer(
     blocks?
     terminates?
 {
-    transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
+    let outcome: i32 = match allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
             |run_policy|::RUN_FAILURE_EXIT
         },
         |db|::CreateOutcome::Ok { buffer } -> {
             mutable active: |db|::DynamicBuffer<u8> = move buffer;
-            transition |decode|::allocate() {
+            match |decode|::allocate() {
                 |decode|::Allocation::Failed -> {
                     |db|::release::<u8>(move active);
                     |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
@@ -641,7 +645,8 @@ machine run_artifact_with_buffer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_artifact(
@@ -658,7 +663,7 @@ public machine run_artifact(
     crashes? Trap
     crashes? Abort
 {
-    transition {
+    match {
         product_run.options.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
@@ -668,7 +673,7 @@ public machine run_artifact(
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
         },
         _ -> {
-            transition |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
+            match |vm_pages|::allocate_zeroed::<RunScratch>(1u64) {
                 |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                     mutable storage: |vm_pages|::PageBuffer<RunScratch> = move owned;
                     let exit_code: i32 = blocks? run_artifact_with_buffer(
@@ -694,7 +699,7 @@ public machine run_artifact(
                 }
             }
         }
-    }
+    };
 }
 
 // Process arguments are read literally, after Build has finished. Keep
@@ -723,7 +728,7 @@ machine allocate_guest_arguments(
 ) -> GuestArgumentsOutcome
     reaches |vmem|::OsPageMemory
 {
-    transition |db|::allocate::<|views|::FieldSpan>(64u64) {
+    let outcome: GuestArgumentsOutcome = match |db|::allocate::<|views|::FieldSpan>(64u64) {
         |db|::CreateOutcome::Failed -> GuestArgumentsOutcome::Failed,
         |db|::CreateOutcome::Ok { buffer as spans } ->
             match allocate_bytes_buffer(4096u64) {
@@ -736,7 +741,8 @@ machine allocate_guest_arguments(
                         buffers: GuestArgumentsBuffers { spans: move spans, bytes: move bytes }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine read_one_arg(
@@ -746,7 +752,7 @@ machine read_one_arg(
 ) -> |argv|::ArgumentRead
     reaches |process|::ProcessArguments
 {
-    match used <= buf.length {
+    transition used <= buf.length {
         true -> |argv|::ProcessArgumentReader::read_argument(index, @mutable buf[used..]),
         false -> |argv|::ArgumentRead::Error
     }
@@ -762,7 +768,7 @@ machine read_guest(
     requires first <= end
     terminates?
 {
-    transition first == end {
+    let outcome: bool8 = match first == end {
         true -> |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, used),
         false -> {
             let current_len: u64 = |db|::len::<u8>(@guest.bytes);
@@ -770,27 +776,27 @@ machine read_guest(
                 true -> current_len - used,
                 false -> 0u64
             };
-            transition available == 0u64 {
+            match available == 0u64 {
                 true -> {
                     let target: u64 = used +| 4096u64;
-                    transition |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, target) {
+                    match |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, target) {
                         true -> read_guest(first, end, used, guest),
                         false -> false
                     }
                 },
                 false -> {
                     let item: |argv|::ArgumentRead = read_one_arg(first, used, |db|::as_mut_slice::<u8>(@mutable guest.bytes));
-                    transition item {
+                    match item {
                         |argv|::ArgumentRead::InsufficientStorage { required } -> {
                             let needed: u64 = used +| required;
-                            transition needed > current_len && |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, needed) {
+                            match needed > current_len && |db|::resize_zeroed_in_place::<u8>(@mutable guest.bytes, needed) {
                                 true -> read_guest(first, end, used, guest),
                                 false -> false
                             }
                         },
                         |argv|::ArgumentRead::Ok { length } -> {
                             let next_used: u64 = used +| length;
-                            transition next_used >= used && next_used <= current_len && |db|::push_in_place::<|views|::FieldSpan>(
+                            match next_used >= used && next_used <= current_len && |db|::push_in_place::<|views|::FieldSpan>(
                                     @mutable guest.spans,
                                     |views|::FieldSpan { offset: used, length: length }
                                 ) {
@@ -803,7 +809,8 @@ machine read_guest(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data SourceRunScratch {
@@ -849,7 +856,7 @@ machine compile_and_run(
     crashes? Abort
 {
     |bound|::begin(@mutable scratch.bound);
-    transition !|project|::parse_initial_source(
+    let outcome: i32 = match !|project|::parse_initial_source(
             |project|::SourceCommand::Run,
             display_path,
             source,
@@ -866,10 +873,10 @@ machine compile_and_run(
             request.check_only = tests;
             let plan: |planner|::SelectedStage = |facade|::select_target_stage(scratch.roots, logical_path, target, request);
             let slot: |targets|::EntrySlotInfo = plan.default_main_slot;
-            transition {
+            match {
                 plan.status != |planner|::PLAN_OK -> source_failure(|planner|::plan_status_message(plan.status)),
                 plan.stage_selection.has_build_root -> {
-                    transition |page_slabs|::allocate_project() {
+                    match |page_slabs|::allocate_project() {
                         |page_slabs|::ProjectAllocation::Failed -> source_failure("virtual memory allocation failed"),
                         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
@@ -904,7 +911,7 @@ machine compile_and_run(
                 slot.exists && (slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_PRIMARY || slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP || slot.visible_param_count != 0) ->
                     execution_result(|engine|::RunEvent::NoTargetEntry, target),
                 _ -> {
-                    transition |page_slabs|::allocate_root() {
+                    match |page_slabs|::allocate_root() {
                         |page_slabs|::Allocation::Failed -> source_failure("virtual memory allocation failed"),
                         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
                             mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
@@ -937,7 +944,8 @@ machine compile_and_run(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finish_checked_source(
@@ -958,7 +966,7 @@ machine finish_checked_source(
     crashes? Trap
     crashes? Abort
 {
-    match {
+    let outcome: i32 = match {
         !checked -> source_failure("could not check the selected source"),
         // Without a Build there is no registration authority. An
         // empty test plan checks the product and never runs main.
@@ -985,7 +993,8 @@ machine finish_checked_source(
                 artifact_bytes
             )
         }
-    }
+    };
+    outcome
 }
 
 // A freshly compiled CLI entry has a checked machine binding. A reopened
@@ -1015,7 +1024,7 @@ machine launch_guest(
     let spans: @[|views|::FieldSpan] = |db|::as_slice::<|views|::FieldSpan>(@guest.spans);
     let bytes: @[u8] = |db|::as_slice::<u8>(@guest.bytes);
     let name: @[u8] = |targets|::profile_target_name(target);
-    transition program {
+    let outcome: |engine|::RunEvent = match program {
         GuestProgram::Published { publication, linux_cli } -> {
             vm.cpu_observations = cpu_observations(target, false);
             |engine|::execute_compilation(
@@ -1064,7 +1073,8 @@ machine launch_guest(
                 vm
             )
         }
-    }
+    };
+    outcome
 }
 
 machine guest_failure(
@@ -1099,7 +1109,7 @@ machine execute_guest(
     let first: u64 = product_run.options.guest_first;
     let end: u64 = product_run.options.guest_end;
     let retained: bool8 = first <= end && read_guest(first, end, 0u64, guest);
-    transition retained && |db|::len::<|views|::FieldSpan>(@guest.spans) == end -| first {
+    let outcome: i32 = match retained && |db|::len::<|views|::FieldSpan>(@guest.spans) == end -| first {
         false -> {
             guest_failure("could not retain process arguments")
         },
@@ -1113,7 +1123,7 @@ machine execute_guest(
                     let enabled: bool8 = product_run.options.run_dir_mapping_count != 0 || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_X64
                         || |hosted|::HostTarget::profile() == |targets|::PROFILE_LINUX_ARM64;
                     let active: |mounts|::Installation = blocks? |mounts|::install(@mutable product_run.directories, enabled);
-                    transition enabled && active in |mounts|::Installation::Absent {
+                    match enabled && active in |mounts|::Installation::Absent {
                         true -> {
                             |mounts|::finish(move active);
                             |storage|::release_interpreter_state(move vm);
@@ -1155,7 +1165,8 @@ machine execute_guest(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_guest(
@@ -1176,7 +1187,7 @@ machine run_guest(
     blocks?
     terminates?
 {
-    transition allocate_guest_arguments() {
+    let outcome: i32 = match allocate_guest_arguments() {
         GuestArgumentsOutcome::Failed -> guest_failure("virtual memory allocation failed"),
         GuestArgumentsOutcome::Ok { buffers as owned } -> {
             mutable guest: GuestArgumentsBuffers = move owned;
@@ -1198,7 +1209,8 @@ machine run_guest(
             release_guest_arguments(move guest);
             code
         }
-    }
+    };
+    outcome
 }
 
 machine run_cli_entry(
@@ -1217,7 +1229,7 @@ machine run_cli_entry(
     crashes? Trap
 {
     let slot: |targets|::EntrySlotInfo = scratch.bound.slot;
-    transition {
+    let outcome: i32 = match {
         !slot.exists || slot.owner != target || slot.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE || slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
             source_failure("invalid Linux CLI entry slot"),
         slot.visible_param_count != 1 || slot.visible_param_roles[0] != |targets|::ROOT_ROLE_PROCESS_ARGUMENTS ->
@@ -1251,7 +1263,8 @@ machine run_cli_entry(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both source entry forms use the companions from this exact publication.
@@ -1272,7 +1285,7 @@ machine execute_source(
     terminates?
 {
     let bindings: @[|native|::Published] = |frontend|::published_bindings(workspace);
-    transition {
+    let outcome: i32 = match {
         !published.ok || published.written == 0 || published.written > artifact_bytes.length ->
             source_failure("could not compile the selected program entry to checked Psi"),
         !|decode|::prepare(dec_scratch, @artifact_bytes[..published.written]) -> source_failure("virtual memory allocation failed"),
@@ -1301,7 +1314,8 @@ machine execute_source(
                     code
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine run_source_with_workspaces(
@@ -1324,20 +1338,20 @@ machine run_source_with_workspaces(
     let host: u8 = |hosted|::HostTarget::profile();
     let windows: bool8 = host == |targets|::PROFILE_WINDOWS_X64 || host == |targets|::PROFILE_WINDOWS_ARM64;
     mutable resolved: [u8; 8192];
-    transition {
+    let outcome: i32 = match {
         target == |targets|::PROFILE_NONE -> 200i32,
         _ -> {
             let prepared: |staged|::Preparation = blocks? |staged|::prepare(|entries|::staged_entry(path, windows), path, windows, @mutable resolved[..]);
             let admitted: |catalog|::Admission = blocks? |catalog|::admit(inventory, prepared, @mutable resolved[..], |catalog|::Mode::Run);
-            transition admitted {
+            match admitted {
                 |catalog|::Admission::Refused -> |run_policy|::compile_failure_exit_status(true, false),
                 |catalog|::Admission::Selected { entry } -> {
-                    transition entry {
+                    match entry {
                         |staged|::Preparation::Ready { root_end, name_start, end } -> {
-                            transition {
+                            match {
                                 root_end > name_start || name_start >= end || end > resolved.length -> source_failure("invalid source path"),
                                 _ -> {
-                                    transition blocks? |input|::read(@resolved[..end]) {
+                                    match blocks? |input|::read(@resolved[..end]) {
                                         |input|::Result::Loaded { buffer, length } -> {
                                             let storage: @[u8] = |input|::as_slice(@buffer);
                                             let code: i32 = match length <= storage.length {
@@ -1377,7 +1391,8 @@ machine run_source_with_workspaces(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_build_with_slabs(
@@ -1404,7 +1419,7 @@ machine run_build_with_slabs(
     crashes? Trap
     crashes? Abort
 {
-    transition blocks? |project|::retain_build(
+    let outcome: i32 = match blocks? |project|::retain_build(
             |project|::SourceCommand::Run,
             display_path,
             source,
@@ -1417,7 +1432,7 @@ machine run_build_with_slabs(
         ) {
         false -> |run_policy|::compile_failure_exit_status(true, false),
         true -> {
-            transition allocate_bytes_buffer(0u64) {
+            match allocate_bytes_buffer(0u64) {
                 |db|::CreateOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
                 |db|::CreateOutcome::Ok { buffer } -> {
                     mutable library_bytes: |db|::DynamicBuffer<u8> = move buffer;
@@ -1444,7 +1459,8 @@ machine run_build_with_slabs(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_build_with_library_bytes(
@@ -1471,7 +1487,7 @@ machine run_build_with_library_bytes(
     crashes? Trap
     crashes? Abort
 {
-    transition |project|::allocate_build_buffers() {
+    let selected_outcome: i32 = match |project|::allocate_build_buffers() {
         |project|::BuildBuffersOutcome::Failed -> |run_policy|::compile_failure_exit_status(true, false),
         |project|::BuildBuffersOutcome::Ok { buffers as owned_buffers } -> {
             mutable build_buffers: |project|::BuildBuffers = move owned_buffers;
@@ -1496,7 +1512,7 @@ machine run_build_with_library_bytes(
                 @mutable slabs.query,
                 @mutable build_buffers
             );
-            transition tests {
+            match tests {
                 true -> {
                     let build: |project|::RegisteredBuild = |project|::RegisteredBuild {
                         command: |project|::SourceCommand::Run,
@@ -1524,7 +1540,7 @@ machine run_build_with_library_bytes(
                         @mutable scratch.bound,
                         @mutable build_buffers
                     );
-                    transition test_outcome in |project|::TestGroupOutcome::Failed {
+                    match test_outcome in |project|::TestGroupOutcome::Failed {
                         true -> {
                             |project|::release_build_buffers(move build_buffers);
                             |run_policy|::compile_failure_exit_status(true, false)
@@ -1569,10 +1585,10 @@ machine run_build_with_library_bytes(
                         @mutable slabs.bound_checked
                     );
                     |project|::release_build_buffers(move build_buffers);
-                    transition ready {
+                    match ready {
                         false -> |run_policy|::compile_failure_exit_status(true, false),
                         true -> {
-                            transition scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                            match scratch.bound.slot.schema == |targets|::ENTRY_SCHEMA_LINUX_CLI_APP {
                                 true ->
                                     blocks? run_cli_entry(
                                         target,
@@ -1610,7 +1626,8 @@ machine run_build_with_library_bytes(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine publish_bound_with_pool(
@@ -1641,10 +1658,10 @@ machine run_source_in_slots(
     crashes? Trap
     crashes? Abort
 {
-    transition {
+    let outcome: i32 = match {
         slots.length == 0 -> source_failure("could not initialize source workspace"),
         _ -> {
-            transition |frontend|::stage06_workspace_create() {
+            match |frontend|::stage06_workspace_create() {
                 |frontend|::Stage06WorkspaceCreateOutcome::Failed -> source_failure("virtual memory allocation failed"),
                 |frontend|::Stage06WorkspaceCreateOutcome::Ok { workspace as owned_stage06 } -> {
                     mutable stage06: |frontend|::Stage06Workspace = move owned_stage06;
@@ -1664,7 +1681,8 @@ machine run_source_in_slots(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_source_with_buffer(
@@ -1682,7 +1700,7 @@ machine run_source_with_buffer(
     crashes? Trap
     crashes? Abort
 {
-    transition allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
+    let outcome: i32 = match allocate_bytes_buffer(RUN_ARTIFACT_INITIAL_BYTES) {
         |db|::CreateOutcome::Failed -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: virtual memory allocation failed");
             |run_policy|::RUN_FAILURE_EXIT
@@ -1693,7 +1711,8 @@ machine run_source_with_buffer(
             |db|::release::<u8>(move active);
             code
         }
-    }
+    };
+    outcome
 }
 
 public machine run_source(
@@ -1708,7 +1727,7 @@ public machine run_source(
     crashes? Trap
     crashes? Abort
 {
-    transition {
+    match {
         product_run.options.build_dir_mapping_count > 0u64 -> {
             |err|::ErrorConsole::write_line("Psi execution FAILED: the hosted Build cannot install live directory mappings");
             |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
@@ -1724,13 +1743,13 @@ public machine run_source(
         _ -> {
             let mode_valid: bool8 = |run_policy|::validate_compilation_mode_inputs(false, false, false) in |run_policy|::CompilationInputStatus::Valid
                 && |run_policy|::compiled_product_matches_request(|run_policy|::ExecutionProductKind::Runtime, |run_policy|::ExecutionProductKind::Runtime);
-            transition !mode_valid {
+            match !mode_valid {
                 true -> {
                     |err|::ErrorConsole::write_line("Psi execution FAILED: source execution policy rejected");
                     |process_exit|::ProcessExit::exit_process(|run_policy|::RUN_FAILURE_EXIT);
                 },
                 false -> {
-                    transition |vm_pages|::allocate_zeroed::<SourceRunScratch>(1u64) {
+                    match |vm_pages|::allocate_zeroed::<SourceRunScratch>(1u64) {
                         |vm_pages|::ZeroedAllocation::Ready { storage as owned } -> {
                             mutable storage: |vm_pages|::PageBuffer<SourceRunScratch> = move owned;
                             let budget: u64 = match tests {
@@ -1762,5 +1781,5 @@ public machine run_source(
                 }
             }
         }
-    }
+    };
 }

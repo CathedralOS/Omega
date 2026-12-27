@@ -113,7 +113,7 @@ machine require_ok(
     ensures cond
     crashes? Trap
 {
-    match cond {
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -248,13 +248,13 @@ machine put_zero_u32_list(
     terminates by remaining_lists
     crashes? Trap
 {
-    transition remaining_lists == 0u64 {
+    match remaining_lists == 0u64 {
         true -> {},
         false -> {
             put_u32(writer, target, 0u32);
             put_zero_u32_list(writer, target, remaining_lists - 1u64)
         }
-    }
+    };
 }
 
 machine put_domain(
@@ -834,7 +834,7 @@ machine build_evidence_section(
 {
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
     require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 12u64, @fp[..]).ok);
-    match with_seal {
+    let outcome: u64 = match with_seal {
         false -> {
             require_ok(|bytes|::write_u32(@mutable bufs.evidence_buf[..], 44u64, 0u32).ok);
             48u64
@@ -853,7 +853,8 @@ machine build_evidence_section(
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 98u64, @digest[..]).ok);
             130u64
         }
-    }
+    };
+    outcome
 }
 
 machine wrap_v4_artifact(
@@ -890,7 +891,7 @@ machine wrap_v4_artifact(
         }
     };
     let empty_dbg: [u8; 1] = "\0";
-    transition encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
+    let outcome: u64 = match encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
         false -> {
             crash Trap;
         },
@@ -904,21 +905,22 @@ machine wrap_v4_artifact(
                 @bufs.pub_sec_buf[0u64..pub_len],
                 @mutable bufs.artifact[..]
             );
-            transition art.status == |env|::ENV_OK && art.written <= 8192u64 {
+            match art.status == |env|::ENV_OK && art.written <= 8192u64 {
                 true -> art.written,
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal(
     left: @[u8],
     right: @[u8]
 ) -> bool8 {
-    match left.length == right.length {
+    transition left.length == right.length {
         false -> false,
         true -> eq_loop(left, right, 0u64)
     }
@@ -956,7 +958,7 @@ machine expect_segment(
             require_ok(slices_equal(@actual[start..end], expected));
             $position = end;
         }
-    }
+    };
 }
 
 // Verify every single emitted line of the populated module report byte-for-byte.
@@ -1157,7 +1159,7 @@ machine malformed_report(
         requires left.length == right.length && index <= left.length
         terminates by left.length - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == left.length -> changed,
             left[index] == right[index] -> replace_one(left, right, invalid, index + 1, changed),
             changed || left[index] == invalid || right[index] == invalid -> false,
@@ -1165,7 +1167,8 @@ machine malformed_report(
                 left[index] = invalid;
                 replace_one(left, right, invalid, index + 1, true)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1227,7 +1230,7 @@ machine check_operation_report(
         _ -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_module_report_structural_case_membership(
@@ -3279,7 +3282,7 @@ public machine test_local_descriptor_and_boundary_calls(
             require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 1));
             require_ok(!|report|::matches_execution_calls(bytes, @summary, @bufs.slices.callable_descriptors[..], @bufs.slices.machines[..], 2));
         }
-    }
+    };
 
     machine put_call(
         writer: @mutable |wire|::WireWriter,

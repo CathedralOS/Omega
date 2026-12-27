@@ -51,13 +51,14 @@ machine applied_variant_type(
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32 {
     let owner: u32 = |tside|::type_data_a(@typed.pool, sym_ty);
-    transition |tside|::is_variant(typed, sym) && application.arguments.count > 0u32 && application.member.arena_index != 0u32 && |tside|::type_kind(
+    let outcome: u32 = match |tside|::is_variant(typed, sym) && application.arguments.count > 0u32 && application.member.arena_index != 0u32 && |tside|::type_kind(
             @typed.pool,
             sym_ty
         ) == |tside|::TY_KIND_DATA && owner != |rside|::SYMBOL_NONE {
         true -> |type_declarations|::lower_type_or_application(tables, resolved, |rel|::PageHandle { .. }, owner, application.arguments, typed),
         false -> sym_ty
-    }
+    };
+    outcome
 }
 
 machine is_address_bound_symbol(
@@ -65,7 +66,7 @@ machine is_address_bound_symbol(
     sym: u32
 ) -> bool8 {
     let slot: u64 = (sym -| 1u32) as u64;
-    transition {
+    let outcome: bool8 = match {
         sym == |rside|::SYMBOL_NONE || slot >= resolved.symbol_kind.length || |rside|::symbol_kind_get(resolved, slot) != |rside|::KIND_MATHEMATICAL_DEFINITION ->
             false,
         !|rside|::name_equals(@resolved.names, |rside|::symbol_name_get(resolved, slot), "Bound") -> false,
@@ -79,7 +80,8 @@ machine is_address_bound_symbol(
                 "address"
             )
         }
-    }
+    };
+    outcome
 }
 
 machine record_expression_result(
@@ -169,11 +171,11 @@ machine finish_expression_type(
     let handle: |rel|::PageHandle = work.handle;
     let expected_type: u32 = work.expected_type;
     let contract_embed: u32 = work.index;
-    transition handle.arena_index == 0u32 {
+    match handle.arena_index == 0u32 {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
         false -> {
             let slot: u64 = (handle.arena_index - 1u32) as u64;
-            transition slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::PAGE_ROW_LIMIT {
+            match slot < tables.expressions.count && slot < tables.expressions.nodes.length && slot < |tside|::PAGE_ROW_LIMIT {
                 false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0u64, 0u64, 0u32, 0u32),
                 true -> {
                     let span_start: u64 = |exprs|::expr_spans_get(@tables.expressions, slot).span.start as u64;
@@ -1083,7 +1085,7 @@ machine finish_expression_type(
                 }
             }
         }
-    }
+    };
 }
 
 machine check_runtime_invoke_use(
@@ -1107,7 +1109,7 @@ machine check_runtime_invoke_use(
     let is_static_callee: bool8 = (callee.arena_index == 0u32 || callee_is_name) && (effective_callee_kind == |rside|::KIND_MACHINE || effective_callee_kind == |rside|::KIND_STATE
         || effective_callee_kind == |rside|::KIND_BUILTIN_FUNCTION || effective_callee_kind == |rside|::KIND_GENERIC_PARAM || effective_callee_kind == |rside|::KIND_MATHEMATICAL_DEFINITION
         || effective_callee_kind == |rside|::KIND_REQUIREMENT_SELECTION);
-    match (is_runtime_invoke && is_static_callee) || (!is_runtime_invoke && !is_static_callee) {
+    transition (is_runtime_invoke && is_static_callee) || (!is_runtime_invoke && !is_static_callee) {
         true -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_NOT_CALLABLE, span_start, span_end, 0u32, callee_ty),
         false -> {}
     }
@@ -1209,7 +1211,7 @@ public machine stack_store<T [copy]>(
 machine release_lifetime_storage<T [copy]>(
     storage: LifetimeStorage<T>
 ) {
-    match move storage {
+    transition move storage {
         LifetimeStorage::Local -> {},
         LifetimeStorage::Wide { buffer } -> |dyn|::release::<T>(move buffer)
     }
@@ -1222,7 +1224,7 @@ machine store_value<T [copy]>(
     item: T
 ) -> bool8 {
     let inline: bool8 = $storage in LifetimeStorage::Local;
-    transition {
+    let outcome: bool8 = match {
         inline && index < local.length -> {
             local[index] = item;
             true
@@ -1263,7 +1265,8 @@ machine store_value<T [copy]>(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine ordinal_values<'view>(
@@ -1315,7 +1318,7 @@ machine push_unique_lifetime_ident(
     list: @mutable LifetimeScratch<|ids|::Identifier>,
     ident: |ids|::Identifier
 ) {
-    transition ident.kind != |ids|::IDENT_KIND_SOURCE_BACKED || contains_ident(source, lifetime_values::<|ids|::Identifier>(list), list.count, ident, 0u64) {
+    match ident.kind != |ids|::IDENT_KIND_SOURCE_BACKED || contains_ident(source, lifetime_values::<|ids|::Identifier>(list), list.count, ident, 0u64) {
         true -> {},
         false -> {
             let index: u64 = list.count;
@@ -1326,7 +1329,7 @@ machine push_unique_lifetime_ident(
                 false -> {}
             };
         }
-    }
+    };
 
     machine contains_ident(
         source: @|spelling_pool|::StringPool,
@@ -1337,11 +1340,12 @@ machine push_unique_lifetime_ident(
     ) -> bool8
         terminates by limit -| entry_index
     {
-        transition {
+        let outcome: bool8 = match {
             entry_index >= limit || entry_index >= items.length -> false,
             lifetime_ident_equals(source, items[entry_index], target) -> true,
             _ -> contains_ident(source, items, limit, target, entry_index + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -1361,11 +1365,12 @@ machine lifetime_ident_list_contains(
     ) -> bool8
         terminates by limit -| entry_index
     {
-        transition {
+        let outcome: bool8 = match {
             entry_index >= limit || entry_index >= items.length -> false,
             lifetime_ident_equals(source, items[entry_index], target) -> true,
             _ -> scan(source, items, limit, target, entry_index + 1u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -1373,7 +1378,7 @@ public machine push_unique_ordinal(
     list: @mutable LifetimeScratch<u32>,
     ordinal: u32
 ) {
-    transition ordinal == |sig_life|::NO_LIFETIME_ORDINAL || contains (list, ordinal, 0u64) {
+    match ordinal == |sig_life|::NO_LIFETIME_ORDINAL || contains (list, ordinal, 0u64) {
         true -> {},
         false -> {
             let index: u64 = list.count;
@@ -1384,7 +1389,7 @@ public machine push_unique_ordinal(
                 false -> {}
             };
         }
-    }
+    };
 
     machine contains(
         list: @LifetimeScratch<u32>,
@@ -1410,10 +1415,11 @@ machine find_enclosing_lifetime_ordinal(
 ) -> u32 {
     let first: u64 = enclosing_params.start.arena_index as u64;
     let count: u64 = enclosing_params.count as u64;
-    transition count == 0u64 || first == 0u64 || first - 1u64 > tables.generics.lifetimes.length || count > tables.generics.lifetimes.length - (first - 1u64) {
+    let outcome: u32 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.generics.lifetimes.length || count > tables.generics.lifetimes.length - (first - 1u64) {
         true -> |sig_life|::NO_LIFETIME_ORDINAL,
         false -> scan(source, |dyn|::as_slice::<|ids|::Identifier>(@tables.generics.lifetimes), first - 1u64, count, 0u64, target)
-    }
+    };
+    outcome
 
     machine scan(
         source: @|spelling_pool|::StringPool,
@@ -1426,11 +1432,12 @@ machine find_enclosing_lifetime_ordinal(
         requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
         terminates by total - offset
     {
-        transition {
+        let outcome: u32 = match {
             offset >= total || offset >= 4294967295u64 -> |sig_life|::NO_LIFETIME_ORDINAL,
             lifetime_ident_equals(source, lifetimes[base + offset], target) -> offset as u32,
             _ -> scan(source, lifetimes, base, total, offset + 1u64, target)
-        }
+        };
+        outcome
     }
 }
 
@@ -1442,10 +1449,11 @@ machine find_lifetime_param_position(
 ) -> u64 {
     let first: u64 = params.start.arena_index as u64;
     let count: u64 = params.count as u64;
-    transition count == 0u64 || first == 0u64 || first - 1u64 > tables.generics.lifetimes.length || count > tables.generics.lifetimes.length - (first - 1u64) {
+    let outcome: u64 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.generics.lifetimes.length || count > tables.generics.lifetimes.length - (first - 1u64) {
         true -> count,
         false -> scan(source, |dyn|::as_slice::<|ids|::Identifier>(@tables.generics.lifetimes), first - 1u64, count, 0u64, target)
-    }
+    };
+    outcome
 
     machine scan(
         source: @|spelling_pool|::StringPool,
@@ -1458,11 +1466,12 @@ machine find_lifetime_param_position(
         requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
         terminates by total - offset
     {
-        transition {
+        let outcome: u64 = match {
             offset >= total -> total,
             lifetime_ident_equals(source, lifetimes[base + offset], target) -> offset,
             _ -> scan(source, lifetimes, base, total, offset + 1u64, target)
-        }
+        };
+        outcome
     }
 }
 
@@ -1474,7 +1483,7 @@ machine peel_constrained_type_ref(
     terminates by remaining_steps
 {
     let slot: u64 = (type_ref.arena_index -| 1u32) as u64;
-    transition {
+    let outcome: |rel|::PageHandle = match {
         remaining_steps == 0u64 || type_ref.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length ->
             type_ref,
         _ ->
@@ -1492,7 +1501,8 @@ machine peel_constrained_type_ref(
                 |types|::TypeReferenceNode::ConstExpression { .. } -> type_ref,
                 |types|::TypeReferenceNode::FixedArray { .. } -> type_ref
             }
-    }
+    };
+    outcome
 }
 
 machine unwrap_transparent_expr(
@@ -1503,7 +1513,7 @@ machine unwrap_transparent_expr(
     terminates by remaining_steps
 {
     let slot: u64 = (expression.arena_index -| 1u32) as u64;
-    transition {
+    let outcome: |rel|::PageHandle = match {
         remaining_steps == 0u64 || expression.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> expression,
         _ ->
             match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -1535,7 +1545,8 @@ machine unwrap_transparent_expr(
                 |exprs|::ExpressionNode::Unary { .. } -> expression,
                 |exprs|::ExpressionNode::Binary { .. } -> expression
             }
-    }
+    };
+    outcome
 }
 
 machine type_ref_pins_lifetime_behind_writable(
@@ -1576,10 +1587,11 @@ machine type_ref_pins_lifetime_behind_writable(
     ) -> bool8 {
         let first: u64 = span_handles.start.arena_index as u64;
         let count: u64 = span_handles.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.expressions.lifetimes.length || count > tables.expressions.lifetimes.length - (first - 1u64) {
+        let outcome: bool8 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.expressions.lifetimes.length || count > tables.expressions.lifetimes.length - (first - 1u64) {
             true -> false,
             false -> scan(source, |exprs|::expr_lifetimes_slice(@tables.expressions), first - 1u64, count, 0u64, target)
-        }
+        };
+        outcome
 
         machine scan(
             source: @|spelling_pool|::StringPool,
@@ -1592,11 +1604,12 @@ machine type_ref_pins_lifetime_behind_writable(
             requires base <= items.length && total <= items.length - base && offset <= total
             terminates by total - offset
         {
-            transition {
+            let outcome: bool8 = match {
                 offset >= total -> false,
                 lifetime_ident_equals(source, items[base + offset], target) -> true,
                 _ -> scan(source, items, base, total, offset + 1u64, target)
-            }
+            };
+            outcome
         }
     }
 
@@ -1608,10 +1621,11 @@ machine type_ref_pins_lifetime_behind_writable(
     ) -> bool8 {
         let first: u64 = span_handles.start.arena_index as u64;
         let count: u64 = span_handles.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.lifetimes.length || count > tables.type_references.lifetimes.length - (first - 1u64) {
+        let outcome: bool8 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.lifetimes.length || count > tables.type_references.lifetimes.length - (first - 1u64) {
             true -> false,
             false -> scan(source, |types|::tref_lifetimes_slice(@tables.type_references), first - 1u64, count, 0u64, target)
-        }
+        };
+        outcome
 
         machine scan(
             source: @|spelling_pool|::StringPool,
@@ -1624,11 +1638,12 @@ machine type_ref_pins_lifetime_behind_writable(
             requires base <= items.length && total <= items.length - base && offset <= total
             terminates by total - offset
         {
-            transition {
+            let outcome: bool8 = match {
                 offset >= total -> false,
                 lifetime_ident_equals(source, items[base + offset], target) -> true,
                 _ -> scan(source, items, base, total, offset + 1u64, target)
-            }
+            };
+            outcome
         }
     }
 
@@ -1639,7 +1654,7 @@ machine type_ref_pins_lifetime_behind_writable(
         writable: bool8,
         is_static_arg: bool8
     ) -> u64 {
-        transition handle.arena_index == 0u32 {
+        let outcome: u64 = match handle.arena_index == 0u32 {
             true -> len,
             false -> {
                 match stack_store::<TypePinWalkEntry>(
@@ -1655,7 +1670,8 @@ machine type_ref_pins_lifetime_behind_writable(
                     false -> len
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_static_args(
@@ -1685,14 +1701,15 @@ machine type_ref_pins_lifetime_behind_writable(
             requires offset <= total
             terminates by total - offset
         {
-            transition {
+            let outcome: u64 = match {
                 offset >= total || offset > 4294967295u64 || first > 4294967295u64 - offset -> len,
                 _ -> {
                     let arg_index: u64 = first + offset;
                     let next_len: u64 = push_pin(stack, len, |rel|::PageHandle { arena_index: arg_index as u32, generation: generation }, writable, true);
                     loop_static(generation, stack, next_len, first, total, offset + 1u64, writable)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1705,10 +1722,11 @@ machine type_ref_pins_lifetime_behind_writable(
     ) -> u64 {
         let first: u64 = span_handles.start.arena_index as u64;
         let count: u64 = span_handles.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.arguments.length || count > tables.type_references.arguments.length - (first - 1u64) {
+        let outcome: u64 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.arguments.length || count > tables.type_references.arguments.length - (first - 1u64) {
             true -> len,
             false -> loop_args(|types|::tref_arguments_slice(@tables.type_references), stack, len, first - 1u64, count, 0u64, writable)
-        }
+        };
+        outcome
 
         machine loop_args(
             arguments: @[|rel|::PageHandle],
@@ -1722,13 +1740,14 @@ machine type_ref_pins_lifetime_behind_writable(
             requires base <= arguments.length && total <= arguments.length - base && offset <= total
             terminates by total - offset
         {
-            transition {
+            let outcome: u64 = match {
                 offset >= total -> len,
                 _ -> {
                     let next_len: u64 = push_pin(stack, len, arguments[base + offset], writable, false);
                     loop_args(arguments, stack, next_len, base, total, offset + 1u64, writable)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -1749,7 +1768,7 @@ machine type_ref_pins_lifetime_behind_writable(
             false -> {}
         };
         let items: @[TypePinWalkEntry] = stack_values::<TypePinWalkEntry>(stack);
-        transition remaining_steps == 0u64 || len == 0u64 || len > items.length {
+        let outcome: bool8 = match remaining_steps == 0u64 || len == 0u64 || len > items.length {
             true -> false,
             false -> {
                 let entry: TypePinWalkEntry = items[len - 1u64];
@@ -1793,7 +1812,7 @@ machine type_ref_pins_lifetime_behind_writable(
                                 match |types|::tref_nodes_get(@tables.type_references, slot) {
                                     |types|::TypeReferenceNode::Reference { access, referee, lifetime } -> {
                                         let pins_here: bool8 = entry.behind_writable && lifetime_ident_equals(source, lifetime, target);
-                                        transition pins_here {
+                                        match pins_here {
                                             true -> true,
                                             false -> {
                                                 let next_writable: bool8 = entry.behind_writable || access == |semantics|::REF_MUTABLE || access == |semantics|::REF_WRITE_ONLY;
@@ -1804,7 +1823,7 @@ machine type_ref_pins_lifetime_behind_writable(
                                     },
                                     |types|::TypeReferenceNode::Generic { lifetime_arguments, arguments,.. } -> {
                                         let pins_here: bool8 = entry.behind_writable && type_lifetime_span_contains(source, tables, lifetime_arguments, target);
-                                        transition pins_here {
+                                        match pins_here {
                                             true -> true,
                                             false -> {
                                                 let next_len: u64 = push_generic_args(tables, stack, popped_len, arguments, entry.behind_writable);
@@ -1844,7 +1863,8 @@ machine type_ref_pins_lifetime_behind_writable(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1865,7 +1885,7 @@ machine collect_written_lifetimes_in_type_ref(
         len: u64,
         handle: |rel|::PageHandle
     ) -> u64 {
-        transition handle.arena_index == 0u32 {
+        let outcome: u64 = match handle.arena_index == 0u32 {
             true -> len,
             false -> {
                 match stack_store::<|rel|::PageHandle>(stack, len, handle) {
@@ -1873,7 +1893,8 @@ machine collect_written_lifetimes_in_type_ref(
                     false -> len
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_type_args(
@@ -1884,10 +1905,11 @@ machine collect_written_lifetimes_in_type_ref(
     ) -> u64 {
         let first: u64 = span_handles.start.arena_index as u64;
         let count: u64 = span_handles.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.arguments.length || count > tables.type_references.arguments.length - (first - 1u64) {
+        let outcome: u64 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.arguments.length || count > tables.type_references.arguments.length - (first - 1u64) {
             true -> len,
             false -> loop_args(|types|::tref_arguments_slice(@tables.type_references), stack, len, first - 1u64, count, 0u64)
-        }
+        };
+        outcome
 
         machine loop_args(
             arguments: @[|rel|::PageHandle],
@@ -1900,10 +1922,11 @@ machine collect_written_lifetimes_in_type_ref(
             requires base <= arguments.length && total <= arguments.length - base && offset <= total
             terminates by total - offset
         {
-            transition {
+            let outcome: u64 = match {
                 offset >= total -> len,
                 _ -> loop_args(arguments, stack, push_handle(stack, len, arguments[base + offset]), base, total, offset + 1u64)
-            }
+            };
+            outcome
         }
     }
 
@@ -1915,10 +1938,10 @@ machine collect_written_lifetimes_in_type_ref(
     ) {
         let first: u64 = span_handles.start.arena_index as u64;
         let count: u64 = span_handles.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.lifetimes.length || count > tables.type_references.lifetimes.length - (first - 1u64) {
+        match count == 0u64 || first == 0u64 || first - 1u64 > tables.type_references.lifetimes.length || count > tables.type_references.lifetimes.length - (first - 1u64) {
             true -> {},
             false -> loop_lifetimes(source, |types|::tref_lifetimes_slice(@tables.type_references), first - 1u64, count, 0u64, out)
-        }
+        };
 
         machine loop_lifetimes(
             source: @|spelling_pool|::StringPool,
@@ -1931,13 +1954,13 @@ machine collect_written_lifetimes_in_type_ref(
             requires base <= lifetimes.length && total <= lifetimes.length - base && offset <= total
             terminates by total - offset
         {
-            transition offset < total {
+            match offset < total {
                 false -> {},
                 true -> {
                     push_unique_lifetime_ident(source, out, lifetimes[base + offset]);
                     loop_lifetimes(source, lifetimes, base, total, offset + 1u64, out)
                 }
-            }
+            };
         }
     }
 
@@ -1958,13 +1981,13 @@ machine collect_written_lifetimes_in_type_ref(
             false -> {}
         };
         let items: @[|rel|::PageHandle] = stack_values::<|rel|::PageHandle>(stack);
-        transition remaining_steps == 0u64 || len == 0u64 || len > items.length {
+        match remaining_steps == 0u64 || len == 0u64 || len > items.length {
             true -> {},
             false -> {
                 let handle: |rel|::PageHandle = items[len - 1u64];
                 let popped_len: u64 = len - 1u64;
                 let slot: u64 = (handle.arena_index -| 1u32) as u64;
-                transition handle.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length {
+                match handle.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length {
                     true -> walk(source, tables, stack, popped_len, out, remaining_steps - 1u64),
                     false -> {
                         let next_len: u64 = match |types|::tref_nodes_get(@tables.type_references, slot) {
@@ -1991,7 +2014,7 @@ machine collect_written_lifetimes_in_type_ref(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -2005,7 +2028,7 @@ machine collect_written_parameter_lifetimes(
 ) {
     let peeled: |rel|::PageHandle = peel_constrained_type_ref(tables, type_ref, tables.type_references.count as u64);
     let slot: u64 = (peeled.arena_index -| 1u32) as u64;
-    transition peeled.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length {
+    match peeled.arena_index == 0u32 || slot >= tables.type_references.count || slot >= tables.type_references.nodes.length {
         true -> {},
         false ->
             match on_outer_reference {
@@ -2047,7 +2070,7 @@ machine collect_written_parameter_lifetimes(
                     release_lifetime_scratch::<|ids|::Identifier>(move names);
                 }
             }
-    }
+    };
 
     machine record_names(
         source: @|spelling_pool|::StringPool,
@@ -2060,13 +2083,13 @@ machine collect_written_parameter_lifetimes(
         terminates by names.count -| entry_index
     {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(names);
-        transition entry_index < names.count && entry_index < entries.length {
+        match entry_index < names.count && entry_index < entries.length {
             false -> {},
             true -> {
                 push_unique_ordinal(out, find_enclosing_lifetime_ordinal(source, tables, enclosing_lifetimes, entries[entry_index]));
                 record_names(source, tables, enclosing_lifetimes, names, entry_index + 1u64, out)
             }
-        }
+        };
     }
 }
 
@@ -2091,12 +2114,12 @@ machine resolve_callee_signature_info(
         _ -> |rside|::SYMBOL_NONE
     };
     let sym_slot: u64 = (selected_sym -| 1u32) as u64;
-    transition selected_sym == |rside|::SYMBOL_NONE || sym_slot >= |rside|::MAX_SYMBOLS {
+    let outcome: CalleeSignatureInfo = match selected_sym == |rside|::SYMBOL_NONE || sym_slot >= |rside|::MAX_SYMBOLS {
         true -> CalleeSignatureInfo { .. },
         false -> {
             let kind: u8 = |rside|::symbol_kind_get(resolved, sym_slot);
             let decl_index: u64 = |rside|::symbol_decl_index_get(resolved, sym_slot) as u64;
-            transition {
+            match {
                 kind == |rside|::KIND_STATE && decl_index < (tables.nested_machines.used as u64) && decl_index < tables.nested_machines.items.length -> {
                     let nested: |machines|::Machine = |machines|::mach_items_get(@tables.nested_machines, decl_index);
                     CalleeSignatureInfo {
@@ -2126,7 +2149,8 @@ machine resolve_callee_signature_info(
                 _ -> CalleeSignatureInfo { .. }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_local_type_ref(
@@ -2135,10 +2159,11 @@ machine find_local_type_ref(
     binding_symbol: u32
 ) -> |rel|::PageHandle {
     let index: u64 = |work|::local_position(typed, local_ctx.local_count, binding_symbol);
-    match index < local_ctx.local_count && index < typed.local_bindings.length {
+    let outcome: |rel|::PageHandle = match index < local_ctx.local_count && index < typed.local_bindings.length {
         true -> |dyn|::as_slice::<|tside|::LocalBinding>(@typed.local_bindings)[index].type_reference,
         false -> |rel|::PageHandle { .. }
-    }
+    };
+    outcome
 }
 
 machine copy_binding_ordinals(
@@ -2150,7 +2175,7 @@ machine copy_binding_ordinals(
 )
     terminates by count -| index
 {
-    transition index < count && index < entries.length {
+    match index < count && index < entries.length {
         false -> {},
         true -> {
             match entries[index].binding_symbol == symbol {
@@ -2159,7 +2184,7 @@ machine copy_binding_ordinals(
             };
             copy_binding_ordinals(entries, count, symbol, index + 1u64, out)
         }
-    }
+    };
 }
 
 machine collect_expression_carried_lifetimes(
@@ -2192,7 +2217,7 @@ machine collect_expression_carried_lifetimes(
         expression: |rel|::PageHandle,
         on_outer: bool8
     ) -> u64 {
-        transition expression.arena_index == 0u32 {
+        let outcome: u64 = match expression.arena_index == 0u32 {
             true -> len,
             false -> {
                 match stack_store::<ExprCarryWalkEntry>(pending, len, ExprCarryWalkEntry { expression: expression, on_outer_reference: on_outer }) {
@@ -2200,7 +2225,8 @@ machine collect_expression_carried_lifetimes(
                     false -> len
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_matching_call_args(
@@ -2242,13 +2268,13 @@ machine collect_expression_carried_lifetimes(
                 && remaining <= tables.expressions.expression_handles.length - arg_base
             terminates by remaining
         {
-            transition remaining == 0u64 {
+            let outcome: u64 = match remaining == 0u64 {
                 true -> len,
                 false -> {
                     let index: u64 = remaining - 1u64;
                     let param_index: u64 = param_base + index;
                     let arg_index: u64 = arg_base + index;
-                    transition param_index >= parameters.length || arg_index >= tables.expressions.expression_handles.length {
+                    match param_index >= parameters.length || arg_index >= tables.expressions.expression_handles.length {
                         true -> len,
                         false -> {
                             let peeled_param: |rel|::PageHandle = peel_constrained_type_ref(
@@ -2299,7 +2325,8 @@ machine collect_expression_carried_lifetimes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine any_lifetime_overlap(
@@ -2311,11 +2338,12 @@ machine collect_expression_carried_lifetimes(
             terminates by candidate_names.count -| entry_index
         {
             let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(candidate_names);
-            transition {
+            let outcome: bool8 = match {
                 entry_index >= candidate_names.count || entry_index >= entries.length -> false,
                 lifetime_ident_list_contains(source, result_lifetimes, entries[entry_index]) -> true,
                 _ -> any_lifetime_overlap(source, candidate_names, result_lifetimes, entry_index + 1u64)
-            }
+            };
+            outcome
         }
     }
 
@@ -2346,7 +2374,7 @@ machine collect_expression_carried_lifetimes(
             requires arg_base <= tables.expressions.expression_handles.length && remaining <= tables.expressions.expression_handles.length - arg_base
             terminates by remaining
         {
-            transition remaining == 0u64 {
+            let outcome: u64 = match remaining == 0u64 {
                 true -> len,
                 false -> {
                     let index: u64 = remaining - 1u64;
@@ -2356,7 +2384,8 @@ machine collect_expression_carried_lifetimes(
                     };
                     loop_mask(tables, arg_base, index, param_mask, on_outer, pending, next_len)
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2368,10 +2397,11 @@ machine collect_expression_carried_lifetimes(
     ) -> u64 {
         let first: u64 = fields.start.arena_index as u64;
         let count: u64 = fields.count as u64;
-        transition count == 0u64 || first == 0u64 || first - 1u64 > tables.expressions.fields.length || count > tables.expressions.fields.length - (first - 1u64) {
+        let outcome: u64 = match count == 0u64 || first == 0u64 || first - 1u64 > tables.expressions.fields.length || count > tables.expressions.fields.length - (first - 1u64) {
             true -> len,
             false -> loop_fields(|exprs|::expr_fields_slice(@tables.expressions), first - 1u64, count, pending, len)
-        }
+        };
+        outcome
 
         machine loop_fields(
             fields: @[|exprs|::TableStructLiteralField],
@@ -2383,12 +2413,12 @@ machine collect_expression_carried_lifetimes(
             requires base <= fields.length && remaining <= fields.length - base
             terminates by remaining
         {
-            transition remaining == 0u64 {
+            let outcome: u64 = match remaining == 0u64 {
                 true -> len,
                 false -> {
                     let index: u64 = remaining - 1u64;
                     let field_slot: u64 = base + index;
-                    transition field_slot >= fields.length {
+                    match field_slot >= fields.length {
                         true -> len,
                         false -> {
                             let value_expr: |rel|::PageHandle = fields[field_slot].value;
@@ -2398,7 +2428,8 @@ machine collect_expression_carried_lifetimes(
                         }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2415,12 +2446,12 @@ machine collect_expression_carried_lifetimes(
         pending: @mutable LifetimeStack<ExprCarryWalkEntry>,
         len: u64
     ) -> u64 {
-        transition (call_slot as u64) >= tables.expressions.call_expressions.length {
+        let outcome: u64 = match (call_slot as u64) >= tables.expressions.call_expressions.length {
             true -> len,
             false -> {
                 let call: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                 let sig: CalleeSignatureInfo = resolve_callee_signature_info(tables, resolved, local_ctx, effective, call.callee, |rside|::SYMBOL_NONE, typed);
-                transition sig.found && sig.return_type.arena_index != 0u32 {
+                match sig.found && sig.return_type.arena_index != 0u32 {
                     true -> push_call_return_lifetimes(source, tables, parameters, sig, call.arguments, on_outer_reference, pending, len),
                     false -> {
                         let sym_slot: u64 = (sig.symbol -| 1u32) as u64;
@@ -2442,7 +2473,8 @@ machine collect_expression_carried_lifetimes(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push_call_return_lifetimes(
@@ -2457,7 +2489,7 @@ machine collect_expression_carried_lifetimes(
     ) -> u64 {
         let peeled_ret: |rel|::PageHandle = peel_constrained_type_ref(tables, sig.return_type, tables.type_references.count as u64);
         let ret_slot: u64 = (peeled_ret.arena_index -| 1u32) as u64;
-        transition peeled_ret.arena_index > 0u32 && ret_slot < tables.type_references.count && ret_slot < tables.type_references.nodes.length {
+        let outcome: u64 = match peeled_ret.arena_index > 0u32 && ret_slot < tables.type_references.count && ret_slot < tables.type_references.nodes.length {
             false -> len,
             true -> {
                 mutable result_lifetimes: LifetimeScratch<|ids|::Identifier> = lifetime_list::<|ids|::Identifier>();
@@ -2470,7 +2502,8 @@ machine collect_expression_carried_lifetimes(
                 release_lifetime_scratch::<|ids|::Identifier>(move result_lifetimes);
                 next
             }
-        }
+        };
+        outcome
     }
 
     machine collect_ret_node_lifetimes(
@@ -2516,7 +2549,7 @@ machine collect_expression_carried_lifetimes(
                 };
                 collect_written_lifetimes_in_type_ref(source, tables, inner_ret, result_lifetimes);
             }
-        }
+        };
     }
 
     machine walk(
@@ -2540,7 +2573,7 @@ machine collect_expression_carried_lifetimes(
             false -> {}
         };
         let items: @[ExprCarryWalkEntry] = stack_values::<ExprCarryWalkEntry>(pending);
-        transition remaining_steps == 0u64 || len == 0u64 || len > items.length {
+        match remaining_steps == 0u64 || len == 0u64 || len > items.length {
             true -> {},
             false -> {
                 let item: ExprCarryWalkEntry = items[len - 1u64];
@@ -2558,7 +2591,7 @@ machine collect_expression_carried_lifetimes(
                     false -> unwrapped
                 };
                 let slot: u64 = (effective.arena_index -| 1u32) as u64;
-                transition effective.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length {
+                match effective.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length {
                     true -> walk(source, tables, resolved, parameters, local_ctx, typed, pending, popped_len, out, remaining_steps - 1u64),
                     false -> {
                         let next_len: u64 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -2672,7 +2705,7 @@ machine collect_expression_carried_lifetimes(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -2753,13 +2786,13 @@ machine check_explicit_binding_carried_lifetimes(
         terminates by names.count -| entry_index
     {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(names);
-        transition entry_index < names.count && entry_index < entries.length {
+        match entry_index < names.count && entry_index < entries.length {
             false -> {},
             true -> {
                 push_unique_ordinal(out, find_enclosing_lifetime_ordinal(source, tables, enclosing_lifetimes, entries[entry_index]));
                 map_explicit_names(source, tables, enclosing_lifetimes, names, entry_index + 1u64, out)
             }
-        }
+        };
     }
 }
 
@@ -2776,7 +2809,7 @@ machine record_local_binding_lifetimes(
     is_assignment: bool8,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) {
-    transition local_sym == |rside|::SYMBOL_NONE || initializer.arena_index == 0u32 || !|tside|::is_ok(typed) {
+    match local_sym == |rside|::SYMBOL_NONE || initializer.arena_index == 0u32 || !|tside|::is_ok(typed) {
         true -> {},
         false -> {
             let effective_ref: |rel|::PageHandle = match is_assignment {
@@ -2802,7 +2835,7 @@ machine record_local_binding_lifetimes(
             };
             release_lifetime_scratch::<u32>(move carried);
         }
-    }
+    };
 
     machine append_carried(
         local_ctx: @mutable |work|::LocalTypeContext,
@@ -2814,7 +2847,7 @@ machine record_local_binding_lifetimes(
         terminates by carried.count -| entry_index
     {
         let entries: @[u32] = lifetime_values::<u32>(carried);
-        transition {
+        match {
             entry_index >= carried.count || entry_index >= entries.length || !|tside|::is_ok(typed) -> {},
             local_ctx.local_carried_table.count == 18446744073709551615u64 || !|dyn|::ensure_len_zeroed_in_place::<|tside|::LocalCarriedLifetimeEntry>(@mutable typed.local_carried_entries, local_ctx.local_carried_table.count + 1) ->
                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0, 0, local_sym, 0),
@@ -2830,7 +2863,7 @@ machine record_local_binding_lifetimes(
                     false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_CAPACITY, 0u64, 0u64, local_sym, 0u32)
                 }
             }
-        }
+        };
     }
 }
 
@@ -2871,13 +2904,13 @@ machine check_shared_call_lifetimes(
             },
         false -> |rel|::PageHandleSpan { .. }
     };
-    transition arguments.count == 0u32 || (arguments.count < 2u32 && explicit_call_lifetimes.count == 0u32) {
+    match arguments.count == 0u32 || (arguments.count < 2u32 && explicit_call_lifetimes.count == 0u32) {
         true -> {},
         false -> {
             let sig: CalleeSignatureInfo = resolve_callee_signature_info(tables, resolved, local_ctx, call_handle, callee_handle, fallback_symbol, typed);
             let param_first: u64 = sig.params.start.arena_index as u64;
             let arg_first: u64 = arguments.start.arena_index as u64;
-            transition !sig.found || sig.params.count != arguments.count || param_first == 0u64 || arg_first == 0u64 || param_first - 1u64 > parameters.length
+            match !sig.found || sig.params.count != arguments.count || param_first == 0u64 || arg_first == 0u64 || param_first - 1u64 > parameters.length
                     || (sig.params.count as u64) > parameters.length - (param_first - 1u64) || arg_first - 1u64 > tables.expressions.expression_handles.length
                     || (arguments.count as u64) > tables.expressions.expression_handles.length - (arg_first - 1u64) {
                 true -> {},
@@ -2909,21 +2942,22 @@ machine check_shared_call_lifetimes(
                 }
             }
         }
-    }
+    };
 
     machine callee_name_lifetimes(
         tables: @|trees|::SyntaxTreeTables,
         callee: |rel|::PageHandle
     ) -> |rel|::PageHandleSpan {
         let slot: u64 = (callee.arena_index -| 1u32) as u64;
-        transition callee.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length {
+        let outcome: |rel|::PageHandleSpan = match callee.arena_index == 0u32 || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length {
             true -> |rel|::PageHandleSpan { .. },
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                     |exprs|::ExpressionNode::Name { extra,.. } -> |exprs|::name_application(@tables.expressions, extra).lifetime_arguments,
                     _ -> |rel|::PageHandleSpan { .. }
                 }
-        }
+        };
+        outcome
     }
 
     machine collect_param_distinct_lifetimes(
@@ -2938,13 +2972,13 @@ machine check_shared_call_lifetimes(
         requires param_base <= parameters.length && total <= parameters.length - param_base && offset <= total
         terminates by total - offset
     {
-        transition offset >= total {
+        match offset >= total {
             true -> {},
             false -> {
                 collect_written_lifetimes_in_type_ref(source, tables, parameters[param_base + offset].type_reference, out);
                 collect_param_distinct_lifetimes(source, tables, parameters, param_base, total, offset + 1u64, out)
             }
-        }
+        };
     }
 
     machine check_each_lifetime(
@@ -2971,7 +3005,7 @@ machine check_shared_call_lifetimes(
         terminates by distinct_lifetimes.count -| lt_index
     {
         let entries: @[|ids|::Identifier] = lifetime_values::<|ids|::Identifier>(distinct_lifetimes);
-        transition lt_index >= distinct_lifetimes.count || lt_index >= entries.length || !|tside|::is_ok(typed) {
+        match lt_index >= distinct_lifetimes.count || lt_index >= entries.length || !|tside|::is_ok(typed) {
             true -> {},
             false -> {
                 let target_lt: |ids|::Identifier = entries[lt_index];
@@ -3055,7 +3089,7 @@ machine check_shared_call_lifetimes(
                         )
                 }
             }
-        }
+        };
     }
 
     machine collect_for_params(
@@ -3081,7 +3115,7 @@ machine check_shared_call_lifetimes(
             && offset <= param_count
         terminates by param_count - offset
     {
-        transition offset >= param_count {
+        let outcome: bool8 = match offset >= param_count {
             true -> accumulated_pinned,
             false -> {
                 let param_ref: |rel|::PageHandle = parameters[param_base + offset].type_reference;
@@ -3153,6 +3187,7 @@ machine check_shared_call_lifetimes(
                     all_ordinals
                 )
             }
-        }
+        };
+        outcome
     }
 }

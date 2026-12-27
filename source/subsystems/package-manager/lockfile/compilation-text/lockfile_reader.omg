@@ -65,7 +65,7 @@ public data LockRecoveryOutcome [copy] {
 machine is_reader_ok(
     verdict: LockReaderVerdict
 ) -> bool8 {
-    match verdict {
+    transition verdict {
         LockReaderVerdict::Ok -> true,
         _ -> false
     }
@@ -77,8 +77,9 @@ machine parse_canonical_u64_loop(
     accumulated: u64
 ) -> ParsedCanonicalIndex
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index {
-    transition byte_index >= bytes.length {
+    terminates by bytes.length - byte_index
+{
+    let outcome: ParsedCanonicalIndex = match byte_index >= bytes.length {
         true -> ParsedCanonicalIndex { valid: true, value: accumulated },
         false -> {
             let byte_value: u8 = bytes[byte_index];
@@ -93,20 +94,22 @@ machine parse_canonical_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_canonical_u64_index(
     bytes: @[u8]
 ) -> ParsedCanonicalIndex {
-    match bytes.length == 0u64 || bytes.length > 20u64 {
+    let outcome: ParsedCanonicalIndex = match bytes.length == 0u64 || bytes.length > 20u64 {
         true -> ParsedCanonicalIndex { valid: false, value: 0u64 },
         false ->
             match bytes.length > 1u64 && bytes[0u64] == ASCII_ZERO {
                 true -> ParsedCanonicalIndex { valid: false, value: 0u64 },
                 false -> parse_canonical_u64_loop(bytes, 0u64, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 // The text reader consumes one occurrence at a time. Slice callers feed
@@ -155,7 +158,7 @@ public machine observe_occurrence(
                     }
             }
         }
-    }
+    };
 }
 
 machine scan_target_occurrences(
@@ -165,14 +168,15 @@ machine scan_target_occurrences(
     package_count: u64
 )
     requires index <= occurrences.length
-    terminates by occurrences.length - index {
-    transition index < occurrences.length && is_reader_ok(scan.verdict) {
+    terminates by occurrences.length - index
+{
+    match index < occurrences.length && is_reader_ok(scan.verdict) {
         true -> {
             observe_occurrence(scan, occurrences[index], package_count);
             scan_target_occurrences(scan, occurrences, index + 1, package_count)
         },
         false -> {}
-    }
+    };
 }
 
 public data LockRecovery [copy] {
@@ -231,7 +235,7 @@ public machine observe_target(
                     state.previous_target_profile = section.target_profile_id;
                 }
             }
-    }
+    };
 }
 
 machine check_section(
@@ -240,7 +244,7 @@ machine check_section(
     scan: OccurrenceScan
 ) -> LockReaderVerdict {
     let have_first: bool8 = state.outcome.targets_validated != 0;
-    transition is_reader_ok(state.outcome.verdict) {
+    let selected_outcome: LockReaderVerdict = match is_reader_ok(state.outcome.verdict) {
         false -> state.outcome.verdict,
         true ->
             match have_first && state.previous_target_profile >= section.target_profile_id {
@@ -255,22 +259,24 @@ machine check_section(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine check_counts(
     section: LockTargetSectionInput,
     scan: OccurrenceScan
 ) -> LockReaderVerdict {
-    transition section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED || section.authored_request_count > MAX_SAFE_ACCUMULATED
-            || section.decision_count > MAX_SAFE_ACCUMULATED || section.occurrence_count > section.package_count *| 2 {
+    let outcome: LockReaderVerdict = match section.package_count > MAX_SAFE_ACCUMULATED || section.dependency_request_count > MAX_SAFE_ACCUMULATED
+            || section.authored_request_count > MAX_SAFE_ACCUMULATED || section.decision_count > MAX_SAFE_ACCUMULATED || section.occurrence_count > section.package_count *| 2 {
         true -> LockReaderVerdict::CountLimitExceeded,
         false ->
             match is_reader_ok(scan.verdict) && scan.count != section.occurrence_count {
                 true -> LockReaderVerdict::InvalidFraming,
                 false -> scan.verdict
             }
-    }
+    };
+    outcome
 }
 
 public machine finish_recovery(
@@ -278,7 +284,7 @@ public machine finish_recovery(
     limits: LockRecoveryLimits
 ) -> LockRecoveryOutcome {
     let totals: LockRecoveryOutcome = state.outcome;
-    transition !is_reader_ok(totals.verdict) {
+    let selected_outcome: LockRecoveryOutcome = match !is_reader_ok(totals.verdict) {
         true -> failed_recovery(totals.verdict),
         false ->
             match totals.targets_validated == 0 {
@@ -290,7 +296,8 @@ public machine finish_recovery(
                         false -> totals
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 machine recover_targets_loop(
@@ -300,8 +307,9 @@ machine recover_targets_loop(
     occurrences: @[LockOccurrenceInput]
 )
     requires target_index <= targets.length
-    terminates by targets.length - target_index {
-    transition target_index < targets.length && is_reader_ok(state.outcome.verdict) {
+    terminates by targets.length - target_index
+{
+    match target_index < targets.length && is_reader_ok(state.outcome.verdict) {
         false -> {},
         true -> {
             let section: LockTargetSectionInput = targets[target_index];
@@ -317,7 +325,7 @@ machine recover_targets_loop(
             observe_target(state, section, scan);
             recover_targets_loop(state, targets, target_index + 1, occurrences)
         }
-    }
+    };
 }
 
 public machine recover_lock_targets_and_aggregate_limits(
@@ -326,13 +334,15 @@ public machine recover_lock_targets_and_aggregate_limits(
     occurrences: @[LockOccurrenceInput],
     limits: LockRecoveryLimits
 ) -> LockRecoveryOutcome
-    requires target_count <= targets.length {
-    transition target_count > limits.maximum_targets {
+    requires target_count <= targets.length
+{
+    let outcome: LockRecoveryOutcome = match target_count > limits.maximum_targets {
         true -> failed_recovery(LockReaderVerdict::CountLimitExceeded),
         false -> {
             mutable state: LockRecovery;
             recover_targets_loop(@mutable state, @targets[..target_count], 0, occurrences);
             finish_recovery(@state, limits)
         }
-    }
+    };
+    outcome
 }

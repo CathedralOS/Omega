@@ -31,14 +31,16 @@ public trait AdmitLoweringTests {
 public data AdmitLoweringTestFn = machine() crashes? Trap;
 
 public machine run_admit_lowering_test<const Test: AdmitLoweringTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -48,14 +50,16 @@ machine require_ok(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_assembly_adjacency_chain_and_refusals()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Simultaneous binding rename across a 3-block straight-line assembly chain:
     // Block 1 -> Block 2 with (param 20 = arg 10), (param 21 = arg 11)
     // Block 2 -> Block 3 with (param 30 = arg 21) -> resolves to 11
@@ -148,7 +152,8 @@ public machine test_assembly_adjacency_chain_and_refusals()
 
 public machine test_loop_fusion_legality_and_flat_map()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|lf|::FlatMapRow; 3] = [
         |lf|::FlatMapRow { key: 2u64, value: 20u64 },
         |lf|::FlatMapRow { key: 5u64, value: 50u64 },
@@ -219,7 +224,8 @@ public machine test_loop_fusion_legality_and_flat_map()
 
 public machine test_component_suppliers_abi_and_assumptions()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Sorted supplier lookup.
     let suppliers: [|cs|::SupplierRow; 3] = [
         |cs|::SupplierRow { package_key: 10u64, component_id: 100u64 },
@@ -312,7 +318,8 @@ public machine test_component_suppliers_abi_and_assumptions()
 
 public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Counted loop recognition.
     mutable cand: |lf|::CountedLoopCandidate;
     cand.entry_block_id = 0u64;
@@ -465,7 +472,8 @@ public machine test_loop_fusion_recognition_bounds_bridge_and_forwarding()
 
 public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let zero_row: |lf|::FlatMapRow = |lf|::FlatMapRow { key: 0u64, value: 0u64 };
     mutable scratch: [|lf|::FlatMapRow; 8] = [
         zero_row,
@@ -510,7 +518,8 @@ public machine test_flat_map_cross_loop_dependence_exact_edge_cases()
 
 public machine test_scope_access_and_calling_policy_inputs()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(|al|::stage00_scope_target_admitted(0, 0));
     require_ok(!|al|::stage00_scope_target_admitted(99, 0));
     require_ok(|s0_sl|::access_admits_referent(|s0_sl|::ACCESS_SHARED_BORROW, |s0_sl|::ACCESS_SHARED_BORROW));
@@ -525,7 +534,8 @@ public machine test_scope_access_and_calling_policy_inputs()
 
 public machine test_admit_lowering_fail_closed()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // loop_fusion: unknown access_kind or index_kind must fail closed in both legality checkers.
     let loop_summary: |lf|::CountedLoopSummary = |lf|::CountedLoopSummary {
         iv_type_tag: 0u8,
@@ -639,7 +649,8 @@ public machine test_admit_lowering_fail_closed()
 
 public machine test_wired_all_stage00_admit_subpackages()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. admit_callback_storage_and_signatures
     let ok_field: |s0_cb|::RepeatedFieldSpec = |s0_cb|::RepeatedFieldSpec {
         byte_offset: 0u64,
@@ -796,7 +807,8 @@ public data Stage00PipelineTestFn = machine(bufs: @mutable Stage00PipelineTestBu
 
 public machine with_stage00_pipeline_bufs<const Test: Stage00PipelineTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |vm_pages|::allocate_zeroed::<Stage00PipelineTestBufs>(1u64) {
         |vm_pages|::ZeroedAllocation::Failed -> {
             crash Trap;
@@ -815,7 +827,7 @@ public machine with_stage00_pipeline_bufs<const Test: Stage00PipelineTestFn>()
                 }
             }
         }
-    }
+    };
 }
 
 public trait AdmitPipelineBridgeTests {
@@ -845,7 +857,8 @@ machine seed_stage00_pipeline_input(
         && ad_bindings.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_args.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
         && ad_ev_idx.length == |abstract_ir|::MAX_ABSTRACT_OPERATIONS
-        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE {
+        && ad_ev_rows.length == |abstract_ir|::MAX_INTEGER_EVIDENCE
+{
     input.target_arch = target_arch;
     input.entry_machine_id = 1u64;
     input.entry = |abstract_ir|::EntryInput::Declared {
@@ -949,7 +962,8 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
 )
     satisfies AdmitPipelineBridgeTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Positive end-to-end Stage 00 admission through the parent facade.
     seed_stage00_pipeline_input(
         @mutable bufs.input_program,
@@ -1091,7 +1105,8 @@ public machine test_wired_stage00_admit_pipeline_positive_and_fail_closed(
 
 public machine test_wired_stage00_remaining_five_subpackages()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. admit_abstract_lowering: single atomic write collapses cleanly; unknown reaching fact refuses.
     let single_write: [|s0_al|::ReachingFact; 1] = [|s0_al|::ReachingFact { kind: |s0_al|::REACHING_ATOMIC, op_id: 7u32 }];
     let edge_ok: |s0_al|::ResidencyEdgeSummary = |ae|::stage00_collapse_residency_edge(true, @single_write[..]);
@@ -1123,7 +1138,8 @@ public machine test_wired_stage00_remaining_five_subpackages()
 
 public machine test_tail_chain_loop_fusion_and_backward_dce()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Single-loop machine recognition (`recognize_single_loop_machine`).
     let slm_ok: |lf|::SingleLoopMachineCandidate = |lf|::SingleLoopMachineCandidate {
         result_is_unit: true,
@@ -1316,7 +1332,8 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
 
 public machine test_wired_stage00_direct_modules()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let binds: [|adj|::ValueBinding; 1] = [|adj|::ValueBinding { parameter: 5u64, argument: 42u64 }];
     require_ok(|ae|::stage00_incoming_value(@binds[..], 5u64) == 42u64);
     require_ok(|ae|::stage00_incoming_value(@binds[..], 6u64) == 6u64);
@@ -1348,8 +1365,9 @@ machine fill_unbounded_b1_b2_ops(
     index: u64
 )
     requires b1_ops.length == 24u64 && b2_ops.length == 27u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             b1_ops[index] = |lf|::BodyOpForwardingRow {
@@ -1372,12 +1390,13 @@ machine fill_unbounded_b1_b2_ops(
             };
             fill_unbounded_b1_b2_ops(b1_ops, b2_ops, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_body2_ssa_forwarding()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable b1_ops: [|lf|::BodyOpForwardingRow; 24];
     mutable b2_ops: [|lf|::BodyOpForwardingRow; 27];
     fill_unbounded_b1_b2_ops(@mutable b1_ops[..], @mutable b2_ops[..], 0u64);
@@ -1471,7 +1490,8 @@ public machine test_unbounded_body2_ssa_forwarding()
 
 public machine test_forwarding_reuses_invalidated_places_and_keeps_scalar_zero()
     satisfies AdmitLoweringTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable producer: [|lf|::BodyOpForwardingRow; 3];
     producer[0] = |lf|::BodyOpForwardingRow {
         op_kind: |lf|::BODY_OP_WRITE_IV,

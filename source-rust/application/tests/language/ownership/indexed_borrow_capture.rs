@@ -28,16 +28,17 @@ fn a_shared_indexed_borrow_cannot_become_mutable() {
 #[test]
 fn a_computed_store_in_a_match_arm_keeps_its_checked_selector() {
     const SOURCE: &str = "public machine overwrite(view: @mutable [u32], i: u64) -> u32 {
-        match i +% 1u64 < view.length {
+        let outcome: u32 = match i +% 1u64 < view.length {
             true -> match view[i +% 1u64] == 0u32 {
                 true -> { view[i +% 1u64] = 47u32; 47u32 }, false -> 0u32,
             }, false -> 0u32,
-        }
+        };
+        outcome
     }
     machine main() crashes? Trap {
         mutable row: [u32; 3] = [0u32,0u32,0u32];
         let changed: u32 = overwrite(@mutable row[..], 0u64);
-        match changed == 47u32 && row[1u64] == 47u32 {
+        transition changed == 47u32 && row[1u64] == 47u32 {
             true -> {}, false -> { crash Trap; },
         }
     }";
@@ -68,7 +69,7 @@ machine main() crashes? Trap {
     repair(@mutable row[..], 1u64, 0u64);
     let Token { id as first } = move row[0];
     let Token { id as second } = move row[1];
-    match first == 11u32 && second == 22u32 {
+    transition first == 11u32 && second == 22u32 {
         true -> {}, false -> { crash Trap; },
     }
 }
@@ -109,7 +110,7 @@ machine main() crashes? Trap {
         Frame { original: 3u32, collection: 4u32 }
     ];
     descend(@mutable stack[..], 1u64, 7u32);
-    match stack[0].original == 1u32 && stack[0].collection == 2u32
+    transition stack[0].original == 1u32 && stack[0].collection == 2u32
             && stack[1].original == 7u32 && stack[1].collection == 0u32 {
         true -> {},
         false -> { crash Trap; }

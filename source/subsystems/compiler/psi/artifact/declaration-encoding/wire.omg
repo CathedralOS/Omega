@@ -91,14 +91,15 @@ public machine write_u8(
     buffer: @mutable [u8],
     value: u8
 ) -> u8 {
-    match writer.offset < buffer.length {
+    let outcome: u8 = match writer.offset < buffer.length {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             buffer[writer.offset] = value;
             writer.offset = writer.offset + 1u64;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine write_bool(
@@ -119,13 +120,14 @@ public machine write_u16(
     value: u16
 ) -> u8 {
     let outcome: |cb|::WriteResult = |cb|::write_u16(buffer, writer.offset, value);
-    match outcome.ok {
+    let selected_outcome: u8 = match outcome.ok {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             writer.offset = outcome.next_pos;
             |err|::CODEC_OK
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine write_u32(
@@ -134,14 +136,15 @@ public machine write_u32(
     value: u32
 ) -> u8 {
     let byte_offset: u64 = writer.offset;
-    match byte_offset <= buffer.length && 4u64 <= buffer.length - byte_offset {
+    let outcome: u8 = match byte_offset <= buffer.length && 4u64 <= buffer.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             |byte_obs|::store_u32_le(buffer, byte_offset, value);
             writer.offset = byte_offset + 4u64;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine reserve_u32(
@@ -158,13 +161,14 @@ public machine patch_u32(
     slot_offset: u64,
     value: u32
 ) -> u8 {
-    match slot_offset <= buffer.length && 4u64 <= buffer.length - slot_offset {
+    let outcome: u8 = match slot_offset <= buffer.length && 4u64 <= buffer.length - slot_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             |byte_obs|::store_u32_le(buffer, slot_offset, value);
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine write_u64(
@@ -173,14 +177,15 @@ public machine write_u64(
     value: u64
 ) -> u8 {
     let byte_offset: u64 = writer.offset;
-    match byte_offset <= buffer.length && 8u64 <= buffer.length - byte_offset {
+    let outcome: u8 = match byte_offset <= buffer.length && 8u64 <= buffer.length - byte_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             |byte_obs|::store_u64_le(buffer, byte_offset, value);
             writer.offset = byte_offset + 8u64;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine write_id(
@@ -188,7 +193,7 @@ public machine write_id(
     buffer: @mutable [u8],
     id: u64
 ) -> u8 {
-    match id == 0u64 {
+    transition id == 0u64 {
         true -> |err|::CODEC_ERR_ZERO_IDENTITY,
         false -> write_u64(writer, buffer, id)
     }
@@ -200,7 +205,7 @@ public machine write_optional_id(
     present: bool8,
     id: u64
 ) -> u8 {
-    match present {
+    let outcome: u8 = match present {
         false -> write_u8(writer, buffer, 0u8),
         true -> {
             let s1: u8 = write_u8(writer, buffer, 1u8);
@@ -209,7 +214,8 @@ public machine write_optional_id(
                 false -> write_id(writer, buffer, id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_len(
@@ -217,7 +223,7 @@ public machine write_len(
     buffer: @mutable [u8],
     length: u64
 ) -> u8 {
-    match length > U32_MAX_U64 {
+    transition length > U32_MAX_U64 {
         true -> |err|::CODEC_ERR_COLLECTION_TOO_LONG,
         false -> write_u32(writer, buffer, length as u32)
     }
@@ -230,8 +236,9 @@ machine copy_bytes_loop(
 )
     requires destination.length == source.length
     requires byte_index <= source.length
-    terminates by source.length - byte_index {
-    transition source.length - byte_index >= 8u64 {
+    terminates by source.length - byte_index
+{
+    match source.length - byte_index >= 8u64 {
         true -> {
             |byte_obs|::store_u64_le(destination, byte_index, |byte_obs|::load_u64_le(source, byte_index));
             copy_bytes_loop(destination, source, byte_index + 8u64)
@@ -251,7 +258,7 @@ machine copy_bytes_loop(
                         false -> {}
                     }
             }
-    }
+    };
 }
 
 public machine write_bytes(
@@ -259,7 +266,7 @@ public machine write_bytes(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match writer.offset <= buffer.length && bytes.length <= buffer.length - writer.offset {
+    let outcome: u8 = match writer.offset <= buffer.length && bytes.length <= buffer.length - writer.offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             let byte_offset: u64 = writer.offset;
@@ -267,7 +274,8 @@ public machine write_bytes(
             writer.offset = byte_offset + bytes.length;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine write_string(
@@ -275,7 +283,7 @@ public machine write_string(
     buffer: @mutable [u8],
     text: @[u8]
 ) -> u8 {
-    match text.length > MAX_CONTENT_IDENTITY_BYTES {
+    let outcome: u8 = match text.length > MAX_CONTENT_IDENTITY_BYTES {
         true -> |err|::CODEC_ERR_STRING_TOO_LONG,
         false ->
             match !is_valid_utf8_slice(text) {
@@ -288,7 +296,8 @@ public machine write_string(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine write_ids(
@@ -297,7 +306,7 @@ public machine write_ids(
     ids: @[u64]
 ) -> u8 {
     let s1: u8 = write_len(writer, buffer, ids.length);
-    match s1 != |err|::CODEC_OK {
+    transition s1 != |err|::CODEC_OK {
         true -> s1,
         false -> loop_ids(writer, buffer, ids, 0u64)
     }
@@ -309,8 +318,9 @@ public machine write_ids(
         id_index: u64
     ) -> u8
         requires id_index <= ids.length
-        terminates by ids.length - id_index {
-        transition id_index < ids.length {
+        terminates by ids.length - id_index
+    {
+        let outcome: u8 = match id_index < ids.length {
             true -> {
                 let st: u8 = write_id(writer, buffer, ids[id_index]);
                 match st != |err|::CODEC_OK {
@@ -319,7 +329,8 @@ public machine write_ids(
                 }
             },
             false -> |err|::CODEC_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -332,12 +343,13 @@ public machine reader_remaining(
     reader: @WireReader,
     bytes: @[u8]
 ) -> u64 {
-    match reader.offset <= bytes.length {
+    let outcome: u64 = match reader.offset <= bytes.length {
         true -> {
             bytes.length - reader.offset
         },
         false -> 0u64
-    }
+    };
+    outcome
 }
 
 public machine skip_fixed_bytes(
@@ -346,13 +358,14 @@ public machine skip_fixed_bytes(
     byte_count: u64
 ) -> u8 {
     let start_offset: u64 = reader.offset;
-    match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
+    let outcome: u8 = match start_offset <= bytes.length && byte_count <= bytes.length - start_offset {
         false -> |err|::CODEC_ERR_UNEXPECTED_END,
         true -> {
             reader.offset = start_offset + byte_count;
             |err|::CODEC_OK
         }
-    }
+    };
+    outcome
 }
 
 // The length prefix counts u32 elements. Check the complete byte span
@@ -362,28 +375,30 @@ public machine read_u32_list_count(
     bytes: @[u8]
 ) -> ReadU64Result {
     let count: ReadU64Result = read_bounded_count(reader, bytes, 4);
-    transition {
+    let outcome: ReadU64Result = match {
         count.status != |err|::CODEC_OK -> count,
         count.value > U32_MAX_U64 -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0 },
         _ -> {
             let status: u8 = skip_fixed_bytes(reader, bytes, count.value * 4);
             ReadU64Result { status: status, value: count.value }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u8(
     reader: @mutable WireReader,
     bytes: @[u8]
 ) -> ReadU8Result {
-    match reader.offset < bytes.length {
+    let outcome: ReadU8Result = match reader.offset < bytes.length {
         false -> ReadU8Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u8 },
         true -> {
             let entry_value: u8 = bytes[reader.offset];
             reader.offset = reader.offset + 1u64;
             ReadU8Result { status: |err|::CODEC_OK, value: entry_value }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_bool(
@@ -391,7 +406,7 @@ public machine read_bool(
     bytes: @[u8]
 ) -> ReadBoolResult {
     let byte: ReadU8Result = read_u8(reader, bytes);
-    match byte.status != |err|::CODEC_OK {
+    let outcome: ReadBoolResult = match byte.status != |err|::CODEC_OK {
         true -> ReadBoolResult { status: byte.status, value: false },
         false ->
             match byte.value == 0u8 {
@@ -402,7 +417,8 @@ public machine read_bool(
                         false -> ReadBoolResult { status: |err|::CODEC_ERR_INVALID_BOOLEAN, value: false }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_u16(
@@ -410,7 +426,7 @@ public machine read_u16(
     bytes: @[u8]
 ) -> ReadU16Result {
     let byte_offset: u64 = reader.offset;
-    match bytes.length >= 2u64 && byte_offset <= bytes.length - 2u64 {
+    let outcome: ReadU16Result = match bytes.length >= 2u64 && byte_offset <= bytes.length - 2u64 {
         false -> ReadU16Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u16 },
         true -> {
             reader.offset = byte_offset + 2u64;
@@ -419,7 +435,8 @@ public machine read_u16(
                 value: (bytes[byte_offset] as u16) | ((bytes[byte_offset + 1u64] as u16) << 8u16)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u32(
@@ -427,7 +444,7 @@ public machine read_u32(
     bytes: @[u8]
 ) -> ReadU32Result {
     let byte_offset: u64 = reader.offset;
-    match byte_offset <= bytes.length && 4u64 <= bytes.length - byte_offset {
+    let outcome: ReadU32Result = match byte_offset <= bytes.length && 4u64 <= bytes.length - byte_offset {
         false -> ReadU32Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u32 },
         true -> {
             reader.offset = byte_offset + 4u64;
@@ -436,7 +453,8 @@ public machine read_u32(
                 value: |byte_obs|::load_u32_le(bytes, byte_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_u64(
@@ -444,7 +462,7 @@ public machine read_u64(
     bytes: @[u8]
 ) -> ReadU64Result {
     let byte_offset: u64 = reader.offset;
-    match byte_offset <= bytes.length && 8u64 <= bytes.length - byte_offset {
+    let outcome: ReadU64Result = match byte_offset <= bytes.length && 8u64 <= bytes.length - byte_offset {
         false -> ReadU64Result { status: |err|::CODEC_ERR_UNEXPECTED_END, value: 0u64 },
         true -> {
             reader.offset = byte_offset + 8u64;
@@ -453,7 +471,8 @@ public machine read_u64(
                 value: |byte_obs|::load_u64_le(bytes, byte_offset)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_id(
@@ -461,14 +480,15 @@ public machine read_id(
     bytes: @[u8]
 ) -> ReadU64Result {
     let outcome: ReadU64Result = read_u64(reader, bytes);
-    match outcome.status != |err|::CODEC_OK {
+    let selected_outcome: ReadU64Result = match outcome.status != |err|::CODEC_OK {
         true -> outcome,
         false ->
             match outcome.value == 0u64 {
                 true -> ReadU64Result { status: |err|::CODEC_ERR_ZERO_IDENTITY, value: 0u64 },
                 false -> outcome
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine read_optional_id(
@@ -476,7 +496,7 @@ public machine read_optional_id(
     bytes: @[u8]
 ) -> ReadOptIdResult {
     let tag: ReadU8Result = read_u8(reader, bytes);
-    match tag.status != |err|::CODEC_OK {
+    let outcome: ReadOptIdResult = match tag.status != |err|::CODEC_OK {
         true -> ReadOptIdResult { status: tag.status, present: false, value: 0u64 },
         false ->
             match tag.value == 0u8 {
@@ -498,7 +518,8 @@ public machine read_optional_id(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_bounded_count(
@@ -506,9 +527,10 @@ public machine read_bounded_count(
     bytes: @[u8],
     min_element_bytes: u64
 ) -> ReadU64Result
-    requires min_element_bytes >= 1u64 {
+    requires min_element_bytes >= 1u64
+{
     let raw: ReadU32Result = read_u32(reader, bytes);
-    match raw.status != |err|::CODEC_OK {
+    let outcome: ReadU64Result = match raw.status != |err|::CODEC_OK {
         true -> ReadU64Result { status: raw.status, value: 0u64 },
         false -> {
             let count: u64 = raw.value as u64;
@@ -526,7 +548,8 @@ public machine read_bounded_count(
                 false -> ReadU64Result { status: |err|::CODEC_OK, value: count }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_valid_utf8_slice(
@@ -539,8 +562,9 @@ public machine is_valid_utf8_slice(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match {
             bytes.length - byte_index >= 8u64 ->
                 match (|byte_obs|::load_u64_le(bytes, byte_index) & 9259542123273814144u64) == 0u64 {
                     true -> scan(bytes, byte_index + 8u64),
@@ -552,7 +576,8 @@ public machine is_valid_utf8_slice(
                     false -> scan_single(bytes, byte_index)
                 },
             _ -> scan_single(bytes, byte_index)
-        }
+        };
+        outcome
     }
 
     machine scan_single(
@@ -560,8 +585,9 @@ public machine is_valid_utf8_slice(
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             true -> {
                 let b0: u8 = bytes[byte_index];
                 match b0 < 128u8 {
@@ -641,7 +667,8 @@ public machine is_valid_utf8_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -650,7 +677,7 @@ public machine read_bytes_span(
     bytes: @[u8]
 ) -> ReadSpanResult {
     let count: ReadU64Result = read_bounded_count(reader, bytes, 1u64);
-    match count.status != |err|::CODEC_OK {
+    let outcome: ReadSpanResult = match count.status != |err|::CODEC_OK {
         true -> ReadSpanResult { status: count.status, start: 0u64, len: 0u64 },
         false -> {
             let start: u64 = reader.offset;
@@ -666,7 +693,8 @@ public machine read_bytes_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_string_span(
@@ -674,7 +702,7 @@ public machine read_string_span(
     bytes: @[u8]
 ) -> ReadSpanResult {
     let raw: ReadU32Result = read_u32(reader, bytes);
-    match raw.status != |err|::CODEC_OK {
+    let outcome: ReadSpanResult = match raw.status != |err|::CODEC_OK {
         true -> ReadSpanResult { status: raw.status, start: 0u64, len: 0u64 },
         false -> {
             let byte_length: u64 = raw.value as u64;
@@ -710,7 +738,8 @@ public machine read_string_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_ids(
@@ -719,14 +748,15 @@ public machine read_ids(
     out_ids: @mutable [u64]
 ) -> ReadIdsResult {
     let item_count: ReadU64Result = read_bounded_count(reader, bytes, 8u64);
-    match item_count.status != |err|::CODEC_OK {
+    let outcome: ReadIdsResult = match item_count.status != |err|::CODEC_OK {
         true -> ReadIdsResult { status: item_count.status, count: 0u64 },
         false ->
             match item_count.value > out_ids.length {
                 true -> ReadIdsResult { status: |err|::CODEC_ERR_COLLECTION_TOO_LONG, count: 0u64 },
                 false -> loop_read(reader, bytes, out_ids, item_count.value, 0u64)
             }
-    }
+    };
+    outcome
 
     machine loop_read(
         reader: @mutable WireReader,
@@ -737,8 +767,9 @@ public machine read_ids(
     ) -> ReadIdsResult
         requires count <= out_ids.length
         requires id_index <= count
-        terminates by count - id_index {
-        transition id_index < count {
+        terminates by count - id_index
+    {
+        let outcome: ReadIdsResult = match id_index < count {
             true -> {
                 let id: ReadU64Result = read_id(reader, bytes);
                 match id.status != |err|::CODEC_OK {
@@ -750,14 +781,15 @@ public machine read_ids(
                 }
             },
             false -> ReadIdsResult { status: |err|::CODEC_OK, count: count }
-        }
+        };
+        outcome
     }
 }
 
 public machine strictly_increasing_u64(
     values: @[u64]
 ) -> bool8 {
-    match values.length <= 1u64 {
+    transition values.length <= 1u64 {
         true -> true,
         false -> scan(values, values.length - 1u64, 0u64)
     }
@@ -769,23 +801,26 @@ public machine strictly_increasing_u64(
     ) -> bool8
         requires limit < values.length
         requires value_index <= limit
-        terminates by limit - value_index {
-        transition value_index < limit {
+        terminates by limit - value_index
+    {
+        let outcome: bool8 = match value_index < limit {
             true ->
                 match values[value_index] < values[value_index + 1u64] {
                     true -> scan(values, limit, value_index + 1u64),
                     false -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
 public machine require_increasing_u64(
     values: @[u64]
 ) -> u8 {
-    match strictly_increasing_u64(values) {
+    let outcome: u8 = match strictly_increasing_u64(values) {
         true -> |err|::CODEC_OK,
         false -> |err|::CODEC_ERR_NON_CANONICAL_ORDER
-    }
+    };
+    outcome
 }

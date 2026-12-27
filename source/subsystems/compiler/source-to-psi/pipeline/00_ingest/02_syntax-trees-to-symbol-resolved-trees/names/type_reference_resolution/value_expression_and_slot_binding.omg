@@ -90,7 +90,7 @@ public machine type_reference_needs_value_resolution(
     node_kind: u8,
     supplied_owner: u32
 ) -> bool8 {
-    match supplied_owner != SYM_INVALID {
+    transition supplied_owner != SYM_INVALID {
         true -> true,
         false -> !(node_kind == TYPE_REF_NAMED || node_kind == TYPE_REF_UNIT || node_kind == TYPE_REF_CALLABLE)
     }
@@ -105,14 +105,15 @@ public machine machine_declaration_for_type_slot(
     parent: u32,
     parent_kind: u8
 ) -> u32 {
-    match selected != SYM_INVALID && selected_kind == SYM_KIND_STATE {
+    let outcome: u32 = match selected != SYM_INVALID && selected_kind == SYM_KIND_STATE {
         false -> selected,
         true ->
             match parent != SYM_INVALID && parent_kind == SYM_KIND_MACHINE {
                 true -> parent,
                 false -> selected
             }
-    }
+    };
+    outcome
 }
 
 machine find_local_non_value_binder_rev(
@@ -122,8 +123,9 @@ machine find_local_non_value_binder_rev(
     role: u8
 ) -> u32
     requires index <= binders.length
-    terminates by index {
-    match index == 0u64 {
+    terminates by index
+{
+    let outcome: u32 = match index == 0u64 {
         true -> SYM_INVALID,
         false -> {
             let current: u64 = index - 1u64;
@@ -135,7 +137,8 @@ machine find_local_non_value_binder_rev(
                 false -> find_local_non_value_binder_rev(binders, current, name_hash, role)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `value_expressions.rs::resolve_non_value_slot_argument`:
@@ -148,7 +151,7 @@ public machine resolve_non_value_slot_argument(
     has_qualifier: bool8,
     static_fallback: u32
 ) -> u32 {
-    match has_qualifier {
+    let outcome: u32 = match has_qualifier {
         true -> static_fallback,
         false -> {
             let local: u32 = find_local_non_value_binder_rev(local_binders, local_binders.length, name_hash, role);
@@ -157,7 +160,8 @@ public machine resolve_non_value_slot_argument(
                 false -> static_fallback
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_slots_loop(
@@ -170,8 +174,9 @@ machine bind_slots_loop(
     requires limit <= formals.length
     requires limit <= actuals.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index < limit {
         false -> index,
         true -> {
             let formal: FormalSlotRow = formals[index];
@@ -280,7 +285,8 @@ machine bind_slots_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `value_expressions.rs::bind_named_slot_arguments`.
@@ -302,15 +308,17 @@ machine find_type_param_by_name(
     name_hash: u64
 ) -> u32
     requires index <= binders.length
-    terminates by binders.length - index {
-    match index < binders.length {
+    terminates by binders.length - index
+{
+    let outcome: u32 = match index < binders.length {
         false -> SYM_INVALID,
         true ->
             match binders[index].name_hash == name_hash {
                 true -> binders[index].symbol,
                 false -> find_type_param_by_name(binders, index + 1u64, name_hash)
             }
-    }
+    };
+    outcome
 }
 
 machine is_namespace_kind(
@@ -337,7 +345,7 @@ public machine resolve_index_subject(
                 false -> find_type_param_by_name(type_params, 0u64, input.head_name_hash)
             }
     };
-    match lexical != SYM_INVALID {
+    let outcome: u32 = match lexical != SYM_INVALID {
         true ->
             match input.has_suffix {
                 false -> lexical,
@@ -356,7 +364,8 @@ public machine resolve_index_subject(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `value_expressions.rs::assign_type_argument_value_expression_symbols`:

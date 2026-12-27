@@ -104,7 +104,8 @@ machine write_u32_le(
     word: u32
 )
     requires out.length >= 4u64
-    requires offset <= out.length - 4u64 {
+    requires offset <= out.length - 4u64
+{
     out[offset] = (word & 0xffu32) as u8;
     out[offset + 1u64] = ((word >> 8u32) & 0xffu32) as u8;
     out[offset + 2u64] = ((word >> 16u32) & 0xffu32) as u8;
@@ -116,7 +117,7 @@ public machine encode_import_template(
     recipe: u8
 ) -> EncodedImportTemplate {
     let none_body: EncodedImportBody = empty_body();
-    match recipe {
+    let outcome: EncodedImportTemplate = match recipe {
         0u8 -> EncodedImportTemplate {
                 status: STATUS_OK,
                 has_body: false,
@@ -351,7 +352,8 @@ public machine encode_import_template(
                 has_resolver: false,
                 resolver: none_body
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of `windows_internet.rs::encode` with stack-allocated label & fixup tables.
@@ -372,7 +374,7 @@ machine aux_push_byte(
                     out.len = position + 1u64;
                 }
             }
-    }
+    };
 }
 
 machine aux_clear_bools_loop(
@@ -382,14 +384,15 @@ machine aux_clear_bools_loop(
 )
     requires index <= count
     requires count <= out.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             out[index] = false;
             aux_clear_bools_loop(out, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine aux_copy_bytes_loop(
@@ -400,14 +403,15 @@ machine aux_copy_bytes_loop(
 )
     requires index <= count
     requires count <= raw.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count {
         false -> {},
         true -> {
             aux_push_byte(out, raw[index]);
             aux_copy_bytes_loop(out, raw, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine aux_emit_steps_loop(
@@ -425,7 +429,8 @@ machine aux_emit_steps_loop(
     requires count <= steps.length
     requires label_set.length == label_pos.length
     requires fixup_field.length == fixup_target.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count && out.status == STATUS_OK {
         false -> {},
         true -> {
@@ -512,7 +517,7 @@ machine aux_emit_steps_loop(
             };
             aux_emit_steps_loop(out, steps, index + 1u64, count, label_set, label_pos, fixup_field, fixup_target, fixup_count)
         }
-    }
+    };
 }
 
 machine aux_patch_fixups_loop(
@@ -528,7 +533,8 @@ machine aux_patch_fixups_loop(
     requires fixup_field.length == fixup_target.length
     requires index <= count
     requires count <= fixup_field.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index < count && out.status == STATUS_OK {
         false -> {},
         true -> {
@@ -577,7 +583,7 @@ machine aux_patch_fixups_loop(
             };
             aux_patch_fixups_loop(out, label_set, label_pos, fixup_field, fixup_target, index + 1u64, count)
         }
-    }
+    };
 }
 
 public machine encode_windows_internet_steps_with_scratch(
@@ -590,7 +596,8 @@ public machine encode_windows_internet_steps_with_scratch(
 ) -> AuxExportCode
     requires count <= steps.length
     requires label_set.length == label_pos.length
-    requires fixup_field.length == fixup_target.length {
+    requires fixup_field.length == fixup_target.length
+{
     let zero_bytes: [u8; 256];
     mutable out: AuxExportCode = AuxExportCode { status: STATUS_OK, bytes: zero_bytes, len: 0u64 };
     let label_cap: u64 = label_set.length;
@@ -611,7 +618,7 @@ public machine patch_hosted_failure_branch(
     offset: u64,
     target: u64
 ) -> u8 {
-    match bytes.length < 4u64 || offset > bytes.length - 4u64 || target > bytes.length {
+    let outcome: u8 = match bytes.length < 4u64 || offset > bytes.length - 4u64 || target > bytes.length {
         true -> STATUS_BRANCH_OUT_OF_RANGE,
         false ->
             match arch == ARCH_X86_64 {
@@ -674,5 +681,6 @@ public machine patch_hosted_failure_branch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

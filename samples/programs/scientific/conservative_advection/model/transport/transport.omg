@@ -86,14 +86,15 @@ public machine initialize(
     field: @mutable Field
 ) -> bool8
     terminates? {
-    transition input.count >= 9 && input.values[0] == input.values[0] && input.values[1] == input.values[1] && input.values[0] >= 4.0 && input.values[0] <= 64.0
+    let outcome: bool8 = match input.count >= 9 && input.values[0] == input.values[0] && input.values[1] == input.values[1] && input.values[0] >= 4.0 && input.values[0] <= 64.0
             && input.values[1] >= 0.0 && input.values[1] <= 256.0 && integer(input.coefficients[0], input.powers[0]) && integer(
             input.coefficients[1],
             input.powers[1]
         ) && finite(input.values[2]) && finite(input.values[3]) && finite(input.values[4]) && input.values[3] > 0.0 && input.values[4] > 0.0 {
         true -> dimensions(input, field),
         false -> bad()
-    }
+    };
+    outcome
 
     machine dimensions(
         input: @|input|::Input,
@@ -159,10 +160,11 @@ public machine initialize(
             false -> |courant|::complement(input, bounded)
         };
         field.exact = field.steps == 0 || input.coefficients[2] == 0 || relation == 0;
-        transition finite(field.cfl) && finite(field.local_weight) && field.local_weight >= 0.0 && field.local_weight <= 1.0 {
+        let outcome: bool8 = match finite(field.cfl) && finite(field.local_weight) && field.local_weight >= 0.0 && field.local_weight <= 1.0 {
             true -> scan(input, field, (0 as + |numeric_policy|::Saturating)),
             false -> bad()
-        }
+        };
+        outcome
     }
 
     machine scan(
@@ -184,7 +186,8 @@ public machine initialize(
     ) -> bool8
         terminates? {
         let value: f64 = input.values[((index + 5) % 69) as - |numeric_policy|::Saturating];
-        transition finite(value) && (!input.negative[((index + 5) % 69) as - |numeric_policy|::Saturating] || input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating] == 0) {
+        let selected_branch: bool8 = finite(value) && (!input.negative[((index + 5) % 69) as - |numeric_policy|::Saturating] || input.coefficients[((index + 5) % 69) as - |numeric_policy|::Saturating] == 0);
+        transition selected_branch {
             true -> copy(input, field, index),
             false -> bad()
         }
@@ -481,12 +484,13 @@ machine summarize(
         index: u32 in |numeric_policy|::Saturating
     )
         terminates? {
-        transition |scale|::less(
+        let selected_branch: bool8 = |scale|::less(
                 field.current[(index % 64) as - |numeric_policy|::Saturating],
                 field.powers[(index % 64) as - |numeric_policy|::Saturating],
                 field.minimum,
                 field.minimum_exponent
-            ) {
+            );
+        transition selected_branch {
             true -> minimum(field, index),
             false -> upper(field, index)
         }
@@ -510,12 +514,13 @@ machine summarize(
         index: u32 in |numeric_policy|::Saturating
     )
         terminates? {
-        transition |scale|::less(
+        let selected_branch: bool8 = |scale|::less(
                 field.maximum,
                 field.maximum_exponent,
                 field.current[(index % 64) as - |numeric_policy|::Saturating],
                 field.powers[(index % 64) as - |numeric_policy|::Saturating]
-            ) {
+            );
+        transition selected_branch {
             true -> maximum(field, index),
             false -> scan(field, index + 1)
         }

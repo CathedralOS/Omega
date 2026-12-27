@@ -54,7 +54,7 @@ public machine realize(
     let admitted: |bd|::CallingResult = |bd|::validate_native_calling(row, native, app, retained);
     let call: |plan|::CallPlanSummary = installed.call;
     let start: u64 = installed.parameter_start;
-    transition {
+    let outcome: Outcome = match {
         |tp|::native_target_eq(native, unresolved) -> Outcome::UnsupportedTarget,
         admitted.status != |bd|::CALL_OK -> Outcome::RefusedCalling { reason: admitted.status },
         call.error != |plan|::PLAN_OK || |boundary|::digest32_is_zero(@app.entry.promise) -> Outcome::InvalidPlan,
@@ -67,14 +67,15 @@ public machine realize(
                 entry_plan: app.entry.promise,
                 ..
             };
-            transition row.binding {
+            match row.binding {
                 |bd|::EvaluatedNativeBinding::Syscall { number } ->
                     system_call(value, number, installed, @parameters[start..start + call.param_count], placements),
                 |bd|::EvaluatedNativeBinding::Import { .. } -> user_call(value, row, installed),
                 |bd|::EvaluatedNativeBinding::FunctionField { .. } -> user_call(value, row, installed)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine user_call(
@@ -85,7 +86,7 @@ machine user_call(
     let app: |bd|::CallingApplication = installed.application;
     let policy: u8 = |cc|::policy_native_for_target(app.target);
     let stack: |boundary|::NativeBindingStack = |boundary|::native_binding_stack_for_requirement(value.profile, value.execution, row.caller_stack_bytes);
-    transition {
+    let outcome: Outcome = match {
         policy == |cc|::POLICY_NONE || installed.call.policy != policy || installed.call.entry_control.kind != |cc|::ENTRY_CTRL_CALL_RETURN ->
             Outcome::InvalidPlan,
         !|boundary|::native_binding_stack_permits(stack, value.profile, @value.execution.receipt) -> Outcome::InvalidStack,
@@ -122,7 +123,8 @@ machine user_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine system_call(
@@ -134,7 +136,7 @@ machine system_call(
 ) -> Outcome {
     let policy: u8 = |cc|::policy_native_syscall_for_target(installed.application.target);
     let call: |plan|::CallPlanSummary = installed.call;
-    transition {
+    let outcome: Outcome = match {
         policy == |cc|::POLICY_NONE -> Outcome::UnsupportedTarget,
         number > 9223372036854775807u64 || call.policy != policy || call.entry_control.kind != |cc|::ENTRY_CTRL_SUPERVISOR_CALL -> Outcome::InvalidPlan,
         parameters.length > placements.length -> Outcome::InsufficientStorage,
@@ -157,7 +159,7 @@ machine system_call(
                 @mutable stack[..]
             );
             let expected: |plan|::CallPlanSummary = entry.call;
-            transition {
+            match {
                 call.entry_control.immediate != expected.entry_control.immediate || !|cc|::reg_eq(call.entry_control.number_register, expected.entry_control.number_register) || call.stack_alignment != expected.stack_alignment || call.shadow_bytes != expected.shadow_bytes || call.loc_count != expected.loc_count || call.clobber_count != expected.clobber_count || (call.has_result && (call.result.locations.start != expected.result.locations.start || call.result.locations.end != expected.result.locations.end)) ->
                     Outcome::InvalidPlan,
                 entry.error != 0 || expected.param_count != parameters.length || expected.loc_count > locations.length || expected.clobber_count > clobbers.length ->
@@ -176,7 +178,7 @@ machine system_call(
                         @callbacks[..],
                         @slots[..]
                     );
-                    transition |bd|::compare_digest(@promise, @value.entry_plan) == 0 {
+                    match |bd|::compare_digest(@promise, @value.entry_plan) == 0 {
                         false -> Outcome::InvalidPlan,
                         true -> {
                             mutable out: NativeRealization = value;
@@ -187,7 +189,8 @@ machine system_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_execution(
@@ -198,9 +201,10 @@ machine same_execution(
         && |bd|::compare_digest(@left.calling, @right.calling) == 0
 }
 
-machine
-    same_stack(left: |boundary|::NativeBindingStack, right: |boundary|::NativeBindingStack)
-    -> bool8 {
+machine same_stack(
+    left: |boundary|::NativeBindingStack,
+    right: |boundary|::NativeBindingStack
+) -> bool8 {
     left.valid && right.valid && left.kind == right.kind && left.bytes == right.bytes && same_execution(left.execution, right.execution)
 }
 
@@ -208,8 +212,10 @@ public machine same_realization(
     expected: NativeRealization,
     actual: NativeRealization
 ) -> bool8 {
-    transition expected.profile == actual.profile && expected.requirement_id == actual.requirement_id && same_execution(expected.execution, actual.execution)
-            && |bd|::compare_digest(@expected.entry_plan, @actual.entry_plan) == 0 {
+    let outcome: bool8 = match expected.profile == actual.profile && expected.requirement_id == actual.requirement_id && same_execution(
+            expected.execution,
+            actual.execution
+        ) && |bd|::compare_digest(@expected.entry_plan, @actual.entry_plan) == 0 {
         false -> false,
         true ->
             match expected.mechanism {
@@ -230,5 +236,6 @@ public machine same_realization(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }

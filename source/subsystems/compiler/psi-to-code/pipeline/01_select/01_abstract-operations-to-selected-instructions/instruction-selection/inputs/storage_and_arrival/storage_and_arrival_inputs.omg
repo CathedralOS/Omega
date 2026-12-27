@@ -62,7 +62,7 @@ public machine activation_claim_footprint(
     ordinary_align: u64,
     bound: u64
 ) -> ActivationFootprint {
-    match ordinary_bytes > 2147483640u64 || bound > 2147483640u64 {
+    let outcome: ActivationFootprint = match ordinary_bytes > 2147483640u64 || bound > 2147483640u64 {
         true -> ActivationFootprint { valid: false, byte_size: 0u64, alignment: 0u64 },
         false -> {
             let offset: u64 = ((ordinary_bytes + 7u64) / 8u64) * 8u64;
@@ -80,7 +80,8 @@ public machine activation_claim_footprint(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_activation_backing(
@@ -125,7 +126,7 @@ public machine validate_arrival_store_destination(
     owned_block_home_ok: bool8
 ) -> bool8 {
     let writable: bool8 = access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
-    match !writable || !param_matches {
+    let outcome: bool8 = match !writable || !param_matches {
         true -> false,
         false ->
             match !is_block_param_place {
@@ -136,7 +137,8 @@ public machine validate_arrival_store_destination(
                         false -> true
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_local_storage(

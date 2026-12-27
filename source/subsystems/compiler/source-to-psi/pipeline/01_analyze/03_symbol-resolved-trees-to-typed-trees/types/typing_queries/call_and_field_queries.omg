@@ -84,7 +84,7 @@ public data ScopedNameInput [copy] {
 public machine select_call_target_parameter_owner(
     flags: CallTargetLookupFlags
 ) -> u32 {
-    match flags.target_valid {
+    let outcome: u32 = match flags.target_valid {
         false -> PARAMETER_OWNER_NONE,
         true ->
             match flags.has_closed_requirement {
@@ -119,7 +119,8 @@ public machine select_call_target_parameter_owner(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine peel_constrained_carrier(
@@ -127,8 +128,9 @@ machine peel_constrained_carrier(
     current_node: u32,
     remaining_steps: u64
 ) -> u32
-    terminates by remaining_steps {
-    transition remaining_steps == 0 || current_node == QUERY_ABSENT || (current_node as u64) >= carriers.length {
+    terminates by remaining_steps
+{
+    let outcome: u32 = match remaining_steps == 0 || current_node == QUERY_ABSENT || (current_node as u64) >= carriers.length {
         true -> QUERY_ABSENT,
         false -> {
             let node: ByteArrayCarrierNode = carriers[current_node as u64];
@@ -137,7 +139,8 @@ machine peel_constrained_carrier(
                 false -> current_node
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both the typed syntax table and the carrier rows use the refusal order of
@@ -159,12 +162,12 @@ public machine validate_byte_array_literal_landing(
     carriers: @[ByteArrayCarrierNode],
     destination_node: u32
 ) -> u32 {
-    transition !expression_is_string || destination_node == QUERY_ABSENT {
+    let outcome: u32 = match !expression_is_string || destination_node == QUERY_ABSENT {
         true -> BYTE_LITERAL_NO_OP,
         false -> {
             let peeled_node: u32 = peel_constrained_carrier(carriers, destination_node, carriers.length);
             let peeled_slot: u64 = peeled_node as u64;
-            transition {
+            match {
                 peeled_node == QUERY_ABSENT || peeled_slot >= carriers.length -> BYTE_LITERAL_INVALID_CARRIER,
                 carriers[peeled_slot].node_kind != TYPE_CARRIER_FIXED_ARRAY -> BYTE_LITERAL_NO_OP,
                 _ -> {
@@ -180,7 +183,8 @@ public machine validate_byte_array_literal_landing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Classify whether a resolved symbol kind denotes a static namespace rather than a value.
@@ -194,7 +198,7 @@ public machine is_static_namespace_symbol_kind(
 public machine route_scoped_name_type_source(
     input: ScopedNameInput
 ) -> u32 {
-    match input.is_reserved_result {
+    let outcome: u32 = match input.is_reserved_result {
         true ->
             match input.has_valid_result_type {
                 true -> SCOPED_NAME_RESERVED_RESULT,
@@ -221,7 +225,8 @@ public machine route_scoped_name_type_source(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const CALL_PROBE_NONE: u32 = 0u32;
@@ -250,7 +255,7 @@ public machine classify_declared_call_target_probe(
     target_is_valid: bool8,
     target_kind: u32
 ) -> u32 {
-    transition !target_is_valid {
+    let outcome: u32 = match !target_is_valid {
         true -> CALL_PROBE_NONE,
         false ->
             match target_kind {
@@ -259,5 +264,6 @@ public machine classify_declared_call_target_probe(
                 2u32 -> CALL_PROBE_BUILTIN_OR_PARAM,
                 _ -> CALL_PROBE_FALLBACK_OPERATOR_OR_TRAIT
             }
-    }
+    };
+    outcome
 }

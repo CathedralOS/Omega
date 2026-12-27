@@ -22,10 +22,10 @@ machine touch(
 machine main()
     crashes? Trap
 {
-    transition trial() == 6u8 {
+    match trial() == 6u8 {
         true -> done(),
         false -> bad()
-    }
+    };
     machine done() {
     }
     machine bad()
@@ -37,7 +37,7 @@ machine main()
 
 machine trial(
 ) -> u8 {
-    match |activation|::Activation::try_claim::<4096>(4096) {
+    let outcome: u8 = match |activation|::Activation::try_claim::<4096>(4096) {
         |activation|::ActivationClaimAttempt::Established { claim } -> {
             mutable live: |activation|::ActivationClaim = claim;
             let bytes: @mutable [u8] = |activation|::ActivationClaim::bytes(@mutable live);
@@ -46,7 +46,8 @@ machine trial(
             observed
         },
         |activation|::ActivationClaimAttempt::Rejected -> 0u8
-    }
+    };
+    outcome
 }
 machine step(
     bytes: @mutable [u8],

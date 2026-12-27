@@ -22,8 +22,9 @@ machine prepare_views(
     peer: u64
 )
     requires aliases.length == 192u64 && peer <= views.length && views.length <= 64u64
-    terminates by views.length - peer {
-    transition peer < views.length {
+    terminates by views.length - peer
+{
+    match peer < views.length {
         false -> {},
         true -> {
             let spec: |exact|::ViewSpec = views[peer];
@@ -43,7 +44,7 @@ machine prepare_views(
             fill_row(views, aliases, peer, 0u64);
             prepare_views(views, placement, aliases, peer + 1u64)
         }
-    }
+    };
 
     machine fill_row(
         views: @[|exact|::ViewSpec],
@@ -52,8 +53,9 @@ machine prepare_views(
         local: u64
     )
         requires aliases.length == 192u64 && peer < views.length && views.length <= 64u64 && local <= views.length
-        terminates by views.length - local {
-        transition local < views.length {
+        terminates by views.length - local
+    {
+        match local < views.length {
             false -> {},
             true -> {
                 let bit: u64 = 1u64 << local;
@@ -79,7 +81,7 @@ machine prepare_views(
                 };
                 fill_row(views, aliases, peer, local + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -95,12 +97,13 @@ machine endpoint(
     copy: bool8,
     scatter: bool8
 ) -> bool8
-    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT {
+    requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT
+{
     let row: |recolor|::RecolorDomain = domains[domain];
-    transition copy {
+    let outcome: bool8 = match copy {
         true -> {
             let slot: u64 = (row.affinities_start as u64) + (row.affinities_len as u64);
-            transition slot < 2048u64 {
+            match slot < 2048u64 {
                 false -> false,
                 true -> {
                     match scatter {
@@ -121,7 +124,7 @@ machine endpoint(
         },
         false -> {
             let slot: u64 = (row.conflicts_start as u64) + (row.conflicts_len as u64);
-            transition slot < 8192u64 {
+            match slot < 8192u64 {
                 false -> false,
                 true -> {
                     match scatter {
@@ -135,7 +138,8 @@ machine endpoint(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine index_edges(
@@ -150,8 +154,9 @@ machine index_edges(
     index: u64
 ) -> bool8
     requires domains.length == DOMAIN_LIMIT && neighbors.length == 8192u64 && affinities.length == 2048u64 && index <= edges.length && count <= DOMAIN_LIMIT
-    terminates by edges.length - index {
-    transition index < edges.length {
+    terminates by edges.length - index
+{
+    let outcome: bool8 = match index < edges.length {
         false -> true,
         true -> {
             let left: u64 = edges[index].left_domain;
@@ -164,7 +169,7 @@ machine index_edges(
                 true -> |recolor|::EARLY_USE,
                 false -> 0u32
             };
-            transition left < count && right < count && endpoint(domains, neighbors, affinities, left, right, forward, copy, scatter) && endpoint(
+            match left < count && right < count && endpoint(domains, neighbors, affinities, left, right, forward, copy, scatter) && endpoint(
                     domains,
                     neighbors,
                     affinities,
@@ -178,7 +183,8 @@ machine index_edges(
                 true -> index_edges(domains, neighbors, affinities, count, edges, early, copy, scatter, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine rows(
@@ -191,8 +197,9 @@ machine rows(
     prefix: bool8
 )
     requires domains.length == DOMAIN_LIMIT && p_homes.length == DOMAIN_LIMIT && index <= masks.length && masks.length <= DOMAIN_LIMIT
-    terminates by masks.length - index {
-    transition index < masks.length {
+    terminates by masks.length - index
+{
+    match index < masks.length {
         false -> {},
         true -> {
             let next_conflict: u32 = match prefix {
@@ -213,7 +220,7 @@ machine rows(
             p_homes[index] = |recolor|::RECOLOR_VIEW_NONE;
             rows(domains, p_homes, masks, index + 1u64, next_conflict, next_copy, prefix)
         }
-    }
+    };
 }
 
 machine available_views(
@@ -225,8 +232,9 @@ machine available_views(
     available: u64
 ) -> u64
     requires neighbors.length == 8192u64 && aliases.length == 192u64 && p_homes.length == DOMAIN_LIMIT && cursor <= end && end <= 8192u64
-    terminates by end - cursor {
-    transition cursor < end {
+    terminates by end - cursor
+{
+    let outcome: u64 = match cursor < end {
         false -> available,
         true -> {
             let neighbor: u32 = neighbors[cursor];
@@ -241,7 +249,8 @@ machine available_views(
             };
             available_views(neighbors, aliases, p_homes, cursor + 1u64, end, available & (18446744073709551615u64 ^ blocked))
         }
-    }
+    };
+    outcome
 }
 
 machine first_view(
@@ -249,15 +258,17 @@ machine first_view(
     view: u64
 ) -> u16
     requires view <= 64u64
-    terminates by 64u64 - view {
-    transition view < 64u64 {
+    terminates by 64u64 - view
+{
+    let outcome: u16 = match view < 64u64 {
         false -> |recolor|::RECOLOR_VIEW_NONE,
         true ->
             match (mask & (1u64 <<% view)) != 0u64 {
                 true -> view as u16,
                 false -> first_view(mask, view + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Prefer an already placed copy partner within the cheapest legal tier.
@@ -269,8 +280,9 @@ machine preferred_view(
     remaining: u64
 ) -> u16
     requires affinities.length == 2048u64 && p_homes.length == DOMAIN_LIMIT
-    terminates by remaining {
-    transition remaining > 0u64 && cursor < 2048u64 {
+    terminates by remaining
+{
+    let outcome: u16 = match remaining > 0u64 && cursor < 2048u64 {
         false -> first_view(choices, 0u64),
         true -> {
             let peer: u64 = affinities[cursor].partner_domain as u64;
@@ -278,12 +290,13 @@ machine preferred_view(
                 true -> p_homes[peer] as u64,
                 false -> 64u64
             };
-            transition view < 64u64 && (choices & (1u64 <<% view)) != 0u64 {
+            match view < 64u64 && (choices & (1u64 <<% view)) != 0u64 {
                 true -> view as u16,
                 false -> preferred_view(affinities, p_homes, choices, cursor + 1u64, remaining - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine assign(
@@ -305,14 +318,15 @@ machine assign(
         && p_homes.length == DOMAIN_LIMIT
         && domain <= homes.length
         && homes.length <= DOMAIN_LIMIT
-    terminates by homes.length - domain {
-    transition domain < homes.length {
+    terminates by homes.length - domain
+{
+    let outcome: u64 = match domain < homes.length {
         false -> missing,
         true -> {
             let row: |recolor|::RecolorDomain = domains[domain];
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
-            transition start <= end && end <= 8192u64 {
+            match start <= end && end <= 8192u64 {
                 false -> DOMAIN_LIMIT + 1u64,
                 true -> {
                     let available: u64 = available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask);
@@ -348,7 +362,8 @@ machine assign(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify(
@@ -365,20 +380,22 @@ machine verify(
         && p_homes.length == DOMAIN_LIMIT
         && domain <= count
         && count <= DOMAIN_LIMIT
-    terminates by count - domain {
-    transition domain < count {
+    terminates by count - domain
+{
+    let outcome: bool8 = match domain < count {
         false -> true,
         true -> {
             let row: |recolor|::RecolorDomain = domains[domain];
             let start: u64 = row.conflicts_start as u64;
             let end: u64 = start + (row.conflicts_len as u64);
             let view: u64 = p_homes[domain] as u64;
-            transition start <= end && end <= 8192u64 && view < 64u64 && (available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
+            match start <= end && end <= 8192u64 && view < 64u64 && (available_views(neighbors, aliases, @p_homes[..], start, end, row.candidates_mask) & (1u64 <<% view)) != 0u64 {
                 false -> false,
                 true -> verify(domains, neighbors, aliases, p_homes, count, domain + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -387,14 +404,15 @@ machine publish(
     domain: u64
 )
     requires p_homes.length == DOMAIN_LIMIT && domain <= homes.length && homes.length <= DOMAIN_LIMIT
-    terminates by homes.length - domain {
-    transition domain < homes.length {
+    terminates by homes.length - domain
+{
+    match domain < homes.length {
         false -> {},
         true -> {
             homes[domain] = p_homes[domain] as u64;
             publish(p_homes, homes, domain + 1u64)
         }
-    }
+    };
 }
 
 machine valid_masks(
@@ -403,15 +421,17 @@ machine valid_masks(
     index: u64
 ) -> bool8
     requires index <= masks.length
-    terminates by masks.length - index {
-    transition index < masks.length {
+    terminates by masks.length - index
+{
+    let outcome: bool8 = match index < masks.length {
         false -> true,
         true ->
             match masks[index] != 0u64 && (masks[index] & allowed) == masks[index] {
                 true -> valid_masks(masks, allowed, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // A supplied incumbent is checked before any exchange. Leave the caller's
@@ -435,7 +455,8 @@ data PlaceHomesBufsOutcome {
 machine release_place_homes_bufs(
     bufs: PlaceHomesBufs
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let PlaceHomesBufs {
         domains,
         neighbors,
@@ -458,39 +479,45 @@ machine release_place_homes_bufs(
 
 machine alloc_place_homes_bufs(
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<|recolor|::RecolorDomain>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> PlaceHomesBufsOutcome::Failed,
         |dyn|::CreateOutcome::Ok { buffer as domains } -> alloc_ph_neighbors(move domains)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_neighbors(
     domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u32>(8192u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u32>(8192u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::RecolorDomain>(move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as neighbors } -> alloc_ph_affinities(move domains, move neighbors)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_affinities(
     domains: |dyn|::DynamicBuffer<|recolor|::RecolorDomain>,
     neighbors: |dyn|::DynamicBuffer<u32>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<|recolor|::WeightedAffinity>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u32>(move neighbors);
             |dyn|::release::<|recolor|::RecolorDomain>(move domains);
             PlaceHomesBufsOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as affinities } -> alloc_ph_homes(move domains, move neighbors, move affinities)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_homes(
@@ -498,8 +525,9 @@ machine alloc_ph_homes(
     neighbors: |dyn|::DynamicBuffer<u32>,
     affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
             |dyn|::release::<u32>(move neighbors);
@@ -507,7 +535,8 @@ machine alloc_ph_homes(
             PlaceHomesBufsOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as homes } -> alloc_ph_colors(move domains, move neighbors, move affinities, move homes)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_colors(
@@ -516,8 +545,9 @@ machine alloc_ph_colors(
     affinities: |dyn|::DynamicBuffer<|recolor|::WeightedAffinity>,
     homes: |dyn|::DynamicBuffer<u16>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u16>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u16>(move homes);
             |dyn|::release::<|recolor|::WeightedAffinity>(move affinities);
@@ -526,7 +556,8 @@ machine alloc_ph_colors(
             PlaceHomesBufsOutcome::Failed
         },
         |dyn|::CreateOutcome::Ok { buffer as colors } -> alloc_ph_change_domain(move domains, move neighbors, move affinities, move homes, move colors)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_change_domain(
@@ -536,8 +567,9 @@ machine alloc_ph_change_domain(
     homes: |dyn|::DynamicBuffer<u16>,
     colors: |dyn|::DynamicBuffer<u16>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(2048u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u64>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u16>(move colors);
             |dyn|::release::<u16>(move homes);
@@ -548,7 +580,8 @@ machine alloc_ph_change_domain(
         },
         |dyn|::CreateOutcome::Ok { buffer as change_domain } ->
             alloc_ph_change_old_view(move domains, move neighbors, move affinities, move homes, move colors, move change_domain)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_change_old_view(
@@ -559,8 +592,9 @@ machine alloc_ph_change_old_view(
     colors: |dyn|::DynamicBuffer<u16>,
     change_domain: |dyn|::DynamicBuffer<u64>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u16>(2048u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u16>(2048u64) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move change_domain);
             |dyn|::release::<u16>(move colors);
@@ -572,7 +606,8 @@ machine alloc_ph_change_old_view(
         },
         |dyn|::CreateOutcome::Ok { buffer as change_old_view } ->
             alloc_ph_epoch(move domains, move neighbors, move affinities, move homes, move colors, move change_domain, move change_old_view)
-    }
+    };
+    outcome
 }
 
 machine alloc_ph_epoch(
@@ -584,8 +619,9 @@ machine alloc_ph_epoch(
     change_domain: |dyn|::DynamicBuffer<u64>,
     change_old_view: |dyn|::DynamicBuffer<u16>
 ) -> PlaceHomesBufsOutcome
-    reaches |vm|::OsPageMemory {
-    match |dyn|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: PlaceHomesBufsOutcome = match |dyn|::allocate_zeroed::<u64>(DOMAIN_LIMIT) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u16>(move change_old_view);
             |dyn|::release::<u64>(move change_domain);
@@ -609,7 +645,8 @@ machine alloc_ph_epoch(
                     membership_epoch: move membership_epoch
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine place_homes(
@@ -621,8 +658,9 @@ public machine place_homes(
     use_incumbent: bool8,
     homes: @mutable [u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    match alloc_place_homes_bufs() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match alloc_place_homes_bufs() {
         PlaceHomesBufsOutcome::Failed -> false,
         PlaceHomesBufsOutcome::Ok { bufs as raw_bufs } -> {
             mutable bufs: PlaceHomesBufs = move raw_bufs;
@@ -648,7 +686,8 @@ public machine place_homes(
             release_place_homes_bufs(move bufs);
             ok
         }
-    }
+    };
+    outcome
 }
 
 machine clear_epoch_prefix(
@@ -657,14 +696,15 @@ machine clear_epoch_prefix(
     limit: u64
 )
     requires domain_index <= limit && limit <= epochs.length
-    terminates by limit - domain_index {
-    transition domain_index < limit {
+    terminates by limit - domain_index
+{
+    match domain_index < limit {
         false -> {},
         true -> {
             epochs[domain_index] = 0u64;
             clear_epoch_prefix(epochs, domain_index + 1u64, limit)
         }
-    }
+    };
 }
 
 public machine place_homes_with_scratch(
@@ -685,7 +725,7 @@ public machine place_homes_with_scratch(
     b_change_old_view: @mutable [u16],
     b_membership_epoch: @mutable [u64]
 ) -> bool8 {
-    transition b_domains.length == DOMAIN_LIMIT && b_neighbors.length == 8192u64 && b_affinities.length == 2048u64 && b_aliases.length == 192u64
+    let outcome: bool8 = match b_domains.length == DOMAIN_LIMIT && b_neighbors.length == 8192u64 && b_affinities.length == 2048u64 && b_aliases.length == 192u64
             && b_homes.length == DOMAIN_LIMIT && b_colors.length == DOMAIN_LIMIT && b_change_domain.length == 2048u64 && b_change_old_view.length == 2048u64
             && b_membership_epoch.length == DOMAIN_LIMIT {
         false -> false,
@@ -697,7 +737,7 @@ public machine place_homes_with_scratch(
                 true -> (1u64 << views.length) -% 1u64,
                 false -> 18446744073709551615u64
             };
-            transition count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
+            match count <= DOMAIN_LIMIT && homes.length == count && views.length <= 64u64 && interference.length <= CONFLICT_LIMIT && early.length <= CONFLICT_LIMIT - interference.length
                     && copies.length <= COPY_LIMIT && valid_masks(masks, allowed, 0u64) {
                 false -> false,
                 true -> {
@@ -715,7 +755,7 @@ public machine place_homes_with_scratch(
                         0u64
                     ) && index_edges(b_domains, b_neighbors, b_affinities, count, copies, false, true, false, 0u64);
                     rows(b_domains, b_homes, masks, 0u64, 0u32, 0u32, true);
-                    transition counted && index_edges(b_domains, b_neighbors, b_affinities, count, interference, false, false, true, 0u64) && index_edges(
+                    match counted && index_edges(b_domains, b_neighbors, b_affinities, count, interference, false, false, true, 0u64) && index_edges(
                             b_domains,
                             b_neighbors,
                             b_affinities,
@@ -752,7 +792,7 @@ public machine place_homes_with_scratch(
                                 missing,
                                 b_homes
                             ));
-                            transition repaired && (!use_incumbent || verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64)) {
+                            match repaired && (!use_incumbent || verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64)) {
                                 false -> false,
                                 true -> {
                                     clear_epoch_prefix(b_membership_epoch, 0u64, count);
@@ -773,7 +813,7 @@ public machine place_homes_with_scratch(
                                         @mutable placement.view_counts[..],
                                         b_membership_epoch
                                     );
-                                    transition verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64) {
+                                    match verify(@b_domains[..], @b_neighbors[..], @b_aliases[..], @b_homes[..], count, 0u64) {
                                         false -> false,
                                         true -> {
                                             publish(@b_homes[..], homes, 0u64);
@@ -787,15 +827,17 @@ public machine place_homes_with_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine place_scalar_homes(
     problem: @|exact|::SolverProblem,
     homes: @mutable [u64]
 ) -> bool8
-    reaches |vm|::OsPageMemory {
-    transition problem.views.length <= 64u64 && problem.domain_count <= problem.domain_masks.length && problem.interference_len <= problem.interference.length
+    reaches |vm|::OsPageMemory
+{
+    let outcome: bool8 = match problem.views.length <= 64u64 && problem.domain_count <= problem.domain_masks.length && problem.interference_len <= problem.interference.length
             && problem.early_len <= problem.early.length && problem.copies_len <= problem.copies.length {
         false -> false,
         true ->
@@ -808,7 +850,8 @@ public machine place_scalar_homes(
                 false,
                 homes
             )
-    }
+    };
+    outcome
 }
 
 // The prepared-problem entry promises an optimum. A legal zero-cost
@@ -818,13 +861,17 @@ public machine solve_prepared_homes(
     max_trials: u64,
     workspace: @mutable |exact|::ExactSolverWorkspace
 ) -> |exact|::SolveResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = problem.domain_count;
-    transition count <= workspace.assigned_homes.length && place_scalar_homes(problem, @mutable workspace.assigned_homes[0u64..count]) {
+    let outcome: |exact|::SolveResult = match count <= workspace.assigned_homes.length && place_scalar_homes(
+            problem,
+            @mutable workspace.assigned_homes[0u64..count]
+        ) {
         false -> |exact|::solve_exact_homes(problem, max_trials, workspace),
         true -> {
             let score: |exact|::ScoreResult = |exact|::score_homes(problem, @workspace.assigned_homes[0u64..count]);
-            transition score.valid && score.saved_count == 0u64 && score.broken_copies == 0u64 {
+            match score.valid && score.saved_count == 0u64 && score.broken_copies == 0u64 {
                 true -> |exact|::SolveResult {
                         status: |exact|::SOLVER_STATUS_OPTIMAL,
                         has_optimum: true,
@@ -835,5 +882,6 @@ public machine solve_prepared_homes(
                 false -> |exact|::solve_exact_homes(problem, max_trials, workspace)
             }
         }
-    }
+    };
+    outcome
 }

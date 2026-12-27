@@ -9,14 +9,16 @@ public trait LocalSlotForwardingTests {
 public data LocalSlotForwardingTestFn = machine() crashes? Trap;
 
 public machine run_local_slot_forwarding_test<const Test: LocalSlotForwardingTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> ok(),
         _ -> fail()
@@ -26,14 +28,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_zero_ext_propagation_and_forwarding_lookup()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|lsf|::zero_extended_width_for_constant(false, 255u64) == 1u8);
     require_true(|lsf|::zero_extended_width_for_constant(false, 256u64) == 2u8);
     require_true(|lsf|::zero_extended_width_for_constant(false, 65536u64) == 4u8);
@@ -146,7 +150,8 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
 
 public machine test_dead_store_range_coverage()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unordered writes on slot 1 covering [0..16) via [8..16) + [0..8), plus noise on slot 2.
     let writes_full: [|lsf|::WrittenByteRange; 3] = [
         |lsf|::WrittenByteRange { slot_id: 1u32, start_offset: 8u32, end_offset: 16u32 },
@@ -235,7 +240,8 @@ machine blank_dse_inst(
 
 public machine test_dse_addr_const_propagation_and_entry_escape()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Address derivation fixpoint: v0 (slot 0, off 0) -> v1 (+8) -> v2 (+4);
     // conflicting edge v3 (slot 1, off 0) -> v2 (+0) marks BOTH slot 0 and slot 1 escaped/unclean.
     let blank_addr: |dse|::LocalAddrOrigin = |dse|::blank_local_addr();
@@ -301,7 +307,8 @@ public machine test_dse_addr_const_propagation_and_entry_escape()
 
 public machine test_dse_block_elimination_and_pure_producer_cleanup()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Entry block with escaped slot 0 (escapes at inst 3):
     // inst 0: ZeroBytes [0..16) on slot 0 (clobbers ok for ZeroBytes) -> dead! overwritten by inst 1 + inst 2!
     // inst 1: Store [0..8) on slot 0 -> live
@@ -417,7 +424,8 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
 
 public machine test_non_escaping_slot_read_csr_and_overlap_query()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 3 slots: slot 0 non-escaping (reads [0..4), [16..24)), slot 1 escaped (ignored), slot 2 non-escaping (no reads).
     let escaped: [bool8; 3] = [false, true, false];
     let raw_reads: [|lsf|::SlotReadRecord; 3] = [
@@ -453,7 +461,8 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
 
 public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. CSR overlap fails closed on OOB slot_index, inverted/OOB offsets, and empty write range.
     let good_offsets: [u64; 3] = [0u64, 1u64, 1u64];
     let bad_inverted_offsets: [u64; 2] = [2u64, 1u64];
@@ -564,7 +573,8 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
 
 public machine test_local_slot_forwarding_entrypoints()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // dead_store_and_address_propagation
     let addr: |dse|::LocalAddrOrigin = |dse|::blank_local_addr();
     let cval: |dse|::OptionalConstU64 = |dse|::blank_const_u64();
@@ -580,8 +590,9 @@ machine init_24_reversed_writes(
     index: u64
 )
     requires writes.length == 24u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             let rev: u64 = 23u64 - index;
@@ -589,7 +600,7 @@ machine init_24_reversed_writes(
             writes[index] = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: slice, end_offset: slice + 4u32 };
             init_24_reversed_writes(writes, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_25_dse_insts(
@@ -597,8 +608,9 @@ machine init_25_dse_insts(
     index: u64
 )
     requires insts.length == 25u64 && index <= 24u64
-    terminates by 24u64 - index {
-    transition index < 24u64 {
+    terminates by 24u64 - index
+{
+    match index < 24u64 {
         false -> {},
         true -> {
             let rev: u64 = 23u64 - index;
@@ -611,12 +623,13 @@ machine init_25_dse_insts(
             insts[index + 1u64] = st;
             init_25_dse_insts(insts, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_range_coverage_and_dse_into()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 24 out-of-order 4-byte writes covering [0..96) (> legacy 16-interval cap).
     mutable writes24: [|lsf|::WrittenByteRange; 24];
     init_24_reversed_writes(@mutable writes24[..], 0u64);
@@ -702,8 +715,9 @@ machine fill_byte_writes_for_coverage(
     skip_offset: u32
 )
     requires count <= 256u64 && index <= count && count <= written.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let chunk: u64 = match reverse {
@@ -718,12 +732,13 @@ machine fill_byte_writes_for_coverage(
             written[index] = |lsf|::WrittenByteRange { slot_id: 7u32, start_offset: start_b, end_offset: end_b };
             fill_byte_writes_for_coverage(written, index + 1u64, count, reverse, skip_offset)
         }
-    }
+    };
 }
 
 public machine test_is_range_covered_into_heapsort_128_intervals()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable written: [|lsf|::WrittenByteRange; 128];
     mutable scratch: [|lsf|::ClippedInterval; 128];
 
@@ -745,7 +760,8 @@ public machine test_is_range_covered_into_heapsort_128_intervals()
 
 public machine test_edge_transported_registers_excluded_from_forwarding()
     satisfies LocalSlotForwardingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let edge_marks: [bool8; 4] = [false, true, false, false];
     // Non-transported SSA value is eligible; edge-transported or edge-only parameter is refused.
     require_true(|lsf|::is_forwardable_local_value_source(true, false, false, false, @edge_marks[..], 0u32));

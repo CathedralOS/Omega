@@ -91,7 +91,7 @@ public machine validate_byte_descriptor_source(
     borrowed_only: bool8
 ) -> DescriptorResolution {
     let readable_access: bool8 = source_access == ACCESS_OWNED || source_access == ACCESS_SHARED_BORROW || source_access == ACCESS_MUTABLE_BORROW;
-    match !readable_access {
+    let outcome: DescriptorResolution = match !readable_access {
         true -> DescriptorResolution {
                 code: ERR_DESC_READABLE,
                 root_type: 0u64,
@@ -121,7 +121,8 @@ public machine validate_byte_descriptor_source(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_byte_view_field_store(
@@ -134,7 +135,7 @@ public machine validate_structural_byte_view_field_store(
     home_is_shared_or_unmarked_view: bool8,
     source_is_borrowed_byte_view: bool8
 ) -> u32 {
-    match !is_unit_result || destination == source {
+    let outcome: u32 = match !is_unit_result || destination == source {
         true -> ERR_VIEW_STORE_UNIT_DISTINCT,
         false -> {
             let view_slot: bool8 = match has_field {
@@ -150,13 +151,14 @@ public machine validate_structural_byte_view_field_store(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_byte_sequence_field_store(
     spec: ByteSeqStoreSpec
 ) -> u32 {
-    match !spec.is_unit_result {
+    let outcome: u32 = match !spec.is_unit_result {
         true -> ERR_SEQ_STORE_UNIT,
         false -> {
             let dest_res: u32 = match spec.has_reference_or_owned_carrier {
@@ -189,7 +191,8 @@ public machine validate_structural_byte_sequence_field_store(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_carrier_and_len(
         spec: ByteSeqStoreSpec,
@@ -203,7 +206,7 @@ public machine validate_structural_byte_sequence_field_store(
                     false -> false
                 }
         };
-        match carrier_ok && spec.has_exact_u64_len_op {
+        transition carrier_ok && spec.has_exact_u64_len_op {
             true -> ERR_OK,
             false -> ERR_SEQ_STORE_SOURCE_OR_LEN
         }
@@ -212,7 +215,7 @@ public machine validate_structural_byte_sequence_field_store(
     machine check_source(
         spec: ByteSeqStoreSpec
     ) -> u32 {
-        match spec.source_kind == SOURCE_KIND_LITERAL {
+        let outcome: u32 = match spec.source_kind == SOURCE_KIND_LITERAL {
             true -> check_carrier_and_len(spec, false),
             false ->
                 match spec.source_kind == SOURCE_KIND_PARAM {
@@ -242,7 +245,8 @@ public machine validate_structural_byte_sequence_field_store(
                             false -> ERR_SEQ_STORE_SOURCE_KIND
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -260,7 +264,7 @@ public machine validate_byte_sequence_subslice(
     reborrow_matches: bool8
 ) -> u32 {
     let mult_ok: bool8 = result_multiplicity == MULT_UNRESTRICTED || result_multiplicity == MULT_AFFINE;
-    match !has_structural_result || !mult_ok || !result_clean_and_fresh || !result_is_borrowed_view {
+    let outcome: u32 = match !has_structural_result || !mult_ok || !result_clean_and_fresh || !result_is_borrowed_view {
         true -> ERR_SUBSLICE_RESULT,
         false -> {
             let resolved: DescriptorResolution = validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, true);
@@ -277,7 +281,8 @@ public machine validate_byte_sequence_subslice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_sequence_length(
@@ -288,10 +293,11 @@ public machine validate_byte_sequence_length(
     selected_type: u64,
     selected_carrier_kind: u32
 ) -> u32 {
-    match !result_is_u64 {
+    let outcome: u32 = match !result_is_u64 {
         true -> ERR_LEN_RESULT_U64,
         false -> validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, false).code
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_sequence_read(
@@ -306,10 +312,11 @@ public machine validate_byte_sequence_read(
     selected_carrier_kind: u32
 ) -> u32 {
     let valid_bits: bool8 = bits == 8u16 || bits == 32u16 || bits == 64u16;
-    match !has_scalar_result || !is_unsigned_non_addr || !valid_bits || !quals_empty {
+    let outcome: u32 = match !has_scalar_result || !is_unsigned_non_addr || !valid_bits || !quals_empty {
         true -> ERR_READ_RESULT_SCALAR,
         false -> validate_byte_descriptor_source(source_access, has_root, root_type, selected_type, selected_carrier_kind, false).code
-    }
+    };
+    outcome
 }
 
 public machine validate_byte_sequence_write(
@@ -318,7 +325,7 @@ public machine validate_byte_sequence_write(
     has_root: bool8,
     selected_carrier_kind: u32
 ) -> u32 {
-    match !is_unit_result {
+    let outcome: u32 = match !is_unit_result {
         true -> ERR_WRITE_UNIT,
         false ->
             match dest_access != ACCESS_MUTABLE_BORROW && dest_access != ACCESS_OWNED {
@@ -333,5 +340,6 @@ public machine validate_byte_sequence_write(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

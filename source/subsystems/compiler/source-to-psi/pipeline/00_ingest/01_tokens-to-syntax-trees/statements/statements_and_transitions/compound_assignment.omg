@@ -50,11 +50,12 @@ machine run(
     step: Step,
     remaining: u64
 ) -> CopyResult
-    terminates by remaining {
-    transition remaining > 0 {
+    terminates by remaining
+{
+    let outcome: CopyResult = match remaining > 0 {
         false -> CopyResult::NotPlace,
         true -> {
-            transition step {
+            match step {
                 Step::Stop { result } -> result,
                 Step::Descend { current, indexing, depth } -> {
                     let next: Step = descend(table, generation, frontier, stack, current, indexing, depth);
@@ -66,7 +67,8 @@ machine run(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine descend(
@@ -79,8 +81,8 @@ machine descend(
     depth: u64
 ) -> Step {
     let index: u64 = current.arena_index as u64;
-    transition generation != 0 && current.generation == generation && index > 0 && index <= frontier && index <= table.nodes.length && depth < frontier
-            && depth < stack.length {
+    let outcome: Step = match generation != 0 && current.generation == generation && index > 0 && index <= frontier && index <= table.nodes.length
+            && depth < frontier && depth < stack.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index - 1);
@@ -89,7 +91,7 @@ machine descend(
                 original: current,
                 collection: |rel|::PageHandle { arena_index: 0, generation: 0 }
             };
-            transition node {
+            match node {
                 |values|::ExpressionNode::Member { slot } ->
                     match (slot as u64) < table.member_expressions.length {
                         true -> Step::Descend {
@@ -100,7 +102,7 @@ machine descend(
                         false -> Step::Stop { result: CopyResult::NotPlace }
                     },
                 |values|::ExpressionNode::Indexed { expression } -> {
-                    transition indexing {
+                    match indexing {
                         true -> Step::Stop { result: CopyResult::NotPlace },
                         false -> Step::Descend {
                                 current: expression.collection,
@@ -110,21 +112,22 @@ machine descend(
                     }
                 },
                 |values|::ExpressionNode::Name { extra,.. } -> {
-                    transition extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)) {
+                    match extra > 0u32 && |values|::has_application(|values|::name_application(table, extra)) {
                         true -> Step::Stop { result: CopyResult::NotPlace },
                         false -> emit(table, current, node, depth)
                     }
                 },
                 _ -> {
                     let literal: bool8 = node in |values|::ExpressionNode::Integer || node in |values|::ExpressionNode::Boolean;
-                    transition indexing && literal {
+                    match indexing && literal {
                         true -> emit(table, current, node, depth),
                         false -> Step::Stop { result: CopyResult::NotPlace }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ascend(
@@ -133,18 +136,18 @@ machine ascend(
     copied: |rel|::PageHandle,
     depth: u64
 ) -> Step {
-    transition {
+    let outcome: Step = match {
         depth == 0 -> Step::Stop { result: CopyResult::Copied { read: copied } },
         depth > 0 && depth <= stack.length -> {
             let frame: Frame = stack[depth - 1];
             let index: u64 = frame.original.arena_index as u64;
-            transition index > 0 && index <= table.nodes.length {
+            match index > 0 && index <= table.nodes.length {
                 false -> Step::Stop { result: CopyResult::NotPlace },
                 true -> {
-                    transition |values|::expr_nodes_get(table, index - 1) {
+                    match |values|::expr_nodes_get(table, index - 1) {
                         |values|::ExpressionNode::Member { slot } -> ascend_member(table, frame.original, slot, copied, depth),
                         |values|::ExpressionNode::Indexed { expression } -> {
-                            transition frame.collection.arena_index == 0 {
+                            match frame.collection.arena_index == 0 {
                                 true -> {
                                     stack[depth - 1] = Frame { original: frame.original, collection: copied };
                                     Step::Descend { current: expression.index, indexing: true, depth: depth }
@@ -164,7 +167,8 @@ machine ascend(
             }
         },
         _ -> Step::Stop { result: CopyResult::NotPlace }
-    }
+    };
+    outcome
 }
 
 machine ascend_member(
@@ -174,19 +178,21 @@ machine ascend_member(
     copied: |rel|::PageHandle,
     depth: u64
 ) -> Step
-    requires depth > 0 {
-    transition (slot as u64) < table.member_expressions.length {
+    requires depth > 0
+{
+    let outcome: Step = match (slot as u64) < table.member_expressions.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
             mutable member: |values|::TableMemberExpression = |values|::member_at(table, slot);
             member.receiver = copied;
             let next_slot: u32 = |values|::store_member(table, member);
-            transition next_slot == 4294967295u32 {
+            match next_slot == 4294967295u32 {
                 true -> Step::Stop { result: CopyResult::Full },
                 false -> emit(table, original, |values|::ExpressionNode::Member { slot: next_slot }, depth - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit(
@@ -196,15 +202,16 @@ machine emit(
     depth: u64
 ) -> Step {
     let index: u64 = original.arena_index as u64;
-    transition index > 0 && index <= table.spans.length {
+    let outcome: Step = match index > 0 && index <= table.spans.length {
         false -> Step::Stop { result: CopyResult::NotPlace },
         true -> {
             let span: |rel|::SyntaxSourceSpan = |values|::expr_spans_get(table, index - 1);
             let copied: |rel|::PageHandle = |values|::insert(table, original.generation, span, node);
-            transition copied.arena_index == 0 {
+            match copied.arena_index == 0 {
                 true -> Step::Stop { result: CopyResult::Full },
                 false -> Step::Ascend { copied: copied, depth: depth }
             }
         }
-    }
+    };
+    outcome
 }

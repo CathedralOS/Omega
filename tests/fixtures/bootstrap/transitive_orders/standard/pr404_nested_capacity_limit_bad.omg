@@ -4,14 +4,15 @@ machine reserve(items: @[u8], backing: @mutable [u8]) -> u8
 }
 
 machine choose(items: @[u8], backing: @mutable [u8]) -> u8 {
-    match items.length <= 3u64 || items.length <= backing.length {
+    let outcome: u8 = match items.length <= 3u64 || items.length <= backing.length {
         false -> 0u8,
         true ->
             match items.length > 0u64 {
                 true -> reserve(items, backing),
                 _ -> 1u8
             }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

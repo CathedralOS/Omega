@@ -53,15 +53,17 @@ machine find_static_binder(
     index: u64
 ) -> u64
     requires index <= statics.length
-    terminates by statics.length - index {
-    transition index < statics.length {
+    terminates by statics.length - index
+{
+    let outcome: u64 = match index < statics.length {
         true ->
             match statics[index].symbol_id == symbol_id {
                 true -> index,
                 false -> find_static_binder(statics, symbol_id, index + 1u64)
             },
         false -> statics.length
-    }
+    };
+    outcome
 }
 
 machine find_param_binder(
@@ -70,15 +72,17 @@ machine find_param_binder(
     index: u64
 ) -> u64
     requires index <= params.length
-    terminates by params.length - index {
-    transition index < params.length {
+    terminates by params.length - index
+{
+    let outcome: u64 = match index < params.length {
         true ->
             match params[index].symbol_id == symbol_id {
                 true -> index,
                 false -> find_param_binder(params, symbol_id, index + 1u64)
             },
         false -> params.length
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::operand_type` (`ExpressionNode::Name`) resolution order:
@@ -100,7 +104,7 @@ public machine resolve_contract_name_binding(
     has_const_decl: bool8,
     const_decl_type_ref: u32
 ) -> NameResolutionResult {
-    match has_subject && subject_symbol != 0u32 && name_symbol == subject_symbol {
+    let outcome: NameResolutionResult = match has_subject && subject_symbol != 0u32 && name_symbol == subject_symbol {
         true -> NameResolutionResult {
                 status: CONTRACT_OK,
                 binding_kind: NAME_BIND_SUBJECT,
@@ -197,7 +201,8 @@ public machine resolve_contract_name_binding(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +218,7 @@ public machine validate_builtin_contract_operator(
     has_core_integer_result: bool8,
     has_anonymous_numeric_results: bool8
 ) -> u8 {
-    match is_logical_and_or {
+    let outcome: u8 = match is_logical_and_or {
         true -> CONTRACT_OK,
         false ->
             match has_operator_spelling {
@@ -232,7 +237,8 @@ public machine validate_builtin_contract_operator(
                         false -> CONTRACT_ERR_OPERATOR_FAMILY
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::scoped_expression_in` (`ExpressionNode::Match`).
@@ -242,7 +248,7 @@ public machine validate_contract_match_arm(
     proof_selector_count: u64,
     all_field_symbols_valid: bool8
 ) -> u8 {
-    match pattern_component_count != 0u64 && pattern_component_count != capture_count {
+    let outcome: u8 = match pattern_component_count != 0u64 && pattern_component_count != capture_count {
         true -> CONTRACT_ERR_MATCH_ARM_ARITY,
         false ->
             match proof_selector_count != 0u64 {
@@ -253,7 +259,8 @@ public machine validate_contract_match_arm(
                         false -> CONTRACT_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data SavedSubjectResolution [copy] {
@@ -268,8 +275,9 @@ machine rev_find_capture(
     remaining: u64
 ) -> u64
     requires remaining <= stack.length
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    let outcome: u64 = match remaining > 0u64 {
         true -> {
             let index: u64 = remaining - 1u64;
             match stack[index] == capture_id {
@@ -278,7 +286,8 @@ machine rev_find_capture(
             }
         },
         false -> stack.length
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::scoped_expression_in` (`ExpressionNode::SavedSubject`).
@@ -289,7 +298,7 @@ public machine resolve_saved_match_subject(
     is_case_component: bool8,
     has_pattern_head: bool8
 ) -> SavedSubjectResolution {
-    match !capture_is_valid {
+    let outcome: SavedSubjectResolution = match !capture_is_valid {
         true -> SavedSubjectResolution { status: CONTRACT_ERR_INVALID_CAPTURE, subject_depth: 0u32 },
         false -> {
             let depth: u64 = rev_find_capture(match_subjects, capture_id, match_subjects.length);
@@ -305,7 +314,8 @@ public machine resolve_saved_match_subject(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::Scope::fact` (`ProofFact::Membership`, `#21125`):
@@ -329,14 +339,15 @@ public machine validate_callable_domain_membership_clause(
 ) -> u8 {
     let basic_invalid: bool8 = !is_callable_scope || domain_arg_count != 0u32 || !value_is_simple_name || !unique_domain_match || !target_is_domain_item
         || domain_type_param_count != 0u32 || domain_index_arg_count != 0u32 || domain_is_alias || !domain_source_selected || !target_type_matches_subject;
-    match basic_invalid {
+    let outcome: u8 = match basic_invalid {
         true -> CONTRACT_ERR_INVALID_MEMBERSHIP,
         false ->
             match callable_is_public && !domain_is_public && !domain_is_toolchain {
                 true -> CONTRACT_ERR_PRIVATE_DOMAIN_LEAK,
                 false -> CONTRACT_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::machine_predicate_call` (`#21184`):
@@ -369,7 +380,7 @@ public machine validate_callable_machine_predicate_call(
         || !unique_machine_match || callee_bodyless || callee_boundary || callee_type_param_count != 0u32 || callee_lifetime_param_count != 0u32
         || callee_satisfies_count != 0u32 || callee_conformance_bound_count != 0u32 || !callee_source_selected || callee_is_toolchain || !callee_has_package_identity
         || actual_arg_count != formal_param_count || !all_params_non_const_non_mutable_compatible;
-    match shape_invalid {
+    let outcome: u8 = match shape_invalid {
         true -> CONTRACT_ERR_INVALID_MACHINE_PREMISE,
         false ->
             match public_contract && !callee_is_public {
@@ -380,7 +391,8 @@ public machine validate_callable_machine_predicate_call(
                         false -> CONTRACT_OK
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `contracts.rs::Scope::Domain` (`#21229`):
@@ -393,7 +405,7 @@ public machine validate_domain_predicate_receiver(
     operand_is_scalar: bool8
 ) -> u8 {
     let valid_receiver: bool8 = is_self && operand_is_scalar && (!has_field || field_exists_on_target);
-    match valid_receiver {
+    transition valid_receiver {
         true -> CONTRACT_OK,
         false -> CONTRACT_ERR_INVALID_DOMAIN_RECEIVER
     }

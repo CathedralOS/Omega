@@ -24,8 +24,9 @@ machine count_runtime_indices_slice(
     requires argument_index <= count
     requires resolved_count <= argument_index
     ensures result <= count
-    terminates by count - argument_index {
-    transition (argument_index < count) {
+    terminates by count - argument_index
+{
+    let outcome: u64 = match (argument_index < count) {
         false -> resolved_count,
         true -> {
             let next_resolved: u64 = match args[argument_index].has_runtime_index {
@@ -34,7 +35,8 @@ machine count_runtime_indices_slice(
             };
             count_runtime_indices_slice(args, argument_index + 1u64, count, next_resolved)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `settle_successor_with_scalars` over an unbounded caller-owned argument slice:
@@ -43,7 +45,8 @@ public machine prepare_successor_arguments_slice(
     args: @[EdgeStructArg],
     count: u64
 ) -> SuccessorSelection
-    requires count <= args.length {
+    requires count <= args.length
+{
     let resolved: u64 = count_runtime_indices_slice(args, 0u64, count, 0u64);
     SuccessorSelection {
         cloned_args: resolved > 0u64,
@@ -60,16 +63,18 @@ machine claim_is_live_slice(
 ) -> bool8
     requires live_len <= live_claims.length
     requires live_index <= live_len
-    terminates by live_len - live_index {
-    transition (live_index == live_len) {
+    terminates by live_len - live_index
+{
+    let outcome: bool8 = match (live_index == live_len) {
         true -> false,
         false -> {
-            transition (live_claims[live_index] == target_claim) {
+            match (live_claims[live_index] == target_claim) {
                 true -> true,
                 false -> claim_is_live_slice(live_claims, live_index + 1u64, live_len, target_claim)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_bound_slice_loop(
@@ -82,18 +87,20 @@ machine check_bound_slice_loop(
     requires bound_len <= lower_bound.length
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
-    terminates by bound_len - bound_index {
-    transition (bound_index == bound_len) {
+    terminates by bound_len - bound_index
+{
+    let outcome: bool8 = match (bound_index == bound_len) {
         true -> true,
         false -> {
             let current_claim: u64 = lower_bound[bound_index];
             let order_ok: bool8 = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
-            transition (!order_ok || !claim_is_live_slice(live_claims, 0u64, live_len, current_claim)) {
+            match (!order_ok || !claim_is_live_slice(live_claims, 0u64, live_len, current_claim)) {
                 true -> false,
                 false -> check_bound_slice_loop(lower_bound, bound_index + 1u64, bound_len, live_claims, live_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `holds_frontier_lower_bound` over unbounded caller-owned slices:
@@ -105,7 +112,8 @@ public machine holds_frontier_lower_bound_slices(
     live_len: u64
 ) -> bool8
     requires bound_len <= lower_bound.length
-    requires live_len <= live_claims.length {
+    requires live_len <= live_claims.length
+{
     check_bound_slice_loop(lower_bound, 0u64, bound_len, live_claims, live_len)
 }
 
@@ -118,16 +126,18 @@ machine advance_sorted_live(
     requires live_len <= live_claims.length
     requires live_index <= live_len
     ensures result <= live_len
-    terminates by live_len - live_index {
-    transition (live_index == live_len) {
+    terminates by live_len - live_index
+{
+    let outcome: u64 = match (live_index == live_len) {
         true -> live_len,
         false -> {
-            transition (live_claims[live_index] < target_claim) {
+            match (live_claims[live_index] < target_claim) {
                 true -> advance_sorted_live(live_claims, live_index + 1u64, live_len, target_claim),
                 false -> live_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_bound_sorted_loop(
@@ -142,20 +152,21 @@ machine check_bound_sorted_loop(
     requires bound_index <= bound_len
     requires live_len <= live_claims.length
     requires live_index <= live_len
-    terminates by bound_len - bound_index {
-    transition (bound_index == bound_len) {
+    terminates by bound_len - bound_index
+{
+    let outcome: bool8 = match (bound_index == bound_len) {
         true -> true,
         false -> {
             let current_claim: u64 = lower_bound[bound_index];
             let order_ok: bool8 = bound_index == 0u64 || lower_bound[bound_index - 1u64] < current_claim;
-            transition (!order_ok) {
+            match (!order_ok) {
                 true -> false,
                 false -> {
                     let matched_index: u64 = advance_sorted_live(live_claims, live_index, live_len, current_claim);
-                    transition (matched_index == live_len) {
+                    match (matched_index == live_len) {
                         true -> false,
                         false -> {
-                            transition (live_claims[matched_index] != current_claim) {
+                            match (live_claims[matched_index] != current_claim) {
                                 true -> false,
                                 false -> check_bound_sorted_loop(lower_bound, bound_index + 1u64, bound_len, live_claims, matched_index + 1u64, live_len)
                             }
@@ -164,7 +175,8 @@ machine check_bound_sorted_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(B + L) two-pointer check for strictly ascending `lower_bound` against sorted `live_claims`.
@@ -175,7 +187,8 @@ public machine holds_frontier_lower_bound_sorted_slices(
     live_len: u64
 ) -> bool8
     requires bound_len <= lower_bound.length
-    requires live_len <= live_claims.length {
+    requires live_len <= live_claims.length
+{
     check_bound_sorted_loop(lower_bound, 0u64, bound_len, live_claims, 0u64, live_len)
 }
 
@@ -232,15 +245,17 @@ public machine admits_external_completion(
         demand: ExternalCompletionDemand
     ) -> bool8
         requires grant_index <= grants.length
-        terminates by grants.length - grant_index {
-        transition grant_index < grants.length {
+        terminates by grants.length - grant_index
+    {
+        let outcome: bool8 = match grant_index < grants.length {
             true ->
                 match grant_answers_demand(grants[grant_index], program_semantic_hash, has_process_domain, process_domain_id, demand) {
                     true -> true,
                     false -> scan(grants, grant_index + 1u64, program_semantic_hash, has_process_domain, process_domain_id, demand)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -265,8 +280,9 @@ public machine count_unmet_external_demands(
         requires demand_index <= demands.length
         requires missing_count <= demand_index
         ensures result <= demands.length
-        terminates by demands.length - demand_index {
-        transition demand_index < demands.length {
+        terminates by demands.length - demand_index
+    {
+        let outcome: u64 = match demand_index < demands.length {
             true -> {
                 let admitted: bool8 = admits_external_completion(grants, program_semantic_hash, has_process_domain, process_domain_id, demands[demand_index]);
                 let next_missing: u64 = match admitted {
@@ -276,7 +292,8 @@ public machine count_unmet_external_demands(
                 walk(demands, demand_index + 1u64, grants, program_semantic_hash, has_process_domain, process_domain_id, next_missing)
             },
             false -> missing_count
-        }
+        };
+        outcome
     }
 }
 
@@ -292,7 +309,7 @@ public machine process_exit_dispatch_ready(
     has_process_domain: bool8,
     process_domain_id: u64
 ) -> bool8 {
-    match callee_bound || !has_exit_requirement {
+    transition callee_bound || !has_exit_requirement {
         true -> false,
         false ->
             admits_external_completion(
@@ -357,15 +374,17 @@ machine demands_strictly_ascending(
 ) -> bool8
     requires index >= 1u64 && index <= count && count <= demands.length
     reaches none
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match demand_less(demands[index - 1u64], demands[index]) {
                 false -> false,
                 true -> demands_strictly_ascending(demands, index + 1u64, count)
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_demands(
@@ -375,7 +394,8 @@ machine sift_down_demands(
 )
     requires root < end && end <= demands.length
     reaches none
-    terminates by end - root {
+    terminates by end - root
+{
     let remaining_after_root: u64 = (end - root) - 1u64;
     match root < remaining_after_root {
         false -> {},
@@ -402,7 +422,7 @@ machine sift_down_demands(
                 }
             }
         }
-    }
+    };
 }
 
 machine compact_demands_in_place(
@@ -411,8 +431,9 @@ machine compact_demands_in_place(
 ) -> u64
     requires count <= demands.length
     reaches none
-    ensures result <= count {
-    match count <= 1u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count <= 1u64 {
         true -> count,
         false ->
             match demands_strictly_ascending(@demands[..], 1u64, count) {
@@ -423,7 +444,8 @@ machine compact_demands_in_place(
                     dedup_sorted(demands, 1u64, 1u64, count)
                 }
             }
-    }
+    };
+    outcome
 
     machine build_heap(
         array: @mutable [ExternalCompletionDemand],
@@ -432,14 +454,15 @@ machine compact_demands_in_place(
     )
         requires count <= array.length && remaining <= count
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining > 0u64 {
             false -> {},
             true -> {
                 sift_down_demands(array, remaining - 1u64, count);
                 build_heap(array, count, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine drain_heap(
@@ -448,7 +471,8 @@ machine compact_demands_in_place(
     )
         requires end <= array.length
         reaches none
-        terminates by end {
+        terminates by end
+    {
         match end > 1u64 {
             false -> {},
             true -> {
@@ -459,7 +483,7 @@ machine compact_demands_in_place(
                 sift_down_demands(array, 0u64, last);
                 drain_heap(array, last)
             }
-        }
+        };
     }
 
     machine dedup_sorted(
@@ -471,8 +495,9 @@ machine compact_demands_in_place(
         requires total <= array.length && write_idx >= 1u64 && write_idx <= read_idx && read_idx <= total
         reaches none
         ensures result <= total
-        terminates by total - read_idx {
-        match read_idx < total {
+        terminates by total - read_idx
+    {
+        let outcome: u64 = match read_idx < total {
             false -> write_idx,
             true -> {
                 let prev: ExternalCompletionDemand = array[write_idx - 1u64];
@@ -485,7 +510,8 @@ machine compact_demands_in_place(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -495,7 +521,8 @@ machine demand_bsearch_contains(
     target: ExternalCompletionDemand
 ) -> bool8
     requires count <= demands.length
-    reaches none {
+    reaches none
+{
     search_loop(demands, 0u64, count, target)
 
     machine search_loop(
@@ -506,8 +533,9 @@ machine demand_bsearch_contains(
     ) -> bool8
         requires low_index <= array.length && remaining_span <= array.length - low_index
         reaches none
-        terminates by remaining_span {
-        match remaining_span == 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: bool8 = match remaining_span == 0u64 {
             true -> false,
             false -> {
                 let half_span: u64 = remaining_span / 2u64;
@@ -534,7 +562,8 @@ machine demand_bsearch_contains(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -551,7 +580,8 @@ public machine collect_external_completion_demands(
     sites: @[ExternalCompletionSite],
     out_demands: @mutable [ExternalCompletionDemand]
 ) -> ExitSiteCollectionResult
-    ensures result.demand_count <= out_demands.length {
+    ensures result.demand_count <= out_demands.length
+{
     let include_dormant: bool8 = require_all_exit_sites && module_has_external_completion_boundary;
     walk_sites(include_dormant, sites, 0u64, out_demands, 0u64, true)
 
@@ -565,8 +595,9 @@ public machine collect_external_completion_demands(
     ) -> ExitSiteCollectionResult
         requires site_index <= all_sites.length && demand_count <= demands.length
         ensures result.demand_count <= demands.length
-        terminates by all_sites.length - site_index {
-        transition site_index < all_sites.length {
+        terminates by all_sites.length - site_index
+    {
+        let outcome: ExitSiteCollectionResult = match site_index < all_sites.length {
             false -> {
                 let final_count: u64 = match is_sorted_unique {
                     true -> demand_count,
@@ -658,7 +689,8 @@ public machine collect_external_completion_demands(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

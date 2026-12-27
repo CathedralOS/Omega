@@ -41,28 +41,29 @@ machine release_text(
 machine text<'view>(
     value: @'view Text
 ) -> @'view [u8] {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    let outcome: @'view [u8] = match value.bytes in |dyn|::CreateOutcome::Ok {
         false -> @value.empty[..],
         true -> {
             let bytes: @[u8] = |dyn|::as_slice::<u8>(@value.bytes.buffer);
-            transition value.writer.ok && value.writer.length <= bytes.length {
+            match value.writer.ok && value.writer.length <= bytes.length {
                 true -> @bytes[..value.writer.length],
                 false -> @bytes[..0]
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append(
     value: @mutable Text,
     part: @[u8]
 ) {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    match value.bytes in |dyn|::CreateOutcome::Ok {
         true -> |encoding|::append(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, part),
         false -> {
             value.writer.ok = false;
         }
-    }
+    };
 }
 
 machine atom(
@@ -70,12 +71,12 @@ machine atom(
     tag: @[u8],
     part: @[u8]
 ) {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    match value.bytes in |dyn|::CreateOutcome::Ok {
         true -> |encoding|::atom(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, tag, part),
         false -> {
             value.writer.ok = false;
         }
-    }
+    };
 }
 
 machine write_nominal(
@@ -84,7 +85,7 @@ machine write_nominal(
     path: @[u8],
     toolchain: bool8
 ) {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    match value.bytes in |dyn|::CreateOutcome::Ok {
         true ->
             match toolchain {
                 true -> |encoding|::toolchain_nominal(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, key, path),
@@ -93,7 +94,7 @@ machine write_nominal(
         false -> {
             value.writer.ok = false;
         }
-    }
+    };
 }
 
 machine write_parameters(
@@ -103,7 +104,7 @@ machine write_parameters(
     scalar: u64,
     structural: u64
 ) {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    match value.bytes in |dyn|::CreateOutcome::Ok {
         true ->
             |codec|::boundary_parameter_coordinates(
                 input,
@@ -116,7 +117,7 @@ machine write_parameters(
         false -> {
             value.writer.ok = false;
         }
-    }
+    };
 }
 
 machine write_callable(
@@ -124,12 +125,12 @@ machine write_callable(
     path: @[u8],
     parameters: @[u8]
 ) {
-    transition value.bytes in |dyn|::CreateOutcome::Ok {
+    match value.bytes in |dyn|::CreateOutcome::Ok {
         true -> |encoding|::named_callable(|dyn|::as_mut_slice::<u8>(@mutable value.bytes.buffer), @mutable value.writer, path, parameters, ""),
         false -> {
             value.writer.ok = false;
         }
-    }
+    };
 }
 
 machine nominal(
@@ -168,7 +169,7 @@ public machine format_service_identity(
     output: @mutable [u8],
     position: u64
 ) -> u64 {
-    transition path.length == 0 || position > output.length {
+    let selected_outcome: u64 = match path.length == 0 || position > output.length {
         true -> 0,
         false -> {
             mutable declaration: Text = create_text(output.length -| position);
@@ -188,7 +189,8 @@ public machine format_service_identity(
             release_text(move declaration);
             outcome
         }
-    }
+    };
+    selected_outcome
 
     machine copy_bytes(
         destination: @mutable [u8],
@@ -198,7 +200,7 @@ public machine format_service_identity(
         requires index <= source.length && destination.length == source.length
         terminates by source.length - index
     {
-        transition source.length - index >= 8u64 {
+        match source.length - index >= 8u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(source, index));
                 copy_bytes(destination, source, index + 8u64)
@@ -218,7 +220,7 @@ public machine format_service_identity(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -235,7 +237,7 @@ public machine encode_toolchain_storage(
     first: u64
 ) -> bool8 {
     let end: u64 = input.name_len;
-    transition {
+    let selected_outcome: bool8 = match {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
             mutable declaration: Text = create_text(input.name_pool.length -| first);
@@ -254,7 +256,8 @@ public machine encode_toolchain_storage(
             release_text(move declaration);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine encode_local_storage(
@@ -262,7 +265,7 @@ public machine encode_local_storage(
     first: u64
 ) -> bool8 {
     let end: u64 = input.name_len;
-    transition {
+    let selected_outcome: bool8 = match {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
             mutable application: Text = create_text(input.name_pool.length -| first);
@@ -280,7 +283,8 @@ public machine encode_local_storage(
             release_text(move application);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine write_application(
@@ -301,7 +305,7 @@ machine package_application(
     service: bool8
 ) -> bool8 {
     let end: u64 = input.name_len;
-    transition {
+    let selected_outcome: bool8 = match {
         first >= end || end > input.name_pool.length -> false,
         _ -> {
             mutable declaration: Text = create_text(input.name_pool.length -| first);
@@ -320,7 +324,8 @@ machine package_application(
             release_text(move declaration);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 // Toolchain declarations use the exact source revision for proof ownership
@@ -333,7 +338,7 @@ public machine encode_process_exit(
     revision: [u8; 32]
 ) -> bool8 {
     let end: u64 = input.name_len;
-    transition {
+    let outcome: bool8 = match {
         start >= end || end > input.name_pool.length || owner_length == 0 || owner_length > end - start || slot >= input.boundary_machines.length -> false,
         _ -> {
             let spec: |codec|::PublishedBoundaryMachineSpec = input.boundary_machines[slot];
@@ -384,7 +389,8 @@ public machine encode_process_exit(
             release_text(move owner);
             result
         }
-    }
+    };
+    outcome
 }
 
 // Replace the raw Product path with the two identities kept in a
@@ -401,7 +407,7 @@ public machine encode_requirement(
 ) -> u64 {
     let end: u64 = input.name_len;
     let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
-    transition {
+    let selected_outcome: u64 = match {
         first >= member || member >= end || end > input.name_pool.length -> invalid,
         _ -> {
             mutable owner: Text = create_text(input.name_pool.length -| first);
@@ -432,7 +438,8 @@ public machine encode_requirement(
             release_text(move owner);
             outcome
         }
-    }
+    };
+    selected_outcome
 }
 
 machine parameters(
@@ -456,14 +463,14 @@ machine write_operand(
     access: u8,
     coordinate: @[u8]
 ) {
-    transition access == |tags|::ACCESS_MUTABLE_BORROW {
+    match access == |tags|::ACCESS_MUTABLE_BORROW {
         true -> {
             append(operand, "ref-mut(");
             append(operand, coordinate);
             append(operand, ")");
         },
         false -> append(operand, coordinate)
-    }
+    };
 }
 
 machine encode(
@@ -532,7 +539,7 @@ public machine append_application(
     let end: u64 = input.name_len;
     let scalars: u64 = input.boundary_scalar_param_count -| first_scalar;
     let invalid: u64 = |codec|::CANONICAL_MAX_NAMES;
-    transition {
+    let selected_outcome: u64 = match {
         owner_start >= owner_end || owner_end >= end || end > input.name_pool.length -> invalid,
         scalars != 1 && scalars != 2 -> invalid,
         structural >= input.boundary_struct_params.length || structural +| 1 != input.boundary_struct_param_count -> invalid,
@@ -540,13 +547,13 @@ public machine append_application(
             invalid,
         _ -> {
             let id: u64 = input.boundary_struct_params[structural].structural_type;
-            transition {
+            match {
                 id == 0 || id > input.structural_type_count || id > input.structural_types.length -> invalid,
                 _ -> {
                     let record: |codec|::PublishedStructuralTypeSpec = input.structural_types[id - 1];
                     let first: u64 = record.name_start;
                     let limit: u64 = first +| record.name_len;
-                    transition record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length {
+                    match record.id != id || !record.has_type_coordinate || first >= limit || limit > owner_start || limit > input.name_pool.length {
                         true -> invalid,
                         false -> {
                             mutable encoded: Text = create_text(input.name_pool.length -| end);
@@ -570,5 +577,6 @@ public machine append_application(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }

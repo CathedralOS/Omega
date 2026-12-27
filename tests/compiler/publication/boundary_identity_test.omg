@@ -28,7 +28,7 @@ machine locator(
     id: u64
 ) -> u64 {
     let first: u64 = |codec|::push_name_bytes(input, coordinate);
-    transition id > 0 && id <= input.structural_types.length {
+    let outcome: u64 = match id > 0 && id <= input.structural_types.length {
         false -> |codec|::CANONICAL_MAX_NAMES,
         true -> {
             input.structural_types[id - 1] = |codec|::PublishedStructuralTypeSpec {
@@ -46,7 +46,8 @@ machine locator(
             let member: u64 = |codec|::push_name_bytes(input, "::bind_native");
             |identities|::append_application(input, owner, member, 0, 0)
         }
-    }
+    };
+    outcome
 }
 
 // One requirement has two locator widths in the installed Darwin bindings.
@@ -80,7 +81,7 @@ public machine test_distinguish_same_member_with_different_locator_applications(
         value: @[u8]
     )
         crashes? Trap {
-        transition value.length >= 1518 {
+        match value.length >= 1518 {
             false -> {
                 crash Trap;
             },
@@ -99,7 +100,7 @@ public machine test_distinguish_same_member_with_different_locator_applications(
                     "\\)\\\\\\,integer\\\\\\(24\\\\\\)\\\\\\,integer\\\\\\(14\\\\\\)\\\\\\,integer\\\\\\(0\\\\\\)\\\\\\)\\\\\\)\\)\\)),result-dispatch())"
                 ))
             }
-        }
+        };
     }
 }
 
@@ -265,7 +266,13 @@ public machine test_native_commit_admits_only_host_readable_children()
         terminates by count {
         transition {
             count == 0 -> {},
-            _ -> {
+            _ -> fill_advance(input, count)
+        }
+
+        machine fill_advance(input: @mutable |codec|::CanonicalPublishInput, count: u64)
+        requires count <= 66
+        terminates by count
+            requires count != 0 {
                 input.structural_types[count] = |codec|::PublishedStructuralTypeSpec {
                     id: count + 1,
                     shape_tag: |wire|::TAG_FIXED_ARRAY,
@@ -281,6 +288,5 @@ public machine test_native_commit_admits_only_host_readable_children()
                 };
                 fill(input, count - 1)
             }
-        }
     }
 }

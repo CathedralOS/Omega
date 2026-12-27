@@ -879,7 +879,7 @@ mod tests {
     fn complement_preserves_both_edges_but_still_requires_local_verification() {
         use super::{OperationKind, Recheck, Terminator, classify_changes};
         let lowered = crate::test_pipeline::lower_entry_with_core(
-            "machine entry(input: bool8) -> u64 { match !input { true -> 1u64, false -> 2u64, } }",
+            "machine entry(input: bool8) -> u64 { let value: u64 = match !input { true -> 1u64, false -> 2u64, }; value }",
         );
         // A source match may test a Boolean through a comparison. Build
         // the direct complement in Psi so the test is independent of that

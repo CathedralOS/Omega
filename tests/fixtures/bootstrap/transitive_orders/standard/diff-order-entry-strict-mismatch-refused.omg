@@ -6,7 +6,7 @@ machine need_diff(dst: @[u64], split: u64, total: u64) -> u64
     total - split
 }
 machine run(dst: @[u64], split: u64, total: u64) -> u64 {
-    match split <= total {
+    let outcome: u64 = match split <= total {
         false -> 0u64,
         true -> {
             let taken: u64 = total - split;
@@ -15,7 +15,8 @@ machine run(dst: @[u64], split: u64, total: u64) -> u64 {
                 false -> 0u64
             }
         }
-    }
+    };
+    outcome
 }
 machine main() -> u8 {
     let buf: [u64; 2] = [0u64, 0u64];

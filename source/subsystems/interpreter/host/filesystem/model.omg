@@ -200,7 +200,7 @@ public machine new_filesystem_context_policy(
     delegation_kind: u8,
     host_directory_opened: bool8
 ) -> FilesystemContextPolicy {
-    match delegation_kind == DELEGATION_UNPROVIDED {
+    let outcome: FilesystemContextPolicy = match delegation_kind == DELEGATION_UNPROVIDED {
         true -> FilesystemContextPolicy {
                 supplied: false,
                 standard_streams_only: false,
@@ -268,7 +268,8 @@ public machine new_filesystem_context_policy(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FilesystemContext::confined`.
@@ -300,14 +301,15 @@ public machine has_posix_errno_cell(
 public machine check_process_namespace(
     policy: FilesystemContextPolicy
 ) -> u8 {
-    match policy.supplied {
+    let outcome: u8 = match policy.supplied {
         true -> NAMESPACE_STATUS_OK,
         false ->
             match policy.rooted {
                 true -> NAMESPACE_STATUS_ROOT_UNOPENABLE,
                 false -> NAMESPACE_STATUS_UNSUPPLIED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `FilesystemContext::admit_service_ids`. Every requested additional
@@ -322,15 +324,17 @@ public machine admit_core_filesystem_services(
         service_index: u64
     ) -> u8
         requires service_index <= flags.length
-        terminates by flags.length - service_index {
-        transition service_index < flags.length {
+        terminates by flags.length - service_index
+    {
+        let outcome: u8 = match service_index < flags.length {
             false -> NAMESPACE_STATUS_OK,
             true ->
                 match flags[service_index] {
                     true -> scan_services(flags, service_index + 1u64),
                     false -> NAMESPACE_STATUS_UNPROVIDED_SERVICE
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -339,7 +343,7 @@ public machine scalar_matches_formal(
     scalar_info: ScalarParameterInfo,
     expected: FormalParameter
 ) -> bool8 {
-    match !scalar_info.is_integer || !scalar_info.has_known_width {
+    let outcome: bool8 = match !scalar_info.is_integer || !scalar_info.has_known_width {
         true -> false,
         false ->
             match expected.kind == FORMAL_KIND_SIGNED {
@@ -350,7 +354,8 @@ public machine scalar_matches_formal(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `matches_parameters` structural branch for each `Formal` variant.
@@ -358,7 +363,7 @@ public machine structural_matches_formal(
     structural_info: StructuralParameterInfo,
     expected: FormalParameter
 ) -> bool8 {
-    match structural_info.access != expected.access {
+    let outcome: bool8 = match structural_info.access != expected.access {
         true -> false,
         false ->
             match expected.kind == FORMAL_KIND_UNSIGNED_WINDOW {
@@ -396,7 +401,8 @@ public machine structural_matches_formal(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // The same signature walk resolves the structural argument positions used
@@ -432,9 +438,10 @@ public machine plan_arguments(
     ) -> ArgumentPlan
         requires order.length == formals.length && index <= order.length
         requires scalar <= scalars.length && structural <= structurals.length
-        terminates by order.length - index {
+        terminates by order.length - index
+    {
         let invalid: ArgumentPlan = ArgumentPlan { valid: false, .. };
-        transition {
+        let outcome: ArgumentPlan = match {
             index == order.length && scalar == scalars.length && structural == structurals.length -> plan,
             index == order.length -> invalid,
             order[index] == PARAM_KIND_SCALAR ->
@@ -468,7 +475,8 @@ public machine plan_arguments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -477,7 +485,7 @@ public machine is_libc_path_argument(
     call_state: LibcFilesystemCallState,
     argument_index: u64
 ) -> bool8 {
-    match argument_index < 64u64 {
+    transition argument_index < 64u64 {
         true -> ((call_state.path_argument_mask >> argument_index) & 1u64) != 0u64,
         false -> false
     }
@@ -489,25 +497,28 @@ public machine validate_libc_path(
     argument_index: u64,
     captured_bytes: @[u8]
 ) -> bool8 {
-    match is_libc_path_argument(call_state, argument_index) {
+    let outcome: bool8 = match is_libc_path_argument(call_state, argument_index) {
         false -> true,
         true -> contains_nul_byte(captured_bytes, 0u64)
-    }
+    };
+    outcome
 
     machine contains_nul_byte(
         bytes: @[u8],
         byte_index: u64
     ) -> bool8
         requires byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        transition byte_index < bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < bytes.length {
             false -> false,
             true ->
                 match bytes[byte_index] == 0u8 {
                     true -> true,
                     false -> contains_nul_byte(bytes, byte_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -534,14 +545,15 @@ public machine translate_libc_arguments(
     active_length: u64,
     signed_arguments: @[i64]
 ) -> LibcArgumentTranslation
-    requires active_length <= slots.length {
+    requires active_length <= slots.length
+{
     let flags_index: u64 = call_state.flags_without_mode_index;
     let effect: u8 = call_state.descriptor_effect;
     let index: u64 = match effect == DESCRIPTOR_EFFECT_USE {
         true -> call_state.descriptor_scalar_index,
         false -> 0u64
     };
-    transition {
+    let outcome: LibcArgumentTranslation = match {
         call_state.route != PROCESS || call_state.admit_status != LIBC_ADMIT_OK || call_state.namespace_admission_status != NAMESPACE_STATUS_OK ->
             rejected_argument(LIBC_ARG_ERR_NAMESPACE, 0u64),
         flags_index != NO_FLAGS_WITHOUT_MODE && flags_index >= signed_arguments.length -> rejected_argument(LIBC_ARG_ERR_MISSING_FLAGS, 0u64),
@@ -560,7 +572,8 @@ public machine translate_libc_arguments(
             let allows_cwd: bool8 = effect == DESCRIPTOR_EFFECT_OPEN_AT || (effect == DESCRIPTOR_EFFECT_USE && call_state.allows_current_directory);
             translate_descriptor_operand(slots, active_length, index, signed_arguments[index], allows_cwd)
         }
-    }
+    };
+    outcome
 }
 
 machine rejected_argument(
@@ -594,21 +607,23 @@ machine translate_descriptor_operand(
     guest_descriptor: i64,
     allows_current_directory: bool8
 ) -> LibcArgumentTranslation
-    requires active_length <= slots.length {
-    transition {
+    requires active_length <= slots.length
+{
+    let outcome: LibcArgumentTranslation = match {
         guest_descriptor < -2147483648i64 || guest_descriptor > 2147483647i64 -> rejected_argument(LIBC_ARG_ERR_BAD_DESCRIPTOR, index),
         guest_descriptor >= 0i64 && guest_descriptor <= 2i64 -> rejected_argument(LIBC_ARG_ERR_STANDARD_STREAM, index),
         allows_current_directory && guest_descriptor == DARWIN_AT_FDCWD -> translated_argument(index, DARWIN_AT_FDCWD),
         _ -> {
             let slot: |descriptors|::GuestDescriptorSlot = |descriptors|::lookup_guest_descriptor(slots, active_length, guest_descriptor);
             // Libc receives -1 for an absent guest number. An uncertain close stops the call.
-            transition {
+            match {
                 slot.state == |descriptors|::DESCRIPTOR_SLOT_OPEN -> translated_argument(index, slot.native_descriptor as i64),
                 slot.state == |descriptors|::DESCRIPTOR_SLOT_EMPTY -> translated_argument(index, -1i64),
                 _ -> rejected_argument(LIBC_ARG_ERR_UNCERTAIN_DESCRIPTOR, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `LibcFilesystemCall::result`.
@@ -625,7 +640,8 @@ public machine translate_libc_result(
     requires table_state.active_length <= slots.length
     requires table_state.first_free_slot <= table_state.active_length
     ensures result.table_state.active_length <= slots.length
-    ensures result.table_state.first_free_slot <= result.table_state.active_length {
+    ensures result.table_state.first_free_slot <= result.table_state.active_length
+{
     let effect: u8 = call_state.descriptor_effect;
     let acquires: bool8 = effect == DESCRIPTOR_EFFECT_ACQUIRE || effect == DESCRIPTOR_EFFECT_OPEN_AT || effect == DESCRIPTOR_EFFECT_DUPLICATE;
     mutable completion: LibcResultTranslation = LibcResultTranslation {
@@ -641,13 +657,13 @@ public machine translate_libc_result(
         },
         table_state: table_state
     };
-    transition {
+    let outcome: LibcResultTranslation = match {
         call_state.route != PROCESS || call_state.admit_status != LIBC_ADMIT_OK || effect > DESCRIPTOR_EFFECT_IO || (result_is_unsigned && effect != DESCRIPTOR_EFFECT_NONE) -> {
             completion.status = LIBC_RESULT_ERR_BAD_RESULT_TYPE;
             completion
         },
         effect == DESCRIPTOR_EFFECT_CLOSE -> {
-            transition {
+            match {
                 !has_closed_guest_argument || closed_guest_argument < -2147483648i64 || closed_guest_argument > 2147483647i64 -> {
                     completion.status = LIBC_RESULT_ERR_MISSING_CLOSED_GUEST;
                     completion
@@ -677,5 +693,6 @@ public machine translate_libc_result(
             completion.table_state = acquired.table_state;
             completion
         }
-    }
+    };
+    outcome
 }

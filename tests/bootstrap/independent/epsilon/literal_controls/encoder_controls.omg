@@ -19,14 +19,15 @@ public machine file_exists(
 ) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
-    transition |byte_obs|::no_nul(file_path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(file_path) {
         false -> false,
         true ->
             match blocks? |fs|::Filesystem::metadata_path(file_path as + |paths|::Path) {
                 |fs|::MetadataResult::Ok { meta } -> |fs|::metadata_is_file(@meta),
                 |fs|::MetadataResult::Error { .. } -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine write_work_file(
@@ -39,7 +40,7 @@ public machine write_work_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |byte_buffer|::join_path(work_dir, file_name, move path_init) {
@@ -55,7 +56,8 @@ public machine write_work_file(
                     wrote
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine read_joined_file(
@@ -68,7 +70,7 @@ public machine read_joined_file(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as path_init } ->
             match |byte_buffer|::join_path(directory, relative_path, move path_init) {
@@ -84,7 +86,8 @@ public machine read_joined_file(
                     loaded
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine run_simple_process(
@@ -105,7 +108,7 @@ machine character_byte_at_index(
     item_index: u64
 ) -> u8
     reaches none {
-    transition item_index < 95u64 {
+    let outcome: u8 = match item_index < 95u64 {
         true -> (item_index + 32u64) as u8,
         false ->
             match item_index {
@@ -113,7 +116,8 @@ machine character_byte_at_index(
                 96u64 -> 10u8,
                 _ -> 13u8
             }
-    }
+    };
+    outcome
 }
 
 public machine character_atom(
@@ -124,7 +128,7 @@ public machine character_atom(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition item_index >= 98u64 {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match item_index >= 98u64 {
         true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         false -> {
             let value_byte: u8 = character_byte_at_index(item_index);
@@ -133,7 +137,8 @@ public machine character_atom(
                 true -> push_quoted_atom(value_byte, move output)
             }
         }
-    }
+    };
+    outcome
 
     machine push_quoted_atom(
         value_byte: u8,
@@ -142,14 +147,15 @@ public machine character_atom(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_byte(move output, 39u8) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move output, 39u8) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as opened } ->
                 match push_escaped_content(value_byte, move opened) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as body } -> |byte_buffer|::buffer_push_byte(move body, 39u8)
                 }
-        }
+        };
+        outcome
     }
 
     machine push_escaped_content(
@@ -200,16 +206,46 @@ machine append_character_tree(
         crashes? Abort {
         transition depth == 0u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false -> {
+            false -> step_tree_advance(stack_start, stack_end, stack_phase, depth, use_quoted, move output)
+        }
+
+        machine step_tree_advance(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64 {
                 let top_index: u64 = depth - 1u64;
-                match top_index < 16u64 {
+                transition top_index < 16u64 {
                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
-                    true -> {
+                    true -> step_tree_step_2(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index)
+                }
+
+                machine step_tree_step_2(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64 {
                         let start_index: u64 = stack_start[top_index];
                         let end_index: u64 = stack_end[top_index];
                         let phase: u8 = stack_phase[top_index];
                         transition phase {
-                            0u8 -> {
+                            0u8 -> step_tree_step_3(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, end_index, start_index),
+                            1u8 ->
+                                step_tree_step_4(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, end_index, start_index),
+                            _ ->
+                                step_tree_step_5(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index)
+                        }
+
+                        machine step_tree_step_3(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, end_index: u64, start_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64 {
                                 let count: u64 = match end_index >= start_index {
                                     true -> end_index - start_index,
                                     false -> 0u64
@@ -217,52 +253,154 @@ machine append_character_tree(
                                 transition count == 0u64 {
                                     true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                                     false ->
-                                        match count == 1u64 {
+                                        step_tree_step_6(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, start_index, count)
+                                }
+
+                                machine step_tree_step_6(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, start_index: u64, count: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64 { transition count == 1u64 {
                                             true ->
-                                                match |byte_buffer|::buffer_push_slice(move output, "(bytes_single ") {
+                                                step_tree_step_7(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, start_index, count),
+                                            false ->
+                                                step_tree_step_8(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, start_index, count)
+                                        }
+
+                                    machine step_tree_step_7(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, start_index: u64, count: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "(bytes_single ");
+                                        transition selected_branch {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as s1 } ->
-                                                        match character_atom(start_index, use_quoted, move s1) {
+                                                        step_tree_step_11(stack_start, stack_end, stack_phase, depth, use_quoted, top_index, start_index, count, move s1)
+                                                }
+
+                                        machine step_tree_step_11(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, top_index: u64, start_index: u64, count: u64, s1: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = character_atom(start_index, use_quoted, move s1);
+                                        transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as s2 } ->
-                                                                match |byte_buffer|::buffer_push_byte(move s2, 41u8) {
+                                                                step_tree_step_13(stack_start, stack_end, stack_phase, depth, use_quoted, top_index, count, move s2)
+                                                        }
+
+                                        machine step_tree_step_13(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, top_index: u64, count: u64, s2: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move s2, 41u8);
+                                        transition selected_branch {
                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
                                                                         step_tree(stack_start, stack_end, stack_phase, top_index, use_quoted, move next_out)
-                                                                }
-                                                        }
-                                                },
-                                            false ->
-                                                match depth < 16u64 {
+                                                                } } } }
+
+                                    machine step_tree_step_8(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, start_index: u64, count: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count != 1u64 { transition depth < 16u64 {
                                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                                                     true ->
-                                                        match |byte_buffer|::buffer_push_slice(move output, "(bytes_concat ") {
+                                                        step_tree_step_10(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, start_index, count)
+                                                }
+
+                                        machine step_tree_step_10(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, start_index: u64, count: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count != 1u64
+                                            requires depth < 16u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move output, "(bytes_concat ");
+                                            transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> {
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> step_tree_step_12(stack_start, stack_end, stack_phase, depth, use_quoted, top_index, start_index, count, move next_out)
+                                                        }
+
+                                            machine step_tree_step_12(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, top_index: u64, start_index: u64, count: u64, next_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                                    requires count > 0u64
+                                        requires count != 1u64
+                                            requires depth < 16u64 {
                                                                 let middle_index: u64 = start_index + (count / 2u64);
                                                                 stack_phase[top_index] = 1u8;
                                                                 stack_start[depth] = start_index;
                                                                 stack_end[depth] = middle_index;
                                                                 stack_phase[depth] = 0u8;
                                                                 step_tree(stack_start, stack_end, stack_phase, depth + 1u64, use_quoted, move next_out)
-                                                            }
-                                                        }
-                                                }
-                                        }
-                                }
-                            },
-                            1u8 ->
-                                match depth < 16u64 && end_index >= start_index {
+                                                            } } } }
+                            }
+
+                        machine step_tree_step_4(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, end_index: u64, start_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64 { transition depth < 16u64 && end_index >= start_index {
                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                                     true ->
-                                        match |byte_buffer|::buffer_push_byte(move output, 32u8) {
+                                        step_tree_step_6(stack_start, stack_end, stack_phase, depth, use_quoted, move output, top_index, end_index, start_index)
+                                }
+
+                    machine step_tree_step_6(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64, end_index: u64, start_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                        requires depth < 16u64 && end_index >= start_index { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 32u8);
+                        transition selected_branch {
                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
-                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> {
+                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } -> step_tree_step_9(stack_start, stack_end, stack_phase, depth, use_quoted, top_index, end_index, start_index, move next_out)
+                                        }
+
+                        machine step_tree_step_9(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, top_index: u64, end_index: u64, start_index: u64, next_out: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64
+                        requires depth < 16u64 && end_index >= start_index {
                                                 let count: u64 = end_index - start_index;
                                                 let middle_index: u64 = start_index + (count / 2u64);
                                                 stack_phase[top_index] = 2u8;
@@ -270,21 +408,23 @@ machine append_character_tree(
                                                 stack_end[depth] = end_index;
                                                 stack_phase[depth] = 0u8;
                                                 step_tree(stack_start, stack_end, stack_phase, depth + 1u64, use_quoted, move next_out)
-                                            }
-                                        }
-                                },
-                            _ ->
-                                match |byte_buffer|::buffer_push_byte(move output, 41u8) {
+                                            } } }
+
+                        machine step_tree_step_5(stack_start: @mutable [u64; 16], stack_end: @mutable [u64; 16], stack_phase: @mutable [u8; 16], depth: u64, use_quoted: bool8, output: |byte_buffer|::ByteBuffer, top_index: u64) -> |byte_buffer|::BufferGrowOutcome
+        terminates?
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                    requires top_index < 16u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move output, 41u8);
+                    transition selected_branch {
                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } ->
                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
                                         step_tree(stack_start, stack_end, stack_phase, top_index, use_quoted, move next_out)
-                                }
-                        }
+                                } }
                     }
-                }
             }
-        }
     }
 }
 
@@ -298,14 +438,15 @@ public machine build_character_program(
     crashes? Abort {
     mutable active: |byte_buffer|::ByteBuffer = move output;
     |byte_buffer|::buffer_clear(@mutable active);
-    match |byte_buffer|::buffer_push_slice(move active, "(def main ((s Bytes)) Bytes ") {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move active, "(def main ((s Bytes)) Bytes ") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as head } ->
             match append_character_tree(move head, use_quoted) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as bodied } -> |byte_buffer|::buffer_push_slice(move bodied, ")\n")
             }
-    }
+    };
+    outcome
 }
 
 public machine build_development_driver_control(
@@ -321,7 +462,7 @@ public machine build_development_driver_control(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as dev_init } ->
             match blocks? |composition_mod|::pack_manifest(
@@ -348,7 +489,8 @@ public machine build_development_driver_control(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine build_and_run_dev(
         work_dir: @[u8],
@@ -364,7 +506,7 @@ public machine build_development_driver_control(
         crashes? Trap
         crashes? Abort {
         let g_res: |process_mod|::ProcessResult = blocks? run_simple_process(gamma_exe, gamma_source, timeout_milliseconds);
-        transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+        let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
             false -> {
                 |process_mod|::release_process_result(move g_res);
                 false
@@ -384,7 +526,8 @@ public machine build_development_driver_control(
                 |byte_buffer|::buffer_close(move bin_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine run_dev_executable(
@@ -400,7 +543,7 @@ public machine build_development_driver_control(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(4096u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(4096u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |byte_buffer|::join_path(work_dir, "literal-development", move p_init) {
@@ -421,7 +564,8 @@ public machine build_development_driver_control(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine invoke_dev_and_scalar(
@@ -438,7 +582,7 @@ public machine build_development_driver_control(
         crashes? Trap
         crashes? Abort {
         let scalar_source: @[u8] = "(def text () Bytes \"unused\") (def main () Int 42)\n";
-        match |byte_buffer|::buffer_open(scalar_source.length +| support.length +| 16u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(scalar_source.length +| support.length +| 16u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as in_init } ->
                 match |byte_buffer|::buffer_push_slice(move in_init, scalar_source) {
@@ -457,7 +601,7 @@ public machine build_development_driver_control(
                                 let in_length: u64 = |byte_buffer|::min_u64(input_buf.length, in_raw.length);
                                 let dev_res: |process_mod|::ProcessResult = blocks? run_simple_process(dev_exe, @in_raw[0..in_length], timeout_milliseconds);
                                 |byte_buffer|::buffer_close(move input_buf);
-                                transition dev_res.ok && dev_res.exit_code == 0u32 {
+                                match dev_res.ok && dev_res.exit_code == 0u32 {
                                     false -> {
                                         |process_mod|::release_process_result(move dev_res);
                                         false
@@ -488,7 +632,8 @@ public machine build_development_driver_control(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -506,7 +651,7 @@ public machine compile_and_check_star(
     crashes? Trap
     crashes? Abort {
     let g_res: |process_mod|::ProcessResult = blocks? run_simple_process(gamma_exe, gamma_receipt, timeout_milliseconds);
-    transition g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
+    let outcome: bool8 = match g_res.ok && g_res.exit_code == 0u32 && g_res.stderr.length == 0u64 {
         false -> {
             |process_mod|::release_process_result(move g_res);
             false
@@ -554,7 +699,8 @@ public machine compile_and_check_star(
             |byte_buffer|::buffer_close(move bin_buf);
             ok
         }
-    }
+    };
+    outcome
 }
 
 public machine malformed_literal_expression(
@@ -589,7 +735,7 @@ public machine run_encoder_and_report(
     reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    match |byte_buffer|::buffer_open(65536u64) {
+    let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> false,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as base_init } ->
             match blocks? |composition_mod|::pack_manifest(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", false, "", move base_init) {
@@ -611,7 +757,8 @@ public machine run_encoder_and_report(
                     ok
                 }
             }
-    }
+    };
+    outcome
 
     machine assemble_emitter_subject(
         repo_root: @[u8],
@@ -628,7 +775,7 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as sub_init } ->
                 match |byte_buffer|::buffer_push_slice(move sub_init, base_slice) {
@@ -668,7 +815,8 @@ public machine run_encoder_and_report(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_file_with_nl(
@@ -681,7 +829,7 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_push_byte(move output, 10u8) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move output, 10u8) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as nl_buf } ->
                 match |byte_buffer|::buffer_open(16384u64) {
@@ -701,7 +849,8 @@ public machine run_encoder_and_report(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine compile_and_run_emitter(
@@ -720,7 +869,7 @@ public machine run_encoder_and_report(
         crashes? Trap
         crashes? Abort {
         let wrote_sub: bool8 = blocks? write_work_file(work_dir, "literal-emitter.delta", subject);
-        transition wrote_sub {
+        let outcome: bool8 = match wrote_sub {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(4096u64) {
@@ -756,7 +905,8 @@ public machine run_encoder_and_report(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine invoke_emitter_and_build_target(
@@ -776,7 +926,7 @@ public machine run_encoder_and_report(
         crashes? Trap
         crashes? Abort {
         let run_res: |process_mod|::ProcessResult = blocks? run_simple_process(emitter_exe, "omega_is_identifier_start", timeout_milliseconds);
-        transition run_res.ok && run_res.exit_code == 0u32 {
+        let outcome: bool8 = match run_res.ok && run_res.exit_code == 0u32 {
             false -> {
                 |process_mod|::release_process_result(move run_res);
                 false
@@ -816,7 +966,8 @@ public machine run_encoder_and_report(
                 |byte_buffer|::buffer_close(move frag_buf);
                 ok
             }
-        }
+        };
+        outcome
     }
 
     machine assemble_and_run_target(
@@ -835,7 +986,7 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(65536u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(65536u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as tgt_init } ->
                 match blocks? load_representations_from_manifest(repo_root, move tgt_init) {
@@ -894,7 +1045,8 @@ public machine run_encoder_and_report(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_representations_from_manifest(
@@ -906,7 +1058,7 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(16384u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(16384u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as m_init } ->
                 match blocks? read_joined_file(repo_root, "bootstrap/epsilon/language/epsilon_compiler.delta.sources", move m_init) {
@@ -928,7 +1080,8 @@ public machine run_encoder_and_report(
                         res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_rep_lines(
@@ -944,7 +1097,16 @@ public machine run_encoder_and_report(
         crashes? Abort {
         transition remaining.length == 0u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            false -> {
+            false -> blocks? scan_rep_lines_advance(repo_root, remaining, is_first_rep, move output)
+        }
+
+        machine scan_rep_lines_advance(repo_root: @[u8], remaining: @[u8], is_first_rep: bool8, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires remaining.length > 0u64 {
                 let line_end: u64 = |composition_mod|::line_end_offset(remaining, 0u64);
                 let next_start: u64 = match line_end < remaining.length {
                     true -> line_end + 1u64,
@@ -957,17 +1119,26 @@ public machine run_encoder_and_report(
                     false -> ""
                 };
                 let is_rep: bool8 = |byte_buffer|::bytes_starts_with(member_path, "representations/");
-                match is_rep {
+                transition is_rep {
                     false -> blocks? scan_rep_lines(repo_root, @remaining[next_start..remaining.length], is_first_rep, move output),
                     true ->
-                        match blocks? append_representation_member(repo_root, member_path, !is_first_rep, move output) {
+                        blocks? scan_rep_lines_step_2(repo_root, remaining, is_first_rep, move output, is_rep, member_path, next_start)
+                }
+
+                machine scan_rep_lines_step_2(repo_root: @[u8], remaining: @[u8], is_first_rep: bool8, output: |byte_buffer|::ByteBuffer, is_rep: bool8, member_path: @[u8], next_start: u64) -> |byte_buffer|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort
+            requires remaining.length > 0u64
+                    requires is_rep { let selected_branch: |byte_buffer|::BufferGrowOutcome = blocks? append_representation_member(repo_root, member_path, !is_first_rep, move output);
+                    transition selected_branch {
                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_out } ->
                                 blocks? scan_rep_lines(repo_root, @remaining[next_start..remaining.length], false, move next_out)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine append_representation_member(
@@ -982,7 +1153,7 @@ public machine run_encoder_and_report(
         crashes? Trap
         crashes? Abort {
         let prefix_len: u64 = "bootstrap/epsilon/language/".length;
-        match |byte_buffer|::buffer_open(prefix_len +| member_rel.length +| 8u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(prefix_len +| member_rel.length +| 8u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as p_init } ->
                 match |byte_buffer|::buffer_push_slice(move p_init, "bootstrap/epsilon/language/") {
@@ -1010,7 +1181,8 @@ public machine run_encoder_and_report(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine load_rel_with_optional_nl(
@@ -1024,14 +1196,15 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match prepend_nl {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match prepend_nl {
             false -> blocks? append_member_only(repo_root, rel_path, move output),
             true ->
                 match |byte_buffer|::buffer_push_byte(move output, 10u8) {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as nl_buf } -> blocks? append_member_only(repo_root, rel_path, move nl_buf)
                 }
-        }
+        };
+        outcome
 
         machine append_member_only(
             repo_root: @[u8],
@@ -1043,7 +1216,7 @@ public machine run_encoder_and_report(
             reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
             crashes? Trap
             crashes? Abort {
-            match |byte_buffer|::buffer_open(4096u64) {
+            let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as part_init } ->
                     match blocks? read_joined_file(repo_root, rel_path, move part_init) {
@@ -1059,7 +1232,8 @@ public machine run_encoder_and_report(
                             pushed
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1080,7 +1254,7 @@ public machine run_encoder_and_report(
         crashes? Trap
         crashes? Abort {
         let wrote_tgt: bool8 = blocks? write_work_file(work_dir, "literal-target.delta", target);
-        transition wrote_tgt {
+        let outcome: bool8 = match wrote_tgt {
             false -> false,
             true ->
                 match |byte_buffer|::buffer_open(target.length +| support.length +| 32u64) {
@@ -1096,7 +1270,7 @@ public machine run_encoder_and_report(
                                 let req_length: u64 = |byte_buffer|::min_u64(req_buf.length, req_raw.length);
                                 let d_res: |process_mod|::ProcessResult = blocks? run_simple_process(delta_exe, @req_raw[0..req_length], timeout_milliseconds);
                                 |byte_buffer|::buffer_close(move req_buf);
-                                transition d_res.ok && d_res.exit_code == 0u32 {
+                                match d_res.ok && d_res.exit_code == 0u32 {
                                     false -> {
                                         |process_mod|::release_process_result(move d_res);
                                         false
@@ -1130,7 +1304,8 @@ public machine run_encoder_and_report(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_literal_results_json(
@@ -1144,7 +1319,7 @@ public machine run_encoder_and_report(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        match |byte_buffer|::buffer_open(1024u64) {
+        let outcome: bool8 = match |byte_buffer|::buffer_open(1024u64) {
             |byte_buffer|::BufferOpenOutcome::Failed -> false,
             |byte_buffer|::BufferOpenOutcome::Ok { buffer as j_init } ->
                 match |byte_buffer|::buffer_push_slice(move j_init, "{\n") {
@@ -1219,6 +1394,7 @@ public machine run_encoder_and_report(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }

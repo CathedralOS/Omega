@@ -69,17 +69,20 @@ public data ParameterPoolOutcome {
 
 public machine allocate_parameter_pool(
 ) -> ParameterPoolOutcome
-    reaches |vm|::OsPageMemory {
-    transition |db|::allocate::<bool8>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: ParameterPoolOutcome = match |db|::allocate::<bool8>(0u64) {
         |db|::CreateOutcome::<bool8>::Failed -> ParameterPoolOutcome::Failed,
         |db|::CreateOutcome::<bool8>::Ok { buffer as restricted } -> ParameterPoolOutcome::Ok { pool: ParameterPool { restricted: move restricted } }
-    }
+    };
+    outcome
 }
 
 public machine release_parameter_pool(
     pool: ParameterPool
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { restricted } = move pool;
     |db|::release::<bool8>(move restricted);
 }
@@ -89,16 +92,17 @@ public machine capture_modes(
     pool: @mutable ParameterPool,
     output: @mutable Parameters
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let start: u64 = |db|::len::<bool8>(@pool.restricted);
     let end: u64 = start +| items.length;
     output.offset = start;
     output.count = 0;
-    transition {
+    let outcome: bool8 = match {
         end < start || end - start != items.length || !|db|::ensure_len_zeroed_in_place::<bool8>(@mutable pool.restricted, end) -> false,
         _ -> {
             let dest: @mutable [bool8] = |db|::as_mut_slice::<bool8>(@mutable pool.restricted);
-            transition end > dest.length {
+            match end > dest.length {
                 true -> false,
                 false -> {
                     modes(items, @mutable dest[start..end], 0);
@@ -107,7 +111,8 @@ public machine capture_modes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine modes(
@@ -116,14 +121,15 @@ machine modes(
     index: u64
 )
     requires index <= items.length && items.length == output.length
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    match index == items.length {
         true -> {},
         false -> {
             output[index] = items[index].is_mutable || items[index].is_const || items[index].is_erased;
             modes(items, output, index + 1)
         }
-    }
+    };
 }
 
 public machine select(
@@ -138,7 +144,8 @@ public machine select(
     target: u8,
     planned_index: u64
 ) -> Selection
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable missing: |imported|::MissingMember;
     mutable admitted: |bindings|::AdmittedRootBindingTable;
     let status: u8 = |imported|::collect_local(roots, build_file, source, pages, product, @mutable missing, @mutable admitted);
@@ -180,12 +187,13 @@ machine shared_element(
     reference: u32
 ) -> u32 {
     let slice: u32 = |types|::type_data_a(pool, reference);
-    transition {
+    let outcome: u32 = match {
         |types|::type_kind(pool, reference) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(pool, reference) != |types|::REF_ACCESS_SHARED ->
             |types|::TYPE_NONE,
         |types|::type_kind(pool, slice) != |types|::TY_KIND_SLICE -> |types|::TYPE_NONE,
         _ -> |types|::type_data_a(pool, slice)
-    }
+    };
+    outcome
 }
 
 machine sole_parameter(
@@ -193,11 +201,12 @@ machine sole_parameter(
     signature: u32
 ) -> u32 {
     let offset: u64 = |types|::type_data_a(pool, signature) as u64;
-    transition {
+    let outcome: u32 = match {
         |types|::type_kind(pool, signature) != |types|::TY_KIND_MACHINE || |types|::type_data_b(pool, signature) != 1 -> |types|::TYPE_NONE,
         offset >= pool.args.length || offset >= (pool.args_count as u64) -> |types|::TYPE_NONE,
         _ -> |types|::pool_args_get(pool, offset)
-    }
+    };
+    outcome
 }
 
 public machine process_argument(
@@ -205,10 +214,11 @@ public machine process_argument(
     signature: u32
 ) -> u32 {
     let argument: u32 = sole_parameter(pool, signature);
-    match shared_element(pool, shared_element(pool, argument)) == |types|::TYPE_U8 {
+    let outcome: u32 = match shared_element(pool, shared_element(pool, argument)) == |types|::TYPE_U8 {
         true -> argument,
         false -> |types|::TYPE_NONE
-    }
+    };
+    outcome
 }
 
 // Resolve the one-based parameter on the owning Product page. A missing
@@ -228,17 +238,18 @@ machine parameter_mode(
 ) -> ParameterMode {
     let restricted_slice: @[bool8] = |db|::as_slice::<bool8>(@parameter_pool.restricted);
     let index: u64 = parameters.offset +| (position -| 1u64);
-    transition {
+    let outcome: ParameterMode = match {
         position == 0 || position > parameters.count || index >= restricted_slice.length || argument == |types|::TYPE_NONE -> ParameterMode::Invalid,
         _ -> {
-            transition {
+            match {
                 restricted_slice[index] -> ParameterMode::Incompatible,
                 |types|::type_kind(pool, argument) == |types|::TY_KIND_REFERENCE && |types|::type_data_b(pool, argument) == |types|::REF_ACCESS_MUTABLE ->
                     ParameterMode::Incompatible,
                 _ -> ParameterMode::Ordinary
             }
         }
-    }
+    };
+    outcome
 }
 
 // Format the supplied type from the checked pool. Follow reference and
@@ -261,7 +272,8 @@ public machine argument_type(
         remaining: u64
     ) -> u64
         requires slices <= at
-        terminates by remaining {
+        terminates by remaining
+    {
         let kind: u8 = |types|::type_kind(pool, ty);
         let access: u32 = |types|::type_data_b(pool, ty);
         let text: @[u8] = match {
@@ -285,18 +297,19 @@ public machine argument_type(
                     _ -> ""
                 }
         };
-        transition {
+        let outcome: u64 = match {
             text.length == 0 || remaining == 0 -> 0,
             _ -> {
                 let written: |wire|::WriteResult = |wire|::write_bytes(buffer, at, text);
-                transition {
+                match {
                     !written.ok || written.next_pos <= at -> 0,
                     kind == |types|::TY_KIND_SLICE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices + 1, remaining - 1),
                     kind == |types|::TY_KIND_REFERENCE -> render(pool, |types|::type_data_a(pool, ty), buffer, written.next_pos, slices, remaining - 1),
                     _ -> close(buffer, written.next_pos, slices)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine close(
@@ -304,15 +317,17 @@ public machine argument_type(
         at: u64,
         slices: u64
     ) -> u64
-        terminates by slices {
-        transition {
+        terminates by slices
+    {
+        let outcome: u64 = match {
             slices == 0 -> at,
             at >= buffer.length -> 0,
             _ -> {
                 buffer[at] = 93u8;
                 close(buffer, at + 1, slices - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -331,11 +346,12 @@ machine check_bindings(
     index: u64
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: Selection = match {
         index == rows.length -> {
             let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(primary.owner);
-            transition {
+            match {
                 planned_index >= rows.length -> Selection::Missing,
                 rows[planned_index].slot_id == |imported|::slot_id(primary) -> find(rows, primary, |imported|::slot_id(alternate), 0, 0),
                 !alternate.exists || alternate.owner != primary.owner || alternate.slot_kind != |targets|::ENTRY_SLOT_KIND_ALTERNATE -> Selection::Refused,
@@ -349,7 +365,7 @@ machine check_bindings(
         _ -> {
             let slot: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, roots.rows[index].slot));
             let symbol: u64 = rows[index].implementation_symbol_id;
-            transition {
+            match {
                 slot.error != |targets|::SLOT_RESOLVE_OK || !slot.slot.exists || |imported|::slot_id(slot.slot) != rows[index].slot_id -> Selection::Refused,
                 symbol == 0 || symbol >(product.symbol_count as u64) || symbol > |symbols|::MAX_SYMBOLS || symbol > typed.sym_types.length -> Selection::Refused,
                 _ -> {
@@ -363,7 +379,7 @@ machine check_bindings(
                         page >= parameters.length -> ParameterMode::Invalid,
                         _ -> parameter_mode(@typed.pool, @parameters[page], parameter_pool, parameter, argument)
                     };
-                    transition {
+                    match {
                         |symbols|::type_parameters_get(product, symbol - 1).count != 0 -> Selection::Refused,
                         slot.slot.schema != |targets|::ENTRY_SCHEMA_HOSTED_APP && slot.slot.schema != |targets|::ENTRY_SCHEMA_LINUX_CLI_APP ->
                             Selection::Refused,
@@ -403,7 +419,8 @@ machine check_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // collect_local has already rejected duplicate slots, including duplicate
@@ -416,8 +433,9 @@ machine find(
     index: u64
 ) -> Selection
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: Selection = match {
         index == rows.length && symbol == 0 -> Selection::Missing,
         index == rows.length -> Selection::Selected { slot: slot, symbol: symbol },
         // A CliEntry and a ProgramEntry on the same target are mutually
@@ -426,7 +444,8 @@ machine find(
         rows[index].slot_id != |imported|::slot_id(slot) -> find(rows, slot, exclusive, symbol, index + 1),
         symbol != 0 || rows[index].implementation_symbol_id == 0 -> Selection::Refused,
         _ -> find(rows, slot, exclusive, rows[index].implementation_symbol_id, index + 1)
-    }
+    };
+    outcome
 }
 
 // The Product needs its own copy of the names before its checked code
@@ -449,7 +468,7 @@ public data Admission [copy] {
 public machine admission_message(
     verdict: Admission
 ) -> @[u8] {
-    match verdict {
+    transition verdict {
         Admission::Accepted -> "",
         Admission::NotApplication -> "Build did not return a named Application for this request",
         Admission::UnsupportedProofLimit -> "unsupported Application proof expansion limit",
@@ -488,12 +507,13 @@ public machine admit(
     policy_bufs: @mutable |providers|::ExecutedBuffers,
     selected: @mutable SelectedRoots
 ) -> Admission
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     policy.target = |catalog|::TARGET_NONE;
     policy.original = |tickets|::Receiver { .. };
     |providers|::clear(@mutable policy.requests, @mutable session_buffers.targeted_provider_names, policy_bufs);
     $selected = |executed|::Executed { .. };
-    transition invocation {
+    let outcome: Admission = match invocation {
         |receiver|::Invocation::Completed { receiver_type, root_id, proof, destination,.. } -> {
             let ordinary: bool8 = match
             proof {
@@ -528,7 +548,7 @@ public machine admit(
             let product_target: u8 = |catalog|::product_target_from_canonical_name(|targets|::profile_target_name(target));
             let export_status: u8 = |returned_native|::validate_exports(@session.native, @session_buffers.returned_native, product_target, false);
             let local: bool8 = |installed|::pending(session) == 0;
-            transition {
+            match {
                 !named -> Admission::NotApplication,
                 !ordinary -> Admission::UnsupportedProofLimit,
                 receiver_type == 0 || root_id == 0 -> Admission::InvalidReceiver,
@@ -553,7 +573,8 @@ public machine admit(
             }
         },
         _ -> Admission::NotApplication
-    }
+    };
+    outcome
 }
 
 // The manifest owns Build expression handles. The checked Product has
@@ -594,7 +615,7 @@ public machine after_packages(
     let count: u64 = graph.pending_providers;
     let product_count: u64 = policy.requests.count;
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
-    transition {
+    let outcome: PlanResult = match {
         !(graph.status in |packages|::Status::Closed) || graph.requires_admission -> PlanResult::NeedsPackages,
         count != host.roots.provider_count || product_count > count -> PlanResult::Refused,
         count == 0 -> PlanResult::Planned,
@@ -607,7 +628,8 @@ public machine after_packages(
         !matches(@host.roots.providers[..count], @policy_rows[..product_count], 0, 0) -> PlanResult::Refused,
         product_count == 0 -> PlanResult::Planned,
         _ -> PlanResult::NeedsProviders
-    }
+    };
+    outcome
 
     machine matches(
         events: @[|tickets|::Provider],
@@ -616,15 +638,16 @@ public machine after_packages(
         row_index: u64
     ) -> bool8
         requires event_index <= events.length && row_index <= rows.length
-        terminates by events.length - event_index {
-        transition event_index == events.length {
+        terminates by events.length - event_index
+    {
+        let outcome: bool8 = match event_index == events.length {
             true -> row_index == rows.length,
             false -> {
                 let event: |tickets|::Provider = events[event_index];
                 match event.scope {
                     |tickets|::ProviderScope::Group { .. } -> matches(events, rows, event_index + 1, row_index),
                     |tickets|::ProviderScope::Product -> {
-                        transition {
+                        match {
                             row_index >= rows.length || rows[row_index].execution != event_index || rows[row_index].site != event.index -> false,
                             !(rows[row_index].scope in |tickets|::ProviderScope::Product) -> false,
                             rows[row_index].target != event.target || rows[row_index].mode != event.mode -> false,
@@ -633,7 +656,8 @@ public machine after_packages(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -667,10 +691,11 @@ public machine plan_test_package(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     begin_plan(entries, planning);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
-    transition {
+    let outcome: PlanResult = match {
         request.is_successor || host.roots.committed != 0 || host.registrations.count == 0 -> PlanResult::Refused,
         !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_PACKAGE -> PlanResult::Refused,
@@ -687,7 +712,7 @@ public machine plan_test_package(
                         @mutable planning.validated,
                         plan_buffers
                     );
-                    transition {
+                    match {
                         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
                         planning.validated.product_kind != |planner|::PRODUCT_KIND_PACKAGE || planning.validated.dependency_count != count ->
                             PlanResult::Refused,
@@ -699,7 +724,8 @@ public machine plan_test_package(
                 _ -> PlanResult::InvalidDependencies { reason: joined }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine plan(
@@ -718,10 +744,11 @@ public machine plan(
     manifest_buffers: @mutable |planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     begin_plan(entries, planning);
     |planner|::clear_dynamic_manifest_buffers(manifest_buffers);
-    transition {
+    let outcome: PlanResult = match {
         request.run_tests || request.compare_tests -> PlanResult::Refused,
         !|returned|::apply(invocation, text, @mutable planning.manifest, manifest_buffers) -> PlanResult::Refused,
         planning.manifest.product_kind != |planner|::PRODUCT_KIND_APPLICATION -> PlanResult::Refused,
@@ -732,13 +759,14 @@ public machine plan(
                 true -> |children|::Result::Checked { count: 0 },
                 false -> |planned|::apply(host, host_bufs, candidates, @mutable planning.manifest, manifest_buffers)
             };
-            transition joined {
+            match joined {
                 |children|::Result::Checked { count } ->
                     validate_application(logical_path, request, target, roots, count, host.roots.provider_count, planning, manifest_buffers, plan_buffers),
                 _ -> PlanResult::InvalidDependencies { reason: joined }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_application(
@@ -752,7 +780,8 @@ machine validate_application(
     manifest_buffers: @|planner|::DynamicManifestBuffers,
     plan_buffers: @mutable |planner|::DynamicPlanBuffers
 ) -> PlanResult
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |planner|::plan_build_manifest(
         @planning.manifest,
         manifest_buffers,
@@ -766,7 +795,7 @@ machine validate_application(
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
     let plan_indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
     let manifest_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(manifest_buffers);
-    transition {
+    let outcome: PlanResult = match {
         planning.validated.status != |planner|::PLAN_OK -> PlanResult::Invalid { status: planning.validated.status },
         planning.validated.product_kind != |planner|::PRODUCT_KIND_APPLICATION || planning.validated.dependency_count != count -> PlanResult::Refused,
         planning.validated.selected_target_profile != target || planning.validated.default_main_slot.exists -> PlanResult::Refused,
@@ -780,7 +809,7 @@ machine validate_application(
             // Checking and publication both retain the selected
             // contract. The caller separately checks launch support.
             let alternate: |targets|::EntrySlotInfo = |targets|::profile_alternate_entry_slot(target);
-            transition {
+            match {
                 index >= roots.count || index >= manifest_bindings.length -> PlanResult::Refused,
                 !|targets|::entry_slot_eq(manifest_bindings[index].slot, primary) && !(alternate.exists && |targets|::entry_slot_eq(manifest_bindings[index].slot, alternate)) ->
                     PlanResult::Refused,
@@ -792,7 +821,8 @@ machine validate_application(
                 _ -> PlanResult::Planned
             }
         }
-    }
+    };
+    outcome
 }
 
 // RootBindingRequest records the call target's source span. Recover the
@@ -807,15 +837,16 @@ machine bind(
 ) -> bool8
     requires index <= roots.count
     reaches |vm|::OsPageMemory
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         index == roots.count -> true,
         index >= roots.rows.length -> false,
         _ -> {
             let row: |tickets|::Request = roots.rows[index];
             let resolved: |targets|::ResolvedEntrySlot = |targets|::resolve_program_entry_slot(|executed|::path(@roots.names, row.slot));
             let handle: |rel|::PageHandle = operand(expressions, row, 0, |rel|::PageHandle { .. });
-            transition {
+            match {
                 row.source_id != 0 || row.start >= row.end || handle.arena_index == 0 -> false,
                 resolved.error != |targets|::SLOT_RESOLVE_OK || !resolved.slot.exists -> false,
                 !|planner|::manifest_bind_target(manifest, manifest_buffers, |targets|::profile_root_slot_owner_name(resolved.slot.owner), |targets|::entry_slot_name(resolved.slot), handle.arena_index, handle.generation) ->
@@ -823,7 +854,8 @@ machine bind(
                 _ -> bind(roots, expressions, manifest, manifest_buffers, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine operand(
@@ -833,27 +865,28 @@ machine operand(
     found: |rel|::PageHandle
 ) -> |rel|::PageHandle
     requires index <= |values|::EXPRESSION_CAPACITY
-    terminates by |values|::EXPRESSION_CAPACITY - index {
-    transition {
+    terminates by |values|::EXPRESSION_CAPACITY - index
+{
+    let outcome: |rel|::PageHandle = match {
         index == table.count -> found,
         index >= |values|::EXPRESSION_CAPACITY || index >= table.nodes.length -> |rel|::PageHandle { .. },
         _ -> {
             // The variant test and payload must refer to the same value,
             // even when another operand uses a different table index.
             let node: |values|::ExpressionNode = |values|::expr_nodes_get(table, index);
-            transition node {
+            match node {
                 |values|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < table.call_expressions.length -> {
                     let value: |values|::TableCallExpression = |values|::expr_call_expressions_get(table, call_slot as u64);
                     let site: |rel|::SyntaxSourceSpan = value.target.source_span;
                     let start: u64 = value.arguments.start.arena_index as u64;
-                    transition {
+                    match {
                         site.source_id != row.source_id || site.span.start != row.start || site.span.end != row.end -> operand(table, row, index + 1, found),
                         found.arena_index != 0 || value.arguments.count != 3 || value.arguments.start.generation != 1 -> |rel|::PageHandle { .. },
                         start == 0 || start + 1 >= table.expression_handles.length || start + 1 >= (table.handle_count as u64) -> |rel|::PageHandle { .. },
                         _ -> {
                             let handle: |rel|::PageHandle = |values|::expr_expression_handles_get(table, start + 1);
                             let id: u64 = handle.arena_index as u64;
-                            transition {
+                            match {
                                 handle.generation != 1 || id == 0 || id > table.count || id > table.nodes.length -> |rel|::PageHandle { .. },
                                 !(|values|::expr_nodes_get(table, id - 1) in |values|::ExpressionNode::Name) -> |rel|::PageHandle { .. },
                                 _ -> operand(table, row, index + 1, handle)
@@ -864,7 +897,8 @@ machine operand(
                 _ -> operand(table, row, index + 1, found)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirror the selected-profile errors in entry_contracts.rs. The planner
@@ -885,26 +919,27 @@ public machine slot_error(
     let primary: |targets|::EntrySlotInfo = |targets|::profile_program_entry_slot(target);
     let plan_indices: @[u64] = |planner|::plan_binding_indices_slice(plan_buffers);
     let manifest_bindings: @[|planner|::AuthoredBinding] = |planner|::manifest_bindings_slice(manifest_buffers);
-    transition {
+    let outcome: u64 = match {
         roots.count != planning.manifest.authored_binding_count || roots.count > roots.rows.length -> 0,
         planning.validated.status != |planner|::PLAN_OK || !primary.exists || count == 1 || count > plan_indices.length -> 0,
         _ -> {
             let left: |wire|::WriteResult = |wire|::write_bytes(output, 0, "selected target `");
             let right: |wire|::WriteResult = |wire|::write_bytes(output, left.next_pos, |targets|::profile_target_name(target));
-            transition {
+            match {
                 !left.ok || !right.ok -> 0,
                 count == 0 -> write_slot(output, right.next_pos, "` has no bound required root slot `", primary),
                 _ -> {
                     let indices: @[u64] = @plan_indices[..count];
                     let start: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, "` binds mutually exclusive entry root slots (");
-                    transition start.ok {
+                    match start.ok {
                         false -> 0,
                         true -> write_conflicts(@planning.manifest, manifest_bindings, roots, indices, 0, output, start.next_pos, repeated)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_slot(
@@ -918,7 +953,7 @@ machine write_slot(
     let count: |wire|::WriteResult = |wire|::write_bytes(output, right.next_pos, "::");
     let depth: |wire|::WriteResult = |wire|::write_bytes(output, count.next_pos, |targets|::entry_slot_name(slot));
     let entry: |wire|::WriteResult = |wire|::write_bytes(output, depth.next_pos, "`");
-    match left.ok && right.ok && count.ok && depth.ok && entry.ok {
+    transition left.ok && right.ok && count.ok && depth.ok && entry.ok {
         true -> entry.next_pos,
         false -> 0
     }
@@ -935,8 +970,9 @@ machine write_conflicts(
     repeated: @mutable |rel|::SyntaxSpan
 ) -> u64
     requires index <= indices.length
-    terminates by indices.length - index {
-    transition {
+    terminates by indices.length - index
+{
+    let outcome: u64 = match {
         index == indices.length -> {
             let end: |wire|::WriteResult = |wire|::write_bytes(output, cursor, ")");
             match end.ok {
@@ -948,7 +984,7 @@ machine write_conflicts(
         _ -> {
             let slot: |targets|::EntrySlotInfo = manifest_bindings[indices[index]].slot;
             let prior: u64 = previous_slot(manifest, manifest_bindings, @indices[..index], slot, 0);
-            transition {
+            match {
                 prior < index -> duplicate(roots, indices[prior], indices[index], slot, output, repeated),
                 _ -> {
                     let separator: @[u8] = match index == 0 {
@@ -956,14 +992,15 @@ machine write_conflicts(
                         false -> ", `"
                     };
                     let next: u64 = write_slot(output, cursor, separator, slot);
-                    transition next == 0 {
+                    match next == 0 {
                         true -> 0,
                         false -> write_conflicts(manifest, manifest_bindings, roots, indices, index + 1, output, next, repeated)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine previous_slot(
@@ -974,13 +1011,15 @@ machine previous_slot(
     index: u64
 ) -> u64
     requires index <= indices.length
-    terminates by indices.length - index {
-    transition {
+    terminates by indices.length - index
+{
+    let outcome: u64 = match {
         index == indices.length -> index,
         indices[index] >= manifest.authored_binding_count || indices[index] >= manifest_bindings.length -> indices.length,
         |targets|::entry_slot_eq(manifest_bindings[indices[index]].slot, slot) -> index,
         _ -> previous_slot(manifest, manifest_bindings, indices, slot, index + 1)
-    }
+    };
+    outcome
 }
 
 // Repeated slots are rejected during declaration lookup, before the driver
@@ -993,7 +1032,7 @@ machine duplicate(
     output: @mutable [u8],
     repeated: @mutable |rel|::SyntaxSpan
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         first >= roots.count || second >= roots.count || first >= roots.rows.length || second >= roots.rows.length -> 0,
         _ -> {
             let original: @[u8] = |executed|::path(@roots.names, roots.rows[first].implementation);
@@ -1014,5 +1053,6 @@ machine duplicate(
                 false -> 0
             }
         }
-    }
+    };
+    outcome
 }

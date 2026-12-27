@@ -603,10 +603,10 @@ public machine buf_push_throughput(
     kind: @[u8]
 )
     terminates? {
-    transition elapsed_us == 0 {
+    match elapsed_us == 0 {
         true -> buf_push_bytes(buffer, "-"),
         false -> format_rate(buffer, units_per_second(input_units, elapsed_us), kind)
-    }
+    };
 
     machine format_rate(
         buffer: @mutable TextBuf,
@@ -890,10 +890,11 @@ public machine find_subslice(
     requires start <= haystack.length
     ensures result >= start && result <= haystack.length
     terminates? {
-    transition needle.length == 0 || needle.length > haystack.length - start {
+    let outcome: u64 = match needle.length == 0 || needle.length > haystack.length - start {
         true -> haystack.length,
         false -> clamp_res(haystack, start, walk(haystack, start, needle, haystack.length - needle.length))
-    }
+    };
+    outcome
 
     machine clamp_res(
         handle: @[u8],
@@ -931,7 +932,8 @@ public machine find_subslice(
     ) -> u64
         requires index < handle.length && last <= handle.length && count.length <= handle.length - index
         terminates? {
-        transition bytes_eq(@handle[index..(index + count.length)], count) {
+        let selected_branch: bool8 = bytes_eq(@handle[index..(index + count.length)], count);
+        transition selected_branch {
             true -> index,
             false -> walk(handle, index + 1, count, last)
         }
@@ -944,7 +946,7 @@ public machine mib_per_sec_tenths(
     elapsed_ns: u64
 ) -> u64
     terminates? {
-    transition elapsed_ns == 0 {
+    let outcome: u64 = match elapsed_ns == 0 {
         true -> 0,
         false ->
             with_us(
@@ -954,7 +956,8 @@ public machine mib_per_sec_tenths(
                     false -> 1
                 }
             )
-    }
+    };
+    outcome
 
     machine with_us(
         bytes: u64,

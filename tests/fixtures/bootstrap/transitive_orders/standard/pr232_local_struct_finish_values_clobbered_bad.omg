@@ -9,7 +9,7 @@ machine finish_values(lists: @mutable Lists, pending: @[u64], value_base: u64, p
 machine publish_bad(table: @mutable Table, stack: @mutable Stack, base: u64) -> u64 {
     let end: u64 = stack.lists.pending_count;
     let used: u64 = table.handle_count as u64;
-    transition base <= end && end <= stack.pending.length && used <= table.handles.length &&
+    let outcome: u64 = match base <= end && end <= stack.pending.length && used <= table.handles.length &&
         end - base <= table.handles.length - used && end - base <= 4294967295u64 - used {
         false -> 0u64,
         true -> {
@@ -17,6 +17,7 @@ machine publish_bad(table: @mutable Table, stack: @mutable Stack, base: u64) -> 
             lists.pending_count = 100u64;
             finish_values(@mutable lists, @stack.pending[..], base, @mutable table.handles[..])
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 { 42u8 }

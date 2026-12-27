@@ -8,11 +8,12 @@ machine clear_slot(p: @mutable Prop, i: u64)
 machine bad(p: @mutable Prop, i: u64) -> u8
     requires i < 8u64
 {
-    transition {
+    let outcome: u8 = match {
         p.cases_left[i] == 0u8 -> 0u8,
         _ -> {
             clear_slot(p, i);
             p.cases_left[i] - 1u8
         }
-    }
+    };
+    outcome
 }

@@ -25,21 +25,22 @@ public machine validate_leaf_copy_header(
     dest_occupied_or_discarded: bool8
 ) -> u64 {
     let valid_multiplicity: bool8 = multiplicity == MULT_UNRESTRICTED || multiplicity == MULT_AFFINE || multiplicity == MULT_LINEAR;
-    transition (!valid_multiplicity) {
+    let outcome: u64 = match (!valid_multiplicity) {
         true -> COPY_MALFORMED,
         false -> {
-            transition (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
+            match (is_case_copy && multiplicity != MULT_UNRESTRICTED && !shared_descriptor) {
                 true -> COPY_AFFINE_CASE_FORBIDDEN,
                 false -> {
                     let mult_ok: bool8 = multiplicity == MULT_UNRESTRICTED || (multiplicity == MULT_AFFINE && shared_descriptor);
-                    transition (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
+                    match (!mult_ok || has_establishments_or_claims || dest_occupied_or_discarded) {
                         true -> COPY_MALFORMED,
                         false -> COPY_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data CopyTypes [copy] {
@@ -87,7 +88,7 @@ machine plan_descriptor_copy(
 ) -> CopyPlan {
     let bad: CopyPlan = CopyPlan { status: COPY_MALFORMED, transplant: false };
     let scope: |rr|::ResidentRange = |rr|::resident_range(steps, residents, source);
-    transition {
+    let outcome: CopyPlan = match {
         !scope.ok || scope.start > scope.end || scope.end > residents.length -> bad,
         source.path.start > source.path.end || source.path.end > steps.length -> bad,
         _ -> {
@@ -102,7 +103,8 @@ machine plan_descriptor_copy(
                 _ -> CopyPlan { status: COPY_OK, transplant: true }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine shared(
@@ -110,7 +112,8 @@ machine shared(
     index: u64
 ) -> bool8
     requires index <= selected.length
-    terminates by selected.length - index {
+    terminates by selected.length - index
+{
     transition {
         index == selected.length -> true,
         selected[index].backing.access != |ob|::ACCESS_SHARED_BORROW -> false,
@@ -125,8 +128,9 @@ machine can_transplant(
     index: u64
 ) -> bool8
     requires index <= descriptors.length
-    terminates by descriptors.length - index {
-    transition {
+    terminates by descriptors.length - index
+{
+    let outcome: bool8 = match {
         index == descriptors.length -> true,
         _ -> {
             let row: ByteDescriptorRow = descriptors[index];
@@ -139,5 +143,6 @@ machine can_transplant(
                 _ -> can_transplant(descriptors, steps, source, index + 1)
             }
         }
-    }
+    };
+    outcome
 }

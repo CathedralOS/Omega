@@ -22,8 +22,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    ensures cond {
-    match cond {
+    ensures cond
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -35,7 +36,8 @@ machine require_true(
 // Reverse CSR rows: B(1) -> [A(0)], A(0) -> [D(3)], C(2) -> [], D(3) -> [].
 public machine test_delta_admission_body_vs_abi_and_fail_closed()
     satisfies DeltaAdmissionTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable enc: |de|::DomainDigestEncoder;
 
     // Build reverse-caller CSR table.

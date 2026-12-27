@@ -67,7 +67,8 @@ public data BinderRenamingResult [copy] {
 public machine call_closure_is_analyzable(
     flags: ModuleReachFlags
 ) -> bool8
-    reaches none {
+    reaches none
+{
     !flags.has_callbacks && !flags.has_interrupts && !flags.has_task_activations
 }
 
@@ -80,8 +81,9 @@ public machine compute_call_closure(
     edges: @[CallEdge],
     visited: @mutable [bool8]
 ) -> ClosureResult
-    reaches none {
-    match call_closure_is_analyzable(flags) {
+    reaches none
+{
+    let outcome: ClosureResult = match call_closure_is_analyzable(flags) {
         false -> ClosureResult { status: CLOSURE_UNANALYZABLE, reached_count: 0u64 },
         true ->
             match roots.length == 0u64 {
@@ -101,7 +103,8 @@ public machine compute_call_closure(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine seed_roots(
         rs: @[u64],
@@ -110,8 +113,9 @@ public machine compute_call_closure(
     ) -> bool8
         requires index <= rs.length
         reaches none
-        terminates by rs.length - index {
-        match index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: bool8 = match index < rs.length {
             false -> true,
             true -> {
                 let root: u64 = rs[index];
@@ -123,7 +127,8 @@ public machine compute_call_closure(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_one_pass(
@@ -134,8 +139,9 @@ public machine compute_call_closure(
     ) -> u8
         requires index <= es.length
         reaches none
-        terminates by es.length - index {
-        match index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: u8 = match index < es.length {
             false ->
                 match changed {
                     true -> 1u8,
@@ -167,7 +173,8 @@ public machine compute_call_closure(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_closure_loop(
@@ -176,8 +183,9 @@ public machine compute_call_closure(
         remaining: u64
     ) -> bool8
         reaches none
-        terminates by remaining {
-        match remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining == 0u64 {
             true -> true,
             false -> {
                 let step: u8 = expand_one_pass(es, vis, 0u64, false);
@@ -190,7 +198,8 @@ public machine compute_call_closure(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine count_visited(
@@ -201,15 +210,17 @@ public machine compute_call_closure(
         requires index <= vis.length
         requires accumulator <= index
         reaches none
-        terminates by vis.length - index {
-        match index < vis.length {
+        terminates by vis.length - index
+    {
+        let outcome: u64 = match index < vis.length {
             false -> accumulator,
             true ->
                 match vis[index] {
                     true -> count_visited(vis, index + 1u64, accumulator + 1u64),
                     false -> count_visited(vis, index + 1u64, accumulator)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -220,8 +231,9 @@ public machine service_display_name_is_unique(
     names: @[u32],
     position: u64
 ) -> bool8
-    reaches none {
-    match position < names.length {
+    reaches none
+{
+    let outcome: bool8 = match position < names.length {
         false -> false,
         true -> {
             let name: u32 = names[position];
@@ -230,7 +242,8 @@ public machine service_display_name_is_unique(
                 false -> count_matching(names, name, 0u64, 0u64) == 1u64
             }
         }
-    }
+    };
+    outcome
 
     machine count_matching(
         ns: @[u32],
@@ -241,15 +254,17 @@ public machine service_display_name_is_unique(
         requires index <= ns.length
         requires accumulator <= index
         reaches none
-        terminates by ns.length - index {
-        match index < ns.length {
+        terminates by ns.length - index
+    {
+        let outcome: u64 = match index < ns.length {
             false -> accumulator,
             true ->
                 match ns[index] == target {
                     true -> count_matching(ns, target, index + 1u64, accumulator + 1u64),
                     false -> count_matching(ns, target, index + 1u64, accumulator)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -263,9 +278,10 @@ public machine prepare_provider_candidates(
     external_requirements: @[u32],
     output: @mutable [CandidateRef]
 ) -> CandidateView
-    reaches none {
+    reaches none
+{
     let refused: CandidateView = CandidateView { ok: false, count: 0u64 };
-    transition {
+    let outcome: CandidateView = match {
         published.length > output.length -> refused,
         published.length > 0u64 -> {
             copy_candidates(PUBLISHED, published, external_requirements, output, 0u64);
@@ -277,7 +293,8 @@ public machine prepare_provider_candidates(
             copy_candidates(STATIC, static_candidates, external_requirements, @mutable output[intents.length..], 0u64);
             CandidateView { ok: true, count: intents.length + static_candidates.length }
         }
-    }
+    };
+    outcome
 
     machine is_external(
         requirements: @[u32],
@@ -286,7 +303,8 @@ public machine prepare_provider_candidates(
     ) -> bool8
         requires index <= requirements.length
         reaches none
-        terminates by requirements.length - index {
+        terminates by requirements.length - index
+    {
         transition {
             index == requirements.length -> false,
             requirements[index] == boundary -> true,
@@ -304,8 +322,9 @@ public machine prepare_provider_candidates(
         requires entry_index <= source.length
         requires source.length <= rows.length
         reaches none
-        terminates by source.length - entry_index {
-        transition entry_index == source.length {
+        terminates by source.length - entry_index
+    {
+        match entry_index == source.length {
             true -> {},
             false -> {
                 let row: ProviderCandidateRow = source[entry_index];
@@ -320,7 +339,7 @@ public machine prepare_provider_candidates(
                 };
                 copy_candidates(origin, source, external, rows, entry_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -331,7 +350,8 @@ public machine binder_renaming_distinct(
     callee: u32,
     caller: u32
 ) -> BinderRenamingResult
-    reaches none {
+    reaches none
+{
     let none_result: BinderRenamingResult = BinderRenamingResult {
         found: false,
         callee_index: 0u32,
@@ -339,7 +359,7 @@ public machine binder_renaming_distinct(
         caller_index: 0u32,
         caller_generation: 0u32
     };
-    match callee == caller || entries.length == 0u64 {
+    let outcome: BinderRenamingResult = match callee == caller || entries.length == 0u64 {
         true -> none_result,
         false -> {
             let callee_pos: u64 = find_index(entries, callee, 0u64);
@@ -369,7 +389,8 @@ public machine binder_renaming_distinct(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_index(
         rows: @[BinderEntry],
@@ -378,14 +399,16 @@ public machine binder_renaming_distinct(
     ) -> u64
         requires index <= rows.length
         reaches none
-        terminates by rows.length - index {
-        match index < rows.length {
+        terminates by rows.length - index
+    {
+        let outcome: u64 = match index < rows.length {
             false -> rows.length,
             true ->
                 match rows[index].machine_id == target_machine {
                     true -> index,
                     false -> find_index(rows, target_machine, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

@@ -58,7 +58,7 @@ public machine expand_wasi_p2_closure(
         true -> m3 | IFACE_IO_ERROR | IFACE_IO_POLL,
         _ -> m3
     };
-    match (m4 & IFACE_CLOCKS_MONOTONIC) != 0u64 {
+    transition (m4 & IFACE_CLOCKS_MONOTONIC) != 0u64 {
         true -> m4 | IFACE_IO_POLL,
         _ -> m4
     }
@@ -67,8 +67,9 @@ public machine expand_wasi_p2_closure(
 public machine wit_prim_size(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 8u32 {
-    match kind {
+    ensures result >= 1u32 && result <= 8u32
+{
+    transition kind {
         0u8 -> 1u32,
         1u8 -> 1u32,
         2u8 -> 2u32,
@@ -84,8 +85,9 @@ public machine wit_prim_size(
 public machine wit_prim_align(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 8u32 {
-    match kind {
+    ensures result >= 1u32 && result <= 8u32
+{
+    transition kind {
         0u8 -> 1u32,
         1u8 -> 1u32,
         2u8 -> 2u32,
@@ -101,8 +103,9 @@ public machine wit_prim_align(
 public machine wit_prim_flat_len(
     kind: u8
 ) -> u32
-    ensures result >= 1u32 && result <= 2u32 {
-    match kind == WIT_STRING || kind == WIT_LIST_U8 {
+    ensures result >= 1u32 && result <= 2u32
+{
+    transition kind == WIT_STRING || kind == WIT_LIST_U8 {
         true -> 2u32,
         _ -> 1u32
     }
@@ -118,9 +121,10 @@ machine align_up_u32(
     align: u32
 ) -> u32
     requires align >= 1u32 && align <= 8u32 && value <= MAX_WIT_RECORD_BYTES
-    ensures result >= value && result <= value + align {
+    ensures result >= value && result <= value + align
+{
     let remaining: u32 = value % align;
-    match remaining == 0u32 {
+    transition remaining == 0u32 {
         true -> value,
         _ -> value + (align - remaining)
     }
@@ -136,8 +140,9 @@ machine record_cabi_loop(
     requires field_kinds.length <= MAX_WIT_RECORD_FIELDS && index <= field_kinds.length
     requires max_align >= 1u32 && max_align <= 8u32
     requires offset <= MAX_WIT_RECORD_BYTES && flat_total <= MAX_WIT_RECORD_FLAT
-    terminates by field_kinds.length - index {
-    transition index < field_kinds.length {
+    terminates by field_kinds.length - index
+{
+    let outcome: CabiLayout = match index < field_kinds.length {
         false -> {
             let final_size: u32 = match field_kinds.length == 0u64 {
                 true -> 1u32,
@@ -171,13 +176,15 @@ machine record_cabi_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_record_cabi_layout(
     field_kinds: @[u8]
 ) -> CabiLayout
-    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS {
+    requires field_kinds.length <= MAX_WIT_RECORD_FIELDS
+{
     record_cabi_loop(field_kinds, 0u64, 0u32, 1u32, 0u32)
 }
 
@@ -199,8 +206,9 @@ public machine order_wit_records_topo_csr(
     requires rev_offsets.length >= record_count + 1u64
     requires rev_dependents.length >= dep_targets.length
     requires in_degree.length >= record_count
-    requires ready_heap.length >= record_count {
-    match validate_dep_csr(dep_offsets, dep_targets, record_count) {
+    requires ready_heap.length >= record_count
+{
+    let outcome: TopoRecordResult = match validate_dep_csr(dep_offsets, dep_targets, record_count) {
         false -> TopoRecordResult { ok: false, emitted_count: 0u64 },
         true -> {
             zero_u64_prefix(rev_offsets, record_count + 1u64, 0u64);
@@ -215,7 +223,8 @@ public machine order_wit_records_topo_csr(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_dep_csr(
         offsets: @[u64],
@@ -223,11 +232,13 @@ public machine order_wit_records_topo_csr(
         count: u64
     ) -> bool8
         requires count <= MAX_WIT_RECORDS
-        requires offsets.length == count + 1u64 {
-        match offsets[0u64] == 0u64 && offsets[count] == targets.length {
+        requires offsets.length == count + 1u64
+    {
+        let outcome: bool8 = match offsets[0u64] == 0u64 && offsets[count] == targets.length {
             false -> false,
             true -> check_offsets(offsets, count, 0u64) && check_targets(targets, count, 0u64)
-        }
+        };
+        outcome
 
         machine check_offsets(
             offsets: @[u64],
@@ -237,15 +248,17 @@ public machine order_wit_records_topo_csr(
             requires count <= MAX_WIT_RECORDS
             requires offsets.length == count + 1u64
             requires index <= count
-            terminates by count - index {
-            transition index < count {
+            terminates by count - index
+        {
+            let outcome: bool8 = match index < count {
                 false -> true,
                 true ->
                     match offsets[index] <= offsets[index + 1u64] {
                         false -> false,
                         true -> check_offsets(offsets, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
 
         machine check_targets(
@@ -254,15 +267,17 @@ public machine order_wit_records_topo_csr(
             index: u64
         ) -> bool8
             requires index <= targets.length
-            terminates by targets.length - index {
-            transition index < targets.length {
+            terminates by targets.length - index
+        {
+            let outcome: bool8 = match index < targets.length {
                 false -> true,
                 true ->
                     match targets[index] < count {
                         false -> false,
                         true -> check_targets(targets, count, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -273,14 +288,15 @@ public machine order_wit_records_topo_csr(
     )
         requires limit <= buffer.length
         requires index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        match index < limit {
             false -> {},
             true -> {
                 buffer[index] = 0u64;
                 zero_u64_prefix(buffer, limit, index + 1u64)
             }
-        }
+        };
     }
 
     machine count_row_deps(
@@ -293,12 +309,13 @@ public machine order_wit_records_topo_csr(
         requires count <= MAX_WIT_RECORDS
         requires rev_offsets.length >= count + 1u64
         requires e_idx <= e_end && e_end <= targets.length
-        terminates by e_end - e_idx {
-        transition e_idx < e_end {
+        terminates by e_end - e_idx
+    {
+        match e_idx < e_end {
             false -> {},
             true -> {
                 let dep: u64 = targets[e_idx];
-                transition dep < count {
+                match dep < count {
                     false -> count_row_deps(targets, rev_offsets, count, e_idx + 1u64, e_end),
                     true -> {
                         let slot: u64 = dep + 1u64;
@@ -316,7 +333,7 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
     }
 
     machine count_rev_and_in_degrees(
@@ -332,8 +349,9 @@ public machine order_wit_records_topo_csr(
         requires rev_offsets.length >= count + 1u64
         requires in_degree.length >= count
         requires record <= count
-        terminates by count - record {
-        transition record < count {
+        terminates by count - record
+    {
+        match record < count {
             false -> {},
             true -> {
                 let start: u64 = dep_offsets[record];
@@ -350,7 +368,7 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
     }
 
     machine prefix_sum_rev(
@@ -364,15 +382,16 @@ public machine order_wit_records_topo_csr(
         requires rev_offsets.length >= count + 1u64
         requires index <= count
         requires running <= capacity
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             false -> {
                 rev_offsets[count] = running;
                 true
             },
             true -> {
                 let deg: u64 = rev_offsets[index + 1u64];
-                transition deg <= capacity - running {
+                match deg <= capacity - running {
                     false -> false,
                     true -> {
                         rev_offsets[index] = running;
@@ -380,7 +399,8 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scatter_row_deps(
@@ -395,16 +415,17 @@ public machine order_wit_records_topo_csr(
         requires count <= MAX_WIT_RECORDS
         requires rev_cursors.length >= count + 1u64
         requires e_idx <= e_end && e_end <= targets.length
-        terminates by e_end - e_idx {
-        transition e_idx < e_end {
+        terminates by e_end - e_idx
+    {
+        match e_idx < e_end {
             false -> {},
             true -> {
                 let dep: u64 = targets[e_idx];
-                transition dep < count {
+                match dep < count {
                     false -> scatter_row_deps(targets, record, count, rev_cursors, rev_dependents, e_idx + 1u64, e_end),
                     true -> {
                         let position: u64 = rev_cursors[dep];
-                        transition position < rev_dependents.length {
+                        match position < rev_dependents.length {
                             true -> {
                                 rev_dependents[position] = record;
                                 rev_cursors[dep] = position + 1u64;
@@ -415,7 +436,7 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
     }
 
     machine scatter_rev_dependents(
@@ -430,8 +451,9 @@ public machine order_wit_records_topo_csr(
         requires dep_offsets.length == count + 1u64
         requires rev_cursors.length >= count + 1u64
         requires record <= count
-        terminates by count - record {
-        transition record < count {
+        terminates by count - record
+    {
+        match record < count {
             false -> {},
             true -> {
                 let start: u64 = dep_offsets[record];
@@ -444,7 +466,7 @@ public machine order_wit_records_topo_csr(
                     false -> scatter_rev_dependents(dep_offsets, dep_targets, count, rev_cursors, rev_dependents, record + 1u64)
                 }
             }
-        }
+        };
     }
 
     machine restore_rev_offsets(
@@ -452,8 +474,9 @@ public machine order_wit_records_topo_csr(
         cursor: u64
     )
         requires cursor < rev_offsets.length
-        terminates by cursor {
-        transition cursor > 0u64 {
+        terminates by cursor
+    {
+        match cursor > 0u64 {
             false -> {
                 rev_offsets[0u64] = 0u64;
             },
@@ -461,7 +484,7 @@ public machine order_wit_records_topo_csr(
                 rev_offsets[cursor] = rev_offsets[cursor - 1u64];
                 restore_rev_offsets(rev_offsets, cursor - 1u64)
             }
-        }
+        };
     }
 
     machine seed_zero_in_degree(
@@ -476,8 +499,9 @@ public machine order_wit_records_topo_csr(
         requires record <= count
         requires heap_len <= record
         ensures result <= count
-        terminates by count - record {
-        transition record < count {
+        terminates by count - record
+    {
+        let outcome: u64 = match record < count {
             false -> heap_len,
             true ->
                 match in_degree[record] == 0u64 {
@@ -487,7 +511,8 @@ public machine order_wit_records_topo_csr(
                         seed_zero_in_degree(in_degree, count, heap, record + 1u64, heap_len + 1u64)
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine min_heap_sift_up(
@@ -495,8 +520,9 @@ public machine order_wit_records_topo_csr(
         position: u64
     )
         requires position < heap.length
-        terminates by position {
-        transition position == 0u64 {
+        terminates by position
+    {
+        match position == 0u64 {
             true -> {},
             false -> {
                 let parent: u64 = (position - 1u64) / 2u64;
@@ -510,7 +536,7 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
     }
 
     machine min_heap_sift_down(
@@ -520,9 +546,10 @@ public machine order_wit_records_topo_csr(
     )
         requires heap_size <= heap.length
         requires root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let tail_count: u64 = heap_size - root_index;
-        transition tail_count > root_index + 1u64 {
+        match tail_count > root_index + 1u64 {
             true -> {
                 let rem_after_left: u64 = tail_count - (root_index + 1u64);
                 let left_child: u64 = heap_size - rem_after_left;
@@ -547,7 +574,7 @@ public machine order_wit_records_topo_csr(
                 }
             },
             false -> {}
-        }
+        };
     }
 
     machine release_dependents(
@@ -564,12 +591,13 @@ public machine order_wit_records_topo_csr(
         requires count <= heap.length
         requires heap_len <= count
         ensures result <= count
-        terminates by e_end - e_idx {
-        transition e_idx < e_end {
+        terminates by e_end - e_idx
+    {
+        let outcome: u64 = match e_idx < e_end {
             false -> heap_len,
             true -> {
                 let dep_rec: u64 = rev_dependents[e_idx];
-                transition dep_rec < count {
+                match dep_rec < count {
                     false -> release_dependents(rev_dependents, e_idx + 1u64, e_end, count, in_degree, heap, heap_len),
                     true -> {
                         let cur_deg: u64 = in_degree[dep_rec];
@@ -591,7 +619,8 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine kahn_drain(
@@ -611,11 +640,12 @@ public machine order_wit_records_topo_csr(
         requires out_order.length >= count
         requires heap_len <= count
         requires emitted_count <= count
-        terminates by count - emitted_count {
-        transition emitted_count < count {
+        terminates by count - emitted_count
+    {
+        let outcome: TopoRecordResult = match emitted_count < count {
             false -> TopoRecordResult { ok: true, emitted_count: emitted_count },
             true -> {
-                transition heap_len == 0u64 {
+                match heap_len == 0u64 {
                     true -> TopoRecordResult { ok: false, emitted_count: emitted_count },
                     false -> {
                         let pick: u64 = heap[0u64];
@@ -643,6 +673,7 @@ public machine order_wit_records_topo_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

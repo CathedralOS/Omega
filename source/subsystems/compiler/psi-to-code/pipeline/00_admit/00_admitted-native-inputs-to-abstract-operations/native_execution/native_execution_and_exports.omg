@@ -54,7 +54,7 @@ public machine record_export_match(
     current: ExportMatchRecord,
     candidate_id: u64
 ) -> ExportMatchRecord {
-    match current.match_state {
+    transition current.match_state {
         // MATCH_STATE_NONE
         0u64 -> ExportMatchRecord { match_state: MATCH_STATE_UNIQUE, matched_id: candidate_id },
         _ -> ExportMatchRecord { match_state: MATCH_STATE_AMBIGUOUS, matched_id: 0u64 }
@@ -78,15 +78,16 @@ public machine classify_direct_external_binding_merge(
     ) -> u64
         requires entry_index <= entries.length
         requires slot_match_count <= entry_index
-        terminates by (entries.length - entry_index) -> |nat|::Nat::Descending {
-        transition entry_index == entries.length {
+        terminates by (entries.length - entry_index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match entry_index == entries.length {
             true -> {
-                transition slot_match_count == 0u64 {
+                match slot_match_count == 0u64 {
                     true -> {
                         EXTERNAL_MERGE_INSERT_NEW
                     },
                     false -> {
-                        transition slot_match_count == 1u64 && exact_match {
+                        match slot_match_count == 1u64 && exact_match {
                             true -> {
                                 EXTERNAL_MERGE_IDENTICAL_EXISTING
                             },
@@ -100,13 +101,13 @@ public machine classify_direct_external_binding_merge(
             false -> {
                 let entry: ExternalBindingSlot = entries[entry_index];
                 let same_slot: bool8 = entry.target_id == candidate.target_id && entry.requirement_identity_hash == candidate.requirement_identity_hash;
-                transition same_slot {
+                match same_slot {
                     false -> {
                         scan_existing(candidate, entries, entry_index + 1u64, slot_match_count, exact_match)
                     },
                     true -> {
                         let is_equal: bool8 = entry.payload_digest_hash == candidate.payload_digest_hash;
-                        transition slot_match_count == 0u64 {
+                        match slot_match_count == 0u64 {
                             true -> {
                                 scan_existing(candidate, entries, entry_index + 1u64, 1u64, is_equal)
                             },
@@ -117,7 +118,8 @@ public machine classify_direct_external_binding_merge(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -131,7 +133,7 @@ public machine resolve_shared_library_export(
     machines: @[MachineCandidate]
 ) -> ExportResolution {
     let data_state_valid: bool8 = data_match.match_state == MATCH_STATE_NONE || data_match.match_state == MATCH_STATE_UNIQUE || data_match.match_state == MATCH_STATE_AMBIGUOUS;
-    transition !data_state_valid {
+    let outcome: ExportResolution = match !data_state_valid {
         true -> ExportResolution {
                 verdict: EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS,
                 resolved_id: 0u64
@@ -147,7 +149,7 @@ public machine resolve_shared_library_export(
                 empty_match,
                 empty_match
             );
-            transition data_match.match_state != MATCH_STATE_NONE && machine_match.match_state != MATCH_STATE_NONE {
+            match data_match.match_state != MATCH_STATE_NONE && machine_match.match_state != MATCH_STATE_NONE {
                 true -> {
                     ExportResolution {
                         verdict: EXPORT_TARGET_REFUSE_BOTH_DATA_AND_MACHINE,
@@ -155,7 +157,7 @@ public machine resolve_shared_library_export(
                     }
                 },
                 false -> {
-                    transition data_match.match_state == MATCH_STATE_UNIQUE && machine_match.match_state == MATCH_STATE_NONE {
+                    match data_match.match_state == MATCH_STATE_UNIQUE && machine_match.match_state == MATCH_STATE_NONE {
                         true -> {
                             ExportResolution {
                                 verdict: EXPORT_TARGET_DATA,
@@ -163,7 +165,7 @@ public machine resolve_shared_library_export(
                             }
                         },
                         false -> {
-                            transition data_match.match_state == MATCH_STATE_NONE && machine_match.match_state == MATCH_STATE_UNIQUE {
+                            match data_match.match_state == MATCH_STATE_NONE && machine_match.match_state == MATCH_STATE_UNIQUE {
                                 true -> {
                                     ExportResolution {
                                         verdict: EXPORT_TARGET_FUNCTION,
@@ -182,7 +184,8 @@ public machine resolve_shared_library_export(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine scan_machines(
         exact_hash: u64,
@@ -194,10 +197,11 @@ public machine resolve_shared_library_export(
         leaf_match: ExportMatchRecord
     ) -> ExportMatchRecord
         requires machine_index <= entries.length
-        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending {
-        transition machine_index == entries.length {
+        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending
+    {
+        let outcome: ExportMatchRecord = match machine_index == entries.length {
             true -> {
-                transition exact_match.match_state != MATCH_STATE_NONE {
+                match exact_match.match_state != MATCH_STATE_NONE {
                     true -> {
                         exact_match
                     },
@@ -208,13 +212,13 @@ public machine resolve_shared_library_export(
             },
             false -> {
                 let candidate: MachineCandidate = entries[machine_index];
-                transition candidate.exact_name_hash == exact_hash {
+                match candidate.exact_name_hash == exact_hash {
                     true -> {
                         let next_exact: ExportMatchRecord = record_export_match(exact_match, candidate.machine_id);
                         scan_machines(exact_hash, leaf_hash, leaf_enabled, entries, machine_index + 1u64, next_exact, leaf_match)
                     },
                     false -> {
-                        transition leaf_enabled && candidate.leaf_name_hash == leaf_hash {
+                        match leaf_enabled && candidate.leaf_name_hash == leaf_hash {
                             true -> {
                                 let next_leaf: ExportMatchRecord = record_export_match(leaf_match, candidate.machine_id);
                                 scan_machines(exact_hash, leaf_hash, leaf_enabled, entries, machine_index + 1u64, exact_match, next_leaf)
@@ -226,7 +230,8 @@ public machine resolve_shared_library_export(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -251,13 +256,14 @@ public machine select_data_only_library_anchor_checked(
         first_machine_id: u64
     ) -> DataOnlyAnchorSelection
         requires machine_index <= entries.length
-        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending {
-        transition machine_index == entries.length {
+        terminates by (entries.length - machine_index) -> |nat|::Nat::Descending
+    {
+        let outcome: DataOnlyAnchorSelection = match machine_index == entries.length {
             true -> {
-                transition has_explicit_anchor {
+                match has_explicit_anchor {
                     true -> DataOnlyAnchorSelection { found: true, machine_id: explicit_anchor_id },
                     false -> {
-                        transition has_unit_zero_param {
+                        match has_unit_zero_param {
                             true -> DataOnlyAnchorSelection { found: true, machine_id: unit_zero_param_id },
                             false -> DataOnlyAnchorSelection { found: true, machine_id: first_machine_id }
                         }
@@ -266,13 +272,13 @@ public machine select_data_only_library_anchor_checked(
             },
             false -> {
                 let candidate: MachineCandidate = entries[machine_index];
-                transition candidate.anchor_kind == ANCHOR_KIND_EXPLICIT_DATA_ANCHOR && !has_explicit_anchor {
+                match candidate.anchor_kind == ANCHOR_KIND_EXPLICIT_DATA_ANCHOR && !has_explicit_anchor {
                     true -> {
                         // Explicit anchor is highest priority; return immediately (parity with Rust `break`).
                         DataOnlyAnchorSelection { found: true, machine_id: candidate.machine_id }
                     },
                     false -> {
-                        transition candidate.anchor_kind == ANCHOR_KIND_UNIT_ZERO_PARAM && !has_unit_zero_param {
+                        match candidate.anchor_kind == ANCHOR_KIND_UNIT_ZERO_PARAM && !has_unit_zero_param {
                             true ->
                                 scan_anchors(
                                     entries,
@@ -297,7 +303,8 @@ public machine select_data_only_library_anchor_checked(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -416,16 +423,17 @@ public machine resolve_selected_intrinsic_provenance(
         index: u64
     ) -> PlanProvenanceResult
         requires index <= originals.length
-        terminates by (originals.length - index) -> |nat|::Nat::Descending {
-        transition index == originals.length {
+        terminates by (originals.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: PlanProvenanceResult = match index == originals.length {
             true -> scan_leaves(plan, leaves, 0u64),
             false -> {
                 let row: OriginalPlanRow = originals[index];
                 let matches_plan: bool8 = row.plan_name_hash == plan.plan_name_hash && row.plan_content_digest == plan.plan_content_digest;
-                transition matches_plan {
+                match matches_plan {
                     false -> scan_originals(plan, originals, leaves, index + 1u64),
                     true -> {
-                        transition row.has_intrinsic_row_custody {
+                        match row.has_intrinsic_row_custody {
                             true ->
                                 PlanProvenanceResult {
                                     verdict: PROVENANCE_ORIGINAL,
@@ -442,7 +450,8 @@ public machine resolve_selected_intrinsic_provenance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_leaves(
@@ -451,8 +460,9 @@ public machine resolve_selected_intrinsic_provenance(
         index: u64
     ) -> PlanProvenanceResult
         requires index <= leaves.length
-        terminates by (leaves.length - index) -> |nat|::Nat::Descending {
-        transition index == leaves.length {
+        terminates by (leaves.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: PlanProvenanceResult = match index == leaves.length {
             true -> PlanProvenanceResult {
                     verdict: PROVENANCE_REFUSE_UNOWNED_DIRECT_PLAN,
                     semantic_schema_hash: 0u64,
@@ -461,7 +471,7 @@ public machine resolve_selected_intrinsic_provenance(
             false -> {
                 let leaf: DirectLeafRow = leaves[index];
                 let matches_plan: bool8 = leaf.plan_name_hash == plan.plan_name_hash && leaf.plan_content_digest == plan.plan_content_digest;
-                transition matches_plan {
+                match matches_plan {
                     false -> scan_leaves(plan, leaves, index + 1u64),
                     true -> {
                         match leaf.execution_kind {
@@ -493,7 +503,8 @@ public machine resolve_selected_intrinsic_provenance(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -501,7 +512,7 @@ public machine resolve_selected_intrinsic_provenance(
 public machine progress_scope_for_root(
     root_kind: u64
 ) -> u64 {
-    match root_kind {
+    transition root_kind {
         1u64 -> PROGRESS_SCOPE_EXECUTABLE,
         2u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
         3u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
@@ -513,7 +524,7 @@ public machine progress_scope_for_root(
 public machine progress_scope_for_callable(
     callable_entry_kind: u64
 ) -> u64 {
-    match callable_entry_kind {
+    transition callable_entry_kind {
         1u64 -> PROGRESS_SCOPE_OPEN_INTERFACE,
         2u64 -> PROGRESS_SCOPE_SKIP_NON_MACHINE,
         _ -> PROGRESS_SCOPE_INVALID
@@ -533,17 +544,19 @@ public machine lookup_reachable_provider_candidate(
         index: u64
     ) -> CandidateLookupResult
         requires index <= rows.length
-        terminates by (rows.length - index) -> |nat|::Nat::Descending {
-        transition index == rows.length {
+        terminates by (rows.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: CandidateLookupResult = match index == rows.length {
             true -> CandidateLookupResult { found: false, candidate_id: 0u64 },
             false -> {
                 let row: ProviderCandidateRow = rows[index];
-                transition row.in_reach && row.boundary_slot_id == slot_id {
+                match row.in_reach && row.boundary_slot_id == slot_id {
                     true -> CandidateLookupResult { found: true, candidate_id: row.candidate_id },
                     false -> scan_candidates(slot_id, rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -563,17 +576,19 @@ public machine admit_reachable_boundary_demands(
         index: u64
     ) -> bool8
         requires index <= rows.length
-        terminates by (rows.length - index) -> |nat|::Nat::Descending {
-        transition index == rows.length {
+        terminates by (rows.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: bool8 = match index == rows.length {
             true -> false,
             false -> {
                 let row: ReachableBoundaryRow = rows[index];
-                transition row.in_reach && !row.selected_in_provider_plan && row.identity_hash == req_hash {
+                match row.in_reach && !row.selected_in_provider_plan && row.identity_hash == req_hash {
                     true -> true,
                     false -> boundary_needs_direct(req_hash, rows, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine classify_against_prior_matched_leaves(
@@ -586,10 +601,11 @@ public machine admit_reachable_boundary_demands(
     ) -> u64
         requires limit <= leaves.length
         requires index <= limit
-        terminates by (limit - index) -> |nat|::Nat::Descending {
-        transition index < limit {
+        terminates by (limit - index) -> |nat|::Nat::Descending
+    {
+        let outcome: u64 = match index < limit {
             false -> {
-                transition found_exact_match {
+                match found_exact_match {
                     true -> EXTERNAL_MERGE_IDENTICAL_EXISTING,
                     false -> EXTERNAL_MERGE_INSERT_NEW
                 }
@@ -601,15 +617,15 @@ public machine admit_reachable_boundary_demands(
                     boundaries_ref,
                     0u64
                 );
-                transition !prior_is_matched_foreign {
+                match !prior_is_matched_foreign {
                     true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
                     false -> {
                         let same_slot: bool8 = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
-                        transition !same_slot {
+                        match !same_slot {
                             true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, found_exact_match),
                             false -> {
                                 let is_equal: bool8 = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
-                                transition is_equal {
+                                match is_equal {
                                     false -> EXTERNAL_MERGE_REFUSE_COMPETING,
                                     true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, index + 1u64, true)
                                 }
@@ -618,7 +634,8 @@ public machine admit_reachable_boundary_demands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_boundaries(
@@ -633,10 +650,11 @@ public machine admit_reachable_boundary_demands(
         requires reachable_count <= index
         requires direct_count <= index
         requires direct_count <= reachable_count
-        terminates by (rows.length - index) -> |nat|::Nat::Descending {
-        transition index < rows.length {
+        terminates by (rows.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: BoundaryDemandAdmission = match index < rows.length {
             false -> {
-                transition direct_count == 0u64 {
+                match direct_count == 0u64 {
                     true ->
                         BoundaryDemandAdmission {
                             verdict: DEMAND_ADMIT_OK,
@@ -650,10 +668,10 @@ public machine admit_reachable_boundary_demands(
             },
             true -> {
                 let row: ReachableBoundaryRow = rows[index];
-                transition !row.in_reach {
+                match !row.in_reach {
                     true -> scan_boundaries(rows, leaves, existing, index + 1u64, reachable_count, direct_count),
                     false -> {
-                        transition !row.has_exact_identity || row.identity_hash == 0u64 {
+                        match !row.has_exact_identity || row.identity_hash == 0u64 {
                             true ->
                                 BoundaryDemandAdmission {
                                     verdict: DEMAND_REFUSE_MISSING_EXACT_IDENTITY,
@@ -673,7 +691,8 @@ public machine admit_reachable_boundary_demands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_direct_leaves(
@@ -690,8 +709,9 @@ public machine admit_reachable_boundary_demands(
         requires matched_count <= index
         requires new_ext_count <= index
         requires new_ext_count <= matched_count
-        terminates by (leaves.length - index) -> |nat|::Nat::Descending {
-        transition index < leaves.length {
+        terminates by (leaves.length - index) -> |nat|::Nat::Descending
+    {
+        let outcome: BoundaryDemandAdmission = match index < leaves.length {
             false ->
                 BoundaryDemandAdmission {
                     verdict: DEMAND_ADMIT_OK,
@@ -703,11 +723,11 @@ public machine admit_reachable_boundary_demands(
             true -> {
                 let leaf: DirectBoundaryLeafCandidate = leaves[index];
                 let matched: bool8 = boundary_needs_direct(leaf.requirement_identity_hash, rows, 0u64);
-                transition !matched {
+                match !matched {
                     true -> scan_direct_leaves(rows, leaves, existing, index + 1u64, reachable_count, direct_count, matched_count, new_ext_count),
                     false -> {
                         let valid_exec: bool8 = leaf.execution_kind == DIRECT_EXEC_INTRINSIC || leaf.execution_kind == DIRECT_EXEC_FOREIGN || leaf.execution_kind == DIRECT_EXEC_CHECKED_MACHINE;
-                        transition !valid_exec {
+                        match !valid_exec {
                             true ->
                                 BoundaryDemandAdmission {
                                     verdict: DEMAND_REFUSE_INVALID_LEAF_EXECUTION,
@@ -717,7 +737,7 @@ public machine admit_reachable_boundary_demands(
                                     new_external_binding_count: new_ext_count
                                 },
                             false -> {
-                                transition leaf.execution_kind != DIRECT_EXEC_FOREIGN {
+                                match leaf.execution_kind != DIRECT_EXEC_FOREIGN {
                                     true ->
                                         scan_direct_leaves(
                                             rows,
@@ -730,7 +750,7 @@ public machine admit_reachable_boundary_demands(
                                             new_ext_count
                                         ),
                                     false -> {
-                                        transition !leaf.foreign_binding_ok {
+                                        match !leaf.foreign_binding_ok {
                                             true ->
                                                 BoundaryDemandAdmission {
                                                     verdict: DEMAND_REFUSE_DIRECT_FOREIGN_DIAGNOSTIC,
@@ -741,7 +761,7 @@ public machine admit_reachable_boundary_demands(
                                                 },
                                             false -> {
                                                 let existing_merge: u64 = classify_direct_external_binding_merge(leaf.foreign_slot, existing);
-                                                transition existing_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
+                                                match existing_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
                                                     true ->
                                                         BoundaryDemandAdmission {
                                                             verdict: DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING,
@@ -759,7 +779,7 @@ public machine admit_reachable_boundary_demands(
                                                             0u64,
                                                             false
                                                         );
-                                                        transition prior_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
+                                                        match prior_merge == EXTERNAL_MERGE_REFUSE_COMPETING {
                                                             true ->
                                                                 BoundaryDemandAdmission {
                                                                     verdict: DEMAND_REFUSE_COMPETING_EXTERNAL_BINDING,
@@ -797,6 +817,7 @@ public machine admit_reachable_boundary_demands(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

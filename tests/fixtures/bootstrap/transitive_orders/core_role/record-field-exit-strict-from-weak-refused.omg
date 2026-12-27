@@ -7,4 +7,4 @@ machine bad(buf: @mutable [u8], off: u64) -> Res
     requires off <= buf.length
     ensures result.out_len < buf.length
 { weak(buf, off) }
-public machine main() -> u8 { mutable b: [u8; 4]; let r: Res = bad(@mutable b[0..4], 0u64); match r.out_len == 0u64 { true -> 42u8, _ -> 1u8 } }
+public machine main() -> u8 { mutable b: [u8; 4]; let r: Res = bad(@mutable b[0..4], 0u64); transition r.out_len == 0u64 { true -> 42u8, _ -> 1u8 } }

@@ -11,37 +11,43 @@ use {system}/virtual_memory/virtual_memory.omg as vm;
 machine s06_test_make_program(
 ) -> |ir|::LoweredProgram
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |ir|::lowered_program_create() {
+    crashes? Trap
+{
+    let outcome: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Failed -> {
             crash Trap;
         },
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_verdict(
 ) -> |verdict|::CheckedProgramVerdict
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |verdict|::verdict_create() {
+    crashes? Trap
+{
+    let outcome: |verdict|::CheckedProgramVerdict = match |verdict|::verdict_create() {
         |verdict|::VerdictCreateOutcome::Failed -> {
             crash Trap;
         },
         |verdict|::VerdictCreateOutcome::Ok { verdict } -> move verdict
-    }
+    };
+    outcome
 }
 
 machine s06_test_make_scratch(
 ) -> |check|::MachineCheckScratch
     reaches |vm|::OsPageMemory
-    crashes? Trap {
-    transition |check|::machine_check_scratch_create() {
+    crashes? Trap
+{
+    let outcome: |check|::MachineCheckScratch = match |check|::machine_check_scratch_create() {
         |check|::MachineCheckScratchCreateOutcome::Failed -> {
             crash Trap;
         },
         |check|::MachineCheckScratchCreateOutcome::Ok { scratch } -> move scratch
-    }
+    };
+    outcome
 }
 
 public trait CompoundProofTests {
@@ -60,7 +66,8 @@ const QUERY_RESULT: u8 = 3u8;
 public machine compound_use_site_twins()
     satisfies CompoundProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(compound_use(QUERY_CALL, true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(compound_use(QUERY_CALL, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(compound_use(QUERY_INDEX, true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -74,14 +81,16 @@ public machine compound_use_site_twins()
 public machine returned_extent_follows_nested_field()
     satisfies CompoundProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(returned_extent(0u32) == |verdict|::CHECK_REFUSAL_NONE);
 }
 
 public machine returned_extent_refuses_sibling_field()
     satisfies CompoundProofTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(returned_extent(1u32) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
 }
 
@@ -89,7 +98,8 @@ machine returned_extent(
     leaf: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice: u32 = seed_u8_slice_type(@mutable program);
@@ -162,7 +172,8 @@ machine compound_use(
     sufficient: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let carrier: u32 = |types|::TYPE_U64;
@@ -265,8 +276,9 @@ machine compound_use(
         end: u32,
         fallback: u32
     ) -> u32
-        reaches |vm|::OsPageMemory {
-        transition {
+        reaches |vm|::OsPageMemory
+    {
+        let outcome: u32 = match {
             site == QUERY_CALL -> {
                 let base: u32 = push_arg(program, actual);
                 _ = push_arg(program, end);
@@ -277,7 +289,8 @@ machine compound_use(
                 fallback
             },
             _ -> actual
-        }
+        };
+        outcome
     }
 
     machine append_bound(
@@ -285,13 +298,14 @@ machine compound_use(
         site: u8,
         limit: u32
     )
-        reaches |vm|::OsPageMemory {
-        transition site == QUERY_RESULT {
+        reaches |vm|::OsPageMemory
+    {
+        match site == QUERY_RESULT {
             true -> {
                 _ = |ir|::append_result_upper_bound(program, 1, limit, false);
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -304,7 +318,8 @@ public trait Shard1InvocationsTests {
 public machine test_chained_window_offset_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_chained_window_offset(4u64));
     require_true(!check_chained_window_offset(8u64));
 }
@@ -312,7 +327,8 @@ public machine test_chained_window_offset_twins()
 public machine test_window_on_mutable_array_view()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_array_view_window(245) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_array_view_window(246) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -321,7 +337,8 @@ machine check_array_view_window(
     offset: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice: u32 = seed_u8_slice_type(@mutable program);
@@ -393,7 +410,8 @@ machine check_array_view_window(
 public machine test_symmetric_difference_bound_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_symmetric_difference_bound(true));
     require_true(!check_symmetric_difference_bound(false));
 }
@@ -401,7 +419,8 @@ public machine test_symmetric_difference_bound_twins()
 public machine test_equal_window_lengths_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_equal_window_lengths(true));
     require_true(!check_equal_window_lengths(false));
 }
@@ -409,7 +428,8 @@ public machine test_equal_window_lengths_twins()
 public machine test_scalar_range_result_upper_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_scalar_range_via_result_upper(63u64));
     require_true(!check_scalar_range_via_result_upper(64u64));
 }
@@ -417,7 +437,8 @@ public machine test_scalar_range_result_upper_twins()
 public machine test_const_window_entry_range_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_const_window_entry_range(36u64));
     require_true(!check_const_window_entry_range(35u64));
 }
@@ -425,7 +446,8 @@ public machine test_const_window_entry_range_twins()
 public machine test_branch_entry_multiple_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_branch_entry_multiple(8u64));
     require_true(check_branch_entry_multiple(16u64));
     require_true(!check_branch_entry_multiple(4u64));
@@ -434,7 +456,8 @@ public machine test_branch_entry_multiple_twins()
 machine require_true(
     condition: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition condition {
         true -> {},
         false -> {
@@ -447,7 +470,8 @@ machine push_arg(
     program: @mutable |ir|::LoweredProgram,
     value: u32
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let base: u32 = program.arg_count as u32;
     _ = |ir|::append_arg(program, value);
     base
@@ -456,7 +480,8 @@ machine push_arg(
 machine init_test_program(
     program: @mutable |ir|::LoweredProgram
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
 }
@@ -479,7 +504,8 @@ machine run_checker(
     program: @|ir|::LoweredProgram
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable out: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |check|::check_lowered_program(program, @mutable out);
     let s06_ret: bool8 = out.admitted;
@@ -494,7 +520,8 @@ machine check_chained_window_offset(
     second_need: u64
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -581,7 +608,8 @@ machine check_symmetric_difference_bound(
     use_matching_param: bool8
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: bool8 = s06_wrap_23_check_symmetric_difference_bound(@mutable s06_w_prog, use_matching_param);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -593,7 +621,8 @@ machine s06_wrap_23_check_symmetric_difference_bound(
     use_matching_param: bool8
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ref: u32 = seed_u8_slice_type(program);
 
@@ -682,7 +711,8 @@ machine check_equal_window_lengths(
     same_count: bool8
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: bool8 = s06_wrap_24_check_equal_window_lengths(@mutable s06_w_prog, same_count);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -694,7 +724,8 @@ machine s06_wrap_24_check_equal_window_lengths(
     same_count: bool8
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ref: u32 = seed_u8_slice_type(program);
 
@@ -819,7 +850,8 @@ machine check_scalar_range_via_result_upper(
     mask_value: u64
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
 
@@ -873,7 +905,8 @@ machine check_const_window_entry_range(
     end_const: u64
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -916,7 +949,8 @@ machine check_branch_entry_multiple(
     checked_divisor: u64
 ) -> bool8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
 
@@ -963,7 +997,8 @@ machine run_checker_kind(
     program: @|ir|::LoweredProgram
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable out: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     |check|::check_lowered_program(program, @mutable out);
     let s06_ret: u8 = out.refusal.kind;
@@ -979,7 +1014,8 @@ machine run_checker_kind(
 public machine test_cpu_feature_guard_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Positive 1: caller has Avx2 (tag 8), callee requires Ssse3 (tag 5) -> Avx2 implies Ssse3.
     require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_guard_case(1u8, 0u8, 8u8, false, 0u8, 0u8, 0u8, 5u8, false, 0u8, 0u8));
     // Positive 2: caller has DotProd (arch 1, tag 2), callee requires Ssse3 || Neon (arch 1, tag 1) -> DotProd implies Neon.
@@ -1008,7 +1044,8 @@ machine run_cpu_guard_case(
     need_feat_b: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_25_run_cpu_guard_case(
         @mutable s06_w_prog,
@@ -1043,7 +1080,8 @@ machine s06_wrap_25_run_cpu_guard_case(
     need_feat_b: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
 
@@ -1067,7 +1105,7 @@ machine s06_wrap_25_run_cpu_guard_case(
     );
 
     // Machine 2 (caller, spec 702)
-    transition caller_mode == 2u8 {
+    let outcome: u8 = match caller_mode == 2u8 {
         true -> {
             let b_entry: u32 = |ir|::append_block(program);
             let b_then: u32 = |ir|::append_block(program);
@@ -1117,7 +1155,8 @@ machine s06_wrap_25_run_cpu_guard_case(
             let s06_ret: u8 = run_checker_kind(program);
             s06_ret
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1135,7 +1174,8 @@ machine s06_wrap_25_run_cpu_guard_case(
 public machine test_cpu_feature_crash_route_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Positive 1: identical crash route
     require_true(|verdict|::CHECK_REFUSAL_NONE == run_cpu_crash_case(1u8, 0u8, 3u8, 0u8, 5u8, 0u8, 3u8, 0u8, 5u8));
     // Positive 2: caller crashes on !Avx2 (8), callee crashes on !Ssse3 (5)
@@ -1162,7 +1202,8 @@ machine run_cpu_crash_case(
     callee_abs_feat: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_26_run_cpu_crash_case(
         @mutable s06_w_prog,
@@ -1193,7 +1234,8 @@ machine s06_wrap_26_run_cpu_crash_case(
     callee_abs_feat: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     |ir|::init_lowered_program(program);
     |fixture_types|::seed(@mutable program.types);
 
@@ -1297,7 +1339,8 @@ machine s06_wrap_26_run_cpu_crash_case(
 public machine test_difference_bound_chained_const_window_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(|verdict|::CHECK_REFUSAL_NONE == run_diff_bound_const_window(32u64));
     require_true(run_diff_bound_const_window(33u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1306,7 +1349,8 @@ machine run_diff_bound_const_window(
     zero_count: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -1414,7 +1458,8 @@ machine run_diff_bound_const_window(
 public machine test_window_via_bounded_end_branch_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(|verdict|::CHECK_REFUSAL_NONE == run_bounded_end_window(32u64));
     require_true(run_bounded_end_window(33u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1423,7 +1468,8 @@ machine run_bounded_end_window(
     need_count: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -1507,7 +1553,8 @@ machine run_bounded_end_window(
 public machine test_compound_and_length_order_twins()
     satisfies Shard1InvocationsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(|verdict|::CHECK_REFUSAL_NONE == run_compound_len_order(|ir|::ParameterRelation::LessOrEqual));
     require_true(run_compound_len_order(|ir|::ParameterRelation::Less) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1516,7 +1563,8 @@ machine run_compound_len_order(
     rel: |ir|::ParameterRelation
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -1595,7 +1643,8 @@ public trait Shard1Pass2OrderTests {
 public machine test_linear_relation_const_sum_twins()
     satisfies Shard1Pass2GuardsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_lr_const_sum_branch(4294967295u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_lr_const_sum_branch(4294967296u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_lr_const_sum_tele(4294967295u64) == |verdict|::CHECK_REFUSAL_NONE);
@@ -1606,7 +1655,8 @@ public machine test_linear_relation_const_sum_twins()
 public machine test_affine_window_and_compound_len_twins()
     satisfies Shard1Pass2GuardsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_affine_window_len_case(33u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_affine_window_len_case(32u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_compound_col_len_case(true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -1617,7 +1667,8 @@ public machine test_affine_window_and_compound_len_twins()
 public machine test_tail_window_diff_bound_twins()
     satisfies Shard1Pass2GuardsTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_tail_window_diff_case(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_tail_window_diff_case(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1626,7 +1677,8 @@ public machine test_tail_window_diff_bound_twins()
 public machine test_sub1_and_lr_strict_order_twins()
     satisfies Shard1Pass2OrderTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_sub1_rhs_case(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_sub1_rhs_case(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_lr_strict_lt_case(1u64) == |verdict|::CHECK_REFUSAL_NONE);
@@ -1637,7 +1689,8 @@ public machine test_sub1_and_lr_strict_order_twins()
 public machine test_field_independent_mutable_copy_twins()
     satisfies Shard1Pass2OrderTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_mutable_copy_pfb_case(1u32) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_mutable_copy_pfb_case(0u32) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1646,7 +1699,8 @@ public machine test_field_independent_mutable_copy_twins()
 public machine test_depth2_record_invariant_and_rub_twins()
     satisfies Shard1Pass2OrderTests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_depth2_rec_inv_case(2u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_depth2_rec_inv_case(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -1655,7 +1709,8 @@ machine run_lr_const_sum_branch(
     branch_cap: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
 
@@ -1724,7 +1779,8 @@ machine run_lr_const_sum_tele(
     index_max: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
 
@@ -1796,7 +1852,8 @@ machine run_affine_window_len_case(
     end_off: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -1843,7 +1900,8 @@ machine run_compound_col_len_case(
     guard_nonzero: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_27_run_compound_col_len_case(@mutable s06_w_prog, guard_nonzero);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -1855,7 +1913,8 @@ machine s06_wrap_27_run_compound_col_len_case(
     guard_nonzero: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ref: u32 = seed_u8_slice_type(program);
 
@@ -1911,7 +1970,8 @@ machine run_tail_window_diff_case(
     add_diff_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_28_run_tail_window_diff_case(@mutable s06_w_prog, add_diff_guard);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -1923,7 +1983,8 @@ machine s06_wrap_28_run_tail_window_diff_case(
     add_diff_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ref: u32 = seed_u8_slice_type(program);
 
@@ -2010,7 +2071,8 @@ machine run_sub1_rhs_case(
     guard_ne: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_29_run_sub1_rhs_case(@mutable s06_w_prog, guard_ne);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -2022,7 +2084,8 @@ machine s06_wrap_29_run_sub1_rhs_case(
     guard_ne: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
 
     // Callee (spec 941): requires stop <= dst
@@ -2100,7 +2163,8 @@ machine run_lr_strict_lt_case(
     delta: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ref: u32 = seed_u8_slice_type(@mutable program);
@@ -2169,7 +2233,8 @@ machine run_mutable_copy_pfb_case(
     written_field: u32
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 10u32, 0u32, 0u32);
@@ -2239,7 +2304,8 @@ machine run_depth2_rec_inv_case(
 ) -> u8
     requires encoded_child_one_based <= 65535u64
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_30_run_depth2_rec_inv_case(@mutable s06_w_prog, encoded_child_one_based);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -2252,7 +2318,8 @@ machine s06_wrap_30_run_depth2_rec_inv_case(
 ) -> u8
     requires encoded_child_one_based <= 65535u64
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 20u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 21u32, 0u32, 0u32);
@@ -2355,7 +2422,8 @@ public trait Shard1Pass3Tests {
 public machine test_generic_ordered_twins()
     satisfies Shard1Pass3Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_generic_ordered_call(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_generic_ordered_call(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2363,7 +2431,8 @@ public machine test_generic_ordered_twins()
 public machine test_deref_ordered_twins()
     satisfies Shard1Pass3Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_deref_struct_ordered(false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_deref_struct_ordered(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2371,7 +2440,8 @@ public machine test_deref_ordered_twins()
 public machine test_diff_bound_zero_tele_and_scu_chain_twins()
     satisfies Shard1Pass3Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // DifferenceBound lower==0 identity & telescoping (b - a <= upper - a)
     require_true(check_diff_bound_zero_and_tele(0u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_diff_bound_zero_and_tele(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -2383,7 +2453,8 @@ public machine test_diff_bound_zero_tele_and_scu_chain_twins()
 public machine test_pfb_prev_call_twins()
     satisfies Shard1Pass3Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_borrow_pfb_prev_call(false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_borrow_pfb_prev_call(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2391,7 +2462,8 @@ public machine test_pfb_prev_call_twins()
 public machine test_bitand_range_twins()
     satisfies Shard1Pass3Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_bitand_scalar_range(63u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_bitand_scalar_range(64u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2401,7 +2473,8 @@ machine check_generic_ordered_call(
     caller_has_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_31_check_generic_ordered_call(@mutable s06_w_prog, caller_has_guard);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -2413,7 +2486,8 @@ machine s06_wrap_31_check_generic_ordered_call(
     caller_has_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let gen_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_GENERIC_INSTANCE, 550u32, 0u32, 0u32);
     match gen_ty <= 65535u32 {
@@ -2490,7 +2564,8 @@ machine check_deref_struct_ordered(
     write_before_deref: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_32_check_deref_struct_ordered(@mutable s06_w_prog, write_before_deref);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -2502,7 +2577,8 @@ machine s06_wrap_32_check_deref_struct_ordered(
     write_before_deref: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_GENERIC_INSTANCE, 551u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_GENERIC_INSTANCE, 552u32, 0u32, 0u32);
@@ -2600,7 +2676,8 @@ machine check_diff_bound_zero_and_tele(
     lower_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -2658,7 +2735,8 @@ machine check_scu_call_offset_chain(
     caller_delta: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -2752,7 +2830,8 @@ machine check_borrow_pfb_prev_call(
     clobber_between: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_33_check_borrow_pfb_prev_call(@mutable s06_w_prog, @mutable s06_w_verd, clobber_between);
@@ -2767,7 +2846,8 @@ machine s06_wrap_33_check_borrow_pfb_prev_call(
     clobber_between: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 553u32, 0u32, 0u32);
     let mut_ref: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -2880,7 +2960,8 @@ machine check_bitand_scalar_range(
     mask_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let c_s: u32 = |ir|::append_local(@mutable program, 1u32, |types|::TYPE_U64, true, false);
@@ -2921,7 +3002,8 @@ public trait Shard1Pass4Tests {
 public machine test_embed_window_twins()
     satisfies Shard1Pass4Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_embed_window_call(56u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_embed_window_call(57u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2929,7 +3011,8 @@ public machine test_embed_window_twins()
 public machine test_bsearch_crossed_db_twins()
     satisfies Shard1Pass4Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_bsearch_crossed_db(1u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_bsearch_crossed_db(2u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2937,7 +3020,8 @@ public machine test_bsearch_crossed_db_twins()
 public machine test_scu_diff_branch_twins()
     satisfies Shard1Pass4Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_scu_diff_branch(8u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_scu_diff_branch(7u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2945,7 +3029,8 @@ public machine test_scu_diff_branch_twins()
 public machine test_pfb_ne_zero_twins()
     satisfies Shard1Pass4Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_pfb_ne_zero(0u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_pfb_ne_zero(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -2953,7 +3038,8 @@ public machine test_pfb_ne_zero_twins()
 public machine test_scalar_mul_and_lower_efb_twins()
     satisfies Shard1Pass4Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(check_scalar_mul_pfb(2u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_scalar_mul_pfb(3u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(check_lower_efb_call(true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -2965,7 +3051,8 @@ machine check_embed_window_call(
     delta_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -3053,7 +3140,8 @@ machine check_bsearch_crossed_db(
     add_const: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -3142,7 +3230,8 @@ machine check_scu_diff_branch(
     branch_delta: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
@@ -3215,7 +3304,8 @@ machine check_pfb_ne_zero(
     cmp_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 986u32, 0u32, 0u32);
@@ -3272,7 +3362,8 @@ machine check_scalar_mul_pfb(
     factor: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 989u32, 0u32, 0u32);
@@ -3323,7 +3414,8 @@ machine check_lower_efb_call(
     use_same_start: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_34_check_lower_efb_call(@mutable s06_w_prog, @mutable s06_w_verd, use_same_start);
@@ -3338,7 +3430,8 @@ machine s06_wrap_34_check_lower_efb_call(
     use_same_start: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 992u32, 0u32, 0u32);
 
@@ -3449,7 +3542,8 @@ public trait Shard1Pass5Tests {
 public machine test_embedded_sum_policy_cast_and_branch_twins()
     satisfies Shard1Pass5Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_embedded_sum_policy_twin(999u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_embedded_sum_policy_twin(1000u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3458,7 +3552,8 @@ machine run_embedded_sum_policy_twin(
     branch_upper: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let trapping_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_U64, 100u32, 0u32);
@@ -3518,7 +3613,8 @@ machine run_embedded_sum_policy_twin(
 public machine test_field_no_wrap_address_cast_twins()
     satisfies Shard1Pass5Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_field_no_wrap_twin(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_field_no_wrap_twin(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3527,7 +3623,8 @@ machine run_field_no_wrap_twin(
     guard_correct_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_35_run_field_no_wrap_twin(@mutable s06_w_prog, guard_correct_field);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -3539,7 +3636,8 @@ machine s06_wrap_35_run_field_no_wrap_twin(
     guard_correct_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 55u32, 0u32, 0u32);
     |ir|::set_record_at(program, 54u64, |ir|::SourceRecord::Fields { first: 0u32, count: 2u32 });
@@ -3615,7 +3713,8 @@ machine s06_wrap_35_run_field_no_wrap_twin(
 public machine test_dyn_as_slice_len_matches_dyn_len_twins()
     satisfies Shard1Pass5Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_dyn_as_slice_len_twin(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_dyn_as_slice_len_twin(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3624,7 +3723,8 @@ machine run_dyn_as_slice_len_twin(
     strict_lt: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     mutable s06_w_verd: |verdict|::CheckedProgramVerdict = s06_test_make_verdict();
     let s06_w_ret: u8 = s06_wrap_36_run_dyn_as_slice_len_twin(@mutable s06_w_prog, @mutable s06_w_verd, strict_lt);
@@ -3639,7 +3739,8 @@ machine s06_wrap_36_run_dyn_as_slice_len_twin(
     strict_lt: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let ref_slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u64, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3768,7 +3869,8 @@ machine s06_wrap_36_run_dyn_as_slice_len_twin(
 public machine test_conj_sub_upper_implies_le_twins()
     satisfies Shard1Pass5Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_conj_sub_upper_twin(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_conj_sub_upper_twin(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3777,7 +3879,8 @@ machine run_conj_sub_upper_twin(
     use_sub_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_37_run_conj_sub_upper_twin(@mutable s06_w_prog, use_sub_guard);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -3789,7 +3892,8 @@ machine s06_wrap_37_run_conj_sub_upper_twin(
     use_sub_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3856,7 +3960,8 @@ machine s06_wrap_37_run_conj_sub_upper_twin(
 public machine test_add_le_min_block_param_twins()
     satisfies Shard1Pass5Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_add_le_min_block_param_twin(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_add_le_min_block_param_twin(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -3865,7 +3970,8 @@ machine run_add_le_min_block_param_twin(
     use_min_join: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_38_run_add_le_min_block_param_twin(@mutable s06_w_prog, use_min_join);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -3877,7 +3983,8 @@ machine s06_wrap_38_run_add_le_min_block_param_twin(
     use_min_join: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let ref_slice_u64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u64, |types|::REF_ACCESS_SHARED, 0u32);
@@ -3983,7 +4090,8 @@ public trait Shard1Pass6Tests {
 
 public machine test_pass6_prefix_window_zero_start_and_caller_cmp()
     satisfies Shard1Pass6Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_prefix_zero_start_case(0u64, false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_prefix_zero_start_case(1u64, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_prefix_zero_start_case(0u64, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -3995,7 +4103,8 @@ machine s06_re_s1_run_prefix_zero_start_case(
     start_const: u64,
     callee_strict: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
@@ -4094,7 +4203,8 @@ machine run_prefix_zero_start_case(
     start_const: u64,
     callee_strict: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4108,7 +4218,8 @@ machine run_prefix_zero_start_case(
 
 public machine test_pass6_pfb_field_projection_call()
     satisfies Shard1Pass6Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pfb_projection_call_case(true, false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pfb_projection_call_case(false, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_pfb_projection_call_case(true, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -4120,7 +4231,8 @@ machine s06_re_s1_run_pfb_projection_call_case(
     caller_has_bound: bool8,
     has_prior_mut_call: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 501u32, 0u32, 0u32);
     let ref_inner: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, inner_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -4214,7 +4326,8 @@ machine run_pfb_projection_call_case(
     caller_has_bound: bool8,
     has_prior_mut_call: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4228,7 +4341,8 @@ machine run_pfb_projection_call_case(
 
 public machine test_pass6_pfb_depth2_field_write()
     satisfies Shard1Pass6Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pfb_depth2_write_case(2u64, false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pfb_depth2_write_case(1u64, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_pfb_depth2_write_case(2u64, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -4240,7 +4354,8 @@ machine s06_re_s1_run_pfb_depth2_write_case(
     written_val: u64,
     clobber_outer: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 601u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 602u32, 0u32, 0u32);
@@ -4296,7 +4411,8 @@ machine run_pfb_depth2_write_case(
     written_val: u64,
     clobber_outer: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4310,7 +4426,8 @@ machine run_pfb_depth2_write_case(
 
 public machine test_pass6_ordered_unsigned_zero_and_field_bound()
     satisfies Shard1Pass6Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_ordered_zero_case(0u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_ordered_zero_case(1u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_ordered_field_bound_case(255u64) == |verdict|::CHECK_REFUSAL_NONE);
@@ -4322,7 +4439,8 @@ machine s06_re_s1_run_ordered_zero_case(
 
     low_const: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     // Callee (spec 2301): ScalarGuard::Ordered(a <= b) on u32
     let qp_a: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U32, true, false);
@@ -4380,7 +4498,8 @@ machine s06_re_s1_run_ordered_zero_case(
 machine run_ordered_zero_case(
     low_const: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4397,7 +4516,8 @@ machine s06_re_s1_run_ordered_field_bound_case(
 
     field_upper_limit: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 701u32, 0u32, 0u32);
     let ref_rec: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -4455,7 +4575,8 @@ machine s06_re_s1_run_ordered_field_bound_case(
 machine run_ordered_field_bound_case(
     field_upper_limit: u64
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4469,7 +4590,8 @@ machine run_ordered_field_bound_case(
 
 public machine test_pass6_min_block_param_linear_and_diff()
     satisfies Shard1Pass6Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_min_bp_guard_case(false, true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_min_bp_guard_case(false, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_min_bp_guard_case(true, true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -4482,7 +4604,8 @@ machine s06_re_s1_run_min_bp_guard_case(
     use_diff_bound: bool8,
     guard_true_arm: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     // Callee (spec 2501): LinearRelation(cnt + cur <= 512) OR DifferenceBound(cnt <= cap - cur)
     let qp_cur: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -4583,7 +4706,8 @@ machine run_min_bp_guard_case(
     use_diff_bound: bool8,
     guard_true_arm: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4606,7 +4730,8 @@ public trait Shard1Pass7Tests {
 
 public machine test_pass7_depth2_write_across_jump_pred()
     satisfies Shard1Pass7Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_depth2_write_jump_case(2u64, false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_depth2_write_jump_case(0u64, false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_depth2_write_jump_case(2u64, true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -4618,7 +4743,8 @@ machine s06_re_s1_run_depth2_write_jump_case(
     written_val: u64,
     two_preds: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let inner_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 801u32, 0u32, 0u32);
     let outer_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 802u32, 0u32, 0u32);
@@ -4682,7 +4808,8 @@ machine run_depth2_write_jump_case(
     written_val: u64,
     two_preds: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4696,7 +4823,8 @@ machine run_depth2_write_jump_case(
 
 public machine test_pass7_domain_not_equal_guard()
     satisfies Shard1Pass7Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_domain_ne_guard_case(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_domain_ne_guard_case(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -4706,7 +4834,8 @@ machine s06_re_s1_run_domain_ne_guard_case(
 
     guard_ne: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let wrap_i64: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_POLICY_INTEGER, |types|::TYPE_I64, 1u32, 0u32);
     // Callee (spec 1): takes `denom: i64 in Wrapping`, NotEqual(denom != 0) on carrier TYPE_I64
@@ -4787,7 +4916,8 @@ machine s06_re_s1_run_domain_ne_guard_case(
 machine run_domain_ne_guard_case(
     guard_ne: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4801,7 +4931,8 @@ machine run_domain_ne_guard_case(
 
 public machine test_pass7_prefix_bp_call_arm()
     satisfies Shard1Pass7Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_prefix_bp_call_case(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_prefix_bp_call_case(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -4811,7 +4942,8 @@ machine s06_re_s1_run_prefix_bp_call_case(
 
     callee_has_rub: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U8, 0u32, 0u32);
     let ref_slice_u8: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_u8, |types|::REF_ACCESS_SHARED, 0u32);
@@ -4914,7 +5046,8 @@ machine s06_re_s1_run_prefix_bp_call_case(
 machine run_prefix_bp_call_case(
     callee_has_rub: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4928,7 +5061,8 @@ machine run_prefix_bp_call_case(
 
 public machine test_pass7_wrapping_negation_range()
     satisfies Shard1Pass7Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_wrapping_neg_case(-576i128, -1i128) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_wrapping_neg_case(-577i128, -1i128) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -4939,7 +5073,8 @@ machine s06_re_s1_run_wrapping_neg_case(
     lo_in: i128,
     hi_in: i128
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let wrap_i64: u32 = |types|::TYPE_I64;
     // Callee (spec 2901): requires v in [0, 576]
@@ -4975,7 +5110,8 @@ machine run_wrapping_neg_case(
     lo_in: i128,
     hi_in: i128
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -4989,7 +5125,8 @@ machine run_wrapping_neg_case(
 
 public machine test_pass7_signed_ordered_branch_and_const()
     satisfies Shard1Pass7Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_signed_ordered_branch_case(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_signed_ordered_branch_case(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -4999,7 +5136,8 @@ machine s06_re_s1_run_signed_ordered_branch_case(
 
     guard_le: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     // Callee (spec 1): ScalarGuard::Ordered(a <= b) on signed TYPE_I32
     let qp_a: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_I32, true, false);
@@ -5082,7 +5220,8 @@ machine s06_re_s1_run_signed_ordered_branch_case(
 machine run_signed_ordered_branch_case(
     guard_le: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = match |ir|::lowered_program_create() {
         |ir|::LoweredProgramCreateOutcome::Ok { program } -> move program,
         |ir|::LoweredProgramCreateOutcome::Failed -> {
@@ -5110,35 +5249,40 @@ public trait Shard1Pass8Tests {
 
 public machine test_pass8_float_range_branch()
     satisfies Shard1Pass8Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pass8_float_range_branch(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass8_float_range_branch(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_pass8_float_ordered_guard()
     satisfies Shard1Pass8Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pass8_float_ordered_guard(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass8_float_ordered_guard(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_pass8_wrapping_add_fits()
     satisfies Shard1Pass8Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pass8_wrapping_add_fits(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass8_wrapping_add_fits(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_pass8_shifted_add_branch()
     satisfies Shard1Pass8Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pass8_shifted_add_branch(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass8_shifted_add_branch(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
 
 public machine test_pass8_embed_fixed_len_eq()
     satisfies Shard1Pass8Tests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(run_pass8_embed_fixed_len_eq(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass8_embed_fixed_len_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5146,7 +5290,8 @@ public machine test_pass8_embed_fixed_len_eq()
 machine run_pass8_float_range_branch(
     positive_edge: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     // f64 1.0 = 0x3ff0000000000000 = 4607182418800017408u64
@@ -5205,7 +5350,8 @@ machine run_pass8_float_range_branch(
 machine run_pass8_float_ordered_guard(
     valid_order: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     // f64 0.0 = 0u64, f64 25.0 = 0x4039000000000000 = 4627730092099895296u64
@@ -5265,7 +5411,8 @@ machine run_pass8_float_ordered_guard(
 machine run_pass8_wrapping_add_fits(
     safe_bounds: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let wrap_i32: u32 = |types|::TYPE_I32;
@@ -5314,7 +5461,8 @@ machine run_pass8_wrapping_add_fits(
 machine run_pass8_shifted_add_branch(
     tight_limit: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     // Callee (spec 3107): requires seg < 7 (i.e. [0, 6])
@@ -5372,7 +5520,8 @@ machine run_pass8_shifted_add_branch(
 machine run_pass8_embed_fixed_len_eq(
     exact_len: bool8
 ) -> u8
-    crashes? Trap {
+    crashes? Trap
+{
     mutable program: |ir|::LoweredProgram = s06_test_make_program();
     init_test_program(@mutable program);
     let arr3_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_ARRAY, |types|::TYPE_U64, 3u32, 0u32);
@@ -5467,7 +5616,8 @@ public trait Shard1Pass9Tests {
 public machine test_pass9_log_and_wrapping_add()
     satisfies Shard1Pass9Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass9_log_and_wrapping_add(48u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass9_log_and_wrapping_add(49u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5475,7 +5625,8 @@ public machine test_pass9_log_and_wrapping_add()
 public machine test_pass9_plus1_lt_implies_le()
     satisfies Shard1Pass9Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass9_plus1_lt_implies_le(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass9_plus1_lt_implies_le(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5483,7 +5634,8 @@ public machine test_pass9_plus1_lt_implies_le()
 public machine test_pass9_sibling_cast_branch()
     satisfies Shard1Pass9Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass9_sibling_cast_branch(4096u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass9_sibling_cast_branch(4097u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5492,7 +5644,8 @@ machine run_pass9_log_and_wrapping_add(
     upper_const: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass9_log_and_wrapping_add(@mutable s06_w_prog, upper_const);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5504,7 +5657,8 @@ machine s06_wrap_run_pass9_log_and_wrapping_add(
     upper_const: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Callee (spec 3201): requires pos in [0, 96]
     let c_pos: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_I32, true, false);
@@ -5552,7 +5706,8 @@ machine run_pass9_plus1_lt_implies_le(
     strict_lt: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass9_plus1_lt_implies_le(@mutable s06_w_prog, strict_lt);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5564,7 +5719,8 @@ machine s06_wrap_run_pass9_plus1_lt_implies_le(
     strict_lt: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Callee (spec 3203): requires pos <= lim
     let c_pos: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -5636,7 +5792,8 @@ machine run_pass9_sibling_cast_branch(
     cap_const: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass9_sibling_cast_branch(@mutable s06_w_prog, cap_const);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5648,7 +5805,8 @@ machine s06_wrap_run_pass9_sibling_cast_branch(
     cap_const: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Callee (spec 3205): requires flen <= 4096
     let c_len: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -5704,7 +5862,8 @@ public trait Shard1Pass10Tests {
 public machine test_pass10_merge_adj_4_twins()
     satisfies Shard1Pass10Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass10_merge_adj_4(0u8) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass10_merge_adj_4(1u8) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass10_merge_adj_4(2u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -5714,7 +5873,8 @@ machine run_pass10_merge_adj_4(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass10_merge_adj_4(@mutable s06_w_prog, mode);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5726,7 +5886,8 @@ machine s06_wrap_run_pass10_merge_adj_4(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Machine 1 (spec 3301): callee(l_base: u64, l_len: u64, r_base: u64, r_len: u64)
     let p_lb: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -5807,7 +5968,8 @@ machine s06_wrap_run_pass10_merge_adj_4(
 public machine test_pass10_const_set_not_equal_twins()
     satisfies Shard1Pass10Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass10_const_set(8u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass10_const_set(12u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
     require_true(run_pass10_const_set(32u64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -5817,7 +5979,8 @@ machine run_pass10_const_set(
     arg_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass10_const_set(@mutable s06_w_prog, arg_val);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5829,7 +5992,8 @@ machine s06_wrap_run_pass10_const_set(
     arg_val: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let p_align: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
     |ir|::set_local_entry_range(program, (p_align as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
@@ -5874,7 +6038,8 @@ machine s06_wrap_run_pass10_const_set(
 public machine test_pass10_mut_param_slice_len_preserved_twins()
     satisfies Shard1Pass10Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass10_mut_param_slice_len(false) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass10_mut_param_slice_len(true) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5883,7 +6048,8 @@ machine run_pass10_mut_param_slice_len(
     callee_overwrites_slice_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass10_mut_param_slice_len(@mutable s06_w_prog, callee_overwrites_slice_field);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -5895,7 +6061,8 @@ machine s06_wrap_run_pass10_mut_param_slice_len(
     callee_overwrites_slice_field: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let mut_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_ty, |types|::REF_ACCESS_MUTABLE, 0u32);
@@ -5986,7 +6153,8 @@ machine s06_wrap_run_pass10_mut_param_slice_len(
 public machine test_pass10_nested_field_borrow_length_bound_twins()
     satisfies Shard1Pass10Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass10_nested_field_borrow(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass10_nested_field_borrow(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -5995,7 +6163,8 @@ machine run_pass10_nested_field_borrow(
     valid_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass10_nested_field_borrow(@mutable s06_w_prog, valid_guard);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6007,7 +6176,8 @@ machine s06_wrap_run_pass10_nested_field_borrow(
     valid_guard: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_SLICE, |types|::TYPE_U64, 0u32, 0u32);
     let ref_slice_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, slice_ty, |types|::REF_ACCESS_SHARED, 0u32);
@@ -6110,7 +6280,8 @@ public trait Shard1Pass11Tests {
 public machine test_pass11_caller_not_equal_transitivity_twins()
     satisfies Shard1Pass11Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass11_caller_not_equal(0u8) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_caller_not_equal(1u8) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_caller_not_equal(2u8) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -6120,7 +6291,8 @@ machine run_pass11_caller_not_equal(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass11_caller_not_equal(@mutable s06_w_prog, mode);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6132,7 +6304,8 @@ machine s06_wrap_run_pass11_caller_not_equal(
     mode: u8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Machine 1 (spec 3401): callee(x: u64) requires x != 0 (mode 1/2) or x != 12 (mode 0)
     let cp: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
@@ -6220,7 +6393,8 @@ machine s06_wrap_run_pass11_caller_not_equal(
 public machine test_pass11_lr_call_ensures_eq_twins()
     satisfies Shard1Pass11Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass11_lr_call_ensures_eq(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_lr_call_ensures_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -6229,7 +6403,8 @@ machine run_pass11_lr_call_ensures_eq(
     pass_matching_total: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass11_lr_call_ensures_eq(@mutable s06_w_prog, pass_matching_total);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6241,7 +6416,8 @@ machine s06_wrap_run_pass11_lr_call_ensures_eq(
     pass_matching_total: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let parts_sym: u32 = 9201u32;
     let parts_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, parts_sym, 0u32, 0u32);
@@ -6385,7 +6561,8 @@ machine s06_wrap_run_pass11_lr_call_ensures_eq(
 public machine test_pass11_sub_const_upper_lower_bound_twins()
     satisfies Shard1Pass11Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass11_scu_lower(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_scu_lower(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -6394,7 +6571,8 @@ machine run_pass11_scu_lower(
     has_scu: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass11_scu_lower(@mutable s06_w_prog, has_scu);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6406,7 +6584,8 @@ machine s06_wrap_run_pass11_scu_lower(
     has_scu: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let cp: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
     |ir|::set_local_entry_range(program, (cp as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 18446744073709551615i128 });
@@ -6458,7 +6637,8 @@ machine s06_wrap_run_pass11_scu_lower(
 public machine test_pass11_call_ensures_sub_positive_twins()
     satisfies Shard1Pass11Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass11_call_ensures_sub(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_call_ensures_sub(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -6467,7 +6647,8 @@ machine run_pass11_call_ensures_sub(
     strict_caller_bound: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass11_call_ensures_sub(@mutable s06_w_prog, strict_caller_bound);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6479,7 +6660,8 @@ machine s06_wrap_run_pass11_call_ensures_sub(
     strict_caller_bound: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let parts_sym: u32 = 9211u32;
     let parts_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, parts_sym, 0u32, 0u32);
@@ -6618,7 +6800,8 @@ machine s06_wrap_run_pass11_call_ensures_sub(
 public machine test_pass11_not_equal_tightens_range_twins()
     satisfies Shard1Pass11Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     require_true(run_pass11_ne_tighten(0i128) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(run_pass11_ne_tighten(5i128) == |verdict|::CHECK_REFUSAL_PRECONDITION);
 }
@@ -6627,7 +6810,8 @@ machine run_pass11_ne_tighten(
     excl_val: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_run_pass11_ne_tighten(@mutable s06_w_prog, excl_val);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6639,7 +6823,8 @@ machine s06_wrap_run_pass11_ne_tighten(
     excl_val: i128
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let cp: u32 = |ir|::append_local(program, 1u32, |types|::TYPE_U64, true, false);
     |ir|::set_local_entry_range(program, (cp as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 1i128, maximum: 16i128 });
@@ -6694,7 +6879,8 @@ public trait Shard1Pass12Tests {
 public machine test_pass12_const_mod_zero_call_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // offset % 64 == 0 -> call requiring (offset + 64) % 64 == 0 passes; +32 refuses!
     require_true(check_p12_const_mod_call(64i64, 64u64, 64i64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_p12_const_mod_call(64i64, 32u64, 64i64) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -6706,7 +6892,8 @@ public machine test_pass12_const_mod_zero_call_twins()
 public machine test_pass12_established_mod_zero_call_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Lemma call establishes base % 8 == 0 -> callee requiring base % 8 == 0 passes;
     // skipping lemma call refuses fail-closed!
     require_true(check_p12_established_mod(true, 8i64) == |verdict|::CHECK_REFUSAL_NONE);
@@ -6718,7 +6905,8 @@ public machine test_pass12_established_mod_zero_call_twins()
 public machine test_pass12_ensures_mod_mul_and_const_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Return (q * 16) proves ensures result % 16 == 0; returning (q * 16 + 8) refuses!
     require_true(check_p12_ensures_mod_mul(0u64) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_p12_ensures_mod_mul(8u64) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
@@ -6727,7 +6915,8 @@ public machine test_pass12_ensures_mod_mul_and_const_twins()
 public machine test_pass12_ensures_mod_linear_sub_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // lemma_align16_sub: total % 16 == 0, left % 16 == 0, right + left == total -> ensures right % 16 == 0
     require_true(check_p12_ensures_mod_sub(true) == |verdict|::CHECK_REFUSAL_NONE);
     require_true(check_p12_ensures_mod_sub(false) == |verdict|::CHECK_REFUSAL_POSTCONDITION);
@@ -6736,7 +6925,8 @@ public machine test_pass12_ensures_mod_linear_sub_twins()
 public machine test_pass12_ensures_mod_finite_domain_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // lemma_align16_divides: base % 16 == 0, align in {1, 2, 4, 8, 16} -> ensures base % align == 0;
     // omitting NotEqual(3) leaves 3 unexcluded -> refuses fail-closed!
     require_true(check_p12_ensures_finite_domain(true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -6746,7 +6936,8 @@ public machine test_pass12_ensures_mod_finite_domain_twins()
 public machine test_pass12_mut_param_depth2_bool_pfb_twins()
     satisfies Shard1Pass12Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // @mutable struct param with !scan.cycle.checked_rankings (depth=2, !is_length):
     // helper writing sibling field preserves PFB; helper mutating scan.cycle.checked_rankings refuses!
     require_true(check_p12_mut_depth2_pfb(false) == |verdict|::CHECK_REFUSAL_NONE);
@@ -6759,7 +6950,8 @@ machine check_p12_const_mod_call(
     callee_div: i64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_const_mod_call(@mutable s06_w_prog, caller_div, add_step, callee_div);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6773,7 +6965,8 @@ machine s06_wrap_check_p12_const_mod_call(
     callee_div: i64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
     // Callee m1(off: u64) requires off % callee_div == 0
@@ -6843,7 +7036,8 @@ machine check_p12_established_mod(
     want_div: i64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_established_mod(@mutable s06_w_prog, call_lemma, want_div);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6856,7 +7050,8 @@ machine s06_wrap_check_p12_established_mod(
     want_div: i64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
     // m1: producer() -> u64 ensures result % 8 == 0 (body returns 16u64)
@@ -6931,7 +7126,8 @@ machine check_p12_ensures_mod_mul(
     bad_add: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_ensures_mod_mul(@mutable s06_w_prog, bad_add);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6943,7 +7139,8 @@ machine s06_wrap_check_p12_ensures_mod_mul(
     bad_add: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
     let pq: u32 = |ir|::append_local(program, 3521u32, |types|::TYPE_U64, true, false);
@@ -6986,7 +7183,8 @@ machine check_p12_ensures_mod_sub(
     have_left_mod: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_ensures_mod_sub(@mutable s06_w_prog, have_left_mod);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -6998,7 +7196,8 @@ machine s06_wrap_check_p12_ensures_mod_sub(
     have_left_mod: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
     let ptot: u32 = |ir|::append_local(program, 3531u32, |types|::TYPE_U64, true, false);
@@ -7084,7 +7283,8 @@ machine check_p12_ensures_finite_domain(
     exclude_three: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_ensures_finite_domain(@mutable s06_w_prog, exclude_three);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7096,7 +7296,8 @@ machine s06_wrap_check_p12_ensures_finite_domain(
     exclude_three: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let empty: |ir|::EmbedAtom = |ir|::EmbedAtom { .. };
     let pbase: u32 = |ir|::append_local(program, 3541u32, |types|::TYPE_U64, true, false);
@@ -7167,7 +7368,8 @@ machine check_p12_mut_depth2_pfb(
     mutate_nested_flag: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p12_mut_depth2_pfb(@mutable s06_w_prog, mutate_nested_flag);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7179,7 +7381,8 @@ machine s06_wrap_check_p12_mut_depth2_pfb(
     mutate_nested_flag: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Inner { checked: bool8 (0), count: u64 (1) }
     let inner_sym: u32 = 50u32;
@@ -7294,7 +7497,8 @@ public trait Shard1Pass13Tests {
 public machine test_pass13_entry_cond_order_flag_const_twins()
     satisfies Shard1Pass13Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // found_count == 0u64 || found_index < count:
     // passing found_count = 0u64 passes; passing found_count = 1u64 unproved refuses!
     require_true(check_p13_uint_zero_const(0u64) == |verdict|::CHECK_REFUSAL_NONE);
@@ -7304,7 +7508,8 @@ public machine test_pass13_entry_cond_order_flag_const_twins()
 public machine test_pass13_entry_cond_order_branch_order_twins()
     satisfies Shard1Pass13Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Inside dominating `idx < count` branch, passing (1u64, idx, count) satisfies strict `<`;
     // inside `idx <= count` branch (non-strict), strict `<` refuses fail-closed!
     require_true(check_p13_branch_order(true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -7314,7 +7519,8 @@ public machine test_pass13_entry_cond_order_branch_order_twins()
 public machine test_pass13_entry_cond_order_inherit_twins()
     satisfies Shard1Pass13Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // Recursive call inheriting caller's EntryCondOrder: strict -> strict passes;
     // non-strict caller -> strict callee refuses fail-closed!
     require_true(check_p13_inherit(true) == |verdict|::CHECK_REFUSAL_NONE);
@@ -7324,7 +7530,8 @@ public machine test_pass13_entry_cond_order_inherit_twins()
 public machine test_pass13_entry_cond_order_bool_flag_twins()
     satisfies Shard1Pass13Tests::run
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     // !has_selected || selected_index < count:
     // passing has_selected = false passes; passing has_selected = true unproved refuses!
     require_true(check_p13_bool_flag(false) == |verdict|::CHECK_REFUSAL_NONE);
@@ -7335,7 +7542,8 @@ machine check_p13_uint_zero_const(
     pass_found_count: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p13_uint_zero_const(@mutable s06_w_prog, pass_found_count);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7347,7 +7555,8 @@ machine s06_wrap_check_p13_uint_zero_const(
     pass_found_count: u64
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     // Callee m1(found_count: u64, found_index: u64, count: u64) requires found_count == 0 || found_index < count
     let c_fc: u32 = |ir|::append_local(program, 3601u32, |types|::TYPE_U64, true, false);
@@ -7397,7 +7606,8 @@ machine check_p13_branch_order(
     use_strict_branch: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p13_branch_order(@mutable s06_w_prog, use_strict_branch);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7409,7 +7619,8 @@ machine s06_wrap_check_p13_branch_order(
     use_strict_branch: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let c_fc: u32 = |ir|::append_local(program, 3611u32, |types|::TYPE_U64, true, false);
     let c_fi: u32 = |ir|::append_local(program, 3612u32, |types|::TYPE_U64, true, false);
@@ -7472,7 +7683,8 @@ machine check_p13_inherit(
     caller_strict: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p13_inherit(@mutable s06_w_prog, caller_strict);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7484,7 +7696,8 @@ machine s06_wrap_check_p13_inherit(
     caller_strict: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let c_fc: u32 = |ir|::append_local(program, 3621u32, |types|::TYPE_U64, true, false);
     let c_fi: u32 = |ir|::append_local(program, 3622u32, |types|::TYPE_U64, true, false);
@@ -7544,7 +7757,8 @@ machine check_p13_bool_flag(
     pass_flag: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     mutable s06_w_prog: |ir|::LoweredProgram = s06_test_make_program();
     let s06_w_ret: u8 = s06_wrap_check_p13_bool_flag(@mutable s06_w_prog, pass_flag);
     |ir|::lowered_program_release(move s06_w_prog);
@@ -7556,7 +7770,8 @@ machine s06_wrap_check_p13_bool_flag(
     pass_flag: bool8
 ) -> u8
     crashes? Trap
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     init_test_program(program);
     let c_fl: u32 = |ir|::append_local(program, 3631u32, |types|::TYPE_BOOL, true, false);
     let c_idx: u32 = |ir|::append_local(program, 3632u32, |types|::TYPE_U64, true, false);
@@ -7613,7 +7828,8 @@ public trait Shard1Pass14Tests {
 public machine test_pass14_all()
     satisfies Shard1Pass14Tests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // P14-1a: `!use_mask || ac <= 64u64` (const upper bound RBG_KIND_ENTRY_COND_ORDER)
     require_true(check_p14_cond_const_upper(true, 64u64) == 0u8);
     require_true(check_p14_cond_const_upper(false, 100u64) == 0u8);
@@ -7637,7 +7853,8 @@ machine check_p14_cond_const_upper(
     pass_count: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p14_cond_const_upper(@mutable prog, pass_flag, pass_count);
     |ir|::lowered_program_release(move prog);
@@ -7650,7 +7867,8 @@ machine s06_wrap_check_p14_cond_const_upper(
     pass_count: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_flag: u32 = |ir|::append_local(program, 3701u32, |types|::TYPE_BOOL, true, false);
     let c_ac: u32 = |ir|::append_local(program, 3702u32, |types|::TYPE_U64, true, false);
@@ -7708,7 +7926,8 @@ machine check_p14_cond_slice_len_zero(
     guard_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p14_cond_slice_len_zero(@mutable prog, guard_branch);
     |ir|::lowered_program_release(move prog);
@@ -7720,7 +7939,8 @@ machine s06_wrap_check_p14_cond_slice_len_zero(
     guard_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_locals: u32 = |ir|::append_local(program, 3711u32, slice_ty, true, false);
@@ -7793,7 +8013,8 @@ machine check_p14_eq_disj_range_and_ne(
     excluded_val: i128
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p14_eq_disj_range_and_ne(@mutable prog, excluded_val);
     |ir|::lowered_program_release(move prog);
@@ -7805,7 +8026,8 @@ machine s06_wrap_check_p14_eq_disj_range_and_ne(
     excluded_val: i128
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_radix: u32 = |ir|::append_local(program, 3721u32, |types|::TYPE_U64, true, false);
     |ir|::set_local_entry_range(program, (c_radix as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 2i128, maximum: 16i128 });
@@ -7874,7 +8096,8 @@ machine check_p14_cond_const_inherit(
     caller_bound: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p14_cond_const_inherit(@mutable prog, caller_bound);
     |ir|::lowered_program_release(move prog);
@@ -7886,7 +8109,8 @@ machine s06_wrap_check_p14_cond_const_inherit(
     caller_bound: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_flag: u32 = |ir|::append_local(program, 3731u32, |types|::TYPE_BOOL, true, false);
     let c_ac: u32 = |ir|::append_local(program, 3732u32, |types|::TYPE_U64, true, false);
@@ -7969,7 +8193,8 @@ public trait Shard1Pass15Tests {
 public machine test_pass15_all()
     satisfies Shard1Pass15Tests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // P15-3a: `(idx & mask) < slots.length` when `mask == slots.length - 1` (positive) vs `mask == slots.length` (negative)
     require_true(check_p15_bit_and_lt_len(true) == 0u8);
     require_true(check_p15_bit_and_lt_len(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -7997,7 +8222,8 @@ machine check_p15_bit_and_lt_len(
     sub_one: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p15_bit_and_lt_len(@mutable prog, sub_one);
     |ir|::lowered_program_release(move prog);
@@ -8009,7 +8235,8 @@ machine s06_wrap_check_p15_bit_and_lt_len(
     sub_one: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_slot: u32 = |ir|::append_local(program, 3801u32, |types|::TYPE_U64, true, false);
@@ -8065,7 +8292,8 @@ machine check_p15_bit_and_le_mask(
     use_and: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p15_bit_and_le_mask(@mutable prog, use_and);
     |ir|::lowered_program_release(move prog);
@@ -8077,7 +8305,8 @@ machine s06_wrap_check_p15_bit_and_le_mask(
     use_and: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_a: u32 = |ir|::append_local(program, 3811u32, |types|::TYPE_U64, true, false);
     let c_b: u32 = |ir|::append_local(program, 3812u32, |types|::TYPE_U64, true, false);
@@ -8130,7 +8359,8 @@ machine check_p15_shr_div_range(
     rhs_const: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p15_shr_div_range(@mutable prog, use_div, rhs_const);
     |ir|::lowered_program_release(move prog);
@@ -8143,7 +8373,8 @@ machine s06_wrap_check_p15_shr_div_range(
     rhs_const: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_x: u32 = |ir|::append_local(program, 3821u32, |types|::TYPE_U64, true, false);
     |ir|::set_local_entry_range(program, (c_x as u64) -| 1u64, |ir|::EntryRange::Bounded { minimum: 0i128, maximum: 31i128 });
@@ -8181,7 +8412,8 @@ machine check_p15_widened_ordered(
     branch_proves: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p15_widened_ordered(@mutable prog, branch_proves);
     |ir|::lowered_program_release(move prog);
@@ -8193,7 +8425,8 @@ machine s06_wrap_check_p15_widened_ordered(
     branch_proves: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_exact: u32 = |ir|::append_local(program, 3831u32, |types|::TYPE_U32, true, false);
     let c_cursor: u32 = |ir|::append_local(program, 3832u32, |types|::TYPE_U64, true, false);
@@ -8256,7 +8489,8 @@ machine check_p15_cond_eq_disj(
     exact_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p15_cond_eq_disj(@mutable prog, exact_eq);
     |ir|::lowered_program_release(move prog);
@@ -8268,7 +8502,8 @@ machine s06_wrap_check_p15_cond_eq_disj(
     exact_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_keep: u32 = |ir|::append_local(program, 3841u32, |types|::TYPE_BOOL, true, false);
@@ -8350,7 +8585,8 @@ public trait Shard1Pass16Tests {
 public machine test_pass16_all()
     satisfies Shard1Pass16Tests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // P16-1: Mixed-width unsigned ScalarGuard::SubConstUpper (`du < (radix as u64)`)
     require_true(check_p16_widened_sub_const_upper(true) == 0u8);
     require_true(check_p16_widened_sub_const_upper(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -8376,7 +8612,8 @@ machine check_p16_widened_sub_const_upper(
     strict_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p16_widened_sub_const_upper(@mutable prog, strict_branch);
     |ir|::lowered_program_release(move prog);
@@ -8388,7 +8625,8 @@ machine s06_wrap_check_p16_widened_sub_const_upper(
     strict_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_du: u32 = |ir|::append_local(program, 3901u32, |types|::TYPE_U64, true, false);
     let c_radix: u32 = |ir|::append_local(program, 3902u32, |types|::TYPE_U8, true, false);
@@ -8451,7 +8689,8 @@ machine check_p16_widened_length_bound(
     strict_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p16_widened_length_bound(@mutable prog, strict_branch);
     |ir|::lowered_program_release(move prog);
@@ -8463,7 +8702,8 @@ machine s06_wrap_check_p16_widened_length_bound(
     strict_branch: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_idx: u32 = |ir|::append_local(program, 3911u32, |types|::TYPE_U32, true, false);
@@ -8528,7 +8768,8 @@ machine check_p16_mod_lt_len(
     cap_le_len: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p16_mod_lt_len(@mutable prog, cap_le_len);
     |ir|::lowered_program_release(move prog);
@@ -8540,7 +8781,8 @@ machine s06_wrap_check_p16_mod_lt_len(
     cap_le_len: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_slot: u32 = |ir|::append_local(program, 3921u32, |types|::TYPE_U64, true, false);
@@ -8610,7 +8852,8 @@ machine check_p16_sub_lt_self(
     delta_const: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p16_sub_lt_self(@mutable prog, delta_const);
     |ir|::lowered_program_release(move prog);
@@ -8622,7 +8865,8 @@ machine s06_wrap_check_p16_sub_lt_self(
     delta_const: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_a: u32 = |ir|::append_local(program, 3931u32, |types|::TYPE_U64, true, false);
     let c_b: u32 = |ir|::append_local(program, 3932u32, |types|::TYPE_U64, true, false);
@@ -8670,7 +8914,8 @@ machine check_p16_le_right_add(
     use_add: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p16_le_right_add(@mutable prog, use_add);
     |ir|::lowered_program_release(move prog);
@@ -8682,7 +8927,8 @@ machine s06_wrap_check_p16_le_right_add(
     use_add: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_a: u32 = |ir|::append_local(program, 3941u32, |types|::TYPE_U64, true, false);
     let c_b: u32 = |ir|::append_local(program, 3942u32, |types|::TYPE_U64, true, false);
@@ -8740,7 +8986,8 @@ public trait Shard1Pass17Tests {
 public machine test_pass17_all()
     satisfies Shard1Pass17Tests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // P17-4: Compound dominating branch (`if flag && a == b`) for ParameterRelation::Equal
     require_true(check_p17_conj_branch_eq(true) == 0u8);
     require_true(check_p17_conj_branch_eq(false) == |verdict|::CHECK_REFUSAL_PRECONDITION);
@@ -8762,7 +9009,8 @@ machine check_p17_conj_branch_eq(
     use_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p17_conj_branch_eq(@mutable prog, use_eq);
     |ir|::lowered_program_release(move prog);
@@ -8774,7 +9022,8 @@ machine s06_wrap_check_p17_conj_branch_eq(
     use_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let c_a: u32 = |ir|::append_local(program, 4001u32, |types|::TYPE_U64, true, false);
     let c_b: u32 = |ir|::append_local(program, 4002u32, |types|::TYPE_U64, true, false);
@@ -8839,7 +9088,8 @@ machine check_p17_eq_bridge(
     include_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p17_eq_bridge(@mutable prog, include_eq);
     |ir|::lowered_program_release(move prog);
@@ -8851,7 +9101,8 @@ machine s06_wrap_check_p17_eq_bridge(
     include_eq: bool8
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let slice_ty: u32 = seed_u8_slice_type(program);
     let c_idx: u32 = |ir|::append_local(program, 4011u32, |types|::TYPE_U64, true, false);
@@ -8931,7 +9182,8 @@ machine check_p17_param_ensures_pfb(
     limit_val: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p17_param_ensures_pfb(@mutable prog, limit_val);
     |ir|::lowered_program_release(move prog);
@@ -8943,7 +9195,8 @@ machine s06_wrap_check_p17_param_ensures_pfb(
     limit_val: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 4020u32, 0u32, 0u32);
     _ = |types|::set_sym_type_at(@mutable program.types, 4020u64 - 1u64, rec_ty);
@@ -9028,7 +9281,8 @@ machine check_p17_field_write_shr(
     shift_val: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable prog: |ir|::LoweredProgram = s06_test_make_program();
     let res: u8 = s06_wrap_check_p17_field_write_shr(@mutable prog, shift_val);
     |ir|::lowered_program_release(move prog);
@@ -9040,7 +9294,8 @@ machine s06_wrap_check_p17_field_write_shr(
     shift_val: u64
 ) -> u8
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     init_test_program(program);
     let rec_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_DATA, 4030u32, 0u32, 0u32);
     let mut_ref_ty: u32 = |fixture_types|::intern_type(@mutable program.types.pool, |types|::TY_KIND_REFERENCE, rec_ty, |types|::REF_ACCESS_MUTABLE, 0u32);

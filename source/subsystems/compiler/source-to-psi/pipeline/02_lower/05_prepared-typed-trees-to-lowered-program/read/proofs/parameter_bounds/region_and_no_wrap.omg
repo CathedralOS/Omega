@@ -30,7 +30,7 @@ public machine visit_region_measure_clause(
 ) -> bool8
     terminates by remaining
 {
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         offset >= page.facts.length -> false,
         _ ->
@@ -48,14 +48,15 @@ public machine visit_region_measure_clause(
                         id - 1,
                         program
                     ) || retain_split_region_no_wrap(tables, resolved, typed, machine_index, target, value.generation, id - 1, program));
-                    transition ok {
+                    match ok {
                         true -> visit_region_measure_clause(source, tables, resolved, typed, page, offset + 1, remaining - 1, machine_index, target, program),
                         false -> false
                     }
                 },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 // Reflexive measure-preserving Region attenuation:
@@ -82,8 +83,8 @@ machine retain_split_region_no_wrap(
     };
     let no_wrap_name: u32 = |rside|::lookup_name_id(@resolved.names, "no_wrap");
     let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-    transition machine_id == 0u32 || no_wrap_name == 0 || region_name == 0 || generation != tables.text.sources[0].generation || slot >= tables.expressions.nodes.length
-            || slot >= resolved.expr_syms.length {
+    let outcome: bool8 = match machine_id == 0u32 || no_wrap_name == 0 || region_name == 0 || generation != tables.text.sources[0].generation
+            || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length {
         true -> false,
         false -> {
             let direct_callee: u32 = |rside|::expr_syms_get(resolved, slot);
@@ -112,14 +113,14 @@ machine retain_split_region_no_wrap(
                 region_name,
                 |rside|::KIND_DATA
             ) != |rside|::SYMBOL_NONE;
-            transition !callee_ok {
+            match !callee_ok {
                 true -> false,
                 false ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
                         |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                             let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                             let first_a: u64 = value.arguments.start.arena_index as u64;
-                            transition value.receiver.arena_index != 0 || value.arguments.count != 2 || value.arguments.start.generation != generation
+                            match value.receiver.arena_index != 0 || value.arguments.count != 2 || value.arguments.start.generation != generation
                                     || first_a == 0 || first_a >= (tables.expressions.handle_count as u64) || first_a >= tables.expressions.expression_handles.length {
                                 true -> false,
                                 false -> {
@@ -127,7 +128,7 @@ machine retain_split_region_no_wrap(
                                     let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                     let a_id: u64 = a_h.arena_index as u64;
                                     let b_id: u64 = b_h.arena_index as u64;
-                                    transition a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 || a_id > resolved.expr_syms.length
+                                    match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 || a_id > resolved.expr_syms.length
                                             || b_id > resolved.expr_syms.length {
                                         true -> false,
                                         false -> {
@@ -153,7 +154,8 @@ machine retain_split_region_no_wrap(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_split_no_wrap(
         program: @mutable |ir|::LoweredProgram,
@@ -194,7 +196,7 @@ machine retain_region_measure_identity(
     let first: u64 = resolved.first_fixed_core as u64;
     let symbol: u64 = first +| identity.ordinal;
     let universe: u64 = first + (|builtin|::CORE_TYPE as u64);
-    transition {
+    let outcome: bool8 = match {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.expr_types.length || slot >= typed.call_targets.length ->
             false,
         first == 0 || !identity.found || !mathematical_declaration(resolved, symbol) || !mathematical_declaration(resolved, universe) -> false,
@@ -207,7 +209,7 @@ machine retain_region_measure_identity(
                 @typed.pool,
                 sort
             ) == 0);
-            transition sort_ok {
+            match sort_ok {
                 false -> false,
                 true ->
                     match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -227,7 +229,8 @@ machine retain_region_measure_identity(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine call_symbol(
         tables: @|trees|::SyntaxTreeTables,
@@ -236,7 +239,7 @@ machine retain_region_measure_identity(
         generation: u32,
         expr_slot: u64
     ) -> u32 {
-        transition {
+        let outcome: u32 = match {
             expr_slot >= typed.call_targets.length || expr_slot >= resolved.expr_syms.length || expr_slot >= tables.expressions.nodes.length -> 0,
             |tside|::call_targets_get(typed, expr_slot) != 0 -> |tside|::call_targets_get(typed, expr_slot),
             |rside|::expr_syms_get(resolved, expr_slot) != 0 -> |rside|::expr_syms_get(resolved, expr_slot),
@@ -252,7 +255,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine check_measure_pair(
@@ -267,7 +271,7 @@ machine retain_region_measure_identity(
         program: @|ir|::LoweredProgram
     ) -> bool8 {
         let first_arg: u64 = call.arguments.start.arena_index as u64;
-        transition {
+        let outcome: bool8 = match {
             call.receiver.arena_index != 0 || call.arguments.count != 2 || call.arguments.start.generation != generation -> false,
             first_arg == 0 || first_arg >= (tables.expressions.handle_count as u64) || first_arg >= tables.expressions.expression_handles.length -> false,
             _ -> {
@@ -275,7 +279,7 @@ machine retain_region_measure_identity(
                 let rhs_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_arg);
                 let lhs: u64 = lhs_h.arena_index as u64;
                 let rhs: u64 = rhs_h.arena_index as u64;
-                transition {
+                match {
                     lhs_h.generation != generation || rhs_h.generation != generation || lhs == 0 || rhs == 0 -> false,
                     lhs > tables.expressions.nodes.length || rhs > tables.expressions.nodes.length -> false,
                     _ ->
@@ -293,7 +297,8 @@ machine retain_region_measure_identity(
                         ) || check_merge_measure_calls(tables, resolved, typed, machine_index, target, generation, lhs, rhs, program)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_measure_calls(
@@ -310,7 +315,7 @@ machine retain_region_measure_identity(
     {
         let lhs_sym: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
         let rhs_sym: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
-        transition lhs_sym != 0 && lhs_sym == rhs_sym && is_region_measure(resolved, lhs_sym) {
+        let outcome: bool8 = match lhs_sym != 0 && lhs_sym == rhs_sym && is_region_measure(resolved, lhs_sym) {
             false -> false,
             true -> {
                 let lhs_inner: u64 = single_call_arg(tables, generation, lhs - 1);
@@ -320,7 +325,8 @@ machine retain_region_measure_identity(
                 let rhs_is_result: bool8 = unwrap_borrow_result(tables, resolved, generation, rhs_inner, target.sym_id);
                 lhs_param != 0 && rhs_is_result && same_region_interval(resolved, typed, program, lhs_param, target.return_type)
             }
-        }
+        };
+        outcome
     }
 
     machine is_region_measure(
@@ -331,7 +337,7 @@ machine retain_region_measure_identity(
         let backed_measure: u32 = |rside|::lookup_name_id(@resolved.names, "Backed::measure");
         let vacant_measure: u32 = |rside|::lookup_name_id(@resolved.names, "Vacant::measure");
         let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-        transition {
+        let outcome: bool8 = match {
             id == 0 || id > resolved.symbol_name.length || id > resolved.symbol_parent.length || id > resolved.symbol_kind.length || region_name == 0 -> false,
             |rside|::symbol_kind_get(resolved, id - 1) != |rside|::KIND_MACHINE -> false,
             _ -> {
@@ -339,7 +345,8 @@ machine retain_region_measure_identity(
                 let matching_name: bool8 = (backed_measure != 0 && name == backed_measure) || (vacant_measure != 0 && name == vacant_measure);
                 matching_name && |rside|::find_child_by_name_and_kind(resolved, |rside|::symbol_parent_get(resolved, id - 1), region_name, |rside|::KIND_DATA) != |rside|::SYMBOL_NONE
             }
-        }
+        };
+        outcome
     }
 
     machine single_call_arg(
@@ -347,7 +354,7 @@ machine retain_region_measure_identity(
         generation: u32,
         expr_slot: u64
     ) -> u64 {
-        transition expr_slot < tables.expressions.nodes.length {
+        let outcome: u64 = match expr_slot < tables.expressions.nodes.length {
             false -> 0,
             true ->
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_slot) {
@@ -368,7 +375,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_old_call(
@@ -377,7 +385,7 @@ machine retain_region_measure_identity(
         generation: u32,
         expr_id: u64
     ) -> u64 {
-        transition expr_id == 0 || expr_id > tables.expressions.nodes.length {
+        let outcome: u64 = match expr_id == 0 || expr_id > tables.expressions.nodes.length {
             true -> 0,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_id - 1) {
@@ -399,7 +407,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_borrow_target(
@@ -407,7 +416,7 @@ machine retain_region_measure_identity(
         generation: u32,
         expr_id: u64
     ) -> u64 {
-        transition expr_id == 0 || expr_id > tables.expressions.nodes.length {
+        let outcome: u64 = match expr_id == 0 || expr_id > tables.expressions.nodes.length {
             true -> 0,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, expr_id - 1) {
@@ -418,7 +427,8 @@ machine retain_region_measure_identity(
                         },
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_borrow_param(
@@ -430,7 +440,7 @@ machine retain_region_measure_identity(
         program: @|ir|::LoweredProgram
     ) -> u32 {
         let inner: u64 = unwrap_borrow_target(tables, generation, expr_id);
-        transition inner == 0 || inner > tables.expressions.nodes.length || inner > resolved.expr_syms.length {
+        let outcome: u32 = match inner == 0 || inner > tables.expressions.nodes.length || inner > resolved.expr_syms.length {
             true -> 0,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, inner - 1) {
@@ -438,7 +448,8 @@ machine retain_region_measure_identity(
                         |ir|::find_local_by_sym(program, target.param_start, target.param_count, |rside|::expr_syms_get(resolved, inner - 1)),
                     _ -> 0
                 }
-        }
+        };
+        outcome
     }
 
     machine unwrap_borrow_result(
@@ -461,7 +472,7 @@ machine retain_region_measure_identity(
     ) -> bool8 {
         let pid: u64 = param_local as u64;
         let region_name: u32 = |rside|::lookup_name_id(@resolved.names, "Region");
-        transition pid == 0 || pid > program.locals.length || pid >(program.local_count as u64) || region_name == 0 {
+        let outcome: bool8 = match pid == 0 || pid > program.locals.length || pid >(program.local_count as u64) || region_name == 0 {
             true -> false,
             false -> {
                 let p_ty: u32 = |ir|::locals_at(program, pid - 1).type_id as u32;
@@ -472,7 +483,7 @@ machine retain_region_measure_identity(
                 let p_count: u64 = |tside|::type_data_c(@typed.pool, p_ty) as u64;
                 let r_count: u64 = |tside|::type_data_c(@typed.pool, return_type) as u64;
                 let pool_args: @[u32] = |tside|::pool_args_slice(@typed.pool);
-                transition {
+                match {
                     |tside|::type_kind(@typed.pool, p_ty) != |tside|::TY_KIND_GENERIC_INSTANCE || |tside|::type_kind(@typed.pool, return_type) != |tside|::TY_KIND_GENERIC_INSTANCE ->
                         false,
                     p_sym == 0 || p_sym != r_sym || p_sym > resolved.symbol_name.length || |rside|::symbol_name_get(resolved, p_sym - 1) != region_name -> false,
@@ -482,7 +493,8 @@ machine retain_region_measure_identity(
                     _ -> same_tail_args(pool_args, p_start, r_start, 3u64, p_count)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine machine_has_embed_rel(
@@ -506,7 +518,7 @@ machine retain_region_measure_identity(
             requires index <= limit && limit <= |ir|::MAX_EMBED_EQUATIONS
             terminates by limit - index
         {
-            transition index >= limit {
+            let outcome: bool8 = match index >= limit {
                 true -> false,
                 false -> {
                     let row: |ir|::EmbedEquation = |ir|::embed_equations_at(program, index);
@@ -515,7 +527,8 @@ machine retain_region_measure_identity(
                         false -> scan(program, machine_id, relation, index + 1u64, limit)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -545,7 +558,7 @@ machine retain_region_measure_identity(
         expected_field: u32
     ) -> bool8 {
         let inner: u64 = unwrap_borrow_target(tables, generation, expr_id);
-        transition inner == 0 || inner > tables.expressions.nodes.length || inner > typed.member_fields.length || expected_field == 0 {
+        let outcome: bool8 = match inner == 0 || inner > tables.expressions.nodes.length || inner > typed.member_fields.length || expected_field == 0 {
             true -> false,
             false ->
                 match |exprs|::expr_nodes_get(@tables.expressions, inner - 1) {
@@ -567,7 +580,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine region_address_space(
@@ -579,11 +593,12 @@ machine retain_region_measure_identity(
         let sym: u64 = |tside|::type_data_a(@typed.pool, ty) as u64;
         let start: u64 = |tside|::type_data_b(@typed.pool, ty) as u64;
         let count: u64 = |tside|::type_data_c(@typed.pool, ty) as u64;
-        match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_GENERIC_INSTANCE && expected_name != 0 && sym > 0 && sym <= resolved.symbol_name.length
+        let outcome: u32 = match |tside|::type_kind(@typed.pool, ty) == |tside|::TY_KIND_GENERIC_INSTANCE && expected_name != 0 && sym > 0 && sym <= resolved.symbol_name.length
                 && |rside|::symbol_name_get(resolved, sym - 1) == expected_name && count >= 3 && start < typed.pool.args.length {
             true -> |tside|::pool_args_get(@typed.pool, start),
             false -> 0u32
-        }
+        };
+        outcome
     }
 
     machine check_split_measure_calls(
@@ -605,7 +620,7 @@ machine retain_region_measure_identity(
             false -> 0u32
         };
         let lhs_sym: u32 = call_symbol(tables, resolved, typed, generation, lhs - 1);
-        transition machine_id == 0u32 || rhs > tables.expressions.nodes.length || !is_region_measure(resolved, lhs_sym) || !is_separate_call(
+        let outcome: bool8 = match machine_id == 0u32 || rhs > tables.expressions.nodes.length || !is_region_measure(resolved, lhs_sym) || !is_separate_call(
                 tables,
                 resolved,
                 typed,
@@ -618,7 +633,7 @@ machine retain_region_measure_identity(
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                         let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                         let first_a: u64 = value.arguments.start.arena_index as u64;
-                        transition value.arguments.count != 2 || value.arguments.start.generation != generation || first_a == 0 || first_a >= (tables.expressions.handle_count as u64)
+                        match value.arguments.count != 2 || value.arguments.start.generation != generation || first_a == 0 || first_a >= (tables.expressions.handle_count as u64)
                                 || first_a >= tables.expressions.expression_handles.length {
                             true -> false,
                             false -> {
@@ -626,7 +641,7 @@ machine retain_region_measure_identity(
                                 let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                 let a_id: u64 = a_h.arena_index as u64;
                                 let b_id: u64 = b_h.arena_index as u64;
-                                transition a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
+                                match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
                                     true -> false,
                                     false -> {
                                         let a_sym: u32 = call_symbol(tables, resolved, typed, generation, a_id - 1);
@@ -675,7 +690,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine check_merge_measure_calls(
@@ -696,7 +712,7 @@ machine retain_region_measure_identity(
             false -> 0u32
         };
         let rhs_sym: u32 = call_symbol(tables, resolved, typed, generation, rhs - 1);
-        transition machine_id == 0u32 || lhs > tables.expressions.nodes.length || !is_region_measure(resolved, rhs_sym) || !is_separate_call(
+        let outcome: bool8 = match machine_id == 0u32 || lhs > tables.expressions.nodes.length || !is_region_measure(resolved, rhs_sym) || !is_separate_call(
                 tables,
                 resolved,
                 typed,
@@ -709,7 +725,7 @@ machine retain_region_measure_identity(
                     |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                         let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                         let first_a: u64 = value.arguments.start.arena_index as u64;
-                        transition value.arguments.count != 2 || value.arguments.start.generation != generation || first_a == 0 || first_a >= (tables.expressions.handle_count as u64)
+                        match value.arguments.count != 2 || value.arguments.start.generation != generation || first_a == 0 || first_a >= (tables.expressions.handle_count as u64)
                                 || first_a >= tables.expressions.expression_handles.length {
                             true -> false,
                             false -> {
@@ -717,7 +733,7 @@ machine retain_region_measure_identity(
                                 let b_h: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first_a);
                                 let a_id: u64 = a_h.arena_index as u64;
                                 let b_id: u64 = b_h.arena_index as u64;
-                                transition a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
+                                match a_h.generation != generation || b_h.generation != generation || a_id == 0 || b_id == 0 {
                                     true -> false,
                                     false -> {
                                         let a_sym: u32 = call_symbol(tables, resolved, typed, generation, a_id - 1);
@@ -765,7 +781,8 @@ machine retain_region_measure_identity(
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine same_tail_args(
@@ -799,7 +816,7 @@ public machine retain_math_predicate(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
+    let outcome: bool8 = match retain_no_wrap(tables, resolved, typed, prepared, owner, generation, slot, program) {
         true -> true,
         false ->
             match owner {
@@ -816,7 +833,8 @@ public machine retain_math_predicate(
                     },
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine is_unsigned_or_address_64(
@@ -839,7 +857,7 @@ machine retain_no_wrap(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         generation != tables.text.sources[0].generation || slot >= tables.expressions.count || slot >= tables.expressions.nodes.length -> false,
         owner in |pb_root|::Target::Domain || owner in |pb_root|::Target::Boundary -> false,
         _ ->
@@ -857,7 +875,8 @@ machine retain_no_wrap(
                     ),
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine retain_no_wrap_call(
@@ -884,7 +903,7 @@ machine retain_no_wrap_call(
         resolved,
         callee as u64
     ) && |rside|::symbol_name_get(resolved, callee_slot) == no_wrap_name;
-    transition {
+    let outcome: bool8 = match {
         !named_no_wrap || call.callee.generation != generation || call.receiver.arena_index != 0 || call.arguments.count != 2 -> false,
         first == 0 || first >= (tables.expressions.handle_count as u64) || first >= tables.expressions.expression_handles.length || call.arguments.start.generation != generation ->
             false,
@@ -900,7 +919,8 @@ machine retain_no_wrap_call(
                 |exprs|::expr_expression_handles_get(@tables.expressions, first),
                 program
             )
-    }
+    };
+    outcome
 }
 
 machine retain_no_wrap_args(
@@ -918,7 +938,7 @@ machine retain_no_wrap_args(
 {
     let base_idx: u64 = base_handle.arena_index as u64;
     let len_idx: u64 = len_handle.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         base_handle.generation != generation || len_handle.generation != generation -> false,
         base_idx == 0 || len_idx == 0 || base_idx > typed.expr_types.length || len_idx > typed.expr_types.length -> false,
         !is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, base_idx - 1)) || !is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, len_idx - 1)) ->
@@ -948,7 +968,8 @@ machine retain_no_wrap_args(
                 && len_field_ok;
             (record_ok || machine_ok) && retain_no_wrap_guard(program, owner, base_subj, len_subj, false)
         }
-    }
+    };
+    outcome
 }
 
 machine retain_no_wrap_guard(
@@ -965,7 +986,7 @@ machine retain_no_wrap_guard(
         length: length_subject,
         strict_u64: strict_u64
     };
-    match owner {
+    let outcome: bool8 = match owner {
         |pb_root|::Target::Machine { machine_index, postcondition } ->
             match postcondition {
                 false -> |pb_lin|::retain_guard(program, owner, |tside|::TYPE_U64, predicate),
@@ -989,7 +1010,8 @@ machine retain_no_wrap_guard(
         |pb_root|::Target::Record { .. } -> |pb_lin|::retain_guard(program, owner, |tside|::TYPE_U64, predicate),
         |pb_root|::Target::Domain { .. } -> false,
         |pb_root|::Target::Boundary { .. } -> false
-    }
+    };
+    outcome
 }
 
 machine is_address_bound_expr(
@@ -1020,7 +1042,7 @@ machine embedded_u64_subject(
     slot: u64
 ) -> |ir|::GuardSubject {
     let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
-    transition {
+    let outcome: |ir|::GuardSubject = match {
         embed_symbol == 0u32 || slot >= tables.expressions.nodes.length || slot >= resolved.expr_syms.length || slot >= typed.call_targets.length || slot >= typed.expr_types.length ->
             empty,
         |rside|::expr_syms_get(resolved, slot) != embed_symbol || (|tside|::call_targets_get(typed, slot) != 0u32 && |tside|::call_targets_get(typed, slot) != embed_symbol) || |tside|::type_kind(@typed.pool, |tside|::expr_types_get(typed, slot)) != |tside|::TY_KIND_MATHEMATICAL_INTEGER ->
@@ -1030,7 +1052,7 @@ machine embedded_u64_subject(
                 |exprs|::ExpressionNode::Call { slot as call_slot } if (call_slot as u64) < tables.expressions.call_expressions.length -> {
                     let value: |exprs|::TableCallExpression = |exprs|::expr_call_expressions_get(@tables.expressions, call_slot as u64);
                     let first: u64 = value.arguments.start.arena_index as u64;
-                    transition {
+                    match {
                         value.receiver.arena_index != 0 || value.machine_arguments.count != 0 || value.lifetime_arguments.count != 0 || value.evidence_arguments.count != 0 || |semantics|::ack_has_waiting_acknowledgement(value.operational_acknowledgement) ->
                             empty,
                         value.arguments.count != 1 || value.arguments.start.generation != generation || first == 0 || first >(tables.expressions.handle_count as u64) || first > tables.expressions.expression_handles.length ->
@@ -1038,7 +1060,7 @@ machine embedded_u64_subject(
                         _ -> {
                             let arg_handle: |rel|::PageHandle = |exprs|::expr_expression_handles_get(@tables.expressions, first - 1u64);
                             let arg_idx: u64 = arg_handle.arena_index as u64;
-                            transition arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= typed.expr_types.length
+                            match arg_handle.generation == generation && arg_idx > 0u64 && arg_idx <= slot && arg_idx <= typed.expr_types.length
                                     && is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, arg_idx - 1u64)) {
                                 false -> empty,
                                 true -> {
@@ -1055,7 +1077,8 @@ machine embedded_u64_subject(
                 },
                 _ -> empty
             }
-    }
+    };
+    outcome
 }
 
 // Lower mathematical non-wrapping bounds:
@@ -1081,7 +1104,7 @@ public machine retain_embedded_no_wrap(
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_gt: bool8 = operator in |exprs|::BinaryOperator::Greater;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    transition !is_lt && !is_le && !is_gt && !is_ge {
+    let outcome: bool8 = match !is_lt && !is_le && !is_gt && !is_ge {
         true -> false,
         false -> {
             let sum_slot: u64 = match is_gt || is_ge {
@@ -1098,7 +1121,7 @@ public machine retain_embedded_no_wrap(
             let valid_bound: bool8 = bound_is_addr || (!strict_cmp && bound_nat == 18446744073709551615i128);
             let strict_u64: bool8 = strict_cmp || (!bound_is_addr && bound_nat == 18446744073709551615i128);
             let sum: |pb_lin|::Pair = |pb_lin|::binary_pair(tables, typed, sum_slot);
-            transition !valid_bound || !sum.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || sum.suffix != 0u64 {
+            match !valid_bound || !sum.valid || !(sum.operator in |exprs|::BinaryOperator::Add) || sum.suffix != 0u64 {
                 true -> false,
                 false -> {
                     let embed_sym: u32 = |rside|::find_direct_child_in_namespace(
@@ -1125,23 +1148,25 @@ public machine retain_embedded_no_wrap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mathematical_declaration(
     resolved: @|rside|::ResolvedSyntaxSideTable,
     symbol: u64
 ) -> bool8 {
-    transition symbol == 0 {
+    let outcome: bool8 = match symbol == 0 {
         true -> false,
         false -> {
             let slot: u64 = symbol - 1;
-            transition slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
+            match slot < resolved.symbol_kind.length && slot < (resolved.symbol_count as u64) {
                 true -> |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_MATHEMATICAL_DEFINITION,
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine retain_pair(
@@ -1161,7 +1186,7 @@ public machine retain_pair(
     let head: u64 = call.callee.arena_index as u64;
     let argument: u64 = call.machine_arguments.start.arena_index as u64;
     let first: u64 = call.arguments.start.arena_index as u64;
-    transition {
+    let outcome: bool8 = match {
         !call.target_is_static || |semantics|::ack_has_waiting_acknowledgement(call.operational_acknowledgement) -> false,
         call.callee.generation != generation || head == 0 || head > tables.expressions.count || head > tables.expressions.nodes.length || head > resolved.expr_syms.length ->
             false,
@@ -1189,7 +1214,8 @@ public machine retain_pair(
                 program
             )
         }
-    }
+    };
+    outcome
 }
 
 // Exact runtime u64 non-wrapping bound: `(base as u64) <= 18446744073709551615 - length`
@@ -1209,7 +1235,7 @@ public machine retain_u64_no_wrap(
 ) -> bool8 {
     let is_le: bool8 = operator in |exprs|::BinaryOperator::LessOrEqual;
     let is_ge: bool8 = operator in |exprs|::BinaryOperator::GreaterOrEqual;
-    transition !is_le && !is_ge {
+    let outcome: bool8 = match !is_le && !is_ge {
         true -> false,
         false -> {
             let lhs_slot: u64 = match is_ge {
@@ -1225,7 +1251,7 @@ public machine retain_u64_no_wrap(
                 prepared,
                 sub_pair.left
             ) == 18446744073709551615i128;
-            transition !max_ok {
+            match !max_ok {
                 true -> false,
                 false -> {
                     let base_subj: |ir|::GuardSubject = unwrap_u64_addr_subject(tables, resolved, typed, prepared, program, owner, generation, lhs_slot);
@@ -1246,7 +1272,8 @@ public machine retain_u64_no_wrap(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine unwrap_u64_addr_subject(
         tables: @|trees|::SyntaxTreeTables,
@@ -1259,7 +1286,7 @@ public machine retain_u64_no_wrap(
         slot: u64
     ) -> |ir|::GuardSubject {
         let empty: |ir|::GuardSubject = |ir|::GuardSubject { .. };
-        transition slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
+        let outcome: |ir|::GuardSubject = match slot >= tables.expressions.nodes.length || slot >= typed.expr_types.length {
             true -> empty,
             false -> {
                 let inner_slot: u64 = match |exprs|::expr_nodes_get(@tables.expressions, slot) {
@@ -1274,7 +1301,7 @@ public machine retain_u64_no_wrap(
                     _ -> slot
                 };
                 let ok_ty: bool8 = inner_slot < typed.expr_types.length && is_unsigned_or_address_64(@typed.pool, |tside|::expr_types_get(typed, inner_slot));
-                transition !ok_ty {
+                match !ok_ty {
                     true -> empty,
                     false -> {
                         let param_owner: |pb_root|::Target = match owner {
@@ -1285,6 +1312,7 @@ public machine retain_u64_no_wrap(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

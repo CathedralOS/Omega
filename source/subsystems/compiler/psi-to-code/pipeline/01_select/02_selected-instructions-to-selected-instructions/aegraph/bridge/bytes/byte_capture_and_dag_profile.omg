@@ -115,14 +115,16 @@ machine fill_u32_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    match cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: u64 = match cursor >= buffer.length {
         true -> cursor,
         false -> {
             buffer[cursor] = fill_value;
             fill_u32_slice_loop(buffer, fill_value, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_u64_slice_loop(
@@ -131,14 +133,16 @@ machine fill_u64_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    match cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: u64 = match cursor >= buffer.length {
         true -> cursor,
         false -> {
             buffer[cursor] = fill_value;
             fill_u64_slice_loop(buffer, fill_value, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine fill_u8_slice_loop(
@@ -147,14 +151,16 @@ machine fill_u8_slice_loop(
     cursor: u64
 ) -> u64
     requires cursor <= buffer.length
-    terminates by buffer.length - cursor {
-    match cursor >= buffer.length {
+    terminates by buffer.length - cursor
+{
+    let outcome: u64 = match cursor >= buffer.length {
         true -> cursor,
         false -> {
             buffer[cursor] = fill_value;
             fill_u8_slice_loop(buffer, fill_value, cursor + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Idiomatic Omega binary search over strictly ascending `values[lower_bound..lower_bound + remaining_span]`.
@@ -166,8 +172,9 @@ machine binary_search_u32_loop(
 ) -> bool8
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: bool8 = match remaining_span == 0u64 {
         true -> false,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -187,7 +194,8 @@ machine binary_search_u32_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(log N) binary search `partition_point(|pos| pos < limit)` over ascending `values`.
@@ -199,8 +207,9 @@ machine partition_point_lt_u64_loop(
 ) -> u64
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> lower_bound,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -215,15 +224,17 @@ machine partition_point_lt_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine min_u64(
     left: u64,
     right: u64
 ) -> u64
-    ensures result <= left && result <= right {
-    match left <= right {
+    ensures result <= left && result <= right
+{
+    transition left <= right {
         true -> left,
         false -> right
     }
@@ -237,14 +248,15 @@ public machine classify_capture_row_mode(
     joined: bool8,
     has_rewrite: bool8
 ) -> u8 {
-    match joined {
+    let outcome: u8 = match joined {
         true -> CAPTURE_MODE_JOINED,
         false ->
             match has_rewrite {
                 true -> CAPTURE_MODE_REWRITE,
                 false -> CAPTURE_MODE_KEEP
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_canonical_class(
@@ -252,7 +264,7 @@ machine resolve_canonical_class(
     canon_map: @[u32]
 ) -> u32 {
     let slot: u64 = class_id as u64;
-    match slot < canon_map.length {
+    transition slot < canon_map.length {
         true -> canon_map[slot],
         false -> class_id
     }
@@ -267,7 +279,7 @@ machine intern_capture_class(
     out_alpha_id: @mutable u32
 ) -> u8 {
     let slot: u64 = canon_class as u64;
-    match slot < alpha_ids.length {
+    let outcome: u8 = match slot < alpha_ids.length {
         false -> CAPTURE_STATUS_CAPACITY_EXCEEDED,
         true -> {
             let existing: u32 = alpha_ids[slot];
@@ -292,7 +304,8 @@ machine intern_capture_class(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intern_roots_loop(
@@ -305,8 +318,9 @@ machine intern_roots_loop(
     output_alpha_ids: @mutable [u32]
 ) -> u8
     requires root_cursor <= roots.length
-    terminates by roots.length - root_cursor {
-    match root_cursor >= roots.length {
+    terminates by roots.length - root_cursor
+{
+    let outcome: u8 = match root_cursor >= roots.length {
         true -> CAPTURE_STATUS_OK,
         false ->
             match root_cursor < output_alpha_ids.length {
@@ -324,7 +338,8 @@ machine intern_roots_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine populate_selected_nodes_loop(
@@ -335,8 +350,9 @@ machine populate_selected_nodes_loop(
     selected_node_by_class: @mutable [u32]
 ) -> u8
     requires schedule_cursor <= schedule.length
-    terminates by schedule.length - schedule_cursor {
-    match schedule_cursor >= schedule.length {
+    terminates by schedule.length - schedule_cursor
+{
+    let outcome: u8 = match schedule_cursor >= schedule.length {
         true -> CAPTURE_STATUS_OK,
         false -> {
             let canon_class: u32 = resolve_canonical_class(schedule[schedule_cursor], canon_map);
@@ -363,21 +379,23 @@ machine populate_selected_nodes_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_alt_less_than(
     left_node: CaptureNode,
     right_node: CaptureNode
 ) -> bool8 {
-    match left_node.shape_sort_key != right_node.shape_sort_key {
+    let outcome: bool8 = match left_node.shape_sort_key != right_node.shape_sort_key {
         true -> left_node.shape_sort_key < right_node.shape_sort_key,
         false ->
             match left_node.latency != right_node.latency {
                 true -> left_node.latency < right_node.latency,
                 false -> left_node.node_id < right_node.node_id
             }
-    }
+    };
+    outcome
 }
 
 machine is_alts_sorted_loop(
@@ -387,8 +405,9 @@ machine is_alts_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= alt_indices.length && index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match index > 0u64 {
@@ -402,7 +421,8 @@ machine is_alts_sorted_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine alt_index_gt(
@@ -410,7 +430,7 @@ machine alt_index_gt(
     left_idx: u64,
     right_idx: u64
 ) -> bool8 {
-    match left_idx < nodes.length && right_idx < nodes.length {
+    transition left_idx < nodes.length && right_idx < nodes.length {
         true -> capture_alt_less_than(nodes[right_idx], nodes[left_idx]),
         false -> left_idx > right_idx
     }
@@ -423,9 +443,10 @@ machine sift_down_alts(
     heap_size: u64
 )
     requires heap_size <= alt_indices.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -440,7 +461,7 @@ machine sift_down_alts(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && alt_index_gt(nodes, alt_indices[largest_child], alt_indices[root_index]) {
+            match heap_size - largest_child < heap_size - root_index && alt_index_gt(nodes, alt_indices[largest_child], alt_indices[root_index]) {
                 false -> {},
                 true -> {
                     let saved_alt: u64 = alt_indices[root_index];
@@ -450,7 +471,7 @@ machine sift_down_alts(
                 }
             }
         }
-    }
+    };
 }
 
 machine heapify_alts(
@@ -460,7 +481,8 @@ machine heapify_alts(
     remaining: u64
 )
     requires count <= alt_indices.length && remaining <= count
-    terminates by remaining {
+    terminates by remaining
+{
     match remaining > 0u64 {
         false -> {},
         true -> {
@@ -468,7 +490,7 @@ machine heapify_alts(
             sift_down_alts(nodes, alt_indices, root_index, count);
             heapify_alts(nodes, alt_indices, count, root_index)
         }
-    }
+    };
 }
 
 machine extract_alts(
@@ -477,7 +499,8 @@ machine extract_alts(
     heap_size: u64
 )
     requires heap_size <= alt_indices.length
-    terminates by heap_size {
+    terminates by heap_size
+{
     match heap_size > 1u64 {
         false -> {},
         true -> {
@@ -488,7 +511,7 @@ machine extract_alts(
             sift_down_alts(nodes, alt_indices, 0u64, last_index);
             extract_alts(nodes, alt_indices, last_index)
         }
-    }
+    };
 }
 
 public machine sort_capture_alt_indices(
@@ -496,7 +519,8 @@ public machine sort_capture_alt_indices(
     alt_indices: @mutable [u64],
     count: u64
 )
-    requires count <= alt_indices.length {
+    requires count <= alt_indices.length
+{
     match count > 1u64 {
         false -> {},
         true ->
@@ -507,7 +531,7 @@ public machine sort_capture_alt_indices(
                     extract_alts(nodes, alt_indices, count)
                 }
             }
-    }
+    };
 }
 
 machine collect_class_alts_loop(
@@ -519,8 +543,9 @@ machine collect_class_alts_loop(
     alt_count: @mutable u64
 ) -> u8
     requires node_cursor <= nodes.length
-    terminates by nodes.length - node_cursor {
-    match node_cursor >= nodes.length {
+    terminates by nodes.length - node_cursor
+{
+    let outcome: u8 = match node_cursor >= nodes.length {
         true -> {
             let final_count: u64 = $alt_count;
             match final_count <= alt_indices.length {
@@ -549,7 +574,8 @@ machine collect_class_alts_loop(
                 false -> collect_class_alts_loop(nodes, node_cursor + 1u64, canon_map, target_class, alt_indices, alt_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intern_node_children(
@@ -564,7 +590,7 @@ machine intern_node_children(
         true -> intern_capture_class(resolve_canonical_class(node.child0, canon_map), alpha_ids, pending_classes, pending_len, @mutable dummy),
         false -> CAPTURE_STATUS_OK
     };
-    match s0 != CAPTURE_STATUS_OK {
+    let outcome: u8 = match s0 != CAPTURE_STATUS_OK {
         true -> s0,
         false -> {
             let s1: u8 = match node.child_count >= 2u8 {
@@ -580,7 +606,8 @@ machine intern_node_children(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine process_class_alts_loop(
@@ -603,8 +630,9 @@ machine process_class_alts_loop(
 ) -> u8
     requires alt_cursor <= alt_count
     requires alt_count <= alt_indices.length
-    terminates by alt_count - alt_cursor {
-    match alt_cursor >= alt_count {
+    terminates by alt_count - alt_cursor
+{
+    let outcome: u8 = match alt_cursor >= alt_count {
         true -> CAPTURE_STATUS_OK,
         false -> {
             let node_index: u64 = alt_indices[alt_cursor];
@@ -676,7 +704,8 @@ machine process_class_alts_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine capture_bfs_loop(
@@ -699,9 +728,10 @@ machine capture_bfs_loop(
     leaf_vregs: @mutable [u32],
     sorted_alt_indices: @mutable [u64]
 ) -> u8
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let cur_pending: u64 = $pending_len;
-    match bfs_cursor >= cur_pending {
+    let outcome: u8 = match bfs_cursor >= cur_pending {
         true -> CAPTURE_STATUS_OK,
         false ->
             match remaining_steps == 0u64 {
@@ -788,7 +818,8 @@ machine capture_bfs_loop(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `Capture::record(...)` (`byte_capture.rs:100-204`).
@@ -810,7 +841,7 @@ public machine record_capture_graph_slice(
     leaf_vregs: @mutable [u32],
     sorted_alt_indices: @mutable [u64]
 ) -> CaptureRecordSummary {
-    match roots.length == 0u64 {
+    let outcome: CaptureRecordSummary = match roots.length == 0u64 {
         true ->
             CaptureRecordSummary {
                 status: CAPTURE_STATUS_EMPTY_OUTPUTS,
@@ -885,7 +916,8 @@ public machine record_capture_graph_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -897,17 +929,18 @@ machine find_node_by_id_loop(
     node_cursor: u64,
     target_node_id: u32
 ) -> u64
-    requires node_cursor <= nodes.length {
-    transition node_cursor == 0u64 && nodes.length > 0u64 {
+    requires node_cursor <= nodes.length
+{
+    let outcome: u64 = match node_cursor == 0u64 && nodes.length > 0u64 {
         true -> {
             let key: u64 = target_node_id as u64;
             let first_id: u64 = nodes[0u64].node_id as u64;
-            transition {
+            match {
                 key < nodes.length && nodes[key].node_id == target_node_id -> key,
                 key > 0u64 && key <= nodes.length && nodes[key - 1u64].node_id == target_node_id -> key - 1u64,
                 key >= first_id -> {
                     let delta: u64 = key - first_id;
-                    transition delta < nodes.length && nodes[delta].node_id == target_node_id {
+                    match delta < nodes.length && nodes[delta].node_id == target_node_id {
                         true -> delta,
                         false -> scan(nodes, 0u64, target_node_id)
                     }
@@ -916,7 +949,8 @@ machine find_node_by_id_loop(
             }
         },
         false -> scan(nodes, node_cursor, target_node_id)
-    }
+    };
+    outcome
 
     machine scan(
         nodes: @[CaptureNode],
@@ -924,15 +958,17 @@ machine find_node_by_id_loop(
         target_node_id: u32
     ) -> u64
         requires cursor <= nodes.length
-        terminates by nodes.length - cursor {
-        transition cursor >= nodes.length {
+        terminates by nodes.length - cursor
+    {
+        let outcome: u64 = match cursor >= nodes.length {
             true -> nodes.length,
             false ->
                 match nodes[cursor].node_id == target_node_id {
                     true -> cursor,
                     false -> scan(nodes, cursor + 1u64, target_node_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -952,8 +988,9 @@ machine profile_schedule_loop(
     out_differs: @mutable bool8
 ) -> u64
     requires sched_cursor <= schedule.length
-    terminates by schedule.length - sched_cursor {
-    match sched_cursor >= schedule.length {
+    terminates by schedule.length - sched_cursor
+{
+    let outcome: u64 = match sched_cursor >= schedule.length {
         true -> sched_cursor,
         false -> {
             let class_id: u32 = resolve_canonical_class(schedule[sched_cursor], canon_map);
@@ -1065,7 +1102,8 @@ machine profile_schedule_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_reused_classes_loop(
@@ -1078,8 +1116,9 @@ machine count_reused_classes_loop(
     requires cursor <= limit
     requires limit <= class_uses.length
     requires limit <= class_materialized.length
-    terminates by limit - cursor {
-    match cursor >= limit {
+    terminates by limit - cursor
+{
+    let outcome: u64 = match cursor >= limit {
         true -> running,
         false -> {
             let add: u64 = match class_materialized[cursor] != 0u8 && class_uses[cursor] > 1u64 {
@@ -1088,7 +1127,8 @@ machine count_reused_classes_loop(
             };
             count_reused_classes_loop(class_uses, class_materialized, cursor + 1u64, limit, running +% add)
         }
-    }
+    };
+    outcome
 }
 
 machine count_root_copies_loop(
@@ -1099,8 +1139,9 @@ machine count_root_copies_loop(
     running_copies: u64
 ) -> u64
     requires root_cursor <= roots.length
-    terminates by roots.length - root_cursor {
-    match root_cursor >= roots.length {
+    terminates by roots.length - root_cursor
+{
+    let outcome: u64 = match root_cursor >= roots.length {
         true -> running_copies,
         false -> {
             let root_slot: u64 = resolve_canonical_class(roots[root_cursor], canon_map) as u64;
@@ -1113,7 +1154,8 @@ machine count_root_copies_loop(
             };
             count_root_copies_loop(roots, root_cursor + 1u64, canon_map, class_materialized, running_copies +% needs_copy)
         }
-    }
+    };
+    outcome
 }
 
 machine sum_tree_schedule_loop(
@@ -1126,8 +1168,9 @@ machine sum_tree_schedule_loop(
     out_chosen: @mutable u64
 ) -> u64
     requires sched_cursor <= tree_schedule.length
-    terminates by tree_schedule.length - sched_cursor {
-    match sched_cursor >= tree_schedule.length {
+    terminates by tree_schedule.length - sched_cursor
+{
+    let outcome: u64 = match sched_cursor >= tree_schedule.length {
         true -> sched_cursor,
         false -> {
             let class_slot: u64 = resolve_canonical_class(tree_schedule[sched_cursor], canon_map) as u64;
@@ -1152,7 +1195,8 @@ machine sum_tree_schedule_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine tally_nodes_per_class_loop(
@@ -1164,8 +1208,9 @@ machine tally_nodes_per_class_loop(
 ) -> u64
     requires node_cursor <= nodes.length
     requires class_limit <= class_node_counts.length
-    terminates by nodes.length - node_cursor {
-    match node_cursor >= nodes.length {
+    terminates by nodes.length - node_cursor
+{
+    let outcome: u64 = match node_cursor >= nodes.length {
         true -> node_cursor,
         false -> {
             let class_slot: u64 = resolve_canonical_class(nodes[node_cursor].class_id, canon_map) as u64;
@@ -1177,7 +1222,8 @@ machine tally_nodes_per_class_loop(
             };
             tally_nodes_per_class_loop(nodes, node_cursor + 1u64, canon_map, class_limit, class_node_counts)
         }
-    }
+    };
+    outcome
 }
 
 machine count_gt_one_loop(
@@ -1188,8 +1234,9 @@ machine count_gt_one_loop(
 ) -> u64
     requires cursor <= limit
     requires limit <= counts.length
-    terminates by limit - cursor {
-    match cursor >= limit {
+    terminates by limit - cursor
+{
+    let outcome: u64 = match cursor >= limit {
         true -> running,
         false -> {
             let add: u64 = match counts[cursor] > 1u64 {
@@ -1198,7 +1245,8 @@ machine count_gt_one_loop(
             };
             count_gt_one_loop(counts, cursor + 1u64, limit, running +% add)
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `Block::record(...)` (`dag_profile.rs:28-124`).
@@ -1272,7 +1320,7 @@ public machine classify_excluded_reason(
     protected_ids: @[u32],
     edge_arguments: @[u8]
 ) -> u8 {
-    match inst.is_call {
+    let outcome: u8 = match inst.is_call {
         true -> EXCLUDE_REASON_CALL,
         false ->
             match binary_search_u32_loop(protected_ids, 0u64, protected_ids.length, inst.inst_id) {
@@ -1294,7 +1342,8 @@ public machine classify_excluded_reason(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine inst_reads_all_single_def(
@@ -1320,8 +1369,9 @@ machine mark_region_insts_loop(
 ) -> u64
     requires pos_cursor <= pos_end
     requires pos_end <= insts.length
-    terminates by pos_end - pos_cursor {
-    match pos_cursor >= pos_end {
+    terminates by pos_end - pos_cursor
+{
+    let outcome: u64 = match pos_cursor >= pos_end {
         true -> pos_cursor,
         false -> {
             let inst: ProfileBlockInst = insts[pos_cursor];
@@ -1346,7 +1396,8 @@ machine mark_region_insts_loop(
             };
             mark_region_insts_loop(insts, region_index, pos_cursor + 1u64, pos_end, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
         }
-    }
+    };
+    outcome
 }
 
 machine mark_all_regions_loop(
@@ -1360,8 +1411,9 @@ machine mark_all_regions_loop(
     replayable: @mutable bool8
 ) -> u64
     requires region_cursor <= regions.length
-    terminates by regions.length - region_cursor {
-    match region_cursor >= regions.length {
+    terminates by regions.length - region_cursor
+{
+    let outcome: u64 = match region_cursor >= regions.length {
         true -> region_cursor,
         false -> {
             let span: ProfileRegionSpan = regions[region_cursor];
@@ -1383,7 +1435,8 @@ machine mark_all_regions_loop(
             };
             mark_all_regions_loop(regions, region_cursor + 1u64, insts, definitions, region_ids, producer_pos_by_vreg, producer_count, replayable)
         }
-    }
+    };
+    outcome
 }
 
 machine record_operand_edge(
@@ -1473,8 +1526,9 @@ machine scan_block_insts_loop(
     excl_other: @mutable u64
 ) -> u64
     requires pos_cursor <= insts.length
-    terminates by insts.length - pos_cursor {
-    match pos_cursor >= insts.length {
+    terminates by insts.length - pos_cursor
+{
+    let outcome: u64 = match pos_cursor >= insts.length {
         true -> pos_cursor,
         false -> {
             let inst: ProfileBlockInst = insts[pos_cursor];
@@ -1596,7 +1650,8 @@ machine scan_block_insts_loop(
                 excl_other
             )
         }
-    }
+    };
+    outcome
 }
 
 machine count_fanout_producers_loop(
@@ -1613,8 +1668,9 @@ machine count_fanout_producers_loop(
     requires limit <= consumer_local.length
     requires limit <= consumer_separated.length
     requires limit <= consumer_excluded.length
-    terminates by limit - cursor {
-    match cursor >= limit {
+    terminates by limit - cursor
+{
+    let outcome: u64 = match cursor >= limit {
         true -> running,
         false -> {
             let total: u64 = consumer_local[cursor] +% consumer_separated[cursor] +% consumer_excluded[cursor];
@@ -1624,7 +1680,8 @@ machine count_fanout_producers_loop(
             };
             count_fanout_producers_loop(region_ids, consumer_local, consumer_separated, consumer_excluded, cursor + 1u64, limit, running +% add)
         }
-    }
+    };
+    outcome
 }
 
 // Unbounded slice-backed port of `Block::report(...)` (`dag_profile.rs:126-249`).

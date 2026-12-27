@@ -31,7 +31,7 @@ public machine select_local(
     output: @mutable |authored|::EntryImports
 ) -> Selection {
     |authored|::reset(output);
-    transition {
+    let outcome: Selection = match {
         roots.count == 0 || roots.count > roots.rows.length -> Selection::Refused,
         !valid_imports(source, source_id, generation, items, members) -> Selection::Refused,
         !collect(source, source_id, generation, items, members, roots, output, 0) -> {
@@ -39,7 +39,8 @@ public machine select_local(
             Selection::Refused
         },
         _ -> Selection::Local { ordinal: output.edges[0].ordinal }
-    }
+    };
+    outcome
 }
 
 // A checked declaration query selects one deferred local import in the
@@ -57,11 +58,12 @@ public machine select_query(
 ) -> Selection {
     |authored|::reset(output);
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
-    transition {
+    let outcome: Selection = match {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
         _ -> select_operand(source, source_id, generation, items, members, text(source, verified_spelling(source, operand.subject, path)), output)
-    }
+    };
+    outcome
 }
 
 // A native application still names its issuing import. This selects a
@@ -79,11 +81,12 @@ public machine select_requirement(
 ) -> Selection {
     |authored|::reset(output);
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
-    transition {
+    let outcome: Selection = match {
         call.source_id != source_id || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> Selection::Refused,
         operand.provider.name != 0 -> Selection::Refused,
         _ -> select_operand(source, source_id, generation, items, members, text(source, requirement_path(source, operand.subject, names)), output)
-    }
+    };
+    outcome
 }
 
 machine empty_span(
@@ -112,26 +115,28 @@ public machine requirement_path(
 ) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
-    transition {
+    let outcome: |custody|::TextSpan = match {
         !operand.applied -> spelling(source, operand, names),
         start >= end || end > source.length -> empty_span(),
         _ -> {
             let path: @[u8] = |companion_names|::path(names, operand.name);
             let text: @[u8] = @source[start..end];
-            transition {
+            match {
                 path.length == 0 || path.length >= text.length -> empty_span(),
                 !|bytes|::bytes_equal(path, @text[..path.length]) || !arguments(text, path.length) -> empty_span(),
                 _ -> |custody|::TextSpan { start: start, len: path.length }
             }
         }
-    }
+    };
+    outcome
 
     machine arguments(
         text: @[u8],
         at: u64
     ) -> bool8
         requires at <= text.length
-        terminates by text.length - at {
+        terminates by text.length - at
+    {
         transition {
             at >= text.length || text.length == 0 || text.length - at < 3 -> false,
             text[at] == 32 || text[at] == 9 || text[at] == 10 || text[at] == 13 -> arguments(text, at + 1),
@@ -155,11 +160,12 @@ machine verified_spelling(
 ) -> |custody|::TextSpan {
     let start: u64 = operand.written.start as u64;
     let end: u64 = operand.written.end as u64;
-    transition {
+    let outcome: |custody|::TextSpan = match {
         operand.applied || start >= end || end > source.length -> empty_span(),
         path.length == 0 || !|bytes|::bytes_equal(path, @source[start..end]) -> empty_span(),
         _ -> |custody|::TextSpan { start: start, len: end - start }
-    }
+    };
+    outcome
 }
 
 // An executed selection belongs to the checked Build machine at its
@@ -173,14 +179,14 @@ machine owns_call(
     let parent: u64 = (scope as u64) -| 1;
     let start: u64 = author.span.start as u64;
     let end: u64 = author.span.end as u64;
-    transition {
+    let outcome: bool8 = match {
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection || scope == 0 || scope > resolved.symbol_count -> false,
         parent >= |symbols|::MAX_SYMBOLS || !|symbols|::module_in_build_scope_get(resolved, parent) || start >= end || end > source.length -> false,
         _ -> {
             let name: u32 = |symbols|::lookup_name_id(@resolved.names, @source[start..end]);
             let id: u32 = |symbols|::find_direct_child_in_namespace(resolved, scope, name, |symbols|::NS_VALUE);
             let slot: u64 = (id as u64) -| 1;
-            transition {
+            match {
                 id == 0 || slot >= |symbols|::MAX_SYMBOLS || |symbols|::symbol_kind_get(resolved, slot) != |symbols|::KIND_MACHINE -> false,
                 _ -> {
                     let declaration: |syntax|::SyntaxSourceSpan = |symbols|::machine_name_spans_get(resolved, slot);
@@ -188,7 +194,8 @@ machine owns_call(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Query, group and native callers check their own occurrence and clear output
@@ -202,10 +209,11 @@ public machine select_operand(
     path: @[u8],
     output: @mutable |authored|::EntryImports
 ) -> Selection {
-    transition request_operand(source, source_id, generation, items, members, path, false, output) {
+    let outcome: Selection = match request_operand(source, source_id, generation, items, members, path, false, output) {
         true -> Selection::Local { ordinal: output.edges[0].ordinal },
         false -> Selection::Refused
-    }
+    };
+    outcome
 }
 
 // Keep the import occurrence as the source of both the qualifier and the
@@ -219,10 +227,11 @@ public machine operand_import(
     members: @[|ids|::Identifier],
     path: @[u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         path.length == 0 || !valid_imports(source, source_id, generation, items, members) -> items.length,
         _ -> find(source, items, path, 0)
-    }
+    };
+    outcome
 }
 
 public machine request_operand_slices(
@@ -242,12 +251,13 @@ public machine request_operand_slices(
 ) -> bool8 {
     $header = |authored|::entry_imports_header_empty();
     let ordinal: u64 = operand_import(source, source_id, generation, items, members, path);
-    transition {
+    let outcome: bool8 = match {
         ordinal >= items.length -> false,
         !request_slices(source, source_id, generation, items[ordinal], members, ordinal, allow_external, header, edges_buf, paths, local_paths, owners, packages_buf) ->
             false,
         _ -> (header.count == 1 && header.package_count == 0) || (allow_external && header.count == 0 && header.package_count == 1)
-    }
+    };
+    outcome
 }
 
 public machine request_operand(
@@ -262,11 +272,12 @@ public machine request_operand(
 ) -> bool8 {
     |authored|::reset(output);
     let ordinal: u64 = operand_import(source, source_id, generation, items, members, path);
-    transition {
+    let outcome: bool8 = match {
         ordinal >= items.length -> false,
         !request(source, source_id, generation, items[ordinal], members, ordinal, allow_external, output) -> false,
         _ -> (output.count == 1 && output.package_count == 0) || (allow_external && output.count == 0 && output.package_count == 1)
-    }
+    };
+    outcome
 }
 
 public machine selected_path_slices(
@@ -275,7 +286,7 @@ public machine selected_path_slices(
     paths: @[u8],
     local_paths: @[|custody|::TextSpan]
 ) -> @[u8] {
-    transition {
+    let outcome: @[u8] = match {
         header.count != 1 || header.package_count != 0 || edges_buf.length == 0 -> "",
         _ ->
             match edges_buf[0].target {
@@ -285,12 +296,12 @@ public machine selected_path_slices(
                         false -> ""
                     },
                 |authored|::Target::Local { slot } -> {
-                    transition {
+                    match {
                         slot != 0 || header.local_count != 1 || local_paths.length == 0 || header.used > paths.length -> "",
                         _ -> {
                             let path: |custody|::TextSpan = local_paths[0];
                             let path_end: u64 = path.start +| path.len;
-                            transition {
+                            match {
                                 path.start > header.used || path.len > header.used - path.start || path.start > path_end || path_end > paths.length -> "",
                                 _ -> @paths[path.start..path_end]
                             }
@@ -299,7 +310,8 @@ public machine selected_path_slices(
                 },
                 _ -> ""
             }
-    }
+    };
+    outcome
 }
 
 public machine selected_path(
@@ -332,7 +344,7 @@ public machine query_alias(
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
     let call: |syntax|::SyntaxSourceSpan = operand.source_span;
-    transition {
+    let outcome: |custody|::TextSpan = match {
         first > pool.length || size > pool.length - first -> empty_span(),
         call.source_id != build.source_id.index || call.span.start >= call.span.end || call.span.end >= operand.subject.written.start -> empty_span(),
         operand.provider.name != 0 -> empty_span(),
@@ -364,7 +376,8 @@ public machine query_alias(
             };
             local_alias_pools_slices(pool, pool, build, page, items, selection, selected_header, @selected_paths[..], @selected_local_paths[..])
         }
-    }
+    };
+    outcome
 }
 
 // Rejoin an import selected by either a query or an executed registration
@@ -382,17 +395,17 @@ machine local_alias_pools_slices(
 ) -> |custody|::TextSpan {
     let first: u64 = build.source.start;
     let size: u64 = build.source.len;
-    transition {
+    let outcome: |custody|::TextSpan = match {
         first > build_pool.length || size > build_pool.length - first -> empty_span(),
         build.origin != |custody|::SOURCE_ORIGIN_USER || page.origin != |custody|::SOURCE_ORIGIN_USER -> empty_span(),
         build.resolution_stratum != |custody|::STRATUM_BASE || page.resolution_stratum != |custody|::STRATUM_BASE -> empty_span(),
         build.dependency_scope != |provenance|::DEP_SCOPE_BUILD || page.dependency_scope != |provenance|::DEP_SCOPE_PRODUCT -> empty_span(),
         !|custody|::text_span_eq(build.package_root, build_pool, page.package_root, product_pool) -> empty_span(),
         _ -> {
-            transition selection {
+            match selection {
                 Selection::Refused -> empty_span(),
                 Selection::Local { ordinal } -> {
-                    transition {
+                    match {
                         ordinal >= items.length || selected_header.local_count != 1 || selected_local_paths.length == 0 || selected_header.used > selected_paths.length ->
                             empty_span(),
                         _ -> {
@@ -407,7 +420,7 @@ machine local_alias_pools_slices(
                                 @mutable starts[..],
                                 @mutable lengths[..]
                             );
-                            transition {
+                            match {
                                 logical.status != |custody|::CUSTODY_OK || logical.written == 0 || logical.written > path.length -> empty_span(),
                                 !|custody|::text_span_eq(selected_local_paths[0], @selected_paths[..selected_header.used], |custody|::TextSpan { start: 0, len: logical.written }, @path[..]) ->
                                     empty_span(),
@@ -422,7 +435,8 @@ machine local_alias_pools_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine local_alias_pools(
@@ -473,7 +487,7 @@ machine request_slices(
     let route: |imports|::Route = |imports|::route(item);
     let at: u64 = route.first;
     let limit: u64 = route.limit;
-    transition {
+    let outcome: bool8 = match {
         !allow_external && !route.local -> false,
         at >= limit || limit > members.length -> false,
         _ ->
@@ -491,7 +505,8 @@ machine request_slices(
                 owners,
                 packages_buf
             )
-    }
+    };
+    outcome
 }
 
 machine request(
@@ -507,11 +522,12 @@ machine request(
     let route: |imports|::Route = |imports|::route(item);
     let at: u64 = route.first;
     let limit: u64 = route.limit;
-    transition {
+    let outcome: bool8 = match {
         !allow_external && !route.local -> false,
         at >= limit || limit > members.length -> false,
         _ -> |authored|::request(source, source_id, generation, |imports|::root(item), @members[at..limit], ordinal, output)
-    }
+    };
+    outcome
 }
 
 // The same qualifier must select the file and the member within it.
@@ -520,12 +536,13 @@ public machine member(
     alias: @[u8]
 ) -> |custody|::TextSpan {
     let count: u64 = alias.length;
-    transition {
+    let outcome: |custody|::TextSpan = match {
         count == 0 || path.length <= 4 || count >= path.length - 4 -> empty_span(),
         path[0] != 124 || path[count + 1] != 124 || path[count + 2] != 58 || path[count + 3] != 58 -> empty_span(),
         !|bytes|::bytes_equal(@path[1..count + 1], alias) -> empty_span(),
         _ -> |custody|::TextSpan { start: count + 4, len: path.length - (count + 4) }
-    }
+    };
+    outcome
 }
 
 machine find(
@@ -535,20 +552,22 @@ machine find(
     index: u64
 ) -> u64
     requires index <= items.length
-    terminates by items.length - index {
-    transition index == items.length {
+    terminates by items.length - index
+{
+    let outcome: u64 = match index == items.length {
         true -> index,
         false -> {
             let route: |imports|::Route = |imports|::route(items[index]);
             let start: u64 = route.alias_start;
             let end: u64 = route.alias_end;
-            transition {
+            match {
                 start >= end || end > source.length -> items.length,
                 member(path, @source[start..end]).len > 0 -> index,
                 _ -> find(source, items, path, index + 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -562,19 +581,21 @@ machine collect(
     index: u64
 ) -> bool8
     requires index <= roots.count
-    terminates by roots.count - index {
-    transition {
+    terminates by roots.count - index
+{
+    let outcome: bool8 = match {
         index == roots.count -> true,
         index >= roots.rows.length || index >= output.edges.length -> false,
         _ -> {
             let row: |tickets|::Request = roots.rows[index];
             let ordinal: u64 = find(source, items, |executed|::path(@roots.names, row.implementation), 0);
-            transition {
+            match {
                 row.source_id != source_id || row.start >= row.end || row.end > source.length -> false,
                 ordinal >= items.length || !request(source, source_id, generation, items[ordinal], members, ordinal, false, output) -> false,
                 output.count != index + 1 || !(output.edges[index].target in |authored|::Target::Local) -> false,
                 _ -> collect(source, source_id, generation, items, members, roots, output, index + 1)
             }
         }
-    }
+    };
+    outcome
 }

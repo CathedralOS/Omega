@@ -30,8 +30,9 @@ machine bad_wrong_var(
 public machine main() -> u8 {
     mutable out: OutTable;
     mutable st: Scratch = Scratch { bytes: 0u64 };
-    transition bad_wrong_var(@mutable out, @mutable st, 5u64, 0u64) == 5u64 {
+    let outcome: u8 = match bad_wrong_var(@mutable out, @mutable st, 5u64, 0u64) == 5u64 {
         true -> 42u8,
         false -> 1u8
-    }
+    };
+    outcome
 }

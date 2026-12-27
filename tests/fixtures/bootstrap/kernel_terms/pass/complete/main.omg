@@ -76,5 +76,5 @@ machine main() -> u8 terminates? {
     let interned: bool8 = insert(@mutable arena);
     let constructed: bool8 = construct(@mutable arena, @mutable levels);
     let compared: bool8 = compare(@mutable arena, @mutable levels);
-    match clean && interned && constructed && compared && recursor() { true -> 42, _ -> 7 }
+    let outcome: u8 = match clean && interned && constructed && compared && recursor() { true -> 42, _ -> 7 }; outcome
 }

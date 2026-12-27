@@ -34,7 +34,7 @@ public machine write(
     output: @mutable [u8]
 ) -> u64 {
     let after_id: u64 = |varint|::put(output, 0, row.identity);
-    transition row.identity == 0 || row.result_tag >= 3u8 || after_id == 0 || after_id >= output.length {
+    let outcome: u64 = match row.identity == 0 || row.result_tag >= 3u8 || after_id == 0 || after_id >= output.length {
         true -> 0u64,
         false -> {
             let binding: u8 = match row.has_binding {
@@ -54,7 +54,8 @@ public machine write(
             let required: u64 = optional(output, bound, row.contract != 0, row.contract);
             optional(output, required, row.crossing != 0, row.crossing)
         }
-    }
+    };
+    outcome
 }
 
 machine field(
@@ -73,7 +74,7 @@ public machine read(
 ) -> Decoded {
     let identity: |varint|::Number = |varint|::get(input, 0);
     let index: u64 = identity.next;
-    transition !identity.ok || identity.value == 0 || index >= input.length {
+    let outcome: Decoded = match !identity.ok || identity.value == 0 || index >= input.length {
         true -> Decoded { .. },
         false -> {
             let flags: u8 = input[index];
@@ -84,7 +85,7 @@ public machine read(
             let binding: |varint|::Number = field(input, index + 1, bound);
             let contract: |varint|::Number = field(input, binding.next, required);
             let crossing: |varint|::Number = field(input, contract.next, suspended);
-            transition {
+            match {
                 flags >= 32u8 || tag == 3u8 || !binding.ok || binding.value > 4294967295u64 -> Decoded { .. },
                 !contract.ok || (required && contract.value == 0) -> Decoded { .. },
                 !crossing.ok || (suspended && crossing.value == 0) -> Decoded { .. },
@@ -103,5 +104,6 @@ public machine read(
                     }
             }
         }
-    }
+    };
+    outcome
 }

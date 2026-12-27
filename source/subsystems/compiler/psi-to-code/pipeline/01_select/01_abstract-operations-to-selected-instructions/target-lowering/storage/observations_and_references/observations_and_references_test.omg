@@ -13,7 +13,8 @@ public data ObservationsAndReferencesTestFn = machine() crashes? Trap reaches no
 
 public machine run_observations_and_references_test<const Test: ObservationsAndReferencesTestFn>()
     crashes? Trap
-    reaches none {
+    reaches none
+{
     Test();
 }
 
@@ -21,19 +22,22 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
+    reaches none
+{
     transition cond {
         true -> pass(),
         _ -> fail()
     }
 
     machine pass()
-        reaches none {
+        reaches none
+    {
     }
 
     machine fail()
         crashes? Trap
-        reaches none {
+        reaches none
+    {
         crash Trap;
     }
 }
@@ -41,7 +45,8 @@ machine require_true(
 public machine test_opened_reference_fields_and_access_formals()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let types: [|oar|::TypeDescriptor; 6] = [
         |oar|::TypeDescriptor {
             type_id: 1u64,
@@ -179,7 +184,8 @@ public machine test_opened_reference_fields_and_access_formals()
 public machine test_observations_and_shared_owner_byte_views()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable sv: |oar|::ScalarValuesState = |oar|::scalar_values_state_init();
     mutable overflow: [|oar|::ScalarEntry; 16];
     let live: [|oar|::ScalarEntry; 1] = [|oar|::ScalarEntry { value_id: 11u64, kind: |oar|::SCALAR_INT_RUNTIME, payload: 42u64 }];
@@ -376,7 +382,8 @@ public machine test_observations_and_shared_owner_byte_views()
 
 public machine test_stored_calls_catalog_and_staging_policies()
     satisfies ObservationsAndReferencesTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Access subsumption table.
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_OWNED, |oar|::ACCESS_MUTABLE_BORROW));
     require_true(|sc|::structural_access_covers(|oar|::ACCESS_MUTABLE_BORROW, |oar|::ACCESS_SHARED_BORROW));
@@ -541,7 +548,8 @@ public machine test_stored_calls_catalog_and_staging_policies()
 public machine test_byte_and_element_views_and_backings()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let borrowed_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BorrowedView, 0u64);
     require_true(borrowed_size.valid && borrowed_size.value == 16u64);
     let bounded_view_size: |vb|::OptionalU64Value = |vb|::resolve_byte_view_referent_size(|vb|::ByteSequenceCarrierKind::BoundedView, 64u64);
@@ -716,7 +724,8 @@ public machine test_byte_and_element_views_and_backings()
 public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_closed()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 24 types (> MAX_TYPES = 16): seed at 0; chain 1->0, 2->1, ..., 19->18; isolated 20..23.
     mutable seeds: [bool8; 24];
     seeds[0u64] = true;
@@ -762,21 +771,23 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
         index: u64
     )
         requires index <= buffer.length && buffer.length == 19u64
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             false -> {},
             true -> {
                 buffer[index] = |oar|::TypeChildEdge { parent_slot: (index + 1u64) as u32, child_slot: index as u32 };
                 fill_chain_edges(buffer, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_call_result_origins_inline_views_and_projection()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Twin of Rust `only_a_checked_worker_home_can_hide_views_outside_the_result`:
     // unknown value contents at owner type 1 -> Unresolved without execution owner,
     // Absent with owner [1] and 0 slots, Present with owner [1] and 1 sibling view slot.
@@ -854,7 +865,8 @@ public machine test_call_result_origins_inline_views_and_projection()
 public machine test_reference_establishment_and_copies()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     mutable counts: |ret|::RefTransferCounts = |ret|::ref_transfer_counts_init();
     mutable refs: [|ret|::LiveRefSlot; 6];
     mutable homes: [|ret|::LiveHomeSlot; 6];
@@ -1029,7 +1041,8 @@ public machine test_reference_establishment_and_copies()
 public machine test_block_transfers_rehoming_and_successor_validation()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. validate_block_scalar_parameters: entry skipped, invalid shape -> VALUE_TYPE_MISMATCH, duplicate -> DUPLICATE_VALUE
     mutable seen: [u64; 3];
     mutable bparams: [|ret|::BlockScalarParamSpec; 3];
@@ -1218,7 +1231,8 @@ public machine test_block_transfers_rehoming_and_successor_validation()
 public machine test_observation_fields_reference_paths_and_carrier_sizes()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. observations_and_references.omg (fail-closed on empty type table)
     let empty_types: [|oar|::TypeDescriptor; 0] = [];
     let field: |oar|::OpenedReferenceField = |oar|::opened_reference_field_new(@empty_types[..], 1u64, 2u64);
@@ -1246,7 +1260,8 @@ public machine test_observation_fields_reference_paths_and_carrier_sizes()
 public machine test_unbounded_observations_scalar_values_and_paths()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. ScalarValuesState past MAX_VALUES = 16: 24 live entries + 1 fast-slot + 24 sorted overflow entries.
     mutable live: [|oar|::ScalarEntry; 24];
     init_live(@mutable live[..], 0u64);
@@ -1344,8 +1359,9 @@ public machine test_unbounded_observations_scalar_values_and_paths()
         index: u64
     )
         requires array.length == 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             true -> {
                 array[index] = |oar|::ScalarEntry {
                     value_id: 1000u64 + index,
@@ -1355,7 +1371,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
                 init_live(array, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine insert_reverse_loop(
@@ -1366,8 +1382,9 @@ public machine test_unbounded_observations_scalar_values_and_paths()
     ) -> bool8
         requires state.overflow_count <= ov.length && step <= 25u64
         ensures state.overflow_count <= ov.length
-        terminates by 25u64 - step {
-        transition step < 25u64 {
+        terminates by 25u64 - step
+    {
+        let outcome: bool8 = match step < 25u64 {
             false -> true,
             true -> {
                 let offset: u64 = 24u64 - step;
@@ -1386,14 +1403,16 @@ public machine test_unbounded_observations_scalar_values_and_paths()
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine test_unbounded_ref_establishment_and_transfers()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     // 1. Paths past MAX_REF_PATH = 8 (12 segments) and origins past MAX_ORIGINS = 8 (12 origins).
     mutable deep_prefix: [|ret|::RefPathSeg; 12];
     mutable deep_stored: [|ret|::RefPathSeg; 14];
@@ -1622,8 +1641,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires pfx.length == 12u64 && st_arr.length == 14u64 && ev.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index {
-        transition index < 12u64 {
+        terminates by 12u64 - index
+    {
+        match index < 12u64 {
             false -> {},
             true -> {
                 let seg: |ret|::RefPathSeg = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: index };
@@ -1632,7 +1652,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 ev[index] = false;
                 init_deep_paths(pfx, st_arr, ev, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_origins(
@@ -1640,14 +1660,15 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires array.length == 12u64 && index <= 12u64
-        terminates by 12u64 - index {
-        transition index < 12u64 {
+        terminates by 12u64 - index
+    {
+        match index < 12u64 {
             false -> {},
             true -> {
                 array[index] = |ret|::OriginStepSpec { base_kind: |ret|::ORIG_BASE_LOCAL, cursor_ok: true };
                 init_origins(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine establish_20_trusted_slices(
@@ -1658,8 +1679,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     ) -> bool8
         requires index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        let outcome: bool8 = match index < 20u64 {
             false -> true,
             true -> {
                 mutable ts: |ret|::EstablishTrustedSpec;
@@ -1678,7 +1700,8 @@ public machine test_unbounded_ref_establishment_and_transfers()
                     true -> establish_20_trusted_slices(count, hm, vw, rf, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine retain_20_deep_refs(
@@ -1689,8 +1712,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     ) -> bool8
         requires index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        let outcome: bool8 = match index < 20u64 {
             false -> true,
             true -> {
                 let error: u8 = |ret|::retain_access_result(count, rf, segs, 1000u64 + index, path, 60u64, 61u64, true, true);
@@ -1699,7 +1723,8 @@ public machine test_unbounded_ref_establishment_and_transfers()
                     true -> retain_20_deep_refs(count, rf, segs, path, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine init_block_params(
@@ -1707,8 +1732,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = |ret|::BlockScalarParamSpec {
@@ -1718,7 +1744,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 };
                 init_block_params(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_rehome_bindings(
@@ -1726,8 +1752,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = |ret|::RehomeBindingSpec {
@@ -1745,7 +1772,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 };
                 init_rehome_bindings(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_rehome_copy_bindings(
@@ -1753,8 +1780,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires array.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 array[index] = |ret|::RehomeBindingSpec {
@@ -1772,7 +1800,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 };
                 init_rehome_copy_bindings(array, index + 1u64)
             }
-        }
+        };
     }
 
     machine init_edge_bindings(
@@ -1781,8 +1809,9 @@ public machine test_unbounded_ref_establishment_and_transfers()
         index: u64
     )
         requires sb.length == 20u64 && scb.length == 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             false -> {},
             true -> {
                 let empty_aj: |ret|::AddressJoinArgSpec;
@@ -1821,14 +1850,15 @@ public machine test_unbounded_ref_establishment_and_transfers()
                 };
                 init_edge_bindings(sb, scb, index + 1u64)
             }
-        }
+        };
     }
 }
 
 public machine test_resolve_local_element_view_backing_and_ambiguity()
     satisfies ObservationsAndReferencesTests::run
     crashes? Trap
-    reaches none {
+    reaches none
+{
     let op_paths: [|ret|::RefPathSeg; 1] = [|ret|::RefPathSeg { kind: |ret|::RSEG_ALL_ELEMENTS, id: 0u64 }];
     let ops: [|ret|::LocalViewOpRow; 2] = [
         |ret|::LocalViewOpRow {

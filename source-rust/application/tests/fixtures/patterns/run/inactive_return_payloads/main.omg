@@ -32,14 +32,15 @@ machine describe<'rows>(
     machine describe_command(
         command: Command<'rows>
     ) -> u64 {
-        transition command {
+        let outcome: u64 = match command {
             Command::Exit -> 1,
             Command::Execute { action } ->
                 match action {
                     Action::Idle -> 2,
                     Action::Read { rows } -> rows.length
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -49,10 +50,10 @@ public machine main()
     let refused: Parse = parse("");
     let exit: Parse = parse("x");
     let execution: Parse = parse("xyz");
-    transition describe(refused) == 0 && describe(exit) == 1 && describe(execution) == 2 {
+    match describe(refused) == 0 && describe(exit) == 1 && describe(execution) == 2 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

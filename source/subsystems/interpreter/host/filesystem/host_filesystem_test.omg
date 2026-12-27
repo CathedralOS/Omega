@@ -17,8 +17,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +29,8 @@ machine require_true(
 
 public machine test_filesystem_context_policy_and_services()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unprovided: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
     require_true(!unprovided.supplied && !|fs_core|::is_context_confined(unprovided));
     require_true(|fs_core|::check_process_namespace(unprovided) == |fs_core|::NAMESPACE_STATUS_UNSUPPLIED);
@@ -64,7 +66,8 @@ public machine test_filesystem_context_policy_and_services()
 
 public machine test_guest_descriptor_capacity_and_close_order()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|descriptors|::GuestDescriptorSlot; 3];
     let empty: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
     let first: |descriptors|::GuestDescriptorAcquireResult = |descriptors|::acquire_guest_descriptor(@mutable slots[..], empty, 91i64);
@@ -91,7 +94,8 @@ public machine test_guest_descriptor_capacity_and_close_order()
 
 public machine test_libc_descriptor_completion()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable call: |fs_core|::LibcFilesystemCallState = |fs_core|::LibcFilesystemCallState {
         route: |fs_core|::PROCESS,
         admit_status: |fs_core|::LIBC_ADMIT_OK,
@@ -154,7 +158,8 @@ public machine test_libc_descriptor_completion()
 
 public machine test_guest_descriptor_table_and_libc_translation()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable slots: [|descriptors|::GuestDescriptorSlot; 8];
     let state_0: |descriptors|::GuestDescriptorTableState = |descriptors|::GuestDescriptorTableState { active_length: 0u64, first_free_slot: 0u64 };
 
@@ -368,7 +373,8 @@ public machine test_guest_descriptor_table_and_libc_translation()
 
 public machine test_formal_signature_matching_and_mask()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let signed_i32: |fs_core|::ScalarParameterInfo = |fs_core|::ScalarParameterInfo {
         is_integer: true,
         has_known_width: true,
@@ -455,7 +461,8 @@ public machine test_formal_signature_matching_and_mask()
 
 public machine test_linux_syscalls_and_import_admission()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify x64 and arm64 syscall tables match 1:1.
     require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_X64, 257i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
     require_true(|fs_linux|::resolve_linux_filesystem_syscall(|fs_core|::TARGET_LINUX_ARM64, 56i64) == |fs_linux|::LINUX_FS_OP_OPENAT);
@@ -534,7 +541,8 @@ public machine test_linux_syscalls_and_import_admission()
 
 public machine test_private_posix_and_darwin_mapped()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
     let libc_name: [u8; 9] = "libc.so.6";
     let sym_errno_loc: [u8; 16] = "__errno_location";
@@ -640,7 +648,8 @@ public machine test_private_posix_and_darwin_mapped()
 
 public machine test_windows_contracts_handles_and_mapped()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Direct Windows host matching (positive & negative twins from windows.rs tests).
     require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_X64, |fs_core|::TARGET_WINDOWS_X64));
     require_true(|win_contracts|::matching_windows_host(|fs_core|::TARGET_WINDOWS_ARM64, |fs_core|::TARGET_WINDOWS_ARM64));
@@ -852,7 +861,8 @@ public machine test_windows_contracts_handles_and_mapped()
 
 public machine test_confined_mapped_posix_admission_and_errno_cell()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let priv_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
     let mapped_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
     let unprovided_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_UNPROVIDED, false);
@@ -967,7 +977,8 @@ public machine test_confined_mapped_posix_admission_and_errno_cell()
 
 public machine test_wired_all_filesystem_entrypoints()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let policy: |fs_core|::FilesystemContextPolicy = |fs_ep|::fs_new_context_policy(|fs_core|::DELEGATION_MAPPED, true);
     require_true(|fs_ep|::fs_is_context_confined(policy));
     let darwin_ok: |fs_darwin|::DarwinMappedOutcome = |fs_ep|::fs_finish_darwin_mapped_result(true, 7i64, 0i32);
@@ -987,7 +998,8 @@ public machine test_wired_all_filesystem_entrypoints()
 
 public machine test_hardened_tombstones_corrupt_slots_atomic_utf16_and_errno()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Guest descriptor table: reject invalid native descriptors, preserve uncertain tombstones,
     //    and normalize corrupt open/unknown slots to uncertain on lookup.
     mutable fd_slots: [|descriptors|::GuestDescriptorSlot; 4];
@@ -1136,7 +1148,8 @@ machine bind_realpath(
 
 public machine test_confined_posix_buffer_and_position_contract()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let mapped: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_MAPPED, false);
     let library: [u8; 26] = "/usr/lib/libSystem.B.dylib";
     let entries: [u8; 18] = "___getdirentries64";
@@ -1184,7 +1197,8 @@ public machine test_confined_posix_buffer_and_position_contract()
 
 public machine test_posix_descriptor_locator_is_exact()
     satisfies InterpreterHostFilesystemTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let host: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_HOST_NAMESPACE, false);
     let private_policy: |fs_core|::FilesystemContextPolicy = |fs_core|::new_filesystem_context_policy(|fs_core|::DELEGATION_PRIVATE, false);
     let library: [u8; 26] = "/usr/lib/libSystem.B.dylib";

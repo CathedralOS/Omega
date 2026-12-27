@@ -13,7 +13,8 @@ public trait PsiCallableEncodingTests {
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -23,14 +24,16 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
 
 public machine test_declaration_view_and_parameter_output()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // A plain declaration at offset 3, with two parameter type identities.
     mutable bytes: [u8; 70];
     bytes[3] = 10;
@@ -63,20 +66,22 @@ machine require_truncated_declarations(
 )
     requires length <= bytes.length
     terminates by bytes.length - length
-    crashes? Trap {
-    transition length == bytes.length {
+    crashes? Trap
+{
+    match length == bytes.length {
         true -> {},
         false -> {
             let decoded: |md|::DecodeMachineDeclResult = |md|::read_machine_declaration(@bytes[..length], 0);
             require_true(decoded.status == |md|::CALLABLE_ERR_UNEXPECTED_END && decoded.next_offset == 0);
             require_truncated_declarations(bytes, length + 1)
         }
-    }
+    };
 }
 
 public machine test_machine_declaration_roundtrip_and_validation()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let comm_a: [u8; 32] = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
     let comm_b: [u8; 32] = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
     let comm_c: [u8; 32] = "cccccccccccccccccccccccccccccccc";
@@ -186,7 +191,8 @@ public machine test_machine_declaration_roundtrip_and_validation()
 
 public machine test_proof_formals_and_static_dispatch()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let formals: [|ct|::ErasedProofFormal; 2] = [
         |ct|::ErasedProofFormal {
             source_kind: |ct|::PROOF_FORMAL_VALUE_PARAM,
@@ -244,7 +250,8 @@ public machine test_proof_formals_and_static_dispatch()
 
 public machine test_evidence_reference_origins_and_lifetimes()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable buffer: [u8; 64];
 
     // EvidenceCallableOwner roundtrip (9 bytes) + zero-id rejection.
@@ -292,7 +299,8 @@ public machine test_evidence_reference_origins_and_lifetimes()
 
 public machine test_proof_rule_arities_and_primitive_judgments()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // ProofRule child arity classification & primitive judgments.
     require_true(|ec|::is_valid_primitive_judgment_tag(|ec|::PRIM_JUDGMENT_CLOSED_FLOAT_INT_REL));
     require_true(!|ec|::is_valid_primitive_judgment_tag(6u8));
@@ -319,8 +327,9 @@ machine check_layouts(
 )
     requires index <= 256
     terminates by 256 - index
-    crashes? Trap {
-    transition index < 256 {
+    crashes? Trap
+{
+    match index < 256 {
         false -> {},
         true -> {
             let rule: |ec|::ProofRuleLayout = |ec|::proof_rule_layout(index as u8);
@@ -330,12 +339,13 @@ machine check_layouts(
             };
             check_layouts(fixed, index + 1)
         }
-    }
+    };
 }
 
 public machine test_wired_callable_encoding_subpackages()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. catalogs (`psi_callable_encoding_catalogs`): bounded count check
     let bounded_ok: [u8; 8] = [2u8, 0u8, 0u8, 0u8, 10u8, 11u8, 12u8, 13u8];
     let bounded_too_large: [u8; 8] = [9u8, 0u8, 0u8, 0u8, 10u8, 11u8, 12u8, 13u8];
@@ -358,7 +368,8 @@ public machine test_wired_callable_encoding_subpackages()
 
 public machine test_wired_callable_encoding_direct_modules_entrypoints()
     satisfies PsiCallableEncodingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. contracts via facade: static dispatch encode positive + zero-realization fail-closed.
     mutable buffer: [u8; 128];
     mutable zero_d: [u8; 32];

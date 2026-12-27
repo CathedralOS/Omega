@@ -22,13 +22,14 @@ machine fill_expected_values(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition push_printable(move buffer, 32u64) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match push_printable(move buffer, 32u64) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> {
             let control_bytes: [u8; 3] = [9u8, 10u8, 13u8];
             |byte_buffer|::buffer_push_slice(move next_buffer, @control_bytes[..])
         }
-    }
+    };
+    outcome
 
     machine push_printable(
         buffer: |byte_buffer|::ByteBuffer,
@@ -42,11 +43,20 @@ machine fill_expected_values(
         transition byte_code < 127u64 {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
             true ->
-                match |byte_buffer|::buffer_push_byte(move buffer, byte_code as u8) {
+                push_printable_advance(move buffer, byte_code)
+        }
+
+        machine push_printable_advance(buffer: |byte_buffer|::ByteBuffer, byte_code: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires byte_code >= 32u64 && byte_code <= 127u64
+        terminates by 127u64 - byte_code
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires byte_code < 127u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, byte_code as u8);
+            transition selected_branch {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_buffer } -> push_printable(move next_buffer, byte_code + 1u64)
-                }
-        }
+                } }
     }
 }
 
@@ -57,7 +67,7 @@ machine push_quoted_atom(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_byte(move buffer, 39u8) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move buffer, 39u8) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_open } -> {
             let inner: |byte_buffer|::BufferGrowOutcome = match byte_value {
@@ -68,12 +78,13 @@ machine push_quoted_atom(
                 13u8 -> |byte_buffer|::buffer_push_slice(move after_open, "\\r"),
                 _ -> |byte_buffer|::buffer_push_byte(move after_open, byte_value)
             };
-            transition inner {
+            match inner {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_inner } -> |byte_buffer|::buffer_push_byte(move after_inner, 39u8)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine expected_byte_at(
@@ -81,7 +92,7 @@ machine expected_byte_at(
 ) -> u8
     requires index < EXPECTED_CHAR_BYTES_LEN
     reaches none {
-    transition index < 95u64 {
+    let outcome: u8 = match index < 95u64 {
         true -> (32u64 + index) as u8,
         false ->
             match index == 95u64 {
@@ -92,7 +103,8 @@ machine expected_byte_at(
                         false -> 13u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_balanced_tree(
@@ -181,25 +193,98 @@ machine push_balanced_tree(
         transition depth == 0u64 {
             true -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move buffer },
             false ->
-                match fuel == 0u64 {
+                tree_loop_advance(move buffer, starts, ends, phases, depth, fuel, use_quoted)
+        }
+
+        machine tree_loop_advance(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64 { transition fuel == 0u64 {
                     true -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
-                    false -> {
+                    false -> tree_loop_step_2(move buffer, starts, ends, phases, depth, fuel, use_quoted)
+                }
+
+            machine tree_loop_step_2(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64 {
                         let top: u64 = depth - 1u64;
                         let frame_start: u64 = starts[top];
                         let frame_end: u64 = ends[top];
                         let frame_phase: u8 = phases[top];
                         transition frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN {
                             false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
-                            true -> {
+                            true -> tree_loop_step_3(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top)
+                        }
+
+                        machine tree_loop_step_3(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN {
                                 let span_length: u64 = frame_end - frame_start;
                                 transition frame_phase == 0u8 {
                                     true ->
-                                        match span_length == 1u64 {
+                                        tree_loop_step_4(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length),
+                                    false ->
+                                        tree_loop_step_5(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length)
+                                }
+
+                                machine tree_loop_step_4(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8 { transition span_length == 1u64 {
                                             true ->
-                                                match |byte_buffer|::buffer_push_slice(move buffer, "(bytes_single ") {
+                                                tree_loop_step_6(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, span_length),
+                                            false ->
+                                                tree_loop_step_7(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length)
+                                        }
+
+                                    machine tree_loop_step_6(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "(bytes_single ");
+                                        transition selected_branch {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> {
+                                                    |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> tree_loop_step_9(starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, span_length, move after_head)
+                                                }
+
+                                        machine tree_loop_step_9(starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64, after_head: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 {
                                                         let byte_value: u8 = expected_byte_at(frame_start);
                                                         let atom_result: |byte_buffer|::BufferGrowOutcome = match use_quoted {
                                                             true -> push_quoted_atom(move after_head, byte_value),
@@ -209,23 +294,74 @@ machine push_balanced_tree(
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                             |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_atom } ->
-                                                                match |byte_buffer|::buffer_push_byte(move after_atom, 41u8) {
+                                                                tree_loop_step_10(starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, span_length, move after_atom)
+                                                        }
+
+                                                        machine tree_loop_step_10(starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, span_length: u64, after_atom: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length == 1u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move after_atom, 41u8);
+                                        transition selected_branch {
                                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_close } ->
                                                                         tree_loop(move after_close, starts, ends, phases, depth - 1u64, fuel - 1u64, use_quoted)
-                                                                }
-                                                        }
-                                                    }
-                                                },
-                                            false ->
-                                                match depth < 16u64 {
+                                                                } }
+                                                    } }
+
+                                    machine tree_loop_step_7(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64 { transition depth < 16u64 {
                                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                                                     true ->
-                                                        match |byte_buffer|::buffer_push_slice(move buffer, "(bytes_concat ") {
+                                                        tree_loop_step_8(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length)
+                                                }
+
+                                        machine tree_loop_step_8(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64
+                                            requires depth < 16u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_slice(move buffer, "(bytes_concat ");
+                                            transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> {
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_head } -> tree_loop_step_10(starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length, move after_head)
+                                                        }
+
+                                            machine tree_loop_step_10(starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64, after_head: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase == 0u8
+                                        requires span_length != 1u64
+                                            requires depth < 16u64 {
                                                                 let middle_index: u64 = frame_start + (span_length / 2u64);
                                                                 mutable next_starts: [u64; 16] = starts;
                                                                 mutable next_ends: [u64; 16] = ends;
@@ -243,20 +379,70 @@ machine push_balanced_tree(
                                                                     fuel - 1u64,
                                                                     use_quoted
                                                                 )
-                                                            }
-                                                        }
-                                                }
-                                        },
-                                    false ->
-                                        match frame_phase == 1u8 {
+                                                            } } } }
+
+                                machine tree_loop_step_5(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase > 0u8 { transition frame_phase == 1u8 {
                                             true ->
-                                                match depth < 16u64 {
+                                                tree_loop_step_6(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length),
+                                            false ->
+                                                tree_loop_step_7(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start)
+                                        }
+
+                                    machine tree_loop_step_6(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8 { transition depth < 16u64 {
                                                     false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move buffer },
                                                     true ->
-                                                        match |byte_buffer|::buffer_push_byte(move buffer, 32u8) {
+                                                        tree_loop_step_8(move buffer, starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length)
+                                                }
+
+                                        machine tree_loop_step_8(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8
+                                            requires depth < 16u64 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, 32u8);
+                                            transition selected_branch {
                                                             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                                 |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
-                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> {
+                                                            |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_space } -> tree_loop_step_10(starts, ends, phases, depth, fuel, use_quoted, frame_phase, frame_end, frame_start, top, span_length, move after_space)
+                                                        }
+
+                                            machine tree_loop_step_10(starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64, top: u64, span_length: u64, after_space: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase > 0u8
+                                        requires frame_phase == 1u8
+                                            requires depth < 16u64 {
                                                                 let middle_index: u64 = frame_start + (span_length / 2u64);
                                                                 mutable next_starts: [u64; 16] = starts;
                                                                 mutable next_ends: [u64; 16] = ends;
@@ -274,23 +460,27 @@ machine push_balanced_tree(
                                                                     fuel - 1u64,
                                                                     use_quoted
                                                                 )
-                                                            }
-                                                        }
-                                                },
-                                            false ->
-                                                match |byte_buffer|::buffer_push_byte(move buffer, 41u8) {
+                                                            } } }
+
+                                    machine tree_loop_step_7(buffer: |byte_buffer|::ByteBuffer, starts: [u64; 16], ends: [u64; 16], phases: [u8; 16], depth: u64, fuel: u64, use_quoted: bool8, frame_phase: u8, frame_end: u64, frame_start: u64) -> |byte_buffer|::BufferGrowOutcome
+        requires depth <= 16u64
+        terminates by fuel
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires depth > 0u64
+                requires fuel > 0u64
+                            requires frame_start < frame_end && frame_end <= EXPECTED_CHAR_BYTES_LEN
+                                    requires frame_phase > 0u8
+                                        requires frame_phase != 1u8 { let selected_branch: |byte_buffer|::BufferGrowOutcome = |byte_buffer|::buffer_push_byte(move buffer, 41u8);
+                                        transition selected_branch {
                                                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                         |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_close } ->
                                                         tree_loop(move after_close, starts, ends, phases, depth - 1u64, fuel - 1u64, use_quoted)
-                                                }
-                                        }
-                                }
+                                                } } }
                             }
-                        }
-                    }
-                }
-        }
+                    } }
     }
 }
 
@@ -301,14 +491,15 @@ machine build_program(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_slice(move buffer, "(def main ((s Bytes)) Bytes ") {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_slice(move buffer, "(def main ((s Bytes)) Bytes ") {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_prefix } ->
             match push_balanced_tree(move after_prefix, 0u64, EXPECTED_CHAR_BYTES_LEN, use_quoted) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_body } -> |byte_buffer|::buffer_push_slice(move after_body, ")\n")
             }
-    }
+    };
+    outcome
 }
 
 public machine character_programs(
@@ -316,7 +507,7 @@ public machine character_programs(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_open(4096u64) {
+    let outcome: CharacterProgramsOutcome = match |byte_buffer|::buffer_open(4096u64) {
         |byte_buffer|::BufferOpenOutcome::Failed -> CharacterProgramsOutcome::Failed,
         |byte_buffer|::BufferOpenOutcome::Ok { buffer as expected_init } ->
             match fill_expected_values(move expected_init) {
@@ -363,7 +554,8 @@ public machine character_programs(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine invalid_character_case(
@@ -372,14 +564,15 @@ public machine invalid_character_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition index < INVALID_CHARACTER_CASE_COUNT {
+    let outcome: InvalidCharacterOutcome = match index < INVALID_CHARACTER_CASE_COUNT {
         false -> InvalidCharacterOutcome::Failed,
         true ->
             match |byte_buffer|::buffer_open(4096u64) {
                 |byte_buffer|::BufferOpenOutcome::Failed -> InvalidCharacterOutcome::Failed,
                 |byte_buffer|::BufferOpenOutcome::Ok { buffer as source_buffer } -> populate_invalid(index, move source_buffer)
             }
-    }
+    };
+    outcome
 
     machine make_prefix_case(
         buffer: |byte_buffer|::ByteBuffer,
@@ -391,7 +584,7 @@ public machine invalid_character_case(
         crashes? Trap
         crashes? Abort {
         let prefix: @[u8] = "(def main ((s Bytes)) Bytes (bytes_single ";
-        transition |byte_buffer|::buffer_push_slice(move buffer, prefix) {
+        let outcome: InvalidCharacterOutcome = match |byte_buffer|::buffer_push_slice(move buffer, prefix) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 InvalidCharacterOutcome::Failed
@@ -412,7 +605,8 @@ public machine invalid_character_case(
                                 InvalidCharacterOutcome::Ok { source: move full_source, code: code, offset: prefix.length }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine make_direct_case(
@@ -424,14 +618,15 @@ public machine invalid_character_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |byte_buffer|::buffer_push_slice(move buffer, text) {
+        let outcome: InvalidCharacterOutcome = match |byte_buffer|::buffer_push_slice(move buffer, text) {
             |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                 |byte_buffer|::buffer_close(move kept_buffer);
                 InvalidCharacterOutcome::Failed
             },
             |byte_buffer|::BufferGrowOutcome::Ok { buffer as full_source } ->
                 InvalidCharacterOutcome::Ok { source: move full_source, code: code, offset: offset }
-        }
+        };
+        outcome
     }
 
     machine populate_invalid(
@@ -441,7 +636,7 @@ public machine invalid_character_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match index {
+        transition index {
             0u64 -> make_prefix_case(move buffer, "''", "))", 4u64),
             1u64 -> make_prefix_case(move buffer, "'ab'", "))", 4u64),
             2u64 -> make_prefix_case(move buffer, "'\\x41'", "))", 4u64),

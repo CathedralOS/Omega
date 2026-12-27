@@ -70,7 +70,7 @@ public data LeafCopySpec [copy] {
 public machine validate_move_structural_value(
     spec: MoveStructuralSpec
 ) -> u32 {
-    match !spec.has_structural_result {
+    let outcome: u32 = match !spec.has_structural_result {
         true -> ERR_MOVE_NO_RESULT,
         false -> {
             let result_mult_owned: bool8 = spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
@@ -116,13 +116,14 @@ public machine validate_move_structural_value(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_structural_leaf_copy(
     spec: LeafCopySpec
 ) -> u32 {
-    match !spec.has_structural_result {
+    let outcome: u32 = match !spec.has_structural_result {
         true -> ERR_LEAF_COPY_CUSTODY,
         false -> {
             let mult_ok: bool8 = spec.result_multiplicity == MULT_UNRESTRICTED || (spec.result_multiplicity == MULT_AFFINE && spec.carrier_copyable);
@@ -143,5 +144,6 @@ public machine validate_structural_leaf_copy(
                     }
             }
         }
-    }
+    };
+    outcome
 }

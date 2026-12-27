@@ -815,8 +815,11 @@ machine int7(
     let probe: u64 = simd_align_probe(1.5f32, 2.25f32) as u64;
     transition a0 == 0u64 {
         true -> mix64(acc, probe),
-        false -> int7(a0 - 1u64, a2, a3, a4, a5, a6, mix64(acc, a1))
+        false -> int7_advance(a0, a1, a2, a3, a4, a5, a6, acc)
     }
+
+    machine int7_advance(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, acc: u64) -> u64 terminates?
+        requires a0 > 0u64 { int7(a0 - 1u64, a2, a3, a4, a5, a6, mix64(acc, a1)) }
 }
 
 // 8 integer args (SysV x86-64: 6 regs + 2 stack; AAPCS64: 8 regs)
@@ -828,8 +831,11 @@ machine int8(
     let probe: u64 = simd_align_probe(2.5f32, 3.25f32) as u64;
     transition a0 == 0u64 {
         true -> mix64(acc, probe),
-        false -> int8(a0 - 1u64, a2, a3, a4, a5, a6, a7, mix64(acc, a1))
+        false -> int8_advance(a0, a1, a2, a3, a4, a5, a6, a7, acc)
     }
+
+    machine int8_advance(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, acc: u64) -> u64 terminates?
+        requires a0 > 0u64 { int8(a0 - 1u64, a2, a3, a4, a5, a6, a7, mix64(acc, a1)) }
 }
 
 // 9 integer args (spills on every architecture)
@@ -841,8 +847,11 @@ machine int9(
     let probe: u64 = simd_align_probe(3.5f32, 4.25f32) as u64;
     transition a0 == 0u64 {
         true -> mix64(acc, probe),
-        false -> int9(a0 - 1u64, a2, a3, a4, a5, a6, a7, a8, mix64(acc, a1))
+        false -> int9_advance(a0, a1, a2, a3, a4, a5, a6, a7, a8, acc)
     }
+
+    machine int9_advance(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, acc: u64) -> u64 terminates?
+        requires a0 > 0u64 { int9(a0 - 1u64, a2, a3, a4, a5, a6, a7, a8, mix64(acc, a1)) }
 }
 
 // 12 integer args
@@ -856,8 +865,11 @@ machine int12(
     let probe: u64 = simd_align_probe(4.5f32, 5.25f32) as u64;
     transition a0 == 0u64 {
         true -> mix64(acc, probe),
-        false -> int12(a0 - 1u64, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, mix64(acc, a1))
+        false -> int12_advance(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, acc)
     }
+
+    machine int12_advance(a0: u64, a1: u64, a2: u64, a3: u64, a4: u64, a5: u64, a6: u64, a7: u64, a8: u64, a9: u64, a10: u64, a11: u64, acc: u64) -> u64 terminates?
+        requires a0 > 0u64 { int12(a0 - 1u64, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, mix64(acc, a1)) }
 }
 
 // 16 integer args with mixed widths (u64, u8, i16, u32, i64)
@@ -1022,7 +1034,7 @@ machine hash_sret33(v: @Sret33) -> u64 terminates? {
     machine step(v: @Sret33, index: u64, acc: u64) -> u64
     requires index < 33u64
     terminates? {
-        transition { _ -> walk(v, index + 1u64, mix64(acc, v.bytes[index] as u64)) }
+        walk(v, index + 1u64, mix64(acc, v.bytes[index] as u64))
     }
 }
 

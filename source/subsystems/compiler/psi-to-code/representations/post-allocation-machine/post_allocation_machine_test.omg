@@ -33,7 +33,8 @@ public trait PostAllocationMachineTests {
 }
 
 public machine with_pam_bufs<const Test: PamTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PamTestBufs;
     Test(@mutable bufs);
 }
@@ -42,8 +43,9 @@ machine require_true(
     ok: bool8
 )
     ensures ok
-    crashes? Trap {
-    match ok {
+    crashes? Trap
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -54,7 +56,8 @@ machine require_true(
 machine make_digest(
     seed: u8
 ) -> [u8; 32]
-    requires seed <= 200u8 {
+    requires seed <= 200u8
+{
     mutable out: [u8; 32];
     fill(@mutable out[..], seed, 0u64);
     out
@@ -65,14 +68,15 @@ machine make_digest(
         index: u64
     )
         requires destination.length == 32u64 && seed <= 200u8 && index <= 32u64
-        terminates by 32u64 - index {
+        terminates by 32u64 - index
+    {
         match index < 32u64 {
             true -> {
                 destination[index] = seed + (index as u8);
                 fill(destination, seed, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -170,7 +174,8 @@ public machine test_adapter_effects_x86_and_aarch64(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Verify AArch64 constant MOVZ/MOVN vs MOVK chunk rule.
     require_true(!|ad|::aarch64_constant_needs_movk(0u64));
     require_true(!|ad|::aarch64_constant_needs_movk(0x1234u64));
@@ -260,7 +265,8 @@ public machine test_program_identity_and_integrity_validation(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_program(bufs);
     let ok: u8 = |prog|::validate_current_program_integrity(
         @mutable bufs.enc,
@@ -353,7 +359,8 @@ public machine test_operand_footprint_lookup_and_instruction_counts(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     bufs.footprints[0u64] = |op|::PhysicalOperandFootprint { operand: 0u16, virtual_register: 10u32, view_id: 3u16, .. };
     bufs.footprints[1u64] = |op|::PhysicalOperandFootprint { operand: 2u16, virtual_register: 20u32, view_id: 5u16, .. };
     let ins: |inst|::PostAllocationMachineInstruction = |inst|::PostAllocationMachineInstruction {
@@ -382,7 +389,8 @@ public machine test_replay_correspondence_and_function_lookup(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     init_valid_program(bufs);
     // Dense 1-based function lookup + sparse fallback.
     let f1: |prog|::OptFunctionIndex = |prog|::find_machine_function(@bufs.phys_funcs[0u64..1u64], 1u64);
@@ -488,7 +496,8 @@ public machine test_wired_body_facts_entrypoints(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _roots: @mutable |prog|::ProgramRoots = @mutable bufs.roots;
     mutable sem: |bf|::SemanticEmissionFacts = |bf|::empty_semantic_facts();
     sem.retains_stage_inputs = true;
@@ -528,7 +537,8 @@ public machine test_wired_all_post_allocation_machine_direct_modules(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let _f: @mutable [|op|::PhysicalOperandFootprint; 8] = @mutable bufs.footprints;
 
     // 1. adapters.omg (positive valid reg bit vs fail-closed >=64)
@@ -553,7 +563,8 @@ public machine test_physical_address_geometry(
     bufs: @mutable PamTestBufs
 )
     satisfies PostAllocationMachineTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable desc: |ii|::SelectedInstructionKindDesc = |ii|::SelectedInstructionKindDesc { tag: |ii|::SIK_LOAD16_INDEXED, .. };
     require_true(invalid(|ii|::SelectedInstructionKindDesc { tag: 0,.. }));
     require_true(invalid(|ii|::SelectedInstructionKindDesc { tag: 65535,.. }));
@@ -612,21 +623,24 @@ public machine test_physical_address_geometry(
     machine resolved(
         desc: |ii|::SelectedInstructionKindDesc
     ) -> |memory|::PhysicalAddressOperation
-        crashes? Trap {
-        match |memory|::resolve(desc) {
+        crashes? Trap
+    {
+        let outcome: |memory|::PhysicalAddressOperation = match |memory|::resolve(desc) {
             |memory|::Resolution::Valid { address } -> address,
             |memory|::Resolution::Invalid -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 
     machine invalid(
         desc: |ii|::SelectedInstructionKindDesc
     ) -> bool8 {
-        match |memory|::resolve(desc) {
+        let outcome: bool8 = match |memory|::resolve(desc) {
             |memory|::Resolution::Valid { address } -> false,
             |memory|::Resolution::Invalid -> true
-        }
+        };
+        outcome
     }
 }

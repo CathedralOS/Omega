@@ -4,6 +4,6 @@ machine find(rows: @[u64]) -> R reaches none
 { R { count: 0u64, index: 99u64 } }
 machine bad(rows: @[u64]) -> u64 reaches none {
     let r: R = find(rows);
-    match r.count == 0u64 { true -> rows[r.index], false -> 0u64 }
+    transition r.count == 0u64 { true -> rows[r.index], false -> 0u64 }
 }
 machine main() -> u8 reaches none { 42u8 }

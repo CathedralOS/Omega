@@ -46,8 +46,9 @@ machine check_declarations(
         remaining: u64
     ) -> bool8
         requires remaining <= decls.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let index: u64 = decls.length - remaining;
@@ -60,7 +61,8 @@ machine check_declarations(
                     false -> walk(package_id, decls, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -76,8 +78,9 @@ machine check_intent_bounds(
         remaining: u64
     ) -> bool8
         requires remaining <= intents.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: bool8 = match remaining > 0u64 {
             false -> true,
             true -> {
                 let index: u64 = intents.length - remaining;
@@ -86,7 +89,8 @@ machine check_intent_bounds(
                     false -> walk(decls_len, intents, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -97,7 +101,7 @@ public machine validate_native_build_outputs(
     has_evaluation: bool8,
     eval_valid: bool8
 ) -> u8 {
-    match check_declarations(package_id, decls) {
+    let outcome: u8 = match check_declarations(package_id, decls) {
         false -> 1u8,
         true ->
             match check_intent_bounds(decls.length, intents) && (intents.length == 0u64 || has_evaluation) {
@@ -108,7 +112,8 @@ public machine validate_native_build_outputs(
                         false -> 0u8
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine append_native_bindings_for_target(
@@ -121,7 +126,7 @@ public machine append_native_bindings_for_target(
     out: @mutable [MaterializedBinding],
     out_start: u64
 ) -> AppendResult {
-    match handoff_target != profile_target {
+    let outcome: AppendResult = match handoff_target != profile_target {
         true -> AppendResult { status: 1u8, appended_count: 0u64 },
         false ->
             match out_start > out.length {
@@ -138,7 +143,8 @@ public machine append_native_bindings_for_target(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine precheck(
         profile_target: u32,
@@ -151,8 +157,9 @@ public machine append_native_bindings_for_target(
     ) -> u8
         requires remaining <= intents.length
         requires needed <= capacity
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining > 0u64 {
             false -> 0u8,
             true -> {
                 let index: u64 = intents.length - remaining;
@@ -170,7 +177,8 @@ public machine append_native_bindings_for_target(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -185,8 +193,9 @@ public machine append_native_bindings_for_target(
         appended: u64
     ) -> AppendResult
         requires remaining <= intents.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: AppendResult = match remaining > 0u64 {
             false -> AppendResult { status: 0u8, appended_count: appended },
             true -> {
                 let index: u64 = intents.length - remaining;
@@ -226,6 +235,7 @@ public machine append_native_bindings_for_target(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

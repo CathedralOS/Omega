@@ -8,7 +8,7 @@ public const CASE_COUNT: u64 = 14;
 public machine case_name(
     index: u64
 ) -> @[u8] {
-    match index {
+    transition index {
         0 -> "same_identity",
         1 -> "distinct_equal_nullary",
         2 -> "same_identity_composite_shortcut",
@@ -378,7 +378,7 @@ machine span_from(
     current: u64,
     start: u64
 ) -> u64 {
-    match current >= start {
+    transition current >= start {
         true -> current - start,
         false -> 0
     }

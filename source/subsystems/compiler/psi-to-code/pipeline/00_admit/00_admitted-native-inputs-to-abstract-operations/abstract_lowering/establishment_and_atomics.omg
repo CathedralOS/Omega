@@ -37,7 +37,7 @@ public machine paths_prefix_overlap(
     b0: u32,
     b1: u32
 ) -> bool8 {
-    match len_a == 0u8 || len_b == 0u8 {
+    let outcome: bool8 = match len_a == 0u8 || len_b == 0u8 {
         true -> true,
         false -> {
             match first_arg != b0 {
@@ -50,7 +50,8 @@ public machine paths_prefix_overlap(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine referents_overlap(
@@ -68,8 +69,9 @@ machine find_entry_row(
 ) -> u64
     requires index <= entry_rows.length
     ensures result <= entry_rows.length
-    terminates by entry_rows.length - index {
-    transition index < entry_rows.length {
+    terminates by entry_rows.length - index
+{
+    let outcome: u64 = match index < entry_rows.length {
         true -> {
             let row: AccessViewInputRow = entry_rows[index];
             match row.machine_id == machine_id && row.position == position {
@@ -78,7 +80,8 @@ machine find_entry_row(
             }
         },
         false -> entry_rows.length
-    }
+    };
+    outcome
 }
 
 machine match_establishments_loop(
@@ -88,8 +91,9 @@ machine match_establishments_loop(
     matched: @mutable [u64]
 ) -> u32
     requires index <= ests.length && entry_rows.length <= matched.length
-    terminates by ests.length - index {
-    transition index < ests.length {
+    terminates by ests.length - index
+{
+    let outcome: u32 = match index < ests.length {
         true -> {
             let entry: AccessViewEstRow = ests[index];
             let slot: u64 = find_entry_row(entry_rows, entry.machine_id, entry.position, 0u64);
@@ -107,7 +111,8 @@ machine match_establishments_loop(
             }
         },
         false -> EST_OK
-    }
+    };
+    outcome
 }
 
 machine check_aliases_against_prefix(
@@ -119,8 +124,9 @@ machine check_aliases_against_prefix(
     scan: u64
 ) -> bool8
     requires cur_slot < entry_rows.length && scan <= cur_slot && entry_rows.length <= matched.length
-    terminates by cur_slot - scan {
-    transition scan < cur_slot {
+    terminates by cur_slot - scan
+{
+    let outcome: bool8 = match scan < cur_slot {
         true -> {
             let prev_idx: u64 = matched[scan];
             match prev_idx < ests.length {
@@ -135,7 +141,8 @@ machine check_aliases_against_prefix(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine check_complete_and_aliasing_loop(
@@ -145,8 +152,9 @@ machine check_complete_and_aliasing_loop(
     slot: u64
 ) -> u32
     requires slot <= entry_rows.length && entry_rows.length <= matched.length
-    terminates by entry_rows.length - slot {
-    transition slot < entry_rows.length {
+    terminates by entry_rows.length - slot
+{
+    let outcome: u32 = match slot < entry_rows.length {
         true -> {
             let est_idx: u64 = matched[slot];
             match est_idx < ests.length {
@@ -160,7 +168,8 @@ machine check_complete_and_aliasing_loop(
             }
         },
         false -> EST_OK
-    }
+    };
+    outcome
 }
 
 machine fill_u64_prefix(
@@ -170,14 +179,15 @@ machine fill_u64_prefix(
     index: u64
 )
     requires count <= buffer.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         true -> {
             buffer[index] = value;
             fill_u64_prefix(buffer, count, value, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine validate_access_view_establishments(
@@ -185,7 +195,7 @@ public machine validate_access_view_establishments(
     ests: @[AccessViewEstRow],
     matched_scratch: @mutable [u64]
 ) -> u32 {
-    match entry_rows.length == 0u64 && ests.length == 0u64 {
+    let outcome: u32 = match entry_rows.length == 0u64 && ests.length == 0u64 {
         true -> EST_OK,
         false ->
             match entry_rows.length > matched_scratch.length {
@@ -199,7 +209,8 @@ public machine validate_access_view_establishments(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -236,8 +247,9 @@ machine fact_seen_earlier(
     scan: u64
 ) -> bool8
     requires limit <= facts.length && scan <= limit
-    terminates by limit - scan {
-    transition scan < limit {
+    terminates by limit - scan
+{
+    let outcome: bool8 = match scan < limit {
         true -> {
             let group: ReachingFact = facts[scan];
             match group.kind == field_value.kind && group.op_id == field_value.op_id {
@@ -246,7 +258,8 @@ machine fact_seen_earlier(
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine dedup_and_check_unknown_loop(
@@ -257,8 +270,9 @@ machine dedup_and_check_unknown_loop(
     first_op: u32
 ) -> ResidencyEdgeSummary
     requires index <= facts.length && unique_count <= index
-    terminates by facts.length - index {
-    transition index < facts.length {
+    terminates by facts.length - index
+{
+    let outcome: ResidencyEdgeSummary = match index < facts.length {
         true -> {
             let field_value: ReachingFact = facts[index];
             match field_value.kind != REACHING_INITIAL && field_value.kind != REACHING_ATOMIC && field_value.kind != REACHING_EFFECT {
@@ -322,14 +336,15 @@ machine dedup_and_check_unknown_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine collapse_residency_edge(
     observes_or_joins: bool8,
     facts: @[ReachingFact]
 ) -> ResidencyEdgeSummary {
-    match !observes_or_joins {
+    transition !observes_or_joins {
         true -> ResidencyEdgeSummary { edge_kind: EDGE_NONE, single_op_id: 0u32, source_count: 0u64 },
         false -> dedup_and_check_unknown_loop(facts, 0u64, 0u64, REACHING_INITIAL, 0u32)
     }
@@ -375,7 +390,7 @@ public data ResidencyEdgeSplit [copy] {
 public machine admit_atomic_access_event(
     check: AtomicAccessAdmitCheck
 ) -> u8 {
-    match !check.has_root_type {
+    let outcome: u8 = match !check.has_root_type {
         true -> ATOMIC_ADMIT_UNSUPPORTED_ROOT,
         false ->
             match !check.has_leaf_scalar {
@@ -396,7 +411,8 @@ public machine admit_atomic_access_event(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 mirror of `atomic_events.rs::lower` lines 129-171 residency edge split.
@@ -406,7 +422,7 @@ public machine split_atomic_residency_edges(
     facts: @[ReachingFact]
 ) -> ResidencyEdgeSplit {
     let summary: ResidencyEdgeSummary = collapse_residency_edge(observes_resident || joins_modification_order, facts);
-    match summary.edge_kind == EDGE_ERROR {
+    let outcome: ResidencyEdgeSplit = match summary.edge_kind == EDGE_ERROR {
         true -> ResidencyEdgeSplit {
                 ok: false,
                 has_reads_from: false,
@@ -428,7 +444,8 @@ public machine split_atomic_residency_edges(
                         edge: summary
                     }
             }
-    }
+    };
+    outcome
 }
 
 public const OP_CLASS_ATOMIC_ACCESS: u8 = 0u8;
@@ -465,7 +482,7 @@ public data LatestWriteOutcome [copy] {
 public machine classify_latest_write(
     check: LatestWriteCheck
 ) -> LatestWriteOutcome {
-    match check.produces_target_root {
+    let outcome: LatestWriteOutcome = match check.produces_target_root {
         true -> LatestWriteOutcome { kind: LATEST_WRITE_EFFECT, op_id: check.op_id },
         false ->
             match check.op_class {
@@ -496,5 +513,6 @@ public machine classify_latest_write(
                         false -> LatestWriteOutcome { kind: LATEST_WRITE_NONE, op_id: 0u32 }
                     }
             }
-    }
+    };
+    outcome
 }

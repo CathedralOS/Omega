@@ -31,19 +31,21 @@ machine application_of(
     declaration: u32,
     arguments: u32
 ) -> bool8
-    terminates by arguments {
+    terminates by arguments
+{
     let index: u64 = handle as u64;
-    transition {
+    let outcome: bool8 = match {
         arguments == 0 -> constant(terms, handle, declaration),
         index >= terms.length -> false,
         _ -> {
             let node: |tw|::TermNode = terms[index];
-            transition node.tag == |tw|::TERM_APPLY {
+            match node.tag == |tw|::TERM_APPLY {
                 true -> application_of(terms, node.c0, declaration, arguments - 1),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine matches_conclusion(
@@ -52,7 +54,7 @@ public machine matches_conclusion(
     expected: Conclusion
 ) -> bool8 {
     let index: u64 = handle as u64;
-    transition index < terms.length {
+    let outcome: bool8 = match index < terms.length {
         false -> false,
         true -> {
             let node: |tw|::TermNode = terms[index];
@@ -81,5 +83,6 @@ public machine matches_conclusion(
                 Conclusion::Application { declaration, arguments } -> application_of(terms, handle, declaration, arguments)
             }
         }
-    }
+    };
+    outcome
 }

@@ -56,10 +56,18 @@ machine check_format_exact(
     expected: @[u8]
 ) -> bool8 {
     let second_value: |fmt|::FormatResult = |fmt|::format_text(input, @mutable bufs.ws, @mutable bufs.out1[..]);
-    transition second_value.ok && second_value.out_len <= 4096 && |st|::spans_eq(@bufs.out1[..], 0, second_value.out_len, expected, 0, expected.length) {
+    let outcome: bool8 = match second_value.ok && second_value.out_len <= 4096 && |st|::spans_eq(
+            @bufs.out1[..],
+            0,
+            second_value.out_len,
+            expected,
+            0,
+            expected.length
+        ) {
         true -> check_idem(bufs, second_value.out_len, expected),
         _ -> false
-    }
+    };
+    outcome
 
     machine check_idem(
         bufs: @mutable FormatTestBufs,
@@ -78,14 +86,15 @@ machine contains_bytes(
     hay_len: u64,
     needle: @[u8]
 ) -> bool8 {
-    transition needle.length == 0 {
+    let outcome: bool8 = match needle.length == 0 {
         true -> true,
         _ ->
             match hay_len <= hay.length && needle.length <= hay_len {
                 true -> scan(hay, hay_len - needle.length, needle, 0),
                 _ -> false
             }
-    }
+    };
+    outcome
 
     machine scan(
         hay: @[u8],
@@ -96,15 +105,16 @@ machine contains_bytes(
         requires index <= max_i, max_i < hay.length
         terminates by max_i - index
     {
-        transition |st|::spans_eq(hay, index, needle.length, needle, 0, needle.length) {
+        let outcome: bool8 = match |st|::spans_eq(hay, index, needle.length, needle, 0, needle.length) {
             true -> true,
             _ -> {
-                transition index < max_i {
+                match index < max_i {
                     true -> scan(hay, max_i, needle, index + 1),
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

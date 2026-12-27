@@ -51,8 +51,9 @@ machine all_callable_binders_supported_loop(
     param_index: u64
 ) -> bool8
     requires param_index <= parameter_kinds.length
-    terminates by parameter_kinds.length - param_index {
-    transition param_index < parameter_kinds.length {
+    terminates by parameter_kinds.length - param_index
+{
+    let outcome: bool8 = match param_index < parameter_kinds.length {
         false -> true,
         true -> {
             let kind: u8 = parameter_kinds[param_index];
@@ -61,7 +62,8 @@ machine all_callable_binders_supported_loop(
                 true -> all_callable_binders_supported_loop(parameter_kinds, param_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `bind_callable_parameter` pre-binding validation.
@@ -69,16 +71,19 @@ public machine classify_callable_parameter_binding(
     parameter_kinds: @[u8],
     argument_count: u64
 ) -> u8 {
-    match (parameter_kinds.length != argument_count) {
-    true -> BIND_CALLABLE_ARITY_MISMATCH,
-    false -> match (parameter_kinds.length == 0u64) {
-    true -> BIND_CALLABLE_SKIP_EMPTY,
-    false -> match (!all_callable_binders_supported_loop(parameter_kinds, 0u64)) {
-    true -> BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER,
-    false -> BIND_CALLABLE_OK
-}
-}
-}
+    let outcome: u8 = match (parameter_kinds.length != argument_count) {
+        true -> BIND_CALLABLE_ARITY_MISMATCH,
+        false ->
+            match (parameter_kinds.length == 0u64) {
+                true -> BIND_CALLABLE_SKIP_EMPTY,
+                false ->
+                    match (!all_callable_binders_supported_loop(parameter_kinds, 0u64)) {
+                        true -> BIND_CALLABLE_SKIP_UNSUPPORTED_BINDER,
+                        false -> BIND_CALLABLE_OK
+                    }
+            }
+    };
+    outcome
 }
 
 machine all_value_binders_loop(
@@ -86,8 +91,9 @@ machine all_value_binders_loop(
     param_index: u64
 ) -> bool8
     requires param_index <= parameter_kinds.length
-    terminates by parameter_kinds.length - param_index {
-    transition param_index < parameter_kinds.length {
+    terminates by parameter_kinds.length - param_index
+{
+    let outcome: bool8 = match param_index < parameter_kinds.length {
         false -> true,
         true -> {
             let kind: u8 = parameter_kinds[param_index];
@@ -96,7 +102,8 @@ machine all_value_binders_loop(
                 true -> all_value_binders_loop(parameter_kinds, param_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_unique_requirement_row_loop(
@@ -107,8 +114,9 @@ machine find_unique_requirement_row_loop(
     matched_index: u64
 ) -> SelectionResult
     requires row_index <= rows.length, matched_index <= rows.length
-    terminates by rows.length - row_index {
-    transition row_index < rows.length {
+    terminates by rows.length - row_index
+{
+    let outcome: SelectionResult = match row_index < rows.length {
         false ->
             match found_count == 1u64 && matched_index < rows.length {
                 false -> SelectionResult {
@@ -147,7 +155,8 @@ machine find_unique_requirement_row_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `requirements::selections` cheap-first validation:
@@ -158,7 +167,7 @@ public machine select_implementation_requirement_row(
     requirement_parameter_kinds: @[u8],
     implementation_rows: @[ImplementationRowEntry]
 ) -> SelectionResult {
-    match {
+    let outcome: SelectionResult = match {
         check.lifetime_parameter_count != 0u64 || check.conformance_bound_count != 0u64 ->
             SelectionResult {
                 status: SELECTION_INVALID_BINDERS,
@@ -172,7 +181,8 @@ public machine select_implementation_requirement_row(
                 realization_state: 0u64
             },
         _ -> find_unique_requirement_row_loop(implementation_rows, 0u64, check.requirement_symbol, 0u64, 0u64)
-    }
+    };
+    outcome
 }
 
 machine any_argument_has_application_loop(
@@ -180,15 +190,17 @@ machine any_argument_has_application_loop(
     arg_index: u64
 ) -> bool8
     requires arg_index <= arguments.length
-    terminates by arguments.length - arg_index {
-    transition arg_index < arguments.length {
+    terminates by arguments.length - arg_index
+{
+    let outcome: bool8 = match arg_index < arguments.length {
         false -> false,
         true ->
             match arguments[arg_index].has_application {
                 true -> true,
                 false -> any_argument_has_application_loop(arguments, arg_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors the fast-path guard in `apply_requirement` that skips cloning
@@ -205,7 +217,7 @@ public machine should_close_machine_or_proof_argument(
     parameter_kind: u8,
     argument: StaticArgumentSummary
 ) -> bool8 {
-    match {
+    transition {
         !argument.has_application -> false,
         parameter_kind == PARAMETER_KIND_MACHINE -> true,
         parameter_kind == PARAMETER_KIND_PROOF -> !argument.has_const_literal && !argument.has_evidence_projection,
@@ -217,13 +229,14 @@ public machine should_close_machine_or_proof_argument(
 public machine is_single_plain_selected_argument(
     arguments: @[StaticArgumentSummary]
 ) -> bool8 {
-    match arguments.length == 1u64 {
+    let outcome: bool8 = match arguments.length == 1u64 {
         false -> false,
         true -> {
             let selected: StaticArgumentSummary = arguments[0u64];
             !selected.has_application && !selected.has_const_literal && !selected.has_evidence_projection
         }
-    }
+    };
+    outcome
 }
 
 public const APPLY_REQ_REWRITE_IMPL_PARAM: u8 = 0u8;
@@ -249,7 +262,7 @@ public machine classify_requirement_application_fast_path(
     summary: RequirementDispatchSummary
 ) -> u8 {
     let parameterless_sig: bool8 = summary.has_trait_signature && !summary.owner_has_parameters && !summary.requirement_has_parameters;
-    match {
+    transition {
         parameterless_sig && summary.single_arg_is_impl_param -> APPLY_REQ_REWRITE_IMPL_PARAM,
         parameterless_sig && !summary.owner_is_boundary && summary.single_arg_is_conformance -> APPLY_REQ_REWRITE_CONFORMANCE,
         summary.has_valid_requirement_ref -> APPLY_REQ_SCOPE_FROM_REFERENCE,
@@ -270,8 +283,9 @@ machine collect_closure_indices_loop(
     requires cursor <= arguments.length
     requires written <= out_indices.length
     ensures result <= out_indices.length
-    terminates by arguments.length - cursor {
-    transition cursor < arguments.length {
+    terminates by arguments.length - cursor
+{
+    let outcome: u64 = match cursor < arguments.length {
         false -> written,
         true -> {
             let closes: bool8 = should_close_machine_or_proof_argument(parameter_kinds[cursor], arguments[cursor]);
@@ -283,7 +297,8 @@ machine collect_closure_indices_loop(
                 false -> collect_closure_indices_loop(parameter_kinds, arguments, cursor + 1u64, out_indices, written)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors the zero-TypeParameter-clone index scan in `apply_requirement`:
@@ -293,11 +308,13 @@ public machine collect_machine_or_proof_closure_indices(
     arguments: @[StaticArgumentSummary],
     out_indices: @mutable [u64]
 ) -> u64
-    ensures result <= out_indices.length {
-    match parameter_kinds.length == arguments.length && any_argument_has_application_loop(arguments, 0u64) {
+    ensures result <= out_indices.length
+{
+    let outcome: u64 = match parameter_kinds.length == arguments.length && any_argument_has_application_loop(arguments, 0u64) {
         false -> 0u64,
         true -> collect_closure_indices_loop(parameter_kinds, arguments, 0u64, out_indices, 0u64)
-    }
+    };
+    outcome
 }
 
 public const SYMBOL_KIND_TYPE_PARAMETER: u8 = 0u8;
@@ -326,7 +343,7 @@ public machine classify_requirement_receiver_probe(
     symbol_valid: bool8,
     symbol_kind: u8
 ) -> u8 {
-    match {
+    transition {
         !symbol_valid -> RECEIVER_PROBE_NONE,
         symbol_kind == SYMBOL_KIND_CONST -> RECEIVER_PROBE_CONST_RECORD,
         symbol_kind == SYMBOL_KIND_TRAIT -> RECEIVER_PROBE_BOUNDARY_TRAIT,

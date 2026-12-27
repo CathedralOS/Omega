@@ -183,13 +183,14 @@ machine bvc_alloc(
     st: @mutable BvcEmitState
 ) -> u32 {
     let id: u32 = st.next_vreg;
-    match id < 4294967295u32 {
+    let outcome: u32 = match id < 4294967295u32 {
         true -> {
             st.next_vreg = id + 1u32;
             id
         },
         false -> id
-    }
+    };
+    outcome
 }
 
 machine bvc_push_inst(
@@ -198,14 +199,15 @@ machine bvc_push_inst(
     inst: BvcInst
 ) -> u8 {
     let index: u64 = st.inst_len;
-    match index >= insts.length {
+    let outcome: u8 = match index >= insts.length {
         true -> BVC_ERR_CAPACITY,
         false -> {
             insts[index] = inst;
             st.inst_len = index + 1u64;
             BVC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine bvc_push_def(
@@ -218,7 +220,7 @@ machine bvc_push_def(
     is_address: bool8
 ) -> u8 {
     let index: u64 = st.def_len;
-    match index >= defs.length {
+    let outcome: u8 = match index >= defs.length {
         true -> BVC_ERR_CAPACITY,
         false -> {
             defs[index] = BvcScalarDef {
@@ -231,7 +233,8 @@ machine bvc_push_def(
             st.def_len = index + 1u64;
             BVC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine bvc_push_pending_op(
@@ -241,7 +244,7 @@ machine bvc_push_pending_op(
     work_count: u64
 ) -> u8 {
     let index: u64 = st.pending_op_len;
-    match index >= pending_ops.length {
+    let outcome: u8 = match index >= pending_ops.length {
         true -> BVC_ERR_CAPACITY,
         false -> {
             pending_ops[index] = operation;
@@ -254,7 +257,8 @@ machine bvc_push_pending_op(
             };
             BVC_OK
         }
-    }
+    };
+    outcome
 }
 
 machine resolve_def_loop(
@@ -265,8 +269,9 @@ machine resolve_def_loop(
 ) -> BvcResolvedScalar
     requires limit <= defs.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: BvcResolvedScalar = match index < limit {
         false -> BvcResolvedScalar {
                 found: false,
                 vreg: 0u32,
@@ -285,7 +290,8 @@ machine resolve_def_loop(
                 false -> resolve_def_loop(defs, limit, index + 1u64, target_value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_def(
@@ -304,7 +310,7 @@ machine norm_key(
     keys: BvcConstraintKeys,
     norm: u64
 ) -> u32 {
-    match {
+    transition {
         norm == |aps|::NORM_COPY_I64 -> keys.copy_i64,
         norm == |aps|::NORM_ZEXT_U8 -> keys.zero_ext_u8,
         norm == |aps|::NORM_ZEXT_U16 -> keys.zero_ext_u16,
@@ -324,7 +330,7 @@ machine emit_const_u64(
     value: u64
 ) -> BvcVregRes {
     let key: u32 = st.keys.materialize_i64;
-    match key == 0u32 {
+    let outcome: BvcVregRes = match key == 0u32 {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
         false -> {
             let out: u32 = bvc_alloc(st);
@@ -344,7 +350,8 @@ machine emit_const_u64(
             );
             BvcVregRes { status: state, vreg: out, aliased: false }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_cmp_and_mat(
@@ -357,7 +364,7 @@ machine emit_cmp_and_mat(
 ) -> BvcVregRes {
     let k_cmp: u32 = st.keys.compare_i64;
     let k_mat: u32 = st.keys.materialize_boolean;
-    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
+    let outcome: BvcVregRes = match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
         false -> {
             let s0: u8 = bvc_push_inst(
@@ -396,7 +403,8 @@ machine emit_cmp_and_mat(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_cmp_zero_and_mat(
@@ -408,7 +416,7 @@ machine emit_cmp_zero_and_mat(
 ) -> BvcVregRes {
     let k_cmp: u32 = st.keys.compare_i64_zero;
     let k_mat: u32 = st.keys.materialize_boolean;
-    match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > |bvc|::MAT_NE {
+    let outcome: BvcVregRes = match k_cmp == 0u32 || k_mat == 0u32 || mat_kind > |bvc|::MAT_NE {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
         false -> {
             let s0: u8 = bvc_push_inst(
@@ -447,7 +455,8 @@ machine emit_cmp_zero_and_mat(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_normalize_carrier(
@@ -458,7 +467,7 @@ machine emit_normalize_carrier(
     scalar_type: |aps|::ScalarTypeDesc
 ) -> BvcVregRes {
     let norm: u64 = |aps|::integer_carrier_normalization(scalar_type);
-    match norm == |aps|::NORM_COPY_I64 {
+    let outcome: BvcVregRes = match norm == |aps|::NORM_COPY_I64 {
         true -> BvcVregRes { status: BVC_OK, vreg: input, aliased: true },
         false ->
             match norm == |aps|::NORM_NONE || norm > 8u64 {
@@ -488,7 +497,8 @@ machine emit_normalize_carrier(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -510,13 +520,14 @@ machine bvc_finish_def(
     result_type: |aps|::ScalarTypeDesc,
     prev: BvcVregRes
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    let outcome: BvcVregRes = match prev.status != BVC_OK {
         true -> prev,
         false -> {
             let sd: u8 = bvc_push_def(st, defs, result_value, prev.vreg, result_def_site, result_type, false);
             BvcVregRes { status: sd, vreg: prev.vreg, aliased: false }
         }
-    }
+    };
+    outcome
 }
 
 machine step_const_u64(
@@ -526,7 +537,7 @@ machine step_const_u64(
     operation: u64,
     value: u64
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> emit_const_u64(st, insts, operation, value)
     }
@@ -541,7 +552,7 @@ machine step_cmp_and_mat(
     rhs: u32,
     mat_kind: u64
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> emit_cmp_and_mat(st, insts, operation, lhs, rhs, mat_kind)
     }
@@ -559,7 +570,7 @@ machine emit_mixed_integer(
 ) -> BvcVregRes {
     let types_ok: bool8 = spec.left_type.tag == |aps|::SCALAR_INT && spec.right_type.tag == |aps|::SCALAR_INT && !left_is_addr && !right_is_addr
         && spec.left_type.bits > 0u64 && spec.left_type.bits <= 64u64 && spec.right_type.bits > 0u64 && spec.right_type.bits <= 64u64 && spec.predicate <= |bvc|::PRED_LESS_OR_EQUAL;
-    match !types_ok {
+    let selected_outcome: BvcVregRes = match !types_ok {
         true -> bvc_err(BVC_ERR_CUSTODY),
         false -> {
             let nl: BvcVregRes = emit_normalize_carrier(st, insts, spec.operation, left_reg, spec.left_type);
@@ -610,7 +621,8 @@ machine emit_mixed_integer(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine check_live_static_operands(
@@ -638,14 +650,15 @@ machine check_live_static_operands(
 machine bvc_scalar_tag(
     desc: |aps|::ScalarTypeDesc
 ) -> u64 {
-    match desc.tag == |aps|::SCALAR_BOOL {
+    let outcome: u64 = match desc.tag == |aps|::SCALAR_BOOL {
         true -> |bvc|::SCALAR_BOOL,
         false ->
             match desc.tag == |aps|::SCALAR_INT {
                 true -> |bvc|::SCALAR_INT,
                 false -> |bvc|::SCALAR_OTHER
             }
-    }
+    };
+    outcome
 }
 
 machine emit_cmp_imm_and_mat(
@@ -658,7 +671,7 @@ machine emit_cmp_imm_and_mat(
 ) -> BvcVregRes {
     let k_ci: u32 = st.keys.compare_i64_immediate;
     let k_mat: u32 = st.keys.materialize_boolean;
-    match k_ci == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
+    let outcome: BvcVregRes = match k_ci == 0u32 || k_mat == 0u32 || mat_kind > 4u64 {
         true -> bvc_err(BVC_ERR_CUSTODY),
         false -> {
             let s0: u8 = bvc_push_inst(
@@ -697,7 +710,8 @@ machine emit_cmp_imm_and_mat(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_boolean_immediate_compare(
@@ -721,8 +735,10 @@ machine emit_boolean_immediate_compare(
         spec.left_has_internal_shape,
         spec.predicate
     );
-    match !op_res.found || !const_ok || !scalar_desc_eq(op_res.scalar_type, spec.left_type) || !scalar_desc_eq(spec.left_type, spec.right_type)
-            || !sgn.ok {
+    let selected_outcome: BvcVregRes = match !op_res.found || !const_ok || !scalar_desc_eq(op_res.scalar_type, spec.left_type) || !scalar_desc_eq(
+            spec.left_type,
+            spec.right_type
+        ) || !sgn.ok {
         true -> bvc_err(BVC_ERR_CUSTODY),
         false -> {
             let plan: |bvc|::ImmediateComparePlan = |bvc|::plan_immediate_compare(
@@ -740,7 +756,8 @@ machine emit_boolean_immediate_compare(
             };
             bvc_finish_def(st, defs, spec.result_value, spec.result_def_site, spec.result_type, outcome)
         }
-    }
+    };
+    selected_outcome
 }
 
 machine emit_boolean_register_compare(
@@ -758,7 +775,7 @@ machine emit_boolean_register_compare(
         spec.left_has_internal_shape,
         spec.predicate
     );
-    match {
+    let selected_outcome: BvcVregRes = match {
         !rl.found || !rr.found || !scalar_desc_eq(rl.scalar_type, spec.left_type) || !scalar_desc_eq(rr.scalar_type, spec.right_type) ->
             bvc_err(BVC_ERR_CUSTODY),
         !scalar_desc_eq(rl.scalar_type, rr.scalar_type) -> emit_mixed_integer(st, insts, defs, spec, rl.vreg, rr.vreg, rl.is_address, rr.is_address),
@@ -767,7 +784,8 @@ machine emit_boolean_register_compare(
             let outcome: BvcVregRes = emit_cmp_and_mat(st, insts, spec.operation, rl.vreg, rr.vreg, |bvc|::materialize_comparison(spec.predicate, sgn.signed));
             bvc_finish_def(st, defs, spec.result_value, spec.result_def_site, spec.result_type, outcome)
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine emit_boolean_value(
@@ -776,7 +794,7 @@ public machine emit_boolean_value(
     defs: @mutable [BvcScalarDef],
     spec: BooleanValueSpec
 ) -> BvcVregRes {
-    match {
+    let selected_outcome: BvcVregRes = match {
         !spec.has_row_result || spec.result_type.tag != |aps|::SCALAR_BOOL -> bvc_err(BVC_ERR_CUSTODY),
         spec.op_kind == BVC_OP_BOOLEAN_NOT -> {
             let cur_len: u64 = st.def_len;
@@ -806,7 +824,8 @@ public machine emit_boolean_value(
         },
         spec.has_immediate_fold -> emit_boolean_immediate_compare(st, insts, defs, spec),
         _ -> emit_boolean_register_compare(st, insts, defs, spec)
-    }
+    };
+    selected_outcome
 }
 
 machine emit_branch_immediate_comparison(
@@ -826,7 +845,7 @@ machine emit_branch_immediate_comparison(
     };
     let k_z: u32 = st.keys.compare_i64_zero;
     let k_i: u32 = st.keys.compare_i64_immediate;
-    match {
+    let outcome: u8 = match {
         !op_res.found || !const_ok || !scalar_desc_eq(op_res.scalar_type, spec.left_type) -> BVC_ERR_UNSUPPORTED_SHAPE,
         spec.immediate_value == 0u64 && k_z == 0u32 -> {
             st.branch_compare_inverted = spec.immediate_invert_branch;
@@ -870,7 +889,8 @@ machine emit_branch_immediate_comparison(
                 }
             )
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_branch_comparison(
@@ -886,7 +906,7 @@ public machine emit_branch_comparison(
         spec.left_has_internal_shape,
         spec.predicate
     );
-    match {
+    let outcome: u8 = match {
         !spec.has_row_result || spec.op_kind != BVC_OP_COMPARE || spec.result_type.tag != |aps|::SCALAR_BOOL || !scalar_desc_eq(spec.left_type, spec.right_type) || !sgn.ok ->
             BVC_ERR_UNSUPPORTED_SHAPE,
         allow_static_fold && spec.has_static_fold -> {
@@ -943,7 +963,8 @@ public machine emit_branch_comparison(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine contains_u64_loop(
@@ -954,15 +975,17 @@ machine contains_u64_loop(
 ) -> bool8
     requires limit <= array.length
     requires index <= limit
-    terminates by limit - index {
-    match index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true ->
             match array[index] == target {
                 true -> true,
                 false -> contains_u64_loop(array, limit, index + 1u64, target)
             }
-    }
+    };
+    outcome
 }
 
 machine merge_not_rows_loop(
@@ -973,8 +996,9 @@ machine merge_not_rows_loop(
     counts: @mutable BvcProvenanceCounts
 ) -> u8
     requires index <= not_rows.length
-    terminates by not_rows.length - index {
-    match index < not_rows.length {
+    terminates by not_rows.length - index
+{
+    let outcome: u8 = match index < not_rows.length {
         false -> BVC_OK,
         true -> {
             let row: BvcProvenanceRow = not_rows[index];
@@ -1013,7 +1037,8 @@ machine merge_not_rows_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine merge_static_branch_provenance(
@@ -1024,7 +1049,7 @@ public machine merge_static_branch_provenance(
     counts: @mutable BvcProvenanceCounts
 ) -> u8 {
     let state: u8 = merge_not_rows_loop(not_rows, 0u64, ops, vals, counts);
-    match state != BVC_OK {
+    let outcome: u8 = match state != BVC_OK {
         true -> state,
         false ->
             match not_rows.length == 0u64 {
@@ -1049,7 +1074,8 @@ public machine merge_static_branch_provenance(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1073,7 +1099,7 @@ machine ieee_and(
     rhs: u32
 ) -> BvcVregRes {
     let comp: BvcVregRes = ieee_not(st, insts, operation, lhs);
-    match comp.status != BVC_OK {
+    transition comp.status != BVC_OK {
         true -> comp,
         false -> emit_cmp_and_mat(st, insts, operation, comp.vreg, rhs, |bvc|::MAT_U64_LT)
     }
@@ -1087,7 +1113,7 @@ machine ieee_or(
     rhs: u32
 ) -> BvcVregRes {
     let comp: BvcVregRes = ieee_not(st, insts, operation, lhs);
-    match comp.status != BVC_OK {
+    transition comp.status != BVC_OK {
         true -> comp,
         false -> emit_cmp_and_mat(st, insts, operation, comp.vreg, rhs, |bvc|::MAT_U64_LE)
     }
@@ -1102,7 +1128,7 @@ machine ieee_is_zero(
     sign: u32
 ) -> BvcVregRes {
     let position: BvcVregRes = emit_cmp_and_mat(st, insts, operation, value, zero, |bvc|::MAT_EQ);
-    match position.status != BVC_OK {
+    let outcome: BvcVregRes = match position.status != BVC_OK {
         true -> position,
         false -> {
             let neg: BvcVregRes = emit_cmp_and_mat(st, insts, operation, value, sign, |bvc|::MAT_EQ);
@@ -1111,7 +1137,8 @@ machine ieee_is_zero(
                 false -> ieee_or(st, insts, operation, position.vreg, neg.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ieee_signed_bits(
@@ -1121,7 +1148,7 @@ machine ieee_signed_bits(
     value: u32,
     is_f64: bool8
 ) -> BvcVregRes {
-    match is_f64 {
+    let outcome: BvcVregRes = match is_f64 {
         true -> BvcVregRes { status: BVC_OK, vreg: value, aliased: true },
         false -> {
             let key: u32 = st.keys.copy_i64;
@@ -1147,7 +1174,8 @@ machine ieee_signed_bits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ieee_ordered(
@@ -1160,7 +1188,7 @@ machine ieee_ordered(
     neg_inf: u32
 ) -> BvcVregRes {
     let position: BvcVregRes = emit_cmp_and_mat(st, insts, operation, signed_val, pos_inf, |bvc|::MAT_I64_LE);
-    match position.status != BVC_OK {
+    let outcome: BvcVregRes = match position.status != BVC_OK {
         true -> position,
         false -> {
             let neg: BvcVregRes = emit_cmp_and_mat(st, insts, operation, raw, neg_inf, |bvc|::MAT_U64_LE);
@@ -1169,7 +1197,8 @@ machine ieee_ordered(
                 false -> ieee_and(st, insts, operation, position.vreg, neg.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_ieee_signed_bits(
@@ -1180,7 +1209,7 @@ machine step_ieee_signed_bits(
     bits_reg: u32,
     is_f64: bool8
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_signed_bits(st, insts, operation, bits_reg, is_f64)
     }
@@ -1196,7 +1225,7 @@ machine step_ieee_ordered(
     pinf_reg: u32,
     ninf_reg: u32
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_ordered(st, insts, operation, bits_reg, signed_reg, pinf_reg, ninf_reg)
     }
@@ -1211,7 +1240,7 @@ machine step_ieee_is_zero(
     zero_reg: u32,
     sign_reg: u32
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_is_zero(st, insts, operation, bits_reg, zero_reg, sign_reg)
     }
@@ -1225,7 +1254,7 @@ machine step_ieee_and(
     lhs: u32,
     rhs: u32
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_and(st, insts, operation, lhs, rhs)
     }
@@ -1239,7 +1268,7 @@ machine step_ieee_or(
     lhs: u32,
     rhs: u32
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_or(st, insts, operation, lhs, rhs)
     }
@@ -1252,7 +1281,7 @@ machine step_ieee_not(
     operation: u64,
     value: u32
 ) -> BvcVregRes {
-    match prev.status != BVC_OK {
+    transition prev.status != BVC_OK {
         true -> prev,
         false -> ieee_not(st, insts, operation, value)
     }
@@ -1300,7 +1329,7 @@ public machine emit_ieee_float_compare(
     let rr: BvcResolvedScalar = resolve_def(defs, cur_len, spec.right_value);
     let valid: bool8 = spec.has_row_result && spec.result_type.tag == |aps|::SCALAR_BOOL && spec.relation <= |aps|::FLOAT_REL_GE && rl.found && rr.found
         && rl.scalar_type.tag == expected_tag && rr.scalar_type.tag == expected_tag;
-    match !valid {
+    let outcome: BvcVregRes = match !valid {
         true -> bvc_err(BVC_ERR_CUSTODY),
         false -> {
             let swap: bool8 = spec.relation == |aps|::FLOAT_REL_GT || spec.relation == |aps|::FLOAT_REL_GE;
@@ -1345,7 +1374,8 @@ public machine emit_ieee_float_compare(
                 _ -> emit_ieee_finish_ordered_lt(st, insts, defs, spec, zero.vreg, ls.vreg, rs.vreg, ord.vreg, eq.vreg)
             }
         }
-    }
+    };
+    outcome
 }
 
 // ============================================================================
@@ -1363,7 +1393,7 @@ public machine emit_integer_conversion(
     let cur_len: u64 = st.def_len;
     let inp: BvcResolvedScalar = resolve_def(defs, cur_len, spec.operand_value);
     let kind_ok: bool8 = spec.conversion_kind <= |aps|::CONV_REP_VIEW && (spec.conversion_kind == |aps|::CONV_REP_VIEW || spec.source_type.tag == |aps|::SCALAR_INT);
-    match !spec.has_row_result || !kind_ok || !inp.found || !scalar_desc_eq(inp.scalar_type, spec.source_type) {
+    let selected_outcome: BvcVregRes = match !spec.has_row_result || !kind_ok || !inp.found || !scalar_desc_eq(inp.scalar_type, spec.source_type) {
         true -> BvcVregRes {
                 status: BVC_ERR_UNSUPPORTED_SHAPE,
                 vreg: 0u32,
@@ -1438,5 +1468,6 @@ public machine emit_integer_conversion(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }

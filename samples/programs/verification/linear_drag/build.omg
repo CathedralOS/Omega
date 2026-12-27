@@ -53,6 +53,11 @@ machine compare_steps(
     transition {
         speed > direct + 66 || direct > speed + 66 -> (false),
         remaining == 0 -> (true),
-        _ -> compare_steps(remaining - 1, |drag|::step(speed, divisor), divisor)
+        _ -> compare_steps_advance(remaining, speed, divisor)
     }
+
+    machine compare_steps_advance(remaining: u64, speed: u64, divisor: u64) -> bool8
+    requires remaining <= 128, speed <= 120000, divisor >= 1000000000
+    terminates by remaining
+        requires remaining != 0 { compare_steps(remaining - 1, |drag|::step(speed, divisor), divisor) }
 }

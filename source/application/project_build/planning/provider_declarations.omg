@@ -43,7 +43,7 @@ public machine collect_missing_root_providers(
     let length: u64 = build.source_length;
     let import_count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
         build.files[0].source.start != 0 || build.files[0].source.len != length -> false,
@@ -63,7 +63,8 @@ public machine collect_missing_root_providers(
                 extras,
                 0
             )
-    }
+    };
+    outcome
 
     machine collect_missing_rows(
         source: @[u8],
@@ -83,12 +84,12 @@ public machine collect_missing_root_providers(
         requires index <= policy.requests.count
         terminates by policy.requests.count - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == policy.requests.count -> true,
             index >= policy_rows.length -> false,
             _ -> {
                 let row: |providers|::Selection = policy_rows[index];
-                transition !|providers|::applies(row, policy.target) {
+                match !|providers|::applies(row, policy.target) {
                     true ->
                         collect_missing_rows(
                             source,
@@ -127,7 +128,7 @@ public machine collect_missing_root_providers(
                             @mutable selected_owners[..],
                             @mutable selected_packages[..]
                         );
-                        transition !ok {
+                        match !ok {
                             true ->
                                 collect_missing_rows(
                                     source,
@@ -170,7 +171,7 @@ public machine collect_missing_root_providers(
                                             extras
                                         )
                                 };
-                                transition ready {
+                                match ready {
                                     false -> false,
                                     true ->
                                         collect_missing_rows(
@@ -193,7 +194,8 @@ public machine collect_missing_root_providers(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -209,9 +211,9 @@ machine enqueue_missing_operand(
 ) -> bool8
     reaches |vm|::OsPageMemory
 {
-    transition {
+    let outcome: bool8 = match {
         selected_header.package_count == 1 && selected_header.count == 0 -> {
-            transition selected_packages.length == 0 {
+            match selected_packages.length == 0 {
                 true -> false,
                 false -> {
                     let pending: |authored|::PendingPackage = selected_packages[0];
@@ -222,7 +224,7 @@ machine enqueue_missing_operand(
                     let edges_slice: @[|graph|::PackageDependencyEdge] = |packages|::edges_slice(packages_bufs);
                     let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
-                    transition {
+                    match {
                         selected_header.used > selected_paths.length -> false,
                         root.len == 0 || path.len <= 4 -> true,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
@@ -237,14 +239,14 @@ machine enqueue_missing_operand(
                                 @closure.root,
                                 @selected_paths[root.start..root_end]
                             );
-                            transition at >= closure.length || at >= edges_slice.length {
+                            match at >= closure.length || at >= edges_slice.length {
                                 true -> false,
                                 false -> {
                                     let target: |graph|::PackageKeyDigest = edges_slice[at].target;
                                     let owner: u64 = 1 +| |graph|::binary_search_package(@pkg_slice[..closure.count], @target);
                                     let stem_len: u64 = path.len -| 4;
                                     let stem_end: u64 = path.start +| stem_len;
-                                    transition owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
+                                    match owner > closure.count || stem_end < path.start || stem_end > selected_paths.length {
                                         true -> false,
                                         false -> {
                                             let stem: @[u8] = @selected_paths[path.start..stem_end];
@@ -259,11 +261,11 @@ machine enqueue_missing_operand(
             }
         },
         selected_header.count == 1 && selected_header.package_count == 0 -> {
-            transition selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed {
+            match selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed {
                 true -> true,
                 false -> {
                     let rel_path: @[u8] = |imports|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
-                    transition rel_path.length <= 4 {
+                    match rel_path.length <= 4 {
                         true -> true,
                         false -> {
                             let stem: @[u8] = @rel_path[..rel_path.length - 4];
@@ -274,7 +276,8 @@ machine enqueue_missing_operand(
             }
         },
         _ -> true
-    }
+    };
+    outcome
 }
 
 public machine request_root_providers(
@@ -296,7 +299,7 @@ public machine request_root_providers(
     let length: u64 = build.source_length;
     let import_count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         !|symbols|::is_ok(resolved) || !resolved.has_file_selection -> false,
         count > policy_rows.length || length == 0 || length > build_pool.length || import_count > roots.imports.length || used > roots.members.length -> false,
@@ -317,7 +320,8 @@ public machine request_root_providers(
                 resolved,
                 0
             )
-    }
+    };
+    outcome
 
     machine request_rows(
         source: @[u8],
@@ -337,7 +341,7 @@ public machine request_root_providers(
         requires index <= policy.requests.count
         terminates by policy.requests.count - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == policy.requests.count -> true,
             index >= policy_rows.length -> false,
             _ -> {
@@ -383,7 +387,8 @@ public machine request_root_providers(
                     index + 1
                 )
             }
-        }
+        };
+        outcome
     }
 
     machine request_members(
@@ -394,7 +399,7 @@ public machine request_root_providers(
         terminates by remaining
     {
         let slot: u64 = (member as u64) -| 1u64;
-        transition {
+        match {
             member == 0u32 || remaining == 0u32 || member > resolved.symbol_count || slot >= resolved.symbol_kind.length || slot >= resolved.machine_bodies.length -> {},
             _ -> {
                 match |symbols|::symbol_kind_get(resolved, slot) == |symbols|::KIND_MACHINE {
@@ -412,7 +417,7 @@ public machine request_root_providers(
                 };
                 request_members(resolved, |symbols|::next_sibling_symbol(resolved, member), remaining - 1u32)
             }
-        }
+        };
     }
 }
 
@@ -436,7 +441,7 @@ public machine bind(
     let policy: @|providers|::Targeted = @planning.providers;
     let count: u64 = policy.requests.count;
     let policy_rows: @[|providers|::Selection] = |providers|::rows_slice(policy_bufs);
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         pages.files.length == 0 || pages.workspace.retained == 0 || !|declarations|::owns_entry(@planning.validated, @build.files[0], @pages.files[0]) -> false,
         !|ir|::is_ok(program) || !|types|::is_ok(typed) || !|symbols|::is_ok(resolved) -> false,
@@ -479,7 +484,8 @@ public machine bind(
                     bound
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect(
@@ -501,12 +507,12 @@ machine collect(
     requires index <= policy.requests.count
     terminates by policy.requests.count - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == policy.requests.count -> true,
         index >= policy_rows.length -> false,
         _ -> {
             let row: |providers|::Selection = policy_rows[index];
-            transition !|providers|::applies(row, policy.target) {
+            match !|providers|::applies(row, policy.target) {
                 true ->
                     match |declarations|::row_metadata_valid(policy.target, row) {
                         true ->
@@ -541,7 +547,7 @@ machine collect(
                         product_pool,
                         resolved
                     );
-                    transition |declarations|::include(choices, policy.target, row, selected) {
+                    match |declarations|::include(choices, policy.target, row, selected) {
                         true ->
                             collect(
                                 build,
@@ -563,7 +569,8 @@ machine collect(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bind_choices(
@@ -576,11 +583,12 @@ machine bind_choices(
     requires index <= rows.length
     terminates by rows.length - index
 {
-    transition {
+    let outcome: bool8 = match {
         index == rows.length -> true,
         !|members|::bind(resolved, typed, program, rows[index].subject, rows[index].provider) -> false,
         _ -> bind_choices(rows, resolved, typed, program, index + 1)
-    }
+    };
+    outcome
 }
 
 machine lookup(
@@ -619,7 +627,7 @@ machine lookup_in_bindings(
     let length: u64 = build.source_length;
     let request: |types|::ProductOperands = row.request;
     let id: u64 = build.files[0].source_id.index;
-    transition {
+    let outcome: |declarations|::Resolution = match {
         length == 0 || length > build_pool.length || build.files[0].source.start != 0 || build.files[0].source.len != length ->
             |declarations|::Resolution::InvalidSubject,
         count > roots.imports.length || used > roots.members.length || total_count == 0 || total_count > pages.files.length ->
@@ -649,7 +657,7 @@ machine lookup_in_bindings(
             );
             let subject: u32 = subject_hit.symbol;
             let outer: u64 = (subject as u64) -| 1;
-            transition subject == 0 || outer >= resolved.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(resolved, outer) {
+            match subject == 0 || outer >= resolved.symbol_is_boundary_trait.length || !|symbols|::symbol_is_boundary_trait_get(resolved, outer) {
                 true -> |declarations|::Resolution::InvalidSubject,
                 false -> {
                     let provider_hit: OperandSymbol = resolve_operand(
@@ -669,11 +677,11 @@ machine lookup_in_bindings(
                     );
                     let provider: u32 = provider_hit.symbol;
                     let slot: u64 = (provider as u64) -| 1;
-                    transition provider == 0 || slot >= resolved.implementation_heads.length {
+                    match provider == 0 || slot >= resolved.implementation_heads.length {
                         true -> |declarations|::Resolution::InvalidProvider,
                         false -> {
                             let head: |symbols|::ImplementationHead = |symbols|::implementation_heads_get(resolved, slot);
-                            transition {
+                            match {
                                 head.source_id != provider_hit.page || head.name == 0 -> |declarations|::Resolution::InvalidProvider,
                                 head.selected_trait != subject && (head.qualifier != 0 || |symbols|::lookup_lexical(resolved, provider, head.name, |symbols|::NS_TYPE) != subject) ->
                                     |declarations|::Resolution::Mismatch,
@@ -684,7 +692,8 @@ machine lookup_in_bindings(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data OperandSymbol [copy] {
@@ -696,14 +705,15 @@ machine total_pages(
     pages: |sources|::ProductView
 ) -> u64 {
     let prepared: u64 = pages.workspace.prepared.file_count;
-    match prepared > pages.workspace.retained && prepared <= pages.files.length {
+    let outcome: u64 = match prepared > pages.workspace.retained && prepared <= pages.files.length {
         true -> prepared,
         false ->
             match pages.workspace.retained <= pages.files.length {
                 true -> pages.workspace.retained,
                 false -> pages.files.length
             }
-    }
+    };
+    outcome
 }
 
 machine resolve_operand(
@@ -743,7 +753,7 @@ machine resolve_operand_mode(
     let none: OperandSymbol = OperandSymbol { page: limit, symbol: 0 };
     let path: @[u8] = |imports|::text(source, |imports|::spelling(source, operand, names));
     let ordinal: u64 = |imports|::operand_import(source, build_id, 1, items, members, path);
-    transition {
+    let outcome: OperandSymbol = match {
         path.length == 0 || ordinal >= items.length -> none,
         _ -> {
             let route: |syntax|::Route = |syntax|::route(items[ordinal]);
@@ -752,7 +762,7 @@ machine resolve_operand_mode(
                 false -> @source[..0]
             };
             let member: @[u8] = |imports|::text(path, |imports|::member(path, alias));
-            transition member.length == 0 {
+            match member.length == 0 {
                 true -> none,
                 false -> {
                     mutable selected_header: |authored|::EntryImportsHeader = |authored|::entry_imports_header_empty();
@@ -761,7 +771,7 @@ machine resolve_operand_mode(
                     mutable selected_local_paths: [|custody|::TextSpan; 1];
                     mutable selected_owners: [u64; 1];
                     mutable selected_packages: [|authored|::PendingPackage; 1];
-                    transition !|imports|::request_operand_slices(
+                    match !|imports|::request_operand_slices(
                             source,
                             build_id,
                             1,
@@ -789,7 +799,7 @@ machine resolve_operand_mode(
                                 @selected_local_paths[..],
                                 @selected_packages[..]
                             );
-                            transition page_index >= limit || page_index > additional_bindings.length {
+                            match page_index >= limit || page_index > additional_bindings.length {
                                 true -> none,
                                 false -> {
                                     let symbol: u32 = match page_index == 0 {
@@ -804,7 +814,8 @@ machine resolve_operand_mode(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_operand_page(
@@ -818,9 +829,9 @@ machine find_operand_page(
     selected_local_paths: @[|custody|::TextSpan],
     selected_packages: @[|authored|::PendingPackage]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         selected_header.package_count == 1 && selected_header.count == 0 -> {
-            transition selected_packages.length == 0 {
+            match selected_packages.length == 0 {
                 true -> limit,
                 false -> {
                     let pending: |authored|::PendingPackage = selected_packages[0];
@@ -831,7 +842,7 @@ machine find_operand_page(
                     let aliases_slice: @[u8] = |packages|::aliases_slice(packages_bufs);
                     let root_end: u64 = root.start +| root.len;
                     let path_end: u64 = path.start +| path.len;
-                    transition {
+                    match {
                         root.len == 0 || path.len == 0 || selected_header.used > selected_paths.length -> limit,
                         root.start > selected_header.used || root.len > selected_header.used - root.start || path.start > selected_header.used || path.len > selected_header.used - path.start ->
                             limit,
@@ -845,7 +856,7 @@ machine find_operand_page(
                                 @closure.root,
                                 @selected_paths[root.start..root_end]
                             );
-                            transition at >= closure.length || at >= edges_slice.length {
+                            match at >= closure.length || at >= edges_slice.length {
                                 true -> limit,
                                 false -> {
                                     let target_key: |provenance|::PackageKeyIdentity = |provenance|::PackageKeyIdentity { digest: edges_slice[at].target.bytes };
@@ -860,13 +871,14 @@ machine find_operand_page(
         selected_header.count == 1 && selected_header.package_count == 0 -> {
             let is_toolchain: bool8 = selected_edges.length > 0 && selected_edges[0].target in |authored|::Target::Installed;
             let rel_path: @[u8] = |imports|::selected_path_slices(selected_header, selected_edges, selected_paths, selected_local_paths);
-            transition pages.files.length == 0 || rel_path.length == 0 {
+            match pages.files.length == 0 || rel_path.length == 0 {
                 true -> limit,
                 false -> find_unique_page(pages.files, pages_pool, limit, pages.files[0].package_identity, is_toolchain, rel_path, 0, limit)
             }
         },
         _ -> limit
-    }
+    };
+    outcome
 }
 
 machine find_unique_page(
@@ -882,7 +894,7 @@ machine find_unique_page(
     requires index <= limit
     terminates by limit - index
 {
-    transition {
+    let outcome: u64 = match {
         index == limit -> found,
         index >= files.length -> limit,
         _ -> {
@@ -896,7 +908,7 @@ machine find_unique_page(
                     }
             };
             let matches: bool8 = owner_matches && page_path_matches(file, pages_pool, is_toolchain, rel_path);
-            transition {
+            match {
                 matches && (found != limit || file.source_id.index != index) -> limit,
                 _ ->
                     find_unique_page(
@@ -914,7 +926,8 @@ machine find_unique_page(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine page_path_matches(
@@ -926,10 +939,10 @@ machine page_path_matches(
     let start: u64 = file.path.start;
     let byte_length: u64 = file.path.len;
     let direct: bool8 = start <= pool.length && byte_length <= pool.length - start && |targets|::bytes_eq(@pool[start..start + byte_length], rel_path);
-    transition direct {
+    let outcome: bool8 = match direct {
         true -> true,
         false -> {
-            transition is_toolchain {
+            match is_toolchain {
                 true -> false,
                 false -> {
                     mutable buffer: [u8; 4096];
@@ -949,7 +962,8 @@ machine page_path_matches(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_in_page(
@@ -962,7 +976,7 @@ machine lookup_in_page(
 ) -> u32 {
     let scope: u32 = page.module_scope;
     let module_slot: u64 = (scope as u64) -| 1;
-    transition {
+    let outcome: u32 = match {
         (!allow_headers_only && page.headers_only) || page.source_id != index || page.generation == 0 || (scope == |symbols|::ROOT_SYMBOL) != (index == 0) -> 0,
         scope == 0 || scope > resolved.symbol_count || module_slot >= |symbols|::MAX_SYMBOLS -> 0,
         (scope != |symbols|::ROOT_SYMBOL && |symbols|::symbol_kind_get(resolved, module_slot) != |symbols|::KIND_MODULE) || |symbols|::module_in_build_scope_get(resolved, module_slot) ->
@@ -971,7 +985,7 @@ machine lookup_in_page(
             let id: u32 = |symbols|::lookup_name_id(@resolved.names, member);
             let symbol: u32 = |symbols|::find_child_by_name_and_kind(resolved, scope, id, kind);
             let slot: u64 = (symbol as u64) -| 1;
-            transition {
+            match {
                 id == 0 || symbol <= |symbols|::ROOT_SYMBOL || symbol > resolved.symbol_count || slot >= |symbols|::MAX_SYMBOLS -> 0,
                 |symbols|::symbol_parent_get(resolved, slot) != scope || |symbols|::symbol_name_get(resolved, slot) != id || |symbols|::symbol_kind_get(resolved, slot) != kind ->
                     0,
@@ -985,5 +999,6 @@ machine lookup_in_page(
                 }
             }
         }
-    }
+    };
+    outcome
 }

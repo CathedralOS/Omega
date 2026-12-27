@@ -98,7 +98,7 @@ public machine integer_values_equal(
     lhs: SignedOrUnsigned,
     rhs: SignedOrUnsigned
 ) -> bool8 {
-    match lhs.is_signed {
+    let outcome: bool8 = match lhs.is_signed {
         true ->
             match rhs.is_signed {
                 true -> lhs.signed_val == rhs.signed_val,
@@ -109,7 +109,8 @@ public machine integer_values_equal(
                 true -> rhs.signed_val >= 0i64 && (rhs.signed_val as u64) == lhs.unsigned_val,
                 false -> lhs.unsigned_val == rhs.unsigned_val
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `order_cast.rs::cmp_integer_values`: returns -1i8 (Less), 0i8 (Equal), +1i8 (Greater).
@@ -119,7 +120,7 @@ public machine cmp_integer_values(
 ) -> i8 {
     let lo_neg: bool8 = lo.is_signed && lo.signed_val < 0i64;
     let hi_neg: bool8 = hi.is_signed && hi.signed_val < 0i64;
-    match lo_neg {
+    let outcome: i8 = match lo_neg {
         true ->
             match hi_neg {
                 true ->
@@ -155,7 +156,8 @@ public machine cmp_integer_values(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `correlated_rem.rs::u128_naf_weight` over a 128-bit magnitude `(lo, hi)`:
@@ -164,7 +166,7 @@ public machine u128_naf_weight(
     lo: u64,
     hi: u64
 ) -> u64 {
-    match lo == 0u64 && hi == 0u64 {
+    transition lo == 0u64 && hi == 0u64 {
         true -> 0u64,
         false -> naf_step(lo, hi, 0u64, 0u8, 0u64)
     }
@@ -174,15 +176,17 @@ public machine u128_naf_weight(
         hi: u64,
         bit_index: u64
     ) -> u8
-        ensures result <= 1u8 {
-        match bit_index < 64u64 {
+        ensures result <= 1u8
+    {
+        let outcome: u8 = match bit_index < 64u64 {
             true -> ((lo >> bit_index) & 1u64) as u8,
             false ->
                 match bit_index < 128u64 {
                     true -> ((hi >>(bit_index - 64u64)) & 1u64) as u8,
                     false -> 0u8
                 }
-        }
+        };
+        outcome
     }
 
     machine naf_step(
@@ -195,8 +199,9 @@ public machine u128_naf_weight(
         requires bit_index <= 129u64
         requires weight <= bit_index
         requires carry <= 1u8
-        terminates by 129u64 - bit_index {
-        transition bit_index < 129u64 {
+        terminates by 129u64 - bit_index
+    {
+        let outcome: u64 = match bit_index < 129u64 {
             true -> {
                 let bit: u8 = bit_at(lo, hi, bit_index);
                 let bwc: u8 = bit + carry;
@@ -215,7 +220,8 @@ public machine u128_naf_weight(
                 }
             },
             false -> weight
-        }
+        };
+        outcome
     }
 }
 
@@ -238,7 +244,7 @@ public machine quot_const_bound_route(
     divisor: i64
 ) -> QuotConstBoundPlan {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
-    match divisor == 0i64 || (cur_val == min_i64 && divisor == -1i64) {
+    let outcome: QuotConstBoundPlan = match divisor == 0i64 || (cur_val == min_i64 && divisor == -1i64) {
         true -> QuotConstBoundPlan {
                 ok: false,
                 route: QUOT_ROUTE_INVALID,
@@ -387,7 +393,8 @@ public machine quot_const_bound_route(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -401,13 +408,14 @@ public machine validate_chain_witness_arity(
     lit_axiom_present: @[bool8],
     defs_len: u64
 ) -> bool8 {
-    match !is_computational || def_axiom_count != lit_axiom_present.length {
+    let outcome: bool8 = match !is_computational || def_axiom_count != lit_axiom_present.length {
         true -> false,
         false -> {
             let lit_count: u64 = count_present(lit_axiom_present, 0u64, 0u64);
             def_axiom_count <= defs_len && lit_count == defs_len - def_axiom_count
         }
-    }
+    };
+    outcome
 
     machine count_present(
         flags: @[bool8],
@@ -415,8 +423,9 @@ public machine validate_chain_witness_arity(
         accumulator: u64
     ) -> u64
         requires index <= flags.length && accumulator <= index
-        terminates by flags.length - index {
-        transition index < flags.length {
+        terminates by flags.length - index
+    {
+        let outcome: u64 = match index < flags.length {
             true -> {
                 let next_acc: u64 = match flags[index] {
                     true -> accumulator + 1u64,
@@ -425,7 +434,8 @@ public machine validate_chain_witness_arity(
                 count_present(flags, index + 1u64, next_acc)
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -434,14 +444,15 @@ machine clamp_i64(
     lo: i64,
     hi: i64
 ) -> i64 {
-    match value < lo {
+    let outcome: i64 = match value < lo {
         true -> lo,
         false ->
             match value > hi {
                 true -> hi,
                 false -> value
             }
-    }
+    };
+    outcome
 }
 
 // Forward single-step bound propagation for exact/saturating/shift chain steps.
@@ -452,7 +463,7 @@ public machine chain_step_propagate_bound(
     carrier_min: i64,
     carrier_max: i64
 ) -> ChainBoundResult {
-    match operation.kind {
+    let selected_outcome: ChainBoundResult = match operation.kind {
         ChainOpKind::Add -> {
             let range_value: |vds|::CheckedI64Result = |vds|::binary_op_eval_i64(|vds|::BinaryOp::Add, cur_val, operation.operand);
             ChainBoundResult {
@@ -570,7 +581,8 @@ public machine chain_step_propagate_bound(
                 false -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
             },
         _ -> ChainBoundResult { ok: false, next_val: 0i64, next_lower: false }
-    }
+    };
+    selected_outcome
 }
 
 // =========================================================================
@@ -601,8 +613,9 @@ public machine known_divisible_get(
         index: u64
     ) -> KnownDivisibleLookup
         requires limit <= entries.length && index <= limit
-        terminates by limit - index {
-        transition index < limit {
+        terminates by limit - index
+    {
+        let outcome: KnownDivisibleLookup = match index < limit {
             true -> {
                 let entry: KnownDivisibleEntry = entries[index];
                 match entry.type_id == type_id && entry.value_id == value_id {
@@ -616,7 +629,8 @@ public machine known_divisible_get(
                 }
             },
             false -> KnownDivisibleLookup { found: false, ty_handle: 0u32, ev_handle: 0u32, slot: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -629,7 +643,7 @@ public machine known_divisible_insert_if_absent(
     ev_handle: u32
 ) -> bool8 {
     let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
-    match existing.found {
+    let outcome: bool8 = match existing.found {
         true -> true,
         false ->
             match table.len < KNOWN_DIVISIBLE_CAP {
@@ -646,7 +660,8 @@ public machine known_divisible_insert_if_absent(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `KnownDivisible::insert_or_replace`.
@@ -658,7 +673,7 @@ public machine known_divisible_insert_or_replace(
     ev_handle: u32
 ) -> bool8 {
     let existing: KnownDivisibleLookup = known_divisible_get(table, type_id, value_id);
-    match existing.found && existing.slot < KNOWN_DIVISIBLE_CAP {
+    let outcome: bool8 = match existing.found && existing.slot < KNOWN_DIVISIBLE_CAP {
         true -> {
             table.entries[existing.slot] = KnownDivisibleEntry {
                 type_id: type_id,
@@ -683,7 +698,8 @@ public machine known_divisible_insert_or_replace(
                 },
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 // Checks whether a polynomial term `coeff * ∏(vars)` is divisible by nonzero `divisor`
@@ -696,7 +712,7 @@ public machine poly_term_is_divisible(
     known: @KnownDivisible
 ) -> bool8 {
     let min_i64: i64 = -9223372036854775807i64 - 1i64;
-    match divisor == 0i64 || var_types.length != var_ids.length {
+    let outcome: bool8 = match divisor == 0i64 || var_types.length != var_ids.length {
         true -> false,
         false -> {
             let coeff_div: bool8 = match coeff == min_i64 && divisor == -1i64 {
@@ -708,7 +724,8 @@ public machine poly_term_is_divisible(
                 false -> scan_factors(var_types, var_ids, known, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine scan_factors(
         var_types: @[u32],
@@ -717,15 +734,17 @@ public machine poly_term_is_divisible(
         index: u64
     ) -> bool8
         requires var_types.length == var_ids.length && index <= var_types.length
-        terminates by var_types.length - index {
-        transition index < var_types.length {
+        terminates by var_types.length - index
+    {
+        let outcome: bool8 = match index < var_types.length {
             true ->
                 match known_divisible_get(known, var_types[index], var_ids[index]).found {
                     true -> true,
                     false -> scan_factors(var_types, var_ids, known, index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 }
 
@@ -739,7 +758,7 @@ public machine poly_all_terms_divisible(
     divisor: i64,
     known: @KnownDivisible
 ) -> bool8 {
-    match divisor == 0i64 || coeffs.length != var_starts.length || coeffs.length != var_counts.length || var_types.length != var_ids.length {
+    transition divisor == 0i64 || coeffs.length != var_starts.length || coeffs.length != var_counts.length || var_types.length != var_ids.length {
         true -> false,
         false -> scan_terms(coeffs, var_starts, var_counts, var_types, var_ids, divisor, known, 0u64)
     }
@@ -757,8 +776,9 @@ public machine poly_all_terms_divisible(
         requires coeffs.length == var_starts.length && coeffs.length == var_counts.length
         requires var_types.length == var_ids.length
         requires index <= coeffs.length
-        terminates by coeffs.length - index {
-        transition index < coeffs.length {
+        terminates by coeffs.length - index
+    {
+        let outcome: bool8 = match index < coeffs.length {
             true -> {
                 let start: u64 = var_starts[index] as u64;
                 let count: u64 = var_counts[index] as u64;
@@ -773,7 +793,8 @@ public machine poly_all_terms_divisible(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -814,7 +835,7 @@ public machine plan_divisor_refinement(
     premise_divisor: i64,
     goal_divisor: i64
 ) -> DivisorRefinementPlan {
-    transition premise_divisor == 0i64 || goal_divisor == 0i64 {
+    let outcome: DivisorRefinementPlan = match premise_divisor == 0i64 || goal_divisor == 0i64 {
         true -> DivisorRefinementPlan {
                 ok: false,
                 needs_refinement: false,
@@ -827,7 +848,7 @@ public machine plan_divisor_refinement(
             let remainder_wide: i128 = premise_wide % goal_wide;
             let quotient_wide: i128 = premise_wide / goal_wide;
             let valid_quotient: bool8 = remainder_wide == 0i128 && quotient_wide >= I64_MIN_128 && quotient_wide <= I64_MAX_128;
-            transition valid_quotient {
+            match valid_quotient {
                 true ->
                     DivisorRefinementPlan {
                         ok: true,
@@ -843,7 +864,8 @@ public machine plan_divisor_refinement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Records a divisibility premise into `KnownDivisible` only when `premise_divisor`
@@ -859,11 +881,11 @@ public machine known_divisible_record_refined(
     evidence_handle: u32
 ) -> DivisorRefinementPlan {
     let plan: DivisorRefinementPlan = plan_divisor_refinement(premise_divisor, goal_divisor);
-    transition !plan.ok {
+    let outcome: DivisorRefinementPlan = match !plan.ok {
         true -> plan,
         false -> {
             let inserted: bool8 = known_divisible_insert_if_absent(table, carrier_id, value_id, type_handle, evidence_handle);
-            transition inserted {
+            match inserted {
                 true -> plan,
                 false -> DivisorRefinementPlan {
                         ok: false,
@@ -873,7 +895,8 @@ public machine known_divisible_record_refined(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Plans kernel evidence elaboration for `ProofRule::IntegerMathRemainderZero`,

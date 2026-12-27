@@ -20,13 +20,14 @@ machine copy_arg(
 ) -> u64
     ensures result <= 1024u64
     reaches none {
-    transition source.length <= 1024u64 {
+    let outcome: u64 = match source.length <= 1024u64 {
         false -> 0u64,
         true -> {
             |buf|::copy_bytes(@mutable dest[..], 0u64, source);
             source.length
         }
-    }
+    };
+    outcome
 }
 
 data CliArgsState [copy] {
@@ -44,6 +45,14 @@ data CliArgsState [copy] {
     parse_ok: bool8;
 }
 
+data CliStep [copy] {
+    case Done;
+    case Invalid;
+    case Positional;
+    case Option;
+    case Filter(length: u64);
+}
+
 machine parse_cli(
     arg_index: u64,
     cli: @mutable CliArgsState,
@@ -56,180 +65,133 @@ machine parse_cli(
     reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
     crashes? Trap
     crashes? Abort {
-    transition arg_index >= 256u64 {
-        true -> {
-            match |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
-                |args_svc|::ArgumentRead::End -> {},
-                _ -> {
-                    cli.parse_ok = false;
-                }
-            };
-            filter_buf
-        },
-        false -> {
-            transition |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]) {
-                |args_svc|::ArgumentRead::End -> filter_buf,
-                |args_svc|::ArgumentRead::Ok { length } -> {
-                    transition length <= 1024u64 {
-                        false -> {
-                            cli.parse_ok = false;
-                            filter_buf
-                        },
-                        true -> {
-                            let slice: @[u8] = @scratch_arg[0..length];
-                            transition |buf|::bytes_equal(slice, "--emit-packets") {
-                                true -> {
-                                    cli.emit_packets = true;
-                                    parse_cli(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf)
-                                },
-                                false -> {
-                                    transition |buf|::bytes_equal(slice, "--case") || |buf|::bytes_equal(slice, "--seconds") || |buf|::bytes_equal(
-                                            slice,
-                                            "--emit-manifest"
-                                        ) || |buf|::bytes_equal(slice, "--role") {
-                                        true -> {
-                                            transition arg_index + 1u64 < 256u64 {
-                                                false -> {
-                                                    cli.parse_ok = false;
-                                                    filter_buf
-                                                },
-                                                true -> {
-                                                    transition |args_svc|::ProcessArgumentReader::read_argument(arg_index + 1u64, @mutable scratch_value[..]) {
-                                                        |args_svc|::ArgumentRead::Ok { length as value_len } -> {
-                                                            transition value_len <= 1024u64 {
-                                                                false -> {
-                                                                    cli.parse_ok = false;
-                                                                    filter_buf
-                                                                },
-                                                                true -> {
-                                                                    let value_slice: @[u8] = @scratch_value[0..value_len];
-                                                                    transition |buf|::bytes_equal(slice, "--case") {
-                                                                        true ->
-                                                                            match value_len > 0u64 {
-                                                                                false -> {
-                                                                                    cli.parse_ok = false;
-                                                                                    filter_buf
-                                                                                },
-                                                                                true ->
-                                                                                    match |run|::filter_push_case(move filter_buf, value_slice) {
-                                                                                        |buf|::BufferGrowOutcome::Failed { buffer as kept_filters } -> {
-                                                                                            cli.parse_ok = false;
-                                                                                            kept_filters
-                                                                                        },
-                                                                                        |buf|::BufferGrowOutcome::Ok { buffer as next_filters } ->
-                                                                                            parse_cli(
-                                                                                                arg_index + 2u64,
-                                                                                                cli,
-                                                                                                scratch_arg,
-                                                                                                scratch_value,
-                                                                                                move next_filters
-                                                                                            )
-                                                                                    }
-                                                                            },
-                                                                        false -> {
-                                                                            match |buf|::bytes_equal(slice, "--emit-manifest") {
-                                                                                true -> {
-                                                                                    cli.manifest_len = copy_arg(value_slice, @mutable cli.manifest_buf);
-                                                                                    cli.parse_ok = cli.manifest_len == value_len && value_len > 0u64;
-                                                                                },
-                                                                                false ->
-                                                                                    match |buf|::bytes_equal(slice, "--role") {
-                                                                                        true ->
-                                                                                            match |buf|::parse_u64(value_slice) {
-                                                                                                |buf|::ParseU64Outcome::Ok { value } -> {
-                                                                                                    match value <= 4294967295u64 {
-                                                                                                        true -> {
-                                                                                                            cli.default_role = value as u32;
-                                                                                                        },
-                                                                                                        false -> {
-                                                                                                            cli.parse_ok = false;
-                                                                                                        }
-                                                                                                    };
-                                                                                                },
-                                                                                                |buf|::ParseU64Outcome::Invalid -> {
-                                                                                                    cli.parse_ok = false;
-                                                                                                }
-                                                                                            },
-                                                                                        false ->
-                                                                                            match |buf|::parse_u64(value_slice) {
-                                                                                                |buf|::ParseU64Outcome::Ok { value } -> {
-                                                                                                    cli.timeout_seconds = value;
-                                                                                                },
-                                                                                                |buf|::ParseU64Outcome::Invalid -> {
-                                                                                                    cli.parse_ok = false;
-                                                                                                }
-                                                                                            }
-                                                                                    }
-                                                                            };
-                                                                            transition cli.parse_ok {
-                                                                                true ->
-                                                                                    parse_cli(
-                                                                                        arg_index + 2u64,
-                                                                                        cli,
-                                                                                        scratch_arg,
-                                                                                        scratch_value,
-                                                                                        move filter_buf
-                                                                                    ),
-                                                                                false -> filter_buf
-                                                                            }
-                                                                        }
-                                                                    }
-                                                                }
-                                                            }
-                                                        },
-                                                        _ -> {
-                                                            cli.parse_ok = false;
-                                                            filter_buf
-                                                        }
-                                                    }
-                                                }
-                                            }
-                                        },
-                                        false -> {
-                                            match !|run|::is_valid_positional_arg(slice) || |buf|::bytes_starts_with(slice, "-") {
-                                                true -> {
-                                                    cli.parse_ok = false;
-                                                },
-                                                false ->
-                                                    match cli.suite_len == 0u64 {
-                                                        true -> {
-                                                            cli.suite_len = copy_arg(slice, @mutable cli.suite_buf);
-                                                        },
-                                                        false ->
-                                                            match cli.constructor_len == 0u64 {
-                                                                true -> {
-                                                                    cli.constructor_len = copy_arg(slice, @mutable cli.constructor_buf);
-                                                                },
-                                                                false ->
-                                                                    match cli.output_len == 0u64 {
-                                                                        true -> {
-                                                                            cli.output_len = copy_arg(slice, @mutable cli.output_buf);
-                                                                        },
-                                                                        false -> {
-                                                                            cli.parse_ok = false;
-                                                                        }
-                                                                    }
-                                                            }
-                                                    }
-                                            };
-                                            transition cli.parse_ok {
-                                                true -> parse_cli(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf),
-                                                false -> filter_buf
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                },
-                _ -> {
-                    cli.parse_ok = false;
-                    filter_buf
-                }
-            }
+    let read: |args_svc|::ArgumentRead = |args_svc|::ProcessArgumentReader::read_argument(arg_index, @mutable scratch_arg[..]);
+    let step: CliStep = match read {
+        |args_svc|::ArgumentRead::End -> CliStep::Done,
+        |args_svc|::ArgumentRead::Ok { length } if arg_index < 256u64 && length <= 1024u64 ->
+            parse_argument(cli, arg_index, @scratch_arg[0..length], scratch_value),
+        _ -> CliStep::Invalid
+    };
+    let length: u64 = match step {
+        CliStep::Filter { length as size } -> size,
+        _ -> 0u64
+    };
+    transition {
+        step in CliStep::Done -> filter_buf,
+        arg_index < 256u64 && step in CliStep::Positional -> parse_cli(arg_index + 1u64, cli, scratch_arg, scratch_value, move filter_buf),
+        arg_index < 255u64 && step in CliStep::Option -> parse_cli(arg_index + 2u64, cli, scratch_arg, scratch_value, move filter_buf),
+        arg_index < 255u64 && length <= 1024u64 && step in CliStep::Filter ->
+            push_filter(arg_index, cli, scratch_arg, scratch_value, move filter_buf, length),
+        _ -> invalid_argument(cli, move filter_buf)
+    }
+
+    machine invalid_argument(
+        cli: @mutable CliArgsState,
+        filters: |buf|::ByteBuffer
+    ) -> |buf|::ByteBuffer {
+        cli.parse_ok = false;
+        filters
+    }
+
+    machine push_filter(
+        arg_index: u64,
+        cli: @mutable CliArgsState,
+        scratch_arg: @mutable [u8; 1024],
+        scratch_value: @mutable [u8; 1024],
+        filter_buf: |buf|::ByteBuffer,
+        length: u64
+    ) -> |buf|::ByteBuffer
+        requires arg_index < 255u64 && length <= 1024u64
+        terminates by 256u64 - arg_index
+        reaches |vm|::OsPageMemory + |proc_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+        let pushed: |buf|::BufferGrowOutcome = |run|::filter_push_case(move filter_buf, @scratch_value[0..length]);
+        transition pushed {
+            |buf|::BufferGrowOutcome::Failed { buffer as kept } -> invalid_argument(cli, move kept),
+            |buf|::BufferGrowOutcome::Ok { buffer as next } -> parse_cli(arg_index + 2u64, cli, scratch_arg, scratch_value, move next)
         }
     }
+}
+
+machine parse_argument(
+    cli: @mutable CliArgsState,
+    arg_index: u64,
+    arg: @[u8],
+    scratch_value: @mutable [u8; 1024]
+) -> CliStep
+    requires arg_index < 256u64
+    reaches |proc_auth|::ProcessArguments
+    crashes? Trap
+    crashes? Abort {
+    let step: CliStep = match {
+        |buf|::bytes_equal(arg, "--emit-packets") -> {
+            cli.emit_packets = true;
+            CliStep::Positional
+        },
+        |buf|::bytes_equal(arg, "--case") || |buf|::bytes_equal(arg, "--seconds") || |buf|::bytes_equal(arg, "--emit-manifest") || |buf|::bytes_equal(arg, "--role") ->
+            match arg_index < 255u64 {
+                false -> CliStep::Invalid,
+                true ->
+                    match |args_svc|::ProcessArgumentReader::read_argument(arg_index + 1u64, @mutable scratch_value[..]) {
+                        |args_svc|::ArgumentRead::Ok { length } if length <= 1024u64 -> parse_option(cli, arg, @scratch_value[0..length]),
+                        _ -> CliStep::Invalid
+                    }
+            },
+        !|run|::is_valid_positional_arg(arg) || |buf|::bytes_starts_with(arg, "-") -> CliStep::Invalid,
+        cli.suite_len == 0u64 -> {
+            cli.suite_len = copy_arg(arg, @mutable cli.suite_buf);
+            CliStep::Positional
+        },
+        cli.constructor_len == 0u64 -> {
+            cli.constructor_len = copy_arg(arg, @mutable cli.constructor_buf);
+            CliStep::Positional
+        },
+        cli.output_len == 0u64 -> {
+            cli.output_len = copy_arg(arg, @mutable cli.output_buf);
+            CliStep::Positional
+        },
+        _ -> CliStep::Invalid
+    };
+    step
+}
+
+machine parse_option(
+    cli: @mutable CliArgsState,
+    arg: @[u8],
+    spelling: @[u8]
+) -> CliStep {
+    let step: CliStep = match {
+        |buf|::bytes_equal(arg, "--case") ->
+            match spelling.length > 0u64 {
+                true -> CliStep::Filter { length: spelling.length },
+                false -> CliStep::Invalid
+            },
+        |buf|::bytes_equal(arg, "--emit-manifest") -> {
+            cli.manifest_len = copy_arg(spelling, @mutable cli.manifest_buf);
+            match cli.manifest_len == spelling.length && spelling.length > 0u64 {
+                true -> CliStep::Option,
+                false -> CliStep::Invalid
+            }
+        },
+        _ ->
+            match |buf|::parse_u64(spelling) {
+                |buf|::ParseU64Outcome::Invalid -> CliStep::Invalid,
+                |buf|::ParseU64Outcome::Ok { value } ->
+                    match {
+                        |buf|::bytes_equal(arg, "--seconds") -> {
+                            cli.timeout_seconds = value;
+                            CliStep::Option
+                        },
+                        value <= 4294967295u64 -> {
+                            cli.default_role = value as u32;
+                            CliStep::Option
+                        },
+                        _ -> CliStep::Invalid
+                    }
+            }
+    };
+    step
 }
 
 public machine main()
@@ -238,10 +200,8 @@ public machine main()
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-    transition |buf|::buffer_open(4096u64) {
-        |buf|::BufferOpenOutcome::Failed -> {
-            |proc_exit|::ProcessExit::exit_process(1i32);
-        },
+    let status: i32 = match |buf|::buffer_open(4096u64) {
+        |buf|::BufferOpenOutcome::Failed -> 1i32,
         |buf|::BufferOpenOutcome::Ok { buffer as initial_filters } -> {
             mutable cli: CliArgsState;
             cli.suite_len = 0u64;
@@ -257,21 +217,23 @@ public machine main()
             mutable scratch_value: [u8; 1024];
             let ready_filters: |buf|::ByteBuffer = parse_cli(1u64, @mutable cli, @mutable scratch_arg, @mutable scratch_value, move initial_filters);
 
-            transition !cli.parse_ok || cli.suite_len == 0u64 || cli.suite_len > 1024u64 || cli.constructor_len > 1024u64 || cli.output_len > 1024u64
+            match !cli.parse_ok || cli.suite_len == 0u64 || cli.suite_len > 1024u64 || cli.constructor_len > 1024u64 || cli.output_len > 1024u64
                     || cli.manifest_len > 1024u64 {
                 true -> {
                     |buf|::buffer_close(move ready_filters);
                     |stderr|::ErrorConsole::write_line("usage: compiler_cases <suite> <constructor> <output> [--case NAME] [--seconds N]");
-                    |proc_exit|::ProcessExit::exit_process(2i32);
+                    2i32
                 },
                 false -> {
                     let exit_code: i32 = blocks? run_cli_with_filters(@cli, @ready_filters);
                     |buf|::buffer_close(move ready_filters);
-                    |proc_exit|::ProcessExit::exit_process(exit_code);
+                    exit_code
                 }
             }
         }
-    }
+    };
+
+    |proc_exit|::ProcessExit::exit_process(status);
 
     machine run_cli_with_filters(
         cli: @CliArgsState,
@@ -284,7 +246,7 @@ public machine main()
         crashes? Trap
         crashes? Abort {
         let filters_raw: @[u8] = |pages|::as_slice::<u8>(@ready_filters.run);
-        transition ready_filters.length <= filters_raw.length {
+        let outcome: i32 = match ready_filters.length <= filters_raw.length {
             false -> 1i32,
             true -> {
                 let filter_bytes: @[u8] = @filters_raw[0..ready_filters.length];
@@ -369,6 +331,7 @@ public machine main()
                 };
                 exit_code
             }
-        }
+        };
+        outcome
     }
 }

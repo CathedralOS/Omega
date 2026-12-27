@@ -8,15 +8,17 @@ public trait HostedBoundarySettlementsTests {
 }
 
 public machine run_hosted_boundary_settlements_test<const Test: HostedBoundarySettlementsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -26,7 +28,8 @@ machine assert_true(
 
 public machine test_hosted_write_byte_and_exit_process_settlements()
     satisfies HostedBoundarySettlementsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let write_ok: |hbs|::HostedWriteByteCheck = |hbs|::HostedWriteByteCheck {
         expected_machine_id: 2u32,
         proposed_machine_id: 2u32,

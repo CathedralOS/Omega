@@ -70,7 +70,7 @@ public machine classify_binder_role(
     param_kind: u8,
     const_type_names_trait: bool8
 ) -> u8 {
-    match param_kind == PARAM_KIND_TYPE || param_kind == PARAM_KIND_SOME_TYPE {
+    let outcome: u8 = match param_kind == PARAM_KIND_TYPE || param_kind == PARAM_KIND_SOME_TYPE {
         true -> BINDER_ROLE_TYPE,
         false ->
             match param_kind == PARAM_KIND_CONST {
@@ -93,7 +93,8 @@ public machine classify_binder_role(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine bsearch_decl_range(
@@ -105,12 +106,13 @@ machine bsearch_decl_range(
     requires low_index <= ranges.length
     requires remaining_span <= ranges.length - low_index
     ensures result <= ranges.length
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= ranges.length - low_index {
+            match half_span < remaining_span && half_span <= ranges.length - low_index {
                 true -> {
                     let mid_index: u64 = low_index + half_span;
                     match ranges[mid_index].decl_symbol < target {
@@ -121,7 +123,8 @@ machine bsearch_decl_range(
                 false -> low_index
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scopes.rs::BinderRoles::role` + `for_declaration`:
@@ -136,7 +139,7 @@ public machine lookup_binder_role_at(
     parent_kind: u8,
     position: u64
 ) -> u8 {
-    match target == SCOPE_SYM_INVALID {
+    let outcome: u8 = match target == SCOPE_SYM_INVALID {
         true -> BINDER_ROLE_DECLARATION,
         false -> {
             let decl: u32 = match target_kind == SYM_KIND_STATE {
@@ -180,7 +183,8 @@ public machine lookup_binder_role_at(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_lexical_req_loop(
@@ -193,8 +197,9 @@ machine scan_lexical_req_loop(
     any_ambig: bool8
 ) -> SinglePassReqLookup
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: SinglePassReqLookup = match index < rows.length {
         false ->
             match own_first != SCOPE_SYM_INVALID {
                 true -> SinglePassReqLookup { status: REQ_UNIQUE, symbol: own_first },
@@ -233,7 +238,8 @@ machine scan_lexical_req_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Single-pass lexical requirement lookup matching our optimized `scopes.rs::LexicalRequirements::lookup_in`:
@@ -243,7 +249,7 @@ public machine lookup_lexical_requirement_single_pass(
     owner: u32,
     name_hash: u64
 ) -> SinglePassReqLookup {
-    match owner == SCOPE_SYM_INVALID {
+    transition owner == SCOPE_SYM_INVALID {
         true -> SinglePassReqLookup { status: REQ_NOT_FOUND, symbol: SCOPE_SYM_INVALID },
         false -> scan_lexical_req_loop(rows, owner, name_hash, 0u64, SCOPE_SYM_INVALID, SCOPE_SYM_INVALID, false)
     }
@@ -257,15 +263,17 @@ machine prefix_has_name(
 ) -> bool8
     requires prefix_len <= buffer.length
     requires index <= prefix_len
-    terminates by prefix_len - index {
-    match index < prefix_len {
+    terminates by prefix_len - index
+{
+    let outcome: bool8 = match index < prefix_len {
         false -> false,
         true ->
             match buffer[index].name_hash == name_hash {
                 true -> true,
                 false -> prefix_has_name(buffer, prefix_len, name_hash, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine extend_scope_loop(
@@ -279,8 +287,9 @@ machine extend_scope_loop(
     requires write_len <= buffer.length
     requires index <= inherited.length
     ensures result <= buffer.length
-    terminates by inherited.length - index {
-    match index < inherited.length {
+    terminates by inherited.length - index
+{
+    let outcome: u64 = match index < inherited.length {
         false -> write_len,
         true -> {
             let item: ScopeBinderRow = inherited[index];
@@ -296,7 +305,8 @@ machine extend_scope_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scopes.rs::extend_declaration_type_scope`:
@@ -307,7 +317,8 @@ public machine extend_declaration_type_scope_in_place(
     inherited: @[ScopeBinderRow]
 ) -> u64
     requires initial_len <= buffer.length
-    ensures result <= buffer.length {
+    ensures result <= buffer.length
+{
     extend_scope_loop(buffer, initial_len, initial_len, inherited, 0u64)
 }
 
@@ -321,7 +332,7 @@ public machine validate_owned_conformance_realization(
     retained_sym: u32,
     selected_is_unique_machine: bool8
 ) -> RealizationCheckResult {
-    match !owns_realization {
+    let outcome: RealizationCheckResult = match !owns_realization {
         true -> RealizationCheckResult {
                 status: REALIZATION_ERR_UNOWNED,
                 selected_machine: SCOPE_SYM_INVALID
@@ -361,5 +372,6 @@ public machine validate_owned_conformance_realization(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

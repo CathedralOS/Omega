@@ -54,5 +54,5 @@ public machine test_byte_class_output_and_edges()
     match |byte_buffer|::bytes_find_from(sample, "omega_digit_in_base(value, selected)", 0u64) {
         |byte_buffer|::FindOutcome::Missing -> require_true(false),
         |byte_buffer|::FindOutcome::Found { offset } -> require_true(offset == 7u64)
-    }
+    };
 }

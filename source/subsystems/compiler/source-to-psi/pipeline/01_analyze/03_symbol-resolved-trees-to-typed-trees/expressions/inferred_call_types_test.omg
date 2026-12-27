@@ -19,7 +19,8 @@ public trait InferredArgumentTests {
 machine check(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> {},
         false -> {
@@ -30,7 +31,8 @@ machine check(
 
 public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // As in bind_native<Locator>, only the third parameter determines
     // the generic argument. Each call shares a single typed source batch.
     match |symbols|::resolved_syntax_side_table_create() {
@@ -111,7 +113,8 @@ public machine test_repeated_inference_only_keeps_arguments_of_new_instances()
 
 public machine test_constructor_lengths_keep_only_their_own_spans()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -163,7 +166,8 @@ public machine test_constructor_lengths_keep_only_their_own_spans()
 
 public machine test_constructor_arguments_fit_one_parameter_page()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -218,20 +222,22 @@ public machine test_constructor_arguments_fit_one_parameter_page()
         remaining: u64
     )
         requires remaining <= selected.length
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 selected[remaining - 1] = value;
                 fill(selected, value, remaining - 1)
             }
-        }
+        };
     }
 }
 
 public machine test_const_generic_call_inference_and_array_equation_twins()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -353,7 +359,8 @@ public machine test_const_generic_call_inference_and_array_equation_twins()
 // argument span outside the pool never supplies a binding.
 public machine test_binding_walks_nested_applications_in_argument_order()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -401,7 +408,8 @@ machine pair_of(
     right: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = typed.pool.args_count;
     check(|types|::append_type_arg(@mutable typed.pool, left));
     check(|types|::append_type_arg(@mutable typed.pool, right));
@@ -412,7 +420,8 @@ machine pair_of(
 // argument.
 public machine test_wide_applications_compare_every_argument()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |types|::typed_syntax_side_table_create() {
         |types|::TypedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;
@@ -430,7 +439,8 @@ machine check_width(
     width: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 )
-    crashes? Trap {
+    crashes? Trap
+{
     |types|::init_typed_side_table(typed);
     |types|::begin_page(typed, 256u64, |symbols|::syntax_extent(64u64, 256u64, 256u64, 64u64));
     _ = |types|::ensure_symbol_len(typed, 256u64);
@@ -468,7 +478,8 @@ machine wide(
     first_argument: u32,
     typed: @mutable |types|::TypedSyntaxSideTable
 ) -> u32
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = typed.pool.args_count;
     check(|types|::append_type_arg(@mutable typed.pool, first_argument));
     fill(typed, width -| 1);
@@ -479,21 +490,23 @@ machine wide(
         remaining: u32
     )
         crashes? Trap
-        terminates by remaining {
-        transition remaining == 0 {
+        terminates by remaining
+    {
+        match remaining == 0 {
             true -> {},
             false -> {
                 check(|types|::append_type_arg(@mutable typed.pool, |types|::TYPE_U64));
                 fill(typed, remaining - 1)
             }
-        }
+        };
     }
 }
 
 // An unqualified payload name selects a field only when one case declares it.
 public machine test_payload_fields_must_have_one_declaring_case()
     satisfies InferredArgumentTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     match |symbols|::resolved_syntax_side_table_create() {
         |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
             crash Trap;

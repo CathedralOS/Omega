@@ -60,18 +60,18 @@ machine analyze(
     states: @mutable [State]
 ) -> bool8 {
     let count: u64 = states.length;
-    transition {
+    let outcome: bool8 = match {
         count != graph.length || count != bodies.length || entry >= count || count >= NONE / 5 -> false,
         edges.length != targets.length || incoming.length < targets.length -> false,
         !prepare(policy, policies, input, bodies, graph, states, 0, 0, 0, targets.length) -> false,
         _ -> {
-            transition entry < graph.length && graph[entry].tin != 0 {
+            match entry < graph.length && graph[entry].tin != 0 {
                 false -> false,
                 true -> {
                     states[entry].entry_clean = !policy.may_enter_dirty;
                     states[entry].unproven = !policy.may_enter_dirty;
                     let seed: u64 = seed_queue(graph, states, 0, NONE);
-                    transition settle(bodies, graph, targets, incoming, edges, states, seed, false, count * 5) {
+                    match settle(bodies, graph, targets, incoming, edges, states, seed, false, count * 5) {
                         false -> false,
                         true -> {
                             states[entry].entry_dirty = policy.may_enter_dirty;
@@ -82,7 +82,8 @@ machine analyze(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine prepare(
@@ -98,20 +99,21 @@ machine prepare(
     total: u64
 ) -> bool8
     requires index <= states.length && bodies.length == states.length && graph.length == states.length
-    terminates by states.length - index {
-    transition index < states.length {
+    terminates by states.length - index
+{
+    let outcome: bool8 = match index < states.length {
         false -> first == input.length && edge == total,
         true -> {
             let body: Body = bodies[index];
             let group: |cfg|::Block = graph[index];
-            transition {
+            match {
                 first > body.end || body.end > input.length || group.first != edge || edge > group.end || group.end > total -> false,
                 group.pred_first > group.pred_end || group.pred_end > total -> false,
                 body.returns && group.first != group.end -> false,
                 body.jump && (edge == NONE || group.end != edge + 1) -> false,
                 _ -> {
                     mutable row: State = State { first: first, transparent: true, .. };
-                    transition summarize(input, policies, first, body.end, @mutable row) {
+                    match summarize(input, policies, first, body.end, @mutable row) {
                         false -> false,
                         true -> {
                             row.clear_exit = body.returns && policy.emit_before_return;
@@ -123,7 +125,8 @@ machine prepare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine summarize(
@@ -134,8 +137,9 @@ machine summarize(
     row: @mutable State
 ) -> bool8
     requires index <= end && end <= input.length
-    terminates by end - index {
-    transition index < end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index < end {
         false -> true,
         true -> {
             let valid: bool8 = match |zero|::effect(input[index], policies) {
@@ -165,12 +169,13 @@ machine summarize(
                     true
                 }
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> summarize(input, policies, index + 1, end, row)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine enqueue(
@@ -178,15 +183,17 @@ machine enqueue(
     head: u64,
     index: u64
 ) -> u64
-    requires index < states.length {
-    transition states[index].queued {
+    requires index < states.length
+{
+    let outcome: u64 = match states[index].queued {
         true -> head,
         false -> {
             states[index].queued = true;
             states[index].next = head;
             index
         }
-    }
+    };
+    outcome
 }
 
 machine seed_queue(
@@ -196,8 +203,9 @@ machine seed_queue(
     head: u64
 ) -> u64
     requires index <= states.length && graph.length == states.length
-    terminates by states.length - index {
-    transition index < states.length {
+    terminates by states.length - index
+{
+    let outcome: u64 = match index < states.length {
         false -> head,
         true -> {
             let work: u64 = match graph[index].tin != 0 {
@@ -206,7 +214,8 @@ machine seed_queue(
             };
             seed_queue(graph, states, index + 1, work)
         }
-    }
+    };
+    outcome
 }
 
 machine dirty_exit(
@@ -236,8 +245,9 @@ machine settle(
     budget: u64
 ) -> bool8
     requires graph.length == states.length && bodies.length == states.length && edges.length == targets.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: bool8 = match {
         head == NONE -> true,
         budget == 0 || head >= states.length -> false,
         _ -> {
@@ -254,7 +264,7 @@ machine settle(
                 true -> dirty_exit(row),
                 false -> clean
             };
-            transition {
+            match {
                 row.unproven && row.requires_avx -> false,
                 backward == states.length || (dirty_phase && row.needs_clean && row.entry_clean && row.entry_dirty) -> false,
                 _ -> {
@@ -266,7 +276,8 @@ machine settle(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine forward(
@@ -281,13 +292,14 @@ machine forward(
 ) -> u64
     requires graph.length == states.length
     requires index <= end
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: u64 = match {
         index == end -> head,
         index > end || index >= targets.length -> states.length,
         _ -> {
             let destination: u64 = targets[index];
-            transition destination < states.length && graph[destination].tin != 0 {
+            match destination < states.length && graph[destination].tin != 0 {
                 false -> states.length,
                 true -> {
                     let row: State = states[destination];
@@ -308,7 +320,8 @@ machine forward(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine notify_predecessors(
@@ -325,13 +338,14 @@ machine notify_predecessors(
 ) -> u64
     requires destination < states.length && bodies.length == states.length && graph.length == states.length && edges.length == targets.length
     requires index <= end
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: u64 = match {
         index == end -> head,
         index > end || index >= incoming.length -> states.length,
         _ -> {
             let source: u64 = incoming[index];
-            transition source < states.length {
+            match source < states.length {
                 false -> states.length,
                 true -> {
                     let row: State = states[source];
@@ -358,7 +372,8 @@ machine notify_predecessors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine blocked(
@@ -372,13 +387,15 @@ machine blocked(
 ) -> bool8
     requires edges.length == targets.length
     requires index <= end
-    terminates by end - index {
-    transition {
+    terminates by end - index
+{
+    let outcome: bool8 = match {
         index == end -> false,
         index > end || index >= targets.length -> true,
         targets[index] == destination && !split_allowed(body, target, edges[index]) -> true,
         _ -> blocked(body, target, targets, edges, destination, index + 1, end)
-    }
+    };
+    outcome
 }
 
 // Transfer records are new jump blocks. The original edge retains its
@@ -419,7 +436,7 @@ public machine rewrite(
     routes: @mutable [Route]
 ) -> Result {
     let invalid: Result = Result { next_id: next_id, .. };
-    transition {
+    let outcome: Result = match {
         graph.length > NONE - targets.length -> invalid,
         input.length > positions.length || bodies.length > positions.length - input.length -> invalid,
         layouts.length < bodies.length || routes.length < targets.length || bodies.length > 4294967295u64 -> invalid,
@@ -427,18 +444,19 @@ public machine rewrite(
         _ -> {
             let start: Result = Result { valid: true, block_count: bodies.length, next_id: next_id, .. };
             let written: Result = emit_blocks(policies, input, bodies, graph, @states[..], output, positions, layouts, 0, start);
-            transition {
+            match {
                 !written.valid -> invalid,
                 _ -> {
                     let complete: Result = route_edges(bodies, graph, targets, edges, @states[..], routes, 0, 0, written, graph.length + targets.length);
-                    transition complete.valid {
+                    match complete.valid {
                         true -> complete,
                         false -> invalid
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_blocks(
@@ -454,15 +472,16 @@ machine emit_blocks(
     result: Result
 ) -> Result
     requires index <= bodies.length
-    terminates by bodies.length - index {
+    terminates by bodies.length - index
+{
     let start: u64 = result.instruction_count;
-    transition {
+    let outcome: Result = match {
         index == bodies.length -> result,
         index >= bodies.length || index >= graph.length || index >= states.length || index >= layouts.length || start > output.length -> Result { .. },
         _ -> {
             let row: State = states[index];
             let end: u64 = bodies[index].end;
-            transition {
+            match {
                 row.first > end || end > input.length || index >= positions.length || row.first >= positions.length - index || end >= positions.length - index ->
                     Result { .. },
                 row.needs_clean && row.entry_dirty && row.entry_clean -> Result { .. },
@@ -481,7 +500,7 @@ machine emit_blocks(
                             ),
                         false -> copy_unreachable(@input[row.first..end], @mutable output[start..], @mutable positions[position..], 0, result.next_id)
                     };
-                    transition !written.valid || written.count > output.length - start || start > NONE - written.count {
+                    match !written.valid || written.count > output.length - start || start > NONE - written.count {
                         true -> Result { .. },
                         false -> {
                             let after: u64 = start + written.count;
@@ -498,7 +517,8 @@ machine emit_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_unreachable(
@@ -509,12 +529,13 @@ machine copy_unreachable(
     id: u32
 ) -> |zero|::Result
     requires entry_index <= input.length
-    terminates by input.length - entry_index {
-    transition {
+    terminates by input.length - entry_index
+{
+    let outcome: |zero|::Result = match {
         entry_index >= positions.length || entry_index > 4294967295u64 -> |zero|::Result { .. },
         _ -> {
             positions[entry_index] = |zero|::Position { index: entry_index as u32, .. };
-            transition {
+            match {
                 entry_index == input.length -> |zero|::Result { valid: true, count: entry_index, next_id: id, .. },
                 entry_index >= input.length || entry_index >= output.length -> |zero|::Result { .. },
                 _ -> {
@@ -523,7 +544,8 @@ machine copy_unreachable(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine route_edges(
@@ -539,15 +561,16 @@ machine route_edges(
     budget: u64
 ) -> Result
     requires index <= targets.length && source <= graph.length
-    terminates by budget {
-    transition {
+    terminates by budget
+{
+    let outcome: Result = match {
         index == targets.length -> result,
         budget == 0 || source >= graph.length || source >= states.length || source >= bodies.length -> Result { .. },
         index >= graph[source].end -> route_edges(bodies, graph, targets, edges, states, routes, source + 1, index, result, budget - 1),
         index >= targets.length || index >= edges.length || index >= routes.length -> Result { .. },
         _ -> {
             let destination: u64 = targets[index];
-            transition {
+            match {
                 destination >= states.length || destination >= bodies.length -> Result { .. },
                 _ -> {
                     let origin: State = states[source];
@@ -555,7 +578,7 @@ machine route_edges(
                     let split: bool8 = graph[source].tin != 0 && dirty_exit(origin) && demand.needs_clean && demand.entry_clean;
                     let edge: Successor = edges[index];
                     let id: u32 = result.next_id;
-                    transition {
+                    match {
                         !split -> {
                             routes[index] = Route::Direct { target: destination };
                             route_edges(bodies, graph, targets, edges, states, routes, source, index + 1, result, budget - 1)
@@ -583,5 +606,6 @@ machine route_edges(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -37,7 +37,7 @@ public machine hosted_profile(
 public machine host_target(
 ) -> @[u8]
     reaches none {
-    transition |host_platform|::HostPlatform::target_id() {
+    let outcome: @[u8] = match |host_platform|::HostPlatform::target_id() {
         1u64 -> "linux_x86_64",
         2u64 -> "linux_arm64",
         3u64 -> "macos_arm64",
@@ -45,7 +45,8 @@ public machine host_target(
         5u64 -> "windows_x86_64",
         6u64 -> "windows_arm64",
         _ -> "unsupported"
-    }
+    };
+    outcome
 }
 
 public machine git_head_commit(
@@ -83,7 +84,7 @@ machine run_git_slice_trimmed(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
             match |bytes|::buffer_allocate(4096) {
@@ -122,7 +123,8 @@ machine run_git_slice_trimmed(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine dirty_inputs_digest(
@@ -145,7 +147,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
                 match |bytes|::buffer_allocate(4096) {
@@ -200,7 +202,8 @@ public machine dirty_inputs_digest(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine dirty_inputs_digest_leaf(
@@ -212,7 +215,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as git_out } ->
                 match |bytes|::buffer_allocate(4096) {
@@ -267,7 +270,8 @@ public machine dirty_inputs_digest(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine hash_porcelain_entries(
@@ -282,7 +286,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition offset >= entries.length {
+        let outcome: bool8 = match offset >= entries.length {
             true -> true,
             false -> {
                 let end_pos: u64 = match |bytes|::find_byte_from(entries, 0u8, offset) {
@@ -309,7 +313,8 @@ public machine dirty_inputs_digest(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_porcelain_leaf_entries(
@@ -324,7 +329,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition offset >= entries.length {
+        let outcome: bool8 = match offset >= entries.length {
             true -> true,
             false -> {
                 let end_pos: u64 = match |bytes|::find_byte_from(entries, 0u8, offset) {
@@ -351,7 +356,8 @@ public machine dirty_inputs_digest(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine process_single_leaf_entry(
@@ -371,7 +377,7 @@ public machine dirty_inputs_digest(
             63 -> 2u64,
             _ -> 0u64
         };
-        transition field_count == 0u64 {
+        let outcome: bool8 = match field_count == 0u64 {
             true -> false,
             false -> {
                 let name_start: u64 = skip_n_spaces(entry, 0u64, field_count - 1u64);
@@ -402,7 +408,8 @@ public machine dirty_inputs_digest(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_leaf_target(
@@ -414,7 +421,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(full_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |fs_paths|::Path) {
@@ -433,7 +440,8 @@ public machine dirty_inputs_digest(
                             _ -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine process_single_entry(
@@ -454,7 +462,7 @@ public machine dirty_inputs_digest(
             63 -> 2u64,
             _ -> 0u64
         };
-        transition field_count == 0u64 {
+        let outcome: bool8 = match field_count == 0u64 {
             true -> false,
             false -> {
                 let name_start: u64 = skip_n_spaces(entry, 0u64, field_count - 1u64);
@@ -485,7 +493,8 @@ public machine dirty_inputs_digest(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine skip_n_spaces(
@@ -495,7 +504,7 @@ public machine dirty_inputs_digest(
     ) -> u64
         reaches none
         terminates by spaces_left {
-        transition spaces_left == 0u64 {
+        let outcome: u64 = match spaces_left == 0u64 {
             true -> position,
             false ->
                 match position >= entry.length {
@@ -510,7 +519,8 @@ public machine dirty_inputs_digest(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine hash_entry_target(
@@ -523,7 +533,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(full_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::symlink_metadata(full_path as + |fs_paths|::Path) {
@@ -547,7 +557,8 @@ public machine dirty_inputs_digest(
                             _ -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine hash_regular_file(
@@ -557,7 +568,7 @@ public machine dirty_inputs_digest(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition |byte_obs|::no_nul(full_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
             false -> false,
             true -> {
                 let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -588,7 +599,8 @@ public machine dirty_inputs_digest(
                     }
                 }
             }
-        }
+        };
+        outcome
 
         machine stream_file_sha256(
             file: |filesystem|::File,
@@ -599,7 +611,7 @@ public machine dirty_inputs_digest(
             requires chunk.length == 4096u64
             terminates?
             reaches |fs_auth|::FilesystemContentRead {
-            transition blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
+            let outcome: bool8 = match blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
                 |filesystem|::IoResult::Error { kind } ->
                     match kind {
                         |filesystem|::ErrorKind::Interrupted -> blocks? stream_file_sha256(file, file_hasher, chunk),
@@ -614,7 +626,8 @@ public machine dirty_inputs_digest(
                             blocks? stream_file_sha256(file, file_hasher, chunk)
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -627,7 +640,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(full_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(full_path) {
             false -> false,
             true ->
                 match |bytes|::buffer_allocate(4096) {
@@ -649,7 +662,8 @@ public machine dirty_inputs_digest(
                             }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine hash_nested_repository(
@@ -661,7 +675,7 @@ public machine dirty_inputs_digest(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as prefix_buffer } ->
                 match blocks? run_git_trimmed(full_path, ["rev-parse", "--show-prefix"], move prefix_buffer) {
@@ -714,7 +728,8 @@ public machine dirty_inputs_digest(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -727,7 +742,7 @@ public machine source_identity(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
         |bytes|::BufferCreateOutcome::Ok { buffer as status_buffer } -> {
             let status_args: [@[u8]; 3] = ["status", "--porcelain", "--untracked-files=normal"];
@@ -783,7 +798,8 @@ public machine source_identity(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine emit_identity(
         repository_root: @[u8],
@@ -815,10 +831,11 @@ public machine source_identity(
         let rev_slice: @[u8] = |bytes|::buffer_slice(rev_buffer);
         let tree_slice: @[u8] = |bytes|::buffer_slice(tree_buffer);
         let chg_slice: @[u8] = |bytes|::buffer_slice(changes_buffer);
-        transition |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_open } -> append_core_fields(move with_open, rev_slice, chg_slice, tree_slice)
-        }
+        };
+        outcome
     }
 
     machine format_identity_dirty(
@@ -833,7 +850,7 @@ public machine source_identity(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(128) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(128) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as dirty_buffer } ->
                 match blocks? dirty_inputs_digest(repository_root, move dirty_buffer) {
@@ -853,7 +870,8 @@ public machine source_identity(
                         dirty_outcome
                     }
                 }
-        }
+        };
+        outcome
 
         machine append_dirty_object(
             out_buffer: |bytes|::DynamicBytes,
@@ -869,14 +887,15 @@ public machine source_identity(
             let rev_slice: @[u8] = |bytes|::buffer_slice(rev_buffer);
             let tree_slice: @[u8] = |bytes|::buffer_slice(tree_buffer);
             let chg_slice: @[u8] = |bytes|::buffer_slice(changes_buffer);
-            transition |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
+            let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_buffer, "{\n") {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
                     match |json|::append_json_string_field(move with_open, 1, "dirty_inputs_sha256", d_slice, true) {
                         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                         |bytes|::BufferAppendOutcome::Ok { buffer as with_dirty } -> append_core_fields(move with_dirty, rev_slice, chg_slice, tree_slice)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -889,7 +908,7 @@ public machine source_identity(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |json|::append_json_string_field(move buffer, 1, "revision", rev_slice, true) {
+        let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_string_field(move buffer, 1, "revision", rev_slice, true) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_revision } ->
                 match |json|::append_json_string_field(move with_revision, 1, "tracked_changes", chg_slice, true) {
@@ -900,7 +919,8 @@ public machine source_identity(
                             |bytes|::BufferAppendOutcome::Ok { buffer as with_tree } -> |bytes|::buffer_append_bytes(move with_tree, "}\n")
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -917,10 +937,11 @@ public machine optimized(
     rustflags: @[@[u8]]
 ) -> bool8
     reaches none {
-    transition is_optimized_level(opt_level) {
+    let outcome: bool8 = match is_optimized_level(opt_level) {
         false -> false,
         true -> check_flags(rustflags, 0u64)
-    }
+    };
+    outcome
 
     machine check_flags(
         rustflags: @[@[u8]],
@@ -929,7 +950,7 @@ public machine optimized(
         requires index <= rustflags.length
         reaches none
         terminates by rustflags.length - index {
-        transition index >= rustflags.length {
+        let outcome: bool8 = match index >= rustflags.length {
             true -> true,
             false -> {
                 let flag: @[u8] = rustflags[index];
@@ -943,17 +964,19 @@ public machine optimized(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine is_allowed_option(
         option: @[u8]
     ) -> bool8
         reaches none {
-        transition |bytes|::starts_with(option, "opt-level=") && option.length >= 10u64 {
+        let outcome: bool8 = match |bytes|::starts_with(option, "opt-level=") && option.length >= 10u64 {
             true -> is_optimized_level(@option[10..option.length]),
             false -> true
-        }
+        };
+        outcome
     }
 
     machine flag_allowed(
@@ -963,7 +986,7 @@ public machine optimized(
     ) -> bool8
         requires index < rustflags.length
         reaches none {
-        transition |bytes|::slice_equal(flag, "-C") || |bytes|::slice_equal(flag, "--codegen") {
+        let outcome: bool8 = match |bytes|::slice_equal(flag, "-C") || |bytes|::slice_equal(flag, "--codegen") {
             true ->
                 match index + 1u64 < rustflags.length {
                     true -> is_allowed_option(rustflags[index + 1u64]),
@@ -978,7 +1001,8 @@ public machine optimized(
                             false -> is_allowed_option(flag)
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -987,7 +1011,7 @@ public machine optimized_fingerprint_json(
     fingerprint_json: @[u8]
 ) -> bool8
     reaches none {
-    transition is_optimized_level(opt_level) {
+    let outcome: bool8 = match is_optimized_level(opt_level) {
         false -> false,
         true -> {
             let rf_span: |json|::JsonSpan = |json|::find_object_field_raw(fingerprint_json, "rustflags");
@@ -996,7 +1020,8 @@ public machine optimized_fingerprint_json(
                 true -> check_json_flag_array(fingerprint_json, rf_span.start + 1u64, rf_span.end, false)
             }
         }
-    }
+    };
+    outcome
 
     machine check_json_flag_array(
         text: @[u8],
@@ -1007,7 +1032,7 @@ public machine optimized_fingerprint_json(
         requires position <= array_end && array_end <= text.length
         reaches none
         terminates by array_end - position {
-        transition position >= array_end {
+        let outcome: bool8 = match position >= array_end {
             true -> false,
             false -> {
                 let byte: u8 = text[position];
@@ -1024,7 +1049,8 @@ public machine optimized_fingerprint_json(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine parse_flag_string(
@@ -1037,7 +1063,7 @@ public machine optimized_fingerprint_json(
         reaches none
         terminates by array_end - quote_start {
         let close_pos: u64 = |json|::scan_json_string_end(text, quote_start);
-        transition close_pos >= array_end || close_pos <= quote_start {
+        let outcome: bool8 = match close_pos >= array_end || close_pos <= quote_start {
             true -> false,
             false -> {
                 let quoted_slice: @[u8] = @text[quote_start..(close_pos + 1u64)];
@@ -1065,7 +1091,8 @@ public machine optimized_fingerprint_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_prefix(
@@ -1079,7 +1106,7 @@ public machine optimized_fingerprint_json(
         ensures result <= 32u64
         reaches none
         terminates by end_pos - position {
-        transition position >= end_pos || written >= 32u64 {
+        let outcome: u64 = match position >= end_pos || written >= 32u64 {
             true -> written,
             false -> {
                 let byte: u8 = raw_quoted[position];
@@ -1119,7 +1146,8 @@ public machine optimized_fingerprint_json(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine json_prefix_allowed(
@@ -1128,7 +1156,7 @@ public machine optimized_fingerprint_json(
         expect_opt_value: bool8
     ) -> bool8
         reaches none {
-        transition expect_opt_value {
+        let outcome: bool8 = match expect_opt_value {
             true ->
                 match |bytes|::starts_with(prefix, "opt-level=") && prefix.length >= 10u64 {
                     false -> true,
@@ -1156,7 +1184,8 @@ public machine optimized_fingerprint_json(
                             false -> true
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1172,7 +1201,7 @@ public machine unit_fingerprints(
     crashes? Abort
     reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
     $out_count = 0u64;
-    transition |byte_obs|::no_nul(directory) {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(directory) {
         false -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
         true ->
             match blocks? |filesystem|::Filesystem::open_dir(directory as + |fs_paths|::Path) {
@@ -1192,7 +1221,8 @@ public machine unit_fingerprints(
                     entry_outcome
                 }
             }
-    }
+    };
+    outcome
 
     machine scan_entries(
         dir_handle: @mutable |filesystem|::ReadDir,
@@ -1207,7 +1237,7 @@ public machine unit_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
             |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_path_buffer },
             |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_path_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -1234,7 +1264,8 @@ public machine unit_fingerprints(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine has_fingerprint_suffix(
@@ -1243,7 +1274,7 @@ public machine unit_fingerprints(
     ) -> bool8
         reaches none {
         let suffix_tail_len: u64 = 5u64; // ".json"
-        transition name.length < 6u64 {
+        let outcome: bool8 = match name.length < 6u64 {
             true -> false,
             false -> {
                 let prefix_end: u64 = name.length - suffix_tail_len;
@@ -1258,7 +1289,8 @@ public machine unit_fingerprints(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1279,7 +1311,7 @@ public machine artifact_fingerprints(
     let span_slice_2: @[u8] = @span_src_2[span_bounds_2.start..span_bounds_2.end];
     let directory: @[u8] = span_slice_2;
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition directory.length == 0u64 {
+    let outcome: |fs_helpers|::CanonicalPathOutcome = match directory.length == 0u64 {
         true -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fingerprint_path },
         false -> {
             let span_src_3: @[u8] = directory;
@@ -1329,7 +1361,8 @@ public machine artifact_fingerprints(
                 false -> blocks? resolve_profile_fingerprint(file_path, directory, target_name, digest_hex, is_binary, is_win, move out_fingerprint_path)
             }
         }
-    }
+    };
+    outcome
 
     machine resolve_profile_fingerprint(
         file_path: @[u8],
@@ -1351,7 +1384,7 @@ public machine artifact_fingerprints(
         let dir_name: @[u8] = span_slice_5;
         let is_examples: bool8 = |bytes|::slice_equal(dir_name, "examples");
         let is_deps: bool8 = |bytes|::slice_equal(dir_name, "deps");
-        transition is_examples {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match is_examples {
             true -> {
                 let span_src_6: @[u8] = directory;
                 let span_bounds_6: |bytes|::ByteSpan = |bytes|::path_parent_span(span_src_6);
@@ -1379,7 +1412,8 @@ public machine artifact_fingerprints(
                     false ->
                         blocks? search_with_profile(file_path, directory, "deps", false, target_name, digest_hex, is_binary, is_win, move out_fingerprint_path)
                 }
-        }
+        };
+        outcome
 
         machine search_with_profile(
             file_path: @[u8],
@@ -1407,7 +1441,7 @@ public machine artifact_fingerprints(
                 move out_fingerprint_path,
                 @mutable match_count
             );
-            match after_cargo {
+            let outcome: |fs_helpers|::CanonicalPathOutcome = match after_cargo {
                 |fs_helpers|::CanonicalPathOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
                 |fs_helpers|::CanonicalPathOutcome::Ok { buffer as matched_after_cargo } ->
                     match is_binary && !is_deps {
@@ -1440,7 +1474,8 @@ public machine artifact_fingerprints(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -1458,7 +1493,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_root_buffer } ->
                 match |bytes|::path_join_to_buffer(move fp_root_buffer, profile_dir, ".fingerprint", is_win) {
@@ -1482,7 +1517,8 @@ public machine artifact_fingerprints(
                         walk_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_and_walk_cargo(
@@ -1500,7 +1536,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(fp_root_slice) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(fp_root_slice) {
             false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
                 match blocks? |filesystem|::Filesystem::open_dir(fp_root_slice as + |fs_paths|::Path) {
@@ -1522,7 +1558,8 @@ public machine artifact_fingerprints(
                         walk_res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_cargo_units(
@@ -1541,7 +1578,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(dir_handle) {
             |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -1645,7 +1682,8 @@ public machine artifact_fingerprints(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine record_matching_unit_fp(
@@ -1660,7 +1698,7 @@ public machine artifact_fingerprints(
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable fp_count: u64 = 0u64;
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as candidate_fp } ->
                 match blocks? unit_fingerprints(unit_fp_dir, target_name, move candidate_fp, @mutable fp_count) {
@@ -1680,7 +1718,8 @@ public machine artifact_fingerprints(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine update_out_fp(
@@ -1704,10 +1743,11 @@ public machine artifact_fingerprints(
             reaches |virtual_memory|::OsPageMemory {
             mutable mut_out: |bytes|::DynamicBytes = move out_fp_buffer;
             |bytes|::buffer_clear(@mutable mut_out);
-            match |bytes|::buffer_append_bytes(move mut_out, fp_slice) {
+            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_append_bytes(move mut_out, fp_slice) {
                 |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move failed },
                 |bytes|::BufferAppendOutcome::Ok { buffer as stored } -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move stored }
-            }
+            };
+            outcome
         }
     }
 
@@ -1726,7 +1766,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as sub_buffer } ->
                 match |bytes|::path_join_to_buffer(move sub_buffer, profile_dir, sub_folder, is_win) {
@@ -1754,7 +1794,8 @@ public machine artifact_fingerprints(
                         match_found
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine build_output_path(
@@ -1768,7 +1809,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_byte(move buffer, sep) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_byte(move buffer, sep) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_sep } ->
                 match |bytes|::buffer_append_bytes(move with_sep, prefix) {
@@ -1788,7 +1829,8 @@ public machine artifact_fingerprints(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine file_matches_digest(
@@ -1800,7 +1842,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(path) {
             false -> false,
             true ->
                 match blocks? |filesystem|::Filesystem::metadata_path(path as + |fs_paths|::Path) {
@@ -1817,7 +1859,8 @@ public machine artifact_fingerprints(
                             _ -> false
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_mbx_builds(
@@ -1834,7 +1877,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as builds_buffer } ->
                 match |bytes|::path_join_to_buffer(move builds_buffer, profile_dir, "build", is_win) {
@@ -1857,7 +1900,8 @@ public machine artifact_fingerprints(
                         builds_outcome
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine open_and_walk_builds(
@@ -1874,7 +1918,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(builds_slice) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(builds_slice) {
             false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
                 match blocks? |filesystem|::Filesystem::open_dir(builds_slice as + |fs_paths|::Path) {
@@ -1895,7 +1939,8 @@ public machine artifact_fingerprints(
                         pkg_res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_build_packages(
@@ -1913,7 +1958,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(pkg_dir) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(pkg_dir) {
             |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -1962,7 +2007,8 @@ public machine artifact_fingerprints(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine open_and_walk_units(
@@ -1979,7 +2025,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(pkg_path) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |byte_obs|::no_nul(pkg_path) {
             false -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             true ->
                 match blocks? |filesystem|::Filesystem::open_dir(pkg_path as + |fs_paths|::Path) {
@@ -2000,7 +2046,8 @@ public machine artifact_fingerprints(
                         u_res
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine walk_build_units(
@@ -2018,7 +2065,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? |filesystem|::Filesystem::read_dir_next(unit_dir) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match blocks? |filesystem|::Filesystem::read_dir_next(unit_dir) {
             |filesystem|::DirEntryResult::Error { kind as _ } -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::End -> |fs_helpers|::CanonicalPathOutcome::Ok { buffer: move out_fp_buffer },
             |filesystem|::DirEntryResult::Ok { entry } -> {
@@ -2063,7 +2110,8 @@ public machine artifact_fingerprints(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_one_build_unit(
@@ -2080,7 +2128,7 @@ public machine artifact_fingerprints(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_fp_buffer },
             |bytes|::BufferCreateOutcome::Ok { buffer as out_dir_buffer } ->
                 match |bytes|::path_join_to_buffer(move out_dir_buffer, unit_path, "out", is_win) {
@@ -2134,7 +2182,8 @@ public machine artifact_fingerprints(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2146,7 +2195,7 @@ public machine digest_file_hex(
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-    transition |byte_obs|::no_nul(path) {
+    let outcome: bool8 = match |byte_obs|::no_nul(path) {
         false -> false,
         true -> {
             let options: |filesystem|::OpenOptions = |filesystem|::OpenOptions {
@@ -2176,7 +2225,8 @@ public machine digest_file_hex(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine stream_chunks(
         file: |filesystem|::File,
@@ -2187,7 +2237,7 @@ public machine digest_file_hex(
         requires chunk.length == 4096u64
         terminates?
         reaches |fs_auth|::FilesystemContentRead {
-        transition blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
+        let outcome: bool8 = match blocks? |filesystem|::Filesystem::read(file, chunk, 4096) {
             |filesystem|::IoResult::Error { kind } ->
                 match kind {
                     |filesystem|::ErrorKind::Interrupted -> blocks? stream_chunks(file, file_hasher, chunk),
@@ -2202,7 +2252,8 @@ public machine digest_file_hex(
                         blocks? stream_chunks(file, file_hasher, chunk)
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2225,7 +2276,7 @@ machine append_normalized_crate_name(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by name.length - index {
-        transition index >= name.length {
+        let outcome: |bytes|::BufferAppendOutcome = match index >= name.length {
             true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
             false -> {
                 let raw_byte: u8 = name[index];
@@ -2238,7 +2289,8 @@ machine append_normalized_crate_name(
                     |bytes|::BufferAppendOutcome::Ok { buffer as appended } -> step(move appended, name, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2257,7 +2309,7 @@ public machine artifact_receipt(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-    transition blocks? digest_file_hex(file_path, out_sha256_hex) {
+    let outcome: |bytes|::BufferAppendOutcome = match blocks? digest_file_hex(file_path, out_sha256_hex) {
         false -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
         true ->
             match |bytes|::buffer_allocate(4096) {
@@ -2308,7 +2360,8 @@ public machine artifact_receipt(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine read_and_format_receipt(
         file_path: @[u8],
@@ -2323,7 +2376,7 @@ public machine artifact_receipt(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(16384) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_bytes_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
@@ -2348,7 +2401,8 @@ public machine artifact_receipt(
                             true -> emit_loaded_fp_receipt(move out_receipt_json, file_path, sha_hex, cargo_artifact_json, fp_path, move loaded_fp)
                         }
                 }
-        }
+        };
+        outcome
 
         machine is_loaded_fp_optimized(
             opt_level: @[u8],
@@ -2406,7 +2460,7 @@ public machine artifact_receipt(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
                 match |json|::append_json_string_field(move with_open, 1, "path", file_path, true) {
@@ -2453,7 +2507,8 @@ public machine artifact_receipt(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_raw_json_field(
@@ -2478,14 +2533,15 @@ public machine artifact_receipt(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |json|::append_json_key_prefix(move buffer, depth, key) {
+        let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, depth, key) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
                 match |bytes|::buffer_append_bytes(move prefix, raw_value) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as written } -> |json|::append_field_end(move written, trailing_comma)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -2509,7 +2565,7 @@ public machine retain_artifact(
     let span_slice_9: @[u8] = @span_src_9[span_bounds_9.start..span_bounds_9.end];
     let file_name: @[u8] = span_slice_9;
     let is_win: bool8 = |host_platform|::HostPlatform::is_windows();
-    transition file_name.length == 0u64 {
+    let outcome: RetainOutcome = match file_name.length == 0u64 {
         true -> RetainOutcome::Failed {
                 retained_path: move out_retained_path,
                 receipt_json: move out_receipt_json
@@ -2544,7 +2600,8 @@ public machine retain_artifact(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_to_retained_buffer(
         source_path: @[u8],
@@ -2567,10 +2624,11 @@ public machine retain_artifact(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition blocks? digest_file_hex(source_path, expected_sha) {
+        let outcome: bool8 = match blocks? digest_file_hex(source_path, expected_sha) {
             false -> false,
             true -> blocks? copy_and_verify_file(source_path, dest_path, expected_sha)
-        }
+        };
+        outcome
     }
 
     machine build_retained_receipt(
@@ -2589,7 +2647,7 @@ public machine retain_artifact(
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
         mutable expected_sha: [u8; 64];
         let ret_slice: @[u8] = |bytes|::buffer_slice(@retained_buffer);
-        transition blocks? digest_file_hex(ret_slice, @mutable expected_sha[..]) {
+        let outcome: RetainOutcome = match blocks? digest_file_hex(ret_slice, @mutable expected_sha[..]) {
             false -> RetainOutcome::Failed {
                     retained_path: move retained_buffer,
                     receipt_json: move out_receipt_json
@@ -2666,7 +2724,8 @@ public machine retain_artifact(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine read_and_format_retained_receipt(
@@ -2682,7 +2741,7 @@ public machine retain_artifact(
         crashes? Trap
         crashes? Abort
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(16384) {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_allocate(16384) {
             |bytes|::BufferCreateOutcome::Failed -> |bytes|::BufferAppendOutcome::Failed { buffer: move out_receipt_json },
             |bytes|::BufferCreateOutcome::Ok { buffer as fp_bytes_buffer } ->
                 match blocks? |fs_helpers|::read_entire_file_exact(fp_path, move fp_bytes_buffer) {
@@ -2742,7 +2801,8 @@ public machine retain_artifact(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine format_retained_json(
@@ -2758,7 +2818,7 @@ public machine retain_artifact(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
+        let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move out_receipt_json, "{\n") {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
                 match |json|::append_json_string_field(move with_open, 1, "path", file_path, true) {
@@ -2805,7 +2865,8 @@ public machine retain_artifact(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine append_raw_json_field_inner(
@@ -2818,14 +2879,15 @@ public machine retain_artifact(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |json|::append_json_key_prefix(move buffer, depth, key) {
+        let outcome: |bytes|::BufferAppendOutcome = match |json|::append_json_key_prefix(move buffer, depth, key) {
             |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
             |bytes|::BufferAppendOutcome::Ok { buffer as prefix } ->
                 match |bytes|::buffer_append_bytes(move prefix, raw_value) {
                     |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
                     |bytes|::BufferAppendOutcome::Ok { buffer as written } -> |json|::append_field_end(move written, trailing_comma)
                 }
-        }
+        };
+        outcome
     }
 
     machine copy_and_verify_file(
@@ -2837,7 +2899,7 @@ public machine retain_artifact(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
-        transition |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(dest_path) {
+        let outcome: bool8 = match |byte_obs|::no_nul(source_path) && |byte_obs|::no_nul(dest_path) {
             false -> false,
             true -> {
                 mutable copy_chunk: [u8; 4096];
@@ -2857,7 +2919,8 @@ public machine retain_artifact(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2882,7 +2945,7 @@ public machine verify_producer(
         blocks?
         terminates?
         reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition index >= retained_paths.length {
+        let outcome: bool8 = match index >= retained_paths.length {
             true -> true,
             false -> {
                 mutable actual_hex: [u8; 64];
@@ -2895,7 +2958,8 @@ public machine verify_producer(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2924,7 +2988,7 @@ machine find_cargo_artifact(
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory
         terminates by text.length - offset {
-        transition offset >= text.length {
+        let outcome: CargoArtifactMatch = match offset >= text.length {
             true -> CargoArtifactMatch::NotFound { path_buffer: move path_storage, opt_buffer: move opt_storage },
             false -> {
                 let newline_position_outcome: u64 = match |bytes|::find_byte_from(text, 10u8, offset) {
@@ -2997,7 +3061,8 @@ machine find_cargo_artifact(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine line_matches_target(
@@ -3006,7 +3071,7 @@ machine find_cargo_artifact(
     ) -> bool8
         reaches none {
         let reason_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "reason");
-        transition reason_span.found && reason_span.start <= reason_span.end && reason_span.end <= line.length {
+        let outcome: bool8 = match reason_span.found && reason_span.start <= reason_span.end && reason_span.end <= line.length {
             false -> false,
             true ->
                 match |json|::is_json_string_equal(@line[reason_span.start..reason_span.end], "compiler-artifact") {
@@ -3026,7 +3091,8 @@ machine find_cargo_artifact(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine extract_opt_level(
@@ -3039,7 +3105,7 @@ machine find_cargo_artifact(
         mutable mut_opt: |bytes|::DynamicBytes = move opt_storage;
         |bytes|::buffer_clear(@mutable mut_opt);
         let prof_span: |json|::JsonSpan = |json|::find_object_field_raw(line, "profile");
-        transition prof_span.found && prof_span.start <= prof_span.end && prof_span.end <= line.length {
+        let outcome: |bytes|::DynamicBytes = match prof_span.found && prof_span.start <= prof_span.end && prof_span.end <= line.length {
             false -> mut_opt,
             true -> {
                 let prof_obj: @[u8] = @line[prof_span.start..prof_span.end];
@@ -3056,7 +3122,8 @@ machine find_cargo_artifact(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3099,7 +3166,7 @@ public machine fixture_host(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
             |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
                 match |bytes|::buffer_allocate(4096) {
@@ -3117,7 +3184,8 @@ public machine fixture_host(
                                 blocks? run_mbx_recorded(move mbx_exe, mbx_args, repository_root, directory, name, move out_host_path)
                         }
                 }
-        }
+        };
+        outcome
 
         machine run_mbx_recorded(
             mbx_exe: |bytes|::DynamicBytes,
@@ -3132,7 +3200,7 @@ public machine fixture_host(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-            transition |bytes|::buffer_allocate(262144) {
+            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(262144) {
                 |bytes|::BufferCreateOutcome::Failed -> {
                     |bytes|::buffer_release(move mbx_exe);
                     |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path }
@@ -3192,7 +3260,8 @@ public machine fixture_host(
                             }
                         }
                     }
-            }
+            };
+            outcome
         }
 
         machine retain_fixture_host(
@@ -3206,7 +3275,7 @@ public machine fixture_host(
             crashes? Abort
             reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |virtual_memory|::OsPageMemory {
             let stdout_slice: @[u8] = |bytes|::buffer_slice(captured_out);
-            transition |bytes|::buffer_allocate(4096) {
+            let outcome: |fs_helpers|::CanonicalPathOutcome = match |bytes|::buffer_allocate(4096) {
                 |bytes|::BufferCreateOutcome::Failed -> |fs_helpers|::CanonicalPathOutcome::Failed { buffer: move out_host_path },
                 |bytes|::BufferCreateOutcome::Ok { buffer as path_storage } ->
                     match |bytes|::buffer_allocate(64) {
@@ -3271,7 +3340,8 @@ public machine fixture_host(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -3287,7 +3357,7 @@ machine write_named_bytes_file(
     crashes? Trap
     crashes? Abort
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_allocate(4096) {
+    let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
         |bytes|::BufferCreateOutcome::Failed -> false,
         |bytes|::BufferCreateOutcome::Ok { buffer as p_buffer } ->
             match |bytes|::path_join_to_buffer(move p_buffer, directory, name, is_win) {
@@ -3303,7 +3373,8 @@ machine write_named_bytes_file(
                     ok
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine prepare(
@@ -3317,7 +3388,7 @@ public machine prepare(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-    transition blocks? |execution|::reserve_directory(directory) {
+    let outcome: PrepareOutcome = match blocks? |execution|::reserve_directory(directory) {
         false -> PrepareOutcome::Failed {
                 cli_path: move out_cli_path,
                 producer_json: move out_producer_json
@@ -3364,7 +3435,8 @@ public machine prepare(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine run_recorded_tool(
         repository_root: @[u8],
@@ -3379,7 +3451,7 @@ public machine prepare(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as prog_buffer } ->
                 match |bytes|::buffer_allocate(4096) {
@@ -3428,7 +3500,8 @@ public machine prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine write_build_inputs_json(
@@ -3450,7 +3523,7 @@ public machine prepare(
             "RUSTFLAGS",
             "RUST_MIN_STACK"
         ];
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: bool8 = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> false,
             |bytes|::BufferCreateOutcome::Ok { buffer as json_buffer } ->
                 match |bytes|::buffer_append_bytes(move json_buffer, "{\n  \"environment\": {\n") {
@@ -3511,7 +3584,8 @@ public machine prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine append_env_entries(
             buffer: |bytes|::DynamicBytes,
@@ -3523,7 +3597,7 @@ public machine prepare(
             crashes? Trap
             crashes? Abort
             reaches |proc_auth|::ProcessArguments + |virtual_memory|::OsPageMemory {
-            transition index >= keys.length {
+            let outcome: |bytes|::BufferAppendOutcome = match index >= keys.length {
                 true -> |bytes|::BufferAppendOutcome::Ok { buffer: move buffer },
                 false -> {
                     let comma: bool8 = index + 1u64 < keys.length;
@@ -3557,7 +3631,8 @@ public machine prepare(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -3584,7 +3659,7 @@ public machine prepare(
             @empty_env[..],
             |execution|::DEFAULT_TIMEOUT_MILLISECONDS
         );
-        transition rustc_ok {
+        let outcome: PrepareOutcome = match rustc_ok {
             false -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
                     producer_json: move out_producer_json
@@ -3614,7 +3689,8 @@ public machine prepare(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine invoke_cli_build(
@@ -3630,7 +3706,7 @@ public machine prepare(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
                     producer_json: move out_producer_json
@@ -3740,7 +3816,8 @@ public machine prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine retain_cli_and_compiler(
@@ -3758,7 +3835,7 @@ public machine prepare(
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
         let stdout_slice: @[u8] = |bytes|::buffer_slice(captured_out);
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
                     producer_json: move out_producer_json
@@ -3842,7 +3919,8 @@ public machine prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine retain_compiler_rlib(
@@ -3860,7 +3938,7 @@ public machine prepare(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> {
                 |bytes|::buffer_release(move exe_receipt);
                 PrepareOutcome::Failed {
@@ -3974,7 +4052,8 @@ public machine prepare(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine verify_retained_pair(
@@ -4006,14 +4085,15 @@ public machine prepare(
             false -> false,
             true -> |json|::decode_json_string_to_slice(@lr_slice[lib_sha_span.start..lib_sha_span.end], @mutable lib_sha_buffer[..], @mutable lib_sha_len)
         };
-        transition ok_exe_sha && ok_lib_sha && exe_sha_len == 64u64 && lib_sha_len == 64u64 {
+        let outcome: bool8 = match ok_exe_sha && ok_lib_sha && exe_sha_len == 64u64 && lib_sha_len == 64u64 {
             false -> false,
             true -> {
                 let paths: [@[u8]; 2] = [cli_slice, lib_slice];
                 let digests: [@[u8]; 2] = [@exe_sha_buffer[0..64], @lib_sha_buffer[0..64]];
                 blocks? verify_producer(@paths[..], @digests[..])
             }
-        }
+        };
+        outcome
     }
 
     machine build_cli_and_finalize(
@@ -4032,7 +4112,7 @@ public machine prepare(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::FilesystemMetadataQuery + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |virtual_memory|::OsPageMemory {
-        transition |bytes|::buffer_allocate(4096) {
+        let outcome: PrepareOutcome = match |bytes|::buffer_allocate(4096) {
             |bytes|::BufferCreateOutcome::Failed -> PrepareOutcome::Failed {
                     cli_path: move out_cli_path,
                     producer_json: move out_producer_json
@@ -4168,7 +4248,8 @@ public machine prepare(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine compare_buffers(
@@ -4186,7 +4267,7 @@ public machine prepare(
         crashes? Trap
         crashes? Abort
         reaches |virtual_memory|::OsPageMemory {
-        transition |host_platform|::HostPlatform::target_id() {
+        let outcome: |bytes|::BufferAppendOutcome = match |host_platform|::HostPlatform::target_id() {
             1u64 -> |bytes|::buffer_append_bytes(move buffer, "linux_x86_64"),
             2u64 -> |bytes|::buffer_append_bytes(move buffer, "linux_arm64"),
             3u64 -> |bytes|::buffer_append_bytes(move buffer, "macos_arm64"),
@@ -4194,7 +4275,8 @@ public machine prepare(
             5u64 -> |bytes|::buffer_append_bytes(move buffer, "windows_x86_64"),
             6u64 -> |bytes|::buffer_append_bytes(move buffer, "windows_arm64"),
             _ -> |bytes|::buffer_append_bytes(move buffer, "unsupported")
-        }
+        };
+        outcome
     }
 }
 
@@ -4210,7 +4292,7 @@ public machine append_producer_receipt_json(
     crashes? Trap
     crashes? Abort
     reaches |virtual_memory|::OsPageMemory {
-    transition |bytes|::buffer_append_bytes(move buffer, "{\n") {
+    let outcome: |bytes|::BufferAppendOutcome = match |bytes|::buffer_append_bytes(move buffer, "{\n") {
         |bytes|::BufferAppendOutcome::Failed { buffer as failed } -> |bytes|::BufferAppendOutcome::Failed { buffer: move failed },
         |bytes|::BufferAppendOutcome::Ok { buffer as with_open } ->
             match |json|::append_json_string_field(move with_open, 1, "artifact", artifact_path, true) {
@@ -4241,5 +4323,6 @@ public machine append_producer_receipt_json(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

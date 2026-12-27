@@ -169,28 +169,30 @@ machine cmp_u64(
     left: u64,
     right: u64
 ) -> u8 {
-    match left < right {
+    let outcome: u8 = match left < right {
         true -> CMP_LT,
         false ->
             match left > right {
                 true -> CMP_GT,
                 false -> CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_u8(
     first_byte: u8,
     byte: u8
 ) -> u8 {
-    match first_byte < byte {
+    let outcome: u8 = match first_byte < byte {
         true -> CMP_LT,
         false ->
             match first_byte > byte {
                 true -> CMP_GT,
                 false -> CMP_EQ
             }
-    }
+    };
+    outcome
 }
 
 machine cmp_digest32_loop(
@@ -199,8 +201,9 @@ machine cmp_digest32_loop(
     index: u64
 ) -> u8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: u8 = match index < 32u64 {
         false -> CMP_EQ,
         true -> {
             let byte: u8 = cmp_u8(left_slice[index], bytes[index]);
@@ -209,7 +212,8 @@ machine cmp_digest32_loop(
                 false -> cmp_digest32_loop(left_slice, bytes, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq_loop(
@@ -218,22 +222,24 @@ machine bytes_eq_loop(
     index: u64
 ) -> bool8
     requires left_slice.length == bytes.length && index <= left_slice.length
-    terminates by left_slice.length - index {
-    transition index < left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index < left_slice.length {
         false -> true,
         true ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> bytes_eq_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length != bytes.length {
+    transition left_slice.length != bytes.length {
         true -> false,
         false -> bytes_eq_loop(left_slice, bytes, 0u64)
     }
@@ -249,15 +255,17 @@ machine slice_contains_u64_loop(
     index: u64
 ) -> bool8
     requires index <= xs.length
-    terminates by xs.length - index {
-    transition index < xs.length {
+    terminates by xs.length - index
+{
+    let outcome: bool8 = match index < xs.length {
         false -> false,
         true ->
             match xs[index] == target {
                 true -> true,
                 false -> slice_contains_u64_loop(xs, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine candidates_reference_req_loop(
@@ -267,15 +275,17 @@ machine candidates_reference_req_loop(
     index: u64
 ) -> bool8
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index < candidates.length {
         false -> false,
         true ->
             match candidates[index].source_requirement_id == requirement_id && candidates[index].provider_type_id == provider_type_id {
                 true -> true,
                 false -> candidates_reference_req_loop(candidates, requirement_id, provider_type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine component_references_requirement(
@@ -284,10 +294,11 @@ public machine component_references_requirement(
     provider_type_id: u64,
     requirement_id: u64
 ) -> bool8 {
-    match slice_contains_u64_loop(called_requirements, requirement_id, 0u64) {
+    let outcome: bool8 = match slice_contains_u64_loop(called_requirements, requirement_id, 0u64) {
         true -> true,
         false -> candidates_reference_req_loop(candidates, requirement_id, provider_type_id, 0u64)
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -299,8 +310,9 @@ machine heapsort_u64_range(
     base: u64,
     count: u64
 )
-    requires base <= values.length && count <= values.length - base {
-    transition count <= 1u64 {
+    requires base <= values.length && count <= values.length - base
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let subslice: @mutable [u64] = @mutable values[base..base + count];
@@ -308,7 +320,7 @@ machine heapsort_u64_range(
             build_max_heap(subslice, count, last_parent);
             drain_max_heap(subslice, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [u64],
@@ -316,7 +328,8 @@ machine heapsort_u64_range(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -343,7 +356,7 @@ machine heapsort_u64_range(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -352,7 +365,8 @@ machine heapsort_u64_range(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -365,8 +379,9 @@ machine heapsort_u64_range(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -376,7 +391,7 @@ machine heapsort_u64_range(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -388,8 +403,9 @@ machine dedup_u64_range_loop(
     count: u64
 ) -> u64
     requires base <= buffer.length && count <= buffer.length - base && width <= range_value && range_value <= count
-    terminates by count - range_value {
-    transition range_value < count {
+    terminates by count - range_value
+{
+    let outcome: u64 = match range_value < count {
         false -> width,
         true -> {
             let current: u64 = buffer[base + range_value];
@@ -405,7 +421,8 @@ machine dedup_u64_range_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_import_slot(
@@ -413,7 +430,7 @@ machine cmp_import_slot(
     right: @ImportSlotRow
 ) -> u8 {
     let c0: u8 = cmp_u64(left.slot as u64, right.slot as u64);
-    match c0 != CMP_EQ {
+    transition c0 != CMP_EQ {
         true -> c0,
         false -> cmp_u64(left.requirement_id, right.requirement_id)
     }
@@ -423,15 +440,16 @@ machine heapsort_imports_prefix(
     values: @mutable [ImportSlotRow],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [ImportSlotRow],
@@ -439,7 +457,8 @@ machine heapsort_imports_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -469,7 +488,7 @@ machine heapsort_imports_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -478,7 +497,8 @@ machine heapsort_imports_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -491,8 +511,9 @@ machine heapsort_imports_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -502,7 +523,7 @@ machine heapsort_imports_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -511,7 +532,7 @@ machine cmp_outgoing(
     right: @OutgoingAuthorityRow
 ) -> u8 {
     let c0: u8 = cmp_u8(left.class_kind, right.class_kind);
-    match c0 != CMP_EQ {
+    let outcome: u8 = match c0 != CMP_EQ {
         true -> c0,
         false -> {
             let c1: u8 = cmp_u64(left.identity_id, right.identity_id);
@@ -532,22 +553,24 @@ machine cmp_outgoing(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine heapsort_outgoing_prefix(
     values: @mutable [OutgoingAuthorityRow],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [OutgoingAuthorityRow],
@@ -555,7 +578,8 @@ machine heapsort_outgoing_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -585,7 +609,7 @@ machine heapsort_outgoing_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -594,7 +618,8 @@ machine heapsort_outgoing_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -607,8 +632,9 @@ machine heapsort_outgoing_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -618,7 +644,7 @@ machine heapsort_outgoing_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -627,7 +653,7 @@ machine cmp_obligation(
     right: @InstallationObligationRow
 ) -> u8 {
     let c0: u8 = cmp_u8(left.kind, right.kind);
-    match c0 != CMP_EQ {
+    let outcome: u8 = match c0 != CMP_EQ {
         true -> c0,
         false -> {
             let c1: u8 = cmp_u64(left.identity_id, right.identity_id);
@@ -636,22 +662,24 @@ machine cmp_obligation(
                 false -> cmp_digest32_loop(@left.provider_digest, @right.provider_digest, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine heapsort_obligations_prefix(
     values: @mutable [InstallationObligationRow],
     count: u64
 )
-    requires count <= values.length {
-    transition count <= 1u64 {
+    requires count <= values.length
+{
+    match count <= 1u64 {
         true -> {},
         false -> {
             let last_parent: u64 = (count - 2u64) / 2u64;
             build_max_heap(values, count, last_parent);
             drain_max_heap(values, count);
         }
-    }
+    };
 
     machine sift_down(
         heap: @mutable [InstallationObligationRow],
@@ -659,7 +687,8 @@ machine heapsort_obligations_prefix(
         root_index: u64
     )
         requires heap_size <= heap.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
         match root_index < remaining_after_root {
             false -> {},
@@ -689,7 +718,7 @@ machine heapsort_obligations_prefix(
                     false -> {}
                 }
             }
-        }
+        };
     }
 
     machine build_max_heap(
@@ -698,7 +727,8 @@ machine heapsort_obligations_prefix(
         parent_index: u64
     )
         requires heap_size <= heap.length && parent_index < heap_size
-        terminates by parent_index {
+        terminates by parent_index
+    {
         sift_down(heap, heap_size, parent_index);
         transition parent_index > 0u64 {
             false -> {},
@@ -711,8 +741,9 @@ machine heapsort_obligations_prefix(
         heap_size: u64
     )
         requires heap_size <= heap.length && heap_size >= 1u64
-        terminates by heap_size {
-        transition heap_size > 1u64 {
+        terminates by heap_size
+    {
+        match heap_size > 1u64 {
             false -> {},
             true -> {
                 let next_size: u64 = heap_size - 1u64;
@@ -722,7 +753,7 @@ machine heapsort_obligations_prefix(
                 sift_down(heap, next_size, 0u64);
                 drain_max_heap(heap, next_size)
             }
-        }
+        };
     }
 }
 
@@ -733,8 +764,9 @@ machine dedup_obligations_loop(
     count: u64
 ) -> u64
     requires width <= range_value && range_value <= count && count <= buffer.length
-    terminates by count - range_value {
-    transition range_value < count {
+    terminates by count - range_value
+{
+    let outcome: u64 = match range_value < count {
         false -> width,
         true -> {
             let current: InstallationObligationRow = buffer[range_value];
@@ -753,7 +785,8 @@ machine dedup_obligations_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -779,8 +812,9 @@ machine filter_plan_reqs_loop(
 ) -> FilterReqsState
     requires src_start <= plan_req_ids.length && count <= plan_req_ids.length - src_start && slot <= count
     requires dst_base <= out_req_ids.length && written <= out_req_ids.length - dst_base
-    terminates by count - slot {
-    transition slot < count {
+    terminates by count - slot
+{
+    let outcome: FilterReqsState = match slot < count {
         false -> FilterReqsState { status: CD_OK, written: written },
         true -> {
             let req_id: u64 = plan_req_ids[src_start + slot];
@@ -824,7 +858,8 @@ machine filter_plan_reqs_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 data RetainProvidersState [copy] {
@@ -845,8 +880,9 @@ machine append_seals_for_provider_loop(
 ) -> FilterReqsState
     requires base <= out_req_ids.length && count <= out_req_ids.length - base && slot <= count
     requires seal_cursor <= seal_entries.length
-    terminates by count - slot {
-    transition slot < count {
+    terminates by count - slot
+{
+    let outcome: FilterReqsState = match slot < count {
         false -> FilterReqsState { status: CD_OK, written: seal_cursor },
         true ->
             match seal_cursor < seal_entries.length {
@@ -856,7 +892,8 @@ machine append_seals_for_provider_loop(
                     append_seals_for_provider_loop(out_req_ids, base, slot + 1u64, count, plan_digest, seal_entries, seal_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine retain_providers_state(
@@ -867,7 +904,8 @@ machine retain_providers_state(
 ) -> RetainProvidersState
     ensures result.provider_count == provider_count
     ensures result.req_cursor == req_cursor
-    ensures result.seal_count == seal_count {
+    ensures result.seal_count == seal_count
+{
     RetainProvidersState {
         status: status,
         provider_count: provider_count,
@@ -893,10 +931,11 @@ machine retain_single_provider_step(
     requires seal_cursor <= seal_entries.length
     ensures result.provider_count <= out_providers.length
     ensures result.req_cursor <= out_req_ids.length
-    ensures result.seal_count <= seal_entries.length {
+    ensures result.seal_count <= seal_entries.length
+{
     let req_start: u64 = plan.req_start;
     let req_count: u64 = plan.req_count;
-    match {
+    let outcome: RetainProvidersState = match {
         req_start > plan_req_ids.length -> retain_providers_state(CD_ERR_SCRATCH_CAPACITY, prov_cursor, req_cursor, seal_cursor),
         req_count > plan_req_ids.length - req_start -> retain_providers_state(CD_ERR_SCRATCH_CAPACITY, prov_cursor, req_cursor, seal_cursor),
         _ -> {
@@ -951,7 +990,8 @@ machine retain_single_provider_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_providers_loop(
@@ -969,8 +1009,9 @@ machine retain_providers_loop(
 ) -> RetainProvidersState
     requires index <= selected_plans.length && prov_cursor <= out_providers.length
     requires req_cursor <= out_req_ids.length && seal_cursor <= seal_entries.length
-    terminates by selected_plans.length - index {
-    transition index < selected_plans.length {
+    terminates by selected_plans.length - index
+{
+    let outcome: RetainProvidersState = match index < selected_plans.length {
         false -> retain_providers_state(CD_OK, prov_cursor, req_cursor, seal_cursor),
         true -> {
             let step: RetainProvidersState = retain_single_provider_step(
@@ -1003,7 +1044,8 @@ machine retain_providers_loop(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1028,8 +1070,9 @@ machine derive_called_requirements_loop(
     out_cursor: u64
 ) -> DeriveCursor
     requires index <= called_requirements.length && imp_cursor <= out_imports.length && out_cursor <= out_outgoing.length
-    terminates by called_requirements.length - index {
-    transition index < called_requirements.length {
+    terminates by called_requirements.length - index
+{
+    let outcome: DeriveCursor = match index < called_requirements.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: imp_cursor,
@@ -1104,7 +1147,8 @@ machine derive_called_requirements_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine derive_port_writes_loop(
@@ -1116,8 +1160,9 @@ machine derive_port_writes_loop(
     assump_cursor: u64
 ) -> DeriveCursor
     requires index <= port_writes.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by port_writes.length - index {
-    transition index < port_writes.length {
+    terminates by port_writes.length - index
+{
+    let outcome: DeriveCursor = match index < port_writes.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
@@ -1145,7 +1190,8 @@ machine derive_port_writes_loop(
                     derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine derive_register_accesses_loop(
@@ -1157,8 +1203,9 @@ machine derive_register_accesses_loop(
     assump_cursor: u64
 ) -> DeriveCursor
     requires index <= reg_accesses.length && out_cursor <= out_outgoing.length && assump_cursor <= out_assumptions.length
-    terminates by reg_accesses.length - index {
-    transition index < reg_accesses.length {
+    terminates by reg_accesses.length - index
+{
+    let outcome: DeriveCursor = match index < reg_accesses.length {
         false -> DeriveCursor {
                 status: CD_OK,
                 import_count: 0u64,
@@ -1186,7 +1233,8 @@ machine derive_register_accesses_loop(
                     derive_register_accesses_loop(reg_accesses, out_outgoing, out_assumptions, index + 1u64, out_cursor + 1u64, assump_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine derive_service_ceilings_loop(
@@ -1196,8 +1244,9 @@ machine derive_service_ceilings_loop(
     out_cursor: u64
 ) -> FilterReqsState
     requires index <= service_reach.length && out_cursor <= out_outgoing.length
-    terminates by service_reach.length - index {
-    transition index < service_reach.length {
+    terminates by service_reach.length - index
+{
+    let outcome: FilterReqsState = match index < service_reach.length {
         false -> FilterReqsState { status: CD_OK, written: out_cursor },
         true ->
             match out_cursor < out_outgoing.length {
@@ -1213,7 +1262,8 @@ machine derive_service_ceilings_loop(
                     derive_service_ceilings_loop(service_reach, out_outgoing, index + 1u64, out_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_import_obligations_loop(
@@ -1224,8 +1274,9 @@ machine emit_import_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires index <= count && count <= imports.length && ob_cursor <= out_obligations.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: FilterReqsState = match index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
             match ob_cursor < out_obligations.length {
@@ -1240,7 +1291,8 @@ machine emit_import_obligations_loop(
                     emit_import_obligations_loop(imports, out_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_provider_obligations_loop(
@@ -1251,8 +1303,9 @@ machine emit_provider_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires index <= count && count <= providers.length && ob_cursor <= out_obligations.length
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: FilterReqsState = match index < count {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true ->
             match ob_cursor < out_obligations.length {
@@ -1267,7 +1320,8 @@ machine emit_provider_obligations_loop(
                     emit_provider_obligations_loop(providers, out_obligations, index + 1u64, count, ob_cursor + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_custody_obligations_loop(
@@ -1277,8 +1331,9 @@ machine emit_custody_obligations_loop(
     ob_cursor: u64
 ) -> FilterReqsState
     requires index <= custody.length && ob_cursor <= out_obligations.length
-    terminates by custody.length - index {
-    transition index < custody.length {
+    terminates by custody.length - index
+{
+    let outcome: FilterReqsState = match index < custody.length {
         false -> FilterReqsState { status: CD_OK, written: ob_cursor },
         true -> {
             let row: CustodyInventoryRow = custody[index];
@@ -1299,7 +1354,8 @@ machine emit_custody_obligations_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cd_error_result(
@@ -1328,7 +1384,8 @@ machine derive_cursor_err(
 ) -> DeriveCursor
     ensures result.import_count == 0u64
     ensures result.outgoing_count == 0u64
-    ensures result.assumption_count == 0u64 {
+    ensures result.assumption_count == 0u64
+{
     DeriveCursor {
         status: status,
         import_count: 0u64,
@@ -1351,9 +1408,10 @@ machine derive_component_authorities(
     requires sealed_count <= sealed_entries.length
     ensures result.import_count <= out_imports.length
     ensures result.outgoing_count <= out_outgoing.length
-    ensures result.assumption_count <= out_assumptions.length {
+    ensures result.assumption_count <= out_assumptions.length
+{
     let called: DeriveCursor = derive_called_requirements_loop(called_requirements, sealed_entries, sealed_count, out_imports, out_outgoing, 0u64, 0u64, 0u64);
-    match called.status != CD_OK || called.import_count > out_imports.length || called.outgoing_count > out_outgoing.length {
+    let outcome: DeriveCursor = match called.status != CD_OK || called.import_count > out_imports.length || called.outgoing_count > out_outgoing.length {
         true -> derive_cursor_err(called.status),
         false -> {
             let port_cursor: DeriveCursor = derive_port_writes_loop(port_writes, out_outgoing, out_assumptions, 0u64, called.outgoing_count, 0u64);
@@ -1392,7 +1450,8 @@ machine derive_component_authorities(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_component_obligations(
@@ -1407,7 +1466,8 @@ machine emit_component_obligations(
 ) -> FilterReqsState
     requires import_count <= out_imports.length
     requires provider_count <= out_providers.length
-    ensures result.written <= out_obligations.length {
+    ensures result.written <= out_obligations.length
+{
     let ob_after_stack: FilterReqsState = match {
         !has_stack_demand -> FilterReqsState { status: CD_OK, written: 0u64 },
         out_obligations.length == 0u64 -> FilterReqsState { status: CD_ERR_SCRATCH_CAPACITY, written: 0u64 },
@@ -1421,7 +1481,7 @@ machine emit_component_obligations(
             FilterReqsState { status: CD_OK, written: 1u64 }
         }
     };
-    match ob_after_stack.status != CD_OK || ob_after_stack.written > out_obligations.length {
+    let outcome: FilterReqsState = match ob_after_stack.status != CD_OK || ob_after_stack.written > out_obligations.length {
         true -> FilterReqsState { status: ob_after_stack.status, written: 0u64 },
         false -> {
             let ob_imp: FilterReqsState = emit_import_obligations_loop(out_imports, out_obligations, 0u64, import_count, ob_after_stack.written);
@@ -1442,7 +1502,8 @@ machine emit_component_obligations(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine finalize_component_description(
@@ -1463,7 +1524,8 @@ machine finalize_component_description(
     requires import_count <= out_imports.length
     requires outgoing_count <= out_outgoing.length
     requires obligation_count <= out_obligations.length
-    requires assumption_count <= out_assumptions.length {
+    requires assumption_count <= out_assumptions.length
+{
     let final_assumptions: u64 = match assumption_count > 1u64 {
         false -> assumption_count,
         true -> {
@@ -1522,7 +1584,8 @@ machine emit_and_finalize_component_description(
     requires retained.provider_count <= out_providers.length
     requires authorities.import_count <= out_imports.length
     requires authorities.outgoing_count <= out_outgoing.length
-    requires authorities.assumption_count <= out_assumptions.length {
+    requires authorities.assumption_count <= out_assumptions.length
+{
     let stack_fmt: |pi|::EncodeResult = match has_stack_demand {
         false -> |pi|::EncodeResult { ok: true, len: 0u64 },
         true ->
@@ -1534,7 +1597,7 @@ machine emit_and_finalize_component_description(
                 stack_id_buf
             )
     };
-    match !stack_fmt.ok {
+    let outcome: ComponentDescriptionResult = match !stack_fmt.ok {
         true -> cd_error_result(CD_ERR_STACK_IDENTITY_FORMAT),
         false -> {
             let obligations: FilterReqsState = emit_component_obligations(
@@ -1567,7 +1630,8 @@ machine emit_and_finalize_component_description(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine describe_component_facts(
@@ -1595,7 +1659,7 @@ public machine describe_component_facts(
     out_assumptions: @mutable [u64],
     stack_id_buf: @mutable [u8]
 ) -> ComponentDescriptionResult {
-    match !inventory_ok {
+    let outcome: ComponentDescriptionResult = match !inventory_ok {
         true -> cd_error_result(CD_ERR_INVENTORY_FAILED),
         false -> {
             let retained: RetainProvidersState = retain_providers_loop(
@@ -1657,7 +1721,8 @@ public machine describe_component_facts(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1694,7 +1759,7 @@ public machine admit_native_component_product(
         admission.image_target,
         admission.application_target
     );
-    match body_st != |prov_frag|::ERR_OK {
+    let outcome: ComponentDescriptionResult = match body_st != |prov_frag|::ERR_OK {
         true -> cd_error_result(CD_ERR_COMPONENT_BODY_MISMATCH),
         false ->
             match !admission.stack_demand_ok {
@@ -1739,7 +1804,8 @@ public machine admit_native_component_product(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine verify_component_publication_receipt(
@@ -1748,12 +1814,13 @@ public machine verify_component_publication_receipt(
     recomputed_locator_digest: [u8; 32],
     expected_locator_digest: [u8; 32]
 ) -> u8 {
-    match !bytes_eq(actual_filename, expected_filename) {
+    let outcome: u8 = match !bytes_eq(actual_filename, expected_filename) {
         true -> CD_ERR_RECEIPT_FILENAME_MISMATCH,
         false ->
             match !|pi|::bytes32_eq(recomputed_locator_digest, expected_locator_digest) {
                 true -> CD_ERR_RECEIPT_CONTENTS_MISMATCH,
                 false -> CD_OK
             }
-    }
+    };
+    outcome
 }

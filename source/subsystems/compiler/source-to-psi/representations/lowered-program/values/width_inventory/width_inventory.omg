@@ -52,8 +52,9 @@ public machine lookup_width_type(
     catalog_ids: @[u64],
     referent_ids: @[u64]
 ) -> CatalogLookup
-    reaches none {
-    match identity > 0u64 {
+    reaches none
+{
+    let outcome: CatalogLookup = match identity > 0u64 {
         true -> {
             let direct: u64 = identity - 1u64;
             match direct < catalog_ids.length && catalog_ids[direct] == identity {
@@ -62,7 +63,8 @@ public machine lookup_width_type(
             }
         },
         false -> search_sparse(identity, catalog_ids, referent_ids)
-    }
+    };
+    outcome
 
     machine binary_search_u64(
         haystack: @[u64],
@@ -73,8 +75,9 @@ public machine lookup_width_type(
         requires lo <= haystack.length
         requires byte_length <= haystack.length - lo
         reaches none
-        terminates by byte_length {
-        match byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> haystack.length,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -106,7 +109,8 @@ public machine lookup_width_type(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine search_sparse(
@@ -114,9 +118,10 @@ public machine lookup_width_type(
         cat: @[u64],
         refs: @[u64]
     ) -> CatalogLookup
-        reaches none {
+        reaches none
+    {
         let position: u64 = binary_search_u64(cat, id, 0u64, cat.length);
-        match position < cat.length {
+        let outcome: CatalogLookup = match position < cat.length {
             true -> CatalogLookup { kind: LOOKUP_CATALOG, index: position },
             false -> {
                 let ref_pos: u64 = binary_search_u64(refs, id, 0u64, refs.length);
@@ -125,7 +130,8 @@ public machine lookup_width_type(
                     false -> CatalogLookup { kind: LOOKUP_MISSING, index: 0u64 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -137,16 +143,18 @@ public machine propagate_symbolic_reachability(
     edges: @[TypeEdge],
     symbolic: @mutable [bool8]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let seeded: bool8 = mark_seeds(seeds, symbolic, 0u64, false);
-    match seeded {
+    let outcome: bool8 = match seeded {
         false -> false,
         true -> {
             let max_passes: u64 = symbolic.length;
             propagate_loop(edges, symbolic, max_passes);
             true
         }
-    }
+    };
+    outcome
 
     machine mark_seeds(
         ss: @[WidthSeed],
@@ -156,8 +164,9 @@ public machine propagate_symbolic_reachability(
     ) -> bool8
         requires index <= ss.length
         reaches none
-        terminates by ss.length - index {
-        match index < ss.length {
+        terminates by ss.length - index
+    {
+        let outcome: bool8 = match index < ss.length {
             false -> any_marked,
             true -> {
                 let ti: u64 = ss[index].type_index;
@@ -169,7 +178,8 @@ public machine propagate_symbolic_reachability(
                     false -> mark_seeds(ss, sym, index + 1u64, any_marked)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine one_reverse_pass(
@@ -180,8 +190,9 @@ public machine propagate_symbolic_reachability(
     ) -> bool8
         requires index <= es.length
         reaches none
-        terminates by es.length - index {
-        match index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: bool8 = match index < es.length {
             false -> changed,
             true -> {
                 let edge: TypeEdge = es[index];
@@ -193,7 +204,8 @@ public machine propagate_symbolic_reachability(
                     false -> one_reverse_pass(es, sym, index + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine propagate_loop(
@@ -202,7 +214,8 @@ public machine propagate_symbolic_reachability(
         remaining: u64
     )
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false ->
@@ -210,7 +223,7 @@ public machine propagate_symbolic_reachability(
                     false -> {},
                     true -> propagate_loop(es, sym, remaining - 1u64)
                 }
-        }
+        };
     }
 }
 
@@ -234,15 +247,17 @@ public machine verify_machine_width_inputs(
 ) -> MachineInventoryResult
     requires catalog_ids.length == symbolic.length
     requires catalog_ids.length == visited_epoch.length
-    reaches none {
-    match mark_roots(roots, catalog_ids, referent_ids, symbolic, visited_epoch, epoch, 0u64) {
+    reaches none
+{
+    let outcome: MachineInventoryResult = match mark_roots(roots, catalog_ids, referent_ids, symbolic, visited_epoch, epoch, 0u64) {
         false -> MachineInventoryResult { status: INVENTORY_MISSING_TYPE, collected_count: 0u64 },
         true -> {
             let max_passes: u64 = visited_epoch.length;
             expand_symbolic(edges, symbolic, visited_epoch, epoch, max_passes);
             check_seeds(seeds, visited_epoch, epoch, machine_id, extents, declared_inputs, 0u64, 0u64)
         }
-    }
+    };
+    outcome
 
     machine mark_roots(
         rs: @[u64],
@@ -257,8 +272,9 @@ public machine verify_machine_width_inputs(
         requires cat.length == vis.length
         requires entry_index <= rs.length
         reaches none
-        terminates by rs.length - entry_index {
-        match entry_index < rs.length {
+        terminates by rs.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < rs.length {
             false -> true,
             true -> {
                 let found: CatalogLookup = lookup_width_type(rs[entry_index], cat, refs);
@@ -275,7 +291,8 @@ public machine verify_machine_width_inputs(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_pass(
@@ -289,8 +306,9 @@ public machine verify_machine_width_inputs(
         requires sym.length == vis.length
         requires index <= es.length
         reaches none
-        terminates by es.length - index {
-        match index < es.length {
+        terminates by es.length - index
+    {
+        let outcome: bool8 = match index < es.length {
             false -> changed,
             true -> {
                 let edge: TypeEdge = es[index];
@@ -302,7 +320,8 @@ public machine verify_machine_width_inputs(
                     false -> expand_pass(es, sym, vis, ep, index + 1u64, changed)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine expand_symbolic(
@@ -314,7 +333,8 @@ public machine verify_machine_width_inputs(
     )
         requires sym.length == vis.length
         reaches none
-        terminates by remaining {
+        terminates by remaining
+    {
         match remaining == 0u64 {
             true -> {},
             false ->
@@ -322,7 +342,7 @@ public machine verify_machine_width_inputs(
                     false -> {},
                     true -> expand_symbolic(es, sym, vis, ep, remaining - 1u64)
                 }
-        }
+        };
     }
 
     machine find_input(
@@ -332,15 +352,17 @@ public machine verify_machine_width_inputs(
     ) -> u64
         requires index <= ins.length
         reaches none
-        terminates by ins.length - index {
-        match index < ins.length {
+        terminates by ins.length - index
+    {
+        let outcome: u64 = match index < ins.length {
             false -> ins.length,
             true ->
                 match ins[index].value_id == target_id {
                     true -> index,
                     false -> find_input(ins, target_id, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_seeds(
@@ -356,8 +378,9 @@ public machine verify_machine_width_inputs(
         requires index <= ss.length
         requires count <= index
         reaches none
-        terminates by ss.length - index {
-        match index < ss.length {
+        terminates by ss.length - index
+    {
+        let outcome: MachineInventoryResult = match index < ss.length {
             false -> MachineInventoryResult { status: INVENTORY_OK, collected_count: count },
             true -> {
                 let seed: WidthSeed = ss[index];
@@ -386,6 +409,7 @@ public machine verify_machine_width_inputs(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

@@ -66,7 +66,7 @@ machine main() -> u8
     let v: u8 = step_cursor(@mutable w, 1u64);
     let buf: [u8; 4] = [10u8, 20u8, 23u8, 99u8];
     let c: u8 = clamp_mut_len(@mutable w, @buf[0..4]);
-    match p.a == 32u64 && p.b == 10u64 && q.a == 20u64 && q.b == 7u64 &&
+    transition p.a == 32u64 && p.b == 10u64 && q.a == 20u64 && q.b == 7u64 &&
         v == 19u8 && w.cur[1] == 6u32 && c == 23u8 {
         true -> 42u8,
         _ -> 1u8

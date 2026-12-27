@@ -39,7 +39,7 @@ machine is_erased_call_inst(
     program: @|lowered_ir|::LoweredProgram,
     instruction: |lowered_ir|::LoweredInst
 ) -> bool8 {
-    transition |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
+    let outcome: bool8 = match |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
         false -> false,
         true -> {
             let callee: u64 = |lowered_ir|::find_machine_by_spec(program, instruction.arg_a) as u64;
@@ -49,7 +49,8 @@ machine is_erased_call_inst(
                 callee - 1u64
             ) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine is_erased_store_local(
@@ -133,7 +134,7 @@ machine finish_pending_views(
     workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace,
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
-    transition state.pending_views == 0u64 {
+    match state.pending_views == 0u64 {
         true -> {},
         false -> {
             let after: u64 = |collection_views|::finish_block(
@@ -154,7 +155,7 @@ machine finish_pending_views(
                 }
             };
         }
-    }
+    };
 }
 
 machine emit_block_ops(
@@ -196,7 +197,7 @@ machine emit_block_ops(
         requires offset <= inst_count && inst_base <= 2147483647u64 && inst_count <= 2147483647u64 - inst_base
         terminates by inst_count - offset
     {
-        transition offset < inst_count {
+        match offset < inst_count {
             false -> finish_pending_views(inst_base, inst_count, state, workspace, arenas),
             true -> {
                 let inst_slot: u64 = inst_base + offset;
@@ -220,7 +221,7 @@ machine emit_block_ops(
                     arenas,
                     companion_names
                 );
-                transition state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
+                match state.error_code == |publisher|::CANONICAL_PUB_OK && state.exit_boundary_id == 0u64 {
                     true ->
                         step(
                             resolved,
@@ -241,7 +242,7 @@ machine emit_block_ops(
                     false -> {}
                 }
             }
-        }
+        };
     }
 }
 
@@ -404,14 +405,14 @@ machine emit_one_inst(
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
         },
         _ -> emit_other_op(resolved, typed, verdict, program, original, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
-    }
+    };
 }
 
 machine constant_fits_builtin_int(
     type_id: u32,
     value: u64
 ) -> bool8 {
-    match type_id {
+    transition type_id {
         |typed_table|::TYPE_U64 -> true,
         |typed_table|::TYPE_UNTYPED_INT -> true,
         |typed_table|::TYPE_I64 -> true,
@@ -434,7 +435,7 @@ machine emit_const_bool_op(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
     let target_slot: u64 = workspace.input.op_count;
-    transition {
+    match {
         (instruction.type_id as u32) != |typed_table|::TYPE_BOOL || instruction.imm_u64 > 1u64 ->
             emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas),
         target_slot >= |canonical_publish|::CANONICAL_MAX_OPS -> {
@@ -456,7 +457,7 @@ machine emit_const_bool_op(
             |arenas_mod|::set_val_types(arenas, inst_slot, 2u16);
             advance_op_and_value(state, true, true);
         }
-    }
+    };
 }
 
 machine emit_const_int_op(
@@ -468,10 +469,10 @@ machine emit_const_int_op(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
     let type_id: u32 = instruction.type_id as u32;
-    transition {
+    match {
         constant_fits_builtin_int(type_id, instruction.imm_u64) -> {
             let target_slot: u64 = workspace.input.op_count;
-            transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
+            match target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                 },
@@ -497,7 +498,7 @@ machine emit_const_int_op(
         !is_builtin_scalar_id(type_id) && |typed_table|::type_data_b(@typed.pool, type_id) == 128u32 ->
             emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
         _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_layout_const_op(
@@ -511,13 +512,13 @@ machine emit_layout_const_op(
 ) {
     let instruction: |lowered_ir|::LoweredInst = |scalar_operations|::layout_constant(typed, original, |checked_verdict|::value_range_at(verdict, inst_slot));
     workspace.diagnostic_op = instruction.op;
-    transition (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(
+    match (instruction.op == |lowered_ir|::OP_CONST_UINT || instruction.op == |lowered_ir|::OP_CONST_INT) && |typed_table|::type_data_b(
             @typed.pool,
             instruction.type_id as u32
         ) == 128u32 {
         true -> emit_const_int128(typed, instruction, inst_slot, state, workspace, arenas),
         false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_place_state(
@@ -566,7 +567,7 @@ machine emit_scalar_view_op(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
     workspace.value_places_dirty = true;
-    transition instruction.op == |lowered_ir|::OP_DEREF {
+    match instruction.op == |lowered_ir|::OP_DEREF {
         true -> {
             let read: |scalar_views|::ReadResult = |scalar_views|::read(
                 typed,
@@ -580,7 +581,7 @@ machine emit_scalar_view_op(
                 state.next_value_id,
                 @mutable workspace.input
             );
-            transition read.value == 0u64 || (read.released && state.pending_views == 0u64) {
+            match read.value == 0u64 || (read.released && state.pending_views == 0u64) {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
@@ -610,7 +611,7 @@ machine emit_scalar_view_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine emit_erased_or_place_op(
@@ -629,10 +630,10 @@ machine emit_erased_or_place_op(
 )
     requires inst_slot <= 2147483647u64
 {
-    transition |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
+    match |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) {
         true -> {},
         false -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_field_read_op(
@@ -651,13 +652,13 @@ machine emit_field_read_op(
 )
     requires inst_slot <= 2147483647u64
 {
-    transition {
+    match {
         |typed_table|::is_erased_data_type(typed, instruction.type_id as u32) -> {},
         instruction.imm_u64 != 0u64 && (|checked_verdict|::payload_case_at(verdict, inst_slot) as u64) != instruction.imm_u64 -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         _ -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_machine_value_op(
@@ -669,7 +670,7 @@ machine emit_machine_value_op(
     state: @mutable |block_state|::MachineBlockState,
     arenas: @|arenas_mod|::Stage07TranslationArenas
 ) {
-    transition |callbacks|::signature(typed, instruction.type_id as u32) != 0u64 {
+    match |callbacks|::signature(typed, instruction.type_id as u32) != 0u64 {
         true -> {
             match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
                 true -> {},
@@ -681,7 +682,7 @@ machine emit_machine_value_op(
         false -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
         }
-    }
+    };
 }
 
 machine emit_borrow_op(
@@ -701,7 +702,7 @@ machine emit_borrow_op(
     requires inst_slot <= 2147483647u64
 {
     let type_id: u32 = instruction.type_id as u32;
-    transition {
+    match {
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
         |arenas_mod|::needs_value_at(arenas, inst_slot) && |typed_table|::type_kind(@typed.pool, type_id) == |typed_table|::TY_KIND_REFERENCE && |storage|::scalar_referent(typed, |typed_table|::type_data_a(@typed.pool, type_id)) -> {
             workspace.value_places_dirty = true;
@@ -722,7 +723,7 @@ machine emit_borrow_op(
         |scalar_views|::handles(typed, instruction) ->
             emit_scalar_view_op(typed, program, instruction, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         _ -> emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_deref_op(
@@ -742,14 +743,14 @@ machine emit_deref_op(
     requires inst_slot <= 2147483647u64
 {
     let type_id: u32 = instruction.type_id as u32;
-    transition {
+    match {
         |typed_table|::is_erased_data_type(typed, type_id) -> {},
         |place_uses|::observes_place(program, inst_slot) || |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, type_id)) ->
             emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         |scalar_views|::handles(typed, instruction) ->
             emit_scalar_view_op(typed, program, instruction, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
         _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
-    }
+    };
 }
 
 machine emit_load_or_param(
@@ -770,7 +771,7 @@ machine emit_load_or_param(
 {
     let type_id: u32 = instruction.type_id as u32;
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
-    transition {
+    match {
         !builtin_scalar && |typed_table|::is_erased_data_type(typed, type_id) -> {},
         !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u64 -> {
             match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
@@ -789,7 +790,7 @@ machine emit_load_or_param(
             let local_slot: u64 = (instruction.arg_a - 1u32) as u64;
             let local_place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
             let local_value: u64 = |arenas_mod|::local_val_at(arenas, local_slot);
-            transition {
+            match {
                 local_slot < local_start || (local_slot - local_start) >= local_count -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
@@ -812,14 +813,14 @@ machine emit_load_or_param(
                 },
                 _ -> {
                     let local_type_code: u16 = |arenas_mod|::local_types_at(arenas, local_slot);
-                    transition local_value != 0u64 && |value_bindings|::is_single_word_value_scalar_code(local_type_code) {
+                    match local_value != 0u64 && |value_bindings|::is_single_word_value_scalar_code(local_type_code) {
                         true -> {
                             |arenas_mod|::set_val_remap(arenas, inst_slot, local_value);
                             |arenas_mod|::set_val_types(arenas, inst_slot, local_type_code);
                         },
                         false -> {
                             let local_type: |scalar_body|::ScalarType = |value_bindings|::unpack_scalar_type(local_type_code);
-                            transition local_value == 0u64 || !|storage|::value_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
+                            match local_value == 0u64 || !|storage|::value_scalar(local_type) || (local_type.width == 128u16 && !|scalar_body|::same_type(
                                     local_type,
                                     |storage|::scalar_type_for_type_id(typed, type_id)
                                 )) {
@@ -836,7 +837,7 @@ machine emit_load_or_param(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_const_float(
@@ -852,7 +853,7 @@ machine emit_const_float(
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let valid_f32: bool8 = instruction.arg_a == 0u32 && carrier.width == 32u16 && instruction.imm_u64 <= 4294967295u64;
     let valid_f64: bool8 = instruction.arg_a == 1u32 && carrier.width == 64u16;
-    transition {
+    match {
         target >= |canonical_publish|::CANONICAL_MAX_OPS || index >= workspace.input.struct_ops.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
@@ -883,7 +884,7 @@ machine emit_const_float(
             |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(carrier));
             advance_op_and_value(state, true, true);
         }
-    }
+    };
 }
 
 machine emit_const_int128(
@@ -897,7 +898,7 @@ machine emit_const_int128(
     let target: u64 = workspace.input.op_count;
     let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
     let opcode: u8 = instruction.op;
-    transition {
+    match {
         target >= |canonical_publish|::CANONICAL_MAX_OPS -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
@@ -920,7 +921,7 @@ machine emit_const_int128(
             |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(carrier));
             advance_op_and_value(state, true, true);
         }
-    }
+    };
 }
 
 machine emit_block_param(
@@ -938,7 +939,7 @@ machine emit_block_param(
     requires offset < inst_count
 {
     let type_id: u32 = instruction.type_id as u32;
-    transition offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id)) {
+    match offset == 0u64 && (|projection|::owned_call_type(@typed.pool, type_id) || |joins|::exclusive_integer(typed, type_id)) {
         true -> {
             let block: u64 = (workspace.input.blocks.count -| state.first_block) +| 1u64;
             let place: |projection|::Place = |joins|::parameter(
@@ -950,7 +951,7 @@ machine emit_block_param(
                 @mutable arenas.storage_types,
                 @mutable workspace.input
             );
-            transition {
+            match {
                 place.id == 0u64 -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                 },
@@ -967,7 +968,7 @@ machine emit_block_param(
         false -> {
             let param_slot: u64 = workspace.input.blocks.param_count;
             let param_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
-            transition {
+            match {
                 !|storage|::value_scalar(param_type) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                 },
@@ -983,7 +984,7 @@ machine emit_block_param(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_store_local(
@@ -1005,7 +1006,7 @@ machine emit_store_local(
 {
     let type_id: u32 = instruction.type_id as u32;
     let builtin_scalar: bool8 = is_builtin_scalar_id(type_id);
-    transition {
+    match {
         !builtin_scalar && is_erased_store_local(typed, program, instruction, local_start, local_count) -> {},
         !builtin_scalar && |callbacks|::signature(typed, type_id) != 0u64 -> {
             match |callbacks|::erased_operand(program, @arenas.callbacks, instruction, local_start, local_count) {
@@ -1022,14 +1023,14 @@ machine emit_store_local(
         },
         _ -> {
             let local_slot: u64 = (instruction.arg_a - 1u32) as u64;
-            transition local_slot < local_start || (local_slot - local_start) >= local_count {
+            match local_slot < local_start || (local_slot - local_start) >= local_count {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
                 false -> emit_store_scalar_local_with_count(typed, program, instruction, inst_base, inst_count, local_slot, state, workspace, arenas)
             }
         }
-    }
+    };
 }
 
 machine emit_store_scalar_local_with_count(
@@ -1047,7 +1048,7 @@ machine emit_store_scalar_local_with_count(
     let stored_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let needs_home_cell: bool8 = state.entry_block && (|arenas_mod|::last_storage_use_at(arenas, local_slot) as u64) > inst_base +| inst_count;
     let cell_place: |projection|::Place = |arenas_mod|::local_places_at(arenas, local_slot);
-    transition cell_place.id == 0u64 && stored_value != 0u64 && !needs_home_cell && |value_bindings|::is_single_word_value_scalar_code(stored_code) {
+    match cell_place.id == 0u64 && stored_value != 0u64 && !needs_home_cell && |value_bindings|::is_single_word_value_scalar_code(stored_code) {
         true -> {
             |arenas_mod|::set_local_val(arenas, local_slot, stored_value);
             |arenas_mod|::set_local_types(arenas, local_slot, stored_code);
@@ -1059,12 +1060,12 @@ machine emit_store_scalar_local_with_count(
                 true -> cell_place.id,
                 false -> |projection|::whole(cell_place)
             };
-            transition cell_place_id != 0u64 {
+            match cell_place_id != 0u64 {
                 true ->
                     emit_store_cell_place(typed, program, local_slot, stored_value, stored_type, cell_place, returned, cell_place_id, state, workspace, arenas),
                 false -> {
                     let local: |lowered_ir|::LoweredLocal = |lowered_ir|::locals_at(program, local_slot);
-                    transition stored_value == 0u64 || !|storage|::value_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
+                    match stored_value == 0u64 || !|storage|::value_scalar(stored_type) || (stored_type.width == 128u16 && !|scalar_body|::same_type(
                             stored_type,
                             |storage|::scalar_type_for_type_id(typed, local.type_id as u32)
                         )) {
@@ -1122,7 +1123,7 @@ machine emit_store_scalar_local_with_count(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_store_cell_place(
@@ -1154,7 +1155,7 @@ machine emit_store_cell_place(
     };
     let struct_idx: u64 = workspace.input.struct_op_count;
     let target_slot: u64 = workspace.input.op_count;
-    transition {
+    match {
         stored_value == 0u64 || !|storage|::value_scalar(stored_type) || !writable_cell || !|scalar_body|::same_type(stored_type, |storage|::scalar_type_for_type_id(typed, referent_ty)) -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
@@ -1187,7 +1188,7 @@ machine emit_store_cell_place(
             };
             workspace.input.op_count = target_slot + 1u64;
             let next_op: u64 = |block_state|::increment_u64_clamped(state.next_op_id);
-            transition {
+            match {
                 returned && (state.pending_views == 0u64 || path_slot >= workspace.input.path_seg_count || workspace.input.path_segs[path_slot].tag != |declaration|::SEG_REFERENT) -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
@@ -1207,7 +1208,7 @@ machine emit_store_cell_place(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_indirect_call(
@@ -1252,13 +1253,13 @@ machine emit_indirect_call(
         false -> {}
     };
     workspace.diagnostic_op = call.op;
-    transition call.op == |lowered_ir|::OP_CALL {
+    match call.op == |lowered_ir|::OP_CALL {
         true ->
             emit_call_or_boundary(resolved, typed, verdict, program, call, inst_slot, inst_base, offset, inst_count, state, workspace, arenas, companion_names),
         false -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
         }
-    }
+    };
 }
 
 machine emit_call_or_boundary(
@@ -1279,12 +1280,12 @@ machine emit_call_or_boundary(
     requires inst_slot <= 2147483647u64 && offset < inst_count
 {
     let opcode: u8 = instruction.op;
-    transition {
+    match {
         opcode == |lowered_ir|::OP_CALL && is_erased_call_inst(typed, program, instruction) -> {},
         opcode == |lowered_ir|::OP_BOUNDARY_CALL && |boundary_calls|::is_process_exit_call(resolved, typed, instruction) ->
             emit_process_exit_call(resolved, typed, program, instruction, inst_slot, inst_base, inst_count, state, workspace, arenas),
         _ -> emit_machine_call(resolved, typed, verdict, program, instruction, inst_slot, offset, inst_count, state, workspace, arenas, companion_names)
-    }
+    };
 }
 
 machine emit_process_exit_call(
@@ -1300,7 +1301,7 @@ machine emit_process_exit_call(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
     let arg_index: u64 = instruction.arg_b as u64;
-    transition state.numbering.base != 0u64 || instruction.imm_u64 != 1u64 || arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
+    match state.numbering.base != 0u64 || instruction.imm_u64 != 1u64 || arg_index >= (program.arg_count as u64) || arg_index >= program.args.length {
         true -> {
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
@@ -1308,7 +1309,7 @@ machine emit_process_exit_call(
             let arg_source: u32 = |lowered_ir|::args_at(program, arg_index);
             let arg_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), arg_source);
             let arg_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), arg_source);
-            transition arg_value == 0u64 || !|scalar_body|::same_type(arg_type, |scalar_body|::signed_type(32u16)) {
+            match arg_value == 0u64 || !|scalar_body|::same_type(arg_type, |scalar_body|::signed_type(32u16)) {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                 },
@@ -1323,7 +1324,7 @@ machine emit_process_exit_call(
                         @mutable workspace.boundaries,
                         @mutable workspace.input
                     );
-                    transition exit_id == 0u64 {
+                    match exit_id == 0u64 {
                         true -> {
                             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                         },
@@ -1341,7 +1342,7 @@ machine emit_process_exit_call(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_machine_call(
@@ -1439,7 +1440,7 @@ machine emit_machine_call(
         },
         false -> true
     };
-    transition {
+    match {
         unsupported -> {
             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
         },
@@ -1503,7 +1504,7 @@ machine emit_machine_call(
                 state.pending_views
             );
             let released: u64 = after -| next_op_after_call;
-            transition ((borrowed || registration) && |arenas_mod|::value_places_at(arenas, inst_slot).id == 0u64) || after == 0u64 || released > state.pending_views
+            match ((borrowed || registration) && |arenas_mod|::value_places_at(arenas, inst_slot).id == 0u64) || after == 0u64 || released > state.pending_views
                     || (released != 0u64 && |typed_table|::type_kind(@typed.pool, instruction.type_id as u32) == |typed_table|::TY_KIND_REFERENCE) {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
@@ -1524,7 +1525,7 @@ machine emit_machine_call(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_cast_op(
@@ -1548,12 +1549,12 @@ machine emit_cast_op(
         false -> original
     };
     workspace.diagnostic_op = instruction.op;
-    transition instruction.op != |lowered_ir|::OP_CAST {
+    match instruction.op != |lowered_ir|::OP_CAST {
         true -> emit_const_int_op(typed, instruction, inst_slot, state, workspace, arenas),
         false -> {
             let type_id: u32 = instruction.type_id as u32;
             let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, type_id);
-            transition {
+            match {
                 |typed_table|::is_erased_data_type(typed, type_id) -> {},
                 |projection|::nominal(@typed.pool, |typed_table|::reference_carrier(@typed.pool, type_id)) ->
                     emit_place_state(resolved, typed, verdict, program, inst_slot, inst_base, local_start, local_count, state, workspace, arenas),
@@ -1564,7 +1565,7 @@ machine emit_cast_op(
                 _ -> emit_scalar_cast(typed, verdict, program, instruction, inst_slot, result_scalar_type, state, workspace, arenas)
             }
         }
-    }
+    };
 }
 
 machine emit_scalar_cast(
@@ -1580,7 +1581,7 @@ machine emit_scalar_cast(
 ) {
     let source_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
     let source_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
-    transition source_value == 0u64 || !|storage|::value_scalar(source_type) || (instruction.imm_u64 != 0u64 && (|checked_verdict|::literal_domain_at(
+    match source_value == 0u64 || !|storage|::value_scalar(source_type) || (instruction.imm_u64 != 0u64 && (|checked_verdict|::literal_domain_at(
             verdict,
             inst_slot
         ) as u64) != instruction.imm_u64) {
@@ -1588,7 +1589,7 @@ machine emit_scalar_cast(
             state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
         },
         false -> {
-            transition |scalar_body|::same_type(source_type, result_scalar_type) {
+            match |scalar_body|::same_type(source_type, result_scalar_type) {
                 true -> {
                     |arenas_mod|::set_val_remap(arenas, inst_slot, source_value);
                     |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(source_type));
@@ -1596,7 +1597,7 @@ machine emit_scalar_cast(
                 false -> {
                     let can_widen: bool8 = |value_bindings|::is_fixed_integer_scalar(source_type) && |value_bindings|::is_fixed_integer_scalar(result_scalar_type)
                         && source_type.width < result_scalar_type.width && (!source_type.signed || result_scalar_type.signed);
-                    transition !can_widen {
+                    match !can_widen {
                         true -> {
                             let current: |block_state|::MachineBlockState = $state;
                             let next: |block_state|::MachineBlockState = |scalar_operations|::emit_exact_cast(
@@ -1615,7 +1616,7 @@ machine emit_scalar_cast(
                         },
                         false -> {
                             let target_slot: u64 = workspace.input.op_count;
-                            transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
+                            match target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
                                 true -> {
                                     state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                                 },
@@ -1640,7 +1641,7 @@ machine emit_scalar_cast(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_arithmetic_op(
@@ -1656,18 +1657,18 @@ machine emit_arithmetic_op(
     let opcode: u8 = instruction.op;
     let mode: u64 = instruction.imm_u64;
     let is_fast_binop: bool8 = (mode == 1u64 || mode == 2u64) && (opcode == |lowered_ir|::OP_ADD || opcode == |lowered_ir|::OP_SUB || opcode == |lowered_ir|::OP_MUL);
-    transition is_fast_binop {
+    match is_fast_binop {
         true -> {
             let result_code: u16 = |value_bindings|::pack_builtin_type_id(instruction.type_id as u32);
             let left_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
             let right_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
             let left_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
             let right_value: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
-            transition |value_bindings|::is_fixed_int_code(result_code) && left_code == result_code && right_code == result_code && left_value != 0u64
+            match |value_bindings|::is_fixed_int_code(result_code) && left_code == result_code && right_code == result_code && left_value != 0u64
                     && right_value != 0u64 {
                 true -> {
                     let target_slot: u64 = workspace.input.op_count;
-                    transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
+                    match target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
                         true -> {
                             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                         },
@@ -1717,7 +1718,7 @@ machine emit_arithmetic_op(
                 true -> |scalar_operations|::trapping_primitive(opcode),
                 false -> 0u8
             };
-            transition trapping != 0u8 || safety != 0u8 {
+            match trapping != 0u8 || safety != 0u8 {
                 true -> {
                     let current: |block_state|::MachineBlockState = $state;
                     let next: |block_state|::MachineBlockState = |scalar_operations|::emit_integer_site(
@@ -1736,7 +1737,7 @@ machine emit_arithmetic_op(
                 false -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
             }
         }
-    }
+    };
 }
 
 machine emit_comparison_op(
@@ -1751,15 +1752,15 @@ machine emit_comparison_op(
     let opcode: u8 = instruction.op;
     let left_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
     let right_code: u16 = |value_bindings|::lookup_remapped_code(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
-    transition !workspace.value_places_dirty && opcode != |lowered_ir|::OP_NE && (instruction.type_id as u32) == |typed_table|::TYPE_BOOL && |value_bindings|::is_fixed_int_code(left_code)
+    match !workspace.value_places_dirty && opcode != |lowered_ir|::OP_NE && (instruction.type_id as u32) == |typed_table|::TYPE_BOOL && |value_bindings|::is_fixed_int_code(left_code)
             && |value_bindings|::is_fixed_int_code(right_code) {
         true -> {
             let raw_left: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_a);
             let raw_right: u64 = |value_bindings|::lookup_remapped_value(|arenas_mod|::val_remap_slice(arenas), instruction.arg_b);
-            transition raw_left != 0u64 && raw_right != 0u64 {
+            match raw_left != 0u64 && raw_right != 0u64 {
                 true -> {
                     let target_slot: u64 = workspace.input.op_count;
-                    transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
+                    match target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
                         true -> {
                             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
                         },
@@ -1806,7 +1807,7 @@ machine emit_comparison_op(
                 @typed.pool,
                 |lowered_ir|::insts_at(program, (instruction.arg_a - 1u32) as u64).type_id as u32
             ) && |views|::shared_bytes(@typed.pool, |lowered_ir|::insts_at(program, (instruction.arg_b - 1u32) as u64).type_id as u32);
-            transition {
+            match {
                 is_byte_eq -> {
                     let left_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (instruction.arg_a - 1u32) as u64);
                     let right_place: |projection|::Place = |arenas_mod|::value_places_at(arenas, (instruction.arg_b - 1u32) as u64);
@@ -1832,7 +1833,7 @@ machine emit_comparison_op(
                 _ -> emit_scalar_leaf(typed, instruction, inst_slot, state, workspace, arenas)
             }
         }
-    }
+    };
 }
 
 machine emit_float_compare(
@@ -1851,7 +1852,7 @@ machine emit_float_compare(
     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
     let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-    transition {
+    match {
         target_slot >= |canonical_publish|::CANONICAL_MAX_OPS || struct_idx >= workspace.input.struct_ops.length -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
@@ -1888,7 +1889,7 @@ machine emit_float_compare(
             |arenas_mod|::set_val_types(arenas, inst_slot, |value_bindings|::pack_scalar_type(result_scalar_type));
             advance_op_and_value(state, true, true);
         }
-    }
+    };
 }
 
 machine emit_logical_op(
@@ -1939,7 +1940,7 @@ machine emit_scalar_leaf(
     arenas: @mutable |arenas_mod|::Stage07TranslationArenas
 ) {
     let target_slot: u64 = workspace.input.op_count;
-    transition target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
+    match target_slot >= |canonical_publish|::CANONICAL_MAX_OPS {
         true -> {
             state.error_code = |publisher|::CANONICAL_PUB_CAPACITY;
         },
@@ -1950,13 +1951,13 @@ machine emit_scalar_leaf(
             let raw_left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_a);
             let raw_right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(|arenas_mod|::val_types_slice(arenas), instruction.arg_b);
             let scalar_kind: u8 = |scalar_operations|::map_scalar_op_kind(opcode, instruction.imm_u64, |scalar_body|::is_boolean(raw_left_type));
-            transition scalar_kind == 0u8 {
+            match scalar_kind == 0u8 {
                 true -> {
                     state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_OP;
                 },
                 false -> {
                     let result_scalar_type: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id as u32);
-                    transition !|storage|::value_scalar(result_scalar_type) {
+                    match !|storage|::value_scalar(result_scalar_type) {
                         true -> {
                             state.error_code = |publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE;
                         },
@@ -1993,7 +1994,7 @@ machine emit_scalar_leaf(
                                 right: right_value,
                                 ..
                             };
-                            transition !operands_present || !|scalar_body|::valid_leaf(@emitted_op, left_type, right_type) {
+                            match !operands_present || !|scalar_body|::valid_leaf(@emitted_op, left_type, right_type) {
                                 true -> {
                                     state.error_code = |publisher|::CANONICAL_PUB_INVALID_OPERAND;
                                 },
@@ -2010,5 +2011,5 @@ machine emit_scalar_leaf(
                 }
             }
         }
-    }
+    };
 }

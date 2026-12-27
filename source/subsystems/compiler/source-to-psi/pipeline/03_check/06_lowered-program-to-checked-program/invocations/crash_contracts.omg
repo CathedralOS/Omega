@@ -18,14 +18,15 @@ machine collect_contracts(
     verdict: @mutable |cverdict|::CheckedProgramVerdict
 )
     requires slot <= limit && limit <= |lpir|::MAX_LOWERED_MACHINES && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
-    terminates by limit - slot {
-    transition slot < limit && |cverdict|::is_ok(verdict) {
+    terminates by limit - slot
+{
+    match slot < limit && |cverdict|::is_ok(verdict) {
         false -> {},
         true -> {
             |check_workspace|::set_contracts(workspace, slot, summarize(program, (slot + 1) as u32, verdict));
             collect_contracts(program, workspace, slot + 1, limit, verdict)
         }
-    }
+    };
 
     machine chain_fits_small(
         program: @|lpir|::LoweredProgram,
@@ -33,12 +34,14 @@ machine collect_contracts(
         seen: u64
     ) -> bool8
         requires seen <= SMALL_CRASH_ROWS
-        terminates by SMALL_CRASH_ROWS - seen {
-        transition {
+        terminates by SMALL_CRASH_ROWS - seen
+    {
+        let outcome: bool8 = match {
             slot_one_based == 0u64 || slot_one_based > |lpir|::MAX_CRASH_ROUTES -> true,
             seen == SMALL_CRASH_ROWS -> false,
             _ -> chain_fits_small(program, |lpir|::next_crash_route_for_machine(program, slot_one_based), seen + 1u64)
-        }
+        };
+        outcome
     }
 
     machine summarize(
@@ -46,11 +49,12 @@ machine collect_contracts(
         machine_id: u32,
         verdict: @mutable |cverdict|::CheckedProgramVerdict
     ) -> |check_workspace|::CrashContract
-        requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES {
-        transition |lpir|::crash_route_index_ready(program, false) {
+        requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
+    {
+        let outcome: |check_workspace|::CrashContract = match |lpir|::crash_route_index_ready(program, false) {
             true -> {
                 let first: u64 = |lpir|::first_crash_route_for_machine(program, machine_id);
-                transition {
+                match {
                     first == 0u64 ->
                         |check_workspace|::CrashContract {
                             trap: |s6_crash|::RouteLookupOut { .. },
@@ -65,7 +69,7 @@ machine collect_contracts(
                 }
             },
             false -> {
-                transition program.crash_route_count <= SMALL_CRASH_ROWS {
+                match program.crash_route_count <= SMALL_CRASH_ROWS {
                     true -> {
                         mutable small_rows: [|s6_crash|::CrashRouteRow; SMALL_CRASH_ROWS];
                         gather(program, machine_id, @mutable small_rows[..], 0, 0, false, verdict)
@@ -73,7 +77,8 @@ machine collect_contracts(
                     false -> summarize_large(program, machine_id, false, 0u64, verdict, 0u8)
                 }
             }
-        }
+        };
+        outcome
     }
 
     // 1-step recursion barrier keeps dynamic allocation out of `summarize`'s
@@ -87,15 +92,16 @@ machine collect_contracts(
         enter: u8
     ) -> |check_workspace|::CrashContract
         requires program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES && enter <= 1u8
-        terminates by 1u8 - enter {
-        transition enter == 0u8 {
+        terminates by 1u8 - enter
+    {
+        let outcome: |check_workspace|::CrashContract = match enter == 0u8 {
             true -> summarize_large(program, machine_id, indexed, first, verdict, 1u8),
             false -> {
                 let needed: u64 = match program.crash_route_count == 0u64 {
                     true -> 1u64,
                     false -> program.crash_route_count
                 };
-                transition |dyn|::allocate_zeroed::<|s6_crash|::CrashRouteRow>(needed) {
+                match |dyn|::allocate_zeroed::<|s6_crash|::CrashRouteRow>(needed) {
                     |dyn|::CreateOutcome::Failed -> {
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
                         |check_workspace|::CrashContract {
@@ -116,7 +122,8 @@ machine collect_contracts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine gather_chain(
@@ -127,8 +134,9 @@ machine collect_contracts(
         guaranteed: bool8
     ) -> |check_workspace|::CrashContract
         requires count <= rows.length
-        terminates by rows.length - count {
-        transition slot_one_based == 0u64 || count == rows.length || slot_one_based > |lpir|::MAX_CRASH_ROUTES {
+        terminates by rows.length - count
+    {
+        let outcome: |check_workspace|::CrashContract = match slot_one_based == 0u64 || count == rows.length || slot_one_based > |lpir|::MAX_CRASH_ROUTES {
             true ->
                 |check_workspace|::CrashContract {
                     trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
@@ -144,7 +152,8 @@ machine collect_contracts(
                 };
                 gather_chain(program, rows, |lpir|::next_crash_route_for_machine(program, slot_one_based), count + 1u64, guaranteed || row.guaranteed)
             }
-        }
+        };
+        outcome
     }
 
     machine gather(
@@ -160,8 +169,9 @@ machine collect_contracts(
             && index <= program.crash_route_count
             && program.crash_route_count <= |lpir|::MAX_CRASH_ROUTES
             && program.crash_route_count <= rows.length
-        terminates by program.crash_route_count - index {
-        transition index < program.crash_route_count {
+        terminates by program.crash_route_count - index
+    {
+        let outcome: |check_workspace|::CrashContract = match index < program.crash_route_count {
             false ->
                 |check_workspace|::CrashContract {
                     trap: |s6_crash|::find_cause_route_summary(@rows[..], count, |lpir|::CRASH_TRAP as u64),
@@ -170,7 +180,7 @@ machine collect_contracts(
                 },
             true -> {
                 let row: |lpir|::LoweredCrashRoute = |lpir|::crash_routes_at(program, index);
-                transition {
+                match {
                     row.machine_id == 0 || row.machine_id > program.machine_count || (row.cause != |lpir|::CRASH_TRAP && row.cause != |lpir|::CRASH_ABORT) -> {
                         |cverdict|::record_refusal(verdict, |cverdict|::CHECK_REFUSAL_UNCOVERED_CRASH, row.machine_id, 0, 0, row.cause);
                         |check_workspace|::CrashContract { .. }
@@ -186,7 +196,8 @@ machine collect_contracts(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -195,7 +206,7 @@ machine contract_for(
     machine_id: u32
 ) -> |check_workspace|::CrashContract {
     let index: u64 = machine_id as u64;
-    match index > 0 && index <= |lpir|::MAX_LOWERED_MACHINES {
+    transition index > 0 && index <= |lpir|::MAX_LOWERED_MACHINES {
         true -> |check_workspace|::contracts_at(workspace, index - 1),
         false -> |check_workspace|::CrashContract { .. }
     }

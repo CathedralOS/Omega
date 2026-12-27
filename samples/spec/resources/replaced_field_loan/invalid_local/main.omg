@@ -38,10 +38,10 @@ machine exercise(
 
 machine main()
     crashes? Trap {
-    transition exercise() {
+    match exercise() {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

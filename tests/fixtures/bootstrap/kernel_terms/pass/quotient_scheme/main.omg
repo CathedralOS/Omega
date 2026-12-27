@@ -11,7 +11,7 @@ machine main() -> u8 terminates? {
     let valid: bool8 = inspect(@declarations, 0, |quotient|::QUOTIENT_ALL_ASSUMPTIONS_MASK);
     declarations[4] = declarations[9];
     let corrupt: bool8 = inspect(@declarations, 0, |quotient|::QUOTIENT_ALL_ASSUMPTIONS_MASK);
-    match count == 20 && valid && !corrupt {true -> 42, _ -> 7}
+    transition count == 20 && valid && !corrupt {true -> 42, _ -> 7}
 }
 machine inspect(rows: @[|term|::Declaration; 64], index:u32, mask:u64) -> bool8 terminates? {
     transition index < 20 {

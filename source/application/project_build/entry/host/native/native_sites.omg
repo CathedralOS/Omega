@@ -51,8 +51,9 @@ public data BindingsBuffersOutcome {
 
 public machine allocate_buffers(
 ) -> BindingsBuffersOutcome
-    reaches |os_vm|::OsPageMemory {
-    transition |db|::allocate::<Selection>(0u64) {
+    reaches |os_vm|::OsPageMemory
+{
+    let outcome: BindingsBuffersOutcome = match |db|::allocate::<Selection>(0u64) {
         |db|::CreateOutcome::<Selection>::Failed -> BindingsBuffersOutcome::Failed,
         |db|::CreateOutcome::<Selection>::Ok { buffer as selections } ->
             match |db|::allocate::<|adapter|::Locator>(0u64) {
@@ -77,13 +78,15 @@ public machine allocate_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine release_buffers(
     buffers: BindingsBuffers
 )
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let { selections, locators, pool_bytes } = move buffers;
     |db|::release::<u8>(move pool_bytes);
     |db|::release::<|adapter|::Locator>(move locators);
@@ -131,7 +134,8 @@ public machine clear(
     names: @mutable |companion_names|::CompanionNames,
     site_bufs: @mutable BindingsBuffers
 )
-    reaches none {
+    reaches none
+{
     bindings.count = 0;
     bindings.owner = |tickets|::Owner { .. };
     |companion_names|::companion_names_clear(names);
@@ -146,7 +150,7 @@ machine retain(
     original: @|companion_names|::CompanionNames,
     names: @mutable |companion_names|::CompanionNames
 ) -> Declaration {
-    transition request {
+    let outcome: Declaration = match request {
         |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
             let path: @[u8] = |companion_names|::path(original, operand.subject.name);
             mutable saved: |types|::ProductOperands = |retained_inputs|::operands(operand);
@@ -158,7 +162,8 @@ machine retain(
             }
         },
         _ -> Declaration { .. }
-    }
+    };
+    outcome
 }
 
 machine site(
@@ -186,9 +191,10 @@ public machine dormant(
     root: u64,
     receiver: u64
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = companion.count;
-    transition {
+    let outcome: bool8 = match {
         count > companion.calls.length || companion.refused || bindings.count != 0 || host.active || host.returned -> false,
         !has_native(@companion.calls[..count], 0) -> true,
         root == 0 || receiver == 0 || invocation == 0 -> false,
@@ -201,14 +207,16 @@ public machine dormant(
             );
             install(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names)
         }
-    }
+    };
+    outcome
 
     machine has_native(
         calls: @[|source|::Call],
         index: u64
     ) -> bool8
         requires index <= calls.length
-        terminates by calls.length - index {
+        terminates by calls.length - index
+    {
         transition {
             index == calls.length -> false,
             calls[index].request in |source|::Request::PrepareNative || calls[index].request in |source|::Request::CommitNative -> true,
@@ -226,14 +234,15 @@ public machine install(
     companion: @|source|::Companions,
     companion_native_names: @|companion_names|::CompanionNames
 ) -> bool8
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let prior: u64 = host.count;
-    transition {
+    let outcome: bool8 = match {
         !host.active || host.native_sites != 0 || host.issued != 0 || companion.refused || companion.count > companion.calls.length -> false,
         !|closed|::digest32_eq(@host.owner.fingerprint, @companion.fingerprint) -> false,
         _ -> {
             clear(bindings, bindings_names, site_bufs);
-            transition collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, 0, 0) {
+            match collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, 0, 0) {
                 false -> {
                     // Discard this suffix without losing earlier service or root pairs.
                     |tickets|::discard_unissued_pairs(host, buffers, prior);
@@ -248,7 +257,8 @@ public machine install(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine collect(
         bindings: @mutable Bindings,
@@ -263,15 +273,16 @@ public machine install(
     ) -> bool8
         requires index <= companion.count && prepared <= index
         reaches |os_vm|::OsPageMemory
-        terminates by companion.count - index {
-        transition {
+        terminates by companion.count - index
+    {
+        let outcome: bool8 = match {
             index == companion.count -> prepared == host.native_sites,
             index >= companion.calls.length -> false,
             _ -> {
                 let row: |source|::Call = companion.calls[index];
-                transition row.request {
+                match row.request {
                     |source|::Request::PrepareNative { occurrence, selecting_machine, operand } -> {
-                        transition {
+                        match {
                             occurrence == 0 || operand.provider.name != 0 -> false,
                             selecting_machine.source_id != operand.source_span.source_id || selecting_machine.span.start >= selecting_machine.span.end -> false,
                             selecting_machine.span.end > operand.source_span.span.start || operand.source_span.span.start >= operand.source_span.span.end ->
@@ -284,7 +295,7 @@ public machine install(
                     },
                     |source|::Request::CommitNative { occurrence, preparation, storage, locator } -> {
                         let slot: u64 = host.native_sites;
-                        transition {
+                        match {
                             preparation == 0 || preparation > index || preparation > companion.calls.length || storage == 0 -> false,
                             locator in |native|::Locator::Invalid -> false,
                             _ -> {
@@ -302,7 +313,7 @@ public machine install(
                                     storage: storage,
                                     locator: locator
                                 };
-                                transition {
+                                match {
                                     declaration.occurrence == 0 || declaration.occurrence != occurrence || declaration.operand.subject.name == 0 -> false,
                                     slot != site_bufs.selections.length -> false,
                                     !|tickets|::install_native(host, buffers, site(earlier), site(row), slot, kind) -> false,
@@ -315,7 +326,8 @@ public machine install(
                     _ -> collect(bindings, bindings_names, site_bufs, host, buffers, companion, companion_native_names, index + 1, prepared)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -338,17 +350,18 @@ public machine commit(
     records: @[|catalog|::StructuralRow],
     vm: @|storage|::InterpreterState
 ) -> Outcome
-    reaches |os_vm|::OsPageMemory {
+    reaches |os_vm|::OsPageMemory
+{
     let count: u64 = bindings.count;
     let selections_view: @[Selection] = |db|::as_slice::<Selection>(@site_bufs.selections);
-    transition {
+    let outcome: Outcome = match {
         count > selections_view.length || count != host.native_sites -> Outcome::Refused,
         count != 0 && (invocation != bindings.owner.invocation || !|closed|::digest32_eq(@bindings.owner.fingerprint, @host.owner.fingerprint)) ->
             Outcome::Refused,
         _ -> {
             let call: |requests|::Pending = vm.waiting.call;
             let index: u64 = find_sorted(@selections_view[..count], call.site, 0, count);
-            transition {
+            match {
                 index == count -> Outcome::Other,
                 index >= selections_view.length -> Outcome::Refused,
                 _ -> {
@@ -362,7 +375,7 @@ public machine commit(
                         invocation: invocation,
                         fingerprint: vm.waiting.summary.identity.program_fingerprint
                     };
-                    transition |adapter|::commit(
+                    match |adapter|::commit(
                             host,
                             buffers,
                             owner,
@@ -381,7 +394,8 @@ public machine commit(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_sorted(
         rows: @[Selection],
@@ -390,18 +404,19 @@ public machine commit(
         end: u64
     ) -> u64
         requires first <= end && end <= rows.length
-        terminates by end - first {
-        transition first == end {
+        terminates by end - first
+    {
+        let outcome: u64 = match first == end {
             true -> rows.length,
             false -> {
                 let middle: u64 = first + (end - first) / 2;
-                transition {
+                match {
                     middle < first || middle >= end -> rows.length,
                     end - (middle + 1) >= end - first || middle - first >= end - first -> rows.length,
                     _ -> {
                         let mid_row: Selection = rows[middle];
                         let mid_site: |tickets|::Site = mid_row.site;
-                        transition {
+                        match {
                             mid_site.machine_id < requested.machine_id || (mid_site.machine_id == requested.machine_id && mid_site.operation_id < requested.operation_id) ->
                                 find_sorted(rows, requested, middle + 1, end),
                             mid_site.machine_id > requested.machine_id || mid_site.operation_id > requested.operation_id ->
@@ -411,6 +426,7 @@ public machine commit(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }

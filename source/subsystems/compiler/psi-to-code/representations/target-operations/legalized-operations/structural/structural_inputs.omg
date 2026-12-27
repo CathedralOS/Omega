@@ -65,22 +65,23 @@ public machine align_u32(
     alignment: u16
 ) -> OptU32 {
     let left: u32 = alignment as u32;
-    transition left == 0u32 {
+    let outcome: OptU32 = match left == 0u32 {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
             let remaining: u32 = value % left;
-            transition remaining == 0u32 {
+            match remaining == 0u32 {
                 true -> OptU32 { some: true, value: value },
                 false -> {
                     let pad: u32 = left - remaining;
-                    transition value > 4294967295u32 - pad {
+                    match value > 4294967295u32 - pad {
                         true -> OptU32 { some: false, value: 0u32 },
                         false -> OptU32 { some: true, value: value + pad }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `stack_pointer_offset(placement: &ValuePlacement) -> Option<u32>`.
@@ -88,22 +89,22 @@ public machine stack_pointer_offset(
     place: |callv|::ValuePlacementDesc,
     locs: @[|callv|::ValueLocationDesc]
 ) -> OptU32 {
-    transition place.loc_len != 1u64 || place.loc_start >= locs.length {
+    let outcome: OptU32 = match place.loc_len != 1u64 || place.loc_start >= locs.length {
         true -> OptU32 { some: false, value: 0u32 },
         false -> {
             let loc: |callv|::ValueLocationDesc = locs[place.loc_start];
-            transition loc.kind == |callv|::VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16 {
+            match loc.kind == |callv|::VLOC_STACK && loc.value_byte_offset == 0u32 && loc.byte_size == 8u32 && loc.alignment == 8u16 {
                 true -> OptU32 { some: true, value: loc.stack_byte_offset },
                 false -> {
-                    transition loc.kind == |callv|::VLOC_INDIRECT_STACK && !loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size
-                            && loc.alignment == place.shape.alignment {
+                    match loc.kind == |callv|::VLOC_INDIRECT_STACK && !loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size && loc.alignment == place.shape.alignment {
                         true -> OptU32 { some: true, value: loc.stack_byte_offset },
                         false -> OptU32 { some: false, value: 0u32 }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `owned_indirect_pointer` in `structural_unit_input.rs`.
@@ -112,15 +113,16 @@ public machine owned_indirect_pointer_valid(
     place: |callv|::ValuePlacementDesc,
     locs: @[|callv|::ValueLocationDesc]
 ) -> bool8 {
-    transition access != |ops|::ACCESS_OWNED || place.shape.class != |callv|::VCLASS_INTEGER || place.shape.byte_size == 0u32 || place.loc_len != 1u64
-            || place.loc_start >= locs.length {
+    let outcome: bool8 = match access != |ops|::ACCESS_OWNED || place.shape.class != |callv|::VCLASS_INTEGER || place.shape.byte_size == 0u32
+            || place.loc_len != 1u64 || place.loc_start >= locs.length {
         true -> false,
         false -> {
             let loc: |callv|::ValueLocationDesc = locs[place.loc_start];
             (loc.kind == |callv|::VLOC_INDIRECT_REG || loc.kind == |callv|::VLOC_INDIRECT_STACK) && loc.has_copy_stack_offset && loc.byte_size == place.shape.byte_size
                 && loc.alignment == place.shape.alignment
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `runtime_indices_match`.
@@ -139,20 +141,22 @@ public machine runtime_indices_match(
         entry_index: u64
     ) -> bool8
         requires entry_index <= indices.length && indices.length == elements.length
-        terminates by indices.length - entry_index {
-        transition entry_index < indices.length {
+        terminates by indices.length - entry_index
+    {
+        let outcome: bool8 = match entry_index < indices.length {
             true -> {
                 let item_index: RuntimeIndexOperand = indices[entry_index];
                 let element: RuntimeElement = elements[entry_index];
                 let ext_ok: bool8 = item_index.has_extent == element.has_extent && (!item_index.has_extent || item_index.extent == element.extent);
-                transition item_index.value != element.index || item_index.obligation != element.obligation || item_index.stride != element.stride
+                match item_index.value != element.index || item_index.obligation != element.obligation || item_index.stride != element.stride
                         || !ext_ok {
                     true -> false,
                     false -> scan(indices, elements, entry_index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -174,12 +178,13 @@ public machine checked_mul_u64(
         accumulator: u64,
         remaining: u64
     ) -> MulU64Res
-        terminates by remaining {
-        transition cur_b == 0u64 || remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: MulU64Res = match cur_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: accumulator },
             false -> {
                 let odd: bool8 = (cur_b & 1u64) != 0u64;
-                transition odd && cur_a > 18446744073709551615u64 - accumulator {
+                match odd && cur_a > 18446744073709551615u64 - accumulator {
                     true -> MulU64Res { ok: false, value: 0u64 },
                     false -> {
                         let next_acc: u64 = match odd {
@@ -187,10 +192,10 @@ public machine checked_mul_u64(
                             false -> accumulator
                         };
                         let next_b: u64 = cur_b >> 1u64;
-                        transition next_b == 0u64 {
+                        match next_b == 0u64 {
                             true -> MulU64Res { ok: true, value: next_acc },
                             false -> {
-                                transition cur_a > 9223372036854775807u64 {
+                                match cur_a > 9223372036854775807u64 {
                                     true -> MulU64Res { ok: false, value: 0u64 },
                                     false -> loop (cur_a + cur_a, next_b, next_acc, remaining - 1u64)
                                 }
@@ -199,33 +204,37 @@ public machine checked_mul_u64(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine runtime_reach(
     elements: @[RuntimeElement]
 ) -> RuntimeReachResult {
-    transition has_zero_extent(elements, 0u64) {
+    let outcome: RuntimeReachResult = match has_zero_extent(elements, 0u64) {
         true -> RuntimeReachResult { valid: true, is_empty: true, last: 0u64 },
         false -> fold_reach(elements, 0u64, 0u64)
-    }
+    };
+    outcome
 
     machine has_zero_extent(
         elements: @[RuntimeElement],
         index: u64
     ) -> bool8
         requires index <= elements.length
-        terminates by elements.length - index {
-        transition index < elements.length {
+        terminates by elements.length - index
+    {
+        let outcome: bool8 = match index < elements.length {
             true -> {
-                transition elements[index].has_extent && elements[index].extent == 0u64 {
+                match elements[index].has_extent && elements[index].extent == 0u64 {
                     true -> true,
                     false -> has_zero_extent(elements, index + 1u64)
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine fold_reach(
@@ -234,22 +243,23 @@ public machine runtime_reach(
         accumulator: u64
     ) -> RuntimeReachResult
         requires index <= elements.length
-        terminates by elements.length - index {
-        transition index < elements.length {
+        terminates by elements.length - index
+    {
+        let outcome: RuntimeReachResult = match index < elements.length {
             true -> {
                 let element: RuntimeElement = elements[index];
-                transition element.has_extent {
+                match element.has_extent {
                     false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
                     true -> {
-                        transition element.extent == 0u64 {
+                        match element.extent == 0u64 {
                             true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
                             false -> {
                                 let span_count: u64 = element.extent - 1u64;
                                 let prod: MulU64Res = checked_mul_u64(span_count, element.stride as u64);
-                                transition prod.ok {
+                                match prod.ok {
                                     false -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
                                     true -> {
-                                        transition prod.value > 18446744073709551615u64 - accumulator {
+                                        match prod.value > 18446744073709551615u64 - accumulator {
                                             true -> RuntimeReachResult { valid: false, is_empty: false, last: 0u64 },
                                             false -> fold_reach(elements, index + 1u64, accumulator + prod.value)
                                         }
@@ -261,7 +271,8 @@ public machine runtime_reach(
                 }
             },
             false -> RuntimeReachResult { valid: true, is_empty: false, last: accumulator }
-        }
+        };
+        outcome
     }
 }
 
@@ -273,17 +284,17 @@ public machine runtime_span_within_storage(
     storage_bytes: u64
 ) -> bool8 {
     let reach: RuntimeReachResult = runtime_reach(elements);
-    transition !reach.valid {
+    let outcome: bool8 = match !reach.valid {
         true -> false,
         false -> {
-            transition reach.is_empty {
+            match reach.is_empty {
                 true -> true,
                 false -> {
-                    transition reach.last > 18446744073709551615u64 - offset {
+                    match reach.last > 18446744073709551615u64 - offset {
                         true -> false,
                         false -> {
                             let end0: u64 = offset + reach.last;
-                            transition bytes > 18446744073709551615u64 - end0 {
+                            match bytes > 18446744073709551615u64 - end0 {
                                 true -> false,
                                 false -> {
                                     end0 + bytes <= storage_bytes
@@ -294,7 +305,8 @@ public machine runtime_span_within_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `owned_storage_shape` eligibility predicate in `primitive_geometry.rs`.
@@ -309,7 +321,7 @@ public machine primitive_store_destination_admissible(
     dest_kind: u8,
     access: u8
 ) -> bool8 {
-    match dest_kind {
+    transition dest_kind {
         0u8 -> access == |ops|::ACCESS_OWNED || access == |ops|::ACCESS_EXCLUSIVE || access == ACCESS_WRITE_ONLY_BORROW,
         1u8 -> true,
         2u8 -> access == |ops|::ACCESS_OWNED,
@@ -349,12 +361,13 @@ public machine is_primitive_array_shape(
     ) -> u64
         requires index <= decls.length && found_idx <= decls.length
         ensures result <= decls.length
-        terminates by decls.length - index {
-        transition index < decls.length {
+        terminates by decls.length - index
+    {
+        let outcome: u64 = match index < decls.length {
             true -> {
-                transition decls[index].id == id {
+                match decls[index].id == id {
                     true -> {
-                        transition seen {
+                        match seen {
                             true -> decls.length,
                             false -> find_unique_decl(decls, id, index + 1u64, true, index)
                         }
@@ -367,7 +380,8 @@ public machine is_primitive_array_shape(
                     true -> found_idx,
                     false -> decls.length
                 }
-        }
+        };
+        outcome
     }
 
     machine walk(
@@ -377,18 +391,19 @@ public machine is_primitive_array_shape(
         steps: u64
     ) -> bool8
         requires steps <= decls.length
-        terminates by decls.length - steps {
-        transition steps < decls.length {
+        terminates by decls.length - steps
+    {
+        let outcome: bool8 = match steps < decls.length {
             true -> {
                 let index: u64 = find_unique_decl(decls, cur_id, 0u64, false, decls.length);
-                transition index >= decls.length {
+                match index >= decls.length {
                     true -> false,
                     false -> {
                         let node: StructuralDeclNode = decls[index];
-                        transition node.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
+                        match node.shape_kind == SHAPE_FIXED_ARRAY_LITERAL {
                             true -> walk(node.element_id, decls, true, steps + 1u64),
                             false -> {
-                                transition node.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array {
+                                match node.shape_kind == SHAPE_PRIMITIVE_SCALAR && saw_array {
                                     true ->
                                         match node.scalar_kind == |ops|::SCALAR_INTEGER {
                                             true ->
@@ -404,6 +419,7 @@ public machine is_primitive_array_shape(
                 }
             },
             false -> false
-        }
+        };
+        outcome
     }
 }

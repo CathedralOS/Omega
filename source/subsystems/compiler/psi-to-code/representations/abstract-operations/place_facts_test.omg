@@ -20,7 +20,8 @@ public data PlaceFactsTestBufs {
 public data PlaceFactsTestFn = machine(bufs: @mutable PlaceFactsTestBufs) crashes? Trap;
 
 public machine with_place_facts_bufs<const Test: PlaceFactsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: PlaceFactsTestBufs;
     Test(@mutable bufs);
 }
@@ -35,7 +36,8 @@ public trait PlaceFactsTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         false -> {
@@ -52,15 +54,17 @@ machine find_fact(
 ) -> u64
     requires count <= facts.length && index <= count
     ensures result <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u64 = match index >= count {
         true -> count,
         false ->
             match facts[index].place == place {
                 true -> index,
                 false -> find_fact(facts, count, place, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine mk_scalar_u8(
@@ -118,7 +122,8 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
     bufs: @mutable PlaceFactsTestBufs
 )
     satisfies PlaceFactsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_desc: |sc|::ScalarTypeDesc = mk_scalar_u8();
     let types: [|pf|::PfStructuralTypeRow; 3] = [
         |pf|::PfStructuralTypeRow {
@@ -220,14 +225,15 @@ public machine test_owned_vector_vs_borrowed_reference_escape(
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_field_shared_ref_wrappers_and_unknown_op_fail_closed(
     bufs: @mutable PlaceFactsTestBufs
 )
     satisfies PlaceFactsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let u8_desc: |sc|::ScalarTypeDesc = mk_scalar_u8();
     let f32_desc: |sc|::ScalarTypeDesc = mk_scalar_f32();
     let types: [|pf|::PfStructuralTypeRow; 8] = [

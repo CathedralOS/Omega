@@ -5,6 +5,10 @@ machine recurse(
 {
     transition count == 0 {
         true -> true,
-        false -> !recurse(count - 1)
+        false -> recurse_advance(count)
     }
+
+    machine recurse_advance(count: u64) -> bool8
+    terminates by count
+        requires count != 0 { !recurse(count - 1) }
 }

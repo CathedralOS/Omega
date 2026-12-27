@@ -67,7 +67,7 @@ machine checked_add_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match right <= U64_MAX - left {
+    transition right <= U64_MAX - left {
         true -> CheckedU64 { ok: true, value: left + right },
         _ -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -77,7 +77,7 @@ machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         _ -> right
     }
@@ -89,7 +89,7 @@ public machine sponsor_new(
     measurement: |c|::EvaluationMeasurementIdentity,
     out: @mutable BuildEvaluationSponsor
 ) -> u8 {
-    match |c|::measurement_is_current(measurement) {
+    let outcome: u8 = match |c|::measurement_is_current(measurement) {
         false -> |c|::ACC_ERR_UNSUPPORTED_MEASUREMENT,
         _ -> {
             out.sponsor_id = sponsor_id;
@@ -107,7 +107,8 @@ public machine sponsor_new(
             out.result_payload_bytes = 0u64;
             |c|::ACC_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine sponsor_begin_invocation(
@@ -117,7 +118,7 @@ public machine sponsor_begin_invocation(
     work_budget: u64,
     out: @mutable EvaluationInvocationAccount
 ) -> u8 {
-    match work_budget == 0u64 {
+    let outcome: u8 = match work_budget == 0u64 {
         true -> |c|::ACC_ERR_ZERO_WORK_BUDGET,
         _ ->
             match !|c|::measurement_is_current(measurement) {
@@ -143,7 +144,8 @@ public machine sponsor_begin_invocation(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine invocation_charge_work(
@@ -151,7 +153,7 @@ public machine invocation_charge_work(
     inv: @mutable EvaluationInvocationAccount,
     units: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_WORK
@@ -172,7 +174,8 @@ public machine invocation_charge_work(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invocation_charge_build_log_bytes(
@@ -180,7 +183,7 @@ public machine invocation_charge_build_log_bytes(
     inv: @mutable EvaluationInvocationAccount,
     bytes: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_BUILD_LOG
@@ -201,14 +204,15 @@ public machine invocation_charge_build_log_bytes(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invocation_charge_fs_attempt(
     sponsor: @mutable BuildEvaluationSponsor,
     inv: @mutable EvaluationInvocationAccount
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_FS_ATTEMPTS
@@ -232,7 +236,8 @@ public machine invocation_charge_fs_attempt(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine increase_site(
@@ -242,7 +247,7 @@ machine increase_site(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
@@ -259,7 +264,8 @@ machine increase_site(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine check_storage_and_commit(
         sponsor: @mutable BuildEvaluationSponsor,
@@ -273,7 +279,7 @@ machine increase_site(
         let agg_b: CheckedU64 = checked_add_u64(sponsor.live_payload_bytes, payload_bytes);
         let loc_c: CheckedU64 = checked_add_u64(inv.live_storage_cells, cells);
         let loc_b: CheckedU64 = checked_add_u64(inv.live_payload_bytes, payload_bytes);
-        match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
+        let outcome: AccountingResult = match agg_c.ok && agg_b.ok && loc_c.ok && loc_b.ok {
             false -> AccountingResult {
                     error: |c|::ACC_ERR_OVERFLOW,
                     resource: |c|::RES_LIVE_STORAGE
@@ -299,7 +305,8 @@ machine increase_site(
                         AccountingResult { error: |c|::ACC_OK, resource: |c|::RES_LIVE_STORAGE }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -312,7 +319,7 @@ public machine invocation_reserve_site(
     out_lease: @mutable EvaluationStorageLease
 ) -> AccountingResult {
     let outcome: AccountingResult = increase_site(sponsor, inv, work_units, cells, payload_bytes);
-    match outcome.error == |c|::ACC_OK {
+    let selected_outcome: AccountingResult = match outcome.error == |c|::ACC_OK {
         true -> {
             out_lease.invocation_id = inv.invocation_id;
             out_lease.cells = cells;
@@ -320,7 +327,8 @@ public machine invocation_reserve_site(
             outcome
         },
         _ -> outcome
-    }
+    };
+    selected_outcome
 }
 
 public machine invocation_reserve_storage(
@@ -339,7 +347,7 @@ machine release_storage_amounts(
     cells: u64,
     payload_bytes: u64
 ) -> bool8 {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: bool8 = match inv.sponsor_id == sponsor.sponsor_id {
         false -> false,
         true ->
             match cells == 0u64 && payload_bytes == 0u64 {
@@ -357,7 +365,8 @@ machine release_storage_amounts(
                         _ -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lease_release(
@@ -375,7 +384,7 @@ public machine lease_release(
                 false -> {}
             },
         false -> {}
-    }
+    };
 }
 
 public machine lease_grow(
@@ -385,7 +394,7 @@ public machine lease_grow(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+    let selected_outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
@@ -415,7 +424,8 @@ public machine lease_grow(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine lease_shrink(
@@ -425,7 +435,7 @@ public machine lease_shrink(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id && lease.invocation_id == inv.invocation_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
@@ -449,7 +459,8 @@ public machine lease_shrink(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lease_truncate_cells(
@@ -471,14 +482,14 @@ public machine lease_truncate_cells(
                     }
             },
         false -> {}
-    }
+    };
 }
 
 public machine lease_absorb(
     destination: @mutable EvaluationStorageLease,
     source: @mutable EvaluationStorageLease
 ) -> AccountingResult {
-    match destination.invocation_id == source.invocation_id {
+    let outcome: AccountingResult = match destination.invocation_id == source.invocation_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_LIVE_STORAGE
@@ -500,7 +511,8 @@ public machine lease_absorb(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invocation_charge_result_custody(
@@ -509,7 +521,7 @@ public machine invocation_charge_result_custody(
     cells: u64,
     payload_bytes: u64
 ) -> AccountingResult {
-    match inv.sponsor_id == sponsor.sponsor_id {
+    let outcome: AccountingResult = match inv.sponsor_id == sponsor.sponsor_id {
         false -> AccountingResult {
                 error: |c|::ACC_ERR_LEASE_ACCOUNT_MISMATCH,
                 resource: |c|::RES_RESULT_CUSTODY
@@ -540,7 +552,8 @@ public machine invocation_charge_result_custody(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine invocation_snapshot(
@@ -589,7 +602,7 @@ machine charged_total(
     maximum: u64
 ) -> CheckedU64 {
     let cand: CheckedU64 = checked_add_u64(current, charge);
-    match cand.ok && cand.value <= maximum {
+    let outcome: CheckedU64 = match cand.ok && cand.value <= maximum {
         true -> cand,
         _ ->
             CheckedU64 {
@@ -599,7 +612,8 @@ machine charged_total(
                     _ -> 0u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public data UsageChargeResult [copy] {
@@ -611,7 +625,7 @@ public machine sponsor_charge_pure_usage(
     sponsor: @mutable BuildEvaluationSponsor,
     usage: |c|::BuildEvaluationUsage
 ) -> UsageChargeResult {
-    match |c|::usage_validate(@usage) != |c|::USAGE_OK {
+    let outcome: UsageChargeResult = match |c|::usage_validate(@usage) != |c|::USAGE_OK {
         true -> UsageChargeResult { error: CHARGE_ERR_INVALID_USAGE, usage: usage },
         _ ->
             match !|c|::measurement_eq(usage.measurement, sponsor.measurement) {
@@ -622,7 +636,8 @@ public machine sponsor_charge_pure_usage(
                         _ -> apply_charge(sponsor, usage)
                     }
             }
-    }
+    };
+    outcome
 
     machine apply_charge(
         sponsor: @mutable BuildEvaluationSponsor,
@@ -636,7 +651,7 @@ public machine sponsor_charge_pure_usage(
         let lb: CheckedU64 = charged_total(sponsor.live_payload_bytes, usage.peak_live_payload_bytes, sponsor.limits.maximum_live_payload_bytes);
         let any_overflow: bool8 = (!width.ok && width.value == 0u64) || (!length.ok && length.value == 0u64) || (!rc.ok && rc.value == 0u64) || (!rb.ok
             && rb.value == 0u64) || (!lc.ok && lc.value == 0u64) || (!lb.ok && lb.value == 0u64);
-        match any_overflow {
+        let outcome: UsageChargeResult = match any_overflow {
             true -> UsageChargeResult { error: CHARGE_ERR_OVERFLOW, usage: usage },
             _ ->
                 match width.ok && length.ok && rc.ok && rb.ok && lc.ok && lb.ok {
@@ -678,6 +693,7 @@ public machine sponsor_charge_pure_usage(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }

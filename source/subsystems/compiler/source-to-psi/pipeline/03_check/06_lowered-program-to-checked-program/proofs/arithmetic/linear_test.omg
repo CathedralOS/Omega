@@ -18,8 +18,9 @@ machine assert_condition(
     condition: bool8
 )
     ensures condition
-    crashes? Trap {
-    match condition {
+    crashes? Trap
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -168,8 +169,9 @@ machine fill_distinct_atoms_step(
     target_count: u64
 ) -> |linear_prover|::LinearFormResult
     requires current_index <= target_count
-    terminates by target_count - current_index {
-    match current_index < target_count {
+    terminates by target_count - current_index
+{
+    let outcome: |linear_prover|::LinearFormResult = match current_index < target_count {
         false -> |linear_prover|::LinearFormResult { succeeded: true, form: current_form },
         true -> {
             let local_form: |linear_prover|::LinearForm = current_form;
@@ -179,12 +181,14 @@ machine fill_distinct_atoms_step(
                 true -> fill_distinct_atoms_step(term_store, added.form, current_index + 1u64, target_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_checked_integer_arithmetic_and_overflow_refusals()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Exact addition, subtraction, negation, absolute value.
     let sum_valid: |linear_prover|::OptionalI64 = |linear_prover|::checked_add_i64(40i64, -15i64);
     assert_condition(sum_valid.present && sum_valid.value == 25i64);
@@ -233,8 +237,9 @@ public machine test_checked_integer_arithmetic_and_overflow_refusals()
 
 public machine test_affine_expression_normalization_and_cancellation()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -396,13 +401,14 @@ public machine test_affine_expression_normalization_and_cancellation()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_gaussian_elimination_and_whole_integer_uses()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -629,13 +635,14 @@ public machine test_gaussian_elimination_and_whole_integer_uses()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -858,13 +865,14 @@ public machine test_overflow_safe_exact_unsigned_subtraction_bounds()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_linear_inequality_chaining_and_contradictions()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1205,13 +1213,14 @@ public machine test_linear_inequality_chaining_and_contradictions()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1409,7 +1418,7 @@ public machine test_capacity_bounds_and_acyclic_value_equality_refusals()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 machine fill_i64_dirty(
@@ -1418,14 +1427,15 @@ machine fill_i64_dirty(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_i64_dirty(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine fill_u64_dirty(
@@ -1434,14 +1444,15 @@ machine fill_u64_dirty(
     index: u64
 )
     requires index <= buffer.length
-    terminates by buffer.length - index {
+    terminates by buffer.length - index
+{
     match index < buffer.length {
         false -> {},
         true -> {
             buffer[index] = value;
             fill_u64_dirty(buffer, value, index + 1u64)
         }
-    }
+    };
 }
 
 machine build_deep_add_chain(
@@ -1454,7 +1465,8 @@ machine build_deep_add_chain(
     requires depth <= nodes.length
     requires 2u64 <= depth
     requires index >= 2u64 && index <= depth
-    terminates by depth - index {
+    terminates by depth - index
+{
     match index < depth {
         false -> {},
         true -> {
@@ -1465,7 +1477,7 @@ machine build_deep_add_chain(
             nodes[index] = make_binary_node(|linear_prover|::LINEAR_EXPR_ADD, carrier, index - 1u64, one_index, is_scalar);
             build_deep_add_chain(nodes, one_index, depth, index + 1u64, is_scalar)
         }
-    }
+    };
 }
 
 machine build_chain_equations(
@@ -1478,7 +1490,8 @@ machine build_chain_equations(
     requires count >= 1u64
     requires index >= 1u64 && index <= count
     terminates by count - index
-    crashes? Trap {
+    crashes? Trap
+{
     match index < count {
         false -> {},
         true -> {
@@ -1492,7 +1505,7 @@ machine build_chain_equations(
             equations[index] = eq_form.form;
             build_chain_equations(term_store, equations, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine build_acyclic_chain_defs(
@@ -1505,7 +1518,8 @@ machine build_acyclic_chain_defs(
     requires chain_len <= defs.length
     requires chain_len <= 1000u64
     requires index <= chain_len
-    terminates by chain_len - index {
+    terminates by chain_len - index
+{
     match index < chain_len {
         false -> {},
         true -> {
@@ -1520,13 +1534,14 @@ machine build_acyclic_chain_defs(
             dependencies[index] = index + 1u64;
             build_acyclic_chain_defs(dependencies, defs, chain_len, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_linear_slices_and_pivot_swap()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1869,12 +1884,13 @@ public machine test_unbounded_linear_slices_and_pivot_swap()
 
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_integer_math_equal_canonical_symmetry()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable nodes: [|linear_prover|::LinearExprNode; 4];
     nodes[0u64] = |linear_prover|::LinearExprNode {
         kind: |linear_prover|::LINEAR_EXPR_LITERAL,
@@ -1941,8 +1957,9 @@ public machine test_integer_math_equal_canonical_symmetry()
 // reduction, while a witness without that final column must be refused.
 public machine test_wide_equation_and_dependency_ranges()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<|linear_prover|::LinearTerm>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -1976,13 +1993,14 @@ public machine test_wide_equation_and_dependency_ranges()
             assert_condition(!short.succeeded);
             |dyn|::release::<|linear_prover|::LinearTerm>(move store);
         }
-    }
+    };
 }
 
 public machine test_cycle_in_ninth_dependency()
     satisfies LinearArithmeticTests::run
-    crashes? Trap {
-    transition |dyn|::allocate_zeroed::<u64>(0u64) {
+    crashes? Trap
+{
+    match |dyn|::allocate_zeroed::<u64>(0u64) {
         |dyn|::CreateOutcome::Failed -> {
             crash Trap;
         },
@@ -2024,5 +2042,5 @@ public machine test_cycle_in_ninth_dependency()
             assert_condition(after.succeeded && after.kept_count == 0u64);
             |dyn|::release::<u64>(move edges);
         }
-    }
+    };
 }

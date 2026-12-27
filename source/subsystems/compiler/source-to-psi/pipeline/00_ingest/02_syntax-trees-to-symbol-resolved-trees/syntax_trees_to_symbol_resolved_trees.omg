@@ -170,7 +170,7 @@ machine check_declared_alias_use(
         true,
         false
     );
-    match kind {
+    transition kind {
         |declared_types|::BindingUseKind::DeclarationReference -> true,
         _ -> false
     }
@@ -232,7 +232,7 @@ machine check_alias_owner_updates(
     alias_application_count: u64
 ) -> bool8 {
     let mode: |s2_27|::AliasOwnerUpdateMode = |s2_27|::plan_supplied_alias_owner_updates(alias_application_count);
-    match mode {
+    transition mode {
         |s2_27|::AliasOwnerUpdateMode::InlineOne -> true,
         _ -> false
     }
@@ -260,21 +260,21 @@ public machine admit_stage02_resolve_closure(
     spec: Stage02ResolveSpec
 ) -> Stage02ResolveEnvelopeResult {
     let arg_ok: bool8 = |s2_03|::should_run_call_machine_argument_resolution(spec.machine_arg_count);
-    transition !arg_ok {
+    let outcome: Stage02ResolveEnvelopeResult = match !arg_ok {
         true -> Stage02ResolveEnvelopeResult {
                 status: STAGE02_ERR_ARG_GATE,
                 arg_resolution_active: false,
                 checked_subpackages: 0u64
             },
         false -> {
-            transition !check_phase1_blocks_and_calls(spec) {
+            match !check_phase1_blocks_and_calls(spec) {
                 true -> Stage02ResolveEnvelopeResult {
                         status: STAGE02_ERR_BLOCKS_AND_CALLS,
                         arg_resolution_active: true,
                         checked_subpackages: 1u64
                     },
                 false -> {
-                    transition !check_phase2_constants_and_targets(spec) {
+                    match !check_phase2_constants_and_targets(spec) {
                         true ->
                             Stage02ResolveEnvelopeResult {
                                 status: STAGE02_ERR_CONSTANTS_AND_TARGETS,
@@ -282,7 +282,7 @@ public machine admit_stage02_resolve_closure(
                                 checked_subpackages: 7u64
                             },
                         false -> {
-                            transition !check_phase3_types_and_closures(spec) {
+                            match !check_phase3_types_and_closures(spec) {
                                 true ->
                                     Stage02ResolveEnvelopeResult {
                                         status: STAGE02_ERR_TYPES_AND_CLOSURES,
@@ -290,7 +290,7 @@ public machine admit_stage02_resolve_closure(
                                         checked_subpackages: 13u64
                                     },
                                 false -> {
-                                    transition !check_phase4_names_and_scopes(spec) {
+                                    match !check_phase4_names_and_scopes(spec) {
                                         true ->
                                             Stage02ResolveEnvelopeResult {
                                                 status: STAGE02_ERR_NAMES_AND_SCOPES,
@@ -298,7 +298,7 @@ public machine admit_stage02_resolve_closure(
                                                 checked_subpackages: 19u64
                                             },
                                         false -> {
-                                            transition !check_phase5_tables_and_slots(spec) {
+                                            match !check_phase5_tables_and_slots(spec) {
                                                 true ->
                                                     Stage02ResolveEnvelopeResult {
                                                         status: STAGE02_ERR_TABLES_AND_SLOTS,
@@ -321,7 +321,8 @@ public machine admit_stage02_resolve_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_stage02_resolve_envelope(

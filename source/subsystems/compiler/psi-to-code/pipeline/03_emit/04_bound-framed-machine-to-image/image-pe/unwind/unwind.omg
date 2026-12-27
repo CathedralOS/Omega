@@ -72,17 +72,19 @@ public machine ranges_sorted_non_overlapping(
         prev_end: u32
     ) -> bool8
         requires range_index <= ranges.length
-        terminates by ranges.length - range_index {
-        transition range_index < ranges.length {
+        terminates by ranges.length - range_index
+    {
+        let outcome: bool8 = match range_index < ranges.length {
             false -> true,
             true -> {
                 let current: FunctionRangeSpan = ranges[range_index];
-                transition current.begin >= current.end || (has_prev && prev_end > current.begin) {
+                match current.begin >= current.end || (has_prev && prev_end > current.begin) {
                     true -> false,
                     false -> scan(ranges, range_index + 1u64, true, current.end)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -116,37 +118,40 @@ public machine x64_append_unwind_info(
     out: @mutable [u8],
     position: u64
 ) -> UnwindEmitResult {
-    transition region_end < region_start || (has_parent && parent_begin >= parent_end) {
+    let outcome: UnwindEmitResult = match region_end < region_start || (has_parent && parent_begin >= parent_end) {
         true -> UnwindEmitResult { ok: false, written: position },
         false -> {
             let prolog_len: u32 = region_end - region_start;
-            transition prolog_len > X64_MAX_PROLOG_BYTES {
+            match prolog_len > X64_MAX_PROLOG_BYTES {
                 true -> UnwindEmitResult { ok: false, written: position },
                 false -> {
                     mutable slots: [u16; 256];
                     let sr: X64SlotsResult = collect_slots_rev(steps, steps.length, region_start, region_end, false, 0u32, @mutable slots[..], 0u64);
-                    transition !sr.ok || sr.count > 255u64 {
+                    match !sr.ok || sr.count > 255u64 {
                         true -> UnwindEmitResult { ok: false, written: position },
                         false -> emit_x64_record(prolog_len as u8, @slots[..], sr.count, has_parent, parent_begin, parent_end, parent_info, out, position)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine push_slot(
         slots: @mutable [u16],
         count: u64,
         word: u16
     ) -> X64SlotsResult
-        requires count <= slots.length {
-        transition count < slots.length {
+        requires count <= slots.length
+    {
+        let outcome: X64SlotsResult = match count < slots.length {
             true -> {
                 slots[count] = word;
                 X64SlotsResult { ok: true, count: count + 1u64 }
             },
             false -> X64SlotsResult { ok: false, count: count }
-        }
+        };
+        outcome
     }
 
     machine collect_slots_rev(
@@ -160,24 +165,25 @@ public machine x64_append_unwind_info(
         count: u64
     ) -> X64SlotsResult
         requires remaining <= steps.length && count <= slots.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let selected_outcome: X64SlotsResult = match remaining == 0u64 {
             true -> X64SlotsResult { ok: true, count: count },
             false -> {
                 let step_index: u64 = remaining - 1u64;
                 let step: FrameProtocolStep = steps[step_index];
-                transition step.end_offset < region_start || step.end_offset > region_end || (has_later && step.end_offset > later_offset) {
+                match step.end_offset < region_start || step.end_offset > region_end || (has_later && step.end_offset > later_offset) {
                     true -> X64SlotsResult { ok: false, count: count },
                     false -> {
                         let rel: u32 = step.end_offset - region_start;
-                        transition rel > X64_MAX_PROLOG_BYTES {
+                        match rel > X64_MAX_PROLOG_BYTES {
                             true -> X64SlotsResult { ok: false, count: count },
                             false -> {
                                 let outcome: X64SlotsResult = encode_one_step(step, rel as u8, slots, count);
-                                transition outcome.ok {
+                                match outcome.ok {
                                     false -> outcome,
                                     true -> {
-                                        transition outcome.count <= slots.length {
+                                        match outcome.count <= slots.length {
                                             true -> collect_slots_rev(steps, step_index, region_start, region_end, true, step.end_offset, slots, outcome.count),
                                             false -> X64SlotsResult { ok: false, count: count }
                                         }
@@ -188,7 +194,8 @@ public machine x64_append_unwind_info(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine encode_one_step(
@@ -197,17 +204,18 @@ public machine x64_append_unwind_info(
         slots: @mutable [u16],
         count: u64
     ) -> X64SlotsResult
-        requires count <= slots.length {
-        transition step.effect_kind == EFFECT_UNCHANGED {
+        requires count <= slots.length
+    {
+        let outcome: X64SlotsResult = match step.effect_kind == EFFECT_UNCHANGED {
             true -> X64SlotsResult { ok: true, count: count },
             false -> {
-                transition step.effect_kind == EFFECT_ADJUST_STACK {
+                match step.effect_kind == EFFECT_ADJUST_STACK {
                     true -> encode_alloc(offset, step.bytes_or_offset, slots, count),
                     false -> {
-                        transition step.effect_kind == EFFECT_REGISTER {
+                        match step.effect_kind == EFFECT_REGISTER {
                             true -> encode_reg(offset, step.reg_class, step.reg_num, step.bytes_or_offset, slots, count),
                             false -> {
-                                transition step.effect_kind == EFFECT_PUSH_POP_REGISTER && x64_gpr_is_valid(step.reg_class, step.reg_num) {
+                                match step.effect_kind == EFFECT_PUSH_POP_REGISTER && x64_gpr_is_valid(step.reg_class, step.reg_num) {
                                     true -> push_slot(slots, count, x64_unwind_code(offset, UWOP_PUSH_NONVOL, step.reg_num)),
                                     false -> X64SlotsResult { ok: false, count: count }
                                 }
@@ -216,7 +224,8 @@ public machine x64_append_unwind_info(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_alloc(
@@ -225,23 +234,24 @@ public machine x64_append_unwind_info(
         slots: @mutable [u16],
         count: u64
     ) -> X64SlotsResult
-        requires count <= slots.length {
-        transition bytes == 0u32 {
+        requires count <= slots.length
+    {
+        let outcome: X64SlotsResult = match bytes == 0u32 {
             true -> X64SlotsResult { ok: false, count: count },
             false -> {
                 let mul8: bool8 = (bytes & 7u32) == 0u32;
-                transition mul8 {
+                match mul8 {
                     true -> {
                         let units: u32 = bytes >> 3u32;
-                        transition bytes <= 128u32 {
+                        match bytes <= 128u32 {
                             true -> {
-                                transition units >= 1u32 && units <= 16u32 {
+                                match units >= 1u32 && units <= 16u32 {
                                     true -> push_slot(slots, count, x64_unwind_code(offset, UWOP_ALLOC_SMALL, (units - 1u32) as u8)),
                                     false -> X64SlotsResult { ok: false, count: count }
                                 }
                             },
                             false -> {
-                                transition units <= 65535u32 {
+                                match units <= 65535u32 {
                                     true -> push2(slots, count, x64_unwind_code(offset, UWOP_ALLOC_LARGE, 0u8), units as u16),
                                     false ->
                                         push3(
@@ -259,7 +269,8 @@ public machine x64_append_unwind_info(
                         push3(slots, count, x64_unwind_code(offset, UWOP_ALLOC_LARGE, 1u8), (bytes & 65535u32) as u16, ((bytes >> 16u32) & 65535u32) as u16)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_reg(
@@ -270,11 +281,12 @@ public machine x64_append_unwind_info(
         slots: @mutable [u16],
         count: u64
     ) -> X64SlotsResult
-        requires count <= slots.length {
-        transition reg_class == REG_X86_XMM && reg_num <= 15u8 {
+        requires count <= slots.length
+    {
+        let outcome: X64SlotsResult = match reg_class == REG_X86_XMM && reg_num <= 15u8 {
             true -> {
                 let units16: u32 = frame_off >> 4u32;
-                transition (frame_off & 15u32) == 0u32 && units16 <= 65535u32 {
+                match (frame_off & 15u32) == 0u32 && units16 <= 65535u32 {
                     true -> push2(slots, count, x64_unwind_code(offset, UWOP_SAVE_XMM128, reg_num), units16 as u16),
                     false ->
                         push3(
@@ -287,11 +299,11 @@ public machine x64_append_unwind_info(
                 }
             },
             false -> {
-                transition x64_gpr_is_valid(reg_class, reg_num) {
+                match x64_gpr_is_valid(reg_class, reg_num) {
                     false -> X64SlotsResult { ok: false, count: count },
                     true -> {
                         let units8: u32 = frame_off >> 3u32;
-                        transition (frame_off & 7u32) == 0u32 && units8 <= 65535u32 {
+                        match (frame_off & 7u32) == 0u32 && units8 <= 65535u32 {
                             true -> push2(slots, count, x64_unwind_code(offset, UWOP_SAVE_NONVOL, reg_num), units8 as u16),
                             false ->
                                 push3(
@@ -305,7 +317,8 @@ public machine x64_append_unwind_info(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push2(
@@ -314,17 +327,19 @@ public machine x64_append_unwind_info(
         w0: u16,
         w1: u16
     ) -> X64SlotsResult
-        requires count <= slots.length {
+        requires count <= slots.length
+    {
         let first_value: X64SlotsResult = push_slot(slots, count, w0);
-        transition first_value.ok {
+        let outcome: X64SlotsResult = match first_value.ok {
             false -> first_value,
             true -> {
-                transition first_value.count <= slots.length {
+                match first_value.count <= slots.length {
                     true -> push_slot(slots, first_value.count, w1),
                     false -> X64SlotsResult { ok: false, count: count }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine push3(
@@ -334,17 +349,19 @@ public machine x64_append_unwind_info(
         w1: u16,
         w2: u16
     ) -> X64SlotsResult
-        requires count <= slots.length {
+        requires count <= slots.length
+    {
         let second_value: X64SlotsResult = push2(slots, count, w0, w1);
-        transition second_value.ok {
+        let outcome: X64SlotsResult = match second_value.ok {
             false -> second_value,
             true -> {
-                transition second_value.count <= slots.length {
+                match second_value.count <= slots.length {
                     true -> push_slot(slots, second_value.count, w2),
                     false -> X64SlotsResult { ok: false, count: count }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_slots(
@@ -355,17 +372,19 @@ public machine x64_append_unwind_info(
         position: u64
     ) -> |cb|::WriteResult
         requires slot_index <= count && count <= slots.length
-        terminates by count - slot_index {
-        transition slot_index < count {
+        terminates by count - slot_index
+    {
+        let outcome: |cb|::WriteResult = match slot_index < count {
             true -> {
                 let range_value: |cb|::WriteResult = |cb|::write_u16(out, position, slots[slot_index]);
-                transition range_value.ok {
+                match range_value.ok {
                     false -> range_value,
                     true -> emit_slots(slots, slot_index + 1u64, count, out, range_value.next_pos)
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine emit_x64_record(
@@ -379,29 +398,31 @@ public machine x64_append_unwind_info(
         out: @mutable [u8],
         position: u64
     ) -> UnwindEmitResult
-        requires count <= 255u64 && count <= slots.length {
+        requires count <= 255u64 && count <= slots.length
+    {
         let flags: u8 = match has_parent {
             true -> UNW_FLAG_CHAININFO,
             false -> 0u8
         };
         let hdr_bytes: [u8; 4] = [1u8 | (flags << 3u8), prolog_size, count as u8, 0u8];
         let first_value: |cb|::WriteResult = |cb|::write_bytes(out, position, @hdr_bytes[..]);
-        transition first_value.ok {
+        let outcome: UnwindEmitResult = match first_value.ok {
             false -> UnwindEmitResult { ok: false, written: position },
             true -> {
                 let second_value: |cb|::WriteResult = emit_slots(slots, 0u64, count, out, first_value.next_pos);
-                transition second_value.ok {
+                match second_value.ok {
                     false -> UnwindEmitResult { ok: false, written: position },
                     true -> {
                         let r2: |cb|::WriteResult = emit_odd_pad(out, second_value.next_pos, (count & 1u64) != 0u64);
-                        transition r2.ok {
+                        match r2.ok {
                             false -> UnwindEmitResult { ok: false, written: position },
                             true -> emit_chain(out, r2.next_pos, has_parent, parent_begin, parent_end, parent_info)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_odd_pad(
@@ -423,15 +444,15 @@ public machine x64_append_unwind_info(
         parent_end: u32,
         parent_info: u32
     ) -> UnwindEmitResult {
-        transition has_parent {
+        let outcome: UnwindEmitResult = match has_parent {
             false -> UnwindEmitResult { ok: true, written: position },
             true -> {
                 let first_value: |cb|::WriteResult = |cb|::write_u32(out, position, parent_begin);
-                transition first_value.ok {
+                match first_value.ok {
                     false -> UnwindEmitResult { ok: false, written: position },
                     true -> {
                         let second_value: |cb|::WriteResult = |cb|::write_u32(out, first_value.next_pos, parent_end);
-                        transition second_value.ok {
+                        match second_value.ok {
                             false -> UnwindEmitResult { ok: false, written: position },
                             true -> {
                                 let r2: |cb|::WriteResult = |cb|::write_u32(out, second_value.next_pos, parent_info);
@@ -441,7 +462,8 @@ public machine x64_append_unwind_info(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -451,16 +473,16 @@ public machine arm64_append_code(
     out: @mutable [u8],
     position: u64
 ) -> |cb|::WriteResult {
-    transition step.effect_kind == EFFECT_UNCHANGED {
+    let outcome: |cb|::WriteResult = match step.effect_kind == EFFECT_UNCHANGED {
         true -> |cb|::write_byte(out, position, ARM64_NOP),
         false -> {
-            transition step.effect_kind == EFFECT_ADJUST_STACK {
+            match step.effect_kind == EFFECT_ADJUST_STACK {
                 true -> encode_stack(step.bytes_or_offset, out, position),
                 false -> {
-                    transition step.effect_kind == EFFECT_REGISTER {
+                    match step.effect_kind == EFFECT_REGISTER {
                         true -> encode_single_reg(step.reg_class, step.reg_num, step.bytes_or_offset, out, position),
                         false -> {
-                            transition step.effect_kind == EFFECT_REGISTER_PAIR {
+                            match step.effect_kind == EFFECT_REGISTER_PAIR {
                                 true -> encode_pair(step.reg_class, step.reg_num, step.reg2_class, step.reg2_num, step.bytes_or_offset, out, position),
                                 false -> |cb|::WriteResult { ok: false, next_pos: position }
                             }
@@ -469,21 +491,22 @@ public machine arm64_append_code(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine encode_stack(
         bytes: u32,
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition bytes == 0u32 || (bytes & 15u32) != 0u32 {
+        let outcome: |cb|::WriteResult = match bytes == 0u32 || (bytes & 15u32) != 0u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: position },
             false -> {
                 let units: u32 = bytes >> 4u32;
-                transition units < 32u32 {
+                match units < 32u32 {
                     true -> |cb|::write_byte(out, position, units as u8),
                     false -> {
-                        transition units < 2048u32 {
+                        match units < 2048u32 {
                             true -> {
                                 let b0: u8 = 192u8 | (((units >> 8u32) & 7u32) as u8);
                                 let b1: u8 = (units & 255u32) as u8;
@@ -491,7 +514,7 @@ public machine arm64_append_code(
                                 |cb|::write_bytes(out, position, @enc[..])
                             },
                             false -> {
-                                transition units < 16777216u32 {
+                                match units < 16777216u32 {
                                     true -> {
                                         let enc: [u8; 4] = [
                                             224u8,
@@ -508,7 +531,8 @@ public machine arm64_append_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_single_reg(
@@ -518,15 +542,15 @@ public machine arm64_append_code(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition (frame_off & 7u32) != 0u32 || frame_off > 504u32 {
+        let outcome: |cb|::WriteResult = match (frame_off & 7u32) != 0u32 || frame_off > 504u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: position },
             false -> {
                 let scaled: u8 = (frame_off >> 3u32) as u8;
-                transition reg_class == REG_ARM64_X {
+                match reg_class == REG_ARM64_X {
                     true -> {
-                        transition reg_num >= 19u8 {
+                        match reg_num >= 19u8 {
                             true -> {
-                                transition reg_num <= 30u8 {
+                                match reg_num <= 30u8 {
                                     true -> {
                                         let register_index: u8 = reg_num - 19u8;
                                         let enc: [u8; 2] = [
@@ -542,11 +566,11 @@ public machine arm64_append_code(
                         }
                     },
                     false -> {
-                        transition reg_class == REG_ARM64_V {
+                        match reg_class == REG_ARM64_V {
                             true -> {
-                                transition reg_num >= 8u8 {
+                                match reg_num >= 8u8 {
                                     true -> {
-                                        transition reg_num <= 15u8 {
+                                        match reg_num <= 15u8 {
                                             true -> {
                                                 let register_index: u8 = reg_num - 8u8;
                                                 let enc: [u8; 2] = [
@@ -566,7 +590,8 @@ public machine arm64_append_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_pair(
@@ -578,18 +603,18 @@ public machine arm64_append_code(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition (frame_off & 7u32) != 0u32 || frame_off > 504u32 {
+        let outcome: |cb|::WriteResult = match (frame_off & 7u32) != 0u32 || frame_off > 504u32 {
             true -> |cb|::WriteResult { ok: false, next_pos: position },
             false -> {
                 let scaled: u8 = (frame_off >> 3u32) as u8;
                 // save_fplr: (x29, x30) -> 0x40 | scaled
-                transition c1 == REG_ARM64_X && c2 == REG_ARM64_X && second_value == 29u8 && r2 == 30u8 {
+                match c1 == REG_ARM64_X && c2 == REG_ARM64_X && second_value == 29u8 && r2 == 30u8 {
                     true -> |cb|::write_byte(out, position, 64u8 | scaled),
                     false -> {
-                        transition c1 == REG_ARM64_X && c2 == REG_ARM64_X {
+                        match c1 == REG_ARM64_X && c2 == REG_ARM64_X {
                             true -> encode_x_pair(second_value, r2, scaled, out, position),
                             false -> {
-                                transition c1 == REG_ARM64_V && c2 == REG_ARM64_V {
+                                match c1 == REG_ARM64_V && c2 == REG_ARM64_V {
                                     true -> encode_v_pair(second_value, r2, scaled, out, position),
                                     false -> |cb|::WriteResult { ok: false, next_pos: position }
                                 }
@@ -598,7 +623,8 @@ public machine arm64_append_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_x_pair(
@@ -608,14 +634,14 @@ public machine arm64_append_code(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition second_value >= 19u8 {
+        let outcome: |cb|::WriteResult = match second_value >= 19u8 {
             false -> |cb|::WriteResult { ok: false, next_pos: position },
             true -> {
-                transition second_value <= 27u8 {
+                match second_value <= 27u8 {
                     false -> |cb|::WriteResult { ok: false, next_pos: position },
                     true -> {
                         // save_regp: (x(19+X), x(20+X))
-                        transition r2 == second_value + 1u8 {
+                        match r2 == second_value + 1u8 {
                             true -> {
                                 let register_index: u8 = second_value - 19u8;
                                 let enc: [u8; 2] = [
@@ -627,7 +653,7 @@ public machine arm64_append_code(
                             false -> {
                                 // save_lrpair: (x(19+2*X), x30)
                                 let diff: u8 = second_value - 19u8;
-                                transition r2 == 30u8 && (diff & 1u8) == 0u8 {
+                                match r2 == 30u8 && (diff & 1u8) == 0u8 {
                                     true -> {
                                         let register_index: u8 = diff >> 1u8;
                                         let enc: [u8; 2] = [
@@ -643,7 +669,8 @@ public machine arm64_append_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_v_pair(
@@ -653,13 +680,13 @@ public machine arm64_append_code(
         out: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition second_value >= 8u8 {
+        let outcome: |cb|::WriteResult = match second_value >= 8u8 {
             false -> |cb|::WriteResult { ok: false, next_pos: position },
             true -> {
-                transition second_value <= 14u8 {
+                match second_value <= 14u8 {
                     false -> |cb|::WriteResult { ok: false, next_pos: position },
                     true -> {
-                        transition r2 == second_value + 1u8 {
+                        match r2 == second_value + 1u8 {
                             true -> {
                                 let register_index: u8 = second_value - 8u8;
                                 let enc: [u8; 2] = [
@@ -673,7 +700,8 @@ public machine arm64_append_code(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -687,18 +715,18 @@ public machine arm64_append_xdata(
     out: @mutable [u8],
     position: u64
 ) -> UnwindEmitResult {
-    transition func_end <= func_begin || (func_begin & 3u32) != 0u32 {
+    let outcome: UnwindEmitResult = match func_end <= func_begin || (func_begin & 3u32) != 0u32 {
         true -> UnwindEmitResult { ok: false, written: position },
         false -> {
             let length: u32 = func_end - func_begin;
-            transition (length & 3u32) != 0u32 {
+            match (length & 3u32) != 0u32 {
                 true -> UnwindEmitResult { ok: false, written: position },
                 false -> {
                     let scaled_len: u32 = length >> 2u32;
-                    transition scaled_len > ARM64_MAX_SCALED_OFFSET {
+                    match scaled_len > ARM64_MAX_SCALED_OFFSET {
                         true -> UnwindEmitResult { ok: false, written: position },
                         false -> {
-                            transition epilogue_offsets.length > 0u64 && epilogue.length == 0u64 {
+                            match epilogue_offsets.length > 0u64 && epilogue.length == 0u64 {
                                 true -> UnwindEmitResult { ok: false, written: position },
                                 false -> {
                                     let valid_epilogues: bool8 = match epilogue_offsets.length == 0u64 {
@@ -711,7 +739,7 @@ public machine arm64_append_xdata(
                                             }
                                         }
                                     };
-                                    transition valid_epilogues {
+                                    match valid_epilogues {
                                         false -> UnwindEmitResult { ok: false, written: position },
                                         true -> build_arm64_record(scaled_len, prologue, epilogue, epilogue_offsets, out, position)
                                     }
@@ -722,7 +750,8 @@ public machine arm64_append_xdata(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine epilogue_offsets_valid(
         offsets: @[u32],
@@ -730,17 +759,19 @@ public machine arm64_append_xdata(
         length: u32
     ) -> bool8
         requires offset_index >= 1u64 && offset_index <= offsets.length
-        terminates by offsets.length - offset_index {
-        transition offset_index < offsets.length {
+        terminates by offsets.length - offset_index
+    {
+        let outcome: bool8 = match offset_index < offsets.length {
             true -> {
                 let offset: u32 = offsets[offset_index];
-                transition (offset & 3u32) != 0u32 || offset >= length || offset <= offsets[offset_index - 1u64] {
+                match (offset & 3u32) != 0u32 || offset >= length || offset <= offsets[offset_index - 1u64] {
                     true -> false,
                     false -> epilogue_offsets_valid(offsets, offset_index + 1u64, length)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine encode_prologue_rev(
@@ -750,18 +781,20 @@ public machine arm64_append_xdata(
         position: u64
     ) -> |cb|::WriteResult
         requires remaining <= steps.length
-        terminates by remaining {
-        transition remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: |cb|::WriteResult = match remaining == 0u64 {
             true -> |cb|::WriteResult { ok: true, next_pos: position },
             false -> {
                 let step_index: u64 = remaining - 1u64;
                 let range_value: |cb|::WriteResult = arm64_append_code(steps[step_index], codes, position);
-                transition range_value.ok {
+                match range_value.ok {
                     false -> range_value,
                     true -> encode_prologue_rev(steps, step_index, codes, range_value.next_pos)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine encode_epilogue_fwd(
@@ -771,17 +804,19 @@ public machine arm64_append_xdata(
         position: u64
     ) -> |cb|::WriteResult
         requires step_index <= steps.length
-        terminates by steps.length - step_index {
-        transition step_index < steps.length {
+        terminates by steps.length - step_index
+    {
+        let outcome: |cb|::WriteResult = match step_index < steps.length {
             true -> {
                 let range_value: |cb|::WriteResult = arm64_append_code(steps[step_index], codes, position);
-                transition range_value.ok {
+                match range_value.ok {
                     false -> range_value,
                     true -> encode_epilogue_fwd(steps, step_index + 1u64, codes, range_value.next_pos)
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine pad_nops(
@@ -790,17 +825,19 @@ public machine arm64_append_xdata(
         target_len: u64
     ) -> |cb|::WriteResult
         requires position <= target_len
-        terminates by target_len - position {
-        transition position < target_len {
+        terminates by target_len - position
+    {
+        let outcome: |cb|::WriteResult = match position < target_len {
             true -> {
                 let range_value: |cb|::WriteResult = |cb|::write_byte(codes, position, ARM64_NOP);
-                transition range_value.ok && range_value.next_pos == position + 1u64 {
+                match range_value.ok && range_value.next_pos == position + 1u64 {
                     true -> pad_nops(codes, position + 1u64, target_len),
                     false -> |cb|::WriteResult { ok: false, next_pos: position }
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine write_scopes(
@@ -811,18 +848,20 @@ public machine arm64_append_xdata(
         position: u64
     ) -> |cb|::WriteResult
         requires scope_index <= offsets.length
-        terminates by offsets.length - scope_index {
-        transition scope_index < offsets.length {
+        terminates by offsets.length - scope_index
+    {
+        let outcome: |cb|::WriteResult = match scope_index < offsets.length {
             true -> {
                 let word: u32 = (offsets[scope_index] >> 2u32) | ((epilogue_index & 1023u32) << 22u32);
                 let range_value: |cb|::WriteResult = |cb|::write_u32(out, position, word);
-                transition range_value.ok {
+                match range_value.ok {
                     false -> range_value,
                     true -> write_scopes(offsets, scope_index + 1u64, epilogue_index, out, range_value.next_pos)
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine write_code_slice(
@@ -833,17 +872,19 @@ public machine arm64_append_xdata(
         position: u64
     ) -> |cb|::WriteResult
         requires byte_index <= byte_length && byte_length <= codes.length
-        terminates by byte_length - byte_index {
-        transition byte_index < byte_length {
+        terminates by byte_length - byte_index
+    {
+        let outcome: |cb|::WriteResult = match byte_index < byte_length {
             true -> {
                 let range_value: |cb|::WriteResult = |cb|::write_byte(out, position, codes[byte_index]);
-                transition range_value.ok {
+                match range_value.ok {
                     false -> range_value,
                     true -> write_code_slice(codes, byte_index + 1u64, byte_length, out, range_value.next_pos)
                 }
             },
             false -> |cb|::WriteResult { ok: true, next_pos: position }
-        }
+        };
+        outcome
     }
 
     machine build_arm64_record(
@@ -856,15 +897,15 @@ public machine arm64_append_xdata(
     ) -> UnwindEmitResult {
         mutable codes: [u8; 1024];
         let rp: |cb|::WriteResult = encode_prologue_rev(prologue, prologue.length, @mutable codes[..], 0u64);
-        transition rp.ok {
+        let outcome: UnwindEmitResult = match rp.ok {
             false -> UnwindEmitResult { ok: false, written: position },
             true -> {
                 let re0: |cb|::WriteResult = |cb|::write_byte(@mutable codes[..], rp.next_pos, ARM64_END);
-                transition re0.ok {
+                match re0.ok {
                     false -> UnwindEmitResult { ok: false, written: position },
                     true -> {
                         let epilogue_index: u64 = re0.next_pos;
-                        transition epilogue_index > 1023u64 {
+                        match epilogue_index > 1023u64 {
                             true -> UnwindEmitResult { ok: false, written: position },
                             false -> {
                                 let re1: |cb|::WriteResult = append_epilogue_if_any(
@@ -873,7 +914,7 @@ public machine arm64_append_xdata(
                                     @mutable codes[..],
                                     epilogue_index
                                 );
-                                transition re1.ok {
+                                match re1.ok {
                                     false -> UnwindEmitResult { ok: false, written: position },
                                     true -> finalize_arm64(scaled_len, epilogue_index as u32, @mutable codes[..], re1.next_pos, epilogue_offsets, out, position)
                                 }
@@ -882,7 +923,8 @@ public machine arm64_append_xdata(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_epilogue_if_any(
@@ -891,16 +933,17 @@ public machine arm64_append_xdata(
         codes: @mutable [u8],
         position: u64
     ) -> |cb|::WriteResult {
-        transition has_epilogue {
+        let outcome: |cb|::WriteResult = match has_epilogue {
             false -> |cb|::WriteResult { ok: true, next_pos: position },
             true -> {
                 let first_value: |cb|::WriteResult = encode_epilogue_fwd(epilogue, 0u64, codes, position);
-                transition first_value.ok {
+                match first_value.ok {
                     false -> first_value,
                     true -> |cb|::write_byte(codes, first_value.next_pos, ARM64_END)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finalize_arm64(
@@ -913,7 +956,7 @@ public machine arm64_append_xdata(
         position: u64
     ) -> UnwindEmitResult {
         // PE ARM64 extended header encodes CodeWords in 8 bits (max 255 words = 1020 bytes).
-        transition code_len > 1020u64 {
+        let outcome: UnwindEmitResult = match code_len > 1020u64 {
             true -> UnwindEmitResult { ok: false, written: position },
             false -> {
                 let remaining: u64 = code_len & 3u64;
@@ -921,17 +964,17 @@ public machine arm64_append_xdata(
                     true -> code_len,
                     false -> code_len + (4u64 - remaining)
                 };
-                transition code_len > padded_len || padded_len > codes.length {
+                match code_len > padded_len || padded_len > codes.length {
                     true -> UnwindEmitResult { ok: false, written: position },
                     false -> {
                         let code_words: u64 = padded_len >> 2u64;
                         let rpad: |cb|::WriteResult = pad_nops(codes, code_len, padded_len);
-                        transition rpad.ok {
+                        match rpad.ok {
                             false -> UnwindEmitResult { ok: false, written: position },
                             true -> {
                                 let ep_count: u64 = epilogue_offsets.length;
                                 let extended: bool8 = ep_count > 31u64 || code_words > 31u64;
-                                transition ep_count > 65535u64 || code_words > 255u64 {
+                                match ep_count > 65535u64 || code_words > 255u64 {
                                     true -> UnwindEmitResult { ok: false, written: position },
                                     false -> {
                                         let hdr_word: u32 = match extended {
@@ -939,15 +982,15 @@ public machine arm64_append_xdata(
                                             false -> scaled_len | (((ep_count as u32) & 31u32) << 22u32) | (((code_words as u32) & 31u32) << 27u32)
                                         };
                                         let rh: |cb|::WriteResult = |cb|::write_u32(out, position, hdr_word);
-                                        transition rh.ok {
+                                        match rh.ok {
                                             false -> UnwindEmitResult { ok: false, written: position },
                                             true -> {
                                                 let rext: |cb|::WriteResult = write_ext_word(out, rh.next_pos, extended, ep_count as u32, code_words as u32);
-                                                transition rext.ok {
+                                                match rext.ok {
                                                     false -> UnwindEmitResult { ok: false, written: position },
                                                     true -> {
                                                         let rsc: |cb|::WriteResult = write_scopes(epilogue_offsets, 0u64, epilogue_index, out, rext.next_pos);
-                                                        transition rsc.ok {
+                                                        match rsc.ok {
                                                             false -> UnwindEmitResult { ok: false, written: position },
                                                             true -> {
                                                                 let rc: |cb|::WriteResult = write_code_slice(codes, 0u64, padded_len, out, rsc.next_pos);
@@ -965,7 +1008,8 @@ public machine arm64_append_xdata(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_ext_word(
@@ -1014,7 +1058,8 @@ data UnwindBuildCursor [copy] {
 
 machine fail_unwind_build(
 ) -> PeUnwindTablesResult
-    ensures result.bytes_written == 0u64 {
+    ensures result.bytes_written == 0u64
+{
     PeUnwindTablesResult {
         ok: false,
         bytes_written: 0u64,
@@ -1027,16 +1072,17 @@ machine checked_add_u32_u64(
     base: u32,
     offset: u64
 ) -> |cb|::OptU32 {
-    transition offset > 4294967295u64 {
+    let outcome: |cb|::OptU32 = match offset > 4294967295u64 {
         true -> |cb|::OptU32 { some: false, value: 0u32 },
         false -> {
             let delta: u32 = offset as u32;
-            transition delta > 4294967295u32 - base {
+            match delta > 4294967295u32 - base {
                 true -> |cb|::OptU32 { some: false, value: 0u32 },
                 false -> |cb|::OptU32 { some: true, value: base + delta }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine count_x64_chunk_steps(
@@ -1046,17 +1092,19 @@ machine count_x64_chunk_steps(
 ) -> u64
     requires index <= steps.length
     ensures result >= index && result <= steps.length
-    terminates by steps.length - index {
-    transition index >= steps.length {
+    terminates by steps.length - index
+{
+    let outcome: u64 = match index >= steps.length {
         true -> index,
         false -> {
             let step_end: u32 = steps[index].end_offset;
-            transition step_end < region_start || (step_end - region_start) > X64_MAX_PROLOG_BYTES {
+            match step_end < region_start || (step_end - region_start) > X64_MAX_PROLOG_BYTES {
                 true -> index,
                 false -> count_x64_chunk_steps(steps, region_start, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine x64_steps_ordered(
@@ -1066,17 +1114,19 @@ machine x64_steps_ordered(
     func_len: u32
 ) -> bool8
     requires index <= steps.length
-    terminates by steps.length - index {
-    transition index >= steps.length {
+    terminates by steps.length - index
+{
+    let outcome: bool8 = match index >= steps.length {
         true -> true,
         false -> {
             let step_end: u32 = steps[index].end_offset;
-            transition step_end < prev_end || step_end > func_len {
+            match step_end < prev_end || step_end > func_len {
                 true -> false,
                 false -> x64_steps_ordered(steps, index + 1u64, step_end, func_len)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_x64_chained_rows(
@@ -1096,10 +1146,11 @@ machine append_x64_chained_rows(
     row_count: u64
 ) -> UnwindBuildCursor
     requires step_pos <= steps.length && row_count <= pdata_rows.length
-    terminates by steps.length - step_pos {
+    terminates by steps.length - step_pos
+{
     let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
     let take_end: u64 = count_x64_chunk_steps(steps, region_start, step_pos);
-    transition (take_end == step_pos && step_pos < steps.length) || row_count >= pdata_rows.length {
+    let outcome: UnwindBuildCursor = match (take_end == step_pos && step_pos < steps.length) || row_count >= pdata_rows.length {
         true -> fail_cursor,
         false -> {
             let region_end: u32 = match take_end > step_pos {
@@ -1113,7 +1164,7 @@ machine append_x64_chained_rows(
                 false -> |cb|::OptU32 { some: true, value: func_end_rva }
             };
             let info_opt: |cb|::OptU32 = checked_add_u32_u64(base_rva, xdata_pos);
-            transition !begin_opt.some || !end_opt.some || !info_opt.some || end_opt.value <= begin_opt.value {
+            match !begin_opt.some || !end_opt.some || !info_opt.some || end_opt.value <= begin_opt.value {
                 true -> fail_cursor,
                 false -> {
                     let emitted: UnwindEmitResult = x64_append_unwind_info(
@@ -1127,7 +1178,7 @@ machine append_x64_chained_rows(
                         out,
                         xdata_pos
                     );
-                    transition !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
+                    match !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
                         true -> fail_cursor,
                         false -> {
                             pdata_rows[row_count] = PePdataRow {
@@ -1164,7 +1215,8 @@ machine append_x64_chained_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_one_function_unwind(
@@ -1181,24 +1233,25 @@ machine emit_one_function_unwind(
     pdata_rows: @mutable [PePdataRow],
     row_count: u64
 ) -> UnwindBuildCursor
-    requires row_count <= pdata_rows.length && xdata_pos <= out.length {
+    requires row_count <= pdata_rows.length && xdata_pos <= out.length
+{
     let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
     let bounds_ok: bool8 = span.prologue_start <= prologue_steps.length && span.prologue_len <= prologue_steps.length - span.prologue_start && span.epilogue_start <= epilogue_steps.length
         && span.epilogue_len <= epilogue_steps.length - span.epilogue_start && span.epilogue_offsets_start <= epilogue_offsets.length && span.epilogue_offsets_len <= epilogue_offsets.length - span.epilogue_offsets_start;
-    transition !bounds_ok || end_rva <= begin_rva {
+    let outcome: UnwindBuildCursor = match !bounds_ok || end_rva <= begin_rva {
         true -> fail_cursor,
         false -> {
             let pro: @[FrameProtocolStep] = @prologue_steps[span.prologue_start..span.prologue_start + span.prologue_len];
             let epi: @[FrameProtocolStep] = @epilogue_steps[span.epilogue_start..span.epilogue_start + span.epilogue_len];
             let epi_offs: @[u32] = @epilogue_offsets[span.epilogue_offsets_start..span.epilogue_offsets_start + span.epilogue_offsets_len];
-            transition is_aarch64 {
+            match is_aarch64 {
                 true -> {
                     let info_opt: |cb|::OptU32 = checked_add_u32_u64(base_rva, xdata_pos);
-                    transition !info_opt.some || row_count >= pdata_rows.length {
+                    match !info_opt.some || row_count >= pdata_rows.length {
                         true -> fail_cursor,
                         false -> {
                             let emitted: UnwindEmitResult = arm64_append_xdata(begin_rva, end_rva, pro, epi, epi_offs, out, xdata_pos);
-                            transition !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
+                            match !emitted.ok || emitted.written < xdata_pos || emitted.written > out.length {
                                 true -> fail_cursor,
                                 false -> {
                                     pdata_rows[row_count] = PePdataRow { begin: begin_rva, end: end_rva, unwind: info_opt.value };
@@ -1214,7 +1267,7 @@ machine emit_one_function_unwind(
                 },
                 false -> {
                     let func_len: u32 = end_rva - begin_rva;
-                    transition span.epilogue_len > 0u64 || span.epilogue_offsets_len > 0u64 || !x64_steps_ordered(pro, 0u64, 0u32, func_len) {
+                    match span.epilogue_len > 0u64 || span.epilogue_offsets_len > 0u64 || !x64_steps_ordered(pro, 0u64, 0u32, func_len) {
                         true -> fail_cursor,
                         false ->
                             append_x64_chained_rows(
@@ -1237,7 +1290,8 @@ machine emit_one_function_unwind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_unwind_functions_loop(
@@ -1258,14 +1312,15 @@ machine build_unwind_functions_loop(
     row_count: u64
 ) -> UnwindBuildCursor
     requires index <= functions.length && row_count <= pdata_rows.length && xdata_pos <= out.length
-    terminates by functions.length - index {
+    terminates by functions.length - index
+{
     let fail_cursor: UnwindBuildCursor = UnwindBuildCursor { ok: false, xdata_pos: xdata_pos, row_count: row_count };
-    transition index >= functions.length {
+    let outcome: UnwindBuildCursor = match index >= functions.length {
         true -> UnwindBuildCursor { ok: true, xdata_pos: xdata_pos, row_count: row_count },
         false -> {
             let span: PeFunctionUnwindSpan = functions[index];
             let is_frameless: bool8 = span.prologue_len == 0u64 && span.epilogue_len == 0u64 && span.epilogue_offsets_len == 0u64;
-            transition is_frameless {
+            match is_frameless {
                 true ->
                     build_unwind_functions_loop(
                         is_aarch64,
@@ -1287,7 +1342,7 @@ machine build_unwind_functions_loop(
                 false -> {
                     let begin_opt: |cb|::OptU32 = checked_add_u32_u64(text_rva, span.begin_text_offset as u64);
                     let end_opt: |cb|::OptU32 = checked_add_u32_u64(text_rva, span.end_text_offset as u64);
-                    transition span.begin_text_offset >= span.end_text_offset || (span.end_text_offset as u64) > text_len || !begin_opt.some || !end_opt.some
+                    match span.begin_text_offset >= span.end_text_offset || (span.end_text_offset as u64) > text_len || !begin_opt.some || !end_opt.some
                             || (has_prev && prev_end > begin_opt.value) {
                         true -> fail_cursor,
                         false -> {
@@ -1305,7 +1360,7 @@ machine build_unwind_functions_loop(
                                 pdata_rows,
                                 row_count
                             );
-                            transition !next_cur.ok || next_cur.xdata_pos > out.length || next_cur.row_count > pdata_rows.length {
+                            match !next_cur.ok || next_cur.xdata_pos > out.length || next_cur.row_count > pdata_rows.length {
                                 true -> fail_cursor,
                                 false ->
                                     build_unwind_functions_loop(
@@ -1331,7 +1386,8 @@ machine build_unwind_functions_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine zero_pad_unwind(
@@ -1340,14 +1396,16 @@ machine zero_pad_unwind(
     target: u64
 ) -> bool8
     requires position <= target && target <= out.length
-    terminates by target -position {
-    transition position >= target {
+    terminates by target -position
+{
+    let outcome: bool8 = match position >= target {
         true -> true,
         false -> {
             out[position] = 0u8;
             zero_pad_unwind(out, position + 1u64, target)
         }
-    }
+    };
+    outcome
 }
 
 machine write_pdata_rows(
@@ -1359,8 +1417,9 @@ machine write_pdata_rows(
     position: u64
 ) -> UnwindEmitResult
     requires index <= count && count <= rows.length
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: UnwindEmitResult = match index >= count {
         true -> UnwindEmitResult { ok: true, written: position },
         false -> {
             let row: PePdataRow = rows[index];
@@ -1373,12 +1432,13 @@ machine write_pdata_rows(
                 true -> r_mid,
                 false -> |cb|::write_u32(out, r_mid.next_pos, row.unwind)
             };
-            transition !r_unwind.ok {
+            match !r_unwind.ok {
                 true -> UnwindEmitResult { ok: false, written: position },
                 false -> write_pdata_rows(is_aarch64, rows, index + 1u64, count, out, r_unwind.next_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Builds `.xdata` (padded to 4 bytes) followed by the sorted `.pdata` table
@@ -1396,8 +1456,9 @@ public machine build_pe_unwind_tables(
     pdata_scratch: @mutable [PePdataRow],
     out: @mutable [u8]
 ) -> PeUnwindTablesResult
-    ensures result.bytes_written <= out.length {
-    transition functions.length == 0u64 {
+    ensures result.bytes_written <= out.length
+{
+    let outcome: PeUnwindTablesResult = match functions.length == 0u64 {
         true -> PeUnwindTablesResult {
                 ok: true,
                 bytes_written: 0u64,
@@ -1422,10 +1483,10 @@ public machine build_pe_unwind_tables(
                 pdata_scratch,
                 0u64
             );
-            transition !built.ok || built.xdata_pos > out.length || built.row_count > pdata_scratch.length {
+            match !built.ok || built.xdata_pos > out.length || built.row_count > pdata_scratch.length {
                 true -> fail_unwind_build(),
                 false -> {
-                    transition built.row_count == 0u64 {
+                    match built.row_count == 0u64 {
                         true -> PeUnwindTablesResult {
                                 ok: true,
                                 bytes_written: 0u64,
@@ -1438,13 +1499,13 @@ public machine build_pe_unwind_tables(
                                 true -> 0u64,
                                 false -> 4u64 - rem4
                             };
-                            transition pad > out.length - built.xdata_pos {
+                            match pad > out.length - built.xdata_pos {
                                 true -> fail_unwind_build(),
                                 false -> {
                                     let dir_off: u64 = built.xdata_pos + pad;
                                     _ = zero_pad_unwind(out, built.xdata_pos, dir_off);
                                     let pdata_res: UnwindEmitResult = write_pdata_rows(is_aarch64, @pdata_scratch[..], 0u64, built.row_count, out, dir_off);
-                                    transition !pdata_res.ok || pdata_res.written < dir_off || pdata_res.written > out.length {
+                                    match !pdata_res.ok || pdata_res.written < dir_off || pdata_res.written > out.length {
                                         true -> fail_unwind_build(),
                                         false ->
                                             PeUnwindTablesResult {
@@ -1461,5 +1522,6 @@ public machine build_pe_unwind_tables(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -74,16 +74,18 @@ public machine digest32_is_zero(
         index: u64
     ) -> bool8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: bool8 = match index < 32u64 {
             true -> {
-                transition depth[index] != 0u8 {
+                match depth[index] != 0u8 {
                     true -> false,
                     false -> walk(depth, index + 1u64)
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -99,13 +101,14 @@ public machine digest32_cmp(
         index: u64
     ) -> i8
         requires index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        let outcome: i8 = match index < 32u64 {
             true -> {
-                transition left_slice[index] < bytes[index] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     false -> {
-                        transition left_slice[index] > bytes[index] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
                             false -> walk(left_slice, bytes, index + 1u64)
                         }
@@ -113,7 +116,8 @@ public machine digest32_cmp(
                 }
             },
             false -> 0i8
-        }
+        };
+        outcome
     }
 }
 
@@ -136,13 +140,14 @@ public machine bytes_cmp(
         index: u64
     ) -> i8
         requires index <= left_slice.length && index <= bytes.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length && index < bytes.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: i8 = match index < left_slice.length && index < bytes.length {
             true -> {
-                transition left_slice[index] < bytes[index] {
+                match left_slice[index] < bytes[index] {
                     true -> -1i8,
                     false -> {
-                        transition left_slice[index] > bytes[index] {
+                        match left_slice[index] > bytes[index] {
                             true -> 1i8,
                             false -> walk(left_slice, bytes, index + 1u64)
                         }
@@ -150,17 +155,18 @@ public machine bytes_cmp(
                 }
             },
             false -> {
-                transition left_slice.length < bytes.length {
+                match left_slice.length < bytes.length {
                     true -> -1i8,
                     false -> {
-                        transition left_slice.length > bytes.length {
+                        match left_slice.length > bytes.length {
                             true -> 1i8,
                             false -> 0i8
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -172,8 +178,9 @@ machine copy_bytes_at(
 ) -> u64
     requires position <= destination.length && source.length <= destination.length - position && index <= source.length
     ensures position <= destination.length && source.length <= destination.length - position && result == position + source.length
-    terminates by source.length - index {
-    transition index < source.length {
+    terminates by source.length - index
+{
+    let outcome: u64 = match index < source.length {
         true -> {
             destination[position + index] = source[index];
             copy_bytes_at(destination, position, source, index + 1u64)
@@ -181,7 +188,8 @@ machine copy_bytes_at(
         false -> {
             position + source.length
         }
-    }
+    };
+    outcome
 }
 
 public machine mechanism_normalized_foreign(
@@ -287,7 +295,8 @@ machine put_be_u16(
     value: u16
 ) -> u64
     requires destination.length >= 2u64 && position <= destination.length - 2u64
-    ensures result == position + 2u64 {
+    ensures result == position + 2u64
+{
     let second_param: u64 = position + 1u64;
     destination[position] = ((value >> 8u16) & 255u16) as u8;
     destination[second_param] = (value & 255u16) as u8;
@@ -300,7 +309,8 @@ machine put_be_u32(
     value: u32
 ) -> u64
     requires destination.length >= 4u64 && position <= destination.length - 4u64
-    ensures result == position + 4u64 {
+    ensures result == position + 4u64
+{
     let second_param: u64 = position + 1u64;
     let p2: u64 = second_param + 1u64;
     let p3: u64 = p2 + 1u64;
@@ -358,10 +368,11 @@ public machine encode_terminal_mechanism_identity_into(
     intrinsic_bytes: @[u8],
     out: @mutable [u8]
 ) -> EncodedMechanismSlice
-    ensures result.len <= out.length {
-    transition mech.kind {
+    ensures result.len <= out.length
+{
+    let outcome: EncodedMechanismSlice = match mech.kind {
         0u8 -> {
-            transition out.length >= 1u64 && intrinsic_bytes.length <= out.length - 1u64 {
+            match out.length >= 1u64 && intrinsic_bytes.length <= out.length - 1u64 {
                 true -> {
                     out[0u64] = 0u8;
                     let end: u64 = copy_bytes_at(out, 1u64, intrinsic_bytes, 0u64);
@@ -378,14 +389,14 @@ public machine encode_terminal_mechanism_identity_into(
                 false -> 0u64
             };
             let fixed_bytes: u64 = 69u64 + extra;
-            transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= fixed_bytes && target_id.length <= out.length - fixed_bytes {
+            match sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= fixed_bytes && target_id.length <= out.length - fixed_bytes {
                 true -> {
                     out[0u64] = 1u8;
                     let second_param: u64 = put_be_u32(out, 1u64, target_id.length as u32);
                     let p2: u64 = copy_bytes_at(out, second_param, target_id, 0u64);
                     let p3: u64 = copy_bytes_at(out, p2, @mech.primary_digest[..], 0u64);
                     let p4: u64 = copy_bytes_at(out, p3, @mech.secondary_digest[..], 0u64);
-                    transition extra == 33u64 {
+                    match extra == 33u64 {
                         true -> {
                             out[p4] = 1u8;
                             let p5: u64 = copy_bytes_at(out, p4 + 1u64, @mech.contract_digest[..], 0u64);
@@ -399,8 +410,7 @@ public machine encode_terminal_mechanism_identity_into(
         },
         2u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 8u64
-                    && target_id.length <= out.length - 8u64 {
+            match mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 8u64 && target_id.length <= out.length - 8u64 {
                 true -> {
                     out[0u64] = 2u8;
                     let second_point: u64 = put_be_u32(out, 1u64, target_id.length as u32);
@@ -414,7 +424,7 @@ public machine encode_terminal_mechanism_identity_into(
         },
         3u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 41u64 && target_id.length <= out.length - 41u64 {
+            match target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 41u64 && target_id.length <= out.length - 41u64 {
                 true -> {
                     out[0u64] = 3u8;
                     let second_value: u64 = put_be_u32(out, 1u64, target_id.length as u32);
@@ -429,7 +439,7 @@ public machine encode_terminal_mechanism_identity_into(
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
             let auth_ok: bool8 = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
-            transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 79u64 && target_id.length <= out.length - 79u64 {
+            match auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 79u64 && target_id.length <= out.length - 79u64 {
                 true -> {
                     out[0u64] = 4u8;
                     let second_param_2: u64 = put_be_u32(out, 1u64, target_id.length as u32);
@@ -454,13 +464,14 @@ public machine encode_terminal_mechanism_identity_into(
             }
         },
         _ -> EncodedMechanismSlice { ok: false, len: 0u64 }
-    }
+    };
+    outcome
 }
 
 public machine mechanism_header_is_valid(
     mech: TerminalMechanismHeader
 ) -> bool8 {
-    transition mech.kind {
+    let outcome: bool8 = match mech.kind {
         0u8 -> true,
         1u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
@@ -479,52 +490,56 @@ public machine mechanism_header_is_valid(
             (mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD) && target_id.length > 0u64 && target_id.length <= 4294967295u64
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine cmp_u8_local(
     first_byte: u8,
     byte: u8
 ) -> i8 {
-    transition first_byte < byte {
+    let outcome: i8 = match first_byte < byte {
         true -> -1i8,
         false -> {
-            transition first_byte > byte {
+            match first_byte > byte {
                 true -> 1i8,
                 false -> 0i8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_u16_local(
     left: u16,
     right: u16
 ) -> i8 {
-    transition left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false -> {
-            transition left > right {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_u32_local(
     left: u32,
     right: u32
 ) -> i8 {
-    transition left < right {
+    let outcome: i8 = match left < right {
         true -> -1i8,
         false -> {
-            transition left > right {
+            match left > right {
                 true -> 1i8,
                 false -> 0i8
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cmp_target_id_wire(
@@ -533,15 +548,16 @@ machine cmp_target_id_wire(
 ) -> i8 {
     let ltid: @[u8] = |tp|::profile_identity(left_profile);
     let rtid: @[u8] = |tp|::profile_identity(right_profile);
-    transition ltid.length < rtid.length {
+    let outcome: i8 = match ltid.length < rtid.length {
         true -> -1i8,
         false -> {
-            transition ltid.length > rtid.length {
+            match ltid.length > rtid.length {
                 true -> 1i8,
                 false -> bytes_cmp(ltid, rtid)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_invalid_mechanism_headers(
@@ -549,28 +565,29 @@ machine compare_invalid_mechanism_headers(
     right: TerminalMechanismHeader
 ) -> i8 {
     let c0: i8 = cmp_u8_local(left.kind, right.kind);
-    transition c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         false -> {
             let c1: i8 = cmp_u8_local(left.sub_kind, right.sub_kind);
-            transition c1 != 0i8 {
+            match c1 != 0i8 {
                 true -> c1,
                 false -> {
                     let c2: i8 = cmp_u8_local(left.target_profile, right.target_profile);
-                    transition c2 != 0i8 {
+                    match c2 != 0i8 {
                         true -> c2,
                         false -> cmp_u32_local(left.number_or_offset, right.number_or_offset)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine bool8_flag_u8(
     flag: bool8
 ) -> u8 {
-    match flag {
+    transition flag {
         true -> 1u8,
         false -> 0u8
     }
@@ -581,22 +598,22 @@ machine compare_mechanism_kind1(
     right: TerminalMechanismHeader
 ) -> i8 {
     let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-    transition c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         false -> {
             let c1: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
-            transition c1 != 0i8 {
+            match c1 != 0i8 {
                 true -> c1,
                 false -> {
                     let c2: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
-                    transition c2 != 0i8 {
+                    match c2 != 0i8 {
                         true -> c2,
                         false -> {
                             let c3: i8 = cmp_u8_local(left.sub_kind, right.sub_kind);
-                            transition c3 != 0i8 {
+                            match c3 != 0i8 {
                                 true -> c3,
                                 false -> {
-                                    transition left.sub_kind == FOREIGN_ARG_CHECKED {
+                                    match left.sub_kind == FOREIGN_ARG_CHECKED {
                                         true -> digest32_cmp(@left.contract_digest, @right.contract_digest),
                                         false -> 0i8
                                     }
@@ -607,7 +624,8 @@ machine compare_mechanism_kind1(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_mechanism_kind4_tail(
@@ -615,22 +633,23 @@ machine compare_mechanism_kind4_tail(
     right: TerminalMechanismHeader
 ) -> i8 {
     let c3: i8 = digest32_cmp(@left.secondary_digest, @right.secondary_digest);
-    transition c3 != 0i8 {
+    let outcome: i8 = match c3 != 0i8 {
         true -> c3,
         false -> {
             let c4: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
-            transition c4 != 0i8 {
+            match c4 != 0i8 {
                 true -> c4,
                 false -> {
                     let c5: i8 = cmp_u32_local(left.table_operand, right.table_operand);
-                    transition c5 != 0i8 {
+                    match c5 != 0i8 {
                         true -> c5,
                         false -> cmp_u8_local(bool8_flag_u8(left.dispatch_only), bool8_flag_u8(right.dispatch_only))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_mechanism_kind4(
@@ -638,22 +657,23 @@ machine compare_mechanism_kind4(
     right: TerminalMechanismHeader
 ) -> i8 {
     let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-    transition c0 != 0i8 {
+    let outcome: i8 = match c0 != 0i8 {
         true -> c0,
         false -> {
             let c1: i8 = cmp_u8_local(bool8_flag_u8(left.sub_kind == TABLE_AUTH_BUILD), bool8_flag_u8(right.sub_kind == TABLE_AUTH_BUILD));
-            transition c1 != 0i8 {
+            match c1 != 0i8 {
                 true -> c1,
                 false -> {
                     let c2: i8 = digest32_cmp(@left.primary_digest, @right.primary_digest);
-                    transition c2 != 0i8 {
+                    match c2 != 0i8 {
                         true -> c2,
                         false -> compare_mechanism_kind4_tail(left, right)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compares two mechanism headers + intrinsic payloads directly in canonical
@@ -666,12 +686,12 @@ public machine compare_mechanism_headers(
 ) -> i8 {
     let l_ok: bool8 = mechanism_header_is_valid(left);
     let r_ok: bool8 = mechanism_header_is_valid(right);
-    transition l_ok && r_ok {
+    let outcome: i8 = match l_ok && r_ok {
         false -> {
-            transition !l_ok && !r_ok {
+            match !l_ok && !r_ok {
                 true -> compare_invalid_mechanism_headers(left, right),
                 false -> {
-                    transition !l_ok {
+                    match !l_ok {
                         true -> -1i8,
                         false -> 1i8
                     }
@@ -680,26 +700,26 @@ public machine compare_mechanism_headers(
         },
         true -> {
             let ck: i8 = cmp_u8_local(left.kind, right.kind);
-            transition ck != 0i8 {
+            match ck != 0i8 {
                 true -> ck,
                 false -> {
-                    transition left.kind {
+                    match left.kind {
                         0u8 -> bytes_cmp(left_intrinsic, right_intrinsic),
                         1u8 -> compare_mechanism_kind1(left, right),
                         2u8 -> {
                             let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-                            transition c0 != 0i8 {
+                            match c0 != 0i8 {
                                 true -> c0,
                                 false -> cmp_u16_local(left.port, right.port)
                             }
                         },
                         3u8 -> {
                             let c0: i8 = cmp_target_id_wire(left.target_profile, right.target_profile);
-                            transition c0 != 0i8 {
+                            match c0 != 0i8 {
                                 true -> c0,
                                 false -> {
                                     let c1: i8 = cmp_u32_local(left.number_or_offset, right.number_or_offset);
-                                    transition c1 != 0i8 {
+                                    match c1 != 0i8 {
                                         true -> c1,
                                         false -> digest32_cmp(@left.contract_digest, @right.contract_digest)
                                     }
@@ -712,7 +732,8 @@ public machine compare_mechanism_headers(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Compares two mechanism identities using caller-owned encoding scratch slices,
@@ -727,20 +748,21 @@ public machine compare_mechanism_identities_slices(
 ) -> i8 {
     let le: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(left, left_intrinsic, left_buf);
     let re: EncodedMechanismSlice = encode_terminal_mechanism_identity_into(right, right_intrinsic, right_buf);
-    transition le.ok && re.ok {
+    let outcome: i8 = match le.ok && re.ok {
         true -> bytes_cmp(@left_buf[0u64..le.len], @right_buf[0u64..re.len]),
         false -> {
-            transition !le.ok && !re.ok {
+            match !le.ok && !re.ok {
                 true -> compare_invalid_mechanism_headers(left, right),
                 false -> {
-                    transition !le.ok {
+                    match !le.ok {
                         true -> -1i8,
                         false -> 1i8
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Streams length-prefixed canonical mechanism identity bytes directly into
@@ -750,9 +772,9 @@ public machine encode_mechanism_to_digest_slices(
     mech: TerminalMechanismHeader,
     intrinsic_bytes: @[u8]
 ) -> bool8 {
-    transition mech.kind {
+    let outcome: bool8 = match mech.kind {
         0u8 -> {
-            transition intrinsic_bytes.length < 18446744073709551615u64 {
+            match intrinsic_bytes.length < 18446744073709551615u64 {
                 true -> {
                     let wire_len: u64 = 1u64 + intrinsic_bytes.length;
                     let tag: [u8; 1] = [0u8];
@@ -771,7 +793,7 @@ public machine encode_mechanism_to_digest_slices(
                 true -> 33u64,
                 false -> 0u64
             };
-            transition sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+            match sub_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
                     let wire_len: u64 = 69u64 + extra + target_id.length;
                     let tag: [u8; 1] = [1u8];
@@ -781,7 +803,7 @@ public machine encode_mechanism_to_digest_slices(
                     |dde|::dde_raw(enc, target_id);
                     |dde|::dde_raw(enc, @mech.primary_digest[..]);
                     |dde|::dde_raw(enc, @mech.secondary_digest[..]);
-                    transition extra == 33u64 {
+                    match extra == 33u64 {
                         true -> {
                             let one: [u8; 1] = [1u8];
                             |dde|::dde_raw(enc, @one[..]);
@@ -796,7 +818,7 @@ public machine encode_mechanism_to_digest_slices(
         },
         2u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+            match mech.sub_kind == PHYS_OP_PORT_WRITE && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
                     let wire_len: u64 = 8u64 + target_id.length;
                     let tag: [u8; 1] = [2u8];
@@ -814,7 +836,7 @@ public machine encode_mechanism_to_digest_slices(
         },
         3u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            transition target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+            match target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
                     let wire_len: u64 = 41u64 + target_id.length;
                     let tag: [u8; 1] = [3u8];
@@ -832,7 +854,7 @@ public machine encode_mechanism_to_digest_slices(
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
             let auth_ok: bool8 = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
-            transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
+            match auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
                     let wire_len: u64 = 79u64 + target_id.length;
                     let tag: [u8; 1] = [4u8];
@@ -854,5 +876,6 @@ public machine encode_mechanism_to_digest_slices(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }

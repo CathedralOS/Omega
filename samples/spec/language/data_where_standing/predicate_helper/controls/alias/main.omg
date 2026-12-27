@@ -42,11 +42,11 @@ machine compute<const VALUE: Counter>(
 
 public machine main()
     crashes? Trap {
-    transition ALIAS.before == 17 && ALIAS.after == 53 && NAMED.before == 17 && NAMED.after == 53 && LOW.before == 17 && LOW.after == 53 && compute::<ALIAS>() == 130
+    match ALIAS.before == 17 && ALIAS.after == 53 && NAMED.before == 17 && NAMED.after == 53 && LOW.before == 17 && LOW.after == 53 && compute::<ALIAS>() == 130
             && compute::<LOW>() == -2147483578 {
         true -> done(),
         false -> bad()
-    }
+    };
 
     machine done() {
     }

@@ -15,7 +15,8 @@ machine check(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
+    ensures ok
+{
     transition ok {
         true -> {},
         false -> {
@@ -30,7 +31,8 @@ machine execute(
     binding: |tickets|::Binding
 )
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     let owner: |tickets|::Owner = host.owner;
     let original: |tickets|::Arguments = |tickets|::Arguments::Original { receiver: host.original };
     match |tickets|::dispatch(host, buffers, owner, binding.prepare, original) {
@@ -45,11 +47,12 @@ machine execute(
 public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
     satisfies ExecutedBindingTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     mutable host: |tickets|::Activation;
     mutable names: |symbols|::NamePool;
     mutable result: |bindings|::Executed;
-    transition |tickets|::allocate_activation_buffers() {
+    match |tickets|::allocate_activation_buffers() {
         |tickets|::ActivationBuffersOutcome::Failed -> {
             crash Trap;
         },
@@ -126,7 +129,7 @@ public machine test_paths_follow_execution_and_outlive_the_build_name_pool()
             check(!retain(@host, owner, @names, @mutable result));
             |tickets|::release_activation_buffers(move buffers);
         }
-    }
+    };
 }
 
 machine retain(

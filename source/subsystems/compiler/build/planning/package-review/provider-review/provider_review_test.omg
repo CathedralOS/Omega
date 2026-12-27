@@ -19,8 +19,9 @@ machine require_true(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
-    match condition {
+    ensures condition
+{
+    transition condition {
         true -> {},
         false -> {
             crash Trap;
@@ -30,7 +31,8 @@ machine require_true(
 
 public machine test_crash_routes_host_services_and_row_join()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let supplied_eq_01: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
     let required_eq_01: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 1u64, formal_positions_valid: true }];
     let required_eq_02: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 0u8, guard_kind: |provider_review|::CRASH_GUARD_PREDICATE, first_formal_position: 0u64, second_formal_position: 2u64, formal_positions_valid: true }];
@@ -90,7 +92,8 @@ public machine test_crash_routes_host_services_and_row_join()
 
 public machine test_physical_calling_projection()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|physical_calling|::project_machine_state_set_mask(1023u16) == 511u16);
     require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_VECTOR_128) == |physical_calling|::POLICY_VALUE_CLASS_INTEGER);
     require_true(|physical_calling|::project_value_class(|physical_calling|::VALUE_CLASS_FLOAT) == |physical_calling|::POLICY_VALUE_CLASS_FLOAT);
@@ -99,7 +102,8 @@ public machine test_physical_calling_projection()
 
 public machine test_provider_preparation_and_structural_data_retention()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|preparation_and_structural|::may_omit_unreached_generic_method(true, true, false, false));
     require_true(!|preparation_and_structural|::may_omit_unreached_generic_method(false, true, false, false));
     require_true(!|preparation_and_structural|::may_omit_unreached_generic_method(true, true, true, false));
@@ -156,7 +160,8 @@ public machine test_provider_preparation_and_structural_data_retention()
 
 public machine test_service_inventory_compaction_and_opaque_occurrences()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let app_entries: [|inventory_and_calling|::ServiceApplicationEntry; 4] = [
         |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 100u64, service_identity: 1u64 },
         |inventory_and_calling|::ServiceApplicationEntry { identity_hash: 200u64, service_identity: 2u64 },
@@ -284,7 +289,8 @@ public machine test_service_inventory_compaction_and_opaque_occurrences()
 
 public machine test_native_bindings_and_provider_projection()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let closure_packages: [u64; 4] = [10u64, 15u64, 20u64, 30u64];
     require_true(|native_bindings_and_projection|::validate_native_binding_producer(10u64, 10u64, @closure_packages[..], 4u64));
     require_true(|native_bindings_and_projection|::validate_native_binding_producer(15u64, 15u64, @closure_packages[..], 4u64));
@@ -572,7 +578,8 @@ public machine test_native_bindings_and_provider_projection()
 
 public machine test_reference_outputs_and_requirements()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_SHARED) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_SHARED_BORROW);
     require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_MUTABLE) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_MUTABLE_BORROW);
     require_true(|reference_outputs_and_requirements|::structural_access_from_reference_access(|reference_outputs_and_requirements|::REFERENCE_ACCESS_WRITE_ONLY) == |reference_outputs_and_requirements|::STRUCTURAL_ACCESS_WRITE_ONLY_BORROW);
@@ -760,7 +767,8 @@ public machine test_reference_outputs_and_requirements()
 
 public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Graph:
     //   alias 50 (public) -> [30, 20]
     //   domain 30 (public) -> inherits [10]
@@ -878,7 +886,8 @@ public machine test_expand_declared_domains_aliases_inheritance_and_visibility()
 
 public machine test_provider_closure_lifetimes_and_indexed_reach()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Boundary callable policy projection (`crash_and_callables.rs::boundary_callable`).
     let install_proj: |pcl|::BoundaryCallableProjection = |pcl|::project_boundary_callable_policy(true, 4u64, true, false, 2u8);
     require_true(install_proj.target_context == |pcl|::TARGET_CONTEXT_INDEPENDENT);
@@ -1010,7 +1019,8 @@ public machine test_provider_closure_lifetimes_and_indexed_reach()
 
 public machine test_provider_review_fail_closed_soundness()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown crash guard kind is rejected even when required has an unconditional cause.
     let bad_supplied: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: 99u8, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
     let req_truth: [|provider_review|::CrashRouteEntry; 1] = [|provider_review|::CrashRouteEntry { cause: 1u8, guard_kind: |provider_review|::CRASH_GUARD_TRUTH, first_formal_position: 0u64, second_formal_position: 0u64, formal_positions_valid: true }];
@@ -1144,7 +1154,8 @@ public machine test_provider_review_fail_closed_soundness()
 
 public machine test_multiplicity_retained_from_summary()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let affine_ref_type: |preparation_and_structural|::StructuralTypeSummary = |preparation_and_structural|::StructuralTypeSummary {
         exists: true,
         is_reference_shape: true,
@@ -1256,7 +1267,8 @@ public machine test_multiplicity_retained_from_summary()
 
 public machine test_wired_all_provider_review_entrypoints()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. crash_routes_and_bindings
     let empty_routes: [|provider_review|::CrashRouteEntry; 0] = [];
     require_true(|prv_entry|::prv_crash_routes_within(true, @empty_routes[..], 0u64, @empty_routes[..], 0u64));
@@ -1295,7 +1307,8 @@ public machine test_wired_all_provider_review_entrypoints()
 
 public machine test_reviewed_services_and_checked_adapter_provider_plans()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Reviewed service declaration admission (`providers.rs::reviewed_services`, `#21400`).
     require_true(|prv_entry|::prv_validate_reviewed_service_declaration(0u32, true, true, true, 0u32, true, 0u32, true) == |inventory_and_calling|::PROVIDER_PLAN_OK);
     // Private generic boundary service is admitted; public unapplied generic boundary service is refused.
@@ -1510,8 +1523,9 @@ machine init_domain_chain_defs(
     requires count <= edges.length
     requires count <= 1000000u64
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: u64 = match index < count {
         true -> {
             // Coordinates 10, 20, ..., 10*count; each node i > 0 points to node i - 1
             // so DFS pops coordinates in reverse order, exercising heapsort.
@@ -1536,7 +1550,8 @@ machine init_domain_chain_defs(
             init_domain_chain_defs(defs, edges, count, index + 1u64)
         },
         false -> count
-    }
+    };
+    outcome
 }
 
 machine verify_chain_declared_sorted(
@@ -1546,8 +1561,9 @@ machine verify_chain_declared_sorted(
 ) -> bool8
     requires count <= declared.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         true -> {
             let prev_ok: bool8 = match index > 0u64 {
                 true -> declared[index - 1u64] < declared[index],
@@ -1559,7 +1575,8 @@ machine verify_chain_declared_sorted(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine fill_bool_flags(
@@ -1568,19 +1585,22 @@ machine fill_bool_flags(
     index: u64
 ) -> u64
     requires index <= flags.length
-    terminates by flags.length - index {
-    match index < flags.length {
+    terminates by flags.length - index
+{
+    let outcome: u64 = match index < flags.length {
         true -> {
             flags[index] = value;
             fill_bool_flags(flags, value, index + 1u64)
         },
         false -> flags.length
-    }
+    };
+    outcome
 }
 
 public machine test_expand_declared_domains_sorted_and_heapsort()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable defs: [|preparation_and_structural|::DomainDefinitionEntry; 40];
     mutable edges: [u64; 40];
     let _: u64 = init_domain_chain_defs(@mutable defs[..], @mutable edges[..], 40u64, 0u64);
@@ -1671,7 +1691,8 @@ public machine test_expand_declared_domains_sorted_and_heapsort()
 
 public machine test_unused_generic_import_needs_one_exact_service_method()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let names: @[u8] = "Console::writepackage:aa::Console::writepackage:bb::Console::writeConsole::write#2";
     mutable binding: |choices|::NativeBindingMaterializationView = zero_value::<|choices|::NativeBindingMaterializationView>();
     binding.target = 7;
@@ -1745,7 +1766,8 @@ public machine test_unused_generic_import_needs_one_exact_service_method()
 // and Stage 03 `domain_unknown` deferral.
 public machine test_applied_provider_const_types_symbolic_tags_and_output_admission()
     satisfies BuildPlanningProviderReviewTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // #24143: symbolic verification planning for unselected const tags.
     require_true(|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, true, true, true));
     require_true(!|native_bindings_and_projection|::needs_symbolic_const_tag_verification(true, false, true, true));

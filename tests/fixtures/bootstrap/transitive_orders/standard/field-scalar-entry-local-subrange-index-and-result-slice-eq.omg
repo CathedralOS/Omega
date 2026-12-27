@@ -12,7 +12,7 @@ machine include_row(counts: OutputCounts, capacity: u64) -> OutputCounts
         true -> counts.written_count + 1u64,
         false -> counts.written_count
     };
-    match counts.required_count == 18446744073709551615u64 {
+    transition counts.required_count == 18446744073709551615u64 {
         true -> OutputCounts {
             written_count: written,
             required_count: counts.required_count,
@@ -37,7 +37,7 @@ machine check_local_subrange(arr: @[u8], end: u64, rest: u64) -> u64
     requires end <= arr.length
 {
     let kinds: @[u8] = @arr[0u64..end];
-    match rest < end && kinds[rest] == 7u8 {
+    transition rest < end && kinds[rest] == 7u8 {
         true -> 10u64,
         false -> 0u64
     }
@@ -48,13 +48,19 @@ machine init_pending(pending: @mutable [u32], index: u64) -> u64
     terminates by pending.length - index
     ensures result == pending.length
 {
-    match index == pending.length {
+    transition index == pending.length {
         true -> index,
-        false -> {
+        false -> init_pending_advance(pending, index)
+    }
+
+    machine init_pending_advance(pending: @mutable [u32], index: u64) -> u64
+    requires index <= pending.length
+    terminates by pending.length - index
+    ensures result == pending.length
+        requires index != pending.length {
             pending[index] = 1u32;
             init_pending(pending, index + 1u64)
         }
-    }
 }
 
 machine check_eq_len(n: u64, arr: @mutable [u32]) -> u64
@@ -81,7 +87,7 @@ machine echo_limit(x: u64, limit: u64) -> u64
     requires x <= limit
     ensures result == limit
 {
-    match x == limit {
+    transition x == limit {
         true -> x,
         false -> limit
     }
@@ -112,7 +118,7 @@ machine run_buf_checks(buf_slice: @[u8]) -> u64
     let cb2: OutputCounts = include_row(cb1, buf_slice.length);
     let sub_hit: u64 = check_local_subrange(buf_slice, 3u64, 1u64);
     let sub_miss: u64 = check_local_subrange(buf_slice, 3u64, 2u64);
-    match cb2.written_count <= 10u64 && sub_hit <= 10u64 && sub_miss <= 10u64 {
+    transition cb2.written_count <= 10u64 && sub_hit <= 10u64 && sub_miss <= 10u64 {
         true -> cb2.written_count + sub_hit + sub_miss,
         false -> 0u64
     }
@@ -134,7 +140,7 @@ machine main() -> u8 {
     mutable pending: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     let n_checked: u64 = run_pending_checks(@mutable pending[0u64..5u64]);
     let n_lim: u64 = check_le_cap(echo_limit_wrap(3u64, 15u64), 15u64);
-    match c1.written_count == 1u64 && c2.written_count == 2u64 && c3.written_count == 2u64
+    transition c1.written_count == 1u64 && c2.written_count == 2u64 && c3.written_count == 2u64
         && c4.written_count == 3u64 && w_ref == 2u64 && buf_sum == 12u64
         && n_checked == 5u64 && n_lim == 15u64 {
         true -> 42u8,

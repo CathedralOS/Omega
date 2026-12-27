@@ -92,35 +92,80 @@ machine push_padded_block_inits(
     crashes? Abort {
     transition slot < 64u64 {
         false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
-        true -> {
+        true -> push_padded_block_inits_advance(msg, slot, move output)
+    }
+
+    machine push_padded_block_inits_advance(msg: @[u8], slot: u64, output: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires slot <= 64u64
+    terminates by 64u64 - slot
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires slot < 64u64 {
             let byte_value: u8 = match slot < msg.length {
                 true -> msg[slot],
                 false -> 0u8
             };
-            match |buf|::buffer_push_slice(move output, " h.block[") {
+            let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, " h.block[");
+            transition selected_branch {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                    match |buf|::buffer_push_u64_decimal(move b1, slot) {
+                    push_padded_block_inits_step_2(msg, slot, move b1, byte_value)
+            }
+
+            machine push_padded_block_inits_step_2(msg: @[u8], slot: u64, b1: |buf|::ByteBuffer, byte_value: u8) -> |buf|::BufferGrowOutcome
+    requires slot <= 64u64
+    terminates by 64u64 - slot
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires slot < 64u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b1, slot);
+        transition selected_branch {
                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                            match |buf|::buffer_push_slice(move b2, "] = ") {
+                            push_padded_block_inits_step_3(msg, slot, byte_value, move b2)
+                    }
+
+        machine push_padded_block_inits_step_3(msg: @[u8], slot: u64, byte_value: u8, b2: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires slot <= 64u64
+    terminates by 64u64 - slot
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires slot < 64u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b2, "] = ");
+        transition selected_branch {
                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                 |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
-                                    match |buf|::buffer_push_u64_decimal(move b3, byte_value as u64) {
+                                    push_padded_block_inits_step_4(msg, slot, byte_value, move b3)
+                            }
+
+        machine push_padded_block_inits_step_4(msg: @[u8], slot: u64, byte_value: u8, b3: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires slot <= 64u64
+    terminates by 64u64 - slot
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires slot < 64u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b3, byte_value as u64);
+        transition selected_branch {
                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                             |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                         |buf|::BufferGrowOutcome::Ok { buffer as b4 } ->
-                                            match |buf|::buffer_push_slice(move b4, "u8;") {
+                                            push_padded_block_inits_step_5(msg, slot, move b4)
+                                    }
+
+        machine push_padded_block_inits_step_5(msg: @[u8], slot: u64, b4: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires slot <= 64u64
+    terminates by 64u64 - slot
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires slot < 64u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b4, "u8;");
+        transition selected_branch {
                                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |buf|::BufferGrowOutcome::Ok { buffer as b5 } -> push_padded_block_inits(msg, slot + 1u64, move b5)
-                                            }
-                                    }
-                            }
-                    }
-            }
+                                            } } } } }
         }
-    }
 }
 
 machine push_hash_checks(
@@ -135,36 +180,81 @@ machine push_hash_checks(
     crashes? Abort {
     transition word_idx < 8u64 {
         false -> |buf|::BufferGrowOutcome::Ok { buffer: move output },
-        true -> {
+        true -> push_hash_checks_advance(digest, word_idx, move output)
+    }
+
+    machine push_hash_checks_advance(digest: @[u8; 32], word_idx: u64, output: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires word_idx <= 8u64
+    terminates by 8u64 - word_idx
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires word_idx < 8u64 {
             let word_val: u32 = |buf|::read_u32_le(@digest[..], word_idx * 4u64);
             let pfx: @[u8] = match word_idx == 0u64 {
                 true -> "hash[",
                 false -> " && hash["
             };
-            match |buf|::buffer_push_slice(move output, pfx) {
+            let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move output, pfx);
+            transition selected_branch {
                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |buf|::BufferGrowOutcome::Ok { buffer as b1 } ->
-                    match |buf|::buffer_push_u64_decimal(move b1, word_idx) {
+                    push_hash_checks_step_2(digest, word_idx, move b1, word_val)
+            }
+
+            machine push_hash_checks_step_2(digest: @[u8; 32], word_idx: u64, b1: |buf|::ByteBuffer, word_val: u32) -> |buf|::BufferGrowOutcome
+    requires word_idx <= 8u64
+    terminates by 8u64 - word_idx
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires word_idx < 8u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b1, word_idx);
+        transition selected_branch {
                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                         |buf|::BufferGrowOutcome::Ok { buffer as b2 } ->
-                            match |buf|::buffer_push_slice(move b2, "] == ") {
+                            push_hash_checks_step_3(digest, word_idx, word_val, move b2)
+                    }
+
+        machine push_hash_checks_step_3(digest: @[u8; 32], word_idx: u64, word_val: u32, b2: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires word_idx <= 8u64
+    terminates by 8u64 - word_idx
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires word_idx < 8u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b2, "] == ");
+        transition selected_branch {
                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                 |buf|::BufferGrowOutcome::Ok { buffer as b3 } ->
-                                    match |buf|::buffer_push_u64_decimal(move b3, word_val as u64) {
+                                    push_hash_checks_step_4(digest, word_idx, word_val, move b3)
+                            }
+
+        machine push_hash_checks_step_4(digest: @[u8; 32], word_idx: u64, word_val: u32, b3: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires word_idx <= 8u64
+    terminates by 8u64 - word_idx
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires word_idx < 8u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_u64_decimal(move b3, word_val as u64);
+        transition selected_branch {
                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                             |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                         |buf|::BufferGrowOutcome::Ok { buffer as b4 } ->
-                                            match |buf|::buffer_push_slice(move b4, "u32") {
+                                            push_hash_checks_step_5(digest, word_idx, move b4)
+                                    }
+
+        machine push_hash_checks_step_5(digest: @[u8; 32], word_idx: u64, b4: |buf|::ByteBuffer) -> |buf|::BufferGrowOutcome
+    requires word_idx <= 8u64
+    terminates by 8u64 - word_idx
+    reaches |vm|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires word_idx < 8u64 { let selected_branch: |buf|::BufferGrowOutcome = |buf|::buffer_push_slice(move b4, "u32");
+        transition selected_branch {
                                                 |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } ->
                                                     |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                                                 |buf|::BufferGrowOutcome::Ok { buffer as b5 } -> push_hash_checks(digest, word_idx + 1u64, move b5)
-                                            }
-                                    }
-                            }
-                    }
-            }
+                                            } } } } }
         }
-    }
 }
 
 machine add_compression_case(
@@ -184,7 +274,7 @@ machine add_compression_case(
     let parent_pos: |buf|::FindOutcome = |buf|::bytes_find_from(blake_src, "machine compress_parent_into(", 0u64);
     let hasher_sp: |src|::Span = |src|::declaration_span(blake_src, "public data Hasher {");
     let set_iv_sp: |src|::Span = |src|::declaration_span(blake_src, "machine set_iv(");
-    transition iv_start {
+    let outcome: |run|::StoreAndEncoderOutcome = match iv_start {
         |buf|::FindOutcome::Missing -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::FindOutcome::Found { offset as iv_s } ->
             match iv7_pos {
@@ -206,7 +296,7 @@ machine add_compression_case(
                                                     let bounds_ok: bool8 = iv_s <= iv_e && iv_e <= blake_src.length && rnd_s <= rnd_e && rnd_e <= blake_src.length
                                                         && hasher_sp.ok && hasher_sp.start <= hasher_sp.end && hasher_sp.end <= blake_src.length
                                                         && set_iv_sp.ok && set_iv_sp.start <= set_iv_sp.end && set_iv_sp.end <= blake_src.length;
-                                                    transition bounds_ok {
+                                                    match bounds_ok {
                                                         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                                                         true ->
                                                             match |buf|::buffer_open(32768u64) {
@@ -222,7 +312,7 @@ machine add_compression_case(
                                                                         msg,
                                                                         digest
                                                                     );
-                                                                    transition built {
+                                                                    match built {
                                                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                                                             |buf|::buffer_close(move kept_buffer);
                                                                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -247,7 +337,8 @@ machine add_compression_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine finish_prog(
         prog_buf: @|buf|::ByteBuffer,
@@ -277,7 +368,7 @@ machine add_compression_case(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        match |buf|::buffer_push_two(move out, "const BLOCK_LEN: u64 = 64u64;\n", ivs) {
+        let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_two(move out, "const BLOCK_LEN: u64 = 64u64;\n", ivs) {
             |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
             |buf|::BufferGrowOutcome::Ok { buffer as b0 } ->
                 match |buf|::buffer_push_byte(move b0, 10u8) {
@@ -351,7 +442,8 @@ machine add_compression_case(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -368,7 +460,7 @@ machine add_imported_table_case(
     crashes? Abort {
     mutable enc: |wire|::PacketEncoder = move encoder;
     |wire|::encoder_reset(@mutable enc);
-    transition |wire|::encoder_add_package(move enc, "app", 0u32) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_package(move enc, "app", 0u32) {
         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
         |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
             match |wire|::encoder_add_package(move e1, "table", 0u32) {
@@ -392,7 +484,7 @@ machine add_imported_table_case(
                                                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                                 |wire|::EncodeOutcome::Ok { encoder as ready } -> {
                                                     let pkt_raw: @[u8] = |pages|::as_slice::<u8>(@ready.packet.run);
-                                                    transition ready.packet.length <= pkt_raw.length {
+                                                    match ready.packet.length <= pkt_raw.length {
                                                         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move ready },
                                                         true ->
                                                             match is_exit {
@@ -419,7 +511,8 @@ machine add_imported_table_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine finish_imp(
         res: |run|::StoreAddOutcome,
@@ -445,7 +538,7 @@ machine add_prefixed_single(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as b_init } ->
             match |buf|::buffer_push_two(move b_init, "const TABLE: [u8; 3] = [7, 42, 15];\n", extra) {
@@ -466,7 +559,8 @@ machine add_prefixed_single(
                         }
                     }
             }
-    }
+    };
+    outcome
 
     machine finish_prefixed(
         b2: @|buf|::ByteBuffer,
@@ -480,14 +574,15 @@ machine add_prefixed_single(
         crashes? Trap
         crashes? Abort {
         let raw: @[u8] = |pages|::as_slice::<u8>(@b2.run);
-        transition b2.length <= raw.length {
+        let outcome: |run|::StoreAndEncoderOutcome = match b2.length <= raw.length {
             false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
             true ->
                 match is_exit {
                     true -> |run|::case_store_add_single_exit(move store, move encoder, name, @raw[0..b2.length], code),
                     false -> |run|::case_store_add_single_refuse(move store, move encoder, name, @raw[0..b2.length], code)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -502,7 +597,7 @@ machine populate(
     let indexed_decl: @[u8] = "machine read(index: u64) -> u8 requires index < 3 { TABLE[index] }\n";
     let indexed_unguarded: @[u8] = "machine read(index: u64) -> u8 { TABLE[index] }\n";
     let table_decl: @[u8] = "const TABLE: [u8; 3] = [7, 42, 15];\n";
-    transition add_compression_case(blake_src, "", @EMPTY_DIGEST, "blake3-empty", move store, move encoder) {
+    let outcome: |run|::StoreAndEncoderOutcome = match add_compression_case(blake_src, "", @EMPTY_DIGEST, "blake3-empty", move store, move encoder) {
         |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
             |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
         |run|::StoreAndEncoderOutcome::Ok { store as s1, encoder as e1 } ->
@@ -613,7 +708,8 @@ machine populate(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()

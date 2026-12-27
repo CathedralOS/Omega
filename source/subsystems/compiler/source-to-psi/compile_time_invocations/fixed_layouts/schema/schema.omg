@@ -168,8 +168,9 @@ machine fill_field_list_loop(
     requires dst_start <= destination.length && capacity <= destination.length - dst_start
     requires index <= capacity
     requires src_len <= capacity
-    terminates by capacity - index {
-    match index < capacity {
+    terminates by capacity - index
+{
+    let outcome: u8 = match index < capacity {
         false -> SCHEMA_OK,
         true -> {
             let dst_idx: u64 = dst_start + index;
@@ -191,7 +192,8 @@ machine fill_field_list_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_field_list(
@@ -202,15 +204,17 @@ machine fill_field_list(
     dst_start: u64,
     capacity: u64
 ) -> u8
-    requires src_len <= capacity {
-    match dst_start <= destination.length && capacity <= destination.length - dst_start {
+    requires src_len <= capacity
+{
+    let outcome: u8 = match dst_start <= destination.length && capacity <= destination.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
             match src_start <= source.length && src_len <= source.length - src_start {
                 false -> SCHEMA_ERR_RANGE,
                 true -> fill_field_list_loop(source, src_start, src_len, destination, dst_start, capacity, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_retirements_loop(
@@ -226,8 +230,9 @@ machine fill_retirements_loop(
     requires dst_start <= destination.length && capacity <= destination.length - dst_start
     requires index <= capacity
     requires src_len <= capacity
-    terminates by capacity - index {
-    match index < capacity {
+    terminates by capacity - index
+{
+    let outcome: u8 = match index < capacity {
         false -> SCHEMA_OK,
         true -> {
             let dst_idx: u64 = dst_start + index;
@@ -243,7 +248,8 @@ machine fill_retirements_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fill_retirements(
@@ -254,15 +260,17 @@ machine fill_retirements(
     dst_start: u64,
     capacity: u64
 ) -> u8
-    requires src_len <= capacity {
-    match dst_start <= destination.length && capacity <= destination.length - dst_start {
+    requires src_len <= capacity
+{
+    let outcome: u8 = match dst_start <= destination.length && capacity <= destination.length - dst_start {
         false -> SCHEMA_ERR_BUFFER_TOO_SMALL,
         true ->
             match src_start <= source.length && src_len <= source.length - src_start {
                 false -> SCHEMA_ERR_RANGE,
                 true -> fill_retirements_loop(source, src_start, src_len, destination, dst_start, capacity, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 machine fill_cases_loop(
@@ -276,8 +284,9 @@ machine fill_cases_loop(
 ) -> u8
     requires index <= CASE_CAPACITY
     requires cases.length <= CASE_CAPACITY
-    terminates by CASE_CAPACITY - index {
-    match index < CASE_CAPACITY {
+    terminates by CASE_CAPACITY - index
+{
+    let outcome: u8 = match index < CASE_CAPACITY {
         false -> SCHEMA_OK,
         true -> {
             match index < out_case_headers.length {
@@ -375,7 +384,8 @@ machine fill_cases_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_layouts/schema.rs::argument`:
@@ -402,7 +412,7 @@ public machine build_checked_schema(
         case_count: 0u64,
         retired_case_identity_count: 0u64
     };
-    match cases.length > CASE_CAPACITY {
+    let outcome: CheckedSchemaSummary = match cases.length > CASE_CAPACITY {
         true ->
             CheckedSchemaSummary {
                 status: SCHEMA_ERR_CASE_CAPACITY,
@@ -519,7 +529,8 @@ public machine build_checked_schema(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // --- Recast storage graph traversal (`fixed_layouts/recasts.rs`) ---
@@ -533,8 +544,9 @@ machine visited_contains_loop(
 ) -> bool8
     requires visited_len <= visited.length
     requires index <= visited_len
-    terminates by visited_len - index {
-    match index < visited_len {
+    terminates by visited_len - index
+{
+    let outcome: bool8 = match index < visited_len {
         false -> false,
         true -> {
             let key: VisitedTypeKey = visited[index];
@@ -543,7 +555,8 @@ machine visited_contains_loop(
                 false -> visited_contains_loop(visited, visited_len, arena_index, generation, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data PushMembersOutcome [copy] {
@@ -565,8 +578,9 @@ machine compute_recast_step_budget(
 ) -> RecastStepBudget
     requires index <= nodes.length && accumulator <= MAX_RECAST_STEP_BUDGET
     ensures !result.ok || result.max_pops <= MAX_RECAST_STEP_BUDGET
-    terminates by nodes.length - index {
-    transition index < nodes.length {
+    terminates by nodes.length - index
+{
+    let outcome: RecastStepBudget = match index < nodes.length {
         false -> RecastStepBudget { ok: true, max_pops: accumulator },
         true -> {
             let node: TypeRefNode = nodes[index];
@@ -583,7 +597,8 @@ machine compute_recast_step_budget(
                 true -> compute_recast_step_budget(nodes, index + 1u64, accumulator + add)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine clear_visited_flags_loop(
@@ -592,14 +607,15 @@ machine clear_visited_flags_loop(
     count: u64
 )
     requires count <= flags.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             flags[index] = false;
             clear_visited_flags_loop(flags, index + 1u64, count)
         }
-    }
+    };
 }
 
 machine push_non_erased_members_loop(
@@ -615,8 +631,9 @@ machine push_non_erased_members_loop(
     requires rel <= byte_length
     requires pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by byte_length - rel {
-    transition rel < byte_length {
+    terminates by byte_length - rel
+{
+    let outcome: PushMembersOutcome = match rel < byte_length {
         false -> PushMembersOutcome { ok: true, pending_len: pending_len },
         true -> {
             let abs_idx: u64 = start + rel;
@@ -633,7 +650,8 @@ machine push_non_erased_members_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine recast_storage_dfs_loop(
@@ -649,8 +667,9 @@ machine recast_storage_dfs_loop(
 ) -> RecastStorageOutcome
     requires pending_len <= pending.length
     requires visited_len <= visited.length
-    terminates by remaining_steps {
-    transition pending_len > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: RecastStorageOutcome = match pending_len > 0u64 {
         false -> RecastStorageOutcome { ok: true, count: out_len },
         true ->
             match remaining_steps == 0u64 {
@@ -803,7 +822,8 @@ machine recast_storage_dfs_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine hash_visited_key_slot(
@@ -812,7 +832,8 @@ machine hash_visited_key_slot(
     mask: u64
 ) -> u64
     reaches none
-    ensures result <= mask {
+    ensures result <= mask
+{
     let first_arg: u64 = (arena_index as u64) & 65535u64;
     let second_arg: u64 = ((arena_index as u64) >> 16u64) & 65535u64;
     let g0: u64 = (generation as u64) & 65535u64;
@@ -830,7 +851,8 @@ machine visited_probe_contains(
     arena_index: u32,
     generation: u32
 ) -> bool8
-    requires count <= visited.length && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires count <= visited.length && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_visited_key_slot(arena_index, generation, mask);
     step(visited, count, slots, mask, arena_index, generation, start, 0u64)
 
@@ -845,8 +867,9 @@ machine visited_probe_contains(
         probes: u64
     ) -> bool8
         requires count <= visited.length && slots.length > 0u64 && mask == slots.length - 1u64 && slot < slots.length && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        let outcome: bool8 = match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -861,7 +884,8 @@ machine visited_probe_contains(
                 }
             },
             false -> visited_contains_loop(visited, count, arena_index, generation, 0u64)
-        }
+        };
+        outcome
     }
 }
 
@@ -873,7 +897,8 @@ machine visited_probe_insert(
     slots: @mutable [u16],
     mask: u64
 )
-    requires index < visited.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64 {
+    requires index < visited.length && index < 2048u64 && slots.length > 0u64 && mask == slots.length - 1u64
+{
     let start: u64 = hash_visited_key_slot(arena_index, generation, mask);
     step(visited, index, arena_index, generation, slots, mask, start, 0u64);
 
@@ -893,8 +918,9 @@ machine visited_probe_insert(
             && mask == slots.length - 1u64
             && slot < slots.length
             && probes <= slots.length
-        terminates by slots.length - probes {
-        transition probes < slots.length {
+        terminates by slots.length - probes
+    {
+        match probes < slots.length {
             true -> {
                 let enc: u16 = slots[slot];
                 match enc > 0u16 {
@@ -911,7 +937,7 @@ machine visited_probe_insert(
                 }
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -930,8 +956,9 @@ machine recast_storage_dfs_probe_loop(
 ) -> RecastStorageOutcome
     requires pending_len <= pending.length
     requires visited_len <= visited.length && visited.length <= 2048u64 && visited_slots.length > 0u64 && visited_mask == visited_slots.length - 1u64
-    terminates by remaining_steps {
-    transition pending_len > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: RecastStorageOutcome = match pending_len > 0u64 {
         false -> RecastStorageOutcome { ok: true, count: out_len },
         true ->
             match remaining_steps == 0u64 {
@@ -1113,7 +1140,8 @@ machine recast_storage_dfs_probe_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine collect_recast_storage_wide(
@@ -1124,7 +1152,8 @@ machine collect_recast_storage_wide(
     out_storage_ids: @mutable [u64],
     max_pops: u64
 ) -> RecastStorageOutcome
-    requires pending_buf.length >= 1u64 && visited_buf.length <= 2048u64 {
+    requires pending_buf.length >= 1u64 && visited_buf.length <= 2048u64
+{
     mutable visited_slots: [u16; 4096];
     recast_storage_dfs_probe_loop(nodes, members, pending_buf, 1u64, visited_buf, 0u64, @mutable visited_slots[..], 4095u64, out_storage_ids, 0u64, max_pops)
 }
@@ -1141,8 +1170,9 @@ machine recast_storage_dfs_indexed_loop(
 ) -> RecastStorageOutcome
     requires pending_len <= pending.length
     requires nodes.length <= visited_flags.length
-    terminates by remaining_steps {
-    transition pending_len > 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: RecastStorageOutcome = match pending_len > 0u64 {
         false -> RecastStorageOutcome { ok: true, count: out_len },
         true ->
             match remaining_steps == 0u64 {
@@ -1281,7 +1311,8 @@ machine recast_storage_dfs_indexed_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `fixed_layouts/recasts.rs::storage` using caller-owned `pending_buf`
@@ -1294,7 +1325,7 @@ public machine collect_recast_storage(
     visited_buf: @mutable [VisitedTypeKey],
     out_storage_ids: @mutable [u64]
 ) -> RecastStorageOutcome {
-    match pending_buf.length >= 1u64 {
+    let outcome: RecastStorageOutcome = match pending_buf.length >= 1u64 {
         false -> RecastStorageOutcome { ok: false, count: 0u64 },
         true -> {
             let budget: RecastStepBudget = compute_recast_step_budget(nodes, 0u64, 1u64);
@@ -1328,7 +1359,8 @@ public machine collect_recast_storage(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // O(V + E) variant of `collect_recast_storage` keyed directly by `canonical_id`
@@ -1342,7 +1374,7 @@ public machine collect_recast_storage_indexed(
     visited_flags: @mutable [bool8],
     out_storage_ids: @mutable [u64]
 ) -> RecastStorageOutcome {
-    match pending_buf.length >= 1u64 && nodes.length <= visited_flags.length {
+    let outcome: RecastStorageOutcome = match pending_buf.length >= 1u64 && nodes.length <= visited_flags.length {
         false -> RecastStorageOutcome { ok: false, count: 0u64 },
         true -> {
             let budget: RecastStepBudget = compute_recast_step_budget(nodes, 0u64, 1u64);
@@ -1355,5 +1387,6 @@ public machine collect_recast_storage_indexed(
                 }
             }
         }
-    }
+    };
+    outcome
 }

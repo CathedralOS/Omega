@@ -57,20 +57,21 @@ public machine verify_owner_and_mode(
     mode: u64,
     is_symlink: bool8
 ) -> u64 {
-    transition (is_unix) {
+    let outcome: u64 = match (is_unix) {
         false -> OWNER_MODE_OK,
         true -> {
-            transition (owner_uid != effective_uid) {
+            match (owner_uid != effective_uid) {
                 true -> OWNER_MODE_ERR_WRONG_OWNER,
                 false -> {
-                    transition (!is_symlink && (mode & GROUP_OTHER_WRITE_MASK) != 0u64) {
+                    match (!is_symlink && (mode & GROUP_OTHER_WRITE_MASK) != 0u64) {
                         true -> OWNER_MODE_ERR_WRITABLE,
                         false -> OWNER_MODE_OK
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 const U64_MAX: u64 = 18446744073709551615u64;
@@ -100,22 +101,24 @@ machine scan_acl_tags_slice_loop(
     index: u64
 ) -> u64
     requires index <= tags.length
-    terminates by tags.length - index {
-    transition (index >= tags.length) {
+    terminates by tags.length - index
+{
+    let outcome: u64 = match (index >= tags.length) {
         true -> ACL_OK,
         false -> {
             let tag: u64 = tags[index];
-            transition (tag == ACL_TAG_ALLOW) {
+            match (tag == ACL_TAG_ALLOW) {
                 true -> ACL_ERR_ALLOW_ENTRY,
                 false -> {
-                    transition (tag == ACL_TAG_DENY) {
+                    match (tag == ACL_TAG_DENY) {
                         true -> scan_acl_tags_slice_loop(tags, index + 1u64),
                         false -> ACL_ERR_UNKNOWN_TAG
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify_extended_acl_tags_slice(
@@ -138,19 +141,19 @@ public machine verify_lock_open_and_identity(
     acl_ok: bool8,
     parent_identity_ok: bool8
 ) -> u64 {
-    transition (path_is_symlink || !path_is_file) {
+    let outcome: u64 = match (path_is_symlink || !path_is_file) {
         true -> LOCK_VERIFY_ERR_NOT_REGULAR,
         false -> {
-            transition (!handle_is_file || !same_file_identity(handle_id, path_id)) {
+            match (!handle_is_file || !same_file_identity(handle_id, path_id)) {
                 true -> LOCK_VERIFY_ERR_IDENTITY_MISMATCH,
                 false -> {
-                    transition (owner_mode_ok) {
+                    match (owner_mode_ok) {
                         false -> LOCK_VERIFY_ERR_OWNER_MODE,
                         true -> {
-                            transition (acl_ok) {
+                            match (acl_ok) {
                                 false -> LOCK_VERIFY_ERR_ACL,
                                 true -> {
-                                    transition (parent_identity_ok) {
+                                    match (parent_identity_ok) {
                                         false -> LOCK_VERIFY_ERR_PARENT_DRIFT,
                                         true -> LOCK_VERIFY_OK
                                     }
@@ -161,7 +164,8 @@ public machine verify_lock_open_and_identity(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lock_wait_slice_loop(
@@ -176,8 +180,9 @@ machine lock_wait_slice_loop(
     requires index <=
     outcomes.length
     terminates by
-    outcomes.length - index {
-    transition (index >= outcomes.length) {
+    outcomes.length - index
+{
+    let selected_outcome: LockWaitOutcome = match (index >= outcomes.length) {
         true -> LockWaitOutcome {
                 status: LOCK_WAIT_TIMED_OUT,
                 attempts: index,
@@ -186,7 +191,7 @@ machine lock_wait_slice_loop(
             },
         false -> {
             let outcome: u64 = outcomes[index];
-            transition (outcome == TRY_LOCK_IO_ERROR) {
+            match (outcome == TRY_LOCK_IO_ERROR) {
                 true -> LockWaitOutcome {
                         status: LOCK_WAIT_IO_ERROR,
                         attempts: index + 1u64,
@@ -194,10 +199,10 @@ machine lock_wait_slice_loop(
                         unlocked_after_timeout: false
                     },
                 false -> {
-                    transition (outcome == TRY_LOCK_OK) {
+                    match (outcome == TRY_LOCK_OK) {
                         true -> {
                             let finish_elapsed: u64 = saturating_add_u64(elapsed_ms, acquire_overhead_ms);
-                            transition (finish_elapsed >= timeout_ms) {
+                            match (finish_elapsed >= timeout_ms) {
                                 true ->
                                     LockWaitOutcome {
                                         status: LOCK_WAIT_TIMED_OUT,
@@ -215,9 +220,9 @@ machine lock_wait_slice_loop(
                             }
                         },
                         false -> {
-                            transition (outcome == TRY_LOCK_WOULD_BLOCK) {
+                            match (outcome == TRY_LOCK_WOULD_BLOCK) {
                                 true -> {
-                                    transition (elapsed_ms >= timeout_ms) {
+                                    match (elapsed_ms >= timeout_ms) {
                                         true ->
                                             LockWaitOutcome {
                                                 status: LOCK_WAIT_TIMED_OUT,
@@ -253,7 +258,8 @@ machine lock_wait_slice_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine plan_lock_wait_within_timeout_slice(

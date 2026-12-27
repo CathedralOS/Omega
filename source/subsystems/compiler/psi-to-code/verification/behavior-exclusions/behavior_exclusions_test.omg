@@ -24,7 +24,8 @@ public trait BehaviorExclusionsTests {
 public data BehaviorExclusionsTestFn = machine(bufs: @mutable BehaviorExclusionsTestBufs) crashes? Trap;
 
 public machine with_behavior_exclusions_bufs<const Test: BehaviorExclusionsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: BehaviorExclusionsTestBufs;
     Test(@mutable bufs);
 }
@@ -32,7 +33,8 @@ public machine with_behavior_exclusions_bufs<const Test: BehaviorExclusionsTestF
 machine require_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition cond {
         true -> {},
         _ -> {
@@ -84,7 +86,8 @@ public machine test_service_lookup_and_exclusion_sets(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let rows: [|ex|::ServiceDeclRow; 3] = [
         |ex|::ServiceDeclRow { id: 1u64, identity_token: 10u64 },
         |ex|::ServiceDeclRow { id: 2u64, identity_token: 20u64 },
@@ -136,7 +139,8 @@ public machine test_physical_authority_closure_validation(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let port_and_tx: u16 = |auth|::authority_class_bit(|auth|::AUTH_PORT_IO) | |auth|::authority_class_bit(|auth|::AUTH_OFF_MACHINE_NETWORK_TRANSMIT);
     let device_tx: [|phys|::AuthorityClosureLeaf; 1] = [|phys|::AuthorityClosureLeaf { subject_id: 1u64, mechanism_tag: 1u8, classified: true, exercised: |auth|::TerminalAuthorityDisposition { mask: port_and_tx } }];
     let ex_host_net: |ex|::BehaviorExclusions = |ex|::exclusions_with_physical_class(|ex|::exclusions_empty(), |auth|::AUTH_HOST_NETWORK_STACK);
@@ -168,7 +172,8 @@ public machine test_semantic_scope_and_boundary_reach_closure(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Mirrors `native_admission_checks_selected_preoptimization_bodies_and_missing_evidence`.
     let ops: [|clo|::BehaviorOpNode; 2] = [
         |clo|::BehaviorOpNode { kind: |clo|::BOP_CRASH, target_id: |auth|::CRASH_TRAP as u64 },
@@ -385,7 +390,8 @@ public machine test_receipt_sealing_integrity_and_saved_publication(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let text_pool: [u8; 20] = "linux_x64linux_arm64";
     let t_x64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 0u64, len: 9u64 };
     let t_arm64: |rcpt|::ByteSpan = |rcpt|::ByteSpan { start: 9u64, len: 11u64 };
@@ -611,15 +617,17 @@ public machine test_receipt_sealing_integrity_and_saved_publication(
         next_id: u64
     ) -> bool8
         requires next_id >= 1u64 && next_id <= 17u64
-        terminates by 17u64 - next_id {
-        transition next_id <= 16u64 {
+        terminates by 17u64 - next_id
+    {
+        let outcome: bool8 = match next_id <= 16u64 {
             true ->
                 match |ex|::exclusions_with_service_into(svcs, counts, next_id) {
                     true -> fill_16_services(svcs, counts, next_id + 1u64),
                     false -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -627,7 +635,8 @@ public machine test_intrusive_service_reverse_children_propagation(
     _bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 5 services: parent->child reverse edges: 0->1, 0->2, 2->4; service 3 is disconnected.
     mutable child_head: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable child_node: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
@@ -652,7 +661,8 @@ public machine test_wired_all_behavior_exclusions_entrypoints(
     _bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let report: |clo|::ClosureReport = |clo|::ClosureReport {
         prohibited_count: 0u64,
         gap_count: 0u64,
@@ -676,7 +686,8 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Exclusions union & membership with 36 unique services + 24 absent services (exceeding old 16 cap):
     mutable lhs_svcs: [u64; 40] = zero_value::<[u64; 40]>();
     mutable lhs_abs: [u64; 32] = zero_value::<[u64; 32]>();
@@ -879,14 +890,15 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     )
         requires current <= end
         crashes? Trap
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        match current < end {
             true -> {
                 require_true(|entry|::behavior_exclusions_with_service_into(svcs, counts, current));
                 insert_range_svcs(svcs, counts, current + 1u64, end)
             },
             _ -> {}
-        }
+        };
     }
 
     machine insert_range_abs(
@@ -897,14 +909,15 @@ public machine test_exclusions_and_receipts_unbounded_slices(
     )
         requires current <= end
         crashes? Trap
-        terminates by end - current {
-        transition current < end {
+        terminates by end - current
+    {
+        match current < end {
             true -> {
                 require_true(|entry|::behavior_exclusions_with_absent_service_into(abs, counts, current));
                 insert_range_abs(abs, counts, current + 1u64, end)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_service_pool_24(
@@ -913,8 +926,9 @@ public machine test_exclusions_and_receipts_unbounded_slices(
         index: u64
     )
         requires pool.length >= 128u64 && spans.length >= 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             true -> {
                 let start: u64 = 8u64 + (index * 4u64);
                 pool[start] = 115u8;
@@ -924,7 +938,7 @@ public machine test_exclusions_and_receipts_unbounded_slices(
                 init_service_pool_24(pool, spans, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_machines_32(
@@ -932,14 +946,15 @@ public machine test_exclusions_and_receipts_unbounded_slices(
         index: u64
     )
         requires machines.length >= 32u64 && index <= 32u64
-        terminates by 32u64 - index {
-        transition index < 32u64 {
+        terminates by 32u64 - index
+    {
+        match index < 32u64 {
             true -> {
                 machines[index] = 100u64 + index;
                 init_machines_32(machines, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_digest32(
@@ -986,7 +1001,8 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
     _bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Build a 72-machine call chain (exceeding old 64-entry visited/queue/remaining caps):
     // machine 100 -> 101 -> ... -> 171, where machine 171 executes an instruction using service 0.
     // Build a 40-deep service parent chain (exceeding old 32-entry svc_visited/svc_stack caps):
@@ -1137,8 +1153,9 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         index: u64
     )
         requires machines.length >= 72u64 && ops.length >= 72u64 && index <= 72u64
-        terminates by 72u64 - index {
-        transition index < 72u64 {
+        terminates by 72u64 - index
+    {
+        match index < 72u64 {
             true -> {
                 machines[index] = |clo|::MachineBehaviorNode {
                     machine_id: 100u64 + index,
@@ -1153,7 +1170,7 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
                 init_machine_chain_72(machines, ops, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_service_chain_40(
@@ -1162,8 +1179,9 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         index: u64
     )
         requires services.length >= 40u64 && parent_edges.length >= 39u64 && index <= 40u64
-        terminates by 40u64 - index {
-        transition index < 40u64 {
+        terminates by 40u64 - index
+    {
+        match index < 40u64 {
             true -> {
                 match index < 39u64 {
                     true -> {
@@ -1177,7 +1195,7 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
                 init_service_chain_40(services, parent_edges, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_excluded_20(
@@ -1185,14 +1203,15 @@ public machine test_closure_and_semantic_scope_unbounded_slices(
         index: u64
     )
         requires out.length >= 20u64 && index <= 20u64
-        terminates by 20u64 - index {
-        transition index < 20u64 {
+        terminates by 20u64 - index
+    {
+        match index < 20u64 {
             true -> {
                 out[index] = 20u64 + index;
                 init_excluded_20(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 }
 
@@ -1200,7 +1219,8 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
     _bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Interleaved union with overlaps: evens {2,4..48} U odds+multiples-of-4 (36 elems) -> {1..48}.
     mutable dst_svcs: [u64; 48] = zero_value::<[u64; 48]>();
     mutable dst_abs: [u64; 4] = zero_value::<[u64; 4]>();
@@ -1270,14 +1290,15 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
         index: u64
     )
         requires out.length >= 24u64 && index <= 24u64
-        terminates by 24u64 - index {
-        transition index < 24u64 {
+        terminates by 24u64 - index
+    {
+        match index < 24u64 {
             true -> {
                 out[index] = (index + 1u64) * 2u64;
                 fill_evens_24(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine fill_odds_and_overlap_36(
@@ -1285,8 +1306,9 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
         index: u64
     )
         requires out.length >= 36u64 && index <= 36u64
-        terminates by 36u64 - index {
-        transition index < 36u64 {
+        terminates by 36u64 - index
+    {
+        match index < 36u64 {
             true -> {
                 // Groups of 3 per 4 numbers: (4k+1, 4k+3, 4k+4) for k = 0..11 -> strictly ascending 36 elements.
                 let key: u64 = index / 3u64;
@@ -1304,7 +1326,7 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
                 fill_odds_and_overlap_36(out, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine check_iota_48(
@@ -1312,15 +1334,17 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
         index: u64
     ) -> bool8
         requires array.length >= 48u64 && index <= 48u64
-        terminates by 48u64 - index {
-        transition index < 48u64 {
+        terminates by 48u64 - index
+    {
+        let outcome: bool8 = match index < 48u64 {
             true ->
                 match array[index] == index + 1u64 {
                     true -> check_iota_48(array, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -1328,7 +1352,8 @@ public machine test_closure_fails_closed_on_oob_spans_and_unknown_ops(
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let scope_entry: [u64; 1] = [1u64];
     let ex_svc_counts: |ex|::ExclusionCounts = |ex|::ExclusionCounts {
         crash_mask: 0u8,
@@ -1479,7 +1504,8 @@ public machine test_behavior_exclusions_hardening_cycles_ordering_and_canonical_
     bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_b: [|clo|::BoundaryNode; 0] = [];
     let empty_s: [|clo|::ServiceParentsNode; 0] = [];
     let empty_u: [u64; 0] = [];
@@ -1710,7 +1736,8 @@ public machine test_unique_nonzero_lookups_fail_closed(
     _bufs: @mutable BehaviorExclusionsTestBufs
 )
     satisfies BehaviorExclusionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. `service_for_exclusion` rejects zero identity tokens and zero service IDs.
     let service_decl_rows: [|ex|::ServiceDeclRow; 3] = [
         |ex|::ServiceDeclRow { id: 7u64, identity_token: 0u64 },

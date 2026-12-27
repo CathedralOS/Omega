@@ -66,15 +66,17 @@ machine find_unique_inst_pos_step(
     hit: GuardScanHit
 ) -> GuardScanHit
     requires index <= insts.length && hit.count <= index
-    terminates by insts.length - index {
-    transition index < insts.length {
+    terminates by insts.length - index
+{
+    let outcome: GuardScanHit = match index < insts.length {
         true ->
             match insts[index].instruction_id == target_id {
                 true -> find_unique_inst_pos_step(insts, target_id, index + 1u64, GuardScanHit { count: hit.count + 1u64, position: index }),
                 _ -> find_unique_inst_pos_step(insts, target_id, index + 1u64, hit)
             },
         _ -> hit
-    }
+    };
+    outcome
 }
 
 machine find_inst_pos(
@@ -82,9 +84,10 @@ machine find_inst_pos(
     target_id: u32,
     index: u64
 ) -> u64
-    requires index <= insts.length {
+    requires index <= insts.length
+{
     let hit: GuardScanHit = find_unique_inst_pos_step(insts, target_id, index, GuardScanHit { count: 0u64, position: 0u64 });
-    match hit.count == 1u64 {
+    transition hit.count == 1u64 {
         true -> hit.position,
         _ -> insts.length
     }
@@ -99,8 +102,9 @@ machine scan_trapping_guards(
     hit: GuardScanHit
 ) -> GuardScanHit
     requires index <= prefix.length && hit.count <= index
-    terminates by prefix.length - index {
-    transition index < prefix.length {
+    terminates by prefix.length - index
+{
+    let outcome: GuardScanHit = match index < prefix.length {
         true -> {
             let inst: DescriptorBlockInst = prefix[index];
             let matches_guard: bool8 = inst.kind == DI_INST_TRAPPING_SUB && inst.carrier_type_tag == carrier_type_tag && inst.single_op && inst.op_id == operation
@@ -119,7 +123,8 @@ machine scan_trapping_guards(
             }
         },
         _ -> hit
-    }
+    };
+    outcome
 }
 
 machine validate_descriptor_bound_and_scratch(
@@ -132,7 +137,7 @@ machine validate_descriptor_bound_and_scratch(
     scratch_reg: DescriptorVreg
 ) -> u8 {
     let bound_origin_ok: bool8 = bound_reg.origin_kind == DI_VREG_INST_SCRATCH && bound_reg.scratch_operand == 0u16 && bound_reg.scalar_type_tag == spec.count_type_tag;
-    match bound_origin_ok {
+    let outcome: u8 = match bound_origin_ok {
         false -> DI_ERR_BAD_BOUND_OR_MAT,
         true -> {
             let mat_pos: u64 = find_inst_pos(before_guard, bound_reg.scratch_instruction_id, 0u64);
@@ -157,7 +162,8 @@ machine validate_descriptor_bound_and_scratch(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_descriptor_guard_inst(
@@ -167,7 +173,7 @@ machine validate_descriptor_guard_inst(
     guard_inst: DescriptorBlockInst,
     vregs: @[DescriptorVreg]
 ) -> u8 {
-    match guard_inst.has_work || guard_inst.operand_count != 4u8 {
+    let outcome: u8 = match guard_inst.has_work || guard_inst.operand_count != 4u8 {
         true -> DI_ERR_GUARD_WORK_OR_OPERANDS,
         false -> {
             let bound_index: u64 = guard_inst.op0_vreg as u64;
@@ -196,7 +202,8 @@ machine validate_descriptor_guard_inst(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `foreign_call_plans::descriptor_input::validate`.
@@ -206,7 +213,7 @@ public machine validate_descriptor_input_guard(
     block_insts: @[DescriptorBlockInst],
     vregs: @[DescriptorVreg]
 ) -> u8 {
-    match {
+    let outcome: u8 = match {
         !spec.has_guard -> DI_OK,
         !spec.has_operation -> DI_ERR_NO_OPERATION,
         spec.count_arg_index >= scalar_arg_values.length -> DI_ERR_BAD_COUNT_ARG,
@@ -233,5 +240,6 @@ public machine validate_descriptor_input_guard(
                 }
             }
         }
-    }
+    };
+    outcome
 }

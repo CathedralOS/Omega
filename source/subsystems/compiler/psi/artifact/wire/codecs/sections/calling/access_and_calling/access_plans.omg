@@ -18,7 +18,7 @@ public machine decode_access_view_plans_catalog(
 ) -> |cat_root|::SectionCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: |cat_root|::SectionCatalogResult = match {
         count_result.status != |codec|::CODEC_OK -> |cat_root|::SectionCatalogResult { status: count_result.status, row_count: 0u64, next: offset },
         count_result.value > output_rows.length ->
             |cat_root|::SectionCatalogResult {
@@ -37,7 +37,8 @@ public machine decode_access_view_plans_catalog(
                 false -> |cat_root|::SectionCatalogResult { status: status, row_count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_access_view_plan_rows(
@@ -48,8 +49,9 @@ machine read_access_view_plan_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = |cat_root|::read_access_view_plan_row(reader, bytes, @mutable output_rows[row_index]);
@@ -58,7 +60,8 @@ machine read_access_view_plan_rows(
                 true -> read_access_view_plan_rows(reader, bytes, output_rows, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // View plans and lifecycle plans end their placement metadata with the
@@ -76,15 +79,15 @@ public machine read_identified_placement(
     placement: @mutable IdentifiedPlacement
 ) -> u8 {
     let policy: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-    transition policy.status == |codec|::CODEC_OK {
+    let outcome: u8 = match policy.status == |codec|::CODEC_OK {
         false -> policy.status,
         true -> {
             let machine_id: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-            transition machine_id.status == |codec|::CODEC_OK {
+            match machine_id.status == |codec|::CODEC_OK {
                 false -> machine_id.status,
                 true -> {
                     let schema: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
-                    transition schema.status == |codec|::CODEC_OK {
+                    match schema.status == |codec|::CODEC_OK {
                         false -> schema.status,
                         true -> {
                             placement.policy = policy.value;
@@ -97,7 +100,8 @@ public machine read_identified_placement(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_access_field_plans(
@@ -105,8 +109,9 @@ public machine skip_access_field_plans(
     bytes: @[u8],
     remaining_fields: u64
 ) -> u8
-    terminates by remaining_fields {
-    match remaining_fields == 0u64 {
+    terminates by remaining_fields
+{
+    let outcome: u8 = match remaining_fields == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let access_slot: |wire|::ReadU32Result = |wire|::read_u32(reader, bytes);
@@ -141,7 +146,8 @@ public machine skip_access_field_plans(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_accessors(
@@ -149,8 +155,9 @@ machine skip_accessors(
     bytes: @[u8],
     remaining_accessors: u64
 ) -> u8
-    terminates by remaining_accessors {
-    match remaining_accessors == 0u64 {
+    terminates by remaining_accessors
+{
+    let outcome: u8 = match remaining_accessors == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let boundary: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -158,7 +165,7 @@ machine skip_accessors(
                 true -> boundary.status,
                 false -> {
                     let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
                         kind_tag.value > |cat_root|::ACCESSOR_KIND_SWAP -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> skip_accessors(reader, bytes, remaining_accessors - 1u64)
@@ -166,7 +173,8 @@ machine skip_accessors(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_layout_entries(
@@ -174,8 +182,9 @@ public machine skip_layout_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
+    terminates by remaining_entries
+{
+    let outcome: u8 = match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let field_name: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
@@ -210,7 +219,8 @@ public machine skip_layout_entries(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine skip_field_access_entries(
@@ -218,8 +228,9 @@ public machine skip_field_access_entries(
     bytes: @[u8],
     remaining_entries: u64
 ) -> u8
-    terminates by remaining_entries {
-    match remaining_entries == 0u64 {
+    terminates by remaining_entries
+{
+    let outcome: u8 = match remaining_entries == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let entry_status: u8 = skip_field_access_entry(reader, bytes);
@@ -228,7 +239,8 @@ public machine skip_field_access_entries(
                 false -> skip_field_access_entries(reader, bytes, remaining_entries - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_field_access_entry(
@@ -236,12 +248,12 @@ machine skip_field_access_entry(
     bytes: @[u8]
 ) -> u8 {
     let kind_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         kind_tag.status != |codec|::CODEC_OK -> kind_tag.status,
         kind_tag.value == |cat_root|::FIELD_ACCESS_INACCESSIBLE -> |codec|::CODEC_OK,
         kind_tag.value == |cat_root|::FIELD_ACCESS_STABLE -> {
             let width: |wire|::ReadU16Result = |wire|::read_u16(reader, bytes);
-            transition (width.status == |codec|::CODEC_OK) {
+            match (width.status == |codec|::CODEC_OK) {
                 true -> read_ordinary_permissions_and_exposure(reader, bytes),
                 false -> width.status
             }
@@ -252,7 +264,7 @@ machine skip_field_access_entry(
                 true -> width_status,
                 false -> {
                     let read_kind: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         read_kind.status != |codec|::CODEC_OK -> read_kind.status,
                         read_kind.value > |cat_root|::EXTERNAL_READ_TAKE -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
@@ -285,7 +297,7 @@ machine skip_field_access_entry(
                 true -> geometry_status,
                 false -> {
                     let observation_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         observation_tag.status != |codec|::CODEC_OK -> observation_tag.status,
                         observation_tag.value > |cat_root|::REGION_OBSERVATION_EXTERNAL -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> read_ordinary_permissions_and_exposure(reader, bytes)
@@ -294,7 +306,8 @@ machine skip_field_access_entry(
             }
         },
         _ -> |codec|::CODEC_ERR_INVALID_TAG
-    }
+    };
+    outcome
 }
 
 machine read_ordinary_permissions_and_exposure(
@@ -313,15 +326,16 @@ machine read_exposure_tag(
     bytes: @[u8]
 ) -> u8 {
     let exposure_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         exposure_tag.status != |codec|::CODEC_OK -> exposure_tag.status,
         _ -> {
-            transition exposure_tag.value > |cat_root|::EXPOSURE_BINDING_PRIVATE {
+            match exposure_tag.value > |cat_root|::EXPOSURE_BINDING_PRIVATE {
                 true -> |codec|::CODEC_ERR_INVALID_TAG,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -335,7 +349,7 @@ public machine decode_access_lifecycle_plans_catalog(
 ) -> |cat_root|::SectionCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: |cat_root|::SectionCatalogResult = match {
         count_result.status != |codec|::CODEC_OK -> |cat_root|::SectionCatalogResult { status: count_result.status, row_count: 0u64, next: offset },
         count_result.value > output_rows.length ->
             |cat_root|::SectionCatalogResult {
@@ -354,7 +368,8 @@ public machine decode_access_lifecycle_plans_catalog(
                 false -> |cat_root|::SectionCatalogResult { status: status, row_count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_access_lifecycle_rows(
@@ -365,8 +380,9 @@ machine read_access_lifecycle_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = read_access_lifecycle_row(reader, bytes, @mutable output_rows[row_index]);
@@ -375,7 +391,8 @@ machine read_access_lifecycle_rows(
                 true -> read_access_lifecycle_rows(reader, bytes, output_rows, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_access_lifecycle_row(
@@ -385,7 +402,7 @@ machine read_access_lifecycle_row(
 ) -> u8 {
     let row_start: u64 = reader.offset;
     let boundary: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-    match boundary.status != |codec|::CODEC_OK {
+    let outcome: u8 = match boundary.status != |codec|::CODEC_OK {
         true -> boundary.status,
         false -> {
             let has_target: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
@@ -401,7 +418,7 @@ machine read_access_lifecycle_row(
                 true -> target_status,
                 false -> {
                     let operation: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-                    transition {
+                    match {
                         operation.status != |codec|::CODEC_OK -> operation.status,
                         operation.value != |cat_root|::LIFECYCLE_OP_VIEW -> |codec|::CODEC_ERR_INVALID_TAG,
                         _ -> {
@@ -431,7 +448,8 @@ machine read_access_lifecycle_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_lifecycle_target(
@@ -439,7 +457,7 @@ machine skip_lifecycle_target(
     bytes: @[u8]
 ) -> u8 {
     let target_name: |wire|::ReadSpanResult = |wire|::read_string_span(reader, bytes);
-    match target_name.status != |codec|::CODEC_OK {
+    let outcome: u8 = match target_name.status != |codec|::CODEC_OK {
         true -> target_name.status,
         false -> {
             let sizes_status: u8 = |ac_wire|::skip_fixed_bytes(reader, bytes, 32u64);
@@ -448,7 +466,8 @@ machine skip_lifecycle_target(
                 false -> |wire|::read_bool(reader, bytes).status
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_lifecycle_primitive_profile(
@@ -456,7 +475,7 @@ machine skip_lifecycle_primitive_profile(
     bytes: @[u8]
 ) -> u8 {
     let profile_type: |wire|::ReadOptIdResult = |wire|::read_optional_id(reader, bytes);
-    match profile_type.status != |codec|::CODEC_OK {
+    let outcome: u8 = match profile_type.status != |codec|::CODEC_OK {
         true -> profile_type.status,
         false -> {
             let requirement_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
@@ -465,7 +484,8 @@ machine skip_lifecycle_primitive_profile(
                 false -> skip_profile_requirements(reader, bytes, requirement_count.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_profile_requirements(
@@ -473,8 +493,9 @@ machine skip_profile_requirements(
     bytes: @[u8],
     remaining_requirements: u64
 ) -> u8
-    terminates by remaining_requirements {
-    match remaining_requirements == 0u64 {
+    terminates by remaining_requirements
+{
+    let outcome: u8 = match remaining_requirements == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let boundary: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -489,7 +510,8 @@ machine skip_profile_requirements(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -503,7 +525,7 @@ public machine decode_access_view_inputs_catalog(
 ) -> |cat_root|::SectionCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: |cat_root|::SectionCatalogResult = match {
         count_result.status != |codec|::CODEC_OK -> |cat_root|::SectionCatalogResult { status: count_result.status, row_count: 0u64, next: offset },
         count_result.value > output_rows.length ->
             |cat_root|::SectionCatalogResult {
@@ -522,7 +544,8 @@ public machine decode_access_view_inputs_catalog(
                 false -> |cat_root|::SectionCatalogResult { status: status, row_count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_access_view_input_rows(
@@ -533,8 +556,9 @@ machine read_access_view_input_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let row_start: u64 = reader.offset;
@@ -562,7 +586,8 @@ machine read_access_view_input_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -576,7 +601,7 @@ public machine decode_reborrow_restored_call_uses_catalog(
 ) -> |cat_root|::SectionCatalogResult {
     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
     let count_result: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 1u64);
-    transition {
+    let outcome: |cat_root|::SectionCatalogResult = match {
         count_result.status != |codec|::CODEC_OK -> |cat_root|::SectionCatalogResult { status: count_result.status, row_count: 0u64, next: offset },
         count_result.value > output_rows.length ->
             |cat_root|::SectionCatalogResult {
@@ -595,7 +620,8 @@ public machine decode_reborrow_restored_call_uses_catalog(
                 false -> |cat_root|::SectionCatalogResult { status: status, row_count: 0u64, next: offset }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_reborrow_rows(
@@ -606,8 +632,9 @@ machine read_reborrow_rows(
     row_count: u64
 ) -> u8
     requires row_index <= row_count && row_count <= output_rows.length
-    terminates by row_count - row_index {
-    match row_index == row_count {
+    terminates by row_count - row_index
+{
+    let outcome: u8 = match row_index == row_count {
         true -> |codec|::CODEC_OK,
         false -> {
             let status: u8 = read_reborrow_row(reader, bytes, @mutable output_rows[row_index]);
@@ -616,7 +643,8 @@ machine read_reborrow_rows(
                 true -> read_reborrow_rows(reader, bytes, output_rows, row_index + 1u64, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_reborrow_row(
@@ -630,11 +658,11 @@ machine read_reborrow_row(
         true -> |wire|::read_id(reader, bytes),
         false -> |wire|::ReadU64Result { status: machine_id.status, value: 0u64 }
     };
-    match operation_id.status != |codec|::CODEC_OK {
+    let outcome: u8 = match operation_id.status != |codec|::CODEC_OK {
         true -> operation_id.status,
         false -> {
             let restoration_class: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
-            transition {
+            match {
                 restoration_class.status != |codec|::CODEC_OK -> restoration_class.status,
                 restoration_class.value != |cat_root|::RESTORATION_EXCLUSIVE_REACTIVATION && restoration_class.value != |cat_root|::RESTORATION_SHARED_FREEZE ->
                     |codec|::CODEC_ERR_INVALID_TAG,
@@ -679,7 +707,8 @@ machine read_reborrow_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine read_reborrow_row_tail(
@@ -723,7 +752,7 @@ machine read_reborrow_row_tail(
         true -> skip_borrow_place_path(reader, bytes),
         false -> child_place_status
     };
-    match remainder_status != |codec|::CODEC_OK {
+    let outcome: u8 = match remainder_status != |codec|::CODEC_OK {
         true -> remainder_status,
         false -> {
             let child_access: |wire|::ReadU8Result = |ac_wire|::read_structural_access(reader, bytes);
@@ -770,7 +799,8 @@ machine read_reborrow_row_tail(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_borrow_boundary(
@@ -791,7 +821,7 @@ machine skip_borrow_owner_path(
     bytes: @[u8]
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match segment_count.status != |codec|::CODEC_OK {
+    transition segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
         false -> skip_borrow_owner_segments(reader, bytes, segment_count.value)
     }
@@ -802,8 +832,9 @@ machine skip_borrow_owner_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
-    match remaining_segments == 0u64 {
+    terminates by remaining_segments
+{
+    let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let segment_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -820,7 +851,8 @@ machine skip_borrow_owner_segments(
                 false -> skip_borrow_owner_segments(reader, bytes, remaining_segments - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_borrow_place(
@@ -828,7 +860,7 @@ machine skip_borrow_place(
     bytes: @[u8]
 ) -> u8 {
     let root_status: u8 = |wire|::read_u32(reader, bytes).status;
-    match root_status != |codec|::CODEC_OK {
+    transition root_status != |codec|::CODEC_OK {
         true -> root_status,
         false -> skip_borrow_place_path(reader, bytes)
     }
@@ -839,7 +871,7 @@ machine skip_borrow_place_path(
     bytes: @[u8]
 ) -> u8 {
     let segment_count: |wire|::ReadU64Result = |wire|::read_bounded_count(reader, bytes, 1u64);
-    match segment_count.status != |codec|::CODEC_OK {
+    transition segment_count.status != |codec|::CODEC_OK {
         true -> segment_count.status,
         false -> skip_borrow_place_segments(reader, bytes, segment_count.value)
     }
@@ -850,8 +882,9 @@ machine skip_borrow_place_segments(
     bytes: @[u8],
     remaining_segments: u64
 ) -> u8
-    terminates by remaining_segments {
-    match remaining_segments == 0u64 {
+    terminates by remaining_segments
+{
+    let outcome: u8 = match remaining_segments == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let segment_tag: |wire|::ReadU8Result = |wire|::read_u8(reader, bytes);
@@ -868,7 +901,8 @@ machine skip_borrow_place_segments(
                 false -> skip_borrow_place_segments(reader, bytes, remaining_segments - 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_borrow_cohort_members(
@@ -876,8 +910,9 @@ machine skip_borrow_cohort_members(
     bytes: @[u8],
     remaining_members: u64
 ) -> u8
-    terminates by remaining_members {
-    match remaining_members == 0u64 {
+    terminates by remaining_members
+{
+    let outcome: u8 = match remaining_members == 0u64 {
         true -> |codec|::CODEC_OK,
         false -> {
             let owner_status: u8 = |wire|::read_u32(reader, bytes).status;
@@ -906,5 +941,6 @@ machine skip_borrow_cohort_members(
                 false -> skip_borrow_cohort_members(reader, bytes, remaining_members - 1u64)
             }
         }
-    }
+    };
+    outcome
 }

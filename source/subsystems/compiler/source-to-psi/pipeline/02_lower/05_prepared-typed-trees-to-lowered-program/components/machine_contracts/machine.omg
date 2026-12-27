@@ -67,8 +67,9 @@ machine match_prepared_loop(
 ) -> bool8
     requires prepared.length == sig.length
     requires index <= prepared.length
-    terminates by prepared.length - index {
-    match index < prepared.length {
+    terminates by prepared.length - index
+{
+    let outcome: bool8 = match index < prepared.length {
         false -> true,
         true -> {
             let position: PreparedFormalRow = prepared[index];
@@ -80,7 +81,8 @@ machine match_prepared_loop(
                 true -> match_prepared_loop(prepared, sig, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine prepared_formal_values_match(
@@ -89,7 +91,7 @@ public machine prepared_formal_values_match(
     sig: @[PreparedFormalRow],
     sig_result_declared: bool8
 ) -> bool8 {
-    match prepared.length != sig.length || prepared_result_declared != sig_result_declared {
+    transition prepared.length != sig.length || prepared_result_declared != sig_result_declared {
         true -> false,
         false -> match_prepared_loop(prepared, sig, 0u64)
     }
@@ -104,15 +106,17 @@ machine all_slots_have_values_loop(
 ) -> bool8
     requires end_idx <= has_value.length
     requires index <= end_idx
-    terminates by end_idx - index {
-    match index < end_idx {
+    terminates by end_idx - index
+{
+    let outcome: bool8 = match index < end_idx {
         false -> true,
         true ->
             match has_value[index] {
                 false -> false,
                 true -> all_slots_have_values_loop(has_value, end_idx, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_open_binder_slices(
@@ -120,7 +124,7 @@ public machine validate_open_binder_slices(
     width_count: u64,
     extent_count: u64
 ) -> OpenBinderSliceResult {
-    match extent_count > prepared_has_value.length {
+    let outcome: OpenBinderSliceResult = match extent_count > prepared_has_value.length {
         true -> OpenBinderSliceResult { status: MM_FOREIGN, width_start: 0u64, extent_start: 0u64 },
         false -> {
             let extent_start: u64 = prepared_has_value.length - extent_count;
@@ -139,7 +143,8 @@ public machine validate_open_binder_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Callback subject classification: a borrowed scalar parameter names its
@@ -147,7 +152,7 @@ public machine validate_open_binder_slices(
 public machine callback_subject_kind(
     param: CallbackParamDesc
 ) -> u64 {
-    match param.kind == VTYPE_SCALAR && param.is_borrowed {
+    transition param.kind == VTYPE_SCALAR && param.is_borrowed {
         true -> VTYPE_RECORD,
         false -> param.kind
     }
@@ -162,8 +167,9 @@ machine find_enclosing_const_index_loop(
 ) -> u64
     requires index <= params.length
     requires scalars <= index
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: u64 = match index < params.length {
         false -> params.length,
         true -> {
             let subj: u64 = callback_subject_kind(params[index]);
@@ -178,7 +184,8 @@ machine find_enclosing_const_index_loop(
                 false -> find_enclosing_const_index_loop(params, formal_count, target_value_id, index + 1u64, scalars)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_nth_parent_const_loop(
@@ -191,8 +198,9 @@ machine find_nth_parent_const_loop(
     requires index <= const_scope.length
     requires seen <= index
     ensures result <= const_scope.length
-    terminates by const_scope.length - index {
-    match index < const_scope.length {
+    terminates by const_scope.length - index
+{
+    let outcome: u64 = match index < const_scope.length {
         false -> const_scope.length,
         true ->
             match const_scope[index].parent_symbol == parent_symbol {
@@ -203,7 +211,8 @@ machine find_nth_parent_const_loop(
                     },
                 false -> find_nth_parent_const_loop(const_scope, parent_symbol, want_nth, index + 1u64, seen)
             }
-    }
+    };
+    outcome
 }
 
 machine find_fixed_array_row_loop(
@@ -216,8 +225,9 @@ machine find_fixed_array_row_loop(
 ) -> u64
     requires index <= rows.length
     ensures result <= rows.length
-    terminates by rows.length - index {
-    match index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match index < rows.length {
         false -> rows.length,
         true -> {
             let row: FixedArrayRow = rows[index];
@@ -226,7 +236,8 @@ machine find_fixed_array_row_loop(
                 false -> find_fixed_array_row_loop(rows, element_id, qual_id, extent_owner, extent_value, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Resolves a callback binder's fixed-array formal parameterized by its owner's
@@ -244,7 +255,7 @@ public machine callback_formal_owner_row(
     const_scope: @[ConstScopeBinding],
     fixed_arrays: @[FixedArrayRow]
 ) -> u64 {
-    match array_owner != machine_id {
+    let outcome: u64 = match array_owner != machine_id {
         true -> original_record_row,
         false -> {
             let enclosing: u64 = find_enclosing_const_index_loop(params, formal_count, array_value_id, 0u64, 0u64);
@@ -266,7 +277,8 @@ public machine callback_formal_owner_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_exclusive_borrow_loop(
@@ -274,15 +286,17 @@ machine has_exclusive_borrow_loop(
     index: u64
 ) -> bool8
     requires index <= params.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: bool8 = match index < params.length {
         false -> false,
         true ->
             match params[index].is_exclusive_borrow {
                 true -> true,
                 false -> has_exclusive_borrow_loop(params, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine build_relation_params_loop(
@@ -300,8 +314,9 @@ machine build_relation_params_loop(
     requires place_count <= index
     requires params.length <= 1000000u64
     requires params.length + 3u64 <= out_values.length
-    terminates by params.length - index {
-    match index < params.length {
+    terminates by params.length - index
+{
+    let outcome: CallbackRelationResult = match index < params.length {
         true -> {
             let parameter: CallbackParamDesc = params[index];
             let subj: u64 = callback_subject_kind(parameter);
@@ -399,7 +414,8 @@ machine build_relation_params_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_callback_result_relation(
@@ -411,8 +427,9 @@ public machine build_callback_result_relation(
     out_values: @mutable [ClauseOperandRow]
 ) -> CallbackRelationResult
     requires params.length <= 1000000u64
-    requires params.length + 3u64 <= out_values.length {
-    match has_erased || has_exclusive_borrow_loop(params, 0u64) {
+    requires params.length + 3u64 <= out_values.length
+{
+    let outcome: CallbackRelationResult = match has_erased || has_exclusive_borrow_loop(params, 0u64) {
         true -> CallbackRelationResult {
                 has_relation: false,
                 arg_count: 0u64,
@@ -421,7 +438,8 @@ public machine build_callback_result_relation(
                 total_values: 0u64
             },
         false -> build_relation_params_loop(params, 0u64, 0u64, 0u64, out_values, has_result, result_kind, result_type_id)
-    }
+    };
+    outcome
 }
 
 // Mirrors `applications.rs::close_open_qualification_params`:
@@ -438,7 +456,8 @@ public machine close_open_qualification_params_csr(
     requires node_count < edge_offsets.length
     requires node_count <= visited_scratch.length
     requires node_count <= queue_out.length
-    ensures result <= node_count {
+    ensures result <= node_count
+{
     let _c: u64 = clear_visited(visited_scratch, node_count, 0u64);
     let seeded_len: u64 = seed_queue(seed_nodes, node_count, 0u64, visited_scratch, queue_out, 0u64);
     run_bfs(node_count, edge_offsets, edge_binders, visited_scratch, queue_out, 0u64, seeded_len, node_count)
@@ -450,14 +469,16 @@ public machine close_open_qualification_params_csr(
     ) -> u64
         requires node_count <= visited.length
         requires node_index <= node_count
-        terminates by node_count - node_index {
-        match node_index < node_count {
+        terminates by node_count - node_index
+    {
+        let outcome: u64 = match node_index < node_count {
             false -> node_index,
             true -> {
                 visited[node_index] = false;
                 clear_visited(visited, node_count, node_index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine seed_queue(
@@ -473,8 +494,9 @@ public machine close_open_qualification_params_csr(
         requires seed_index <= seed_nodes.length
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by seed_nodes.length - seed_index {
-        match seed_index < seed_nodes.length {
+        terminates by seed_nodes.length - seed_index
+    {
+        let outcome: u64 = match seed_index < seed_nodes.length {
             false -> queue_len,
             true -> {
                 let node_id: u64 = seed_nodes[seed_index];
@@ -491,7 +513,8 @@ public machine close_open_qualification_params_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine relax_node_edges(
@@ -509,8 +532,9 @@ public machine close_open_qualification_params_csr(
         requires cursor <= end_pos
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by end_pos - cursor {
-        match cursor < end_pos {
+        terminates by end_pos - cursor
+    {
+        let outcome: u64 = match cursor < end_pos {
             false -> queue_len,
             true -> {
                 let binder_node: u64 = edge_binders[cursor];
@@ -527,7 +551,8 @@ public machine close_open_qualification_params_csr(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_bfs(
@@ -546,8 +571,9 @@ public machine close_open_qualification_params_csr(
         requires queue_head <= queue_len
         requires queue_len <= node_count
         ensures result <= node_count
-        terminates by remaining_pops {
-        match remaining_pops == 0u64 || queue_head >= queue_len {
+        terminates by remaining_pops
+    {
+        let outcome: u64 = match remaining_pops == 0u64 || queue_head >= queue_len {
             true -> queue_len,
             false -> {
                 let active_node: u64 = queue_out[queue_head];
@@ -568,6 +594,7 @@ public machine close_open_qualification_params_csr(
                     false -> next_len
                 }
             }
-        }
+        };
+        outcome
     }
 }

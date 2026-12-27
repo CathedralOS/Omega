@@ -13,7 +13,7 @@ public machine push_term(
     node: |tw|::TermNode
 ) -> u32 {
     let length: u64 = state.term_count;
-    transition {
+    let outcome: u32 = match {
         state.status != |tw|::KERNEL_OK -> |levels|::U32_MAX,
         length >= (|levels|::U32_MAX as u64) -> {
             state.status = |tw|::KERNEL_ERR_ARENA_FULL;
@@ -28,7 +28,8 @@ public machine push_term(
                 false -> |levels|::U32_MAX
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine variable(
@@ -116,14 +117,16 @@ public machine apply_many(
         cursor: u64
     ) -> u32
         requires cursor <= arguments.length
-        terminates by arguments.length - cursor {
-        transition {
+        terminates by arguments.length - cursor
+    {
+        let outcome: u32 = match {
             cursor == arguments.length || arena.status != |tw|::KERNEL_OK -> current,
             _ -> {
                 let next: u32 = apply(arena, terms, current, arguments[cursor]);
                 step(arena, terms, next, arguments, cursor + 1)
             }
-        }
+        };
+        outcome
     }
 }
 

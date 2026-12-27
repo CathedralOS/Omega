@@ -19,7 +19,7 @@ public machine covers(
     end: u64,
     projected: bool8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start > end || end > semantic.length -> false,
         end - start == 4 -> true,
         _ -> {
@@ -27,7 +27,8 @@ public machine covers(
             let rows: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, @semantic[..end], 8);
             rows.status == |codec|::CODEC_OK && required_rows(semantic, @mutable reader, input, projected, rows.value) && reader.offset == end
         }
-    }
+    };
+    outcome
 }
 
 machine required_rows(
@@ -37,12 +38,14 @@ machine required_rows(
     projected: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         !satisfies(semantic, reader, input, projected) -> false,
         _ -> required_rows(semantic, reader, input, projected, remaining - 1)
-    }
+    };
+    outcome
 }
 
 // Read one requirement, shared by ordinary parameters and installed
@@ -59,9 +62,9 @@ public machine satisfies(
     let domain: |wire|::ReadU64Result = |wire|::read_id(reader, semantic);
     transition {
         status != |codec|::CODEC_OK || domain.status != |codec|::CODEC_OK || end > semantic.length -> false,
-        !projected -> contains(semantic, input, @semantic[..0], domain.value),
+        !projected -> contains (semantic, input, @semantic[..0], domain.value),
         start > end || 4 > end - start -> false,
-        _ -> contains(semantic, input, @semantic[start + 4..end], domain.value)
+        _ -> contains (semantic, input, @semantic[start + 4..end], domain.value)
     }
 }
 
@@ -70,7 +73,7 @@ machine skip_path(
     bytes: @[u8],
     projected: bool8
 ) -> u8 {
-    match projected {
+    transition projected {
         false -> |codec|::CODEC_OK,
         true -> |paths|::skip_structural_path(reader, bytes, |calling|::PathKindMode { mode: |calling|::PATH_MODE_QUALIFICATION })
     }
@@ -91,14 +94,15 @@ machine contains(
         true -> input.carried.proj_qual_end,
         false -> input.carried.qual_end
     };
-    transition {
+    let outcome: bool8 = match {
         start >= end || end > semantic.length -> false,
         _ -> {
             mutable roster: |wire|::WireReader = |wire|::WireReader { offset: start };
             let rows: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable roster, @semantic[..end], 8);
             rows.status == |codec|::CODEC_OK && search(semantic, @mutable roster, end, input.selection_start, suffix, domain, rows.value)
         }
-    }
+    };
+    outcome
 }
 
 machine search(
@@ -111,8 +115,9 @@ machine search(
     remaining: u64
 ) -> bool8
     requires end <= semantic.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> false,
         _ -> {
             let projected: bool8 = selection != 0 || suffix.length != 0;
@@ -120,13 +125,14 @@ machine search(
             let status: u8 = skip_path(reader, @semantic[..end], projected);
             let stop: u64 = reader.offset;
             let actual: |wire|::ReadU64Result = |wire|::read_id(reader, @semantic[..end]);
-            transition {
+            match {
                 status != |codec|::CODEC_OK || actual.status != |codec|::CODEC_OK -> false,
                 actual.value == domain && (!projected || selected(semantic, start, stop, selection, suffix)) -> true,
                 _ -> search(semantic, reader, end, selection, suffix, domain, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selected(
@@ -136,7 +142,7 @@ machine selected(
     selection: u64,
     suffix: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         start > end || end > semantic.length || 4 > end - start -> false,
         _ -> {
             mutable declared: |wire|::WireReader = |wire|::WireReader { offset: start + 4 };
@@ -146,15 +152,22 @@ machine selected(
                 false -> {
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable argument, semantic, 1);
                     count.status == |codec|::CODEC_OK && count.value != 0 && prefix(
-                        @semantic[..end], @mutable declared, semantic, @mutable argument, count.value
+                        @semantic[..end],
+                        @mutable declared,
+                        semantic,
+                        @mutable argument,
+                        count.value
                     )
                 }
             };
             matches && declared.offset <= end && |views|::view_bytes_equal(
-                semantic, |views|::FieldSpan { offset: declared.offset, length: end - declared.offset }, suffix
+                semantic,
+                |views|::FieldSpan { offset: declared.offset, length: end - declared.offset },
+                suffix
             )
         }
-    }
+    };
+    outcome
 }
 
 // AllElements can discharge an index only in the consumed prefix. A
@@ -166,15 +179,16 @@ machine prefix(
     argument: @mutable |wire|::WireReader,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
             let left: u64 = declared.offset;
             let right: u64 = argument.offset;
             let a: |wire|::ReadU8Result = |wire|::read_u8(declared, bytes);
             let b: |wire|::ReadU8Result = |wire|::read_u8(argument, semantic);
-            transition {
+            match {
                 a.status != |codec|::CODEC_OK || b.status != |codec|::CODEC_OK -> false,
                 |places|::decode_path_segment_with_tag(declared, bytes, a.value).status != |codec|::CODEC_OK -> false,
                 |places|::decode_path_segment_with_tag(argument, semantic, b.value).status != |codec|::CODEC_OK -> false,
@@ -189,5 +203,6 @@ machine prefix(
                 }
             }
         }
-    }
+    };
+    outcome
 }

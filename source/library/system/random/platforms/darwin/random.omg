@@ -6,12 +6,13 @@ public DarwinX64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 256 {
             true -> 256,
             false -> destination.length
         };
-        transition count > 0 && count <= 256 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 256 && count <= destination.length {
             true -> {
                 let status: i32 = blocks? |darwin_random_io|::DarwinX64Io::getentropy(@mutable destination[0..count]);
                 match status == 0 {
@@ -20,7 +21,8 @@ public DarwinX64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -29,12 +31,13 @@ public DarwinArm64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 256 {
             true -> 256,
             false -> destination.length
         };
-        transition count > 0 && count <= 256 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 256 && count <= destination.length {
             true -> {
                 let status: i32 = blocks? |darwin_random_io|::DarwinArm64Io::getentropy(@mutable destination[0..count]);
                 match status == 0 {
@@ -43,6 +46,7 @@ public DarwinArm64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }

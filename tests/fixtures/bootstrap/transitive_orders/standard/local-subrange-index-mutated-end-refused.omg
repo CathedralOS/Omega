@@ -3,7 +3,7 @@ machine bad(arr: @[u8], rest: u64) -> u8
     requires 4u64 <= arr.length
 {
     mutable end: u64 = 2u64;
-    match end <= arr.length {
+    let outcome: u8 = match end <= arr.length {
         true -> {
             let kinds: @[u8] = @arr[0u64..end];
             end = 4u64;
@@ -13,5 +13,6 @@ machine bad(arr: @[u8], rest: u64) -> u8
             }
         },
         false -> 0u8
-    }
+    };
+    outcome
 }

@@ -96,7 +96,7 @@ public machine validate_unsigned_result(
     actual_bits: u16,
     expected_bits: u16
 ) -> u32 {
-    match has_scalar_result && is_unsigned_int && actual_bits == expected_bits {
+    transition has_scalar_result && is_unsigned_int && actual_bits == expected_bits {
         true -> ERR_OK,
         false -> ERR_UNSIGNED_RESULT
     }
@@ -107,7 +107,7 @@ public machine validate_establish_access_reference(
     has_source_type: bool8,
     correspondence_ok: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_ACCESS_REF_RESULT,
         false ->
             match !has_source_type {
@@ -122,7 +122,8 @@ public machine validate_establish_access_reference(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_native_borrow(
@@ -133,7 +134,7 @@ public machine validate_native_borrow(
     address_is_addr_int: bool8,
     upgrade_source_ok: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_NATIVE_BORROW_RESULT,
         false ->
             match !dest_declared {
@@ -157,7 +158,8 @@ public machine validate_native_borrow(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_establish_reference(
@@ -177,7 +179,7 @@ public machine validate_establish_reference(
     compatible: bool8,
     carrier_copyable: bool8
 ) -> u32 {
-    match !outcome.is_structural {
+    let selected_outcome: u32 = match !outcome.is_structural {
         true -> ERR_EST_REF_RESULT,
         false ->
             match !dest_is_reference {
@@ -223,7 +225,8 @@ public machine validate_establish_reference(
                             }
                     }
             }
-    }
+    };
+    selected_outcome
 }
 
 public machine validate_release_reference(
@@ -233,7 +236,7 @@ public machine validate_release_reference(
     step_kinds: @[u32],
     has_inline_descriptor: bool8
 ) -> u32 {
-    match !has_source_type {
+    let outcome: u32 = match !has_source_type {
         true -> ERR_RELEASE_NO_SOURCE,
         false ->
             match !is_unit_result || !owner_is_owned || !all_static_steps(step_kinds, 0u64) {
@@ -244,15 +247,17 @@ public machine validate_release_reference(
                         false -> ERR_RELEASE_NOT_BORROWED
                     }
             }
-    }
+    };
+    outcome
 
     machine all_static_steps(
         kinds: @[u32],
         index: u64
     ) -> bool8
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        match index >= kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: bool8 = match index >= kinds.length {
             true -> true,
             false -> {
                 let key: u32 = kinds[index];
@@ -261,7 +266,8 @@ public machine validate_release_reference(
                     true -> all_static_steps(kinds, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -271,7 +277,7 @@ public machine validate_hardware_array_loan(
     bits: u16,
     extent: u64
 ) -> u32 {
-    match !loan.has_storage {
+    let outcome: u32 = match !loan.has_storage {
         true -> ERR_HW_LOAN_NO_STORAGE,
         false ->
             match !loan.is_parameter && !loan.has_producer {
@@ -316,14 +322,15 @@ public machine validate_hardware_array_loan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine access_matches_direction(
     writes: bool8,
     access: u32
 ) -> bool8 {
-    match writes {
+    transition writes {
         true -> access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW,
         false -> access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
     }
@@ -336,10 +343,11 @@ public machine validate_global_descriptor_table(
     source_access: u32,
     loan: HardwareArrayLoanSpec
 ) -> u32 {
-    match !is_unit_result || !has_service || !access_matches_direction(writes, source_access) {
+    let outcome: u32 = match !is_unit_result || !has_service || !access_matches_direction(writes, source_access) {
         true -> ERR_GDT_HEADER,
         false -> validate_hardware_array_loan(loan, writes, 8u16, 10u64)
-    }
+    };
+    outcome
 }
 
 public machine validate_fx_state(
@@ -348,10 +356,11 @@ public machine validate_fx_state(
     source_access: u32,
     loan: HardwareArrayLoanSpec
 ) -> u32 {
-    match !is_unit_result || !access_matches_direction(writes, source_access) {
+    let outcome: u32 = match !is_unit_result || !access_matches_direction(writes, source_access) {
         true -> ERR_FX_HEADER,
         false -> validate_hardware_array_loan(loan, writes, 8u16, 512u64)
-    }
+    };
+    outcome
 }
 
 public machine validate_descriptor_operation(
@@ -368,7 +377,7 @@ public machine validate_descriptor_operation(
     task_loan: HardwareArrayLoanSpec,
     scratch_loan: HardwareArrayLoanSpec
 ) -> u32 {
-    match kind == DESC_READ_TASK_REG || kind == DESC_READ_SEG_SEL {
+    let outcome: u32 = match kind == DESC_READ_TASK_REG || kind == DESC_READ_SEG_SEL {
         true ->
             match has_service && result_is_unsigned && result_bits == 16u16 {
                 true -> ERR_OK,
@@ -427,5 +436,6 @@ public machine validate_descriptor_operation(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

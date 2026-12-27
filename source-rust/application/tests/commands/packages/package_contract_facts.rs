@@ -775,7 +775,7 @@ fn review_retains_generic_const_provider_package_without_build_leak() {
         }
         FirstReading<T, const Tag: u64> satisfies Reading<Tag> {
             machine total() -> u64 ensures result >= 1000u64 {
-                match Tag { 17u64 -> 1100u64, _ -> 1129u64 }
+                transition Tag { 17u64 -> 1100u64, _ -> 1129u64 }
             }
         }
         data Holder<T> { value: T; }"#;

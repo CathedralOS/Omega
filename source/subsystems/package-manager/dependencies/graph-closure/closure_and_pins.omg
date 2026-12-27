@@ -108,15 +108,17 @@ machine nodes_strictly_sorted_loop(
     count: u64
 ) -> bool8
     requires count <= nodes.length && node_index <= count
-    terminates by count - node_index {
-    transition count <= 1u64 || node_index >= count - 1u64 {
+    terminates by count - node_index
+{
+    let outcome: bool8 = match count <= 1u64 || node_index >= count - 1u64 {
         true -> true,
         false ->
             match nodes[node_index].key_id < nodes[node_index + 1u64].key_id {
                 true -> nodes_strictly_sorted_loop(nodes, node_index + 1u64, count),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_node_by_key_loop(
@@ -126,8 +128,9 @@ machine binary_search_node_by_key_loop(
     key_id: u32
 ) -> u64
     requires low_index <= nodes.length && remaining_span <= nodes.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> NONE_POS,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -147,7 +150,8 @@ machine binary_search_node_by_key_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_node_position(
@@ -156,8 +160,9 @@ machine lookup_node_position(
     strictly_sorted: bool8,
     key_id: u32
 ) -> u64
-    requires count <= nodes.length {
-    match strictly_sorted {
+    requires count <= nodes.length
+{
+    transition strictly_sorted {
         true -> binary_search_node_by_key_loop(nodes, 0u64, count, key_id),
         false -> find_first_node_by_key(nodes, 0u64, count, key_id)
     }
@@ -170,15 +175,17 @@ machine find_first_node_by_key(
     key_id: u32
 ) -> u64
     requires limit <= nodes.length && index <= limit
-    terminates by limit - index {
-    transition index >= limit {
+    terminates by limit - index
+{
+    let outcome: u64 = match index >= limit {
         true -> NONE_POS,
         false ->
             match nodes[index].key_id == key_id {
                 true -> index,
                 false -> find_first_node_by_key(nodes, index + 1u64, limit, key_id)
             }
-    }
+    };
+    outcome
 }
 
 machine alias_pair_less(
@@ -187,7 +194,7 @@ machine alias_pair_less(
     right_purpose: u8,
     right_alias_id: u32
 ) -> bool8 {
-    match left_purpose < right_purpose {
+    transition left_purpose < right_purpose {
         true -> true,
         false -> left_purpose == right_purpose && left_alias_id < right_alias_id
     }
@@ -201,8 +208,9 @@ machine find_dup_alias_prior(
     alias_id: u32
 ) -> bool8
     requires limit <= node_edges.length && index <= limit
-    terminates by limit - index {
-    transition index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false -> {
             let edge: ClosureEdge = node_edges[index];
@@ -211,7 +219,8 @@ machine find_dup_alias_prior(
                 false -> find_dup_alias_prior(node_edges, index + 1u64, limit, purpose, alias_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `graph.rs::ResolvedPackageClosure::new` 2-entry and strictly-sorted
@@ -224,8 +233,9 @@ machine check_node_aliases_sorted_loop(
     is_strictly_sorted: bool8
 ) -> bool8
     requires edge_offset <= node_edges.length
-    terminates by node_edges.length - edge_offset {
-    transition edge_offset >= node_edges.length {
+    terminates by node_edges.length - edge_offset
+{
+    let outcome: bool8 = match edge_offset >= node_edges.length {
         true -> false,
         false -> {
             let current_edge: ClosureEdge = node_edges[edge_offset];
@@ -251,7 +261,8 @@ machine check_node_aliases_sorted_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_node_aliases_loop(
@@ -259,12 +270,13 @@ machine check_node_aliases_loop(
     start: u64,
     byte_length: u64
 ) -> bool8
-    requires start <= edges.length && byte_length <= edges.length - start {
+    requires start <= edges.length && byte_length <= edges.length - start
+{
     let node_edges: @[ClosureEdge] = edges[start..start + byte_length];
-    transition node_edges.length <= 1u64 {
+    let outcome: bool8 = match node_edges.length <= 1u64 {
         true -> false,
         false -> {
-            transition node_edges.length == 2u64 {
+            match node_edges.length == 2u64 {
                 true -> {
                     node_edges[0u64].purpose == node_edges[1u64].purpose && node_edges[0u64].alias_id == node_edges[1u64].alias_id
                 },
@@ -274,7 +286,8 @@ machine check_node_aliases_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_duplicates_and_aliases_loop(
@@ -286,8 +299,9 @@ machine check_duplicates_and_aliases_loop(
     mask: u32
 ) -> u32
     requires count <= nodes.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u32 = match index >= count {
         true -> mask,
         false -> {
             let nd: ClosureNode = nodes[index];
@@ -315,7 +329,8 @@ machine check_duplicates_and_aliases_loop(
             };
             check_duplicates_and_aliases_loop(nodes, edges, index + 1u64, count, strictly_sorted, m2)
         }
-    }
+    };
+    outcome
 }
 
 machine zero_bool_slice_loop(
@@ -324,14 +339,15 @@ machine zero_bool_slice_loop(
     count: u64
 )
     requires count <= flags.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index >= count {
+    terminates by count - slot_index
+{
+    match slot_index >= count {
         true -> {},
         false -> {
             flags[slot_index] = false;
             zero_bool_slice_loop(flags, slot_index + 1u64, count)
         }
-    }
+    };
 }
 
 machine zero_u8_slice_loop(
@@ -340,14 +356,15 @@ machine zero_u8_slice_loop(
     count: u64
 )
     requires count <= values.length && slot_index <= count
-    terminates by count - slot_index {
-    transition slot_index >= count {
+    terminates by count - slot_index
+{
+    match slot_index >= count {
         true -> {},
         false -> {
             values[slot_index] = 0u8;
             zero_u8_slice_loop(values, slot_index + 1u64, count)
         }
-    }
+    };
 }
 
 machine resolve_edge_targets_loop(
@@ -362,14 +379,15 @@ machine resolve_edge_targets_loop(
     requires node_count <= nodes.length
     requires edge_limit <= edges.length && edge_limit <= resolved_targets.length
     requires edge_index <= edge_limit
-    terminates by edge_limit - edge_index {
-    transition edge_index >= edge_limit {
+    terminates by edge_limit - edge_index
+{
+    match edge_index >= edge_limit {
         true -> {},
         false -> {
             resolved_targets[edge_index] = lookup_node_position(nodes, node_count, strictly_sorted, edges[edge_index].target_key);
             resolve_edge_targets_loop(nodes, node_count, strictly_sorted, edges, edge_index + 1u64, edge_limit, resolved_targets)
         }
-    }
+    };
 }
 
 machine lookup_edge_target(
@@ -380,8 +398,9 @@ machine lookup_edge_target(
     edge_slot: u64
 ) -> u64
     requires node_count <= nodes.length
-    requires edge_slot < edges.length {
-    match edge_slot < resolved_targets.length {
+    requires edge_slot < edges.length
+{
+    transition edge_slot < resolved_targets.length {
         true -> resolved_targets[edge_slot],
         false -> find_first_node_by_key(nodes, 0u64, node_count, edges[edge_slot].target_key)
     }
@@ -398,8 +417,9 @@ machine check_missing_targets_edges_loop(
 ) -> bool8
     requires node_count <= nodes.length
     requires start <= edges.length && edge_length <= edges.length - start && edge_offset <= edge_length
-    terminates by edge_length - edge_offset {
-    transition edge_offset >= edge_length {
+    terminates by edge_length - edge_offset
+{
+    let outcome: bool8 = match edge_offset >= edge_length {
         true -> false,
         false -> {
             let edge_slot: u64 = start + edge_offset;
@@ -409,7 +429,8 @@ machine check_missing_targets_edges_loop(
                 false -> check_missing_targets_edges_loop(nodes, node_count, edges, resolved_targets, start, edge_offset + 1u64, edge_length)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_missing_targets_nodes_loop(
@@ -420,8 +441,9 @@ machine check_missing_targets_nodes_loop(
     node_index: u64
 ) -> bool8
     requires node_count <= nodes.length && node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: bool8 = match node_index >= node_count {
         true -> false,
         false -> {
             let node: ClosureNode = nodes[node_index];
@@ -434,7 +456,8 @@ machine check_missing_targets_nodes_loop(
                 false -> check_missing_targets_nodes_loop(nodes, node_count, edges, resolved_targets, node_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reachability BFS from `root_pos` using pre-resolved edge target indices.
@@ -455,8 +478,9 @@ machine push_reach_edges_loop(
     requires start <= edges.length && edge_length <= edges.length - start && edge_offset <= edge_length
     requires queue_tail <= node_count
     ensures result <= node_count
-    terminates by edge_length - edge_offset {
-    transition edge_offset >= edge_length {
+    terminates by edge_length - edge_offset
+{
+    let outcome: u64 = match edge_offset >= edge_length {
         true -> queue_tail,
         false -> {
             let edge_slot: u64 = start + edge_offset;
@@ -515,7 +539,8 @@ machine push_reach_edges_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_reachable_bfs_loop(
@@ -531,8 +556,9 @@ machine mark_reachable_bfs_loop(
 )
     requires node_count <= nodes.length && node_count <= reachable.length && node_count <= queue.length
     requires queue_head <= node_count && queue_tail <= node_count
-    terminates by node_count - queue_head {
-    transition queue_head >= queue_tail || queue_head >= node_count {
+    terminates by node_count - queue_head
+{
+    match queue_head >= queue_tail || queue_head >= node_count {
         true -> {},
         false -> {
             let current_node: u64 = queue[queue_head];
@@ -561,14 +587,14 @@ machine mark_reachable_bfs_loop(
             };
             mark_reachable_bfs_loop(nodes, node_count, edges, resolved_targets, purpose_filter, reachable, queue, queue_head + 1u64, next_tail)
         }
-    }
+    };
 }
 
 machine saturating_add_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match right > NONE_POS - left {
+    transition right > NONE_POS - left {
         true -> NONE_POS,
         false -> left + right
     }
@@ -582,8 +608,9 @@ machine total_valid_node_edges_loop(
     total_edges: u64
 ) -> u64
     requires node_count <= nodes.length && node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: u64 = match node_index >= node_count {
         true -> total_edges,
         false -> {
             let node: ClosureNode = nodes[node_index];
@@ -593,7 +620,8 @@ machine total_valid_node_edges_loop(
             };
             total_valid_node_edges_loop(nodes, node_index + 1u64, node_count, edges_length, next_total)
         }
-    }
+    };
+    outcome
 }
 
 machine any_unreachable_loop(
@@ -604,8 +632,9 @@ machine any_unreachable_loop(
     node_count: u64
 ) -> bool8
     requires node_count <= nodes.length && node_count <= reachable.length && node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: bool8 = match node_index >= node_count {
         true -> false,
         false -> {
             let is_duplicate_entry: bool8 = match strictly_sorted {
@@ -617,7 +646,8 @@ machine any_unreachable_loop(
                 false -> any_unreachable_loop(nodes, reachable, strictly_sorted, node_index + 1u64, node_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative 3-color DFS cycle extraction returning exact cycle `[k0, ..., k0]` in `cycle_out`.
@@ -629,15 +659,17 @@ machine find_in_stack_loop(
     target_node: u64
 ) -> u64
     requires stack_depth <= stack_node.length && slot_index <= stack_depth
-    terminates by stack_depth - slot_index {
-    transition slot_index >= stack_depth {
+    terminates by stack_depth - slot_index
+{
+    let outcome: u64 = match slot_index >= stack_depth {
         true -> NONE_POS,
         false ->
             match stack_node[slot_index] == target_node {
                 true -> slot_index,
                 false -> find_in_stack_loop(stack_node, slot_index + 1u64, stack_depth, target_node)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_cycle_keys_loop(
@@ -652,8 +684,9 @@ machine copy_cycle_keys_loop(
     requires node_count <= nodes.length && node_count < cycle_out.length
     requires stack_depth <= stack_node.length && slot_index <= stack_depth && output_index <= node_count
     ensures result <= node_count
-    terminates by stack_depth - slot_index {
-    transition slot_index >= stack_depth || output_index >= node_count {
+    terminates by stack_depth - slot_index
+{
+    let outcome: u64 = match slot_index >= stack_depth || output_index >= node_count {
         true -> output_index,
         false -> {
             let node_position: u64 = stack_node[slot_index];
@@ -665,7 +698,8 @@ machine copy_cycle_keys_loop(
                 false -> output_index
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dfs_cycle_step_loop(
@@ -686,11 +720,12 @@ machine dfs_cycle_step_loop(
         && node_count <= stack_edge.length
         && node_count < cycle_out.length
     requires stack_depth <= node_count
-    terminates by fuel {
-    transition stack_depth == 0u64 {
+    terminates by fuel
+{
+    let outcome: u64 = match stack_depth == 0u64 {
         true -> 0u64,
         false -> {
-            transition fuel == 0u64 {
+            match fuel == 0u64 {
                 true -> {
                     let top_node_index: u64 = stack_node[0u64];
                     match top_node_index < node_count {
@@ -807,7 +842,8 @@ machine dfs_cycle_step_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_cycle_outer_loop(
@@ -829,8 +865,9 @@ machine find_cycle_outer_loop(
         && node_count <= stack_edge.length
         && node_count < cycle_out.length
     requires node_index <= node_count
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: u64 = match node_index >= node_count {
         true -> 0u64,
         false -> {
             let is_duplicate_entry: bool8 = match strictly_sorted {
@@ -888,7 +925,8 @@ machine find_cycle_outer_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // In-place heapsort over u32 keys (O(N log N), zero extra stack allocation).
@@ -898,9 +936,10 @@ machine sift_down_u32(
     start_root: u64
 )
     requires count <= values.length && start_root < count
-    terminates by count - start_root {
+    terminates by count - start_root
+{
     let remaining_after_root: u64 = (count - start_root) - 1u64;
-    transition start_root < remaining_after_root {
+    match start_root < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - start_root;
@@ -915,7 +954,7 @@ machine sift_down_u32(
                 },
                 false -> left
             };
-            transition count - largest < count - start_root && values[largest] > values[start_root] {
+            match count - largest < count - start_root && values[largest] > values[start_root] {
                 false -> {},
                 true -> {
                     let saved: u32 = values[start_root];
@@ -925,7 +964,7 @@ machine sift_down_u32(
                 }
             }
         }
-    }
+    };
 }
 
 machine build_max_heap_u32(
@@ -934,15 +973,16 @@ machine build_max_heap_u32(
     remaining: u64
 )
     requires count <= values.length && remaining <= count
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    match remaining == 0u64 {
         true -> {},
         false -> {
             let index: u64 = remaining - 1u64;
             sift_down_u32(values, count, index);
             build_max_heap_u32(values, count, index)
         }
-    }
+    };
 }
 
 machine drain_max_heap_u32(
@@ -950,8 +990,9 @@ machine drain_max_heap_u32(
     unsorted_len: u64
 )
     requires unsorted_len <= values.length
-    terminates by unsorted_len {
-    transition unsorted_len <= 1u64 {
+    terminates by unsorted_len
+{
+    match unsorted_len <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = unsorted_len - 1u64;
@@ -961,21 +1002,22 @@ machine drain_max_heap_u32(
             sift_down_u32(values, last, 0u64);
             drain_max_heap_u32(values, last)
         }
-    }
+    };
 }
 
 machine heapsort_u32(
     values: @mutable [u32],
     count: u64
 )
-    requires count <= values.length {
+    requires count <= values.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_max_heap_u32(values, count, count / 2u64);
             drain_max_heap_u32(values, count)
         }
-    }
+    };
 }
 
 machine collect_reachable_keys_linear_loop(
@@ -989,8 +1031,9 @@ machine collect_reachable_keys_linear_loop(
     requires node_count <= nodes.length && node_count <= reachable.length && node_count <= out_keys.length
     requires node_index <= node_count && output_length <= out_keys.length
     ensures result <= out_keys.length
-    terminates by node_count - node_index {
-    transition node_index >= node_count {
+    terminates by node_count - node_index
+{
+    let outcome: u64 = match node_index >= node_count {
         true -> output_length,
         false ->
             match reachable[node_index] && output_length < out_keys.length {
@@ -1000,7 +1043,8 @@ machine collect_reachable_keys_linear_loop(
                 },
                 false -> collect_reachable_keys_linear_loop(nodes, reachable, node_index + 1u64, node_count, out_keys, output_length)
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded caller-slice package closure validation without the `MAX_CLOSURE_NODES` / `MAX_CLOSURE_EDGES` limits.
@@ -1021,7 +1065,8 @@ public machine validate_package_closure_slices(
     requires node_count <= nodes.length
     requires node_count <= reachable_scratch.length && node_count <= queue_scratch.length
     requires node_count <= color_scratch.length && node_count <= stack_node_scratch.length && node_count <= stack_edge_scratch.length
-    requires node_count < cycle_out.length {
+    requires node_count < cycle_out.length
+{
     let strictly_sorted: bool8 = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let mask_duplicates: u32 = check_duplicates_and_aliases_loop(nodes, edges, 0u64, node_count, strictly_sorted, 0u32);
     let mask_role: u32 = match root_role != ROLE_PACKAGE && root_role != ROLE_APPLICATION && root_role != ROLE_SHARED_LIBRARY {
@@ -1093,10 +1138,11 @@ public machine reachable_packages_slices(
 ) -> u64
     requires node_count <= nodes.length && node_count <= reachable_scratch.length && node_count <= queue_scratch.length
     requires out_keys.length >= 1u64 && node_count <= out_keys.length
-    ensures result <= out_keys.length {
+    ensures result <= out_keys.length
+{
     let strictly_sorted: bool8 = nodes_strictly_sorted_loop(nodes, 0u64, node_count);
     let root_position: u64 = lookup_node_position(nodes, node_count, strictly_sorted, root_key);
-    match root_position >= node_count {
+    let outcome: u64 = match root_position >= node_count {
         true -> {
             out_keys[0u64] = root_key;
             1u64
@@ -1121,7 +1167,8 @@ public machine reachable_packages_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---- git_pins.rs: GitDependencyPins & GitResolutionOptions ----
@@ -1133,15 +1180,17 @@ machine contains_u32_loop(
     value: u32
 ) -> bool8
     requires limit <= array.length && index <= limit
-    terminates by limit - index {
-    transition index >= limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index >= limit {
         true -> false,
         false ->
             match array[index] == value {
                 true -> true,
                 false -> contains_u32_loop(array, index + 1u64, limit, value)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_pin_updates_loop(
@@ -1153,8 +1202,9 @@ machine validate_pin_updates_loop(
 ) -> GitPinInitResult
     requires accepted_count <= accepted_keys.length
     requires update_count <= update_keys.length && index <= update_count
-    terminates by update_count - index {
-    transition index >= update_count {
+    terminates by update_count - index
+{
+    let outcome: GitPinInitResult = match index >= update_count {
         true -> GitPinInitResult { status: PIN_INIT_OK, bad_key: 0u32 },
         false -> {
             let key: u32 = update_keys[index];
@@ -1167,7 +1217,8 @@ machine validate_pin_updates_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_git_pin_updates(
@@ -1177,7 +1228,8 @@ public machine validate_git_pin_updates(
     update_count: u64
 ) -> GitPinInitResult
     requires accepted_count <= accepted_keys.length
-    requires update_count <= update_keys.length {
+    requires update_count <= update_keys.length
+{
     validate_pin_updates_loop(accepted_keys, accepted_count, update_keys, 0u64, update_count)
 }
 
@@ -1186,8 +1238,9 @@ machine is_lower_hex_loop(
     index: u64
 ) -> bool8
     requires index <= bytes.length
-    terminates by bytes.length - index {
-    transition index >= bytes.length {
+    terminates by bytes.length - index
+{
+    let outcome: bool8 = match index >= bytes.length {
         true -> true,
         false -> {
             let byte: u8 = bytes[index];
@@ -1197,13 +1250,14 @@ machine is_lower_hex_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_full_git_commit_hex(
     rev_bytes: @[u8]
 ) -> bool8 {
-    match rev_bytes.length == 40u64 || rev_bytes.length == 64u64 {
+    transition rev_bytes.length == 40u64 || rev_bytes.length == 64u64 {
         true -> is_lower_hex_loop(rev_bytes, 0u64),
         false -> false
     }
@@ -1226,8 +1280,9 @@ machine scan_pins_loop(
     accumulator: PinScanState
 ) -> PinScanState
     requires pin_count <= pins.length && index <= pin_count
-    terminates by pin_count - index {
-    transition index >= pin_count || accumulator.error_status != 0u8 {
+    terminates by pin_count - index
+{
+    let outcome: PinScanState = match index >= pin_count || accumulator.error_status != 0u8 {
         true -> accumulator,
         false -> {
             let range_value: GitPinRecord = pins[index];
@@ -1262,7 +1317,8 @@ machine scan_pins_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_git_exact_revision(
@@ -1280,7 +1336,8 @@ public machine resolve_git_exact_revision(
     parsed_commit_id: u64
 ) -> GitExactRevisionResult
     requires pin_count <= pins.length
-    requires update_count <= update_lineages.length {
+    requires update_count <= update_lineages.length
+{
     let zero: GitExactRevisionResult = GitExactRevisionResult {
         status: GIT_RES_NONE,
         commit_id: 0u64,
@@ -1288,7 +1345,7 @@ public machine resolve_git_exact_revision(
         tree_id: 0u64,
         acquisition: ACQ_ALLOW_FETCH
     };
-    match pin_acquisition > ACQ_LOCKED_CACHE_ONLY {
+    let outcome: GitExactRevisionResult = match pin_acquisition > ACQ_LOCKED_CACHE_ONLY {
         true -> GitExactRevisionResult {
                 status: GIT_ERR_INVALID_ACQUISITION,
                 commit_id: 0u64,
@@ -1405,7 +1462,8 @@ public machine resolve_git_exact_revision(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---- accepted.rs: locked build activation & mutable local graph matching ----
@@ -1420,8 +1478,9 @@ machine scan_activation_loop(
     saw_recorded: bool8
 ) -> u8
     requires pkg_count <= packages.length && index <= pkg_count
-    terminates by pkg_count - index {
-    transition index >= pkg_count {
+    terminates by pkg_count - index
+{
+    let outcome: u8 = match index >= pkg_count {
         true ->
             match saw_recorded {
                 true -> ADMIT_ERR_SOURCE_CHANGED,
@@ -1438,7 +1497,8 @@ machine scan_activation_loop(
                 false -> scan_activation_loop(packages, index + 1u64, pkg_count, origin_lineage, origin_nav, origin_res, saw_recorded)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_locked_build_activation(
@@ -1448,7 +1508,8 @@ public machine admit_locked_build_activation(
     origin_nav: u32,
     origin_res: u64
 ) -> u8
-    requires pkg_count <= packages.length {
+    requires pkg_count <= packages.length
+{
     scan_activation_loop(packages, 0u64, pkg_count, origin_lineage, origin_nav, origin_res, false)
 }
 
@@ -1460,8 +1521,9 @@ machine match_packages_loop(
     root_key: u32
 ) -> bool8
     requires count <= recorded.length && count <= fresh.length && index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false -> {
             let right: LockedPackageEntry = recorded[index];
@@ -1473,7 +1535,8 @@ machine match_packages_loop(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine mutable_local_graph_matches(
@@ -1491,7 +1554,8 @@ public machine mutable_local_graph_matches(
     fresh_count: u64,
     dep_requests_equal: bool8
 ) -> bool8
-    requires rec_count <= recorded.length && fresh_count <= fresh.length {
+    requires rec_count <= recorded.length && fresh_count <= fresh.length
+{
     (rec_root_role == ROLE_PACKAGE || rec_root_role == ROLE_APPLICATION || rec_root_role == ROLE_SHARED_LIBRARY) && rec_context_hash == fresh_context_hash
         && rec_target_profile == fresh_target_profile && rec_root_role == fresh_root_role && rec_root_key == fresh_root_key && rec_count == fresh_count
         && dep_requests_equal && match_packages_loop(recorded, fresh, 0u64, rec_count, rec_root_key)

@@ -20,7 +20,7 @@ machine set_flow_entry(
             entries[slot] = value;
         },
         false -> {}
-    }
+    };
 }
 
 machine flow_entry_at(
@@ -28,7 +28,7 @@ machine flow_entry_at(
     slot: u64
 ) -> u32 {
     let entries: @[u32] = |dyn|::as_slice::<u32>(@flow.entries);
-    match slot < entries.length {
+    transition slot < entries.length {
         true -> entries[slot],
         false -> 0u32
     }

@@ -15,7 +15,7 @@ public data Shape [copy] {
 machine measured(
     result: |native|::OptValueShape
 ) -> Shape {
-    match result.some {
+    transition result.some {
         true -> Shape {
                 ok: true,
                 size: result.shape.byte_size,
@@ -36,16 +36,17 @@ machine fixed_integer(
 public machine field(
     scalar: |places|::ScalarTypeWire
 ) -> Shape {
-    match fixed_integer(scalar) {
+    let outcome: Shape = match fixed_integer(scalar) {
         true -> measured(|native|::shape_field_integer(scalar.width_bits)),
         false -> standalone(scalar)
-    }
+    };
+    outcome
 }
 
 machine scalar_spec(
     scalar: |places|::ScalarTypeWire
 ) -> |terminal|::ScalarSpec {
-    transition {
+    let outcome: |terminal|::ScalarSpec = match {
         fixed_integer(scalar) -> |terminal|::scalar_spec_int(scalar.width_bits, scalar.sub_tag == |places|::INT_WIRE_SIGNED),
         scalar.tag == |places|::SCALAR_INTEGER && scalar.sub_tag == |places|::INT_WIRE_ADDRESS -> |terminal|::scalar_spec_addr(false),
         scalar.tag == |places|::SCALAR_BOOLEAN -> |terminal|::scalar_spec_bool(),
@@ -53,13 +54,14 @@ machine scalar_spec(
         scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY32 -> |terminal|::scalar_spec_float(32),
         scalar.tag == |places|::SCALAR_IEEE_FLOAT && scalar.sub_tag == |places|::FLOAT_BINARY64 -> |terminal|::scalar_spec_float(64),
         _ -> |terminal|::scalar_spec_none()
-    }
+    };
+    outcome
 }
 
 machine from_native(
     result: |terminal|::ShapeResult
 ) -> Shape {
-    match result.error == |terminal|::LAYOUT_OK {
+    transition result.error == |terminal|::LAYOUT_OK {
         true -> Shape {
                 ok: true,
                 size: result.shape.byte_size,
@@ -98,10 +100,11 @@ public machine fixed_array(
     length: u64,
     type_id: u64
 ) -> Shape {
-    transition !element.ok || element.alignment > 65535 {
+    let outcome: Shape = match !element.ok || element.alignment > 65535 {
         true -> Shape { .. },
         false -> from_native(|terminal|::fixed_array_shape(element.size, element.alignment as u16, length, type_id))
-    }
+    };
+    outcome
 }
 
 public machine byte_sequence(

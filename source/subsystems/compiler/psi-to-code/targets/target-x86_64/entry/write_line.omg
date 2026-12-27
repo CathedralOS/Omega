@@ -21,9 +21,10 @@ public data WriteLineDecode [copy] {
 public machine layout(
     literal_bytes: u64
 ) -> WriteLineLayout
-    ensures result.data_start <= result.total_end {
+    ensures result.data_start <= result.total_end
+{
     // payload = literal_bytes + 1; payload + 2 must fit in i32 (<= 2147483647), so literal_bytes <= 2147483644.
-    transition literal_bytes > 2147483644u64 {
+    let outcome: WriteLineLayout = match literal_bytes > 2147483644u64 {
         true -> WriteLineLayout { ok: false, data_start: 0u64, data_end: 0u64, total_end: 0u64 },
         _ -> {
             let payload: u64 = literal_bytes + 1u64;
@@ -35,14 +36,16 @@ public machine layout(
                 total_end: end
             }
         }
-    }
+    };
+    outcome
 }
 
 machine u32_to_i64_signed(
     raw: u32
 ) -> i64
-    ensures result >= -2147483648i64 && result <= 2147483647i64 {
-    transition raw <= 2147483647u32 {
+    ensures result >= -2147483648i64 && result <= 2147483647i64
+{
+    let outcome: i64 = match raw <= 2147483647u32 {
         true -> {
             raw as i64
         },
@@ -50,7 +53,8 @@ machine u32_to_i64_signed(
             let neg: u32 = 4294967295u32 - raw;
             -((neg as i64) + 1i64)
         }
-    }
+    };
+    outcome
 }
 
 machine rel32_target_matches(
@@ -58,7 +62,8 @@ machine rel32_target_matches(
     field: u64,
     expected: u64
 ) -> bool8
-    requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64 {
+    requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64
+{
     let raw: u32 = |cb|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
     let offset: i64 = u32_to_i64_signed(raw);
     let next_ip: i64 = (field + 4u64) as i64;
@@ -69,15 +74,15 @@ machine rel32_target_matches(
 public machine decode(
     bytes: @[u8]
 ) -> WriteLineDecode {
-    transition bytes.length < CODE_BYTES {
+    let outcome: WriteLineDecode = match bytes.length < CODE_BYTES {
         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
         _ -> {
             let len_u32: u32 = |cb|::u32_from_le_bytes(bytes[13u64], bytes[14u64], bytes[15u64], bytes[16u64]);
-            transition len_u32 == 0u32 {
+            match len_u32 == 0u32 {
                 true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                 _ -> {
                     let lay: WriteLineLayout = layout((len_u32 - 1u32) as u64);
-                    transition !lay.ok || bytes.length != lay.total_end || lay.total_end > 9223372036854775807u64 {
+                    match !lay.ok || bytes.length != lay.total_end || lay.total_end > 9223372036854775807u64 {
                         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                         _ -> {
                             let h0_ok: bool8 = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
@@ -90,7 +95,7 @@ public machine decode(
                                 && bytes[51u64] == 11u8;
                             let br_ok: bool8 = rel32_target_matches(bytes, 8u64, lay.data_start) && rel32_target_matches(bytes, 29u64, 50u64)
                                 && rel32_target_matches(bytes, 41u64, 17u64) && rel32_target_matches(bytes, 46u64, lay.total_end);
-                            transition {
+                            match {
                                 !(h0_ok && h1_ok && h2_ok && br_ok) -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                                 lay.data_end <= lay.data_start || lay.data_end > bytes.length ->
                                     WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
@@ -106,5 +111,6 @@ public machine decode(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -38,7 +38,7 @@ machine encode_two_and_store(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |wire|::encoder_add_package(move encoder, "app", 0u32) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |wire|::encoder_add_package(move encoder, "app", 0u32) {
         |wire|::AddRowOutcome::Failed { encoder as kept_encoder } -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
         |wire|::AddRowOutcome::Ok { encoder as e1, index as _ } ->
             match |wire|::encoder_add_package(move e1, "wire", 0u32) {
@@ -62,7 +62,7 @@ machine encode_two_and_store(
                                                     |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move kept_encoder },
                                                 |wire|::EncodeOutcome::Ok { encoder as ready } -> {
                                                     let res: |run|::StoreAddOutcome = add_packet_from_encoder(@ready, move store, case_name, expected_exit);
-                                                    transition res {
+                                                    match res {
                                                         |run|::StoreAddOutcome::Ok { store as next_s } ->
                                                             |run|::StoreAndEncoderOutcome::Ok { store: move next_s, encoder: move ready },
                                                         |run|::StoreAddOutcome::Failed { store as kept } ->
@@ -74,7 +74,8 @@ machine encode_two_and_store(
                             }
                     }
             }
-    }
+    };
+    outcome
 
     machine add_packet_from_encoder(
         ready: @|wire|::PacketEncoder,
@@ -125,7 +126,7 @@ machine add_wire_case(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_open(4096u64) {
+    let outcome: |run|::StoreAndEncoderOutcome = match |buf|::buffer_open(4096u64) {
         |buf|::BufferOpenOutcome::Failed -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
         |buf|::BufferOpenOutcome::Ok { buffer as rep_init } ->
             match |buf|::buffer_push_slice(move rep_init, "bytes(") {
@@ -148,7 +149,7 @@ machine add_wire_case(
                                 |buf|::BufferOpenOutcome::Ok { buffer as out_init } -> {
                                     let replaced_res: |buf|::BufferGrowOutcome = replace_with_rep(@rep_buf, entry_src, move out_init);
                                     |buf|::buffer_close(move rep_buf);
-                                    transition replaced_res {
+                                    match replaced_res {
                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                             |buf|::buffer_close(move kept_buffer);
                                             |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder }
@@ -170,7 +171,8 @@ machine add_wire_case(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine run_with_sources(
@@ -183,7 +185,7 @@ machine run_with_sources(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::ProcessArguments + |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration {
-    transition |run|::case_store_open() {
+    let outcome: i32 = match |run|::case_store_open() {
         |run|::CaseStoreOutcome::Failed -> 1i32,
         |run|::CaseStoreOutcome::Ok { store } ->
             match |wire|::encoder_open() {
@@ -222,7 +224,8 @@ machine run_with_sources(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine main()

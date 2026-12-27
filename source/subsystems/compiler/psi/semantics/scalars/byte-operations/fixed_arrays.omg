@@ -16,7 +16,7 @@ public machine fixed_array_consequences(
     scratch: @mutable [u8]
 ) -> u8 {
     let universal: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8 | |predicates|::BP_NO_NUL;
-    transition {
+    let outcome: u8 = match {
         length == 0 -> asserted_mask | universal,
         // A missing cell cannot establish a property of every byte.
         length > raw_bounds.length || length > scratch.length -> asserted_mask | |predicates|::BP_NON_EMPTY,
@@ -25,21 +25,23 @@ public machine fixed_array_consequences(
             collect(raw_bounds, @mutable scratch[..length], 0);
             asserted_mask | |predicates|::BP_NON_EMPTY | intersect(@scratch[..length], 0, universal)
         }
-    }
+    };
+    outcome
 
     machine clear(
         cells: @mutable [u8],
         position: u64
     )
         requires position <= cells.length
-        terminates by cells.length - position {
-        transition position < cells.length {
+        terminates by cells.length - position
+    {
+        match position < cells.length {
             false -> {},
             true -> {
                 cells[position] = 0u8;
                 clear(cells, position + 1)
             }
-        }
+        };
     }
 
     machine collect(
@@ -48,8 +50,9 @@ public machine fixed_array_consequences(
         position: u64
     )
         requires position <= bounds.length
-        terminates by bounds.length - position {
-        transition {
+        terminates by bounds.length - position
+    {
+        match {
             position == bounds.length -> {},
             bounds[position].index >= cells.length -> collect(bounds, cells, position + 1),
             _ -> {
@@ -65,7 +68,7 @@ public machine fixed_array_consequences(
                 cells[bound.index] = cells[bound.index] | ascii | no_nul;
                 collect(bounds, cells, position + 1)
             }
-        }
+        };
     }
 
     machine intersect(
@@ -74,7 +77,8 @@ public machine fixed_array_consequences(
         common: u8
     ) -> u8
         requires position <= cells.length
-        terminates by cells.length - position {
+        terminates by cells.length - position
+    {
         transition {
             position == cells.length || common == 0u8 -> common,
             _ -> intersect(cells, position + 1, common & cells[position])
@@ -113,15 +117,17 @@ public machine enclosing_suffix_is_pure_fields(
         position: u64
     ) -> bool8
         requires position <= steps.length
-        terminates by steps.length - position {
-        transition position >= steps.length {
+        terminates by steps.length - position
+    {
+        let outcome: bool8 = match position >= steps.length {
             true -> true,
             false ->
                 match steps[position].is_field {
                     false -> false,
                     true -> scan(steps, position + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -134,7 +140,7 @@ public machine fixed_array_consequences_at(
     scratch: @mutable [u8]
 ) -> u8 {
     let universal: u8 = |predicates|::BP_ASCII_ONLY | |predicates|::BP_VALID_UTF8 | |predicates|::BP_NO_NUL;
-    transition {
+    let outcome: u8 = match {
         length == 0u64 -> asserted_mask | universal,
         length > raw_bounds.length || length > scratch.length -> asserted_mask | |predicates|::BP_NON_EMPTY,
         _ -> {
@@ -142,21 +148,23 @@ public machine fixed_array_consequences_at(
             collect(expected_prefix, row_prefix_fields, raw_bounds, @mutable scratch[..length], 0u64);
             asserted_mask | |predicates|::BP_NON_EMPTY | intersect(@scratch[..length], 0u64, universal)
         }
-    }
+    };
+    outcome
 
     machine clear(
         cells: @mutable [u8],
         position: u64
     )
         requires position <= cells.length
-        terminates by cells.length - position {
-        transition position < cells.length {
+        terminates by cells.length - position
+    {
+        match position < cells.length {
             false -> {},
             true -> {
                 cells[position] = 0u8;
                 clear(cells, position + 1u64)
             }
-        }
+        };
     }
 
     machine prefix_matches(
@@ -169,15 +177,17 @@ public machine fixed_array_consequences_at(
         requires byte_length == expected.length
         requires start <= fields.length && byte_length <= fields.length - start
         requires offset <= byte_length
-        terminates by byte_length - offset {
-        transition offset >= byte_length {
+        terminates by byte_length - offset
+    {
+        let outcome: bool8 = match offset >= byte_length {
             true -> true,
             false ->
                 match fields[start + offset] == expected[offset] {
                     false -> false,
                     true -> prefix_matches(expected, fields, start, byte_length, offset + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine collect(
@@ -188,8 +198,9 @@ public machine fixed_array_consequences_at(
         position: u64
     )
         requires position <= bounds.length
-        terminates by bounds.length - position {
-        transition position >= bounds.length {
+        terminates by bounds.length - position
+    {
+        match position >= bounds.length {
             true -> {},
             false -> {
                 let bound: PrefixedCellBoundRow = bounds[position];
@@ -214,7 +225,7 @@ public machine fixed_array_consequences_at(
                 };
                 collect(expected, fields, bounds, cells, position + 1u64)
             }
-        }
+        };
     }
 
     machine intersect(
@@ -223,7 +234,8 @@ public machine fixed_array_consequences_at(
         common: u8
     ) -> u8
         requires position <= cells.length
-        terminates by cells.length - position {
+        terminates by cells.length - position
+    {
         transition {
             position == cells.length || common == 0u8 -> common,
             _ -> intersect(cells, position + 1u64, common & cells[position])

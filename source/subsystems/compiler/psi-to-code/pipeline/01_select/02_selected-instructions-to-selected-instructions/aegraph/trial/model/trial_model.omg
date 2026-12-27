@@ -82,7 +82,7 @@ public machine site_coord_lt(
     left: SiteCoord,
     right: SiteCoord
 ) -> bool8 {
-    match left.machine_id != right.machine_id {
+    let outcome: bool8 = match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         false ->
             match left.block_id != right.block_id {
@@ -97,7 +97,8 @@ public machine site_coord_lt(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_parseable_trial_mode(
@@ -122,11 +123,13 @@ public machine trial_applies(
     site_count: u64,
     coord: SiteCoord
 ) -> bool8
-    requires site_count <= sites.length {
-    match site_count == 0u64 {
+    requires site_count <= sites.length
+{
+    let outcome: bool8 = match site_count == 0u64 {
         true -> true,
         false -> find_site(sites, site_count, coord, 0u64) < site_count
-    }
+    };
+    outcome
 }
 
 public machine find_site(
@@ -137,15 +140,17 @@ public machine find_site(
 ) -> u64
     requires site_count <= sites.length && index <= site_count
     ensures result <= site_count
-    terminates by site_count - index {
-    transition index < site_count {
+    terminates by site_count - index
+{
+    let outcome: u64 = match index < site_count {
         false -> site_count,
         true ->
             match site_coord_eq(sites[index], coord) {
                 true -> index,
                 false -> find_site(sites, site_count, coord, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `GraphComparison::begin_with_reuse` validation:
@@ -155,8 +160,9 @@ public machine validate_comparison_sites(
     site_count: u64,
     keep_mask: u64
 ) -> bool8
-    requires site_count <= sites.length {
-    match site_count == 0u64 || site_count > COMPARISON_MAX_SITES {
+    requires site_count <= sites.length
+{
+    let outcome: bool8 = match site_count == 0u64 || site_count > COMPARISON_MAX_SITES {
         true -> false,
         false -> {
             let mask_limit: u64 = 1u64 << site_count;
@@ -165,7 +171,8 @@ public machine validate_comparison_sites(
                 false -> strictly_ascending(sites, site_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine strictly_ascending(
         sites: @[SiteCoord],
@@ -173,15 +180,17 @@ public machine validate_comparison_sites(
         index: u64
     ) -> bool8
         requires site_count <= sites.length && site_count <= COMPARISON_MAX_SITES && index <= site_count
-        terminates by site_count - index {
-        transition index + 1u64 < site_count {
+        terminates by site_count - index
+    {
+        let outcome: bool8 = match index + 1u64 < site_count {
             false -> true,
             true ->
                 match site_coord_lt(sites[index], sites[index + 1u64]) {
                     false -> false,
                     true -> strictly_ascending(sites, site_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -191,8 +200,9 @@ public machine validate_chain_sites(
     sites: @[SiteCoord],
     site_count: u64
 ) -> bool8
-    requires site_count <= sites.length {
-    match site_count == 0u64 || site_count > CHAIN_MAX_SITES {
+    requires site_count <= sites.length
+{
+    transition site_count == 0u64 || site_count > CHAIN_MAX_SITES {
         true -> false,
         false -> check_distinct_outer(sites, site_count, 0u64)
     }
@@ -204,15 +214,17 @@ public machine validate_chain_sites(
         inner: u64
     ) -> bool8
         requires site_count <= sites.length && outer < site_count && inner <= outer
-        terminates by outer - inner {
-        transition inner < outer {
+        terminates by outer - inner
+    {
+        let outcome: bool8 = match inner < outer {
             false -> true,
             true ->
                 match site_coord_eq(sites[inner], sites[outer]) {
                     true -> false,
                     false -> check_distinct_inner(sites, site_count, outer, inner + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine check_distinct_outer(
@@ -221,15 +233,17 @@ public machine validate_chain_sites(
         outer: u64
     ) -> bool8
         requires site_count <= sites.length && outer <= site_count
-        terminates by site_count - outer {
-        transition outer < site_count {
+        terminates by site_count - outer
+    {
+        let outcome: bool8 = match outer < site_count {
             false -> true,
             true ->
                 match check_distinct_inner(sites, site_count, outer, 0u64) {
                     false -> false,
                     true -> check_distinct_outer(sites, site_count, outer + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -241,16 +255,18 @@ public machine resolve_decision_mode(
     keep_mask: u64,
     coord: SiteCoord
 ) -> u8
-    requires site_count <= sites.length && site_count <= CHAIN_MAX_SITES {
+    requires site_count <= sites.length && site_count <= CHAIN_MAX_SITES
+{
     let index: u64 = find_site(sites, site_count, coord, 0u64);
-    match keep_mask != 0u64 && index < site_count && (keep_mask & (1u64 << index)) != 0u64 {
+    let outcome: u8 = match keep_mask != 0u64 && index < site_count && (keep_mask & (1u64 << index)) != 0u64 {
         true -> MODE_KEEP,
         false ->
             match site_count == 0u64 || index < site_count {
                 true -> trial_mode,
                 false -> MODE_OBSERVE
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Decision::model`.
@@ -258,7 +274,7 @@ public machine apply_trial_mode_to_search(
     mode: u8,
     flags: SearchFlags
 ) -> SearchFlags {
-    match mode == MODE_HEURISTIC || mode == MODE_EXACT || mode == MODE_REVISIT {
+    let outcome: SearchFlags = match mode == MODE_HEURISTIC || mode == MODE_EXACT || mode == MODE_REVISIT {
         true -> SearchFlags {
                 exact: mode == MODE_EXACT,
                 revisit: mode == MODE_REVISIT,
@@ -284,7 +300,8 @@ public machine apply_trial_mode_to_search(
                         false -> flags
                     }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 with `Decision::inspect`.
@@ -357,7 +374,8 @@ public machine comparison_matches_plan(
     observations: @[Observation],
     site_count: u64
 ) -> bool8
-    requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES {
+    requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES
+{
     let expected_promotions: u64 = match mode == MODE_CHAIN {
         true -> 1u64,
         false -> 0u64
@@ -372,8 +390,9 @@ public machine comparison_matches_plan(
         index: u64
     ) -> bool8
         requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES && index <= site_count
-        terminates by site_count - index {
-        transition index < site_count {
+        terminates by site_count - index
+    {
+        let outcome: bool8 = match index < site_count {
             false -> true,
             true -> {
                 let row: Observation = observations[index];
@@ -384,7 +403,8 @@ public machine comparison_matches_plan(
                     true -> check_loop(keep_mask, expected_promotions, observations, site_count, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -395,7 +415,8 @@ public machine reuse_machine_excluded(
     sites: @[SiteCoord],
     site_count: u64
 ) -> bool8
-    requires site_count <= sites.length {
+    requires site_count <= sites.length
+{
     scan_sites(machine_id, sites, site_count, 0u64)
 
     machine scan_sites(
@@ -405,14 +426,16 @@ public machine reuse_machine_excluded(
         index: u64
     ) -> bool8
         requires site_count <= sites.length && index <= site_count
-        terminates by site_count - index {
-        transition index < site_count {
+        terminates by site_count - index
+    {
+        let outcome: bool8 = match index < site_count {
             false -> false,
             true ->
                 match sites[index].machine_id == machine_id {
                     true -> true,
                     false -> scan_sites(machine_id, sites, site_count, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }

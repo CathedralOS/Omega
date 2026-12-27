@@ -137,7 +137,8 @@ public machine word_scalars_equal(
     left: WordScalarSpec,
     right: WordScalarSpec
 ) -> bool8
-    reaches none {
+    reaches none
+{
     left.kind == right.kind && left.has_known_width == right.has_known_width && left.bit_width == right.bit_width && left.is_signed == right.is_signed
         && left.is_address == right.is_address
 }
@@ -146,8 +147,9 @@ public machine word_scalars_equal(
 public machine c_word_class(
     scalar: WordScalarSpec
 ) -> u8
-    reaches none {
-    match scalar.kind == SCALAR_KIND_INTEGER {
+    reaches none
+{
+    let outcome: u8 = match scalar.kind == SCALAR_KIND_INTEGER {
         true ->
             match scalar.has_known_width && scalar.bit_width == 64u16 && !scalar.is_address {
                 true -> WORD_CLASS_INTEGER,
@@ -158,7 +160,8 @@ public machine c_word_class(
                 true -> WORD_CLASS_FLOAT,
                 false -> WORD_CLASS_INVALID
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_record.rs::has_c_scalar_storage`.
@@ -167,8 +170,9 @@ public machine has_authored_c_scalar_storage(
     expected_offset: u64,
     expected_scalar: WordScalarSpec
 ) -> bool8
-    reaches none {
-    match storage.kind == FIELD_STORAGE_NONE {
+    reaches none
+{
+    let outcome: bool8 = match storage.kind == FIELD_STORAGE_NONE {
         true -> true,
         false ->
             match storage.kind == FIELD_STORAGE_SCALAR {
@@ -179,13 +183,15 @@ public machine has_authored_c_scalar_storage(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine fail_admission(
     status: u8
 ) -> ScalarRecordAdmissionOutcome
-    reaches none {
+    reaches none
+{
     ScalarRecordAdmissionOutcome { status: status, structural_type_id: 0u64, field_count: 0u64 }
 }
 
@@ -197,15 +203,17 @@ machine scalar_params_equal_loop(
     requires decl_params.length == expected_params.length
     requires index <= decl_params.length
     terminates by decl_params.length - index
-    reaches none {
-    match index < decl_params.length {
+    reaches none
+{
+    let outcome: bool8 = match index < decl_params.length {
         false -> true,
         true ->
             match word_scalars_equal(decl_params[index], expected_params[index]) {
                 false -> false,
                 true -> scalar_params_equal_loop(decl_params, expected_params, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_record_fields_loop(
@@ -216,8 +224,9 @@ machine validate_record_fields_loop(
     requires fields.length == expected_field_types.length
     requires ordinal <= fields.length
     terminates by fields.length - ordinal
-    reaches none {
-    match ordinal < fields.length {
+    reaches none
+{
+    let outcome: bool8 = match ordinal < fields.length {
         false -> true,
         true ->
             match ordinal <= 8191u64 {
@@ -234,7 +243,8 @@ machine validate_record_fields_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_native_parameters_loop(
@@ -245,8 +255,9 @@ machine validate_native_parameters_loop(
     requires native_parameters.length == app_param_roots.length
     requires ordinal <= native_parameters.length
     terminates by native_parameters.length - ordinal
-    reaches none {
-    match ordinal < native_parameters.length {
+    reaches none
+{
+    let outcome: bool8 = match ordinal < native_parameters.length {
         false -> true,
         true ->
             match ordinal <= 4294967295u64 {
@@ -262,7 +273,8 @@ machine validate_native_parameters_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_input_shapes_loop(
@@ -274,8 +286,9 @@ machine validate_input_shapes_loop(
     requires app_param_roots.length == expected_scalar_params.length
     requires index <= app_param_roots.length
     terminates by app_param_roots.length - index
-    reaches none {
-    match index < app_param_roots.length {
+    reaches none
+{
+    let outcome: u8 = match index < app_param_roots.length {
         false -> SCALAR_REC_STATUS_OK,
         true -> {
             let root: u64 = app_param_roots[index] as u64;
@@ -296,7 +309,8 @@ machine validate_input_shapes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_native_field_leaves_loop(
@@ -311,8 +325,9 @@ machine validate_native_field_leaves_loop(
     requires expected_field_types.length <= 8191u64
     requires ordinal <= expected_field_types.length
     terminates by expected_field_types.length - ordinal
-    reaches none {
-    match ordinal < expected_field_types.length {
+    reaches none
+{
+    let outcome: u8 = match ordinal < expected_field_types.length {
         false -> SCALAR_REC_STATUS_OK,
         true -> {
             let member: ValueGraphField = graph_fields[first_field + ordinal];
@@ -336,7 +351,8 @@ machine validate_native_field_leaves_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine copy_field_ids_loop(
@@ -347,14 +363,15 @@ machine copy_field_ids_loop(
     requires fields.length <= out_field_ids.length
     requires index <= fields.length
     terminates by fields.length - index
-    reaches none {
-    transition index < fields.length {
+    reaches none
+{
+    match index < fields.length {
         false -> {},
         true -> {
             out_field_ids[index] = fields[index].field_id;
             copy_field_ids_loop(fields, out_field_ids, index + 1u64)
         }
-    }
+    };
 }
 
 machine check_scalar_record_signature_and_fields(
@@ -364,7 +381,8 @@ machine check_scalar_record_signature_and_fields(
     record_fields: @[RecordFieldDecl],
     expected_field_types: @[WordScalarSpec]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let params_match: bool8 = decl_scalar_params.length == expected_scalar_params.length && scalar_params_equal_loop(
         decl_scalar_params,
         expected_scalar_params,
@@ -379,7 +397,7 @@ machine check_scalar_record_signature_and_fields(
         expected_field_types,
         0u64
     );
-    match {
+    let outcome: u8 = match {
         !input.result_is_structural -> SCALAR_REC_ERR_NOT_STRUCTURAL_RESULT,
         !sig_ok -> SCALAR_REC_ERR_SIGNATURE_CONTRACT,
         !input.result_type_found -> SCALAR_REC_ERR_RESULT_TYPE_ABSENT,
@@ -390,7 +408,8 @@ machine check_scalar_record_signature_and_fields(
                 true -> SCALAR_REC_STATUS_OK,
                 false -> SCALAR_REC_ERR_FIELDS_OR_STORAGE
             }
-    }
+    };
+    outcome
 }
 
 machine check_scalar_record_application_and_inputs(
@@ -400,17 +419,19 @@ machine check_scalar_record_application_and_inputs(
     native_parameters: @[NativeParamEntry],
     graph_shapes: @[ValueGraphShape]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let app_ok: bool8 = app_param_roots.length == expected_scalar_params.length && input.application_plan_matches_binding && input.application_commitment_nonzero
         && input.binding_has_locator && input.application_target_matches_locator && input.application_opaque_count == 0u64;
-    match {
+    let outcome: u8 = match {
         !input.has_application -> SCALAR_REC_ERR_MISSING_APPLICATION,
         !app_ok -> SCALAR_REC_ERR_APPLICATION_MISMATCH,
         !input.native_parameters_present -> SCALAR_REC_ERR_NATIVE_PARAMS_ABSENT,
         native_parameters.length != app_param_roots.length -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
         !validate_native_parameters_loop(native_parameters, app_param_roots, 0u64) -> SCALAR_REC_ERR_NATIVE_PARAM_ORDER,
         _ -> validate_input_shapes_loop(graph_shapes, app_param_roots, expected_scalar_params, 0u64)
-    }
+    };
+    outcome
 }
 
 machine check_scalar_record_result_shape(
@@ -419,9 +440,10 @@ machine check_scalar_record_result_shape(
     graph_shapes: @[ValueGraphShape],
     graph_fields: @[ValueGraphField]
 ) -> u8
-    reaches none {
+    reaches none
+{
     let res_root: u64 = input.application_result_root as u64;
-    match {
+    let outcome: u8 = match {
         !input.application_has_result -> SCALAR_REC_ERR_RESULT_ABSENT,
         res_root >= graph_shapes.length -> SCALAR_REC_ERR_RESULT_SHAPE_ABSENT,
         _ -> {
@@ -442,7 +464,8 @@ machine check_scalar_record_result_shape(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_record.rs::admit_c_word_record`.
@@ -458,9 +481,10 @@ public machine admit_c_word_record(
     graph_fields: @[ValueGraphField],
     out_field_ids: @mutable [u64]
 ) -> ScalarRecordAdmissionOutcome
-    reaches none {
+    reaches none
+{
     let sig_status: u8 = check_scalar_record_signature_and_fields(input, decl_scalar_params, expected_scalar_params, record_fields, expected_field_types);
-    match sig_status != SCALAR_REC_STATUS_OK {
+    let outcome: ScalarRecordAdmissionOutcome = match sig_status != SCALAR_REC_STATUS_OK {
         true -> fail_admission(sig_status),
         false -> {
             let app_status: u8 = check_scalar_record_application_and_inputs(input, expected_scalar_params, app_param_roots, native_parameters, graph_shapes);
@@ -485,5 +509,6 @@ public machine admit_c_word_record(
                 }
             }
         }
-    }
+    };
+    outcome
 }

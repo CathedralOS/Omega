@@ -58,15 +58,17 @@ machine lookup_explicit_assumption_step(
 ) -> u64
     requires entry_index <= substitutions.length
     ensures result < substitutions.length || result == |model|::INVALID_INDEX
-    terminates by substitutions.length - entry_index {
-    match entry_index < substitutions.length {
+    terminates by substitutions.length - entry_index
+{
+    let outcome: u64 = match entry_index < substitutions.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match substitutions[entry_index].source_assumption_index == source_index {
                 true -> entry_index,
                 false -> lookup_explicit_assumption_step(substitutions, source_index, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine lookup_explicit_axiom_step(
@@ -76,15 +78,17 @@ machine lookup_explicit_axiom_step(
 ) -> u64
     requires entry_index <= mappings.length
     ensures result < mappings.length || result == |model|::INVALID_INDEX
-    terminates by mappings.length - entry_index {
-    match entry_index < mappings.length {
+    terminates by mappings.length - entry_index
+{
+    let outcome: u64 = match entry_index < mappings.length {
         false -> |model|::INVALID_INDEX,
         true ->
             match mappings[entry_index].source_axiom_index == source_index {
                 true -> entry_index,
                 false -> lookup_explicit_axiom_step(mappings, source_index, entry_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data AxiomRemapResult [copy] {
@@ -97,7 +101,8 @@ public machine add_bounded_indices(
     right_index: u64
 ) -> u64
     requires left_index <= |model|::MAX_PROOF_ARENA_CAPACITY
-    requires right_index <= |model|::MAX_PROOF_ARENA_CAPACITY {
+    requires right_index <= |model|::MAX_PROOF_ARENA_CAPACITY
+{
     left_index + right_index
 }
 
@@ -106,7 +111,7 @@ machine transport_remap_axiom(
     explicit_axioms: @[|model|::ExplicitAxiomMapping],
     source_axiom_index: u64
 ) -> AxiomRemapResult {
-    match policy.forbid_axioms {
+    let outcome: AxiomRemapResult = match policy.forbid_axioms {
         true -> AxiomRemapResult { status: |model|::STATUS_FOREIGN_IDENTITY, mapped_index: 0u64 },
         false -> {
             let slot: u64 = lookup_explicit_axiom_step(explicit_axioms, source_axiom_index, 0u64);
@@ -128,7 +133,8 @@ machine transport_remap_axiom(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remap_def_axioms_step(
@@ -146,8 +152,9 @@ machine remap_def_axioms_step(
     requires axiom_offset <= axiom_count
     requires dest_count <= dest_def_axioms.length
     ensures result.mapped_index <= dest_def_axioms.length
-    terminates by axiom_count - axiom_offset {
-    match axiom_offset < axiom_count {
+    terminates by axiom_count - axiom_offset
+{
+    let outcome: AxiomRemapResult = match axiom_offset < axiom_count {
         false -> AxiomRemapResult { status: |model|::STATUS_OK, mapped_index: dest_count },
         true ->
             match dest_count < dest_def_axioms.length {
@@ -175,7 +182,8 @@ machine remap_def_axioms_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine remap_lit_axioms_step(
@@ -193,8 +201,9 @@ machine remap_lit_axioms_step(
     requires axiom_offset <= axiom_count
     requires dest_count <= dest_lit_axioms.length
     ensures result.mapped_index <= dest_lit_axioms.length
-    terminates by axiom_count - axiom_offset {
-    match axiom_offset < axiom_count {
+    terminates by axiom_count - axiom_offset
+{
+    let outcome: AxiomRemapResult = match axiom_offset < axiom_count {
         false -> AxiomRemapResult { status: |model|::STATUS_OK, mapped_index: dest_count },
         true ->
             match dest_count < dest_lit_axioms.length {
@@ -240,7 +249,8 @@ machine remap_lit_axioms_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_proof_child_list_step(
@@ -254,8 +264,9 @@ machine push_proof_child_list_step(
     requires remaining_children <= source_proof_children.length - child_start
     requires stack_depth <= work_stack.length
     ensures result <= work_stack.length || result == |model|::INVALID_INDEX
-    terminates by remaining_children {
-    match remaining_children == 0u64 {
+    terminates by remaining_children
+{
+    let outcome: u64 = match remaining_children == 0u64 {
         true -> stack_depth,
         false ->
             match stack_depth < work_stack.length {
@@ -275,7 +286,8 @@ machine push_proof_child_list_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine emit_mapped_proof_children_step(
@@ -295,8 +307,9 @@ machine emit_mapped_proof_children_step(
     requires transport_entry_count <= transport_entries.length
     requires dest_child_count <= dest_proof_children.length
     ensures result <= dest_proof_children.length || result == |model|::INVALID_INDEX
-    terminates by child_count - child_offset {
-    match child_offset < child_count {
+    terminates by child_count - child_offset
+{
+    let outcome: u64 = match child_offset < child_count {
         false -> dest_child_count,
         true ->
             match dest_child_count < dest_proof_children.length {
@@ -328,7 +341,8 @@ machine emit_mapped_proof_children_step(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 data ProofChildResolveResult [copy] {
@@ -363,7 +377,8 @@ machine transport_resolve_proof_children(
 ) -> ProofChildResolveResult
     requires transport_entry_count <= transport_entries.length
     requires dest_proof_child_count <= dest_proof_children.length
-    ensures result.proof_child_count <= dest_proof_children.length {
+    ensures result.proof_child_count <= dest_proof_children.length
+{
     mutable built_status: u8 = |model|::STATUS_OK;
     mutable built_proof: |model|::ProofNodeRecord = source_node;
     built_proof.conclusion_prop_index = conclusion_prop_index;
@@ -425,7 +440,7 @@ machine transport_resolve_proof_children(
         },
         false -> {}
     };
-    match built_status == |model|::STATUS_OK && proof_rule_has_child_list(source_node.rule_kind) {
+    let outcome: ProofChildResolveResult = match built_status == |model|::STATUS_OK && proof_rule_has_child_list(source_node.rule_kind) {
         false -> ProofChildResolveResult {
                 status: built_status,
                 proof: built_proof,
@@ -479,7 +494,8 @@ machine transport_resolve_proof_children(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine built_proof_err(
@@ -490,7 +506,8 @@ machine built_proof_err(
     ensures result.counts.scalar_term_count == counts.scalar_term_count
     ensures result.counts.math_term_count == counts.math_term_count
     ensures result.counts.def_axiom_count == counts.def_axiom_count
-    ensures result.counts.lit_axiom_count == counts.lit_axiom_count {
+    ensures result.counts.lit_axiom_count == counts.lit_axiom_count
+{
     BuiltProofNode {
         status: status,
         use_existing_proof: false,
@@ -518,9 +535,10 @@ machine transport_remap_assumption_rule(
     ensures result.counts.scalar_term_count == base_counts.scalar_term_count
     ensures result.counts.math_term_count == base_counts.math_term_count
     ensures result.counts.def_axiom_count == base_counts.def_axiom_count
-    ensures result.counts.lit_axiom_count == base_counts.lit_axiom_count {
+    ensures result.counts.lit_axiom_count == base_counts.lit_axiom_count
+{
     let substitution_slot: u64 = lookup_explicit_assumption_step(explicit_assumptions, source_cited_index, 0u64);
-    match substitution_slot < explicit_assumptions.length {
+    let outcome: BuiltProofNode = match substitution_slot < explicit_assumptions.length {
         true -> {
             let substitution: |model|::ExplicitAssumptionSubstitution = explicit_assumptions[substitution_slot];
             match {
@@ -582,7 +600,8 @@ machine transport_remap_assumption_rule(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine transport_remap_math_order_translation_rule(
@@ -604,7 +623,8 @@ machine transport_remap_math_order_translation_rule(
     ensures result.counts.scalar_term_count == dest_term_count
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.def_axiom_count == dest_def_axiom_count
-    ensures result.counts.lit_axiom_count == dest_lit_axiom_count {
+    ensures result.counts.lit_axiom_count == dest_lit_axiom_count
+{
     let moved_addend: |model|::NodeTransportResult = |term_transport|::local_transport_integer_math_term(
         policy,
         instantiation,
@@ -637,14 +657,15 @@ machine transport_remap_math_order_translation_rule(
         lit_axiom_count: dest_lit_axiom_count,
         transport_index_entry_count: 0u64
     };
-    match moved_addend.status == |model|::STATUS_OK {
+    let outcome: BuiltProofNode = match moved_addend.status == |model|::STATUS_OK {
         false -> built_proof_err(moved_addend.status, resolved_proof, after_addend_counts),
         true -> {
             mutable built_proof: |model|::ProofNodeRecord = resolved_proof;
             built_proof.math_addend_index = moved_addend.result_node_index;
             built_proof_err(|model|::STATUS_OK, built_proof, after_addend_counts)
         }
-    }
+    };
+    outcome
 }
 
 machine transport_remap_affine_axioms(
@@ -668,7 +689,8 @@ machine transport_remap_affine_axioms(
     ensures result.counts.scalar_term_count == after_target_term_count
     ensures result.counts.math_term_count == dest_math_count
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
-    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+{
     let base_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: after_target_term_count,
         math_term_count: dest_math_count,
@@ -682,7 +704,7 @@ machine transport_remap_affine_axioms(
     };
     let bounds_ok: bool8 = source_node.affine_def_axiom_start <= source_def_axioms.length && source_node.affine_lit_axiom_start <= source_lit_axioms.length
         && source_node.affine_def_axiom_count <= source_def_axioms.length - source_node.affine_def_axiom_start && source_node.affine_lit_axiom_count <= source_lit_axioms.length - source_node.affine_lit_axiom_start;
-    match bounds_ok {
+    let outcome: BuiltProofNode = match bounds_ok {
         false -> built_proof_err(|model|::STATUS_UNMAPPED_NODE, resolved_proof, base_counts),
         true -> {
             let def_res: AxiomRemapResult = remap_def_axioms_step(
@@ -753,7 +775,8 @@ machine transport_remap_affine_axioms(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_remap_affine_bound_rule(
@@ -782,7 +805,8 @@ machine transport_remap_affine_bound_rule(
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count == dest_math_count
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
-    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+{
     let moved_root: |model|::NodeTransportResult = |term_transport|::local_transport_scalar_term(
         policy,
         instantiation,
@@ -804,7 +828,7 @@ machine transport_remap_affine_bound_rule(
             transport_index_entry_count: 0u64
         }
     );
-    match moved_root.status == |model|::STATUS_OK {
+    let outcome: BuiltProofNode = match moved_root.status == |model|::STATUS_OK {
         false ->
             built_proof_err(
                 moved_root.status,
@@ -879,7 +903,8 @@ machine transport_remap_affine_bound_rule(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_remap_proof_rule(
@@ -918,7 +943,8 @@ machine transport_remap_proof_rule(
     ensures result.counts.scalar_term_count <= dest_terms.length
     ensures result.counts.math_term_count <= dest_maths.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
-    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length {
+    ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
+{
     let base_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -932,7 +958,7 @@ machine transport_remap_proof_rule(
     };
     let is_axiom_cited: bool8 = source_node.rule_kind == |model|::PROOF_RULE_SEMANTIC_AXIOM || source_node.rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_ADD_DEFINITION_BOUND
         || source_node.rule_kind == |model|::PROOF_RULE_INTEGER_EXACT_SUBTRACT_DEFINITION_BOUND;
-    match {
+    let outcome: BuiltProofNode = match {
         source_node.rule_kind == |model|::PROOF_RULE_ASSUMPTION ->
             transport_remap_assumption_rule(
                 policy,
@@ -997,7 +1023,8 @@ machine transport_remap_proof_rule(
                 dest_lit_axiom_count
             ),
         _ -> built_proof_err(|model|::STATUS_OK, resolved_proof, base_counts)
-    }
+    };
+    outcome
 }
 
 machine emit_transported_proof_node(
@@ -1008,8 +1035,9 @@ machine emit_transported_proof_node(
     dest_proof_count: u64
 ) -> ProofEmitResult
     requires dest_proof_count <= dest_proofs.length
-    ensures result.proof_count <= dest_proofs.length {
-    match use_existing_proof {
+    ensures result.proof_count <= dest_proofs.length
+{
+    let outcome: ProofEmitResult = match use_existing_proof {
         true -> ProofEmitResult {
                 ok: existing_proof_id <= |tables|::MAX_TABLE_ENTRIES,
                 proof_id: existing_proof_id,
@@ -1027,7 +1055,8 @@ machine emit_transported_proof_node(
                 },
                 false -> ProofEmitResult { ok: false, proof_id: 0u64, proof_count: dest_proof_count }
             }
-    }
+    };
+    outcome
 }
 
 data ProofEnterStep [copy] {
@@ -1043,7 +1072,8 @@ machine transport_proof_dag_enter_children(
     top_index: u64
 ) -> ProofEnterStep
     requires top_index < work_stack.length
-    ensures result.next_depth <= work_stack.length {
+    ensures result.next_depth <= work_stack.length
+{
     work_stack[top_index] = |model|::WorkFrame {
         node_index: frame_node_index,
         phase: |model|::WORK_PHASE_BUILD
@@ -1127,7 +1157,7 @@ machine transport_proof_dag_enter_children(
             },
         false -> {}
     };
-    match push_ok && next_depth <= work_stack.length {
+    transition push_ok && next_depth <= work_stack.length {
         true -> ProofEnterStep { ok: true, next_depth: next_depth },
         false -> ProofEnterStep { ok: false, next_depth: top_index }
     }
@@ -1179,7 +1209,8 @@ machine transport_proof_dag_build_node(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
     let moved_concl: |model|::NodeTransportResult = |term_transport|::local_transport_proposition(
         policy,
         instantiation,
@@ -1208,7 +1239,7 @@ machine transport_proof_dag_build_node(
         lit_axiom_count: entry_counts.lit_axiom_count,
         transport_index_entry_count: entry_counts.transport_index_entry_count
     };
-    match moved_concl.status == |model|::STATUS_OK {
+    let outcome: |model|::NodeTransportResult = match moved_concl.status == |model|::STATUS_OK {
         false -> |model|::NodeTransportResult {
                 status: moved_concl.status,
                 result_node_index: |model|::INVALID_INDEX,
@@ -1351,7 +1382,8 @@ machine transport_proof_dag_build_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data ProofDagStep [copy] {
@@ -1410,7 +1442,8 @@ machine transport_proof_dag_one(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length
-    ensures result.next_depth <= work_stack.length {
+    ensures result.next_depth <= work_stack.length
+{
     let frame: |model|::WorkFrame = work_stack[top_index];
     let existing_node: |tables|::TransportedProofLookup = |tables|::transported_proof_index_get(
         @transport_entries[..],
@@ -1418,7 +1451,7 @@ machine transport_proof_dag_one(
         @transport_buckets[..],
         frame.node_index
     );
-    match {
+    let outcome: ProofDagStep = match {
         existing_node.found -> ProofDagStep {
                 status: |model|::STATUS_OK,
                 result_node_index: 0u64,
@@ -1505,7 +1538,8 @@ machine transport_proof_dag_one(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine transport_proof_dag_step(
@@ -1566,7 +1600,8 @@ machine transport_proof_dag_step(
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
     ensures result.counts.transport_index_entry_count <= transport_entries.length
-    terminates by remaining_steps {
+    terminates by remaining_steps
+{
     let entry_counts: |model|::ArenaCounts = |model|::ArenaCounts {
         scalar_term_count: dest_term_count,
         math_term_count: dest_math_count,
@@ -1578,7 +1613,7 @@ machine transport_proof_dag_step(
         lit_axiom_count: dest_lit_axiom_count,
         transport_index_entry_count: transport_entry_count
     };
-    match {
+    let outcome: |model|::NodeTransportResult = match {
         stack_depth == 0u64 -> |model|::NodeTransportResult {
                 status: |model|::STATUS_OK,
                 result_node_index: 0u64,
@@ -1669,7 +1704,8 @@ machine transport_proof_dag_step(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::proof_evidence` (`transport.rs:346-796`) over a caller-owned
@@ -1722,8 +1758,9 @@ public machine transport_proof_dag_slice(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
-    match work_stack.length == 0u64 {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
+    let outcome: |model|::NodeTransportResult = match work_stack.length == 0u64 {
         true -> |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
                 result_node_index: |model|::INVALID_INDEX,
@@ -1804,7 +1841,8 @@ public machine transport_proof_dag_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Transport::proof_evidence` (`transport.rs:346-796`), preserving DAG
@@ -1855,9 +1893,10 @@ public machine local_transport_proof_dag(
     ensures result.counts.proof_child_count <= dest_proof_children.length
     ensures result.counts.def_axiom_count <= dest_def_axioms.length
     ensures result.counts.lit_axiom_count <= dest_lit_axioms.length
-    ensures result.counts.transport_index_entry_count <= transport_entries.length {
+    ensures result.counts.transport_index_entry_count <= transport_entries.length
+{
     let slots: u64 = (source_terms.length +| source_maths.length +| source_props.length +| source_prop_children.length +| source_proofs.length +| source_proof_children.length +| source_def_axioms.length +| source_lit_axioms.length +| 1u64) *| 3u64;
-    transition |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
+    let selected_outcome: |model|::NodeTransportResult = match |dyn|::allocate_zeroed::<|model|::WorkFrame>(slots) {
         |dyn|::CreateOutcome::Failed -> {
             |model|::NodeTransportResult {
                 status: |model|::STATUS_CAPACITY_EXCEEDED,
@@ -1901,5 +1940,6 @@ public machine local_transport_proof_dag(
             |dyn|::release::<|model|::WorkFrame>(move work_stack);
             outcome
         }
-    }
+    };
+    selected_outcome
 }

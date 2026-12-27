@@ -40,7 +40,7 @@ All 10 applications pass with `native exit 0` and `interp exit: 0`.
 ### The oracle discriminates
 
 The recorded 0 exit is discriminating:
-- Every place computes `sum = 50u8 + 70u8 = 120u8`, `headroom = 180u8 - 120u8 = 60u8`, `margin = 120u8 - 70u8 = 50u8`, and `total = 110u8`; `match total == 110u8` selects `0i32`, and `main` transitions on `probe() == 0` to `machine done() {}`, terminating with native exit 0. Perturbing the root comparison (`transition probe() == 0` -> `transition probe() == 1`) exits 255 with `native signal 5` and `interp crash: Trap (host presentation agrees)`, so the authored 0 discriminates.
+- Every place computes `sum = 50u8 + 70u8 = 120u8`, `headroom = 180u8 - 120u8 = 60u8`, `margin = 120u8 - 70u8 = 50u8`, and `total = 110u8`; `match total == 110u8` selects `0i32`, and the `true` arm of `match probe() == 0` calls `done()`, terminating with native exit 0. Perturbing the root comparison (`match probe() == 0` -> `match probe() == 1`) exits 255 with `native signal 5` and `interp crash: Trap (host presentation agrees)`, so the authored 0 discriminates.
 - In each invalid twin, the `rhs` upper bound is widened to `rhs <= 120u8` so `sum` can reach `200u8`, exceeding `180u8`. Proof obligation checking statically detects that `let headroom: u8 = 180u8 - sum;` may underflow, failing closed with `may overflow \`u8\``. None reaches native execution.
 
 Check all nine invalid twins with:

@@ -104,29 +104,32 @@ machine contains_same_source_loop(
     index: u64
 ) -> bool8
     requires index <= entries.length
-    terminates by entries.length - index {
-    match index < entries.length {
+    terminates by entries.length - index
+{
+    let outcome: bool8 = match index < entries.length {
         false -> false,
         true ->
             match same_source(entries[index], needle) {
                 true -> true,
                 false -> contains_same_source_loop(entries, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_build_descent(
     active: @[SourceCoordinate],
     acquired: SourceCoordinate
 ) -> BuildDescentStatus {
-    match contains_same_source_loop(active, acquired, 0u64) {
+    let outcome: BuildDescentStatus = match contains_same_source_loop(active, acquired, 0u64) {
         true -> BuildDescentStatus::CyclicDependency,
         false ->
             match active.length > MAX_CLOSURE_DEPTH {
                 true -> BuildDescentStatus::DepthLimitExceeded,
                 false -> BuildDescentStatus::Admitted
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_successor(
@@ -139,14 +142,15 @@ public machine verify_reused_capture(
     prior: SourceCoordinate,
     current: SourceCoordinate
 ) -> ReusedCaptureStatus {
-    match same_source(prior, current) {
+    let outcome: ReusedCaptureStatus = match same_source(prior, current) {
         false -> ReusedCaptureStatus::DifferentSource,
         true ->
             match prior.resolution_id == current.resolution_id && prior.capture_id == current.capture_id {
                 true -> ReusedCaptureStatus::Admitted,
                 false -> ReusedCaptureStatus::CaptureChanged
             }
-    }
+    };
+    outcome
 }
 
 // Only the populated, ordered prefix of the retained table is visible to a requester.
@@ -158,8 +162,9 @@ public machine evaluate_issued_request(
     purpose_request_count: u64,
     ordinal: u64
 ) -> IssuedRequestStatus
-    requires sources.length <= MAX_CLOSURE_PACKAGES {
-    match is_forwarded {
+    requires sources.length <= MAX_CLOSURE_PACKAGES
+{
+    let outcome: IssuedRequestStatus = match is_forwarded {
         true -> IssuedRequestStatus::ForwardedBindingRequiresSettled,
         false ->
             match has_exact_custody(sources, sources.length, requester) {
@@ -174,7 +179,8 @@ public machine evaluate_issued_request(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_capture_git(
@@ -190,7 +196,7 @@ public machine evaluate_capture_git(
         GitSelectionKind::Root -> !has_selected_member,
         GitSelectionKind::NamedMember -> has_selected_member
     };
-    match selection_ok {
+    let outcome: GitCaptureStatus = match selection_ok {
         false -> GitCaptureStatus::SelectionMismatch,
         true ->
             match lineage_matches && locator_matches && revision_matches && transport_matches {
@@ -205,7 +211,8 @@ public machine evaluate_capture_git(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_declare_requests(
@@ -215,7 +222,7 @@ public machine evaluate_declare_requests(
     is_git_workspace_selection: bool8,
     workspace_member_name_matches: bool8
 ) -> DeclareAdmissionStatus {
-    match declaration_kind {
+    let outcome: DeclareAdmissionStatus = match declaration_kind {
         BuildDeclarationKind::Missing -> DeclareAdmissionStatus::MissingDeclaration,
         BuildDeclarationKind::Workspace -> DeclareAdmissionStatus::WorkspaceCannotOwnProduct,
         _ -> {
@@ -232,13 +239,14 @@ public machine evaluate_declare_requests(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine select_entry_file(
     has_build_omg: bool8
 ) -> EntryFileKind {
-    match has_build_omg {
+    transition has_build_omg {
         true -> EntryFileKind::BuildOmg,
         false -> EntryFileKind::MainOmg
     }
@@ -250,7 +258,7 @@ public machine select_registration_name_origin(
     is_bundled: bool8,
     git_has_named_member: bool8
 ) -> RegistrationNameOrigin {
-    match has_alias {
+    let outcome: RegistrationNameOrigin = match has_alias {
         true -> RegistrationNameOrigin::ExplicitAlias,
         false ->
             match is_external_local {
@@ -265,7 +273,8 @@ public machine select_registration_name_origin(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Sorted retained-source table mirroring `BuildSourceAcquisitions::sources`,
@@ -291,7 +300,7 @@ machine compare_source_key(
     left: SourceCoordinate,
     right: SourceCoordinate
 ) -> u8 {
-    match left.lineage_id < right.lineage_id {
+    let outcome: u8 = match left.lineage_id < right.lineage_id {
         true -> SOURCE_KEY_LESS,
         false ->
             match left.lineage_id > right.lineage_id {
@@ -306,7 +315,8 @@ machine compare_source_key(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine binary_search_retained_sources_loop(
@@ -317,8 +327,9 @@ machine binary_search_retained_sources_loop(
 ) -> RetainedSourceLookup
     requires low <= MAX_CLOSURE_PACKAGES
     requires span <= MAX_CLOSURE_PACKAGES
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: RetainedSourceLookup = match span == 0u64 {
         true -> RetainedSourceLookup { found: false, slot_index: low },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -339,7 +350,8 @@ machine binary_search_retained_sources_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine entries_strictly_sorted_loop(
@@ -348,8 +360,9 @@ machine entries_strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires count <= entries.length && index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> true,
         false ->
             match index == 0u64 {
@@ -360,7 +373,8 @@ machine entries_strictly_sorted_loop(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_source(
@@ -368,8 +382,9 @@ public machine lookup_source(
     count: u64,
     target: SourceCoordinate
 ) -> RetainedSourceLookup
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length {
-    match entries_strictly_sorted_loop(entries, count, 0u64) {
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+{
+    let outcome: RetainedSourceLookup = match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedSourceLookup { found: false, slot_index: count },
         true ->
             match count == 0u64 {
@@ -384,7 +399,7 @@ public machine lookup_source(
                                 true -> RetainedSourceLookup { found: true, slot_index: last_slot },
                                 false -> {
                                     let first_cmp: u8 = compare_source_key(entries[0], target);
-                                    transition {
+                                    match {
                                         first_cmp == SOURCE_KEY_GREATER -> RetainedSourceLookup { found: false, slot_index: 0 },
                                         first_cmp == SOURCE_KEY_EQUAL -> RetainedSourceLookup { found: true, slot_index: 0 },
                                         last_slot > 0 -> binary_search_retained_sources_loop(entries, target, 1, last_slot - 1),
@@ -395,7 +410,8 @@ public machine lookup_source(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine shift_retained_sources_right_loop(
@@ -404,14 +420,15 @@ machine shift_retained_sources_right_loop(
     cursor: u64
 )
     requires insert_at <= cursor && cursor < entries.length
-    terminates by cursor - insert_at {
-    transition (cursor <= insert_at) {
+    terminates by cursor - insert_at
+{
+    match (cursor <= insert_at) {
         true -> {},
         false -> {
             entries[cursor] = entries[cursor - 1u64];
             shift_retained_sources_right_loop(entries, insert_at, cursor - 1u64)
         }
-    }
+    };
 }
 
 public machine retain_root(
@@ -421,7 +438,8 @@ public machine retain_root(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+{
     transition root_request_matches {
         false -> RetainedInsertOutcome {
                 status: RetentionStatus::ForeignProjectRoot,
@@ -438,8 +456,9 @@ public machine retain_source(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
-    match entries_strictly_sorted_loop(entries, count, 0u64) {
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+{
+    let outcome: RetainedInsertOutcome = match entries_strictly_sorted_loop(entries, count, 0u64) {
         false -> RetainedInsertOutcome {
                 status: RetentionStatus::ConflictingContent,
                 new_count: count,
@@ -482,7 +501,8 @@ public machine retain_source(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_exact_custody(
@@ -490,9 +510,10 @@ public machine has_exact_custody(
     count: u64,
     requester: SourceCoordinate
 ) -> bool8
-    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length {
+    requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
+{
     let lookup: RetainedSourceLookup = lookup_source(entries, count, requester);
-    match lookup.found && lookup.slot_index < count {
+    transition lookup.found && lookup.slot_index < count {
         true -> exact_custody_match(entries[lookup.slot_index], requester),
         false -> false
     }
@@ -508,8 +529,9 @@ public machine retain_pre_captured(
     acquired: SourceCoordinate
 ) -> RetainedInsertOutcome
     requires count <= MAX_CLOSURE_PACKAGES && count <= entries.length
-    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length {
-    match is_locked {
+    ensures result.new_count <= MAX_CLOSURE_PACKAGES && result.new_count <= entries.length
+{
+    transition is_locked {
         true -> RetainedInsertOutcome {
                 status: RetentionStatus::LockedAcquisitionRefused,
                 new_count: count,

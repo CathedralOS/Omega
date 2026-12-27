@@ -60,7 +60,7 @@ public data NumericBoundaryCheck [copy] {
 public machine validate_numeric_intrinsic(
     count: NumericBoundaryCheck
 ) -> bool8 {
-    match !count.has_numeric_intrinsic {
+    let outcome: bool8 = match !count.has_numeric_intrinsic {
         true -> true,
         false -> {
             let sig_ok: bool8 = count.signature_supported && count.is_callable_role && count.is_normal_return && !count.has_attachment && count.structural_param_count == 0u64
@@ -79,5 +79,6 @@ public machine validate_numeric_intrinsic(
             };
             sig_ok && res_ok
         }
-    }
+    };
+    outcome
 }

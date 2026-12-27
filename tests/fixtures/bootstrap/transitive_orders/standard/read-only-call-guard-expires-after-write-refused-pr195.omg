@@ -12,14 +12,15 @@ machine state_is_ok(st: @PrepState) -> bool8 {
 }
 
 machine bad_pop_after_write(stack: @mutable PrepStack, st: @mutable PrepState, fuel: u64) -> u64 {
-    transition fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
+    let outcome: u64 = match fuel == 0u64 || stack.length == 0u64 || !state_is_ok(st) {
         true -> 0u64,
         false -> {
             stack.length = 0u64;
             let top: u64 = stack.length - 1u64;
             top
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {

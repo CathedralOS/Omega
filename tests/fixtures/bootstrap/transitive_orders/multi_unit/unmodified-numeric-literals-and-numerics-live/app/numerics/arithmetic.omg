@@ -15,7 +15,7 @@ machine bytes_eq(
     a: @[u8],
     b: @[u8]
 ) -> bool8 {
-    match a.length == b.length {
+    transition a.length == b.length {
         true -> cmp_loop(a, b, 0u64),
         _ -> false
     }
@@ -29,19 +29,24 @@ machine bytes_eq(
         terminates by a.length - byte_index {
         transition byte_index < a.length {
             true ->
-                match a[byte_index] == b[byte_index] {
-                    true -> cmp_loop(a, b, byte_index + 1u64),
-                    _ -> false
-                },
+                cmp_loop_advance(a, b, byte_index),
             _ -> true
         }
+
+        machine cmp_loop_advance(a: @[u8], b: @[u8], byte_index: u64) -> bool8
+        requires byte_index <= a.length && a.length == b.length
+        terminates by a.length - byte_index
+            requires byte_index < a.length { transition a[byte_index] == b[byte_index] {
+                    true -> cmp_loop(a, b, byte_index + 1u64),
+                    _ -> false
+                } }
     }
 }
 
 public machine arith_from_name(
     name: @[u8]
 ) -> u8 {
-    match bytes_eq(name, @NAME_WRAPPING[..]) {
+    let outcome: u8 = match bytes_eq(name, @NAME_WRAPPING[..]) {
         true -> ARITH_WRAPPING,
         _ ->
             match bytes_eq(name, @NAME_SATURATING[..]) {
@@ -52,14 +57,15 @@ public machine arith_from_name(
                         _ -> ARITH_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Returns the single-byte operator suffix (0 for Exact, '%' for Wrapping, '|' for Saturating, '!' for Trapping).
 public machine arith_operator_suffix_byte(
     domain: u8
 ) -> u8 {
-    match domain {
+    transition domain {
         2u8 -> 37u8, // '%'
         3u8 -> 124u8, // '|'
         4u8 -> 33u8, // '!'
@@ -77,7 +83,7 @@ public machine arith_combine(
     left: u8,
     right: u8
 ) -> u8 {
-    match arith_is_valid(left) && arith_is_valid(right) {
+    let outcome: u8 = match arith_is_valid(left) && arith_is_valid(right) {
         false -> ARITH_NONE,
         _ ->
             match left == ARITH_EXACT {
@@ -88,5 +94,6 @@ public machine arith_combine(
                         _ -> left
                     }
             }
-    }
+    };
+    outcome
 }

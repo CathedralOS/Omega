@@ -49,10 +49,10 @@ machine main()
 {
     let values: Store = Store { entries: [Entry { count: 17 }, Entry { count: 42 }] };
     let table: Store in Restricted = values as + Restricted;
-    transition indexed_count(@table, 1) == 42 {
+    match indexed_count(@table, 1) == 42 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }

@@ -122,7 +122,7 @@ machine after_clause(
     cursor: |input|::ParserCursor
 ) -> ClauseContext {
     mutable following: ClauseContext = context;
-    transition kind {
+    let outcome: ClauseContext = match kind {
         |syntax|::ClauseKind::Blocks -> {
             following.saw_blocks = true;
             following
@@ -165,7 +165,8 @@ machine after_clause(
         |syntax|::ClauseKind::Requires -> context,
         |syntax|::ClauseKind::Ensures -> context,
         |syntax|::ClauseKind::Crashes { .. } -> context
-    }
+    };
+    outcome
 }
 
 public machine parse_machine_clauses(
@@ -178,7 +179,8 @@ public machine parse_machine_clauses(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     mutable item: |syntax|::Machine = declaration;
     item.terminates_guarantee = true;
     item.declares_no_crash_route = true;
@@ -202,7 +204,8 @@ machine parse_machine_clauses_with_pending(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
+    crashes? Trap
+{
     let context: ClauseContext = ClauseContext {
         first: page.used,
         owner: owner,
@@ -211,13 +214,13 @@ machine parse_machine_clauses_with_pending(
         ..
     };
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
-    transition {
+    let outcome: Result = match {
         (owner in Owner::Refinement) || !|keywords|::lexeme_equals(word, "satisfies") ->
             scan_without_services(source, stream, cursor, item, page, table, stack, context, context.first),
         (owner in Owner::Signature) -> invalid(stream, cursor, Issue::LateRequirement { method: true }),
         _ -> {
             let generation: u32 = item.path.start.generation;
-            transition |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, stack) {
+            match |conformance|::parse_satisfies_traits(source, stream, cursor, generation, table, stack) {
                 |conformance|::Result::Incomplete -> Result::Incomplete,
                 |conformance|::Result::Identifier { refusal } -> Result::Identifier { refusal: refusal },
                 |conformance|::Result::Type { error, site } -> Result::Type { error: error, site: site },
@@ -226,7 +229,7 @@ machine parse_machine_clauses_with_pending(
                 |conformance|::Result::MultipleRequirements { site } -> invalid(stream, site, Issue::MultipleRequirements),
                 |conformance|::Result::Parsed { binding, rest } -> {
                     let slot: u32 = page.realization_count;
-                    transition {
+                    match {
                         item.spelling.found -> invalid(stream, rest, Issue::OperatorRealization),
                         (slot as u64) >= page.realizations.length || slot == 4294967295u32 -> Result::Incomplete,
                         _ -> {
@@ -240,7 +243,8 @@ machine parse_machine_clauses_with_pending(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Allocate the 57 KiB service-reach staging buffer lazily only if a machine
@@ -260,11 +264,12 @@ machine continue_with_services(
     enter: u8
 ) -> Result
     terminates by 1u8 -| enter
-    crashes? Trap {
-    transition enter > 0u8 {
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
         true -> Result::Incomplete,
         false -> {
-            transition !stream.finished {
+            match !stream.finished {
                 true -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
                     let saved_operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
@@ -272,7 +277,7 @@ machine continue_with_services(
                     mutable handles: [|spans|::PageHandle; 32];
                     mutable state: |services|::ServiceState;
                     let result: Result = scan(source, stream, cursor, declaration, page, table, stack, context, index, @mutable handles[..], @mutable state);
-                    transition state.overflow {
+                    match state.overflow {
                         false -> result,
                         true -> {
                             |trees|::rewind_operand(table, saved_operand);
@@ -283,7 +288,8 @@ machine continue_with_services(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine continue_with_services_wide(
@@ -299,19 +305,20 @@ machine continue_with_services_wide(
     enter: u8
 ) -> Result
     terminates by 1u8 -| enter
-    crashes? Trap {
-    transition enter > 0u8 {
+    crashes? Trap
+{
+    let outcome: Result = match enter > 0u8 {
         true -> Result::Incomplete,
         false -> {
-            transition !stream.finished {
+            match !stream.finished {
                 true -> continue_with_services_wide(source, stream, cursor, declaration, page, table, stack, context, index, 1u8),
                 false -> {
-                    transition |args|::handle_list_create() {
+                    match |args|::handle_list_create() {
                         |args|::HandleListCreateOutcome::Failed -> Result::Incomplete,
                         |args|::HandleListCreateOutcome::Ok { handles as mut_handles_init } -> {
                             mutable handles: |args|::HandleList = move mut_handles_init;
                             mutable state: |services|::ServiceState;
-                            transition |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
+                            match |dyn|::ensure_len_zeroed_in_place::<|spans|::PageHandle>(@mutable handles.arguments, |types|::TYPE_NODE_CAPACITY) {
                                 false -> {
                                     |args|::handle_list_release(move handles);
                                     Result::Incomplete
@@ -339,7 +346,8 @@ machine continue_with_services_wide(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_without_services(
@@ -354,14 +362,15 @@ machine scan_without_services(
     index: u32
 ) -> Result
     terminates by 4294967295u32 - index
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let refinement: bool8 = context.owner in Owner::Refinement;
     let assembly: bool8 = context.owner in Owner::Assembly;
     let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
     let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
-    transition {
+    let outcome: Result = match {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         refinement && code != |input|::PUNCT_SEMICOLON && (end || cursor.pos == cursor.end || code == |input|::PUNCT_RIGHT_BRACE) ->
             Result::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
@@ -385,7 +394,7 @@ machine scan_without_services(
                 },
                 false -> {}
             };
-            transition table.type_references.argument_count <= table.type_references.arguments.length {
+            match table.type_references.argument_count <= table.type_references.arguments.length {
                 true -> Result::Parsed { declaration: item, rest: cursor },
                 false -> Result::Incomplete
             }
@@ -399,7 +408,7 @@ machine scan_without_services(
         _ -> {
             mutable item: |syntax|::Machine = declaration;
             let step: Step = take_non_service_clause(source, stream, cursor, @mutable item, page, table, stack, index == first, context, index);
-            transition step {
+            match step {
                 Step::NeedsServices -> continue_with_services(source, stream, cursor, declaration, page, table, stack, context, index, 0u8),
                 Step::Incomplete -> Result::Incomplete,
                 Step::Type { error, site } -> Result::Type { error: error, site: site },
@@ -411,7 +420,7 @@ machine scan_without_services(
                         site: |input|::expected_one_of_here(stream, at, 0u8).source_span
                     },
                 Step::Delegated { axis, mapped, rest, next_index } -> {
-                    transition rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                    match rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
                             let following: ClauseContext = after_clause(
@@ -424,7 +433,7 @@ machine scan_without_services(
                     }
                 },
                 Step::Taken { kind, rest } -> {
-                    transition rest.pos > cursor.pos && index < 4294967295u32 {
+                    match rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
                             let base: u32 = page.fact_count;
@@ -433,7 +442,7 @@ machine scan_without_services(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
+                            match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
                                 |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                                 |facts|::Result::ExpectedSeparator { site } ->
@@ -468,7 +477,7 @@ machine scan_without_services(
                                         false -> |spans|::PageHandleSpan { .. }
                                     };
                                     let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
-                                    transition {
+                                    match {
                                         named && rows.count != 1 ->
                                             Result::Invalid {
                                                 issue: Issue::NamedFactCount,
@@ -505,7 +514,8 @@ machine scan_without_services(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine invalid(
@@ -533,7 +543,8 @@ machine scan(
     state: @mutable |services|::ServiceState
 ) -> Result
     terminates by 4294967295u32 - index
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u32 = context.first;
     let code: u8 = |input|::cursor_code(stream, cursor);
     let refinement: bool8 = context.owner in Owner::Refinement;
@@ -541,7 +552,7 @@ machine scan(
     let assembly: bool8 = context.owner in Owner::Assembly;
     let graph: bool8 = assembly && |facts|::assembly_clause(source, stream, cursor);
     let end: bool8 = graph || code == |input|::PUNCT_LEFT_BRACE || code == |input|::PUNCT_SEMICOLON || (declaration.bodyless && cursor.pos == cursor.end);
-    transition {
+    let outcome: Result = match {
         first > index || (index as u64) > page.items.length -> Result::Incomplete,
         // Callable aliases are bodyless on entry. Trait methods validate
         // stack, callbacks and reach together once the signature is complete.
@@ -567,7 +578,7 @@ machine scan(
                 },
                 false -> {}
             };
-            transition |services|::publish_slice(handles, state, @mutable item, table) {
+            match |services|::publish_slice(handles, state, @mutable item, table) {
                 true -> Result::Parsed { declaration: item, rest: cursor },
                 false -> Result::Incomplete
             }
@@ -581,7 +592,7 @@ machine scan(
         _ -> {
             mutable item: |syntax|::Machine = declaration;
             let step: Step = take_clause(source, stream, cursor, @mutable item, page, table, stack, handles, state, index == first, context, index);
-            transition step {
+            match step {
                 Step::NeedsServices -> Result::Incomplete,
                 Step::Incomplete -> Result::Incomplete,
                 Step::Type { error, site } -> Result::Type { error: error, site: site },
@@ -593,7 +604,7 @@ machine scan(
                         site: |input|::expected_one_of_here(stream, at, 0u8).source_span
                     },
                 Step::Delegated { axis, mapped, rest, next_index } -> {
-                    transition rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
+                    match rest.pos > cursor.pos && next_index > index && next_index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
                             let following: ClauseContext = after_clause(
@@ -606,7 +617,7 @@ machine scan(
                     }
                 },
                 Step::Taken { kind, rest } -> {
-                    transition rest.pos > cursor.pos && index < 4294967295u32 {
+                    match rest.pos > cursor.pos && index < 4294967295u32 {
                         false -> Result::Incomplete,
                         true -> {
                             let base: u32 = page.fact_count;
@@ -615,7 +626,7 @@ machine scan(
                                 true -> |input|::take_optional_label(stream, rest, generation),
                                 false -> |input|::OptionalLabel { binding: |ids|::ident_missing(), rest: rest }
                             };
-                            transition |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
+                            match |facts|::parse_machine_facts(source, stream, label, kind, generation, refinement, assembly, page, table, stack) {
                                 |facts|::Result::Incomplete -> Result::Incomplete,
                                 |facts|::Result::Expected { site, code as required } -> Result::Expected { site: site, code: required },
                                 |facts|::Result::ExpectedSeparator { site } ->
@@ -650,7 +661,7 @@ machine scan(
                                         false -> |spans|::PageHandleSpan { .. }
                                     };
                                     let named: bool8 = !refinement && |ids|::ident_is_source_backed(label.binding);
-                                    transition {
+                                    match {
                                         named && rows.count != 1 ->
                                             Result::Invalid {
                                                 issue: Issue::NamedFactCount,
@@ -687,7 +698,8 @@ machine scan(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The page is shared across machines. Compare only earlier selectors
@@ -699,19 +711,21 @@ machine has_selector(
     end: u64,
     name: |tokens|::TokenSpan
 ) -> bool8
-    terminates by 18446744073709551615u64 - index {
-    transition index < end && index < clauses.length {
+    terminates by 18446744073709551615u64 - index
+{
+    let outcome: bool8 = match index < end && index < clauses.length {
         false -> false,
         true -> {
             let clause: |syntax|::OperationalClause = clauses[index];
             let span: |spans|::SyntaxSpan = clause.binding.source_span.span;
-            transition (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end
-                    && span.end <= source.length && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
+            match (clause.kind in |syntax|::ClauseKind::Ensures) && |ids|::ident_is_source_backed(clause.binding) && span.start < span.end && span.end <= source.length
+                    && |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) {
                 true -> true,
                 false -> has_selector(source, clauses, index + 1, end, name)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refinement_word(
@@ -733,7 +747,8 @@ machine take_non_service_clause(
     context: ClauseContext,
     index: u32
 ) -> Step
-    crashes? Trap {
+    crashes? Trap
+{
     let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
     let signature: bool8 = context.owner in Owner::Signature;
     let refinement: bool8 = context.owner in Owner::Refinement;
@@ -750,7 +765,7 @@ machine take_non_service_clause(
         true -> |input|::cursor_advance(stream, after),
         false -> after
     };
-    transition {
+    let outcome: Step = match {
         word == |effects|::CLAUSE_WORD_REACHES || word == |effects|::CLAUSE_WORD_INVOKES -> Step::NeedsServices,
         refinement && !refinement_word(word) -> Step::Expected { site: cursor, code: |input|::PUNCT_SEMICOLON },
         refinement && word == |effects|::CLAUSE_WORD_ENSURES && item.path.count == 0 -> Step::Invalid { issue: Issue::WildcardGuarantee, at: cursor },
@@ -775,7 +790,7 @@ machine take_non_service_clause(
             same_stack_demand(source, stream, cursor, after, item),
         word == |effects|::CLAUSE_WORD_TERMINATES -> {
             let next: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (after.pos as u64)));
-            transition {
+            match {
                 question && !item.terminates_guarantee -> Step::Invalid { issue: Issue::DuplicateTermination, at: after },
                 question && item.ranking_subjects.count != 0 -> Step::Invalid { issue: Issue::ConflictingOptOut, at: after },
                 question -> {
@@ -796,11 +811,11 @@ machine take_non_service_clause(
                 signature && |keywords|::lexeme_equals(next, "by") -> Step::Invalid { issue: Issue::SignatureRank, at: after },
                 signature -> Step::Invalid { issue: Issue::SignatureTermination, at: after },
                 |keywords|::lexeme_equals(next, "by") -> {
-                    transition item.terminates_guarantee {
+                    match item.terminates_guarantee {
                         false -> Step::Invalid { issue: Issue::ConflictingRank, at: after },
                         true -> {
                             let start: |input|::ParserCursor = |input|::cursor_advance(stream, after);
-                            transition |ranking|::parse_ranked_subjects(source, stream, start, item, table, stack) {
+                            match |ranking|::parse_ranked_subjects(source, stream, start, item, table, stack) {
                                 |ranking|::Result::Parsed { rest as next_cursor } -> Step::Taken { kind: |syntax|::ClauseKind::TerminatesBy, rest: next_cursor },
                                 |ranking|::Result::MissingSeparator { site } ->
                                     Step::Invalid {
@@ -819,7 +834,7 @@ machine take_non_service_clause(
             }
         },
         word == |effects|::CLAUSE_WORD_SUSPENDS -> {
-            transition item.suspend_modality == |semantics|::MODALITY_NEVER {
+            match item.suspend_modality == |semantics|::MODALITY_NEVER {
                 false -> Step::Invalid { issue: Issue::DuplicateSuspend, at: cursor },
                 true -> {
                     item.suspend_modality = mode;
@@ -839,7 +854,7 @@ machine take_non_service_clause(
             }
         },
         word == |effects|::CLAUSE_WORD_BLOCKS -> {
-            transition item.block_modality == |semantics|::MODALITY_NEVER {
+            match item.block_modality == |semantics|::MODALITY_NEVER {
                 false -> Step::Invalid { issue: Issue::DuplicateBlock, at: cursor },
                 true -> {
                     item.block_modality = mode;
@@ -859,7 +874,7 @@ machine take_non_service_clause(
             }
         },
         word == |effects|::CLAUSE_WORD_REQUIRES -> {
-            transition |requirements|::parse_machine_parameter_contracts(source, stream, cursor, item.path.start.generation) {
+            match |requirements|::parse_machine_parameter_contracts(source, stream, cursor, item.path.start.generation) {
                 |requirements|::Result::Identifier { refusal } -> Step::Identifier { refusal: refusal },
                 |requirements|::Result::Refused { issue, site } -> Step::Invalid { issue: Issue::Contract { detail: issue }, at: site },
                 |requirements|::Result::Absent -> Step::Taken { kind: |syntax|::ClauseKind::Requires, rest: after }
@@ -871,7 +886,8 @@ machine take_non_service_clause(
             take_crash(source, stream, cursor, rest, mode, item.path.start.generation, page, table, stack, index)
         },
         _ -> Step::Incomplete
-    }
+    };
+    outcome
 }
 
 machine take_clause(
@@ -888,15 +904,16 @@ machine take_clause(
     context: ClauseContext,
     index: u32
 ) -> Step
-    crashes? Trap {
+    crashes? Trap
+{
     let step: Step = take_non_service_clause(source, stream, cursor, item, page, table, stack, first, context, index);
-    transition step {
+    let outcome: Step = match step {
         Step::NeedsServices -> {
             let spelling: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, (cursor.pos as u64)));
             let refinement: bool8 = context.owner in Owner::Refinement;
             let word: u32 = |effects|::classify_machine_clause_word(spelling);
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition {
+            match {
                 refinement && word == |effects|::CLAUSE_WORD_REACHES && state.explicit -> Step::Invalid { issue: Issue::RefinementReaches, at: cursor },
                 refinement && word == |effects|::CLAUSE_WORD_REACHES && |input|::cursor_code(stream, after) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_LESS_EQUAL ->
                     Step::Invalid { issue: Issue::RefinementBound, at: after },
@@ -906,7 +923,7 @@ machine take_clause(
                         word == |effects|::CLAUSE_WORD_INVOKES -> |services|::Clause::Invokes,
                         _ -> |services|::Clause::Reaches
                     };
-                    transition |services|::parse_slice(source, stream, after, item.path.start.generation, table, stack, handles, state, service) {
+                    match |services|::parse_slice(source, stream, after, item.path.start.generation, table, stack, handles, state, service) {
                         |services|::Result::Parsed { kind, rest as next } -> Step::Taken { kind: kind, rest: next },
                         |services|::Result::Invalid { issue, site } -> Step::Invalid { issue: Issue::Service { issue: issue }, at: site },
                         |services|::Result::Type { error, site } -> Step::Type { error: error, site: site },
@@ -916,7 +933,8 @@ machine take_clause(
             }
         },
         _ -> step
-    }
+    };
+    outcome
 }
 
 // contracts/effects.rs::same_stack_demand. The fact boundary already
@@ -928,13 +946,13 @@ machine same_stack_demand(
     number: |input|::ParserCursor,
     item: @mutable |syntax|::Machine
 ) -> Step {
-    transition item.admitted_same_stack_bytes != 0 {
+    let outcome: Step = match item.admitted_same_stack_bytes != 0 {
         true -> Step::Invalid { issue: Issue::StackDuplicate, at: cursor },
         false -> {
-            transition |literals|::take_integer_literal(source, stream, number) {
+            match |literals|::take_integer_literal(source, stream, number) {
                 |literals|::IntegerResult::Taken { value, rest,.. } -> {
                     let size: |numbers|::OptI64 = |numbers|::int_lit_value_i64(value);
-                    transition {
+                    match {
                         !size.some -> Step::Invalid { issue: Issue::StackLarge, at: number },
                         size.value <= 0i64 -> Step::Invalid { issue: Issue::StackZero, at: number },
                         _ -> {
@@ -956,7 +974,8 @@ machine same_stack_demand(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retired_ranking_block(
@@ -964,7 +983,7 @@ machine retired_ranking_block(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> bool8 {
-    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
+    let outcome: bool8 = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACE {
         false -> false,
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -974,7 +993,8 @@ machine retired_ranking_block(
                 |input|::cursor_advance(stream, first)
             ))
         }
-    }
+    };
+    outcome
 }
 
 machine at_contextual_from(
@@ -1000,15 +1020,17 @@ machine parse_optional_delegation(
     page: @mutable |syntax|::ClausePage,
     index: u32
 ) -> Step
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: Step = match {
         !at_contextual_from(source, stream, rest) -> Step::Taken { kind: fallback_kind, rest: rest },
         mode != |semantics|::MODALITY_MAY -> Step::Invalid { issue: Issue::InvalidCallbackDelegation, at: rest },
         _ -> {
             let after_from: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
             parse_delegated_binders(source, stream, keyword_cursor, after_from, axis, generation, page, index)
         }
-    }
+    };
+    outcome
 }
 
 machine parse_delegated_binders(
@@ -1022,11 +1044,12 @@ machine parse_delegated_binders(
     index: u32
 ) -> Step
     terminates by 4294967295u32 - index
-    crashes? Trap {
-    transition (index as u64) >= page.items.length || index == 4294967295u32 {
+    crashes? Trap
+{
+    let outcome: Step = match (index as u64) >= page.items.length || index == 4294967295u32 {
         true -> Step::Incomplete,
         false -> {
-            transition |input|::take_identifier(stream, cursor, generation) {
+            match |input|::take_identifier(stream, cursor, generation) {
                 |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
                 |input|::IdentifierResult::Taken { member, rest } -> {
                     let span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (keyword_cursor.pos as u64));
@@ -1045,7 +1068,7 @@ machine parse_delegated_binders(
                     );
                     let next_index: u32 = index + 1u32;
                     page.used = next_index;
-                    transition |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS {
+                    match |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_PLUS {
                         true ->
                             parse_delegated_binders(source, stream, keyword_cursor, |input|::cursor_advance(stream, rest), axis, generation, page, next_index),
                         false -> Step::Delegated {
@@ -1058,7 +1081,8 @@ machine parse_delegated_binders(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_delegation_args(
@@ -1072,14 +1096,15 @@ machine parse_delegation_args(
     remaining: u64
 ) -> |facts|::Result
     terminates by remaining
-    crashes? Trap {
-    transition {
+    crashes? Trap
+{
+    let outcome: |facts|::Result = match {
         remaining == 0 -> |facts|::Result::Incomplete,
         |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN ->
             |facts|::Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         (page.fact_count as u64) >= page.facts.length || page.fact_count == 4294967295u32 -> |facts|::Result::Incomplete,
         _ -> {
-            transition |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
+            match |refs|::parse_expression_handle_with_stack(source, stream, cursor, generation, |expr_state|::Goal::Expression, table, stack) {
                 |expr_state|::ExpressionResult::Incomplete -> |facts|::Result::Incomplete,
                 |expr_state|::ExpressionResult::Expected { code, site } -> |facts|::Result::Expected { code: code, site: site },
                 |expr_state|::ExpressionResult::Refused { error, site } -> |facts|::Result::Expression { error: error, site: site },
@@ -1098,7 +1123,7 @@ machine parse_delegation_args(
                     );
                     page.fact_count = current_fact_count + 1u32;
                     let next_code: u8 = |input|::cursor_code(stream, rest);
-                    transition {
+                    match {
                         next_code == |input|::PUNCT_COMMA ->
                             parse_delegation_args(source, stream, |input|::cursor_advance(stream, rest), generation, page, table, stack, remaining - 1u64),
                         next_code == |tokens|::PUNCT_BASE + |punctuation|::PUNCT_RIGHT_PAREN ->
@@ -1111,7 +1136,8 @@ machine parse_delegation_args(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine take_crash(
@@ -1126,14 +1152,15 @@ machine take_crash(
     stack: @mutable |refs|::Stack,
     index: u32
 ) -> Step
-    crashes? Trap {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    crashes? Trap
+{
+    let outcome: Step = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
         |input|::IdentifierResult::Taken { rest,.. } -> {
             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let spelling: @[u8] = |text|::spelling(source, name);
             let cause: u32 = |effects|::classify_crash_cause(spelling);
-            transition {
+            match {
                 |keywords|::lexeme_equals(spelling, "none") -> Step::Invalid { issue: Issue::RetiredCrashNone, at: cursor },
                 cause == |effects|::CRASH_CAUSE_UNKNOWN -> Step::Invalid { issue: Issue::UnknownCause { name: name }, at: rest },
                 _ -> {
@@ -1145,7 +1172,7 @@ machine take_crash(
                         stream,
                         after_from
                     ));
-                    transition {
+                    match {
                         !is_delegation -> Step::Taken {
                                 kind: |syntax|::ClauseKind::Crashes { cause: cause, modality: mode },
                                 rest: rest
@@ -1157,7 +1184,7 @@ machine take_crash(
                                 true -> |syntax|::DELEGATED_AXIS_CRASH_TRAP,
                                 false -> |syntax|::DELEGATED_AXIS_CRASH_ABORT
                             };
-                            transition |input|::take_identifier(stream, after_from, generation) {
+                            match |input|::take_identifier(stream, after_from, generation) {
                                 |input|::IdentifierResult::Refused { refusal } -> Step::Identifier { refusal: refusal },
                                 |input|::IdentifierResult::Taken { member, rest as after_binder } -> {
                                     let base: u32 = page.fact_count;
@@ -1176,7 +1203,7 @@ machine take_crash(
                                                 page.facts.length
                                             )
                                     };
-                                    transition args_res {
+                                    match args_res {
                                         |facts|::Result::Incomplete -> Step::Incomplete,
                                         |facts|::Result::Expected { site, code } -> Step::Expected { site: site, code: code },
                                         |facts|::Result::Expression { site, error } -> Step::Expression { site: site, error: error },
@@ -1221,5 +1248,6 @@ machine take_crash(
                 }
             }
         }
-    }
+    };
+    outcome
 }

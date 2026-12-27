@@ -24,8 +24,9 @@ machine subst_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -41,7 +42,8 @@ machine subst_lower_bound(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_strictly_sorted_substs_step(
@@ -50,22 +52,25 @@ machine is_strictly_sorted_substs_step(
 ) -> bool8
     requires index >= 1u64 && index <= rows.length
     reaches none
-    terminates by rows.length - index {
-    transition index < rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index < rows.length {
         false -> true,
         true ->
             match rows[index - 1u64].source_id < rows[index].source_id {
                 true -> is_strictly_sorted_substs_step(rows, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine substs_sorted(
     rows: @[PlaceSubstEntry]
 ) -> bool8
-    reaches none {
-    match rows.length <= 1u64 {
+    reaches none
+{
+    transition rows.length <= 1u64 {
         true -> true,
         false -> is_strictly_sorted_substs_step(rows, 1u64)
     }
@@ -78,14 +83,15 @@ machine subst_shift_right_slice(
 )
     requires position <= current && current < entries.length
     reaches none
-    terminates by current - position {
-    transition current > position {
+    terminates by current - position
+{
+    match current > position {
         true -> {
             entries[current] = entries[current - 1u64];
             subst_shift_right_slice(entries, position, current - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine boundary_subst_insert(
@@ -94,21 +100,22 @@ public machine boundary_subst_insert(
     source_id: u64,
     target_id: u64
 ) -> SubstUpdateResult
-    reaches none {
-    transition byte_length <= entries.length {
+    reaches none
+{
+    let outcome: SubstUpdateResult = match byte_length <= entries.length {
         false -> SubstUpdateResult { ok: false, next_len: byte_length },
         true -> {
-            transition substs_sorted(@entries[0u64..byte_length]) {
+            match substs_sorted(@entries[0u64..byte_length]) {
                 false -> SubstUpdateResult { ok: false, next_len: byte_length },
                 true -> {
                     let position: u64 = subst_lower_bound(@entries[0u64..byte_length], 0u64, byte_length, source_id);
-                    transition position < byte_length && entries[position].source_id == source_id {
+                    match position < byte_length && entries[position].source_id == source_id {
                         true -> {
                             entries[position].target_id = target_id;
                             SubstUpdateResult { ok: true, next_len: byte_length }
                         },
                         false -> {
-                            transition byte_length < entries.length && position <= byte_length {
+                            match byte_length < entries.length && position <= byte_length {
                                 true -> {
                                     subst_shift_right_slice(entries, position, byte_length);
                                     entries[position] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
@@ -121,7 +128,8 @@ public machine boundary_subst_insert(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `boundary_calls.rs::finalize_substitutions`:
@@ -133,14 +141,16 @@ public machine boundary_subst_append(
     source_id: u64,
     target_id: u64
 ) -> SubstUpdateResult
-    reaches none {
-    match byte_length < entries.length {
+    reaches none
+{
+    let outcome: SubstUpdateResult = match byte_length < entries.length {
         true -> {
             entries[byte_length] = PlaceSubstEntry { source_id: source_id, target_id: target_id };
             SubstUpdateResult { ok: true, next_len: byte_length + 1u64 }
         },
         false -> SubstUpdateResult { ok: false, next_len: byte_length }
-    }
+    };
+    outcome
 }
 
 public machine boundary_subst_finalize(
@@ -148,8 +158,9 @@ public machine boundary_subst_finalize(
     byte_length: u64
 ) -> u64
     ensures result <= byte_length
-    reaches none {
-    transition byte_length > 1u64 && byte_length <= entries.length {
+    reaches none
+{
+    let outcome: u64 = match byte_length > 1u64 && byte_length <= entries.length {
         false -> byte_length,
         true ->
             match substs_sorted(@entries[0u64..byte_length]) {
@@ -159,7 +170,8 @@ public machine boundary_subst_finalize(
                     compact_last_wins_subst_slice(entries, byte_length, 1u64, 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine shift_subst_entry_slice(
         rows: @mutable [PlaceSubstEntry],
@@ -168,11 +180,12 @@ public machine boundary_subst_finalize(
     )
         requires slot_index < rows.length
         reaches none
-        terminates by slot_index {
-        transition slot_index > 0u64 {
+        terminates by slot_index
+    {
+        match slot_index > 0u64 {
             true -> {
                 let prev_index: u64 = slot_index - 1u64;
-                transition rows[prev_index].source_id > key.source_id {
+                match rows[prev_index].source_id > key.source_id {
                     true -> {
                         rows[slot_index] = rows[prev_index];
                         shift_subst_entry_slice(rows, key, prev_index)
@@ -185,7 +198,7 @@ public machine boundary_subst_finalize(
             false -> {
                 rows[0u64] = key;
             }
-        }
+        };
     }
 
     machine stable_sort_subst_slice(
@@ -195,15 +208,16 @@ public machine boundary_subst_finalize(
     )
         requires row_index >= 1u64 && row_index <= limit && limit <= rows.length
         reaches none
-        terminates by limit - row_index {
-        transition row_index < limit {
+        terminates by limit - row_index
+    {
+        match row_index < limit {
             true -> {
                 let key: PlaceSubstEntry = rows[row_index];
                 shift_subst_entry_slice(rows, key, row_index);
                 stable_sort_subst_slice(rows, limit, row_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine compact_last_wins_subst_slice(
@@ -215,8 +229,9 @@ public machine boundary_subst_finalize(
         requires write_index >= 1u64 && write_index <= read_index && read_index <= limit && limit <= rows.length
         ensures result <= limit
         reaches none
-        terminates by limit - read_index {
-        transition read_index < limit {
+        terminates by limit - read_index
+    {
+        let outcome: u64 = match read_index < limit {
             false -> write_index,
             true -> {
                 let current: PlaceSubstEntry = rows[read_index];
@@ -231,7 +246,8 @@ public machine boundary_subst_finalize(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -240,8 +256,9 @@ public machine boundary_subst_get(
     byte_length: u64,
     source_id: u64
 ) -> SubstLookup
-    reaches none {
-    match byte_length <= entries.length {
+    reaches none
+{
+    let outcome: SubstLookup = match byte_length <= entries.length {
         true ->
             match substs_sorted(@entries[0u64..byte_length]) {
                 false -> SubstLookup { found: false, target_id: 0u64 },
@@ -260,7 +277,8 @@ public machine boundary_subst_get(
                 }
             },
         false -> SubstLookup { found: false, target_id: 0u64 }
-    }
+    };
+    outcome
 }
 
 public data FrontierClaim [copy] {
@@ -279,22 +297,25 @@ machine is_strictly_sorted_claims_step(
 ) -> bool8
     requires index >= 1u64 && index <= xs.length
     reaches none
-    terminates by xs.length - index {
-    transition index < xs.length {
+    terminates by xs.length - index
+{
+    let outcome: bool8 = match index < xs.length {
         false -> true,
         true ->
             match xs[index - 1u64].id < xs[index].id {
                 true -> is_strictly_sorted_claims_step(xs, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine claims_sorted(
     xs: @[FrontierClaim]
 ) -> bool8
-    reaches none {
-    match xs.length <= 1u64 {
+    reaches none
+{
+    transition xs.length <= 1u64 {
         true -> true,
         false -> is_strictly_sorted_claims_step(xs, 1u64)
     }
@@ -308,8 +329,9 @@ machine claim_lower_bound(
 ) -> u64
     requires lo <= xs.length && span <= xs.length - lo
     reaches none
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> lo,
         false -> {
             let span_m1: u64 = span - 1u64;
@@ -325,7 +347,8 @@ machine claim_lower_bound(
                 false -> lo
             }
         }
-    }
+    };
+    outcome
 }
 
 machine frontier_shift_right(
@@ -335,14 +358,15 @@ machine frontier_shift_right(
 )
     requires insertion <= cursor && cursor < claims.length
     reaches none
-    terminates by cursor - insertion {
-    transition cursor > insertion {
+    terminates by cursor - insertion
+{
+    match cursor > insertion {
         true -> {
             claims[cursor] = claims[cursor - 1u64];
             frontier_shift_right(claims, insertion, cursor - 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine all_matched_flags_loop(
@@ -351,15 +375,17 @@ machine all_matched_flags_loop(
 ) -> bool8
     requires index <= claims.length
     reaches none
-    terminates by claims.length - index {
-    transition index < claims.length {
+    terminates by claims.length - index
+{
+    let outcome: bool8 = match index < claims.length {
         false -> true,
         true ->
             match claims[index].matched {
                 true -> all_matched_flags_loop(claims, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine frontier_register_claim(
@@ -367,15 +393,16 @@ public machine frontier_register_claim(
     byte_length: u64,
     claim_id: u64
 ) -> FrontierRegisterResult
-    reaches none {
-    match byte_length < claims.length {
+    reaches none
+{
+    let outcome: FrontierRegisterResult = match byte_length < claims.length {
         false -> FrontierRegisterResult { ok: false, next_len: byte_length },
         true ->
             match claims_sorted(@claims[..byte_length]) {
                 false -> FrontierRegisterResult { ok: false, next_len: byte_length },
                 true -> {
                     let slot: u64 = claim_lower_bound(@claims[..byte_length], 0u64, byte_length, claim_id);
-                    transition {
+                    match {
                         slot > byte_length -> FrontierRegisterResult { ok: false, next_len: byte_length },
                         slot < byte_length && claims[slot].id == claim_id -> FrontierRegisterResult { ok: false, next_len: byte_length },
                         _ -> {
@@ -386,7 +413,8 @@ public machine frontier_register_claim(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine frontier_consume_claim(
@@ -394,15 +422,16 @@ public machine frontier_consume_claim(
     byte_length: u64,
     claim_id: u64
 ) -> bool8
-    reaches none {
-    match byte_length <= claims.length {
+    reaches none
+{
+    let outcome: bool8 = match byte_length <= claims.length {
         false -> false,
         true ->
             match claims_sorted(@claims[..byte_length]) {
                 false -> false,
                 true -> {
                     let slot: u64 = claim_lower_bound(@claims[..byte_length], 0u64, byte_length, claim_id);
-                    transition {
+                    match {
                         slot >= byte_length -> false,
                         claims[slot].id != claim_id -> false,
                         _ -> {
@@ -413,16 +442,19 @@ public machine frontier_consume_claim(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine frontier_all_matched(
     claims: @[FrontierClaim],
     byte_length: u64
 ) -> bool8
-    reaches none {
-    match byte_length <= claims.length {
+    reaches none
+{
+    let outcome: bool8 = match byte_length <= claims.length {
         false -> false,
         true -> claims_sorted(@claims[..byte_length]) && all_matched_flags_loop(@claims[..byte_length], 0u64)
-    }
+    };
+    outcome
 }

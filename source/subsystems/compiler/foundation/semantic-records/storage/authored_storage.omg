@@ -63,7 +63,7 @@ data OptByteSpan [copy] {
 machine fragment_destination_bytes(
     field_value: AuthoredBitFragment
 ) -> OptByteSpan {
-    match field_value.width == 0u64 || (field_value.container_width_bits % 8u64) != 0u64 || field_value.destination_lsb > field_value.container_width_bits
+    transition field_value.width == 0u64 || (field_value.container_width_bits % 8u64) != 0u64 || field_value.destination_lsb > field_value.container_width_bits
             || field_value.width > field_value.container_width_bits - field_value.destination_lsb {
         true -> OptByteSpan { ok: false, first: 0u64, last: 0u64 },
         false -> OptByteSpan {
@@ -85,21 +85,22 @@ machine fragment_physical_byte(
     little_endian: bool8
 ) -> OptU64 {
     let container_bytes: u64 = field_value.container_width_bits / 8u64;
-    match little_endian {
+    let outcome: OptU64 = match little_endian {
         true -> checked_add_u64(field_value.container_byte_offset, logical),
         false ->
             match logical <= 18446744073709551614u64 && logical + 1u64 <= container_bytes {
                 true -> checked_add_u64(field_value.container_byte_offset, container_bytes - (logical + 1u64)),
                 false -> OptU64 { ok: false, value: 0u64 }
             }
-    }
+    };
+    outcome
 }
 
 machine checked_add_u64(
     left: u64,
     right: u64
 ) -> OptU64 {
-    match left <= 18446744073709551615u64 - right {
+    transition left <= 18446744073709551615u64 - right {
         true -> OptU64 { ok: true, value: left + right },
         false -> OptU64 { ok: false, value: 0u64 }
     }
@@ -108,7 +109,7 @@ machine checked_add_u64(
 machine checked_mul8_u64(
     entry_value: u64
 ) -> OptU64 {
-    match entry_value <= 2305843009213693951u64 {
+    transition entry_value <= 2305843009213693951u64 {
         true -> OptU64 { ok: true, value: entry_value * 8u64 },
         false -> OptU64 { ok: false, value: 0u64 }
     }
@@ -121,7 +122,7 @@ public machine fragment_destination_intervals(
     little_endian: bool8
 ) -> DestIntervals {
     let span: OptByteSpan = fragment_destination_bytes(field_value);
-    match span.ok {
+    transition span.ok {
         false -> invalid_dest_intervals(),
         true -> compute_intervals(field_value, span.first, span.last, little_endian)
     }
@@ -134,10 +135,11 @@ public machine fragment_destination_intervals(
     ) -> DestIntervals {
         let p_first: OptU64 = fragment_physical_byte(field_value, first, little_endian);
         let p_last: OptU64 = fragment_physical_byte(field_value, last, little_endian);
-        match p_first.ok && p_last.ok {
+        let outcome: DestIntervals = match p_first.ok && p_last.ok {
             false -> invalid_dest_intervals(),
             true -> build_ranges(field_value, first, last, little_endian, checked_mul8_u64(p_first.value), checked_mul8_u64(p_last.value))
-        }
+        };
+        outcome
     }
 
     machine build_ranges(
@@ -148,7 +150,7 @@ public machine fragment_destination_intervals(
         fb: OptU64,
         lb: OptU64
     ) -> DestIntervals {
-        match fb.ok && lb.ok {
+        transition fb.ok && lb.ok {
             false -> invalid_dest_intervals(),
             true -> finish_ranges(field_value, first, last, little_endian, fb.value, lb.value)
         }
@@ -164,14 +166,15 @@ public machine fragment_destination_intervals(
     ) -> DestIntervals {
         let bit_off: u64 = field_value.destination_lsb % 8u64;
         let s_add: OptU64 = checked_add_u64(first_byte, bit_off);
-        match s_add.ok {
+        let outcome: DestIntervals = match s_add.ok {
             false -> invalid_dest_intervals(),
             true ->
                 match little_endian || first == last {
                     true -> make_single(s_add.value, field_value.width),
                     false -> make_be_split(field_value, s_add.value, first_byte, last_byte)
                 }
-        }
+        };
+        outcome
     }
 
     machine make_single(
@@ -180,7 +183,7 @@ public machine fragment_destination_intervals(
     ) -> DestIntervals {
         let end_add: OptU64 = checked_add_u64(start, width);
         let third_value: BitInterval = empty_interval();
-        match end_add.ok {
+        transition end_add.ok {
             true -> DestIntervals {
                     ok: true,
                     count: 1u64,
@@ -200,7 +203,7 @@ public machine fragment_destination_intervals(
         first_byte: u64,
         last_byte: u64
     ) -> DestIntervals {
-        match field_value.width > 0u64 && field_value.destination_lsb <= 18446744073709551615u64 - field_value.width && first_byte <= 18446744073709551607u64
+        transition field_value.width > 0u64 && field_value.destination_lsb <= 18446744073709551615u64 - field_value.width && first_byte <= 18446744073709551607u64
                 && last_byte <= 18446744073709551607u64 {
             false -> invalid_dest_intervals(),
             true -> assemble_be(start, first_byte, last_byte, ((field_value.destination_lsb + field_value.width - 1u64) % 8u64) + 1u64)
@@ -213,11 +216,12 @@ public machine fragment_destination_intervals(
         last_byte: u64,
         last_width: u64
     ) -> DestIntervals
-        requires first_byte <= 18446744073709551607u64 && last_byte <= 18446744073709551607u64 && last_width <= 8u64 {
+        requires first_byte <= 18446744073709551607u64 && last_byte <= 18446744073709551607u64 && last_width <= 8u64
+    {
         let i_last: BitInterval = BitInterval { start: last_byte, end: last_byte + last_width };
         let i_first: BitInterval = BitInterval { start: start, end: first_byte + 8u64 };
         let third_value: BitInterval = empty_interval();
-        match last_byte + 8u64 < first_byte {
+        transition last_byte + 8u64 < first_byte {
             true -> DestIntervals {
                     ok: true,
                     count: 3u64,
@@ -238,11 +242,12 @@ public machine fragment_physical_byte_fragments(
     out: @mutable [AuthoredBitFragment],
     position: u64
 ) -> SplitResult
-    requires position <= out.length {
+    requires position <= out.length
+{
     let span: OptByteSpan = fragment_destination_bytes(field_value);
     let p_first: OptU64 = fragment_physical_byte(field_value, span.first, false);
     let src_end: OptU64 = checked_add_u64(field_value.source_lsb, field_value.width);
-    match span.ok && field_value.width > 0u64 && field_value.width <= 65535u64 && (field_value.container_width_bits % 8u64) == 0u64 && field_value.destination_lsb <= field_value.container_width_bits
+    transition span.ok && field_value.width > 0u64 && field_value.width <= 65535u64 && (field_value.container_width_bits % 8u64) == 0u64 && field_value.destination_lsb <= field_value.container_width_bits
             && field_value.width <= field_value.container_width_bits - field_value.destination_lsb && p_first.ok && src_end.ok && span.first <= span.last {
         false -> SplitResult { ok: false, written: 0u64 },
         true -> emit_be_bytes(field_value, span.first, span.last, out, position, 0u64)
@@ -263,8 +268,9 @@ public machine fragment_physical_byte_fragments(
             && field_value.destination_lsb <= field_value.container_width_bits
             && field_value.width <= field_value.container_width_bits - field_value.destination_lsb
             && (field_value.container_width_bits % 8u64) == 0u64
-        terminates by cur_byte - first {
-        match position < out.length {
+        terminates by cur_byte - first
+    {
+        let outcome: SplitResult = match position < out.length {
             false -> SplitResult { ok: false, written: written },
             true -> {
                 let end: u64 = field_value.destination_lsb + field_value.width;
@@ -310,14 +316,15 @@ public machine fragment_physical_byte_fragments(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine fragments_byte_envelope(
     fragments: @[AuthoredBitFragment]
 ) -> ByteEnvelope {
-    match fragments.length == 0u64 {
+    transition fragments.length == 0u64 {
         true -> ByteEnvelope { ok: false, start: 0u64, len: 0u64 },
         false -> scan(fragments, 0u64, 18446744073709551615u64, 0u64)
     }
@@ -329,8 +336,9 @@ public machine fragments_byte_envelope(
         max_end: u64
     ) -> ByteEnvelope
         requires fragment_index <= fragments.length
-        terminates by fragments.length - fragment_index {
-        transition fragment_index < fragments.length {
+        terminates by fragments.length - fragment_index
+    {
+        let outcome: ByteEnvelope = match fragment_index < fragments.length {
             true -> {
                 let field_value: AuthoredBitFragment = fragments[fragment_index];
                 match field_value.container_width_bits == 0u64 || (field_value.container_width_bits % 8u64) != 0u64 {
@@ -360,7 +368,8 @@ public machine fragments_byte_envelope(
                     true -> ByteEnvelope { ok: true, start: min_start, len: max_end - min_start },
                     false -> ByteEnvelope { ok: false, start: 0u64, len: 0u64 }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -376,7 +385,7 @@ public machine validate_authored_bit_fragments_with_scratch(
     starts: @mutable [u64],
     ends: @mutable [u64]
 ) -> bool8 {
-    match fragments.length == 0u64 || fragments.length > MAX_SCRATCH_VALIDATED_FRAGMENTS || fragments.length > starts.length || fragments.length > ends.length {
+    transition fragments.length == 0u64 || fragments.length > MAX_SCRATCH_VALIDATED_FRAGMENTS || fragments.length > starts.length || fragments.length > ends.length {
         true -> false,
         false -> check_and_tile(fragments, source_width, record_size, starts, ends)
     }
@@ -388,12 +397,14 @@ public machine validate_authored_bit_fragments_with_scratch(
         starts: @mutable [u64],
         ends: @mutable [u64]
     ) -> bool8
-        requires fragments.length > 0u64 && fragments.length <= starts.length && fragments.length <= ends.length {
+        requires fragments.length > 0u64 && fragments.length <= starts.length && fragments.length <= ends.length
+    {
         let count: u64 = fragments.length;
-        match collect(fragments, 0u64, source_width, record_size, starts, ends) {
+        let outcome: bool8 = match collect(fragments, 0u64, source_width, record_size, starts, ends) {
             false -> false,
             true -> check_sorted_tiling(starts, ends, count, source_width)
-        }
+        };
+        outcome
     }
 
     machine collect(
@@ -405,8 +416,9 @@ public machine validate_authored_bit_fragments_with_scratch(
         ends: @mutable [u64]
     ) -> bool8
         requires fragment_index <= fragments.length && fragments.length <= starts.length && fragments.length <= ends.length
-        terminates by fragments.length - fragment_index {
-        transition fragment_index < fragments.length {
+        terminates by fragments.length - fragment_index
+    {
+        let outcome: bool8 = match fragment_index < fragments.length {
             true -> {
                 let field_value: AuthoredBitFragment = fragments[fragment_index];
                 let c_end: OptU64 = checked_add_u64(field_value.container_byte_offset, field_value.container_width_bits / 8u64);
@@ -424,7 +436,8 @@ public machine validate_authored_bit_fragments_with_scratch(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     // Sort intervals by `(start, end)` then verify contiguous tiling `[0, source_width)`.
@@ -434,7 +447,8 @@ public machine validate_authored_bit_fragments_with_scratch(
         count: u64,
         source_width: u64
     ) -> bool8
-        requires count > 0u64 && count <= starts.length && count <= ends.length {
+        requires count > 0u64 && count <= starts.length && count <= ends.length
+    {
         sort_intervals_heapsort(starts, ends, count);
         verify_tile(@starts[..], @ends[..], count, 0u64, 0u64, source_width)
     }
@@ -455,15 +469,17 @@ public machine validate_authored_bit_fragments_with_scratch(
         item_index: u64
     ) -> bool8
         requires count <= starts.length && count <= ends.length && item_index >= 1u64 && item_index <= count
-        terminates by count - item_index {
-        match item_index < count {
+        terminates by count - item_index
+    {
+        let outcome: bool8 = match item_index < count {
             false -> true,
             true ->
                 match interval_less_than(starts[item_index], ends[item_index], starts[item_index - 1u64], ends[item_index - 1u64]) {
                     true -> false,
                     false -> intervals_already_sorted(starts, ends, count, item_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine sift_down_interval(
@@ -473,9 +489,10 @@ public machine validate_authored_bit_fragments_with_scratch(
         root_index: u64
     )
         requires heap_size <= starts.length && heap_size <= ends.length && root_index < heap_size
-        terminates by heap_size - root_index {
+        terminates by heap_size - root_index
+    {
         let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-        transition root_index < remaining_after_root {
+        match root_index < remaining_after_root {
             false -> {},
             true -> {
                 let tail_count: u64 = remaining_after_root - root_index;
@@ -490,7 +507,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                     },
                     false -> left_child
                 };
-                transition heap_size - largest_child < heap_size - root_index && interval_less_than(
+                match heap_size - largest_child < heap_size - root_index && interval_less_than(
                         starts[root_index],
                         ends[root_index],
                         starts[largest_child],
@@ -508,7 +525,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                     }
                 }
             }
-        }
+        };
     }
 
     machine heapify_intervals(
@@ -518,7 +535,8 @@ public machine validate_authored_bit_fragments_with_scratch(
         next_cursor: u64
     )
         requires count <= starts.length && count <= ends.length && next_cursor <= count
-        terminates by next_cursor {
+        terminates by next_cursor
+    {
         match next_cursor == 0u64 {
             true -> {},
             false -> {
@@ -526,7 +544,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                 sift_down_interval(starts, ends, count, root_index);
                 heapify_intervals(starts, ends, count, root_index)
             }
-        }
+        };
     }
 
     machine extract_intervals(
@@ -535,7 +553,8 @@ public machine validate_authored_bit_fragments_with_scratch(
         heap_size: u64
     )
         requires heap_size <= starts.length && heap_size <= ends.length
-        terminates by heap_size {
+        terminates by heap_size
+    {
         match heap_size <= 1u64 {
             true -> {},
             false -> {
@@ -549,7 +568,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                 sift_down_interval(starts, ends, last_index, 0u64);
                 extract_intervals(starts, ends, last_index)
             }
-        }
+        };
     }
 
     machine sort_intervals_heapsort(
@@ -557,7 +576,8 @@ public machine validate_authored_bit_fragments_with_scratch(
         ends: @mutable [u64],
         count: u64
     )
-        requires count <= starts.length && count <= ends.length {
+        requires count <= starts.length && count <= ends.length
+    {
         match count <= 1u64 {
             true -> {},
             false ->
@@ -572,7 +592,7 @@ public machine validate_authored_bit_fragments_with_scratch(
                         extract_intervals(starts, ends, count)
                     }
                 }
-        }
+        };
     }
 
     machine verify_tile(
@@ -584,8 +604,9 @@ public machine validate_authored_bit_fragments_with_scratch(
         source_width: u64
     ) -> bool8
         requires count <= starts.length && count <= ends.length && item_index <= count
-        terminates by count - item_index {
-        transition item_index < count {
+        terminates by count - item_index
+    {
+        let outcome: bool8 = match item_index < count {
             true -> {
                 let st: u64 = starts[item_index];
                 let en: u64 = ends[item_index];
@@ -597,6 +618,7 @@ public machine validate_authored_bit_fragments_with_scratch(
             false -> {
                 cursor == source_width
             }
-        }
+        };
+        outcome
     }
 }

@@ -29,14 +29,15 @@ public machine reset(
         terminates by remaining
     {
         let index: u64 = (remaining -| 1) *% 256u64 +% 1u64;
-        transition {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             index >= model.length -> false,
             _ -> {
                 model[index] = 0;
                 roots(model, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -66,11 +67,10 @@ public machine token_context(
     last: u64,
     position: u64
 ) -> u64 {
-    let emitted: u64 = match
-    state.decoding && state.cursor >= 4 {
-        true -> state.cursor - 4, false -> state.cursor
-    }
-    ;
+    let emitted: u64 = match state.decoding && state.cursor >= 4 {
+        true -> state.cursor - 4,
+        false -> state.cursor
+    };
     transition position / 128 > emitted {
         true -> UNIFORM,
         false -> 256u64 +% last
@@ -82,7 +82,7 @@ machine transfer(
     bytes: @mutable [u8]
 ) {
     let index: u64 = state.cursor;
-    transition index >= bytes.length {
+    match index >= bytes.length {
         true -> {
             state.failed = true;
         },
@@ -99,7 +99,7 @@ machine transfer(
             state.low = state.low <<% 8u32;
             state.high = (state.high <<% 8u32) | 255u32;
         }
-    }
+    };
 }
 
 machine normalize(
@@ -109,7 +109,7 @@ machine normalize(
 )
     terminates by remaining
 {
-    transition {
+    match {
         state.failed || (state.low ^ state.high) >= 16777216u32 -> {},
         remaining == 0 -> {
             state.failed = true;
@@ -118,7 +118,7 @@ machine normalize(
             transfer(state, bytes);
             normalize(state, bytes, remaining - 1)
         }
-    }
+    };
 }
 
 public machine finish(
@@ -153,7 +153,7 @@ machine bits(
     terminates by remaining
 {
     let index: u64 = context *% 256u64 +% node;
-    transition {
+    let outcome: u8 = match {
         remaining == 0 -> (node & 255u64) as u8,
         state.failed || context > UNIFORM || index >= model.length || state.low > state.high -> {
             state.failed = true;
@@ -181,11 +181,10 @@ machine bits(
                 false -> ((((width as u64) *% (previous as u64)) >> 12u64) & 4294967295u64) as u32
             };
             let middle: u32 = state.low +% part;
-            let one: bool8 = match
-            state.decoding {
-                true -> state.code > middle, false -> (value & 128u8) != 0u8
-            }
-            ;
+            let one: bool8 = match state.decoding {
+                true -> state.code > middle,
+                false -> (value & 128u8) != 0u8
+            };
             let child: u64 = match one {
                 true -> {
                     state.low = middle +% 1u32;
@@ -201,7 +200,8 @@ machine bits(
             normalize(state, bytes, 4);
             bits(state, model, bytes, context, value <<% 1u8, child, remaining - 1)
         }
-    }
+    };
+    outcome
 }
 
 // A page contains at most 2^20 bytes. Each number has at most three groups.
@@ -213,12 +213,12 @@ public machine number(
     value: u64
 ) -> u64 {
     let first: u8 = group(state, model, bytes, context, value);
-    transition first < 128u8 {
+    let outcome: u64 = match first < 128u8 {
         true -> first as u64,
         false -> {
             let second: u8 = group(state, model, bytes, context +% 1u64, value >> 7u64);
             let prefix: u64 = ((first & 127u8) as u64) | (((second & 127u8) as u64) <<% 7u64);
-            transition {
+            match {
                 second == 0u8 -> {
                     state.failed = true;
                     0u64
@@ -226,7 +226,7 @@ public machine number(
                 second < 128u8 -> prefix,
                 _ -> {
                     let third: u8 = group(state, model, bytes, context +% 2u64, value >> 14u64);
-                    transition third == 0u8 || third >= 128u8 {
+                    match third == 0u8 || third >= 128u8 {
                         true -> {
                             state.failed = true;
                             0u64
@@ -236,7 +236,8 @@ public machine number(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine group(

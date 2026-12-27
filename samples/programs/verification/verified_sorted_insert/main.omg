@@ -346,10 +346,10 @@ machine main(
         requires true {
         let l1: u64 = insert(main, 20, 4, 4, 4);
         let l2: u64 = insert(main, 2, 1, 5, 5);
-        transition l1 == 5 && l2 == 6 && main.live == 6 && sorted(@main.values) == true {
+        match l1 == 5 && l2 == 6 && main.live == 6 && sorted(@main.values) == true {
             true -> attest(main),
             false -> bad(main)
-        }
+        };
     }
 
     machine attest(

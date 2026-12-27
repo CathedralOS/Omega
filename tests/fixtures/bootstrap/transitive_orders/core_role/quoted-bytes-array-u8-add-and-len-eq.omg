@@ -9,7 +9,8 @@ requires p.length == 10, w.length == 10 terminates? {
     transition i < 10 { true -> step(p, w, i), _ -> true }
     machine step(p: @[u8], w: @[u8], i: u64) -> bool8
     requires p.length == 10, w.length == 10, i < 10 terminates? {
-        transition to_lower(p[i]) == w[i] { true -> check_eq(p, w, i + 1), _ -> false }
+        let selected_branch: bool8 = to_lower(p[i]) == w[i];
+        transition selected_branch { true -> check_eq(p, w, i + 1), _ -> false }
     }
 }
 machine is_lock(s: @[u8]) -> bool8 terminates? {
@@ -22,5 +23,5 @@ machine main() -> u8 terminates? {
     let ok2: bool8 = !is_lock("other.lock");
     let ok3: bool8 = !is_lock("short");
     let ok4: bool8 = ext[0] == 101 && ext[4] == 58 && add_edge(223) == 255;
-    match ok1 && ok2 && ok3 && ok4 { true -> 42, _ -> 7 }
+    transition ok1 && ok2 && ok3 && ok4 { true -> 42, _ -> 7 }
 }

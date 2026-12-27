@@ -13,7 +13,7 @@ machine scan_sub(
 }
 
 machine bad_shift(haystack: @[u8], needle: @[u8]) -> u8 {
-    match needle.length < 2u64 || needle.length > haystack.length {
+    transition needle.length < 2u64 || needle.length > haystack.length {
         true -> 0u8,
         false -> scan_sub(haystack, needle, haystack.length - needle.length + 2u64)
     }

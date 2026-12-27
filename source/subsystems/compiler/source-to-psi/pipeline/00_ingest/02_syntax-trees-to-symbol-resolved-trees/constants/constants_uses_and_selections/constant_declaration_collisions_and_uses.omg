@@ -47,8 +47,9 @@ machine find_first_constant_name(
 ) -> u64
     requires low <= high && high <= rows.length
     ensures result <= rows.length
-    terminates by high - low {
-    transition low >= high {
+    terminates by high - low
+{
+    let outcome: u64 = match low >= high {
         true -> low,
         false -> {
             let middle: u64 = low + ((high - low) / 2u64);
@@ -67,7 +68,8 @@ machine find_first_constant_name(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_first_namespace_target(
@@ -78,8 +80,9 @@ machine find_first_namespace_target(
 ) -> u64
     requires low <= high && high <= rows.length
     ensures result <= rows.length
-    terminates by high - low {
-    transition low >= high {
+    terminates by high - low
+{
+    let outcome: u64 = match low >= high {
         true -> low,
         false -> {
             let middle: u64 = low + ((high - low) / 2u64);
@@ -98,7 +101,8 @@ machine find_first_namespace_target(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_earlier_duplicate_in_name_run(
@@ -110,8 +114,9 @@ machine has_earlier_duplicate_in_name_run(
     scope_identifier: u32
 ) -> bool8
     requires candidate_index <= sorted_constants.length
-    terminates by sorted_constants.length - candidate_index {
-    transition candidate_index >= sorted_constants.length {
+    terminates by sorted_constants.length - candidate_index
+{
+    let outcome: bool8 = match candidate_index >= sorted_constants.length {
         true -> false,
         false -> {
             let row: SortedConstantDeclarationRow = sorted_constants[candidate_index];
@@ -134,7 +139,8 @@ machine has_earlier_duplicate_in_name_run(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_colliding_namespace_target_in_run(
@@ -145,8 +151,9 @@ machine has_colliding_namespace_target_in_run(
     scope_identifier: u32
 ) -> bool8
     requires candidate_index <= sorted_targets.length
-    terminates by sorted_targets.length - candidate_index {
-    transition candidate_index >= sorted_targets.length {
+    terminates by sorted_targets.length - candidate_index
+{
+    let outcome: bool8 = match candidate_index >= sorted_targets.length {
         true -> false,
         false -> {
             let row: SortedNamespaceTargetRow = sorted_targets[candidate_index];
@@ -168,7 +175,8 @@ machine has_colliding_namespace_target_in_run(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Validate a single constant declaration against sorted constant and namespace-target
@@ -187,7 +195,7 @@ public machine classify_constant_declaration_collision(
         declaration.package_identifier,
         declaration.scope_identifier
     );
-    match duplicate_found {
+    let outcome: u32 = match duplicate_found {
         true -> COLLISION_DUPLICATE_CONST,
         false ->
             match declaration.is_type_scoped {
@@ -211,14 +219,15 @@ public machine classify_constant_declaration_collision(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Validate visibility and retained initializer custody for a resolved constant use site.
 public machine validate_constant_use_custody(
     input: ConstantUseCheckInput
 ) -> u32 {
-    match input.has_retained_declaration {
+    let outcome: u32 = match input.has_retained_declaration {
         false -> CONSTANT_USE_MISSING_DECLARATION,
         true -> {
             let private_cross_package: bool8 = (input.declaration_is_public == false) && (input.same_source_package == false);
@@ -234,5 +243,6 @@ public machine validate_constant_use_custody(
                 }
             }
         }
-    }
+    };
+    outcome
 }

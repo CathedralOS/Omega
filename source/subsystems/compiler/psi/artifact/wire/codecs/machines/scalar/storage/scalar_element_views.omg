@@ -21,20 +21,21 @@ public machine view_field_type(
 public machine view_scalar_type(
     home: |local_records|::Place
 ) -> |scalar|::ScalarType {
-    match home.view_element.tag != 0 {
+    let outcome: |scalar|::ScalarType = match home.view_element.tag != 0 {
         true -> {
             mutable carrier: |scalar|::ScalarType = |scalar|::admitted_type(home.view_element);
             carrier.qualifications = home.view_qualifications;
             carrier
         },
         false -> |scalar|::unsigned_type(8)
-    }
+    };
+    outcome
 }
 
 public machine view_stride(
     scalar: |scalar|::ScalarType
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         |scalar|::is_boolean(scalar) -> 1,
         |scalar|::is_float(scalar) -> (scalar.width / 8u16) as u64,
         !|scalar|::fixed_integer(scalar) -> 0,
@@ -43,7 +44,8 @@ public machine view_stride(
         scalar.width <= 32 -> 4,
         scalar.width <= 64 -> 8,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 // Keep the array source for dominance checking even at zero extent.
@@ -72,11 +74,11 @@ public machine read_collection(
         }
     };
     let place: u64 = source.place;
-    transition {
+    let outcome: bool8 = match {
         !source_ok || place == 0 || place > locals.count || place > locals.slots.length -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
-            transition {
+            match {
                 !home.live -> false,
                 home.byte_literal && locals.closed && !|sets|::contains (locals.copies, place) -> false,
                 !element_view_read && source.access == |tags|::ACCESS_MUTABLE_BORROW && !(home.byte_view && home.view_mutable) -> false,
@@ -87,18 +89,18 @@ public machine read_collection(
                     mutable element_path: |places|::StructuralPathList;
                     let path_ok: bool8 = index.status == |err|::CODEC_OK && length.status == |err|::CODEC_OK && obligation.status == |err|::CODEC_OK
                         && |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path) == |err|::CODEC_OK;
-                    transition {
+                    match {
                         !home.byte_view || home.count != 2 || home.view_field_count == 0 || home.view_stride == 0 || home.view_stride > 512 -> false,
                         !path_ok || length.value == index.value -> false,
                         element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
                         _ -> {
                             let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
-                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                            match field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
                                 false -> false,
                                 true -> {
                                     let field: |local_records|::ViewField = locals.view_fields[field_slot];
                                     let expected: |scalar|::ScalarType = view_field_type(field);
-                                    transition {
+                                    match {
                                         field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size -> false,
                                         !|scalar|::same_qualified_type(operation.result.scalar_type, expected) -> false,
                                         _ -> {
@@ -129,7 +131,7 @@ public machine read_collection(
                         true -> view_scalar_type(home),
                         false -> |scalar|::unsigned_type(8)
                     };
-                    transition {
+                    match {
                         !home.byte_view || home.count != 2 || home.view_field_count != 0 || view_stride(expected) == 0 || !|scalar|::same_qualified_type(operation.result.scalar_type, expected) ->
                             false,
                         !element_view_read && !|scalar|::same_qualified_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
@@ -163,7 +165,7 @@ public machine read_collection(
                 },
                 operation.kind == |structural|::OP_FIXED_ARRAY_LENGTH && source.path.len != 0 -> {
                     let member: |local_records|::Member = |local_records|::copy_member(locals, place, @source.path);
-                    transition home.live && !home.byte_view && member.storage != 0 && member.array_rank == 1 && (member.array_dims[0] as u64) > 0 {
+                    match home.live && !home.byte_view && member.storage != 0 && member.array_rank == 1 && (member.array_dims[0] as u64) > 0 {
                         false -> false,
                         true -> {
                             cursor_position.offset = reader.offset;
@@ -188,7 +190,8 @@ public machine read_collection(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_byte_equal(
@@ -220,7 +223,7 @@ public machine read_byte_equal(
     let right_length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
     let left_place: u64 = left_source.place;
     let right_place: u64 = right_source.place;
-    transition {
+    let outcome: bool8 = match {
         !left_ok || !right_ok || left_place == 0 || left_place > locals.count || left_place > locals.slots.length || right_place == 0 || right_place > locals.count || right_place > locals.slots.length ->
             false,
         !|scalar|::is_boolean(op.result.scalar_type) -> false,
@@ -232,7 +235,7 @@ public machine read_byte_equal(
                 || |sets|::contains (locals.copies, left_place)) && |scalar|::same_type(view_scalar_type(left_home), |scalar|::unsigned_type(8));
             let right_valid: bool8 = right_home.live && right_home.byte_view && right_home.count == 2 && (!right_home.byte_literal || !locals.closed
                 || |sets|::contains (locals.copies, right_place)) && |scalar|::same_type(view_scalar_type(right_home), |scalar|::unsigned_type(8));
-            transition !left_valid || !right_valid {
+            match !left_valid || !right_valid {
                 true -> false,
                 false -> {
                     pos.offset = reader.offset;
@@ -247,7 +250,8 @@ public machine read_byte_equal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine read_byte_predicate(
@@ -268,14 +272,14 @@ public machine read_byte_predicate(
         @mutable source
     ) == |err|::CODEC_OK && source.access == |tags|::ACCESS_SHARED_BORROW && source.path.len == 0;
     let place: u64 = source.place;
-    transition {
+    let outcome: bool8 = match {
         !source_ok || place == 0 || place > locals.count || place > locals.slots.length -> false,
         !|scalar|::is_boolean(operation.result.scalar_type) -> false,
         _ -> {
             let home: |local_records|::Place = locals.slots[place - 1];
             let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let predicate: |wire|::ReadU8Result = |wire|::read_u8(@mutable reader, bytes);
-            transition {
+            match {
                 !home.live || !home.byte_view || home.count != 2 -> false,
                 home.byte_literal && locals.closed && !|sets|::contains (locals.copies, place) -> false,
                 !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8)) -> false,
@@ -294,7 +298,8 @@ public machine read_byte_predicate(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes `ByteSequenceEqual` (wire tag 105): two `mode == 2` byte-sequence
@@ -321,7 +326,7 @@ public machine write_element_view(
         _ -> |places|::decode_structural_path(@mutable reader, bytes, @mutable element_path)
     };
     let place: u64 = destination.place;
-    transition {
+    let outcome: bool8 = match {
         (operation.kind != |structural|::OP_ELEMENT_VIEW_WRITE && !byte_write) || operation.result.id != 0 || !|scalar|::same_type(operation.result.scalar_type, |scalar|::unit_result_type()) ->
             false,
         path_status != |err|::CODEC_OK || destination.access != |tags|::ACCESS_MUTABLE_BORROW || destination.path.len != 0 -> false,
@@ -332,22 +337,22 @@ public machine write_element_view(
             let value: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let length: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
             let obligation: |wire|::ReadU64Result = |wire|::read_id(@mutable reader, bytes);
-            transition {
+            match {
                 !home.live || !home.byte_view || !home.view_mutable || home.count != 2 -> false,
                 byte_write && (home.view_field_count != 0 || !|scalar|::same_type(view_scalar_type(home), |scalar|::unsigned_type(8))) -> false,
                 index.status != |err|::CODEC_OK || value.status != |err|::CODEC_OK || length.status != |err|::CODEC_OK || obligation.status != |err|::CODEC_OK || length.value == index.value ->
                     false,
                 home.view_field_count > 0 -> {
-                    transition {
+                    match {
                         element_path.len == 0 || element_path.len > |local_records|::VIEW_FIELD_MAX_DEPTH -> false,
                         home.view_stride == 0 || home.view_stride > 512 -> false,
                         _ -> {
                             let field_slot: u64 = |local_records|::find_view_field_path(locals, home, @element_path);
-                            transition field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
+                            match field_slot < locals.view_field_count && field_slot < locals.view_fields.length {
                                 false -> false,
                                 true -> {
                                     let field: |local_records|::ViewField = locals.view_fields[field_slot];
-                                    transition field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size {
+                                    match field.byte_size == 0 || field.byte_size > 8 || field.byte_offset > home.view_stride -| field.byte_size {
                                         true -> false,
                                         false -> {
                                             cursor_position.offset = reader.offset;
@@ -373,7 +378,7 @@ public machine write_element_view(
                 },
                 _ -> {
                     let stride: u64 = view_stride(view_scalar_type(home));
-                    transition element_path.len != 0 || stride == 0 {
+                    match element_path.len != 0 || stride == 0 {
                         true -> false,
                         false -> {
                             cursor_position.offset = reader.offset;
@@ -397,5 +402,6 @@ public machine write_element_view(
                 }
             }
         }
-    }
+    };
+    outcome
 }

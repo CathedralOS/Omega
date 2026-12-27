@@ -21,14 +21,15 @@ public machine encode_structural_path_segment(
     scalar: @[u8],
     out: @mutable [u8]
 ) -> |bytes|::WriteResult {
-    match segment {
+    let outcome: |bytes|::WriteResult = match segment {
         StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> view(structural_type, stored_scalar, scalar, out),
         _ ->
             match scalar.length == 0u64 {
                 true -> fixed(segment, out),
                 false -> |bytes|::WriteResult { .. }
             }
-    }
+    };
+    outcome
 }
 
 machine fixed(
@@ -36,7 +37,7 @@ machine fixed(
     out: @mutable [u8]
 ) -> |bytes|::WriteResult {
     let invalid: |bytes|::WriteResult = |bytes|::WriteResult { .. };
-    match segment {
+    let outcome: |bytes|::WriteResult = match segment {
         StructuralPathSegment::Field { index } ->
             match out.length >= 5u64 {
                 false -> invalid,
@@ -58,7 +59,8 @@ machine fixed(
                 false -> invalid
             },
         StructuralPathSegment::RepresentationView { structural_type, stored_scalar } -> invalid
-    }
+    };
+    outcome
 }
 
 machine pair(
@@ -67,7 +69,7 @@ machine pair(
     right: u64,
     out: @mutable [u8]
 ) -> |bytes|::WriteResult {
-    match out.length >= 17u64 {
+    let outcome: |bytes|::WriteResult = match out.length >= 17u64 {
         false -> |bytes|::WriteResult { .. },
         true -> {
             out[0u64] = tag;
@@ -77,7 +79,8 @@ machine pair(
                 false -> first
             }
         }
-    }
+    };
+    outcome
 }
 
 machine view(
@@ -86,13 +89,13 @@ machine view(
     scalar: @[u8],
     out: @mutable [u8]
 ) -> |bytes|::WriteResult {
-    transition {
+    let outcome: |bytes|::WriteResult = match {
         id == 0u64 || (!present && scalar.length != 0u64) -> |bytes|::WriteResult { .. },
         out.length < 10u64 || scalar.length > out.length - 10u64 -> |bytes|::WriteResult { .. },
         _ -> {
             out[0u64] = |path|::SEG_TAG_REPRESENTATION_VIEW;
             let identity: |bytes|::WriteResult = |bytes|::write_u64(out, 1u64, id);
-            transition identity.ok {
+            match identity.ok {
                 false -> identity,
                 true -> {
                     out[9u64] = present as u8;
@@ -100,5 +103,6 @@ machine view(
                 }
             }
         }
-    }
+    };
+    outcome
 }

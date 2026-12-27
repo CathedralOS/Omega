@@ -18,10 +18,10 @@ machine required_bytes(
 
 machine main()
     crashes? Trap {
-    transition required_bytes() == 224 {
+    match required_bytes() == 224 {
         true -> done(),
         _ -> wrong()
-    }
+    };
 
     machine done() {
     }

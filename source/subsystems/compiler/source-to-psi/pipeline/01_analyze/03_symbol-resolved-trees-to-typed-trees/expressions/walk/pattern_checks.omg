@@ -32,7 +32,7 @@ machine check_pattern(
     let entry: |trees|::PatternEntry = |trees|::pattern_at(tables, terminal, work.index as u64);
     let original: |rel|::PageHandle = work.handle;
     let at: u64 = |saved_subjects|::slot(original, 0);
-    transition entry.found && at < tables.expressions.count && at < tables.expressions.spans.length {
+    match entry.found && at < tables.expressions.count && at < tables.expressions.spans.length {
         false -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0),
         true -> {
             let span: |rel|::SyntaxSpan = |exprs|::expr_spans_get(@tables.expressions, at).span;
@@ -122,7 +122,7 @@ machine check_pattern(
                 |exprs|::MatchPattern::Wildcard -> {}
             };
         }
-    }
+    };
 }
 
 machine check_destructure(
@@ -150,7 +150,7 @@ machine check_destructure(
         false -> |type_declarations|::lower_type_reference(tables, resolved, pattern.application_type, typed)
     };
     let limit: u64 = resolved.symbol_count as u64;
-    transition {
+    match {
         unwrapped_subject != expected || !|saved_subjects|::matches(typed, unwrapped_subject, owner) ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, span.start as u64, span.end as u64, expected, unwrapped_subject),
         limit > |rside|::MAX_SYMBOLS -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, span.start as u64, span.end as u64, 0, 0),
@@ -159,7 +159,7 @@ machine check_destructure(
             select(source, @tables.expressions, resolved, pattern.fields, owner, 0, typed);
             |records|::check_field_coverage(resolved, owner, pattern.has_rest, span.start as u64, span.end as u64, 0, limit, typed)
         }
-    }
+    };
 
     machine select(
         source: @|spelling_pool|::StringPool,
@@ -171,9 +171,10 @@ machine check_destructure(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= fields.count
-        terminates by fields.count - offset {
+        terminates by fields.count - offset
+    {
         let id: u64 = |saved_subjects|::slot(fields.start, offset);
-        transition {
+        match {
             offset == fields.count || !|tside|::is_ok(typed) -> {},
             id < table.match_field_count as u64 && id < table.match_fields.length -> {
                 let field: |exprs|::TableMatchField = |exprs|::expr_match_fields_get(table, id);
@@ -199,7 +200,7 @@ machine check_destructure(
                 select(source, table, resolved, fields, owner, offset + 1, typed)
             },
             _ -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0)
-        }
+        };
     }
 
     machine check_field_binding(
@@ -216,7 +217,7 @@ machine check_destructure(
                 |type_declarations|::check_callable_binding_collision(resolved, bind_sym, field_ty, span, typed);
             },
             false -> {}
-        }
+        };
     }
 
     machine find_pattern_binding_symbol(
@@ -239,15 +240,17 @@ machine check_destructure(
             limit: u64
         ) -> u32
             requires index <= limit && limit <= |rside|::MAX_SYMBOLS && limit <= decl_indices.length && limit <= kinds.length
-            terminates by limit - index {
-            transition index == limit {
+            terminates by limit - index
+        {
+            let outcome: u32 = match index == limit {
                 true -> |rside|::SYMBOL_NONE,
                 false ->
                     match decl_indices[index] == decl_slot && kinds[index] == |rside|::KIND_PATTERN_BINDING {
                         true -> (index as u32) + 1u32,
                         false -> scan_binding(decl_indices, kinds, decl_slot, index + 1u64, limit)
                     }
-            }
+            };
+            outcome
         }
     }
 }
@@ -264,7 +267,7 @@ machine unify_match_arms(
     let first: u64 = expression.arms.start.arena_index as u64;
     let count: u64 = expression.arms.count as u64;
     let generic_expected: bool8 = |tside|::type_kind(@typed.pool, expected_type) == |tside|::TY_KIND_GENERIC_PARAM;
-    transition {
+    let outcome: u32 = match {
         count == 0 -> |tside|::TYPE_UNIT,
         first > 0 && first <= tables.expressions.arms.length && count <= tables.expressions.arms.length - (first - 1) ->
             join_arms(tables, resolved, first - 1, 0, count, |tside|::TYPE_NONE, true, generic_expected, expected_type, typed),
@@ -272,7 +275,8 @@ machine unify_match_arms(
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, 0, 0);
             |tside|::TYPE_NONE
         }
-    }
+    };
+    outcome
 
     // Earlier fresh-truth arms stay TYPE_BOOL until a concrete boolean carrier arrives.
     machine promote_deferred_truth(
@@ -285,14 +289,15 @@ machine unify_match_arms(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires cursor <= limit && base <= tables.expressions.arms.length
-        terminates by limit - cursor {
-        transition cursor < limit && cursor < tables.expressions.arms.length - base {
+        terminates by limit - cursor
+    {
+        match cursor < limit && cursor < tables.expressions.arms.length - base {
             true -> {
                 _ = |destinations|::case_destination_type(tables, resolved, |exprs|::expr_arms_get(@tables.expressions, base + cursor).value, target, typed);
                 promote_deferred_truth(tables, resolved, base, cursor + 1u64, limit, target, typed)
             },
             false -> {}
-        }
+        };
     }
 
     machine join_arms(
@@ -308,8 +313,9 @@ machine unify_match_arms(
         typed: @mutable |tside|::TypedSyntaxSideTable
     ) -> u32
         requires offset <= count && base <= tables.expressions.arms.length && count <= tables.expressions.arms.length - base
-        terminates by count - offset {
-        transition offset < count && |tside|::is_ok(typed) {
+        terminates by count - offset
+    {
+        let outcome: u32 = match offset < count && |tside|::is_ok(typed) {
             true -> {
                 let arm_value: |rel|::PageHandle = |exprs|::expr_arms_get(@tables.expressions, base + offset).value;
                 let candidate: u32 = |destinations|::case_destination_type(tables, resolved, arm_value, expected_type, typed);
@@ -357,6 +363,7 @@ machine unify_match_arms(
                     true -> expected_type,
                     false -> joined_type
                 }
-        }
+        };
+        outcome
     }
 }

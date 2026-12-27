@@ -117,7 +117,7 @@ public machine stage_native_or_wasm_test(
     has_checked_executable: bool8,
     component_inputs_ok: bool8
 ) -> StagedTestOutcome {
-    match has_retained_wasm {
+    let outcome: StagedTestOutcome = match has_retained_wasm {
         true ->
             StagedTestOutcome {
                 engine_status: |ra|::ENGINE_OK,
@@ -167,7 +167,8 @@ public machine stage_native_or_wasm_test(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `native.rs::capture` budget & stream overflow checks.
@@ -176,7 +177,7 @@ public machine validate_native_capture_budget(
     observed_stdout_bytes: u64,
     observed_stderr_bytes: u64
 ) -> u8 {
-    match budget.stdout_bytes == 0u64 || budget.stderr_bytes == 0u64 || budget.combined_output_bytes == 0u64 {
+    let outcome: u8 = match budget.stdout_bytes == 0u64 || budget.stderr_bytes == 0u64 || budget.combined_output_bytes == 0u64 {
         true -> |es|::CAPTURE_ERR_INVALID_LIMITS,
         false ->
             match observed_stdout_bytes > budget.stdout_bytes || observed_stderr_bytes > budget.stderr_bytes {
@@ -187,7 +188,8 @@ public machine validate_native_capture_budget(
                         false -> |es|::CAPTURE_ERR_NONE
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `native.rs::{execute, capture}` result assessment into a bounded observation.
@@ -202,7 +204,7 @@ public machine assess_native_capture_outcome(
     exit_code: i32,
     declared_file_count: u64
 ) -> NativeCaptureAssessment {
-    match staged.engine_status != |ra|::ENGINE_OK || staged.staged_kind != STAGED_KIND_NATIVE {
+    let outcome: NativeCaptureAssessment = match staged.engine_status != |ra|::ENGINE_OK || staged.staged_kind != STAGED_KIND_NATIVE {
         true ->
             NativeCaptureAssessment {
                 engine_status: match staged.engine_status == |ra|::ENGINE_OK {
@@ -279,7 +281,8 @@ public machine assess_native_capture_outcome(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -319,7 +322,7 @@ public machine resolve_psi_artifact_source(
     preloaded_shared_ok: bool8,
     reload_ok: bool8
 ) -> ResolvedPsiExecution {
-    match !has_prepared {
+    let outcome: ResolvedPsiExecution = match !has_prepared {
         true ->
             ResolvedPsiExecution {
                 engine_status: |ra|::ENGINE_FAILED,
@@ -453,7 +456,8 @@ public machine resolve_psi_artifact_source(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `psi.rs::contains_sorted_file_path` (binary search over sorted keys).
@@ -461,15 +465,16 @@ public machine contains_sorted_path_key(
     sorted_keys: @[u64],
     target_key: u64
 ) -> bool8 {
-    match is_non_decreasing(sorted_keys) {
+    let outcome: bool8 = match is_non_decreasing(sorted_keys) {
         false -> false,
         true -> binary_search(sorted_keys, target_key, 0u64, sorted_keys.length)
-    }
+    };
+    outcome
 
     machine is_non_decreasing(
         keys: @[u64]
     ) -> bool8 {
-        match keys.length <= 1u64 {
+        transition keys.length <= 1u64 {
             true -> true,
             false -> step(keys, 1u64)
         }
@@ -479,15 +484,17 @@ public machine contains_sorted_path_key(
             index: u64
         ) -> bool8
             requires index >= 1u64 && index <= xs.length
-            terminates by xs.length - index {
-            match index < xs.length {
+            terminates by xs.length - index
+        {
+            let outcome: bool8 = match index < xs.length {
                 false -> true,
                 true ->
                     match xs[index] < xs[index - 1u64] {
                         true -> false,
                         false -> step(xs, index + 1u64)
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -498,8 +505,9 @@ public machine contains_sorted_path_key(
         high: u64
     ) -> bool8
         requires low <= high && high <= keys.length
-        terminates by high - low {
-        match low < high {
+        terminates by high - low
+    {
+        let outcome: bool8 = match low < high {
             false -> false,
             true -> {
                 let midpoint: u64 = low + (high - low) / 2u64;
@@ -523,7 +531,8 @@ public machine contains_sorted_path_key(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -541,7 +550,7 @@ public machine discover_wasmtime_candidate(
     path_entry_exists: @[bool8],
     default_path_exists: bool8
 ) -> WasmtimeDiscoveryOutcome {
-    match env_bin_non_empty {
+    let outcome: WasmtimeDiscoveryOutcome = match env_bin_non_empty {
         true ->
             match env_bin_exists {
                 true -> WasmtimeDiscoveryOutcome {
@@ -556,7 +565,8 @@ public machine discover_wasmtime_candidate(
                     }
             },
         false -> scan_path_entries(path_entry_exists, 0u64, default_path_exists)
-    }
+    };
+    outcome
 
     machine scan_path_entries(
         entries: @[bool8],
@@ -564,8 +574,9 @@ public machine discover_wasmtime_candidate(
         has_default: bool8
     ) -> WasmtimeDiscoveryOutcome
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        match entry_index < entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: WasmtimeDiscoveryOutcome = match entry_index < entries.length {
             true ->
                 match entries[entry_index] {
                     true -> WasmtimeDiscoveryOutcome {
@@ -589,7 +600,8 @@ public machine discover_wasmtime_candidate(
                             matched_path_index: 0u64
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -609,8 +621,9 @@ machine is_valid_utf8_bytes(
         byte_index: u64
     ) -> bool8
         requires byte_index <= slice.length
-        terminates by slice.length - byte_index {
-        match byte_index < slice.length {
+        terminates by slice.length - byte_index
+    {
+        let outcome: bool8 = match byte_index < slice.length {
             false -> true,
             true -> {
                 let b0: u8 = slice[byte_index];
@@ -682,7 +695,8 @@ machine is_valid_utf8_bytes(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -691,7 +705,7 @@ machine is_valid_utf8_bytes(
 public machine validate_wasi_private_relative_path(
     raw_bytes: @[u8]
 ) -> u8 {
-    match !is_valid_utf8_bytes(raw_bytes) {
+    let outcome: u8 = match !is_valid_utf8_bytes(raw_bytes) {
         true -> WASI_PATH_ERR_INVALID_UTF8,
         false ->
             match raw_bytes.length == 0u64 {
@@ -702,7 +716,8 @@ public machine validate_wasi_private_relative_path(
                         false -> scan_segments(raw_bytes, 0u64, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine is_dot_or_dotdot(
         bytes: @[u8],
@@ -710,15 +725,17 @@ public machine validate_wasi_private_relative_path(
         end_offset: u64
     ) -> bool8
         requires start_offset <= end_offset
-        requires end_offset <= bytes.length {
-        match start_offset < bytes.length && end_offset - start_offset == 1u64 {
+        requires end_offset <= bytes.length
+    {
+        let outcome: bool8 = match start_offset < bytes.length && end_offset - start_offset == 1u64 {
             true -> bytes[start_offset] == 46u8,
             false ->
                 match start_offset < bytes.length && bytes.length - start_offset >= 2u64 && end_offset - start_offset == 2u64 {
                     true -> bytes[start_offset] == 46u8 && bytes[start_offset + 1u64] == 46u8,
                     false -> false
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_segments(
@@ -727,8 +744,9 @@ public machine validate_wasi_private_relative_path(
         segment_start: u64
     ) -> u8
         requires segment_start <= byte_index && byte_index <= bytes.length
-        terminates by bytes.length - byte_index {
-        match byte_index >= bytes.length {
+        terminates by bytes.length - byte_index
+    {
+        let outcome: u8 = match byte_index >= bytes.length {
             true ->
                 match byte_index == segment_start || is_dot_or_dotdot(bytes, segment_start, byte_index) {
                     true -> WASI_PATH_ERR_ESCAPES_ROOT,
@@ -749,7 +767,8 @@ public machine validate_wasi_private_relative_path(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -760,10 +779,11 @@ public machine plan_wasmtime_invocation_flags(
     wasm_bytes: @[u8],
     private_filesystem: bool8
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let is_wasi: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_WASI || target_profile == |pw|::TARGET_PROFILE_WASM64_WASI || target_profile == |pw|::TARGET_PROFILE_WASM32_WASI_P2;
     let is_freestanding_wasm: bool8 = target_profile == |pw|::TARGET_PROFILE_WASM32_FREESTANDING || target_profile == |pw|::TARGET_PROFILE_WASM64_FREESTANDING;
-    match is_wasi || is_freestanding_wasm {
+    let outcome: u32 = match is_wasi || is_freestanding_wasm {
         false -> 0u32,
         true -> {
             let base_flags: u32 = WASM_FLAG_BASE_RUN | WASM_FLAG_NO_CACHE | WASM_FLAG_ZERO_RESERVATION | WASM_FLAG_SIMD | WASM_FLAG_CAP_MALLOC_ARENAS;
@@ -793,7 +813,8 @@ public machine plan_wasmtime_invocation_flags(
                 false -> with_argv0
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `wasm.rs:164-171`: combines raw exit status and Wasmtime trap stderr classification.
@@ -802,7 +823,7 @@ public machine reconcile_wasm_observation_status(
     raw_exit_code: i32,
     stderr_bytes: @[u8]
 ) -> WasmObservationStatus {
-    match raw_exit_kind < |ra|::EXIT_OBS_EXITED || raw_exit_kind > |ra|::EXIT_OBS_WASM_TRAP {
+    let outcome: WasmObservationStatus = match raw_exit_kind < |ra|::EXIT_OBS_EXITED || raw_exit_kind > |ra|::EXIT_OBS_WASM_TRAP {
         true ->
             WasmObservationStatus {
                 engine_status: |ra|::ENGINE_FAILED,
@@ -844,5 +865,6 @@ public machine reconcile_wasm_observation_status(
                     }
             }
         }
-    }
+    };
+    outcome
 }

@@ -42,7 +42,7 @@ machine inspect(input: @[u8]) -> u64 {
 }
 machine main() crashes? Trap {
     let bytes: [u8; 3] = [11u8, 29u8, 47u8];
-    transition inspect(@bytes[..]) == 3u64 { true -> {}, false -> { crash Trap; } }
+    match inspect(@bytes[..]) == 3u64 { true -> {}, false -> { crash Trap; } };
 }";
     program::assert_silent_return(source);
     let unselected = source.replace(

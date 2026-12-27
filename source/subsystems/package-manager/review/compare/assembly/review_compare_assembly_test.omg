@@ -10,7 +10,8 @@ public trait ReviewCompareAssemblyTests {
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition (cond) {
         true -> {},
         false -> {
@@ -21,7 +22,8 @@ machine assert_true(
 
 public machine test_candidate_review_validation_and_two_pointer_custody_merge()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unsorted 3 reviews across 2 custodies (pkg 10 Product+Build, pkg 20 Product).
     mutable revs: [|cp|::CandidateReviewRow; 3] = [
         |cp|::CandidateReviewRow {
@@ -111,7 +113,8 @@ public machine test_candidate_review_validation_and_two_pointer_custody_merge()
 
 public machine test_sorted_union_count_and_package_change_assembly()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let old_pkgs: [|pca|::PackageSnapshotRow; 3] = [
         |pca|::PackageSnapshotRow {
             key_id: 10u64,
@@ -206,7 +209,8 @@ public machine test_sorted_union_count_and_package_change_assembly()
 
 public machine test_audit_recommendation_and_source_association_flags()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let old_pkgs: [|pca|::PackageSnapshotRow; 1] = [|pca|::PackageSnapshotRow { key_id: 1u64, resolution_id: 10u64, path_hash: 1u64, nav_hash: 1u64, dep_proj_hash: 1u64, occ_context_hash: 1u64, audit_present: false, row_audit_changed: false }];
     let new_assoc: [|pca|::PackageSnapshotRow; 1] = [|pca|::PackageSnapshotRow { key_id: 1u64, resolution_id: 10u64, path_hash: 1u64, nav_hash: 1u64, dep_proj_hash: 99u64, occ_context_hash: 1u64, audit_present: false, row_audit_changed: false }];
     mutable out: [|pca|::PackageChangeSummary; 2];
@@ -222,7 +226,8 @@ public machine test_audit_recommendation_and_source_association_flags()
 
 public machine test_fail_closed_review_compare_assembly()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. Unknown review purpose (>= 2) fails closed instead of falling through to PURPOSE_BUILD.
     mutable bad_purpose_revs: [|cp|::CandidateReviewRow; 1] = [|cp|::CandidateReviewRow { key_id: 10u64, purpose: 2u64, policy_owner_id: 10u64, context_target_id: 2u64, policy_target_id: 2u64, has_exec_profile: true, exec_profile_id: 2u64, resolution_id: 100u64, in_roster: true }];
     mutable one_cust: [|cp|::CustodyRow; 1] = [|cp|::CustodyRow { key_id: 10u64, resolution_id: 100u64 }];
@@ -320,7 +325,8 @@ public machine test_fail_closed_review_compare_assembly()
 
 public machine test_wired_review_compare_assembly_entrypoints()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable reviews: [|cp|::CandidateReviewRow; 2];
     mutable custodies: [|cp|::CustodyRow; 2];
     let ok_proj: |cp|::ProjectionOutcome = |ep|::assembly_validate_candidate_reviews_in_slice(
@@ -362,8 +368,9 @@ machine init_rev_cust_reverse(
     index: u64
 )
     requires count <= 100u64 && count <= custodies.length && count * 2u64 <= reviews.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let key: u64 = 1000u64 + (count - index);
@@ -399,7 +406,7 @@ machine init_rev_cust_reverse(
             };
             init_rev_cust_reverse(reviews, custodies, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine init_snaps_step(
@@ -410,8 +417,9 @@ machine init_snaps_step(
     index: u64
 )
     requires count <= 100u64 && start_key <= 10000u64 && step <= 10u64 && count <= snaps.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             let key: u64 = start_key + (index * step);
@@ -427,12 +435,13 @@ machine init_snaps_step(
             };
             init_snaps_step(snaps, start_key, step, count, index + 1u64)
         }
-    }
+    };
 }
 
 public machine test_unbounded_review_compare_assembly_above_32()
     satisfies ReviewCompareAssemblyTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. 40 custodies and 80 reviews (> old 16-entry cap & > old 64-step merge cap), reverse-ordered.
     mutable reviews: [|cp|::CandidateReviewRow; 80];
     mutable custodies: [|cp|::CustodyRow; 40];

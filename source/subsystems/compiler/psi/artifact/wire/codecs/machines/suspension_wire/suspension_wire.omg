@@ -84,7 +84,7 @@ public data SuspensionLoanRec [copy] {
 public machine validate_call_target_tag(
     tag: u8
 ) -> u32 {
-    match tag == TARGET_MACHINE || tag == TARGET_BOUNDARY || tag == TARGET_DYNAMIC || tag == TARGET_CALLABLE {
+    transition tag == TARGET_MACHINE || tag == TARGET_BOUNDARY || tag == TARGET_DYNAMIC || tag == TARGET_CALLABLE {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -93,7 +93,7 @@ public machine validate_call_target_tag(
 public machine validate_storage_tag(
     tag: u8
 ) -> u32 {
-    match tag >= STORAGE_PARAMETER && tag <= STORAGE_CALL_ARGUMENT {
+    transition tag >= STORAGE_PARAMETER && tag <= STORAGE_CALL_ARGUMENT {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -102,7 +102,7 @@ public machine validate_storage_tag(
 public machine handle_is_canonical(
     handle: WireHandle
 ) -> bool8 {
-    match handle.slot == 0u32 {
+    transition handle.slot == 0u32 {
         true -> handle.generation == 0u32,
         false -> handle.generation == 1u32
     }
@@ -131,7 +131,7 @@ machine arena_has_span(
     span: WireSpan,
     arena_len: u64
 ) -> bool8 {
-    match span_is_canonical(span) {
+    let outcome: bool8 = match span_is_canonical(span) {
         false -> false,
         true ->
             match span.count == 0u32 {
@@ -146,14 +146,15 @@ machine arena_has_span(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine is_physical_loan(
     occurrences: @[SuspensionLoanRec],
     handle: WireHandle
 ) -> bool8 {
-    match handle.slot == 0u32 || handle.generation != 1u32 {
+    let selected_outcome: bool8 = match handle.slot == 0u32 || handle.generation != 1u32 {
         true -> false,
         false -> {
             let index: u64 = (handle.slot as u64) - 1u64;
@@ -165,7 +166,8 @@ machine is_physical_loan(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // --- Coordinate & invariant validation ---
@@ -176,15 +178,17 @@ machine check_value_links(
     index: u64
 ) -> u32
     requires index <= value_links.length
-    terminates by value_links.length - index {
-    match index >= value_links.length {
+    terminates by value_links.length - index
+{
+    let outcome: u32 = match index >= value_links.length {
         true -> OK,
         false ->
             match is_physical_loan(occurrences, value_links[index]) {
                 false -> ERR_NONCANONICAL,
                 true -> check_value_links(occurrences, value_links, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_supplier_links(
@@ -193,15 +197,17 @@ machine check_supplier_links(
     index: u64
 ) -> u32
     requires index <= supplier_links.length
-    terminates by supplier_links.length - index {
-    match index >= supplier_links.length {
+    terminates by supplier_links.length - index
+{
+    let outcome: u32 = match index >= supplier_links.length {
         true -> OK,
         false ->
             match arena_has_handle(supplier_links[index], occurrences.length) {
                 false -> ERR_NONCANONICAL,
                 true -> check_supplier_links(occurrences, supplier_links, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine check_input_links(
@@ -210,8 +216,9 @@ machine check_input_links(
     index: u64
 ) -> u32
     requires index <= input_links.length
-    terminates by input_links.length - index {
-    match index >= input_links.length {
+    terminates by input_links.length - index
+{
+    let outcome: u32 = match index >= input_links.length {
         true -> OK,
         false -> {
             let handle: WireHandle = input_links[index];
@@ -230,7 +237,8 @@ machine check_input_links(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_single_loan(
@@ -242,7 +250,10 @@ machine validate_single_loan(
     live_values: @[SuspensionLiveValueRec]
 ) -> u32 {
     let parent_ok: bool8 = !handle_is_valid(loan.parent) || is_physical_loan(occurrences, loan.parent);
-    match parent_ok && handle_is_canonical(loan.parent) && arena_has_span(loan.suppliers, supplier_link_count) && arena_has_span(loan.inputs, input_link_count) {
+    let outcome: u32 = match parent_ok && handle_is_canonical(loan.parent) && arena_has_span(loan.suppliers, supplier_link_count) && arena_has_span(
+            loan.inputs,
+            input_link_count
+        ) {
         false -> ERR_NONCANONICAL,
         true ->
             match loan.capture_kind > CAP_DESCRIPTOR_TRANSFER || loan.resource > RES_DESCRIPTOR_TRANSFER || loan.backing_kind > BACK_CAPTURED_INPUT {
@@ -351,7 +362,8 @@ machine validate_single_loan(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_loans_loop(
@@ -363,8 +375,9 @@ machine check_loans_loop(
     index: u64
 ) -> u32
     requires index <= occurrences.length
-    terminates by occurrences.length - index {
-    match index >= occurrences.length {
+    terminates by occurrences.length - index
+{
+    let outcome: u32 = match index >= occurrences.length {
         true -> OK,
         false -> {
             let code: u32 = validate_single_loan(occurrences[index], occurrences, route_seg_count, supplier_link_count, input_link_count, live_values);
@@ -373,7 +386,8 @@ machine check_loans_loop(
                 true -> check_loans_loop(occurrences, route_seg_count, supplier_link_count, input_link_count, live_values, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_live_values_loans(
@@ -382,8 +396,9 @@ machine check_live_values_loans(
     index: u64
 ) -> u32
     requires index <= live_values.length
-    terminates by live_values.length - index {
-    match index >= live_values.length {
+    terminates by live_values.length - index
+{
+    let outcome: u32 = match index >= live_values.length {
         true -> OK,
         false -> {
             let lv: SuspensionLiveValueRec = live_values[index];
@@ -400,7 +415,8 @@ machine check_live_values_loans(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_loan_coordinates(
@@ -412,7 +428,7 @@ public machine validate_loan_coordinates(
     live_values: @[SuspensionLiveValueRec]
 ) -> u32 {
     // Fast path: view-free plan with empty loan tables.
-    match occurrences.length == 0u64 && value_links.length == 0u64 && supplier_links.length == 0u64 && input_links.length == 0u64 {
+    let outcome: u32 = match occurrences.length == 0u64 && value_links.length == 0u64 && supplier_links.length == 0u64 && input_links.length == 0u64 {
         true -> check_live_values_loans(live_values, 0u64, 0u64),
         false -> {
             let c0: u32 = check_value_links(occurrences, value_links, 0u64);
@@ -439,5 +455,6 @@ public machine validate_loan_coordinates(
                 }
             }
         }
-    }
+    };
+    outcome
 }

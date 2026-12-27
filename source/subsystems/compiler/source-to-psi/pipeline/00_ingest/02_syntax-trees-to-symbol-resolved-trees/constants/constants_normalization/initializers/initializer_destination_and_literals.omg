@@ -70,7 +70,7 @@ public data DestinationWalkResult [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -91,7 +91,7 @@ machine compute_step_budget(
     };
     let worst_pushes: u64 = capped_nodes * (capped_stack + 1u64);
     let max_u64: u64 = 18446744073709551615u64;
-    match initial_depth <= max_u64 - worst_pushes {
+    transition initial_depth <= max_u64 - worst_pushes {
         true -> initial_depth + worst_pushes,
         false -> max_u64
     }
@@ -106,7 +106,7 @@ machine sat_inc_u64(
     value: u64
 ) -> u64 {
     let max_u64: u64 = 18446744073709551615u64;
-    match value < max_u64 {
+    transition value < max_u64 {
         true -> value + 1u64,
         false -> max_u64
     }
@@ -119,15 +119,17 @@ machine push_literal_child_nodes(
     work_stack: @mutable [u32],
     stack_depth: u64
 ) -> PushDepthResult
-    terminates by child_remaining {
-    match {
+    terminates by child_remaining
+{
+    let outcome: PushDepthResult = match {
         child_remaining == 0u64 -> PushDepthResult { ok: true, depth: stack_depth },
         child_offset >= child_indices.length || stack_depth >= work_stack.length -> PushDepthResult { ok: false, depth: stack_depth },
         _ -> {
             work_stack[stack_depth] = child_indices[child_offset];
             push_literal_child_nodes(child_indices, child_offset + 1u64, child_remaining - 1u64, work_stack, stack_depth + 1u64)
         }
-    }
+    };
+    outcome
 }
 
 machine drain_literal_initializer_nodes(
@@ -137,8 +139,9 @@ machine drain_literal_initializer_nodes(
     stack_depth: u64,
     remaining_steps: u64
 ) -> bool8
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match {
         stack_depth == 0u64 -> true,
         remaining_steps == 0u64 || (stack_depth - 1u64) >= work_stack.length -> false,
         _ -> {
@@ -161,7 +164,8 @@ machine drain_literal_initializer_nodes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Iterative work-stack verification that every node in an initializer tree is a
@@ -173,14 +177,15 @@ public machine validate_literal_initializer_tree(
     work_stack: @mutable [u32]
 ) -> bool8 {
     let stack_capacity: u64 = work_stack.length;
-    match (root_node as u64) >= nodes.length || stack_capacity == 0u64 {
+    let outcome: bool8 = match (root_node as u64) >= nodes.length || stack_capacity == 0u64 {
         true -> false,
         false -> {
             work_stack[0u64] = root_node;
             let step_budget: u64 = compute_step_budget(1u64, nodes.length, stack_capacity);
             drain_literal_initializer_nodes(nodes, child_indices, work_stack, 1u64, step_budget)
         }
-    }
+    };
+    outcome
 }
 
 machine find_declared_field_type(
@@ -189,8 +194,9 @@ machine find_declared_field_type(
     remaining_fields: u64,
     target_field_symbol: u32
 ) -> u32
-    terminates by remaining_fields {
-    transition remaining_fields == 0u64 || field_offset >= declared_fields.length {
+    terminates by remaining_fields
+{
+    let outcome: u32 = match remaining_fields == 0u64 || field_offset >= declared_fields.length {
         true -> DESTINATION_ABSENT,
         false -> {
             let row: DeclaredFieldTypeRow = declared_fields[field_offset];
@@ -199,7 +205,8 @@ machine find_declared_field_type(
                 false -> find_declared_field_type(declared_fields, field_offset + 1u64, remaining_fields - 1u64, target_field_symbol)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_destination_array_elements(
@@ -210,8 +217,9 @@ machine push_destination_array_elements(
     work_stack: @mutable [DestinationWorkItem],
     stack_depth: u64
 ) -> PushDepthResult
-    terminates by element_remaining {
-    match {
+    terminates by element_remaining
+{
+    let outcome: PushDepthResult = match {
         element_remaining == 0u64 -> PushDepthResult { ok: true, depth: stack_depth },
         element_offset >= array_element_indices.length || stack_depth >= work_stack.length -> PushDepthResult { ok: false, depth: stack_depth },
         _ -> {
@@ -228,7 +236,8 @@ machine push_destination_array_elements(
                 stack_depth + 1u64
             )
         }
-    }
+    };
+    outcome
 }
 
 machine push_destination_struct_fields(
@@ -241,8 +250,9 @@ machine push_destination_struct_fields(
     work_stack: @mutable [DestinationWorkItem],
     stack_depth: u64
 ) -> PushDepthResult
-    terminates by authored_remaining {
-    match {
+    terminates by authored_remaining
+{
+    let outcome: PushDepthResult = match {
         authored_remaining == 0u64 -> PushDepthResult { ok: true, depth: stack_depth },
         authored_offset >= authored_fields.length -> PushDepthResult { ok: false, depth: stack_depth },
         _ -> {
@@ -279,7 +289,8 @@ machine push_destination_struct_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data DestinationStepState [copy] {
@@ -301,7 +312,7 @@ machine step_destination_nominal_item(
     let nominal_matches: bool8 = destination.type_symbol != DESTINATION_ABSENT && expression_node.actual_type_symbol != DESTINATION_ABSENT && destination.type_symbol == expression_node.actual_type_symbol;
     let declared_start: u64 = destination.field_start as u64;
     let declared_count: u64 = destination.field_count as u64;
-    match {
+    let outcome: DestinationStepState = match {
         !is_nominal_expr -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count },
         !nominal_matches -> DestinationStepState { ok: false, depth: popped_depth, leaf_count: leaf_count },
         expression_node.node_kind != DESTINATION_EXPRESSION_STRUCT -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count },
@@ -320,7 +331,8 @@ machine step_destination_nominal_item(
             );
             DestinationStepState { ok: pushed.ok, depth: pushed.depth, leaf_count: leaf_count }
         }
-    }
+    };
+    outcome
 }
 
 machine step_destination_work_item(
@@ -334,8 +346,9 @@ machine step_destination_work_item(
     popped_depth: u64,
     leaf_count: u64
 ) -> DestinationStepState
-    requires popped_depth < work_stack.length {
-    match {
+    requires popped_depth < work_stack.length
+{
+    let outcome: DestinationStepState = match {
         expression_node.node_kind == DESTINATION_EXPRESSION_NUMERIC -> {
             let next_leaves: u64 = match destination.node_kind == DESTINATION_TYPE_BUILTIN_NUMERIC {
                 true -> sat_inc_u64(leaf_count),
@@ -364,7 +377,8 @@ machine step_destination_work_item(
         destination.node_kind == 3u32 ->
             step_destination_nominal_item(destination, expression_node, declared_fields, authored_fields, work_stack, popped_depth, leaf_count),
         _ -> DestinationStepState { ok: true, depth: popped_depth, leaf_count: leaf_count }
-    }
+    };
+    outcome
 }
 
 machine drain_destination_stack(
@@ -378,8 +392,9 @@ machine drain_destination_stack(
     leaf_count: u64,
     remaining_steps: u64
 ) -> DestinationWalkResult
-    terminates by remaining_steps {
-    match {
+    terminates by remaining_steps
+{
+    let outcome: DestinationWalkResult = match {
         stack_depth == 0u64 -> DestinationWalkResult {
                 carrier_matched: true,
                 collected_numeric_leaf_count: clamp_u64_to_u32(leaf_count)
@@ -432,7 +447,8 @@ machine drain_destination_stack(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Propagate declared destinations into fixed-array elements and struct/variant fields,
@@ -448,7 +464,7 @@ public machine propagate_initializer_destinations(
     work_stack: @mutable [DestinationWorkItem]
 ) -> DestinationWalkResult {
     let stack_capacity: u64 = work_stack.length;
-    match stack_capacity == 0u64 {
+    let outcome: DestinationWalkResult = match stack_capacity == 0u64 {
         true -> DestinationWalkResult { carrier_matched: false, collected_numeric_leaf_count: 0u32 },
         false -> {
             work_stack[0u64] = DestinationWorkItem {
@@ -466,7 +482,8 @@ public machine propagate_initializer_destinations(
             let step_budget: u64 = compute_step_budget(1u64, capped_types + capped_expressions, stack_capacity);
             drain_destination_stack(type_nodes, declared_fields, expressions, array_element_indices, authored_fields, work_stack, 1u64, 0u64, step_budget)
         }
-    }
+    };
+    outcome
 }
 
 // Decide whether an authored name path may select a constant declaration rather

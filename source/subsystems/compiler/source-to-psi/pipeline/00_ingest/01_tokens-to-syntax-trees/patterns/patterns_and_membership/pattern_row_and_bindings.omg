@@ -10,7 +10,7 @@ public machine is_bare_binding_pattern_head(
     head_word: @[u8]
 ) -> bool8 {
     let head: u64 = |tokens|::next_semantic(kinds, 0u64);
-    match |tokens|::code_at(kinds, head) == |tokens|::KIND_IDENTIFIER && head_word.length > 0u64 {
+    let outcome: bool8 = match |tokens|::code_at(kinds, head) == |tokens|::KIND_IDENTIFIER && head_word.length > 0u64 {
         false -> false,
         true -> {
             let rest: u64 = |tokens|::following(kinds, head);
@@ -22,7 +22,8 @@ public machine is_bare_binding_pattern_head(
                 "false"
             )
         }
-    }
+    };
+    outcome
 }
 
 public data MembershipConnector [copy] {

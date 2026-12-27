@@ -38,19 +38,24 @@ machine append(
     action: |values|::MatchFieldAction
 ) -> bool8 {
     let slot: u32 = table.match_field_count;
-    transition slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
+    let outcome: bool8 = match slot < 4294967295u32 && (slot as u64) < table.match_fields.length {
         false -> false,
         true -> {
-            |values|::expr_match_fields_set(table, slot as u64, |values|::TableMatchField {
-                component: |semantics|::PATTERN_COMPONENT_FIELDS,
-                selector: selector,
-                member: member,
-                action: action
-            });
+            |values|::expr_match_fields_set(
+                table,
+                slot as u64,
+                |values|::TableMatchField {
+                    component: |semantics|::PATTERN_COMPONENT_FIELDS,
+                    selector: selector,
+                    member: member,
+                    action: action
+                }
+            );
             table.match_field_count = slot + 1u32;
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine positional(
@@ -71,14 +76,15 @@ public machine positional(
     );
     mutable site: |input|::ParserCursor = opening;
     site.pos = |input|::bounded_pos(parsed.next_pos);
-    transition parsed.status {
+    let outcome: Result = match parsed.status {
         |pos|::POS_OK -> Result::Parsed { rest: site },
         |pos|::POS_ERR_TOO_MANY_COMPONENTS -> Result::Incomplete,
         _ -> Result::Refused {
                 issue: positional_issue(stream, site, parsed.status),
                 site: site
             }
-    }
+    };
+    outcome
 }
 
 public machine positional_issue(
@@ -86,14 +92,15 @@ public machine positional_issue(
     site: |input|::ParserCursor,
     status: u8
 ) -> Issue {
-    match status {
+    let outcome: Issue = match status {
         |pos|::POS_ERR_REST_NOT_LAST -> Issue::PositionRest,
         |pos|::POS_ERR_SINGLE_NAME_NO_COMMA -> Issue::Single,
         |pos|::POS_ERR_DUPLICATE_BINDING -> Issue::Duplicate { name: |tokens|::stream_span(stream, (site.pos as u64)) },
         |pos|::POS_ERR_EXPECTED_COMMA_OR_CLOSE -> Issue::ComponentSeparator,
         |pos|::POS_ERR_EXPECTED_CLOSE -> Issue::MissingComponent,
         _ -> Issue::InvalidComponent
-    }
+    };
+    outcome
 }
 
 public machine named(
@@ -105,10 +112,11 @@ public machine named(
 ) -> Result {
     let first: u64 = table.match_field_count as u64;
     let capacity: u64 = table.match_fields.length;
-    transition |input|::cursor_code(stream, opening) == |input|::PUNCT_LEFT_BRACE {
+    let outcome: Result = match |input|::cursor_code(stream, opening) == |input|::PUNCT_LEFT_BRACE {
         false -> Result::Refused { issue: Issue::MissingBrace, site: opening },
         true -> fields(source, stream, |input|::cursor_advance(stream, opening), generation, table, first, capacity)
-    }
+    };
+    outcome
 }
 
 machine fields(
@@ -120,9 +128,10 @@ machine fields(
     first: u64,
     remaining: u64
 ) -> Result
-    terminates by remaining {
+    terminates by remaining
+{
     let code: u8 = |input|::cursor_code(stream, cursor);
-    transition {
+    let outcome: Result = match {
         code == |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, cursor) },
         code == |pos|::PUNCT_DOT_DOT -> {
             let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -135,7 +144,7 @@ machine fields(
                 |pattern|::location(cursor.source_id, |tokens|::stream_span(stream, (cursor.pos as u64)))
             );
             let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_REST, .. };
-            transition {
+            match {
                 |input|::cursor_code(stream, close) != |input|::PUNCT_RIGHT_BRACE -> Result::Refused { issue: Issue::FieldRest, site: close },
                 !append(table, selector, marker, |values|::MatchFieldAction::Waive) -> Result::Incomplete,
                 _ -> Result::Parsed { rest: |input|::cursor_advance(stream, close) }
@@ -144,9 +153,9 @@ machine fields(
         remaining == 0 -> Result::Incomplete,
         _ -> {
             let parsed: Result = field(source, stream, cursor, generation, table, first);
-            transition parsed {
+            match parsed {
                 Result::Parsed { rest } -> {
-                    transition |input|::cursor_code(stream, rest) {
+                    match |input|::cursor_code(stream, rest) {
                         |input|::PUNCT_RIGHT_BRACE -> Result::Parsed { rest: |input|::cursor_advance(stream, rest) },
                         |input|::PUNCT_COMMA -> fields(source, stream, |input|::cursor_advance(stream, rest), generation, table, first, remaining - 1),
                         _ -> Result::Refused { issue: Issue::FieldSeparator, site: rest }
@@ -155,7 +164,8 @@ machine fields(
                 _ -> parsed
             }
         }
-    }
+    };
+    outcome
 }
 
 machine field(
@@ -166,7 +176,7 @@ machine field(
     table: @mutable |values|::ExpressionTable,
     first: u64
 ) -> Result {
-    transition |input|::take_identifier(stream, cursor, generation) {
+    let outcome: Result = match |input|::take_identifier(stream, cursor, generation) {
         |input|::IdentifierResult::Refused { .. } -> Result::ExpectedIdentifier { site: cursor },
         |input|::IdentifierResult::Taken { member, rest } -> {
             let code: u8 = |input|::cursor_code(stream, rest);
@@ -178,7 +188,7 @@ machine field(
             let name: |tokens|::TokenSpan = |tokens|::stream_span(stream, (binding.pos as u64));
             let binds: bool8 = !rename || !|keywords|::lexeme_equals(|text|::spelling(source, name), "_");
             let end: u64 = table.match_field_count as u64;
-            transition {
+            match {
                 code == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON -> Result::Refused { issue: Issue::FieldTest, site: rest },
                 rename && !|tokens|::compact_is_identifier_for_parser(|input|::cursor_code(stream, binding)) -> Result::ExpectedIdentifier { site: binding },
                 first > end || end > table.match_fields.length -> Result::Incomplete,
@@ -193,7 +203,7 @@ machine field(
                             }
                     };
                     let selector: |semantics|::PatternSelector = |semantics|::PatternSelector { tag: |semantics|::PATTERN_SELECTOR_NAME, .. };
-                    transition append(table, selector, member, action) {
+                    match append(table, selector, member, action) {
                         false -> Result::Incomplete,
                         true -> {
                             let after: |input|::ParserCursor = match rename {
@@ -206,5 +216,6 @@ machine field(
                 }
             }
         }
-    }
+    };
+    outcome
 }

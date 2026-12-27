@@ -44,7 +44,7 @@ public machine classify_child_hoist_action(
     is_runtime_indexed_read: bool8,
     is_member_of_self_runtime_indexed: bool8
 ) -> u8 {
-    match is_ref_struct_param_member {
+    let outcome: u8 = match is_ref_struct_param_member {
         true -> HOIST_ACTION_REF_STRUCT_MEMBER,
         false ->
             match is_runtime_indexed_read {
@@ -55,7 +55,8 @@ public machine classify_child_hoist_action(
                         false -> HOIST_ACTION_RECURSE_ONLY
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine classify_cast_operand_hoisting(
@@ -65,14 +66,15 @@ public machine classify_cast_operand_hoisting(
     operand_is_direct_call: bool8,
     is_integer_embedding_call: bool8
 ) -> u8 {
-    match is_recast && operand_is_indexed {
+    let outcome: u8 = match is_recast && operand_is_indexed {
         true -> CAST_KEEP_RECAST_INDEXED,
         false ->
             match mode == HOIST_MODE_VALUE && !is_recast && operand_is_direct_call && !is_integer_embedding_call {
                 true -> CAST_HOIST_VALUE_CALL,
                 false -> CAST_HOIST_CHILD
             }
-    }
+    };
+    outcome
 }
 
 public machine binary_hoists_right_operand(
@@ -92,7 +94,7 @@ public machine classify_operand_capture_action(
     capture: bool8,
     operand_may_write: bool8
 ) -> u8 {
-    match node_kind == EXPR_NODE_NAME_OR_SAVED {
+    let outcome: u8 = match node_kind == EXPR_NODE_NAME_OR_SAVED {
         true -> CAPTURE_ACTION_KEEP,
         false ->
             match node_kind == EXPR_NODE_DEREF || node_kind == EXPR_NODE_MEMBER || node_kind == EXPR_NODE_INDEXED || node_kind == EXPR_NODE_BORROW
@@ -104,7 +106,8 @@ public machine classify_operand_capture_action(
                         false -> CAPTURE_ACTION_KEEP
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine selector_capture_decision(
@@ -113,7 +116,7 @@ public machine selector_capture_decision(
     capture: bool8,
     selector_may_write: bool8
 ) -> u8 {
-    match is_numeric_literal {
+    let outcome: u8 = match is_numeric_literal {
         true -> CAPTURE_ACTION_KEEP,
         false ->
             match is_range {
@@ -124,7 +127,8 @@ public machine selector_capture_decision(
                         false -> CAPTURE_ACTION_KEEP
                     }
             }
-    }
+    };
+    outcome
 }
 
 data ExprPushResult [copy] {
@@ -138,14 +142,16 @@ machine push_expr(
     node: u32
 ) -> ExprPushResult
     requires byte_length <= stack.length
-    ensures result.len <= stack.length {
-    match byte_length < stack.length {
+    ensures result.len <= stack.length
+{
+    let outcome: ExprPushResult = match byte_length < stack.length {
         true -> {
             stack[byte_length] = node;
             ExprPushResult { ok: true, len: byte_length + 1u64 }
         },
         false -> ExprPushResult { ok: false, len: byte_length }
-    }
+    };
+    outcome
 }
 
 machine check_numeric_literal_loop(
@@ -155,8 +161,9 @@ machine check_numeric_literal_loop(
     budget: u64
 ) -> bool8
     requires stack_len <= stack.length
-    terminates by budget {
-    match stack_len == 0u64 {
+    terminates by budget
+{
+    let outcome: bool8 = match stack_len == 0u64 {
         true -> true,
         false ->
             match budget == 0u64 {
@@ -197,7 +204,8 @@ machine check_numeric_literal_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_numeric_literal_expr_tree(
@@ -206,7 +214,7 @@ public machine is_numeric_literal_expr_tree(
     stack: @mutable [u32]
 ) -> bool8 {
     let index: u64 = root as u64;
-    match index < nodes.length {
+    let outcome: bool8 = match index < nodes.length {
         false -> false,
         true -> {
             let first: NumericExprNode = nodes[index];
@@ -223,5 +231,6 @@ public machine is_numeric_literal_expr_tree(
                 }
             }
         }
-    }
+    };
+    outcome
 }

@@ -410,7 +410,7 @@ public machine simd_lane_count_of(
 ) -> u64
     terminates? {
     let tid: u64 = simd_tid(ty);
-    transition tid >= 8 && tid < 256 {
+    let outcome: u64 = match tid >= 8 && tid < 256 {
         true ->
             match (tid & 7) {
                 1 -> 2,
@@ -420,7 +420,8 @@ public machine simd_lane_count_of(
                 _ -> 0
             },
         _ -> 0
-    }
+    };
+    outcome
 }
 
 public machine simd_elem_ty(
@@ -567,11 +568,12 @@ public machine type_cleanup_decl(
     ty: u16
 ) -> u64
     terminates? {
-    transition {
+    let outcome: u64 = match {
         ty > TY_QUAL_BASE && ty < TY_QUAL_BASE + 128 -> read_q_cl(prog, (ty - TY_QUAL_BASE) as u64),
         is_data_type(ty) -> read_d_cl(prog, data_decl_id(ty)),
         _ -> 0
-    }
+    };
+    outcome
 
     machine read_q_cl(
         prog: @|arena|::ProgramArena,
@@ -1125,11 +1127,12 @@ public machine scalar_byte_size(
     ) -> u64
         terminates? {
         let width: u64 = int_bit_width(ty);
-        transition {
+        let outcome: u64 = match {
             is_callable_type(ty) || is_ptr_type(ty) -> 8,
             width > 0 -> |arena|::width_to_bytes(width),
             _ -> 1
-        }
+        };
+        outcome
     }
 }
 
@@ -1567,7 +1570,7 @@ public machine simd_pk_shape(
     pk: u64
 ) -> u64
     terminates? {
-    transition pk {
+    let outcome: u64 = match pk {
         8 -> 1,
         16 -> 1,
         17 -> 1,
@@ -1611,7 +1614,8 @@ public machine simd_pk_shape(
                 true -> 2,
                 _ -> 0
             }
-    }
+    };
+    outcome
 }
 
 public machine simd_pk_is_mem(
@@ -1999,14 +2003,15 @@ public machine lookup_domain_bit(
     let k_sat: [u8; 10] = "Saturating";
     let k_trap: [u8; 8] = "Trapping";
     let k_fin: [u8; 6] = "Finite";
-    transition {
+    let outcome: u8 = match {
         span_eq_lit_ir(source, eff_s, eff_l, @k_wrap[..]) -> |arena|::DOM_BIT_WRAPPING,
         span_eq_lit_ir(source, eff_s, eff_l, @k_sat[..]) -> |arena|::DOM_BIT_SATURATING,
         span_eq_lit_ir(source, eff_s, eff_l, @k_trap[..]) -> |arena|::DOM_BIT_TRAPPING,
         span_eq_lit_ir(source, eff_s, eff_l, @k_fin[..]) -> |arena|::DOM_BIT_FINITE,
         prog.domain_count >= 4 -> walk(source, prog, carrier_ty, eff_s, eff_l, 4, 0),
         _ -> 0
-    }
+    };
+    outcome
 
     machine strip_qual_prefix(
         source: @[u8],
@@ -2041,12 +2046,17 @@ public machine lookup_domain_bit(
             terminates? {
             transition source[index] == 124 {
                 true ->
-                    match source[index + 1] == 58 && source[index + 2] == 58 {
-                        true -> index + 3,
-                        _ -> 0
-                    },
+                    chk_bar_finish(source, index, entry),
                 _ -> find_bar(source, index + 1, entry)
             }
+
+            machine chk_bar_finish(source: @[u8], index: u64, entry: u64) -> u64
+            requires index <= entry, entry <= 2000000000, index + 3 < entry, entry <= source.length
+            terminates?
+                requires source[index] == 124 { transition source[index + 1] == 58 && source[index + 2] == 58 {
+                        true -> index + 3,
+                        _ -> 0
+                    } }
         }
     }
 
@@ -2102,10 +2112,11 @@ public machine lookup_domain_bit(
         requires did < 512
         terminates? {
         let declaration: |arena|::Decl = prog.decls[did];
-        transition spans_equal_ir(source, declaration.name_start, declaration.name_len, ns, nl) {
+        let outcome: bool8 = match spans_equal_ir(source, declaration.name_start, declaration.name_len, ns, nl) {
             true -> true,
             _ -> check_pref(source, de.carrier_start, de.carrier_len, declaration.name_start, declaration.name_len, ns, nl)
-        }
+        };
+        outcome
     }
 
     machine check_pref(
@@ -2189,10 +2200,10 @@ public machine index_place(
         requires pid < 128
         terminates? {
         let place: Place = ir.places[pid];
-        transition place.name_len > 0 {
+        match place.name_len > 0 {
             true -> walk(ir, pid, |arena|::fnv1a_span(source, place.name_start, place.name_len) & 255, 0),
             _ -> {}
-        }
+        };
     }
 
     machine walk(
@@ -2249,10 +2260,11 @@ public machine lookup_place_bucket(
     name_l: u64
 ) -> u64
     terminates? {
-    transition name_l > 0 {
+    let outcome: u64 = match name_l > 0 {
         true -> walk(source, ir, name_s, name_l, |arena|::fnv1a_span(source, name_s, name_l) & 255, 0),
         _ -> 0
-    }
+    };
+    outcome
 
     machine walk(
         source: @[u8],
@@ -2281,10 +2293,16 @@ public machine lookup_place_bucket(
         requires slot < 256, steps < 256
         terminates? {
         let current: u64 = ir.place_buckets[slot] as u64;
-        transition {
-            current == 0 -> 0,
-            place_matches_name(source, ir, current, name_s, name_l) -> current,
-            current < 128 -> walk(source, ir, name_s, name_l, (slot + 1) & 255, steps + 1),
+        let chosen_arm: u32 = match {
+            current == 0 -> 0u32,
+            place_matches_name(source, ir, current, name_s, name_l) -> 1u32,
+            current < 128 -> 2u32,
+            _ -> 3u32,
+        };
+        transition chosen_arm {
+            0u32 -> 0,
+            1u32 -> current,
+            2u32 -> walk(source, ir, name_s, name_l, (slot + 1) & 255, steps + 1),
             _ -> 0
         }
     }
@@ -2405,11 +2423,12 @@ public machine push_place_sized(
         _ -> align
     };
     let fb: u64 = ir.frame_bytes;
-    transition ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 16777216 && eff_sz <= 16777216
+    let outcome: u64 = match ir.place_count < 127 && ir.check_slots < 127 && cslots <= 127 && ir.check_slots <= 127 - cslots && fb <= 16777216 && eff_sz <= 16777216
             && eff_al <= 64 {
         true -> check_frame(ir, place, stored_fc, cslots, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
-    }
+    };
+    outcome
 
     machine check_frame(
         ir: @mutable FlatIR,
@@ -2496,10 +2515,11 @@ public machine push_place_sized_anon(
         _ -> align
     };
     let fb: u64 = ir.frame_bytes;
-    transition ir.place_count < 127 && ir.check_slots < 127 && fb <= 16777216 && eff_sz <= 16777216 && eff_al <= 64 {
+    let outcome: u64 = match ir.place_count < 127 && ir.check_slots < 127 && fb <= 16777216 && eff_sz <= 16777216 && eff_al <= 64 {
         true -> check_frame(ir, place, stored_fc, align_up(fb + eff_sz, eff_al), err_pos),
         _ -> fail_p(ir, err_pos)
-    }
+    };
+    outcome
 
     machine check_frame(
         ir: @mutable FlatIR,
@@ -2664,14 +2684,15 @@ public machine push_place(
         _ -> place.field_count
     };
     let es: u64 = scalar_byte_size(place.elem_type);
-    transition {
+    let outcome: u64 = match {
         place.type_id == TY_ARRAY && fc <= 1024 && es <= 8 -> push_place_sized(ir, place, es * fc, scalar_align(place.elem_type), err_pos),
         is_simd_type(place.type_id) -> push_place_sized(ir, place, 16, 16, err_pos),
         place.type_id == TY_SLICE && place.kind == PLACE_PARAM -> push_place_sized(ir, place, 24, 8, err_pos),
         place.type_id == TY_SLICE && fc == 2 -> push_place_sized(ir, place, 16, 8, err_pos),
         place.type_id == TY_SLICE -> push_place_sized(ir, place, 8, 8, err_pos),
         _ -> push_place_sized(ir, place, scalar_byte_size(place.type_id), scalar_align(place.type_id), err_pos)
-    }
+    };
+    outcome
 }
 
 public machine push_val(

@@ -100,7 +100,7 @@ public machine exec_identity_eq(
     left: @TerminalExecutionIdentity,
     right: @TerminalExecutionIdentity
 ) -> bool8 {
-    match left.is_portable == right.is_portable && left.custody_tag == right.custody_tag {
+    transition left.is_portable == right.is_portable && left.custody_tag == right.custody_tag {
         true -> cmp_bytes(left, right, 0u64),
         _ -> false
     }
@@ -111,15 +111,17 @@ public machine exec_identity_eq(
         index: u64
     ) -> bool8
         requires index <= FINGERPRINT_LEN
-        terminates by FINGERPRINT_LEN - index {
-        transition index < FINGERPRINT_LEN {
+        terminates by FINGERPRINT_LEN - index
+    {
+        let outcome: bool8 = match index < FINGERPRINT_LEN {
             true ->
                 match left.semantic[index] == right.semantic[index] {
                     true -> cmp_bytes(left, right, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -131,8 +133,9 @@ public machine bytes_eq_slice(
     b_start: u64,
     b_len: u64
 ) -> bool8
-    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start {
-    match a_len == b_len {
+    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start
+{
+    transition a_len == b_len {
         true -> loop_eq(@left_slice[a_start..a_start + a_len], @bytes[b_start..b_start + b_len], 0u64),
         _ -> false
     }
@@ -143,8 +146,9 @@ public machine bytes_eq_slice(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition left_slice.length >= 32u64 && index <= left_slice.length - 32u64 {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match left_slice.length >= 32u64 && index <= left_slice.length - 32u64 {
             true ->
                 match |byte_obs|::load_u64_le(left_slice, index) == |byte_obs|::load_u64_le(bytes, index) && |byte_obs|::load_u64_le(left_slice, index + 8u64) == |byte_obs|::load_u64_le(
                         bytes,
@@ -173,7 +177,8 @@ public machine bytes_eq_slice(
                             false -> true
                         }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -187,7 +192,7 @@ public machine intern_identity_slice(
     let start: u64 = $byte_len;
     let byte_length: u64 = text.length;
     let index: u64 = $count;
-    match index < spans.length && start <= bytes.length && byte_length <= bytes.length - start && index <= 4294967295u64 && start <= 4294967295u64
+    let outcome: u32 = match index < spans.length && start <= bytes.length && byte_length <= bytes.length - start && index <= 4294967295u64 && start <= 4294967295u64
             && byte_length <= 4294967295u64 {
         true -> {
             copy_bytes(@mutable bytes[start..start + byte_length], text, byte_length, 0u64);
@@ -201,7 +206,8 @@ public machine intern_identity_slice(
                 true -> spans.length as u32,
                 _ -> 4294967295u32
             }
-    }
+    };
+    outcome
 
     machine copy_bytes(
         destination: @mutable [u8],
@@ -210,8 +216,9 @@ public machine intern_identity_slice(
         index: u64
     )
         requires byte_length <= destination.length && byte_length <= text.length && index <= byte_length
-        terminates by byte_length - index {
-        transition byte_length >= 32u64 && index <= byte_length - 32u64 {
+        terminates by byte_length - index
+    {
+        match byte_length >= 32u64 && index <= byte_length - 32u64 {
             true -> {
                 |byte_obs|::store_u64_le(destination, index, |byte_obs|::load_u64_le(text, index));
                 |byte_obs|::store_u64_le(destination, index + 8u64, |byte_obs|::load_u64_le(text, index + 8u64));
@@ -234,7 +241,7 @@ public machine intern_identity_slice(
                             false -> {}
                         }
                 }
-        }
+        };
     }
 }
 
@@ -255,10 +262,11 @@ public machine identity_tables_same_nonempty_slice(
     right_count: u64,
     right_id: u32
 ) -> bool8
-    requires left_count <= left_spans.length && right_count <= right_spans.length {
+    requires left_count <= left_spans.length && right_count <= right_spans.length
+{
     let l_idx: u64 = left_id as u64;
     let r_idx: u64 = right_id as u64;
-    match l_idx < left_count && r_idx < right_count {
+    let outcome: bool8 = match l_idx < left_count && r_idx < right_count {
         true -> {
             let lsp: TextSpan = left_spans[l_idx];
             let rsp: TextSpan = right_spans[r_idx];
@@ -272,7 +280,8 @@ public machine identity_tables_same_nonempty_slice(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 public machine identity_tables_same_nonempty(
@@ -281,7 +290,7 @@ public machine identity_tables_same_nonempty(
     right: @IdentityTable,
     right_id: u32
 ) -> bool8 {
-    match left.count <= MAX_IDENTS && right.count <= MAX_IDENTS {
+    transition left.count <= MAX_IDENTS && right.count <= MAX_IDENTS {
         true ->
             identity_tables_same_nonempty_slice(
                 @left.bytes[..],
@@ -305,8 +314,9 @@ machine u32_slices_eq(
     b_start: u64,
     b_len: u64
 ) -> bool8
-    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start {
-    match a_len == b_len {
+    requires a_start <= left_slice.length && a_len <= left_slice.length - a_start && b_start <= bytes.length && b_len <= bytes.length - b_start
+{
+    transition a_len == b_len {
         true -> loop_eq(left_slice, a_start, bytes, b_start, a_len, 0u64),
         _ -> false
     }
@@ -324,15 +334,17 @@ machine u32_slices_eq(
             && b_start <= bytes.length
             && byte_length <= bytes.length - b_start
             && index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             true ->
                 match left_slice[a_start + index] == bytes[b_start + index] {
                     true -> loop_eq(left_slice, a_start, bytes, b_start, byte_length, index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -342,11 +354,12 @@ public machine find_boundary_in_slice(
     boundary: u32
 ) -> u64
     requires count <= boundaries.length
-    ensures result <= count {
-    match boundary > 0u32 {
+    ensures result <= count
+{
+    let outcome: u64 = match boundary > 0u32 {
         true -> {
             let probe: u64 = (boundary - 1u32) as u64;
-            transition probe < count {
+            match probe < count {
                 true ->
                     match boundaries[probe].id == boundary {
                         true -> probe,
@@ -356,7 +369,8 @@ public machine find_boundary_in_slice(
             }
         },
         _ -> scan(boundaries, count, boundary, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         boundaries: @[BoundaryMachineDecl],
@@ -366,15 +380,17 @@ public machine find_boundary_in_slice(
     ) -> u64
         requires count <= boundaries.length && index <= count
         ensures result <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             true ->
                 match boundaries[index].id == boundary {
                     true -> index,
                     _ -> scan(boundaries, count, boundary, index + 1u64)
                 },
             _ -> count
-        }
+        };
+        outcome
     }
 }
 
@@ -384,11 +400,12 @@ public machine find_machine_in_slice(
     machine_id: u32
 ) -> u64
     requires count <= machines.length
-    ensures result <= count {
-    match machine_id > 0u32 {
+    ensures result <= count
+{
+    let outcome: u64 = match machine_id > 0u32 {
         true -> {
             let probe: u64 = (machine_id - 1u32) as u64;
-            transition probe < count {
+            match probe < count {
                 true ->
                     match machines[probe].id == machine_id {
                         true -> probe,
@@ -398,7 +415,8 @@ public machine find_machine_in_slice(
             }
         },
         _ -> scan(machines, count, machine_id, 0u64)
-    }
+    };
+    outcome
 
     machine scan(
         machines: @[MachineDecl],
@@ -408,15 +426,17 @@ public machine find_machine_in_slice(
     ) -> u64
         requires count <= machines.length && index <= count
         ensures result <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: u64 = match index < count {
             true ->
                 match machines[index].id == machine_id {
                     true -> index,
                     _ -> scan(machines, count, machine_id, index + 1u64)
                 },
             _ -> count
-        }
+        };
+        outcome
     }
 }
 
@@ -426,8 +446,9 @@ machine bsearch_provider_slot(
     boundary: u32
 ) -> u64
     requires count <= providers.length
-    ensures result <= count {
-    match count == 0u64 {
+    ensures result <= count
+{
+    let outcome: u64 = match count == 0u64 {
         true -> 0u64,
         _ ->
             match boundary <= providers[0u64].boundary {
@@ -445,7 +466,8 @@ machine bsearch_provider_slot(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine lower_bound(
         providers: @[AdmittedProviderSelection],
@@ -456,8 +478,9 @@ machine bsearch_provider_slot(
     ) -> u64
         requires count <= providers.length && lo <= count && span <= count - lo
         ensures result <= count
-        terminates by span {
-        transition span > 0u64 {
+        terminates by span
+    {
+        let outcome: u64 = match span > 0u64 {
             true -> {
                 let half: u64 = span / 2u64;
                 let remaining: u64 = span - half;
@@ -473,7 +496,8 @@ machine bsearch_provider_slot(
                 }
             },
             _ -> lo
-        }
+        };
+        outcome
     }
 }
 
@@ -482,7 +506,8 @@ public machine admitted_provider_entry_slice(
     provider_count: u64,
     boundary: u32
 ) -> OptProviderSelection
-    requires provider_count <= providers.length {
+    requires provider_count <= providers.length
+{
     let empty: AdmittedProviderSelection = AdmittedProviderSelection {
         boundary: 0u32,
         candidate: 0u32,
@@ -492,10 +517,10 @@ public machine admitted_provider_entry_slice(
         region_arg_start: 0u64,
         region_arg_len: 0u64
     };
-    match boundary > 0u32 {
+    let outcome: OptProviderSelection = match boundary > 0u32 {
         true -> {
             let probe: u64 = (boundary - 1u32) as u64;
-            transition probe < provider_count {
+            match probe < provider_count {
                 true ->
                     match providers[probe].boundary == boundary {
                         true -> OptProviderSelection { found: true, index: probe, selection: providers[probe] },
@@ -505,7 +530,8 @@ public machine admitted_provider_entry_slice(
             }
         },
         _ -> lookup_bsearch(providers, provider_count, boundary, empty)
-    }
+    };
+    outcome
 
     machine lookup_bsearch(
         providers: @[AdmittedProviderSelection],
@@ -513,9 +539,10 @@ public machine admitted_provider_entry_slice(
         boundary: u32,
         empty: AdmittedProviderSelection
     ) -> OptProviderSelection
-        requires provider_count <= providers.length {
+        requires provider_count <= providers.length
+    {
         let slot: u64 = bsearch_provider_slot(providers, provider_count, boundary);
-        match slot < provider_count && providers[slot].boundary == boundary {
+        transition slot < provider_count && providers[slot].boundary == boundary {
             true -> OptProviderSelection { found: true, index: slot, selection: providers[slot] },
             _ -> OptProviderSelection { found: false, index: slot, selection: empty }
         }
@@ -530,9 +557,10 @@ public machine admitted_contains_candidate_slice(
     candidate: @|contracts|::ProviderCandidateConformance,
     module_region_args: @[u32]
 ) -> bool8
-    requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length {
+    requires provider_count <= providers.length && admitted_region_arg_count <= admitted_region_args.length
+{
     let entry: OptProviderSelection = admitted_provider_entry_slice(providers, provider_count, candidate.boundary);
-    match entry.found {
+    let outcome: bool8 = match entry.found {
         false -> false,
         _ -> {
             let inst: AdmittedProviderSelection = entry.selection;
@@ -553,7 +581,8 @@ public machine admitted_contains_candidate_slice(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admitted_is_subset_of_slice(
@@ -577,8 +606,8 @@ public machine admitted_is_subset_of_slice(
         false -> true,
         _ -> complete_has_folded && bytes_eq_slice(sub_folded, 0u64, sub_folded.length, complete_folded, 0u64, complete_folded.length)
     };
-    match id_ok && folded_ok && sub_provider_count <= sub_providers.length && complete_provider_count <= complete_providers.length && sub_region_arg_count <= sub_region_args.length
-            && complete_region_arg_count <= complete_region_args.length && sub_provider_count <= complete_provider_count {
+    let outcome: bool8 = match id_ok && folded_ok && sub_provider_count <= sub_providers.length && complete_provider_count <= complete_providers.length
+            && sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length && sub_provider_count <= complete_provider_count {
         true ->
             match sub_provider_count == 0u64 {
                 true -> true,
@@ -617,7 +646,8 @@ public machine admitted_is_subset_of_slice(
                 }
             },
         _ -> false
-    }
+    };
+    outcome
 
     machine selection_matches(
         sub_region_args: @[u32],
@@ -627,7 +657,8 @@ public machine admitted_is_subset_of_slice(
         complete_region_arg_count: u64,
         offset: AdmittedProviderSelection
     ) -> bool8
-        requires sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length {
+        requires sub_region_arg_count <= sub_region_args.length && complete_region_arg_count <= complete_region_args.length
+    {
         let same_core: bool8 = offset.boundary == row.boundary && offset.candidate == row.candidate && offset.provider_declaration == row.provider_declaration
             && offset.declaration_application == row.declaration_application && offset.receiving_application == row.receiving_application;
         let a_s: u64 = row.region_arg_start;
@@ -655,8 +686,9 @@ public machine admitted_is_subset_of_slice(
             && sub_region_arg_count <= sub_region_args.length
             && complete_region_arg_count <= complete_region_args.length
             && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true ->
                 match selection_matches(
                         sub_region_args,
@@ -680,7 +712,8 @@ public machine admitted_is_subset_of_slice(
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine check_all(
@@ -699,8 +732,9 @@ public machine admitted_is_subset_of_slice(
             && sub_region_arg_count <= sub_region_args.length
             && complete_region_arg_count <= complete_region_args.length
             && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        let outcome: bool8 = match index < count {
             true -> {
                 let row: AdmittedProviderSelection = sub_providers[index];
                 let other: OptProviderSelection = admitted_provider_entry_slice(complete_providers, complete_provider_count, row.boundary);
@@ -728,7 +762,8 @@ public machine admitted_is_subset_of_slice(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -736,7 +771,8 @@ public machine candidates_sorted_by_boundary_slice(
     candidates: @[|contracts|::ProviderCandidateConformance],
     candidate_count: u64
 ) -> bool8
-    requires candidate_count <= candidates.length {
+    requires candidate_count <= candidates.length
+{
     transition candidate_count > 1u64 {
         true -> check_order(candidates, candidate_count, 1u64),
         false -> true
@@ -750,15 +786,17 @@ public machine candidates_sorted_by_boundary_slice(
         requires candidate_count <= candidates.length
         requires candidate_index >= 1u64
         requires candidate_index <= candidate_count
-        terminates by candidate_count - candidate_index {
-        transition candidate_index < candidate_count {
+        terminates by candidate_count - candidate_index
+    {
+        let outcome: bool8 = match candidate_index < candidate_count {
             true ->
                 match candidates[candidate_index - 1u64].boundary <= candidates[candidate_index].boundary {
                     true -> check_order(candidates, candidate_count, candidate_index + 1u64),
                     _ -> false
                 },
             false -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -768,8 +806,9 @@ machine lower_bound_candidate_boundary(
     boundary: u32
 ) -> u64
     requires candidate_count <= candidates.length
-    ensures result <= candidate_count {
-    match candidate_count == 0u64 {
+    ensures result <= candidate_count
+{
+    let outcome: u64 = match candidate_count == 0u64 {
         true -> 0u64,
         _ ->
             match boundary <= candidates[0u64].boundary {
@@ -786,7 +825,8 @@ machine lower_bound_candidate_boundary(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine binary_search(
         candidates: @[|contracts|::ProviderCandidateConformance],
@@ -799,8 +839,9 @@ machine lower_bound_candidate_boundary(
         requires low_index <= candidate_count
         requires remaining_span <= candidate_count - low_index
         ensures result <= candidate_count
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: u64 = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
                 let tail_span: u64 = remaining_span - half_span;
@@ -816,7 +857,8 @@ machine lower_bound_candidate_boundary(
                 }
             },
             _ -> low_index
-        }
+        };
+        outcome
     }
 }
 
@@ -832,7 +874,8 @@ machine find_unique_candidate_for_selection_slice(
     candidates_sorted: bool8
 ) -> u64
     requires ident_count <= ident_spans.length && candidate_count <= candidates.length
-    ensures result <= candidate_count {
+    ensures result <= candidate_count
+{
     let start: u64 = match candidates_sorted {
         true -> lower_bound_candidate_boundary(candidates, candidate_count, selection.boundary),
         false -> 0u64
@@ -852,8 +895,9 @@ machine find_unique_candidate_for_selection_slice(
     ) -> u64
         requires count <= spans.length && limit <= candidates.length && cursor <= limit && found <= limit
         ensures result <= limit
-        terminates by limit - cursor {
-        transition cursor < limit {
+        terminates by limit - cursor
+    {
+        let outcome: u64 = match cursor < limit {
             false -> found,
             true -> {
                 let row: |contracts|::ProviderCandidateConformance = candidates[cursor];
@@ -887,7 +931,8 @@ machine find_unique_candidate_for_selection_slice(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -897,7 +942,8 @@ machine insert_provider_sorted_slice(
     slot: u64,
     row: AdmittedProviderSelection
 )
-    requires $out_provider_count < out_providers.length && slot <= $out_provider_count {
+    requires $out_provider_count < out_providers.length && slot <= $out_provider_count
+{
     let count: u64 = $out_provider_count;
     shift_up(out_providers, slot, count);
     out_providers[slot] = row;
@@ -909,14 +955,15 @@ machine insert_provider_sorted_slice(
         shift_index: u64
     )
         requires slot <= shift_index && shift_index < out_providers.length
-        terminates by shift_index - slot {
-        transition shift_index > slot {
+        terminates by shift_index - slot
+    {
+        match shift_index > slot {
             true -> {
                 out_providers[shift_index] = out_providers[shift_index - 1u64];
                 shift_up(out_providers, slot, shift_index - 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -927,16 +974,18 @@ machine copy_region_args_slice(
     out_region_args: @mutable [u32],
     out_region_arg_count: @mutable u64
 ) -> bool8
-    requires source_start <= module_region_args.length && source_length <= module_region_args.length - source_start {
+    requires source_start <= module_region_args.length && source_length <= module_region_args.length - source_start
+{
     let destination_start: u64 = $out_region_arg_count;
-    match destination_start <= out_region_args.length && source_length <= out_region_args.length - destination_start {
+    let outcome: bool8 = match destination_start <= out_region_args.length && source_length <= out_region_args.length - destination_start {
         false -> false,
         _ -> {
             copy_loop(module_region_args, source_start, destination_start, source_length, out_region_args, 0u64);
             $out_region_arg_count = destination_start + source_length;
             true
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         module_region_args: @[u32],
@@ -951,14 +1000,15 @@ machine copy_region_args_slice(
             && destination_start <= out_region_args.length
             && element_count <= out_region_args.length - destination_start
             && element_index <= element_count
-        terminates by element_count - element_index {
-        transition element_index < element_count {
+        terminates by element_count - element_index
+    {
+        match element_index < element_count {
             true -> {
                 out_region_args[destination_start + element_index] = module_region_args[source_start + element_index];
                 copy_loop(module_region_args, source_start, destination_start, element_count, out_region_args, element_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -988,7 +1038,7 @@ public machine admit_provider_selections(
     out: @mutable AdmittedProviderSelections
 ) -> AdmitProvidersResult {
     $out = zero_value::<AdmittedProviderSelections>();
-    transition {
+    let outcome: AdmitProvidersResult = match {
         ident_count > ident_spans.length || boundary_count > boundaries.length || machine_count > machines.length || candidate_count > candidates.length || module_region_arg_count > module_region_args.length ->
             AdmitProvidersResult { error: PROV_ERR_CAPACITY, .. },
         _ -> {
@@ -1024,7 +1074,8 @@ public machine admit_provider_selections(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 machine install(
@@ -1049,8 +1100,9 @@ machine install(
     installed: @mutable AdmittedProviderSelections
 ) -> AdmitProvidersResult
     requires index <= selections.length
-    terminates by selections.length - index {
-    transition {
+    terminates by selections.length - index
+{
+    let outcome: AdmitProvidersResult = match {
         index >= selections.length -> AdmitProvidersResult { error: PROV_OK, .. },
         installed.provider_count > providers.length -> AdmitProvidersResult { error: PROV_ERR_CAPACITY, .. },
         _ -> {
@@ -1110,7 +1162,8 @@ machine install(
                     )
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_and_install(
@@ -1134,7 +1187,7 @@ machine validate_and_install(
     let start: u64 = row.receiving_region_args_start;
     let count: u64 = row.receiving_region_args_len;
     let output_start: u64 = installed.region_arg_count;
-    transition {
+    let outcome: u8 = match {
         machine_index >= machines.length -> PROV_ERR_MISSING_MACHINE,
         boundary.unconditional_termination && !machines[machine_index].terminates -> PROV_ERR_TERMINATION_GUARANTEE,
         |cons|::verify(boundary.content, machines[machine_index].content, row.refinement, parameters, positions, laws, claims, operations, returns, mappings) != |cons|::CONS_OK ->
@@ -1158,5 +1211,6 @@ machine validate_and_install(
                     PROV_OK
                 }
             }
-    }
+    };
+    outcome
 }

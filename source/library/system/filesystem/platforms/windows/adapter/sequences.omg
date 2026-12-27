@@ -51,7 +51,8 @@ machine windows_filesystem_write_complete(
     bytes: @[u8]
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemContentWrite
-    blocks? {
+    blocks?
+{
     let total: u64 = bytes.length;
     transition total == 0 {
         true -> (|filesystem|::UnitResult::Ok),
@@ -66,7 +67,8 @@ machine windows_filesystem_write_complete(
     ) -> |filesystem|::UnitResult
         requires position <= bytes.length && remaining_count == bytes.length - position
         terminates by remaining_count
-        blocks? {
+        blocks?
+    {
         let chunk: WindowsWriteChunk = blocks? write_step(file, bytes, position, remaining_count);
         let written: u64 = chunk.written;
         transition chunk.ok && written > 0 && written <= remaining_count && position + written <= bytes.length && remaining_count - written == bytes.length - (position + written) {
@@ -93,7 +95,8 @@ machine windows_filesystem_write_complete(
         remaining_count: u64
     ) -> WindowsWriteChunk
         requires position <= bytes.length && remaining_count == bytes.length - position
-        blocks? {
+        blocks?
+    {
         transition position < bytes.length {
             true -> blocks? window(file, bytes, position, remaining_count),
             false -> (WindowsWriteChunk { ok: true, written: 0, error_code: 0 })
@@ -107,7 +110,8 @@ machine windows_filesystem_write_complete(
         remaining_count: u64
     ) -> WindowsWriteChunk
         requires position < bytes.length && remaining_count == bytes.length - position
-        blocks? {
+        blocks?
+    {
         transition bytes.length - position > 4294967295 {
             true -> blocks? write(file, bytes, position, position + 4294967295),
             false -> blocks? write(file, bytes, position, bytes.length)
@@ -121,7 +125,8 @@ machine windows_filesystem_write_complete(
         end: u64
     ) -> WindowsWriteChunk
         requires position < end && end <= bytes.length
-        blocks? {
+        blocks?
+    {
         let window: @[u8] = @bytes[position..end];
         let count: i64 = blocks? |win_fs|::WindowsFilesystemHost::write_file(file.handle, window);
         transition count > 0 {
@@ -134,7 +139,8 @@ machine windows_filesystem_write_complete(
         count: i64,
         max_len: u64
     ) -> WindowsWriteChunk
-        requires count > 0 {
+        requires count > 0
+    {
         let written: u64 = |numeric|::narrow_i64_to_u64_exact(count);
         transition written <= max_len {
             true -> (WindowsWriteChunk { ok: true, written: written, error_code: 0 }),
@@ -145,10 +151,11 @@ machine windows_filesystem_write_complete(
     machine stopped(
         count: i64
     ) -> |filesystem|::UnitResult {
-        transition count == 0 {
+        let outcome: |filesystem|::UnitResult = match count == 0 {
             true -> (|filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::WriteZero }),
             false -> (|filesystem|::UnitResult::Error { kind: |errors|::windows_filesystem_status_error(count) })
-        }
+        };
+        outcome
     }
 }
 
@@ -157,7 +164,8 @@ machine windows_filesystem_write_all(
     bytes: @[u8]
 ) -> |filesystem|::UnitResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_create(path);
     transition acquired {
         |filesystem|::OpenResult::Error { kind } -> (|filesystem|::UnitResult::Error { kind: kind }),
@@ -168,7 +176,8 @@ machine windows_filesystem_write_all(
         file: |filesystem|::File,
         bytes: @[u8]
     ) -> |filesystem|::UnitResult
-        blocks? {
+        blocks?
+    {
         let outcome: |filesystem|::UnitResult = blocks? windows_filesystem_write_complete(file, bytes);
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(file);
         windows_filesystem_finish_unit(outcome, released)
@@ -183,7 +192,8 @@ machine windows_filesystem_read_all(
     count: u64
 ) -> |filesystem|::IoResult
     reaches |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataMutation + |authority|::FilesystemNamespaceMutation
-    blocks? {
+    blocks?
+{
     transition count <= buffer.length {
         true -> blocks? acquire(path, buffer, count),
         false -> (|filesystem|::IoResult::Error { kind: |filesystem|::ErrorKind::InvalidInput })
@@ -194,7 +204,8 @@ machine windows_filesystem_read_all(
         buffer: @mutable [u8],
         count: u64
     ) -> |filesystem|::IoResult
-        blocks? {
+        blocks?
+    {
         let acquired: |filesystem|::OpenResult = blocks? |handles|::windows_filesystem_open(path);
         transition acquired {
             |filesystem|::OpenResult::Error { kind } -> (|filesystem|::IoResult::Error { kind: kind }),
@@ -207,7 +218,8 @@ machine windows_filesystem_read_all(
         buffer: @mutable [u8],
         count: u64
     ) -> |filesystem|::IoResult
-        blocks? {
+        blocks?
+    {
         let outcome: |filesystem|::IoResult = blocks? |handles|::windows_filesystem_read(file, buffer, count);
         let released: |filesystem|::UnitResult = blocks? |handles|::windows_filesystem_close(file);
         windows_filesystem_finish_read(outcome, released)

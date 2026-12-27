@@ -165,7 +165,7 @@ public data PolicyReviewResult [copy] {
 machine sat_inc_u64(
     value: u64
 ) -> u64 {
-    match value < U64_MAX {
+    transition value < U64_MAX {
         true -> value + 1u64,
         false -> U64_MAX
     }
@@ -234,7 +234,7 @@ public machine sync_row_process_exit(
 public machine sync_row_tag(
     row: SynchronizationRow
 ) -> u8 {
-    match row.kind == SYNC_ROW_OTHER {
+    let outcome: u8 = match row.kind == SYNC_ROW_OTHER {
         true -> row.tag,
         false ->
             match row.kind == SYNC_ROW_MAY_BLOCK {
@@ -257,7 +257,8 @@ public machine sync_row_tag(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine empty_sync_report(
@@ -297,7 +298,7 @@ public machine sync_report_observe(
 public machine sync_row_reviewed(
     row: SynchronizationRow
 ) -> bool8 {
-    match row.kind == SYNC_ROW_OTHER {
+    transition row.kind == SYNC_ROW_OTHER {
         true -> row.tag == TAG_ORDINARY,
         false ->
             row.kind == SYNC_ROW_MAY_BLOCK || row.kind == SYNC_ROW_CALLER_TRANSFER || row.kind == SYNC_ROW_ATOMIC || row.kind == SYNC_ROW_CATALOG_CALL
@@ -318,7 +319,8 @@ machine find_boundary_index(
     boundary_id: u64
 ) -> u64
     requires index <= boundaries.length
-    ensures result <= boundaries.length {
+    ensures result <= boundaries.length
+{
     transition index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
         true -> boundary_id - 1u64,
         false -> scan(boundaries, index, boundary_id)
@@ -331,15 +333,17 @@ machine find_boundary_index(
     ) -> u64
         requires current <= boundaries.length
         ensures result <= boundaries.length
-        terminates by boundaries.length - current {
-        transition current < boundaries.length {
+        terminates by boundaries.length - current
+    {
+        let outcome: u64 = match current < boundaries.length {
             false -> boundaries.length,
             true ->
                 match boundaries[current].boundary_id == boundary_id {
                     true -> current,
                     false -> scan(boundaries, current + 1u64, boundary_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -350,7 +354,7 @@ public machine reviewed_boundary(
     interrupts: bool8
 ) -> bool8 {
     let index: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
-    match index < boundaries.length {
+    let outcome: bool8 = match index < boundaries.length {
         false -> false,
         true -> {
             let decl: BoundaryDeclRow = boundaries[index];
@@ -375,7 +379,8 @@ public machine reviewed_boundary(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_pending_provider_allowed(
@@ -383,7 +388,7 @@ machine boundary_pending_provider_allowed(
     boundary_id: u64,
     mode: u8
 ) -> bool8 {
-    match mode == ADMISSION_PSI {
+    let outcome: bool8 = match mode == ADMISSION_PSI {
         true -> false,
         false -> {
             let index: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
@@ -406,7 +411,8 @@ machine boundary_pending_provider_allowed(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine boundary_is_activation_op(
@@ -414,7 +420,7 @@ machine boundary_is_activation_op(
     boundary_id: u64
 ) -> bool8 {
     let index: u64 = find_boundary_index(boundaries, 0u64, boundary_id);
-    match index < boundaries.length {
+    transition index < boundaries.length {
         true -> boundaries[index].is_activation_operation,
         false -> false
     }
@@ -428,7 +434,7 @@ machine row_admitted(
     caller_transfers: bool8,
     machines_empty: bool8
 ) -> bool8 {
-    match row.kind == SYNC_ROW_PROCESS_EXIT {
+    let outcome: bool8 = match row.kind == SYNC_ROW_PROCESS_EXIT {
         true -> reviewed_boundary(boundaries, row.boundary_id, false),
         false ->
             match row.kind == SYNC_ROW_BOUNDARY_CALL {
@@ -468,7 +474,8 @@ machine row_admitted(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // O(1) direct-index fast path with binary search fallback over `machines` sorted strictly by `machine_id`.
@@ -479,7 +486,8 @@ machine find_machine_index(
     machine_id: u64
 ) -> u64
     requires lo <= hi && hi <= machines.length
-    ensures result <= machines.length {
+    ensures result <= machines.length
+{
     transition lo == 0u64 && hi == machines.length && machine_id > 0u64 && machine_id <= machines.length && machines[machine_id - 1u64].machine_id == machine_id {
         true -> machine_id - 1u64,
         false -> search(machines, lo, hi, machine_id)
@@ -493,8 +501,9 @@ machine find_machine_index(
     ) -> u64
         requires lo <= hi && hi <= machines.length
         ensures result <= machines.length
-        terminates by hi - lo {
-        transition lo < hi {
+        terminates by hi - lo
+    {
+        let outcome: u64 = match lo < hi {
             false -> machines.length,
             true -> {
                 let mid: u64 = lo + (hi - lo) / 2u64;
@@ -513,7 +522,8 @@ machine find_machine_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -531,8 +541,9 @@ machine scan_block_ops(
     machines_empty: bool8
 ) -> SyncReviewResult
     requires op_end <= ops.length && op_index <= op_end
-    terminates by op_end - op_index {
-    transition op_index < op_end {
+    terminates by op_end - op_index
+{
+    let outcome: SyncReviewResult = match op_index < op_end {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
             let operation: SyncOperationRow = ops[op_index];
@@ -540,7 +551,7 @@ machine scan_block_ops(
             // skip the full policy/boundary branch tree on the common path while failing closed on unknown modes.
             let known_mode: bool8 = mode == ADMISSION_PSI || mode == ADMISSION_NATIVE || mode == ADMISSION_PUBLICATION || mode == ADMISSION_INVENTORY
                 || mode == ADMISSION_BUILD_WAIT || mode == ADMISSION_PUBLICATION_PORTABLE || mode == ADMISSION_PSI_DORMANT_PORTABLE || mode == ADMISSION_NATIVE_DORMANT_PORTABLE;
-            transition operation.row.kind == SYNC_ROW_OTHER && operation.row.tag == TAG_ORDINARY && !operation.has_suspension_crossing && known_mode {
+            match operation.row.kind == SYNC_ROW_OTHER && operation.row.tag == TAG_ORDINARY && !operation.has_suspension_crossing && known_mode {
                 true ->
                     scan_block_ops(
                         boundaries,
@@ -619,7 +630,8 @@ machine scan_block_ops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_machine_blocks(
@@ -638,8 +650,9 @@ machine scan_machine_blocks(
 ) -> SyncReviewResult
     requires block_end <=
     blocks.length && block_index <= block_end
-    terminates by block_end - block_index {
-    transition block_index < block_end {
+    terminates by block_end - block_index
+{
+    let outcome: SyncReviewResult = match block_index < block_end {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
             let block: SyncBlockRow = blocks[block_index];
@@ -718,7 +731,8 @@ machine scan_machine_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_machines(
@@ -734,8 +748,9 @@ machine scan_machines(
     catalog_all_local: bool8
 ) -> SyncReviewResult
     requires machine_index <= machines.length
-    terminates by machines.length - machine_index {
-    transition machine_index < machines.length {
+    terminates by machines.length - machine_index
+{
+    let outcome: SyncReviewResult = match machine_index < machines.length {
         false -> SyncReviewResult { admitted: true, machine_id: 0u64, tag: 0u8 },
         true -> {
             let mach: SyncMachineRow = machines[machine_index];
@@ -831,7 +846,8 @@ machine scan_machines(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::first_unreviewed_with` / `visit_at`.
@@ -860,7 +876,7 @@ public machine first_unreviewed_sync_row(
                 false -> row_admitted(boundaries, sync_row_other(TAG_MISSING_ENTRY_OR_EMPTY), mode, interrupts, caller_transfers, machines_empty)
             }
     };
-    match !entry_row_ok {
+    let outcome: SyncReviewResult = match !entry_row_ok {
         true ->
             SyncReviewResult {
                 admitted: false,
@@ -944,7 +960,8 @@ public machine first_unreviewed_sync_row(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::first_unreviewed_row`.
@@ -1010,14 +1027,15 @@ machine clear_seen_flags(
     index: u64
 )
     requires count <= seen.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             seen[index] = false;
             clear_seen_flags(seen, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine seed_policy_queue(
@@ -1027,8 +1045,9 @@ machine seed_policy_queue(
     queue: @mutable [u64]
 ) -> bool8
     requires root_count <= roots.length && index <= root_count
-    terminates by root_count - index {
-    transition index < root_count {
+    terminates by root_count - index
+{
+    let outcome: bool8 = match index < root_count {
         false -> true,
         true ->
             match index < queue.length {
@@ -1038,7 +1057,8 @@ machine seed_policy_queue(
                     seed_policy_queue(roots, root_count, index + 1u64, queue)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine review_policy_block_ops(
@@ -1052,8 +1072,9 @@ machine review_policy_block_ops(
 ) -> u64
     requires op_end <= ops.length && op_index <= op_end && min_tail <= queue_tail && queue_tail <= queue.length
     ensures result <= queue.length && result >= min_tail
-    terminates by op_end - op_index {
-    transition op_index < op_end {
+    terminates by op_end - op_index
+{
+    let outcome: u64 = match op_index < op_end {
         false -> queue_tail,
         true -> {
             let operation: SyncOperationRow = ops[op_index];
@@ -1080,7 +1101,8 @@ machine review_policy_block_ops(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine review_policy_machine_blocks(
@@ -1096,8 +1118,9 @@ machine review_policy_machine_blocks(
     requires block_end <=
     blocks.length && block_index <= block_end && min_tail <= queue_tail && queue_tail <= queue.length
     ensures result <= queue.length && result >= min_tail
-    terminates by block_end - block_index {
-    transition block_index < block_end {
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end {
         false -> queue_tail,
         true -> {
             let block: SyncBlockRow = blocks[block_index];
@@ -1130,7 +1153,8 @@ machine review_policy_machine_blocks(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine review_policy_queue_loop(
@@ -1143,8 +1167,9 @@ machine review_policy_queue_loop(
     tail: u64
 ) -> PolicyReviewResult
     requires machines.length <= seen.length && head <= tail && tail <= queue.length
-    terminates by queue.length - head {
-    transition head < tail {
+    terminates by queue.length - head
+{
+    let outcome: PolicyReviewResult = match head < tail {
         false -> PolicyReviewResult {
                 status: POLICY_OK,
                 machine_id: 0u64,
@@ -1212,7 +1237,8 @@ machine review_policy_queue_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::review_policy_bodies` (`#19349`).
@@ -1228,8 +1254,9 @@ public machine review_policy_bodies(
     seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
-    requires root_count <= roots.length && machines.length <= seen_scratch.length {
-    match root_count > queue_scratch.length {
+    requires root_count <= roots.length && machines.length <= seen_scratch.length
+{
+    let outcome: PolicyReviewResult = match root_count > queue_scratch.length {
         true -> PolicyReviewResult {
                 status: POLICY_ERR_SCRATCH_OVERFLOW,
                 machine_id: 0u64,
@@ -1249,7 +1276,8 @@ public machine review_policy_bodies(
                 false -> review_policy_queue_loop(machines, blocks, ops, seen_scratch, queue_scratch, 0u64, root_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_declared_policy(
@@ -1258,15 +1286,17 @@ machine is_declared_policy(
     entry_machine_id: u64
 ) -> bool8
     requires index <= declared.length
-    terminates by declared.length - index {
-    transition index < declared.length {
+    terminates by declared.length - index
+{
+    let outcome: bool8 = match index < declared.length {
         false -> false,
         true ->
             match declared[index].policy_declaration_ok && declared[index].machine_id == entry_machine_id {
                 true -> true,
                 false -> is_declared_policy(declared, index + 1u64, entry_machine_id)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `ClosedTerminalModule::admits_published_policy` +
@@ -1285,8 +1315,9 @@ public machine admits_published_policy(
     seen_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
 ) -> bool8
-    requires machines.length <= seen_scratch.length {
-    match requires_host_trust || summary.entry_kind == ENTRY_NONE || !is_declared_policy(declared, 0u64, entry_machine_id) {
+    requires machines.length <= seen_scratch.length
+{
+    let outcome: bool8 = match requires_host_trust || summary.entry_kind == ENTRY_NONE || !is_declared_policy(declared, 0u64, entry_machine_id) {
         true -> false,
         false -> {
             let pub_res: SyncReviewResult = admit_psi_publication(summary, boundaries, machines, blocks, ops);
@@ -1299,7 +1330,8 @@ public machine admits_published_policy(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data CollectRootsResult [copy] {
@@ -1313,9 +1345,10 @@ machine u64_sift_down(
     heap_len: u64
 )
     requires heap_len <= array.length && root < heap_len
-    terminates by heap_len - root {
+    terminates by heap_len - root
+{
     let tail_count: u64 = heap_len - root;
-    transition tail_count > root + 1u64 {
+    match tail_count > root + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root + 1u64);
             let left: u64 = heap_len - rem_after_left;
@@ -1340,7 +1373,7 @@ machine u64_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine u64_heapify(
@@ -1349,15 +1382,16 @@ machine u64_heapify(
     byte_length: u64
 )
     requires byte_length <= array.length && index <= byte_length
-    terminates by index {
-    transition index == 0u64 {
+    terminates by index
+{
+    match index == 0u64 {
         true -> {},
         false -> {
             let root: u64 = index - 1u64;
             u64_sift_down(array, root, byte_length);
             u64_heapify(array, root, byte_length)
         }
-    }
+    };
 }
 
 machine u64_drain_heap(
@@ -1365,8 +1399,9 @@ machine u64_drain_heap(
     end: u64
 )
     requires end <= array.length
-    terminates by end {
-    transition end <= 1u64 {
+    terminates by end
+{
+    match end <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = end - 1u64;
@@ -1376,7 +1411,7 @@ machine u64_drain_heap(
             u64_sift_down(array, 0u64, last);
             u64_drain_heap(array, last)
         }
-    }
+    };
 }
 
 machine u64_dedup_sorted(
@@ -1387,12 +1422,13 @@ machine u64_dedup_sorted(
 ) -> u64
     requires byte_length <= array.length && byte_length > 0u64 && read_idx <= byte_length && write_idx < read_idx
     ensures result <= byte_length
-    terminates by byte_length - read_idx {
-    transition read_idx < byte_length {
+    terminates by byte_length - read_idx
+{
+    let outcome: u64 = match read_idx < byte_length {
         false -> write_idx + 1u64,
         true -> {
             let current: u64 = array[read_idx];
-            transition current == array[write_idx] {
+            match current == array[write_idx] {
                 true -> u64_dedup_sorted(array, read_idx + 1u64, write_idx, byte_length),
                 false -> {
                     let next_w: u64 = write_idx + 1u64;
@@ -1401,7 +1437,8 @@ machine u64_dedup_sorted(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compact_sorted_unique_u64(
@@ -1409,15 +1446,17 @@ machine compact_sorted_unique_u64(
     byte_length: u64
 ) -> u64
     requires byte_length <= array.length
-    ensures result <= byte_length {
-    transition byte_length <= 1u64 {
+    ensures result <= byte_length
+{
+    let outcome: u64 = match byte_length <= 1u64 {
         true -> byte_length,
         false -> {
             u64_heapify(array, byte_length / 2u64, byte_length);
             u64_drain_heap(array, byte_length);
             u64_dedup_sorted(array, 1u64, 0u64, byte_length)
         }
-    }
+    };
+    outcome
 }
 
 machine bsearch_sorted_u64(
@@ -1428,8 +1467,9 @@ machine bsearch_sorted_u64(
 ) -> u64
     requires lo <= hi && hi <= array.length
     ensures result <= hi
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> lo,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1442,7 +1482,8 @@ machine bsearch_sorted_u64(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_declared_policy_roots_loop(
@@ -1453,8 +1494,9 @@ machine collect_declared_policy_roots_loop(
 ) -> CollectRootsResult
     requires index <= declared.length && count <= out_roots.length
     ensures result.count <= out_roots.length
-    terminates by declared.length - index {
-    transition index < declared.length {
+    terminates by declared.length - index
+{
+    let outcome: CollectRootsResult = match index < declared.length {
         false -> {
             let final_count: u64 = compact_sorted_unique_u64(out_roots, count);
             CollectRootsResult { ok: true, count: final_count }
@@ -1464,21 +1506,21 @@ machine collect_declared_policy_roots_loop(
             match !row.policy_declaration_ok {
                 true -> collect_declared_policy_roots_loop(declared, index + 1u64, out_roots, count),
                 false -> {
-                    transition count < out_roots.length {
+                    match count < out_roots.length {
                         true -> {
                             out_roots[count] = row.machine_id;
                             collect_declared_policy_roots_loop(declared, index + 1u64, out_roots, count + 1u64)
                         },
                         false -> {
                             let compacted: u64 = compact_sorted_unique_u64(out_roots, count);
-                            transition compacted < out_roots.length {
+                            match compacted < out_roots.length {
                                 true -> {
                                     out_roots[compacted] = row.machine_id;
                                     collect_declared_policy_roots_loop(declared, index + 1u64, out_roots, compacted + 1u64)
                                 },
                                 false -> {
                                     let position: u64 = bsearch_sorted_u64(@out_roots[..], 0u64, compacted, row.machine_id);
-                                    transition position < compacted && out_roots[position] == row.machine_id {
+                                    match position < compacted && out_roots[position] == row.machine_id {
                                         true -> collect_declared_policy_roots_loop(declared, index + 1u64, out_roots, compacted),
                                         false -> CollectRootsResult { ok: false, count: compacted }
                                     }
@@ -1489,7 +1531,8 @@ machine collect_declared_policy_roots_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine collect_declared_policy_roots(
@@ -1499,7 +1542,8 @@ machine collect_declared_policy_roots(
     count: u64
 ) -> CollectRootsResult
     requires index <= declared.length && count <= out_roots.length
-    ensures result.count <= out_roots.length {
+    ensures result.count <= out_roots.length
+{
     collect_declared_policy_roots_loop(declared, index, out_roots, count)
 }
 
@@ -1520,8 +1564,9 @@ public machine package_policies(
     queue_scratch: @mutable [u64]
 ) -> PolicyReviewResult
     requires machines.length <= seen_scratch.length
-    ensures result.root_count <= roots_out.length {
-    match summary.entry_kind != ENTRY_NONE {
+    ensures result.root_count <= roots_out.length
+{
+    let outcome: PolicyReviewResult = match summary.entry_kind != ENTRY_NONE {
         true -> PolicyReviewResult {
                 status: POLICY_ERR_REQUIRES_ENTRYLESS,
                 machine_id: 0u64,
@@ -1604,7 +1649,8 @@ public machine package_policies(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1666,7 +1712,8 @@ machine find_transfer_boundary_index(
     boundary_id: u64
 ) -> u64
     requires index <= boundaries.length
-    ensures result <= boundaries.length {
+    ensures result <= boundaries.length
+{
     transition index == 0u64 && boundary_id > 0u64 && boundary_id <= boundaries.length && boundaries[boundary_id - 1u64].boundary_id == boundary_id {
         true -> boundary_id - 1u64,
         false -> scan(boundaries, index, boundary_id)
@@ -1679,15 +1726,17 @@ machine find_transfer_boundary_index(
     ) -> u64
         requires current <= boundaries.length
         ensures result <= boundaries.length
-        terminates by boundaries.length - current {
-        transition current < boundaries.length {
+        terminates by boundaries.length - current
+    {
+        let outcome: u64 = match current < boundaries.length {
             false -> boundaries.length,
             true ->
                 match boundaries[current].boundary_id == boundary_id {
                     true -> current,
                     false -> scan(boundaries, current + 1u64, boundary_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -1701,8 +1750,9 @@ machine find_suspension_plan_index(
 ) -> u64
     requires lo <= hi && hi <= plans.length
     ensures result <= plans.length
-    terminates by hi - lo {
-    transition lo < hi {
+    terminates by hi - lo
+{
+    let outcome: u64 = match lo < hi {
         false -> plans.length,
         true -> {
             let mid: u64 = lo + (hi - lo) / 2u64;
@@ -1721,7 +1771,8 @@ machine find_suspension_plan_index(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine all_flags_true(
@@ -1730,15 +1781,17 @@ machine all_flags_true(
     index: u64
 ) -> bool8
     requires count <= flags.length && index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> true,
         true ->
             match flags[index] {
                 false -> false,
                 true -> all_flags_true(flags, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine scan_transfer_ops(
@@ -1760,8 +1813,9 @@ machine scan_transfer_ops(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by op_end - op_index {
-    transition op_index < op_end {
+    terminates by op_end - op_index
+{
+    let outcome: u64 = match op_index < op_end {
         false -> wait_cursor,
         true -> {
             let operation: TransferOperationRow = ops[op_index];
@@ -1953,7 +2007,8 @@ machine scan_transfer_ops(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_transfer_blocks(
@@ -1977,8 +2032,9 @@ machine scan_transfer_blocks(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by block_end - block_index {
-    transition block_index < block_end {
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end {
         false -> wait_cursor,
         true -> {
             let block: SyncBlockRow = blocks[block_index];
@@ -2026,7 +2082,8 @@ machine scan_transfer_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_transfer_machines(
@@ -2046,8 +2103,9 @@ machine scan_transfer_machines(
     requires wait_cursor <= waits.length
     requires plans.length == sites.length && plans.length <= covered.length
     ensures result <= waits.length
-    terminates by machines.length - machine_index {
-    transition machine_index < machines.length {
+    terminates by machines.length - machine_index
+{
+    let outcome: u64 = match machine_index < machines.length {
         false -> wait_cursor,
         true -> {
             let mach: SyncMachineRow = machines[machine_index];
@@ -2093,7 +2151,8 @@ machine scan_transfer_machines(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization/transfers.rs::review_crossings` callable-call branch (`#23958`).
@@ -2133,7 +2192,7 @@ public machine review_closed_callable_crossing(
             entry_closed_callables && crossing.resolved_callable_ok && crossing.unresolved_ceiling_count == 0u64 && (crossing.descriptor_count > 0u64
                 || crossing.input_count > 0u64) && crossing.all_descriptors_local_checked && crossing.all_inputs_contract_present
     };
-    match resolved_valid {
+    let outcome: ClosedCallableCrossingResult = match resolved_valid {
         false -> ClosedCallableCrossingResult { valid: false, suspends: false },
         true -> {
             let base_suspends: bool8 = match crossing.has_closed_descriptors {
@@ -2146,7 +2205,8 @@ public machine review_closed_callable_crossing(
             };
             ClosedCallableCrossingResult { valid: true, suspends: final_suspends }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `transfers.rs::fixed_applications` (`transfers.rs:378-434`):
@@ -2180,15 +2240,17 @@ machine sync_descriptor_machines_valid(
     index: u64
 ) -> bool8
     requires index <= descriptor_machines.length
-    terminates by descriptor_machines.length - index {
-    transition index >= descriptor_machines.length {
+    terminates by descriptor_machines.length - index
+{
+    let outcome: bool8 = match index >= descriptor_machines.length {
         true -> true,
         false ->
             match find_machine_index(machines, 0u64, machines.length, descriptor_machines[index]) < machines.length {
                 false -> false,
                 true -> sync_descriptor_machines_valid(machines, descriptor_machines, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine sync_provider_candidates_valid(
@@ -2199,8 +2261,9 @@ machine sync_provider_candidates_valid(
     index: u64
 ) -> bool8
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index >= candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index >= candidates.length {
         true -> true,
         false -> {
             let candidate: ProviderCandidateEdge = candidates[index];
@@ -2211,7 +2274,8 @@ machine sync_provider_candidates_valid(
                 true -> sync_provider_candidates_valid(machines, transfer_boundaries, candidates, waits_empty, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine is_owned_activation_op_boundary(
@@ -2220,8 +2284,9 @@ machine is_owned_activation_op_boundary(
     index: u64
 ) -> bool8
     requires index <= activation_boundaries.length
-    terminates by activation_boundaries.length - index {
-    transition index >= activation_boundaries.length {
+    terminates by activation_boundaries.length - index
+{
+    let outcome: bool8 = match index >= activation_boundaries.length {
         true -> false,
         false -> {
             let row: OwnedActivationBoundaryRow = activation_boundaries[index];
@@ -2230,7 +2295,8 @@ machine is_owned_activation_op_boundary(
                 false -> is_owned_activation_op_boundary(activation_boundaries, boundary_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_activation_demand_index(
@@ -2241,8 +2307,9 @@ machine find_activation_demand_index(
 ) -> u64
     requires index <= demands.length
     ensures result <= demands.length
-    terminates by demands.length - index {
-    transition index >= demands.length {
+    terminates by demands.length - index
+{
+    let outcome: u64 = match index >= demands.length {
         true -> demands.length,
         false -> {
             let row: FixedActivationDemandRow = demands[index];
@@ -2251,7 +2318,8 @@ machine find_activation_demand_index(
                 false -> find_activation_demand_index(demands, origin_selected_id, boundary_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_fixed_activation_boundaries(
@@ -2261,8 +2329,9 @@ machine check_fixed_activation_boundaries(
     index: u64
 ) -> bool8
     requires index <= activation_boundaries.length && demands.length <= covered.length
-    terminates by activation_boundaries.length - index {
-    transition index >= activation_boundaries.length {
+    terminates by activation_boundaries.length - index
+{
+    let outcome: bool8 = match index >= activation_boundaries.length {
         true -> true,
         false -> {
             let boundary: OwnedActivationBoundaryRow = activation_boundaries[index];
@@ -2279,7 +2348,8 @@ machine check_fixed_activation_boundaries(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_prepared_activation_boundary(
@@ -2289,9 +2359,10 @@ machine check_prepared_activation_boundary(
     covered: @mutable [bool8],
     index: u64
 ) -> bool8
-    requires index < activation_boundaries.length && demands.length <= covered.length {
+    requires index < activation_boundaries.length && demands.length <= covered.length
+{
     let demand_idx: u64 = find_activation_demand_index(demands, boundary.selected_origin_id, boundary.boundary_id, 0u64);
-    match demand_idx >= demands.length {
+    let outcome: bool8 = match demand_idx >= demands.length {
         true -> false,
         false -> {
             let demand: FixedActivationDemandRow = demands[demand_idx];
@@ -2306,7 +2377,8 @@ machine check_prepared_activation_boundary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fixed_applications_valid(
@@ -2314,7 +2386,8 @@ public machine fixed_applications_valid(
     demands: @[FixedActivationDemandRow],
     covered: @mutable [bool8]
 ) -> bool8
-    requires demands.length <= covered.length {
+    requires demands.length <= covered.length
+{
     clear_seen_flags(covered, demands.length, 0u64);
     check_fixed_activation_boundaries(activation_boundaries, demands, covered, 0u64) && all_flags_true(@covered[..], demands.length, 0u64)
 }
@@ -2333,7 +2406,8 @@ public machine direct_suspension_graph_valid(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool8]
 ) -> bool8
-    requires plans.length <= covered_scratch.length {
+    requires plans.length <= covered_scratch.length
+{
     let empty_descriptors: [u64; 0] = [];
     let empty_candidates: [ProviderCandidateEdge; 0] = [];
     direct_suspension_graph_valid_with_tables(
@@ -2370,7 +2444,8 @@ public machine direct_suspension_graph_valid_with_tables(
     frontier_checks_ok: bool8,
     covered_scratch: @mutable [bool8]
 ) -> bool8
-    requires plans.length <= covered_scratch.length {
+    requires plans.length <= covered_scratch.length
+{
     let flags_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_task_activation_demands && !tables.has_callback_applications
         && !tables.has_installed_interrupts && tables.has_callable_descriptors == (descriptor_machines.length > 0u64) && tables.has_provider_candidates == (candidates.length > 0u64);
     let frontier_required: bool8 = descriptor_machines.length > 0u64 || candidates.length > 0u64;
@@ -2381,7 +2456,7 @@ public machine direct_suspension_graph_valid_with_tables(
         waits.length == 0u64,
         0u64
     ) && (!frontier_required || plans.length == 0u64 || frontier_checks_ok);
-    match !tables_ok {
+    let outcome: bool8 = match !tables_ok {
         true -> false,
         false -> {
             clear_seen_flags(covered_scratch, plans.length, 0u64);
@@ -2401,7 +2476,8 @@ public machine direct_suspension_graph_valid_with_tables(
             );
             ok && consumed_waits == waits.length && all_flags_true(@covered_scratch[..], plans.length, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 // Per-operation frontier & suspension metadata for `#19940` portable provider-call review.
@@ -2430,7 +2506,8 @@ machine scan_portable_boundary_op(
 )
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index < op_end
-    requires plans.length == sites.length && plans.length <= covered.length {
+    requires plans.length == sites.length && plans.length <= covered.length
+{
     let operation: TransferOperationRow = ops[op_index];
     let chk: PortableTransferOpCheck = op_checks[op_index];
     let b_idx: u64 = find_transfer_boundary_index(transfer_boundaries, 0u64, operation.row.boundary_id);
@@ -2490,7 +2567,7 @@ machine scan_portable_boundary_op(
                     }
                 }
             }
-    }
+    };
 }
 
 machine check_portable_provider_crossing(
@@ -2511,7 +2588,8 @@ machine check_portable_provider_crossing(
 )
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index < op_end
-    requires plans.length == sites.length && plans.length <= covered.length {
+    requires plans.length == sites.length && plans.length <= covered.length
+{
     let operation: TransferOperationRow = ops[op_index];
     let chk: PortableTransferOpCheck = op_checks[op_index];
     match chk.call_may_suspend {
@@ -2570,7 +2648,7 @@ machine check_portable_provider_crossing(
                 }
             }
         }
-    }
+    };
 }
 
 machine check_portable_direct_op(
@@ -2591,7 +2669,8 @@ machine check_portable_direct_op(
 )
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index < op_end
-    requires plans.length == sites.length && plans.length <= covered.length {
+    requires plans.length == sites.length && plans.length <= covered.length
+{
     let operation: TransferOperationRow = ops[op_index];
     let chk: PortableTransferOpCheck = op_checks[op_index];
     match !operation.has_direct_callee {
@@ -2683,7 +2762,7 @@ machine check_portable_direct_op(
                     }
             }
         }
-    }
+    };
 }
 
 machine scan_portable_ops(
@@ -2705,8 +2784,9 @@ machine scan_portable_ops(
     requires ops.length == op_checks.length
     requires op_end <= ops.length && op_index <= op_end
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by op_end - op_index {
-    transition op_index < op_end {
+    terminates by op_end - op_index
+{
+    match op_index < op_end {
         false -> {},
         true -> {
             let operation: TransferOperationRow = ops[op_index];
@@ -2756,7 +2836,7 @@ machine scan_portable_ops(
                     }
             }
         }
-    }
+    };
 }
 
 machine scan_portable_blocks(
@@ -2780,8 +2860,9 @@ machine scan_portable_blocks(
     requires block_end <=
     blocks.length && block_index <= block_end
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by block_end - block_index {
-    transition block_index < block_end {
+    terminates by block_end - block_index
+{
+    match block_index < block_end {
         false -> {},
         true -> {
             let block: SyncBlockRow = blocks[block_index];
@@ -2830,7 +2911,7 @@ machine scan_portable_blocks(
                 }
             }
         }
-    }
+    };
 }
 
 machine scan_portable_machines(
@@ -2851,8 +2932,9 @@ machine scan_portable_machines(
     requires ops.length == op_checks.length
     requires machine_index <= machines.length
     requires plans.length == sites.length && plans.length <= covered.length
-    terminates by machines.length - machine_index {
-    transition machine_index < machines.length {
+    terminates by machines.length - machine_index
+{
+    match machine_index < machines.length {
         false -> {},
         true -> {
             let mach: SyncMachineRow = machines[machine_index];
@@ -2900,7 +2982,7 @@ machine scan_portable_machines(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `synchronization/transfers.rs::portable_provider_calls` (`#19940`).
@@ -2918,7 +3000,8 @@ public machine portable_provider_calls_valid(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool8]
 ) -> bool8
-    requires ops.length == op_checks.length && plans.length <= covered_scratch.length {
+    requires ops.length == op_checks.length && plans.length <= covered_scratch.length
+{
     let empty_descriptors: [u64; 0] = [];
     let empty_candidates: [ProviderCandidateEdge; 0] = [];
     let empty_activation_boundaries: [OwnedActivationBoundaryRow; 0] = [];
@@ -2964,7 +3047,8 @@ public machine portable_provider_calls_valid_with_tables(
 ) -> bool8
     requires ops.length == op_checks.length
     requires plans.length <= covered_scratch.length
-    requires demands.length <= demand_covered_scratch.length {
+    requires demands.length <= demand_covered_scratch.length
+{
     let flags_ok: bool8 = plans.length == tables.declared_plan_count && plans.length == sites.length && !tables.has_callback_applications && !tables.has_installed_interrupts
         && tables.has_task_activation_demands == (demands.length > 0u64) && tables.has_callable_descriptors == (descriptor_machines.length > 0u64)
         && tables.has_provider_candidates == (candidates.length > 0u64);
@@ -2975,7 +3059,7 @@ public machine portable_provider_calls_valid_with_tables(
         true,
         0u64
     );
-    match !tables_ok {
+    let outcome: bool8 = match !tables_ok {
         true -> false,
         false -> {
             let activations_ok: bool8 = match demands.length > 0u64 {
@@ -3007,7 +3091,8 @@ public machine portable_provider_calls_valid_with_tables(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProviderCandidateEdge [copy] {
@@ -3024,9 +3109,10 @@ machine push_dormant_reach_slot(
     ok_out: @mutable bool8
 ) -> u64
     requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
-    ensures result <= worklist_scratch.length {
+    ensures result <= worklist_scratch.length
+{
     let target_slot: u64 = find_machine_index(machines, 0u64, machines.length, target_machine_id);
-    match target_slot >= machines.length {
+    let outcome: u64 = match target_slot >= machines.length {
         true -> {
             $ok_out = false;
             worklist_tail
@@ -3047,7 +3133,8 @@ machine push_dormant_reach_slot(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_boundary_candidates(
@@ -3062,8 +3149,9 @@ machine push_boundary_candidates(
 ) -> u64
     requires machines.length <= live_scratch.length && candidate_index <= candidates.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
-    terminates by candidates.length - candidate_index {
-    transition candidate_index < candidates.length && $ok_out {
+    terminates by candidates.length - candidate_index
+{
+    let outcome: u64 = match candidate_index < candidates.length && $ok_out {
         false -> worklist_tail,
         true -> {
             let edge: ProviderCandidateEdge = candidates[candidate_index];
@@ -3073,7 +3161,8 @@ machine push_boundary_candidates(
             };
             push_boundary_candidates(machines, candidates, candidate_index + 1u64, boundary_id, live_scratch, worklist_scratch, next_tail, ok_out)
         }
-    }
+    };
+    outcome
 }
 
 machine push_catalog_machines(
@@ -3087,14 +3176,16 @@ machine push_catalog_machines(
 ) -> u64
     requires machines.length <= live_scratch.length && catalog_index <= catalog_machine_ids.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
-    terminates by catalog_machine_ids.length - catalog_index {
-    transition catalog_index < catalog_machine_ids.length && $ok_out {
+    terminates by catalog_machine_ids.length - catalog_index
+{
+    let outcome: u64 = match catalog_index < catalog_machine_ids.length && $ok_out {
         false -> worklist_tail,
         true -> {
             let next_tail: u64 = push_dormant_reach_slot(machines, catalog_machine_ids[catalog_index], live_scratch, worklist_scratch, worklist_tail, ok_out);
             push_catalog_machines(machines, catalog_machine_ids, catalog_index + 1u64, live_scratch, worklist_scratch, next_tail, ok_out)
         }
-    }
+    };
+    outcome
 }
 
 machine scan_dormant_reach_ops(
@@ -3115,8 +3206,9 @@ machine scan_dormant_reach_ops(
     requires op_index <= op_end && op_end <= ops.length
     requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
-    terminates by op_end - op_index {
-    transition op_index < op_end && $ok_out {
+    terminates by op_end - op_index
+{
+    let outcome: u64 = match op_index < op_end && $ok_out {
         false -> worklist_tail,
         true -> {
             let transfer_op: TransferOperationRow = ops[op_index];
@@ -3176,7 +3268,8 @@ machine scan_dormant_reach_ops(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine scan_dormant_reach_blocks(
@@ -3199,8 +3292,9 @@ machine scan_dormant_reach_blocks(
     blocks.length
     requires machines.length <= live_scratch.length && worklist_tail <= worklist_scratch.length
     ensures result <= worklist_scratch.length
-    terminates by block_end - block_index {
-    transition block_index < block_end && $ok_out {
+    terminates by block_end - block_index
+{
+    let outcome: u64 = match block_index < block_end && $ok_out {
         false -> worklist_tail,
         true -> {
             let block_row: SyncBlockRow = blocks[block_index];
@@ -3242,7 +3336,8 @@ machine scan_dormant_reach_blocks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine walk_dormant_reach_queue(
@@ -3262,8 +3357,9 @@ machine walk_dormant_reach_queue(
     requires ops.length == op_checks.length
     requires machines.length <= live_scratch.length
     requires worklist_head <= worklist_tail && worklist_tail <= worklist_scratch.length
-    terminates by worklist_scratch.length - worklist_head {
-    transition worklist_head < worklist_tail && $ok_out {
+    terminates by worklist_scratch.length - worklist_head
+{
+    match worklist_head < worklist_tail && $ok_out {
         false -> {},
         true -> {
             let slot: u64 = worklist_scratch[worklist_head];
@@ -3319,7 +3415,7 @@ machine walk_dormant_reach_queue(
                 }
             }
         }
-    }
+    };
 }
 
 // Mirrors `synchronization/transfers.rs::dormant_portable_provider_calls` (`#24447`).
@@ -3344,8 +3440,9 @@ public machine dormant_portable_provider_calls_valid(
     worklist_scratch: @mutable [u64]
 ) -> bool8
     requires ops.length == op_checks.length && plans.length <= covered_scratch.length
-    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
-    match entry_kind != ENTRY_MACHINE || machines.length == 0u64 {
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length
+{
+    let outcome: bool8 = match entry_kind != ENTRY_MACHINE || machines.length == 0u64 {
         true -> false,
         false -> {
             let entry_slot: u64 = find_machine_index(machines, 0u64, machines.length, entry_id);
@@ -3378,7 +3475,8 @@ public machine dormant_portable_provider_calls_valid(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::first_unreviewed_row` with `#24447` dormant crossings.
@@ -3401,7 +3499,8 @@ public machine admit_psi_with_dormant_portable(
     worklist_scratch: @mutable [u64]
 ) -> SyncReviewResult
     requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
-    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length
+{
     let dormant_ok: bool8 = dormant_portable_provider_calls_valid(
         summary.entry_kind,
         summary.entry_id,
@@ -3446,7 +3545,8 @@ public machine admit_psi_native_with_dormant_portable(
     worklist_scratch: @mutable [u64]
 ) -> SyncReviewResult
     requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
-    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length {
+    requires machines.length <= live_scratch.length && machines.length <= worklist_scratch.length
+{
     let dormant_ok: bool8 = dormant_portable_provider_calls_valid(
         summary.entry_kind,
         summary.entry_id,
@@ -3488,7 +3588,8 @@ public machine admit_psi_publication_portable(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool8]
 ) -> SyncReviewResult
-    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length {
+    requires transfer_ops.length == op_checks.length && plans.length <= covered_scratch.length
+{
     let eff_kind: u8 = match summary.entry_kind != ENTRY_NONE {
         true -> summary.entry_kind,
         false ->
@@ -3541,8 +3642,9 @@ public machine review_build_waits(
     sites: @[SuspensionCallSiteRow],
     covered_scratch: @mutable [bool8]
 ) -> SyncReviewResult
-    requires plans.length <= covered_scratch.length {
-    match summary.entry_kind != ENTRY_MACHINE || waits.length == 0u64 || !tables.has_invocation_scope {
+    requires plans.length <= covered_scratch.length
+{
+    let outcome: SyncReviewResult = match summary.entry_kind != ENTRY_MACHINE || waits.length == 0u64 || !tables.has_invocation_scope {
         true -> SyncReviewResult { admitted: false, machine_id: 0u64, tag: TAG_SUSPENSION },
         false -> {
             let entry_idx: u64 = find_machine_index(machines, 0u64, machines.length, summary.entry_id);
@@ -3586,7 +3688,8 @@ public machine review_build_waits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -3656,15 +3759,17 @@ machine sync_digest32_eq(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match left[index] == right[index] {
                 true -> sync_digest32_eq(left, right, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine sync_digest32_is_zero(
@@ -3672,15 +3777,17 @@ machine sync_digest32_is_zero(
     index: u64
 ) -> bool8
     requires index <= 32u64
-    terminates by 32u64 - index {
-    transition index < 32u64 {
+    terminates by 32u64 - index
+{
+    let outcome: bool8 = match index < 32u64 {
         false -> true,
         true ->
             match digest[index] == 0u8 {
                 true -> sync_digest32_is_zero(digest, index + 1u64),
                 false -> false
             }
-    }
+    };
+    outcome
 }
 
 machine app_slot_matches(
@@ -3707,11 +3814,13 @@ machine has_duplicate_app_slot(
     apps: @[CallbackApplicationRow],
     index: u64
 ) -> bool8
-    requires index <= apps.length {
-    transition index == 0u64 && strictly_increasing(apps, 0u64, 0u64, 0u64, 0u32) {
+    requires index <= apps.length
+{
+    let outcome: bool8 = match index == 0u64 && strictly_increasing(apps, 0u64, 0u64, 0u64, 0u32) {
         true -> false,
         false -> scan_outer(apps, index)
-    }
+    };
+    outcome
 
     machine strictly_increasing(
         array: @[CallbackApplicationRow],
@@ -3721,8 +3830,9 @@ machine has_duplicate_app_slot(
         prev_ord: u32
     ) -> bool8
         requires current <= array.length
-        terminates by array.length - current {
-        transition current < array.length {
+        terminates by array.length - current
+    {
+        let outcome: bool8 = match current < array.length {
             false -> true,
             true -> {
                 let row: CallbackApplicationRow = array[current];
@@ -3738,7 +3848,8 @@ machine has_duplicate_app_slot(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seen_before(
@@ -3750,15 +3861,17 @@ machine has_duplicate_app_slot(
         ordinal: u32
     ) -> bool8
         requires limit <= array.length && probe <= limit
-        terminates by limit - probe {
-        transition probe < limit {
+        terminates by limit - probe
+    {
+        let outcome: bool8 = match probe < limit {
             false -> false,
             true ->
                 match app_slot_matches(@array[probe], machine_id, op_id, ordinal) {
                     true -> true,
                     false -> seen_before(array, limit, probe + 1u64, machine_id, op_id, ordinal)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_outer(
@@ -3766,8 +3879,9 @@ machine has_duplicate_app_slot(
         current: u64
     ) -> bool8
         requires current <= array.length
-        terminates by array.length - current {
-        transition current < array.length {
+        terminates by array.length - current
+    {
+        let outcome: bool8 = match current < array.length {
             false -> false,
             true -> {
                 let row: CallbackApplicationRow = array[current];
@@ -3776,7 +3890,8 @@ machine has_duplicate_app_slot(
                     false -> scan_outer(array, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3789,15 +3904,17 @@ machine find_app_slot(
 ) -> u64
     requires index <= apps.length
     ensures result <= apps.length
-    terminates by apps.length - index {
-    transition index < apps.length {
+    terminates by apps.length - index
+{
+    let outcome: u64 = match index < apps.length {
         false -> apps.length,
         true ->
             match app_slot_matches(@apps[index], machine_id, op_id, ordinal) {
                 true -> index,
                 false -> find_app_slot(apps, index + 1u64, machine_id, op_id, ordinal)
             }
-    }
+    };
+    outcome
 }
 
 machine find_inbound_boundary(
@@ -3806,7 +3923,8 @@ machine find_inbound_boundary(
     boundary_id: u64
 ) -> u64
     requires index <= inbounds.length
-    ensures result <= inbounds.length {
+    ensures result <= inbounds.length
+{
     transition index == 0u64 && boundary_id > 0u64 && boundary_id <= inbounds.length && inbounds[boundary_id - 1u64].boundary_id == boundary_id {
         true -> boundary_id - 1u64,
         false -> scan(inbounds, index, boundary_id)
@@ -3819,15 +3937,17 @@ machine find_inbound_boundary(
     ) -> u64
         requires current <= inbounds.length
         ensures result <= inbounds.length
-        terminates by inbounds.length - current {
-        transition current < inbounds.length {
+        terminates by inbounds.length - current
+    {
+        let outcome: u64 = match current < inbounds.length {
             false -> inbounds.length,
             true ->
                 match inbounds[current].boundary_id == boundary_id {
                     true -> current,
                     false -> scan(inbounds, current + 1u64, boundary_id)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -3845,8 +3965,9 @@ machine find_unique_callback_body(
     matched_machine: u64
 ) -> BodyLookupResult
     requires index <= bodies.length
-    terminates by bodies.length - index {
-    transition index < bodies.length {
+    terminates by bodies.length - index
+{
+    let outcome: BodyLookupResult = match index < bodies.length {
         false -> BodyLookupResult { unique: matches == 1u64, machine_id: matched_machine },
         true -> {
             let row: CallbackBodyDeclRow = bodies[index];
@@ -3859,7 +3980,8 @@ machine find_unique_callback_body(
                 false -> find_unique_callback_body(bodies, index + 1u64, decl_id, contract, matches, matched_machine)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_provider_candidate(
@@ -3869,15 +3991,17 @@ machine has_provider_candidate(
     machine_id: u64
 ) -> bool8
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index < candidates.length {
         false -> false,
         true ->
             match candidates[index].boundary_id == boundary_id && candidates[index].candidate_machine_id == machine_id {
                 true -> true,
                 false -> has_provider_candidate(candidates, index + 1u64, boundary_id, machine_id)
             }
-    }
+    };
+    outcome
 }
 
 machine review_binders_loop(
@@ -3890,8 +4014,9 @@ machine review_binders_loop(
     candidates: @[CallbackProviderCandidateRow]
 ) -> u8
     requires index <= binders.length && apps.length <= matched_apps.length
-    terminates by binders.length - index {
-    transition index < binders.length {
+    terminates by binders.length - index
+{
+    let outcome: u8 = match index < binders.length {
         false -> CALLBACK_REVIEW_OK,
         true -> {
             let binder: CallbackBinderSiteRow = binders[index];
@@ -3981,7 +4106,8 @@ machine review_binders_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization.rs::review_registrations`:
@@ -3996,8 +4122,9 @@ public machine review_callback_registrations(
     candidates: @[CallbackProviderCandidateRow],
     matched_apps_scratch: @mutable [bool8]
 ) -> u8
-    requires apps.length <= matched_apps_scratch.length {
-    match has_duplicate_app_slot(apps, 0u64) {
+    requires apps.length <= matched_apps_scratch.length
+{
+    let outcome: u8 = match has_duplicate_app_slot(apps, 0u64) {
         true -> CALLBACK_ERR_DUPLICATE,
         false -> {
             clear_seen_flags(matched_apps_scratch, apps.length, 0u64);
@@ -4011,7 +4138,8 @@ public machine review_callback_registrations(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -4085,15 +4213,17 @@ machine boundary_belongs_to_interrupt_reg(
     boundary_id: u64
 ) -> bool8
     requires index <= registrations.length
-    terminates by registrations.length - index {
-    transition index < registrations.length {
+    terminates by registrations.length - index
+{
+    let outcome: bool8 = match index < registrations.length {
         false -> false,
         true ->
             match registrations[index].registrar_boundary_id == boundary_id || registrations[index].installer_boundary_id == boundary_id {
                 true -> true,
                 false -> boundary_belongs_to_interrupt_reg(registrations, index + 1u64, boundary_id)
             }
-    }
+    };
+    outcome
 }
 
 machine helper_slot_matches(
@@ -4109,11 +4239,13 @@ machine has_duplicate_helper_slot(
     helpers: @[InterruptHelperAppRow],
     index: u64
 ) -> bool8
-    requires index <= helpers.length {
-    transition index == 0u64 && strictly_increasing(helpers, 0u64, 0u64, 0u64, 0u32) {
+    requires index <= helpers.length
+{
+    let outcome: bool8 = match index == 0u64 && strictly_increasing(helpers, 0u64, 0u64, 0u64, 0u32) {
         true -> false,
         false -> scan_outer(helpers, index)
-    }
+    };
+    outcome
 
     machine strictly_increasing(
         array: @[InterruptHelperAppRow],
@@ -4123,8 +4255,9 @@ machine has_duplicate_helper_slot(
         prev_ord: u32
     ) -> bool8
         requires current <= array.length
-        terminates by array.length - current {
-        transition current < array.length {
+        terminates by array.length - current
+    {
+        let outcome: bool8 = match current < array.length {
             false -> true,
             true -> {
                 let row: InterruptHelperAppRow = array[current];
@@ -4140,7 +4273,8 @@ machine has_duplicate_helper_slot(
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine seen_before(
@@ -4152,15 +4286,17 @@ machine has_duplicate_helper_slot(
         ordinal: u32
     ) -> bool8
         requires limit <= array.length && probe <= limit
-        terminates by limit - probe {
-        transition probe < limit {
+        terminates by limit - probe
+    {
+        let outcome: bool8 = match probe < limit {
             false -> false,
             true ->
                 match helper_slot_matches(@array[probe], machine_id, op_id, ordinal) {
                     true -> true,
                     false -> seen_before(array, limit, probe + 1u64, machine_id, op_id, ordinal)
                 }
-        }
+        };
+        outcome
     }
 
     machine scan_outer(
@@ -4168,8 +4304,9 @@ machine has_duplicate_helper_slot(
         current: u64
     ) -> bool8
         requires current <= array.length
-        terminates by array.length - current {
-        transition current < array.length {
+        terminates by array.length - current
+    {
+        let outcome: bool8 = match current < array.length {
             false -> false,
             true -> {
                 let row: InterruptHelperAppRow = array[current];
@@ -4178,7 +4315,8 @@ machine has_duplicate_helper_slot(
                     false -> scan_outer(array, current + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -4191,15 +4329,17 @@ machine find_helper_slot(
 ) -> u64
     requires index <= helpers.length
     ensures result <= helpers.length
-    terminates by helpers.length - index {
-    transition index < helpers.length {
+    terminates by helpers.length - index
+{
+    let outcome: u64 = match index < helpers.length {
         false -> helpers.length,
         true ->
             match helper_slot_matches(@helpers[index], machine_id, op_id, ordinal) {
                 true -> index,
                 false -> find_helper_slot(helpers, index + 1u64, machine_id, op_id, ordinal)
             }
-    }
+    };
+    outcome
 }
 
 machine match_helper_ordinal(
@@ -4209,9 +4349,10 @@ machine match_helper_ordinal(
     helpers: @[InterruptHelperAppRow],
     matched_flags: @mutable [bool8]
 ) -> bool8
-    requires helpers.length <= matched_flags.length {
+    requires helpers.length <= matched_flags.length
+{
     let h_idx: u64 = find_helper_slot(helpers, 0u64, call.machine_id, call.operation_id, ordinal);
-    match h_idx < helpers.length && !matched_flags[h_idx] {
+    let outcome: bool8 = match h_idx < helpers.length && !matched_flags[h_idx] {
         false -> false,
         true -> {
             let helper: InterruptHelperAppRow = helpers[h_idx];
@@ -4238,7 +4379,8 @@ machine match_helper_ordinal(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_interrupt_helper_calls(
@@ -4250,8 +4392,9 @@ machine match_interrupt_helper_calls(
     matched_flags: @mutable [bool8]
 ) -> bool8
     requires index <= calls.length && helpers.length <= matched_flags.length
-    terminates by calls.length - index {
-    transition index < calls.length {
+    terminates by calls.length - index
+{
+    let outcome: bool8 = match index < calls.length {
         false -> true,
         true -> {
             let call: InterruptHelperCallRow = calls[index];
@@ -4281,7 +4424,8 @@ machine match_interrupt_helper_calls(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization/interrupts.rs::helpers_match`:
@@ -4294,8 +4438,9 @@ public machine review_static_interrupt_helpers(
     helpers: @[InterruptHelperAppRow],
     matched_flags_scratch: @mutable [bool8]
 ) -> bool8
-    requires helpers.length <= matched_flags_scratch.length {
-    match has_duplicate_helper_slot(helpers, 0u64) {
+    requires helpers.length <= matched_flags_scratch.length
+{
+    let outcome: bool8 = match has_duplicate_helper_slot(helpers, 0u64) {
         true -> false,
         false -> {
             clear_seen_flags(matched_flags_scratch, helpers.length, 0u64);
@@ -4305,7 +4450,8 @@ public machine review_static_interrupt_helpers(
                 0u64
             )
         }
-    }
+    };
+    outcome
 }
 
 machine verify_interrupt_helper_bodies(
@@ -4314,8 +4460,9 @@ machine verify_interrupt_helper_bodies(
     bodies: @[CallbackBodyDeclRow]
 ) -> bool8
     requires index <= helpers.length
-    terminates by helpers.length - index {
-    transition index < helpers.length {
+    terminates by helpers.length - index
+{
+    let outcome: bool8 = match index < helpers.length {
         false -> true,
         true -> {
             let helper: InterruptHelperAppRow = helpers[index];
@@ -4330,7 +4477,8 @@ machine verify_interrupt_helper_bodies(
                 false -> verify_interrupt_helper_bodies(helpers, index + 1u64, bodies)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_registration_callbacks(
@@ -4346,8 +4494,9 @@ machine verify_registration_callbacks(
         && register.registrar_selection_count <= selections.length - register.registrar_selection_start
     requires register.callback_start <= reg_callbacks.length && register.callback_count <= reg_callbacks.length - register.callback_start
     requires cb_offset <= register.callback_count
-    terminates by register.callback_count - cb_offset {
-    transition cb_offset < register.callback_count {
+    terminates by register.callback_count - cb_offset
+{
+    let outcome: bool8 = match cb_offset < register.callback_count {
         false -> true,
         true -> {
             let cb: InterruptRegistrationCallbackRow = reg_callbacks[register.callback_start + cb_offset];
@@ -4386,7 +4535,8 @@ machine verify_registration_callbacks(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_interrupt_registrations_loop(
@@ -4398,8 +4548,9 @@ machine verify_interrupt_registrations_loop(
     bodies: @[CallbackBodyDeclRow]
 ) -> bool8
     requires index <= registrations.length
-    terminates by registrations.length - index {
-    transition index < registrations.length {
+    terminates by registrations.length - index
+{
+    let outcome: bool8 = match index < registrations.length {
         false -> true,
         true -> {
             let register: InterruptRegistrationRow = registrations[index];
@@ -4415,7 +4566,8 @@ machine verify_interrupt_registrations_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `synchronization/interrupts.rs::reviewed`:
@@ -4432,7 +4584,8 @@ public machine review_static_interrupt_scope(
     bodies: @[CallbackBodyDeclRow],
     matched_flags_scratch: @mutable [bool8]
 ) -> bool8
-    requires helpers.length <= matched_flags_scratch.length {
+    requires helpers.length <= matched_flags_scratch.length
+{
     registrations.length > 0u64 && sealing_valid && review_static_interrupt_helpers(calls, registrations, selections, helpers, matched_flags_scratch)
         && verify_interrupt_helper_bodies(helpers, 0u64, bodies) && verify_interrupt_registrations_loop(
         registrations,
@@ -4472,15 +4625,17 @@ machine reach_contains_service_id(
     scan_index: u64
 ) -> bool8
     requires scan_index <= reach.length
-    terminates by reach.length - scan_index {
-    match scan_index == reach.length {
+    terminates by reach.length - scan_index
+{
+    let outcome: bool8 = match scan_index == reach.length {
         true -> false,
         false ->
             match reach[scan_index] == target_service_id {
                 true -> true,
                 false -> reach_contains_service_id(reach, target_service_id, scan_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine service_id_is_allowed_atom_or_parent(
@@ -4490,8 +4645,9 @@ machine service_id_is_allowed_atom_or_parent(
     atom_index: u64
 ) -> bool8
     requires atom_index <= allowed_atoms.length
-    terminates by allowed_atoms.length - atom_index {
-    match atom_index == allowed_atoms.length {
+    terminates by allowed_atoms.length - atom_index
+{
+    let outcome: bool8 = match atom_index == allowed_atoms.length {
         true -> false,
         false -> {
             let entry: AllowedUnsafeAtomRow = allowed_atoms[atom_index];
@@ -4502,7 +4658,8 @@ machine service_id_is_allowed_atom_or_parent(
                 false -> service_id_is_allowed_atom_or_parent(service_id, reach, allowed_atoms, atom_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reach_is_pure_for_callback(
@@ -4512,8 +4669,9 @@ machine reach_is_pure_for_callback(
     reach_index: u64
 ) -> bool8
     requires reach_index <= reach.length
-    terminates by reach.length - reach_index {
-    match caller_holds_tokens {
+    terminates by reach.length - reach_index
+{
+    let outcome: bool8 = match caller_holds_tokens {
         true -> reach.length == 0u64,
         false ->
             match reach_index == reach.length {
@@ -4524,7 +4682,8 @@ machine reach_is_pure_for_callback(
                         true -> reach_is_pure_for_callback(reach, allowed_atoms, false, reach_index + 1u64)
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24525` `linear/flow.rs::pure_callback_contract`:
@@ -4579,14 +4738,15 @@ machine clear_u8_states(
     index: u64
 )
     requires count <= states.length && index <= count
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
             states[index] = SYNC_CLOSURE_UNVISITED;
             clear_u8_states(states, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine max_dfs_budget(
@@ -4598,7 +4758,7 @@ machine max_dfs_budget(
         true -> node_count + edge_count,
         false -> capacity
     };
-    match nodes_and_edges < capacity {
+    transition nodes_and_edges < capacity {
         true -> nodes_and_edges + 1u64,
         false -> capacity
     }
@@ -4617,8 +4777,9 @@ machine dfs_closure_loop(
     requires requirements.length <= frame_nodes.length
     requires requirements.length <= frame_edges.length
     requires depth <= requirements.length
-    terminates by remaining_steps {
-    match depth == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match depth == 0u64 {
         true -> true,
         false ->
             match remaining_steps == 0u64 {
@@ -4687,7 +4848,8 @@ machine dfs_closure_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24563` `synchronization.rs::local_provider_choice`:
@@ -4704,8 +4866,9 @@ public machine local_provider_choice_acyclic_closure(
 ) -> bool8
     requires requirements.length <= visit_state_scratch.length
     requires requirements.length <= frame_node_scratch.length
-    requires requirements.length <= frame_edge_scratch.length {
-    match root_index >= requirements.length || !requirements[root_index].is_local_provider {
+    requires requirements.length <= frame_edge_scratch.length
+{
+    let outcome: bool8 = match root_index >= requirements.length || !requirements[root_index].is_local_provider {
         true -> false,
         false -> {
             clear_u8_states(visit_state_scratch, requirements.length, 0u64);
@@ -4728,7 +4891,8 @@ public machine local_provider_choice_acyclic_closure(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24563` `linear/flow.rs` fallback to `reachable_callable_invocations`:
@@ -4758,8 +4922,9 @@ machine service_non_wait_wake(
 ) -> bool8
     reaches none
     requires service_index <= services.length
-    terminates by services.length - service_index {
-    match service_index == services.length {
+    terminates by services.length - service_index
+{
+    let outcome: bool8 = match service_index == services.length {
         true -> false,
         false -> {
             let row: ServiceWaitWakeRow = services[service_index];
@@ -4768,7 +4933,8 @@ machine service_non_wait_wake(
                 false -> service_non_wait_wake(services, service_id, service_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reach_has_no_wait_wake(
@@ -4778,15 +4944,17 @@ machine reach_has_no_wait_wake(
 ) -> bool8
     reaches none
     requires reach_index <= reach.length
-    terminates by reach.length - reach_index {
-    match reach_index == reach.length {
+    terminates by reach.length - reach_index
+{
+    let outcome: bool8 = match reach_index == reach.length {
         true -> true,
         false ->
             match service_non_wait_wake(services, reach[reach_index], 0u64) {
                 false -> false,
                 true -> reach_has_no_wait_wake(reach, services, reach_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24596` `linear/flow.rs::pure_callback_contract`:
@@ -4803,10 +4971,11 @@ public machine pure_callback_contract_admitted_non_waiting(
     published_sync_entries: @[u64],
     services: @[ServiceWaitWakeRow]
 ) -> bool8
-    reaches none {
+    reaches none
+{
     let base_ok: bool8 = !input.envelope_suspends && !input.envelope_blocks && !input.proof_may_suspend && !input.proof_may_block && input.envelope_termination_ok
         && input.proof_terminates && !input.touches_linear_sync_token;
-    match !base_ok {
+    let outcome: bool8 = match !base_ok {
         true -> false,
         false ->
             match input.caller_holds_tokens {
@@ -4820,5 +4989,6 @@ public machine pure_callback_contract_admitted_non_waiting(
                         0u64
                     )
             }
-    }
+    };
+    outcome
 }

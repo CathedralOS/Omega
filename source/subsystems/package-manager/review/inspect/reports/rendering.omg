@@ -76,7 +76,7 @@ public machine bytes_eq(
     left_slice: @[u8],
     bytes: @[u8]
 ) -> bool8 {
-    match left_slice.length == bytes.length {
+    transition left_slice.length == bytes.length {
         false -> false,
         _ -> scan(left_slice, bytes, 0u64)
     }
@@ -87,15 +87,17 @@ public machine bytes_eq(
         index: u64
     ) -> bool8
         requires left_slice.length == bytes.length && index <= left_slice.length
-        terminates by left_slice.length - index {
-        transition index < left_slice.length {
+        terminates by left_slice.length - index
+    {
+        let outcome: bool8 = match index < left_slice.length {
             true ->
                 match left_slice[index] == bytes[index] {
                     true -> scan(left_slice, bytes, index + 1u64),
                     _ -> false
                 },
             _ -> true
-        }
+        };
+        outcome
     }
 }
 
@@ -104,14 +106,15 @@ public machine writer_push_byte(
     buffer: @mutable [u8],
     byte: u8
 ) -> u8 {
-    match writer.len < buffer.length {
+    let outcome: u8 = match writer.len < buffer.length {
         true -> {
             buffer[writer.len] = byte;
             writer.len = writer.len + 1u64;
             RENDER_OK
         },
         _ -> RENDER_ERR_CAPACITY
-    }
+    };
+    outcome
 }
 
 public machine writer_push(
@@ -120,14 +123,15 @@ public machine writer_push(
     bytes: @[u8]
 ) -> u8 {
     let current: u64 = writer.len;
-    match current <= buffer.length && bytes.length <= buffer.length - current {
+    let outcome: u8 = match current <= buffer.length && bytes.length <= buffer.length - current {
         false -> RENDER_ERR_CAPACITY,
         _ -> {
             copy_loop(buffer, current, bytes, 0u64);
             writer.len = current + bytes.length;
             RENDER_OK
         }
-    }
+    };
+    outcome
 
     machine copy_loop(
         destination: @mutable [u8],
@@ -136,14 +140,15 @@ public machine writer_push(
         index: u64
     )
         requires start <= destination.length && source.length <= destination.length - start && index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        match index < source.length {
             true -> {
                 destination[start + index] = source[index];
                 copy_loop(destination, start, source, index + 1u64)
             },
             _ -> done()
-        }
+        };
 
         machine done() {
         }
@@ -154,30 +159,32 @@ machine add_measure(
     accumulator: RenderMeasureResult,
     delta: u64
 ) -> RenderMeasureResult {
-    transition accumulator.status != RENDER_OK {
+    let outcome: RenderMeasureResult = match accumulator.status != RENDER_OK {
         true -> accumulator,
         false -> {
-            transition delta <= 18446744073709551615u64 - accumulator.bytes {
+            match delta <= 18446744073709551615u64 - accumulator.bytes {
                 true -> RenderMeasureResult { status: RENDER_OK, bytes: accumulator.bytes + delta },
                 false -> RenderMeasureResult { status: RENDER_ERR_CAPACITY, bytes: 0u64 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine combine_measure(
     first: RenderMeasureResult,
     second: RenderMeasureResult
 ) -> RenderMeasureResult {
-    transition first.status != RENDER_OK {
+    let outcome: RenderMeasureResult = match first.status != RENDER_OK {
         true -> first,
         false -> {
-            transition second.status != RENDER_OK {
+            match second.status != RENDER_OK {
                 true -> second,
                 false -> add_measure(first, second.bytes)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_remaining_capacity(
@@ -191,8 +198,9 @@ machine has_remaining_capacity(
 public machine measure_u64_bytes(
     value: u64
 ) -> u64
-    ensures result <= 20u64 {
-    match value == 0u64 {
+    ensures result <= 20u64
+{
+    transition value == 0u64 {
         true -> 1u64,
         _ -> count_digits(value, 0u64)
     }
@@ -203,7 +211,8 @@ public machine measure_u64_bytes(
     ) -> u64
         requires count <= 20u64
         ensures result <= 20u64
-        terminates by 20u64 - count {
+        terminates by 20u64 - count
+    {
         transition value > 0u64 && count < 20u64 {
             true -> count_digits(value / 10u64, count + 1u64),
             _ -> count
@@ -223,7 +232,7 @@ public machine measure_hex_bytes(
 machine quoted_byte_escaped_len(
     byte: u8
 ) -> u64 {
-    match byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 34u8 || byte == 92u8 {
+    let outcome: u64 = match byte == 0u8 || byte == 9u8 || byte == 10u8 || byte == 13u8 || byte == 34u8 || byte == 92u8 {
         true -> 2u64,
         _ ->
             match byte < 16u8 {
@@ -234,7 +243,8 @@ machine quoted_byte_escaped_len(
                         _ -> 1u64
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine measure_quoted_bytes(
@@ -248,11 +258,13 @@ public machine measure_quoted_bytes(
         accumulator: RenderMeasureResult
     ) -> RenderMeasureResult
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length && accumulator.status == RENDER_OK {
+        terminates by bytes.length - index
+    {
+        let outcome: RenderMeasureResult = match index < bytes.length && accumulator.status == RENDER_OK {
             true -> scan(bytes, index + 1u64, add_measure(accumulator, quoted_byte_escaped_len(bytes[index]))),
             _ -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -261,7 +273,7 @@ public machine writer_push_u64(
     buffer: @mutable [u8],
     value: u64
 ) -> u8 {
-    match value == 0u64 {
+    let outcome: u8 = match value == 0u64 {
         true -> writer_push_byte(writer, buffer, 48u8),
         _ -> {
             mutable digits: [u8; 20];
@@ -271,7 +283,8 @@ public machine writer_push_u64(
                 _ -> emit(writer, buffer, @digits[..], count)
             }
         }
-    }
+    };
+    outcome
 
     machine fill(
         value: u64,
@@ -280,14 +293,16 @@ public machine writer_push_u64(
     ) -> u64
         requires destination.length == 20u64 && count <= 20u64
         ensures result <= 20u64
-        terminates by 20u64 - count {
-        transition value > 0u64 && count < 20u64 {
+        terminates by 20u64 - count
+    {
+        let outcome: u64 = match value > 0u64 && count < 20u64 {
             true -> {
                 destination[count] = ((value % 10u64) + 48u64) as u8;
                 fill(value / 10u64, destination, count + 1u64)
             },
             _ -> count
-        }
+        };
+        outcome
     }
 
     machine emit(
@@ -297,8 +312,9 @@ public machine writer_push_u64(
         remaining: u64
     ) -> u8
         requires remaining <= digits.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        let outcome: u8 = match remaining > 0u64 {
             true -> {
                 let slice: u8 = writer_push_byte(writer, buffer, digits[remaining - 1u64]);
                 match slice == RENDER_OK {
@@ -307,7 +323,8 @@ public machine writer_push_u64(
                 }
             },
             _ -> RENDER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -316,7 +333,7 @@ public machine writer_push_hex(
     buffer: @mutable [u8],
     bytes: @[u8]
 ) -> u8 {
-    match writer.len <= buffer.length && bytes.length <= (buffer.length - writer.len) / 2u64 {
+    transition writer.len <= buffer.length && bytes.length <= (buffer.length - writer.len) / 2u64 {
         false -> RENDER_ERR_CAPACITY,
         _ -> step(writer, buffer, bytes, 0u64)
     }
@@ -328,8 +345,9 @@ public machine writer_push_hex(
         index: u64
     ) -> u8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u8 = match index < bytes.length {
             true -> {
                 let byte: u8 = bytes[index];
                 let s0: u8 = writer_push_byte(writer, buffer, HEX_DIGITS[((byte >> 4u8) & 15u8) as u64]);
@@ -343,7 +361,8 @@ public machine writer_push_hex(
                 }
             },
             _ -> RENDER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -354,7 +373,7 @@ public machine writer_push_quoted(
     bytes: @[u8]
 ) -> u8 {
     let measured: RenderMeasureResult = measure_quoted_bytes(bytes);
-    match measured.status != RENDER_OK || !has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
+    let outcome: u8 = match measured.status != RENDER_OK || !has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
         true -> RENDER_ERR_CAPACITY,
         _ -> {
             let s0: u8 = writer_push_byte(writer, buffer, 34u8);
@@ -367,14 +386,15 @@ public machine writer_push_quoted(
                 _ -> s1
             }
         }
-    }
+    };
+    outcome
 
     machine emit_escaped_byte(
         writer: @mutable TextWriter,
         buffer: @mutable [u8],
         byte: u8
     ) -> u8 {
-        match byte == 34u8 || byte == 92u8 {
+        let outcome: u8 = match byte == 34u8 || byte == 92u8 {
             true -> {
                 let first_byte: u8 = writer_push_byte(writer, buffer, 92u8);
                 match first_byte == RENDER_OK {
@@ -432,7 +452,8 @@ public machine writer_push_quoted(
                                 }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine step(
@@ -442,8 +463,9 @@ public machine writer_push_quoted(
         index: u64
     ) -> u8
         requires index <= bytes.length
-        terminates by bytes.length - index {
-        transition index < bytes.length {
+        terminates by bytes.length - index
+    {
+        let outcome: u8 = match index < bytes.length {
             true -> {
                 let st: u8 = emit_escaped_byte(writer, buffer, bytes[index]);
                 match st == RENDER_OK {
@@ -452,7 +474,8 @@ public machine writer_push_quoted(
                 }
             },
             _ -> RENDER_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -461,25 +484,28 @@ machine measure_opt_quoted(
     pool: @[u8],
     sp: TextSpan
 ) -> RenderMeasureResult {
-    match present {
+    let outcome: RenderMeasureResult = match present {
         false -> RenderMeasureResult { status: RENDER_OK, bytes: 4u64 },
         _ ->
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
                 false -> RenderMeasureResult { status: RENDER_ERR_CAPACITY, bytes: 0u64 },
                 _ -> add_measure(measure_quoted_bytes(@pool[sp.start..sp.start + sp.len]), 6u64)
             }
-    }
+    };
+    outcome
 }
 
 machine measure_opt_u16(
     present: bool8,
     value: u16
 ) -> u64
-    ensures result <= 26u64 {
-    match present {
+    ensures result <= 26u64
+{
+    let outcome: u64 = match present {
         false -> 4u64,
         _ -> 6u64 + measure_u64_bytes(value as u64)
-    }
+    };
+    outcome
 }
 
 machine push_opt_quoted(
@@ -491,7 +517,7 @@ machine push_opt_quoted(
 ) -> u8 {
     let p_none: [u8; 4] = "None";
     let p_some: [u8; 5] = "Some(";
-    match present {
+    let outcome: u8 = match present {
         false -> writer_push(writer, buffer, @p_none[..]),
         _ ->
             match sp.start <= pool.length && sp.len <= pool.length - sp.start {
@@ -508,7 +534,8 @@ machine push_opt_quoted(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine push_opt_u16(
@@ -519,7 +546,7 @@ machine push_opt_u16(
 ) -> u8 {
     let p_none: [u8; 4] = "None";
     let p_some: [u8; 5] = "Some(";
-    match present {
+    let outcome: u8 = match present {
         false -> writer_push(writer, buffer, @p_none[..]),
         _ -> {
             let s0: u8 = writer_push(writer, buffer, @p_some[..]);
@@ -532,7 +559,8 @@ machine push_opt_u16(
                 _ -> s1
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine measure_checked_context(
@@ -542,7 +570,7 @@ public machine measure_checked_context(
     has_exec: bool8,
     exec_name: @[u8]
 ) -> RenderMeasureResult {
-    match purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD {
+    let outcome: RenderMeasureResult = match purpose != PURPOSE_PRODUCT && purpose != PURPOSE_BUILD {
         true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
         _ -> {
             let purp_len: u64 = match purpose == PURPOSE_BUILD {
@@ -560,7 +588,8 @@ public machine measure_checked_context(
             let m4: RenderMeasureResult = add_measure(m3, exec_len);
             add_measure(m4, 1u64)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `rendering.rs::checked_context`.
@@ -574,7 +603,7 @@ public machine render_checked_context(
     exec_name: @[u8]
 ) -> u8 {
     let measured: RenderMeasureResult = measure_checked_context(prefix, purpose, target_name, has_exec, exec_name);
-    match measured.status != RENDER_OK {
+    let outcome: u8 = match measured.status != RENDER_OK {
         true -> measured.status,
         _ ->
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
@@ -625,7 +654,8 @@ public machine render_checked_context(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine measure_source_lineage(
@@ -720,7 +750,7 @@ public machine render_source_lineage(
     git_fields: u8
 ) -> u8 {
     let measured: RenderMeasureResult = measure_source_lineage(pool, lineage, git_fields);
-    match measured.status != RENDER_OK {
+    let outcome: u8 = match measured.status != RENDER_OK {
         true -> measured.status,
         _ ->
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
@@ -893,7 +923,8 @@ public machine render_source_lineage(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine measure_package_key(
@@ -921,7 +952,7 @@ public machine render_package_key(
     git_fields: u8
 ) -> u8 {
     let measured: RenderMeasureResult = measure_package_key(prefix, name, pool, lineage, git_fields);
-    match measured.status != RENDER_OK {
+    let outcome: u8 = match measured.status != RENDER_OK {
         true -> measured.status,
         _ ->
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
@@ -954,7 +985,8 @@ public machine render_package_key(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine measure_resolution(
@@ -962,7 +994,7 @@ public machine measure_resolution(
     outcome: @ResolutionView
 ) -> RenderMeasureResult {
     let valid: bool8 = outcome.kind <= RES_EXTERNAL_LOCAL && (outcome.kind != RES_GIT || (outcome.commit_len <= 32u64 && outcome.tree_len <= 32u64));
-    match !valid {
+    let selected_outcome: RenderMeasureResult = match !valid {
         true -> RenderMeasureResult { status: RENDER_ERR_INVALID_INPUT, bytes: 0u64 },
         _ -> {
             let suffix_len: u64 = match outcome.kind {
@@ -973,7 +1005,8 @@ public machine measure_resolution(
             };
             add_measure(RenderMeasureResult { status: RENDER_OK, bytes: prefix.length }, suffix_len)
         }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `rendering.rs::resolution`.
@@ -984,7 +1017,7 @@ public machine render_resolution(
     outcome: @ResolutionView
 ) -> u8 {
     let measured: RenderMeasureResult = measure_resolution(prefix, outcome);
-    match measured.status != RENDER_OK {
+    let selected_outcome: u8 = match measured.status != RENDER_OK {
         true -> measured.status,
         _ ->
             match has_remaining_capacity(writer.len, buffer.length, measured.bytes) {
@@ -1058,5 +1091,6 @@ public machine render_resolution(
                     }
                 }
             }
-    }
+    };
+    selected_outcome
 }

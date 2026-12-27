@@ -12,25 +12,49 @@ machine merge_paren(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
 {
     transition li < left.len && ri < right.len {
         false -> acc,
-        true -> {
+        true -> merge_paren_advance(move left, move right, li, ri, acc)
+    }
+
+    machine merge_paren_advance(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + (right.len - ri)
+        requires li < left.len && ri < right.len {
             let lk: u64 = left.keys[li];
             let rk: u64 = right.keys[ri];
             transition acc <= 990u64 {
                 false -> acc,
-                true -> {
+                true -> merge_paren_step_2(move left, move right, li, ri, acc, rk, lk)
+            }
+
+            machine merge_paren_step_2(left: Page, right: Page, li: u64, ri: u64, acc: u64, rk: u64, lk: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + (right.len - ri)
+        requires li < left.len && ri < right.len
+                requires acc <= 990u64 {
                     transition lk < rk {
                         true -> merge_paren(left, right, li + 1u64, ri, acc + 1u64),
-                        false -> {
+                        false -> merge_paren_step_3(move left, move right, li, ri, acc, rk, lk)
+                    }
+
+                    machine merge_paren_step_3(left: Page, right: Page, li: u64, ri: u64, acc: u64, rk: u64, lk: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + (right.len - ri)
+        requires li < left.len && ri < right.len
+                requires acc <= 990u64
+                        requires lk >= rk {
                             transition rk < lk {
                                 true -> merge_paren(left, right, li, ri + 1u64, acc + 1u64),
                                 false -> merge_paren(left, right, li + 1u64, ri + 1u64, acc + 10u64)
                             }
                         }
-                    }
                 }
-            }
         }
-    }
 }
 
 machine merge_unparen(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
@@ -40,24 +64,46 @@ machine merge_unparen(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u6
     terminates by left.len - li + right.len - ri
 {
     transition li < left.len {
-        true -> {
+        true -> merge_unparen_advance(move left, move right, li, ri, acc),
+        false -> merge_unparen_advance_2(move left, move right, li, ri, acc)
+    }
+
+    machine merge_unparen_advance(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + right.len - ri
+        requires li < left.len {
             transition acc < 1000u64 {
                 true -> merge_unparen(left, right, li + 1u64, ri, acc + 1u64),
                 false -> acc
             }
-        },
-        false -> {
+        }
+
+    machine merge_unparen_advance_2(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + right.len - ri
+        requires li >= left.len {
             transition ri < right.len {
-                true -> {
+                true -> merge_unparen_step_2(move left, move right, li, ri, acc),
+                false -> acc
+            }
+
+            machine merge_unparen_step_2(left: Page, right: Page, li: u64, ri: u64, acc: u64) -> u64
+    requires left.len <= 16u64 && right.len <= 16u64
+    requires li <= left.len && ri <= right.len
+    requires acc <= 1000u64
+    terminates by left.len - li + right.len - ri
+        requires li >= left.len
+                requires ri < right.len {
                     transition acc < 1000u64 {
                         true -> merge_unparen(left, right, li, ri + 1u64, acc + 1u64),
                         false -> acc
                     }
-                },
-                false -> acc
-            }
+                }
         }
-    }
 }
 
 public machine main() -> u8 {

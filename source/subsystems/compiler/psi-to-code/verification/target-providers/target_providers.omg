@@ -70,14 +70,15 @@ machine check_plans_target_loop(
     index: u64
 ) -> u8
     requires index <= plans.length
-    terminates by plans.length - index {
-    transition index < plans.length {
+    terminates by plans.length - index
+{
+    let outcome: u8 = match index < plans.length {
         true -> {
             let position: |si|::ProviderPlanSpec = plans[index];
-            transition !|sel|::selected_plan_target_ok(position) {
+            match !|sel|::selected_plan_target_ok(position) {
                 true -> TP_ERR_NO_TARGET,
                 false -> {
-                    transition position.target_id != target_id {
+                    match position.target_id != target_id {
                         true -> TP_ERR_WRONG_TARGET,
                         false -> check_plans_target_loop(plans, target_id, index + 1u64)
                     }
@@ -85,7 +86,8 @@ machine check_plans_target_loop(
             }
         },
         false -> TP_OK
-    }
+    };
+    outcome
 }
 
 machine rosters_equal_loop(
@@ -95,16 +97,18 @@ machine rosters_equal_loop(
     index: u64
 ) -> bool8
     requires byte_length <= left_slice.length && byte_length <= bytes.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
-            transition !|sel|::installation_eq(left_slice[index], bytes[index]) {
+            match !|sel|::installation_eq(left_slice[index], bytes[index]) {
                 true -> false,
                 false -> rosters_equal_loop(left_slice, bytes, byte_length, index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine copy_installations_loop(
@@ -114,14 +118,15 @@ machine copy_installations_loop(
     index: u64
 )
     requires byte_length <= source.length && byte_length <= destination.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    match index < byte_length {
         true -> {
             destination[index] = source[index];
             copy_installations_loop(source, destination, byte_length, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 // Catalog admission verifies every supplied installation maps to a canonical
@@ -132,20 +137,22 @@ machine installation_in_candidates_loop(
     index: u64
 ) -> bool8
     requires index <= candidates.length
-    terminates by candidates.length - index {
-    transition index < candidates.length {
+    terminates by candidates.length - index
+{
+    let outcome: bool8 = match index < candidates.length {
         true -> {
             let count: |sel|::ProviderCandidateConformance = candidates[index];
             let ok: bool8 = inst.boundary_id != 0u64 && inst.candidate_machine_id != 0u64 && inst.provider_identity != 0u64 && inst.provider_declaration_id != 0u64
                 && count.boundary_id == inst.boundary_id && count.candidate_machine_id == inst.candidate_machine_id && count.provider_identity == inst.provider_identity
                 && count.provider_declaration_id == inst.provider_declaration_id;
-            transition ok {
+            match ok {
                 true -> true,
                 false -> installation_in_candidates_loop(inst, candidates, index + 1u64)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine supplied_nondecreasing_by_boundary_loop(
@@ -154,16 +161,18 @@ machine supplied_nondecreasing_by_boundary_loop(
     index: u64
 ) -> bool8
     requires byte_length <= supplied.length && index <= byte_length && index >= 1u64
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
-            transition supplied[index].boundary_id < supplied[index - 1u64].boundary_id {
+            match supplied[index].boundary_id < supplied[index - 1u64].boundary_id {
                 true -> false,
                 false -> supplied_nondecreasing_by_boundary_loop(supplied, byte_length, index + 1u64)
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 machine supplied_has_duplicate_boundary_before(
@@ -173,16 +182,18 @@ machine supplied_has_duplicate_boundary_before(
     index: u64
 ) -> bool8
     requires limit <= supplied.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> false,
         true -> {
-            transition supplied[index].boundary_id == boundary_id {
+            match supplied[index].boundary_id == boundary_id {
                 true -> true,
                 false -> supplied_has_duplicate_boundary_before(supplied, limit, boundary_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_catalog_installations_loop(
@@ -193,18 +204,19 @@ machine check_catalog_installations_loop(
     candidates: @[|sel|::ProviderCandidateConformance]
 ) -> bool8
     requires byte_length <= supplied.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         true -> {
             let dup: bool8 = match sorted_by_boundary {
                 true -> index > 0u64 && supplied[index].boundary_id == supplied[index - 1u64].boundary_id,
                 false -> supplied_has_duplicate_boundary_before(supplied, index, supplied[index].boundary_id, 0u64)
             };
-            transition dup {
+            match dup {
                 true -> false,
                 false -> {
                     let found: bool8 = installation_in_candidates_loop(supplied[index], candidates, 0u64);
-                    transition !found {
+                    match !found {
                         true -> false,
                         false -> check_catalog_installations_loop(supplied, byte_length, index + 1u64, sorted_by_boundary, candidates)
                     }
@@ -212,7 +224,8 @@ machine check_catalog_installations_loop(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine selection_from_plans_slices(
@@ -232,7 +245,7 @@ public machine selection_from_plans_slices(
 ) -> TargetProviderAdmitResult {
     $out_roster_count = 0u64;
     let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
-    transition schema_status != |comp|::COMP_OK {
+    let outcome: TargetProviderAdmitResult = match schema_status != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
         false -> {
             let roster_status: u8 = |sel|::checked_candidate_roster_slices(
@@ -248,12 +261,13 @@ public machine selection_from_plans_slices(
                 out_roster,
                 out_roster_count
             );
-            transition roster_status != |sel|::SEL_OK {
+            match roster_status != |sel|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
                 false -> tp_ok($out_roster_count, 0u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_checked_roster_slices(
@@ -310,7 +324,7 @@ public machine admit_checked_roster_slices(
     folded_preimages: @mutable [|si|::Digest32]
 ) -> TargetProviderAdmitResult {
     let target_status: u8 = check_plans_target_loop(plans, target_id, 0u64);
-    transition target_status != TP_OK {
+    let outcome: TargetProviderAdmitResult = match target_status != TP_OK {
         true -> tp_err(target_status, 0u8),
         false -> {
             mutable dependency_count: u64 = 0u64;
@@ -325,10 +339,10 @@ public machine admit_checked_roster_slices(
                 folded_preimages,
                 @mutable dependency_count
             );
-            transition dependency_status != |comp|::COMP_OK {
+            match dependency_status != |comp|::COMP_OK {
                 true -> tp_err(TP_ERR_FOLDED_DEPS, dependency_status),
                 false -> {
-                    transition supplied_len > supplied.length {
+                    match supplied_len > supplied.length {
                         true -> tp_err(TP_ERR_CAPACITY, 0u8),
                         false -> {
                             let sorted_by_boundary: bool8 = match supplied_len <= 1u64 {
@@ -336,7 +350,7 @@ public machine admit_checked_roster_slices(
                                 false -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
                             };
                             let catalog_ok: bool8 = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
-                            transition !catalog_ok {
+                            match !catalog_ok {
                                 true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
                                 false -> {
                                     let empty_independent: [|comp|::IndependentProviderModuleSpec; 0] = [];
@@ -399,7 +413,7 @@ public machine admit_checked_roster_slices(
                                         sync_visited_scratch,
                                         sync_stack_scratch
                                     );
-                                    transition composition_result.status != |comp|::COMP_OK {
+                                    match composition_result.status != |comp|::COMP_OK {
                                         true -> tp_err(TP_ERR_COMPOSITION, composition_result.sync_status),
                                         false -> tp_ok(supplied_len, dependency_count)
                                     }
@@ -410,7 +424,8 @@ public machine admit_checked_roster_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_selection_slices(
@@ -469,7 +484,7 @@ public machine admit_selection_slices(
     sync_stack_scratch: @mutable [u64]
 ) -> TargetProviderAdmitResult {
     let schema_status: u8 = |comp|::validate_selected_service_schemas(plans, provider_selections, schemas);
-    transition schema_status != |comp|::COMP_OK {
+    let outcome: TargetProviderAdmitResult = match schema_status != |comp|::COMP_OK {
         true -> tp_err(TP_ERR_SCHEMA_INVALID, schema_status),
         false -> {
             mutable expected_count: u64 = 0u64;
@@ -486,15 +501,15 @@ public machine admit_selection_slices(
                 expected_roster_scratch,
                 @mutable expected_count
             );
-            transition roster_status != |sel|::SEL_OK {
+            match roster_status != |sel|::SEL_OK {
                 true -> tp_err(TP_ERR_ROSTER_BUILD, roster_status),
                 false -> {
-                    transition supplied_candidates.length != expected_count || expected_count > expected_roster_scratch.length {
+                    match supplied_candidates.length != expected_count || expected_count > expected_roster_scratch.length {
                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                         false -> {
                             // Fast path: check direct equality first without sorting.
                             let direct_equal: bool8 = rosters_equal_loop(supplied_candidates, @expected_roster_scratch[..], expected_count, 0u64);
-                            transition direct_equal {
+                            match direct_equal {
                                 true ->
                                     admit_checked_roster_slices(
                                         target_id,
@@ -555,7 +570,7 @@ public machine admit_selection_slices(
                                         true -> true,
                                         false -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
                                     };
-                                    transition already_sorted || expected_count > sorted_supplied_scratch.length {
+                                    match already_sorted || expected_count > sorted_supplied_scratch.length {
                                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                                         false -> {
                                             copy_installations_loop(supplied_candidates, sorted_supplied_scratch, expected_count, 0u64);
@@ -566,7 +581,7 @@ public machine admit_selection_slices(
                                                 expected_count,
                                                 0u64
                                             );
-                                            transition !sorted_equal {
+                                            match !sorted_equal {
                                                 true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                                                 false ->
                                                     admit_checked_roster_slices(
@@ -632,7 +647,8 @@ public machine admit_selection_slices(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine admit_selected_checked_providers_slices(

@@ -30,8 +30,9 @@ public machine coverage(
         remaining: u64,
         common: u8
     ) -> u8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u8 = match {
             remaining == 0 || common == 0 -> common,
             _ -> {
                 let term: |conditions|::Term = |conditions|::Term::ArrayElement { place: place, extent: extent, index: remaining - 1 };
@@ -44,12 +45,13 @@ public machine coverage(
                     true -> |domains|::BYTE_PREDICATE_NO_NUL,
                     false -> 0
                 };
-                transition range.valid && range.lo <= range.hi {
+                match range.valid && range.lo <= range.hi {
                     true -> elements(rows, place, extent, remaining - 1, common & (ascii | nonzero)),
                     false -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -76,8 +78,9 @@ public machine bind_entry(
         records: @mutable [|inputs|::Input],
         remaining: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> true,
             remaining > records.length || remaining > layout.array_elements.length -> false,
             _ -> {
@@ -91,7 +94,8 @@ public machine bind_entry(
                 };
                 bind(rows, layout, records, remaining - 1)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -120,13 +124,14 @@ public machine returned(
         mask: u8,
         found: bool8
     ) -> u8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: u8 = match {
             remaining == 0 -> mask,
             remaining > records.length || remaining > layout.array_elements.length -> 0,
             _ -> {
                 let parameter: |inputs|::Input = records[remaining - 1];
-                transition {
+                match {
                     !|inputs|::writable(parameter.access) -> outputs(layout, records, rows, remaining - 1, mask, found),
                     parameter.place != remaining || parameter.array_extent == 0 || parameter.count != 0 || !|scalar|::same_type(layout.array_elements[remaining - 1], |scalar|::unsigned_type(8)) ->
                         0,
@@ -140,7 +145,8 @@ public machine returned(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -161,15 +167,15 @@ public machine proves(
         true -> goal.right,
         false -> goal.left
     };
-    transition term {
+    let outcome: bool8 = match term {
         |conditions|::Term::ArrayElement { place, extent, index } -> {
-            transition {
+            match {
                 place == 0 || index >= extent || place > body.layout.array_elements.length -> false,
                 block < body.first_block || block -| body.first_block >= body.block_count || block >= blocks.length -> false,
                 !|scalar|::same_type(goal.ty, |scalar|::unsigned_type(8)) || !|scalar|::same_type(body.layout.array_elements[place - 1], goal.ty) -> false,
                 _ -> {
                     let mask: u8 = |frames|::entry_bytes(body, blocks, records, place, extent);
-                    transition other {
+                    match other {
                         |conditions|::Term::Constant { bits } -> {
                             matches_bound(mask, goal.ty, goal.relation, bits, upper) && (prior.length == body.operation_count || linear(
                                 body,
@@ -184,7 +190,8 @@ public machine proves(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 // Member policies constrain the entire array at the call boundary.
@@ -205,7 +212,7 @@ public machine projected(
         true -> goal.right,
         false -> goal.left
     };
-    transition {
+    let outcome: bool8 = match {
         place == 0 || place >(layout.parameters.span.count as u64) || place > layout.first.length -> false,
         input.projection.position == 0 || first >= count || input.count != 0 || input.array_extent != extent || index >= extent || extent > count - first ->
             false,
@@ -214,7 +221,7 @@ public machine projected(
         !|scalar|::same_type(goal.ty, |scalar|::unsigned_type(8)) -> false,
         _ -> {
             let slot: u64 = (layout.first[place - 1] as u64) +| first +| index;
-            transition {
+            match {
                 slot >= layout.field_count || slot >= layout.fields.length || slot >= layout.field_keys.length || slot >= layout.field_cases.length -> false,
                 !|scalar|::same_type(goal.ty, layout.fields[slot]) || layout.field_cases[slot] != 0 || layout.field_keys[slot].element != index + 1 -> false,
                 _ ->
@@ -224,7 +231,8 @@ public machine projected(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_bound(
@@ -251,10 +259,11 @@ machine linear(
     block: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = body.first_block +| (remaining -| 1);
     let previous: u64 = slot -| 1;
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> !body.cyclic && block >= body.first_block && block -| body.first_block < body.block_count,
         slot >= blocks.length -> false,
         blocks[slot].transfers.parameters.count != 0 -> false,
@@ -272,12 +281,13 @@ machine linear(
                 |scalar|::ScalarExit::ReturnStructural { .. } -> false,
                 |scalar|::ScalarExit::ExternalCompletion { .. } -> false
             };
-            transition forward {
+            match forward {
                 false -> false,
                 true -> linear(body, blocks, block, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine preserved(
@@ -288,8 +298,9 @@ machine preserved(
     mask: u8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         remaining > prior.length -> false,
         _ -> {
@@ -318,12 +329,13 @@ machine preserved(
                     !(|scalar|::leaf_operands(kind) in |scalar|::ScalarLeafOperands::Unsupported) || kind == |structural|::OP_EXACT_INTEGER_ADD
                         || kind == |structural|::OP_INTEGER_EXACT_CAST
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> preserved(records, prior, place, extent, mask, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine arguments(
@@ -334,9 +346,10 @@ machine arguments(
     extent: u64,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
+    terminates by remaining
+{
     let slot: u64 = (span.first as u64) +| (remaining -| 1);
-    transition {
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         slot >= rows.length -> false,
         _ -> {
@@ -348,10 +361,11 @@ machine arguments(
                         && input.array_extent == extent && (restored & mask) == mask,
                 _ -> false
             };
-            transition valid {
+            match valid {
                 false -> false,
                 true -> arguments(rows, span, mask, restored, extent, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }

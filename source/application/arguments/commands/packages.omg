@@ -50,7 +50,7 @@ data PackagesCommandParseState {
 machine package_option_command(
     kind: |tokens|::PackageCommandKind
 ) -> |request|::OptionCommand {
-    match kind {
+    transition kind {
         |tokens|::PackageCommandKind::Install -> |request|::OptionCommand::PackagesInstall,
         |tokens|::PackageCommandKind::Update -> |request|::OptionCommand::PackagesUpdate
     }
@@ -60,7 +60,7 @@ machine package_usage_for_kind(
     kind: |tokens|::PackageCommandKind,
     reason: |request|::PackagesUsageReason
 ) -> |request|::Invocation {
-    match kind {
+    transition kind {
         |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallUsage { reason: reason },
         |tokens|::PackageCommandKind::Update -> |request|::Invocation::PackagesUpdateUsage { reason: reason }
     }
@@ -78,13 +78,14 @@ machine take_root_build_grant(
     args: @mutable |cursor|::Arguments,
     grants: @mutable GrantParseState
 ) -> GrantTakeOutcome
-    reaches |process|::ProcessArguments {
+    reaches |process|::ProcessArguments
+{
     mutable value_scratch: [u8; 4096];
-    transition {
+    let outcome: GrantTakeOutcome = match {
         |tokens|::bytes_equal(token, "--allow") ->
             match |cursor|::take_option_value(args, @mutable value_scratch[..]) {
                 |argv|::ArgumentRead::Ok { length as value_len } -> {
-                    transition value_len <= value_scratch.length {
+                    match value_len <= value_scratch.length {
                         false -> GrantTakeOutcome::ReadError,
                         true ->
                             match |tokens|::classify_grant_service(|tokens|::GrantScope::RootBuild, @value_scratch[0u64..value_len]) {
@@ -104,7 +105,8 @@ machine take_root_build_grant(
                 _ -> GrantTakeOutcome::ReadError
             },
         _ -> GrantTakeOutcome::NotGrant
-    }
+    };
+    outcome
 }
 
 machine finalize_packages_audit(
@@ -112,11 +114,11 @@ machine finalize_packages_audit(
     has_targets: bool8,
     inputs: @|capture|::Inventory
 ) -> |request|::Invocation {
-    match state.help {
+    let outcome: |request|::Invocation = match state.help {
         true -> |request|::Invocation::PackagesAuditHelp,
         false -> {
             let input_issue: |capture|::Issue = |capture|::finish(inputs);
-            transition !(input_issue in |capture|::Issue::None) {
+            match !(input_issue in |capture|::Issue::None) {
                 true -> |request|::Invocation::InputUsage { issue: input_issue, run: false },
                 false -> {
                     let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
@@ -170,7 +172,8 @@ machine finalize_packages_audit(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_packages_audit_loop(
@@ -182,16 +185,17 @@ machine parse_packages_audit_loop(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
-    transition next {
+    let outcome: |request|::Invocation = match next {
         |argv|::ArgumentRead::End -> finalize_packages_audit(state, names.count > 0 || names.exhausted, inputs),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "--help") ->
                             match state.help {
                                 true -> |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::DuplicateFlag },
@@ -237,7 +241,7 @@ machine parse_packages_audit_loop(
                             let is_optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as input_len } -> {
-                                    transition input_len <= scratch.length {
+                                    match input_len <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true ->
                                             match |policies|::option_value_admissible(@scratch[0u64..input_len]) {
@@ -260,7 +264,7 @@ machine parse_packages_audit_loop(
                                 false ->
                                     match |cursor|::take_option_value(args, scratch) {
                                         |argv|::ArgumentRead::Ok { length as kind_len } -> {
-                                            transition kind_len <= scratch.length {
+                                            match kind_len <= scratch.length {
                                                 false -> |request|::Invocation::ReadError,
                                                 true ->
                                                     match |tokens|::classify_audit_source_kind(@scratch[0u64..kind_len]) {
@@ -337,19 +341,19 @@ machine parse_packages_audit_loop(
                             },
                         _ -> {
                             let grant_outcome: GrantTakeOutcome = take_root_build_grant(token, args, @mutable state.grants);
-                            transition grant_outcome {
+                            match grant_outcome {
                                 GrantTakeOutcome::Consumed -> parse_packages_audit_loop(args, output, scratch, state, names, inputs),
                                 GrantTakeOutcome::Usage { reason } -> |request|::Invocation::PackagesAuditUsage { reason: reason },
                                 GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
                                 GrantTakeOutcome::NotGrant -> {
-                                    transition length > 0u64 && token[0u64] == 45u8 {
+                                    match length > 0u64 && token[0u64] == 45u8 {
                                         true -> |cursor|::unknown_option(|request|::OptionCommand::PackagesAudit, token, output),
                                         false ->
                                             match state.has_locator {
                                                 true ->
                                                     |request|::Invocation::PackagesAuditUsage { reason: |request|::PackagesUsageReason::UnexpectedPositional },
                                                 false -> {
-                                                    transition length <= output.length {
+                                                    match length <= output.length {
                                                         false -> |request|::Invocation::ReadError,
                                                         true -> {
                                                             |cursor|::copy_bytes_loop(token, output, 0u64);
@@ -370,7 +374,8 @@ machine parse_packages_audit_loop(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine parse_packages_audit(
@@ -380,7 +385,8 @@ machine parse_packages_audit(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     mutable scratch: [u8; 4096];
     mutable state: PackagesAuditParseState = PackagesAuditParseState {
         help: false,
@@ -417,7 +423,7 @@ machine finalize_packages_command(
     has_targets: bool8,
     inputs: @|capture|::Inventory
 ) -> |request|::Invocation {
-    match state.help {
+    let outcome: |request|::Invocation = match state.help {
         true ->
             match state.kind {
                 |tokens|::PackageCommandKind::Install -> |request|::Invocation::PackagesInstallHelp,
@@ -425,7 +431,7 @@ machine finalize_packages_command(
             },
         false -> {
             let input_issue: |capture|::Issue = |capture|::finish(inputs);
-            transition !(input_issue in |capture|::Issue::None) {
+            match !(input_issue in |capture|::Issue::None) {
                 true -> |request|::Invocation::InputUsage { issue: input_issue, run: false },
                 false -> {
                     let has_grants: bool8 = state.grants.allow_program_launch || state.grants.allow_network;
@@ -461,7 +467,8 @@ machine finalize_packages_command(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_packages_command_loop(
@@ -473,16 +480,17 @@ machine parse_packages_command_loop(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let next: |argv|::ArgumentRead = |cursor|::next_argument(args, scratch, false);
-    transition next {
+    let outcome: |request|::Invocation = match next {
         |argv|::ArgumentRead::End -> finalize_packages_command(state, names.count > 0 || names.exhausted, inputs),
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= scratch.length {
+            match length <= scratch.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @scratch[0u64..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "--help") ->
                             match state.help {
                                 true -> package_usage_for_kind(state.kind, |request|::PackagesUsageReason::DuplicateFlag),
@@ -542,7 +550,7 @@ machine parse_packages_command_loop(
                             let is_optional: bool8 = |tokens|::bytes_equal(token, "--optional-build-input");
                             match |cursor|::next_value(args, scratch) {
                                 |argv|::ArgumentRead::Ok { length as input_len } -> {
-                                    transition input_len <= scratch.length {
+                                    match input_len <= scratch.length {
                                         false -> |request|::Invocation::ReadError,
                                         true ->
                                             match |policies|::option_value_admissible(@scratch[0u64..input_len]) {
@@ -676,12 +684,12 @@ machine parse_packages_command_loop(
                             },
                         _ -> {
                             let grant_outcome: GrantTakeOutcome = take_root_build_grant(token, args, @mutable state.grants);
-                            transition grant_outcome {
+                            match grant_outcome {
                                 GrantTakeOutcome::Consumed -> parse_packages_command_loop(args, output, scratch, state, names, inputs),
                                 GrantTakeOutcome::Usage { reason } -> package_usage_for_kind(state.kind, reason),
                                 GrantTakeOutcome::ReadError -> |request|::Invocation::ReadError,
                                 GrantTakeOutcome::NotGrant -> {
-                                    transition length > 0u64 && token[0u64] == 45u8 {
+                                    match length > 0u64 && token[0u64] == 45u8 {
                                         true -> |cursor|::unknown_option(package_option_command(state.kind), token, output),
                                         false -> {
                                             let pos_status: |tokens|::PackageArgumentStatus = |tokens|::validate_package_positional(
@@ -709,7 +717,8 @@ machine parse_packages_command_loop(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 machine parse_packages_command(
@@ -720,7 +729,8 @@ machine parse_packages_command(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     mutable scratch: [u8; 4096];
     mutable state: PackagesCommandParseState = PackagesCommandParseState {
         kind: kind,
@@ -742,12 +752,13 @@ machine parse_packages_help(
     output: @mutable [u8]
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments
-    terminates? {
+    terminates?
+{
     let topic_read: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition topic_read {
+    let outcome: |request|::Invocation = match topic_read {
         |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     mutable extra: [u8; 16];
@@ -766,7 +777,8 @@ machine parse_packages_help(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }
 
 public machine packages_command(
@@ -776,16 +788,17 @@ public machine packages_command(
     inputs: @mutable |capture|::Inventory
 ) -> |request|::Invocation
     reaches |process|::ProcessArguments + |vm|::OsPageMemory
-    terminates? {
+    terminates?
+{
     let action: |argv|::ArgumentRead = |cursor|::next_argument(args, output, false);
-    transition action {
+    let outcome: |request|::Invocation = match action {
         |argv|::ArgumentRead::End -> |request|::Invocation::PackagesGuide,
         |argv|::ArgumentRead::Ok { length } -> {
-            transition length <= output.length {
+            match length <= output.length {
                 false -> |request|::Invocation::ReadError,
                 true -> {
                     let token: @[u8] = @output[0u64..length];
-                    transition {
+                    match {
                         |tokens|::bytes_equal(token, "help") -> parse_packages_help(args, output),
                         |tokens|::bytes_equal(token, "install") -> parse_packages_command(|tokens|::PackageCommandKind::Install, args, output, names, inputs),
                         |tokens|::bytes_equal(token, "update") -> parse_packages_command(|tokens|::PackageCommandKind::Update, args, output, names, inputs),
@@ -797,5 +810,6 @@ public machine packages_command(
             }
         },
         _ -> |request|::Invocation::ReadError
-    }
+    };
+    outcome
 }

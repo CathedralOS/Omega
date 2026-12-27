@@ -24,7 +24,7 @@ machine next_poll_millis(
     drained_bytes: bool8
 ) -> u32
     reaches none {
-    transition drained_bytes {
+    let outcome: u32 = match drained_bytes {
         true -> INITIAL_POLL_MILLIS,
         false -> {
             let doubled: u32 = match current_millis < 500u32 {
@@ -36,7 +36,8 @@ machine next_poll_millis(
                 false -> doubled
             }
         }
-    }
+    };
+    outcome
 }
 
 public data ProcessRunResult [linear] {
@@ -116,12 +117,13 @@ machine open_empty_buffer(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(4096u64) {
+    let outcome: |buffer_lib|::ByteBuffer = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Ok { buffer } -> move buffer,
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             crash Trap;
         }
-    }
+    };
+    outcome
 }
 
 public machine execute_process(
@@ -138,7 +140,7 @@ public machine execute_process(
     crashes? Trap
     crashes? Abort {
     let stdout_init: |buffer_lib|::BufferOpenOutcome = |buffer_lib|::buffer_open(4096u64);
-    transition stdout_init {
+    let outcome: ProcessRunResult = match stdout_init {
         |buffer_lib|::BufferOpenOutcome::Failed ->
             ProcessRunResult {
                 ok: false,
@@ -150,7 +152,7 @@ public machine execute_process(
                 stderr_buffer: open_empty_buffer()
             },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
-            transition |buffer_lib|::buffer_open(4096u64) {
+            match |buffer_lib|::buffer_open(4096u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> {
                     |buffer_lib|::buffer_close(move out_buffer);
                     ProcessRunResult {
@@ -169,7 +171,7 @@ public machine execute_process(
                         stdout: |console_process|::StreamMode::Pipe,
                         stderr: |console_process|::StreamMode::Pipe
                     };
-                    transition blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio_config) {
+                    match blocks? |console_process|::ConsoleProcessService::spawn(executable, arguments, working_directory, environment, stdio_config) {
                         |console_process|::SpawnOutcome::Error { .. } ->
                             ProcessRunResult {
                                 ok: false,
@@ -186,7 +188,8 @@ public machine execute_process(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine execute_binary(
@@ -242,7 +245,7 @@ machine drive_spawned_child(
         true -> 0u64,
         false -> ticks_per_second *| timeout_seconds
     };
-    transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+    let outcome: ProcessRunResult = match |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
         |buffer_lib|::BufferOpenOutcome::Failed -> {
             _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
             _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -261,7 +264,7 @@ machine drive_spawned_child(
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
             mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
             let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
-            transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+            match scratch_slice.length < PIPE_CHUNK_LIMIT {
                 true -> {
                     |buffer_lib|::buffer_close(move scratch);
                     _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
@@ -295,7 +298,7 @@ machine drive_spawned_child(
                         stdout_buffer as after_write_out,
                         stderr_buffer as after_write_err
                     } = move write_outcome;
-                    transition write_ok {
+                    match write_ok {
                         false -> {
                             |buffer_lib|::buffer_close(move scratch);
                             _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -332,7 +335,8 @@ machine drive_spawned_child(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data DualDrainResult [linear] {
@@ -373,22 +377,54 @@ machine write_stdin_interleaved(
                 stdout_buffer: move next_out,
                 stderr_buffer: move next_err
             },
-        false -> {
+        false -> blocks? write_stdin_interleaved_advance(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, scratch, move next_out, move next_err)
+    }
+
+    machine write_stdin_interleaved_advance(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+    requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort {
             transition offset < stdin_bytes.length {
                 false -> DualDrainResult {
                         ok: true,
                         stdout_buffer: move next_out,
                         stderr_buffer: move next_err
                     },
-                true -> {
+                true -> blocks? write_stdin_interleaved_step_2(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, scratch, move next_out, move next_err)
+            }
+
+            machine write_stdin_interleaved_step_2(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+    requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+                requires offset < stdin_bytes.length {
                     let remaining: u64 = stdin_bytes.length - offset;
                     let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
                         true -> remaining,
                         false -> PIPE_CHUNK_LIMIT
                     };
-                    transition blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]) {
+                    let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]);
+                    transition selected_branch {
                         |console_process|::PipeTransferOutcome::Error { kind } ->
-                            match kind {
+                            blocks? write_stdin_interleaved_step_3(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, scratch, kind, move next_out, move next_err),
+                        |console_process|::PipeTransferOutcome::Ok { count } ->
+                            blocks? write_stdin_interleaved_step_4(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, scratch, count, remaining, move next_out, move next_err)
+                    }
+
+                    machine write_stdin_interleaved_step_3(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], kind: |console_process|::ProcessErrorKind, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+    requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+                requires offset < stdin_bytes.length { transition kind {
                                 |console_process|::ProcessErrorKind::Interrupted ->
                                     blocks? write_stdin_interleaved(
                                         stdin_pipe,
@@ -417,9 +453,18 @@ machine write_stdin_interleaved(
                                         stdout_buffer: move next_out,
                                         stderr_buffer: move next_err
                                     }
-                            },
-                        |console_process|::PipeTransferOutcome::Ok { count } ->
-                            match count > 0u64 && count <= remaining {
+                            } }
+
+                    machine write_stdin_interleaved_step_4(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], count: u64, remaining: u64, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+    requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+                requires offset < stdin_bytes.length
+                requires remaining == stdin_bytes.length - offset {
+                    transition count > 0u64 && count <= remaining {
                                 false -> DualDrainResult {
                                         ok: false,
                                         stdout_buffer: move next_out,
@@ -436,12 +481,9 @@ machine write_stdin_interleaved(
                                         move next_out,
                                         move next_err
                                     )
-                            }
-                    }
+                            } }
                 }
-            }
         }
-    }
 }
 
 machine write_all_pipe(
@@ -455,28 +497,50 @@ machine write_all_pipe(
     reaches none {
     transition offset < bytes.length {
         false -> WritePipeOutcome { ok: true, broken_pipe: false },
-        true -> {
+        true -> blocks? write_all_pipe_advance(pipe, bytes, offset)
+    }
+
+    machine write_all_pipe_advance(pipe: @|console_process|::PipeWriter, bytes: @[u8], offset: u64) -> WritePipeOutcome
+    requires offset <= bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires offset < bytes.length {
             let remaining: u64 = bytes.length - offset;
             let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
                 true -> remaining,
                 false -> PIPE_CHUNK_LIMIT
             };
-            transition blocks? |console_process|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..offset + chunk_size]) {
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(pipe, @bytes[offset..offset + chunk_size]);
+            transition selected_branch {
                 |console_process|::PipeTransferOutcome::Error { kind } ->
-                    match kind {
+                    blocks? write_all_pipe_step_2(pipe, bytes, offset, kind),
+                |console_process|::PipeTransferOutcome::Ok { count } ->
+                    blocks? write_all_pipe_step_3(pipe, bytes, offset, count, remaining)
+            }
+
+            machine write_all_pipe_step_2(pipe: @|console_process|::PipeWriter, bytes: @[u8], offset: u64, kind: |console_process|::ProcessErrorKind) -> WritePipeOutcome
+    requires offset <= bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires offset < bytes.length { transition kind {
                         |console_process|::ProcessErrorKind::Interrupted -> blocks? write_all_pipe(pipe, bytes, offset),
                         |console_process|::ProcessErrorKind::BrokenPipe -> WritePipeOutcome { ok: true, broken_pipe: true },
                         |console_process|::ProcessErrorKind::Closed -> WritePipeOutcome { ok: true, broken_pipe: true },
                         _ -> WritePipeOutcome { ok: false, broken_pipe: false }
-                    },
-                |console_process|::PipeTransferOutcome::Ok { count } ->
-                    match count > 0u64 && count <= remaining {
+                    } }
+
+            machine write_all_pipe_step_3(pipe: @|console_process|::PipeWriter, bytes: @[u8], offset: u64, count: u64, remaining: u64) -> WritePipeOutcome
+    requires offset <= bytes.length
+    blocks?
+    terminates?
+    reaches none
+        requires offset < bytes.length { transition count > 0u64 && count <= remaining {
                         false -> WritePipeOutcome { ok: false, broken_pipe: false },
                         true -> blocks? write_all_pipe(pipe, bytes, offset + count)
-                    }
-            }
+                    } }
         }
-    }
 }
 
 machine poll_child_until_exit(
@@ -514,12 +578,22 @@ machine poll_child_until_exit(
                 stdout_buffer: move next_out,
                 stderr_buffer: move next_err
             },
-        |console_process|::WaitPollOutcome::Exited { status } -> {
+        |console_process|::WaitPollOutcome::Exited { status } -> blocks? poll_child_until_exit_finish(stdout_pipe, stderr_pipe, scratch, status, out_ok, move next_out, err_ok, move next_err),
+        |console_process|::WaitPollOutcome::Running { child as live_child } -> blocks? poll_child_until_exit_advance(stdout_pipe, stderr_pipe, scratch, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, before_bytes, out_ok, move next_out, err_ok, move next_err)
+    }
+
+    machine poll_child_until_exit_finish(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], status: |console_process|::ExitStatus, out_ok: bool8, next_out: |buffer_lib|::ByteBuffer, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
             let final_out_step: DrainStep = blocks? drain_until_eof(stdout_pipe, scratch, move next_out);
             let { ok as final_out_ok, buffer as final_out } = move final_out_step;
             let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
             let { ok as final_err_ok, buffer as final_err } = move final_err_step;
-            transition out_ok && err_ok && final_out_ok && final_err_ok {
+            let outcome: ProcessRunResult = match out_ok && err_ok && final_out_ok && final_err_ok {
                 false ->
                     ProcessRunResult {
                         ok: false,
@@ -563,13 +637,31 @@ machine poll_child_until_exit(
                                 stderr_buffer: move final_err
                             }
                     }
-            }
-        },
-        |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+            };
+            outcome
+        }
+
+    machine poll_child_until_exit_advance(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, before_bytes: u64, out_ok: bool8, next_out: |buffer_lib|::ByteBuffer, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
             let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
             let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
             transition !out_ok || !err_ok || timed_out {
-                true -> {
+                true -> blocks? poll_child_until_exit_step_2(scratch, move live_child, move next_out, move next_err),
+                false -> blocks? poll_child_until_exit_step_3(stdout_pipe, stderr_pipe, scratch, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, before_bytes, move next_out, move next_err)
+            }
+
+            machine poll_child_until_exit_step_2(scratch: @mutable [u8], live_child: |console_process|::ChildProcess, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
                     _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
                     ProcessRunResult {
                         ok: false,
@@ -580,8 +672,15 @@ machine poll_child_until_exit(
                         stdout_buffer: move next_out,
                         stderr_buffer: move next_err
                     }
-                },
-                false -> {
+                }
+
+            machine poll_child_until_exit_step_3(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, before_bytes: u64, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
                     blocks? |time_host|::TimeHost::sleep(poll_millis);
                     let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
                     blocks? poll_child_until_exit(
@@ -596,9 +695,7 @@ machine poll_child_until_exit(
                         next_millis
                     )
                 }
-            }
         }
-    }
 }
 
 machine drain_available(
@@ -612,7 +709,7 @@ machine drain_available(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition blocks? |console_process|::PipeProbe::available(pipe) {
+    let outcome: DrainStep = match blocks? |console_process|::PipeProbe::available(pipe) {
         |console_process|::PipeTransferOutcome::Error { kind } ->
             match kind {
                 |console_process|::ProcessErrorKind::Interrupted -> DrainStep { ok: true, buffer: move buffer },
@@ -625,7 +722,8 @@ machine drain_available(
                 true -> DrainStep { ok: true, buffer: move buffer },
                 false -> blocks? read_exact_available(pipe, scratch, move buffer, count)
             }
-    }
+    };
+    outcome
 }
 
 machine drain_until_eof(
@@ -639,28 +737,65 @@ machine drain_until_eof(
     reaches |virtual_memory|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT) {
+    let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT);
+    transition selected_branch {
         |console_process|::PipeTransferOutcome::Error { kind } ->
-            match kind {
+            blocks? drain_until_eof_advance(pipe, scratch, move buffer, kind),
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            blocks? drain_until_eof_advance_2(pipe, scratch, move buffer, count)
+    }
+
+    machine drain_until_eof_advance(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, kind: |console_process|::ProcessErrorKind) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort { transition kind {
                 |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_until_eof(pipe, scratch, move buffer),
                 |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
                 |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
                 _ -> DrainStep { ok: false, buffer: move buffer }
-            },
-        |console_process|::PipeTransferOutcome::Ok { count } ->
-            match count == 0u64 {
+            } }
+
+    machine drain_until_eof_advance_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort { transition count == 0u64 {
                 true -> DrainStep { ok: true, buffer: move buffer },
                 false ->
-                    match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                    blocks? drain_until_eof_step_2(pipe, scratch, move buffer, count)
+            }
+
+    machine drain_until_eof_step_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires count > 0u64 { transition count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                         false -> DrainStep { ok: false, buffer: move buffer },
                         true ->
-                            match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                            blocks? drain_until_eof_step_3(pipe, scratch, move buffer, count)
+                    }
+
+        machine drain_until_eof_step_3(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires count > 0u64
+            requires count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]);
+            transition selected_branch {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? drain_until_eof(pipe, scratch, move grown)
-                            }
-                    }
-            }
-    }
+                            } } } }
 }
 
 machine read_exact_available(
@@ -677,36 +812,86 @@ machine read_exact_available(
     crashes? Abort {
     transition remaining == 0u64 {
         true -> DrainStep { ok: true, buffer: move buffer },
-        false -> {
+        false -> blocks? read_exact_available_advance(pipe, scratch, move buffer, remaining)
+    }
+
+    machine read_exact_available_advance(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires remaining > 0u64 {
             let wanted: u64 = match remaining <= PIPE_CHUNK_LIMIT {
                 true -> remaining,
                 false -> PIPE_CHUNK_LIMIT
             };
-            transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+            let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted);
+            transition selected_branch {
                 |console_process|::PipeTransferOutcome::Error { kind } ->
-                    match kind {
+                    blocks? read_exact_available_step_2(pipe, scratch, move buffer, remaining, kind),
+                |console_process|::PipeTransferOutcome::Ok { count } ->
+                    blocks? read_exact_available_step_3(pipe, scratch, move buffer, remaining, count)
+            }
+
+            machine read_exact_available_step_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, kind: |console_process|::ProcessErrorKind) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires remaining > 0u64 { transition kind {
                         |console_process|::ProcessErrorKind::Interrupted -> blocks? read_exact_available(pipe, scratch, move buffer, remaining),
                         |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
                         |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
                         _ -> DrainStep { ok: false, buffer: move buffer }
-                    },
-                |console_process|::PipeTransferOutcome::Ok { count } ->
-                    match count == 0u64 {
+                    } }
+
+            machine read_exact_available_step_3(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires remaining > 0u64 { transition count == 0u64 {
                         true -> DrainStep { ok: true, buffer: move buffer },
                         false ->
-                            match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                            blocks? read_exact_available_step_4(pipe, scratch, move buffer, remaining, count)
+                    }
+
+        machine read_exact_available_step_4(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires remaining > 0u64
+            requires count > 0u64 { transition count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                                 false -> DrainStep { ok: false, buffer: move buffer },
                                 true ->
-                                    match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                    blocks? read_exact_available_step_5(pipe, scratch, move buffer, remaining, count)
+                            }
+
+            machine read_exact_available_step_5(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, count: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires remaining > 0u64
+            requires count > 0u64
+                requires count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]);
+                transition selected_branch {
                                         |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
                                         |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
                                             blocks? read_exact_available(pipe, scratch, move grown, remaining - count)
-                                    }
-                            }
-                    }
-            }
+                                    } } } }
         }
-    }
 }
 
 public machine chmod_executable(
@@ -714,10 +899,11 @@ public machine chmod_executable(
 ) -> bool8
     blocks?
     reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation {
-    transition |byte_observation|::no_nul(path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(path) {
         false -> false,
         true -> blocks? apply_permissions(path)
-    }
+    };
+    outcome
 
     machine apply_permissions(
         path: @[u8]
@@ -729,7 +915,7 @@ public machine chmod_executable(
             path as + |filesystem_paths|::Path,
             |filesystem|::Permissions::Posix { mode: 493u32 }
         );
-        transition permissions_outcome {
+        let outcome: bool8 = match permissions_outcome {
             |filesystem|::UnitResult::Ok -> true,
             |filesystem|::UnitResult::Error { kind } ->
                 match kind {
@@ -738,14 +924,15 @@ public machine chmod_executable(
                             path as + |filesystem_paths|::Path,
                             |filesystem|::Permissions::Default
                         );
-                        transition windows_outcome {
+                        match windows_outcome {
                             |filesystem|::UnitResult::Ok -> true,
                             |filesystem|::UnitResult::Error { .. } -> false
                         }
                     },
                     _ -> false
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -758,10 +945,11 @@ public machine replace_file_atomic(
     reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |byte_observation|::no_nul(destination_path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(destination_path) {
         false -> false,
         true -> blocks? write_and_rename(destination_path, payload)
-    }
+    };
+    outcome
 
     machine write_and_rename(
         destination_path: @[u8],
@@ -773,10 +961,10 @@ public machine replace_file_atomic(
         reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_open(4096u64) {
+        let outcome: bool8 = match |buffer_lib|::buffer_open(4096u64) {
             |buffer_lib|::BufferOpenOutcome::Failed -> false,
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as temp_path } -> {
-                transition |buffer_lib|::buffer_push_two(move temp_path, destination_path, ".tmp") {
+                match |buffer_lib|::buffer_push_two(move temp_path, destination_path, ".tmp") {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         |buffer_lib|::buffer_close(move kept);
                         false
@@ -789,7 +977,8 @@ public machine replace_file_atomic(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine finish_temp_file(
@@ -801,13 +990,14 @@ public machine replace_file_atomic(
         blocks?
         terminates?
         reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
-        transition temp_length <= temp_storage.length {
+        let outcome: bool8 = match temp_length <= temp_storage.length {
             false -> false,
             true -> {
                 let temp_slice: @[u8] = @temp_storage[0..temp_length];
                 blocks? commit_temp_file(temp_slice, destination_path, payload)
             }
-        }
+        };
+        outcome
     }
 
     machine commit_temp_file(
@@ -835,17 +1025,29 @@ public machine replace_file_atomic(
         reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
         transition attempt < 20u64 {
             false -> false,
-            true -> {
+            true -> blocks? rename_with_retry_advance(temp_slice, destination_path, attempt)
+        }
+
+        machine rename_with_retry_advance(temp_slice: @[u8], destination_path: @[u8], attempt: u64) -> bool8
+        terminates?
+        blocks?
+        reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            requires attempt < 20u64 {
                 let renamed: |filesystem|::UnitResult = blocks? rename_once(temp_slice, destination_path);
                 transition renamed {
                     |filesystem|::UnitResult::Ok -> true,
-                    |filesystem|::UnitResult::Error { .. } -> {
+                    |filesystem|::UnitResult::Error { .. } -> blocks? rename_with_retry_step_2(temp_slice, destination_path, attempt)
+                }
+
+                machine rename_with_retry_step_2(temp_slice: @[u8], destination_path: @[u8], attempt: u64) -> bool8
+        terminates?
+        blocks?
+        reaches |time_host|::TimeHost + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
+            requires attempt < 20u64 {
                         blocks? |time_host|::TimeHost::sleep(50u32);
                         blocks? rename_with_retry(temp_slice, destination_path, attempt + 1u64)
                     }
-                }
             }
-        }
     }
 
     machine rename_once(
@@ -854,10 +1056,11 @@ public machine replace_file_atomic(
     ) -> |filesystem|::UnitResult
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
-        transition |byte_observation|::no_nul(temp_slice) {
+        let outcome: |filesystem|::UnitResult = match |byte_observation|::no_nul(temp_slice) {
             false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> blocks? rename_guard_dest(temp_slice, destination_path)
-        }
+        };
+        outcome
     }
 
     machine rename_guard_dest(
@@ -867,10 +1070,11 @@ public machine replace_file_atomic(
         requires |byte_observation|::no_nul(temp_slice)
         blocks?
         reaches |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation {
-        transition |byte_observation|::no_nul(destination_path) {
+        let outcome: |filesystem|::UnitResult = match |byte_observation|::no_nul(destination_path) {
             false -> |filesystem|::UnitResult::Error { kind: |filesystem|::ErrorKind::InvalidInput },
             true -> blocks? rename_checked(temp_slice as + |filesystem_paths|::Path, destination_path)
-        }
+        };
+        outcome
     }
 
     machine rename_checked(
@@ -890,10 +1094,11 @@ public machine remove_directory_tree_if_exists(
     blocks?
     terminates?
     reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
-    transition |byte_observation|::no_nul(directory_path) {
+    let outcome: bool8 = match |byte_observation|::no_nul(directory_path) {
         false -> false,
         true -> blocks? delete_if_present(directory_path)
-    }
+    };
+    outcome
 
     machine delete_if_present(
         directory_path: @[u8]
@@ -903,16 +1108,17 @@ public machine remove_directory_tree_if_exists(
         terminates?
         reaches |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation + |filesystem_auth|::DirectoryEnumeration {
         let exists: bool8 = blocks? |filesystem|::Filesystem::exists(directory_path as + |filesystem_paths|::Path);
-        transition exists {
+        let outcome: bool8 = match exists {
             false -> true,
             true -> {
                 let removed: |filesystem|::UnitResult = blocks? |filesystem|::Filesystem::remove_dir_all(directory_path as + |filesystem_paths|::Path);
-                transition removed {
+                match removed {
                     |filesystem|::UnitResult::Ok -> true,
                     |filesystem|::UnitResult::Error { .. } -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -953,29 +1159,54 @@ public machine read_argument_dynamic(
         let outcome: |arguments_service|::ArgumentRead = |arguments_service|::ProcessArgumentReader::read_argument(argument_index, active_slice);
         transition outcome {
             |arguments_service|::ArgumentRead::End -> DynamicArgumentOutcome::End { buffer: move active },
-            |arguments_service|::ArgumentRead::Ok { length } -> {
-                transition length <= active.run.count {
+            |arguments_service|::ArgumentRead::Ok { length } -> attempt_finish(length, move active),
+            |arguments_service|::ArgumentRead::InsufficientStorage { required } -> attempt_advance(argument_index, required, move active),
+            |arguments_service|::ArgumentRead::InvalidEncoding { .. } -> DynamicArgumentOutcome::Error { buffer: move active },
+            |arguments_service|::ArgumentRead::Error -> DynamicArgumentOutcome::Error { buffer: move active }
+        }
+
+        machine attempt_finish(length: u64, initial_active: |buffer_lib|::ByteBuffer) -> DynamicArgumentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
+
+                let outcome: DynamicArgumentOutcome = match length <= active.run.count {
                     false -> DynamicArgumentOutcome::Error { buffer: move active },
                     true -> {
                         active.length = length;
                         DynamicArgumentOutcome::Ok { buffer: move active }
                     }
-                }
-            },
-            |arguments_service|::ArgumentRead::InsufficientStorage { required } -> {
+                };
+                outcome
+            }
+
+        machine attempt_advance(argument_index: u64, required: u64, initial_active: |buffer_lib|::ByteBuffer) -> DynamicArgumentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
+
                 transition required > active.run.count {
                     false -> DynamicArgumentOutcome::Error { buffer: move active },
-                    true -> {
-                        transition |buffer_lib|::buffer_ensure_capacity(move active, required) {
+                    true -> attempt_step_2(argument_index, required, move active)
+                }
+
+                machine attempt_step_2(argument_index: u64, required: u64, active: |buffer_lib|::ByteBuffer) -> DynamicArgumentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires required > active.run.count {
+                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_ensure_capacity(move active, required);
+                        transition selected_branch {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DynamicArgumentOutcome::Error { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> attempt(argument_index, move grown)
                         }
                     }
-                }
-            },
-            |arguments_service|::ArgumentRead::InvalidEncoding { .. } -> DynamicArgumentOutcome::Error { buffer: move active },
-            |arguments_service|::ArgumentRead::Error -> DynamicArgumentOutcome::Error { buffer: move active }
-        }
+            }
     }
 }
 
@@ -1004,29 +1235,54 @@ public machine read_environment_dynamic(
         let outcome: |arguments_service|::EnvironmentRead = |arguments_service|::ProcessEnvironmentReader::read_variable(variable_name, active_slice);
         transition outcome {
             |arguments_service|::EnvironmentRead::Missing -> DynamicEnvironmentOutcome::Missing { buffer: move active },
-            |arguments_service|::EnvironmentRead::Ok { length } -> {
-                transition length <= active.run.count {
+            |arguments_service|::EnvironmentRead::Ok { length } -> attempt_finish(length, move active),
+            |arguments_service|::EnvironmentRead::InsufficientStorage { required } -> attempt_advance(variable_name, required, move active),
+            |arguments_service|::EnvironmentRead::InvalidEncoding -> DynamicEnvironmentOutcome::Error { buffer: move active },
+            |arguments_service|::EnvironmentRead::Unsupported -> DynamicEnvironmentOutcome::Error { buffer: move active }
+        }
+
+        machine attempt_finish(length: u64, initial_active: |buffer_lib|::ByteBuffer) -> DynamicEnvironmentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
+
+                let outcome: DynamicEnvironmentOutcome = match length <= active.run.count {
                     false -> DynamicEnvironmentOutcome::Error { buffer: move active },
                     true -> {
                         active.length = length;
                         DynamicEnvironmentOutcome::Ok { buffer: move active }
                     }
-                }
-            },
-            |arguments_service|::EnvironmentRead::InsufficientStorage { required } -> {
+                };
+                outcome
+            }
+
+        machine attempt_advance(variable_name: @[u8], required: u64, initial_active: |buffer_lib|::ByteBuffer) -> DynamicEnvironmentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort {
+            mutable active: |buffer_lib|::ByteBuffer = move initial_active;
+
                 transition required > active.run.count {
                     false -> DynamicEnvironmentOutcome::Error { buffer: move active },
-                    true -> {
-                        transition |buffer_lib|::buffer_ensure_capacity(move active, required) {
+                    true -> attempt_step_2(variable_name, required, move active)
+                }
+
+                machine attempt_step_2(variable_name: @[u8], required: u64, active: |buffer_lib|::ByteBuffer) -> DynamicEnvironmentOutcome
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments
+        crashes? Trap
+        crashes? Abort
+                    requires required > active.run.count {
+                        let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_ensure_capacity(move active, required);
+                        transition selected_branch {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DynamicEnvironmentOutcome::Error { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> attempt(variable_name, move grown)
                         }
                     }
-                }
-            },
-            |arguments_service|::EnvironmentRead::InvalidEncoding -> DynamicEnvironmentOutcome::Error { buffer: move active },
-            |arguments_service|::EnvironmentRead::Unsupported -> DynamicEnvironmentOutcome::Error { buffer: move active }
-        }
+            }
     }
 }
 
@@ -1041,10 +1297,11 @@ public machine read_host_file_exact(
     crashes? Abort {
     mutable cleared: |buffer_lib|::ByteBuffer = move output;
     |buffer_lib|::buffer_clear(@mutable cleared);
-    transition |byte_observation|::no_nul(path) {
+    let outcome: |source_lib|::ReadFileOutcome = match |byte_observation|::no_nul(path) {
         false -> |source_lib|::ReadFileOutcome::Failed { buffer: move cleared },
         true -> blocks? open_and_stream(path, move cleared)
-    }
+    };
+    outcome
 
     machine open_and_stream(
         path: @[u8],
@@ -1056,17 +1313,17 @@ public machine read_host_file_exact(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataQuery + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::open(path as + |filesystem_paths|::Path) {
+        let selected_outcome: |source_lib|::ReadFileOutcome = match blocks? |filesystem|::Filesystem::open(path as + |filesystem_paths|::Path) {
             |filesystem|::OpenResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
             |filesystem|::OpenResult::Ok { file } -> {
                 let prepared: |buffer_lib|::BufferGrowOutcome = blocks? reserve_from_metadata(file, move output);
-                transition prepared {
+                match prepared {
                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> {
                         _ = blocks? |filesystem|::Filesystem::close(file);
                         |source_lib|::ReadFileOutcome::Failed { buffer: move kept }
                     },
                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as sized } -> {
-                        transition |buffer_lib|::buffer_open(16384u64) {
+                        match |buffer_lib|::buffer_open(16384u64) {
                             |buffer_lib|::BufferOpenOutcome::Failed -> {
                                 _ = blocks? |filesystem|::Filesystem::close(file);
                                 |source_lib|::ReadFileOutcome::Failed { buffer: move sized }
@@ -1082,7 +1339,8 @@ public machine read_host_file_exact(
                     }
                 }
             }
-        }
+        };
+        selected_outcome
     }
 
     machine stream_with_scratch_buffer(
@@ -1110,15 +1368,16 @@ public machine read_host_file_exact(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemMetadataQuery
         crashes? Trap
         crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::metadata(file) {
+        let outcome: |buffer_lib|::BufferGrowOutcome = match blocks? |filesystem|::Filesystem::metadata(file) {
             |filesystem|::MetadataResult::Error { .. } -> |buffer_lib|::BufferGrowOutcome::Failed { buffer: move buffer },
             |filesystem|::MetadataResult::Ok { meta } -> {
-                transition meta.length > 0i64 {
+                match meta.length > 0i64 {
                     false -> |buffer_lib|::BufferGrowOutcome::Ok { buffer: move buffer },
                     true -> |buffer_lib|::buffer_ensure_capacity(move buffer, meta.length as u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine stream_chunks(
@@ -1132,29 +1391,66 @@ public machine read_host_file_exact(
         reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
         crashes? Trap
         crashes? Abort {
-        transition blocks? |filesystem|::Filesystem::read(file, scratch, 16384u64) {
+        let selected_branch: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::read(file, scratch, 16384u64);
+        transition selected_branch {
             |filesystem|::IoResult::Error { kind } ->
-                match kind {
+                blocks? stream_chunks_advance(file, scratch, move buffer, kind),
+            |filesystem|::IoResult::Ok { count } -> blocks? stream_chunks_advance_2(file, scratch, move buffer, count)
+        }
+
+        machine stream_chunks_advance(file: |filesystem|::File, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, kind: |filesystem|::ErrorKind) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort { transition kind {
                     |filesystem|::ErrorKind::Interrupted -> blocks? stream_chunks(file, scratch, move buffer),
                     _ -> |source_lib|::ReadFileOutcome::Failed { buffer: move buffer }
-                },
-            |filesystem|::IoResult::Ok { count } -> {
+                } }
+
+        machine stream_chunks_advance_2(file: |filesystem|::File, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort {
                 transition count == 0u64 {
                     true -> |source_lib|::ReadFileOutcome::Ok { buffer: move buffer },
-                    false -> {
+                    false -> blocks? stream_chunks_step_2(file, scratch, move buffer, count)
+                }
+
+                machine stream_chunks_step_2(file: |filesystem|::File, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort
+                    requires count > 0u64 {
                         transition count <= 16384u64 && count <= scratch.length {
                             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move buffer },
-                            true -> {
-                                transition |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                            true -> blocks? stream_chunks_step_3(file, scratch, move buffer, count)
+                        }
+
+                        machine stream_chunks_step_3(file: |filesystem|::File, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentRead
+        crashes? Trap
+        crashes? Abort
+                    requires count > 0u64
+                            requires count <= 16384u64 && count <= scratch.length {
+                                let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]);
+                                transition selected_branch {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? stream_chunks(file, scratch, move grown)
                                 }
                             }
-                        }
                     }
-                }
             }
-        }
     }
 }
 
@@ -1168,16 +1464,17 @@ public machine find_xtask_binary(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::ProcessArguments + |filesystem_auth|::FilesystemMetadataQuery
     crashes? Trap
     crashes? Abort {
-    transition read_environment_dynamic("OMEGA_XTASK_BIN", move output) {
+    let outcome: |source_lib|::ReadFileOutcome = match read_environment_dynamic("OMEGA_XTASK_BIN", move output) {
         DynamicEnvironmentOutcome::Ok { buffer as env_path } -> {
-            transition env_path.length > 0u64 {
+            match env_path.length > 0u64 {
                 true -> |source_lib|::ReadFileOutcome::Ok { buffer: move env_path },
                 false -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move env_path)
             }
         },
         DynamicEnvironmentOutcome::Missing { buffer as kept } -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move kept),
         DynamicEnvironmentOutcome::Error { buffer as kept } -> blocks? resolve_xtask_under_repo(repo_root, is_windows, move kept)
-    }
+    };
+    outcome
 
     machine resolve_xtask_under_repo(
         repo_root: @[u8],
@@ -1193,26 +1490,27 @@ public machine find_xtask_binary(
             true -> "target/release/xtask.exe",
             false -> "target/release/xtask"
         };
-        transition |source_lib|::join_path(repo_root, release_relative, move active) {
+        let outcome: |source_lib|::ReadFileOutcome = match |source_lib|::join_path(repo_root, release_relative, move active) {
             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
             |buffer_lib|::BufferGrowOutcome::Ok { buffer as release_path } -> {
                 let release_storage: @[u8] = |pages|::as_slice::<u8>(@release_path.run);
                 let release_exists: bool8 = blocks? check_path_slice(@release_path, release_storage);
-                transition release_exists {
+                match release_exists {
                     true -> |source_lib|::ReadFileOutcome::Ok { buffer: move release_path },
                     false -> {
                         let debug_relative: @[u8] = match is_windows {
                             true -> "target/debug/xtask.exe",
                             false -> "target/debug/xtask"
                         };
-                        transition |source_lib|::join_path(repo_root, debug_relative, move release_path) {
+                        match |source_lib|::join_path(repo_root, debug_relative, move release_path) {
                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as debug_path } -> |source_lib|::ReadFileOutcome::Ok { buffer: move debug_path }
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_path_slice(
@@ -1236,7 +1534,7 @@ public machine read_stdin_all(
     reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
     crashes? Trap
     crashes? Abort {
-    transition |buffer_lib|::buffer_open(16384u64) {
+    let selected_outcome: |source_lib|::ReadFileOutcome = match |buffer_lib|::buffer_open(16384u64) {
         |buffer_lib|::BufferOpenOutcome::Failed -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
             mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
@@ -1244,7 +1542,8 @@ public machine read_stdin_all(
             |buffer_lib|::buffer_close(move scratch);
             move outcome
         }
-    }
+    };
+    selected_outcome
 
     machine stream_stdin_with_scratch(
         scratch: @mutable |buffer_lib|::ByteBuffer,
@@ -1272,22 +1571,51 @@ public machine read_stdin_all(
         reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
         crashes? Trap
         crashes? Abort {
-        transition blocks? |console|::Console::read_stdin_bytes(scratch) {
+        let selected_branch: |filesystem|::IoResult = blocks? |console|::Console::read_stdin_bytes(scratch);
+        transition selected_branch {
             |filesystem|::IoResult::Error { .. } -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
             |filesystem|::IoResult::Ok { count } ->
-                match count == 0u64 {
+                blocks? read_stdin_loop_advance(scratch, move output, count)
+        }
+
+        machine read_stdin_loop_advance(scratch: @mutable [u8], output: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        crashes? Trap
+        crashes? Abort { transition count == 0u64 {
                     true -> |source_lib|::ReadFileOutcome::Ok { buffer: move output },
                     false ->
-                        match count <= scratch.length {
+                        blocks? read_stdin_loop_step_2(scratch, move output, count)
+                }
+
+        machine read_stdin_loop_step_2(scratch: @mutable [u8], output: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        crashes? Trap
+        crashes? Abort
+            requires count > 0u64 { transition count <= scratch.length {
                             false -> |source_lib|::ReadFileOutcome::Failed { buffer: move output },
                             true ->
-                                match |buffer_lib|::buffer_push_slice(move output, @scratch[0..count]) {
+                                blocks? read_stdin_loop_step_3(scratch, move output, count)
+                        }
+
+            machine read_stdin_loop_step_3(scratch: @mutable [u8], output: |buffer_lib|::ByteBuffer, count: u64) -> |source_lib|::ReadFileOutcome
+        requires scratch.length >= 16384u64
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |process_auth|::StandardInput
+        crashes? Trap
+        crashes? Abort
+            requires count > 0u64
+                requires count <= scratch.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move output, @scratch[0..count]);
+                transition selected_branch {
                                     |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> |source_lib|::ReadFileOutcome::Failed { buffer: move kept },
                                     |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } -> blocks? read_stdin_loop(scratch, move grown)
-                                }
-                        }
-                }
-        }
+                                } } } }
     }
 }
 
@@ -1296,7 +1624,7 @@ machine clamp_read_limit(
 ) -> u64
     ensures result >= 1u64 && result <= PIPE_CHUNK_LIMIT
     reaches none {
-    match requested_limit == 0u64 || requested_limit > PIPE_CHUNK_LIMIT {
+    transition requested_limit == 0u64 || requested_limit > PIPE_CHUNK_LIMIT {
         true -> PIPE_CHUNK_LIMIT,
         false -> requested_limit
     }
@@ -1315,7 +1643,7 @@ machine drain_available_limited(
     crashes? Trap
     crashes? Abort {
     let step_limit: u64 = clamp_read_limit(read_chunk_limit);
-    transition blocks? |console_process|::PipeProbe::available(pipe) {
+    let outcome: DrainStep = match blocks? |console_process|::PipeProbe::available(pipe) {
         |console_process|::PipeTransferOutcome::Error { kind } ->
             match kind {
                 |console_process|::ProcessErrorKind::Interrupted -> DrainStep { ok: true, buffer: move buffer },
@@ -1328,7 +1656,8 @@ machine drain_available_limited(
                 true -> DrainStep { ok: true, buffer: move buffer },
                 false -> blocks? read_exact_limited(pipe, scratch, move buffer, count, step_limit)
             }
-    }
+    };
+    outcome
 
     machine read_exact_limited(
         pipe: @|console_process|::PipeReader,
@@ -1345,36 +1674,86 @@ machine drain_available_limited(
         crashes? Abort {
         transition remaining == 0u64 {
             true -> DrainStep { ok: true, buffer: move buffer },
-            false -> {
+            false -> blocks? read_exact_limited_advance(pipe, scratch, move buffer, remaining, step_limit)
+        }
+
+        machine read_exact_limited_advance(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, step_limit: u64) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 {
                 let wanted: u64 = match remaining <= step_limit {
                     true -> remaining,
                     false -> step_limit
                 };
-                transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+                let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted);
+                transition selected_branch {
                     |console_process|::PipeTransferOutcome::Error { kind } ->
-                        match kind {
+                        blocks? read_exact_limited_step_2(pipe, scratch, move buffer, remaining, step_limit, kind),
+                    |console_process|::PipeTransferOutcome::Ok { count } ->
+                        blocks? read_exact_limited_step_3(pipe, scratch, move buffer, remaining, step_limit, count)
+                }
+
+                machine read_exact_limited_step_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, step_limit: u64, kind: |console_process|::ProcessErrorKind) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 { transition kind {
                             |console_process|::ProcessErrorKind::Interrupted -> blocks? read_exact_limited(pipe, scratch, move buffer, remaining, step_limit),
                             |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
                             |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
                             _ -> DrainStep { ok: false, buffer: move buffer }
-                        },
-                    |console_process|::PipeTransferOutcome::Ok { count } ->
-                        match count == 0u64 {
+                        } }
+
+                machine read_exact_limited_step_3(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, step_limit: u64, count: u64) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64 { transition count == 0u64 {
                             true -> DrainStep { ok: true, buffer: move buffer },
                             false ->
-                                match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                                blocks? read_exact_limited_step_4(pipe, scratch, move buffer, remaining, step_limit, count)
+                        }
+
+            machine read_exact_limited_step_4(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, step_limit: u64, count: u64) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64
+                requires count > 0u64 { transition count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                                     false -> DrainStep { ok: false, buffer: move buffer },
                                     true ->
-                                        match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                                        blocks? read_exact_limited_step_5(pipe, scratch, move buffer, remaining, step_limit, count)
+                                }
+
+                machine read_exact_limited_step_5(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, remaining: u64, step_limit: u64, count: u64) -> DrainStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT && step_limit <= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires remaining > 0u64
+                requires count > 0u64
+                    requires count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]);
+                    transition selected_branch {
                                             |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
                                             |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
                                                 blocks? read_exact_limited(pipe, scratch, move grown, remaining - count, step_limit)
-                                        }
-                                }
-                        }
-                }
+                                        } } } }
             }
-        }
     }
 }
 
@@ -1391,29 +1770,66 @@ machine drain_until_eof_limited(
     crashes? Trap
     crashes? Abort {
     let step_limit: u64 = clamp_read_limit(read_chunk_limit);
-    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, step_limit) {
+    let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, step_limit);
+    transition selected_branch {
         |console_process|::PipeTransferOutcome::Error { kind } ->
-            match kind {
+            blocks? drain_until_eof_limited_advance(pipe, scratch, move buffer, kind, step_limit),
+        |console_process|::PipeTransferOutcome::Ok { count } ->
+            blocks? drain_until_eof_limited_advance_2(pipe, scratch, move buffer, count, step_limit)
+    }
+
+    machine drain_until_eof_limited_advance(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, kind: |console_process|::ProcessErrorKind, step_limit: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort { transition kind {
                 |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_until_eof_limited(pipe, scratch, move buffer, step_limit),
                 |console_process|::ProcessErrorKind::BrokenPipe -> DrainStep { ok: true, buffer: move buffer },
                 |console_process|::ProcessErrorKind::Closed -> DrainStep { ok: true, buffer: move buffer },
                 _ -> DrainStep { ok: false, buffer: move buffer }
-            },
-        |console_process|::PipeTransferOutcome::Ok { count } ->
-            match count == 0u64 {
+            } }
+
+    machine drain_until_eof_limited_advance_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64, step_limit: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort { transition count == 0u64 {
                 true -> DrainStep { ok: true, buffer: move buffer },
                 false ->
-                    match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                    blocks? drain_until_eof_limited_step_2(pipe, scratch, move buffer, count, step_limit)
+            }
+
+    machine drain_until_eof_limited_step_2(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64, step_limit: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires count > 0u64 { transition count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                         false -> DrainStep { ok: false, buffer: move buffer },
                         true ->
-                            match |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]) {
+                            blocks? drain_until_eof_limited_step_3(pipe, scratch, move buffer, count, step_limit)
+                    }
+
+        machine drain_until_eof_limited_step_3(pipe: @|console_process|::PipeReader, scratch: @mutable [u8], buffer: |buffer_lib|::ByteBuffer, count: u64, step_limit: u64) -> DrainStep
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory
+    crashes? Trap
+    crashes? Abort
+        requires count > 0u64
+            requires count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: |buffer_lib|::BufferGrowOutcome = |buffer_lib|::buffer_push_slice(move buffer, @scratch[0..count]);
+            transition selected_branch {
                                 |buffer_lib|::BufferGrowOutcome::Failed { buffer as kept } -> DrainStep { ok: false, buffer: move kept },
                                 |buffer_lib|::BufferGrowOutcome::Ok { buffer as grown } ->
                                     blocks? drain_until_eof_limited(pipe, scratch, move grown, step_limit)
-                            }
-                    }
-            }
-    }
+                            } } } }
 }
 
 machine poll_child_limited(
@@ -1452,12 +1868,22 @@ machine poll_child_limited(
                 stdout_buffer: move next_out,
                 stderr_buffer: move next_err
             },
-        |console_process|::WaitPollOutcome::Exited { status } -> {
+        |console_process|::WaitPollOutcome::Exited { status } -> blocks? poll_child_limited_finish(stdout_pipe, stderr_pipe, scratch, read_chunk_limit, status, out_ok, move next_out, err_ok, move next_err),
+        |console_process|::WaitPollOutcome::Running { child as live_child } -> blocks? poll_child_limited_advance(stdout_pipe, stderr_pipe, scratch, read_chunk_limit, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, before_bytes, out_ok, move next_out, err_ok, move next_err)
+    }
+
+    machine poll_child_limited_finish(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], read_chunk_limit: u64, status: |console_process|::ExitStatus, out_ok: bool8, next_out: |buffer_lib|::ByteBuffer, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
             let final_out_step: DrainStep = blocks? drain_until_eof_limited(stdout_pipe, scratch, move next_out, read_chunk_limit);
             let { ok as final_out_ok, buffer as final_out } = move final_out_step;
             let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
             let { ok as final_err_ok, buffer as final_err } = move final_err_step;
-            transition out_ok && err_ok && final_out_ok && final_err_ok {
+            let outcome: ProcessRunResult = match out_ok && err_ok && final_out_ok && final_err_ok {
                 false ->
                     ProcessRunResult {
                         ok: false,
@@ -1501,13 +1927,31 @@ machine poll_child_limited(
                                 stderr_buffer: move final_err
                             }
                     }
-            }
-        },
-        |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+            };
+            outcome
+        }
+
+    machine poll_child_limited_advance(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], read_chunk_limit: u64, start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, before_bytes: u64, out_ok: bool8, next_out: |buffer_lib|::ByteBuffer, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
             let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
             let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
             transition !out_ok || !err_ok || timed_out {
-                true -> {
+                true -> blocks? poll_child_limited_step_2(scratch, move live_child, move next_out, move next_err),
+                false -> blocks? poll_child_limited_step_3(stdout_pipe, stderr_pipe, scratch, read_chunk_limit, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, before_bytes, move next_out, move next_err)
+            }
+
+            machine poll_child_limited_step_2(scratch: @mutable [u8], live_child: |console_process|::ChildProcess, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
                     _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
                     ProcessRunResult {
                         ok: false,
@@ -1518,8 +1962,15 @@ machine poll_child_limited(
                         stdout_buffer: move next_out,
                         stderr_buffer: move next_err
                     }
-                },
-                false -> {
+                }
+
+            machine poll_child_limited_step_3(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], read_chunk_limit: u64, start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, before_bytes: u64, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> ProcessRunResult
+    requires scratch.length >= PIPE_CHUNK_LIMIT
+    blocks?
+    terminates?
+    reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost
+    crashes? Trap
+    crashes? Abort {
                     blocks? |time_host|::TimeHost::sleep(poll_millis);
                     let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
                     blocks? poll_child_limited(
@@ -1535,9 +1986,7 @@ machine poll_child_limited(
                         next_millis
                     )
                 }
-            }
         }
-    }
 }
 
 public machine execute_pipe_chunks(
@@ -1558,7 +2007,7 @@ public machine execute_pipe_chunks(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition |buffer_lib|::buffer_open(4096u64) {
+    let outcome: ProcessRunResult = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed ->
             ProcessRunResult {
                 ok: false,
@@ -1570,7 +2019,7 @@ public machine execute_pipe_chunks(
                 stderr_buffer: open_empty_buffer()
             },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
-            transition |buffer_lib|::buffer_open(4096u64) {
+            match |buffer_lib|::buffer_open(4096u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> {
                     |buffer_lib|::buffer_close(move out_buffer);
                     ProcessRunResult {
@@ -1584,7 +2033,7 @@ public machine execute_pipe_chunks(
                     }
                 },
                 |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
-                    transition blocks? |console_process|::ConsoleProcessService::spawn(
+                    match blocks? |console_process|::ConsoleProcessService::spawn(
                             executable,
                             @empty_arguments[..],
                             "",
@@ -1607,7 +2056,8 @@ public machine execute_pipe_chunks(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine drive_chunked_child(
         child: |console_process|::SpawnedChild,
@@ -1634,7 +2084,7 @@ public machine execute_pipe_chunks(
             true -> 0u64,
             false -> ticks_per_second *| timeout_seconds
         };
-        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+        let outcome: ProcessRunResult = match |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -1653,7 +2103,7 @@ public machine execute_pipe_chunks(
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
                 mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
                 let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
-                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                match scratch_slice.length < PIPE_CHUNK_LIMIT {
                     true -> {
                         |buffer_lib|::buffer_close(move scratch);
                         _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
@@ -1688,7 +2138,7 @@ public machine execute_pipe_chunks(
                             stdout_buffer as next_out,
                             stderr_buffer as next_err
                         } = move streamed;
-                        transition !stream_ok {
+                        match !stream_ok {
                             true -> {
                                 |buffer_lib|::buffer_close(move scratch);
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -1726,7 +2176,8 @@ public machine execute_pipe_chunks(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_chunks_and_drain(
@@ -1752,7 +2203,17 @@ public machine execute_pipe_chunks(
                     stdout_buffer: move stdout_buffer,
                     stderr_buffer: move stderr_buffer
                 },
-            false -> {
+            false -> blocks? write_chunks_and_drain_advance(stdin_pipe, chunks, chunk_index, stdout_pipe, stderr_pipe, scratch, read_chunk_limit, move stdout_buffer, move stderr_buffer)
+        }
+
+        machine write_chunks_and_drain_advance(stdin_pipe: @|console_process|::PipeWriter, chunks: @[@[u8]], chunk_index: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], read_chunk_limit: u64, stdout_buffer: |buffer_lib|::ByteBuffer, stderr_buffer: |buffer_lib|::ByteBuffer) -> DualDrainResult
+        requires chunk_index <= chunks.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires chunk_index != chunks.length {
                 let write_outcome: WritePipeOutcome = blocks? write_all_pipe(stdin_pipe, chunks[chunk_index], 0u64);
                 let drain_step: DrainStep = blocks? drain_available_limited(stdout_pipe, scratch, move stdout_buffer, read_chunk_limit);
                 let { ok as drain_ok, buffer as next_out } = move drain_step;
@@ -1765,7 +2226,17 @@ public machine execute_pipe_chunks(
                             stderr_buffer: move next_err
                         },
                     false ->
-                        match write_outcome.broken_pipe {
+                        blocks? write_chunks_and_drain_step_2(stdin_pipe, chunks, chunk_index, stdout_pipe, stderr_pipe, scratch, read_chunk_limit, write_outcome, move next_out, move next_err)
+                }
+
+                machine write_chunks_and_drain_step_2(stdin_pipe: @|console_process|::PipeWriter, chunks: @[@[u8]], chunk_index: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], read_chunk_limit: u64, write_outcome: WritePipeOutcome, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+        requires chunk_index <= chunks.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires chunk_index != chunks.length { transition write_outcome.broken_pipe {
                             true -> DualDrainResult {
                                     ok: true,
                                     stdout_buffer: move next_out,
@@ -1783,10 +2254,8 @@ public machine execute_pipe_chunks(
                                     move next_out,
                                     move next_err
                                 )
-                        }
-                }
+                        } }
             }
-        }
     }
 }
 
@@ -1810,7 +2279,7 @@ public machine execute_streaming_repeat(
         stdout: |console_process|::StreamMode::Pipe,
         stderr: |console_process|::StreamMode::Pipe
     };
-    transition |buffer_lib|::buffer_open(4096u64) {
+    let outcome: ProcessRunResult = match |buffer_lib|::buffer_open(4096u64) {
         |buffer_lib|::BufferOpenOutcome::Failed ->
             ProcessRunResult {
                 ok: false,
@@ -1822,7 +2291,7 @@ public machine execute_streaming_repeat(
                 stderr_buffer: open_empty_buffer()
             },
         |buffer_lib|::BufferOpenOutcome::Ok { buffer as out_buffer } -> {
-            transition |buffer_lib|::buffer_open(4096u64) {
+            match |buffer_lib|::buffer_open(4096u64) {
                 |buffer_lib|::BufferOpenOutcome::Failed -> {
                     |buffer_lib|::buffer_close(move out_buffer);
                     ProcessRunResult {
@@ -1836,7 +2305,7 @@ public machine execute_streaming_repeat(
                     }
                 },
                 |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
-                    transition blocks? |console_process|::ConsoleProcessService::spawn(
+                    match blocks? |console_process|::ConsoleProcessService::spawn(
                             executable,
                             @empty_arguments[..],
                             "",
@@ -1868,7 +2337,8 @@ public machine execute_streaming_repeat(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine drive_repeat_child(
         child: |console_process|::SpawnedChild,
@@ -1897,7 +2367,7 @@ public machine execute_streaming_repeat(
             true -> 0u64,
             false -> ticks_per_second *| timeout_seconds
         };
-        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+        let outcome: ProcessRunResult = match |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -1916,7 +2386,7 @@ public machine execute_streaming_repeat(
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
                 mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
                 let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
-                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                match scratch_slice.length < PIPE_CHUNK_LIMIT {
                     true -> {
                         |buffer_lib|::buffer_close(move scratch);
                         _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
@@ -1996,7 +2466,7 @@ public machine execute_streaming_repeat(
                             stdout_buffer as final_write_out,
                             stderr_buffer as final_write_err
                         } = move suffix_result;
-                        transition write_ok {
+                        match write_ok {
                             false -> {
                                 |buffer_lib|::buffer_close(move scratch);
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -2033,7 +2503,8 @@ public machine execute_streaming_repeat(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_repeated_interleaved(
@@ -2052,7 +2523,7 @@ public machine execute_streaming_repeat(
         reaches |virtual_memory|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+        let outcome: DualDrainResult = match |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
             |buffer_lib|::BufferOpenOutcome::Failed -> DualDrainResult {
                     ok: false,
                     stdout_buffer: move stdout_buffer,
@@ -2084,7 +2555,8 @@ public machine execute_streaming_repeat(
                 |buffer_lib|::buffer_close(move fill_buffer);
                 move result
             }
-        }
+        };
+        outcome
 
         machine fill_chunk(
             target: @mutable [u8],
@@ -2096,11 +2568,17 @@ public machine execute_streaming_repeat(
             reaches none {
             transition fill_index == target.length {
                 true -> {},
-                false -> {
+                false -> fill_chunk_advance(target, fill_byte, fill_index)
+            }
+
+            machine fill_chunk_advance(target: @mutable [u8], fill_byte: u8, fill_index: u64)
+            requires fill_index <= target.length
+            terminates by target.length - fill_index
+            reaches none
+                requires fill_index != target.length {
                     target [fill_index] = fill_byte;
                     fill_chunk(target, fill_byte, fill_index + 1u64)
                 }
-            }
         }
 
         machine stream_repeat(
@@ -2129,14 +2607,33 @@ public machine execute_streaming_repeat(
                         stdout_buffer: move next_out,
                         stderr_buffer: move next_err
                     },
-                false -> {
+                false -> blocks? stream_repeat_advance(pipe, chunk_slice, remaining, stdout_pipe, stderr_pipe, scratch, move next_out, move next_err)
+            }
+
+            machine stream_repeat_advance(pipe: @|console_process|::PipeWriter, chunk_slice: @[u8], remaining: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort {
                     transition remaining == 0u64 {
                         true -> DualDrainResult {
                                 ok: true,
                                 stdout_buffer: move next_out,
                                 stderr_buffer: move next_err
                             },
-                        false -> {
+                        false -> blocks? stream_repeat_step_2(pipe, chunk_slice, remaining, stdout_pipe, stderr_pipe, scratch, move next_out, move next_err)
+                    }
+
+                    machine stream_repeat_step_2(pipe: @|console_process|::PipeWriter, chunk_slice: @[u8], remaining: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                        requires remaining > 0u64 {
                             let batch_size: u64 = match remaining <= chunk_slice.length {
                                 true -> remaining,
                                 false -> chunk_slice.length
@@ -2149,7 +2646,18 @@ public machine execute_streaming_repeat(
                                         stderr_buffer: move next_err
                                     },
                                 false ->
-                                    match outcome.broken_pipe {
+                                    blocks? stream_repeat_step_3(pipe, chunk_slice, remaining, stdout_pipe, stderr_pipe, scratch, outcome, batch_size, move next_out, move next_err)
+                            }
+
+                            machine stream_repeat_step_3(pipe: @|console_process|::PipeWriter, chunk_slice: @[u8], remaining: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, scratch: @mutable [u8], outcome: WritePipeOutcome, batch_size: u64, next_out: |buffer_lib|::ByteBuffer, next_err: |buffer_lib|::ByteBuffer) -> DualDrainResult
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |virtual_memory|::OsPageMemory
+            crashes? Trap
+            crashes? Abort
+                        requires remaining > 0u64
+                                requires outcome.ok { transition outcome.broken_pipe {
                                         true -> DualDrainResult {
                                                 ok: true,
                                                 stdout_buffer: move next_out,
@@ -2166,12 +2674,9 @@ public machine execute_streaming_repeat(
                                                 move next_out,
                                                 move next_err
                                             )
-                                    }
-                            }
+                                    } }
                         }
-                    }
                 }
-            }
         }
     }
 }
@@ -2187,7 +2692,7 @@ public machine execute_streaming_to_file(
     reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentRead + |filesystem_auth|::FilesystemContentWrite + |filesystem_auth|::FilesystemMetadataMutation + |filesystem_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition !|byte_observation|::no_nul(output_file_path) {
+    let outcome: StreamingFileResult = match !|byte_observation|::no_nul(output_file_path) {
         true ->
             StreamingFileResult {
                 ok: false,
@@ -2199,7 +2704,8 @@ public machine execute_streaming_to_file(
                 stderr_buffer: open_empty_buffer()
             },
         false -> blocks? open_and_stream(executable, stdin_bytes, output_file_path as + |filesystem_paths|::Path, timeout_seconds)
-    }
+    };
+    outcome
 
     machine open_and_stream(
         executable: @[u8],
@@ -2219,7 +2725,7 @@ public machine execute_streaming_to_file(
             stdout: |console_process|::StreamMode::Pipe,
             stderr: |console_process|::StreamMode::Pipe
         };
-        transition blocks? |filesystem|::Filesystem::create(output_path) {
+        let outcome: StreamingFileResult = match blocks? |filesystem|::Filesystem::create(output_path) {
             |filesystem|::OpenResult::Error { .. } ->
                 StreamingFileResult {
                     ok: false,
@@ -2231,7 +2737,7 @@ public machine execute_streaming_to_file(
                     stderr_buffer: open_empty_buffer()
                 },
             |filesystem|::OpenResult::Ok { file as output_file } -> {
-                transition |buffer_lib|::buffer_open(4096u64) {
+                match |buffer_lib|::buffer_open(4096u64) {
                     |buffer_lib|::BufferOpenOutcome::Failed -> {
                         _ = blocks? |filesystem|::Filesystem::close(output_file);
                         StreamingFileResult {
@@ -2245,7 +2751,7 @@ public machine execute_streaming_to_file(
                         }
                     },
                     |buffer_lib|::BufferOpenOutcome::Ok { buffer as err_buffer } -> {
-                        transition blocks? |console_process|::ConsoleProcessService::spawn(
+                        match blocks? |console_process|::ConsoleProcessService::spawn(
                                 executable,
                                 @empty_arguments[..],
                                 "",
@@ -2279,7 +2785,8 @@ public machine execute_streaming_to_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drive_to_file_child(
@@ -2306,7 +2813,7 @@ public machine execute_streaming_to_file(
             true -> 0u64,
             false -> ticks_per_second *| timeout_seconds
         };
-        transition |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
+        let outcome: StreamingFileResult = match |buffer_lib|::buffer_open(PIPE_CHUNK_LIMIT) {
             |buffer_lib|::BufferOpenOutcome::Failed -> {
                 _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -2325,7 +2832,7 @@ public machine execute_streaming_to_file(
             |buffer_lib|::BufferOpenOutcome::Ok { buffer as scratch_buffer } -> {
                 mutable scratch: |buffer_lib|::ByteBuffer = move scratch_buffer;
                 let scratch_slice: @mutable [u8] = |pages|::as_mut_slice::<u8>(@mutable scratch.run);
-                transition scratch_slice.length < PIPE_CHUNK_LIMIT {
+                match scratch_slice.length < PIPE_CHUNK_LIMIT {
                     true -> {
                         |buffer_lib|::buffer_close(move scratch);
                         _ = |console_process|::ConsoleProcessService::close_writer(move stdin_pipe);
@@ -2360,7 +2867,7 @@ public machine execute_streaming_to_file(
                             byte_count as written_so_far,
                             stderr_buffer as next_err
                         } = move stream_outcome;
-                        transition write_ok {
+                        match write_ok {
                             false -> {
                                 |buffer_lib|::buffer_close(move scratch);
                                 _ = blocks? |console_process|::ConsoleProcessService::terminate(move process_handle);
@@ -2398,7 +2905,8 @@ public machine execute_streaming_to_file(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_stdin_interleaved_to_file(
@@ -2427,22 +2935,54 @@ public machine execute_streaming_to_file(
                     byte_count: drain_out.byte_count,
                     stderr_buffer: move next_err
                 },
-            false -> {
+            false -> blocks? write_stdin_interleaved_to_file_advance(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, output_file, scratch, drain_out, move next_err)
+        }
+
+        machine write_stdin_interleaved_to_file_advance(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], drain_out: DrainFileStep, next_err: |buffer_lib|::ByteBuffer) -> FileDrainWriteResult
+        requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
                 transition offset < stdin_bytes.length {
                     false -> FileDrainWriteResult {
                             ok: true,
                             byte_count: drain_out.byte_count,
                             stderr_buffer: move next_err
                         },
-                    true -> {
+                    true -> blocks? write_stdin_interleaved_to_file_step_2(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, output_file, scratch, drain_out, move next_err)
+                }
+
+                machine write_stdin_interleaved_to_file_step_2(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], drain_out: DrainFileStep, next_err: |buffer_lib|::ByteBuffer) -> FileDrainWriteResult
+        requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort
+                    requires offset < stdin_bytes.length {
                         let remaining: u64 = stdin_bytes.length - offset;
                         let chunk_size: u64 = match remaining <= PIPE_CHUNK_LIMIT {
                             true -> remaining,
                             false -> PIPE_CHUNK_LIMIT
                         };
-                        transition blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]) {
+                        let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::write_pipe(stdin_pipe, @stdin_bytes[offset..offset + chunk_size]);
+                        transition selected_branch {
                             |console_process|::PipeTransferOutcome::Error { kind } ->
-                                match kind {
+                                blocks? write_stdin_interleaved_to_file_step_3(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, output_file, scratch, drain_out, kind, move next_err),
+                            |console_process|::PipeTransferOutcome::Ok { count } ->
+                                blocks? write_stdin_interleaved_to_file_step_4(stdin_pipe, stdin_bytes, offset, stdout_pipe, stderr_pipe, output_file, scratch, drain_out, count, remaining, move next_err)
+                        }
+
+                        machine write_stdin_interleaved_to_file_step_3(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], drain_out: DrainFileStep, kind: |console_process|::ProcessErrorKind, next_err: |buffer_lib|::ByteBuffer) -> FileDrainWriteResult
+        requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort
+                    requires offset < stdin_bytes.length { transition kind {
                                     |console_process|::ProcessErrorKind::Interrupted ->
                                         blocks? write_stdin_interleaved_to_file(
                                             stdin_pipe,
@@ -2472,9 +3012,16 @@ public machine execute_streaming_to_file(
                                             byte_count: drain_out.byte_count,
                                             stderr_buffer: move next_err
                                         }
-                                },
-                            |console_process|::PipeTransferOutcome::Ok { count } ->
-                                match count > 0u64 && count <= remaining {
+                                } }
+
+                        machine write_stdin_interleaved_to_file_step_4(stdin_pipe: @|console_process|::PipeWriter, stdin_bytes: @[u8], offset: u64, stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], drain_out: DrainFileStep, count: u64, remaining: u64, next_err: |buffer_lib|::ByteBuffer) -> FileDrainWriteResult
+        requires offset <= stdin_bytes.length && scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort
+                    requires offset < stdin_bytes.length { transition count > 0u64 && count <= remaining {
                                     false -> FileDrainWriteResult {
                                             ok: false,
                                             byte_count: drain_out.byte_count,
@@ -2492,12 +3039,9 @@ public machine execute_streaming_to_file(
                                             scratch,
                                             move next_err
                                         )
-                                }
-                        }
+                                } }
                     }
-                }
             }
-        }
     }
 
     machine write_all_file_bytes(
@@ -2511,17 +3055,32 @@ public machine execute_streaming_to_file(
         reaches |filesystem_auth|::FilesystemContentWrite {
         transition offset == bytes.length {
             true -> true,
-            false -> {
-                transition blocks? |filesystem|::Filesystem::write(file, @bytes[offset..bytes.length]) {
+            false -> blocks? write_all_file_bytes_advance(file, bytes, offset)
+        }
+
+        machine write_all_file_bytes_advance(file: |filesystem|::File, bytes: @[u8], offset: u64) -> bool8
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite
+            requires offset != bytes.length {
+                let selected_branch: |filesystem|::IoResult = blocks? |filesystem|::Filesystem::write(file, @bytes[offset..bytes.length]);
+                transition selected_branch {
                     |filesystem|::IoResult::Error { .. } -> false,
                     |filesystem|::IoResult::Ok { count } ->
-                        match count == 0u64 || count > bytes.length - offset {
+                        blocks? write_all_file_bytes_step_2(file, bytes, offset, count)
+                }
+
+                machine write_all_file_bytes_step_2(file: |filesystem|::File, bytes: @[u8], offset: u64, count: u64) -> bool8
+        requires offset <= bytes.length
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite
+            requires offset != bytes.length { transition count == 0u64 || count > bytes.length - offset {
                             true -> false,
                             false -> blocks? write_all_file_bytes(file, bytes, offset + count)
-                        }
-                }
+                        } }
             }
-        }
     }
 
     machine drain_pipe_to_file_available(
@@ -2534,7 +3093,7 @@ public machine execute_streaming_to_file(
         blocks?
         terminates?
         reaches |filesystem_auth|::FilesystemContentWrite {
-        transition blocks? |console_process|::PipeProbe::available(pipe) {
+        let outcome: DrainFileStep = match blocks? |console_process|::PipeProbe::available(pipe) {
             |console_process|::PipeTransferOutcome::Error { kind } ->
                 match kind {
                     |console_process|::ProcessErrorKind::Interrupted -> DrainFileStep { ok: true, byte_count: written_total },
@@ -2547,7 +3106,8 @@ public machine execute_streaming_to_file(
                     true -> DrainFileStep { ok: true, byte_count: written_total },
                     false -> blocks? stream_exact_to_file(pipe, file, scratch, count, written_total)
                 }
-        }
+        };
+        outcome
 
         machine stream_exact_to_file(
             pipe: @|console_process|::PipeReader,
@@ -2562,35 +3122,75 @@ public machine execute_streaming_to_file(
             reaches |filesystem_auth|::FilesystemContentWrite {
             transition remaining == 0u64 {
                 true -> DrainFileStep { ok: true, byte_count: written_total },
-                false -> {
+                false -> blocks? stream_exact_to_file_advance(pipe, file, scratch, remaining, written_total)
+            }
+
+            machine stream_exact_to_file_advance(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], remaining: u64, written_total: u64) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite
+                requires remaining > 0u64 {
                     let wanted: u64 = match remaining <= PIPE_CHUNK_LIMIT {
                         true -> remaining,
                         false -> PIPE_CHUNK_LIMIT
                     };
-                    transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted) {
+                    let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, wanted);
+                    transition selected_branch {
                         |console_process|::PipeTransferOutcome::Error { kind } ->
-                            match kind {
+                            blocks? stream_exact_to_file_step_2(pipe, file, scratch, remaining, written_total, kind),
+                        |console_process|::PipeTransferOutcome::Ok { count } ->
+                            blocks? stream_exact_to_file_step_3(pipe, file, scratch, remaining, written_total, count)
+                    }
+
+                    machine stream_exact_to_file_step_2(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], remaining: u64, written_total: u64, kind: |console_process|::ProcessErrorKind) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite
+                requires remaining > 0u64 { transition kind {
                                 |console_process|::ProcessErrorKind::Interrupted -> blocks? stream_exact_to_file(pipe, file, scratch, remaining, written_total),
                                 |console_process|::ProcessErrorKind::BrokenPipe -> DrainFileStep { ok: true, byte_count: written_total },
                                 |console_process|::ProcessErrorKind::Closed -> DrainFileStep { ok: true, byte_count: written_total },
                                 _ -> DrainFileStep { ok: false, byte_count: written_total }
-                            },
-                        |console_process|::PipeTransferOutcome::Ok { count } ->
-                            match count == 0u64 {
+                            } }
+
+                    machine stream_exact_to_file_step_3(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], remaining: u64, written_total: u64, count: u64) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite
+                requires remaining > 0u64 { transition count == 0u64 {
                                 true -> DrainFileStep { ok: true, byte_count: written_total },
                                 false ->
-                                    match count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                                    blocks? stream_exact_to_file_step_4(pipe, file, scratch, remaining, written_total, count)
+                            }
+
+                machine stream_exact_to_file_step_4(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], remaining: u64, written_total: u64, count: u64) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite
+                requires remaining > 0u64
+                    requires count > 0u64 { transition count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                                         false -> DrainFileStep { ok: false, byte_count: written_total },
                                         true ->
-                                            match blocks? write_all_file_bytes(file, @scratch[0..count], 0u64) {
+                                            blocks? stream_exact_to_file_step_5(pipe, file, scratch, remaining, written_total, count)
+                                    }
+
+                    machine stream_exact_to_file_step_5(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], remaining: u64, written_total: u64, count: u64) -> DrainFileStep
+            requires scratch.length >= PIPE_CHUNK_LIMIT
+            blocks?
+            terminates?
+            reaches |filesystem_auth|::FilesystemContentWrite
+                requires remaining > 0u64
+                    requires count > 0u64
+                        requires count <= remaining && count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: bool8 = blocks? write_all_file_bytes(file, @scratch[0..count], 0u64);
+                        transition selected_branch {
                                                 false -> DrainFileStep { ok: false, byte_count: written_total },
                                                 true -> blocks? stream_exact_to_file(pipe, file, scratch, remaining - count, written_total +% count)
-                                            }
-                                    }
-                            }
-                    }
+                                            } } } }
                 }
-            }
         }
     }
 
@@ -2604,28 +3204,57 @@ public machine execute_streaming_to_file(
         blocks?
         terminates?
         reaches |filesystem_auth|::FilesystemContentWrite {
-        transition blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT) {
+        let selected_branch: |console_process|::PipeTransferOutcome = blocks? |console_process|::ConsoleProcessService::read_pipe(pipe, scratch, PIPE_CHUNK_LIMIT);
+        transition selected_branch {
             |console_process|::PipeTransferOutcome::Error { kind } ->
-                match kind {
+                blocks? drain_pipe_to_file_eof_advance(pipe, file, scratch, written_total, kind),
+            |console_process|::PipeTransferOutcome::Ok { count } ->
+                blocks? drain_pipe_to_file_eof_advance_2(pipe, file, scratch, written_total, count)
+        }
+
+        machine drain_pipe_to_file_eof_advance(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], written_total: u64, kind: |console_process|::ProcessErrorKind) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite { transition kind {
                     |console_process|::ProcessErrorKind::Interrupted -> blocks? drain_pipe_to_file_eof(pipe, file, scratch, written_total),
                     |console_process|::ProcessErrorKind::BrokenPipe -> DrainFileStep { ok: true, byte_count: written_total },
                     |console_process|::ProcessErrorKind::Closed -> DrainFileStep { ok: true, byte_count: written_total },
                     _ -> DrainFileStep { ok: false, byte_count: written_total }
-                },
-            |console_process|::PipeTransferOutcome::Ok { count } ->
-                match count == 0u64 {
+                } }
+
+        machine drain_pipe_to_file_eof_advance_2(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], written_total: u64, count: u64) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite { transition count == 0u64 {
                     true -> DrainFileStep { ok: true, byte_count: written_total },
                     false ->
-                        match count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
+                        blocks? drain_pipe_to_file_eof_step_2(pipe, file, scratch, written_total, count)
+                }
+
+        machine drain_pipe_to_file_eof_step_2(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], written_total: u64, count: u64) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite
+            requires count > 0u64 { transition count <= PIPE_CHUNK_LIMIT && count <= scratch.length {
                             false -> DrainFileStep { ok: false, byte_count: written_total },
                             true ->
-                                match blocks? write_all_file_bytes(file, @scratch[0..count], 0u64) {
+                                blocks? drain_pipe_to_file_eof_step_3(pipe, file, scratch, written_total, count)
+                        }
+
+            machine drain_pipe_to_file_eof_step_3(pipe: @|console_process|::PipeReader, file: |filesystem|::File, scratch: @mutable [u8], written_total: u64, count: u64) -> DrainFileStep
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |filesystem_auth|::FilesystemContentWrite
+            requires count > 0u64
+                requires count <= PIPE_CHUNK_LIMIT && count <= scratch.length { let selected_branch: bool8 = blocks? write_all_file_bytes(file, @scratch[0..count], 0u64);
+                transition selected_branch {
                                     false -> DrainFileStep { ok: false, byte_count: written_total },
                                     true -> blocks? drain_pipe_to_file_eof(pipe, file, scratch, written_total +% count)
-                                }
-                        }
-                }
-        }
+                                } } } }
     }
 
     machine poll_child_to_file(
@@ -2663,11 +3292,21 @@ public machine execute_streaming_to_file(
                     stdout_byte_count: drain_out.byte_count,
                     stderr_buffer: move next_err
                 },
-            |console_process|::WaitPollOutcome::Exited { status } -> {
+            |console_process|::WaitPollOutcome::Exited { status } -> blocks? poll_child_to_file_finish(stdout_pipe, stderr_pipe, output_file, scratch, status, drain_out, err_ok, move next_err),
+            |console_process|::WaitPollOutcome::Running { child as live_child } -> blocks? poll_child_to_file_advance(stdout_pipe, stderr_pipe, output_file, scratch, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, drain_out, before_bytes, err_ok, move next_err)
+        }
+
+        machine poll_child_to_file_finish(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], status: |console_process|::ExitStatus, drain_out: DrainFileStep, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> StreamingFileResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
                 let final_out: DrainFileStep = blocks? drain_pipe_to_file_eof(stdout_pipe, output_file, scratch, drain_out.byte_count);
                 let final_err_step: DrainStep = blocks? drain_until_eof(stderr_pipe, scratch, move next_err);
                 let { ok as final_err_ok, buffer as final_err } = move final_err_step;
-                transition drain_out.ok && err_ok && final_out.ok && final_err_ok {
+                let outcome: StreamingFileResult = match drain_out.ok && err_ok && final_out.ok && final_err_ok {
                     false ->
                         StreamingFileResult {
                             ok: false,
@@ -2711,13 +3350,31 @@ public machine execute_streaming_to_file(
                                     stderr_buffer: move final_err
                                 }
                         }
-                }
-            },
-            |console_process|::WaitPollOutcome::Running { child as live_child } -> {
+                };
+                outcome
+            }
+
+        machine poll_child_to_file_advance(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, drain_out: DrainFileStep, before_bytes: u64, err_ok: bool8, next_err: |buffer_lib|::ByteBuffer) -> StreamingFileResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
                 let current_ticks: u64 = |time_host|::TimeHost::monotonic_ticks();
                 let timed_out: bool8 = max_ticks > 0u64 && (current_ticks < start_ticks || current_ticks - start_ticks >= max_ticks);
                 transition !drain_out.ok || !err_ok || timed_out {
-                    true -> {
+                    true -> blocks? poll_child_to_file_step_2(scratch, move live_child, drain_out, move next_err),
+                    false -> blocks? poll_child_to_file_step_3(stdout_pipe, stderr_pipe, output_file, scratch, start_ticks, max_ticks, poll_millis, move live_child, after_bytes, drain_out, before_bytes, move next_err)
+                }
+
+                machine poll_child_to_file_step_2(scratch: @mutable [u8], live_child: |console_process|::ChildProcess, drain_out: DrainFileStep, next_err: |buffer_lib|::ByteBuffer) -> StreamingFileResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
                         _ = blocks? |console_process|::ConsoleProcessService::terminate(move live_child);
                         StreamingFileResult {
                             ok: false,
@@ -2728,8 +3385,15 @@ public machine execute_streaming_to_file(
                             stdout_byte_count: drain_out.byte_count,
                             stderr_buffer: move next_err
                         }
-                    },
-                    false -> {
+                    }
+
+                machine poll_child_to_file_step_3(stdout_pipe: @|console_process|::PipeReader, stderr_pipe: @|console_process|::PipeReader, output_file: |filesystem|::File, scratch: @mutable [u8], start_ticks: u64, max_ticks: u64, poll_millis: u32, live_child: |console_process|::ChildProcess, after_bytes: u64, drain_out: DrainFileStep, before_bytes: u64, next_err: |buffer_lib|::ByteBuffer) -> StreamingFileResult
+        requires scratch.length >= PIPE_CHUNK_LIMIT
+        blocks?
+        terminates?
+        reaches |virtual_memory|::OsPageMemory + |time_host|::TimeHost + |filesystem_auth|::FilesystemContentWrite
+        crashes? Trap
+        crashes? Abort {
                         blocks? |time_host|::TimeHost::sleep(poll_millis);
                         let next_millis: u32 = next_poll_millis(poll_millis, after_bytes > before_bytes);
                         blocks? poll_child_to_file(
@@ -2745,8 +3409,6 @@ public machine execute_streaming_to_file(
                             next_millis
                         )
                     }
-                }
             }
-        }
     }
 }

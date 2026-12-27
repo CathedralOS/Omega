@@ -160,7 +160,7 @@ public machine test_epsilon_vectors()
                     |eps_vec|::observation_list_close(move lang_list);
                 }
             }
-    }
+    };
 }
 
 public machine test_epsilon_historical_at()
@@ -185,7 +185,7 @@ public machine test_epsilon_historical_at()
                     |eps_vec|::observation_list_close(move hist_list);
                 }
             }
-    }
+    };
 }
 
 public machine test_ocout_uses_the_assigned_coordinate_extent()

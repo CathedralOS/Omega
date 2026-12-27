@@ -16,11 +16,13 @@ public machine append_policy(
     symbol: u32,
     workspace: @mutable |driver|::Workspace
 ) -> AppendResult
-    crashes? Trap {
-    transition |driver|::append_policy(target, candidates, surface, helpers, symbol, workspace) {
+    crashes? Trap
+{
+    let outcome: AppendResult = match |driver|::append_policy(target, candidates, surface, helpers, symbol, workspace) {
         |driver|::AppendResult::Refused -> AppendResult::Refused,
         |driver|::AppendResult::Appended { machine_id } -> AppendResult::Appended { machine_id: machine_id }
-    }
+    };
+    outcome
 }
 
 public machine seal_staged(
@@ -30,7 +32,7 @@ public machine seal_staged(
     machine_id: u64,
     workspace: @mutable |driver|::Workspace
 ) -> bool8 {
-    transition |canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) {
+    let outcome: bool8 = match |canon|::publish_entry_abis(|driver|::target_input_mut(workspace), address_bits) {
         false -> {
             |driver|::record_diagnostic_step(workspace, 35u8);
             false
@@ -43,7 +45,8 @@ public machine seal_staged(
                 },
                 true -> true
             }
-    }
+    };
+    outcome
 }
 
 public machine seal(
@@ -54,10 +57,11 @@ public machine seal(
     workspace: @mutable |driver|::Workspace,
     output: @mutable [u8]
 ) -> |canon|::CanonicalPublishResult {
-    transition seal_staged(address_bits, base, policy, machine_id, workspace) {
+    let outcome: |canon|::CanonicalPublishResult = match seal_staged(address_bits, base, policy, machine_id, workspace) {
         false -> |canon|::CanonicalPublishResult { .. },
         true -> |driver|::encode_installed_source(workspace, output)
-    }
+    };
+    outcome
 }
 
 public machine populate_external_imports(
@@ -76,8 +80,9 @@ public machine populate_external_imports(
         limit: u64
     ) -> bool8
         requires index <= limit
-        terminates by limit - index {
-        transition index == limit {
+        terminates by limit - index
+    {
+        let outcome: bool8 = match index == limit {
             true -> true,
             false -> {
                 let accepted: bool8 = match |driver|::native_import(workspace, index) {
@@ -99,12 +104,13 @@ public machine populate_external_imports(
                             @names[symbol_start..symbol_start + symbol_length]
                         )
                 };
-                transition accepted {
+                match accepted {
                     true -> register_bindings(target, workspace, names, imports, index + 1, limit),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 

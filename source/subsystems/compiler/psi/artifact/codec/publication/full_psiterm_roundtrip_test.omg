@@ -67,13 +67,13 @@ machine make_digest(
         requires dst.length == 32u64 && index <= 32u64
         terminates by 32u64 - index
     {
-        transition index >= 32u64 {
+        match index >= 32u64 {
             true -> {},
             false -> {
                 dst[index] = seed;
                 fill(dst, seed, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -90,16 +90,17 @@ machine write_zero_slots(
     ) -> u64
         terminates by remaining
     {
-        transition remaining == 0u64 {
+        let outcome: u64 = match remaining == 0u64 {
             true -> offset,
             false -> {
                 let res: |ext|::ExtensionWriteStatus = |ext|::write_u32_checked(out, offset, 0u32);
-                transition res.code != |ext|::EXT_OK {
+                match res.code != |ext|::EXT_OK {
                     true -> 0u64,
                     false -> loop_write(out, res.next_pos, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -219,13 +220,14 @@ machine encode_and_decode_op(
     writer: @mutable |decl_wire|::WireWriter,
     sop: |canon|::PublishedStructOp
 ) -> bool8 {
-    transition input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
+    let outcome: bool8 = match input.path_seg_count <= |canon|::CANONICAL_MAX_PATH_SEGS && input.struct_id_count <= |canon|::CANONICAL_MAX_STRUCT_IDS
+            && input.struct_arg_count <= |canon|::CANONICAL_MAX_STRUCT_ARGS {
         false -> false,
         true -> {
             let start: u64 = writer.offset;
             let st: u8 = |ext_enc|::encode_struct_op_extended(input, out, writer, sop);
             let end: u64 = writer.offset;
-            transition st == |decl_err|::CODEC_OK && end > start && end <= out.length {
+            match st == |decl_err|::CODEC_OK && end > start && end <= out.length {
                 false -> false,
                 true -> {
                     mutable reader: |decl_wire|::WireReader = |decl_wire|::WireReader { offset: start };
@@ -257,7 +259,8 @@ machine encode_and_decode_op(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine test_full_psiterm_with_all_extensions_round_trip(

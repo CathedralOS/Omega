@@ -215,7 +215,7 @@ public data UseMergeResult [copy] {
 public machine core_each_operation_family(
     operation_tag: u8
 ) -> u8 {
-    match operation_tag {
+    transition operation_tag {
         0u8 -> FAMILY_QUANTITY,
         1u8 -> FAMILY_QUANTITY,
         2u8 -> FAMILY_QUANTITY,
@@ -260,7 +260,7 @@ public machine core_each_is_sparse(
 public machine core_each_is_borrow(
     operation_tag: u8
 ) -> bool8 {
-    match operation_tag {
+    transition operation_tag {
         14u8 -> true,
         15u8 -> true,
         23u8 -> true,
@@ -272,7 +272,7 @@ public machine core_each_is_borrow(
 public machine core_each_is_mutable_borrow(
     operation_tag: u8
 ) -> bool8 {
-    match operation_tag {
+    transition operation_tag {
         15u8 -> true,
         24u8 -> true,
         _ -> false
@@ -337,7 +337,7 @@ public machine key_with_field(
     base_key: SparseKey,
     field_identity: u64
 ) -> SparseKeyResolution {
-    match base_key.field_depth {
+    let outcome: SparseKeyResolution = match base_key.field_depth {
         0u64 ->
             SparseKeyResolution {
                 resolved: true,
@@ -387,14 +387,15 @@ public machine key_with_field(
                 }
             },
         _ -> SparseKeyResolution { resolved: false, key: key_root(0u64) }
-    }
+    };
+    outcome
 }
 
 public machine key_field_at(
     key: SparseKey,
     position: u64
 ) -> u64 {
-    match position {
+    transition position {
         0u64 -> key.field0,
         1u64 -> key.field1,
         2u64 -> key.field2,
@@ -408,7 +409,7 @@ public machine key_eq(
     right: SparseKey
 ) -> bool8 {
     let same_head: bool8 = left.place_id == right.place_id && left.field_depth == right.field_depth;
-    match same_head {
+    let outcome: bool8 = match same_head {
         false -> false,
         true ->
             match left.field_depth {
@@ -419,7 +420,8 @@ public machine key_eq(
                 4u64 -> left.field0 == right.field0 && left.field1 == right.field1 && left.field2 == right.field2 && left.field3 == right.field3,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 public machine key_starts_with(
@@ -427,7 +429,7 @@ public machine key_starts_with(
     prefix: SparseKey
 ) -> bool8 {
     let valid_head: bool8 = candidate.place_id == prefix.place_id && prefix.field_depth <= candidate.field_depth && candidate.field_depth <= MAX_KEY_FIELD_DEPTH;
-    match valid_head {
+    let outcome: bool8 = match valid_head {
         false -> false,
         true ->
             match prefix.field_depth {
@@ -438,7 +440,8 @@ public machine key_starts_with(
                 _ ->
                     candidate.field0 == prefix.field0 && candidate.field1 == prefix.field1 && candidate.field2 == prefix.field2 && candidate.field3 == prefix.field3
             }
-    }
+    };
+    outcome
 }
 
 public machine key_reparent(
@@ -446,10 +449,11 @@ public machine key_reparent(
     old_prefix: SparseKey,
     new_prefix: SparseKey
 ) -> SparseKeyResolution {
-    match key_starts_with(candidate, old_prefix) && old_prefix.field_depth <= candidate.field_depth {
+    let outcome: SparseKeyResolution = match key_starts_with(candidate, old_prefix) && old_prefix.field_depth <= candidate.field_depth {
         false -> SparseKeyResolution { resolved: false, key: key_root(0u64) },
         true -> append_key_suffix_step(candidate, old_prefix.field_depth, new_prefix)
-    }
+    };
+    outcome
 }
 
 machine append_key_suffix_step(
@@ -458,8 +462,9 @@ machine append_key_suffix_step(
     accumulated: SparseKey
 ) -> SparseKeyResolution
     requires cursor_depth <= candidate.field_depth
-    terminates by candidate.field_depth - cursor_depth {
-    match cursor_depth < candidate.field_depth {
+    terminates by candidate.field_depth - cursor_depth
+{
+    let outcome: SparseKeyResolution = match cursor_depth < candidate.field_depth {
         false -> SparseKeyResolution { resolved: true, key: accumulated },
         true -> {
             let pushed: SparseKeyResolution = key_with_field(accumulated, key_field_at(candidate, cursor_depth));
@@ -468,7 +473,8 @@ machine append_key_suffix_step(
                 true -> append_key_suffix_step(candidate, cursor_depth + 1u64, pushed.key)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine empty_domain_entry(
@@ -505,7 +511,8 @@ public machine empty_loan_entry(
 
 public machine empty_counts(
 ) -> CustodyStateCounts
-    ensures result.domain_count == 0u64 && result.interval_count == 0u64 && result.alias_count == 0u64 && result.loan_count == 0u64 {
+    ensures result.domain_count == 0u64 && result.interval_count == 0u64 && result.alias_count == 0u64 && result.loan_count == 0u64
+{
     CustodyStateCounts {
         domain_count: 0u64,
         interval_count: 0u64,
@@ -525,8 +532,9 @@ machine fact_has_direct_equal_step(
     fact_index: u64
 ) -> bool8
     requires fact_index <= facts.length
-    terminates by facts.length - fact_index {
-    match fact_index < facts.length {
+    terminates by facts.length - fact_index
+{
+    let outcome: bool8 = match fact_index < facts.length {
         false -> false,
         true -> {
             let fact: TermRelationFact = facts[fact_index];
@@ -537,7 +545,8 @@ machine fact_has_direct_equal_step(
                 false -> fact_has_direct_equal_step(facts, left, right, fact_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fact_has_le_step(
@@ -547,8 +556,9 @@ machine fact_has_le_step(
     fact_index: u64
 ) -> bool8
     requires fact_index <= facts.length
-    terminates by facts.length - fact_index {
-    match fact_index < facts.length {
+    terminates by facts.length - fact_index
+{
+    let outcome: bool8 = match fact_index < facts.length {
         false -> false,
         true -> {
             let fact: TermRelationFact = facts[fact_index];
@@ -560,7 +570,8 @@ machine fact_has_le_step(
                 false -> fact_has_le_step(facts, left, right, fact_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fact_has_lt_step(
@@ -570,8 +581,9 @@ machine fact_has_lt_step(
     fact_index: u64
 ) -> bool8
     requires fact_index <= facts.length
-    terminates by facts.length - fact_index {
-    match fact_index < facts.length {
+    terminates by facts.length - fact_index
+{
+    let outcome: bool8 = match fact_index < facts.length {
         false -> false,
         true -> {
             let fact: TermRelationFact = facts[fact_index];
@@ -585,7 +597,8 @@ machine fact_has_lt_step(
                 false -> fact_has_lt_step(facts, left, right, fact_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `each_custody.rs::prove_equal_terms` (reflexivity, direct equality, antisymmetry).
@@ -594,14 +607,15 @@ public machine prove_equal_terms(
     right: IndexTerm,
     facts: @[TermRelationFact]
 ) -> bool8 {
-    match term_eq(left, right) {
+    let outcome: bool8 = match term_eq(left, right) {
         true -> true,
         false ->
             match fact_has_direct_equal_step(facts, left, right, 0u64) {
                 true -> true,
                 false -> fact_has_le_step(facts, left, right, 0u64) && fact_has_le_step(facts, right, left, 0u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine prove_le_terms(
@@ -609,7 +623,7 @@ public machine prove_le_terms(
     right: IndexTerm,
     facts: @[TermRelationFact]
 ) -> bool8 {
-    match left.base_value_id == right.base_value_id && left.offset <= right.offset {
+    transition left.base_value_id == right.base_value_id && left.offset <= right.offset {
         true -> true,
         false -> fact_has_le_step(facts, left, right, 0u64)
     }
@@ -620,7 +634,7 @@ public machine prove_lt_terms(
     right: IndexTerm,
     facts: @[TermRelationFact]
 ) -> bool8 {
-    match left.base_value_id == right.base_value_id && left.offset < right.offset {
+    transition left.base_value_id == right.base_value_id && left.offset < right.offset {
         true -> true,
         false -> fact_has_lt_step(facts, left, right, 0u64)
     }
@@ -640,10 +654,11 @@ public machine prove_disjoint_intervals(
     right: SparseInterval,
     facts: @[TermRelationFact]
 ) -> bool8 {
-    match prove_empty_interval(left, facts) || prove_empty_interval(right, facts) {
+    let outcome: bool8 = match prove_empty_interval(left, facts) || prove_empty_interval(right, facts) {
         true -> true,
         false -> prove_le_terms(left.end, right.start, facts) || prove_le_terms(right.end, left.start, facts)
-    }
+    };
+    outcome
 }
 
 // Mirrors `each_custody.rs::prove_contains_index`.
@@ -666,8 +681,9 @@ machine find_alias_slot_step(
     slot_index: u64
 ) -> u64
     requires slot_index <= alias_count && alias_count <= aliases.length
-    terminates by alias_count - slot_index {
-    match slot_index < alias_count {
+    terminates by alias_count - slot_index
+{
+    let outcome: u64 = match slot_index < alias_count {
         false -> ABSENT_SLOT,
         true -> {
             let entry: ReferenceAliasEntry = aliases[slot_index];
@@ -676,7 +692,8 @@ machine find_alias_slot_step(
                 false -> find_alias_slot_step(aliases, alias_count, place_id, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `each_custody.rs::SparseState::resolve_argument`.
@@ -686,7 +703,8 @@ public machine resolve_argument_key(
     root_place_id: u64,
     path: @[PathSegmentInput]
 ) -> SparseKeyResolution
-    requires alias_count <= aliases.length {
+    requires alias_count <= aliases.length
+{
     resolve_argument_step(aliases, alias_count, path, 0u64, key_root(root_place_id))
 }
 
@@ -699,8 +717,9 @@ machine resolve_argument_step(
 ) -> SparseKeyResolution
     requires alias_count <= aliases.length
     requires step_index <= path.length
-    terminates by path.length - step_index {
-    match step_index < path.length {
+    terminates by path.length - step_index
+{
+    let outcome: SparseKeyResolution = match step_index < path.length {
         false -> SparseKeyResolution { resolved: true, key: current_key },
         true -> {
             let segment: PathSegmentInput = path[step_index];
@@ -725,7 +744,8 @@ machine resolve_argument_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine set_reference_alias(
@@ -735,9 +755,10 @@ public machine set_reference_alias(
     target_key: SparseKey
 ) -> u64
     requires alias_count <= aliases.length
-    ensures result <= aliases.length || result == ABSENT_SLOT {
+    ensures result <= aliases.length || result == ABSENT_SLOT
+{
     let existing_slot: u64 = find_alias_slot_step(@aliases[..], alias_count, alias_place_id, 0u64);
-    match existing_slot < alias_count {
+    let outcome: u64 = match existing_slot < alias_count {
         true -> {
             aliases[existing_slot] = ReferenceAliasEntry {
                 occupied: true,
@@ -758,7 +779,8 @@ public machine set_reference_alias(
                     alias_count + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine find_domain_slot(
@@ -766,7 +788,8 @@ public machine find_domain_slot(
     domain_count: u64,
     target_key: SparseKey
 ) -> u64
-    requires domain_count <= domains.length {
+    requires domain_count <= domains.length
+{
     find_domain_slot_step(domains, domain_count, target_key, 0u64)
 }
 
@@ -777,8 +800,9 @@ machine find_domain_slot_step(
     slot_index: u64
 ) -> u64
     requires slot_index <= domain_count && domain_count <= domains.length
-    terminates by domain_count - slot_index {
-    match slot_index < domain_count {
+    terminates by domain_count - slot_index
+{
+    let outcome: u64 = match slot_index < domain_count {
         false -> ABSENT_SLOT,
         true -> {
             let entry: SparseDomainEntry = domains[slot_index];
@@ -787,7 +811,8 @@ machine find_domain_slot_step(
                 false -> find_domain_slot_step(domains, domain_count, target_key, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine remove_domain_subtree_step(
@@ -797,7 +822,8 @@ machine remove_domain_subtree_step(
     slot_index: u64
 )
     requires slot_index <= domain_count && domain_count <= domains.length
-    terminates by domain_count - slot_index {
+    terminates by domain_count - slot_index
+{
     match slot_index < domain_count {
         false -> {},
         true -> {
@@ -810,7 +836,7 @@ machine remove_domain_subtree_step(
             };
             remove_domain_subtree_step(domains, domain_count, root_key, slot_index + 1u64)
         }
-    }
+    };
 }
 
 public machine remove_domain_subtree(
@@ -818,7 +844,8 @@ public machine remove_domain_subtree(
     domain_count: u64,
     root_key: SparseKey
 )
-    requires domain_count <= domains.length {
+    requires domain_count <= domains.length
+{
     remove_domain_subtree_step(domains, domain_count, root_key, 0u64);
 }
 
@@ -828,15 +855,17 @@ machine find_free_domain_slot_step(
     slot_index: u64
 ) -> u64
     requires slot_index <= domain_count && domain_count <= domains.length
-    terminates by domain_count - slot_index {
-    match slot_index < domain_count {
+    terminates by domain_count - slot_index
+{
+    let outcome: u64 = match slot_index < domain_count {
         false -> ABSENT_SLOT,
         true ->
             match !domains[slot_index].occupied {
                 true -> slot_index,
                 false -> find_free_domain_slot_step(domains, domain_count, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine set_domain_slice(
@@ -847,9 +876,10 @@ public machine set_domain_slice(
     interval_count: u64
 ) -> u64
     requires domain_count <= domains.length
-    ensures result <= domains.length || result == ABSENT_SLOT {
+    ensures result <= domains.length || result == ABSENT_SLOT
+{
     let existing_slot: u64 = find_domain_slot(@domains[..], domain_count, target_key);
-    match existing_slot < domain_count {
+    let outcome: u64 = match existing_slot < domain_count {
         true -> {
             domains[existing_slot] = SparseDomainEntry {
                 occupied: true,
@@ -886,7 +916,8 @@ public machine set_domain_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `each_custody.rs::SparseState::move_subtree`.
@@ -896,14 +927,16 @@ public machine move_domain_subtree(
     source_key: SparseKey,
     destination_key: SparseKey
 ) -> u8
-    requires domain_count <= domains.length {
-    match key_eq(source_key, destination_key) {
+    requires domain_count <= domains.length
+{
+    let outcome: u8 = match key_eq(source_key, destination_key) {
         true -> CUSTODY_OK,
         false -> {
             remove_domain_subtree(domains, domain_count, destination_key);
             reparent_domain_subtree_step(domains, domain_count, source_key, destination_key, 0u64)
         }
-    }
+    };
+    outcome
 }
 
 machine reparent_domain_subtree_step(
@@ -914,8 +947,9 @@ machine reparent_domain_subtree_step(
     slot_index: u64
 ) -> u8
     requires slot_index <= domain_count && domain_count <= domains.length
-    terminates by domain_count - slot_index {
-    match slot_index < domain_count {
+    terminates by domain_count - slot_index
+{
+    let outcome: u8 = match slot_index < domain_count {
         false -> CUSTODY_OK,
         true -> {
             let entry: SparseDomainEntry = domains[slot_index];
@@ -941,7 +975,8 @@ machine reparent_domain_subtree_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -970,8 +1005,9 @@ machine has_active_loan_for_carrier_step(
     slot_index: u64
 ) -> bool8
     requires slot_index <= loan_count && loan_count <= loans.length
-    terminates by loan_count - slot_index {
-    match slot_index < loan_count {
+    terminates by loan_count - slot_index
+{
+    let outcome: bool8 = match slot_index < loan_count {
         false -> false,
         true -> {
             let entry: ActiveLoanEntry = loans[slot_index];
@@ -980,7 +1016,8 @@ machine has_active_loan_for_carrier_step(
                 false -> has_active_loan_for_carrier_step(loans, loan_count, carrier_key, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine has_active_loan_for_carrier(
@@ -988,7 +1025,8 @@ public machine has_active_loan_for_carrier(
     loan_count: u64,
     carrier_key: SparseKey
 ) -> bool8
-    requires loan_count <= loans.length {
+    requires loan_count <= loans.length
+{
     has_active_loan_for_carrier_step(loans, loan_count, carrier_key, 0u64)
 }
 
@@ -1002,8 +1040,9 @@ machine loan_conflicts_with_borrow_step(
     slot_index: u64
 ) -> bool8
     requires slot_index <= loan_count && loan_count <= loans.length
-    terminates by loan_count - slot_index {
-    match slot_index < loan_count {
+    terminates by loan_count - slot_index
+{
+    let outcome: bool8 = match slot_index < loan_count {
         false -> false,
         true -> {
             let entry: ActiveLoanEntry = loans[slot_index];
@@ -1019,7 +1058,8 @@ machine loan_conflicts_with_borrow_step(
                 false -> loan_conflicts_with_borrow_step(loans, loan_count, carrier_key, index_term, request_mutable, facts, slot_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine record_position_loan(
@@ -1032,14 +1072,15 @@ public machine record_position_loan(
     facts: @[TermRelationFact]
 ) -> CustodyCheckOutcome
     requires loan_count <= loans.length
-    ensures result.counts.loan_count <= loans.length {
+    ensures result.counts.loan_count <= loans.length
+{
     let base_counts: CustodyStateCounts = CustodyStateCounts {
         domain_count: 0u64,
         interval_count: 0u64,
         alias_count: 0u64,
         loan_count: loan_count
     };
-    match loan_conflicts_with_borrow_step(@loans[..], loan_count, carrier_key, index_term, is_mutable, facts, 0u64) {
+    let outcome: CustodyCheckOutcome = match loan_conflicts_with_borrow_step(@loans[..], loan_count, carrier_key, index_term, is_mutable, facts, 0u64) {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_OVERLAPPING_LOAN, counts: base_counts },
         false -> {
             let free_slot: u64 = find_free_loan_slot_step(@loans[..], loan_count, 0u64);
@@ -1078,7 +1119,8 @@ public machine record_position_loan(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_free_loan_slot_step(
@@ -1087,15 +1129,17 @@ machine find_free_loan_slot_step(
     slot_index: u64
 ) -> u64
     requires slot_index <= loan_count && loan_count <= loans.length
-    terminates by loan_count - slot_index {
-    match slot_index < loan_count {
+    terminates by loan_count - slot_index
+{
+    let outcome: u64 = match slot_index < loan_count {
         false -> ABSENT_SLOT,
         true ->
             match !loans[slot_index].occupied {
                 true -> slot_index,
                 false -> find_free_loan_slot_step(loans, loan_count, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine release_position_loan(
@@ -1103,7 +1147,8 @@ public machine release_position_loan(
     loan_count: u64,
     loan_id: u64
 ) -> bool8
-    requires loan_count <= loans.length {
+    requires loan_count <= loans.length
+{
     release_position_loan_step(loans, loan_count, loan_id, 0u64)
 }
 
@@ -1114,8 +1159,9 @@ machine release_position_loan_step(
     slot_index: u64
 ) -> bool8
     requires slot_index <= loan_count && loan_count <= loans.length
-    terminates by loan_count - slot_index {
-    match slot_index < loan_count {
+    terminates by loan_count - slot_index
+{
+    let outcome: bool8 = match slot_index < loan_count {
         false -> false,
         true ->
             match loans[slot_index].occupied && loans[slot_index].loan_id == loan_id {
@@ -1125,7 +1171,8 @@ machine release_position_loan_step(
                 },
                 false -> release_position_loan_step(loans, loan_count, loan_id, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1142,15 +1189,17 @@ machine intervals_disjoint_against_right_step(
 ) -> bool8
     requires right_offset <= intervals.length && right_count <= intervals.length - right_offset
     requires right_index <= right_count
-    terminates by right_count - right_index {
-    match right_index < right_count {
+    terminates by right_count - right_index
+{
+    let outcome: bool8 = match right_index < right_count {
         false -> true,
         true ->
             match prove_disjoint_intervals(left_interval, intervals[right_offset + right_index], facts) {
                 false -> false,
                 true -> intervals_disjoint_against_right_step(intervals, left_interval, right_offset, right_count, right_index + 1u64, facts)
             }
-    }
+    };
+    outcome
 }
 
 machine domains_pairwise_disjoint_step(
@@ -1165,15 +1214,17 @@ machine domains_pairwise_disjoint_step(
     requires left_offset <= intervals.length && left_count <= intervals.length - left_offset
     requires right_offset <= intervals.length && right_count <= intervals.length - right_offset
     requires left_index <= left_count
-    terminates by left_count - left_index {
-    match left_index < left_count {
+    terminates by left_count - left_index
+{
+    let outcome: bool8 = match left_index < left_count {
         false -> true,
         true ->
             match intervals_disjoint_against_right_step(intervals, intervals[left_offset + left_index], right_offset, right_count, 0u64, facts) {
                 false -> false,
                 true -> domains_pairwise_disjoint_step(intervals, left_offset, left_count, right_offset, right_count, left_index + 1u64, facts)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_non_empty_intervals_step(
@@ -1188,8 +1239,9 @@ machine copy_non_empty_intervals_step(
     requires source_index <= source_count
     requires write_cursor <= intervals.length
     ensures result <= intervals.length || result == ABSENT_SLOT
-    terminates by source_count - source_index {
-    match source_index < source_count {
+    terminates by source_count - source_index
+{
+    let outcome: u64 = match source_index < source_count {
         false -> write_cursor,
         true -> {
             let current_interval: SparseInterval = intervals[source_offset + source_index];
@@ -1205,7 +1257,8 @@ machine copy_non_empty_intervals_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_containing_interval_step(
@@ -1218,15 +1271,17 @@ machine find_containing_interval_step(
 ) -> u64
     requires domain_offset <= intervals.length && domain_count <= intervals.length - domain_offset
     requires slot_index <= domain_count
-    terminates by domain_count - slot_index {
-    match slot_index < domain_count {
+    terminates by domain_count - slot_index
+{
+    let outcome: u64 = match slot_index < domain_count {
         false -> ABSENT_SLOT,
         true ->
             match prove_contains_index(intervals[domain_offset + slot_index], index_term, facts) {
                 true -> slot_index,
                 false -> find_containing_interval_step(intervals, domain_offset, domain_count, index_term, facts, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine all_intervals_empty_step(
@@ -1238,15 +1293,17 @@ machine all_intervals_empty_step(
 ) -> bool8
     requires domain_offset <= intervals.length && domain_count <= intervals.length - domain_offset
     requires slot_index <= domain_count
-    terminates by domain_count - slot_index {
-    match slot_index < domain_count {
+    terminates by domain_count - slot_index
+{
+    let outcome: bool8 = match slot_index < domain_count {
         false -> true,
         true ->
             match prove_empty_interval(intervals[domain_offset + slot_index], facts) {
                 false -> false,
                 true -> all_intervals_empty_step(intervals, domain_offset, domain_count, facts, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine append_split_remainder_step(
@@ -1264,8 +1321,9 @@ machine append_split_remainder_step(
     requires source_index <= source_count
     requires write_cursor <= intervals.length
     ensures result <= intervals.length || result == ABSENT_SLOT
-    terminates by source_count - source_index {
-    match source_index < source_count {
+    terminates by source_count - source_index
+{
+    let outcome: u64 = match source_index < source_count {
         false -> write_cursor,
         true -> {
             let current_interval: SparseInterval = intervals[source_offset + source_index];
@@ -1316,7 +1374,8 @@ machine append_split_remainder_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_if_non_empty(
@@ -1326,8 +1385,9 @@ machine append_if_non_empty(
     facts: @[TermRelationFact]
 ) -> u64
     requires write_cursor <= intervals.length
-    ensures result <= intervals.length || result == ABSENT_SLOT {
-    match prove_empty_interval(candidate, facts) {
+    ensures result <= intervals.length || result == ABSENT_SLOT
+{
+    let outcome: u64 = match prove_empty_interval(candidate, facts) {
         true -> write_cursor,
         false ->
             match write_cursor < intervals.length {
@@ -1337,7 +1397,8 @@ machine append_if_non_empty(
                     write_cursor + 1u64
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Coalesces adjacent half-open intervals `[a, b)` + `[b, c)` -> `[a, c)` in `scratch[0..active_count]`
@@ -1350,15 +1411,17 @@ machine find_adjacent_right_step(
     facts: @[TermRelationFact]
 ) -> u64
     requires left_slot < active_count && right_slot <= active_count && active_count <= scratch.length
-    terminates by active_count - right_slot {
-    match right_slot < active_count {
+    terminates by active_count - right_slot
+{
+    let outcome: u64 = match right_slot < active_count {
         false -> ABSENT_SLOT,
         true ->
             match right_slot != left_slot && prove_equal_terms(scratch[left_slot].end, scratch[right_slot].start, facts) {
                 true -> right_slot,
                 false -> find_adjacent_right_step(scratch, active_count, left_slot, right_slot + 1u64, facts)
             }
-    }
+    };
+    outcome
 }
 
 data CoalescePair [copy] {
@@ -1375,8 +1438,9 @@ machine find_coalesce_pair_step(
 ) -> CoalescePair
     requires left_slot <= active_count && active_count <= scratch.length
     ensures !result.found || (result.left_slot < active_count && result.right_slot < active_count && result.left_slot != result.right_slot)
-    terminates by active_count - left_slot {
-    match left_slot < active_count {
+    terminates by active_count - left_slot
+{
+    let outcome: CoalescePair = match left_slot < active_count {
         false -> CoalescePair {
                 found: false,
                 left_slot: ABSENT_SLOT,
@@ -1389,7 +1453,8 @@ machine find_coalesce_pair_step(
                 false -> find_coalesce_pair_step(scratch, active_count, left_slot + 1u64, facts)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_scratch_step(
@@ -1401,8 +1466,9 @@ machine coalesce_scratch_step(
     requires active_count <= scratch.length
     requires start_left <= active_count
     ensures result <= active_count
-    terminates by active_count {
-    match active_count <= 1u64 || start_left >= active_count {
+    terminates by active_count
+{
+    let outcome: u64 = match active_count <= 1u64 || start_left >= active_count {
         true -> active_count,
         false -> {
             let pair: CoalescePair = find_coalesce_pair_step(@scratch[..], active_count, start_left, facts);
@@ -1432,7 +1498,8 @@ machine coalesce_scratch_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine coalesce_scratch_fixpoint(
@@ -1441,7 +1508,8 @@ machine coalesce_scratch_fixpoint(
     facts: @[TermRelationFact]
 ) -> u64
     requires active_count <= scratch.length
-    ensures result <= active_count {
+    ensures result <= active_count
+{
     coalesce_scratch_step(scratch, active_count, 0u64, facts)
 }
 
@@ -1458,8 +1526,9 @@ machine copy_non_empty_to_scratch_step(
     requires source_index <= source_count
     requires write_cursor <= scratch.length
     ensures result <= scratch.length || result == ABSENT_SLOT
-    terminates by source_count - source_index {
-    match source_index < source_count {
+    terminates by source_count - source_index
+{
+    let outcome: u64 = match source_index < source_count {
         false -> write_cursor,
         true -> {
             let candidate: SparseInterval = intervals[source_offset + source_index];
@@ -1475,7 +1544,8 @@ machine copy_non_empty_to_scratch_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -1491,8 +1561,9 @@ machine check_quantity_operation(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count <= loans.length {
-    match input.operation_tag {
+    ensures result.counts.loan_count <= loans.length
+{
+    let outcome: CustodyCheckOutcome = match input.operation_tag {
         0u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         1u8 -> {
             let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
@@ -1541,7 +1612,8 @@ machine check_quantity_operation(
             }
         },
         _ -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNKNOWN_OP, counts: counts }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_operation(
@@ -1553,8 +1625,9 @@ machine check_contiguous_operation(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count <= loans.length {
-    match input.operation_tag {
+    ensures result.counts.loan_count <= loans.length
+{
+    transition input.operation_tag {
         6u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         7u8 -> check_contiguous_retire(input, @loans[..], counts, facts),
         8u8 -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
@@ -1578,16 +1651,18 @@ machine check_contiguous_retire(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-    match has_loan {
+    let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
             match input.has_start_arg && input.has_end_arg && prove_equal_terms(input.start_term, input.end_term, facts) {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_into_one(
@@ -1599,9 +1674,10 @@ machine check_contiguous_into_one(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-    match has_loan {
+    let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
             match input.has_start_arg && input.has_end_arg && input.start_term.offset < MAX_U64_VALUE && prove_equal_terms(
@@ -1612,7 +1688,8 @@ machine check_contiguous_into_one(
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CONSERVATION_MISMATCH, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_split(
@@ -1624,9 +1701,10 @@ machine check_contiguous_split(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-    match has_loan {
+    let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
             match input.has_start_arg && input.has_mid_arg && input.has_end_arg && prove_le_terms(input.start_term, input.mid_term, facts) && prove_le_terms(
@@ -1637,7 +1715,8 @@ machine check_contiguous_split(
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CONSERVATION_MISMATCH, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_merge(
@@ -1649,10 +1728,11 @@ machine check_contiguous_merge(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let left_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
     let right_loan: bool8 = input.has_right_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.right_key);
-    match left_loan || right_loan {
+    let outcome: CustodyCheckOutcome = match left_loan || right_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
             match input.has_left_operand && input.has_right_operand && input.has_end_arg && input.has_mid_arg && prove_equal_terms(
@@ -1663,7 +1743,8 @@ machine check_contiguous_merge(
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CONSERVATION_MISMATCH, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_shift(
@@ -1675,16 +1756,18 @@ machine check_contiguous_shift(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let has_loan: bool8 = input.has_left_operand && has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
-    match has_loan {
+    let outcome: CustodyCheckOutcome = match has_loan {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNRETURNED_LOAN, counts: counts },
         false ->
             match input.has_start_arg && input.has_end_arg && prove_lt_terms(input.start_term, input.end_term, facts) {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CONSERVATION_MISMATCH, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_contiguous_borrow(
@@ -1697,8 +1780,9 @@ machine check_contiguous_borrow(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count <= loans.length {
-    match !input.has_left_operand || !input.has_index_arg || !input.has_start_arg || !input.has_end_arg {
+    ensures result.counts.loan_count <= loans.length
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_index_arg || !input.has_start_arg || !input.has_end_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.index_is_integer || !input.start_is_integer || !input.end_is_integer {
@@ -1730,7 +1814,8 @@ machine check_contiguous_borrow(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_empty(
@@ -1741,8 +1826,9 @@ machine check_sparse_empty(
     requires counts.domain_count <= domains.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_dest {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_dest {
         true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         false -> {
             let next_domain_count: u64 = set_domain_slice(domains, counts.domain_count, key_root(input.dest_place_id), counts.interval_count, 0u64);
@@ -1760,7 +1846,8 @@ machine check_sparse_empty(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_single_sparse_interval(
@@ -1774,8 +1861,9 @@ machine install_single_sparse_interval(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
-    match counts.interval_count < intervals.length {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match counts.interval_count < intervals.length {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
         true -> {
             intervals[counts.interval_count] = interval;
@@ -1794,7 +1882,8 @@ machine install_single_sparse_interval(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_from_one(
@@ -1807,8 +1896,9 @@ machine check_sparse_from_one(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_index_arg {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_index_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.index_is_integer || input.index_term.offset == MAX_U64_VALUE {
@@ -1826,7 +1916,8 @@ machine check_sparse_from_one(
                             )
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_from_range(
@@ -1839,8 +1930,9 @@ machine check_sparse_from_range(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_start_arg || !input.has_end_arg {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_start_arg || !input.has_end_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.start_is_integer || !input.end_is_integer {
@@ -1862,7 +1954,8 @@ machine check_sparse_from_range(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_merge(
@@ -1878,8 +1971,9 @@ machine check_sparse_merge(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_left_operand || !input.has_right_operand {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_right_operand {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false -> {
             let left_loan: bool8 = has_active_loan_for_carrier(loans, counts.loan_count, input.left_key);
@@ -1889,7 +1983,8 @@ machine check_sparse_merge(
                 false -> check_sparse_merge_domains(input, domains, intervals, counts, facts)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_merge_domains(
@@ -1903,10 +1998,11 @@ machine check_sparse_merge_domains(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let left_slot: u64 = find_domain_slot(@domains[..], counts.domain_count, input.left_key);
     let right_slot: u64 = find_domain_slot(@domains[..], counts.domain_count, input.right_key);
-    match left_slot < counts.domain_count && right_slot < counts.domain_count {
+    let outcome: CustodyCheckOutcome = match left_slot < counts.domain_count && right_slot < counts.domain_count {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
         true -> {
             let left_dom: SparseDomainEntry = domains[left_slot];
@@ -1933,7 +2029,8 @@ machine check_sparse_merge_domains(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_sparse_merged_domain(
@@ -1951,10 +2048,11 @@ machine install_sparse_merged_domain(
     requires right_dom.interval_offset <= intervals.length && right_dom.interval_count <= intervals.length - right_dom.interval_offset
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let start_offset: u64 = counts.interval_count;
     let after_left: u64 = copy_non_empty_intervals_step(intervals, left_dom.interval_offset, left_dom.interval_count, 0u64, start_offset, facts);
-    match after_left <= intervals.length && after_left >= start_offset {
+    let outcome: CustodyCheckOutcome = match after_left <= intervals.length && after_left >= start_offset {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
         true -> {
             let after_right: u64 = copy_non_empty_intervals_step(intervals, right_dom.interval_offset, right_dom.interval_count, 0u64, after_left, facts);
@@ -1983,7 +2081,8 @@ machine install_sparse_merged_domain(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_split_one(
@@ -1999,8 +2098,9 @@ machine check_sparse_split_one(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_left_operand || !input.has_index_arg {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_index_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.index_is_integer || input.index_term.offset == MAX_U64_VALUE {
@@ -2011,7 +2111,8 @@ machine check_sparse_split_one(
                         false -> check_sparse_split_one_domain(input, domains, intervals, counts, facts)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_split_one_domain(
@@ -2025,9 +2126,10 @@ machine check_sparse_split_one_domain(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let dom_slot: u64 = find_domain_slot(@domains[..], counts.domain_count, input.left_key);
-    match dom_slot < counts.domain_count {
+    let outcome: CustodyCheckOutcome = match dom_slot < counts.domain_count {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
         true -> {
             let each_dom: SparseDomainEntry = domains[dom_slot];
@@ -2050,7 +2152,8 @@ machine check_sparse_split_one_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine install_sparse_split_remainder(
@@ -2067,7 +2170,8 @@ machine install_sparse_split_remainder(
     requires each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let start_offset: u64 = counts.interval_count;
     let end_cursor: u64 = append_split_remainder_step(
         intervals,
@@ -2080,7 +2184,7 @@ machine install_sparse_split_remainder(
         start_offset,
         facts
     );
-    match end_cursor <= intervals.length && end_cursor >= start_offset {
+    let outcome: CustodyCheckOutcome = match end_cursor <= intervals.length && end_cursor >= start_offset {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_CAPACITY_EXHAUSTED, counts: counts },
         true ->
             match !input.has_dest || !input.has_rest_field {
@@ -2108,7 +2212,8 @@ machine install_sparse_split_remainder(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_borrow_in_domain(
@@ -2123,8 +2228,9 @@ machine check_sparse_borrow_in_domain(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count <= loans.length {
-    match each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset {
+    ensures result.counts.loan_count <= loans.length
+{
+    let outcome: CustodyCheckOutcome = match each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
         true -> {
             let matched: u64 = find_containing_interval_step(intervals, each_dom.interval_offset, each_dom.interval_count, input.index_term, facts, 0u64);
@@ -2152,7 +2258,8 @@ machine check_sparse_borrow_in_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_borrow(
@@ -2169,8 +2276,9 @@ machine check_sparse_borrow(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count <= loans.length {
-    match !input.has_left_operand || !input.has_index_arg {
+    ensures result.counts.loan_count <= loans.length
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_index_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.index_is_integer {
@@ -2183,7 +2291,8 @@ machine check_sparse_borrow(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_retire_empty_span(
@@ -2194,15 +2303,17 @@ machine check_sparse_retire_empty_span(
 ) -> CustodyCheckOutcome
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
-    match each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match each_dom.interval_offset <= intervals.length && each_dom.interval_count <= intervals.length - each_dom.interval_offset {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE, counts: counts },
         true ->
             match all_intervals_empty_step(intervals, each_dom.interval_offset, each_dom.interval_count, facts, 0u64) {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
                 false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_NOT_EMPTY_ON_RETIRE, counts: counts }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_retire_empty(
@@ -2218,8 +2329,9 @@ machine check_sparse_retire_empty(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_left_operand {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match has_active_loan_for_carrier(loans, counts.loan_count, input.left_key) {
@@ -2236,7 +2348,8 @@ machine check_sparse_retire_empty(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_into_range(
@@ -2253,8 +2366,9 @@ machine check_sparse_into_range(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
-    match !input.has_left_operand || !input.has_start_arg || !input.has_end_arg {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match !input.has_left_operand || !input.has_start_arg || !input.has_end_arg {
         true -> CustodyCheckOutcome { status: CUSTODY_REFUSE_MISSING_ARGUMENT, counts: counts },
         false ->
             match !input.start_is_integer || !input.end_is_integer {
@@ -2265,7 +2379,8 @@ machine check_sparse_into_range(
                         false -> check_sparse_into_range_domain(input, domains, intervals, scratch, counts, facts)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine verify_coalesced_range(
@@ -2278,8 +2393,9 @@ machine verify_coalesced_range(
     requires remaining_count <= scratch.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
-    match remaining_count == 0u64 {
+    ensures result.counts.loan_count == counts.loan_count
+{
+    let outcome: CustodyCheckOutcome = match remaining_count == 0u64 {
         true ->
             match prove_empty_interval(SparseInterval { start: input.start_term, end: input.end_term }, facts) {
                 true -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
@@ -2312,7 +2428,8 @@ machine verify_coalesced_range(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_sparse_into_range_domain(
@@ -2327,9 +2444,10 @@ machine check_sparse_into_range_domain(
     requires counts.interval_count <= intervals.length
     ensures result.counts.domain_count == counts.domain_count
     ensures result.counts.interval_count == counts.interval_count
-    ensures result.counts.loan_count == counts.loan_count {
+    ensures result.counts.loan_count == counts.loan_count
+{
     let dom_slot: u64 = find_domain_slot(@domains[..], counts.domain_count, input.left_key);
-    match dom_slot < counts.domain_count {
+    let outcome: CustodyCheckOutcome = match dom_slot < counts.domain_count {
         false -> CustodyCheckOutcome { status: CUSTODY_REFUSE_UNTRACKED_DOMAIN, counts: counts },
         true -> {
             let each_dom: SparseDomainEntry = domains[dom_slot];
@@ -2353,7 +2471,8 @@ machine check_sparse_into_range_domain(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Unified entrypoint checking any of the 25 `CoreEach` operations (`0u8..=24u8`)
@@ -2372,8 +2491,9 @@ public machine check_core_each_operation(
     requires counts.loan_count <= loans.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.interval_count <= intervals.length
-    ensures result.counts.loan_count <= loans.length {
-    match input.operation_tag {
+    ensures result.counts.loan_count <= loans.length
+{
+    transition input.operation_tag {
         0u8 -> check_quantity_operation(input, @loans[..], counts, facts),
         1u8 -> check_quantity_operation(input, @loans[..], counts, facts),
         2u8 -> check_quantity_operation(input, @loans[..], counts, facts),
@@ -2418,15 +2538,17 @@ machine interval_slices_equal_step(
     requires left_offset <= left_intervals.length && interval_count <= left_intervals.length - left_offset
     requires right_offset <= right_intervals.length && interval_count <= right_intervals.length - right_offset
     requires step_index <= interval_count
-    terminates by interval_count - step_index {
-    match step_index < interval_count {
+    terminates by interval_count - step_index
+{
+    let outcome: bool8 = match step_index < interval_count {
         false -> true,
         true ->
             match interval_eq(left_intervals[left_offset + step_index], right_intervals[right_offset + step_index]) {
                 false -> false,
                 true -> interval_slices_equal_step(left_intervals, left_offset, right_intervals, right_offset, interval_count, step_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_interval_slice_step(
@@ -2441,8 +2563,9 @@ machine copy_interval_slice_step(
     requires step_index <= source_count
     requires out_cursor <= out_intervals.length
     ensures result <= out_intervals.length || result == ABSENT_SLOT
-    terminates by source_count - step_index {
-    match step_index < source_count {
+    terminates by source_count - step_index
+{
+    let outcome: u64 = match step_index < source_count {
         false -> out_cursor,
         true ->
             match out_cursor < out_intervals.length {
@@ -2452,7 +2575,8 @@ machine copy_interval_slice_step(
                     copy_interval_slice_step(source_intervals, source_offset, source_count, out_intervals, out_cursor + 1u64, step_index + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine intersect_domains_step(
@@ -2476,14 +2600,15 @@ machine intersect_domains_step(
     ensures result.counts.interval_count <= out_intervals.length
     ensures result.counts.alias_count == 0u64
     ensures result.counts.loan_count == 0u64
-    terminates by left_domain_count - left_index {
+    terminates by left_domain_count - left_index
+{
     let current_counts: CustodyStateCounts = CustodyStateCounts {
         domain_count: out_dom_cursor,
         interval_count: out_int_cursor,
         alias_count: 0u64,
         loan_count: 0u64
     };
-    match left_index < left_domain_count {
+    let outcome: CustodyCheckOutcome = match left_index < left_domain_count {
         false -> CustodyCheckOutcome { status: CUSTODY_OK, counts: current_counts },
         true -> {
             let left_entry: SparseDomainEntry = left_domains[left_index];
@@ -2587,7 +2712,8 @@ machine intersect_domains_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine intersect_aliases_step(
@@ -2603,8 +2729,9 @@ machine intersect_aliases_step(
     requires right_alias_count <= right_aliases.length
     requires out_cursor <= out_aliases.length
     ensures result <= out_aliases.length || result == ABSENT_SLOT
-    terminates by left_alias_count - left_index {
-    match left_index < left_alias_count {
+    terminates by left_alias_count - left_index
+{
+    let outcome: u64 = match left_index < left_alias_count {
         false -> out_cursor,
         true -> {
             let entry: ReferenceAliasEntry = left_aliases[left_index];
@@ -2636,7 +2763,8 @@ machine intersect_aliases_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine union_loans_step(
@@ -2650,8 +2778,9 @@ machine union_loans_step(
     requires source_index <= source_loan_count && source_loan_count <= source_loans.length
     requires out_cursor <= out_loans.length
     ensures result <= out_loans.length || result == ABSENT_SLOT
-    terminates by source_loan_count - source_index {
-    match source_index < source_loan_count {
+    terminates by source_loan_count - source_index
+{
+    let outcome: u64 = match source_index < source_loan_count {
         false -> out_cursor,
         true -> {
             let entry: ActiveLoanEntry = source_loans[source_index];
@@ -2675,7 +2804,8 @@ machine union_loans_step(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Joins two predecessor states at a block merge or loop header:
@@ -2710,7 +2840,8 @@ public machine join_custody_states(
     ensures result.counts.domain_count <= out_domains.length
     ensures result.counts.interval_count <= out_intervals.length
     ensures result.counts.alias_count <= out_aliases.length
-    ensures result.counts.loan_count <= out_loans.length {
+    ensures result.counts.loan_count <= out_loans.length
+{
     let dom_res: CustodyCheckOutcome = intersect_domains_step(
         left_domains,
         left_domain_count,
@@ -2724,7 +2855,7 @@ public machine join_custody_states(
         0u64,
         0u64
     );
-    match dom_res.status != CUSTODY_OK {
+    let outcome: CustodyCheckOutcome = match dom_res.status != CUSTODY_OK {
         true -> dom_res,
         false -> {
             let next_aliases: u64 = intersect_aliases_step(left_aliases, left_alias_count, right_aliases, right_alias_count, out_aliases, 0u64, 0u64);
@@ -2763,7 +2894,8 @@ public machine join_custody_states(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2779,7 +2911,8 @@ public machine apply_edge_binding_step(
     requires counts.domain_count <= domains.length
     requires counts.alias_count <= aliases.length
     ensures result.counts.domain_count <= domains.length
-    ensures result.counts.alias_count <= aliases.length {
+    ensures result.counts.alias_count <= aliases.length
+{
     apply_edge_bindings_loop(bindings, domains, aliases, counts, 0u64)
 }
 
@@ -2795,8 +2928,9 @@ machine apply_edge_bindings_loop(
     requires binding_index <= bindings.length
     ensures result.counts.domain_count <= domains.length
     ensures result.counts.alias_count <= aliases.length
-    terminates by bindings.length - binding_index {
-    match binding_index < bindings.length {
+    terminates by bindings.length - binding_index
+{
+    let outcome: CustodyCheckOutcome = match binding_index < bindings.length {
         false -> CustodyCheckOutcome { status: CUSTODY_OK, counts: counts },
         true -> {
             let binding: EdgeBindingInput = bindings[binding_index];
@@ -2842,7 +2976,8 @@ machine apply_edge_bindings_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // ---------------------------------------------------------------------------
@@ -2856,15 +2991,17 @@ machine find_use_row_step(
     slot_index: u64
 ) -> u64
     requires slot_index <= use_count && use_count <= uses.length
-    terminates by use_count - slot_index {
-    match slot_index < use_count {
+    terminates by use_count - slot_index
+{
+    let outcome: u64 = match slot_index < use_count {
         false -> ABSENT_SLOT,
         true ->
             match uses[slot_index].operation_id == operation_id {
                 true -> slot_index,
                 false -> find_use_row_step(uses, use_count, operation_id, slot_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `machine.rs` lines 1587-1598: merges a custody refusal into `uses`,
@@ -2877,8 +3014,9 @@ public machine merge_custody_use_verdict(
     custody_status: u8
 ) -> UseMergeResult
     requires use_count <= uses.length
-    ensures result.use_count <= uses.length {
-    match custody_status == CUSTODY_OK {
+    ensures result.use_count <= uses.length
+{
+    let outcome: UseMergeResult = match custody_status == CUSTODY_OK {
         true -> UseMergeResult { status: CUSTODY_OK, use_count: use_count },
         false -> {
             let existing_slot: u64 = find_use_row_step(@uses[..], use_count, operation_id, 0u64);
@@ -2913,5 +3051,6 @@ public machine merge_custody_use_verdict(
                     }
             }
         }
-    }
+    };
+    outcome
 }

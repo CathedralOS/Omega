@@ -54,8 +54,9 @@ machine binary_search_type_requirement_loop(
     requires count <= sorted_table.length
     requires low_index <= count
     requires span <= count - low_index
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: TypeRequirementLookup = match span == 0u64 {
         true -> TypeRequirementLookup { found: false, requires_contents: true },
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -76,7 +77,8 @@ machine binary_search_type_requirement_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine probe_type_requirement_at(
@@ -87,9 +89,10 @@ machine probe_type_requirement_at(
 ) -> TypeRequirementLookup
     requires last_index < sorted_table.length
     requires 1u64 <= last_index
-    requires probe_index < last_index {
+    requires probe_index < last_index
+{
     let entry: TypeRequirementEntry = sorted_table[probe_index];
-    match entry.structural_type_id == target_type_id {
+    transition entry.structural_type_id == target_type_id {
         true -> TypeRequirementLookup { found: true, requires_contents: entry.requires_contents },
         false -> binary_search_type_requirement_loop(sorted_table, last_index, target_type_id, 1u64, last_index - 1u64)
     }
@@ -100,9 +103,10 @@ machine lookup_type_requirement(
     count: u64,
     target_type_id: u64
 ) -> TypeRequirementLookup
-    requires count <= sorted_table.length {
+    requires count <= sorted_table.length
+{
     let missing: TypeRequirementLookup = TypeRequirementLookup { found: false, requires_contents: true };
-    match count == 0u64 {
+    let outcome: TypeRequirementLookup = match count == 0u64 {
         true -> missing,
         false -> {
             let first: TypeRequirementEntry = sorted_table[0u64];
@@ -143,7 +147,8 @@ machine lookup_type_requirement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine fixed_array_requires_element_walk(
@@ -152,8 +157,9 @@ public machine fixed_array_requires_element_walk(
     element_type_id: u64,
     array_length: u64
 ) -> bool8
-    requires table_count <= sorted_table.length {
-    match array_length == 0u64 {
+    requires table_count <= sorted_table.length
+{
+    let outcome: bool8 = match array_length == 0u64 {
         true -> false,
         false -> {
             let lookup: TypeRequirementLookup = lookup_type_requirement(sorted_table, table_count, element_type_id);
@@ -162,7 +168,8 @@ public machine fixed_array_requires_element_walk(
                 false -> true
             }
         }
-    }
+    };
+    outcome
 }
 
 // Borrowed completion header validation and contiguous byte-array extraction.
@@ -183,8 +190,8 @@ public machine validate_borrowed_completion_header(
     header: BorrowedCompletionHeader
 ) -> u8 {
     let valid_borrow_access: bool8 = header.binding_access == ACCESS_SHARED_BORROW || header.binding_access == ACCESS_MUTABLE_BORROW || header.binding_access == ACCESS_WRITE_ONLY_BORROW;
-    match !header.identity_matches || !valid_borrow_access || header.buffer_argument_index != header.binding_argument_index || header.buffer_access != header.binding_access
-            || header.buffer_structural_type_id != header.binding_structural_type_id {
+    let outcome: u8 = match !header.identity_matches || !valid_borrow_access || header.buffer_argument_index != header.binding_argument_index
+            || header.buffer_access != header.binding_access || header.buffer_structural_type_id != header.binding_structural_type_id {
         true -> COMPLETION_STATUS_HEADER_MISMATCH,
         false ->
             match header.binding_access == ACCESS_SHARED_BORROW && !header.values_match_original {
@@ -195,7 +202,8 @@ public machine validate_borrowed_completion_header(
                         false -> COMPLETION_STATUS_UNSORTED_OR_DUPLICATE_PATH
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data SortedLeafByteValue [copy] {
@@ -216,8 +224,9 @@ machine lower_bound_parent_key_loop(
     requires low_index <= count
     requires span <= count - low_index
     ensures result <= count
-    terminates by span {
-    match span == 0u64 {
+    terminates by span
+{
+    let outcome: u64 = match span == 0u64 {
         true -> low_index,
         false -> {
             let span_minus_one: u64 = span - 1u64;
@@ -233,7 +242,8 @@ machine lower_bound_parent_key_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine preflight_contiguous_bytes_loop(
@@ -247,8 +257,9 @@ machine preflight_contiguous_bytes_loop(
     requires value_count <= sorted_values.length
     requires value_index <= value_count
     requires expected_element_index <= array_length
-    terminates by array_length - expected_element_index {
-    match expected_element_index < array_length {
+    terminates by array_length - expected_element_index
+{
+    let outcome: u8 = match expected_element_index < array_length {
         false -> COMPLETION_STATUS_OK,
         true ->
             match value_index < value_count {
@@ -273,7 +284,8 @@ machine preflight_contiguous_bytes_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine extract_contiguous_bytes_loop(
@@ -289,8 +301,9 @@ machine extract_contiguous_bytes_loop(
     requires value_index <= value_count
     requires array_length <= output_bytes.length
     requires expected_element_index <= array_length
-    terminates by array_length - expected_element_index {
-    match expected_element_index < array_length {
+    terminates by array_length - expected_element_index
+{
+    let outcome: u8 = match expected_element_index < array_length {
         false -> COMPLETION_STATUS_OK,
         true ->
             match value_index < value_count {
@@ -318,7 +331,8 @@ machine extract_contiguous_bytes_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine extract_contiguous_bytes_atomic(
@@ -331,9 +345,10 @@ machine extract_contiguous_bytes_atomic(
 ) -> u8
     requires value_count <= sorted_values.length
     requires start_index <= value_count
-    requires array_length <= output_bytes.length {
+    requires array_length <= output_bytes.length
+{
     let preflight: u8 = preflight_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length);
-    match preflight != COMPLETION_STATUS_OK {
+    transition preflight != COMPLETION_STATUS_OK {
         true -> preflight,
         false -> extract_contiguous_bytes_loop(sorted_values, value_count, start_index, target_parent_key, 0u64, array_length, output_bytes)
     }
@@ -346,7 +361,7 @@ public machine stage_entry_byte_array(
     parent_path_key: u64,
     output_bytes: @mutable [u8]
 ) -> u8 {
-    match elements.length == output_bytes.length {
+    transition elements.length == output_bytes.length {
         false -> COMPLETION_STATUS_BYTE_COUNT_MISMATCH,
         true -> extract_contiguous_bytes_atomic(elements, elements.length, 0u64, parent_path_key, elements.length, output_bytes)
     }
@@ -360,8 +375,9 @@ public machine extract_contiguous_byte_array_elements(
     output_bytes: @mutable [u8]
 ) -> u8
     requires value_count <= sorted_values.length
-    requires array_length <= output_bytes.length {
-    match array_length == 0u64 {
+    requires array_length <= output_bytes.length
+{
+    let outcome: u8 = match array_length == 0u64 {
         true -> COMPLETION_STATUS_OK,
         false ->
             match value_count == 0u64 {
@@ -394,7 +410,8 @@ public machine extract_contiguous_byte_array_elements(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Reference-result capture and region admission (mirrors `reference_result.rs`).
@@ -416,7 +433,7 @@ public machine reference_access_covers(
     source_access: u8,
     required_access: u8
 ) -> bool8 {
-    match source_access <= ACCESS_WRITE_ONLY_BORROW && required_access <= ACCESS_WRITE_ONLY_BORROW {
+    let outcome: bool8 = match source_access <= ACCESS_WRITE_ONLY_BORROW && required_access <= ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
             match source_access == ACCESS_OWNED {
@@ -428,7 +445,8 @@ public machine reference_access_covers(
                         false -> source_access == required_access
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine has_admitted_capture_for_region_loop(
@@ -440,8 +458,9 @@ machine has_admitted_capture_for_region_loop(
 ) -> bool8
     requires capture_count <= captures.length
     requires capture_index <= capture_count
-    terminates by capture_count - capture_index {
-    match capture_index < capture_count {
+    terminates by capture_count - capture_index
+{
+    let outcome: bool8 = match capture_index < capture_count {
         false -> false,
         true -> {
             let capture: ReferenceCaptureSummary = captures[capture_index];
@@ -450,7 +469,8 @@ machine has_admitted_capture_for_region_loop(
                 false -> has_admitted_capture_for_region_loop(captures, capture_count, capture_index + 1u64, argument_index, required_access)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_result_captures_loop(
@@ -463,8 +483,9 @@ machine verify_result_captures_loop(
     requires region_count <= regions.length
     requires region_index <= region_count
     requires capture_count <= captures.length
-    terminates by region_count - region_index {
-    match region_index < region_count {
+    terminates by region_count - region_index
+{
+    let outcome: u8 = match region_index < region_count {
         false -> REF_RESULT_OK,
         true -> {
             let region: ReferenceResultRegion = regions[region_index];
@@ -479,7 +500,8 @@ machine verify_result_captures_loop(
                 false -> verify_result_captures_loop(regions, region_count, region_index + 1u64, captures, capture_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 const CAP_HASH_SLOTS: u64 = 512u64;
@@ -497,7 +519,8 @@ data CaptureAccessRow [copy] {
 machine cap_hash_u64(
     key: u64
 ) -> u64
-    ensures result < CAP_HASH_SLOTS {
+    ensures result < CAP_HASH_SLOTS
+{
     let limb0: u64 = key & 65535u64;
     let limb1: u64 = (key >> 16u64) & 65535u64;
     let limb2: u64 = (key >> 32u64) & 65535u64;
@@ -549,8 +572,9 @@ machine cap_table_insert_loop(
         && slot_pos < CAP_HASH_SLOTS
         && step <= CAP_HASH_SLOTS
     ensures result <= CAP_HASH_LIMIT
-    terminates by CAP_HASH_SLOTS - step {
-    match step == CAP_HASH_SLOTS {
+    terminates by CAP_HASH_SLOTS - step
+{
+    let outcome: u64 = match step == CAP_HASH_SLOTS {
         true -> row_count,
         false -> {
             let encoded: u64 = slots[slot_pos] as u64;
@@ -577,7 +601,8 @@ machine cap_table_insert_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cap_table_fill_loop(
@@ -591,8 +616,9 @@ machine cap_table_fill_loop(
     requires capture_count <= captures.length && capture_count <= CAP_HASH_LIMIT && capture_index <= capture_count
     requires rows.length >= CAP_HASH_LIMIT && slots.length >= CAP_HASH_SLOTS && row_count <= CAP_HASH_LIMIT
     ensures result <= CAP_HASH_LIMIT
-    terminates by capture_count - capture_index {
-    match capture_index == capture_count {
+    terminates by capture_count - capture_index
+{
+    let outcome: u64 = match capture_index == capture_count {
         true -> row_count,
         false -> {
             let capacity: ReferenceCaptureSummary = captures[capture_index];
@@ -602,14 +628,15 @@ machine cap_table_fill_loop(
             };
             cap_table_fill_loop(captures, capture_count, capture_index + 1u64, rows, slots, next_count)
         }
-    }
+    };
+    outcome
 }
 
 machine cap_row_covers(
     row: CaptureAccessRow,
     required_access: u8
 ) -> bool8 {
-    match required_access == ACCESS_SHARED_BORROW {
+    let outcome: bool8 = match required_access == ACCESS_SHARED_BORROW {
         true -> row.has_shared,
         false ->
             match required_access == ACCESS_MUTABLE_BORROW {
@@ -620,7 +647,8 @@ machine cap_row_covers(
                         false -> false
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine cap_table_probe_loop(
@@ -633,8 +661,9 @@ machine cap_table_probe_loop(
     step: u64
 ) -> bool8
     requires row_count <= rows.length && row_count <= CAP_HASH_LIMIT && slots.length >= CAP_HASH_SLOTS && slot_pos < CAP_HASH_SLOTS && step <= CAP_HASH_SLOTS
-    terminates by CAP_HASH_SLOTS - step {
-    match step == CAP_HASH_SLOTS {
+    terminates by CAP_HASH_SLOTS - step
+{
+    let outcome: bool8 = match step == CAP_HASH_SLOTS {
         true -> false,
         false -> {
             let encoded: u64 = slots[slot_pos] as u64;
@@ -649,7 +678,8 @@ machine cap_table_probe_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_result_captures_indexed_loop(
@@ -665,8 +695,9 @@ machine verify_result_captures_indexed_loop(
         && row_count <= rows.length
         && row_count <= CAP_HASH_LIMIT
         && slots.length >= CAP_HASH_SLOTS
-    terminates by region_count - region_index {
-    match region_index == region_count {
+    terminates by region_count - region_index
+{
+    let outcome: u8 = match region_index == region_count {
         true -> REF_RESULT_OK,
         false -> {
             let region: ReferenceResultRegion = regions[region_index];
@@ -683,7 +714,8 @@ machine verify_result_captures_indexed_loop(
                 false -> verify_result_captures_indexed_loop(regions, region_count, region_index + 1u64, rows, slots, row_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine require_reference_result_captures(
@@ -693,8 +725,9 @@ public machine require_reference_result_captures(
     capture_count: u64
 ) -> u8
     requires region_count <= regions.length
-    requires capture_count <= captures.length {
-    match capture_count > CAP_HASH_THRESHOLD && region_count > CAP_HASH_THRESHOLD && capture_count <= CAP_HASH_LIMIT {
+    requires capture_count <= captures.length
+{
+    let outcome: u8 = match capture_count > CAP_HASH_THRESHOLD && region_count > CAP_HASH_THRESHOLD && capture_count <= CAP_HASH_LIMIT {
         true -> {
             mutable rows: [CaptureAccessRow; CAP_HASH_LIMIT];
             mutable slots: [u16; CAP_HASH_SLOTS];
@@ -702,7 +735,8 @@ public machine require_reference_result_captures(
             verify_result_captures_indexed_loop(regions, region_count, 0u64, @rows[..], @slots[..], row_count)
         },
         false -> verify_result_captures_loop(regions, region_count, 0u64, captures, capture_count)
-    }
+    };
+    outcome
 }
 
 machine selection_matches_any_region_loop(
@@ -714,8 +748,9 @@ machine selection_matches_any_region_loop(
 ) -> bool8
     requires region_count <= regions.length
     requires region_index <= region_count
-    terminates by region_count - region_index {
-    match region_index < region_count {
+    terminates by region_count - region_index
+{
+    let outcome: bool8 = match region_index < region_count {
         false -> false,
         true -> {
             let region: ReferenceResultRegion = regions[region_index];
@@ -725,7 +760,8 @@ machine selection_matches_any_region_loop(
                 false -> selection_matches_any_region_loop(regions, region_count, region_index + 1u64, selected_argument_index, result_access)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_reference_result_selection(
@@ -736,9 +772,10 @@ public machine validate_reference_result_selection(
     selection_access: u8,
     result_access: u8
 ) -> u8
-    requires region_count <= regions.length {
+    requires region_count <= regions.length
+{
     let valid_result_borrow: bool8 = result_access == ACCESS_SHARED_BORROW || result_access == ACCESS_MUTABLE_BORROW || result_access == ACCESS_WRITE_ONLY_BORROW;
-    match !valid_result_borrow || selected_capture_access == ACCESS_OWNED || selection_access != result_access || !reference_access_covers(
+    let outcome: u8 = match !valid_result_borrow || selected_capture_access == ACCESS_OWNED || selection_access != result_access || !reference_access_covers(
             selected_capture_access,
             result_access
         ) {
@@ -748,7 +785,8 @@ public machine validate_reference_result_selection(
                 true -> REF_RESULT_OK,
                 false -> REF_RESULT_OUTSIDE_PUBLIC_REGIONS
             }
-    }
+    };
+    outcome
 }
 
 // Monotonic O(N + M) sorted-path leaf preservation for case replacement
@@ -769,15 +807,17 @@ machine advance_sorted_leaf_cursor(
     requires leaf_count <= sorted_leaves.length
     requires cursor_index <= leaf_count
     ensures result <= leaf_count
-    terminates by leaf_count - cursor_index {
-    match cursor_index < leaf_count {
+    terminates by leaf_count - cursor_index
+{
+    let outcome: u64 = match cursor_index < leaf_count {
         false -> cursor_index,
         true ->
             match sorted_leaves[cursor_index].path_key < target_path_key {
                 true -> advance_sorted_leaf_cursor(sorted_leaves, leaf_count, cursor_index + 1u64, target_path_key),
                 false -> cursor_index
             }
-    }
+    };
+    outcome
 }
 
 public data CompletionLeafScan [copy] {
@@ -807,8 +847,9 @@ machine scan_completion_leaves_loop(
     requires index <= leaves.length
     requires visible_count <= index
     requires cursor <= original.length
-    terminates by leaves.length - index {
-    match index < leaves.length {
+    terminates by leaves.length - index
+{
+    let outcome: CompletionLeafScan = match index < leaves.length {
         false -> CompletionLeafScan {
                 count_matches: visible_count == value_count,
                 changed_case: visible_count == value_count && changed
@@ -835,7 +876,8 @@ machine scan_completion_leaves_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_old_leaves_retained_loop(
@@ -850,8 +892,9 @@ machine verify_old_leaves_retained_loop(
     requires old_index <= old_count
     requires new_count <= new_leaves.length
     requires new_cursor_index <= new_count
-    terminates by old_count - old_index {
-    match old_index < old_count {
+    terminates by old_count - old_index
+{
+    let outcome: u8 = match old_index < old_count {
         false -> COMPLETION_STATUS_OK,
         true -> {
             let old_leaf: SortedStorageLeafSummary = old_leaves[old_index];
@@ -872,7 +915,8 @@ machine verify_old_leaves_retained_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine verify_new_leaves_existed_loop(
@@ -887,8 +931,9 @@ machine verify_new_leaves_existed_loop(
     requires new_index <= new_count
     requires old_count <= old_leaves.length
     requires old_cursor_index <= old_count
-    terminates by new_count - new_index {
-    match new_index < new_count {
+    terminates by new_count - new_index
+{
+    let outcome: u8 = match new_index < new_count {
         false -> COMPLETION_STATUS_OK,
         true -> {
             let new_leaf: SortedStorageLeafSummary = new_leaves[new_index];
@@ -913,7 +958,8 @@ machine verify_new_leaves_existed_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_case_replacement_leaf_preservation(
@@ -923,9 +969,10 @@ public machine validate_case_replacement_leaf_preservation(
     new_count: u64
 ) -> u8
     requires old_count <= old_leaves.length
-    requires new_count <= new_leaves.length {
+    requires new_count <= new_leaves.length
+{
     let retained_status: u8 = verify_old_leaves_retained_loop(old_leaves, old_count, 0u64, new_leaves, new_count, 0u64);
-    match retained_status != COMPLETION_STATUS_OK {
+    transition retained_status != COMPLETION_STATUS_OK {
         true -> retained_status,
         false -> verify_new_leaves_existed_loop(new_leaves, new_count, 0u64, old_leaves, old_count, 0u64)
     }
@@ -942,9 +989,10 @@ public machine type_contents_lookup_slice(
     requiring_words: @[u64],
     type_id: u64
 ) -> TypeContentsLookup
-    requires known_words.length == requiring_words.length {
+    requires known_words.length == requiring_words.length
+{
     let word_index: u64 = type_id >> 6u64;
-    match word_index < known_words.length {
+    let outcome: TypeContentsLookup = match word_index < known_words.length {
         false -> TypeContentsLookup { known: false, required: false },
         true -> {
             let bit_mask: u64 = 1u64 << (type_id & 63u64);
@@ -957,7 +1005,8 @@ public machine type_contents_lookup_slice(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine type_contents_record_slice(
@@ -966,21 +1015,22 @@ public machine type_contents_record_slice(
     type_id: u64,
     required: bool8
 )
-    requires known_words.length == requiring_words.length {
+    requires known_words.length == requiring_words.length
+{
     let word_index: u64 = type_id >> 6u64;
-    transition word_index < known_words.length {
+    match word_index < known_words.length {
         false -> {},
         true -> {
             let bit_mask: u64 = 1u64 << (type_id & 63u64);
             known_words[word_index] = known_words[word_index] | bit_mask;
-            transition required {
+            match required {
                 false -> {},
                 true -> {
                     requiring_words[word_index] = requiring_words[word_index] | bit_mask;
                 }
             }
         }
-    }
+    };
 }
 
 machine clear_u64_words_loop(
@@ -988,14 +1038,15 @@ machine clear_u64_words_loop(
     index: u64
 )
     requires index <= words.length
-    terminates by words.length - index {
+    terminates by words.length - index
+{
     match index < words.length {
         false -> {},
         true -> {
             words[index] = 0u64;
             clear_u64_words_loop(words, index + 1u64)
         }
-    }
+    };
 }
 
 public machine type_contents_begin_walk_slice(
@@ -1009,7 +1060,7 @@ public machine type_contents_visit_slice(
     type_id: u64
 ) -> bool8 {
     let word_index: u64 = type_id >> 6u64;
-    match word_index < visited_words.length {
+    let outcome: bool8 = match word_index < visited_words.length {
         false -> false,
         true -> {
             let bit_mask: u64 = 1u64 << (type_id & 63u64);
@@ -1017,7 +1068,8 @@ public machine type_contents_visit_slice(
             visited_words[word_index] = previous | bit_mask;
             (previous & bit_mask) == 0u64
         }
-    }
+    };
+    outcome
 }
 
 machine or_u64_words_loop(
@@ -1027,14 +1079,15 @@ machine or_u64_words_loop(
 )
     requires destination.length == source.length
     requires index <= destination.length
-    terminates by destination.length - index {
+    terminates by destination.length - index
+{
     match index < destination.length {
         false -> {},
         true -> {
             destination[index] = destination[index] | source[index];
             or_u64_words_loop(destination, source, index + 1u64)
         }
-    }
+    };
 }
 
 // Commit only after the walk exhausts the subgraph without a required leaf.
@@ -1042,7 +1095,8 @@ public machine type_contents_mark_non_requiring_slice(
     known_words: @mutable [u64],
     visited_words: @[u64]
 )
-    requires known_words.length == visited_words.length {
+    requires known_words.length == visited_words.length
+{
     or_u64_words_loop(known_words, visited_words, 0u64)
 }
 
@@ -1129,15 +1183,17 @@ machine find_scalar_req_decl(
     requires decl_count <= decls.length
     requires index <= decl_count
     ensures !result.found || result.decl_index < decl_count
-    terminates by decl_count - index {
-    match index < decl_count {
+    terminates by decl_count - index
+{
+    let outcome: ReqDeclLookup = match index < decl_count {
         false -> ReqDeclLookup { found: false, decl_index: 0u64 },
         true ->
             match decls[index].type_id == target_type_id {
                 true -> ReqDeclLookup { found: true, decl_index: index },
                 false -> find_scalar_req_decl(decls, decl_count, target_type_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 data InspectReqResult [copy] {
@@ -1158,8 +1214,9 @@ machine inspect_fields_requirement_loop(
     requires offset <= field_count
     requires pending_len <= pending.length
     ensures result.pending_len <= pending.length
-    terminates by field_count - offset {
-    match offset < field_count {
+    terminates by field_count - offset
+{
+    let outcome: InspectReqResult = match offset < field_count {
         false -> InspectReqResult { required: false, pending_len: pending_len },
         true -> {
             let field: ScalarReqFieldDecl = fields[field_start + offset];
@@ -1187,7 +1244,8 @@ machine inspect_fields_requirement_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_type_contents_requirement(
@@ -1200,9 +1258,10 @@ machine inspect_type_contents_requirement(
 ) -> InspectReqResult
     requires decl_count <= decls.length
     requires pending_len <= pending.length
-    ensures result.pending_len <= pending.length {
+    ensures result.pending_len <= pending.length
+{
     let found: ReqDeclLookup = find_scalar_req_decl(decls, decl_count, current_type_id, 0u64);
-    match found.found {
+    let outcome: InspectReqResult = match found.found {
         false -> InspectReqResult { required: true, pending_len: pending_len },
         true -> {
             let decl: ScalarReqTypeDecl = decls[found.decl_index];
@@ -1257,7 +1316,8 @@ machine inspect_type_contents_requirement(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine type_contents_walk_slice_loop(
@@ -1276,8 +1336,9 @@ machine type_contents_walk_slice_loop(
     requires known_words.length == visited_words.length
     requires decl_count <= decls.length
     requires pending_len <= pending.length
-    terminates by remaining_steps {
-    match pending_len == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: bool8 = match pending_len == 0u64 {
         true -> {
             type_contents_mark_non_requiring_slice(known_words, @visited_words[..]);
             false
@@ -1368,7 +1429,8 @@ machine type_contents_walk_slice_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Unbounded scratch-backed version of `TypeContentsRequirements::requires_contents` (no 256-type or 128-pending cap).
@@ -1385,9 +1447,10 @@ public machine type_contents_requires_contents_with_scratch(
 ) -> bool8
     requires known_words.length == requiring_words.length
     requires known_words.length == visited_words.length
-    requires decl_count <= decls.length {
+    requires decl_count <= decls.length
+{
     let cached: TypeContentsLookup = type_contents_lookup_slice(@known_words[..], @requiring_words[..], root_type_id);
-    match cached.known {
+    let outcome: bool8 = match cached.known {
         true -> cached.required,
         false ->
             match (root_type_id >> 6u64) < visited_words.length {
@@ -1418,7 +1481,8 @@ public machine type_contents_requires_contents_with_scratch(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `entry::validate` and `entry::validate_required_type` (`scalar_fields.rs:28-151`).
@@ -1443,15 +1507,17 @@ machine u64_active_contains(
 ) -> bool8
     requires active_len <= active.length
     requires index <= active_len
-    terminates by active_len - index {
-    match index < active_len {
+    terminates by active_len - index
+{
+    let outcome: bool8 = match index < active_len {
         false -> false,
         true ->
             match active[index] == target {
                 true -> true,
                 false -> u64_active_contains(active, active_len, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine u32_slice_contains(
@@ -1462,15 +1528,17 @@ machine u32_slice_contains(
 ) -> bool8
     requires count <= values.length
     requires index <= count
-    terminates by count - index {
-    match index < count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index < count {
         false -> false,
         true ->
             match values[index] == target {
                 true -> true,
                 false -> u32_slice_contains(values, count, target, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine path_matches_evidence_loop(
@@ -1484,8 +1552,9 @@ machine path_matches_evidence_loop(
     requires ev_start <= evidence_segs.length
     requires byte_length <= evidence_segs.length - ev_start
     requires index <= byte_length
-    terminates by byte_length - index {
-    match index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let left: ScalarFieldPathSegment = path_stack[index];
@@ -1495,7 +1564,8 @@ machine path_matches_evidence_loop(
                 true -> path_matches_evidence_loop(path_stack, evidence_segs, ev_start, byte_length, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_satisfying_scalar_evidence(
@@ -1511,8 +1581,9 @@ machine has_satisfying_scalar_evidence(
     requires evidence_count <= evidence.length
     requires path_len <= path_stack.length
     requires index <= evidence_count
-    terminates by evidence_count - index {
-    match index < evidence_count {
+    terminates by evidence_count - index
+{
+    let outcome: bool8 = match index < evidence_count {
         false -> false,
         true -> {
             let entry: ScalarEvidenceEntry = evidence[index];
@@ -1526,7 +1597,8 @@ machine has_satisfying_scalar_evidence(
                 false -> has_satisfying_scalar_evidence(evidence, evidence_count, evidence_segs, opaque_identity, path_stack, path_len, field_id, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 data ValPushResult [copy] {
@@ -1544,8 +1616,9 @@ machine push_record_fields_to_val_reverse(
     requires field_start <= cursor && cursor <= fields.length
     requires stack_len <= stack.length
     ensures result.stack_len <= stack.length
-    terminates by cursor - field_start {
-    match cursor == field_start {
+    terminates by cursor - field_start
+{
+    let outcome: ValPushResult = match cursor == field_start {
         true -> ValPushResult { ok: true, stack_len: stack_len },
         false -> {
             let field_index: u64 = cursor - 1u64;
@@ -1562,7 +1635,8 @@ machine push_record_fields_to_val_reverse(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_required_type_loop(
@@ -1594,8 +1668,9 @@ machine validate_required_type_loop(
     requires stack_len <= stack.length
     requires active_len <= active.length
     requires path_len <= path_stack.length
-    terminates by remaining_steps {
-    match stack_len == 0u64 {
+    terminates by remaining_steps
+{
+    let outcome: ScalarFieldValidateResult = match stack_len == 0u64 {
         true -> ScalarFieldValidateResult { status: SCALAR_FIELD_OK, .. },
         false ->
             match remaining_steps == 0u64 {
@@ -2128,7 +2203,8 @@ machine validate_required_type_loop(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine copy_root_path_segs(
@@ -2142,14 +2218,15 @@ machine copy_root_path_segs(
     requires count <= source.length - src_start
     requires count <= destination.length
     requires index <= count
-    terminates by count - index {
-    transition index < count {
+    terminates by count - index
+{
+    match index < count {
         false -> {},
         true -> {
             destination[index] = source[src_start + index];
             copy_root_path_segs(source, src_start, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 machine validate_entry_scalar_fields_loop(
@@ -2182,8 +2259,9 @@ machine validate_entry_scalar_fields_loop(
     requires param_index <= param_count
     requires zero_init_count <= zero_initialized_args.length
     requires evidence_count <= evidence.length
-    terminates by param_count - param_index {
-    match param_index < param_count {
+    terminates by param_count - param_index
+{
+    let selected_outcome: ScalarFieldValidateResult = match param_index < param_count {
         false -> ScalarFieldValidateResult { status: SCALAR_FIELD_OK, .. },
         true -> {
             let param: ScalarEntryParameterRoot = params[param_index];
@@ -2322,7 +2400,8 @@ machine validate_entry_scalar_fields_loop(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // Unbounded scratch-backed version of `validate_entry_scalar_fields` (no 256-type, 128-pending/stack, 64-active, or 32-path caps).
@@ -2353,7 +2432,8 @@ public machine validate_entry_scalar_fields_with_scratch(
     requires decl_count <= decls.length
     requires param_count <= params.length
     requires zero_init_count <= zero_initialized_args.length
-    requires evidence_count <= evidence.length {
+    requires evidence_count <= evidence.length
+{
     clear_u64_words_loop(known_words, 0u64);
     clear_u64_words_loop(requiring_words, 0u64);
     clear_u64_words_loop(visited_words, 0u64);
@@ -2391,7 +2471,7 @@ public machine validate_bind_scalar_field_argument(
     integer_admitted: bool8,
     already_bound: bool8
 ) -> u8 {
-    match param_exists {
+    let outcome: u8 = match param_exists {
         false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID,
         true ->
             match root_exists {
@@ -2402,7 +2482,8 @@ public machine validate_bind_scalar_field_argument(
                         false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_fields::bind` BooleanStructuralField op check (`scalar_fields.rs:421-451`).
@@ -2413,7 +2494,7 @@ public machine validate_boolean_structural_field_op(
     record_carrier_resolved: bool8,
     value_present: bool8
 ) -> u8 {
-    match source_is_structural_param {
+    let outcome: u8 = match source_is_structural_param {
         false -> SCALAR_FIELD_OK,
         true ->
             match root_exists {
@@ -2432,7 +2513,8 @@ public machine validate_boolean_structural_field_op(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `scalar_fields::apply_zero_initialized_overrides` (`scalar_fields.rs:455-500`).
@@ -2445,7 +2527,7 @@ public machine validate_zero_initialized_scalar_override(
     integer_admitted: bool8,
     existing_cell_replaced: bool8
 ) -> u8 {
-    match arg_is_zero_initialized && param_exists {
+    let outcome: u8 = match arg_is_zero_initialized && param_exists {
         false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID,
         true ->
             match root_exists {
@@ -2456,5 +2538,6 @@ public machine validate_zero_initialized_scalar_override(
                         false -> SCALAR_FIELD_ERR_ARGUMENT_INVALID
                     }
             }
-    }
+    };
+    outcome
 }

@@ -28,7 +28,7 @@ public data HomeLookupResult [copy] {
 public machine validate_allocation_roots(
     roots: AllocationRootsCheck
 ) -> u8 {
-    match roots.selected_matches && roots.homes_matches && roots.manifest_matches && roots.register_env_matches && roots.physical_model_matches
+    transition roots.selected_matches && roots.homes_matches && roots.manifest_matches && roots.register_env_matches && roots.physical_model_matches
             && roots.target_matches {
         true -> ALLOC_OK,
         false -> ALLOC_ROOT_MISMATCH
@@ -44,7 +44,7 @@ public machine validate_preservation_replay(
     functions_match: bool8
 ) -> u8 {
     let root_status: u8 = validate_allocation_roots(roots);
-    match root_status != ALLOC_OK {
+    let outcome: u8 = match root_status != ALLOC_OK {
         true -> root_status,
         false ->
             match policy != POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1 {
@@ -59,36 +59,40 @@ public machine validate_preservation_replay(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_keyed_homes_roster(
     sorted_home_machines: @[u32],
     expected_function_count: u64
 ) -> u8 {
-    match sorted_home_machines.length != expected_function_count {
+    let outcome: u8 = match sorted_home_machines.length != expected_function_count {
         true -> ALLOC_ROSTER_MISMATCH,
         false ->
             match sorted_home_machines.length <= 1u64 {
                 true -> ALLOC_OK,
                 false -> scan(sorted_home_machines, 1u64)
             }
-    }
+    };
+    outcome
 
     machine scan(
         ms: @[u32],
         machine_index: u64
     ) -> u8
         requires machine_index >= 1u64 && machine_index <= ms.length
-        terminates by ms.length - machine_index {
-        transition machine_index < ms.length {
+        terminates by ms.length - machine_index
+    {
+        let outcome: u8 = match machine_index < ms.length {
             true ->
                 match ms[machine_index - 1u64] >= ms[machine_index] {
                     true -> ALLOC_ROSTER_MISMATCH,
                     false -> scan(ms, machine_index + 1u64)
                 },
             false -> ALLOC_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -110,11 +114,12 @@ public machine lookup_keyed_home(
     ) -> HomeLookupResult
         requires low_index <= ms.length
         requires remaining_span <= ms.length - low_index
-        terminates by remaining_span {
-        transition remaining_span > 0u64 {
+        terminates by remaining_span
+    {
+        let outcome: HomeLookupResult = match remaining_span > 0u64 {
             true -> {
                 let half_span: u64 = remaining_span / 2u64;
-                transition half_span < remaining_span && half_span < ms.length - low_index {
+                match half_span < remaining_span && half_span < ms.length - low_index {
                     false -> HomeLookupResult { found: false, index: low_index },
                     true -> {
                         let mid: u64 = low_index + half_span;
@@ -126,7 +131,7 @@ public machine lookup_keyed_home(
                                     true -> {
                                         let next_low: u64 = mid + 1u64;
                                         let next_span: u64 = remaining_span - half_span - 1u64;
-                                        transition next_low <= ms.length && next_span <= ms.length - next_low && next_span < remaining_span {
+                                        match next_low <= ms.length && next_span <= ms.length - next_low && next_span < remaining_span {
                                             true -> bsearch(ms, target, next_low, next_span),
                                             false -> HomeLookupResult { found: false, index: low_index }
                                         }
@@ -138,6 +143,7 @@ public machine lookup_keyed_home(
                 }
             },
             false -> HomeLookupResult { found: false, index: low_index }
-        }
+        };
+        outcome
     }
 }

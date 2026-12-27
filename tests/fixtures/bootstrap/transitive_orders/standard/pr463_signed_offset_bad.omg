@@ -4,7 +4,7 @@ machine compute(address: u64, site: Site) -> u64 {
         true -> site.other >= 0i64 && address <= 18446744073709551615u64 - (site.addend as u64),
         false -> address >= ((0i64 - (site.addend + 1i64)) as u64) + 1u64
     };
-    match !valid {
+    let outcome: u64 = match !valid {
         true -> 0u64,
         false -> {
             let value: u64 = match site.addend >= 0i64 {
@@ -13,11 +13,13 @@ machine compute(address: u64, site: Site) -> u64 {
             };
             value
         }
-    }
+    };
+    outcome
 }
 public machine main() -> u8 {
-    match compute(40u64, Site { addend: 2i64, other: 3i64 }) == 42u64 && compute(44u64, Site { addend: -2i64, other: 3i64 }) == 42u64 {
+    let outcome: u8 = match compute(40u64, Site { addend: 2i64, other: 3i64 }) == 42u64 && compute(44u64, Site { addend: -2i64, other: 3i64 }) == 42u64 {
         true -> 42u8,
         false -> 0u8
-    }
+    };
+    outcome
 }

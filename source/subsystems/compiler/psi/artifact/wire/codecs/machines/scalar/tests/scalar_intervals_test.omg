@@ -17,7 +17,8 @@ machine check(
     expected_lo: i128,
     expected_hi: i128
 )
-    crashes? Trap {
+    crashes? Trap
+{
     let operation: |scalar|::ScalarOperation = |scalar|::ScalarOperation {
         kind: kind,
         result: |scalar|::ScalarValue { id: 3, scalar_type: ty },
@@ -26,17 +27,18 @@ machine check(
     let left: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: first, hi: last, ty: ty, .. };
     let right: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: low, hi: high, ty: ty, .. };
     let actual: |ranges|::ScalarInterval = |ranges|::leaf(operation, left, right);
-    transition actual.valid && |scalar|::same_type(actual.ty, ty) && actual.lo == expected_lo && actual.hi == expected_hi {
+    match actual.valid && |scalar|::same_type(actual.ty, ty) && actual.lo == expected_lo && actual.hi == expected_hi {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_bitwise_prefixes()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let unit_value: |scalar|::ScalarType = |scalar|::unsigned_type(64);
     check(|scalar|::INTEGER_BITWISE_OR, unit_value, 16, 31, 32, 32, 48, 63);
     check(|scalar|::INTEGER_BITWISE_XOR, unit_value, 48, 63, 32, 32, 16, 31);
@@ -59,7 +61,8 @@ public machine test_bitwise_prefixes()
 
 public machine test_bitwise_signed_order()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let index: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::INTEGER_BITWISE_OR, index, 0, 15, -128, -128, -128, -113);
     check(|scalar|::INTEGER_BITWISE_XOR, index, -16, -1, -128, -128, 112, 127);
@@ -80,7 +83,8 @@ public machine test_bitwise_signed_order()
 
 public machine test_signed_shift_ranges()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let index: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::WRAPPING_INTEGER_SHIFT_LEFT, index, 25, 25, 2, 2, 100, 100);
     check(|scalar|::WRAPPING_INTEGER_SHIFT_LEFT, index, -32, -3, 1, 2, -128, -6);
@@ -94,7 +98,8 @@ public machine test_signed_shift_ranges()
 
 public machine test_divisibility_survives_exact_arithmetic_and_joins()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ty: |scalar|::ScalarType = |scalar|::unsigned_type(32);
     let small: |scalar|::ScalarType = |scalar|::unsigned_type(16);
     let input: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 1, hi: 4095, ty: ty, .. };
@@ -106,17 +111,18 @@ public machine test_divisibility_survives_exact_arithmetic_and_joins()
     let two: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: 2, hi: 2, ty: small, .. };
     let modulo: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, narrowed, two, small);
     let unknown: |ranges|::ScalarInterval = |ranges|::structural(|ops|::OP_EXACT_INTEGER_REMAINDER, 0, sum, four, ty);
-    transition |ranges|::common_factor(product, four) == 2 && modulo.valid && modulo.lo == 0 && modulo.hi == 0 && unknown.valid && unknown.hi == 3 {
+    match |ranges|::common_factor(product, four) == 2 && modulo.valid && modulo.lo == 0 && modulo.hi == 0 && unknown.valid && unknown.hi == 3 {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_signed_remainder_keeps_the_dividend_sign()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let carrier: |scalar|::ScalarType = |scalar|::signed_type(32);
     let mixed: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -110, hi: 100, ty: carrier, .. };
     let negative: |ranges|::ScalarInterval = |ranges|::ScalarInterval { valid: true, lo: -80, hi: -1, ty: carrier, .. };
@@ -135,7 +141,8 @@ public machine test_signed_remainder_keeps_the_dividend_sign()
 
 public machine test_boolean_intervals_preserve_truth_and_carrier()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let flag: |scalar|::ScalarType = |scalar|::boolean_type();
     check(|scalar|::BOOLEAN_NOT, flag, 0, 0, 0, 0, 1, 1);
     check(|scalar|::BOOLEAN_NOT, flag, 1, 1, 0, 0, 0, 0);
@@ -145,17 +152,18 @@ public machine test_boolean_intervals_preserve_truth_and_carrier()
     check(|scalar|::BOOLEAN_EQUAL, flag, 1, 1, 0, 1, 0, 1);
     let full: |ranges|::ScalarInterval = |ranges|::full_range(flag);
     let integer: |ranges|::ScalarInterval = |ranges|::full_range(|scalar|::unsigned_type(1));
-    transition full.valid && full.lo == 0 && full.hi == 1 && !|ranges|::hull(full, integer).valid {
+    match full.valid && full.lo == 0 && full.hi == 1 && !|ranges|::hull(full, integer).valid {
         true -> {},
         false -> {
             crash Trap;
         }
-    }
+    };
 }
 
 public machine test_additive_ranges_apply_the_carrier_policy_after_arithmetic()
     satisfies ScalarIntervalTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let ty: |scalar|::ScalarType = |scalar|::signed_type(8);
     check(|scalar|::WRAPPING_INTEGER_ADD, ty, 120, 125, 4, 6, -128, 127);
     check(|scalar|::SATURATING_INTEGER_ADD, ty, 120, 125, 4, 6, 124, 127);

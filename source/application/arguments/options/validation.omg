@@ -31,18 +31,19 @@ public machine parse_u64_decimal(
         requires index <= text.length
         terminates by text.length - index
     {
-        transition {
+        let outcome: OptionalU64 = match {
             index >= text.length -> OptionalU64 { found: true, value: value },
             text[index] < 48u8 || text[index] > 57u8 -> OptionalU64 { .. },
             _ -> {
                 let digit: u64 = (text[index] - 48u8) as u64;
                 // Check the quotient and remainder of u64::MAX before appending.
-                transition value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 5u64) {
+                match value > 1844674407370955161u64 || (value == 1844674407370955161u64 && digit > 5u64) {
                     true -> OptionalU64 { .. },
                     false -> digits(text, index + 1u64, value * 10u64 + digit)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -50,7 +51,7 @@ public machine parse_positive_u64(
     bytes: @[u8]
 ) -> OptionalU64 {
     let number: OptionalU64 = parse_u64_decimal(bytes);
-    match number.found && number.value > 0 {
+    transition number.found && number.value > 0 {
         true -> number,
         false -> OptionalU64 { .. }
     }
@@ -93,7 +94,7 @@ public data InspectFlagValidation [copy] {
 machine hex_value(
     byte: u8
 ) -> u8 {
-    match {
+    transition {
         byte >= 48u8 && byte <= 57u8 -> byte - 48u8,
         byte >= 65u8 && byte <= 70u8 -> byte - 55u8,
         byte >= 97u8 && byte <= 102u8 -> byte - 87u8,
@@ -115,13 +116,13 @@ public machine decode_trusted_artifact(
         requires index <= 32
         terminates by 32 - index
     {
-        transition {
+        let outcome: bool8 = match {
             index == 32 -> true,
             index * 2 >= bytes.length || index * 2 + 1 >= bytes.length -> false,
             _ -> {
                 let high: u8 = hex_value(bytes[index * 2]);
                 let low: u8 = hex_value(bytes[index * 2 + 1]);
-                transition high < 16u8 && low < 16u8 {
+                match high < 16u8 && low < 16u8 {
                     false -> false,
                     true -> {
                         digest[index] = (high << 4) | low;
@@ -129,7 +130,8 @@ public machine decode_trusted_artifact(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -143,20 +145,21 @@ public machine trusted_artifact_digest_valid(
 public machine option_value_admissible(
     bytes: @[u8]
 ) -> bool8 {
-    match bytes.length == 0u64 {
+    let outcome: bool8 = match bytes.length == 0u64 {
         true -> false,
         false ->
             match bytes.length >= 2u64 {
                 false -> true,
                 true -> !(bytes[0u64] == 45u8 && bytes[1u64] == 45u8)
             }
-    }
+    };
+    outcome
 }
 
 public machine take_value_admissible(
     bytes: @[u8]
 ) -> bool8 {
-    match bytes.length == 0u64 {
+    transition bytes.length == 0u64 {
         true -> false,
         false -> bytes[0u64] != 45u8
     }
@@ -169,14 +172,15 @@ machine contains_nul_loop(
     requires index <= bytes.length
     terminates by bytes.length - index
 {
-    match index < bytes.length {
+    let outcome: bool8 = match index < bytes.length {
         false -> false,
         true ->
             match bytes[index] == 0u8 {
                 true -> true,
                 false -> contains_nul_loop(bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine guest_argument_valid(
@@ -199,7 +203,7 @@ machine find_last_dir_sep_loop(
     terminates by limit - index
 {
     // Matches b"::/" = [58, 58, 47] at index > 0.
-    match index < limit {
+    let outcome: OptionalU64 = match index < limit {
         false -> OptionalU64 { found: found, value: last_pos },
         true -> {
             let second_colon_index: u64 = index + 1u64;
@@ -210,13 +214,14 @@ machine find_last_dir_sep_loop(
                 false -> find_last_dir_sep_loop(bytes, index + 1u64, limit, found, last_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine find_directory_mapping_separator(
     bytes: @[u8]
 ) -> OptionalU64 {
-    match bytes.length >= 4u64 {
+    transition bytes.length >= 4u64 {
         false -> OptionalU64 { found: false, value: 0u64 },
         true -> find_last_dir_sep_loop(bytes, 1u64, bytes.length - 2u64, false, 0u64)
     }
@@ -240,14 +245,15 @@ machine bytes_contain_nul(
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index
 {
-    match byte_index < bytes.length {
+    let outcome: bool8 = match byte_index < bytes.length {
         false -> false,
         true ->
             match bytes[byte_index] == 0u8 {
                 true -> true,
                 false -> bytes_contain_nul(bytes, byte_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `arguments.rs::parse_directory` plus `DirectoryMappings::insert`:
@@ -257,7 +263,7 @@ public machine validate_directory_mapping(
     reject_colon: bool8
 ) -> DirectoryMappingCheck {
     let sep: OptionalU64 = find_directory_mapping_separator(bytes);
-    match !sep.found || bytes.length < 3u64 || sep.value > bytes.length - 3u64 {
+    let outcome: DirectoryMappingCheck = match !sep.found || bytes.length < 3u64 || sep.value > bytes.length - 3u64 {
         true -> DirectoryMappingCheck { status: DIR_MAP_ERR_SEPARATOR, separator: 0u64 },
         false ->
             match sep.value == 0u64 {
@@ -274,7 +280,8 @@ public machine validate_directory_mapping(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine is_recognized_run_option(
@@ -320,7 +327,7 @@ public machine validate_audit_flag_combinations(
     has_rev: bool8,
     has_nonempty_locator: bool8
 ) -> AuditFlagValidation {
-    match has_locator_args && has_project_args {
+    let outcome: AuditFlagValidation = match has_locator_args && has_project_args {
         true -> AuditFlagValidation::MixedLocatorAndProject,
         false ->
             match !has_locator_args {
@@ -339,14 +346,15 @@ public machine validate_audit_flag_combinations(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine validate_program_network_grants(
     has_program_bindings: bool8,
     allow_program_launch: bool8
 ) -> GrantValidation {
-    match has_program_bindings && !allow_program_launch {
+    transition has_program_bindings && !allow_program_launch {
         true -> GrantValidation::BindingsRequireAllowProgramLaunch,
         false -> GrantValidation::Valid
     }
@@ -362,7 +370,7 @@ public machine validate_inspect_flag_combinations(
     has_max_bytes: bool8,
     root_is_psi_ext: bool8
 ) -> InspectFlagValidation {
-    match has_artifact {
+    let outcome: InspectFlagValidation = match has_artifact {
         true ->
             match !has_root_path && !has_machine && !has_target && !has_output {
                 true -> InspectFlagValidation::ArtifactMode,
@@ -389,5 +397,6 @@ public machine validate_inspect_flag_combinations(
                             }
                     }
             }
-    }
+    };
+    outcome
 }

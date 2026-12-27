@@ -129,12 +129,12 @@ public machine derive_array_layout_properties(
     element_count: u64
 ) -> LayoutPropertyResult {
     let alignment: u64 = element.geometry.byte_alignment;
-    transition !is_power_of_two_u64(alignment) {
+    let outcome: LayoutPropertyResult = match !is_power_of_two_u64(alignment) {
         true -> failure(AGG_ERR_ZERO_ALIGNMENT),
         false -> {
             let stride: CheckedU64 = checked_align_up_pow2(element.geometry.byte_size, alignment);
             let total: CheckedU64 = checked_mul_u64(stride.value, element_count);
-            transition !stride.ok || !total.ok {
+            match !stride.ok || !total.ok {
                 true -> failure(AGG_ERR_SIZE_OVERFLOW),
                 false -> {
                     let flags: u8 = match element_count == 0u64 {
@@ -165,7 +165,8 @@ public machine derive_array_layout_properties(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine failure(
         error: u8
@@ -201,8 +202,9 @@ public machine derive_record_layout_properties(
         record_size: u64
     ) -> u8
         requires field_index <= items.length
-        terminates by items.length - field_index {
-        transition field_index < items.length {
+        terminates by items.length - field_index
+    {
+        let outcome: u8 = match field_index < items.length {
             false -> {
                 let final_no_pad: bool8 = no_pad && sum_bytes == record_size;
                 let final_all_valid: bool8 = final_no_pad && all_valid && !any_borrowed;
@@ -237,7 +239,8 @@ public machine derive_record_layout_properties(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -318,8 +321,9 @@ public machine slice_range(
 public machine is_power_of_two_u64(
     value: u64
 ) -> bool8
-    ensures !result || value > 0u64 {
-    match value == 0u64 {
+    ensures !result || value > 0u64
+{
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -329,32 +333,35 @@ public machine is_aligned_pow2(
     value: u64,
     alignment: u64
 ) -> bool8
-    ensures !result || alignment > 0u64 {
-    match is_power_of_two_u64(alignment) {
+    ensures !result || alignment > 0u64
+{
+    let outcome: bool8 = match is_power_of_two_u64(alignment) {
         true -> (value & (alignment - 1u64)) == 0u64,
         false -> false
-    }
+    };
+    outcome
 }
 
 public machine checked_align_up_pow2(
     value: u64,
     alignment: u64
 ) -> CheckedU64 {
-    transition is_power_of_two_u64(alignment) {
+    let outcome: CheckedU64 = match is_power_of_two_u64(alignment) {
         false -> CheckedU64 { .. },
         true -> {
             let mask: u64 = alignment - 1u64;
             let sum: CheckedU64 = checked_add_u64(value, mask);
             CheckedU64 { ok: sum.ok, value: sum.value & (~mask) }
         }
-    }
+    };
+    outcome
 }
 
 public machine max_u64(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= right {
+    transition left >= right {
         true -> left,
         false -> right
     }
@@ -364,7 +371,7 @@ public machine checked_add_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match right <= U64_MAX - left {
+    transition right <= U64_MAX - left {
         true -> CheckedU64 { ok: true, value: left + right },
         false -> CheckedU64 { ok: false, value: 0u64 }
     }
@@ -374,7 +381,7 @@ public machine checked_mul_u64(
     left: u64,
     right: u64
 ) -> CheckedU64 {
-    match left == 0u64 || right == 0u64 {
+    transition left == 0u64 || right == 0u64 {
         true -> CheckedU64 { ok: true, value: 0u64 },
         false -> check_nonzero(left, right)
     }
@@ -383,8 +390,9 @@ public machine checked_mul_u64(
         left: u64,
         right: u64
     ) -> CheckedU64
-        requires left > 0u64, right > 0u64 {
-        match left <= U64_MAX / right {
+        requires left > 0u64, right > 0u64
+    {
+        let outcome: CheckedU64 = match left <= U64_MAX / right {
             true -> {
                 let left_wrapping: u64 in |numeric_policy|::Wrapping = left as + |numeric_policy|::Wrapping;
                 let right_wrapping: u64 in |numeric_policy|::Wrapping = right as + |numeric_policy|::Wrapping;
@@ -392,7 +400,8 @@ public machine checked_mul_u64(
                 CheckedU64 { ok: true, value: product as - |numeric_policy|::Wrapping }
             },
             false -> CheckedU64 { ok: false, value: 0u64 }
-        }
+        };
+        outcome
     }
 }
 
@@ -400,7 +409,8 @@ public machine tag_fits_width(
     tag: u64,
     tag_bytes: u64
 ) -> bool8
-    requires tag_bytes >= 1u64, tag_bytes <= 8u64 {
+    requires tag_bytes >= 1u64, tag_bytes <= 8u64
+{
     tag_bytes == 8u64 || tag <= |bit_ranges|::bit_width_mask_u64(tag_bytes * 8u64)
 }
 
@@ -436,15 +446,17 @@ public machine case_for_tag(
         tag_index: u64
     ) -> TagLookupResult
         requires tag_index <= case_tag_values.length
-        terminates by case_tag_values.length - tag_index {
-        transition tag_index < case_count && tag_index < case_tag_values.length {
+        terminates by case_tag_values.length - tag_index
+    {
+        let outcome: TagLookupResult = match tag_index < case_count && tag_index < case_tag_values.length {
             false -> TagLookupResult { found: false, value: 0u64 },
             true ->
                 match case_tag_values[tag_index] == value {
                     true -> TagLookupResult { found: true, value: tag_index },
                     false -> scan_tags(case_tag_values, case_count, value, tag_index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -454,8 +466,9 @@ machine tag_byte_shift(
     byte_index: u64
 ) -> u64
     requires width <= 8u64, byte_index < width
-    ensures result <= 56u64 {
-    match little_endian {
+    ensures result <= 56u64
+{
+    transition little_endian {
         true -> byte_index * 8u64,
         false -> (width - 1u64 - byte_index) * 8u64
     }
@@ -469,7 +482,7 @@ public machine read_tag(
 ) -> TagReadResult {
     let width: u64 = header.tag.byte_size;
     let offset: u64 = header.tag_byte_offset;
-    transition width >= 1u64 && width <= 8u64 && offset <= image.length && width <= image.length - offset {
+    let outcome: TagReadResult = match width >= 1u64 && width <= 8u64 && offset <= image.length && width <= image.length - offset {
         true -> {
             let tag_value: u64 = decode_bytes(image, offset, width, order == BYTE_ORDER_LE, 0u64, 0u64);
             let found: TagLookupResult = case_for_tag(header, case_tag_values, tag_value);
@@ -479,7 +492,8 @@ public machine read_tag(
             }
         },
         false -> TagReadResult { error: TAG_ERR_INVALID_PLACEMENT, ordinal: 0u64 }
-    }
+    };
+    outcome
 
     machine decode_bytes(
         image: @[u8],
@@ -490,15 +504,17 @@ public machine read_tag(
         accumulator: u64
     ) -> u64
         requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
-        terminates by width - byte_index {
-        transition byte_index < width {
+        terminates by width - byte_index
+    {
+        let outcome: u64 = match byte_index < width {
             true -> {
                 let byte_value: u64 = image[offset + byte_index] as u64;
                 let shift_bits: u64 = tag_byte_shift(little_endian, width, byte_index);
                 decode_bytes(image, offset, width, little_endian, byte_index + 1u64, accumulator | (byte_value << shift_bits))
             },
             false -> accumulator
-        }
+        };
+        outcome
     }
 }
 
@@ -511,10 +527,10 @@ public machine write_tag(
 ) -> u8 {
     let width: u64 = header.tag.byte_size;
     let offset: u64 = header.tag_byte_offset;
-    transition width >= 1u64 && width <= 8u64 && offset <= image.length && width <= image.length - offset {
+    let outcome: u8 = match width >= 1u64 && width <= 8u64 && offset <= image.length && width <= image.length - offset {
         true -> {
             let found: TagLookupResult = tag_for_case(header, case_tag_values, ordinal);
-            transition {
+            match {
                 !found.found -> TAG_ERR_UNKNOWN_CASE,
                 !tag_fits_width(found.value, width) -> TAG_ERR_INVALID_PLACEMENT,
                 _ -> {
@@ -524,7 +540,8 @@ public machine write_tag(
             }
         },
         false -> TAG_ERR_INVALID_PLACEMENT
-    }
+    };
+    outcome
 
     machine encode_bytes(
         tag: u64,
@@ -535,14 +552,15 @@ public machine write_tag(
         byte_index: u64
     )
         requires width <= 8u64, offset <= image.length, width <= image.length - offset, byte_index <= width
-        terminates by width - byte_index {
-        transition byte_index < width {
+        terminates by width - byte_index
+    {
+        match byte_index < width {
             true -> {
                 let shift_bits: u64 = tag_byte_shift(little_endian, width, byte_index);
                 image[offset + byte_index] = ((tag >> shift_bits) & 255u64) as u8;
                 encode_bytes(tag, image, offset, width, little_endian, byte_index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

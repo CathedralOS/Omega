@@ -28,21 +28,23 @@ machine push_op(
     operation: |am|::WasmOp
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
-    match cursor < out_ops.length {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match cursor < out_ops.length {
         false -> |am|::EmitStreamResult { ok: false, count: cursor },
         _ -> {
             out_ops[cursor] = operation;
             |am|::EmitStreamResult { ok: true, count: cursor + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine wasm_op_addr_const(
     value: u64,
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
         _ -> |am|::wasm_op_u32(|am|::OP_I32_CONST, (value & 0xFFFFFFFFu64) as u32)
     }
@@ -51,7 +53,7 @@ machine wasm_op_addr_const(
 machine wasm_op_addr_add(
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
         _ -> |am|::wasm_op_simple(|am|::OP_I32_ADD)
     }
@@ -60,7 +62,7 @@ machine wasm_op_addr_add(
 machine wasm_op_addr_sub(
     is_memory64: bool8
 ) -> |am|::WasmOp {
-    match is_memory64 {
+    transition is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_SUB),
         _ -> |am|::wasm_op_simple(|am|::OP_I32_SUB)
     }
@@ -82,7 +84,7 @@ public data ZeroValueResult [copy] {
 public machine try_zero_value_instruction(
     param_val_type: u8
 ) -> ZeroValueResult {
-    match {
+    let outcome: ZeroValueResult = match {
         param_val_type == |am|::VALTYPE_I32 -> ZeroValueResult { ok: true, op: |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32) },
         param_val_type == |am|::VALTYPE_I64 -> ZeroValueResult { ok: true, op: |am|::wasm_op_i64(|am|::OP_I64_CONST, 0u64) },
         param_val_type == |am|::VALTYPE_F32 -> ZeroValueResult { ok: true, op: |am|::wasm_op_u32(|am|::OP_F32_CONST, 0u32) },
@@ -92,7 +94,8 @@ public machine try_zero_value_instruction(
                 op: |am|::wasm_op_simd_simple(SUBOP_V128_CONST_ZERO)
             },
         _ -> ZeroValueResult { ok: false, op: |am|::wasm_op_simple(|am|::OP_UNREACHABLE) }
-    }
+    };
+    outcome
 }
 
 /// Legacy infallible wrapper returning the zero-value instruction for scalar
@@ -102,7 +105,7 @@ public machine zero_value_instruction(
     param_val_type: u8
 ) -> |am|::WasmOp {
     let res: ZeroValueResult = try_zero_value_instruction(param_val_type);
-    match res.ok {
+    transition res.ok {
         true -> res.op,
         false -> |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32)
     }
@@ -118,8 +121,9 @@ machine seed_extent_slots_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && slot_index <= slots.length
     ensures result.count <= out_ops.length
-    terminates by slots.length - slot_index {
-    transition slot_index < slots.length {
+    terminates by slots.length - slot_index
+{
+    let outcome: |am|::EmitStreamResult = match slot_index < slots.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
             let slot: |emit_wrap|::MaterializedSlotRow = slots[slot_index];
@@ -141,7 +145,8 @@ machine seed_extent_slots_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_entry_args_loop(
@@ -154,15 +159,16 @@ machine push_entry_args_loop(
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && param_index <= param_val_types.length
     ensures result.count <= out_ops.length
-    terminates by param_val_types.length - param_index {
-    transition param_index < param_val_types.length {
+    terminates by param_val_types.length - param_index
+{
+    let outcome: |am|::EmitStreamResult = match param_index < param_val_types.length {
         false -> |am|::EmitStreamResult { ok: true, count: cursor },
         _ -> {
             let param_vt: u8 = param_val_types[param_index];
-            transition param_index < spec.scalar_param_count {
+            match param_index < spec.scalar_param_count {
                 true -> {
                     let zero_res: ZeroValueResult = try_zero_value_instruction(param_vt);
-                    transition !zero_res.ok {
+                    match !zero_res.ok {
                         true -> |am|::EmitStreamResult { ok: false, count: cursor },
                         false -> {
                             let range_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_res.op);
@@ -175,7 +181,7 @@ machine push_entry_args_loop(
                 },
                 _ -> {
                     let slot_idx: u64 = param_index - spec.scalar_param_count;
-                    transition spec.frame_bytes > 0u64 && slot_idx < slots.length {
+                    match spec.frame_bytes > 0u64 && slot_idx < slots.length {
                         true -> {
                             let slot: |emit_wrap|::MaterializedSlotRow = slots[slot_idx];
                             let second_value: |am|::EmitStreamResult = push_op(out_ops, cursor, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, spec.frame_local_idx));
@@ -206,7 +212,7 @@ machine push_entry_args_loop(
                         },
                         _ -> {
                             let zero_res: ZeroValueResult = try_zero_value_instruction(param_vt);
-                            transition !zero_res.ok {
+                            match !zero_res.ok {
                                 true -> |am|::EmitStreamResult { ok: false, count: cursor },
                                 false -> {
                                     let right_value: |am|::EmitStreamResult = push_op(out_ops, cursor, zero_res.op);
@@ -221,7 +227,8 @@ machine push_entry_args_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Emits the materialized entry parameter stack frame (`$__stack_pointer`
@@ -236,7 +243,8 @@ public machine emit_entry_call_with_materialized_params(
     slots: @[|emit_wrap|::MaterializedSlotRow]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_pro: |am|::EmitStreamResult = match spec.frame_bytes == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
@@ -260,7 +268,7 @@ public machine emit_entry_call_with_materialized_params(
                 }
             }
     };
-    match r_pro.ok {
+    let outcome: |am|::EmitStreamResult = match r_pro.ok {
         false -> r_pro,
         _ -> {
             let r_args: |am|::EmitStreamResult = push_entry_args_loop(out_ops, r_pro.count, spec, param_val_types, slots, 0u64);
@@ -292,7 +300,8 @@ public machine emit_entry_call_with_materialized_params(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /// Emits the return-value epilogue for Component Model `wasi:cli/run@0.2.0#run`
@@ -305,8 +314,9 @@ public machine emit_component_run_epilogue(
     result_val_type: u8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
-    match has_result {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match has_result {
         false -> push_op(out_ops, start_cursor, |am|::wasm_op_u32(|am|::OP_I32_CONST, 0u32)),
         _ ->
             match out_ops.length - start_cursor >= 2u64 {
@@ -330,7 +340,8 @@ public machine emit_component_run_epilogue(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Emits the return-value epilogue for core WASI / standalone `_start`
@@ -345,8 +356,9 @@ public machine emit_core_start_epilogue(
     proc_exit_func_idx: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
-    match has_result {
+    ensures result.count <= out_ops.length
+{
+    let outcome: |am|::EmitStreamResult = match has_result {
         false -> |am|::EmitStreamResult { ok: true, count: start_cursor },
         _ ->
             match has_proc_exit {
@@ -395,7 +407,8 @@ public machine emit_core_start_epilogue(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 /// Emits a complete entry wrapper body (`wasi:cli/run@0.2.0#run` or `_start`)
@@ -408,14 +421,16 @@ public machine emit_entry_wrapper_body(
     slots: @[|emit_wrap|::MaterializedSlotRow]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
-    ensures result.count <= out_ops.length {
+    ensures result.count <= out_ops.length
+{
     let r_call: |am|::EmitStreamResult = emit_entry_call_with_materialized_params(out_ops, start_cursor, spec, param_val_types, slots);
-    match r_call.ok {
+    let outcome: |am|::EmitStreamResult = match r_call.ok {
         false -> r_call,
         _ ->
             match spec.is_component_target {
                 true -> emit_component_run_epilogue(out_ops, r_call.count, spec.has_result, spec.result_val_type),
                 _ -> emit_core_start_epilogue(out_ops, r_call.count, spec.has_result, spec.result_val_type, spec.has_proc_exit, spec.proc_exit_func_idx)
             }
-    }
+    };
+    outcome
 }

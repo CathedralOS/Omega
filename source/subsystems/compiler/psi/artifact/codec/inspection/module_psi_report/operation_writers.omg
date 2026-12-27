@@ -32,7 +32,7 @@ machine write_path_qualifications_debug(
             write_pq_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_pq_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -43,8 +43,9 @@ machine write_path_qualifications_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 match index > 0u64 {
@@ -69,7 +70,7 @@ machine write_path_qualifications_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -89,7 +90,7 @@ machine write_qualification_establishments_debug(
             write_est_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_est_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -100,8 +101,9 @@ machine write_qualification_establishments_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let dom: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -127,7 +129,7 @@ machine write_qualification_establishments_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -147,7 +149,7 @@ machine write_claim_bindings_debug(
             write_cb_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_cb_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -158,8 +160,9 @@ machine write_claim_bindings_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let claim_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -181,7 +184,7 @@ machine write_claim_bindings_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -201,7 +204,7 @@ machine write_argument_places_bracketed(
             write_places_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_places_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -212,8 +215,9 @@ machine write_argument_places_bracketed(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let place: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -240,7 +244,7 @@ machine write_argument_places_bracketed(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -260,7 +264,7 @@ machine write_claim_transfers_bracketed(
             write_ct_bracketed_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_ct_bracketed_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -271,8 +275,9 @@ machine write_claim_transfers_bracketed(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let claim: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -301,7 +306,7 @@ machine write_claim_transfers_bracketed(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -321,7 +326,7 @@ machine write_cleanup_actions_debug(
             write_cleanup_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_cleanup_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -332,8 +337,9 @@ machine write_cleanup_actions_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 match index > 0u64 {
@@ -433,7 +439,7 @@ machine write_cleanup_actions_debug(
                 };
                 write_cleanup_loop(cursor, destination, reader, bytes, index + 1u64, total)
             }
-        }
+        };
     }
 }
 
@@ -453,7 +459,7 @@ machine write_record_fields_debug(
             write_rf_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_rf_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -464,8 +470,9 @@ machine write_record_fields_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -533,7 +540,7 @@ machine write_record_fields_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -553,7 +560,7 @@ machine write_scalar_case_fields_debug(
             write_scf_loop(cursor, out, reader, bytes, 0u64, count.value);
             |fmt|::write_slice(cursor, out, "]");
         }
-    }
+    };
 
     machine write_scf_loop(
         cursor: @mutable |fmt|::ReportCursor,
@@ -564,8 +571,9 @@ machine write_scalar_case_fields_debug(
         total: u64
     )
         requires index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 let field_id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
@@ -597,7 +605,7 @@ machine write_scalar_case_fields_debug(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -608,7 +616,8 @@ machine write_byte_span_decimal_debug(
     start: u64,
     byte_length: u64
 )
-    requires start <= bytes.length && byte_length <= bytes.length - start {
+    requires start <= bytes.length && byte_length <= bytes.length - start
+{
     |fmt|::write_slice(cursor, out, "[");
     write_bytes_loop(cursor, out, bytes, start, byte_length, 0u64);
     |fmt|::write_slice(cursor, out, "]");
@@ -622,8 +631,9 @@ machine write_byte_span_decimal_debug(
         index: u64
     )
         requires base <= bytes.length && total <= bytes.length - base && index <= total
-        terminates by total - index {
-        transition index == total || !cursor.ok {
+        terminates by total - index
+    {
+        match index == total || !cursor.ok {
             true -> {},
             false -> {
                 match index > 0u64 {
@@ -633,7 +643,7 @@ machine write_byte_span_decimal_debug(
                 |fmt|::write_u64(cursor, destination, bytes[base + index] as u64);
                 write_bytes_loop(cursor, destination, bytes, base, total, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -657,7 +667,7 @@ machine write_unary_value_op(
             |fmt|::write_u64(cursor, out, operand.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
-    }
+    };
 }
 
 machine write_binary_lr_op(
@@ -684,7 +694,7 @@ machine write_binary_lr_op(
             |fmt|::write_u64(cursor, out, right.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
-    }
+    };
 }
 
 machine write_binary_vc_op(
@@ -711,7 +721,7 @@ machine write_binary_vc_op(
             |fmt|::write_u64(cursor, out, count.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
-    }
+    };
 }
 
 machine write_exact_lr_op(
@@ -744,7 +754,7 @@ machine write_exact_lr_op(
             |fmt|::write_u64(cursor, out, obl.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
-    }
+    };
 }
 
 machine write_exact_vc_op(
@@ -777,7 +787,7 @@ machine write_exact_vc_op(
             |fmt|::write_u64(cursor, out, obl.value);
             |fmt|::write_slice(cursor, out, ") }");
         }
-    }
+    };
 }
 
 // Match Debug for the nested TrappingIntegerOperation in the Rust report.
@@ -906,7 +916,7 @@ machine write_scalar_op_kind(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_call_op_kind(
@@ -997,7 +1007,7 @@ machine write_call_op_kind(
                     cursor.ok = false;
                 }
             }
-    }
+    };
 }
 
 machine write_store_structural_field_op(
@@ -1049,7 +1059,7 @@ machine write_store_structural_field_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_structural_field_read_op(
@@ -1087,7 +1097,7 @@ machine write_structural_field_read_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_structural_scalar_field_store_op(
@@ -1135,7 +1145,7 @@ machine write_structural_scalar_field_store_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_write_only_primitive_store_op(
@@ -1185,7 +1195,7 @@ machine write_write_only_primitive_store_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_establish_reference_op(
@@ -1258,7 +1268,7 @@ machine write_establish_reference_op(
                 }
             };
         }
-    }
+    };
 }
 
 machine write_element_view_region(
@@ -1287,7 +1297,7 @@ machine write_element_view_region(
         _ -> {
             cursor.ok = false;
         }
-    }
+    };
 }
 
 machine write_sequence_access(
@@ -1383,7 +1393,7 @@ machine write_place_read(
             };
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }
 
 machine write_structural_op_kind(
@@ -1621,7 +1631,7 @@ machine write_structural_op_kind(
             |fmt|::write_slice(cursor, out, " }");
         },
         _ -> |ext_w|::write_extended_op_kind(cursor, out, reader, bytes, op_tag)
-    }
+    };
 }
 
 // ---- StructuralOperationResult & Block Operations --------------------------
@@ -1670,7 +1680,7 @@ machine write_structural_operation_result(
             write_claim_bindings_debug(cursor, out, reader, bytes);
             |fmt|::write_slice(cursor, out, " }\n");
         }
-    }
+    };
 }
 
 machine skip_optional_u32_flag_wire(
@@ -1678,15 +1688,16 @@ machine skip_optional_u32_flag_wire(
     bytes: @[u8]
 ) -> u8 {
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         flag.status != |codec|::CODEC_OK -> flag.status,
         _ -> {
-            transition flag.value {
+            match flag.value {
                 true -> |wire|::read_u32(reader, bytes).status,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_optional_id_flag_wire(
@@ -1694,15 +1705,16 @@ machine skip_optional_id_flag_wire(
     bytes: @[u8]
 ) -> u8 {
     let flag: |wire|::ReadBoolResult = |wire|::read_bool(reader, bytes);
-    transition {
+    let outcome: u8 = match {
         flag.status != |codec|::CODEC_OK -> flag.status,
         _ -> {
-            transition flag.value {
+            match flag.value {
                 true -> |wire|::read_id(reader, bytes).status,
                 false -> |codec|::CODEC_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine write_single_operation(
@@ -1920,7 +1932,7 @@ machine write_single_operation(
                 }
             };
         }
-    }
+    };
 }
 
 // ---- Terminator formatters -------------------------------------------------
@@ -1957,5 +1969,5 @@ machine write_successor_edge_debug(
             write_cleanup_actions_debug(cursor, out, reader, bytes);
             |fmt|::write_slice(cursor, out, " }");
         }
-    }
+    };
 }

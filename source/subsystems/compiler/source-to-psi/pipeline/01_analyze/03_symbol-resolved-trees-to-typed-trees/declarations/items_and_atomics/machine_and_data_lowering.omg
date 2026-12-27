@@ -67,7 +67,7 @@ public machine validate_generic_data_derivation(
     check: GenericDataOriginCheck
 ) -> u8 {
     let any_origin: bool8 = check.template_source_backed || check.template_symbol != 0u32 || check.closed_owner_symbol != 0u32;
-    transition !any_origin {
+    let outcome: u8 = match !any_origin {
         true -> DERIVATION_NONE,
         false -> {
             let valid: bool8 = check.template_source_backed && check.template_symbol != 0u32 && check.closed_owner_symbol != 0u32 && check.machine_attached_data == check.closed_owner_symbol
@@ -78,7 +78,8 @@ public machine validate_generic_data_derivation(
                 false -> DERIVATION_INVALID
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lower_machine_implementation`: checks Deferred->Complete transition,
@@ -86,28 +87,28 @@ public machine validate_generic_data_derivation(
 public machine validate_machine_body_completion(
     check: BodyCompletionCheck
 ) -> BodyCompletionOutcome {
-    transition !check.source_is_complete || !check.typed_is_deferred || !check.symbols_match {
+    let outcome: BodyCompletionOutcome = match !check.source_is_complete || !check.typed_is_deferred || !check.symbols_match {
         true -> BodyCompletionOutcome {
                 status: COMPLETE_ERR_STATUS_OR_SYMBOL,
                 needs_ranking_view_scan: false,
                 new_states_to_lower: 0u32
             },
         false -> {
-            transition check.source_owned_count != check.typed_owned_count || !check.all_owned_match_and_uninit {
+            match check.source_owned_count != check.typed_owned_count || !check.all_owned_match_and_uninit {
                 true -> BodyCompletionOutcome {
                         status: COMPLETE_ERR_OWNED_MISMATCH,
                         needs_ranking_view_scan: false,
                         new_states_to_lower: 0u32
                     },
                 false -> {
-                    transition check.source_conformance_count != check.typed_conformance_count {
+                    match check.source_conformance_count != check.typed_conformance_count {
                         true -> BodyCompletionOutcome {
                                 status: COMPLETE_ERR_CONFORMANCE_COUNT,
                                 needs_ranking_view_scan: false,
                                 new_states_to_lower: 0u32
                             },
                         false -> {
-                            transition check.source_state_count < check.retained_state_count {
+                            match check.source_state_count < check.retained_state_count {
                                 true -> BodyCompletionOutcome {
                                         status: COMPLETE_ERR_STATE_REMOVED,
                                         needs_ranking_view_scan: false,
@@ -125,7 +126,8 @@ public machine validate_machine_body_completion(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Keep each group in declaration order. The public pass fills the front.
@@ -141,8 +143,9 @@ machine collect_public_parameters(
     requires source_index <= is_some_type.length
     requires public_count <= source_index
     ensures result <= is_some_type.length
-    terminates by is_some_type.length - source_index {
-    transition source_index < is_some_type.length {
+    terminates by is_some_type.length - source_index
+{
+    let outcome: u64 = match source_index < is_some_type.length {
         true ->
             match is_some_type[source_index] {
                 true -> collect_public_parameters(is_some_type, source_indices, source_index + 1, public_count),
@@ -152,7 +155,8 @@ machine collect_public_parameters(
                 }
             },
         false -> public_count
-    }
+    };
+    outcome
 }
 
 machine collect_package_parameters(
@@ -164,15 +168,16 @@ machine collect_package_parameters(
     requires remaining <= package_start
     requires package_start <= is_some_type.length
     requires is_some_type.length <= source_indices.length
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    match {
         remaining == 0 -> {},
         is_some_type[remaining - 1] -> {
             source_indices[package_start - 1] = remaining - 1;
             collect_package_parameters(is_some_type, source_indices, remaining - 1, package_start - 1)
         },
         _ -> collect_package_parameters(is_some_type, source_indices, remaining - 1, package_start)
-    }
+    };
 }
 
 // The public prefix supplies the cleanup subject. The remaining indices
@@ -182,7 +187,8 @@ public machine partition_data_type_parameters(
     source_indices: @mutable [u64],
     has_generic_instance: bool8
 ) -> DataParameterPartition
-    requires is_some_type.length <= source_indices.length {
+    requires is_some_type.length <= source_indices.length
+{
     let public_count: u64 = collect_public_parameters(is_some_type, source_indices, 0, 0);
     match public_count < is_some_type.length {
         true -> {
@@ -243,14 +249,15 @@ public machine decide_owned_data_update(
     retained_has_init: bool8,
     source_has_init: bool8
 ) -> u8 {
-    transition retained_symbol != source_symbol || retained_has_init {
+    let outcome: u8 = match retained_symbol != source_symbol || retained_has_init {
         true -> OWNED_UPDATE_MISMATCH,
         false ->
             match source_has_init {
                 true -> OWNED_UPDATE_LOWER_INIT,
                 false -> OWNED_UPDATE_SKIP_COW
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declarations/items/state.rs::proof_output_call_requires_execution`.
@@ -262,12 +269,13 @@ public machine proof_output_call_requires_execution(
     state_count: u32,
     statement_count: u32
 ) -> bool8 {
-    transition !is_direct_call || !target_found {
+    let outcome: bool8 = match !is_direct_call || !target_found {
         true -> true,
         false -> {
             return_type_is_none && (!is_checked_body || state_count != 1u32 || statement_count != 0u32)
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `declarations/items/state.rs::proof_output_runtime_call` scalar
@@ -278,7 +286,7 @@ public machine classify_proof_output_call_selection(
     call_occurrence_count: u32,
     single_occurrence: u32
 ) -> ProofOutputCallSelection {
-    transition is_runtime_call || is_compiler_synthesized {
+    let outcome: ProofOutputCallSelection = match is_runtime_call || is_compiler_synthesized {
         true -> ProofOutputCallSelection { status: CALL_SEL_NONE, selected_occurrence: 0u32 },
         false ->
             match call_occurrence_count == 1u32 {
@@ -288,5 +296,6 @@ public machine classify_proof_output_call_selection(
                     },
                 false -> ProofOutputCallSelection { status: CALL_SEL_COUNT_ERROR, selected_occurrence: 0u32 }
             }
-    }
+    };
+    outcome
 }

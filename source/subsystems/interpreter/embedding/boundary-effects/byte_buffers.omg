@@ -52,7 +52,7 @@ public machine effective_parameter_access(
     has_borrowed_storage_ceiling: bool8,
     borrowed_storage_ceiling: u8
 ) -> u8 {
-    match has_borrowed_storage_ceiling {
+    transition has_borrowed_storage_ceiling {
         true -> borrowed_storage_ceiling,
         false -> parameter_access
     }
@@ -61,7 +61,7 @@ public machine effective_parameter_access(
 public machine admit_element_view_companion(
     companion_input: ElementViewCompanionInput
 ) -> bool8 {
-    match companion_input.parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || companion_input.parameter_multiplicity > BUFFER_MULTIPLICITY_LINEAR {
+    let outcome: bool8 = match companion_input.parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || companion_input.parameter_multiplicity > BUFFER_MULTIPLICITY_LINEAR {
         true -> false,
         false ->
             match companion_input.parameter_access == BUFFER_ACCESS_OWNED {
@@ -80,7 +80,8 @@ public machine admit_element_view_companion(
                         && membership_valid && companion_input.matches_descriptor_home
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine resolve_byte_sequence_binding_access(
@@ -89,7 +90,7 @@ public machine resolve_byte_sequence_binding_access(
     binding_kind: u8,
     matches_descriptor_home: bool8
 ) -> u8 {
-    match parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || effective_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || binding_kind > BYTE_BINDING_MUTABLE_ARRAY {
+    let outcome: u8 = match parameter_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || effective_access > BUFFER_ACCESS_WRITE_ONLY_BORROW || binding_kind > BYTE_BINDING_MUTABLE_ARRAY {
         true -> BUFFER_ACCESS_INVALID,
         false ->
             match binding_kind == BYTE_BINDING_IMMUTABLE || binding_kind == BYTE_BINDING_REPRESENTATION_SHARED {
@@ -120,7 +121,8 @@ public machine resolve_byte_sequence_binding_access(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine admit_byte_sequence_companion(
@@ -166,8 +168,9 @@ machine storage_arguments_unique_mask_loop(
     requires argument_count <= storage_arguments.length
     requires argument_position <= argument_count
     requires parameter_count <= 64u64
-    terminates by argument_count - argument_position {
-    match argument_position < argument_count {
+    terminates by argument_count - argument_position
+{
+    let outcome: bool8 = match argument_position < argument_count {
         false -> true,
         true -> {
             let parameter_index: u64 = storage_arguments[argument_position];
@@ -183,7 +186,8 @@ machine storage_arguments_unique_mask_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine storage_arguments_are_unique_in_bounds(
@@ -192,7 +196,8 @@ public machine storage_arguments_are_unique_in_bounds(
     parameter_count: u64
 ) -> bool8
     requires argument_count <= storage_arguments.length
-    requires parameter_count <= 64u64 {
+    requires parameter_count <= 64u64
+{
     storage_arguments_unique_mask_loop(storage_arguments, argument_count, 0u64, parameter_count, 0u64)
 }
 
@@ -306,15 +311,17 @@ public machine validate_boundary_byte_replace(
     capacity: u64,
     replacement_length: u64
 ) -> u8
-    reaches none {
-    match scope != BYTE_WRITE_SCOPE_OWNER {
+    reaches none
+{
+    let outcome: u8 = match scope != BYTE_WRITE_SCOPE_OWNER {
         true -> WRITEBACK_REPLACE_ERR_VIEW_SCOPE,
         false ->
             match replacement_length > capacity {
                 true -> WRITEBACK_REPLACE_ERR_EXCEEDS_CAPACITY,
                 false -> WRITEBACK_REPLACE_OK
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `writeback.rs::BoundaryByteBufferBinding::capture`:
@@ -324,8 +331,9 @@ public machine validate_boundary_byte_replace(
 public machine classify_writeback_capture(
     spec: WritebackCaptureSpec
 ) -> WritebackCaptureResult
-    reaches none {
-    match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+    reaches none
+{
+    let outcome: WritebackCaptureResult = match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
         true ->
             match spec.scope != BYTE_WRITE_SCOPE_VIEW {
                 true -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_SCOPE_MISMATCH, .. },
@@ -376,7 +384,8 @@ public machine classify_writeback_capture(
                         false -> WritebackCaptureResult { status: WRITEBACK_CAPTURE_ERR_INVALID_BINDING, .. }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `writeback.rs::BoundaryByteBufferBinding::validate`:
@@ -385,10 +394,11 @@ public machine classify_writeback_capture(
 public machine validate_writeback_buffer(
     spec: WritebackValidateSpec
 ) -> u8
-    reaches none {
+    reaches none
+{
     let header_ok: bool8 = spec.buffer_argument_index == spec.binding_argument_index && spec.buffer_capacity == spec.binding_capacity && spec.buffer_scope == spec.binding_scope
         && spec.binding_scope <= BYTE_WRITE_SCOPE_OWNER;
-    match !header_ok {
+    let outcome: u8 = match !header_ok {
         true -> WRITEBACK_VALIDATE_ERR_HEADER_MISMATCH,
         false -> {
             let length_ok: bool8 = spec.buffer_byte_length <= spec.binding_capacity && (spec.binding_scope != BYTE_WRITE_SCOPE_VIEW || spec.buffer_byte_length == spec.binding_capacity);
@@ -417,7 +427,8 @@ public machine validate_writeback_buffer(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `writeback.rs::BoundaryByteBufferBinding::commit`:
@@ -426,8 +437,9 @@ public machine validate_writeback_buffer(
 public machine classify_writeback_commit(
     spec: WritebackCommitSpec
 ) -> u8
-    reaches none {
-    match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
+    reaches none
+{
+    let outcome: u8 = match spec.binding_kind == BYTE_BINDING_MUTABLE_ARRAY {
         true ->
             match spec.buffer_byte_length > U64_MAX_VALUE - spec.array_offset {
                 true -> WRITEBACK_COMMIT_ERR_WINDOW_OVERFLOW,
@@ -470,7 +482,8 @@ public machine classify_writeback_commit(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `byte_buffers.rs::BoundaryArguments::take_component_byte_views`:
@@ -482,10 +495,11 @@ public machine validate_take_component_byte_views(
     binding_present: @[bool8]
 ) -> u8
     requires binding_kinds.length == binding_present.length
-    reaches none {
+    reaches none
+{
     let companions_clean: bool8 = spec.identity_cursor_unchanged && !spec.has_aggregate_backings && !spec.has_bytes && !spec.has_buffers && !spec.has_bindings
         && !spec.has_storage_inputs && !spec.has_primitive_loans && !spec.has_element_views;
-    match !companions_clean {
+    transition !companions_clean {
         true -> COMPONENT_VIEWS_ERR_COMPANIONS_PRESENT,
         false -> scan_bindings(binding_kinds, binding_present, 0u64)
     }
@@ -497,8 +511,9 @@ public machine validate_take_component_byte_views(
     ) -> u8
         requires kinds.length == present.length
         requires index <= kinds.length
-        terminates by kinds.length - index {
-        transition index < kinds.length {
+        terminates by kinds.length - index
+    {
+        let outcome: u8 = match index < kinds.length {
             false -> COMPONENT_VIEWS_OK,
             true ->
                 match !present[index] {
@@ -511,7 +526,8 @@ public machine validate_take_component_byte_views(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -658,8 +674,9 @@ public machine classify_boundary_argument_lane(
     has_scalar_array_loan: bool8,
     has_byte_sequence_loan: bool8
 ) -> u8
-    reaches none {
-    match is_primitive_scalar_shape && parameter_access != BUFFER_ACCESS_OWNED {
+    reaches none
+{
+    let outcome: u8 = match is_primitive_scalar_shape && parameter_access != BUFFER_ACCESS_OWNED {
         true -> ARG_LANE_SCALAR_LOAN,
         false ->
             match has_scalar_array_loan {
@@ -670,7 +687,8 @@ public machine classify_boundary_argument_lane(
                         false -> ARG_LANE_STRUCTURAL_PRESENT
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resolve_boundary_arguments` storage-argument capture dispatch (`byte_buffers.rs:426-470`).
@@ -681,8 +699,9 @@ public machine classify_storage_argument_capture(
     parameter_access: u8,
     is_primitive_scalar_shape: bool8
 ) -> u8
-    reaches none {
-    match original && parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
+    reaches none
+{
+    let outcome: u8 = match original && parameter_byte_carrier == BYTE_CARRIER_BORROWED_VIEW {
         true ->
             match has_byte_sequence_binding {
                 true -> STORAGE_CAPTURE_BYTE_VIEW,
@@ -699,7 +718,8 @@ public machine classify_storage_argument_capture(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `resolve_boundary_arguments` byte-sequence exposure and write-scope resolution (`byte_buffers.rs:471-513`).
@@ -709,8 +729,9 @@ public machine classify_byte_sequence_exposure(
     binding_kind: u8,
     parameter_byte_carrier: u8
 ) -> ByteExposureResult
-    reaches none {
-    match has_byte_view_storage_buffer || !has_binding {
+    reaches none
+{
+    let outcome: ByteExposureResult = match has_byte_view_storage_buffer || !has_binding {
         true -> ByteExposureResult {
                 action: BYTE_EXPOSURE_NONE,
                 write_scope: BYTE_WRITE_SCOPE_VIEW
@@ -754,15 +775,21 @@ public machine classify_byte_sequence_exposure(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_byte_sequence_loan` priority dispatch (`byte_buffers.rs:619-742`).
 public machine classify_byte_sequence_loan_branch(
     spec: ByteSequenceLoanSpec
 ) -> u8
-    reaches none {
-    match should_skip_borrowed_storage_byte_loan(spec.is_borrowed_storage_parameter, spec.has_stored_reference_access, spec.has_borrowed_storage_ceiling) {
+    reaches none
+{
+    let outcome: u8 = match should_skip_borrowed_storage_byte_loan(
+            spec.is_borrowed_storage_parameter,
+            spec.has_stored_reference_access,
+            spec.has_borrowed_storage_ceiling
+        ) {
         true -> LOAN_BRANCH_NONE,
         false ->
             match spec.prepared_byte_descriptor {
@@ -817,17 +844,19 @@ public machine classify_byte_sequence_loan_branch(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `prepare_owner_view_argument` (`byte_buffers.rs:744-789`).
 public machine validate_prepare_owner_view_argument(
     spec: OwnerViewArgumentSpec
 ) -> u8
-    reaches none {
+    reaches none
+{
     let applicable: bool8 = spec.parameter_access == BUFFER_ACCESS_SHARED_BORROW && spec.argument_path_empty && spec.parameter_is_borrowed_byte_view
         && spec.owner_exists && spec.owner_is_bounded_owned;
-    match applicable {
+    let outcome: u8 = match applicable {
         false -> OWNER_VIEW_NOT_APPLICABLE,
         true ->
             match spec.argument_access == BUFFER_ACCESS_SHARED_BORROW && spec.parameter_multiplicity == BUFFER_MULTIPLICITY_UNRESTRICTED && spec.parameter_projected_qualifications_empty
@@ -835,7 +864,8 @@ public machine validate_prepare_owner_view_argument(
                 true -> OWNER_VIEW_OK,
                 false -> OWNER_VIEW_ERR_MALFORMED
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lend_declared_owner` (`byte_buffers.rs:833-851`).
@@ -845,8 +875,9 @@ public machine classify_lend_declared_owner(
     has_captured_binding: bool8,
     captured_referent_valid: bool8
 ) -> u8
-    reaches none {
-    match owner_is_bounded_owned && owner_qualifications_match_parameter {
+    reaches none
+{
+    let outcome: u8 = match owner_is_bounded_owned && owner_qualifications_match_parameter {
         false -> BYTE_OWNER_HOME_ERR_MALFORMED,
         true ->
             match has_captured_binding {
@@ -857,7 +888,8 @@ public machine classify_lend_declared_owner(
                     },
                 false -> BYTE_OWNER_HOME_FRAME
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `lend_original_byte_owner` (`byte_buffers.rs:853-944`).
@@ -870,8 +902,9 @@ machine scan_original_byte_owner_frames(
     requires count <= candidates.length
     requires index <= count
     terminates by count - index
-    reaches none {
-    match index < count {
+    reaches none
+{
+    let selected_outcome: OriginalByteOwnerHomeResult = match index < count {
         false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
         true -> {
             let cand: ByteOwnerFrameCandidate = candidates[index];
@@ -908,7 +941,8 @@ machine scan_original_byte_owner_frames(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 public machine select_original_byte_owner_home(
@@ -919,8 +953,9 @@ public machine select_original_byte_owner_home(
     candidate_count: u64
 ) -> OriginalByteOwnerHomeResult
     requires candidate_count <= frame_candidates.length
-    reaches none {
-    match owner_is_bounded_owned {
+    reaches none
+{
+    let selected_outcome: OriginalByteOwnerHomeResult = match owner_is_bounded_owned {
         false -> OriginalByteOwnerHomeResult { outcome: BYTE_OWNER_HOME_ERR_MALFORMED, .. },
         true ->
             match in_structural_byte_storage {
@@ -931,7 +966,8 @@ public machine select_original_byte_owner_home(
                     },
                 false -> scan_original_byte_owner_frames(frame_candidates, candidate_count, 0u64, storage_referent_valid)
             }
-    }
+    };
+    selected_outcome
 }
 
 // Mirrors `resolve_shared_owner_binding` (`byte_buffers.rs:946-967`).
@@ -940,7 +976,8 @@ public machine validate_resolve_shared_owner_binding(
     all_parameter_qualifications_present: bool8,
     snapshot_ok: bool8
 ) -> bool8
-    reaches none {
+    reaches none
+{
     value_type_matches_parameter && all_parameter_qualifications_present && snapshot_ok
 }
 
@@ -952,7 +989,8 @@ public machine validate_bounded_owner_snapshot(
     byte_length: u64,
     capacity: u64
 ) -> bool8
-    reaches none {
+    reaches none
+{
     argument_access == BUFFER_ACCESS_SHARED_BORROW && carrier_is_bounded_owned && reborrow_or_field_is_immutable && byte_length <= capacity
 }
 
@@ -961,8 +999,9 @@ public machine classify_shared_boundary_binding_carrier(
     carrier_kind: u8,
     field_is_immutable: bool8
 ) -> u8
-    reaches none {
-    match field_is_immutable {
+    reaches none
+{
+    let outcome: u8 = match field_is_immutable {
         false -> SHARED_CARRIER_ERR_MALFORMED,
         true ->
             match carrier_kind == BYTE_CARRIER_BORROWED_VIEW {
@@ -973,7 +1012,8 @@ public machine classify_shared_boundary_binding_carrier(
                         false -> SHARED_CARRIER_ERR_MALFORMED
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `structural_field_binding_frame` path splitting (`byte_buffers.rs:1064-1092`).
@@ -983,8 +1023,9 @@ public machine parse_structural_field_binding_frame(
 ) -> StructuralFieldFrameParse
     requires path_len <= path.length
     ensures !result.ok || result.prefix_len < path_len
-    reaches none {
-    match path_len == 0u64 {
+    reaches none
+{
+    let outcome: StructuralFieldFrameParse = match path_len == 0u64 {
         true -> StructuralFieldFrameParse { .. },
         false -> {
             let last: BytePathSegment = path[path_len - 1u64];
@@ -1017,5 +1058,6 @@ public machine parse_structural_field_binding_frame(
                 }
             }
         }
-    }
+    };
+    outcome
 }

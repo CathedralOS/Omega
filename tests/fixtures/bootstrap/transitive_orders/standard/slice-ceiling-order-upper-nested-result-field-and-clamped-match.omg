@@ -34,7 +34,7 @@ machine step_outer(masks: @[u64], cur: Inner) -> Outer
     requires cur.pos <= masks.length, masks.length <= 288230376151711743u64
     ensures result.inner.pos <= masks.length
 {
-    match cur.pos < masks.length {
+    transition cur.pos < masks.length {
         true -> Outer { inner: Inner { pos: cur.pos + 1u64 }, tag: masks[cur.pos] },
         false -> Outer { inner: cur, tag: 0u64 }
     }
@@ -66,7 +66,7 @@ machine main() -> u8 {
     let o1: Outer = step_forward(@m[..], c0);
     let o2: Outer = step_forward(@m[..], o1.inner);
     let c: u64 = clamped_two_slices(@m[..], @d[..], 10u64);
-    match (r1 == 71u64) && (o1.tag == 5u64) && (o2.tag == 7u64) && (o2.inner.pos == 2u64) && (c == 2u64) {
+    transition (r1 == 71u64) && (o1.tag == 5u64) && (o2.tag == 7u64) && (o2.inner.pos == 2u64) && (c == 2u64) {
         true -> 42u8,
         false -> 1u8
     }

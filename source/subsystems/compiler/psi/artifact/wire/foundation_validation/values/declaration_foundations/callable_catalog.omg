@@ -48,12 +48,13 @@ machine boundaries(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let row: |access|::BoundaryMachineRow = rows[index];
-            transition {
+            match {
                 !|declarations|::valid_installation_reach(row.requirement_kind, row.service_reach_is_installation_bound, row.fixed_reach_count) -> false,
                 |declarations|::validate_service_owner(known, row.requirement_kind, row.has_owning_service, row.owning_service) != |declarations|::OK -> false,
                 !listed(bytes, known, row.fixed_reach_start, row.fixed_reach_count) || !listed(bytes, known, row.ceiling_start, row.ceiling_count) || !listed(bytes, known, row.synchronous_start, row.synchronous_count) ->
@@ -61,7 +62,8 @@ machine boundaries(
                 _ -> boundaries(bytes, known, rows, index + 1)
             }
         }
-    }
+    };
+    outcome
 
     machine listed(
         bytes: @[u8],
@@ -82,8 +84,9 @@ machine contracts(
     known: @[|services|::ServiceDeclarationRow],
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > callable_contracts.length -> false,
         _ -> {
@@ -101,12 +104,13 @@ machine contracts(
                 count: contract.parameter_order_count,
                 ..
             };
-            transition |foundation|::valid_contract(row, index) && authority(bytes, known, signature, @contract.envelope) {
+            match |foundation|::valid_contract(row, index) && authority(bytes, known, signature, @contract.envelope) {
                 true -> contracts(bytes, names, callable_contracts, known, index),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine envelopes(
@@ -117,8 +121,9 @@ machine envelopes(
     machines: u64,
     count: u64
 ) -> bool8
-    terminates by count {
-    transition {
+    terminates by count
+{
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > machine_envelopes.length -> false,
         _ -> {
@@ -129,14 +134,15 @@ machine envelopes(
                 machine_id: owner,
                 machine_has_declaration: index < machines && index < machine_rows.length && machine_rows[index].body.machine_id == owner && machine_rows[index].contract.has_declaration
             };
-            transition {
+            match {
                 !|foundation|::valid_machine_envelope(row, index) -> false,
                 row.present && (index >= machine_rows.length || !machine_authority(bytes, known, @machine_rows[index].contract, @machine_envelopes[index].envelope)) ->
                     false,
                 _ -> envelopes(bytes, machine_envelopes, machine_rows, known, machines, index)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Both signatures use the same interleaved formal namespace. A named
@@ -187,14 +193,15 @@ machine authority(
     cursor.order.offset = signature.order;
     cursor.scalars.offset = signature.scalars;
     cursor.published.offset = signature.reach;
-    transition {
+    let outcome: bool8 = match {
         !reach_ids(bytes, known, @mutable reach, @mutable cursor.published, signature.named, envelope.service_reach_count) -> false,
         _ -> {
             // The synchronous list immediately follows the published reach.
             cursor.published.offset = cursor.published.offset +| 4;
             entries(bytes, known, signature, @mutable invocations, @mutable cursor, envelope.invocation_count)
         }
-    }
+    };
+    outcome
 }
 
 machine reach_ids(
@@ -205,18 +212,20 @@ machine reach_ids(
     named: bool8,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> true,
         false -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(reach, bytes);
-            transition {
+            match {
                 id.status != |codec|::CODEC_OK || !|declarations|::has_service(known, id.value, 0) -> false,
                 named && !same_service(bytes, published, id.value) -> false,
                 _ -> reach_ids(bytes, known, reach, published, named, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_service(
@@ -236,15 +245,16 @@ machine entries(
     cursor: @mutable InvocationCursor,
     remaining: u64
 ) -> bool8
-    terminates by remaining {
-    transition remaining == 0 {
+    terminates by remaining
+{
+    let outcome: bool8 = match remaining == 0 {
         true -> !signature.named || cursor.services == signature.synchronous,
         false -> {
             let row: |callable|::Invocation = |callable|::read_invocation(reader, bytes);
-            transition {
+            match {
                 row.status != |codec|::CODEC_OK -> false,
                 row.tag == |callable|::CALLABLE_INVOCATION_SERVICE -> {
-                    transition {
+                    match {
                         !|declarations|::has_service(known, row.operand, 0) -> false,
                         signature.named && (cursor.services >= signature.synchronous || !same_service(bytes, @mutable cursor.published, row.operand)) -> false,
                         _ -> {
@@ -260,7 +270,8 @@ machine entries(
                 _ -> entries(bytes, known, signature, reader, cursor, remaining - 1)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Each ordinary invocation advances both cursors once. A structural
@@ -270,14 +281,15 @@ machine parameter(
     cursor: @mutable InvocationCursor,
     skip: u64
 ) -> bool8
-    terminates by skip {
+    terminates by skip
+{
     let kind: |wire|::ReadU8Result = |wire|::read_u8(@mutable cursor.order, bytes);
     cursor.position = cursor.position +| 1;
-    transition {
+    let outcome: bool8 = match {
         kind.status != |codec|::CODEC_OK -> false,
         kind.value == |callable|::PARAMETER_KIND_SCALAR -> {
             let value: |callable|::ScalarDeclaration = |callable|::decode_value_declaration(@mutable cursor.scalars, bytes);
-            transition {
+            match {
                 value.status != |codec|::CODEC_OK -> false,
                 skip == 0 -> value.scalar_type.tag == |places|::SCALAR_CALLABLE,
                 _ -> parameter(bytes, cursor, skip - 1)
@@ -286,7 +298,8 @@ machine parameter(
         kind.value != |callable|::PARAMETER_KIND_STRUCTURAL -> false,
         skip == 0 -> true,
         _ -> parameter(bytes, cursor, skip - 1)
-    }
+    };
+    outcome
 }
 
 machine structural(
@@ -307,7 +320,7 @@ machine descriptors(
     machines: @[|catalog|::MachineEntryRow]
 ) -> bool8 {
     let count: u64 = counts.callable_descriptor_count;
-    transition {
+    let outcome: bool8 = match {
         count == 0 -> true,
         count > callable_descriptors.length || counts.machine_count > machines.length || counts.callable_contract_count > callable_contracts.length -> false,
         _ -> {
@@ -315,7 +328,8 @@ machine descriptors(
             let total: u64 = goal_count(rows, @callable_contracts[..counts.callable_contract_count], @machines[..counts.machine_count], 0, 0);
             total != 0 && total <= bytes.length / 8 && unique_obligations(bytes, rows, total, 0)
         }
-    }
+    };
+    outcome
 }
 
 machine goal_count(
@@ -326,13 +340,14 @@ machine goal_count(
     total: u64
 ) -> u64
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: u64 = match {
         index == rows.length -> total,
         _ -> {
             let row: |callable|::MachineDescriptorRow = rows[index];
             let target: u64 = |catalog|::retained_machine_index(machines, row.machine_id);
-            transition {
+            match {
                 row.descriptor_id != index + 1 || row.contract_id == 0 || row.contract_id > contracts.length || row.machine_id == 0 || target >= machines.length ->
                     0,
                 !matches_contract(row, contracts[row.contract_id - 1], @machines[target].contract) -> 0,
@@ -340,7 +355,8 @@ machine goal_count(
                 _ -> goal_count(rows, contracts, machines, index + 1, total + row.refinement_obligation_count)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine matches_contract(
@@ -372,15 +388,17 @@ machine unique_obligations(
     skip: u64
 ) -> bool8
     requires skip <= total
-    terminates by total - skip {
+    terminates by total - skip
+{
     mutable ids: RetainedIds;
     ids.count = 0;
-    transition {
+    let outcome: bool8 = match {
         !retain_rows(bytes, rows, 0, skip, @mutable ids) -> false,
         ids.count < ids.entries.length -> |identities|::order_unique_identities(@mutable ids.entries[..ids.count]) == |identities|::ERR_OK,
         total - skip <= ids.entries.length -> true,
         _ -> unique_obligations(bytes, rows, total, skip + ids.entries.length)
-    }
+    };
+    outcome
 }
 
 machine retain_rows(
@@ -391,18 +409,19 @@ machine retain_rows(
     ids: @mutable RetainedIds
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match {
         index == rows.length -> true,
         _ -> {
             let row: |callable|::MachineDescriptorRow = rows[index];
             let total_count: u64 = row.refinement_obligation_count;
-            transition {
+            match {
                 skip >= total_count -> retain_rows(bytes, rows, index + 1, skip - total_count, ids),
                 _ -> {
                     mutable reader: |wire|::WireReader = |wire|::WireReader { offset: row.refinement_obligations_start };
                     let count: |wire|::ReadU64Result = |wire|::read_bounded_count(@mutable reader, bytes, 8);
-                    transition {
+                    match {
                         count.status != |codec|::CODEC_OK || count.value != total_count -> false,
                         !retain_ids(@mutable reader, bytes, total_count, skip, ids) -> false,
                         _ -> retain_rows(bytes, rows, index + 1, 0, ids)
@@ -410,7 +429,8 @@ machine retain_rows(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retain_ids(
@@ -420,19 +440,21 @@ machine retain_ids(
     skip: u64,
     ids: @mutable RetainedIds
 ) -> bool8
-    terminates by remaining {
-    transition {
+    terminates by remaining
+{
+    let outcome: bool8 = match {
         remaining == 0 -> true,
         _ -> {
             let id: |wire|::ReadU64Result = |wire|::read_id(reader, bytes);
-            transition {
+            match {
                 id.status != |codec|::CODEC_OK -> false,
                 skip > 0 -> retain_ids(reader, bytes, remaining - 1, skip - 1, ids),
                 !insert(ids, id.value) -> false,
                 _ -> retain_ids(reader, bytes, remaining - 1, 0, ids)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Once full, the ordered window remains fixed for the rest of this pass.
@@ -441,12 +463,13 @@ machine insert(
     id: u64
 ) -> bool8 {
     let count: u64 = ids.count;
-    transition {
+    let outcome: bool8 = match {
         count >= ids.entries.length -> |identities|::bsearch_u64(@ids.entries[..], id, 0, ids.entries.length) == ids.entries.length,
         _ -> {
             ids.entries[count] = id;
             ids.count = count + 1;
             ids.count < ids.entries.length || |identities|::order_unique_identities(@mutable ids.entries[..]) == |identities|::ERR_OK
         }
-    }
+    };
+    outcome
 }

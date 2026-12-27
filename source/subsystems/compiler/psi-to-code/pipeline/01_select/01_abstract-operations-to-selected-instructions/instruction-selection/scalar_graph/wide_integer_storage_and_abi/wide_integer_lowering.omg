@@ -333,13 +333,13 @@ machine fail_wide(
             state.error_code = code;
         },
         false -> {}
-    }
+    };
 }
 
 machine is_policy_checked(
     policy: WidePolicy
 ) -> bool8 {
-    match policy {
+    transition policy {
         WidePolicy::Saturating -> true,
         WidePolicy::Trapping -> true,
         WidePolicy::Exact -> false,
@@ -350,7 +350,7 @@ machine is_policy_checked(
 machine is_policy_trapping(
     policy: WidePolicy
 ) -> bool8 {
-    match policy {
+    transition policy {
         WidePolicy::Trapping -> true,
         WidePolicy::Exact -> false,
         WidePolicy::Wrapping -> false,
@@ -361,7 +361,7 @@ machine is_policy_trapping(
 machine is_policy_saturating(
     policy: WidePolicy
 ) -> bool8 {
-    match policy {
+    transition policy {
         WidePolicy::Saturating -> true,
         WidePolicy::Exact -> false,
         WidePolicy::Wrapping -> false,
@@ -372,7 +372,7 @@ machine is_policy_saturating(
 machine is_policy_exact(
     policy: WidePolicy
 ) -> bool8 {
-    match policy {
+    transition policy {
         WidePolicy::Exact -> true,
         WidePolicy::Wrapping -> false,
         WidePolicy::Saturating -> false,
@@ -383,7 +383,7 @@ machine is_policy_exact(
 machine is_policy_wrapping(
     policy: WidePolicy
 ) -> bool8 {
-    match policy {
+    transition policy {
         WidePolicy::Wrapping -> true,
         WidePolicy::Exact -> false,
         WidePolicy::Saturating -> false,
@@ -394,7 +394,7 @@ machine is_policy_wrapping(
 machine is_arch_x86_64(
     arch: WideArch
 ) -> bool8 {
-    match arch {
+    transition arch {
         WideArch::X86_64 -> true,
         WideArch::Aarch64 -> false
     }
@@ -403,7 +403,7 @@ machine is_arch_x86_64(
 machine is_power_of_two(
     value: u64
 ) -> bool8 {
-    match value == 0u64 {
+    transition value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
     }
@@ -412,20 +412,21 @@ machine is_power_of_two(
 machine mask_low_bits(
     bits: u64
 ) -> u64 {
-    match bits == 0u64 {
+    let outcome: u64 = match bits == 0u64 {
         true -> 0u64,
         false ->
             match bits >= 64u64 {
                 true -> U64_MAX,
                 false -> (1u64 << bits) - 1u64
             }
-    }
+    };
+    outcome
 }
 
 machine signed_min_top_word(
     top_bit_count: u64
 ) -> u64 {
-    match top_bit_count == 0u64 {
+    let outcome: u64 = match top_bit_count == 0u64 {
         true -> I64_MIN_U64,
         false ->
             match top_bit_count < 64u64 {
@@ -435,33 +436,36 @@ machine signed_min_top_word(
                 },
                 false -> I64_MIN_U64
             }
-    }
+    };
+    outcome
 }
 
 machine signed_max_top_word(
     top_bit_count: u64
 ) -> u64 {
-    match top_bit_count == 0u64 {
+    let outcome: u64 = match top_bit_count == 0u64 {
         true -> I64_MAX_U64,
         false ->
             match top_bit_count < 64u64 {
                 true -> (1u64 << (top_bit_count - 1u64)) - 1u64,
                 false -> I64_MAX_U64
             }
-    }
+    };
+    outcome
 }
 
 machine signed_limit_top_word(
     top_bit_count: u64
 ) -> u64 {
-    match top_bit_count == 0u64 {
+    let outcome: u64 = match top_bit_count == 0u64 {
         true -> I64_MIN_U64,
         false ->
             match top_bit_count < 64u64 {
                 true -> 1u64 << (top_bit_count - 1u64),
                 false -> I64_MIN_U64
             }
-    }
+    };
+    outcome
 }
 
 machine push_inst(
@@ -498,7 +502,7 @@ machine push_inst(
                 }
             }
         }
-    }
+    };
 }
 
 machine alloc_reg_kind(
@@ -508,7 +512,7 @@ machine alloc_reg_kind(
     fixed_view: u64,
     tag: u64
 ) -> u64 {
-    match !state.ok {
+    let outcome: u64 = match !state.ok {
         true -> 0u64,
         false -> {
             let reg_index: u64 = state.reg_len;
@@ -526,7 +530,8 @@ machine alloc_reg_kind(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine alloc_u64_reg(
@@ -565,7 +570,7 @@ machine slot_kind_equals(
     left: WideSlotKind,
     right: WideSlotKind
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         WideSlotKind::WideScalar ->
             match right {
                 WideSlotKind::WideScalar -> true,
@@ -594,7 +599,8 @@ machine slot_kind_equals(
                 WideSlotKind::WideScratch -> false,
                 WideSlotKind::OutgoingArg -> false
             }
-    }
+    };
+    outcome
 }
 
 machine find_frame_slot_id(
@@ -607,8 +613,9 @@ machine find_frame_slot_id(
 ) -> u64
     requires slot_len <= slots.length
     requires slot_index <= slot_len
-    terminates by slot_len - slot_index {
-    match slot_index >= slot_len {
+    terminates by slot_len - slot_index
+{
+    let outcome: u64 = match slot_index >= slot_len {
         true -> 0u64,
         false -> {
             let entry: WideFrameSlot = slots[slot_index];
@@ -617,7 +624,8 @@ machine find_frame_slot_id(
                 false -> find_frame_slot_id(slots, slot_len, slot_index + 1u64, kind, owner_id, sub_index)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine ensure_frame_slot(
@@ -631,7 +639,7 @@ machine ensure_frame_slot(
     abi_offset: u64,
     deduplicate: bool8
 ) -> u64 {
-    match !state.ok {
+    let outcome: u64 = match !state.ok {
         true -> 0u64,
         false -> {
             let slot_count: u64 = state.slot_len;
@@ -678,7 +686,8 @@ machine ensure_frame_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ensure_wide_scalar_slot(
@@ -939,8 +948,9 @@ machine find_wide_def_entry(
 ) -> WideDefLookup
     requires def_count <= defs.length
     requires def_index <= def_count
-    terminates by def_count - def_index {
-    match def_index >= def_count {
+    terminates by def_count - def_index
+{
+    let outcome: WideDefLookup = match def_index >= def_count {
         true -> WideDefLookup { found: false, slot_id: 0u64, bit_width: 0u64, signed: false },
         false -> {
             let entry: WideDef = defs[def_index];
@@ -954,7 +964,8 @@ machine find_wide_def_entry(
                 false -> find_wide_def_entry(defs, def_count, def_index + 1u64, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_wide_def(
@@ -962,7 +973,7 @@ public machine resolve_wide_def(
     wide_defs: @[WideDef],
     value_id: u64
 ) -> WideDefLookup {
-    match state.wide_def_len <= wide_defs.length {
+    transition state.wide_def_len <= wide_defs.length {
         false -> WideDefLookup { found: false, slot_id: 0u64, bit_width: 0u64, signed: false },
         true -> find_wide_def_entry(wide_defs, state.wide_def_len, 0u64, value_id)
     }
@@ -976,8 +987,9 @@ machine find_narrow_def_entry(
 ) -> NarrowDefLookup
     requires def_count <= defs.length
     requires def_index <= def_count
-    terminates by def_count - def_index {
-    match def_index >= def_count {
+    terminates by def_count - def_index
+{
+    let outcome: NarrowDefLookup = match def_index >= def_count {
         true -> NarrowDefLookup { found: false, reg: 0u64, bit_width: 0u64, signed: false },
         false -> {
             let entry: NarrowDef = defs[def_index];
@@ -991,7 +1003,8 @@ machine find_narrow_def_entry(
                 false -> find_narrow_def_entry(defs, def_count, def_index + 1u64, value_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resolve_narrow_def(
@@ -999,7 +1012,7 @@ public machine resolve_narrow_def(
     narrow_defs: @[NarrowDef],
     value_id: u64
 ) -> NarrowDefLookup {
-    match state.narrow_def_len <= narrow_defs.length {
+    transition state.narrow_def_len <= narrow_defs.length {
         false -> NarrowDefLookup { found: false, reg: 0u64, bit_width: 0u64, signed: false },
         true -> find_narrow_def_entry(narrow_defs, state.narrow_def_len, 0u64, value_id)
     }
@@ -1032,7 +1045,7 @@ public machine push_wide_def(
                 }
             }
         }
-    }
+    };
 }
 
 public machine push_narrow_def(
@@ -1062,7 +1075,7 @@ public machine push_narrow_def(
                 }
             }
         }
-    }
+    };
 }
 
 machine find_pair_entry(
@@ -1074,8 +1087,9 @@ machine find_pair_entry(
 ) -> PairLookup
     requires pair_count <= pairs.length
     requires pair_index <= pair_count
-    terminates by pair_count - pair_index {
-    match pair_index >= pair_count {
+    terminates by pair_count - pair_index
+{
+    let outcome: PairLookup = match pair_index >= pair_count {
         true -> PairLookup {
                 found: false,
                 lo_reg: 0u64,
@@ -1094,7 +1108,8 @@ machine find_pair_entry(
                 false -> find_pair_entry(pairs, pair_count, pair_index + 1u64, value_id, open_block)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine lookup_pair(
@@ -1102,7 +1117,7 @@ machine lookup_pair(
     pairs: @[WidePairEntry],
     value_id: u64
 ) -> PairLookup {
-    match state.pair_len <= pairs.length {
+    transition state.pair_len <= pairs.length {
         false -> PairLookup {
                 found: false,
                 lo_reg: 0u64,
@@ -1139,7 +1154,7 @@ machine remember_pair(
                 }
             }
         }
-    }
+    };
 }
 
 machine emit_pair_input(
@@ -1151,14 +1166,15 @@ machine emit_pair_input(
     slot_ptr: u64
 ) -> RegPair {
     let found: PairLookup = lookup_pair(state, pairs, value_id);
-    match found.found {
+    let outcome: RegPair = match found.found {
         true -> RegPair { low_reg: found.lo_reg, high_reg: found.hi_reg },
         false -> {
             let low_reg: u64 = emit_load_u64(state, insts, registers, slot_ptr, 0u64);
             let high_reg: u64 = emit_load_u64(state, insts, registers, slot_ptr, 8u64);
             RegPair { low_reg: low_reg, high_reg: high_reg }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_pair_output(
@@ -1194,7 +1210,7 @@ public machine emit_marshal_wide_call_argument(
     out_regs: @mutable [u64]
 ) -> u64 {
     let found: WideDefLookup = resolve_wide_def(state, wide_defs, value_id);
-    match !found.found || locations.length == 0u64 {
+    let outcome: u64 = match !found.found || locations.length == 0u64 {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
             0u64
@@ -1414,7 +1430,8 @@ public machine emit_marshal_wide_call_argument(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_wide_add_sub(
@@ -1432,7 +1449,7 @@ public machine emit_wide_add_sub(
 ) -> bool8 {
     let left_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let right_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
-    match !left_def.found || !right_def.found {
+    let outcome: bool8 = match !left_def.found || !right_def.found {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
             false
@@ -1587,7 +1604,8 @@ public machine emit_wide_add_sub(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_wide_multiply(
@@ -1604,7 +1622,7 @@ public machine emit_wide_multiply(
 ) -> bool8 {
     let left_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let right_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
-    match !left_def.found || !right_def.found {
+    let outcome: bool8 = match !left_def.found || !right_def.found {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
             false
@@ -2002,7 +2020,8 @@ public machine emit_wide_multiply(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_prepare_shift_count(
@@ -2016,7 +2035,7 @@ machine emit_prepare_shift_count(
     width: u64,
     policy: WidePolicy
 ) -> u64 {
-    match width < 65u64 || width > 4096u64 {
+    let outcome: u64 = match width < 65u64 || width > 4096u64 {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
             0u64
@@ -2256,7 +2275,8 @@ machine emit_prepare_shift_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_wide_convert_with_policy(
@@ -2271,7 +2291,7 @@ public machine emit_wide_convert_with_policy(
     policy: WidePolicy,
     result_spec: WideResultSpec
 ) -> bool8 {
-    match !result_spec.is_fixed_int || result_spec.bit_width == 0u64 || result_spec.bit_width > 4096u64 {
+    let outcome: bool8 = match !result_spec.is_fixed_int || result_spec.bit_width == 0u64 || result_spec.bit_width > 4096u64 {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
             false
@@ -2652,7 +2672,8 @@ public machine emit_wide_convert_with_policy(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -2671,7 +2692,7 @@ public machine try_emit_wide_integer(
     result_spec: WideResultSpec
 ) -> WideDispatchResult {
     let result_is_wide: bool8 = |wide_abi|::is_wide_integer(result_spec.is_fixed_int, result_spec.bit_width);
-    match operation {
+    let outcome: WideDispatchResult = match operation {
         WideOpKind::Compare { predicate, left, right } -> {
             let left_wide: WideDefLookup = resolve_wide_def(state, wide_defs, left);
             let right_wide: WideDefLookup = resolve_wide_def(state, wide_defs, right);
@@ -2830,5 +2851,6 @@ public machine try_emit_wide_integer(
                     WideDispatchResult { handled: true, ok: state.ok, error_code: state.error_code }
                 }
             }
-    }
+    };
+    outcome
 }

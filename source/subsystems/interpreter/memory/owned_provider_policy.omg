@@ -123,8 +123,9 @@ public machine validate_load_provider_admission(
     expected_requirement_id: u64,
     expected_target_profile: u8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         !request.verified_component_admitted || !request.policy_admits_imports -> PROVIDER_LOAD_ERR_UNVERIFIED_COMPONENT,
         request.description_image_digest == 0u64 || request.description_image_digest != request.actual_image_digest -> {
             PROVIDER_LOAD_ERR_IMAGE_BINDING_MISMATCH
@@ -141,7 +142,8 @@ public machine validate_load_provider_admission(
                 false -> PROVIDER_LOAD_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_load_provider_policy(
@@ -149,8 +151,9 @@ public machine validate_load_provider_policy(
     expected_requirement_id: u64,
     expected_target_profile: u8
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         policy_input.construction_origin != PROVIDER_ORIGIN_LOAD_PROVIDER -> PROVIDER_LOAD_ERR_FORGED_CONSTRUCTION_ORIGIN,
         !policy_input.requirement_closed_materializable -> PROVIDER_LOAD_ERR_REQUIREMENT_NOT_MATERIALIZABLE,
         !policy_input.staged_resources_accounted -> PROVIDER_LOAD_ERR_UNACCOUNTED_STAGED_RESOURCES,
@@ -162,14 +165,16 @@ public machine validate_load_provider_policy(
             PROVIDER_LOAD_ERR_RESOURCE_PROVISION_EXCEEDED
         },
         _ -> validate_load_provider_admission(policy_input.request, expected_requirement_id, expected_target_profile)
-    }
+    };
+    outcome
 }
 
 public machine validate_owned_provider_carrier(
     carrier: OwnedProviderCarrierCheck
 ) -> u8
-    reaches none {
-    match {
+    reaches none
+{
+    let outcome: u8 = match {
         carrier.sealed_intrinsic_tag != SI_TAG_OWNED_PROVIDER_DATA -> PROVIDER_CARRIER_ERR_NOT_OWNED_PROVIDER_INTRINSIC,
         carrier.is_copyable -> PROVIDER_CARRIER_ERR_COPY_FORBIDDEN,
         carrier.is_zero_provisioned -> PROVIDER_CARRIER_ERR_ZERO_INIT_FORBIDDEN,
@@ -181,13 +186,15 @@ public machine validate_owned_provider_carrier(
                 false -> PROVIDER_CARRIER_OK
             }
         }
-    }
+    };
+    outcome
 }
 
 machine provider_has_active_loans(
     state: OwnedProviderCustodyState
 ) -> bool8
-    reaches none {
+    reaches none
+{
     state.active_borrow_loans > 0u64 || state.active_extracted_callable_loans > 0u64
 }
 
@@ -195,8 +202,9 @@ public machine validate_owned_provider_custody_op(
     state: OwnedProviderCustodyState,
     operation: u8
 ) -> u8
-    reaches none {
-    match operation {
+    reaches none
+{
+    let outcome: u8 = match operation {
         0u8 -> {
             match state.installed_era_pin == 0u64 {
                 true -> PROVIDER_CUSTODY_ERR_MISSING_ERA_PIN,
@@ -272,5 +280,6 @@ public machine validate_owned_provider_custody_op(
             }
         },
         _ -> PROVIDER_CUSTODY_ERR_UNKNOWN_OPERATION
-    }
+    };
+    outcome
 }

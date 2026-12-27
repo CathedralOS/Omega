@@ -7,7 +7,7 @@ use {stage05_requirement_applications_and_policy}/policy.omg as s5_policy;
 public machine opcode(
     operator: |exprs|::BinaryOperator
 ) -> u8 {
-    match operator {
+    transition operator {
         |exprs|::BinaryOperator::Add -> |lpir|::OP_ADD,
         |exprs|::BinaryOperator::Subtract -> |lpir|::OP_SUB,
         |exprs|::BinaryOperator::Multiply -> |lpir|::OP_MUL,
@@ -34,7 +34,7 @@ public machine opcode(
 public machine written_suffix(
     domain: u8
 ) -> u64 {
-    match {
+    transition {
         domain == |numeric|::ARITH_EXACT -> |s5_policy|::classify_suffix(0),
         domain == |numeric|::ARITH_WRAPPING -> |s5_policy|::classify_suffix(1),
         domain == |numeric|::ARITH_SATURATING -> |s5_policy|::classify_suffix(2),

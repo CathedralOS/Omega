@@ -154,12 +154,13 @@ machine sub_sat_u64(
     minuend: u64,
     subtrahend: u64
 ) -> u64 {
-    transition minuend >= subtrahend {
+    let outcome: u64 = match minuend >= subtrahend {
         true -> {
             minuend - subtrahend
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 public machine default_limits(
@@ -202,7 +203,7 @@ public machine reader_init(
     output: @mutable RecoveryReader
 ) -> u64 {
     let bounded: RecoveryLimits = bound_limits(limits);
-    transition input_length > bounded.maximum_bytes {
+    let outcome: u64 = match input_length > bounded.maximum_bytes {
         true -> ERR_INPUT_TOO_LARGE,
         false -> {
             output.cursor = 0;
@@ -213,7 +214,8 @@ public machine reader_init(
             output.depth = 0;
             ERR_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_finish(
@@ -238,26 +240,28 @@ public machine reader_elements(
     reader: @mutable RecoveryReader,
     count: u64
 ) -> u64 {
-    transition count > reader.remaining_elements {
+    let outcome: u64 = match count > reader.remaining_elements {
         true -> ERR_ELEMENT_LIMIT_EXCEEDED,
         false -> {
             reader.remaining_elements = reader.remaining_elements - count;
             ERR_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_allocate(
     reader: @mutable RecoveryReader,
     bytes: u64
 ) -> u64 {
-    transition bytes > reader.remaining_owned_bytes {
+    let outcome: u64 = match bytes > reader.remaining_owned_bytes {
         true -> ERR_ALLOCATION_LIMIT_EXCEEDED,
         false -> {
             reader.remaining_owned_bytes = reader.remaining_owned_bytes - bytes;
             ERR_OK
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_canonical_scratch(
@@ -271,11 +275,11 @@ public machine reader_take(
     reader: @mutable RecoveryReader,
     length: u64
 ) -> SliceResult {
-    transition reader.cursor > reader.input_len {
+    let outcome: SliceResult = match reader.cursor > reader.input_len {
         true -> SliceResult { status: ERR_UNEXPECTED_END, start: 0, end: 0 },
         false -> {
             let remaining_bytes: u64 = reader.input_len - reader.cursor;
-            transition length > remaining_bytes {
+            match length > remaining_bytes {
                 true -> SliceResult { status: ERR_UNEXPECTED_END, start: 0, end: 0 },
                 false -> {
                     let start: u64 = reader.cursor;
@@ -285,7 +289,8 @@ public machine reader_take(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slices_equal_exact(
@@ -294,16 +299,18 @@ machine slices_equal_exact(
     byte_index: u64
 ) -> bool8
     requires left_slice.length == right_slice.length, byte_index <= left_slice.length
-    terminates by left_slice.length - byte_index {
-    transition byte_index < left_slice.length {
+    terminates by left_slice.length - byte_index
+{
+    let outcome: bool8 = match byte_index < left_slice.length {
         true -> {
-            transition left_slice[byte_index] == right_slice[byte_index] {
+            match left_slice[byte_index] == right_slice[byte_index] {
                 true -> slices_equal_exact(left_slice, right_slice, byte_index + 1),
                 false -> false
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine reader_literal(
@@ -312,13 +319,13 @@ public machine reader_literal(
     expected: @[u8]
 ) -> u64 {
     let taken: SliceResult = reader_take(reader, expected.length);
-    transition taken.status != ERR_OK {
+    let outcome: u64 = match taken.status != ERR_OK {
         true -> taken.status,
         false -> {
-            transition taken.start <= taken.end && taken.end <= buffer.length {
+            match taken.start <= taken.end && taken.end <= buffer.length {
                 true -> {
                     let slice: @[u8] = @buffer[taken.start..taken.end];
-                    transition slice.length == expected.length {
+                    match slice.length == expected.length {
                         true -> {
                             match slices_equal_exact(slice, expected, 0) {
                                 true -> ERR_OK,
@@ -331,21 +338,23 @@ public machine reader_literal(
                 false -> ERR_UNEXPECTED_END
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_byte(
     reader: @mutable RecoveryReader,
     buffer: @[u8]
 ) -> U64Result {
-    transition reader.cursor < reader.input_len && reader.cursor < buffer.length {
+    let outcome: U64Result = match reader.cursor < reader.input_len && reader.cursor < buffer.length {
         true -> {
             let byte_value: u64 = buffer[reader.cursor] as u64;
             reader.cursor = reader.cursor + 1;
             U64Result { status: ERR_OK, value: byte_value }
         },
         false -> U64Result { status: ERR_UNEXPECTED_END, value: 0 }
-    }
+    };
+    outcome
 }
 
 public machine reader_u16(
@@ -353,13 +362,13 @@ public machine reader_u16(
     buffer: @[u8]
 ) -> U64Result {
     let taken: SliceResult = reader_take(reader, 2);
-    transition taken.status != ERR_OK {
+    let outcome: U64Result = match taken.status != ERR_OK {
         true -> U64Result { status: taken.status, value: 0 },
         false -> {
-            transition taken.start <= taken.end && taken.end <= buffer.length {
+            match taken.start <= taken.end && taken.end <= buffer.length {
                 true -> {
                     let span_result: @[u8] = @buffer[taken.start..taken.end];
-                    transition span_result.length == 2 {
+                    match span_result.length == 2 {
                         true -> {
                             let byte_0: u64 = span_result[0] as u64;
                             let byte_1: u64 = span_result[1] as u64;
@@ -371,7 +380,8 @@ public machine reader_u16(
                 false -> U64Result { status: ERR_UNEXPECTED_END, value: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_u32(
@@ -379,13 +389,13 @@ public machine reader_u32(
     buffer: @[u8]
 ) -> U64Result {
     let taken: SliceResult = reader_take(reader, 4);
-    transition taken.status != ERR_OK {
+    let outcome: U64Result = match taken.status != ERR_OK {
         true -> U64Result { status: taken.status, value: 0 },
         false -> {
-            transition taken.start <= taken.end && taken.end <= buffer.length {
+            match taken.start <= taken.end && taken.end <= buffer.length {
                 true -> {
                     let span_result: @[u8] = @buffer[taken.start..taken.end];
-                    transition span_result.length == 4 {
+                    match span_result.length == 4 {
                         true -> {
                             let byte_0: u64 = span_result[0] as u64;
                             let byte_1: u64 = span_result[1] as u64;
@@ -401,7 +411,8 @@ public machine reader_u32(
                 false -> U64Result { status: ERR_UNEXPECTED_END, value: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_u64(
@@ -409,13 +420,13 @@ public machine reader_u64(
     buffer: @[u8]
 ) -> U64Result {
     let taken: SliceResult = reader_take(reader, 8);
-    transition taken.status != ERR_OK {
+    let outcome: U64Result = match taken.status != ERR_OK {
         true -> U64Result { status: taken.status, value: 0 },
         false -> {
-            transition taken.start <= taken.end && taken.end <= buffer.length {
+            match taken.start <= taken.end && taken.end <= buffer.length {
                 true -> {
                     let span_result: @[u8] = @buffer[taken.start..taken.end];
-                    transition span_result.length == 8 {
+                    match span_result.length == 8 {
                         true -> {
                             let byte_0: u64 = span_result[0] as u64;
                             let byte_1: u64 = span_result[1] as u64;
@@ -435,7 +446,8 @@ public machine reader_u64(
                 false -> U64Result { status: ERR_UNEXPECTED_END, value: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_boolean(
@@ -443,20 +455,21 @@ public machine reader_boolean(
     buffer: @[u8]
 ) -> BoolResult {
     let read_result: U64Result = reader_byte(reader, buffer);
-    transition read_result.status != ERR_OK {
+    let outcome: BoolResult = match read_result.status != ERR_OK {
         true -> BoolResult { status: read_result.status, value: false },
         false -> {
-            transition read_result.value == 0 {
+            match read_result.value == 0 {
                 true -> BoolResult { status: ERR_OK, value: false },
                 false -> {
-                    transition read_result.value == 1 {
+                    match read_result.value == 1 {
                         true -> BoolResult { status: ERR_OK, value: true },
                         false -> BoolResult { status: ERR_INVALID_TAG, value: false }
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_take_field(
@@ -464,15 +477,16 @@ public machine reader_take_field(
     buffer: @[u8]
 ) -> SliceResult {
     let length_result: U64Result = reader_u64(reader, buffer);
-    transition length_result.status != ERR_OK {
+    let outcome: SliceResult = match length_result.status != ERR_OK {
         true -> SliceResult { status: length_result.status, start: 0, end: 0 },
         false -> {
-            transition length_result.value > reader.limits.maximum_field_bytes {
+            match length_result.value > reader.limits.maximum_field_bytes {
                 true -> SliceResult { status: ERR_FIELD_TOO_LARGE, start: 0, end: 0 },
                 false -> reader_take(reader, length_result.value)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_sequence_header(
@@ -496,18 +510,20 @@ public machine reader_sequence_header(
         min_encoded_bytes: u64,
         elem_size: u64
     ) -> U64Result
-        requires min_encoded_bytes > 0 {
+        requires min_encoded_bytes > 0
+    {
         let element_status: u64 = reader_elements(reader, count);
-        transition element_status != ERR_OK {
+        let outcome: U64Result = match element_status != ERR_OK {
             true -> U64Result { status: element_status, value: 0 },
             false -> {
                 let remaining_bytes: u64 = sub_sat_u64(reader.input_len, reader.cursor);
-                transition count > remaining_bytes / min_encoded_bytes {
+                match count > remaining_bytes / min_encoded_bytes {
                     true -> U64Result { status: ERR_UNEXPECTED_END, value: 0 },
                     false -> allocate_elements(reader, count, elem_size)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine allocate_elements(
@@ -515,11 +531,11 @@ public machine reader_sequence_header(
         count: u64,
         elem_size: u64
     ) -> U64Result {
-        transition elem_size == 0 {
+        let outcome: U64Result = match elem_size == 0 {
             true -> U64Result { status: ERR_OK, value: count },
             false -> {
                 let max_count: u64 = U64_MAX_VAL / elem_size;
-                transition {
+                match {
                     count > max_count -> U64Result { status: ERR_LENGTH_OVERFLOW, value: 0 },
                     count <= DEFAULT_MAX_SEQUENCE_ELEMENTS && elem_size <= DEFAULT_MAX_OWNED_BYTES -> {
                         let allocation_status: u64 = reader_allocate(reader, count * elem_size);
@@ -531,18 +547,19 @@ public machine reader_sequence_header(
                     _ -> U64Result { status: ERR_ALLOCATION_LIMIT_EXCEEDED, value: 0 }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
 public machine reader_nested_enter(
     reader: @mutable RecoveryReader
 ) -> u64 {
-    transition reader.depth >= reader.limits.maximum_depth {
+    let outcome: u64 = match reader.depth >= reader.limits.maximum_depth {
         true -> ERR_NESTING_LIMIT_EXCEEDED,
         false -> {
             let elem_status: u64 = reader_elements(reader, 1);
-            transition elem_status != ERR_OK {
+            match elem_status != ERR_OK {
                 true -> elem_status,
                 false -> {
                     reader.depth = reader.depth + 1;
@@ -550,19 +567,21 @@ public machine reader_nested_enter(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine reader_nested_exit(
     reader: @mutable RecoveryReader
 ) -> u64 {
-    transition reader.depth == 0 {
+    let outcome: u64 = match reader.depth == 0 {
         true -> ERR_INVALID_VALUE,
         false -> {
             reader.depth = reader.depth - 1;
             ERR_OK
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -575,14 +594,16 @@ machine copy_digest_slice(
     byte_index: u64
 ) -> u64
     requires digest_source.length == 32, byte_index <= 32
-    terminates by 32 - byte_index {
-    transition byte_index < 32 {
+    terminates by 32 - byte_index
+{
+    let outcome: u64 = match byte_index < 32 {
         true -> {
             output[byte_index] = digest_source[byte_index];
             copy_digest_slice(digest_source, output, byte_index + 1)
         },
         false -> 0
-    }
+    };
+    outcome
 }
 
 machine digest_is_nonzero(
@@ -590,16 +611,18 @@ machine digest_is_nonzero(
     byte_index: u64
 ) -> bool8
     requires digest_bytes.length == 32, byte_index <= 32
-    terminates by 32 - byte_index {
-    transition byte_index < 32 {
+    terminates by 32 - byte_index
+{
+    let outcome: bool8 = match byte_index < 32 {
         true -> {
-            transition digest_bytes[byte_index] != 0 {
+            match digest_bytes[byte_index] != 0 {
                 true -> true,
                 false -> digest_is_nonzero(digest_bytes, byte_index + 1)
             }
         },
         false -> false
-    }
+    };
+    outcome
 }
 
 machine nominal_owner_error(
@@ -613,28 +636,29 @@ public machine read_nominal_owner(
     reader: @mutable RecoveryReader,
     buffer: @[u8]
 ) -> OwnerResult {
-    transition tag != OWNER_PACKAGE && tag != OWNER_TOOLCHAIN_SOURCE {
+    let outcome: OwnerResult = match tag != OWNER_PACKAGE && tag != OWNER_TOOLCHAIN_SOURCE {
         true -> nominal_owner_error(ERR_INVALID_IDENTITY),
         false -> {
             let taken: SliceResult = reader_take(reader, 32);
-            transition taken.status != ERR_OK {
+            match taken.status != ERR_OK {
                 true -> nominal_owner_error(taken.status),
                 false -> {
-                    transition taken.start <= taken.end && taken.end <= buffer.length {
+                    match taken.start <= taken.end && taken.end <= buffer.length {
                         true -> owner_from_digest(tag, @buffer[taken.start..taken.end]),
                         false -> nominal_owner_error(ERR_UNEXPECTED_END)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     // A package digest must be nonzero; a toolchain source digest may be zero.
     machine owner_from_digest(
         tag: u64,
         digest_bytes: @[u8]
     ) -> OwnerResult {
-        transition digest_bytes.length == 32 {
+        let outcome: OwnerResult = match digest_bytes.length == 32 {
             false -> nominal_owner_error(ERR_UNEXPECTED_END),
             true -> {
                 mutable owner_digest: [u8; 32] = empty_digest();
@@ -650,7 +674,8 @@ public machine read_nominal_owner(
                     _ -> nominal_owner_error(ERR_INVALID_IDENTITY)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -680,7 +705,7 @@ machine is_utf8_second_byte(
     lead_byte: u8,
     second_byte: u8
 ) -> bool8 {
-    match {
+    transition {
         lead_byte == 224 -> second_byte >= 160 && second_byte <= 191,
         lead_byte == 237 -> second_byte >= 128 && second_byte <= 159,
         lead_byte == 240 -> second_byte >= 144 && second_byte <= 191,
@@ -693,8 +718,9 @@ machine is_utf8_second_byte(
 machine utf8_sequence_length(
     remaining_bytes: @[u8]
 ) -> u64
-    ensures result <= remaining_bytes.length {
-    transition {
+    ensures result <= remaining_bytes.length
+{
+    let outcome: u64 = match {
         remaining_bytes.length == 0 -> 0,
         remaining_bytes[0] <= 127 -> 1,
         remaining_bytes.length < 2 -> 0,
@@ -708,7 +734,8 @@ machine utf8_sequence_length(
         remaining_bytes.length < 4 || !is_utf8_continuation_byte(remaining_bytes[3]) -> 0,
         remaining_bytes[0] >= 240 && remaining_bytes[0] <= 244 -> 4,
         _ -> 0
-    }
+    };
+    outcome
 }
 
 machine is_valid_utf8_slice_at(
@@ -716,18 +743,20 @@ machine is_valid_utf8_slice_at(
     byte_index: u64
 ) -> bool8
     requires byte_index <= span_result.length
-    terminates by span_result.length - byte_index {
-    transition byte_index < span_result.length {
+    terminates by span_result.length - byte_index
+{
+    let outcome: bool8 = match byte_index < span_result.length {
         false -> true,
         true -> {
             let remaining_bytes: @[u8] = @span_result[byte_index..span_result.length];
             let sequence_length: u64 = utf8_sequence_length(remaining_bytes);
-            transition sequence_length > 0 {
+            match sequence_length > 0 {
                 true -> is_valid_utf8_slice_at(span_result, byte_index + sequence_length),
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_utf8_field_span(
@@ -735,7 +764,7 @@ machine validate_utf8_field_span(
     start: u64,
     end: u64
 ) -> u64 {
-    transition start <= end && end <= buffer.length {
+    let outcome: u64 = match start <= end && end <= buffer.length {
         false -> ERR_UNEXPECTED_END,
         true -> {
             match is_valid_utf8_slice_at(@buffer[start..end], 0) {
@@ -743,7 +772,8 @@ machine validate_utf8_field_span(
                 false -> ERR_INVALID_UTF8
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reads `<owner> <path>`, the part shared by nominal and applied headers.
@@ -753,11 +783,11 @@ machine read_nominal_header(
     buffer: @[u8]
 ) -> ServiceHeaderResult {
     let owner: OwnerResult = read_nominal_owner(owner_tag, reader, buffer);
-    transition owner.status != ERR_OK {
+    let outcome: ServiceHeaderResult = match owner.status != ERR_OK {
         true -> service_header_error(owner.status),
         false -> {
             let path: SliceResult = take_utf8_field(reader, buffer);
-            transition path.status != ERR_OK {
+            match path.status != ERR_OK {
                 true -> service_header_error(path.status),
                 false ->
                     ServiceHeaderResult {
@@ -772,7 +802,8 @@ machine read_nominal_header(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine take_utf8_field(
@@ -780,14 +811,15 @@ machine take_utf8_field(
     buffer: @[u8]
 ) -> SliceResult {
     let field: SliceResult = reader_take_field(reader, buffer);
-    transition field.status != ERR_OK {
+    let outcome: SliceResult = match field.status != ERR_OK {
         true -> field,
         false -> SliceResult {
                 status: validate_utf8_field_span(buffer, field.start, field.end),
                 start: field.start,
                 end: field.end
             }
-    }
+    };
+    outcome
 }
 
 machine read_applied_or_nominal_header(
@@ -806,16 +838,17 @@ machine read_applied_or_nominal_header(
         buffer: @[u8]
     ) -> ServiceHeaderResult {
         let inner_tag: U64Result = reader_byte(reader, buffer);
-        transition inner_tag.status != ERR_OK {
+        let outcome: ServiceHeaderResult = match inner_tag.status != ERR_OK {
             true -> service_header_error(inner_tag.status),
             false -> {
                 let nominal: ServiceHeaderResult = read_nominal_header(inner_tag.value, reader, buffer);
-                transition nominal.status != ERR_OK {
+                match nominal.status != ERR_OK {
                     true -> nominal,
                     false -> add_application(nominal, reader, buffer)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine add_application(
@@ -824,7 +857,7 @@ machine read_applied_or_nominal_header(
         buffer: @[u8]
     ) -> ServiceHeaderResult {
         let application: SliceResult = take_utf8_field(reader, buffer);
-        transition application.status != ERR_OK {
+        let outcome: ServiceHeaderResult = match application.status != ERR_OK {
             true -> service_header_error(application.status),
             false ->
                 ServiceHeaderResult {
@@ -837,7 +870,8 @@ machine read_applied_or_nominal_header(
                     app_start: application.start,
                     app_len: sub_sat_u64(application.end, application.start)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -918,16 +952,18 @@ machine is_ascii_lower(
 machine hex_nibble(
     byte_value: u8
 ) -> U64Result
-    ensures result.value <= 15 {
-    transition byte_value >= 48 && byte_value <= 57 {
+    ensures result.value <= 15
+{
+    let outcome: U64Result = match byte_value >= 48 && byte_value <= 57 {
         true -> U64Result { status: ERR_OK, value: (byte_value - 48) as u64 },
         false -> {
-            transition byte_value >= 97 && byte_value <= 102 {
+            match byte_value >= 97 && byte_value <= 102 {
                 true -> U64Result { status: ERR_OK, value: ((byte_value - 97) as u64) + 10 },
                 false -> U64Result { status: ERR_INVALID_VALUE, value: 0 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine skip_whitespace(
@@ -936,8 +972,9 @@ machine skip_whitespace(
 ) -> u64
     requires byte_pos <= text.length
     ensures result >= byte_pos && result <= text.length
-    terminates by text.length - byte_pos {
-    transition byte_pos < text.length {
+    terminates by text.length - byte_pos
+{
+    let outcome: u64 = match byte_pos < text.length {
         true -> {
             match is_ascii_whitespace(text[byte_pos]) {
                 true -> skip_whitespace(text, byte_pos + 1),
@@ -945,7 +982,8 @@ machine skip_whitespace(
             }
         },
         false -> byte_pos
-    }
+    };
+    outcome
 }
 
 machine scan_atom_end(
@@ -955,8 +993,9 @@ machine scan_atom_end(
 ) -> u64
     requires byte_pos <= text.length, count <= 65
     ensures result >= byte_pos && result <= text.length
-    terminates by text.length - byte_pos {
-    transition byte_pos < text.length && count < 65 {
+    terminates by text.length - byte_pos
+{
+    let outcome: u64 = match byte_pos < text.length && count < 65 {
         true -> {
             match is_ascii_graphic_nonquote(text[byte_pos]) {
                 true -> scan_atom_end(text, byte_pos + 1, count + 1),
@@ -964,7 +1003,8 @@ machine scan_atom_end(
             }
         },
         false -> byte_pos
-    }
+    };
+    outcome
 }
 
 public machine next_atom(
@@ -972,7 +1012,8 @@ public machine next_atom(
     byte_pos: u64
 ) -> SliceResult
     requires byte_pos <= text.length
-    ensures result.start <= result.end && result.end <= text.length {
+    ensures result.start <= result.end && result.end <= text.length
+{
     let start: u64 = skip_whitespace(text, byte_pos);
     let end: u64 = scan_atom_end(text, start, 0);
     let byte_length: u64 = end - start;
@@ -987,8 +1028,9 @@ machine is_label_slice_rest(
     byte_index: u64
 ) -> bool8
     requires byte_index <= token.length
-    terminates by token.length - byte_index {
-    transition byte_index < token.length {
+    terminates by token.length - byte_index
+{
+    let outcome: bool8 = match byte_index < token.length {
         true -> {
             let byte_value: u8 = token[byte_index];
             match (byte_value >= 97 && byte_value <= 122) || (byte_value >= 48 && byte_value <= 57) || byte_value == 95 {
@@ -997,13 +1039,14 @@ machine is_label_slice_rest(
             }
         },
         false -> true
-    }
+    };
+    outcome
 }
 
 public machine is_valid_label_slice(
     token: @[u8]
 ) -> bool8 {
-    transition token.length == 0 || token.length > 64 {
+    let outcome: bool8 = match token.length == 0 || token.length > 64 {
         true -> false,
         false -> {
             match is_ascii_lower(token[0]) {
@@ -1011,7 +1054,8 @@ public machine is_valid_label_slice(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine token_slices_equal(
@@ -1038,7 +1082,8 @@ machine quoted_error(
 ) -> QuotedResult
     ensures result.encoded_start == enc_start
     ensures result.encoded_end == enc_start
-    ensures result.next_pos == next_pos {
+    ensures result.next_pos == next_pos
+{
     QuotedResult {
         status: status,
         encoded_start: enc_start,
@@ -1056,13 +1101,14 @@ machine scan_quoted_loop(
 ) -> QuotedResult
     requires enc_start <= byte_pos, byte_pos <= text.length, decoded_length <= byte_pos - enc_start
     ensures result.encoded_start <= result.encoded_end && result.encoded_end <= text.length && result.next_pos <= text.length
-    terminates by text.length - byte_pos {
-    transition byte_pos < text.length {
+    terminates by text.length - byte_pos
+{
+    let outcome: QuotedResult = match byte_pos < text.length {
         false -> quoted_error(ERR_UNEXPECTED_END, enc_start, byte_pos),
         true -> {
             let remaining_bytes: @[u8] = @text[byte_pos..text.length];
             let byte_value: u8 = remaining_bytes[0];
-            transition {
+            match {
                 byte_value == 34 ->
                     QuotedResult {
                         status: ERR_OK,
@@ -1082,7 +1128,8 @@ machine scan_quoted_loop(
                 _ -> quoted_error(ERR_INVALID_VALUE, enc_start, byte_pos)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine scan_quoted(
@@ -1090,11 +1137,12 @@ public machine scan_quoted(
     byte_pos: u64
 ) -> QuotedResult
     requires byte_pos <= text.length
-    ensures result.encoded_start <= result.encoded_end && result.encoded_end <= text.length && result.next_pos <= text.length {
+    ensures result.encoded_start <= result.encoded_end && result.encoded_end <= text.length && result.next_pos <= text.length
+{
     let start: u64 = skip_whitespace(text, byte_pos);
-    transition start < text.length {
+    let outcome: QuotedResult = match start < text.length {
         true -> {
-            transition text[start] == 34 {
+            match text[start] == 34 {
                 true -> scan_quoted_loop(text, start + 1, start + 1, 0),
                 false -> QuotedResult {
                         status: ERR_INVALID_VALUE,
@@ -1112,7 +1160,8 @@ public machine scan_quoted(
                 decoded_len: 0,
                 next_pos: start
             }
-    }
+    };
+    outcome
 }
 
 machine copy_slice_into(
@@ -1122,14 +1171,16 @@ machine copy_slice_into(
 ) -> u64
     requires source_bytes.length <= output.length, byte_index <= source_bytes.length
     ensures result == source_bytes.length
-    terminates by source_bytes.length - byte_index {
-    transition byte_index < source_bytes.length {
+    terminates by source_bytes.length - byte_index
+{
+    let outcome: u64 = match byte_index < source_bytes.length {
         true -> {
             output[byte_index] = source_bytes[byte_index];
             copy_slice_into(source_bytes, output, byte_index + 1)
         },
         false -> source_bytes.length
-    }
+    };
+    outcome
 }
 
 machine decode_quoted_slice_into(
@@ -1140,27 +1191,28 @@ machine decode_quoted_slice_into(
 ) -> u64
     requires byte_pos <= encoded_bytes.length, output_pos <= output.length
     ensures result <= output.length
-    terminates by encoded_bytes.length - byte_pos {
-    transition byte_pos < encoded_bytes.length && output_pos < output.length {
+    terminates by encoded_bytes.length - byte_pos
+{
+    let outcome: u64 = match byte_pos < encoded_bytes.length && output_pos < output.length {
         true -> {
             let remaining_bytes: @[u8] = @encoded_bytes[byte_pos..encoded_bytes.length];
             let byte_value: u8 = remaining_bytes[0];
-            transition byte_value != 92 {
+            match byte_value != 92 {
                 true -> {
                     output[output_pos] = byte_value;
                     decode_quoted_slice_into(encoded_bytes, byte_pos + 1, output, output_pos + 1)
                 },
                 false -> {
-                    transition remaining_bytes.length >= 2 {
+                    match remaining_bytes.length >= 2 {
                         true -> {
                             let escaped_byte: u8 = remaining_bytes[1];
-                            transition escaped_byte != 120 {
+                            match escaped_byte != 120 {
                                 true -> {
                                     output[output_pos] = escaped_byte;
                                     decode_quoted_slice_into(encoded_bytes, byte_pos + 2, output, output_pos + 1)
                                 },
                                 false -> {
-                                    transition remaining_bytes.length >= 4 {
+                                    match remaining_bytes.length >= 4 {
                                         true -> {
                                             let high_word: U64Result = hex_nibble(remaining_bytes[2]);
                                             let low_word: U64Result = hex_nibble(remaining_bytes[3]);
@@ -1179,7 +1231,8 @@ machine decode_quoted_slice_into(
             }
         },
         false -> output_pos
-    }
+    };
+    outcome
 }
 
 machine parse_u64_slice_digits(
@@ -1190,26 +1243,27 @@ machine parse_u64_slice_digits(
 ) -> U64Result
     requires byte_index <= token.length, accumulator <= max_value
     ensures result.value <= max_value
-    terminates by token.length - byte_index {
-    transition byte_index < token.length {
+    terminates by token.length - byte_index
+{
+    let outcome: U64Result = match byte_index < token.length {
         true -> {
             let byte_value: u8 = token[byte_index];
-            transition byte_value >= 48 && byte_value <= 57 {
+            match byte_value >= 48 && byte_value <= 57 {
                 true -> {
                     let digit_value: u64 = (byte_value - 48) as u64;
-                    transition accumulator < 1844674407370955161 {
+                    match accumulator < 1844674407370955161 {
                         true -> {
                             let next: u64 = accumulator * 10 + digit_value;
-                            transition next <= max_value {
+                            match next <= max_value {
                                 true -> parse_u64_slice_digits(token, byte_index + 1, next, max_value),
                                 false -> U64Result { status: ERR_INVALID_VALUE, value: 0 }
                             }
                         },
                         false -> {
-                            transition accumulator == 1844674407370955161 && digit_value <= 5 {
+                            match accumulator == 1844674407370955161 && digit_value <= 5 {
                                 true -> {
                                     let next: u64 = 18446744073709551610 + digit_value;
-                                    transition next <= max_value {
+                                    match next <= max_value {
                                         true -> parse_u64_slice_digits(token, byte_index + 1, next, max_value),
                                         false -> U64Result { status: ERR_INVALID_VALUE, value: 0 }
                                     }
@@ -1223,14 +1277,16 @@ machine parse_u64_slice_digits(
             }
         },
         false -> U64Result { status: ERR_OK, value: accumulator }
-    }
+    };
+    outcome
 }
 
 machine parse_u64_slice(
     token: @[u8],
     max_value: u64
 ) -> U64Result
-    ensures result.value <= max_value {
+    ensures result.value <= max_value
+{
     transition token.length == 0 {
         true -> U64Result { status: ERR_INVALID_VALUE, value: 0 },
         false -> parse_u64_slice_digits(token, 0, 0, max_value)
@@ -1240,19 +1296,19 @@ machine parse_u64_slice(
 machine parse_i64_slice_bits(
     token: @[u8]
 ) -> U64Result {
-    transition token.length == 0 {
+    let outcome: U64Result = match token.length == 0 {
         true -> U64Result { status: ERR_INVALID_VALUE, value: 0 },
         false -> {
-            transition token[0] == 45 {
+            match token[0] == 45 {
                 true -> {
-                    transition token.length == 1 {
+                    match token.length == 1 {
                         true -> U64Result { status: ERR_INVALID_VALUE, value: 0 },
                         false -> {
                             let magnitude_result: U64Result = parse_u64_slice_digits(@token[1..token.length], 0, 0, I64_MIN_MAG);
-                            transition magnitude_result.status != ERR_OK {
+                            match magnitude_result.status != ERR_OK {
                                 true -> magnitude_result,
                                 false -> {
-                                    transition magnitude_result.value == 0 {
+                                    match magnitude_result.value == 0 {
                                         true -> U64Result { status: ERR_OK, value: 0 },
                                         false -> {
                                             let neg_bits: u64 = (U64_MAX_VAL - magnitude_result.value) + 1;
@@ -1267,7 +1323,8 @@ machine parse_i64_slice_bits(
                 false -> parse_u64_slice_digits(token, 0, 0, I64_MAX_MAG)
             }
         }
-    }
+    };
+    outcome
 }
 
 data U128Result [copy] {
@@ -1285,11 +1342,12 @@ machine parse_u128_slice_digits(
     max_low_word: u64
 ) -> U128Result
     requires byte_index <= token.length
-    terminates by token.length - byte_index {
-    transition byte_index < token.length {
+    terminates by token.length - byte_index
+{
+    let outcome: U128Result = match byte_index < token.length {
         true -> {
             let byte_value: u8 = token[byte_index];
-            transition byte_value >= 48 && byte_value <= 57 {
+            match byte_value >= 48 && byte_value <= 57 {
                 true -> {
                     let digit_value: u64 = (byte_value - 48) as u64;
                     let low_lower_half: u64 = accumulator_low % 4294967296;
@@ -1301,19 +1359,19 @@ machine parse_u128_slice_digits(
                     let next_low_upper_half: u64 = term_high % 4294967296;
                     let carry1: u64 = term_high / 4294967296;
                     let next_low_word: u64 = next_low_lower_half + next_low_upper_half * 4294967296;
-                    transition accumulator_high < 1844674407370955161 {
+                    match accumulator_high < 1844674407370955161 {
                         true -> {
                             let next_high_word: u64 = accumulator_high * 10 + carry1;
-                            transition next_high_word < max_high_word || (next_high_word == max_high_word && next_low_word <= max_low_word) {
+                            match next_high_word < max_high_word || (next_high_word == max_high_word && next_low_word <= max_low_word) {
                                 true -> parse_u128_slice_digits(token, byte_index + 1, next_high_word, next_low_word, max_high_word, max_low_word),
                                 false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
                             }
                         },
                         false -> {
-                            transition accumulator_high == 1844674407370955161 && carry1 <= 5 {
+                            match accumulator_high == 1844674407370955161 && carry1 <= 5 {
                                 true -> {
                                     let next_high_word: u64 = 18446744073709551610 + carry1;
-                                    transition next_high_word < max_high_word || (next_high_word == max_high_word && next_low_word <= max_low_word) {
+                                    match next_high_word < max_high_word || (next_high_word == max_high_word && next_low_word <= max_low_word) {
                                         true -> parse_u128_slice_digits(token, byte_index + 1, next_high_word, next_low_word, max_high_word, max_low_word),
                                         false -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 }
                                     }
@@ -1327,7 +1385,8 @@ machine parse_u128_slice_digits(
             }
         },
         false -> U128Result { status: ERR_OK, lo: accumulator_low, hi: accumulator_high }
-    }
+    };
+    outcome
 }
 
 machine parse_u128_slice(
@@ -1343,7 +1402,7 @@ machine parse_u128_slice(
 machine negate_u128_words(
     magnitude: U128Result
 ) -> U128Result {
-    transition {
+    let outcome: U128Result = match {
         magnitude.lo != 0 -> {
             let negated_low_word: u64 = (U64_MAX_VAL - magnitude.lo) + 1;
             let negated_high_word: u64 = U64_MAX_VAL - magnitude.hi;
@@ -1354,13 +1413,14 @@ machine negate_u128_words(
             U128Result { status: ERR_OK, lo: 0, hi: negated_high_word }
         },
         _ -> U128Result { status: ERR_OK, lo: 0, hi: 0 }
-    }
+    };
+    outcome
 }
 
 machine parse_i128_slice_bits(
     token: @[u8]
 ) -> U128Result {
-    transition {
+    let outcome: U128Result = match {
         token.length == 0 -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 },
         token[0] != 45 -> parse_u128_slice_digits(token, 0, 0, 0, I64_MAX_MAG, U64_MAX_VAL),
         token.length == 1 -> U128Result { status: ERR_INVALID_VALUE, lo: 0, hi: 0 },
@@ -1371,18 +1431,20 @@ machine parse_i128_slice_bits(
                 false -> negate_u128_words(magnitude)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine saturating_double_u64(
     value: u64
 ) -> u64 {
-    transition value > 9223372036854775807 {
+    let outcome: u64 = match value > 9223372036854775807 {
         true -> U64_MAX_VAL,
         false -> {
             value + value
         }
-    }
+    };
+    outcome
 }
 
 machine text_reserve(
@@ -1390,22 +1452,22 @@ machine text_reserve(
     count: u64,
     output_capacity: u64
 ) -> u64 {
-    transition count > U64_MAX_VAL - state.out_len {
+    let outcome: u64 = match count > U64_MAX_VAL - state.out_len {
         true -> ERR_LENGTH_OVERFLOW,
         false -> {
             let required: u64 = state.out_len + count;
-            transition required > state.limits.maximum_bytes {
+            match required > state.limits.maximum_bytes {
                 true -> ERR_INPUT_TOO_LARGE,
                 false -> {
-                    transition required > state.limits.maximum_owned_bytes {
+                    match required > state.limits.maximum_owned_bytes {
                         true -> ERR_ALLOCATION_LIMIT_EXCEEDED,
                         false -> {
-                            transition required > state.reserved {
+                            match required > state.reserved {
                                 true -> {
                                     let doubled: u64 = saturating_double_u64(state.reserved);
                                     let capacity_bound: u64 = min_u64(state.limits.maximum_bytes, state.limits.maximum_owned_bytes);
                                     let desired: u64 = min_u64(max_u64(max_u64(doubled, 64), required), capacity_bound);
-                                    transition desired > output_capacity {
+                                    match desired > output_capacity {
                                         true -> ERR_ALLOCATION_FAILED,
                                         false -> {
                                             state.reserved = desired;
@@ -1414,7 +1476,7 @@ machine text_reserve(
                                     }
                                 },
                                 false -> {
-                                    transition required > output_capacity {
+                                    match required > output_capacity {
                                         true -> ERR_ALLOCATION_FAILED,
                                         false -> ERR_OK
                                     }
@@ -1425,7 +1487,8 @@ machine text_reserve(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_byte(
@@ -1435,10 +1498,10 @@ machine emit_byte(
 ) -> u64 {
     let required_capacity: u64 = output.length;
     let read_result: u64 = text_reserve(state, 1, required_capacity);
-    transition read_result != ERR_OK {
+    let outcome: u64 = match read_result != ERR_OK {
         true -> read_result,
         false -> {
-            transition state.out_len < output.length {
+            match state.out_len < output.length {
                 true -> {
                     output[state.out_len] = byte_value;
                     state.out_len = state.out_len + 1;
@@ -1447,7 +1510,8 @@ machine emit_byte(
                 false -> ERR_ALLOCATION_FAILED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_le_u16(
@@ -1457,11 +1521,11 @@ machine emit_le_u16(
 ) -> u64 {
     let required_capacity: u64 = output.length;
     let read_result: u64 = text_reserve(state, 2, required_capacity);
-    transition read_result != ERR_OK {
+    let outcome: u64 = match read_result != ERR_OK {
         true -> read_result,
         false -> {
             let start: u64 = state.out_len;
-            transition start <= required_capacity && 2 <= required_capacity - start {
+            match start <= required_capacity && 2 <= required_capacity - start {
                 true -> {
                     let destination: @mutable [u8] = @mutable output[start..required_capacity];
                     destination[0] = (value % 256) as u8;
@@ -1472,7 +1536,8 @@ machine emit_le_u16(
                 false -> ERR_ALLOCATION_FAILED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_le_u32(
@@ -1482,11 +1547,11 @@ machine emit_le_u32(
 ) -> u64 {
     let required_capacity: u64 = output.length;
     let read_result: u64 = text_reserve(state, 4, required_capacity);
-    transition read_result != ERR_OK {
+    let outcome: u64 = match read_result != ERR_OK {
         true -> read_result,
         false -> {
             let start: u64 = state.out_len;
-            transition start <= required_capacity && 4 <= required_capacity - start {
+            match start <= required_capacity && 4 <= required_capacity - start {
                 true -> {
                     let destination: @mutable [u8] = @mutable output[start..required_capacity];
                     destination[0] = (value % 256) as u8;
@@ -1499,14 +1564,16 @@ machine emit_le_u32(
                 false -> ERR_ALLOCATION_FAILED
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine emit_le_u64_slice(
     destination: @mutable [u8],
     value: u64
 ) -> u64
-    requires destination.length >= 8 {
+    requires destination.length >= 8
+{
     let low_word: u64 = value % 4294967296;
     let high_word: u64 = value / 4294967296;
     destination[0] = (low_word % 256) as u8;
@@ -1527,11 +1594,11 @@ machine emit_le_u64(
 ) -> u64 {
     let required_capacity: u64 = output.length;
     let read_result: u64 = text_reserve(state, 8, required_capacity);
-    transition read_result != ERR_OK {
+    let outcome: u64 = match read_result != ERR_OK {
         true -> read_result,
         false -> {
             let start: u64 = state.out_len;
-            transition start <= required_capacity && 8 <= required_capacity - start {
+            match start <= required_capacity && 8 <= required_capacity - start {
                 true -> {
                     _ = emit_le_u64_slice(@mutable output[start..required_capacity], value);
                     state.out_len = start + 8;
@@ -1540,7 +1607,8 @@ machine emit_le_u64(
                 false -> ERR_ALLOCATION_FAILED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine emit_le_u128(
@@ -1551,11 +1619,11 @@ machine emit_le_u128(
 ) -> u64 {
     let required_capacity: u64 = output.length;
     let read_result: u64 = text_reserve(state, 16, required_capacity);
-    transition read_result != ERR_OK {
+    let outcome: u64 = match read_result != ERR_OK {
         true -> read_result,
         false -> {
             let start: u64 = state.out_len;
-            transition start <= required_capacity && 16 <= required_capacity - start {
+            match start <= required_capacity && 16 <= required_capacity - start {
                 true -> {
                     let end: u64 = start + 16;
                     let middle: u64 = end - 8;
@@ -1567,24 +1635,25 @@ machine emit_le_u128(
                 false -> ERR_ALLOCATION_FAILED
             }
         }
-    }
+    };
+    outcome
 }
 
 machine text_open_scope(
     text: @[u8],
     state: @mutable TextDecoderState
 ) -> u64 {
-    transition state.pos <= text.length {
+    let outcome: u64 = match state.pos <= text.length {
         false -> ERR_UNEXPECTED_END,
         true -> {
             let brace: SliceResult = next_atom(text, state.pos);
-            transition brace.status != ERR_OK {
+            match brace.status != ERR_OK {
                 true -> brace.status,
                 false -> {
                     state.pos = brace.end;
                     match token_slices_equal(@text[brace.start..brace.end], "{") {
                         true -> {
-                            transition state.depth < MAXIMUM_MARKUP_DEPTH {
+                            match state.depth < MAXIMUM_MARKUP_DEPTH {
                                 true -> {
                                     state.depth = state.depth + 1;
                                     ERR_OK
@@ -1597,7 +1666,8 @@ machine text_open_scope(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_hex_digest_slice(
@@ -1606,16 +1676,17 @@ machine decode_hex_digest_slice(
     byte_index: u64
 ) -> u64
     requires hex_bytes.length == 64, byte_index <= 32
-    terminates by 32 - byte_index {
-    transition byte_index < 32 {
+    terminates by 32 - byte_index
+{
+    let outcome: u64 = match byte_index < 32 {
         true -> {
             let byte_offset: u64 = byte_index + byte_index;
             let high_nibble: U64Result = hex_nibble(hex_bytes[byte_offset]);
-            transition high_nibble.status != ERR_OK {
+            match high_nibble.status != ERR_OK {
                 true -> high_nibble.status,
                 false -> {
                     let low_nibble: U64Result = hex_nibble(hex_bytes[byte_offset + 1]);
-                    transition low_nibble.status != ERR_OK {
+                    match low_nibble.status != ERR_OK {
                         true -> low_nibble.status,
                         false -> {
                             out_digest[byte_index] = (high_nibble.value * 16 + low_nibble.value) as u8;
@@ -1626,7 +1697,8 @@ machine decode_hex_digest_slice(
             }
         },
         false -> ERR_OK
-    }
+    };
+    outcome
 }
 
 machine emit_quoted_prefix_if_needed(
@@ -1635,12 +1707,12 @@ machine emit_quoted_prefix_if_needed(
     is_fixed: bool8,
     decoded_length: u64
 ) -> bool8 {
-    match is_fixed {
+    let outcome: bool8 = match is_fixed {
         true -> true,
         false -> {
             let required_capacity: u64 = output.length;
             let start: u64 = state.out_len;
-            transition start <= required_capacity && 8 <= required_capacity - start {
+            match start <= required_capacity && 8 <= required_capacity - start {
                 true -> {
                     _ = emit_le_u64_slice(@mutable output[start..required_capacity], decoded_length);
                     state.out_len = start + 8;
@@ -1649,7 +1721,8 @@ machine emit_quoted_prefix_if_needed(
                 false -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine decode_quoted_field(
@@ -1658,11 +1731,11 @@ machine decode_quoted_field(
     output: @mutable [u8],
     is_fixed: bool8
 ) -> u64 {
-    transition state.pos <= text.length {
+    let outcome: u64 = match state.pos <= text.length {
         false -> ERR_UNEXPECTED_END,
         true -> {
             let quoted_scan: QuotedResult = scan_quoted(text, state.pos);
-            transition quoted_scan.status != ERR_OK {
+            match quoted_scan.status != ERR_OK {
                 true -> quoted_scan.status,
                 false -> {
                     state.pos = quoted_scan.next_pos;
@@ -1671,7 +1744,8 @@ machine decode_quoted_field(
                 }
             }
         }
-    }
+    };
+    outcome
 
     // Reserves the whole field, then writes its optional length prefix and payload.
     machine emit_quoted_bytes(
@@ -1681,7 +1755,7 @@ machine decode_quoted_field(
         output: @mutable [u8],
         is_fixed: bool8
     ) -> u64 {
-        transition {
+        let outcome: u64 = match {
             decoded_length > state.limits.maximum_field_bytes -> ERR_FIELD_TOO_LARGE,
             !is_fixed && decoded_length > U64_MAX_VAL - 8 -> ERR_LENGTH_OVERFLOW,
             _ -> {
@@ -1700,7 +1774,8 @@ machine decode_quoted_field(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     // A payload with no escapes is copied directly.
@@ -1712,11 +1787,11 @@ machine decode_quoted_field(
     ) -> u64 {
         let required_capacity: u64 = output.length;
         let start: u64 = state.out_len;
-        transition start <= required_capacity {
+        let outcome: u64 = match start <= required_capacity {
             false -> ERR_ALLOCATION_FAILED,
             true -> {
                 let available: u64 = required_capacity - start;
-                transition {
+                match {
                     decoded_length != encoded_bytes.length -> {
                         state.out_len = decode_quoted_slice_into(encoded_bytes, 0, output, start);
                         ERR_OK
@@ -1729,7 +1804,8 @@ machine decode_quoted_field(
                     _ -> ERR_ALLOCATION_FAILED
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1738,12 +1814,13 @@ machine take_atom(
     text: @[u8],
     state: @mutable TextDecoderState
 ) -> SliceResult
-    ensures result.start <= result.end && result.end <= text.length {
-    transition state.pos <= text.length {
+    ensures result.start <= result.end && result.end <= text.length
+{
+    let outcome: SliceResult = match state.pos <= text.length {
         false -> SliceResult { status: ERR_UNEXPECTED_END, start: 0, end: 0 },
         true -> {
             let atom: SliceResult = next_atom(text, state.pos);
-            transition atom.status != ERR_OK {
+            match atom.status != ERR_OK {
                 true -> atom,
                 false -> {
                     state.pos = atom.end;
@@ -1751,7 +1828,8 @@ machine take_atom(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine take_u64(
@@ -1759,7 +1837,8 @@ machine take_u64(
     state: @mutable TextDecoderState,
     max_value: u64
 ) -> U64Result
-    ensures result.value <= max_value {
+    ensures result.value <= max_value
+{
     let number: SliceResult = take_atom(text, state);
     transition number.status != ERR_OK {
         true -> U64Result { status: number.status, value: 0 },
@@ -1785,7 +1864,7 @@ machine decode_text_scalar_value(
     state: @mutable TextDecoderState,
     output: @mutable [u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         state.pos > text.length -> ERR_UNEXPECTED_END,
         token_slices_equal(token, "u8") -> take_and_emit_byte(text, state, output),
         token_slices_equal(token, "u16") -> {
@@ -1816,7 +1895,8 @@ machine decode_text_scalar_value(
         token_slices_equal(token, "fixed") -> decode_quoted_field(text, state, output, true),
         token_slices_equal(token, "digest") -> decode_digest(text, state, output),
         _ -> ERR_INVALID_VALUE
-    }
+    };
+    outcome
 
     machine decode_i64(
         text: @[u8],
@@ -1824,16 +1904,17 @@ machine decode_text_scalar_value(
         output: @mutable [u8]
     ) -> u64 {
         let number: SliceResult = take_atom(text, state);
-        transition number.status != ERR_OK {
+        let outcome: u64 = match number.status != ERR_OK {
             true -> number.status,
             false -> {
                 let bits: U64Result = parse_i64_slice_bits(@text[number.start..number.end]);
-                transition bits.status != ERR_OK {
+                match bits.status != ERR_OK {
                     true -> bits.status,
                     false -> emit_le_u64(state, output, bits.value)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_128_bit(
@@ -1843,7 +1924,7 @@ machine decode_text_scalar_value(
         is_signed: bool8
     ) -> u64 {
         let number: SliceResult = take_atom(text, state);
-        transition number.status != ERR_OK {
+        let outcome: u64 = match number.status != ERR_OK {
             true -> number.status,
             false -> {
                 let digits: @[u8] = @text[number.start..number.end];
@@ -1851,12 +1932,13 @@ machine decode_text_scalar_value(
                     true -> parse_i128_slice_bits(digits),
                     false -> parse_u128_slice(digits)
                 };
-                transition bits.status != ERR_OK {
+                match bits.status != ERR_OK {
                     true -> bits.status,
                     false -> emit_le_u128(state, output, bits.lo, bits.hi)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_digest(
@@ -1865,16 +1947,16 @@ machine decode_text_scalar_value(
         output: @mutable [u8]
     ) -> u64 {
         let hex_atom: SliceResult = take_atom(text, state);
-        transition hex_atom.status != ERR_OK {
+        let outcome: u64 = match hex_atom.status != ERR_OK {
             true -> hex_atom.status,
             false -> {
                 let hex_bytes: @[u8] = @text[hex_atom.start..hex_atom.end];
-                transition hex_bytes.length != 64 {
+                match hex_bytes.length != 64 {
                     true -> ERR_INVALID_IDENTITY,
                     false -> {
                         mutable digest: [u8; 32] = empty_digest();
                         let digest_status: u64 = decode_hex_digest_slice(hex_bytes, @mutable digest, 0);
-                        transition digest_status != ERR_OK {
+                        match digest_status != ERR_OK {
                             true -> digest_status,
                             false -> {
                                 let emit_status: u64 = emit_digest(@digest, state, output);
@@ -1884,7 +1966,8 @@ machine decode_text_scalar_value(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_digest(
@@ -1894,11 +1977,11 @@ machine decode_text_scalar_value(
     ) -> u64 {
         let required_capacity: u64 = output.length;
         let reserve_status: u64 = text_reserve(state, 32, required_capacity);
-        transition reserve_status != ERR_OK {
+        let outcome: u64 = match reserve_status != ERR_OK {
             true -> reserve_status,
             false -> {
                 let start: u64 = state.out_len;
-                transition start <= required_capacity && 32 <= required_capacity - start {
+                match start <= required_capacity && 32 <= required_capacity - start {
                     true -> {
                         let written: u64 = copy_slice_into(@digest[..], @mutable output[start..required_capacity], 0);
                         state.out_len = start + written;
@@ -1907,7 +1990,8 @@ machine decode_text_scalar_value(
                     false -> ERR_ALLOCATION_FAILED
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1916,14 +2000,15 @@ machine take_label(
     state: @mutable TextDecoderState
 ) -> u64 {
     let label: SliceResult = take_atom(text, state);
-    transition label.status != ERR_OK {
+    let outcome: u64 = match label.status != ERR_OK {
         true -> label.status,
         false ->
             match is_valid_label_slice(@text[label.start..label.end]) {
                 true -> ERR_OK,
                 false -> ERR_INVALID_VALUE
             }
-    }
+    };
+    outcome
 }
 
 machine decode_text_token(
@@ -1932,7 +2017,7 @@ machine decode_text_token(
     state: @mutable TextDecoderState,
     output: @mutable [u8]
 ) -> u64 {
-    transition {
+    let outcome: u64 = match {
         state.pos > text.length -> ERR_UNEXPECTED_END,
         token_slices_equal(token, "field") || token_slices_equal(token, "record") -> {
             let label_status: u64 = take_label(text, state);
@@ -1954,18 +2039,20 @@ machine decode_text_token(
         },
         token_slices_equal(token, "bool") -> decode_bool(text, state, output),
         _ -> decode_text_scalar_value(text, token, state, output)
-    }
+    };
+    outcome
 
     machine close_scope(
         state: @mutable TextDecoderState
     ) -> u64 {
-        transition state.depth == 0 {
+        let outcome: u64 = match state.depth == 0 {
             true -> ERR_INVALID_VALUE,
             false -> {
                 state.depth = state.depth - 1;
                 ERR_OK
             }
-        }
+        };
+        outcome
     }
 
     machine decode_sequence(
@@ -1974,7 +2061,7 @@ machine decode_text_token(
         output: @mutable [u8]
     ) -> u64 {
         let count: U64Result = take_u64(text, state, U64_MAX_VAL);
-        transition {
+        let outcome: u64 = match {
             count.status != ERR_OK -> count.status,
             count.value > state.limits.maximum_sequence_elements -> ERR_ELEMENT_LIMIT_EXCEEDED,
             _ -> {
@@ -1984,7 +2071,8 @@ machine decode_text_token(
                     false -> text_open_scope(text, state)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_option(
@@ -1993,11 +2081,11 @@ machine decode_text_token(
         output: @mutable [u8]
     ) -> u64 {
         let kind: SliceResult = take_atom(text, state);
-        transition kind.status != ERR_OK {
+        let outcome: u64 = match kind.status != ERR_OK {
             true -> kind.status,
             false -> {
                 let kind_name: @[u8] = @text[kind.start..kind.end];
-                transition {
+                match {
                     token_slices_equal(kind_name, "none") -> emit_byte(state, output, 0),
                     token_slices_equal(kind_name, "some") -> {
                         let emit_status: u64 = emit_byte(state, output, 1);
@@ -2009,7 +2097,8 @@ machine decode_text_token(
                     _ -> ERR_INVALID_TAG
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine decode_bool(
@@ -2018,17 +2107,18 @@ machine decode_text_token(
         output: @mutable [u8]
     ) -> u64 {
         let value: SliceResult = take_atom(text, state);
-        transition value.status != ERR_OK {
+        let outcome: u64 = match value.status != ERR_OK {
             true -> value.status,
             false -> {
                 let value_name: @[u8] = @text[value.start..value.end];
-                transition {
+                match {
                     token_slices_equal(value_name, "false") -> emit_byte(state, output, 0),
                     token_slices_equal(value_name, "true") -> emit_byte(state, output, 1),
                     _ -> ERR_INVALID_TAG
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2039,28 +2129,29 @@ machine text_to_binary_loop(
     byte_pos: u64
 ) -> u64
     requires byte_pos <= text.length
-    terminates by text.length - byte_pos {
-    transition state.pos <= text.length && state.pos >= byte_pos {
+    terminates by text.length - byte_pos
+{
+    let outcome: u64 = match state.pos <= text.length && state.pos >= byte_pos {
         false -> ERR_UNEXPECTED_END,
         true -> {
             let next_pos: u64 = skip_whitespace(text, state.pos);
             state.pos = next_pos;
-            transition next_pos == text.length {
+            match next_pos == text.length {
                 true -> ERR_OK,
                 false -> {
                     let token: SliceResult = next_atom(text, next_pos);
-                    transition token.status != ERR_OK {
+                    match token.status != ERR_OK {
                         true -> token.status,
                         false -> {
                             state.pos = token.end;
                             let step: u64 = decode_text_token(text, @text[token.start..token.end], state, output);
-                            transition step != ERR_OK {
+                            match step != ERR_OK {
                                 true -> step,
                                 false -> {
                                     let after_pos: u64 = state.pos;
-                                    transition after_pos <= text.length {
+                                    match after_pos <= text.length {
                                         true -> {
-                                            transition text.length - after_pos < text.length - byte_pos {
+                                            match text.length - after_pos < text.length - byte_pos {
                                                 true -> text_to_binary_loop(text, state, output, after_pos),
                                                 false -> ERR_INVALID_VALUE
                                             }
@@ -2074,7 +2165,8 @@ machine text_to_binary_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine text_to_binary(
@@ -2083,7 +2175,7 @@ public machine text_to_binary(
     output: @mutable [u8]
 ) -> TextBinaryResult {
     let header: @[u8] = "omega_package_policy_text 1\n";
-    transition text.length < header.length {
+    let outcome: TextBinaryResult = match text.length < header.length {
         true -> TextBinaryResult { status: ERR_UNSUPPORTED_VERSION, out_len: 0, reserved: 0 },
         false -> {
             let matched: bool8 = slices_equal_exact(@text[0..header.length], header, 0);
@@ -2098,14 +2190,14 @@ public machine text_to_binary(
                         limits: bound_limits(limits)
                     };
                     let status: u64 = text_to_binary_loop(text, @mutable state, output, header.length);
-                    transition status != ERR_OK {
+                    match status != ERR_OK {
                         true -> TextBinaryResult {
                                 status: status,
                                 out_len: state.out_len,
                                 reserved: state.reserved
                             },
                         false -> {
-                            transition state.depth != 0 {
+                            match state.depth != 0 {
                                 true -> TextBinaryResult {
                                         status: ERR_UNEXPECTED_END,
                                         out_len: state.out_len,
@@ -2122,5 +2214,6 @@ public machine text_to_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }

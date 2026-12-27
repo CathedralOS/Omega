@@ -37,13 +37,25 @@ machine copy_text(
     byte_index: u64
 )
     requires byte_index <= source.length && base <= destination.length && source.length <= destination.length - base
-    terminates by source.length - byte_index {
+    terminates by source.length - byte_index
+{
     transition byte_index < source.length {
-        true -> {
-            destination[base + byte_index] = source[byte_index];
-            copy_text(destination, base, source, byte_index + 1u64)
-        },
+        true -> copy_text_advance(destination, base, source, byte_index),
         false -> {}
+    }
+
+    machine copy_text_advance(
+        destination: @mutable [u8],
+        base: u64,
+        source: @[u8],
+        byte_index: u64
+    )
+        requires byte_index <= source.length && base <= destination.length && source.length <= destination.length - base
+        terminates by source.length - byte_index
+        requires byte_index < source.length
+    {
+        destination[base + byte_index] = source[byte_index];
+        copy_text(destination, base, source, byte_index + 1u64)
     }
 }
 
@@ -59,13 +71,30 @@ machine copy_owned_member(
         && length <= IDENT_TEXT_CAP - start
         && destination <= IDENT_TEXT_CAP
         && length <= IDENT_TEXT_CAP - destination
-    terminates by length - index {
+    terminates by length - index
+{
     transition index < length {
-        true -> {
-            arena.owned_bytes[destination + index] = arena.owned_bytes[start + index];
-            copy_owned_member(arena, start, destination, length, index + 1u64)
-        },
+        true -> copy_owned_member_advance(arena, start, destination, length, index),
         false -> {}
+    }
+
+    machine copy_owned_member_advance(
+        arena: @mutable IdentifierTextArena,
+        start: u64,
+        destination: u64,
+        length: u64,
+        index: u64
+    )
+        requires index <= length
+            && start <= IDENT_TEXT_CAP
+            && length <= IDENT_TEXT_CAP - start
+            && destination <= IDENT_TEXT_CAP
+            && length <= IDENT_TEXT_CAP - destination
+        terminates by length - index
+        requires index < length
+    {
+        arena.owned_bytes[destination + index] = arena.owned_bytes[start + index];
+        copy_owned_member(arena, start, destination, length, index + 1u64)
     }
 }
 
@@ -102,11 +131,11 @@ public machine ident_new_owned_with_suffix(
     source_span: |rel|::SyntaxSourceSpan
 ) -> Identifier {
     let base: u64 = arena.owned_len;
-    transition {
+    let outcome: Identifier = match {
         base > IDENT_TEXT_CAP || prefix.length > IDENT_TEXT_CAP - base -> ident_missing(),
         _ -> {
             let suffix_start: u64 = base + prefix.length;
-            transition suffix_start <= IDENT_TEXT_CAP && suffix.length <= IDENT_TEXT_CAP - suffix_start {
+            match suffix_start <= IDENT_TEXT_CAP && suffix.length <= IDENT_TEXT_CAP - suffix_start {
                 false -> ident_missing(),
                 true -> {
                     copy_text(@mutable arena.owned_bytes[..], base, prefix, 0);
@@ -122,7 +151,8 @@ public machine ident_new_owned_with_suffix(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine ident_is_source_backed(
@@ -138,7 +168,7 @@ public machine ident_trailing_span(
     byte_count: u64
 ) -> |rel|::SyntaxSourceSpan {
     let span: |rel|::SyntaxSpan = identifier.source_span.span;
-    match span.start < span.end {
+    let outcome: |rel|::SyntaxSourceSpan = match span.start < span.end {
         true ->
             match byte_count < (span.end - span.start) as u64 {
                 true ->
@@ -149,7 +179,8 @@ public machine ident_trailing_span(
                 false -> identifier.source_span
             },
         false -> identifier.source_span
-    }
+    };
+    outcome
 }
 
 public machine ident_relocate(
@@ -171,16 +202,17 @@ public machine ident_join_path_with(
     separator: @[u8]
 ) -> Identifier {
     let base: u64 = arena.owned_len;
-    transition {
+    let outcome: Identifier = match {
         base > IDENT_TEXT_CAP -> ident_missing(),
         members.length == 0u64 -> Identifier { kind: IDENT_KIND_OWNED, owned_start: base as u16, .. },
         _ -> {
-            transition write_path_fragment(source, arena, members, separator, base) {
+            match write_path_fragment(source, arena, members, separator, base) {
                 PathWrite::Invalid -> ident_missing(),
                 PathWrite::Written { written } -> finish_path(arena, members[0].source_span, members, written)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Commit only after all fragments fit, preserving the complete authored span.
@@ -191,7 +223,7 @@ public machine finish_path(
     written: u64
 ) -> Identifier {
     let base: u64 = arena.owned_len;
-    transition {
+    let outcome: Identifier = match {
         last_fragment.length == 0 || written < base || written > IDENT_TEXT_CAP -> ident_missing(),
         _ -> {
             mutable location: |rel|::SyntaxSourceSpan = first;
@@ -205,7 +237,8 @@ public machine finish_path(
                 ..
             }
         }
-    }
+    };
+    outcome
 }
 
 public data PathWrite [copy] {
@@ -238,8 +271,9 @@ public machine write_path_fragment(
         cursor: u64
     ) -> PathWrite
         requires index <= members.length && members.length > 0u64 && base <= cursor && cursor <= IDENT_TEXT_CAP
-        terminates by members.length - index {
-        transition {
+        terminates by members.length - index
+    {
+        let step: PathWrite = match {
             index == members.length -> PathWrite::Written { written: cursor },
             _ -> {
                 let member: Identifier = members[index];
@@ -249,7 +283,7 @@ public machine write_path_fragment(
                     true -> 0u64,
                     false -> separator.length
                 };
-                transition {
+                match {
                     prefix > IDENT_TEXT_CAP - cursor -> PathWrite::Invalid,
                     !owned && (member.kind != IDENT_KIND_SOURCE_BACKED || span.start > span.end) -> PathWrite::Invalid,
                     _ -> {
@@ -262,21 +296,21 @@ public machine write_path_fragment(
                             false -> (span.end - span.start) as u64
                         };
                         let destination: u64 = cursor + prefix;
-                        transition {
+                        match {
                             destination > IDENT_TEXT_CAP || length > IDENT_TEXT_CAP - destination -> PathWrite::Invalid,
                             _ -> {
                                 match prefix > 0u64 {
                                     true -> copy_text(@mutable arena.owned_bytes[..], cursor, separator, 0u64),
                                     false -> {}
                                 };
-                                transition {
+                                match {
                                     owned && start <= base && length <= base - start && start <= IDENT_TEXT_CAP && length <= IDENT_TEXT_CAP - start -> {
                                         copy_owned_member(arena, start, destination, length, 0u64);
-                                        write_members(source, arena, members, separator, index + 1u64, base, destination + length)
+                                        PathWrite::Written { written: destination + length }
                                     },
                                     !owned && start <= source.length && length <= source.length - start -> {
                                         copy_text(@mutable arena.owned_bytes[..], destination, @source[start..start + length], 0u64);
-                                        write_members(source, arena, members, separator, index + 1u64, base, destination + length)
+                                        PathWrite::Written { written: destination + length }
                                     },
                                     _ -> PathWrite::Invalid
                                 }
@@ -285,6 +319,11 @@ public machine write_path_fragment(
                     }
                 }
             }
+        };
+        transition step {
+            PathWrite::Written { written } if index < members.length && base <= written && written <= IDENT_TEXT_CAP ->
+                write_members(source, arena, members, separator, index + 1u64, base, written),
+            _ -> step
         }
     }
 }
@@ -294,9 +333,10 @@ public machine ident_from_path(
     arena: @mutable IdentifierTextArena,
     members: @[Identifier]
 ) -> Identifier
-    requires members.length >= 1u64 {
+    requires members.length >= 1u64
+{
     let first: Identifier = members[0];
-    transition {
+    let outcome: Identifier = match {
         members.length == 1u64 -> first,
         first.source_gen != 0u32 && matches_source_path(source, members, 0, 0) -> {
             let last: Identifier = members[members.length - 1];
@@ -312,7 +352,8 @@ public machine ident_from_path(
             )
         },
         _ -> ident_join_path_with(source, arena, members, "::")
-    }
+    };
+    outcome
 
     machine matches_source_path(
         source: @[u8],
@@ -321,16 +362,16 @@ public machine ident_from_path(
         previous_end: u64
     ) -> bool8
         requires index < members.length
-        terminates by members.length - index {
+        terminates by members.length - index
+    {
         let member: Identifier = members[index];
         let span: |rel|::SyntaxSpan = member.source_span.span;
+        let valid: bool8 = member.kind == IDENT_KIND_SOURCE_BACKED && member.source_gen == members[0].source_gen && member.source_span.source_id == members[0].source_span.source_id
+            && span.start < span.end && span.end <= source.length && (index == 0 || has_separator(source, previous_end, span.start as u64));
         transition {
-            member.kind != IDENT_KIND_SOURCE_BACKED || member.source_gen != members[0].source_gen -> false,
-            member.source_span.source_id != members[0].source_span.source_id -> false,
-            span.start >= span.end || span.end > source.length -> false,
-            index != 0 && !has_separator(source, previous_end, span.start as u64) -> false,
-            index + 1 == members.length -> true,
-            _ -> matches_source_path(source, members, index + 1, span.end as u64)
+            !valid -> false,
+            index + 1 < members.length -> matches_source_path(source, members, index + 1, span.end as u64),
+            _ -> index + 1 == members.length
         }
     }
 
@@ -348,14 +389,14 @@ public machine pooled_path(
     arena: @mutable IdentifierTextArena,
     members: @[Identifier]
 ) -> Identifier {
-    transition {
+    let outcome: Identifier = match {
         members.length == 0 -> ident_missing(),
         members.length == 1 -> members[0],
         _ -> {
             let base: u64 = arena.owned_len;
             let bytes: @[u8] = |strings|::string_pool_bytes(pool);
             let entries: @[|strings|::Occurrence] = |strings|::string_pool_entries(pool);
-            transition pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
+            match pool.epoch == |strings|::DIRECT_FULL_SOURCE_EPOCH {
                 true ->
                     match pool.used <= bytes.length {
                         false -> ident_missing(),
@@ -376,7 +417,8 @@ public machine pooled_path(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine write_pooled_fragment(
@@ -386,29 +428,27 @@ public machine write_pooled_fragment(
     members: @[Identifier],
     cursor: u64
 ) -> PathWrite
-    terminates by members.length {
-    transition members.length == 0 {
+    terminates by members.length
+{
+    let step: PathWrite = match members.length == 0 {
         true -> PathWrite::Invalid,
         false -> {
             mutable member: Identifier = members[0];
             let span: |rel|::SyntaxSpan = member.source_span.span;
             let item: |strings|::Occurrence = |strings|::occurrence_at(entries, span.start as u64);
             let text: @[u8] = |strings|::read(bytes, item, span.start as u64, span.end as u64);
-            transition (member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0) || text.length > 4294967295u64 {
+            match (member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0) || text.length > 4294967295u64 {
                 true -> PathWrite::Invalid,
                 false -> {
                     member.source_span.span = |rel|::SyntaxSpan { start: 0u32, end: text.length as u32 };
                     let fragment: [Identifier; 1] = [member];
-                    transition write_path_fragment(text, arena, @fragment[..], "::", cursor) {
-                        PathWrite::Invalid -> PathWrite::Invalid,
-                        PathWrite::Written { written } ->
-                            match members.length == 1 {
-                                true -> PathWrite::Written { written: written },
-                                false -> write_pooled_fragment(bytes, entries, arena, @members[1..], written)
-                            }
-                    }
+                    write_path_fragment(text, arena, @fragment[..], "::", cursor)
                 }
             }
         }
+    };
+    transition step {
+        PathWrite::Written { written } if members.length > 1 -> write_pooled_fragment(bytes, entries, arena, @members[1..], written),
+        _ -> step
     }
 }

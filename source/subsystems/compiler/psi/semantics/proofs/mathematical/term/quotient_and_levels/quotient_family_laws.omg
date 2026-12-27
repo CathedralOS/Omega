@@ -36,7 +36,7 @@ public data LawApplication [copy] {
 public machine quotient_law_spec(
     declaration: u32
 ) -> QuotientLawSpec {
-    match declaration {
+    transition declaration {
         0u32 -> QuotientLawSpec {
                 valid: true,
                 takes_carrier_relation: false,
@@ -188,14 +188,15 @@ machine copy_extra_args(
     requires dst_offset <= destination.length
     requires source.length <= destination.length - dst_offset
     requires index <= source.length
-    terminates by source.length - index {
+    terminates by source.length - index
+{
     match index == source.length {
         true -> {},
         false -> {
             destination[dst_offset + index] = source[index];
             copy_extra_args(source, destination, dst_offset, index + 1u64)
         }
-    }
+    };
 }
 
 public machine build_identity_law_application(
@@ -204,7 +205,7 @@ public machine build_identity_law_application(
     args: @[u32]
 ) -> LawApplication {
     let spec: QuotientLawSpec = quotient_law_spec(declaration);
-    match spec.valid && !spec.takes_carrier_relation && spec.level_arity == 1u8 && args.length == (spec.extra_arg_count as u64) {
+    let outcome: LawApplication = match spec.valid && !spec.takes_carrier_relation && spec.level_arity == 1u8 && args.length == (spec.extra_arg_count as u64) {
         false -> empty_application(declaration),
         true -> {
             mutable packed: [u32; 9] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
@@ -223,7 +224,8 @@ public machine build_identity_law_application(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine build_quotient_law_application(
@@ -235,7 +237,7 @@ public machine build_quotient_law_application(
 ) -> LawApplication {
     let spec: QuotientLawSpec = quotient_law_spec(declaration);
     let wants_motive: bool8 = spec.level_arity == 3u8;
-    match spec.valid && spec.takes_carrier_relation && has_motive_level == wants_motive && extra_args.length == (spec.extra_arg_count as u64) {
+    let outcome: LawApplication = match spec.valid && spec.takes_carrier_relation && has_motive_level == wants_motive && extra_args.length == (spec.extra_arg_count as u64) {
         false -> empty_application(declaration),
         true ->
             match extra_args.length <= 7u64 {
@@ -268,7 +270,8 @@ public machine build_quotient_law_application(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine build_effective_application(

@@ -108,10 +108,10 @@ machine fast_dispatch_step(
     requires limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
     terminates by remaining
 {
-    transition remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
-            transition stack.handoff {
+            match stack.handoff {
                 |st|::Step::Operand { cursor, depth } -> {
                     let next_pos: u64 = match cursor.pos <= limit {
                         true -> (cursor.pos as u64),
@@ -135,7 +135,7 @@ machine fast_dispatch_step(
                     )
                 },
                 |st|::Step::Value { result as value_result, depth } -> {
-                    transition value_result {
+                    match value_result {
                         |st|::ExpressionResult::Parsed { handle, rest } -> {
                             let next_pos: u64 = match rest.pos <= limit {
                                 true -> (rest.pos as u64),
@@ -173,7 +173,7 @@ machine fast_dispatch_step(
                     }
                 },
                 |st|::Step::Stop { result as stop_result } -> {
-                    transition stop_result {
+                    match stop_result {
                         |st|::ExpressionResult::Parsed { handle, rest } -> {
                             stack.fast_handle = handle;
                             stack.fast_pos = (rest.pos as u64);
@@ -194,7 +194,7 @@ machine fast_dispatch_step(
                 },
                 |st|::Step::Membership -> {
                     let membership_action: |membership|::Action = stack.pending_membership;
-                    transition membership_action {
+                    match membership_action {
                         |membership|::Action::Path { test } -> {
                             stack.pending_membership = |membership|::read_path(source, stream, table, test);
                             fast_dispatch_step(
@@ -216,7 +216,7 @@ machine fast_dispatch_step(
                             |st|::FAST_HANDOFF
                         },
                         |membership|::Action::Publish { test, rest } -> {
-                            transition test.form in |membership|::Form::Conjunct {
+                            match test.form in |membership|::Form::Conjunct {
                                 true -> {
                                     |st|::FAST_HANDOFF
                                 },
@@ -241,13 +241,13 @@ machine fast_dispatch_step(
                             }
                         },
                         |membership|::Action::Complete { value, rest, depth } -> {
-                            transition (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
+                            match (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
                                 true -> {
                                     |st|::FAST_HANDOFF
                                 },
                                 false -> {
                                     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
-                                    transition |operators|::is_arithmetic(next.infix) {
+                                    match |operators|::is_arithmetic(next.infix) {
                                         true -> |st|::FAST_INCOMPLETE,
                                         false -> {
                                             stack.handoff = |suf|::chain_operand(source, stream, generation, table, stack, depth, value, rest);
@@ -283,7 +283,8 @@ machine fast_dispatch_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fast_operand(
@@ -305,7 +306,7 @@ machine fast_operand(
     requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
     terminates by remaining
 {
-    transition remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
             let in_bounds: bool8 = position < limit;
@@ -321,7 +322,7 @@ machine fast_operand(
                 true -> kinds[position],
                 false -> |tokens|::TAG_INVALID
             };
-            transition code == |tokens|::KIND_IDENTIFIER {
+            match code == |tokens|::KIND_IDENTIFIER {
                 // Fast path 1: identifier, 2-segment `Foo::Bar`, unary word, or struct literal.
                 // Check L1d-hot `next_code` first: when the follower cannot follow a unary word
                 // (`move`/`block`/`blocks`/`suspend`/`suspends`) or start `::`/`<`/`{`/pattern,
@@ -332,11 +333,11 @@ machine fast_operand(
                         true -> kinds[id_next_pos],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition PLAIN_IDENT_NEXT_OK[id_next_code as u64] != 0u8 {
+                    match PLAIN_IDENT_NEXT_OK[id_next_code as u64] != 0u8 {
                         true -> {
                             let path_slot: u32 = table.path_count;
                             let expr_slot: u64 = table.count;
-                            transition path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT
+                            match path_slot < 4294967295u32 && |values|::ensure_path_slot(table, path_slot) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT
                                     && |values|::ensure_expression_slot(table, expr_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
@@ -372,7 +373,7 @@ machine fast_operand(
                                         arena_index: (expr_slot + 1u64) as u32,
                                         generation: generation
                                     };
-                                    transition depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[id_next_code as u64] != 0u8 {
+                                    match depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[id_next_code as u64] != 0u8 {
                                         true -> {
                                             stack.fast_handle = emitted_handle;
                                             stack.fast_pos = id_next_pos;
@@ -461,7 +462,7 @@ machine fast_operand(
                                         depth
                                     )
                             };
-                            transition {
+                            match {
                                 id_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                     fast_value(
                                         source,
@@ -535,7 +536,7 @@ machine fast_operand(
                         },
                         false -> {}
                     };
-                    transition {
+                    match {
                         // Fast path 2: contiguous file-qualified paths (`|alias|::item`, `|alias|::Foo::Bar`, and constructors).
                         // Inline the common plain `|alias|::item` leaf emit directly when `tail_code` is in `PLAIN_IDENT_NEXT_OK`.
                         code == |input|::PUNCT_PIPE && position + 4u64 < limit && kinds[position + 1u64] == |tokens|::KIND_IDENTIFIER && kinds[position + 2u64] == |input|::PUNCT_PIPE && kinds[position + 3u64] == |input|::PUNCT_COLON_COLON && |tokens|::compact_is_identifier_for_parser(kinds[position + 4u64]) -> {
@@ -544,12 +545,12 @@ machine fast_operand(
                                 true -> kinds[after_item],
                                 false -> |tokens|::TAG_INVALID
                             };
-                            transition PLAIN_IDENT_NEXT_OK[tail_code as u64] != 0u8 {
+                            match PLAIN_IDENT_NEXT_OK[tail_code as u64] != 0u8 {
                                 true -> {
                                     let qual_slot: u64 = table.qualifier_count;
                                     let path_slot: u32 = table.path_count;
                                     let expr_slot: u64 = table.count;
-                                    transition |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(
+                                    match |values|::ensure_qualifier_slot(table, qual_slot) && path_slot < 4294967295u32 && |values|::ensure_path_slot(
                                             table,
                                             path_slot
                                         ) && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
@@ -629,7 +630,7 @@ machine fast_operand(
                                         tok_start_u32,
                                         depth
                                     );
-                                    transition {
+                                    match {
                                         q_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                             fast_value(
                                                 source,
@@ -706,7 +707,7 @@ machine fast_operand(
                                 tok_start_u32,
                                 tok_end_u32
                             );
-                            transition {
+                            match {
                                 int_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                     fast_value(
                                         source,
@@ -732,7 +733,7 @@ machine fast_operand(
                         // Fast path 4: boolean literal (`true` / `false`).
                         code == |tokens|::KEYWORD_BASE + |keywords|::KW_TRUE || code == |tokens|::KEYWORD_BASE + |keywords|::KW_FALSE -> {
                             let expr_slot: u64 = table.count;
-                            transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                            match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
                                     |values|::expr_nodes_set(
@@ -788,7 +789,7 @@ machine fast_operand(
                                 tok_end_u32,
                                 depth
                             );
-                            transition {
+                            match {
                                 at_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < |dyn|::len::<|st|::Frame>(@stack.frames) ->
                                     fast_operand(
                                         source,
@@ -830,7 +831,7 @@ machine fast_operand(
                             }
                         },
                         code == |st|::FAST_EXCLAMATION || code == |st|::FAST_TILDE || code == |st|::FAST_DOLLAR || code == |st|::FAST_MINUS -> {
-                            transition !|st|::ensure_frame_slot(stack, depth) {
+                            match !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
                                     let simple_tag: u8 = match {
@@ -867,7 +868,7 @@ machine fast_operand(
                         },
                         // Fast path 6: parenthesized group `(expr)`.
                         code == |input|::PUNCT_LEFT_PAREN -> {
-                            transition !|st|::ensure_frame_slot(stack, depth) {
+                            match !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
                                     let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
@@ -895,11 +896,11 @@ machine fast_operand(
                         code == |tokens|::KIND_STRING_LITERAL -> {
                             mutable cursor: |input|::ParserCursor = stack.fast_cursor;
                             cursor.pos = (position) as u32;
-                            transition |input|::take_string_bytes(stream, cursor) {
+                            match |input|::take_string_bytes(stream, cursor) {
                                 |input|::StringResult::Refused { .. } -> |st|::FAST_INCOMPLETE,
                                 |input|::StringResult::Taken { byte_start, byte_end, rest } -> {
                                     let expr_slot: u64 = table.count;
-                                    transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
+                                    match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             |values|::expr_nodes_set(
@@ -953,10 +954,10 @@ machine fast_operand(
                                 true -> kinds[first_pos],
                                 false -> |tokens|::TAG_INVALID
                             };
-                            transition first_pos < limit && first_code != |input|::PUNCT_LEFT_PAREN && first_code != |input|::PUNCT_LEFT_BRACE
-                                    && depth < 18446744073709551615u64 && |st|::ensure_match_slot(stack, depth) {
+                            match first_pos < limit && first_code != |input|::PUNCT_LEFT_PAREN && first_code != |input|::PUNCT_LEFT_BRACE && depth < 18446744073709551615u64
+                                    && |st|::ensure_match_slot(stack, depth) {
                                 true -> {
-                                    transition |st|::set_match_frame(
+                                    match |st|::set_match_frame(
                                             @mutable stack.match_frames,
                                             depth,
                                             |arms|::Frame {
@@ -1051,7 +1052,8 @@ machine fast_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine fast_has_generic_arguments(
@@ -1087,14 +1089,14 @@ machine fast_value(
     requires position <= limit && limit <= |tokens|::COMPACT_MAX_TOKENS && limit <= kinds.length && limit < starts.length
     terminates by remaining
 {
-    transition remaining == 0u64 {
+    let outcome: u8 = match remaining == 0u64 {
         true -> |st|::FAST_INCOMPLETE,
         false -> {
             let code: u8 = match position < limit {
                 true -> kinds[position],
                 false -> |tokens|::TAG_INVALID
             };
-            transition {
+            match {
                 // Fast path A: direct `.member` suffix.
                 // Inline plain `.ident` emit to avoid calling `m62` (0x290 frame + fast_handle/pos round-trip).
                 code == |st|::FAST_DOT -> {
@@ -1109,22 +1111,20 @@ machine fast_value(
                         true -> kinds[member_pos],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition member_pos < limit && member_code == |tokens|::KIND_IDENTIFIER && position < limit {
+                    match member_pos < limit && member_code == |tokens|::KIND_IDENTIFIER && position < limit {
                         true -> {
                             let after_member: u64 = |st|::fast_next_pos_slice(kinds, member_pos, limit);
                             let after_code: u8 = match after_member < limit {
                                 true -> kinds[after_member],
                                 false -> |tokens|::TAG_INVALID
                             };
-                            transition after_code != |input|::PUNCT_COLON_COLON {
+                            match after_code != |input|::PUNCT_COLON_COLON {
                                 true -> {
                                     let expr_slot: u64 = table.count;
                                     let member_slot: u32 = table.member_count;
-                                    transition expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot)
-                                            && table.member_expressions.length <= 4294967294u64 && |page_growth|::ensure_slot::<|values|::TableMemberExpression>(
-                                            @mutable table.member_expressions,
-                                            member_slot
-                                        ) && member_slot < 4294967295u32 && expr_slot < 4294967295u64 {
+                                    match expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) && table.member_expressions.length <= 4294967294u64
+                                            && |page_growth|::ensure_slot::<|values|::TableMemberExpression>(@mutable table.member_expressions, member_slot)
+                                            && member_slot < 4294967295u32 && expr_slot < 4294967295u64 {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let dot_start: u32 = starts[position];
@@ -1135,7 +1135,7 @@ machine fast_value(
                                                 span: |rel|::SyntaxSpan { start: m_start, end: m_end }
                                             };
                                             let mem_view: @mutable [|values|::TableMemberExpression] = |dyn|::as_mut_slice::<|values|::TableMemberExpression>(@mutable table.member_expressions);
-                                            transition (member_slot as u64) < mem_view.length && expr_slot < |values|::EXPRESSION_SLOT_LIMIT {
+                                            match (member_slot as u64) < mem_view.length && expr_slot < |values|::EXPRESSION_SLOT_LIMIT {
                                                 false -> |st|::FAST_INCOMPLETE,
                                                 true -> {
                                                     mem_view[member_slot as u64] = |values|::TableMemberExpression {
@@ -1160,7 +1160,7 @@ machine fast_value(
                                                         arena_index: (expr_slot + 1u64) as u32,
                                                         generation: handle.generation
                                                     };
-                                                    transition depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[after_code as u64] != 0u8 {
+                                                    match depth == stack.base && remaining > 1u64 && stack.matches.bound == 0u64 && |operators|::DELIMITER_BY_CODE[after_code as u64] != 0u8 {
                                                         true -> {
                                                             stack.fast_handle = member_handle;
                                                             stack.fast_pos = after_member;
@@ -1192,7 +1192,7 @@ machine fast_value(
                                 },
                                 false -> {
                                     let m_status: u8 = |fop|::fast_member_leaf(source, stream, kinds, starts, limit, source_id, table, stack, handle, position);
-                                    transition {
+                                    match {
                                         m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                             fast_value(
                                                 source,
@@ -1220,7 +1220,7 @@ machine fast_value(
                         },
                         false -> {
                             let m_status: u8 = |fop|::fast_member_leaf(source, stream, kinds, starts, limit, source_id, table, stack, handle, position);
-                            transition {
+                            match {
                                 m_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                                     fast_value(
                                         source,
@@ -1254,9 +1254,9 @@ machine fast_value(
                         true -> kinds[first_arg],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition {
+                    match {
                         first_code != |input|::PUNCT_RIGHT_PAREN && first_code != |input|::PUNCT_SEMICOLON -> {
-                            transition !|st|::ensure_frame_slot(stack, depth) {
+                            match !|st|::ensure_frame_slot(stack, depth) {
                                 true -> |st|::FAST_INCOMPLETE,
                                 false -> {
                                     let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
@@ -1288,7 +1288,7 @@ machine fast_value(
                                 span: |rel|::SyntaxSpan { start: call_start, end: starts[first_arg + 1u64] }
                             };
                             let built: |rel|::PageHandle = |st|::fast_emit_plain_call(source, table, handle, |rel|::PageHandleSpan { .. }, call_location);
-                            transition {
+                            match {
                                 built.arena_index == 0u32 && |calls|::is_applied_name(table, handle) -> {
                                     stack.fast_error = |st|::ExpressionError::NonCallableDescription {
                                         start: call_location.span.start,
@@ -1369,13 +1369,13 @@ machine fast_value(
                         true -> kinds[after_open],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL {
+                    match after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT && after_code != |tokens|::PUNCT_BASE + |punctuation|::PUNCT_DOT_DOT_EQUAL {
                         true -> {
-                            transition position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
+                            match position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                 false -> |st|::FAST_INCOMPLETE,
                                 true -> {
                                     let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
-                                    transition depth < fv.length {
+                                    match depth < fv.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             fv[depth] = |st|::Frame::IndexStart {
@@ -1437,7 +1437,7 @@ machine fast_value(
                         false -> {}
                     };
                     let c_status: u8 = |fop|::fast_cast_leaf(source, stream, kinds, starts, limit, source_id, table, types, stack, handle, position, depth);
-                    transition {
+                    match {
                         c_status == |st|::FAST_LEAF_VALUE && stack.fast_pos <= limit ->
                             fast_value(
                                 source,
@@ -1502,7 +1502,7 @@ machine fast_value(
                         position,
                         depth
                     );
-                    transition g_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < stack.frames.length {
+                    match g_status == |st|::FAST_LEAF_OPERAND && stack.fast_pos <= limit && depth < stack.frames.length {
                         true ->
                             fast_operand(
                                 source,
@@ -1577,7 +1577,7 @@ machine fast_value(
                         false -> {}
                     };
                     let next_prec: u8 = |operators|::INFIX_PRECEDENCE_BY_CODE[code as u64];
-                    transition {
+                    match {
                         // Hot exit: at base depth with an expression delimiter and no infix operator.
                         depth == stack.base && next_prec == 0u8 && (position >= limit || |operators|::DELIMITER_BY_CODE[code as u64] != 0u8) -> {
                             stack.fast_handle = handle;
@@ -1587,7 +1587,7 @@ machine fast_value(
                         // Hot shift at base depth for infix operators (including single `>`, excluding touching `>>`).
                         depth == stack.base && next_prec > 0u8 && position < limit && code >= |tokens|::PUNCT_BASE && code < |input|::PUNCT_COMMA && (code != |st|::FAST_GREATER || position + 1u64 >= limit || kinds[position + 1u64] != |st|::FAST_GREATER) && !(stack.goal in |st|::Goal::ConstInteger) -> {
                             let next_infix: |operators|::Infix = |operators|::infix_for_code(code);
-                            transition next_infix.policy != |domain|::ARITH_EXACT && constant_position {
+                            match next_infix.policy != |domain|::ARITH_EXACT && constant_position {
                                 true -> {
                                     let op_start: u32 = starts[position];
                                     let op_end: u32 = starts[position + 1u64];
@@ -1596,11 +1596,11 @@ machine fast_value(
                                     |st|::FAST_REFUSED
                                 },
                                 false -> {
-                                    transition position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
+                                    match position < limit && depth < 18446744073709551615u64 && |st|::ensure_frame_slot(stack, depth) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let fv: @mutable [|st|::Frame] = |dyn|::as_mut_slice::<|st|::Frame>(@mutable stack.frames);
-                                            transition depth < fv.length {
+                                            match depth < fv.length {
                                                 false -> |st|::FAST_INCOMPLETE,
                                                 true -> {
                                                     fv[depth] = |st|::Frame::Binary {
@@ -1651,7 +1651,7 @@ machine fast_value(
                                 position,
                                 depth
                             );
-                            transition {
+                            match {
                                 enc_status == |st|::FAST_LEAF_VALUE_POP && stack.fast_pos <= limit ->
                                     fast_value(
                                         source,
@@ -1766,7 +1766,7 @@ machine fast_value(
                                 },
                                 enc_status == |st|::FAST_LEAF_FALLBACK_STRUCT -> {
                                     let sfs_view: @[|constructors|::StructLiteralFrame] = |dyn|::as_slice::<|constructors|::StructLiteralFrame>(@stack.struct_frames);
-                                    transition depth <= sfs_view.length {
+                                    match depth <= sfs_view.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let literal_frame: |constructors|::StructLiteralFrame = sfs_view[depth - 1u64];
@@ -1801,7 +1801,7 @@ machine fast_value(
                                 },
                                 enc_status == |st|::FAST_LEAF_FALLBACK_MATCH -> {
                                     let mfs_view: @[|arms|::Frame] = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames);
-                                    transition depth <= mfs_view.length {
+                                    match depth <= mfs_view.length {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let m_frame: |arms|::Frame = mfs_view[depth - 1u64];
@@ -1878,7 +1878,8 @@ machine fast_value(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine run_until_handoff(
@@ -1893,10 +1894,10 @@ public machine run_until_handoff(
 ) -> |st|::Step
     terminates by remaining
 {
-    transition remaining == 0u64 {
+    let outcome: |st|::Step = match remaining == 0u64 {
         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         false -> {
-            transition step {
+            match step {
                 |st|::Step::Operand { cursor, depth } -> {
                     let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                         true ->
@@ -1942,7 +1943,7 @@ public machine run_until_handoff(
                     |st|::fast_status_to_step(cursor, stack, status)
                 },
                 |st|::Step::Value { result as value_result, depth } -> {
-                    transition value_result {
+                    match value_result {
                         |st|::ExpressionResult::Parsed { handle, rest } -> {
                             let limit: u64 = match stream.token_len <= |tokens|::COMPACT_MAX_TOKENS {
                                 true ->
@@ -1993,14 +1994,14 @@ public machine run_until_handoff(
                 },
                 |st|::Step::Membership -> {
                     let membership_action: |membership|::Action = stack.pending_membership;
-                    transition membership_action {
+                    match membership_action {
                         |membership|::Action::Path { test } -> {
                             stack.pending_membership = |membership|::read_path(source, stream, table, test);
                             run_until_handoff(source, stream, generation, table, types, stack, |st|::Step::Membership, remaining - 1u64)
                         },
                         |membership|::Action::Arguments { .. } -> step,
                         |membership|::Action::Publish { test, rest } -> {
-                            transition test.form in |membership|::Form::Conjunct {
+                            match test.form in |membership|::Form::Conjunct {
                                 true -> step,
                                 false -> {
                                     stack.base = test.base;
@@ -2010,11 +2011,11 @@ public machine run_until_handoff(
                             }
                         },
                         |membership|::Action::Complete { value, rest, depth } -> {
-                            transition (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
+                            match (stack.goal in |st|::Goal::ProofFact) && depth == 0u64 {
                                 true -> step,
                                 false -> {
                                     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
-                                    transition |operators|::is_arithmetic(next.infix) {
+                                    match |operators|::is_arithmetic(next.infix) {
                                         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                                         false ->
                                             run_until_handoff(
@@ -2041,7 +2042,8 @@ public machine run_until_handoff(
                 _ -> step
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine advance(
@@ -2053,7 +2055,7 @@ public machine advance(
     stack: @mutable |st|::ExpressionStack,
     step: |st|::Step
 ) -> |st|::Step {
-    transition step {
+    let outcome: |st|::Step = match step {
         |st|::Step::Stop { .. } -> step,
         |st|::Step::StaticType -> step,
         |st|::Step::TypePrimary -> step,
@@ -2062,7 +2064,7 @@ public machine advance(
         |st|::Step::AppliedRequirement -> step,
         |st|::Step::Membership -> {
             let membership_action: |membership|::Action = stack.pending_membership;
-            transition membership_action {
+            match membership_action {
                 |membership|::Action::Path { test } -> {
                     stack.pending_membership = |membership|::read_path(source, stream, table, test);
                     |st|::Step::Membership
@@ -2076,7 +2078,7 @@ public machine advance(
                     // A domain test closes the arithmetic chain. Parentheses
                     // can make the boolean result a new arithmetic operand.
                     let next: |operators|::Operator = |operators|::next_operator(stream, rest);
-                    transition |operators|::is_arithmetic(next.infix) {
+                    match |operators|::is_arithmetic(next.infix) {
                         true -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
                         false -> |suf|::chain_operand(source, stream, generation, table, stack, depth, value, rest)
                     }
@@ -2105,7 +2107,7 @@ public machine advance(
                 false -> {}
             };
             // Contextual modifiers must be considered before ordinary names.
-            transition |unary|::take_unary_prefix(
+            match |unary|::take_unary_prefix(
                     source,
                     stream,
                     cursor,
@@ -2119,7 +2121,7 @@ public machine advance(
         |st|::Step::Value { result as value_result, depth as value_depth } -> {
             let depth: u64 = value_depth;
             let result: |st|::ExpressionResult = value_result;
-            transition result {
+            match result {
                 |st|::ExpressionResult::Parsed { handle, rest } -> {
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let has_arguments: bool8 = |generic|::at_expression_arguments(stream, rest);
@@ -2192,7 +2194,8 @@ public machine advance(
                 _ -> |st|::Step::Stop { result: result }
             }
         }
-    }
+    };
+    outcome
 }
 
 // The statement parser has consumed the closing brace. Continue the
@@ -2213,7 +2216,7 @@ public machine resume_match_fast(
         false -> false,
         true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1u64] in |st|::Frame::Match
     };
-    transition is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
+    let outcome: u8 = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) && depth <= |dyn|::len::<|values|::TableDestructurePattern>(@stack.match_decompositions) {
         false -> |st|::FAST_INCOMPLETE,
         true -> {
             let m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1u64];
@@ -2239,14 +2242,14 @@ public machine resume_match_fast(
             };
             let kinds: @[u8] = |tokens|::stream_kinds(stream);
             let starts: @[u32] = |tokens|::stream_starts(stream);
-            transition limit <= kinds.length && limit < starts.length {
+            match limit <= kinds.length && limit < starts.length {
                 false -> |st|::FAST_INCOMPLETE,
                 true -> {
                     let code: u8 = match start_pos < limit {
                         true -> kinds[start_pos],
                         false -> |tokens|::TAG_INVALID
                     };
-                    transition m_frame.phase in |arms|::Phase::Value {
+                    match m_frame.phase in |arms|::Phase::Value {
                         true -> {
                             let after_pos: u64 = match code == |input|::PUNCT_COMMA {
                                 true -> |st|::fast_next_pos_slice(kinds, start_pos, limit),
@@ -2256,7 +2259,7 @@ public machine resume_match_fast(
                                 true -> kinds[after_pos],
                                 false -> |tokens|::TAG_INVALID
                             };
-                            transition {
+                            match {
                                 code != |input|::PUNCT_COMMA && code != |input|::PUNCT_RIGHT_BRACE -> {
                                     stack.fast_error = |st|::ExpressionError::ArmComma;
                                     stack.fast_pos = start_pos;
@@ -2271,10 +2274,7 @@ public machine resume_match_fast(
                                 after_code == |input|::PUNCT_RIGHT_BRACE && after_pos < limit && m_frame.arm_base != table.pending_arms -> {
                                     let rows: |rel|::PageHandleSpan = |arms|::publish(table, m_frame.arm_base, generation);
                                     let expr_slot: u64 = table.count;
-                                    transition rows.count > 0u32 && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(
-                                            table,
-                                            expr_slot
-                                        ) {
+                                    match rows.count > 0u32 && expr_slot < |values|::EXPRESSION_SLOT_LIMIT && |values|::ensure_expression_slot(table, expr_slot) {
                                         false -> |st|::FAST_INCOMPLETE,
                                         true -> {
                                             let open_start: u64 = match m_frame.match_start_token < limit {
@@ -2336,7 +2336,7 @@ public machine resume_match_fast(
                                         depth - 1u64,
                                         after_pos
                                     );
-                                    transition {
+                                    match {
                                         arm_status == |st|::FAST_LEAF_HANDOFF -> |st|::FAST_HANDOFF,
                                         arm_status == |st|::FAST_LEAF_INCOMPLETE -> |st|::FAST_INCOMPLETE,
                                         arm_status == |st|::FAST_LEAF_OPERAND_SAME && stack.fast_pos <= limit ->
@@ -2409,7 +2409,8 @@ public machine resume_match_fast(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine resume_match(
@@ -2427,12 +2428,13 @@ public machine resume_match(
         false -> false,
         true -> |dyn|::as_slice::<|st|::Frame>(@stack.frames)[depth - 1] in |st|::Frame::Match
     };
-    transition is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
+    let outcome: |st|::Step = match is_match && depth <= |dyn|::len::<|arms|::Frame>(@stack.match_frames) {
         false -> |st|::Step::Stop { result: |st|::ExpressionResult::Incomplete },
         true -> {
             let m_frame: |arms|::Frame = |dyn|::as_slice::<|arms|::Frame>(@stack.match_frames)[depth - 1];
             stack.base = root;
             |mexpr|::match_value(source, stream, generation, table, stack, depth - 1, m_frame, block, rest)
         }
-    }
+    };
+    outcome
 }

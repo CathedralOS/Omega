@@ -16,11 +16,12 @@ machine shared(
     ty: u32
 ) -> u32 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
-    transition {
+    let outcome: u32 = match {
         |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE || |types|::type_data_b(@typed.pool, ty) != |types|::REF_ACCESS_SHARED -> 0,
         |types|::type_data_c(@typed.pool, ty) != 0 || !|storage|::fixed_integer(typed, target) -> 0,
         _ -> target
-    }
+    };
+    outcome
 }
 
 public machine handles(
@@ -28,11 +29,12 @@ public machine handles(
     inst: |ir|::LoweredInst
 ) -> bool8 {
     let op: u8 = inst.op;
-    transition {
+    let outcome: bool8 = match {
         op == |ir|::OP_DEREF -> |storage|::scalar_referent(typed, inst.type_id as u32),
         op == |ir|::OP_BORROW || op == |ir|::OP_CAST -> shared(typed, inst.type_id as u32) != 0,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine immutable(
@@ -42,10 +44,11 @@ machine immutable(
     first: u64,
     count: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         id == 0 || id > program.locals.length || id >(program.local_count as u64) || id - 1 < first || id - 1 - first >= count -> false,
         _ -> !|ir|::locals_at(program, id - 1).is_mutable && |ir|::locals_at(program, id - 1).type_id == ty
-    }
+    };
+    outcome
 }
 
 public machine retain(
@@ -57,19 +60,19 @@ public machine retain(
     count: u64,
     values: @mutable [|projection|::Place]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         slot >= program.insts.length || slot >= values.length -> false,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let target: u32 = shared(typed, inst.type_id as u32);
             let a: u64 = inst.arg_a as u64;
             let b: u64 = inst.arg_b as u64;
-            transition {
+            match {
                 target == 0 || inst.imm_u64 != 0 -> false,
                 a == 0 || a > slot || a <= block || a > values.length || a > program.insts.length -> false,
                 inst.op == |ir|::OP_BORROW -> {
                     let base: |ir|::LoweredInst = |ir|::insts_at(program, a - 1);
-                    transition {
+                    match {
                         inst.arg_b != |types|::REF_ACCESS_SHARED || base.type_id != target -> false,
                         base.op != |ir|::OP_LOAD_LOCAL && base.op != |ir|::OP_PARAM -> false,
                         !immutable(program, base.arg_a as u64, target, first, count) -> false,
@@ -89,7 +92,8 @@ public machine retain(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine readable_scalar_ref(
@@ -98,12 +102,13 @@ public machine readable_scalar_ref(
 ) -> u32 {
     let target: u32 = |types|::type_data_a(@typed.pool, ty);
     let access: u32 = |types|::type_data_b(@typed.pool, ty);
-    transition {
+    let outcome: u32 = match {
         |types|::type_kind(@typed.pool, ty) != |types|::TY_KIND_REFERENCE -> 0,
         access != |types|::REF_ACCESS_SHARED && access != |types|::REF_ACCESS_MUTABLE -> 0,
         !|storage|::scalar_referent(typed, target) -> 0,
         _ -> target
-    }
+    };
+    outcome
 }
 
 // The producer knows which operation yielded the scalar and whether
@@ -127,27 +132,27 @@ public machine read(
     input: @mutable |codec|::CanonicalPublishInput
 ) -> ReadResult {
     let refused: ReadResult = ReadResult { .. };
-    transition {
+    let outcome: ReadResult = match {
         slot >= program.insts.length -> refused,
         _ -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
             let ref_id: u64 = inst.arg_a as u64;
-            transition {
+            match {
                 inst.op != |ir|::OP_DEREF || inst.arg_b != 0 || inst.imm_u64 != 0 || !|storage|::scalar_referent(typed, inst.type_id as u32) -> refused,
                 ref_id == 0 || ref_id <= block || ref_id > slot || ref_id > values.length || ref_id > program.insts.length -> refused,
                 _ -> {
                     let place: |projection|::Place = values[ref_id - 1];
                     let id: u64 = place.scalar_source as u64;
-                    transition id == 0 {
+                    match id == 0 {
                         true -> {
                             let reference: |ir|::LoweredInst = |ir|::insts_at(program, ref_id - 1);
                             let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
                             let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: to };
-                            transition {
+                            match {
                                 readable_scalar_ref(typed, reference.type_id as u32) != inst.type_id || place.access != |storage|::borrow_access(|types|::type_data_b(@typed.pool, reference.type_id as u32)) ->
                                     refused,
                                 |returned_borrow|::temporary(reference.op, place, input) -> {
-                                    transition |codec|::primitive_carrier(input, place.storage, to) && |codec|::push_referent_read(input, op, place.id, result)
+                                    match |codec|::primitive_carrier(input, place.storage, to) && |codec|::push_referent_read(input, op, place.id, result)
                                             && |codec|::release_reference(input, op +| 1, place.id) {
                                         true -> {
                                             values[ref_id - 1] = |projection|::Place { .. };
@@ -163,14 +168,14 @@ public machine read(
                         },
                         false -> {
                             let origin: u64 = id -| 1;
-                            transition {
+                            match {
                                 shared(typed, |ir|::insts_at(program, ref_id - 1).type_id as u32) != inst.type_id -> refused,
                                 id <= block || id >= ref_id || origin >= program.insts.length || origin >= remap.length || origin >= carriers.length -> refused,
                                 _ -> {
                                     let source: u32 = |ir|::insts_at(program, origin).type_id as u32;
                                     let from: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, source);
                                     let to: |scalar|::ScalarType = |storage|::scalar_type_for_type_id(typed, inst.type_id as u32);
-                                    transition |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(
+                                    match |storage|::fixed_integer(typed, source) && from.width == to.width && |scalar|::same_type(
                                             from,
                                             |value_bindings|::unpack_scalar_type(carriers[origin])
                                         ) && publish(input, op, value, remap[origin], from, to) {
@@ -184,7 +189,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine publish(
@@ -200,7 +206,7 @@ machine publish(
     let reference: u64 = |codec|::shared_scalar_reference_type(input, target);
     let cell: u64 = |codec|::push_primitive_local(input, op, stored, original);
     let offset: u64 = input.op_count;
-    transition {
+    let outcome: bool8 = match {
         cell == 0 || reference == 0 || offset >= input.ops.length -> false,
         _ -> {
             let zero: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value, scalar_type: |scalar|::unsigned_type(64) };
@@ -210,5 +216,6 @@ machine publish(
             let result: |scalar|::ScalarValue = |scalar|::ScalarValue { id: value +| 1, scalar_type: to };
             loan != 0 && |codec|::push_referent_read(input, op +| 3, loan, result) && |codec|::release_reference(input, op +| 4, loan)
         }
-    }
+    };
+    outcome
 }

@@ -51,7 +51,7 @@ public data DataFieldTypeRow [copy] {
 machine clamp_u64_to_u32(
     value: u64
 ) -> u32 {
-    match value <= 4294967295u64 {
+    transition value <= 4294967295u64 {
         true -> value as u32,
         false -> 4294967295u32
     }
@@ -63,15 +63,17 @@ machine name_hash_present(
     parameter_index: u64
 ) -> bool8
     requires parameter_index <= parameters.length
-    terminates by parameters.length - parameter_index {
-    transition parameter_index >= parameters.length {
+    terminates by parameters.length - parameter_index
+{
+    let outcome: bool8 = match parameter_index >= parameters.length {
         true -> false,
         false ->
             match parameters[parameter_index].name_hash == target_hash {
                 true -> true,
                 false -> name_hash_present(parameters, target_hash, parameter_index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 // Merge local type parameters ahead of owner type parameters; owner binders whose
@@ -91,14 +93,16 @@ public machine merge_declaration_type_scope(
         local_index: u64
     ) -> u64
         requires local_index <= local_parameters.length
-        terminates by local_parameters.length - local_index {
-        transition local_index >= local_parameters.length || local_index >= output.length {
+        terminates by local_parameters.length - local_index
+    {
+        let outcome: u64 = match local_index >= local_parameters.length || local_index >= output.length {
             true -> local_index,
             false -> {
                 output[local_index] = local_parameters[local_index];
                 copy_locals(local_parameters, output, local_index + 1u64)
             }
-        }
+        };
+        outcome
     }
 
     machine append_unshadowed_owners(
@@ -109,8 +113,9 @@ public machine merge_declaration_type_scope(
         write_count: u64
     ) -> u64
         requires owner_index <= owner_parameters.length
-        terminates by owner_parameters.length - owner_index {
-        transition owner_index >= owner_parameters.length || write_count >= output.length {
+        terminates by owner_parameters.length - owner_index
+    {
+        let outcome: u64 = match owner_index >= owner_parameters.length || write_count >= output.length {
             true -> write_count,
             false -> {
                 let candidate: ScopedTypeParameterRow = owner_parameters[owner_index];
@@ -124,7 +129,8 @@ public machine merge_declaration_type_scope(
                 };
                 append_unshadowed_owners(local_parameters, owner_parameters, output, owner_index + 1u64, next_write_count)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -138,14 +144,15 @@ machine clear_u64_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         false -> {},
         true -> {
             slots[index] = 0u64;
             clear_u64_slots(slots, index + 1u64)
         }
-    }
+    };
 }
 
 machine scope_hash_mix(
@@ -173,17 +180,19 @@ public machine merge_declaration_type_scope_indexed(
     local_hash_slots: @mutable [u64]
 ) -> ScopeMergeResult {
     let l_len: u64 = local_parameters.length;
-    transition output.length < l_len || l_len >= 18446744073709551615u64 || l_len > 4294967295u64 || (l_len > 0u64 && local_hash_slots.length == 0u64) {
+    let outcome: ScopeMergeResult = match output.length < l_len || l_len >= 18446744073709551615u64 || l_len > 4294967295u64 || (l_len > 0u64
+            && local_hash_slots.length == 0u64) {
         true -> ScopeMergeResult { count: 0u32, overflow: true },
         false -> {
             clear_u64_slots(local_hash_slots, 0u64);
             let indexed_ok: bool8 = copy_and_index_locals(local_parameters, output, local_hash_slots, 0u64);
-            transition !indexed_ok {
+            match !indexed_ok {
                 true -> ScopeMergeResult { count: 0u32, overflow: true },
                 false -> append_unshadowed_owners_indexed(local_parameters, owner_parameters, output, @local_hash_slots[..], 0u64, l_len)
             }
         }
-    }
+    };
+    outcome
 
     machine insert_local_hash(
         locals: @[ScopedTypeParameterRow],
@@ -194,12 +203,13 @@ public machine merge_declaration_type_scope_indexed(
     ) -> bool8
         requires local_idx < locals.length && local_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u64 = slots[probe];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> {
                         slots[probe] = local_idx + 1u64;
                         true
@@ -219,7 +229,8 @@ public machine merge_declaration_type_scope_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_and_index_locals(
@@ -230,8 +241,9 @@ public machine merge_declaration_type_scope_indexed(
     ) -> bool8
         requires locals.length <= out.length && locals.length < 18446744073709551615u64 && index <= locals.length
         requires locals.length == 0u64 || slots.length > 0u64
-        terminates by locals.length - index {
-        transition index < locals.length {
+        terminates by locals.length - index
+    {
+        let outcome: bool8 = match index < locals.length {
             false -> true,
             true -> {
                 out[index] = locals[index];
@@ -241,7 +253,8 @@ public machine merge_declaration_type_scope_indexed(
                     true -> copy_and_index_locals(locals, out, slots, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup_local_hash(
@@ -252,12 +265,13 @@ public machine merge_declaration_type_scope_indexed(
         probes_left: u64
     ) -> bool8
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u64 = slots[probe];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> false,
                     false -> {
                         let existing: u64 = entry - 1u64;
@@ -274,7 +288,8 @@ public machine merge_declaration_type_scope_indexed(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_unshadowed_owners_indexed(
@@ -287,8 +302,9 @@ public machine merge_declaration_type_scope_indexed(
     ) -> ScopeMergeResult
         requires owner_idx <= owners.length && write_count <= out.length
         requires locals.length == 0u64 || slots.length > 0u64
-        terminates by owners.length - owner_idx {
-        transition owner_idx < owners.length {
+        terminates by owners.length - owner_idx
+    {
+        let outcome: ScopeMergeResult = match owner_idx < owners.length {
             false -> ScopeMergeResult {
                     count: clamp_u64_to_u32(write_count),
                     overflow: write_count > 4294967295u64
@@ -314,7 +330,8 @@ public machine merge_declaration_type_scope_indexed(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -344,7 +361,7 @@ machine bitmap_test_and_set(
     let word_index: u64 = (bit_index as u64) >> 6u64;
     let bit_offset: u64 = (bit_index as u64) & 63u64;
     let bit_mask: u64 = 1u64 << bit_offset;
-    match word_index < bitmap.length {
+    let outcome: u8 = match word_index < bitmap.length {
         false -> BITMAP_OOB,
         true -> {
             let word: u64 = bitmap[word_index];
@@ -357,7 +374,8 @@ machine bitmap_test_and_set(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Epoch-backed O(1)-reset declaration type-scope merge: avoids clearing the
@@ -370,17 +388,19 @@ public machine merge_declaration_type_scope_with_epoch(
     local_hash_slots: @mutable [|epoch|::EpochSlot]
 ) -> ScopeMergeResult {
     let l_len: u64 = local_parameters.length;
-    transition output.length < l_len || l_len >= 4294967294u64 || local_hash_slots.length > 4294967295u64 || (l_len > 0u64 && local_hash_slots.length == 0u64) {
+    let outcome: ScopeMergeResult = match output.length < l_len || l_len >= 4294967294u64 || local_hash_slots.length > 4294967295u64 || (l_len > 0u64
+            && local_hash_slots.length == 0u64) {
         true -> ScopeMergeResult { count: 0u32, overflow: true },
         false -> {
             |epoch|::epoch_table_reset(epoch_table, local_hash_slots);
             let indexed_ok: bool8 = copy_and_index_locals_epoch(local_parameters, output, epoch_table, local_hash_slots, 0u64);
-            transition !indexed_ok {
+            match !indexed_ok {
                 true -> ScopeMergeResult { count: 0u32, overflow: true },
                 false -> append_unshadowed_owners_epoch(local_parameters, owner_parameters, output, epoch_table, @local_hash_slots[..], 0u64, l_len)
             }
         }
-    }
+    };
+    outcome
 
     machine insert_local_epoch(
         locals: @[ScopedTypeParameterRow],
@@ -392,13 +412,14 @@ public machine merge_declaration_type_scope_with_epoch(
     ) -> bool8
         requires local_idx < locals.length && local_idx < 4294967294u64
         requires slots.length > 0u64 && slots.length <= 4294967295u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let probe_u32: u32 = probe as u32;
                 let entry: |epoch|::EpochLookup = |epoch|::epoch_table_get(table, @slots[..], probe_u32);
-                transition !entry.found {
+                match !entry.found {
                     true -> |epoch|::epoch_table_set(table, slots, probe_u32, (local_idx + 1u64) as u32),
                     false -> {
                         let existing: u64 = (entry.value as u64) -| 1u64;
@@ -415,7 +436,8 @@ public machine merge_declaration_type_scope_with_epoch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine copy_and_index_locals_epoch(
@@ -427,8 +449,9 @@ public machine merge_declaration_type_scope_with_epoch(
     ) -> bool8
         requires locals.length <= out.length && locals.length < 4294967294u64 && index <= locals.length
         requires slots.length <= 4294967295u64 && (locals.length == 0u64 || slots.length > 0u64)
-        terminates by locals.length - index {
-        transition index < locals.length {
+        terminates by locals.length - index
+    {
+        let outcome: bool8 = match index < locals.length {
             false -> true,
             true -> {
                 out[index] = locals[index];
@@ -438,7 +461,8 @@ public machine merge_declaration_type_scope_with_epoch(
                     true -> copy_and_index_locals_epoch(locals, out, table, slots, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lookup_local_epoch(
@@ -450,12 +474,13 @@ public machine merge_declaration_type_scope_with_epoch(
         probes_left: u64
     ) -> bool8
         requires slots.length > 0u64 && slots.length <= 4294967295u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let entry: |epoch|::EpochLookup = |epoch|::epoch_table_get(table, slots, probe as u32);
-                transition !entry.found {
+                match !entry.found {
                     true -> false,
                     false -> {
                         let existing: u64 = (entry.value as u64) -| 1u64;
@@ -472,7 +497,8 @@ public machine merge_declaration_type_scope_with_epoch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append_unshadowed_owners_epoch(
@@ -486,8 +512,9 @@ public machine merge_declaration_type_scope_with_epoch(
     ) -> ScopeMergeResult
         requires owner_idx <= owners.length && write_count <= out.length
         requires slots.length <= 4294967295u64 && (locals.length == 0u64 || slots.length > 0u64)
-        terminates by owners.length - owner_idx {
-        transition owner_idx >= owners.length {
+        terminates by owners.length - owner_idx
+    {
+        let outcome: ScopeMergeResult = match owner_idx >= owners.length {
             true -> ScopeMergeResult {
                     count: clamp_u64_to_u32(write_count),
                     overflow: write_count > 4294967295u64
@@ -513,7 +540,8 @@ public machine merge_declaration_type_scope_with_epoch(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -523,14 +551,15 @@ machine clear_bitmap_prefix(
     limit: u64
 )
     requires word_index <= limit && limit <= bitmap.length
-    terminates by limit - word_index {
-    transition word_index >= limit {
+    terminates by limit - word_index
+{
+    match word_index >= limit {
         true -> {},
         false -> {
             bitmap[word_index] = 0u64;
             clear_bitmap_prefix(bitmap, word_index + 1u64, limit)
         }
-    }
+    };
 }
 
 // Collect unique callable requirements across a trait's inheritance DAG using dense
@@ -546,7 +575,7 @@ public machine collect_trait_lexical_requirements(
     work_stack: @mutable [u32],
     output_requirements: @mutable [u32]
 ) -> TraitRequirementCollectionResult {
-    transition (root_trait_index as u64) >= traits.length || work_stack.length == 0u64 {
+    let selected_outcome: TraitRequirementCollectionResult = match (root_trait_index as u64) >= traits.length || work_stack.length == 0u64 {
         true -> TraitRequirementCollectionResult { count: 0u32, overflow: true },
         false -> {
             let root_node: LexicalTraitNode = traits[root_trait_index as u64];
@@ -555,7 +584,7 @@ public machine collect_trait_lexical_requirements(
                 true -> visited_words,
                 false -> visited_traits_bitmap.length
             };
-            transition root_node.parent_edge_count == 0u32 && root_node.requirement_count == 0u32 {
+            match root_node.parent_edge_count == 0u32 && root_node.requirement_count == 0u32 {
                 true -> TraitRequirementCollectionResult { count: 0u32, overflow: false },
                 false -> {
                     clear_bitmap_prefix(visited_traits_bitmap, 0u64, visited_limit);
@@ -584,7 +613,8 @@ public machine collect_trait_lexical_requirements(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 
     machine append_unique_requirements(
         trait_requirements: @[u32],
@@ -594,8 +624,9 @@ public machine collect_trait_lexical_requirements(
         output_requirements: @mutable [u32],
         write_count: u64
     ) -> AppendReqResult
-        terminates by requirement_remaining {
-        transition requirement_remaining == 0u64 {
+        terminates by requirement_remaining
+    {
+        let outcome: AppendReqResult = match requirement_remaining == 0u64 {
             true -> AppendReqResult { write_count: write_count, overflow: false },
             false ->
                 match requirement_start >= trait_requirements.length {
@@ -648,7 +679,8 @@ public machine collect_trait_lexical_requirements(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 
     machine push_parent_traits_reverse(
@@ -659,8 +691,9 @@ public machine collect_trait_lexical_requirements(
         stack_depth: u64
     ) -> StackPushResult
         requires edge_start <= 4294967295u64 && edge_remaining <= 4294967295u64
-        terminates by edge_remaining {
-        transition edge_remaining == 0u64 {
+        terminates by edge_remaining
+    {
+        let outcome: StackPushResult = match edge_remaining == 0u64 {
             true -> StackPushResult { stack_depth: stack_depth, overflow: false },
             false -> {
                 let offset: u64 = edge_remaining - 1u64;
@@ -673,7 +706,8 @@ public machine collect_trait_lexical_requirements(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine drain_trait_stack(
@@ -688,8 +722,9 @@ public machine collect_trait_lexical_requirements(
         write_count: u64,
         remaining_steps: u64
     ) -> AppendReqResult
-        terminates by remaining_steps {
-        transition stack_depth == 0u64 {
+        terminates by remaining_steps
+    {
+        let outcome: AppendReqResult = match stack_depth == 0u64 {
             true -> AppendReqResult { write_count: write_count, overflow: false },
             false ->
                 match remaining_steps == 0u64 {
@@ -768,7 +803,8 @@ public machine collect_trait_lexical_requirements(
                         }
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -793,8 +829,9 @@ public machine lookup_trait_lexical_requirement(
         first_inherited_match: u32
     ) -> RequirementLookupResult
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index >= entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: RequirementLookupResult = match entry_index >= entries.length {
             true ->
                 match own_match_count {
                     0u32 ->
@@ -881,7 +918,8 @@ public machine lookup_trait_lexical_requirement(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -901,8 +939,9 @@ public machine select_first_visible_attached_call_target(
         candidate_index: u64
     ) -> u32
         requires candidate_index <= candidates.length
-        terminates by candidates.length - candidate_index {
-        transition candidate_index >= candidates.length {
+        terminates by candidates.length - candidate_index
+    {
+        let outcome: u32 = match candidate_index >= candidates.length {
             true -> SCOPE_ABSENT,
             false -> {
                 let candidate: AttachedMachineCandidate = candidates[candidate_index];
@@ -913,7 +952,8 @@ public machine select_first_visible_attached_call_target(
                     false -> scan_attached(candidates, owner_data_symbol, target_name_hash, candidate_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -924,8 +964,9 @@ machine find_field_plain_named_type(
     field_index: u64
 ) -> u32
     requires field_index <= fields.length
-    terminates by fields.length - field_index {
-    transition field_index >= fields.length {
+    terminates by fields.length - field_index
+{
+    let outcome: u32 = match field_index >= fields.length {
         true -> SCOPE_ABSENT,
         false -> {
             let row: DataFieldTypeRow = fields[field_index];
@@ -934,7 +975,8 @@ machine find_field_plain_named_type(
                 false -> find_field_plain_named_type(fields, owner_data_symbol, field_name_hash, field_index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Walk a `self`-rooted member chain through plain Named field types to recover the
@@ -956,8 +998,9 @@ public machine walk_nested_self_chain_type(
         hop_index: u64
     ) -> u32
         requires hop_index <= hop_name_hashes.length
-        terminates by hop_name_hashes.length - hop_index {
-        transition hop_index >= hop_name_hashes.length {
+        terminates by hop_name_hashes.length - hop_index
+    {
+        let outcome: u32 = match hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
             false -> {
                 let next_data_symbol: u32 = find_field_plain_named_type(fields, current_data_symbol, hop_name_hashes[hop_index], 0u64);
@@ -966,7 +1009,8 @@ public machine walk_nested_self_chain_type(
                     false -> step_hop(fields, hop_name_hashes, next_data_symbol, hop_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -992,12 +1036,13 @@ public machine build_attached_call_target_index(
     ) -> bool8
         requires cand_idx < cands.length && cand_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u64 = slots[probe];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> {
                         slots[probe] = cand_idx + 1u64;
                         true
@@ -1017,7 +1062,8 @@ public machine build_attached_call_target_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine insert_loop(
@@ -1026,8 +1072,9 @@ public machine build_attached_call_target_index(
         index: u64
     ) -> bool8
         requires cands.length < 18446744073709551615u64 && index <= cands.length
-        terminates by cands.length - index {
-        transition index < cands.length {
+        terminates by cands.length - index
+    {
+        let outcome: bool8 = match index < cands.length {
             false -> true,
             true -> {
                 let count: AttachedMachineCandidate = cands[index];
@@ -1046,7 +1093,8 @@ public machine build_attached_call_target_index(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1057,13 +1105,14 @@ public machine select_first_visible_attached_call_target_with_index(
     owner_data_symbol: u32,
     target_name_hash: u64
 ) -> u32 {
-    transition target_hash_slots.length == 0u64 {
+    let outcome: u32 = match target_hash_slots.length == 0u64 {
         true -> SCOPE_ABSENT,
         false -> {
             let start_slot: u64 = scope_hash_pair(owner_data_symbol, target_name_hash) % target_hash_slots.length;
             probe(candidates, target_hash_slots, owner_data_symbol, target_name_hash, start_slot, target_hash_slots.length)
         }
-    }
+    };
+    outcome
 
     machine probe(
         cands: @[AttachedMachineCandidate],
@@ -1074,12 +1123,13 @@ public machine select_first_visible_attached_call_target_with_index(
         probes_left: u64
     ) -> u32
         requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u32 = match probes_left == 0u64 {
             true -> SCOPE_ABSENT,
             false -> {
                 let entry: u64 = slots[slot];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> SCOPE_ABSENT,
                     false -> {
                         let index: u64 = entry - 1u64;
@@ -1096,7 +1146,8 @@ public machine select_first_visible_attached_call_target_with_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1121,12 +1172,13 @@ public machine build_data_field_type_index(
     ) -> bool8
         requires field_idx < fields.length && field_idx < 18446744073709551615u64
         requires slots.length > 0u64 && probe < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: bool8 = match probes_left == 0u64 {
             true -> false,
             false -> {
                 let entry: u64 = slots[probe];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> {
                         slots[probe] = field_idx + 1u64;
                         true
@@ -1146,7 +1198,8 @@ public machine build_data_field_type_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine insert_loop(
@@ -1156,8 +1209,9 @@ public machine build_data_field_type_index(
     ) -> bool8
         requires fields.length < 18446744073709551615u64 && index <= fields.length
         requires fields.length == 0u64 || slots.length > 0u64
-        terminates by fields.length - index {
-        transition index < fields.length {
+        terminates by fields.length - index
+    {
+        let outcome: bool8 = match index < fields.length {
             false -> true,
             true -> {
                 let row: DataFieldTypeRow = fields[index];
@@ -1167,7 +1221,8 @@ public machine build_data_field_type_index(
                     true -> insert_loop(fields, slots, index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1178,7 +1233,7 @@ public machine walk_nested_self_chain_type_with_index(
     field_hash_slots: @[u64],
     hop_name_hashes: @[u64]
 ) -> u32 {
-    transition attached_data_symbol == SCOPE_ABSENT {
+    let outcome: u32 = match attached_data_symbol == SCOPE_ABSENT {
         true -> SCOPE_ABSENT,
         false ->
             match hop_name_hashes.length == 0u64 {
@@ -1189,7 +1244,8 @@ public machine walk_nested_self_chain_type_with_index(
                         false -> step_hop_indexed(fields, field_hash_slots, hop_name_hashes, attached_data_symbol, 0u64)
                     }
             }
-    }
+    };
+    outcome
 
     machine lookup_field_indexed(
         fields: @[DataFieldTypeRow],
@@ -1200,12 +1256,13 @@ public machine walk_nested_self_chain_type_with_index(
         probes_left: u64
     ) -> u32
         requires slots.length > 0u64 && slot < slots.length && probes_left <= slots.length
-        terminates by probes_left {
-        transition probes_left == 0u64 {
+        terminates by probes_left
+    {
+        let outcome: u32 = match probes_left == 0u64 {
             true -> SCOPE_ABSENT,
             false -> {
                 let entry: u64 = slots[slot];
-                transition entry == 0u64 {
+                match entry == 0u64 {
                     true -> SCOPE_ABSENT,
                     false -> {
                         let index: u64 = entry - 1u64;
@@ -1222,7 +1279,8 @@ public machine walk_nested_self_chain_type_with_index(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine step_hop_indexed(
@@ -1233,8 +1291,9 @@ public machine walk_nested_self_chain_type_with_index(
         hop_index: u64
     ) -> u32
         requires slots.length > 0u64 && hop_index <= hop_name_hashes.length
-        terminates by hop_name_hashes.length - hop_index {
-        transition hop_index >= hop_name_hashes.length {
+        terminates by hop_name_hashes.length - hop_index
+    {
+        let outcome: u32 = match hop_index >= hop_name_hashes.length {
             true -> current_data_symbol,
             false -> {
                 let handle: u64 = hop_name_hashes[hop_index];
@@ -1245,6 +1304,7 @@ public machine walk_nested_self_chain_type_with_index(
                     false -> step_hop_indexed(fields, slots, hop_name_hashes, next_data_symbol, hop_index + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }

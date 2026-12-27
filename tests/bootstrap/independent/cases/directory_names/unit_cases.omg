@@ -182,7 +182,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -201,7 +201,8 @@ public machine populate_invokes_and_quoted(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_prefixed(
             b_buf: @|buf|::ByteBuffer,
@@ -216,7 +217,7 @@ public machine populate_invokes_and_quoted(
             crashes? Trap
             crashes? Abort {
             let raw: @[u8] = |pages|::as_slice::<u8>(@b_buf.run);
-            transition b_buf.length <= raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match b_buf.length <= raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true ->
                     match is_exit {
@@ -236,7 +237,8 @@ public machine populate_invokes_and_quoted(
                                 marker
                             )
                     }
-            }
+            };
+            outcome
         }
     }
 
@@ -249,7 +251,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -282,7 +284,8 @@ public machine populate_invokes_and_quoted(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_leak(
             leak_buf: @|buf|::ByteBuffer,
@@ -315,7 +318,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -334,7 +337,8 @@ public machine populate_invokes_and_quoted(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_cross(
             later_buf: @|buf|::ByteBuffer,
@@ -373,7 +377,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -392,7 +396,8 @@ public machine populate_invokes_and_quoted(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_clock(
             clk_buf: @|buf|::ByteBuffer,
@@ -431,7 +436,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -466,7 +471,8 @@ public machine populate_invokes_and_quoted(
                                 }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_diag(
             app_buf: @|buf|::ByteBuffer,
@@ -479,12 +485,12 @@ public machine populate_invokes_and_quoted(
             crashes? Abort {
             let app_raw: @[u8] = |pages|::as_slice::<u8>(@app_buf.run);
             let inv_raw: @[u8] = |pages|::as_slice::<u8>(@inv_buf.run);
-            transition app_buf.length <= app_raw.length && inv_buf.length <= inv_raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match app_buf.length <= app_raw.length && inv_buf.length <= inv_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let msg_sp: |src|::Span = |src|::declaration_span(@app_raw[0..app_buf.length], "machine complexity_usage_message(");
                     let rsn_sp: |src|::Span = |src|::declaration_span(@inv_raw[0..inv_buf.length], "public data ComplexityUsageReason ");
-                    transition msg_sp.ok && msg_sp.start <= msg_sp.end && msg_sp.end <= app_buf.length && rsn_sp.ok && rsn_sp.start <= rsn_sp.end
+                    match msg_sp.ok && msg_sp.start <= msg_sp.end && msg_sp.end <= app_buf.length && rsn_sp.ok && rsn_sp.start <= rsn_sp.end
                             && rsn_sp.end <= inv_buf.length {
                         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                         true ->
@@ -493,7 +499,7 @@ public machine populate_invokes_and_quoted(
                                 |buf|::BufferOpenOutcome::Ok { buffer as d_init } ->
                                     match |buf|::buffer_push_slice(
                                             move d_init,
-                                            "use arguments/invocation.omg as args; machine main()->u8{let duplicate:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::DuplicateFlag));let missing:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::MissingValue));transition duplicate==100 && missing==109{true->first(complexity_usage_message(|args|::ComplexityUsageReason::UnknownFlag)),_->0}}machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}"
+                                            "use arguments/invocation.omg as args; machine main()->u8{let duplicate:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::DuplicateFlag));let missing:u8=first(complexity_usage_message(|args|::ComplexityUsageReason::MissingValue));let selected_output: u8 = match duplicate==100 && missing==109{true->first(complexity_usage_message(|args|::ComplexityUsageReason::UnknownFlag)),_->0}; selected_output}machine first(s:@[u8])->u8{transition s.length>0{true->yes(s),_->0}machine yes(s:@[u8])->u8 requires s.length>0{s[0]}}"
                                         ) {
                                         |buf|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> {
                                             |buf|::buffer_close(move kept_buffer);
@@ -520,7 +526,8 @@ public machine populate_invokes_and_quoted(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine encode_diag(
@@ -561,7 +568,7 @@ public machine populate_invokes_and_quoted(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |fs_auth|::DirectoryEnumeration
         crashes? Trap
         crashes? Abort {
-        transition state {
+        let outcome: |run|::StoreAndEncoderOutcome = match state {
             |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                 |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
             |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -580,7 +587,8 @@ public machine populate_invokes_and_quoted(
                             }
                         }
                 }
-        }
+        };
+        outcome
 
         machine finish_qpaths(
             paths_buf: @|buf|::ByteBuffer,
@@ -591,13 +599,13 @@ public machine populate_invokes_and_quoted(
             crashes? Trap
             crashes? Abort {
             let p_raw: @[u8] = |pages|::as_slice::<u8>(@paths_buf.run);
-            transition paths_buf.length <= p_raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match paths_buf.length <= p_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let defs: @[u8] = @p_raw[0..paths_buf.length];
                     let s1: |src|::Span = |src|::declaration_span(defs, "machine same_path(");
                     let s2: |src|::Span = |src|::declaration_span(defs, "machine relative_path_valid(");
-                    transition s1.ok && s1.start <= s1.end && s1.end <= defs.length && s2.ok && s2.start <= s2.end && s2.end <= defs.length {
+                    match s1.ok && s1.start <= s1.end && s1.end <= defs.length && s2.ok && s2.start <= s2.end && s2.end <= defs.length {
                         false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                         true ->
                             match |buf|::buffer_open(4096u64) {
@@ -638,7 +646,8 @@ public machine populate_invokes_and_quoted(
                             }
                     }
                 }
-            }
+            };
+            outcome
         }
 
         machine run_qpaths(
@@ -650,7 +659,7 @@ public machine populate_invokes_and_quoted(
             crashes? Trap
             crashes? Abort {
             let h_raw: @[u8] = |pages|::as_slice::<u8>(@hlp_buf.run);
-            transition hlp_buf.length <= h_raw.length {
+            let outcome: |run|::StoreAndEncoderOutcome = match hlp_buf.length <= h_raw.length {
                 false -> |run|::StoreAndEncoderOutcome::Failed { store: move store, encoder: move encoder },
                 true -> {
                     let hlp: @[u8] = @h_raw[0..hlp_buf.length];
@@ -659,7 +668,8 @@ public machine populate_invokes_and_quoted(
                     let a2: |run|::StoreAndEncoderOutcome = add_one_qpath(move a1, hlp, "quoted-image-original-traversal", "alpha/../build.omg", false);
                     add_one_qpath(move a2, hlp, "quoted-image-original-empty-component", "alpha//build.omg", false)
                 }
-            }
+            };
+            outcome
         }
 
         machine add_one_qpath(
@@ -676,7 +686,7 @@ public machine populate_invokes_and_quoted(
                 true -> "true -> 42, _ -> 7",
                 false -> "true -> 7, _ -> 42"
             };
-            transition state {
+            let outcome: |run|::StoreAndEncoderOutcome = match state {
                 |run|::StoreAndEncoderOutcome::Failed { store as kept_store, encoder as kept_encoder } ->
                     |run|::StoreAndEncoderOutcome::Failed { store: move kept_store, encoder: move kept_encoder },
                 |run|::StoreAndEncoderOutcome::Ok { store, encoder } ->
@@ -709,7 +719,8 @@ public machine populate_invokes_and_quoted(
                                     }
                             }
                     }
-            }
+            };
+            outcome
         }
 
         machine finish_qp(

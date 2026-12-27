@@ -16,58 +16,62 @@ public machine detect_host_kind(
     blocks?
     reaches |proc_auth|::ProcessArguments + |fs_auth|::FilesystemMetadataQuery {
     mutable env_buf: [u8; 64];
-    transition |args_svc|::ProcessEnvironmentReader::read_variable("windir", @mutable env_buf[..]) {
+    let outcome: u8 = match |args_svc|::ProcessEnvironmentReader::read_variable("windir", @mutable env_buf[..]) {
         |args_svc|::EnvironmentRead::Ok { .. } -> HOST_WINDOWS_X64,
         |args_svc|::EnvironmentRead::InsufficientStorage { .. } -> HOST_WINDOWS_X64,
         _ -> {
-            transition blocks? |src|::host_path_exists("/System/Library/CoreServices/SystemVersion.plist") {
+            match blocks? |src|::host_path_exists("/System/Library/CoreServices/SystemVersion.plist") {
                 true -> HOST_DARWIN_ARM64,
                 false -> HOST_LINUX_X64
             }
         }
-    }
+    };
+    outcome
 }
 
 machine seed_relative_path(
     host_kind: u8
 ) -> @[u8]
     reaches none {
-    transition host_kind == HOST_WINDOWS_X64 {
+    let outcome: @[u8] = match host_kind == HOST_WINDOWS_X64 {
         true -> "bootstrap/alpha/alpha_x64_windows.exe",
         false ->
             match host_kind == HOST_DARWIN_ARM64 {
                 true -> "bootstrap/alpha/alpha_arm64_macos",
                 false -> "bootstrap/alpha/alpha_x64_linux"
             }
-    }
+    };
+    outcome
 }
 
 machine seed_expected_size(
     host_kind: u8
 ) -> u64
     reaches none {
-    transition host_kind == HOST_WINDOWS_X64 {
+    let outcome: u64 = match host_kind == HOST_WINDOWS_X64 {
         true -> 5120u64,
         false ->
             match host_kind == HOST_DARWIN_ARM64 {
                 true -> 50592u64,
                 false -> 10528u64
             }
-    }
+    };
+    outcome
 }
 
 public machine seed_expected_sha256_hex(
     host_kind: u8
 ) -> @[u8]
     reaches none {
-    transition host_kind == HOST_WINDOWS_X64 {
+    let outcome: @[u8] = match host_kind == HOST_WINDOWS_X64 {
         true -> "18fac1182a2f86851a8b5fa5b2be159d42966c4f51806bc00384839535b06eba",
         false ->
             match host_kind == HOST_DARWIN_ARM64 {
                 true -> "ce561026c470693ef5eb6b155b7ee343b5f1f5f078c9d76483989263ace2cb90",
                 false -> "f282d7ad00162eb9139256c496e45280ea4f9af39eaaab627b0aa0c67614be5c"
             }
-    }
+    };
+    outcome
 }
 
 public machine format_sha256_hex(
@@ -90,16 +94,22 @@ public machine format_sha256_hex(
         terminates by 32u64 - byte_index
         reaches none {
         transition byte_index < 32u64 {
-            true -> {
+            true -> hex_loop_advance(digest, hex_digits, hex_out, byte_index),
+            false -> {}
+        }
+
+        machine hex_loop_advance(digest: @[u8; 32], hex_digits: @[u8; 16], hex_out: @mutable [u8; 64], byte_index: u64)
+        requires byte_index <= 32u64
+        terminates by 32u64 - byte_index
+        reaches none
+            requires byte_index < 32u64 {
                 let byte_value: u64 = digest[byte_index] as u64;
                 let hex_high: u64 = (byte_value >> 4u64) & 15u64;
                 let hex_low: u64 = byte_value & 15u64;
                 hex_out[byte_index * 2u64] = hex_digits[hex_high];
                 hex_out[byte_index * 2u64 + 1u64] = hex_digits[hex_low];
                 hex_loop(digest, hex_digits, hex_out, byte_index + 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 }
 
@@ -110,13 +120,14 @@ public machine compute_sha256_hex(
     reaches none {
     mutable sha_state: |sha256|::Sha256;
     |sha256|::digest_slice(@mutable sha_state, bytes);
-    transition sha_state.bad {
+    let outcome: bool8 = match sha_state.bad {
         true -> false,
         false -> {
             format_sha256_hex(@sha_state.out32, hex_out);
             true
         }
-    }
+    };
+    outcome
 }
 
 // Callers execute this file directly. Verify the host seed before each launch.
@@ -159,14 +170,26 @@ machine load_verified(
     reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
     crashes? Trap
     crashes? Abort {
-    transition |src|::join_path(root, seed_relative_path(host), move output) {
+    let joined: |buf|::BufferGrowOutcome = |src|::join_path(root, seed_relative_path(host), move output);
+    transition joined {
         |buf|::BufferGrowOutcome::Failed { buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move buffer },
-        |buf|::BufferGrowOutcome::Ok { buffer as path } -> {
-            let raw: @[u8] = |pages|::as_slice::<u8>(@path.run);
-            transition path.length <= raw.length && blocks? verify_seed(@raw[0..path.length], host) {
-                true -> |buf|::BufferGrowOutcome::Ok { buffer: move path },
-                false -> |buf|::BufferGrowOutcome::Failed { buffer: move path }
-            }
+        |buf|::BufferGrowOutcome::Ok { buffer as path } -> blocks? verify_path(move path, host)
+    }
+
+    machine verify_path(
+        path: |buf|::ByteBuffer,
+        host: u8
+    ) -> |buf|::BufferGrowOutcome
+        blocks?
+        terminates?
+        reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+        crashes? Trap
+        crashes? Abort {
+        let raw: @[u8] = |pages|::as_slice::<u8>(@path.run);
+        let valid: bool8 = path.length <= raw.length && blocks? verify_seed(@raw[0..path.length], host);
+        transition valid {
+            true -> |buf|::BufferGrowOutcome::Ok { buffer: move path },
+            false -> |buf|::BufferGrowOutcome::Failed { buffer: move path }
         }
     }
 
@@ -179,7 +202,7 @@ machine load_verified(
         reaches |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
         crashes? Trap
         crashes? Abort {
-        transition |buf|::buffer_open(seed_expected_size(host)) {
+        let outcome: bool8 = match |buf|::buffer_open(seed_expected_size(host)) {
             |buf|::BufferOpenOutcome::Failed -> false,
             |buf|::BufferOpenOutcome::Ok { buffer } ->
                 match blocks? |src|::read_host_file(path, move buffer) {
@@ -198,7 +221,8 @@ machine load_verified(
                         ok
                     }
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -210,8 +234,9 @@ public machine frame(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |buf|::buffer_push_u64_le(move output, tape.length) {
+    let outcome: |buf|::BufferGrowOutcome = match |buf|::buffer_push_u64_le(move output, tape.length) {
         |buf|::BufferGrowOutcome::Failed { buffer } -> |buf|::BufferGrowOutcome::Failed { buffer: move buffer },
         |buf|::BufferGrowOutcome::Ok { buffer } -> |buf|::buffer_push_two(move buffer, tape, input)
-    }
+    };
+    outcome
 }

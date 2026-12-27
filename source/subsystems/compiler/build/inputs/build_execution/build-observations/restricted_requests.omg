@@ -57,7 +57,7 @@ public data RestrictedRequestSummary [copy] {
 public machine snapshot_capture_for_activation(
     dependency_activation: bool8
 ) -> u8 {
-    match dependency_activation {
+    transition dependency_activation {
         true -> SNAPSHOT_CAPTURE_PACKAGE_INVENTORY,
         false -> SNAPSHOT_CAPTURE_REQUIRED_SOURCES
     }
@@ -68,7 +68,7 @@ public machine project_filesystem_grant(
     grant_root: FilesystemGrantRootInput,
     has_captured_source_inventory: bool8
 ) -> ProjectedGrant {
-    match grant_root.root_identity == BUILD_SOURCE_ROOT_IDENTITY {
+    let outcome: ProjectedGrant = match grant_root.root_identity == BUILD_SOURCE_ROOT_IDENTITY {
         true ->
             ProjectedGrant {
                 root_kind: GRANT_ROOT_SOURCE_INVENTORY,
@@ -93,7 +93,8 @@ public machine project_filesystem_grant(
                         has_captured_inventory: false
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Projects `BuildMachineFilesystemScope::restricted_build_requests` (`restricted_requests.rs:31-110`).
@@ -111,12 +112,12 @@ public machine project_restricted_build_request(
     write_grants_out: @mutable [ProjectedGrant]
 ) -> RestrictedRequestSummary {
     mutable empty: RestrictedRequestSummary;
-    transition execution_mode != EXEC_MODE_GRANTED || is_private_snapshot_execution || filesystem_access == FS_ACCESS_VIRTUAL {
+    let outcome: RestrictedRequestSummary = match execution_mode != EXEC_MODE_GRANTED || is_private_snapshot_execution || filesystem_access == FS_ACCESS_VIRTUAL {
         true -> empty,
         false -> {
             let known_granted_access: bool8 = filesystem_access == FS_ACCESS_REAL_SCOPED || filesystem_access == FS_ACCESS_REAL_SCOPED_SPONSORED
                 || filesystem_access == FS_ACCESS_CAPTURED_SCOPED || filesystem_access == FS_ACCESS_REAL_UNSCOPED;
-            transition !known_granted_access {
+            match !known_granted_access {
                 true -> empty,
                 false -> {
                     let is_unscoped: bool8 = filesystem_access == FS_ACCESS_REAL_UNSCOPED;
@@ -145,7 +146,7 @@ public machine project_restricted_build_request(
                                 false -> false
                             }
                     };
-                    transition eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
+                    match eff_read_len > read_grants_out.length || extra_captured > read_grants_out.length - eff_read_len || eff_write_len > write_grants_out.length {
                         true ->
                             RestrictedRequestSummary {
                                 has_request: false,
@@ -186,7 +187,8 @@ public machine project_restricted_build_request(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine copy_grants(
         source: @[FilesystemGrantRootInput],
@@ -196,13 +198,14 @@ public machine project_restricted_build_request(
         index: u64
     )
         requires count <= source.length && count <= destination.length && index <= count
-        terminates by count - index {
-        transition index < count {
+        terminates by count - index
+    {
+        match index < count {
             true -> {
                 destination[index] = project_filesystem_grant(source[index], has_captured);
                 copy_grants(source, count, has_captured, destination, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 }

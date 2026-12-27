@@ -46,28 +46,29 @@ machine bsearch_decl_contract_step(
 ) -> u64
     requires low_index <= contracts.length
     requires remaining_span <= contracts.length - low_index
-    terminates by remaining_span {
-    transition remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> not_found,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
-            transition half_span < remaining_span && half_span <= contracts.length - low_index {
+            match half_span < remaining_span && half_span <= contracts.length - low_index {
                 false -> not_found,
                 true -> {
                     let middle_index: u64 = low_index + half_span;
                     let current_id: u64 = contracts[middle_index].id;
-                    transition current_id == target_id {
+                    match current_id == target_id {
                         true -> middle_index,
                         false -> {
-                            transition current_id < target_id {
+                            match current_id < target_id {
                                 true -> {
                                     let next_low: u64 = middle_index + 1u64;
                                     let tail_span: u64 = remaining_span - half_span;
-                                    transition tail_span > 0u64 && next_low <= contracts.length {
+                                    match tail_span > 0u64 && next_low <= contracts.length {
                                         false -> not_found,
                                         true -> {
                                             let right_span: u64 = tail_span - 1u64;
-                                            transition right_span < remaining_span && right_span <= contracts.length - next_low {
+                                            match right_span < remaining_span && right_span <= contracts.length - next_low {
                                                 true -> bsearch_decl_contract_step(contracts, next_low, right_span, target_id, not_found),
                                                 false -> not_found
                                             }
@@ -81,7 +82,8 @@ machine bsearch_decl_contract_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Psi::declaration_contract` (returns `len` when not found).
@@ -90,8 +92,9 @@ public machine find_declaration_contract(
     byte_length: u64,
     target_id: u64
 ) -> u64
-    requires byte_length <= contracts.length {
-    match byte_length == 0u64 {
+    requires byte_length <= contracts.length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true -> 0u64,
         false -> {
             let first_id: u64 = contracts[0u64].id;
@@ -113,7 +116,7 @@ public machine find_declaration_contract(
                                                 true -> byte_length,
                                                 false -> {
                                                     let probe: u64 = target_id - 1u64;
-                                                    transition probe < byte_length {
+                                                    match probe < byte_length {
                                                         true ->
                                                             match contracts[probe].id == target_id {
                                                                 true -> probe,
@@ -129,7 +132,8 @@ public machine find_declaration_contract(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_summary_step(
@@ -140,16 +144,18 @@ machine find_machine_summary_step(
 ) -> u64
     requires machine_index <= machines_count
     requires machines_count <= machines.length
-    terminates by machines_count - machine_index {
-    transition machine_index == machines_count {
+    terminates by machines_count - machine_index
+{
+    let outcome: u64 = match machine_index == machines_count {
         true -> machines_count,
         false -> {
-            transition machines[machine_index].machine_id == target_id {
+            match machines[machine_index].machine_id == target_id {
                 true -> machine_index,
                 false -> find_machine_summary_step(machines, machine_index + 1u64, machines_count, target_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_machine_summary(
@@ -157,20 +163,22 @@ machine find_machine_summary(
     machines_count: u64,
     target_id: u64
 ) -> u64
-    requires machines_count <= machines.length {
-    transition {
+    requires machines_count <= machines.length
+{
+    let outcome: u64 = match {
         machines_count == 0u64 -> 0u64,
         machines[0u64].machine_id == target_id -> 0u64,
         target_id > 1u64 && target_id <= machines_count && machines[target_id - 1u64].machine_id == target_id && machines[target_id - 2u64].machine_id < target_id ->
             target_id - 1u64,
         _ -> {
             let position: u64 = lower_bound(machines, target_id, 0u64, machines_count);
-            transition position < machines_count && machines[position].machine_id == target_id {
+            match position < machines_count && machines[position].machine_id == target_id {
                 true -> position,
                 false -> find_machine_summary_step(machines, 0u64, machines_count, target_id)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[MachineContractSummary],
@@ -179,18 +187,20 @@ machine find_machine_summary(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].machine_id < id -> lower_bound(rows, id, middle + 1u64, end),
                     _ -> lower_bound(rows, id, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -202,16 +212,18 @@ machine find_boundary_summary_step(
 ) -> u64
     requires boundary_index <= boundaries_count
     requires boundaries_count <= boundaries.length
-    terminates by boundaries_count - boundary_index {
-    transition boundary_index == boundaries_count {
+    terminates by boundaries_count - boundary_index
+{
+    let outcome: u64 = match boundary_index == boundaries_count {
         true -> boundaries_count,
         false -> {
-            transition boundaries[boundary_index].boundary_id == target_id {
+            match boundaries[boundary_index].boundary_id == target_id {
                 true -> boundary_index,
                 false -> find_boundary_summary_step(boundaries, boundary_index + 1u64, boundaries_count, target_id)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_boundary_summary(
@@ -219,20 +231,22 @@ machine find_boundary_summary(
     boundaries_count: u64,
     target_id: u64
 ) -> u64
-    requires boundaries_count <= boundaries.length {
-    transition {
+    requires boundaries_count <= boundaries.length
+{
+    let outcome: u64 = match {
         boundaries_count == 0u64 -> 0u64,
         boundaries[0u64].boundary_id == target_id -> 0u64,
         target_id > 1u64 && target_id <= boundaries_count && boundaries[target_id - 1u64].boundary_id == target_id && boundaries[target_id - 2u64].boundary_id < target_id ->
             target_id - 1u64,
         _ -> {
             let position: u64 = lower_bound(boundaries, target_id, 0u64, boundaries_count);
-            transition position < boundaries_count && boundaries[position].boundary_id == target_id {
+            match position < boundaries_count && boundaries[position].boundary_id == target_id {
                 true -> position,
                 false -> find_boundary_summary_step(boundaries, 0u64, boundaries_count, target_id)
             }
         }
-    }
+    };
+    outcome
 
     machine lower_bound(
         rows: @[BoundaryContractSummary],
@@ -241,18 +255,20 @@ machine find_boundary_summary(
         end: u64
     ) -> u64
         requires start <= end, end <= rows.length
-        terminates by end - start {
-        transition start == end {
+        terminates by end - start
+    {
+        let outcome: u64 = match start == end {
             true -> start,
             false -> {
                 let middle: u64 = start + (end - start) / 2u64;
-                transition {
+                match {
                     middle >= end -> end,
                     rows[middle].boundary_id < id -> lower_bound(rows, id, middle + 1u64, end),
                     _ -> lower_bound(rows, id, start, middle)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -273,12 +289,13 @@ public machine invocation_machine_contract(
     required_id: u64
 ) -> MachineContractLookup
     requires machines_len <= machines.length
-    requires decl_len <= decl_contracts.length {
+    requires decl_len <= decl_contracts.length
+{
     let machine_index: u64 = find_machine_summary(machines, machines_len, callee);
-    transition machine_index < machines_len {
+    let outcome: MachineContractLookup = match machine_index < machines_len {
         false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
         true -> {
-            transition has_required {
+            match has_required {
                 false -> MachineContractLookup {
                         found: true,
                         is_declaration_contract: false,
@@ -286,11 +303,11 @@ public machine invocation_machine_contract(
                     },
                 true -> {
                     let contract_index: u64 = find_declaration_contract(decl_contracts, decl_len, required_id);
-                    transition contract_index < decl_len {
+                    match contract_index < decl_len {
                         false -> MachineContractLookup { found: false, is_declaration_contract: false, index: 0u64 },
                         true -> {
                             let row: DeclarationContractRow = decl_contracts[contract_index];
-                            transition row.has_selected_application && row.selected_realization == callee {
+                            match row.has_selected_application && row.selected_realization == callee {
                                 true -> MachineContractLookup {
                                         found: true,
                                         is_declaration_contract: true,
@@ -303,7 +320,8 @@ public machine invocation_machine_contract(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Psi::invocation_requires`.
@@ -321,8 +339,9 @@ public machine invocation_requires_span(
 ) -> SpanLookup
     requires machines_len <= machines.length
     requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length {
-    transition target_kind == TARGET_MACHINE {
+    requires decl_len <= decl_contracts.length
+{
+    let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(
                 machines,
@@ -333,13 +352,13 @@ public machine invocation_requires_span(
                 has_required,
                 required_id
             );
-            transition lookup.found {
+            match lookup.found {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    transition lookup.is_declaration_contract {
+                    match lookup.is_declaration_contract {
                         true -> {
                             let contract_index: u64 = lookup.index;
-                            transition contract_index < decl_len {
+                            match contract_index < decl_len {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let row: DeclarationContractRow = decl_contracts[contract_index];
@@ -353,7 +372,7 @@ public machine invocation_requires_span(
                         },
                         false -> {
                             let machine_index: u64 = lookup.index;
-                            transition machine_index < machines_len {
+                            match machine_index < machines_len {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -370,14 +389,14 @@ public machine invocation_requires_span(
             }
         },
         false -> {
-            transition target_kind == TARGET_BOUNDARY {
+            match target_kind == TARGET_BOUNDARY {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    transition has_required {
+                    match has_required {
                         true -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                         false -> {
                             let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_len, target_id);
-                            transition boundary_index < boundaries_len {
+                            match boundary_index < boundaries_len {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
@@ -393,7 +412,8 @@ public machine invocation_requires_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Psi::callable_structural_parameters`.
@@ -406,11 +426,12 @@ public machine callable_structural_params_span(
     target_id: u64
 ) -> SpanLookup
     requires machines_len <= machines.length
-    requires boundaries_len <= boundaries.length {
-    transition target_kind == TARGET_MACHINE {
+    requires boundaries_len <= boundaries.length
+{
+    let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
             let machine_index: u64 = find_machine_summary(machines, machines_len, target_id);
-            transition machine_index < machines_len {
+            match machine_index < machines_len {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -423,11 +444,11 @@ public machine callable_structural_params_span(
             }
         },
         false -> {
-            transition target_kind == TARGET_BOUNDARY {
+            match target_kind == TARGET_BOUNDARY {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
                     let boundary_index: u64 = find_boundary_summary(boundaries, boundaries_len, target_id);
-                    transition boundary_index < boundaries_len {
+                    match boundary_index < boundaries_len {
                         false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                         true -> {
                             let boundary_row: BoundaryContractSummary = boundaries[boundary_index];
@@ -441,7 +462,8 @@ public machine callable_structural_params_span(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `Psi::invocation_structural_parameters`.
@@ -459,8 +481,9 @@ public machine invocation_structural_params_span(
 ) -> SpanLookup
     requires machines_len <= machines.length
     requires boundaries_len <= boundaries.length
-    requires decl_len <= decl_contracts.length {
-    transition target_kind == TARGET_MACHINE {
+    requires decl_len <= decl_contracts.length
+{
+    let outcome: SpanLookup = match target_kind == TARGET_MACHINE {
         true -> {
             let lookup: MachineContractLookup = invocation_machine_contract(
                 machines,
@@ -471,13 +494,13 @@ public machine invocation_structural_params_span(
                 has_required,
                 required_id
             );
-            transition lookup.found {
+            match lookup.found {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> {
-                    transition lookup.is_declaration_contract {
+                    match lookup.is_declaration_contract {
                         true -> {
                             let contract_index: u64 = lookup.index;
-                            transition contract_index < decl_len {
+                            match contract_index < decl_len {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let row: DeclarationContractRow = decl_contracts[contract_index];
@@ -491,7 +514,7 @@ public machine invocation_structural_params_span(
                         },
                         false -> {
                             let machine_index: u64 = lookup.index;
-                            transition machine_index < machines_len {
+                            match machine_index < machines_len {
                                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                                 true -> {
                                     let machine_row: MachineContractSummary = machines[machine_index];
@@ -508,10 +531,11 @@ public machine invocation_structural_params_span(
             }
         },
         false -> {
-            transition target_kind == TARGET_BOUNDARY && !has_required {
+            match target_kind == TARGET_BOUNDARY && !has_required {
                 false -> SpanLookup { found: false, start: 0u64, len: 0u64 },
                 true -> callable_structural_params_span(machines, machines_len, boundaries, boundaries_len, target_kind, target_id)
             }
         }
-    }
+    };
+    outcome
 }

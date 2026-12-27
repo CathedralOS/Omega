@@ -110,24 +110,25 @@ public machine slab_write_header(
     header: SlabHeader
 ) -> SlabStatus {
     let s0: SlabStatus = slab_write_bytes(writer, buffer, @header.magic[..]);
-    transition s0.code != SLAB_OK {
+    let outcome: SlabStatus = match s0.code != SLAB_OK {
         true -> s0,
         false -> {
             let fmt_bytes: [u8; 2] = |cb|::u16_to_le_bytes(header.format_marker);
             let s1: SlabStatus = slab_write_bytes(writer, buffer, @fmt_bytes[..]);
-            transition s1.code != SLAB_OK {
+            match s1.code != SLAB_OK {
                 true -> s1,
                 false -> {
                     let vocab_bytes: [u8; 2] = |cb|::u16_to_le_bytes(header.vocabulary_marker);
                     let s2: SlabStatus = slab_write_bytes(writer, buffer, @vocab_bytes[..]);
-                    transition s2.code != SLAB_OK {
+                    match s2.code != SLAB_OK {
                         true -> s2,
                         false -> slab_write_u32(writer, buffer, header.row_count)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine slab_write_u32(
@@ -135,13 +136,14 @@ public machine slab_write_u32(
     buffer: @mutable [u8],
     value: u32
 ) -> SlabStatus {
-    transition (writer.written & 3u64) != 0u64 {
+    let outcome: SlabStatus = match (writer.written & 3u64) != 0u64 {
         true -> slab_err(SLAB_ERR_UNALIGNED_FIELD, writer.written, 4u64),
         false -> {
             let encoded: [u8; 4] = |cb|::u32_to_le_bytes(value);
             slab_write_bytes(writer, buffer, @encoded[..])
         }
-    }
+    };
+    outcome
 }
 
 public machine slab_write_u64(
@@ -149,13 +151,14 @@ public machine slab_write_u64(
     buffer: @mutable [u8],
     value: u64
 ) -> SlabStatus {
-    transition (writer.written & 7u64) != 0u64 {
+    let outcome: SlabStatus = match (writer.written & 7u64) != 0u64 {
         true -> slab_err(SLAB_ERR_UNALIGNED_FIELD, writer.written, 8u64),
         false -> {
             let encoded: [u8; 8] = |cb|::u64_to_le_bytes(value);
             slab_write_bytes(writer, buffer, @encoded[..])
         }
-    }
+    };
+    outcome
 }
 
 public machine slab_write_bytes(
@@ -165,11 +168,11 @@ public machine slab_write_bytes(
 ) -> SlabStatus {
     let offset: u64 = writer.written;
     let count: u64 = bytes.length;
-    transition offset > writer.declared_len || count > writer.declared_len - offset || offset > buffer.length || count > buffer.length - offset {
+    let outcome: SlabStatus = match offset > writer.declared_len || count > writer.declared_len - offset || offset > buffer.length || count > buffer.length - offset {
         true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
         false -> {
             let copied: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, bytes);
-            transition !copied.ok {
+            match !copied.ok {
                 true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
                 false -> {
                     writer.written = offset + count;
@@ -177,7 +180,8 @@ public machine slab_write_bytes(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Replaces bytes already written, for a digest that covers rows emitted after it.
@@ -188,16 +192,17 @@ public machine slab_overwrite_bytes(
     bytes: @[u8]
 ) -> SlabStatus {
     let count: u64 = bytes.length;
-    transition offset > writer.written || count > writer.written - offset || offset > buffer.length || count > buffer.length - offset {
+    let outcome: SlabStatus = match offset > writer.written || count > writer.written - offset || offset > buffer.length || count > buffer.length - offset {
         true -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count),
         false -> {
             let copied: |cb|::WriteResult = |cb|::write_bytes(buffer, offset, bytes);
-            transition copied.ok {
+            match copied.ok {
                 true -> slab_ok(),
                 false -> slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, count)
             }
         }
-    }
+    };
+    outcome
 }
 
 // Refuses a slab stopped before filling `declared_len`.
@@ -219,7 +224,7 @@ public machine slab_cursor_open(
 public machine slab_cursor_remaining(
     cursor: @AlignedSlabCursor
 ) -> u64 {
-    match cursor.offset <= cursor.length {
+    transition cursor.offset <= cursor.length {
         true -> cursor.length - cursor.offset,
         false -> 0u64
     }
@@ -230,7 +235,7 @@ public machine slab_cursor_take(
     bytes: u64
 ) -> SlabSpanRead {
     let offset: u64 = cursor.offset;
-    transition offset > cursor.length || bytes > cursor.length - offset {
+    let outcome: SlabSpanRead = match offset > cursor.length || bytes > cursor.length - offset {
         true -> SlabSpanRead {
                 status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, bytes),
                 start: 0u64,
@@ -241,7 +246,8 @@ public machine slab_cursor_take(
             cursor.offset = end;
             SlabSpanRead { status: slab_ok(), start: offset, end: end }
         }
-    }
+    };
+    outcome
 }
 
 public machine slab_cursor_u32(
@@ -249,13 +255,13 @@ public machine slab_cursor_u32(
     buffer: @[u8]
 ) -> SlabU32Read {
     let offset: u64 = cursor.offset;
-    transition (offset & 3u64) != 0u64 {
+    let outcome: SlabU32Read = match (offset & 3u64) != 0u64 {
         true -> SlabU32Read {
                 status: slab_err(SLAB_ERR_UNALIGNED_FIELD, offset, 4u64),
                 value: 0u32
             },
         false -> {
-            transition cursor.length < 4u64 || offset > cursor.length - 4u64 || buffer.length < 4u64 || offset > buffer.length - 4u64 {
+            match cursor.length < 4u64 || offset > cursor.length - 4u64 || buffer.length < 4u64 || offset > buffer.length - 4u64 {
                 true -> SlabU32Read {
                         status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, 4u64),
                         value: 0u32
@@ -267,7 +273,8 @@ public machine slab_cursor_u32(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine slab_cursor_u64(
@@ -275,13 +282,13 @@ public machine slab_cursor_u64(
     buffer: @[u8]
 ) -> SlabU64Read {
     let offset: u64 = cursor.offset;
-    transition (offset & 7u64) != 0u64 {
+    let outcome: SlabU64Read = match (offset & 7u64) != 0u64 {
         true -> SlabU64Read {
                 status: slab_err(SLAB_ERR_UNALIGNED_FIELD, offset, 8u64),
                 value: 0u64
             },
         false -> {
-            transition cursor.length < 8u64 || offset > cursor.length - 8u64 || buffer.length < 8u64 || offset > buffer.length - 8u64 {
+            match cursor.length < 8u64 || offset > cursor.length - 8u64 || buffer.length < 8u64 || offset > buffer.length - 8u64 {
                 true -> SlabU64Read {
                         status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, offset, 8u64),
                         value: 0u64
@@ -302,7 +309,8 @@ public machine slab_cursor_u64(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine slab_cursor_header_fields(
@@ -312,7 +320,7 @@ machine slab_cursor_header_fields(
 ) -> SlabHeaderRead {
     let fmt_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
     let fmt_start: u64 = fmt_span.start;
-    transition fmt_span.status.code != SLAB_OK || buffer.length < 2u64 || fmt_start > buffer.length - 2u64 {
+    let outcome: SlabHeaderRead = match fmt_span.status.code != SLAB_OK || buffer.length < 2u64 || fmt_start > buffer.length - 2u64 {
         true -> SlabHeaderRead {
                 status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, fmt_start, 2u64),
                 header: slab_header_empty()
@@ -321,7 +329,7 @@ machine slab_cursor_header_fields(
             let fmt_marker: u16 = |cb|::u16_from_le_bytes(buffer[fmt_start], buffer[fmt_start + 1u64]);
             let vocab_span: SlabSpanRead = slab_cursor_take(cursor, 2u64);
             let vocab_start: u64 = vocab_span.start;
-            transition vocab_span.status.code != SLAB_OK || buffer.length < 2u64 || vocab_start > buffer.length - 2u64 {
+            match vocab_span.status.code != SLAB_OK || buffer.length < 2u64 || vocab_start > buffer.length - 2u64 {
                 true -> SlabHeaderRead {
                         status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, vocab_start, 2u64),
                         header: slab_header_empty()
@@ -329,7 +337,7 @@ machine slab_cursor_header_fields(
                 false -> {
                     let vocab_marker: u16 = |cb|::u16_from_le_bytes(buffer[vocab_start], buffer[vocab_start + 1u64]);
                     let rows_read: SlabU32Read = slab_cursor_u32(cursor, buffer);
-                    transition rows_read.status.code != SLAB_OK {
+                    match rows_read.status.code != SLAB_OK {
                         true -> SlabHeaderRead { status: rows_read.status, header: slab_header_empty() },
                         false ->
                             SlabHeaderRead {
@@ -345,7 +353,8 @@ machine slab_cursor_header_fields(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Reads the common 16-byte header and refuses any other format's magic.
@@ -355,11 +364,11 @@ public machine slab_cursor_header(
     expected_magic: @[u8; 8]
 ) -> SlabHeaderRead {
     let magic_span: SlabSpanRead = slab_cursor_take(cursor, 8u64);
-    transition magic_span.status.code != SLAB_OK {
+    let outcome: SlabHeaderRead = match magic_span.status.code != SLAB_OK {
         true -> SlabHeaderRead { status: magic_span.status, header: slab_header_empty() },
         false -> {
             let magic_start: u64 = magic_span.start;
-            transition buffer.length < 8u64 || magic_start > buffer.length - 8u64 {
+            match buffer.length < 8u64 || magic_start > buffer.length - 8u64 {
                 true -> SlabHeaderRead {
                         status: slab_err(SLAB_ERR_OUT_OF_BOUNDS, magic_start, 8u64),
                         header: slab_header_empty()
@@ -375,7 +384,7 @@ public machine slab_cursor_header(
                         buffer[magic_start + 6u64],
                         buffer[magic_start + 7u64]
                     ];
-                    transition !magic_matches(@magic_bytes, expected_magic, 0u64) {
+                    match !magic_matches(@magic_bytes, expected_magic, 0u64) {
                         true -> SlabHeaderRead {
                                 status: slab_err(SLAB_ERR_WRONG_MAGIC, magic_start, 8u64),
                                 header: slab_header_empty()
@@ -385,7 +394,8 @@ public machine slab_cursor_header(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine magic_matches(
         left: @[u8; 8],
@@ -393,14 +403,25 @@ public machine slab_cursor_header(
         index: u64
     ) -> bool8
         requires index <= 8u64
-        terminates by 8u64 - index {
+        terminates by 8u64 - index
+    {
         transition index >= 8u64 {
             true -> true,
-            false -> {
-                transition left[index] != right[index] {
-                    true -> false,
-                    false -> magic_matches(left, right, index + 1u64)
-                }
+            false -> magic_matches_advance(left, right, index)
+        }
+
+        machine magic_matches_advance(
+            left: @[u8; 8],
+            right: @[u8; 8],
+            index: u64
+        ) -> bool8
+            requires index <= 8u64
+            terminates by 8u64 - index
+            requires index < 8u64
+        {
+            transition left[index] != right[index] {
+                true -> false,
+                false -> magic_matches(left, right, index + 1u64)
             }
         }
     }

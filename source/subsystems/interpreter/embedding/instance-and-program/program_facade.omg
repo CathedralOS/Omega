@@ -121,7 +121,7 @@ public machine lookup_prepared_primitive_store(
     machine_id: u64,
     operation_id: u64
 ) -> PreparedStoreLookupResult {
-    match count == 0u64 || count > stores.length {
+    let outcome: PreparedStoreLookupResult = match count == 0u64 || count > stores.length {
         true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
         false -> {
             let first: PreparedPrimitiveStoreEntry = stores[0u64];
@@ -154,7 +154,8 @@ public machine lookup_prepared_primitive_store(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search_stores(
         entries: @[PreparedPrimitiveStoreEntry],
@@ -165,8 +166,9 @@ public machine lookup_prepared_primitive_store(
         span: u64
     ) -> PreparedStoreLookupResult
         requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: PreparedStoreLookupResult = match span == 0u64 {
             true -> PreparedStoreLookupResult { found: false, entry_index: 0u64 },
             false -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -188,7 +190,8 @@ public machine lookup_prepared_primitive_store(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -199,7 +202,7 @@ public machine program_has_provider(
     count: u64,
     boundary_id: u64
 ) -> bool8 {
-    match count == 0u64 || count > candidates.length {
+    let outcome: bool8 = match count == 0u64 || count > candidates.length {
         true -> false,
         false -> {
             let first_id: u64 = candidates[0u64].boundary_id;
@@ -242,7 +245,8 @@ public machine program_has_provider(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine binary_search_candidates(
         entries: @[ProviderCandidateEntry],
@@ -252,8 +256,9 @@ public machine program_has_provider(
         span: u64
     ) -> bool8
         requires upper_bound <= entries.length && low_index <= upper_bound && span <= upper_bound - low_index
-        terminates by span {
-        match span == 0u64 {
+        terminates by span
+    {
+        let outcome: bool8 = match span == 0u64 {
             true -> false,
             false -> {
                 let span_minus_one: u64 = span - 1u64;
@@ -274,7 +279,8 @@ public machine program_has_provider(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -289,17 +295,18 @@ public machine program_is_host_import(
     candidate_count: u64,
     info: BoundaryCallableInfo
 ) -> bool8 {
-    match program_has_provider(candidates, candidate_count, info.boundary_id) {
+    let outcome: bool8 = match program_has_provider(candidates, candidate_count, info.boundary_id) {
         true -> false,
         false -> info.role_is_callable && !interpreter_owns_boundary_execution(info)
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedTerminalProgram::resolve_entry`.
 public machine resolve_program_entry(
     input: EntryResolutionInput
 ) -> EntryResolutionResult {
-    match input.has_installation && !input.installation_identity_matches {
+    let outcome: EntryResolutionResult = match input.has_installation && !input.installation_identity_matches {
         true -> EntryResolutionResult {
                 status: PROGRAM_ENTRY_ERR_INSTALLATION_IDENTITY_MISMATCH,
                 machine_id: 0u64
@@ -343,14 +350,15 @@ public machine resolve_program_entry(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `AdmittedTerminalProgram::validate_layout_selection`.
 public machine validate_program_layout_selection(
     input: LayoutSelectionValidationInput
 ) -> LayoutSelectionValidationResult {
-    match input.has_target_layouts {
+    let outcome: LayoutSelectionValidationResult = match input.has_target_layouts {
         true ->
             match !input.layouts_semantic_matches || !input.has_target_machines || !input.machines_semantic_matches || !input.machines_target_matches_layouts {
                 true -> LayoutSelectionValidationResult {
@@ -375,7 +383,8 @@ public machine validate_program_layout_selection(
                         false -> LayoutSelectionValidationResult { status: LAYOUT_SELECT_OK, missing_application_id: 0u64 }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Mirrors `TerminalProgramEntry::precondition_with` and `unconditional_precondition`.
@@ -392,15 +401,17 @@ public machine evaluate_entry_precondition(
         slot_index: u64
     ) -> bool8
         requires slot_index <= established.length
-        terminates by established.length - slot_index {
-        transition slot_index < established.length {
+        terminates by established.length - slot_index
+    {
+        let outcome: bool8 = match slot_index < established.length {
             true ->
                 match established[slot_index] == wanted_id {
                     true -> true,
                     false -> is_established(established, wanted_id, slot_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine scan_clauses(
@@ -410,8 +421,9 @@ public machine evaluate_entry_precondition(
         clause_index: u64
     ) -> u8
         requires clause_index <= clause_table.length
-        terminates by clause_table.length - clause_index {
-        transition clause_index < clause_table.length {
+        terminates by clause_table.length - clause_index
+    {
+        let outcome: u8 = match clause_index < clause_table.length {
             true -> {
                 let clause: EntryClause = clause_table[clause_index];
                 match is_established(established, clause.clause_id, 0u64) {
@@ -440,6 +452,7 @@ public machine evaluate_entry_precondition(
                     true -> PRECOND_UNDECIDED,
                     false -> PRECOND_TRUE
                 }
-        }
+        };
+        outcome
     }
 }

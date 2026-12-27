@@ -25,19 +25,19 @@ machine main(
         raw: @|input|::Raw
     ) {
         mutable problem: |kriging|::Problem;
-        transition |input|::decode(raw, @mutable problem) {
+        match |input|::decode(raw, @mutable problem) {
             true -> calculate(@mutable problem),
             false -> invalid()
-        }
+        };
     }
 
     machine calculate(
         problem: @mutable |kriging|::Problem
     ) {
-        transition |kriging|::solve(problem) {
+        match |kriging|::solve(problem) {
             true -> report(problem),
             false -> singular()
-        }
+        };
     }
 
     machine report(

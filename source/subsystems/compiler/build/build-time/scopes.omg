@@ -64,15 +64,17 @@ public machine validate_extension_root_targets(
         inner_index: u64
     ) -> bool8
         requires inner_index <= slots.length
-        terminates by slots.length - inner_index {
-        transition inner_index < slots.length {
+        terminates by slots.length - inner_index
+    {
+        let outcome: bool8 = match inner_index < slots.length {
             true ->
                 match slots[inner_index].key.has_target && slots[inner_index].key.target_hash == target_hash {
                     true -> true,
                     false -> has_target(slots, target_hash, inner_index + 1u64)
                 },
             false -> false
-        }
+        };
+        outcome
     }
 
     machine check_roots(
@@ -81,15 +83,17 @@ public machine validate_extension_root_targets(
         index: u64
     ) -> u8
         requires index <= rs.length
-        terminates by rs.length - index {
-        transition index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: u8 = match index < rs.length {
             true ->
                 match has_target(slots, rs[index].target_hash, 0u64) {
                     true -> check_roots(slots, rs, index + 1u64),
                     false -> SCOPE_ERR_UNKNOWN_ROOT_TARGET
                 },
             false -> SCOPE_OK
-        }
+        };
+        outcome
     }
 }
 
@@ -111,7 +115,7 @@ public machine take_retained_scope_for_extension(
         application_roots_hash: 0u64
     };
     let index: u64 = find_untaken(retained, requested, 0u64);
-    match index >= retained.length {
+    let outcome: TakeScopeResult = match index >= retained.length {
         true -> TakeScopeResult { status: SCOPE_ERR_NO_RETAINED_SCOPE, slot: empty_slot },
         false -> {
             let base: RetainedScopeSlot = retained[index];
@@ -139,7 +143,8 @@ public machine take_retained_scope_for_extension(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_untaken(
         slots: @mutable [RetainedScopeSlot],
@@ -147,15 +152,17 @@ public machine take_retained_scope_for_extension(
         index: u64
     ) -> u64
         requires index <= slots.length
-        terminates by slots.length - index {
-        transition index < slots.length {
+        terminates by slots.length - index
+    {
+        let outcome: u64 = match index < slots.length {
             true ->
                 match !slots[index].taken && scope_key_eq(slots[index].key, req) {
                     true -> index,
                     false -> find_untaken(slots, req, index + 1u64)
                 },
             false -> slots.length
-        }
+        };
+        outcome
     }
 
     machine find_root_override(
@@ -164,15 +171,17 @@ public machine take_retained_scope_for_extension(
         index: u64
     ) -> u64
         requires index <= rs.length
-        terminates by rs.length - index {
-        transition index < rs.length {
+        terminates by rs.length - index
+    {
+        let outcome: u64 = match index < rs.length {
             true ->
                 match rs[index].target_hash == target_hash {
                     true -> index,
                     false -> find_root_override(rs, target_hash, index + 1u64)
                 },
             false -> rs.length
-        }
+        };
+        outcome
     }
 }
 
@@ -181,10 +190,11 @@ public machine verify_selected_scope_matches(
     expected: ScopeTargetKey,
     selected: ScopeTargetKey
 ) -> u8 {
-    match scope_key_eq(expected, selected) {
+    let outcome: u8 = match scope_key_eq(expected, selected) {
         true -> SCOPE_OK,
         false -> SCOPE_ERR_SCOPE_MISMATCH
-    }
+    };
+    outcome
 }
 
 // Mirrors `scopes.rs::complete_scopes`: only the primary scope receives the caller's explicit `requested` demand.

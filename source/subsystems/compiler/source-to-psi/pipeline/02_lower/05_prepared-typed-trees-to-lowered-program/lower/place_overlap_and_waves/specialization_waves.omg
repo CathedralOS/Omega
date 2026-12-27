@@ -46,14 +46,15 @@ public machine classify_boundary_publish_gate(
     existing_published_count: u32,
     pending_row_count: u32
 ) -> u32 {
-    match existing_published_count > 0u32 {
+    let outcome: u32 = match existing_published_count > 0u32 {
         true -> BOUNDARY_GATE_CONFLICT_ALREADY_PUBLISHED,
         false ->
             match pending_row_count == 0u32 {
                 true -> BOUNDARY_GATE_SKIP_EMPTY,
                 false -> BOUNDARY_GATE_PUBLISH
             }
-    }
+    };
+    outcome
 }
 
 // Partition prepared specialization applications into direct-wave owners and
@@ -68,7 +69,7 @@ public machine partition_specialization_waves(
     machine clamp_u64_to_u32(
         value: u64
     ) -> u32 {
-        match value <= 4294967295u64 {
+        transition value <= 4294967295u64 {
             true -> value as u32,
             false -> 4294967295u32
         }
@@ -83,8 +84,9 @@ public machine partition_specialization_waves(
         polymorphic_count: u64
     ) -> WavePartitionCounts
         requires entry_index <= entries.length
-        terminates by entries.length - entry_index {
-        transition entry_index >= entries.length {
+        terminates by entries.length - entry_index
+    {
+        let outcome: WavePartitionCounts = match entry_index >= entries.length {
             true -> WavePartitionCounts {
                     direct_count: clamp_u64_to_u32(direct_count),
                     polymorphic_count: clamp_u64_to_u32(polymorphic_count)
@@ -93,7 +95,7 @@ public machine partition_specialization_waves(
                 let entry: SpecializationWaveEntry = entries[entry_index];
                 match entry.has_polymorphic_template_parameter {
                     false -> {
-                        transition direct_count >= direct_owners.length {
+                        match direct_count >= direct_owners.length {
                             true -> scan_entries(entries, entry_index + 1u64, direct_owners, direct_count, polymorphic_owners, polymorphic_count),
                             false -> {
                                 direct_owners[direct_count] = entry.owner_machine;
@@ -102,7 +104,7 @@ public machine partition_specialization_waves(
                         }
                     },
                     true -> {
-                        transition polymorphic_count >= polymorphic_owners.length {
+                        match polymorphic_count >= polymorphic_owners.length {
                             true -> scan_entries(entries, entry_index + 1u64, direct_owners, direct_count, polymorphic_owners, polymorphic_count),
                             false -> {
                                 polymorphic_owners[polymorphic_count] = entry.owner_machine;
@@ -112,7 +114,8 @@ public machine partition_specialization_waves(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -121,7 +124,7 @@ public machine partition_specialization_waves(
 public machine merge_polymorphic_instance_effects(
     instances: @[PolymorphicInstanceEffects]
 ) -> MergedPolymorphicEffects {
-    transition instances.length == 0u64 {
+    let outcome: MergedPolymorphicEffects = match instances.length == 0u64 {
         true ->
             MergedPolymorphicEffects {
                 status: MERGE_STATUS_NO_INSTANCES,
@@ -147,7 +150,8 @@ public machine merge_polymorphic_instance_effects(
             };
             fold_instances(instances, 1u64, initial)
         }
-    }
+    };
+    outcome
 
     machine fold_instances(
         instances: @[PolymorphicInstanceEffects],
@@ -155,8 +159,9 @@ public machine merge_polymorphic_instance_effects(
         accumulated: MergedPolymorphicEffects
     ) -> MergedPolymorphicEffects
         requires instance_index <= instances.length
-        terminates by instances.length - instance_index {
-        transition instance_index >= instances.length {
+        terminates by instances.length - instance_index
+    {
+        let outcome: MergedPolymorphicEffects = match instance_index >= instances.length {
             true -> accumulated,
             false -> {
                 let current: PolymorphicInstanceEffects = instances[instance_index];
@@ -187,7 +192,8 @@ public machine merge_polymorphic_instance_effects(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -214,7 +220,7 @@ machine template_key_less(
     right_arena: u32,
     right_gen: u32
 ) -> bool8 {
-    match left_arena < right_arena {
+    transition left_arena < right_arena {
         true -> true,
         false -> (left_arena == right_arena) && (left_gen < right_gen)
     }
@@ -236,7 +242,8 @@ public machine lookup_template_commitment(
     arena_index: u32,
     generation: u32
 ) -> u64
-    requires count <= entries.length {
+    requires count <= entries.length
+{
     binary_probe(entries, 0u64, count, arena_index, generation)
 
     machine binary_probe(
@@ -248,8 +255,9 @@ public machine lookup_template_commitment(
     ) -> u64
         requires low <= high
         requires high <= entries.length
-        terminates by high - low {
-        match low >= high {
+        terminates by high - low
+    {
+        let outcome: u64 = match low >= high {
             true -> 0u64,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
@@ -273,7 +281,8 @@ public machine lookup_template_commitment(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -288,13 +297,14 @@ public machine insert_template_commitment(
     commitment_hash: u64
 ) -> TemplateInsertOutcome
     requires count <= entries.length
-    ensures result.new_count <= entries.length {
+    ensures result.new_count <= entries.length
+{
     let entry: TemplateCommitmentEntry = TemplateCommitmentEntry {
         arena_index: arena_index,
         generation: generation,
         commitment_hash: commitment_hash
     };
-    match count == 0u64 {
+    let outcome: TemplateInsertOutcome = match count == 0u64 {
         true ->
             match entries.length == 0u64 {
                 true -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: 0u64 },
@@ -325,7 +335,8 @@ public machine insert_template_commitment(
                     }
             }
         }
-    }
+    };
+    outcome
 
     machine insert_template_binary(
         entries: @mutable [TemplateCommitmentEntry],
@@ -335,9 +346,10 @@ public machine insert_template_commitment(
         entry: TemplateCommitmentEntry
     ) -> TemplateInsertOutcome
         requires count <= entries.length
-        ensures result.new_count <= entries.length {
+        ensures result.new_count <= entries.length
+    {
         let position: u64 = lower_bound(@entries[..], 0u64, count, arena_index, generation);
-        match position < count {
+        let outcome: TemplateInsertOutcome = match position < count {
             false -> TemplateInsertOutcome { kind: TEMPLATE_INSERT_CAPACITY_FULL, new_count: count },
             true -> {
                 let existing: TemplateCommitmentEntry = entries[position];
@@ -360,7 +372,8 @@ public machine insert_template_commitment(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -373,8 +386,9 @@ public machine insert_template_commitment(
         requires low <= high
         requires high <= entries.length
         terminates by high - low
-        ensures result <= high {
-        match low >= high {
+        ensures result <= high
+    {
+        let outcome: u64 = match low >= high {
             true -> low,
             false -> {
                 let mid: u64 = low + (high - low) / 2u64;
@@ -394,7 +408,8 @@ public machine insert_template_commitment(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine shift_right(
@@ -404,15 +419,16 @@ public machine insert_template_commitment(
     )
         requires stop_index <= write_index
         requires write_index < entries.length
-        terminates by write_index - stop_index {
-        transition write_index <= stop_index {
+        terminates by write_index - stop_index
+    {
+        match write_index <= stop_index {
             true -> {},
             false -> {
                 let prev: u64 = write_index - 1u64;
                 entries[write_index] = entries[prev];
                 shift_right(entries, prev, stop_index)
             }
-        }
+        };
     }
 }
 

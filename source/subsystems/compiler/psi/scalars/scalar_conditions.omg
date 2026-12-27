@@ -91,37 +91,38 @@ machine validate_steps_loop(
     requires count <= steps.length
     requires depth <= index
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u8 = match index >= count {
         true -> {
-            transition depth == 1u64 {
+            match depth == 1u64 {
                 true -> COND_OK,
                 false -> ERR_BAD_FINAL_DEPTH
             }
         },
         false -> {
             let st: BoundStep = steps[index];
-            transition st.kind == STEP_MISSING {
+            match st.kind == STEP_MISSING {
                 true -> ERR_MISSING_STEP,
                 false -> {
-                    transition st.kind == STEP_BOUNDS {
+                    match st.kind == STEP_BOUNDS {
                         true -> {
-                            transition st.low > st.high {
+                            match st.low > st.high {
                                 true -> ERR_INVERTED_CAPTURED,
                                 false -> validate_steps_loop(steps, index + 1u64, count, depth + 1u64)
                             }
                         },
                         false -> {
-                            transition st.kind == STEP_OBSERVATION_MISSING {
+                            match st.kind == STEP_OBSERVATION_MISSING {
                                 true -> ERR_MISSING_OBS,
                                 false -> {
-                                    transition st.kind == STEP_OBSERVATION_VALID {
+                                    match st.kind == STEP_OBSERVATION_VALID {
                                         true -> validate_steps_loop(steps, index + 1u64, count, depth + 1u64),
                                         false -> {
-                                            transition st.kind == STEP_BINARY_OP {
+                                            match st.kind == STEP_BINARY_OP {
                                                 false -> ERR_MISSING_STEP,
                                                 true -> {
-                                                    transition depth < 2u64 {
+                                                    match depth < 2u64 {
                                                         true -> ERR_MISSING_OPERAND,
                                                         false -> validate_steps_loop(steps, index + 1u64, count, depth - 1u64)
                                                     }
@@ -136,7 +137,8 @@ machine validate_steps_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_range_condition_steps(
@@ -144,7 +146,8 @@ public machine validate_range_condition_steps(
     steps: @[BoundStep],
     count: u64
 ) -> u8
-    requires count <= steps.length {
+    requires count <= steps.length
+{
     transition (req.kind != REQ_FIXED && req.kind != REQ_ADDRESS_MODEL) || (req.kind == REQ_FIXED && req.minimum > req.maximum) {
         true -> ERR_INVERTED_REQ,
         false -> validate_steps_loop(steps, 0u64, count, 0u64)
@@ -161,26 +164,26 @@ machine check_binary_kinds(
     lk: u8,
     rk: u8
 ) -> KindCheck {
-    transition op_kind == PN_BIN_AND || op_kind == PN_BIN_OR {
+    let outcome: KindCheck = match op_kind == PN_BIN_AND || op_kind == PN_BIN_OR {
         true -> {
-            transition lk == VK_BOOL && rk == VK_BOOL {
+            match lk == VK_BOOL && rk == VK_BOOL {
                 true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
                 false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
             }
         },
         false -> {
-            transition op_kind == PN_BIN_EQ {
+            match op_kind == PN_BIN_EQ {
                 true -> {
-                    transition lk == rk && lk != VK_NONE {
+                    match lk == rk && lk != VK_NONE {
                         true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
                         false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
                     }
                 },
                 false -> {
-                    transition op_kind == PN_BIN_LT || op_kind == PN_BIN_LE || op_kind == PN_BIN_GE {
+                    match op_kind == PN_BIN_LT || op_kind == PN_BIN_LE || op_kind == PN_BIN_GE {
                         false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE },
                         true -> {
-                            transition lk == VK_INT && rk == VK_INT {
+                            match lk == VK_INT && rk == VK_INT {
                                 true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
                                 false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
                             }
@@ -189,7 +192,8 @@ machine check_binary_kinds(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_one_pred_node(
@@ -197,23 +201,24 @@ machine check_one_pred_node(
     index: u64,
     kinds: @[u8]
 ) -> KindCheck
-    requires index <= kinds.length {
-    transition node.kind == PN_MISSING || node.kind == PN_VAL_UNKNOWN || node.kind == PN_LEAF_MISSING {
+    requires index <= kinds.length
+{
+    let outcome: KindCheck = match node.kind == PN_MISSING || node.kind == PN_VAL_UNKNOWN || node.kind == PN_LEAF_MISSING {
         true -> KindCheck { err: PRED_ERR_ABSENT, kind: VK_NONE },
         false -> {
-            transition node.kind == PN_VAL_INT || node.kind == PN_LEAF_LIT || node.kind == PN_LEAF_APP {
+            match node.kind == PN_VAL_INT || node.kind == PN_LEAF_LIT || node.kind == PN_LEAF_APP {
                 true -> KindCheck { err: PRED_OK, kind: VK_INT },
                 false -> {
-                    transition node.kind == PN_VAL_BOOL {
+                    match node.kind == PN_VAL_BOOL {
                         true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
                         false -> {
-                            transition node.kind == PN_NOT {
+                            match node.kind == PN_NOT {
                                 true -> {
-                                    transition node.left >= index {
+                                    match node.left >= index {
                                         true -> KindCheck { err: PRED_ERR_LOST_CHILD, kind: VK_NONE },
                                         false -> {
                                             let ck: u8 = kinds[node.left];
-                                            transition ck == VK_BOOL {
+                                            match ck == VK_BOOL {
                                                 true -> KindCheck { err: PRED_OK, kind: VK_BOOL },
                                                 false -> KindCheck { err: PRED_ERR_BAD_KINDS, kind: VK_NONE }
                                             }
@@ -221,7 +226,7 @@ machine check_one_pred_node(
                                     }
                                 },
                                 false -> {
-                                    transition node.left >= index || node.right >= index {
+                                    match node.left >= index || node.right >= index {
                                         true -> KindCheck { err: PRED_ERR_LOST_CHILD, kind: VK_NONE },
                                         false -> check_binary_kinds(node.kind, kinds[node.left], kinds[node.right])
                                     }
@@ -232,7 +237,8 @@ machine check_one_pred_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_pred_loop(
@@ -245,13 +251,14 @@ machine validate_pred_loop(
     requires count <= nodes.length
     requires count <= kinds.length
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: u8 = match index >= count {
         true -> {
-            transition root_idx >= count {
+            match root_idx >= count {
                 true -> PRED_ERR_LOST_ROOT,
                 false -> {
-                    transition kinds[root_idx] == VK_BOOL {
+                    match kinds[root_idx] == VK_BOOL {
                         true -> PRED_OK,
                         false -> PRED_ERR_ROOT_NOT_BOOL
                     }
@@ -260,7 +267,7 @@ machine validate_pred_loop(
         },
         false -> {
             let chk: KindCheck = check_one_pred_node(nodes[index], index, kinds);
-            transition chk.err != PRED_OK {
+            match chk.err != PRED_OK {
                 true -> chk.err,
                 false -> {
                     kinds[index] = chk.kind;
@@ -268,7 +275,8 @@ machine validate_pred_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_predicate_nodes(
@@ -278,7 +286,8 @@ public machine validate_predicate_nodes(
     kinds_scratch: @mutable [u8]
 ) -> u8
     requires count <= nodes.length
-    requires count <= kinds_scratch.length {
+    requires count <= kinds_scratch.length
+{
     validate_pred_loop(nodes, 0u64, count, root_idx, kinds_scratch)
 }
 
@@ -292,10 +301,10 @@ machine eval_binary(
     length: EvalOutcome,
     range_value: EvalOutcome
 ) -> EvalOutcome {
-    transition !length.valid || !range_value.valid {
+    let outcome: EvalOutcome = match !length.valid || !range_value.valid {
         true -> eval_unknown(),
         false -> {
-            transition operation == PN_BIN_AND && length.is_bool && range_value.is_bool {
+            match operation == PN_BIN_AND && length.is_bool && range_value.is_bool {
                 true -> EvalOutcome {
                         valid: true,
                         is_bool: true,
@@ -303,7 +312,7 @@ machine eval_binary(
                         int_val: 0i64
                     },
                 false -> {
-                    transition operation == PN_BIN_OR && length.is_bool && range_value.is_bool {
+                    match operation == PN_BIN_OR && length.is_bool && range_value.is_bool {
                         true -> EvalOutcome {
                                 valid: true,
                                 is_bool: true,
@@ -311,9 +320,9 @@ machine eval_binary(
                                 int_val: 0i64
                             },
                         false -> {
-                            transition operation == PN_BIN_EQ && length.is_bool == range_value.is_bool {
+                            match operation == PN_BIN_EQ && length.is_bool == range_value.is_bool {
                                 true -> {
-                                    transition length.is_bool {
+                                    match length.is_bool {
                                         true -> EvalOutcome {
                                                 valid: true,
                                                 is_bool: true,
@@ -329,9 +338,9 @@ machine eval_binary(
                                     }
                                 },
                                 false -> {
-                                    transition !length.is_bool && !range_value.is_bool {
+                                    match !length.is_bool && !range_value.is_bool {
                                         true -> {
-                                            transition operation == PN_BIN_LT {
+                                            match operation == PN_BIN_LT {
                                                 true ->
                                                     EvalOutcome {
                                                         valid: true,
@@ -340,7 +349,7 @@ machine eval_binary(
                                                         int_val: 0i64
                                                     },
                                                 false -> {
-                                                    transition operation == PN_BIN_LE {
+                                                    match operation == PN_BIN_LE {
                                                         true ->
                                                             EvalOutcome {
                                                                 valid: true,
@@ -349,7 +358,7 @@ machine eval_binary(
                                                                 int_val: 0i64
                                                             },
                                                         false -> {
-                                                            transition operation == PN_BIN_GE {
+                                                            match operation == PN_BIN_GE {
                                                                 true ->
                                                                     EvalOutcome {
                                                                         valid: true,
@@ -373,7 +382,8 @@ machine eval_binary(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_one_node(
@@ -384,8 +394,9 @@ machine eval_one_node(
     obs_is_int: @[u8],
     evals: @[EvalOutcome]
 ) -> EvalOutcome
-    requires index <= evals.length {
-    transition node.kind == PN_VAL_INT || node.kind == PN_LEAF_LIT {
+    requires index <= evals.length
+{
+    let outcome: EvalOutcome = match node.kind == PN_VAL_INT || node.kind == PN_LEAF_LIT {
         true -> EvalOutcome {
                 valid: true,
                 is_bool: false,
@@ -393,7 +404,7 @@ machine eval_one_node(
                 int_val: node.int_val
             },
         false -> {
-            transition node.kind == PN_VAL_BOOL {
+            match node.kind == PN_VAL_BOOL {
                 true -> EvalOutcome {
                         valid: true,
                         is_bool: true,
@@ -401,11 +412,10 @@ machine eval_one_node(
                         int_val: 0i64
                     },
                 false -> {
-                    transition node.kind == PN_LEAF_APP {
+                    match node.kind == PN_LEAF_APP {
                         true -> {
                             let aid: u64 = node.app_id;
-                            transition aid < obs_valid.length && aid < obs_is_int.length && aid < obs_int_val.length && obs_valid[aid] != 0u8
-                                    && obs_is_int[aid] != 0u8 {
+                            match aid < obs_valid.length && aid < obs_is_int.length && aid < obs_int_val.length && obs_valid[aid] != 0u8 && obs_is_int[aid] != 0u8 {
                                 true -> EvalOutcome {
                                         valid: true,
                                         is_bool: false,
@@ -416,10 +426,10 @@ machine eval_one_node(
                             }
                         },
                         false -> {
-                            transition node.kind == PN_NOT && node.left < index {
+                            match node.kind == PN_NOT && node.left < index {
                                 true -> {
                                     let count: EvalOutcome = evals[node.left];
-                                    transition count.valid && count.is_bool {
+                                    match count.valid && count.is_bool {
                                         true -> EvalOutcome {
                                                 valid: true,
                                                 is_bool: true,
@@ -430,7 +440,7 @@ machine eval_one_node(
                                     }
                                 },
                                 false -> {
-                                    transition node.left < index && node.right < index {
+                                    match node.left < index && node.right < index {
                                         true -> eval_binary(node.kind, evals[node.left], evals[node.right]),
                                         false -> eval_unknown()
                                     }
@@ -441,7 +451,8 @@ machine eval_one_node(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine eval_pred_loop(
@@ -457,10 +468,11 @@ machine eval_pred_loop(
     requires count <= nodes.length
     requires count <= evals.length
     requires index <= count
-    terminates by count - index {
-    transition index >= count {
+    terminates by count - index
+{
+    let outcome: EvalOutcome = match index >= count {
         true -> {
-            transition root_idx < count {
+            match root_idx < count {
                 true -> evals[root_idx],
                 false -> eval_unknown()
             }
@@ -470,7 +482,8 @@ machine eval_pred_loop(
             evals[index] = value;
             eval_pred_loop(nodes, index + 1u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals)
         }
-    }
+    };
+    outcome
 }
 
 public machine evaluate_predicate_nodes(
@@ -483,6 +496,7 @@ public machine evaluate_predicate_nodes(
     evals_scratch: @mutable [EvalOutcome]
 ) -> EvalOutcome
     requires count <= nodes.length
-    requires count <= evals_scratch.length {
+    requires count <= evals_scratch.length
+{
     eval_pred_loop(nodes, 0u64, count, root_idx, obs_int_val, obs_valid, obs_is_int, evals_scratch)
 }

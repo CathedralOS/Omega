@@ -49,9 +49,13 @@ public machine encode(
     ) -> bool8
         terminates? {
         transition index < sequence.length {
-            true -> append(sequence, packed, index, code(sequence[index])),
+            true -> scan_finish(sequence, packed, index),
             _ -> finish(sequence, packed)
         }
+
+        machine scan_finish(sequence: @[u8], packed: @mutable Packed, index: u64) -> bool8
+        terminates?
+            requires index < sequence.length { append(sequence, packed, index, code(sequence[index])) }
     }
 
     machine append(

@@ -90,7 +90,7 @@ public machine verify_placement(
     text_structurally_eq: bool8,
     fixed_activations_structurally_eq: bool8
 ) -> u8 {
-    match container.publication.needs_installed_branch_checks == placed.has_installed_branch_checks && (container.publication.text_handle == placed.text_handle
+    transition container.publication.needs_installed_branch_checks == placed.has_installed_branch_checks && (container.publication.text_handle == placed.text_handle
             || text_structurally_eq) && (container.publication.fixed_activations_handle == placed.fixed_activations_handle || fixed_activations_structurally_eq)
             && (container.publication.contracts_handle == placed.contracts_handle || contracts_structurally_eq) && bound_subject_ok && bound_subject_hash == placed.encoding_subject_hash {
         true -> CONTAINER_OK,

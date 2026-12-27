@@ -38,7 +38,7 @@ public machine failure_from_source_completion(
     diagnostic_count: u64,
     receipt_count: u64
 ) -> CompileFailureSummary {
-    match receipt_count == 0u64 {
+    transition receipt_count == 0u64 {
         true -> failure_from_diagnostics(diagnostic_count),
         false ->
             CompileFailureSummary {
@@ -68,19 +68,20 @@ public machine failure_from_consent_required(
 public machine has_source_completion_accounting(
     failure: CompileFailureSummary
 ) -> bool8 {
-    match failure.kind == FAILURE_SOURCE_COMPLETION {
+    let outcome: bool8 = match failure.kind == FAILURE_SOURCE_COMPLETION {
         true -> true,
         false -> {
             failure.kind == FAILURE_CONSENT_REQUIRED
         }
-    }
+    };
+    outcome
 }
 
 machine saturating_add_receipts(
     left: u64,
     right: u64
 ) -> u64 {
-    match left >= MAX_RECEIPTS {
+    let outcome: u64 = match left >= MAX_RECEIPTS {
         true -> MAX_RECEIPTS,
         false -> {
             let remaining: u64 = MAX_RECEIPTS - left;
@@ -89,7 +90,8 @@ machine saturating_add_receipts(
                 false -> left + right
             }
         }
-    }
+    };
+    outcome
 }
 
 // Retain work already spent without changing a pending consent request into a
@@ -98,7 +100,7 @@ public machine with_source_completion_accounting(
     failure: CompileFailureSummary,
     prior_receipts: u64
 ) -> CompileFailureSummary {
-    match failure.kind == FAILURE_DIAGNOSTICS {
+    let outcome: CompileFailureSummary = match failure.kind == FAILURE_DIAGNOSTICS {
         true -> failure_from_source_completion(failure.diagnostic_count, prior_receipts),
         false ->
             match failure.kind == FAILURE_SOURCE_COMPLETION {
@@ -124,7 +126,8 @@ public machine with_source_completion_accounting(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine attach_context_loop(
@@ -135,7 +138,8 @@ machine attach_context_loop(
 )
     requires count <= rows.length
     requires row_index <= count
-    terminates by count - row_index {
+    terminates by count - row_index
+{
     match row_index < count {
         true -> {
             let row: DiagnosticRow = rows[row_index];
@@ -152,7 +156,7 @@ machine attach_context_loop(
             attach_context_loop(rows, count, context_id, row_index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 public machine in_build_context(
@@ -161,7 +165,7 @@ public machine in_build_context(
     row_count: u64,
     context_id: u64
 ) -> CompileFailureSummary {
-    match failure.kind == FAILURE_CONSENT_REQUIRED {
+    let outcome: CompileFailureSummary = match failure.kind == FAILURE_CONSENT_REQUIRED {
         true -> failure,
         false ->
             match row_count <= rows.length {
@@ -171,13 +175,14 @@ public machine in_build_context(
                 },
                 false -> failure
             }
-    }
+    };
+    outcome
 }
 
 public machine into_diagnostics_count(
     failure: CompileFailureSummary
 ) -> u64 {
-    match failure.kind == FAILURE_CONSENT_REQUIRED {
+    transition failure.kind == FAILURE_CONSENT_REQUIRED {
         true -> failure.consent_request_count,
         false -> failure.diagnostic_count
     }

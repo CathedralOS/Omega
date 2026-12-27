@@ -29,7 +29,7 @@ public machine align_up(
     value: u64,
     alignment: u64
 ) -> AlignResult {
-    transition {
+    let outcome: AlignResult = match {
         alignment == 0u64 -> AlignResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, value: 0u64 },
         |geom|::is_power_of_two_u64(alignment) -> {
             let aligned: |geom|::CheckedU64 = |geom|::checked_align_up_pow2(value, alignment);
@@ -51,7 +51,8 @@ public machine align_up(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_pack_fields(
@@ -67,8 +68,9 @@ machine validate_pack_fields(
         field_index: u64
     ) -> PackResult
         requires field_index <= fields.length
-        terminates by fields.length - field_index {
-        transition field_index < fields.length {
+        terminates by fields.length - field_index
+    {
+        let outcome: PackResult = match field_index < fields.length {
             false -> {
                 let final_size: AlignResult = align_up(current_end_offset, alignment);
                 match final_size.error == |geom|::AGG_ERR_NONE {
@@ -87,7 +89,7 @@ machine validate_pack_fields(
             true -> {
                 let field: |geom|::StorageGeometry = fields[field_index];
                 let aligned: AlignResult = align_up(current_end_offset, field.byte_alignment);
-                transition aligned.error != |geom|::AGG_ERR_NONE {
+                match aligned.error != |geom|::AGG_ERR_NONE {
                     true -> PackResult {
                             error: aligned.error,
                             count: 0u64,
@@ -95,7 +97,7 @@ machine validate_pack_fields(
                         },
                     _ -> {
                         let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(aligned.value, field.byte_size);
-                        transition next_end.ok {
+                        match next_end.ok {
                             true -> validate_step(fields, next_end.value, |geom|::max_u64(alignment, field.byte_alignment), field_index + 1u64),
                             _ -> PackResult {
                                     error: |geom|::AGG_ERR_SIZE_OVERFLOW,
@@ -106,7 +108,8 @@ machine validate_pack_fields(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -116,7 +119,7 @@ public machine pack_fields_at(
     out_offsets: @mutable [u64],
     out_start: u64
 ) -> PackResult {
-    transition out_start <= out_offsets.length && fields.length <= out_offsets.length - out_start {
+    let outcome: PackResult = match out_start <= out_offsets.length && fields.length <= out_offsets.length - out_start {
         false -> PackResult {
                 error: |geom|::AGG_ERR_OUTPUT_TOO_SMALL,
                 count: 0u64,
@@ -124,7 +127,7 @@ public machine pack_fields_at(
             },
         true -> {
             let checked: PackResult = validate_pack_fields(fields, base);
-            transition checked.error != |geom|::AGG_ERR_NONE {
+            match checked.error != |geom|::AGG_ERR_NONE {
                 true -> checked,
                 _ -> {
                     write_field_at(fields, base, out_offsets, out_start, 0u64);
@@ -132,7 +135,8 @@ public machine pack_fields_at(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine write_field_at(
         fields: @[|geom|::StorageGeometry],
@@ -142,8 +146,9 @@ public machine pack_fields_at(
         field_index: u64
     )
         requires out_start <= out_offsets.length, fields.length <= out_offsets.length - out_start, field_index <= fields.length
-        terminates by fields.length - field_index {
-        transition field_index < fields.length {
+        terminates by fields.length - field_index
+    {
+        match field_index < fields.length {
             false -> {},
             true -> {
                 let field: |geom|::StorageGeometry = fields[field_index];
@@ -153,7 +158,7 @@ public machine pack_fields_at(
                 let next_end: |geom|::CheckedU64 = |geom|::checked_add_u64(offset, field.byte_size);
                 write_field_at(fields, next_end.value, out_offsets, out_start, field_index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -190,22 +195,24 @@ machine scan_case_field_alignment(
     payload_alignment: u64
 ) -> PayloadAlignmentResult
     requires case_field_index <= range.len
-    terminates by range.len - case_field_index {
-    transition case_field_index < range.len {
+    terminates by range.len - case_field_index
+{
+    let outcome: PayloadAlignmentResult = match case_field_index < range.len {
         false -> PayloadAlignmentResult { error: |geom|::AGG_ERR_NONE, alignment: payload_alignment },
         true -> {
-            transition range.start <= all_case_fields.length && case_field_index < all_case_fields.length - range.start {
+            match range.start <= all_case_fields.length && case_field_index < all_case_fields.length - range.start {
                 false -> PayloadAlignmentResult { error: |geom|::AGG_ERR_OUTPUT_TOO_SMALL, alignment: 1u64 },
                 true -> {
                     let field_alignment: u64 = all_case_fields[range.start + case_field_index].byte_alignment;
-                    transition field_alignment == 0u64 {
+                    match field_alignment == 0u64 {
                         true -> PayloadAlignmentResult { error: |geom|::AGG_ERR_ZERO_ALIGNMENT, alignment: 1u64 },
                         _ -> scan_case_field_alignment(all_case_fields, range, case_field_index + 1u64, |geom|::max_u64(payload_alignment, field_alignment))
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine find_payload_alignment(
@@ -215,17 +222,19 @@ machine find_payload_alignment(
     payload_alignment: u64
 ) -> PayloadAlignmentResult
     requires case_index <= case_field_ranges.length
-    terminates by case_field_ranges.length - case_index {
-    transition case_index < case_field_ranges.length {
+    terminates by case_field_ranges.length - case_index
+{
+    let outcome: PayloadAlignmentResult = match case_index < case_field_ranges.length {
         false -> PayloadAlignmentResult { error: |geom|::AGG_ERR_NONE, alignment: payload_alignment },
         true -> {
             let case_result: PayloadAlignmentResult = scan_case_field_alignment(all_case_fields, case_field_ranges[case_index], 0u64, payload_alignment);
-            transition case_result.error != |geom|::AGG_ERR_NONE {
+            match case_result.error != |geom|::AGG_ERR_NONE {
                 true -> case_result,
                 _ -> find_payload_alignment(case_field_ranges, all_case_fields, case_index + 1u64, case_result.alignment)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine conventional_sum_geometry(
@@ -237,7 +246,7 @@ public machine conventional_sum_geometry(
     out_case_offset_ranges: @mutable [|geom|::U64SliceRange],
     out_case_offsets: @mutable [u64]
 ) -> ConventionalSumResult {
-    transition {
+    let outcome: ConventionalSumResult = match {
         case_field_ranges.length == 0u64 -> empty_sum_error(|geom|::AGG_ERR_EMPTY_CASE_SET),
         tag.byte_alignment == 0u64 -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
         case_field_ranges.length > out_case_offset_ranges.length -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
@@ -246,7 +255,7 @@ public machine conventional_sum_geometry(
             let common: PackResult = validate_pack_fields(common_fields, tag.byte_size);
             let payload_alignment_result: PayloadAlignmentResult = find_payload_alignment(case_field_ranges, all_case_fields, 0u64, 1u64);
             let aligned_payload: AlignResult = align_up(common.geometry.byte_size, payload_alignment_result.alignment);
-            transition {
+            match {
                 common.error != |geom|::AGG_ERR_NONE -> empty_sum_error(common.error),
                 payload_alignment_result.error != |geom|::AGG_ERR_NONE -> empty_sum_error(payload_alignment_result.error),
                 aligned_payload.error != |geom|::AGG_ERR_NONE -> empty_sum_error(aligned_payload.error),
@@ -264,7 +273,7 @@ public machine conventional_sum_geometry(
                         0u64,
                         0u64
                     );
-                    transition validated.error != |geom|::AGG_ERR_NONE {
+                    match validated.error != |geom|::AGG_ERR_NONE {
                         true -> validated,
                         _ -> {
                             _ = pack_fields_at(common_fields, tag.byte_size, out_common_offsets, 0u64);
@@ -275,7 +284,8 @@ public machine conventional_sum_geometry(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine validate_cases_at(
         tag: |geom|::StorageGeometry,
@@ -291,19 +301,20 @@ public machine conventional_sum_geometry(
         output_cursor: u64
     ) -> ConventionalSumResult
         requires case_index <= case_field_ranges.length, output_cursor <= out_case_offsets_capacity
-        terminates by case_field_ranges.length - case_index {
-        transition case_index < case_field_ranges.length {
+        terminates by case_field_ranges.length - case_index
+    {
+        let outcome: ConventionalSumResult = match case_index < case_field_ranges.length {
             false -> finish_sum(tag, common_count, common_geometry, payload_alignment, payload_offset, max_end_offset, case_field_ranges.length, output_cursor),
             true -> {
                 let range: |geom|::U64SliceRange = case_field_ranges[case_index];
-                transition range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start {
+                match range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start {
                     false -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
                     true -> {
-                        transition range.len <= out_case_offsets_capacity - output_cursor {
+                        match range.len <= out_case_offsets_capacity - output_cursor {
                             false -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
                             true -> {
                                 let packed: PackResult = validate_pack_fields(all_case_fields[range.start..range.start + range.len], payload_offset);
-                                transition packed.error == |geom|::AGG_ERR_NONE {
+                                match packed.error == |geom|::AGG_ERR_NONE {
                                     true ->
                                         validate_cases_at(
                                             tag,
@@ -325,7 +336,8 @@ public machine conventional_sum_geometry(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine write_cases_at(
@@ -338,12 +350,13 @@ public machine conventional_sum_geometry(
         output_cursor: u64
     )
         requires case_field_ranges.length <= out_case_offset_ranges.length, case_index <= case_field_ranges.length
-        terminates by case_field_ranges.length - case_index {
-        transition case_index < case_field_ranges.length {
+        terminates by case_field_ranges.length - case_index
+    {
+        match case_index < case_field_ranges.length {
             false -> {},
             true -> {
                 let range: |geom|::U64SliceRange = case_field_ranges[case_index];
-                transition range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start && output_cursor <= out_case_offsets.length
+                match range.start <= all_case_fields.length && range.len <= all_case_fields.length - range.start && output_cursor <= out_case_offsets.length
                         && range.len <= out_case_offsets.length - output_cursor {
                     false -> {},
                     true -> {
@@ -366,7 +379,7 @@ public machine conventional_sum_geometry(
                     }
                 }
             }
-        }
+        };
     }
 
     machine finish_sum(
@@ -381,7 +394,7 @@ public machine conventional_sum_geometry(
     ) -> ConventionalSumResult {
         let total_alignment: u64 = |geom|::max_u64(|geom|::max_u64(tag.byte_alignment, common_geometry.byte_alignment), payload_alignment);
         let final_size: AlignResult = align_up(max_end_offset, total_alignment);
-        match final_size.error == |geom|::AGG_ERR_NONE {
+        let outcome: ConventionalSumResult = match final_size.error == |geom|::AGG_ERR_NONE {
             true ->
                 ConventionalSumResult {
                     error: |geom|::AGG_ERR_NONE,
@@ -398,7 +411,8 @@ public machine conventional_sum_geometry(
                     total_case_offsets: total_case_offsets
                 },
             _ -> empty_sum_error(final_size.error)
-        }
+        };
+        outcome
     }
 }
 
@@ -408,7 +422,7 @@ public machine zero_sentinel_sum_geometry(
     out_case_offsets: @mutable [u64]
 ) -> ConventionalSumResult {
     let aligned: AlignResult = align_up(payload.byte_size, payload.byte_alignment);
-    transition {
+    let outcome: ConventionalSumResult = match {
         payload.byte_alignment == 0u64 -> empty_sum_error(|geom|::AGG_ERR_ZERO_ALIGNMENT),
         out_case_offset_ranges.length < 2u64 || out_case_offsets.length < 1u64 -> empty_sum_error(|geom|::AGG_ERR_OUTPUT_TOO_SMALL),
         aligned.error != |geom|::AGG_ERR_NONE -> empty_sum_error(aligned.error),
@@ -431,5 +445,6 @@ public machine zero_sentinel_sum_geometry(
                 total_case_offsets: 1u64
             }
         }
-    }
+    };
+    outcome
 }

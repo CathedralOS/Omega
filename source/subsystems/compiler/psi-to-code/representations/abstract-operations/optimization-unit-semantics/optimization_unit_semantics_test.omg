@@ -15,7 +15,8 @@ public data OusTestBufs {
 public data OusTestFn = machine(bufs: @mutable OusTestBufs) crashes? Trap;
 
 public machine with_ous_bufs<const Test: OusTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: OusTestBufs;
     Test(@mutable bufs);
 }
@@ -30,8 +31,9 @@ public trait OptimizationUnitSemanticsTests {
 machine require_ok(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         _ -> {
             crash Trap;
@@ -43,7 +45,8 @@ public machine test_loan_freedom_and_structural_access_lattice(
     bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 4x4 structural access supply lattice.
     require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_OWNED));
     require_ok(|sa|::structural_access_can_supply(|sa|::ACCESS_OWNED, |sa|::ACCESS_SHARED_BORROW));
@@ -274,7 +277,8 @@ public machine test_access_results_derive_agree_and_reconcile(
     bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.kv_out.length == 16u64);
     let unanimous: [|rc|::OptU64; 3] = [
         |rc|::OptU64 { some: true, value: 42u64 },
@@ -333,7 +337,8 @@ public machine test_case_conditions_and_sorted_kv_tables(
     bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Value 1: StructuralCaseMembership(subject=77, case=3) at block 10, node 0
     // Value 2: BooleanNot(1) at block 10, node 1
     // Value 3: BlockParam at block 20 (incoming from block 10 node 2 with arg=2)
@@ -462,7 +467,8 @@ public machine test_cleanup_and_callable_contracts(
     _bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let callees: [|ccc|::CleanupCalleeSummary; 2] = [
         |ccc|::CleanupCalleeSummary {
             machine_id: 70u64,
@@ -579,7 +585,8 @@ public machine test_wired_all_optimization_unit_semantics_entrypoints(
     bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.kv_out.length == 16u64);
 
     // 1. cleanup_and_callable_contracts.omg
@@ -616,7 +623,8 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     bufs: @mutable OusTestBufs
 )
     satisfies OptimizationUnitSemanticsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     require_ok(bufs.kv_out.length == 16u64);
     // 1. 80-type DAG + cycle (> legacy MAX_TYPES = 64):
     //    - type 1: primitive scalar (loan-free)
@@ -700,8 +708,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
         index: u64
     )
         requires defs.length == 49u64 && index <= 49u64
-        terminates by 49u64 - index {
-        transition index < 49u64 {
+        terminates by 49u64 - index
+    {
+        match index < 49u64 {
             true -> {
                 match index == 0u64 {
                     true -> {
@@ -730,7 +739,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                 init_48_hop_defs(defs, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_80_types(
@@ -738,8 +747,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
         index: u64
     )
         requires types.length == 80u64 && index <= 80u64
-        terminates by 80u64 - index {
-        transition index < 80u64 {
+        terminates by 80u64 - index
+    {
+        match index < 80u64 {
             true -> {
                 let tid: u64 = index + 1u64;
                 match index == 0u64 {
@@ -779,7 +789,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                 init_80_types(types, index + 1u64)
             },
             _ -> {}
-        }
+        };
     }
 
     machine init_120_kv_rows(
@@ -788,8 +798,9 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
         width: u64
     )
         requires raw.length == 120u64 && step <= 80u64 && width <= 120u64
-        terminates by 80u64 - step {
-        transition step < 80u64 {
+        terminates by 80u64 - step
+    {
+        match step < 80u64 {
             true -> {
                 let key: u64 = 80u64 - step;
                 let w1: u64 = match width < 120u64 {
@@ -809,6 +820,6 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
                 init_120_kv_rows(raw, step + 1u64, w2)
             },
             _ -> {}
-        }
+        };
     }
 }

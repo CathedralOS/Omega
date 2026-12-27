@@ -25,9 +25,7 @@ public machine reading(
     line: @[u8; 16],
     count: u64
 ) -> bool8 {
-    transition {
-        _ -> (count == 5 && (line[0] == 80 || line[0] == 86) && line[1] == 32 && (line[2] == 43 || line[2] == 45) && digit(line[3]) && line[4] == 10)
-    }
+    (count == 5 && (line[0] == 80 || line[0] == 86) && line[1] == 32 && (line[2] == 43 || line[2] == 45) && digit(line[3]) && line[4] == 10)
 }
 
 public machine unsigned_value(

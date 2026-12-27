@@ -56,7 +56,7 @@ public machine resolve_instruction_effects(
     branch_kind: u64,
     branch_trap: u64
 ) -> EffectsResolution {
-    match branch_kind > BRANCH_JUMP {
+    let outcome: EffectsResolution = match branch_kind > BRANCH_JUMP {
         true -> EffectsResolution {
                 status: ERR_MISSING_EFFECTS,
                 source_kind: 0u64,
@@ -125,7 +125,8 @@ public machine resolve_instruction_effects(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine strictly_sorted_loop(
@@ -133,21 +134,23 @@ machine strictly_sorted_loop(
     index: u64
 ) -> bool8
     requires index >= 1u64 && index <= ids.length
-    terminates by ids.length - index {
-    match index >= ids.length {
+    terminates by ids.length - index
+{
+    let outcome: bool8 = match index >= ids.length {
         true -> true,
         false ->
             match ids[index - 1u64] < ids[index] {
                 false -> false,
                 true -> strictly_sorted_loop(ids, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine check_unique_strictly_sorted(
     ids: @[u64]
 ) -> bool8 {
-    match ids.length <= 1u64 {
+    transition ids.length <= 1u64 {
         true -> true,
         false -> strictly_sorted_loop(ids, 1u64)
     }
@@ -160,9 +163,10 @@ machine binary_search_u64_loop(
     span: u64
 ) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
-    terminates by span {
+    terminates by span
+{
     let half: u64 = span >> 1u64;
-    match half < span && half < sorted.length - lo {
+    let outcome: bool8 = match half < span && half < sorted.length - lo {
         false -> false,
         true -> {
             let mid: u64 = lo + half;
@@ -189,7 +193,8 @@ machine binary_search_u64_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_installed_fault_surface(
@@ -200,7 +205,7 @@ public machine check_installed_fault_surface(
     trap_behavior: u64,
     is_relative_branch: bool8
 ) -> u64 {
-    match op_kind > OP_CALL {
+    let outcome: u64 = match op_kind > OP_CALL {
         true -> ERR_UNDISCHARGED_FAULT,
         false -> {
             let call_status: u64 = match op_kind == OP_CALL {
@@ -236,7 +241,8 @@ public machine check_installed_fault_surface(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine root_reserve_loop(
@@ -249,8 +255,9 @@ machine root_reserve_loop(
     current_max: u64
 ) -> ReserveResult
     requires index <= rows.length
-    terminates by rows.length - index {
-    match index >= rows.length {
+    terminates by rows.length - index
+{
+    let outcome: ReserveResult = match index >= rows.length {
         true -> ReserveResult { status: STATUS_OK, reserve_bytes: current_max },
         false -> {
             let row: ArrivalReserveRow = rows[index];
@@ -270,7 +277,8 @@ machine root_reserve_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute_root_reserve(
@@ -281,7 +289,7 @@ public machine compute_root_reserve(
     expected_target: u64,
     rows: @[ArrivalReserveRow]
 ) -> ReserveResult {
-    match artifact_adapter != expected_adapter {
+    transition artifact_adapter != expected_adapter {
         true -> ReserveResult { status: ERR_ADAPTER_MISMATCH, reserve_bytes: 0u64 },
         false -> root_reserve_loop(expected_semantic_entry, expected_adapter, expected_psi, expected_target, rows, 0u64, 0u64)
     }
@@ -291,7 +299,7 @@ public machine check_root_provision(
     any_arrival: bool8,
     has_physical_entry_binding: bool8
 ) -> u64 {
-    match any_arrival && !has_physical_entry_binding {
+    transition any_arrival && !has_physical_entry_binding {
         true -> ERR_MISSING_PHYSICAL_PROVISION,
         false -> STATUS_OK
     }
@@ -311,7 +319,7 @@ public data MachineLookupResult [copy] {
 public machine installed_machines_sorted(
     machines: @[u64]
 ) -> bool8 {
-    match machines.length <= 1u64 {
+    transition machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, 1u64)
     }
@@ -321,15 +329,17 @@ public machine installed_machines_sorted(
         index: u64
     ) -> bool8
         requires index >= 1u64 && index <= machines.length
-        terminates by machines.length - index {
-        transition index < machines.length {
+        terminates by machines.length - index
+    {
+        let outcome: bool8 = match index < machines.length {
             false -> true,
             true ->
                 match machines[index - 1u64] <= machines[index] {
                     false -> false,
                     true -> scan_sorted(machines, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -342,8 +352,9 @@ public machine find_unique_installed_machine_soa(
     target: u64,
     is_sorted: bool8
 ) -> MachineLookupResult
-    ensures result.index <= machines.length {
-    match is_sorted {
+    ensures result.index <= machines.length
+{
+    let outcome: MachineLookupResult = match is_sorted {
         true -> {
             match target > 0u64 && target -1u64 < machines.length {
                 true -> {
@@ -370,15 +381,17 @@ public machine find_unique_installed_machine_soa(
             }
         },
         false -> scan_linear(machines, target, 0u64, false, machines.length)
-    }
+    };
+    outcome
 
     machine lookup_sorted(
         machines: @[u64],
         target: u64
     ) -> MachineLookupResult
-        ensures result.index <= machines.length {
+        ensures result.index <= machines.length
+    {
         let entry_index: u64 = lower_bound(machines, 0u64, machines.length, target);
-        match entry_index < machines.length {
+        let outcome: MachineLookupResult = match entry_index < machines.length {
             false -> MachineLookupResult { status: MACHINE_LOOKUP_MISSING, index: machines.length },
             true ->
                 match machines[entry_index] == target {
@@ -393,7 +406,8 @@ public machine find_unique_installed_machine_soa(
                             false -> MachineLookupResult { status: MACHINE_LOOKUP_UNIQUE, index: entry_index }
                         }
                 }
-        }
+        };
+        outcome
     }
 
     machine lower_bound(
@@ -404,8 +418,9 @@ public machine find_unique_installed_machine_soa(
     ) -> u64
         requires lo <= machines.length && byte_length <= machines.length - lo
         ensures result <= machines.length
-        terminates by byte_length {
-        transition byte_length == 0u64 {
+        terminates by byte_length
+    {
+        let outcome: u64 = match byte_length == 0u64 {
             true -> lo,
             false -> {
                 let half: u64 = byte_length / 2u64;
@@ -420,7 +435,8 @@ public machine find_unique_installed_machine_soa(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_linear(
@@ -432,8 +448,9 @@ public machine find_unique_installed_machine_soa(
     ) -> MachineLookupResult
         requires entry_index <= machines.length && found_idx <= machines.length
         ensures result.index <= machines.length
-        terminates by machines.length - entry_index {
-        transition entry_index < machines.length {
+        terminates by machines.length - entry_index
+    {
+        let outcome: MachineLookupResult = match entry_index < machines.length {
             false ->
                 match found {
                     true -> MachineLookupResult { status: MACHINE_LOOKUP_UNIQUE, index: found_idx },
@@ -448,6 +465,7 @@ public machine find_unique_installed_machine_soa(
                             false -> scan_linear(machines, target, entry_index + 1u64, true, entry_index)
                         }
                 }
-        }
+        };
+        outcome
     }
 }

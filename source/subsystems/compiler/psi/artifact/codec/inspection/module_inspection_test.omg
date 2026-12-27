@@ -195,7 +195,7 @@ machine require_ok(
     ensures cond
     crashes? Trap
 {
-    match cond {
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -310,13 +310,13 @@ machine put_zero_u32_list(
     terminates by remaining_lists
     crashes? Trap
 {
-    transition remaining_lists == 0u64 {
+    match remaining_lists == 0u64 {
         true -> {},
         false -> {
             put_u32(writer, target, 0u32);
             put_zero_u32_list(writer, target, remaining_lists - 1u64)
         }
-    }
+    };
 }
 
 machine put_domain(
@@ -732,7 +732,7 @@ machine build_evidence_section(
     ensures result <= 1024u64
     crashes? Trap
 {
-    match !ev.has_evidence {
+    let outcome: u64 = match !ev.has_evidence {
         true -> 0u64,
         false -> {
             require_ok(|bytes|::write_bytes(@mutable bufs.evidence_buf[..], 0u64, "PSIOEVD\0\x02\0\x8f\0").ok);
@@ -754,7 +754,8 @@ machine build_evidence_section(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine wrap_artifact(
@@ -804,7 +805,7 @@ machine wrap_artifact(
         true -> 4u64,
         false -> 0u64
     };
-    transition encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
+    let outcome: u64 = match encoded_opt.len <= 111u64 && encoded_opt.len <= encoded_opt.bytes.length && pub_len <= 2048u64 {
         false -> {
             crash Trap;
         },
@@ -818,14 +819,15 @@ machine wrap_artifact(
                 @bufs.pub_sec_buf[0u64..pub_len],
                 @mutable bufs.artifact[..]
             );
-            transition art.status == |env|::ENV_OK && art.written <= 8192u64 {
+            match art.status == |env|::ENV_OK && art.written <= 8192u64 {
                 true -> art.written,
                 false -> {
                     crash Trap;
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine inspect_default(
@@ -849,7 +851,7 @@ machine is_record_refusal(
     outcome: |mi|::ModuleInspection,
     expected: u8
 ) -> bool8 {
-    match outcome {
+    let selected_outcome: bool8 = match outcome {
         |mi|::ModuleInspection::RecordRefusal { reason } ->
             match reason {
                 |records|::InspectionRecords::InvalidEnvelope { .. } -> (expected == REFUSAL_INVALID_ENVELOPE),
@@ -861,7 +863,8 @@ machine is_record_refusal(
                 _ -> false
             },
         _ -> false
-    }
+    };
+    selected_outcome
 }
 
 machine no_seals_evidence(
@@ -1226,10 +1229,10 @@ machine expect_declaration(
     require_ok(length <= bufs.semantic.length);
     let size: u64 = wrap_artifact(bufs, length, false, true, true, evidence);
     require_ok(size <= bufs.artifact.length);
-    transition valid {
+    match valid {
         true -> require_ok(inspect_default(bufs, size) in |mi|::ModuleInspection::Module),
         false -> require_ok(is_record_refusal(inspect_default(bufs, size), REFUSAL_INVALID_EVIDENCE))
-    }
+    };
 }
 
 machine flip_evidence_byte(
@@ -1545,7 +1548,7 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
         requires length <= 8192u64
         crashes? Trap
     {
-        match inspect_default(buffers, length) {
+        let outcome: |records|::EnvelopeError = match inspect_default(buffers, length) {
             |mi|::ModuleInspection::RecordRefusal { reason } ->
                 match reason {
                     |records|::InspectionRecords::InvalidEnvelope { reason as detail } -> detail,
@@ -1556,7 +1559,8 @@ public machine test_inspection_preserves_the_first_envelope_refusal(
             _ -> {
                 crash Trap;
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1681,7 +1685,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
         requires index <= 20u64 && 20u64 <= calling_policy_requests.length
         terminates by 20u64 - index
     {
-        transition index < 20u64 {
+        match index < 20u64 {
             false -> {},
             true -> {
                 // Reverse-cycled entry declarations: 40, 30, 20, 10 repeated 5 times.
@@ -1693,7 +1697,7 @@ public machine test_module_inspection_attached_publication_and_declaration_scrat
                 calling_policy_requests[index].declaration_identity = ((3u64 - (index % 3u64)) * 11u64) as u32;
                 fill_unsorted_contracts(tables, calling_policy_requests, index + 1u64)
             }
-        }
+        };
     }
 }
 
@@ -1761,7 +1765,7 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
     )
         crashes? Trap
     {
-        transition at < bufs.semantic.length {
+        match at < bufs.semantic.length {
             false -> {
                 crash Trap;
             },
@@ -1772,7 +1776,7 @@ public machine test_provider_signatures_bind_types_and_positions_across_local_id
                 bufs.semantic[at] = saved;
                 require_ok(valid(bufs));
             }
-        }
+        };
     }
 
     machine structural(
@@ -2442,13 +2446,13 @@ public machine test_descriptor_goals_bind_the_live_contract_and_selected_machine
         terminates by count
         crashes? Trap
     {
-        transition {
+        match {
             count <= stop -> {},
             _ -> {
                 put_id(writer, bytes, count);
                 descending(writer, bytes, count - 1, stop)
             }
-        }
+        };
     }
 
     machine valid(

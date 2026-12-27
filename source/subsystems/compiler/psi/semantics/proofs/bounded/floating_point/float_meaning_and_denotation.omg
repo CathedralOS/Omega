@@ -72,8 +72,9 @@ public data DenoteEvalResult [copy] {
 machine u64_leading_zeros(
     first_value: u64
 ) -> u64
-    ensures result <= 64u64 {
-    match first_value == 0u64 {
+    ensures result <= 64u64
+{
+    transition first_value == 0u64 {
         true -> 64u64,
         false -> count(first_value, 0u64)
     }
@@ -84,8 +85,9 @@ machine u64_leading_zeros(
     ) -> u64
         requires total_count <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - total_count {
-        transition total_count < 64u64 {
+        terminates by 64u64 - total_count
+    {
+        let outcome: u64 = match total_count < 64u64 {
             true -> {
                 let sh: u32 = (63u64 - total_count) as u32;
                 match ((value >> sh) & 1u64) != 0u64 {
@@ -94,15 +96,17 @@ machine u64_leading_zeros(
                 }
             },
             false -> 64u64
-        }
+        };
+        outcome
     }
 }
 
 machine u64_trailing_zeros(
     first_value: u64
 ) -> u64
-    ensures result <= 64u64 {
-    match first_value == 0u64 {
+    ensures result <= 64u64
+{
+    transition first_value == 0u64 {
         true -> 64u64,
         false -> count(first_value, 0u64)
     }
@@ -113,8 +117,9 @@ machine u64_trailing_zeros(
     ) -> u64
         requires total_count <= 64u64
         ensures result <= 64u64
-        terminates by 64u64 - total_count {
-        transition total_count < 64u64 {
+        terminates by 64u64 - total_count
+    {
+        let outcome: u64 = match total_count < 64u64 {
             true -> {
                 let sh: u32 = total_count as u32;
                 match ((value >> sh) & 1u64) != 0u64 {
@@ -123,7 +128,8 @@ machine u64_trailing_zeros(
                 }
             },
             false -> 64u64
-        }
+        };
+        outcome
     }
 }
 
@@ -133,7 +139,7 @@ public machine integer_magnitude_exact(
     precision: u64,
     maximum_exponent: u64
 ) -> bool8 {
-    match magnitude == 0u64 {
+    let outcome: bool8 = match magnitude == 0u64 {
         true -> true,
         false -> {
             let lz: u64 = u64_leading_zeros(magnitude);
@@ -144,7 +150,8 @@ public machine integer_magnitude_exact(
                 false -> (bits - tz) <= precision && (bits - 1u64) <= maximum_exponent
             }
         }
-    }
+    };
+    outcome
 }
 
 // Mirrors `floating_point/integer_conversion/integer_conversion.rs::check_integer_float_exact`.
@@ -155,7 +162,7 @@ public machine check_integer_to_float_exact(
     literal_magnitude: u64,
     target_fmt: u8
 ) -> bool8 {
-    match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
+    let outcome: bool8 = match target_fmt != FMT_F32 && target_fmt != FMT_F64 {
         true -> false,
         false -> {
             let precision: u64 = match target_fmt == FMT_F32 {
@@ -186,7 +193,8 @@ public machine check_integer_to_float_exact(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Finite nonzero checks for IEEE equality transport (rejects NaN, Inf, +0.0, -0.0).
@@ -210,8 +218,9 @@ machine u64_scale_pow2_checked(
     value: u64,
     steps: u32
 ) -> u64
-    ensures result <= 9223372036854775807u64 {
-    match value > 9223372036854775807u64 {
+    ensures result <= 9223372036854775807u64
+{
+    transition value > 9223372036854775807u64 {
         true -> 0u64,
         false -> walk(value, steps)
     }
@@ -222,15 +231,17 @@ machine u64_scale_pow2_checked(
     ) -> u64
         requires current <= 9223372036854775807u64
         ensures result <= 9223372036854775807u64
-        terminates by remaining {
-        transition remaining > 0u32 {
+        terminates by remaining
+    {
+        let outcome: u64 = match remaining > 0u32 {
             true ->
                 match current > 4611686018427387903u64 {
                     true -> 0u64,
                     false -> walk(current + current, remaining - 1u32)
                 },
             false -> current
-        }
+        };
+        outcome
     }
 }
 
@@ -244,7 +255,7 @@ public machine check_f32_bits_to_integer_exact(
     let neg: bool8 = (bits >> 31u32) != 0u32;
     let exp_raw: u32 = (bits >> 23u32) & 255u32;
     let frac: u32 = bits & 8388607u32;
-    match exp_raw == 255u32 {
+    let outcome: bool8 = match exp_raw == 255u32 {
         true -> false,
         false ->
             match exp_raw == 0u32 && frac == 0u32 {
@@ -294,7 +305,8 @@ public machine check_f32_bits_to_integer_exact(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Exact binary64 float-to-integer admission: finite, integral, in `[target_min, target_max]`,
@@ -307,7 +319,7 @@ public machine check_f64_bits_to_integer_exact(
     let neg: bool8 = (bits >> 63u32) != 0u64;
     let exp_raw: u64 = (bits >> 52u32) & 2047u64;
     let frac: u64 = bits & 4503599627370495u64;
-    match exp_raw == 2047u64 {
+    let outcome: bool8 = match exp_raw == 2047u64 {
         true -> false,
         false ->
             match exp_raw == 0u64 && frac == 0u64 {
@@ -357,7 +369,8 @@ public machine check_f64_bits_to_integer_exact(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 data PassResult [copy] {
@@ -385,7 +398,7 @@ public machine check_float_meaning_congruence(
     classes: @mutable [MeaningClass]
 ) -> u8 {
     let capacity: u64 = nodes.length;
-    match init_nodes.length == 0u64 || capacity == 0u64 || init_nodes.length > capacity || capacity > 65535u64 || classes.length < capacity {
+    let outcome: u8 = match init_nodes.length == 0u64 || capacity == 0u64 || init_nodes.length > capacity || capacity > 65535u64 || classes.length < capacity {
         true -> FM_ERR_LIMIT,
         false ->
             match (goal.left as u64) >= init_nodes.length || (goal.right as u64) >= init_nodes.length || !nodes_valid(init_nodes, 0u64) {
@@ -412,15 +425,17 @@ public machine check_float_meaning_congruence(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine nodes_valid(
         source: @[FloatMeaningNode],
         index: u64
     ) -> bool8
         requires index <= source.length
-        terminates by source.length - index {
-        transition index < source.length {
+        terminates by source.length - index
+    {
+        let outcome: bool8 = match index < source.length {
             true -> {
                 let total_count: FloatMeaningNode = source[index];
                 let ok: bool8 = match total_count.kind > FM_VAL_APP || total_count.fmt > FMT_F64 {
@@ -445,7 +460,8 @@ public machine check_float_meaning_congruence(
                 }
             },
             false -> true
-        }
+        };
+        outcome
     }
 
     machine empty_node(
@@ -470,8 +486,9 @@ public machine check_float_meaning_congruence(
     )
         requires capacity >= 1u64 && capacity <= 65535u64 && source.length <= capacity && destination.length == capacity
         requires classes.length >= capacity && index <= capacity
-        terminates by capacity - index {
-        transition index < capacity {
+        terminates by capacity - index
+    {
+        match index < capacity {
             true -> {
                 match index < source.length {
                     true -> {
@@ -489,7 +506,7 @@ public machine check_float_meaning_congruence(
                 copy_init(source, destination, classes, capacity, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine uf_root(
@@ -500,7 +517,8 @@ public machine check_float_meaning_congruence(
     ) -> u16
         requires capacity >= 1u64 && capacity <= 65535u64 && classes.length >= capacity && steps <= capacity
         ensures (result as u64) < capacity
-        terminates by capacity - steps {
+        terminates by capacity - steps
+    {
         let xi: u64 = match (first_value as u64) < capacity {
             true -> first_value as u64,
             false -> 0u64
@@ -510,14 +528,15 @@ public machine check_float_meaning_congruence(
             true -> position as u64,
             false -> xi
         };
-        transition pi != xi && steps < capacity {
+        let outcome: u16 = match pi != xi && steps < capacity {
             true -> {
                 let gp: u16 = classes[pi].parent_id;
                 classes[xi].parent_id = gp;
                 uf_root(classes, capacity, gp, steps + 1u64)
             },
             false -> xi as u16
-        }
+        };
+        outcome
     }
 
     machine uf_join(
@@ -528,10 +547,11 @@ public machine check_float_meaning_congruence(
         right: u16
     ) -> u8
         requires capacity >= 1u64 && capacity <= 65535u64 && nodes.length == capacity
-        requires classes.length >= capacity {
+        requires classes.length >= capacity
+    {
         let ra: u16 = uf_root(classes, capacity, left, 0u64);
         let rb: u16 = uf_root(classes, capacity, right, 0u64);
-        match ra == rb {
+        let outcome: u8 = match ra == rb {
             true -> FM_OK,
             false -> {
                 let ia: u64 = ra as u64;
@@ -560,7 +580,8 @@ public machine check_float_meaning_congruence(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine apply_premises(
@@ -573,8 +594,9 @@ public machine check_float_meaning_congruence(
     ) -> u8
         requires capacity >= 1u64 && capacity <= 65535u64 && nodes.length == capacity && nlen <= capacity
         requires classes.length >= capacity && index <= premises.length
-        terminates by premises.length - index {
-        transition index < premises.length {
+        terminates by premises.length - index
+    {
+        let outcome: u8 = match index < premises.length {
             true -> {
                 let eq: FloatMeaningEq = premises[index];
                 match (eq.left as u64) >= nlen || (eq.right as u64) >= nlen {
@@ -589,7 +611,8 @@ public machine check_float_meaning_congruence(
                 }
             },
             false -> FM_OK
-        }
+        };
+        outcome
     }
 
     machine apps_congruent(
@@ -598,8 +621,9 @@ public machine check_float_meaning_congruence(
         capacity: u64,
         classes: @mutable [MeaningClass]
     ) -> bool8
-        requires capacity >= 1u64 && capacity <= 65535u64 && classes.length >= capacity {
-        match left.kind != FM_VAL_APP || right.kind != FM_VAL_APP || left.fmt != right.fmt || left.op != right.op {
+        requires capacity >= 1u64 && capacity <= 65535u64 && classes.length >= capacity
+    {
+        let outcome: bool8 = match left.kind != FM_VAL_APP || right.kind != FM_VAL_APP || left.fmt != right.fmt || left.op != right.op {
             true -> false,
             false -> {
                 let ra0: u16 = uf_root(classes, capacity, left.a, 0u64);
@@ -624,7 +648,8 @@ public machine check_float_meaning_congruence(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine find_or_push_app(
@@ -637,8 +662,9 @@ public machine check_float_meaning_congruence(
     ) -> u64
         requires capacity >= 1u64 && capacity <= 65535u64 && nodes.length == capacity && classes.length >= capacity && nlen <= capacity && index <= nlen
         ensures result <= capacity
-        terminates by nlen - index {
-        transition index < nlen {
+        terminates by nlen - index
+    {
+        let outcome: u64 = match index < nlen {
             true ->
                 match apps_congruent(nodes[index], cand, capacity, classes) {
                     true -> index,
@@ -652,7 +678,8 @@ public machine check_float_meaning_congruence(
                     },
                     false -> capacity
                 }
-        }
+        };
+        outcome
     }
 
     machine congruence_inner(
@@ -667,8 +694,9 @@ public machine check_float_meaning_congruence(
         requires capacity >= 1u64 && capacity <= 65535u64 && nodes.length == capacity
         requires classes.length >= capacity
         requires nlen <= capacity && index < nlen && inner_index <= nlen
-        terminates by nlen - inner_index {
-        transition inner_index < nlen {
+        terminates by nlen - inner_index
+    {
+        let outcome: PassResult = match inner_index < nlen {
             true -> {
                 let ri: u16 = uf_root(classes, capacity, index as u16, 0u64);
                 let rj: u16 = uf_root(classes, capacity, inner_index as u16, 0u64);
@@ -684,7 +712,8 @@ public machine check_float_meaning_congruence(
                 }
             },
             false -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
-        }
+        };
+        outcome
     }
 
     machine rewrite_and_merge_pass(
@@ -699,8 +728,9 @@ public machine check_float_meaning_congruence(
         requires classes.length >= capacity
         requires nlen <= capacity && index <= nlen
         ensures result.nlen <= capacity
-        terminates by capacity - index {
-        transition index < nlen {
+        terminates by capacity - index
+    {
+        let outcome: PassResult = match index < nlen {
             true -> {
                 let cr: PassResult = congruence_inner(nodes, nlen, capacity, classes, index, index + 1u64, changed);
                 match cr.status != FM_OK {
@@ -803,7 +833,8 @@ public machine check_float_meaning_congruence(
                 }
             },
             false -> PassResult { status: FM_OK, changed: changed, nlen: nlen }
-        }
+        };
+        outcome
     }
 
     // Every changed pass joins at least two previously distinct classes.
@@ -819,8 +850,9 @@ public machine check_float_meaning_congruence(
         requires capacity >= 1u64 && capacity <= 65535u64 && nodes.length == capacity
         requires classes.length >= capacity
         requires nlen <= capacity && round <= capacity
-        terminates by capacity - round {
-        transition round < capacity {
+        terminates by capacity - round
+    {
+        let outcome: u8 = match round < capacity {
             true -> {
                 let pr: PassResult = rewrite_and_merge_pass(nodes, nlen, capacity, classes, 0u64, false);
                 match pr.status != FM_OK {
@@ -833,7 +865,8 @@ public machine check_float_meaning_congruence(
                 }
             },
             false -> FM_ERR_LIMIT
-        }
+        };
+        outcome
     }
 }
 
@@ -861,7 +894,8 @@ public machine evaluate_value_equality_substitution(
     memo: @mutable [SubstitutionMemo],
     stack: @mutable [SubstitutionStep]
 ) -> DenoteEvalResult {
-    match nodes.length == 0u64 || nodes.length > 65535u64 || (root as u64) >= nodes.length || memo.length < nodes.length || stack.length == 0u64 {
+    let outcome: DenoteEvalResult = match nodes.length == 0u64 || nodes.length > 65535u64 || (root as u64) >= nodes.length || memo.length < nodes.length
+            || stack.length == 0u64 {
         true -> DenoteEvalResult {
                 status: DENOTE_ERR_INVALID,
                 is_closed: false,
@@ -881,7 +915,8 @@ public machine evaluate_value_equality_substitution(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine fill_u16(
         buffer: @mutable [u16],
@@ -889,14 +924,15 @@ public machine evaluate_value_equality_substitution(
         index: u64
     )
         requires index <= buffer.length
-        terminates by buffer.length - index {
-        transition index < buffer.length {
+        terminates by buffer.length - index
+    {
+        match index < buffer.length {
             true -> {
                 buffer[index] = value;
                 fill_u16(buffer, value, index + 1u64)
             },
             false -> {}
-        }
+        };
     }
 
     machine reset_memo(
@@ -904,14 +940,15 @@ public machine evaluate_value_equality_substitution(
         remaining: u64
     )
         requires remaining <= memo.length
-        terminates by remaining {
-        transition remaining > 0u64 {
+        terminates by remaining
+    {
+        match remaining > 0u64 {
             false -> {},
             true -> {
                 memo[remaining - 1u64] = SubstitutionMemo { .. };
                 reset_memo(memo, remaining - 1u64)
             }
-        }
+        };
     }
 
     machine index_defs(
@@ -921,8 +958,9 @@ public machine evaluate_value_equality_substitution(
         index: u64
     ) -> bool8
         requires index <= defs.length
-        terminates by defs.length - index {
-        transition index < defs.length {
+        terminates by defs.length - index
+    {
+        let outcome: bool8 = match index < defs.length {
             false -> true,
             true -> {
                 let depth: ValueDefEq = defs[index];
@@ -940,7 +978,8 @@ public machine evaluate_value_equality_substitution(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run(
@@ -956,8 +995,9 @@ public machine evaluate_value_equality_substitution(
         requires nodes.length >= 1u64 && (root as u64) < nodes.length
         requires memo.length >= nodes.length
         requires stack.length >= 1u64 && top <= stack.length && steps <= budget
-        terminates by budget - steps {
-        transition top > 0u64 {
+        terminates by budget - steps
+    {
+        let outcome: DenoteEvalResult = match top > 0u64 {
             true ->
                 match steps >= budget {
                     true -> DenoteEvalResult {
@@ -1163,6 +1203,7 @@ public machine evaluate_value_equality_substitution(
                     value: memo[root as u64].value,
                     steps_used: steps
                 }
-        }
+        };
+        outcome
     }
 }

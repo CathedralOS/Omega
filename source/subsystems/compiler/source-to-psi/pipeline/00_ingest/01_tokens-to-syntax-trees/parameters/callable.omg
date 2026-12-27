@@ -59,16 +59,28 @@ public machine parse_signature(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Result
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Result = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Result::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
-            let parsed: Result = parse_signature_with_stack(source, stream, cursor, declaration, generation, trait_requirement, parameters, table, @mutable stack);
+            let parsed: Result = parse_signature_with_stack(
+                source,
+                stream,
+                cursor,
+                declaration,
+                generation,
+                trait_requirement,
+                parameters,
+                table,
+                @mutable stack
+            );
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_signature_with_stack(
@@ -82,8 +94,9 @@ public machine parse_signature_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result
-    crashes? Trap {
-    transition parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, stack) {
+    crashes? Trap
+{
+    let outcome: Result = match parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, stack) {
         Parameters::Refused { error, site } -> Result::Refused { error: error, site: site },
         Parameters::Incomplete -> Result::Incomplete,
         Parameters::Parsed { inputs, callbacks, rest } -> {
@@ -92,7 +105,8 @@ public machine parse_signature_with_stack(
             item.native_callback_parameters = callbacks;
             parse_optional_return_type(source, stream, rest, item, generation, table, stack)
         }
-    }
+    };
+    outcome
 }
 
 // parameters/callable.rs::parse_optional_parameters stops before the
@@ -107,16 +121,27 @@ public machine parse_optional_parameters(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> Parameters
     crashes? Trap
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Parameters = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> Parameters::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
-            let parsed: Parameters = parse_optional_parameters_with_stack(source, stream, cursor, generation, trait_requirement, parameters, table, @mutable stack);
+            let parsed: Parameters = parse_optional_parameters_with_stack(
+                source,
+                stream,
+                cursor,
+                generation,
+                trait_requirement,
+                parameters,
+                table,
+                @mutable stack
+            );
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_optional_parameters_with_stack(
@@ -129,10 +154,11 @@ public machine parse_optional_parameters_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Parameters
-    crashes? Trap {
+    crashes? Trap
+{
     let open: bool8 = |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_PAREN;
     let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-    transition open && |input|::cursor_code(stream, next) != |input|::PUNCT_RIGHT_PAREN {
+    let outcome: Parameters = match open && |input|::cursor_code(stream, next) != |input|::PUNCT_RIGHT_PAREN {
         true -> parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, 0u32, 0u32),
         false -> {
             let rest: |input|::ParserCursor = match open {
@@ -145,7 +171,8 @@ public machine parse_optional_parameters_with_stack(
                 rest: rest
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_optional_return_type(
@@ -157,11 +184,11 @@ machine parse_optional_return_type(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Result {
-    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
+    let outcome: Result = match |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_ARROW {
         false -> Result::Parsed { declaration: declaration, after_signature: cursor },
         true -> {
             let next: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, next, generation, |refs|::TypePosition::Ordinary, table, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, next, generation, |refs|::TypePosition::Ordinary, table, stack) {
                 |refs|::TypeResult::Parsed { handle, rest } -> {
                     mutable item: |syntax|::Machine = declaration;
                     item.return_type = handle;
@@ -171,7 +198,8 @@ machine parse_optional_return_type(
                 |refs|::TypeResult::Incomplete -> Result::Incomplete
             }
         }
-    }
+    };
+    outcome
 }
 
 // Rust declarations/traits.rs::parse_boundary_parameter_telescope. Both kinds
@@ -190,8 +218,9 @@ machine parse_parameters(
     callbacks: u32
 ) -> Parameters
     terminates by 4294967295u32 - ordinal
-    crashes? Trap {
-    transition ordinal < 4294967295u32 && callbacks <= ordinal {
+    crashes? Trap
+{
+    let outcome: Parameters = match ordinal < 4294967295u32 && callbacks <= ordinal {
         false -> Parameters::Incomplete,
         true -> {
             let runtime: u32 = ordinal - callbacks;
@@ -200,7 +229,7 @@ machine parse_parameters(
                 true -> parse_callback(source, stream, cursor, generation, parameters, ordinal, callbacks),
                 false -> parse_parameter(source, stream, cursor, generation, parameters, runtime, table, stack)
             };
-            transition next_slot {
+            match next_slot {
                 Slot::Stop { result } -> result,
                 Slot::Taken { rest } -> {
                     let count: u32 = match native {
@@ -210,7 +239,7 @@ machine parse_parameters(
                     let code: u8 = |input|::cursor_code(stream, rest);
                     let next: |input|::ParserCursor = |input|::cursor_advance(stream, rest);
                     let trailing: bool8 = trait_requirement && code == |input|::PUNCT_COMMA && |input|::cursor_code(stream, next) == |input|::PUNCT_RIGHT_PAREN;
-                    transition {
+                    match {
                         code == |input|::PUNCT_COMMA && !trailing ->
                             parse_parameters(source, stream, next, generation, trait_requirement, parameters, table, stack, ordinal + 1u32, count),
                         code == |input|::PUNCT_RIGHT_PAREN || trailing -> {
@@ -219,7 +248,7 @@ machine parse_parameters(
                             let base: u32 = parameters.callback_count;
                             let end: u64 = (first as u64) + (inputs as u64);
                             let limit: u64 = (base as u64) + (count as u64);
-                            transition end <= parameters.items.length && limit <= parameters.callbacks.length && end <= 4294967295u64 && limit <= 4294967295u64 {
+                            match end <= parameters.items.length && limit <= parameters.callbacks.length && end <= 4294967295u64 && limit <= 4294967295u64 {
                                 false -> Parameters::Incomplete,
                                 true -> {
                                     parameters.used = end as u32;
@@ -241,7 +270,8 @@ machine parse_parameters(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 data Slot [copy] {
@@ -258,27 +288,28 @@ machine parse_callback(
     ordinal: u32,
     callbacks: u32
 ) -> Slot
-    crashes? Trap {
+    crashes? Trap
+{
     let keyword: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let name: |input|::ParserCursor = |input|::cursor_advance(stream, keyword);
     let from: |input|::ParserCursor = |input|::cursor_advance(stream, name);
     let binder: |input|::ParserCursor = |input|::cursor_advance(stream, from);
-    transition {
+    let outcome: Slot = match {
         !|input|::at_contextual(source, stream, keyword, "callback") ->
             Slot::Stop {
                 result: Parameters::Refused { error: Error::ExpectedCallback, site: keyword }
             },
         _ -> {
-            transition |input|::take_identifier(stream, name, generation) {
+            match |input|::take_identifier(stream, name, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member as destination,.. } -> {
-                    transition {
+                    match {
                         !|input|::at_contextual(source, stream, from, "from") ->
                             Slot::Stop {
                                 result: Parameters::Refused { error: Error::ExpectedFrom, site: from }
                             },
                         _ -> {
-                            transition |input|::take_identifier(stream, binder, generation) {
+                            match |input|::take_identifier(stream, binder, generation) {
                                 |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(binder, |tokens|::KIND_IDENTIFIER) },
                                 |input|::IdentifierResult::Taken { member, rest } -> {
                                     let node: |syntax|::NativeCallbackParameterNode = |syntax|::NativeCallbackParameterNode {
@@ -294,7 +325,8 @@ machine parse_callback(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine append_callback(
@@ -305,10 +337,11 @@ machine append_callback(
     name: |tokens|::TokenSpan,
     rest: |input|::ParserCursor
 ) -> Slot
-    crashes? Trap {
+    crashes? Trap
+{
     let first: u64 = parameters.callback_count as u64;
     let index: u64 = first + (callbacks as u64);
-    transition {
+    let outcome: Slot = match {
         index >= parameters.callbacks.length -> Slot::Stop { result: Parameters::Incomplete },
         duplicate_callback(source, @|syntax|::param_callbacks_slice(parameters)[first..index], name, 0u64) ->
             Slot::Stop {
@@ -318,7 +351,8 @@ machine append_callback(
             |syntax|::param_callbacks_set(parameters, index, node);
             Slot::Taken { rest: rest }
         }
-    }
+    };
+    outcome
 }
 
 machine duplicate_callback(
@@ -328,18 +362,20 @@ machine duplicate_callback(
     index: u64
 ) -> bool8
     requires index <= prior.length
-    terminates by prior.length - index {
-    transition index < prior.length {
+    terminates by prior.length - index
+{
+    let outcome: bool8 = match index < prior.length {
         false -> false,
         true -> {
             let span: |spans|::SyntaxSpan = prior[index].name.source_span.span;
-            transition {
+            match {
                 span.start >= span.end || span.end > source.length -> true,
                 |keywords|::lexeme_equals(@source[(span.start as u64)..(span.end as u64)], |text|::spelling(source, name)) -> true,
                 _ -> duplicate_callback(source, prior, name, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine parse_parameter(
@@ -352,13 +388,14 @@ machine parse_parameter(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Slot
-    crashes? Trap {
+    crashes? Trap
+{
     let slot: u64 = (parameters.used as u64) + (runtime as u64);
     let first_code: u8 = |input|::cursor_code(stream, cursor);
     let after_first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
     let colon_code: u8 = |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON;
     // Fast path for ordinary `name: Type` parameters (no `const`, `mutable`, `@`, or `[erased]`).
-    transition slot < parameters.items.length && first_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_first) == colon_code {
+    let outcome: Slot = match slot < parameters.items.length && first_code == |tokens|::KIND_IDENTIFIER && |input|::cursor_code(stream, after_first) == colon_code {
         true -> {
             let name_span: |tokens|::TokenSpan = |tokens|::stream_span(stream, (cursor.pos as u64));
             let name_loc: |spans|::SyntaxSourceSpan = |spans|::SyntaxSourceSpan {
@@ -366,36 +403,32 @@ machine parse_parameter(
                 span: |spans|::SyntaxSpan { start: name_span.start as u32, end: name_span.end as u32 }
             };
             let type_start: |input|::ParserCursor = |input|::cursor_advance(stream, after_first);
-            transition |refs|::parse_type_reference_handle_with_stack(
-                    source,
-                    stream,
-                    type_start,
-                    generation,
-                    |refs|::TypePosition::BindingAnnotation,
-                    table,
-                    stack
-                ) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, type_start, generation, |refs|::TypePosition::BindingAnnotation, table, stack) {
                 |refs|::TypeResult::Refused { error, site } -> Slot::Stop {
                         result: Parameters::Refused { error: Error::Type { issue: error }, site: site }
                     },
                 |refs|::TypeResult::Incomplete -> Slot::Stop { result: Parameters::Incomplete },
                 |refs|::TypeResult::Parsed { handle, rest as after } -> {
                     let index: u64 = handle.arena_index as u64;
-                    transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
+                    match index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                         false -> Slot::Stop { result: Parameters::Incomplete },
                         true -> {
                             let borrowed_mutable: bool8 = match |types|::tref_nodes_get(@table.type_references, index - 1) {
                                 |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                 _ -> false
                             };
-                            |syntax|::param_items_set(parameters, slot, |syntax|::StateParameterNode {
-                                name: |ids|::ident_source_backed(generation, name_loc),
-                                is_const: false,
-                                is_mutable: borrowed_mutable,
-                                is_erased: false,
-                                type_reference: handle,
-                                ..
-                            });
+                            |syntax|::param_items_set(
+                                parameters,
+                                slot,
+                                |syntax|::StateParameterNode {
+                                    name: |ids|::ident_source_backed(generation, name_loc),
+                                    is_const: false,
+                                    is_mutable: borrowed_mutable,
+                                    is_erased: false,
+                                    type_reference: handle,
+                                    ..
+                                }
+                            );
                             Slot::Taken { rest: after }
                         }
                     }
@@ -403,7 +436,8 @@ machine parse_parameter(
             }
         },
         false -> parse_parameter_slow(source, stream, cursor, generation, parameters, slot, table, stack)
-    }
+    };
+    outcome
 }
 
 machine parse_parameter_slow(
@@ -416,7 +450,8 @@ machine parse_parameter_slow(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> Slot
-    crashes? Trap {
+    crashes? Trap
+{
     let is_const: bool8 = |input|::at_contextual(source, stream, cursor, "const");
     let original: |input|::ParserCursor = match is_const {
         true -> |input|::cursor_advance(stream, cursor),
@@ -436,7 +471,7 @@ machine parse_parameter_slow(
         false -> |input|::ReferenceAccess { mode: |semantics|::REF_SHARED, rest: head }
     };
     let name: |input|::ParserCursor = receiver.rest;
-    transition {
+    let outcome: Slot = match {
         slot >= parameters.items.length -> Slot::Stop { result: Parameters::Incomplete },
         |input|::cursor_code(stream, name) == |tokens|::KEYWORD_BASE + |keywords|::KW_SELF_VALUE ->
             Slot::Stop {
@@ -446,10 +481,10 @@ machine parse_parameter_slow(
                 result: Parameters::Refused { error: Error::MutableInput, site: original }
             },
         _ -> {
-            transition |input|::take_identifier(stream, name, generation) {
+            match |input|::take_identifier(stream, name, generation) {
                 |input|::IdentifierResult::Refused { .. } -> Slot::Stop { result: expected(name, |tokens|::KIND_IDENTIFIER) },
                 |input|::IdentifierResult::Taken { member, rest } -> {
-                    transition parse_binding_annotation_with_stack(source, stream, rest, generation, table, stack) {
+                    match parse_binding_annotation_with_stack(source, stream, rest, generation, table, stack) {
                         BindingAnnotation::Missing { site } -> Slot::Stop {
                                 result: expected(site, |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON)
                             },
@@ -457,21 +492,25 @@ machine parse_parameter_slow(
                         BindingAnnotation::Incomplete -> Slot::Stop { result: Parameters::Incomplete },
                         BindingAnnotation::Parsed { handle, erased, rest as after } -> {
                             let index: u64 = handle.arena_index as u64;
-                            transition index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
+                            match index > 0 && index <= table.type_references.count && index <= table.type_references.nodes.length {
                                 false -> Slot::Stop { result: Parameters::Incomplete },
                                 true -> {
                                     let borrowed_mutable: bool8 = match |types|::tref_nodes_get(@table.type_references, index - 1) {
                                         |types|::TypeReferenceNode::Reference { access as mode,.. } -> |semantics|::ref_access_is_exclusive(mode),
                                         _ -> false
                                     };
-                                    |syntax|::param_items_set(parameters, slot, |syntax|::StateParameterNode {
-                                        name: member,
-                                        is_const: is_const,
-                                        is_mutable: |semantics|::ref_access_is_exclusive(receiver.mode) || borrowed_mutable,
-                                        is_erased: erased,
-                                        type_reference: handle,
-                                        ..
-                                    });
+                                    |syntax|::param_items_set(
+                                        parameters,
+                                        slot,
+                                        |syntax|::StateParameterNode {
+                                            name: member,
+                                            is_const: is_const,
+                                            is_mutable: |semantics|::ref_access_is_exclusive(receiver.mode) || borrowed_mutable,
+                                            is_erased: erased,
+                                            type_reference: handle,
+                                            ..
+                                        }
+                                    );
                                     Slot::Taken { rest: after }
                                 }
                             }
@@ -480,7 +519,8 @@ machine parse_parameter_slow(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Parameters and locals share relevance brackets and the binding type
@@ -499,8 +539,9 @@ public machine parse_binding_annotation(
     generation: u32,
     table: @mutable |trees|::SyntaxTreeTables
 ) -> BindingAnnotation
-    reaches |vm|::OsPageMemory {
-    transition |refs|::stack_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: BindingAnnotation = match |refs|::stack_create() {
         |refs|::StackCreateOutcome::Failed -> BindingAnnotation::Incomplete,
         |refs|::StackCreateOutcome::Ok { stack as created } -> {
             mutable stack: |refs|::Stack = move created;
@@ -508,7 +549,8 @@ public machine parse_binding_annotation(
             |refs|::stack_release(move stack);
             parsed
         }
-    }
+    };
+    outcome
 }
 
 public machine parse_binding_annotation_with_stack(
@@ -519,10 +561,11 @@ public machine parse_binding_annotation_with_stack(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> BindingAnnotation {
-    transition parse_relevance(source, stream, cursor) {
+    let outcome: BindingAnnotation = match parse_relevance(source, stream, cursor) {
         Relevance::Refused { error, site } -> BindingAnnotation::Refused { error: error, site: site },
         Relevance::Parsed { erased, rest } -> parse_annotation(source, stream, rest, generation, erased, table, stack)
-    }
+    };
+    outcome
 }
 
 public data Relevance [copy] {
@@ -537,7 +580,7 @@ public machine parse_relevance(
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor
 ) -> Relevance {
-    transition |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
+    let outcome: Relevance = match |input|::cursor_code(stream, cursor) == |input|::PUNCT_LEFT_BRACKET {
         false -> Relevance::Parsed { erased: false, rest: cursor },
         true -> {
             let first: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
@@ -552,7 +595,7 @@ public machine parse_relevance(
                 false -> after
             };
             let rest: |input|::ParserCursor = |input|::cursor_advance(stream, last);
-            transition {
+            match {
                 |input|::cursor_code(stream, last) == |input|::PUNCT_RIGHT_BRACKET -> Relevance::Parsed { erased: erased, rest: rest },
                 erased && !comma -> expected_property(last, |input|::PUNCT_RIGHT_BRACKET),
                 |input|::at_contextual(source, stream, last, "erased") -> Relevance::Refused { error: Error::DuplicateErased, site: rest },
@@ -564,7 +607,8 @@ public machine parse_relevance(
                 _ -> expected_property(last, |tokens|::KIND_IDENTIFIER)
             }
         }
-    }
+    };
+    outcome
 
     machine expected_property(
         site: |input|::ParserCursor,
@@ -586,15 +630,16 @@ machine parse_annotation(
     table: @mutable |trees|::SyntaxTreeTables,
     stack: @mutable |refs|::Stack
 ) -> BindingAnnotation {
-    transition |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
+    let outcome: BindingAnnotation = match |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_COLON {
         false -> BindingAnnotation::Missing { site: cursor },
         true -> {
             let start: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table, stack) {
+            match |refs|::parse_type_reference_handle_with_stack(source, stream, start, generation, |refs|::TypePosition::BindingAnnotation, table, stack) {
                 |refs|::TypeResult::Refused { error, site } -> BindingAnnotation::Refused { error: Error::Type { issue: error }, site: site },
                 |refs|::TypeResult::Incomplete -> BindingAnnotation::Incomplete,
                 |refs|::TypeResult::Parsed { handle, rest } -> BindingAnnotation::Parsed { handle: handle, erased: erased, rest: rest }
             }
         }
-    }
+    };
+    outcome
 }

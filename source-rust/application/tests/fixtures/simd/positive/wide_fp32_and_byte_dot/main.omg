@@ -207,19 +207,29 @@ machine accumulate_float(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        true -> {
+        true -> accumulate_float_advance(remaining, left, right, first, second, third, fourth),
+        false -> accumulate_float_finish(remaining, first, second, third, fourth)
+    }
+
+    machine accumulate_float_advance(remaining: u64, left: @|simd|::Lanes<f32, 16>, right: @|simd|::Lanes<f32, 16>, first: |simd|::Lanes<f32, 16>, second: |simd|::Lanes<f32, 16>, third: |simd|::Lanes<f32, 16>, fourth: |simd|::Lanes<f32, 16>) -> bool8
+    crashes? Trap
+    terminates by remaining
+        requires remaining > 0u64 {
             let next_first: |simd|::Lanes<f32, 16> = |f32x16|::fma(left, right, @first);
             let next_second: |simd|::Lanes<f32, 16> = |f32x16|::fma(left, left, @second);
             let next_third: |simd|::Lanes<f32, 16> = |f32x16|::fma(right, right, @third);
             let next_fourth: |simd|::Lanes<f32, 16> = |f32x16|::fma(right, left, @fourth);
             accumulate_float(remaining - 1u64, left, right, next_first, next_second, next_third, next_fourth)
-        },
-        false -> {
+        }
+
+    machine accumulate_float_finish(remaining: u64, first: |simd|::Lanes<f32, 16>, second: |simd|::Lanes<f32, 16>, third: |simd|::Lanes<f32, 16>, fourth: |simd|::Lanes<f32, 16>) -> bool8
+    crashes? Trap
+    terminates by remaining
+        requires remaining <= 0u64 {
             let correct: bool8 = |float|::to_bits(first.values[0]) == |float|::to_bits(29.0f32) && |float|::to_bits(second.values[7]) == |float|::to_bits(21.0f32)
                 && |float|::to_bits(third.values[8]) == |float|::to_bits(47.0f32) && |float|::to_bits(fourth.values[15]) == |float|::to_bits(33.0f32);
             correct
         }
-    }
 }
 
 machine accumulate_bytes(
@@ -233,14 +243,24 @@ machine accumulate_bytes(
     terminates by remaining
 {
     transition remaining > 0u64 {
-        true -> {
+        true -> accumulate_bytes_advance(remaining, unsigned_bytes, signed_bytes, first, second),
+        false -> accumulate_bytes_finish(remaining, first, second)
+    }
+
+    machine accumulate_bytes_advance(remaining: u64, unsigned_bytes: @[u8; 64], signed_bytes: @[i8; 64], first: |simd|::Lanes<i32, 16>, second: |simd|::Lanes<i32, 16>) -> bool8
+    crashes? Trap
+    terminates by remaining
+        requires remaining > 0u64 {
             let next_first: |simd|::Lanes<i32, 16> = |i32x16|::dot_add_u8_i8_x64(@first, unsigned_bytes, signed_bytes);
             let next_second: |simd|::Lanes<i32, 16> = |i32x16|::dot_add_u8_i8_x64(@second, unsigned_bytes, signed_bytes);
             accumulate_bytes(remaining - 1u64, unsigned_bytes, signed_bytes, next_first, next_second)
-        },
-        false -> {
+        }
+
+    machine accumulate_bytes_finish(remaining: u64, first: |simd|::Lanes<i32, 16>, second: |simd|::Lanes<i32, 16>) -> bool8
+    crashes? Trap
+    terminates by remaining
+        requires remaining <= 0u64 {
             let correct: bool8 = first.values[2] == -21748i32 && first.values[15] == 30249i32 && second.values[2] == -28998i32 && second.values[15] == 40327i32;
             correct
         }
-    }
 }

@@ -22,7 +22,7 @@ public machine get_selection(
     slot: u16
 ) -> Selection {
     let index: u64 = slot as u64;
-    match index != 0u64 && index <= pool.count && index <= rows.length {
+    transition index != 0u64 && index <= pool.count && index <= rows.length {
         true -> rows[index - 1u64],
         false -> Selection { .. }
     }
@@ -35,7 +35,7 @@ public machine set_selection(
     value: Selection
 ) -> bool8 {
     let existing: u64 = ($slot) as u64;
-    transition {
+    let outcome: bool8 = match {
         existing != 0u64 && existing <= pool.count && existing <= rows.length -> {
             rows[existing - 1u64] = value;
             true
@@ -48,7 +48,8 @@ public machine set_selection(
             $slot = (at + 1u64) as u16;
             true
         }
-    }
+    };
+    outcome
 }
 
 public data Selection [copy] {
@@ -93,14 +94,15 @@ public machine published(
     writes: u64,
     body: @|scalar|::ScalarBodyResult
 ) -> bool8 {
-    transition writes == 0 {
+    let outcome: bool8 = match writes == 0 {
         true -> body.has_empty_write_frame,
         false -> {
             mutable selected: |sets|::PlaceSet;
             selected.words[0] = writes;
             body.frame.precise && body.frame.writable && !body.frame.has_paths && |sets|::equal(body.frame.roots, selected)
         }
-    }
+    };
+    outcome
 }
 
 machine equal(
@@ -108,7 +110,8 @@ machine equal(
     right: @[u8; 32],
     total_count: u64
 ) -> bool8
-    terminates by total_count {
+    terminates by total_count
+{
     transition {
         total_count == 0 -> true,
         total_count > 32 || left[total_count - 1] != right[total_count - 1] -> false,
@@ -158,7 +161,7 @@ public machine read(
     selection_rows: @mutable [Selection],
     expected: @mutable Effects
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         body.operation_count > ops.length -> false,
         !header.has_specialization -> byte(input, cursor_position, 0) && complete(selections, @selection_rows[..], @ops[..body.operation_count], 0, false),
         header.specialization.has_capture || body.has_services || body.has_indirect_call || body.crash_exit_count != 0 || body.has_trapping_integer -> false,
@@ -166,7 +169,7 @@ public machine read(
         _ -> {
             mutable app: Application;
             mutable declared: [u8; 32];
-            transition {
+            match {
                 !commitment(input, cursor_position, @mutable app.template) || !commitment(input, cursor_position, @mutable app.base) -> false,
                 !dependencies(input, cursor_position, @mutable app, body) -> false,
                 !commitment(input, cursor_position, @mutable declared) || !equal(@declared, @header.specialization.commitment, 32) -> false,
@@ -192,7 +195,8 @@ public machine read(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Check the bijection in both directions. An unmarked invocation cannot
@@ -205,19 +209,21 @@ machine complete(
     specialized: bool8
 ) -> bool8
     requires index <= ops.length
-    terminates by ops.length - index {
-    transition {
+    terminates by ops.length - index
+{
+    let outcome: bool8 = match {
         index == ops.length -> true,
         _ -> {
             let op_entry: |scalar|::ScalarOperation = ops[index];
             let expected: bool8 = specialized && |scalar|::direct_call(op_entry.kind);
             let sel: Selection = get_selection(selections, selection_rows, op_entry.selection_slot);
-            transition {
+            match {
                 op_entry.has_binding != expected || (sel.identity != 0) != expected -> false,
                 _ -> complete(selections, selection_rows, ops, index + 1, specialized)
             }
         }
-    }
+    };
+    outcome
 }
 
 // The five Boolean dependencies and the service row name the same
@@ -232,7 +238,7 @@ machine dependencies(
     let concrete: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
     let total_count: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
     app.invoked_count = total_count.value as u64;
-    transition {
+    let outcome: bool8 = match {
         !concrete.ok || concrete.value != 0 || !total_count.ok || app.invoked_count == 0 || app.invoked_count > app.ordinals.length -> false,
         !first(input, cursor_position, @mutable app.ordinals[..app.invoked_count], 0, 0) || !remaining(input, cursor_position, app, 4) -> false,
         !byte(input, cursor_position, 1) || !count(input, cursor_position, 0) -> false,
@@ -247,7 +253,8 @@ machine dependencies(
                 (size.value as u64) -| app.invoked_count
             )
         }
-    }
+    };
+    outcome
 
     machine first(
         input: @[u8],
@@ -257,18 +264,20 @@ machine dependencies(
         minimum: u64
     ) -> bool8
         requires index <= out.length
-        terminates by out.length - index {
-        transition index == out.length {
+        terminates by out.length - index
+    {
+        let outcome: bool8 = match index == out.length {
             true -> true,
             false -> {
                 let entry_value: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
                 out[index] = entry_value.value;
-                transition {
+                match {
                     !entry_value.ok || (entry_value.value as u64) < minimum || (entry_value.value as u64) >= LIMIT -> false,
                     _ -> first(input, cursor_position, out, index + 1, (entry_value.value as u64) + 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine remaining(
@@ -277,12 +286,14 @@ machine dependencies(
         app: @Application,
         axes: u64
     ) -> bool8
-        terminates by axes {
-        transition {
+        terminates by axes
+    {
+        let outcome: bool8 = match {
             axes == 0 -> true,
             !byte(input, cursor_position, 0) || !count(input, cursor_position, app.invoked_count) || !ordinals(input, cursor_position, app, 0, false) -> false,
             _ -> remaining(input, cursor_position, app, axes - 1)
-        }
+        };
+        outcome
     }
 }
 
@@ -307,8 +318,9 @@ machine parameters(
         inner_index: u64
     ) -> bool8
         requires index <= LIMIT
-        terminates by LIMIT - index {
-        transition {
+        terminates by LIMIT - index
+    {
+        let outcome: bool8 = match {
             index == app.count -> inner_index == app.invoked_count,
             index >= LIMIT || index >= app.parameters.length -> false,
             _ -> {
@@ -316,14 +328,15 @@ machine parameters(
                 let invoked: bool8 = inner_index < app.invoked_count && inner_index < app.ordinals.length && (app.ordinals[inner_index] as u64) == index;
                 app.parameters[index].kind = key.value;
                 app.parameters[index].invoked = invoked;
-                transition {
+                match {
                     !key.ok -> false,
                     invoked && key.value == 3 -> kinds(input, cursor_position, app, index + 1, inner_index + 1),
                     !invoked && (key.value == 0 || key.value == 2 || key.value == 3) -> kinds(input, cursor_position, app, index + 1, inner_index),
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -335,17 +348,18 @@ machine bindings(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
-    transition index == rows.length {
+    terminates by rows.length - index
+{
+    let outcome: bool8 = match index == rows.length {
         true -> true,
         false -> {
             let kind: |cursor|::ReadU8Result = |cursor|::cursor_byte(input, cursor_position);
             let bounded: bool8 = kind.value == 3;
-            transition {
+            match {
                 !kind.ok -> false,
                 rows[index].kind != 3 -> {
                     let byte_length: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
-                    transition {
+                    match {
                         kind.value != rows[index].kind || !byte_length.ok || byte_length.value == 0 || !|cursor|::cursor_take(input, cursor_position, byte_length.value as u64).ok ->
                             false,
                         _ -> bindings(input, cursor_position, encoder, rows, index + 1)
@@ -356,14 +370,15 @@ machine bindings(
                 bounded && !count(input, cursor_position, 0) -> false,
                 _ -> {
                     |digest|::dde_len(encoder, index);
-                    transition selection(input, cursor_position, encoder, bounded, @mutable rows[index]) {
+                    match selection(input, cursor_position, encoder, bounded, @mutable rows[index]) {
                         false -> false,
                         true -> bindings(input, cursor_position, encoder, rows, index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine selection(
@@ -374,11 +389,11 @@ machine selection(
     parameter: @mutable Parameter
 ) -> bool8 {
     let span: |cursor|::TakeRangeResult = |cursor|::cursor_take(input, cursor_position, 10);
-    transition {
+    let outcome: bool8 = match {
         !span.ok || span.start > span.end || span.end > input.length -> false,
         _ -> {
             let bits: @[u8] = @input[span.start..span.end];
-            transition bits.length != 10 {
+            match bits.length != 10 {
                 true -> false,
                 false -> {
                     |digest|::dde_raw(encoder, @bits[..5]);
@@ -392,7 +407,7 @@ machine selection(
                         }
                     };
                     let id: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
-                    transition {
+                    match {
                         !flags(bits) || bits[7] > bits[2] || bits[8] > bits[3] || bits[9] < bits[4] -> false,
                         bits[5] != 0 || bits[6] != 0 || !id.ok || id.value == 0 -> false,
                         !commitment(input, cursor_position, @mutable parameter.selected.contract) || !count(input, cursor_position, 0) -> false,
@@ -409,12 +424,14 @@ machine selection(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine flags(
         input: @[u8]
     ) -> bool8
-        terminates by input.length {
+        terminates by input.length
+    {
         transition {
             input.length == 0 -> true,
             input[0] > 1 -> false,
@@ -434,21 +451,23 @@ machine committed(
     |digest|::dde_init(encoder, "omega.machine-template.v7\0");
     |digest|::dde_raw(encoder, @base[..]);
     |digest|::dde_len(encoder, app.count);
-    transition !hash_dependencies(encoder, app, 5) {
+    let outcome: bool8 = match !hash_dependencies(encoder, app, 5) {
         true -> false,
         false -> {
             let result: [u8; 32] = |digest|::dde_finish(encoder);
             equal(@app.template, @result, 32)
         }
-    }
+    };
+    outcome
 
     machine hash_dependencies(
         encoder: @mutable |digest|::DomainDigestEncoder,
         app: @Application,
         axes: u64
     ) -> bool8
-        terminates by axes {
-        transition axes == 0 {
+        terminates by axes
+    {
+        let outcome: bool8 = match axes == 0 {
             true -> {
                 |digest|::dde_byte(encoder, 1);
                 |digest|::dde_len(encoder, 0);
@@ -458,12 +477,13 @@ machine committed(
             false -> {
                 |digest|::dde_byte(encoder, 0);
                 |digest|::dde_len(encoder, app.invoked_count);
-                transition hash_ordinals(encoder, 0, app, false) {
+                match hash_ordinals(encoder, 0, app, false) {
                     true -> hash_dependencies(encoder, app, axes - 1),
                     false -> false
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine hash_ordinals(
@@ -473,8 +493,9 @@ machine committed(
         writes: bool8
     ) -> bool8
         requires index <= LIMIT
-        terminates by LIMIT - index {
-        transition {
+        terminates by LIMIT - index
+    {
+        let outcome: bool8 = match {
             index == app.invoked_count -> true,
             index >= LIMIT -> false,
             _ -> {
@@ -487,7 +508,8 @@ machine committed(
                 |digest|::dde_u64(encoder, app.ordinals[index] as u64);
                 hash_ordinals(encoder, index + 1, app, writes)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -499,13 +521,15 @@ machine ordinals(
     writes: bool8
 ) -> bool8
     requires index <= LIMIT
-    terminates by LIMIT - index {
-    transition {
+    terminates by LIMIT - index
+{
+    let outcome: bool8 = match {
         index == app.invoked_count -> true,
         writes && !byte(input, cursor_position, 0) -> false,
         index >= LIMIT || !count(input, cursor_position, app.ordinals[index] as u64) -> false,
         _ -> ordinals(input, cursor_position, app, index + 1, writes)
-    }
+    };
+    outcome
 }
 
 machine bind(
@@ -521,8 +545,9 @@ machine bind(
     previous: u64,
     total_count: u64
 ) -> bool8
-    terminates by total_count {
-    transition total_count == 0 {
+    terminates by total_count
+{
+    let outcome: bool8 = match total_count == 0 {
         true -> true,
         false -> {
             let operation_site: bool8 = byte(input, cursor_position, 0);
@@ -530,7 +555,7 @@ machine bind(
             let binder: |cursor|::ReadU32Result = |cursor|::cursor_u32(input, cursor_position);
             let index: u64 = binder.value as u64;
             let slot: u64 = operation(@ops[..], site.value, ops.length);
-            transition {
+            match {
                 !operation_site || !site.ok || site.value <= previous || !binder.ok || !byte(input, cursor_position, 0) -> false,
                 index >= app.count || index >= app.parameters.length || slot >= ops.length -> false,
                 get_selection(selections, @selection_rows[..], ops[slot].selection_slot).identity != 0 || !ops[slot].has_binding || ops[slot].binder != binder.value || ops[slot].callee != app.parameters[index].callee ->
@@ -539,7 +564,7 @@ machine bind(
                     false,
                 _ -> {
                     app.parameters[index].used = true;
-                    transition set_selection(selections, selection_rows, @mutable ops[slot].selection_slot, app.parameters[index].selected) {
+                    match set_selection(selections, selection_rows, @mutable ops[slot].selection_slot, app.parameters[index].selected) {
                         false -> false,
                         true ->
                             bind(input, cursor_position, selections, selection_rows, ops, app, records, record_rows, parameters, site.value, total_count - 1)
@@ -547,14 +572,16 @@ machine bind(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine operation(
         ops: @[|scalar|::ScalarOperation],
         id: u64,
         total_count: u64
     ) -> u64
-        terminates by total_count {
+        terminates by total_count
+    {
         transition {
             total_count == 0 || total_count > ops.length -> ops.length,
             ops[total_count - 1].id == id -> total_count - 1,
@@ -589,14 +616,15 @@ machine fold(
     mask: u8
 ) -> u8
     requires index <= LIMIT
-    terminates by LIMIT - index {
-    transition {
+    terminates by LIMIT - index
+{
+    let outcome: u8 = match {
         index == app.count -> mask,
         index >= LIMIT -> 255,
         app.parameters[index].kind != 3 -> fold(app, index + 1, mask),
         app.parameters[index].invoked != app.parameters[index].used -> 255,
         !app.parameters[index].used -> {
-            transition checked_elsewhere(app, @app.parameters[index], 0) {
+            match checked_elsewhere(app, @app.parameters[index], 0) {
                 true -> fold(app, index + 1, mask),
                 false -> 255
             }
@@ -609,7 +637,8 @@ machine fold(
             };
             fold(app, index + 1, mask | row.crashes | divergence)
         }
-    }
+    };
+    outcome
 }
 
 // When multiple binders specialize to the same callable the producer
@@ -621,18 +650,20 @@ machine checked_elsewhere(
     index: u64
 ) -> bool8
     requires index <= LIMIT
-    terminates by LIMIT - index {
-    transition {
+    terminates by LIMIT - index
+{
+    let outcome: bool8 = match {
         index >= app.count || index >= LIMIT -> false,
         _ -> {
             let other: Parameter = app.parameters[index];
             let left: Selection = row.selected;
             let right: Selection = other.selected;
-            transition {
+            match {
                 other.used && row.callee == other.callee && left.identity == right.identity && left.writes == right.writes && left.terminates == right.terminates && left.crashes == right.crashes && equal(@left.contract, @right.contract, 32) ->
                     true,
                 _ -> checked_elsewhere(app, row, index + 1)
             }
         }
-    }
+    };
+    outcome
 }

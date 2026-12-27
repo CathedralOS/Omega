@@ -81,19 +81,20 @@ machine compatible_value_parameter_arg(
     let left_kind: u8 = |tside|::type_kind(pool, left);
     let right_kind: u8 = |tside|::type_kind(pool, right);
     let has_input_index: bool8 = left_kind == |tside|::TY_KIND_INPUT_INDEX || right_kind == |tside|::TY_KIND_INPUT_INDEX;
-    transition !has_input_index || !is_value_parameter_arg(pool, left) || !is_value_parameter_arg(pool, right) {
+    let outcome: bool8 = match !has_input_index || !is_value_parameter_arg(pool, left) || !is_value_parameter_arg(pool, right) {
         true -> false,
         false -> {
             let left_carrier: u32 = value_parameter_carrier(pool, left);
             let right_carrier: u32 = value_parameter_carrier(pool, right);
-            transition left_carrier != |tside|::TYPE_NONE && right_carrier != |tside|::TYPE_NONE {
+            match left_carrier != |tside|::TYPE_NONE && right_carrier != |tside|::TYPE_NONE {
                 true -> |tside|::types_compatible(pool, left_carrier, right_carrier),
                 false ->
                     (left_kind == |tside|::TY_KIND_INPUT_INDEX || left_kind == |tside|::TY_KIND_CONST_INTEGER) && (right_kind == |tside|::TY_KIND_INPUT_INDEX
                         || right_kind == |tside|::TY_KIND_CONST_INTEGER)
             }
         }
-    }
+    };
+    outcome
 }
 
 // A data constructor may still need its receiver arguments inferred. Once
@@ -106,7 +107,7 @@ machine compatible_application(
     actual: u32
 ) -> bool8 {
     let owner: u32 = |tside|::type_data_a(pool, expected);
-    transition {
+    let outcome: bool8 = match {
         owner == 0 || owner != |tside|::type_data_a(pool, actual) -> false,
         |tside|::type_kind(pool, expected) == |tside|::TY_KIND_DATA || |tside|::type_kind(pool, actual) == |tside|::TY_KIND_DATA -> true,
         _ -> {
@@ -118,7 +119,8 @@ machine compatible_application(
                 ApplicationMatch::TableFull -> compare_widening(pool, infer, expected, actual, 0)
             }
         }
-    }
+    };
+    outcome
 
     // Keep the small comparisons local. Size the last worklist to the
     // argument pool shared by both applications.
@@ -130,19 +132,20 @@ machine compatible_application(
         attempt: u64
     ) -> bool8
         requires attempt < WIDER_TABLES
-        terminates by WIDER_TABLES - attempt {
-        transition attempt == 0 {
+        terminates by WIDER_TABLES - attempt
+    {
+        let outcome: bool8 = match attempt == 0 {
             true -> {
                 mutable pending: [ArgumentPair; WIDE_APPLICATION_PAIRS];
                 pending[0] = ArgumentPair { left: expected, right: actual };
-                transition walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) {
+                match walk(pool, infer, @mutable pending[..], 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) {
                     ApplicationMatch::Equal -> true,
                     ApplicationMatch::Different -> false,
                     ApplicationMatch::TableFull -> compare_widening(pool, infer, expected, actual, 1)
                 }
             },
             false -> {
-                transition |dyn|::allocate_zeroed::<ArgumentPair>(pool.args_count as u64) {
+                match |dyn|::allocate_zeroed::<ArgumentPair>(pool.args_count as u64) {
                     |dyn|::CreateOutcome::Failed -> false,
                     |dyn|::CreateOutcome::Ok { buffer as pending_init } -> {
                         mutable pending: |dyn|::DynamicBuffer<ArgumentPair> = move pending_init;
@@ -153,7 +156,8 @@ machine compatible_application(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine walk_seeded(
@@ -163,7 +167,8 @@ machine compatible_application(
         expected: u32,
         actual: u32
     ) -> bool8
-        requires pending.length > 0 && pending.length <= |tside|::MAX_TYPE_ARGS {
+        requires pending.length > 0 && pending.length <= |tside|::MAX_TYPE_ARGS
+    {
         pending[0] = ArgumentPair { left: expected, right: actual };
         walk(pool, infer, pending, 1, |tside|::MAX_TYPES + |tside|::MAX_TYPE_ARGS) in ApplicationMatch::Equal
     }
@@ -176,8 +181,9 @@ machine compatible_application(
         fuel: u64
     ) -> ApplicationMatch
         requires pending.length <= |tside|::MAX_TYPE_ARGS
-        terminates by fuel {
-        transition {
+        terminates by fuel
+    {
+        let outcome: ApplicationMatch = match {
             count == 0 -> ApplicationMatch::Equal,
             count > pending.length || fuel == 0 -> ApplicationMatch::Different,
             _ -> {
@@ -187,14 +193,14 @@ machine compatible_application(
                 let byte: u8 = |tside|::type_kind(pool, pair.right);
                 let first_value: u32 = |tside|::type_data_a(pool, pair.left);
                 let second_value: u32 = |tside|::type_data_a(pool, pair.right);
-                transition {
+                match {
                     first_byte == 0 || byte == 0 -> ApplicationMatch::Different,
                     pair.left == pair.right || (infer && (first_byte == |tside|::TY_KIND_GENERIC_PARAM || byte == |tside|::TY_KIND_GENERIC_PARAM)) || compatible_value_parameter_arg(pool, pair.left, pair.right) ->
                         walk(pool, infer, pending, top, fuel - 1),
                     first_byte != byte -> ApplicationMatch::Different,
                     first_byte == |tside|::TY_KIND_GENERIC_INSTANCE && first_value == second_value -> {
                         let total_count: u64 = |tside|::type_data_c(pool, pair.left) as u64;
-                        transition {
+                        match {
                             total_count == 0 || total_count != |tside|::type_data_c(pool, pair.right) as u64 -> ApplicationMatch::Different,
                             total_count > pending.length - top -> ApplicationMatch::TableFull,
                             append(pool, pair, pending, top, 0, total_count) -> walk(pool, infer, pending, top + total_count, fuel - 1),
@@ -209,7 +215,8 @@ machine compatible_application(
                     _ -> ApplicationMatch::Different
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine append(
@@ -221,10 +228,11 @@ machine compatible_application(
         size: u64
     ) -> bool8
         requires offset <= size && size <= |tside|::MAX_TYPE_ARGS && start <= pending.length && size <= pending.length - start
-        terminates by size - offset {
+        terminates by size - offset
+    {
         let first: u64 = (|tside|::type_data_b(pool, pair.left) as u64) + offset;
         let second: u64 = (|tside|::type_data_b(pool, pair.right) as u64) + offset;
-        transition {
+        let outcome: bool8 = match {
             offset == size -> true,
             first >= pool.args.length || second >= pool.args.length || first >= pool.args_count as u64 || second >= pool.args_count as u64 -> false,
             _ -> {
@@ -234,7 +242,8 @@ machine compatible_application(
                 };
                 append(pool, pair, pending, start, offset + 1, size)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -253,10 +262,11 @@ machine types_compatible_with_generic_core_at(
     depth: u8
 ) -> bool8
     requires depth <= 12u8
-    terminates by 12u8 - depth {
+    terminates by 12u8 - depth
+{
     let ek: u8 = |tside|::type_kind(pool, expected);
     let ak: u8 = |tside|::type_kind(pool, actual);
-    transition {
+    let outcome: bool8 = match {
         |tside|::types_compatible(pool, expected, actual) -> true,
         expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
         ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
@@ -268,7 +278,7 @@ machine types_compatible_with_generic_core_at(
             let e_access: u32 = |tside|::type_data_b(pool, expected);
             let a_access: u32 = |tside|::type_data_b(pool, actual);
             let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
-            transition {
+            match {
                 |members|::compatible_reference_access(pool, expected, actual) && (e_kind == |tside|::TY_KIND_GENERIC_PARAM || a_kind == |tside|::TY_KIND_GENERIC_PARAM) ->
                     true,
                 reborrow_ok && depth < 12u8 -> types_compatible_with_generic_core_at(pool, e_inner, a_inner, depth + 1u8),
@@ -288,7 +298,8 @@ machine types_compatible_with_generic_core_at(
         (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
             compatible_application(pool, true, expected, actual),
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine machine_types_compatible(
@@ -297,21 +308,23 @@ machine machine_types_compatible(
     actual: u32,
     depth: u8
 ) -> bool8
-    requires depth <= 12u8 {
+    requires depth <= 12u8
+{
     let exp_start: u64 = |tside|::type_data_a(pool, expected) as u64;
     let act_start: u64 = |tside|::type_data_a(pool, actual) as u64;
     let exp_arity: u64 = |tside|::type_data_b(pool, expected) as u64;
     let act_arity: u64 = |tside|::type_data_b(pool, actual) as u64;
     let exp_ret: u32 = |tside|::type_data_c(pool, expected);
     let act_ret: u32 = |tside|::type_data_c(pool, actual);
-    transition {
+    let outcome: bool8 = match {
         exp_arity != act_arity || depth >= 12u8 -> false,
         exp_start > pool.args.length || act_start > pool.args.length -> false,
         exp_arity > pool.args.length - exp_start || exp_arity > pool.args.length - act_start -> false,
         exp_start + exp_arity >(pool.args_count as u64) || act_start + exp_arity >(pool.args_count as u64) -> false,
         !machine_leaf_compatible(pool, exp_ret, act_ret, 0u8) -> false,
         _ -> check_machine_params(pool, exp_start, act_start, 0u64, exp_arity)
-    }
+    };
+    outcome
 
     machine machine_leaf_compatible(
         pool: @|tside|::TypePool,
@@ -320,10 +333,11 @@ machine machine_types_compatible(
         inner_depth: u8
     ) -> bool8
         requires inner_depth <= 8u8
-        terminates by 8u8 - inner_depth {
+        terminates by 8u8 - inner_depth
+    {
         let ek: u8 = |tside|::type_kind(pool, expected);
         let ak: u8 = |tside|::type_kind(pool, actual);
-        transition {
+        let outcome: bool8 = match {
             |tside|::types_compatible(pool, expected, actual) -> true,
             expected == |tside|::TYPE_NONE || actual == |tside|::TYPE_NONE -> false,
             ek == |tside|::TY_KIND_GENERIC_PARAM || ak == |tside|::TY_KIND_GENERIC_PARAM -> true,
@@ -332,7 +346,7 @@ machine machine_types_compatible(
                 let e_access: u32 = |tside|::type_data_b(pool, expected);
                 let a_access: u32 = |tside|::type_data_b(pool, actual);
                 let reborrow_ok: bool8 = e_access == a_access || (e_access == |tside|::REF_ACCESS_SHARED && a_access == |tside|::REF_ACCESS_MUTABLE);
-                transition reborrow_ok {
+                match reborrow_ok {
                     false -> false,
                     true -> machine_leaf_compatible(pool, |tside|::type_data_a(pool, expected), |tside|::type_data_a(pool, actual), inner_depth + 1u8)
                 }
@@ -342,7 +356,8 @@ machine machine_types_compatible(
             (ek == |tside|::TY_KIND_GENERIC_INSTANCE || ek == |tside|::TY_KIND_DATA) && (ak == |tside|::TY_KIND_GENERIC_INSTANCE || ak == |tside|::TY_KIND_DATA) ->
                 compatible_application(pool, true, expected, actual),
             _ -> false
-        }
+        };
+        outcome
     }
 
     machine check_machine_params(
@@ -357,21 +372,18 @@ machine machine_types_compatible(
             && act_start <= pool.args.length
             && count <= pool.args.length - exp_start
             && count <= pool.args.length - act_start
-        terminates by count - offset {
-        transition offset >= count {
+        terminates by count - offset
+    {
+        let outcome: bool8 = match offset >= count {
             true -> true,
             false -> {
-                transition machine_leaf_compatible(
-                        pool,
-                        |tside|::pool_args_get(pool, exp_start + offset),
-                        |tside|::pool_args_get(pool, act_start + offset),
-                        0u8
-                    ) {
+                match machine_leaf_compatible(pool, |tside|::pool_args_get(pool, exp_start + offset), |tside|::pool_args_get(pool, act_start + offset), 0u8) {
                     false -> false,
                     true -> check_machine_params(pool, exp_start, act_start, offset + 1u64, count)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -380,7 +392,7 @@ machine is_fresh_literal_expr(
     handle: |rel|::PageHandle
 ) -> bool8 {
     let index: u64 = handle.arena_index as u64;
-    transition index > 0u64 && index <= expressions.count && index <= expressions.nodes.length {
+    let outcome: bool8 = match index > 0u64 && index <= expressions.count && index <= expressions.nodes.length {
         false -> false,
         true ->
             match |exprs|::expr_nodes_get(expressions, index - 1u64) {
@@ -393,7 +405,8 @@ machine is_fresh_literal_expr(
                 |exprs|::ExpressionNode::ZeroValue { .. } -> true,
                 _ -> false
             }
-    }
+    };
+    outcome
 }
 
 machine types_compatible_with_generic(
@@ -402,13 +415,14 @@ machine types_compatible_with_generic(
     expected: u32,
     actual: u32
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         // A width parameter is an index, not a wildcard type argument.
         |queries|::boolean_carrier(resolved, pool, expected) && |queries|::boolean_carrier(resolved, pool, actual) -> expected == actual,
         types_compatible_with_generic_core(pool, expected, actual) -> true,
         |members|::accessor_reference_compatible(resolved, pool, expected, actual) -> true,
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine types_compatible_with_layout_landing(
@@ -418,14 +432,15 @@ machine types_compatible_with_layout_landing(
     actual: u32,
     is_fresh_literal: bool8
 ) -> bool8 {
-    match {
+    let outcome: bool8 = match {
         types_compatible_with_generic(resolved, pool, expected, actual) -> true,
         !is_fresh_literal -> false,
         _ -> {
             let layout_carrier: u32 = |members|::layout_storage_carrier_type(resolved, pool, expected);
             layout_carrier != |tside|::TYPE_NONE && types_compatible_with_generic_core(pool, layout_carrier, actual)
         }
-    }
+    };
+    outcome
 }
 
 machine shared_scalar_view(

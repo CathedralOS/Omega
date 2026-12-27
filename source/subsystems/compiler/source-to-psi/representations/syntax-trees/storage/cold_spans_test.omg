@@ -21,22 +21,26 @@ public data ColdSpansTestFn = machine(bufs: @mutable ColdSpansTestBufs) reaches 
 
 public machine with_cold_spans_bufs<const Test: ColdSpansTestFn>()
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     match |cs|::cold_span_table_create() {
-        |cs|::ColdSpanTableCreateOutcome::Failed -> { crash Trap; },
+        |cs|::ColdSpanTableCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |cs|::ColdSpanTableCreateOutcome::Ok { table } -> {
             mutable bufs: ColdSpansTestBufs = ColdSpansTestBufs { table: move table };
             Test(@mutable bufs);
             let { table as owned } = move bufs;
             |cs|::cold_span_table_release(move owned);
         }
-    }
+    };
 }
 
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -46,7 +50,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -56,7 +61,8 @@ public machine test_cold_span_table_push_get_rewind_and_source_span(
 )
     satisfies ColdSpansTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     |cs|::cold_span_table_init(@mutable bufs.table, 7u32);
 
     let first_slot: u32 = |cs|::cold_span_table_push(@mutable bufs.table, |cs|::cold_span_from_offsets(0u64, 7u64));
@@ -86,7 +92,8 @@ public machine test_lazy_diagnostic_line_column_tracks_lf_and_crlf(
 )
     satisfies ColdSpansTests::run
     reaches |vm|::OsPageMemory
-    crashes? Trap {
+    crashes? Trap
+{
     // Line 1: "alpha\n" (bytes 0..6)
     // Line 2: "beta\r\n" (bytes 6..12)
     // Line 3: "gamma" (bytes 12..17), 'm' at byte 14 -> line 3, col 3

@@ -27,10 +27,11 @@ machine literal_field(
 ) -> u32 {
     let fname_id: u32 = |queries|::lookup_identifier_name_id(source, @tables.expressions.path_text, resolved, field_init.name);
     let direct_field_sym: u32 = |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_FIELD);
-    match direct_field_sym != 0 || |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_TRAIT {
+    let outcome: u32 = match direct_field_sym != 0 || |type_declarations|::lookup_symbol_kind(resolved, owner) != |rside|::KIND_TRAIT {
         true -> direct_field_sym,
         false -> |rside|::find_child_by_name_and_kind(resolved, owner, fname_id, |rside|::KIND_STATE)
-    }
+    };
+    outcome
 }
 
 machine literal_owner(
@@ -38,10 +39,11 @@ machine literal_owner(
     symbol: u32,
     receiver: u32
 ) -> u32 {
-    match |tside|::is_variant(typed, symbol) {
+    let outcome: u32 = match |tside|::is_variant(typed, symbol) {
         true -> symbol,
         false -> |tside|::type_data_a(@typed.pool, receiver)
-    }
+    };
+    outcome
 }
 
 machine unspecialized_generic_data(
@@ -67,10 +69,11 @@ machine type_argument_fields(
     arguments: |rel|::PageHandleSpan,
     remaining: u32
 )
-    terminates by remaining {
+    terminates by remaining
+{
     let first: u64 = arguments.start.arena_index as u64;
     let slot: u64 = (first + (remaining as u64)) -| 2;
-    transition {
+    match {
         remaining == 0 || first == 0 || arguments.start.generation != tables.text.sources[0].generation -> {},
         slot >= (tables.expressions.static_count as u64) || slot >= tables.expressions.static_arguments.length || slot >= resolved.static_syms.length || slot >= typed.static_fields.length || slot >= typed.static_types.length -> {},
         _ -> {
@@ -102,7 +105,7 @@ machine type_argument_fields(
             };
             type_argument_fields(source, tables, resolved, typed, arguments, remaining - 1)
         }
-    }
+    };
 }
 
 machine field_type(
@@ -112,7 +115,7 @@ machine field_type(
     field: u32
 ) -> u32 {
     let existing: u32 = |tside|::applied_field_type(typed, receiver, field);
-    transition existing != |tside|::TYPE_NONE {
+    let outcome: u32 = match existing != |tside|::TYPE_NONE {
         true -> existing,
         false -> {
             let declared: u32 = |type_declarations|::get_sym_type(typed, field);
@@ -131,7 +134,8 @@ machine field_type(
             };
             result
         }
-    }
+    };
+    outcome
 }
 
 // A record supplies every declared field unless it has an explicit ..
@@ -146,11 +150,12 @@ machine check_field_coverage(
     limit: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
-    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS {
-    transition slot == 0u64 && |rside|::child_list_ready(resolved) {
+    requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
+{
+    match slot == 0u64 && |rside|::child_list_ready(resolved) {
         true -> walk_children(resolved, |rside|::first_child_symbol(resolved, owner), zero_omitted, start, end, limit, limit, typed),
         false -> scan(resolved, owner, zero_omitted, start, end, slot, limit, typed)
-    }
+    };
 
     machine walk_children(
         resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -163,16 +168,17 @@ machine check_field_coverage(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires limit <= |rside|::MAX_SYMBOLS
-        terminates by fuel {
-        transition cursor == |rside|::SYMBOL_NONE || fuel == 0u64 {
+        terminates by fuel
+    {
+        match cursor == |rside|::SYMBOL_NONE || fuel == 0u64 {
             true -> {},
             false -> {
                 let child_slot: u64 = (cursor - 1u32) as u64;
-                transition child_slot < limit {
+                match child_slot < limit {
                     false -> {},
                     true -> {
                         let kind: u8 = |rside|::symbol_kind_get(resolved, child_slot);
-                        transition {
+                        match {
                             kind == |rside|::KIND_VARIANT -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
                             kind == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, child_slot) && !zero_omitted ->
                                 |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNKNOWN_FIELD, start, end, 0, 0),
@@ -181,7 +187,7 @@ machine check_field_coverage(
                     }
                 }
             }
-        }
+        };
     }
 
     machine scan(
@@ -195,12 +201,13 @@ machine check_field_coverage(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires slot <= limit && limit <= |rside|::MAX_SYMBOLS
-        terminates by limit - slot {
-        transition slot < limit {
+        terminates by limit - slot
+    {
+        match slot < limit {
             false -> {},
             true -> {
                 let child: bool8 = |rside|::symbol_parent_get(resolved, slot) == owner;
-                transition {
+                match {
                     child && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_VARIANT ->
                         |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_UNRESOLVED_SYMBOL, start, end, 0, 0),
                     child && |rside|::symbol_kind_get(resolved, slot) == |rside|::KIND_FIELD && !|tside|::field_selected(@typed.selected_fields, slot) && !zero_omitted ->
@@ -208,7 +215,7 @@ machine check_field_coverage(
                     _ -> scan(resolved, owner, zero_omitted, start, end, slot + 1, limit, typed)
                 }
             }
-        }
+        };
     }
 }
 
@@ -232,12 +239,14 @@ machine check_struct_literal_fields(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = fields_span.count as u64;
-    transition !needs_constructor_inference(resolved, typed, receiver) && count <= 16u64 {
+    let outcome: u32 = match !needs_constructor_inference(resolved, typed, receiver) && count <= 16u64 {
         true -> check_struct_literal_fields_plain_small(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, typed),
         false -> check_struct_literal_fields_full(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, typed)
-    }
+    };
+    outcome
 }
 
 machine check_struct_literal_fields_plain_small(
@@ -288,8 +297,9 @@ machine check_struct_literal_fields_plain_small(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset {
-        transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
+        terminates by count - offset
+    {
+        match offset < count && offset < fields.length && |tside|::is_ok(typed) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
                 let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
@@ -311,7 +321,7 @@ machine check_struct_literal_fields_plain_small(
                 collect_plain(source, tables, resolved, owner, base, offset + 1u64, count, fields, typed)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -329,9 +339,10 @@ machine check_struct_literal_fields_full(
     end: u64,
     typed: @mutable |tside|::TypedSyntaxSideTable
 ) -> u32
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let count: u64 = fields_span.count as u64;
-    transition count <= INLINE_STRUCT_FIELD_SCRATCH {
+    let outcome: u32 = match count <= INLINE_STRUCT_FIELD_SCRATCH {
         true -> {
             mutable small_fields: [u32; INLINE_STRUCT_FIELD_SCRATCH];
             run_struct_literal_fields_full(source, tables, resolved, owner, receiver, fields_span, zero_omitted, start, end, @mutable small_fields[..], typed)
@@ -363,7 +374,8 @@ machine check_struct_literal_fields_full(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine run_struct_literal_fields_full(
@@ -418,8 +430,9 @@ machine run_struct_literal_fields_full(
         typed: @mutable |tside|::TypedSyntaxSideTable
     )
         requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-        terminates by count - offset {
-        transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
+        terminates by count - offset
+    {
+        match offset < count && offset < fields.length && |tside|::is_ok(typed) {
             true -> {
                 let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
                 let field_sym: u32 = literal_field(source, tables, resolved, owner, field_init);
@@ -442,7 +455,7 @@ machine run_struct_literal_fields_full(
                 collect(source, tables, resolved, owner, base, offset + 1u64, count, fields, arguments, typed)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -458,8 +471,9 @@ machine check_fields(
     typed: @mutable |tside|::TypedSyntaxSideTable
 )
     requires offset <= count && base <= tables.expressions.fields.length && count <= tables.expressions.fields.length - base
-    terminates by count - offset {
-    transition offset < count && offset < fields.length && |tside|::is_ok(typed) {
+    terminates by count - offset
+{
+    match offset < count && offset < fields.length && |tside|::is_ok(typed) {
         true -> {
             let field_init: |exprs|::TableStructLiteralField = |exprs|::expr_fields_get(@tables.expressions, base + offset);
             let field_sym: u32 = fields[offset];
@@ -542,7 +556,7 @@ machine check_fields(
             check_fields(source, tables, resolved, receiver, base, offset + 1, count, fields, typed)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors the Rust side-table typer's record_destination. Resolve the
@@ -558,7 +572,7 @@ machine record_destination(
     // owns the generic parameters that specialize them.
     let owner: u64 = |tside|::type_data_a(@typed.pool, expected) as u64;
     let arity: u32 = |tside|::type_data_c(@typed.pool, expected);
-    transition {
+    let outcome: u32 = match {
         arity == 0 || !|tside|::valid_data_application(typed, expected) -> declared,
         owner == 0 || owner > |rside|::MAX_SYMBOLS || |rside|::symbol_kind_get(resolved, owner - 1) != |rside|::KIND_DATA -> declared,
         owner != (symbol as u64) && !|tside|::case_matches_subject(typed, symbol, expected) -> declared,
@@ -566,12 +580,13 @@ machine record_destination(
         _ -> {
             let parameters: |rel|::PageHandleSpan = |rside|::type_parameters_get(resolved, owner - 1);
             let first: u64 = |tside|::type_data_b(@typed.pool, expected) as u64;
-            transition arguments_match(resolved, typed, owner as u32, parameters.start.arena_index as u64, parameters.count, first, first + (arity as u64)) {
+            match arguments_match(resolved, typed, owner as u32, parameters.start.arena_index as u64, parameters.count, first, first + (arity as u64)) {
                 true -> expected,
                 false -> declared
             }
         }
-    }
+    };
+    outcome
 
     // A witness occupies a declaration slot but consumes no public argument.
     machine arguments_match(
@@ -583,13 +598,14 @@ machine record_destination(
         argument: u64,
         end: u64
     ) -> bool8
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 -> argument == end,
             position == 0 || position > 4294967295 -> false,
             _ -> {
                 let parameter: u32 = |rside|::find_child_by_decl_and_kind(resolved, owner, (position - 1) as u32, |rside|::KIND_GENERIC_PARAM);
-                transition {
+                match {
                     parameter == |rside|::SYMBOL_NONE || (parameter as u64) > resolved.parameter_role.length -> false,
                     |rside|::parameter_role_get(resolved, (parameter - 1) as u64) == |rside|::PARAMETER_WITNESS ->
                         arguments_match(resolved, typed, owner, position + 1, remaining - 1, argument, end),
@@ -598,7 +614,8 @@ machine record_destination(
                     _ -> arguments_match(resolved, typed, owner, position + 1, remaining - 1, argument + 1, end)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine accepts_argument(
@@ -608,7 +625,7 @@ machine record_destination(
         argument: u32
     ) -> bool8 {
         let carrier: u32 = |type_declarations|::get_sym_type(typed, parameter);
-        transition {
+        let outcome: bool8 = match {
             |tside|::type_kind(@typed.pool, carrier) == |tside|::TY_KIND_GENERIC_PARAM -> true,
             !|tside|::is_int_type(@typed.pool, carrier) -> false,
             |tside|::argument_extent(@typed.pool, argument) in |tside|::FixedArrayLength::Literal -> true,
@@ -618,6 +635,7 @@ machine record_destination(
                 let binder: u32 = |tside|::type_data_a(@typed.pool, argument);
                 |type_declarations|::lookup_symbol_kind(resolved, binder) == |rside|::KIND_GENERIC_PARAM && |type_declarations|::get_sym_type(typed, binder) == carrier
             }
-        }
+        };
+        outcome
     }
 }

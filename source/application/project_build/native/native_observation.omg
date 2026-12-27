@@ -35,7 +35,8 @@ data ObservationBuffersOutcome {
 machine release_observation_buffers(
     buffers: ObservationBuffers
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { entries, inventory } = move buffers;
     |db|::release::<|capture|::CapturedMetadataRow>(move inventory);
     |db|::release::<|capture|::CapturedMetadataRow>(move entries);
@@ -44,9 +45,10 @@ machine release_observation_buffers(
 machine allocate_observation_buffers(
     member_count: u64
 ) -> ObservationBuffersOutcome
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let inventory_count: u64 = member_count +| 1u64;
-    transition inventory_count <= member_count {
+    let outcome: ObservationBuffersOutcome = match inventory_count <= member_count {
         true -> ObservationBuffersOutcome::Failed,
         false ->
             match |db|::allocate::<|capture|::CapturedMetadataRow>(member_count) {
@@ -78,7 +80,8 @@ machine allocate_observation_buffers(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public data Result [copy] {
@@ -96,10 +99,11 @@ machine compute_with_buffers(
     entries: @mutable [|capture|::CapturedMetadataRow],
     inventory: @mutable [|capture|::CapturedMetadataRow]
 ) -> Result
-    requires members.length <= entries.length {
+    requires members.length <= entries.length
+{
     |tree|::begin(@mutable work.member_tree, row.count);
     mutable last_parent: u64 = members.length;
-    transition {
+    let outcome: Result = match {
         !collect(snapshot, members, entries, @mutable work.member_tree, @mutable last_parent, 0) -> Result::Invalid,
         !same_entry(snapshot, members, row.entry) || !same_content(@work.member_tree, @row.content, @mutable work.encoder) -> Result::Invalid,
         _ -> {
@@ -111,13 +115,14 @@ machine compute_with_buffers(
                 inventory,
                 |capture|::CANONICAL_FILESYSTEM_METADATA_ROW_LIMIT
             );
-            transition {
+            match {
                 sealed.status != |capture|::SNAP_OK || sealed.row_count != members.length +| 1 -> Result::Invalid,
                 sealed.aggregate_content_bytes != row.byte_count -> Result::Invalid,
                 _ -> observe(row.package_key, profile, sealed, @mutable work.encoder)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine compute(
@@ -127,8 +132,9 @@ public machine compute(
     profile: u8,
     work: @mutable Workspace
 ) -> Result
-    reaches |vm|::OsPageMemory {
-    transition {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: Result = match {
         !|targets|::profile_is_valid(profile) -> Result::Unsupported,
         !|provenance|::package_key_is_valid(|provenance|::PackageKeyIdentity { digest: row.package_key }) -> Result::Invalid,
         row.count == 0 || row.count != members.length || row.byte_count == 0 || row.byte_count > snapshot.length -> Result::Invalid,
@@ -136,7 +142,7 @@ public machine compute(
         row.entry in |member|::EntryPath::Missing -> Result::Invalid,
         !(row.entry in |member|::EntryPath::Build) -> Result::Unsupported,
         _ -> {
-            transition allocate_observation_buffers(members.length) {
+            match allocate_observation_buffers(members.length) {
                 ObservationBuffersOutcome::Failed -> Result::Unsupported,
                 ObservationBuffersOutcome::Ok { buffers as owned } -> {
                     mutable buffers: ObservationBuffers = move owned;
@@ -151,7 +157,8 @@ public machine compute(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine same_entry(
@@ -159,16 +166,17 @@ machine same_entry(
     members: @[|member|::Entry],
     entry: |member|::EntryPath
 ) -> bool8 {
-    match entry {
+    let outcome: bool8 = match entry {
         |member|::EntryPath::Build { file } -> matches_file(file, |member|::file(snapshot, members, "build.omg")),
         _ -> false
-    }
+    };
+    outcome
 
     machine matches_file(
         selected: |member|::Entry,
         found: |member|::FileLookup
     ) -> bool8 {
-        match found {
+        transition found {
             |member|::FileLookup::Found { file } ->
                 !selected.directory && selected.body < selected.limit && selected.start == file.start && selected.end == file.end && selected.body == file.body
                     && selected.limit == file.limit && selected.executable == file.executable,
@@ -203,14 +211,15 @@ machine has_parent(
     end: u64
 ) -> bool8
     requires start <= end, end <= snapshot.length
-    terminates by end - start {
-    transition {
+    terminates by end - start
+{
+    let outcome: bool8 = match {
         start == end -> true,
         snapshot[end - 1] != 47 -> has_parent(snapshot, prior, last_parent, start, end - 1),
         _ -> {
             let name: |capture|::NameSpan = |capture|::NameSpan { offset: start, len: end - start - 1 };
             let prev: u64 = $last_parent;
-            transition prev < prior.length && prior[prev].kind == |capture|::ROW_KIND_DIRECTORY && |capture|::compare_spans(snapshot, prior[prev].name, name) == 0i8 {
+            match prev < prior.length && prior[prev].kind == |capture|::ROW_KIND_DIRECTORY && |capture|::compare_spans(snapshot, prior[prev].name, name) == 0i8 {
                 true -> true,
                 false -> {
                     let parent: |capture|::LookupResult = |capture|::lookup_sorted_row(snapshot, prior, prior.length, name);
@@ -225,7 +234,8 @@ machine has_parent(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine flush_file_digest_batch(
@@ -236,17 +246,19 @@ machine flush_file_digest_batch(
     batch_lengths: @[u64; 8],
     count: u64
 ) -> bool8
-    requires count <= 8u64 {
-    transition count == 0u64 {
+    requires count <= 8u64
+{
+    let outcome: bool8 = match count == 0u64 {
         true -> true,
         false -> {
             mutable digests: [[u8; 32]; 8];
-            transition |tree|::hash_file_batch(snapshot, @batch_starts[..count], @batch_lengths[..count], @mutable digests[..count]) {
+            match |tree|::hash_file_batch(snapshot, @batch_starts[..count], @batch_lengths[..count], @mutable digests[..count]) {
                 false -> false,
                 true -> store_digests(entries, batch_indices, @digests, count, 0u64)
             }
         }
-    }
+    };
+    outcome
 
     machine store_digests(
         entries: @mutable [|capture|::CapturedMetadataRow],
@@ -256,12 +268,13 @@ machine flush_file_digest_batch(
         lane: u64
     ) -> bool8
         requires count <= 8u64 && lane <= count
-        terminates by count - lane {
-        transition lane < count {
+        terminates by count - lane
+    {
+        let outcome: bool8 = match lane < count {
             false -> true,
             true -> {
                 let row_idx: u64 = batch_indices[lane];
-                transition row_idx < entries.length {
+                match row_idx < entries.length {
                     false -> false,
                     true -> {
                         entries[row_idx].content_digest = digests[lane];
@@ -269,7 +282,8 @@ machine flush_file_digest_batch(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -281,7 +295,8 @@ machine collect(
     last_parent: @mutable u64,
     index: u64
 ) -> bool8
-    requires index <= members.length {
+    requires index <= members.length
+{
     mutable batch_indices: [u64; 8];
     mutable batch_starts: [u64; 8];
     mutable batch_lengths: [u64; 8];
@@ -299,12 +314,13 @@ machine collect(
         body_length: u64
     ) -> u64
         requires batch_count <= 8u64
-        ensures result <= 8u64 {
+        ensures result <= 8u64
+    {
         let flushed_ok: bool8 = match batch_count == 8u64 {
             true -> flush_file_digest_batch(snapshot, entries, batch_indices, batch_starts, batch_lengths, 8u64),
             false -> true
         };
-        transition flushed_ok {
+        let outcome: u64 = match flushed_ok {
             false -> 0u64,
             true -> {
                 let slot: u64 = match batch_count < 8u64 {
@@ -316,7 +332,8 @@ machine collect(
                 batch_lengths[slot] = body_length;
                 slot + 1u64
             }
-        }
+        };
+        outcome
     }
 
     machine collect_batched(
@@ -332,19 +349,20 @@ machine collect(
         index: u64
     ) -> bool8
         requires index <= members.length && batch_count <= 8u64
-        terminates by members.length - index {
-        transition {
+        terminates by members.length - index
+    {
+        let outcome: bool8 = match {
             index == members.length -> flush_file_digest_batch(snapshot, entries, batch_indices, batch_starts, batch_lengths, batch_count),
             index >= entries.length -> false,
             _ -> {
                 let file: |member|::Entry = members[index];
-                transition {
+                match {
                     file.start >= file.end || file.end > snapshot.length || file.body > file.limit || file.limit > snapshot.length -> false,
                     file.directory && (file.body != file.limit || file.executable) -> false,
                     _ -> {
                         let path: @[u8] = @snapshot[file.start..file.end];
                         let name: |capture|::NameSpan = |capture|::NameSpan { offset: file.start, len: path.length };
-                        transition {
+                        match {
                             !|paths|::valid_source_relative_path(path) -> false,
                             index != 0 && |capture|::compare_spans(snapshot, entries[index - 1].name, name) != -1i8 -> false,
                             !has_parent(snapshot, @entries[..index], last_parent, file.start, file.end) -> false,
@@ -379,7 +397,7 @@ machine collect(
                                         )
                                     }
                                 };
-                                transition !file.directory && next_count == 0u64 {
+                                match !file.directory && next_count == 0u64 {
                                     true -> false,
                                     false -> {
                                         let kept_count: u64 = match file.directory {
@@ -405,7 +423,8 @@ machine collect(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -421,7 +440,7 @@ machine observe(
     mutable digests: [[u8; 32]; 0];
     mutable lengths: [u64; 0];
     let empty: |staged|::CommitmentResult = |staged|::checked_retained_commitment(@outputs[..], "", "", @mutable digests[..], @mutable lengths[..]);
-    transition !empty.ok || empty.status != |staged|::TREE_OK {
+    let outcome: Result = match !empty.ok || empty.status != |staged|::TREE_OK {
         true -> Result::Invalid,
         false -> {
             mutable header: |observations|::BuildObservationHeader;
@@ -472,10 +491,11 @@ machine observe(
                 @retired[..],
                 @refusals[..]
             );
-            transition result.ok {
+            match result.ok {
                 true -> Result::Observed { digest: result.digest },
                 false -> Result::Invalid
             }
         }
-    }
+    };
+    outcome
 }

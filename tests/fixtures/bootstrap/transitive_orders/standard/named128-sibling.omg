@@ -12,25 +12,27 @@ machine keep(value: i128) -> i128
 
 machine apply(base: i128, step: Step, add: bool8) -> i128
     requires base >= -LIMIT && base <= LIMIT {
-    transition step.other >= -LIMIT && step.amount <= LIMIT {
+    let outcome: i128 = match step.other >= -LIMIT && step.amount <= LIMIT {
         false -> 0i128,
         true -> {
             let next: i128 = match add {
                 true -> base + step.amount,
                 false -> base - step.amount
             };
-            transition next >= -LIMIT && next <= LIMIT {
+            match next >= -LIMIT && next <= LIMIT {
                 true -> keep(next),
                 false -> 0i128
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine main() -> u8 {
     let step: Step = Step { amount: 21i128, other: 1i128 };
-    match apply(21i128, step, true) == 42i128 && apply(-21i128, step, false) == -42i128 &&
+    let outcome: u8 = match apply(21i128, step, true) == 42i128 && apply(-21i128, step, false) == -42i128 &&
         apply(LIMIT, step, true) == 0i128 && apply(-LIMIT, step, false) == 0i128 {
         true -> 42u8, false -> 1u8
-    }
+    };
+    outcome
 }

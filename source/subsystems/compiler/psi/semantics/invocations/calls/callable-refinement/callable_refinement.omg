@@ -182,7 +182,8 @@ machine insert_pair_shift_loop(
     position: u64
 )
     requires position <= index && index < out.length
-    terminates by index - position {
+    terminates by index - position
+{
     match index == position {
         true -> {},
         false -> {
@@ -190,7 +191,7 @@ machine insert_pair_shift_loop(
             out[index] = out[prev];
             insert_pair_shift_loop(out, prev, position)
         }
-    }
+    };
 }
 
 machine find_pair_pos_loop(
@@ -201,15 +202,17 @@ machine find_pair_pos_loop(
 ) -> u64
     requires index <= count && count <= pairs.length
     ensures result <= count
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> count,
         false ->
             match pairs[index].source < key {
                 true -> find_pair_pos_loop(pairs, count, key, index + 1u64),
                 false -> index
             }
-    }
+    };
+    outcome
 }
 
 machine sift_down_pairs(
@@ -218,9 +221,10 @@ machine sift_down_pairs(
     root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -245,7 +249,7 @@ machine sift_down_pairs(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_pairs_heap(
@@ -254,15 +258,16 @@ machine build_pairs_heap(
     remaining: u64
 )
     requires count <= out.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_pairs(out, count, node_index);
             build_pairs_heap(out, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_pairs_heap(
@@ -270,8 +275,9 @@ machine extract_pairs_heap(
     heap_len: u64
 )
     requires heap_len <= out.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_item: IdPair = out[0u64];
@@ -281,21 +287,22 @@ machine extract_pairs_heap(
             extract_pairs_heap(out, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_pairs_heapsort(
     out: @mutable [IdPair],
     count: u64
 )
-    requires count <= out.length {
+    requires count <= out.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_pairs_heap(out, count, count / 2u64);
             extract_pairs_heap(out, count)
         }
-    }
+    };
 }
 
 machine has_dup_pair_loop(
@@ -304,15 +311,17 @@ machine has_dup_pair_loop(
     index: u64
 ) -> bool8
     requires index <= count && count <= pairs.length
-    terminates by count - index {
-    match count > 1u64 && index < count - 1u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 1u64 && index < count - 1u64 {
         false -> false,
         true ->
             match pairs[index].source == pairs[index + 1u64].source {
                 true -> true,
                 false -> has_dup_pair_loop(pairs, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine lookup_mapped_id(
@@ -320,7 +329,8 @@ public machine lookup_mapped_id(
     count: u64,
     id: u64
 ) -> u64
-    requires count <= pairs.length {
+    requires count <= pairs.length
+{
     lookup_mapped_id_loop(pairs, count, id, 0u64)
 }
 
@@ -331,15 +341,17 @@ machine lookup_mapped_id_loop(
     index: u64
 ) -> u64
     requires index <= count && count <= pairs.length
-    terminates by count - index {
-    match index == count {
+    terminates by count - index
+{
+    let outcome: u64 = match index == count {
         true -> id,
         false ->
             match pairs[index].source == id {
                 true -> pairs[index].target,
                 false -> lookup_mapped_id_loop(pairs, count, id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine copy_u64_loop(
@@ -349,14 +361,15 @@ machine copy_u64_loop(
     index: u64
 )
     requires index <= count && count <= source.length && count <= destination.length
-    terminates by count - index {
+    terminates by count - index
+{
     match index == count {
         true -> {},
         false -> {
             destination[index] = source[index];
             copy_u64_loop(source, destination, count, index + 1u64)
         }
-    }
+    };
 }
 
 // 1:1 port of conjunction / disjunction normalization (sort + dedup + 0/1/N collapse).
@@ -366,10 +379,11 @@ public machine normalize_connective(
     is_conjunction: bool8,
     out: @mutable [u64]
 ) -> NormResult
-    requires count <= input.length && count <= out.length {
+    requires count <= input.length && count <= out.length
+{
     copy_u64_loop(input, out, count, 0u64);
     let final_count: u64 = |slice_ordering|::sort_and_dedup_u64_prefix(out, count);
-    match final_count == 0u64 {
+    let outcome: NormResult = match final_count == 0u64 {
         true ->
             NormResult {
                 kind: match is_conjunction {
@@ -390,7 +404,8 @@ public machine normalize_connective(
                         count: final_count
                     }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -405,8 +420,9 @@ machine lookup_lane_prop_loop(
     prop_id: u64
 ) -> PropLookupResult
     requires index <= terms.length
-    terminates by terms.length - index {
-    match index == terms.length {
+    terminates by terms.length - index
+{
+    let outcome: PropLookupResult = match index == terms.length {
         true ->
             match found {
                 true -> PropLookupResult { status: ERR_OK, proposition_id: prop_id },
@@ -421,7 +437,8 @@ machine lookup_lane_prop_loop(
                     },
                 false -> lookup_lane_prop_loop(terms, term_id, index + 1u64, found, prop_id)
             }
-    }
+    };
+    outcome
 }
 
 public machine lane_proposition(
@@ -438,15 +455,17 @@ machine find_first_term_loop(
 ) -> u64
     requires index <= terms.length
     ensures result <= terms.length
-    terminates by terms.length - index {
-    match index == terms.length {
+    terminates by terms.length - index
+{
+    let outcome: u64 = match index == terms.length {
         true -> terms.length,
         false ->
             match terms[index].id == term_id {
                 true -> index,
                 false -> find_first_term_loop(terms, term_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine find_first_app_loop(
@@ -456,15 +475,17 @@ machine find_first_app_loop(
 ) -> u64
     requires index <= apps.length
     ensures result <= apps.length
-    terminates by apps.length - index {
-    match index == apps.length {
+    terminates by apps.length - index
+{
+    let outcome: u64 = match index == apps.length {
         true -> apps.length,
         false ->
             match apps[index].id == app_id {
                 true -> index,
                 false -> find_first_app_loop(apps, app_id, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine bounded_index(
@@ -472,7 +493,8 @@ machine bounded_index(
     offset: u64,
     limit: u64
 ) -> u64
-    ensures result <= limit {
+    ensures result <= limit
+{
     transition start <= limit && offset < limit - start {
         true -> start + offset,
         false -> limit
@@ -487,8 +509,9 @@ machine subjects_equal_loop(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false -> {
             let li: u64 = bounded_index(left_start, offset, subjects.length);
@@ -505,7 +528,8 @@ machine subjects_equal_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_meaning_subjects_loop(
@@ -518,8 +542,9 @@ machine check_meaning_subjects_loop(
     offset: u64
 ) -> SameMeaningResult
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: SameMeaningResult = match offset == byte_length {
         true -> SameMeaningResult { status: ERR_OK, same: true },
         false -> {
             let si: u64 = bounded_index(subj_start, offset, subjects.length);
@@ -571,7 +596,8 @@ machine check_meaning_subjects_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of same_evidence_meaning.
@@ -583,7 +609,13 @@ public machine same_evidence_meaning(
     left: EvidenceLane,
     right: EvidenceLane
 ) -> SameMeaningResult {
-    match left.subject_len == right.subject_len && subjects_equal_loop(subjects, left.subject_start, right.subject_start, left.subject_len, 0u64) {
+    let outcome: SameMeaningResult = match left.subject_len == right.subject_len && subjects_equal_loop(
+            subjects,
+            left.subject_start,
+            right.subject_start,
+            left.subject_len,
+            0u64
+        ) {
         false -> SameMeaningResult { status: ERR_OK, same: false },
         true -> {
             let lti: u64 = find_first_term_loop(terms, left.term_id, 0u64);
@@ -625,7 +657,8 @@ public machine same_evidence_meaning(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_atom_pair(
@@ -635,9 +668,10 @@ machine insert_atom_pair(
     target: u64
 ) -> PairBuildResult
     requires count <= out.length
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     let position: u64 = find_pair_pos_loop(out, count, source, 0u64);
-    match position < count && out[position].source == source {
+    let outcome: PairBuildResult = match position < count && out[position].source == source {
         true ->
             match out[position].target == target {
                 true -> PairBuildResult { status: ERR_OK, count: count },
@@ -652,7 +686,8 @@ machine insert_atom_pair(
                     PairBuildResult { status: ERR_OK, count: count + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine match_evidence_target_loop(
@@ -670,8 +705,9 @@ machine match_evidence_target_loop(
 ) -> PairBuildResult
     requires t_idx <= lanes.length && atom_count <= out_atoms.length
     ensures result.count <= out_atoms.length
-    terminates by lanes.length - t_idx {
-    match t_idx == lanes.length {
+    terminates by lanes.length - t_idx
+{
+    let outcome: PairBuildResult = match t_idx == lanes.length {
         true -> PairBuildResult { status: ERR_OK, count: atom_count },
         false -> {
             let tgt: EvidenceLane = lanes[t_idx];
@@ -747,7 +783,8 @@ machine match_evidence_target_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine build_evidence_source_loop(
@@ -766,8 +803,9 @@ machine build_evidence_source_loop(
 ) -> PairBuildResult
     requires s_idx <= lanes.length && atom_count <= out_atoms.length
     ensures result.count <= out_atoms.length
-    terminates by lanes.length - s_idx {
-    match s_idx == lanes.length {
+    terminates by lanes.length - s_idx
+{
+    let selected_outcome: PairBuildResult = match s_idx == lanes.length {
         true -> PairBuildResult { status: ERR_OK, count: atom_count },
         false -> {
             let source: EvidenceLane = lanes[s_idx];
@@ -822,7 +860,8 @@ machine build_evidence_source_loop(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 // 1:1 port of evidence lane correspondence construction.
@@ -838,7 +877,8 @@ public machine build_evidence_correspondence(
     sel_owner_id: u64,
     out_atoms: @mutable [IdPair]
 ) -> PairBuildResult
-    ensures result.count <= out_atoms.length {
+    ensures result.count <= out_atoms.length
+{
     build_evidence_source_loop(terms, apps, subjects, app_args, lanes, req_owner_kind, req_owner_id, sel_owner_kind, sel_owner_id, 0u64, out_atoms, 0u64)
 }
 
@@ -852,22 +892,24 @@ machine slices_u64_equal_loop(
     index: u64
 ) -> bool8
     requires index <= left_slice.length && left_slice.length == bytes.length
-    terminates by left_slice.length - index {
-    match index == left_slice.length {
+    terminates by left_slice.length - index
+{
+    let outcome: bool8 = match index == left_slice.length {
         true -> true,
         false ->
             match left_slice[index] == bytes[index] {
                 false -> false,
                 true -> slices_u64_equal_loop(left_slice, bytes, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine result_shapes_compatible(
     req: ResultShape,
     sel: ResultShape
 ) -> bool8 {
-    match req.kind == sel.kind {
+    let outcome: bool8 = match req.kind == sel.kind {
         false -> false,
         true ->
             match req.kind == RESULT_UNIT {
@@ -878,7 +920,8 @@ machine result_shapes_compatible(
                         false -> req.type_id == sel.type_id && req.multiplicity == sel.multiplicity
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine push_scalar_formals_loop(
@@ -891,8 +934,9 @@ machine push_scalar_formals_loop(
 ) -> MonoPushResult
     requires index <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
-    terminates by sel.length - index {
-    match index == sel.length {
+    terminates by sel.length - index
+{
+    let outcome: MonoPushResult = match index == sel.length {
         true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
         false -> {
             let state: ScalarFormal = sel[index];
@@ -921,7 +965,8 @@ machine push_scalar_formals_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_structural_formals_loop(
@@ -934,8 +979,9 @@ machine push_structural_formals_loop(
 ) -> MonoPushResult
     requires index <= sel.length && sel.length == req.length && count <= out.length
     ensures result.count <= out.length
-    terminates by sel.length - index {
-    match index == sel.length {
+    terminates by sel.length - index
+{
+    let outcome: MonoPushResult = match index == sel.length {
         true -> MonoPushResult { status: ERR_OK, count: count, strictly_inc: strictly_inc },
         false -> {
             let text: StructuralFormal = sel[index];
@@ -965,7 +1011,8 @@ machine push_structural_formals_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine insert_unique_result_pair(
@@ -975,9 +1022,10 @@ machine insert_unique_result_pair(
     target: u64
 ) -> PairBuildResult
     requires count <= out.length
-    ensures result.count <= out.length {
+    ensures result.count <= out.length
+{
     let position: u64 = find_pair_pos_loop(out, count, source, 0u64);
-    match position < count && out[position].source == source {
+    let outcome: PairBuildResult = match position < count && out[position].source == source {
         true -> PairBuildResult { status: ERR_RESULT_ALIAS_OR_TYPE, count: count },
         false ->
             match count < out.length {
@@ -988,7 +1036,8 @@ machine insert_unique_result_pair(
                     PairBuildResult { status: ERR_OK, count: count + 1u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of contract_refinement_goals formal/result checking and substitution table construction.
@@ -1010,8 +1059,9 @@ public machine build_refinement_substitutions(
     out_values: @mutable [IdPair],
     out_places: @mutable [IdPair]
 ) -> SubstBuildResult
-    ensures result.value_count <= out_values.length && result.place_count <= out_places.length {
-    match req_crash_policy == CRASH_POLICY_CLOSED && sel_crash_policy != CRASH_POLICY_CLOSED {
+    ensures result.value_count <= out_values.length && result.place_count <= out_places.length
+{
+    let outcome: SubstBuildResult = match req_crash_policy == CRASH_POLICY_CLOSED && sel_crash_policy != CRASH_POLICY_CLOSED {
         true -> SubstBuildResult {
                 status: ERR_OPEN_CRASH_CONTRACT,
                 value_count: 0u64,
@@ -1157,7 +1207,8 @@ public machine build_refinement_substitutions(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1168,14 +1219,15 @@ machine goal_key_lt(
     left: GoalKey,
     right: GoalKey
 ) -> bool8 {
-    match left.kind != right.kind {
+    let outcome: bool8 = match left.kind != right.kind {
         true -> left.kind < right.kind,
         false ->
             match left.guard_or_cause != right.guard_or_cause {
                 true -> left.guard_or_cause < right.guard_or_cause,
                 false -> left.position < right.position
             }
-    }
+    };
+    outcome
 }
 
 machine goal_key_eq(
@@ -1191,9 +1243,10 @@ machine sift_down_goals(
     root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -1218,7 +1271,7 @@ machine sift_down_goals(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_goals_heap(
@@ -1227,15 +1280,16 @@ machine build_goals_heap(
     remaining: u64
 )
     requires count <= out.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_goals(out, count, node_index);
             build_goals_heap(out, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_goals_heap(
@@ -1243,8 +1297,9 @@ machine extract_goals_heap(
     heap_len: u64
 )
     requires heap_len <= out.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_item: GoalKey = out[0u64];
@@ -1254,21 +1309,22 @@ machine extract_goals_heap(
             extract_goals_heap(out, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_goals_heapsort(
     out: @mutable [GoalKey],
     count: u64
 )
-    requires count <= out.length {
+    requires count <= out.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_goals_heap(out, count, count / 2u64);
             extract_goals_heap(out, count)
         }
-    }
+    };
 }
 
 machine has_dup_goal_loop(
@@ -1277,15 +1333,17 @@ machine has_dup_goal_loop(
     index: u64
 ) -> bool8
     requires index <= count && count <= goals.length
-    terminates by count - index {
-    match count > 1u64 && index < count - 1u64 {
+    terminates by count - index
+{
+    let outcome: bool8 = match count > 1u64 && index < count - 1u64 {
         false -> false,
         true ->
             match goal_key_eq(goals[index], goals[index + 1u64]) {
                 true -> true,
                 false -> has_dup_goal_loop(goals, count, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine append_guarded_goals_loop(
@@ -1297,8 +1355,9 @@ machine append_guarded_goals_loop(
 ) -> PairBuildResult
     requires index <= guards.length && guards.length == positions.length && count <= out.length
     ensures result.count <= out.length
-    terminates by guards.length - index {
-    match index == guards.length {
+    terminates by guards.length - index
+{
+    let outcome: PairBuildResult = match index == guards.length {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false ->
             match count < out.length {
@@ -1312,7 +1371,8 @@ machine append_guarded_goals_loop(
                     append_guarded_goals_loop(guards, positions, index + 1u64, out, count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine append_crash_goals_loop(
@@ -1324,8 +1384,9 @@ machine append_crash_goals_loop(
 ) -> PairBuildResult
     requires index <= cause_count && cause_count <= causes.length && count <= out.length
     ensures result.count <= out.length
-    terminates by cause_count - index {
-    match index == cause_count {
+    terminates by cause_count - index
+{
+    let outcome: PairBuildResult = match index == cause_count {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false ->
             match count < out.length {
@@ -1339,7 +1400,8 @@ machine append_crash_goals_loop(
                     append_crash_goals_loop(causes, cause_count, index + 1u64, out, count + 1u64)
                 }
             }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of refinement goal coordinate assembly, crash cause dedup, sorting, and duplicate rejection.
@@ -1352,8 +1414,9 @@ public machine collect_refinement_goal_keys(
     out_goals: @mutable [GoalKey]
 ) -> PairBuildResult
     requires req_guarded_guards.length == req_guarded_positions.length && sel_crash_causes.length <= scratch_causes.length
-    ensures result.count <= out_goals.length {
-    match out_goals.length < 2u64 {
+    ensures result.count <= out_goals.length
+{
+    let outcome: PairBuildResult = match out_goals.length < 2u64 {
         true -> PairBuildResult { status: ERR_BUFFER_OVERFLOW, count: 0u64 },
         false -> {
             out_goals[0u64] = GoalKey { kind: GOAL_INPUT, guard_or_cause: 0u64, position: 0u64 };
@@ -1392,7 +1455,8 @@ public machine collect_refinement_goal_keys(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1403,7 +1467,7 @@ machine lane_key_lt(
     left: EvidenceLane,
     right: EvidenceLane
 ) -> bool8 {
-    match left.lane_kind != right.lane_kind {
+    transition left.lane_kind != right.lane_kind {
         true -> left.lane_kind < right.lane_kind,
         false -> left.position < right.position
     }
@@ -1415,9 +1479,10 @@ machine sift_down_lanes(
     root_index: u64
 )
     requires heap_len <= out.length && root_index < heap_len
-    terminates by heap_len - root_index {
+    terminates by heap_len - root_index
+{
     let tail_count: u64 = heap_len - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_len - rem_after_left;
@@ -1442,7 +1507,7 @@ machine sift_down_lanes(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine build_lanes_heap(
@@ -1451,15 +1516,16 @@ machine build_lanes_heap(
     remaining: u64
 )
     requires count <= out.length && remaining <= count
-    terminates by remaining {
-    transition remaining > 0u64 {
+    terminates by remaining
+{
+    match remaining > 0u64 {
         true -> {
             let node_index: u64 = remaining - 1u64;
             sift_down_lanes(out, count, node_index);
             build_lanes_heap(out, count, node_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine extract_lanes_heap(
@@ -1467,8 +1533,9 @@ machine extract_lanes_heap(
     heap_len: u64
 )
     requires heap_len <= out.length
-    terminates by heap_len {
-    transition heap_len > 1u64 {
+    terminates by heap_len
+{
+    match heap_len > 1u64 {
         true -> {
             let last_index: u64 = heap_len - 1u64;
             let top_item: EvidenceLane = out[0u64];
@@ -1478,21 +1545,22 @@ machine extract_lanes_heap(
             extract_lanes_heap(out, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine sort_lanes_heapsort(
     out: @mutable [EvidenceLane],
     count: u64
 )
-    requires count <= out.length {
+    requires count <= out.length
+{
     match count <= 1u64 {
         true -> {},
         false -> {
             build_lanes_heap(out, count, count / 2u64);
             extract_lanes_heap(out, count)
         }
-    }
+    };
 }
 
 machine collect_runtime_lanes_loop(
@@ -1505,8 +1573,9 @@ machine collect_runtime_lanes_loop(
 ) -> PairBuildResult
     requires index <= lanes.length && count <= out.length
     ensures result.count <= out.length
-    terminates by lanes.length - index {
-    match index == lanes.length {
+    terminates by lanes.length - index
+{
+    let outcome: PairBuildResult = match index == lanes.length {
         true -> PairBuildResult { status: ERR_OK, count: count },
         false -> {
             let lane: EvidenceLane = lanes[index];
@@ -1522,7 +1591,8 @@ machine collect_runtime_lanes_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_roster_subjects_loop(
@@ -1532,8 +1602,9 @@ machine check_roster_subjects_loop(
     offset: u64
 ) -> bool8
     requires offset <= byte_length
-    terminates by byte_length - offset {
-    match offset == byte_length {
+    terminates by byte_length - offset
+{
+    let outcome: bool8 = match offset == byte_length {
         true -> true,
         false -> {
             let si: u64 = bounded_index(start, offset, subjects.length);
@@ -1548,7 +1619,8 @@ machine check_roster_subjects_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_unique_decl_loop(
@@ -1559,8 +1631,9 @@ machine match_unique_decl_loop(
     found: bool8
 ) -> bool8
     requires index <= decls.length
-    terminates by decls.length - index {
-    match index == decls.length {
+    terminates by decls.length - index
+{
+    let outcome: bool8 = match index == decls.length {
         true -> found,
         false -> {
             let declaration: PropDeclaration = decls[index];
@@ -1573,7 +1646,8 @@ machine match_unique_decl_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_unique_app_loop(
@@ -1583,8 +1657,9 @@ machine match_unique_app_loop(
     found: bool8
 ) -> bool8
     requires index <= apps.length
-    terminates by apps.length - index {
-    match index == apps.length {
+    terminates by apps.length - index
+{
+    let outcome: bool8 = match index == apps.length {
         true -> found,
         false -> {
             let left: PropApplication = apps[index];
@@ -1600,7 +1675,8 @@ machine match_unique_app_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine match_unique_term_loop(
@@ -1610,8 +1686,9 @@ machine match_unique_term_loop(
     found: bool8
 ) -> bool8
     requires index <= terms.length
-    terminates by terms.length - index {
-    match index == terms.length {
+    terminates by terms.length - index
+{
+    let outcome: bool8 = match index == terms.length {
         true -> found,
         false -> {
             let term: EvidenceTerm = terms[index];
@@ -1626,7 +1703,8 @@ machine match_unique_term_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine check_roster_lanes_loop(
@@ -1642,8 +1720,9 @@ machine check_roster_lanes_loop(
     prev_pos: u64
 ) -> u64
     requires index <= expected.length && expected.length <= actual.length
-    terminates by expected.length - index {
-    match index == expected.length {
+    terminates by expected.length - index
+{
+    let outcome: u64 = match index == expected.length {
         true -> ERR_OK,
         false -> {
             let exp: ExpectedEvidenceLane = expected[index];
@@ -1698,7 +1777,8 @@ machine check_roster_lanes_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // 1:1 port of validate_callable_evidence_contracts_in for one runtime contract.
@@ -1714,7 +1794,7 @@ public machine validate_contract_evidence_roster(
     all_lanes: @[EvidenceLane],
     scratch_actual: @mutable [EvidenceLane]
 ) -> u64 {
-    match |slice_ordering|::u64_slice_is_strictly_increasing(ensures_obligations) {
+    let outcome: u64 = match |slice_ordering|::u64_slice_is_strictly_increasing(ensures_obligations) {
         false -> ERR_OBLIGATION_ORDER,
         true ->
             match all_lanes.length == 0u64 && expected_lanes.length == 0u64 {
@@ -1739,7 +1819,8 @@ public machine validate_contract_evidence_roster(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // =========================================================================
@@ -1791,15 +1872,17 @@ machine atom_table_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
+    terminates by entry_count - position
+{
+    let outcome: u64 = match position == entry_count {
         true -> REFINEMENT_TABLE_MAX_ENTRIES,
         false ->
             match entries[position].source == source {
                 true -> position,
                 false -> atom_table_find_inline(entries, entry_count, source, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine atom_table_probe_slot(
@@ -1810,8 +1893,9 @@ machine atom_table_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> REFINEMENT_TABLE_SLOT_COUNT,
         false -> {
             let encoded: u64 = slots[slot_position] as u64;
@@ -1826,7 +1910,8 @@ machine atom_table_probe_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refinement_place_slot(
@@ -1836,8 +1921,9 @@ machine refinement_place_slot(
     remaining_probes: u64
 )
     requires entry_index < REFINEMENT_TABLE_MAX_ENTRIES && slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
         true -> {},
         false ->
             match slots[slot_position] == 0u16 {
@@ -1846,7 +1932,7 @@ machine refinement_place_slot(
                 },
                 false -> refinement_place_slot(slots, entry_index, (slot_position + 1u64) & REFINEMENT_TABLE_SLOT_MASK, remaining_probes - 1u64)
             }
-    }
+    };
 }
 
 machine atom_table_promote_loop(
@@ -1854,22 +1940,23 @@ machine atom_table_promote_loop(
     entry_index: u64
 )
     requires entry_index <= table.entry_count && table.entry_count <= REFINEMENT_TABLE_MAX_ENTRIES
-    terminates by table.entry_count - entry_index {
-    transition entry_index == table.entry_count {
+    terminates by table.entry_count - entry_index
+{
+    match entry_index == table.entry_count {
         true -> {},
         false -> {
             let start_slot: u64 = hash_u64_id(table.entries[entry_index].source) & REFINEMENT_TABLE_SLOT_MASK;
             refinement_place_slot(@mutable table.slots[..], entry_index, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
             atom_table_promote_loop(table, entry_index + 1u64)
         }
-    }
+    };
 }
 
 public machine atom_correspondence_table_lookup(
     table: @AtomCorrespondenceTable,
     source: u64
 ) -> u64 {
-    match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+    let outcome: u64 = match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
         true -> source,
         false ->
             match !table.promoted {
@@ -1895,7 +1982,8 @@ public machine atom_correspondence_table_lookup(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine atom_correspondence_table_insert_consistent(
@@ -1903,7 +1991,7 @@ public machine atom_correspondence_table_insert_consistent(
     source: u64,
     target: u64
 ) -> u64 {
-    match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+    let outcome: u64 = match table.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
         true -> ERR_BUFFER_OVERFLOW,
         false ->
             match !table.promoted {
@@ -1963,7 +2051,8 @@ public machine atom_correspondence_table_insert_consistent(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine retained_obligation_scan_inline(
@@ -1973,15 +2062,17 @@ machine retained_obligation_scan_inline(
     position: u64
 ) -> bool8
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
+    terminates by entry_count - position
+{
+    let outcome: bool8 = match position == entry_count {
         true -> false,
         false ->
             match entries[position] == obligation_id {
                 true -> true,
                 false -> retained_obligation_scan_inline(entries, entry_count, obligation_id, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine retained_obligation_probe_slot(
@@ -1992,8 +2083,9 @@ machine retained_obligation_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires slot_position < REFINEMENT_TABLE_SLOT_COUNT && slots.length == REFINEMENT_TABLE_SLOT_COUNT
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> REFINEMENT_TABLE_SLOT_COUNT,
         false -> {
             let encoded: u64 = slots[slot_position] as u64;
@@ -2015,7 +2107,8 @@ machine retained_obligation_probe_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retained_obligation_promote_loop(
@@ -2023,22 +2116,23 @@ machine retained_obligation_promote_loop(
     entry_index: u64
 )
     requires entry_index <= set.entry_count && set.entry_count <= REFINEMENT_TABLE_MAX_ENTRIES
-    terminates by set.entry_count - entry_index {
-    transition entry_index == set.entry_count {
+    terminates by set.entry_count - entry_index
+{
+    match entry_index == set.entry_count {
         true -> {},
         false -> {
             let start_slot: u64 = hash_u64_id(set.entries[entry_index]) & REFINEMENT_TABLE_SLOT_MASK;
             refinement_place_slot(@mutable set.slots[..], entry_index, start_slot, REFINEMENT_TABLE_SLOT_COUNT);
             retained_obligation_promote_loop(set, entry_index + 1u64)
         }
-    }
+    };
 }
 
 public machine retained_obligation_set_insert(
     set: @mutable RetainedObligationSet,
     obligation_id: u64
 ) -> bool8 {
-    match set.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
+    let outcome: bool8 = match set.entry_count > REFINEMENT_TABLE_MAX_ENTRIES {
         true -> false,
         false ->
             match !set.promoted {
@@ -2086,7 +2180,8 @@ public machine retained_obligation_set_insert(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public const REFINEMENT_SLICE_MAX_ENTRIES: u64 = 4294967294u64;
@@ -2106,14 +2201,15 @@ machine zero_u32_refinement_slots(
     index: u64
 )
     requires index <= slots.length
-    terminates by slots.length - index {
-    transition index < slots.length {
+    terminates by slots.length - index
+{
+    match index < slots.length {
         true -> {
             slots[index] = 0u32;
             zero_u32_refinement_slots(slots, index + 1u64)
         },
         false -> {}
-    }
+    };
 }
 
 machine atom_slice_find_inline(
@@ -2123,15 +2219,17 @@ machine atom_slice_find_inline(
     position: u64
 ) -> u64
     requires position <= entry_count && entry_count <= entries.length
-    terminates by entry_count - position {
-    transition position == entry_count {
+    terminates by entry_count - position
+{
+    let outcome: u64 = match position == entry_count {
         true -> entry_count,
         false ->
             match entries[position].source == source {
                 true -> position,
                 false -> atom_slice_find_inline(entries, entry_count, source, position + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 machine atom_slice_probe_slot(
@@ -2143,8 +2241,9 @@ machine atom_slice_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
             let encoded: u64 = slots[slot_position] as u64;
@@ -2165,7 +2264,8 @@ machine atom_slice_probe_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine refinement_place_slot_u32(
@@ -2175,8 +2275,9 @@ machine refinement_place_slot_u32(
     remaining_probes: u64
 )
     requires entry_index < REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    match remaining_probes == 0u64 {
         true -> {},
         false ->
             match slots[slot_position] == 0u32 {
@@ -2191,7 +2292,7 @@ machine refinement_place_slot_u32(
                     refinement_place_slot_u32(slots, entry_index, next_slot, remaining_probes - 1u64)
                 }
             }
-    }
+    };
 }
 
 machine atom_slice_promote_loop(
@@ -2201,15 +2302,16 @@ machine atom_slice_promote_loop(
     entry_index: u64
 )
     requires entry_index <= entry_count && entry_count <= entries.length && entries.length <= REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64
-    terminates by entry_count - entry_index {
-    transition entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
         true -> {},
         false -> {
             let start_slot: u64 = hash_u64_id(entries[entry_index].source) % slots.length;
             refinement_place_slot_u32(slots, entry_index, start_slot, slots.length);
             atom_slice_promote_loop(entries, entry_count, slots, entry_index + 1u64)
         }
-    }
+    };
 }
 
 public machine atom_correspondence_lookup_slice(
@@ -2219,7 +2321,7 @@ public machine atom_correspondence_lookup_slice(
     source: u64
 ) -> u64 {
     let count: u64 = header.entry_count;
-    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+    let outcome: u64 = match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> source,
         false ->
             match !header.promoted {
@@ -2249,7 +2351,8 @@ public machine atom_correspondence_lookup_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine atom_correspondence_insert_consistent_slice(
@@ -2260,7 +2363,7 @@ public machine atom_correspondence_insert_consistent_slice(
     target: u64
 ) -> u64 {
     let count: u64 = header.entry_count;
-    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+    let outcome: u64 = match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> ERR_BUFFER_OVERFLOW,
         false ->
             match !header.promoted {
@@ -2324,7 +2427,8 @@ public machine atom_correspondence_insert_consistent_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine retained_slice_probe_slot(
@@ -2336,8 +2440,9 @@ machine retained_slice_probe_slot(
     remaining_probes: u64
 ) -> u64
     requires entry_count <= entries.length && slots.length > 0u64 && slot_position < slots.length
-    terminates by remaining_probes {
-    transition remaining_probes == 0u64 {
+    terminates by remaining_probes
+{
+    let outcome: u64 = match remaining_probes == 0u64 {
         true -> slots.length,
         false -> {
             let encoded: u64 = slots[slot_position] as u64;
@@ -2358,7 +2463,8 @@ machine retained_slice_probe_slot(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine retained_slice_promote_loop(
@@ -2368,15 +2474,16 @@ machine retained_slice_promote_loop(
     entry_index: u64
 )
     requires entry_index <= entry_count && entry_count <= entries.length && entries.length <= REFINEMENT_SLICE_MAX_ENTRIES && slots.length > 0u64
-    terminates by entry_count - entry_index {
-    transition entry_index == entry_count {
+    terminates by entry_count - entry_index
+{
+    match entry_index == entry_count {
         true -> {},
         false -> {
             let start_slot: u64 = hash_u64_id(entries[entry_index]) % slots.length;
             refinement_place_slot_u32(slots, entry_index, start_slot, slots.length);
             retained_slice_promote_loop(entries, entry_count, slots, entry_index + 1u64)
         }
-    }
+    };
 }
 
 public machine retained_obligation_contains_slice(
@@ -2386,7 +2493,7 @@ public machine retained_obligation_contains_slice(
     obligation_id: u64
 ) -> bool8 {
     let count: u64 = header.entry_count;
-    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+    let outcome: bool8 = match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> false,
         false ->
             match !header.promoted {
@@ -2401,7 +2508,8 @@ public machine retained_obligation_contains_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine retained_obligation_insert_slice(
@@ -2411,7 +2519,7 @@ public machine retained_obligation_insert_slice(
     obligation_id: u64
 ) -> bool8 {
     let count: u64 = header.entry_count;
-    match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
+    let outcome: bool8 = match count > entries.length || entries.length > REFINEMENT_SLICE_MAX_ENTRIES {
         true -> false,
         false ->
             match !header.promoted {
@@ -2463,5 +2571,6 @@ public machine retained_obligation_insert_slice(
                         }
                     }
             }
-    }
+    };
+    outcome
 }

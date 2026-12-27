@@ -15,9 +15,10 @@ machine demand_sift_down(
     root_index: u64
 )
     requires heap_count <= rows.length && root_index < heap_count
-    terminates by heap_count - root_index {
+    terminates by heap_count - root_index
+{
     let tail_count: u64 = heap_count - root_index;
-    transition tail_count > root_index + 1u64 {
+    match tail_count > root_index + 1u64 {
         true -> {
             let rem_after_left: u64 = tail_count - (root_index + 1u64);
             let left_child: u64 = heap_count - rem_after_left;
@@ -42,7 +43,7 @@ machine demand_sift_down(
             }
         },
         false -> {}
-    }
+    };
 }
 
 machine demand_build_heap(
@@ -51,15 +52,16 @@ machine demand_build_heap(
     cursor: u64
 )
     requires heap_count <= rows.length && cursor <= heap_count
-    terminates by cursor {
-    transition cursor > 0u64 {
+    terminates by cursor
+{
+    match cursor > 0u64 {
         true -> {
             let next_root: u64 = cursor - 1u64;
             demand_sift_down(rows, heap_count, next_root);
             demand_build_heap(rows, heap_count, next_root)
         },
         false -> {}
-    }
+    };
 }
 
 machine demand_drain_heap(
@@ -67,8 +69,9 @@ machine demand_drain_heap(
     remaining: u64
 )
     requires remaining <= rows.length
-    terminates by remaining {
-    transition remaining > 1u64 {
+    terminates by remaining
+{
+    match remaining > 1u64 {
         true -> {
             let last_index: u64 = remaining - 1u64;
             let max_row: |app|::BoundaryApplicationDemand = rows[0u64];
@@ -78,7 +81,7 @@ machine demand_drain_heap(
             demand_drain_heap(rows, last_index)
         },
         false -> {}
-    }
+    };
 }
 
 machine copy_sorted_step(
@@ -90,14 +93,15 @@ machine copy_sorted_step(
     requires demand_index <= length
     requires length <= input.length
     requires length <= output.length
-    terminates by length - demand_index {
-    transition demand_index < length {
+    terminates by length - demand_index
+{
+    match demand_index < length {
         true -> {
             output[demand_index] = input[demand_index];
             copy_sorted_step(input, demand_index + 1u64, length, output)
         },
         false -> {}
-    }
+    };
 }
 
 // Mirrors `TerminalBoundaryApplicationDemands::new` into a caller-provided slice without the 16-row cap.
@@ -109,8 +113,9 @@ public machine build_scoped_demands_into(
     length: u64,
     output: @mutable [|app|::BoundaryApplicationDemand]
 ) -> ScopedDemandsHeader
-    requires length <= input.length {
-    transition length <= output.length {
+    requires length <= input.length
+{
+    let outcome: ScopedDemandsHeader = match length <= output.length {
         false -> ScopedDemandsHeader {
                 ok: false,
                 terminal_psi_lo: terminal_psi_lo,
@@ -142,7 +147,8 @@ public machine build_scoped_demands_into(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_header_for_terminal(

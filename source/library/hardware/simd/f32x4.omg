@@ -75,7 +75,8 @@ public machine fma(
     right: @|simd|::Lanes<f32, 4>,
     count: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     mutable values: [f32; 4];
     vfmaddps(@write values, left, right, count);
     |simd|::Lanes { values: values }
@@ -87,7 +88,8 @@ asm machine vfmaddps(
     right: @|simd|::Lanes<f32, 4>,
     third: @|simd|::Lanes<f32, 4>
 )
-    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma) {
+    crashes? Trap |x86|::cpu_supports(|x86|::Feature::Sse2) && !|x86|::cpu_supports(|x86|::Feature::Fma)
+{
     vfmaddps $destination, left.values, right.values, third.values;
     ret;
 }
@@ -120,7 +122,8 @@ public machine from_le_bytes(
     source: @[u8],
     offset: u64
 ) -> |simd|::Lanes<f32, 4>
-    requires source.length >= 16u64 && offset <= source.length - 16u64 {
+    requires source.length >= 16u64 && offset <= source.length - 16u64
+{
     let raw: @[u8; 16] = @source[offset..(offset + 16u64)] as @[u8; 16];
     load_le_bytes_array(raw)
 }
@@ -130,7 +133,8 @@ public machine store_le_bytes(
     offset: u64,
     value: @|simd|::Lanes<f32, 4>
 )
-    requires destination.length >= 16u64 && offset <= destination.length - 16u64 {
+    requires destination.length >= 16u64 && offset <= destination.length - 16u64
+{
     let raw: @mutable [u8; 16] = @mutable destination[offset..(offset + 16u64)] as @mutable [u8; 16];
     mutable encoded: [u8; 16];
     vstore_le_f32x4(@write encoded, value);
@@ -414,7 +418,7 @@ public machine rotate_elements_left(
     input: @|simd|::Lanes<f32, 4>,
     count: u64
 ) -> |simd|::Lanes<f32, 4> {
-    match count & 3u64 {
+    transition count & 3u64 {
         0u64 -> shuffle_const::<228u64>(input),
         1u64 -> shuffle_const::<57u64>(input),
         2u64 -> shuffle_const::<78u64>(input),
@@ -426,7 +430,7 @@ public machine rotate_elements_right(
     input: @|simd|::Lanes<f32, 4>,
     count: u64
 ) -> |simd|::Lanes<f32, 4> {
-    match count & 3u64 {
+    transition count & 3u64 {
         0u64 -> shuffle_const::<228u64>(input),
         1u64 -> shuffle_const::<147u64>(input),
         2u64 -> shuffle_const::<78u64>(input),
@@ -486,7 +490,8 @@ asm machine hmax_f32x4(
 public machine shuffle_const<const Control: u64>(
     input: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    requires Control < 256u64 {
+    requires Control < 256u64
+{
     mutable out: [f32; 4];
     vpshufd_f32x4::<Control>(@write out, input);
     |simd|::Lanes { values: out }
@@ -496,7 +501,8 @@ asm machine vpshufd_f32x4<const Control: u64>(
     destination: @write [f32; 4],
     left: @|simd|::Lanes<f32, 4>
 )
-    requires Control < 256u64 {
+    requires Control < 256u64
+{
     vpshufd_f32x4 $destination, left.values, Control;
     ret;
 }
@@ -512,7 +518,8 @@ public machine reverse(
 public machine splat_lane<const Lane: u64>(
     input: @|simd|::Lanes<f32, 4>
 ) -> |simd|::Lanes<f32, 4>
-    requires Lane < 4u64 {
+    requires Lane < 4u64
+{
     transition Lane {
         0u64 -> shuffle_const::<0u64>(input),
         1u64 -> shuffle_const::<85u64>(input),

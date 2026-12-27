@@ -69,7 +69,7 @@ public data BinderCheckResult [copy] {
 public machine validate_declared_satisfies_edge(
     spec: SatisfiesEdgeSpec
 ) -> u64 {
-    match !spec.span_non_empty {
+    let outcome: u64 = match !spec.span_non_empty {
         true -> MC_OK,
         false ->
             match spec.edge_count == 0u64 {
@@ -108,7 +108,8 @@ public machine validate_declared_satisfies_edge(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 // Single-pass scan over authored contracts to decide whether to inherit requires/ensures.
@@ -119,8 +120,9 @@ public machine scan_authored_contracts_loop(
     has_ens: bool8
 ) -> AuthoredContractFlags
     requires index <= clauses.length
-    terminates by clauses.length - index {
-    match index >= clauses.length || (has_req && has_ens) {
+    terminates by clauses.length - index
+{
+    let outcome: AuthoredContractFlags = match index >= clauses.length || (has_req && has_ens) {
         true -> AuthoredContractFlags { inherit_requires: !has_req, inherit_ensures: !has_ens },
         false -> {
             let count: ContractClauseRow = clauses[index];
@@ -128,13 +130,14 @@ public machine scan_authored_contracts_loop(
             let next_ens: bool8 = has_ens || (count.kind == CLAUSE_ENSURES && count.has_keyword_span);
             scan_authored_contracts_loop(clauses, index + 1u64, next_req, next_ens)
         }
-    }
+    };
+    outcome
 }
 
 public machine scan_authored_contracts(
     clauses: @[ContractClauseRow]
 ) -> AuthoredContractFlags {
-    match clauses.length == 0u64 {
+    transition clauses.length == 0u64 {
         true -> AuthoredContractFlags { inherit_requires: true, inherit_ensures: true },
         false -> scan_authored_contracts_loop(clauses, 0u64, false, false)
     }
@@ -148,15 +151,17 @@ public machine slice_contains_u64_loop(
 ) -> bool8
     requires count <= items.length
     requires index <= count
-    terminates by count - index {
-    match index >= count {
+    terminates by count - index
+{
+    let outcome: bool8 = match index >= count {
         true -> false,
         false ->
             match items[index] == needle {
                 true -> true,
                 false -> slice_contains_u64_loop(items, count, needle, index + 1u64)
             }
-    }
+    };
+    outcome
 }
 
 public machine merge_inherited_ensures_loop(
@@ -168,8 +173,9 @@ public machine merge_inherited_ensures_loop(
     requires index <= inherited.length
     requires count <= out.length
     terminates by inherited.length - index
-    ensures result <= out.length {
-    match index >= inherited.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match index >= inherited.length {
         true -> count,
         false -> {
             let clause: u64 = inherited[index];
@@ -181,7 +187,8 @@ public machine merge_inherited_ensures_loop(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_value_binder_correspondence_loop(
@@ -191,8 +198,9 @@ public machine check_value_binder_correspondence_loop(
 ) -> BinderCheckResult
     requires required.length == params.length
     requires index <= required.length
-    terminates by required.length - index {
-    match index >= required.length {
+    terminates by required.length - index
+{
+    let outcome: BinderCheckResult = match index >= required.length {
         true -> BinderCheckResult { status: MC_OK, count: required.length },
         false -> {
             let req: RequiredBinderSpec = required[index];
@@ -206,14 +214,15 @@ public machine check_value_binder_correspondence_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine check_value_binder_correspondence(
     required: @[RequiredBinderSpec],
     params: @[ReqParamRow]
 ) -> BinderCheckResult {
-    match required.length != params.length {
+    transition required.length != params.length {
         true -> BinderCheckResult { status: MC_REJECTED, count: 0u64 },
         false -> check_value_binder_correspondence_loop(required, params, 0u64)
     }
@@ -230,8 +239,9 @@ public machine filter_requirement_value_sources_loop(
     requires index <= params.length
     requires count <= out_symbols.length
     terminates by params.length - index
-    ensures result.count <= out_symbols.length {
-    match index >= params.length {
+    ensures result.count <= out_symbols.length
+{
+    let outcome: BinderCheckResult = match index >= params.length {
         true -> BinderCheckResult { status: MC_OK, count: count },
         false -> {
             let parameter: ReqParamRow = params[index];
@@ -267,5 +277,6 @@ public machine filter_requirement_value_sources_loop(
                     }
             }
         }
-    }
+    };
+    outcome
 }

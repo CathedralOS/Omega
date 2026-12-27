@@ -11,7 +11,8 @@ machine check(
     condition: bool8
 )
     crashes? Trap
-    ensures condition {
+    ensures condition
+{
     transition condition {
         true -> {},
         false -> {
@@ -22,7 +23,8 @@ machine check(
 
 public machine test_root_operands_resolve_in_their_own_programs()
     satisfies RootBindingTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     binding("machine f(b: u64) { Build::bind(b, linux_x86_64::ProgramEntry, main); }", |symbols|::CALL_ROOT_PATH, 0);
     binding("machine f(b: u64) { Build :: bind(b, |product|::slot, |app|::main); }", |symbols|::CALL_ROOT_PATH, 0);
     binding("machine f(b: u64, e: u32) { Build::bind(b, Slot, e); }", |symbols|::CALL_ROOT_DESCRIPTION, 0);
@@ -35,7 +37,11 @@ public machine test_root_operands_resolve_in_their_own_programs()
     binding("trait Build { machine bind(x: u64); } machine f(b: u64) { Build::bind(b); }", 0, 0);
     binding("trait Writer { machine bind(x: u64); } machine f<const Build: Writer>(b: u64) { Build::bind(b); }", 0, 0);
     binding("machine f<const Build: u64>(b: u64) { Build::bind(b, Slot, main); }", |symbols|::CALL_ROOT_PATH, 0);
-    binding("machine f(b: u64, c: u64) -> u64 { match c { _ -> { Build::bind(b, Slot, main); 0 } } }", 0, |symbols|::REFUSAL_INVALID_ROOT_BINDING);
+    binding(
+        "machine f(b: u64, c: u64) -> u64 { let selected_output: u64 = match c { _ -> { Build::bind(b, Slot, main); 0 } }; selected_output }",
+        0,
+        |symbols|::REFUSAL_INVALID_ROOT_BINDING
+    );
 }
 
 machine binding(
@@ -43,41 +49,46 @@ machine binding(
     expected: u8,
     refusal: u8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     match |syntax|::parsed_text_create() {
-        |syntax|::ParsedTextCreateOutcome::Failed -> { crash Trap; },
+        |syntax|::ParsedTextCreateOutcome::Failed -> {
+            crash Trap;
+        },
         |syntax|::ParsedTextCreateOutcome::Ok { parsed as page_init } -> {
             mutable page: |syntax|::ParsedText = move page_init;
-    match |symbols|::resolved_syntax_side_table_create() {
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> { crash Trap; },
-        |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
-            mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
-    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
-    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
-    check(resolved.refusal.kind == refusal);
-    match refusal == |symbols|::REFUSAL_INVALID_ROOT_BINDING {
-        true -> {
-            let start: u64 = resolved.refusal.span_start;
-            let end: u64 = resolved.refusal.span_end;
-            check(start < end);
-            check(end <= source.length);
-            check((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
-        },
-        false -> {}
-    };
-    match refusal == 0 {
-        true -> {
-            let count: u64 = page.roots.tables.expressions.count;
-            check(count > 0);
-            check(count <= resolved.call_routes.length);
-            check(|symbols|::call_routes_get(@resolved, count - 1).kind == expected);
-        },
-        false -> {}
-    };
-            |syntax|::parsed_text_release(move page);
-            |symbols|::resolved_syntax_side_table_release(move resolved);
-        }
-    };
+            match |symbols|::resolved_syntax_side_table_create() {
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Failed -> {
+                    crash Trap;
+                },
+                |symbols|::ResolvedSyntaxSideTableCreateOutcome::Ok { resolved as resolved_init } -> {
+                    mutable resolved: |symbols|::ResolvedSyntaxSideTable = move resolved_init;
+                    check(|syntax|::parse_text(source, @mutable page) in |syntax|::ParseResult::Complete);
+                    |resolver|::resolve_parsed_file(source, @page.roots, @mutable resolved);
+                    check(resolved.refusal.kind == refusal);
+                    match refusal == |symbols|::REFUSAL_INVALID_ROOT_BINDING {
+                        true -> {
+                            let start: u64 = resolved.refusal.span_start;
+                            let end: u64 = resolved.refusal.span_end;
+                            check(start < end);
+                            check(end <= source.length);
+                            check((source[start] == 98 && end - start == 4) || (source[start] == 48 && end - start == 1));
+                        },
+                        false -> {}
+                    };
+                    match refusal == 0 {
+                        true -> {
+                            let count: u64 = page.roots.tables.expressions.count;
+                            check(count > 0);
+                            check(count <= resolved.call_routes.length);
+                            check(|symbols|::call_routes_get(@resolved, count - 1).kind == expected);
+                        },
+                        false -> {}
+                    };
+                    |syntax|::parsed_text_release(move page);
+                    |symbols|::resolved_syntax_side_table_release(move resolved);
+                }
+            };
         }
     };
 }

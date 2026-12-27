@@ -125,17 +125,18 @@ public data CallGraphCreateOutcome {
 
 machine sparse_callee_create(
 ) -> SparseCalleeCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SparseCalleeCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseCalleeCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseCalleeCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as keys } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move keys);
                             |dyn|::release::<u32>(move buckets);
@@ -155,13 +156,15 @@ machine sparse_callee_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_callee_release(
     table: SparseCalleeTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { count as _, overflowed as _, buckets, keys, values } = move table;
     |dyn|::release::<u32>(move values);
     |dyn|::release::<u32>(move keys);
@@ -170,24 +173,25 @@ machine sparse_callee_release(
 
 machine sparse_tail_caller_create(
 ) -> SparseTailCallerCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SparseTailCallerCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseTailCallerCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseTailCallerCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as keys } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move keys);
                             |dyn|::release::<u32>(move buckets);
                             SparseTailCallerCreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as values } -> {
-                            transition |dyn|::allocate::<u32>(0u64) {
+                            match |dyn|::allocate::<u32>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move values);
                                     |dyn|::release::<u32>(move keys);
@@ -211,13 +215,15 @@ machine sparse_tail_caller_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_tail_caller_release(
     table: SparseTailCallerTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { count as _, overflowed as _, buckets, keys, values, callees } = move table;
     |dyn|::release::<u32>(move callees);
     |dyn|::release::<u32>(move values);
@@ -227,17 +233,18 @@ machine sparse_tail_caller_release(
 
 machine sparse_block_call_head_create(
 ) -> SparseBlockCallHeadCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: SparseBlockCallHeadCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> SparseBlockCallHeadCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as buckets } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move buckets);
                     SparseBlockCallHeadCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as keys } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move keys);
                             |dyn|::release::<u32>(move buckets);
@@ -257,13 +264,15 @@ machine sparse_block_call_head_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine sparse_block_call_head_release(
     table: SparseBlockCallHeadTable
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { count as _, overflowed as _, buckets, keys, values } = move table;
     |dyn|::release::<u32>(move values);
     |dyn|::release::<u32>(move keys);
@@ -272,24 +281,25 @@ machine sparse_block_call_head_release(
 
 machine cg_buffers_a_create(
 ) -> CallGraphBuffersACreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CallGraphBuffersACreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> CallGraphBuffersACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as stores } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move stores);
                     CallGraphBuffersACreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as block_call_callee } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move block_call_callee);
                             |dyn|::release::<u32>(move stores);
                             CallGraphBuffersACreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as block_call_next } -> {
-                            transition |dyn|::allocate::<u64>(0u64) {
+                            match |dyn|::allocate::<u64>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move block_call_next);
                                     |dyn|::release::<u32>(move block_call_callee);
@@ -311,13 +321,15 @@ machine cg_buffers_a_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine cg_buffers_a_release(
     part: CallGraphBuffersA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { stores, block_call_callee, block_call_next, component } = move part;
     |dyn|::release::<u64>(move component);
     |dyn|::release::<u32>(move block_call_next);
@@ -327,24 +339,25 @@ machine cg_buffers_a_release(
 
 machine cg_buffers_b_create(
 ) -> CallGraphBuffersBCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate::<u32>(0u64) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CallGraphBuffersBCreate = match |dyn|::allocate::<u32>(0u64) {
         |dyn|::CreateOutcome::Failed -> CallGraphBuffersBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as head } -> {
-            transition |dyn|::allocate::<u32>(0u64) {
+            match |dyn|::allocate::<u32>(0u64) {
                 |dyn|::CreateOutcome::Failed -> {
                     |dyn|::release::<u32>(move head);
                     CallGraphBuffersBCreate::Failed
                 },
                 |dyn|::CreateOutcome::Ok { buffer as edge_by_callee } -> {
-                    transition |dyn|::allocate::<u32>(0u64) {
+                    match |dyn|::allocate::<u32>(0u64) {
                         |dyn|::CreateOutcome::Failed -> {
                             |dyn|::release::<u32>(move edge_by_callee);
                             |dyn|::release::<u32>(move head);
                             CallGraphBuffersBCreate::Failed
                         },
                         |dyn|::CreateOutcome::Ok { buffer as edge_next } -> {
-                            transition |dyn|::allocate::<u8>(0u64) {
+                            match |dyn|::allocate::<u8>(0u64) {
                                 |dyn|::CreateOutcome::Failed -> {
                                     |dyn|::release::<u32>(move edge_next);
                                     |dyn|::release::<u32>(move edge_by_callee);
@@ -366,29 +379,31 @@ machine cg_buffers_b_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine call_graph_create(
 ) -> CallGraphCreateOutcome
-    reaches |vm|::OsPageMemory {
-    transition sparse_callee_create() {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: CallGraphCreateOutcome = match sparse_callee_create() {
         SparseCalleeCreate::Failed -> CallGraphCreateOutcome::Failed,
         SparseCalleeCreate::Ok { table as callees } -> {
-            transition sparse_tail_caller_create() {
+            match sparse_tail_caller_create() {
                 SparseTailCallerCreate::Failed -> {
                     sparse_callee_release(move callees);
                     CallGraphCreateOutcome::Failed
                 },
                 SparseTailCallerCreate::Ok { table as tail_callers } -> {
-                    transition sparse_block_call_head_create() {
+                    match sparse_block_call_head_create() {
                         SparseBlockCallHeadCreate::Failed -> {
                             sparse_tail_caller_release(move tail_callers);
                             sparse_callee_release(move callees);
                             CallGraphCreateOutcome::Failed
                         },
                         SparseBlockCallHeadCreate::Ok { table as block_call_heads } -> {
-                            transition cg_buffers_a_create() {
+                            match cg_buffers_a_create() {
                                 CallGraphBuffersACreate::Failed -> {
                                     sparse_block_call_head_release(move block_call_heads);
                                     sparse_tail_caller_release(move tail_callers);
@@ -396,7 +411,7 @@ public machine call_graph_create(
                                     CallGraphCreateOutcome::Failed
                                 },
                                 CallGraphBuffersACreate::Ok { part as part_a } -> {
-                                    transition cg_buffers_b_create() {
+                                    match cg_buffers_b_create() {
                                         CallGraphBuffersBCreate::Failed -> {
                                             cg_buffers_a_release(move part_a);
                                             sparse_block_call_head_release(move block_call_heads);
@@ -436,13 +451,15 @@ public machine call_graph_create(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine call_graph_release(
     graph: CallGraph
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let {
         stores,
         callees,
@@ -479,7 +496,8 @@ machine cg_next_pow2(
     current: u64,
     steps: u64
 ) -> u64
-    terminates by steps {
+    terminates by steps
+{
     transition steps == 0u64 || current >= target || current >= 1073741824u64 {
         true -> current,
         false -> cg_next_pow2(target, current *| 2u64, steps - 1u64)
@@ -493,7 +511,8 @@ public machine call_graph_prepare(
     inst_count: u64,
     local_count: u64
 ) -> bool8
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let callee_cap: u64 = match inst_count > 16u64 {
         true -> inst_count,
         false -> 16u64
@@ -535,7 +554,7 @@ public machine block_call_callee_at(
     slot: u64
 ) -> u32 {
     let items: @[u32] = |dyn|::as_slice::<u32>(@graph.block_call_callee);
-    match slot < items.length {
+    transition slot < items.length {
         true -> items[slot],
         false -> 0u32
     }
@@ -546,7 +565,7 @@ public machine block_call_next_at(
     slot: u64
 ) -> u32 {
     let items: @[u32] = |dyn|::as_slice::<u32>(@graph.block_call_next);
-    match slot < items.length {
+    transition slot < items.length {
         true -> items[slot],
         false -> 0u32
     }
@@ -557,7 +576,7 @@ machine cg_head_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@graph.head);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -574,7 +593,7 @@ machine cg_set_head(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine cg_edge_by_callee_at(
@@ -582,7 +601,7 @@ machine cg_edge_by_callee_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@graph.edge_by_callee);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -599,7 +618,7 @@ machine cg_set_edge_by_callee(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine cg_edge_next_at(
@@ -607,7 +626,7 @@ machine cg_edge_next_at(
     slot: u64
 ) -> u32 {
     let s: @[u32] = |dyn|::as_slice::<u32>(@graph.edge_next);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u32
     }
@@ -624,7 +643,7 @@ machine cg_set_edge_next(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine cg_edge_kind_at(
@@ -632,7 +651,7 @@ machine cg_edge_kind_at(
     slot: u64
 ) -> u8 {
     let s: @[u8] = |dyn|::as_slice::<u8>(@graph.edge_kind);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u8
     }
@@ -649,7 +668,7 @@ machine cg_set_edge_kind(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 public machine component_at(
@@ -664,7 +683,7 @@ machine cg_component_at(
     slot: u64
 ) -> u64 {
     let s: @[u64] = |dyn|::as_slice::<u64>(@graph.component);
-    match slot < s.length {
+    transition slot < s.length {
         true -> s[slot],
         false -> 0u64
     }
@@ -681,7 +700,7 @@ machine cg_set_block_call_callee(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 machine cg_set_block_call_next(
@@ -695,7 +714,7 @@ machine cg_set_block_call_next(
             s[slot] = v;
         },
         false -> {}
-    }
+    };
 }
 
 data Rank [copy] {
@@ -755,7 +774,7 @@ machine literal_distance_fits(
     let limit: i128 = progress.fixed_limit as i128;
     let scale: i128 = progress.rank_scale as i128;
     let offset: i128 = progress.rank_offset as i128;
-    transition {
+    let outcome: bool8 = match {
         !carrier.known || limit > carrier.maximum || scale == 0 || offset > carrier.maximum -> false,
         progress.bounded_distance -> true,
         _ -> {
@@ -765,7 +784,8 @@ machine literal_distance_fits(
             };
             range.minimum >= 0 && range.minimum <= range.maximum && range.maximum <= limit && limit - range.minimum <= (carrier.maximum - offset) / scale
         }
-    }
+    };
+    outcome
 }
 
 machine component(
@@ -773,11 +793,12 @@ machine component(
     slot: u64,
     index: u64
 ) -> |ir|::RankingComponent
-    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
     let row: |ir|::MachineProgress = |ir|::progress_at(program, slot);
     let start: u64 = row.rank_start as u64;
     let end: u64 = start + (row.rank_count as u64);
-    match index < row.rank_count as u64 && end <= program.rank_component_count as u64 && end <= program.rank_components.length && start +| index < program.rank_components.length {
+    transition index < row.rank_count as u64 && end <= program.rank_component_count as u64 && end <= program.rank_components.length && start +| index < program.rank_components.length {
         true -> |ir|::rank_components_at(program, start +| index),
         false -> |ir|::RankingComponent { .. }
     }
@@ -789,12 +810,13 @@ machine rank(
     slot: u64,
     index: u64
 ) -> Rank
-    requires slot < |ir|::MAX_LOWERED_MACHINES {
+    requires slot < |ir|::MAX_LOWERED_MACHINES
+{
     let prog: |ir|::RankingComponent = component(program, slot, index);
     let id: u64 = prog.rank_local as u64;
     let owner: |ir|::LoweredMachine = |ir|::machines_at(program, slot);
     let start: u64 = owner.param_start as u64;
-    transition {
+    let outcome: Rank = match {
         id <= start || id > program.locals.length || id > program.local_count as u64 || id - start > owner.param_count as u64 -> Rank { .. },
         prog.rank_upper_path.field != 0 && (prog.rank_upper_local == 0 || prog.rank_upper_is_length || prog.fixed_limit != 0 || prog.rank_scale != 1 || prog.rank_offset != 0) ->
             Rank { .. },
@@ -803,9 +825,9 @@ machine rank(
             let ty: u32 = local.type_id as u32;
             let is_unsigned_scalar: bool8 = ty == |types|::TYPE_U8 || ty == |types|::TYPE_U16 || ty == |types|::TYPE_U32 || ty == |types|::TYPE_U64;
             let upper_id: u64 = prog.rank_upper_local as u64;
-            transition prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 {
+            match prog.bounded_distance || prog.fixed_limit != 0 || upper_id != 0u64 {
                 true -> {
-                    transition {
+                    match {
                         !local.is_param || local.is_mutable || !is_unsigned_scalar || prog.rank_scale == 0u64 -> Rank { .. },
                         prog.bounded_distance && (prog.rank_scale != 1 || prog.rank_offset != 0) -> Rank { .. },
                         prog.fixed_limit > 0 && (upper_id != 0 || prog.rank_upper_is_length || !literal_distance_fits(facts, local, |ir|::local_entry_range_at(program, id - 1u64), prog)) ->
@@ -870,7 +892,7 @@ machine rank(
                 false -> {
                     let kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, ty));
                     let length: bool8 = kind == |types|::TY_KIND_SLICE || kind == |types|::TY_KIND_ARRAY;
-                    transition local.is_param && !local.is_mutable && (length || is_unsigned_scalar) {
+                    match local.is_param && !local.is_mutable && (length || is_unsigned_scalar) {
                         true -> Rank {
                                 local: id as u32,
                                 parameter: (id - 1) - start,
@@ -883,7 +905,8 @@ machine rank(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine reads_rank(
@@ -916,13 +939,14 @@ machine compare_length(
 ) -> Comparison {
     let base: u64 = value.arg_a as u64;
     let start: u64 = value.arg_b as u64;
-    transition {
+    let outcome: Comparison = match {
         value.op != |ir|::OP_COLLECTION_WINDOW || base == 0 || base > program.insts.length -> Comparison::Unknown,
         !reads_rank(|ir|::insts_at(program, base - 1), source) -> Comparison::Unknown,
         start > 0 && start <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, start - 1) && |checked|::value_range_at(verdict, start - 1).minimum > 0 ->
             Comparison::Decreasing,
         _ -> Comparison::NonIncreasing
-    }
+    };
+    outcome
 }
 
 // Record defining stores for one machine while its blocks are hot in L2,
@@ -934,7 +958,8 @@ public machine record_machine_stores(
     block_start: u64,
     block_count: u64
 )
-    requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start {
+    requires block_start <= 4294967294u64 && block_count <= 4294967294u64 - block_start
+{
     scan_blocks(program, |dyn|::as_mut_slice::<u32>(@mutable graph.stores), block_start, block_start + block_count);
 
     machine scan_blocks(
@@ -944,7 +969,8 @@ public machine record_machine_stores(
         block_end: u64
     )
         requires block_slot <= block_end && block_end <= 4294967294u64
-        terminates by block_end - block_slot {
+        terminates by block_end - block_slot
+    {
         match block_slot < block_end {
             true -> {
                 let block: |ir|::LoweredBlock = |ir|::blocks_at(program, block_slot);
@@ -960,7 +986,7 @@ public machine record_machine_stores(
                 scan_blocks(program, stores, block_slot + 1u64, block_end)
             },
             false -> {}
-        }
+        };
     }
 
     machine scan_insts(
@@ -970,7 +996,8 @@ public machine record_machine_stores(
         inst_end: u64
     )
         requires inst_slot <= inst_end && inst_end <= |ir|::MAX_LOWERED_INSTS
-        terminates by inst_end - inst_slot {
+        terminates by inst_end - inst_slot
+    {
         match inst_slot < inst_end {
             true -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, inst_slot);
@@ -987,7 +1014,7 @@ public machine record_machine_stores(
                 scan_insts(program, stores, inst_slot + 1u64, inst_end)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -1008,13 +1035,14 @@ machine producer(
     stores: @[u32],
     id: u64
 ) -> u64
-    terminates by id {
-    transition {
+    terminates by id
+{
+    let outcome: u64 = match {
         id == 0 || id > program.insts.length || id >(program.inst_count as u64) -> 0,
         _ -> {
             let value: |ir|::LoweredInst = |ir|::insts_at(program, id - 1);
             let local: u64 = value.arg_a as u64;
-            transition {
+            match {
                 value.op != |ir|::OP_LOAD_LOCAL -> id,
                 local == 0 || local > program.locals.length || local > stores.length || local >(program.local_count as u64) -> 0,
                 |ir|::locals_at(program, local - 1).type_id != value.type_id -> 0,
@@ -1022,14 +1050,15 @@ machine producer(
                 |ir|::locals_at(program, local - 1).is_mutable -> 0,
                 _ -> {
                     let source: u64 = initializer(program, stores[local - 1] as u64, id, value.type_id as u32);
-                    transition {
+                    match {
                         source == 0 || source >= id || |ir|::insts_at(program, source - 1).type_id != value.type_id -> 0,
                         _ -> producer(program, stores, source)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine initializer(
         program: @|ir|::LoweredProgram,
@@ -1037,7 +1066,7 @@ machine producer(
         load: u64,
         ty: u32
     ) -> u64 {
-        transition {
+        let outcome: u64 = match {
             store == 0 || store >= load || store > program.insts.length -> 0,
             _ -> {
                 let inst: |ir|::LoweredInst = |ir|::insts_at(program, store - 1);
@@ -1047,7 +1076,8 @@ machine producer(
                     false -> 0
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1074,12 +1104,12 @@ machine is_midpoint_of_rank(
     fixed: bool8
 ) -> bool8 {
     let slot: u64 = expr_id -| 1u64;
-    transition expr_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= |checked|::exact_arithmetic_proved_len(verdict)
+    let outcome: bool8 = match expr_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= |checked|::exact_arithmetic_proved_len(verdict)
             || !|checked|::exact_arithmetic_proved_at(verdict, slot) {
         true -> false,
         false -> {
             let add_inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition add_inst.op != |ir|::OP_ADD || add_inst.imm_u64 != 0u64 || add_inst.type_id != source.carrier {
+            match add_inst.op != |ir|::OP_ADD || add_inst.imm_u64 != 0u64 || add_inst.type_id != source.carrier {
                 true -> false,
                 false -> {
                     let left_id: u64 = immutable_producer(graph, program, add_inst.arg_a as u64);
@@ -1095,14 +1125,16 @@ machine is_midpoint_of_rank(
                         _ -> 0u64
                     };
                     let div_slot: u64 = div_id -| 1u64;
-                    transition div_id == 0u64 || div_slot >= program.insts.length || div_slot >= |checked|::exact_arithmetic_proved_len(verdict)
-                            || !|checked|::exact_arithmetic_proved_at(verdict, div_slot) {
+                    match div_id == 0u64 || div_slot >= program.insts.length || div_slot >= |checked|::exact_arithmetic_proved_len(verdict) || !|checked|::exact_arithmetic_proved_at(
+                            verdict,
+                            div_slot
+                        ) {
                         true -> false,
                         false -> {
                             let div_inst: |ir|::LoweredInst = |ir|::insts_at(program, div_slot);
                             let sub_id: u64 = immutable_producer(graph, program, div_inst.arg_a as u64);
                             let sub_slot: u64 = sub_id -| 1u64;
-                            transition !divides_by_at_least_two(verdict, div_inst, source.carrier) || sub_id == 0u64 || sub_slot >= program.insts.length
+                            match !divides_by_at_least_two(verdict, div_inst, source.carrier) || sub_id == 0u64 || sub_slot >= program.insts.length
                                     || sub_slot >= |checked|::exact_arithmetic_proved_len(verdict) || !|checked|::exact_arithmetic_proved_at(verdict, sub_slot) {
                                 true -> false,
                                 false -> {
@@ -1124,7 +1156,8 @@ machine is_midpoint_of_rank(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A wrapping increment can witness an ordinary increase only when
@@ -1136,7 +1169,7 @@ machine increasing_add(
 ) -> bool8 {
     let left: u64 = value.arg_a as u64;
     let right: u64 = value.arg_b as u64;
-    transition {
+    let outcome: bool8 = match {
         value.op != |ir|::OP_ADD -> false,
         value.imm_u64 == 0 -> slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, slot),
         value.imm_u64 != 1 || value.type_id != |types|::TYPE_U64 -> false,
@@ -1148,7 +1181,8 @@ machine increasing_add(
             a.known && b.known && a.minimum >= 0 && b.minimum >= 0 && a.minimum <= a.maximum && b.minimum <= b.maximum && b.maximum <= 18446744073709551615i128
                 && a.maximum <= 18446744073709551615i128 - b.maximum
         }
-    }
+    };
+    outcome
 }
 
 machine decreasing_upper_sub(
@@ -1159,7 +1193,7 @@ machine decreasing_upper_sub(
     upper_id: u64
 ) -> bool8 {
     let slot: u64 = upper_id -| 1u64;
-    transition upper_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= |checked|::exact_arithmetic_proved_len(verdict)
+    let outcome: bool8 = match upper_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= |checked|::exact_arithmetic_proved_len(verdict)
             || !|checked|::exact_arithmetic_proved_at(verdict, slot) {
         true -> false,
         false -> {
@@ -1175,7 +1209,8 @@ machine decreasing_upper_sub(
             inst.op == |ir|::OP_SUB && inst.imm_u64 == 0u64 && inst.type_id == source.carrier && left_prod > 0u64 && left_prod <= program.insts.length
                 && reads_upper(|ir|::insts_at(program, left_prod - 1u64), source) && positive_step
         }
-    }
+    };
+    outcome
 }
 
 machine non_increasing_from_rank(
@@ -1186,14 +1221,15 @@ machine non_increasing_from_rank(
     value_id: u64,
     depth: u64
 ) -> bool8
-    terminates by depth {
+    terminates by depth
+{
     let prod: u64 = immutable_producer(graph, program, value_id);
     let slot: u64 = prod -| 1u64;
-    transition prod == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+    let outcome: bool8 = match prod == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
         true -> false,
         false -> {
             let inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
-            transition {
+            match {
                 reads_rank(inst, source) -> true,
                 depth == 0u64 -> false,
                 inst.op == |ir|::OP_SUB && inst.type_id == source.carrier && (inst.imm_u64 == 2u64 || (inst.imm_u64 == 0u64 && slot < |checked|::exact_arithmetic_proved_len(verdict) && |checked|::exact_arithmetic_proved_at(verdict, slot))) ->
@@ -1201,7 +1237,8 @@ machine non_increasing_from_rank(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine compare_affine_difference(
@@ -1215,7 +1252,7 @@ machine compare_affine_difference(
     let cursor_arg: u64 = (call.arg_b as u64) +| target.parameter;
     let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
     let fixed: bool8 = source.fixed_limit != 0;
-    transition {
+    let outcome: Comparison = match {
         !|record_limits|::same_path(program, source.upper_path, target.upper_path, program.field_prefix_count as u64) || (source.upper_path.field != 0 && source.upper_carrier != target.upper_carrier) ->
             Comparison::Unknown,
         source.bounded_distance != target.bounded_distance || source.fixed_limit != target.fixed_limit || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 ->
@@ -1234,11 +1271,11 @@ machine compare_affine_difference(
                 |ir|::insts_at(program, upper_slot),
                 source
             ));
-            transition cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
+            match cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
                 true -> {
                     let value: |ir|::LoweredInst = |ir|::insts_at(program, cursor_slot);
-                    transition {
+                    match {
                         !upper_matches ->
                             match {
                                 !fixed && (source.positive_distance || midpoint_sub_positive(graph, program, verdict, source, upper_id)) && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(graph, program, verdict, source, upper_id, false) ->
@@ -1311,7 +1348,7 @@ machine compare_affine_difference(
                                         false -> 0u64
                                     }
                             };
-                            transition {
+                            match {
                                 step_min == 0u64 -> Comparison::Unknown,
                                 // Clamped distance stays zero after the endpoint.
                                 source.bounded_distance && !positive -> Comparison::NonIncreasing,
@@ -1332,7 +1369,8 @@ machine compare_affine_difference(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Use the instruction's exact subtraction proof or a separate operand
@@ -1346,7 +1384,7 @@ machine compare(
     call: |ir|::LoweredInst
 ) -> Comparison {
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
-    transition {
+    let outcome: Comparison = match {
         source.fixed_limit != 0 || target.fixed_limit != 0 || source.bounded_distance || target.bounded_distance || source.upper_local != 0 || target.upper_local != 0 ->
             compare_affine_difference(graph, program, verdict, source, target, call),
         source.local == 0 || target.local == 0 || source.length != target.length || (!source.length && source.carrier != target.carrier) || target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= program.arg_count as u64 ->
@@ -1354,13 +1392,13 @@ machine compare(
         _ -> {
             let id: u64 = immutable_producer(graph, program, |ir|::args_at(program, argument) as u64);
             let slot: u64 = id -| 1;
-            transition id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
+            match id > 0 && slot < program.insts.length && slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
                 true -> {
                     let value: |ir|::LoweredInst = |result_fields|::normal_binary(program, id, |ir|::insts_at(program, slot));
                     let left: u64 = value.arg_a as u64;
                     let right: u64 = value.arg_b as u64;
-                    transition {
+                    match {
                         reads_rank(value, source) -> Comparison::NonIncreasing,
                         source.length -> compare_length(program, verdict, source, value),
                         divides_by_at_least_two(verdict, value, source.carrier) && left > 0 && left <= program.insts.length && reads_rank(|ir|::insts_at(program, left - 1), source) && left <= |checked|::MAX_CHECKED_VALUES && |checked|::range_known_at(verdict, left - 1) && |checked|::value_range_at(verdict, left - 1).minimum > 0i128 ->
@@ -1375,7 +1413,7 @@ machine compare(
                                 verdict,
                                 right - 1
                             ) && |checked|::value_range_at(verdict, right - 1).minimum >= 1i128;
-                            transition {
+                            match {
                                 positive_exact -> Comparison::Decreasing,
                                 step.op != |ir|::OP_CONST_UINT || step.type_id != source.carrier -> Comparison::Unknown,
                                 step.imm_u64 == 0 -> Comparison::NonIncreasing,
@@ -1390,7 +1428,8 @@ machine compare(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Adds or strengthens deduplicated edge `(caller_slot -> callee_slot)` in the
@@ -1402,7 +1441,8 @@ machine add_csr_edge(
     callee_slot: u64,
     kind: u8
 )
-    requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES {
+    requires caller_slot < |ir|::MAX_LOWERED_MACHINES && callee_slot < |ir|::MAX_LOWERED_MACHINES
+{
     match (kind == EDGE_PRESERVE) {
         true -> {
             graph.has_preserving_edges = true;
@@ -1427,7 +1467,7 @@ machine add_csr_edge(
         indexed_caller == caller_slot -> indexed,
         _ -> find_edge(graph, calls, cg_head_at(graph, caller_slot) as u64, callee_slot, calls.count)
     };
-    transition {
+    match {
         caller_slot >= graph.head.length || callee_slot >= graph.edge_by_callee.length || indexed > calls.count || calls.count > calls.edges.length || calls.count > graph.edge_kind.length || calls.count > graph.edge_next.length -> {
             graph.overflowed = true;
         },
@@ -1442,7 +1482,7 @@ machine add_csr_edge(
         },
         _ -> {
             let next_slot: u64 = calls.count;
-            transition next_slot < graph.edge_kind.length && next_slot < graph.edge_next.length && next_slot < 4294967295u64 && |checked|::checked_calls_write_at(
+            match next_slot < graph.edge_kind.length && next_slot < graph.edge_next.length && next_slot < 4294967295u64 && |checked|::checked_calls_write_at(
                     calls,
                     next_slot,
                     |checked|::CheckedCall {
@@ -1467,7 +1507,7 @@ machine add_csr_edge(
                 }
             }
         }
-    }
+    };
 
     machine find_edge(
         graph: @CallGraph,
@@ -1476,17 +1516,19 @@ machine add_csr_edge(
         target: u64,
         remaining: u64
     ) -> u64
-        terminates by remaining {
-        transition edge_id == 0u64 || edge_id > calls.count || remaining == 0u64 {
+        terminates by remaining
+    {
+        let outcome: u64 = match edge_id == 0u64 || edge_id > calls.count || remaining == 0u64 {
             true -> 0u64,
             false -> {
                 let slot: u64 = edge_id - 1u64;
-                transition (|checked|::checked_call_at(calls, slot).callee_slot as u64) == target {
+                match (|checked|::checked_call_at(calls, slot).callee_slot as u64) == target {
                     true -> edge_id,
                     false -> find_edge(graph, calls, cg_edge_next_at(graph, slot) as u64, target, remaining - 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1495,7 +1537,8 @@ machine cg_hash_bucket(
     bucket_count: u64
 ) -> u64
     requires bucket_count > 0u64
-    ensures result < bucket_count {
+    ensures result < bucket_count
+{
     ((key as u64) *% 2654435761u64) % bucket_count
 }
 
@@ -1506,13 +1549,14 @@ machine cg_sparse_find(
     slot: u64,
     max_slots: u64
 ) -> u64 {
-    transition count == 0u64 || slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || count > keys.length {
+    let outcome: u64 = match count == 0u64 || slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || count > keys.length {
         true -> 0u64,
         false -> {
             let key: u32 = (slot + 1u64) as u32;
             probe(buckets, keys, count, key, cg_hash_bucket(key, buckets.length), 0u64)
         }
-    }
+    };
+    outcome
 
     machine probe(
         buckets: @[u32],
@@ -1523,22 +1567,24 @@ machine cg_sparse_find(
         steps: u64
     ) -> u64
         requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length && count <= keys.length
-        terminates by buckets.length - steps {
-        transition steps >= buckets.length {
+        terminates by buckets.length - steps
+    {
+        let outcome: u64 = match steps >= buckets.length {
             true -> 0u64,
             false -> {
                 let raw: u64 = buckets[bucket] as u64;
-                transition raw == 0u64 {
+                match raw == 0u64 {
                     true -> 0u64,
                     false -> {
-                        transition raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
+                        match raw > 0u64 && raw <= count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
                             true -> raw,
                             false -> probe(buckets, keys, count, key, (bucket +% 1u64) % buckets.length, steps + 1u64)
                         }
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1552,7 +1598,7 @@ machine cg_sparse_set(
     max_slots: u64,
     value: u32
 ) {
-    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
+    match slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
         true -> {
             $overflowed = true;
         },
@@ -1560,7 +1606,7 @@ machine cg_sparse_set(
             let key: u32 = (slot + 1u64) as u32;
             insert_probe(buckets, keys, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
         }
-    }
+    };
 
     machine insert_probe(
         buckets: @mutable [u32],
@@ -1574,20 +1620,21 @@ machine cg_sparse_set(
         steps: u64
     )
         requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length && keys.length == values.length && $count <= keys.length
-        terminates by buckets.length - steps {
-        transition steps >= buckets.length {
+        terminates by buckets.length - steps
+    {
+        match steps >= buckets.length {
             true -> {
                 $overflowed = true;
             },
             false -> {
                 let raw: u64 = buckets[bucket] as u64;
-                transition raw == 0u64 {
+                match raw == 0u64 {
                     true -> {
                         let cur: u64 = $count;
-                        transition value == 0u32 {
+                        match value == 0u32 {
                             true -> {},
                             false -> {
-                                transition cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
+                                match cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
                                     true -> {
                                         $overflowed = true;
                                     },
@@ -1602,7 +1649,7 @@ machine cg_sparse_set(
                         }
                     },
                     false -> {
-                        transition raw > 0u64 && raw <= $count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
+                        match raw > 0u64 && raw <= $count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
                             true -> {
                                 values[raw - 1u64] = value;
                             },
@@ -1611,7 +1658,7 @@ machine cg_sparse_set(
                     }
                 }
             }
-        }
+        };
     }
 }
 
@@ -1626,13 +1673,14 @@ public machine callee_at(
         slot,
         |ir|::MAX_LOWERED_INSTS
     );
-    match raw > 0u64 && raw - 1u64 < graph.callees.values.length {
+    let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.callees.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.callees.values);
             vs[raw - 1u64]
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine set_callee_at(
@@ -1680,7 +1728,7 @@ public machine set_callee_at(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 public machine tail_caller_at(
@@ -1694,13 +1742,14 @@ public machine tail_caller_at(
         slot,
         |ir|::MAX_LOWERED_BLOCKS
     );
-    match raw > 0u64 && raw - 1u64 < graph.tail_callers.values.length {
+    let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.tail_callers.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.tail_callers.values);
             vs[raw - 1u64]
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine tail_callee_at(
@@ -1714,13 +1763,14 @@ public machine tail_callee_at(
         slot,
         |ir|::MAX_LOWERED_BLOCKS
     );
-    match raw > 0u64 && raw - 1u64 < graph.tail_callers.callees.length {
+    let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.tail_callers.callees.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.tail_callers.callees);
             vs[raw - 1u64]
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 public machine block_call_head_at(
@@ -1734,13 +1784,14 @@ public machine block_call_head_at(
         block_slot,
         |ir|::MAX_LOWERED_BLOCKS
     );
-    match raw > 0u64 && raw - 1u64 < graph.block_call_heads.values.length {
+    let outcome: u32 = match raw > 0u64 && raw - 1u64 < graph.block_call_heads.values.length {
         true -> {
             let vs: @[u32] = |dyn|::as_slice::<u32>(@graph.block_call_heads.values);
             vs[raw - 1u64]
         },
         false -> 0u32
-    }
+    };
+    outcome
 }
 
 machine cg_sparse_set_u16(
@@ -1753,7 +1804,7 @@ machine cg_sparse_set_u16(
     max_slots: u64,
     value: u32
 ) -> u64 {
-    transition slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
+    let outcome: u64 = match slot >= max_slots || slot >= 4294967295u64 || buckets.length == 0u64 || keys.length != values.length || $count > keys.length {
         true -> {
             $overflowed = true;
             0u64
@@ -1762,7 +1813,8 @@ machine cg_sparse_set_u16(
             let key: u32 = (slot + 1u64) as u32;
             insert_u16(buckets, keys, values, count, overflowed, key, value, cg_hash_bucket(key, buckets.length), 0u64)
         }
-    }
+    };
+    outcome
 
     machine insert_u16(
         buckets: @mutable [u32],
@@ -1776,21 +1828,22 @@ machine cg_sparse_set_u16(
         steps: u64
     ) -> u64
         requires buckets.length > 0u64 && bucket < buckets.length && steps <= buckets.length && keys.length == values.length && $count <= keys.length
-        terminates by buckets.length - steps {
-        transition steps >= buckets.length {
+        terminates by buckets.length - steps
+    {
+        let outcome: u64 = match steps >= buckets.length {
             true -> {
                 $overflowed = true;
                 0u64
             },
             false -> {
                 let raw: u64 = buckets[bucket] as u64;
-                transition raw == 0u64 {
+                match raw == 0u64 {
                     true -> {
                         let cur: u64 = $count;
-                        transition value == 0u32 {
+                        match value == 0u32 {
                             true -> 0u64,
                             false -> {
-                                transition cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
+                                match cur >= keys.length || cur >= 4294967295u64 || bucket > 4294967295u64 {
                                     true -> {
                                         $overflowed = true;
                                         0u64
@@ -1807,7 +1860,7 @@ machine cg_sparse_set_u16(
                         }
                     },
                     false -> {
-                        transition raw > 0u64 && raw <= $count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
+                        match raw > 0u64 && raw <= $count && raw - 1u64 < keys.length && keys[raw - 1u64] == key {
                             true -> {
                                 values[raw - 1u64] = value;
                                 raw
@@ -1817,7 +1870,8 @@ machine cg_sparse_set_u16(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -1827,7 +1881,8 @@ public machine record_block_call_edge(
     callee: u64
 )
     requires callee < |ir|::MAX_LOWERED_MACHINES
-    requires block < |ir|::MAX_LOWERED_BLOCKS {
+    requires block < |ir|::MAX_LOWERED_BLOCKS
+{
     let node_index: u64 = graph.block_call_count;
     match node_index >= graph.block_call_callee.length || node_index >= graph.block_call_next.length || node_index >= 4294967295u64 {
         true -> {
@@ -1855,7 +1910,7 @@ public machine record_block_call_edge(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 machine record_site(
@@ -1867,7 +1922,8 @@ machine record_site(
     tail: bool8
 )
     requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES
-    requires block <= 4294967294u64 && instruction <= 4294967294u64 {
+    requires block <= 4294967294u64 && instruction <= 4294967294u64
+{
     set_callee_at(graph, instruction, (callee + 1) as u32);
     let node_index: u64 = graph.block_call_count;
     match node_index >= graph.block_call_callee.length || node_index >= graph.block_call_next.length || node_index >= 4294967295u64 {
@@ -1929,7 +1985,7 @@ machine record_site(
             }
         },
         false -> {}
-    }
+    };
 }
 
 // The distance may be zero on entry and positive only on a particular
@@ -1942,7 +1998,8 @@ machine rank_at_call(
     block: u64,
     index: u64
 ) -> Rank
-    requires caller < |ir|::MAX_LOWERED_MACHINES {
+    requires caller < |ir|::MAX_LOWERED_MACHINES
+{
     mutable source: Rank = rank(program, facts, caller, index);
     let owner: |ir|::LoweredMachine = |ir|::machines_at(program, caller);
     let start: u64 = owner.block_start as u64;
@@ -2000,8 +2057,9 @@ machine compare_ranks(
     prefix: Comparison
 ) -> Comparison
     requires caller < |ir|::MAX_LOWERED_MACHINES && callee < |ir|::MAX_LOWERED_MACHINES && index <= count
-    terminates by count - index {
-    transition {
+    terminates by count - index
+{
+    let outcome: Comparison = match {
         count == 0 || count != |ir|::progress_at(program, callee).rank_count as u64 || prefix in Comparison::Unknown -> Comparison::Unknown,
         index == count -> prefix,
         _ -> {
@@ -2018,7 +2076,8 @@ machine compare_ranks(
             };
             compare_ranks(workspace, program, facts, verdict, caller, callee, block, call, index + 1, count, order)
         }
-    }
+    };
+    outcome
 }
 
 // Discharge strict scalar rank decrease (`arg < source.local`) from call-site
@@ -2035,7 +2094,8 @@ machine compare_with_dominators(
     target: Rank,
     call: |ir|::LoweredInst
 ) -> Comparison
-    requires caller < |ir|::MAX_LOWERED_MACHINES {
+    requires caller < |ir|::MAX_LOWERED_MACHINES
+{
     let argument: u64 = (call.arg_b as u64) +| target.parameter;
     let owner: |ir|::LoweredMachine = |ir|::machines_at(program, caller);
     let block_start: u64 = owner.block_start as u64;
@@ -2048,7 +2108,7 @@ machine compare_with_dominators(
     let same_fixed_dist: bool8 = source.bounded_distance == target.bounded_distance && !source.length && !target.length && source.fixed_limit > 0
         && source.fixed_limit == target.fixed_limit && source.upper_local == 0 && target.upper_local == 0 && source.scale > 0 && source.scale == target.scale
         && source.offset == target.offset && source.carrier == target.carrier;
-    transition {
+    let outcome: Comparison = match {
         target.parameter >= call.imm_u64 || argument >= program.args.length || argument >= (program.arg_count as u64) || block < block_start || block_slot >= (owner.block_count as u64) || block_slot >= workspace.dominators.length ->
             Comparison::Unknown,
         plain_scalar -> {
@@ -2065,7 +2125,8 @@ machine compare_with_dominators(
         same_bounded_dist -> bounded_distance_decreases(workspace, program, facts, verdict, block_slot, source, target, call, |ir|::args_at(program, argument)),
         same_fixed_dist -> fixed_distance_decreases(workspace, program, facts, verdict, block_slot, source, |ir|::args_at(program, argument)),
         _ -> Comparison::Unknown
-    }
+    };
+    outcome
 
     machine fixed_distance_decreases(
         workspace: @|check_workspace|::MachineCheckWorkspace,
@@ -2076,7 +2137,8 @@ machine compare_with_dominators(
         source: Rank,
         arg_val: u32
     ) -> Comparison
-        requires block_slot < workspace.dominators.length {
+        requires block_slot < workspace.dominators.length
+    {
         let cur_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: source.local, .. };
         let direct_op: |branch_bounds|::Operand = |branch_bounds|::operand(program, facts, verdict, arg_val);
         let next_op: |branch_bounds|::Operand = match direct_op.local != 0u32 {
@@ -2128,7 +2190,7 @@ machine compare_with_dominators(
         let fits_lim: bool8 = !next_le_lim.greater && (next_le_lim.less || next_le_lim.equal);
         let strict_grow: bool8 = grows.less && !grows.equal && !grows.greater;
         let same_cur: bool8 = !grows.less && grows.equal && !grows.greater;
-        match {
+        transition {
             strict_grow && (strict_below_lim || fits_lim) -> Comparison::Decreasing,
             same_cur -> Comparison::NonIncreasing,
             _ -> Comparison::Unknown
@@ -2146,10 +2208,11 @@ machine compare_with_dominators(
         call: |ir|::LoweredInst,
         arg_val: u32
     ) -> Comparison
-        requires block_slot < workspace.dominators.length {
+        requires block_slot < workspace.dominators.length
+    {
         let s06_dom_block_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
         let upper_arg_pos: u64 = (call.arg_b as u64) +| target.upper_parameter;
-        transition target.upper_parameter >= call.imm_u64 || upper_arg_pos >= program.args.length || upper_arg_pos >= (program.arg_count as u64) {
+        let outcome: Comparison = match target.upper_parameter >= call.imm_u64 || upper_arg_pos >= program.args.length || upper_arg_pos >= (program.arg_count as u64) {
             true -> Comparison::Unknown,
             false -> {
                 let upper_arg: u32 = |ir|::args_at(program, upper_arg_pos);
@@ -2200,7 +2263,8 @@ machine compare_with_dominators(
                     false -> Comparison::Unknown
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine branch_sub_distance_decreases(
@@ -2242,7 +2306,7 @@ machine compare_with_dominators(
         ) -> bool8 {
             let u: u32 = |branch_bounds|::unique_immutable_init(program, val);
             let id: u64 = u as u64;
-            transition id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
+            let outcome: bool8 = match id == 0u64 || id >(program.inst_count as u64) || id > program.insts.length {
                 true -> false,
                 false -> {
                     let slot: u64 = id - 1u64;
@@ -2262,7 +2326,8 @@ machine compare_with_dominators(
                     };
                     row.op == |ir|::OP_SUB && row.type_id == source.carrier && policy_ok && up_ok && sub_ok
                 }
-            }
+            };
+            outcome
         }
 
         machine scan(
@@ -2277,8 +2342,9 @@ machine compare_with_dominators(
             capped: u64
         ) -> bool8
             requires slot <= capped && capped <= workspace.branches.length
-            terminates by capped - slot {
-            transition slot >= capped {
+            terminates by capped - slot
+        {
+            let outcome: bool8 = match slot >= capped {
                 true -> false,
                 false -> {
                     let yes: bool8 = |branch_bounds|::has_block(positive, slot);
@@ -2295,12 +2361,13 @@ machine compare_with_dominators(
                         arg_val,
                         0u32
                     ) && is_rank_diff(program, verdict, source, br.left_value, 0u32, source.local);
-                    transition fwd || rev {
+                    match fwd || rev {
                         true -> true,
                         false -> scan(workspace, program, verdict, positive, negative, source, arg_val, slot + 1u64, capped)
                     }
                 }
-            }
+            };
+            outcome
         }
     }
 
@@ -2315,10 +2382,11 @@ machine compare_with_dominators(
         unsigned_rank: bool8,
         val: u32
     ) -> bool8
-        requires block_slot < workspace.dominators.length {
+        requires block_slot < workspace.dominators.length
+    {
         let s06_dom_block_slot: |check_workspace|::Dominators = |check_workspace|::dominators_at(workspace, block_slot);
         let vid: u64 = val as u64;
-        transition vid == 0u64 || vid > program.insts.length || vid > |checked|::MAX_CHECKED_VALUES || |ir|::insts_at(program, vid - 1u64).type_id != carrier {
+        let outcome: bool8 = match vid == 0u64 || vid > program.insts.length || vid > |checked|::MAX_CHECKED_VALUES || |ir|::insts_at(program, vid - 1u64).type_id != carrier {
             true -> false,
             false -> {
                 let src_op: |branch_bounds|::Operand = |branch_bounds|::Operand { local: rank_local, .. };
@@ -2347,7 +2415,8 @@ machine compare_with_dominators(
                 );
                 zero_below || (ord.less && !ord.equal && !ord.greater)
             }
-        }
+        };
+        outcome
     }
 
     machine value_strictly_below_rank(
@@ -2362,24 +2431,25 @@ machine compare_with_dominators(
         unsigned_rank: bool8,
         val: u32
     ) -> bool8
-        requires block_slot < workspace.dominators.length {
+        requires block_slot < workspace.dominators.length
+    {
         let unwrapped: u32 = |branch_bounds|::unique_immutable_init(program, val);
         let id: u64 = match unwrapped != 0u32 {
             true -> unwrapped as u64,
             false -> val as u64
         };
-        transition {
+        let outcome: bool8 = match {
             leaf_strictly_below_rank(workspace, program, facts, verdict, block_slot, rank_local, carrier, unsigned_rank, val) -> true,
             id == 0u64 || id > program.insts.length || !|check_workspace|::inst_slot_in_window(workspace, id - 1u64) || |ir|::insts_at(program, id - 1u64).op != |ir|::OP_BLOCK_PARAM || |ir|::insts_at(program, id - 1u64).type_id != carrier ->
                 false,
             _ -> {
                 let def_block: u64 = |check_workspace|::val_def_block_at(workspace, id - 1u64) as u64;
-                transition def_block == 0u64 || def_block >(owner.block_count as u64) || def_block >= workspace.pred_offsets.length {
+                match def_block == 0u64 || def_block >(owner.block_count as u64) || def_block >= workspace.pred_offsets.length {
                     true -> false,
                     false -> {
                         let start: u64 = |check_workspace|::pred_offsets_at(workspace, def_block - 1u64);
                         let end: u64 = |check_workspace|::pred_offsets_at(workspace, def_block);
-                        transition start >= end || end > workspace.pred_sources.length {
+                        match start >= end || end > workspace.pred_sources.length {
                             true -> false,
                             false ->
                                 check_arms(workspace, program, facts, verdict, owner, block_slot, rank_local, carrier, unsigned_rank, id, start, end, false)
@@ -2387,7 +2457,8 @@ machine compare_with_dominators(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_arms(
@@ -2406,13 +2477,14 @@ machine compare_with_dominators(
         saw_live: bool8
     ) -> bool8
         requires block_slot < workspace.dominators.length && edge <= end && end <= workspace.pred_sources.length
-        terminates by end - edge {
-        transition edge == end {
+        terminates by end - edge
+    {
+        let outcome: bool8 = match edge == end {
             true -> saw_live,
             false -> {
                 let src_local: u64 = |check_workspace|::pred_sources_at(workspace, edge);
                 let src_abs: u64 = (owner.block_start as u64) +| src_local;
-                transition {
+                match {
                     src_local >= (owner.block_count as u64) || src_local >= workspace.normal_exit.length || src_abs >= program.blocks.length -> false,
                     !|check_workspace|::normal_exit_at(workspace, src_local) ->
                         check_arms(
@@ -2434,7 +2506,7 @@ machine compare_with_dominators(
                         let jump: |ir|::LoweredBlock = |ir|::blocks_at(program, src_abs);
                         let arm_ok: bool8 = jump.terminator_kind == |ir|::TERM_JUMP && jump.term_val_a != 0u32 && (jump.term_val_a as u64) < param_id
                             && leaf_strictly_below_rank(workspace, program, facts, verdict, block_slot, rank_local, carrier, unsigned_rank, jump.term_val_a);
-                        transition arm_ok {
+                        match arm_ok {
                             false -> false,
                             true ->
                                 check_arms(
@@ -2456,7 +2528,8 @@ machine compare_with_dominators(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2470,7 +2543,8 @@ machine is_tail_return_call(
     instruction: u32,
     value: u64
 ) -> bool8
-    requires caller_slot < |ir|::MAX_LOWERED_MACHINES {
+    requires caller_slot < |ir|::MAX_LOWERED_MACHINES
+{
     let block_end: u64 = (body.inst_start as u64) + (body.inst_count as u64);
     let at_end: bool8 = value == block_end;
     let caller_ret_ty: u32 = |ir|::machines_at(program, caller_slot).return_type as u32;
@@ -2501,9 +2575,10 @@ machine is_tail_return_call(
         unit_ret: bool8,
         depth: u64
     ) -> bool8
-        terminates by depth {
+        terminates by depth
+    {
         let bid: u64 = target_block_id as u64;
-        transition depth == 0u64 || bid == 0u64 || bid >(program.block_count as u64) || bid > program.blocks.length {
+        let outcome: bool8 = match depth == 0u64 || bid == 0u64 || bid >(program.block_count as u64) || bid > program.blocks.length {
             true -> false,
             false -> {
                 let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, bid - 1u64);
@@ -2516,7 +2591,7 @@ machine is_tail_return_call(
                     blk.inst_start as u64
                 ).op == |ir|::OP_CONST_UINT && |ir|::insts_at(program, blk.inst_start as u64).type_id == |types|::TYPE_UNIT && (blk.term_val_a == 0u32
                     || (blk.term_val_a as u64) == (blk.inst_start as u64) + 1u64);
-                transition {
+                match {
                     (unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 || unit_const_join) && blk.terminator_kind == |ir|::TERM_RETURN -> true,
                     (unit_ret && blk.inst_count == 0u32 && blk.term_val_a == 0u32 || unit_const_join) && blk.terminator_kind == |ir|::TERM_JUMP ->
                         trivial_return_join(program, blk.term_target_true, true, depth - 1u64),
@@ -2525,7 +2600,8 @@ machine is_tail_return_call(
                     _ -> false
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -2543,7 +2619,7 @@ public machine record(
     let callee_slot: u64 = (callee as u64) -| 1;
     let owner: u64 = block_id as u64;
     let value: u64 = instruction as u64;
-    transition {
+    match {
         !|checked|::is_ok(verdict) -> {},
         caller == 0 || callee == 0 || caller_slot >= |ir|::MAX_LOWERED_MACHINES || callee_slot >= |ir|::MAX_LOWERED_MACHINES || owner == 0 || owner > program.blocks.length || value == 0 || value > program.insts.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_INVALID_CALL_TARGET, caller, block_id, instruction, callee),
@@ -2587,7 +2663,7 @@ public machine record(
             // but cannot supply an ordinary progress proof to a consumer.
             match kind != EDGE_UNPROVED && !|ir|::progress_at(program, caller_slot).may_diverge {
                 true -> {
-                    transition value > |checked|::MAX_CHECKED_VALUES || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
+                    match value > |checked|::MAX_CHECKED_VALUES || caller > |ir|::MAX_LOWERED_MACHINES || callee > |ir|::MAX_LOWERED_MACHINES {
                         true -> {
                             workspace.calls.overflowed = true;
                         },
@@ -2615,7 +2691,7 @@ public machine record(
                 false -> {}
             }
         }
-    }
+    };
 }
 
 data TarjanCounters [copy] {
@@ -2651,7 +2727,8 @@ public machine tarjan_scc_csr(
     requires edge_count <= edge_to.length && edge_count <= edge_next.length && edge_count <= edge_kind.length
     requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
     requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
-    requires node_count <= scc_id.length && node_count < scc_size.length {
+    requires node_count <= scc_id.length && node_count < scc_size.length
+{
     zero_nodes(0u64, node_count, disc, low, on_stack, scc_id, scc_size);
     let final_state: TarjanCounters = walk_roots(
         0u64,
@@ -2684,8 +2761,9 @@ public machine tarjan_scc_csr(
         scc_size: @mutable [u64]
     )
         requires slot <= limit && limit <= disc.length && limit <= low.length && limit <= on_stack.length && limit <= scc_id.length && limit < scc_size.length
-        terminates by limit - slot {
-        transition slot < limit {
+        terminates by limit - slot
+    {
+        match slot < limit {
             true -> {
                 disc[slot] = 0u64;
                 low[slot] = 0u64;
@@ -2695,7 +2773,7 @@ public machine tarjan_scc_csr(
                 zero_nodes(slot + 1u64, limit, disc, low, on_stack, scc_id, scc_size)
             },
             false -> {}
-        }
+        };
     }
 
     machine walk_roots(
@@ -2722,11 +2800,12 @@ public machine tarjan_scc_csr(
         requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
         requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
         requires node_count <= scc_id.length && node_count < scc_size.length
-        terminates by node_count - root {
-        transition root >= node_count {
+        terminates by node_count - root
+    {
+        let outcome: TarjanCounters = match root >= node_count {
             true -> counters,
             false -> {
-                transition disc[root] != 0u64 {
+                match disc[root] != 0u64 {
                     true ->
                         walk_roots(
                             root + 1u64,
@@ -2808,7 +2887,8 @@ public machine tarjan_scc_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine pop_component(
@@ -2823,8 +2903,9 @@ public machine tarjan_scc_csr(
     ) -> u64
         requires t_top <= node_count && node_count <= on_stack.length && node_count <= t_stack.length && node_count <= scc_id.length
         requires comp_id > 0u64 && comp_id < scc_size.length
-        terminates by t_top {
-        transition t_top == 0u64 {
+        terminates by t_top
+    {
+        let outcome: u64 = match t_top == 0u64 {
             true -> 0u64,
             false -> {
                 let next_top: u64 = t_top - 1u64;
@@ -2837,12 +2918,13 @@ public machine tarjan_scc_csr(
                     },
                     false -> {}
                 };
-                transition member == root_node {
+                match member == root_node {
                     true -> next_top,
                     false -> pop_component(root_node, comp_id, next_top, node_count, on_stack, t_stack, scc_id, scc_size)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine tarjan_step(
@@ -2870,14 +2952,15 @@ public machine tarjan_scc_csr(
         requires node_count <= disc.length && node_count <= low.length && node_count <= on_stack.length
         requires node_count <= t_stack.length && node_count <= dfs_node.length && node_count <= dfs_edge.length
         requires node_count <= scc_id.length && node_count < scc_size.length
-        terminates by budget {
-        transition sp == 0u64 || budget == 0u64 {
+        terminates by budget
+    {
+        let outcome: TarjanCounters = match sp == 0u64 || budget == 0u64 {
             true -> counters,
             false -> {
                 let top: u64 = sp - 1u64;
                 let cur: u64 = dfs_node[top];
                 let eid: u64 = dfs_edge[top];
-                transition cur >= node_count {
+                match cur >= node_count {
                     true ->
                         tarjan_step(
                             top,
@@ -2900,7 +2983,7 @@ public machine tarjan_scc_csr(
                             scc_size
                         ),
                     false -> {
-                        transition eid == 0u64 || eid > edge_count {
+                        match eid == 0u64 || eid > edge_count {
                             true -> {
                                 // Finish `cur`: pop SCC if root, then propagate low-link to parent.
                                 let next_counters: TarjanCounters = match low[cur] == disc[cur] && counters.scc_count < node_count {
@@ -2962,7 +3045,7 @@ public machine tarjan_scc_csr(
                                     true -> edge_to[eslot],
                                     false -> node_count
                                 };
-                                transition target >= node_count {
+                                match target >= node_count {
                                     true ->
                                         tarjan_step(
                                             sp,
@@ -2985,7 +3068,7 @@ public machine tarjan_scc_csr(
                                             scc_size
                                         ),
                                     false -> {
-                                        transition disc[target] == 0u64 && sp < node_count {
+                                        match disc[target] == 0u64 && sp < node_count {
                                             true -> {
                                                 let next_timer: u64 = counters.timer +| 1u64;
                                                 disc[target] = next_timer;
@@ -3061,7 +3144,8 @@ public machine tarjan_scc_csr(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -3099,8 +3183,9 @@ machine tarjan_a_step2(
     edge_next_u64: |dyn|::DynamicBuffer<u64>,
     count: u64
 ) -> TarjanScratchACreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u64>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TarjanScratchACreate = match |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move edge_next_u64);
             |dyn|::release::<u64>(move edge_to_u64);
@@ -3139,15 +3224,17 @@ machine tarjan_a_step2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine tarjan_a_create(
     count: u64,
     edge_count: u64
 ) -> TarjanScratchACreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u64>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TarjanScratchACreate = match |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> TarjanScratchACreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as head_u64 } ->
             match |dyn|::allocate_zeroed::<u64>(edge_count) {
@@ -3165,13 +3252,15 @@ machine tarjan_a_create(
                         |dyn|::CreateOutcome::Ok { buffer as edge_next_u64 } -> tarjan_a_step2(move head_u64, move edge_to_u64, move edge_next_u64, count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine tarjan_a_release(
     part: TarjanScratchA
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { head_u64, edge_to_u64, edge_next_u64, disc, low, on_stack } = move part;
     |dyn|::release::<u8>(move on_stack);
     |dyn|::release::<u64>(move low);
@@ -3187,8 +3276,9 @@ machine tarjan_b_step2(
     dfs_edge: |dyn|::DynamicBuffer<u64>,
     count: u64
 ) -> TarjanScratchBCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u64>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TarjanScratchBCreate = match |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> {
             |dyn|::release::<u64>(move dfs_edge);
             |dyn|::release::<u64>(move dfs_node);
@@ -3227,14 +3317,16 @@ machine tarjan_b_step2(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine tarjan_b_create(
     count: u64
 ) -> TarjanScratchBCreate
-    reaches |vm|::OsPageMemory {
-    transition |dyn|::allocate_zeroed::<u64>(count) {
+    reaches |vm|::OsPageMemory
+{
+    let outcome: TarjanScratchBCreate = match |dyn|::allocate_zeroed::<u64>(count) {
         |dyn|::CreateOutcome::Failed -> TarjanScratchBCreate::Failed,
         |dyn|::CreateOutcome::Ok { buffer as t_stack } ->
             match |dyn|::allocate_zeroed::<u64>(count) {
@@ -3252,13 +3344,15 @@ machine tarjan_b_create(
                         |dyn|::CreateOutcome::Ok { buffer as dfs_edge } -> tarjan_b_step2(move t_stack, move dfs_node, move dfs_edge, count)
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine tarjan_b_release(
     part: TarjanScratchB
 )
-    reaches |vm|::OsPageMemory {
+    reaches |vm|::OsPageMemory
+{
     let { t_stack, dfs_node, dfs_edge, scc_id, scc_size, cyclic_fail } = move part;
     |dyn|::release::<bool8>(move cyclic_fail);
     |dyn|::release::<u64>(move scc_size);
@@ -3277,8 +3371,9 @@ public machine check(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires count <= |ir|::MAX_LOWERED_MACHINES {
-    transition {
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+{
+    match {
         !|checked|::is_ok(verdict) -> {},
         graph.overflowed || verdict.calls.count > verdict.calls.edges.length || verdict.calls.count > graph.edge_next.length || verdict.calls.count > graph.edge_kind.length || count > graph.head.length ->
             |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
@@ -3286,7 +3381,7 @@ public machine check(
         verdict.calls.count == 0 || (!need_components && graph.compared_limit == 0 && !graph.has_unproved_edges && !graph.has_preserving_edges) -> {},
         _ -> {
             let edge_count: u64 = verdict.calls.count;
-            transition count <= SMALL_CALL_MACHINES && edge_count <= SMALL_CALL_EDGES {
+            match count <= SMALL_CALL_MACHINES && edge_count <= SMALL_CALL_EDGES {
                 true -> {
                     mutable head_u64: [u64; SMALL_CALL_MACHINES];
                     mutable edge_to_u64: [u64; SMALL_CALL_EDGES];
@@ -3325,7 +3420,7 @@ public machine check(
                 false -> check_dynamic(graph, program, facts, count, edge_count, need_components, verdict)
             }
         }
-    }
+    };
 
     machine check_dynamic(
         graph: @mutable CallGraph,
@@ -3337,19 +3432,20 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |vm|::OsPageMemory
-        requires count <= |ir|::MAX_LOWERED_MACHINES {
-        transition tarjan_a_create(count, edge_count) {
+        requires count <= |ir|::MAX_LOWERED_MACHINES
+    {
+        match tarjan_a_create(count, edge_count) {
             TarjanScratchACreate::Failed -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32),
             TarjanScratchACreate::Ok { part as created_a } -> {
                 mutable part_a: TarjanScratchA = move created_a;
-                transition tarjan_b_create(count) {
+                match tarjan_b_create(count) {
                     TarjanScratchBCreate::Failed -> {
                         tarjan_a_release(move part_a);
                         |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_CAPACITY, 0u32, 0u32, 0u32, 0u32);
                     },
                     TarjanScratchBCreate::Ok { part as created_b } -> {
                         mutable part_b: TarjanScratchB = move created_b;
-                        transition count <= part_a.head_u64.length && edge_count <= part_a.edge_to_u64.length && edge_count <= part_a.edge_next_u64.length
+                        match count <= part_a.head_u64.length && edge_count <= part_a.edge_to_u64.length && edge_count <= part_a.edge_next_u64.length
                                 && count <= part_a.disc.length && count <= part_a.low.length && count <= part_a.on_stack.length && count <= part_b.t_stack.length
                                 && count <= part_b.dfs_node.length && count <= part_b.dfs_edge.length && count <= part_b.scc_id.length && count < part_b.scc_size.length
                                 && count <= part_b.cyclic_fail.length {
@@ -3387,7 +3483,7 @@ public machine check(
                     }
                 }
             }
-        }
+        };
     }
 
     machine check_with_buffers(
@@ -3416,7 +3512,8 @@ public machine check(
         requires count <= head_u64.length && edge_count <= edge_to_u64.length && edge_count <= edge_next_u64.length
         requires count <= disc.length && count <= low.length && count <= on_stack.length
         requires count <= t_stack.length && count <= dfs_node.length && count <= dfs_edge.length
-        requires count <= scc_id.length && count < scc_size.length && count <= cyclic_fail.length {
+        requires count <= scc_id.length && count < scc_size.length && count <= cyclic_fail.length
+    {
         copy_heads(graph, 0u64, count, head_u64);
         copy_edges(graph, @verdict.calls, 0u64, edge_count, edge_to_u64, edge_next_u64);
         match (graph.has_unproved_edges || need_components || graph.compared_limit != 0) && edge_count <= graph.edge_kind.length && count <= graph.component.length {
@@ -3480,7 +3577,7 @@ public machine check(
         match |checked|::is_ok(verdict) {
             true -> retain_progress(|dyn|::as_slice::<u64>(@graph.component), @mutable verdict.progress_calls, 0u64, verdict.progress_calls.count),
             false -> {}
-        }
+        };
     }
 
     // CSR edges coalesce repeated calls. Preserve each checked site so
@@ -3492,8 +3589,9 @@ public machine check(
         limit: u64
     )
         requires slot <= limit
-        terminates by limit - slot {
-        transition slot < limit && slot < calls.entries.length {
+        terminates by limit - slot
+    {
+        match slot < limit && slot < calls.entries.length {
             true -> {
                 let entry_row: |checked|::ProgressCall = |checked|::progress_call_entry_at_table(calls, slot);
                 let caller: u64 = entry_row.caller as u64;
@@ -3515,7 +3613,7 @@ public machine check(
                 retain_progress(components, calls, slot + 1, limit)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_heads(
@@ -3525,14 +3623,15 @@ public machine check(
         out_head: @mutable [u64]
     )
         requires slot <= limit && limit <= |ir|::MAX_LOWERED_MACHINES && limit <= out_head.length
-        terminates by limit - slot {
-        transition slot < limit {
+        terminates by limit - slot
+    {
+        match slot < limit {
             true -> {
                 out_head[slot] = cg_head_at(graph, slot) as u64;
                 copy_heads(graph, slot + 1u64, limit, out_head)
             },
             false -> {}
-        }
+        };
     }
 
     machine copy_edges(
@@ -3544,15 +3643,16 @@ public machine check(
         out_next: @mutable [u64]
     )
         requires slot <= limit && limit <= out_to.length && limit <= out_next.length
-        terminates by limit - slot {
-        transition slot < limit {
+        terminates by limit - slot
+    {
+        match slot < limit {
             true -> {
                 out_to[slot] = |checked|::checked_call_at(calls, slot).callee_slot as u64;
                 out_next[slot] = cg_edge_next_at(graph, slot) as u64;
                 copy_edges(graph, calls, slot + 1u64, limit, out_to, out_next)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_unproved_cycles(
@@ -3565,8 +3665,9 @@ public machine check(
         cyclic_fail: @mutable [bool8]
     )
         requires slot <= edge_count && node_count <= scc_id.length && node_count <= cyclic_fail.length
-        terminates by edge_count - slot {
-        transition slot < edge_count {
+        terminates by edge_count - slot
+    {
+        match slot < edge_count {
             true -> {
                 match cg_edge_kind_at(graph, slot) == EDGE_UNPROVED {
                     true -> {
@@ -3585,7 +3686,7 @@ public machine check(
                 mark_unproved_cycles(graph, calls, slot + 1u64, edge_count, node_count, scc_id, cyclic_fail)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_preserving_sccs(
@@ -3596,8 +3697,9 @@ public machine check(
         cyclic_fail: @mutable [bool8]
     )
         requires slot <= node_count && node_count <= scc_id.length && node_count <= cyclic_fail.length
-        terminates by node_count - slot {
-        transition slot < node_count {
+        terminates by node_count - slot
+    {
+        match slot < node_count {
             true -> {
                 let comp: u64 = scc_id[slot];
                 match comp > 0u64 && comp < scc_size.length && scc_size[comp] > 1u64 {
@@ -3609,7 +3711,7 @@ public machine check(
                 mark_preserving_sccs(slot + 1u64, node_count, scc_id, scc_size, cyclic_fail)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_preserving_self_loops(
@@ -3621,8 +3723,9 @@ public machine check(
         cyclic_fail: @mutable [bool8]
     )
         requires slot <= edge_count && node_count <= cyclic_fail.length
-        terminates by edge_count - slot {
-        transition slot < edge_count {
+        terminates by edge_count - slot
+    {
+        match slot < edge_count {
             true -> {
                 match cg_edge_kind_at(graph, slot) == EDGE_PRESERVE {
                     true -> {
@@ -3640,7 +3743,7 @@ public machine check(
                 mark_preserving_self_loops(graph, calls, slot + 1u64, edge_count, node_count, cyclic_fail)
             },
             false -> {}
-        }
+        };
     }
 
     machine undefined_difference(
@@ -3650,17 +3753,19 @@ public machine check(
         remaining: u64
     ) -> bool8
         requires slot < |ir|::MAX_LOWERED_MACHINES
-        terminates by remaining {
-        transition {
+        terminates by remaining
+    {
+        let outcome: bool8 = match {
             remaining == 0 || remaining > program.rank_components.length -> false,
             _ -> {
                 let part: |ir|::RankingComponent = component(program, slot, remaining - 1);
-                transition (part.rank_upper_path.field != 0 || (part.fixed_limit != 0 && !part.bounded_distance)) && rank(program, facts, slot, remaining - 1).local == 0 {
+                match (part.rank_upper_path.field != 0 || (part.fixed_limit != 0 && !part.bounded_distance)) && rank(program, facts, slot, remaining - 1).local == 0 {
                     true -> true,
                     false -> undefined_difference(program, facts, slot, remaining - 1)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine report_first_failure(
@@ -3672,8 +3777,9 @@ public machine check(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires index <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= cyclic_fail.length
-        terminates by count - index {
-        transition {
+        terminates by count - index
+    {
+        match {
             index == count -> {},
             // An exact difference must be defined before it can
             // decrease. Distinguish a missing entry bound from a cycle
@@ -3682,7 +3788,7 @@ public machine check(
                 |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             _ -> report_first_failure(program, facts, index + 1u64, count, cyclic_fail, verdict)
-        }
+        };
     }
 }
 
@@ -3695,7 +3801,7 @@ public machine permits_requirement(
     application: u32
 ) -> bool8 {
     let at: u64 = (application as u64) -| 1;
-    transition {
+    let outcome: bool8 = match {
         application == 0 || at >= facts.boundary_count || at >= facts.boundary_applications.length || caller == 0 || caller > program.machine_count || (caller as u64) > program.machine_meta.length ->
             false,
         _ -> {
@@ -3707,7 +3813,8 @@ public machine permits_requirement(
                 (caller as u64) -| 1
             ).may_diverge) && (id == 0 || permits(@program.reach, @program.requirement_reach, |ceilings|::AXIS_REACH, (caller as u64) -| 1, id -| 1))
         }
-    }
+    };
+    outcome
 }
 
 // A boundary call spends its requirement's reach in the caller. In the
@@ -3718,14 +3825,15 @@ public machine permits_provider(
     member: u32,
     provider_slot: u64
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         provider_slot >= |ir|::MAX_LOWERED_MACHINES -> false,
         |ir|::service_row_count(@program.reach, provider_slot) == 0 -> true,
         _ -> {
             let requirement: u64 = |ir|::requirement_id(program, member);
             requirement != 0 && permits(@program.requirement_reach, @program.reach, |ceilings|::AXIS_REACH, requirement - 1, provider_slot)
         }
-    }
+    };
+    outcome
 }
 
 machine permits(
@@ -3737,14 +3845,14 @@ machine permits(
 ) -> bool8 {
     let caller_count: u64 = |ir|::service_row_count(rows, caller);
     let callee_count: u64 = |ir|::service_row_count(targets, callee);
-    transition {
+    let outcome: bool8 = match {
         callee_count == 0 -> true,
         caller >= rows.rows.length || callee >= targets.rows.length -> false,
         caller_count > |ir|::MAX_SERVICE_REACH || callee_count > |ir|::MAX_SERVICE_REACH -> false,
         _ -> {
             mutable caller_row: [u64; |ir|::MAX_SERVICE_REACH];
             mutable callee_row: [u64; |ir|::MAX_SERVICE_REACH];
-            transition |ir|::copy_service_row(rows, caller, @mutable caller_row[..]) && |ir|::copy_service_row(targets, callee, @mutable callee_row[..]) {
+            match |ir|::copy_service_row(rows, caller, @mutable caller_row[..]) && |ir|::copy_service_row(targets, callee, @mutable callee_row[..]) {
                 false -> false,
                 true -> {
                     mutable outside: [u64; |ir|::MAX_SERVICE_REACH];
@@ -3762,7 +3870,8 @@ machine permits(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // When an SCC contains a ranked machine and unranked helper machines that pass
@@ -3778,14 +3887,15 @@ machine refine_inherited_scc_ranks(
     verdict: @mutable |checked|::CheckedProgramVerdict
 )
     reaches |vm|::OsPageMemory
-    requires count <= |ir|::MAX_LOWERED_MACHINES {
-    transition count <= SMALL_CALL_MACHINES {
+    requires count <= |ir|::MAX_LOWERED_MACHINES
+{
+    match count <= SMALL_CALL_MACHINES {
         true -> {
             mutable small_ranks: [Rank; SMALL_CALL_MACHINES];
             refine_with_ranks(graph, program, facts, count, edge_count, @mutable small_ranks[..], verdict);
         },
         false -> refine_dynamic(graph, program, facts, count, edge_count, verdict)
-    }
+    };
 
     machine refine_dynamic(
         graph: @mutable CallGraph,
@@ -3796,15 +3906,16 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         reaches |vm|::OsPageMemory
-        requires count <= |ir|::MAX_LOWERED_MACHINES {
-        transition |dyn|::allocate_zeroed::<Rank>(count) {
+        requires count <= |ir|::MAX_LOWERED_MACHINES
+    {
+        match |dyn|::allocate_zeroed::<Rank>(count) {
             |dyn|::CreateOutcome::Failed -> {},
             |dyn|::CreateOutcome::Ok { buffer as created } -> {
                 mutable ranks: |dyn|::DynamicBuffer<Rank> = move created;
                 refine_with_ranks(graph, program, facts, count, edge_count, |dyn|::as_mut_slice::<Rank>(@mutable ranks), verdict);
                 |dyn|::release::<Rank>(move ranks);
             }
-        }
+        };
     }
 
     machine refine_with_ranks(
@@ -3816,7 +3927,8 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank],
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
-        requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length {
+        requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
+    {
         seed_ranks(program, facts, 0u64, count, ranks);
         // A productive pass fills at least one empty rank. No rank is replaced.
         let changed: bool8 = propagate_passes(graph, program, count, count, false, ranks);
@@ -3827,7 +3939,7 @@ machine refine_inherited_scc_ranks(
                 recompute_scc_edges(graph, program, ranks, 0u64, count, verdict);
                 refresh_edge_flags(graph, 0u64, edge_count);
             }
-        }
+        };
     }
 
     machine seed_ranks(
@@ -3838,8 +3950,9 @@ machine refine_inherited_scc_ranks(
         out: @mutable [Rank]
     )
         requires slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= out.length
-        terminates by count - slot {
-        transition slot < count {
+        terminates by count - slot
+    {
+        match slot < count {
             false -> {},
             true -> {
                 // Scalar inheritance cannot stand in for a tuple.
@@ -3849,7 +3962,7 @@ machine refine_inherited_scc_ranks(
                 };
                 seed_ranks(program, facts, slot + 1u64, count, out)
             }
-        }
+        };
     }
 
     machine propagate_passes(
@@ -3861,8 +3974,9 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank]
     ) -> bool8
         requires count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by passes_left {
-        transition passes_left == 0u64 {
+        terminates by passes_left
+    {
+        let outcome: bool8 = match passes_left == 0u64 {
             true -> any_changed,
             false -> {
                 let block_limit: u64 = match (program.block_count as u64) <= |ir|::MAX_LOWERED_BLOCKS {
@@ -3875,7 +3989,8 @@ machine refine_inherited_scc_ranks(
                     true -> propagate_passes(graph, program, count, passes_left - 1u64, true, ranks)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine scan_blocks(
@@ -3888,8 +4003,9 @@ machine refine_inherited_scc_ranks(
         ranks: @mutable [Rank]
     ) -> bool8
         requires b_slot <= b_limit && b_limit <= |ir|::MAX_LOWERED_BLOCKS && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by b_limit - b_slot {
-        transition b_slot < b_limit {
+        terminates by b_limit - b_slot
+    {
+        let outcome: bool8 = match b_slot < b_limit {
             false -> changed,
             true -> {
                 let caller_one: u64 = tail_caller_at(graph, b_slot) as u64;
@@ -3943,7 +4059,8 @@ machine refine_inherited_scc_ranks(
                 };
                 scan_blocks(graph, program, count, b_slot + 1u64, b_limit, next_changed, ranks)
             }
-        }
+        };
+        outcome
     }
 
     machine find_forwarded_param(
@@ -3955,9 +4072,10 @@ machine refine_inherited_scc_ranks(
         arg_offset: u64
     ) -> Rank
         requires arg_offset <= |ir|::MAX_LOWERED_ARGS
-        terminates by |ir|::MAX_LOWERED_ARGS - arg_offset {
+        terminates by |ir|::MAX_LOWERED_ARGS - arg_offset
+    {
         let p_count: u64 = callee_m.param_count as u64;
-        transition arg_offset >= p_count || arg_offset >= call_inst.imm_u64 || arg_offset >= |ir|::MAX_LOWERED_ARGS {
+        let outcome: Rank = match arg_offset >= p_count || arg_offset >= call_inst.imm_u64 || arg_offset >= |ir|::MAX_LOWERED_ARGS {
             true -> Rank { .. },
             false -> {
                 let arg_pos: u64 = (call_inst.arg_b as u64) +| arg_offset;
@@ -3973,7 +4091,7 @@ machine refine_inherited_scc_ranks(
                             && reads_rank(|ir|::insts_at(program, prod_slot), src_rank)
                     }
                 };
-                transition matched && p_slot < 2048u64 {
+                match matched && p_slot < 2048u64 {
                     true ->
                         Rank {
                             local: (p_slot as u32) +| 1u32,
@@ -3989,7 +4107,8 @@ machine refine_inherited_scc_ranks(
                     false -> find_forwarded_param(graph, program, src_rank, callee_m, call_inst, arg_offset + 1u64)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine reset_ranked_scc_edges(
@@ -4002,8 +4121,9 @@ machine refine_inherited_scc_ranks(
         count: u64
     )
         requires edge_idx <= edge_count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by edge_count - edge_idx {
-        transition edge_idx < edge_count {
+        terminates by edge_count - edge_idx
+    {
+        match edge_idx < edge_count {
             false -> {},
             true -> {
                 let u: u64 = |checked|::checked_call_at(calls, edge_idx).caller_slot as u64;
@@ -4019,7 +4139,7 @@ machine refine_inherited_scc_ranks(
                 };
                 reset_ranked_scc_edges(graph, program, calls, ranks, edge_idx + 1u64, edge_count, count)
             }
-        }
+        };
     }
 
     machine recompute_scc_edges(
@@ -4031,8 +4151,9 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires m_slot <= count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by count - m_slot {
-        transition m_slot < count {
+        terminates by count - m_slot
+    {
+        match m_slot < count {
             false -> {},
             true -> {
                 match !|ir|::progress_at(program, m_slot).may_diverge && ranks[m_slot].local != 0u32 && cg_component_at(graph, m_slot) != 0u64 {
@@ -4052,7 +4173,7 @@ machine refine_inherited_scc_ranks(
                 };
                 recompute_scc_edges(graph, program, ranks, m_slot + 1u64, count, verdict)
             }
-        }
+        };
     }
 
     machine scan_machine_blocks(
@@ -4066,8 +4187,9 @@ machine refine_inherited_scc_ranks(
         verdict: @mutable |checked|::CheckedProgramVerdict
     )
         requires b_slot <= b_end && b_end <= |ir|::MAX_LOWERED_BLOCKS && m_slot < count && count <= |ir|::MAX_LOWERED_MACHINES && count <= ranks.length
-        terminates by b_end - b_slot {
-        transition b_slot < b_end {
+        terminates by b_end - b_slot
+    {
+        match b_slot < b_end {
             false -> {},
             true -> {
                 let blk: |ir|::LoweredBlock = |ir|::blocks_at(program, b_slot);
@@ -4082,7 +4204,7 @@ machine refine_inherited_scc_ranks(
                 };
                 scan_machine_blocks(graph, program, ranks, m_slot, b_slot + 1u64, b_end, count, verdict)
             }
-        }
+        };
     }
 
     machine scan_block_insts(
@@ -4102,8 +4224,9 @@ machine refine_inherited_scc_ranks(
             && m_slot < count
             && count <= |ir|::MAX_LOWERED_MACHINES
             && count <= ranks.length
-        terminates by i_end - i_slot {
-        transition i_slot < i_end {
+        terminates by i_end - i_slot
+    {
+        match i_slot < i_end {
             false -> {},
             true -> {
                 let callee_one: u64 = callee_at(graph, i_slot) as u64;
@@ -4158,7 +4281,7 @@ machine refine_inherited_scc_ranks(
                 };
                 scan_block_insts(graph, program, ranks, m_slot, b_slot, i_slot + 1u64, i_end, count, verdict)
             }
-        }
+        };
     }
 
     machine refresh_edge_flags(
@@ -4167,7 +4290,8 @@ machine refine_inherited_scc_ranks(
         edge_count: u64
     )
         requires edge_idx <= edge_count
-        terminates by edge_count - edge_idx {
+        terminates by edge_count - edge_idx
+    {
         match edge_idx == 0u64 {
             true -> {
                 graph.has_preserving_edges = false;
@@ -4175,7 +4299,7 @@ machine refine_inherited_scc_ranks(
             },
             false -> {}
         };
-        transition edge_idx < edge_count {
+        match edge_idx < edge_count {
             false -> {},
             true -> {
                 match (cg_edge_kind_at(graph, edge_idx) == EDGE_PRESERVE) {
@@ -4192,7 +4316,7 @@ machine refine_inherited_scc_ranks(
                 };
                 refresh_edge_flags(graph, edge_idx + 1u64, edge_count)
             }
-        }
+        };
     }
 }
 
@@ -4206,7 +4330,7 @@ machine midpoint_sub_positive(
     expr_id: u64
 ) -> bool8 {
     let slot: u64 = expr_id -| 1u64;
-    transition expr_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
+    let outcome: bool8 = match expr_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) {
         true -> false,
         false -> {
             let add_inst: |ir|::LoweredInst = |ir|::insts_at(program, slot);
@@ -4219,7 +4343,7 @@ machine midpoint_sub_positive(
                 base_is_right -> left_id,
                 _ -> 0u64
             };
-            transition add_inst.op != |ir|::OP_ADD || div_id == 0u64 || div_id > program.insts.length {
+            match add_inst.op != |ir|::OP_ADD || div_id == 0u64 || div_id > program.insts.length {
                 true -> false,
                 false -> {
                     let div_inst: |ir|::LoweredInst = |ir|::insts_at(program, div_id - 1u64);
@@ -4231,5 +4355,6 @@ machine midpoint_sub_positive(
                 }
             }
         }
-    }
+    };
+    outcome
 }

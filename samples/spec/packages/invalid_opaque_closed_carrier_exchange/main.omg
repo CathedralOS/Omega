@@ -81,10 +81,10 @@ machine run_main(
     main: @mutable Main
 )
     reaches |process_exit|::ProcessExit + AddressParts {
-    transition observe() && observe_replacement() {
+    match observe() && observe_replacement() {
         true -> passed(main),
         _ -> failed(main)
-    }
+    };
 
     machine passed(
         main: @mutable Main

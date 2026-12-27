@@ -19,7 +19,8 @@ public machine fixed_register_view(
     views: @[RegViewBinding],
     register: u64
 ) -> u64
-    reaches none {
+    reaches none
+{
     find(views, register, 0, NO_VIEW)
 
     machine find(
@@ -30,7 +31,8 @@ public machine fixed_register_view(
     ) -> u64
         requires index <= views.length
         terminates by views.length - index
-        reaches none {
+        reaches none
+    {
         transition {
             index == views.length -> result,
             views[index].register_id != register -> find(views, register, index + 1, result),
@@ -88,15 +90,17 @@ machine catalog_contains_key_loop(
     key: u64
 ) -> bool8
     requires index <= catalog_keys.length
-    terminates by catalog_keys.length - index {
-    match index >= catalog_keys.length {
+    terminates by catalog_keys.length - index
+{
+    let outcome: bool8 = match index >= catalog_keys.length {
         true -> false,
         false ->
             match catalog_keys[index] == key {
                 true -> true,
                 false -> catalog_contains_key_loop(catalog_keys, index + 1u64, key)
             }
-    }
+    };
+    outcome
 }
 
 machine validate_keys_loop(
@@ -105,15 +109,17 @@ machine validate_keys_loop(
     catalog_keys: @[u64]
 ) -> bool8
     requires index <= required_keys.length
-    terminates by required_keys.length - index {
-    match index >= required_keys.length {
+    terminates by required_keys.length - index
+{
+    let outcome: bool8 = match index >= required_keys.length {
         true -> true,
         false ->
             match catalog_contains_key_loop(catalog_keys, 0u64, required_keys[index]) {
                 false -> false,
                 true -> validate_keys_loop(required_keys, index + 1u64, catalog_keys)
             }
-    }
+    };
+    outcome
 }
 
 public machine require_key_rows(
@@ -131,7 +137,8 @@ machine bind_operands_loop(
 )
     requires specs.length ==
     registers.length && specs.length <= out.length && index <= specs.length
-    terminates by specs.length - index {
+    terminates by specs.length - index
+{
     match index >= specs.length {
         true -> {},
         false -> {
@@ -147,7 +154,7 @@ machine bind_operands_loop(
             };
             bind_operands_loop(specs, registers, index + 1u64, out)
         }
-    }
+    };
 }
 
 public machine build_instruction_operands(
@@ -155,13 +162,14 @@ public machine build_instruction_operands(
     registers: @[u64],
     out: @mutable [BoundOperandRow]
 ) -> bool8 {
-    match specs.length == registers.length && specs.length <= out.length {
+    let outcome: bool8 = match specs.length == registers.length && specs.length <= out.length {
         false -> false,
         true -> {
             bind_operands_loop(specs, registers, 0u64, out);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine build_store_registers(
@@ -169,7 +177,7 @@ public machine build_store_registers(
     row_specs: @[ConstraintOperandSpec],
     next_vreg: u64
 ) -> StoreRegResult {
-    match inputs.length != 1u64 || (row_specs.length != 1u64 && row_specs.length != 2u64) {
+    let outcome: StoreRegResult = match inputs.length != 1u64 || (row_specs.length != 1u64 && row_specs.length != 2u64) {
         true -> StoreRegResult {
                 ok: false,
                 count: 0u64,
@@ -219,5 +227,6 @@ public machine build_store_registers(
                     }
             }
         }
-    }
+    };
+    outcome
 }

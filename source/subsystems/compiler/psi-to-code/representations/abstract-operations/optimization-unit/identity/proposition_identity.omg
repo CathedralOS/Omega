@@ -269,21 +269,22 @@ public machine encode_integer_type(
     it: WireIntType
 ) -> bool8 {
     let tag: u8 = |iu|::encode_integer_carrier_tag(it.carrier, it.is_signed);
-    transition tag == 0u8 {
+    let outcome: bool8 = match tag == 0u8 {
         true -> false,
         _ -> {
             |de|::dde_byte(enc, tag);
             |de|::dde_u16(enc, it.bits);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_scalar_type(
     enc: @mutable |de|::DomainDigestEncoder,
     st: WireScalarType
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         st.kind == SCALAR_BOOL -> {
             |de|::dde_byte(enc, SCALAR_BOOL);
             true
@@ -303,7 +304,8 @@ public machine encode_scalar_type(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine encode_int_sign_tag(
@@ -329,26 +331,28 @@ public machine encode_float_format(
     enc: @mutable |de|::DomainDigestEncoder,
     fmt: u8
 ) -> bool8 {
-    transition fmt != FLOAT_FMT_BINARY32 && fmt != FLOAT_FMT_BINARY64 {
+    let outcome: bool8 = match fmt != FLOAT_FMT_BINARY32 && fmt != FLOAT_FMT_BINARY64 {
         true -> false,
         _ -> {
             |de|::dde_byte(enc, fmt);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_float_comparison(
     enc: @mutable |de|::DomainDigestEncoder,
     cmp: u8
 ) -> bool8 {
-    transition cmp < FLOAT_CMP_EQ || cmp > FLOAT_CMP_NLE {
+    let outcome: bool8 = match cmp < FLOAT_CMP_EQ || cmp > FLOAT_CMP_NLE {
         true -> false,
         _ -> {
             |de|::dde_byte(enc, cmp);
             true
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_float_contract(
@@ -366,7 +370,7 @@ public machine encode_float_semantic_contract(
     enc: @mutable |de|::DomainDigestEncoder,
     count: WireFloatSemContract
 ) -> bool8 {
-    transition count.op_kind > FLOAT_SEM_TO_INT_SAT {
+    let outcome: bool8 = match count.op_kind > FLOAT_SEM_TO_INT_SAT {
         true -> false,
         _ -> {
             encode_float_sem_op(enc, count);
@@ -374,14 +378,15 @@ public machine encode_float_semantic_contract(
             |de|::dde_raw(enc, @count.commitment[..]);
             true
         }
-    }
+    };
+    outcome
 }
 
 machine encode_float_sem_op(
     enc: @mutable |de|::DomainDigestEncoder,
     count: WireFloatSemContract
 ) {
-    transition count.op_kind == FLOAT_SEM_FIXED {
+    match count.op_kind == FLOAT_SEM_FIXED {
         true -> {
             |de|::dde_byte(enc, FLOAT_SEM_FIXED);
             |de|::dde_byte(enc, count.fixed_row);
@@ -391,14 +396,14 @@ machine encode_float_sem_op(
             |de|::dde_bool(enc, count.carrier_signed == true);
             |de|::dde_u64(enc, count.carrier_width);
         }
-    }
+    };
 }
 
 public machine encode_canonical_step(
     enc: @mutable |de|::DomainDigestEncoder,
     step: WireCanonicalStep
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         step.kind == CSTEP_REFERENT -> {
             |de|::dde_byte(enc, CSTEP_REFERENT);
             true
@@ -419,7 +424,8 @@ public machine encode_canonical_step(
             true
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine encode_canonical_steps_loop(
@@ -430,16 +436,18 @@ machine encode_canonical_steps_loop(
 ) -> bool8
     requires index <= end
     requires end <= steps.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    let outcome: bool8 = match index >= end {
         true -> true,
         _ -> {
-            transition !encode_canonical_step(enc, steps[index]) {
+            match !encode_canonical_step(enc, steps[index]) {
                 true -> false,
                 _ -> encode_canonical_steps_loop(enc, steps, index + 1u64, end)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_canonical_steps(
@@ -448,13 +456,14 @@ public machine encode_canonical_steps(
     start: u64,
     byte_length: u64
 ) -> bool8 {
-    transition start > steps.length || byte_length > steps.length - start {
+    let outcome: bool8 = match start > steps.length || byte_length > steps.length - start {
         true -> false,
         _ -> {
             |de|::dde_u64(enc, byte_length);
             encode_canonical_steps_loop(enc, steps, start, start + byte_length)
         }
-    }
+    };
+    outcome
 }
 
 public machine encode_clause_declaration(
@@ -462,7 +471,7 @@ public machine encode_clause_declaration(
     decl: WireClauseDecl,
     selected_bytes: @[u8]
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         decl.kind == CLAUSE_DECL_SOURCE_NONE -> {
             |de|::dde_byte(enc, 0u8);
             |de|::dde_u32(enc, decl.member_0);
@@ -480,7 +489,7 @@ public machine encode_clause_declaration(
         decl.kind == CLAUSE_DECL_SELECTED -> {
             let state: u64 = decl.selected_start as u64;
             let left_bound: u64 = decl.selected_len as u64;
-            transition state > selected_bytes.length || left_bound > selected_bytes.length - state {
+            match state > selected_bytes.length || left_bound > selected_bytes.length - state {
                 true -> false,
                 _ -> {
                     |de|::dde_byte(enc, CLAUSE_DECL_SELECTED);
@@ -490,7 +499,8 @@ public machine encode_clause_declaration(
             }
         },
         _ -> false
-    }
+    };
+    outcome
 }
 
 machine encode_u64_words_loop(
@@ -501,14 +511,15 @@ machine encode_u64_words_loop(
 )
     requires index <= end
     requires end <= words.length
-    terminates by end - index {
-    transition index >= end {
+    terminates by end - index
+{
+    match index >= end {
         true -> {},
         _ -> {
             |de|::dde_u64(enc, words[index]);
             encode_u64_words_loop(enc, words, index + 1u64, end)
         }
-    }
+    };
 }
 
 machine encode_float_lit_payload(
@@ -517,7 +528,7 @@ machine encode_float_lit_payload(
     f32_bits: u32,
     f64_bits: u64
 ) {
-    transition is_f64 {
+    match is_f64 {
         true -> {
             |de|::dde_byte(enc, 2u8);
             |de|::dde_u64(enc, f64_bits);
@@ -526,7 +537,7 @@ machine encode_float_lit_payload(
             |de|::dde_byte(enc, 1u8);
             |de|::dde_u32(enc, f32_bits);
         }
-    }
+    };
 }
 
 machine is_typed_binary_scalar_term(
@@ -549,13 +560,14 @@ machine push_work_one(
     kind: u8,
     node_idx: u32
 ) -> StepOutcome {
-    transition sp >= stack.length {
+    let outcome: StepOutcome = match sp >= stack.length {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             stack[sp] = EncodeWorkItem { kind: kind, node_idx: node_idx };
             StepOutcome { ok: true, sp: sp + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine push_work_two(
@@ -585,16 +597,17 @@ machine push_work_three(
     i2: u32
 ) -> StepOutcome {
     let s1: StepOutcome = push_work_one(stack, sp, k2, i2);
-    transition !s1.ok {
+    let outcome: StepOutcome = match !s1.ok {
         true -> s1,
         _ -> {
             let s2: StepOutcome = push_work_one(stack, s1.sp, k1, i1);
-            transition !s2.ok {
+            match !s2.ok {
                 true -> s2,
                 _ -> push_work_one(stack, s2.sp, k0, i0)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_indexed_slice_rev(
@@ -607,13 +620,14 @@ machine push_indexed_slice_rev(
 ) -> StepOutcome
     requires start <= indices.length
     requires remaining <= indices.length - start
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: StepOutcome = match remaining == 0u64 {
         true -> StepOutcome { ok: true, sp: sp },
         _ -> {
             let next_rem: u64 = remaining - 1u64;
             let src_idx: u64 = start + next_rem;
-            transition sp >= stack.length || src_idx >= indices.length {
+            match sp >= stack.length || src_idx >= indices.length {
                 true -> StepOutcome { ok: false, sp: sp },
                 _ -> {
                     stack[sp] = EncodeWorkItem { kind: item_kind, node_idx: indices[src_idx] };
@@ -621,7 +635,8 @@ machine push_indexed_slice_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine push_range_rev(
@@ -631,12 +646,13 @@ machine push_range_rev(
     start: u64,
     remaining: u64
 ) -> StepOutcome
-    terminates by remaining {
-    transition remaining == 0u64 {
+    terminates by remaining
+{
+    let outcome: StepOutcome = match remaining == 0u64 {
         true -> StepOutcome { ok: true, sp: sp },
         _ -> {
             let next_rem: u64 = remaining - 1u64;
-            transition sp >= stack.length || start > 4294967295u64 || next_rem > 4294967295u64 - start {
+            match sp >= stack.length || start > 4294967295u64 || next_rem > 4294967295u64 - start {
                 true -> StepOutcome { ok: false, sp: sp },
                 _ -> {
                     let elem: u64 = start + next_rem;
@@ -645,7 +661,8 @@ machine push_range_rev(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Single-step encoders (non-recursive; push children onto work stack) ---
@@ -662,11 +679,11 @@ machine step_scalar_term(
     stack: @mutable [EncodeWorkItem],
     sp: u64
 ) -> StepOutcome {
-    transition node_idx >= sterms.length {
+    let outcome: StepOutcome = match node_idx >= sterms.length {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             let count: WireScalarTermNode = sterms[node_idx];
-            transition {
+            match {
                 count.kind == STERM_VALUE -> {
                     |de|::dde_byte(enc, STERM_VALUE);
                     |de|::dde_u64(enc, count.id_or_root);
@@ -679,7 +696,7 @@ machine step_scalar_term(
                 },
                 count.kind == STERM_INT -> {
                     |de|::dde_byte(enc, STERM_INT);
-                    transition !encode_integer_type(enc, count.int_type_a) {
+                    match !encode_integer_type(enc, count.int_type_a) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             encode_integer_value(enc, count.int_val);
@@ -690,11 +707,11 @@ machine step_scalar_term(
                 count.kind == STERM_WIDE_INT -> {
                     let state: u64 = count.args_start as u64;
                     let left_bound: u64 = count.args_len as u64;
-                    transition state > wide_words.length || left_bound > wide_words.length - state {
+                    match state > wide_words.length || left_bound > wide_words.length - state {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_byte(enc, STERM_WIDE_INT);
-                            transition !encode_integer_type(enc, count.int_type_a) {
+                            match !encode_integer_type(enc, count.int_type_a) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
                                     |de|::dde_bool(enc, count.bool_val == true);
@@ -727,7 +744,7 @@ machine step_scalar_term(
                 count.kind == STERM_INT_FIELD_CUR || count.kind == STERM_INT_FIELD_ENTRY || count.kind == STERM_VIEW_EXTENT -> {
                     |de|::dde_byte(enc, count.kind);
                     |de|::dde_u64(enc, count.id_or_root);
-                    transition !encode_canonical_steps(enc, csteps, count.steps_start as u64, count.steps_len as u64) {
+                    match !encode_canonical_steps(enc, csteps, count.steps_start as u64, count.steps_len as u64) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> StepOutcome { ok: encode_integer_type(enc, count.int_type_a), sp: sp }
                     }
@@ -735,7 +752,7 @@ machine step_scalar_term(
                 count.kind == STERM_FLOAT_FIELD_CUR || count.kind == STERM_FLOAT_FIELD_ENTRY -> {
                     |de|::dde_byte(enc, count.kind);
                     |de|::dde_u64(enc, count.id_or_root);
-                    transition !encode_canonical_steps(enc, csteps, count.steps_start as u64, count.steps_len as u64) {
+                    match !encode_canonical_steps(enc, csteps, count.steps_start as u64, count.steps_len as u64) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> StepOutcome {
                                 ok: encode_float_format(enc, count.scalar_type.float_fmt),
@@ -755,12 +772,12 @@ machine step_scalar_term(
                 count.kind == STERM_STRUCTURAL_READ -> {
                     let slice: u64 = count.steps_start as u64;
                     let level: u64 = count.steps_len as u64;
-                    transition slice > read_steps_len || level > read_steps_len - slice {
+                    match slice > read_steps_len || level > read_steps_len - slice {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_byte(enc, STERM_STRUCTURAL_READ);
                             |de|::dde_u64(enc, count.id_or_root);
-                            transition !encode_scalar_type(enc, count.scalar_type) {
+                            match !encode_scalar_type(enc, count.scalar_type) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
                                     |de|::dde_u64(enc, level);
@@ -773,14 +790,14 @@ machine step_scalar_term(
                 count.kind == STERM_DECL_APPLICATION -> {
                     let size: u64 = count.args_start as u64;
                     let limit: u64 = count.args_len as u64;
-                    transition size > child_indices.length || limit > child_indices.length - size {
+                    match size > child_indices.length || limit > child_indices.length - size {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_byte(enc, STERM_DECL_APPLICATION);
-                            transition !encode_clause_declaration(enc, count.clause_decl, selected_bytes) {
+                            match !encode_clause_declaration(enc, count.clause_decl, selected_bytes) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
-                                    transition !encode_scalar_type(enc, count.scalar_type) {
+                                    match !encode_scalar_type(enc, count.scalar_type) {
                                         true -> StepOutcome { ok: false, sp: sp },
                                         _ -> {
                                             |de|::dde_u64(enc, limit);
@@ -800,21 +817,21 @@ machine step_scalar_term(
                 count.kind == STERM_INT_BIT_NOT -> {
                     |de|::dde_byte(enc, STERM_INT_BIT_NOT);
                     |de|::dde_byte(enc, 1u8);
-                    transition !encode_integer_type(enc, count.int_type_a) {
+                    match !encode_integer_type(enc, count.int_type_a) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_one(stack, sp, WORK_SCALAR, count.child_a)
                     }
                 },
                 count.kind == STERM_FLOAT_BITS -> {
                     |de|::dde_byte(enc, STERM_FLOAT_BITS);
-                    transition !encode_float_format(enc, count.scalar_type.float_fmt) {
+                    match !encode_float_format(enc, count.scalar_type.float_fmt) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_one(stack, sp, WORK_SCALAR, count.child_a)
                     }
                 },
                 count.kind == STERM_INT_WIDEN || count.kind == STERM_INT_EXACT_CAST -> {
                     |de|::dde_byte(enc, count.kind);
-                    transition !encode_integer_type(enc, count.int_type_a) || !encode_integer_type(enc, count.int_type_b) {
+                    match !encode_integer_type(enc, count.int_type_a) || !encode_integer_type(enc, count.int_type_b) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_one(stack, sp, WORK_SCALAR, count.child_a)
                     }
@@ -827,14 +844,14 @@ machine step_scalar_term(
                 is_typed_binary_scalar_term(count.kind) -> {
                     |de|::dde_byte(enc, count.kind);
                     |de|::dde_byte(enc, 1u8);
-                    transition !encode_integer_type(enc, count.int_type_a) {
+                    match !encode_integer_type(enc, count.int_type_a) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_two(stack, sp, WORK_SCALAR, count.child_a, WORK_SCALAR, count.child_b)
                     }
                 },
                 is_shift_scalar_term(count.kind) -> {
                     |de|::dde_byte(enc, count.kind);
-                    transition !encode_integer_type(enc, count.int_type_a) || !encode_integer_type(enc, count.int_type_b) {
+                    match !encode_integer_type(enc, count.int_type_a) || !encode_integer_type(enc, count.int_type_b) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_two(stack, sp, WORK_SCALAR, count.child_a, WORK_SCALAR, count.child_b)
                     }
@@ -842,7 +859,8 @@ machine step_scalar_term(
                 _ -> StepOutcome { ok: false, sp: sp }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_math_term(
@@ -852,11 +870,11 @@ machine step_math_term(
     stack: @mutable [EncodeWorkItem],
     sp: u64
 ) -> StepOutcome {
-    transition node_idx >= mterms.length {
+    let outcome: StepOutcome = match node_idx >= mterms.length {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             let count: WireMathTermNode = mterms[node_idx];
-            transition {
+            match {
                 count.kind == MTERM_LITERAL -> {
                     |de|::dde_byte(enc, MTERM_LITERAL);
                     |de|::dde_bool(enc, count.is_negative == true);
@@ -866,7 +884,7 @@ machine step_math_term(
                 },
                 count.kind == MTERM_MATH_VALUE -> {
                     |de|::dde_byte(enc, MTERM_MATH_VALUE);
-                    transition !encode_integer_type(enc, count.source_type) {
+                    match !encode_integer_type(enc, count.source_type) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_u64(enc, count.value_id);
@@ -885,7 +903,8 @@ machine step_math_term(
                 _ -> StepOutcome { ok: false, sp: sp }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_read_step(
@@ -895,11 +914,11 @@ machine step_read_step(
     stack: @mutable [EncodeWorkItem],
     sp: u64
 ) -> StepOutcome {
-    transition step_idx >= read_steps.length {
+    let outcome: StepOutcome = match step_idx >= read_steps.length {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             let range_value: WireReadStep = read_steps[step_idx];
-            transition {
+            match {
                 range_value.kind == RSTEP_REFERENT || range_value.kind == RSTEP_EXTENT || range_value.kind == RSTEP_ALIGNMENT -> {
                     |de|::dde_byte(enc, range_value.kind);
                     StepOutcome { ok: true, sp: sp }
@@ -919,7 +938,8 @@ machine step_read_step(
                 _ -> StepOutcome { ok: false, sp: sp }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_proposition(
@@ -931,12 +951,12 @@ machine step_proposition(
     stack: @mutable [EncodeWorkItem],
     sp: u64
 ) -> StepOutcome {
-    transition node_idx >= props.length || node_idx > 4294967295u64 {
+    let outcome: StepOutcome = match node_idx >= props.length || node_idx > 4294967295u64 {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             let position: WirePropNode = props[node_idx];
             let self_u32: u32 = node_idx as u32;
-            transition {
+            match {
                 position.kind == PROP_TRUTH || position.kind == PROP_FALSEHOOD -> {
                     |de|::dde_byte(enc, position.kind);
                     StepOutcome { ok: true, sp: sp }
@@ -973,7 +993,7 @@ machine step_proposition(
                 position.kind == PROP_CONJUNCTION || position.kind == PROP_DISJUNCTION -> {
                     let state: u64 = position.children_start as u64;
                     let left_bound: u64 = position.children_len as u64;
-                    transition state > prop_children.length || left_bound > prop_children.length - state {
+                    match state > prop_children.length || left_bound > prop_children.length - state {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_byte(enc, position.kind);
@@ -988,11 +1008,11 @@ machine step_proposition(
                 },
                 position.kind == PROP_IEEE_FLOAT_CMP -> {
                     |de|::dde_byte(enc, PROP_IEEE_FLOAT_CMP);
-                    transition !encode_float_comparison(enc, position.u8_a) || !encode_float_format(enc, position.u8_b) {
+                    match !encode_float_comparison(enc, position.u8_a) || !encode_float_format(enc, position.u8_b) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_u64(enc, position.id_a);
-                            transition !encode_canonical_steps(enc, csteps, position.steps_a_start as u64, position.steps_a_len as u64) {
+                            match !encode_canonical_steps(enc, csteps, position.steps_a_start as u64, position.steps_a_len as u64) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
                                     |de|::dde_u64(enc, position.id_b);
@@ -1008,7 +1028,7 @@ machine step_proposition(
                 position.kind == PROP_STRUCTURAL_CASE -> {
                     |de|::dde_byte(enc, PROP_STRUCTURAL_CASE);
                     |de|::dde_u64(enc, position.id_a);
-                    transition !encode_canonical_steps(enc, csteps, position.steps_a_start as u64, position.steps_a_len as u64) {
+                    match !encode_canonical_steps(enc, csteps, position.steps_a_start as u64, position.steps_a_len as u64) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> {
                             |de|::dde_u64(enc, position.id_b);
@@ -1018,7 +1038,7 @@ machine step_proposition(
                 },
                 position.kind == PROP_SCALAR_FLOAT_CMP -> {
                     |de|::dde_byte(enc, PROP_SCALAR_FLOAT_CMP);
-                    transition !encode_float_comparison(enc, position.u8_a) || !encode_float_format(enc, position.u8_b) {
+                    match !encode_float_comparison(enc, position.u8_a) || !encode_float_format(enc, position.u8_b) {
                         true -> StepOutcome { ok: false, sp: sp },
                         _ -> push_work_two(stack, sp, WORK_SCALAR, position.child_a, WORK_SCALAR, position.child_b)
                     }
@@ -1038,7 +1058,8 @@ machine step_proposition(
                 _ -> StepOutcome { ok: false, sp: sp }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine step_prop_tail(
@@ -1048,11 +1069,11 @@ machine step_prop_tail(
     props: @[WirePropNode],
     sp: u64
 ) -> StepOutcome {
-    transition node_idx >= props.length {
+    let outcome: StepOutcome = match node_idx >= props.length {
         true -> StepOutcome { ok: false, sp: sp },
         _ -> {
             let position: WirePropNode = props[node_idx];
-            transition {
+            match {
                 work_kind == WORK_PROP_FLOAT_CONV_TAIL -> {
                     encode_float_contract(enc, position.float_contract);
                     StepOutcome {
@@ -1065,7 +1086,8 @@ machine step_prop_tail(
                 _ -> StepOutcome { ok: false, sp: sp }
             }
         }
-    }
+    };
+    outcome
 }
 
 // --- Tail-recursive work-stack driver ---
@@ -1086,11 +1108,12 @@ machine drain_encode_work(
     steps_left: u64
 ) -> bool8
     requires sp <= stack.length
-    terminates by steps_left {
-    transition sp == 0u64 {
+    terminates by steps_left
+{
+    let selected_outcome: bool8 = match sp == 0u64 {
         true -> true,
         _ -> {
-            transition steps_left == 0u64 {
+            match steps_left == 0u64 {
                 true -> false,
                 _ -> {
                     let top_idx: u64 = sp - 1u64;
@@ -1110,7 +1133,7 @@ machine drain_encode_work(
                         stack,
                         top_idx
                     );
-                    transition !outcome.ok || outcome.sp > stack.length {
+                    match !outcome.ok || outcome.sp > stack.length {
                         true -> false,
                         _ ->
                             drain_encode_work(
@@ -1132,7 +1155,8 @@ machine drain_encode_work(
                 }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 machine dispatch_work_item(
@@ -1175,7 +1199,7 @@ public machine encode_proposition(
     work_stack: @mutable [EncodeWorkItem],
     step_budget: u64
 ) -> bool8 {
-    transition root_idx >= props.length || root_idx > 4294967295u64 || work_stack.length == 0u64 {
+    let outcome: bool8 = match root_idx >= props.length || root_idx > 4294967295u64 || work_stack.length == 0u64 {
         true -> false,
         _ -> {
             work_stack[0u64] = EncodeWorkItem { kind: WORK_PROP, node_idx: root_idx as u32 };
@@ -1195,5 +1219,6 @@ public machine encode_proposition(
                 step_budget
             )
         }
-    }
+    };
+    outcome
 }

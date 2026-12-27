@@ -34,10 +34,10 @@ machine main()
     crashes? Trap {
     let left: Packet = Packet::Bounded { payload: 24u64 };
     let right: Packet = Packet::Empty {};
-    transition eval(left) == 40u64 && eval(right) == 0u64 {
+    match eval(left) == 40u64 && eval(right) == 0u64 {
         true -> done(),
         _ -> bad()
-    }
+    };
 
     machine done() {
     }

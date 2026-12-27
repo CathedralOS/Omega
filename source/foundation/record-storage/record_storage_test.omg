@@ -26,7 +26,8 @@ public trait RecordStorageTests {
 public data RecordTestFn = machine(bufs: @mutable RecordTestBufs) crashes? Trap;
 
 public machine with_record_test_bufs<const Test: RecordTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     mutable bufs: RecordTestBufs;
     Test(@mutable bufs);
 }
@@ -34,7 +35,8 @@ public machine with_record_test_bufs<const Test: RecordTestFn>()
 machine require_true(
     ok: bool8
 )
-    crashes? Trap {
+    crashes? Trap
+{
     transition ok {
         true -> pass(),
         _ -> fail()
@@ -44,7 +46,8 @@ machine require_true(
     }
 
     machine fail()
-        crashes? Trap {
+        crashes? Trap
+    {
         crash Trap;
     }
 }
@@ -53,7 +56,8 @@ public machine test_primitives_utf8_and_limits_roundtrip(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -121,7 +125,8 @@ public machine test_shared_identity_external_and_cycle_rejection(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     let ext_type: u64 = 100u64;
     let ext_ptr: u64 = 0x1000u64;
@@ -168,7 +173,8 @@ public machine test_malformed_inputs_and_budgets_rejected(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
 
     // Allocation abuse: u64::MAX sequence length rejected.
@@ -249,7 +255,8 @@ public machine test_renumbering_generations_and_shared_budget(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -367,7 +374,8 @@ public machine test_values_codecs_and_canonical_order(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
 
@@ -616,7 +624,8 @@ public machine test_varint_wire_limits(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let limits: |lim|::RecordLimits = |lim|::record_limits_default();
     |wr|::rw_init(@mutable bufs.writer, limits);
     require_true(|wr|::rw_write_var_u64(@mutable bufs.writer, @mutable bufs.buf[..], 127).code == |lim|::REC_OK);
@@ -689,7 +698,8 @@ public machine test_wired_record_storage_entrypoints(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lims: |lim|::RecordLimits = |entrypoints|::record_limits_default();
     |entrypoints|::rw_init(@mutable bufs.writer, lims);
     let r_ok: |lim|::RecordStatus = |entrypoints|::rr_init(@mutable bufs.reader, 16u64, lims);
@@ -703,7 +713,8 @@ public machine test_reader_and_writer_unbounded_slices(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lims: |lim|::RecordLimits = |lim|::record_limits_default();
 
     // 1. Reader shared slots beyond RR_MAX_SHARED (64): 80 slots.
@@ -795,15 +806,27 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires slots.length == 80u64 && index <= 80u64
         terminates by 80u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 80u64 {
-            true -> {
-                let id: u64 = index + 1u64;
-                require_true(|entrypoints|::rr_begin_shared_slice(handle, slots, id).code == |lim|::REC_OK);
-                require_true(|entrypoints|::rr_finish_shared_slice(handle, slots, id, 42u64, 1000u64 + id, 8u64).code == |lim|::REC_OK);
-                register_80_reader_shared(handle, slots, index + 1u64)
-            },
+            true -> register_80_reader_shared_advance(handle, slots, index),
             _ -> {}
+        }
+
+        machine register_80_reader_shared_advance(
+            handle: @mutable |rd|::RecordReaderHeader,
+            slots: @mutable [|rd|::SharedSlot],
+            index: u64
+        )
+            requires slots.length == 80u64 && index <= 80u64
+            terminates by 80u64 - index
+            crashes? Trap
+            requires index < 80u64
+        {
+            let id: u64 = index + 1u64;
+            require_true(|entrypoints|::rr_begin_shared_slice(handle, slots, id).code == |lim|::REC_OK);
+            require_true(|entrypoints|::rr_finish_shared_slice(handle, slots, id, 42u64, 1000u64 + id, 8u64).code == |lim|::REC_OK);
+            register_80_reader_shared(handle, slots, index + 1u64)
         }
     }
 
@@ -815,18 +838,31 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires domains.length == 20u64 && entries.length == 80u64 && index <= 80u64
         terminates by 80u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 80u64 {
-            true -> {
-                let rev: u64 = 79u64 - index;
-                let dom: u64 = 100u64 + (rev / 4u64);
-                let orig: u32 = (rev % 4u64) as u32;
-                let rest: u32 = (5000u64 + rev) as u32;
-                let outcome: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(handle, domains, entries, dom, orig, rest, 7000u64 + rev);
-                require_true(outcome.status.code == |lim|::REC_OK && outcome.value == rest);
-                register_80_generations(handle, domains, entries, index + 1u64)
-            },
+            true -> register_80_generations_advance(handle, domains, entries, index),
             _ -> {}
+        }
+
+        machine register_80_generations_advance(
+            handle: @mutable |rd|::RecordReaderHeader,
+            domains: @mutable [u64],
+            entries: @mutable [|rd|::GenRemapEntry],
+            index: u64
+        )
+            requires domains.length == 20u64 && entries.length == 80u64 && index <= 80u64
+            terminates by 80u64 - index
+            crashes? Trap
+            requires index < 80u64
+        {
+            let rev: u64 = 79u64 - index;
+            let dom: u64 = 100u64 + (rev / 4u64);
+            let orig: u32 = (rev % 4u64) as u32;
+            let rest: u32 = (5000u64 + rev) as u32;
+            let outcome: |rd|::ReadU32Res = |entrypoints|::rr_define_generation_slice(handle, domains, entries, dom, orig, rest, 7000u64 + rev);
+            require_true(outcome.status.code == |lim|::REC_OK && outcome.value == rest);
+            register_80_generations(handle, domains, entries, index + 1u64)
         }
     }
 
@@ -837,14 +873,26 @@ public machine test_reader_and_writer_unbounded_slices(
     )
         requires keys.length == 80u64 && index <= 80u64
         terminates by 80u64 - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < 80u64 {
-            true -> {
-                let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(handle, keys, 9u64, 5000u64 + index, 16u64);
-                require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
-                register_80_writer_shared(handle, keys, index + 1u64)
-            },
+            true -> register_80_writer_shared_advance(handle, keys, index),
             _ -> {}
+        }
+
+        machine register_80_writer_shared_advance(
+            handle: @mutable |wr|::RecordWriterHeader,
+            keys: @mutable [|wr|::SharedKeyEntry],
+            index: u64
+        )
+            requires keys.length == 80u64 && index <= 80u64
+            terminates by 80u64 - index
+            crashes? Trap
+            requires index < 80u64
+        {
+            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_slice(handle, keys, 9u64, 5000u64 + index, 16u64);
+            require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
+            register_80_writer_shared(handle, keys, index + 1u64)
         }
     }
 
@@ -853,13 +901,23 @@ public machine test_reader_and_writer_unbounded_slices(
         index: u64
     )
         requires out.length == 300u64 && index <= 300u64
-        terminates by 300u64 - index {
+        terminates by 300u64 - index
+    {
         transition index < 300u64 {
-            true -> {
-                out[index] = (299u64 - index) as u32;
-                fill_renum_300(out, index + 1u64)
-            },
+            true -> fill_renum_300_advance(out, index),
             _ -> {}
+        }
+
+        machine fill_renum_300_advance(
+            out: @mutable [u32],
+            index: u64
+        )
+            requires out.length == 300u64 && index <= 300u64
+            terminates by 300u64 - index
+            requires index < 300u64
+        {
+            out[index] = (299u64 - index) as u32;
+            fill_renum_300(out, index + 1u64)
         }
     }
 }
@@ -868,7 +926,8 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     bufs: @mutable RecordTestBufs
 )
     satisfies RecordStorageTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let lims: |lim|::RecordLimits = |lim|::record_limits_default();
     mutable hdr: |wr|::RecordWriterHeader;
     |wr|::rw_init_header(@mutable hdr, lims);
@@ -980,14 +1039,27 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     )
         requires index <= end_idx && end_idx <= 128u64
         terminates by end_idx - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < end_idx {
             false -> {},
-            true -> {
-                let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
-                require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
-                insert_range(handle, slots, index + 1u64, end_idx)
-            }
+            true -> insert_range_advance(handle, slots, index, end_idx)
+        }
+
+        machine insert_range_advance(
+            handle: @mutable |wr|::RecordWriterHeader,
+            slots: @mutable [|wr|::SharedKeyEntry],
+            index: u64,
+            end_idx: u64
+        )
+            requires index <= end_idx && end_idx <= 128u64
+            terminates by end_idx - index
+            crashes? Trap
+            requires index < end_idx
+        {
+            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
+            require_true(outcome.status.code == |lim|::REC_OK && outcome.first && outcome.identity == index + 1u64);
+            insert_range(handle, slots, index + 1u64, end_idx)
         }
     }
 
@@ -999,14 +1071,27 @@ public machine test_shared_values_flat_table_rehash_and_reset(
     )
         requires index <= end_idx && end_idx <= 128u64
         terminates by end_idx - index
-        crashes? Trap {
+        crashes? Trap
+    {
         transition index < end_idx {
             false -> {},
-            true -> {
-                let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
-                require_true(outcome.status.code == |lim|::REC_OK && !outcome.first && outcome.identity == index + 1u64);
-                verify_range(handle, slots, index + 1u64, end_idx)
-            }
+            true -> verify_range_advance(handle, slots, index, end_idx)
+        }
+
+        machine verify_range_advance(
+            handle: @mutable |wr|::RecordWriterHeader,
+            slots: @mutable [|wr|::SharedKeyEntry],
+            index: u64,
+            end_idx: u64
+        )
+            requires index <= end_idx && end_idx <= 128u64
+            terminates by end_idx - index
+            crashes? Trap
+            requires index < end_idx
+        {
+            let outcome: |wr|::SharedIdentityResult = |entrypoints|::rw_shared_identity_table(handle, slots, 77u64, 1000u64 + index, 8u64);
+            require_true(outcome.status.code == |lim|::REC_OK && !outcome.first && outcome.identity == index + 1u64);
+            verify_range(handle, slots, index + 1u64, end_idx)
         }
     }
 }

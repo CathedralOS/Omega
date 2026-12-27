@@ -16,12 +16,12 @@ public machine test_frame_offsets()
     // Stand in for the helper at offset 10. Both calls target 10. A tail
     // jump to the same address must not create a third function.
     let code: @[u8] = "0123456789abcd\x31\xc0\x31\xdb\xe8\xf3\xff\xff\xff\xb8\x10\x00\x00\x00\xbb\x20\x00\x00\x00\xe8\xe4\xff\xff\xff\xe9\xdf\xff\xff\xff";
-    transition |symbols|::next_entry(code, 10u64, 10u64) == 14u64
+    match |symbols|::next_entry(code, 10u64, 10u64) == 14u64
             && |symbols|::next_entry(code, 10u64, 29u64) == 23u64
             && |symbols|::next_entry(code, 10u64, 38u64) == code.length {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 
 public machine test_invalid_frame()
@@ -30,11 +30,11 @@ public machine test_invalid_frame()
     reaches none
     crashes? Trap {
     let code: @[u8] = "0123456789abcdefgh\xe8\xf3\xff\xff\xff";
-    transition |symbols|::next_entry(code, 10u64, 10u64) == 0u64
+    match |symbols|::next_entry(code, 10u64, 10u64) == 0u64
             && |symbols|::next_entry(@code[0..21], 10u64, 10u64) == 21u64 {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }
 
 public machine test_lifted_state()
@@ -46,13 +46,13 @@ public machine test_lifted_state()
     let text: @[u8] = "0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyzmachine // state\x0a  step_2(i: i32) {}";
     match |states|::lookup("__d_st_10", text) {
         |states|::Label::State { offset, first, end } -> {
-            transition offset == 62u64 && first == 81u64 && end == 87u64 {
+            match offset == 62u64 && first == 81u64 && end == 87u64 {
                 true -> {},
                 false -> { crash Trap; }
             }
         },
         _ -> { crash Trap; }
-    }
+    };
 }
 
 public machine test_missing_or_invalid_source()
@@ -61,7 +61,7 @@ public machine test_missing_or_invalid_source()
     reaches none
     crashes? Trap {
     let text: @[u8] = "machine step() {}";
-    transition (|states|::lookup("__d_st_0", text) in |states|::Label::State)
+    match (|states|::lookup("__d_st_0", text) in |states|::Label::State)
             && (|states|::lookup("__d_st_0", "") in |states|::Label::Gamma)
             && (|states|::lookup("__d_other", text) in |states|::Label::Gamma)
             && (|states|::lookup("__d_st_1", text) in |states|::Label::Invalid)
@@ -72,5 +72,5 @@ public machine test_missing_or_invalid_source()
             && (|states|::lookup("__d_st_0", "machine 1bad(") in |states|::Label::Invalid) {
         true -> {},
         false -> { crash Trap; }
-    }
+    };
 }

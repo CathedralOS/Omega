@@ -87,8 +87,9 @@ machine contains_u64_step(
     index: u64
 ) -> bool8
     requires index <= values.length
-    terminates by values.length - index {
-    match index >= values.length {
+    terminates by values.length - index
+{
+    let outcome: bool8 = match index >= values.length {
         true -> false,
         false -> {
             match values[index] == target {
@@ -96,7 +97,8 @@ machine contains_u64_step(
                 false -> contains_u64_step(values, target, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine contains_u64(
@@ -115,8 +117,9 @@ machine binary_search_u64_step(
 ) -> u64
     requires limit <= sorted.length && low_index <= limit && remaining_span <= limit - low_index
     ensures result <= limit
-    terminates by remaining_span {
-    match remaining_span == 0u64 {
+    terminates by remaining_span
+{
+    let outcome: u64 = match remaining_span == 0u64 {
         true -> low_index,
         false -> {
             let half_span: u64 = remaining_span / 2u64;
@@ -131,7 +134,8 @@ machine binary_search_u64_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine lower_bound_u64(
@@ -140,7 +144,8 @@ public machine lower_bound_u64(
     target: u64
 ) -> u64
     requires byte_length <= sorted.length
-    ensures result <= byte_length {
+    ensures result <= byte_length
+{
     binary_search_u64_step(sorted, target, byte_length, 0u64, byte_length)
 }
 
@@ -150,15 +155,17 @@ machine shift_right_step(
     cursor: u64
 ) -> u64
     requires position <= cursor && cursor < buffer.length
-    terminates by cursor - position {
-    match cursor <= position {
+    terminates by cursor - position
+{
+    let outcome: u64 = match cursor <= position {
         true -> position,
         false -> {
             let prev: u64 = cursor - 1u64;
             buffer[cursor] = buffer[prev];
             shift_right_step(buffer, position, prev)
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -172,8 +179,9 @@ public machine insert_sorted_unique(
     value: u64
 ) -> u64
     requires byte_length <= buffer.length
-    ensures result <= buffer.length {
-    match byte_length == 0u64 {
+    ensures result <= buffer.length
+{
+    let outcome: u64 = match byte_length == 0u64 {
         true ->
             match byte_length < buffer.length {
                 true -> {
@@ -218,7 +226,8 @@ public machine insert_sorted_unique(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // A named opening occupies a declared witness position, but contributes
@@ -237,8 +246,9 @@ machine application_shape(
     shape: AliasApplicationShape
 ) -> AliasApplicationShape
     requires position <= limit && shape.public_parameters <= position && shape.public_arguments <= position
-    terminates by limit - position {
-    transition position == limit {
+    terminates by limit - position
+{
+    let outcome: AliasApplicationShape = match position == limit {
         true -> shape,
         false -> {
             let witness: bool8 = position < roles.length && roles[position] in GenericParamRole::PackageWitness;
@@ -256,7 +266,8 @@ machine application_shape(
             };
             application_shape(roles, arguments, position + 1, limit, next)
         }
-    }
+    };
+    outcome
 }
 
 public machine validate_alias_application(
@@ -275,14 +286,15 @@ public machine validate_alias_application(
     let has_opening: bool8 = shape.public_arguments < args.length;
     let has_witness: bool8 = shape.public_parameters < roles.length;
     // Preserve diagnostic priority even when more than one check fails.
-    transition {
+    let outcome: AliasCheckOutcome = match {
         has_opening && args.length > roles.length -> AliasCheckOutcome::PackageArgCountMismatch,
         !has_opening && has_witness && args.length != shape.public_parameters -> AliasCheckOutcome::PackageArgCountMismatch,
         shape.misplaced_opening -> AliasCheckOutcome::InvalidSomeOpeningSlot,
         declared_lifetimes != supplied_lifetimes || shape.public_arguments != shape.public_parameters -> AliasCheckOutcome::IncompleteTelescope,
         contains_u64(active_decls, declaration_id) -> AliasCheckOutcome::RecursiveCycle,
         _ -> AliasCheckOutcome::Valid
-    }
+    };
+    outcome
 }
 
 machine has_requires_contract_step(
@@ -290,8 +302,9 @@ machine has_requires_contract_step(
     index: u64
 ) -> bool8
     requires index <= contracts.length
-    terminates by contracts.length - index {
-    match index >= contracts.length {
+    terminates by contracts.length - index
+{
+    let outcome: bool8 = match index >= contracts.length {
         true -> false,
         false -> {
             let kind: ContractKind = contracts[index];
@@ -304,7 +317,8 @@ machine has_requires_contract_step(
                 false -> has_requires_contract_step(contracts, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine has_value_binder_step(
@@ -312,8 +326,9 @@ machine has_value_binder_step(
     index: u64
 ) -> bool8
     requires index <= binders.length
-    terminates by binders.length - index {
-    match index >= binders.length {
+    terminates by binders.length - index
+{
+    let outcome: bool8 = match index >= binders.length {
         true -> false,
         false -> {
             let kind: BinderKind = binders[index];
@@ -326,7 +341,8 @@ machine has_value_binder_step(
                 false -> has_value_binder_step(binders, index + 1u64)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -338,10 +354,11 @@ public machine admit_callable_binders(
     binders: @[BinderKind],
     contracts: @[ContractKind]
 ) -> bool8 {
-    match has_value_binder_step(binders, 0u64) {
+    let outcome: bool8 = match has_value_binder_step(binders, 0u64) {
         false -> true,
         true -> has_requires_contract_step(contracts, 0u64)
-    }
+    };
+    outcome
 }
 
 machine push_if_present(
@@ -351,8 +368,9 @@ machine push_if_present(
     value: u64
 ) -> u64
     requires byte_length <= pending.length
-    ensures result <= pending.length {
-    match present {
+    ensures result <= pending.length
+{
+    let outcome: u64 = match present {
         false -> byte_length,
         true -> {
             match byte_length < pending.length {
@@ -363,7 +381,8 @@ machine push_if_present(
                 false -> byte_length
             }
         }
-    }
+    };
+    outcome
 }
 
 machine mark_header_worklist_step(
@@ -376,8 +395,9 @@ machine mark_header_worklist_step(
     budget: u64
 ) -> u64
     requires pending_len <= pending.length && seen_len <= seen.length
-    terminates by budget {
-    match budget == 0u64 {
+    terminates by budget
+{
+    let outcome: u64 = match budget == 0u64 {
         true -> seen_len,
         false -> {
             match pending_len == 0u64 {
@@ -410,7 +430,8 @@ machine mark_header_worklist_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public data HeaderMarkResult [copy] {
@@ -430,15 +451,17 @@ machine dt_all_false_loop(
     limit: u64
 ) -> bool8
     requires limit <= marked.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    let outcome: bool8 = match index < limit {
         false -> true,
         true ->
             match marked[index] {
                 true -> false,
                 false -> dt_all_false_loop(marked, index + 1u64, limit)
             }
-    }
+    };
+    outcome
 }
 
 machine dt_clear_bools_loop(
@@ -447,14 +470,15 @@ machine dt_clear_bools_loop(
     limit: u64
 )
     requires limit <= marked.length && index <= limit
-    terminates by limit - index {
-    transition index < limit {
+    terminates by limit - index
+{
+    match index < limit {
         false -> {},
         true -> {
             marked[index] = false;
             dt_clear_bools_loop(marked, index + 1u64, limit)
         }
-    }
+    };
 }
 
 machine dt_u64_strictly_ascending(
@@ -463,8 +487,9 @@ machine dt_u64_strictly_ascending(
     byte_length: u64
 ) -> bool8
     requires byte_length <= values.length && index <= byte_length
-    terminates by byte_length - index {
-    transition index < byte_length {
+    terminates by byte_length - index
+{
+    let outcome: bool8 = match index < byte_length {
         false -> true,
         true -> {
             let next: u64 = index + 1u64;
@@ -477,7 +502,8 @@ machine dt_u64_strictly_ascending(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine dt_sift_down_u64(
@@ -486,9 +512,10 @@ machine dt_sift_down_u64(
     heap_size: u64
 )
     requires heap_size <= values.length && root_index < heap_size
-    terminates by heap_size - root_index {
+    terminates by heap_size - root_index
+{
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
-    transition root_index < remaining_after_root {
+    match root_index < remaining_after_root {
         false -> {},
         true -> {
             let tail_count: u64 = remaining_after_root - root_index;
@@ -503,7 +530,7 @@ machine dt_sift_down_u64(
                 },
                 false -> left_child
             };
-            transition heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
+            match heap_size - largest_child < heap_size - root_index && values[largest_child] > values[root_index] {
                 false -> {},
                 true -> {
                     let temporary: u64 = values[root_index];
@@ -513,7 +540,7 @@ machine dt_sift_down_u64(
                 }
             }
         }
-    }
+    };
 }
 
 machine dt_heapify_u64(
@@ -522,15 +549,16 @@ machine dt_heapify_u64(
     byte_length: u64
 )
     requires byte_length <= values.length && next_count <= byte_length
-    terminates by next_count {
-    transition next_count == 0u64 {
+    terminates by next_count
+{
+    match next_count == 0u64 {
         true -> {},
         false -> {
             let root: u64 = next_count - 1u64;
             dt_sift_down_u64(values, root, byte_length);
             dt_heapify_u64(values, root, byte_length)
         }
-    }
+    };
 }
 
 machine dt_drain_heap_u64(
@@ -538,8 +566,9 @@ machine dt_drain_heap_u64(
     heap_size: u64
 )
     requires heap_size <= values.length
-    terminates by heap_size {
-    transition heap_size <= 1u64 {
+    terminates by heap_size
+{
+    match heap_size <= 1u64 {
         true -> {},
         false -> {
             let last: u64 = heap_size - 1u64;
@@ -549,15 +578,16 @@ machine dt_drain_heap_u64(
             dt_sift_down_u64(values, 0u64, last);
             dt_drain_heap_u64(values, last)
         }
-    }
+    };
 }
 
 machine dt_sort_u64_slice(
     values: @mutable [u64],
     byte_length: u64
 )
-    requires byte_length <= values.length {
-    transition byte_length > 1u64 {
+    requires byte_length <= values.length
+{
+    match byte_length > 1u64 {
         true ->
             match dt_u64_strictly_ascending(@values[..], 0u64, byte_length) {
                 true -> {},
@@ -567,7 +597,7 @@ machine dt_sort_u64_slice(
                 }
             },
         false -> {}
-    }
+    };
 }
 
 machine dt_push_unmarked_child(
@@ -580,8 +610,9 @@ machine dt_push_unmarked_child(
     child: u64
 ) -> PushChildState
     requires node_count <= marked.length && state.pending_len <= pending.length && state.seen_len <= seen.length
-    ensures result.pending_len <= pending.length && result.seen_len <= seen.length {
-    match !state.ok || !present || child >= node_count {
+    ensures result.pending_len <= pending.length && result.seen_len <= seen.length
+{
+    let outcome: PushChildState = match !state.ok || !present || child >= node_count {
         true -> state,
         false ->
             match marked[child] {
@@ -605,7 +636,8 @@ machine dt_push_unmarked_child(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine mark_header_push_marked_step(
@@ -619,11 +651,12 @@ machine mark_header_push_marked_step(
 ) -> HeaderMarkResult
     requires nodes.length <= marked.length && pending_len <= pending.length && seen_len <= seen.length
     ensures result.visited_count <= seen.length
-    terminates by budget {
-    transition pending_len == 0u64 {
+    terminates by budget
+{
+    let outcome: HeaderMarkResult = match pending_len == 0u64 {
         true -> HeaderMarkResult { ok: true, visited_count: seen_len },
         false -> {
-            transition budget == 0u64 {
+            match budget == 0u64 {
                 true -> HeaderMarkResult { ok: false, visited_count: seen_len },
                 false -> {
                     let top_idx: u64 = pending_len - 1u64;
@@ -645,7 +678,8 @@ machine mark_header_push_marked_step(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -662,8 +696,9 @@ public machine mark_header_references_checked(
     seen: @mutable [u64],
     marked: @mutable [bool8]
 ) -> HeaderMarkResult
-    ensures result.visited_count <= seen.length {
-    match marked.length < nodes.length {
+    ensures result.visited_count <= seen.length
+{
+    let selected_outcome: HeaderMarkResult = match marked.length < nodes.length {
         true -> HeaderMarkResult { ok: false, visited_count: 0u64 },
         false -> {
             dt_clear_bools_loop(marked, 0u64, nodes.length);
@@ -688,7 +723,8 @@ public machine mark_header_references_checked(
                     }
             }
         }
-    }
+    };
+    selected_outcome
 }
 
 /*
@@ -704,7 +740,7 @@ public machine mark_header_references(
     seen: @mutable [u64],
     marked: @mutable [bool8]
 ) -> u64 {
-    match marked.length >= nodes.length && dt_all_false_loop(@marked[..], 0u64, nodes.length) {
+    let outcome: u64 = match marked.length >= nodes.length && dt_all_false_loop(@marked[..], 0u64, nodes.length) {
         true -> {
             let checked: HeaderMarkResult = mark_header_references_checked(nodes, root_id, pending, seen, marked);
             checked.visited_count
@@ -723,7 +759,8 @@ public machine mark_header_references(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 /*
@@ -763,7 +800,7 @@ public machine classify_static_operand(
     prefix_is_alias: bool8,
     expanded_payload_free_case: bool8
 ) -> StaticOperandDecision {
-    match is_declaration_operand {
+    let outcome: StaticOperandDecision = match is_declaration_operand {
         true -> StaticOperandDecision::PreserveDeclarationOperand,
         false -> {
             match has_member {
@@ -790,7 +827,8 @@ public machine classify_static_operand(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine join_source_spans_step(
@@ -801,8 +839,9 @@ machine join_source_spans_step(
     end: u64
 ) -> JoinedSpanResult
     requires index <= segments.length
-    terminates by segments.length - index {
-    match index >= segments.length {
+    terminates by segments.length - index
+{
+    let outcome: JoinedSpanResult = match index >= segments.length {
         true -> JoinedSpanResult { valid: true, source_id: source_id, start: start, end: end },
         false -> {
             let seg: SourcePathSpan = segments[index];
@@ -811,7 +850,8 @@ machine join_source_spans_step(
                 false -> join_source_spans_step(segments, index + 1u64, source_id, start, seg.end)
             }
         }
-    }
+    };
+    outcome
 }
 
 /*
@@ -820,13 +860,14 @@ machine join_source_spans_step(
 public machine join_static_path_spans(
     segments: @[SourcePathSpan]
 ) -> JoinedSpanResult {
-    match segments.length == 0u64 {
+    let outcome: JoinedSpanResult = match segments.length == 0u64 {
         true -> JoinedSpanResult { valid: false, source_id: 0u32, start: 0u64, end: 0u64 },
         false -> {
             let first: SourcePathSpan = segments[0u64];
             join_source_spans_step(segments, 1u64, first.source_id, first.start, first.end)
         }
-    }
+    };
+    outcome
 }
 
 // --- #24198 Role-separated static owners, builtin `some` openings, and duplicate conformance aliases ---
@@ -852,8 +893,9 @@ public data StaticCallOwnerOutcome [copy] {
 public machine validate_some_opening_package_name(
     is_builtin_type_spelling: bool8
 ) -> SomeOpeningNameOutcome
-    reaches none {
-    match is_builtin_type_spelling {
+    reaches none
+{
+    transition is_builtin_type_spelling {
         true -> SomeOpeningNameOutcome::BuiltinTypeConflict,
         false -> SomeOpeningNameOutcome::Allowed
     }
@@ -866,11 +908,13 @@ public machine validate_named_conformance_alias(
     existing_aliases: @[u64],
     candidate_alias_id: u64
 ) -> ConformanceAliasOutcome
-    reaches none {
-    match contains_u64(existing_aliases, candidate_alias_id) {
+    reaches none
+{
+    let outcome: ConformanceAliasOutcome = match contains_u64(existing_aliases, candidate_alias_id) {
         true -> ConformanceAliasOutcome::DuplicateAlias,
         false -> ConformanceAliasOutcome::Unique
-    }
+    };
+    outcome
 }
 
 // Mirrors `#24198` Stage 02 `bodies.rs::resolve_call_expression`:
@@ -881,8 +925,9 @@ public machine classify_static_call_owner(
     local_candidate_is_const_param: bool8,
     enclosing_parent_has_conformance: bool8
 ) -> StaticCallOwnerOutcome
-    reaches none {
-    match local_candidate_is_const_param && enclosing_parent_has_conformance {
+    reaches none
+{
+    transition local_candidate_is_const_param && enclosing_parent_has_conformance {
         true -> StaticCallOwnerOutcome::AmbiguousConstParamAndConformance,
         false -> StaticCallOwnerOutcome::Resolved
     }

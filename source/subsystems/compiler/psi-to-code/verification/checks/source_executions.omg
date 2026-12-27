@@ -10,7 +10,7 @@ machine foreign_matches(
     right: |imports|::Mechanism,
     expected: u64
 ) -> bool8 {
-    match right {
+    transition right {
         |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> expected == boundary_entry_plan_id,
         _ -> false
     }
@@ -20,14 +20,15 @@ machine same_mechanism(
     left: |imports|::Mechanism,
     right: |imports|::Mechanism
 ) -> bool8 {
-    match left {
+    let outcome: bool8 = match left {
         |imports|::Mechanism::SystemCall ->
             match right {
                 |imports|::Mechanism::SystemCall -> true,
                 _ -> false
             },
         |imports|::Mechanism::Foreign { boundary_entry_plan_id } -> foreign_matches(right, boundary_entry_plan_id)
-    }
+    };
+    outcome
 }
 
 machine clocks_match(
@@ -36,7 +37,8 @@ machine clocks_match(
     index: u64
 ) -> bool8
     requires index <= left_slice.length
-    terminates by left_slice.length - index {
+    terminates by left_slice.length - index
+{
     transition {
         left_slice.length != bytes.length -> false,
         index == left_slice.length -> true,
@@ -51,7 +53,8 @@ machine reviewed(
     index: u64
 ) -> bool8
     requires index <= rows.length
-    terminates by rows.length - index {
+    terminates by rows.length - index
+{
     transition {
         index >= rows.length -> false,
         (rows[index].boundary_id as u64) == boundary.boundary_id -> (rows[index].identity_index as u64) == boundary.requirement_id,
@@ -65,12 +68,14 @@ machine all_reviewed(
     index: u64
 ) -> bool8
     requires index <= bounds.length
-    terminates by bounds.length - index {
-    transition {
+    terminates by bounds.length - index
+{
+    let outcome: bool8 = match {
         index >= bounds.length -> true,
         !reviewed(rows, bounds[index], 0) -> false,
         _ -> all_reviewed(rows, bounds, index + 1)
-    }
+    };
+    outcome
 }
 
 machine admitted(
@@ -79,7 +84,8 @@ machine admitted(
     index: u64
 ) -> bool8
     requires index <= ids.length
-    terminates by ids.length - index {
+    terminates by ids.length - index
+{
     transition {
         index >= ids.length -> false,
         (ids[index] as u64) == id -> true,
@@ -97,7 +103,7 @@ machine record(
 ) -> bool8 {
     let key: u64 = plan.selected.requirement as u64;
     let total_count: u64 = $count;
-    transition key < slots.length {
+    let outcome: bool8 = match key < slots.length {
         false -> false,
         true -> {
             let slot: |seb|::Demand = slots[key];
@@ -117,7 +123,8 @@ machine record(
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 machine replay(
@@ -132,27 +139,29 @@ machine replay(
     entry_index: u64
 ) -> bool8
     requires entry_index <= derived.length
-    terminates by derived.length - entry_index {
-    transition {
+    terminates by derived.length - entry_index
+{
+    let outcome: bool8 = match {
         derived.length != published.length -> false,
         entry_index == derived.length -> true,
         _ -> {
             let row: |imports|::AdmittedMechanismRow = derived[entry_index];
             let index: u64 = row.selected_row_idx;
-            transition {
+            match {
                 index >= plans.length || index != published[entry_index].selected_row_idx -> false,
                 row.boundary_id != published[entry_index].boundary_id || !admitted(ids, row.boundary_id, 0) -> false,
                 !same_mechanism(row.mechanism, published[entry_index].mechanism) -> false,
                 _ -> {
                     let valid: bool8 = record(plans[index], index, slots, selected, keys, count);
-                    transition valid {
+                    match valid {
                         false -> false,
                         true -> replay(ids, plans, derived, published, slots, selected, keys, count, entry_index + 1)
                     }
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine verify(
@@ -208,7 +217,7 @@ public machine verify(
     );
     let mask: u64 = result.mechanism_count;
     let third: u64 = result.darwin_clock_count;
-    transition {
+    let outcome: bool8 = match {
         result.status != |imports|::SI_OK || mask > derived_mechanisms.length || third > derived_clocks.length -> false,
         !clocks_match(@derived_clocks[..third], source_clocks, 0) -> false,
         !all_reviewed(declarations, source_boundaries, 0) -> false,
@@ -226,7 +235,7 @@ public machine verify(
                 @mutable count,
                 0
             );
-            transition !valid || count > selected_rows.length || count > demand_keys.length {
+            match !valid || count > selected_rows.length || count > demand_keys.length {
                 true -> false,
                 false ->
                     |evidence|::verify(
@@ -240,5 +249,6 @@ public machine verify(
                     )
             }
         }
-    }
+    };
+    outcome
 }

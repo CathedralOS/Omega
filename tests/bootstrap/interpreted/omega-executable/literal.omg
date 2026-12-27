@@ -28,12 +28,18 @@ public machine deployment_record(
         terminates by 32u64 - index
         reaches none {
         transition index < 32u64 {
-            true -> {
-                target [index + 4u64] = source[index];
-                fill(target, source, index + 1u64)
-            },
+            true -> fill_advance(target, source, index),
             false -> {}
         }
+
+        machine fill_advance(target: @mutable [u8], source: @[u8], index: u64)
+        requires target.length == 36u64 && source.length == 32u64 && index <= 32u64
+        terminates by 32u64 - index
+        reaches none
+            requires index < 32u64 {
+                target [index + 4u64] = source[index];
+                fill(target, source, index + 1u64)
+            }
     }
 }
 
@@ -47,14 +53,15 @@ public machine push_epsilon_literal(
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition |byte_buffer|::buffer_push_byte(move output, 34u8) {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::buffer_push_byte(move output, 34u8) {
         |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
         |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_open } ->
             match append_escaped(data_bytes, 0u64, move after_open) {
                 |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                 |byte_buffer|::BufferGrowOutcome::Ok { buffer as after_body } -> |byte_buffer|::buffer_push_byte(move after_body, 34u8)
             }
-    }
+    };
+    outcome
 
     machine hex_nibble(
         value: u8
@@ -79,7 +86,16 @@ public machine push_epsilon_literal(
         crashes? Abort {
         transition index < data_bytes.length {
             false -> |byte_buffer|::BufferGrowOutcome::Ok { buffer: move output },
-            true -> {
+            true -> append_escaped_advance(data_bytes, index, move output)
+        }
+
+        machine append_escaped_advance(data_bytes: @[u8], index: u64, output: |byte_buffer|::ByteBuffer) -> |byte_buffer|::BufferGrowOutcome
+        requires index <= data_bytes.length
+        terminates by data_bytes.length - index
+        reaches |vm|::OsPageMemory
+        crashes? Trap
+        crashes? Abort
+            requires index < data_bytes.length {
                 let current_byte: u8 = data_bytes[index];
                 let step: |byte_buffer|::BufferGrowOutcome = match current_byte >= 32u8 && current_byte < 127u8 && current_byte != 34u8 && current_byte != 92u8 {
                     true -> |byte_buffer|::buffer_push_byte(move output, current_byte),
@@ -93,12 +109,11 @@ public machine push_epsilon_literal(
                         |byte_buffer|::buffer_push_slice(move output, @escaped[..])
                     }
                 };
-                match step {
+                transition step {
                     |byte_buffer|::BufferGrowOutcome::Failed { buffer as kept_buffer } -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move kept_buffer },
                     |byte_buffer|::BufferGrowOutcome::Ok { buffer as next_output } -> append_escaped(data_bytes, index + 1u64, move next_output)
                 }
             }
-        }
     }
 }
 
@@ -113,7 +128,7 @@ public machine push_fixed_entry(
     crashes? Trap
     crashes? Abort {
     let raw: @[u8] = |pages|::as_slice::<u8>(@verified.run);
-    transition verified.length >= 16u64 && verified.length <= raw.length {
+    let outcome: |byte_buffer|::BufferGrowOutcome = match verified.length >= 16u64 && verified.length <= raw.length {
         false -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move output },
         true -> {
             let start: u64 = 16u64 + (|byte_buffer|::read_u32_le(raw, 8u64) as u64);
@@ -123,7 +138,8 @@ public machine push_fixed_entry(
                 true -> append_entry(entry, @raw[start..verified.length], move output)
             }
         }
-    }
+    };
+    outcome
 
     machine append_entry(
         template: @[u8],
@@ -135,7 +151,7 @@ public machine push_fixed_entry(
         crashes? Abort {
         let prefix: @[u8] = "let approved: @[u8] = ";
         let hook: @[u8] = "let approved: @[u8] = \"\";";
-        transition |byte_buffer|::bytes_find_from(template, hook, 0u64) {
+        let outcome: |byte_buffer|::BufferGrowOutcome = match |byte_buffer|::bytes_find_from(template, hook, 0u64) {
             |byte_buffer|::FindOutcome::Missing -> |byte_buffer|::BufferGrowOutcome::Failed { buffer: move destination },
             |byte_buffer|::FindOutcome::Found { offset } -> {
                 let begin: u64 = offset +| prefix.length;
@@ -154,6 +170,7 @@ public machine push_fixed_entry(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

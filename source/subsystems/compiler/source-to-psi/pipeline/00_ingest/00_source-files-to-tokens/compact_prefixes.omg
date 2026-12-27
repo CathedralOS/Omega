@@ -204,8 +204,9 @@ public machine build_pair_kinds(
         first: u64
     )
         requires first <= 256
-        terminates by 256 - first {
-        transition first < 256 {
+        terminates by 256 - first
+    {
+        match first < 256 {
             true -> {
                 let base: u8 = defaults[first];
                 let kind: u8 = match base == CHECK_KEYWORD {
@@ -231,7 +232,7 @@ public machine build_pair_kinds(
                 fill(kinds, defaults, first + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine refine(
@@ -239,8 +240,9 @@ public machine build_pair_kinds(
         nibble: u64
     )
         requires nibble <= 16
-        terminates by 16 - nibble {
-        transition nibble < 16 {
+        terminates by 16 - nibble
+    {
+        match nibble < 16 {
             true -> {
                 let page: u64 = nibble * 256;
                 // r followed by " or # can introduce a refused raw quote.
@@ -277,7 +279,7 @@ public machine build_pair_kinds(
                 refine(kinds, nibble + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine refine_arith(
@@ -285,8 +287,9 @@ public machine build_pair_kinds(
         nibble: u64
     )
         requires nibble <= 16
-        terminates by 16 - nibble {
-        transition nibble < 16 {
+        terminates by 16 - nibble
+    {
+        match nibble < 16 {
             true -> {
                 let page: u64 = nibble * 256;
                 kinds[page + 43] = match nibble == 1 || nibble == 5 || nibble == 12 || nibble == 13 {
@@ -320,7 +323,7 @@ public machine build_pair_kinds(
                 refine_arith(kinds, nibble + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_keywords(
@@ -328,8 +331,9 @@ public machine build_pair_kinds(
         keyword: u8
     )
         requires keyword <= |keywords|::KW_COUNT
-        terminates by |keywords|::KW_COUNT - keyword {
-        transition keyword < |keywords|::KW_COUNT {
+        terminates by |keywords|::KW_COUNT - keyword
+    {
+        match keyword < |keywords|::KW_COUNT {
             true -> {
                 let spelling: @[u8] = |keywords|::keyword_lexeme(keyword);
                 match spelling.length >= 2 {
@@ -342,7 +346,7 @@ public machine build_pair_kinds(
                 mark_keywords(kinds, keyword + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -390,8 +394,9 @@ public machine build_first_kinds(
         first: u64
     )
         requires first <= 256
-        terminates by 256 - first {
-        transition first < 256 {
+        terminates by 256 - first
+    {
+        match first < 256 {
             true -> {
                 kinds[first] = match {
                     first == 9 || first == 10 || first == 13 || first == 32 -> |tokens_ir|::KIND_WHITESPACE,
@@ -401,7 +406,7 @@ public machine build_first_kinds(
                 fill(kinds, first + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine mark_initials(
@@ -409,8 +414,9 @@ public machine build_first_kinds(
         keyword: u8
     )
         requires keyword <= |keywords|::KW_COUNT
-        terminates by |keywords|::KW_COUNT - keyword {
-        transition keyword < |keywords|::KW_COUNT {
+        terminates by |keywords|::KW_COUNT - keyword
+    {
+        match keyword < |keywords|::KW_COUNT {
             true -> {
                 let spelling: @[u8] = |keywords|::keyword_lexeme(keyword);
                 match spelling.length > 0 {
@@ -422,7 +428,7 @@ public machine build_first_kinds(
                 mark_initials(kinds, keyword + 1)
             },
             false -> {}
-        }
+        };
     }
 }
 
@@ -432,7 +438,8 @@ machine short_slot(
     word: u64,
     width: u64
 ) -> u64
-    ensures result < 64 {
+    ensures result < 64
+{
     let key: u64 = (word & 65535u64) ^ (width <<% 8u64);
     ((key *% 949u64) >> 10u64) & 63u64
 }
@@ -467,8 +474,9 @@ public machine build_short_keywords(
         keyword: u8
     )
         requires keyword <= |keywords|::KW_COUNT
-        terminates by |keywords|::KW_COUNT - keyword {
-        transition keyword < |keywords|::KW_COUNT {
+        terminates by |keywords|::KW_COUNT - keyword
+    {
+        match keyword < |keywords|::KW_COUNT {
             true -> {
                 let spelling: @[u8] = |keywords|::keyword_lexeme(keyword);
                 match spelling.length >= 2 && spelling.length <= 8 {
@@ -483,7 +491,7 @@ public machine build_short_keywords(
                 insert(table, keyword + 1)
             },
             false -> {}
-        }
+        };
     }
 
     machine pack(
@@ -492,7 +500,8 @@ public machine build_short_keywords(
         word: u64
     ) -> u64
         requires index <= spelling.length, spelling.length <= 8
-        terminates by spelling.length - index {
+        terminates by spelling.length - index
+    {
         transition index < spelling.length {
             true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
             false -> word
@@ -504,12 +513,13 @@ public machine short_identifier_kind(
     word: u64,
     width: u64
 ) -> u8
-    requires width <= 8 {
+    requires width <= 8
+{
     let slot: u64 = short_slot(word, width);
     let padding_bits: u64 = (0u64 -% (width <<% 3u64)) % 64u64;
     let prefix: u64 = word & (18446744073709551615u64 >> padding_bits);
     let candidate: u8 = SHORT_KEYWORD_KINDS[slot];
-    match prefix == SHORT_KEYWORD_WORDS[slot] {
+    transition prefix == SHORT_KEYWORD_WORDS[slot] {
         true -> candidate,
         false -> |tokens_ir|::KIND_IDENTIFIER
     }
@@ -518,13 +528,15 @@ public machine short_identifier_kind(
 public machine short_keyword_word(
     slot: u64
 ) -> u64
-    requires slot < 64 {
+    requires slot < 64
+{
     SHORT_KEYWORD_WORDS[slot]
 }
 
 public machine short_keyword_kind(
     slot: u64
 ) -> u8
-    requires slot < 64 {
+    requires slot < 64
+{
     SHORT_KEYWORD_KINDS[slot]
 }

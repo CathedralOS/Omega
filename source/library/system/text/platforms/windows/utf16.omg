@@ -24,37 +24,40 @@ machine encode(
     written: u64,
     fuel: u64
 ) -> Conversion
-    terminates by fuel {
-    transition {
-        position == units.length -> {
-            transition written <= output.length {
-                true -> Conversion::Ok { length: written },
-                false -> Conversion::InsufficientStorage { required: written }
-            }
-        },
-        position < units.length && fuel > 0 && written <= 18446744073709551611u64 -> {
+    terminates by fuel
+{
+    mutable following: u64 = position;
+    let size: u64 = match position < units.length && fuel > 0 && written <= 18446744073709551611u64 {
+        true -> {
             let first: u32 = units[position] as u32;
             let next: u64 = position + 1;
-            transition {
+            match {
                 first < 55296 || first > 57343 -> {
-                    let size: u64 = put_scalar(output, written, first);
-                    encode(units, output, next, written + size, fuel - 1)
+                    following = next;
+                    put_scalar(output, written, first)
                 },
-                first <= 56319 && next < units.length -> {
+                first >= 55296 && first <= 56319 && next < units.length -> {
                     let second: u32 = units[next] as u32;
-                    transition second >= 56320 && second <= 57343 {
+                    match second >= 56320 && second <= 57343 {
                         true -> {
                             let scalar: u32 = 65536 + (first - 55296) * 1024 + (second - 56320);
-                            let size: u64 = put_scalar(output, written, scalar);
-                            encode(units, output, next + 1, written + size, fuel - 1)
+                            following = next + 1;
+                            put_scalar(output, written, scalar)
                         },
-                        false -> Conversion::InvalidEncoding
+                        false -> 0
                     }
                 },
-                _ -> Conversion::InvalidEncoding
+                _ -> 0
             }
         },
-        _ -> Conversion::Overflow
+        false -> 0
+    };
+    transition {
+        position == units.length && written <= output.length -> Conversion::Ok { length: written },
+        position == units.length -> Conversion::InsufficientStorage { required: written },
+        position >= units.length || fuel == 0 || written > 18446744073709551611u64 -> Conversion::Overflow,
+        size > 0 && size <= 4 -> encode(units, output, following, written + size, fuel - 1),
+        _ -> Conversion::InvalidEncoding
     }
 }
 
@@ -63,12 +66,12 @@ machine put_byte(
     position: u64,
     byte: u32
 ) {
-    transition position < output.length {
+    match position < output.length {
         true -> {
             output[position] = |numeric|::narrow_u32_to_u8_wrapping(byte);
         },
         false -> {}
-    }
+    };
 }
 
 machine put_scalar(
@@ -77,8 +80,9 @@ machine put_scalar(
     point: u32
 ) -> u64
     requires position <= 18446744073709551611u64
-    ensures result >= 1 && result <= 4 {
-    transition {
+    ensures result >= 1 && result <= 4
+{
+    let outcome: u64 = match {
         point < 128 -> {
             put_byte(output, position, point);
             1
@@ -101,5 +105,6 @@ machine put_scalar(
             put_byte(output, position + 3, 128 + point % 64);
             4
         }
-    }
+    };
+    outcome
 }

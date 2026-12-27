@@ -60,12 +60,17 @@ machine f32_scale_add(
         terminates?
     {
         transition index < stop {
-            true -> {
-                output[index] = source[index] * factor + bias[index];
-                visit(source, bias, output, factor, index + 1u64, stop)
-            },
+            true -> visit_advance(source, bias, output, factor, index, stop),
             false -> {}
         }
+
+        machine visit_advance(source: @[f32; 25], bias: @[f32; 25], output: @mutable [f32; 25], factor: f32, index: u64, stop: u64)
+        requires stop <= 25u64
+        terminates?
+            requires index < stop {
+                output[index] = source[index] * factor + bias[index];
+                visit(source, bias, output, factor, index + 1u64, stop)
+            }
     }
 }
 
@@ -92,12 +97,17 @@ machine f32_sub_left(
         terminates?
     {
         transition index < stop {
-            true -> {
-                output[index] = offset - source[index];
-                visit(source, output, offset, index + 1u64, stop)
-            },
+            true -> visit_advance(source, output, offset, index, stop),
             false -> {}
         }
+
+        machine visit_advance(source: @[f32; 25], output: @mutable [f32; 25], offset: f32, index: u64, stop: u64)
+        requires stop <= 25u64
+        terminates?
+            requires index < stop {
+                output[index] = offset - source[index];
+                visit(source, output, offset, index + 1u64, stop)
+            }
     }
 }
 
@@ -124,12 +134,17 @@ machine f32_add_left(
         terminates?
     {
         transition index < stop {
-            true -> {
-                output[index] = offset + source[index];
-                visit(source, output, offset, index + 1u64, stop)
-            },
+            true -> visit_advance(source, output, offset, index, stop),
             false -> {}
         }
+
+        machine visit_advance(source: @[f32; 25], output: @mutable [f32; 25], offset: f32, index: u64, stop: u64)
+        requires stop <= 25u64
+        terminates?
+            requires index < stop {
+                output[index] = offset + source[index];
+                visit(source, output, offset, index + 1u64, stop)
+            }
     }
 }
 
@@ -581,13 +596,17 @@ machine check_abs_diff_and_sad()
         terminates?
     {
         transition index < 4144u64 {
-            true -> {
+            true -> fill_bytes_advance(left, right, index),
+            false -> {}
+        }
+
+        machine fill_bytes_advance(left: @mutable [u8; 4144], right: @mutable [u8; 4144], index: u64)
+        terminates?
+            requires index < 4144u64 {
                 left[index] = 255u8;
                 right[index] = 0u8;
                 fill_bytes(left, right, index + 1u64)
-            },
-            false -> {}
-        }
+            }
     }
 }
 

@@ -6,12 +6,13 @@ public LinuxX64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 33554431 {
             true -> 33554431,
             false -> destination.length
         };
-        transition count > 0 && count <= 33554431 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 33554431 && count <= destination.length {
             true -> {
                 let status: i64 = blocks? |linux_random_io|::LinuxX64Io::getrandom(@mutable destination[0..count], 0);
                 match status > 0 && (status as u64) <= count {
@@ -20,7 +21,8 @@ public LinuxX64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }
 
@@ -29,12 +31,13 @@ public LinuxArm64Random satisfies |random|::Random {
         destination: @mutable [u8]
     ) -> u64
         blocks?
-        reaches |random|::Random {
+        reaches |random|::Random
+    {
         let count: u64 = match destination.length > 33554431 {
             true -> 33554431,
             false -> destination.length
         };
-        transition count > 0 && count <= 33554431 && count <= destination.length {
+        let outcome: u64 = match count > 0 && count <= 33554431 && count <= destination.length {
             true -> {
                 let status: i64 = blocks? |linux_random_io|::LinuxArm64Io::getrandom(@mutable destination[0..count], 0);
                 match status > 0 && (status as u64) <= count {
@@ -43,6 +46,7 @@ public LinuxArm64Random satisfies |random|::Random {
                 }
             },
             false -> 0
-        }
+        };
+        outcome
     }
 }

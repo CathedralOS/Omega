@@ -160,13 +160,14 @@ machine write_u8(
     offset: u64,
     value: u8
 ) -> WireCursor {
-    match offset < buffer.length {
+    let outcome: WireCursor = match offset < buffer.length {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             buffer[offset] = value;
             WireCursor { code: OK, offset: offset + 1u64 }
         }
-    }
+    };
+    outcome
 }
 
 machine write_bool(
@@ -174,7 +175,7 @@ machine write_bool(
     offset: u64,
     value: bool8
 ) -> WireCursor {
-    match value {
+    transition value {
         false -> write_u8(buffer, offset, 0u8),
         true -> write_u8(buffer, offset, 1u8)
     }
@@ -185,7 +186,7 @@ machine write_u32_le(
     offset: u64,
     value: u32
 ) -> WireCursor {
-    match buffer.length < 4u64 {
+    let outcome: WireCursor = match buffer.length < 4u64 {
         true -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         false ->
             match offset > buffer.length - 4u64 {
@@ -198,7 +199,8 @@ machine write_u32_le(
                     WireCursor { code: OK, offset: offset + 4u64 }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine write_id(
@@ -206,7 +208,7 @@ machine write_id(
     offset: u64,
     id: u32
 ) -> WireCursor {
-    match id == 0u32 {
+    transition id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: offset },
         false -> write_u32_le(buffer, offset, id)
     }
@@ -216,7 +218,7 @@ machine read_u8(
     buffer: @[u8],
     offset: u64
 ) -> ReadU8 {
-    match offset < buffer.length {
+    transition offset < buffer.length {
         false -> ReadU8 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u8 },
         true -> ReadU8 { code: OK, offset: offset + 1u64, value: buffer[offset] }
     }
@@ -227,21 +229,22 @@ machine read_bool(
     offset: u64
 ) -> ReadU8 {
     let range_value: ReadU8 = read_u8(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU8 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value > 1u8 {
                 true -> ReadU8 { code: ERR_INVALID_BOOL, offset: offset, value: 0u8 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 machine read_u32_le(
     buffer: @[u8],
     offset: u64
 ) -> ReadU32 {
-    match buffer.length < 4u64 {
+    let outcome: ReadU32 = match buffer.length < 4u64 {
         true -> ReadU32 { code: ERR_UNEXPECTED_END, offset: offset, value: 0u32 },
         false ->
             match offset > buffer.length - 4u64 {
@@ -258,7 +261,8 @@ machine read_u32_le(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 machine read_id(
@@ -266,14 +270,15 @@ machine read_id(
     offset: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false ->
             match range_value.value == 0u32 {
                 true -> ReadU32 { code: ERR_ZERO_IDENTITY, offset: offset, value: 0u32 },
                 false -> range_value
             }
-    }
+    };
+    outcome
 }
 
 machine has_space(
@@ -290,7 +295,7 @@ public machine read_bounded_count(
     min_elem_bytes: u64
 ) -> ReadU32 {
     let range_value: ReadU32 = read_u32_le(buffer, offset);
-    match range_value.code != OK {
+    let outcome: ReadU32 = match range_value.code != OK {
         true -> range_value,
         false -> {
             let next_off: u64 = range_value.offset;
@@ -318,13 +323,14 @@ public machine read_bounded_count(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_invocation(
     row: InvocationRow
 ) -> u32 {
-    match row.tag == INVOCATION_PARAMETER {
+    let outcome: u32 = match row.tag == INVOCATION_PARAMETER {
         true -> OK,
         false ->
             match row.tag == INVOCATION_SERVICE {
@@ -339,14 +345,16 @@ machine validate_invocation(
                         false -> ERR_INVALID_TAG
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine invocation_encoded_len(
     row: InvocationRow
 ) -> u64
-    ensures result <= 9u64 {
-    match row.tag == INVOCATION_PROJECTED_PARAMETER {
+    ensures result <= 9u64
+{
+    transition row.tag == INVOCATION_PROJECTED_PARAMETER {
         true -> 9u64,
         false -> 5u64
     }
@@ -358,7 +366,7 @@ public machine encode_invocation(
     row: InvocationRow
 ) -> WireCursor {
     let valid_code: u32 = validate_invocation(row);
-    match valid_code != OK {
+    let outcome: WireCursor = match valid_code != OK {
         true -> WireCursor { code: valid_code, offset: offset },
         false ->
             match has_space(buffer.length, offset, invocation_encoded_len(row)) {
@@ -397,7 +405,8 @@ public machine encode_invocation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_invocation(
@@ -405,7 +414,7 @@ public machine decode_invocation(
     offset: u64
 ) -> DecodedInvocation {
     let r_tag: ReadU8 = read_u8(buffer, offset);
-    match r_tag.code != OK {
+    let outcome: DecodedInvocation = match r_tag.code != OK {
         true -> DecodedInvocation { code: r_tag.code, offset: offset, row: empty_invocation() },
         false ->
             match r_tag.value == INVOCATION_PARAMETER {
@@ -487,13 +496,14 @@ public machine decode_invocation(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 machine validate_termination(
     row: TerminationRow
 ) -> u32 {
-    match row.tag == TERMINATION_NOT_GUARANTEED || row.tag == TERMINATION_TERMINATES {
+    transition row.tag == TERMINATION_NOT_GUARANTEED || row.tag == TERMINATION_TERMINATES {
         true -> OK,
         false -> ERR_INVALID_TAG
     }
@@ -502,8 +512,9 @@ machine validate_termination(
 machine termination_encoded_len(
     row: TerminationRow
 ) -> u64
-    ensures result <= 5u64 {
-    match row.tag == TERMINATION_TERMINATES {
+    ensures result <= 5u64
+{
+    transition row.tag == TERMINATION_TERMINATES {
         true -> 5u64,
         false -> 1u64
     }
@@ -515,7 +526,7 @@ public machine encode_termination(
     row: TerminationRow
 ) -> WireCursor {
     let valid_code: u32 = validate_termination(row);
-    match valid_code != OK {
+    let outcome: WireCursor = match valid_code != OK {
         true -> WireCursor { code: valid_code, offset: offset },
         false ->
             match has_space(buffer.length, offset, termination_encoded_len(row)) {
@@ -532,7 +543,8 @@ public machine encode_termination(
                         }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_termination(
@@ -540,7 +552,7 @@ public machine decode_termination(
     offset: u64
 ) -> DecodedTermination {
     let r_tag: ReadU8 = read_u8(buffer, offset);
-    match r_tag.code != OK {
+    let outcome: DecodedTermination = match r_tag.code != OK {
         true -> DecodedTermination { code: r_tag.code, offset: offset, row: empty_termination() },
         false ->
             match r_tag.value == TERMINATION_NOT_GUARANTEED {
@@ -570,7 +582,8 @@ public machine decode_termination(
                             }
                     }
             }
-    }
+    };
+    outcome
 }
 
 public machine encode_descriptor_origin(
@@ -587,7 +600,7 @@ public machine encode_descriptor_origin(
         false -> 1u64
     };
     let needed: u64 = 4u64 + conf_bytes + req_bytes;
-    match has_space(buffer.length, offset, needed) {
+    let outcome: WireCursor = match has_space(buffer.length, offset, needed) {
         false -> WireCursor { code: ERR_BUFFER_TOO_SMALL, offset: offset },
         true -> {
             let c0: WireCursor = write_u32_le(buffer, offset, row.application);
@@ -621,7 +634,8 @@ public machine encode_descriptor_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine decode_descriptor_origin(
@@ -629,7 +643,7 @@ public machine decode_descriptor_origin(
     offset: u64
 ) -> DecodedDescriptorOrigin {
     let first_value: ReadU32 = read_u32_le(buffer, offset);
-    match first_value.code != OK {
+    let outcome: DecodedDescriptorOrigin = match first_value.code != OK {
         true -> DecodedDescriptorOrigin { code: first_value.code, offset: offset, row: empty_origin() },
         false -> {
             let r_cflag: ReadU8 = read_bool(buffer, first_value.offset);
@@ -675,13 +689,14 @@ public machine decode_descriptor_origin(
                 }
             }
         }
-    }
+    };
+    outcome
 }
 
 machine validate_envelope(
     row: EnvelopeRow
 ) -> u32 {
-    match row.has_service_reach && row.service_reach_id == 0u32 {
+    let outcome: u32 = match row.has_service_reach && row.service_reach_id == 0u32 {
         true -> ERR_ZERO_IDENTITY,
         false -> {
             let inv_code: u32 = match row.has_invocation {
@@ -693,13 +708,15 @@ machine validate_envelope(
                 false -> validate_termination(row.termination)
             }
         }
-    }
+    };
+    outcome
 }
 
 machine envelope_encoded_len(
     row: EnvelopeRow
 ) -> u64
-    ensures result <= 32u64 {
+    ensures result <= 32u64
+{
     let sr_bytes: u64 = match row.has_service_reach {
         true -> 8u64,
         false -> 4u64
@@ -718,7 +735,7 @@ public machine encode_envelope(
     row: EnvelopeRow
 ) -> WireCursor {
     let valid_code: u32 = validate_envelope(row);
-    match valid_code != OK {
+    let outcome: WireCursor = match valid_code != OK {
         true -> WireCursor { code: valid_code, offset: offset },
         false ->
             match has_space(buffer.length, offset, envelope_encoded_len(row)) {
@@ -767,7 +784,8 @@ public machine encode_envelope(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 public machine decode_envelope(
@@ -775,7 +793,7 @@ public machine decode_envelope(
     offset: u64
 ) -> DecodedEnvelope {
     let r_sr_cnt: ReadU32 = read_bounded_count(buffer, offset, 4u64);
-    match r_sr_cnt.code != OK {
+    let outcome: DecodedEnvelope = match r_sr_cnt.code != OK {
         true -> DecodedEnvelope { code: r_sr_cnt.code, offset: offset, row: empty_envelope() },
         false ->
             match r_sr_cnt.value > 1u32 {
@@ -851,7 +869,8 @@ public machine decode_envelope(
                     }
                 }
             }
-    }
+    };
+    outcome
 }
 
 // Encodes a standalone single-declaration-envelope callable catalog wire payload
@@ -860,7 +879,7 @@ public machine encode_single_declaration_envelope_catalog(
     buffer: @mutable [u8],
     row: DeclarationEnvelopeRow
 ) -> WireCursor {
-    match row.contract_id == 0u32 {
+    let outcome: WireCursor = match row.contract_id == 0u32 {
         true -> WireCursor { code: ERR_ZERO_IDENTITY, offset: 0u64 },
         false -> {
             let env_code: u32 = validate_envelope(row.envelope);
@@ -889,7 +908,8 @@ public machine encode_single_declaration_envelope_catalog(
                     }
             }
         }
-    }
+    };
+    outcome
 }
 
 // Decodes a standalone single-declaration-envelope callable catalog, enforcing
@@ -898,7 +918,7 @@ public machine decode_single_declaration_envelope_catalog(
     buffer: @[u8]
 ) -> DecodedDeclarationEnvelope {
     let first_value: ReadU32 = read_bounded_count(buffer, 0u64, MIN_CONTRACT_BYTES);
-    match first_value.code != OK {
+    let outcome: DecodedDeclarationEnvelope = match first_value.code != OK {
         true -> DecodedDeclarationEnvelope {
                 code: first_value.code,
                 offset: 0u64,
@@ -989,5 +1009,6 @@ public machine decode_single_declaration_envelope_catalog(
                 }
             }
         }
-    }
+    };
+    outcome
 }

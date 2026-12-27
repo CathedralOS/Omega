@@ -11,8 +11,9 @@ machine require_true(
     cond: bool8
 )
     crashes? Trap
-    reaches none {
-    match cond {
+    reaches none
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -22,7 +23,8 @@ machine require_true(
 
 public machine test_call_closure_traversal_and_fail_closed()
     satisfies CallClosureAndProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let clean: |ccp|::ModuleReachFlags = |ccp|::ModuleReachFlags {
         has_callbacks: false,
         has_interrupts: false,
@@ -79,7 +81,8 @@ public machine test_call_closure_traversal_and_fail_closed()
 
 public machine test_service_names_and_binder_renaming()
     satisfies CallClosureAndProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Unique non-zero name vs duplicate name vs empty (0) name.
     let names: [u32; 4] = [10u32, 20u32, 10u32, 0u32];
     require_true(!|ccp|::service_display_name_is_unique(@names[..], 0u64));
@@ -114,7 +117,8 @@ public machine test_service_names_and_binder_renaming()
 
 public machine test_prepared_provider_candidates_are_scoped_to_the_consumer()
     satisfies CallClosureAndProvidersTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let external: [u32; 2] = [1u32, 1u32];
     let published: [|ccp|::ProviderCandidateRow; 1] = [|ccp|::ProviderCandidateRow { boundary: 1u32, provider_identity: 500u32 }];
     let intents: [|ccp|::ProviderCandidateRow; 2] = [

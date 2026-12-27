@@ -23,7 +23,7 @@ public machine run_subject_shape(
     crashes? Trap
     crashes? Abort
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation + |proc_auth|::ProcessArguments {
-    transition blocks? |runner_gate|::prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, false) {
+    let outcome: i32 = match blocks? |runner_gate|::prepare_and_emit_dynamic(prepared_dir, gate_dir, checking_dir, false) {
         |runner_gate|::PreparedGateDynamic::Failed -> 1,
         |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
             mutable live_prep: |runner_gate|::PreparedGateDynamic = |runner_gate|::PreparedGateDynamic::Ok {
@@ -51,7 +51,8 @@ public machine run_subject_shape(
             |runner_gate|::release_prepared_gate(move live_prep);
             exit_code
         }
-    }
+    };
+    outcome
 
     machine run_loaded(
         prep: @|runner_gate|::PreparedGateDynamic,
@@ -65,7 +66,7 @@ public machine run_subject_shape(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        match prep {
+        let outcome: i32 = match prep {
             |runner_gate|::PreparedGateDynamic::Failed -> 1,
             |runner_gate|::PreparedGateDynamic::Ok { eval_path, checker, definitions } -> {
                 let eval_raw: @[u8] = |stack_mod|::storage_slice(@eval_path.arena.storage);
@@ -73,7 +74,7 @@ public machine run_subject_shape(
                 let defs_raw: @[u8] = |stack_mod|::storage_slice(@definitions.arena.storage);
                 let src_raw: @[u8] = |stack_mod|::storage_slice(@source_buffer.arena.storage);
                 let tape_raw: @[u8] = |stack_mod|::storage_slice(@tape_buffer.arena.storage);
-                transition eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length && source_buffer.length >= 1
+                match eval_path.length <= eval_raw.length && checker.length <= chk_raw.length && definitions.length <= defs_raw.length && source_buffer.length >= 1
                         && source_buffer.length <= src_raw.length && tape_buffer.length >= 1 && tape_buffer.length <= tape_raw.length {
                     false -> 1,
                     true -> {
@@ -85,7 +86,8 @@ public machine run_subject_shape(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine log_subject_file(
@@ -119,7 +121,7 @@ public machine run_subject_shape(
         crashes? Trap
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
-        transition defs.length <= 0xFFFFFFFFu64 && source_bytes.length <= 0xFFFFFFFFu64 && tape_bytes.length <= 0xFFFFFFFFu64 {
+        let outcome: i32 = match defs.length <= 0xFFFFFFFFu64 && source_bytes.length <= 0xFFFFFFFFu64 && tape_bytes.length <= 0xFFFFFFFFu64 {
             false -> 1,
             true -> {
                 let estimated_bytes: u64 = defs.length + ((source_bytes.length + tape_bytes.length) * 64) + 65536;
@@ -127,13 +129,14 @@ public machine run_subject_shape(
                     true -> 131072,
                     false -> estimated_bytes
                 };
-                transition |stack_mod|::allocate_tertiary_byte_arena(initial_bytes) {
+                match |stack_mod|::allocate_tertiary_byte_arena(initial_bytes) {
                     |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
                     |stack_mod|::TertiaryByteArenaOutcome::Ok { arena } ->
                         blocks? run_pair_with_arena(eval_path, checker, defs, source_bytes, tape_bytes, move arena)
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_pair_with_arena(
@@ -151,10 +154,10 @@ public machine run_subject_shape(
         crashes? Abort
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
         mutable live_arena: |stack_mod|::TertiaryByteArena = move arena;
-        transition blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, false, move live_arena) {
+        let outcome: i32 = match blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, false, move live_arena) {
             |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
             |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as after_first } -> {
-                transition blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, true, move after_first) {
+                match blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, true, move after_first) {
                     |stack_mod|::TertiaryByteArenaOutcome::Failed -> 1,
                     |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as final_arena } -> {
                         |stack_mod|::release_tertiary_byte_arena(move final_arena);
@@ -163,7 +166,8 @@ public machine run_subject_shape(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine run_one_growing(
@@ -184,35 +188,92 @@ public machine run_subject_shape(
         mutable live_arena: |stack_mod|::TertiaryByteArena = move arena;
         mutable need_grow: bool8 = false;
         let ok: bool8 = blocks? run_one(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, @mutable live_arena, @mutable need_grow);
-        match ok {
+        let selected_branch: bool8 = ok;
+        transition selected_branch {
             true -> |stack_mod|::TertiaryByteArenaOutcome::Ok { arena: move live_arena },
             false ->
-                match need_grow {
-                    false -> {
+                blocks? run_one_growing_advance(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, arena, selected_branch, need_grow, move live_arena)
+        }
+
+        machine run_one_growing_advance(eval_path: @[u8], checker: @[u8], defs: @[u8], source_bytes: @[u8], tape_bytes: @[u8], corrupt: bool8, arena: |stack_mod|::TertiaryByteArena, selected_branch: bool8, need_grow: bool8, initial_live_arena: |stack_mod|::TertiaryByteArena) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(selected_branch) {
+            mutable live_arena: |stack_mod|::TertiaryByteArena = move initial_live_arena;
+         transition need_grow {
+                    false -> blocks? run_one_growing_step_2(source_bytes, tape_bytes, selected_branch, need_grow, move live_arena),
+                    true -> blocks? run_one_growing_step_3(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, arena, selected_branch, need_grow, move live_arena)
+                }
+
+         machine run_one_growing_step_2(source_bytes: @[u8], tape_bytes: @[u8], selected_branch: bool8, need_grow: bool8, live_arena: |stack_mod|::TertiaryByteArena) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(selected_branch)
+             requires !(need_grow) {
                         |stack_mod|::release_tertiary_byte_arena(move live_arena);
                         |stack_mod|::TertiaryByteArenaOutcome::Failed
-                    },
-                    true -> {
+                    }
+
+         machine run_one_growing_step_3(eval_path: @[u8], checker: @[u8], defs: @[u8], source_bytes: @[u8], tape_bytes: @[u8], corrupt: bool8, arena: |stack_mod|::TertiaryByteArena, selected_branch: bool8, need_grow: bool8, initial_live_arena: |stack_mod|::TertiaryByteArena) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(selected_branch)
+             requires need_grow {
+             mutable live_arena: |stack_mod|::TertiaryByteArena = move initial_live_arena;
+
                         let next_capacity: u64 = match live_arena.capacity <= 0x7FFFFFFFFFFFFFFFu64 {
                             true -> live_arena.capacity * 2,
                             false -> 0
                         };
                         transition next_capacity > live_arena.capacity {
-                            false -> {
+                            false -> blocks? run_one_growing_step_4(source_bytes, tape_bytes, selected_branch, need_grow, next_capacity, move live_arena),
+                            true -> blocks? run_one_growing_step_5(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, arena, selected_branch, need_grow, next_capacity, move live_arena)
+                        }
+
+                        machine run_one_growing_step_4(source_bytes: @[u8], tape_bytes: @[u8], selected_branch: bool8, need_grow: bool8, next_capacity: u64, live_arena: |stack_mod|::TertiaryByteArena) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(selected_branch)
+             requires need_grow
+                            requires next_capacity <= live_arena.capacity {
                                 |stack_mod|::release_tertiary_byte_arena(move live_arena);
                                 |stack_mod|::TertiaryByteArenaOutcome::Failed
-                            },
-                            true -> {
-                                transition |stack_mod|::grow_tertiary_byte_arena(move live_arena, 0u64, next_capacity) {
+                            }
+
+                        machine run_one_growing_step_5(eval_path: @[u8], checker: @[u8], defs: @[u8], source_bytes: @[u8], tape_bytes: @[u8], corrupt: bool8, arena: |stack_mod|::TertiaryByteArena, selected_branch: bool8, need_grow: bool8, next_capacity: u64, live_arena: |stack_mod|::TertiaryByteArena) -> |stack_mod|::TertiaryByteArenaOutcome
+        requires source_bytes.length >= 1 && tape_bytes.length >= 1
+        blocks?
+        terminates?
+        crashes? Trap
+        crashes? Abort
+        reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |vm|::OsPageMemory + |proc_auth|::ProcessArguments + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation
+            requires !(selected_branch)
+             requires need_grow
+                            requires next_capacity > live_arena.capacity {
+                                let selected_branch_next: |stack_mod|::TertiaryByteArenaOutcome = |stack_mod|::grow_tertiary_byte_arena(move live_arena, 0u64, next_capacity);
+                                transition selected_branch_next {
                                     |stack_mod|::TertiaryByteArenaOutcome::Failed -> |stack_mod|::TertiaryByteArenaOutcome::Failed,
                                     |stack_mod|::TertiaryByteArenaOutcome::Ok { arena as grown } ->
                                         blocks? run_one_growing(eval_path, checker, defs, source_bytes, tape_bytes, corrupt, move grown)
                                 }
                             }
-                        }
-                    }
-                }
-        }
+                    } }
     }
 
     machine run_one(
@@ -292,7 +353,7 @@ public machine run_subject_shape(
 
         |wire_mod|::finish_envelope(request_buffer, @mutable state, env_start, defs.length, prop_bytes, cert_bytes);
 
-        transition state.overflow {
+        let outcome: bool8 = match state.overflow {
             true -> {
                 $need_grow = true;
                 false
@@ -332,7 +393,7 @@ public machine run_subject_shape(
 
                 let request_length: u64 = state.length;
                 let exp_len: u64 = exp_state.length;
-                transition !exp_state.overflow && request_length <= request_buffer.length && exp_len <= 64 {
+                match !exp_state.overflow && request_length <= request_buffer.length && exp_len <= 64 {
                     false -> false,
                     true ->
                         blocks? |gate_mod|::verify_and_log_case_dynamic(
@@ -347,7 +408,8 @@ public machine run_subject_shape(
                         )
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine emit_byte_ctors(
@@ -359,11 +421,16 @@ public machine run_subject_shape(
         terminates by 256 - byte_index {
         transition byte_index < 256 {
             false -> {},
-            true -> {
+            true -> emit_byte_ctors_advance(buffer, state, byte_index)
+        }
+
+        machine emit_byte_ctors_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, byte_index: u64)
+        requires byte_index <= 256
+        terminates by 256 - byte_index
+            requires byte_index < 256 {
                 |wire_mod|::push_record3(buffer, state, 1u32, (byte_index + 1) as u32, 0u32);
                 emit_byte_ctors(buffer, state, byte_index + 1)
             }
-        }
     }
 
     machine emit_byte_list(
@@ -390,7 +457,13 @@ public machine run_subject_shape(
             terminates by remaining {
             transition remaining == 0 {
                 true -> tail,
-                false -> {
+                false -> emit_step_advance(buffer, state, raw, flip_first, offset, term_count, remaining, tail)
+            }
+
+            machine emit_step_advance(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, raw: @[u8], flip_first: bool8, offset: u64, term_count: @mutable u64, remaining: u64, tail: u32) -> u32
+            requires remaining <= raw.length
+            terminates by remaining
+                requires remaining != 0 {
                     let index: u64 = remaining - 1;
                     let raw_byte: u8 = raw[index];
                     let byte_value: u64 = match flip_first && index == 0 {
@@ -400,19 +473,30 @@ public machine run_subject_shape(
                     |wire_mod|::push_record5(buffer, state, 1u32, 279u32, 2u32, (byte_value + 1) as u32, tail);
                     let current_count: u64 = $term_count;
                     transition current_count < 0xFFFFFFFFu64 && offset <= 0xFFFFFFFFu64 - (current_count + 1) {
-                        false -> {
+                        false -> emit_step_2(state, raw, offset, remaining, current_count),
+                        true -> emit_step_3(buffer, state, raw, flip_first, offset, term_count, remaining, current_count, index)
+                    }
+
+                    machine emit_step_2(state: @mutable |wire_mod|::ByteBufferState, raw: @[u8], offset: u64, remaining: u64, current_count: u64) -> u32
+            requires remaining <= raw.length
+            terminates by remaining
+                requires remaining != 0
+                        requires !(current_count < 0xFFFFFFFFu64 && offset <= 0xFFFFFFFFu64 - (current_count + 1)) {
                             state.overflow = true;
                             0u32
-                        },
-                        true -> {
+                        }
+
+                    machine emit_step_3(buffer: @mutable [u8], state: @mutable |wire_mod|::ByteBufferState, raw: @[u8], flip_first: bool8, offset: u64, term_count: @mutable u64, remaining: u64, current_count: u64, index: u64) -> u32
+            requires remaining <= raw.length
+            terminates by remaining
+                requires remaining != 0
+                        requires current_count < 0xFFFFFFFFu64 && offset <= 0xFFFFFFFFu64 - (current_count + 1) {
                             let next_count: u64 = current_count + 1;
                             $term_count = next_count;
                             let next_tail: u32 = (offset + next_count) as u32;
                             emit_step(buffer, state, raw, flip_first, offset, term_count, index, next_tail)
                         }
-                    }
                 }
-            }
         }
     }
 }

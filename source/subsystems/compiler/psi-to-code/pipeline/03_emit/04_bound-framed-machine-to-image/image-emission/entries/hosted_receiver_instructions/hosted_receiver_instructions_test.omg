@@ -10,15 +10,17 @@ public trait HostedReceiverInstructionsTests {
 }
 
 public machine run_hosted_receiver_instructions_test<const Test: HostedReceiverInstructionsTestFn>()
-    crashes? Trap {
+    crashes? Trap
+{
     Test();
 }
 
 machine assert_true(
     cond: bool8
 )
-    crashes? Trap {
-    match cond {
+    crashes? Trap
+{
+    transition cond {
         true -> {},
         false -> {
             crash Trap;
@@ -28,7 +30,8 @@ machine assert_true(
 
 public machine test_addresses_rip_relative_and_residences()
     satisfies HostedReceiverInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let parts: |storage|::HostedEntryPartitions = |storage|::HostedEntryPartitions {
         saved_continuation_offset: 0x10u64,
         stack_offset: 0x20u64,
@@ -92,7 +95,8 @@ public machine test_addresses_rip_relative_and_residences()
 
 public machine test_aarch64_instruction_decoders()
     satisfies HostedReceiverInstructionsTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 1. ADRP X9, +2 pages; ADD X9, X9, #0x120 from PC=0x10040 -> page_base=0x10000 -> 0x12120.
     // imm21 = 2 -> immlo = 2 (bits 30..29), immhi = 0 (bits 23..5).
     // page_word = 0x90000000 | (2 << 29) | 9 = 0xd0000009.

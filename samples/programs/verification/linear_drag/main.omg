@@ -26,8 +26,14 @@ machine simulate(
     report(600 - remaining, west, north);
     transition {
         remaining == 0 -> done(),
-        _ -> simulate(remaining - 1, |drag|::step(west, divisor), |drag|::step(north, divisor), divisor)
+        _ -> simulate_advance(remaining, west, north, divisor)
     }
+
+    machine simulate_advance(remaining: u64, west: u64, north: u64, divisor: u64)
+    requires remaining <= 600, west <= 120000, north <= 120000, divisor >= 1000000000
+    terminates by remaining
+    reaches |process_authority|::StandardOutput
+        requires remaining != 0 { simulate(remaining - 1, |drag|::step(west, divisor), |drag|::step(north, divisor), divisor) }
 
     machine done() {
     }

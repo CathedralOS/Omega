@@ -49,14 +49,15 @@ public machine deployed_fma(
         has_fma3: false
     };
     let valid_fmt: bool8 = format == |sc|::IEEE_FMT_BINARY32 || format == |sc|::IEEE_FMT_BINARY64;
-    match !profile_is_x86_64(profile) || !valid_fmt {
+    let outcome: DeployedFmaResult = match !profile_is_x86_64(profile) || !valid_fmt {
         true -> DeployedFmaResult { error: FMA_ERR_NOT_X86_PROFILE, provider: empty },
         _ ->
             match deployment.present && deployment.profile == profile && deployment.has_avx && deployment.has_fma3 {
                 true -> DeployedFmaResult { error: FMA_OK, provider: deployment },
                 _ -> DeployedFmaResult { error: FMA_ERR_REQUIRES_AVX_AND_FMA3, provider: empty }
             }
-    }
+    };
+    outcome
 }
 
 public machine attach_deployed_fma(
@@ -65,7 +66,7 @@ public machine attach_deployed_fma(
     profile: u8,
     deployment: X86ScalarFmaProvider
 ) -> |cat|::OptRealization {
-    match realization.operation == |cat|::OP_NONE {
+    let outcome: |cat|::OptRealization = match realization.operation == |cat|::OP_NONE {
         true -> |cat|::OptRealization { some: false, value: |cat|::empty_realization() },
         _ ->
             match !requires_x86_fma3 {
@@ -106,5 +107,6 @@ public machine attach_deployed_fma(
                     }
                 }
             }
-    }
+    };
+    outcome
 }

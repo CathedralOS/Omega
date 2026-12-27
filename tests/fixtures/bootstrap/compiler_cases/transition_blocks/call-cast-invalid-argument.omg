@@ -1,15 +1,17 @@
 machine value(x: u8) -> u8 { x }
 
 machine choose(first: bool8) -> u64 {
-    transition first {
+    let outcome: u64 = match first {
         true -> value(value(42)) as u64,
         _ -> value(true) as u64
-    }
+    };
+    outcome
 }
 
 machine main() -> u8 {
-    transition choose(true) == 42 && choose(false) == 7 {
+    let outcome: u8 = match choose(true) == 42 && choose(false) == 7 {
         true -> 42,
         _ -> 1
-    }
+    };
+    outcome
 }

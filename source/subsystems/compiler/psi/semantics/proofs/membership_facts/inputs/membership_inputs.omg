@@ -93,7 +93,7 @@ public machine bind_formal_input(
         param_index: 0u64,
         actual_id: 0u64
     };
-    match has_args && (actual_values.length != formal_values.length || actual_places.length != formal_places.length) {
+    let outcome: FormalBindingResult = match has_args && (actual_values.length != formal_values.length || actual_places.length != formal_places.length) {
         true -> invalid,
         _ ->
             match row.is_scalar_value {
@@ -134,7 +134,8 @@ public machine bind_formal_input(
                     }
                 }
             }
-    }
+    };
+    outcome
 
     machine find_u64(
         haystack: @[u64],
@@ -142,15 +143,17 @@ public machine bind_formal_input(
         index: u64
     ) -> u64
         requires index <= haystack.length
-        terminates by haystack.length - index {
-        transition index < haystack.length {
+        terminates by haystack.length - index
+    {
+        let outcome: u64 = match index < haystack.length {
             false -> haystack.length,
             true ->
                 match haystack[index] == target {
                     true -> index,
                     _ -> find_u64(haystack, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -171,7 +174,7 @@ public machine selected_alternative_span_with_limit(
         split_pos: 0u64,
         array_len: 0u64
     };
-    match row.is_scalar_value || row.domain_kind != DOM_STRUCTURAL || !is_fixed_array || array_len == 0u64 || array_len > max_alternatives {
+    let outcome: SelectedSpan = match row.is_scalar_value || row.domain_kind != DOM_STRUCTURAL || !is_fixed_array || array_len == 0u64 || array_len > max_alternatives {
         true -> none,
         _ -> {
             let pidx: u64 = find_place(formal_places, row.formal_id, 0u64);
@@ -191,7 +194,8 @@ public machine selected_alternative_span_with_limit(
                 }
             }
         }
-    }
+    };
+    outcome
 
     machine find_place(
         places: @[u64],
@@ -199,15 +203,17 @@ public machine selected_alternative_span_with_limit(
         index: u64
     ) -> u64
         requires index <= places.length
-        terminates by places.length - index {
-        transition index < places.length {
+        terminates by places.length - index
+    {
+        let outcome: u64 = match index < places.length {
             false -> places.length,
             true ->
                 match places[index] == target {
                     true -> index,
                     _ -> find_place(places, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine find_runtime_index(
@@ -215,15 +221,17 @@ public machine selected_alternative_span_with_limit(
         index: u64
     ) -> u64
         requires index <= path.length
-        terminates by path.length - index {
-        transition index < path.length {
+        terminates by path.length - index
+    {
+        let outcome: u64 = match index < path.length {
             false -> path.length,
             true ->
                 match path[index].kind == SEG_RUNTIME_INDEX {
                     true -> index,
                     _ -> find_runtime_index(path, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 }
 
@@ -248,13 +256,14 @@ public machine expand_selected_alternatives_into(
     path_buf: @mutable [ArgPathSeg],
     out_indices: @mutable [u64]
 ) -> ExpandAlternativesResult {
-    match !span.found || span.split_pos >= path_buf.length || span.array_len > out_indices.length {
+    let outcome: ExpandAlternativesResult = match !span.found || span.split_pos >= path_buf.length || span.array_len > out_indices.length {
         true -> ExpandAlternativesResult { ok: false, count: 0u64 },
         _ -> {
             let count: u64 = emit(span.split_pos, span.array_len, path_buf, out_indices, 0u64);
             ExpandAlternativesResult { ok: true, count: count }
         }
-    }
+    };
+    outcome
 
     machine emit(
         split_pos: u64,
@@ -266,15 +275,17 @@ public machine expand_selected_alternatives_into(
         requires split_pos < path_buf.length
         requires array_len <= out_indices.length
         requires position <= array_len
-        terminates by array_len - position {
-        transition position < array_len {
+        terminates by array_len - position
+    {
+        let outcome: u64 = match position < array_len {
             false -> position,
             true -> {
                 path_buf[split_pos] = ArgPathSeg { kind: SEG_FIXED_INDEX, value: position };
                 out_indices[position] = path_buf[split_pos].value;
                 emit(split_pos, array_len, path_buf, out_indices, position + 1u64)
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -295,7 +306,7 @@ public machine domain_supplies_into(
     required_id: u64,
     visited: @mutable [u64]
 ) -> DomainSupplyResult {
-    match actual_id == required_id {
+    let outcome: DomainSupplyResult = match actual_id == required_id {
         true -> DomainSupplyResult { ok: true, supplies: true },
         _ ->
             match visited.length == 0u64 {
@@ -305,7 +316,8 @@ public machine domain_supplies_into(
                     bfs_loop(edges, kind, required_id, visited, 0u64, 1u64)
                 }
             }
-    }
+    };
+    outcome
 
     machine contains_u64(
         buffer: @mutable [u64],
@@ -315,15 +327,17 @@ public machine domain_supplies_into(
     ) -> bool8
         requires byte_length <= buffer.length
         requires index <= byte_length
-        terminates by byte_length - index {
-        transition index < byte_length {
+        terminates by byte_length - index
+    {
+        let outcome: bool8 = match index < byte_length {
             false -> false,
             true ->
                 match buffer[index] == target {
                     true -> true,
                     _ -> contains_u64(buffer, byte_length, target, index + 1u64)
                 }
-        }
+        };
+        outcome
     }
 
     machine expand_node(
@@ -338,8 +352,9 @@ public machine domain_supplies_into(
         requires tail <= visited.length
         requires ei <= edges.length
         ensures result.tail >= tail && result.tail <= visited.length
-        terminates by edges.length - ei {
-        transition ei < edges.length {
+        terminates by edges.length - ei
+    {
+        let outcome: DomainExpandStep = match ei < edges.length {
             false -> DomainExpandStep { ok: true, found: false, tail: tail },
             true -> {
                 let edge: DomainEdge = edges[ei];
@@ -363,7 +378,8 @@ public machine domain_supplies_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine bfs_loop(
@@ -376,8 +392,9 @@ public machine domain_supplies_into(
     ) -> DomainSupplyResult
         requires head <= tail
         requires tail <= visited.length
-        terminates by visited.length - head {
-        transition head < tail {
+        terminates by visited.length - head
+    {
+        let outcome: DomainSupplyResult = match head < tail {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let current: u64 = visited[head];
@@ -391,7 +408,8 @@ public machine domain_supplies_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }
 
@@ -424,8 +442,9 @@ public machine check_input_entailment_into(
         index: u64
     ) -> DomainSupplyResult
         requires index <= provided.length
-        terminates by provided.length - index {
-        transition index < provided.length {
+        terminates by provided.length - index
+    {
+        let outcome: DomainSupplyResult = match index < provided.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let position: ProvidedFact = provided[index];
@@ -440,7 +459,8 @@ public machine check_input_entailment_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine declared_scalar_proves(
@@ -452,8 +472,9 @@ public machine check_input_entailment_into(
         index: u64
     ) -> DomainSupplyResult
         requires index <= declared.length
-        terminates by declared.length - index {
-        transition index < declared.length {
+        terminates by declared.length - index
+    {
+        let outcome: DomainSupplyResult = match index < declared.length {
             false -> DomainSupplyResult { ok: true, supplies: false },
             true -> {
                 let declaration: DeclaredScalarDomain = declared[index];
@@ -468,7 +489,8 @@ public machine check_input_entailment_into(
                     }
                 }
             }
-        }
+        };
+        outcome
     }
 
     machine check_rows(
@@ -485,8 +507,9 @@ public machine check_input_entailment_into(
         index: u64
     ) -> InputEntailmentResult
         requires index <= sel_rows.length
-        terminates by sel_rows.length - index {
-        transition index < sel_rows.length {
+        terminates by sel_rows.length - index
+    {
+        let outcome: InputEntailmentResult = match index < sel_rows.length {
             false -> InputEntailmentResult { ok: true, entails: true },
             true -> {
                 let row: MembershipRow = sel_rows[index];
@@ -608,6 +631,7 @@ public machine check_input_entailment_into(
                         }
                 }
             }
-        }
+        };
+        outcome
     }
 }

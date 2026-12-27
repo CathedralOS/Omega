@@ -5,5 +5,5 @@ data Table {cells:[u8;3];}
         }
         machine main()->u8 {
             mutable table:Table;
-            match found(@mutable table,2) {true->42,_->7}
+            let outcome: u8 = match found(@mutable table,2) {true->42,_->7}; outcome
         }

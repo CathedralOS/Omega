@@ -75,15 +75,21 @@ public machine skip_ws(
     ensures result >= position && result <= limit
     terminates? {
     transition position < limit {
-        true -> {
+        true -> skip_ws_advance(source, position, limit),
+        false -> position
+    }
+
+    machine skip_ws_advance(source: @[u8], position: u64, limit: u64) -> u64
+    requires position <= limit && limit <= source.length
+    ensures result >= position && result <= limit
+    terminates?
+        requires position < limit {
             let ch: u8 = source[position];
             transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
                 true -> skip_ws(source, position + 1, limit),
                 false -> position
             }
-        },
-        false -> position
-    }
+        }
 }
 
 // Scan a JSON string literal starting at `pos` (where `src[pos] == '"'`).
@@ -96,15 +102,16 @@ public machine scan_string(
     requires position <= limit && limit <= source.length
     ensures (!result.ok) || (result.start == position && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
     terminates? {
-    transition position < limit {
+    let outcome: Span = match position < limit {
         true -> {
-            transition source[position] == 34 {
+            match source[position] == 34 {
                 true -> walk(source, position, position + 1, limit),
                 false -> empty_span()
             }
         },
         false -> empty_span()
-    }
+    };
+    outcome
 
     machine walk(
         source: @[u8],
@@ -116,21 +123,33 @@ public machine scan_string(
         ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
         terminates? {
         transition index < limit {
-            true -> {
+            true -> walk_advance(source, start, index, limit),
+            false -> empty_span()
+        }
+
+        machine walk_advance(source: @[u8], start: u64, index: u64, limit: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length
+        ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
+        terminates?
+            requires index < limit {
                 let ch: u8 = source[index];
                 transition ch {
                     34 -> Span { ok: true, start: start, end: index + 1 },
-                    92 -> {
+                    92 -> walk_step_2(source, start, index, limit),
+                    _ -> walk(source, start, index + 1, limit)
+                }
+
+                machine walk_step_2(source: @[u8], start: u64, index: u64, limit: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length
+        ensures (!result.ok) || (result.start == start && result.end <= limit && result.end >= 2 && result.start <= result.end - 2)
+        terminates?
+            requires index < limit {
                         transition limit > 1 && index < limit - 1 {
                             true -> walk(source, start, index + 2, limit),
                             false -> empty_span()
                         }
-                    },
-                    _ -> walk(source, start, index + 1, limit)
-                }
-            },
-            false -> empty_span()
-        }
+                    }
+            }
     }
 }
 
@@ -145,10 +164,10 @@ public machine scan_value(
     ensures (!result.ok) || (result.start >= position && result.start < result.end && result.end <= limit)
     terminates? {
     let start: u64 = skip_ws(source, position, limit);
-    transition start < limit {
+    let outcome: Span = match start < limit {
         true -> {
             let ch: u8 = source[start];
-            transition ch {
+            match ch {
                 34 -> scan_string(source, start, limit),
                 123 -> scan_nested(source, start, start + 1, limit, 1),
                 91 -> scan_nested(source, start, start + 1, limit, 1),
@@ -156,7 +175,8 @@ public machine scan_value(
             }
         },
         false -> empty_span()
-    }
+    };
+    outcome
 
     machine scan_nested(
         source: @[u8],
@@ -169,45 +189,81 @@ public machine scan_value(
         ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
         terminates? {
         transition index < limit {
-            true -> {
+            true -> scan_nested_advance(source, start, index, limit, depth),
+            false -> empty_span()
+        }
+
+        machine scan_nested_advance(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                 let ch: u8 = source[index];
                 transition ch {
-                    34 -> {
+                    34 -> scan_nested_step_2(source, start, index, limit, depth),
+                    123 -> scan_nested_step_3(source, start, index, limit, depth),
+                    91 -> scan_nested_step_4(source, start, index, limit, depth),
+                    125 -> scan_nested_step_5(source, start, index, limit, depth),
+                    93 -> scan_nested_step_6(source, start, index, limit, depth),
+                    _ -> scan_nested(source, start, index + 1, limit, depth)
+                }
+
+                machine scan_nested_step_2(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                         let span: Span = scan_string(source, index, limit);
                         transition span.ok {
                             true -> scan_nested(source, start, span.end, limit, depth),
                             false -> empty_span()
                         }
-                    },
-                    123 -> {
+                    }
+
+                machine scan_nested_step_3(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                         transition depth < 1000000 {
                             true -> scan_nested(source, start, index + 1, limit, depth + 1),
                             false -> empty_span()
                         }
-                    },
-                    91 -> {
+                    }
+
+                machine scan_nested_step_4(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                         transition depth < 1000000 {
                             true -> scan_nested(source, start, index + 1, limit, depth + 1),
                             false -> empty_span()
                         }
-                    },
-                    125 -> {
+                    }
+
+                machine scan_nested_step_5(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                         transition depth == 1 {
                             true -> Span { ok: true, start: start, end: index + 1 },
                             false -> scan_nested(source, start, index + 1, limit, depth - 1)
                         }
-                    },
-                    93 -> {
+                    }
+
+                machine scan_nested_step_6(source: @[u8], start: u64, index: u64, limit: u64, depth: u64) -> Span
+        requires start < index && index <= limit && limit <= source.length && depth >= 1
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                         transition depth == 1 {
                             true -> Span { ok: true, start: start, end: index + 1 },
                             false -> scan_nested(source, start, index + 1, limit, depth - 1)
                         }
-                    },
-                    _ -> scan_nested(source, start, index + 1, limit, depth)
-                }
-            },
-            false -> empty_span()
-        }
+                    }
+            }
     }
 
     machine scan_atom(
@@ -220,16 +276,22 @@ public machine scan_value(
         ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
         terminates? {
         transition index < limit {
-            true -> {
+            true -> scan_atom_advance(source, start, index, limit),
+            false -> finish_atom(start, index)
+        }
+
+        machine scan_atom_advance(source: @[u8], start: u64, index: u64, limit: u64) -> Span
+        requires start <= index && index <= limit && limit <= source.length
+        ensures (!result.ok) || (result.start == start && result.start < result.end && result.end <= limit)
+        terminates?
+            requires index < limit {
                 let ch: u8 = source[index];
                 let stop: bool8 = ch == 32 || ch == 9 || ch == 10 || ch == 13 || ch == 44 || ch == 125 || ch == 93 || ch == 58;
                 transition stop {
                     true -> finish_atom(start, index),
                     false -> scan_atom(source, start, index + 1, limit)
                 }
-            },
-            false -> finish_atom(start, index)
-        }
+            }
     }
 
     machine finish_atom(
@@ -256,15 +318,16 @@ public machine object_start(
     ensures result >= obj_start && result <= obj_end
     terminates? {
     let position: u64 = skip_ws(source, obj_start, obj_end);
-    transition position < obj_end {
+    let outcome: u64 = match position < obj_end {
         true -> {
-            transition source[position] == 123 {
+            match source[position] == 123 {
                 true -> (position + 1),
                 false -> obj_end
             }
         },
         false -> obj_end
-    }
+    };
+    outcome
 }
 
 // Parse the next `"key": value` pair inside a JSON object.
@@ -278,15 +341,16 @@ public machine object_next(
         || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
     terminates? {
     let pointer: u64 = skip_ws(source, position, obj_end);
-    transition pointer < obj_end {
+    let outcome: KeyVal = match pointer < obj_end {
         true -> {
-            transition source[pointer] == 125 {
+            match source[pointer] == 125 {
                 true -> empty_kv(),
                 false -> parse_pair(source, pointer, obj_end)
             }
         },
         false -> empty_kv()
-    }
+    };
+    outcome
 
     machine parse_pair(
         source: @[u8],
@@ -316,15 +380,16 @@ public machine object_next(
             || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
         terminates? {
         let count: u64 = skip_ws(source, ke, obj_end);
-        transition count < obj_end {
+        let outcome: KeyVal = match count < obj_end {
             true -> {
-                transition source[count] == 58 {
+                match source[count] == 58 {
                     true -> parse_val(source, position, ks, ke, count + 1, obj_end),
                     false -> empty_kv()
                 }
             },
             false -> empty_kv()
-        }
+        };
+        outcome
     }
 
     machine parse_val(
@@ -340,7 +405,7 @@ public machine object_next(
             || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_start < result.val_end && result.val_end <= obj_end && result.next_pos <= obj_end && result.next_pos > position)
         terminates? {
         let value: Span = scan_value(source, after_colon, obj_end);
-        transition value.ok {
+        let outcome: KeyVal = match value.ok {
             true -> {
                 let after_v: u64 = skip_ws(source, value.end, obj_end);
                 let next_p: u64 = skip_comma(source, after_v, obj_end);
@@ -354,7 +419,8 @@ public machine object_next(
                 }
             },
             false -> empty_kv()
-        }
+        };
+        outcome
     }
 
     machine skip_comma(
@@ -365,15 +431,16 @@ public machine object_next(
         requires position <= limit && limit <= source.length
         ensures result >= position && result <= limit
         terminates? {
-        transition position < limit {
+        let outcome: u64 = match position < limit {
             true -> {
-                transition source[position] == 44 {
+                match source[position] == 44 {
                     true -> (position + 1),
                     false -> position
                 }
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -413,14 +480,21 @@ public machine object_get(
         terminates? {
         let kv: KeyVal = object_next(source, position, obj_end);
         transition kv.ok {
-            true -> {
-                transition string_eq(source, kv.key_start, kv.key_end, key) {
+            true -> walk_advance(source, position, obj_end, key, kv),
+            false -> empty_span()
+        }
+
+        machine walk_advance(source: @[u8], position: u64, obj_end: u64, key: @[u8], kv: KeyVal) -> Span
+        requires position <= obj_end && obj_end <= source.length
+        ensures (!result.ok) || (result.start < result.end && result.end <= obj_end)
+        terminates?
+            requires kv.ok {
+                let selected_branch: bool8 = string_eq(source, kv.key_start, kv.key_end, key);
+                transition selected_branch {
                     true -> Span { ok: true, start: kv.val_start, end: kv.val_end },
                     false -> walk(source, kv.next_pos, obj_end, key)
                 }
-            },
-            false -> empty_span()
-        }
+            }
     }
 }
 
@@ -434,15 +508,16 @@ public machine array_start(
     ensures result >= arr_start && result <= arr_end
     terminates? {
     let position: u64 = skip_ws(source, arr_start, arr_end);
-    transition position < arr_end {
+    let outcome: u64 = match position < arr_end {
         true -> {
-            transition source[position] == 91 {
+            match source[position] == 91 {
                 true -> (position + 1),
                 false -> arr_end
             }
         },
         false -> arr_end
-    }
+    };
+    outcome
 }
 
 // Parse the next element inside a JSON array.
@@ -455,15 +530,16 @@ public machine array_next(
     ensures (!result.ok) || (result.val_start < result.val_end && result.val_end <= arr_end && result.next_pos <= arr_end && result.next_pos > position)
     terminates? {
     let pointer: u64 = skip_ws(source, position, arr_end);
-    transition pointer < arr_end {
+    let outcome: ArrayElem = match pointer < arr_end {
         true -> {
-            transition source[pointer] == 93 {
+            match source[pointer] == 93 {
                 true -> empty_elem(),
                 false -> parse_elem(source, pointer, arr_end)
             }
         },
         false -> empty_elem()
-    }
+    };
+    outcome
 
     machine parse_elem(
         source: @[u8],
@@ -474,7 +550,7 @@ public machine array_next(
         ensures (!result.ok) || (result.val_start < result.val_end && result.val_end <= arr_end && result.next_pos <= arr_end && result.next_pos > position)
         terminates? {
         let value: Span = scan_value(source, position, arr_end);
-        transition value.ok {
+        let outcome: ArrayElem = match value.ok {
             true -> {
                 let after_v: u64 = skip_ws(source, value.end, arr_end);
                 let next_p: u64 = skip_comma(source, after_v, arr_end);
@@ -486,7 +562,8 @@ public machine array_next(
                 }
             },
             false -> empty_elem()
-        }
+        };
+        outcome
     }
 
     machine skip_comma(
@@ -497,15 +574,16 @@ public machine array_next(
         requires position <= limit && limit <= source.length
         ensures result >= position && result <= limit
         terminates? {
-        transition position < limit {
+        let outcome: u64 = match position < limit {
             true -> {
-                transition source[position] == 44 {
+                match source[position] == 44 {
                     true -> (position + 1),
                     false -> position
                 }
             },
             false -> position
-        }
+        };
+        outcome
     }
 }
 
@@ -542,15 +620,21 @@ public machine object_bounds(
         ensures result >= min_pos && result <= end
         terminates? {
         transition end > min_pos {
-            true -> {
+            true -> trim_ws_end_advance(source, min_pos, end),
+            false -> end
+        }
+
+        machine trim_ws_end_advance(source: @[u8], min_pos: u64, end: u64) -> u64
+        requires min_pos <= end && end <= source.length
+        ensures result >= min_pos && result <= end
+        terminates?
+            requires end > min_pos {
                 let ch: u8 = source[end - 1];
                 transition ch == 32 || ch == 9 || ch == 10 || ch == 13 {
                     true -> trim_ws_end(source, min_pos, end - 1),
                     false -> end
                 }
-            },
-            false -> end
-        }
+            }
     }
 }
 
@@ -566,15 +650,16 @@ public machine object_next_key(
         || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_pos <= obj_end && result.val_pos > position)
     terminates? {
     let pointer: u64 = skip_ws(source, position, obj_end);
-    transition pointer < obj_end {
+    let outcome: KeyHeader = match pointer < obj_end {
         true -> {
-            transition source[pointer] == 125 {
+            match source[pointer] == 125 {
                 true -> empty_key_header(),
                 false -> parse_key(source, pointer, obj_end)
             }
         },
         false -> empty_key_header()
-    }
+    };
+    outcome
 
     machine parse_key(
         source: @[u8],
@@ -604,15 +689,16 @@ public machine object_next_key(
             || (result.key_end >= 2 && result.key_start <= result.key_end - 2 && result.key_end <= obj_end && result.val_pos <= obj_end && result.val_pos > position)
         terminates? {
         let count: u64 = skip_ws(source, ke, obj_end);
-        transition count < obj_end {
+        let outcome: KeyHeader = match count < obj_end {
             true -> {
-                transition source[count] == 58 {
+                match source[count] == 58 {
                     true -> KeyHeader { ok: true, key_start: ks, key_end: ke, val_pos: count + 1 },
                     false -> empty_key_header()
                 }
             },
             false -> empty_key_header()
-        }
+        };
+        outcome
     }
 }
 
@@ -626,15 +712,16 @@ public machine after_value(
     ensures result >= val_end && result <= limit
     terminates? {
     let position: u64 = skip_ws(source, val_end, limit);
-    transition position < limit {
+    let outcome: u64 = match position < limit {
         true -> {
-            transition source[position] == 44 {
+            match source[position] == 44 {
                 true -> (position + 1),
                 false -> position
             }
         },
         false -> position
-    }
+    };
+    outcome
 }
 
 // Advance past whitespace, a closing `]`, and an optional comma after streaming an array.
@@ -647,13 +734,14 @@ public machine array_close_after(
     ensures result >= position && result <= limit
     terminates? {
     let pointer: u64 = skip_ws(source, position, limit);
-    transition pointer < limit {
+    let outcome: u64 = match pointer < limit {
         true -> {
-            transition source[pointer] == 93 {
+            match source[pointer] == 93 {
                 true -> after_value(source, pointer + 1, limit),
                 false -> limit
             }
         },
         false -> limit
-    }
+    };
+    outcome
 }

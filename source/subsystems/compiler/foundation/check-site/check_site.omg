@@ -25,7 +25,8 @@ machine equal_file_bytes(
     byte_index: u64,
     count: u64
 ) -> bool8
-    requires byte_index <= count && count <= left_slice.length && count <= bytes.length {
+    requires byte_index <= count && count <= left_slice.length && count <= bytes.length
+{
     |slice_ops|::bytes_equal(@left_slice[byte_index..count], @bytes[byte_index..count])
 }
 
@@ -36,7 +37,8 @@ machine append_bytes_slice(
     src_index: u64
 ) -> u64
     requires position <= out.length && src_index <= source.length
-    ensures result <= out.length {
+    ensures result <= out.length
+{
     let available: u64 = out.length - position;
     let remaining: u64 = source.length - src_index;
     let count: u64 = match remaining <= available {
@@ -53,14 +55,16 @@ machine append_byte_slice(
     byte: u8
 ) -> u64
     requires position <= out.length
-    ensures result <= out.length {
-    match position < out.length {
+    ensures result <= out.length
+{
+    let outcome: u64 = match position < out.length {
         true -> {
             out[position] = byte;
             position + 1u64
         },
         false -> position
-    }
+    };
+    outcome
 }
 
 machine extract_u32_decimal_digits(
@@ -70,14 +74,26 @@ machine extract_u32_decimal_digits(
 ) -> u64
     requires count <= digits.length
     ensures result <= digits.length
-    terminates by digits.length - count {
+    terminates by digits.length - count
+{
     transition remaining > 0u32 && count < digits.length {
-        true -> {
-            let depth: u32 = remaining % 10u32;
-            digits[count] = (48u32 + depth) as u8;
-            extract_u32_decimal_digits(remaining / 10u32, digits, count + 1u64)
-        },
+        true -> extract_u32_decimal_digits_advance(remaining, digits, count),
         false -> count
+    }
+
+    machine extract_u32_decimal_digits_advance(
+        remaining: u32,
+        digits: @mutable [u8],
+        count: u64
+    ) -> u64
+        requires count <= digits.length
+        ensures result <= digits.length
+        terminates by digits.length - count
+        requires remaining > 0u32 && count < digits.length
+    {
+        let depth: u32 = remaining % 10u32;
+        digits[count] = (48u32 + depth) as u8;
+        extract_u32_decimal_digits(remaining / 10u32, digits, count + 1u64)
     }
 }
 
@@ -89,14 +105,27 @@ machine append_reverse_digits_slice(
 ) -> u64
     requires position <= out.length && remaining <= digits.length
     ensures result <= out.length
-    terminates by remaining {
+    terminates by remaining
+{
     transition remaining > 0u64 && position < out.length {
-        true -> {
-            let digit_index: u64 = remaining - 1u64;
-            out[position] = digits[digit_index];
-            append_reverse_digits_slice(out, position + 1u64, digits, digit_index)
-        },
+        true -> append_reverse_digits_slice_advance(out, position, digits, remaining),
         false -> position
+    }
+
+    machine append_reverse_digits_slice_advance(
+        out: @mutable [u8],
+        position: u64,
+        digits: @[u8],
+        remaining: u64
+    ) -> u64
+        requires position <= out.length && remaining <= digits.length
+        ensures result <= out.length
+        terminates by remaining
+        requires remaining > 0u64 && position < out.length
+    {
+        let digit_index: u64 = remaining - 1u64;
+        out[position] = digits[digit_index];
+        append_reverse_digits_slice(out, position + 1u64, digits, digit_index)
     }
 }
 
@@ -126,8 +155,9 @@ public machine check_site_format_slice(
     reveal_sites: bool8,
     out: @mutable [u8]
 ) -> CheckSiteFormatOutcome
-    ensures result.written <= out.length {
-    transition reveal_sites {
+    ensures result.written <= out.length
+{
+    let outcome: CheckSiteFormatOutcome = match reveal_sites {
         false -> {
             let message: @[u8] = check_site_withheld_message();
             let written: u64 = append_bytes_slice(out, 0u64, message, 0u64);
@@ -162,5 +192,6 @@ public machine check_site_format_slice(
                 required: required
             }
         }
-    }
+    };
+    outcome
 }

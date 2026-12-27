@@ -24,58 +24,60 @@ public machine access_eq(
     left: StructuralAccess,
     right: StructuralAccess
 ) -> bool8 {
-    transition left {
+    let outcome: bool8 = match left {
         StructuralAccess::Owned -> {
-            transition right {
+            match right {
                 StructuralAccess::Owned -> true,
                 _ -> false
             }
         },
         StructuralAccess::SharedBorrow -> {
-            transition right {
+            match right {
                 StructuralAccess::SharedBorrow -> true,
                 _ -> false
             }
         },
         StructuralAccess::MutableBorrow -> {
-            transition right {
+            match right {
                 StructuralAccess::MutableBorrow -> true,
                 _ -> false
             }
         },
         StructuralAccess::WriteOnlyBorrow -> {
-            transition right {
+            match right {
                 StructuralAccess::WriteOnlyBorrow -> true,
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine multiplicity_eq(
     left: StructuralMultiplicity,
     right: StructuralMultiplicity
 ) -> bool8 {
-    transition left {
+    let outcome: bool8 = match left {
         StructuralMultiplicity::Unrestricted -> {
-            transition right {
+            match right {
                 StructuralMultiplicity::Unrestricted -> true,
                 _ -> false
             }
         },
         StructuralMultiplicity::Affine -> {
-            transition right {
+            match right {
                 StructuralMultiplicity::Affine -> true,
                 _ -> false
             }
         },
         StructuralMultiplicity::Linear -> {
-            transition right {
+            match right {
                 StructuralMultiplicity::Linear -> true,
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 public machine is_reading_borrow(
@@ -129,16 +131,16 @@ public machine structural_access_covers(
     available: StructuralAccess,
     requested: StructuralAccess
 ) -> bool8 {
-    transition available {
+    let outcome: bool8 = match available {
         StructuralAccess::Owned -> true,
         StructuralAccess::SharedBorrow -> {
-            transition requested {
+            match requested {
                 StructuralAccess::SharedBorrow -> true,
                 _ -> false
             }
         },
         StructuralAccess::MutableBorrow -> {
-            transition requested {
+            match requested {
                 StructuralAccess::Owned -> false,
                 StructuralAccess::SharedBorrow -> true,
                 StructuralAccess::MutableBorrow -> true,
@@ -146,12 +148,13 @@ public machine structural_access_covers(
             }
         },
         StructuralAccess::WriteOnlyBorrow -> {
-            transition requested {
+            match requested {
                 StructuralAccess::WriteOnlyBorrow -> true,
                 _ -> false
             }
         }
-    }
+    };
+    outcome
 }
 
 // Forms a loan without transferring ownership of the granted storage.
@@ -187,7 +190,8 @@ public const ACCESS_WRITE_ONLY_BORROW: u8 = 4u8;
 machine decode_access(
     tag: u8
 ) -> StructuralAccess
-    requires tag >= ACCESS_OWNED, tag <= ACCESS_WRITE_ONLY_BORROW {
+    requires tag >= ACCESS_OWNED, tag <= ACCESS_WRITE_ONLY_BORROW
+{
     transition {
         tag == ACCESS_OWNED -> StructuralAccess::Owned,
         tag == ACCESS_SHARED_BORROW -> StructuralAccess::SharedBorrow,
@@ -200,20 +204,22 @@ public machine access_tag_admits(
     requested: u8,
     granted: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
         granted < ACCESS_OWNED || granted > ACCESS_WRITE_ONLY_BORROW -> false,
         _ -> access_admits(decode_access(requested), decode_access(granted))
-    }
+    };
+    outcome
 }
 
 public machine access_tag_admits_referent(
     requested: u8,
     referent: u8
 ) -> bool8 {
-    transition {
+    let outcome: bool8 = match {
         requested < ACCESS_OWNED || requested > ACCESS_WRITE_ONLY_BORROW -> false,
         referent < ACCESS_OWNED || referent > ACCESS_WRITE_ONLY_BORROW -> false,
         _ -> access_admits_referent(decode_access(requested), decode_access(referent))
-    }
+    };
+    outcome
 }

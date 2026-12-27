@@ -12,8 +12,9 @@ machine require_true(
     ok: bool8
 )
     crashes? Trap
-    ensures ok {
-    match ok {
+    ensures ok
+{
+    transition ok {
         true -> {},
         _ -> {
             crash Trap;
@@ -45,7 +46,7 @@ machine resolve_tagged_plan_for_test(
     mutable case_order: [u64; 16];
     mutable live_scratch: [|tagged_geom|::ByteRange; 32];
     mutable tag_scratch: [u64; 16];
-    transition {
+    let outcome: |ft|::TaggedSumOutcome = match {
         plan.entry_count > plan.entries.length ->
             |ft|::TaggedSumOutcome {
                 error: |ft|::FIXED_TAGGED_ERR_CAPACITY,
@@ -89,12 +90,14 @@ machine resolve_tagged_plan_for_test(
                 out_cases,
                 out_payloads
             )
-    }
+    };
+    outcome
 }
 
 public machine test_semantic_order_restoration_and_validation()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // Common fields given out of declaration_position order (keys 20 and 10).
     let common: [|ft|::SchemaFieldSpec; 2] = [
         |ft|::schema_field_spec(20u64, 1u64, 2u64, 2u64),
@@ -171,7 +174,8 @@ public machine test_semantic_order_restoration_and_validation()
 // Each case owns byte one only when that case is active.
 public machine test_reading_policy_shares_payload_storage_across_cases()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let common: [|ft|::SchemaFieldSpec; 0] = [];
     let cases: [|ft|::SchemaCaseSpec; 2] = [
         |ft|::schema_case_spec(3, 1, 0, 1),
@@ -208,7 +212,8 @@ public machine test_reading_policy_shares_payload_storage_across_cases()
 
 public machine test_returned_policy_extent_and_active_prefix()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     mutable plan: |layout|::LayoutPlan = |layout|::LayoutPlan { size_fixed: 1, align: 1, entry_count: 2, .. };
     plan.entries[0] = |layout|::FieldEntry {
         key: 111,
@@ -257,7 +262,8 @@ public machine test_returned_policy_extent_and_active_prefix()
 
 public machine test_key_errors_and_tag_validation()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
     let cases: [|ft|::SchemaCaseSpec; 2] = [
         |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
@@ -401,7 +407,8 @@ public machine test_key_errors_and_tag_validation()
 
 public machine test_geometry_overlap_and_duplicate_tag_values()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     let empty_fields: [|ft|::SchemaFieldSpec; 0] = [];
     let cases: [|ft|::SchemaCaseSpec; 2] = [
         |ft|::schema_case_spec(1u64, 0u64, 0u64, 1u64),
@@ -447,7 +454,8 @@ public machine test_geometry_overlap_and_duplicate_tag_values()
 
 public machine test_unbounded_tagged_sum_layout_slices()
     satisfies CompileTimeFixedLayoutsTaggedTests::run
-    crashes? Trap {
+    crashes? Trap
+{
     // 68 common fields (> MAX_SCHEMA_FIELDS = 64), 40 cases (> MAX_SCHEMA_CASES = 32),
     // 160 payload fields (> MAX_CASE_PAYLOAD_FIELDS = 128), 268 plan entries (> MAX_PLAN_ENTRIES = 64).
     mutable common68: [|ft|::SchemaFieldSpec; 68];
@@ -575,7 +583,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
         index: u64
     )
         requires destination.length == 68u64 && index <= 68u64
-        terminates by 68u64 - index {
+        terminates by 68u64 - index
+    {
         match index == 68u64 {
             true -> {},
             false -> {
@@ -583,7 +592,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 destination[index] = |ft|::schema_field_spec(1000u64 + position, position, 1u64, 1u64);
                 fill_common68_reverse(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_cases40_reverse(
@@ -591,7 +600,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
         index: u64
     )
         requires destination.length == 40u64 && index <= 40u64
-        terminates by 40u64 - index {
+        terminates by 40u64 - index
+    {
         match index == 40u64 {
             true -> {},
             false -> {
@@ -599,7 +609,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 destination[index] = |ft|::schema_case_spec(2000u64 + ord, ord, ord * 4u64, 4u64);
                 fill_cases40_reverse(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_payloads160_reverse(
@@ -607,7 +617,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
         index: u64
     )
         requires destination.length == 160u64 && index <= 160u64
-        terminates by 160u64 - index {
+        terminates by 160u64 - index
+    {
         match index == 160u64 {
             true -> {},
             false -> {
@@ -617,7 +628,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 destination[index] = |ft|::schema_field_spec(5000u64 + global_id, local_rev, 4u64, 4u64);
                 fill_payloads160_reverse(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine fill_entries268_reverse(
@@ -625,7 +636,8 @@ public machine test_unbounded_tagged_sum_layout_slices()
         index: u64
     )
         requires destination.length == 268u64 && index <= 268u64
-        terminates by 268u64 - index {
+        terminates by 268u64 - index
+    {
         match index == 268u64 {
             true -> {},
             false -> {
@@ -649,7 +661,7 @@ public machine test_unbounded_tagged_sum_layout_slices()
                 };
                 fill_entries268_reverse(destination, index + 1u64)
             }
-        }
+        };
     }
 
     machine dirty_bools(
@@ -657,13 +669,14 @@ public machine test_unbounded_tagged_sum_layout_slices()
         index: u64
     )
         requires index <= destination.length
-        terminates by destination.length - index {
+        terminates by destination.length - index
+    {
         match index == destination.length {
             true -> {},
             false -> {
                 destination[index] = true;
                 dirty_bools(destination, index + 1u64)
             }
-        }
+        };
     }
 }
